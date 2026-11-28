@@ -664,8 +664,12 @@ void VulkanEngine::recreate_swapchain() {
     uint32_t w = 0, h = 0;
     window_->framebuffer_size(w, h);
     const double wait_t0 = glfwGetTime();
+    // (a run with a frame limit - a test, a screenshot - started while another program is full-screen can come
+    //  up minimised and waited here for ever at no CPU: it brings its window back itself and looks again)
+    const bool test_run = opts_.max_frames >= 0;
     while (w == 0 || h == 0) {
-        glfwWaitEvents();
+        if (test_run) { glfwRestoreWindow(window_->handle()); glfwWaitEventsTimeout(0.25); }
+        else glfwWaitEvents();
         window_->framebuffer_size(w, h);
     }
     if (glfwGetTime() - wait_t0 > 1.0)
