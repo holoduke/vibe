@@ -143,17 +143,23 @@ vec3 rf_colour(vec3 wp, vec3 Ng, vec3 Nd, RfMat m, float ao, float curv) {
     float bed    = dot(wp, rs_bed_normal(wp.xz)) * 0.42 + 1.7 * tile_noise2(wp.xz, 0.021, vec2(3.0)) + 0.35 * sin(along);
     float bands  = mix(0.80, 1.14, smoothstep(0.25, 0.75, fract(bed))) * mix(0.90, 1.08, fract(bed * 3.1 + 0.37));
     float patchy = mix(0.82, 1.16, tile_noise2(wp.xz + wp.y * 0.6, 0.045, vec2(9.0)));
-    vec3  tone   = mix(vec3(0.150, 0.140, 0.128), vec3(0.205, 0.188, 0.165), tile_noise2(wp.xz - wp.y * 0.4, 0.011, vec2(1.0)));
+    // (2026-11-28, the owner: "the rocks close by are artifacty - sometimes very dark and noisy". The colour
+    //  stacked darkenings - a dark base, the scan's pits x 0.74, the bake's occlusion down to x 0.40, the
+    //  creases x 0.75 - and the lighting then took its own ray-traced occlusion and shadow on top: clefts
+    //  and the undersides of ledges came out near black, where only the bounce light reaches - the few
+    //  samples of it showing as noise. Real rock is 0.2 - 0.35; the baked occlusion now only shades the
+    //  colour a little: the light's occlusion does the rest.)
+    vec3  tone   = mix(vec3(0.185, 0.174, 0.158), vec3(0.250, 0.230, 0.202), tile_noise2(wp.xz - wp.y * 0.4, 0.011, vec2(1.0)));
     float face   = smoothstep(0.15, 0.6, 1.0 - abs(Ng.y));
     vec3 c = tone * clamp(aK, vec3(0.45), vec3(1.9)) * mix(1.0, bands, face) * patchy;
     c *= mix(vec3(1.0), vec3(0.80, 0.95, 0.70), 0.35 * smoothstep(0.55, 0.8, tile_noise2(wp.xz, 0.09, vec2(4.0))));
-    c *= mix(0.74, 1.08, smoothstep(0.15, 0.85, m.h));                       // the scan's pits darker
+    c *= mix(0.84, 1.06, smoothstep(0.15, 0.85, m.h));                       // the scan's pits darker
     float occ = 1.0 - clamp(ao, 0.0, 1.0);
-    c *= mix(1.0, 0.40, smoothstep(0.12, 0.85, occ));                        // clefts, the roof of an overhang
+    c *= mix(1.0, 0.68, smoothstep(0.12, 0.85, occ));                        // clefts, the roof of an overhang
     c  = mix(c, c * vec3(0.78, 0.88, 0.74), smoothstep(0.35, 0.9, occ));     // ... damp, a little green
     float edge = smoothstep(0.58, 0.85, curv) * (1.0 - occ);
     c  = mix(c, c * 1.30 + vec3(0.012), 0.5 * edge);                         // worn edges
-    c *= 1.0 - 0.25 * smoothstep(0.42, 0.20, curv);                          // creases
+    c *= 1.0 - 0.15 * smoothstep(0.42, 0.20, curv);                          // creases
     float up = smoothstep(0.55, 0.90, Nd.y);
     float n1 = tile_noise2(wp.xz, 0.9, vec2(13.0)), n2 = tile_noise2(wp.xz + wp.y * 0.7, 2.7, vec2(5.0)), n3 = tile_noise2(wp.xz, 0.23, vec2(7.0));
     c = mix(c, mix(vec3(dot(c, vec3(0.333))), vec3(0.23, 0.21, 0.18), 0.5), up * 0.35);                       // dust on the tops

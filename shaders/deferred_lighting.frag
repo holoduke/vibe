@@ -1770,8 +1770,13 @@ void main() {
     // Non-terrain receivers attenuate the ground term too (else interior
     // brick reads as bright as exterior), but with a 0.25 floor so we
     // never collapse to true black.
+    // (2026-11-28, the owner: rocks close by "very dark and noisy". A face turned DOWN - the underside of a
+    //  ledge, an overhang - sees no sky, so the ground's bounce was cut to 18 % and the occlusion squared on
+    //  top: near black, and the occlusion's noise squared with it. What lights such a face is the ground's
+    //  bounce under it: for faces turned down the floor is 40 % and the occlusion's response linear.)
+    float face_down = 1.0 - smoothstep(-0.25, 0.3, N.y);
     float ground_atten = (material_id == 3) ? 1.0
-                                            : mix(0.18, 1.0, sky_factor);
+                                            : mix(mix(0.18, 0.40, face_down), 1.0, sky_factor);
     vec3 ambient_combined = mix(ambient_ground * ground_atten,
                                  ambient_sky    * sky_factor, up);
     // AO multiplies the combined term. 0.08 floor matches the residual
@@ -1787,7 +1792,7 @@ void main() {
     // (the game's rule for its foliage: occlusion only comes in with distance - close by a
     // crown's leaves would speckle each other)
     if (material_id == 2) ao = mix(1.0, ao, clamp(cam_dist * 0.005, 0.0, 1.0));
-    float ao_floored = mix(0.05, 1.0, ao * ao);
+    float ao_floored = mix(0.05, 1.0, mix(ao * ao, ao, 0.7 * face_down));
     // Diffuse ambient keeps the energy the specular lobe did not take.
     vec3 ambient_term = diff_albedo * (1.0 - F_env) * ambient_combined * ao_floored;
     // Specular ambient: sky / ground radiance in the reflection direction
