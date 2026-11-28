@@ -55,6 +55,29 @@ bool veg_leaf_cut(vec3 rp, vec3 wp, vec3 n, vec3 cam) {
     return d * open * near_k * near_k > 1.0;
 }
 
+// Open space inside a crown of leaf cards. A crown is hundreds of sprays
+// laid over each other: every one has gaps, but together they close into
+// one solid shape - from a distance a smooth green ball with a clean edge
+// against the sky. A real crown is boughs with air between them. This
+// carves that air out: a 3-D pattern at bough (~1.6 m) and clump (~0.5 m)
+// scale, fixed in the world; a spray inside a pocket is not drawn, so sky
+// and the far side of the crown show through and the outline is ragged.
+// rp = rest position (before wind sway, so the pockets do not swim).
+// Colour pass and depth pre-pass MUST take the same decision.
+float veg_void_noise(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(veg_leaf_h(i),                 veg_leaf_h(i + vec3(1, 0, 0)), f.x),
+                   mix(veg_leaf_h(i + vec3(0, 1, 0)), veg_leaf_h(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(veg_leaf_h(i + vec3(0, 0, 1)), veg_leaf_h(i + vec3(1, 0, 1)), f.x),
+                   mix(veg_leaf_h(i + vec3(0, 1, 1)), veg_leaf_h(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+const float kVegVoidCut = 0.385;
+bool veg_crown_void(vec3 rp) {
+    float n = veg_void_noise(rp * 0.62 + 11.0) * 0.60 + veg_void_noise(rp * 2.0 + 3.0) * 0.40;
+    return n < kVegVoidCut;
+}
+
 // Leaf card (vertex material 7, the EZ-Tree style leaf quads). `uv` runs
 // 0..1 across and 0 (attachment) .. 1 (tip) along the card; floor(kind) is
 // 0 for a broadleaf spray, 1 for a needle spray. Returns false where the

@@ -1978,7 +1978,10 @@ void main() {
             // phase, no thickness. (0.2319069 is against a Lambert term with its 1/pi: x pi here.
             // That it is multiplied by the albedo like the rest of the diffuse is assumed.)
             float trans = max(0.0, 0.3 - ndl_raw) * 0.2319069 * 3.14159265;
-            sun_term = max(spec_keep, vec3(0.0)) * 0.15 + sunE * lit * diff_albedo * (nw * 0.9 + trans);
+            // (The highlight: 0.03, was 0.15. It is worked out with the crown's smooth normal, so a whole
+            //  bough facing the sun's mirror direction lit up as one pale grey patch - from a distance
+            //  the crown read as a few flat blobs instead of leaves.)
+            sun_term = max(spec_keep, vec3(0.0)) * 0.03 + sunE * lit * diff_albedo * (nw * 0.9 + trans);
         }
     }
     // PEOPLE (people.glsl writes them): SKIN (material 4) and HAIR (9).
