@@ -172,7 +172,9 @@
         float pom_D = 0.035 * (1.0 - smoothstep(35.0, 70.0, t)) * smoothstep(0.3, 0.9, rm_road.x);
         // (with the screen-space displacement on there is no parallax: the reference game's ground
         //  shader marches only when its displacement pass is off - GND_SSDM, below)
-        if (GND_SSDM) pom_D = 0.0;
+        // (... except right round the eye, where that pass is turned down - ssdm_ground.frag: moved
+        //  pixels smear there - and the march takes the relief over: gnd_near_share)
+        if (GND_SSDM) pom_D *= gnd_near_share(t);
         if (pom_D > 0.002) {
             vec3 Vt = vec3(dot(-rd, rT), dot(-rd, rB), dot(-rd, nor));
             Vt.z = max(Vt.z, 0.22);
@@ -293,6 +295,34 @@
                 float lodP = log2(max(t * 2.0 * scene.viewport.w * 0.45 * float(textureSize(u_albedo[kSoil], 0).x), 1.0));
                 for (int pi = 0; pi < 2; ++pi)
                     uvS = pos.xz * 0.45 + vts * ((textureLod(u_normal[kSoil], uvS, lodP).a - 0.5) * pk);
+            }
+            // Round the eye the screen-space displacement is turned down (it moves the picture, and
+            // a stone's side a metre away is 40 pixels of smear: ssdm_ground.frag). There the relief
+            // is marched instead: the view ray is followed down into the photographed height field
+            // (20 layers + one interpolation), so a stone hides what lies behind it and its side
+            // gets its own texels. The two hand over to each other with distance (gnd_near_share).
+            {
+                float nk = GND_SSDM ? gnd_near_share(t) : 0.0;
+                if (nk > 0.01) {
+                    vec3 pT = normalize(vec3(1.0, 0.0, 0.0) - nor * nor.x);
+                    vec3 pB = cross(nor, pT);
+                    float vz = max(dot(-rd, nor), 0.18);
+                    vec2 vts = vec2(dot(-rd, pT), dot(-rd, pB)) / vz;
+                    float lodP = log2(max(t * 2.0 * scene.viewport.w * 0.45 * float(textureSize(u_albedo[kSoil], 0).x), 1.0));
+                    const int kL = 20;
+                    vec2  duv = -vts * (0.09 * 0.45 * nk) / float(kL);          // 9 cm of relief, the soil's 0.45 tiles a metre
+                    vec2  uvc = pos.xz * 0.45;
+                    float dl = 0.0, dprev = 0.0;
+                    float hc = 1.0 - textureLod(u_normal[kSoil], uvc, lodP).a, hprev = hc;
+                    for (int i = 0; i < kL && dl < hc; ++i) {
+                        dprev = dl; hprev = hc;
+                        dl += 1.0 / float(kL);
+                        uvc += duv;
+                        hc = 1.0 - textureLod(u_normal[kSoil], uvc, lodP).a;
+                    }
+                    float a0 = hprev - dprev, a1 = dl - hc;
+                    uvS = uvc - duv * (a1 / max(a0 + a1, 1e-4));
+                }
             }
             vec2 par = uvS - pos.xz * 0.45;                              // (the parallax shift, nearest band only)
             vec2 rk = abs(nor.x) > abs(nor.z) ? pos.zy : pos.xy;

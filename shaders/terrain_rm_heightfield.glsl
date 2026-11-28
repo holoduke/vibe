@@ -46,6 +46,14 @@ bool g_rm_no_relief = false;
 #define GND_SSDM ((int(scene.rm_perf.x) & 64) != 0)
 const float kGndSsdmMax = 0.20;          // (ssdm.cpp kGndSsdmMax: keep the two the same; = the full displacement, as a wall stone gets)
 const float kSsdmReach  = 48.0;          // (ssdm.cpp kSsdmReach: the displacement pass's reach - keep the same)
+// The share of the near ground's relief the screen-space pass does NOT do at distance t: it is
+// turned down round the eye (ssdm_ground.frag kMaxPx - keep the two the same) and the parallax
+// march in terrain_rm_main_ground.glsl takes that share over.
+float gnd_near_share(float t) {
+    float px_m = t * 2.0 * scene.viewport.w;                               // ~metres per pixel
+    float nr = 6.0 * px_m / (kGndSsdmMax * (clamp(t * 0.01, 0.0, 1.0) * 4.0 + 1.0));
+    return 1.0 - clamp(nr, 0.0, 1.0) * smoothstep(0.10, 0.30, nr);
+}
 float g_gnd_ssdm_h = 0.0;                // metres, 0 = nothing to displace at this pixel
 // Two materials laid over each other by their heights (the reference game's blend: the one that
 // stands higher where both are present wins, over a band of 0.15): the share of the second.
@@ -1027,6 +1035,48 @@ float rm_patch_hit(vec3 ro, inout vec3 rd, float t_max) {
     vec3 d = p - ro;
     t = max(length(d), 1e-3);
     rd = d / t;
+    // The loose stones as REAL relief round the eye. Further out the screen-space displacement
+    // raises them (it moves the finished picture: fine for a stone a few pixels high, a smear
+    // for one that is forty - ssdm_ground.frag turns itself down there). Here, in the share of
+    // the height that pass leaves (gnd_near_share), the view ray is marched against the stones
+    // standing on the ground: a stone hides the ground behind it, has an outline, and its side
+    // is shaded and textured as a side. The ground under them is taken as its tangent plane at
+    // the hit (two more heights), the stones from their own formula (rm_pebbles).
+    float nk = GND_SSDM ? gnd_near_share(t) * (1.0 - smoothstep(10.0, 20.0, t)) : 0.0;
+    if (nk > 0.01 && g_snow < 0.5) {
+        const float e = 0.06;
+        vec2 gr = vec2(rm_patch_height(p.xz + vec2(e, 0.0), t, false) - hp,
+                       rm_patch_height(p.xz + vec2(0.0, e), t, false) - hp) / e;
+        gr = clamp(gr, vec2(-1.5), vec2(1.5));
+        float slope = rd.y - dot(gr, rd.xz);                    // the ray's fall onto that plane, per metre
+        if (slope < -0.03) {
+            float pw = 1.0 - plateauWeight(p.xz);
+            float hmax = 0.10 * nk * pw;
+            float back = min(hmax / -slope, min(1.2, t - 0.06));
+            int pm = g_peb_mode;
+            g_peb_mode = 2;
+            const int kS = 14;
+            float ta = t - back, dt = back / float(kS);
+            float t0 = ta, t1 = -1.0;
+            for (int i = 0; i <= kS; ++i) {
+                float tt = ta + dt * float(i);
+                vec3  q  = ro + rd * tt;
+                float st = min(rm_pebbles(q.xz, tt), 0.10) * nk * pw;
+                if (q.y - (hp + dot(gr, q.xz - p.xz)) < st) { t1 = tt; break; }
+                t0 = tt;
+            }
+            if (t1 > 0.0 && t1 < t - 1e-4) {
+                for (int i = 0; i < 4; ++i) {
+                    float tm = 0.5 * (t0 + t1);
+                    vec3  q  = ro + rd * tm;
+                    float st = min(rm_pebbles(q.xz, tm), 0.10) * nk * pw;
+                    if (q.y - (hp + dot(gr, q.xz - p.xz)) < st) t1 = tm; else t0 = tm;
+                }
+                t = t1;
+            }
+            g_peb_mode = pm;
+        }
+    }
     return t;
 }
 #endif
