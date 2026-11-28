@@ -547,6 +547,43 @@
                             wnor = normalize(vec3(wnor.x - g.x, wnor.y, wnor.z - g.y));
                         }
                     }
+                    // THE PLUNGE INTO THE RIVER (2026-11-28, the owner at the stream's mouth: "a lot of white
+                    // particles coming from the waterfall, but I expect a lot of foam - not white fog"):
+                    // the stream's last falls land in the RIVER's water (its surface there is the river's
+                    // plane, not the stream's), and the foot's boiling white is drawn only for stream
+                    // water - the spray and the mist were there, the foam was not. Here, for the river's
+                    // pixels: round the foot of each of the stream's last steps that drops a metre or more,
+                    // white water boiling up (thick within the fall's width, lace further out), carried off
+                    // down the river's current in a plume that thins over ~12 m x the drop, and the water
+                    // churned milky under it (wt_aer).
+                    // (the stream's own water near its mouth too: its last metres run above the river's level,
+                    //  and a chute's foot - no step - has no foot term of its own)
+                    if (scene.stream_info.x > 1.5) {
+                        int sn = int(scene.stream_info.x + 0.5);
+                        for (int k = max(sn - 16, 1); k < sn; ++k) {
+                            vec4  Pk = scene.stream_pts[k];
+                            if (dot(wpos.xz - Pk.xy, wpos.xz - Pk.xy) > 900.0) continue;
+                            if (Pk.z > scene.stream_pts[sn - 1].z + 1.5) continue;      // (only the falls that land in the river's water)
+                            float dr = scene.stream_pts[k - 1].z - Pk.z;
+                            float ksl = dr / max(distance(Pk.xy, scene.stream_pts[k - 1].xy), 0.5);      // (a steep chute's foot plunges too, not only a step's)
+                            if ((Pk.w >= 0.0 && ksl < 0.3) || dr < 1.0) continue;
+                            vec2  e = wpos.xz - Pk.xy;
+                            float along = dot(e, rv.xy), across = dot(e, vec2(-rv.y, rv.x));
+                            float R = abs(Pk.w) * 1.4 + 0.6 * dr;                       // (the boil round the foot)
+                            float Lp = 3.0 + 4.0 * dr;                                    // (the plume's length down the river)
+                            float dp = length(vec2(along > 0.0 ? along * R / Lp : along, across * (1.0 - 0.3 * smoothstep(0.0, Lp, along))));
+                            float pl = exp(-max(dp - 0.4 * R, 0.0) / (0.45 * R)) * smoothstep(-R * 1.6, -R * 0.4, along);
+                            if (pl < 0.01) continue;
+                            float boil = exp(-dot(e, e) / (R * R));
+                            float pat = smoothstep(0.25, 0.7, T * 0.6 + noise2(vec2(q0.x * 0.9, q0.y * 2.4) + 71.0) * 0.5 * w0 + noise2(vec2(q1.x * 0.9, q1.y * 2.4) + 71.0) * 0.5 * w1);
+                            float dk = smoothstep(1.0, 3.0, dr);
+                            wt_riv_foam = max(wt_riv_foam, pl * mix(0.45 + 0.5 * pat, 1.0, boil) * mix(0.7, 1.0, dk));
+                            wt_aer = max(wt_aer, boil * 0.85 * dk + pl * 0.25);
+                            wt_riv_B = max(wt_riv_B, pl * 0.6);       // (white: through the river's B gate below)
+                            churn = max(churn, boil * dk * 0.9);      // (and it tumbles, with boils: TUMBLING WATER below)
+                            churn_foot = max(churn_foot, boil * dk);
+                        }
+                    }
                     // A step's face: white water all over, broken by the streak pattern.
                     if (wt_in_stream) {
                         float fall = smoothstep(0.25, 0.9, wt_st.slope) * wt_face;      // (a step's face - near its edge only: wt_face)
@@ -607,6 +644,13 @@
                             float rough = sheet * smoothstep(1.4, 3.8, speed);      // (white only where it really runs fast: a pale veil over the whole sheet read as a mirror)
                             churn = max(churn, sheet * smoothstep(1.2, 3.5, speed) * mix(0.55, 1.0, sw_patch));
                             float wwhite = rough * smoothstep(0.30, 0.85, strands * 0.8 + 0.35 * smoothstep(0.3, 0.95, crest));
+                            // A CASCADE (2026-11-28, the owner at the stream's last drop into the river: "expect much
+                            // more foam"): water tumbling down a chute steeper than 1 in 3 is torn white nearly all
+                            // over - holes of dark water between, not white patches on a green sheet. It was drawn
+                            // milky pale green (the aerated body) with white only on the strands' tops.
+                            float cascade = sheet * smoothstep(0.28, 0.75, wt_sl);
+                            wwhite = max(wwhite, cascade * smoothstep(0.12, 0.5, strands * 0.65 + T * 0.45 + 0.15 * smoothstep(0.3, 0.95, crest)));
+                            churn = max(churn, cascade);
                             wt_riv_foam = max(wt_riv_foam, clamp(wwhite, 0.0, 1.0) * (0.65 + 0.35 * tongue));
                             wt_dbg3.y = wwhite;
                         }
@@ -761,7 +805,7 @@
                         aer = max(aer * (1.0 - 0.8 * boil_c), rim * 0.85);
                         wt_riv_foam = max(wt_riv_foam, riv_k * clamp(aer, 0.0, 1.0));
                         wt_riv_B = max(wt_riv_B, 0.30 * churn);           // (the river's white is gated by B)
-                        wt_aer = riv_k * churn * mix(0.45, 1.0, bk) * (1.0 - 0.6 * boil_c);
+                        wt_aer = max(wt_aer, riv_k * churn * mix(0.45, 1.0, bk) * (1.0 - 0.6 * boil_c));
                     }
                     // The white water round the piers and rocks: pillow, wake, trail, eddy spirals.
                     if (obs.foam > 0.0) wt_riv_foam = max(wt_riv_foam, riv_k * obs.foam * mix(0.55, 1.0, smoothstep(0.3, 0.8, T)));

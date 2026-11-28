@@ -97,11 +97,14 @@ void VulkanEngine::tick_water_spray(float dt) {
             // (2026-11-27, a WATERFALL - a fall over 1.2 m, its face near sheer: water_course.cpp - also
             //  breathes a veil of mist up its foot: puffs rising along the face, larger and a little longer
             //  lived, still faint)
-            const int nw = fall >= 1.2f ? count(0.8f * std::min(fall, 4.0f) * std::clamp(hw, 0.5f, 2.0f), dt) : 0;
+            // (2026-11-28, the owner at the stream's mouth: "expect much more foam there, not white fog" -
+            //  the veil stood as a white column up the face. Half as many puffs, fainter, kept low: the
+            //  foot's white is the water's own foam now - terrain_rm_main_water.glsl THE PLUNGE)
+            const int nw = fall >= 1.2f ? count(0.4f * std::min(fall, 4.0f) * std::clamp(hw, 0.5f, 2.0f), dt) : 0;
             for (int i = nw; i > 0; --i) {
                 const glm::vec2 q = b + n * rr(-0.7f, 0.7f) * hw + d * rr(-0.3f, 1.2f);
-                puff(glm::vec3(q.x, water_surface_y(q.x, q.y) + rr(0.1f, 0.6f) * fall, q.y),
-                     glm::vec3(d.x * 0.5f, rr(0.25f, 0.6f), d.y * 0.5f), rr(0.5f, 1.0f) * std::sqrt(std::min(fall, 4.0f)), rr(0.03f, 0.06f), rr(1.4f, 2.4f));
+                puff(glm::vec3(q.x, water_surface_y(q.x, q.y) + rr(0.05f, 0.3f) * fall, q.y),
+                     glm::vec3(d.x * 0.5f, rr(0.15f, 0.4f), d.y * 0.5f), rr(0.4f, 0.8f) * std::sqrt(std::min(fall, 4.0f)), rr(0.015f, 0.035f), rr(1.0f, 1.8f));
             }
         }
         // ---- the river's three rapids (water_level.glsl wl_profile: 0.31 m over 4 m and a jump, at 700, 1250
