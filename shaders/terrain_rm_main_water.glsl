@@ -51,7 +51,22 @@
         bool wt_in_stream = wt_stream_y > -1e8;
         WcAt wt_st;
         float wt_sl = 0.0;      // the stream's slope for its shading: a step's own, else smoothed across the points
-        if (wt_in_stream) { water_y = wt_stream_y; wt_st = wc_stream_at(wpos.xz); wt_sl = wt_st.drop > 0.01 ? wt_st.slope : wt_st.sslope; }
+        float wt_face = 0.0;    // how near a step's edge this is (1 at the edge, 0 from 3 m up the segment): the step's white water and its waterfall lie there, not over the whole pool above it
+        if (wt_in_stream) {
+            water_y = wt_stream_y; wt_st = wc_stream_at(wpos.xz);
+            wt_sl = wt_st.sslope;
+            // (a step's own steep slope only near its edge, at the segment's lower end - over the last 3 m,
+            //  from the smoothed one: it was the step's slope over the WHOLE segment, the level pool above
+            //  the fall included, so its foam, white and fast flow ended in a straight line where the
+            //  segment began)
+            if (wt_st.drop > 0.01) {
+                int k = clamp(int(wt_st.seg), 0, max(int(scene.stream_info.x + 0.5) - 2, 0));
+                float L = distance(scene.stream_pts[k].xy, scene.stream_pts[k + 1].xy);
+                float to_end = (1.0 - fract(wt_st.seg)) * L;
+                wt_face = 1.0 - smoothstep(0.4, 3.0, to_end);
+                wt_sl = mix(wt_st.sslope, wt_st.slope, wt_face);
+            }
+        }
         float wt_bed_y = water_only ? meshHeight(wpos.xz) : terrainM_lod(wpos.xz, t_water);
         float wt_depth = max(0.0, water_y - wt_bed_y);
         float wt_seak  = wt_sea_k(wpos.xz);
@@ -475,7 +490,13 @@
                     // width against its usual 7 m, and the steps of the stream.
                     float narrow = mix(clamp(7.0 / max(rv.w, 1.0), 0.5, 1.5), 1.0, wt_sk);
                     float vB = speed * narrow;
-                    wt_riv_speed = speed;
+                    // (for the cloudiness of fast water: the stream's speed from its SMOOTHED slope, and a soft
+                    //  rise in the boiling pool at a step's foot - `speed` above takes a step's own slope over the
+                    //  whole level pool above it, and the cloud then ended in a straight line where the segment did)
+                    if (wt_in_stream) {
+                        float ss = wt_st.sslope / sqrt(1.0 + wt_st.sslope * wt_st.sslope);
+                        wt_riv_speed = (min(0.75 + 3.0 * ss, 4.5) + 1.5 * wt_st.foot) * (1.0 - 0.5 * smoothstep(0.4, 1.0, wt_st.dist / max(wt_st.hw, 0.1)));
+                    } else wt_riv_speed = speed;
                     wt_riv_B = 0.25 * pow(clamp((vB - 0.9) / 2.2, 0.0, 1.0), 1.5) + 0.35 * smoothstep(0.15, 0.6, wt_sl) * wt_sk;      // (wt_sl is 0 off the stream)
                     // (2026-11-27: the river's B by its Froude number, not its speed alone - water at
                     //  1.5 - 2 m/s over a metre and more of depth runs smooth (Fr < 0.5); laced, its B
@@ -497,7 +518,7 @@
                     wt_riv_foam = riv_k * max(foam_s, foam_B) * (1.0 - wt_sw_dev);
                     // A step's face: white water all over, broken by the streak pattern.
                     if (wt_in_stream) {
-                        float fall = smoothstep(0.25, 0.9, wt_st.slope) * step(0.01, wt_st.drop);      // (a step's face)
+                        float fall = smoothstep(0.25, 0.9, wt_st.slope) * wt_face;      // (a step's face - near its edge only: wt_face)
                         // (strands of white running down the face, carried with the water like the
                         //  streaks, finer; between them the clear water shows)
                         float f0 = noise2(vec2(q0.x * 0.55, q0.y * 3.0) + 11.0) * 0.65 + noise2(vec2(q0.x * 1.3, q0.y * 6.5) + 3.0) * 0.35;
@@ -515,7 +536,7 @@
                         // running DOWN at the falling water's speed (sqrt(2 g h): 4 - 7 m/s), white where the
                         // water is torn to air, glassy darker strands between; aerated white over the whole
                         // pool where it lands (the mist over the foot: water_spray.cpp).
-                        float wfall = smoothstep(1.0, 1.8, wt_st.drop) * smoothstep(0.6, 1.6, wt_st.slope);
+                        float wfall = smoothstep(1.0, 1.8, wt_st.drop) * smoothstep(0.6, 1.6, wt_st.slope) * wt_face;
                         if (wfall > 0.0) {
                             float vf = 5.0;
                             float sy = wpos.y + wave_t * vf;
@@ -537,7 +558,7 @@
                         // white water that grows with the slope and the speed, broken by the streak
                         // pattern, and STANDING WAVES - short crests across the flow that stay where they
                         // are (fixed in the ground, not carried), white on their tops.
-                        float sheet = smoothstep(0.06, 0.20, wt_sl) * (1.0 - step(0.01, wt_st.drop));
+                        float sheet = smoothstep(0.06, 0.20, wt_sl) * (1.0 - wt_face);
                         if (sheet > 0.0) {
                             float along = wt_st.seg * 8.0;
                             // (2026-11-26: the crests were one even ruled grating - every 1.9 m, straight
