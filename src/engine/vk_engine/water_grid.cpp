@@ -38,7 +38,7 @@ void water_grid_set_active(bool on);     // (water_wet.cpp: the scene block's wa
 
 namespace {
 constexpr float kNear = 0.05f;           // (terrain_raymarch.frag wg_hit: keep the two the same)
-constexpr int   kCellPx = 8;             // grid cell, pixels
+constexpr int   kCellPx = 4;             // grid cell, pixels (2026-11-28: was 8 - the crests were flat facets between vertices 8 px apart, "blocky waves")
 constexpr int   kBorder = 2;             // stretched cells beyond the sides and the bottom
 struct Grid {
     VkImage        image = VK_NULL_HANDLE;

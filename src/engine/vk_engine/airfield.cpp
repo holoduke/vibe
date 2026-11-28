@@ -186,7 +186,7 @@ float af_draw_dist(const std::string& n) {
     static const char* kRoom[] = { "a_seat", "a_helmet", "a_desk", "a_locker", "a_locker_d",
                                    "a_leather", "a_leather_l", "a_book_r", "a_book_b", "a_crate", "a_rack", "a_bench", "a_toolchest", "a_pegboard",
                                    "a_drum", "a_screen", "a_screen_b", "a_map", "a_map2", "a_board", "a_console", "a_wood", "a_water",
-                                   "a_flag_g", "a_flag_b", "a_flag_w", "a_carpet", "a_carpet_b", "a_floor", "a_wall", "a_ceiling", "a_light", "a_orange" };
+                                   "a_flag_g", "a_flag_b", "a_flag_w", "a_carpet", "a_carpet_b", "a_floor", "a_wall", "a_ceiling", "a_light", "a_orange", "a_poster" };
     for (const char* k : kRoom) if (n == k) return 260.0f;                                               // what is in and round the rooms, small things
     return 0.0f;
 }
@@ -314,6 +314,9 @@ const AfMat kAfMats[] = {
     { "j_seat",     35, { 0.62f, 0.58f, 0.44f }, 0.45f, {}, false, false },
     { "j_metal",    -2, { 0.52f, 0.53f, 0.55f }, 1.0f, {}, false, false },
     { "a_lamp_y",   -1, { 1.0f, 0.80f, 0.2f }, 1.0f, { 3.0f, 2.2f, 0.20f }, true, false },
+    // (the award posters in the operations corridor: the screens sheet's bottom third, uv = the cell with v + 3 -
+    //  cube.frag maps it; self-lit like the station's posters, as bright by day)
+    { "a_poster",   36, { 0.62f, 0.62f, 0.62f }, 1.0f, {}, true, true },
 };
 void af_dress(game::LevelMesh& m, const std::string& name, glm::vec3 base) {
     const AfMat* mt = nullptr;

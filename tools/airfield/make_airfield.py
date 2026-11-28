@@ -851,12 +851,7 @@ def ops():
     F = OF; T = 0.3; R = OH + 0.9
     box(CONC, (OX0 - 0.4, OY0 - 0.4, -0.3), (OX1 + 0.4, OY1 + 0.4, F), col=True)
     NOGRASS.append((OX0 - 1.0, OY0 - 3.5, OX1 + 1.0, OY1 + 1.0))
-    # a canopy over the entrance, steps
-    box(CONC, (182.0, OY0 - 3.0, -0.2), (198.0, OY0, F - 0.02))
-    box(STEEL, (181.0, OY0 - 3.6, F + 3.0), (199.0, OY0, F + 3.25), col=True)
-    for xx in (181.4, 198.6): box(STEEL, (xx - 0.1, OY0 - 3.5, 0.0), (xx + 0.1, OY0 - 3.3, F + 3.0), col=True)
-    text(WHITE, 'OPERATIONS', 0.5, (190.0, OY0 - 3.62, F + 3.05), 'S', depth=0.02)
-    box(LIGHT, (186.0, OY0 - 2.5, F + 2.98), (194.0, OY0 - 1.5, F + 3.0)); LIGHTS.append((190.0, OY0 - 2.0, F + 2.6))
+    # the entrance (2026-11-28: a glass front, a wing of a canopy, light - entrance() below)
     # the outer walls: render, a window band 1.0 .. 2.6 (but the doors)
     def wall_x(y, x0, x1, inner, windows=True, doors=()):
         """A wall along X at y (from y - T/2 to y + T/2) with a window band and door openings."""
@@ -916,7 +911,8 @@ def ops():
                 box(WALL, (lo, a, F), (hi, b, F + 1.0)); box(WALL, (lo, a, F + 2.6), (hi, b, F + OH))
             else: box(WALL, (lo, a, F), (hi, b, F + OH))
     # outside walls (inner side: +1 = toward +Y / +X)
-    wall_x(OY0, OX0, OX1, 1, True, doors=((188.5, 191.5),))
+    wall_x(OY0, OX0, 182.0, 1, True)                    # (182 .. 198: the glass front - entrance())
+    wall_x(OY0, 198.0, OX1, 1, True)
     wall_x(OY1, OX0, OX1, -1, True, doors=((214.0, 215.4),))
     wall_y(OX0, OY0, OY1, 1, True, doors=((CORR0 + 0.3, CORR1 - 0.3),))
     wall_y(OX1, OY0, OY1, -1, False)
@@ -951,7 +947,7 @@ def ops():
                 if y1 - y0 < 4.0 and i % 4 == 2: LIGHTS_IN.append((cx, cy, F + OH - 0.4))
         if y1 - y0 >= 4.0: LIGHTS_IN.append(((x0 + x1) * 0.5, (y0 + y1) * 0.5, F + OH - 0.4))
     SHELTERS.append((OX0, OY0, OX1, OY1, R))
-    briefing(); planning(); ready_room(); ops_office(); lockers_room(); kit_store(); lobby()
+    briefing(); planning(); ready_room(); ops_office(); lockers_room(); kit_store(); lobby(); entrance(); corridor()
 
 
 def briefing():
@@ -1111,22 +1107,47 @@ def kit_store():
 
 
 def lobby():
+    """The lobby (x 182 .. 198, y 41 .. 50; 2026-11-28 made over): a curved white reception desk
+    with a light line along its foot and a ring of light over it, the base's screens on the east
+    wall, flags, a row of seats by the glass."""
     F = OF
-    box('a_wood', (191.5, 44.0, F), (196.5, 45.0, F + 1.05), col=True)
-    box(WHITE, (191.4, 43.9, F + 1.05), (196.6, 45.1, F + 1.1))
-    monitor(193.0, 44.6, F + 1.1, math.pi * 1.5); chair(193.5, 45.9, -math.pi * 0.5, F)
+    # the desk: an arc of white facing the door (centre (193.5, 45.6), 1.5 .. 2.05 m out, the south half)
+    cx, cy, r0, r1, n = 193.5, 45.6, 1.5, 2.05, 14
+    for k in range(n):
+        a0 = math.radians(-160.0 + 140.0 * k / n); a1 = math.radians(-160.0 + 140.0 * (k + 1) / n)
+        for (z0, z1, g, rin, rout) in ((F + 0.08, F + 1.02, WHITE, r0, r1 - 0.06), (F + 1.02, F + 1.08, 'a_desk', r0 - 0.05, r1 + 0.02), (F, F + 0.08, 'a_lamp_b', r0, r1 - 0.12)):
+            q = [(cx + rr * math.cos(a), cy + rr * math.sin(a)) for (rr, a) in ((rin, a0), (rout, a0), (rout, a1), (rin, a1))]
+            quad(g, (q[0][0], q[0][1], z1), (q[1][0], q[1][1], z1), (q[2][0], q[2][1], z1), (q[3][0], q[3][1], z1))          # top
+            quad(g, (q[1][0], q[1][1], z0), (q[2][0], q[2][1], z0), (q[2][0], q[2][1], z1), (q[1][0], q[1][1], z1))          # outer face
+            quad(g, (q[3][0], q[3][1], z0), (q[0][0], q[0][1], z0), (q[0][0], q[0][1], z1), (q[3][0], q[3][1], z1))          # inner face
+        p = [(cx + r * math.cos(a), cy + r * math.sin(a)) for (r, a) in ((r0, a0), (r1, a0), (r1, a1), (r0, a1))]
+        collide((min(x for x, _ in p), min(y for _, y in p), F), (max(x for x, _ in p), max(y for _, y in p), F + 1.08))
+    monitor(193.0, 45.0, F + 1.08, math.pi * 1.5); chair(193.5, 46.1, -math.pi * 0.5, F)
+    SEATS.append(('desk', 193.5, 46.1, F + 0.47, 0.0, -1.0))              # (the receptionist)
+    # a ring of light over it
+    for k in range(24):
+        a0, a1 = k * math.tau / 24, (k + 1) * math.tau / 24
+        rr0, rr1 = 2.3, 2.5
+        quad(LIGHT, (cx + rr1 * math.cos(a0), cy + rr1 * math.sin(a0), F + OH - 0.02), (cx + rr0 * math.cos(a0), cy + rr0 * math.sin(a0), F + OH - 0.02),
+             (cx + rr0 * math.cos(a1), cy + rr0 * math.sin(a1), F + OH - 0.02), (cx + rr1 * math.cos(a1), cy + rr1 * math.sin(a1), F + OH - 0.02))
+    # the base's screens on the east wall (facing west), framed in black, a light line under them
+    box(BLACK, (197.78, 42.2, F + 1.0), (197.84, 47.8, F + 2.75))
+    box('a_screen', (197.74, 42.3, F + 1.08), (197.78, 44.95, F + 2.67))
+    box('a_screen_b', (197.74, 45.05, F + 1.08), (197.78, 47.7, F + 2.67))
+    box('a_lamp_b', (197.7, 42.2, F + 0.9), (197.8, 47.8, F + 0.94))
     text(BLACK, 'WELCOME', 0.3, (190.0, CORR0 - 0.17, F + 2.4), 'S', depth=0.01)
-    for k in range(4):
-        x = 184.0 + k * 0.7
-        box('a_seat', (x - 0.3, 41.6, F + 0.44), (x + 0.3, 42.2, F + 0.5))
-        box('a_seat', (x - 0.3, 41.5, F + 0.5), (x + 0.3, 41.6, F + 0.95))
-        box(STEEL, (x - 0.02, 41.8, F), (x + 0.02, 42.0, F + 0.44))
-        SEATS.append(('wait', x, 41.95, F + 0.47, 0.0, 1.0))
-    SPOTS.append(('window', 186.0, 41.8, F, 0.0, -1.0))
+    for k in range(4):                       # seats by the glass: white shells on a steel bar
+        x = 184.0 + k * 0.75
+        box(WHITE, (x - 0.3, 42.0, F + 0.44), (x + 0.3, 42.6, F + 0.5))
+        box(WHITE, (x - 0.3, 41.9, F + 0.5), (x + 0.3, 42.0, F + 0.95))
+        SEATS.append(('wait', x, 42.35, F + 0.47, 0.0, 1.0))
+    box(STEEL, (183.6, 42.15, F), (186.7, 42.35, F + 0.42))
+    SPOTS.append(('window', 186.0, 42.2, F, 0.0, -1.0))
     for k in range(3):                       # flags in the lobby
         x = 195.0 + k * 0.8
         cyl(GALV, (x, 48.8, F), (x, 48.8, F + 2.5), 0.02, 6)
         quad2(('a_flag_g', 'a_flag_b', 'a_flag_w')[k], (x, 48.8, F + 2.45), (x, 48.8 - 0.01, F + 1.6), (x + 0.02, 48.2, F + 1.65), (x + 0.02, 48.2, F + 2.4))
+    SPOTS.append(('wall', 196.6, 45.0, F, 1.0, 0.0))        # (somebody at the screens)
     # the ways through the building: the front door, the corridor, the west door to the apron
     NODES.append(('o_front', 190.0, OY0 - 2.0, 0.0)); NODES.append(('o_lobby', 190.0, 46.0, F)); NODES.append(('o_cx', 190.0, 51.5, F))
     NODES.append(('o_cw', 158.0, 51.5, F)); NODES.append(('o_wdoor', OX0 - 1.2, 51.5, 0.0))
@@ -1135,6 +1156,117 @@ def lobby():
     LINKS.extend([('o_front', 'o_lobby'), ('o_lobby', 'o_cx'), ('o_cx', 'o_c186'), ('o_c186', 'o_c175'), ('o_c186', 'pl_door'), ('o_c175', 'o_c170'), ('o_c170', 'o_cw'), ('o_cw', 'o_wdoor'),
                   ('o_cx', 'o_c199'), ('o_c199', 'o_c205'), ('o_c205', 'o_c214'),
                   ('o_c175', 'rr_door'), ('o_c170', 'br_door'), ('o_c199', 'lk_door'), ('o_c205', 'oo_door')])
+
+
+def entrance():
+    """THE ENTRANCE (2026-11-28, the owner: "much much nicer and futuristic"): the front between
+    x 182 and 198 is glass from the floor to above the ceiling, in slim steel mullions, its doors two
+    glass leaves slid open; the doorway is framed by two upright lines of blue light under a white
+    header with the name in light; over it all a thin white wing of a canopy, deepest over the door,
+    its front edge a curve, blue light lines and down-lights under it; a raised plaza of polished
+    concrete with a lit step and two lines of guide lights to the door."""
+    F = OF; T = 0.3; R = OH + 0.9; y = OY0
+    # the glass front, the transom over the door, the render above
+    for (a, b) in ((182.0, 188.5), (191.5, 198.0)):
+        box(GLASS, (a, y - 0.03, F), (b, y + 0.03, F + OH + 0.5)); collide((a, y - T / 2, F), (b, y + T / 2, F + OH + 0.5))
+        m = max(1, int(round((b - a) / 1.6)))
+        for k in range(m + 1):
+            xx = a + (b - a) * k / m
+            box(STEEL, (xx - 0.03, y - 0.06, F), (xx + 0.03, y + 0.06, F + OH + 0.5))
+    box(GLASS, (188.5, y - 0.03, F + 2.75), (191.5, y + 0.03, F + OH + 0.5))
+    box('a_render', (182.0, y - T / 2, F + OH + 0.5), (198.0, y + T / 2, R))
+    box(STEEL, (182.0, y - 0.06, F - 0.01), (198.0, y + 0.06, F + 0.04))
+    # the doors: two glass leaves slid open behind the glass
+    box(GLASS, (187.0, y + 0.08, F), (188.55, y + 0.12, F + 2.7)); box(GLASS, (191.45, y + 0.08, F), (193.0, y + 0.12, F + 2.7))
+    # the doorway's frame: two upright lines of light, a white header with the name in light
+    for x0 in (188.25, 191.6):
+        box('a_lamp_b', (x0, y - 0.32, F), (x0 + 0.15, y - 0.06, F + 2.75))
+    box(WHITE, (187.7, y - 0.42, F + 2.75), (192.3, y - 0.02, F + 3.05))
+    box('a_lamp_b', (187.75, y - 0.43, F + 2.74), (192.25, y - 0.38, F + 2.77))
+    text(LIGHT, 'OPERATIONS', 0.24, (190.0, y - 0.43, F + 2.79), 'S', depth=0.02)
+    # the canopy: a wing from x 176 to 204, deepest (6.5 m) over the door, its front a curve,
+    # rising a little toward its edge; white over, white under with lines of light
+    xs = [176.0 + 28.0 * k / 28 for k in range(29)]
+    def depth(x): return 1.6 + 4.9 * (1.0 - ((x - 190.0) / 14.0) ** 2)
+    for k in range(28):
+        x0, x1 = xs[k], xs[k + 1]
+        d0, d1 = depth(x0), depth(x1)
+        zb, zt = F + 3.45, F + 3.62
+        lift0, lift1 = 0.05 * d0, 0.05 * d1
+        A, B_, C, D = (x0, y - 0.02), (x1, y - 0.02), (x1, y - d1), (x0, y - d0)
+        quad(WHITE, (A[0], A[1], zt), (D[0], D[1], zt + lift0), (C[0], C[1], zt + lift1), (B_[0], B_[1], zt))                    # top
+        quad(WHITE, (A[0], A[1], zb), (B_[0], B_[1], zb), (C[0], C[1], zb + lift1), (D[0], D[1], zb + lift0))                    # under
+        quad(WHITE, (D[0], D[1], zb + lift0), (C[0], C[1], zb + lift1), (C[0], C[1], zt + lift1), (D[0], D[1], zt + lift0))     # front edge
+        # two lines of blue light under it, following the front
+        for (o, wl) in ((0.45, 0.06), (1.4, 0.04)):
+            e0, e1 = max(d0 - o, 0.3), max(d1 - o, 0.3)
+            quad('a_lamp_b', (x0, y - e0 + wl, zb + 0.05 * e0 - 0.005), (x1, y - e1 + wl, zb + 0.05 * e1 - 0.005), (x1, y - e1, zb + 0.05 * e1 - 0.005), (x0, y - e0, zb + 0.05 * e0 - 0.005))
+    for (x, d) in ((184.0, 2.6), (190.0, 3.6), (196.0, 2.6), (187.0, 1.6), (193.0, 1.6)):
+        cyl(LIGHT, (x, y - d, F + 3.43), (x, y - d, F + 3.45), 0.16, 14)
+        LIGHTS.append((x, y - d, F + 3.1))
+    # the plaza: polished concrete raised to the floor, a lit step down to the apron, guide lights
+    box('a_conc_f', (175.0, y - 7.0, -0.2), (205.0, y, F - 0.01), col=True)
+    box('a_conc_f', (175.0, y - 8.0, -0.2), (205.0, y - 7.0, 0.5 * F), col=True)
+    box('a_lamp_b', (175.4, y - 7.04, 0.5 * F + 0.02), (204.6, y - 7.0, F - 0.03))
+    for k in range(9):
+        yy = y - 6.2 + k * 0.7
+        for xx in (188.3, 191.7):
+            box('a_lamp_w', (xx - 0.06, yy - 0.06, F - 0.012), (xx + 0.06, yy + 0.06, F - 0.004))
+    NOGRASS.append((174.0, y - 9.0, 206.0, y))
+    SPOTS.append(('terrace', 184.0, y - 4.0, F, 0.0, -1.0)); SPOTS.append(('terrace', 196.5, y - 3.2, F, 0.0, -1.0))
+
+
+def award_poster(i, x, y, z0, face, w=0.8):
+    """Award poster i (0..11) on the corridor wall: (x, y) its foot on the wall's face, z0 its lower
+    edge, face 'N' (looks +Y) or 'S' (looks -Y). The pictures are the screens sheet's bottom third
+    (tools/airfield/award/a00..a11.png, packed by tools/gasstation/make_poster_atlas.ps1: 6 x 2 cells
+    of 682.67 x 1024 from row 4096 of 6144); uv = that cell with v + 3 (cube.frag maps it).
+    A black frame, a small light bar over it."""
+    h = w * 1.5; e = 0.035; off = 0.018
+    col, row = i % 6, i // 6
+    u0, u1 = (col + 0.006) / 6.0, (col + 0.994) / 6.0
+    v0, v1 = 3.0 + (row * 1024 + 4) / 2048.0, 3.0 + ((row + 1) * 1024 - 4) / 2048.0
+    s = 1.0 if face == 'N' else -1.0
+    box(BLACK, (x - w / 2 - e, min(y, y + 0.014 * s), z0 - e), (x + w / 2 + e, max(y, y + 0.014 * s), z0 + h + e))
+    box(LIGHT, (x - w / 2, min(y, y + 0.09 * s), z0 + h + 0.14), (x + w / 2, max(y, y + 0.09 * s), z0 + h + 0.17))
+    if face == 'N':
+        a, b, c, d = (x + w / 2, y + off, z0), (x - w / 2, y + off, z0), (x - w / 2, y + off, z0 + h), (x + w / 2, y + off, z0 + h)
+    else:
+        a, b, c, d = (x - w / 2, y - off, z0), (x + w / 2, y - off, z0), (x + w / 2, y - off, z0 + h), (x - w / 2, y - off, z0 + h)
+    a, b, c, d = Vector(a), Vector(b), Vector(c), Vector(d)
+    n = (b - a).cross(d - a).normalized()
+    uv = [(u0, v1), (u1, v1), (u1, v0), (u0, v0)]
+    G.setdefault('a_poster', []).extend([(a, n, uv[0]), (b, n, uv[1]), (c, n, uv[2]), (a, n, uv[0]), (c, n, uv[2]), (d, n, uv[3])])
+
+
+def corridor():
+    """The corridor (x 150 .. 230, y 50 .. 53; 2026-11-28): lines of light along both edges of the
+    ceiling, and twelve award posters of the base's people between the doors - somebody stops now
+    and then to look at one."""
+    F = OF
+    for (y0, y1) in ((CORR0 + 0.15, CORR0 + 0.21), (CORR1 - 0.21, CORR1 - 0.15)):
+        box(LIGHT, (150.3, y0, F + OH - 0.10), (229.7, y1, F + OH - 0.05))
+    # the corridor's own faces of its two walls: white panels (they were the outside's board-marked
+    # concrete), a dark skirting and a low line of blue light - all of it round the doors
+    for (y, s, doors) in ((CORR0 + 0.15, 1.0, ((175.0, 176.2), (186.5, 193.5), (205.0, 206.2))),
+                          (CORR1 - 0.15, -1.0, ((168.0, 169.4), (186.0, 187.4), (199.0, 200.2), (214.0, 215.4)))):
+        y0, y1 = sorted((y, y + 0.008 * s)); k0, k1 = sorted((y, y + 0.02 * s)); l0, l1 = sorted((y + 0.02 * s, y + 0.03 * s))
+        xa = OX0 + 0.15
+        for (d0, d1) in list(doors) + [(OX1 - 0.15, OX1 - 0.15)]:
+            if d0 - xa > 0.01:
+                box(WALL, (xa, y0, F), (d0, y1, F + OH))
+                box(BLACK, (xa, k0, F), (d0, k1, F + 0.10))
+                box('a_lamp_b', (xa, l0, F + 0.10), (d0, l1, F + 0.13))
+            if d1 > d0:
+                box(WALL, (d0, y0, F + 2.3), (d1, y1, F + OH))
+            xa = d1
+    zp = F + 1.15
+    for (k, x) in enumerate((160.0, 166.5, 180.5, 199.0, 212.0, 222.0)):
+        award_poster(k, x, CORR0 + 0.15, zp, 'N')
+    for (k, x) in enumerate((158.0, 164.0, 176.0, 193.0, 207.0, 222.0)):
+        award_poster(6 + k, x, CORR1 - 0.15, zp, 'S')
+    for (x, y, fy) in ((166.5, CORR0 + 1.0, -1.0), (199.0, CORR0 + 1.0, -1.0), (176.0, CORR1 - 1.0, 1.0), (207.0, CORR1 - 1.0, 1.0)):
+        SPOTS.append(('wall', x, y, F, 0.0, fy))
 
 
 # ------------------------------------------------------------------ vehicles and things on the apron

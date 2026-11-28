@@ -253,6 +253,8 @@
         float wt_riv_k = 0.0;           // how much of this is the river's or the stream's running water
         float wt_riv_along = -1.0;      // metres down the river's course (its murk; -1: not the river)
         vec2  wt_riv_flow = vec2(0.0);  // the current here (m/s)
+        float wt_riv_speed = 0.0;       // its speed (m/s): fast water is churned - cloudier, its flow seen inside (2026-11-28)
+        float wt_sub = 0.5;             // the drifting cloud inside the water (0..1): streaks of silt and bubbles carried under the surface
         float wt_fine_var = 0.0;        // the stream's wavelets too small for a pixel: slope variance for the glint
         float wt_sk = wt_in_stream ? 1.0 : 0.0;     // how much of the stream's look (the confluence blends the two: wt_stream_share)
         float wt_conf_along = -1.0;     // (a stream pixel at the confluence: the river's metres down its course there, for its murk)
@@ -453,6 +455,15 @@
                     float s0 = noise2(vec2(q0.x * 0.08, q0.y * 0.45)) * 0.7 + noise2(vec2(q0.x * 0.21, q0.y * 1.1) + 5.0) * 0.3;
                     float s1 = noise2(vec2(q1.x * 0.08, q1.y * 0.45)) * 0.7 + noise2(vec2(q1.x * 0.21, q1.y * 1.1) + 5.0) * 0.3;
                     float T = s0 * w0 + s1 * w1;
+                    // (2026-11-28, the owner: "more visible that the water streams - not only on top, also inside"):
+                    // a second, slower layer of streaks under the surface - silt and bubbles carried at a little
+                    // over half the surface's drift, coarser and less drawn out - modulates what the body scatters
+                    {
+                        vec2 u0 = riv_frame + 0.6 * vec2(dot(o0, ax), dot(o0, ay)), u1 = riv_frame + 0.6 * vec2(dot(o1, ax), dot(o1, ay));
+                        float n0 = noise2(vec2(u0.x * 0.30, u0.y * 0.95) + 17.0) * 0.65 + noise2(vec2(u0.x * 0.9, u0.y * 2.2) + 31.0) * 0.35;
+                        float n1 = noise2(vec2(u1.x * 0.30, u1.y * 0.95) + 17.0) * 0.65 + noise2(vec2(u1.x * 0.9, u1.y * 2.2) + 31.0) * 0.35;
+                        wt_sub = n0 * w0 + n1 * w1;
+                    }
                     if (wo > 0.01) {        // (the confluence: the streaks in the other body's frame, blended)
                         vec2 g0 = frame_o + vec2(dot(o0, ax), dot(o0, ay)), g1 = frame_o + vec2(dot(o1, ax), dot(o1, ay));
                         float t0 = noise2(vec2(g0.x * 0.08, g0.y * 0.45)) * 0.7 + noise2(vec2(g0.x * 0.21, g0.y * 1.1) + 5.0) * 0.3;
@@ -464,6 +475,7 @@
                     // width against its usual 7 m, and the steps of the stream.
                     float narrow = mix(clamp(7.0 / max(rv.w, 1.0), 0.5, 1.5), 1.0, wt_sk);
                     float vB = speed * narrow;
+                    wt_riv_speed = speed;
                     wt_riv_B = 0.25 * pow(clamp((vB - 0.9) / 2.2, 0.0, 1.0), 1.5) + 0.35 * smoothstep(0.15, 0.6, wt_sl) * wt_sk;      // (wt_sl is 0 off the stream)
                     // (2026-11-27: the river's B by its Froude number, not its speed alone - water at
                     //  1.5 - 2 m/s over a metre and more of depth runs smooth (Fr < 0.5); laced, its B
@@ -1392,6 +1404,12 @@
         vec3  wt_alb = clamp(mix(scene.water_color.rgb, wt_murk.rgb, (wt_riv_k > 0.001 && (wt_in_stream || wt_riv_along >= 0.0)) ? wt_riv_k : 0.0) * mix(1.4, 2.5, max(wt_seak, wt_riv_k)), vec3(0.01), vec3(0.9));
         wt_alb = min(wt_alb * (1.0 + 4.5 * min(wt_riv_B, mix(1.0, 0.08, wt_sk)) * wt_riv_k), vec3(0.95));      // (the stream: its white water is drawn as froth; its body stays dark and clear)
         float wt_sig = mix(0.5, wt_murk.w, wt_riv_k) * (1.0 + 2.0 * min(wt_riv_B, mix(1.0, 0.08, wt_sk)));
+        // (fast water - the stream's too - is churned: cloudier, paler, less to see through, and the drifting
+        //  cloud inside it shows the current under the surface; slow water stays clear)
+        float wt_fast = smoothstep(0.5, 2.2, wt_riv_speed) * wt_riv_k;
+        wt_sig *= 1.0 + 2.2 * wt_fast;
+        wt_alb = mix(wt_alb, min(wt_alb * 1.5 + vec3(0.015, 0.025, 0.02), vec3(0.9)), 0.6 * wt_fast);
+        wt_alb *= 1.0 + (wt_sub - 0.5) * 0.9 * (0.3 + 0.7 * wt_fast) * wt_riv_k;
         // (tumbling water, wt_aer: the bubbles scatter - a pale green-white body you cannot see into,
         //  thick within ~0.3 m; the stream's too, though its plain fast water stays clear)
         wt_alb = mix(wt_alb, vec3(0.62, 0.70, 0.68), 0.75 * clamp(wt_aer, 0.0, 1.0));
@@ -1512,6 +1530,7 @@
             // at a 2 m depth, ~95 % by 6 m.
             float absorp = 0.5;
             absorp = mix(absorp, wt_murk.w, wt_riv_k) * (1.0 + 2.0 * wt_riv_B);      // (running water: its murk, thicker where it runs white)
+            absorp *= 1.0 + 2.2 * smoothstep(0.5, 2.2, wt_riv_speed) * wt_riv_k;      // (fast water: churned, cloudier)
 #else /* VIBE_WATER */
             // Two decoupled controls:
             //   trans_amt (Transparency slider) = master see-through

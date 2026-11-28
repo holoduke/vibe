@@ -482,8 +482,14 @@ void main() {
     if (vEmissive.a > 0.5) {
         vec3 e = vColor + vEmissive.rgb;
         // Self-lit textured mesh (stained glass): the texture is the light.
-        if (pc.grass_params.w < -0.5 && vTexParams.x > -0.5 && vTexParams.x < float(kTextureCount) - 0.5)
-            e = texture(u_albedo[int(vTexParams.x + 0.5)], vUv * vTexParams.z).rgb * vColor + vEmissive.rgb;
+        if (pc.grass_params.w < -0.5 && vTexParams.x > -0.5 && vTexParams.x < float(kTextureCount) - 0.5) {
+            vec2 tuv = vUv * vTexParams.z;
+            // (a poster on the slot-36 sheet, 4096 x 6144 since 2026-11-28: v 2..3 the station's, in its
+            //  top 4096 rows; v 3..4 the airfield's award posters, in the 2048 under them)
+            if (int(vTexParams.x + 0.5) == 36 && vUv.y > 1.5)
+                tuv = vec2(vUv.x, vUv.y < 3.0 ? (vUv.y - 2.0) * (4096.0 / 6144.0) : (4096.0 + (vUv.y - 3.0) * 2048.0) / 6144.0);
+            e = texture(u_albedo[int(vTexParams.x + 0.5)], tuv).rgb * vColor + vEmissive.rgb;
+        }
         // (The atlas is 4096 x 4096: the displays' pictures are its top 1152 rows; under them the
         //  service station's posters, which are sampled as they are by the line above - their
         //  uv is the cell itself with v + 2 to tell them from a display. tools/gasstation/make_poster_atlas.ps1.)
@@ -495,7 +501,7 @@ void main() {
             vec2  f  = clamp(vec2(vUv.x - id, vUv.y), 0.004, 0.996);
             float turn = floor((scene.water_params.w + id * 3.7) / 16.0);
             float cell = mod(id * 3.0 + floor(cs_hash(vec2(id, turn)) * 8.0), 8.0);
-            const vec2 kCells = vec2(4.0, 2.0 * 4096.0 / 1152.0);       // (two rows in the top 1152 of 4096)
+            const vec2 kCells = vec2(4.0, 2.0 * 6144.0 / 1152.0);       // (two rows in the top 1152 of 6144)
             vec2  cuv = (vec2(mod(cell, 4.0), floor(cell / 4.0)) + f) / kCells;
             e = textureGrad(u_albedo[36], cuv, dFdx(vUv) / kCells, dFdy(vUv) / kCells).rgb * vColor;
         }

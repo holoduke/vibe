@@ -164,15 +164,38 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
             const float dd = seg_dist(hit_pos, parts[k].a, parts[k].b) - parts[k].radius;
             if (dd < near_d) { near_d = dd; near_k = k; }
         }
+        // WHERE IT STRUCK (2026-11-28, the owner: "more realistic animation when you shoot them at
+        // various places of the body"): how the body goes down depends on what was hit -
+        //   head:  the body goes limp and drops where it stands - hardly a shove, the head snaps back;
+        //   chest: knocked back, the trunk taking most of it;
+        //   pelvis or legs: the legs are knocked out from under it (forward along the shot) and the
+        //          trunk pitches the other way - it folds and falls toward the shooter;
+        //   arm:   the arm is flung, the trunk twisted round by a push on the shoulder's side.
+        enum Region { Head, Chest, Legs, Arm } region =
+            near_k == 2 ? Head : (near_k >= 3 && near_k <= 6) ? Arm : (near_k == 0 || near_k >= 7) ? Legs : Chest;
+        const float shove = region == Head ? 0.2f : region == Chest ? 0.9f : region == Arm ? 0.45f : 0.35f;
         for (int k = 0; k < kCorpseParts; ++k)
-            physics_->ragdoll_impulse(c->rag, size_t(k), dir * (parts[k].mass * 0.7f * power), c->p0[k]);
+            physics_->ragdoll_impulse(c->rag, size_t(k), dir * (parts[k].mass * shove * power), c->p0[k]);
         // (a jolt, not a throw: 3.5 m/s for a limb, 2 m/s for the trunk - it was 7 and 5, and a body slid off)
-        const float knock = std::min(parts[near_k].mass * 3.5f, 60.0f) * power;
+        const float knock = std::min(parts[near_k].mass * (region == Head ? 2.5f : region == Arm ? 5.0f : 3.5f), 60.0f) * power;
         // (at the point the shot struck, brought onto the part: off its centre it spins it)
         const glm::vec3 ab = parts[near_k].b - parts[near_k].a;
         const float tt = glm::clamp(glm::dot(hit_pos - parts[near_k].a, ab) / std::max(glm::dot(ab, ab), 1e-8f), 0.0f, 1.0f);
         physics_->ragdoll_impulse(c->rag, size_t(near_k), dir * knock, parts[near_k].a + ab * tt);
-        log::infof("[ragdoll] hit on %s, power %.2f", kParts[near_k].bone, power);
+        const glm::vec3 flat = glm::length(glm::vec3(dir.x, 0.0f, dir.z)) > 1e-3f ? glm::normalize(glm::vec3(dir.x, 0.0f, dir.z)) : glm::vec3(0.0f, 0.0f, 1.0f);
+        if (region == Legs) {
+            // the feet go on the way the shot went, the trunk tips back toward the shooter and down
+            for (int k : { 7, 8, 9, 10 }) physics_->ragdoll_impulse(c->rag, size_t(k), flat * (parts[k].mass * 1.6f * power), c->p0[k]);
+            physics_->ragdoll_impulse(c->rag, 1, (-flat * 0.9f - glm::vec3(0.0f, 0.6f, 0.0f)) * (parts[1].mass * power), c->p0[1] + glm::vec3(0.0f, 0.25f, 0.0f));
+        } else if (region == Arm) {
+            // the shoulder on the side that was hit goes with the shot: the trunk turns
+            const glm::vec3 side = (parts[near_k].a - (parts[1].a + parts[1].b) * 0.5f);
+            physics_->ragdoll_impulse(c->rag, 1, flat * (parts[1].mass * 0.9f * power), c->p0[1] + glm::vec3(side.x, 0.2f, side.z));
+        } else if (region == Head) {
+            // the knees give: a little downward on the trunk, so it sinks rather than topples
+            physics_->ragdoll_impulse(c->rag, 1, glm::vec3(0.0f, -0.8f, 0.0f) * (parts[1].mass * power), c->p0[1]);
+        }
+        log::infof("[ragdoll] hit on %s (%s), power %.2f", kParts[near_k].bone, region == Head ? "head" : region == Chest ? "chest" : region == Legs ? "legs" : "arm", power);
     }
     c->age = 0.0f;
     c->went = c->fastest = 0.0f; c->told = false; c->pelvis_last = c->p0[0];
