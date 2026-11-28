@@ -117,7 +117,15 @@ At at(const Course& c, glm::vec2 wp) {
         const glm::vec2 d2v = (b2 - a2) / (std::max)(L2, 1e-4f);
         float sl2 = 0.0f;
         const float s2 = seg_surface(c, bk2, bu2, L2, glm::dot(wp - a2, glm::vec2(-d2v.y, d2v.x)), sl2);
-        if (bkey2 - bkey < 1.2f) r.surf = glm::mix(r.surf, s2, 0.5f - 0.5f * (bkey2 - bkey) / 1.2f);
+        if (bkey2 - bkey < 1.2f) {
+            const float w2 = 0.5f - 0.5f * (bkey2 - bkey) / 1.2f;
+            r.surf = glm::mix(r.surf, s2, w2);
+            // (the foam's terms too - the foot's churn, the slope's white water: they stopped on the
+            //  seam's straight line while the surface ran on; water_course.glsl, the same)
+            const At o = seg_at(c, wp, bk2, bu2, best);
+            r.foot = glm::mix(r.foot, o.foot, w2);
+            r.sslope = glm::mix(r.sslope, o.sslope, w2);
+        }
     }
     // (the bank between two reaches: only one that is not a neighbour - two segments meeting at a step
     //  differ by its drop too; the runner-up, or else the third. water_course.glsl, the same)

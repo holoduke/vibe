@@ -1310,7 +1310,9 @@ void main() {
 #endif
     // Resolve water vs terrain ordering for the rest of the shader.
     float t_water = -1.0;
-    if (t_water_plane > 0.0 && (t < 0.0 || t_water_plane < t)) {
+    // (not behind an object standing in the stream: the plane lies beyond it - obj_stop says so - and
+    //  the stream's search below must start at the object, not out there behind it)
+    if (t_water_plane > 0.0 && !obj_stream && (t < 0.0 || t_water_plane < t)) {
         t_water = t_water_plane;
     }
     // The eye UNDER the stream's surface (diving in one of its pools): the ray leaves the water
@@ -1409,7 +1411,7 @@ void main() {
     // (Also where the ray met the river's plane first: the stream's last metres run down into the
     //  river above its level, over a bed that is already under it - there the stream's surface is
     //  the one met first; without this it ended in a cut over the river's flat water.)
-    float t_wend = t_water > 0.0 ? t_water : (obj_stream ? t_obj_end : t);
+    float t_wend = obj_stream ? t_obj_end : (t_water > 0.0 ? t_water : t);
     if (wt_under_y > -1e8) { t_water = wt_under_t; wt_stream_y = wt_under_y; }      // (the eye under the stream's surface: found above, before the sky's pixels were let go)
     else if (t_wend > 0.0 && scene.stream_info.x > 1.5) {
         vec3 Pb = ro + rd * t_wend;

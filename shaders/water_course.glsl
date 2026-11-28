@@ -48,6 +48,20 @@ float wc_depth_pt(int k, int n) {
     return mix(mix(scene.stream_info.y, scene.stream_info.z, float(k) / float(max(n - 1, 1))), 0.38, sheet);
 }
 
+// The boiling pool at a step's foot along segment k at u (the first metres after a step; it fades out
+// before its segment ends: the next segment has none, and on a short one the churn, foam and cloud
+// stopped in a straight line - the owner's hard border below the fall). water_course.cpp seg_foot.
+float wc_seg_foot(int k, float u) {
+    if (k <= 0 || scene.stream_pts[k].w >= 0.0) return 0.0;
+    vec4 P0 = scene.stream_pts[k];
+    float L = distance(P0.xy, scene.stream_pts[k + 1].xy);
+    return exp(-u * L / 4.0) * smoothstep(0.0, 1.2, u * L) * min((scene.stream_pts[k - 1].z - P0.z) / 1.2, 1.0) * (1.0 - smoothstep(max(L - 2.5, 0.5), L, u * L));
+}
+// The course's slope round segment k at u (the steepest of it and its neighbours, along it).
+float wc_seg_sslope(int k, float u, int n) {
+    return mix(max(wc_seg_slope(k - 1, n), wc_seg_slope(k, n)), max(wc_seg_slope(k, n), wc_seg_slope(k + 1, n)), u);
+}
+
 // The surface along segment k at u for the point wp (the lip of a step wanders with wp's distance across)
 // - wc_stream_at's own rule, for the second segment it blends with at a seam.
 float wc_seg_surf(int k, float u, vec2 wp) {
@@ -149,8 +163,19 @@ WcAt wc_stream_at(vec2 wp) {
 #endif
     // (the foot fades out before its segment ends: the next segment has none, and on a short one the
     //  churn, foam and cloud stopped in a straight line - the owner's hard border below the fall)
-    if (bk > 0 && P0.w < 0.0) r.foot = exp(-bu * L / 4.0) * smoothstep(0.0, 1.2, bu * L) * min((scene.stream_pts[bk - 1].z - P0.z) / 1.2, 1.0) * (1.0 - smoothstep(max(L - 2.5, 0.5), L, bu * L));
-    r.sslope = mix(max(wc_seg_slope(bk - 1, n), wc_seg_slope(bk, n)), max(wc_seg_slope(bk, n), wc_seg_slope(bk + 1, n)), bu);
+    r.foot = wc_seg_foot(bk, bu);
+    r.sslope = wc_seg_sslope(bk, bu, n);
+#ifndef WC_NO_REACH
+    // (2026-11-28, the owner: "still a visible seam where the white foam stops". The surface was
+    //  blended across the seam, the foam's terms were not: the foot's churn and the slope's white
+    //  water belonged to the one segment holding the point and stopped on the straight line between
+    //  the regions. Now blended with the runner-up as the surface is. water_course.cpp at(), the same.)
+    if (reach_pick && bk2 >= 0 && bkey2 - bkey < 1.2) {
+        float w2 = 0.5 - 0.5 * (bkey2 - bkey) / 1.2;
+        r.foot = mix(r.foot, wc_seg_foot(bk2, bu2), w2);
+        r.sslope = mix(r.sslope, wc_seg_sslope(bk2, bu2, n), w2);
+    }
+#endif
     r.on = true;
     r.dist = sqrt(best);
     r.hw = mix(abs(P0.w), abs(P1.w), bu);
