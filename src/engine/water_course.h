@@ -49,6 +49,8 @@ struct At {
     float foot = 0.0f;                  // 0..1: in the boiling pool at the foot of a step
     float drop = 0.0f;                  // the height of the step this segment ends in (0: a run)
     float sslope = 0.0f;                // the runs' slope smoothed across the points (water_course.glsl WcAt.sslope)
+    float seam = 1e9f;                  // how far (in the reach key) the next segment's region begins (two reaches side by side)
+    float surf1 = 0.0f, surf2 = 0.0f;   // this segment's own surface and that one's, before the blend (carve: the bank between them)
 };
 At at(const Course& c, glm::vec2 wp);
 // How far from the centre line the stream's water can reach at A (its bank's foot + the bank up

@@ -133,3 +133,32 @@ TEST_CASE("the carve runs out into the land: no wall at its reach", "[water]") {
             }
         }
 }
+
+TEST_CASE("where the course doubles back, a bank stands between its two reaches", "[water]") {
+    // (2026-11-28, the owner's hard water borders: a level pool and, a few metres away, the stretch
+    //  after a hairpin bend 1.8 m lower met in a straight line, a sliver of water standing between)
+    wc::Course c;
+    // out along z = 0 (level, a pool at 51), a tight turn, back along z = 5.2 falling to 49.2
+    const glm::vec4 pts[] = { { 0, 0, 51.0f, 1.4f }, { 8, 0, 51.0f, 1.4f }, { 16, 0, 51.0f, 1.4f }, { 20, 2.6f, 51.0f, 1.4f },
+                              { 16, 5.2f, 50.4f, 1.4f }, { 8, 5.2f, 49.8f, 1.4f }, { 0, 5.2f, 49.2f, 1.4f } };
+    for (const glm::vec4& p : pts) c.pts.push_back(p);
+    c.box.push_back(glm::vec4(-40.0f, -40.0f, 60.0f, 45.0f));
+    c.ok = true;
+    int banks = 0;
+    for (float x = 1.0f; x <= 10.0f; x += 0.5f) {
+        // across the gap, where the two reaches' regions meet (the deeper one reaches further: not the
+        // geometric middle) - the point with the smallest seam
+        glm::vec2 p(x, 2.6f);
+        float sm = 1e9f;
+        for (float z = 0.5f; z <= 4.7f; z += 0.05f) { const wc::At Q = wc::at(c, glm::vec2(x, z)); if (Q.on && Q.seam < sm) { sm = Q.seam; p = glm::vec2(x, z); } }
+        const wc::At A = wc::at(c, p);
+        if (!A.on) continue;
+        const float g = wc::carve(c, 45.0f, p);                   // (land far under both: the carve alone decides)
+        REQUIRE(std::isfinite(g));
+        if (A.seam < 0.7f && std::abs(A.surf1 - A.surf2) > 0.6f) {
+            REQUIRE(g >= std::max(A.surf1, A.surf2) + 0.1f);        // a bank out of the higher water
+            ++banks;
+        }
+    }
+    REQUIRE(banks > 5);
+}

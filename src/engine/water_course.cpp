@@ -43,12 +43,14 @@ float seg_surface(const Course& c, int k, float u, float L, float lat, float& sl
     const float s0 = c.pts[size_t(k)].z, s1 = c.pts[size_t(k) + 1].z, drop = s0 - s1;
     if (c.pts[size_t(k) + 1].w < 0.0f && drop > 0.05f) {
         // (a real fall - over 1.2 m - drops nearly sheer: its face 0.3 x its height, at most 1 m; water_course.glsl the same)
-        const float fl = (std::min)(drop > 1.2f ? std::clamp(0.3f * drop, 0.45f, 1.0f) : std::clamp(drop * 0.5f, 0.4f, 2.0f), 0.6f * L);
+        const float fl = (std::min)(drop > 1.2f ? std::clamp(0.35f * drop, 0.6f, 1.3f) : std::clamp(drop * 0.5f, 0.4f, 2.0f), 0.6f * L);
         const float shift = 0.9f * (n1(lat * 0.9f + float(k) * 3.17f) - 0.5f) * 2.0f;
         const float a = (std::max)(L - fl - 0.9f + shift, 0.5f);
         const float t = std::clamp((u * L - a) / fl, 0.0f, 1.0f);
-        slope = drop * 6.0f * t * (1.0f - t) / fl;
-        return s0 - drop * t * t * (3.0f - 2.0f * t);
+        // (a real fall leaves its lip level and plunges - the free fall's arc; a small step: the S of a cascade.
+        //  Keep in step with water_course.glsl)
+        slope = drop > 1.2f ? drop * 2.0f * t / fl : drop * 6.0f * t * (1.0f - t) / fl;
+        return s0 - drop * (drop > 1.2f ? t * t : t * t * (3.0f - 2.0f * t));
     }
     slope = drop / (std::max)(L, 1e-3f);
     return s0 - drop * u;
@@ -77,6 +79,7 @@ At at(const Course& c, glm::vec2 wp) {
     float best = 1e18f, bkey = 1e18f;
     int bk = -1; float bu = 0.0f;
     float bkey2 = 1e18f, bu2 = 0.0f; int bk2 = -1;      // (the runner-up: blended with at the seam)
+    float bkey3 = 1e18f, bu3 = 0.0f; int bk3 = -1;      // (the third: the other reach across a bend, when the runner-up is this reach's next segment)
     // The segment that holds wp is the one wp lies DEEPEST inside the reach of (its distance less an
     // estimate of its reach), not merely the nearest (water_course.glsl wc_stream_at, keep in step):
     // where two segments' nearest regions met (a bend, the course doubling back) the nearest one's
@@ -98,21 +101,38 @@ At at(const Course& c, glm::vec2 wp) {
                                  1.18f * glm::mix(c.depth0, c.depth1, (float(k) + u) * inv_n) + 0.35f;
                 key = std::sqrt(d2) - ra;
             }
-            if (key < bkey) { bkey2 = bkey; bk2 = bk; bu2 = bu; bkey = key; best = d2; bk = k; bu = u; }
-            else if (key < bkey2) { bkey2 = key; bk2 = k; bu2 = u; }
+            if (key < bkey) { bkey3 = bkey2; bk3 = bk2; bu3 = bu2; bkey2 = bkey; bk2 = bk; bu2 = bu; bkey = key; best = d2; bk = k; bu = u; }
+            else if (key < bkey2) { bkey3 = bkey2; bk3 = bk2; bu3 = bu2; bkey2 = key; bk2 = k; bu2 = u; }
+            else if (key < bkey3) { bkey3 = key; bk3 = k; bu3 = u; }
         }
     }
     if (bk < 0 || best > kBoxPad * kBoxPad) return r;
     r = seg_at(c, wp, bk, bu, best);
     // (the seam: within 1.2 m of where the next segment's region begins the two surfaces are blended,
     //  half and half on the seam - one continuous surface; water_course.glsl wc_stream_at, the same)
-    if (reach_pick && bk2 >= 0 && bkey2 - bkey < 1.2f) {
+    r.surf1 = r.surf2 = r.surf;
+    if (reach_pick && bk2 >= 0 && bkey2 - bkey < 1.6f) {
         const glm::vec2 a2(c.pts[size_t(bk2)].x, c.pts[size_t(bk2)].y), b2(c.pts[size_t(bk2) + 1].x, c.pts[size_t(bk2) + 1].y);
         const float L2 = glm::distance(a2, b2);
         const glm::vec2 d2v = (b2 - a2) / (std::max)(L2, 1e-4f);
         float sl2 = 0.0f;
         const float s2 = seg_surface(c, bk2, bu2, L2, glm::dot(wp - a2, glm::vec2(-d2v.y, d2v.x)), sl2);
-        r.surf = glm::mix(r.surf, s2, 0.5f - 0.5f * (bkey2 - bkey) / 1.2f);
+        if (bkey2 - bkey < 1.2f) r.surf = glm::mix(r.surf, s2, 0.5f - 0.5f * (bkey2 - bkey) / 1.2f);
+    }
+    // (the bank between two reaches: only one that is not a neighbour - two segments meeting at a step
+    //  differ by its drop too; the runner-up, or else the third. water_course.glsl, the same)
+    if (reach_pick) {
+        const int ko = (bk2 >= 0 && std::abs(bk2 - bk) >= 3) ? bk2 : ((bk3 >= 0 && std::abs(bk3 - bk) >= 3) ? bk3 : -1);      // (three segments apart at least: an ordinary bend's inside touches the segment two on)
+        const float keyo = ko == bk2 ? bkey2 : bkey3;
+        if (ko >= 0 && keyo - bkey < 1.6f) {
+            const float uo = ko == bk2 ? bu2 : bu3;
+            const glm::vec2 ao(c.pts[size_t(ko)].x, c.pts[size_t(ko)].y), bo(c.pts[size_t(ko) + 1].x, c.pts[size_t(ko) + 1].y);
+            const float Lo = glm::distance(ao, bo);
+            const glm::vec2 dov = (bo - ao) / (std::max)(Lo, 1e-4f);
+            float slo = 0.0f;
+            r.seam = keyo - bkey;
+            r.surf2 = seg_surface(c, ko, uo, Lo, glm::dot(wp - ao, glm::vec2(-dov.y, dov.x)), slo);
+        }
     }
     return r;
 }
@@ -139,7 +159,8 @@ static At seg_at(const Course& c, glm::vec2 wp, int bk, float bu, float best) {
     r.sslope = glm::mix((std::max)(seg_slope(c, bk - 1), seg_slope(c, bk)), (std::max)(seg_slope(c, bk), seg_slope(c, bk + 1)), bu);
     r.half_w = glm::mix(std::abs(c.pts[size_t(bk)].w), std::abs(c.pts[size_t(bk) + 1].w), bu);
     // (the boiling pool at a step's foot: the first metres of the segment after a step)
-    if (bk > 0 && c.pts[size_t(bk)].w < 0.0f) r.foot = std::exp(-bu * L / 4.0f) * sstep(0.0f, 1.2f, bu * L) * (std::min)((c.pts[size_t(bk) - 1].z - c.pts[size_t(bk)].z) / 1.2f, 1.0f);
+    // (fading out before its segment ends - the next has none: no line where it stopped; water_course.glsl the same)
+    if (bk > 0 && c.pts[size_t(bk)].w < 0.0f) r.foot = std::exp(-bu * L / 4.0f) * sstep(0.0f, 1.2f, bu * L) * (std::min)((c.pts[size_t(bk) - 1].z - c.pts[size_t(bk)].z) / 1.2f, 1.0f) * (1.0f - sstep((std::max)(L - 2.5f, 0.5f), L, bu * L));
     r.depth = glm::mix(depth_pt(c, bk), depth_pt(c, bk + 1), bu);
     r.along = bcum + bu * L;
     r.dir = (b - a) / (std::max)(L, 1e-4f);
@@ -207,6 +228,12 @@ float carve(const Course& c, float h, glm::vec2 wp) {
         const float t = std::clamp(0.5f + 0.5f * (cap - h) / kr, 0.0f, 1.0f);
         r = glm::mix(cap, h, t) - kr * t * (1.0f - t);
     }
+    // THE BANK BETWEEN TWO REACHES (2026-11-28; water_course.glsl wc_stream_carve, the same): where the
+    // course doubles back and two reaches more than 35 cm apart in level lie side by side, a narrow
+    // bank just over the higher water - the two surfaces met in a straight line, a sliver of water
+    // standing between them
+    if (A.seam < 1.6f && std::abs(A.surf1 - A.surf2) > 0.35f)
+        r = (std::max)(r, glm::mix(r, (std::max)(A.surf1, A.surf2) + 0.2f, (1.0f - sstep(0.7f, 1.6f, A.seam)) * sstep(0.35f, 0.6f, std::abs(A.surf1 - A.surf2))));
     return glm::mix((std::max)(r, bank_lift(c, A, cap)), h, reach_fade(A.dist));
 }
 
