@@ -21,6 +21,13 @@ struct WcAt {
     float sslope;   // the run's slope smoothed across the points (for shading: no line where a pool meets a sheet)
     float seam;     // how far (in the reach key) the next segment's region begins: two reaches of the course side by side (a bend doubling back)
     float surf1, surf2;     // ... this segment's own surface and that one's, before they are blended (the bank between them: wc_stream_carve)
+    // THE PATTERNS' FRAME, smooth across the joints (2026-11-28, the owner's crease across the pool from the fall's
+    // foot - VIBE_RM_SKIP=134217728 showed it on a segment boundary): `seg` x 8 and `lat` belong to the segment that
+    // holds the point and jumped where that changed - the carried streaks and ripples were cut along a line. Here,
+    // within a few metres of each joint, the two segments' frames (each line carried on past the joint) and their
+    // directions are blended: fx metres down (8 a segment, as before), fy metres across, fdir the way it flows.
+    float fx, fy;
+    vec2  fdir;
 };
 
 // 1D value noise from an integer hash (water_course.cpp n1: the same bits).
@@ -107,7 +114,7 @@ float wc_seg_surf(int k, float u, vec2 wp) {
 WcAt wc_stream_at(vec2 wp) {
     WcAt r;
     r.on = false; r.dist = 1e9; r.surf = 0.0; r.hw = 0.0; r.depth = 0.0; r.slope = 0.0; r.f = 0.0; r.dir = vec2(1.0, 0.0);
-    r.lat = 0.0; r.seg = 0.0; r.foot = 0.0; r.drop = 0.0; r.sslope = 0.0; r.seam = 1e9; r.surf1 = 0.0; r.surf2 = 0.0;
+    r.lat = 0.0; r.seg = 0.0; r.foot = 0.0; r.drop = 0.0; r.sslope = 0.0; r.seam = 1e9; r.surf1 = 0.0; r.surf2 = 0.0; r.fx = 0.0; r.fy = 0.0; r.fdir = vec2(1.0, 0.0);
     int n = int(scene.stream_info.x + 0.5);
     if (n < 2) return r;
     float best = 1e18, bu = 0.0, bkey = 1e18;
@@ -172,7 +179,9 @@ WcAt wc_stream_at(vec2 wp) {
 #ifndef WC_NO_REACH
     if (reach_pick && bk2 >= 0 && bkey2 - bkey < 1.6) {
         float s2 = wc_seg_surf(bk2, bu2, wp);
-        if (bkey2 - bkey < 1.2) r.surf = mix(r.surf, s2, 0.5 - 0.5 * (bkey2 - bkey) / 1.2);
+        // (2026-11-28: smoothstep, not linear - a linear weight left a kink in the surface's slope at the blend's two
+        //  ends and the light showed it as a line across the pool, the owner's crease from the fall's foot)
+        if (bkey2 - bkey < 1.2) r.surf = mix(r.surf, s2, 0.5 - 0.5 * smoothstep(0.0, 1.2, bkey2 - bkey));
     }
     // (the bank between two reaches: only one that is not a neighbour - two segments meeting at a step
     //  differ by its drop too; the runner-up, or else the third)
@@ -192,7 +201,7 @@ WcAt wc_stream_at(vec2 wp) {
     //  water belonged to the one segment holding the point and stopped on the straight line between
     //  the regions. Now blended with the runner-up as the surface is. water_course.cpp at(), the same.)
     if (reach_pick && bk2 >= 0 && bkey2 - bkey < 1.2) {
-        float w2 = 0.5 - 0.5 * (bkey2 - bkey) / 1.2;
+        float w2 = 0.5 - 0.5 * smoothstep(0.0, 1.2, bkey2 - bkey);
         r.foot = mix(r.foot, wc_seg_foot(bk2, bu2), w2);
         r.sslope = mix(r.sslope, wc_seg_sslope(bk2, bu2, n), w2);
     }
@@ -203,6 +212,23 @@ WcAt wc_stream_at(vec2 wp) {
     r.seg = float(bk) + bu;
     r.f = r.seg / float(max(n - 1, 1));
     r.depth = mix(wc_depth_pt(bk, n), wc_depth_pt(bk + 1, n), bu);
+    // the patterns' frame (see the struct): the joint nearer the point, the segments a (before it) and b (after)
+    {
+        r.fx = r.seg * 8.0; r.fy = r.lat; r.fdir = r.dir;
+        const int ja = bu < 0.5 ? bk - 1 : bk;
+        if (ja >= 0 && ja + 2 < n) {
+            const vec2 A0 = scene.stream_pts[ja].xy, J = scene.stream_pts[ja + 1].xy, B1 = scene.stream_pts[ja + 2].xy;
+            const float La = max(distance(A0, J), 1e-3), Lb = max(distance(J, B1), 1e-3);
+            const vec2 da = (J - A0) / La, db = (B1 - J) / Lb;
+            const vec2 bis = normalize(da + db + vec2(1e-5, 0.0));
+            const float R = min(4.0, 0.45 * min(La, Lb));
+            const float w = smoothstep(-R, R, dot(wp - J, bis));
+            const float xa = (float(ja) + dot(wp - A0, da) / La) * 8.0, xb = (float(ja + 1) + dot(wp - J, db) / Lb) * 8.0;      // (each line carried on past the joint)
+            const float ya = dot(wp - A0, vec2(-da.y, da.x)), yb = dot(wp - J, vec2(-db.y, db.x));
+            r.fx = mix(xa, xb, w); r.fy = mix(ya, yb, w);
+            r.fdir = normalize(mix(da, db, w) + vec2(1e-5, 0.0));
+        }
+    }
     return r;
 }
 

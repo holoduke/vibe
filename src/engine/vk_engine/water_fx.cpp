@@ -421,7 +421,7 @@ float stream_relief(glm::vec2 p, const wc::At& A) {
     const float U = std::min(0.75f + 3.0f * sn, 4.5f);
     const float hv = U * U / 19.62f;
     const float lam = std::clamp(6.2832f * U * U / 9.81f, 0.6f, 4.0f);
-    const glm::vec2 fd = A.dir, ac(-fd.y, fd.x);
+    const glm::vec2 fd = A.fdir, ac(-fd.y, fd.x);      // (smooth across the segments' joints - water_relief.glsl, the same)
     const float S0 = A.surf;
     float h = 0.0f, gl = 1e9f, gr = 1e9f;
     for (const glm::vec4& P : g_river_piers) {

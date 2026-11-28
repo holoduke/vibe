@@ -32,7 +32,7 @@ float wr_relief(vec2 p, WcAt A, bool with_solver) {
     float U = min(0.75 + 3.0 * sn, 4.5);
     float hv = U * U / 19.62;
     float lam = clamp(6.2832 * U * U / 9.81, 0.6, 4.0);
-    vec2 fd = A.dir, ac = vec2(-fd.y, fd.x);
+    vec2 fd = A.fdir, ac = vec2(-fd.y, fd.x);      // (the flow's way smooth across the segments' joints: A.dir jumped there and the stones' humps and wakes turned with it - a line across the pool, 2026-11-28)
     float S0 = A.surf;
     float h = 0.0;
     float gl = 1e9, gr = 1e9;      // the free water to the left and right of p between stones standing out

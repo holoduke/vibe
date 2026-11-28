@@ -127,7 +127,7 @@ At at(const Course& c, glm::vec2 wp) {
         float sl2 = 0.0f;
         const float s2 = seg_surface(c, bk2, bu2, L2, glm::dot(wp - a2, glm::vec2(-d2v.y, d2v.x)), sl2);
         if (bkey2 - bkey < 1.2f) {
-            const float w2 = 0.5f - 0.5f * (bkey2 - bkey) / 1.2f;
+            const float w2 = 0.5f - 0.5f * sstep(0.0f, 1.2f, bkey2 - bkey);      // (smoothstep: no kink in the slope at the blend's ends - water_course.glsl)
             r.surf = glm::mix(r.surf, s2, w2);
             // (the foam's terms too - the foot's churn, the slope's white water: they stopped on the
             //  seam's straight line while the surface ran on; water_course.glsl, the same)
@@ -149,6 +149,21 @@ At at(const Course& c, glm::vec2 wp) {
             float slo = 0.0f;
             r.seam = keyo - bkey;
             r.surf2 = seg_surface(c, ko, uo, Lo, glm::dot(wp - ao, glm::vec2(-dov.y, dov.x)), slo);
+        }
+    }
+    // the way it flows, smooth across the joint nearer the point (water_course.glsl WcAt.fdir, the same rule)
+    r.fdir = r.dir;
+    {
+        const int ja = bu < 0.5f ? bk - 1 : bk;
+        const int n = int(c.pts.size());
+        if (ja >= 0 && ja + 2 < n) {
+            const glm::vec2 A0(c.pts[size_t(ja)]), J(c.pts[size_t(ja) + 1]), B1(c.pts[size_t(ja) + 2]);
+            const float La = (std::max)(glm::distance(A0, J), 1e-3f), Lb = (std::max)(glm::distance(J, B1), 1e-3f);
+            const glm::vec2 da = (J - A0) / La, db = (B1 - J) / Lb;
+            const glm::vec2 bis = glm::normalize(da + db + glm::vec2(1e-5f, 0.0f));
+            const float R = (std::min)(4.0f, 0.45f * (std::min)(La, Lb));
+            const float w = sstep(-R, R, glm::dot(wp - J, bis));
+            r.fdir = glm::normalize(glm::mix(da, db, w) + glm::vec2(1e-5f, 0.0f));
         }
     }
     return r;

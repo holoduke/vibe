@@ -278,8 +278,9 @@
         {
             float riv_along = 0.0;
             vec2  riv_frame = vec2(0.0);     // metres down the course and across it: the frame the patterns are laid in (wt_river)
-            vec4 rv = wt_in_stream ? vec4(wt_st.dir, wt_st.dist, wt_st.hw) : wt_river(wpos.xz, riv_along, riv_frame);
-            if (wt_in_stream) riv_frame = vec2(wt_st.seg * 8.0, wt_st.lat);      // (the stream: its segments are about 8 m)
+            // (the stream: its frame smooth across the segments' joints - water_course.glsl fx, fy, fdir; 8 m a segment)
+            vec4 rv = wt_in_stream ? vec4(wt_st.fdir, wt_st.dist, wt_st.hw) : wt_river(wpos.xz, riv_along, riv_frame);
+            if (wt_in_stream) riv_frame = vec2(wt_st.fx, wt_st.fy);
             // THE CONFLUENCE (terrain_rm_water.glsl wt_stream_share): near the stream's mouth the OTHER
             // body's current, speed and pattern frame are worked out too and blended in by its share
             // (wo) - the stream's water runs on into the river as a plume, the river's look reaches a
@@ -1506,7 +1507,9 @@
                 Po4.xyz += ro * Po4.w;
                 vec3  Po = Po4.xyz / Po4.w;
                 float to = distance(Po, ro);
-                if (to > t_water + 0.01 && Po.y > terrain_y - 0.1) { wt_ob_t = to - t_water; wt_ob_d = max(wpos.y - Po.y, 0.0); }
+                // (not the player's own body and gun, within a couple of metres of the eye: swimming, the cut-out
+                //  drew a grid of dots over them - the water over them is drawn as it is)
+                if (to > t_water + 0.01 && to > 2.5 && Po.y > terrain_y - 0.1) { wt_ob_t = to - t_water; wt_ob_d = max(wpos.y - Po.y, 0.0); }
             }
         }
 #endif
