@@ -42,15 +42,24 @@ float n1(float x) {
 float seg_surface(const Course& c, int k, float u, float L, float lat, float& slope) {
     const float s0 = c.pts[size_t(k)].z, s1 = c.pts[size_t(k) + 1].z, drop = s0 - s1;
     if (c.pts[size_t(k) + 1].w < 0.0f && drop > 0.05f) {
-        // (a real fall - over 1.2 m - drops nearly sheer: its face 0.3 x its height, at most 1 m; water_course.glsl the same)
-        const float fl = (std::min)(drop > 1.2f ? std::clamp(0.35f * drop, 0.6f, 1.3f) : std::clamp(drop * 0.5f, 0.4f, 2.0f), 0.6f * L);
-        const float shift = 0.9f * (n1(lat * 0.9f + float(k) * 3.17f) - 0.5f) * 2.0f;
-        const float a = (std::max)(L - fl - 0.9f + shift, 0.5f);
+        // (a real fall - over 1.2 m - drops nearly sheer: its face 0.35 x its height, 0.6 - 1.3 m.
+        //  2026-11-28: its lip set back in the middle - a horseshoe -, wandering at two sizes, the
+        //  water arcing out further in some tongues; the face easing into the pool. water_course.glsl
+        //  wc_fall_lip / wc_fall_shape, keep in step)
+        float fl = (std::min)(drop > 1.2f ? std::clamp(0.35f * drop, 0.6f, 1.3f) : std::clamp(drop * 0.5f, 0.4f, 2.0f), 0.6f * L);
+        fl *= glm::mix(0.75f, 1.3f, n1(lat * 1.4f + float(k) * 5.3f));
+        fl = (std::min)(fl, 0.6f * L);
+        const float shift = 1.3f * (n1(lat * 0.6f + float(k) * 3.17f) - 0.5f) * 2.0f + 0.45f * (n1(lat * 1.9f + float(k) * 7.1f) - 0.5f) * 2.0f;
+        const float x = std::clamp(lat / (std::max)(std::abs(c.pts[size_t(k) + 1].w), 0.5f), -1.0f, 1.0f);
+        const float hs = (std::min)(0.25f * L, 0.5f + 0.3f * drop) * (1.0f - x * x);
+        const float a = std::clamp(L - fl - 0.9f + shift - hs, 0.5f, (std::max)(L - fl - 0.02f, 0.5f));
         const float t = std::clamp((u * L - a) / fl, 0.0f, 1.0f);
-        // (a real fall leaves its lip level and plunges - the free fall's arc; a small step: the S of a cascade.
-        //  Keep in step with water_course.glsl)
-        slope = drop > 1.2f ? drop * 2.0f * t / fl : drop * 6.0f * t * (1.0f - t) / fl;
-        return s0 - drop * (drop > 1.2f ? t * t : t * t * (3.0f - 2.0f * t));
+        if (drop > 1.2f) {
+            slope = drop * (3.2f * t - 1.8f * t * t) / fl;
+            return s0 - drop * t * t * (1.6f - 0.6f * t);
+        }
+        slope = drop * 6.0f * t * (1.0f - t) / fl;
+        return s0 - drop * t * t * (3.0f - 2.0f * t);
     }
     slope = drop / (std::max)(L, 1e-3f);
     return s0 - drop * u;

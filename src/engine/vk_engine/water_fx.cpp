@@ -393,14 +393,18 @@ void river_piers_stone_bridge(glm::vec3 a, glm::vec3 b, const std::function<floa
         if (ground(p.x, p.y) < water_level - 0.2f) river_pier_add(p, 0.5f * pier);
     }
 }
-// The (up to) 24 nearest the eye, for the scene block (scene_ubo.glsl river_piers); returns how many.
+// The (up to) kRiverPiers nearest the eye, for the scene block (scene_ubo.glsl river_piers); returns how
+// many. (Nearest by the distance less the stone's size a little: a boulder a few metres off beats a
+// pebble beside it whose wake nobody sees from here. Partial sort: only the first kRiverPiers ordered.)
 int river_piers_fill(glm::vec4* out, glm::vec3 eye) {
-    std::vector<glm::vec4> v = g_river_piers;
-    std::sort(v.begin(), v.end(), [&](const glm::vec4& A, const glm::vec4& B) {
-        return glm::distance(glm::vec2(A), glm::vec2(eye.x, eye.z)) < glm::distance(glm::vec2(B), glm::vec2(eye.x, eye.z)); });
-    const int n = int(std::min<size_t>(v.size(), 24));
-    for (int i = 0; i < 24; ++i) out[i] = i < n ? v[size_t(i)] : glm::vec4(0.0f);
-    return n;
+    static std::vector<glm::vec4> v;
+    v = g_river_piers;
+    const glm::vec2 e(eye.x, eye.z);
+    auto key = [&](const glm::vec4& A) { return glm::distance(glm::vec2(A), e) - 4.0f * A.z; };
+    const size_t n = std::min<size_t>(v.size(), size_t(kRiverPiers));
+    std::partial_sort(v.begin(), v.begin() + ptrdiff_t(n), v.end(), [&](const glm::vec4& A, const glm::vec4& B) { return key(A) < key(B); });
+    for (int i = 0; i < kRiverPiers; ++i) out[i] = size_t(i) < n ? v[size_t(i)] : glm::vec4(0.0f);
+    return int(n);
 }
 
 // The stream's surface in relief - the CPU twin of shaders/water_relief.glsl wr_relief (keep the two

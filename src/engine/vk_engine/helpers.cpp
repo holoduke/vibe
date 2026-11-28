@@ -64,7 +64,8 @@ static_assert(sizeof(PushConstants) == 256, "push constant layout");
 //     → 11664 (water_wet, water_grid: materials at the water, the sea's grid, water_wet.cpp).
 //     → 13072 (stream_box[8] -> [16], stream_pts[64] -> [128]: a longer stream with tighter bends).
 //     → 13136 (hw_jn[4] -> [8]: two junctions, the castle lane's and the airfield's mouth).
-static_assert(sizeof(SceneUBO) == 13152, "scene ubo layout");      // (+16: car_flex, 2026-11-27)
+//     → 13536 (river_piers[24] -> [48]: the small boulders in the water part the current too).
+static_assert(sizeof(SceneUBO) == 13536, "scene ubo layout");      // (+16: car_flex, 2026-11-27)
 
 RtFuncs g_rt;
 

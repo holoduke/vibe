@@ -588,6 +588,29 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
         //  sky's reflection round every stone; a pillow of U^2 / 2g (5 cm at 1 m/s) over half a metre is ~0.1.
         //  It no longer ends in a step a quarter of the radius inside the circle, either.)
         o.slope += (d / max(r, 1e-3)) * (pillow * min(0.10 * U, 0.25));
+        // THE COLLAR (2026-11-28, the owner: "the water must stream round the rocks, small ones too -
+        // foam must also go round it"): the water that meets a stone wraps round it, and the froth it
+        // whips up rides round its sides with it - a broken band hugging the stone from the front,
+        // round both flanks, into the lee. Its pattern drifts round the stone at the speed the water
+        // runs along a cylinder's side (2 U sin of the angle from the front), so it visibly flows
+        // round; thin at the glassy pillow in front, fullest on the flanks; stronger the faster the
+        // current, some even in slow water. Inside the circle it runs on under the stone (a rock is
+        // seldom round: the band reaches its real edge, the stone hides the rest).
+        {
+            float th = acos(clamp(-down / max(r, 1e-3), -1.0, 1.0));      // 0 at the front, pi in the lee
+            float cw = 0.07 + 0.08 * a + 0.05 * U;                         // the band's width out from the stone
+            float band = exp(-max(ring, 0.0) / cw) * smoothstep(-0.45 * a - 0.1, -0.05 * a, ring);
+            if (band > 0.01) {
+                float sa = th * a - (1.4 * U + 0.2) * t;                  // (along the stone's side, drifting round it)
+                float side = lat >= 0.0 ? 1.0 : -1.0;
+                float cn = noise2(vec2(sa * 3.2 + side * 17.0 + float(i) * 5.3, ring * 7.0)) * 0.65 + noise2(vec2(sa * 8.5 + side * 5.0, ring * 15.0 + float(i))) * 0.35;
+                float wrap = mix(0.3, 1.0, smoothstep(0.25, 1.3, th)) * (1.0 - 0.45 * smoothstep(2.4, 3.1, th));
+                float cvis = smoothstep(0.1, 0.6, speed) * mix(0.55, 1.0, smoothstep(0.8, 2.2, U));
+                o.foam = max(o.foam, band * wrap * smoothstep(0.32, 0.62, cn) * 0.75 * cvis);
+                // (the water wrapping round lifts a little where it runs fastest, on the flanks)
+                o.slope += (d / max(r, 1e-3)) * (band * sin(th) * 0.05 * min(U, 2.5));
+            }
+        }
         if (down > 0.0) {
             // The wake's white water dies within a few of the stone's own widths (it was 6 - 30 m
             // whatever the stone: in the stream, with a boulder every few metres, the trails and V

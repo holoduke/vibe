@@ -131,16 +131,22 @@ void VulkanEngine::rockf_poll() {
         R.all_dirty = true;
         // The rocks in the water part the current (water_fx.cpp river_piers: the water shader's
         // pillow, wake and eddies round each, and the CPU's flow).
-        for (const rockf::Inst& in : rockf::instances())
-            if (in.why == 8 || (in.why == 9 && in.lo.y < rt_.water_level - 0.05f)) {      // (a boulder at the edge with its feet in the river too)
+        for (const rockf::Inst& in : rockf::instances()) {
+            // (2026-11-28, the owner: "make sure the water streams round the rocks, small ones too":
+            //  any formation with its foot in the stream's water - the worn whalebacks by the bank, the
+            //  small stones of the scree - not only those placed AS stream rocks)
+            const float s_here = (in.why == 5 || in.why == 6) ? -1e9f : wc::stream_surface(glm::vec2(in.pos.x, in.pos.z), rt_.water_level);
+            const bool in_stream = s_here > -1e8f && in.lo.y < s_here - 0.05f;
+            if (in.why == 8 || (in.why == 9 && in.lo.y < rt_.water_level - 0.05f) || in_stream) {      // (a boulder at the edge with its feet in the river too)
                 // (a stone in the stream whose top lies under the water: a round stone the water runs
                 //  over - its top goes with it; rock_formations.cpp place_stream_boulders)
                 // (2026-11-27: or the river's level - the rapids' ledges lie under it: rock_formations.cpp place_rapid_ledges)
                 const float ss = std::max(wc::stream_surface(glm::vec2(in.pos.x, in.pos.z), rt_.water_level),
                                           in.why == 8 ? rt_.water_level + water_level_off(in.pos.x, in.pos.z) : -1e9f);
                 river_pier_add(glm::vec2(in.pos.x, in.pos.z), 0.75f * 0.5f * std::max(in.hi.x - in.lo.x, in.hi.z - in.lo.z),
-                               (in.why == 8 && ss > -1e8f && in.hi.y < ss) ? in.hi.y : 1e5f);
+                               ((in.why == 8 || in_stream) && ss > -1e8f && in.hi.y < ss) ? in.hi.y : 1e5f);
             }
+        }
     }
     // The cliff walls round the camera (rock_cliffs.cpp): their slots follow the fixed formations.
     // (made on a worker: the Env it gets copies the world's boxes round the cell - world_.aabbs

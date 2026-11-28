@@ -516,6 +516,37 @@
                     foam_B = mix(foam_B, smoothstep(0.58, 0.85, T) * clamp(wt_riv_B * 2.5, 0.0, 1.0), wt_sk);
                     wt_dbg3 = RMDBG(67108864) ? vec3(fract(q0.x * 0.08), fract(q0.y * 0.45), T) : vec3(foam_B, wt_in_stream ? 0.15 : 0.0, foam_s);
                     wt_riv_foam = riv_k * max(foam_s, foam_B) * (1.0 - wt_sw_dev);
+                    // FLOW LINES (2026-11-28, the owner: "more streaks in fast pacing water so the movement
+                    // becomes nicer", as the reference game): fast water draws out the bubbles and the
+                    // froth on it into long thin threads along the current, and its surface is grooved
+                    // along them - the reflections streak too. A ridged noise stretched 9 : 1 along the
+                    // course's frame, carried in the same two phases as the streaks above, broken into
+                    // lengths by a coarser one; from 1 m/s up, full by 2.8. The threads are a few
+                    // centimetres wide: they fade where a pixel grows past them (no shimmer far off),
+                    // the grooves a little later.
+                    {
+                        float fsp = smoothstep(0.9, 2.8, max(wt_riv_speed, speed)) * riv_k * (1.0 - wt_calm) * (1.0 - 0.6 * wt_glass) * (1.0 - wt_sw_dev);
+                        float lpx = max(t_water, 0.05) * 2.0 * scene.viewport.w;      // ~metres per pixel
+                        float lfin = 1.0 - smoothstep(0.035, 0.10, lpx), lgrv = 1.0 - smoothstep(0.06, 0.18, lpx);
+                        if (fsp * lgrv > 0.01) {
+                            vec3  r0 = noised(vec2(q0.x * 0.38, q0.y * 3.4) + 41.0), r1 = noised(vec2(q1.x * 0.38, q1.y * 3.4) + 41.0);
+                            float l0 = 1.0 - abs(2.0 * r0.x - 1.0), l1 = 1.0 - abs(2.0 * r1.x - 1.0);
+                            float p0 = pow(l0, 7.0), p1 = pow(l1, 7.0);
+                            // (a second, finer set at another slant across: the threads cross and merge)
+                            vec3  e0 = noised(vec2(q0.x * 0.7 + q0.y * 0.9, q0.y * 7.5) + 63.0), e1 = noised(vec2(q1.x * 0.7 + q1.y * 0.9, q1.y * 7.5) + 63.0);
+                            float m0 = pow(1.0 - abs(2.0 * e0.x - 1.0), 9.0), m1 = pow(1.0 - abs(2.0 * e1.x - 1.0), 9.0);
+                            float brk = smoothstep(0.35, 0.75, noise2(vec2(q0.x * 0.10, q0.y * 0.55) + 53.0) * w0 + noise2(vec2(q1.x * 0.10, q1.y * 0.55) + 53.0) * w1);
+                            float lines = (max(p0, 0.6 * m0) * w0 + max(p1, 0.6 * m1) * w1) * mix(0.35, 1.0, brk);
+                            wt_riv_foam = max(wt_riv_foam, lines * fsp * lfin * 0.5 * (1.0 - 0.4 * wt_glass));
+                            // the grooves: height 2.5 cm x the line; its slope across the flow (d/dq.y),
+                            // laid on the normal along the course's across direction
+                            float d0 = 7.0 * pow(l0, 6.0) * (-sign(2.0 * r0.x - 1.0) * 2.0) * r0.z * 3.4;
+                            float d1 = 7.0 * pow(l1, 6.0) * (-sign(2.0 * r1.x - 1.0) * 2.0) * r1.z * 3.4;
+                            float dh = (d0 * w0 + d1 * w1) * 0.025 * fsp * lgrv * mix(0.5, 1.0, brk);
+                            vec2  g = ay * dh;
+                            wnor = normalize(vec3(wnor.x - g.x, wnor.y, wnor.z - g.y));
+                        }
+                    }
                     // A step's face: white water all over, broken by the streak pattern.
                     if (wt_in_stream) {
                         float fall = smoothstep(0.25, 0.9, wt_st.slope) * wt_face;      // (a step's face - near its edge only: wt_face)
@@ -1410,6 +1441,31 @@
         // T = exp(-depth * absorption) so deep water still hides
         // the bottom while shallow water reads transparent.
         vec3 baseTint = shallow;     // current shore-blended water colour
+        // AN OBJECT UNDER THE SURFACE (2026-11-28, the owner: "nothing visible of rocks under water - you
+        // would expect some transparency, depending on the pace of the water", and "a nicer blending
+        // between the water level and the rock"). The rock is drawn AFTER the water (castle_mesh.cpp;
+        // the depth test hides what the water covers) and its colour is not to be had here, so the water
+        // is made STOCHASTICALLY transparent over it: drawn in a share of the pixels equal to its opacity
+        // along the path to the rock (the same grey extinction as the bed's - thicker in fast, churned,
+        // white water), the rest discarded so the rock itself shows there; the temporal filter averages
+        // the two. The drawn pixels carry the water without the rock, divided by that share, so the
+        // average is the water's light plus the rock through it. At the waterline the path is short:
+        // the water fades into the rock instead of meeting it in a line. wt_ob_t: the path through the
+        // water to the object (-1: none behind), wt_ob_d its point's depth under the surface, wt_ob_T
+        // what comes through.
+        float wt_ob_t = -1.0, wt_ob_d = 0.0, wt_ob_T = 0.0;
+#if defined(VIBE_WATER_PASS)
+        if (pc.emissive.x < 0.0 && !cam_under) {
+            float zo = texelFetch(u_prepass_depth, ivec2(gl_FragCoord.xy), 0).r;
+            if (zo < 0.99999) {
+                vec4 Po4 = mix(vWNear, vWFar, zo);
+                Po4.xyz += ro * Po4.w;
+                vec3  Po = Po4.xyz / Po4.w;
+                float to = distance(Po, ro);
+                if (to > t_water + 0.01 && Po.y > terrain_y - 0.1) { wt_ob_t = to - t_water; wt_ob_d = max(wpos.y - Po.y, 0.0); }
+            }
+        }
+#endif
 #ifndef VIBE_WATER
         // THE WATER'S OWN COLOUR, the reference game's way (survey WATER_FULL.md 3.6 - 3.8): light
         // scattered back out of the water body, with GREY extinction - the hue is one scattering
@@ -1437,6 +1493,7 @@
         wt_sig *= 1.0 + 12.0 * clamp(wt_aer, 0.0, 1.0);
         vec3  wt_refr = refract(rd, wnor, 1.0 / 1.33);
         float wt_d = (dot(wt_refr, wt_refr) > 1e-6) ? depth_clean / max(-wt_refr.y, 0.15) : depth_clean;
+        if (wt_ob_t > 0.0) wt_d = min(wt_d, wt_ob_t);      // (an object in the water: the light goes no further than it)
         // REFRACTION, the reference's rule (WATER_FULL 3.6): only the DETAIL slopes bend the view
         // into the water - the tilt of the normal against the swell's (macro) normal, each way
         // clamped to +-0.2, faded out over the last 20 cm of depth (saturate(5 gap)) - and where the
@@ -1453,7 +1510,7 @@
         //  albedo and normal - its colour where the bed shows, the water's own albedo where deep)
         vec3  wt_guide_alb = wt_alb;
         vec3  wt_guide_n = vec3(0.0, 1.0, 0.0);
-        if (scene.water_flags.x > 0.5 && depth_clean > 0.005 && exp(-mix(0.5, wt_murk.w, wt_riv_k) * wt_d) * scene.water_shore.w > 0.04) {
+        if (scene.water_flags.x > 0.5 && wt_ob_t < 0.0 && depth_clean > 0.005 && exp(-mix(0.5, wt_murk.w, wt_riv_k) * wt_d) * scene.water_shore.w > 0.04) {
             vec3  nm  = wt_sw_k > 1e-4 ? normalize(vec3(-wt_sw_g.x, 1.0, -wt_sw_g.y)) : vec3(0.0, 1.0, 0.0);
             vec2  dtl = clamp(wnor.xz / max(wnor.y, 0.2) - nm.xz / nm.y, vec2(-0.2), vec2(0.2)) * clamp(5.0 * depth_clean, 0.0, 1.0);
             vec3  nr  = normalize(vec3(nm.x / nm.y + dtl.x, 1.0, nm.z / nm.y + dtl.y));
@@ -1577,7 +1634,8 @@
             // below ~5 % of the surface tint. At 6 m depth Tw drops
             // to 0.05; deep-water pixels read as opaque tint anyway.
 #ifndef VIBE_WATER
-            if (Tw * trans_amt > 0.05) {
+            if (wt_ob_t > 0.0) wt_ob_T = clamp(Tw * trans_amt, 0.0, 1.0);      // (the object behind, not the bed: shown by the stochastic cut-out at the end)
+            if (Tw * trans_amt > 0.05 && wt_ob_t < 0.0) {
 #else /* VIBE_WATER */
             if (Tw > 0.04) {
 #endif /* VIBE_WATER */
@@ -2112,6 +2170,13 @@
         //  Froude gate over a riffle - the foam turned from grey lace to lit white froth in one line
         //  across the river. Now it comes in with B, from 0 to 0.05.)
         float wt_rB = mix(smoothstep(0.0, 0.05, wt_riv_B), 1.0, wt_sk);
+        // (the water against a rock that stands out of it: a broken ring of froth where the surface
+        //  meets the stone - the last 12 cm of water over it - thicker where the water runs fast)
+        if (wt_ob_t > 0.0 && wt_riv_k > 0.001) {
+            float cr = (1.0 - smoothstep(0.015, 0.12, wt_ob_d)) * (1.0 - smoothstep(0.08, 0.6, wt_ob_t));
+            float cn = noise2(wpos.xz * 6.0 - wt_riv_flow * (2.0 * mod(wave_t, 120.0))) * 0.6 + noise2(wpos.xz * 15.0 + 7.0) * 0.4;
+            wt_obs_foam = max(wt_obs_foam, cr * smoothstep(0.35, 0.65, cn) * mix(0.45, 0.9, smoothstep(0.5, 2.5, wt_riv_speed)));
+        }
         if ((wt_riv_k > 0.001 && (wt_rB > 0.001 || wt_obs_foam > 0.01)) || wt_sw_white > 0.001) {
             float white = clamp(max(wt_obs_foam, wt_riv_k > 0.001 ? wt_riv_foam * mix(0.8, 1.0, wt_sk) * wt_rB : 0.0), 0.0, 1.0);
             // (the amount through the foam lace: bubble walls and open water, not smooth opaque
@@ -2229,6 +2294,18 @@
         //  obstacles, solver), g the solver's foam alone, b the ripple churn)
         if (RMDBG(134217728) && RMDBG(33554432)) col_w = vec3(dbg_band0, foam_cover, dbg_wcap);
         if (RMDBG(134217728) && RMDBG(67108864)) col_w = vec3(wt_dbg_white, wt_sw_white, dbg_rip);
+#if defined(VIBE_WATER_PASS)
+        // The stochastic cut-out over an object in the water (wt_ob_t above): the water's opacity a -
+        // its froth is opaque - and a per-pixel, per-frame threshold (interleaved gradient noise); where
+        // the water is not drawn the object, drawn after it, shows. The drawn share is divided by a
+        // (at most x 5), so on average: the water's light + what comes through x the object.
+        if (wt_ob_t > 0.0 && wt_ob_T > 0.0 && !cam_under) {
+            float a = 1.0 - wt_ob_T * (1.0 - clamp(wt_dbg_white, 0.0, 1.0));
+            float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(scene.rt_flags.w & 63), vec2(0.06711056, 0.00583715))));
+            if (ign > a) discard;
+            col_w /= max(a, 0.2);
+        }
+#endif
         outColor = vec4(col_w, 1.0);
         // The G-buffer of a water pixel: Ray Reconstruction's guides are the refracted bed's (the
         // reference's, WATER_FULL 3.11) - its albedo in rgb (the deferred pass passes material 8's

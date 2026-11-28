@@ -62,6 +62,31 @@ float wc_seg_sslope(int k, float u, int n) {
     return mix(max(wc_seg_slope(k - 1, n), wc_seg_slope(k, n)), max(wc_seg_slope(k, n), wc_seg_slope(k + 1, n)), u);
 }
 
+// A step's face along segment k (L long, dropping `drop`) for the point `lat` across it (hw: the half
+// width at the lip): where the face begins (a, m along) and how long it is (fl). (2026-11-28, the
+// owner: "the waterfalls are often a very straight line where they go down - make them bend nicely".
+// The lip was a line straight across the width, wandering 0.9 m; now as a real fall's: set back in
+// the middle (a horseshoe - the lip wears back fastest where most water goes over), wandering at two
+// sizes, and the water arcs out further in some tongues than in others (fl varies across). Kept
+// inside the segment: a + fl <= L, or the surface would jump at its end. water_course.cpp fall_lip.)
+void wc_fall_lip(int k, float lat, float hw, float drop, float L, out float a, out float fl) {
+    fl = min(drop > 1.2 ? clamp(0.35 * drop, 0.6, 1.3) : clamp(drop * 0.5, 0.4, 2.0), 0.6 * L);
+    fl *= mix(0.75, 1.3, wc_n1(lat * 1.4 + float(k) * 5.3));
+    fl = min(fl, 0.6 * L);
+    float shift = 1.3 * (wc_n1(lat * 0.6 + float(k) * 3.17) - 0.5) * 2.0 + 0.45 * (wc_n1(lat * 1.9 + float(k) * 7.1) - 0.5) * 2.0;
+    float x = clamp(lat / max(hw, 0.5), -1.0, 1.0);
+    float hs = min(0.25 * L, 0.5 + 0.3 * drop) * (1.0 - x * x);
+    a = clamp(L - fl - 0.9 + shift - hs, 0.5, max(L - fl - 0.02, 0.5));
+}
+// The face's shape, 0..1 down it at t (and its slope per unit t): a real fall (over 1.2 m) leaves its
+// lip level and plunges, easing a little into the pool (1.6 t^2 - 0.6 t^3: it no longer meets the pool
+// at its steepest, a hard crease); a small step is the S of a cascade.
+float wc_fall_shape(float drop, float t, out float dshape) {
+    if (drop > 1.2) { dshape = 3.2 * t - 1.8 * t * t; return t * t * (1.6 - 0.6 * t); }
+    dshape = 6.0 * t * (1.0 - t);
+    return t * t * (3.0 - 2.0 * t);
+}
+
 // The surface along segment k at u for the point wp (the lip of a step wanders with wp's distance across)
 // - wc_stream_at's own rule, for the second segment it blends with at a seam.
 float wc_seg_surf(int k, float u, vec2 wp) {
@@ -71,13 +96,10 @@ float wc_seg_surf(int k, float u, vec2 wp) {
     float lat = dot(wp - P0.xy, vec2(-dir.y, dir.x));
     float drop = P0.z - P1.z;
     if (P1.w < 0.0 && drop > 0.05) {
-        float fl = min(drop > 1.2 ? clamp(0.35 * drop, 0.6, 1.3) : clamp(drop * 0.5, 0.4, 2.0), 0.6 * L);
-        float shift = 0.9 * (wc_n1(lat * 0.9 + float(k) * 3.17) - 0.5) * 2.0;
-        float a = max(L - fl - 0.9 + shift, 0.5);
+        float a, fl, ds;
+        wc_fall_lip(k, lat, abs(P1.w), drop, L, a, fl);
         float t = clamp((u * L - a) / fl, 0.0, 1.0);
-        // (a real fall - over 1.2 m - leaves its lip level and plunges: the free fall's arc, steepest
-        //  where it meets the pool; a small step is the S of a cascade)
-        return P0.z - drop * (drop > 1.2 ? t * t : t * t * (3.0 - 2.0 * t));
+        return P0.z - drop * wc_fall_shape(drop, t, ds);
     }
     return P0.z - drop * u;
 }
@@ -130,12 +152,11 @@ WcAt wc_stream_at(vec2 wp) {
     r.lat = dot(wp - P0.xy, vec2(-r.dir.y, r.dir.x));
     float drop = P0.z - P1.z;
     if (P1.w < 0.0 && drop > 0.05) {
-        float fl = min(drop > 1.2 ? clamp(0.35 * drop, 0.6, 1.3) : clamp(drop * 0.5, 0.4, 2.0), 0.6 * L);      // (a real fall drops nearly sheer: water_course.cpp)
-        float shift = 0.9 * (wc_n1(r.lat * 0.9 + float(bk) * 3.17) - 0.5) * 2.0;
-        float a = max(L - fl - 0.9 + shift, 0.5);
+        float a, fl, ds;
+        wc_fall_lip(bk, r.lat, abs(P1.w), drop, L, a, fl);      // (a real fall drops nearly sheer: water_course.cpp)
         float t = clamp((bu * L - a) / fl, 0.0, 1.0);
-        r.slope = drop > 1.2 ? drop * 2.0 * t / fl : drop * 6.0 * t * (1.0 - t) / fl;
-        r.surf = P0.z - drop * (drop > 1.2 ? t * t : t * t * (3.0 - 2.0 * t));
+        r.surf = P0.z - drop * wc_fall_shape(drop, t, ds);
+        r.slope = drop * ds / fl;
         r.drop = drop;
     } else {
         r.slope = drop / max(L, 1e-3);
