@@ -2428,6 +2428,8 @@ private:
     glm::mat4 car_piece_m(const JeepState& J, int piece, const glm::mat4& attached, bool prev) const;      // a piece's place: attached, hanging loose, fallen
     glm::mat4 car_cap_m(const JeepState& J, int piece, const glm::mat4& body) const;                     // the dark panel behind a piece: there once it came off
     float     car_steer_bias(const JeepState& J) const;                  // a bent front pulls the steering a little
+    float     car_engine_health(const JeepState& J) const;               // 0..1: a crushed front loses power, smokes, dies (car_damage.cpp)
+    float     car_engine_power(const JeepState& J) const;                // what of the engine's power is left (0: dead)
     glm::mat4 car_window_m(const JeepState& J, int window, const glm::mat4& host) const;    // a window's glass: in place, wound down, or gone (broken; car_damage.cpp)
     glm::mat4 car_wheel_m(const JeepState& J, int wheel, const glm::mat4& attached) const;  // a wheel: on its car, or come off (on its own tumbling body)
     bool      car_glass_ray(glm::vec3 a, glm::vec3 b, glm::vec3 dir);                     // a bolt's way against the cars' windows (combat.cpp)

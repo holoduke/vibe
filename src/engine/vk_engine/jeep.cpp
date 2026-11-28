@@ -1455,17 +1455,21 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             physics_->vehicle_angular_impulse(glm::normalize(R[0]) * (-throttle * k) + glm::normalize(R[1]) * (-steer_in * 0.8f * k));
         }
     }
+    // (a crushed engine bay: what of the engine's power is left - car_damage.cpp car_engine_power; 0: it has died)
+    const float epow = car_engine_power(J);
+    if (epow <= 0.0f) J.burnout = false;
     physics_->vehicle_burnout(J.burnout);
     if (J.burnout) {
         // (all the engine has to the wheels; the brake pedal holds the front ones - the rear's
         //  brake torque is taken away by vehicle_burnout - and the handbrake is not used)
-        forward = std::clamp(throttle, 0.0f, 1.0f); brake = 1.0f;
+        forward = std::clamp(throttle, 0.0f, 1.0f) * epow; brake = 1.0f;
         J.throttle_in = forward;
         physics_->vehicle_input(forward, J.steer, brake, 0.0f, dt, forward);
         J.brake_in = 1.0f;
     } else {
+    forward *= epow;
     J.throttle_in = std::abs(forward);       // (what the engine is asked for: its sound's load)
-    physics_->vehicle_input(forward, J.steer + car_steer_bias(J), brake, hand, dt, forward > 0.0f ? std::max(forward, std::clamp(throttle, 0.0f, 1.0f)) : 0.0f);
+    physics_->vehicle_input(forward, J.steer + car_steer_bias(J), brake, hand, dt, forward > 0.0f ? std::max(forward, std::clamp(throttle, 0.0f, 1.0f) * epow) : 0.0f);
     J.brake_in = std::max(brake, hand);
     }
     // The driver's hands are full: no walking, shooting or jumping.
@@ -1553,6 +1557,38 @@ void VulkanEngine::jeep_after_sim(float dt) {
     cars_snow_tick(dt);
     car_damage_tick(dt);                    // (blows and scrapes of this step, fallen pieces, bent meshes: car_damage.cpp)
     car_entry_tick(dt);                     // (getting in or out: the body's plan, the door, the camera - car_entry.cpp)
+    // A DAMAGED ENGINE SMOKES (car_damage.cpp car_engine_health): from the bonnet, below 75 % - thin and pale
+    // at first, thick and black when it is nearly gone, a dark column from a dead one. For every car near
+    // the eye (a crashed car left standing goes on smoking); the puffs rise from it and are not kept out of
+    // the body's box as the tyres' are.
+    if (cdmg_)
+        for (JeepState* c : jeep_all_) {
+            if (!c || !c->posed) continue;
+            auto it = cdmg_->cars.find(c);
+            if (it == cdmg_->cars.end() || !it->second) continue;
+            const float h = car_engine_health(*c);
+            if (h >= 0.75f || glm::distance(glm::vec3(c->st.body[3]), player_.eye_position()) > 250.0f) continue;
+            CarDamageState::Car& C = *it->second;
+            const float k = glm::smoothstep(0.75f, 0.08f, h);
+            C.smoke_acc += dt * (3.0f + 16.0f * k);
+            const glm::vec3 lo = C.model ? C.model->shape.lo : glm::vec3(-0.9f, 0.2f, -2.2f);
+            const glm::vec3 hi = C.model ? C.model->shape.hi : glm::vec3(0.9f, 1.4f, 2.2f);
+            const glm::mat4& B = c->st.body;
+            const glm::vec3 up = glm::normalize(glm::vec3(B[1]));
+            while (C.smoke_acc >= 1.0f) {
+                C.smoke_acc -= 1.0f;
+                if (c->puffs.size() >= 480u) break;
+                JeepState::Puff p;
+                const glm::vec3 l((rnd01() - 0.5f) * 0.5f * (hi.x - lo.x), lo.y + 0.55f * (hi.y - lo.y), lo.z + (0.15f + 0.2f * rnd01()) * (hi.z - lo.z));
+                p.p = glm::vec3(B * glm::vec4(l, 1.0f));
+                p.v = c->st.velocity * 0.3f + up * (0.7f + 1.3f * k) + glm::vec3(rnd01() - 0.5f, 0.0f, rnd01() - 0.5f) * 0.4f;
+                p.age = 0.0f; p.life = (2.2f + 2.5f * k) * (0.75f + 0.5f * rnd01());
+                p.size = 0.22f + 0.35f * k + 0.1f * rnd01(); p.seed = rnd01() * 40.0f;
+                p.bright = glm::mix(0.85f, 0.10f, glm::smoothstep(0.55f, 0.15f, h));
+                p.engine = true;
+                c->puffs.push_back(p);
+            }
+        }
     // TYRE SMOKE AGES FOR EVERY CAR, EVERY FRAME. It aged only inside jeep_marks, which runs for the car
     // simulated here and for another machine's car when its state comes in: the smoke of a car left
     // (another one taken, the car no longer simulated here, a remote car whose states stopped) stood
@@ -1995,6 +2031,7 @@ void VulkanEngine::jeep_marks(JeepState& J, float dt) {
     const glm::mat4 Binv = glm::inverse(B);
     float hx, z0, z1; J.body_box(hx, z0, z1);
     for (auto& p : J.puffs) {
+        if (p.engine) continue;                  // (the bonnet's smoke rises from the car itself)
         const glm::vec3 l(Binv * glm::vec4(p.p, 1.0f));
         if (std::abs(l.x) >= hx || l.z <= z0 || l.z >= z1 || l.y >= 2.1f || l.y < 0.0f) continue;
         const float side = l.x < 0.0f ? -1.0f : 1.0f;
@@ -2304,7 +2341,7 @@ void VulkanEngine::jeep_fx(std::vector<Vertex>& marks, std::vector<Vertex>& puff
             const float f = p.age / p.life;
             const float a = 0.34f * std::min(1.0f, p.age * 9.0f) * (1.0f - f) * (1.0f - f);
             float size = p.size;
-            if (c->posed && !smoke_old) {
+            if (c->posed && !smoke_old && !p.engine) {
                 const glm::vec3 l(Binv * glm::vec4(p.p, 1.0f));
                 const glm::vec3 o(std::max(std::abs(l.x) - hx, 0.0f), std::max(std::max(-l.y, l.y - 1.6f), 0.0f), std::max(std::max(z0 - l.z, l.z - z1), 0.0f));
                 size = std::min(size, glm::length(o) + 0.30f);

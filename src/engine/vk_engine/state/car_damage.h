@@ -77,6 +77,9 @@ struct VulkanEngine::CarDamageState {
         bool      placed_dirty = true;            // its pieces must be placed again (a parked car)
         bool      morph_pending = false;          // its cage was dented by a blow: the simulated cage is to take that shape
         std::vector<glm::vec3> draw_pos;          // the cage's shape as drawn: it follows the real one a quarter of the way per write
+        float     engine = 1.0f;                  // the engine's health 0..1 (car_engine_health: from the cage's crush; cached for engine_gen)
+        uint32_t  engine_gen = 0xFFFFFFFFu;
+        float     smoke_acc = 0.0f;               // the bonnet's smoke still owed (puffs)
     };
     std::unordered_map<const void*, std::unique_ptr<Car>> cars;
     const void* self_bending = nullptr;        // the car whose cage the physics simulates (it bends by itself: hit() does not push its cage)

@@ -25,7 +25,7 @@ struct VulkanEngine::JeepState {
     // Tyre marks (per wheel: points along the ground, strength 0 = the end of a mark) and smoke.
     struct Mark { glm::vec3 p, side; float a; };
     std::vector<Mark> marks[4];
-    struct Puff { glm::vec3 p, v; float age, life, size, seed, bright; };
+    struct Puff { glm::vec3 p, v; float age, life, size, seed, bright; bool engine = false; };     // (engine: the bonnet's smoke - rises from the car, not kept out of its box)
     std::vector<Puff> puffs;
     // The body's box in the car's frame (between the wheels' outer faces, nose to tail): what smoke stays out of.
     void body_box(float& hx, float& z0, float& z1) const {

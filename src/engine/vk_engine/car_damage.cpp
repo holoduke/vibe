@@ -730,6 +730,43 @@ float VulkanEngine::car_steer_bias(const JeepState& J) const {
     return std::clamp(t / std::max(J.tune.max_steer, 0.1f), -0.06f, 0.06f);
 }
 
+// THE ENGINE (2026-11-28, a player: "cars do not break down when crashing - no damage"). The body bent and
+// pieces fell off, but the car drove on as new. Now the engine has a health, read from the damage itself -
+// how far the front third of the cage (the engine bay: the cars' fronts are toward -z) is pushed in, and a
+// little for a heavy bend anywhere - so it is the same on every machine (the cage goes over the network
+// already) and needs no state of its own: 0.5 m of crush in the bay is a wreck, a 60 km/h head-on hit
+// (~0.2 m) leaves it smoking at about 60 %. car_engine_power: what of its power is left - down to a third
+// at 10 %, nothing below 8 % (it has died). The bonnet smokes below 75 % (car_damage_tick).
+float VulkanEngine::car_engine_health(const JeepState& J) const {
+    if (!cdmg_) return 1.0f;
+    auto it = cdmg_->cars.find(&J);
+    if (it == cdmg_->cars.end() || !it->second) return 1.0f;
+    CarDamageState::Car& C = *it->second;
+    if (C.engine_gen == uint32_t(C.st.gen)) return C.engine;
+    C.engine_gen = uint32_t(C.st.gen);
+    const car_damage::Cage* B = cdmg_->cage_of(J.dir);
+    if (!B || B->pos.size() != C.st.cage.pos.size() || B->pos.empty()) { C.engine = 1.0f; return 1.0f; }
+    float z0 = 1e9f, z1 = -1e9f;
+    for (const glm::vec3& p : B->pos) { z0 = std::min(z0, p.z); z1 = std::max(z1, p.z); }
+    const float zf = z0 + 0.33f * (z1 - z0);
+    float bay = 0.0f, any = 0.0f;
+    for (size_t i = 0; i < B->pos.size(); ++i) {
+        const float d = glm::distance(B->pos[i], C.st.cage.pos[i]);
+        any = std::max(any, d);
+        if (B->pos[i].z < zf) bay = std::max(bay, d);
+    }
+    float h = 1.0f - 0.92f * glm::smoothstep(0.03f, 0.42f, bay) - 0.3f * glm::smoothstep(0.35f, 0.9f, any);
+    // (never better again: the simulated cage springs back a little after a blow - an engine does not mend)
+    C.engine = std::min(C.engine, std::clamp(h, 0.0f, 1.0f));
+    if (g_log()) log::infof("[car damage] %s: the engine bay crushed %.2f m (%.2f m at most anywhere): engine at %.0f %%", J.dir.c_str(), double(bay), double(any), double(100.0f * C.engine));
+    return C.engine;
+}
+float VulkanEngine::car_engine_power(const JeepState& J) const {
+    const float h = car_engine_health(J);
+    if (h < 0.08f) return 0.0f;
+    return glm::mix(0.33f, 1.0f, glm::smoothstep(0.08f, 0.85f, h));
+}
+
 float VulkanEngine::jeep_draw_w(const CastleMeshGpu* g) const {
     if (!cdmg_ || jeep_draw_.empty() || g < jeep_draw_.data() || g >= jeep_draw_.data() + jeep_draw_.size()) return -1.0f;
     const size_t i = size_t(g - jeep_draw_.data());
