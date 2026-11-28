@@ -83,9 +83,8 @@ const float kLampSide = 7.5f, kLampHigh = 8.0f, kLampArm = 2.4f;
 // there), 2: on the seaward side (no guard rail there). The stop sign: on the lane's
 // right-hand side for whoever drives up to the highway, just before the stop line.
 std::vector<uint8_t> g_mouth;
-int       g_jn_station = -1;                 // the station nearest the junction (its stretch makes the sign)
-bool      g_sign_on = false;
-glm::vec3 g_sign_base(0.0f);                 // the foot of the sign's post, home coordinates
+struct StopSign { int station = -1; glm::vec3 base{0.0f}; glm::vec2 w{0.0f}; };     // the station nearest its junction (its stretch makes it), the foot of its post (home coordinates), the way its side road leaves
+std::vector<StopSign> g_signs;               // one a junction (highway::junctions())
 const float kSignU = 7.5f, kSignSide = 3.3f, kSignHigh = 2.2f;      // metres from J along the lane; from the lane's axis; the sign's middle above the road
 
 // A flat polygon (a fan about its first point), seen from the side n points to.
@@ -181,21 +180,26 @@ void make_stations(glm::vec3 base) {
     // The junction: the stations across the lane's mouth (the lane and its two rounded corners,
     // and a little more), and the stop sign.
     g_mouth.assign(g_st.size(), 0);
-    g_jn_station = -1; g_sign_on = false;
-    if (const highway::Junction& jn = highway::junction(); jn.on) {
+    g_signs.clear();
+    for (const highway::Junction& jn : highway::junctions()) {
+        if (!jn.on) continue;
+        int jn_station = -1;
         const glm::vec2 side(-jn.w.y, jn.w.x);
         float bd = 1e30f;
         for (size_t i = 0; i < g_st.size(); ++i) {
             const glm::vec2 r = glm::vec2(g_st[i].p.x, g_st[i].p.z) - jn.j;
             const float d2 = glm::dot(r, r);
-            if (d2 < bd) { bd = d2; g_jn_station = int(i); }
+            if (d2 < bd) { bd = d2; jn_station = int(i); }
             if (std::abs(glm::dot(r, jn.w)) < 12.0f && std::abs(glm::dot(r, side)) < highway::kPaved * jn.k + highway::kJnFlare + 2.5f)
                 g_mouth[i] = glm::dot(glm::vec2(g_st[i].sea.x, g_st[i].sea.z), jn.w) > 0.0f ? 2 : 1;
         }
         const glm::vec2 right(jn.w.y, -jn.w.x);                  // (of a driver coming up the lane to the highway)
-        const glm::vec2 f = jn.j + jn.w * kSignU + right * kSignSide;
-        g_sign_base = glm::vec3(f.x, highway::junction_lane_h(kSignU) - 0.05f, f.y);
-        g_sign_on = g_jn_station >= 0;
+        // (beside the side road's paving: a lane's 4 m, the airfield's 12 m; a wide road's mouth
+        //  corners flare further, so its sign stands further back, where they have ended)
+        const float su = jn.kind == highway::Junction::kMouth ? 10.0f : kSignU;
+        const float sv = highway::kPaved * jn.k + (kSignSide - 2.0f);        // (1.3 m off the paving's edge, as at the lane)
+        const glm::vec2 f = jn.j + jn.w * su + right * sv;
+        if (jn_station >= 0) g_signs.push_back({ jn_station, glm::vec3(f.x, highway::junction_lane_h(jn, su) - 0.05f, f.y), jn.w });
     }
     // The lamps: the station nearest the launch site, and 500 stations (2 km) either way along
     // the road (the course is a ring: counted round it).
@@ -254,9 +258,9 @@ void build_stretch(size_t c, std::vector<game::LevelMesh>& out, const globe::Rin
     game::LevelMesh steel, white, black, amber, pole, lamp, red;
     auto mouth = [&](size_t i) { return i < g_mouth.size() ? g_mouth[i] : uint8_t(0); };
     // -- the stop sign at the castle lane's mouth (made with the stretch its junction lies in) --
-    if (g_sign_on && size_t(g_jn_station) >= c0 && size_t(g_jn_station) < c1) {
-        const highway::Junction& jn = highway::junction();
-        glm::vec3 foot = g_sign_base, face(jn.w.x, 0.0f, jn.w.y), right(jn.w.y, 0.0f, -jn.w.x);
+    for (const StopSign& sg : g_signs) {
+        if (size_t(sg.station) < c0 || size_t(sg.station) >= c1) continue;
+        glm::vec3 foot = sg.base, face(sg.w.x, 0.0f, sg.w.y), right(sg.w.y, 0.0f, -sg.w.x);
         if (rg.on) {
             const glm::dmat2 Ji = glm::inverse(rg.J);
             const glm::dvec2 p = rg.wp0 + Ji * (glm::dvec2(foot.x, foot.z) - rg.h0);
@@ -462,8 +466,9 @@ void VulkanEngine::hw_rail_boxes(glm::vec3 at, float reach, std::vector<PhysicsW
     lane_edge::car_boxes(at, reach, out);          // (a narrow road's dry-stone wall: lane_edge.cpp)
     if (!g_st_made || g_st.size() < 2) return;
     // (the stop sign's post: thicker than it is, as the rail - a fast car's corner must not pass it between two steps)
-    if (g_sign_on && std::abs(g_sign_base.x - at.x) < reach && std::abs(g_sign_base.z - at.z) < reach)
-        out.push_back({ g_sign_base + glm::vec3(0.0f, 1.25f, 0.0f), glm::vec3(0.09f, 1.30f, 0.09f), 0.0f });
+    for (const StopSign& sg : g_signs)
+        if (std::abs(sg.base.x - at.x) < reach && std::abs(sg.base.z - at.z) < reach)
+            out.push_back({ sg.base + glm::vec3(0.0f, 1.25f, 0.0f), glm::vec3(0.09f, 1.30f, 0.09f), 0.0f });
     for (size_t i = 0; i + 1 < g_st.size(); ++i) {
         const St& s = g_st[i];
         if (std::abs(s.p.x - at.x) > reach || std::abs(s.p.z - at.z) > reach) continue;
@@ -487,8 +492,9 @@ void VulkanEngine::hw_rail_boxes(glm::vec3 at, float reach, std::vector<PhysicsW
 // The street lamps' poles near `at`, as boxes (for bolts: combat.cpp).
 void VulkanEngine::hw_pole_boxes(glm::vec3 at, float reach, std::vector<PhysicsWorld::OrientedBox>& out) const {
     if (!globe::current().home) return;
-    if (g_sign_on && std::abs(g_sign_base.x - at.x) < reach && std::abs(g_sign_base.z - at.z) < reach)       // (the stop sign's)
-        out.push_back({ g_sign_base + glm::vec3(0.0f, 1.25f, 0.0f), glm::vec3(0.05f, 1.30f, 0.05f), 0.0f });
+    for (const StopSign& sg : g_signs)       // (the stop signs')
+        if (std::abs(sg.base.x - at.x) < reach && std::abs(sg.base.z - at.z) < reach)
+            out.push_back({ sg.base + glm::vec3(0.0f, 1.25f, 0.0f), glm::vec3(0.05f, 1.30f, 0.05f), 0.0f });
     for (size_t i = 0; i < g_lamp.size() && i < g_st.size(); ++i) {
         if (!g_lamp[i]) continue;
         const glm::vec3 b = g_st[i].p - g_st[i].sea * kLampSide;

@@ -298,6 +298,10 @@ struct CharacterAnimationInput {
     ClipId    layer_clip = kNoClip;
     LayerMask layer_mask = LayerMask::UpperBody;
     float     layer_rate = 1.0f, layer_weight = 1.0f;
+    // layer_time >= 0: the CALLER owns the layer's time (seconds into the clip, not wrapped, no let-go at the ends) and
+    // may change the clip at once - a passenger leaning out of a window plays car_lean_out by how far out he is,
+    // car_lean_in coming back (2026-11-28).
+    float     layer_time = -1.0f;
     bool      action_mirror = false;
     // HOLDING something that is not a weapon (a cup, a box, a bag - npc_world.cpp "WHAT THEY CARRY"):
     // each hand in hold_hands (1 left, 2 right) goes to its grip after everything else - hold_grip the
@@ -310,6 +314,15 @@ struct CharacterAnimationInput {
     glm::vec3 hold_palm[2]{ glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f) };
     float     hold_curl[2]{ 1.0f, 1.0f };
     float     hold_halflife = 0.12f;
+    // RESTING THE FOREARMS on a surface in front of the body (a bar counter: npc_world.cpp "AT THE
+    // BAR"). A clip made without the surface has the hands where ITS surface was - in the air, the
+    // arms out straight. Each hand in rest_hands (1 left, 2 right) that the layers below have out in
+    // front at about the surface's height is put on it: the wrist rest_wrist_up over rest_top (model
+    // y), between rest_edge + 0.06 and rest_edge + rest_reach in front of the model's origin (model
+    // -z), the palm down, the elbow bent down and out. A hand the clip lifts (a glass to the mouth)
+    // or keeps in the lap is left as it is (eased by its height and how far in front it is).
+    uint8_t   rest_hands = 0;
+    float     rest_top = 1.0f, rest_edge = 0.45f, rest_reach = 0.16f, rest_wrist_up = 0.035f;
     bool      first_person = false;
     bool      teleported = false;        // position jumped: drop every world-space memory
     int       lod = 0;                   // 0 full .. 3 no pose (see anim_lod.h)
@@ -394,6 +407,13 @@ private:
     void gesture_layer(const CharacterAnimationInput& in, float dt, bool alive, bool sitting, bool moving);
     void look_layer(const CharacterAnimationInput& in, float dt, bool busy, bool moving, bool sitting);
     void hold_layer(const CharacterAnimationInput& in, float dt);       // hands on what is carried (hold_layer.cpp)
+    void rest_layer(const CharacterAnimationInput& in);                 // forearms on a counter (hold_layer.cpp)
+    glm::vec3 rest_from_[2]{};                                          // (the wrists as the layers below had them; model space)
+    float rest_k_[2] = { 0.0f, 0.0f };                                  // (how much each was put on the surface)
+  public:
+    glm::vec3 rest_wrist_before(int side) const { return rest_from_[side & 1]; }
+    float rest_weight(int side) const { return rest_k_[side & 1]; }
+  private:
     float hold_w_[2] = { 0.0f, 0.0f };
     // How far each hand is on what it carries (0 .. 1; tests, the renderer: an item follows the hand while it comes).
 public:

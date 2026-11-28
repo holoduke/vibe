@@ -29,7 +29,7 @@
 
 namespace vibe::npc {
 
-constexpr int   kMaxAgents = 160;              // (100 until 2026-11-26: the pavilion and the launch pad got people of their own)
+constexpr int   kMaxAgents = 200;              // (100 until 2026-11-26: the pavilion and the launch pad got people of their own; 160 until 2026-11-27: the airfield's)
 constexpr float kStep = 0.1f;                  // seconds a step
 constexpr float kTakeSpeed = 1.5f;             // m/s: a car no faster than this can be taken (take_car)
 
@@ -212,6 +212,9 @@ public:
     bool   sane() const;
     // One line a car at the site (what it is doing): for logs and for finding what stands still.
     std::string describe_site() const;
+    // The players' cars and bodies the traffic knows (where along the road, how far right of its
+    // centre line) and every car within 300 m of one: what holds it up and for how long (A JAM). Logs.
+    std::string describe_road() const;
 
 private:
     struct Impl;

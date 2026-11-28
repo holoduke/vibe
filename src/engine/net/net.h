@@ -55,6 +55,16 @@ struct WorldState {
     float   cur[9];            // weather current amounts (host -> clients)
 };
 #pragma pack(pop)
+// (net.cpp drops a world state that is not: a NaN clock or weather amount, sent by one machine,
+//  was taken by the host and passed to all - the sun and sky NaN on every screen)
+inline bool world_is_sane(const WorldState& w) {
+    auto fin = [](float f, float lo, float hi) { return std::isfinite(f) && f >= lo && f <= hi; };
+    if (!fin(w.time_of_day, 0.0f, 24.0f) || !fin(w.transition_s, 0.0f, 1e4f) || !fin(w.manual, -1e3f, 1e3f) ||
+        !fin(w.day_len_min, 0.05f, 1e5f) || !fin(w.change_min, 0.0f, 1e5f)) return false;
+    if (w.season < 0 || w.season > 3 || w.preset < -1 || w.preset > 63) return false;
+    for (int i = 0; i < 9; ++i) if (!fin(w.tgt[i], -10.0f, 10.0f) || !fin(w.cur[i], -10.0f, 10.0f)) return false;
+    return true;
+}
 
 struct RemotePlayer {
     uint32_t    id = 0;
@@ -103,7 +113,7 @@ public:
     void send_event(Event e);                 // reliable, to everybody else; stamped with the session clock and a sequence number
     std::vector<Event> take_events();         // events whose moment the (delayed) picture has reached
     // Traffic since start(): payload bytes and packets, for bandwidth figures.
-    struct Stats { uint64_t tx_bytes = 0, rx_bytes = 0, tx_packets = 0, rx_packets = 0; uint32_t duplicate_events = 0, dropped_states = 0; };
+    struct Stats { uint64_t tx_bytes = 0, rx_bytes = 0, tx_packets = 0, rx_packets = 0; uint32_t duplicate_events = 0, dropped_states = 0, dropped_events = 0; };
     const Stats& stats() const { return stats_; }
     uint32_t render_time_ms() const { return render_t_; }   // the session time remote players are shown at
     // A car this machine simulates, as it is at `now` (the same clock update() is given): sent
@@ -116,9 +126,14 @@ public:
     // The people and cars that live their own life (src/npc): the host's world, as its own
     // bytes (npc::World::serialize) - the session only carries them. Host: to all clients, a few
     // times a second, unreliable (the next one replaces a lost one). Client: the newest received.
-    static constexpr size_t kMaxNpcBytes = 4 + 160 * 27;      // (npc::kMaxAgents agents of 27 bytes)
+    static constexpr size_t kMaxNpcBytes = 4 + size_t(npc::kMaxAgents) * 28;      // (npc::kMaxAgents agents of 28 bytes: wire format 6 - npc.cpp Wire)
     void send_npc(const uint8_t* data, size_t size);
     bool take_npc(std::vector<uint8_t>& out);
+    // A CAR'S DAMAGE (engine/car_damage.h encode): told by the machine that simulates the car, when it
+    // changes and now and then (late joiners); reliable. The host passes a client's on to the others.
+    static constexpr size_t kMaxCarDamageBytes = 512;
+    void send_car_damage(const uint8_t* data, size_t size);
+    bool take_car_damage(std::vector<uint8_t>& out);          // one at a time, oldest first
 
     const std::vector<RemotePlayer>& players() const { return players_; }
     Role        role() const { return role_; }
@@ -146,6 +161,7 @@ private:
     bool world_new_ = false;
     std::vector<uint8_t> npc_;
     bool npc_new_ = false;
+    std::deque<std::vector<uint8_t>> car_dmg_in_;
 
     RemotePlayer& player(uint32_t id);
     void remove_player(uint32_t id);

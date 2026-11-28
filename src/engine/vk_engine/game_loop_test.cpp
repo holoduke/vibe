@@ -1,0 +1,374 @@
+// Input that does not come from the player (split out of game_loop.cpp, 2026-11-27 review): the
+// --autodemo walk, the VIBE_TEST_* hooks that place, hold or fly the camera and pull the trigger
+// for captures, and the --scene teleport. run() calls loop_test_input first in a loop turn
+// (game_loop.cpp has the rest: keys, weapons, simulation, upkeep).
+#include "engine/vk_engine/internal.h"
+#include "engine/terrain.h"
+#include "engine/highway.h"
+#include "engine/water_course.h"
+#include "engine/region_tile.h"
+#include "engine/river_channel.h"   // (world_river_centre - VIBE_TEST_AT_RIVER)
+#include "engine/log.h"
+namespace vibe { int world_river_course(const glm::vec2*& pts); }      // (engine/terrain.h: the river's polyline - VIBE_TEST_AT_RIVER)
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+namespace vibe {
+
+// Input that does not come from the player: the --autodemo walk, the VIBE_TEST_* hooks that
+// hold the camera, fly it or pull the trigger for captures, and the --scene teleport.
+void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo, bool headless,
+                                   std::chrono::steady_clock::time_point now,
+                                   std::chrono::steady_clock::time_point demo_start) {
+    if (autodemo) {
+        float demo_t = std::chrono::duration<float>(now - demo_start).count();
+        if (demo_t >= opts_.autodemo_seconds) {
+            log::infof("[autodemo] elapsed %.2fs — requesting close",
+                       demo_t);
+            window_->request_close();
+        }
+        // Synthetic input: walk a calm counter-clockwise lap around the
+        // castle on the plateau. Position is TELEPORTED each frame to
+        // an orbit point (R=15 m, well inside the plateau and clear of
+        // both the castle walls and the water below the plateau edge);
+        // yaw points along the tangent so the camera looks straight
+        // ahead in the direction of motion; pitch locked at 0 (no
+        // head-bob / look-down). No fwd input — position override
+        // does the moving, so physics never accelerates us off-orbit.
+        // No jump, no fire — this demo is for visual + perf inspection,
+        // not for crash repro (use a separate autodemo flavour for that
+        // when it returns). y locked at 23 m (~1 m above plateau top).
+        in = InputFrame{};
+        // --scene N override: park the camera at one of the deferred-
+        // renderer reference scenes for deterministic before/after
+        // captures. Locks position/yaw/pitch and zeroes velocity each
+        // frame. Each scene covers a specific lighting/material case
+        // the migration must preserve.
+        if (opts_.scene > 0) {
+            struct ScenePose { glm::vec3 pos; float yaw; float pitch; };
+            static const ScenePose kScenes[] = {
+                // 1: castle exterior, north entrance, sun behind us (lit walls).
+                // Yaw 0 faces -Z (south, toward the castle from z=+18);
+                // the old kPi here faced +Z and framed the voxel tower
+                // 100 m north instead of the castle.
+                { glm::vec3(0.0f,  23.5f,  18.0f),  0.0f,       0.10f },
+                // 2: castle exterior, south side (shadow side), looking north
+                { glm::vec3(0.0f,  23.5f, -18.0f),  kPi,        0.10f },
+                // 3: castle interior, looking up at the entrance lintel (PCSS)
+                { glm::vec3(0.0f,  23.5f,   2.0f),  kPi,        0.55f },
+                // 4: voxel tower mid-range (multi-shape, self-shadow)
+                { glm::vec3(8.0f,  27.0f,  35.0f),  kPi,        0.10f },
+                // 5: grass meadow far from castle (GI fed by terrain)
+                { glm::vec3(60.0f, 26.0f,  60.0f), -0.75f,      0.05f },
+                // 6: underwater at the bay (water blend chain)
+                { glm::vec3(40.0f, 19.0f, -40.0f),  0.5f,      -0.15f },
+                // 7: crate spawn zone (TAA + dyn-prop)
+                { glm::vec3(0.0f,  24.0f,   0.0f),  kHalfPi,    0.0f  },
+            };
+            int idx = std::clamp(opts_.scene, 1, 7) - 1;
+            player_.position = kScenes[idx].pos;
+            player_.yaw      = kScenes[idx].yaw;
+            player_.pitch    = kScenes[idx].pitch;
+            player_.velocity = glm::vec3(0.0f);
+        } else {
+            const float R     = 15.0f;
+            const float omega = 0.30f;   // rad/s — ~17°/s
+            const float ang   = demo_t * omega;
+            player_.position  = glm::vec3(R * std::sin(ang),
+                                          23.0f,
+                                          R * std::cos(ang));
+            player_.yaw       = ang + kHalfPi;          // tangent (CCW)
+            player_.pitch     = 0.0f;
+        }
+        in.mouse_dx = 0.0;
+        in.mouse_dy = 0.0;
+    }
+    // Dev hook for headless captures of weapon visuals: VIBE_TEST_FIRE=1
+    // pulls the trigger every 8th frame (pair with --screenshot).
+    {
+        static const bool test_fire = std::getenv("VIBE_TEST_FIRE") != nullptr;
+        static int test_fire_n = 0;
+        // VIBE_TEST_FIRE=<n > 1>: one single shot at frame n instead.
+        static const int test_fire_at = test_fire ? std::atoi(std::getenv("VIBE_TEST_FIRE")) : 0;
+        if (test_fire && (test_fire_at > 1 ? (++test_fire_n == test_fire_at) : ((++test_fire_n % 8) == 0))) {
+            in.fire = true;
+            in.fire_held = true;
+        }
+        npc_test_input(in);                // (npc_world.cpp: VIBE_TEST_NPC_SHOOT aims at somebody of the NPC world and fires)
+        // VIBE_TEST_MOVE=1: real movement keys on a 9 s loop (forward with a jump, sprint,
+        // strafe, back, a turning arc) - an unattended player for watching animation and
+        // netcode from a second instance.
+        static const bool test_move = std::getenv("VIBE_TEST_MOVE") != nullptr;
+        if (test_move) {
+            static const auto move_t0 = std::chrono::steady_clock::now();
+            const float t = std::fmod(std::chrono::duration<float>(std::chrono::steady_clock::now() - move_t0).count(), 9.0f);
+            if (t < 3.0f) { in.fwd = true; in.jump = t > 1.2f && t < 1.3f; in.sprint = t > 2.0f; }
+            else if (t < 4.5f) in.right = true;
+            else if (t < 6.0f) in.back = true;
+            else if (t < 8.5f) { in.fwd = true; in.left = t > 7.2f; in.mouse_dx = 6.0; in.jump = t > 7.9f && t < 8.0f; }
+        }
+        // VIBE_LOG_LOOK=1: once, the ground point the camera looks at, the ground round it and
+        // the highway beside it (for placing things "where I am looking").
+        if (static const bool log_look = std::getenv("VIBE_LOG_LOOK") != nullptr; log_look && frame_number_ == 30) {
+            const glm::vec3 e = player_.eye_position(), f = player_.forward();
+            glm::vec3 hit = e; bool found = false;
+            for (float t = 1.0f; t < 2000.0f; t += 0.5f) {
+                const glm::vec3 p = e + f * t;
+                if (p.y <= sample_terrain_height(p.x, p.z)) { hit = p; found = true; break; }
+            }
+            log::infof("[look] eye (%.1f, %.1f, %.1f) forward (%.3f, %.3f, %.3f) -> ground (%.1f, %.1f, %.1f)%s",
+                       double(e.x), double(e.y), double(e.z), double(f.x), double(f.y), double(f.z),
+                       double(hit.x), double(sample_terrain_height(hit.x, hit.z)), double(hit.z), found ? "" : " (none within 2 km)");
+            // (VIBE_LOG_LOOK=<metres>: the spacing of the grid of ground heights; 20 m when it is just set)
+            const float look_step = std::max(1.0f, float(std::atof(std::getenv("VIBE_LOG_LOOK")))) > 1.5f ? float(std::atof(std::getenv("VIBE_LOG_LOOK"))) : 20.0f;
+            for (int j = -3; j <= 3; ++j) {
+                char row[256]; int o = 0;
+                for (int i = -3; i <= 3; ++i)
+                    o += std::snprintf(row + o, sizeof(row) - size_t(o), "%7.1f", double(sample_terrain_height(hit.x + look_step * float(i), hit.z + look_step * float(j))));
+                log::infof("[look] ground, z %+6.1f m, x %.0f m apart, -3..+3: %s", double(look_step * float(j)), double(look_step), row);
+            }
+            float d = 0.0f, h = 0.0f, s = 0.0f;
+            if (highway::nearest(hit.x, hit.z, 400.0f, d, h, s)) {
+                glm::vec3 hp; glm::vec2 hd;
+                highway::point_along(s, hp, hd);
+                log::infof("[look] highway: %.1f m away, at %.1f m along it: point (%.1f, %.1f, %.1f) direction (%.3f, %.3f)",
+                           double(d), double(s), double(hp.x), double(hp.y), double(hp.z), double(hd.x), double(hd.y));
+                for (float ds = -80.0f; ds <= 80.0f; ds += 40.0f) {
+                    highway::point_along(s + ds, hp, hd);
+                    log::infof("[look] highway at %+.0f m: (%.1f, %.1f, %.1f) direction (%.3f, %.3f)", double(ds), double(hp.x), double(hp.y), double(hp.z), double(hd.x), double(hd.y));
+                }
+            }
+        }
+        // VIBE_LOG_GRASS_ROOT=1: once, round the player (7 x 7 points 2 m apart, centred 6 m ahead),
+        // the height the GPU grass stands its roots on (the home height grid: tuft_place.comp
+        // ground_h) against the drawn ground without its close relief (the formula with the
+        // stream's carve + the grid's delta over its baseline: terrainM_lod), in cm, drawn - root.
+        if (static const bool log_root = std::getenv("VIBE_LOG_GRASS_ROOT") != nullptr; log_root && frame_number_ == 30) {
+            const glm::vec3 e = player_.position;
+            glm::vec3 f = player_.forward(); f.y = 0.0f; f = glm::normalize(f + glm::vec3(1e-4f));
+            const glm::vec3 rgt(-f.z, 0.0f, f.x);
+            const int W = terrain_data_.dim + 1;
+            auto base_at = [&](float x, float z) {
+                if (terrain_baseline_heights_.size() != terrain_data_.heights.size()) return sample_terrain_height(x, z);
+                const float fx = std::clamp((x - terrain_data_.origin_x) / terrain_data_.cell, 0.0f, float(terrain_data_.dim) - 1e-3f);
+                const float fz = std::clamp((z - terrain_data_.origin_z) / terrain_data_.cell, 0.0f, float(terrain_data_.dim) - 1e-3f);
+                const int ix = int(fx), iz = int(fz); const float tx = fx - float(ix), tz = fz - float(iz);
+                auto b = [&](int a, int c) { return terrain_baseline_heights_[size_t(c) * size_t(W) + size_t(a)]; };
+                return (b(ix, iz) * (1.0f - tx) + b(ix + 1, iz) * tx) * (1.0f - tz) + (b(ix, iz + 1) * (1.0f - tx) + b(ix + 1, iz + 1) * tx) * tz;
+            };
+            const int oct = std::clamp(rt_.terrain_raymarch_octaves, 4, 24);
+            log::infof("[grass root] player (%.1f, %.1f, %.1f), grid cell %.2f m, octaves %d", double(e.x), double(e.y), double(e.z), double(terrain_data_.cell), oct);
+            for (int j = 3; j >= -3; --j) {
+                char row[512]; int o = 0;
+                for (int i = -3; i <= 3; ++i) {
+                    const glm::vec3 p = e + f * (6.0f + 2.0f * float(j)) + rgt * (2.0f * float(i));
+                    const float root = sample_terrain_height(p.x, p.z);
+                    const float drawn = world_ground_height(p.x, p.z, rt_.water_level, oct) + (root - region::ground_delta(p.x, p.z) - base_at(p.x, p.z));
+                    o += std::snprintf(row + o, sizeof(row) - size_t(o), " %6.0f", double(drawn - root) * 100.0);
+                }
+                log::infof("[grass root] %+3.0f m ahead, 2 m apart left..right (cm):%s", double(6.0f + 2.0f * float(j)), row);
+                o = 0;
+                for (int i = -3; i <= 3; ++i) {
+                    const glm::vec3 p = e + f * (6.0f + 2.0f * float(j)) + rgt * (2.0f * float(i));
+                    o += std::snprintf(row + o, sizeof(row) - size_t(o), " %5.0f/%-5.0f", double(world_ground_height(p.x, p.z, rt_.water_level, oct) - world_ground_height(p.x, p.z, rt_.water_level, 9)) * 100.0,
+                                       double(world_ground_height(p.x, p.z, rt_.water_level, 9) - region::ground_delta(p.x, p.z) - base_at(p.x, p.z)) * 100.0);
+                }
+                log::infof("[grass root]      (the formula: %d octaves less 9 / 9 octaves less the baseline grid, cm):%s", oct, row);
+            }
+            const glm::vec3 c = e + f * 6.0f;
+            log::infof("[grass root] 6 m ahead (%.1f, %.1f): root %.2f, baseline %.2f, formula+carve %.2f, stream dist %.2f",
+                       double(c.x), double(c.z), double(sample_terrain_height(c.x, c.z)), double(base_at(c.x, c.z)),
+                       double(world_ground_height(c.x, c.z, rt_.water_level, oct)), double(wc::stream_distance(glm::vec2(c.x, c.z), rt_.water_level)));
+        }
+        // VIBE_TEST_WALK=1: the forward key held (walk into something; with it the player's
+        // place is logged once a second).
+        static const bool test_walk = std::getenv("VIBE_TEST_WALK") != nullptr;
+        if (test_walk) {
+            in.fwd = true;
+            if (frame_number_ % 60 == 0)
+                log::infof("[walk] pos (%.2f, %.2f, %.2f)", double(player_.position.x), double(player_.position.y), double(player_.position.z));
+        }
+        // VIBE_TEST_HOLD=1: pin the camera at the restored settings
+        // pose (no gravity) for aerial / overview captures.
+        static const bool test_hold = std::getenv("VIBE_TEST_HOLD") != nullptr;
+        static bool hold_init = false;
+        static glm::vec3 hold_pos{0.0f};
+        // VIBE_TEST_BOOM=<metres>: ground explosion that far ahead of
+        // the camera at frame 40 (headless explosion captures).
+        static const char* test_boom = std::getenv("VIBE_TEST_BOOM");
+        static int boom_frame = 0;
+        if (test_boom && ++boom_frame == 40) {
+            glm::vec3 f = player_.forward(); f.y = 0.0f;
+            f = glm::normalize(f + glm::vec3(1e-4f));
+            glm::vec3 p = player_.eye_position() + f * static_cast<float>(std::atof(test_boom));
+            p.y = std::max(sample_terrain_height(p.x, p.z), rt_.water_level);
+            spawn_explosion(p, 1.0f, true);
+        }
+        if (test_hold) {
+            if (!hold_init) {
+                hold_pos = player_.position; hold_init = true;
+                // VIBE_DUMP_HEIGHTS=<file>: the ground the CPU knows, as raw float32, every 8 m
+                // over x -1400..3000, z -1400..1400 (551 x 351, rows of x) - for laying out
+                // rivers / roads against the real relief.
+                if (const char* dump = std::getenv("VIBE_DUMP_HEIGHTS")) {
+                    if (FILE* f = std::fopen(dump, "wb")) {
+                        for (int j = 0; j < 351; ++j) for (int i = 0; i < 551; ++i) {
+                            const float g = sample_terrain_height(-1400.0f + 8.0f * float(i), -1400.0f + 8.0f * float(j));
+                            std::fwrite(&g, sizeof(float), 1, f);
+                        }
+                        std::fclose(f);
+                    }
+                }
+                // VIBE_TEST_GROUND=1: stand the held camera on the ground the CPU knows there (eye
+                // 1.7 m up) - a capture then shows whether that is the ground the GPU draws.
+                if (std::getenv("VIBE_TEST_GROUND")) {
+                    const float g = sample_terrain_height(hold_pos.x, hold_pos.z);
+                    hold_pos.y = std::max(g, rt_.water_level) + 1.7f - 0.75f;   // (position is 0.75 m below the eye)
+                    log::infof("[test] ground at (%.0f, %.0f): %.2f m (water %.2f)", hold_pos.x, hold_pos.z, g, rt_.water_level);
+                }
+                // VIBE_TEST_AT_STREAM=<along>,<side>,<up>,<look along>,<look side>: the held camera by the
+                // stream wherever its course now runs (engine/water_course.h point_along): `along` metres
+                // down it, `side` across (left of the flow > 0), the eye `up` over the water or the ground,
+                // looking at the water's surface at the second point.
+                if (const char* e = std::getenv("VIBE_TEST_AT_STREAM")) {
+                    float a = 0.0f, s = 0.0f, u = 2.0f, la = 10.0f, ls = 0.0f;
+                    std::sscanf(e, "%f,%f,%f,%f,%f", &a, &s, &u, &la, &ls);
+                    const wc::Course& st = wc::stream(rt_.water_level);
+                    glm::vec2 p, q; float sp = 0.0f, sq = 0.0f;
+                    if (wc::point_along(st, a, s, p, sp) && wc::point_along(st, la, ls, q, sq)) {
+                        const float eye = std::max(sp, sample_terrain_height(p.x, p.y)) + u;
+                        hold_pos = glm::vec3(p.x, eye - 0.75f, p.y);
+                        const glm::vec3 d = glm::vec3(q.x, sq, q.y) - glm::vec3(p.x, eye, p.y);
+                        player_.yaw = std::atan2(d.x, -d.z);
+                        player_.pitch = std::atan2(d.y, glm::length(glm::vec2(d.x, d.z)));
+                        log::infof("[test] at the stream: eye (%.1f, %.2f, %.1f) yaw %.3f pitch %.3f, looking at (%.1f, %.2f, %.1f)",
+                                   double(p.x), double(eye), double(p.y), double(player_.yaw), double(player_.pitch), double(q.x), double(sq), double(q.y));
+                    }
+                }
+                // VIBE_TEST_AT_RIVER=<along>,<side>,<up>,<look along>,<look side>: the same by the river -
+                // metres down its polyline (terrain.cpp world_river_course; the channel wanders up to ~17 m
+                // off it), the eye `up` over the ground or the water's level there (water_level_off).
+                // VIBE_LOG_RIVER_SECTION=<s0>,<s1>,<step>: once, the river's natural channel
+                // (river_channel.h) every <step> m of the course from s0 to s1 - the section's bend,
+                // pool / riffle, half width, depth, speed - and the ground across it as drawn (CPU),
+                // every 2 m from 26 m right of the centre line to 26 m left, against the water.
+                if (static bool sec_done = false; !sec_done) {
+                    sec_done = true;
+                    if (const char* e = std::getenv("VIBE_LOG_RIVER_SECTION")) {
+                        float s0 = 600.0f, s1 = 900.0f, ds = 50.0f;
+                        std::sscanf(e, "%f,%f,%f", &s0, &s1, &ds);
+                        for (float s = s0; s <= s1 + 1e-3f; s += std::max(ds, 1.0f)) {
+                            glm::vec2 d; const glm::vec2 c = world_river_centre(s, &d);
+                            RiverChannel ch; world_river_channel(c.x, c.y, ch);
+                            const float lv = rt_.water_level + water_level_off(c.x, c.y);
+                            char row[512]; int n = 0;
+                            for (int k = -13; k <= 13 && n < 480; ++k) {
+                                const glm::vec2 p = c + glm::vec2(-d.y, d.x) * (2.0f * float(k));
+                                n += std::snprintf(row + n, sizeof(row) - size_t(n), " %+.1f", double(sample_terrain_height(p.x, p.y) - lv));
+                            }
+                            log::infof("[river] s %.0f at (%.1f, %.1f) b %+.2f P %.2f W %.1f Dt %.2f Dm %.2f U %.2f y0 %+.1f | ground - water from 26 m right of the flow to 26 m left:%s",
+                                       double(s), double(c.x), double(c.y), double(ch.b), double(ch.P), double(ch.W), double(ch.Dt), double(ch.Dm), double(ch.U), double(ch.y), row);
+                        }
+                    }
+                }
+                if (const char* e = std::getenv("VIBE_TEST_AT_RIVER")) {
+                    // (a sixth value 1: along and across the channel's WORLD centre line - river_channel.h
+                    //  world_river_centre - instead of the polyline)
+                    float a = 0.0f, s = 0.0f, u = 2.0f, la = 10.0f, ls = 0.0f, wc_line = 0.0f;
+                    std::sscanf(e, "%f,%f,%f,%f,%f,%f", &a, &s, &u, &la, &ls, &wc_line);
+                    const glm::vec2* rp = nullptr;
+                    const int rn = world_river_course(rp);
+                    auto at = [&](float al, float sd) {
+                        if (wc_line > 0.5f) { glm::vec2 d; const glm::vec2 c = world_river_centre(al, &d); return c + glm::vec2(-d.y, d.x) * sd; }
+                        float cum = 0.0f;
+                        for (int i = 0; i + 1 < rn; ++i) {
+                            const float L = glm::distance(rp[i], rp[i + 1]);
+                            if (cum + L >= al || i + 2 == rn) {
+                                const glm::vec2 d = (rp[i + 1] - rp[i]) / std::max(L, 1e-3f);
+                                return rp[i] + d * std::clamp(al - cum, 0.0f, L) + glm::vec2(-d.y, d.x) * sd;
+                            }
+                            cum += L;
+                        }
+                        return rp[0];
+                    };
+                    const glm::vec2 p = at(a, s), q = at(la, ls);
+                    const float lp = rt_.water_level + water_level_off(p.x, p.y), lq = rt_.water_level + water_level_off(q.x, q.y);
+                    const float eye = std::max(lp, sample_terrain_height(p.x, p.y)) + u;
+                    const float ty = std::max(lq, sample_terrain_height(q.x, q.y));
+                    hold_pos = glm::vec3(p.x, eye - 0.75f, p.y);
+                    const glm::vec3 d = glm::vec3(q.x, ty, q.y) - glm::vec3(p.x, eye, p.y);
+                    player_.yaw = std::atan2(d.x, -d.z);
+                    player_.pitch = std::atan2(d.y, glm::length(glm::vec2(d.x, d.z)));
+                    log::infof("[test] at the river: eye (%.1f, %.2f, %.1f) level %.2f, yaw %.3f pitch %.3f, looking at (%.1f, %.2f, %.1f) level %.2f",
+                               double(p.x), double(eye), double(p.y), double(lp), double(player_.yaw), double(player_.pitch), double(q.x), double(ty), double(q.y), double(lq));
+                }
+            }
+            if (globe_moved_player_) { hold_pos = player_.position; globe_moved_player_ = false; }    // (re-anchored on the globe)
+            // VIBE_TEST_DOLLY=<vx>,<vy>,<vz>: the held camera travels at that speed (m/s) - for
+            // capturing what flickers while walking (consecutive frames of a steady move).
+            if (static const char* dolly = std::getenv("VIBE_TEST_DOLLY")) {
+                static glm::vec3 dv = [] { glm::vec3 v(0.0f); std::sscanf(std::getenv("VIBE_TEST_DOLLY"), "%f,%f,%f", &v.x, &v.y, &v.z); return v; }();
+                (void)dolly;
+                hold_pos += dv * frame_dt;
+            }
+            player_.position = hold_pos;
+            // VIBE_TEST_FLIGHT=<y0>,<y1>,<frames>[,<yaw per frame>]: from frame 60 on the
+            // held camera flies from altitude y0 to y1 (evenly in the logarithm, so every
+            // part of a castle-to-space flight gets its share of frames) while turning.
+            // With --frames the time step is fixed, so a given frame is the same in every run.
+            static const char* test_flight = std::getenv("VIBE_TEST_FLIGHT");
+            if (test_flight) {
+                static float fy0 = 0.0f, fy1 = 0.0f, fn = 1.0f, fyaw = 0.0f, fyaw0 = 0.0f, fmove = 0.0f; static bool fi = false;
+                if (!fi) { fi = true; std::sscanf(test_flight, "%f,%f,%f,%f,%f", &fy0, &fy1, &fn, &fyaw, &fmove); fyaw0 = player_.yaw; }
+                // (a fifth number: metres a frame forward, the way the camera first looked - ground_fx's capture strips)
+                { const float mv = fmove * std::max(float(frame_number_) - 60.0f, 0.0f); player_.position.x += std::sin(fyaw0) * mv; player_.position.z -= std::cos(fyaw0) * mv; }
+                const float k = glm::clamp((float(frame_number_) - 60.0f) / std::max(fn, 1.0f), 0.0f, 1.0f);
+                player_.position.y = std::exp(glm::mix(std::log(std::max(fy0, 1.0f)), std::log(std::max(fy1, 1.0f)), k));
+                player_.yaw = fyaw0 + fyaw * std::max(float(frame_number_) - 60.0f, 0.0f);
+            }
+
+            player_.velocity = glm::vec3(0.0f);
+            // VIBE_TEST_PAN=<rad/s>: steady yaw pan (motion artefact captures).
+            static const char* test_pan = std::getenv("VIBE_TEST_PAN");
+            if (test_pan) player_.yaw += static_cast<float>(std::atof(test_pan)) * frame_dt;
+        }
+    }
+    // --scene N teleport works WITHOUT --autodemo too. Pin the camera
+    // each frame so headless captures (--frames N --screenshot) hit the
+    // intended pose; without this the camera kept whatever position the
+    // settings file had saved from the previous run, silently producing
+    // 17%+ SAD against the reference shots.
+    if (opts_.scene > 0 && !autodemo) {
+        struct ScenePose { glm::vec3 pos; float yaw; float pitch; };
+        static const ScenePose kScenes[] = {
+            // Keep in lock-step with the autodemo copy above (scene 1/2
+            // yaws face the castle, not the voxel tower north of it).
+            { glm::vec3(0.0f,  23.5f,  18.0f),  0.0f,       0.10f },
+            { glm::vec3(0.0f,  23.5f, -18.0f),  kPi,        0.10f },
+            { glm::vec3(0.0f,  23.5f,   2.0f),  kPi,        0.55f },
+            { glm::vec3(8.0f,  27.0f,  35.0f),  kPi,        0.10f },
+            { glm::vec3(60.0f, 26.0f,  60.0f), -0.75f,      0.05f },
+            { glm::vec3(40.0f, 19.0f, -40.0f),  0.5f,      -0.15f },
+            { glm::vec3(0.0f,  24.0f,   0.0f),  kHalfPi,    0.0f  },
+        };
+        int idx = std::clamp(opts_.scene, 1, 7) - 1;
+        player_.position = kScenes[idx].pos;
+        player_.yaw      = kScenes[idx].yaw;
+        player_.pitch    = kScenes[idx].pitch;
+        player_.velocity = glm::vec3(0.0f);
+        in.mouse_dx = 0.0;
+        in.mouse_dy = 0.0;
+    }
+}
+
+
+}  // namespace vibe

@@ -660,6 +660,7 @@ vec3 sample_sky(vec3 dir) {
 #include "terrain_rm_shading_helpers.glsl"   // Normal, terrain / grass shadows, road weights, ground material, reflection marches
 #include "terrain_rm_water.glsl"   // Water: flow, normals, foam pattern, ripples
 #include "water_level.glsl"   // the water's level: the datum, the sea 1 m under it, the river falling between (wl_at)
+#include "water_surf.glsl"    // the surf on the sea's beaches: fronts that shoal, break, run up the sand and drain back (su_at)
 // The water's simulation (vk_engine/water_sim.cpp): the wind sea's FFT cascades, the ripple field.
 layout(set = 0, binding = 51) uniform sampler2DArray u_ww_grad;
 layout(set = 0, binding = 52) uniform sampler2DArray u_ww_disp;
@@ -1014,7 +1015,7 @@ void main() {
         float wy0 = water_y;
         if (SW_ON(8192)) {
             float lv = wl_at(ro.xz);
-            for (int i = 0; i < 3; ++i) {
+            for (int i = 0; i < 5; ++i) {      // (5: the rapids' face and jump - water_level.glsl wl_jump - converge slower than the gentle fall)
                 float tw = (lv - ro.y) / rd.y;
                 if (tw <= 0.0) break;
                 lv = wl_at(ro.xz + rd.xz * min(tw, 3.0e4));
@@ -1154,6 +1155,7 @@ void main() {
     g_bake_t0 -= 8.0 * g_bake_lmin;
 #ifdef VIBE_GROUND
     float t = wrec.x;                                // (the ground's hit)
+    g_patch_steep = clamp((wrec.y - 3.0) * 2.0, 0.0, 1.0);      // (the weight of the patch mesh over the formula: terrain_rm_heightfield.glsl rm_patch_hit)
     float t_water = -1.0;
     if (SW_ON(2048) && wrec.z > 0.5) {
         // VIBE_DEBUG_STREAM_EDGE=1: the rule that left this ground dry beside the stream (the hit
@@ -1316,6 +1318,40 @@ void main() {
             if (abs(Pc.y - Sc) < 0.08) { wt_under_t = tb; wt_under_y = Sc; t_water = tb; }
         }
     }
+    // THE SWASH OVER THE SAND (water_surf.glsl): on a sea beach the surf's sheet runs up over ground
+    // that stands above the sea's level - the ray met that ground, but the sheet's surface lies over
+    // it: back along the ray to where it crossed the sheet (bisection; the bed's height along the
+    // ray taken from its slope here - the sheet is a few metres long and follows the ground).
+    bool wt_swash_hit = false;
+    float wt_swash_d = 1e4;
+#if !defined(VIBE_LITE) && !defined(VIBE_BAKE) && !defined(VIBE_MARCH_ONLY)
+    if (t_water < 0.0 && t > 0.0 && water_on && !water_only && su_on() && rd.y < -0.004) {
+        vec3  Pg = ro + rd * t;
+        float lv = SW_ON(8192) ? wl_at(Pg.xz) : scene.water_params.y;
+        float W  = su_wind();
+        float z0 = Pg.y - lv;
+        if (z0 > -0.05 && z0 < 1.4 * su_h0(W) + 0.05 && wt_sea_k(Pg.xz) > 0.5) {
+            float b0 = terrainM_lod(Pg.xz, t);
+            vec2  g  = vec2(terrainM_lod(Pg.xz + vec2(1.0, 0.0), t) - b0, terrainM_lod(Pg.xz + vec2(0.0, 1.0), t) - b0);
+            float be = length(g);
+            vec2  pl = su_place(Pg.xz);
+            float tw_t = scene.water_params.w;
+            SuAt  S  = su_at(z0, be, tw_t, pl, W);
+            if (S.eta > z0 + 0.004) {
+                float ta = max(0.0, t - (S.eta - z0 + 0.3) / -rd.y), tb = t;
+                for (int i = 0; i < 9; ++i) {
+                    float tm = 0.5 * (ta + tb);
+                    vec3  Pm = ro + rd * tm;
+                    float zm = z0 + dot(g, Pm.xz - Pg.xz);
+                    if (Pm.y - lv > su_at(zm, be, tw_t, pl, W).eta) ta = tm; else tb = tm;
+                }
+                t_water = tb;
+                wt_swash_hit = true;
+                wt_swash_d = -z0 / max(be, 0.004);
+            }
+        }
+    }
+#endif
 
     if (t < 0.0 && t_water < 0.0) {
         // Sky — let the existing compose-pass sky handle this pixel.
@@ -1399,6 +1435,11 @@ void main() {
     // coast only) as well as by the depth (a trough never reaches the bed).
     float wt_shore_d = 1e4;     // the distance to the coast (m), the open sea near a coast only
     float wt_fft_k = 0.0;
+    // (the surf near a sea beach, water_surf.glsl: the bed's height over the sea's level at the hit, its
+    //  slope and the place's numbers - the search below takes the bed along the ray from its slope)
+    bool  wt_su = false;
+    float wt_su_z0 = 0.0, wt_su_b = 0.0, wt_su_W = 0.0, wt_su_k = 1.0;      // (wt_su_k: the sea's weight - the estuary fades the surf in, wt_sea_k)
+    vec2  wt_su_g = vec2(0.0), wt_su_pl = vec2(0.0), wt_su_p0 = vec2(0.0);
 #ifndef VIBE_LITE
     if ((scene.water_wind.w > 1e-4 || scene.water_fft.y > 0.5) && t_water > 0.0 && wt_stream_y < -1e8) {      // (water pixels only; not the stream)
         float tw_t = scene.water_params.w;
@@ -1419,6 +1460,13 @@ void main() {
                 wt_shore_d = ww_shore_dist(max(dep, 0.0), vec2(bx - bed0, bz - bed0) / e);
                 dk = smoothstep(0.0, 1.0, wt_shore_d / 150.0);      // (the swell and the wind sea die out over the last 150 m)
             }
+            if (su_on() && scene.water_flags.z > 0.5 && dep < 60.0) {
+                wt_su_W = su_wind();
+                if (wt_shore_d < su_reach(wt_su_W) + 12.0) {
+                    wt_su = true; wt_su_k = sk; wt_su_z0 = bed0 - water_y; wt_su_g = vec2(bx - bed0, bz - bed0) / e;
+                    wt_su_b = length(wt_su_g); wt_su_pl = su_place(pw.xz); wt_su_p0 = pw.xz;
+                }
+            }
             wt_sw_k = scene.water_wind.w * sk * min(dk, wt_swell_shore(dep, scene.water_wind.w));
             if (scene.water_fft.y > 0.5) wt_fft_k = sk * min(dk, smoothstep(0.0, 1.0, dep / (0.5 + 3.0 * scene.water_fft.z)));
         }
@@ -1427,20 +1475,25 @@ void main() {
         //  pixel is wider than its waves)
         //  + the foam's lift: where the cascades fold over the surface stands up to water_grid.y m
         //  higher - a whitecap is a body of foam, for the hit as for the colour)
-        #define WT_SEA_H(tt) (wt_sw_k * wt_swell(ro.xz + rd.xz * (tt), tw_t).x + (wt_fft_k > 1e-4 ? wt_fft_k * (ww_fft_height(ro.xz + rd.xz * (tt), max(tt, 1.0) * 0.0025 / max(abs(rd.y), 0.12), vec4(1.0)) + wt_foam_lift(ro.xz + rd.xz * (tt), max(tt, 1.0) * 0.0025 / max(abs(rd.y), 0.12))) : 0.0))
+        #define WT_SEA_H(tt) (wt_sw_k * wt_swell(ro.xz + rd.xz * (tt), tw_t).x + (wt_fft_k > 1e-4 ? wt_fft_k * (ww_fft_height(ro.xz + rd.xz * (tt), max(tt, 1.0) * 0.0025 / max(abs(rd.y), 0.12), vec4(1.0)) + wt_foam_lift(ro.xz + rd.xz * (tt), max(tt, 1.0) * 0.0025 / max(abs(rd.y), 0.12))) : 0.0) + WT_SU_H(tt))
+        // (+ the surf: its fronts' height near a beach, the bed along the ray from its slope at the hit)
+        #define WT_SU_H(tt) (wt_su ? wt_su_k * su_at(wt_su_z0 + dot(wt_su_g, ro.xz + rd.xz * (tt) - wt_su_p0), wt_su_b, tw_t, wt_su_pl, wt_su_W).eta : 0.0)
         // THE SEA'S PROJECTED GRID (water_grid.cpp, water_grid.vert): the surface - swell, the
         // cascades with their horizontal displacement, the foam's lift - rasterised into a depth
         // picture of its own; the hit is read there instead of searched for along the ray.
         bool wt_grid_done = false;
-        if (scene.water_grid.x > 0.5 && (wt_sw_k > 1e-4 || wt_fft_k > 1e-4) && ro.y > water_y + scene.water_swell.x && rd.y < 0.05) {
+        // (the swash's sheet over the sand was found above, along the ray: kept as it is)
+        if (wt_swash_hit) { wt_grid_done = true; wt_su = false; wt_shore_d = wt_swash_d; }
+        if (!wt_grid_done && scene.water_grid.x > 0.5 && (wt_sw_k > 1e-4 || wt_fft_k > 1e-4 || wt_su) && ro.y > water_y + scene.water_swell.x && rd.y < 0.05) {
             float tg = wg_hit(ro, rd);
             if (tg > 0.0) {
                 wt_grid_done = true;
                 t_water = (t > 0.0 && tg > t) ? -1.0 : tg;      // (ground in front of the sea: the ground)
             }
         }
-        if (!wt_grid_done && (wt_sw_k > 1e-4 || wt_fft_k > 1e-4) && ro.y > water_y + scene.water_swell.x && rd.y < -1e-4) {
+        if (!wt_grid_done && (wt_sw_k > 1e-4 || wt_fft_k > 1e-4 || wt_su) && ro.y > water_y + scene.water_swell.x && rd.y < -1e-4) {
             float hi = 0.70 * 32.5 * wt_sw_k + wt_fft_k * (scene.water_fft.z + scene.water_grid.y), lo = 0.44 * 32.5 * wt_sw_k + wt_fft_k * scene.water_fft.z;
+            hi += wt_su ? 1.9 * su_h0(wt_su_W) + 0.2 : 0.0;
             float ta = max((water_y + hi - ro.y) / rd.y, 0.0);
             float tb = min((water_y - lo - ro.y) / rd.y, t_water * 3.0 + 300.0);
             float t0 = ta;
@@ -1497,7 +1550,7 @@ void main() {
     }
     // The hit pass's result (binding 64): the water's hit, or the ground's (y = 3).
     if (t_water > 0.0) imageStore(u_water_hit, ivec2(gl_FragCoord.xy), vec4(t_water, wt_stream_y > -1e8 ? 2.0 : 1.0, wt_stream_y > -1e8 ? wt_stream_y : wt_sw_k, wt_shore_d));
-    else               imageStore(u_water_hit, ivec2(gl_FragCoord.xy), vec4(t, 3.0, wt_dbg_r, wt_dbg_s));
+    else               imageStore(u_water_hit, ivec2(gl_FragCoord.xy), vec4(t, 3.0 + 0.5 * g_patch_steep, wt_dbg_r, wt_dbg_s));     // (y 3 .. 3.5: how far a face the patch mesh cannot follow - rm_patch_hit)
     return;
 #endif
 #endif /* ! VIBE_WATER_PASS && ! VIBE_GROUND */

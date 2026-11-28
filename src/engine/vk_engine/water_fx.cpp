@@ -67,9 +67,34 @@ namespace {
 // The open sea's weight (terrain_rm_water.glsl wt_sea_k, in any chart: rm_home_dist and
 // rm_continent there; it was 1 everywhere off home's chart - a swimmer on an inland lake of a
 // near chart bobbed on a swell the lake does not draw).
+// (THE ESTUARY, 2026-11-27: in a corridor along the river's last reaches the coast is a ramp along
+//  the river over ~120 m round where the coast crosses its line - terrain_rm_water.glsl wt_sea_k)
+float mouth_y(float x) {
+    if (x < 1600.0f) return glm::mix(584.0f, 604.0f, std::clamp((x - 1464.0f) / 136.0f, 0.0f, 1.0f));
+    if (x < 1752.0f) return glm::mix(604.0f, 616.0f, (x - 1600.0f) / 152.0f);
+    return glm::mix(616.0f, 620.0f, std::clamp((x - 1752.0f) / 198.0f, 0.0f, 1.0f));
+}
+float coast_x() {
+    float lo = 1500.0f, hi = 2200.0f;
+    for (int i = 0; i < 9; ++i) {
+        const float m = 0.5f * (lo + hi);
+        if (world_continent_at(m, mouth_y(m)) > 0.01f) lo = m; else hi = m;
+    }
+    return 0.5f * (lo + hi);
+}
 float sea_weight(float x, float z) {
     float k = glm::smoothstep(1350.0f, 1750.0f, world_home_distance(x, z));
-    if (k > 0.0f) k *= 1.0f - glm::smoothstep(0.0f, 0.02f, world_continent_at(x, z));
+    if (k > 0.0f) {
+        float kc = 1.0f - glm::smoothstep(0.0f, 0.02f, world_continent_at(x, z));
+        if (globe::current().home && x > 1450.0f && x < 2300.0f && std::abs(z - 610.0f) < 200.0f) {
+            const float w = 1.0f - glm::smoothstep(50.0f, 130.0f, std::abs(z - mouth_y(x)));
+            if (w > 0.0f) {
+                static const float xc = coast_x();      // (home's formula: the same for the whole run)
+                kc = glm::mix(kc, glm::smoothstep(xc - 70.0f, xc + 50.0f, x), w);
+            }
+        }
+        k *= kc;
+    }
     return k;
 }
 constexpr float kSwK[5]    = { 0.015708f, 0.034907f, 0.041888f, 0.048332f, 0.052360f };
@@ -97,10 +122,22 @@ float swell_noise(glm::vec2 x, glm::vec2 drift) {
 // the datum (down to below the stone bridge's pool) to the sea's level down its course, evenly with
 // three short rapids; lakes away from the river at the datum. VIBE_NO_SLOPED_RIVER=1: 0 everywhere.
 // The river's level under the datum `along` metres down its course (water_level.glsl wl_profile).
-static float river_level_profile(float along) {
+// (2026-11-27, second round: 0.07 m evenly + 0.31 m over 4 m at each rapid, and a hydraulic jump in
+//  the surface below each - water_level.glsl wl_drop / wl_jump / wl_profile, the same numbers)
+static float river_level_drop(float along) {
     const float g = std::clamp((along - 350.0f) / 2050.0f, 0.0f, 1.0f);
-    const float r = glm::smoothstep(696.0f, 704.0f, along) + glm::smoothstep(1246.0f, 1254.0f, along) + glm::smoothstep(1796.0f, 1804.0f, along);
-    return -(0.31f * g + 0.23f * r);
+    const float r = glm::smoothstep(698.0f, 702.0f, along) + glm::smoothstep(1248.0f, 1252.0f, along) + glm::smoothstep(1798.0f, 1802.0f, along);
+    return -(0.07f * g + 0.31f * r);
+}
+static float river_level_jump(float x) {
+    if (x < 0.0f || x > 32.0f) return 0.0f;
+    const float toe = -0.18f * std::exp(-((x - 3.5f) * (x - 3.5f)) / 1.4f);
+    const float hump = 0.30f * std::exp(-((x - 6.5f) * (x - 6.5f)) / 2.6f);
+    const float waves = 0.12f * std::cos(6.2832f * (x - 6.5f) / 4.2f) * glm::smoothstep(8.0f, 10.5f, x) * std::exp(-(x - 10.5f) / 10.0f) * (1.0f - glm::smoothstep(26.0f, 32.0f, x));
+    return toe + hump + waves;
+}
+static float river_level_profile(float along) {
+    return river_level_drop(along) + river_level_jump(along - 700.0f) + river_level_jump(along - 1250.0f) + river_level_jump(along - 1800.0f);
 }
 float water_level_off(float x, float z) {
     static const bool off = [] { const char* e = std::getenv("VIBE_NO_SLOPED_RIVER"); return e && *e && *e != '0'; }();
@@ -112,7 +149,8 @@ float water_level_off(float x, float z) {
         const glm::vec2* rp = nullptr;
         const int rn = world_river_course(rp);
         const glm::vec2 p(x, z);
-        float d2 = 1e12f, along = 0.0f, cum = 0.0f;
+        // (2026-11-27: the reaches about as near as the nearest blended, exp(-e / 4 m) - water_level.glsl wl_river_along)
+        float d2 = 1e12f, along = 0.0f, cum = 0.0f, sw = 0.0f, sa = 0.0f;
         for (int i = 0; i + 1 < rn; ++i) {
             const glm::vec2 a = rp[i], ab = rp[i + 1] - a;
             const float len = glm::length(ab);
@@ -120,12 +158,86 @@ float water_level_off(float x, float z) {
             const glm::vec2 dv = p - (a + ab * u);
             const float e2 = glm::dot(dv, dv);
             if (e2 < d2) { d2 = e2; along = cum + u * len; }
+            const float w = std::exp(-std::sqrt(e2) / 4.0f);
+            sw += w; sa += w * (cum + u * len);
             cum += len;
         }
+        if (sw > 1e-30f) along = sa / sw;
         const float rk = 1.0f - glm::smoothstep(90.0f, 170.0f, std::sqrt(d2));
         if (rk > 0.0f) riv = rk * river_level_profile(along);
     }
     return glm::mix(riv, -1.0f, sk);
+}
+
+// THE SURF - the CPU twin of shaders/water_surf.glsl su_at (its height only; keep the constants
+// and the clock in step): fronts that shoal and break near a sea beach, the swash's sheet. For the
+// swimmer and the wader in the surf zone (water_surface_y). VIBE_NO_SURF=1: none.
+namespace {
+float su_h21(glm::vec2 p) {          // (scene_ubo.glsl tile_h21)
+    auto fr = [](float v) { return v - std::floor(v); };
+    glm::vec3 p3(fr(p.x * 0.1031f), fr(p.y * 0.1031f), fr(p.x * 0.1031f));
+    const float d = glm::dot(p3, glm::vec3(p3.y, p3.z, p3.x) + 19.19f);
+    p3 += d;
+    return fr((p3.x + p3.y) * p3.z);
+}
+float su_noise(glm::vec2 wp, float k, glm::vec2 off) {      // (scene_ubo.glsl tile_noise2)
+    constexpr float kTile = 6400.0f;
+    const float n = std::max(std::round(kTile * k), 1.0f);
+    const glm::vec2 p = wp * (n / kTile) + off;
+    const glm::vec2 i = glm::floor(p), f = p - i;
+    const glm::vec2 u = f * f * (3.0f - 2.0f * f);
+    auto wrap = [n](glm::vec2 id) { return id - n * glm::floor(id / n + 0.5f); };
+    const glm::vec2 i0 = wrap(i), i1 = wrap(i + 1.0f);
+    const float a = su_h21(i0), b = su_h21(glm::vec2(i1.x, i0.y)), c = su_h21(glm::vec2(i0.x, i1.y)), d = su_h21(i1);
+    return a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y;
+}
+}  // namespace
+// (brk: 0..1, how hard a front is breaking here now - the spray's emitter, water_spray.cpp)
+float surf_eta(float x, float z, float z0, float beta, float t, float W, glm::vec2 drift, float* brk) {
+    static const bool off = [] { const char* e = std::getenv("VIBE_NO_SURF"); return e && *e && *e != '0'; }();
+    if (brk) *brk = 0.0f;
+    if (off) return 0.0f;
+    const float H0 = std::clamp(0.013f * W * W, 0.35f, 1.8f), R = 20.0f + 2.0f * W;
+    const float b = std::max(beta, 0.004f);
+    const float D = -z0 / b, h = std::max(-z0, 0.0f);
+    if (D > R + 12.0f) return 0.0f;
+    const glm::vec2 xz(x, z);
+    const float plx = su_noise(xz, 0.0225f, drift * 0.03f), ply = (su_noise(xz, 0.021f, glm::vec2(3.7f)) - 0.5f) * 0.25f;
+    float eta = 0.0f;
+    for (int j = 0; j < 4; ++j) {
+        const float c = (float(j) + 0.5f) * 0.25f;
+        const float msk = 0.6f + 0.4f * (1.0f - glm::smoothstep(0.03f, 0.25f, std::abs(plx - c)));
+        const float cyc = 0.05f * t + ply + c, n = std::floor(cyc), tau = 20.0f * (cyc - n);
+        const float hv = msk * H0 * (0.75f + 0.5f * su_h21(glm::vec2(n, float(j) + 17.0f)));
+        const float Rv = std::min(1.1f * hv, b * (6.0f + 10.0f * hv));
+        if (tau < 11.0f) {
+            const float u = tau / 11.0f, Df = R * (1.0f - u) * (1.0f - u), d = D - Df;
+            if (h <= 0.0f || d < -6.0f || d > 16.0f) continue;
+            const float k_in = glm::smoothstep(R, 0.8f * R, Df);
+            const float Hs = hv * std::clamp(std::pow(3.0f * hv / std::max(h, 0.05f), 0.25f), 1.0f, 1.5f);
+            const float hb = Hs / 0.78f;
+            const float bk = glm::smoothstep(1.15f * hb, 0.85f * hb, h);
+            const float sp = glm::smoothstep(0.45f, 1.0f, hb / std::max(h, 0.01f));
+            const float wb = std::clamp(1.0f + 1.2f * h, 1.0f, 5.0f), wf = wb * glm::mix(0.9f, 0.16f, sp);
+            const float yu = std::exp(-(d * d) / (d >= 0.0f ? wb * wb : wf * wf));
+            const float lt = std::clamp(0.8f + 1.5f * h, 0.8f, 3.0f);
+            const float yb = d >= 0.0f ? (1.0f - std::exp(-d / 0.12f)) * std::exp(-d / lt) : 0.0f;
+            const float Hc = glm::mix(Hs, std::min(Hs, h * (0.55f + 0.23f * h / hb)), bk);
+            eta = std::max(eta, k_in * Hc * glm::mix(yu, yb, bk));
+            // (breaking: the crest at the break and the bore's face, in its first metres)
+            if (brk) *brk = std::max(*brk, k_in * glm::smoothstep(0.7f, 1.05f, hb / std::max(h, 0.01f)) * std::exp(-std::abs(d) / 0.8f) * std::min(Hc / 0.4f, 1.0f));
+        } else {
+            const float v = (tau - 11.0f) / 8.0f;
+            float ze = 0.0f;
+            if (v < 0.3f)      { const float a = 1.0f - v / 0.3f; ze = Rv * (1.0f - a * a); }
+            else if (v < 1.0f) { const float a = (v - 0.3f) / 0.7f; ze = Rv * (1.0f - a * a); }
+            if (ze > 0.0f && z0 < ze && z0 > -0.5f) {
+                const float th = std::min(glm::mix(0.28f, 0.12f, std::clamp((v - 0.3f) / 0.7f, 0.0f, 1.0f)) * (ze - std::max(z0, 0.0f)), 0.18f);
+                eta = std::max(eta, z0 >= 0.0f ? z0 + th : th * std::clamp(1.0f + z0 / 0.5f, 0.0f, 1.0f));
+            }
+        }
+    }
+    return eta;
 }
 
 float VulkanEngine::water_swell_height(float x, float z) const {
@@ -142,15 +254,18 @@ float VulkanEngine::water_swell_height(float x, float z) const {
     // ww_shore_dist: depth / the bed's slope, two more taps; within 60 m of depth only) and by the
     // depth (terrain_raymarch.frag, the sea's hit - keep in step).
     float dk = 1.0f;
+    float su = 0.0f;
     if (!no_sdf && depth < 60.0f) {
         const float gx = sample_terrain_height(x + 2.0f, z), gz = sample_terrain_height(x, z + 2.0f);
         const float dist = std::max(depth, 0.0f) / std::max(glm::length(glm::vec2(gx - g0, gz - g0) * 0.5f), 0.004f);
         dk = glm::smoothstep(0.0f, 1.0f, dist / 150.0f);
+        // (the surf: water_surf.glsl, its height over the sea's level - on the sea's side of the waterline)
+        if (depth > 0.0f) su = sea_k * surf_eta(x, z, -depth, glm::length(glm::vec2(gx - g0, gz - g0) * 0.5f), anim_time_, std::max(W.z, env_->sea_wind), env_->water_drift, nullptr);
     }
     const float k = W.w * sea_k * std::min(dk, glm::smoothstep(0.0f, 1.0f, depth / (2.0f + 39.0f * W.w)));
     const float kf = fft_b > 0.0f ? sea_k * std::min(dk, glm::smoothstep(0.0f, 1.0f, depth / (0.5f + 3.0f * fft_b))) : 0.0f;
     const float hf = kf > 0.0f ? kf * water_fft_height(x, z) : 0.0f;
-    if (k <= 0.0f) return hf;
+    if (k <= 0.0f) return hf + su;
     const glm::vec2 wd(W.x, W.y), p(x, z);
     const float t = anim_time_;
     const float n = swell_noise(p, env_->water_drift);
@@ -162,7 +277,7 @@ float VulkanEngine::water_swell_height(float x, float z) const {
         const float ph = 6.2831853f * (ft - std::floor(ft)) + kSwK[i] * (glm::dot(d, p) + kSwWarp[i] * n);
         h += kSwA[i] * (1.3f * std::exp(std::sin(ph) - 1.0f) - 0.3f - kSwMean);
     }
-    return k * h + hf;
+    return k * h + hf + su;
 }
 
 // ---- The river's current on the CPU: the twin of terrain_rm_water.glsl wt_river and the
@@ -342,6 +457,9 @@ float stream_relief(glm::vec2 p, const wc::At& A) {
         const float sq = 1.0f - glm::smoothstep(0.35f, 0.75f, g / std::max(2.0f * hwb, 0.1f));
         h += 0.6f * hv * sq * std::pow(std::sin(3.1416f * std::clamp(gl / g, 0.0f, 1.0f)), 0.7f);
     }
+    // (2026-11-27: the hydraulic jump at a step's foot - the water stands up in a hump where the fall's jet
+    //  meets the pool: water_relief.glsl, the same)
+    h += 0.22f * A.foot * (1.0f - 0.5f * glm::smoothstep(0.4f, 0.9f, A.dist / std::max(A.half_w, 0.1f)));
     h *= 1.0f - glm::smoothstep(0.3f, 0.8f, A.slope) * (A.drop >= 0.01f ? 1.0f : 0.0f);
     h *= 1.0f - glm::smoothstep(0.65f, 1.0f, A.dist / std::max(wc::wet_reach(A), 0.1f));
     h = std::max(h, -0.33f * A.depth * (1.0f - glm::smoothstep(0.3f, 0.9f, A.dist / std::max(A.half_w, 0.1f))));      // (a dip never bares the bed)
@@ -394,10 +512,16 @@ glm::vec2 VulkanEngine::water_course_flow(float x, float z) const {
     k *= 1.0f - sea_weight(x, z);
     const float depth = std::max(0.0f, rt_.water_level + water_level_off(x, z) - sample_terrain_height(x, z));
     if (depth <= 0.0f) return glm::vec2(0.0f);
-    float speed = (0.30f + 1.10f * glm::smoothstep(0.3f, 2.2f, depth)) * (1.0f - 0.6f * rv.pool);
+    float speed = 0.30f + 1.10f * glm::smoothstep(0.3f, 2.2f, depth);
+    // The natural channel (terrain.cpp river_section): the section's speed U - the same discharge
+    // through every section, fast over a riffle, slow in a pool - and across it by the depth here
+    // against the section's mean, U (d / Dm)^(2/3) (terrain_rm_main_water.glsl, the same).
+    if (RiverChannel ch; world_river_channel(x, z, ch))
+        speed = glm::mix(ch.U * std::clamp(std::pow(depth / std::max(ch.Dm, 0.2f), 0.667f), 0.2f, 1.8f), speed, ch.pool);
+    speed *= 1.0f - 0.6f * rv.pool;
     // (the rapids where the river's level falls: terrain_rm_main_water.glsl, the same)
     static const bool flat_river = [] { const char* e = std::getenv("VIBE_NO_SLOPED_RIVER"); return e && *e && *e != '0'; }();
-    if (!flat_river) speed += 3.0f * std::clamp((river_level_profile(rv.along - 6.0f) - river_level_profile(rv.along + 6.0f)) / 12.0f, 0.0f, 0.03f) * 25.0f;
+    if (!flat_river) speed += 3.0f * std::clamp((river_level_drop(rv.along - 6.0f) - river_level_drop(rv.along + 6.0f)) / 12.0f, 0.0f, 0.03f) * 25.0f;
     const glm::vec4 W = env_->water_wind;
     return k * (rv.dir * speed + glm::vec2(W.x, W.y) * (0.012f * W.z));
 }

@@ -1,5 +1,6 @@
 #include "engine/terrain.h"
 #include "engine/highway.h"
+#include "engine/airfield.h"
 #include "engine/globe.h"
 #include "engine/region_tile.h"
 #include "engine/water_course.h"
@@ -147,9 +148,90 @@ const float kRivBox[5][4] = { {-69.0f, -89.0f, 225.0f, 415.0f}, {-103.0f, 165.0f
 const float kRivCum[26] = { 0.0f, 41.6f, 85.9f, 144.0f, 206.1f, 270.6f, 339.6f, 401.3f, 503.5f, 617.4f, 733.9f, 847.1f, 941.3f, 1056.7f, 1158.5f, 1272.8f, 1370.5f, 1466.5f, 1572.9f, 1668.9f, 1791.4f, 1907.9f, 2009.1f, 2146.5f, 2299.0f, 2497.0f };
 inline float river_drop(float s) {
     const float g = std::clamp((s - 350.0f) / 2050.0f, 0.0f, 1.0f);
-    const float r = sstep(696.0f, 704.0f, s) + sstep(1246.0f, 1254.0f, s) + sstep(1796.0f, 1804.0f, s);
-    return 0.31f * g + 0.23f * r;
+    // (2026-11-27, second round: 0.07 m evenly, 0.31 m at each rapid - the bed steps down over 3 m, a
+    //  ledge under the water's 6 m face: water_level.glsl wl_drop)
+    const float r = sstep(698.5f, 701.5f, s) + sstep(1248.5f, 1251.5f, s) + sstep(1798.5f, 1801.5f, s);
+    return 0.07f * g + 0.31f * r;
 }
+// The river's natural channel (2026-11-27; shaders/world_map.glsl wm_riv_sec / wm_riv_profile: keep in step).
+// The channel was one trapezoid all the way: a flat bed 2.4 m under the water, 14 m wide, banks at
+// 0.45. Now its cross-section follows the bends and a pool-riffle sequence, as a river shapes it:
+//  * kRivKappa: the curvature of the channel's WORLD centre line (1/km, + = turning left, toward
+//    the side where the cross product of the flow and the offset is positive), every 8 m of the
+//    course, smoothed over ~14 m. Traced off line by solving c + wander(c) = polyline(s) for the
+//    centre c (the wander moves the channel up to 17 m off its polyline and makes most of its bends).
+//  * P (0 riffle .. 1 pool): pools in the bends and every ~110 m of the straights; riffles where the
+//    bend changes hand and at the three rapids. A pool is narrower and deep (3.1 m), a riffle wide and
+//    shallow (1.35 m).
+//  * the deepest line (thalweg) is pushed toward the outside of a bend: there the bed falls steeply
+//    (a U whose side is a power 4.5), the bank above the water is a cut bank up to 1.5 m high (at most ~60 degrees: steeper is drawn as a rock cliff); on the
+//    inside a gentle point bar runs out of the water and on as a low bar before the valley rises.
+//  * the section's mean depth Dm and speed U (a constant discharge through it: fast on riffles, slow
+//    in pools); the current at a place is U (d / Dm)^(2/3) - water_fx.cpp and the water pass.
+// Lateral distances are in the bent coordinate (q) the channel is cut along, as before.
+const float kRivKappa[314] = {
+    10.5, 13.6, 4.2, -2.9, -0.5, 22.2, 35.1, 35.7, 24.7, 4.8, -9.3, -15.8, -14.8, -5.6, 2.9, 1.9, -5.5, -14.0, -18.2, -3.8, 25.5, 36.1, 33.8, 20.5, 5.2, -5.1,
+    -10.1, -10.2, -5.7, 2.3, 9.9, 14.4, 15.2, 9.8, -9.7, -25.4, -20.3, -10.6, -0.6, 4.8, 0.4, -16.1, -33.1, -38.7, -23.9, -1.2, 15.5, 19.6, 5.5, -12.9, -26.0, -25.9,
+    -18.6, -10.1, -6.4, -14.3, -24.3, -23.9, -14.9, -2.1, 8.1, 11.8, 7.8, -1.3, -9.0, -10.0, -3.9, 7.5, 19.1, 26.8, 28.0, 21.3, 11.5, 2.1, -6.4, -13.4, -13.5, -5.7,
+    4.3, 3.3, -12.0, -20.9, -24.4, -21.6, -14.0, -3.9, 5.5, 11.5, 12.5, 9.1, 9.2, 18.0, 29.4, 37.8, 40.6, 35.7, 14.5, -23.0, -35.0, -35.1, -27.9, -15.4, 0.2, 10.2,
+    5.5, -5.0, -21.2, -17.5, -8.1, -0.2, 4.9, -0.1, -21.4, -28.9, -29.4, -27.8, -25.3, -21.5, -15.6, -4.9, 9.2, 11.1, 4.9, -2.4, -8.2, -10.2, -7.6, -1.0, 8.5, 19.5,
+    26.9, 26.3, 19.3, 6.4, -10.3, -23.1, -27.3, -20.3, 3.7, 2.7, -5.1, -12.2, -4.8, 5.7, 13.7, 19.7, 21.2, 16.9, 8.5, -1.2, -8.7, -11.4, -7.5, 1.8, 8.4, 8.3,
+    3.6, -3.5, -10.7, -15.8, -17.5, -14.9, -10.0, -4.3, 1.8, 8.1, 14.0, 17.6, 15.0, 7.6, 0.4, -1.0, 8.8, 24.1, 29.6, 27.8, 21.1, 8.4, -14.8, -21.5, -16.5, -11.4,
+    -8.1, -7.5, -8.8, -10.6, -12.4, -13.9, -11.5, 10.7, 20.2, 21.5, 17.0, 9.6, 3.0, 1.1, 6.5, 16.5, 22.7, 22.5, 15.3, -2.1, -22.5, -31.3, -28.8, -15.6, 4.8, 23.4,
+    31.2, 25.9, 11.7, -1.1, -4.8, -1.2, 6.3, 14.4, 20.4, 22.2, 19.7, 14.0, 6.0, -5.0, -0.7, 5.8, 9.7, 10.4, 7.1, 0.2, -10.8, -21.5, -21.9, -16.0, -7.2, 2.9,
+    12.0, 18.2, 17.5, 6.6, -5.8, -12.4, -13.6, -9.9, -1.3, 9.6, 17.0, 19.9, 19.8, 17.0, 11.4, -0.6, -25.3, -27.2, -19.1, -7.5, 2.3, 5.7, 0.3, -10.3, -17.4, -16.4,
+    -7.5, 5.2, 17.7, 26.9, 29.9, 19.4, -3.7, -11.0, -7.2, 1.3, 9.5, 12.5, 7.4, -6.6, -24.8, -31.6, -27.6, -16.3, 1.1, 13.6, 13.3, 5.6, -3.6, -8.2, -3.5, 10.2,
+    22.9, 28.0, 24.2, 12.0, -4.0, -17.4, -17.4, -9.7, -0.7, 5.1, 2.5, -12.3, -24.9, -27.0, -23.0, -13.1, 5.5, 22.9, 24.8, 17.3, 5.7, -3.5, -5.5, 0.4, 10.8, 20.3,
+    27.1, 27.7
+};
+struct RivSec { float W, Dt, P, b, yt, pin, pout, Dm, U; };
+inline float river_kappa(float s) {
+    const float f = std::clamp(s * 0.125f, 0.0f, 312.999f);
+    const int i = int(f);
+    return glm::mix(kRivKappa[i], kRivKappa[i + 1], f - float(i)) * 0.001f;
+}
+// s: metres down the course (weighted over the nearest reaches, smooth across a bend); hw: the old
+// flat bed's half width (7 m, 16 at the mouth, 11 in the stone bridge's pool).
+inline RivSec river_section(float s, float hw) {
+    RivSec c;
+    c.b = std::clamp(river_kappa(s) * 40.0f, -1.0f, 1.0f);
+    const float ab = std::abs(c.b);
+    const float n = 0.6f * std::sin(0.057f * s + 1.1f) + 0.4f * std::sin(0.0213f * s + 4.0f);
+    const float rap = std::max(std::max(1.0f - sstep(25.0f, 60.0f, std::abs(s - 700.0f)), 1.0f - sstep(25.0f, 60.0f, std::abs(s - 1250.0f))),
+                               1.0f - sstep(25.0f, 60.0f, std::abs(s - 1800.0f)));
+    c.P = std::clamp(0.2f + 0.85f * ab + 0.35f * n, 0.0f, 1.0f) * (1.0f - 0.9f * rap);
+    const float mouth = std::clamp((hw - 7.0f) / 9.0f, 0.0f, 1.0f);
+    c.W = (hw + 5.33f) * (1.0f + 0.10f * (1.0f - c.P) - 0.06f * c.P + 0.05f * std::sin(0.031f * s + 2.2f));
+    c.Dt = glm::mix(1.35f, 3.1f, c.P) * (1.0f + 0.2f * mouth);
+    c.yt = -c.b * 0.42f * c.W;
+    c.pin = glm::mix(2.2f, 1.25f, ab);
+    c.pout = glm::mix(2.2f, 4.5f, ab);
+    const float si = c.W * (1.0f + 0.42f * ab), so = c.W * (1.0f - 0.42f * ab);
+    c.Dm = c.Dt * (si * c.pin / (c.pin + 1.0f) + so * c.pout / (c.pout + 1.0f)) / (2.0f * c.W);
+    c.U = std::clamp(40.0f / (2.0f * c.W * c.Dm), 0.45f, 2.2f);
+    return c;
+}
+// The channel's height over (under) the water at y across it (q metres, + = left of the flow).
+inline float river_profile(const RivSec& c, float y) {
+    const float ab = std::abs(c.b);
+    const bool inner = (y - c.yt) * c.b > 0.0f;
+    const float span = c.W * (inner ? 1.0f + 0.42f * ab : 1.0f - 0.42f * ab);
+    const float a = std::abs(y - c.yt);
+    // (the point bar stands out of the water: on the inside the bed rises 0.4 m x the bend over the last
+    //  half of the span, so the waterline lies in from the span's end and the bar beyond it is dry)
+    const float lift = inner ? 0.4f * ab : 0.0f;
+    if (a <= span) return -c.Dt * (1.0f - std::pow(a / span, inner ? c.pin : c.pout)) + lift * sstep(0.5f, 1.0f, a / span);
+    const float d = a - span;                       // (metres beyond the waterline)
+    // the bank: on the outside a cut bank (steep, up to 1.5 m, then a terrace); at |b| = 0 both
+    // sides are the plain bank 0.4 m high
+    const float Hc = glm::mix(0.4f, 1.5f, ab * (0.5f + 0.5f * c.P)), kc = glm::mix(0.5f, 1.8f, ab);
+    if (!inner) return Hc * (1.0f - std::exp(-d * kc / Hc)) + 0.10f * d;
+    const float plain = 0.4f * (1.0f - std::exp(-d * 1.25f)) + 0.10f * d;
+    const float x = d - 1.5f - 6.0f * ab;
+    const float bar = 0.045f * d + 0.15f * (std::sqrt(x * x + 1.0f) + x);     // (a low gravel bar, then the valley's side)
+    return glm::mix(plain, bar, ab) + lift;
+}
+
 inline float river(float h, glm::vec2 wp, float wl) {
     if (wp.x < -85.0f || wp.x > 2095.0f || wp.y < -110.0f || wp.y > 780.0f) return h;
     float bed = wl - 2.4f;
@@ -159,7 +241,7 @@ inline float river(float h, glm::vec2 wp, float wl) {
     // (the pool under the stone bridge - as the shader)
     const float pool = 1.0f - sstep(22.0f, 55.0f, glm::distance(wp, glm::vec2(43.4f, 297.4f)));
     q -= pool * 6.0f * glm::vec2(0.719f, 0.695f);
-    float d2 = 1e12f, along = 0.0f;
+    float d2 = 1e12f, along = 0.0f, side = 1.0f, fw = 1e-9f, fal = 0.0f;
     for (int c = 0; c < 5; ++c) {
         const float* b = kRivBox[c];
         if (q.x < b[0] || q.y < b[1] || q.x > b[2] || q.y > b[3]) continue;
@@ -168,17 +250,35 @@ inline float river(float h, glm::vec2 wp, float wl) {
             const float u = std::clamp(glm::dot(q - a, ab) / glm::dot(ab, ab), 0.0f, 1.0f);
             glm::vec2 dv = q - (a + ab * u);
             const float e2 = glm::dot(dv, dv);
-            if (e2 < d2) { d2 = e2; along = kRivCum[i] + u * glm::length(ab); }
+            const float al = kRivCum[i] + u * glm::length(ab);
+            if (e2 < d2) { d2 = e2; along = al; side = ab.x * (q - a).y - ab.y * (q - a).x >= 0.0f ? 1.0f : -1.0f; }
+            const float wq = 1.0f / (1.0f + e2 * (1.0f / 400.0f)), w4 = wq * wq * wq * wq;     // (as wt_river's frame)
+            fw += w4; fal += w4 * al;
         }
     }
     if (d2 > 120.0f * 120.0f) return h;
-    bed -= river_drop(along);
-    const float e = std::max(std::sqrt(d2) - (7.0f + 9.0f * sstep(1450.0f, 1900.0f, wp.x) + 4.0f * pool), 0.0f);
+    const float drop = river_drop(along);
+    bed -= drop;
+    const float hw = 7.0f + 9.0f * sstep(1450.0f, 1900.0f, wp.x) + 4.0f * pool;
+    const float e = std::max(std::sqrt(d2) - hw, 0.0f);
     // (one even slope and a 12 m rounding where the valley's side meets the land: shaders/world_map.glsl wm_river)
     const float rim = std::max(e - 70.0f, 0.0f);          // (the cut runs out into the land by 120 m: wm_river)
-    const float cap = bed + glm::mix(e * 0.45f + std::max(e - 8.0f, 0.0f) * 0.35f + rim * rim * 0.15f,
-                                     std::min(e, 6.0f) * 0.45f + std::max(e - 6.0f, 0.0f) * 1.3f, pool);
-    const float kr = glm::mix(12.0f, 4.0f, pool);
+    float cap = bed + glm::mix(e * 0.45f + std::max(e - 8.0f, 0.0f) * 0.35f + rim * rim * 0.15f,
+                               std::min(e, 6.0f) * 0.45f + std::max(e - 6.0f, 0.0f) * 1.3f, pool);
+    float kr = glm::mix(12.0f, 4.0f, pool);
+    // The natural channel (river_section above): not in the stone bridge's pool nor on home's lake.
+    const float sw = fal / fw;
+    const float kn = (1.0f - pool) * sstep(40.0f, 90.0f, sw);
+    if (kn > 0.0f) {
+        const RivSec c = river_section(sw, hw);
+        const float r = std::sqrt(d2);
+        float cn = wl - drop + river_profile(c, side * r);
+        cn = glm::mix(cn, cap, sstep(c.W + 5.0f, c.W + 16.0f, r));
+        cap = glm::mix(cap, cn, kn);
+        // (the land meets it in a 1.5 m rounding by the water - the 12 m one dug up to 3 m under
+        //  both and drowned the banks' shape - widening to the valley's 12 m further out)
+        kr = glm::mix(kr, glm::mix(1.5f, kr, sstep(c.W + 3.0f, c.W + 25.0f, r)), kn);
+    }
     const float t = std::clamp(0.5f + 0.5f * (cap - h) / kr, 0.0f, 1.0f);
     return glm::mix(cap, h, t) - kr * t * (1.0f - t);
 }
@@ -259,7 +359,7 @@ inline float station(float h, glm::vec2 wp) {
     if (std::abs(wp.x - 1614.5f) > 51.0f || std::abs(wp.y - 545.0f) > 61.0f) return h;
     return glm::mix(kStationH, h, sstep(0.0f, 1.0f, station_out(wp)));
 }
-inline float height(float a, glm::vec2 wp, float wl) { return river(station(pad(height_land(a, wp, wl), wp), wp), wp, wl); }
+inline float height(float a, glm::vec2 wp, float wl) { return river(station(airfield::ground(pad(height_land(a, wp, wl), wp), wp.x, wp.y), wp), wp, wl); }      // (the airfield: engine/airfield.h)
 // (shaders/world_map.glsl wm_forest: keep in step)
 inline float forest(glm::vec2 wp, float h, float ny, float wl) {
     const float alt  = h - wl;
@@ -270,6 +370,7 @@ inline float forest(glm::vec2 wp, float h, float ny, float wl) {
     m += (noise(wp * 0.00013f + glm::vec2(41.0f)) - 0.5f) * 0.35f;
     float band2 = band;
     if (std::abs(wp.x - 1614.5f) < 51.0f && std::abs(wp.y - 545.0f) < 61.0f) band2 *= sstep(0.3f, 1.0f, station_out(wp));      // (nor on the service station's plot)
+    band2 *= airfield::woods(wp.x, wp.y);                       // (nor on the airfield, nor at its edge)
     return band2 * sstep(0.37f, 0.53f, m) * sstep(150.0f, 230.0f, glm::distance(wp, glm::vec2(kLaunchSiteX, kLaunchSiteZ)));
 }
 inline float forest_globe(glm::vec2 hp, const glm::dvec3& G, float h, float ny, float wl) {
@@ -454,13 +555,71 @@ float world_natural_height(const glm::dvec3& G, float water_level, int octaves) 
     return natural_height_impl(G, water_level, octaves);
 }
 
-void world_ground_without_station(bool on) { wm::t_no_station = on; }
+void world_ground_without_station(bool on) { wm::t_no_station = on; airfield::t_off = on; }
 float world_ground_height_natural(float x, float z, float water_level, int octaves) {
     return world_ground_height_impl(x, z, water_level, octaves);
 }
 int world_river_course(const glm::vec2*& pts) { pts = wm::kRiv; return 26; }
 glm::vec2 world_river_wander(glm::vec2 wp) {
     return 12.0f * glm::vec2(std::sin(wp.y * 0.043f + 1.3f), std::sin(wp.x * 0.037f + 0.4f)) + 5.0f * glm::vec2(std::sin(wp.y * 0.113f), std::sin(wp.x * 0.097f + 2.0f));
+}
+bool world_river_channel(float x, float z, RiverChannel& o) {
+    const glm::vec2 wp(x, z);
+    if (!globe::current().home || wp.x < -85.0f || wp.x > 2095.0f || wp.y < -110.0f || wp.y > 780.0f) return false;
+    glm::vec2 q = wp + world_river_wander(wp);
+    o.pool = 1.0f - wm::sstep(22.0f, 55.0f, glm::distance(wp, glm::vec2(43.4f, 297.4f)));
+    q -= o.pool * 6.0f * glm::vec2(0.719f, 0.695f);
+    float d2 = 1e12f, side = 1.0f, fw = 1e-9f, fal = 0.0f;
+    for (int c = 0; c < 5; ++c) {                 // (as wm::river: the same boxes, the same weights)
+        const float* b = wm::kRivBox[c];
+        if (q.x < b[0] || q.y < b[1] || q.x > b[2] || q.y > b[3]) continue;
+        for (int i = c * 5; i < c * 5 + 5; ++i) {
+            const glm::vec2 a = wm::kRiv[i], ab = wm::kRiv[i + 1] - a;
+            const float u = std::clamp(glm::dot(q - a, ab) / glm::dot(ab, ab), 0.0f, 1.0f);
+            const glm::vec2 dv = q - (a + ab * u);
+            const float e2 = glm::dot(dv, dv);
+            if (e2 < d2) { d2 = e2; side = ab.x * (q - a).y - ab.y * (q - a).x >= 0.0f ? 1.0f : -1.0f; o.drop = wm::river_drop(wm::kRivCum[i] + u * glm::length(ab)); }
+            const float wq = 1.0f / (1.0f + e2 * (1.0f / 400.0f)), w4 = wq * wq * wq * wq;
+            fw += w4; fal += w4 * (wm::kRivCum[i] + u * glm::length(ab));
+        }
+    }
+    if (d2 > 60.0f * 60.0f) return false;
+    const float hw = 7.0f + 9.0f * wm::sstep(1450.0f, 1900.0f, wp.x) + 4.0f * o.pool;
+    o.s = fal / fw;
+    o.y = side * std::sqrt(d2);
+    const wm::RivSec c = wm::river_section(o.s, hw);
+    o.W = c.W; o.Dt = c.Dt; o.P = c.P; o.b = c.b; o.Dm = c.Dm; o.U = c.U;
+    return true;
+}
+glm::vec2 world_river_centre(float s, glm::vec2* dir) {
+    auto poly = [](float al) {
+        for (int i = 0; i + 1 < 26; ++i)
+            if (al <= wm::kRivCum[i + 1] || i == 24) {
+                const float L = wm::kRivCum[i + 1] - wm::kRivCum[i];
+                return glm::mix(wm::kRiv[i], wm::kRiv[i + 1], std::clamp((al - wm::kRivCum[i]) / L, 0.0f, 1.0f));
+            }
+        return wm::kRiv[25];
+    };
+    auto solve = [&](float al) {
+        const glm::vec2 qp = poly(al);
+        glm::vec2 c = qp - world_river_wander(qp);
+        for (int it = 0; it < 30; ++it) {
+            const glm::vec2 f = c + world_river_wander(c) - qp;
+            const float ja = 0.516f * std::cos(c.y * 0.043f + 1.3f) + 0.565f * std::cos(c.y * 0.113f);
+            const float jb = 0.444f * std::cos(c.x * 0.037f + 0.4f) + 0.485f * std::cos(c.x * 0.097f + 2.0f);
+            float det = 1.0f - ja * jb;
+            if (std::abs(det) < 0.2f) det = det < 0.0f ? -0.2f : 0.2f;
+            glm::vec2 d((f.x - ja * f.y) / det, (f.y - jb * f.x) / det);
+            const float l = glm::length(d);
+            if (l > 3.0f) d *= 3.0f / l;
+            c -= d;
+            if (l < 1e-4f) break;
+        }
+        return c;
+    };
+    const glm::vec2 c = solve(s);
+    if (dir) { const glm::vec2 t = solve(s + 1.0f) - solve(s - 1.0f); *dir = glm::dot(t, t) > 1e-8f ? glm::normalize(t) : glm::vec2(1.0f, 0.0f); }
+    return c;
 }
 float world_continent_home(float x, float z) { return wm::continent(glm::vec2(x, z) * 0.001f); }
 float world_continent_at(float x, float z) {

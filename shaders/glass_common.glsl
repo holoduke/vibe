@@ -7,15 +7,19 @@
 // background looked up a little to the side. (Stronger than a 6 mm pane would give: glass that
 // bends nothing reads as a hole.) `extra`: a further shift (a crack's facet). `to_clip` takes
 // P's space to clip space; `uv` is the pixel's own place on the screen.
-vec4 glass_through(vec3 P, vec3 N, vec3 V, mat4 to_clip, vec2 uv, float frag_z, float dist, vec3 extra) {
+// `k`: how strong the shift is (1 a window; a car's glass from inside much less - glass.frag).
+vec4 glass_through_k(vec3 P, vec3 N, vec3 V, mat4 to_clip, vec2 uv, float frag_z, float dist, vec3 extra, float k) {
     vec3 r = refract(-V, N, 1.0 / 1.52);
     vec3 side = (r + V);                                   // the sideways part of the bend
-    vec4 cl = to_clip * vec4(P + side * (0.10 + 0.012 * min(dist, 30.0)) + extra, 1.0);
+    vec4 cl = to_clip * vec4(P + side * k * (0.10 + 0.012 * min(dist, 30.0)) + extra, 1.0);
     vec2 uv_r = cl.w > 1e-4 ? (cl.xy / cl.w) * 0.5 + 0.5 : uv;
     uv_r = clamp(uv_r, vec2(0.001), vec2(0.999));
     // (not what stands in FRONT of the pane: there the background is taken straight)
     if (textureLod(u_scene_depth, uv_r, 0.0).r < frag_z - 1e-6) uv_r = uv;
     return textureLod(u_scene_copy, uv_r, 0.0);
+}
+vec4 glass_through(vec3 P, vec3 N, vec3 V, mat4 to_clip, vec2 uv, float frag_z, float dist, vec3 extra) {
+    return glass_through_k(P, N, V, to_clip, uv, frag_z, dist, extra, 1.0);
 }
 
 // Soda-lime glass is faintly green, more so the longer the path through it.

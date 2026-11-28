@@ -239,8 +239,10 @@ def chair(x, y, face, z=FL, seat='g_seat'):
         cyl('g_chrome', (px, py, z + 0.44), (px, py, z + 0.9), 0.012, 6, caps=False)
 
 
-def stool(x, y, z=FL):
-    SEATS.append(('stool', x, y, z + 0.78, -1.0, 0.0))
+def stool(x, y, z=FL, rest=None):
+    # rest: (x, z) of the bar counter's near edge and top straight in front - the NPC engine's seat aim,
+    # where the sitter's forearms rest (npc_world.cpp "AT THE BAR")
+    SEATS.append(('stool', x, y, z + 0.78, -1.0, 0.0) + (((rest[0], y, rest[1]),) if rest else ()))
     cyl('g_chrome', (x, y, z), (x, y, z + 0.03), 0.2, 14); cyl('g_chrome', (x, y, z + 0.03), (x, y, z + 0.66), 0.035, 8, caps=False)
     cyl('g_chrome', (x, y, z + 0.22), (x, y, z + 0.24), 0.16, 12, caps=False)
     cyl('g_chrome', (x, y, z + 0.66), (x, y, z + 0.7), 0.185, 14); cyl('g_seat', (x, y, z + 0.7), (x, y, z + 0.78), 0.19, 14)
@@ -676,7 +678,7 @@ def diner():
     collide((cx0 - 0.1, 5.4, FL), (cx1 + 0.28, 18.6, FL + 1.07))
     for k in range(10):
         y = 6.3 + 1.26 * k
-        stool(cx1 + 0.75, y)
+        stool(cx1 + 0.75, y, rest=(cx1 + 0.28, FL + 1.07))
         if k % 2 == 0: plate(cx1 - 0.1, y, FL + 1.07, food=RNG.random() < 0.6)
         if k % 3 == 1: cup(cx1 + 0.05, y + 0.2, FL + 1.07)
         if k % 3 == 0: table_setting(cx0 + 0.2, y + 0.5, FL + 1.07)
@@ -1265,7 +1267,10 @@ with open(os.path.join(OUT, 'gasstation.shelf'), 'w') as f:
 def yaw(fx, fy): return math.atan2(fx, fy)        # the game's yaw of a way of facing (0 = north, toward -z)
 with open(os.path.join(OUT, 'gasstation.nav'), 'w') as f:
     f.write('# gasstation: where people sit, stand and walk and where cars park, stop and drive - game space (x east, y up, z south), from its origin\n')
-    for (k, x, y, z, fx, fy) in SEATS: f.write('seat %s %.3f %.3f %.3f %.4f\n' % (k, x, z, -y, yaw(fx, fy)))
+    for s in SEATS:
+        (k, x, y, z, fx, fy) = s[:6]
+        aim = (' %.3f %.3f %.3f' % (s[6][0], s[6][2], -s[6][1])) if len(s) > 6 else ''      # (a stool: the counter's edge in front)
+        f.write('seat %s %.3f %.3f %.3f %.4f%s\n' % (k, x, z, -y, yaw(fx, fy), aim))
     for (nm, x, y, z) in NODES: f.write('node %s %.3f %.3f %.3f\n' % (nm, x, z, -y))
     for (a, b) in LINKS: f.write('link %s %s\n' % (a, b))
     for (k, x, y, z, fx, fy) in SPOTS: f.write('spot %s %.3f %.3f %.3f %.4f\n' % (k, x, z, -y, yaw(fx, fy)))

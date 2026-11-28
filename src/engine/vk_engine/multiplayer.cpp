@@ -28,19 +28,6 @@ namespace vibe {
 namespace {
 constexpr float kHitDamage = 20.0f;
 
-bool seg_aabb(glm::vec3 a, glm::vec3 b, glm::vec3 mn, glm::vec3 mx, float& t_hit) {
-    const glm::vec3 d = b - a;
-    float t0 = 0.0f, t1 = 1.0f;
-    for (int k = 0; k < 3; ++k) {
-        if (std::abs(d[k]) < 1e-7f) { if (a[k] < mn[k] || a[k] > mx[k]) return false; continue; }
-        float u0 = (mn[k] - a[k]) / d[k], u1 = (mx[k] - a[k]) / d[k];
-        if (u0 > u1) std::swap(u0, u1);
-        t0 = std::max(t0, u0); t1 = std::min(t1, u1);
-        if (t0 > t1) return false;
-    }
-    t_hit = t0;
-    return true;
-}
 }  // namespace
 
 void VulkanEngine::mp_init() {
@@ -91,6 +78,7 @@ void VulkanEngine::mp_update(float dt) {
     // The movement keys: what this player wants, so others can predict starts, stops and turns as the controller will make them.
     ls.move = net::move_bits(last_pin_);
     ls.shot_seq = uint16_t(body_shot_seq_);
+    ls.lean = uint8_t(std::lround(glm::clamp(jeep_ride_ >= 0 ? ride_lean_ : 0.0f, 0.0f, 1.0f) * 255.0f));      // (a passenger leaning out: car_entry.cpp)
 // The clock is the one the frame's time step was measured with, read at the same moment -
     // not the time it happens to be when this line runs. What is sent is where things are
     // at the frame's time, and others are drawn where they were at a time that advances by
@@ -146,11 +134,19 @@ void VulkanEngine::mp_update(float dt) {
                     mp_feed(net_->name_of(e.from) + " killed " + net_->name_of(net_->id()));
                     // (killed at the wheel: out of the car first - it stays where it is, on its
                     //  wheels with the handbrake on; the view no longer follows it - jeep.cpp)
-                    if (jeep_driving()) jeep_use();
-                    if (jeep_ride_ >= 0) jeep_use();
+                    if (jeep_driving() || car_entry_busy()) jeep_use(true);
+                    if (jeep_ride_ >= 0) jeep_use(true);
                     // Respawn where this session started.
                     player_.position = mp_->spawn;
                     player_.velocity = glm::vec3(0.0f);
+                    // (and nothing of the life before carried over: the view no longer blends from
+                    //  the death spot for a frame, no flying, crouching, step smoothing or reload)
+                    prev_player_position_ = player_.position;
+                    player_.crouch_factor = 0.0f;
+                    player_.step_smooth_offset = 0.0f;
+                    player_.on_ground = false;
+                    fly_mode_ = false;
+                    body_reload_left_ = 0.0f;
                     mp_->health = 100.0f;
                 }
             }
@@ -161,6 +157,8 @@ void VulkanEngine::mp_update(float dt) {
             for (auto& a : mp_->avatars) if (a.id == e.from) a.die = true;      // their body falls where it is (ragdoll.cpp)
             if (e.to == net_->id()) ++mp_->kills;
             mp_feed(net_->name_of(e.to) + " killed " + net_->name_of(e.from));
+        } else if (e.kind == net::Event::CarEntry) {
+            car_entry_event(e);                            // another player begins to get into or out of a car (car_entry.cpp)
         } else if (e.kind == net::Event::Rocket) {
             rocket_net_event(e);                           // another player's launch (rocket.cpp)
         } else if (e.kind == net::Event::NpcHit || e.kind == net::Event::NpcCarTake || e.kind == net::Event::NpcCarTaken || e.kind == net::Event::NpcCarPush) {
@@ -249,9 +247,19 @@ void VulkanEngine::mp_pose_avatars(float dt) {
         // driver and the car cannot come apart; what is sent as this player's position while
         // driving is their camera, behind the car, and is not used.
         a.seated = false;
+        // Getting into or out of a car: the same plan as on their machine (car_entry.cpp; Event::CarEntry)
+        in.dt = dt;
+        if (glm::mat4 m; !dying && car_entry_pose(a.id, in, m)) {
+            rf.model = m;
+            rf.eye = glm::vec3(m * glm::vec4(0.0f, 1.55f, 0.0f, 1.0f));
+            rf.view_inv = m; rf.view_inv[3] = glm::vec4(rf.eye, 1.0f);
+            a.seated = true;                               // (nothing in their hands)
+            const glm::vec3 mid(m * glm::vec4(0.0f, 0.9f, 0.0f, 1.0f));
+            a.st.px = mid.x; a.st.py = mid.y; a.st.pz = mid.z;
+        }
         anim::CharacterAnimationInput::SeatExtras seat_more;
-        if (glm::mat4 hip; !dying && (jeep_seat_of(a.id, hip, in.seat_hand_l, in.seat_hand_r, in.seat_legs, &seat_more) ||
-                                     (a.ride > 0 && jeep_passenger_seat(a.ride - 1, hip, in.seat_hand_l, in.seat_hand_r, in.seat_legs, &seat_more)))) {
+        if (glm::mat4 hip; !dying && !a.seated && (jeep_seat_of(a.id, hip, in.seat_hand_l, in.seat_hand_r, in.seat_legs, &seat_more) ||
+                                     (a.ride > 0 && ride_seat_pose(a.ride - 1, float(s.lean) / 255.0f, s.yaw, s.pitch, hip, in.seat_hand_l, in.seat_hand_r, in.seat_legs, &seat_more)))) {
             const anim::IAnimationRuntime& art = *anim_set_.runtime;
             const int hj = art.rig()[anim::Role::Hips];
             const glm::vec3 rest = hj >= 0 ? art.skeleton().rest_pos[size_t(hj)] : glm::vec3(0.0f, 0.95f, 0.0f);
@@ -263,10 +271,23 @@ void VulkanEngine::mp_pose_avatars(float dt) {
             in.seated = true;
             rf.eye = glm::vec3(hip * glm::vec4(0.0f, 0.62f, 0.0f, 1.0f));
             rf.view_inv = hip; rf.view_inv[3] = glm::vec4(rf.eye, 1.0f);
+            if (a.ride > 0) { const float l = float(s.lean) / 255.0f; ride_lean_layer(a.ride - 1, l, l >= a.lean_last, in); a.lean_last = l; }
             a.seated = true;
             // (where a shot finds them: in the seat)
             const glm::vec3 mid(hip * glm::vec4(0.0f, 0.25f, 0.0f, 1.0f));
             a.st.px = mid.x; a.st.py = mid.y; a.st.pz = mid.z;
+            // (a passenger leaned out of the window: the gun in the hands along the aim, drawn; a shot finds the
+            //  chest out there - car_entry.cpp ride_seat_pose)
+            if (a.ride > 0 && s.lean > 128) {
+                const glm::vec3 f(std::sin(s.yaw) * std::cos(s.pitch), std::sin(s.pitch), -std::cos(s.yaw) * std::cos(s.pitch));
+                glm::vec3 r = glm::cross(f, glm::vec3(0.0f, 1.0f, 0.0f));
+                r = glm::length(r) > 1e-3f ? glm::normalize(r) : glm::vec3(1.0f, 0.0f, 0.0f);
+                rf.eye = glm::vec3(hip * glm::vec4(0.0f, 0.70f, 0.0f, 1.0f));
+                rf.view_inv = glm::mat4(glm::vec4(r, 0.0f), glm::vec4(glm::cross(r, f), 0.0f), glm::vec4(-f, 0.0f), glm::vec4(rf.eye, 1.0f));
+                a.seated = false;
+                const glm::vec3 chest(hip * glm::vec4(0.0f, 0.45f, 0.0f, 1.0f));
+                a.st.px = chest.x; a.st.py = chest.y; a.st.pz = chest.z;
+            }
         }
         const glm::vec3 eye = rf.eye;
         const glm::mat4 model = rf.model;
@@ -368,14 +389,15 @@ void VulkanEngine::mp_pose_avatars(float dt) {
             corpse_spawn(model, glm::mat4(glm::vec4(std::cos(s.yaw), 0.0f, std::sin(s.yaw), 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f),
                                           glm::vec4(-std::sin(s.yaw), 0.0f, std::cos(s.yaw), 0.0f), glm::vec4(eye, 1.0f)),
                          in.velocity, seen ? a.hit_pos : eye - glm::vec3(0.0f, 0.4f, 0.0f),
-                         seen ? a.hit_dir : glm::vec3(0.0f), seen ? std::max(a.hit_power, 0.5f) : 0.0f);
+                         seen ? a.hit_dir : glm::vec3(0.0f), seen ? std::max(a.hit_power, 0.5f) : 0.0f, nullptr, &a);
         }
         a.view_inv = rf.view_inv;          // their camera: where their gun and head are drawn from
         a.eye = eye;
         a.mesh_lod = body_mesh_lod(eye, a.mesh_lod);
         a.drawn = a.lod < 3 && a.palette >= 0;
     }
-    if (std::getenv("VIBE_ANIM_LOG") && frame_number_ % 20 == 0) {
+    static const bool anim_log = std::getenv("VIBE_ANIM_LOG") != nullptr;     // (read once: this runs every frame)
+    if (anim_log && frame_number_ % 20 == 0) {
         // (what each remote animator is doing: the evidence for a two-instance run)
         for (const auto& a : mp_->avatars) {
             if (!a.id || !a.animator) continue;
@@ -385,7 +407,7 @@ void VulkanEngine::mp_pose_avatars(float dt) {
                        int(d.contact[0]), int(d.contact[1]), a.st.px, a.st.py, a.st.pz);
         }
     }
-    if (std::getenv("VIBE_ANIM_LOG") && frame_number_ % 120 == 0) {
+    if (anim_log && frame_number_ % 120 == 0) {
         const net::Session::Stats& ns = net_->stats();
         log::infof("[anim] bodies: animation %.3f ms, skinning %.3f ms this frame; levels 0/1/2/3 = %d/%d/%d/%d; net tx %llu B rx %llu B, dup events %u",
                    anim_ms_, skin_ms_, anim_lod_count_[0], anim_lod_count_[1], anim_lod_count_[2], anim_lod_count_[3],
@@ -492,7 +514,7 @@ bool VulkanEngine::mp_bolt_hits(glm::vec3 a, glm::vec3 b, glm::vec3& hit) {
         const glm::vec3 c(av.st.px, av.st.py, av.st.pz);
         const float top = game::Player::kHalfExtents.y + 0.25f - 0.9f * av.st.crouch;     // up to the helmet
         float t = 0.0f;
-        if (!seg_aabb(a, b, c - glm::vec3(0.36f, game::Player::kHalfExtents.y, 0.36f), c + glm::vec3(0.36f, top, 0.36f), t)) continue;
+        if (!collision::segment_aabb(a, b, c - glm::vec3(0.36f, game::Player::kHalfExtents.y, 0.36f), c + glm::vec3(0.36f, top, 0.36f), t)) continue;
         hit = a + (b - a) * t;
         net::Event e{};
         e.kind = net::Event::Hit; e.from = net_->id(); e.to = av.id; e.v = kHitDamage;

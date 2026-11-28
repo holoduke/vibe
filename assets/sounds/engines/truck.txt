@@ -1,0 +1,8 @@
+600 truck_00600_on.wav truck_00600_off.wav
+1143 truck_01143_on.wav truck_01143_off.wav
+1686 truck_01686_on.wav truck_01686_off.wav
+2229 truck_02229_on.wav truck_02229_off.wav
+2771 truck_02771_on.wav truck_02771_off.wav
+3314 truck_03314_on.wav truck_03314_off.wav
+3857 truck_03857_on.wav truck_03857_off.wav
+4400 truck_04400_on.wav truck_04400_off.wav

@@ -9,6 +9,7 @@
 
 #include "engine/mesh.h"
 #include "engine/water_course.h"
+#include "engine/airfield.h"
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
@@ -118,6 +119,7 @@ struct ScatterParams {
         if (std::abs(x) < keep_out_xz.x && std::abs(z) < keep_out_xz.y) return true;
         for (const auto& r : keep_rects) if (x > r.x && x < r.z && z > r.y && z < r.w) return true;
         if (wc::stream_distance(glm::vec2(x, z), water_level) < 0.8f) return true;      // (the stream's water: engine/water_course.h)
+        if (airfield::grass_free(x, z)) return true;                                       // (the airfield's paving and floors: engine/airfield.h)
         return false;
     }
     // Optional extra keep-out (the castle road). Null = none.

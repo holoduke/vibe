@@ -103,7 +103,8 @@ bool  deck(float x, float z, float& h);
 // the field only there). Returns false when no road is in the window.
 // `ring`: when the engine is in a chart that is not home's (engine/globe.h Ring, `on`), the
 // field is laid out in that chart's coordinates: the lines are carried into it first.
-// `jn`: the junction's record for the shaders, in the field's coordinates (below).
+// `jn`: the junctions' records for the shaders (4 x kJnMax vec4: record r at jn[4 r]), in the
+// field's coordinates (below).
 bool bake(glm::vec2 center, std::vector<uint8_t>& a, std::vector<uint8_t>& b, glm::vec4& bbox, const globe::Ring& ring, glm::vec4* jn = nullptr);
 
 // THE JUNCTION: where the castle lane leaves the coast road.
@@ -125,21 +126,34 @@ constexpr float kJnFlare = 4.0f;                      // the mouth's corner radi
 constexpr float kJnU0 = -8.0f, kJnU1 = 46.0f, kJnV = 24.0f;      // the junction's box
 constexpr float kJnFieldU = 35.0f;                    // the field holds the highway alone to here
 constexpr float kJnStopA = 4.80f, kJnStopB = 5.25f;   // the stop line: a bar from here to here from the highway's centre line (its edge line is at 3.75)
+// TWO KINDS (2026-11-27). `kLane`: the side road is a line of this system (the castle lane) - all
+// of the above. `kMouth`: the side road is somebody else's paving (the airfield's access road, a
+// model on its terrace: airfield.h) - the junction gives only the highway's side of it: the paving's
+// union with the rounded corners out to kJnMouthU, the highway's edge line broken across the mouth,
+// the stop line (only on `stop_side`: the half of a two-lane road that drives up to the highway),
+// and the furniture (a stop sign; no lamp, reflector post or rail in the mouth). Its ground is left
+// to the model's terrace. The shaders get kJnMax records (scene.hw_jn[4 * kJnMax]).
+constexpr int   kJnMax = 2;
+constexpr float kJnMouthU = 12.0f;                    // a mouth's paving from J out to here (the model's beyond)
 struct Junction {
+    enum Kind { kLane = 1, kMouth = 2 };
     bool      on = false;
+    int       kind = kLane;
+    float     stop_side = 0.0f;    // the stop line across the whole road (0), or only where v has this sign
     int       line = 1;            // the side road
     glm::vec2 j{0.0f}, w{0.0f};    // J (x, z) and the way the lane leaves, home coordinates
     float     k = 1.0f;            // the lane's width class
     float     s0 = 0.0f;           // the lane's metres at J
     float     hs[8]{};             // the lane's centre line heights at u = 0, 8 .. 56
 };
-const Junction& junction();
-// The lane's centre line height u metres from J (0..48), as its line has it.
-float junction_lane_h(float u);
+const Junction& junction();                     // the castle lane's (on = false when there is none)
+const std::vector<Junction>& junctions();       // every junction, in the order of the shaders' records
+// The side road's centre line height u metres from J (0..48), as its line has it (a mouth: level).
+float junction_lane_h(const Junction& J, float u);
 // "How far from the asphalt" at the junction, as a distance from a centre line in a road's
 // measure (5.5 = the edge of the paving): the two roads and the rounded corners between them.
 // xh: metres from the highway's centre line.
-float junction_ad(float u, float v, float xh);
+float junction_ad(const Junction& J, float u, float v, float xh);
 
 // The lines themselves (for what is built along them: vk_engine/highway_furniture.cpp).
 int line_count();

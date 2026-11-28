@@ -3,7 +3,9 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
+#include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 #include <vector>
 
@@ -69,6 +71,7 @@ public:
     // the car's body and wheels, crates, debris.
     void mesh_pieces_build_async(std::vector<std::vector<glm::vec3>> pieces);
     bool mesh_piece_ready(int piece) const;
+    bool mesh_piece_failed(int piece) const;     // (no shape will ever come: too few triangles, or Jolt refused it)
     uint32_t add_mesh_instance(int piece, glm::vec3 pos, float yaw, float scale, float tilt = 0.0f);   // (tilt: then about its own x - rockf::Inst::tilt)
     void remove_mesh_instance(uint32_t id);
 
@@ -251,6 +254,20 @@ public:
             const float cap = shift_up_rpm(throttle) * step * 0.72f;      // (0.8: a change up is allowed from 0.8 of the speed by the road - vehicle_input)
             return want < cap ? want : cap;
         }
+        // (the rest of the gearbox's rules, shared by the rigid vehicle and the cage-driven car: a change up
+        //  needs the ROAD speed to ask for it too - 0.8 of the change-up speed - not a wheelspin alone;
+        //  after a change begins the drive is cut shift_time and the clutch comes in over 0.7 of it;
+        //  the differentials are limited-slip: lsd_ratio across an axle, lsd_center between the axles)
+        bool  road_asks_up(float road_rpm, float throttle) const { return road_rpm > shift_up_rpm(throttle) * 0.80f; }
+        float clutch_in(float t) const {
+            const float in = shift_time * 0.7f > 0.02f ? shift_time * 0.7f : 0.02f;
+            return t < shift_time ? 0.0f : ((t - shift_time) / in < 1.0f ? (t - shift_time) / in : 1.0f);
+        }
+        float     lsd_ratio = 1.6f, lsd_center = 1.5f;
+        float     slide_drop = 0.0f;                   // (the cage-driven car: the share of grip a fast-sliding tyre loses - npc/car_handling.h)
+        float     damping_speed = 0.0f;                // (the cage-driven car: the springs' damping grows by this share up to 30 m/s)
+        bool      tyre_node_speed = false;             // (the cage-driven car: a tyre slips by its two cage points' own speed, chassis flex and all - not the rigid body's)
+        bool      locked_diff = false;                 // (the cage-driven car: the driven wheels' spins pulled to their average - a locked differential - instead of the limited-slip)
         float     brake_torque = 2400.0f, handbrake_torque = 5200.0f;
         float     grip = 1.0f;
         // The air: the force pressing the car down and the one holding it back, in newtons per
@@ -261,6 +278,26 @@ public:
         // the numbers above say: more of it is a car that lands sooner and floats less over a
         // crest, not one that corners harder (docs/ARCHITECTURE.md "Handling, 2026-11-27").
         float     gravity = 9.81f;
+        // OFF-ROAD (2026-11-27, docs/ARCHITECTURE.md "Cars: off-road springs, grip by the ground"):
+        //   long_travel: the spring is preloaded so the car sits near the end of its droop
+        //     (suspension_travel_down below the rest length, travel_up above it) - a soft spring
+        //     that does not sag, and most of the travel for the bumps;
+        //   bump_stop: a stop that comes in over the last third of the bump travel, rising as the
+        //     square (0 none; 1 = three times the wheel's weight at the very end);
+        //   load_sensitivity: a tyre loaded more grips less per newton (grip ~ load^(1-s));
+        //   flat_slide: the tyre past its peak holds its grip (1) instead of falling to four
+        //     fifths (0) - loose ground, all-terrain tyres;
+        //   air_control: how much the driver can turn the car in the air (jeep.cpp).
+        bool      long_travel = false;
+        float     bump_stop = 0.0f, load_sensitivity = 0.0f, flat_slide = 0.0f, air_control = 0.0f;
+        // THE CAGE-DRIVEN CAR (engine/cage_car.h, docs/ARCHITECTURE.md "Cars driven by the cage"): when
+        // `cage` is set and the cage is given, the vehicle is the cage of points and beams, not Jolt's
+        // rigid vehicle. chassis_k: a beam's stiffness (N/m); chassis_damp: 1/s, how fast what moves
+        // against the rigid motion dies away (the chassis' flex).
+        bool      cage = false;
+        std::vector<glm::vec3> cage_nodes;
+        std::vector<std::pair<uint8_t, uint8_t>> cage_beams;
+        float     chassis_k = 3.0e7f, chassis_damp = 30.0f;
     };
     struct VehicleState {
         glm::mat4 body{1.0f};
@@ -271,6 +308,7 @@ public:
         float     steer = 0.0f, rpm = 0.0f;
         int       gear = 0;
         bool      active = false;
+        glm::vec4 flex{0.0f};              // the cage-driven car: the chassis' live twist and bend (cage_car.h Car::flex)
     };
     struct OrientedBox { glm::vec3 center; glm::vec3 half_extents; float yaw; };
     uint32_t vehicle_create(const VehicleDesc& d);
@@ -282,9 +320,30 @@ public:
     bool     vehicle_state(VehicleState& out) const;
     bool     vehicle_state_prev(VehicleState& out) const;      // before the last step (for drawing between two steps)
     void     vehicle_keep_prev();                             // (step() calls it)
-    void     vehicle_teleport(glm::vec3 position, float yaw);
+    void     vehicle_teleport(glm::vec3 position, float yaw, float roll = 0.0f);      // (roll: about its own length - tests: dropped on its roof)
     void     vehicle_shift(glm::vec3 delta);
     void     vehicle_impulse(glm::vec3 impulse, glm::vec3 at);
+    void     vehicle_angular_impulse(glm::vec3 impulse);              // world (air control)
+    void     vehicle_local_impulse(glm::vec3 impulse, glm::vec3 at, float radius);    // the cage-driven car: a blow spread over the points near `at` (else as vehicle_impulse)
+    void     vehicle_cage_morph(const std::vector<glm::vec3>& local, float seconds);       // the cage-driven car takes that shape (the car's frame) over `seconds`, given no speed (a blow's dent)
+    void     vehicle_wheel_off(int wheel, bool off = true);       // the cage-driven car: that wheel has come off (no spring, tyre or drive there; 2026-11-28)
+    // THE GROUND UNDER EACH WHEEL (jeep.cpp car_surface): a share of the tyre's grip (1 asphalt) and
+    // a drag (rolling resistance, as a share of the wheel's weight: sand, mud, snow). Kept until changed.
+    void     vehicle_set_surface(const float grip[4], const float drag[4]);
+    // WHAT THE BODY TOUCHED in the steps since the last call (car_damage.cpp): where (world), the way
+    // out of the car toward what it touched, the speed the two met at along it and slid along it.
+    // `fresh`: a contact that began; else one that went on. `other_car`: the other car's key + 1
+    // (vehicle_set_cars), 0 anything else.
+    struct VehicleContact { glm::vec3 point{0.0f}, normal{0.0f}; float closing = 0.0f, slide = 0.0f; bool fresh = false; uint32_t other_car = 0; };
+    void     vehicle_take_contacts(std::vector<VehicleContact>& out);
+    // The cage-driven car only (else nothing / false / 0): its beams' rest lengths and its points' shape (a dent, the car's frame); whether the
+    // vehicle is one; the time its simulation took since the last call (ms); its points (world).
+    void     vehicle_set_cage_shape(const std::vector<float>& rest, const std::vector<glm::vec3>& local);
+    bool     vehicle_take_cage_bent(std::vector<glm::vec3>& local, std::vector<float>& rest);      // the cage bent for good since the last call: its shape (the car's frame) and rest lengths
+    bool     vehicle_take_cage_overload(std::vector<float>& per_point, std::vector<glm::vec3>& local);      // the beams' overload per point since the last call (pieces lose hit points by it)
+    bool     vehicle_is_cage() const;
+    double   vehicle_take_cage_ms();
+    bool     vehicle_cage_nodes(std::vector<glm::vec3>& out) const;
     // A burnout (the handbrake and the throttle held together at a standstill): the brake holds
     // the FRONT wheels only and the rear tyres bite less along, so the rear wheels spin up while
     // the car stays put. Off again: the brakes and the tyres are as made.
@@ -301,6 +360,7 @@ public:
 
 private:
     struct Impl;
+    void cage_step(float dt);                                   // (the cage-driven car: step())
     std::unique_ptr<Impl> impl_;
     struct VehicleImpl;
     std::unique_ptr<VehicleImpl> vehicle_;

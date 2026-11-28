@@ -49,6 +49,8 @@ struct ImFont;      // Dear ImGui (HUD fonts)
 
 namespace vibe {
 namespace tricol { struct Mesh; }   // (game/tri_collision.h)
+enum class HudMode : int;          // (vk_engine/hud_mode.h)
+struct HudSet;
 struct GlobeChartRef { globe::Chart c; };
 
 // Running totals of validation-layer warnings / errors observed during this
@@ -121,6 +123,9 @@ private:
     void init_vulkan();
     void init_swapchain();
     void destroy_swapchain();
+    // Destroys the swapchain image views and the per-image render semaphores and forgets the
+    // images (not the swapchain itself): before a rebuild or a hand-over to/from the FSR3 proxy.
+    void release_swapchain_views();
     void recreate_swapchain();
 
     // Apply preset levels (0=Low, 1=Med, 2=High, 3=Ultra) to rt_.* fields.
@@ -1104,7 +1109,8 @@ private:
     // rate limit, banks into the turn (up = lateral accel + gravity) and
     // keeps terrain clearance. Wingmen fly formation slots on a leader.
     enum class JetMode : uint8_t {
-        Ingress, Orbit, BombRun, Loop, Turn, Egress, Crash
+        Ingress, Orbit, BombRun, Loop, Turn, Egress, Crash,
+        Base        // on the airfield's runway, taking off or coming in to land (airfield.cpp airfield_fly)
     };
     struct SpacejetFlight {
         glm::vec3 pos{};
@@ -1164,6 +1170,26 @@ private:
         glm::vec3 tumble_axis{1.0f, 0.0f, 0.0f};
         float     tumble_rate  = 0.0f;
         bool      broke_up     = false;
+        // An aircraft based on the airfield (vk_engine/airfield.cpp): it takes off from and lands on
+        // the runway there (mode Base: airfield_fly), and flies the patrol in between.
+        bool      home_base    = false;
+        int       base_phase   = -1;        // (airfield.cpp kPhase)
+        float     base_s       = 0.0f;
+        float     gear_up      = 0.0f;      // its landing gear: 0 down .. 1 up (airfield.cpp: drawn with the model)
+        // The engine and the wheels (airfield.cpp airfield_jet_state, for every aircraft): throttle 0..1 and the
+        // afterburner 0..1 (the exhaust: fx.cpp, airfield_jet_fx); per leg (nose, left, right) the wheels' turn
+        // (rad) and rate (rad/s), the strut's compression (m) and its rate (spring-damper), the nose wheel's
+        // steering (rad); whether it stands on its wheels; whether it is drawn as parts with shadows this frame.
+        float     thr          = 0.75f;
+        float     ab           = 0.0f;
+        float     wheel_ang[3] = { 0.0f, 0.0f, 0.0f };
+        float     wheel_w[3]   = { 0.0f, 0.0f, 0.0f };
+        float     comp[3]      = { 0.0f, 0.0f, 0.0f };
+        float     comp_v[3]    = { 0.0f, 0.0f, 0.0f };
+        float     steer        = 0.0f;
+        bool      on_wheels    = false;
+        bool      as_parts     = false;
+        float     prev_speed   = 0.0f;
     };
     // Free-falling bomb dropped by a jet near the castle.
     struct Bomb {
@@ -1404,6 +1430,7 @@ private:
         glm::vec3     foot_last{1e9f};                 // footprints in the snow
         bool          seated = false;                  // at the wheel of a car this frame (nothing in the hands)
         int           ride = 0;                        // riding beside the driver of car (ride - 1); 0 = not
+        float         lean_last = 0.0f;                // (how far out they leaned last frame: going out or coming back - car_entry.cpp ride_lean_layer)
         bool          corpse = false;                  // drawn as a body on the ground: head, no weapon
         float         npc_phase = 0.0f;                // seconds into the loop it plays (npc_world.cpp)
         bool          unarmed = false;                 // nothing in the hands (the station's people: npc_world.cpp)
@@ -1442,7 +1469,8 @@ private:
     };
     std::array<Corpse, 6> corpses_{};
     void corpse_spawn(const glm::mat4& model, const glm::mat4& view_inv, glm::vec3 velocity,
-                      glm::vec3 hit_pos, glm::vec3 hit_dir, float power, const glm::vec3* part_velocity = nullptr);     // from the pose in body_R_/body_P_
+                      glm::vec3 hit_pos, glm::vec3 hit_dir, float power, const glm::vec3* part_velocity = nullptr,
+                      const MpAvatar* from = nullptr);     // from the pose in body_R_/body_P_; `from`: the body that was drawn (its look, its last frame)
     bool corpse_part_centres(const glm::mat4& model, glm::vec3* out) const;      // where the ragdoll's parts are in the pose in body_P_ (kCorpseParts of them)
     bool corpse_bolt_hits(glm::vec3 a, glm::vec3 b, glm::vec3& hit);              // a bolt through a body that fell: a knock, blood
     // Somebody of the NPC world who was shot standing or walking: the body plays the reaction made
@@ -1482,6 +1510,8 @@ private:
     void rebake_veg_shade();
     void rebind_cluster_instance_buffers();                     // cluster_draw.cpp: after the vegetation buffers were re-made
     void draw_game_hud();                              // ui_gamehud.cpp
+    HudMode hud_mode() const;                          // ui_hud.cpp: on foot, driving, riding, rocket view... (hud_mode.h)
+    HudSet  hud_set() const;                           // what this frame's HUD shows: every HUD element asks it
     ::ImFont* font_hud_ = nullptr;                // HUD fonts (null: the default font)
     ::ImFont* font_hud_big_ = nullptr;
     // Weapon icons for the HUD bay: assets/hud/weapon_icons.png, four 256 px
@@ -1963,7 +1993,7 @@ private:
     // Shelters: what has a roof - a box on the ground plan and the roof's height. Rain and snow
     // do not fall inside them (fx.cpp) and nothing in them gets wet or snowed on (the shaders:
     // scene_sheltered). shelters_: home's; site_shelters_: the loaded site's (sites.cpp).
-    struct Shelter { glm::vec2 lo{0.0f}, hi{0.0f}; float top = 0.0f; };
+    struct Shelter { glm::vec2 lo{0.0f}, hi{0.0f}; float top = 0.0f; float clear = 0.0f; };      // (clear: metres round it of paved ground kept clear of snow - the station's forecourt, the airfield's aprons: scene_ubo.glsl scene_cleared)
     std::vector<Shelter> shelters_, site_shelters_;
     void      shelters_near(glm::vec3 eye, float reach, std::vector<Shelter>& out, size_t max_n) const;
     glm::vec3 office_pos_{0.0f};
@@ -2245,6 +2275,31 @@ private:
     void      shop_parts(std::vector<const CastleMeshGpu*>& out) const;
     bool      shop_owns(const CastleMeshGpu* g) const;
     void      shop_destroy();
+    // The airfield north of the river (vk_engine/airfield.cpp, state/airfield.h; its ground: engine/
+    // airfield.h): the model streamed in near it, its colliders and lights, the aircraft based there.
+    struct AirfieldState;
+    AirfieldState* airfield_ = nullptr;
+    void      airfield_init();
+    void      airfield_poll();
+    void      airfield_parts(std::vector<const CastleMeshGpu*>& out) const;
+    void      airfield_destroy();
+    const std::vector<collision::AABB>& airfield_colliders() const;
+    void      airfield_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
+    void      airfield_room_lights(glm::vec3 eye, std::vector<glm::vec3>& out, size_t max_n) const;
+    void      airfield_jets_tick(float dt);
+    bool      airfield_take_home(SpacejetFlight& f);
+    // (world_render.cpp, in the aircraft's draw: its landing gear, for one of the field's, while it is not up)
+    void      airfield_draw_jet_gear(VkCommandBuffer cmd, const SpacejetFlight& f, const glm::mat4& vp, const glm::mat4& prev_vp, const glm::mat4& model, const glm::mat4& prev_model);
+    void      airfield_jet_parts_make();
+    void      airfield_jet_state(SpacejetFlight& f, float dt);
+    void      airfield_jet_instances();
+    void      airfield_jet_parts(std::vector<const CastleMeshGpu*>& out) const;
+    uint64_t  airfield_jet_signature() const;   // (rt.cpp: the ray-tracing structure is built again while an aircraft is drawn as parts)
+    glm::mat4 airfield_gear_xf(const SpacejetFlight& f, int kind, int leg, float S, bool with_body) const;
+    glm::mat4 airfield_body_xf(const SpacejetFlight& f, float S) const;
+    void      airfield_jet_fx(const std::function<void(glm::vec3, glm::vec3, float, float, glm::vec3, int)>& seg, float now);
+    void      airfield_heat_sources(std::vector<glm::vec4>& out, glm::vec3 eye) const;
+    void      airfield_fly(SpacejetFlight& f, float dt);
     // Scree streamed round the camera (vk_engine/scree_stream.cpp, state/scree.h; the rule is
     // scatter.cpp scree_place): generated in cells near the eye, freed out of sight.
     struct ScreeState;
@@ -2278,10 +2333,20 @@ private:
     void      destroy_jeep();
     void      jeep_spawn();
     void      jeep_feed_world();
-    bool      jeep_use();
+    bool      jeep_use(bool instant = false);      // (instant: no getting in or out - killed at the wheel, the car taken over)
     bool      jeep_driving() const;
     // Riding beside the driver of a car another player drives (jeep.cpp): which car, -1 = none.
     int       jeep_ride_ = -1;
+    // ... and leaning out of the window to shoot (car_entry.cpp): 0 in .. 1 out, eased; the arc it may fire in
+    float     ride_lean_ = 0.0f, ride_bump_t_ = 0.0f;
+    float     ride_aim_yaw_ = 0.0f, ride_aim_pitch_ = 0.0f;      // where the passenger aims (the view, or a test's)
+    void      ride_test_view();                          // (jeep_ride_place) VIBE_TEST_RIDE_AIM / VIBE_TEST_RIDE_CAM
+    glm::mat4 ride_hip(int car, float lean) const;
+    bool      ride_seat_pose(int car, float lean, float yaw, float pitch, glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::CharacterAnimationInput::SeatExtras* more) const;
+    void      ride_tick(InputFrame& in, float dt);       // (jeep_tick, a passenger) the lean, the arc
+    void      ride_check_bump();                         // (jeep_ride_place) the head out of the window strikes something
+    // the lean's clip over the upper body (car_lean_out going out, car_lean_in coming back; `rising`: going out) - car_entry.cpp
+    void      ride_lean_layer(int car, float lean, bool rising, anim::CharacterAnimationInput& in) const;
     void      jeep_player_colliders(std::vector<collision::AABB>& out) const;   // the cars as obstacles for a player on foot (jeep.cpp)
     void      corpse_car_bodies(glm::vec3 at, float reach, std::vector<PhysicsWorld::CorpseCar>& out) const;   // the cars without physics, for a fallen body (jeep.cpp)
     // The people and cars of the NPC engine (src/npc), as shown here (npc_world.cpp; the cars: jeep.cpp).
@@ -2296,20 +2361,23 @@ private:
     void      draw_npc_bodies(VkCommandBuffer cmd, const glm::mat4& vp);
     // Shooting the station's people (npc_world.cpp) and what it leaves (blood: fx.cpp draws it).
     bool      npc_bolt_hits(glm::vec3 a, glm::vec3 b, glm::vec3& hit);
-    struct Blood { glm::vec3 pos{0.0f}, vel{0.0f}; float t = 0.0f, life = 1.0f, size = 0.05f; bool stain = false; float seed = 0.0f; };
+    // (in_dir: the way a drop was going when it landed - its stain is drawn out along it; grow / max_size:
+    //  a pool under a body that spreads - npc_hits.cpp)
+    struct Blood { glm::vec3 pos{0.0f}, vel{0.0f}; float t = 0.0f, life = 1.0f, size = 0.05f; bool stain = false; float seed = 0.0f;
+                   glm::vec3 in_dir{0.0f}; float grow = 0.0f, max_size = 0.0f; };
     std::vector<Blood> blood_;
-    void      spawn_blood(glm::vec3 pos, glm::vec3 dir);
+    void      spawn_blood(glm::vec3 pos, glm::vec3 dir, bool fatal = false);       // (fatal: a pool spreads where the body lies)
     void      blood_update(float dt);
     bool      npc_take_car(float reach);          // (jeep.cpp) the standing NPC car within reach becomes one of the player's
     // Multiplayer (docs/ARCHITECTURE.md "NPCs and every player"): a shot at somebody and a car that is
     // taken are events; the host's NPC world decides, every machine shows it.
-    float     npc_gone_[160] = {};                // seconds an agent is not shown here although the copy of the host's world still has it (a replica: shot or taken a moment ago)
+    float     npc_gone_[200] = {};                // seconds an agent is not shown here although the copy of the host's world still has it (a replica: shot or taken a moment ago)
     std::vector<net::NpcCarTaken> npc_taken_;     // the NPC cars that became players' cars, in the order of their numbers
     std::vector<net::NpcCarTaken> npc_taken_wait_; // ... told of before the ones in front of them
     float     npc_taken_resend_ = -1.0f;          // seconds until this machine tells a player who joined of them
     size_t    npc_players_seen_ = 0;
     float     npc_take_asked_ = 0.0f;             // (a client asked the host for a car: not again for a moment)
-    float     npc_nodriver_[160] = {};            // seconds a car is shown without the driver nobody of the NPC world sits for (he was shot, and a copy of the host's world has not heard yet)
+    float     npc_nodriver_[200] = {};            // seconds a car is shown without the driver nobody of the NPC world sits for (he was shot, and a copy of the host's world has not heard yet)
     void      npc_test_input(InputFrame& in);     // (npc_world.cpp) VIBE_TEST_NPC_SHOOT: aims at somebody and pulls the trigger
     void      npc_car_test(InputFrame& in);       // (jeep.cpp) VIBE_TEST_NPC_CAR: into an NPC car, and away
     void      npc_car_add(const JeepState& kind); // (jeep.cpp) one more car without physics of that kind in the pool lent to the NPC cars
@@ -2338,6 +2406,37 @@ private:
     // traffic is told of the players' cars, the military police's light bars and sirens.
     struct CarTrafficState;
     CarTrafficState* cars_x_ = nullptr;
+    // Car damage (car_damage.cpp; state: vk_engine/state/car_damage.h; the maths: engine/car_damage.h):
+    // dents from a cage of beams, scratches, pieces that come off. A car never struck costs nothing.
+    // Getting into and out of a car (car_entry.cpp; state: vk_engine/state/car_entry.h; the sequence: engine/car_entry.h):
+    // the walk to the door, the hand on the handle, the door swung, the step in, the door pulled shut.
+    struct CarEntryState;
+    CarEntryState* centry_ = nullptr;
+    bool      car_entry_begin(JeepState& J, bool enter);
+    bool      car_entry_busy() const;                       // the local player is getting in or out
+    void      car_entry_hurry();                            // the key again: quicker
+    void      car_entry_cancel();                           // stopped where it is (killed)
+    void      car_entry_tick(float dt);                     // (jeep_after_sim) the runs on, the doors, the camera, the ends
+    bool      car_entry_pose(uint32_t who, anim::CharacterAnimationInput& in, glm::mat4& model);      // 0: the local player; else a remote player id
+    void      car_entry_after_pose(const anim::CharacterAnimator& a, const glm::mat4& model);      // the head, for the camera
+    void      car_entry_event(const net::Event& e);
+    struct CarDamageState;
+    CarDamageState* cdmg_ = nullptr;
+    void      car_damage_tick(float dt);            // after the physics: blows and scrapes, fallen pieces, bent meshes, the network
+    void      car_damage_destroy();
+    glm::mat4 car_piece_m(const JeepState& J, int piece, const glm::mat4& attached, bool prev) const;      // a piece's place: attached, hanging loose, fallen
+    glm::mat4 car_cap_m(const JeepState& J, int piece, const glm::mat4& body) const;                     // the dark panel behind a piece: there once it came off
+    float     car_steer_bias(const JeepState& J) const;                  // a bent front pulls the steering a little
+    glm::mat4 car_window_m(const JeepState& J, int window, const glm::mat4& host) const;    // a window's glass: in place, wound down, or gone (broken; car_damage.cpp)
+    glm::mat4 car_wheel_m(const JeepState& J, int wheel, const glm::mat4& attached) const;  // a wheel: on its car, or come off (on its own tumbling body)
+    bool      car_glass_ray(glm::vec3 a, glm::vec3 b, glm::vec3 dir);                     // a bolt's way against the cars' windows (combat.cpp)
+    void      car_glass_blast(glm::vec3 pos, float radius);                                // a blast bursts the cars' windows near it
+    void      car_glass_burst(const JeepState& J, int window);                             // a broken window's glass flies (glass.cpp's pieces)
+    float     jeep_draw_w(const CastleMeshGpu* g) const;                 // tex_params.w of a car's part: -2 a damaged car's (scratches), else -1
+    void      car_damage_restore(const JeepState& from, size_t first);   // a copy of a car's parts made at `first`: the kind's own meshes, not the bent ones
+    uint64_t  car_damage_signature() const;
+    void      car_damage_receive(const uint8_t* d, size_t n);            // another machine's word on one of its cars
+    void      car_mesh_write(std::vector<CastleMeshGpu>& parts, const std::vector<std::vector<Vertex>>& verts, const std::vector<const std::vector<uint32_t>*>& idx, bool create, VkCommandBuffer cb, std::vector<std::pair<VkBuffer, VmaAllocation>>& temp);
     void      cars_collide(float dt);            // the other cars as bodies for the simulated one; who strikes whom
     void      npc_feed_obstacles();              // the players' cars near the road, for the NPC engine's traffic
     void      npc_car_push(const net::Event& e); // (the host's) a client's car struck an NPC car
@@ -2351,8 +2450,11 @@ private:
     void      hw_pole_boxes(glm::vec3 at, float reach, std::vector<PhysicsWorld::OrientedBox>& out) const;
     void      jeep_grass_press(glm::vec4 out[4]) const;     // the cars the grass lies down under (scene UBO car_press)
     void      jeep_snow_fill(glm::vec4 out[16]) const;      // the snow each car still carries (scene UBO car_snow)
+    glm::vec4 jeep_flex() const;                            // the driven cage car's live twist and bend, as shown (scene UBO car_flex)
     void      cars_snow_tick(float dt);                     // snow blown off the cars that drive, settling on those that stand
     float     jeep_fov_extra() const;                       // degrees the driven car's view widens with speed and boost (world_render.cpp)
+    float     jeep_view_roll() const;                       // the seat view's roll about the line of sight, radians (world_render.cpp)
+    bool      jeep_cockpit() const;                         // the eye is in the driver's seat (the seat view): the driver's head is not drawn
     void      car_tyre_audio(float dt);                     // the driven car's tyres squealing
     float     car_ground(float x, float z) const;           // what a car's wheel stands on at (x, z) (jeep.cpp)
     glm::mat4 car_on_ground(const JeepState& J, glm::vec3 pos, float yaw, glm::vec2* tilt = nullptr) const;     // a car laid on that ground under its four wheels

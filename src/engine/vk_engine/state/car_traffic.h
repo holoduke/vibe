@@ -14,7 +14,7 @@ struct VulkanEngine::CarTrafficState {
     // took it over a moment ago - what another machine still says of it meanwhile is old.
     struct Shove { glm::vec2 v{0.0f}; float w = 0.0f, cool = 0.0f, claim = 0.0f; };
     std::unordered_map<const void*, Shove> shove;        // by the car (a JeepState*)
-    float npc_cool[100] = {};                            // an NPC car: not pushed again by the same blow
+    float npc_cool[npc::kMaxAgents] = {};                            // an NPC car: not pushed again by the same blow (one per agent: it was 100 after the world grew to 200, so agents N and N + 100 shared one)
     int   strikes = 0;                                   // (tests: how many blows this machine has dealt)
 
     // The police cars' light bars: three drawn parts each (the base, the left lamp, the right

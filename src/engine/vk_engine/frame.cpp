@@ -94,6 +94,7 @@ struct ComposePC {
 
 void VulkanEngine::draw(uint32_t img_index) {
     auto& frame = current_frame();
+    gpu_async_reap(device_, false);     // (uploads and BLAS builds the GPU has finished: their staging freed, their BLAS traceable - mesh.h)
     auto dz_t = std::chrono::steady_clock::now();
     auto dz_mark = [&]() {
         auto n = std::chrono::steady_clock::now();
@@ -1329,21 +1330,71 @@ void VulkanEngine::record_lighting_and_upscale(FrameData& frame) {
                 // present cadence (it's the engine's render-loop dt).
                 fg_dt_avg_ms_ = fg_dt_avg_ms_ * 0.95f +
                                 last_frame_dt_ * 1000.0f * 0.05f;
-                const float kDisableMs = 20.0f;   // 50 fps base
-                const float kEnableMs  = 16.6f;   // 60 fps base (hysteresis)
-                if (!fg_runtime_disabled_ && fg_dt_avg_ms_ > kDisableMs) {
-                    if (++fg_dt_below_count_ > 60) {
+                const float  kDisableMs   = 20.0f;   // 50 fps base
+                const float  kEnableMs    = 16.6f;   // 60 fps base (hysteresis)
+                const int    kOffFrames   = 60;      // this long too slow -> off
+                const int    kOnFrames    = 120;     // this long fast enough -> on again
+                const double kMinFlipS    = 3.0;     // no two switches closer than this
+                const double kStartHoldS  = 10.0;    // after the first frame
+                const double kAfterBuildS = 5.0;     // after the background shader builds end
+                const double now_s = glfwGetTime();
+                // Switching off/on here changes ONLY the FG configure call
+                // (update_fsr3_fg_per_frame_config: frameGenerationEnabled) and the
+                // pacer; the proxy swapchain stays, as the SDK intends. Tearing it
+                // down on a frame-rate dip is what lost the window's surface.
+                // VIBE_TEST_FG_AUTO_OFF="<off_frame>[:<on_frame>]": forced off at
+                // off_frame and on at on_frame (the automatic rule is skipped).
+                static const char* t_auto = std::getenv("VIBE_TEST_FG_AUTO_OFF");
+                if (t_auto) {
+                    int f_off = -1, f_on = -1;
+                    std::sscanf(t_auto, "%d:%d", &f_off, &f_on);
+                    if (f_off >= 0 && uint64_t(f_off) == uint64_t(frame_number_) && !fg_runtime_disabled_) {
                         fg_runtime_disabled_ = true;
-                        log::infof("[fsr3 fg] auto-disabled — render dt %.1fms "
-                                   "(<50 fps); FG quality degrades below this",
-                                   fg_dt_avg_ms_);
+                        log::infof("[fsr3 fg] auto-disabled (test, frame %d) — proxy kept, generation off", f_off);
                     }
-                } else if (fg_runtime_disabled_ && fg_dt_avg_ms_ < kEnableMs) {
-                    fg_runtime_disabled_ = false;
-                    fg_dt_below_count_   = 0;
-                    log::info("[fsr3 fg] auto-re-enabled — render dt back above 60 fps");
-                } else if (fg_dt_avg_ms_ < kDisableMs) {
-                    fg_dt_below_count_ = 0;
+                    if (f_on >= 0 && uint64_t(f_on) == uint64_t(frame_number_) && fg_runtime_disabled_) {
+                        fg_runtime_disabled_ = false;
+                        log::infof("[fsr3 fg] auto-re-enabled (test, frame %d)", f_on);
+                    }
+                } else {
+                    // Low fps while shaders compile, or in the first seconds, is the compile /
+                    // the loading, not the scene: decide nothing then, and start counting fresh.
+                    if (fsr3_->fg_auto_hold_until_s == 0.0) fsr3_->fg_auto_hold_until_s = now_s + kStartHoldS;
+                    if (vkpipe::compile_status().active)
+                        fsr3_->fg_auto_hold_until_s = std::max(fsr3_->fg_auto_hold_until_s, now_s + kAfterBuildS);
+                    const bool held = now_s < fsr3_->fg_auto_hold_until_s ||
+                                      now_s - fsr3_->fg_auto_last_flip_s < kMinFlipS;
+                    if (held) {
+                        fg_dt_below_count_ = 0;
+                        fsr3_->fg_dt_above_count = 0;
+                    } else if (!fg_runtime_disabled_) {
+                        fsr3_->fg_dt_above_count = 0;
+                        if (fg_dt_avg_ms_ > kDisableMs) {
+                            if (++fg_dt_below_count_ > kOffFrames) {
+                                fg_runtime_disabled_ = true;
+                                fg_dt_below_count_   = 0;
+                                fsr3_->fg_auto_last_flip_s = now_s;
+                                log::infof("[fsr3 fg] auto-disabled — render dt %.1fms "
+                                           "(<50 fps); generation off, proxy kept",
+                                           fg_dt_avg_ms_);
+                            }
+                        } else {
+                            fg_dt_below_count_ = 0;
+                        }
+                    } else {
+                        fg_dt_below_count_ = 0;
+                        if (fg_dt_avg_ms_ < kEnableMs) {
+                            if (++fsr3_->fg_dt_above_count > kOnFrames) {
+                                fg_runtime_disabled_ = false;
+                                fsr3_->fg_dt_above_count = 0;
+                                fsr3_->fg_auto_last_flip_s = now_s;
+                                log::infof("[fsr3 fg] auto-re-enabled — render dt %.1fms (>60 fps)",
+                                           fg_dt_avg_ms_);
+                            }
+                        } else {
+                            fsr3_->fg_dt_above_count = 0;
+                        }
+                    }
                 }
                 // FG is on iff user opted in AND we're not auto-disabled.
                 const bool fg_active = rt_.fg_enabled && !fsr3_->fg_fatal &&

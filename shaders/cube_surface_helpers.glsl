@@ -495,6 +495,7 @@ vec2 surface_rough_metal(int tex_idx, bool foliage, bool mesh_draw) {
         case 14: return vec2(0.82, 0.0);   // PavingStones131
         case 23: return vec2(0.27, 1.0);   // the rocket's stainless hull
         case 24: return vec2(0.86, 0.0);   // concrete
+        case 27: return vec2(0.14, 0.0);   // polished concrete (the airfield's and the launch pad's floors): sealed and buffed - a floor that mirrors the room (the owner: "a nice reflective floor"; it was the default 0.78, matt)
         default: return vec2(0.78, 0.0);   // rock / stone clutter etc.
     }
 }

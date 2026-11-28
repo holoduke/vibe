@@ -12,6 +12,7 @@
 #include "engine/terrain.h"
 #include "engine/water_course.h"
 #include "engine/highway.h"
+#include "engine/airfield.h"
 #include "engine/texture.h"
 
 #include <algorithm>
@@ -101,6 +102,9 @@ void VulkanEngine::init_world() {
         if (const highway::Junction& jn = highway::junction(); jn.on)
             log::infof("highway: junction at (%.1f, %.1f, %.1f), the lane leaves (%.3f, %.3f); its heights 0..56 m: %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f", double(jn.j.x), double(jn.hs[0]), double(jn.j.y), double(jn.w.x), double(jn.w.y),
                        double(jn.hs[0]), double(jn.hs[1]), double(jn.hs[2]), double(jn.hs[3]), double(jn.hs[4]), double(jn.hs[5]), double(jn.hs[6]), double(jn.hs[7]));
+        for (const highway::Junction& jn : highway::junctions())
+            if (jn.kind == highway::Junction::kMouth)
+                log::infof("highway: a mouth (the airfield's road) at (%.1f, %.1f, %.1f), leaving (%.3f, %.3f)", double(jn.j.x), double(jn.hs[0]), double(jn.j.y), double(jn.w.x), double(jn.w.y));
         for (float m : { 0.0f, 1500.0f, 3000.0f, 4500.0f, 6000.0f, 7500.0f, 9000.0f, 10500.0f, 12000.0f }) {
             glm::vec3 hp; glm::vec2 hd;
             if (highway::point_along(m, hp, hd)) log::infof("highway: %+.0f m along: (%.1f, %.1f, %.1f) heading (%.2f, %.2f)", double(m), double(hp.x), double(hp.y), double(hp.z), double(hd.x), double(hd.y));
@@ -362,6 +366,26 @@ void VulkanEngine::init_world() {
                 log::infof("[stream banks] grid: %d footprint-edge cells in the water, %d seam cells", edge_bad, seam);
             }
         }
+        // The airfield's terrace inside the home tile (engine/airfield.h): the shader makes it
+        // from the formula (wm_airfield) and adds (ground - baseline) from the bake, so it is cut
+        // into both, by the same rule - as a road's shelf below. (Before the shelf: the formula
+        // has the terrace inside the road.)
+        {
+            const int Wv = hm.width();
+            const bool base_ok = terrain_baseline_heights_.size() == hm.heights.size();
+            size_t cut = 0;
+            const int x0 = std::max(0, int((airfield::kBox[0] - hm.origin_x) / hm.cell)), x1 = std::min(Wv - 1, int((airfield::kBox[2] - hm.origin_x) / hm.cell) + 1);
+            const int z0 = std::max(0, int((airfield::kBox[1] - hm.origin_z) / hm.cell)), z1 = std::min(Wv - 1, int((airfield::kBox[3] - hm.origin_z) / hm.cell) + 1);
+            for (int z = z0; z <= z1; ++z)
+                for (int x = x0; x <= x1; ++x) {
+                    const size_t k = size_t(z) * Wv + x;
+                    const float wx = hm.origin_x + float(x) * hm.cell, wz = hm.origin_z + float(z) * hm.cell;
+                    const float nh = airfield::ground(hm.heights[k], wx, wz);
+                    if (nh != hm.heights[k]) { hm.heights[k] = nh; ++cut; }
+                    if (base_ok) terrain_baseline_heights_[k] = airfield::ground(terrain_baseline_heights_[k], wx, wz);
+                }
+            log::infof("[airfield] its terrace cut into %zu cells of the home tile", cut);
+        }
         // A road's shelf inside the home tile (the castle lane: engine/highway.h). The tile's
         // ground is these baked heights, so the shelf is cut into them - and into the BASELINE
         // by the same rule: the shader makes the shelf itself from the road's field
@@ -519,6 +543,7 @@ void VulkanEngine::init_world() {
                     float shade = glm::clamp(0.75f + 0.9f * ((h - hx) + (h - hz)) / mpp, 0.25f, 1.25f);
                     glm::vec3 c = glm::mix(glm::vec3(0.35f, 0.55f, 0.28f), glm::vec3(0.75f, 0.70f, 0.60f), glm::clamp((h - rt_.water_level) / 90.0f, 0.0f, 1.0f)) * shade;
                     if (slope > 0.7f) c = glm::mix(c, glm::vec3(0.45f, 0.30f, 0.25f), 0.6f);          // steep: over 35 degrees
+                    c = glm::mix(c, glm::vec3(0.08f, 0.22f, 0.10f) * shade, 0.75f * glm::clamp(world_forest(x, z, h, 1.0f / std::sqrt(1.0f + slope * slope), rt_.water_level), 0.0f, 1.0f));      // woods: dark green
                     if (int(std::floor(h / 10.0f)) != int(std::floor(hx / 10.0f)) || int(std::floor(h / 10.0f)) != int(std::floor(hz / 10.0f))) c *= 0.7f;
                     if (h < rt_.water_level) c = glm::vec3(0.20f, 0.38f, 0.70f);
                     float hd, hh, hs;
@@ -563,6 +588,8 @@ void VulkanEngine::init_world() {
                     log::infof("[map]   %4zu: (%.1f, %.1f, %.1f) ground %.1f", i, P[i].x, P[i].y, P[i].z, world_ground_height_natural(P[i].x, P[i].z, rt_.water_level, 9));
             }
         }
+        if (std::getenv("VIBE_AIRFIELD_SEARCH"))          // (where the airfield could go: vk_engine/airfield.cpp)
+            airfield_site_search([&](float x, float z) { return (std::abs(x) < 1020.0f && std::abs(z) < 1020.0f) ? hm.sample_world(x, z) : world_ground_height(x, z, rt_.water_level, 9); }, rt_.water_level);
         // Chapel site: a level pad cut into the SOURCE heights (so the drawn
         // ground, physics and plants all agree), easing back into the slope
         // over 9 m.

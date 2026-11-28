@@ -529,6 +529,16 @@ float rm_patch_height(vec2 wp, float t, bool lite) {
     return h;
 }
 
+// The ground's normal at the patch mesh's own scale (its vertices' lite heights, a few metres apart
+// far off): what a pixel on a face the mesh cannot follow is shaded with (rm_patch_hit).
+float g_patch_steep = 0.0;
+vec3 rm_patch_coarse_n(vec2 p, float t) {
+    float e = clamp(t * 0.02, 0.4, 4.0);
+    float hx0 = rm_patch_height(p - vec2(e, 0.0), t, true), hx1 = rm_patch_height(p + vec2(e, 0.0), t, true);
+    float hz0 = rm_patch_height(p - vec2(0.0, e), t, true), hz1 = rm_patch_height(p + vec2(0.0, e), t, true);
+    return normalize(vec3(hx0 - hx1, 2.0 * e, hz0 - hz1));
+}
+
 #ifndef VIBE_PATCH_VS
 // Steps the last raymarch() took (profiling view, VIBE_RM_SKIP bit 64).
 int g_rm_steps = 0;
@@ -984,7 +994,36 @@ float rm_patch_hit(vec3 ro, inout vec3 rd, float t_max) {
     float t = (kPatchNear / zg) / max(dot(vec3(pc.mvp[0][3], pc.mvp[1][3], pc.mvp[2][3]), rd), 1e-4);
     if (t > 1500.0 || (t_max > 0.0 && t > t_max)) return -1.0;
     vec3 p = ro + rd * t;
-    p.y = rm_patch_height(p.xz, t, false);
+    float hp = rm_patch_height(p.xz, t, false);
+    // (2026-11-27, the "streaky cliff" under the castle lane's wall. Where the formula is steeper than
+    //  the mesh's vertices can follow - a bank cut sheer, a road's shelf - the mesh draws the face as a
+    //  slope a vertex spacing wide, and every pixel on it was put on the formula straight above or
+    //  below: on the flat ground at the face's top or foot. The ground pass then took that ground's
+    //  normal and its baked, top-down material - a metre of meadow stretched down the whole face in
+    //  vertical streaks. (Putting the point on the formula ALONG the ray instead was tried: the
+    //  formula's close relief on a near-vertical face is itself a heightfield stretched down it - finer
+    //  stripes, and crossings missed into the water behind.) Now: where the mesh is far off the formula
+    //  AND the ground at the mesh's own scale is steep, the point stays ON THE MESH and is flagged
+    //  (g_patch_steep; the hit record carries it to the ground pass): the ground pass shades it with
+    //  the mesh-scale normal (rm_patch_coarse_n), works its material out per pixel (the bake is
+    //  top-down) - so the face is the cliff's rock laid along the wall. g_patch_steep is a WEIGHT
+    //  (0..1, per pixel: how far off the mesh is, how steep its ground): the normal is blended by it,
+    //  so the rule comes in without an edge.)
+    g_patch_steep = 0.0;
+    float mis = abs(p.y - hp);
+    if (mis > 0.3) g_patch_steep = smoothstep(0.3, 0.8, mis) * (1.0 - smoothstep(0.62, 0.78, rm_patch_coarse_n(p.xz, t).y));
+    if (g_patch_steep > 0.0) {
+        // (out of the formula's ground, back along the ray: a point inside it read as buried - black
+        //  under the occlusion and the light it gathers. Only the position: its normal and material
+        //  stay the mesh's, so the face's own relief does not come back as stripes.)
+        for (int i = 0; i < 12 && p.y < hp + 0.05; ++i) {
+            t = max(t - 0.25, kPatchNear);
+            p = ro + rd * t;
+            hp = rm_patch_height(p.xz, t, false);
+        }
+        return t;
+    }
+    p.y = hp;
     vec3 d = p - ro;
     t = max(length(d), 1e-3);
     rd = d / t;

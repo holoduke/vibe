@@ -6,6 +6,9 @@
 // pose-search results are ever sent.
 #pragma once
 
+#include "npc/car_kinds.h"
+#include "npc/npc.h"           // (npc::kMaxAgents)
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -14,7 +17,7 @@
 
 namespace vibe::net {
 
-constexpr uint8_t  kProtocolVersion = 12;      // 12: the NPC world's wire format 6 (what people carry: 28 bytes an agent, acts PutDown / PickUp). 11: the rocket's launch and flight (Event::Rocket). 2: packed state with weapon / input / shot counter, stamped events. 3: cars. 4: the weapon byte also says which car a player rides in. 5: the NPC world (kMsgNpc). 6: its wire format 4 (styles, runners). 7: shots at NPCs and their cars taken, as events. 8: NpcHit may name somebody who sits in a car, or a car (its driver); a car with people in it can be taken. 9: the NPC world's wire format 5 (a car's speed in thirds of a m/s, its kind and siren in the style bits), NpcCarPush. 10: the NPC world may have 160 agents (the same 27 bytes each), and people have styles 4 (sitting) and 5..7 (standing)
+constexpr uint8_t  kProtocolVersion = 16;      // 16: getting in and out of a car (Event::CarEntry: the others play the same sequence) and a passenger leaning out of the window to shoot (PackedState::lean). 15: a car's damage (kMsgCarDamage: engine/car_damage.h encode, a few hundred bytes when it changes). 14: the NPC world may have 200 agents (the airfield's people). 13: nine kinds of car (npc/car_kinds.h: an NPC car's look is kind + 9 x paint, NpcCarTaken::kind up to 8; the players' cars at the start are 14). 12: the NPC world's wire format 6 (what people carry: 28 bytes an agent, acts PutDown / PickUp). 11: the rocket's launch and flight (Event::Rocket). 2: packed state with weapon / input / shot counter, stamped events. 3: cars. 4: the weapon byte also says which car a player rides in. 5: the NPC world (kMsgNpc). 6: its wire format 4 (styles, runners). 7: shots at NPCs and their cars taken, as events. 8: NpcHit may name somebody who sits in a car, or a car (its driver); a car with people in it can be taken. 9: the NPC world's wire format 5 (a car's speed in thirds of a m/s, its kind and siren in the style bits), NpcCarPush. 10: the NPC world may have 160 agents (the same 27 bytes each), and people have styles 4 (sitting) and 5..7 (standing)
 constexpr uint32_t kInterpDelayMs = 100;       // remote players are shown at least this far in the past
 constexpr uint32_t kMaxInterpDelayMs = 500;    // ... and at most this far, however slow the link
 constexpr uint32_t kMaxExtrapolateMs = 250;    // nothing newer: carry on along the last velocity this long at most
@@ -30,6 +33,7 @@ struct PlayerState {
     uint8_t weapon = 0;                        // 0 laser gun, 1 airstrike tablet, 2 rifle
     uint8_t move = 0;                          // kMove*: the movement keys held (what the player wants, for prediction)
     uint16_t shot_seq = 0;                     // shots fired so far (wraps): recoil survives a lost event
+    uint8_t lean = 0;                          // a passenger leaning out of the window: 0 in .. 255 out (car_entry.cpp / the passenger's gun)
 };
 enum : uint8_t { kFlagGround = 1, kFlagSwim = 2, kFlagTorch = 4, kFlagReload = 8, kFlagTeleport = 16, kFlagAim = 32 };
 enum : uint8_t { kMoveFwd = 1, kMoveBack = 2, kMoveLeft = 4, kMoveRight = 8, kMoveSprint = 16, kMoveJump = 32, kMoveCrawl = 64 };
@@ -46,6 +50,7 @@ struct PackedState {
     uint8_t  crouch;
     uint8_t  flags, health, weapon, move;
     uint16_t shot_seq;
+    uint8_t  lean;
 };
 struct Event {
     enum Kind : uint8_t { Fire = 1, Hit = 2, Death = 3, Leave = 4, Airstrike = 5,      // Airstrike: a = target, b = run direction
@@ -53,7 +58,9 @@ struct Event {
                           NpcCarTake = 7,    // a client asks the host for an NPC car that stands: to = which
                           NpcCarTaken = 8,   // that car is a players' car now: from = who gets in, to/a/b = pack_taken()
                           NpcCarPush = 9,    // a client's car struck an NPC car: to = which, a = the change of its velocity (m/s, world), b[0] = of its turning (rad/s); the host's to apply
-                          Rocket = 10 };     // the rocket (rocket.cpp): a[0] = stage (1 counting, 2 flying), a[1] = s left of the count / s of flight, a[2] = the flight's time warp; sent on the button and every 2 s after
+                          Rocket = 10,       // the rocket (below)
+                          CarEntry = 11 };   // somebody begins to get into or out of a car (vk_engine/car_entry.cpp): from = who, to = car | door side << 8 (1 right) | out << 9 | in by the other door and along << 10
+    // (Rocket: the rocket (rocket.cpp): a[0] = stage (1 counting, 2 flying), a[1] = s left of the count / s of flight, a[2] = the flight's time warp; sent on the button and every 2 s after
     uint8_t  kind;
     uint32_t from;             // Fire: shooter. Hit: shooter. Death: the one who died. Leave: who left
     uint32_t to;               // Hit: victim. Death: killer
@@ -64,7 +71,23 @@ struct Event {
     uint16_t seq;              // per sender, counts up: duplicates and stale repeats are dropped
 };
 #pragma pack(pop)
-static_assert(sizeof(PackedState) == 35, "wire size of a player state");
+static_assert(sizeof(PackedState) == 36, "wire size of a player state");
+
+// Could this event have come from an honest game? (net.cpp drops it otherwise, on every machine.)
+// A NaN or huge value in a shot's origin or direction went into a normalize, a ray and a physics
+// body on every machine; a NaN hit made the victim's health NaN (never hurt or killed again), a
+// negative one healed, a huge one killed at any range.
+constexpr float kMaxHitDamage = 100.0f;         // (a player's health is 0..100; one shot does kHitDamage)
+constexpr int   kMaxEventsPerSecond = 120;      // (per client, at the host: the laser's top rate is 30 shots a second, each a Fire and maybe a Hit)
+inline bool event_is_sane(const Event& e) {
+    if (e.kind < 1 || e.kind > 11) return false;
+    for (int k = 0; k < 3; ++k)
+        if (!std::isfinite(e.a[k]) || !std::isfinite(e.b[k]) || std::abs(e.a[k]) > 2e6f || std::abs(e.b[k]) > 2e6f) return false;
+    if (!std::isfinite(e.v)) return false;
+    if (e.kind == Event::Hit && !(e.v > 0.0f && e.v <= kMaxHitDamage)) return false;
+    if (e.kind == Event::Fire && e.b[0] * e.b[0] + e.b[1] * e.b[1] + e.b[2] * e.b[2] < 1e-6f) return false;
+    return true;
+}
 
 // An NPC car that became a players' car (Event::NpcCarTaken): which agent it was, the number it
 // has from now on in every machine's list of cars, its kind and paint, and where it stands.
@@ -89,7 +112,7 @@ inline NpcCarTaken unpack_taken(const Event& e) {
 }
 inline bool taken_is_sane(const NpcCarTaken& t, int max_cars) {
     for (float f : { t.p[0], t.p[1], t.p[2], t.yaw }) if (!std::isfinite(f) || std::abs(f) > 2.0e6f) return false;
-    return int(t.car) < max_cars && t.kind < 3 && t.agent < 100;
+    return int(t.car) < max_cars && t.kind < npc::kCarKinds && int(t.agent) < npc::kMaxAgents;      // (every kind of car on the road; npc/car_kinds.h)
 }
 
 inline PackedState pack_state(const PlayerState& s) {
@@ -102,7 +125,7 @@ inline PackedState pack_state(const PlayerState& s) {
     o.yaw = uint16_t(uint32_t(std::lround(y / kTwoPi * 65536.0f)) & 0xFFFFu);
     o.pitch = int16_t(std::lround(std::clamp(s.pitch / kHalfPi, -1.0f, 1.0f) * 32767.0f));
     o.crouch = uint8_t(std::lround(std::clamp(s.crouch, 0.0f, 1.0f) * 255.0f));
-    o.flags = s.flags; o.health = s.health; o.weapon = s.weapon; o.move = s.move; o.shot_seq = s.shot_seq;
+    o.flags = s.flags; o.health = s.health; o.weapon = s.weapon; o.move = s.move; o.shot_seq = s.shot_seq; o.lean = s.lean;
     return o;
 }
 
@@ -114,7 +137,7 @@ inline PlayerState unpack_state(const PackedState& p) {
     s.yaw = float(p.yaw) / 65536.0f * kTwoPi;
     s.pitch = float(p.pitch) / 32767.0f * kHalfPi;
     s.crouch = float(p.crouch) / 255.0f;
-    s.flags = p.flags; s.health = p.health; s.weapon = p.weapon; s.move = p.move; s.shot_seq = p.shot_seq;
+    s.flags = p.flags; s.health = p.health; s.weapon = p.weapon; s.move = p.move; s.shot_seq = p.shot_seq; s.lean = p.lean;
     return s;
 }
 

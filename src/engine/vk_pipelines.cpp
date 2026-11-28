@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+namespace vibe { void process_memory_mb(double& working, double& committed); }     // (vk_engine/mem_log.cpp)
+
 namespace vibe::vkpipe {
 
 // Set by the engine via set_pipeline_cache() once it's loaded the disk blob.
@@ -330,7 +332,7 @@ void set_pipeline_cache(VkPipelineCache cache) {
 int compile_jobs() {
     static const int n = [] {
         const char* e = std::getenv("VIBE_PIPELINE_COMPILE_JOBS");
-        const int v = e ? std::atoi(e) : 1;
+        const int v = e ? std::atoi(e) : 3;          // (3 since the terrain was split into passes: each build is small - a memory guard below)
         return v < 1 ? 1 : (v > 8 ? 8 : v);
     }();
     return n;
@@ -346,6 +348,25 @@ uint64_t g_q_next_ticket = 0;
 int g_q_running = 0;
 bool g_q_cancel = false;
 bool g_q_hold = false;
+
+// THE MEMORY GUARD. A first-start build takes the driver's compiler memory while it runs (since the
+// split into passes ~0.5 - 1.5 GB each; the one big shader took 3 - 5 GB). A second or third build
+// starts only while the process's working set leaves room for one more: working set + kReserve
+// under the budget (VIBE_PIPELINE_COMPILE_BUDGET_GB, default 6). The first always starts.
+double compile_budget_mb() {
+    static const double b = [] {
+        const char* e = std::getenv("VIBE_PIPELINE_COMPILE_BUDGET_GB");
+        const double gb = e ? std::atof(e) : 6.0;
+        return (gb > 0.5 ? gb : 6.0) * 1024.0;
+    }();
+    return b;
+}
+constexpr double kReserveMb = 1536.0;
+bool memory_allows_another() {
+    double ws = 0.0, cm = 0.0;
+    process_memory_mb(ws, cm);
+    return ws <= 0.0 || ws + kReserveMb <= compile_budget_mb();
+}
 
 // What each build of the current batch is (compile_status), and the measured compile times
 // (vibe_pipeline_times.txt). All under g_q_mutex.
@@ -439,6 +460,11 @@ void cancel_queued_builds() {
     g_q_cv.notify_all();
 }
 
+void wait_running_builds() {
+    std::unique_lock<std::mutex> lk(g_q_mutex);
+    g_q_cv.wait(lk, [] { return g_q_running == 0; });
+}
+
 void hold_queued_builds(bool hold) {
     { std::lock_guard<std::mutex> lk(g_q_mutex); g_q_hold = hold; }
     g_q_cv.notify_all();
@@ -472,7 +498,11 @@ std::future<VkPipeline> build_graphics_pipeline_async(VkDevice device, const Gra
     return std::async(std::launch::async, [device, cfg, key]() {
         {
             std::unique_lock<std::mutex> lk(g_q_mutex);
-            g_q_cv.wait(lk, [key] { return g_q_cancel || (!g_q_hold && *g_q_waiting.begin() == key && g_q_running < compile_jobs()); });
+            // (memory: a build waiting for room looks again every half second - the running ones' memory
+            //  falls when they finish, and that also wakes it)
+            while (!g_q_cv.wait_for(lk, std::chrono::milliseconds(500), [key] {
+                return g_q_cancel || (!g_q_hold && *g_q_waiting.begin() == key && g_q_running < compile_jobs() && (g_q_running == 0 || memory_allows_another()));
+            })) {}
             g_q_waiting.erase(key);
             if (g_q_cancel) { g_batch[key.second].state = 2; return VkPipeline(VK_NULL_HANDLE); }   // (shutting down: not started, not built)
             ++g_q_running;

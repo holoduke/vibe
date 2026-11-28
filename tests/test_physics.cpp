@@ -114,6 +114,14 @@ TEST_CASE("air_accelerate enables strafe-jump speed gain perpendicular to motion
     REQUIRE(glm::length(r) > 320.0f);
 }
 
+TEST_CASE("apply_gravity stops at the terminal fall speed") {
+    glm::vec3 v(0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 120 * 60; ++i) v = apply_gravity(v, 9.81f, 1.0f / 120.0f);
+    REQUIRE(v.y == Approx(-vibe::physics::kTerminalFall));
+    glm::vec3 fast(0.0f, -300.0f, 0.0f);                    // (already faster: kept, not cut)
+    REQUIRE(apply_gravity(fast, 9.81f, 1.0f / 120.0f).y == Approx(-300.0f));
+}
+
 TEST_CASE("apply_gravity only affects y") {
     glm::vec3 v(100.0f, 0.0f, 50.0f);
     glm::vec3 r = apply_gravity(v, 800.0f, kDt);

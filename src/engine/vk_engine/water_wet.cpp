@@ -42,7 +42,10 @@ void water_wet_fill(SceneUBO& d) {
         (wet_env_on("VIBE_NO_CALM_MARGIN")    ? 0 : 1024) |    // (terrain_rm_main_water.glsl: flow and ripples calm toward the bank)
         (wet_env_on("VIBE_DEBUG_STREAM_EDGE") ? 2048 : 0) |    // (terrain_raymarch.frag: the ground beside the stream painted by the rule that left it dry)
         (wet_env_on("VIBE_NO_STREAM_RELIEF")  ? 0 : 4096) |
-        (wet_env_on("VIBE_NO_SLOPED_RIVER")   ? 0 : 8192);     // (water_level.glsl: the sea 1 m under the datum, the river falling to it; CPU water_fx.cpp water_level_off)     // (water_relief.glsl: the stream's surface in relief; CPU twin water_fx.cpp stream_relief)
+        (wet_env_on("VIBE_NO_SLOPED_RIVER")   ? 0 : 8192) |
+        (wet_env_on("VIBE_NO_SURF")           ? 0 : 16384) |
+        (wet_env_on("VIBE_DEBUG_SURF")        ? 32768 : 0) |
+        (wet_env_on("VIBE_NO_TUMBLE")         ? 0 : 65536);    // (terrain_rm_main_water.glsl TUMBLING WATER: rapids' / steep sheets' churn, boils, aerated body)    // (water_surf.glsl: the surf's fronts, swash and backwash; CPU water_fx.cpp surf_eta)     // (water_level.glsl: the sea 1 m under the datum, the river falling to it; CPU water_fx.cpp water_level_off)     // (water_relief.glsl: the stream's surface in relief; CPU twin water_fx.cpp stream_relief)
     static const float growth = wet_env_f("VIBE_WATER_GROWTH", 1.0f);
     d.water_wet = glm::vec4(float(bits), growth, 0.25f, 0.15f);
     static const bool no_lift = wet_env_on("VIBE_NO_FOAM_LIFT"), no_glint = wet_env_on("VIBE_NO_LAMP_GLINT"),

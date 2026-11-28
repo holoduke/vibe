@@ -5,6 +5,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/multiplayer.h"
+#include "engine/vk_engine/hud_mode.h"
 
 #include <imgui.h>
 #include <GLFW/glfw3.h>
@@ -52,9 +53,10 @@ void VulkanEngine::draw_game_hud() {
     };
 
     const float base = H - 34.0f * s, top = H - 128.0f * s, lean = 26.0f * s;
+    const HudSet hs = hud_set();   // which panels this view shows (hud_mode.h)
 
     // ---------------- health (bottom left) ----------------
-    {
+    if (hs.health) {
         const float hp = glm::clamp(mp_->health, 0.0f, 100.0f);
         const float x0 = 34.0f * s, x1 = 372.0f * s;
         panel(x0, top, x1, base, lean);
@@ -81,7 +83,7 @@ void VulkanEngine::draw_game_hud() {
     }
 
     // ---------------- weapon (bottom right) ----------------
-    {
+    if (hs.weapon) {
         const float x1 = W - 34.0f * s, x0 = W - 372.0f * s;
         panel(x0, top, x1, base, -lean);
         const char* name = flashlight_on_ ? "LIGHT" : (weapon_ == 1 ? "STRIKE" : (weapon_ == 2 ? "RIFLE" : "LASER"));
@@ -119,7 +121,7 @@ void VulkanEngine::draw_game_hud() {
     // ---------------- weapon bay (bottom centre) ----------------
     // Four tiles with the weapon's icon, its key in the corner and its name
     // underneath; the one in the hand is larger, framed and lit in amber.
-    {
+    if (hs.weapon) {
         struct Slot { const char* key; const char* name; bool on; };
         const Slot slots[4] = { { "1", "LASER", !flashlight_on_ && weapon_ == 0 }, { "2", "AIRSTRIKE", !flashlight_on_ && weapon_ == 1 },
                                 { "3", "RIFLE", !flashlight_on_ && weapon_ == 2 }, { "F", "LIGHT", flashlight_on_ } };
@@ -169,7 +171,7 @@ void VulkanEngine::draw_game_hud() {
     }
 
     // ---------------- frame rate, clock, weather (top left) ----------------
-    {
+    if (hs.status) {
         const float x0 = 34.0f * s, y0 = 26.0f * s;
         char buf[64];
         std::snprintf(buf, sizeof(buf), "%.0f", ema_fps_);

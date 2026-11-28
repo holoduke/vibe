@@ -556,6 +556,9 @@ void VulkanEngine::sl_update_frame_gen(bool game_frame) {
     if (want == dlssg_mode_on_ && (!want || frames == dlssg_frames_sent_)) return;
     sl::DLSSGOptions o{};
     o.mode = want ? sl::DLSSGMode::eOn : sl::DLSSGMode::eOff;
+    // Keep its resources while it is off (the pause menu switches it off): freeing them and
+    // allocating them again on resume cost a 120-130 ms present every time the menu closed.
+    o.flags = sl::DLSSGFlags::eRetainResourcesWhenOff;
     o.numFramesToGenerate = uint32_t(frames);
     o.numBackBuffers = uint32_t(swapchain_images_.size());
     o.mvecDepthWidth = render_extent_.width;

@@ -214,25 +214,32 @@ float rm_hw_s(vec2 wp) {             // metres along the road (from a reference 
 // numbers are written there; highway.cpp ground(), junction_lane_h, junction_ad - keep in step).
 // Round it the field holds the highway alone; the side road is worked out here from the
 // record in scene.hw_jn and laid over the highway's ground.
-bool  rm_jn_on() { return scene.hw_jn[1].x > 0.5; }
+// Records: scene.hw_jn[4 r ..], r < RM_JN_MAX (highway.h kJnMax). [1].x: the kind - 0 none, 1 a road
+// line leaves (the castle lane: all of the rule below), 2 a mouth (somebody else's paving leaves -
+// the airfield's access road: only the paving's union, the broken edge line and the stop line; its
+// ground is the model's terrace).
+#define RM_JN_MAX 2
+int   rm_jn_kind(int r) { return int(scene.hw_jn[4 * r + 1].x + 0.5); }
 // u: metres from J along the side road, v: metres to the side of its axis.
-vec2  rm_jn_uv(vec2 wp) { vec2 r = wp - scene.hw_jn[0].xy, w = scene.hw_jn[0].zw; return vec2(dot(r, w), dot(r, vec2(-w.y, w.x))); }
-// (where the surface is the junction's: it hands back to the field at 43.5 m, where the field's side road is whole again)
-bool  rm_jn_surf_in(vec2 uv) { return uv.x > -8.0 && uv.x < 43.5 && abs(uv.y) < 24.0; }
+vec2  rm_jn_uv(int r, vec2 wp) { vec2 q = wp - scene.hw_jn[4 * r].xy, w = scene.hw_jn[4 * r].zw; return vec2(dot(q, w), dot(q, vec2(-w.y, w.x))); }
+// (where the surface is the junction's: a road line's hands back to the field at 43.5 m, where the
+//  field's side road is whole again; a mouth's ends at 12 m, where its model's paving has taken over)
+bool  rm_jn_surf_in(int r, vec2 uv) { return uv.x > -8.0 && uv.x < (rm_jn_kind(r) == 2 ? 12.0 : 43.5) && abs(uv.y) < 24.0; }
+
 // Metres from the highway's centre line: the field's distance - not in the side road's corridor
 // beyond 29 m, where the field's texels turn into the side road's (the highway has ended by there).
-float rm_jn_xh(vec2 uv, float d) { return (uv.x > 29.0 && abs(uv.y) < 18.0) ? 64.0 : abs(d); }
+float rm_jn_xh(int r, vec2 uv, float d) { return (rm_jn_kind(r) == 1 && uv.x > 29.0 && abs(uv.y) < 18.0) ? 64.0 : abs(d); }
 float rm_jn_cr(float p0, float p1, float p2, float p3, float t) {
     float t2 = t * t, t3 = t2 * t;
     return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
 }
-float rm_jn_hs(int i) { return i < 4 ? scene.hw_jn[2][i] : scene.hw_jn[3][i - 4]; }
+float rm_jn_hs(int r, int i) { return i < 4 ? scene.hw_jn[4 * r + 2][i] : scene.hw_jn[4 * r + 3][i - 4]; }
 // The side road's centre line height u metres from J: its line is a Catmull-Rom curve through
 // points 8 m apart, cut into four straight pieces a span - the same pieces here.
-float rm_jn_lane_h(float u) {
+float rm_jn_lane_h(int r, float u) {
     u = clamp(u, 0.0, 47.999);
     int i = int(u / 8.0), a = max(i - 1, 0);
-    float h0 = rm_jn_hs(a), h1 = rm_jn_hs(i), h2 = rm_jn_hs(i + 1), h3 = rm_jn_hs(i + 2);
+    float h0 = rm_jn_hs(r, a), h1 = rm_jn_hs(r, i), h2 = rm_jn_hs(r, i + 1), h3 = rm_jn_hs(r, i + 2);
     float u0 = 8.0 * float(a), u1 = 8.0 * float(i), u2 = u1 + 8.0, u3 = u1 + 16.0;
     float ua = u1, ha = h1;
     for (int k = 1; k <= 4; ++k) {
@@ -245,16 +252,16 @@ float rm_jn_lane_h(float u) {
 }
 // The paving: the two roads' asphalt and the corners between them rounded to 4 m, as a
 // distance in a road's measure (5.5 = the edge). xh: metres from the highway's centre line.
-float rm_jn_ad(vec2 uv, float xh) {
-    float k = scene.hw_jn[1].y, av = abs(uv.y);
-    float a = xh - 5.5, b = uv.x > 0.0 ? av - 5.5 * k : 1.0e3, r = 4.0;
-    float sd = max(r, min(a, b)) - length(max(vec2(r - a, r - b), vec2(0.0)));
+float rm_jn_ad(int r, vec2 uv, float xh) {
+    float k = scene.hw_jn[4 * r + 1].y, av = abs(uv.y);
+    float a = xh - 5.5, b = uv.x > 0.0 ? av - 5.5 * k : 1.0e3, rr = 4.0;
+    float sd = max(rr, min(a, b)) - length(max(vec2(rr - a, rr - b), vec2(0.0)));
     float lw = smoothstep(5.5, 9.5, xh) * (1.0 - smoothstep(8.0, 12.0, av));      // (the side road's measure where it is its edge)
     return 5.5 + sd / mix(1.0, k, lw);
 }
 // The ground: h the land, hr the highway's shelf on it (the field's), xh metres from the highway.
-float rm_jn_ground(float h, float hr, float xh, vec2 uv) {
-    float u = uv.x, av = abs(uv.y), k = scene.hw_jn[1].y;
+float rm_jn_ground(int r, float h, float hr, float xh, vec2 uv) {
+    float u = uv.x, av = abs(uv.y), k = scene.hw_jn[4 * r + 1].y;
     float hh = mix(hr, h, smoothstep(25.0, 29.0, u) * (1.0 - smoothstep(16.0, 20.0, av)));
     float res = hh;
     float adl = av / k;
@@ -262,7 +269,7 @@ float rm_jn_ground(float h, float hr, float xh, vec2 uv) {
         // (nothing of the side road inside the highway's asphalt, all of it 8 m beyond: one surface)
         float m = u > 20.0 ? 1.0 : smoothstep(5.5, 13.5, xh);
         float fall = 0.02 * min(adl, 5.5) + 0.05 * clamp(adl - 5.5, 0.0, 2.5);
-        res = mix(hh, rm_jn_lane_h(u) - fall, (1.0 - smoothstep(8.0, 30.0, adl)) * m);
+        res = mix(hh, rm_jn_lane_h(r, u) - fall, (1.0 - smoothstep(8.0, 30.0, adl)) * m);
     }
     return u > 41.0 ? mix(res, hr, min((u - 41.0) / 5.0, 1.0)) : res;
 }
@@ -289,9 +296,10 @@ float rm_highway(float h, vec2 wp) {
         float hz = a <= 0.0 ? h : mix(41.825, dh.y - fall, k);
         hr = mix(hr, hz, smoothstep(503.0, 509.0, wp.y) * (1.0 - smoothstep(565.0, 573.0, wp.y)));
     }
-    if (rm_jn_on()) {
-        vec2 uv = rm_jn_uv(wp);
-        if (uv.x > -8.0 && uv.x < 46.0 && abs(uv.y) < 24.0) hr = rm_jn_ground(h, hr, abs(dh.x), uv);
+    for (int r = 0; r < RM_JN_MAX; ++r) {
+        if (rm_jn_kind(r) != 1) continue;           // (a mouth's ground is its model's terrace)
+        vec2 uv = rm_jn_uv(r, wp);
+        if (uv.x > -8.0 && uv.x < 46.0 && abs(uv.y) < 24.0) hr = rm_jn_ground(r, h, hr, abs(dh.x), uv);
     }
     return hr;
 }
@@ -299,10 +307,14 @@ float rm_highway(float h, vec2 wp) {
 // paving's edge, 8 = the verge's): the field's distance, and at a junction the two roads
 // and the rounded corners between them. d: rm_hw_dh's distance here.
 float rm_hw_ad(vec2 wp, float d) {
-    if (!rm_jn_on()) return abs(d);
-    vec2 uv = rm_jn_uv(wp);
-    if (!rm_jn_surf_in(uv)) return abs(d);
-    return rm_jn_ad(uv, rm_jn_xh(uv, d));
+    float ad = abs(d);
+    for (int r = 0; r < RM_JN_MAX; ++r) {
+        if (rm_jn_kind(r) == 0) continue;
+        vec2 uv = rm_jn_uv(r, wp);
+        if (!rm_jn_surf_in(r, uv)) continue;
+        ad = min(ad, rm_jn_ad(r, uv, rm_jn_xh(r, uv, d)));
+    }
+    return ad;
 }
 // The surface at a junction: whose asphalt this is, and the paint that belongs to the junction.
 // In: d, s, wk as the field has them (the highway's, round a junction). Out: the same of the
@@ -312,23 +324,28 @@ float rm_hw_ad(vec2 wp, float d) {
 // line, and the side road's own edge lines up to it).
 void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout float wk, out vec2 mk) {
     mk = vec2(1.0, 0.0);
-    if (!rm_jn_on()) return;
-    vec2 uv = rm_jn_uv(wp);
-    if (!rm_jn_surf_in(uv)) return;
-    float u = uv.x, av = abs(uv.y), k = scene.hw_jn[1].y;
-    float xh = rm_jn_xh(uv, d);
+    for (int r = 0; r < RM_JN_MAX; ++r) {
+    int kind = rm_jn_kind(r);
+    if (kind == 0) continue;
+    vec2 uv = rm_jn_uv(r, wp);
+    if (!rm_jn_surf_in(r, uv)) continue;
+    float u = uv.x, av = abs(uv.y), k = scene.hw_jn[4 * r + 1].y, side = scene.hw_jn[4 * r + 1].w;
+    float xh = rm_jn_xh(r, uv, d);
     float pw = max(t * 0.0022, 0.01);
-    if (u <= 0.0) return;
+    if (u <= 0.0) continue;
     if (xh < 5.5) {
         float in_m = clamp((5.5 * k + 4.0 - av) / pw + 0.5, 0.0, 1.0);                       // (the mouth: the lane and its two corners)
         float dash = clamp((0.25 - abs(fract(uv.y * 0.5) - 0.5)) * 2.0 / pw + 0.5, 0.0, 1.0);    // (1 m of every 2)
-        mk.x = 1.0 - in_m * (1.0 - dash);
-        float bar  = clamp((0.225 - abs(xh - 5.025)) / pw + 0.5, 0.0, 1.0) * clamp((5.5 * k - 0.2 - av) / pw + 0.5, 0.0, 1.0) * min(1.0, 0.45 / pw);
-        float stub = clamp((0.05 - abs(av - 1.74)) / pw + 0.5, 0.0, 1.0) * min(1.0, 0.10 / pw) * step(5.25, xh);
-        mk.y = max(bar, stub);
+        mk.x = min(mk.x, 1.0 - in_m * (1.0 - dash));
+        // (the stop line: across the road, or - a two-lane road - across the half that drives up to the highway)
+        float sidew = side == 0.0 ? 1.0 : clamp((uv.y * side - 0.15) / pw + 0.5, 0.0, 1.0);
+        float bar  = clamp((0.225 - abs(xh - 5.025)) / pw + 0.5, 0.0, 1.0) * clamp((5.5 * k - 0.2 - av) / pw + 0.5, 0.0, 1.0) * min(1.0, 0.45 / pw) * sidew;
+        float stub = kind == 1 ? clamp((0.05 - abs(av - 1.74)) / pw + 0.5, 0.0, 1.0) * min(1.0, 0.10 / pw) * step(5.25, xh) : 0.0;
+        mk.y = max(mk.y, max(bar, stub));
         return;
     }
-    if (av < 12.0) { d = uv.y / k; s = scene.hw_jn[1].z + u; wk = k; }
+    if (kind == 1 && av < 12.0) { d = uv.y / k; s = scene.hw_jn[4 * r + 1].z + u; wk = k; return; }
+    }
 }
 // Land or sea (.x, wm_continent's value) and the ranges (.y) at a chart position, as the
 // height formula reads them - from the formula itself.
@@ -374,7 +391,7 @@ float rm_world_h(float a, vec2 wp) {
         float h = a * 120.0;
         float w = smoothstep(1450.0, 1900.0, length(wp));     // (as wm_height_land: home's own formula within)
         if (w > 0.0) { vec2 vr = rm_world_vr(wp); h = wm_height_core(h, a, w, vr.y, vr.x, RM_WATER_LEVEL); }
-        return rm_highway(wc_stream_carve(wm_river(wm_pad(h, wp), wp, RM_WATER_LEVEL), wp), wp);      // (CPU: terrain.cpp world_ground_height_impl, rm_terrain)
+        return rm_highway(wc_stream_carve(wm_river(wm_airfield(wm_pad(h, wp), wp), wp, RM_WATER_LEVEL), wp), wp);      // (CPU: terrain.cpp world_ground_height_impl, rm_terrain; the airfield: world_map.glsl wm_airfield)
     }
     vec2 vr = rm_world_vr(wp);
     return rm_site_ground(rm_highway(wm_height_core(a * 120.0, a, 1.0, vr.y, vr.x, RM_WATER_LEVEL), wp), wp);

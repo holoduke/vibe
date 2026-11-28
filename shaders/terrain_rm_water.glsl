@@ -355,9 +355,39 @@ float wt_chop() { return clamp(0.12 + scene.water_wind.z / 9.0, 0.12, 1.8); }
 float wt_lake() { return clamp(0.10 + scene.water_wind.z * 0.11, 0.10, 1.5); }
 
 // The open sea: beyond home's lakes and not land-locked water (CPU twin: water_fx.cpp).
+// THE ESTUARY (2026-11-27, the owner: "the river at the bridge has some hard border with seawater"):
+// the sea's weight below is the continent field's coast, which crosses the river's mouth within a
+// few metres - the river's level, murk, waves, current and foam all switched there in a line under
+// the coast highway's bridge. In a corridor along the river's last reaches the weight is instead a
+// ramp along the river over ~120 m round the point where the coast crosses its centre line (found
+// by bisection on the continent field: the same for every pixel), faded into the plain coast over
+// 50 - 130 m to either side. CPU twin: vk_engine/water_fx.cpp sea_weight (keep in step).
+float wt_mouth_y(float x) {        // (the river's line near its mouth: world_map.glsl wm_riv's last points)
+    if (x < 1600.0) return mix(584.0, 604.0, clamp((x - 1464.0) / 136.0, 0.0, 1.0));
+    if (x < 1752.0) return mix(604.0, 616.0, (x - 1600.0) / 152.0);
+    return mix(616.0, 620.0, clamp((x - 1752.0) / 198.0, 0.0, 1.0));
+}
+float wt_coast_x() {               // (where the coast crosses the river's line: the continent field at 0.01)
+    float lo = 1500.0, hi = 2200.0;
+    for (int i = 0; i < 9; ++i) {
+        float m = 0.5 * (lo + hi);
+        if (rm_continent(vec2(m, wt_mouth_y(m))) > 0.01) lo = m; else hi = m;
+    }
+    return 0.5 * (lo + hi);
+}
 float wt_sea_k(vec2 xz) {
     float k = smoothstep(1350.0, 1750.0, rm_home_dist(xz));
-    if (k > 0.0) k *= 1.0 - smoothstep(0.0, 0.02, rm_continent(xz));
+    if (k > 0.0) {
+        float kc = 1.0 - smoothstep(0.0, 0.02, rm_continent(xz));
+        if (!rm_far_chart() && xz.x > 1450.0 && xz.x < 2300.0 && abs(xz.y - 610.0) < 200.0) {
+            float w = 1.0 - smoothstep(50.0, 130.0, abs(xz.y - wt_mouth_y(xz.x)));
+            if (w > 0.0) {
+                float xc = wt_coast_x();
+                kc = mix(kc, smoothstep(xc - 70.0, xc + 50.0, xz.x), w);
+            }
+        }
+        k *= kc;
+    }
     return k;
 }
 // The swell fades out toward the coast by the depth under the water level, always faster than
@@ -477,7 +507,10 @@ vec4 wt_river(vec2 wp, out float along, out vec2 frame) {
 vec4 wt_river_murk(float s) {
     const vec4 kSpring = vec4(0.06, 0.11, 0.10, 0.22);
     const vec4 kPool   = vec4(0.05, 0.12, 0.06, 0.85);
-    const vec4 kValley = vec4(0.08, 0.11, 0.06, 0.60);
+    // (2026-11-27: a river fed by snow peaks is clear and blue-green, not an opaque pea green - the
+    //  riffles' stones and the bars' slopes show through, the pools read dark by their depth.
+    //  Was 0.08 0.11 0.06 at 0.60 /m)
+    const vec4 kValley = vec4(0.055, 0.105, 0.085, 0.40);
     const vec4 kMouth  = vec4(0.15, 0.13, 0.08, 1.60);
     vec4 m = mix(kSpring, kPool, smoothstep(150.0, 250.0, s));
     m = mix(m, kValley, smoothstep(330.0, 480.0, s));
@@ -491,12 +524,29 @@ vec2 wt_near_slope(vec2 p) {
     return n.xy;
 }
 
+// THE CONFLUENCE (2026-11-27, the owner's "where the stream joins the river the look switches hard"):
+// how much of the STREAM's look (its colour, current, white-water rules) a pixel takes, 0..1 - one
+// field for both bodies, 0.5 at the stream's last point (its mouth, scene.stream_pts[n - 1]): up the
+// stream from 6 m to 26 m to 1; in the river a plume carried down the current (3 x as long downstream,
+// widening a little), to 0 between 6 and 26 m of its stretched distance (~80 m downstream). Across
+// the line where the stream's water meets the river's the two sides now differ by at most ~0.1
+// instead of the whole switch. rdir = the river's (or the stream's) flow at p.
+float wt_stream_share(vec2 p, vec2 rdir, bool in_stream) {
+    int n = min(int(scene.stream_info.x + 0.5), 128);
+    if (n < 2) return in_stream ? 1.0 : 0.0;
+    vec2 e = p - scene.stream_pts[n - 1].xy;
+    if (in_stream) return 0.5 + 0.5 * smoothstep(6.0, 26.0, length(e));
+    float a = dot(e, rdir), c = dot(e, vec2(-rdir.y, rdir.x));
+    float dp = length(vec2(a > 0.0 ? a / 3.0 : a, c / (1.0 + 0.02 * max(a, 0.0))));
+    return 0.5 * (1.0 - smoothstep(6.0, 26.0, dp));
+}
+
 // The water round the piers and rocks standing in it (scene.river_piers: xy = the middle,
 // z = its radius in the current; scene.water_swell.w = how many - water_fx.cpp river_piers,
 // the rocks from rock_formations.cpp). In the current's own frame (fdir, speed m/s):
 //   * the current parts round it: potential flow round a cylinder (dflow; the CPU twin bends
 //     the same way: water_fx.cpp obstacle_bend);
-//   * a pillow of water heaped against the upstream face, white;
+//   * a pillow of water heaped against the upstream face (glassy: a bulge in the normal, no white);
 //   * a V-shaped wake from its sides and a trail of foam in its lee;
 //   * EDDIES: vortices shed left and right in turn (a vortex street: one every D / (0.21 U)
 //     seconds), carried downstream at 0.8 U, growing and fading over a few seconds - they turn
@@ -520,17 +570,24 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
         float r = sqrt(r2);
         float down = dot(d, fdir), lat = dot(d, ac);
         // (potential flow round a cylinder)
-        if (r > a) {
-            float k = a * a / r2;
-            float c2 = (down * down - lat * lat) / r2, s2 = 2.0 * down * lat / r2;
-            o.dflow += (fdir * (-k * c2) + ac * (-k * s2)) * speed;
+        // (2026-11-27, "faint rings round the big rocks": it was cut at r = a - from 2 U at the flanks to the
+        //  plain current inside -, a seam in the carried pattern all round the circle, which is wider than
+        //  a long rock's narrow side. Inside the circle it now fades to nothing toward the middle.)
+        {
+            float k = a * a / max(r2, a * a);
+            float c2 = (down * down - lat * lat) / max(r2, 1e-4), s2 = 2.0 * down * lat / max(r2, 1e-4);
+            o.dflow += (fdir * (-k * c2) + ac * (-k * s2)) * (speed * smoothstep(0.0, a, r));
         }
         float ring = r - a;
         // the pillow on the upstream face
         float upf = 1.0 - smoothstep(-0.2 * a, 0.5 * a, down);
-        float pillow = upf * exp(-max(ring, 0.0) / (0.25 + 0.12 * a + 0.15 * U)) * step(-0.25 * a, ring);
-        o.foam = max(o.foam, pillow * vis);
-        o.slope += (d / max(r, 1e-3)) * (pillow * 0.30 * U);
+        float pillow = upf * exp(-max(ring, 0.0) / (0.25 + 0.12 * a + 0.15 * U)) * smoothstep(-0.7 * a, -0.15 * a, ring);
+        // (2026-11-27: the pillow is glassy - a bulge in the normal, no white: the reference makes no foam
+        //  for water heaped against a stone; it was a static white cap upstream of every rock)
+        // (2026-11-27: a slope of 0.3 U - 17 degrees at 1 m/s - drew the pillow as a bright / dark ring in the
+        //  sky's reflection round every stone; a pillow of U^2 / 2g (5 cm at 1 m/s) over half a metre is ~0.1.
+        //  It no longer ends in a step a quarter of the radius inside the circle, either.)
+        o.slope += (d / max(r, 1e-3)) * (pillow * min(0.10 * U, 0.25));
         if (down > 0.0) {
             // The wake's white water dies within a few of the stone's own widths (it was 6 - 30 m
             // whatever the stone: in the stream, with a boulder every few metres, the trails and V
@@ -538,7 +595,7 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
             // a pale sheet; on the river they were long thin white arcs).
             // the V of the wake (its arms open at about 20 degrees): mostly a standing wave, a little foam
             float arm = abs(abs(lat) - (a * 0.9 + down * 0.36));
-            float vw = exp(-arm * arm / (0.06 + 0.012 * down)) * exp(-down / (1.0 + 1.5 * a + 1.5 * U));
+            float vw = exp(-arm * arm / (0.06 + 0.012 * down)) * exp(-down / (1.0 + 1.5 * a + 1.5 * U)) * smoothstep(0.0, 0.5 * a, down);      // (it began at full strength on the line across the middle: a seam beside the stone)
             // (white on its arms only in fast water - in the river's slow reaches a thin white V
             //  drawn tens of metres long read as ruled lines on the water)
             o.foam = max(o.foam, vw * 0.35 * vis * smoothstep(1.2, 2.5, U));
@@ -546,7 +603,7 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
             // the trail in the lee
             float wl = a * (0.9 + 0.06 * down);
             float tail = exp(-lat * lat / (wl * wl)) * exp(-down / (a * (2.0 + 1.2 * U) + 0.8)) * smoothstep(1.2 * a, 3.0 * a, down);
-            o.foam = max(o.foam, tail * 0.6 * vis);
+            o.foam = max(o.foam, tail * 0.25 * vis * smoothstep(1.0, 2.0, U));      // (2026-11-27: was 0.6 at any speed - a standing white patch in the lee)
             // the foam LINES off its flanks (2026-11-27): on a real river the shear lines behind a
             // stone or pier draw its white water out into two thin ribbons that drift on for many
             // of its widths, closing slowly, wandering, broken into lengths. The noise is laid in a
@@ -593,7 +650,7 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
             //  stripes round every stone. The eddy shows through the slope and its foam spiral.)
             float ang = atan(e.y, e.x);
             float spiral = 0.5 + 0.5 * sin(2.0 * ang + side * (er / R) * 5.0 - side * t * 2.5 * U);
-            o.foam = max(o.foam, sw * abs(str) * smoothstep(0.45, 0.9, spiral) * 0.55 * vis);
+            o.foam = max(o.foam, sw * abs(str) * smoothstep(0.55, 0.95, spiral) * 0.3 * vis);
         }
     }
     return o;
@@ -614,6 +671,68 @@ float wt_foam_lace_at(vec2 q, float thick) {
     float wall2 = 1.0 - smoothstep(0.03 + 0.15 * thick, 0.14 + 0.40 * thick, c2);
     return max(wall1, 0.75 * wall2 * mix(0.4, 1.0, clamp(wall1 + thick, 0.0, 1.0)));
 }
+// FOAM AS PART OF THE WATER (2026-11-27). The reference shades its river foam as
+// 1.5 soft saturate(T F - 0.015 (1 - F) + 0.1 F^3): F the solver's foam (its particles are 7 mm spheres
+// in the G-buffer on top), T a bubble-and-streak foam TEXTURE carried by the current in two phases, so a
+// thin F shows only T's brightest walls (lace) and a thick F the whole sheet. Its T is a painted texture;
+// ours is cells: bubble walls whose distance metric is stretched along the current (the lattice stays
+// world-aligned, so the pattern does not swirl where the current turns), up to 2 x at 1.5 m/s - streaks
+// of froth drawn out along the flow - over a coarse clumping, carried in two phases by the current.
+float wt_cells_aniso(vec2 p, vec2 dir, float s) {
+    vec2 ip = floor(p), fp = fract(p);
+    float f1 = 9.0, f2 = 9.0, is2 = 1.0 / (s * s);
+    for (int j = -1; j <= 1; ++j)
+    for (int i = -1; i <= 1; ++i) {
+        vec2 g = vec2(float(i), float(j));
+        vec2 o = g + peb_h3(ip + g + 113.0).xy - fp;
+        float a = dot(o, dir), b = o.x * dir.y - o.y * dir.x;
+        float d = a * a * is2 + b * b;
+        if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) f2 = d;
+    }
+    return sqrt(f2) - sqrt(f1);
+}
+// (2026-11-27, the owner's "honeycomb round a wader": the cell walls above were a regular lattice of
+//  near-equal cells - read as a mesh, never as foam. T is now made of noise only, in the current's own
+//  frame (a = along, b = across): no cells, nothing that repeats.)
+//  - streaks: long along the flow, narrow across, the across coordinate bent by a slow warp so they
+//    wander instead of running in parallel lines;
+//  - veins: ridged noise (1 - |2n - 1|), domain-warped, two sizes (~40 and ~13 cm) - the thin irregular
+//    walls of real froth, of every shape and size;
+//  - clumps: a coarse noise that opens the sheet into rafts and holes (3 - 4 m);
+//  - fizz: a fine speckle (4 cm) so a close sheet is never smooth.
+//  The octaves are rotated against each other (no lattice axis shows) and stretched by s (1 .. 2) along
+//  the flow, as before.
+float wt_foam_tex_at(vec2 q, vec2 dir, float s) {
+    vec2 f = vec2(dot(q, dir), q.x * dir.y - q.y * dir.x);          // (along, across)
+    vec2 wp = vec2(noise2(f * vec2(0.45, 0.9) + 3.1), noise2(f * vec2(0.45, 0.9) + 11.7)) - 0.5;
+    vec2 g = f + wp * vec2(1.2, 0.7);                               // (the warp: streaks wander, veins bend)
+    float st = noise2(vec2(g.x * 0.55 / s, g.y * 3.2)) * 0.65
+             + noise2(mat2(0.96, 0.28, -0.28, 0.96) * vec2(g.x * 1.4 / s, g.y * 7.5) + 5.3) * 0.35;
+    vec2 g1 = mat2(0.80, 0.60, -0.60, 0.80) * vec2(g.x / s, g.y) * 2.5 + 19.0;
+    float v1 = 1.0 - abs(2.0 * noise2(g1 + (wp * 2.4)) - 1.0);
+    vec2 g2 = mat2(0.36, -0.93, 0.93, 0.36) * vec2(g.x / (0.6 + 0.4 * s), g.y) * 7.6 + 41.0;
+    float v2 = 1.0 - abs(2.0 * noise2(g2 + wp * 4.0) - 1.0);
+    float veins = 0.6 * v1 * v1 * v1 + 0.4 * v2 * v2 * v2;
+    float clump = noise2(mat2(0.6, 0.8, -0.8, 0.6) * q * 0.30 + 17.0);
+    float fizz = noise2(mat2(0.28, 0.96, -0.96, 0.28) * q * 24.0 + 7.0);
+    float T = 0.42 * st + 0.55 * veins + 0.12 * fizz + 0.55 * (clump - 0.5) + 0.04;
+    return clamp(0.5 + (T - 0.5) * 1.5, 0.0, 1.0);
+}
+// T at p, carried by `flow` (m/s) in two phases of 1.5 s; px = a pixel's size (m): the mean far off.
+float wt_foam_tex(vec2 p, vec2 flow, float t, float px) {
+    float sp = length(flow);
+    vec2 dir = sp > 1e-3 ? flow / sp : vec2(1.0, 0.0);
+    float s = 1.0 + smoothstep(0.15, 1.5, sp);
+    float far = smoothstep(0.05, 0.15, px);
+    if (far >= 1.0) return 0.5;
+    float cyc = t / 1.5, ph0 = fract(cyc), ph1 = fract(cyc + 0.5);
+    float w0 = 1.0 - abs(1.0 - 2.0 * ph0);
+    vec2 q0 = p - flow * (ph0 * 1.5) + pm_hash2(floor(cyc) + 71.0) * 11.0;
+    vec2 q1 = p - flow * (ph1 * 1.5) + pm_hash2(floor(cyc + 0.5) + 83.0) * 11.0;
+    float T = mix(wt_foam_tex_at(q1, dir, s), wt_foam_tex_at(q0, dir, s), w0);
+    T = clamp(0.5 + (T - 0.5) / sqrt(w0 * w0 + (1.0 - w0) * (1.0 - w0)), 0.0, 1.0);   // (the two phases' mix keeps its contrast)
+    return mix(T, 0.5, far);
+}
 float wt_foam_lace(vec2 p, vec2 flow, float amt, float t, float px) {
     if (amt <= 0.002) return 0.0;
     float thick = clamp(amt, 0.0, 1.0);
@@ -624,7 +743,10 @@ float wt_foam_lace(vec2 p, vec2 flow, float amt, float t, float px) {
     float far = smoothstep(0.04, 0.12, px);          // (a pixel over a third of the small cells)
     float lace = 0.30 + 0.55 * thick;                // (about the lace's mean coverage)
     if (far < 1.0) lace = mix(mix(wt_foam_lace_at(q1, thick), wt_foam_lace_at(q0, thick), w0), lace, far);
-    // (thin foam comes in patches that break up; thick foam is nearly whole)
-    float brk = mix(smoothstep(0.30, 0.70, mix(noise2(q1 * 0.55 + 3.0), noise2(q0 * 0.55 + 3.0), w0)), 1.0, thick * thick);
+    // (thin foam comes in patches that break up; thick foam keeps holes - 2026-11-27, the owner's "hard line
+    //  between quiet water and foam": a big area was one uniform sheet with a hard rim; now open water shows
+    //  through it in rafts and holes, and it thins out toward its edge with the amount)
+    float bn = mix(noise2(q1 * 0.55 + 3.0), noise2(q0 * 0.55 + 3.0), w0);
+    float brk = mix(smoothstep(0.30, 0.70, bn), smoothstep(0.14, 0.44, bn), thick);
     return clamp(min(amt * 1.4, 1.0) * mix(lace, 1.0, 0.12 * thick * thick) * brk, 0.0, 1.0);
 }

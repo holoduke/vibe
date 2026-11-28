@@ -16,10 +16,10 @@
 // of shipping cartons; the chest ice-cream tubs.
 //
 // DRAWN as a few MERGED parts (the shared product meshes copied into one mesh per 3 m cell of
-// the mart): a level of detail for the whole mart by the eye's distance from it - 0 within
-// 30 m (back rows at the coarser levels), 1 within 120 m, 2 within 400 m (front rows only),
-// none beyond; the next level's parts are made one a frame, then swapped in, and the old ones
-// given back. Home's chart only. VIBE_NO_SHOP_GOODS=1: none; VIBE_LOG_SHOP=1: counts.
+// the mart): a level of detail PER BIN by the eye's distance from that bin - 0 within 5 m
+// (back rows at the coarser levels), 1 within 12 m, 2 beyond (front rows only), none when the
+// eye is 400 m from the mart; a bin's level is merged when first wanted (one a frame, nearest
+// first; the nearest level there is drawn meanwhile) and given back after ten seconds unused. Home's chart only. VIBE_NO_SHOP_GOODS=1: none; VIBE_LOG_SHOP=1: counts.
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/shop_goods.h"
 #include "engine/globe.h"
@@ -36,8 +36,10 @@
 namespace vibe {
 
 namespace {
-constexpr float kIn[3]  = { 30.0f, 120.0f, 400.0f };
-constexpr float kOut[3] = { 36.0f, 135.0f, 440.0f };
+// a bin's level: 0 within 5 m of its box, 1 within 12 m, 2 beyond - while the eye is within 400 m of the mart
+constexpr float kBinIn[4]  = { 5.0f, 12.0f, 0.0f, 400.0f };
+constexpr float kBinOut[4] = { 6.5f, 14.5f, 0.0f, 440.0f };
+constexpr uint32_t kIdleFrames = 600;                 // a bin's level not drawn for this long is given back
 constexpr float kBin = 3.0f;                          // metres a merged part covers
 
 struct Rng {
@@ -250,6 +252,12 @@ void VulkanEngine::shop_poll() {
             S.lo = glm::min(S.lo, w - glm::vec3(0.6f)); S.hi = glm::max(S.hi, w + glm::vec3(0.6f));
         }
         S.bins = int(bin_of.size());
+        S.bin.assign(size_t(S.bins), ShopState::Bin{});
+        for (const ShopState::Item& it : S.items) {
+            const glm::vec3 w = station_pos_ + glm::vec3(it.m[3]);
+            ShopState::Bin& B = S.bin[size_t(it.bin)];
+            B.lo = glm::min(B.lo, w - glm::vec3(0.6f)); B.hi = glm::max(B.hi, w + glm::vec3(0.6f));
+        }
         S.ok = !S.items.empty();
         std::map<std::string, int> per_kind;
         for (const Shelf& sh : shelves) per_kind[sh.kind] += 1;
@@ -269,34 +277,43 @@ void VulkanEngine::shop_poll() {
     if (!S.ok) return;
     const bool home = globe::current().home;
     const glm::vec3 eye = player_.eye_position();
-    const float d = glm::distance(eye, glm::clamp(eye, S.lo, S.hi));
-    auto lv = [&](const float* lim) { return !home ? -1 : d < lim[0] ? 0 : d < lim[1] ? 1 : d < lim[2] ? 2 : -1; };
-    const int a = lv(kIn), b = lv(kOut);
-    const int want = (S.level == a || S.level == b) ? S.level : a;
-    if (want == S.level) {
-        if (S.building >= 0) { destroy_mesh_parts(S.next); S.building = -1; }
-        return;
+    const uint32_t now = uint32_t(frame_number_);
+    // Each bin's level by the eye's distance from ITS box (inside the mart only the shelves
+    // within a few metres are worth the full level; none of it beyond kIn[2] of the whole).
+    const float dall = glm::distance(eye, glm::clamp(eye, S.lo, S.hi));
+    bool changed = false;
+    int build = -1; float build_d = 1e30f; int build_lv = -1;
+    for (size_t bi = 0; bi < S.bin.size(); ++bi) {
+        ShopState::Bin& B = S.bin[bi];
+        const float d = glm::distance(eye, glm::clamp(eye, B.lo, B.hi));
+        auto lv = [&](const float* lim) { return (!home || dall >= lim[3]) ? -1 : d < lim[0] ? 0 : d < lim[1] ? 1 : 2; };
+        const int a = lv(kBinIn), b = lv(kBinOut);
+        int want = (B.level == a || B.level == b) ? B.level : a;
+        if (want >= 0 && !B.lv[want].made) {
+            // (not made yet: ask for it, and meanwhile draw the nearest level that is there)
+            if (d < build_d) { build_d = d; build = int(bi); build_lv = want; }
+            int have = -1;
+            for (int k = 0; k < 3 && have < 0; ++k) {
+                const int l = want + ((k & 1) ? -(k + 1) / 2 : (k + 1) / 2);
+                if (l >= 0 && l < 3 && B.lv[l].made) have = l;
+            }
+            if (have < 0) for (int l = 0; l < 3; ++l) if (B.lv[l].made) { have = l; break; }
+            want = have;
+        }
+        if (want >= 0) B.lv[want].last_used = now;
+        if (want != B.level) { B.level = want; changed = true; }
     }
-    if (want < 0) {
-        if (!S.parts.empty()) { S.retired.emplace_back(12, std::move(S.parts)); S.parts.clear(); ++hw_gen_; }
-        if (S.building >= 0) { destroy_mesh_parts(S.next); S.building = -1; }
-        S.level = -1; S.tris = 0;
-        if (verbose) log::infof("[shop] goods given back (%.0f m away)", double(d));
-        return;
-    }
-    if (S.building != want) {
-        if (S.building >= 0) destroy_mesh_parts(S.next);
-        S.building = want; S.next.clear(); S.next_bin = 0; S.next_tris = 0;
-    }
-    // one merged part a frame
-    if (S.next_bin < size_t(S.bins)) {
+    // one bin's level merged a frame
+    if (build >= 0) {
+        ShopState::Bin& B = S.bin[size_t(build)];
+        const int want = build_lv;
         game::LevelMesh lm;
         lm.tex_albedo = lm.tex_normal = kTexGoods;
         lm.tint = glm::vec3(1.0f); lm.fallback = glm::vec3(0.55f, 0.45f, 0.35f);
         lm.relief = 0.0f; lm.uv_scale = 1.0f;
         lm.bmin = glm::vec3(1e9f); lm.bmax = glm::vec3(-1e9f);
         for (const ShopState::Item& it : S.items) {
-            if (it.bin != int(S.next_bin)) continue;
+            if (it.bin != build) continue;
             if (want == 2 && it.hidden) continue;
             const int lod = it.hidden ? (it.row >= 2 ? 2 : std::max(want, 1)) : want;
             const game::LevelMesh& src = S.kit[size_t(it.sku)].lod[lod];
@@ -311,22 +328,40 @@ void VulkanEngine::shop_poll() {
             }
             for (uint32_t i : src.idx) lm.idx.push_back(base + i);
         }
-        ++S.next_bin;
-        if (!lm.idx.empty()) {
+        ShopState::Level& L = B.lv[want];
+        L.made = true; L.last_used = now;
+        if (lm.idx.empty()) L.empty = true;
+        else {
             std::vector<CastleMeshGpu> one;
             one.push_back(make_mesh_part(lm));
             build_mesh_part_blas(one);
-            S.next.push_back(one[0]);
-            S.next_tris += uint32_t(lm.idx.size() / 3);
+            L.part = one[0];
+            L.tris = uint32_t(lm.idx.size() / 3);
         }
-        if (S.next_bin < size_t(S.bins)) return;
+        changed = true;
     }
-    // all made: swap
-    if (!S.parts.empty()) S.retired.emplace_back(12, std::move(S.parts));
-    S.parts = std::move(S.next); S.next.clear();
-    S.level = want; S.building = -1; S.tris = S.next_tris;
+    // levels not drawn for a while go back (after the frames in flight)
+    for (ShopState::Bin& B : S.bin)
+        for (int l = 0; l < 3; ++l) {
+            ShopState::Level& L = B.lv[l];
+            if (!L.made || B.level == l || now - L.last_used < kIdleFrames) continue;
+            if (!L.empty) S.retired.emplace_back(12, std::vector<CastleMeshGpu>{ L.part });
+            L = ShopState::Level{};
+            changed = true;
+        }
+    if (!changed) return;
+    S.parts.clear(); S.tris = 0;
+    int per[3] = { 0, 0, 0 };
+    for (const ShopState::Bin& B : S.bin) {
+        if (B.level < 0) continue;
+        const ShopState::Level& L = B.lv[B.level];
+        if (!L.made || L.empty) continue;
+        S.parts.push_back(L.part);
+        S.tris += L.tris;
+        ++per[B.level];
+    }
     ++hw_gen_;
-    if (verbose) log::infof("[shop] goods at level %d (%.0f m away): %zu parts, %u triangles", want, double(d), S.parts.size(), S.tris);
+    if (verbose) log::infof("[shop] goods: %zu parts drawn (%d at level 0, %d at 1, %d at 2), %u triangles; %.0f m from the mart", S.parts.size(), per[0], per[1], per[2], S.tris, double(dall));
 }
 
 void VulkanEngine::shop_parts(std::vector<const CastleMeshGpu*>& out) const {
@@ -340,8 +375,9 @@ bool VulkanEngine::shop_owns(const CastleMeshGpu* g) const {
 
 void VulkanEngine::shop_destroy() {
     if (!shop_) return;
-    destroy_mesh_parts(shop_->parts);
-    destroy_mesh_parts(shop_->next);
+    for (ShopState::Bin& B : shop_->bin)                 // (the drawn parts are copies of these)
+        for (ShopState::Level& L : B.lv)
+            if (L.made && !L.empty) { std::vector<CastleMeshGpu> one{ L.part }; destroy_mesh_parts(one); }
     for (auto& r : shop_->retired) destroy_mesh_parts(r.second);
     delete shop_;
     shop_ = nullptr;

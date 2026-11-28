@@ -80,9 +80,21 @@ int  shore_base();                          // -1: no shore kit
 // is steeper than 55 degrees round the camera - in 64 m cells made within 420 m and given back
 // beyond 560 m. Each formation (why 11, tilted: Inst::tilt) lives in a SLOT; an empty slot has
 // piece -1; a slot's generation changes whenever it is emptied or filled again.
+// THE STRUCTURE FIELD (shaders/rock_structure.glsl is its twin): at (x, z) the rock's bedding - x its
+// strike (radians), y its dip (radians, 22 - 90 degrees), z how massive the rock is (0 .. 1) - one per
+// region of ~600 m, so a face's walls, its colour bands and its pattern share one grain.
+glm::vec3 structure_at(float x, float z);
 bool load_cliff_kit(const char* path);
 int  cliff_base();                          // -1: no cliff kit
-bool cliff_stream(const Env& env, glm::vec3 eye, int budget);      // true when the slots changed
+// tan of the slope over which the cliff walls own the ground (VIBE_CLIFF_SLOPE degrees, default 55):
+// the formations (rock_formations.cpp) and the scattered rocks (world_props.cpp) keep off it.
+float cliff_steep_tan();
+// Cells are made on a worker thread, one at a time: `env_for(lo, hi)` is asked (on the main thread)
+// for an Env whose callbacks may run there, for the area lo..hi (x, z); the walls are taken into
+// slots when the worker is done. cliff_wait() waits for a cell still being made (before shutdown).
+using CliffEnvFor = std::function<Env(glm::vec2 lo, glm::vec2 hi)>;
+bool cliff_stream(const CliffEnvFor& env_for, glm::vec3 eye);     // true when the slots changed
+void cliff_wait();
 const std::vector<Inst>& cliff_slots();
 const std::vector<uint32_t>& cliff_slot_gen();
 // The shore kit's piece `in.piece` is small enough to have no collider (cobbles s / m, sticks).
@@ -95,6 +107,14 @@ bool placed();
 const std::vector<Inst>& instances();
 
 glm::mat4 transform(const Inst& in);
+// THE KEEP-CLEAR TEST - the last word for EVERY rock placer (the fixed list's try_add / add_fixed /
+// the shore kit, the cliff walls and their scree): false when a point of the piece's box (a grid
+// over it, through its own turn and tilt) stands within a road's asphalt + verge + `margin` metres
+// of ANY line of the road system (the coast highway, side roads and junction mouths, the castle
+// lane - each by its own width), from just under its surface to 5 m over it; on a bridge's deck;
+// or on the airfield's paving. `where`: the first point in the way. Thread-safe (the road system
+// is only read). VIBE_ROCK_NO_ROAD_GATE=1 switches it off (to see what it keeps away).
+bool clear_of_roads(const Inst& in, float margin = 1.0f, glm::vec3* where = nullptr);
 // Collision is the rock's own surface: the triangles of its middle level of detail.
 constexpr int kCollisionLevel = 1;
 // A piece's collision triangles in its own axes, three corners each (the physics world's

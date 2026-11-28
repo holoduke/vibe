@@ -10,6 +10,8 @@
 #                      --preview DIR      also render each piece to DIR/<name>.png
 #                      --out FILE         another output file (the bake goes beside it)
 #                      --bake N           the bake's size (1024; 512 with --quick)
+#                      --set river        the big river rocks (RIVER_ROCKS) into assets/rocks/river.rockf
+#                      --set worn         the water-worn rocks of the river (WORN) into assets/rocks/worn.rockf
 # Deterministic: the same script gives the same file (every random number comes from the
 # piece's seed; no Blender random operators are used).
 #
@@ -71,7 +73,7 @@ ONLY = None
 QUICK = False
 PREVIEW = None
 BAKE = 0
-SET = "kit"           # --set cliffs: the cliff-wall family (CLIFFS) into assets/cliffs/cliffs.rockf, bake 512
+SET = "kit"           # --set cliffs: the cliff-wall family (CLIFFS) into assets/cliffs/cliffs.rockf, bake 512; --set river: RIVER_ROCKS into assets/rocks/river.rockf, bake 512
 i = 0
 while i < len(argv):
     if argv[i] == "--only": ONLY = argv[i + 1].split(","); i += 1
@@ -83,6 +85,9 @@ while i < len(argv):
     i += 1
 if SET == "cliffs" and "--out" not in argv: OUT = os.path.join(ROOT, "assets", "cliffs", "cliffs.rockf")
 if SET == "cliffs" and BAKE == 0: BAKE = 512
+if SET == "river" and "--out" not in argv: OUT = os.path.join(ROOT, "assets", "rocks", "river.rockf")
+if SET == "river" and BAKE == 0: BAKE = 512
+if SET == "worn" and "--out" not in argv: OUT = os.path.join(ROOT, "assets", "rocks", "worn.rockf")      # (the water-worn kit: WORN)
 
 DENSE_TRIS = 500000 if QUICK else 2000000
 if BAKE == 0: BAKE = 512 if QUICK else 1024
@@ -300,29 +305,45 @@ def blockout_cleft(rng, seed):
 def blockout_overhang(rng, seed):
     bm = bmesh.new()
     box(bm, (0.0, 2.6, 2.0), (12.0, 4.4, 10.0), (0.0, 0.0, 0.02))
-    box(bm, (0.3, -1.2, 5.6), (13.5, 9.5, 2.6), (0.06, 0.0, 0.03))
+    lump_m(bm, rng, Matrix.Translation(Vector((0.3, -1.0, 5.8))) @ Matrix.Rotation(0.07, 4, "X") @ Matrix.Rotation(0.05, 4, "Y"), (6.9, 4.9, 1.9), chops=16, sub=4, boxy=0.5)     # (the roof: a thick block, its edges broken and rounded)
     box(bm, (-5.6, -0.8, 1.2), (2.6, 5.5, 8.4), (0.0, 0.03, 0.06))
     lump(bm, rng, (-2.0, 1.5, 7.6), (4.5, 3.2, 1.6))
     lump(bm, rng, (3.5, 1.0, 7.4), (3.6, 3.0, 1.4))
     lump(bm, rng, (5.6, 1.6, 0.8), (2.2, 2.6, 2.4))
-    cuts = [cutter_ball("c0", rng, (1.2, -2.4, 1.8), (5.2, 4.5, 2.7), seed=seed)]
-    return bm, cuts, dict(bed=0.70, joint=2.0, lods=(30000, 6000, 1400))
+    cuts = [cutter_ball("c0", rng, (1.2, -2.4, 1.8), (5.2, 4.5, 2.7), seed=seed),
+            cutter_box("c1", (-1.8, -1.0, 5.8), (0.25, 12.0, 4.0), (0.0, 0.1, 0.25))]      # (a joint through the roof)
+    return bm, cuts, dict(missing=0.12, warp=0.9, bed=0.70, joint=2.0, lods=(30000, 6000, 1400))
 
 
 def blockout_stack(rng, seed):
+    """A LAYERED OUTCROP (2026-11-27; was a stack of eight flat plates): beds of uneven
+    thickness, each a block with rounded, broken edges, stepping back unevenly as the softer
+    ones are eaten in; joints cut across the beds (they do not line up from bed to bed); blocks
+    fallen off at the foot. Its lower beds go well into the ground - it grows out of the slope.
+    The engine tilts it to the region's bedding (rockf::structure_at, rock_formations.cpp)."""
     bm = bmesh.new()
-    z = -2.6
-    box(bm, (0.0, 0.0, 2.0), (3.2, 2.6, 9.0))                         # the core the slabs hang on
-    for k in range(8):
-        t = rng.uniform(0.60, 1.30)
-        shrink = 1.0 - 0.045 * k
-        w, d = rng.uniform(6.0, 9.0) * shrink, rng.uniform(4.8, 7.0) * shrink
-        gap = (0.0, 0.2, 0.3, 0.0)[int(rng.randint(0, 4))] if k > 1 else 0.0
-        z += gap
-        box(bm, (rng.uniform(-0.9, 0.9), rng.uniform(-0.8, 0.8), z + 0.5 * t), (w, d, t), (rng.uniform(-0.035, 0.035), rng.uniform(-0.035, 0.035), rng.uniform(-0.3, 0.3)))
-        z += t
-    lump(bm, rng, (0.4, 0.2, z + 0.2), (2.4, 1.9, 0.8))
-    return bm, [], dict(bed=0.36, joint=1.7, missing=0.05, lods=(34000, 7000, 1600))
+    I = Matrix.Identity(4)
+    z = -2.2
+    lump_m(bm, rng, Matrix.Translation(Vector((0.0, 0.3, 1.2))), (3.0, 2.6, 4.6), chops=10, sub=3, boxy=0.5)     # (the core)
+    for k in range(6):
+        t = rng.uniform(0.5, 1.7) * (1.15 if k < 2 else 1.0)
+        shrink = 1.0 - 0.06 * k
+        w, d = rng.uniform(4.6, 6.6) * shrink, rng.uniform(3.6, 5.0) * shrink
+        M = Matrix.Translation(Vector((rng.uniform(-0.9, 0.9), rng.uniform(-0.7, 0.7), z + 0.5 * t))) @ \
+            Matrix.Rotation(rng.uniform(-0.07, 0.07), 4, "X") @ Matrix.Rotation(rng.uniform(-0.07, 0.07), 4, "Y") @ Matrix.Rotation(rng.uniform(-0.4, 0.4), 4, "Z")
+        lump_m(bm, rng, M, (0.5 * w, 0.5 * d, 0.62 * t), chops=14, sub=3, boxy=0.55)
+        z += t * rng.uniform(0.78, 0.95)          # (beds overlap a little: one rock, not a pile of plates)
+    lump_m(bm, rng, Matrix.Translation(Vector((0.3, 0.2, z + 0.2))), (2.0, 1.7, 0.9), chops=10, sub=3, boxy=0.3)
+    for k in range(3):                            # (fallen off: at the foot, half buried)
+        a = rng.uniform(0.0, math.tau)
+        r = rng.uniform(0.6, 1.2)
+        lump(bm, rng, (4.2 * math.cos(a), 4.2 * math.sin(a), 0.1), (r * 1.3, r, r * 0.8), chops=9, sub=3)
+    cuts = []
+    for k in range(4):                            # (joints across the beds, each through part of the height)
+        a = rng.uniform(0.0, math.pi)
+        zc = rng.uniform(0.0, z)
+        cuts.append(cutter_box("sj%d" % k, (rng.uniform(-2.0, 2.0), rng.uniform(-1.5, 1.5), zc), (0.22, 12.0, rng.uniform(1.5, 3.5)), (0.0, rng.uniform(-0.15, 0.15), a)))
+    return bm, cuts, dict(bed=0.55, joint=1.9, missing=0.14, warp=0.9, amp=1.1, lods=(34000, 7000, 1600))
 
 
 def blockout_pillars(rng, seed):
@@ -379,13 +400,23 @@ def blockout_buttress(rng, seed):
 
 
 def blockout_outcrop(rng, seed):
+    """A LOW OUTCROP of tilted beds (2026-11-27; was four sawn plates): three or four beds of
+    uneven thickness dipping about 30 degrees, their up-dip ends broken and rounded, cut by
+    joints, the lowest half under the ground; a few loose blocks."""
     bm = bmesh.new()
+    y = -1.4
     for k in range(4):
-        box(bm, (rng.uniform(-0.4, 0.4), -1.15 + 0.78 * k, 0.25 + 0.14 * k), (5.0 - 0.55 * k + rng.uniform(-0.3, 0.3), 0.64, 3.6 + rng.uniform(-0.3, 0.3)),
-            (0.52 + rng.uniform(-0.05, 0.05), rng.uniform(-0.05, 0.05), rng.uniform(-0.06, 0.06)))
-    lump(bm, rng, (0.0, 0.3, -0.35), (2.9, 2.3, 1.0))
-    lump(bm, rng, (-1.9, -0.9, 0.2), (0.9, 0.8, 0.6))
-    return bm, [], dict(bed=0.22, joint=0.9, amp=0.8, lods=(14000, 3500, 800))
+        t = rng.uniform(0.45, 0.95)
+        L = 5.2 - 0.6 * k + rng.uniform(-0.4, 0.4)
+        M = Matrix.Translation(Vector((rng.uniform(-0.3, 0.3), y, 0.05 + 0.16 * k))) @ Matrix.Rotation(0.5 + rng.uniform(-0.06, 0.06), 4, "X") @ \
+            Matrix.Rotation(rng.uniform(-0.05, 0.05), 4, "Y") @ Matrix.Rotation(rng.uniform(-0.08, 0.08), 4, "Z")
+        lump_m(bm, rng, M, (0.5 * L, 0.6 * t, 1.9 + rng.uniform(-0.2, 0.2)), chops=13, sub=3, boxy=0.55)
+        y += t * rng.uniform(1.05, 1.25)
+    lump(bm, rng, (0.0, 0.3, -0.5), (2.9, 2.3, 1.0))
+    for k in range(2):
+        lump(bm, rng, (rng.uniform(-2.6, 2.6), -2.4 + rng.uniform(-0.4, 0.4), 0.05), (0.7, 0.6, 0.45), chops=8, sub=3)
+    cuts = [cutter_box("oj%d" % k, (rng.uniform(-1.8, 1.8), 0.0, 0.6), (0.18, 9.0, 4.0), (0.0, 0.0, rng.uniform(-0.3, 0.3))) for k in range(2)]
+    return bm, cuts, dict(bed=0.30, joint=1.1, amp=0.75, missing=0.08, warp=0.8, lods=(14000, 3500, 800))
 
 
 KIT = [("arch", 11, blockout_arch), ("cleft", 23, blockout_cleft), ("overhang", 37, blockout_overhang),
@@ -427,6 +458,23 @@ BOULDERS = [      # (added after the whole kit, cliff faces included, in main():
     ("boulder_l2", 223, boulder((2.30, 1.60, 1.10), 4, extra=(1.9, 0.9, 0.9), lods=_L)),
     ("boulder_l3", 225, boulder((1.70, 1.60, 1.40), 4, lods=_L)),
     ("boulder_l4", 227, boulder((2.60, 1.90, 1.30), 5, extra=(-2.2, -0.6, 1.0), lods=_L)),
+]
+
+# THE RIVER'S BIG ROCKS (2026-11-27, --set river -> assets/rocks/river.rockf, bake 512; a fourth kit
+# after the cliff walls, rock_formations.cpp place_river_big_rocks): tall stones standing up out of
+# the big river, 3.5 - 5.5 m from root to top at size 1 (the engine scales them to 3 - 7 m), upright
+# and rounded by the water - one chopped ball stretched up, few chops, a leaning second stone at the
+# foot of one of them. Little bedding or jointing (amp 0.10): one block, worn smooth.
+RIVER_ROCKS = [
+    ("river_tall1", 401, boulder((1.25, 1.05, 2.40), 4, lods=_L)),
+    ("river_tall2", 403, boulder((1.50, 1.15, 2.90), 3, extra=(1.4, 0.5, 1.1), lods=_L)),
+    ("river_tall3", 405, boulder((1.05, 0.95, 2.10), 5, lods=_L)),
+    # (2026-11-27, "many many more": rounded, blocky and slab-topped big stones for the boulder gardens -
+    #  scaled by the engine to 1.5 - 7 m across)
+    ("river_round1", 411, boulder((1.60, 1.40, 1.10), 3, lods=_L)),
+    ("river_round2", 413, boulder((1.90, 1.50, 1.30), 4, extra=(1.6, -0.6, 0.8), lods=_L)),
+    ("river_block1", 415, boulder((1.40, 1.20, 1.50), 7, lods=_L)),
+    ("river_slab1", 417, boulder((2.00, 1.40, 0.80), 6, lods=_L)),
 ]
 
 
@@ -595,10 +643,21 @@ CLIFF_TL = math.tan(math.radians(25.0))
 CLIFF_NF = np.array([0.0, -math.cos(math.radians(25.0)), math.sin(math.radians(25.0))])   # (the plane's front normal, Blender axes)
 
 CLIFF_GEO = {
-    "sand":  dict(bed=0.75, joint=5.5, amp=1.4, missing=0.05, warp=0.5, lean=0.04),
-    "gran":  dict(bed=3.1, joint=4.6, amp=0.8, missing=0.18, warp=1.3, joint_angle=0.2, lean=0.3),
-    "slate": dict(bed=0.24, joint=1.5, amp=1.3, missing=0.10, warp=0.6, dip_x=0.25, dip_y=1.1),
-    "round": dict(bed=2.6, joint=9.0, amp=0.22, missing=0.0, warp=1.7, bosses=1.5),
+    # Five kinds, by the GRAIN of the rock on the face (rock_cliffs.cpp picks the kind from the
+    # structure field - the bedding's strike and dip where the wall stands - and the face's own
+    # direction: rockf::structure_at). `rake`: the angle the beds' traces make with the level on
+    # the face, in the piece's own axes (geology is worked out turned by it about the face's
+    # normal); 90 degrees = upright grain.
+    #   vert - limestone wall with upright ribs, buttresses and chimneys (beds standing on end)
+    #   col  - jointed granite: pillars parted by upright joints, cross joints far apart
+    #   dipl / dipr - tilted strata: slab edges running across the face at 40 degrees, down to the
+    #          left / to the right, their undersides in shadow
+    #   mass - massive rock, rounded by weather, with fracture lines (low faces, beds along the face)
+    "vert": dict(bed=2.4, joint=7.0, amp=1.25, missing=0.06, warp=0.6, rake=90.0, lean=0.02),
+    "col":  dict(bed=1.7, joint=9.0, amp=1.0, missing=0.12, warp=0.45, rake=88.0, joint_angle=0.05, lean=0.0),
+    "dipl": dict(bed=1.2, joint=4.5, amp=1.35, missing=0.07, warp=0.6, rake=40.0),
+    "dipr": dict(bed=1.2, joint=4.5, amp=1.35, missing=0.07, warp=0.6, rake=-40.0),
+    "mass": dict(bed=4.5, joint=9.0, amp=0.3, missing=0.0, warp=1.6, bosses=1.4, rake=78.0),
 }
 
 
@@ -614,7 +673,7 @@ def cliff_pillow(P, seed):
         fw = sstep(0.25, 0.7, no @ CLIFF_NF)
         x, z = co[:, 0], co[:, 2]
         zero = np.zeros(len(co))
-        if P["geo"] == "round":     # (bosses: swelling domes with hollows between)
+        if P["geo"] == "mass":     # (bosses: swelling domes with hollows between)
             b = vnoise(np.stack([x / (0.22 * W), z / (0.22 * H), zero], 1), seed + 33)
             sh = 0.35 + 0.75 * np.sqrt(np.clip(1.0 - np.abs(2.0 * b - 1.0), 0.0, 1.0))
         else:
@@ -678,6 +737,109 @@ def f_flake(x=0.25):
     return f
 
 
+def face_mat(a, c):
+    """Placed at c, turned by `a` (radians) about the face's normal, then leaning back with the
+    slope's plane (25 degrees): a solid's own x then runs along a bed's trace of rake `a`."""
+    return Matrix.Translation(Vector(c)) @ Matrix.Rotation(-0.436, 4, "X") @ Matrix.Rotation(a, 4, "Y")
+
+
+def lump_m(bm, rng, M, radii, chops=11, sub=3, boxy=0.0):
+    """lump() with a matrix of its own; `boxy` 0..1 squares it toward a block (a prism of rock,
+    not an egg)."""
+    ret = bmesh.ops.create_icosphere(bm, subdivisions=sub, radius=1.0)
+    vs = ret["verts"]
+    co = np.array([v.co[:] for v in vs])
+    if boxy > 0.0: co = (1.0 - boxy) * co + boxy * np.clip(co * 1.7, -1.0, 1.0)
+    for k in range(chops):
+        d = rng.normal(size=3); d /= np.linalg.norm(d)
+        o = rng.uniform(0.5, 0.9)
+        t = co @ d - o
+        co -= np.outer(np.maximum(t, 0.0), d)
+    m = M @ Matrix.Diagonal((radii[0], radii[1], radii[2], 1.0))
+    for v, p in zip(vs, co):
+        v.co = m @ Vector(p)
+
+
+def cutter_m(name, M, size):
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0, matrix=M @ Matrix.Diagonal((size[0], size[1], size[2], 1.0)))
+    return new_obj(name, bm)
+
+
+def f_rib(x, w=0.14, out=1.2, h0=0.04, h1=0.94):
+    """An upright rib (a buttress): a run of chopped blocks up the face from h0 to h1 of its
+    height, each a little out of line with the last, half sunk into the slope's plane."""
+    def f(bm, cuts, rng, W, H, rel, k):
+        z0, z1 = h0 * H, h1 * H
+        n = max(1, int((z1 - z0) / max(4.0, 0.3 * H)))
+        seg = (z1 - z0) / n
+        o = (0.45 + 0.35 * out) * rel
+        cx = x * W + rng.uniform(-0.02, 0.02) * W
+        for i in range(n):
+            z = z0 + (i + 0.5) * seg
+            ww = 0.5 * w * W * rng.uniform(0.8, 1.15)
+            oo = o * rng.uniform(0.75, 1.15) * (0.75 if i == n - 1 else 1.0)
+            c = (cx + rng.uniform(-0.25, 0.25) * ww, plane_y(z) - 0.35 * oo, z)
+            lump_m(bm, rng, face_mat(rng.uniform(-0.05, 0.05), c), (ww, 0.5 * oo + 0.8, 0.58 * seg), chops=10, sub=3, boxy=0.75)
+    return f
+
+
+def f_columns(n):
+    """Jointed rock: n pillars side by side, parted by upright joints cut deep; now and then a
+    block fallen out of one (a cross joint)."""
+    def f(bm, cuts, rng, W, H, rel, k):
+        span = 0.86
+        for i in range(n):
+            x = -0.5 * span + (i + 0.5) * span / n
+            f_rib(x, w=0.92 * span / n, out=rng.uniform(0.7, 1.7), h0=rng.uniform(0.02, 0.12), h1=rng.uniform(0.8, 0.97))(bm, cuts, rng, W, H, rel, k * 31 + i)
+        for i in range(1, n):
+            x = (-0.5 * span + i * span / n) * W + rng.uniform(-0.01, 0.01) * W
+            cuts.append(cutter_m("cj%d_%d" % (k, i), face_mat(rng.uniform(-0.04, 0.04), (x, plane_y(0.5 * H) - 0.4 * rel, 0.5 * H)), (max(0.25, 0.012 * W), 1.6 * rel + 2.0, 0.92 * H)))
+        for i in range(max(1, n // 2)):
+            x = rng.uniform(-0.4, 0.4) * W; z = rng.uniform(0.25, 0.8) * H
+            cuts.append(cutter_m("cx%d_%d" % (k, i), face_mat(rng.uniform(-0.1, 0.1), (x, plane_y(z) - 0.6 * rel, z)), (0.7 * span / n * W, 1.2 * rel + 1.0, max(0.3, 0.015 * H))))
+    return f
+
+
+def f_strata(rake_deg, n):
+    """Tilted strata: n beds whose edges run across the face at the rake (down to the right for a
+    positive rake), each standing out by its own hardness, a shadowed groove under each."""
+    def f(bm, cuts, rng, W, H, rel, k):
+        a = math.radians(rake_deg)
+        g = np.array([math.cos(a), -math.sin(a)])        # (the trace in (x, z))
+        e = np.array([math.sin(a), math.cos(a)])         # (across the beds, upward)
+        sp = 0.84 * min(W / max(abs(e[0]), 0.3), H / max(abs(e[1]), 0.3)) / (n + 0.4)
+        sp = min(sp, 0.84 * H / n * 1.4)
+        for i in range(n):
+            s = (i - 0.5 * (n - 1)) * sp + rng.uniform(-0.12, 0.12) * sp
+            cx, cz = e[0] * s, 0.5 * H + e[1] * s
+            # (how long the bed's line through the window is)
+            L = 1e9
+            for d, lo, hi, p in ((g[0], -0.44 * W, 0.44 * W, cx), (g[1], 0.08 * H, 0.92 * H, cz)):
+                if abs(d) > 1e-4:
+                    t1, t2 = (lo - p) / d, (hi - p) / d
+                    L = min(L, max(t1, t2) - min(t1, t2))
+            L = 0.75 * L
+            if L < 2.0: continue
+            t = 0.5 * sp * rng.uniform(0.85, 1.05)
+            o = rel * rng.uniform(0.35, 0.75)
+            sh = rng.uniform(-0.08, 0.08) * L
+            c = (cx + g[0] * sh, plane_y(cz) - 0.3 * o, cz + g[1] * sh)
+            lump_m(bm, rng, face_mat(a + rng.uniform(-0.03, 0.03), c), (0.5 * L, 0.5 * o + 0.9, t), chops=12, sub=3, boxy=0.8)
+            # (the groove under it: the softer bed eaten back, in shadow)
+            gc = (c[0] - e[0] * 0.75 * t, plane_y(c[2] - e[1] * 0.75 * t) - 0.2 * rel, c[2] - e[1] * 0.75 * t)
+            cuts.append(cutter_m("sg%d_%d" % (k, i), face_mat(a, gc), (0.8 * L, 0.7 * rel + 0.5, max(0.2, 0.18 * t))))
+    return f
+
+
+def f_fracture(x, rake_deg=78.0, w=0.3):
+    """A fracture line: a narrow cleft cut into the face along the rake."""
+    def f(bm, cuts, rng, W, H, rel, k):
+        a = math.radians(90.0 - rake_deg)
+        cuts.append(cutter_m("fr%d" % k, face_mat(a, (x * W, plane_y(0.5 * H) - 0.5 * rel, 0.5 * H)), (max(w, 0.015 * W), 1.4 * rel + 0.6, 0.78 * H)))
+    return f
+
+
 def cliff_blockout(geo, W, H, feats):
     def fn(rng, seed):
         bm = bmesh.new()
@@ -700,18 +862,40 @@ def cliff_blockout(geo, W, H, feats):
     return fn
 
 
-CLIFF_SHAPES = [   # (tier+n, W, H, features)
-    ("l1", 34.0, 28.0, [f_ledge(0.36, 0.55, x=-0.08), f_ledge(0.66, 0.42, out=1.6, x=0.12), f_overhang(0.84, x=-0.18)]),
-    ("l2", 40.0, 22.0, [f_gully(x=0.12), f_notch(x=-0.2, w=0.28), f_ledge(0.52, 0.38, x=-0.15)]),
-    ("m1", 16.0, 14.0, [f_ledge(0.45, 0.5), f_overhang(0.8, x=0.12, w=0.4)]),
-    ("m2", 12.0, 18.0, [f_flake(x=-0.15), f_notch(x=0.15, w=0.35), f_ledge(0.62, 0.35, x=0.15)]),
-    ("s1", 7.0, 6.0, [f_ledge(0.5, 0.55, out=1.4)]),
-    ("s2", 5.0, 8.0, [f_overhang(0.74, w=0.5, out=1.6)]),
-]
+CLIFF_SHAPES = {   # per kind: (size + n, W, H, features) - taller than wide: a face is cut by its grain, not shelved
+    "vert": [
+        ("l1", 22.0, 32.0, [f_rib(-0.32, 0.13, 1.2), f_rib(-0.05, 0.16, 1.7, h0=0.02, h1=0.97), f_rib(0.25, 0.12, 1.0, h0=0.1, h1=0.86),
+                            f_gully(-0.19, 0.07), f_gully(0.1, 0.08), f_overhang(0.9, x=-0.05, w=0.16, out=1.2)]),
+        ("l2", 26.0, 30.0, [f_rib(-0.3, 0.18, 1.4), f_rib(0.02, 0.1, 1.0, h0=0.15), f_rib(0.27, 0.15, 1.5, h1=0.95),
+                            f_gully(-0.13, 0.09), f_gully(0.15, 0.07), f_notch(0.0, 0.2)]),
+        ("m1", 11.0, 18.0, [f_rib(-0.2, 0.22, 1.3), f_rib(0.22, 0.18, 1.1, h0=0.12), f_gully(0.0, 0.12)]),
+        ("s1", 6.0, 10.0, [f_rib(0.02, 0.36, 1.2, h0=0.08, h1=0.9), f_gully(-0.33, 0.12)]),
+    ],
+    "col": [
+        ("l1", 22.0, 30.0, [f_columns(7)]),
+        ("m1", 11.0, 18.0, [f_columns(4)]),
+        ("s1", 6.0, 10.0, [f_columns(2)]),
+    ],
+    "dipl": [
+        ("l1", 24.0, 28.0, [f_strata(-40.0, 5), f_fracture(0.18, 80.0)]),
+        ("m1", 12.0, 16.0, [f_strata(-40.0, 3)]),
+        ("s1", 7.0, 9.0, [f_strata(-40.0, 2)]),
+    ],
+    "dipr": [
+        ("l1", 24.0, 28.0, [f_strata(40.0, 5), f_fracture(-0.18, 80.0)]),
+        ("m1", 12.0, 16.0, [f_strata(40.0, 3)]),
+        ("s1", 7.0, 9.0, [f_strata(40.0, 2)]),
+    ],
+    "mass": [
+        ("l1", 26.0, 26.0, [f_notch(-0.15, 0.3), f_fracture(0.2, 78.0), f_fracture(-0.3, 70.0, 0.45)]),
+        ("m1", 13.0, 15.0, [f_fracture(0.1, 82.0), f_notch(0.2, 0.3)]),
+        ("s1", 7.0, 8.0, [f_fracture(-0.1, 75.0)]),
+    ],
+}
 CLIFFS = []
-for gi, geo in enumerate(("sand", "gran", "slate", "round")):
-    for si, (tag, W, H, feats) in enumerate(CLIFF_SHAPES):
-        CLIFFS.append(("cliff_%s_%s" % (geo, tag), 301 + 20 * gi + 2 * si, cliff_blockout(geo, W, H, feats)))
+for gi, geo in enumerate(("vert", "col", "dipl", "dipr", "mass")):
+    for si, (tag, W, H, feats) in enumerate(CLIFF_SHAPES[geo]):
+        CLIFFS.append(("cliff_%s_%s" % (geo, tag), 501 + 20 * gi + 2 * si, cliff_blockout(geo, W, H, feats)))
 
 
 # ---------------------------------------------------------------- geology ----------------
@@ -766,6 +950,127 @@ def geology_fine(co, no, P, seed):
     crack = -(np.clip(1.0 - np.abs(2.0 * r - 1.0) * 10.0, 0.0, 1.0) ** 2) * 0.05 * s
     pit = -np.clip(vnoise(q * 8.0, seed + 13) - 0.74, 0.0, 1.0) * 0.14 * s
     co += no * ((d + lam + crack + pit) * amp * (1.0 - 0.5 * top))[:, None]
+
+
+# ---------------------------------------------------------------- water-worn rock -----------
+# (2026-11-28, the owner: "near the river the rocks can be much much smoother, carved by the
+#  river, with horizontal marks from millions of years of erosion") - style "worn": no blocks,
+# no joints, no cracks or pits. The shape is rounded first (worn_round: a smoothing of the fused
+# block-out, so every edge the water ran over is a curve), then
+#   * BANDS: level layers of uneven thickness, each its own hardness - the soft ones eaten back
+#     in a smooth round groove, the hard ones standing as soft ribs; the depth wanders slowly
+#     along the face, as the current reached each part;
+#   * THE NOTCH: a deeper scoured hollow along the water line (P["notch"] m above the ground),
+#     the rock above it a little overhanging;
+#   * SCALLOPS: shallow dish-shaped hollows on the faces, drawn out along the flow (x);
+#   * tops polished - only broad low swells and here and there a pothole;
+# and in the fine pass only faint level laminations and a smooth grain.
+def worn_round(ob, big, P):
+    """Rounds the fused block-out: a coarse remesh and a Laplacian smoothing."""
+    remesh(ob, big / 90.0)
+    m = ob.modifiers.new("round", "SMOOTH")
+    m.factor = 1.0
+    m.iterations = int(P.get("round", 30))
+    apply_mod(ob, m)
+
+
+def geology_worn(co, no, P, seed):
+    x, y, z = co[:, 0], co[:, 1], co[:, 2]
+    zero = np.zeros(len(co))
+    tb = P.get("band", 0.32)                      # (a band's mean thickness, m)
+    A = P.get("band_amp", 0.07)                   # (how deep a soft band is eaten back, m)
+    nh = np.sqrt(no[:, 0] ** 2 + no[:, 1] ** 2)
+    side = sstep(0.15, 0.55, nh)
+    top = sstep(0.55, 0.9, no[:, 2])
+    # bands of uneven thickness, a little tilted and wavy
+    slow = vnoise(np.stack([x * 0.05 / tb, y * 0.05 / tb, zero], 1), seed + 1)
+    zw = z + P.get("dip_x", 0.02) * x + 0.6 * tb * (slow - 0.5)
+    bc = zw / tb
+    bc = bc + 0.35 * np.sin(bc * 1.3 + seed) + 0.8 * (vnoise(np.stack([bc * 0.31, zero, zero], 1), seed + 9) - 0.5)
+    bid = np.floor(bc); bf = bc - bid
+    hard = hash3(bid, 0, 0, seed + 2)
+    reach = 0.45 + 0.55 * fbm(np.stack([x / (3.5 * tb), y / (3.5 * tb), z / (8.0 * tb)], 1), seed + 3, 3)   # (where the current ate more)
+    groove = -A * (1.0 - hard) * reach * (0.5 - 0.5 * np.cos(2.0 * math.pi * bf))
+    rib = A * 0.35 * hard * sstep(0.25, 0.5, np.minimum(bf, 1.0 - bf))
+    # the notch along the water line, the rock above a little overhanging
+    zn = P.get("notch", 0.45) + 0.08 * (vnoise(np.stack([x * 0.3, y * 0.3, zero], 1), seed + 4) - 0.5)
+    wn = P.get("notch_w", 0.28)
+    notch = -P.get("notch_amp", 0.16) * np.exp(-((z - zn) / wn) ** 2) * (0.6 + 0.4 * reach)
+    # scallops drawn out along the flow
+    sc = vnoise(np.stack([x * 0.9 / tb, y * 2.6 / tb, z * 2.6 / tb], 1), seed + 5)
+    scallop = -0.35 * A * np.clip(sc - 0.45, 0.0, 1.0) * 2.0
+    dh = side * (groove + rib + notch + scallop)
+    co += no * dh[:, None]
+    # tops: broad low swells, a pothole here and there
+    swell = (fbm(np.stack([x / (6.0 * tb), y / (6.0 * tb), zero], 1), seed + 6, 2) - 0.5) * 0.5 * A
+    pot = -np.clip(vnoise(np.stack([x * 0.45, y * 0.45, zero], 1), seed + 7) - 0.82, 0.0, 1.0) * 1.6 * A * 5.0
+    co[:, 2] += top * (swell + pot)
+
+
+def geology_worn_fine(co, no, P, seed):
+    tb = P.get("band", 0.32)
+    nh = np.sqrt(no[:, 0] ** 2 + no[:, 1] ** 2)
+    side = sstep(0.15, 0.55, nh)
+    q = co / tb
+    lam = (vnoise(np.stack([q[:, 0] * 0.8, q[:, 1] * 0.8, q[:, 2] * 9.0], 1), seed + 11) - 0.5) * 0.010 * side
+    grain = (fbm(q * 2.5, seed + 12, 3) - 0.5) * 0.008
+    co += no * (lam + grain)[:, None]
+
+
+def worn(blockout, **over):
+    """A block-out made water-worn: its holes kept (the river carves arches too), its geology the
+    worn style, its parameters overridden by `over`."""
+    def fn(rng, seed):
+        bm, cuts, P = blockout(rng, seed)
+        P = dict(P)
+        P.update(style="worn", warp=0.6 * P.get("warp", 1.0))
+        P.update(over)
+        return bm, cuts, P
+    return fn
+
+
+def blockout_whaleback(rng, seed):
+    """A WHALEBACK: a long low rock the river has run over for ages - one stretched dome, a
+    second lower one beside it, mostly under the ground."""
+    bm = bmesh.new()
+    lump(bm, rng, (0.0, 0.0, -0.2), (4.2, 2.3, 1.5), chops=5, sub=5, r=(0.0, 0.05, rng.uniform(-0.3, 0.3)))
+    lump(bm, rng, (rng.uniform(2.4, 3.2), rng.uniform(-1.6, 1.6), -0.4), (2.2, 1.6, 1.0), chops=4, sub=4)
+    return bm, [], dict(bed=0.30, joint=1.5, amp=0.3, warp=0.5, lods=(16000, 4000, 950))
+
+
+def blockout_scoured_pillar(rng, seed):
+    """A SCOURED PILLAR: an upright block standing in the current, narrowed at the water line."""
+    bm = bmesh.new()
+    lump(bm, rng, (0.0, 0.0, 1.1), (1.3, 1.1, 2.3), chops=6, sub=5, r=(rng.uniform(-0.08, 0.08), rng.uniform(-0.08, 0.08), rng.uniform(-3.1, 3.1)))
+    lump(bm, rng, (0.0, 0.0, -0.6), (1.8, 1.5, 1.0), chops=5, sub=4)
+    return bm, [], dict(bed=0.30, joint=1.5, amp=0.3, warp=0.5, lods=(16000, 4000, 950))
+
+
+def blockout_bank_shelf(rng, seed):
+    """A BANK SHELF: the edge of a bed of rock along the bank, level slabs stepping down to the
+    water, their lips rounded off."""
+    bm = bmesh.new()
+    for k in range(3):
+        lump(bm, rng, (rng.uniform(-0.4, 0.4), -0.9 * k, 0.35 - 0.38 * k), (4.6 - 0.5 * k, 1.6, 0.55), chops=9, sub=4,
+             r=(rng.uniform(-0.04, 0.04), rng.uniform(-0.04, 0.04), rng.uniform(-0.1, 0.1)))
+    lump(bm, rng, (0.0, 0.6, -0.6), (4.4, 2.2, 1.0))
+    return bm, [], dict(bed=0.30, joint=1.5, amp=0.3, warp=0.5, lods=(16000, 4000, 950))
+
+
+# The water-worn kit (--set worn -> assets/rocks/worn.rockf, bake 1024): for the river's banks and
+# bed. Dense meshes at the full 2 million triangles - the bands and the notch are geometry.
+_W = (18000, 4500, 1100)
+WORN = [
+    ("worn_whale1", 501, worn(blockout_whaleback, band=0.30, notch=0.40, lods=_W)),
+    ("worn_whale2", 503, worn(blockout_whaleback, band=0.24, notch=0.30, band_amp=0.06, lods=_W)),
+    ("worn_pillar1", 505, worn(blockout_scoured_pillar, band=0.28, notch=0.55, notch_amp=0.24, lods=_W)),
+    ("worn_pillar2", 507, worn(blockout_scoured_pillar, band=0.36, notch=0.70, notch_amp=0.20, lods=_W)),
+    ("worn_shelf1", 509, worn(blockout_bank_shelf, band=0.20, notch=0.15, band_amp=0.05, lods=_W)),
+    ("worn_shelf2", 511, worn(blockout_bank_shelf, band=0.26, notch=0.25, lods=_W)),
+    ("worn_outcrop", 513, worn(blockout_outcrop, band=0.30, notch=0.35, round=24, lods=_W)),
+    ("worn_stack", 515, worn(blockout_stack, band=0.34, notch=0.45, round=20, lods=_W)),
+    ("worn_arch", 517, worn(blockout_arch, band=0.40, notch=0.60, round=16, notch_amp=0.22, lods=_W)),
+]
 
 
 # ---------------------------------------------------------------- game meshes -------------
@@ -1208,13 +1513,28 @@ def make(name, seed, blockout):
     set_coords(ob.data, co)
     # 3. holes
     for c in cuts: cut(ob, c)
+    if P.get("style") == "worn": worn_round(ob, big, P)          # (water-worn: every edge rounded before the dense mesh)
+    elif SET == "kit" and P.get("style") not in ("face", "cliff"):
+        # (the main kit, 2026-11-28 - the owner: "really make sure we dont have those spikey rocks,
+        #  much more smooth": every block-out rounded a little before the geology, and the beds and
+        #  joints softened after it - see SOFT_AFTER below)
+        worn_round(ob, big, dict(round=P.get("soft", 10)))
     # 4. dense, geology
     voxel = float(np.clip(math.sqrt(2.0 * area(ob.data) / P.get("dense", DENSE_TRIS)), 0.012, 0.09))
     remesh(ob, voxel)
     co = coords(ob.data); no = normals(ob.data)
+    # (a cliff wall's beds run at its rake: the geology is worked out turned by it about the face's
+    #  normal - the beds' traces level in that frame - and turned back)
+    Rk = np.array(Matrix.Rotation(-math.radians(P["rake"]), 3, "Y")) if P.get("rake") is not None else None
+    if Rk is not None: co = co @ Rk.T; no = no @ Rk.T
     if face: geology_face(co, no, P, seed)
+    elif P.get("style") == "worn": geology_worn(co, no, P, seed)
     else: geology_coarse(co, no, P, seed)
+    if Rk is not None: co = co @ Rk
     set_coords(ob.data, co)
+    if SET == "kit" and not face and P.get("style") not in ("worn", "cliff"):
+        # SOFT_AFTER: the beds' ledges and the joints' grooves rounded off (no knife edges, no spikes)
+        m = ob.modifiers.new("soft", "SMOOTH"); m.factor = 1.0; m.iterations = int(P.get("soft_after", 40)); apply_mod(ob, m)
     if P.get("late") is not None:
         # (what lies loose in front - fallen blocks - joins now, so the relief of the face leaves it alone)
         late = new_obj("late", P["late"])
@@ -1223,7 +1543,10 @@ def make(name, seed, blockout):
         lm = late.data; bpy.data.objects.remove(late); bpy.data.meshes.remove(lm)
     remesh(ob, voxel)
     co = coords(ob.data); no = normals(ob.data)
-    geology_fine(co, no, P, seed)
+    if Rk is not None: co = co @ Rk.T; no = no @ Rk.T
+    if P.get("style") == "worn": geology_worn_fine(co, no, P, seed)
+    else: geology_fine(co, no, P, seed)
+    if Rk is not None: co = co @ Rk
     set_coords(ob.data, co)
     dense = int(len(ob.data.loops) - 2 * len(ob.data.polygons))
     lo, hi = co.min(0), co.max(0)
@@ -1260,7 +1583,7 @@ def make(name, seed, blockout):
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if PREVIEW: os.makedirs(PREVIEW, exist_ok=True)
-    kit = [k for k in (CLIFFS if SET == "cliffs" else KIT + BOULDERS) if ONLY is None or k[0] in ONLY]
+    kit = [k for k in (CLIFFS if SET == "cliffs" else RIVER_ROCKS if SET == "river" else WORN if SET == "worn" else KIT + BOULDERS) if ONLY is None or k[0] in ONLY]
     blob = bytearray()
     blob += b"RKF2" + struct.pack("<I", len(kit))
     bake = []; ranges = []

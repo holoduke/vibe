@@ -1,8 +1,10 @@
 #include "engine/jobs.h"
+#include "engine/log.h"
 
 #include <algorithm>
 #include <condition_variable>
 #include <deque>
+#include <exception>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -31,8 +33,17 @@ bool try_pop(Job& out) {
     return true;
 }
 
+// A job that throws is logged and counted as done: on a worker the exception used to end the
+// process (std::terminate, nothing in the log); on the main thread (helping in wait) `pending`
+// was never counted down and the next wait on that group spun for ever.
 void execute(Job& j) {
-    j.fn();
+    try {
+        j.fn();
+    } catch (const std::exception& e) {
+        vibe::log::errorf("[jobs] a job threw: %s", e.what());
+    } catch (...) {
+        vibe::log::errorf("[jobs] a job threw (not a std::exception)");
+    }
     j.group->pending.fetch_sub(1, std::memory_order_acq_rel);
 }
 
@@ -83,8 +94,8 @@ int worker_count() { return static_cast<int>(g_workers.size()); }
 void run(Group& g, std::function<void()> fn) {
     g.pending.fetch_add(1, std::memory_order_acq_rel);
     if (g_workers.empty()) {             // pool not running: do it now
-        fn();
-        g.pending.fetch_sub(1, std::memory_order_acq_rel);
+        Job j{ std::move(fn), &g };
+        execute(j);
         return;
     }
     {

@@ -36,14 +36,23 @@ void main() {
     //  lit points, not spheres in a G-buffer)
     //  A life over 2 s is a fleck off the drift foam (water_solver.comp): full size at once, a
     //  little larger, so the flecks read from the bank.
-    float r = life > 2.0 ? 0.016 : 0.012 * sqrt(clamp(sin(3.14159265 - min(life, 2.0) * 1.5), 0.05, 1.0));
+    // (2026-11-27, FOAM AS PART OF THE WATER: the particles are also splatted into the foam the water
+    //  shades - water_solver.comp modes 6, 7 - so here they are only the near froth: no floor on their
+    //  coverage (far off they fade into that cover instead of staying ~1 px white dots), and each is
+    //  drawn out along its own motion over 1/20 s, so neighbours merge into streaks along the current.)
+    float r = 0.010 * sqrt(clamp(sin(3.14159265 - min(life, 2.0) * 1.5), 0.05, 1.0));
+    if (life > 2.0) r = 0.012 * clamp((life - 2.0) * 2.0, 0.0, 1.0);
     float rpx = dist * pc.f.x * 0.7;
     float rr = max(r, rpx);
-    vA = clamp((r * r) / (rr * rr), 0.08, 1.0);
     vec3 fw = (c - eye) / dist;
-    vec3 rt = normalize(cross(fw, vec3(0.0, 1.0, 0.0)) + vec3(1e-5, 0.0, 0.0));
-    vec3 up = cross(rt, fw);
-    vec3 wp = c + (rt * cr.x + up * cr.y) * rr;
+    vec3 vs = q.v.xyz - fw * dot(q.v.xyz, fw);             // (its motion across the view)
+    float sl = length(vs) * 0.05;                           // (the streak: 1/20 s of its motion)
+    vec3 rt = sl > 1e-4 ? vs / max(length(vs), 1e-6) : normalize(cross(fw, vec3(0.0, 1.0, 0.0)) + vec3(1e-5, 0.0, 0.0));
+    vec3 up = normalize(cross(rt, fw));
+    float ra = rr + 0.5 * sl;
+    vA = clamp((r * r) / (rr * ra), 0.0, 1.0) * (1.0 - smoothstep(6.0, 14.0, dist));     // (past ~10 m the cover carries them)
+    if (vA < 0.01) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); vUv = cr; vWorld = c; return; }
+    vec3 wp = c + rt * (cr.x * ra) + up * (cr.y * rr);
     vWorld = wp;
     vUv = cr;
     gl_Position = pc.vp * vec4(wp, 1.0);

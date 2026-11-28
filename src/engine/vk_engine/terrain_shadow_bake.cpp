@@ -489,7 +489,10 @@ float VulkanEngine::sample_terrain_height(float x, float z) const {
     // Outside the baked home tile: the wider world's ground, from the same formula the
     // raymarcher draws (it was 0 out there - nothing to stand on).
     const auto outside = [&]() { return world_ground_height(x, z, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24)); };
-    if (fx < 0.0f || fz < 0.0f) return outside();
+    // (written so that NaN fails it: `fx < 0` is false for NaN, and int(floor(NaN)) became a huge
+    //  index - a NaN position from physics read far outside the height array)
+    if (!(fx >= 0.0f && fz >= 0.0f)) return std::isfinite(x) && std::isfinite(z) ? outside() : 0.0f;
+    if (!(fx < float(terrain_data_.dim) && fz < float(terrain_data_.dim))) return std::isfinite(x) && std::isfinite(z) ? outside() : 0.0f;
     int ix = static_cast<int>(std::floor(fx));
     int iz = static_cast<int>(std::floor(fz));
     if (ix >= terrain_data_.dim || iz >= terrain_data_.dim) return outside();

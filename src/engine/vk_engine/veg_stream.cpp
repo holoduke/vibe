@@ -25,6 +25,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_initializers.h"
 #include "engine/highway.h"
+#include "engine/airfield.h"
 #include <cstring>
 
 #include <algorithm>
@@ -327,7 +328,7 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
     // (nothing is planted at home - it has its own vegetation - nor on the launch site)
     auto in_home = [](float x, float z) {
         const float dx = x - kLaunchSiteX, dz = z - kLaunchSiteZ;
-        return (std::abs(x) < kHomeHalf && std::abs(z) < kHomeHalf) || dx * dx + dz * dz < 150.0f * 150.0f;
+        return (std::abs(x) < kHomeHalf && std::abs(z) < kHomeHalf) || dx * dx + dz * dz < 150.0f * 150.0f || airfield::clear_of(x, z, 12.0f);      // (nor on the airfield: engine/airfield.h)
     };
 
     struct Ranked { float rank; VegInstance vi; collision::AABB col; };
@@ -561,7 +562,8 @@ void VulkanEngine::wv_nf_poll() {
             if (b.z > c.x - 300.0f && b.x < c.x + 300.0f && b.w > c.y - 300.0f && b.y < c.y + 300.0f) cut_boxes.push_back(b);
     const globe::Ring hw_rg = globe::ring_now();
     const bool hw_cut = (globe::current().home || hw_rg.on) && highway::ready();
-    S.nf_job = std::async(std::launch::async, [c, wl, cut_boxes, cut_road, hw_cut, hw_rg]() {
+    const bool af_cut = globe::current().home;          // (the airfield: no grass on its paving nor under its floors - engine/airfield.h grass_free)
+    S.nf_job = std::async(std::launch::async, [c, wl, cut_boxes, cut_road, hw_cut, hw_rg, af_cut]() {
         std::vector<unsigned char> px(size_t(N) * N * 4, 255);
         const float ox = c.x - 256.0f, oz = c.y - 256.0f;
         const unsigned nt = std::clamp(std::thread::hardware_concurrency() / 3u, 1u, 6u);
@@ -592,6 +594,7 @@ void VulkanEngine::wv_nf_poll() {
                             }
                             p[3] = (unsigned char)(keep * 255.0f + 0.5f);
                         }
+                        if (af_cut && airfield::grass_free(ox + float(i), oz + float(j))) p[3] = 0;
                     }
             });
         for (auto& x : th) x.join();

@@ -191,11 +191,12 @@ void CharacterAnimator::posture_layer(const CharacterAnimationInput& in, bool si
 void CharacterAnimator::clip_layer(const CharacterAnimationInput& in, float dt) {
     const IAnimationRuntime& rt = *set_.runtime;
     const ClipId want = (in.layer_clip >= 0 && in.layer_clip < rt.num_clips() && in.layer_weight > 0.0f) ? in.layer_clip : kNoClip;
-    if ((want != layer_clip_ || (want >= 0 && in.layer_mask != layer_mask_)) && layer_w_ < 0.02f) {
+    const bool timed = in.layer_time >= 0.0f;      // (the caller's clock: the clip may change at once, the weight carries on)
+    if ((want != layer_clip_ || (want >= 0 && in.layer_mask != layer_mask_)) && (layer_w_ < 0.02f || (timed && want >= 0))) {
         layer_clip_ = want;
         layer_mask_ = in.layer_mask;
         layer_t_ = want >= 0 ? style_.phase * rt.clip(want).duration : 0.0f;
-        layer_w_ = layer_wv_ = 0.0f;
+        if (!timed) layer_w_ = layer_wv_ = 0.0f;
     }
     const float target = (want >= 0 && want == layer_clip_ && in.layer_mask == layer_mask_) ? std::clamp(in.layer_weight, 0.0f, 1.0f) : 0.0f;
     spring_to(layer_w_, layer_wv_, target, tuning.layer_halflife, dt);
@@ -204,9 +205,13 @@ void CharacterAnimator::clip_layer(const CharacterAnimationInput& in, float dt) 
     layer_prev_eff_ = 0.0f;
     if (layer_clip_ < 0 || layer_w_ < 1e-3f) return;
     const float dur = std::max(rt.clip(layer_clip_).duration, 0.1f);
-    layer_t_ += dt * in.layer_rate;
-    if (layer_t_ >= dur) layer_t_ = std::fmod(layer_t_, dur);
-    const float w = layer_w_ * smooth01(std::min(layer_t_, dur - layer_t_) / 0.4f);
+    float w = layer_w_;
+    if (timed) layer_t_ = std::clamp(in.layer_time, 0.0f, dur - 1e-3f);
+    else {
+        layer_t_ += dt * in.layer_rate;
+        if (layer_t_ >= dur) layer_t_ = std::fmod(layer_t_, dur);
+        w *= smooth01(std::min(layer_t_, dur - layer_t_) / 0.4f);
+    }
     if (w < 1e-3f) return;
     rt.sample(*ctx_, 2, layer_clip_, layer_t_, next_);
     if (in.action_mirror) mirror_pose(rt.rig(), next_, scratch_);

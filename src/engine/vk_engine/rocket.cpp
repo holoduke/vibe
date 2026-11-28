@@ -388,6 +388,7 @@ void VulkanEngine::place_launch_site() {
     place_parking();
     place_bridges();
     place_castle_parking();
+    airfield_init();                     // (the airfield north of the river: its roofs, pads, colliders - its model is streamed: airfield.cpp)
 
     launch_pad_ = pad;
     // A field of yellow flowers round the site: on the level terrace, from the apron out.
@@ -687,7 +688,7 @@ void VulkanEngine::place_gasstation() {
                 if (a.y < 3.2f && a.x < -8.0f) station_lights_.push_back(base + a);       // (the rooms': also on by day)
                 ++lights;
             } else if (std::sscanf(line, "shelter %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &top) == 5) {
-                shelters_.push_back({ glm::vec2(base.x + a.x, base.z + a.z), glm::vec2(base.x + b.x, base.z + b.z), base.y + top });
+                shelters_.push_back({ glm::vec2(base.x + a.x, base.z + a.z), glm::vec2(base.x + b.x, base.z + b.z), base.y + top, 14.0f });      // (14 m round it cleared of snow: the forecourt is ploughed)
                 ++roofs;
             } else if (std::sscanf(line, "nograss %f %f %f %f", &a.x, &a.z, &b.x, &b.z) == 4) {
                 home_grass_cuts_.push_back(glm::vec4(base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z));

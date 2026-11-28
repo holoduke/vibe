@@ -1,0 +1,5 @@
+# the flying aircraft's gear (jetgear.mesh): its legs' length in the model's own units, from the wheels' bottom to the model's lowest point
+legs 1.6719
+axle 0 0.0000 -1.0700 -5.8384 0.5156
+axle 1 -2.5500 -0.8825 0.1616 0.7031
+axle 2 2.5500 -0.8825 0.1616 0.7031

@@ -36,6 +36,7 @@ glm::vec3 accelerate(glm::vec3 vel, glm::vec3 wishdir, float wishspeed,
 glm::vec3 air_accelerate(glm::vec3 vel, glm::vec3 wishdir, float wishspeed,
                          float accel, float wish_cap, float dt);
 
+constexpr float kTerminalFall = 80.0f;      // m/s: about a skydiver head down
 // Apply gravity to the y component (Y-up world).
 glm::vec3 apply_gravity(glm::vec3 vel, float gravity, float dt);
 

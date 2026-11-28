@@ -564,6 +564,7 @@ void VulkanEngine::update_scene_ubo() {
         //  the place, so they are not in lamp_lights_)
         std::vector<glm::vec3> all_lamps = lamp_lights_;
         if (night > 0.01f) hw_lamps_near(player_.eye_position(), kLampPick, all_lamps);
+        if (night > 0.01f) airfield_lamps_near(player_.eye_position(), kLampPick, all_lamps);       // (the airfield's floodlights and rooms, while its model is in: airfield.cpp)
         if (night > 0.01f && !all_lamps.empty()) {
             const glm::vec3 eye = player_.eye_position();
             std::vector<std::pair<float, size_t>> order;
@@ -619,6 +620,12 @@ void VulkanEngine::update_scene_ubo() {
             std::sort(st_near.begin(), st_near.end());
             for (size_t k = 0; k < st_near.size() && k < 6; ++k)
                 put(k, glm::vec4(station_lights_[st_near[k].second], 3.4f));
+        }
+        // ... and the airfield's rooms (the hangar, the tower, the operations building, the guard house), the six nearest.
+        if (night <= 0.01f) {
+            std::vector<glm::vec3> af;
+            airfield_room_lights(player_.eye_position(), af, 6);
+            for (size_t k = 0; k < af.size(); ++k) put(k, glm::vec4(af[k], 3.4f));
         }
         // The launch site's own lights, day and night: the lamp in the control house, and the
         // rocket's exhaust while it burns nearby.
@@ -1109,7 +1116,7 @@ void VulkanEngine::update_scene_ubo() {
     data.site_ground = site_uniform(&data.site_shape);       // (sites.cpp)
     data.hw_info = hw_info_;
     data.hw_bbox = hw_bbox_;
-    for (int i = 0; i < 4; ++i) data.hw_jn[i] = hw_info_.z > 0.5f ? hw_junction_scene()[i] : glm::vec4(0.0f);
+    for (int i = 0; i < 8; ++i) data.hw_jn[i] = hw_info_.z > 0.5f ? hw_junction_scene()[i] : glm::vec4(0.0f);
     light_port_fill(data);                                   // (light_port.cpp: scene_ubo.glsl lp_*)
     // The wind on the water and the swell at the eye (environment.cpp, water_fx.cpp).
     data.water_wind = env_->water_wind;
@@ -1142,7 +1149,7 @@ void VulkanEngine::update_scene_ubo() {
         for (int i = 0; i < 4; ++i) {
             const bool on = size_t(i) < sh.size();
             data.shelter_a[i] = on ? glm::vec4(sh[size_t(i)].lo, sh[size_t(i)].hi) : glm::vec4(0.0f);
-            data.shelter_b[i] = on ? glm::vec4(sh[size_t(i)].top, 1.0f, 0.0f, 0.0f) : glm::vec4(0.0f);
+            data.shelter_b[i] = on ? glm::vec4(sh[size_t(i)].top, 1.0f, sh[size_t(i)].clear, 0.0f) : glm::vec4(0.0f);
         }
     }
     // The sea's wave field (terrain_raymarch.frag sea_map). It is a sum of octaves, each a

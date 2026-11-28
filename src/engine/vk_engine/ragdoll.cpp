@@ -9,6 +9,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/multiplayer.h"
+#include "engine/vk_engine/state/people.h"
 #include "engine/cpu_prof.h"
 #include "engine/log.h"
 
@@ -75,8 +76,17 @@ bool VulkanEngine::corpse_part_centres(const glm::mat4& model, glm::vec3* out) c
 }
 
 void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_inv, glm::vec3 velocity,
-                                glm::vec3 hit_pos, glm::vec3 hit_dir, float power, const glm::vec3* part_velocity) {
+                                glm::vec3 hit_pos, glm::vec3 hit_dir, float power, const glm::vec3* part_velocity,
+                                const MpAvatar* from) {
     if (!physics_ || body_bones_.empty()) return;
+    // WHO FELL. The body keeps the look it had alive (people_look: outfit, face, skin, hair,
+    // headgear, height and breadth): the person and dress go over to the body drawn. A player's
+    // own soldier is person 0. The build (taller / broader) is put into the pose here, so the
+    // capsules fit the body that is drawn; the body is then drawn without it (draw_player_body).
+    const uint32_t person = from ? from->person : 0u;
+    const uint8_t dress = from ? from->dress : uint8_t(0);
+    const PersonLook look = person ? people_look(person, dress) : people_soldier_look();
+    const glm::mat4 build = glm::scale(glm::mat4(1.0f), glm::vec3(look.width, look.height, look.width));
     static_assert(kCorpseParts == 11, "parts table");
     // A free slot, or the oldest.
     Corpse* c = nullptr;
@@ -89,7 +99,7 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     }
     const size_t nb = body_bones_.size();
     // The pose, in the world (positions relative to the feet: small numbers).
-    const glm::mat3 Mr(model);
+    const glm::mat3 Mr(model * build);
     c->origin = glm::vec3(model[3]);
     c->R0.resize(nb);
     c->P0.resize(nb);
@@ -109,7 +119,7 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
         p.a = c->origin + c->P0[bf];
         p.b = bt >= 0 ? c->origin + c->P0[bt]
                       : p.a + c->R0[bf] * (body_bones_[bf].tail - body_bones_[bf].head) * 2.2f;      // (the head: neck to crown)
-        p.radius = d.radius * body_scale_;
+        p.radius = d.radius * body_scale_ * look.width;
         p.mass = d.mass;
         p.parent = d.parent;
         p.cone = d.cone;
@@ -170,6 +180,14 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     c->av.corpse = true;
     c->av.drawn = true;
     c->av.model = c->av.prev_model = glm::translate(glm::mat4(1.0f), c->origin);
+    c->av.person = person;
+    c->av.dress = dress;
+    c->av.unarmed = true;
+    // (no pop on the frame of the hand-over: the same mesh level, and last frame's pose and place
+    //  of the body that was drawn, so its motion vectors go on - corpses_update shifts them on)
+    c->av.mesh_lod = from ? from->mesh_lod : 0;
+    c->av.palette = from ? from->palette_prev : -1;
+    if (from && from->palette_prev >= 0) c->av.prev_model = from->prev_model * build;
     c->av.view_inv = view_inv;
     c->av.muzzle_t = 0.0f;
     c->av.recoil_t = 0.0f;
@@ -284,7 +302,8 @@ void VulkanEngine::corpses_update(float dt) {
     const size_t nb = body_bones_.size();
     for (Corpse& c : corpses_) {
         if (!c.rag) continue;
-        c.av.palette_prev = c.age > 0.0f ? c.av.palette : -1;
+        c.av.palette_prev = c.av.palette;        // (on the first frame: the living body's last pose, set by corpse_spawn)
+        if (c.age > 0.0f) c.av.prev_model = c.av.model;
         c.av.palette = -1;
         c.age += dt;
         if (c.age > kLife) {

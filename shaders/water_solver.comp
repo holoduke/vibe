@@ -14,6 +14,9 @@
 //   mode 3  the foam particles: ride the surface on the solver's velocity, fall where it drops away
 //   mode 4  the CPU read-back: f32 height + 2 x f16 velocity per cell
 //   mode 5  the particles' draw arguments
+//   mode 6  the particles splatted into a per-cell count (u_splat, cleared before)
+//   mode 7  that count, blurred over 3 x 3 cells, as foam cover merged into the render picture's
+//           foam: the particles become part of the foam the water shades (FOAM AS PART OF THE WATER)
 // Every picture stays in the GENERAL layout.
 #extension GL_GOOGLE_include_directive : require
 
@@ -47,6 +50,7 @@ struct Part { vec4 p; vec4 v; };                               // xyz, life; vel
 layout(std430, set = 0, binding = 9) buffer Parts { Part parts[]; };
 layout(std430, set = 0, binding = 10) buffer Counters { uint cnt[2]; uint args[4]; uint stat[8]; } C;   // stat: VIBE_LOG_SOLVER (max O x 1e4, max foam x 1e4, cells with O > 0.004, max approach speed x 100, max rough x rise x 1e4, max depth x 100)
 layout(std430, set = 0, binding = 11) buffer Pack { uvec2 pk[]; };
+layout(set = 0, binding = 12, r32ui) uniform uimage2D u_splat;  // the particles splatted per cell (x 256, bilinear): mode 6 adds, mode 7 reads
 
 // m: x mode, y the step within the frame (0 = first: the shift, the frame-start height), z the
 //    particles' source list, w 1 = reset everything; s: xy the window's shift in cells (first step)
@@ -346,17 +350,14 @@ void mode_pressure(ivec2 c) {
     bool drift_on = pc.f.x > 0.5;
     float curl = (vN[1].y - vN[0].y) / (2.0 * dx) - (vN[3].x - vN[2].x) / (2.0 * dx);
     if (drift_on) {
-        z = max(0.0, z * (1.0 - 0.0012) - 0.00004 - (d < 0.03 ? 0.004 : 0.0));
-        // (a flank: a dry neighbour that is a stamped stone / pier, not a bank - the bed there stands
-        //  over the unstamped ground)
-        bool flank = false;
-        for (int k = 0; k < 4; ++k) {
-            In J = in_at(c + off[k]);
-            if (bN[k] > h && J.b > J.g + 0.08) flank = true;
-        }
-        float spd = smoothstep(0.12, 0.6, sp);      // (the stone bridge pool runs at 0.3 - 0.6 m/s: its piers still draw lines)
-        float src = (flank ? 0.012 * spd : 0.0) + 0.005 * S1f(clamp((abs(curl) - 0.5) / 2.0, 0.0, 1.0)) * spd;
-        z += src * step(0.02, d);
+        // (FOAM AT OBSTACLES, 2026-11-27: half-life ~3 s (was 5.8) - the lines thin out over a few
+        //  metres to a few tens; no source at the stone itself: the "flank" source - every cell beside
+        //  a stamped stone, at any speed over 0.12 m/s - stood a ring of white round every stone. The
+        //  lines are fed by the white water that breaks (f, below) and by the shear layer shed off a
+        //  stone's sides, only where it is fast and strong - both downstream of the stone.)
+        z = max(0.0, z * (1.0 - 0.0023) - 0.00004 - (d < 0.03 ? 0.004 : 0.0));
+        float spd = smoothstep(0.7, 1.4, sp);
+        z += 0.003 * S1f(clamp((abs(curl) - 2.0) / 3.0, 0.0, 1.0)) * spd * step(0.02, d);
     } else z = 0.0;
     f = max(0.0, f - 0.02 * max(0.2, f) * (1.0 + 0.2 * S1f(clamp((sp - 2.0) / 0.8, 0.0, 1.0))));
     float O = 0.0, Cc = 0.0, Gm = 0.0, lap = 0.0, dhF = 0.0, rise = 0.0;
@@ -373,11 +374,17 @@ void mode_pressure(ivec2 c) {
         //  further up has no higher bed in front of it - with the reference's test as written, no
         //  white water formed in front of a stone standing out of the water); "downstream" looks
         //  one and two cells ahead along it.
-        vec2 va = dot(I.tgt, I.tgt) > 0.01 ? I.tgt : (length(ua) > sp ? ua : vel);
+        // (FOAM AT OBSTACLES, 2026-11-27: back to the reference's test - the water's OWN velocity,
+        //  the neighbour ahead on its major axis. The course's current as the approach made O fire in
+        //  the cell before every stone standing out of the water: the pillow there is glassy in the
+        //  reference (its wall rule stops that cell's velocity, O stays 0). O now fires where fast
+        //  shallow water runs up onto a SUBMERGED stone or step - where it really breaks over it.)
+        vec2 va = vel;
         float spa = max(sp, length(va));
         float fast = clamp((spa - 0.65) / 0.35, 0.0, 1.0);
         vec2 vd = va / max(length(va), 1e-4);
-        float bdown = max(max(in_at(c + ivec2(round(vd))).b, in_at(c + ivec2(round(2.0 * vd))).b), in_at(c + ivec2(round(3.0 * vd))).b);
+        ivec2 dmaj = abs(vd.x) > abs(vd.y) ? ivec2(vd.x >= 0.0 ? 1 : -1, 0) : ivec2(0, vd.y >= 0.0 ? 1 : -1);
+        float bdown = bN[dmaj.x > 0 ? 1 : dmaj.x < 0 ? 0 : dmaj.y > 0 ? 3 : 2];
         rise = clamp((bdown - bp - 0.03) / 0.12, 0.0, 1.0);
         float deep = clamp((dq - 0.15) / 0.65, 0.0, 1.0);
         float rfr = rough * fast * rise;
@@ -405,9 +412,20 @@ void mode_pressure(ivec2 c) {
         // up over the authored top against a stone - and the WAKE's shear - eddies shed at its
         // sides (the curl of the velocity) - so the white water builds up in front and is carried
         // off in lines and spirals behind.
-        float pile = S1f(clamp((h - I.top - 0.02) / 0.08, 0.0, 1.0)) * fast * step(0.02, d) * rise;      // (against a stone: higher bed ahead. Without it the water standing over a falling authored top - the stream's end over the river at the confluence - was a "pillow" in 9000 cells: a solid white sheet)
-        float shear = S1f(clamp((abs(curl) - 1.5) / 3.0, 0.0, 1.0)) * fast * step(0.02, d) * (1.0 - S1f(deep));
-        add += 0.012 * pile + 0.006 * shear;
+        // (FOAM AT OBSTACLES, 2026-11-27: the PILLOW source is gone - water piled up in front of a
+        //  stone is glassy (the reference shows it only through the slope; with this source and O
+        //  together every stone stood in a solid white disc, F at its cap). Ours beyond the
+        //  reference, both where the water really breaks, downstream of the stone:
+        //  * the SHEAR layer shed off a standing stone's sides (strong curl in fast water) - it
+        //    starts at the widest point and is carried off as the wake's thin lines;
+        //  * the POUR-OVER: fast shallow water running off a submerged stone into a bed that falls
+        //    away ahead - it plunges and breaks in the stone's lee.)
+        float pile = S1f(clamp((h - I.top - 0.02) / 0.08, 0.0, 1.0)) * fast * step(0.02, d) * rise;      // (counted for VIBE_LOG_SOLVER only)
+        float shear = S1f(clamp((abs(curl) - 2.5) / 3.0, 0.0, 1.0)) * fast * step(0.02, d) * (1.0 - S1f(deep));
+        float bback = bN[dmaj.x > 0 ? 0 : dmaj.x < 0 ? 1 : dmaj.y > 0 ? 2 : 3];
+        float pour = S1f(clamp((bp - bdown - 0.06) / 0.14, 0.0, 1.0)) * S1f(clamp((bp - bback + 0.02) / 0.1, 0.0, 1.0)) *
+                     fast * (1.0 - S1f(clamp((dq - 0.05) / 0.35, 0.0, 1.0))) * step(0.02, d);
+        add += 0.003 * shear + 0.006 * pour;
         if (P.part.w > 0.5) { if (pile > 0.5) atomicAdd(C.stat[7], 1u); }
         f += min(add, 0.02);
     }
@@ -467,7 +485,34 @@ void mode_pressure(ivec2 c) {
     if (drift_on) z = clamp(z + 0.004 * f, 0.0, 1.0);       // (the white water feeds the long-lived lines)
     imageStore(u_f0, c, vec4(f, fy, z, 1.0));
     bool wet = h - bp > 0.001;
-    imageStore(u_r, c, vec4(wet ? h - I.top : 0.0, wet ? vel : vec2(0.0), max(max(f, fy), 0.45 * z)));
+    // (2026-11-27, the owner's "faint rings round the big river rocks": a DRY cell - a stamped stone's
+    //  wall, the top of a stone just under the surface - wrote 0 for the surface and the current, against
+    //  the pile-up / drawdown and the flow of the wet cells round it. The drawn water is not cut there (the
+    //  rock's mesh is smaller than its stamp, a submerged boulder's mesh is under the surface): the step
+    //  read as a slope spike all round the dry patch (a thin bright loop in the sky's reflection) with
+    //  still water inside it. A dry cell now carries the MEAN of its four neighbours - the wet ones'
+    //  real values (the last step's state), the dry ones' own fill (the picture's last values, read where
+    //  they stood before a scroll) - a membrane relaxed a little every step, so the surface and the
+    //  current run on smoothly under the stone and no edge is drawn where the solver's cells go dry.)
+    vec3 rv = vec3(h - I.top, vel);
+    if (!wet) {
+        vec3 acc = vec3(0.0);
+        float wn = 0.0;
+        for (int k = 0; k < 4; ++k) {
+            ivec2 qn = clamp(c + off[k], ivec2(0), ivec2(n - 1));
+            In J = in_at(qn);
+            if (!J.on) continue;
+            vec4 Sn = s_load(1, qn);
+            if (Sn.x - max(J.b, Sn.x - 5.0) > 0.001) acc += vec3(Sn.x - J.top, Sn.yz);
+            else {
+                vec4 Rn = imageLoad(u_r, clamp(qn + pc.s.xy, ivec2(0), ivec2(n - 1)));
+                acc += Rn.w >= 0.0 ? Rn.xyz : vec3(0.0);
+            }
+            wn += 1.0;
+        }
+        rv = wn > 0.0 ? acc / wn : vec3(0.0);
+    }
+    imageStore(u_r, c, vec4(rv, max(max(f, 0.5 * fy), 0.35 * z)));      // (2026-11-27: body foam drawn at half - a wader stood in a solid white sheet; the drift lines at 0.35)
 
     // ---- new foam particles (the reference's rule; in the inner half, on frames a global random lets through)
     if (P.misc.w > 0.5 && P.part.z > 0.5 && pc.m.y == 0 && wet) {
@@ -518,6 +563,49 @@ void mode_particles(uint i) {
     if (j < mx) parts[dst * mx + j] = p;
 }
 
+// ---------------------------------------------------------------- modes 6, 7: the particles as foam cover
+// The reference draws its 250 000 particles as 7 mm spheres into its G-buffer: so many, sub-pixel and
+// resolved over frames, that they read as a fine froth ON the water, lit like it. Ours are ~50 times
+// fewer, and drawn as points they read as separate white dots. So each one is splatted (bilinear,
+// weighted by its life's swell and fade) into a per-cell count, and the count becomes foam cover the
+// water shades through its flowing foam texture with its own normal and light (terrain_rm_main_water
+// wt_sw_white): they are carried by the solver's current, so the cover moves with the water.
+void mode_splat(uint i) {
+    uint src = uint(pc.m.z);
+    uint mx = uint(P.part.x);
+    if (i >= min(C.cnt[src], mx)) return;
+    Part p = parts[src * mx + i];
+    float life = p.p.w;
+    if (life <= 0.0) return;
+    float w = life > 2.0 ? clamp((life - 2.0) * 2.0, 0.0, 1.0) : sqrt(clamp(sin(3.14159265 - life * 1.5), 0.0, 1.0));   // (flecks: whole until their last half second)
+    vec2 f = (p.p.xz - P.grid.xy) / DX() - 0.5;
+    ivec2 b = ivec2(floor(f));
+    vec2 t = f - vec2(b);
+    int n = NN();
+    if (b.x < 0 || b.y < 0 || b.x >= n - 1 || b.y >= n - 1) return;
+    float s = 256.0 * w;
+    imageAtomicAdd(u_splat, b,               uint(s * (1.0 - t.x) * (1.0 - t.y) + 0.5));
+    imageAtomicAdd(u_splat, b + ivec2(1, 0), uint(s * t.x * (1.0 - t.y) + 0.5));
+    imageAtomicAdd(u_splat, b + ivec2(0, 1), uint(s * (1.0 - t.x) * t.y + 0.5));
+    imageAtomicAdd(u_splat, b + ivec2(1, 1), uint(s * t.x * t.y + 0.5));
+}
+void mode_cover(ivec2 c) {
+    int n = NN();
+    if (c.x >= n || c.y >= n) return;
+    vec4 r = imageLoad(u_r, c);
+    if (r.w < 0.0) return;                                   // (not the solver's cell)
+    float N = 0.0;                                           // particles here, a 1-2-1 tent over 3 x 3 cells
+    for (int j = -1; j <= 1; ++j)
+        for (int i = -1; i <= 1; ++i) {
+            ivec2 q = clamp(c + ivec2(i, j), ivec2(0), ivec2(n - 1));
+            N += float(imageLoad(u_splat, q).x) * float((2 - abs(i)) * (2 - abs(j)));
+        }
+    N *= 1.0 / (256.0 * 16.0);
+    float cover = 1.0 - exp(-pc.f.y * N);                    // (pc.f.y: cover a particle per cell, VIBE_FOAM_SPLAT)
+    r.w = 1.0 - (1.0 - r.w) * (1.0 - cover);
+    imageStore(u_r, c, r);
+}
+
 // ---------------------------------------------------------------- mode 4: the read-back
 void mode_pack(ivec2 c) {
     int n = NN();
@@ -536,6 +624,8 @@ void main() {
     if (mode == 2) { mode_pressure(c); return; }
     if (mode == 3) { mode_particles(gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * 16u) + gl_GlobalInvocationID.x); return; }
     if (mode == 4) { mode_pack(c); return; }
+    if (mode == 6) { mode_splat(gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * 16u) + gl_GlobalInvocationID.x); return; }
+    if (mode == 7) { mode_cover(c); return; }
     if (mode == 5) {
         if (c == ivec2(0)) { uint k = uint(pc.m.z); C.args[0] = 6u; C.args[1] = min(C.cnt[k], uint(P.part.x)); C.args[2] = 0u; C.args[3] = 0u; }
         return;

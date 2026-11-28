@@ -145,6 +145,20 @@ void main() {
         inPos_ext.xz += wd * (sway * 0.22 * ws * w);
         inPos_ext += vec3(flutter * ws * w);
     }
+    // A DRIVEN CAR'S LIVE FLEX (jeep.cpp jeep_flex, scene.car_flex; its body's parts are drawn with
+    // tex_params.w -3 / -4): the cage's twist - a roll growing along the car about its axis - and its
+    // bend, in the car's own frame, before the model matrix. The normal turns with the twist.
+    vec3 inN = inNormal;
+    if (pc.tex_params.w < -2.5 && pc.grass_params.w < -0.5) {
+        vec4  f  = scene.car_flex;
+        float zz = inPos_ext.z - f.z;
+        float a  = f.x * zz;
+        float ca = cos(a), sa = sin(a);
+        vec2  q  = vec2(inPos_ext.x, inPos_ext.y - f.w);
+        inPos_ext.xy = vec2(ca * q.x - sa * q.y, sa * q.x + ca * q.y + f.w);
+        inPos_ext.y += f.y * zz * zz;
+        inN.xy = vec2(ca * inN.x - sa * inN.y, sa * inN.x + ca * inN.y);
+    }
 
     if (do_extrude) {
         if (abs(inNormal.x) < 0.5 && scale.x > 0.001)
@@ -183,7 +197,7 @@ void main() {
     // small error on non-uniform scale (the static brushes use non-uniform
     // scaling for floor/walls); cubes have axis-aligned faces so it still reads
     // correctly enough for shading.
-    vNormal = mat3(pc.model) * inNormal;
+    vNormal = mat3(pc.model) * inN;
     vColor = pc.color.rgb;
     vEmissive = pc.emissive;
     vUv = inUv;

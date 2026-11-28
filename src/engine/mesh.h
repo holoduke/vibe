@@ -7,6 +7,7 @@
 #include <glm/vec3.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace vibe {
@@ -46,5 +47,29 @@ Mesh create_mesh_from_data(VkDevice device, VmaAllocator alloc, VkQueue queue,
                            uint32_t queue_family,
                            const Vertex* vertices, uint32_t vertex_count,
                            const uint32_t* indices, uint32_t index_count);
+
+// ASYNCHRONOUS UPLOADS (streaming without stalls). create_mesh_from_data and the mesh-part
+// BLAS builds used to end each copy in vkQueueWaitIdle: every streamed part drained the
+// graphics queue (10-16 ms of frames in flight), which made the 35-65 ms bursts while the
+// airfield, rocks or highway streamed in. Now the work is recorded once, ends in a global
+// barrier (so later work on the SAME queue sees it, in submission order), is submitted with
+// its own fence, and what it borrowed (staging, scratch, pool) is freed when that fence has
+// signalled - gpu_async_reap, once a frame. Work on ANOTHER queue (the TLAS build on the
+// compute queue) is not ordered by that barrier: a BLAS built this way is "pending" until its
+// fence signals, and the TLAS leaves it out until then (gpu_async_as_pending).
+//   record:  fills the command buffer (the barrier is added after it);
+//   release: runs on the main thread once the GPU is done (frees what record borrowed).
+void gpu_async_submit(VkDevice device, VkQueue queue, uint32_t queue_family,
+                      const std::function<void(VkCommandBuffer)>& record,
+                      std::function<void()> release, uint64_t pending_as = 0,
+                      std::vector<uint64_t> pending_bufs = {});
+// Frees what finished submits borrowed; wait_all: first wait for every one (shutdown, or
+// before destroying a queue's resources wholesale).
+void gpu_async_reap(VkDevice device, bool wait_all);
+// Is this handle - an acceleration structure, or a buffer an upload writes - still being written?
+bool gpu_async_as_pending(uint64_t as_handle);
+// How many BLAS builds have finished so far (a part left out of the TLAS while pending comes in
+// when its build finishes: the TLAS's change signature takes this)
+uint64_t gpu_async_as_done();
 
 } // namespace vibe

@@ -181,7 +181,7 @@ void combat_script(float t, Sender& s) {
 }  // namespace
 
 TEST_CASE("net: wire form of a player state", "[net]") {
-    CHECK(sizeof(PackedState) == 35);
+    CHECK(sizeof(PackedState) == 36);      // (protocol 16: the lean byte)
     std::mt19937 rng(5);
     std::uniform_real_distribution<float> ang(-20.0f, 20.0f), pit(-1.55f, 1.55f), pos(-90000.0f, 90000.0f), vel(-2000.0f, 2000.0f);
     float worst_yaw = 0.0f, worst_pitch = 0.0f;
@@ -234,6 +234,22 @@ TEST_CASE("net: states that are not sane never enter the buffer", "[net]") {
     CHECK(b.add(5, s, 100000 + 300) == false); // (still in the past of this clock)
     for (uint32_t i = 0; i < 200; ++i) b.add(200 + i * 33, s, 200 + i * 33);
     CHECK(b.snaps.size() <= 64);
+}
+
+TEST_CASE("net: events that are not sane are dropped", "[net]") {
+    Event ok{};
+    ok.kind = Event::Fire; ok.b[2] = -1.0f;
+    CHECK(event_is_sane(ok));
+    Event e = ok; e.b[2] = 0.0f;                       CHECK_FALSE(event_is_sane(e));     // (no direction)
+    e = ok; e.a[0] = std::nanf("");                    CHECK_FALSE(event_is_sane(e));
+    e = ok; e.b[1] = 1e30f;                            CHECK_FALSE(event_is_sane(e));
+    e = ok; e.kind = 0;                                CHECK_FALSE(event_is_sane(e));
+    e = ok; e.kind = 200;                              CHECK_FALSE(event_is_sane(e));
+    Event h{}; h.kind = Event::Hit; h.v = 10.0f;       CHECK(event_is_sane(h));
+    h.v = std::nanf("");                               CHECK_FALSE(event_is_sane(h));     // (health NaN: never hurt again)
+    h.v = -10.0f;                                      CHECK_FALSE(event_is_sane(h));     // (heals)
+    h.v = 1000.0f;                                     CHECK_FALSE(event_is_sane(h));     // (kills at any range)
+    h.v = 0.0f;                                        CHECK_FALSE(event_is_sane(h));
 }
 
 TEST_CASE("net: sampling - interpolation, bounded extrapolation, teleports", "[net]") {
@@ -473,13 +489,13 @@ TEST_CASE("net: respawn, late join, weapon switch and reload as seen by an obser
 }
 
 TEST_CASE("net: what is sent holds no pose - bytes per player per second", "[net]") {
-    // State: 35 bytes, 30 times a second from each client; the host relays 60 snapshots a second.
+    // State: 36 bytes, 30 times a second from each client; the host relays 60 snapshots a second.
     // (ENet adds its own headers; these are payload sizes, the ones Session::stats() counts.)
     const size_t state_msg = 1 + 4 + 4 + sizeof(PackedState);
     const size_t snap_entry = 4 + 4 + sizeof(PackedState);
-    CHECK(state_msg == 44);
-    CHECK(snap_entry == 43);
-    CHECK(state_msg * 30 == 1320);                // bytes a client sends per second
+    CHECK(state_msg == 45);
+    CHECK(snap_entry == 44);
+    CHECK(state_msg * 30 == 1350);                // bytes a client sends per second
     CHECK(sizeof(Event) == 43);
     // no field of the state or of an event can carry a bone: the largest is three floats
     CHECK(sizeof(PackedState) < 53 * 4);          // less than one float per joint
@@ -650,11 +666,18 @@ TEST_CASE("net: shots at NPCs and their cars taken are events that pass at once"
     // what is damaged or absurd makes no car
     NpcCarTaken bad = u; bad.car = uint8_t(kMaxCars);
     CHECK_FALSE(taken_is_sane(bad, kMaxCars));
-    bad = u; bad.kind = 3;
+    // every kind of car on the road is a car; one past the last is not
+    for (int k = 0; k < vibe::npc::kCarKinds; ++k) { bad = u; bad.kind = uint8_t(k); CHECK(taken_is_sane(bad, kMaxCars)); }
+    bad = u; bad.kind = uint8_t(vibe::npc::kCarKinds);
+    CHECK_FALSE(taken_is_sane(bad, kMaxCars));
+    bad = u; bad.kind = 255;
     CHECK_FALSE(taken_is_sane(bad, kMaxCars));
     bad = u; bad.p[1] = std::numeric_limits<float>::quiet_NaN();
     CHECK_FALSE(taken_is_sane(bad, kMaxCars));
-    bad = u; bad.agent = 100;
+    // every agent the NPC world may have; one past the last is not
+    bad = u; bad.agent = uint8_t(vibe::npc::kMaxAgents - 1);
+    CHECK(taken_is_sane(bad, kMaxCars));
+    bad = u; bad.agent = uint8_t(vibe::npc::kMaxAgents);
     CHECK_FALSE(taken_is_sane(bad, kMaxCars));
     // They are gameplay, as hits are: none waits for the picture, none is taken for a repeat
     // (two cars taken by one player carry the same sender).

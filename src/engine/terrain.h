@@ -9,6 +9,7 @@
 //   - height[ix, iz] is the world Y at the cell center.
 
 #include "engine/mesh.h"
+#include "engine/river_channel.h"
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
@@ -101,6 +102,7 @@ float world_home_distance(float x, float z);
 // point less the wander there. For what is laid out along it (highway.cpp: the castle lane).
 int       world_river_course(const glm::vec2*& pts);
 glm::vec2 world_river_wander(glm::vec2 wp);
+// The river's natural channel: engine/river_channel.h (world_river_channel, world_river_centre).
 
 // The natural ground at a point of the planet (unit vector G), by the sphere's formula and
 // without any site's shaping: for choosing where a site goes.

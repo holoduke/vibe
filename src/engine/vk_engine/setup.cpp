@@ -508,6 +508,16 @@ void VulkanEngine::init_swapchain() {
                static_cast<int>(swapchain_format_));
 }
 
+void VulkanEngine::release_swapchain_views() {
+    for (auto v : swapchain_views_) vkDestroyImageView(device_, v, nullptr);
+    swapchain_views_.clear();
+    swapchain_images_.clear();
+    for (auto s : render_semaphores_) {
+        if (s) vkDestroySemaphore(device_, s, nullptr);
+    }
+    render_semaphores_.clear();
+}
+
 void VulkanEngine::destroy_swapchain() {
     // When the FSR3 SwapChain proxy is active, swapchain_ is a wrapped
     // handle internally pointing at FrameInterpolationSwapChainVK*.
@@ -519,13 +529,7 @@ void VulkanEngine::destroy_swapchain() {
     if (fsr3_->swapchain_active) {
         destroy_fsr3_swapchain();
     }
-    for (auto v : swapchain_views_) vkDestroyImageView(device_, v, nullptr);
-    swapchain_views_.clear();
-    swapchain_images_.clear();
-    for (auto s : render_semaphores_) {
-        if (s) vkDestroySemaphore(device_, s, nullptr);
-    }
-    render_semaphores_.clear();
+    release_swapchain_views();
     if (swapchain_) {
         // Created through Streamline's proxy (vk-bootstrap got sl_->gipa):
         // with DLSS-G loaded the handle is SL's, so destroy it there too.
@@ -667,6 +671,11 @@ void VulkanEngine::recreate_swapchain() {
     if (glfwGetTime() - wait_t0 > 1.0)
         log::infof("waited %.0f s for the window to have a size (minimised, or the screen locked / asleep)", glfwGetTime() - wait_t0);
     vkDeviceWaitIdle(device_);
+    // (with the FSR3 frame-generation proxy, the FG context goes BEFORE the proxy swapchain -
+    //  the order the SDK documents, as the FG-off path in run() does; it used to be torn down
+    //  after the proxy was already gone, on every resize, alt-tab and display change)
+    const bool fg_was = fsr3_->fg_context_valid;
+    if (fg_was) destroy_fsr3_fg();
     destroy_swapchain();
     destroy_depth_image();
     init_swapchain();
@@ -706,7 +715,7 @@ void VulkanEngine::recreate_swapchain() {
     // FG context bakes display size into its allocations the same way
     // the upscaler does — recreate when the swapchain changes. No-op
     // when FG was never enabled.
-    if (fsr3_->fg_context_valid) { destroy_fsr3_fg(); init_fsr3_fg(); }
+    if (fg_was) init_fsr3_fg();
     // ReSTIR reservoir buffers are sized to render_extent_ and rebound
     // on scene_desc bindings 15/16. recreate_restir_buffers handles the
     // destroy + alloc + descriptor rewrite atomically.

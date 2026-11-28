@@ -1,0 +1,179 @@
+#pragma once
+// THE CAGE-DRIVEN CAR (2026-11-27; docs/ARCHITECTURE.md "Cars driven by the cage"): plan F of the
+// study of the reference off-road game, made our own way. The car's mass lives in the points of its
+// cage (car_damage.h build_cage: 32 points, 160 beams); the beams are stiff springs with damping;
+// each wheel hangs on the two cage points beside it through a spring-damper with bump stop and
+// travel limits; engine, brakes, steering and the tyres act at those points; what the body meets
+// acts on the points nearest the contact. No Vulkan, no Jolt in here - the world is asked through
+// World (PhysicsWorld implements it with Jolt's queries; the tests with a flat floor).
+//
+// The integrator (step): the time is cut into substeps of about 1/1440 s. In each, from the points
+// the car's rigid frame is found (centre of mass, the best-fitting rotation, its velocity and spin);
+// the suspension and tyre forces and the drive are applied as velocity changes at the wheels'
+// points (the tyres as impulses limited by the friction circle: no stiff slip curve to blow up);
+// gravity and the air; then a position step whose beams and contacts are solved as constraints
+// with compliance (XPBD) - a stiff beam is a small compliance, not a large force, so a stiff
+// chassis or stiff springs cannot make it unstable; then the velocities from the positions, and
+// the chassis' damping (what moves against the rigid motion is taken out at a rate). The ground
+// under each wheel and what the body touches are asked once per step and held as planes over its
+// substeps.
+#include "engine/physics_world.h"
+
+#include <glm/gtc/quaternion.hpp>
+#include <glm/mat3x3.hpp>
+#include <glm/mat4x4.hpp>
+#include <glm/vec3.hpp>
+
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+namespace vibe::cage_car {
+
+struct Params {
+    PhysicsWorld::VehicleDesc d;                           // mass, wheels, springs, engine, grip ... (as for Jolt's vehicle)
+    std::vector<glm::vec3> nodes;                          // the cage's points (the car's frame)
+    std::vector<std::pair<uint8_t, uint8_t>> beams;
+    float chassis_k = 3.0e7f;                              // a beam's stiffness, N/m
+    float chassis_damp = 30.0f;                            // 1/s: how fast what moves against the rigid motion dies away
+    float substep = 1.0f / 1440.0f;                        // s (the most a substep may be)
+};
+
+// Something the body touches (World::collide): `p` the point on the car, `q` the point on what it
+// touches, `n` the way out of that toward the car, `friction`, `other` (a car's key + 1, else 0).
+struct Contact { glm::vec3 p{0.0f}, q{0.0f}, n{0.0f, 1.0f, 0.0f}; float friction = 0.5f; uint32_t other = 0; bool ground = true; float depth = 0.0f; };      // (depth under 0: not touching yet - found ahead of the step)
+// What the car tells of what it touched (for damage): `normal` out of the car.
+struct Hit { glm::vec3 point{0.0f}, normal{0.0f}; float closing = 0.0f, slide = 0.0f; bool fresh = false; uint32_t other = 0; };
+
+class Car;
+class World {
+public:
+    virtual ~World() = default;
+    virtual void collide(const Car& car, std::vector<Contact>& out) = 0;
+    // A ray: the distance along `dir` (unit) to the first ground within `len`, and the ground's normal.
+    virtual bool ray(glm::vec3 from, glm::vec3 dir, float len, float& t, glm::vec3& n) = 0;
+};
+
+class Car {
+public:
+    void init(const Params& p, const glm::mat4& pose);
+    // forward -1..1 (under 0: backwards), right -1..1, brake 0..1, handbrake 0..1, pedal: what the driver asks (the gearbox's)
+    void input(float forward, float right, float brake, float handbrake, float pedal);
+    void set_burnout(bool on) { burnout_ = on; }
+    void set_surface(const float grip[4], const float drag[4]);
+    // A wheel torn off (car_damage: a very hard blow at it, 2026-11-28): no spring, no tyre, no drive there - that
+    // corner comes down on to the body's own contact and drags.
+    void wheel_off(int w, bool off = true) { if (w >= 0 && w < 4) { off_[w] = off; wake(); } }
+    bool wheel_is_off(int w) const { return w >= 0 && w < 4 && off_[w]; }
+    void step(float dt, World& w);
+
+    // the rigid frame (the body's origin: on the ground under mid-wheelbase, as built)
+    glm::mat4 pose() const;
+    glm::vec3 velocity() const { return v_cm_; }
+    glm::vec3 angular_velocity() const { return w_; }
+    glm::vec3 com() const { return org_ + c_; }
+    glm::mat3 rotation() const { return R_; }
+    struct Wheel { glm::mat4 xf{1.0f}; bool contact = false; float spin = 0.0f, slip = 0.0f, len = 0.3f, roll = 0.0f, load = 0.0f; };
+    const Wheel& wheel(int w) const { return wheel_[w]; }
+    float steer() const { return steer_; }
+    float rpm() const { return rpm_; }
+    int   gear() const { return gear_; }
+    bool  asleep() const { return asleep_; }
+    const std::vector<glm::vec3>& nodes() const { return x_; }                   // (relative to origin())
+    glm::vec3 origin() const { return org_; }
+    std::vector<glm::vec3> nodes_world() const { std::vector<glm::vec3> o(x_); for (auto& p : o) p += org_; return o; }
+    const Params& params() const { return P_; }
+
+    void teleport(const glm::mat4& pose);
+    void shift(glm::vec3 d);
+    void impulse(glm::vec3 J, glm::vec3 at);
+    // An impulse spread over the points within `radius` of `at` (as (1 - d/r)^2): a blow that crushes where
+    // it lands - the cage bends there by itself (cars_collide: a car striking another).
+    void local_impulse(glm::vec3 J, glm::vec3 at, float radius);
+    // The cage takes the shape `local` (the car's frame) over `seconds`: its points are moved there a little
+    // each substep with no speed given them (energy is not made by it), its beams take that shape's lengths.
+    // A blow's dent from the damage (car_damage.cpp) - the cage's own yield alone is a few centimetres.
+    void morph_to(const std::vector<glm::vec3>& local, float seconds);
+    void angular_impulse(glm::vec3 L);
+    // A dent (car_damage.cpp): the beams' new rest lengths and the shape the points take (the car's
+    // frame) - put there at once, about the centre of mass, so the cage has no sudden stress to spring from.
+    void set_shape(const std::vector<float>& rest, const std::vector<glm::vec3>& local);
+    // Whether the cage bent for good since the last call; its shape then (the car's frame, as built
+    // points: what the damage draws and sends) and its beams' rest lengths.
+    bool take_bent(std::vector<glm::vec3>& local, std::vector<float>& rest);
+    // Each point's beams' overload since the last call (metres of yield, summed) and the points (car's frame).
+    bool take_overload(std::vector<float>& per_point, std::vector<glm::vec3>& local);
+    std::vector<Hit>& hits() { return hits_; }
+
+    // tests and logs
+    float max_beam_strain() const;
+    // what the car holds (tests): moving, its height in the gravity, its springs and its beams (J)
+    float energy(bool beams = false) const;          // (beams: also ½ k dL² of the beams - not what the position-based step keeps, so left out by default)
+    bool  finite() const;
+    size_t body_contacts() const { return cc_.size(); }
+    // the chassis' live flex (compute_flex): twist rad/m, bend m/m2, about z, the axis' height - the car's frame
+    glm::vec4 flex() const { return flex_; }
+    int resets() const { return resets_; }
+    int watchdog() const { return watchdog_; }
+    glm::vec4 debug_input() const { return glm::vec4(fwd_, brake_, hand_, drive_[2]); }
+
+private:
+    struct CContact { uint8_t node[3]; float w[3]; glm::vec3 off[3]; glm::vec3 q, n; float mu; uint32_t other; bool ground; };
+    void frame();                                          // c_, R_, v_cm_, w_, Iinv_ from the points
+    glm::vec3 v_at(glm::vec3 p) const { return v_cm_ + glm::cross(w_, p - c_); }
+    void apply_at(int wheel, glm::vec3 dv_impulse);        // an impulse at a wheel's two points
+    glm::vec3 mount_of(int wheel) const;
+    void compute_flex();
+    glm::vec4 flex_{0.0f};
+    void substep(float h);
+    void wake() { asleep_ = false; still_t_ = 0.0f; }
+
+    Params P_;
+    std::vector<glm::vec3> x0_, x_, v_;
+    std::vector<float> m_, im_, rest_, rest0_;
+    std::vector<float> over_;                          // per point: the beams' overload (yield excess, m) since take_overload
+    bool bent_ = false;
+    static constexpr float kYieldStrain = 0.012f;
+    float M_ = 1.0f;
+    glm::vec3 c0_{0.0f}, c_{0.0f}, v_cm_{0.0f}, w_{0.0f};
+    glm::vec3 org_{0.0f};                                // the points' origin (world): they are kept relative to it
+    glm::mat3 R_{1.0f}, Iinv_{1.0f};
+    glm::quat q_{1.0f, 0.0f, 0.0f, 0.0f};
+    // the wheels: the two cage points each hangs on (weights), its mount in the car's frame
+    int   wn_[4][2]{};
+    float ww_[4][2]{};
+    glm::vec3 woff_[4]{};
+    Wheel wheel_[4];
+    float wspin_[4]{}, wI_ = 1.0f;
+    float Iw_[4]{};                                      // each wheel's inertia with the engine's on it (the flywheel)
+    glm::vec3 gp_[4]{}, gn_[4]{};                          // each wheel's ground plane this step
+    bool  ghit_[4]{};
+    bool  off_[4]{};                                    // the wheel has come off (wheel_off)
+    float prev_comp_[4]{};
+    // each wheel's spring (from the weight it carries, as for Jolt's vehicle): stiffness, damping, natural
+    // length (the preload in it), the travel's two ends, the weight it carries at rest (N)
+    float kw_[4]{}, cw_[4]{}, nat_[4]{}, maxl_[4]{}, minl_[4]{}, load0_[4]{};
+    float grav_ = 9.81f, mu_ = 1.0f;
+    float surf_grip_[4] = { 1, 1, 1, 1 }, surf_drag_[4] = { 0, 0, 0, 0 };
+    // the driver and the drivetrain
+    float fwd_ = 0.0f, right_ = 0.0f, brake_ = 0.0f, hand_ = 0.0f, pedal_ = 0.0f;
+    bool  burnout_ = false;
+    float steer_ = 0.0f, rpm_ = 800.0f, shift_t_ = -1.0f, over_t_ = 0.0f;      // (shift_t_: time since a change began, under 0 none)
+    int   gear_ = 1;
+    float drive_[4]{};
+    // contacts of the body (held over a step)
+    std::vector<CContact> cc_;
+    std::vector<Contact> raw_;
+    std::vector<Hit> hits_;
+    bool  asleep_ = false;
+    float still_t_ = 0.0f;
+    glm::mat4 good_{1.0f};                                // the last pose with everything finite
+    int resets_ = 0;
+    int watchdog_ = 0;
+    float blow_t_ = 0.0f;                               // seconds since a blow is still under 0.3: the shaking watchdog waits
+    std::vector<glm::vec3> morph_;                       // the shape being taken (morph_to), and the time left
+    float morph_t_ = 0.0f;
+    std::vector<glm::vec3> prev_touch_;                 // where the body touched last step (the car's frame): a hit there again is not a fresh blow
+};
+
+}  // namespace vibe::cage_car

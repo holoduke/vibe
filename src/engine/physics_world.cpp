@@ -1,4 +1,5 @@
 #include "engine/physics_world.h"
+#include "engine/cage_car.h"
 
 #include "engine/log.h"
 
@@ -35,6 +36,10 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/PhysicsStepListener.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/CollisionCollector.h>
 #include <Jolt/Physics/Collision/CollidePointResult.h>
@@ -43,6 +48,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <cstdarg>
 #include <mutex>
@@ -296,6 +302,7 @@ PhysicsWorld::PhysicsWorld() {
 }
 
 PhysicsWorld::~PhysicsWorld() {
+    finish_async();          // (a heightfield still being built on its thread: joined before the world goes)
     if (impl_ && impl_->mesh_thread.joinable()) impl_->mesh_thread.join();
     vehicle_remove();
     impl_.reset();
@@ -325,7 +332,7 @@ void PhysicsWorld::mesh_pieces_build_async(std::vector<std::vector<glm::vec3>> p
     impl_->mesh_thread = std::thread([this, P = std::move(pieces)]() {
         for (size_t i = 0; i < P.size(); ++i) {
             const std::vector<glm::vec3>& t = P[i];
-            if (t.size() < 3) continue;
+            if (t.size() < 3) { std::lock_guard<std::mutex> lk(impl_->mesh_mutex); impl_->mesh_ready[i] = 2; continue; }      // (2: no shape, for good)
             JPH::TriangleList tl;
             tl.reserve(t.size() / 3);
             for (size_t k = 0; k + 2 < t.size(); k += 3)
@@ -334,7 +341,7 @@ void PhysicsWorld::mesh_pieces_build_async(std::vector<std::vector<glm::vec3>> p
             JPH::MeshShapeSettings ms(tl);
             ms.mActiveEdgeCosThresholdAngle = 0.996195f;      // (5 degrees: no snagging on the seams of a smooth rock)
             JPH::ShapeSettings::ShapeResult sr = ms.Create();
-            if (sr.HasError()) { log::errorf("[jolt] mesh piece %zu: %s", i, sr.GetError().c_str()); continue; }
+            if (sr.HasError()) { log::errorf("[jolt] mesh piece %zu: %s", i, sr.GetError().c_str()); std::lock_guard<std::mutex> lk(impl_->mesh_mutex); impl_->mesh_ready[i] = 2; continue; }
             std::lock_guard<std::mutex> lk(impl_->mesh_mutex);
             impl_->mesh_pieces[i] = sr.Get();
             impl_->mesh_ready[i] = 1;
@@ -344,14 +351,19 @@ void PhysicsWorld::mesh_pieces_build_async(std::vector<std::vector<glm::vec3>> p
 
 bool PhysicsWorld::mesh_piece_ready(int piece) const {
     std::lock_guard<std::mutex> lk(impl_->mesh_mutex);
-    return piece >= 0 && size_t(piece) < impl_->mesh_ready.size() && impl_->mesh_ready[size_t(piece)] != 0;
+    return piece >= 0 && size_t(piece) < impl_->mesh_ready.size() && impl_->mesh_ready[size_t(piece)] == 1;
+}
+
+bool PhysicsWorld::mesh_piece_failed(int piece) const {
+    std::lock_guard<std::mutex> lk(impl_->mesh_mutex);
+    return piece < 0 || (size_t(piece) < impl_->mesh_ready.size() && impl_->mesh_ready[size_t(piece)] == 2);
 }
 
 uint32_t PhysicsWorld::add_mesh_instance(int piece, glm::vec3 pos, float yaw, float scale, float tilt) {
     JPH::RefConst<JPH::Shape> base;
     {
         std::lock_guard<std::mutex> lk(impl_->mesh_mutex);
-        if (piece < 0 || size_t(piece) >= impl_->mesh_ready.size() || !impl_->mesh_ready[size_t(piece)]) return 0;
+        if (piece < 0 || size_t(piece) >= impl_->mesh_ready.size() || impl_->mesh_ready[size_t(piece)] != 1) return 0;
         base = impl_->mesh_pieces[size_t(piece)];
     }
     JPH::RefConst<JPH::Shape> shape = base;
@@ -385,6 +397,8 @@ void PhysicsWorld::step(float dt) {
     int subdivisions = std::max(1, static_cast<int>(std::ceil(dt / kFixed)));
     float sub_dt = dt / subdivisions;
     for (int i = 0; i < subdivisions; ++i) {
+        // (the cage-driven car first: its own substeps; then Jolt's body for it is moved to where it is)
+        cage_step(sub_dt);
         impl_->system.Update(sub_dt, collision_steps,
                              &impl_->temp_alloc, &impl_->job_system);
     }
@@ -1274,7 +1288,148 @@ struct PhysicsWorld::VehicleImpl {
     std::unordered_map<uint32_t, OtherCar> cars;      // the other cars' bodies, by their keys (vehicle_set_cars)
     WheelGround wheel_ground;
     std::vector<float> patch_samples;  // (Jolt keeps a pointer for the shape's life only: kept anyway)
+    // OFF-ROAD (VehicleDesc long_travel .. air_control): the ground under each wheel (its share of
+    // the grip, its drag: vehicle_set_surface), the static weight on each wheel (N), the length of
+    // the step being taken (the tyres' load is an impulse per step).
+    float surf_grip[4] = { 1.0f, 1.0f, 1.0f, 1.0f }, surf_drag[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    float wheel_load[4] = { 3000.0f, 3000.0f, 3000.0f, 3000.0f };
+    float step_dt = 1.0f / 120.0f;
+    // Every step: the ground's drag at each wheel that touches it, the progressive bump stops.
+    struct Extra : JPH::PhysicsStepListener {
+        VehicleImpl* v = nullptr;
+        void OnStep(const JPH::PhysicsStepListenerContext& c) override;
+    };
+    Extra extra;
+    // WHAT THE BODY TOUCHES (vehicle_take_contacts): Jolt's contact callbacks come from its worker
+    // threads, hence the lock. Only contacts of the car's own body; the wheels are not bodies.
+    struct Contacts : JPH::ContactListener {
+        JPH::BodyID car;
+        std::mutex m;
+        std::vector<PhysicsWorld::VehicleContact> list;
+        std::vector<JPH::BodyID> other;           // (what each touched: a key is found for it later)
+        void record(const JPH::Body& b1, const JPH::Body& b2, const JPH::ContactManifold& mf, bool fresh) {
+            const bool first = b1.GetID() == car;
+            if (!first && b2.GetID() != car) return;
+            if (mf.mRelativeContactPointsOn1.empty()) return;
+            const JPH::Body& me = first ? b1 : b2;
+            const JPH::Body& ot = first ? b2 : b1;
+            if (ot.IsDynamic()) return;      // (loose things: crates, debris - the car's own fallen pieces - do not damage it)
+            JPH::RVec3 p = mf.GetWorldSpaceContactPointOn1(0);
+            for (JPH::uint i = 1; i < mf.mRelativeContactPointsOn1.size(); ++i) p += JPH::Vec3(mf.GetWorldSpaceContactPointOn1(i) - mf.GetWorldSpaceContactPointOn1(0)) / float(mf.mRelativeContactPointsOn1.size());
+            const JPH::Vec3 n = first ? mf.mWorldSpaceNormal : -mf.mWorldSpaceNormal;          // (out of the car, toward the other)
+            const JPH::Vec3 vm = me.GetPointVelocityCOM(JPH::Vec3(p - me.GetCenterOfMassPosition()));
+            const JPH::Vec3 vo = ot.IsStatic() ? JPH::Vec3::sZero() : ot.GetPointVelocityCOM(JPH::Vec3(p - ot.GetCenterOfMassPosition()));
+            const JPH::Vec3 rel = vm - vo;
+            const float closing = rel.Dot(n);
+            const float slide = (rel - n * closing).Length();
+            if (fresh ? (closing < 1.0f && slide < 1.0f) : slide < 1.0f) return;
+            PhysicsWorld::VehicleContact c;
+            c.point = glm::vec3(float(p.GetX()), float(p.GetY()), float(p.GetZ()));
+            c.normal = glm::vec3(n.GetX(), n.GetY(), n.GetZ());
+            c.closing = closing; c.slide = slide; c.fresh = fresh;
+            std::lock_guard<std::mutex> lk(m);
+            if (list.size() >= 256) return;
+            list.push_back(c); other.push_back(ot.GetID());
+        }
+        void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& mf, JPH::ContactSettings&) override { record(a, b, mf, true); }
+        void OnContactPersisted(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& mf, JPH::ContactSettings&) override { record(a, b, mf, false); }
+    };
+    Contacts contacts;
+    // THE CAGE-DRIVEN CAR (VehicleDesc::cage, engine/cage_car.h): the cage is simulated in step(),
+    // before each of Jolt's updates; Jolt keeps a body that is moved, not simulated (kinematic),
+    // with the car's boxes at the cage's rigid frame - so bolts, crates, bodies and fallen pieces
+    // meet the car - and answers the cage's questions: what the boxes touch (one query a step),
+    // where the ground is under each wheel (a ray each).
+    std::unique_ptr<cage_car::Car> cage;
+    JPH::RefConst<JPH::Shape> cage_shape;
+    double cage_ms = 0.0;
+    struct CageWorld : cage_car::World {
+        PhysicsWorld::Impl* impl = nullptr;
+        VehicleImpl* v = nullptr;
+        float dt = 1.0f / 120.0f;
+        struct Layers2 : JPH::ObjectLayerFilter {
+            bool cars = true;
+            bool ShouldCollide(JPH::ObjectLayer l) const override { return l == Layers::NON_MOVING || (cars && l == Layers::CAR); }
+        };
+        struct NotSelf : JPH::BodyFilter {
+            JPH::BodyID self;
+            bool ShouldCollide(const JPH::BodyID& id) const override { return id != self; }
+            bool ShouldCollideLocked(const JPH::Body& b) const override { return b.GetID() != self; }
+        };
+        void collide(const cage_car::Car& car, std::vector<cage_car::Contact>& out) override {
+            const glm::mat4 P = car.pose();
+            const glm::quat gq = glm::normalize(glm::quat_cast(glm::mat3(P)));
+            const JPH::RMat44 com = JPH::RMat44::sRotationTranslation(JPH::Quat(gq.x, gq.y, gq.z, gq.w), JPH::RVec3(P[3].x, P[3].y, P[3].z))
+                                        .PreTranslated(v->cage_shape->GetCenterOfMass());
+            JPH::CollideShapeSettings s;
+            // (speculative: what the car will reach within this step is found now - at 20 m/s that is 17 cm. Found
+            //  only once it was inside, a blow sank the car into what it hit and was pushed out slowly - the
+            //  cage never met it hard enough to bend)
+            s.mMaxSeparationDistance = std::clamp((glm::length(car.velocity()) + 5.0f) * dt * 1.5f, 0.03f, 0.6f);
+            s.mBackFaceMode = JPH::EBackFaceMode::IgnoreBackFaces;
+            JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> col;
+            Layers2 lf;
+            NotSelf bf; bf.self = v->body;
+            impl->system.GetNarrowPhaseQuery().CollideShape(v->cage_shape, JPH::Vec3::sReplicate(1.0f), com, s, JPH::RVec3::sZero(), col,
+                                                            JPH::BroadPhaseLayerFilter(), lf, bf);
+            // (the deepest few)
+            std::sort(col.mHits.begin(), col.mHits.end(), [](const JPH::CollideShapeResult& a, const JPH::CollideShapeResult& b) { return a.mPenetrationDepth > b.mPenetrationDepth; });
+            for (size_t i = 0; i < col.mHits.size() && i < 24; ++i) {
+                const JPH::CollideShapeResult& r = col.mHits[i];
+                const JPH::Vec3 ax = r.mPenetrationAxis;
+                if (ax.LengthSq() < 1e-12f) continue;
+                const JPH::Vec3 n = -ax.Normalized();
+                cage_car::Contact c;
+                c.p = glm::vec3(float(r.mContactPointOn1.GetX()), float(r.mContactPointOn1.GetY()), float(r.mContactPointOn1.GetZ()));
+                c.q = glm::vec3(float(r.mContactPointOn2.GetX()), float(r.mContactPointOn2.GetY()), float(r.mContactPointOn2.GetZ()));
+                c.n = glm::vec3(n.GetX(), n.GetY(), n.GetZ());
+                // (a rail or a wall: the car slides along it - as the rigid car did, friction 0.03)
+                c.friction = r.mBodyID2 == v->obstacles ? 0.05f : 0.5f;
+                c.depth = r.mPenetrationDepth;
+                c.ground = r.mBodyID2 != v->obstacles;
+                for (const auto& kv : v->cars) if (kv.second.id == r.mBodyID2) { c.other = kv.first + 1u; c.friction = 0.25f; c.ground = false; break; }
+                out.push_back(c);
+            }
+        }
+        bool ray(glm::vec3 from, glm::vec3 dir, float len, float& t, glm::vec3& n) override {
+            const JPH::RRayCast rc{ JPH::RVec3(from.x, from.y, from.z), JPH::Vec3(dir.x, dir.y, dir.z) * len };
+            JPH::RayCastResult hit;
+            Layers2 lf; lf.cars = false;
+            if (!impl->system.GetNarrowPhaseQuery().CastRay(rc, hit, JPH::BroadPhaseLayerFilter(), lf, v->wheel_ground)) return false;
+            t = hit.mFraction * len;
+            const JPH::RVec3 at = rc.GetPointOnRay(hit.mFraction);
+            JPH::BodyLockRead lock(impl->system.GetBodyLockInterfaceNoLock(), hit.mBodyID);
+            if (lock.Succeeded()) { const JPH::Vec3 nn = lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, at); n = glm::vec3(nn.GetX(), nn.GetY(), nn.GetZ()); }
+            else n = glm::vec3(0.0f, 1.0f, 0.0f);
+            return true;
+        }
+    };
 };
+
+void PhysicsWorld::VehicleImpl::Extra::OnStep(const JPH::PhysicsStepListenerContext& c) {
+    VehicleImpl& V = *v;
+    V.step_dt = std::max(c.mDeltaTime, 1e-5f);
+    JPH::BodyInterface& bi = c.mPhysicsSystem->GetBodyInterfaceNoLock();
+    if (V.body.IsInvalid() || !V.constraint || !bi.IsActive(V.body)) return;
+    const JPH::Vec3 vel = bi.GetLinearVelocity(V.body);
+    const float sp = vel.Length();
+    const JPH::RMat44 T = bi.GetWorldTransform(V.body);
+    const JPH::Vec3 up = T.GetAxisY();
+    for (JPH::uint w = 0; w < 4; ++w) {
+        const JPH::Wheel* wh = V.constraint->GetWheel(w);
+        if (!wh->HasContact()) continue;
+        // the ground's drag (sand, mud, snow): against the motion, at the tyre, fading out at a crawl
+        if (V.surf_drag[w] > 0.0f && sp > 0.05f)
+            bi.AddForce(V.body, -vel / sp * (V.surf_drag[w] * V.wheel_load[w] * std::min(1.0f, sp / 1.5f)), wh->GetContactPosition());
+        // the bump stop: over the last third of the bump travel, as the square
+        if (V.desc.bump_stop > 0.0f) {
+            const JPH::WheelSettings* ws = wh->GetSettings();
+            const float zone = std::max(0.33f * V.desc.suspension_travel_up, 0.01f);
+            const float comp = (ws->mSuspensionMinLength + zone - wh->GetSuspensionLength()) / zone;
+            if (comp > 0.0f) bi.AddForce(V.body, up * (V.desc.bump_stop * 3.0f * V.wheel_load[w] * std::min(comp, 1.5f) * std::min(comp, 1.5f)), T * ws->mPosition);
+        }
+    }
+}
 
 uint32_t PhysicsWorld::vehicle_create(const VehicleDesc& d) {
     vehicle_remove();
@@ -1295,6 +1450,28 @@ uint32_t PhysicsWorld::vehicle_create(const VehicleDesc& d) {
     }
     JPH::ShapeSettings::ShapeResult sr0 = cs.Create();
     if (sr0.HasError()) { log::errorf("[jolt] vehicle shape: %s", sr0.GetError().c_str()); vehicle_.reset(); return 0; }
+    // THE CAGE-DRIVEN CAR: the cage simulates; Jolt has a body that is moved to where the cage is.
+    if (d.cage && d.cage_nodes.size() >= 8 && !d.cage_beams.empty()) {
+        cage_car::Params p;
+        p.d = d; p.nodes = d.cage_nodes; p.beams = d.cage_beams;
+        p.chassis_k = d.chassis_k; p.chassis_damp = d.chassis_damp;
+        const glm::mat4 pose = glm::translate(glm::mat4(1.0f), d.position) * glm::rotate(glm::mat4(1.0f), d.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+        vehicle_->cage = std::make_unique<cage_car::Car>();
+        vehicle_->cage->init(p, pose);
+        {
+            const glm::vec3 cl = glm::transpose(glm::mat3(pose)) * (vehicle_->cage->com() - glm::vec3(pose[3]));
+            log::infof("[cage] made: centre of mass at height %.2f m, z %.2f (wanted %.2f, %.2f)", cl.y, cl.z, d.com_height, d.wheel_pos[2].z + (d.wheel_pos[0].z - d.wheel_pos[2].z) * d.front_weight);
+        }
+        vehicle_->cage_shape = sr0.Get();
+        vehicle_->desc = d;
+        JPH::BodyCreationSettings kb(sr0.Get(), JPH::RVec3(d.position.x, d.position.y, d.position.z),
+                                     JPH::Quat::sRotation(JPH::Vec3::sAxisY(), d.yaw), JPH::EMotionType::Kinematic, Layers::MOVING);
+        kb.mFriction = 0.6f; kb.mRestitution = 0.12f;
+        vehicle_->body = bi.CreateAndAddBody(kb, JPH::EActivation::Activate);
+        if (vehicle_->body.IsInvalid()) { vehicle_.reset(); return 0; }
+        vehicle_->wheel_ground.self = vehicle_->body;
+        return 1;
+    }
     // The centre of mass where a car's is: low, between the axles. The boxes' own is that of
     // a solid block of their shape - too high and too far forward: the car rolled about a
     // point at window height and tipped over far too easily.
@@ -1360,6 +1537,14 @@ uint32_t PhysicsWorld::vehicle_create(const VehicleDesc& d) {
         const float sag = grav / (om * om);
         w->mSuspensionMinLength = d.suspension_rest - d.suspension_travel_up;
         w->mSuspensionMaxLength = d.suspension_rest + sag;
+        // (long travel: the spring compressed by a preload at full droop, so it stands at the
+        //  rest length with only travel_down of droop left - a soft spring that does not sag)
+        if (d.long_travel) {
+            const float down = std::max(d.suspension_travel_down, 0.02f);
+            w->mSuspensionMaxLength = d.suspension_rest + down;
+            w->mSuspensionPreloadLength = std::max(0.0f, sag - down);
+        }
+        vehicle_->wheel_load[i] = m_w * grav;
         w->mSuspensionSpring.mMode = JPH::ESpringMode::StiffnessAndDamping;
         w->mSuspensionSpring.mStiffness = m_w * om * om;
         w->mSuspensionSpring.mDamping = 2.0f * d.suspension_damping * m_w * om;
@@ -1383,16 +1568,18 @@ uint32_t PhysicsWorld::vehicle_create(const VehicleDesc& d) {
         w->mLongitudinalFriction.AddPoint(0.00f, 0.00f);
         w->mLongitudinalFriction.AddPoint(0.04f, 0.80f * gk);
         w->mLongitudinalFriction.AddPoint(0.12f, 1.12f * gk);
-        w->mLongitudinalFriction.AddPoint(0.30f, 1.00f * gk);
-        w->mLongitudinalFriction.AddPoint(1.00f, 0.86f * gk);
+        // (flat_slide: what is past the peak stays nearly at it - loose ground, all-terrain tyres)
+        const float fs = std::clamp(d.flat_slide, 0.0f, 1.0f);
+        w->mLongitudinalFriction.AddPoint(0.30f, (1.00f + 0.08f * fs) * gk);
+        w->mLongitudinalFriction.AddPoint(1.00f, (0.86f + 0.16f * fs) * gk);
         w->mLateralFriction.Clear();
         w->mLateralFriction.AddPoint(0.0f, 0.00f);
         w->mLateralFriction.AddPoint(2.0f, 0.62f * gk);
         w->mLateralFriction.AddPoint(5.0f, 1.00f * gk);
         w->mLateralFriction.AddPoint(8.0f, 1.08f * gk);
-        w->mLateralFriction.AddPoint(14.0f, 1.02f * gk);
-        w->mLateralFriction.AddPoint(30.0f, 0.92f * gk);
-        w->mLateralFriction.AddPoint(90.0f, 0.82f * gk);
+        w->mLateralFriction.AddPoint(14.0f, (1.02f + 0.04f * fs) * gk);
+        w->mLateralFriction.AddPoint(30.0f, (0.92f + 0.12f * fs) * gk);
+        w->mLateralFriction.AddPoint(90.0f, (0.82f + 0.18f * fs) * gk);
         (void)front;
         vs.mWheels.push_back(w);
     }
@@ -1429,11 +1616,11 @@ uint32_t PhysicsWorld::vehicle_create(const VehicleDesc& d) {
     cs2->mDifferentials.resize(2);
     cs2->mDifferentials[0].mLeftWheel = 0; cs2->mDifferentials[0].mRightWheel = 1;
     cs2->mDifferentials[0].mDifferentialRatio = d.final_drive; cs2->mDifferentials[0].mEngineTorqueRatio = d.front_drive;
-    cs2->mDifferentials[0].mLimitedSlipRatio = 1.6f;
+    cs2->mDifferentials[0].mLimitedSlipRatio = d.lsd_ratio;
     cs2->mDifferentials[1].mLeftWheel = 2; cs2->mDifferentials[1].mRightWheel = 3;
     cs2->mDifferentials[1].mDifferentialRatio = d.final_drive; cs2->mDifferentials[1].mEngineTorqueRatio = 1.0f - d.front_drive;
-    cs2->mDifferentials[1].mLimitedSlipRatio = 1.6f;
-    cs2->mDifferentialLimitedSlipRatio = 1.5f;
+    cs2->mDifferentials[1].mLimitedSlipRatio = d.lsd_ratio;
+    cs2->mDifferentialLimitedSlipRatio = d.lsd_center;
     vs.mController = cs2;
 
     vehicle_->constraint = new JPH::VehicleConstraint(*body, vs);
@@ -1449,13 +1636,25 @@ uint32_t PhysicsWorld::vehicle_create(const VehicleDesc& d) {
     VehicleImpl* const vimpl = vehicle_.get();
     static_cast<JPH::WheeledVehicleController*>(vehicle_->constraint->GetController())->SetTireMaxImpulseCallback(
         [vimpl](JPH::uint wheel, float& out_long, float& out_lat, float susp, float f_long, float f_lat, float slip_long, float, float) {
-            out_long = susp * f_long * (vimpl->burnout && wheel >= 2 ? 0.55f : 1.0f);
+            // (the ground's share of the grip, and a tyre pressed down harder grips less per newton:
+            //  weight thrown onto the outer wheels in a bend is worth less than it costs the inner)
+            float k = wheel < 4 ? vimpl->surf_grip[wheel] : 1.0f;
+            if (vimpl->desc.load_sensitivity > 0.0f && wheel < 4) {
+                const float nominal = vimpl->wheel_load[wheel] * vimpl->step_dt;
+                const float r = std::clamp(susp / std::max(nominal, 1e-3f), 0.25f, 3.0f);
+                k *= std::pow(r, -vimpl->desc.load_sensitivity);
+            }
+            out_long = susp * f_long * k * (vimpl->burnout && wheel >= 2 ? 0.55f : 1.0f);
             const float spent = std::clamp((slip_long - 0.10f) / 0.30f, 0.0f, 1.0f);
-            out_lat = susp * f_lat * (1.0f - 0.45f * spent);
+            out_lat = susp * f_lat * k * (1.0f - 0.45f * spent);
         });
     vehicle_->aero.body = body->GetID();
     vehicle_->aero.down = d.downforce; vehicle_->aero.drag = d.drag;
     impl_->system.AddStepListener(&vehicle_->aero);
+    vehicle_->extra.v = vehicle_.get();
+    impl_->system.AddStepListener(&vehicle_->extra);
+    vehicle_->contacts.car = body->GetID();
+    impl_->system.SetContactListener(&vehicle_->contacts);      // (the only contact listener: nothing else listens)
     vehicle_->tester = new JPH::VehicleCollisionTesterCastCylinder(Layers::MOVING, 0.08f);
     vehicle_->wheel_ground.self = body->GetID();
     vehicle_->tester->SetBodyFilter(&vehicle_->wheel_ground);
@@ -1472,6 +1671,8 @@ void PhysicsWorld::vehicle_remove() {
     if (vehicle_->constraint) {
         impl_->system.RemoveStepListener(vehicle_->constraint);
         impl_->system.RemoveStepListener(&vehicle_->aero);
+        impl_->system.RemoveStepListener(&vehicle_->extra);
+        impl_->system.SetContactListener(nullptr);
         impl_->system.RemoveConstraint(vehicle_->constraint);
     }
     for (JPH::BodyID id : { vehicle_->body, vehicle_->patch, vehicle_->obstacles })
@@ -1484,6 +1685,7 @@ bool PhysicsWorld::vehicle_exists() const { return vehicle_ && !vehicle_->body.I
 
 void PhysicsWorld::vehicle_input(float forward, float right, float brake, float handbrake, float dt, float pedal) {
     if (!vehicle_exists()) return;
+    if (vehicle_->cage) { vehicle_->cage->input(forward, right, brake, handbrake, pedal); return; }
     auto* c = static_cast<JPH::WheeledVehicleController*>(vehicle_->constraint->GetController());
     VehicleImpl& V = *vehicle_;
     JPH::VehicleTransmission& tr = c->GetTransmission();
@@ -1499,7 +1701,7 @@ void PhysicsWorld::vehicle_input(float forward, float right, float brake, float 
     const JPH::BodyInterface& bi = impl_->system.GetBodyInterfaceNoLock();
     const float along = std::abs(bi.GetLinearVelocity(V.body).Dot(bi.GetRotation(V.body) * JPH::Vec3(0.0f, 0.0f, -1.0f)));
     const float road_rpm = along / (6.2831853f * (std::max)(V.desc.wheel_radius, 0.1f)) * 60.0f * std::abs(tr.GetCurrentRatio()) * V.desc.final_drive;
-    const bool road_ok = road_rpm > up * 0.80f;
+    const bool road_ok = V.desc.road_asks_up(road_rpm, V.pedal);      // (the rules are VehicleDesc's: the cage-driven car goes by them too)
     tr.mShiftUpRPM = road_ok ? up : 1e9f;
     tr.mShiftDownRPM = V.desc.shift_down_rpm(V.pedal);
     // Jolt's automatic does not change up while a driven tyre slips more than a tenth or the
@@ -1511,8 +1713,7 @@ void PhysicsWorld::vehicle_input(float forward, float right, float brake, float 
     // the automatic's again.
     if (V.own_shift) {
         V.own_t += dt;
-        const float cut = V.desc.shift_time, in = (std::max)(V.desc.shift_time * 0.7f, 0.02f);
-        const float clutch = V.own_t < cut ? 0.0f : (std::min)(1.0f, (V.own_t - cut) / in);
+        const float clutch = V.desc.clutch_in(V.own_t);
         tr.Set(V.own_gear, clutch);
         if (forward > 0.0f) forward *= clutch;
         if (clutch >= 1.0f) { tr.mMode = JPH::ETransmissionMode::Auto; V.own_shift = false; }
@@ -1546,6 +1747,18 @@ bool PhysicsWorld::vehicle_state_prev(VehicleState& s) const {
 
 bool PhysicsWorld::vehicle_state(VehicleState& s) const {
     if (!vehicle_exists()) return false;
+    if (vehicle_->cage) {
+        const cage_car::Car& C = *vehicle_->cage;
+        s.body = C.pose();
+        s.velocity = C.velocity(); s.angular_velocity = C.angular_velocity();
+        for (int i = 0; i < 4; ++i) {
+            const auto& W = C.wheel(i);
+            s.wheel[i] = W.xf; s.wheel_contact[i] = W.contact; s.wheel_spin[i] = W.spin; s.wheel_slip[i] = W.slip; s.suspension[i] = W.len;
+        }
+        s.steer = C.steer(); s.rpm = C.rpm(); s.gear = C.gear(); s.active = !C.asleep();
+        s.flex = C.flex();
+        return true;
+    }
     const JPH::BodyInterface& bi = impl_->system.GetBodyInterface();
     const JPH::RMat44 m = bi.GetWorldTransform(vehicle_->body);
     auto to_glm = [](const JPH::RMat44& t) {
@@ -1577,24 +1790,31 @@ bool PhysicsWorld::vehicle_state(VehicleState& s) const {
     return true;
 }
 
-void PhysicsWorld::vehicle_teleport(glm::vec3 position, float yaw) {
+void PhysicsWorld::vehicle_teleport(glm::vec3 position, float yaw, float roll) {
     if (!vehicle_exists()) return;
     vehicle_->prev_valid = false;
+    const JPH::Quat jq = JPH::Quat::sRotation(JPH::Vec3::sAxisY(), yaw) * JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), roll);
+    if (vehicle_->cage) {
+        vehicle_->cage->teleport(glm::translate(glm::mat4(1.0f), position) * glm::rotate(glm::mat4(1.0f), yaw, glm::vec3(0.0f, 1.0f, 0.0f)) * glm::rotate(glm::mat4(1.0f), roll, glm::vec3(0.0f, 0.0f, 1.0f)));
+        impl_->system.GetBodyInterface().SetPositionAndRotation(vehicle_->body, JPH::RVec3(position.x, position.y, position.z), jq, JPH::EActivation::Activate);
+        return;
+    }
     JPH::BodyInterface& bi = impl_->system.GetBodyInterface();
-    bi.SetPositionAndRotation(vehicle_->body, JPH::RVec3(position.x, position.y, position.z),
-                              JPH::Quat::sRotation(JPH::Vec3::sAxisY(), yaw), JPH::EActivation::Activate);
+    bi.SetPositionAndRotation(vehicle_->body, JPH::RVec3(position.x, position.y, position.z), jq, JPH::EActivation::Activate);
     bi.SetLinearAndAngularVelocity(vehicle_->body, JPH::Vec3::sZero(), JPH::Vec3::sZero());
 }
 
 void PhysicsWorld::vehicle_shift(glm::vec3 delta) {
     if (!vehicle_exists()) return;
     vehicle_->prev_valid = false;
+    if (vehicle_->cage) vehicle_->cage->shift(delta);
     JPH::BodyInterface& bi = impl_->system.GetBodyInterface();
     const JPH::RVec3 p = bi.GetPosition(vehicle_->body);
     bi.SetPosition(vehicle_->body, p + JPH::RVec3(delta.x, delta.y, delta.z), JPH::EActivation::DontActivate);
 }
 
 void PhysicsWorld::vehicle_burnout(bool on) {
+    if (vehicle_exists() && vehicle_->cage) { vehicle_->cage->set_burnout(on); vehicle_->burnout = on; return; }
     if (!vehicle_exists() || vehicle_->burnout == on) return;
     vehicle_->burnout = on;
     // The brake input works on every wheel by its own settings' torque: the rear wheels' is
@@ -1618,6 +1838,7 @@ void PhysicsWorld::vehicle_burnout(bool on) {
 
 void PhysicsWorld::vehicle_impulse(glm::vec3 impulse, glm::vec3 at) {
     if (!vehicle_exists()) return;
+    if (vehicle_->cage) { vehicle_->cage->impulse(impulse, at); return; }
     impl_->system.GetBodyInterface().AddImpulse(vehicle_->body, JPH::Vec3(impulse.x, impulse.y, impulse.z), JPH::RVec3(at.x, at.y, at.z));
 }
 
@@ -1721,4 +1942,128 @@ void PhysicsWorld::vehicle_set_cars(const CarBody* cars, size_t count, float dt)
     }
 }
 
+void PhysicsWorld::vehicle_angular_impulse(glm::vec3 impulse) {
+    if (!vehicle_exists()) return;
+    if (vehicle_->cage) { vehicle_->cage->angular_impulse(impulse); return; }
+    impl_->system.GetBodyInterface().AddAngularImpulse(vehicle_->body, JPH::Vec3(impulse.x, impulse.y, impulse.z));
+}
+
+void PhysicsWorld::vehicle_set_surface(const float grip[4], const float drag[4]) {
+    if (!vehicle_) return;
+    for (int w = 0; w < 4; ++w) { vehicle_->surf_grip[w] = std::clamp(grip[w], 0.05f, 2.0f); vehicle_->surf_drag[w] = std::clamp(drag[w], 0.0f, 2.0f); }
+    if (vehicle_->cage) vehicle_->cage->set_surface(grip, drag);
+}
+
+void PhysicsWorld::vehicle_take_contacts(std::vector<VehicleContact>& out) {
+    out.clear();
+    if (!vehicle_) return;
+    VehicleImpl& V = *vehicle_;
+    if (V.cage) {
+        for (const cage_car::Hit& h : V.cage->hits()) {
+            VehicleContact c; c.point = h.point; c.normal = h.normal; c.closing = h.closing; c.slide = h.slide; c.fresh = h.fresh; c.other_car = h.other;
+            out.push_back(c);
+        }
+        V.cage->hits().clear();
+        return;
+    }
+    std::lock_guard<std::mutex> lk(V.contacts.m);
+    out.swap(V.contacts.list);
+    for (size_t i = 0; i < out.size() && i < V.contacts.other.size(); ++i)
+        for (const auto& kv : V.cars) if (kv.second.id == V.contacts.other[i]) { out[i].other_car = kv.first + 1u; break; }
+    V.contacts.other.clear();
+    V.contacts.list.clear();
+}
+
 } // namespace vibe
+
+namespace vibe {
+
+void PhysicsWorld::vehicle_set_cage_shape(const std::vector<float>& rest, const std::vector<glm::vec3>& local) {
+    if (vehicle_ && vehicle_->cage) vehicle_->cage->set_shape(rest, local);
+}
+
+bool PhysicsWorld::vehicle_is_cage() const { return vehicle_ && vehicle_->cage; }
+
+double PhysicsWorld::vehicle_take_cage_ms() {
+    if (!vehicle_) return 0.0;
+    const double t = vehicle_->cage_ms;
+    vehicle_->cage_ms = 0.0;
+    return t;
+}
+
+bool PhysicsWorld::vehicle_cage_nodes(std::vector<glm::vec3>& out) const {
+    out.clear();
+    if (!vehicle_ || !vehicle_->cage) return false;
+    out = vehicle_->cage->nodes_world();
+    return true;
+}
+
+}  // namespace vibe
+
+namespace vibe {
+
+// One of step()'s pieces for the cage-driven car: its own substeps, then Jolt's body for it moved to
+// where it is (asleep: put there, not moved, so it does not wake what lies on it).
+void PhysicsWorld::cage_step(float dt) {
+    if (!vehicle_ || !vehicle_->cage || vehicle_->body.IsInvalid()) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    VehicleImpl::CageWorld w; w.impl = impl_.get(); w.v = vehicle_.get(); w.dt = dt;
+    vehicle_->cage->step(dt, w);
+    const glm::mat4 P = vehicle_->cage->pose();
+    const glm::quat q = glm::normalize(glm::quat_cast(glm::mat3(P)));
+    JPH::BodyInterface& bi = impl_->system.GetBodyInterface();
+    if (vehicle_->cage->asleep()) bi.SetPositionAndRotation(vehicle_->body, JPH::RVec3(P[3].x, P[3].y, P[3].z), JPH::Quat(q.x, q.y, q.z, q.w), JPH::EActivation::DontActivate);
+    else bi.MoveKinematic(vehicle_->body, JPH::RVec3(P[3].x, P[3].y, P[3].z), JPH::Quat(q.x, q.y, q.z, q.w), dt);
+    vehicle_->cage_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (static const bool lg = std::getenv("VIBE_LOG_CAGE") != nullptr; lg) {
+        static int n = 0;
+        if (++n % 120 == 0) {
+            const auto& C = *vehicle_->cage;
+            log::infof("[cage] v (%.2f %.2f %.2f) body contacts %zu loads %.0f %.0f %.0f %.0f spins %.1f %.1f %.1f %.1f asleep %d com (%.2f %.2f %.2f) in fwd %.2f brake %.2f hand %.2f drive %.0f burnout %d resets %d",
+                       C.velocity().x, C.velocity().y, C.velocity().z, C.body_contacts(), C.wheel(0).load, C.wheel(1).load, C.wheel(2).load, C.wheel(3).load,
+                       C.wheel(0).spin, C.wheel(1).spin, C.wheel(2).spin, C.wheel(3).spin, int(C.asleep()), C.com().x, C.com().y, C.com().z, C.debug_input().x, C.debug_input().y, C.debug_input().z, C.debug_input().w, int(vehicle_->burnout), C.resets());
+        }
+    }
+}
+
+}  // namespace vibe
+
+namespace vibe {
+
+bool PhysicsWorld::vehicle_take_cage_bent(std::vector<glm::vec3>& local, std::vector<float>& rest) {
+    if (!vehicle_ || !vehicle_->cage) return false;
+    return vehicle_->cage->take_bent(local, rest);
+}
+
+}  // namespace vibe
+
+namespace vibe {
+
+bool PhysicsWorld::vehicle_take_cage_overload(std::vector<float>& per_point, std::vector<glm::vec3>& local) {
+    if (!vehicle_ || !vehicle_->cage) return false;
+    return vehicle_->cage->take_overload(per_point, local);
+}
+
+}  // namespace vibe
+
+namespace vibe {
+
+void PhysicsWorld::vehicle_local_impulse(glm::vec3 impulse, glm::vec3 at, float radius) {
+    if (!vehicle_exists()) return;
+    if (vehicle_->cage) { vehicle_->cage->local_impulse(impulse, at, radius); return; }
+    vehicle_impulse(impulse, at);
+}
+
+}  // namespace vibe
+
+namespace vibe {
+
+void PhysicsWorld::vehicle_cage_morph(const std::vector<glm::vec3>& local, float seconds) {
+    if (vehicle_ && vehicle_->cage) vehicle_->cage->morph_to(local, seconds);
+}
+
+void PhysicsWorld::vehicle_wheel_off(int w, bool off) {
+    if (vehicle_ && vehicle_->cage) vehicle_->cage->wheel_off(w, off);
+}
+
+}  // namespace vibe

@@ -9,6 +9,8 @@
 #include "engine/vk_engine/state/clouds.h"
 #include "engine/vk_engine/state/cluster_draw.h"
 #include "engine/vk_engine/state/car_traffic.h"
+#include "engine/vk_engine/state/car_damage.h"
+#include "engine/vk_engine/state/car_entry.h"
 #include "engine/vk_engine/state/clutter_shadow.h"
 #include "engine/vk_engine/state/compose.h"
 #include "engine/vk_engine/state/post_fx.h"
@@ -50,6 +52,8 @@ void VulkanEngine::alloc_private_state() {
     cl_ = new ClusterDrawState();
     clutter_ = new ClutterShadowState();
     cars_x_ = new CarTrafficState();
+    cdmg_ = new CarDamageState();
+    centry_ = new CarEntryState();
     compose_ = new ComposeState();
     pfx_ = new PostFxState();
     dlss_ = new DlssState();
@@ -88,6 +92,8 @@ void VulkanEngine::free_private_state() {
     delete cl_; cl_ = nullptr;
     delete clutter_; clutter_ = nullptr;
     delete cars_x_; cars_x_ = nullptr;
+    delete cdmg_; cdmg_ = nullptr;
+    delete centry_; centry_ = nullptr;
     delete compose_; compose_ = nullptr;
     delete pfx_; pfx_ = nullptr;
     delete dlss_; dlss_ = nullptr;

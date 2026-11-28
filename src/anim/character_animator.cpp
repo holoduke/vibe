@@ -312,6 +312,7 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
     arms(in);
     rt.local_to_model(*ctx_, pose_, model_);
     }
+    rest_layer(in);                       // (forearms on a counter in front: hold_layer.cpp)
     hold_layer(in, dt);                   // (hands on what is carried: hold_layer.cpp)
 
     // A pose that is not finite is never handed on: the last good one stands in, and it is counted.

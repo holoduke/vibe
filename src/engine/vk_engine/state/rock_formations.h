@@ -46,6 +46,8 @@ struct VulkanEngine::RockfState {
     // generation as last seen (a change: that formation was given back or replaced).
     rockf::Env env;
     bool env_ok = false;
+    // the keep-out (roads, station, castle, airfield, ...) given the boxes to keep clear of
+    std::function<bool(float, float, float, const std::vector<collision::AABB>&)> keep_out;
     std::vector<rockf::Inst> all;
     std::vector<uint32_t> slot_gen;
     bool all_dirty = true, force_draw = false;

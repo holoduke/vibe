@@ -1,0 +1,52 @@
+#pragma once
+// THE KINDS OF CAR (2026-11-27): one list for the NPC engine (which kind a driver drives, how
+// fast, how long it is) and for the renderer (which model it is shown with, jeep.cpp). A car's
+// `look` byte carries both its kind and its paint: kind = look % kCarKinds, paint = (look /
+// kCarKinds) % 10. The order is the wire's (an agent's look, NpcCarTaken::kind): adding a kind
+// at the end changes the meaning of every look, so it is a protocol change (net_state.h).
+#include <cstdint>
+
+namespace vibe::npc {
+
+enum CarKind : uint8_t {
+    kSportsCar = 0, kSaloon = 1, kPickup = 2, kHatchback = 3, kEstate = 4, kSuv = 5, kVan = 6, kRoadster = 7, kTruck = 8,
+    kCarKinds = 9
+};
+
+struct CarKindInfo {
+    const char* dir;       // assets/<dir>: the model (jeep.cpp init_jeep)
+    uint8_t     share;     // how many in a hundred of the traffic drive one (make_driver)
+    float       v_max;     // the most its driver wants, as a share of the common pace (1 = no limit below the class's)
+    float       accel;     // the most it speeds up by, m/s2 (the class's own if lower)
+    float       half_l;    // half its length and width on the ground (the traffic's gaps, a walker's way round it);
+                           // never under the 2.35 x 1.02 every car had before: the traffic's margins were tuned on it
+    float       half_w;    // (the traffic keeps every car at 1.02: its passing rules were tuned on it, and a wider
+                           //  outline for the truck (1.22) let a car pull in beside it - the half-hour test, 2026-11-27)
+    bool        station;   // it may turn into the service station (fits a pump lane and a bay)
+};
+
+// (shares add up to 100; the van and the truck are slow, the truck too long for the station)
+inline constexpr CarKindInfo kCarKind[kCarKinds] = {
+    { "sportscar", 7,  9.0f,  9.0f, 2.35f, 1.02f, true  },
+    { "saloon",    16, 9.0f,  9.0f, 2.45f, 1.02f, true  },
+    { "pickup",    10, 1.05f, 9.0f, 2.70f, 1.02f, true  },
+    { "hatchback", 18, 9.0f,  9.0f, 2.35f, 1.02f, true  },
+    { "estate",    14, 9.0f,  9.0f, 2.45f, 1.02f, true  },
+    { "suv",       15, 9.0f,  9.0f, 2.40f, 1.02f, true  },
+    { "van",       10, 0.88f, 1.5f,  2.70f, 1.02f, true  },
+    { "roadster",  4,  9.0f,  9.0f, 2.35f, 1.02f, true  },
+    { "truck",     6,  0.76f, 1.1f,  3.15f, 1.02f, false },
+};
+
+inline int car_kind(uint8_t look) { return int(look % kCarKinds); }
+inline int car_paint(uint8_t look) { return int(look / kCarKinds) % 10; }
+// A look of that kind keeping (as far as it can) the paint of `look`.
+inline uint8_t car_look(int kind, uint8_t look) { return uint8_t((int(look) / kCarKinds % 28) * kCarKinds + kind); }
+// A kind for a random number 0..1, by the shares above.
+inline int car_kind_pick(float u) {
+    int acc = 0;
+    for (int k = 0; k < kCarKinds; ++k) { acc += kCarKind[k].share; if (u * 100.0f < float(acc)) return k; }
+    return kSaloon;
+}
+
+}  // namespace vibe::npc

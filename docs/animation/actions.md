@@ -174,3 +174,6 @@ one's is - the hands have to be solved to the real thing anyway.
   place by half the act (the item is there from then on / until then), the body bent down to a low
   place through `crouch`, the head on the place. No clip plays meanwhile (the motion-matched stand).
 - Not checked in motion; nothing of it measured. `VIBE_NPC_NO_CARRY=1`: nobody carries anything.
+
+## Getting in and out of a car, the player (2026-11-27)
+The player's own sequence (docs/ARCHITECTURE.md "Getting in and out of a car") plays `car_enter` / `car_exit` warped to the real seat (mirrored for the right door) between procedural parts: the walk (motion matching), the hands on the handle, the door's pull, the roof edge or the grab handle (the hold layer), the shut and the slide in the seat pose. No new clips were generated: with the owner's game running 10.9 of the 16 GB of video memory were in use, the generator needs 11 - 13. Clips that would make it better, when the generator can run: `car_open_door` (a hand pulls a door open while stepping back), `car_enter_low` (drops into a low seat), `car_enter_high` (steps up, a hand above), `car_lean_out` (a passenger leaning out of a window with a rifle).

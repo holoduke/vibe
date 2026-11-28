@@ -483,6 +483,9 @@ void VulkanEngine::run(const RunOptions& opts) {
     }
 
     while (!window_->should_close()) {
+        // (the whole iteration is inside the try below - the resize, the upkeep and ImGui threw past
+        //  it before: out of run() with no fault dump and no exit watchdog)
+        try {
         { CPU_SCOPE("poll-events"); window_->poll_events(); }
         in_frame_ = false;
         if (resize_requested_) { recreate_swapchain(); tr_lowres_recreate_pending_ = false; }      // (rebuilds the low-resolution terrain targets too)
@@ -699,7 +702,7 @@ void VulkanEngine::run(const RunOptions& opts) {
         // unwinding through the engine's deeper destructors. We log the type
         // and break the loop; shutdown() then sees device_lost_ and skips the
         // vkDeviceWaitIdle that would otherwise stall on the dead GPU.
-        try {
+        {
             // SwapChain-proxy teardown gate — runs BEFORE acquire so we
             // don't leak a swapchain semaphore. When the user toggles
             // FSR off (or FG turns off), the SDK's proxied present
@@ -709,21 +712,65 @@ void VulkanEngine::run(const RunOptions& opts) {
             // here, then `continue` the loop without touching the
             // half-prepared frame state.
             {
-                const bool fg_should_run = rt_.fsr2_enabled && rt_.fg_enabled &&
-                                           !fsr3_->fg_fatal && !fg_runtime_disabled_ &&
-                                           rt_.fsr_backend == 1;
-                if (!fg_should_run && fsr3_->swapchain_active) {
+                // VIBE_TEST_FG_TEARDOWN="<off_frame>[:<on_frame>]": the frame-generation switch
+                // turned off at that frame as the menu does (full proxy teardown to a plain
+                // swapchain), and on again at on_frame (proxy created again).
+                {
+                    static const char* td = std::getenv("VIBE_TEST_FG_TEARDOWN");
+                    static int td_off = -1, td_on = -1;
+                    static bool parsed = false;
+                    if (td && !parsed) { parsed = true; std::sscanf(td, "%d:%d", &td_off, &td_on); }
+                    if (td && td_off >= 0 && uint64_t(td_off) == uint64_t(frame_number_) && rt_.fg_enabled) {
+                        log::infof("[fsr3 test] frame %d: frame generation switched off (full teardown)", td_off);
+                        rt_.fg_enabled = false;
+                    }
+                    if (td && td_on >= 0 && uint64_t(td_on) == uint64_t(frame_number_) && !rt_.fg_enabled) {
+                        log::infof("[fsr3 test] frame %d: frame generation switched on again", td_on);
+                        rt_.fg_enabled = true;
+                    }
+                }
+                // The proxy swapchain is wanted while FSR 3 + the frame-generation switch are on.
+                // NOT tied to the frame-time auto-off (fg_runtime_disabled_): that only switches
+                // generation off in the FG configure call and keeps the proxy (frame.cpp).
+                const bool proxy_wanted = rt_.fsr2_enabled && rt_.fg_enabled &&
+                                          !fsr3_->fg_fatal && rt_.fsr_backend == 1;
+                const bool fg_should_run = proxy_wanted && !fg_runtime_disabled_;
+                // A plain swapchain build after a teardown failed earlier: try again (the surface
+                // may still have been held for a moment), give up only after the deadline.
+                static double plain_retry_at = 0.0;          // (one try every 0.1 s, not one a loop pass)
+                if (fsr3_->plain_rebuild_pending && glfwGetTime() < plain_retry_at) continue;
+                if (fsr3_->plain_rebuild_pending) {
+                    plain_retry_at = glfwGetTime() + 0.1;
+                    try {
+                        init_swapchain();
+                        fsr3_->plain_rebuild_pending = false;
+                        log::info("[fsr3 sc] plain swapchain rebuilt on retry");
+                    } catch (const std::exception& e) {
+                        if (glfwGetTime() > fsr3_->plain_rebuild_deadline) {
+                            log::errorf("[fsr3 sc] plain swapchain still cannot be built: %s", e.what());
+                            throw;
+                        }
+                    }
+                    continue;
+                }
+                if (!proxy_wanted && fsr3_->swapchain_active) {
+                    // Full teardown, in the order the SDK documents: generation off, FG context
+                    // destroyed, swapchain context destroyed, then the proxy swapchain itself
+                    // (pOutDestroySwapchainFFXAPI - waits for its presents, stops its presenter
+                    // thread, destroys the real swapchain and so frees the surface), queue idle,
+                    // and only then a plain swapchain.
                     log::info("[fsr3 sc] FG/FSR turned off — tearing proxy down + restoring plain swapchain");
                     vkDeviceWaitIdle(device_);
+                    destroy_fsr3_fg();
                     destroy_fsr3_swapchain();
-                    for (auto v : swapchain_views_) vkDestroyImageView(device_, v, nullptr);
-                    swapchain_views_.clear();
-                    swapchain_images_.clear();
-                    for (auto s : render_semaphores_) {
-                        if (s) vkDestroySemaphore(device_, s, nullptr);
+                    release_swapchain_views();
+                    try {
+                        init_swapchain();
+                    } catch (const std::exception& e) {
+                        log::warnf("[fsr3 sc] plain swapchain after teardown failed (%s) - retrying", e.what());
+                        fsr3_->plain_rebuild_pending  = true;
+                        fsr3_->plain_rebuild_deadline = glfwGetTime() + 10.0;
                     }
-                    render_semaphores_.clear();
-                    init_swapchain();
                     continue;   // re-enter loop with fresh swapchain
                 }
                 // Deferred from draw(): create the FG SwapChain proxy between
@@ -845,6 +892,7 @@ void VulkanEngine::run(const RunOptions& opts) {
                 log::info("screenshot captured, exiting loop");
                 break;
             }
+        }       // (the frame body)
         } catch (const std::exception& e) {
             // typeid().name() is rdata-stored — safe even if e.what()'s heap
             // string has been freed by unwind.
@@ -852,7 +900,10 @@ void VulkanEngine::run(const RunOptions& opts) {
                         "marking device_lost and exiting loop",
                         typeid(e).name());
             log::errorf("[run] what: %s", e.what());       // (the exception object lives until the end of this handler)
-            device_lost_ = true;
+            // Lost only if the device says so: an ordinary error (out of memory, a failed swapchain
+            // build) used to count as lost too, and shutdown then skipped its wait and freed what
+            // the frames still in flight were using.
+            device_lost_ = device_ && vkDeviceWaitIdle(device_) == VK_ERROR_DEVICE_LOST;
             // The device handle is still valid here (spec allows
             // vkGetDeviceFaultInfoEXT after device-lost) — grab the GPU
             // fault info NOW, before shutdown tears the device down.
@@ -894,6 +945,8 @@ void VulkanEngine::run(const RunOptions& opts) {
 void VulkanEngine::shutdown() {
     if (!initialized_) return;
     vkpipe::cancel_queued_builds();   // (large shader builds still waiting their turn: not started)
+    g_exit_stage.store("destroy_terrain: waiting for the running shader builds");      // (the exit watchdog lets a stage named destroy_terrain take its time)
+    vkpipe::wait_running_builds();
     // If run() flagged the device as lost, skip vkDeviceWaitIdle — waiting on
     // a hung GPU just stalls shutdown for seconds before returning DEVICE_LOST
     // anyway. Subsequent vkDestroy* calls accept a "device_lost" device.
@@ -929,6 +982,7 @@ void VulkanEngine::shutdown() {
     guarded("destroy_fsr2",   [&]{ destroy_fsr2(); });
     guarded("destroy_dlss",   [&]{ destroy_dlss(); });   // while the allocator still exists
     guarded("dlssg_hudless",  [&]{ dlssg_destroy_hudless(); });
+    guarded("async_uploads",  [&]{ gpu_async_reap(device_, !device_lost_); });   // (staging and scratch of uploads not yet reaped: mesh.h)
     guarded("retired_buffers", [&]{
         for (auto& c : pending_craters_) { retire_buffer(c.stage, c.stage_alloc); retire_buffer(c.mask_stage, c.mask_alloc); }
         pending_craters_.clear();

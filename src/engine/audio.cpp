@@ -93,6 +93,7 @@ inline float follow(float dt, float tau) { return 1.0f - std::exp(-dt / tau); }
 struct AudioEngine::Impl {
     ma_engine engine{};
     bool paused = false;
+    float master = 1.0f;           // (the volume asked for: a pause holds it at 0 without stopping the device)
     bool ok = false;
 
     // Clips indexed by ClipID — was unordered_map<string,Clip>, but
@@ -733,7 +734,8 @@ bool AudioEngine::voice_playing(uint32_t h) const {
 
 void AudioEngine::set_master_volume(float v) {
     if (!impl_->ok) return;
-    ma_engine_set_volume(&impl_->engine, v);
+    impl_->master = v;
+    ma_engine_set_volume(&impl_->engine, impl_->paused ? 0.0f : v);
 }
 
 } // namespace vibe
@@ -743,8 +745,9 @@ namespace vibe {
 void AudioEngine::set_paused(bool paused) {
     if (!impl_ || !impl_->ok || impl_->paused == paused) return;
     impl_->paused = paused;
-    if (paused) ma_engine_stop(&impl_->engine);
-    else        ma_engine_start(&impl_->engine);
+    // Silenced, not stopped: ma_engine_stop waits for the device thread to wind down, which held
+    // the frame that opened the pause menu for 14-17 ms.
+    ma_engine_set_volume(&impl_->engine, paused ? 0.0f : impl_->master);
 }
 
 } // namespace vibe

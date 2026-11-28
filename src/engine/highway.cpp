@@ -1,6 +1,7 @@
 #include "engine/highway.h"
 
 #include "engine/terrain.h"
+#include "engine/airfield.h"      // (the airfield's mouth on the coast road: kGateX, kGateZ)
 
 #include <glm/glm.hpp>
 
@@ -189,6 +190,7 @@ constexpr float kLaneS0 = 20000.0f;                 // its metres start here (ap
 const glm::vec2 kLaneEnd(127.0f, 334.0f);           // where it ends: the gate in the car park's east side (terrain.h kCastlePark*)
 glm::vec3 g_lane_end(0.0f), g_lane_end_dir(0.0f);
 Junction g_jn;                                       // where it leaves the highway (highway.h)
+std::vector<Junction> g_jns;                         // every junction: the lane's, the airfield's mouth (build)
 
 void build_castle_lane(float wl) {
     const glm::vec2* R = nullptr;
@@ -580,6 +582,28 @@ void build(float water_level) {
         g_junction = int(jn);
     }
     build_castle_lane(water_level);
+    // The junctions (highway.h Junction): the castle lane's, then the airfield's mouth - its access
+    // road (a model on the airfield's terrace, airfield.h) meets the coast road at the gate's z.
+    g_jns.clear();
+    if (g_jn.on) g_jns.push_back(g_jn);
+    if (!g_lines.empty() && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_AIRFIELD")) {
+        const Line& H = g_lines[0];
+        for (size_t i = 0; i + 1 < H.p.size(); ++i) {
+            const glm::vec3 a = H.p[i], b = H.p[i + 1];
+            if ((a.z - airfield::kGateZ) * (b.z - airfield::kGateZ) > 0.0f || std::abs(b.z - a.z) < 1e-4f) continue;
+            const float f = (airfield::kGateZ - a.z) / (b.z - a.z);
+            const glm::vec3 p = glm::mix(a, b, f);
+            if (p.x < airfield::kGateX || p.x > airfield::kGateX + 200.0f) continue;
+            Junction J;
+            J.on = true; J.kind = Junction::kMouth; J.line = -1;
+            J.j = glm::vec2(p.x, p.z); J.w = glm::vec2(-1.0f, 0.0f);      // (the access road runs straight west along z = kGateZ)
+            J.k = 6.0f / kPaved;                                           // (12 m of asphalt: two lanes)
+            J.stop_side = -1.0f;                                           // (the half that drives east, up to the highway: v < 0)
+            for (float& h : J.hs) h = p.y;
+            g_jns.push_back(J);
+            break;
+        }
+    }
     for (uint32_t li = 0; li < g_lines.size(); ++li) index_line(li);
     // Bridges: where the line runs well above the natural ground AND that ground is under
     // water somewhere in the run - a river's mouth, a cove. (A dry dip stays an embankment.)
@@ -624,13 +648,13 @@ bool nearest_but(float x, float z, float reach, float& d, float& h, float& s, in
     return true;
 }
 // Metres from the nearest centre line that is not the junction's side road (64 when none is near).
-float jn_main_dist(float x, float z) {
+float jn_main_dist(float x, float z, const Junction& J) {
     float d, h, s; int li = 0;
-    return nearest_but(x, z, kFieldMaxD, d, h, s, li, g_jn.line) ? std::abs(d) * g_lines[size_t(li)].k : kFieldMaxD;
+    return nearest_but(x, z, kFieldMaxD, d, h, s, li, J.kind == Junction::kLane ? J.line : -1) ? std::abs(d) * g_lines[size_t(li)].k : kFieldMaxD;
 }
-glm::vec2 jn_uv(float x, float z) {
-    const glm::vec2 r = glm::vec2(x, z) - g_jn.j;
-    return glm::vec2(glm::dot(r, g_jn.w), glm::dot(r, glm::vec2(-g_jn.w.y, g_jn.w.x)));
+glm::vec2 jn_uv(float x, float z, const Junction& J) {
+    const glm::vec2 r = glm::vec2(x, z) - J.j;
+    return glm::vec2(glm::dot(r, J.w), glm::dot(r, glm::vec2(-J.w.y, J.w.x)));
 }
 }  // namespace
 
@@ -638,12 +662,13 @@ bool nearest(float x, float z, float reach, float& d, float& h, float& s) { int 
 bool nearest(float x, float z, float reach, float& d, float& h, float& s, int& line) { return nearest_but(x, z, reach, d, h, s, line, -1); }
 
 const Junction& junction() { return g_jn; }
+const std::vector<Junction>& junctions() { return g_jns; }
 
 // (terrain_rm_noise_road.glsl rm_jn_lane_h - keep in step.) The lane's line is a Catmull-Rom
 // curve through its 8 m points, cut into four straight pieces a span (build_castle_lane): the
 // same pieces here, so this is the line's own height to the last digit.
-float junction_lane_h(float u) {
-    const Junction& J = g_jn;
+float junction_lane_h(const Junction& J, float u) {
+    if (J.kind == Junction::kMouth) return J.hs[0];
     u = std::clamp(u, 0.0f, 47.999f);
     const int i = int(u / 8.0f);
     auto cr = [](float p0, float p1, float p2, float p3, float t) {
@@ -664,22 +689,23 @@ float junction_lane_h(float u) {
 }
 
 // (terrain_rm_noise_road.glsl rm_jn_ad - keep in step.)
-float junction_ad(float u, float v, float xh) {
-    const float a = xh - kPaved, b = u > 0.0f ? std::abs(v) - kPaved * g_jn.k : 1e3f, r = kJnFlare;
+float junction_ad(const Junction& J, float u, float v, float xh) {
+    const float a = xh - kPaved, b = u > 0.0f ? std::abs(v) - kPaved * J.k : 1e3f, r = kJnFlare;
     // (the two pavings' union with the corner between them rounded to r)
     const float sd = std::max(r, std::min(a, b)) - glm::length(glm::max(glm::vec2(r - a, r - b), glm::vec2(0.0f)));
     // (in the lane's measure where it is the lane's edge, in the highway's by the highway)
     const float lw = sstep(kPaved, kPaved + 4.0f, xh) * (1.0f - sstep(8.0f, 12.0f, std::abs(v)));
-    return kPaved + sd / glm::mix(1.0f, g_jn.k, lw);
+    return kPaved + sd / glm::mix(1.0f, J.k, lw);
 }
 
 float distance(float x, float z) {
     float d, h, s;
     float r = nearest(x, z, kFieldMaxD, d, h, s) ? std::abs(d) : 1e9f;
     // (the junction's mouth is paved between the two roads' own asphalt)
-    if (g_jn.on) {
-        const glm::vec2 uv = jn_uv(x, z);
-        if (uv.x > 0.0f && uv.x < 16.0f && std::abs(uv.y) < 12.0f) r = std::min(r, junction_ad(uv.x, uv.y, jn_main_dist(x, z)));
+    for (const Junction& J : g_jns) {
+        const glm::vec2 uv = jn_uv(x, z, J);
+        const float ue = J.kind == Junction::kMouth ? kJnMouthU : 16.0f;
+        if (uv.x > 0.0f && uv.x < ue && std::abs(uv.y) < 12.0f) r = std::min(r, junction_ad(J, uv.x, uv.y, jn_main_dist(x, z, J)));
     }
     return r;
 }
@@ -693,7 +719,7 @@ namespace { float ground_but(float h_nat, float x, float z, int skip); }
 float ground(float h_nat, float x, float z) {
     const Junction& J = g_jn;
     if (!J.on) return ground_but(h_nat, x, z, -1);
-    const glm::vec2 uv = jn_uv(x, z);
+    const glm::vec2 uv = jn_uv(x, z, J);
     const float u = uv.x, av = std::abs(uv.y);
     if (!(u > kJnU0 && u < kJnU1 && av < kJnV)) return ground_but(h_nat, x, z, -1);
     // At the junction (highway.h Junction; terrain_rm_noise_road.glsl rm_jn_ground - keep in
@@ -705,8 +731,8 @@ float ground(float h_nat, float x, float z) {
     // ... then the lane laid over it: nothing of it inside the highway's asphalt, all of it 8 m on.
     const float adl = av / J.k;
     if (u > 0.0f && adl < kBlend) {
-        const float m = u > 20.0f ? 1.0f : sstep(kPaved, kPaved + 8.0f, jn_main_dist(x, z));
-        res = glm::mix(hh, junction_lane_h(u) - cross_fall(adl), (1.0f - sstep(kVerge, kBlend, adl)) * m);
+        const float m = u > 20.0f ? 1.0f : sstep(kPaved, kPaved + 8.0f, jn_main_dist(x, z, J));
+        res = glm::mix(hh, junction_lane_h(J, u) - cross_fall(adl), (1.0f - sstep(kVerge, kBlend, adl)) * m);
     }
     // (and back to the field's lane)
     if (u > 41.0f) res = glm::mix(res, ground_but(h_nat, x, z, -1), std::min((u - 41.0f) / 5.0f, 1.0f));
@@ -766,7 +792,7 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
     A.assign(size_t(N) * N * 4, 0);
     B.assign(size_t(N) * N * 4, 255);
     bbox = glm::vec4(0.0f);
-    if (jn) for (int i = 0; i < 4; ++i) jn[i] = glm::vec4(0.0f);
+    if (jn) for (int i = 0; i < 4 * kJnMax; ++i) jn[i] = glm::vec4(0.0f);
     if (!ready() || g_lines.empty()) return false;
     // The junction in the coordinates the field is laid out in (highway.h Junction).
     glm::vec2 cj = g_jn.j, cw = g_jn.w;
@@ -827,11 +853,21 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
     }
     if (!any) return false;
     const float s_ref = std::round(s_near / 12.0f) * 12.0f;               // (a whole number of dash periods: the pattern keeps its place)
-    if (jn && g_jn.on) {
-        jn[0] = glm::vec4(cj, cw);
-        jn[1] = glm::vec4(1.0f, g_jn.k, g_jn.s0 - s_ref, 0.0f);            // (.z: the lane's metres at J, as the field counts them)
-        jn[2] = glm::vec4(g_jn.hs[0], g_jn.hs[1], g_jn.hs[2], g_jn.hs[3]);
-        jn[3] = glm::vec4(g_jn.hs[4], g_jn.hs[5], g_jn.hs[6], g_jn.hs[7]);
+    // The records (highway.h Junction; scene_ubo.glsl hw_jn): [0] J and the way out, [1] kind, width,
+    // the side road's metres at J as the field counts them, the stop line's side; [2], [3] its heights.
+    for (size_t r = 0; jn && r < g_jns.size() && r < size_t(kJnMax); ++r) {
+        const Junction& J = g_jns[r];
+        glm::vec2 rj = J.j, rw = J.w;
+        if (ring.on) {
+            const glm::dmat2 Ji = glm::inverse(ring.J);
+            const glm::dvec2 c = ring.wp0 + Ji * (glm::dvec2(rj) - ring.h0), w = Ji * glm::dvec2(rw);
+            rj = glm::vec2(c); rw = glm::normalize(glm::vec2(w));
+        }
+        glm::vec4* o = jn + 4 * r;
+        o[0] = glm::vec4(rj, rw);
+        o[1] = glm::vec4(float(J.kind), J.k, J.kind == Junction::kLane ? J.s0 - s_ref : 0.0f, J.stop_side);
+        o[2] = glm::vec4(J.hs[0], J.hs[1], J.hs[2], J.hs[3]);
+        o[3] = glm::vec4(J.hs[4], J.hs[5], J.hs[6], J.hs[7]);
     }
     for (int j = 0; j < N; ++j)
         for (int i = 0; i < N; ++i) {

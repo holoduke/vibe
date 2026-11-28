@@ -94,6 +94,15 @@ void main() {
         vec3  corec = (vTint.g < 0.1) ? vec3(1.0, 0.35, 0.25) : vec3(1.0, 0.95, 1.0);
         vec3  c = vTint * (halo * 1.4) + corec * core * 3.2;
         outColor = vec4(c * vUv.x * inten, 0.0);
+    } else if (kind == 9) {
+        // A jet's afterburner (airfield.cpp airfield_jet_fx): a soft-edged translucent body with a
+        // thin bright core, additive; capped so the glare pass takes only a little of it (the plain
+        // glow beam's x3.2 core made a round ball of the whole plume).
+        float v = vUv.y;
+        float body = exp(-v * v * 3.2) * (1.0 - smoothstep(0.75, 1.0, abs(v)));
+        float core = exp(-v * v * 28.0);
+        vec3  c = vTint * body * 0.85 + mix(vTint, vec3(1.0, 0.95, 0.9), 0.55) * core * 0.75;
+        outColor = vec4(min(c * vUv.x * inten, vec3(2.0)), 0.0);
     } else if (kind == 6) {
         // Tyre mark (jeep.cpp): rubber laid on the road - a dark band lying on the ground,
         // soft at its edges, streaked along its length. uv = (strength, across).
@@ -149,14 +158,47 @@ void main() {
     } else if (kind == 7) {
         // Blood (npc_world.cpp; uv in [-1,1]^2): a drop, a stain on the ground or a thin red
         // mist - a soft disc with a ragged edge. vTint = (alpha, brightness, seed).
+        vec3 sun = scene.sun_color.rgb * scene.sun_color.a;
+        if (vTint.y >= 2.0) {
+            // A STAIN (2026-11-28, "more realistic blood spatters"): the quad is drawn out along the
+            // way the drop was going (fx.cpp: y = 2 + that stretch). A slanting drop leaves a
+            // teardrop - the round body where it struck, a tail that tapers the way it went (+u) -
+            // and droplets thrown round it; a straight one a round splash with a crown of droplets.
+            // Its edge is darker (the blood dries there first); fresh it is red and wet, drying to a
+            // dark brown over a minute and a half (z's fraction).
+            float stretch = vTint.y - 2.0, seed = floor(vTint.z), dry = fract(vTint.z);
+            vec2  p = vUv;
+            float tail_k = smoothstep(1.3, 2.6, stretch);
+            float n = vnoise(vec3(p * 3.1, seed)) * 0.6 + vnoise(vec3(p * 8.3, seed + 3.0)) * 0.4;
+            vec2  q = p - vec2(-0.28 * tail_k, 0.0);
+            float br = length(q) / 0.6 + (n - 0.5) * 0.35;                  // (the body: 1 at its edge)
+            float body = 1.0 - smoothstep(0.85, 1.0, br);
+            float w = 0.30 * clamp(1.0 - (p.x + 0.05) / 0.95, 0.0, 1.0) * tail_k;
+            float tail = p.x > -0.1 ? 1.0 - smoothstep(w * 0.75, w, abs(p.y + (n - 0.5) * 0.06)) : 0.0;
+            // the droplets: in a 6 x 6 grid over the quad, one in a cell now and then, outside the body
+            vec2  gc = floor((p * 0.5 + 0.5) * 6.0);
+            float hh = fract(sin(dot(gc + seed, vec2(12.9898, 78.233))) * 43758.5453);
+            vec2  cc = (gc + 0.25 + 0.5 * vec2(fract(hh * 7.1), fract(hh * 13.7))) / 6.0 * 2.0 - 1.0;
+            float sr = 0.025 + 0.05 * fract(hh * 31.3);
+            float sat = (hh < 0.30 && br > 1.05) ? 1.0 - smoothstep(sr * 0.7, sr, length(p - cc)) : 0.0;
+            float m = max(max(body, tail), sat);
+            if (m < 0.01) discard;
+            float rim = smoothstep(0.65, 0.95, br) * body;
+            vec3 fresh = vec3(0.40, 0.012, 0.010), dried = vec3(0.12, 0.025, 0.018);
+            vec3 alb = mix(fresh, dried, smoothstep(0.0, 1.0, dry)) * (1.0 - 0.35 * rim) * (0.85 + 0.3 * n);
+            vec3 lit = alb * (sun * 0.55 + scene.sky_color.rgb * 0.45 + 0.03);
+            lit += sun * 0.06 * (1.0 - dry) * (1.0 - rim) * body;           // (wet: a little sheen while fresh)
+            float a = clamp(vTint.x * m * inten, 0.0, 1.0);
+            outColor = vec4(lit * a, a);
+        } else {
         float r2 = dot(vUv, vUv);
         if (r2 > 1.0) discard;
         float n = vnoise(vec3(vUv * 2.3, vTint.z)) * 0.6 + vnoise(vec3(vUv * 6.1, vTint.z + 3.0)) * 0.4;
         float a = vTint.x * (1.0 - smoothstep(0.30, 1.0, r2 + (n - 0.5) * 0.7));
-        vec3 sun = scene.sun_color.rgb * scene.sun_color.a;
         vec3 lit = vec3(0.34, 0.008, 0.006) * (sun * 0.55 + scene.sky_color.rgb * 0.45 + 0.03) * vTint.y;
         a = clamp(a * inten, 0.0, 1.0);
         outColor = vec4(lit * a, a);
+        }
     } else if (kind == 3) {
         // Cloth flag: flat normal from screen derivatives, two-sided
         // Lambert + sun shining THROUGH the cloth when back-lit (thin

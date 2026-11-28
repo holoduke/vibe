@@ -221,6 +221,7 @@ void VulkanEngine::spawn_explosion(glm::vec3 pos, float size, bool ground) {
     // Big ground blasts (bombs, crashes, falling wreckage) shred the forest.
     if (ground && size >= 0.7f) blast_vegetation(pos, 7.5f * size);
     glass_blast(pos, 10.0f * size);          // the windows near it (glass.cpp)
+    car_glass_blast(pos, 6.0f * size);       // ... and the cars' (car_damage.cpp)
     // Craters cost a ~12 ms hitch each (height textures, physics, GPU
     // drain): only where they can be seen - not for every far-off bomb.
     if (ground && size >= 0.9f && glm::distance(pos, player_.eye_position()) < 380.0f) make_crater(pos, size);
@@ -622,9 +623,9 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
 
     // ---- Build ribbons, grouped by kind ----
     // Builders persist across frames (capacity reused, no per-frame heap churn).
-    static RibbonBuilder smoke, glow, flash;
-    smoke.v.clear(); glow.v.clear(); flash.v.clear();
-    smoke.eye = glow.eye = flash.eye = eye;
+    static RibbonBuilder smoke, glow, flash, flame;      // (flame: the aircraft's afterburners - kind 9 in fx_ribbon.frag)
+    smoke.v.clear(); glow.v.clear(); flash.v.clear(); flame.v.clear();
+    smoke.eye = glow.eye = flash.eye = flame.eye = eye;
 
     // Contrails + afterburner glow.
     for (const auto& f : spacejet_->flights) {
@@ -688,13 +689,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             smoke.strip(p, w, a, glm::vec3(0.92f, 0.93f, 0.95f));
             smoke.strip(sp, sw, sa, glm::vec3(0.07f, 0.065f, 0.06f));
         }
-        if (!f.dead && !f.destroying) {   // afterburner (live engine only)
-            glm::vec3 ex = f.pos - f.fwd * (3.0f * f.scale * 0.95f);
-            float flick = 0.85f + 0.15f * std::sin(now * 53.0f + float(f.id));
-            glow.segment(ex, ex - f.fwd * (5.5f * f.scale * flick),
-                         min_w(ex, 0.55f * f.scale, 1.2f), 1.6f * flick,
-                         glm::vec3(1.0f, 0.45f, 0.15f));
-        }
+        // (the live engine's exhaust - core, afterburner plume, shock diamonds - is airfield_jet_fx's, below)
         if (!f.dead && f.destroying) {
             // Burning wreck: flames stream back along the FLIGHT PATH (was a
             // fixed 9 m streak along the nose axis, which stuck out sideways
@@ -710,6 +705,13 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
                          glm::vec3(1.0f, 0.75f, 0.35f));
         }
     }
+    // The aircraft's engines: core glow, afterburner plume with shock diamonds, dry-thrust glow, by
+    // throttle and afterburner; and touch-down tyre smoke (airfield.cpp airfield_jet_fx).
+    airfield_jet_fx([&](glm::vec3 a, glm::vec3 b, float w, float alpha, glm::vec3 tint, int kind) {
+        if (kind == 2) flame.segment(a, b, min_w(a, w, 1.0f), alpha, tint);
+        else if (kind == 1) glow.segment(a, b, min_w(a, w, 1.0f), alpha, tint);
+        else smoke.segment(a, b, min_w(a, w, 1.0f), alpha, tint);
+    }, now);
     // Break-up wreckage: dark smoke trail per piece (thickening, thinning
     // with age) and flames streaming back along the fall for burning ones.
     for (const auto& d : jet_debris_) {
@@ -1067,9 +1069,17 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         if (glm::distance(d.pos, eye) > 120.0f) continue;
         if (d.stain) {
             const glm::vec3 nrm = glm::normalize(d.vel + glm::vec3(0.0f, 1e-4f, 0.0f));
-            const glm::vec3 t1 = glm::normalize(glm::cross(nrm, std::abs(nrm.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f)));
+            // (drawn out along the way the drop was going, by how slanting it struck: 1 straight down
+            //  .. 3.5 grazing; a pool is round. The quad is half as big again: room for the droplets
+            //  thrown round it. vTint: y = 2 + the stretch, z = seed + how dry it is in the fraction)
+            const glm::vec3 tang = d.in_dir - nrm * glm::dot(d.in_dir, nrm);
+            const float slant = d.grow > 0.0f ? 0.0f : glm::length(tang);
+            const glm::vec3 t1 = slant > 0.05f ? tang / slant
+                                : glm::normalize(glm::cross(nrm, std::abs(nrm.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f)));
+            const float stretch = 1.0f + 2.5f * glm::smoothstep(0.15f, 0.95f, slant);
             const float fade = glm::clamp((d.life - d.t) / 20.0f, 0.0f, 1.0f);
-            blood.billboard(d.pos, d.size, t1, glm::cross(nrm, t1), glm::vec3(0.95f * fade, 0.55f, d.seed));
+            const float dry = glm::clamp(d.t / 90.0f, 0.0f, 0.98f);
+            blood.billboard(d.pos + nrm * 0.004f, d.size * 1.5f, t1 * stretch, glm::cross(nrm, t1), glm::vec3(0.95f * fade, 2.0f + stretch, std::floor(d.seed) + dry));
         } else {
             const bool is_mist = d.size > 0.09f;
             const float k = d.t / d.life;
@@ -1319,6 +1329,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
     auto r_smoke = put(smoke.v);
     auto r_glow  = put(glow.v);
     auto r_flash = put(flash.v);
+    auto r_flame = put(flame.v);
     auto r_cloth = put(cloth.v);
     auto r_mist  = put(mist.v);
     auto r_spray = put(spray.v);
@@ -1410,7 +1421,11 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             pc.model = gp->xf;
             pc.prev_mvp = fv.vp;
             pc.color = glm::vec4(gp->tint, 1.0f);
-            pc.grass_params = glm::vec4(glass_ ? glass_->indoor : 0.0f, 0.0f, 0.0f, 0.0f);     // (glass.frag: the eye indoors)
+            // (a car's glass seen from in or right by the car - 1 m round its glass's box: nearly
+            //  clear, no room mirrored - glass.frag "IN A CAR"; 2026-11-27. A car's roof is no shelter.)
+            const bool car = !jeep_draw_.empty() && gp >= jeep_draw_.data() && gp < jeep_draw_.data() + jeep_draw_.size();
+            const bool in_car = car && glm::all(glm::greaterThan(ge, gp->bmin - glm::vec3(1.0f))) && glm::all(glm::lessThan(ge, gp->bmax + glm::vec3(1.0f)));
+            pc.grass_params = glm::vec4(glass_ && !car ? glass_->indoor : 0.0f, in_car ? 1.0f : 0.0f, 0.0f, 0.0f);     // (glass.frag: the eye indoors / in this car)
             vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
             vkCmdBindVertexBuffers(cmd, 0, 1, &gp->mesh.vertex_buffer, &goff);
             vkCmdBindIndexBuffer(cmd, gp->mesh.index_buffer, 0, VK_INDEX_TYPE_UINT32);
@@ -1518,6 +1533,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         draw(r_wmist, 8.0f, 1.0f);
         draw(r_glow,  1.0f, 1.0f);
         draw(r_flash, 2.0f, 1.0f);
+        draw(r_flame, 9.0f, 1.0f);
     }
     // The shallow-water solver's foam particles (water_solver.cpp; its own pipeline and set - last,
     // so the scene set bound above stays for everything before).

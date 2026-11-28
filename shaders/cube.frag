@@ -350,7 +350,11 @@ void main() {
         vec3 wposr = vWorldPos;
         // Mesh normal, world -> object (inverse-transpose of rotate * scale).
         vec3 Ng = normalize(vNormal);
-        vec3 ngo = normalize(vec3(rc * Ng.x + rsn * Ng.z, Ng.y, -rsn * Ng.x + rc * Ng.z) * rscl);
+        // (a rock is tilted about its own x by vVegInfo.w - its beds dip with the region's bedding:
+        //  world_props.cpp, veg.vert; undone here into its own axes, done again for the normal below)
+        float rtl = vVegInfo.w, rtc = cos(rtl), rts = sin(rtl);
+        vec3 ngy = vec3(rc * Ng.x + rsn * Ng.z, Ng.y, -rsn * Ng.x + rc * Ng.z);
+        vec3 ngo = normalize(vec3(ngy.x, rtc * ngy.y + rts * ngy.z, -rts * ngy.y + rtc * ngy.z) * rscl);
         float cav;
         float grike = slab ? smoothstep(0.75, 0.95, ngo.y) * (1.0 - smoothstep(0.02, 0.10, fp)) : 0.0;
         vec3 no;
@@ -369,11 +373,15 @@ void main() {
             float gc;
             vec3 fine_n = rock_detail_normal(po, no, seed, fine, 0.0, max(fp * 0.7, 0.0025), gc);
             no = normalize(mix(no, fine_n, 0.35 * fine));
+            // (where the region's rock is massive it has no beds: the sculpt's banding is mostly taken
+            //  out - the mesh normal with the fine grain - rock_structure.glsl)
+            no = normalize(mix(no, fine_n, 0.6 * rs_field(wposr.xz).z));
             cav = clamp((1.0 - bk_ao) * 1.5 + max(0.5 - bk_curv, 0.0) * 1.2, 0.0, 1.0);
         } else {
             no = rock_detail_normal(po, ngo, seed, fine, grike, max(fp * 0.7, 0.0025), cav);
         }
         vec3 nl = no / rscl;
+        nl = vec3(nl.x, rtc * nl.y - rts * nl.z, rts * nl.y + rtc * nl.z);
         vec3 Nr = normalize(vec3(rc * nl.x - rsn * nl.z, nl.y, rsn * nl.x + rc * nl.z));
         // Albedo: the rock set, triplanar by the MESH normal (weights from the
         // detail normal flickered per pixel into streaky static), around a
@@ -389,8 +397,9 @@ void main() {
         if (baked) {
             // Worn edges are paler (the weathered skin is chipped off there),
             // crevices hold dirt, the shaded underside stays damp and dark.
-            float edge = smoothstep(0.56, 0.80, bk_curv);
-            alb = mix(alb, alb * 1.32 + vec3(0.025), edge * 0.6);
+            // (weaker and broken by a noise: worn lines, not ruled white stripes along every bed)
+            float edge = smoothstep(0.60, 0.85, bk_curv) * smoothstep(0.3, 0.7, rk_vnoise(po * 2.1 + seed));
+            alb = mix(alb, alb * 1.22 + vec3(0.015), edge * 0.4);
             float dirt = smoothstep(0.75, 0.35, bk_ao) * smoothstep(0.35, 0.65, rk_vnoise(po * 3.3 + seed));
             alb = mix(alb, vec3(0.085, 0.072, 0.052), dirt * 0.55);
             alb *= mix(0.80, 1.0, smoothstep(-0.5, 0.3, no.y));
@@ -400,7 +409,7 @@ void main() {
         }
         float moss = smoothstep(0.55, 0.9, Nr.y) * smoothstep(0.45, 0.75, rk_fbm(po * 2.6 - seed, 3)) * 0.55;
         alb = mix(alb, vec3(0.10, 0.17, 0.05), moss);
-        float snr = smoothstep(scene.terrain_h_high.x + 10.0, scene.terrain_h_high.z, wposr.y - clamp(Nr.z * 30.0, -16.0, 16.0)) * smoothstep(0.35, 0.75, Nr.y);
+        float snr = smoothstep(scene.terrain_h_high.x + 10.0, scene.terrain_h_high.z, wposr.y - clamp(Nr.z * 30.0, -16.0, 16.0)) * smoothstep(0.55, 0.85, Nr.y);      // (snow on what faces up only: none along the beds' edges)
         alb = mix(alb, vec3(0.88, 0.9, 0.95), clamp(snr, 0.0, 1.0));
         // Where the rock meets the ground: soil creeps up the foot (colour
         // and normal blend toward the ground) and the contact is darkened,
@@ -1145,11 +1154,28 @@ void main() {
                 }
             }
         }
+        // A DAMAGED CAR (vk_engine/car_damage.cpp; its parts are drawn with tex_params.w -2): how
+        // scratched it is here comes as the length of the vertex normal (1 clean .. 2 to the
+        // primer). Scratches run level along the panels in fine streaks; where they are deep the
+        // paint is gone to grey primer and bright bare metal, matt.
+        float car_scr = 0.0;
+        if (vTexParams.w < -1.5 && vEmissive.a < 0.5) {
+            float amount = clamp(length(vNormal) - 1.0, 0.0, 1.0);
+            if (amount > 0.01) {
+                vec3 op = vObjectPos;
+                float streak = ap_noise(vec3(op.x * 3.0, op.y * 90.0, op.z * 2.5)) * 0.65 + ap_noise(vec3(op.x * 7.0, op.y * 210.0, op.z * 6.0)) * 0.35;
+                float patchy = ap_noise(op * 6.0 + 3.7) * 0.7 + ap_noise(op * 17.0 + 1.3) * 0.3;     // (softer blotches: they read as torn metal when hard-edged)
+                car_scr = smoothstep(0.95 - amount, 1.35 - 0.8 * amount, streak * 0.75 + patchy * 0.45) * smoothstep(0.0, 0.25, amount);
+                float metal = smoothstep(0.55, 0.9, streak) * amount;
+                albedo = mix(albedo, mix(vec3(0.30, 0.30, 0.29), vec3(0.62, 0.62, 0.63), metal), car_scr);
+            }
+        }
         int fast_mat = is_terrain_pre ? 3 : (cd_leaf ? 2 : 1);
         outColor    = vec4(albedo, 1.0);
         outGBuffer0 = vec4(clamp(albedo * terrain_grass_occ, vec3(0.0), vec3(1.0)),
                            float(fast_mat) / 255.0);
         vec2 rmf = surface_rough_metal(albedo_idx_raw, is_foliage_px, is_mesh_draw);
+        rmf = mix(rmf, vec2(0.55, 0.0), car_scr);           // (a scratch is matt)
         rmf.x = mix(mix(rmf.x, rmf.x * 0.55, rain_wet), 0.04, rain_pool);
         rmf.x = clamp(rmf.x * g_rf_rough, 0.05, 1.0);
         rmf.x = mix(rmf.x, 0.92, g_gp_share);          // (the ground pasted on: soil's roughness)

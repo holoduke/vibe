@@ -66,3 +66,18 @@ TEST_CASE("site file: nothing in it is no site; an id is never a path") {
     CHECK_FALSE(s.load("a/b", d));
     CHECK_FALSE(s.load("", d));
 }
+
+TEST_CASE("site index and file: paths, NaN, endless objects are refused") {
+    SiteHeader h;
+    CHECK_FALSE(SiteStore::parse_index_line("../evil 1 2 300 1500 14 330", h));      // (the id names a file)
+    CHECK_FALSE(SiteStore::parse_index_line("a\\b 1 2 300 1500 14 330", h));
+    CHECK_FALSE(SiteStore::parse_index_line("nanplace nan 2 300 1500 14 330", h));
+    CHECK_FALSE(SiteStore::parse_index_line("far inf 2 300 1500 14 330", h));
+    SiteData d;
+    std::string text;
+    for (int i = 0; i < 2000; ++i) text += "house " + std::to_string(i) + " 5\n";
+    REQUIRE(SiteStore::parse_site(text, d));
+    CHECK(d.objects.size() == 512);
+    SiteData e;
+    CHECK_FALSE(SiteStore::parse_site("house 1e30 5\n", e));                     // (outside any chart)
+}

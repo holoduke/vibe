@@ -1,0 +1,589 @@
+// CAR DAMAGE: the cage, the skin bound to it, marks, pieces, the wire (car_damage.h).
+#include "engine/car_damage.h"
+
+#include <glm/geometric.hpp>
+#include <glm/mat3x3.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace vibe::car_damage {
+
+namespace {
+float smooth01(float e0, float e1, float x) {
+    const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+// The point of triangle abc nearest p (Ericson, Real-Time Collision Detection 5.1.5).
+glm::vec3 closest_on_tri(glm::vec3 p, glm::vec3 a, glm::vec3 b, glm::vec3 c) {
+    const glm::vec3 ab = b - a, ac = c - a, ap = p - a;
+    const float d1 = glm::dot(ab, ap), d2 = glm::dot(ac, ap);
+    if (d1 <= 0.0f && d2 <= 0.0f) return a;
+    const glm::vec3 bp = p - b;
+    const float d3 = glm::dot(ab, bp), d4 = glm::dot(ac, bp);
+    if (d3 >= 0.0f && d4 <= d3) return b;
+    const float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) return a + ab * (d1 / (d1 - d3));
+    const glm::vec3 cp = p - c;
+    const float d5 = glm::dot(ab, cp), d6 = glm::dot(ac, cp);
+    if (d6 >= 0.0f && d5 <= d6) return c;
+    const float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) return a + ac * (d2 / (d2 - d6));
+    const float va = d3 * d6 - d5 * d4;
+    if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f) return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    const float den = 1.0f / (va + vb + vc);
+    return a + ab * (vb * den) + ac * (vc * den);
+}
+int8_t q8(float v) { return int8_t(std::clamp(int(std::lround(v)), -127, 127)); }
+uint8_t u8(float v) { return uint8_t(std::clamp(int(std::lround(v)), 0, 255)); }
+}  // namespace
+
+const char* piece_name(int p) {
+    static const char* n[kPieces] = { "body", "left door", "right door", "front bumper", "rear bumper", "bonnet", "left mirror", "right mirror", "boot lid", "left wing", "right wing" };
+    return p >= 0 && p < kPieces ? n[p] : "?";
+}
+const char* window_name(int w) {
+    static const char* n[kWindows] = { "windscreen", "rear window", "left door's window", "right door's window", "left rear side window", "right rear side window" };
+    return w >= 0 && w < kWindows ? n[w] : "?";
+}
+// (the windscreen is laminated: it takes a few; the others are toughened: one good blow or one shot)
+float window_hp(int w) { return w == kWinFront ? 60.0f : 12.0f; }
+
+int window_of(glm::vec3 c, glm::vec3 n, int piece) {
+    if (piece == kDoorL) return kWinDoorL;
+    if (piece == kDoorR) return kWinDoorR;
+    if (piece == kBoot) return kWinRear;                   // (a tailgate's glass)
+    if (piece != kFixed) return -1;                        // (a mirror's, a lamp's)
+    const float l = glm::length(n);
+    if (l > 1e-6f && std::abs(n.x) > 0.6f * l) return c.x < 0.0f ? kWinSideL : kWinSideR;
+    return c.z < 0.0f ? kWinFront : kWinRear;              // (the origin is under mid-wheelbase: the windscreen is ahead of it)
+}
+
+float piece_hp(int p) {
+    switch (p) {
+        case kDoorL: case kDoorR: return 150.0f;
+        case kBumperF: case kBumperR: return 90.0f;
+        case kBonnet: return 110.0f;
+        case kBoot: return 120.0f;
+        case kWingL: case kWingR: return 120.0f;
+        case kMirrorL: case kMirrorR: return 22.0f;
+        default: return 1e9f;
+    }
+}
+
+// ---- PIECES: which part of the skin is which. A rule on the triangle's middle, from the car's
+// own numbers (its wheels, its seat, its hull), so it holds for every kind of car without the
+// models having to name their parts. The models are one skin with the panel gaps drawn on it.
+int piece_of(const Shape& s, glm::vec3 c) {
+    const float sx = std::abs(s.seat.x);
+    // mirrors: beside the hull, about the driver's eye, ahead of the seat
+    if (std::abs(c.x) > s.hull_x + 0.03f && c.y > s.seat.y - 0.45f && c.y < s.seat.y + 0.25f && c.z > s.seat.z - 1.30f && c.z < s.seat.z + 0.10f)
+        return c.x < 0.0f ? kMirrorL : kMirrorR;
+    // doors: beside the front seat, sill to roof (the old rule: jeep.cpp "THE FRONT DOORS")
+    if (s.doors && !(c.y < 0.30f || c.y > 2.4f || c.z < s.seat.z - 1.05f || c.z > s.seat.z + 0.50f)) {
+        if (c.x < -(sx + 0.30f)) return kDoorL;
+        if (c.x > sx + 0.30f) return kDoorR;
+    }
+    const float zf = 0.5f * (s.wheel[0].z + s.wheel[1].z), zr = 0.5f * (s.wheel[2].z + s.wheel[3].z);
+    const float yb = 0.5f * (s.wheel[0].y + s.wheel[2].y) + 0.55f * s.wheel_r;
+    if (c.z < zf - s.wheel_r - 0.12f && c.y < yb) return kBumperF;
+    if (c.z > zr + s.wheel_r + 0.12f && c.y < yb) return kBumperR;
+    if (s.bonnet_y > 0.0f && c.z > zf - s.wheel_r - 0.12f && c.z < s.steering_hub.z - 0.45f && c.y > s.bonnet_y - 0.10f &&
+        std::abs(c.x) < s.hull_x - 0.04f)
+        return kBonnet;
+    // the boot: a lid on a deck (its top, and the face behind the rear wheels above the bumper), or a
+    // tailgate (the last 0.3 m of the car above the bumper), inside the rear wings' edges
+    if (s.boot == 1 && s.boot_y > 0.0f && std::abs(c.x) < s.hull_x - 0.06f && c.y > yb && c.y < s.boot_y + 0.05f &&
+        ((c.z > zr + 0.15f && c.y > s.boot_y - 0.10f) || c.z > s.hi.z - 0.18f))
+        return kBoot;
+    if (s.boot == 2 && std::abs(c.x) < s.hull_x - 0.06f && c.y > yb && c.z > s.hi.z - 0.30f && c.z > zr + s.wheel_r)
+        return kBoot;
+    // the front wings: the outer side ahead of the doors, over the bumper, under the bonnet's edge
+    {
+        const float top = s.bonnet_y > 0.0f ? s.bonnet_y - 0.10f : yb + 0.45f;
+        if (c.z > zf - s.wheel_r - 0.12f && c.z < s.seat.z - 1.05f && c.y > yb && c.y < top && std::abs(c.x) > s.hull_x - 0.28f)
+            return c.x < 0.0f ? kWingL : kWingR;
+    }
+    return kFixed;
+}
+
+float bonnet_top(const Shape& s, const glm::vec3* p, size_t n) {
+    const float zf = 0.5f * (s.wheel[0].z + s.wheel[1].z);
+    float top = -1.0f;
+    for (size_t i = 0; i < n; ++i)
+        if (std::abs(p[i].x) < 0.45f && p[i].z > zf - 0.10f && p[i].z < s.steering_hub.z - 0.50f) top = std::max(top, p[i].y);
+    // (a bonnet is no higher than a little over the steering wheel; a flat front's "top" here is its windscreen or roof)
+    return (top > 0.0f && top < s.steering_hub.y + 0.30f) ? top : -1.0f;
+}
+
+float boot_top(const Shape& s, const glm::vec3* p, size_t n) {
+    const float zr = 0.5f * (s.wheel[2].z + s.wheel[3].z);
+    float top = -1.0f;
+    for (size_t i = 0; i < n; ++i)
+        if (std::abs(p[i].x) < 0.45f && p[i].z > zr + 0.15f) top = std::max(top, p[i].y);
+    return top;
+}
+
+int anchors(const Pieces& pc, int k, glm::vec3 o[4]) {
+    if (k <= 0 || k >= kPieces || !pc.has[k]) return 0;
+    const glm::vec3 c = pc.c[k], h = pc.h[k], lo = c - h, hi = c + h;
+    switch (k) {
+        case kDoorL: case kDoorR:          // two hinges down the front edge, the latch half way up the back edge
+            o[0] = { c.x, c.y + 0.3f * h.y, lo.z }; o[1] = { c.x, c.y - 0.5f * h.y, lo.z }; o[2] = { c.x, c.y - 0.1f * h.y, hi.z }; return 3;
+        case kBumperF: case kBumperR:      // the crash beam's mounts and the middle clip, across it half way back
+            o[0] = { -0.6f * h.x, c.y, c.z }; o[1] = { 0.0f, c.y, c.z }; o[2] = { 0.6f * h.x, c.y, c.z }; return 3;
+        case kBonnet:                      // two hinges at the windscreen, the latch at the front in the middle
+            o[0] = { -0.7f * h.x, c.y, hi.z }; o[1] = { 0.7f * h.x, c.y, hi.z }; o[2] = { 0.0f, lo.y, lo.z + 0.05f }; return 3;
+        case kBoot:                        // two hinges at the top front edge, the latch low at the back
+            o[0] = { -0.7f * h.x, hi.y, lo.z }; o[1] = { 0.7f * h.x, hi.y, lo.z }; o[2] = { 0.0f, lo.y + 0.05f, hi.z }; return 3;
+        case kWingL: case kWingR: {        // bolted along its top edge (inside) and to the front panel
+            const float xi = k == kWingL ? hi.x : lo.x;
+            o[0] = { xi, hi.y, hi.z - 0.10f }; o[1] = { xi, hi.y, lo.z + 0.15f }; o[2] = { c.x, c.y, lo.z + 0.05f }; return 3;
+        }
+        case kMirrorL: o[0] = { hi.x, c.y, c.z }; return 1;
+        case kMirrorR: o[0] = { lo.x, c.y, c.z }; return 1;
+        default: return 0;
+    }
+}
+
+// ---- THE CAGE
+Cage build_cage(const glm::vec3* p, size_t n, glm::vec3 lo, glm::vec3 hi) {
+    Cage c;
+    const int S = kStations;
+    c.stations = S;
+    const float len = std::max(hi.z - lo.z, 0.5f);
+    const float half = 0.55f * len / float(S - 1) + 0.03f;
+    for (int s = 0; s < S; ++s) {
+        const float z = lo.z + 0.05f + (len - 0.10f) * float(s) / float(S - 1);
+        float y0 = 1e9f, y1 = -1e9f;
+        for (size_t i = 0; i < n; ++i) if (std::abs(p[i].z - z) < half) { y0 = std::min(y0, p[i].y); y1 = std::max(y1, p[i].y); }
+        if (y0 > y1) { y0 = lo.y; y1 = hi.y; }
+        const float H = std::max(y1 - y0, 0.2f);
+        float wl = 0.0f, wu = 0.0f;
+        for (size_t i = 0; i < n; ++i) {
+            if (std::abs(p[i].z - z) >= half) continue;
+            const float ax = std::abs(p[i].x);
+            if (p[i].y < y0 + 0.5f * H) wl = std::max(wl, ax);
+            else if (p[i].y > y1 - 0.35f * H) wu = std::max(wu, ax);
+        }
+        if (wl <= 0.0f) wl = std::max(std::abs(lo.x), std::abs(hi.x)) * 0.9f;
+        wu = std::clamp(wu, 0.3f * wl, wl);
+        const float yl = y0 + 0.15f * H, yu = y1 - 0.04f;
+        c.rest.push_back({ -wl, yl, z }); c.rest.push_back({ wl, yl, z });
+        c.rest.push_back({ -wu, yu, z }); c.rest.push_back({ wu, yu, z });
+    }
+    c.pos = c.rest;
+    auto beam = [&](int a, int b) {
+        Beam bm; bm.a = uint8_t(a); bm.b = uint8_t(b);
+        bm.rest0 = bm.rest = std::max(glm::distance(c.rest[size_t(a)], c.rest[size_t(b)]), 0.01f);
+        c.beams.push_back(bm);
+    };
+    for (int s = 0; s < S; ++s) {
+        for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) beam(4 * s + i, 4 * s + j);
+        if (s + 1 < S) for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) beam(4 * s + i, 4 * (s + 1) + j);
+    }
+    auto quad = [&](int a, int b, int d, int e) {       // a b at one station, d e the same corners at the next
+        c.tris.push_back({ uint8_t(a), uint8_t(b), uint8_t(e) });
+        c.tris.push_back({ uint8_t(a), uint8_t(e), uint8_t(d) });
+    };
+    for (int s = 0; s + 1 < S; ++s) {
+        const int k = 4 * s, m = 4 * (s + 1);
+        quad(k + 0, k + 2, m + 0, m + 2);     // left side
+        quad(k + 1, k + 3, m + 1, m + 3);     // right side
+        quad(k + 2, k + 3, m + 2, m + 3);     // top
+        quad(k + 0, k + 1, m + 0, m + 1);     // bottom
+    }
+    for (int s : { 0, S - 1 }) {
+        const int k = 4 * s;
+        c.tris.push_back({ uint8_t(k + 0), uint8_t(k + 1), uint8_t(k + 3) });
+        c.tris.push_back({ uint8_t(k + 0), uint8_t(k + 3), uint8_t(k + 2) });
+    }
+    return c;
+}
+
+void push(Cage& c, glm::vec3 at, glm::vec3 dir, float depth, float radius) {
+    if (!c.valid() || depth <= 0.0f || radius <= 0.0f) return;
+    // (the distance across the blow counts 0.4: a blow spreads over the face it lands on - a bumper's beam,
+    //  a door's skin - and the cage has no points in the middle of a face, only at its corners. Into the
+    //  car it counts whole: the far side is not moved by it)
+    for (glm::vec3& q : c.pos) {
+        const glm::vec3 v = q - at;
+        const float al = glm::dot(v, dir);
+        const glm::vec3 ac = v - dir * al;
+        const float d = std::sqrt(al * al + 0.16f * glm::dot(ac, ac));
+        if (d >= radius) continue;
+        const float w = 1.0f - d / radius;
+        q += dir * (depth * w * w);
+    }
+}
+
+void settle(Cage& c, glm::vec3 at, float radius, int iterations) {
+    if (!c.valid()) return;
+    const size_t N = c.pos.size();
+    std::vector<uint8_t> pin(N);
+    for (size_t i = 0; i < N; ++i) pin[i] = glm::distance(c.pos[i], at) > 1.6f * radius ? 1 : 0;
+    // the yield: what is strained past it stays so
+    for (Beam& b : c.beams) {
+        const float L = glm::distance(c.pos[b.a], c.pos[b.b]);
+        const float e = (L - b.rest) / b.rest0;
+        if (std::abs(e) > kYield) b.rest = L - (e > 0.0f ? 1.0f : -1.0f) * kYield * b.rest0;
+        b.rest = std::clamp(b.rest, 0.5f * b.rest0, 1.5f * b.rest0);
+    }
+    // ... and the rest springs back
+    for (int it = 0; it < iterations; ++it)
+        for (const Beam& b : c.beams) {
+            const float wa = pin[b.a] ? 0.0f : 1.0f, wb = pin[b.b] ? 0.0f : 1.0f;
+            if (wa + wb <= 0.0f) continue;
+            const glm::vec3 d = c.pos[b.b] - c.pos[b.a];
+            const float L = glm::length(d);
+            if (L < 1e-5f) continue;
+            const glm::vec3 corr = d * ((L - b.rest) / L * 0.5f);
+            c.pos[b.a] += corr * (wa / (wa + wb));
+            c.pos[b.b] -= corr * (wb / (wa + wb));
+        }
+    for (size_t i = 0; i < N; ++i) {
+        const glm::vec3 d = c.pos[i] - c.rest[i];
+        const float l = glm::length(d);
+        if (l > kMaxDisp) c.pos[i] = c.rest[i] + d * (kMaxDisp / l);
+    }
+}
+
+float max_displacement(const Cage& c) {
+    float m = 0.0f;
+    for (size_t i = 0; i < c.pos.size() && i < c.rest.size(); ++i) m = std::max(m, glm::distance(c.pos[i], c.rest[i]));
+    return m;
+}
+
+// ---- THE SKIN
+void frames(const Cage& c, bool rest, std::vector<Frame>& out) {
+    const std::vector<glm::vec3>& P = rest ? c.rest : c.pos;
+    out.resize(c.tris.size());
+    for (size_t t = 0; t < c.tris.size(); ++t) {
+        const glm::vec3 a = P[c.tris[t][0]], b = P[c.tris[t][1]], d = P[c.tris[t][2]];
+        glm::vec3 e1 = b - a;
+        e1 = glm::length(e1) > 1e-6f ? glm::normalize(e1) : glm::vec3(1.0f, 0.0f, 0.0f);
+        glm::vec3 nn = glm::cross(b - a, d - a);
+        nn = glm::length(nn) > 1e-9f ? glm::normalize(nn) : glm::vec3(0.0f, 1.0f, 0.0f);
+        const glm::vec3 e2 = glm::cross(nn, e1);
+        out[t].o = a;
+        out[t].R = glm::mat3(e1, e2, nn);
+    }
+}
+
+Bind bind_vertex(const Cage& c, const std::vector<Frame>& rf, glm::vec3 p) {
+    // The three nearest triangles, weighted so that a weight reaches nothing exactly where its
+    // triangle stops being one of the three (1/(d^2+e) less the fourth's): two vertices side by
+    // side never jump between different sets of triangles - the bend has no seam, a dent is a
+    // rounded crease, not a torn edge (2026-11-27: with plain 1/(d^2+e) the set changed under
+    // a vertex and a dented wing showed jagged triangles along those lines).
+    Bind b;
+    float best[4] = { 1e30f, 1e30f, 1e30f, 1e30f };
+    int bi[4] = { 0, 0, 0, 0 };
+    for (size_t t = 0; t < c.tris.size(); ++t) {
+        const glm::vec3 q = closest_on_tri(p, c.rest[c.tris[t][0]], c.rest[c.tris[t][1]], c.rest[c.tris[t][2]]);
+        const float d2 = glm::dot(q - p, q - p);
+        if (d2 >= best[3]) continue;
+        int k = 3;
+        while (k > 0 && d2 < best[k - 1]) { best[k] = best[k - 1]; bi[k] = bi[k - 1]; --k; }
+        best[k] = d2; bi[k] = int(t);
+    }
+    constexpr float kE = 0.05f;
+    const float w4 = best[3] < 1e29f ? 1.0f / (best[3] + kE) : 0.0f;
+    float ws = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        b.t[k] = uint8_t(bi[k]);
+        b.w[k] = std::max(0.0f, 1.0f / (best[k] + kE) - w4);
+        ws += b.w[k];
+        b.l[k] = glm::transpose(rf[size_t(bi[k])].R) * (p - rf[size_t(bi[k])].o);
+    }
+    if (ws <= 1e-9f) { b.w[0] = 1.0f; b.w[1] = b.w[2] = 0.0f; ws = 1.0f; }      // (all at one distance: the first)
+    for (float& w : b.w) w /= ws;
+    return b;
+}
+
+void deform(const State& s, const std::vector<Frame>& rf, const std::vector<Frame>& nf, const Bind& b,
+            glm::vec3 p, glm::vec3 n, glm::vec3& out_p, glm::vec3& out_n, float& scratch) {
+    glm::vec3 dp(0.0f), tilt(0.0f);
+    scratch = 0.0f;
+    for (const Mark& m : s.marks) {
+        const glm::vec3 v = p - m.p;
+        const float d = glm::length(v);
+        if (d >= m.r) continue;
+        const float q = d / m.r, f = (1.0f - q * q) * (1.0f - q * q);
+        if (m.dent > 0.0f) {
+            dp += m.dir * (m.dent * f);
+            const glm::vec3 rad = v - glm::dot(v, n) * n;
+            const float rl = glm::length(rad);
+            if (rl > 1e-4f) tilt += rad * (m.dent * (-4.0f * q * (1.0f - q * q) / m.r) / rl);
+        }
+        scratch = std::max(scratch, m.scratch * smooth01(m.r, 0.4f * m.r, d));
+    }
+    const glm::vec3 p2 = p + dp;
+    const glm::vec3 n2 = glm::normalize(n + tilt);
+    if (rf.empty() || nf.size() != rf.size()) { out_p = p2; out_n = n2; return; }
+    glm::vec3 op(0.0f), on(0.0f);
+    for (int k = 0; k < 3; ++k) {
+        const Frame& R0 = rf[b.t[k]];
+        const Frame& R1 = nf[b.t[k]];
+        const glm::vec3 l = b.l[k] + glm::transpose(R0.R) * dp;
+        op += b.w[k] * (R1.o + R1.R * l);
+        on += b.w[k] * (R1.R * (glm::transpose(R0.R) * n2));
+    }
+    out_p = op;
+    out_n = glm::length(on) > 1e-6f ? glm::normalize(on) : n2;
+}
+
+float toe(const Cage& c, glm::vec3 wheel) {
+    if (!c.valid() || c.stations < 2) return 0.0f;
+    int best = 0;
+    for (int s = 1; s < c.stations; ++s)
+        if (std::abs(c.rest[size_t(4 * s)].z - wheel.z) < std::abs(c.rest[size_t(4 * best)].z - wheel.z)) best = s;
+    const int side = wheel.x < 0.0f ? 0 : 1;
+    const int other = best > 0 ? best - 1 : best + 1;             // (toward the car's end it is nearer to)
+    const size_t i0 = size_t(4 * best + side), i1 = size_t(4 * other + side);
+    const float dx = (c.pos[i1].x - c.rest[i1].x) - (c.pos[i0].x - c.rest[i0].x);
+    const float dz = c.rest[i1].z - c.rest[i0].z;
+    if (std::abs(dz) < 1e-3f) return 0.0f;
+    // (the end ahead of the wheel pushed right: the wheel's nose points right)
+    const float a = std::atan2(dx, std::abs(dz)) * (dz < 0.0f ? 1.0f : -1.0f);
+    return std::clamp(0.3f * a, -0.035f, 0.035f);
+}
+
+// ---- A CAR'S DAMAGE
+void State::reset(const Cage& built) {
+    cage = built;
+    cage.pos = cage.rest;
+    for (Beam& b : cage.beams) b.rest = b.rest0;
+    marks.clear();
+    for (int p = 0; p < kPieces; ++p) hp[p] = piece_hp(p);
+    lost = 0;
+    windows = 0;
+    for (int w = 0; w < kWindows; ++w) win_hp[w] = window_hp(w);
+    for (float& h : wheel_hp) h = kWheelHp;
+    gen = 0;
+}
+
+uint16_t hit(State& s, const Pieces& pc, glm::vec3 p, glm::vec3 n_in, float closing, float slide, float toughness, bool bend) {
+    if (!s.cage.valid()) return 0;
+    closing = std::max(closing, 0.0f); slide = std::max(slide, 0.0f);
+    toughness = std::max(toughness, 0.2f);
+    if (glm::length(n_in) < 1e-4f) return 0;
+    n_in = glm::normalize(n_in);
+    bool changed = false;
+    // the cage: from a blow at more than 9 km/h
+    // A BLOW FROM ABOVE ON THE ROOF (landing on it, 2026-11-28): the roof is held only by its pillars, thin
+    // beside the floor pan and the sills, and they give - it comes down kRoofCrush times as far as a blow
+    // elsewhere would push in (a 3 m drop: ~0.35 m, was ~0.15). Still a dent of the cage, settled like any.
+    float roof_top = -1e9f;
+    for (size_t i = 2; i < s.cage.rest.size(); i += 4) roof_top = std::max({ roof_top, s.cage.rest[i].y, s.cage.rest[i + 1 < s.cage.rest.size() ? i + 1 : i].y });
+    const bool roof_blow = n_in.y < -0.6f && p.y > roof_top - 0.35f;
+    float roof_depth = 0.0f;
+    if (closing > 2.5f && bend) {
+        const float depth = std::min(roof_blow ? 0.55f : 0.50f, (closing - 2.5f) * 0.04f * (roof_blow ? kRoofCrush : 1.0f) / toughness);
+        if (roof_blow) roof_depth = depth;
+        // (2026-11-27, late: 1 + 0.05 x closing up to 1.8 m reached half the car - a blow at the nose moved
+        //  the doors' points. Now 0.75 + 0.035 x closing, at most 1.5 m: the cage's points are 0.6 m apart)
+        const float r = std::clamp(0.75f + 0.035f * closing, 0.75f, 1.5f);
+        if (roof_blow) {
+            // (the roof comes down as a panel on its pillars: its points - the upper two of every station - by
+            //  how near they are across it, counted 0.4 as any blow across its face, reaching 2 m; the sills not)
+            for (size_t i = 2; i < s.cage.pos.size(); i += ((i % 4) == 2 ? 1 : 3)) {
+                const glm::vec3 v = s.cage.pos[i] - p;
+                const float d = 0.4f * glm::length(v - n_in * glm::dot(v, n_in)) / 2.0f;
+                if (d < 1.0f) s.cage.pos[i] += n_in * (depth * (1.0f - d) * (1.0f - d));
+            }
+        } else push(s.cage, p, n_in, depth, r);
+        settle(s.cage, p, r);
+        changed = true;
+    }
+    // a mark: its own dent and the paint scratched
+    const float scr = std::min(1.0f, (slide > 1.2f ? 0.18f + 0.05f * slide : 0.0f) + (closing > 1.5f ? 0.06f * closing : 0.0f));
+    const float dent = closing > 2.0f ? std::min(0.07f, (closing - 2.0f) * 0.007f / toughness) : 0.0f;
+    if (scr > 0.02f || dent > 0.002f) {
+        const float mr = std::clamp(0.14f + 0.012f * slide + 0.02f * closing, 0.14f, 0.5f);
+        Mark* near = nullptr;
+        float nd = 1e9f;
+        for (Mark& m : s.marks) {
+            const float d = glm::distance(m.p, p);
+            if (d < 0.6f * std::max(m.r, mr) && d < nd) { nd = d; near = &m; }
+        }
+        if (near) {
+            near->p = glm::mix(near->p, p, 0.3f);
+            near->r = std::min(0.6f, std::max(near->r, mr) + 0.01f);
+            near->scratch = std::min(1.0f, near->scratch + 0.6f * scr);
+            near->dent = std::min(0.09f, near->dent + 0.7f * dent);
+            near->dir = glm::normalize(near->dir + n_in);
+        } else {
+            Mark m; m.p = p; m.dir = n_in; m.r = mr; m.scratch = scr; m.dent = dent;
+            if (int(s.marks.size()) < kMaxMarks) s.marks.push_back(m);
+            else {
+                size_t weak = 0;
+                for (size_t i = 1; i < s.marks.size(); ++i)
+                    if (s.marks[i].scratch + 10.0f * s.marks[i].dent < s.marks[weak].scratch + 10.0f * s.marks[weak].dent) weak = i;
+                s.marks[weak] = m;
+            }
+        }
+        changed = true;
+    }
+    // THE WINDOWS near the blow lose their strength (within 0.4 m of the glass's box); a crushed roof bursts the
+    // glass under it - the windscreen and the side windows (the rear one too when it comes down far)
+    auto box_d = [](glm::vec3 q, glm::vec3 c, glm::vec3 h) { return glm::length(glm::max(glm::abs(q - c) - h, glm::vec3(0.0f))); };
+    if (roof_blow && closing > 2.5f && !bend) roof_depth = std::min(0.55f, (closing - 2.5f) * 0.04f * kRoofCrush / toughness);      // (a simulated cage: as hard on the glass)
+    for (int w = 0; w < kWindows; ++w) {
+        if (!pc.whas[w] || (s.windows & (1u << w))) continue;
+        float cost = 0.0f;
+        const float d = box_d(p, pc.wc[w], pc.wh[w]);
+        if (closing > 3.0f && d < 0.4f) cost = (closing - 3.0f) * 6.0f * (1.0f - d / 0.4f);
+        if (roof_depth > (w == kWinRear ? 0.22f : 0.10f)) cost = 1e6f;
+        if (cost <= 0.0f) continue;
+        s.win_hp[w] -= cost;
+        changed = true;
+        if (s.win_hp[w] <= 0.0f) { s.win_hp[w] = 0.0f; s.windows |= uint8_t(1u << w); }
+    }
+    // THE WHEELS: a blow over 8 m/s within 0.45 m of a wheel's tyre takes its strength (as the square of how
+    // near); at none it is torn off its suspension
+    uint16_t wheels_off = 0;
+    if (pc.wheel_r > 0.0f && closing > 8.0f)
+        for (int w = 0; w < 4; ++w) {
+            const uint16_t bit = uint16_t(1u << (kWheelBit + w));
+            if (s.lost & bit) continue;
+            const float d = std::max(0.0f, glm::distance(p, pc.wheel[w]) - pc.wheel_r) / 0.45f;
+            if (d >= 1.0f) continue;
+            s.wheel_hp[w] -= (closing - 8.0f) * 14.0f * (1.0f - d * d) / toughness;
+            changed = true;
+            if (s.wheel_hp[w] <= 0.0f) { s.wheel_hp[w] = 0.0f; s.lost |= bit; wheels_off |= bit; }
+        }
+    // THE PIECES WHOSE HINGES, LATCH OR MOUNTS ARE NEAR IT lose hit points; at none they come off. (Until
+    // 2026-11-27, late, a blow within 0.7 m of a piece's BOX cost it - and a door's box runs from the
+    // wheel arch to behind the seat, sill to roof, so blows almost anywhere on the car took the doors'
+    // points. A blow on the panel itself dents it where it is; only what holds it lets go.)
+    uint16_t off = 0;
+    // (the blow reaches as far in as it crushes the car: what holds a piece within kAnchorReach of the line
+    //  from where it landed to where the crush stopped takes it)
+    const float crush = closing > 2.5f ? std::min(0.50f, (closing - 2.5f) * 0.04f / toughness) : 0.0f;
+    auto reach = [&](glm::vec3 a) { const float t = std::clamp(glm::dot(a - p, n_in), 0.0f, crush); return glm::distance(a, p + n_in * t); };
+    const float dmg = (10.0f * std::max(closing - 2.0f, 0.0f) + 0.05f * std::max(slide - 4.0f, 0.0f)) / toughness;
+    if (dmg > 0.0f)
+        for (int k = 1; k < kPieces; ++k) {
+            if (!pc.has[k] || (s.lost & (1u << k))) continue;
+            glm::vec3 a[4];
+            const int na = anchors(pc, k, a);
+            float w = 0.0f;
+            for (int i = 0; i < na; ++i) { const float q = reach(a[i]) / kAnchorReach; w = std::max(w, 1.0f - q * q); }
+            if (w <= 0.0f) continue;
+            s.hp[k] -= dmg * w;
+            changed = true;
+            if (s.hp[k] <= 0.0f) { s.hp[k] = 0.0f; s.lost |= uint16_t(1u << k); off |= uint16_t(1u << k); }
+        }
+    off |= wheels_off;
+    if (changed) ++s.gen;
+    return off;
+}
+
+// ---- THE WIRE: [3 format][car][gen lo, hi][lost lo, hi][windows][hp x 10][points][3 x int8 cm each][marks][11 bytes each]
+std::vector<uint8_t> encode(const State& s, uint8_t car) {
+    std::vector<uint8_t> o;
+    o.reserve(16 + 3 * s.cage.pos.size() + 11 * s.marks.size());
+    o.push_back(3); o.push_back(car);
+    o.push_back(uint8_t(s.gen & 0xFF)); o.push_back(uint8_t(s.gen >> 8));
+    o.push_back(uint8_t(s.lost & 0xFF)); o.push_back(uint8_t(s.lost >> 8));
+    o.push_back(s.windows);
+    for (int k = 1; k < kPieces; ++k) o.push_back(u8(s.hp[k] / piece_hp(k) * 255.0f));
+    o.push_back(uint8_t(std::min<size_t>(s.cage.pos.size(), 255)));
+    for (size_t i = 0; i < s.cage.pos.size() && i < 255; ++i) {
+        const glm::vec3 d = (s.cage.pos[i] - s.cage.rest[i]) * 100.0f;
+        o.push_back(uint8_t(q8(d.x))); o.push_back(uint8_t(q8(d.y))); o.push_back(uint8_t(q8(d.z)));
+    }
+    o.push_back(uint8_t(s.marks.size()));
+    for (const Mark& m : s.marks) {
+        o.push_back(uint8_t(q8(m.p.x / 0.025f))); o.push_back(uint8_t(q8(m.p.y / 0.025f))); o.push_back(uint8_t(q8(m.p.z / 0.025f)));
+        o.push_back(uint8_t(q8(m.dir.x * 127.0f))); o.push_back(uint8_t(q8(m.dir.y * 127.0f))); o.push_back(uint8_t(q8(m.dir.z * 127.0f)));
+        o.push_back(u8(m.r * 100.0f)); o.push_back(u8(m.scratch * 255.0f)); o.push_back(u8(m.dent * 1000.0f));
+        o.push_back(0); o.push_back(0);      // (spare)
+    }
+    return o;
+}
+
+bool decode(const uint8_t* d, size_t n, uint8_t& car, State& s) {
+    if (!d || n < 7 + size_t(kPieces) || (d[0] != 2 && d[0] != 3)) return false;      // (format 2: eleven pieces, two bytes of them lost; 3: and the windows, the wheels in `lost`)
+    size_t at = 1;
+    car = d[at++];
+    const uint16_t gen = uint16_t(d[at] | (d[at + 1] << 8)); at += 2;
+    const uint16_t lost = uint16_t(d[at] | (d[at + 1] << 8)); at += 2;
+    const uint8_t windows = d[0] >= 3 ? d[at++] : 0;
+    float hp[kPieces]{};
+    for (int k = 1; k < kPieces; ++k) hp[k] = float(d[at++]) / 255.0f * piece_hp(k);
+    const size_t np = d[at++];
+    if (np != s.cage.rest.size() || n < at + 3 * np + 1) return false;
+    std::vector<glm::vec3> pos(np);
+    for (size_t i = 0; i < np; ++i, at += 3)
+        pos[i] = s.cage.rest[i] + glm::vec3(float(int8_t(d[at])), float(int8_t(d[at + 1])), float(int8_t(d[at + 2]))) * 0.01f;
+    const size_t nm = d[at++];
+    if (nm > size_t(kMaxMarks) || n != at + 11 * nm) return false;
+    s.marks.clear();
+    for (size_t i = 0; i < nm; ++i, at += 11) {
+        Mark m;
+        m.p = glm::vec3(float(int8_t(d[at])), float(int8_t(d[at + 1])), float(int8_t(d[at + 2]))) * 0.025f;
+        const glm::vec3 dir = glm::vec3(float(int8_t(d[at + 3])), float(int8_t(d[at + 4])), float(int8_t(d[at + 5])));
+        m.dir = glm::length(dir) > 1.0f ? glm::normalize(dir) : glm::vec3(0.0f, 0.0f, 1.0f);
+        m.r = std::max(0.02f, float(d[at + 6]) * 0.01f); m.scratch = float(d[at + 7]) / 255.0f; m.dent = float(d[at + 8]) * 0.001f;
+        s.marks.push_back(m);
+    }
+    s.cage.pos = pos;
+    // (the beams take the shape as it is: if this machine gets the car and strikes it again,
+    //  it bends on from here)
+    for (Beam& b : s.cage.beams) b.rest = std::clamp(glm::distance(pos[b.a], pos[b.b]), 0.5f * b.rest0, 1.5f * b.rest0);
+    s.lost = lost;
+    s.hp[0] = piece_hp(0);
+    s.windows = windows;
+    for (int w = 0; w < kWindows; ++w) s.win_hp[w] = (windows & (1u << w)) ? 0.0f : window_hp(w);
+    for (int w = 0; w < 4; ++w) s.wheel_hp[w] = (lost & (1u << (kWheelBit + w))) ? 0.0f : kWheelHp;
+    for (int k = 1; k < kPieces; ++k) s.hp[k] = (lost & (1u << k)) ? 0.0f : std::max(hp[k], 0.01f);
+    s.gen = gen;
+    return true;
+}
+
+}  // namespace vibe::car_damage
+
+namespace vibe::car_damage {
+
+uint16_t overload(State& s, const Pieces& pc, const std::vector<glm::vec3>& points, const std::vector<float>& over, float hp_per_m) {
+    uint16_t off = 0;
+    bool changed = false;
+    // (only the yield round a piece's hinges, latch or mounts costs it - falling off as 1 - d / 0.6 m. Until
+    //  2026-11-27, late, every point within 0.3 m of a piece's box did: the doors' boxes held half the
+    //  cage's points, and a hard crash anywhere strains the long beams the whole length of the car)
+    for (size_t i = 0; i < points.size() && i < over.size(); ++i) {
+        if (over[i] <= 0.0f) continue;
+        for (int k = 1; k < kPieces; ++k) {
+            if (!pc.has[k] || (s.lost & (1u << k))) continue;
+            glm::vec3 a[4];
+            const int na = anchors(pc, k, a);
+            float w = 0.0f;
+            for (int j = 0; j < na; ++j) w = std::max(w, 1.0f - glm::distance(a[j], points[i]) / 0.6f);
+            if (w <= 0.0f) continue;
+            s.hp[k] -= hp_per_m * over[i] * w;
+            changed = true;
+            if (s.hp[k] <= 0.0f) { s.hp[k] = 0.0f; s.lost |= uint16_t(1u << k); off |= uint16_t(1u << k); }
+        }
+    }
+    if (changed) ++s.gen;
+    return off;
+}
+
+}  // namespace vibe::car_damage
+
+namespace vibe::car_damage {
+
+bool window_shot(State& s, int w) {
+    if (w < 0 || w >= kWindows || (s.windows & (1u << w))) return false;
+    s.win_hp[w] -= w == kWinFront ? 22.0f : 1e6f;          // (the windscreen holds two, the third goes through; the others burst)
+    ++s.gen;
+    if (s.win_hp[w] > 0.0f) return false;
+    s.win_hp[w] = 0.0f;
+    s.windows |= uint8_t(1u << w);
+    return true;
+}
+
+}  // namespace vibe::car_damage

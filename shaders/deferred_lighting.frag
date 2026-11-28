@@ -587,6 +587,14 @@ void main() {
     bool  leafy     = g1.a > 0.83;                          // leaves / needles
     bool  foliage   = leafy || (g1.a > 0.17 && g1.a < 0.5);  // + bark / rocks of the vegetation
     bool  bark      = foliage && !leafy;                    // trunks, branches, rocks: solid
+    // VIBE_RM_SKIP bit 536870912: the G-buffer's material as a colour (r = bit 0, g = bit 1,
+    // b = bit 2 of the id, +0.15 grey for 8 and up; leaves add 0.4 blue) - what a pixel is.
+    if ((int(scene.globe_info.w) & 1610612736) == 536870912) {
+        vec3 mc = vec3(float(material_id & 1), float((material_id >> 1) & 1), float((material_id >> 2) & 1)) * 0.6
+                + vec3(0.15 * float(material_id >> 3)) + (leafy ? vec3(0.0, 0.0, 0.4) : vec3(0.0));
+        outColor = vec4(mc, 1.0);
+        return;
+    }
     float metallic  = (g1.a > 0.5 && g1.a < 0.83) ? 1.0 : 0.0;
     float roughness = (material_id == 3)
         // terrain: snow / wet-ish rock smoother than soil and grass
@@ -617,7 +625,8 @@ void main() {
             roughness = mix(roughness, min(roughness, 0.16), wk * 0.85);
         }
         // Winter: snow on what faces up - roofs, wall tops, branches, stones.
-        float sc = snow_cover(N, world_pos);
+        // (not on the player's own arms and gun: they are within a metre of the eye - they came out white)
+        float sc = distance(world_pos, scene.camera_pos.xyz) < 1.3 ? 0.0 : snow_cover(N, world_pos);
         if (sc > 0.001) {
             albedo = mix(albedo, vec3(0.86, 0.89, 0.93), sc * (leafy ? 0.75 : 1.0));
             roughness = mix(roughness, 0.8, sc);
@@ -1712,7 +1721,13 @@ void main() {
     vec3  F0  = mix(vec3(0.04), albedo, metallic);
     vec3  diff_albedo = albedo * (1.0 - metallic);
     float a_r = max(roughness * roughness, 0.002);
-    vec2  dfg = env_brdf_approx(NoV, roughness);
+    // Leaves / blades: the G-buffer normal is the crown's (a blob's, a little jittered per leaf),
+    // but the pixel is a mass of small leaves turned every which way. At the crown's outline that
+    // normal is edge-on, and the split-sum Fresnel there (0.2 at N.V 0.05 against 0.03 face-on)
+    // made the sky's reflection four times the leaves' own ambient light: a pale, sky-coloured
+    // rim round every bush and crown, day and night (the owner's "light border"). The leaves'
+    // reflection is taken at their mean facing instead, |cos| >= 0.5.
+    vec2  dfg = env_brdf_approx(leafy ? max(NoV, 0.5) : NoV, roughness);
     // Multi-scatter energy compensation (Fdez-Aguera 2019 / Kulla-Conty):
     // single-scatter GGX loses energy on rough surfaces.
     vec3  ms_comp = 1.0 + F0 * (1.0 / max(dfg.x + dfg.y, 1e-3) - 1.0);
@@ -2113,9 +2128,20 @@ void main() {
             vec3 tj = lpos + jit * (candle ? 0.05 : 0.34) - world_pos;
             float dj = length(tj);
             if (any_hit_m(wp_safe + N * 0.06, tj / max(dj, 1e-3), max(dj - (candle ? 0.10 : 0.45), 0.05), 0x01u)) continue;
-            vec3 Hl = normalize(ld + Vv);
+            // A lamp is not a point (2026-11-27): its highlight is taken from the point of the lamp
+            // (a sphere of 17 cm, a candle's 2.5) nearest the reflected ray, and normalised by how much
+            // the lamp's size widens the lobe (a sphere light, (a / a')^2). As a point, its
+            // highlight on a smooth surface was hundreds of times the lamp itself: a chrome stool
+            // foot under the diner's ceiling lamps went a glowing white blob, an eye a star.
+            float lrad = candle ? 0.025 : 0.17;
+            vec3  Rl = reflect(-Vv, N);
+            vec3  ctr = dot(to, Rl) * Rl - to;
+            vec3  lsp = normalize(to + ctr * clamp(lrad / max(length(ctr), 1e-4), 0.0, 1.0));
+            float a_l = clamp(a_r + lrad / (2.0 * max(d, 0.05)), 0.0, 1.0);
+            float lnorm = (a_r / a_l) * (a_r / a_l);
+            vec3 Hl = normalize(lsp + Vv);
             vec3 Fl = f_schlick(F0, clamp(dot(Vv, Hl), 0.0, 1.0));
-            vec3 sl = d_ggx(clamp(dot(N, Hl), 0.0, 1.0), a_r) *
+            vec3 sl = d_ggx(clamp(dot(N, Hl), 0.0, 1.0), a_r) * lnorm *
                       v_smith_ggx_correlated(NoV, pndl, a_r) * Fl * ms_comp * kPI;
             float lamp_pv = 1.0;
             if (slot >= 0 && slot < 24) LAMP_PLANT_VIS(u_clutter_shadow, world_pos + N * 0.03, slot, lamp_pv)
@@ -2165,6 +2191,16 @@ void main() {
     }
     vec3 lit = sun_term + ambient_term + spec_ambient + sky_fill + point_term +
                diff_albedo * gi_indirect;
+    // VIBE_RM_SKIP bit 1073741824: this pass's light terms - r the sun's visibility (1 - shadow),
+    // g the sky visibility, b the AO; with 536870912 as well: r sun term, g ambient term,
+    // b bounce + sky fill + specular ambient (luminance x 8).
+    if ((int(scene.globe_info.w) & 1073741824) != 0) {
+        const vec3 kY = vec3(0.2126, 0.7152, 0.0722);
+        outColor = (int(scene.globe_info.w) & 536870912) != 0
+            ? vec4(8.0 * dot(sun_term, kY), 8.0 * dot(ambient_term, kY), 8.0 * dot(diff_albedo * gi_indirect + sky_fill + spec_ambient, kY), 1.0)
+            : vec4(1.0 - shadow, sky_vis, ao, 1.0);
+        return;
+    }
 
     // Terrain sky-bounce wrap (cube.frag lines 3322-3331). Back-facing
     // terrain pixels (-N·L > 0) pick up a sky-tinted lift to model

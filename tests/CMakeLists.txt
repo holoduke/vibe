@@ -11,6 +11,11 @@ add_executable(vibe_tests
     test_npc.cpp
     test_sound_space.cpp
     test_glass.cpp
+    test_car_damage.cpp
+    test_car_damage_where.cpp
+    test_car_entry.cpp
+    test_cage_car.cpp
+    test_cage_crash.cpp
     test_water_course.cpp
     test_water_solver.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/water_course.cpp

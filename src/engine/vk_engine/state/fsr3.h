@@ -62,6 +62,23 @@ struct VulkanEngine::Fsr3State {
     PFN_vkAcquireNextImageKHR  acquire_fn = nullptr;
     PFN_vkQueuePresentKHR      present_fn = nullptr;
     PFN_vkGetSwapchainImagesKHR get_images_fn = nullptr;
+    // The SDK's replacement of vkDestroySwapchainKHR (ffxQueryDescSwapchainReplacementFunctionsVK::
+    // pOutDestroySwapchainFFXAPI). Destroying the swapchain CONTEXT does not free the swapchain:
+    // the proxy (its presenter thread and the real VkSwapchainKHR, which owns the window's
+    // surface) lives on until this is called. Not calling it left the surface "in use" and every
+    // plain-swapchain build after a teardown failed with VK_ERROR_NATIVE_WINDOW_IN_USE_KHR.
+    void (*destroy_swapchain_fn)(VkDevice, VkSwapchainKHR, const VkAllocationCallbacks*, void*) = nullptr;
+    // Frame-generation auto off/on (frame.cpp, by render frame time). It only switches
+    // generation in the FG configure call; the proxy swapchain stays. It waits while the
+    // background shader builds run and for a while after start (that low frame rate is the
+    // compile, not the scene). hold_until_s: glfwGetTime() before which nothing is decided.
+    double fg_auto_hold_until_s = 0.0;
+    double fg_auto_last_flip_s  = 0.0;
+    int    fg_dt_above_count    = 0;     // frames in a row fast enough to switch back on
+    // Plain swapchain rebuild after a proxy teardown that failed: retried from run() each
+    // loop pass until this time (glfwGetTime), then the error stands.
+    bool   plain_rebuild_pending  = false;
+    double plain_rebuild_deadline = 0.0;
     // Session 5 — UI mask via HUDLessColor. Snapshot of swapchain
     // post-compose pre-ImGui each frame; SDK uses it to extract UI
     // pixels by diffing against the final backbuffer (with HUD).

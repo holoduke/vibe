@@ -86,6 +86,10 @@ float wr_relief(vec2 p, WcAt A, bool with_solver) {
         float sq = 1.0 - smoothstep(0.35, 0.75, g / max(2.0 * hwb, 0.1));
         h += 0.6 * hv * sq * pow(sin(3.1416 * clamp(gl / g, 0.0, 1.0)), 0.7);
     }
+    // the HYDRAULIC JUMP at a step's foot (2026-11-27, the owner: "rapids still read flat"): where the
+    // fall's jet meets the pool the water stands up in a hump 0.22 m (A.foot: 1.2 m below the step, dying
+    // over ~4 m), lower toward the banks. CPU twin water_fx.cpp stream_relief, the same.
+    h += 0.22 * A.foot * (1.0 - 0.5 * smoothstep(0.4, 0.9, A.dist / max(A.hw, 0.1)));
 #ifdef WS_TEX
     if (with_solver) h += clamp(ws_dh(p), -0.15, 0.3);
 #endif

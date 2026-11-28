@@ -3,10 +3,12 @@
 
 #include "engine/road.h"
 #include "engine/terrain.h"
+#include "engine/airfield.h"
 #include "engine/water_course.h"
 #include "engine/lsystem.h"
 #include "engine/log.h"
 #include "engine/eztree.h"
+#include "engine/vk_engine/rock_formations.h"     // (rockf::structure_at: the region's bedding, for the boulders' beds)
 
 #include <glm/geometric.hpp>
 #include <glm/common.hpp>
@@ -59,7 +61,7 @@ static std::vector<std::array<game::LevelMesh, kVegLods>> load_baked_rocks() {
             game::LevelMesh& m = rocks[r][size_t(l)];
             m.idx.resize(ni);
             f.read(reinterpret_cast<char*>(m.idx.data()), std::streamsize(size_t(ni) * 4));
-            if (!f.good()) { rocks.clear(); return rocks; }
+            if (!f.good() || ni % 3 != 0 || std::any_of(m.idx.begin(), m.idx.end(), [nv](uint32_t i) { return i >= nv; })) { rocks.clear(); return rocks; }      // (whole triangles on vertices that exist: a bad file read past the vertex buffer)
             m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
             for (uint32_t i = 0; i < nv; ++i) {
                 const float* q = &v[size_t(i) * 8];
@@ -313,6 +315,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
         for (const auto& k : P.keep_out)
             if ((x - k.x) * (x - k.x) + (z - k.y) * (z - k.y) < k.z * k.z) return true;
         if (wc::stream_distance(glm::vec2(x, z), P.water_level) < 2.0f) return true;      // (not in the stream: engine/water_course.h)
+        if (airfield::clear_of(x, z, 25.0f)) return true;                                    // (not on the airfield: engine/airfield.h)
         return false;
     };
     const float road_clear = road ? road->half_width + road->shoulder : 0.0f;
@@ -392,17 +395,40 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
     // instance vertical squash (rot_arch_phase.w).
     // `variant` < 0: any rock type. `sink`: fraction of the rock's height
     // buried (0.12 normal; pavements sit almost flush).
-    auto add_rock_ex = [&](float x, float z, float s, float ysq, int variant, float sink) {
+    // (2026-11-27: a cluster or a lone rock is never one of the SLAB archetypes - level plates read as
+    //  shelves stuck in a slope; those are kept for the limestone pavements on level ground, which
+    //  ask for them by `variant`. And on ground over ~55 degrees the cliff walls are the rock - a
+    //  rock asked for there is not stood (`drop_steep`). Neither changes the random sequence: the
+    //  same u() calls are made, so the trees after the rocks stand where they did.)
+    bool drop_steep = false;
+    // (the walls' own threshold - VIBE_CLIFF_SLOPE moves both - and none dropped when the walls are off)
+    static const bool kCliffWalls = std::getenv("VIBE_NO_CLIFF_WALLS") == nullptr;
+    const float kCliffNy = 1.0f / std::sqrt(1.0f + rockf::cliff_steep_tan() * rockf::cliff_steep_tan());
+    auto add_rock_ex =[&](float x, float z, float s, float ysq, int variant, float sink) {
         const auto& pool = by_species[3];
-        const size_t pi = variant >= 0 ? size_t(variant) % pool.size()
-                                       : size_t(u() * float(pool.size())) % pool.size();
+        size_t pi = variant >= 0 ? size_t(variant) % pool.size()
+                                 : size_t(u() * float(pool.size())) % pool.size();
+        if (variant < 0 && pi % 3 == 1) pi = (pi + 1) % pool.size();
         int ai = pool[pi];
         float gy = h_at(x, z);
         const float rot = u() * 6.2831853f;
         const float y0 = gy - s * ysq * sink;
+        if (drop_steep) return;
         VegInstance vi{};
         vi.pos_scale = glm::vec4(x, y0, z, s);
         vi.rot_arch_phase = glm::vec4(rot, float(ai), 0.0f, ysq);
+        // (2026-11-27) A sculpted boulder's beds follow the region's bedding (rockf::structure_at,
+        // the field the cliff walls and formations follow): turned so its beds' dip runs down the
+        // region's dip and TILTED by it (up to 50 degrees; .z of rot_arch_phase is the tilt for a
+        // rock - veg.vert, cube.frag's rock branch and the ray-tracing instance in rt.cpp take it).
+        // Sunk by what the tilt lifts. The limestone pavements' slabs stay level.
+        if (pi % 3 != 1) {
+            const glm::vec3 F = rockf::structure_at(x, z);
+            const float tilt = std::min(F.y, glm::radians(50.0f));
+            vi.rot_arch_phase.x = std::atan2(-std::cos(F.x), std::sin(F.x)) + 0.12f * (rot - 3.1415927f);
+            vi.rot_arch_phase.z = tilt;
+            vi.pos_scale.y -= 0.35f * s * std::sin(tilt);
+        }
         out.push_back(vi);
         if (pi % 3 == 1) {
             // Slab formation: one collider per bed, so the steps are steps.
@@ -457,6 +483,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
         float size = 2.5f + 4.5f * u() * u();
         if (!try_mark(x, z, size * 1.6f)) continue;
         int n = 3 + int(u() * 4.0f);
+        drop_steep = kCliffWalls && ny_at(x, z) < kCliffNy;     // (steeper than the cliff walls' slope: theirs - rock_cliffs.cpp)
         float rot0 = u() * 6.2831853f;
         for (int k = 0; k < n; ++k) {
             float ang = rot0 + float(k) * 2.4f + u() * 0.6f;
@@ -464,6 +491,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
             float s = size * ((k == 0) ? 1.0f : 0.45f + 0.45f * u());
             add_rock(x + std::cos(ang) * d, z + std::sin(ang) * d, s, 0.6f + 0.5f * u());
         }
+        drop_steep = false;
         ++st.formations;
     }
     for (int a = 0; a < 40000 && st.boulders < P.max_boulders; ++a) {

@@ -1,0 +1,178 @@
+{
+  "comment": "engine frame: +y up, front = -z, +x = right; metres. body.mesh origin = on the ground under the middle of the wheelbase",
+  "wheel_radius": 0.37,
+  "wheel_width": 0.255,
+  "wheelbase": 2.85,
+  "track": 1.66,
+  "wheel_mesh_axle_axis": [
+    1,
+    0,
+    0
+  ],
+  "wheel_mesh_outer_side": "+x (draw as is on the right, rotated 180 deg about y on the left)",
+  "wheels": {
+    "front_left": [
+      -0.83,
+      0.37,
+      -1.425
+    ],
+    "front_right": [
+      0.83,
+      0.37,
+      -1.425
+    ],
+    "rear_left": [
+      -0.83,
+      0.37,
+      1.425
+    ],
+    "rear_right": [
+      0.83,
+      0.37,
+      1.425
+    ]
+  },
+  "seat_driver": [
+    -0.42,
+    1.27,
+    0.15
+  ],
+  "seat_passenger": [
+    0.42,
+    1.27,
+    0.15
+  ],
+  "hip_driver": [
+    -0.42,
+    0.75,
+    0.15
+  ],
+  "pedal_gas": [
+    -0.32,
+    0.52,
+    -0.8
+  ],
+  "floor_y": 0.386,
+  "foot_rest": [
+    -0.58,
+    -0.5
+  ],
+  "seat_back_deg": 12.0,
+  "legs": 0.3,
+  "steering_hub": [
+    -0.42,
+    1.02,
+    -0.35
+  ],
+  "steering_axis": [
+    0.0,
+    0.42262,
+    0.90631
+  ],
+  "steering_tilt_deg": 25.0,
+  "steering_mesh_axis": [
+    0,
+    0,
+    1
+  ],
+  "steering_placement": "spin about mesh +z, then rotate about +x by -steering_tilt_deg, then translate to steering_hub",
+  "headlights": [
+    [
+      -0.725,
+      0.9813,
+      -2.329
+    ],
+    [
+      0.725,
+      0.9813,
+      -2.329
+    ]
+  ],
+  "tail_lights": [
+    [
+      -0.7657,
+      1.2067,
+      2.4059
+    ],
+    [
+      0.7657,
+      1.2067,
+      2.4059
+    ]
+  ],
+  "exit_left": [
+    -1.9749,
+    0.0,
+    0.15
+  ],
+  "exit_right": [
+    1.9749,
+    0.0,
+    0.15
+  ],
+  "bounds_min": [
+    -1.1494,
+    0.22,
+    -2.33
+  ],
+  "bounds_max": [
+    1.1494,
+    1.7749,
+    2.4344
+  ],
+  "bounds_note": "bounds are of the whole body.mesh, door mirrors included; without the mirrors it is 1.950 wide",
+  "collision_boxes": [
+    {
+      "name": "bonnet",
+      "center": [
+        0.0,
+        0.715,
+        -1.655
+      ],
+      "half_extents": [
+        0.9749,
+        0.415,
+        0.655
+      ]
+    },
+    {
+      "name": "cabin",
+      "center": [
+        0.0,
+        0.725,
+        0.7022
+      ],
+      "half_extents": [
+        0.9749,
+        0.445,
+        1.7022
+      ]
+    },
+    {
+      "name": "windscreen",
+      "center": [
+        0.0,
+        1.295,
+        -0.725
+      ],
+      "half_extents": [
+        0.78,
+        0.125,
+        0.275
+      ]
+    },
+    {
+      "name": "roof",
+      "center": [
+        0.0,
+        1.4474,
+        0.9622
+      ],
+      "half_extents": [
+        0.84,
+        0.2774,
+        1.4122
+      ]
+    }
+  ]
+}

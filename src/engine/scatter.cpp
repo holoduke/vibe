@@ -14,7 +14,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <random>
 #include <vector>
 
@@ -325,8 +327,71 @@ ScatterSet build_scatter(VkDevice device, VmaAllocator alloc, VkQueue queue,
                 }
             }
         }
-        // the river: every ~45 m, by one bank, a line of 3 - 6 where the water is 0.4 - 1.3 m deep
-        {
+        // The river (2026-11-27), where a river leaves its boulders - by its natural channel
+        // (terrain.h world_river_channel: pools, riffles, bends): CLUSTERS on the riffles, a key
+        // stone with one or two smaller ones lodged against its upstream face and a few sheltered
+        // in its lee (the commonest stone pattern of a gravel-bed river); a line along the TOE of
+        // the cut bank on the outside of a bend (the bank's armour, washed out of it); none in the
+        // pools (sand and silt). The point bars' cobbles are the shore kit's (rock_formations.cpp
+        // place_shore). VIBE_RIVER_BOULDERS_OLD=1: the old rule below (a line by one bank every ~45 m).
+        static const bool riv_old = [] { const char* e = std::getenv("VIBE_RIVER_BOULDERS_OLD"); return e && *e && *e != '0'; }();
+        if (!riv_old) {
+            int n_cl = 0, n_toe = 0;
+            std::string cl_at;      // (where the clusters are: the log line below - for looking at them)
+            for (float s = 150.0f; s < 2450.0f; s += 6.0f) {
+                glm::vec2 dir;
+                const glm::vec2 c = world_river_centre(s, &dir);
+                if (std::abs(c.x) > 990.0f || std::abs(c.y) > 990.0f) continue;
+                if (glm::distance(c, glm::vec2(43.4f, 297.4f)) < 60.0f) continue;          // (the stone bridge's pool)
+                RiverChannel ch;
+                if (!world_river_channel(c.x, c.y, ch) || ch.pool > 0.05f) continue;
+                const glm::vec2 nrm(-dir.y, dir.x);
+                const float lvl = params.water_level - ch.drop;
+                auto depth = [&](glm::vec2 p) { return lvl - h_at(p.x, p.y); };
+                // a riffle: a cluster somewhere across it, where the water is 0.2 - 0.95 m deep
+                if (bu() < 0.30f * (1.0f - glm::smoothstep(0.15f, 0.55f, ch.P))) {
+                    const glm::vec2 k = c + nrm * ((bu() * 2.0f - 1.0f) * 0.75f * ch.W) + dir * (bu() * 6.0f);
+                    const float dk = depth(k);
+                    if (dk > 0.2f && dk < 0.95f) {
+                        // (the key stone stands out of the water - a stone drawn 0.35 r into the bed
+                        //  shows 0.65 r: sized by the depth so its top clears the surface)
+                        const float rk = std::clamp(dk / 0.6f + 0.15f * bu(), 0.45f, 1.3f);
+                        boulder(k, rk, lvl);
+                        const int ns = 1 + int(bu() * 1.99f);                                  // (lodged upstream)
+                        for (int i = 0; i < ns; ++i) {
+                            const float r = 0.18f + 0.15f * bu();
+                            boulder(k - dir * (rk * 0.85f + r * 0.6f) + nrm * ((bu() * 2.0f - 1.0f) * rk * 0.8f), r, lvl);
+                        }
+                        const int nl = 1 + int(bu() * 2.99f);                                  // (sheltered in its lee)
+                        for (int i = 0; i < nl; ++i) {
+                            const float r = 0.15f + 0.20f * bu();
+                            boulder(k + dir * (rk + 0.4f + 2.0f * bu()) + nrm * ((bu() * 2.0f - 1.0f) * rk * 1.1f), r, lvl);
+                        }
+                        ++n_cl;
+                        { char b[48]; std::snprintf(b, sizeof(b), " (%.0f, %.0f) s %.0f", double(k.x), double(k.y), double(s)); cl_at += b; }
+                    }
+                }
+                // the outside of a bend: along the toe of the cut bank, in 0.3 - 1.2 m of water
+                const float ab = std::abs(ch.b);
+                if (ab > 0.35f && bu() < 0.55f * ab) {
+                    const float out = ch.b > 0.0f ? -1.0f : 1.0f;              // (+b turns left: the outside is to the right)
+                    float off = 0.3f * ch.W;
+                    for (; off < 2.0f * ch.W + 6.0f; off += 0.5f) if (depth(c + nrm * (out * off)) < 1.0f) break;
+                    if (off < 2.0f * ch.W + 6.0f) {
+                        const int n = 2 + int(bu() * 2.99f);
+                        for (int i = 0; i < n; ++i) {
+                            const glm::vec2 p = c + dir * (float(i) * 1.9f + bu() * 0.8f) + nrm * (out * (off - 0.4f + 0.9f * bu()));
+                            const float dp = depth(p);
+                            if (dp > 0.15f && dp < 1.5f) boulder(p, 0.35f + 0.55f * bu(), lvl);
+                        }
+                        ++n_toe;
+                    }
+                }
+            }
+            log::infof("[scatter] river boulders by the channel: %d riffle clusters, %d cut-bank toes; clusters at%s", n_cl, n_toe, cl_at.c_str());
+        }
+        // the river (the old rule): every ~45 m, by one bank, a line of 3 - 6 where the water is 0.4 - 1.3 m deep
+        if (riv_old) {
             const glm::vec2* rp = nullptr;
             const int rn = world_river_course(rp);
             auto world_of = [](glm::vec2 q) { glm::vec2 w = q; for (int k = 0; k < 6; ++k) w = q - world_river_wander(w); return w; };

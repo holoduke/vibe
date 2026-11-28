@@ -87,12 +87,17 @@ VkPipeline build_graphics_pipeline(VkDevice device, const GraphicsPipelineConfig
 // over when they are ready. The builds run lowest `priority` first, then in the order they were
 // asked for, at most compile_jobs() at once: a first-start compile of one of them takes the
 // driver's compiler 3-5 GB of memory, and all five side by side took the game to 15 GB in use,
-// 21 GB committed. VIBE_PIPELINE_COMPILE_JOBS=<n> sets the number (default 1).
+// 21 GB committed. VIBE_PIPELINE_COMPILE_JOBS=<n> sets the number (default 3 since the passes split; a second or third
+// starts only while the working set + 1.5 GB stays under VIBE_PIPELINE_COMPILE_BUDGET_GB, default 6).
 std::future<VkPipeline> build_graphics_pipeline_async(VkDevice device, const GraphicsPipelineConfig& cfg, int priority = 0);
 int compile_jobs();
 // At shutdown: the builds still waiting for their turn are not started (their futures give
 // VK_NULL_HANDLE); a build already running is finished.
 void cancel_queued_builds();
+// ... and wait for the builds already running to finish (shutdown: they use shader modules and a
+// pipeline cache that are destroyed after - freeing a module under a running compile was the
+// device-lost on closing during a first-start compile).
+void wait_running_builds();
 // While held, no queued build starts (so builds asked for together start by priority, not by
 // who asked first).
 void hold_queued_builds(bool hold);

@@ -289,6 +289,9 @@ target_link_libraries(imgui PUBLIC Vulkan::Vulkan glfw)
 # vibe_core: pure logic with no Vulkan/GLFW deps. Tests link this directly.
 add_library(vibe_core STATIC
     src/npc/npc.cpp
+    src/engine/car_damage.cpp
+    src/engine/cage_car.cpp
+    src/engine/car_entry.cpp
     src/engine/site_store.cpp
     src/engine/globe.cpp
     src/engine/sector.cpp
@@ -355,6 +358,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_initializers.cpp
     src/engine/vk_engine.cpp
     src/engine/vk_engine/game_loop.cpp
+    src/engine/vk_engine/game_loop_test.cpp
     src/engine/vk_engine/private_state.cpp
     src/engine/vk_engine/terrain_patches.cpp
     src/engine/vk_engine/terrain_bake.cpp
@@ -368,11 +372,14 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/rock_formations.cpp
     src/engine/vk_engine/rock_formations_gpu.cpp
     src/engine/vk_engine/shop_goods.cpp
+    src/engine/vk_engine/airfield.cpp
     src/engine/vk_engine/rock_cliffs.cpp
     src/engine/vk_engine/scree_stream.cpp
     src/engine/vk_engine/rock_bake.cpp
     src/engine/vk_engine/river_stream.cpp
     src/engine/vk_engine/jeep.cpp
+    src/engine/vk_engine/car_damage.cpp
+    src/engine/vk_engine/car_entry.cpp
     src/engine/vk_engine/sound_env.cpp
     src/engine/vk_engine/gfx_quality.cpp
     src/engine/vk_engine/bridges.cpp
@@ -427,6 +434,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/plant_gpu.cpp
     src/engine/vk_engine/multiplayer.cpp
     src/engine/vk_engine/npc_world.cpp
+    src/engine/vk_engine/npc_hits.cpp
     src/engine/vk_engine/ui_gamehud.cpp
     src/engine/cpu_prof.cpp
     src/engine/jobs.cpp
@@ -449,6 +457,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/terrain_shadow_bake.cpp
     src/engine/vk_engine/terrain_textures.cpp
     src/engine/vk_engine/props.cpp
+    src/engine/vk_engine/spacejets.cpp
     src/engine/vk_engine/deferred_lighting.cpp
     src/engine/voxel/voxel_world.cpp
     src/engine/vk_engine/ui_setup.cpp

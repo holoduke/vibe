@@ -94,9 +94,74 @@ const vec4 wm_riv_box[5] = vec4[5](vec4(-69.0, -89.0, 225.0, 415.0), vec4(-103.0
 const float wm_riv_cum[26] = float[26](0.0, 41.6, 85.9, 144.0, 206.1, 270.6, 339.6, 401.3, 503.5, 617.4, 733.9, 847.1, 941.3, 1056.7, 1158.5, 1272.8, 1370.5, 1466.5, 1572.9, 1668.9, 1791.4, 1907.9, 2009.1, 2146.5, 2299.0, 2497.0);
 float wm_riv_drop(float s) {
     float g = clamp((s - 350.0) / 2050.0, 0.0, 1.0);
-    float r = smoothstep(696.0, 704.0, s) + smoothstep(1246.0, 1254.0, s) + smoothstep(1796.0, 1804.0, s);
-    return 0.31 * g + 0.23 * r;
+    // (2026-11-27, second round: the bed steps down 0.31 m over 3 m at each rapid - a ledge under the
+    //  water's 6 m face; 0.07 m evenly - water_level.glsl wl_drop)
+    float r = smoothstep(698.5, 701.5, s) + smoothstep(1248.5, 1251.5, s) + smoothstep(1798.5, 1801.5, s);
+    return 0.07 * g + 0.31 * r;
 }
+// The river's natural channel (2026-11-27; src/engine/terrain.cpp river_section / river_profile -
+// the reasons are written there; keep in step): the curvature of the channel's world centre line
+// (1/km, every 8 m of the course), pools and riffles, the deepest line pushed to the outside of a
+// bend, cut banks there and point bars on the inside, a constant discharge (U, Dm).
+const float wm_riv_kappa[314] = float[314](
+    10.5, 13.6, 4.2, -2.9, -0.5, 22.2, 35.1, 35.7, 24.7, 4.8, -9.3, -15.8, -14.8, -5.6, 2.9, 1.9, -5.5, -14.0, -18.2, -3.8, 25.5, 36.1, 33.8, 20.5, 5.2, -5.1,
+    -10.1, -10.2, -5.7, 2.3, 9.9, 14.4, 15.2, 9.8, -9.7, -25.4, -20.3, -10.6, -0.6, 4.8, 0.4, -16.1, -33.1, -38.7, -23.9, -1.2, 15.5, 19.6, 5.5, -12.9, -26.0, -25.9,
+    -18.6, -10.1, -6.4, -14.3, -24.3, -23.9, -14.9, -2.1, 8.1, 11.8, 7.8, -1.3, -9.0, -10.0, -3.9, 7.5, 19.1, 26.8, 28.0, 21.3, 11.5, 2.1, -6.4, -13.4, -13.5, -5.7,
+    4.3, 3.3, -12.0, -20.9, -24.4, -21.6, -14.0, -3.9, 5.5, 11.5, 12.5, 9.1, 9.2, 18.0, 29.4, 37.8, 40.6, 35.7, 14.5, -23.0, -35.0, -35.1, -27.9, -15.4, 0.2, 10.2,
+    5.5, -5.0, -21.2, -17.5, -8.1, -0.2, 4.9, -0.1, -21.4, -28.9, -29.4, -27.8, -25.3, -21.5, -15.6, -4.9, 9.2, 11.1, 4.9, -2.4, -8.2, -10.2, -7.6, -1.0, 8.5, 19.5,
+    26.9, 26.3, 19.3, 6.4, -10.3, -23.1, -27.3, -20.3, 3.7, 2.7, -5.1, -12.2, -4.8, 5.7, 13.7, 19.7, 21.2, 16.9, 8.5, -1.2, -8.7, -11.4, -7.5, 1.8, 8.4, 8.3,
+    3.6, -3.5, -10.7, -15.8, -17.5, -14.9, -10.0, -4.3, 1.8, 8.1, 14.0, 17.6, 15.0, 7.6, 0.4, -1.0, 8.8, 24.1, 29.6, 27.8, 21.1, 8.4, -14.8, -21.5, -16.5, -11.4,
+    -8.1, -7.5, -8.8, -10.6, -12.4, -13.9, -11.5, 10.7, 20.2, 21.5, 17.0, 9.6, 3.0, 1.1, 6.5, 16.5, 22.7, 22.5, 15.3, -2.1, -22.5, -31.3, -28.8, -15.6, 4.8, 23.4,
+    31.2, 25.9, 11.7, -1.1, -4.8, -1.2, 6.3, 14.4, 20.4, 22.2, 19.7, 14.0, 6.0, -5.0, -0.7, 5.8, 9.7, 10.4, 7.1, 0.2, -10.8, -21.5, -21.9, -16.0, -7.2, 2.9,
+    12.0, 18.2, 17.5, 6.6, -5.8, -12.4, -13.6, -9.9, -1.3, 9.6, 17.0, 19.9, 19.8, 17.0, 11.4, -0.6, -25.3, -27.2, -19.1, -7.5, 2.3, 5.7, 0.3, -10.3, -17.4, -16.4,
+    -7.5, 5.2, 17.7, 26.9, 29.9, 19.4, -3.7, -11.0, -7.2, 1.3, 9.5, 12.5, 7.4, -6.6, -24.8, -31.6, -27.6, -16.3, 1.1, 13.6, 13.3, 5.6, -3.6, -8.2, -3.5, 10.2,
+    22.9, 28.0, 24.2, 12.0, -4.0, -17.4, -17.4, -9.7, -0.7, 5.1, 2.5, -12.3, -24.9, -27.0, -23.0, -13.1, 5.5, 22.9, 24.8, 17.3, 5.7, -3.5, -5.5, 0.4, 10.8, 20.3,
+    27.1, 27.7
+);
+float wm_riv_kap(float s) {
+    float f = clamp(s * 0.125, 0.0, 312.999);
+    int i = int(f);
+    return mix(wm_riv_kappa[i], wm_riv_kappa[i + 1], f - float(i)) * 0.001;
+}
+// s: metres down the course (weighted); hw: the old flat bed's half width.
+// x = W (the waterline's half width), y = Dt (the deepest line's depth), z = P (pool 1 / riffle 0), w = b (bend)
+vec4 wm_riv_sec(float s, float hw) {
+    float b = clamp(wm_riv_kap(s) * 40.0, -1.0, 1.0);
+    float ab = abs(b);
+    float n = 0.6 * sin(0.057 * s + 1.1) + 0.4 * sin(0.0213 * s + 4.0);
+    float rap = max(max(1.0 - smoothstep(25.0, 60.0, abs(s - 700.0)), 1.0 - smoothstep(25.0, 60.0, abs(s - 1250.0))),
+                    1.0 - smoothstep(25.0, 60.0, abs(s - 1800.0)));
+    float P = clamp(0.2 + 0.85 * ab + 0.35 * n, 0.0, 1.0) * (1.0 - 0.9 * rap);
+    float mouth = clamp((hw - 7.0) / 9.0, 0.0, 1.0);
+    float W = (hw + 5.33) * (1.0 + 0.10 * (1.0 - P) - 0.06 * P + 0.05 * sin(0.031 * s + 2.2));
+    float Dt = mix(1.35, 3.1, P) * (1.0 + 0.2 * mouth);
+    return vec4(W, Dt, P, b);
+}
+// The section's mean depth (x) and speed (y, m/s) - a constant discharge through it.
+vec2 wm_riv_flow(vec4 c) {
+    float ab = abs(c.w);
+    float pin = mix(2.2, 1.25, ab), pout = mix(2.2, 4.5, ab);
+    float Dm = c.y * (c.x * (1.0 + 0.42 * ab) * pin / (pin + 1.0) + c.x * (1.0 - 0.42 * ab) * pout / (pout + 1.0)) / (2.0 * c.x);
+    return vec2(Dm, clamp(40.0 / (2.0 * c.x * Dm), 0.45, 2.2));
+}
+// The channel's height over (under) the water at y across it (bent metres, + = left of the flow).
+float wm_riv_profile(vec4 c, float y) {
+    float ab = abs(c.w);
+    float yt = -c.w * 0.42 * c.x;
+    bool inner = (y - yt) * c.w > 0.0;
+    float span = c.x * (inner ? 1.0 + 0.42 * ab : 1.0 - 0.42 * ab);
+    float a = abs(y - yt);
+    float lift = inner ? 0.4 * ab : 0.0;          // (the point bar stands out of the water: terrain.cpp)
+    if (a <= span) return -c.y * (1.0 - pow(a / span, inner ? mix(2.2, 1.25, ab) : mix(2.2, 4.5, ab))) + lift * smoothstep(0.5, 1.0, a / span);
+    float d = a - span;
+    float Hc = mix(0.4, 1.5, ab * (0.5 + 0.5 * c.z)), kc = mix(0.5, 1.8, ab);
+    if (!inner) return Hc * (1.0 - exp(-d * kc / Hc)) + 0.10 * d;
+    float plain = 0.4 * (1.0 - exp(-d * 1.25)) + 0.10 * d;
+    float x = d - 1.5 - 6.0 * ab;
+    float bar = 0.045 * d + 0.15 * (sqrt(x * x + 1.0) + x);
+    return mix(plain, bar, ab) + lift;
+}
+
 float wm_river(float h, vec2 wp, float wl) {
     if (wp.x < -85.0 || wp.x > 2095.0 || wp.y < -110.0 || wp.y > 780.0) return h;
     float bed = wl - 2.4;
@@ -108,7 +173,7 @@ float wm_river(float h, vec2 wp, float wl) {
     float pool = 1.0 - smoothstep(22.0, 55.0, distance(wp, vec2(43.4, 297.4)));
     q -= pool * 6.0 * vec2(0.719, 0.695);
     float d2 = 1e12;
-    float along = 0.0;
+    float along = 0.0, side = 1.0, fw = 1e-9, fal = 0.0;
     for (int c = 0; c < 5; ++c) {
         vec4 b = wm_riv_box[c];
         if (q.x < b.x || q.y < b.y || q.x > b.z || q.y > b.w) continue;
@@ -117,12 +182,17 @@ float wm_river(float h, vec2 wp, float wl) {
             float u = clamp(dot(q - a, ab) / dot(ab, ab), 0.0, 1.0);
             vec2 dv = q - (a + ab * u);
             float e2 = dot(dv, dv);
-            if (e2 < d2) { d2 = e2; along = wm_riv_cum[i] + u * length(ab); }
+            float al = wm_riv_cum[i] + u * length(ab);
+            if (e2 < d2) { d2 = e2; along = al; side = ab.x * (q - a).y - ab.y * (q - a).x >= 0.0 ? 1.0 : -1.0; }
+            float wq = 1.0 / (1.0 + e2 * (1.0 / 400.0)), w4 = wq * wq * wq * wq;      // (as wt_river's frame)
+            fw += w4; fal += w4 * al;
         }
     }
     if (d2 > 120.0 * 120.0) return h;
-    bed -= wm_riv_drop(along);
-    float e = max(sqrt(d2) - (7.0 + 9.0 * smoothstep(1450.0, 1900.0, wp.x) + 4.0 * pool), 0.0);      // (wider toward its mouth)
+    float drop = wm_riv_drop(along);
+    bed -= drop;
+    float hw = 7.0 + 9.0 * smoothstep(1450.0, 1900.0, wp.x) + 4.0 * pool;
+    float e = max(sqrt(d2) - hw, 0.0);      // (wider toward its mouth)
     // (The valley's sides were 0.8 to 40 m out and 1.3 beyond, met by the land in a 4 m
     //  rounding: where the land is high - at the mouth, along the lower river - that left a
     //  rock ledge a few metres wide running along the valley's rim. Now one even slope and a
@@ -135,6 +205,19 @@ float wm_river(float h, vec2 wp, float wl) {
     float cap = bed + mix(e * 0.45 + max(e - 8.0, 0.0) * 0.35 + rim * rim * 0.15,
                           min(e, 6.0) * 0.45 + max(e - 6.0, 0.0) * 1.3, pool);
     float kr = mix(12.0, 4.0, pool);                                                      // smooth minimum: 12 m (4 at the pool)
+    // The natural channel (wm_riv_sec): not in the stone bridge's pool nor on home's lake; the land
+    // meets it in a 1.5 m rounding by the water (the 12 m one dug up to 3 m under both and drowned
+    // the banks' shape), widening to the valley's 12 m further out. (terrain.cpp river: the same)
+    float sw = fal / fw;
+    float kn = (1.0 - pool) * smoothstep(40.0, 90.0, sw);
+    if (kn > 0.0) {
+        vec4 c = wm_riv_sec(sw, hw);
+        float r = sqrt(d2);
+        float cn = wl - drop + wm_riv_profile(c, side * r);
+        cn = mix(cn, cap, smoothstep(c.x + 5.0, c.x + 16.0, r));
+        cap = mix(cap, cn, kn);
+        kr = mix(kr, mix(1.5, kr, smoothstep(c.x + 3.0, c.x + 25.0, r)), kn);
+    }
     float t = clamp(0.5 + 0.5 * (cap - h) / kr, 0.0, 1.0);
     return mix(cap, h, t) - kr * t * (1.0 - t);
 }
@@ -189,7 +272,35 @@ float wm_station(float h, vec2 wp) {
     if (abs(wp.x - 1614.5) > 51.0 || abs(wp.y - 545.0) > 61.0) return h;
     return mix(wm_st_h, h, smoothstep(0.0, 1.0, wm_st_out(wp)));
 }
-float wm_height(float a, vec2 wp, float wl) { return wm_river(wm_station(wm_pad(wm_height_land(a, wp, wl), wp), wp), wp, wl); }
+// The airfield in the green valley north of the river (src/engine/airfield.h - KEEP IN STEP: the
+// rectangles, the level, the blend, the dip under the paving): a level terrace over three
+// rectangles, 66 m east of x = 1000 and rising 1 % westward, met by the natural ground over
+// 60 m; under the paving the ground lies 0.40 m down (the paved meshes cover it).
+const vec4 wm_af_box = vec4(40.0, -685.0, 1570.0, -190.0);
+const vec4 wm_af_t[3] = vec4[3](vec4(100.0, -410.0, 1455.0, -250.0), vec4(1030.0, -625.0, 1455.0, -410.0), vec4(1455.0, -440.0, 1510.0, -420.0));
+const vec4 wm_af_p[7] = vec4[7](vec4(120.0, -352.5, 1440.0, -307.5), vec4(1290.0, -460.0, 1310.0, -352.5), vec4(1050.0, -460.0, 1070.0, -352.5),
+                                vec4(1050.0, -460.0, 1310.0, -440.0), vec4(1070.0, -570.0, 1300.0, -460.0), vec4(1300.0, -436.0, 1505.0, -424.0),
+                                vec4(1300.0, -488.0, 1440.0, -436.0));
+bool  wm_af_in(vec2 wp) { return wp.x > wm_af_box.x && wp.x < wm_af_box.z && wp.y > wm_af_box.y && wp.y < wm_af_box.w; }
+float wm_af_out(vec2 p, vec4 r) { return length(max(max(r.xy - p, p - r.zw), vec2(0.0))); }
+float wm_af_sd(vec2 p, vec4 r) { vec2 e = max(r.xy - p, p - r.zw); float m = max(e.x, e.y); return m > 0.0 ? wm_af_out(p, r) : m; }
+float wm_af_dist(vec2 wp) {           // metres from the terrace (1e9 far away)
+    if (!wm_af_in(wp)) return 1e9;
+    return min(min(wm_af_out(wp, wm_af_t[0]), wm_af_out(wp, wm_af_t[1])), wm_af_out(wp, wm_af_t[2]));
+}
+float wm_airfield(float h, vec2 wp) {
+    if (!wm_af_in(wp)) return h;
+    float d = wm_af_dist(wp);
+    if (d >= 60.0) return h;
+    float lv = 66.0 + 0.01 * max(0.0, 1000.0 - max(wp.x, 100.0));
+    if (d <= 0.0) {
+        float sd = 1e9;
+        for (int i = 0; i < 7; ++i) sd = min(sd, wm_af_sd(wp, wm_af_p[i]));
+        lv -= 0.40 * (1.0 - smoothstep(-0.8, -0.3, sd));
+    }
+    return mix(lv, h, smoothstep(0.0, 60.0, d));
+}
+float wm_height(float a, vec2 wp, float wl) { return wm_river(wm_station(wm_airfield(wm_pad(wm_height_land(a, wp, wl), wp), wp), wp), wp, wl); }
 
 // Where woods grow (0 = open ground, 1 = closed forest) at world position wp (m), for ground
 // height h, the ground normal's y, and the water level. One rule for the whole world: the far
@@ -209,6 +320,7 @@ float wm_forest(vec2 wp, float h, float ny, float wl) {
     m += 0.10 * (1.0 - smoothstep(4.0, 25.0, alt));
     m += (WM_NOISE(wp * 0.00013 + 41.0) - 0.5) * 0.35;
     if (abs(wp.x - 1614.5) < 51.0 && abs(wp.y - 545.0) < 61.0) band *= smoothstep(0.3, 1.0, wm_st_out(wp));      // (nor on the service station's plot)
+    if (wm_af_in(wp)) band *= smoothstep(15.0, 45.0, wm_af_dist(wp));                                                // (nor on the airfield, nor at its edge)
     return band * smoothstep(0.37, 0.53, m) * smoothstep(150.0, 230.0, distance(wp, wm_pad_c));      // (no woods at the launch site)
 }
 

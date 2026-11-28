@@ -113,8 +113,15 @@ void main() {
     float ysq = I.rot_arch_phase.w > 0.0 ? I.rot_arch_phase.w : 1.0;
     float c = cos(I.rot_arch_phase.x), sn = sin(I.rot_arch_phase.x);
     vec3 lp = Pl * vec3(s, s * ysq, s);
-    vec3 wp = vec3(c * lp.x - sn * lp.z, lp.y, sn * lp.x + c * lp.z) + I.pos_scale.xyz;
     vec3 ln = Nl / vec3(1.0, ysq, 1.0);
+    // (a rock: tilted about its own x by .z - its beds dip with the region's bedding, world_props.cpp;
+    //  cube.frag's rock branch undoes it for its object-space detail, rt.cpp traces the same)
+    if (rock_tag < -0.5 && I.rot_arch_phase.z != 0.0) {
+        float ct = cos(I.rot_arch_phase.z), st = sin(I.rot_arch_phase.z);
+        lp = vec3(lp.x, ct * lp.y - st * lp.z, st * lp.y + ct * lp.z);
+        ln = vec3(ln.x, ct * ln.y - st * ln.z, st * ln.y + ct * ln.z);
+    }
+    vec3 wp = vec3(c * lp.x - sn * lp.z, lp.y, sn * lp.x + c * lp.z) + I.pos_scale.xyz;
     vec3 N  = normalize(vec3(c * ln.x - sn * ln.z, ln.y, sn * ln.x + c * ln.z));
     // Impostor card (LOD 4, material 5): cylindrical billboard facing the
     // camera. inPosition = (u * half_width, v * height, kind).

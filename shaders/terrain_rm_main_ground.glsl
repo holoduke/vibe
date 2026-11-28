@@ -58,7 +58,7 @@
     float peb0_h = -1.0, rm_road_vis = 1.0, sand_cov = 0.0, hw_pave = 0.0, hw_gloss = 0.0;
     bool  rm_baked = false;
 #if !defined(VIBE_WATER) && !defined(VIBE_BAKE) && !defined(VIBE_MARCH_ONLY) && !defined(VIBE_LITE)
-    if (g_bake_t0 > 0.0) rm_baked = rm_bake_fetch(pos, t, nor, mate, hw_pave, hw_gloss, sand_cov);
+    if (g_bake_t0 > 0.0 && g_patch_steep <= 0.0) rm_baked = rm_bake_fetch(pos, t, nor, mate, hw_pave, hw_gloss, sand_cov);     // (not on a face the patch mesh cannot follow: the bake is top-down - rm_patch_hit)
 #endif
     if (!rm_baked) {
     // Castle road: cobble normal map in road space, before any lighting.
@@ -109,6 +109,7 @@
         rm_road_uv += warp;
     }
     nor = calcNormal(pos, t);
+    if (g_patch_steep > 0.0) nor = normalize(mix(nor, rm_patch_coarse_n(pos.xz, t), g_patch_steep));       // (a face the patch mesh cannot follow: shaded as the mesh draws it - terrain_rm_heightfield.glsl rm_patch_hit)
     // The sun-shadow terms from the low-resolution pass (settings: 'sun shadows at low
     // resolution'): the four blocks round this pixel, each used only if its hit lies on this
     // pixel's own surface - its distance must be what a neighbouring ray would find on the
@@ -341,9 +342,10 @@
             {
                 float steep = smoothstep(0.56, 0.78, 1.0 - nor.y);
                 if (steep > 0.01) {
-                    // beds: level bands a metre or two thick, their line wandering along the face
+                    // beds: bands a metre or two thick along the region's bedding (rock_structure.glsl:
+                    // level, dipping or upright), their line wandering along the face
                     float along = dot(pos.xz, vec2(0.071, 0.053));
-                    float bed = pos.y * 0.42 + 1.7 * tile_noise2(pos.xz, 0.021, vec2(3.0)) + 0.35 * sin(along);
+                    float bed = dot(pos, rs_bed_normal(pos.xz)) * 0.42 + 1.7 * tile_noise2(pos.xz, 0.021, vec2(3.0)) + 0.35 * sin(along);
                     float bands = mix(0.80, 1.14, smoothstep(0.25, 0.75, fract(bed))) * mix(0.90, 1.08, fract(bed * 3.1 + 0.37));
                     float patchy = mix(0.82, 1.16, tile_noise2(pos.xz + pos.y * 0.6, 0.045, vec2(9.0)));
                     vec3  tone = mix(vec3(0.150, 0.140, 0.128), vec3(0.205, 0.188, 0.165), tile_noise2(pos.xz - pos.y * 0.4, 0.011, vec2(1.0)));
@@ -551,6 +553,18 @@
         if (sn > 0.01 && !(scene.water_params.x > 0.5 && pos.y < scene.water_params.y)) {
             float road_w = clamp(rm_road.x, 0.0, 1.0);
             snow_cov = mix(smoothstep(0.1, 0.5, sn), snow_road_patch(pos.xz) * smoothstep(0.15, 0.6, sn), road_w);
+            // WINTER ROADS (2026-11-28, the owner: "in winter make the road a bit more realistic, no snow
+            // at the fuel station"): a highway is ploughed - its wheel tracks bare, wet asphalt; slush
+            // left along the edges and in a ridge down the middle, patchy; the plough's bank on the
+            // verge (the full cover there). Paved ground round the station and the airfield's
+            // buildings is cleared (scene_cleared).
+            if (hw_pave > 0.001) {
+                float edge_k = smoothstep(3.4, 5.3, hw_ad);
+                float mid_k  = 1.0 - smoothstep(0.25, 1.0, abs(hw_d));
+                float slush  = snow_road_patch(pos.xz * 1.7 + 9.0) * (0.10 + 0.70 * edge_k + 0.45 * mid_k) * smoothstep(0.15, 0.6, sn);
+                snow_cov = mix(snow_cov, slush, hw_pave);
+            }
+            snow_cov *= 1.0 - 0.95 * scene_cleared(pos) * smoothstep(0.975, 0.995, nor.y);      // (the paving is level; a grass bank beside it keeps its snow)
             if (snow_cov > 0.01) {
                 vec3 n_s = nor;
                 if (t < 70.0) {

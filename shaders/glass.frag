@@ -118,6 +118,21 @@ void main() {
     float ndv = clamp(dot(N, V), 0.0, 1.0);
     float dist = distance(scene.camera_pos.xyz, vWorld);
 
+    // IN A CAR (grass_params.y, fx.cpp: a car's glass with the eye in or right by the car;
+    // 2026-11-27, "the windows distort the view too much from the inside"): a windscreen is
+    // raked, so it is looked through at a flat angle, where a window's bend and mirror grow
+    // large. A car's glass is laminated and thin and made to be driven behind: nearly clear -
+    // a twentieth of a window's shift, a faint tint, the cabin mirrored only at a grazing angle.
+    if (!shard && pc.grass_params.y > 0.5) {
+        vec4 thru = glass_through_k(vWorld, N, V, pc.prev_mvp, uv, gl_FragCoord.z, dist, vec3(0.0), 0.05);
+        vec3 c = thru.rgb * mix(vec3(0.965, 0.98, 0.975), vec3(0.90, 0.945, 0.935), pow(1.0 - ndv, 2.0));
+        vec3 Rc = reflect(-V, N);
+        float fc = 0.015 + 0.35 * pow(1.0 - ndv, 6.0);
+        c = mix(c, glass_reflection(vWorld, Rc, pc.prev_mvp, uv, 0.0), fc);
+        outColor = vec4(c, thru.a);
+        return;
+    }
+
     // ---- through it ----
     vec4 behind = glass_through(vWorld, N, V, pc.prev_mvp, uv, gl_FragCoord.z, dist, vec3(0.0));
     vec3 col = behind.rgb * glass_absorb(ndv);

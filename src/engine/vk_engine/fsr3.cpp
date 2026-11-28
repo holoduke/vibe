@@ -115,6 +115,10 @@ uint32_t vk_to_ffx_format(VkFormat f) {
     case VK_FORMAT_D32_SFLOAT:          return FFX_API_SURFACE_FORMAT_R32_FLOAT;
     case VK_FORMAT_R32_SFLOAT:          return FFX_API_SURFACE_FORMAT_R32_FLOAT;
     case VK_FORMAT_R8G8B8A8_UNORM:      return FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
+    case VK_FORMAT_R8G8B8A8_SRGB:       return FFX_API_SURFACE_FORMAT_R8G8B8A8_SRGB;
+    case VK_FORMAT_B8G8R8A8_UNORM:      return FFX_API_SURFACE_FORMAT_B8G8R8A8_UNORM;
+    case VK_FORMAT_B8G8R8A8_SRGB:       return FFX_API_SURFACE_FORMAT_B8G8R8A8_SRGB;
+    case VK_FORMAT_A2B10G10R10_UNORM_PACK32: return FFX_API_SURFACE_FORMAT_R10G10B10A2_UNORM;
     default:                            return FFX_API_SURFACE_FORMAT_UNKNOWN;
     }
 }
@@ -425,6 +429,15 @@ void VulkanEngine::init_fsr3_swapchain() {
     backend.deviceContext.vkPhysicalDevice = physical_device_;
     backend.deviceContext.vkDeviceProcAddr = vkGetDeviceProcAddr;
 
+    // Every failure below ends the same way: the views and semaphores of the (dead or proxy)
+    // swapchain go, a plain swapchain is built, and frame generation is off for this run.
+    auto fall_back_to_plain_swapchain = [this] {
+        if (device_) vkDeviceWaitIdle(device_);
+        release_swapchain_views();
+        swapchain_ = VK_NULL_HANDLE;
+        init_swapchain();
+        fsr3_->swapchain_fatal = true;
+    };
     VkSwapchainKHR sdk_sc = swapchain_;   // in/out — SDK overwrites
     ffxCreateContextDescFrameGenerationSwapChainVK desc{};
     desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FGSWAPCHAIN_VK;
@@ -454,17 +467,7 @@ void VulkanEngine::init_fsr3_swapchain() {
         // — `swapchain_` now points at a dead handle. Tear the rest of
         // our swapchain state (image views, semaphores) down and rebuild
         // a plain swapchain so rendering keeps working without FG.
-        if (device_) vkDeviceWaitIdle(device_);
-        for (auto v : swapchain_views_) vkDestroyImageView(device_, v, nullptr);
-        swapchain_views_.clear();
-        swapchain_images_.clear();
-        for (auto s : render_semaphores_) {
-            if (s) vkDestroySemaphore(device_, s, nullptr);
-        }
-        render_semaphores_.clear();
-        swapchain_ = VK_NULL_HANDLE;
-        init_swapchain();
-        fsr3_->swapchain_fatal = true;
+        fall_back_to_plain_swapchain();
         return;
     }
 
@@ -480,44 +483,32 @@ void VulkanEngine::init_fsr3_swapchain() {
     }
     if (query_av) {
         log::warnf("[fsr3 sc] Query AVed inside SDK — recovering plain swapchain");
-        if (device_) vkDeviceWaitIdle(device_);
-        for (auto v : swapchain_views_) vkDestroyImageView(device_, v, nullptr);
-        swapchain_views_.clear();
-        swapchain_images_.clear();
-        for (auto s : render_semaphores_) {
-            if (s) vkDestroySemaphore(device_, s, nullptr);
-        }
-        render_semaphores_.clear();
-        swapchain_ = VK_NULL_HANDLE;
-        init_swapchain();
-        fsr3_->swapchain_fatal = true;
+        fall_back_to_plain_swapchain();
         return;
     }
     if (rc != FFX_API_RETURN_OK) {
         log::warnf("[fsr3 sc] Query replacement functions failed: %u", rc);
         ffxContext c = ctx; g_ffx.DestroyContext(&c, nullptr);
         // Same recovery path as the create-failure branch above.
-        if (device_) vkDeviceWaitIdle(device_);
-        for (auto v : swapchain_views_) vkDestroyImageView(device_, v, nullptr);
-        swapchain_views_.clear();
-        swapchain_images_.clear();
-        for (auto s : render_semaphores_) {
-            if (s) vkDestroySemaphore(device_, s, nullptr);
-        }
-        render_semaphores_.clear();
-        swapchain_ = VK_NULL_HANDLE;
-        init_swapchain();
-        fsr3_->swapchain_fatal = true;
+        fall_back_to_plain_swapchain();
         return;
     }
     fsr3_->acquire_fn     = qfns.pOutAcquireNextImageKHR;
     fsr3_->present_fn     = qfns.pOutQueuePresentKHR;
     fsr3_->get_images_fn  = qfns.pOutGetSwapchainImagesKHR;
-    if (!fsr3_->acquire_fn || !fsr3_->present_fn) {
-        log::warnf("[fsr3 sc] replacement fns null (acq=%p pres=%p)",
-                   (void*)fsr3_->acquire_fn, (void*)fsr3_->present_fn);
+    fsr3_->destroy_swapchain_fn = qfns.pOutDestroySwapchainFFXAPI;
+    if (!fsr3_->acquire_fn || !fsr3_->present_fn || !fsr3_->destroy_swapchain_fn) {
+        log::warnf("[fsr3 sc] replacement fns null (acq=%p pres=%p destroy=%p)",
+                   (void*)fsr3_->acquire_fn, (void*)fsr3_->present_fn,
+                   (void*)fsr3_->destroy_swapchain_fn);
         ffxContext c = ctx; g_ffx.DestroyContext(&c, nullptr);
-        fsr3_->swapchain_fatal = true;
+        // The proxy swapchain exists (sdk_sc) and holds the surface: free it, then go back
+        // to a plain swapchain (before, this path left the game with no usable swapchain).
+        if (device_) vkDeviceWaitIdle(device_);
+        if (fsr3_->destroy_swapchain_fn) fsr3_->destroy_swapchain_fn(device_, sdk_sc, nullptr, reinterpret_cast<void*>(sdk_sc));
+        fsr3_->acquire_fn = nullptr; fsr3_->present_fn = nullptr;
+        fsr3_->get_images_fn = nullptr; fsr3_->destroy_swapchain_fn = nullptr;
+        fall_back_to_plain_swapchain();
         return;
     }
 
@@ -668,7 +659,10 @@ void VulkanEngine::update_fsr3_fg_per_frame_config() {
     FfxApiResource hudless = (fsr3_->hudless_image)
         ? make_resource(fsr3_->hudless_image,
                         swapchain_extent_.width, swapchain_extent_.height,
-                        FFX_API_SURFACE_FORMAT_B8G8R8A8_UNORM,
+                        // (the image is made in the swapchain's format - 10-bit with HDR on; it was
+                        //  always reported as 8-bit BGRA)
+                        vk_to_ffx_format(swapchain_format_) != FFX_API_SURFACE_FORMAT_UNKNOWN
+                            ? vk_to_ffx_format(swapchain_format_) : uint32_t(FFX_API_SURFACE_FORMAT_B8G8R8A8_UNORM),
                         FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ)
         : FfxApiResource{};
 
@@ -720,14 +714,26 @@ void VulkanEngine::destroy_fsr3_swapchain() {
         ffxContext ctx = static_cast<ffxContext>(fsr3_->swapchain_context);
         g_ffx.DestroyContext(&ctx, nullptr);
         fsr3_->swapchain_context = nullptr;
-        // SDK destroyed our wrapped swapchain handle. Our render path
-        // will hit invalid swapchain_ until init_swapchain() rebuilds
-        // it. Caller (the toggle handler) is responsible for that.
+        // Destroying the context does NOT destroy the swapchain (SDK: "The swapchain outlives
+        // the context; the app destroys it through pOutDestroySwapchainFFXAPI", to be called
+        // after the context is gone). That call waits for the pending presents, stops the
+        // presenter thread and destroys the real VkSwapchainKHR - only then is the window's
+        // surface free for a plain swapchain. Synchronous: when it returns, the surface is free.
+        if (fsr3_->destroy_swapchain_fn && swapchain_) {
+            fsr3_->destroy_swapchain_fn(device_, swapchain_, nullptr, reinterpret_cast<void*>(swapchain_));
+            log::info("[fsr3 sc] proxy swapchain destroyed (surface released)");
+        } else {
+            log::warn("[fsr3 sc] no SDK swapchain-destroy function - the proxy swapchain leaks");
+        }
+        if (device_) vkDeviceWaitIdle(device_);
+        // Caller rebuilds a plain swapchain (init_swapchain) before the next frame.
         swapchain_ = VK_NULL_HANDLE;
     }
     fsr3_->swapchain_active = false;
     fsr3_->acquire_fn = nullptr;
     fsr3_->present_fn = nullptr;
+    fsr3_->get_images_fn = nullptr;
+    fsr3_->destroy_swapchain_fn = nullptr;
 #endif
 }
 

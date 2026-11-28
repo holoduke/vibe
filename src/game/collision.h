@@ -1,7 +1,10 @@
 #pragma once
 
 #include <glm/vec3.hpp>
+#include <algorithm>
+#include <cmath>
 #include <span>
+#include <utility>
 
 namespace vibe::collision {
 
@@ -16,6 +19,22 @@ struct AABB {
 
 bool aabb_overlap(const AABB& a, const AABB& b);
 AABB aabb_translate(const AABB& a, glm::vec3 d);
+
+// The segment a..b against the box mn..mx: true and t_hit (0..1 along it, 0 when a is inside) when
+// it meets the box. (One copy for the bolts against players - multiplayer.cpp - and NPCs - npc_world.cpp.)
+inline bool segment_aabb(glm::vec3 a, glm::vec3 b, glm::vec3 mn, glm::vec3 mx, float& t_hit) {
+    const glm::vec3 d = b - a;
+    float t0 = 0.0f, t1 = 1.0f;
+    for (int k = 0; k < 3; ++k) {
+        if (std::abs(d[k]) < 1e-7f) { if (a[k] < mn[k] || a[k] > mx[k]) return false; continue; }
+        float u0 = (mn[k] - a[k]) / d[k], u1 = (mx[k] - a[k]) / d[k];
+        if (u0 > u1) std::swap(u0, u1);
+        t0 = std::max(t0, u0); t1 = std::min(t1, u1);
+        if (t0 > t1) return false;
+    }
+    t_hit = t0;
+    return true;
+}
 
 struct SweepResult {
     bool hit;

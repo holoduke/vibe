@@ -419,6 +419,7 @@ void VulkanEngine::update_projectiles(float dt) {
                     const float gs = glm::length(gv);
                     if (gs < 30.0f || glm::dot(gv / std::max(gs, 1e-3f), it->initial_dir) < 0.906f) to = bp + it->initial_dir * 1.3f;
                     glass_ray(std::isnan(it->prev_pos.x) ? it->spawn_origin : it->prev_pos, to, it->initial_dir, 1.0f);
+                    car_glass_ray(std::isnan(it->prev_pos.x) ? it->spawn_origin : it->prev_pos, to, it->initial_dir);      // (the cars' windows: car_damage.cpp)
                 }
                 // Pre-compute segment midpoint + half-length for the
                 // cheap sphere-vs-sphere distance gate below.
@@ -779,7 +780,9 @@ void VulkanEngine::update_projectiles(float dt) {
                 if (!drop) {
                     glm::vec3 v = physics_->get_linear_velocity_h(it->jolt_handle);
                     float speed = glm::length(v);
-                    float min_speed = 30.0f;
+                    // (half its own launch speed at most: the bolt-speed slider goes down to 20 m/s, and a
+                    //  bolt slower than 30 counted as an impact on its first tick, in mid-air)
+                    float min_speed = std::min(30.0f, 0.5f * it->initial_speed);
                     bool dir_change = false;
                     if (speed > 0.5f) {
                         float align = glm::dot(v / speed, it->initial_dir);
@@ -801,8 +804,21 @@ void VulkanEngine::update_projectiles(float dt) {
                         auto aim_hit = physics_->raycast(it->spawn_origin,
                                                          it->initial_dir,
                                                          500.0f);
-                        hit_pos = aim_hit.hit ? aim_hit.position
-                                              : glm::vec3(m[3]);
+                        // ... but only when that is where the bolt is: it carries the shooter's
+                        // velocity (from a moving car) and falls, so on a long shot the aim ray's
+                        // hit is metres off - the scorch, sparks and splash landed on a wall behind.
+                        // Otherwise along the bolt's own last step.
+                        const glm::vec3 body(m[3]);
+                        hit_pos = body;
+                        if (aim_hit.hit && glm::distance(aim_hit.position, body) < 1.5f) hit_pos = aim_hit.position;
+                        else if (!std::isnan(it->prev_pos.x)) {
+                            const glm::vec3 step = body - it->prev_pos;
+                            const float sl = glm::length(step);
+                            if (sl > 1e-3f) {
+                                auto step_hit = physics_->raycast(it->prev_pos, step / sl, sl + 0.5f);
+                                if (step_hit.hit) hit_pos = step_hit.position;
+                            }
+                        }
                         // Hit the bed of a shallow: the bullet went through
                         // the surface first (Jolt resolved the ground contact
                         // within the same tick) - splash where it entered.

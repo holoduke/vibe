@@ -156,14 +156,19 @@ void VulkanEngine::build_mesh_part_blas(std::vector<CastleMeshGpu>& parts) {
                      "castle mesh blas scratch");
         }
         bgi.scratchData.deviceAddress = scratch_device_address(device_, scratch);
-        vkinit::one_time_submit(device_, graphics_queue_, graphics_queue_family_,
-                                [&](VkCommandBuffer cb) {
-            VkAccelerationStructureBuildRangeInfoKHR range{};
-            range.primitiveCount = tri_count;
-            const VkAccelerationStructureBuildRangeInfoKHR* p_range = &range;
-            g_rt.cmd_build_as(cb, 1, &bgi, &p_range);
-        });
-        vmaDestroyBuffer(allocator_, scratch, scratch_alloc);
+        // Not waited for (mesh.h "ASYNCHRONOUS UPLOADS"): the scratch is freed once the build's
+        // fence signals, and the TLAS - built on the compute queue - leaves this BLAS out until
+        // then (gpu_async_as_pending, rt.cpp). It used to drain the graphics queue per part.
+        VmaAllocator al = allocator_;
+        gpu_async_submit(device_, graphics_queue_, graphics_queue_family_,
+            [&](VkCommandBuffer cb) {
+                VkAccelerationStructureBuildRangeInfoKHR range{};
+                range.primitiveCount = tri_count;
+                const VkAccelerationStructureBuildRangeInfoKHR* p_range = &range;
+                g_rt.cmd_build_as(cb, 1, &bgi, &p_range);
+            },
+            [al, scratch, scratch_alloc]() { vmaDestroyBuffer(al, scratch, scratch_alloc); },
+            (uint64_t)g.blas);
         g.blas_addr = as_device_address(device_, g.blas);
     }
 }
@@ -172,13 +177,28 @@ void VulkanEngine::build_mesh_part_blas(std::vector<CastleMeshGpu>& parts) {
 // engine is in its chart.
 const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_now() {
     mesh_parts_now_.clear();
+    airfield_jet_parts(mesh_parts_now_);                                                                     // (the aircraft near the eye: first, so that the ray-tracing structure always has room for them - airfield.cpp)
     // (home's own parts only in home's chart: in any other the same coordinates are another place)
     if (globe::current().home) for (const auto& g : castle_meshes_) mesh_parts_now_.push_back(&g);
     if (site_here()) for (const auto& g : site_meshes_) mesh_parts_now_.push_back(&g);
     for (const auto& ch : hw_chunks_) for (const auto& g : ch.second) mesh_parts_now_.push_back(&g);
+    const size_t n_before_rocks = mesh_parts_now_.size();
     rockf_parts(mesh_parts_now_);                                                                            // (rock formations: rock_formations_gpu.cpp)
+    const size_t n_rocks = mesh_parts_now_.size() - n_before_rocks;
     shop_parts(mesh_parts_now_);                                                                             // (the mart's goods: shop_goods.cpp)
+    const size_t n_before_af = mesh_parts_now_.size();
+    airfield_parts(mesh_parts_now_);                                                                         // (the airfield's model, while it is in: airfield.cpp)
+    const size_t n_af = mesh_parts_now_.size() - n_before_af;
     if (globe::current().home) for (const auto& g : jeep_draw_) mesh_parts_now_.push_back(&g);              // (jeep.cpp)       // (a highway's roadside objects: highway_furniture.cpp)
+    // (VIBE_LOG_TLAS=1: how many parts each kind gives - the ray-tracing structure takes them by priority: rt.cpp)
+    if (static const bool lg = std::getenv("VIBE_LOG_TLAS") != nullptr; lg) {
+        static uint64_t logged = ~0ull;
+        if (frame_number_ % 120 == 0 && logged != frame_number_) {
+            logged = frame_number_;
+            log::infof("[rt] mesh parts: %zu in all - home castle %zu, highway objects up to the rocks %zu, rock formations %zu, airfield %zu (aircraft near the eye included)",
+                       mesh_parts_now_.size(), globe::current().home ? castle_meshes_.size() : size_t(0), n_before_rocks, n_rocks, n_af);
+        }
+    }
     return mesh_parts_now_;
 }
 
@@ -187,6 +207,7 @@ void VulkanEngine::destroy_castle_meshes() {
     hw_objects_destroy();
     rockf_destroy();
     shop_destroy();
+    airfield_destroy();
     scree_destroy();
     river_stream::destroy(allocator_);
     destroy_jeep();
@@ -194,6 +215,12 @@ void VulkanEngine::destroy_castle_meshes() {
 }
 
 void VulkanEngine::destroy_mesh_parts(std::vector<CastleMeshGpu>& parts) {
+    // (an upload or BLAS build still running may write into what is freed here: finish those
+    //  first - nothing to wait for unless something was submitted in the last frame or so)
+    bool busy = false;
+    for (const auto& g : parts)
+        busy = busy || gpu_async_as_pending((uint64_t)g.blas) || gpu_async_as_pending((uint64_t)g.mesh.vertex_buffer) || gpu_async_as_pending((uint64_t)g.mesh.index_buffer);
+    if (busy) gpu_async_reap(device_, true);      // (only when one of THESE is still being written: other uploads of this frame are not waited for)
     for (auto& g : parts) {
         if (g.blas) g_rt.destroy_as(device_, g.blas, nullptr);
         if (g.blas_buf) vmaDestroyBuffer(allocator_, g.blas_buf, g.blas_alloc);
@@ -247,7 +274,7 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
                 pc.color = glm::vec4(tex_on ? g.tint : g.fallback, g.rock_piece >= 0 ? 2.0f + float(g.rock_piece) : 1.0f);
                 // Self-lit parts (lantern glass) glow faintly by day, fully at night.
                 pc.emissive = g.emissive;
-                if (g.emissive.a > 0.5f && g.emissive.a < 1.5f && g.emissive.r < 3.5f) {       // (flames burn at full strength by day too)
+                if (g.emissive.a > 0.5f && g.emissive.a < 1.5f && (g.emissive.r < 3.5f || g.emissive.a > 1.2f)) {       // (flames burn at full strength by day too; .a 1.25: a bright lamp that is dimmed by day all the same - the airfield's runway lights, airfield.cpp)
                     const float night = env_->night >= 0.0f ? env_->night : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg);
                     pc.emissive = glm::vec4(glm::vec3(g.emissive) * glm::mix(0.12f, 1.0f, night), g.emissive.a);
                     pc.color = glm::vec4(glm::vec3(pc.color) * glm::mix(0.45f, 1.0f, night), pc.color.a);
@@ -256,9 +283,11 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
                 const bool car = (!jeep_draw_.empty() && gp >= jeep_draw_.data() && gp < jeep_draw_.data() + jeep_draw_.size()) || shop_owns(gp);       // (and the mart's goods)
                 pc.tex_params = tex_on
                     ? glm::vec4(static_cast<float>(g.tex_albedo),
-                                static_cast<float>(g.tex_normal), g.uv_scale, car ? -1.0f : 0.0f)
-                    : glm::vec4(-1.0f, -1.0f, 1.0f, car ? -1.0f : 0.0f);
+                                static_cast<float>(g.tex_normal), g.uv_scale, car ? jeep_draw_w(gp) : 0.0f)
+                    : glm::vec4(-1.0f, -1.0f, 1.0f, car ? jeep_draw_w(gp) : 0.0f);
             }
+            // (the depth pre-pass too: the driven car's live flex moves its vertices - cube.vert - and the two passes must agree)
+            if (depth_only && !jeep_draw_.empty() && gp >= jeep_draw_.data() && gp < jeep_draw_.data() + jeep_draw_.size()) pc.tex_params.w = jeep_draw_w(gp);
             vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages,
                                0, sizeof(PushConstants), &pc);
         }

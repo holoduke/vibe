@@ -417,7 +417,7 @@ struct SceneUBO {
     glm::vec4  car_press[4];     // cars pressing the grass down (scene_ubo.glsl car_press)
     glm::vec4  car_snow[16];     // the snow each car still carries (jeep.cpp jeep_snow_fill; scene_ubo.glsl car_snow)
     glm::vec4  flower_field[4];  // the flowering meadow's fields (flower_fields_; scene_ubo.glsl flower_field)
-    glm::vec4  hw_jn[4];         // where a side road leaves a highway (highway_field.cpp hw_junction_scene; scene_ubo.glsl hw_jn)
+    glm::vec4  hw_jn[8];         // where side roads leave a highway, 4 a junction (highway.h kJnMax) (highway_field.cpp hw_junction_scene; scene_ubo.glsl hw_jn)
     glm::ivec4 lp_flags;         // the lighting ports (light_port.cpp; scene_ubo.glsl lp_*)
     glm::vec4  lp_params;
     glm::mat4  lp_vp;
@@ -437,10 +437,11 @@ struct SceneUBO {
     glm::vec4  water_sw2;        // x 1 = foam particles on
     glm::vec4  water_wet;        // materials at the water: switches, growth rate, band heights (water_wet.cpp; scene_ubo.glsl water_wet)
     glm::vec4  water_grid;       // the sea's projected grid, foam lift, lamp glint, in-water fog light (water_wet.cpp)
+    glm::vec4  car_flex;         // the driven car's live twist and bend (jeep.cpp jeep_flex_fill; scene_ubo.glsl car_flex)
 };
 // Materials at the water and the sea's surface switches (water_wet.cpp): fills water_wet / water_grid.
 void water_wet_fill(SceneUBO& d);
-const glm::vec4* hw_junction_scene();      // (highway_field.cpp: four vec4, in the chart's coordinates)
+const glm::vec4* hw_junction_scene();      // (highway_field.cpp: four vec4 a junction, highway::kJnMax of them, in the chart's coordinates)
 // The wind sea's height (m about the level) from the FFT cascades read back from the GPU, and the
 // bound of it the shader's hit search uses (water_sim.cpp; the CPU twin of water_waves.glsl).
 float water_fft_height(float x, float z);
@@ -468,6 +469,10 @@ int  river_piers_fill(glm::vec4* out24, glm::vec3 eye);
 uint64_t water_bed_obstacles(glm::vec2 c, float reach, std::vector<glm::vec4>& out);
 // The open sea's weight at (x, z) (0 inland, 1 out at sea; water_fx.cpp - the shader's wt_sea_k).
 float water_sea_weight(float x, float z);
+// The surf's height over the sea's level at (x, z) for the bed z0 over that level and its slope
+// (water_fx.cpp, the CPU twin of shaders/water_surf.glsl su_at); brk (may be null): how hard a
+// front breaks there now, 0..1 (the spray off the breakers, water_spray.cpp).
+float surf_eta(float x, float z, float z0, float beta, float t, float W, glm::vec2 drift, float* brk);
 // The lighting ports' per-frame numbers that passes other than the scene block need (light_port.cpp).
 struct LightPortFrame {
     float cache_scale = 1.0f;    // this frame's scale of the bounce-light caches (< 1: the sky's light dropped suddenly)

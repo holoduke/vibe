@@ -98,11 +98,28 @@ float sw_terrain_band(vec3 p, out float line, out float swash_edge) {
     if (p.y > top + 1.5) return 0.0;
     float W = st > wl ? scene.water_wet.w : scene.water_wet.z;
     line = top + max(ws_dh(p.xz) - 0.1 * W, 0.0);
-    if (st <= wl && SW_ON(2) && p.y < wl + 1.2) {
+    if (st <= wl && SW_ON(2) && p.y < wl + 2.6) {
         float sk = wt_sea_k(p.xz);
         if (sk > 0.0) {
             W = mix(W, 0.30, sk);
-            float R = 0.12 + 0.48 * clamp(max(scene.water_wind.z, scene.water_sun.z) / 20.0, 0.0, 1.0);      // (the open sea's wind: environment.cpp sea_wind)
+            if (su_on()) {
+                // THE SURF'S SWASH (water_surf.glsl su_at, as the water is drawn): the sand is soaked
+                // up to this swash's high-water mark (it stays dark and glossy behind the backwash and
+                // dries as the next front comes in), never below a dry line at 0.4 of the waves' height;
+                // the foam line rides the sheet's edge, and a little foam is left at the mark.
+                float Ws = su_wind();
+                float tl = distance(p, scene.camera_pos.xyz);
+                float b0 = terrainM_lod(p.xz, tl);
+                vec2  g  = vec2(terrainM_lod(p.xz + vec2(1.0, 0.0), tl) - b0, terrainM_lod(p.xz + vec2(0.0, 1.0), tl) - b0);
+                SuAt  S  = su_at(p.y - wl, length(g), scene.water_params.w, su_place(p.xz), Ws);
+                float dry = wl + 0.4 * su_h0(Ws) * sk;
+                line = max(line, max(wl + sk * max(S.edge, S.peak), dry));
+                float z = p.y - wl;
+                swash_edge = sk * max((1.0 - smoothstep(0.0, 0.03, abs(z - S.edge - 0.01))) * step(0.02, S.edge),
+                                      0.5 * S.film * (1.0 - smoothstep(0.0, 0.025, abs(z - S.peak))));
+                return sw_band(p.y, line, W, p.xz);
+            }
+            float R =0.12 + 0.48 * clamp(max(scene.water_wind.z, scene.water_sun.z) / 20.0, 0.0, 1.0);      // (the open sea's wind: environment.cpp sea_wind)
             float sw = sw_swash(p.xz, scene.water_params.w) * sk;
             float dry = wl + 0.55 * R * sk;
             line = max(line, max(wl + sw, dry));

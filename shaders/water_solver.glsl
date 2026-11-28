@@ -33,6 +33,18 @@ WsAt ws_at(vec2 p) {
     if (c.w < 0.0) k *= clamp(1.0 + c.w, 0.0, 1.0);          // (next to cells that are not the solver's)
     if (k <= 0.0) return r;
     float tx = 1.0 / float(textureSize(WS_TEX, 0).x);
+    // (2026-11-27, the owner's "hard line between quiet water and foam": the fade above is one cell
+    //  (0.2 m) - the solver's foam, slope and current ended in a line where its cells end (the sea, the
+    //  home tile's edge, a dry bar). Four taps 4 cells out: faded over ~1.6 m instead)
+    {
+        float e4 = 0.0;
+        e4 += clamp(1.0 + textureLod(WS_TEX, uv + vec2(4.0 * tx, 0.0), 0.0).w, 0.0, 1.0);
+        e4 += clamp(1.0 + textureLod(WS_TEX, uv - vec2(4.0 * tx, 0.0), 0.0).w, 0.0, 1.0);
+        e4 += clamp(1.0 + textureLod(WS_TEX, uv + vec2(0.0, 4.0 * tx), 0.0).w, 0.0, 1.0);
+        e4 += clamp(1.0 + textureLod(WS_TEX, uv - vec2(0.0, 4.0 * tx), 0.0).w, 0.0, 1.0);
+        k *= smoothstep(0.0, 1.0, 0.25 * e4);
+        if (k <= 0.0) return r;
+    }
     float cell = L * tx;
     float hr = textureLod(WS_TEX, uv + vec2(tx, 0.0), 0.0).x, hl = textureLod(WS_TEX, uv - vec2(tx, 0.0), 0.0).x;
     float hu = textureLod(WS_TEX, uv + vec2(0.0, tx), 0.0).x, hd = textureLod(WS_TEX, uv - vec2(0.0, tx), 0.0).x;

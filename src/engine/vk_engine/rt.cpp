@@ -168,7 +168,10 @@ void VulkanEngine::init_rt() {
     // --- Allocate TLAS storage + scratch + instance buffer (rebuilt each frame) ---
     // Sized for the FIFO box cap (200) + ~32 static brushes/lanterns +
     // ~80 in-flight projectiles + ~256 hit particles + headroom.
-    tlas_max_instances_ = 8192;   // + up to 7000 trees / rocks (RT shadows to 650 m)
+    // (2026-11-27: 16384 - at 8192 it was full every frame: some 7000 trees and rocks took all but
+    //  1024, and of some 6000 mesh parts - the rock formations' among them - only the first few hundred
+    //  got in; the rest had no traced shadow. VIBE_TLAS_MAX=<n> to measure another size.)
+    tlas_max_instances_ = [] { const char* e = std::getenv("VIBE_TLAS_MAX"); const long v = e ? std::atol(e) : 16384L; return uint32_t(std::clamp(v, 4096L, 65536L)); }();
 
     {
         VkDeviceSize ibuf_size = sizeof(VkAccelerationStructureInstanceKHR) *
@@ -894,6 +897,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     };
     uint64_t sig = 0xcbf29ce484222325ULL;
     sig = mix64(sig, dyn_props_.size());
+    sig = mix64(sig, gpu_async_as_done());      // (a mesh part left out while its BLAS was being built comes in when it is: mesh.h)
     sig = mix64(sig, body_rt_list_.size());
     if (!body_rt_list_.empty()) sig = mix64(sig, frame_number_);      // a pose is new every frame
     sig = mix64(sig, projectiles_.size());
@@ -903,6 +907,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     sig = mix64(sig, uint64_t(site_gen_) * 2u + (site_here() ? 1u : 0u));
     sig = mix64(sig, uint64_t(hw_gen_) + 0x9E37u);
     sig = mix64(sig, jeep_signature());
+    sig = mix64(sig, airfield_jet_signature());      // (the aircraft near the eye, as mesh parts: they move every frame - airfield.cpp)
     sig = mix64(sig, rt_.textures_enabled ? 1u : 0u);
     sig = mix64(sig, rt_.use_merged_static_blas ? 1u : 0u);
     for (size_t i = 0; i < dyn_render_cache_.size(); ++i) {
@@ -1081,8 +1086,20 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         // (the seasons change the leaves' colour in reflections and bounce light, and in
         // winter the leaf trees are bare: re-made when the season state moves a step)
         const int season_sig = int(season_w_[0] * 12.0f) + 16 * int(season_w_[2] * 12.0f) + 256 * int(season_w_[3] * 12.0f);
+        // (THE BUDGET: the mesh parts - buildings, the airfield, the rock formations, the aircraft near
+        //  the eye - are kept room for before the trees and rocks take theirs: up to half the structure,
+        //  then 1024 for crates, projectiles and the rest. 2026-11-27: before, the trees took all but
+        //  1024 and most mesh parts were left out. Read again when the parts' count moves by 64.)
+        static uint32_t mesh_reserve = 0;
+        {
+            const uint32_t want = std::min<uint32_t>(uint32_t(mesh_parts_now().size()), tlas_max_instances_ / 2u);
+            if (want > mesh_reserve + 64u || want + 64u < mesh_reserve) mesh_reserve = want;
+        }
+        static uint32_t veg_cap_used = 0;
+        const uint32_t veg_cap_now = tlas_max_instances_ > static_n + 1024u + mesh_reserve ? tlas_max_instances_ - static_n - 1024u - mesh_reserve : 0u;
         if (veg_tlas_cache_list_ != veg_rt_list_ || veg_tlas_cache_base_ != static_mats ||
-            veg_tlas_cache_tex_ != tex_on || veg_tlas_cache_season_ != season_sig) {
+            veg_tlas_cache_tex_ != tex_on || veg_tlas_cache_season_ != season_sig || veg_cap_used != veg_cap_now) {
+            veg_cap_used = veg_cap_now;
             veg_tlas_cache_season_ = season_sig;
             veg_tlas_cache_list_ = veg_rt_list_;
             veg_tlas_cache_base_ = static_mats;
@@ -1090,9 +1107,8 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
             veg_tlas_inst_.clear();
             std::vector<glm::vec4> vmats;
             std::vector<glm::mat4> vprevs;
-            // Leave room for jets, crates, projectiles and particles.
-            const uint32_t veg_cap = tlas_max_instances_ > static_n + 1024u
-                                   ? tlas_max_instances_ - static_n - 1024u : 0u;
+            // Leave room for the mesh parts (above), jets, crates, projectiles and particles.
+            const uint32_t veg_cap = veg_cap_now;
             for (uint32_t ve : veg_rt_list_) {
                 if (veg_tlas_inst_.size() >= veg_cap) break;
                 const uint32_t vi = ve & 0x3FFFFFFFu, lvl = ve >> 30;
@@ -1103,6 +1119,8 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
                 float s = I.pos_scale.w, ysq = I.rot_arch_phase.w > 0.0f ? I.rot_arch_phase.w : 1.0f;
                 glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(I.pos_scale)) *
                               glm::rotate(glm::mat4(1.0f), -I.rot_arch_phase.x, glm::vec3(0, 1, 0)) *
+                              // (a rock tilted by its region's bedding: .z - world_props.cpp, veg.vert)
+                              (veg_arch_[size_t(a)].species == 3 && I.rot_arch_phase.z != 0.0f ? glm::rotate(glm::mat4(1.0f), I.rot_arch_phase.z, glm::vec3(1, 0, 0)) : glm::mat4(1.0f)) *
                               glm::scale(glm::mat4(1.0f), glm::vec3(s, s * ysq, s));
                 int sp = veg_arch_[size_t(a)].species;
                 glm::vec4 col = sp == 3 ? glm::vec4(0.40f, 0.38f, 0.35f, 1.0f)
@@ -1222,7 +1240,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         if (glm::length(reye) < 20000.0f && rocket_view(rocket_.pos, rocket_.axis, reye, rm, rsc) && rsc >= 1.0f) {
             if (!rocket_view(rocket_.prev_pos, rocket_.prev_axis, reye, rpm, rpsc) || rpsc < 1.0f) rpm = rm;
             for (const auto& g : rocket_parts_) {
-                if (!g.blas_addr) continue;
+                if (!g.blas_addr || gpu_async_as_pending((uint64_t)g.blas)) continue;
                 const glm::vec4 tex = (tex_on && g.tex_albedo >= 0) ? glm::vec4(float(g.tex_albedo), float(g.tex_normal), 1.0f, 0.0f) : kNoTex;
                 write_instance(rm, rpm, glm::vec4(tex_on ? g.tint : g.fallback, 1.0f), glm::vec3(0.0f), false, g.blas_addr, tex);
             }
@@ -1236,7 +1254,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         for (size_t i = 0; i < aa_parts_.size(); ++i) {
             const auto& g = aa_parts_[i];
             const int p = aa_part_kind_[i];
-            if (!g.blas_addr || p == 3 || aa_part_vtype_[i] != v.kind) continue;
+            if (!g.blas_addr || gpu_async_as_pending((uint64_t)g.blas) || p == 3 || aa_part_vtype_[i] != v.kind) continue;
             glm::vec4 tex = (tex_on && g.tex_albedo >= 0)
                 ? glm::vec4(float(g.tex_albedo), float(g.tex_normal), 0.6f, 0.0f) : kNoTex;
             write_instance(m[p], pm[p], glm::vec4(tex_on ? g.tint : g.fallback, 1.0f),
@@ -1247,7 +1265,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
                 if (!(v.rails & (1u << k))) continue;
                 const glm::mat4 t = glm::translate(glm::mat4(1.0f), sam_rail_[k]);
                 for (const auto& g : sam_missile_parts_)
-                    if (g.blas_addr)
+                    if (g.blas_addr && !gpu_async_as_pending((uint64_t)g.blas))
                         write_instance(m[2] * t, pm[2] * t, glm::vec4(g.tint, 1.0f), glm::vec3(0.0f), false, g.blas_addr, kNoTex);
             }
         }
@@ -1257,9 +1275,41 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     // space BLAS each, identity transform, full mask like the brushes.
     // GI hits shade them with world triplanar (tex .w = 0); .z = repeat
     // scale for that hit lookup.
-    for (const CastleMeshGpu* gp : mesh_parts_now()) {       // (home's, and the site's where the engine is at one)
+    // BY PRIORITY when they do not all fit (2026-11-27): what is left after the trees and the rest,
+    // less 256 for what comes after, goes to the parts that look biggest from the camera (bounding
+    // radius / distance) - the near ones always get in, the far small ones are left out first. The
+    // aircraft near the eye come first in mesh_parts_now and are always kept.
+    const std::vector<const CastleMeshGpu*>& parts_all = mesh_parts_now();
+    static std::vector<const CastleMeshGpu*> parts_pick;
+    parts_pick.clear();
+    {
+        const uint32_t room = tlas_max_instances_ > n + 256u ? tlas_max_instances_ - n - 256u : 0u;
+        size_t cand = 0;
+        for (const CastleMeshGpu* gp : parts_all) if (gp->blas_addr && gp->tex_albedo != -3 && gp->emissive.a <= 0.5f) ++cand;
+        if (cand <= room) {
+            for (const CastleMeshGpu* gp : parts_all) parts_pick.push_back(gp);
+        } else {
+            static std::vector<std::pair<float, const CastleMeshGpu*>> pr;
+            pr.clear();
+            const glm::vec3 eye = player_.eye_position();
+            for (const CastleMeshGpu* gp : parts_all) {
+                if (!gp->blas_addr || gp->tex_albedo == -3 || gp->emissive.a > 0.5f) continue;
+                const float r = 0.5f * glm::length(gp->bmax - gp->bmin);
+                const float d = std::max(glm::distance(eye, glm::clamp(eye, gp->bmin, gp->bmax)), 1.0f);
+                pr.push_back({ -(r / d), gp });
+            }
+            const size_t keep = std::min<size_t>(pr.size(), room);
+            std::nth_element(pr.begin(), pr.begin() + ptrdiff_t(keep), pr.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            for (size_t i = 0; i < keep; ++i) parts_pick.push_back(pr[i].second);
+        }
+        static const bool lg = std::getenv("VIBE_LOG_TLAS") != nullptr;
+        if (lg && frame_number_ % 120 == 0)
+            log::infof("[rt] TLAS: %u static, %u trees and rocks, %u up to the mesh parts; mesh parts %zu of %zu taken (room %u) - capacity %u",
+                       static_n, uint32_t(veg_tlas_inst_.size()), n, parts_pick.size(), cand, room, tlas_max_instances_);
+    }
+    for (const CastleMeshGpu* gp : parts_pick) {       // (home's, and the site's where the engine is at one)
         const CastleMeshGpu& g = *gp;
-        if (!g.blas_addr) continue;
+        if (!g.blas_addr || gpu_async_as_pending((uint64_t)g.blas)) continue;      // (still being built on the graphics queue: mesh.h)
         // Self-lit parts (stained glass, candle flames, lantern glass) let light
         // through: the sun shines in through the chapel windows.
         if (g.tex_albedo == -3) continue;                 // glass: the sun and the bounce light go through it
@@ -1272,6 +1322,8 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         write_instance(g.xf, g.xf_prev, glm::vec4(tex_on ? g.tint : g.fallback, 1.0f),
                        glm::vec3(0.0f), false, g.blas_addr, tex, 0xFFu);
     }
+    { static const bool lg = std::getenv("VIBE_LOG_TLAS") != nullptr;      // (VIBE_LOG_TLAS=1: how full the structure is)
+      if (lg && frame_number_ % 120 == 0) log::infof("[rt] TLAS instances after the mesh parts: %u of %u", n, tlas_max_instances_); }
 
     // Sparks are intentionally NOT added to the TLAS. With kMaxParticles=384
     // and high fire rates, including them costs ~hundreds of instance writes

@@ -16,9 +16,24 @@
 #define VIBE_WATER_BED_GLSL
 
 const int kWbSlot = 43;
-// tile sizes (m) and the scans' height range (m)
+// tile sizes (m) and the relief (m) from a set's joints to its tops
 const vec4 kWbCell = vec4(1.7, 2.6, 3.4, 3.15);
-const vec4 kWbAmp  = vec4(0.07, 0.025, 0.09, 0.035);
+const vec4 kWbAmp  = vec4(0.05, 0.012, 0.06, 0.02);
+// Where each scan's joints and tops lie in its height map (measured 2026-11-27 over the 1K
+// Displacement.jpg files: 5th percentile / top; the scans sit round mid grey, so read raw a third
+// of the range was a pedestal under every stone - the bank strip stood 8 - 12 cm proud of the
+// ground as a slab, its front drawn out into a torn wall by the screen-space displacement).
+//   Rocks024S p5 102 p50 125 max 203; Ground083 p5 116 p50 150 p95 184; Rock046S p5 82 max 223;
+//   Moss001 p5 69 p50 111 p95 159.
+const vec4 kWbLo = vec4(0.40, 0.45, 0.32, 0.27);
+const vec4 kWbHi = vec4(0.80, 0.80, 0.87, 0.75);
+const float kWbHmax = 0.06;      // (the tallest relief of the sets: the bed's march starts this high)
+// A set's relief in metres over the surface it lies on (0 in its joints) from its height 0..1 -
+// THE one rule for the bed seen through the water, the bed seen from under it and the dry bank
+// strip, so the stones run through the waterline at the same height.
+float wb_relief(int i, float h01) {
+    return kWbAmp[i] * clamp((h01 - kWbLo[i]) / (kWbHi[i] - kWbLo[i]), 0.0, 1.0);
+}
 
 struct WbW { vec4 w; float lod; int n; };      // the four sets' weights before the height blend, and the mip
 
@@ -49,7 +64,7 @@ float wb_height(vec2 xz, WbW W) {
     // (the dominant set only: three anti-tiled reads per step of the march made the terrain shader
     //  too large for the optimizer - "ID overflow")
     int d = W.w.x >= W.w.y ? (W.w.x >= W.w.z ? 0 : 2) : (W.w.y >= W.w.z ? 1 : 2);
-    return wb_h1(d, xz, kWbCell[d], max(W.lod + log2(kWbCell.x / kWbCell[d]), 0.0)) * kWbAmp[d];
+    return wb_relief(d, wb_h1(d, xz, kWbCell[d], max(W.lod + log2(kWbCell.x / kWbCell[d]), 0.0)));
 }
 
 // The bed's material at xz: colour (linear), tangent normal (x east, y north), roughness, height
@@ -71,7 +86,8 @@ WbMat wb_material(vec2 xz, WbW W) {
         al[i] = a.rgb; rg[i] = a.a;
         hv[i] = nr[i].a;
     }
-    vec4 s = hv * kWbAmp + W.w * 0.06;
+    vec4 hm = vec4(wb_relief(0, hv.x), wb_relief(1, hv.y), wb_relief(2, hv.z), 0.0);
+    vec4 s = hm + W.w * 0.06;
     float m = max(max(s.x, s.y), s.z);
     vec4 b = max(s - (m - 0.02), vec4(0.0)) * step(vec4(0.02), W.w);
     b.w = 0.0;
@@ -81,7 +97,7 @@ WbMat wb_material(vec2 xz, WbW W) {
         M.alb += al[i] * b[i];
         M.tn += (nr[i].xy * 2.0 - 1.0) * b[i];
         M.rough += rg[i] * b[i];
-        M.h += hv[i] * kWbAmp[i] * b[i];
+        M.h += hm[i] * b[i];
         M.hn += (hv[i] - 0.5) * b[i];
     }
     M.hn = clamp(M.hn, 0.0, 1.0);
@@ -89,8 +105,8 @@ WbMat wb_material(vec2 xz, WbW W) {
 }
 // The dominant set alone (the bank strip, terrain_rm_main_light.glsl: the full height blend of the
 // three a second time ran the terrain shader past SPIR-V's id limit). rgb colour, a height 0..1;
-// tn the tangent normal.
-vec4 wb_dominant(vec2 xz, WbW W, out vec2 tn) {
+// tn the tangent normal; hm the relief in metres (wb_relief: for the displacement's height byte).
+vec4 wb_dominant(vec2 xz, WbW W, out vec2 tn, out float hm) {
     int d = W.w.x >= W.w.y ? (W.w.x >= W.w.z ? 0 : 2) : (W.w.y >= W.w.z ? 1 : 2);
     float li = max(W.lod + log2(kWbCell.x / kWbCell[d]), 0.0);
     RmAt A = rm_at(xz / TILE_CELL(kWbCell[d]), li);
@@ -98,6 +114,7 @@ vec4 wb_dominant(vec2 xz, WbW W, out vec2 tn) {
     vec4 a = vec4(0.0);
     for (int j = 0; j < A.n; ++j) a += textureLod(u_albedo[kWbSlot + d], A.uv[j], li) * A.w[j];
     tn = nr.xy * 2.0 - 1.0;
+    hm = wb_relief(d, nr.a);
     return vec4(a.rgb, nr.a);
 }
 
@@ -119,7 +136,7 @@ void wb_growth(inout WbMat M, vec2 xz, float lod, float growth) {
         M.alb = mix(M.alb, gc, growth);
         M.tn = mix(M.tn, nn.xy * 2.0 - 1.0, growth);
         M.rough = mix(M.rough, a.a, growth);
-        M.h = mix(M.h, nn.a * kWbAmp.w + 0.02, growth);
+        M.h = mix(M.h, wb_relief(3, nn.a) + 0.008, growth);      // (a mat a little over the stones' joints)
         M.hn = clamp(mix(M.hn, 0.5 + 0.5 * nn.a, growth), 0.0, 1.0);
     }
 }

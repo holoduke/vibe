@@ -41,8 +41,13 @@ glm::vec3 air_accelerate(glm::vec3 vel, glm::vec3 wishdir, float wishspeed,
     return accelerate(vel, wishdir, capped, accel, dt);
 }
 
+// No faster than kTerminalFall downward from gravity alone (a speed already beyond it - a launch -
+// is kept, not cut): a fall of kilometres reached 200+ m/s, more than a capsule can stop in one
+// 120 Hz tick, and went straight through rock meshes (their test is not swept).
 glm::vec3 apply_gravity(glm::vec3 vel, float gravity, float dt) {
-    return glm::vec3(vel.x, vel.y - gravity * dt, vel.z);
+    float vy = vel.y - gravity * dt;
+    if (vy < -kTerminalFall) vy = std::min(vel.y, -kTerminalFall);
+    return glm::vec3(vel.x, vy, vel.z);
 }
 
 } // namespace vibe::physics

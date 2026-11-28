@@ -7,6 +7,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/aim_spread.h"
+#include "engine/vk_engine/hud_mode.h"
 
 #include "engine/log.h"
 #include "engine/vk_initializers.h"   // vibe::vk_check
@@ -19,9 +20,23 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 
 namespace vibe {
 
+// The one decision of what the HUD shows this frame (hud_mode.h). VIBE_TEST_HUD_MODE=<n> forces
+// a mode (0 on foot, 1 driving, 2 riding, 3 rocket view, 4 full screen, 5 getting in or out) for a look at its set.
+HudMode VulkanEngine::hud_mode() const {
+    static const char* forced = std::getenv("VIBE_TEST_HUD_MODE");
+    if (forced) return HudMode(std::clamp(std::atoi(forced), 0, 5));
+    if (rocket_.cam) return HudMode::RocketView;
+    if (car_entry_busy()) return HudMode::Boarding;
+    if (jeep_driving()) return HudMode::Driving;
+    if (jeep_ride_ >= 0) return HudMode::Riding;          // (a passenger may shoot: weapon HUD kept)
+    return HudMode::OnFoot;
+}
+
+HudSet VulkanEngine::hud_set() const { return hud_set_for(hud_mode()); }
 
 void VulkanEngine::build_hud_ui() {
     // Lightning bolt: a jagged, forked line from the cloud base down to
@@ -128,15 +143,16 @@ void VulkanEngine::build_hud_ui() {
     };
 
     (void)draw_panel;
-    draw_game_hud();          // health, weapon, slots, frame rate (ui_gamehud.cpp)
-    draw_rocket_hud();        // launch prompt, count, mission panel (rocket.cpp)
+    const HudSet hs = hud_set();   // what this view shows (hud_mode.h); every element below asks it
+    draw_game_hud();          // health, weapon, slots, frame rate (ui_gamehud.cpp; asks hud_set itself)
+    if (hs.rocket) draw_rocket_hud();   // launch prompt, count, mission panel (rocket.cpp)
 
     // EDIT MODE banner — centered top, bright orange, impossible to
     // miss. Earlier issue: user pressed E by accident (next to D walk
     // key) and was in edit mode without realizing; left-click then
     // sculpted terrain instead of firing. With this banner the state
     // is always obvious.
-    build_edit_ui();     // tool panel + zone overlay (veg_zones.cpp)
+    if (hs.edit) build_edit_ui();     // tool panel + zone overlay (veg_zones.cpp)
 
     // Last-target damage indicator — industry-standard FPS placement:
     // a single bar at TOP-CENTER showing the most-recently-hit plane's
@@ -145,7 +161,7 @@ void VulkanEngine::build_hud_ui() {
     // and overlapped the plane silhouette itself; a single fixed-
     // position bar at top of HUD is what Halo / Battlefield / Destiny
     // use for "you just damaged a target."
-    if (last_target_hud_ttl_ > 0.0f && last_target_plane_hp_ >= 0) {
+    if (hs.target_bar && last_target_hud_ttl_ > 0.0f && last_target_plane_hp_ >= 0) {
         ImGuiIO& io_pl = ImGui::GetIO();
         ImDrawList* dl_pl = ImGui::GetForegroundDrawList();
         const float W = io_pl.DisplaySize.x;
@@ -192,7 +208,7 @@ void VulkanEngine::build_hud_ui() {
     // Kill-flash fullscreen overlay (white, fades over kKillFlashDuration).
     // Painted BEFORE the crosshair so the crosshair stays readable on the
     // brightest frame.
-    if (kill_flash_t_ > 0.0f) {
+    if (hs.target_bar && kill_flash_t_ > 0.0f) {
         ImGuiIO& io_kf = ImGui::GetIO();
         ImDrawList* dl_kf = ImGui::GetForegroundDrawList();
         const float f = glm::clamp(kill_flash_t_ / kKillFlashDuration,
@@ -207,6 +223,7 @@ void VulkanEngine::build_hud_ui() {
     }
 
     // Crosshair: small dot + tick marks at screen center.
+    if (!hs.crosshair) return;
     ImGuiIO& io = ImGui::GetIO();
     ImVec2 cen(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
     ImDrawList* dl = ImGui::GetForegroundDrawList();

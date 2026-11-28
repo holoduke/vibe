@@ -1,0 +1,969 @@
+// CAR DAMAGE, the engine's side (2026-11-27; the maths: engine/car_damage.h; docs/ARCHITECTURE.md
+// "Cars: damage"). After the study of the reference off-road game, its plan E, C and D:
+//
+//   blows        the simulated car's body reports what it touches (PhysicsWorld::vehicle_take_contacts:
+//                where, the way out, the speed the two met at and slid at). A contact that begins
+//                is a blow, one that goes on a scrape (taken every 0.1 s). A players' car it strikes
+//                that this machine may move (as cars_collide decides) is struck too, from its side.
+//   pieces       bumpers, bonnet, mirrors, doors (cut out of body.mesh at load: jeep_load) lose hit
+//                points by the blows near them, hang loose under half (car_piece_m), and at none
+//                fall off as a tumbling box of the physics with the piece drawn on it (40 s, then
+//                they lie where they are; beyond 250 m they are gone).
+//   the body     the cage is bent by the blows; the skin bound to it is bent with it, and the marks'
+//                own dents and scratches are put in. Each damaged car gets its own copies of its
+//                bending meshes (copy on write: the kind's meshes are shared with the NPC traffic)
+//                and these are written again when it changes - at most every 0.12 s, only within
+//                400 m. A scratch reaches the shader as the length of the vertex normal (1 clean ..
+//                2 to the primer; cube.frag "A DAMAGED CAR") for the parts drawn with tex_params.w -2.
+//   the network  the machine that simulates a car tells its damage when it changes (at most 4 times a
+//                second) and every 5 s (net::Session::send_car_damage, protocol 15); the others show it.
+//
+// A car never struck has no entry here and costs nothing. Hooks: VIBE_LOG_CAR_DAMAGE=1 (every
+// blow, every piece that falls, the cost every 300 frames), VIBE_TEST_CAR_HITS=<car>[,<frame>]
+// (a set of blows to that car at that frame - for a picture), VIBE_NO_CAR_DAMAGE=1 (none of it).
+#include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/car_damage.h"
+#include "engine/vk_engine/state/jeep.h"
+#include "engine/car_damage.h"
+#include "engine/net/net.h"
+#include "engine/vk_initializers.h"
+#include "engine/globe.h"
+
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtx/quaternion.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+
+namespace vibe {
+
+namespace {
+using Clock = std::chrono::steady_clock;
+double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+bool g_log() { static const bool b = std::getenv("VIBE_LOG_CAR_DAMAGE") != nullptr; return b; }
+bool g_off() { static const bool b = std::getenv("VIBE_NO_CAR_DAMAGE") != nullptr; return b; }
+int first_bit(unsigned v) { for (int i = 0; i < 16; ++i) if (v & (1u << i)) return i; return 0; }
+const glm::mat4 kHidden = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -20000.0f, 0.0f));
+}  // namespace
+
+const car_damage::Cage* VulkanEngine::CarDamageState::cage_of(const std::string& dir) {
+    auto mit = models.find(dir);
+    if (mit == models.end() || !mit->second || mit->second->parts.empty()) return nullptr;
+    auto& M = *mit->second;
+    if (!M.cage.valid()) {
+        const auto t0 = Clock::now();
+        std::vector<glm::vec3> pts;
+        for (const auto& P : M.parts) for (const Vertex& v : P.verts) pts.push_back(v.position);
+        M.cage = car_damage::build_cage(pts.data(), pts.size(), M.shape.lo, M.shape.hi);
+        car_damage::frames(M.cage, true, M.rest_f);
+        ms_bind += ms_since(t0);
+    }
+    return &M.cage;
+}
+
+// The damage of a car; made (with its kind's cage) at its first blow when `make`.
+VulkanEngine::CarDamageState::Car* VulkanEngine::CarDamageState::car(const JeepState& J, bool make) {
+    CarDamageState& X = *this;
+    auto it = X.cars.find(&J);
+    if (it != X.cars.end()) return it->second.get();
+    if (!make) return nullptr;
+    auto mit = X.models.find(J.dir);
+    if (mit == X.models.end() || !mit->second || mit->second->parts.empty()) return nullptr;
+    auto& M = *mit->second;
+    cage_of(J.dir);
+    if (!M.bound && !M.binding.valid()) {
+        // (the skin's binding: every vertex against the cage's triangles - a tenth of a second or
+        //  so for a whole car, so on a worker thread; the body is bent once it is there)
+        VulkanEngine::CarDamageState::Model* mp = &M;
+        M.binding = std::async(std::launch::async, [mp]() {
+            std::vector<std::vector<car_damage::Bind>> out(mp->parts.size());
+            for (size_t i = 0; i < mp->parts.size(); ++i) {
+                out[i].resize(mp->parts[i].verts.size());
+                for (size_t v = 0; v < out[i].size(); ++v) out[i][v] = car_damage::bind_vertex(mp->cage, mp->rest_f, mp->parts[i].verts[v].position);
+            }
+            // the shading groups: by place (to the millimetre) and the way the vertex faces (to ~20 degrees),
+            // across all the parts - the seam between a piece and the body is one surface
+            std::unordered_map<uint64_t, int> ids;
+            mp->group.assign(mp->parts.size(), {});
+            for (size_t i = 0; i < mp->parts.size(); ++i) {
+                mp->group[i].resize(mp->parts[i].verts.size());
+                for (size_t v = 0; v < mp->parts[i].verts.size(); ++v) {
+                    const Vertex& s = mp->parts[i].verts[v];
+                    const glm::ivec3 q = glm::ivec3(glm::round(s.position * 1000.0f)) & glm::ivec3(0xFFFF);
+                    const glm::ivec3 o = glm::ivec3(glm::round(glm::normalize(s.normal) * 3.0f)) + glm::ivec3(3);
+                    const uint64_t key = uint64_t(q.x) | (uint64_t(q.y) << 16) | (uint64_t(q.z) << 32) | (uint64_t(o.x) << 48) | (uint64_t(o.y) << 52) | (uint64_t(o.z) << 56);
+                    auto it = ids.find(key);
+                    if (it == ids.end()) it = ids.emplace(key, int(ids.size())).first;
+                    mp->group[i][v] = it->second;
+                }
+            }
+            std::vector<std::vector<glm::vec3>> pos(mp->parts.size());
+            for (size_t i = 0; i < mp->parts.size(); ++i) { pos[i].resize(mp->parts[i].verts.size()); for (size_t v = 0; v < pos[i].size(); ++v) pos[i][v] = mp->parts[i].verts[v].position; }
+            CarDamageState::group_normals(*mp, pos, mp->group_n0, ids.size());
+            return out;
+        });
+    }
+    auto C = std::make_unique<VulkanEngine::CarDamageState::Car>();
+    C->model = mit->second;
+    C->st.reset(M.cage);
+    for (glm::mat4& m : C->debris_xf) m = kHidden;
+    for (glm::mat4& m : C->wdebris_xf) m = kHidden;
+    auto* raw = C.get();
+    X.cars[&J] = std::move(C);
+    return raw;
+}
+
+// One contact on car J: `p` world, `n_out` the way out of J toward what it touched.
+bool VulkanEngine::CarDamageState::hit(const JeepState& J, glm::vec3 p, glm::vec3 n_out, float closing, float slide, const char* what) {
+    CarDamageState& X = *this;
+    auto* C = car(J, true);
+    if (!C) return false;
+    const glm::mat4 inv = glm::inverse(J.st.body);
+    const glm::vec3 lp(inv * glm::vec4(p, 1.0f));
+    const glm::vec3 ln(inv * glm::vec4(-n_out, 0.0f));
+    const uint16_t gen = C->st.gen;
+    const std::vector<glm::vec3> before = C->st.cage.pos;
+    const uint16_t off = car_damage::hit(C->st, C->model->pieces, lp, ln, closing, slide, C->model->toughness, true);
+    // (the car the physics simulates as a cage takes the dent there too - morphed into it, no speed given:
+    //  cage_car.h morph_to - car_damage_tick)
+    if (&J == self_bending) for (size_t i = 0; i < before.size(); ++i) if (glm::distance(before[i], C->st.cage.pos[i]) > 0.001f) { C->morph_pending = true; break; }
+    if (C->st.gen == gen) return false;
+    ++C->changes; ++X.n_hits;
+    if (g_log() && (closing > 2.0f || off))
+        log::infof("[car damage] %s: %s at (%.2f, %.2f, %.2f) of the car, %.1f m/s in, %.1f m/s along; cage bent %.2f m at most, %zu marks%s%s",
+                   J.dir.c_str(), what, double(lp.x), double(lp.y), double(lp.z), double(closing), double(slide),
+                   double(car_damage::max_displacement(C->st.cage)), C->st.marks.size(), off ? ", off: " : "",
+                   off ? car_damage::piece_name(first_bit(off)) : "");
+    return true;
+}
+
+// Records into `cb`: `verts[i]` into parts[i]'s vertex buffer (made first when `create`, with `idx[i]`)
+// and its ray-tracing structure built again. A part whose `verts` is empty is left as it is. The
+// staging and scratch buffers go to `temp`, to be freed once the GPU is done (car_damage_tick).
+void VulkanEngine::car_mesh_write(std::vector<CastleMeshGpu>& parts, const std::vector<std::vector<Vertex>>& verts,
+                                  const std::vector<const std::vector<uint32_t>*>& idx, bool create, VkCommandBuffer cb,
+                                  std::vector<std::pair<VkBuffer, VmaAllocation>>& temp) {
+    const uint32_t shared_families[2] = { graphics_queue_family_, compute_queue_family_ };
+    const VkSharingMode rt_sharing = compute_queue_distinct_ ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
+    auto make_buf = [&](VkDeviceSize size, VkBufferUsageFlags usage, bool host, VkBuffer& b, VmaAllocation& a, void** map, bool rt) {
+        VkBufferCreateInfo bci{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+        bci.size = std::max<VkDeviceSize>(size, 16);
+        bci.usage = usage;
+        bci.sharingMode = rt ? rt_sharing : VK_SHARING_MODE_EXCLUSIVE;
+        bci.queueFamilyIndexCount = (rt && compute_queue_distinct_) ? 2u : 0u;
+        bci.pQueueFamilyIndices = (rt && compute_queue_distinct_) ? shared_families : nullptr;
+        VmaAllocationCreateInfo aci{};
+        aci.usage = host ? VMA_MEMORY_USAGE_AUTO : VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        if (host) aci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        VmaAllocationInfo ai{};
+        vk_check(vmaCreateBuffer(allocator_, &bci, &aci, &b, &a, &ai), "car damage buffer");
+        if (map) *map = ai.pMappedData;
+    };
+    constexpr VkBufferUsageFlags kGeo = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                                        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+    // the staging buffer: every part's vertices (and, made now, its indices)
+    VkDeviceSize total = 0;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        total += verts[i].size() * sizeof(Vertex);
+        if (create) total += idx[i]->size() * sizeof(uint32_t);
+    }
+    if (total == 0) return;
+    VkBuffer stage = VK_NULL_HANDLE; VmaAllocation stage_a = nullptr; void* map = nullptr;
+    make_buf(total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, stage, stage_a, &map, false);
+    struct Copy { VkBuffer dst; VkBufferCopy r; };
+    std::vector<Copy> copies;
+    VkDeviceSize at = 0;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (verts[i].empty()) continue;
+        CastleMeshGpu& g = parts[i];
+        if (create) {
+            g.mesh = Mesh{};
+            make_buf(verts[i].size() * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | kGeo, false, g.mesh.vertex_buffer, g.mesh.vertex_alloc, nullptr, false);
+            make_buf(idx[i]->size() * sizeof(uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | kGeo, false, g.mesh.index_buffer, g.mesh.index_alloc, nullptr, false);
+            g.mesh.vertex_count = uint32_t(verts[i].size());
+            g.mesh.index_count = uint32_t(idx[i]->size());
+            const VkDeviceSize ib = idx[i]->size() * sizeof(uint32_t);
+            std::memcpy(static_cast<uint8_t*>(map) + at, idx[i]->data(), size_t(ib));
+            copies.push_back({ g.mesh.index_buffer, VkBufferCopy{ at, 0, ib } });
+            at += ib;
+            g.blas = VK_NULL_HANDLE; g.blas_buf = VK_NULL_HANDLE; g.blas_alloc = nullptr; g.blas_addr = 0;
+        }
+        const VkDeviceSize vb = verts[i].size() * sizeof(Vertex);
+        std::memcpy(static_cast<uint8_t*>(map) + at, verts[i].data(), size_t(vb));
+        copies.push_back({ g.mesh.vertex_buffer, VkBufferCopy{ at, 0, vb } });
+        at += vb;
+    }
+    vmaFlushAllocation(allocator_, stage_a, 0, VK_WHOLE_SIZE);
+    // the ray-tracing structures: made now (create), or built again in the same place
+    std::vector<VkAccelerationStructureGeometryKHR> geoms(parts.size());
+    std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos;
+    std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+    std::vector<VkDeviceSize> scratch_off;
+    VkDeviceSize scratch_total = 0;
+    infos.reserve(parts.size()); ranges.reserve(parts.size());
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (verts[i].empty()) continue;
+        CastleMeshGpu& g = parts[i];
+        const uint32_t tri_count = g.mesh.index_count / 3;
+        VkAccelerationStructureGeometryTrianglesDataKHR tri{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR };
+        tri.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+        tri.vertexData.deviceAddress = buffer_device_address(device_, g.mesh.vertex_buffer);
+        tri.vertexStride = sizeof(Vertex);
+        tri.maxVertex = g.mesh.vertex_count - 1;
+        tri.indexType = VK_INDEX_TYPE_UINT32;
+        tri.indexData.deviceAddress = buffer_device_address(device_, g.mesh.index_buffer);
+        VkAccelerationStructureGeometryKHR& geom = geoms[i];
+        geom = VkAccelerationStructureGeometryKHR{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
+        geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+        geom.geometry.triangles = tri;
+        geom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR | VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
+        VkAccelerationStructureBuildGeometryInfoKHR bgi{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
+        bgi.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        bgi.flags = blas_data_access_flag() | VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+        bgi.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+        bgi.geometryCount = 1;
+        bgi.pGeometries = &geom;
+        VkAccelerationStructureBuildSizesInfoKHR sizes{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
+        g_rt.get_as_build_sizes(device_, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &bgi, &tri_count, &sizes);
+        if (!g.blas) {
+            make_buf(sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                     false, g.blas_buf, g.blas_alloc, nullptr, true);
+            VkAccelerationStructureCreateInfoKHR ci{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR };
+            ci.buffer = g.blas_buf;
+            ci.size = sizes.accelerationStructureSize;
+            ci.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+            vk_check(g_rt.create_as(device_, &ci, nullptr, &g.blas), "car damage blas");
+        }
+        bgi.dstAccelerationStructure = g.blas;
+        scratch_off.push_back(scratch_total);
+        scratch_total += (sizes.buildScratchSize + kAsScratchPad - 1) & ~(kAsScratchPad - 1);
+        infos.push_back(bgi);
+        VkAccelerationStructureBuildRangeInfoKHR r{};
+        r.primitiveCount = tri_count;
+        ranges.push_back(r);
+    }
+    VkBuffer scratch = VK_NULL_HANDLE; VmaAllocation scratch_a = nullptr;
+    make_buf(scratch_total + kAsScratchPad, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, false, scratch, scratch_a, nullptr, false);
+    const VkDeviceAddress sbase = scratch_device_address(device_, scratch);
+    std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> pr(infos.size());
+    for (size_t k = 0; k < infos.size(); ++k) { infos[k].scratchData.deviceAddress = sbase + scratch_off[k]; pr[k] = &ranges[k]; }
+    {
+        for (const Copy& c : copies) vkCmdCopyBuffer(cb, stage, c.dst, 1, &c.r);
+        VkMemoryBarrier mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+        mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        mb.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+                             0, 1, &mb, 0, nullptr, 0, nullptr);
+        if (!infos.empty()) g_rt.cmd_build_as(cb, uint32_t(infos.size()), infos.data(), pr.data());
+        VkMemoryBarrier ab{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+        ab.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+        ab.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &ab, 0, nullptr, 0, nullptr);
+    }
+    temp.push_back({ scratch, scratch_a });
+    temp.push_back({ stage, stage_a });
+    for (auto& g : parts) if (g.blas) g.blas_addr = as_device_address(device_, g.blas);
+}
+
+// A damaged car's bending meshes, bent as its damage `st` says (on a worker thread: the model is
+// only read once it is bound).
+std::vector<std::vector<Vertex>> VulkanEngine::CarDamageState::vertices(const Model& M, const car_damage::State& st) {
+    std::vector<std::vector<Vertex>> out(M.parts.size());
+    std::vector<std::vector<float>> scr(M.parts.size());
+    std::vector<car_damage::Frame> nf;
+    car_damage::frames(st.cage, false, nf);
+    for (size_t i = 0; i < M.parts.size(); ++i) {
+        const auto& P = M.parts[i];
+        out[i].resize(P.verts.size()); scr[i].resize(P.verts.size());
+        for (size_t v = 0; v < P.verts.size(); ++v) {
+            const Vertex& s = P.verts[v];
+            glm::vec3 op, on; float sc;
+            car_damage::deform(st, M.rest_f, nf, M.bind[i][v], s.position, s.normal, op, on, sc);
+            out[i][v].position = op;
+            out[i][v].normal = on;
+            out[i][v].uv = s.uv;
+            scr[i][v] = sc;
+        }
+    }
+    // THE SHADING OF A BENT SKIN (2026-11-27, "a ragged, torn edge round the dent"): each vertex's
+    // normal turned as the faces round its place turned - the faces of every part that meet there,
+    // so a piece's edge and the body's beside it are shaded as one surface, and a crease is a
+    // rounded fold, not a row of facets that each took a different triangle of the cage's turn.
+    if (M.group.size() == M.parts.size() && !M.group_n0.empty()) {
+        std::vector<std::vector<glm::vec3>> pos(M.parts.size());
+        for (size_t i = 0; i < M.parts.size(); ++i) { pos[i].resize(out[i].size()); for (size_t v = 0; v < pos[i].size(); ++v) pos[i][v] = out[i][v].position; }
+        std::vector<glm::vec3> gn;
+        group_normals(M, pos, gn, M.group_n0.size());
+        for (size_t i = 0; i < M.parts.size(); ++i)
+            for (size_t v = 0; v < out[i].size(); ++v) {
+                const int g = M.group[i][v];
+                const float l0 = glm::length(M.group_n0[size_t(g)]), l1 = glm::length(gn[size_t(g)]);
+                if (l0 < 1e-9f || l1 < 1e-9f) continue;
+                const glm::quat q = glm::rotation(M.group_n0[size_t(g)] / l0, gn[size_t(g)] / l1);
+                const glm::vec3 n0 = glm::normalize(M.parts[i].verts[v].normal);
+                out[i][v].normal = glm::normalize(q * n0);
+            }
+    }
+    for (size_t i = 0; i < M.parts.size(); ++i)
+        for (size_t v = 0; v < out[i].size(); ++v) out[i][v].normal = glm::normalize(out[i][v].normal) * (1.0f + scr[i][v]);      // (the scratch: cube.frag "A DAMAGED CAR")
+    return out;
+}
+
+void VulkanEngine::CarDamageState::group_normals(const Model& M, const std::vector<std::vector<glm::vec3>>& pos, std::vector<glm::vec3>& out, size_t n) {
+    out.assign(n, glm::vec3(0.0f));
+    for (size_t i = 0; i < M.parts.size() && i < pos.size() && i < M.group.size(); ++i) {
+        const auto& idx = M.parts[i].idx;
+        for (size_t t = 0; t + 2 < idx.size(); t += 3) {
+            const glm::vec3 a = pos[i][idx[t]], b = pos[i][idx[t + 1]], c = pos[i][idx[t + 2]];
+            const glm::vec3 fn = glm::cross(b - a, c - a);
+            for (int k = 0; k < 3; ++k) out[size_t(M.group[i][idx[t + size_t(k)]])] += fn;
+        }
+    }
+}
+
+void VulkanEngine::car_damage_tick(float dt) {
+    if (!cdmg_ || !physics_ || g_off()) return;
+    CarDamageState& X = *cdmg_;
+    const auto t0 = Clock::now();
+    if (X.flag.size() != jeep_draw_.size()) X.flag.resize(jeep_draw_.size(), 0);
+    // the skin's binding, when the worker has it
+    for (auto& kv : X.models) {
+        auto& M = *kv.second;
+        if (!M.bound && M.binding.valid() && M.binding.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            M.bind = M.binding.get(); M.bound = true;
+            if (g_log()) log::infof("[car damage] %s: %zu parts bound to the cage", kv.first.c_str(), M.parts.size());
+        }
+    }
+    // ---- 1. what the simulated car's body touched in the steps of this frame
+    if (jeep_ && jeep_->spawned && jeep_->posed && physics_->vehicle_exists() && globe::current().home) {
+        physics_->vehicle_take_contacts(X.contacts);
+        JeepState& J = *jeep_;
+        PhysicsWorld::VehicleState vs;
+        if (physics_->vehicle_state(vs)) {
+            const glm::mat4 keep = J.st.body;
+            J.st.body = vs.body;                      // (the contacts are of the last step: the body as it is there)
+            const PhysicsWorld::VehicleContact* scrape = nullptr;
+            for (const auto& c : X.contacts) {
+                // (a blow between two cars is cars_collide's to deal, both sides, by the speed they met
+                //  at: what the physics sees is what is left after that blow's push - jeep.cpp)
+                if (c.fresh && c.closing > 1.0f && !c.other_car) X.hit(J, c.point, c.normal, c.closing, c.slide, "struck");
+                else if (c.slide > 1.2f && (!scrape || c.slide > scrape->slide)) scrape = &c;
+            }
+            if (auto* C = X.car(J, false)) C->scrape_t -= dt;
+            if (scrape) {
+                auto* C = X.car(J, true);
+                if (C && C->scrape_t <= 0.0f) { X.hit(J, scrape->point, scrape->normal, 0.0f, scrape->slide, "scraped"); C->scrape_t = 0.1f; }
+            }
+            J.st.body = keep;
+        }
+    }
+    // THE CAGE-DRIVEN CAR'S DENTS ARE ITS OWN (cage_car.h: its beams yield in the simulation): its bent
+    // shape is read back into its damage - drawn and sent from there. (Until 2026-11-27 the damage's own
+    // dents were pushed into the simulation instead, as a jump of its points and rest lengths that did
+    // not fit together - the cause of cars that shook harder and harder after a crash and flew away.)
+    X.self_bending = (jeep_ && jeep_->spawned && physics_->vehicle_is_cage()) ? static_cast<const void*>(jeep_) : nullptr;
+    if (X.self_bending) {
+        // (a blow's dent: the simulated cage takes it over a quarter second, given no speed)
+        if (auto* C = X.car(*jeep_, false); C && C->morph_pending) { physics_->vehicle_cage_morph(C->st.cage.pos, 0.25f); C->morph_pending = false; }
+        std::vector<glm::vec3> local; std::vector<float> rest;
+        if (physics_->vehicle_take_cage_bent(local, rest))
+            if (auto* C = X.car(*jeep_, true); C && !C->morph_pending && local.size() == C->st.cage.pos.size() && rest.size() == C->st.cage.beams.size()) {
+                C->st.cage.pos = local;
+                for (size_t b = 0; b < rest.size(); ++b) C->st.cage.beams[b].rest = rest[b];
+                ++C->st.gen; ++C->changes;
+            }
+        // (the pieces lose hit points by the beams' overload round them - as the studied car's parts do)
+        std::vector<float> ov; std::vector<glm::vec3> pts;
+        if (physics_->vehicle_take_cage_overload(ov, pts))
+            if (auto* C = X.car(*jeep_, true)) {
+                const uint16_t g = C->st.gen;
+                const uint16_t off = car_damage::overload(C->st, C->model->pieces, pts, ov, 600.0f);
+                if (C->st.gen != g) ++C->changes;
+                if (off && g_log()) log::infof("[car damage] %s: a piece came off by the cage's overload", jeep_->dir.c_str());
+            }
+    }
+    // VIBE_TEST_CAR_HITS=<car>[,<frame>]: a set of blows to that car at that frame (for a picture):
+    // the front left corner at 13 m/s, the right flank scraped along at 9 m/s, the rear at 7 m/s.
+    if (static const char* th = std::getenv("VIBE_TEST_CAR_HITS"); th) {
+        int car = 0, at = 150;
+        std::sscanf(th, "%d,%d", &car, &at);
+        if (int(frame_number_) == at && car >= 0 && size_t(car) < jeep_all_.size() && jeep_all_[size_t(car)]->posed) {
+            JeepState& J = *jeep_all_[size_t(car)];
+            const glm::mat4& B = J.st.body;
+            auto W = [&](glm::vec3 p) { return glm::vec3(B * glm::vec4(p, 1.0f)); };
+            auto Wd = [&](glm::vec3 d) { return glm::normalize(glm::vec3(B * glm::vec4(d, 0.0f))); };
+            const glm::vec3 lo = cdmg_->models.count(J.dir) ? cdmg_->models[J.dir]->shape.lo : glm::vec3(-0.9f, 0.2f, -2.2f);
+            const glm::vec3 hi = cdmg_->models.count(J.dir) ? cdmg_->models[J.dir]->shape.hi : glm::vec3(0.9f, 1.4f, 2.2f);
+            const float ym = lo.y + 0.45f * (hi.y - lo.y);
+            const float hx = cdmg_->models.count(J.dir) ? cdmg_->models[J.dir]->shape.hull_x : hi.x;      // (the flank itself, not the mirrors)
+            X.hit(J, W({ lo.x * 0.7f, ym, lo.z }), Wd({ -0.4f, 0.0f, -1.0f }), 13.0f, 2.0f, "test blow");
+            X.hit(J, W({ lo.x * 0.95f, ym + 0.1f, lo.z + 0.3f }), Wd({ -1.0f, 0.0f, -0.3f }), 9.0f, 1.0f, "test blow");
+            for (int k = 0; k < 8; ++k) X.hit(J, W({ hx, ym + 0.05f, -0.9f + 0.3f * float(k) }), Wd({ 1.0f, 0.0f, 0.0f }), 0.5f, 9.0f, "test scrape");
+            X.hit(J, W({ lo.x - 0.05f, J.seat.y - 0.05f, J.seat.z - 0.6f }), Wd({ -1.0f, 0.0f, 0.0f }), 8.0f, 0.0f, "test blow");
+            X.hit(J, W({ 0.3f, ym - 0.05f, hi.z }), Wd({ 0.2f, 0.0f, 1.0f }), 7.0f, 0.0f, "test blow");
+            X.hit(J, W({ 0.3f, ym - 0.05f, hi.z }), Wd({ 0.2f, 0.0f, 1.0f }), 7.0f, 0.0f, "test blow");
+            log::infof("[car damage] test: blows to car %d (%s)", car, J.dir.c_str());
+        }
+    }
+    // VIBE_TEST_CAR_GLASS=<car>,<frame>: every window of that car (-1: the simulated one) shot from the eye, three
+    // times 0.3 s apart (the windscreen takes three). VIBE_TEST_CAR_WHEEL=<car>,<frame>[,<wheel>]: a blow at 22 m/s
+    // straight into that wheel (0 front left .. 3 rear right; default 0) - it comes off.
+    auto test_car = [&](int car) -> JeepState* {
+        if (car < 0) return (jeep_ && jeep_->posed) ? jeep_ : nullptr;
+        return size_t(car) < jeep_all_.size() && jeep_all_[size_t(car)]->posed ? jeep_all_[size_t(car)] : nullptr;
+    };
+    if (static const char* tg = std::getenv("VIBE_TEST_CAR_GLASS"); tg) {
+        int car = -1, at = 150;
+        std::sscanf(tg, "%d,%d", &car, &at);
+        const int f = int(frame_number_) - at;
+        if (f >= 0 && f <= 40 && f % 20 == 0)
+            if (JeepState* J = test_car(car)) {
+                const glm::vec3 eye0 = player_.eye_position();
+                for (int w = 0; w < car_damage::kWindows; ++w) {
+                    if (!J->n_win[w]) continue;
+                    const glm::vec3 c(J->st.body * glm::vec4(0.5f * (J->win_lo[w] + J->win_hi[w]), 1.0f));
+                    const glm::vec3 d = glm::normalize(c - eye0);
+                    car_glass_ray(c - d * 0.6f, c + d * 0.3f, d);
+                }
+                log::infof("[car damage] test: shots at the windows of %s", J->dir.c_str());
+            }
+    }
+    if (static const char* tw = std::getenv("VIBE_TEST_CAR_WHEEL"); tw) {
+        int car = -1, at = 150, w = 0;
+        std::sscanf(tw, "%d,%d,%d", &car, &at, &w);
+        w = std::clamp(w, 0, 3);
+        if (int(frame_number_) == at)
+            if (JeepState* J = test_car(car)) {
+                const glm::mat4& B = J->st.body;
+                const float sx = J->wheel_pos[w].x < 0.0f ? -1.0f : 1.0f;
+                const glm::vec3 out = glm::normalize(glm::vec3(B[0])) * sx;
+                const glm::vec3 p(B * glm::vec4(J->wheel_pos[w] + glm::vec3(sx * 0.5f * J->wheel_width, 0.0f, 0.0f), 1.0f));
+                X.hit(*J, p, out, 22.0f, 0.0f, "test blow at a wheel");
+                log::infof("[car damage] test: a blow at wheel %d of %s", w, J->dir.c_str());
+            }
+    }
+    // ---- 2. the network: what other machines say of their cars
+    if (net_) {
+        std::vector<uint8_t> buf;
+        while (net_->take_car_damage(buf)) car_damage_receive(buf.data(), buf.size());
+    }
+    // ---- 3. each damaged car: pieces that fell, the debris, the meshes, its place, the network
+    const glm::vec3 eye = player_.eye_position();
+    for (auto& kv : X.cars) {
+        JeepState& J = *const_cast<JeepState*>(static_cast<const JeepState*>(kv.first));
+        CarDamageState::Car& C = *kv.second;
+        const auto& M = *C.model;
+        C.since_upload += dt;
+        const glm::vec3 at(J.st.body[3]);
+        const bool close_by = J.posed && glm::distance(at, eye) < 400.0f;
+        // (a bonnet whose latch has gone stands up into the wind: past 90 km/h the wind tears it off its
+        //  hinges in a second or two - the car simulated here decides, the others are told)
+        if (&J == jeep_ && J.posed && !(C.st.lost & (1u << car_damage::kBonnet)) && C.st.loose(car_damage::kBonnet)) {
+            const float v = glm::length(J.st.velocity);
+            if (v > 25.0f) {
+                C.st.hp[car_damage::kBonnet] -= dt * 0.25f * car_damage::piece_hp(car_damage::kBonnet) * (v / 25.0f);
+                if (C.st.hp[car_damage::kBonnet] <= 0.0f) { C.st.hp[car_damage::kBonnet] = 0.0f; C.st.lost |= uint16_t(1u << car_damage::kBonnet); ++C.st.gen; ++C.changes; }
+            }
+        }
+        // pieces that came off since the last frame: a tumbling box with the piece on it
+        const uint16_t fresh = uint16_t(C.st.lost & ~C.lost_seen & ((1u << car_damage::kPieces) - 1u));      // (the wheels' bits: below)
+        for (int p = 1; p < car_damage::kPieces && fresh; ++p) {
+            if (!(fresh & (1u << p)) || !M.pieces.has[p]) continue;
+            C.debris_xf[p] = kHidden;
+            if (!close_by || glm::distance(at, eye) > 200.0f) continue;
+            const glm::vec3 c = M.pieces.c[p];
+            const glm::vec3 h = glm::max(M.pieces.h[p], glm::vec3(0.03f));
+            const glm::mat4& B = J.st.body;
+            glm::vec3 out = glm::vec3(B * glm::vec4(c.x, 0.0f, c.z, 0.0f));
+            out = glm::length(out) > 1e-3f ? glm::normalize(out) : glm::vec3(0.0f, 1.0f, 0.0f);
+            // (born a little out from the body, not inside its collision boxes: a box born inside the
+            //  car is thrown out of it hard and kicks the car)
+            const glm::vec3 wc = glm::vec3(B * glm::vec4(c, 1.0f)) + out * 0.15f + glm::vec3(0.0f, 0.05f, 0.0f);
+            const glm::quat q = glm::normalize(glm::quat_cast(glm::mat3(B)));
+            const uint32_t id = physics_->add_dynamic_box(wc, h, glm::eulerAngles(q), 350.0f);
+            if (id) {
+                const float mass = 350.0f * 8.0f * h.x * h.y * h.z;
+                physics_->apply_impulse(id, (J.st.velocity * 0.8f + out * 2.2f + glm::vec3(0.0f, 1.8f, 0.0f)) * mass);
+                C.debris[p] = id;
+                C.debris_t[p] = 0.0f;
+                C.debris_xf[p] = glm::translate(glm::mat4(1.0f), wc) * glm::mat4_cast(q);
+            }
+            if (g_log()) log::infof("[car damage] %s: the %s came off%s", J.dir.c_str(), car_damage::piece_name(p), id ? "" : " (not shown: far away)");
+        }
+        C.lost_seen |= fresh;
+        if (fresh) { C.placed_dirty = true; ++C.changes; }
+        // the debris: where its box is; after 40 s it lies still for good; far away it is gone
+        for (int p = 1; p < car_damage::kPieces; ++p) {
+            if (!C.debris[p]) continue;
+            glm::mat4 m;
+            if (physics_->get_body_world_matrix(C.debris[p], m) && std::isfinite(m[3].x + m[3].y + m[3].z)) C.debris_xf[p] = m;
+            C.debris_t[p] += dt;
+            const glm::vec3 dp(C.debris_xf[p][3]);
+            const bool lost_below = dp.y < car_ground(dp.x, dp.z) - 3.0f;
+            const bool too_far = glm::distance(dp, eye) > 250.0f;
+            if (C.debris_t[p] > 40.0f || lost_below || too_far) {
+                physics_->remove_body(C.debris[p]);
+                C.debris[p] = 0;
+                if (lost_below || too_far) C.debris_xf[p] = kHidden;
+            }
+            C.placed_dirty = true;
+        }
+        // WINDOWS THAT BROKE since the last frame (a blow, a shot, a crushed roof, or another machine said so):
+        // the glass bursts into pieces (glass.cpp's shards) and is gone from the frame
+        if (const uint8_t fw = uint8_t(C.st.windows & ~C.windows_seen)) {
+            for (int w = 0; w < car_damage::kWindows; ++w)
+                if ((fw & (1u << w)) && J.n_win[w] && close_by && glm::distance(at, eye) < 200.0f) car_glass_burst(J, w);
+            C.windows_seen |= fw;
+            C.placed_dirty = true;
+        }
+        // WHEELS THAT CAME OFF: the car simulated here drives on without it (every frame: a car taken over later
+        // is told too - cage_car.h wheel_off); the wheel rolls away on a body of its own, 40 s
+        for (int w = 0; w < 4; ++w) {
+            const uint16_t bit = uint16_t(1u << (car_damage::kWheelBit + w));
+            if (!(C.st.lost & bit)) continue;
+            if (&J == jeep_ && J.spawned && physics_->vehicle_is_cage()) physics_->vehicle_wheel_off(w, true);
+            if (!(C.lost_seen & bit)) {
+                C.lost_seen |= bit;
+                C.placed_dirty = true; ++C.changes;
+                if (g_log()) log::infof("[car damage] %s: wheel %d came off", J.dir.c_str(), w);
+                if (close_by && glm::distance(at, eye) < 200.0f && J.posed) {
+                    const glm::mat4& B = J.st.body;
+                    const glm::vec3 axle = glm::normalize(glm::vec3(B[0])) * (J.wheel_pos[w].x < 0.0f ? -1.0f : 1.0f);
+                    const glm::vec3 c = glm::vec3(B * glm::vec4(J.wheel_pos[w], 1.0f)) + axle * 0.25f + glm::vec3(0.0f, 0.05f, 0.0f);
+                    const glm::quat q = glm::rotation(glm::vec3(0.0f, 1.0f, 0.0f), axle);
+                    const float r = std::max(J.wheel_radius, 0.2f), hl = std::max(0.5f * J.wheel_width, 0.08f);
+                    const uint32_t id = physics_->add_dynamic_cylinder_ccd(c, r, hl, q, J.st.velocity * 0.85f + axle * 2.5f + glm::vec3(0.0f, 1.5f, 0.0f), 24.0f);
+                    if (id) { C.wdebris[w] = id; C.wdebris_t[w] = 0.0f; C.wdebris_xf[w] = glm::translate(glm::mat4(1.0f), c) * glm::mat4_cast(q); }
+                }
+            }
+            if (C.wdebris[w]) {
+                glm::mat4 m;
+                if (physics_->get_body_world_matrix(C.wdebris[w], m) && std::isfinite(m[3].x + m[3].y + m[3].z)) C.wdebris_xf[w] = m;
+                C.wdebris_t[w] += dt;
+                const glm::vec3 dp(C.wdebris_xf[w][3]);
+                const bool lost_below = dp.y < car_ground(dp.x, dp.z) - 3.0f, too_far = glm::distance(dp, eye) > 250.0f;
+                if (C.wdebris_t[w] > 40.0f || lost_below || too_far) {
+                    physics_->remove_body(C.wdebris[w]);
+                    C.wdebris[w] = 0;
+                    if (lost_below || too_far) C.wdebris_xf[w] = kHidden;
+                }
+                C.placed_dirty = true;
+            }
+        }
+        // THE BENT MESHES, written without waiting for anything: (1) the vertices are bent on a worker
+        // thread from a copy of the damage; (2) they go into the set of the car's own meshes that is
+        // not shown (written and its ray-tracing structures built in a submit of their own, a fence);
+        // (3) once the GPU is done, that set is shown. A set is written again only 5 frames after it
+        // was last shown (the frames in flight are done with it). Near cars only (400 m), at most
+        // every 0.25 s, once the skin is bound.
+        if (C.pending_set >= 0 && vkGetFenceStatus(device_, C.fence) == VK_SUCCESS) {
+            for (auto& t : C.temp) vmaDestroyBuffer(allocator_, t.first, t.second);
+            C.temp.clear();
+            C.cur = C.pending_set; C.pending_set = -1;
+            const auto& S = C.own[C.cur];
+            for (size_t i = 0; i < M.parts.size() && i < S.size(); ++i) {
+                CastleMeshGpu& g = jeep_draw_[J.draw_first + M.parts[i].offset];
+                g.mesh = S[i].mesh; g.blas = S[i].blas; g.blas_buf = S[i].blas_buf; g.blas_alloc = S[i].blas_alloc; g.blas_addr = S[i].blas_addr;
+            }
+            for (size_t i = J.draw_first; i < J.draw_first + J.n_parts() && i < X.flag.size(); ++i) X.flag[i] = 1;
+            C.drawn = C.pending_changes; C.swap_frame = frame_number_;
+            ++X.uploads;
+        }
+        if (C.bending.valid() && C.pending_set < 0 && frame_number_ > C.swap_frame + 4 &&
+            C.bending.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const auto t1 = Clock::now();
+            const std::vector<std::vector<Vertex>> verts = C.bending.get();
+            const int w = C.cur == 0 ? 1 : 0;
+            const bool create = C.own[w].empty();
+            if (C.orig.empty()) { C.orig.resize(M.parts.size()); for (size_t i = 0; i < M.parts.size(); ++i) C.orig[i] = jeep_draw_[J.draw_first + M.parts[i].offset]; }
+            if (create) C.own[w] = C.orig;
+            std::vector<const std::vector<uint32_t>*> idx(M.parts.size());
+            for (size_t i = 0; i < M.parts.size(); ++i) idx[i] = &M.parts[i].idx;
+            if (!X.pool) {
+                VkCommandPoolCreateInfo pci{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
+                pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+                pci.queueFamilyIndex = graphics_queue_family_;
+                vk_check(vkCreateCommandPool(device_, &pci, nullptr, &X.pool), "car damage pool");
+            }
+            if (!C.cb) {
+                VkCommandBufferAllocateInfo ai{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+                ai.commandPool = X.pool; ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; ai.commandBufferCount = 1;
+                vk_check(vkAllocateCommandBuffers(device_, &ai, &C.cb), "car damage cb");
+                VkFenceCreateInfo fci{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+                vk_check(vkCreateFence(device_, &fci, nullptr, &C.fence), "car damage fence");
+            }
+            vkResetFences(device_, 1, &C.fence);
+            vkResetCommandBuffer(C.cb, 0);
+            VkCommandBufferBeginInfo bi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            vkBeginCommandBuffer(C.cb, &bi);
+            car_mesh_write(C.own[w], verts, idx, create, C.cb, C.temp);
+            vkEndCommandBuffer(C.cb);
+            VkSubmitInfo si{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
+            si.commandBufferCount = 1; si.pCommandBuffers = &C.cb;
+            vk_check(vkQueueSubmit(graphics_queue_, 1, &si, C.fence), "car damage submit");
+            C.pending_set = w; C.pending_changes = C.bending_changes;
+            ++X.n_upload;
+            X.ms_upload += ms_since(t1);
+            if (g_log()) {
+                size_t ns = 0, nv = 0; float mv = 0.0f;
+                for (const auto& pv : verts) for (const Vertex& v : pv) { const float l = glm::length(v.normal); ++nv; if (l > 1.05f) ++ns; }
+                for (size_t i = 0; i < M.parts.size(); ++i) for (size_t v = 0; v < M.parts[i].verts.size() && v < verts[i].size(); ++v) mv = std::max(mv, glm::distance(verts[i][v].position, M.parts[i].verts[v].position));
+                log::infof("[car damage] %s: meshes written (%zu vertices, %zu scratched, moved %.2f m at most; bent in %.1f ms on a worker, %.1f ms here)%s",
+                           J.dir.c_str(), nv, ns, double(mv), C.bend_ms, ms_since(t1), create ? ", its own copies made" : "");
+            }
+        }
+        if (C.changes != C.drawn && C.changes != C.bending_changes && !C.bending.valid() && C.pending_set < 0 && close_by && C.since_upload > 0.25f && M.bound && !M.parts.empty()) {
+            std::shared_ptr<CarDamageState::Model> mp = C.model;
+            car_damage::State snap = C.st;
+            // (THE BODY SETTLES INTO ITS DENT: what is drawn moves a quarter of the way to the cage's shape at each
+            //  write - every quarter second - and writes go on until it is there: a soft settling, as the studied
+            //  car's body vertices go a quarter of the way per frame)
+            if (C.draw_pos.size() != snap.cage.pos.size()) C.draw_pos = M.cage.rest;
+            float left = 0.0f;
+            for (size_t i = 0; i < C.draw_pos.size(); ++i) { C.draw_pos[i] += 0.25f * (snap.cage.pos[i] - C.draw_pos[i]); left = std::max(left, glm::distance(C.draw_pos[i], snap.cage.pos[i])); }
+            snap.cage.pos = C.draw_pos;
+            const bool settling = left > 0.005f;
+            double* bend_ms = &C.bend_ms;
+            C.bending = std::async(std::launch::async, [mp, snap, bend_ms]() {
+                const auto tb = Clock::now();
+                auto v = CarDamageState::vertices(*mp, snap);
+                *bend_ms = ms_since(tb);
+                return v;
+            });
+            C.bending_changes = C.changes;
+            if (settling) ++C.changes;            // (another write follows: still settling)
+            C.since_upload = 0.0f;
+        }
+        // a car nobody places every frame (it stands): its pieces placed again
+        if (C.placed_dirty && J.posed && !(&J == jeep_ && J.spawned)) jeep_place(J, J.st, 0.0f);
+        C.placed_dirty = false;
+    }
+    // ---- 4. the network: the cars this machine simulates tell their damage
+    if (net_)
+        for (size_t i = 0; i < jeep_all_.size() && i < size_t(net::kMaxCars); ++i) {
+            JeepState& J = *jeep_all_[i];
+            auto* C = X.car(J, false);
+            if (!C || !(J.net_mine || (&J == jeep_ && J.spawned))) continue;
+            C->net_t -= dt;
+            if ((C->changes != C->net_sent && C->net_t <= 0.0f) || C->net_t < -5.0f) {
+                const std::vector<uint8_t> w = car_damage::encode(C->st, uint8_t(i));
+                net_->send_car_damage(w.data(), w.size());
+                C->net_sent = C->changes; C->net_t = 0.25f;
+            }
+        }
+    X.ms_tick += ms_since(t0);
+    if (g_log() && frame_number_ % 300 == 0 && !X.cars.empty()) {
+        log::infof("[car damage] cost over 300 frames: %.3f ms a frame in all (meshes %.2f ms over %d writes, %.2f ms each), %d contacts taken as damage, %zu damaged cars",
+                   X.ms_tick / 300.0, X.ms_upload, X.n_upload, X.n_upload ? X.ms_upload / X.n_upload : 0.0, X.n_hits, X.cars.size());
+        X.ms_tick = X.ms_upload = 0.0; X.n_upload = 0; X.n_hits = 0;
+    }
+}
+
+void VulkanEngine::car_damage_receive(const uint8_t* d, size_t n) {
+    if (!cdmg_ || n < 2) return;
+    const size_t car = d[1];
+    if (car >= jeep_all_.size()) return;
+    JeepState& J = *jeep_all_[car];
+    if (J.net_mine || (&J == jeep_ && J.spawned)) return;          // (ours: we say what it is)
+    auto* C = cdmg_->car(J, true);
+    if (!C) return;
+    uint8_t c8 = 0;
+    car_damage::State s = C->st;
+    if (!car_damage::decode(d, n, c8, s)) return;
+    C->st = std::move(s);
+    ++C->changes;
+    C->placed_dirty = true;
+}
+
+// Where a piece is drawn: `attached` (the body's or the door's own place), hanging loose by how
+// few hit points it has left, or - fallen - on its tumbling box (or not at all).
+glm::mat4 VulkanEngine::car_piece_m(const JeepState& J, int p, const glm::mat4& attached, bool prev) const {
+    (void)prev;
+    if (!cdmg_ || p <= 0 || p >= car_damage::kPieces) return attached;
+    auto it = cdmg_->cars.find(&J);
+    if (it == cdmg_->cars.end()) return attached;
+    const CarDamageState::Car& C = *it->second;
+    if (C.st.lost & (1u << p)) {
+        if (!(C.lost_seen & (1u << p)) || C.debris_xf[p][3].y < -10000.0f) return kHidden;
+        return C.debris_xf[p] * glm::translate(glm::mat4(1.0f), -C.model->pieces.c[p]);
+    }
+    const float hp0 = car_damage::piece_hp(p);
+    const float k = std::clamp(1.0f - C.st.hp[p] / (0.5f * hp0), 0.0f, 1.0f);
+    if (k <= 0.0f) return attached;
+    const glm::vec3 lo = J.piece_lo[p], hi = J.piece_hi[p];
+    glm::vec3 hinge(0.0f), axis(1.0f, 0.0f, 0.0f);
+    float ang = 0.0f;
+    switch (p) {
+        case car_damage::kBumperF: hinge = { 0.0f, hi.y, hi.z }; ang = -0.20f; break;      // (its nose drops)
+        case car_damage::kBumperR: hinge = { 0.0f, hi.y, lo.z }; ang = 0.20f; break;
+        case car_damage::kBonnet:  hinge = { 0.0f, hi.y, hi.z }; ang = 0.30f; break;       // (its latch gone: the front edge springs up, 17 degrees)
+        case car_damage::kBoot:    hinge = { 0.0f, hi.y, lo.z }; ang = -0.25f; break;      // (the lid's back edge / the tailgate's foot comes up and out)
+        case car_damage::kWingL:   hinge = { hi.x, hi.y, 0.5f * (lo.z + hi.z) }; axis = { 0.0f, 0.0f, 1.0f }; ang = -0.22f; break;      // (its foot sticks out)
+        case car_damage::kWingR:   hinge = { lo.x, hi.y, 0.5f * (lo.z + hi.z) }; axis = { 0.0f, 0.0f, 1.0f }; ang = 0.22f; break;
+        case car_damage::kMirrorL: hinge = { hi.x, 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z) }; axis = { 0.0f, 0.0f, 1.0f }; ang = 0.6f; break;
+        case car_damage::kMirrorR: hinge = { lo.x, 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z) }; axis = { 0.0f, 0.0f, 1.0f }; ang = -0.6f; break;
+        case car_damage::kDoorL:   hinge = J.door_hinge[0]; axis = { 0.0f, 1.0f, 0.0f }; ang = -0.30f; break;      // (ajar)
+        case car_damage::kDoorR:   hinge = J.door_hinge[1]; axis = { 0.0f, 1.0f, 0.0f }; ang = 0.30f; break;
+        default: return attached;
+    }
+    return attached * glm::translate(glm::mat4(1.0f), hinge) * glm::rotate(glm::mat4(1.0f), ang * k, axis) * glm::translate(glm::mat4(1.0f), -hinge);
+}
+
+glm::mat4 VulkanEngine::car_cap_m(const JeepState& J, int p, const glm::mat4& body) const {
+    if (!cdmg_ || p <= 0 || p >= car_damage::kPieces) return kHidden;
+    auto it = cdmg_->cars.find(&J);
+    if (it == cdmg_->cars.end()) return kHidden;
+    return (it->second->st.lost & (1u << p)) ? body : kHidden;
+}
+
+float VulkanEngine::car_steer_bias(const JeepState& J) const {
+    if (!cdmg_) return 0.0f;
+    auto it = cdmg_->cars.find(&J);
+    if (it == cdmg_->cars.end()) return 0.0f;
+    const auto& cage = it->second->st.cage;
+    const float t = 0.5f * (car_damage::toe(cage, J.wheel_pos[0]) + car_damage::toe(cage, J.wheel_pos[1]));
+    return std::clamp(t / std::max(J.tune.max_steer, 0.1f), -0.06f, 0.06f);
+}
+
+float VulkanEngine::jeep_draw_w(const CastleMeshGpu* g) const {
+    if (!cdmg_ || jeep_draw_.empty() || g < jeep_draw_.data() || g >= jeep_draw_.data() + jeep_draw_.size()) return -1.0f;
+    const size_t i = size_t(g - jeep_draw_.data());
+    const bool dmg = i < cdmg_->flag.size() && cdmg_->flag[i];
+    // (the body of the car simulated here, its doors and pieces - not its wheels nor its steering wheel,
+    //  which have frames of their own: bent by its live flex in cube.vert)
+    bool flex = false;
+    if (jeep_ && jeep_->spawned && jeep_->flex_show > 0.0f && i >= jeep_->draw_first && i < jeep_->draw_first + jeep_->n_parts()) {
+        const size_t k = i - jeep_->draw_first;
+        flex = k < jeep_->n_body || k >= jeep_->n_body + 4 * jeep_->n_wheel + jeep_->n_steer;
+    }
+    return flex ? (dmg ? -4.0f : -3.0f) : (dmg ? -2.0f : -1.0f);
+}
+
+void VulkanEngine::car_damage_restore(const JeepState& from, size_t first) {
+    if (!cdmg_) return;
+    auto it = cdmg_->cars.find(&from);
+    if (it == cdmg_->cars.end() || it->second->orig.empty()) return;
+    const auto& C = *it->second;
+    for (size_t i = 0; i < C.orig.size() && i < C.model->parts.size(); ++i) {
+        const size_t k = first + C.model->parts[i].offset;
+        if (k >= jeep_draw_.size()) continue;
+        CastleMeshGpu& g = jeep_draw_[k];
+        g.mesh = C.orig[i].mesh; g.blas = C.orig[i].blas; g.blas_buf = C.orig[i].blas_buf; g.blas_alloc = C.orig[i].blas_alloc; g.blas_addr = C.orig[i].blas_addr;
+    }
+}
+
+uint64_t VulkanEngine::car_damage_signature() const {
+    if (!cdmg_) return 0;
+    uint64_t h = cdmg_->uploads;
+    for (const auto& kv : cdmg_->cars)              // (fallen pieces move)
+        for (int p = 1; p < car_damage::kPieces; ++p)
+            if (kv.second->debris[p]) { const glm::vec3 d(kv.second->debris_xf[p][3]); h = h * 31u + uint64_t(int64_t(d.x * 64.0f) ^ (int64_t(d.y * 64.0f) << 20) ^ (int64_t(d.z * 64.0f) << 40)); }
+    for (const auto& kv : cdmg_->cars) {           // (broken windows, wheels that came off and roll)
+        h = h * 31u + kv.second->st.windows + (uint64_t(kv.second->st.lost) << 8);
+        for (int w = 0; w < 4; ++w)
+            if (kv.second->wdebris[w]) { const glm::vec3 d(kv.second->wdebris_xf[w][3]); h = h * 31u + uint64_t(int64_t(d.x * 64.0f) ^ (int64_t(d.y * 64.0f) << 20) ^ (int64_t(d.z * 64.0f) << 40)); }
+    }
+    return h;
+}
+
+void VulkanEngine::car_damage_destroy() {
+    if (!cdmg_) return;
+    if (device_) vkDeviceWaitIdle(device_);
+    for (auto& kv : cdmg_->cars) {
+        for (int p = 1; p < car_damage::kPieces; ++p) if (kv.second->debris[p] && physics_) physics_->remove_body(kv.second->debris[p]);
+        auto& C = *kv.second;
+        for (int w = 0; w < 4; ++w) if (C.wdebris[w] && physics_) physics_->remove_body(C.wdebris[w]);
+        if (C.bending.valid()) C.bending.wait();
+        destroy_mesh_parts(C.own[0]); destroy_mesh_parts(C.own[1]);
+        for (auto& t : C.temp) vmaDestroyBuffer(allocator_, t.first, t.second);
+        C.temp.clear();
+        if (C.fence) vkDestroyFence(device_, C.fence, nullptr);
+    }
+    if (cdmg_->pool) { vkDestroyCommandPool(device_, cdmg_->pool, nullptr); cdmg_->pool = VK_NULL_HANDLE; }
+    cdmg_->cars.clear();
+    cdmg_->flag.clear();
+    for (auto& kv : cdmg_->models) if (kv.second->binding.valid()) kv.second->binding.wait();
+}
+
+}  // namespace vibe
+
+namespace vibe {
+
+// THE DRIVEN CAR'S LIVE FLEX (2026-11-27): the cage's twist and bend (cage_car.h compute_flex) times
+// the kind's flex_show (npc/car_handling.h), for cube.vert: the parts of the body of the car that is
+// simulated here are drawn with tex_params.w -3 / -4 (jeep_draw_w) and bent there by it.
+glm::vec4 VulkanEngine::jeep_flex() const {
+    if (!jeep_ || !jeep_->spawned || !jeep_->posed || jeep_->flex_show <= 0.0f || !physics_ || !physics_->vehicle_is_cage()) return glm::vec4(0.0f);
+    const glm::vec4 f = jeep_->st.flex;
+    // (and the twist the axles' articulation puts into a frame - one wheel up on a bump, the diagonal one
+    //  down: (front left - front right) - (rear left - rear right) of the springs' lengths. The cage's own
+    //  twist on smooth ground is next to nothing; this is what is seen off-road)
+    const float* s = jeep_->st.suspension;
+    const float art = (s[0] - s[1]) - (s[2] - s[3]);
+    const float track = std::max(std::abs(jeep_->wheel_pos[1].x - jeep_->wheel_pos[0].x), 0.5f);
+    const float base = std::max(std::abs(jeep_->wheel_pos[2].z - jeep_->wheel_pos[0].z), 0.5f);
+    const float twist = f.x + 0.12f * art / (track * base);
+    // (what is drawn is held to a believable frame's flex: 3.4 degrees over 4 m, 4 cm of bend over 4 m -
+    //  in a tumble the cage bends further for a moment, and the body is not shown folding with it)
+    return glm::vec4(std::clamp(twist * jeep_->flex_show, -0.015f, 0.015f), std::clamp(f.y * jeep_->flex_show, -0.01f, 0.01f), f.z, f.w);
+}
+
+}  // namespace vibe
+
+// ---------------------------------------------------------------------------------------------
+// CAR GLASS AND WHEELS THAT COME OFF (2026-11-28). The windows are parts of their own (jeep_load "THE WINDOWS":
+// the glass of the body cut into windscreen, rear window, the doors' and the rear side windows); the maths of
+// when one breaks is car_damage.cpp's (hit: a blow near it, a crushed roof; window_shot: a bolt). Here: the
+// bolts' way against them, a blast, the glass bursting into pieces - glass.cpp's shards, as a building's
+// toughened pane does - and where a window or a wheel is drawn. Hooks: VIBE_TEST_CAR_GLASS=<car>,<frame>
+// (the car's windows shot), VIBE_TEST_CAR_WHEEL=<car>,<frame>[,<wheel>] (a blow at a wheel that takes it off).
+#include "engine/vk_engine/state/glass.h"
+
+namespace vibe {
+
+glm::mat4 VulkanEngine::car_window_m(const JeepState& J, int w, const glm::mat4& host) const {
+    if (w < 0 || w >= car_damage::kWindows) return host;
+    if (cdmg_) {
+        auto it = cdmg_->cars.find(&J);
+        if (it != cdmg_->cars.end() && (it->second->st.windows & (1u << w))) return kHidden;
+    }
+    // (a front door's glass wound down into the door: a passenger leaning out - jeep_ride_place)
+    if (w == car_damage::kWinDoorL || w == car_damage::kWinDoorR) {
+        const float d = J.win_down[w - car_damage::kWinDoorL];
+        if (d > 0.001f) return host * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -std::min(d, 1.0f) * 0.95f * (J.win_hi[w].y - J.win_lo[w].y), 0.0f));
+    }
+    return host;
+}
+
+glm::mat4 VulkanEngine::car_wheel_m(const JeepState& J, int w, const glm::mat4& attached) const {
+    if (!cdmg_ || w < 0 || w > 3) return attached;
+    auto it = cdmg_->cars.find(&J);
+    if (it == cdmg_->cars.end()) return attached;
+    const CarDamageState::Car& C = *it->second;
+    const uint16_t bit = uint16_t(1u << (car_damage::kWheelBit + w));
+    if (!(C.st.lost & bit) || !(C.lost_seen & bit)) return attached;
+    if (C.wdebris_xf[w][3].y < -10000.0f) return kHidden;
+    // (the body's axis is its y; the wheel mesh's axle is its x, its outer face +x - a left wheel turned round)
+    glm::mat4 m = C.wdebris_xf[w] * glm::rotate(glm::mat4(1.0f), 1.5707963f, glm::vec3(0.0f, 0.0f, 1.0f));
+    if (J.wheel_pos[w].x < 0.0f) m = m * glm::rotate(glm::mat4(1.0f), 3.14159265f, glm::vec3(0.0f, 1.0f, 0.0f));
+    return m;
+}
+
+void VulkanEngine::car_glass_burst(const JeepState& J, int w) {
+    if (!glass_ || w < 0 || w >= car_damage::kWindows || !J.n_win[w]) return;
+    GlassState& G = *glass_;
+    const glm::mat4& B = J.st.body;
+    const glm::vec3 lo = J.win_lo[w], hi = J.win_hi[w], d = hi - lo;
+    // the window as a flat rectangle: a side one stands in its plane along the car; the windscreen leans back
+    // (its foot ahead), the rear window forward (its foot behind)
+    glm::vec3 o, u, v;
+    glm::vec2 sz;
+    if (w >= car_damage::kWinDoorL) { o = { 0.5f * (lo.x + hi.x), lo.y, lo.z }; u = { 0, 0, 1 }; v = { 0, 1, 0 }; sz = { d.z, d.y }; }
+    else if (w == car_damage::kWinFront) { o = lo; u = { 1, 0, 0 }; v = glm::normalize(glm::vec3(0.0f, d.y, d.z) + glm::vec3(0.0f, 1e-4f, 0.0f)); sz = { d.x, glm::length(glm::vec2(d.y, d.z)) }; }
+    else { o = { lo.x, lo.y, hi.z }; u = { 1, 0, 0 }; v = glm::normalize(glm::vec3(0.0f, d.y, -d.z) + glm::vec3(0.0f, 1e-4f, 0.0f)); sz = { d.x, glm::length(glm::vec2(d.y, d.z)) }; }
+    const glm::mat3 R(B);
+    const glm::vec3 ow(B * glm::vec4(o, 1.0f)), uw = R * u, vw = R * v;
+    glm::vec3 nw = glm::cross(uw, vw);
+    nw = glm::length(nw) > 1e-5f ? glm::normalize(nw) : glm::vec3(0.0f, 1.0f, 0.0f);
+    const glm::vec3 centre = ow + uw * (0.5f * sz.x) + vw * (0.5f * sz.y);
+    const float floor_y = car_ground(centre.x, centre.z);
+    const bool dice = w != car_damage::kWinFront;              // (toughened: small dice; the windscreen: larger pieces)
+    const float area = std::max(sz.x * sz.y, 0.05f);
+    const int n = dice ? std::clamp(int(area * 150.0f), 90, 420) : std::clamp(int(area * 40.0f), 26, 180);
+    static uint32_t rng = 0x9E3779B9u;
+    rng ^= uint32_t(frame_number_) * 2654435761u + uint32_t(w);
+    for (int k = 0; k < n; ++k) {
+        const glm::vec2 q(frand_range(rng, 0.0f, sz.x), frand_range(rng, 0.0f, sz.y));
+        GlassState::Shard sh;
+        sh.pos = ow + uw * q.x + vw * q.y;
+        sh.ex = uw; sh.ey = vw;
+        sh.pane_o = ow; sh.pane_n = nw;
+        sh.floor_y[0] = sh.floor_y[1] = floor_y;
+        const float side = frand_range(rng, 0.0f, 1.0f) < 0.6f ? -1.0f : 1.0f;      // (most fall in)
+        sh.vel = J.st.velocity * 0.9f + nw * (side * frand_range(rng, 0.2f, 1.8f)) + glm::vec3(0.0f, frand_range(rng, -0.3f, 1.0f), 0.0f);
+        sh.wait = frand_range(rng, 0.0f, 0.10f);
+        const float r = dice ? frand_range(rng, 0.010f, 0.024f) : frand_range(rng, 0.04f, 0.12f);
+        float a0 = frand_range(rng, 0.0f, 6.28f);
+        for (int c = 0; c < 3; ++c) { sh.c[c] = r * frand_range(rng, 0.55f, 1.0f) * glm::vec2(std::cos(a0), std::sin(a0)); a0 += frand_range(rng, 1.5f, 2.7f); }
+        sh.axis = glm::normalize(uw * frand_range(rng, -1.0f, 1.0f) + vw * frand_range(rng, -1.0f, 1.0f) + nw * frand_range(rng, -0.3f, 0.3f) + glm::vec3(1e-3f));
+        sh.spin = frand_range(rng, 2.5f, 13.0f) * (dice ? 2.0f : 1.0f);
+        sh.life = frand_range(rng, 4.5f, 7.5f);
+        sh.lie = frand_range(rng, 0.0f, 6.28f);
+        G.shards.push_back(sh);
+    }
+    if (G.shards.size() > GlassState::kMaxShards)
+        G.shards.erase(G.shards.begin(), G.shards.begin() + std::ptrdiff_t(G.shards.size() - GlassState::kMaxShards));
+    glass_sound(1, centre);
+    if (g_log()) log::infof("[car damage] %s: the %s burst (%d pieces)", J.dir.c_str(), car_damage::window_name(w), n);
+}
+
+bool VulkanEngine::car_glass_ray(glm::vec3 a, glm::vec3 b, glm::vec3 dir) {
+    (void)dir;
+    if (!cdmg_ || g_off()) return false;
+    const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+    bool any = false;
+    const glm::vec3 ab = b - a;
+    const float L2 = std::max(glm::dot(ab, ab), 1e-8f);
+    for (JeepState* c : jeep_all_) {
+        if (!c || !c->posed) continue;
+        bool npc = false;
+        for (const NpcCar& nc : npc_cars_) if (nc.car == c) { npc = true; break; }
+        if (npc) continue;                                  // (the NPC world's cars are lent from a pool: not damaged)
+        const glm::vec3 cc(c->st.body[3]);
+        const float t = std::clamp(glm::dot(cc - a, ab) / L2, 0.0f, 1.0f);
+        if (glm::distance(a + ab * t, cc) > 4.5f) continue;
+        const glm::mat4 inv = glm::inverse(c->st.body);
+        const glm::vec3 la(inv * glm::vec4(a, 1.0f)), ld = glm::vec3(inv * glm::vec4(b, 1.0f)) - la;
+        for (int w = 0; w < car_damage::kWindows; ++w) {
+            if (!c->n_win[w]) continue;
+            // (the segment against the window's box, a little grown: slabs)
+            const glm::vec3 lo = c->win_lo[w] - glm::vec3(0.04f), hi = c->win_hi[w] + glm::vec3(0.04f);
+            float t0 = 0.0f, t1 = 1.0f;
+            bool hit = true;
+            for (int k = 0; k < 3 && hit; ++k) {
+                if (std::abs(ld[k]) < 1e-8f) { if (la[k] < lo[k] || la[k] > hi[k]) hit = false; continue; }
+                float ta = (lo[k] - la[k]) / ld[k], tb = (hi[k] - la[k]) / ld[k];
+                if (ta > tb) std::swap(ta, tb);
+                t0 = std::max(t0, ta); t1 = std::min(t1, tb);
+                if (t0 > t1) hit = false;
+            }
+            if (!hit) continue;
+            auto* C = cdmg_->car(*c, true);
+            if (!C) break;
+            if (C->st.windows & (1u << w)) continue;
+            if (now - C->win_shot_at[w] < 0.25) continue;
+            C->win_shot_at[w] = now;
+            const bool broke = car_damage::window_shot(C->st, w);
+            ++C->changes;
+            any = true;
+            if (!broke) glass_sound(0, a + ab * t0);
+            if (g_log()) log::infof("[car damage] %s: a shot through the %s%s", c->dir.c_str(), car_damage::window_name(w), broke ? ": it broke" : "");
+        }
+    }
+    return any;
+}
+
+void VulkanEngine::car_glass_blast(glm::vec3 pos, float radius) {
+    if (!cdmg_ || g_off()) return;
+    for (JeepState* c : jeep_all_) {
+        if (!c || !c->posed || glm::distance(glm::vec3(c->st.body[3]), pos) > radius + 3.0f) continue;
+        bool npc = false;
+        for (const NpcCar& nc : npc_cars_) if (nc.car == c) { npc = true; break; }
+        if (npc) continue;
+        for (int w = 0; w < car_damage::kWindows; ++w) {
+            if (!c->n_win[w]) continue;
+            const glm::vec3 wc(c->st.body * glm::vec4(0.5f * (c->win_lo[w] + c->win_hi[w]), 1.0f));
+            if (glm::distance(wc, pos) > 0.8f * radius) continue;
+            auto* C = cdmg_->car(*c, true);
+            if (!C || (C->st.windows & (1u << w))) continue;
+            C->st.win_hp[w] = 0.0f; C->st.windows |= uint8_t(1u << w); ++C->st.gen; ++C->changes;
+        }
+    }
+}
+
+}  // namespace vibe

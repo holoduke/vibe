@@ -158,9 +158,11 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     vec4   flower_field[4];
     // Where a side road leaves a highway (engine/highway.h Junction; terrain_rm_noise_road.glsl
     // rm_jn_*). [0]: xy = the point J on the highway's centre line (chart x, z), zw = the way the
-    // side road leaves (unit). [1]: x = 1 when there is one, y = the side road's width class,
-    // z = its metres at J as the field counts them. [2], [3]: its centre line heights at 0, 8 .. 56 m.
-    vec4   hw_jn[4];
+    // side road leaves (unit). [1]: x = its kind (0 none, 1 a road line, 2 a mouth: highway.h
+    // Junction), y = the side road's width class, z = its metres at J as the field counts them,
+    // w = the stop line's side (0 = across). [2], [3]: its centre line heights at 0, 8 .. 56 m.
+    // Record r at [4 r] (highway.h kJnMax = 2).
+    vec4   hw_jn[8];
     // The lighting ports (light_port.cpp; deferred_lighting.frag, contact_shadow.glsl).
     // lp_flags.x = bits: 1 contact shadows, 2 far AO + bent cone, 4 leaf-tinted sun shadows,
     // 8 true colour at bounce hits, 16 one picked lamp per pixel, 32 screen march before the
@@ -223,6 +225,10 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     //   in-scatter inside the water.
     vec4   water_wet;
     vec4   water_grid;
+    // car_flex: the driven car's live twist and bend (jeep.cpp jeep_flex; cube.vert, its parts drawn with
+    //   tex_params.w -3 / -4): x twist (rad per m along the car), y bend (m per m2), z the length's
+    //   middle, w the twist's axis height (the car's own frame)
+    vec4   car_flex;
 } scene;
 #define SW_ON(bit) ((int(scene.water_wet.x + 0.5) & (bit)) != 0)
 
@@ -319,6 +325,21 @@ bool scene_sheltered(vec3 wp) {
     }
     return false;
 }
+// Ploughed: paved ground round a roofed building that is kept clear of snow (the service station's
+// forecourt, the airfield's aprons: the shelter's .z margin, vk_engine.h Shelter::clear) - at ground
+// level only (below its roof by 1.5 m: the roof keeps its snow). 0 .. 1, fading over the last 3 m.
+float scene_cleared(vec3 wp) {
+    float c = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        if (scene.shelter_b[i].y < 0.5) break;
+        float m = scene.shelter_b[i].z;
+        if (m <= 0.0 || wp.y > scene.shelter_b[i].x - 1.5) continue;
+        vec4 r = scene.shelter_a[i];
+        vec2 d = max(max(r.xy - wp.xz, wp.xz - r.zw), vec2(0.0));
+        c = max(c, 1.0 - smoothstep(m - 3.0, m, length(d)));
+    }
+    return c;
+}
 float scene_wet()  { return fract(scene.ripple_info.z); }
 #ifdef VIBE_SUMMER
 float scene_snow() { return 0.0; }       // the no-snow build of a shader: all winter code folds away
@@ -363,12 +384,15 @@ float car_snow_at(vec3 wp, out vec2 local) {
 float snow_cover(vec3 n, vec3 wp) {
     float s = scene_snow();
     if (s < 0.004 || scene_sheltered(wp)) return 0.0;
+    s *= 1.0 - 0.95 * scene_cleared(wp);
     vec2 sp;
     s *= car_snow_at(wp, sp);
     if (s < 0.004) return 0.0;
     float pn = fract(sin(dot(floor(sp * 3.0), vec2(12.9898, 78.233))) * 43758.5453) * 0.25
              + 0.75 * (0.5 + 0.5 * sin(sp.x * 0.9) * sin(sp.y * 1.1 + 1.3));
-    return smoothstep(0.25, 0.75, n.y) * smoothstep(pn * 0.8, pn * 0.8 + 0.25, s * 1.05);
+    // (on what faces up: snow slides off what is steeper than ~50 degrees - a rock face keeps it on
+    //  its ledges and in its steps only; until 2026-11-27 it lay on facets to 75 degrees)
+    return smoothstep(0.5, 0.8, n.y) * smoothstep(pn * 0.8, pn * 0.8 + 0.25, s * 1.05);
 }
 
 // Light from muzzle flashes and tracer rounds: each is a sphere of light

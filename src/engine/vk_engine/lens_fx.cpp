@@ -319,6 +319,7 @@ void VulkanEngine::dispatch_lens_fx(VkCommandBuffer cmd) {
     const glm::vec3 eye = fv.eye_pos;
     std::vector<glm::vec4> hot;
     const bool cabin = jeep_heat_sources(hot, eye);
+    airfield_heat_sources(hot, eye);              // (the aircraft's engines: airfield.cpp)
     float rain = kTestRain >= 0.0f ? kTestRain : glm::clamp(env_->rain, 0.0f, 1.0f);
     if (env_->snowfall > 0.2f && kTestRain < 0.0f) rain *= 0.3f;            // (snow does not wet the glass as rain does)
     bool open = !cabin;

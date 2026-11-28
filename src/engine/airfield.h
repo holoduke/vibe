@@ -1,0 +1,137 @@
+#pragma once
+// THE AIRFIELD: a military airbase in the green valley west of the coast road, a kilometre north
+// of the river's bridge (the owner: "if you go over the bridge from the launchpad, continue for
+// about a km. then on the left we have a large green area. make the airfield there. single
+// strip. the airstrip goes in the direction of the sea.").
+//
+// Home coordinates (x east, z south). Everything is laid out on the axes: the runway runs east -
+// west, toward the sea (runway 09 takes off over the coast; 27 lands from the sea).
+//
+//   the runway        x 180 .. 1380 (1200 m), 45 m wide, its centre line at z = -330; paved
+//                     blast pads 60 m beyond each end
+//   taxiways          two connectors north to a parallel taxiway at z -450 (x 1050 .. 1310)
+//   the apron         x 1070 .. 1300, z -570 .. -460; the hangar north of it, the tower, the
+//                     operations building (briefing, waiting) and the car park east of it
+//   the gate          on the east fence at z -430; a short road east to the coast road
+//
+// THE GROUND (the landscape formula: shaders/world_map.glsl wm_airfield - KEEP IN STEP):
+//   * a level terrace over the union of three rectangles (the runway's strip, the base, the
+//     access road's corridor), at 66 m (the coast road's own height beside it) east of x = 1000
+//     and rising 1 % westward from there (the western hills: 75 m at the far end);
+//   * met by the natural ground over 60 m round it (cuttings into the hills, fill over the
+//     hollows);
+//   * under the paving (runway, taxiways, apron, roads, car park) the ground lies 40 cm DOWN:
+//     the paved meshes (tools/airfield/make_airfield.py) lie 4 cm over the terrace level, and
+//     neither the ground's close relief nor the grass reaches through them.
+// The ground in the home tile (|x|, |z| < 1024: the runway's western two thirds) is the baked
+// height map: world.cpp cuts this same rule into it and into its baseline (as a road's shelf).
+//
+// The rest - the model, its colliders, lights, the people, the aircraft - is vk_engine/airfield.cpp.
+#include <algorithm>
+#include <cmath>
+#include <functional>
+
+namespace vibe {
+namespace airfield {
+
+// The runway (m): its centre line's z, its ends' x, its half width, the blast pads' length.
+constexpr float kRwyZ = -330.0f, kRwyX0 = 180.0f, kRwyX1 = 1380.0f, kRwyHalfW = 22.5f, kBlast = 60.0f;
+// The terrace's level east of kLevelX; rising kRise per metre west of it.
+constexpr float kLevel = 66.0f, kLevelX = 1000.0f, kRise = 0.01f, kLevelXMin = 100.0f;
+constexpr float kBlend = 60.0f;            // natural ground back by here
+constexpr float kDip = 0.40f;              // the ground under the paving, below the terrace level
+constexpr float kPaveTop = 0.04f;          // the paving's top over the terrace level
+// The terrace: three rectangles (x0, z0, x1, z1).
+constexpr float kTerrace[3][4] = {
+    { 100.0f, -410.0f, 1455.0f, -250.0f },     // the runway's strip
+    { 1030.0f, -625.0f, 1455.0f, -410.0f },    // the base: apron, hangar, tower, operations, car park
+    { 1455.0f, -440.0f, 1510.0f, -420.0f },    // the access road to the coast road
+};
+// The paved rectangles (the ground 40 cm under them).
+constexpr int kPavedN = 7;
+constexpr float kPaved[kPavedN][4] = {
+    { 120.0f, -352.5f, 1440.0f, -307.5f },     // the runway and its blast pads
+    { 1290.0f, -460.0f, 1310.0f, -352.5f },    // taxiway A (east connector)
+    { 1050.0f, -460.0f, 1070.0f, -352.5f },    // taxiway B (west connector)
+    { 1050.0f, -460.0f, 1310.0f, -440.0f },    // the parallel taxiway
+    { 1070.0f, -570.0f, 1300.0f, -460.0f },    // the apron
+    { 1300.0f, -436.0f, 1505.0f, -424.0f },    // the road from the gate (in through the base; its last 18 m to the coast road lie on the ground: airfield.cpp)
+    { 1300.0f, -488.0f, 1440.0f, -436.0f },    // the car park and the forecourt of the tower and the operations building
+};
+// What the formula needs to look at all (terrace + blend): x0, z0, x1, z1.
+constexpr float kBox[4] = { 40.0f, -685.0f, 1570.0f, -190.0f };
+// The model's origin (tools/airfield/make_airfield.py: everything of the base is laid out from
+// here; x, z in home coordinates, y the terrace level there).
+constexpr float kOriginX = 1200.0f, kOriginZ = -450.0f;
+// The gate (on the east fence) and where its road meets the coast road.
+constexpr float kGateX = 1451.0f, kGateZ = -430.0f;
+
+inline float sstep(float a, float b, float x) { float t = (std::clamp)((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
+// The terrace's level at x.
+inline float level(float x) { return kLevel + kRise * (std::max)(0.0f, kLevelX - (std::max)(x, kLevelXMin)); }
+// Metres outside a rectangle (0 on and inside it); signed: negative inside.
+inline float rect_out(float x, float z, const float* r) {
+    const float qx = (std::max)((std::max)(r[0] - x, x - r[2]), 0.0f), qz = (std::max)((std::max)(r[1] - z, z - r[3]), 0.0f);
+    return std::sqrt(qx * qx + qz * qz);
+}
+inline float rect_sd(float x, float z, const float* r) {
+    const float ex = (std::max)(r[0] - x, x - r[2]), ez = (std::max)(r[1] - z, z - r[3]);
+    return (std::max)(ex, ez) > 0.0f ? rect_out(x, z, r) : (std::max)(ex, ez);
+}
+inline bool in_box(float x, float z) { return x > kBox[0] && x < kBox[2] && z > kBox[1] && z < kBox[3]; }
+// Metres from the terrace (0 on it; 1e9 far away).
+inline float terrace_dist(float x, float z) {
+    if (!in_box(x, z)) return 1e9f;
+    return (std::min)((std::min)(rect_out(x, z, kTerrace[0]), rect_out(x, z, kTerrace[1])), rect_out(x, z, kTerrace[2]));
+}
+// Signed metres to the nearest paved rectangle's edge (negative inside).
+inline float paved_sd(float x, float z) {
+    float d = 1e9f;
+    for (int i = 0; i < kPavedN; ++i) d = (std::min)(d, rect_sd(x, z, kPaved[i]));
+    return d;
+}
+// While set (on the calling thread) the ground is worked out without the dip under the paving
+// (what the paving itself is laid on: vk_engine/airfield.cpp).
+inline thread_local bool t_no_dip = false;
+inline thread_local bool t_off = false;        // (and without the airfield at all: the highway plans its route from the land as it was)
+// THE RULE: the natural ground h at (x, z) -> the ground with the airfield.
+inline float ground(float h, float x, float z) {
+    if (t_off || !in_box(x, z)) return h;
+    const float d = terrace_dist(x, z);
+    if (d >= kBlend) return h;
+    float lv = level(x);
+    if (!t_no_dip && d <= 0.0f) lv -= kDip * (1.0f - sstep(-0.8f, -0.3f, paved_sd(x, z)));
+    return lv + (h - lv) * sstep(0.0f, kBlend, d);
+}
+// Where the floors of the buildings, the guard house and the road's mouth on the coast road
+// stand (x0, z0, x1, z1; tools/airfield/make_airfield.py's "nograss" rectangles - keep in step).
+constexpr int kFloorsN = 4;
+constexpr float kFloors[kFloorsN][4] = {
+    { 1137.0f, -618.0f, 1219.0f, -572.0f },    // the hangar
+    { 1349.0f, -515.0f, 1431.0f, -486.0f },    // the operations building, its steps
+    { 1432.0f, -422.0f, 1449.0f, -409.0f },    // the guard house and the sandbag post
+    { 1503.0f, -441.0f, 1530.0f, -419.0f },    // the road's last stretch and its mouth on the coast road
+};
+// NO GRASS: on the paving and 1.2 m round it, and under the floors. THE one rule every kind of
+// grass and small plant reads at the airfield: the home tile's lawn mask (terrain_textures.cpp),
+// the rules picture of the long tufts and every scattered plant (ScatterParams::blocked,
+// scatter.h), the near ground's bake beyond the home tile (veg_stream.cpp wv_nf_poll) - from
+// which the GPU tufts, the turf, the flowers and the raymarched lawn all take "may grow here".
+inline bool grass_free(float x, float z) {
+    if (!in_box(x, z)) return false;
+    if (paved_sd(x, z) < 1.2f) return true;
+    for (int i = 0; i < kFloorsN; ++i)
+        if (x > kFloors[i][0] && x < kFloors[i][2] && z > kFloors[i][1] && z < kFloors[i][3]) return true;
+    return false;
+}
+// No woods, rocks or bushes here: on the terrace and within `margin` of it.
+inline bool clear_of(float x, float z, float margin) { return terrace_dist(x, z) < margin; }
+// What woods are left (0 .. 1) round the terrace (shaders: wm_forest).
+inline float woods(float x, float z) { const float d = terrace_dist(x, z); return d > 1e8f ? 1.0f : sstep(15.0f, 45.0f, d); }
+
+}  // namespace airfield
+
+// VIBE_AIRFIELD_SEARCH=1: logs where an east-west runway fits (vk_engine/airfield.cpp).
+void airfield_site_search(const std::function<float(float, float)>& ground, float water_level);
+
+}  // namespace vibe

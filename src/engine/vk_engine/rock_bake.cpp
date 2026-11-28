@@ -66,9 +66,13 @@ void VulkanEngine::init_rock_bake() {
     // when the shore kit is wanted but its bake is not there, the cliffs' is not taken either
     // (its layers would stand where the shore pieces' belong).
     bool prev_ok = true;
-    for (int kk = 0; kk < 2; ++kk) {
-    const char* bake_path = kk ? "assets/cliffs/cliffs_bake.bin" : "assets/shore/shore_bake.bin";
-    const bool wanted = !std::getenv(kk ? "VIBE_NO_CLIFF_WALLS" : "VIBE_NO_SHORE_KIT");
+    // THE BIG RIVER ROCKS' bake (make_formations.py --set river -> assets/rocks/river_bake.bin, 512) after the
+    // cliffs': the fourth kit (rock_formations_gpu.cpp, rock_formations.cpp place_river_big_rocks).
+    // THE WATER-WORN ROCKS' bake (make_formations.py --set worn -> assets/rocks/worn_bake.bin) after the
+    // river rocks': the fifth kit (rock_formations_gpu.cpp loads it only after the river kit).
+    for (int kk = 0; kk < 4; ++kk) {
+    const char* bake_path = kk == 3 ? "assets/rocks/worn_bake.bin" : kk == 2 ? "assets/rocks/river_bake.bin" : kk ? "assets/cliffs/cliffs_bake.bin" : "assets/shore/shore_bake.bin";
+    const bool wanted = !std::getenv(kk == 3 ? "VIBE_NO_WORN_ROCKS" : kk == 2 ? "VIBE_NO_RIVER_BIG_ROCKS" : kk ? "VIBE_NO_CLIFF_WALLS" : "VIBE_NO_SHORE_KIT") && (kk != 3 || !std::getenv("VIBE_NO_RIVER_BIG_ROCKS"));
     bool merged = false;
     if (ok && wanted && prev_ok) {
         if (FILE* fs = std::fopen(bake_path, "rb")) {
@@ -131,7 +135,7 @@ void VulkanEngine::init_rock_bake() {
                 B.range.insert(B.range.end(), srange.begin(), srange.end());
                 hdr[3] += hs[3];
                 hdr[1] += hs[3] * 3;
-                log::infof("[rocks] the %s kit's bake: %u pieces%s", kk ? "cliff" : "shore", hs[3], half ? " (512, doubled to the rock kit's size)" : "");
+                log::infof("[rocks] the %s kit's bake: %u pieces%s", kk == 3 ? "water-worn" : kk == 2 ? "river rock" : kk ? "cliff" : "shore", hs[3], half ? " (512, doubled to the rock kit's size)" : "");
                 merged = true;
             } else {
                 log::warnf("[rocks] %s missing or not understood - those pieces have no bake", bake_path);
@@ -301,7 +305,9 @@ void VulkanEngine::rock_tops_upload(const float* rg) {
     vk_check(vmaCreateBuffer(allocator_, &bci, &bac, &stage, &sa, &info), "rock tops staging");
     std::memcpy(info.pMappedData, rg, size_t(bytes));
     vmaFlushAllocation(allocator_, sa, 0, VK_WHOLE_SIZE);
-    vkinit::one_time_submit(device_, graphics_queue_, graphics_queue_family_, [&](VkCommandBuffer cb) {
+    // (not waited for: it drained the graphics queue every 16 m; the staging goes when it is done - mesh.h)
+    VmaAllocator al = allocator_;
+    gpu_async_submit(device_, graphics_queue_, graphics_queue_family_, [&](VkCommandBuffer cb) {
         VkImageMemoryBarrier b{};
         b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         b.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -316,8 +322,7 @@ void VulkanEngine::rock_tops_upload(const float* rg) {
         b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-    });
-    vmaDestroyBuffer(allocator_, stage, sa);
+    }, [al, stage, sa]() { vmaDestroyBuffer(al, stage, sa); });
 }
 
 void VulkanEngine::destroy_rock_bake() {

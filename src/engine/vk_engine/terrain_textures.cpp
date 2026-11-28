@@ -7,6 +7,7 @@
 
 #include "engine/vk_engine/internal.h"
 #include "engine/highway.h"
+#include "engine/airfield.h"
 #include "engine/vk_engine/state/fog.h"
 #include "engine/vk_engine/state/sun_shadow.h"
 #include "engine/gltf_loader.h"
@@ -661,8 +662,14 @@ void VulkanEngine::init_grass_mask_texture() {
             float h_c = sample_terrain_height(wx, wz);
             float h_r = sample_terrain_height(wx + kEps, wz);
             float h_u = sample_terrain_height(wx, wz + kEps);
-            float dx = (h_r - h_c) / kEps;
-            float dz = (h_u - h_c) / kEps;
+            // (2026-11-27: the steeper of the forward and backward difference on each axis. Forward only,
+            //  the texel at the lip of a cut whose drop lies on its -x / -z side read flat: grass
+            //  stood on the lip of the castle lane's shelf and its blades hung down the vertical face
+            //  as streaks)
+            const float h_l = sample_terrain_height(wx - kEps, wz);
+            const float h_d = sample_terrain_height(wx, wz - kEps);
+            float dx = (std::max)(std::abs(h_r - h_c), std::abs(h_c - h_l)) / kEps;
+            float dz = (std::max)(std::abs(h_u - h_c), std::abs(h_c - h_d)) / kEps;
             float slope_mag = std::sqrt(dx * dx + dz * dz);
             float slope_norm = std::clamp(slope_mag * 0.5f, 0.0f, 1.0f);
             const size_t idx = (static_cast<size_t>(z) * dim + x) * 2;
@@ -708,6 +715,22 @@ void VulkanEngine::init_grass_mask_texture() {
                     r = uint8_t(float(r) * glm::smoothstep(highway::kVerge - 1.2f, highway::kVerge + 0.6f, d));
                 }
         }
+    }
+    // ... nor under the airfield's paving (engine/airfield.h: its runway's western part lies in the
+    // home tile; a long tuft stood up through the concrete).
+    if (!grass_mask_data_.empty()) {
+        const float cell = kWorldSide / float(dim);
+        // (the one rule: airfield::grass_free - the paving, 1.2 m round it, the floors; a texel is
+        //  read bilinearly, so one within a texel of the rule is cleared too)
+        const int z0 = std::max(0, int((airfield::kBox[1] + 0.5f * kWorldSide) / cell)), z1 = std::min(dim - 1, int((airfield::kBox[3] + 0.5f * kWorldSide) / cell) + 1);
+        const int x0 = std::max(0, int((airfield::kBox[0] + 0.5f * kWorldSide) / cell)), x1 = std::min(dim - 1, int((airfield::kBox[2] + 0.5f * kWorldSide) / cell) + 1);
+        for (int mz = z0; mz <= z1; ++mz)
+            for (int mx = x0; mx <= x1; ++mx) {
+                const float wx = (float(mx) + 0.5f) * cell - 0.5f * kWorldSide, wz = (float(mz) + 0.5f) * cell - 0.5f * kWorldSide;
+                if (airfield::grass_free(wx, wz) || airfield::grass_free(wx - cell, wz) || airfield::grass_free(wx + cell, wz) ||
+                    airfield::grass_free(wx, wz - cell) || airfield::grass_free(wx, wz + cell))
+                    grass_mask_data_[(size_t(mz) * dim + mx) * 2] = 0;
+            }
     }
     // ... nor on the castle lane's car park (terrain.h kCastlePark).
     if (!grass_mask_data_.empty()) {

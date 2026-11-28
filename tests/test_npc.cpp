@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "npc/npc.h"
+#include "npc/car_kinds.h"
 
 using namespace vibe;
 
@@ -484,8 +485,8 @@ float nearest_pair(const std::vector<npc::View>& v, std::string* what = nullptr)
                 best = d;
                 if (what) {
                     char b[256];
-                    std::snprintf(b, sizeof(b), "car %d at (%.1f, %.1f) yaw %.2f %.1f m/s style %d and car %d at (%.1f, %.1f) yaw %.2f %.1f m/s style %d", int(i), v[i].pos.x, v[i].pos.z, v[i].yaw, v[i].speed,
-                                  int(v[i].style), int(k), v[k].pos.x, v[k].pos.z, v[k].yaw, v[k].speed, int(v[k].style));
+                    std::snprintf(b, sizeof(b), "car %d (kind %d) at (%.1f, %.1f) yaw %.2f %.1f m/s style %d and car %d (kind %d) at (%.1f, %.1f) yaw %.2f %.1f m/s style %d", int(i), npc::car_kind(v[i].look), v[i].pos.x, v[i].pos.z, v[i].yaw, v[i].speed,
+                                  int(v[i].style), int(k), npc::car_kind(v[k].look), v[k].pos.x, v[k].pos.z, v[k].yaw, v[k].speed, int(v[k].style));
                     *what = b;
                 }
             }
@@ -662,6 +663,34 @@ TEST_CASE("npc traffic: slow drivers, speeders and the police share the road for
     REQUIRE(w.sane());
 }
 
+TEST_CASE("npc traffic: many kinds of car, and the van and the truck are slow whoever drives them", "[npc][traffic]") {
+    npc::World w;
+    w.set_road(oval_road());
+    w.populate(11);
+    int count[npc::kCarKinds] = {};
+    float fastest[npc::kCarKinds] = {};
+    std::vector<int> same(256, 0); std::vector<uint8_t> was(256, 255);
+    for (int i = 0; i < 10 * 60 * 5; ++i) {
+        w.update(npc::kStep);
+        for (size_t a = 0; a < w.state().size() && a < 256; ++a) {
+            const npc::View& v = w.state()[a];
+            if (v.kind != npc::Kind::Car || v.hidden) continue;
+            // (an agent that has just become another car - respawned - is not judged for a moment)
+            same[a] = v.look == was[a] ? same[a] + 1 : 0; was[a] = v.look;
+            const int k = npc::car_kind(v.look);
+            if (i == 0) ++count[k];
+            if (same[a] > 20) fastest[k] = std::max(fastest[k], std::abs(v.speed));
+        }
+    }
+    int kinds = 0;
+    for (int k = 0; k < npc::kCarKinds; ++k) kinds += count[k] > 0 ? 1 : 0;
+    INFO("kinds on the road " << kinds << "; van " << count[npc::kVan] << " at most " << fastest[npc::kVan] << " m/s, truck " << count[npc::kTruck] << " at most " << fastest[npc::kTruck] << " m/s");
+    REQUIRE(kinds >= 6);
+    if (count[npc::kTruck]) REQUIRE(fastest[npc::kTruck] < 20.5f);      // (16 m/s wanted, 18.6 passing; the others up to 22.7, 28 the fast ones)
+    if (count[npc::kVan]) REQUIRE(fastest[npc::kVan] < 22.5f);          // (18.5 wanted, 21.3 passing)
+    REQUIRE(w.sane());
+}
+
 TEST_CASE("npc traffic: the others make way for a siren, and the police car gets through", "[npc][traffic]") {
     npc::World w;
     w.set_road(oval_road());
@@ -785,5 +814,151 @@ TEST_CASE("npc: an added site's people are there only while a player is near, an
     run(w, 80.0f);
     REQUIRE(!w.state()[size_t(victim)].hidden);
     REQUIRE(glm::distance(w.state()[size_t(victim)].pos, at) < 60.0f);
+    REQUIRE(w.sane());
+}
+
+// ---------------------------------------------------------------------------------------------
+// A JAM (npc.cpp): something stands in the lane. Gone round from the head of the queue, one car
+// at a time; after what comes the other way; nobody piles up when it cannot be passed; the flow
+// goes on when it is cleared.
+namespace {
+// Three cars on the oval's first straight (driven toward +z, right lane at x = -1.9), nose to tail.
+std::vector<int> jam_queue(npc::World& w) {
+    w.set_road(oval_road());
+    w.populate(3, 0);
+    std::vector<int> q;
+    for (float s : { 160.0f, 120.0f, 80.0f }) { const int c = w.add_car(s, 1, 20.0f); REQUIRE(c >= 0); q.push_back(c); }
+    return q;
+}
+npc::Obstacle jam_block(uint32_t id, float x, float z) { npc::Obstacle o; o.id = id; o.pos = glm::vec3(x, 0.0f, z); o.yaw = 0.0f; return o; }
+// Nearest any car came to any of the obstacles (centre to centre).
+float nearest_obstacle(const std::vector<npc::View>& v, const std::vector<npc::Obstacle>& obs) {
+    float best = 1e9f;
+    for (const npc::View& a : v)
+        if (a.kind == npc::Kind::Car && !a.hidden)
+            for (const npc::Obstacle& o : obs) best = std::min(best, glm::distance(a.pos, o.pos));
+    return best;
+}
+}  // namespace
+
+TEST_CASE("npc traffic jam: a queue behind a car left on the lane goes round it, from the head, one at a time", "[npc][traffic][jam]") {
+    npc::World w;
+    const std::vector<int> q = jam_queue(w);
+    const std::vector<npc::Obstacle> obs = { jam_block(4, -1.9f, 500.0f) };
+    float nearest = 1e9f, near_o = 1e9f, fastest_out = 0.0f;
+    int most_out = 0, first_out = -1;
+    float lane600[3] = { 1e9f, 1e9f, 1e9f };      // how far right of the centre each was where it passed z 850 (past it, back in)
+    for (int i = 0; i < 10 * 75; ++i) {
+        w.set_obstacles(obs);
+        w.update(npc::kStep);
+        const std::vector<npc::View>& v = w.state();
+        nearest = std::min(nearest, nearest_pair(v));
+        near_o = std::min(near_o, nearest_obstacle(v, obs));
+        int out = 0;
+        for (int c : q)
+            if ((v[size_t(c)].style & npc::kCarOvertaking) && v[size_t(c)].pos.x < 30.0f) {
+                if (std::abs(v[size_t(c)].pos.z - 500.0f) < 8.0f) ++out;           // (out beside it)
+                if (first_out < 0) first_out = c;
+                if (std::abs(v[size_t(c)].pos.z - 500.0f) < 6.0f) fastest_out = std::max(fastest_out, std::abs(v[size_t(c)].speed));
+            }
+        most_out = std::max(most_out, out);
+        for (int k = 0; k < 3; ++k) if (lane600[k] > 1e8f && v[size_t(q[k])].pos.x < 30.0f && v[size_t(q[k])].pos.z > 850.0f) lane600[k] = -v[size_t(q[k])].pos.x;
+    }
+    INFO("nearest two cars " << nearest << " m, nearest to the standing car " << near_o << " m, at most " << most_out << " out at once, the first out was car "
+         << first_out << ", fastest beside it " << fastest_out << " m/s; overtakes " << w.traffic().overtakes << "; right of the centre at z 850: " << lane600[0] << " " << lane600[1] << " " << lane600[2]);
+    for (float l : lane600) REQUIRE(std::abs(l - 1.9f) < 0.5f);     // all past it, and back in their lane
+    REQUIRE(first_out == q[0]);                            // the head of the queue first
+    REQUIRE(most_out == 1);                                // one at a time
+    REQUIRE(fastest_out < 12.5f);                          // slowly past what stands
+    REQUIRE(nearest > 2.6f);
+    REQUIRE(near_o > 2.25f);
+    REQUIRE(w.traffic().overtakes == 3);
+    REQUIRE(w.sane());
+}
+
+TEST_CASE("npc traffic jam: with traffic coming the other way it waits for the gap", "[npc][traffic][jam]") {
+    npc::World w;
+    w.set_road(oval_road());
+    w.populate(3, 0);
+    const int c = w.add_car(300.0f, 1, 20.0f);
+    // two cars coming the other way, 60 m apart: they reach the standing car at about 10 and 13 s,
+    // just after the car has come up to it (about 9 s)
+    const int o1 = w.add_car(700.0f, -1, 20.0f), o2 = w.add_car(760.0f, -1, 20.0f);
+    REQUIRE((c >= 0 && o1 >= 0 && o2 >= 0));
+    const std::vector<npc::Obstacle> obs = { jam_block(4, -1.9f, 500.0f) };
+    float nearest = 1e9f, near_o = 1e9f, out_at = -1.0f, came_by = -1.0f, slowest = 1e9f;
+    float lane = 1e9f;                                     // how far right of the centre it was at z 700 (past it, back in)
+    for (int i = 0; i < 10 * 90; ++i) {
+        w.set_obstacles(obs);
+        w.update(npc::kStep);
+        const std::vector<npc::View>& v = w.state();
+        const float t = float(i) * npc::kStep;
+        nearest = std::min(nearest, nearest_pair(v));
+        near_o = std::min(near_o, nearest_obstacle(v, obs));
+        if (v[size_t(c)].pos.z < 500.0f) slowest = std::min(slowest, std::abs(v[size_t(c)].speed));
+        if (came_by < 0.0f && v[size_t(o2)].pos.z < 495.0f) came_by = t;
+        if (out_at < 0.0f && (v[size_t(c)].style & npc::kCarOvertaking)) out_at = t;
+        if (lane > 1e8f && v[size_t(c)].pos.x < 30.0f && v[size_t(c)].pos.z > 700.0f) lane = -v[size_t(c)].pos.x;
+    }
+    const npc::View& f = w.state()[size_t(c)];
+    INFO("slowest before it " << slowest << " m/s, the second car coming passed the standing car at " << came_by << " s, pulled out at " << out_at << " s; nearest two cars " << nearest
+         << " m, nearest to the standing car " << near_o << " m; at z " << f.pos.z);
+    REQUIRE(slowest < 10.0f);                              // it had to wait
+    REQUIRE(came_by > 0.0f);
+    REQUIRE(out_at > came_by - 1.0f);                      // not out in front of what came
+    REQUIRE(std::abs(lane - 1.9f) < 0.5f);                // and then past, back in its lane
+    REQUIRE(nearest > 3.0f);
+    REQUIRE(near_o > 2.25f);
+    REQUIRE(w.sane());
+}
+
+TEST_CASE("npc traffic jam: both lanes shut - nobody gets through, nobody piles up, and nobody stands there for good", "[npc][traffic][jam]") {
+    npc::World w;
+    const std::vector<int> q = jam_queue(w);
+    const std::vector<npc::Obstacle> obs = { jam_block(4, -1.9f, 500.0f), jam_block(5, 1.9f, 500.0f) };
+    float nearest = 1e9f, near_o = 1e9f, furthest = -1e9f;
+    for (int i = 0; i < 10 * 130; ++i) {
+        w.set_obstacles(obs);
+        w.update(npc::kStep);
+        const std::vector<npc::View>& v = w.state();
+        nearest = std::min(nearest, nearest_pair(v));
+        near_o = std::min(near_o, nearest_obstacle(v, obs));
+        for (int c : q) if (!v[size_t(c)].hidden && v[size_t(c)].pos.x < 30.0f && std::cos(v[size_t(c)].yaw) < 0.0f) furthest = std::max(furthest, v[size_t(c)].pos.z);
+    }
+    const std::vector<npc::View>& v = w.state();
+    int turned = 0, gone = 0;
+    std::string where;
+    for (int c : q) {
+        const npc::View& a = v[size_t(c)];
+        // (turned: on the first straight, driving back toward -z in the other lane - or round the bend already)
+        if (a.hidden) ++gone;
+        else if (a.pos.x > 120.0f || a.pos.z < 0.0f || std::cos(a.yaw) > 0.5f) ++turned;
+        where += " (" + std::to_string(a.pos.x) + ", " + std::to_string(a.pos.z) + " yaw " + std::to_string(a.yaw) + (a.hidden ? " hidden" : "") + ")";
+    }
+    INFO("nearest two cars " << nearest << " m, nearest to the block " << near_o << " m, furthest any got " << furthest << "; turned " << turned << ", gone " << gone << ":" << where);
+    REQUIRE(furthest < 495.0f);                            // nobody through
+    REQUIRE(nearest > 2.6f);                               // nobody into anybody
+    REQUIRE(near_o > 2.25f);
+    REQUIRE(turned + gone == 3);                           // and nobody left standing there
+    REQUIRE(w.traffic().overtakes == 0);
+    REQUIRE(w.sane());
+}
+
+TEST_CASE("npc traffic jam: when the blockage is cleared the queue drives on", "[npc][traffic][jam]") {
+    npc::World w;
+    const std::vector<int> q = jam_queue(w);
+    const std::vector<npc::Obstacle> obs = { jam_block(4, -1.9f, 500.0f), jam_block(5, 1.9f, 500.0f) };
+    float nearest = 1e9f;
+    for (int i = 0; i < 10 * 40; ++i) { w.set_obstacles(obs); w.update(npc::kStep); nearest = std::min(nearest, nearest_pair(w.state())); }
+    for (int c : q) REQUIRE(std::abs(w.state()[size_t(c)].speed) < 0.3f);       // standing in the queue
+    for (int i = 0; i < 10 * 35; ++i) { w.set_obstacles({}); w.update(npc::kStep); nearest = std::min(nearest, nearest_pair(w.state())); }
+    const std::vector<npc::View>& v = w.state();
+    INFO("nearest two cars " << nearest << " m; z " << v[size_t(q[0])].pos.z << " " << v[size_t(q[1])].pos.z << " " << v[size_t(q[2])].pos.z);
+    for (int c : q) {
+        REQUIRE(v[size_t(c)].pos.z > 700.0f);
+        REQUIRE(std::abs(v[size_t(c)].speed) > 15.0f);
+        REQUIRE(std::abs(-v[size_t(c)].pos.x - 1.9f) < 0.5f);
+    }
+    REQUIRE(nearest > 2.6f);
     REQUIRE(w.sane());
 }

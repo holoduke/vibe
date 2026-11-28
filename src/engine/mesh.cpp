@@ -2,9 +2,12 @@
 
 #include "engine/log.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <stdexcept>
+#include <unordered_set>
 #include <vector>
 
 namespace vibe {
@@ -51,51 +54,94 @@ void copy_to_host_buffer(VmaAllocator alloc, VmaAllocation a,
     vmaUnmapMemory(alloc, a);
 }
 
-void copy_buffer_immediate(VkDevice device, VkQueue queue, uint32_t qf,
-                           VkBuffer src, VkBuffer dst, VkDeviceSize size) {
-    VkCommandPoolCreateInfo pci{
-        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-        .pNext = nullptr,
-        .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
-        .queueFamilyIndex = qf,
-    };
+} // namespace
+
+// ---- asynchronous submits (mesh.h "ASYNCHRONOUS UPLOADS") ----
+namespace {
+struct AsyncOp {
+    VkFence fence = VK_NULL_HANDLE;
     VkCommandPool pool = VK_NULL_HANDLE;
-    vk_check(vkCreateCommandPool(device, &pci, nullptr, &pool), "vkCreateCommandPool tx");
+    std::function<void()> release;
+    uint64_t as = 0;
+    std::vector<uint64_t> bufs;              // (buffers it writes: pending too until it is done)
+};
+std::mutex g_async_mu;
+std::vector<AsyncOp> g_async;
+std::unordered_set<uint64_t> g_async_as;    // (handles - BLAS, buffers - whose work has not finished)
+std::atomic<size_t> g_async_as_n{0};         // (its size: the TLAS asks per part, so no lock while nothing is pending)
+std::atomic<uint64_t> g_async_as_done{0};    // (BLAS builds finished so far: the TLAS's change signature takes it - rt.cpp)
+} // namespace
 
-    VkCommandBufferAllocateInfo ai{
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-        .pNext = nullptr,
-        .commandPool = pool,
-        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-        .commandBufferCount = 1,
-    };
+void gpu_async_submit(VkDevice device, VkQueue queue, uint32_t queue_family,
+                      const std::function<void(VkCommandBuffer)>& record,
+                      std::function<void()> release, uint64_t pending_as, std::vector<uint64_t> pending_bufs) {
+    AsyncOp op;
+    op.release = std::move(release);
+    op.as = pending_as;
+    op.bufs = std::move(pending_bufs);
+    const VkCommandPoolCreateInfo pci{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, nullptr,
+                                       VK_COMMAND_POOL_CREATE_TRANSIENT_BIT, queue_family };
+    vk_check(vkCreateCommandPool(device, &pci, nullptr, &op.pool), "async pool");
+    const VkCommandBufferAllocateInfo ai{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr,
+                                          op.pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1 };
     VkCommandBuffer cmd = VK_NULL_HANDLE;
-    vk_check(vkAllocateCommandBuffers(device, &ai, &cmd), "vkAllocateCommandBuffers tx");
-
-    VkCommandBufferBeginInfo bi{
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-        .pNext = nullptr,
-        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-        .pInheritanceInfo = nullptr,
-    };
-    vk_check(vkBeginCommandBuffer(cmd, &bi), "vkBeginCommandBuffer tx");
-    VkBufferCopy region{ 0, 0, size };
-    vkCmdCopyBuffer(cmd, src, dst, 1, &region);
-    vk_check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer tx");
-
-    VkSubmitInfo si{
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = nullptr,
-        .waitSemaphoreCount = 0, .pWaitSemaphores = nullptr, .pWaitDstStageMask = nullptr,
-        .commandBufferCount = 1, .pCommandBuffers = &cmd,
-        .signalSemaphoreCount = 0, .pSignalSemaphores = nullptr,
-    };
-    vk_check(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE), "vkQueueSubmit tx");
-    vk_check(vkQueueWaitIdle(queue), "vkQueueWaitIdle tx");
-
-    vkDestroyCommandPool(device, pool, nullptr);
+    vk_check(vkAllocateCommandBuffers(device, &ai, &cmd), "async cmd");
+    const VkCommandBufferBeginInfo bi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
+                                       VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr };
+    vk_check(vkBeginCommandBuffer(cmd, &bi), "async begin");
+    record(cmd);
+    // (everything later on this queue, in submission order, sees what was written here)
+    VkMemoryBarrier mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT,
+                        VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT };
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                         0, 1, &mb, 0, nullptr, 0, nullptr);
+    vk_check(vkEndCommandBuffer(cmd), "async end");
+    const VkFenceCreateInfo fci{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, 0 };
+    vk_check(vkCreateFence(device, &fci, nullptr, &op.fence), "async fence");
+    VkSubmitInfo si{};
+    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &cmd;
+    vk_check(vkQueueSubmit(queue, 1, &si, op.fence), "async submit");
+    std::lock_guard<std::mutex> lk(g_async_mu);
+    if (op.as) g_async_as.insert(op.as);
+    for (uint64_t b : op.bufs) g_async_as.insert(b);
+    g_async_as_n = g_async_as.size();
+    g_async.push_back(std::move(op));
 }
 
-} // namespace
+void gpu_async_reap(VkDevice device, bool wait_all) {
+    std::vector<AsyncOp> done;
+    {
+        std::lock_guard<std::mutex> lk(g_async_mu);
+        for (size_t i = 0; i < g_async.size();) {
+            AsyncOp& op = g_async[i];
+            const VkResult r = wait_all ? vkWaitForFences(device, 1, &op.fence, VK_TRUE, UINT64_MAX)
+                                        : vkGetFenceStatus(device, op.fence);
+            if (r == VK_NOT_READY || r == VK_TIMEOUT) { ++i; continue; }
+            // (VK_SUCCESS, or the device is lost: either way nothing more will run)
+            if (op.as) { g_async_as.erase(op.as); g_async_as_done.fetch_add(1); }
+            for (uint64_t b : op.bufs) g_async_as.erase(b);
+            g_async_as_n = g_async_as.size();
+            done.push_back(std::move(op));
+            g_async[i] = std::move(g_async.back());
+            g_async.pop_back();
+        }
+    }
+    for (AsyncOp& op : done) {
+        vkDestroyFence(device, op.fence, nullptr);
+        vkDestroyCommandPool(device, op.pool, nullptr);
+        if (op.release) op.release();
+    }
+}
+
+uint64_t gpu_async_as_done() { return g_async_as_done.load(); }
+
+bool gpu_async_as_pending(uint64_t as_handle) {
+    if (!as_handle || g_async_as_n.load(std::memory_order_relaxed) == 0) return false;
+    std::lock_guard<std::mutex> lk(g_async_mu);
+    return g_async_as.count(as_handle) != 0;
+}
 
 // Stage on host-visible, copy to device-local. Adds the AS-input usage bit so
 // the same buffers can be referenced by VK_KHR_acceleration_structure builds.
@@ -128,13 +174,18 @@ Mesh create_mesh_from_data(VkDevice device, VmaAllocator alloc, VkQueue queue,
                              VK_BUFFER_USAGE_TRANSFER_DST_BIT | kRtFlags,
                              VMA_MEMORY_USAGE_GPU_ONLY);
 
-    copy_buffer_immediate(device, queue, queue_family,
-                          vbo_stage.handle, vbo.handle, vbo_size);
-    copy_buffer_immediate(device, queue, queue_family,
-                          ibo_stage.handle, ibo.handle, ibo_size);
-
-    vmaDestroyBuffer(alloc, vbo_stage.handle, vbo_stage.alloc);
-    vmaDestroyBuffer(alloc, ibo_stage.handle, ibo_stage.alloc);
+    // Both copies in one submit, not waited for: the staging is freed once its fence signals
+    // (gpu_async_reap). Draws and BLAS builds recorded later on this queue are ordered after it.
+    gpu_async_submit(device, queue, queue_family,
+        [&](VkCommandBuffer cmd) {
+            const VkBufferCopy rv{ 0, 0, vbo_size }, ri{ 0, 0, ibo_size };
+            vkCmdCopyBuffer(cmd, vbo_stage.handle, vbo.handle, 1, &rv);
+            vkCmdCopyBuffer(cmd, ibo_stage.handle, ibo.handle, 1, &ri);
+        },
+        [alloc, vbo_stage, ibo_stage]() {
+            vmaDestroyBuffer(alloc, vbo_stage.handle, vbo_stage.alloc);
+            vmaDestroyBuffer(alloc, ibo_stage.handle, ibo_stage.alloc);
+        }, 0, { (uint64_t)vbo.handle, (uint64_t)ibo.handle });
 
     Mesh m{};
     m.vertex_buffer = vbo.handle;

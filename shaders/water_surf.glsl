@@ -1,0 +1,132 @@
+// water_surf.glsl - the surf on the sea's beaches (2026-11-27; after the reference game's surf,
+// survey notes outside the repo: dev/cd-shaders/survey/SURF.md - its cycle, its four staggered
+// fronts and their mask along the coast, the coast distance as the fronts' road; the shoaling,
+// breaking, swash and backwash below are ours, the reference does those with its shallow-water
+// solver). A front comes in from the surf zone's outer edge, slows as the water gets shallow,
+// rises and steepens (shoaling), breaks where the depth is under 1.28 x its height and runs on as
+// a bore of white water; at the shoreline it throws a thin sheet of foamy water up the beach
+// (the swash), which stops and drains back (the backwash), leaving the sand dark and glossy.
+// One function, su_at, for every user: the hit (terrain_raymarch.frag: the sea's search and the
+// swash over the sand), the sea's grid (water_grid.vert), the water's shading
+// (terrain_rm_main_water.glsl: normal, foam), the wet sand (shore_wet.glsl sw_terrain_band).
+// CPU twin (height only): vk_engine/water_fx.cpp surf_eta - keep the constants and the clock in step.
+// Needs scene_ubo.glsl (tile_noise2, tile_h21). Off with VIBE_NO_SURF=1 (water_wet bit 16384).
+#ifndef VIBE_WATER_SURF_GLSL
+#define VIBE_WATER_SURF_GLSL
+
+struct SuAt {
+    float eta;    // the water's surface over the sea's level (m); the place is under water where eta > z0
+    float foam;   // white water 0..1
+    float edge;   // how high up the beach the swash's edge stands now (m over the sea's level; 0 = none)
+    float peak;   // the high-water mark of this swash (m): the sand below it is soaked
+    float film;   // 0..1: sand the backwash has just left (a film of water draining away over ~4 s)
+    float crest;  // 0..1: the back and top of a rising wave (thin water the light comes through: lighter)
+    float face;   // 0..1: its steep front face, just before it breaks (darker)
+};
+
+const float kSuIn    = 11.0;    // s: a front's run from the surf zone's outer edge to the shoreline
+const float kSuSwash = 8.0;     // s: the swash's run-up (30 %) and backwash (70 %); 1 s of the 20 s cycle is calm
+// (the four fronts of the reference's 20 s cycle all run at every place, 5 s apart - two or three
+//  crests in the surf zone at once; the reference's 44 m noise says which of them is the big one here)
+
+bool  su_on()  { return SW_ON(16384); }
+// The open sea's wind (environment.cpp sea_wind: a breeze at least).
+float su_wind() { return max(scene.water_wind.z, scene.water_sun.z); }
+// The height of the waves that reach the surf zone (m): 0.6 of a fully developed sea's
+// Hs = 0.21 U^2 / g, 0.35 .. 1.8 m (0.8 m in clear weather's sea breeze of 7.9 m/s, 1.8 m in a gale).
+float su_h0(float W) { return clamp(0.013 * W * W, 0.35, 1.8); }
+// The surf zone's width (m, out from the shoreline along the distance to the coast).
+float su_reach(float W) { return 20.0 + 2.0 * W; }
+// The place's two numbers: x = which of the four fronts is the big one here (the reference's 44 m
+// noise, drifting with the wind), y = the phase's jitter (the fronts come in at an angle, not ruled).
+vec2 su_place(vec2 xz) {
+    return vec2(tile_noise2(xz, 0.0225, scene.water_swell.yz * 0.03),
+                (tile_noise2(xz, 0.021, vec2(3.7)) - 0.5) * 0.25);
+}
+
+// The surf at a place: z0 = the ground's height over the sea's level there (m, < 0 under water),
+// beta = the ground's slope there (|grad|), t = the water's clock (scene.water_params.w),
+// pl = su_place(xz), W = su_wind().
+SuAt su_at(float z0, float beta, float t, vec2 pl, float W) {
+    SuAt s;
+    s.eta = 0.0; s.foam = 0.0; s.edge = 0.0; s.peak = 0.0; s.film = 0.0; s.crest = 0.0; s.face = 0.0;
+    float H0 = su_h0(W), R = su_reach(W);
+    float b = max(beta, 0.004);
+    float D = -z0 / b;                 // the distance to the coast (m; < 0 up the beach)
+    float h = max(-z0, 0.0);           // the depth
+    if (D > R + 12.0) return s;
+    for (int j = 0; j < 4; ++j) {
+        float c = (float(j) + 0.5) * 0.25;
+        // (every front runs everywhere; the one the noise picks here at full height, the others at 0.6 -
+        //  so the crests rise and fall along the coast and no front ends in a cut)
+        float msk = 0.6 + 0.4 * (1.0 - smoothstep(0.03, 0.25, abs(pl.x - c)));
+        float cyc = 0.05 * t + pl.y + c;
+        float n = floor(cyc);
+        float tau = 20.0 * (cyc - n);
+        // (each wave of a set its own height)
+        float hv = msk * H0 * (0.75 + 0.5 * tile_h21(vec2(n, float(j) + 17.0)));
+        // its run-up (m, vertically): 1.1 x the wave's height, but on a flat beach no further than
+        // 6 m + 10 x its height up the sand (friction and the sand drinking it stop it there)
+        float Rv = min(1.1 * hv, b * (6.0 + 10.0 * hv));
+        if (tau < kSuIn) {
+            // THE FRONT COMES IN: D_f = R (1 - u)^2 - its speed goes as sqrt(distance), i.e. as
+            // sqrt(g h) on an even slope: it slows as the water gets shallow.
+            float u = tau / kSuIn;
+            float Df = R * (1.0 - u) * (1.0 - u);
+            float d = D - Df;                                      // metres behind the front (+ seaward)
+            // (the swash before this one: its mark stays soaked and dries as this front comes in)
+            float hp = msk * H0 * (0.75 + 0.5 * tile_h21(vec2(n - 1.0, float(j) + 17.0)));
+            s.peak = max(s.peak, min(1.1 * hp, b * (6.0 + 10.0 * hp)) * (1.0 - u));
+            if (h <= 0.0 || d < -6.0 || d > 16.0) continue;
+            float k_in = smoothstep(R, 0.8 * R, Df);               // (it rises out of the sea at the zone's edge)
+            // shoaling (Green's law, from a depth of 3 x its height in)
+            float Hs = hv * clamp(pow(3.0 * hv / max(h, 0.05), 0.25), 1.0, 1.5);
+            float hb = Hs / 0.78;                                  // the depth it breaks at
+            float bk = smoothstep(1.15 * hb, 0.85 * hb, h);        // 0: a rising wave, 1: broken (a bore of white water)
+            float sp = smoothstep(0.45, 1.0, hb / max(h, 0.01));   // how near the break: its face steepens
+            float wb = clamp(1.0 + 1.2 * h, 1.0, 5.0), wf = wb * mix(0.9, 0.16, sp);
+            float yu = exp(-(d * d) / (d >= 0.0 ? wb * wb : wf * wf));
+            float lt = clamp(0.8 + 1.5 * h, 0.8, 3.0);
+            float yb = d >= 0.0 ? (1.0 - exp(-d / 0.12)) * exp(-d / lt) : 0.0;     // the bore: a step of white water, a tail behind
+            float Hc = mix(Hs, min(Hs, h * (0.55 + 0.23 * h / hb)), bk);
+            s.eta = max(s.eta, k_in * Hc * mix(yu, yb, bk));
+            float big = k_in * smoothstep(0.1, 0.5, Hc);
+            s.crest = max(s.crest, big * (1.0 - bk) * (d >= 0.0 ? yu : 0.4 * yu));
+            s.face  = max(s.face,  big * (1.0 - bk) * sp * (d < 0.0 ? yu : 0.0));
+            // white water: the crest's top as it is about to break (spilling), the bore's white band
+            // (1 - 3 m wide: thick at its face) and the foam it leaves behind (~8 m)
+            float fw = 1.0 + 1.5 * min(h, 1.3);
+            float f = smoothstep(0.7, 1.0, hb / max(h, 0.01)) * (1.0 - bk) * smoothstep(0.4, 0.9, yu)
+                    + bk * (d >= 0.0 ? max(1.0 - smoothstep(0.5 * fw, fw, d), 0.5 * exp(-d / 8.0)) * smoothstep(0.0, 0.08, d) : 0.0);
+            s.foam = max(s.foam, k_in * min(f, 1.0));
+        } else {
+            // THE SWASH: the bore, reaching the shoreline, throws a sheet up the beach - up fast and
+            // slowing (thrown up the slope), then back down faster and faster (the backwash).
+            float v = (tau - kSuIn) / kSuSwash;                    // 0..1 the swash, > 1 calm
+            float ze = 0.0;
+            if (v < 0.3)      { float a = 1.0 - v / 0.3; ze = Rv * (1.0 - a * a); }
+            else if (v < 1.0) { float a = (v - 0.3) / 0.7; ze = Rv * (1.0 - a * a); }
+            s.edge = max(s.edge, ze);
+            s.peak = max(s.peak, v < 0.3 ? ze : Rv);
+            if (ze > 0.0 && z0 < ze && z0 > -0.5) {      // (from half a metre deep up to its edge)
+                // the sheet: thicker toward the sea, a few cm at the edge, thinning as it drains
+                float th = min(mix(0.28, 0.12, clamp((v - 0.3) / 0.7, 0.0, 1.0)) * (ze - max(z0, 0.0)), 0.18);
+                float y = z0 >= 0.0 ? z0 + th : th * clamp(1.0 + z0 / 0.5, 0.0, 1.0);
+                s.eta = max(s.eta, y);
+                float xe = (ze - z0) / b;                          // metres behind its edge
+                // a white roll of foam at its edge (~1 m), the sheet itself foamy going up, thinning coming back
+                float f = max((v < 0.3 ? 1.0 : 0.75) * (1.0 - smoothstep(0.5, 1.2, xe)), mix(0.8, 0.25, smoothstep(0.1, 0.9, v)));
+                s.foam = max(s.foam, f * clamp(1.0 + z0 / 0.5, 0.0, 1.0));
+            }
+            // sand the backwash has just left: soaked, with a film draining away over ~4 s
+            if (v > 0.3 && z0 >= ze && z0 < Rv) {
+                float vx = 0.3 + 0.7 * sqrt(clamp(1.0 - z0 / max(Rv, 1e-3), 0.0, 1.0));   // when the edge went down past z0
+                s.film = max(s.film, clamp(1.0 - (v - vx) * kSuSwash / 4.0, 0.0, 1.0));
+            }
+        }
+    }
+    return s;
+}
+
+
+#endif

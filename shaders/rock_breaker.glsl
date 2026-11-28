@@ -19,6 +19,8 @@
 #ifndef ROCK_BREAKER_GLSL
 #define ROCK_BREAKER_GLSL
 
+#include "rock_structure.glsl"   // the region's bedding (rs_bed_normal): the pattern's beds run along it
+
 layout(set = 0, binding = 63) uniform sampler2DArray u_rock_bake;
 
 const int RK_TOPS = 1, RK_BAKE = 2, RK_BREAKER = 4, RK_ACCUM = 8;       // (rock_bake.cpp: VIBE_NO_ROCK_*)
@@ -57,10 +59,18 @@ vec3 rk_breaker(vec3 wp, vec3 Ng, float dist, float fp, out vec3 grad, out float
     float nfade = clamp((dist - 2.0) * 0.2, 0.0, 1.0);
     vec2 tone = vec2(0.0);
     float crack = 0.0;
+    // (the pattern's beds turned to the region's bedding as it crosses this wall's plane - its
+    //  trace: level, dipping or upright; rock_structure.glsl)
+    vec3 nb = rs_bed_normal(wp.xz);
     for (int p = 0; p < 2; ++p) {
         float wq = p == 0 ? w.x : w.y;
         if (wq < 0.02) continue;
-        vec2 uv = (p == 0 ? wp.zy : wp.xy) * kRkTile;
+        vec3 ax = p == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+        vec2 cb = vec2(dot(nb, ax), nb.y);
+        float cl = length(cb);
+        cb = cl > 0.15 ? cb / cl : vec2(0.0, 1.0);          // (beds along the wall itself: left level)
+        vec2 uv0 = p == 0 ? wp.zy : wp.xy;
+        vec2 uv = vec2(cb.y * uv0.x - cb.x * uv0.y, cb.x * uv0.x + cb.y * uv0.y) * kRkTile;
         vec2 t  = textureLod(u_rock_bake, vec3(uv, l0), lod).rg;
         vec2 r  = textureLod(u_rock_bake, vec3(uv, l0 + 1.0), lod).rg;
         float b0 = rk_b(r, k);
@@ -68,8 +78,8 @@ vec3 rk_breaker(vec3 wp, vec3 Ng, float dist, float fp, out vec3 grad, out float
         if (nfade > 0.01) {
             float bu = rk_b(textureLod(u_rock_bake, vec3(uv + vec2(e, 0.0), l0 + 1.0), lod).rg, k);
             float bv = rk_b(textureLod(u_rock_bake, vec3(uv + vec2(0.0, e), l0 + 1.0), lod).rg, k);
-            vec3  au = p == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-            grad += (au * (bu - b0) + vec3(0.0, 1.0, 0.0) * (bv - b0)) * (wq * kRkTile / e);
+            vec3  du = cb.y * ax - cb.x * vec3(0.0, 1.0, 0.0), dv = cb.x * ax + cb.y * vec3(0.0, 1.0, 0.0);
+            grad += (du * (bu - b0) + dv * (bv - b0)) * (wq * kRkTile / e);
         }
     }
     ws = max((w.x >= 0.02 ? w.x : 0.0) + (w.y >= 0.02 ? w.y : 0.0), 1e-4);

@@ -360,16 +360,47 @@
                         mix(0.6, 1.3, smoothstep(0.75, 0.97, nor.y));
             float bw = (1.0 - smoothstep(top - 0.12, top + 0.12, hab)) * smoothstep(0.45, 0.65, nor.y) * (1.0 - sea_b) *
                        (1.0 - clamp(rm_cliff, 0.0, 1.0));
+            // (2026-11-27: the stream's strip ran unbroken down both banks - from above an even pale
+            //  kerb lining a canal. A stream's gravel lies in bars and patches, the turf reaching the
+            //  water between them: broken here into patches of ~3 - 8 m, a little more of it where the bank is gentle)
+            //  (applied after the height blend below: before it, the stones' tops took a thinned strip back whole)
+            float bpatch = st > rm_wl_here ? smoothstep(0.50, 0.58, 0.6 * tile_noise2(pos.xz, 0.12, vec2(23.0)) + 0.4 * tile_noise2(pos.xz, 0.31, vec2(5.0)) + 0.06 * smoothstep(0.85, 0.98, nor.y)) : 1.0;
+            bw *= step(0.001, bpatch);
             if (bw > 0.005) {
                 float bfp = max(t, 0.05) * 2.0 * scene.viewport.w;
                 WbW W = wb_weights(pos.xz, bspeed, 0.0, nor.y, bfp);
                 vec2 btn;
-                vec4 M = wb_dominant(pos.xz, W, btn);        // (the dominant set: wb_material twice was too large)
-                bw = rm_height_blend(clamp(gnd_det_h, 0.0, 1.0), M.a, bw);
+                float bhm;
+                vec4 M = wb_dominant(pos.xz, W, btn, bhm);   // (the dominant set: wb_material twice was too large)
+                bw = rm_height_blend(clamp(gnd_det_h, 0.0, 1.0), M.a, bw) * bpatch;
                 mate = mix(mate, M.rgb, bw);
                 nor = normalize(nor + vec3(btn.x, 0.0, -btn.y) * bw);
-                if (GND_SSDM && t < kSsdmReach) g_gnd_ssdm_h = mix(g_gnd_ssdm_h, max(M.a, 0.006) * kGndSsdmMax, bw);
+                // (the relief in metres by the bed's own rule, wb_relief - 0 in the joints, 5 cm on
+                //  the tallest stones -, so the dry bank and the bed under the water meet at one
+                //  height. 2026-11-27: it was the raw scan x 0.20 m - an 8 - 12 cm slab, torn by the
+                //  displacement into a wall along the waterline, worst crouched)
+                if (GND_SSDM && t < kSsdmReach) g_gnd_ssdm_h = mix(g_gnd_ssdm_h, max(bhm, 0.006 * kGndSsdmMax), bw);
             }
+        }
+    }
+#endif
+    // Cut banks (2026-11-27): where a river or stream bank stands steep over the water (the outside
+    // of a bend: world_map.glsl wm_riv_profile's cut bank), the face is the floodplain's own soil
+    // cut open - dark moist loam in thin layers, paler and drier toward the turf, root threads
+    // hanging down it - not the rock scan a steep face gets elsewhere. Up to ~2.4 m over the water,
+    // not at the sea.
+#if !defined(VIBE_LITE) && !defined(VIBE_WATER) && !defined(VIBE_MARCH_ONLY)
+    if (scene.water_params.x > 0.5 && t < 300.0 && nor.y < 0.82 && nor.y > 0.2 && pos.y < rm_wl_here + 2.4) {
+        float hab = pos.y - rm_wl_here;
+        float sea_c = smoothstep(1350.0, 1750.0, rm_home_dist(pos.xz));
+        if (hab > -0.3 && sea_c < 1.0) {
+            float cw = (1.0 - smoothstep(0.62, 0.82, nor.y)) * (1.0 - smoothstep(1.7, 2.4, hab)) * (1.0 - sea_c) * (1.0 - rm_road.x);
+            float a = abs(nor.x) > abs(nor.z) ? pos.z : pos.x;          // (along the face)
+            float roots = smoothstep(0.62, 0.9, tile_noise2(vec2(a * 3.0, pos.y * 0.35), 1.0, vec2(5.0))) * smoothstep(0.2, 1.0, hab);
+            float layer = tile_noise2(vec2(a * 0.2, pos.y * 4.0), 1.0, vec2(11.0));
+            vec3 soil = mix(vec3(0.085, 0.062, 0.042), vec3(0.15, 0.115, 0.08), smoothstep(0.2, 1.8, hab)) * mix(0.85, 1.15, layer);
+            soil = mix(soil, vec3(0.05, 0.04, 0.03), roots * 0.6);
+            mate = mix(mate, soil, cw);
         }
     }
 #endif
@@ -465,7 +496,7 @@
             nor = normalize(nor + vec3(M.tn.x, 0.0, -M.tn.y) * bed_sub);
             bed_sub_hn = M.hn;
             // (its height into the displacement's height byte)
-            if (GND_SSDM && t < kSsdmReach) g_gnd_ssdm_h = mix(g_gnd_ssdm_h, max(M.hn, 0.006) * kGndSsdmMax, bed_sub);
+            if (GND_SSDM && t < kSsdmReach) g_gnd_ssdm_h = mix(g_gnd_ssdm_h, max(M.h, 0.006 * kGndSsdmMax), bed_sub);      // (metres, wb_relief: as the bank strip and the bed's march)
             if (SW_ON(1)) mate = mix(mate, sw_wet_albedo(mate, 1.0), bed_sub);
             float rk;
             mate = mix(mate, sw_bed_tint(mate, below, clamp(scene.water_color.rgb * 2.5, vec3(0.01), vec3(0.9)), rk), bed_sub);
@@ -642,6 +673,12 @@
             if (GND_SSDM && g_gnd_ssdm_h > 0.0) g_gnd_ssdm_h = max(g_gnd_ssdm_h * mix(1.0, lvl, hw_pave), 0.006 * kGndSsdmMax);
             mate = mix(mate, asph, hw_pave);
             hw_gloss = gl * hw_pave;
+            // (winter: the ploughed asphalt is wet with melt and salt - darker, glossy - where no slush lies)
+            if (g_snow > 0.01) {
+                float wet = smoothstep(0.1, 0.5, g_snow) * hw_pave * (1.0 - snow_cov);
+                mate *= mix(1.0, 0.70, wet);
+                hw_gloss = max(hw_gloss, 0.55 * wet);
+            }
         }
     }
     // Winter: snow lies on the road in patches (thicker toward the verges),

@@ -11,8 +11,10 @@
 #include "engine/highway.h"
 #include "engine/globe.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 
 namespace vibe {
 
@@ -29,13 +31,21 @@ struct HwField {
     bool        valid = false;
     uint32_t    serial = 0;                   // the chart the field was baked in (globe::chart_serial)
     glm::vec2   center{1e9f};
+    // (a rebake on a worker: its own pixels and junctions, swapped in when done; `moved`: the
+    //  coordinate shift that happened while it ran - hw_shift)
+    std::future<bool> job;
+    std::vector<uint8_t> jpx[2];
+    glm::vec4   jbbox{0.0f}, jjn[4 * highway::kJnMax]{};
+    glm::vec2   jcenter{0.0f}, moved{0.0f};
+    uint32_t    jserial = 0;
 };
 HwField g_hw;
 constexpr VkDeviceSize kBytes = VkDeviceSize(highway::kFieldN) * highway::kFieldN * 4;
-glm::vec4 g_hw_jn[4]{};                       // the junction's record for the scene block (highway.h Junction), in the field's coordinates
+glm::vec4 g_hw_jn[4 * highway::kJnMax]{};     // the junctions' records for the scene block (highway.h Junction), in the field's coordinates
 
 }  // namespace
 
+static_assert(sizeof(SceneUBO::hw_jn) == sizeof(glm::vec4) * 4 * highway::kJnMax, "scene.hw_jn holds kJnMax junctions");
 const glm::vec4* hw_junction_scene() { return g_hw_jn; }
 
 void VulkanEngine::hw_poll() {
@@ -52,8 +62,31 @@ void VulkanEngine::hw_poll() {
         return;
     }
     const glm::vec2 e2(eye.x, eye.z);
+    // A rebake that ran on a worker (later ones: the first is made here, the textures need it):
+    // taken when done - into this frame's upload - unless the chart changed meanwhile.
+    if (F.job.valid()) {
+        if (F.job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        const bool any = F.job.get();
+        if (F.jserial == globe::chart_serial()) {
+            F.px[0].swap(F.jpx[0]); F.px[1].swap(F.jpx[1]);
+            const glm::vec2 c = F.jcenter - F.moved;
+            glm::vec4 bb = F.jbbox - glm::vec4(F.moved, F.moved);
+            for (int r = 0; r < highway::kJnMax; ++r) { g_hw_jn[4 * r] = F.jjn[4 * r] - glm::vec4(F.moved, 0.0f, 0.0f); for (int q = 1; q < 4; ++q) g_hw_jn[4 * r + q] = F.jjn[4 * r + q]; }
+            F.center = c; F.valid = true; F.upload_pending = true;
+            hw_info_ = any ? glm::vec4(c.x, c.y, 1.0f, highway::kFieldSide) : glm::vec4(0.0f);
+            hw_bbox_ = bb;
+        }
+        return;
+    }
     if (F.valid && glm::distance(e2, F.center) < 600.0f) return;
     const glm::vec2 c = glm::round(e2 / 256.0f) * 256.0f;
+    if (F.made && F.valid) {
+        // (a few million distance tests: on a worker - it was tens of ms on the main thread every 600 m;
+        //  the old field stays in use meanwhile, 600 m from the edge of its 4 km window)
+        F.jcenter = c; F.moved = glm::vec2(0.0f); F.jserial = globe::chart_serial();
+        F.job = std::async(std::launch::async, [&F, c, rg]() { return highway::bake(c, F.jpx[0], F.jpx[1], F.jbbox, rg, F.jjn); });
+        return;
+    }
     glm::vec4 bbox(0.0f);
     const bool any = highway::bake(c, F.px[0], F.px[1], bbox, rg, g_hw_jn);
     F.center = c;
@@ -93,13 +126,14 @@ void VulkanEngine::hw_poll() {
 // does. So the window is moved and the field stays as it is.
 void VulkanEngine::hw_shift(glm::dvec2 s) {
     HwField& F = g_hw;
+    if (F.job.valid()) { F.moved += glm::vec2(s); F.jserial = globe::chart_serial(); }      // (a rebake running: its window is shifted when it is taken - the same chart, new coordinates)
     if (!F.valid) return;
     F.center -= glm::vec2(s);
     F.serial = globe::chart_serial();
     if (hw_info_.z > 0.5f) {
         hw_info_.x -= float(s.x); hw_info_.y -= float(s.y);
         hw_bbox_ -= glm::vec4(float(s.x), float(s.y), float(s.x), float(s.y));
-        g_hw_jn[0].x -= float(s.x); g_hw_jn[0].y -= float(s.y);
+        for (int r = 0; r < highway::kJnMax; ++r) { g_hw_jn[4 * r].x -= float(s.x); g_hw_jn[4 * r].y -= float(s.y); }
     }
 }
 

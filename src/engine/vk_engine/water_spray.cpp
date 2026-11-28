@@ -11,6 +11,7 @@
 #include "engine/vk_engine/state/environment.h"
 #include "engine/globe.h"
 #include "engine/water_course.h"
+#include "engine/river_channel.h"
 #include "engine/water_solver_cpu.h"
 #include <algorithm>
 #include <cmath>
@@ -100,6 +101,59 @@ void VulkanEngine::tick_water_spray(float dt) {
                      glm::vec3(d.x * 0.5f, rr(0.25f, 0.6f), d.y * 0.5f), rr(0.5f, 1.0f) * std::sqrt(std::min(fall, 4.0f)), rr(0.03f, 0.06f), rr(1.4f, 2.4f));
             }
         }
+        // ---- the river's three rapids (water_level.glsl wl_profile: 0.31 m over 4 m and a jump, at 700, 1250
+        //      and 1800 m down the course) and the feet of the stream's steep fast sheets: where the
+        //      water tumbles (terrain_rm_main_water.glsl TUMBLING WATER) it throws droplets up off the
+        //      jump at the foot, over its fast middle, and a faint low mist drifts down from it.
+        static const bool no_tumble = std::getenv("VIBE_NO_TUMBLE") != nullptr;
+        if (!no_tumble) {
+            for (const float s0 : { 700.0f, 1250.0f, 1800.0f }) {
+                glm::vec2 d;
+                const glm::vec2 c = world_river_centre(s0 + 5.0f, &d);
+                if (glm::distance(c, glm::vec2(eye.x, eye.z)) > kReach) continue;
+                RiverChannel ch;
+                const float hw = world_river_channel(c.x, c.y, ch) ? std::clamp(ch.W, 3.0f, 16.0f) : 7.0f;
+                const float sp = glm::length(water_river_flow(c.x, c.y));
+                if (sp < 0.6f) continue;
+                ++S.emitters;
+                if (lg && S.log_t <= 0.0f) log::infof("[spray] the river's rapid at %.0f m: (%.1f, %.1f), half width %.1f, %.2f m/s", double(s0), double(c.x), double(c.y), double(hw), double(sp));
+                const glm::vec2 n(-d.y, d.x);
+                for (int i = count(9.0f * std::min(sp, 3.0f) * (hw / 7.0f), dt); i > 0; --i) {
+                    const glm::vec2 q = c + n * (rr(-0.55f, 0.55f) * hw) + d * rr(-4.0f, 6.0f);
+                    if (!water_at(q.x, q.y)) continue;
+                    const glm::vec2 h = d * rr(0.3f, 1.2f) * sp * 0.5f + n * rr(-0.5f, 0.5f);
+                    drop(glm::vec3(q.x, water_surface_y(q.x, q.y) + 0.03f, q.y), glm::vec3(h.x, rr(0.8f, 2.0f), h.y), rr(0.002f, 0.005f), rr(0.4f, 0.9f));
+                }
+                // (2026-11-27, third round, the owner: "still white fog in the river" - the tripled mist read as
+                //  fog over the whole reach: now a light spray at the jump's foot only - few, small, faint, low,
+                //  short-lived puffs within a third of the width round the fast middle)
+                for (int i = count(0.5f * std::min(sp, 3.0f) * (hw / 7.0f), dt); i > 0; --i) {
+                    const glm::vec2 q = c + n * (rr(-0.3f, 0.3f) * hw) + d * rr(-2.0f, 1.5f);
+                    if (!water_at(q.x, q.y)) continue;
+                    puff(glm::vec3(q.x, water_surface_y(q.x, q.y) + rr(0.03f, 0.15f), q.y), glm::vec3(d.x * sp * 0.4f, rr(0.05f, 0.15f), d.y * sp * 0.4f),
+                         rr(0.25f, 0.5f), rr(0.015f, 0.03f), rr(0.7f, 1.2f));
+                }
+            }
+            // (the stream: a run steeper than 1 in 8 that ends on a flatter one - the foot of a sheet)
+            for (size_t k = 1; st.ok && k + 1 < st.pts.size(); ++k) {
+                const glm::vec4 A = st.pts[k - 1], B = st.pts[k], C = st.pts[k + 1];
+                if (B.w < 0.0f || C.w < 0.0f) continue;                    // (steps have their own, above)
+                const glm::vec2 a(A), b(B), cc(C);
+                const float la = std::max(glm::distance(a, b), 0.5f), lb = std::max(glm::distance(b, cc), 0.5f);
+                const float s1 = (A.z - B.z) / la, s2 = (B.z - C.z) / lb;
+                if (s1 < 0.12f || s2 > 0.6f * s1 || glm::distance(b, glm::vec2(eye.x, eye.z)) > kReach) continue;
+                const float sp = std::min(0.75f + 3.0f * s1 / std::sqrt(1.0f + s1 * s1), 4.5f);
+                if (sp < 1.2f) continue;
+                ++S.emitters;
+                const glm::vec2 dd = glm::normalize(cc - b), n(-dd.y, dd.x);
+                const float hw = std::abs(B.w);
+                for (int i = count(6.0f * (sp - 1.0f) * std::clamp(hw, 0.5f, 3.0f), dt); i > 0; --i) {
+                    const glm::vec2 q = b + n * (rr(-0.6f, 0.6f) * hw) + dd * rr(-0.3f, 1.5f);
+                    const glm::vec2 h = dd * rr(0.3f, 1.0f) * sp * 0.4f + n * rr(-0.4f, 0.4f);
+                    drop(glm::vec3(q.x, water_surface_y(q.x, q.y) + 0.03f, q.y), glm::vec3(h.x, rr(0.6f, 1.6f), h.y), rr(0.002f, 0.004f), rr(0.3f, 0.7f));
+                }
+            }
+        }
         // ---- stones, rocks and piers the current runs into
         S.obs.clear();
         water_bed_obstacles(glm::vec2(eye.x, eye.z), 60.0f, S.obs);
@@ -145,6 +199,44 @@ void VulkanEngine::tick_water_spray(float dt) {
                     drop(glm::vec3(q.x + rr(-0.8f, 0.8f), y + 0.1f, q.y + rr(-0.8f, 0.8f)), glm::vec3(h.x, rr(1.0f, 3.0f), h.y), rr(0.002f, 0.005f), rr(0.6f, 1.4f));
                 }
                 puff(glm::vec3(q.x, y + 0.4f, q.y), glm::vec3(wd.x * W.z * 0.35f, 0.2f, wd.y * W.z * 0.35f), rr(1.2f, 2.6f), rr(0.08f, 0.16f), rr(1.5f, 2.8f));
+            }
+        }
+    }
+    // ---- the surf's breakers (shaders/water_surf.glsl; CPU twin surf_eta): in a sea wind over 6 m/s
+    //      the crests throw spray where they break and as the bore rolls in - droplets up and toward
+    //      the beach, a mist blown down the wind. Places tried at random within 60 m of the eye.
+    if (!off && rt_.water_enabled && globe::current().home) {
+        static const bool no_surf = [] { const char* e = std::getenv("VIBE_NO_SURF"); return e && *e && *e != '0'; }();
+        const glm::vec4 W4 = env_->water_wind;
+        const float Ws = std::max(W4.z, env_->sea_wind);
+        const float wk = std::clamp((Ws - 6.0f) / 4.0f, 0.0f, 1.0f);
+        if (!no_surf && wk > 0.0f) {
+            auto drop = [&](glm::vec3 p, glm::vec3 v, float size, float life) {
+                if (S.drops.size() < kMaxDrops) S.drops.push_back(Drop{ p, v, 0.0f, life, size });
+            };
+            auto puff = [&](glm::vec3 p, glm::vec3 v, float r, float a, float life) {
+                if (S.mist.size() < kMaxMist) S.mist.push_back(Mist{ p, v, 0.0f, life, r, a, rr(0.0f, 100.0f) });
+            };
+            const glm::vec2 wd(W4.x, W4.y);
+            for (int i = 0; i < 96; ++i) {
+                const float a = rr(0.0f, 6.2831853f), dd = std::sqrt(rnd()) * 60.0f;
+                const glm::vec2 q(eye.x + std::cos(a) * dd, eye.z + std::sin(a) * dd);
+                if (water_sea_weight(q.x, q.y) < 0.5f) continue;
+                const float lv = rt_.water_level + water_level_off(q.x, q.y);
+                const float g0 = sample_terrain_height(q.x, q.y), depth = lv - g0;
+                if (depth <= 0.05f || depth > 3.5f) continue;
+                const glm::vec2 g(sample_terrain_height(q.x + 1.0f, q.y) - g0, sample_terrain_height(q.x, q.y + 1.0f) - g0);
+                float brk = 0.0f;
+                const float eta = surf_eta(q.x, q.y, -depth, glm::length(g), anim_time_, Ws, env_->water_drift, &brk);
+                if (brk < 0.25f || rnd() > 0.7f * wk * brk) continue;
+                ++S.emitters;
+                const glm::vec2 up = glm::length(g) > 1e-4f ? glm::normalize(g) : glm::vec2(0.0f);      // (up the bed: toward the beach)
+                const float y = lv + eta;
+                for (int j = 0; j < 8; ++j) {
+                    const glm::vec2 h = up * rr(0.5f, 2.5f) + wd * (Ws * rr(0.1f, 0.3f)) + glm::vec2(rr(-0.6f, 0.6f), rr(-0.6f, 0.6f));
+                    drop(glm::vec3(q.x + rr(-1.0f, 1.0f), y + 0.05f, q.y + rr(-1.0f, 1.0f)), glm::vec3(h.x, rr(1.2f, 3.5f) * brk, h.y), rr(0.002f, 0.005f), rr(0.5f, 1.2f));
+                }
+                puff(glm::vec3(q.x, y + 0.3f, q.y), glm::vec3(wd.x * Ws * 0.3f + up.x * 0.6f, 0.35f, wd.y * Ws * 0.3f + up.y * 0.6f), rr(0.8f, 1.8f), rr(0.06f, 0.12f) * (0.5f + 0.5f * wk), rr(1.2f, 2.4f));
             }
         }
     }

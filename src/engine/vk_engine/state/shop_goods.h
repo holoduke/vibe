@@ -32,12 +32,15 @@ struct VulkanEngine::ShopState {
     std::vector<Item> items;
     int bins = 0;
     glm::vec3 lo{1e9f}, hi{-1e9f};   // the goods' box in the world
-    // The level drawn now (-1 none) and its parts; the next level's parts as they are made,
-    // one a frame; parts given back, waiting out the frames in flight.
-    int level = -1, building = -1;
-    std::vector<CastleMeshGpu> parts, next;
-    size_t next_bin = 0;
-    uint32_t tris = 0, next_tris = 0;
+    // A LEVEL PER BIN (3 m of the mart, merged): each bin's level by the eye's distance from its
+    // box; a bin's level is merged and put on the GPU when first wanted (one a frame, nearest
+    // first) and given back when it has not been drawn for a while. `parts` is what is drawn now:
+    // copies of the bins' level parts (they share their buffers and own nothing).
+    struct Level { CastleMeshGpu part; bool made = false, empty = false; uint32_t tris = 0, last_used = 0; };
+    struct Bin { glm::vec3 lo{1e9f}, hi{-1e9f}; int level = -1; Level lv[3]; };
+    std::vector<Bin> bin;
+    std::vector<CastleMeshGpu> parts;
+    uint32_t tris = 0;
     std::vector<std::pair<int, std::vector<CastleMeshGpu>>> retired;
 };
 

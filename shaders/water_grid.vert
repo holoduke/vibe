@@ -42,6 +42,7 @@ layout(set = 0, binding = 52) uniform sampler2DArray u_ww_disp;
 #include "terrain_rm_pebbles.glsl"
 #include "terrain_rm_heightfield.glsl"
 #include "terrain_rm_water.glsl"
+#include "water_surf.glsl"
 #define WW_GRAD u_ww_grad
 #define WW_DISP u_ww_disp
 #include "water_waves.glsl"
@@ -82,10 +83,17 @@ void main() {
         float bed0 = terrainM_lod(xz, t);
         float dep = wl - bed0;
         float dk = 1.0;
+        float su_h = 0.0;      // (the surf's fronts near a beach: water_surf.glsl, as the full-screen pass)
         if (scene.water_flags.z > 0.5 && dep < 60.0) {
             const float e = 2.0;
             float bx2 = terrainM_lod(xz + vec2(e, 0.0), t), bz2 = terrainM_lod(xz + vec2(0.0, e), t);
             dk = smoothstep(0.0, 1.0, ww_shore_dist(max(dep, 0.0), vec2(bx2 - bed0, bz2 - bed0) / e) / 150.0);
+            if (su_on()) {
+                float W = su_wind();
+                float be = length(vec2(bx2 - bed0, bz2 - bed0)) / e;
+                if (ww_shore_dist(max(dep, 0.0), vec2(be, 0.0)) < su_reach(W) + 12.0)
+                    su_h = sk * su_at(-dep, be, tw_t, su_place(xz), W).eta;      // (x sk: the estuary fades it in)
+            }
         }
         float sw_k = scene.water_wind.w * sk * min(dk, wt_swell_shore(dep, scene.water_wind.w));
         float fft_k = scene.water_fft.y > 0.5 ? sk * min(dk, smoothstep(0.0, 1.0, dep / (0.5 + 3.0 * scene.water_fft.z))) : 0.0;
@@ -109,7 +117,7 @@ void main() {
             // water_grid.y m higher - the foam is a body, not only a colour.
             h += fft_k * scene.water_grid.y * pow(clamp(fold, 0.0, 1.0), 4.0);
         }
-        P = vec3(xz.x + dxz.x, wl + h, xz.y + dxz.y);
+        P = vec3(xz.x + dxz.x, wl + h + su_h, xz.y + dxz.y);
     }
     gl_Position = pc.model * vec4(P - cam, 1.0);
 }

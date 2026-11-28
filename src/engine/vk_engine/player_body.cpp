@@ -95,6 +95,13 @@ bool VulkanEngine::load_skin_mesh(const char* file, SkinMesh& out, bool with_bon
         log::warnf("[body] %s: truncated", file);
         return false;
     }
+    // (whole triangles, and every index on a vertex that exists: a bad file had the GPU and the
+    //  BLAS build read past the vertex buffer; no triangles at all and the skin stream below read
+    //  3 indices from an empty list)
+    if (ni < 3 || ni % 3 != 0 || std::any_of(idx.begin(), idx.end(), [nv](uint32_t i) { return i >= nv; })) {
+        log::warnf("[body] %s: bad triangles", file);
+        return false;
+    }
     if (with_bones) {
         body_bones_ = std::move(bones);
         // Scale so the model's eyes are at the player's standing eye height.
@@ -449,8 +456,13 @@ void VulkanEngine::update_player_body(float dt) {
     }
     // At the wheel: the body sits in the car's seat, its hands on the steering wheel (jeep.cpp).
     body_seated_ = false;
+    // Getting into or out of a car: the body as the plan has it (car_entry.cpp); the eye is in its head
+    const bool entering = car_entry_pose(0, in, body_model_);
+    if (entering) body_seated_ = in.seated;
     anim::CharacterAnimationInput::SeatExtras seat_more;
-    if (glm::mat4 hip; jeep_driver(hip, in.seat_hand_l, in.seat_hand_r, in.seat_legs, &seat_more)) {
+    // (beside another player's driver: in that seat, leaning out of the window while aiming - car_entry.cpp ride_seat_pose)
+    if (glm::mat4 hip; !entering && (jeep_driver(hip, in.seat_hand_l, in.seat_hand_r, in.seat_legs, &seat_more) ||
+                                     (jeep_ride_ >= 0 && ride_seat_pose(jeep_ride_, ride_lean_, ride_aim_yaw_, ride_aim_pitch_, hip, in.seat_hand_l, in.seat_hand_r, in.seat_legs, &seat_more)))) {
         const anim::IAnimationRuntime& art = *anim_set_.runtime;
         const int hj = art.rig()[anim::Role::Hips];
         const glm::vec3 rest = hj >= 0 ? art.skeleton().rest_pos[size_t(hj)] : glm::vec3(0.0f, 0.95f, 0.0f);
@@ -465,7 +477,13 @@ void VulkanEngine::update_player_body(float dt) {
         in.dying = 0.0f;
         body_seated_ = true;
     }
+    if (!entering && jeep_ride_ >= 0 && in.seated && !jeep_driving()) {      // (leaning out: the lean's clips over the upper body - car_entry.cpp)
+        static float last = 0.0f;
+        ride_lean_layer(jeep_ride_, ride_lean_, ride_lean_ >= last, in);
+        last = ride_lean_;
+    }
     pose_character(*body_animator_, in, &body_palette_);
+    if (entering) car_entry_after_pose(*body_animator_, body_model_);
     body_weapon_offset_ = body_animator_->weapon_offset();
 
     body_fire_offset_ = body_animator_->weapon_fire_offset();
@@ -651,7 +669,8 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     };
     const SkinMesh* body = level(body_lod_);
     // The head: on everybody but the player himself (who looks out of it).
-    const SkinMesh* head = (mp_->draw || body_front_ || body_seated_) ? level(head_lod_) : nullptr;      // (and on the driver, seen from behind the car)
+    static const bool t_entry_cam = std::getenv("VIBE_TEST_ENTRY_CAM") != nullptr, t_ride_cam = std::getenv("VIBE_TEST_RIDE_CAM") != nullptr;   // (read once: this runs every frame)
+    const SkinMesh* head = (mp_->draw || body_front_ || (car_entry_busy() ? t_entry_cam : (body_seated_ && !jeep_cockpit() && (jeep_ride_ < 0 || t_ride_cam)))) ? level(head_lod_) : nullptr;      // (and on the driver, seen from behind the car - not from his own seat)
     // PEOPLE (below): somebody of the NPC world is somebody - an outfit, a face, hair, headgear.
     const bool person = mp_->draw && mp_->draw->person != 0 && people_ && people_->ok;
     const PersonLook look = person ? people_look(mp_->draw->person, mp_->draw->dress) : people_soldier_look();
@@ -675,7 +694,9 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     };
     PushConstants pc{};
     // (somebody taller or broader than the soldier: the whole body, from the feet)
-    const glm::mat4 build = glm::scale(glm::mat4(1.0f), glm::vec3(look.width, look.height, look.width));
+    // (a body that fell has the build in its pose already: corpse_spawn)
+    const bool built_in = mp_->draw && mp_->draw->corpse;
+    const glm::mat4 build = built_in ? glm::mat4(1.0f) : glm::scale(glm::mat4(1.0f), glm::vec3(look.width, look.height, look.width));
     const glm::mat4 bm = (mp_->draw ? mp_->draw->model : body_model_) * build;
     // `vp` is relative to `cam` (draw_viewmodel): so is the matrix it multiplies; the lighting keeps the world one.
     glm::mat4 bm_rel = bm;
@@ -761,10 +782,15 @@ constexpr FaceDef kFaces[kPeopleHeads] = {
 
 glm::vec3 skin_tone(float m, Rnd& r) {
     // linear albedo along the range of real skin, from very fair to very dark, a little warmer
-    // or cooler from one person to the next
-    const glm::vec3 fair(0.80f, 0.60f, 0.49f), mid(0.45f, 0.28f, 0.17f), dark(0.12f, 0.065f, 0.042f);
+    // or cooler from one person to the next.
+    // (2026-11-27: the hue of real skin is 15 - 20 degrees in sRGB at every depth of tone - green
+    //  and blue lie close together, well under red (a colour checker's light skin 194 150 130,
+    //  dark skin 115 82 68: 18-19 degrees). The tones were 0.80 0.60 0.49 / 0.45 0.28 0.17 /
+    //  0.12 0.065 0.042: 23, 28 and 22 degrees - too much green against blue, which is orange.
+    //  The same brightness, the hue of real skin; the warmth range no longer leans warm.)
+    const glm::vec3 fair(0.78f, 0.52f, 0.42f), mid(0.47f, 0.245f, 0.17f), dark(0.12f, 0.062f, 0.045f);
     glm::vec3 c = m < 0.5f ? glm::mix(fair, mid, m * 2.0f) : glm::mix(mid, dark, (m - 0.5f) * 2.0f);
-    const float warm = r.range(-0.04f, 0.05f);
+    const float warm = r.range(-0.045f, 0.045f);
     c *= glm::vec3(1.0f + warm, 1.0f, 1.0f - warm * 1.5f);
     return c;
 }
@@ -773,7 +799,9 @@ glm::vec3 skin_tone(float m, Rnd& r) {
 
 PersonLook people_soldier_look() {
     PersonLook L;
-    L.row[0] = glm::vec4(0.8769f, 0.6614f, 0.5376f, 0.0f);     // the young skin texture's own mean (make_people.py log)
+    // (the young skin texture's own mean was used here, 0.877 0.661 0.538 (make_people.py log): 23
+    //  degrees, orange - now a fair skin at the hue of real skin, see skin_tone)
+    L.row[0] = glm::vec4(0.80f, 0.55f, 0.45f, 0.0f);
     L.row[1] = glm::vec4(0.035f, 0.022f, 0.014f, 0.5f);        // dark brown, cropped
     L.row[2] = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f);
     L.row[3] = glm::vec4(0.11f, 0.12f, 0.06f, 0.0f);
