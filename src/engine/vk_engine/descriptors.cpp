@@ -1121,7 +1121,7 @@ void VulkanEngine::update_scene_ubo() {
     // The wind on the water and the swell at the eye (environment.cpp, water_fx.cpp).
     data.water_wind = env_->water_wind;
     data.water_swell = glm::vec4(water_surface_y(current_frame_view_.eye_pos.x, current_frame_view_.eye_pos.z) - rt_.water_level, env_->water_drift.x, env_->water_drift.y, 0.0f);
-    data.water_swell.w = float(river_piers_fill(data.river_piers, current_frame_view_.eye_pos));
+    data.water_swell.w = float(river_piers_fill(data.river_piers, data.river_piers_u, current_frame_view_.eye_pos, rt_.water_level));
     {   // the stream (engine/water_course.h): its points and boxes, home's chart only
         const wc::Course& st = wc::stream(rt_.water_level);
         const bool on = st.ok && globe::current().home && rt_.water_enabled;

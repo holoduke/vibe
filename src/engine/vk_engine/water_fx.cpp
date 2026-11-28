@@ -396,14 +396,44 @@ void river_piers_stone_bridge(glm::vec3 a, glm::vec3 b, const std::function<floa
 // The (up to) kRiverPiers nearest the eye, for the scene block (scene_ubo.glsl river_piers); returns how
 // many. (Nearest by the distance less the stone's size a little: a boulder a few metres off beats a
 // pebble beside it whose wake nobody sees from here. Partial sort: only the first kRiverPiers ordered.)
-int river_piers_fill(glm::vec4* out, glm::vec3 eye) {
-    static std::vector<glm::vec4> v;
-    v = g_river_piers;
+// THE CURRENT AT A STONE (m/s; 2026-11-28): the speed rule of the stream's shading (U = 0.75 + 3 sin(slope))
+// read once at the stone itself. Its standing waves' length and height used to be the current at the PIXEL -
+// where the stream's segments met with different slopes, the wave train behind a stone changed its length
+// in a line across the pool. Cached per stone (stones and the stream do not move; worked out when first
+// asked for, the course being built by then). Off the stream: a slow 1 m/s.
+namespace {
+std::vector<float> g_pier_u;
+float g_pier_wl = 0.0f;
+float pier_current(size_t i) {
+    if (g_pier_u.size() != g_river_piers.size()) g_pier_u.assign(g_river_piers.size(), -1.0f);
+    if (g_pier_u[i] >= 0.0f) return g_pier_u[i];
+    const glm::vec2 p(g_river_piers[i]);
+    const wc::At A = wc::at(wc::stream(g_pier_wl), p);
+    float U = 1.0f;
+    if (A.on) {
+        const float sl = std::max(A.sslope, A.drop > 0.01f ? A.slope : 0.0f);
+        U = std::min(0.75f + 3.0f * sl / std::sqrt(1.0f + sl * sl), 4.5f);
+    }
+    g_pier_u[i] = U;
+    return U;
+}
+}  // namespace
+
+int river_piers_fill(glm::vec4* out, glm::vec4* out_u, glm::vec3 eye, float water_level) {
+    if (g_pier_wl != water_level) { g_pier_wl = water_level; g_pier_u.clear(); }
+    static std::vector<size_t> idx;
+    idx.resize(g_river_piers.size());
+    for (size_t i = 0; i < idx.size(); ++i) idx[i] = i;
     const glm::vec2 e(eye.x, eye.z);
-    auto key = [&](const glm::vec4& A) { return glm::distance(glm::vec2(A), e) - 4.0f * A.z; };
-    const size_t n = std::min<size_t>(v.size(), size_t(kRiverPiers));
-    std::partial_sort(v.begin(), v.begin() + ptrdiff_t(n), v.end(), [&](const glm::vec4& A, const glm::vec4& B) { return key(A) < key(B); });
-    for (int i = 0; i < kRiverPiers; ++i) out[i] = size_t(i) < n ? v[size_t(i)] : glm::vec4(0.0f);
+    auto key = [&](size_t i) { const glm::vec4& A = g_river_piers[i]; return glm::distance(glm::vec2(A), e) - 4.0f * A.z; };
+    const size_t n = std::min<size_t>(idx.size(), size_t(kRiverPiers));
+    std::partial_sort(idx.begin(), idx.begin() + ptrdiff_t(n), idx.end(), [&](size_t a, size_t b) { return key(a) < key(b); });
+    float u[kRiverPiers] = {};
+    for (int i = 0; i < kRiverPiers; ++i) {
+        out[i] = size_t(i) < n ? g_river_piers[idx[size_t(i)]] : glm::vec4(0.0f);
+        u[i] = size_t(i) < n ? pier_current(idx[size_t(i)]) : 1.0f;
+    }
+    for (int i = 0; i < kRiverPiers / 4; ++i) out_u[i] = glm::vec4(u[4 * i], u[4 * i + 1], u[4 * i + 2], u[4 * i + 3]);
     return int(n);
 }
 
@@ -419,20 +449,25 @@ float stream_relief(glm::vec2 p, const wc::At& A) {
     const float sl = std::max(A.sslope, A.drop > 0.01f ? A.slope : 0.0f);
     const float sn = sl / std::sqrt(1.0f + sl * sl);
     const float U = std::min(0.75f + 3.0f * sn, 4.5f);
-    const float hv = U * U / 19.62f;
-    const float lam = std::clamp(6.2832f * U * U / 9.81f, 0.6f, 4.0f);
+    (void)U;
     const glm::vec2 fd = A.fdir, ac(-fd.y, fd.x);      // (smooth across the segments' joints - water_relief.glsl, the same)
     const float S0 = A.surf;
     float h = 0.0f, gl = 1e9f, gr = 1e9f;
-    for (const glm::vec4& P : g_river_piers) {
+    for (size_t pi = 0; pi < g_river_piers.size(); ++pi) {
+        const glm::vec4& P = g_river_piers[pi];
         const glm::vec2 d = p - glm::vec2(P);
+        if (glm::dot(d, d) > 400.0f) continue;
+        const float Ui = pier_current(pi);                 // (the stone's own current: water_relief.glsl)
+        const float hv = Ui * Ui / 19.62f;
+        const float lam = std::clamp(6.2832f * Ui * Ui / 9.81f, 0.6f, 4.0f);
         const float a = std::max(P.z, 0.12f);
         const float reach = 2.0f * a + 3.0f * lam + 1.0f;
         const float r2 = glm::dot(d, d);
         if (r2 > reach * reach) continue;
         const float down = glm::dot(d, fd), lat = glm::dot(d, ac), r = std::sqrt(r2);
         const float rf = 1.0f - glm::smoothstep(0.75f * reach, reach, r);
-        const float S0c = S0 + sl * down;
+        const float sn_i = std::clamp((Ui - 0.75f) / 3.0f, 0.0f, 0.95f), sl_i = sn_i / std::sqrt(1.0f - sn_i * sn_i);      // (the stone's own slope: water_relief.glsl)
+        const float S0c = S0 + sl_i * down;
         const float bsub = glm::smoothstep(-0.03f, 0.07f, S0c - P.w);
         {
             const float s = std::max(S0c - P.w, 0.0f);
@@ -451,7 +486,10 @@ float stream_relief(glm::vec2 p, const wc::At& A) {
             h += 0.8f * hv * std::exp(-ring / (0.3f + 0.2f * a)) * glm::smoothstep(-0.3f * a, 0.6f * a, -down) * inside * rf * (1.0f - bsub);
             h -= 0.5f * hv * std::exp(-lat * lat / (a * a)) * std::exp(-std::max(down, 0.0f) / (1.2f * a + 0.5f)) * glm::smoothstep(0.0f, 0.4f * a, down) * inside * rf * (1.0f - bsub);
             const float e = std::max(std::abs(lat) - a, 0.0f) + 0.05f + 20.0f * std::max(glm::smoothstep(a + 0.3f, a + 0.8f, std::abs(down)), bsub);
-            if (lat > 0.0f) gr = std::min(gr, e); else gl = std::min(gl, e);
+            const float side = glm::smoothstep(-0.25f * a, 0.25f * a, lat);      // (the side faded: water_relief.glsl)
+            const float e2 = e + 20.0f * (1.0f - rf);
+            gr = std::min(gr, e2 + 20.0f * (1.0f - side));
+            gl = std::min(gl, e2 + 20.0f * side);
         }
     }
     {
@@ -460,7 +498,7 @@ float stream_relief(glm::vec2 p, const wc::At& A) {
         gr = std::min(gr, std::max(hwb + A.fy, 0.05f));
         const float g = gl + gr;
         const float sq = 1.0f - glm::smoothstep(0.35f, 0.75f, g / std::max(2.0f * hwb, 0.1f));
-        h += 0.6f * hv * sq * std::pow(std::sin(3.1416f * std::clamp(gl / g, 0.0f, 1.0f)), 0.7f);
+        h += 0.6f * (U * U / 19.62f) * sq * std::pow(std::sin(3.1416f * std::clamp(gl / g, 0.0f, 1.0f)), 0.7f);
     }
     // (2026-11-27: the hydraulic jump at a step's foot - the water stands up in a hump where the fall's jet
     //  meets the pool: water_relief.glsl, the same)

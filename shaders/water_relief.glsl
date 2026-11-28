@@ -37,9 +37,15 @@ float wr_relief(vec2 p, WcAt A, bool with_solver) {
     float h = 0.0;
     float gl = 1e9, gr = 1e9;      // the free water to the left and right of p between stones standing out
     int n = int(scene.water_swell.w + 0.5);
+    float hv_p = hv;                   // (the current here: for the squeeze below)
     for (int i = 0; i < n; ++i) {
         vec4 P = scene.river_piers[i];
         vec2 d = p - P.xy;
+        // (2026-11-28: the stone's OWN current - water_fx.cpp river_piers_fill: its wave train's length and
+        //  height were the pixel's, and changed in a line across the pool where the stream's segments meet)
+        float Ui = scene.river_piers_u[i >> 2][i & 3];
+        hv = Ui * Ui / 19.62;
+        lam = clamp(6.2832 * Ui * Ui / 9.81, 0.6, 4.0);
         float a = max(P.z, 0.12);
         float reach = 2.0 * a + 3.0 * lam + 1.0;
         float r2 = dot(d, d);
@@ -49,7 +55,10 @@ float wr_relief(vec2 p, WcAt A, bool with_solver) {
         float rf = 1.0 - smoothstep(0.75 * reach, reach, r);      // (to nothing at the reach: the surface must stay continuous - the hit's search ends on a jump and takes it for the edge)
         // (under the surface or standing out of it: blended over 10 cm of the top against the surface
         //  at the stone - a hard switch was a jump in the surface)
-        float S0c = S0 + sl * down;
+        // (the surface at the stone: from the stone's own slope - the inverse of its current's rule - not the
+        //  pixel's, which jumped at the segments' joints and flipped the stone between under and standing out)
+        float sn_i = clamp((Ui - 0.75) / 3.0, 0.0, 0.95), sl_i = sn_i / sqrt(1.0 - sn_i * sn_i);
+        float S0c = S0 + sl_i * down;
         float bsub = smoothstep(-0.03, 0.07, S0c - P.w);
         {
             // under the surface: the hump, the dip, the standing waves
@@ -73,7 +82,13 @@ float wr_relief(vec2 p, WcAt A, bool with_solver) {
             // (the gap this stone makes on its side of p - pushed away softly as p leaves its reach
             //  along the flow: a min of continuous terms stays continuous)
             float e = max(abs(lat) - a, 0.0) + 0.05 + 20.0 * max(smoothstep(a + 0.3, a + 0.8, abs(down)), bsub);
-            if (lat > 0.0) gr = min(gr, e); else gl = min(gl, e);
+            // (which side of p the stone is on, faded over a quarter of its radius: a hard switch on the sign of
+            //  `lat` swapped the gaps along the line through the stone's middle up and down the flow - a straight
+            //  line across the water behind every big rock, 2026-11-28)
+            float side = smoothstep(-0.25 * a, 0.25 * a, lat);
+            e += 20.0 * (1.0 - rf);                                  // (and pushed away toward its reach: it stopped there in an arc)
+            gr = min(gr, e + 20.0 * (1.0 - side));
+            gl = min(gl, e + 20.0 * side);
         }
     }
     // the squeeze: a stone on at least one side, the bank (or another stone) on the other (with no
@@ -84,7 +99,7 @@ float wr_relief(vec2 p, WcAt A, bool with_solver) {
         gr = min(gr, max(hwb + A.lat, 0.05));
         float g = gl + gr;
         float sq = 1.0 - smoothstep(0.35, 0.75, g / max(2.0 * hwb, 0.1));
-        h += 0.6 * hv * sq * pow(sin(3.1416 * clamp(gl / g, 0.0, 1.0)), 0.7);
+        h += 0.6 * hv_p * sq * pow(sin(3.1416 * clamp(gl / g, 0.0, 1.0)), 0.7);
     }
     // the HYDRAULIC JUMP at a step's foot (2026-11-27, the owner: "rapids still read flat"): where the
     // fall's jet meets the pool the water stands up in a hump 0.22 m (A.foot: 1.2 m below the step, dying
