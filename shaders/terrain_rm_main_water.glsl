@@ -1878,11 +1878,11 @@
                 {
                     float cfp = max(t_water, 0.05) * 2.0 * scene.viewport.w;
                     float ck = clamp(sunDirW.y * 1.4, 0.0, 1.0) * exp(-depth_m * 0.16) * smoothstep(0.0, 0.25, depth_m) *
-                               (1.0 - smoothstep(0.03, 0.12, cfp)) * (1.0 - 0.65 * smoothstep(5.0, 20.0, wt_W)) * clamp(trans_amt * 1.5, 0.0, 1.0);
+                               (1.0 - smoothstep(0.02, 0.07, cfp)) * (1.0 - 0.65 * smoothstep(5.0, 20.0, wt_W)) * clamp(trans_amt * 1.5, 0.0, 1.0);
                     if (ck > 0.002) {
                         vec2 cp = u_pos.xz + u_look +
                                   sunDirW.xz / max(sunDirW.y, 0.25) * depth_m;
-                        float cc = wt_caustic(cp * 0.42, wave_t * 0.9 + 23.0);
+                        float cc = wt_caustic(cp * 0.78, wave_t * 1.1 + 23.0);      // (2026-11-28: finer - the net was metre-sized cells, read as foam)
                         u_dif *= 1.0 + (cc * 2.4 - 0.30) * ck * scene.water_sun.x;
                     }
                 }

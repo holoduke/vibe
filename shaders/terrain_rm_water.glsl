@@ -688,8 +688,10 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
 // two phases (2 s cycle), broken into patches where thin, and the mean coverage where a pixel is
 // larger than the cells (no sparkle far off).
 float wt_foam_lace_at(vec2 q, float thick) {
-    float c1 = foam_cells(q * 2.6);
-    float c2 = foam_cells(q * 7.0 + 7.3);
+    // (2026-11-28, the owner: "the foam parts must be way smaller" - 38 and 14 cm cells were half-metre blots
+    //  seen from the bank; now 19 and 7 cm, the size of the bubbles' walls in real froth)
+    float c1 = foam_cells(q * 5.2);
+    float c2 = foam_cells(q * 14.0 + 7.3);
     float wall1 = 1.0 - smoothstep(0.04 + 0.22 * thick, 0.16 + 0.55 * thick, c1);
     float wall2 = 1.0 - smoothstep(0.03 + 0.15 * thick, 0.14 + 0.40 * thick, c2);
     return max(wall1, 0.75 * wall2 * mix(0.4, 1.0, clamp(wall1 + thick, 0.0, 1.0)));
@@ -729,11 +731,11 @@ float wt_foam_tex_at(vec2 q, vec2 dir, float s) {
     vec2 f = vec2(dot(q, dir), q.x * dir.y - q.y * dir.x);          // (along, across)
     vec2 wp = vec2(noise2(f * vec2(0.45, 0.9) + 3.1), noise2(f * vec2(0.45, 0.9) + 11.7)) - 0.5;
     vec2 g = f + wp * vec2(1.2, 0.7);                               // (the warp: streaks wander, veins bend)
-    float st = noise2(vec2(g.x * 0.55 / s, g.y * 3.2)) * 0.65
-             + noise2(mat2(0.96, 0.28, -0.28, 0.96) * vec2(g.x * 1.4 / s, g.y * 7.5) + 5.3) * 0.35;
-    vec2 g1 = mat2(0.80, 0.60, -0.60, 0.80) * vec2(g.x / s, g.y) * 2.5 + 19.0;
+    float st = noise2(vec2(g.x * 0.9 / s, g.y * 5.6)) * 0.65
+             + noise2(mat2(0.96, 0.28, -0.28, 0.96) * vec2(g.x * 2.4 / s, g.y * 13.0) + 5.3) * 0.35;
+    vec2 g1 = mat2(0.80, 0.60, -0.60, 0.80) * vec2(g.x / s, g.y) * 4.6 + 19.0;      // (2026-11-28: finer - ~22 and ~7 cm veins)
     float v1 = 1.0 - abs(2.0 * noise2(g1 + (wp * 2.4)) - 1.0);
-    vec2 g2 = mat2(0.36, -0.93, 0.93, 0.36) * vec2(g.x / (0.6 + 0.4 * s), g.y) * 7.6 + 41.0;
+    vec2 g2 = mat2(0.36, -0.93, 0.93, 0.36) * vec2(g.x / (0.6 + 0.4 * s), g.y) * 14.0 + 41.0;
     float v2 = 1.0 - abs(2.0 * noise2(g2 + wp * 4.0) - 1.0);
     float veins = 0.6 * v1 * v1 * v1 + 0.4 * v2 * v2 * v2;
     float clump = noise2(mat2(0.6, 0.8, -0.8, 0.6) * q * 0.30 + 17.0);
@@ -746,7 +748,7 @@ float wt_foam_tex(vec2 p, vec2 flow, float t, float px) {
     float sp = length(flow);
     vec2 dir = sp > 1e-3 ? flow / sp : vec2(1.0, 0.0);
     float s = 1.0 + smoothstep(0.15, 1.5, sp);
-    float far = smoothstep(0.05, 0.15, px);
+    float far = smoothstep(0.03, 0.09, px);      // (2026-11-28: the finer texture fades out sooner)
     if (far >= 1.0) return 0.5;
     float cyc = t / 1.5, ph0 = fract(cyc), ph1 = fract(cyc + 0.5);
     float w0 = 1.0 - abs(1.0 - 2.0 * ph0);
@@ -763,7 +765,7 @@ float wt_foam_lace(vec2 p, vec2 flow, float amt, float t, float px) {
     float w0 = 1.0 - abs(1.0 - 2.0 * ph0);
     vec2 q0 = p - flow * (ph0 * 2.0) + pm_hash2(floor(cyc) + 41.0) * 9.0;
     vec2 q1 = p - flow * (ph1 * 2.0) + pm_hash2(floor(cyc + 0.5) + 53.0) * 9.0;
-    float far = smoothstep(0.04, 0.12, px);          // (a pixel over a third of the small cells)
+    float far = smoothstep(0.02, 0.06, px);          // (a pixel over a third of the small cells)
     float lace = 0.30 + 0.55 * thick;                // (about the lace's mean coverage)
     if (far < 1.0) lace = mix(mix(wt_foam_lace_at(q1, thick), wt_foam_lace_at(q0, thick), w0), lace, far);
     // (thin foam comes in patches that break up; thick foam keeps holes - 2026-11-27, the owner's "hard line
