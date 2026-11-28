@@ -608,14 +608,26 @@
                         // pool where it lands (the mist over the foot: water_spray.cpp).
                         float wfall = smoothstep(1.0, 1.8, wt_st.drop) * smoothstep(0.6, 1.6, wt_st.slope) * wt_face;
                         if (wfall > 0.0) {
-                            float vf = 5.0;
-                            float sy = wpos.y + wave_t * vf;
-                            float s1 = noise2(vec2(wt_st.lat * 4.5, sy * 0.35) + 7.0);
-                            float s2 = noise2(vec2(wt_st.lat * 13.0, sy * 0.9) + 2.0);
-                            float s3 = noise2(vec2(wt_st.lat * 31.0, sy * 2.2) + 5.0);
+                            // THE FALLING SHEET, after the reference's waterfall body (2026-11-28, decompiled -
+                            // cd-shaders survey/WATERFALL.md): an opaque, lit body of foam whose pattern runs DOWN
+                            // the face fast (there: a world-space foam texture scrolled at 30 m/s). Here the pattern
+                            // is laid in the time the water left the lip: c = t - sqrt(2 d / g) at the depth d under
+                            // the lip is the same all along one parcel's fall, so the strands start slow at the lip,
+                            // speed up as they drop (sqrt(2 g d): 6 m/s two metres down) and are drawn out longer
+                            // the lower they are - as real falling water. (It was a uniform 5 m/s scroll.)
+                            const float lip = scene.stream_pts[clamp(int(wt_st.seg), 0, 127)].z;
+                            const float dfall = max(lip - wpos.y, 0.0);
+                            const float c = wave_t - sqrt(2.0 * (dfall + 0.15) / 9.81);
+                            float s1 = noise2(vec2(wt_st.lat * 4.5, c * 2.6) + 7.0);
+                            float s2 = noise2(vec2(wt_st.lat * 13.0, c * 6.5) + 2.0);
+                            float s3 = noise2(vec2(wt_st.lat * 31.0, c * 15.0) + 5.0);
                             float st3 = s1 * 0.5 + s2 * 0.32 + s3 * 0.18;
-                            float torn = smoothstep(0.38, 0.62, st3);
-                            wt_riv_foam = max(wt_riv_foam, wfall * mix(0.35, 1.0, torn));
+                            float torn = smoothstep(0.32, 0.6, st3);
+                            // (a body of white: dark glassy strands between only near the lip, where the water has not
+                            //  yet broken up; lower it is torn to air nearly everywhere)
+                            float broken = smoothstep(0.15, 1.2, dfall);
+                            wt_riv_foam = max(wt_riv_foam, wfall * mix(mix(0.30, 0.75, broken), 1.0, torn));
+                            wt_aer = max(wt_aer, wfall * mix(0.4, 0.9, broken));           // (the air in it: opaque, pale - no looking through)
                             wnor = normalize(wnor + vec3(rv.y, 0.0, -rv.x) * ((s2 - 0.5) * 0.6 * wfall));      // (the strands ripple the sheet across)
                         }
                         float wland = wt_st.foot * smoothstep(1.0, 1.8, scene.stream_pts[max(int(wt_st.seg), 1) - 1].z - scene.stream_pts[max(int(wt_st.seg), 1)].z);
