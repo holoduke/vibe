@@ -28,10 +28,12 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/flight_model.h"
+#include "engine/airfield.h"
 #include "engine/globe.h"
 #include "engine/log.h"
 
 #include <imgui.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -414,6 +416,103 @@ void VulkanEngine::pilot_hud() {
         return;
     }
     const ImU32 G = IM_COL32(120, 255, 150, 230), Gd = IM_COL32(120, 255, 150, 140), R = IM_COL32(255, 80, 60, 240);
+    // (this frame's camera, as pilot_after left it: current_frame_view_ is the last frame's - at 175 m/s its eye
+    //  stood 3 m back, and the displays and the flight path marker came out where the HUD's frame is)
+    const glm::mat4 vp_now = current_frame_view_.proj * glm::rotate(glm::mat4(1.0f), pilot_view_roll(), glm::vec3(0.0f, 0.0f, 1.0f)) * player_.view_matrix();
+    // THE DISPLAYS in the cockpit (the three screens of make_cockpit.py - their corners in the cockpit's frame,
+    // projected): what each shows is drawn into its quad - the engine (left), the attitude (middle), a map
+    // heading up with the runway and the aircraft about (right). Only from the cockpit.
+    if (pilot_cam_ == 0) {
+        const glm::vec3 right = glm::cross(f->fwd, f->up);
+        const glm::vec3 ce = eye_at(f->pos, f->fwd, f->up);
+        const glm::mat4 M(glm::vec4(right, 0.0f), glm::vec4(f->up, 0.0f), glm::vec4(-f->fwd, 0.0f), glm::vec4(ce, 1.0f));
+        auto to_screen = [&](glm::vec3 bl, ImVec2& out) {           // (a point in Blender's axes of the cockpit model)
+            const glm::vec4 w = M * glm::vec4(bl.x, bl.z, -bl.y, 1.0f);
+            const glm::vec4 cl = vp_now * w;
+            if (cl.w < 0.05f) return false;
+            out = ImVec2((cl.x / cl.w * 0.5f + 0.5f) * disp.x, (cl.y / cl.w * 0.5f + 0.5f) * disp.y);
+            return true;
+        };
+        const glm::vec3 up_s(0.0f, std::sin(glm::radians(15.0f)), std::cos(glm::radians(15.0f)));      // (the screens lean back 15 degrees)
+        for (int si = 0; si < 3; ++si) {
+            const glm::vec3 c(-0.25f + 0.25f * float(si), 0.759f, -0.44f);
+            const float hw = 0.0775f, hh = 0.0725f;
+            ImVec2 q[4];                                             // (0,0) bottom left, (1,0), (1,1), (0,1)
+            if (!to_screen(c - glm::vec3(hw, 0, 0) - up_s * hh, q[0]) || !to_screen(c + glm::vec3(hw, 0, 0) - up_s * hh, q[1]) ||
+                !to_screen(c + glm::vec3(hw, 0, 0) + up_s * hh, q[2]) || !to_screen(c - glm::vec3(hw, 0, 0) + up_s * hh, q[3])) continue;
+            auto P = [&](float u, float v) {                         // (u right, v up, 0..1: bilinear in the quad)
+                const float a = (1 - u) * (1 - v), b = u * (1 - v), cc = u * v, d = (1 - u) * v;
+                return ImVec2(q[0].x * a + q[1].x * b + q[2].x * cc + q[3].x * d, q[0].y * a + q[1].y * b + q[2].y * cc + q[3].y * d);
+            };
+            const float px = std::max(1.0f, std::hypot(q[1].x - q[0].x, q[1].y - q[0].y) / 180.0f);       // (a line's width: the screen's size)
+            const float tsz = std::max(9.0f, 15.0f * px);
+            dl->AddQuadFilled(q[0], q[1], q[2], q[3], IM_COL32(4, 12, 10, 235));
+            const ImU32 C = IM_COL32(110, 255, 170, 235), Cd = IM_COL32(110, 255, 170, 120), Am = IM_COL32(255, 190, 60, 235);
+            auto text = [&](float u, float v, ImU32 col, const char* s) { dl->AddText(nullptr, tsz, P(u, v), col, s); };
+            char b[48];
+            if (si == 0) {
+                // ENGINE: the throttle as a bar, the afterburner, the gear's three lights, g, the speed
+                text(0.06f, 0.95f, Cd, "ENG");
+                const float th = f->fc.throttle;
+                dl->AddQuad(P(0.10f, 0.12f), P(0.26f, 0.12f), P(0.26f, 0.78f), P(0.10f, 0.78f), Cd, px);
+                dl->AddQuadFilled(P(0.11f, 0.13f), P(0.25f, 0.13f), P(0.25f, 0.13f + 0.64f * th), P(0.11f, 0.13f + 0.64f * th), f->fc.afterburner ? Am : C);
+                std::snprintf(b, sizeof(b), "%3.0f%%", th * 100.0f); text(0.06f, 0.10f, C, b);
+                if (f->fc.afterburner) text(0.36f, 0.78f, Am, "A/B");
+                for (int g = 0; g < 3; ++g) {
+                    const float u = 0.42f + 0.16f * float(g), v = g == 0 ? 0.52f : 0.40f;
+                    const ImU32 gc = f->fc.gear_down ? (f->gear_up < 0.05f ? C : Am) : Cd;
+                    dl->AddCircleFilled(P(u, v), 6.0f * px, gc);
+                }
+                text(0.40f, 0.30f, Cd, "GEAR");
+                std::snprintf(b, sizeof(b), "G %.1f", f->fm.g_load); text(0.38f, 0.17f, C, b);
+            } else if (si == 1) {
+                // ATTITUDE: the horizon (sky over ground) turned by the bank, moved by the pitch; the aircraft symbol
+                const float pitch = std::asin(glm::clamp(f->fm.fwd.y, -1.0f, 1.0f)), roll = flight::bank_angle(f->fm);
+                const float cr = std::cos(roll), sr = std::sin(roll);
+                const float off = glm::clamp(pitch / glm::radians(40.0f), -0.9f, 0.9f) * 0.5f;     // (40 degrees: from the middle to the edge)
+                auto H = [&](float x, float y) {                     // (a point in the horizon's frame -> the screen's 0..1)
+                    return P(glm::clamp(0.5f + x * cr - y * sr, 0.02f, 0.98f), glm::clamp(0.5f + x * sr + y * cr, 0.02f, 0.98f));
+                };
+                const ImVec2 g0 = H(-1.2f, -off), g1 = H(1.2f, -off), g2 = H(1.2f, -off - 1.5f), g3 = H(-1.2f, -off - 1.5f);
+                dl->AddQuadFilled(g0, g1, g2, g3, IM_COL32(70, 45, 20, 230));      // (the ground, under the horizon line)
+                dl->AddLine(g0, g1, IM_COL32(255, 255, 255, 230), 1.5f * px);
+                for (int dg = -20; dg <= 20; dg += 10) {
+                    if (dg == 0) continue;
+                    const float y = -off + float(dg) / 40.0f * 0.5f;
+                    dl->AddLine(H(-0.10f, y), H(0.10f, y), Cd, px);
+                }
+                dl->AddLine(P(0.32f, 0.5f), P(0.45f, 0.5f), Am, 2.0f * px);
+                dl->AddLine(P(0.55f, 0.5f), P(0.68f, 0.5f), Am, 2.0f * px);
+                dl->AddCircleFilled(P(0.5f, 0.5f), 3.0f * px, Am);
+                const float hdg = std::fmod(glm::degrees(std::atan2(f->fm.fwd.x, -f->fm.fwd.z)) + 360.0f, 360.0f);
+                std::snprintf(b, sizeof(b), "%03.0f", hdg); text(0.42f, 0.95f, C, b);
+                std::snprintf(b, sizeof(b), "%.0f", glm::length(f->fm.vel) * 1.944f); text(0.04f, 0.55f, C, b);    // (knots)
+                std::snprintf(b, sizeof(b), "%.0f", f->fm.pos.y * 3.281f); text(0.74f, 0.55f, C, b);              // (feet)
+            } else {
+                // MAP, heading up, 4 km across: the runway, the other aircraft, this one in the middle
+                text(0.05f, 0.95f, Cd, "MAP 4KM");
+                const glm::vec2 me(f->fm.pos.x, f->fm.pos.z);
+                const glm::vec2 fw = glm::normalize(glm::vec2(f->fm.fwd.x, f->fm.fwd.z) + glm::vec2(1e-5f, 0.0f));
+                const glm::vec2 rt(-fw.y, fw.x);
+                auto Mp = [&](glm::vec2 w, ImVec2& o) {
+                    const glm::vec2 d = w - me;
+                    const float u = 0.5f + glm::dot(d, -rt) / 4000.0f, v = 0.5f + glm::dot(d, fw) / 4000.0f;
+                    if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) return false;
+                    o = P(u, v); return true;
+                };
+                ImVec2 a, bb;
+                if (Mp(glm::vec2(airfield::kRwyX0, airfield::kRwyZ), a) | Mp(glm::vec2(airfield::kRwyX1, airfield::kRwyZ), bb))
+                    dl->AddLine(a, bb, IM_COL32(220, 220, 220, 220), 3.0f * px);
+                if (spacejet_)
+                    for (const auto& o : spacejet_->flights) {
+                        if (&o == f || o.dead) continue;
+                        ImVec2 p;
+                        if (Mp(glm::vec2(o.pos.x, o.pos.z), p)) dl->AddCircleFilled(p, 3.5f * px, o.flyable ? C : IM_COL32(255, 90, 70, 235));
+                    }
+                dl->AddTriangleFilled(P(0.5f, 0.55f), P(0.47f, 0.46f), P(0.53f, 0.46f), Am);
+            }
+        }
+    }
     const float cx = 0.5f * disp.x, cy = 0.5f * disp.y;
     const flight::State& s = f->fm;
     const float spd = glm::length(s.vel);
@@ -426,6 +525,9 @@ void VulkanEngine::pilot_hud() {
     const float ppr = disp.y / fov_y;
     const float cr = std::cos(-roll), sr = std::sin(-roll);
     auto rot = [&](float x, float y) { return ImVec2(cx + x * cr - y * sr, cy + x * sr + y * cr); };
+    // (from the cockpit the symbols stay above the glare shield, as a real head-up display's: not over the panel)
+    const bool clip_hud = pilot_cam_ == 0;
+    if (clip_hud) dl->PushClipRect(ImVec2(0.0f, 0.0f), ImVec2(disp.x, disp.y * 0.6f), true);
     for (int deg = -30; deg <= 30; deg += 10) {
         const float y = (pitch - glm::radians(float(deg))) * ppr;
         if (std::abs(y) > disp.y * 0.38f) continue;
@@ -440,7 +542,7 @@ void VulkanEngine::pilot_hud() {
     dl->AddLine(ImVec2(cx, cy), ImVec2(cx + 10 * k, cy + 8 * k), G, 2.0f * k);
     dl->AddLine(ImVec2(cx + 10 * k, cy + 8 * k), ImVec2(cx + 22 * k, cy), G, 2.0f * k);
     if (spd > 5.0f) {
-        const glm::vec4 cl = current_frame_view_.vp * glm::vec4(player_.eye_position() + s.vel / spd * 500.0f, 1.0f);
+        const glm::vec4 cl = vp_now * glm::vec4(player_.eye_position() + s.vel / spd * 500.0f, 1.0f);
         if (cl.w > 0.1f) {
             const ImVec2 p((cl.x / cl.w * 0.5f + 0.5f) * disp.x, (cl.y / cl.w * 0.5f + 0.5f) * disp.y);
             dl->AddCircle(p, 8.0f * k, G, 16, 2.0f * k);
@@ -449,6 +551,7 @@ void VulkanEngine::pilot_hud() {
             dl->AddLine(ImVec2(p.x, p.y - 8 * k), ImVec2(p.x, p.y - 16 * k), G, 2.0f * k);
         }
     }
+    if (clip_hud) dl->PopClipRect();
     // the tapes: speed left, height right, heading top
     char b[64];
     const float fs = 24.0f * k;
@@ -461,12 +564,12 @@ void VulkanEngine::pilot_hud() {
     std::snprintf(b, sizeof(b), "%03.0f", hdg);
     dl->AddText(nullptr, fs, ImVec2(cx - 18 * k, cy - 300 * k), G, b);
     std::snprintf(b, sizeof(b), "THR %3.0f%%%s", f->fc.throttle * 100.0f, f->fc.afterburner ? "  AB" : "");
-    dl->AddText(nullptr, 20.0f * k, ImVec2(cx - 340 * k, cy + 200 * k), G, b);
+    dl->AddText(nullptr, 20.0f * k, ImVec2(cx - 340 * k, cy + 118 * k), G, b);
     std::snprintf(b, sizeof(b), "G %.1f", s.g_load);
-    dl->AddText(nullptr, 20.0f * k, ImVec2(cx - 340 * k, cy + 226 * k), G, b);
-    dl->AddText(nullptr, 20.0f * k, ImVec2(cx + 250 * k, cy + 200 * k), f->fc.gear_down ? G : Gd, f->fc.gear_down ? "GEAR DOWN" : "GEAR UP");
+    dl->AddText(nullptr, 20.0f * k, ImVec2(cx - 340 * k, cy + 142 * k), G, b);
+    dl->AddText(nullptr, 20.0f * k, ImVec2(cx + 250 * k, cy + 118 * k), f->fc.gear_down ? G : Gd, f->fc.gear_down ? "GEAR DOWN" : "GEAR UP");
     std::snprintf(b, sizeof(b), "RA %4.0f", agl);
-    dl->AddText(nullptr, 20.0f * k, ImVec2(cx + 250 * k, cy + 226 * k), Gd, b);
+    dl->AddText(nullptr, 20.0f * k, ImVec2(cx + 250 * k, cy + 142 * k), Gd, b);
     // warnings
     if (!s.on_ground && flight::angle_of_attack(s) > 0.9f * flight::Airframe{}.alpha_stall)
         dl->AddText(nullptr, 34.0f * k, ImVec2(cx - 52 * k, cy + 90 * k), R, "STALL");
