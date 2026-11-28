@@ -66,7 +66,7 @@ static float seg_slope(const Course& c, int j) {
 float depth_pt(const Course& c, int k) {
     const int n = int(c.pts.size());
     const float sheet = sstep(0.06f, 0.12f, (std::max)(seg_slope(c, k - 1), seg_slope(c, k)));
-    return glm::mix(glm::mix(c.depth0, c.depth1, float(k) / float((std::max)(n - 1, 1))), 0.22f, sheet);
+    return glm::mix(glm::mix(c.depth0, c.depth1, float(k) / float((std::max)(n - 1, 1))), 0.38f, sheet);
 }
 
 static At seg_at(const Course& c, glm::vec2 wp, int bk, float bu, float best);
@@ -318,7 +318,7 @@ void build_stream(float wl0, const std::function<float(float, float)>& ground_fn
             // (2026-11-26: 1.5 x wider along its whole course, the owner's "a little wider" - it was
             //  4 - 5 m across at the rapid; everything else - the carve, the reach, the boulders, the
             //  solver's bed, the grass's clearance - follows the half widths)
-            HW[size_t(i)] = glm::mix(1.35f, 3.9f, f) * (0.75f + 0.5f * n1(float(i) * 0.43f + 11.0f));
+            HW[size_t(i)] = 1.2f * glm::mix(1.35f, 3.9f, f) * (0.75f + 0.5f * n1(float(i) * 0.43f + 11.0f));
             const float hw = HW[size_t(i)];
             const glm::vec2 d = glm::normalize(P[(std::min)(i + 1, n - 1)] - P[(std::max)(i - 1, 0)]), nrm(-d.y, d.x);
             float gmin = 1e9f;

@@ -43,7 +43,7 @@ float wc_seg_slope(int j, int n) {
 }
 float wc_depth_pt(int k, int n) {
     float sheet = smoothstep(0.06, 0.12, max(wc_seg_slope(k - 1, n), wc_seg_slope(k, n)));
-    return mix(mix(scene.stream_info.y, scene.stream_info.z, float(k) / float(max(n - 1, 1))), 0.22, sheet);
+    return mix(mix(scene.stream_info.y, scene.stream_info.z, float(k) / float(max(n - 1, 1))), 0.38, sheet);
 }
 
 // The surface along segment k at u for the point wp (the lip of a step wanders with wp's distance across)

@@ -251,6 +251,7 @@ void VulkanEngine::rockf_poll() {
             }
     if (changed) {
         R.draw.clear(); R.tris = 0;
+        uint64_t traced_sig = 1469598103934665603ull;         // (what the ray-tracing structure holds of them: the traced ones and their levels)
         for (size_t i = 0; i < I.size(); ++i) {
             if (R.level[i] < 0) continue;
             const rockf::Inst& in = I[i];
@@ -262,6 +263,7 @@ void VulkanEngine::rockf_poll() {
             g.bmin = in.lo; g.bmax = in.hi;
             g.rock_piece = in.piece;
             if (i < R.traced.size() && !R.traced[i]) g.blas_addr = 0;
+            else traced_sig = (traced_sig ^ (uint64_t(i) * 8u + uint64_t(R.level[i]) + 1u)) * 1099511628211ull;
             if (in.look == 1) { g.tex_normal = -10; g.ssdm = 0.10f; }       // (chalk: its blocks stand out a hand's width - rock_form.glsl rf_chalk_h)
             // (each formation a shade of its own: warmer or cooler, lighter or darker by a few percent)
             const uint32_t h = uint32_t(i) * 2654435761u;
@@ -271,7 +273,11 @@ void VulkanEngine::rockf_poll() {
             R.draw.push_back(g);
             R.tris += L.tris;
         }
-        ++hw_gen_;                                             // (the ray-tracing structure takes the new list)
+        // (the ray-tracing structure is rebuilt only when what it holds of them changed - a far
+        //  formation changing its level, drawn but not traced, rebuilt the whole TLAS nearly every
+        //  frame while flying)
+        static uint64_t last_traced_sig = 0;
+        if (traced_sig != last_traced_sig) { last_traced_sig = traced_sig; ++hw_gen_; }
         static const bool verbose = std::getenv("VIBE_LOG_ROCKS") != nullptr;
         if (verbose) log::infof("[rocks] drawn: %zu formations, %u triangles", R.draw.size(), R.tris);
     }

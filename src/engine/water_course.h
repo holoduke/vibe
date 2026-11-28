@@ -23,7 +23,7 @@ constexpr float kBoxPad = 40.0f;        // m round each box: as far as the carve
 struct Course {
     std::vector<glm::vec4> pts;         // x, z, water surface, half width of the channel
     std::vector<glm::vec4> box;         // per kSegsPerBox segments: min x, min z, max x, max z (padded)
-    float depth0 = 0.45f, depth1 = 1.3f;   // the channel's depth under the surface, spring .. mouth
+    float depth0 = 0.75f, depth1 = 1.8f;   // the channel's depth under the surface, spring .. mouth (2026-11-28: was 0.45 .. 1.3 - the owner: "a bit deeper, more water streaming through")
     bool  ok = false;
 };
 
