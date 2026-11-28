@@ -265,6 +265,7 @@
         float wt_obs_hole = 0.0;        // ... and the dark hole in the lee of each
         float wt_riv_B = 0.0;           // fast / narrow water: whiter foam and milky water (the reference game's B term)
         float wt_aer = 0.0;             // air churned into the body (tumbling water at a rapid / steep sheet): whiter, opaque
+        float wt_fall_k = 0.0;          // a waterfall's body and the boil at its foot: SOLID froth (no lace holes, no mirror)
         float wt_riv_k = 0.0;           // how much of this is the river's or the stream's running water
         float wt_riv_along = -1.0;      // metres down the river's course (its murk; -1: not the river)
         vec2  wt_riv_flow = vec2(0.0);  // the current here (m/s)
@@ -628,14 +629,52 @@
                             float broken = smoothstep(0.15, 1.2, dfall);
                             wt_riv_foam = max(wt_riv_foam, wfall * mix(mix(0.30, 0.75, broken), 1.0, torn));
                             wt_aer = max(wt_aer, wfall * mix(0.4, 0.9, broken));           // (the air in it: opaque, pale - no looking through)
+                            // (2026-11-28: the body was still laced - bubble walls with holes - and mixed at 75-95 %,
+                            //  so the trees behind the eye showed in it as a mirror. The reference's body is opaque.)
+                            wt_fall_k = max(wt_fall_k, wfall * mix(mix(0.55, 0.92, broken), 1.0, torn));
                             wnor = normalize(wnor + vec3(rv.y, 0.0, -rv.x) * ((s2 - 0.5) * 0.6 * wfall));      // (the strands ripple the sheet across)
                         }
                         float wland = wt_st.foot * smoothstep(1.0, 1.8, scene.stream_pts[max(int(wt_st.seg), 1) - 1].z - scene.stream_pts[max(int(wt_st.seg), 1)].z);
-                        if (wland > 0.0) wt_riv_foam = max(wt_riv_foam, wland * mix(0.7, 1.0, smoothstep(0.3, 0.7, T * 0.5 + strands * 0.5)));
+                        if (wland > 0.0) {
+                            float wl_pat = smoothstep(0.3, 0.7, T * 0.5 + strands * 0.5);
+                            wt_riv_foam = max(wt_riv_foam, wland * mix(0.7, 1.0, wl_pat));
+                            // (the boil right under the curtain: solid white where the sheet plunges, breaking
+                            //  up into the laced foam further out - the reflection of the fall in the pool's
+                            //  ripples drew a row of white teeth there)
+                            wt_fall_k = max(wt_fall_k, smoothstep(0.35, 0.85, wland) * mix(0.75, 1.0, wl_pat));
+                        }
+                        // THE PLUNGE LINE (2026-11-28): the foot term starts from nothing at the step's point (it is
+                        // measured from there), and the sheet lands right there - so the junction of face and pool
+                        // was bare water, and the face's ragged foot drew a row of teeth over it. Round each fall's
+                        // foot point (the segment's own end or start), at the pool's level: a solid boil, ~1 m + half
+                        // the drop down the flow, a little up it (under the sheet), across the fall's width.
+                        {
+                            int kq = int(wt_st.seg);
+                            for (int j = 0; j < 2; ++j) {
+                                int kk = clamp(kq + j, 1, int(scene.stream_info.x + 0.5) - 1);
+                                vec4 F = scene.stream_pts[kk];
+                                float dr = scene.stream_pts[kk - 1].z - F.z;
+                                if (F.w >= 0.0 || dr < 1.0) continue;
+                                vec2  e = wpos.xz - F.xy;
+                                vec2  fd = normalize(F.xy - scene.stream_pts[kk - 1].xy);
+                                float al = dot(e, fd), ac = dot(e, vec2(-fd.y, fd.x));
+                                float Rd = 1.0 + 0.5 * dr;
+                                float bl = (al > 0.0 ? exp(-al * al / (Rd * Rd)) : exp(-al * al / 1.2))
+                                         * (1.0 - smoothstep(0.8, 1.15, abs(ac) / max(abs(F.w), 0.3)))
+                                         * (1.0 - smoothstep(0.25, 0.6, wpos.y - F.z));      // (the pool's level, not the face)
+                                bl *= smoothstep(1.0, 1.8, dr);
+                                if (bl < 0.01) continue;
+                                float bp = smoothstep(0.2, 0.65, T * 0.5 + strands * 0.6);
+                                wt_riv_foam = max(wt_riv_foam, bl);
+                                wt_fall_k = max(wt_fall_k, smoothstep(0.25, 0.8, bl) * mix(0.8, 1.0, bp));
+                                wt_aer = max(wt_aer, bl);
+                                churn_foot = max(churn_foot, bl);
+                            }
+                        }
                         // (it tumbles where a tongue pours over the lip and in the jump at the foot)
                         // (wt_st.foot is already scaled by the height of the step above it)
                         churn = max(fall * mix(0.35, 1.0, tongue), wt_st.foot * mix(0.6, 1.0, tongue));
-                        churn_foot = wt_st.foot;
+                        churn_foot = max(churn_foot, wt_st.foot);
                         // A STEEP SHEET (the water following its bed down steep ground: water_course.cpp):
                         // white water that grows with the slope and the speed, broken by the streak
                         // pattern, and STANDING WAVES - short crests across the flow that stay where they
@@ -1022,6 +1061,7 @@
 #else
         float fres = min(0.88, F0 + (1.0 - F0) * fv5);
 #endif
+        fres *= 1.0 - 0.85 * clamp(wt_fall_k, 0.0, 1.0);      // (froth is rough: a fall's body mirrors nothing)
 
         vec3 refl = reflect(rd, wnor);
         // A facet turned away from the eye mirrors a ray that goes DOWN: it meets the water again a
@@ -2237,7 +2277,7 @@
             float cn = noise2(wpos.xz * 6.0 - wt_riv_flow * (2.0 * mod(wave_t, 120.0))) * 0.6 + noise2(wpos.xz * 15.0 + 7.0) * 0.4;
             wt_obs_foam = max(wt_obs_foam, cr * smoothstep(0.35, 0.65, cn) * mix(0.45, 0.9, smoothstep(0.5, 2.5, wt_riv_speed)));
         }
-        if ((wt_riv_k > 0.001 && (wt_rB > 0.001 || wt_obs_foam > 0.01)) || wt_sw_white > 0.001) {
+        if ((wt_riv_k > 0.001 && (wt_rB > 0.001 || wt_obs_foam > 0.01)) || wt_sw_white > 0.001 || wt_fall_k > 0.001) {
             float white = clamp(max(wt_obs_foam, wt_riv_k > 0.001 ? wt_riv_foam * mix(0.8, 1.0, wt_sk) * wt_rB : 0.0), 0.0, 1.0);
             // (the amount through the foam lace: bubble walls and open water, not smooth opaque
             //  blobs - terrain_rm_water.glsl wt_foam_lace. The solver's white is already laced by its
@@ -2251,6 +2291,7 @@
                 white = wt_foam_lace(wpos.xz, lfl, white, wave_t, max(t_water, 0.05) * 2.0 * scene.viewport.w);
             }
             white = max(white, wt_sw_white);        // (the shallow-water solver's foam, its particles in it)
+            white = max(white, wt_fall_k);          // (a fall's body and foot: solid, past the lace)
             wt_dbg_white = white;
 #ifdef VIBE_WATER
             foam_amt = max(foam_amt, white);
@@ -2269,7 +2310,7 @@
                          (scene.sun_color.rgb * scene.sun_color.a * (fNL * 0.85 + 0.10 * max(sunDirW.y, 0.0)) * (0.25 + 0.75 * water_lit) * 0.62 +
                           scene.sky_color.rgb * 0.45 * (0.65 + 0.35 * clamp(fn.y, 0.0, 1.0)));
             froth *= mix(1.0, mix(0.78, 1.06, wt_sw_T), clamp(wt_sw_white * 2.0, 0.0, 1.0));      // (bubble walls lighter, the gaps a little grey: a thick sheet keeps its texture)
-            col_w = mix(col_w, froth, white * mix(0.75, 0.95, fthick));
+            col_w = mix(col_w, froth, white * mix(mix(0.75, 0.95, fthick), 1.0, clamp(wt_fall_k, 0.0, 1.0)));
         }
         col_w *= 1.0 - 0.35 * wt_obs_hole;      // (the hole behind a rock: the water drops into it, dark)
         // Churned, aerated patch where something just hit the water.

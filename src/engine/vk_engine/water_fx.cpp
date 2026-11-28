@@ -413,6 +413,15 @@ float pier_current(size_t i) {
     if (A.on) {
         const float sl = std::max(A.sslope, A.drop > 0.01f ? A.slope : 0.0f);
         U = std::min(0.75f + 3.0f * sl / std::sqrt(1.0f + sl * sl), 4.5f);
+        // (2026-11-28: a stone in the POOL under a fall - in the face's segment below its lip, or in the boil at
+        //  its foot - took the face's slope for its current (4 - 4.5 m/s, a velocity head of a metre): its
+        //  pillow and the squeeze beside it stood up as a peak of water nearly a metre tall in front of the
+        //  sheet. The jet dives under there; the pool's surface moves at a pool's pace.)
+        const int k = int(A.seg);
+        const wc::Course& st = wc::stream(g_pier_wl);
+        if (A.drop > 0.5f && k >= 0 && size_t(k + 1) < st.pts.size() && A.surf < st.pts[size_t(k + 1)].z + 0.35f * A.drop)
+            U = std::min(U, 1.4f);
+        if (A.foot > 0.15f) U = std::min(U, glm::mix(U, 1.4f, glm::smoothstep(0.15f, 0.5f, A.foot)));
     }
     g_pier_u[i] = U;
     return U;
@@ -534,7 +543,15 @@ float stream_relief(glm::vec2 p, const wc::At& A) {
         gr = std::min(gr, std::max(hwb + A.fy, 0.05f));
         const float g = gl + gr;
         const float sq = 1.0f - glm::smoothstep(0.35f, 0.75f, g / std::max(2.0f * hwb, 0.1f));
-        h += 0.6f * (U * U / 19.62f) * sq * std::pow(std::sin(3.1416f * std::clamp(gl / g, 0.0f, 1.0f)), 0.7f);
+        // (in a fall's pool - below its lip in the face's segment, or in the boil - a pool's pace: water_relief.glsl)
+        float hvp = U * U / 19.62f;
+        {
+            const int k = int(A.seg);
+            const wc::Course& st = wc::stream(g_pier_wl);
+            if (A.drop > 0.5f && k >= 0 && size_t(k + 1) < st.pts.size() && A.surf < st.pts[size_t(k + 1)].z + 0.35f * A.drop) hvp = std::min(hvp, 0.1f);
+            hvp = glm::mix(hvp, std::min(hvp, 0.1f), glm::smoothstep(0.15f, 0.5f, A.foot));
+        }
+        h += 0.6f * hvp * sq * std::pow(std::sin(3.1416f * std::clamp(gl / g, 0.0f, 1.0f)), 0.7f);
     }
     // (2026-11-27: the hydraulic jump at a step's foot - the water stands up in a hump where the fall's jet
     //  meets the pool: water_relief.glsl, the same)

@@ -39,7 +39,19 @@ float n1(float x) {
 // above it - the pool -, the drop over fl metres at the lower end, the lip not straight: it lies
 // up to 0.9 m further up or down from place to place across the stream (n1 of `lat`). Else a
 // run: the surface falls evenly.
-float seg_surface(const Course& c, int k, float u, float L, float lat, float& slope) {
+// How far along a step's segment k the point wp is, measured to the plane through its foot joint along the
+// joint's bisector (water_course.glsl wc_fall_x, keep in step: a point beside the pool on a bend's outer side
+// projected onto the face's segment ahead of its lip, and the seam's blend raised the pool into peaks).
+float fall_x(const Course& c, int k, glm::vec2 wp, float u, float L) {
+    if (size_t(k) + 2 >= c.pts.size()) return u * L;
+    const glm::vec2 P1(c.pts[size_t(k) + 1].x, c.pts[size_t(k) + 1].y);
+    const glm::vec2 da = glm::normalize(P1 - glm::vec2(c.pts[size_t(k)].x, c.pts[size_t(k)].y) + glm::vec2(1e-6f, 0.0f));
+    const glm::vec2 db = glm::normalize(glm::vec2(c.pts[size_t(k) + 2].x, c.pts[size_t(k) + 2].y) - P1 + glm::vec2(1e-6f, 0.0f));
+    const glm::vec2 bis = glm::normalize(da + db + glm::vec2(1e-5f, 0.0f));
+    return std::clamp(L + glm::dot(wp - P1, bis) / (std::max)(glm::dot(bis, da), 0.5f), 0.0f, L);
+}
+
+float seg_surface(const Course& c, int k, float u, float L, float lat, float& slope, const glm::vec2* wp = nullptr) {
     const float s0 = c.pts[size_t(k)].z, s1 = c.pts[size_t(k) + 1].z, drop = s0 - s1;
     if (c.pts[size_t(k) + 1].w < 0.0f && drop > 0.05f) {
         // (a real fall - over 1.2 m - drops nearly sheer: its face 0.35 x its height, 0.6 - 1.3 m.
@@ -53,7 +65,7 @@ float seg_surface(const Course& c, int k, float u, float L, float lat, float& sl
         const float x = std::clamp(lat / (std::max)(std::abs(c.pts[size_t(k) + 1].w), 0.5f), -1.0f, 1.0f);
         const float hs = (std::min)(0.25f * L, 0.5f + 0.3f * drop) * (1.0f - x * x);
         const float a = std::clamp(L - fl - 0.9f + shift - hs, 0.5f, (std::max)(L - fl - 0.02f, 0.5f));
-        const float t = std::clamp((u * L - a) / fl, 0.0f, 1.0f);
+        const float t = std::clamp(((wp ? fall_x(c, k, *wp, u, L) : u * L) - a) / fl, 0.0f, 1.0f);
         if (drop > 1.2f) {
             slope = drop * (3.2f * t - 1.8f * t * t) / fl;
             return s0 - drop * t * t * (1.6f - 0.6f * t);
@@ -125,7 +137,7 @@ At at(const Course& c, glm::vec2 wp) {
         const float L2 = glm::distance(a2, b2);
         const glm::vec2 d2v = (b2 - a2) / (std::max)(L2, 1e-4f);
         float sl2 = 0.0f;
-        const float s2 = seg_surface(c, bk2, bu2, L2, glm::dot(wp - a2, glm::vec2(-d2v.y, d2v.x)), sl2);
+        const float s2 = seg_surface(c, bk2, bu2, L2, glm::dot(wp - a2, glm::vec2(-d2v.y, d2v.x)), sl2, &wp);
         if (bkey2 - bkey < 1.2f) {
             const float w2 = 0.5f - 0.5f * sstep(0.0f, 1.2f, bkey2 - bkey);      // (smoothstep: no kink in the slope at the blend's ends - water_course.glsl)
             r.surf = glm::mix(r.surf, s2, w2);
@@ -148,7 +160,7 @@ At at(const Course& c, glm::vec2 wp) {
             const glm::vec2 dov = (bo - ao) / (std::max)(Lo, 1e-4f);
             float slo = 0.0f;
             r.seam = keyo - bkey;
-            r.surf2 = seg_surface(c, ko, uo, Lo, glm::dot(wp - ao, glm::vec2(-dov.y, dov.x)), slo);
+            r.surf2 = seg_surface(c, ko, uo, Lo, glm::dot(wp - ao, glm::vec2(-dov.y, dov.x)), slo, &wp);
         }
     }
     // the way it flows, smooth across the joint nearer the point (water_course.glsl WcAt.fdir, the same rule)
@@ -184,7 +196,7 @@ static At seg_at(const Course& c, glm::vec2 wp, int bk, float bu, float best) {
     const glm::vec2 dirv = (b - a) / (std::max)(L, 1e-4f);
     r.lat = glm::dot(wp - a, glm::vec2(-dirv.y, dirv.x));
     r.seg = float(bk) + bu;
-    r.surf = seg_surface(c, bk, bu, L, r.lat, r.slope);
+    r.surf = seg_surface(c, bk, bu, L, r.lat, r.slope, &wp);
     {
         const float drop = c.pts[size_t(bk)].z - c.pts[size_t(bk) + 1].z;
         r.drop = (c.pts[size_t(bk) + 1].w < 0.0f && drop > 0.05f) ? drop : 0.0f;
@@ -506,7 +518,7 @@ bool point_along(const Course& c, float along, float side, glm::vec2& p, float& 
             const glm::vec2 d = (b - a) / (std::max)(L, 1e-3f);
             p = glm::mix(a, b, u) + glm::vec2(-d.y, d.x) * side;
             float sl = 0.0f;
-            surf = seg_surface(c, int(k), u, L, side, sl);
+            surf = seg_surface(c, int(k), u, L, side, sl, &p);
             return true;
         }
         cum += L;

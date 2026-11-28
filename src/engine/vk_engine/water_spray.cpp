@@ -339,7 +339,7 @@ void VulkanEngine::water_spray_fx(std::vector<Vertex>& drops, std::vector<Vertex
 void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) {
     static const bool off = std::getenv("VIBE_NO_CURTAIN") != nullptr;
     if (off || !globe::current().home) return;
-    struct Curtain { glm::vec2 mid; std::vector<Vertex> v; };
+    struct Curtain { glm::vec2 mid; std::vector<Vertex> v; std::vector<glm::vec3> foot; float drop = 0.0f; };
     static std::vector<Curtain> cur;
     static float made_wl = -1e9f;
     const wc::Course& st = wc::stream(rt_.water_level);
@@ -356,7 +356,7 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
             const float L = std::max(glm::distance(a, b), 0.1f);
             const glm::vec2 dir = (b - a) / L, side(-dir.y, dir.x);
             const float hw = std::abs(B.w) * 0.9f;
-            Curtain C; C.mid = b;
+            Curtain C; C.mid = b; C.drop = drop;
             std::vector<glm::vec3> col[NC];
             for (int ci = 0; ci < NC; ++ci) {
                 const float lat = (float(ci) / float(NC - 1) * 2.0f - 1.0f) * hw;
@@ -378,6 +378,8 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
                     col[ci].push_back(q + glm::vec3(dir.x, 0.0f, dir.y) * 0.15f);
                 }
             }
+            for (int ci = 0; ci < NC; ++ci)
+                if (col[ci].size() == size_t(NR)) C.foot.push_back(col[ci][size_t(NR - 1)]);
             for (int ci = 0; ci + 1 < NC; ++ci) {
                 if (col[ci].size() != size_t(NR) || col[ci + 1].size() != size_t(NR)) continue;
                 for (int r = 0; r + 1 < NR; ++r) {
@@ -394,8 +396,47 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
         }
         log::infof("[spray] waterfall curtains: %zu", cur.size());
     }
-    for (const Curtain& C : cur)
-        if (glm::distance(C.mid, glm::vec2(eye.x, eye.z)) < 160.0f) out.insert(out.end(), C.v.begin(), C.v.end());
+    // THE SPLASH where the curtain meets the pool (the reference: splash sheets at the foot of its falls): crowns
+    // of white water thrown up along the foot line, each a soft sheet turned to the eye that bursts up and
+    // falls back in under a second. Stateless - slot s along the foot runs its own cycle (period and phase
+    // from a hash), and each cycle lands at its own place - so nothing is ticked or stored. Drawn by kind 14
+    // with tint = (age 0..1, seed, 2), uv = (-1..1 across, 0..1 up).
+    auto hsh = [](uint32_t x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return float(x >> 8) * (1.0f / 16777216.0f); };
+    const float now = float(std::fmod(double(anim_time_), 3600.0));
+    for (size_t ci = 0; ci < cur.size(); ++ci) {
+        const Curtain& C = cur[ci];
+        if (glm::distance(C.mid, glm::vec2(eye.x, eye.z)) >= 160.0f) continue;
+        out.insert(out.end(), C.v.begin(), C.v.end());
+        if (C.foot.size() < 2 || glm::distance(C.mid, glm::vec2(eye.x, eye.z)) > 70.0f) continue;
+        const float hgt = 0.55f * std::sqrt(std::min(C.drop, 4.0f));
+        const int ns = int(C.foot.size() - 1) * 3;
+        for (int s = 0; s < ns; ++s) {
+            const uint32_t key = uint32_t(ci) * 7919u + uint32_t(s) * 104729u;
+            const float per = 0.65f + 0.45f * hsh(key);
+            const float ph = now / per + hsh(key + 1u);
+            const float age = ph - std::floor(ph);
+            const uint32_t cyc = uint32_t(int64_t(std::floor(ph)) & 0xFFFFF);
+            const float f = (float(s) + hsh(key ^ (cyc * 2654435761u))) / float(ns) * float(C.foot.size() - 1);
+            const size_t i0 = std::min(size_t(f), C.foot.size() - 2);
+            glm::vec3 p = glm::mix(C.foot[i0], C.foot[i0 + 1], f - float(i0));
+            const glm::vec3 acr = C.foot[i0 + 1] - C.foot[i0];
+            const glm::vec3 dn = glm::normalize(glm::vec3(acr.z, 0.0f, -acr.x) + glm::vec3(1e-5f));
+            // (out into the pool a little, either side of the sheet's line; down to the surface)
+            const float off = (hsh(key ^ (cyc * 40503u)) - 0.3f) * 0.6f;
+            p += dn * off; p.y -= 0.06f;
+            const float w = (0.35f + 0.35f * hsh(key ^ (cyc * 9176u))) * (0.8f + 0.2f * hgt);
+            const float h = hgt * (0.6f + 0.6f * hsh(key ^ (cyc * 31337u)));
+            glm::vec3 rgt = glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), eye - p);
+            rgt.y = 0.0f;
+            const float rl = glm::length(rgt);
+            rgt = rl > 1e-4f ? rgt / rl : glm::vec3(1.0f, 0.0f, 0.0f);
+            const glm::vec3 R = rgt * w, U(0.0f, h, 0.0f);
+            const glm::vec3 tint(age, hsh(key ^ cyc) * 50.0f, 2.0f);
+            const Vertex q0{ p - R, tint, { -1.0f, 0.0f } }, q1{ p + R, tint, { 1.0f, 0.0f } };
+            const Vertex q2{ p + R + U, tint, { 1.0f, 1.0f } }, q3{ p - R + U, tint, { -1.0f, 1.0f } };
+            out.insert(out.end(), { q0, q1, q2, q0, q2, q3 });
+        }
+    }
 }
 
 }  // namespace vibe

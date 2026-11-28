@@ -38,6 +38,15 @@ float wr_relief(vec2 p, WcAt A, bool with_solver) {
     float gl = 1e9, gr = 1e9;      // the free water to the left and right of p between stones standing out
     int n = int(scene.water_swell.w + 0.5);
     float hv_p = hv;                   // (the current here: for the squeeze below)
+    // (2026-11-28: in a fall's POOL - below its lip in the face's segment, or in the boil at its foot - the face's
+    //  slope is not the current: the jet dives under and the surface moves at a pool's pace. With the face's
+    //  4.5 m/s the squeeze beside a stone stood up as a peak of water in front of the sheet. CPU twin the same;
+    //  the stones' own currents likewise - water_fx.cpp pier_current.)
+    {
+        int kf = int(A.seg);
+        if (A.drop > 0.5 && kf >= 0 && kf + 1 < int(scene.stream_info.x + 0.5) && A.surf < scene.stream_pts[kf + 1].z + 0.35 * A.drop) hv_p = min(hv_p, 0.1);
+        hv_p = mix(hv_p, min(hv_p, 0.1), smoothstep(0.15, 0.5, A.foot));
+    }
     for (int i = 0; i < n; ++i) {
         vec4 P = scene.river_piers[i];
         vec2 d = p - P.xy;

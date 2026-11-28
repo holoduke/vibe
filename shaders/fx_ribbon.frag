@@ -113,6 +113,30 @@ void main() {
         float core = exp(-r2 * 12.0);
         vec3  c = vTint * body + mix(vTint, vec3(length(vTint)) * vec3(1.0, 0.94, 0.86), 0.5) * core * 0.6;
         outColor = vec4(min(c * inten, vec3(3.0)), 0.0);
+    } else if (kind == 14 && vTint.z > 1.5) {
+        // A splash at a fall's foot (water_spray.cpp, after the reference's splash sheets): a crown of white
+        // water thrown up where the curtain plunges. vTint = (age 0..1, seed, 2), uv = (-1..1 across, 0..1
+        // up). Its top bursts up fast and sinks back; the sheet tears into drops from the top down as it ages.
+        float k = vTint.x, sd = vTint.y, x = vUv.x, y = vUv.y;
+        float hx = (1.0 - x * x) * (0.5 + 0.5 * vnoise(vec3(x * 3.2, sd, 1.0)));
+        float top = hx * smoothstep(0.0, 0.3, k) * (1.0 - 0.45 * smoothstep(0.45, 1.0, k));
+        float body = 1.0 - smoothstep(top - 0.18, top + 0.02, y);
+        float n = vnoise(vec3(x * 7.0, y * 6.0 - k * 3.0, sd)) * 0.6 + vnoise(vec3(x * 17.0, y * 14.0 - k * 6.0, sd + 4.0)) * 0.4;
+        float keep = 0.75 - 0.55 * smoothstep(0.25, 1.0, k) - 0.25 * y / max(top, 0.05);      // (whole at the base, in drops higher and later)
+        float a = body * smoothstep(0.42, 0.62, n + keep * 0.6) * (1.0 - smoothstep(0.6, 1.0, k)) * (1.0 - smoothstep(0.7, 1.0, abs(x)));
+        {
+            float zs = texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r;
+            float d_scene = 0.05 / max(1.0 - zs, 1e-7), d_here = 0.05 / max(1.0 - gl_FragCoord.z, 1e-7);
+            a *= smoothstep(0.0, 0.35, d_scene - d_here);
+        }
+        vec3 V = normalize(scene.camera_pos.xyz - vWorld);
+        float mu = dot(-V, normalize(scene.sun_direction.xyz));
+        float fvis; vec3 flocal;
+        fxf_light(vWorld, -V, fvis, flocal);
+        vec3 sun = scene.sun_color.rgb * scene.sun_color.a;
+        vec3 lit = vec3(0.93, 0.96, 0.98) * (sun * (0.28 + 0.25 * max(mu, 0.0)) * fvis + scene.sky_color.rgb * 0.55 + flocal * 0.25 + 0.02);
+        a = clamp(a * 0.85 * inten, 0.0, 1.0);
+        outColor = vec4(fxf_fog(lit * a, a, distance(vWorld, scene.camera_pos.xyz)), a);
     } else if (kind == 14) {
         // A fall's curtain (water_spray.cpp water_fall_curtains; after the reference's waterfall sheets): a
         // blended sheet over the fall's face. vTint = (metres under the lip, metres across, 1), uv = (0..1

@@ -94,6 +94,21 @@ float wc_fall_shape(float drop, float t, out float dshape) {
     return t * t * (3.0 - 2.0 * t);
 }
 
+// How far along a step's segment k the point wp is (m), measured to the plane through its foot joint along
+// the joint's bisector - not by the projection on the segment. (2026-11-28: where the course bends at the
+// step, a point beside the pool, on the bend's outer side, projected onto the face's segment AHEAD of its
+// lip; the seam's blend took half that lip-level water in, and with the lip's wander across the width the
+// pool stood up in a row of glassy peaks in front of the sheet. Measured to the bisector, both segments
+// agree on which side of the step a point lies, and the face line turns with the bend.) water_course.cpp
+// fall_x, the same.
+float wc_fall_x(int k, vec2 wp, float u, float L) {
+    int n = int(scene.stream_info.x + 0.5);
+    if (k + 2 > n - 1) return u * L;
+    vec2 P1 = scene.stream_pts[k + 1].xy;
+    vec2 da = normalize(P1 - scene.stream_pts[k].xy + vec2(1e-6, 0.0)), db = normalize(scene.stream_pts[k + 2].xy - P1 + vec2(1e-6, 0.0));
+    vec2 bis = normalize(da + db + vec2(1e-5, 0.0));
+    return clamp(L + dot(wp - P1, bis) / max(dot(bis, da), 0.5), 0.0, L);
+}
 // The surface along segment k at u for the point wp (the lip of a step wanders with wp's distance across)
 // - wc_stream_at's own rule, for the second segment it blends with at a seam.
 float wc_seg_surf(int k, float u, vec2 wp) {
@@ -105,7 +120,7 @@ float wc_seg_surf(int k, float u, vec2 wp) {
     if (P1.w < 0.0 && drop > 0.05) {
         float a, fl, ds;
         wc_fall_lip(k, lat, abs(P1.w), drop, L, a, fl);
-        float t = clamp((u * L - a) / fl, 0.0, 1.0);
+        float t = clamp((wc_fall_x(k, wp, u, L) - a) / fl, 0.0, 1.0);
         return P0.z - drop * wc_fall_shape(drop, t, ds);
     }
     return P0.z - drop * u;
@@ -161,7 +176,7 @@ WcAt wc_stream_at(vec2 wp) {
     if (P1.w < 0.0 && drop > 0.05) {
         float a, fl, ds;
         wc_fall_lip(bk, r.lat, abs(P1.w), drop, L, a, fl);      // (a real fall drops nearly sheer: water_course.cpp)
-        float t = clamp((bu * L - a) / fl, 0.0, 1.0);
+        float t = clamp((wc_fall_x(bk, wp, bu, L) - a) / fl, 0.0, 1.0);
         r.surf = P0.z - drop * wc_fall_shape(drop, t, ds);
         r.slope = drop * ds / fl;
         r.drop = drop;
