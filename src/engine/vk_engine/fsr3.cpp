@@ -902,8 +902,22 @@ void VulkanEngine::dispatch_fsr3_fg(VkCommandBuffer cmd) {
                              VK_IMAGE_LAYOUT_UNDEFINED,
                              VK_IMAGE_LAYOUT_GENERAL);
 
-    // 1. Prepare pass — consumes LR depth + motion. Builds the
-    //    dilated motion field FG uses internally.
+    // 1. Prepare pass (dispatch_fsr3_fg_prepare).
+    if (!dispatch_fsr3_fg_prepare(cmd)) return;
+    dispatch_fsr3_fg_generate(cmd);
+#else
+    (void)cmd;
+#endif
+}
+
+// THE PREPARE PASS of frame generation - the low-resolution depth and motion, from which the SDK
+// builds the dilated motion field the generated frame is made from. With the swapchain proxy the
+// SDK generates the frames itself, but the prepare must still be dispatched every frame, with the
+// frame ID that frame's configure uses (update_fsr3_fg_per_frame_config: after the submit, same id,
+// then counts on). It was never dispatched (2026-11-28): generation ran on stale inputs.
+bool VulkanEngine::dispatch_fsr3_fg_prepare(VkCommandBuffer cmd) {
+#ifdef VIBE_HAVE_FSR3
+    if (!fsr3_->fg_context_valid) return false;
     {
         ffxDispatchDescFrameGenerationPrepare prep{};
         prep.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE;
@@ -939,10 +953,18 @@ void VulkanEngine::dispatch_fsr3_fg(VkCommandBuffer cmd) {
         if (rc != FFX_API_RETURN_OK) {
             log::warnf("[fsr3 fg] Prepare dispatch failed: %u (frame=%llu)",
                        rc, (unsigned long long)fsr3_->fg_frame_id);
-            return;
+            return false;
         }
     }
+    return true;
+#else
+    (void)cmd; return false;
+#endif
+}
 
+// The manual generation pass (dispatch_fsr3_fg; with the swapchain proxy the SDK does this itself).
+void VulkanEngine::dispatch_fsr3_fg_generate(VkCommandBuffer cmd) {
+#ifdef VIBE_HAVE_FSR3
     // 2. Generation pass — consumes presentColor (HR FSR3 upscale
     //    output), produces 1 in-between frame in outputs[0].
     {

@@ -3217,6 +3217,8 @@ private:
     void init_fsr3_fg();
     void destroy_fsr3_fg();
     void dispatch_fsr3_fg(VkCommandBuffer cmd);
+    bool dispatch_fsr3_fg_prepare(VkCommandBuffer cmd);     // (every frame while frame generation runs through the swapchain proxy: fsr3.cpp)
+    void dispatch_fsr3_fg_generate(VkCommandBuffer cmd);
 
     void capture_hudless_snapshot(VkCommandBuffer cmd, uint32_t swapchain_idx);
     void update_fsr3_fg_per_frame_config();

@@ -1325,6 +1325,10 @@ void VulkanEngine::record_lighting_and_upscale(FrameData& frame) {
             if (!fsr3_->context_valid) init_fsr3();
             if (fsr3_->context_valid) {
                 dispatch_fsr3(frame.command_buffer);
+                // (frame generation through the swapchain proxy: its prepare pass, every frame - fsr3.cpp
+                //  dispatch_fsr3_fg_prepare; VIBE_FSR3_NO_PREPARE=1 leaves it out, as it was)
+                static const bool no_prep = std::getenv("VIBE_FSR3_NO_PREPARE") != nullptr;
+                if (!no_prep && fsr3_->swapchain_active && fsr3_->fg_context_valid) dispatch_fsr3_fg_prepare(frame.command_buffer);
                 // Session 6 — rolling render-dt avg for low-FPS
                 // auto-disable. last_frame_dt_ excludes FG-paced
                 // present cadence (it's the engine's render-loop dt).
