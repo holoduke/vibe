@@ -627,6 +627,12 @@ void main() {
         // Winter: snow on what faces up - roofs, wall tops, branches, stones.
         // (not on the player's own arms and gun: they are within a metre of the eye - they came out white)
         float sc = distance(world_pos, scene.camera_pos.xyz) < 1.3 ? 0.0 : snow_cover(N, world_pos);
+        // (2026-11-28, the owner: "in winter many inside places are white". Snow kept off only the listed
+        //  shelters (scene_sheltered: the station, the airfield); every other roof - the office, the castle's
+        //  halls, bridges, the mart's canopy - had snow on the floor under it. Now one ray straight up: if
+        //  anything is over the surface within 40 m, no snow fell on it. Under a tree's crown little does
+        //  either, as in a real wood.)
+        if (sc > 0.001 && any_hit(world_pos + N * 0.05 + vec3(0.0, 0.05, 0.0), vec3(0.0, 1.0, 0.0), 40.0)) sc = 0.0;
         if (sc > 0.001) {
             albedo = mix(albedo, vec3(0.86, 0.89, 0.93), sc * (leafy ? 0.75 : 1.0));
             roughness = mix(roughness, 0.8, sc);

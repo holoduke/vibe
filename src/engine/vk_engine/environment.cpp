@@ -251,9 +251,14 @@ void VulkanEngine::apply_environment(float dt) {
         // snows and stays after - for good in winter, some minutes in spring
         // and autumn, briefly in summer.
         {
-            const float melt_s = 30.0f * season_w_[1] + 150.0f * (season_w_[0] + season_w_[2]) + 1.0e6f * season_w_[3];
-            if (wx_cur_.snowfall > 0.05f) wx_cur_.snow += dt / std::max(swing * 1.5f, 6.0f) * wx_cur_.snowfall;
-            else                          wx_cur_.snow -= dt / std::max(melt_s, 1.0f);
+            // (2026-11-28, the owner: "from winter to summer the surface stays white". The melt TIME was the
+            //  seasons' weighted mean - 30 s summer .. 1e6 s winter - so while winter still had any weight in
+            //  the cross-fade the 1e6 dominated and nothing melted: the snow lay on into the summer. Now the
+            //  melt RATES are mixed: half way to summer it melts in a minute; winter alone keeps it.)
+            const float melt_rate = season_w_[1] / 30.0f + (season_w_[0] + season_w_[2]) / 150.0f;
+            if (wx_cur_.snowfall > 0.05f && season_w_[3] > 0.25f) wx_cur_.snow += dt / std::max(swing * 1.5f, 6.0f) * wx_cur_.snowfall;
+            else if (wx_cur_.snowfall > 0.05f) wx_cur_.snow += dt / std::max(swing * 1.5f, 6.0f) * wx_cur_.snowfall * 0.25f;     // (a summer snow shower: little lies)
+            else                               wx_cur_.snow -= dt * melt_rate;
             wx_cur_.snow = glm::clamp(wx_cur_.snow, 0.0f, 1.0f);
         }
         ease(wx_cur_.snowfall, wx_tgt_.snowfall, 1.0f);
