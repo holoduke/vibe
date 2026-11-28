@@ -52,6 +52,7 @@ struct At {
     float seam = 1e9f;                  // how far (in the reach key) the next segment's region begins (two reaches side by side)
     float surf1 = 0.0f, surf2 = 0.0f;   // this segment's own surface and that one's, before the blend (carve: the bank between them)
     glm::vec2 fdir{ 1.0f, 0.0f };       // the way it flows, smooth across the segments' joints (water_course.glsl WcAt.fdir)
+    float fy = 0.0f;                    // m across, smooth across the joints (WcAt.fy)
 };
 At at(const Course& c, glm::vec2 wp);
 // How far from the centre line the stream's water can reach at A (its bank's foot + the bank up

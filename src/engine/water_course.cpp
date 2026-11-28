@@ -152,7 +152,7 @@ At at(const Course& c, glm::vec2 wp) {
         }
     }
     // the way it flows, smooth across the joint nearer the point (water_course.glsl WcAt.fdir, the same rule)
-    r.fdir = r.dir;
+    r.fdir = r.dir; r.fy = r.lat;
     {
         const int ja = bu < 0.5f ? bk - 1 : bk;
         const int n = int(c.pts.size());
@@ -164,6 +164,7 @@ At at(const Course& c, glm::vec2 wp) {
             const float R = (std::min)(4.0f, 0.45f * (std::min)(La, Lb));
             const float w = sstep(-R, R, glm::dot(wp - J, bis));
             r.fdir = glm::normalize(glm::mix(da, db, w) + glm::vec2(1e-5f, 0.0f));
+            r.fy = glm::mix(glm::dot(wp - A0, glm::vec2(-da.y, da.x)), glm::dot(wp - J, glm::vec2(-db.y, db.x)), w);
         }
     }
     return r;

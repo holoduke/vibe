@@ -456,18 +456,18 @@ float stream_relief(glm::vec2 p, const wc::At& A) {
     }
     {
         const float hwb = A.half_w;
-        gl = std::min(gl, std::max(hwb - A.lat, 0.05f));
-        gr = std::min(gr, std::max(hwb + A.lat, 0.05f));
+        gl = std::min(gl, std::max(hwb - A.fy, 0.05f));      // (the smooth frame's distance across: water_relief.glsl)
+        gr = std::min(gr, std::max(hwb + A.fy, 0.05f));
         const float g = gl + gr;
         const float sq = 1.0f - glm::smoothstep(0.35f, 0.75f, g / std::max(2.0f * hwb, 0.1f));
         h += 0.6f * hv * sq * std::pow(std::sin(3.1416f * std::clamp(gl / g, 0.0f, 1.0f)), 0.7f);
     }
     // (2026-11-27: the hydraulic jump at a step's foot - the water stands up in a hump where the fall's jet
     //  meets the pool: water_relief.glsl, the same)
-    h += 0.22f * A.foot * (1.0f - 0.5f * glm::smoothstep(0.4f, 0.9f, A.dist / std::max(A.half_w, 0.1f)));
+    h += 0.22f * A.foot * (1.0f - 0.5f * glm::smoothstep(0.4f, 0.9f, std::abs(A.fy) / std::max(A.half_w, 0.1f)));
     h *= 1.0f - glm::smoothstep(0.3f, 0.8f, A.slope) * (A.drop >= 0.01f ? 1.0f : 0.0f);
     h *= 1.0f - glm::smoothstep(0.65f, 1.0f, A.dist / std::max(wc::wet_reach(A), 0.1f));
-    h = std::max(h, -0.33f * A.depth * (1.0f - glm::smoothstep(0.3f, 0.9f, A.dist / std::max(A.half_w, 0.1f))));      // (a dip never bares the bed)
+    h = std::max(h, -0.33f * A.depth * (1.0f - glm::smoothstep(0.3f, 0.9f, std::abs(A.fy) / std::max(A.half_w, 0.1f))));      // (a dip never bares the bed)
     return std::clamp(h, -0.3f, 0.5f);
 }
 }  // namespace

@@ -27,7 +27,7 @@ WsAt ws_at(vec2 p) {
     vec2 uv = (p - scene.water_sw.xy) / L;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return r;
     vec2 de = abs(p - scene.camera_pos.xz);
-    float k = 1.0 - clamp((max(de.x, de.y) - 0.4 * L) / (0.1 * L), 0.0, 1.0);
+    float k = 1.0 - smoothstep(0.4 * L, 0.5 * L, max(de.x, de.y));      // (smoothstep: a linear fade kinked the surface's slope at the window's edge - a straight line across the water, 2026-11-28)
     if (k <= 0.0) return r;
     vec4 c = textureLod(WS_TEX, uv, 0.0);
     if (c.w < 0.0) k *= clamp(1.0 + c.w, 0.0, 1.0);          // (next to cells that are not the solver's)
@@ -66,9 +66,21 @@ float ws_dh(vec2 p) {
     vec2 uv = (p - scene.water_sw.xy) / L;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 0.0;
     vec2 de = abs(p - scene.camera_pos.xz);
-    float k = 1.0 - clamp((max(de.x, de.y) - 0.4 * L) / (0.1 * L), 0.0, 1.0);
+    float k = 1.0 - smoothstep(0.4 * L, 0.5 * L, max(de.x, de.y));      // (smoothstep: a linear fade kinked the surface's slope at the window's edge - a straight line across the water, 2026-11-28)
     vec4 c = textureLod(WS_TEX, uv, 0.0);
-    return c.w < 0.0 ? 0.0 : c.x * k;
+    // (2026-11-28, the owner's straight line across the pool: next to cells that are not the solver's its
+    //  height was dropped to nothing in one cell - a step in the surface, drawn as a line by the light. Faded
+    //  as ws_at fades its terms: over ~1.6 m from four taps four cells out)
+    if (k <= 0.0) return 0.0;
+    if (c.w < 0.0) k *= clamp(1.0 + c.w, 0.0, 1.0);
+    float tx = 1.0 / float(textureSize(WS_TEX, 0).x);
+    float e4 = 0.0;
+    e4 += clamp(1.0 + textureLod(WS_TEX, uv + vec2(4.0 * tx, 0.0), 0.0).w, 0.0, 1.0);
+    e4 += clamp(1.0 + textureLod(WS_TEX, uv - vec2(4.0 * tx, 0.0), 0.0).w, 0.0, 1.0);
+    e4 += clamp(1.0 + textureLod(WS_TEX, uv + vec2(0.0, 4.0 * tx), 0.0).w, 0.0, 1.0);
+    e4 += clamp(1.0 + textureLod(WS_TEX, uv - vec2(0.0, 4.0 * tx), 0.0).w, 0.0, 1.0);
+    k *= smoothstep(0.0, 1.0, 0.25 * e4);
+    return c.x * k;
 #else
     return 0.0;
 #endif
