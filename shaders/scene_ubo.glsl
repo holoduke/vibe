@@ -186,7 +186,9 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     // The piers standing in the river (water_fx.cpp river_piers): xy = the middle (world x z),
     // z = how wide it stands in the current (m). terrain_rm_water.glsl wt_obstacles. The rocks in the water too.
     vec4   river_piers[64];     // (64: every stone near the eye - water_fx.cpp kRiverPiers)
-    vec4   river_piers_u[16];   // the current at each stone (m/s), four a vec4 (water_fx.cpp river_piers_fill): its wave train's length and height are the stone's, not the pixel's
+    vec4   river_piers_u[16];
+    vec4   fall_mist[8];        // the waterfalls' feet near the eye: xyz the pool at the foot, w half width (water_fx.cpp fall_mist_fill)
+    vec4   fall_mist_s[2];      // ... how strongly each mists (0: none), four a vec4 (froxel_fog.comp: the mist is in the fog volume)   // the current at each stone (m/s), four a vec4 (water_fx.cpp river_piers_fill): its wave train's length and height are the stone's, not the pixel's
     // The stream (engine/water_course.h; shaders/water_course.glsl): stream_info.x = points in use,
     // .y = the channel's depth at the spring, .z = at the mouth; stream_box = per 8 segments min x z,
     // max x z (padded by the carve's reach); stream_pts = x, z, water surface, half width.

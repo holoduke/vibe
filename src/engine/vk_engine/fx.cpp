@@ -1091,6 +1091,9 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
     // splashes' (kind 4), the mist its own sheets lit through by the sun (kind 8).
     static RibbonBuilder wmist; wmist.v.clear();
     water_spray_fx(spray.v, wmist.v, eye, cam_right, cam_up);
+    // The falls' curtains (water_spray.cpp; kind 14): blended sheets over each fall's face.
+    static RibbonBuilder curtain; curtain.v.clear();
+    water_fall_curtains(curtain.v, eye);
     // Blood (npc_world.cpp): mist and drops face the eye, stains lie on what they landed on.
     static RibbonBuilder blood; blood.v.clear();
     for (const Blood& d : blood_) {
@@ -1341,7 +1344,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
 
     const size_t n_smoke = smoke.v.size(), n_glow = glow.v.size(), n_flash = flash.v.size();
     if (vols.empty() && decals_.empty() && !any_glass && !water_solver_drawing() &&
-        n_smoke + n_glow + n_flash + cloth.v.size() + spray.v.size() + mist.v.size() + blood.v.size() + wmist.v.size() == 0) return;
+        n_smoke + n_glow + n_flash + cloth.v.size() + spray.v.size() + mist.v.size() + blood.v.size() + wmist.v.size() + curtain.v.size() == 0) return;
 
     // Upload ribbon vertices.
     const uint32_t slot = static_cast<uint32_t>(frame_number_ & 1);
@@ -1366,6 +1369,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
     auto r_blood = put(blood.v);
     auto r_shard = put(shard_v);
     auto r_wmist = put(wmist.v);
+    auto r_curtain = put(curtain.v);
     vmaFlushAllocation(allocator_, fx_->valloc[slot], 0, total * sizeof(Vertex));
 
     // ---- Pass ----
@@ -1557,6 +1561,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         draw(r_marks, 6.0f, 1.0f);
         draw(r_smoke, 0.0f, 1.0f);
         draw(r_mist,  5.0f, 1.0f);
+        draw(r_curtain, 14.0f, 1.0f);
         draw(r_blood, 7.0f, 1.0f);
         draw(r_spray, 4.0f, 1.0f);
         draw(r_wmist, 8.0f, 1.0f);

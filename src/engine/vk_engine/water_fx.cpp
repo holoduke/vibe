@@ -419,6 +419,32 @@ float pier_current(size_t i) {
 }
 }  // namespace
 
+// THE WATERFALLS' MIST (2026-11-28; after the reference, whose falls write their mist into the volumetric fog
+// rather than drawing cards - cd-shaders survey/WATERFALL.md): the feet of the stream's falls (a step of over
+// a metre) nearest the eye, up to 8, for froxel_fog.comp - each the pool's surface at the foot, the fall's
+// half width, and how strongly it mists (by its height: 1 at 1 m .. 3 at 5 m and more).
+int fall_mist_fill(glm::vec4* pos8, glm::vec4* str2, glm::vec3 eye, float water_level) {
+    for (int i = 0; i < 8; ++i) pos8[i] = glm::vec4(0.0f);
+    str2[0] = str2[1] = glm::vec4(0.0f);
+    const wc::Course& st = wc::stream(water_level);
+    if (!st.ok) return 0;
+    struct F { glm::vec4 p; float s, d; };
+    static std::vector<F> fs;
+    fs.clear();
+    for (size_t k = 1; k < st.pts.size(); ++k) {
+        const glm::vec4 B = st.pts[k];
+        const float drop = st.pts[k - 1].z - B.z;
+        if (B.w >= 0.0f || drop < 1.0f) continue;
+        const float d = glm::distance(glm::vec2(B.x, B.y), glm::vec2(eye.x, eye.z));
+        if (d > 450.0f) continue;
+        fs.push_back({ glm::vec4(B.x, B.z, B.y, std::abs(B.w)), glm::clamp(0.5f + 0.5f * drop, 1.0f, 3.0f), d });
+    }
+    std::sort(fs.begin(), fs.end(), [](const F& a, const F& b) { return a.d < b.d; });
+    const int n = int(std::min<size_t>(fs.size(), 8));
+    for (int i = 0; i < n; ++i) { pos8[i] = fs[size_t(i)].p; str2[i >> 2][i & 3] = fs[size_t(i)].s; }
+    return n;
+}
+
 int river_piers_fill(glm::vec4* out, glm::vec4* out_u, glm::vec3 eye, float water_level) {
     if (g_pier_wl != water_level) { g_pier_wl = water_level; g_pier_u.clear(); }
     static std::vector<size_t> idx;

@@ -1630,6 +1630,7 @@ private:
     // in a strong wind (water_spray.cpp; drawn by render_fx: droplets kind 4, mist kind 8).
     void tick_water_spray(float dt);
     void water_spray_fx(std::vector<Vertex>& drops, std::vector<Vertex>& mist, glm::vec3 eye, glm::vec3 cam_right, glm::vec3 cam_up);
+    void water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye);
     // The river's sound: one source on the course nearest the listener (water_fx.cpp).
     void  tick_river_sound(float dt);
     void  add_water_ripple(float x, float z, float amp);

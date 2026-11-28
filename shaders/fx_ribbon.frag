@@ -113,6 +113,37 @@ void main() {
         float core = exp(-r2 * 12.0);
         vec3  c = vTint * body + mix(vTint, vec3(length(vTint)) * vec3(1.0, 0.94, 0.86), 0.5) * core * 0.6;
         outColor = vec4(min(c * inten, vec3(3.0)), 0.0);
+    } else if (kind == 14) {
+        // A fall's curtain (water_spray.cpp water_fall_curtains; after the reference's waterfall sheets): a
+        // blended sheet over the fall's face. vTint = (metres under the lip, metres across, 1), uv = (0..1
+        // across, 0..1 down). The strands lie in the time since the water left the lip (c, as the face's own
+        // pattern: they speed up as they fall and stretch out), broken across into ropes; the sheet fades at
+        // its sides, under the lip and into the pool, and softly against what is behind it.
+        float d = max(vTint.x, 0.0), lat = vTint.y;
+        float c = time - sqrt(2.0 * (d + 0.15) / 9.81);
+        float rope = vnoise(vec3(lat * 4.5, c * 2.6, 0.0)) * 0.5 + vnoise(vec3(lat * 13.0, c * 6.5, 3.0)) * 0.32
+                   + vnoise(vec3(lat * 31.0, c * 15.0, 7.0)) * 0.18;
+        float split = smoothstep(0.0, 2.5, d);                              // (whole under the lip, torn lower)
+        float a = smoothstep(0.30 + 0.18 * split, 0.62 + 0.1 * split, rope);
+        a *= smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);   // sides
+        a *= smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.82, vUv.y);   // lip, pool
+        {
+            float zs = texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r;
+            float d_scene = 0.05 / max(1.0 - zs, 1e-7), d_here = 0.05 / max(1.0 - gl_FragCoord.z, 1e-7);
+            a *= smoothstep(0.0, 0.6, d_scene - d_here);
+        }
+        vec3 V = normalize(scene.camera_pos.xyz - vWorld);
+        vec3 Nf = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+        if (dot(Nf, V) < 0.0) Nf = -Nf;
+        float fres = 0.6 + 0.4 * pow(1.0 - clamp(dot(Nf, V), 0.0, 1.0), 3.0);
+        vec3 L = normalize(scene.sun_direction.xyz);
+        float wrap = clamp((dot(Nf, L) + 0.6) / 1.6, 0.0, 1.0);
+        float fvis; vec3 flocal;
+        fxf_light(vWorld, -V, fvis, flocal);
+        vec3 sun = scene.sun_color.rgb * scene.sun_color.a;
+        vec3 lit = vec3(0.92, 0.95, 0.97) * (sun * (0.30 * wrap + 0.08) * fvis + scene.sky_color.rgb * 0.55 + flocal * 0.25 + 0.02);
+        a = clamp(a * 0.75 * fres * inten, 0.0, 1.0);
+        outColor = vec4(fxf_fog(lit * a, a, distance(vWorld, scene.camera_pos.xyz)), a);
     } else if (kind == 6) {
         // Tyre mark (jeep.cpp): rubber laid on the road - a dark band lying on the ground,
         // soft at its edges, streaked along its length. uv = (strength, across).

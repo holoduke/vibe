@@ -1122,6 +1122,7 @@ void VulkanEngine::update_scene_ubo() {
     data.water_wind = env_->water_wind;
     data.water_swell = glm::vec4(water_surface_y(current_frame_view_.eye_pos.x, current_frame_view_.eye_pos.z) - rt_.water_level, env_->water_drift.x, env_->water_drift.y, 0.0f);
     data.water_swell.w = float(river_piers_fill(data.river_piers, data.river_piers_u, current_frame_view_.eye_pos, rt_.water_level));
+    fall_mist_fill(data.fall_mist, data.fall_mist_s, current_frame_view_.eye_pos, rt_.water_level);      // (the falls' mist in the fog volume)
     {   // the stream (engine/water_course.h): its points and boxes, home's chart only
         const wc::Course& st = wc::stream(rt_.water_level);
         const bool on = st.ok && globe::current().home && rt_.water_enabled;

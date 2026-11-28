@@ -100,7 +100,9 @@ void VulkanEngine::tick_water_spray(float dt) {
             // (2026-11-28, the owner at the stream's mouth: "expect much more foam there, not white fog" -
             //  the veil stood as a white column up the face. Half as many puffs, fainter, kept low: the
             //  foot's white is the water's own foam now - terrain_rm_main_water.glsl THE PLUNGE)
-            const int nw = fall >= 1.2f ? count(0.4f * std::min(fall, 4.0f) * std::clamp(hw, 0.5f, 2.0f), dt) : 0;
+            // (2026-11-28: the veil is in the fog volume now - froxel_fog.comp, the falls' mist - lit and in depth;
+            //  the cards are gone, as in the reference: droplets only)
+            const int nw = 0;
             for (int i = nw; i > 0; --i) {
                 const glm::vec2 q = b + n * rr(-0.7f, 0.7f) * hw + d * rr(-0.3f, 1.2f);
                 puff(glm::vec3(q.x, water_surface_y(q.x, q.y) + rr(0.05f, 0.3f) * fall, q.y),
@@ -324,6 +326,76 @@ void VulkanEngine::water_spray_fx(std::vector<Vertex>& drops, std::vector<Vertex
         const Vertex q2{ m.p + Rr + Uu, tint, { 1.0f, 1.0f } }, q3{ m.p - Rr + Uu, tint, { -1.0f, 1.0f } };
         mist.insert(mist.end(), { q0, q1, q2, q0, q2, q3 });
     }
+}
+
+// THE CURTAIN (2026-11-28, after the reference's waterfall sheets - cd-shaders survey/WATERFALL.md: blended
+// sheets over the fall's body, faded at their sides, top and bottom, their texture falling): a strip of quads
+// over each fall of the stream within 160 m, 10 columns across the width and 12 rows from the lip to the pool,
+// each column following the course's own surface (wc::stream_surface: the lip's horseshoe and wander, the
+// face's arc) 15 cm downstream of it. Worked out once per fall (the stream does not move). The vertices for
+// fx_ribbon.frag kind 14: tint = (metres under the lip, metres across, 1), uv = (0..1 across, 0..1 down) -
+// the shader lays the strands in the time since the water left the lip, as the face's own pattern.
+// VIBE_NO_CURTAIN=1: none.
+void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) {
+    static const bool off = std::getenv("VIBE_NO_CURTAIN") != nullptr;
+    if (off || !globe::current().home) return;
+    struct Curtain { glm::vec2 mid; std::vector<Vertex> v; };
+    static std::vector<Curtain> cur;
+    static float made_wl = -1e9f;
+    const wc::Course& st = wc::stream(rt_.water_level);
+    if (!st.ok) return;
+    if (made_wl != rt_.water_level) {
+        made_wl = rt_.water_level;
+        cur.clear();
+        constexpr int NC = 10, NR = 12, NS = 40;
+        for (size_t k = 1; k + 1 < st.pts.size(); ++k) {
+            const glm::vec4 A = st.pts[k - 1], B = st.pts[k], Cn = st.pts[k + 1];
+            const float drop = A.z - B.z;
+            if (B.w >= 0.0f || drop < 1.2f) continue;
+            const glm::vec2 a(A.x, A.y), b(B.x, B.y), cn(Cn.x, Cn.y);
+            const float L = std::max(glm::distance(a, b), 0.1f);
+            const glm::vec2 dir = (b - a) / L, side(-dir.y, dir.x);
+            const float hw = std::abs(B.w) * 0.9f;
+            Curtain C; C.mid = b;
+            std::vector<glm::vec3> col[NC];
+            for (int ci = 0; ci < NC; ++ci) {
+                const float lat = (float(ci) / float(NC - 1) * 2.0f - 1.0f) * hw;
+                // the column's surface along the flow: from 40 % down the segment to 2 m into the next
+                std::vector<glm::vec3> s;
+                for (int j = 0; j <= NS; ++j) {
+                    const float t = float(j) / float(NS);
+                    const glm::vec2 p = (t < 0.8f ? a + dir * (L * (0.4f + 0.75f * t)) : b + glm::normalize(cn - b + glm::vec2(1e-5f)) * ((t - 0.8f) / 0.2f * 2.0f)) + side * lat;
+                    const float y = wc::stream_surface(p, rt_.water_level);
+                    if (y > -1e8f) s.push_back(glm::vec3(p.x, y, p.y));
+                }
+                if (s.size() < 4) { col[ci].clear(); continue; }
+                // rows at even heights from the lip to the pool: where the surface crosses each
+                for (int r = 0; r < NR; ++r) {
+                    const float yt = A.z - 0.02f - (drop - 0.04f) * float(r) / float(NR - 1);
+                    glm::vec3 q = s.back();
+                    for (size_t j = 1; j < s.size(); ++j)
+                        if (s[j - 1].y >= yt && s[j].y < yt) { const float f = (s[j - 1].y - yt) / std::max(s[j - 1].y - s[j].y, 1e-4f); q = glm::mix(s[j - 1], s[j], f); q.y = yt; break; }
+                    col[ci].push_back(q + glm::vec3(dir.x, 0.0f, dir.y) * 0.15f);
+                }
+            }
+            for (int ci = 0; ci + 1 < NC; ++ci) {
+                if (col[ci].size() != size_t(NR) || col[ci + 1].size() != size_t(NR)) continue;
+                for (int r = 0; r + 1 < NR; ++r) {
+                    auto V = [&](int c, int rr) {
+                        const glm::vec3 p = col[c][size_t(rr)];
+                        const float lat = (float(c) / float(NC - 1) * 2.0f - 1.0f) * hw;
+                        return Vertex{ p, glm::vec3(A.z - p.y, lat, 1.0f), { float(c) / float(NC - 1), float(rr) / float(NR - 1) } };
+                    };
+                    const Vertex q0 = V(ci, r), q1 = V(ci + 1, r), q2 = V(ci + 1, r + 1), q3 = V(ci, r + 1);
+                    C.v.insert(C.v.end(), { q0, q1, q2, q0, q2, q3 });
+                }
+            }
+            if (!C.v.empty()) cur.push_back(std::move(C));
+        }
+        log::infof("[spray] waterfall curtains: %zu", cur.size());
+    }
+    for (const Curtain& C : cur)
+        if (glm::distance(C.mid, glm::vec2(eye.x, eye.z)) < 160.0f) out.insert(out.end(), C.v.begin(), C.v.end());
 }
 
 }  // namespace vibe
