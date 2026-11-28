@@ -43,6 +43,24 @@ float linear_to_srgb(float c) { c = glm::clamp(c, 0.0f, 1.0f); return c <= 0.003
 float smooth(float a, float b, float x) { const float t = glm::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
 float hash3(const glm::vec3& p) { return glm::fract(std::sin(glm::dot(p, glm::vec3(12.9898f, 78.233f, 37.719f))) * 43758.5453f); }
 
+// The shaders' 3-D value noise (veg_leaf.glsl veg_void_noise = cube.frag br_noise): the air
+// between the boughs and the light / dark of the crown's clumps are baked with the same
+// pattern the mesh is drawn with (in the tree's own space here: every tree of an archetype
+// shares it, where the meshes each have their own).
+float vn_hash(glm::vec3 p) {
+    p = glm::fract(p * glm::vec3(0.1031f, 0.1030f, 0.0973f));
+    p += glm::dot(p, glm::vec3(p.y, p.x, p.z) + 33.33f);
+    return glm::fract((p.x + p.y) * p.z);
+}
+float vnoise(const glm::vec3& p) {
+    const glm::vec3 i = glm::floor(p);
+    glm::vec3 f = p - i;
+    f = f * f * (3.0f - 2.0f * f);
+    auto h = [&](float x, float y, float z) { return vn_hash(i + glm::vec3(x, y, z)); };
+    return glm::mix(glm::mix(glm::mix(h(0, 0, 0), h(1, 0, 0), f.x), glm::mix(h(0, 1, 0), h(1, 1, 0), f.x), f.y),
+                    glm::mix(glm::mix(h(0, 0, 1), h(1, 0, 1), f.x), glm::mix(h(0, 1, 1), h(1, 1, 1), f.x), f.y), f.z);
+}
+
 // One vertex as veg.vert would place it at full detail (nothing faded out, no wind).
 struct BV {
     glm::vec3 p, n;
@@ -178,6 +196,13 @@ VegImpostorAtlas bake_veg_impostors
                 glm::vec3 tex;
                 const float al = leaf(uv, v0.cell, tex);
                 if (al < 0.33f) return false;
+                // Air between the boughs (veg_leaf.glsl veg_crown_void) and the crown's light and
+                // dark clumps (cube.frag "Depth inside the crown") - a card baked in one even
+                // tone made a far wood a mass of smooth green balls.
+                const float vn1 = vnoise(p * 0.62f + 11.0f), vn2 = vnoise(p * 2.0f + 3.0f);
+                if (vn1 * 0.60f + vn2 * 0.40f < 0.385f) return false;
+                const float gaps = smooth(0.30f, 0.62f, vn1 * 0.50f + vn2 * 0.35f + 0.075f);
+                const float clump = glm::mix(0.36f, 1.16f, gaps) / 0.84f;
                 const float tone = hash3(v0.origin);
                 float rr;
                 if (v0.cell % 2 == 1) {
@@ -193,7 +218,7 @@ VegImpostorAtlas bake_veg_impostors
                 const float cl = glm::dot(tex, glm::vec3(0.3f, 0.6f, 0.1f));
                 col = tex * kind * (0.80f + 0.40f * tone) * inner *
                       glm::mix(0.55f, 1.15f, smooth(0.10f, 0.45f, cl)) *
-                      glm::mix(0.58f, 1.10f, smooth(0.33f, 0.95f, al)) * kCrown;
+                      glm::mix(0.58f, 1.10f, smooth(0.33f, 0.95f, al)) * kCrown * clump;
                 nrm = glm::normalize(glm::mix(glm::vec3(0.0f, 1.0f, 0.0f), dc, 0.8f));
                 leafy = 1.0f;
                 return true;
