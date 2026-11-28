@@ -624,9 +624,9 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
 
     // ---- Build ribbons, grouped by kind ----
     // Builders persist across frames (capacity reused, no per-frame heap churn).
-    static RibbonBuilder smoke, glow, flash, flame;      // (flame: the aircraft's afterburners - kind 9 in fx_ribbon.frag)
-    smoke.v.clear(); glow.v.clear(); flash.v.clear(); flame.v.clear();
-    smoke.eye = glow.eye = flash.eye = flame.eye = eye;
+    static RibbonBuilder smoke, glow, flash, flame, jflame;      // (flame: the aircraft's afterburners - kind 9 in fx_ribbon.frag; jflame: their puffs, kind 13)
+    smoke.v.clear(); glow.v.clear(); flash.v.clear(); flame.v.clear(); jflame.v.clear();
+    smoke.eye = glow.eye = flash.eye = flame.eye = jflame.eye = eye;
 
     // Contrails + afterburner glow.
     for (const auto& f : spacejet_->flights) {
@@ -712,7 +712,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         if (kind == 2) flame.segment(a, b, min_w(a, w, 1.0f), alpha, tint);
         else if (kind == 1) glow.segment(a, b, min_w(a, w, 1.0f), alpha, tint);
         else smoke.segment(a, b, min_w(a, w, 1.0f), alpha, tint);
-    }, now);
+    }, [&](glm::vec3 c, float r, glm::vec3 tint) { jflame.billboard(c, r, cam_right, cam_up, tint); }, now);
     // Break-up wreckage: dark smoke trail per piece (thickening, thinning
     // with age) and flames streaming back along the fall for burning ones.
     for (const auto& d : jet_debris_) {
@@ -1358,6 +1358,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
     auto r_glow  = put(glow.v);
     auto r_flash = put(flash.v);
     auto r_flame = put(flame.v);
+    auto r_jflame = put(jflame.v);
     auto r_cloth = put(cloth.v);
     auto r_mist  = put(mist.v);
     auto r_spray = put(spray.v);
@@ -1562,6 +1563,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         draw(r_glow,  1.0f, 1.0f);
         draw(r_flash, 2.0f, 1.0f);
         draw(r_flame, 9.0f, 1.0f);
+        draw(r_jflame, 13.0f, 1.0f);
     }
     // The shallow-water solver's foam particles (water_solver.cpp; its own pipeline and set - last,
     // so the scene set bound above stays for everything before).

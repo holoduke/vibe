@@ -1243,6 +1243,13 @@ void VulkanEngine::update_scene_ubo() {
         // The player's laser bolts light what they fly past.
         for (const auto& p : projectiles_)
             add(p.trail_prev, 12.0f, glm::vec3(1.0f, 0.28f, 0.80f), 3.2f, true);
+        // The aircraft's flames light the runway (airfield.cpp airfield_exhaust_lights).
+        {
+            static std::vector<glm::vec4> ex;
+            ex.clear();
+            airfield_exhaust_lights(ex);
+            for (size_t i = 0; i + 1 < ex.size(); i += 2) add(glm::vec3(ex[i]), ex[i].w, glm::vec3(ex[i + 1]), 1.0f, true);
+        }
         const size_t n = std::min<size_t>(8, cands.size());
         std::partial_sort(cands.begin(), cands.begin() + static_cast<std::ptrdiff_t>(n), cands.end(),
                           [](const Cand& a, const Cand& b) { return a.score > b.score; });

@@ -1186,7 +1186,8 @@ void VulkanEngine::airfield_draw_jet_gear(VkCommandBuffer cmd, const SpacejetFli
 //     in 22 pieces each with a flicker of its own; and six shock diamonds - short bright nodes
 //     0.85 D apart with darker gaps between, fading down the plume.
 // Also the tyre smoke of touch-downs.
-void VulkanEngine::airfield_jet_fx(const std::function<void(glm::vec3, glm::vec3, float, float, glm::vec3, int)>& seg, float now) {
+void VulkanEngine::airfield_jet_fx(const std::function<void(glm::vec3, glm::vec3, float, float, glm::vec3, int)>& seg,
+                                   const std::function<void(glm::vec3, float, glm::vec3)>& blob, float now) {
     if (!spacejet_) return;
     static const glm::vec3 kNozzle[2] = { glm::vec3(-0.42f, 0.845f, 6.16f), glm::vec3(0.42f, 0.845f, 6.16f) };
     for (const auto& f : spacejet_->flights) {
@@ -1195,46 +1196,64 @@ void VulkanEngine::airfield_jet_fx(const std::function<void(glm::vec3, glm::vec3
         glm::mat4 M = jet_model(f.pos, f.fwd, f.up, S, spacejet_->centre_offset);
         if ((f.home_base || f.flyable) && airfield_ && f.as_parts) M = M * airfield_body_xf(f, S);
         const glm::vec3 back = glm::normalize(glm::vec3(M * glm::vec4(0.0f, 0.0f, 1.0f, 0.0f)));     // (the engine's axis: the model's +z is its tail)
-        const float D = 0.36f;
+        const float D = 0.45f * S;                                  // (the nozzle's width: its VENT piece, model units x the scale)
         for (int n = 0; n < 2; ++n) {
             const glm::vec3 p0 = glm::vec3(M * glm::vec4(kNozzle[n], 1.0f));
             const float ph = float(f.id) * 1.7f + float(n) * 2.3f;
             auto flick = [&](float k) { return 0.88f + 0.08f * std::sin(now * 43.0f + ph + k * 1.9f) + 0.04f * std::sin(now * 97.0f + ph * 2.1f + k * 3.7f); };
-            // the core, in the nozzle
-            const glm::vec3 core = glm::mix(glm::vec3(1.0f, 0.42f, 0.12f), glm::vec3(1.0f, 0.86f, 0.62f), f.thr);
-            seg(p0 - back * (0.15f * D), p0 + back * (0.45f * D), 0.95f * D, (0.35f + 0.6f * f.thr + 0.5f * f.ab) * flick(0.0f), core, 2);
-            // dry thrust: a faint short flame
-            if (f.thr > 0.25f && f.ab < 0.95f) {
-                const float L = (0.6f + 1.4f * f.thr) * (1.0f - f.ab);
-                for (int i = 0; i < 4; ++i) {
-                    const float a = float(i) / 4.0f, b = float(i + 1) / 4.0f;
-                    seg(p0 + back * (L * a), p0 + back * (L * b), D * glm::mix(0.9f, 0.4f, a), 0.35f * (f.thr - 0.2f) * (1.0f - a) * flick(float(i)),
-                        glm::mix(glm::vec3(1.0f, 0.62f, 0.32f), glm::vec3(0.9f, 0.3f, 0.08f), a), 2);
+            // THE FLAME AS PUFFS (2026-11-28, the owner: "is the engine exhaust fire perfect AAA? make it"). Ribbons
+            // along the engine's axis, seen from behind - the view the pilot's chase camera and every runway
+            // watcher has - turned edge-on and zig-zagged into a thin squiggle. Now a dense chain of round soft
+            // puffs along the axis (fx_ribbon.frag kind 13, additive): a solid body from every side. Spaced
+            // closer than their radius, so no lumps from the side either.
+            auto puffs = [&](float x0, float x1, float spacing, auto&& radius, auto&& colour) {
+                const int N = std::clamp(int((x1 - x0) / spacing), 2, 120);
+                for (int i = 0; i < N; ++i) {
+                    const float u = (float(i) + 0.5f) / float(N);
+                    const float x = x0 + (x1 - x0) * u;
+                    blob(p0 + back * x, radius(u), colour(u, i));
                 }
+            };
+            // the nozzle's own glow: dull orange at idle, white-yellow at full power, blue-white with the afterburner
+            {
+                const glm::vec3 c = glm::mix(glm::mix(glm::vec3(1.0f, 0.40f, 0.10f), glm::vec3(1.0f, 0.84f, 0.58f), f.thr), glm::vec3(0.85f, 0.85f, 1.0f), f.ab);
+                blob(p0 + back * (0.05f * D), 0.75f * D, c * (0.7f + 1.1f * f.thr + 1.8f * f.ab) * flick(0.0f));
+            }
+            // dry thrust: a short faint flame, mostly heat (the shimmer: airfield_heat_sources)
+            if (f.thr > 0.25f && f.ab < 0.95f) {
+                const float k = (f.thr - 0.25f) * (1.0f - f.ab);
+                const float L = 0.8f + 2.2f * f.thr;
+                puffs(0.0f, L, 0.12f,
+                      [&](float u) { return D * (0.48f - 0.25f * u); },
+                      [&](float u, int i) { return glm::mix(glm::vec3(1.0f, 0.62f, 0.30f), glm::vec3(0.75f, 0.22f, 0.05f), u) * (0.10f * k * (1.0f - u) * flick(float(i) * 0.37f)); });
             }
             if (f.ab < 0.02f) continue;
-            // the afterburner's body
-            const float L = (4.0f + 3.0f * f.thr) * f.ab;
-            const int N = 22;
-            for (int i = 0; i < N; ++i) {
-                const float a = float(i) / float(N), b = float(i + 1) / float(N);
-                const float u = 0.5f * (a + b);
-                const float w = D * (1.0f + 0.7f * std::sin(3.14159f * std::min(u * 1.3f, 1.0f))) * (1.0f - 0.55f * glm::smoothstep(0.7f, 1.0f, u));
-                glm::vec3 col = u < 0.18f ? glm::mix(glm::vec3(0.50f, 0.48f, 1.0f), glm::vec3(0.85f, 0.62f, 0.75f), u / 0.18f)
-                              : u < 0.5f ? glm::mix(glm::vec3(0.85f, 0.62f, 0.75f), glm::vec3(1.0f, 0.55f, 0.20f), (u - 0.18f) / 0.32f)
-                                         : glm::mix(glm::vec3(1.0f, 0.55f, 0.20f), glm::vec3(0.70f, 0.16f, 0.04f), (u - 0.5f) / 0.5f);
-                const float alpha = f.ab * 1.0f * std::pow(1.0f - u, 0.7f) * flick(float(i));
-                seg(p0 + back * (L * a), p0 + back * (L * b), w, alpha, col, 2);
-            }
-            // the shock diamonds: six bright nodes, 0.85 D apart, darker between, fading down it
-            for (int k = 0; k < 6; ++k) {
-                const float x = (0.7f + 0.85f * float(k)) * D;
-                if (x > L * 0.7f) break;
-                const float fade = std::pow(0.74f, float(k)) * f.ab;
-                const glm::vec3 c = glm::mix(glm::vec3(1.0f, 0.93f, 0.88f), glm::vec3(1.0f, 0.62f, 0.32f), float(k) / 5.0f);
-                seg(p0 + back * (x - 0.16f * D), p0 + back * (x + 0.16f * D), D * (0.95f - 0.05f * float(k)), 1.15f * fade * flick(10.0f + float(k)), c, 2);
-            }
-        }
+            const float ab = glm::smoothstep(0.0f, 1.0f, f.ab);
+            const float L = (5.5f + 4.0f * f.thr) * ab;                 // (9.5 m at full: about a fuselage length)
+            // the body: translucent, widening out of the nozzle and tapering at its end; blue-violet where the
+            // burning starts, through pink and orange to a dark red tip; flickering, but never sideways
+            puffs(0.0f, L, 0.11f,
+                  [&](float u) { return D * 0.72f * (1.0f + 0.55f * std::sin(3.14159f * std::min(u * 1.5f, 1.0f))) * (1.0f - 0.6f * glm::smoothstep(0.62f, 1.0f, u)); },
+                  [&](float u, int i) {
+                      const glm::vec3 col = u < 0.16f ? glm::mix(glm::vec3(0.45f, 0.48f, 1.0f), glm::vec3(0.95f, 0.55f, 0.85f), u / 0.16f)
+                                          : u < 0.45f ? glm::mix(glm::vec3(0.95f, 0.55f, 0.85f), glm::vec3(1.0f, 0.55f, 0.18f), (u - 0.16f) / 0.29f)
+                                                      : glm::mix(glm::vec3(1.0f, 0.55f, 0.18f), glm::vec3(0.65f, 0.12f, 0.03f), (u - 0.45f) / 0.55f);
+                      return col * (0.22f * ab * std::pow(1.0f - u, 1.1f) * flick(float(i) * 0.31f));
+                  });
+            // the core: narrow, white-hot, the first half of it
+            puffs(0.0f, 0.45f * L, 0.08f,
+                  [&](float u) { return D * (0.34f - 0.14f * u); },
+                  [&](float u, int i) { return glm::mix(glm::vec3(1.0f, 0.95f, 0.88f), glm::vec3(1.0f, 0.72f, 0.40f), u) * (0.32f * ab * (1.0f - u) * flick(5.0f + float(i) * 0.5f)); });
+            // the shock diamonds: bright knots 0.9 D apart, darker between, fading down it - each a bright ring of
+            // puffs round a hot point, so they read from behind as rings and from the side as knots
+            for (int kd = 0; kd < 7; ++kd) {
+                const float x = (0.75f + 0.9f * float(kd)) * D;
+                if (x > L * 0.6f) break;
+                const float fade = std::pow(0.72f, float(kd)) * ab * flick(10.0f + float(kd));
+                const glm::vec3 c = glm::mix(glm::vec3(1.0f, 0.92f, 0.86f), glm::vec3(1.0f, 0.60f, 0.30f), float(kd) / 6.0f);
+                blob(p0 + back * x, 0.38f * D, c * (1.3f * fade));
+                blob(p0 + back * x, 0.70f * D, c * (0.35f * fade));
+            }        }
     }
     // tyre smoke where the wheels touched down: grey puffs that grow, drift and fade
     if (airfield_)
@@ -1247,6 +1266,24 @@ void VulkanEngine::airfield_jet_fx(const std::function<void(glm::vec3, glm::vec3
         }
 }
 
+// THE FLAMES LIGHT WHAT IS ROUND THEM (descriptors.cpp's glow lights): a light a little behind the nozzles
+// of every aircraft near the eye whose engines burn hard - orange, strongest with the afterburner (the
+// runway, the hangar's front, the aircraft's own tail at night). Pairs: position + radius, colour x strength.
+void VulkanEngine::airfield_exhaust_lights(std::vector<glm::vec4>& out) const {
+    if (!spacejet_) return;
+    const glm::vec3 eye = player_.eye_position();
+    for (const auto& f : spacejet_->flights) {
+        if (f.dead || f.destroying || (f.thr < 0.35f && f.ab < 0.05f)) continue;
+        if (glm::distance(f.pos, eye) > 700.0f) continue;
+        const float S = spacejet_->base_scale * f.scale;
+        const glm::vec3 back = -glm::normalize(f.fwd);
+        const glm::vec3 p = f.pos + back * (6.16f * S + 1.2f + 2.0f * f.ab) - glm::normalize(f.up) * 0.2f;
+        const float inten = 0.25f * std::max(f.thr - 0.35f, 0.0f) + 1.4f * f.ab;      // (a fire's light: it shows at dusk and on what is near, it does not light the apron by day)
+        out.push_back(glm::vec4(p, 6.0f + 12.0f * f.ab));
+        out.push_back(glm::vec4(glm::vec3(1.0f, 0.55f, 0.24f) * inten, 0.0f));
+    }
+}
+
 // Hot air behind the engines (lens_fx.cpp's heat shimmer): every aircraft within 250 m, a source
 // at each nozzle's plume, by thrust (idle on the runway: a little; afterburner: a lot).
 void VulkanEngine::airfield_heat_sources(std::vector<glm::vec4>& out, glm::vec3 eye) const {
@@ -1256,8 +1293,11 @@ void VulkanEngine::airfield_heat_sources(std::vector<glm::vec4>& out, glm::vec3 
         const float S = spacejet_->base_scale * f.scale;
         const glm::vec3 back = -glm::normalize(f.fwd);
         const glm::vec3 tail = f.pos + back * (6.4f * S);
-        const float k = 0.5f + 0.9f * f.thr + 1.6f * f.ab;
-        out.push_back(glm::vec4(tail + back * (1.5f + 3.0f * f.ab), 0.8f + 1.2f * f.ab));
+        // (2026-11-28: the shimmer sat on the flame itself at up to x 3 - it bent the afterburner into a zig-zag.
+        //  The hot air that shimmers is beyond the flame, where it has cooled to clear gas; gentler, wider)
+        const float k = 0.25f + 0.35f * f.thr + 0.45f * f.ab;
+        const float plume = (5.5f + 4.0f * f.thr) * f.ab;
+        out.push_back(glm::vec4(tail + back * (plume + 2.0f + 1.5f * f.thr), 1.2f + 1.0f * f.ab + 0.6f * f.thr));
         out.push_back(glm::vec4(k, 0.4f, 0.6f, 6.0f));
     }
 }

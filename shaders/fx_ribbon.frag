@@ -103,6 +103,16 @@ void main() {
         float core = exp(-v * v * 28.0);
         vec3  c = vTint * body * 0.85 + mix(vTint, vec3(1.0, 0.95, 0.9), 0.55) * core * 0.75;
         outColor = vec4(min(c * vUv.x * inten, vec3(2.0)), 0.0);
+    } else if (kind == 13) {
+        // A puff of a jet's flame (airfield.cpp airfield_jet_fx): a round soft blob turned to the eye,
+        // additive - the plume is a dense chain of them along the engine's axis, so it is a solid body from
+        // every side (ribbons along the axis, seen from behind, turned edge-on and zig-zagged). vTint: the
+        // colour times its strength; uv: the quad's corners. Hotter, whiter in its middle.
+        float r2 = dot(vUv, vUv);
+        float body = exp(-r2 * 3.0) * (1.0 - smoothstep(0.7, 1.0, sqrt(r2)));
+        float core = exp(-r2 * 12.0);
+        vec3  c = vTint * body + mix(vTint, vec3(length(vTint)) * vec3(1.0, 0.94, 0.86), 0.5) * core * 0.6;
+        outColor = vec4(min(c * inten, vec3(3.0)), 0.0);
     } else if (kind == 6) {
         // Tyre mark (jeep.cpp): rubber laid on the road - a dark band lying on the ground,
         // soft at its edges, streaked along its length. uv = (strength, across).

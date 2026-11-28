@@ -2313,7 +2313,10 @@ private:
     uint64_t  airfield_jet_signature() const;   // (rt.cpp: the ray-tracing structure is built again while an aircraft is drawn as parts)
     glm::mat4 airfield_gear_xf(const SpacejetFlight& f, int kind, int leg, float S, bool with_body) const;
     glm::mat4 airfield_body_xf(const SpacejetFlight& f, float S) const;
-    void      airfield_jet_fx(const std::function<void(glm::vec3, glm::vec3, float, float, glm::vec3, int)>& seg, float now);
+    // (seg: a ribbon from, to, width, alpha, colour, kind; blob: a round soft puff of flame - its middle, radius, colour x strength)
+    void      airfield_jet_fx(const std::function<void(glm::vec3, glm::vec3, float, float, glm::vec3, int)>& seg,
+                              const std::function<void(glm::vec3, float, glm::vec3)>& blob, float now);
+    void      airfield_exhaust_lights(std::vector<glm::vec4>& out) const;      // (descriptors.cpp: the flames light the runway - pairs: position + radius, colour x strength)
     void      airfield_heat_sources(std::vector<glm::vec4>& out, glm::vec3 eye) const;
     void      airfield_fly(SpacejetFlight& f, float dt);
     // THE AIRCRAFT A PLAYER FLIES (vk_engine/pilot.cpp; the flight model: engine/flight_model.h). The first
