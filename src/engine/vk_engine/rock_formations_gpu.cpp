@@ -145,6 +145,7 @@ void VulkanEngine::rockf_poll() {
                                           in.why == 8 ? rt_.water_level + water_level_off(in.pos.x, in.pos.z) : -1e9f);
                 river_pier_add(glm::vec2(in.pos.x, in.pos.z), 0.75f * 0.5f * std::max(in.hi.x - in.lo.x, in.hi.z - in.lo.z),
                                ((in.why == 8 || in_stream) && ss > -1e8f && in.hi.y < ss) ? in.hi.y : 1e5f);
+                if (std::getenv("VIBE_LOG_PIERS")) log::infof("[piers] formation (%.1f, %.1f) why %d: added, radius %.2f", in.pos.x, in.pos.z, int(in.why), 0.75f * 0.5f * std::max(in.hi.x - in.lo.x, in.hi.z - in.lo.z));
             }
         }
     }

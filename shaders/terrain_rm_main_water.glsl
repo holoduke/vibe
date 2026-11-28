@@ -369,6 +369,7 @@
                     // (inside the solver's window the solver's flow does this: the analytic pillow, wake,
                     //  hole and eddies fade out as it fades in)
                     { float ko = 1.0 - wt_sw.k; obs.dflow *= ko; obs.slope *= ko; obs.foam *= ko; obs.hole *= ko; }
+                    riv_frame += obs.dframe;      // (the streaks, lace and ripples follow the flow's lines round the stones: terrain_rm_water.glsl dframe)
                     fl += obs.dflow;
                     // The solver's current carries the patterns (the reference: S (t + 0.25 fade v_sw) on
                     // its sloped rivers, whose solver holds only the local part; here the solver holds the

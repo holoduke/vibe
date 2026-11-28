@@ -552,10 +552,16 @@ float wt_stream_share(vec2 p, vec2 rdir, bool in_stream) {
 //     seconds), carried downstream at 0.8 U, growing and fading over a few seconds - they turn
 //     the surface's normal round their centres (slope) and draw foam spirals.
 // Everything is stronger where the current is faster.
-struct WtObs { vec2 dflow; vec2 slope; float foam; float hole; };
+// dframe (2026-11-28, the owner: "why is the water flowing through those two rocks? I would expect it to go
+// round"): the current already bent round each stone (dflow), but the patterns that show the water moving
+// - the streaks, the lace, the ripples - are laid in the course's frame (metres down, metres across) and
+// ran in straight lines under the stone and out the other side. dframe moves that frame along the flow's
+// own lines round a cylinder: across by the stream function (lat (1 - a^2/r^2): the lines part round the
+// stone and close behind it), along by the potential (down (1 + a^2/r^2)), faded out from 2.5 to 5 radii.
+struct WtObs { vec2 dflow; vec2 slope; float foam; float hole; vec2 dframe; };
 WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
     WtObs o;
-    o.dflow = vec2(0.0); o.slope = vec2(0.0); o.foam = 0.0; o.hole = 0.0;
+    o.dflow = vec2(0.0); o.slope = vec2(0.0); o.foam = 0.0; o.hole = 0.0; o.dframe = vec2(0.0);
     int n = int(scene.water_swell.w + 0.5);
     vec2 ac = vec2(-fdir.y, fdir.x);
     float U = max(speed, 0.15);
@@ -577,6 +583,9 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
             float k = a * a / max(r2, a * a);
             float c2 = (down * down - lat * lat) / max(r2, 1e-4), s2 = 2.0 * down * lat / max(r2, 1e-4);
             o.dflow += (fdir * (-k * c2) + ac * (-k * s2)) * (speed * smoothstep(0.0, a, r));
+            // (the patterns' frame along the flow's lines round it - see dframe above)
+            float ff = 1.0 - smoothstep(2.5 * a, 5.0 * a, r);
+            o.dframe += vec2(down * k, -lat * k) * ff;
         }
         float ring = r - a;
         // the pillow on the upstream face

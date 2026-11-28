@@ -434,6 +434,16 @@ int river_piers_fill(glm::vec4* out, glm::vec4* out_u, glm::vec3 eye, float wate
         u[i] = size_t(i) < n ? pier_current(idx[size_t(i)]) : 1.0f;
     }
     for (int i = 0; i < kRiverPiers / 4; ++i) out_u[i] = glm::vec4(u[4 * i], u[4 * i + 1], u[4 * i + 2], u[4 * i + 3]);
+    // VIBE_LOG_PIERS=1: every 5 s the stones the water parts round within 25 m of the eye (and how many in all)
+    if (static const bool lg = std::getenv("VIBE_LOG_PIERS") != nullptr; lg) {
+        static int calls = 0;
+        if (calls++ % 300 == 100) {
+            log::infof("[piers] %zu stones the water parts round, %zu sent; near the eye (%.0f, %.0f):", g_river_piers.size(), n, eye.x, eye.z);
+            for (const glm::vec4& P : g_river_piers)
+                if (glm::distance(glm::vec2(P), e) < 25.0f)
+                    log::infof("[piers]   (%.1f, %.1f) radius %.2f top %.2f", P.x, P.y, P.z, P.w);
+        }
+    }
     return int(n);
 }
 

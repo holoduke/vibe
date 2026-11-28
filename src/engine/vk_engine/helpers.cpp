@@ -66,7 +66,8 @@ static_assert(sizeof(PushConstants) == 256, "push constant layout");
 //     → 13136 (hw_jn[4] -> [8]: two junctions, the castle lane's and the airfield's mouth).
 //     → 13536 (river_piers[24] -> [48]: the small boulders in the water part the current too).
 //     → 13728 (river_piers_u[12]: the current at each stone - its standing waves did not change at the stream's joints).
-static_assert(sizeof(SceneUBO) == 13728, "scene ubo layout");      // (+16: car_flex, 2026-11-27)
+//     → 14048 (river_piers[48] -> [64], river_piers_u[12] -> [16]: every stone near the eye parts the water).
+static_assert(sizeof(SceneUBO) == 14048, "scene ubo layout");      // (+16: car_flex, 2026-11-27)
 
 RtFuncs g_rt;
 

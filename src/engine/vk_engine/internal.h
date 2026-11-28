@@ -423,8 +423,8 @@ struct SceneUBO {
     glm::mat4  lp_vp;
     glm::vec4  water_wind;       // the wind on the water: dir xy, m/s, swell scale (environment.cpp; scene_ubo.glsl water_wind)
     glm::vec4  water_swell;      // x = the water surface at the eye about the level (water_fx.cpp water_swell_height)
-    glm::vec4  river_piers[48];   // the piers and stones standing in the water: x z, width, top (water_fx.cpp river_piers, kRiverPiers; scene_ubo.glsl river_piers)
-    glm::vec4  river_piers_u[12]; // ... the current at each (m/s), four a vec4: its standing waves' length and height (water_relief.glsl)
+    glm::vec4  river_piers[64];   // the piers and stones standing in the water: x z, width, top (water_fx.cpp river_piers, kRiverPiers; scene_ubo.glsl river_piers)
+    glm::vec4  river_piers_u[16]; // ... the current at each (m/s), four a vec4: its standing waves' length and height (water_relief.glsl)
     glm::vec4  stream_info;      // the stream (engine/water_course.h; scene_ubo.glsl stream_*)
     glm::vec4  stream_box[16];
     glm::vec4  stream_pts[128];
@@ -462,7 +462,7 @@ void river_pier_add(glm::vec2 p, float half_width, float top = 1e5f);
 void water_boulder_add(glm::vec2 p, float ground, float r);
 void water_boulder_colliders(glm::vec3 c, float reach, std::vector<collision::AABB>& out);
 void river_piers_stone_bridge(glm::vec3 a, glm::vec3 b, const std::function<float(float, float)>& ground, float water_level);
-constexpr int kRiverPiers = 48;      // (SceneUBO::river_piers; scene_ubo.glsl)
+constexpr int kRiverPiers = 64;      // (SceneUBO::river_piers; scene_ubo.glsl)
 int  river_piers_fill(glm::vec4* out, glm::vec4* out_u, glm::vec3 eye, float water_level);      // (out_u: the current at each, four a vec4)
 // The same piers, rocks and boulders as raised bed for the shallow-water solver (water_fx.cpp;
 // water_solver.cpp): x z, radius, w = the centre's height of a round stone, or >= 5e4 for a wall
