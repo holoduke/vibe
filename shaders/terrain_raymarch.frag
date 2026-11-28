@@ -1191,12 +1191,14 @@ void main() {
     // the water are seen through it).
     float t_stop = t_water_plane;
     bool  obj_stop = false;
+    float t_obj_end = -1.0;     // (the object's own distance, unpadded: the stream's search ends there)
     if (pc.emissive.x < 0.0 && !water_only) {
         float zpre = texelFetch(u_prepass_depth, ivec2(gl_FragCoord.xy), 0).r;
         if (zpre < 0.99999) {
             vec4 Pp = mix(vWNear, vWFar, zpre);
             Pp.xyz += ro * Pp.w;                 // (vWNear / vWFar are relative to the camera)
-            float t_obj = distance(Pp.xyz / Pp.w, ro) * 1.02 + 0.3;
+            t_obj_end = distance(Pp.xyz / Pp.w, ro);
+            float t_obj = t_obj_end * 1.02 + 0.3;
             // Inside the castle: camera and surface both stand on the flat
             // plateau (a square, so the whole sight line does too) - the
             // ground cannot be in front of that surface. Without this every
@@ -1269,7 +1271,21 @@ void main() {
     float t = water_only ? raymarchMesh(ro, rd, t_water_plane)
                          : (air ? -1.0 : patch_mode ? rm_patch_hit(ro, rd, t_stop)
                                 : (t_start > 1e8 ? -1.0 : raymarch(ro, rd, t_stop, t_start)));
-    if (!air && obj_stop && t < 0.0) RM_NO_SURFACE;      // an object owns this pixel
+    // An object owns this pixel - unless it stands in the stream with its seen point under the
+    // stream's surface (2026-11-28, the owner: "the rocks in the little river are completely visible
+    // even when the water is in front of it"). The stream lies above the sea's plane, so the plane
+    // test above never put the water in front; without a ground hit the stream's search below never
+    // ran and the boulders showed dry. Now the search runs to the object and the water is recorded.
+    bool obj_stream = false;
+    if (!air && obj_stop && t < 0.0) {
+#ifdef VIBE_HIT
+        if (scene.stream_info.x > 1.5 && t_obj_end > 0.0) {
+            vec3 Po = ro + rd * t_obj_end;
+            obj_stream = wr_stream_surface(Po.xz) > Po.y + 0.002;
+        }
+#endif
+        if (!obj_stream) RM_NO_SURFACE;
+    }
     // From the air (above 1 km): the landscape beyond the normal march's reach.
     if (t < 0.0 && !water_only && (air || !obj_stop)) {
         float fl = rm_far_limit(ro.y);
@@ -1353,7 +1369,7 @@ void main() {
     }
 #endif
 
-    if (t < 0.0 && t_water < 0.0) {
+    if (t < 0.0 && t_water < 0.0 && !obj_stream) {
         // Sky — let the existing compose-pass sky handle this pixel.
 #else /* VIBE_WATER */
     // RASTERISED WATER PLANE: this shader is only ever bound by the
@@ -1393,7 +1409,7 @@ void main() {
     // (Also where the ray met the river's plane first: the stream's last metres run down into the
     //  river above its level, over a bed that is already under it - there the stream's surface is
     //  the one met first; without this it ended in a cut over the river's flat water.)
-    float t_wend = t_water > 0.0 ? t_water : t;
+    float t_wend = t_water > 0.0 ? t_water : (obj_stream ? t_obj_end : t);
     if (wt_under_y > -1e8) { t_water = wt_under_t; wt_stream_y = wt_under_y; }      // (the eye under the stream's surface: found above, before the sky's pixels were let go)
     else if (t_wend > 0.0 && scene.stream_info.x > 1.5) {
         vec3 Pb = ro + rd * t_wend;
@@ -1428,6 +1444,7 @@ void main() {
             }
         }
     }
+    if (obj_stream && t_water < 0.0) RM_NO_SURFACE;     // (no stream found in front of the object after all: it owns the pixel)
 #endif
     // The open sea's surface also moves with the wind sea's FFT cascades (water_waves.glsl
     // ww_fft_height; CPU twin water_sim.cpp), and both fade toward the coast by the distance to it
