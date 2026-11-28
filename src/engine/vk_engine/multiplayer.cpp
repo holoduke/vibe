@@ -8,6 +8,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/multiplayer.h"
+#include "engine/vk_engine/state/spacejets.h"
 #include "engine/net/net.h"
 #include "engine/net/net_anim.h"
 #include "anim/anim_lod.h"
@@ -421,6 +422,12 @@ void VulkanEngine::draw_remote_players(VkCommandBuffer cmd, const glm::mat4& vp)
     const int sv_weapon = weapon_; const bool sv_flash = flashlight_on_;
     for (auto& a : mp_->avatars) {
         if (!a.id || !a.drawn) continue;
+        // (a player who flies an aircraft is in its cockpit: not drawn standing there - pilot.cpp)
+        bool flying = false;
+        if (spacejet_)
+            for (const auto& f : spacejet_->flights)
+                if (f.flyable && !f.dead && f.pilot == 2 && f.owner == a.id) flying = true;
+        if (flying) continue;
         // What they hold, as replicated: the laser gun, the tablet or the rifle (a torch is not drawn for others).
         recoil_timer_ = a.recoil_t; muzzle_flash_timer_ = a.muzzle_t; weapon_ = a.st.weapon <= 2 ? a.st.weapon : 0; flashlight_on_ = false;
         mp_->draw = &a;

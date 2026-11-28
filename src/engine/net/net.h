@@ -134,6 +134,11 @@ public:
     static constexpr size_t kMaxCarDamageBytes = 512;
     void send_car_damage(const uint8_t* data, size_t size);
     bool take_car_damage(std::vector<uint8_t>& out);          // one at a time, oldest first
+    // THE AIRCRAFT PLAYERS FLY (net_state.h PlaneState): the machine that flies one sends its state (unreliable;
+    // the caller decides how often); the host passes a client's on. take_plane: one received state at a time,
+    // oldest first, with the machine it is about (its flyer).
+    void send_plane(const PlaneState& s);
+    bool take_plane(PlaneState& out, uint32_t& from);
 
     const std::vector<RemotePlayer>& players() const { return players_; }
     Role        role() const { return role_; }
@@ -162,6 +167,8 @@ private:
     std::vector<uint8_t> npc_;
     bool npc_new_ = false;
     std::deque<std::vector<uint8_t>> car_dmg_in_;
+    struct InPlane { PlaneState s; uint32_t from; };
+    std::deque<InPlane> planes_in_;
 
     RemotePlayer& player(uint32_t id);
     void remove_player(uint32_t id);

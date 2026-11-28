@@ -43,6 +43,7 @@
 #include "game/player.h"
 #include "engine/net/net.h"   // LAN multiplayer session (plain data + Session)
 #include "engine/cluster_lod.h"
+#include "engine/flight_model.h" // the aircraft a player flies (vk_engine/pilot.cpp)
 #include "npc/npc.h"            // the people and cars that live their own life (src/npc)
 
 struct ImFont;      // Dear ImGui (HUD fonts)
@@ -1111,7 +1112,8 @@ private:
     // keeps terrain clearance. Wingmen fly formation slots on a leader.
     enum class JetMode : uint8_t {
         Ingress, Orbit, BombRun, Loop, Turn, Egress, Crash,
-        Base        // on the airfield's runway, taking off or coming in to land (airfield.cpp airfield_fly)
+        Base,       // on the airfield's runway, taking off or coming in to land (airfield.cpp airfield_fly)
+        Player      // a flyable aircraft: parked, flown by a player, or another machine's (pilot.cpp)
     };
     struct SpacejetFlight {
         glm::vec3 pos{};
@@ -1191,6 +1193,19 @@ private:
         bool      on_wheels    = false;
         bool      as_parts     = false;
         float     prev_speed   = 0.0f;
+        // A FLYABLE AIRCRAFT (vk_engine/pilot.cpp; mode Player): parked on its stand at the airfield, flown by
+        // a player here, or another machine's (drawn from its states). `plane`: its number, the same on every
+        // machine (the stand it was made on); `pilot` 0 nobody here, 1 this machine's player, 2 another's;
+        // `owner` the machine that simulates it (0: none - it stands where it was made); `hidden`: not drawn
+        // (the pilot's own aircraft, seen from the cockpit). fm / fc: the flight model's state and controls.
+        bool      flyable      = false;
+        int       plane        = -1;
+        uint8_t   pilot        = 0;
+        uint32_t  owner        = 0;
+        double    net_heard    = 0.0;       // when its owner was last heard (s, the session's clock)
+        bool      hidden       = false;
+        flight::State    fm{};
+        flight::Controls fc{};
     };
     // Free-falling bomb dropped by a jet near the castle.
     struct Bomb {
@@ -2301,6 +2316,36 @@ private:
     void      airfield_jet_fx(const std::function<void(glm::vec3, glm::vec3, float, float, glm::vec3, int)>& seg, float now);
     void      airfield_heat_sources(std::vector<glm::vec4>& out, glm::vec3 eye) const;
     void      airfield_fly(SpacejetFlight& f, float dt);
+    // THE AIRCRAFT A PLAYER FLIES (vk_engine/pilot.cpp; the flight model: engine/flight_model.h). The first
+    // stands of the airfield hold flyable aircraft (airfield_flyable_place, airfield.cpp: kept out of the
+    // parked model); E at one boards it, the flight model flies it, the cockpit (assets/aircraft/
+    // cockpit.mesh) is drawn from the pilot's eye, the HUD over it; its states go to the other machines.
+    bool      airfield_flyable_place(int stand, glm::vec3& pos, glm::vec3& fwd, float& gear_h) const;   // (airfield.cpp)
+    int       airfield_flyable_count() const;
+    void      pilot_keep_planes();                  // the flyable aircraft exist (made on their stands, again after a crash)
+    bool      pilot_use();                          // E: board the aircraft at hand, or get out of it (stopped on the ground)
+    bool      pilot_flying() const;                 // this player sits in an aircraft
+    void      pilot_tick(InputFrame& in, float dt); // the controls (before the simulation): stick, throttle, gear, view
+    void      pilot_fly(SpacejetFlight& f, float dt);   // one step of a flyable aircraft (spacejets.cpp's loop, mode Player)
+    void      pilot_after(float dt);                // the camera at the cockpit or behind, the cockpit's parts placed
+    float     pilot_view_roll() const;              // the cockpit view's roll about the line of sight (world_render.cpp)
+    void      pilot_parts(std::vector<const CastleMeshGpu*>& out) const;   // the cockpit, from the eye (castle_mesh.cpp)
+    void      pilot_hud();                          // speed, height, heading, throttle, the pitch ladder
+    void      pilot_net_send(float dt);
+    void      pilot_net_receive();
+    SpacejetFlight* pilot_plane();                  // the aircraft this player flies (null: none)
+    uint32_t  pilot_id_ = 0;                        // its flight's id
+    float     pilot_stick_[2] = { 0.0f, 0.0f };     // the stick: roll, pitch (-1 .. 1; the mouse moves it, it springs back)
+    float     pilot_throttle_ = 0.0f;
+    bool      pilot_gear_ = true;
+    bool      pilot_prev_gear_key_ = false, pilot_prev_cam_key_ = false;
+    int       pilot_cam_ = 0;                       // 0 the cockpit, 1 behind
+    float     pilot_view_roll_ = 0.0f;
+    float     pilot_chase_yaw_ = 0.0f, pilot_chase_pitch_ = 0.0f;
+    float     pilot_net_t_ = 0.0f;
+    float     pilot_respawn_t_[4] = { 0.0f, 0.0f, 0.0f, 0.0f };   // per flyable number: seconds until it is made again after a crash
+    std::vector<CastleMeshGpu> pilot_cockpit_;      // the cockpit's parts (made once; placed each frame)
+    bool      pilot_cockpit_tried_ = false;
     // Scree streamed round the camera (vk_engine/scree_stream.cpp, state/scree.h; the rule is
     // scatter.cpp scree_place): generated in cells near the eye, freed out of sight.
     struct ScreeState;

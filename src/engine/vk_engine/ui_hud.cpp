@@ -31,7 +31,7 @@ HudMode VulkanEngine::hud_mode() const {
     if (forced) return HudMode(std::clamp(std::atoi(forced), 0, 5));
     if (rocket_.cam) return HudMode::RocketView;
     if (car_entry_busy()) return HudMode::Boarding;
-    if (jeep_driving()) return HudMode::Driving;
+    if (jeep_driving() || pilot_flying()) return HudMode::Driving;
     if (jeep_ride_ >= 0) return HudMode::Riding;          // (a passenger may shoot: weapon HUD kept)
     return HudMode::OnFoot;
 }

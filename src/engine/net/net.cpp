@@ -30,9 +30,10 @@ struct MsgEvent   { uint8_t type; Event e; };
 struct MsgHello   { uint8_t type; uint32_t id; char name[16]; };
 struct MsgWorld   { uint8_t type; WorldState w; };
 struct MsgCar     { uint8_t type; uint32_t id; uint32_t t; uint8_t t_frac; PackedCar c; };      // (t_frac: 1/256 ms)
+struct MsgPlane   { uint8_t type; uint32_t id; PackedPlane p; };                                // (id: its flyer)
 #pragma pack(pop)
 
-enum : uint8_t { kMsgState = 1, kMsgSnap = 2, kMsgEvent = 3, kMsgHello = 4, kMsgWorld = 5, kMsgCar = 6, kMsgNpc = 7, kMsgCarDamage = 8 };
+enum : uint8_t { kMsgState = 1, kMsgSnap = 2, kMsgEvent = 3, kMsgHello = 4, kMsgWorld = 5, kMsgCar = 6, kMsgNpc = 7, kMsgCarDamage = 8, kMsgPlane = 9 };
 constexpr uint8_t kVersion = kProtocolVersion;
 
 // VIBE_NET_PORT=<n>: another discovery port (game ports follow it), so test instances on a
@@ -200,7 +201,7 @@ void Session::stop() {
     if (d_->enet_ok) { enet_deinitialize(); d_->enet_ok = false; }
     d_->server = nullptr; d_->peers.clear(); d_->seen.clear();
     players_.clear(); gate_.clear(); cars_.clear(); car_queue_.clear();
-    car_dmg_in_.clear(); npc_new_ = false; world_new_ = false;      // (nothing of this session is handed on after it)
+    car_dmg_in_.clear(); planes_in_.clear(); npc_new_ = false; world_new_ = false;      // (nothing of this session is handed on after it)
     role_ = Role::Off;
 }
 
@@ -277,7 +278,7 @@ void Session::to_solo(const char* why) {
     d_->have_offset = false;
     players_.clear();
     gate_.clear();
-    car_dmg_in_.clear(); npc_new_ = false; world_new_ = false;      // (the old host's damage, people and world are not applied after a rejoin)
+    car_dmg_in_.clear(); planes_in_.clear(); npc_new_ = false; world_new_ = false;      // (the old host's damage, people and world are not applied after a rejoin)
     role_ = Role::Solo;
 }
 
@@ -319,6 +320,20 @@ void Session::send_car_damage(const uint8_t* data, size_t size) {
     std::memcpy(buf + 1, data, size);
     if (role_ == Role::Host) d_->send_all(buf, 1 + size, true);
     else if (role_ == Role::Client) d_->send(d_->server, buf, 1 + size, true);
+}
+
+void Session::send_plane(const PlaneState& s) {
+    if (!d_->host || !plane_is_sane(s)) return;
+    MsgPlane m{ kMsgPlane, id_, pack_plane(s) };
+    if (role_ == Role::Host) d_->send_all(&m, sizeof(m), false);
+    else if (role_ == Role::Client) d_->send(d_->server, &m, sizeof(m), false);
+}
+
+bool Session::take_plane(PlaneState& out, uint32_t& from) {
+    if (planes_in_.empty()) return false;
+    out = planes_in_.front().s; from = planes_in_.front().from;
+    planes_in_.pop_front();
+    return true;
 }
 
 bool Session::take_car_damage(std::vector<uint8_t>& out) {
@@ -460,6 +475,20 @@ void Session::update(double now, const PlayerState& local) {
                     if (dmg_ok) d_->send_all(data, len, true, ev.peer);
                 } else dmg_ok = ev.peer == d_->server;
                 if (dmg_ok && car_dmg_in_.size() < 256) car_dmg_in_.emplace_back(data + 1, data + len);
+            } else if (type == kMsgPlane && len == sizeof(MsgPlane)) {
+                // (an aircraft's state from its flyer: a client speaks only for itself - the host writes the
+                //  sender's id over it and passes it on; a client takes them only from the host)
+                MsgPlane m; std::memcpy(&m, data, sizeof(m));
+                const PlaneState ps = unpack_plane(m.p);
+                bool ok = plane_is_sane(ps);
+                if (role_ == Role::Host) {
+                    uint32_t who = 0;
+                    for (auto& pi : d_->peers) if (pi.peer == ev.peer) who = pi.id;
+                    ok = ok && who != 0;
+                    m.id = who;
+                    if (ok) d_->send_all(&m, sizeof(m), false, ev.peer);
+                } else ok = ok && ev.peer == d_->server;
+                if (ok && m.id != id_ && planes_in_.size() < 256) planes_in_.push_back({ ps, m.id });
             } else if (type == kMsgNpc && len > 1 && len <= 1 + kMaxNpcBytes) {
                 // (only the host's word counts; what is in it is npc::World::apply's to check)
                 if (ev.peer == d_->server) { npc_.assign(data + 1, data + len); npc_new_ = true; }

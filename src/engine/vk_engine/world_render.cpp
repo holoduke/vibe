@@ -48,7 +48,7 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
     player_.position = fv.render_pos;
     fv.view = player_.view_matrix();
     // The seat view rolls with the car (jeep.cpp jeep_after_sim): a turn about the line of sight.
-    if (const float vr = jeep_view_roll(); vr != 0.0f) fv.view = glm::rotate(glm::mat4(1.0f), vr, glm::vec3(0.0f, 0.0f, 1.0f)) * fv.view;
+    if (const float vr = jeep_view_roll() + pilot_view_roll(); vr != 0.0f) fv.view = glm::rotate(glm::mat4(1.0f), vr, glm::vec3(0.0f, 0.0f, 1.0f)) * fv.view;
     // Explosion camera shake: small, fast, decaying rotational jitter
     // (sum of incommensurate sines = smooth noise, no RNG state).
     if (cam_shake_ > 1e-4f) {
@@ -886,7 +886,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     // slow yaw rotation. Raster-only; no physics, no BLAS.
     if (!spacejet_->meshes.empty() && !spacejet_->flights.empty()) {
         for (const auto& f : spacejet_->flights) {
-            if (f.dead || f.as_parts) continue;       // (as_parts: near the eye it is drawn, shadowed and traced as mesh parts - airfield.cpp airfield_jet_instances)
+            if (f.dead || f.as_parts || f.hidden) continue;       // (hidden: the pilot's own, seen from its cockpit - pilot.cpp; as_parts: near the eye it is drawn, shadowed and traced as mesh parts - airfield.cpp airfield_jet_instances)
             // Full 3D attitude from the AI's fwd/up basis. The asset's
             // nose points -Z, so local Z = -fwd, Y = up, X = fwd x up.
             auto build_model = [&](glm::vec3 pos, glm::vec3 fwd, glm::vec3 up) {
@@ -935,7 +935,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
                                    0, sizeof(PushConstants), &pc);
                 vkCmdDrawIndexed(cmd, sm.mesh.index_count, 1, 0, 0, 0);
             }
-            if (f.home_base) airfield_draw_jet_gear(cmd, f, vp, prev_vp, model, prev_model);      // (the airfield's aircraft: their landing gear - airfield.cpp)
+            if (f.home_base || f.flyable) airfield_draw_jet_gear(cmd, f, vp, prev_vp, model, prev_model);      // (the airfield's aircraft: their landing gear - airfield.cpp)
         }
         // Restore cube mesh binding for the grass / dust passes that
         // assume the cube vertex/index buffer is current.
@@ -1369,7 +1369,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     draw_remote_players(cmd, vp);          // multiplayer: the other players, with their guns
     draw_npc_bodies(cmd, vp);              // the station's people (npc_world.cpp)
     draw_corpses(cmd, vp);
-    draw_viewmodel(cmd, vp, fv.inv_view);
+    if (!pilot_flying()) draw_viewmodel(cmd, vp, fv.inv_view);      // (in an aircraft: no body, no gun - pilot.cpp draws the cockpit)
     prof_mark(cmd, "w_viewmodel");
 
     // (Voxel buildings were drawn earlier, before the water raster, so

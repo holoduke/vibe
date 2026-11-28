@@ -1,0 +1,483 @@
+// THE AIRCRAFT A PLAYER FLIES (2026-11-28, the owner: "make it possible to fly the airplanes, craft a
+// nice cockpit with Blender" - and "the network should also work with the planes").
+//
+//   THE AIRCRAFT    the airfield's first stands hold flyable aircraft (airfield.cpp airfield_flyable_place:
+//                   left out of the parked model there): SpacejetFlights in mode Player, drawn, lit, traced
+//                   and heard as the field's own (their gear, wheels, exhaust: airfield.cpp). pilot_keep_planes
+//                   makes them on their stands, and again 20 s after one is lost.
+//   BOARDING        E within 7 m of one that nobody else flies (pilot_use); E again, stopped on the ground,
+//                   and the pilot climbs out beside it - it stays where it was left, the pilot's machine's.
+//   FLYING          engine/flight_model.h: the controls (pilot_tick) - the mouse moves the stick (it springs
+//                   back), W / S the throttle, A / D the rudder and the nose wheel, Shift the afterburner at
+//                   full throttle, Space the brakes, R the gear, C the view. A controller: the sticks, the
+//                   same. Buildings and the airfield's structures are solid: flying into one is a crash; so is
+//                   touching down too hard, banked, nose first, gear up, or on the water fast.
+//   THE VIEW        the cockpit (assets/aircraft/cockpit.mesh, tools/aircraft/make_cockpit.py) from the
+//                   pilot's eye, rolling with the aircraft (the aircraft's own model is not drawn then), or
+//                   behind it; the HUD (pilot_hud): speed, height, climb, heading, throttle, gear, g, the
+//                   pitch ladder and horizon, the flight path marker, STALL and PULL UP.
+//   THE NETWORK     net_state.h "the aircraft players fly": the machine that flies one sends its state (30 a
+//                   second moving, 1 standing); the others draw it from those, a little smoothed, and do not
+//                   let anybody board one that another player sits in. A crash is told; every machine makes
+//                   the aircraft again on its stand after it.
+//
+// Hooks: VIBE_TEST_PILOT=<frame>[,<auto>] - at that frame the player is put in flyable aircraft 0; auto 1:
+// it takes off by itself (full power, the stick back at take-off speed, the gear up at 30 m, level at 150 m);
+// VIBE_TEST_PILOT_CAM=1 the view from behind; VIBE_PILOT_EYE=<x>,<y>,<z> the eye in the aircraft's frame
+// (right, up, ahead of its middle); VIBE_LOG_PILOT=1.
+#include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/spacejets.h"
+#include "engine/flight_model.h"
+#include "engine/globe.h"
+#include "engine/log.h"
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+namespace vibe {
+
+namespace {
+constexpr float kPlaneScale = 1.6f;          // the field's aircraft: of the model's 6 m (airfield.cpp kJetScale)
+constexpr float kBoardReach = 7.0f;
+constexpr float kRespawn = 20.0f;
+bool p_log() { static const bool b = std::getenv("VIBE_LOG_PILOT") != nullptr; return b; }
+glm::vec3 eye_offset() {
+    static const glm::vec3 e = [] { glm::vec3 v(0.0f, 0.62f, 2.35f); if (const char* s = std::getenv("VIBE_PILOT_EYE")) std::sscanf(s, "%f,%f,%f", &v.x, &v.y, &v.z); return v; }();
+    return e;
+}
+glm::vec3 eye_at(glm::vec3 pos, glm::vec3 fwd, glm::vec3 up) {
+    const glm::vec3 right = glm::cross(fwd, up), e = eye_offset();
+    return pos + right * e.x + up * e.y + fwd * e.z;
+}
+struct CockpitMat { const char* name; glm::vec3 tint; glm::vec3 emissive; bool self_lit; };
+const CockpitMat kCockpitMats[] = {
+    { "shell",  { 0.16f, 0.17f, 0.18f }, { 0, 0, 0 }, false },
+    { "panel",  { 0.05f, 0.055f, 0.06f }, { 0, 0, 0 }, false },
+    { "screen", { 0.10f, 0.45f, 0.38f }, { 0.25f, 1.10f, 0.85f }, true },
+    { "frame",  { 0.10f, 0.10f, 0.11f }, { 0, 0, 0 }, false },
+    { "seat",   { 0.20f, 0.22f, 0.14f }, { 0, 0, 0 }, false },
+    { "metal",  { 0.42f, 0.42f, 0.44f }, { 0, 0, 0 }, false },
+    { "grip",   { 0.035f, 0.035f, 0.035f }, { 0, 0, 0 }, false },
+    { "trim",   { 0.75f, 0.60f, 0.08f }, { 0, 0, 0 }, false },
+    { "knob",   { 0.07f, 0.07f, 0.075f }, { 0, 0, 0 }, false },
+};
+}  // namespace
+
+static bool pilot_online(const net::Session* s) { return s && (s->role() == net::Role::Host || s->role() == net::Role::Client); }
+static uint32_t pilot_my_id(const net::Session* s) { return pilot_online(s) ? s->id() : 1u; }
+
+VulkanEngine::SpacejetFlight* VulkanEngine::pilot_plane() {
+    if (!pilot_id_ || !spacejet_) return nullptr;
+    for (auto& f : spacejet_->flights) if (f.id == pilot_id_ && !f.dead && f.flyable) return &f;
+    return nullptr;
+}
+bool VulkanEngine::pilot_flying() const { return pilot_id_ != 0; }
+float VulkanEngine::pilot_view_roll() const { return pilot_id_ != 0 ? pilot_view_roll_ : 0.0f; }
+
+void VulkanEngine::pilot_keep_planes() {
+    if (!spacejet_ || spacejet_->meshes.empty() || !globe::current().home) return;
+    const int n = std::min(airfield_flyable_count(), net::kMaxPlanes);
+    for (int i = 0; i < n; ++i) {
+        bool have = false;
+        for (const auto& f : spacejet_->flights) if (f.flyable && f.plane == i && !f.dead) have = true;
+        if (have) continue;
+        if (pilot_respawn_t_[i] > 0.0f) continue;
+        glm::vec3 pos, fwd; float gh = 1.5f;
+        if (!airfield_flyable_place(i, pos, fwd, gh)) continue;
+        SpacejetFlight f{};
+        f.flyable = true; f.plane = i; f.mode = JetMode::Player; f.scale = kPlaneScale;
+        f.pos = pos; f.fwd = fwd; f.up = glm::vec3(0.0f, 1.0f, 0.0f); f.speed = 0.0f;
+        f.gear_up = 0.0f; f.on_wheels = true; f.thr = 0.0f; f.ab = 0.0f;
+        f.id = ++spacejet_->next_id;
+        f.prev_pos = f.pos; f.prev_fwd = f.fwd; f.prev_up = f.up;
+        f.fm.pos = pos; f.fm.fwd = fwd; f.fm.up = f.up; f.fm.vel = glm::vec3(0.0f); f.fm.on_ground = true;
+        f.fc.gear_down = true; f.fc.brake = 1.0f;
+        spacejet_->flights.push_back(f);
+        if (p_log()) log::infof("[pilot] flyable aircraft %d on its stand at (%.1f, %.1f, %.1f)", i, pos.x, pos.y, pos.z);
+    }
+}
+
+bool VulkanEngine::pilot_use() {
+    if (!spacejet_ || state_ != State::Playing) return false;
+    if (SpacejetFlight* f = pilot_plane()) {
+        // out: stopped on the ground only (no parachute)
+        if (!f->fm.on_ground || glm::length(f->fm.vel) > 3.0f) return true;          // (the key is the aircraft's: nothing else happens)
+        const glm::vec3 right = glm::cross(f->fwd, f->up);
+        glm::vec3 out = f->pos - right * 4.0f;
+        out.y = car_ground(out.x, out.z) + 1.0f;
+        f->pilot = 0; f->hidden = false; f->fc.throttle = 0.0f; f->fc.afterburner = false; f->fc.brake = 1.0f;
+        pilot_id_ = 0; pilot_view_roll_ = 0.0f;
+        player_.position = out; player_.velocity = glm::vec3(0.0f); prev_player_position_ = out;
+        player_.pitch = 0.0f;
+        log::infof("[pilot] out of aircraft %d at (%.1f, %.1f, %.1f)", f->plane, out.x, out.y, out.z);
+        return true;
+    }
+    if (jeep_driving() || jeep_ride_ >= 0) return false;
+    const glm::vec3 me = player_.position;
+    SpacejetFlight* best = nullptr; float bd = kBoardReach;
+    const uint32_t my = pilot_my_id(net_);
+    for (auto& f : spacejet_->flights) {
+        if (!f.flyable || f.dead || f.destroying) continue;
+        if (f.pilot == 2 && f.owner != my) continue;                                  // (another player sits in it)
+        const float d = glm::distance(glm::vec2(f.pos.x, f.pos.z), glm::vec2(me.x, me.z));
+        if (d < bd && std::abs(f.pos.y - me.y) < 6.0f) { bd = d; best = &f; }
+    }
+    if (!best) return false;
+    SpacejetFlight& f = *best;
+    f.pilot = 1; f.owner = my; f.hidden = false;
+    f.fm.pos = f.pos; f.fm.fwd = f.fwd; f.fm.up = f.up;
+    if (!f.fm.on_ground && glm::length(f.fm.vel) < 1.0f) f.fm.vel = f.fwd * f.speed;
+    f.fc = flight::Controls{}; f.fc.gear_down = f.gear_up < 0.5f;
+    pilot_id_ = f.id; pilot_throttle_ = 0.0f; pilot_stick_[0] = pilot_stick_[1] = 0.0f; pilot_gear_ = f.fc.gear_down;
+    pilot_cam_ = std::getenv("VIBE_TEST_PILOT_CAM") ? 1 : 0;
+    fly_mode_ = false;
+    log::infof("[pilot] in aircraft %d (flight %u) at (%.1f, %.1f, %.1f)", f.plane, f.id, f.pos.x, f.pos.y, f.pos.z);
+    return true;
+}
+
+void VulkanEngine::pilot_tick(InputFrame& in, float dt) {
+    pilot_net_receive();
+    for (float& t : pilot_respawn_t_) t = std::max(0.0f, t - dt);
+    pilot_keep_planes();
+    // VIBE_TEST_PILOT=<frame>[,<auto>]: into flyable aircraft 0 at that frame (tests)
+    static int t_at = -1, t_auto = 0;
+    static bool t_init = false;
+    if (!t_init) { t_init = true; if (const char* s = std::getenv("VIBE_TEST_PILOT")) std::sscanf(s, "%d,%d", &t_at, &t_auto); }
+    if (t_at >= 0 && int(frame_number_) == t_at && !pilot_flying() && spacejet_) {
+        for (auto& f : spacejet_->flights)
+            if (f.flyable && f.plane == 0 && !f.dead) { player_.position = f.pos - glm::cross(f.fwd, f.up) * 3.0f; break; }
+        const bool ok = pilot_use();
+        log::infof("[pilot] test: boarding -> %d", int(ok));
+    }
+    SpacejetFlight* f = pilot_plane();
+    if (pilot_id_ && !f) {                                   // (lost: it crashed, or went - the player is on foot again where it was)
+        pilot_id_ = 0; pilot_view_roll_ = 0.0f;
+    }
+    if (!f) return;
+    // ---- the controls ----
+    const bool pad = in.using_pad;
+    if (pad) { pilot_stick_[0] = in.look_x; pilot_stick_[1] = in.look_y; }
+    else {
+        const float k = 0.0035f;
+        pilot_stick_[0] = glm::clamp(pilot_stick_[0] + float(in.mouse_dx) * k, -1.0f, 1.0f);
+        pilot_stick_[1] = glm::clamp(pilot_stick_[1] + float(in.mouse_dy) * k, -1.0f, 1.0f);       // (mouse back: the nose up)
+        const float spring = std::exp(-dt * 2.2f);
+        pilot_stick_[0] *= spring; pilot_stick_[1] *= spring;
+    }
+    float thr_in = (in.fwd ? 1.0f : 0.0f) - (in.back ? 1.0f : 0.0f) + in.move_y;
+    pilot_throttle_ = glm::clamp(pilot_throttle_ + thr_in * 0.45f * dt, 0.0f, 1.0f);
+    const float yaw_in = glm::clamp((in.right ? 1.0f : 0.0f) - (in.left ? 1.0f : 0.0f) + in.move_x, -1.0f, 1.0f);
+    if (in.reload && !pilot_prev_gear_key_ && !f->fm.on_ground) pilot_gear_ = !pilot_gear_;
+    if (f->fm.on_ground) pilot_gear_ = true;
+    pilot_prev_gear_key_ = in.reload;
+    if (in.cam_key && !pilot_prev_cam_key_) pilot_cam_ = 1 - pilot_cam_;
+    pilot_prev_cam_key_ = in.cam_key;
+    flight::Controls& c = f->fc;
+    c.roll = pilot_stick_[0]; c.pitch = pilot_stick_[1]; c.yaw = yaw_in;
+    c.throttle = pilot_throttle_; c.afterburner = in.sprint && pilot_throttle_ > 0.95f;
+    c.brake = in.jump ? 1.0f : 0.0f; c.gear_down = pilot_gear_;
+    // the test's autopilot: full power, rotate at take-off speed, gear up at 30 m, level off at 150 m
+    if (t_auto) {
+        const float sp = glm::length(f->fm.vel), h = f->fm.pos.y - car_ground(f->fm.pos.x, f->fm.pos.z);
+        c.throttle = pilot_throttle_ = 1.0f; c.afterburner = h < 150.0f; c.brake = 0.0f; c.roll = 0.0f;
+        c.pitch = f->fm.on_ground ? (sp > 1.15f * flight::stall_speed(flight::Airframe{}) ? 0.55f : 0.0f) : (h < 150.0f ? 0.25f : -0.1f * std::asin(glm::clamp(f->fm.fwd.y, -1.0f, 1.0f)) * 10.0f);
+        if (h > 30.0f) pilot_gear_ = c.gear_down = false;
+    }
+    // the player's own body does nothing while flying
+    in.fwd = in.back = in.left = in.right = in.jump = in.sprint = in.crawl = false;
+    in.move_x = in.move_y = 0.0f; in.look_x = in.look_y = 0.0f;
+    in.mouse_dx = in.mouse_dy = 0.0;
+    in.fire = in.fire_held = in.alt_fire_held = false;
+    in.cam_key = false; in.fly_key = false; in.reload = false;
+}
+
+void VulkanEngine::pilot_fly(SpacejetFlight& f, float dt) {
+    const uint32_t my = pilot_my_id(net_);
+    const bool mine = f.owner == 0 || f.owner == my;
+    if (!mine) {
+        // ANOTHER MACHINE'S: towards its last state, carried on along its velocity since (mode_t: the age)
+        const glm::vec3 want = f.fm.pos + f.fm.vel * std::min(f.mode_t, 0.5f);
+        const float k = 1.0f - std::exp(-dt * 12.0f);
+        if (glm::distance(f.pos, want) > 50.0f) f.pos = want; else f.pos += (want - f.pos) * k;
+        f.fwd = glm::normalize(glm::mix(f.fwd, f.fm.fwd, k));
+        f.up = glm::normalize(glm::mix(f.up, f.fm.up, k));
+        f.up = glm::normalize(f.up - f.fwd * glm::dot(f.up, f.fwd));
+        f.speed = glm::length(f.fm.vel);
+        f.gear_up += glm::clamp((f.fc.gear_down ? 0.0f : 1.0f) - f.gear_up, -dt / 3.0f, dt / 3.0f);
+        f.turn_g = 0.0f;
+        return;
+    }
+    // THIS MACHINE'S: flown by its player, or standing (and settling) where it was left
+    if (f.pilot != 1) { f.fc.throttle = 0.0f; f.fc.afterburner = false; f.fc.brake = 1.0f; f.fc.roll = f.fc.pitch = f.fc.yaw = 0.0f; f.fc.gear_down = true; }
+    if (f.pilot != 1 && f.fm.on_ground && glm::length(f.fm.vel) < 0.05f) {        // (standing: nothing to work out)
+        f.speed = 0.0f; f.turn_g = 0.0f; f.gear_up = 0.0f;
+        return;
+    }
+    flight::Airframe a;
+    a.gear_h = (spacejet_ ? spacejet_->half_h : 0.6f) * f.scale + 0.02f;
+    { glm::vec3 p, fw; float gh; if (airfield_flyable_place(std::max(f.plane, 0), p, fw, gh)) a.gear_h = gh; }
+    const float wl0 = rt_.water_level;
+    flight::Ground g;
+    g.height = [this, wl0](float x, float z) { return std::max(car_ground(x, z), wl0 + water_level_off(x, z)); };
+    g.water = [this, wl0](float x, float z) { return car_ground(x, z) < wl0 + water_level_off(x, z) - 0.05f; };
+    const int n = std::max(1, int(std::ceil(dt * 120.0f)));
+    for (int i = 0; i < n && !f.fm.crashed; ++i) flight::step(f.fm, f.fc, a, g, dt / float(n));
+    // what stands in the way: the world's boxes (buildings, the castle, the airfield's structures)
+    if (!f.fm.crashed && glm::length(f.fm.vel) > 12.0f) {
+        auto inside = [&](const collision::AABB& b) {
+            const glm::vec3 p = f.fm.pos;
+            return p.x > b.min.x && p.x < b.max.x && p.z > b.min.z && p.z < b.max.z && p.y > b.min.y && p.y < b.max.y;
+        };
+        for (const auto& b : world_.aabbs) if (inside(b)) { f.fm.crashed = true; break; }
+        if (!f.fm.crashed) for (const auto& b : airfield_colliders()) if (inside(b)) { f.fm.crashed = true; break; }
+    }
+    f.pos = f.fm.pos; f.fwd = f.fm.fwd; f.up = f.fm.up;
+    f.speed = glm::length(f.fm.vel);
+    f.turn_g = std::max(0.0f, f.fm.g_load - 1.0f);
+    f.gear_up += glm::clamp((f.fc.gear_down ? 0.0f : 1.0f) - f.gear_up, -dt / 3.0f, dt / 3.0f);
+    if (f.fm.crashed && !f.dead) {
+        // THE CRASH: the blast where it went in, more along its way; the pilot thrown clear (the blast hurts)
+        spawn_explosion(f.pos, 2.3f, true);
+        glm::vec3 hv(f.fm.vel.x, 0.0f, f.fm.vel.z);
+        const glm::vec3 hd = glm::length(hv) > 1.0f ? glm::normalize(hv) : f.fwd;
+        for (int k = 1; k <= 2; ++k) {
+            glm::vec3 p = f.pos + hd * (9.0f * float(k));
+            p.y = car_ground(p.x, p.z);
+            pending_booms_.push_back({ p, 1.0f, true, 0.3f * float(k) });
+        }
+        log::infof("[pilot] aircraft %d crashed at (%.0f, %.0f, %.0f), %.0f m/s, coming down at %.1f m/s", f.plane, f.pos.x, f.pos.y, f.pos.z, f.speed, double(f.fm.impact));
+        if (f.pilot == 1) {
+            glm::vec3 out = f.pos - hd * 6.0f;
+            out.y = car_ground(out.x, out.z) + 1.2f;
+            player_.position = out; player_.velocity = glm::vec3(0.0f); prev_player_position_ = out;
+            pilot_id_ = 0; pilot_view_roll_ = 0.0f;
+        }
+        if (pilot_online(net_) && f.plane >= 0) {
+            net::PlaneState s; s.plane = uint8_t(f.plane); s.flags = net::kPlaneCrashed;
+            for (int k = 0; k < 3; ++k) { s.p[k] = f.pos[k]; s.fwd[k] = f.fwd[k]; s.up[k] = f.up[k]; }
+            net_->send_plane(s);
+        }
+        f.dead = true; f.hidden = false;
+        if (f.plane >= 0 && f.plane < 4) pilot_respawn_t_[f.plane] = kRespawn;
+    }
+}
+
+void VulkanEngine::pilot_after(float dt) {
+    SpacejetFlight* f = pilot_plane();
+    if (!f) { if (spacejet_) for (auto& o : spacejet_->flights) o.hidden = false; return; }
+    const glm::vec3 right = glm::cross(f->fwd, f->up);
+    glm::vec3 eye, look, up;
+    if (pilot_cam_ == 0) {
+        eye = eye_at(f->pos, f->fwd, f->up); look = f->fwd; up = f->up;
+        f->hidden = true;
+    } else {
+        // behind it, a little above, following its heading and climb (not its roll), late
+        const glm::vec3 fl = glm::normalize(f->fwd);
+        const float yaw_t = std::atan2(fl.x, -fl.z), pitch_t = std::asin(glm::clamp(fl.y, -1.0f, 1.0f)) * 0.6f - 0.12f;
+        const float k = 1.0f - std::exp(-dt * 4.0f);
+        pilot_chase_yaw_ += std::remainder(yaw_t - pilot_chase_yaw_, 6.2831853f) * k;
+        pilot_chase_pitch_ += (pitch_t - pilot_chase_pitch_) * k;
+        look = glm::vec3(std::sin(pilot_chase_yaw_) * std::cos(pilot_chase_pitch_), std::sin(pilot_chase_pitch_), -std::cos(pilot_chase_yaw_) * std::cos(pilot_chase_pitch_));
+        eye = f->pos - look * 24.0f + glm::vec3(0.0f, 4.0f, 0.0f);
+        const float gy = car_ground(eye.x, eye.z) + 1.5f;
+        if (eye.y < gy) eye.y = gy;
+        up = glm::vec3(0.0f, 1.0f, 0.0f);
+        f->hidden = false;
+    }
+    player_.yaw = std::atan2(look.x, -look.z);
+    player_.pitch = glm::clamp(std::asin(glm::clamp(look.y, -1.0f, 1.0f)), -1.55f, 1.55f);
+    {
+        const glm::vec3 lf = player_.forward();
+        glm::vec3 lr = glm::cross(lf, glm::vec3(0.0f, 1.0f, 0.0f));
+        lr = glm::length(lr) > 1e-4f ? glm::normalize(lr) : glm::vec3(std::cos(player_.yaw), 0.0f, std::sin(player_.yaw));
+        const glm::vec3 lu = glm::cross(lr, lf);
+        pilot_view_roll_ = pilot_cam_ == 0 ? std::atan2(glm::dot(up, lr), glm::dot(up, lu)) : 0.0f;
+    }
+    player_.position = eye - (player_.eye_position() - player_.position);
+    player_.velocity = f->fm.vel;
+    player_.on_ground = true;
+    prev_player_position_ = player_.position;
+    // the cockpit's parts, at the eye
+    if (!pilot_cockpit_tried_) {
+        pilot_cockpit_tried_ = true;
+        for (auto& g : game::load_mesh_groups("assets/aircraft/cockpit.mesh")) {
+            if (g.name == "hud") continue;                    // (the HUD's glass: the symbols are pilot_hud's, over the picture)
+            game::LevelMesh& m = g.mesh;
+            m.tex_albedo = m.tex_normal = -1; m.relief = 0.0f;
+            m.tint = glm::vec3(0.12f);
+            for (const CockpitMat& k : kCockpitMats)
+                if (g.name == k.name) { m.tint = k.tint; m.emissive = k.emissive; m.full_emissive = k.self_lit; }
+            m.fallback = m.tint;
+            m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
+            for (const auto& v : m.verts) { m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p); }
+            std::vector<CastleMeshGpu> one{ make_mesh_part(m) };
+            build_mesh_part_blas(one);
+            pilot_cockpit_.push_back(one[0]);
+        }
+        log::infof("[pilot] the cockpit: %zu parts", pilot_cockpit_.size());
+    }
+    const glm::vec3 ce = eye_at(f->pos, f->fwd, f->up);
+    const glm::mat4 M(glm::vec4(right, 0.0f), glm::vec4(f->up, 0.0f), glm::vec4(-f->fwd, 0.0f), glm::vec4(ce, 1.0f));
+    for (CastleMeshGpu& g : pilot_cockpit_) {
+        g.xf_prev = g.xf; g.xf = M;
+        if (g.xf_prev == glm::mat4(0.0f)) g.xf_prev = M;
+        g.bmin = ce - glm::vec3(1.6f); g.bmax = ce + glm::vec3(1.6f);
+    }
+}
+
+void VulkanEngine::pilot_parts(std::vector<const CastleMeshGpu*>& out) const {
+    if (!pilot_id_ || pilot_cam_ != 0) return;
+    for (const CastleMeshGpu& g : pilot_cockpit_) out.push_back(&g);
+}
+
+void VulkanEngine::pilot_net_send(float dt) {
+    if (!pilot_online(net_) || !spacejet_) return;
+    pilot_net_t_ -= dt;
+    const uint32_t my = net_->id();
+    bool moving = false;
+    for (const auto& f : spacejet_->flights) if (f.flyable && !f.dead && f.owner == my && (f.pilot == 1 || glm::length(f.fm.vel) > 0.1f)) moving = true;
+    if (pilot_net_t_ > 0.0f) return;
+    pilot_net_t_ = moving ? 1.0f / 30.0f : 1.0f;
+    for (const auto& f : spacejet_->flights) {
+        if (!f.flyable || f.dead || f.owner != my || f.plane < 0 || f.plane >= net::kMaxPlanes) continue;
+        net::PlaneState s;
+        s.plane = uint8_t(f.plane);
+        s.flags = uint8_t((f.pilot == 1 ? net::kPlanePiloted : 0) | (f.fc.gear_down ? net::kPlaneGearDown : 0) |
+                          (f.fc.afterburner ? net::kPlaneAfterburner : 0) | (f.fm.on_ground ? net::kPlaneOnGround : 0));
+        for (int k = 0; k < 3; ++k) { s.p[k] = f.fm.pos[k]; s.fwd[k] = f.fm.fwd[k]; s.up[k] = f.fm.up[k]; s.v[k] = f.fm.vel[k]; }
+        s.throttle = f.fc.throttle;
+        net_->send_plane(s);
+    }
+}
+
+void VulkanEngine::pilot_net_receive() {
+    if (!net_ || !spacejet_) return;
+    net::PlaneState s; uint32_t from = 0;
+    while (net_->take_plane(s, from)) {
+        SpacejetFlight* f = nullptr;
+        for (auto& o : spacejet_->flights) if (o.flyable && o.plane == int(s.plane) && !o.dead) f = &o;
+        if (s.flags & net::kPlaneCrashed) {
+            if (f) {
+                if (f->id == pilot_id_) { pilot_id_ = 0; pilot_view_roll_ = 0.0f; }
+                spawn_explosion(glm::vec3(s.p[0], s.p[1], s.p[2]), 2.3f, true);
+                f->dead = true;
+            }
+            if (s.plane < 4) pilot_respawn_t_[s.plane] = kRespawn;
+            continue;
+        }
+        if (!f) {
+            if (pilot_respawn_t_[std::min<int>(s.plane, 3)] > 0.0f) continue;
+            SpacejetFlight n{};
+            n.flyable = true; n.plane = int(s.plane); n.mode = JetMode::Player; n.scale = kPlaneScale;
+            n.id = ++spacejet_->next_id;
+            n.pos = glm::vec3(s.p[0], s.p[1], s.p[2]);
+            n.fwd = glm::normalize(glm::vec3(s.fwd[0], s.fwd[1], s.fwd[2])); n.up = glm::normalize(glm::vec3(s.up[0], s.up[1], s.up[2]));
+            n.prev_pos = n.pos; n.prev_fwd = n.fwd; n.prev_up = n.up;
+            spacejet_->flights.push_back(n);
+            f = &spacejet_->flights.back();
+        }
+        if (f->pilot == 1) continue;                          // (this player flies it: what another machine says of it is old news)
+        f->owner = from;
+        f->pilot = (s.flags & net::kPlanePiloted) ? 2 : 0;
+        f->fm.pos = glm::vec3(s.p[0], s.p[1], s.p[2]);
+        f->fm.fwd = glm::normalize(glm::vec3(s.fwd[0], s.fwd[1], s.fwd[2]));
+        f->fm.up = glm::normalize(glm::vec3(s.up[0], s.up[1], s.up[2]));
+        f->fm.vel = glm::vec3(s.v[0], s.v[1], s.v[2]);
+        f->fm.on_ground = (s.flags & net::kPlaneOnGround) != 0;
+        f->fc.throttle = s.throttle; f->fc.afterburner = (s.flags & net::kPlaneAfterburner) != 0; f->fc.gear_down = (s.flags & net::kPlaneGearDown) != 0;
+        f->mode_t = 0.0f;
+    }
+}
+
+void VulkanEngine::pilot_hud() {
+    if (!imgui_initialized_ || state_ != State::Playing) return;
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    const float k = disp.y / 1080.0f;
+    SpacejetFlight* f = pilot_plane();
+    if (!f) {
+        // on foot by a flyable aircraft: the prompt
+        if (!spacejet_ || jeep_driving()) return;
+        const glm::vec3 me = player_.position;
+        for (const auto& o : spacejet_->flights) {
+            if (!o.flyable || o.dead || o.destroying || o.pilot == 2) continue;
+            if (glm::distance(glm::vec2(o.pos.x, o.pos.z), glm::vec2(me.x, me.z)) > kBoardReach || std::abs(o.pos.y - me.y) > 6.0f) continue;
+            const char* t = "E  fly the aircraft";
+            const ImVec2 ts = ImGui::CalcTextSize(t);
+            dl->AddText(nullptr, 26.0f * k, ImVec2(0.5f * disp.x - ts.x * 0.65f * k, disp.y * 0.62f), IM_COL32(255, 255, 255, 230), t);
+            break;
+        }
+        return;
+    }
+    const ImU32 G = IM_COL32(120, 255, 150, 230), Gd = IM_COL32(120, 255, 150, 140), R = IM_COL32(255, 80, 60, 240);
+    const float cx = 0.5f * disp.x, cy = 0.5f * disp.y;
+    const flight::State& s = f->fm;
+    const float spd = glm::length(s.vel);
+    const float agl = s.pos.y - std::max(car_ground(s.pos.x, s.pos.z), rt_.water_level);
+    const float hdg = std::fmod(glm::degrees(std::atan2(s.fwd.x, -s.fwd.z)) + 360.0f, 360.0f);
+    const float pitch = std::asin(glm::clamp(s.fwd.y, -1.0f, 1.0f));
+    const float roll = flight::bank_angle(s);
+    // the pitch ladder and the horizon: 10 degree rungs, turned by the bank
+    const float fov_y = 1.2f;                                                       // (~70 degrees; close enough for the ladder's spacing)
+    const float ppr = disp.y / fov_y;
+    const float cr = std::cos(-roll), sr = std::sin(-roll);
+    auto rot = [&](float x, float y) { return ImVec2(cx + x * cr - y * sr, cy + x * sr + y * cr); };
+    for (int deg = -30; deg <= 30; deg += 10) {
+        const float y = (pitch - glm::radians(float(deg))) * ppr;
+        if (std::abs(y) > disp.y * 0.38f) continue;
+        const float w = deg == 0 ? 260.0f * k : 110.0f * k, gap = deg == 0 ? 40.0f * k : 30.0f * k;
+        dl->AddLine(rot(-w, y), rot(-gap, y), deg == 0 ? G : Gd, 2.0f * k);
+        dl->AddLine(rot(gap, y), rot(w, y), deg == 0 ? G : Gd, 2.0f * k);
+        if (deg != 0) { char b[8]; std::snprintf(b, sizeof(b), "%d", deg); dl->AddText(nullptr, 16.0f * k, rot(w + 6.0f * k, y - 8.0f * k), Gd, b); }
+    }
+    // the nose (a W) and the flight path marker (where it is going)
+    dl->AddLine(ImVec2(cx - 22 * k, cy), ImVec2(cx - 10 * k, cy + 8 * k), G, 2.0f * k);
+    dl->AddLine(ImVec2(cx - 10 * k, cy + 8 * k), ImVec2(cx, cy), G, 2.0f * k);
+    dl->AddLine(ImVec2(cx, cy), ImVec2(cx + 10 * k, cy + 8 * k), G, 2.0f * k);
+    dl->AddLine(ImVec2(cx + 10 * k, cy + 8 * k), ImVec2(cx + 22 * k, cy), G, 2.0f * k);
+    if (spd > 5.0f) {
+        const glm::vec4 cl = current_frame_view_.vp * glm::vec4(player_.eye_position() + s.vel / spd * 500.0f, 1.0f);
+        if (cl.w > 0.1f) {
+            const ImVec2 p((cl.x / cl.w * 0.5f + 0.5f) * disp.x, (cl.y / cl.w * 0.5f + 0.5f) * disp.y);
+            dl->AddCircle(p, 8.0f * k, G, 16, 2.0f * k);
+            dl->AddLine(ImVec2(p.x - 20 * k, p.y), ImVec2(p.x - 8 * k, p.y), G, 2.0f * k);
+            dl->AddLine(ImVec2(p.x + 8 * k, p.y), ImVec2(p.x + 20 * k, p.y), G, 2.0f * k);
+            dl->AddLine(ImVec2(p.x, p.y - 8 * k), ImVec2(p.x, p.y - 16 * k), G, 2.0f * k);
+        }
+    }
+    // the tapes: speed left, height right, heading top
+    char b[64];
+    const float fs = 24.0f * k;
+    std::snprintf(b, sizeof(b), "%4.0f km/h", spd * 3.6f);
+    dl->AddText(nullptr, fs, ImVec2(cx - 340 * k, cy - 12 * k), G, b);
+    std::snprintf(b, sizeof(b), "%5.0f m", s.pos.y);
+    dl->AddText(nullptr, fs, ImVec2(cx + 250 * k, cy - 12 * k), G, b);
+    std::snprintf(b, sizeof(b), "%+4.0f m/s", s.vel.y);
+    dl->AddText(nullptr, 18.0f * k, ImVec2(cx + 250 * k, cy + 16 * k), Gd, b);
+    std::snprintf(b, sizeof(b), "%03.0f", hdg);
+    dl->AddText(nullptr, fs, ImVec2(cx - 18 * k, cy - 300 * k), G, b);
+    std::snprintf(b, sizeof(b), "THR %3.0f%%%s", f->fc.throttle * 100.0f, f->fc.afterburner ? "  AB" : "");
+    dl->AddText(nullptr, 20.0f * k, ImVec2(cx - 340 * k, cy + 200 * k), G, b);
+    std::snprintf(b, sizeof(b), "G %.1f", s.g_load);
+    dl->AddText(nullptr, 20.0f * k, ImVec2(cx - 340 * k, cy + 226 * k), G, b);
+    dl->AddText(nullptr, 20.0f * k, ImVec2(cx + 250 * k, cy + 200 * k), f->fc.gear_down ? G : Gd, f->fc.gear_down ? "GEAR DOWN" : "GEAR UP");
+    std::snprintf(b, sizeof(b), "RA %4.0f", agl);
+    dl->AddText(nullptr, 20.0f * k, ImVec2(cx + 250 * k, cy + 226 * k), Gd, b);
+    // warnings
+    if (!s.on_ground && flight::angle_of_attack(s) > 0.9f * flight::Airframe{}.alpha_stall)
+        dl->AddText(nullptr, 34.0f * k, ImVec2(cx - 52 * k, cy + 90 * k), R, "STALL");
+    if (!s.on_ground && agl < 120.0f && s.vel.y < -8.0f && s.vel.y * 4.0f < -agl)
+        dl->AddText(nullptr, 34.0f * k, ImVec2(cx - 72 * k, cy + 130 * k), R, "PULL UP");
+    // the keys, for the first seconds
+    if (f->t < 2.0f || (s.on_ground && spd < 1.0f)) {
+        const char* t = "W/S throttle   mouse: pitch, roll   A/D rudder   Shift afterburner   Space brakes   R gear   C view   E get out (stopped)";
+        const ImVec2 ts = ImGui::CalcTextSize(t);
+        dl->AddText(nullptr, 18.0f * k, ImVec2(cx - ts.x * 0.5f * (18.0f / 13.0f) * k, disp.y - 60.0f * k), IM_COL32(255, 255, 255, 210), t);
+    }
+}
+
+}  // namespace vibe

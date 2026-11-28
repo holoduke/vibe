@@ -118,6 +118,8 @@ its local variables and are not self-contained.
 | Where the hands hold the weapon, recoil and reload timing | `WeaponDef` in `src/anim/character_animator.h` |
 | What is replicated about a player | `src/engine/net/net_state.h` (bump `kProtocolVersion`) |
 | What is replicated about a car, who simulates it | `net_state.h` "Cars", `jeep.cpp` `jeep_net_send` / `jeep_net_receive` |
+| Flying an aircraft (boarding at the airfield's stands, flight model, cockpit, HUD, network) | `engine/flight_model.h/.cpp` (lift, drag, thrust, stall, the gear on the ground, crashes; `tests/test_flight.cpp`), `vk_engine/pilot.cpp` (the flyable aircraft as `SpacejetFlight`s in `JetMode::Player`, controls, camera, cockpit, HUD, `net::PlaneState`), `airfield.cpp` `airfield_flyable_place` (the stands), the cockpit model `tools/aircraft/make_cockpit.py` -> `assets/aircraft/cockpit.mesh` |
+| A car's engine breaking down (power, smoke, dying) | `vk_engine/car_damage.cpp` `car_engine_health` / `car_engine_power` (from the crush of the cage's front third), `jeep.cpp` (the throttle, the bonnet's smoke) |
 | A car's damage (dents, scratches, pieces that come off), off-road springs, grip by the ground | `engine/car_damage.h` (the maths), `vk_engine/car_damage.cpp` (blows, meshes, network), `jeep.cpp` "OFF-ROAD" / "THE GROUND UNDER EACH WHEEL"; section "Cars: off-road springs, grip by the ground; damage" |
 | Cars striking cars; the NPC traffic's following and overtaking; the police cars and their siren | `jeep.cpp` `cars_collide`, `police_place`, `siren_audio_tick`; `npc/npc.cpp` "THE TRAFFIC"; `engine/siren_synth.h`; state `vk_engine/state/car_traffic.h` |
 | The colour far things fade into | `shaders/ground_haze.glsl` |

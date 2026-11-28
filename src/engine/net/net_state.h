@@ -17,7 +17,7 @@
 
 namespace vibe::net {
 
-constexpr uint8_t  kProtocolVersion = 16;      // 16: getting in and out of a car (Event::CarEntry: the others play the same sequence) and a passenger leaning out of the window to shoot (PackedState::lean). 15: a car's damage (kMsgCarDamage: engine/car_damage.h encode, a few hundred bytes when it changes). 14: the NPC world may have 200 agents (the airfield's people). 13: nine kinds of car (npc/car_kinds.h: an NPC car's look is kind + 9 x paint, NpcCarTaken::kind up to 8; the players' cars at the start are 14). 12: the NPC world's wire format 6 (what people carry: 28 bytes an agent, acts PutDown / PickUp). 11: the rocket's launch and flight (Event::Rocket). 2: packed state with weapon / input / shot counter, stamped events. 3: cars. 4: the weapon byte also says which car a player rides in. 5: the NPC world (kMsgNpc). 6: its wire format 4 (styles, runners). 7: shots at NPCs and their cars taken, as events. 8: NpcHit may name somebody who sits in a car, or a car (its driver); a car with people in it can be taken. 9: the NPC world's wire format 5 (a car's speed in thirds of a m/s, its kind and siren in the style bits), NpcCarPush. 10: the NPC world may have 160 agents (the same 27 bytes each), and people have styles 4 (sitting) and 5..7 (standing)
+constexpr uint8_t  kProtocolVersion = 17;      // 17: the aircraft players fly (kMsgPlane, PackedPlane). 16: getting in and out of a car (Event::CarEntry: the others play the same sequence) and a passenger leaning out of the window to shoot (PackedState::lean). 15: a car's damage (kMsgCarDamage: engine/car_damage.h encode, a few hundred bytes when it changes). 14: the NPC world may have 200 agents (the airfield's people). 13: nine kinds of car (npc/car_kinds.h: an NPC car's look is kind + 9 x paint, NpcCarTaken::kind up to 8; the players' cars at the start are 14). 12: the NPC world's wire format 6 (what people carry: 28 bytes an agent, acts PutDown / PickUp). 11: the rocket's launch and flight (Event::Rocket). 2: packed state with weapon / input / shot counter, stamped events. 3: cars. 4: the weapon byte also says which car a player rides in. 5: the NPC world (kMsgNpc). 6: its wire format 4 (styles, runners). 7: shots at NPCs and their cars taken, as events. 8: NpcHit may name somebody who sits in a car, or a car (its driver); a car with people in it can be taken. 9: the NPC world's wire format 5 (a car's speed in thirds of a m/s, its kind and siren in the style bits), NpcCarPush. 10: the NPC world may have 160 agents (the same 27 bytes each), and people have styles 4 (sitting) and 5..7 (standing)
 constexpr uint32_t kInterpDelayMs = 100;       // remote players are shown at least this far in the past
 constexpr uint32_t kMaxInterpDelayMs = 500;    // ... and at most this far, however slow the link
 constexpr uint32_t kMaxExtrapolateMs = 250;    // nothing newer: carry on along the last velocity this long at most
@@ -342,6 +342,55 @@ inline CarState unpack_car(const PackedCar& p) {
     if (n > 0.5f) { for (float& f : s.q) f /= n; } else { s.q[0] = s.q[1] = s.q[2] = 0.0f; s.q[3] = 1.0f; }
     s.steer = float(p.steer) / 100.0f;
     return s;
+}
+
+// ---------------------------------------------------------------------------------------------
+// THE AIRCRAFT PLAYERS FLY (vk_engine/pilot.cpp). As a car: flown on ONE machine - its pilot's, and still
+// theirs after they have got out, until somebody else boards it - which sends where it is, 30 times a
+// second in the air, once a second standing; everybody else draws it from those. Named by its number
+// (the stand it was made on: the same on every machine).
+constexpr int kMaxPlanes = 4;
+struct PlaneState {
+    uint8_t plane = 0;
+    uint8_t flags = 0;                         // kPlane*
+    float p[3]{ 0, 0, 0 };
+    float fwd[3]{ 0, 0, 1 }, up[3]{ 0, 1, 0 };
+    float v[3]{ 0, 0, 0 };
+    float throttle = 0;                        // 0 .. 1 (the afterburner: a flag)
+};
+enum : uint8_t { kPlanePiloted = 1, kPlaneGearDown = 2, kPlaneCrashed = 4, kPlaneAfterburner = 8, kPlaneOnGround = 16 };
+#pragma pack(push, 1)
+struct PackedPlane {
+    uint8_t  plane, flags;
+    float    p[3];
+    int16_t  fwd[3], up[3];    // x 32767
+    int16_t  v[3];             // dm/s (+-3276 m/s)
+    uint8_t  throttle;         // x 255
+};
+#pragma pack(pop)
+static_assert(sizeof(PackedPlane) == 33, "wire size of an aircraft's state");
+inline PackedPlane pack_plane(const PlaneState& s) {
+    auto i16 = [](float f, float k) { return int16_t(std::lround(std::clamp(f * k, -32767.0f, 32767.0f))); };
+    PackedPlane o{};
+    o.plane = s.plane; o.flags = s.flags;
+    for (int i = 0; i < 3; ++i) { o.p[i] = s.p[i]; o.fwd[i] = i16(s.fwd[i], 32767.0f); o.up[i] = i16(s.up[i], 32767.0f); o.v[i] = i16(s.v[i], 10.0f); }
+    o.throttle = uint8_t(std::lround(std::clamp(s.throttle, 0.0f, 1.0f) * 255.0f));
+    return o;
+}
+inline PlaneState unpack_plane(const PackedPlane& p) {
+    PlaneState s;
+    s.plane = p.plane; s.flags = p.flags;
+    for (int i = 0; i < 3; ++i) { s.p[i] = p.p[i]; s.fwd[i] = float(p.fwd[i]) / 32767.0f; s.up[i] = float(p.up[i]) / 32767.0f; s.v[i] = float(p.v[i]) / 10.0f; }
+    s.throttle = float(p.throttle) / 255.0f;
+    return s;
+}
+inline bool plane_is_sane(const PlaneState& s) {
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(s.p[i]) || std::abs(s.p[i]) > 2.0e6f) return false;
+    }
+    const float lf = s.fwd[0] * s.fwd[0] + s.fwd[1] * s.fwd[1] + s.fwd[2] * s.fwd[2];
+    const float lu = s.up[0] * s.up[0] + s.up[1] * s.up[1] + s.up[2] * s.up[2];
+    return s.plane < kMaxPlanes && lf > 0.5f && lf < 1.5f && lu > 0.5f && lu < 1.5f;
 }
 
 inline bool car_is_sane(const CarState& s) {

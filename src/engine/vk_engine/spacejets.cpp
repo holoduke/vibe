@@ -268,12 +268,12 @@ void VulkanEngine::tick_spacejet(float dt) {
 
     // ---- Spawn waves ----
     int alive = 0;
-    for (const auto& f : spacejet_->flights) if (!f.dead && !f.destroying) ++alive;
+    for (const auto& f : spacejet_->flights) if (!f.dead && !f.destroying && !f.flyable) ++alive;
     // Game setting 'Aircraft' off: no new waves, and the ones in the air are
     // withdrawn (the player's own airstrike aircraft is exempt).
     if (!game_.aircraft_enabled)
         for (auto& f : spacejet_->flights)
-            if (!f.strike && !f.dead && !f.destroying) { f.dead = true; f.trail.clear(); }
+            if (!f.strike && !f.flyable && !f.dead && !f.destroying) { f.dead = true; f.trail.clear(); }
     spacejet_->spawn_timer -= dt;
     if (game_.aircraft_enabled && spacejet_->spawn_timer <= 0.0f && alive < 14) {
         spacejet_->spawn_timer = frand_range(R, 3.5f, 8.0f);
@@ -454,6 +454,8 @@ void VulkanEngine::tick_spacejet(float dt) {
                            glm::degrees(std::asin(glm::clamp(-f.crash_vel.y / std::max(glm::length(f.crash_vel), 1.0f), -1.0f, 1.0f))));
                 f.dead = true;
             }
+        } else if (f.mode == JetMode::Player) {
+            pilot_fly(f, dt);                    // (a flyable aircraft: parked, flown by a player here, or another machine's - pilot.cpp)
         } else if (f.mode == JetMode::Base) {
             airfield_fly(f, dt);                 // (an aircraft of the airfield's on its runway, taking off or landing: airfield.cpp)
         } else {
@@ -690,7 +692,7 @@ void VulkanEngine::tick_spacejet(float dt) {
             f.speed = glm::clamp(f.speed, 70.0f, 185.0f);
             f.pos += f.fwd * f.speed * dt;
             if (f.pos.y < gh_here + 25.0f) f.pos.y = gh_here + 25.0f;   // hard floor
-            if (f.t > 300.0f && !f.home_base) { f.dead = true; }
+            if (f.t > 300.0f && !f.home_base && !f.flyable) { f.dead = true; }
         }
 
         // Exhaust trail sample.
@@ -710,7 +712,7 @@ void VulkanEngine::tick_spacejet(float dt) {
     ai_log_t += dt;
     if (ai_log_t > 10.0f) {
         ai_log_t = 0.0f;
-        static const char* kModeName[] = { "ingress", "orbit", "bombrun", "loop", "turn", "egress", "crash", "base" };
+        static const char* kModeName[] = { "ingress", "orbit", "bombrun", "loop", "turn", "egress", "crash", "base", "player" };      // (JetMode, in order)
         for (const auto& f : spacejet_->flights) {
             if (f.dead) continue;
             log::infof("[jets] id %u %s%s pos (%.0f, %.0f, %.0f) agl %.0f spd %.0f g %.1f",

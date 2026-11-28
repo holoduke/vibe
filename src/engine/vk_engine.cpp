@@ -615,6 +615,7 @@ void VulkanEngine::run(const RunOptions& opts) {
         }
         loop_test_input(in, frame_dt, autodemo, headless, now, demo_start);
         jeep_tick(in, frame_dt);           // (jeep.cpp: the driver's controls, before the physics)
+        pilot_tick(in, frame_dt);          // (pilot.cpp: an aircraft's controls - the stick, the throttle, the gear, the view)
         loop_handle_keys(in, frame_dt);
 
         loop_weapons_and_edit(in, frame_dt);
@@ -622,6 +623,7 @@ void VulkanEngine::run(const RunOptions& opts) {
         loop_simulate(in, frame_dt);
         jeep_after_sim(frame_dt);
         jeep_net_send(frame_dt);           // (multiplayer: the cars simulated here, as they are now)
+        pilot_net_send(frame_dt);          // (... and the aircraft flown here: pilot.cpp)
 
         loop_upkeep(in, frame_dt);
         hz_ms[0] = hz_mark(hz_t);
@@ -646,6 +648,7 @@ void VulkanEngine::run(const RunOptions& opts) {
                 if (rem <= 1e-5f) break;
             }
         }
+        pilot_after(frame_dt);             // (pilot.cpp: the view from the aircraft as it is after this frame's steps, the cockpit placed)
         { CPU_SCOPE("water-fx"); tick_water_fx(sim_dt); }
         { CPU_SCOPE("aa"); tick_aa(sim_dt); }
         globe_update();
@@ -668,6 +671,7 @@ void VulkanEngine::run(const RunOptions& opts) {
             build_hud_ui();
             mp_hud();
             jeep_hud();
+            pilot_hud();                       // (an aircraft's HUD, or the prompt at one: pilot.cpp)
             site_labels_hud();                 // the sites' names, from high up (sites.cpp)
             anim_debug_overlay();
             // First start after a shader or driver change: what is compiling, how far, how long

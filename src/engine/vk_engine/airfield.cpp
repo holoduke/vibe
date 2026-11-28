@@ -448,7 +448,8 @@ void VulkanEngine::airfield_poll() {
         if (d < kIn) {
             // (read and dressed on a worker: 160k triangles of text, about a second)
             const glm::vec3 base = A.base;
-            const std::vector<glm::vec4> stands = A.stands;
+            // (the first stands hold the flyable aircraft - pilot.cpp: live flights, not part of the parked model)
+            std::vector<glm::vec4> stands(A.stands.begin() + std::min<ptrdiff_t>(airfield_flyable_count(), ptrdiff_t(A.stands.size())), A.stands.end());
             const float lift = A.jet_lift;
             std::vector<game::MeshGroup> mouth = A.mouth;
             A.job = std::async(std::launch::async, [base, stands, lift, mouth]() mutable {
@@ -764,6 +765,24 @@ void VulkanEngine::airfield_jets_tick(float dt) {
     log::infof("[airfield] aircraft %u lined up on runway 09", f.id);
 }
 
+// THE FLYABLE AIRCRAFT's stands (pilot.cpp): the first two of the field's (one if it has fewer than three).
+int VulkanEngine::airfield_flyable_count() const {
+    if (!airfield_) return 0;
+    const size_t n = airfield_->stands.size();
+    return n >= 3 ? 2 : (n >= 1 ? 1 : 0);
+}
+// Where flyable aircraft `stand` stands: its middle (the model's, as a flight's pos), its nose, and how high
+// that middle is over the ground on its gear (the flight model's gear_h). False: no such stand.
+bool VulkanEngine::airfield_flyable_place(int stand, glm::vec3& pos, glm::vec3& fwd, float& gear_h) const {
+    if (!airfield_ || !spacejet_ || stand < 0 || stand >= airfield_flyable_count()) return false;
+    const glm::vec4 st = airfield_->stands[size_t(stand)];
+    const float lift = airfield_->jet_lift + (airfield_->jet_lift > 0.0f ? 0.02f : 0.0f);
+    gear_h = spacejet_->half_h * kJetScale + lift;
+    pos = glm::vec3(st.x, st.y + gear_h, st.z);
+    fwd = glm::vec3(std::sin(st.w), 0.0f, -std::cos(st.w));          // (the parked model is turned by -w about the vertical: its nose, -z, comes to this)
+    return true;
+}
+
 // A patrol aircraft of the field's has flown its sorties: home. False: not one of ours.
 bool VulkanEngine::airfield_take_home(SpacejetFlight& f) {
     if (!airfield_ || !f.home_base || f.leader_id != 0) return false;
@@ -1038,16 +1057,22 @@ void VulkanEngine::airfield_jet_state(SpacejetFlight& f, float dt) {
         case 5: thr_t = 0.05f; break;
         default: thr_t = 0.14f; break;
         }
+    } else if (f.mode == JetMode::Player) {
+        // (a flyable aircraft: the throttle and the afterburner its pilot sets - parked: the engine at idle,
+        //  shut down when nobody sits in it)
+        thr_t = f.pilot ? std::max(f.fc.throttle, 0.05f) : 0.0f;
+        ab_t = f.pilot && f.fc.afterburner ? 1.0f : 0.0f;
     } else {
         ab_t = (f.mode == JetMode::Loop || f.turn_g > 4.5f) ? 1.0f : 0.0f;
         thr_t = 0.72f + 0.25f * ab_t;
     }
     f.thr += glm::clamp(thr_t - f.thr, -dt * 0.6f, dt * 0.8f);
     f.ab += glm::clamp(ab_t - f.ab, -dt * (f.mode == JetMode::Base && f.base_phase >= 4 ? 3.0f : 0.5f), dt * 2.5f);      // (lit in 0.4 s; out in 2 s - at once when it comes in to land)
-    if (!f.home_base || !airfield_) return;
+    if (!(f.home_base || f.flyable) || !airfield_) return;
     const AirfieldState& A = *airfield_;
     const float S = (spacejet_ ? spacejet_->base_scale : 0.4f) * f.scale;
-    const bool ground = f.mode == JetMode::Base && (f.base_phase == 0 || f.base_phase >= 5 || (f.base_phase == 1 && f.speed < kRotate + 4.0f));
+    const bool ground = f.flyable ? f.fm.on_ground
+                                  : f.mode == JetMode::Base && (f.base_phase == 0 || f.base_phase >= 5 || (f.base_phase == 1 && f.speed < kRotate + 4.0f));
     const float decel = (f.prev_speed - f.speed) / dt;
     f.prev_speed = f.speed;
     for (int leg = 0; leg < 3; ++leg) {
@@ -1067,7 +1092,7 @@ void VulkanEngine::airfield_jet_state(SpacejetFlight& f, float dt) {
     const float steer_t = (f.mode == JetMode::Base && f.base_phase == 7) ? -std::atan2(std::max(A.axle[1].z - A.axle[0].z, 0.1f) * S * (3.14159265f / 14.0f), 2.5f) : 0.0f;
     f.steer += (steer_t - f.steer) * std::min(1.0f, dt * 2.0f);
     // touch-down: the sink speed into the main struts, a puff of tyre smoke at each main wheel
-    if (ground && !f.on_wheels && f.mode == JetMode::Base && f.base_phase == 5) {
+    if (ground && !f.on_wheels && ((f.mode == JetMode::Base && f.base_phase == 5) || (f.flyable && f.t > 1.0f))) {
         f.comp_v[1] += 1.4f; f.comp_v[2] += 1.4f;
         const glm::mat4 M = jet_model(f.pos, f.fwd, f.up, S, spacejet_->centre_offset);
         for (int leg = 1; leg < 3; ++leg) {
@@ -1094,7 +1119,7 @@ void VulkanEngine::airfield_jet_instances() {
     std::vector<std::pair<float, SpacejetFlight*>> near_f;
     for (auto& f : spacejet_->flights) {
         f.as_parts = false;
-        if (off || f.dead || f.destroying || f.hit_flash_t > 0.0f) continue;
+        if (off || f.dead || f.destroying || f.hit_flash_t > 0.0f || f.hidden) continue;
         const float d = glm::distance(f.pos, eye);
         if (d < kJetPartsReach) near_f.push_back({ d, &f });
     }
@@ -1117,9 +1142,9 @@ void VulkanEngine::airfield_jet_instances() {
             g.bmin = lo; g.bmax = hi;
             A.jet_inst.push_back(g);
         };
-        const glm::mat4 B = f.home_base ? airfield_body_xf(f, S) : glm::mat4(1.0f);
+        const glm::mat4 B = (f.home_base || f.flyable) ? airfield_body_xf(f, S) : glm::mat4(1.0f);
         for (const CastleMeshGpu& p : A.jet_body) place(p, B);
-        if (f.home_base && f.gear_up < 0.97f)
+        if ((f.home_base || f.flyable) && f.gear_up < 0.97f)
             for (const AirfieldState::GearPart& gp : A.gear) place(gp.part, airfield_gear_xf(f, gp.kind, gp.leg, S, true));
         f.as_parts = true;
     }
@@ -1130,7 +1155,7 @@ void VulkanEngine::airfield_jet_instances() {
 // with its model matrix; the parts' own meshes (airfield_jet_parts_make).
 void VulkanEngine::airfield_draw_jet_gear(VkCommandBuffer cmd, const SpacejetFlight& f, const glm::mat4& vp, const glm::mat4& prev_vp,
                                           const glm::mat4& model, const glm::mat4& prev_model) {
-    if (!airfield_ || !f.home_base || f.gear_up > 0.97f || f.as_parts || airfield_->gear.empty() || !spacejet_) return;
+    if (!airfield_ || !(f.home_base || f.flyable) || f.gear_up > 0.97f || f.as_parts || airfield_->gear.empty() || !spacejet_) return;
     const float S = spacejet_->base_scale * f.scale;
     for (const AirfieldState::GearPart& p : airfield_->gear) {
         const glm::mat4 L = airfield_gear_xf(f, p.kind, p.leg, S, false);
@@ -1168,7 +1193,7 @@ void VulkanEngine::airfield_jet_fx(const std::function<void(glm::vec3, glm::vec3
         if (f.dead || f.destroying) continue;
         const float S = spacejet_->base_scale * f.scale;
         glm::mat4 M = jet_model(f.pos, f.fwd, f.up, S, spacejet_->centre_offset);
-        if (f.home_base && airfield_ && f.as_parts) M = M * airfield_body_xf(f, S);
+        if ((f.home_base || f.flyable) && airfield_ && f.as_parts) M = M * airfield_body_xf(f, S);
         const glm::vec3 back = glm::normalize(glm::vec3(M * glm::vec4(0.0f, 0.0f, 1.0f, 0.0f)));     // (the engine's axis: the model's +z is its tail)
         const float D = 0.36f;
         for (int n = 0; n < 2; ++n) {

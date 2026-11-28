@@ -292,6 +292,7 @@ add_library(vibe_core STATIC
     src/engine/car_damage.cpp
     src/engine/cage_car.cpp
     src/engine/car_entry.cpp
+    src/engine/flight_model.cpp
     src/engine/site_store.cpp
     src/engine/globe.cpp
     src/engine/sector.cpp
@@ -458,6 +459,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/terrain_textures.cpp
     src/engine/vk_engine/props.cpp
     src/engine/vk_engine/spacejets.cpp
+    src/engine/vk_engine/pilot.cpp
     src/engine/vk_engine/deferred_lighting.cpp
     src/engine/voxel/voxel_world.cpp
     src/engine/vk_engine/ui_setup.cpp
