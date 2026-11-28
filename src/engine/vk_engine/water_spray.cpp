@@ -10,6 +10,9 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/globe.h"
+#include "engine/cpu_prof.h"
+
+#include <unordered_map>
 #include "engine/water_course.h"
 #include "engine/river_channel.h"
 #include "engine/water_solver_cpu.h"
@@ -25,7 +28,7 @@ constexpr size_t kMaxDrops = 2500;
 constexpr size_t kMaxMist = 120;
 constexpr float  kReach = 90.0f;
 
-struct Drop { glm::vec3 p, v; float t, life, size; };
+struct Drop { glm::vec3 p, v; float t, life, size, floor; };      // (floor: the surface it was thrown from - it falls back to that, a metre or two away at most; looking the surface and the ground up for every droplet every frame was 0.85 ms)
 struct Mist { glm::vec3 p, v; float t, life, r, a, seed; };
 struct Spray {
     std::vector<Drop> drops;
@@ -49,7 +52,7 @@ void VulkanEngine::tick_water_spray(float dt) {
     S.emitters = 0;
     if (!off && rt_.water_enabled && globe::current().home) {
         auto drop = [&](glm::vec3 p, glm::vec3 v, float size, float life) {
-            if (S.drops.size() < kMaxDrops) S.drops.push_back(Drop{ p, v, 0.0f, life, size });
+            if (S.drops.size() < kMaxDrops) S.drops.push_back(Drop{ p, v, 0.0f, life, size, p.y - 0.06f });
         };
         auto puff = [&](glm::vec3 p, glm::vec3 v, float r, float a, float life) {
             if (S.mist.size() < kMaxMist) S.mist.push_back(Mist{ p, v, 0.0f, life, r, a, rr(0.0f, 100.0f) });
@@ -154,22 +157,43 @@ void VulkanEngine::tick_water_spray(float dt) {
                 }
             }
         }
+        {CPU_SCOPE("+sp-obs-find");
         // ---- stones, rocks and piers the current runs into
         S.obs.clear();
         water_bed_obstacles(glm::vec2(eye.x, eye.z), 60.0f, S.obs);
+        }
+        CPU_SCOPE("+sp-obs");
+        // (what the water does at each stone - its current, the point upstream of it, the surface and
+        //  speed there - does not change from frame to frame: worked out once and kept for two
+        //  seconds, each stone on its own clock. It was five water queries a stone every frame, 0.6 ms
+        //  among the stream's boulders.)
+        struct ObsWater { uint64_t frame = 0; bool ok = false; glm::vec2 fd{ 0.0f }, up{ 0.0f }; float ys = 0.0f, sp = 0.0f; };
+        static std::unordered_map<uint64_t, ObsWater> obs_water;
+        if (obs_water.size() > 4096) obs_water.clear();
         for (const glm::vec4& o : S.obs) {
             const float r = o.z;
             const glm::vec2 c(o.x, o.y);
             if (glm::distance(c, glm::vec2(eye.x, eye.z)) > 60.0f) continue;
-            const glm::vec2 fl0 = water_course_flow(c.x, c.y);
-            const float sp0 = glm::length(fl0);
-            if (sp0 < 0.5f) continue;
-            const glm::vec2 fd = fl0 / sp0;
-            const glm::vec2 up = c - fd * (r + 0.35f);       // (just upstream of its face)
-            if (!water_at(up.x, up.y)) continue;
-            const float ys = water_surface_y(up.x, up.y);
+            const uint64_t key = (uint64_t(uint32_t(int32_t(std::floor(c.x * 4.0f)))) << 32) ^ uint64_t(uint32_t(int32_t(std::floor(c.y * 4.0f))));
+            ObsWater& ow = obs_water[key];
+            if (ow.frame == 0 || frame_number_ > ow.frame + 120 + (key % 31)) {
+                ow.frame = frame_number_ + 1; ow.ok = false;
+                const glm::vec2 fl0 = water_course_flow(c.x, c.y);
+                const float sp0 = glm::length(fl0);
+                if (sp0 >= 0.5f) {
+                    ow.fd = fl0 / sp0;
+                    ow.up = c - ow.fd * (r + 0.35f);           // (just upstream of its face)
+                    if (water_at(ow.up.x, ow.up.y)) {
+                        ow.ys = water_surface_y(ow.up.x, ow.up.y);
+                        ow.sp = glm::length(water_flow_at(ow.up.x - ow.fd.x * 0.6f, ow.up.y - ow.fd.y * 0.6f));
+                        ow.ok = true;
+                    }
+                }
+            }
+            if (!ow.ok) continue;
+            const glm::vec2 fd = ow.fd, up = ow.up;
+            const float ys = ow.ys, sp = ow.sp;
             if (o.w < 5e4f && o.w + r < ys + 0.05f) continue;      // (a stone under the water throws no spray)
-            const float sp = glm::length(water_flow_at(up.x - fd.x * 0.6f, up.y - fd.y * 0.6f));
             const float rate = sw::spray_rate_rock(sp, r);
             if (rate <= 0.0f) continue;
             ++S.emitters;
@@ -212,7 +236,7 @@ void VulkanEngine::tick_water_spray(float dt) {
         const float wk = std::clamp((Ws - 6.0f) / 4.0f, 0.0f, 1.0f);
         if (!no_surf && wk > 0.0f) {
             auto drop = [&](glm::vec3 p, glm::vec3 v, float size, float life) {
-                if (S.drops.size() < kMaxDrops) S.drops.push_back(Drop{ p, v, 0.0f, life, size });
+                if (S.drops.size() < kMaxDrops) S.drops.push_back(Drop{ p, v, 0.0f, life, size, p.y - 0.06f });
             };
             auto puff = [&](glm::vec3 p, glm::vec3 v, float r, float a, float life) {
                 if (S.mist.size() < kMaxMist) S.mist.push_back(Mist{ p, v, 0.0f, life, r, a, rr(0.0f, 100.0f) });
@@ -241,6 +265,7 @@ void VulkanEngine::tick_water_spray(float dt) {
         }
     }
     // ---- the droplets fly and fall (air drag as the splashes' droplets: water_fx.cpp)
+    CPU_SCOPE("+sp-drops");
     for (size_t i = 0; i < S.drops.size();) {
         Drop& d = S.drops[i];
         d.t += dt;
@@ -249,7 +274,7 @@ void VulkanEngine::tick_water_spray(float dt) {
         d.v /= (1.0f + (0.0035f / std::max(d.size, 0.002f)) * v * dt);
         d.p += d.v * dt;
         bool dead = d.t > d.life || glm::distance(d.p, eye) > kReach + 20.0f;
-        if (!dead && d.v.y < 0.0f && (d.p.y <= water_surface_y(d.p.x, d.p.z) || d.p.y <= sample_terrain_height(d.p.x, d.p.z))) dead = true;
+        if (!dead && d.v.y < 0.0f && d.p.y <= d.floor) dead = true;
         if (dead) { S.drops[i] = S.drops.back(); S.drops.pop_back(); } else ++i;
     }
     for (size_t i = 0; i < S.mist.size();) {

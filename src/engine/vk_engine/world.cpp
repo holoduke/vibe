@@ -626,6 +626,7 @@ void VulkanEngine::init_world() {
         terrain_data_.origin_x = hm.origin_x;
         terrain_data_.origin_z = hm.origin_z;
         terrain_data_.heights = hm.heights;
+        ++terrain_rev_;
         // Bake the 32×32 hi-Z max-cell grid from the (post sculpt-
         // overlay) heightmap. Each grid cell holds the MAX terrain
         // height over its 64 m × 64 m footprint + a 15 m safety

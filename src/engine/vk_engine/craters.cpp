@@ -98,6 +98,7 @@ void VulkanEngine::make_crater(glm::vec3 pos, float size) {
             if (d < 0.0f) h = std::max(h + d, std::min(h, floor_h));
             else          h += d;
         }
+    ++terrain_rev_;
 
     // Culling pyramid for the touched nodes.
     update_clod_pyramid_region(terrain_clod_pyramid_, td.heights.data(), td.dim, td.cell, 16.0f,

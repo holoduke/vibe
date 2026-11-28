@@ -626,6 +626,7 @@ void VulkanEngine::add_plateau_noise(float amplitude_m, float frequency) {
                                    static_cast<size_t>(W) +
                                    static_cast<size_t>(ix)] +=
                 n * amplitude_m * w;
+            terrain_rev_ += 1u;
         }
     }
     log::infof("[terrain] plateau noise applied (amp=%.2f m, freq=%.3f)",
@@ -678,6 +679,7 @@ void VulkanEngine::add_fbm_erosion_to_sculpted(float amplitude_factor,
             terrain_data_.heights[idx] += n * delta * amplitude_factor;
             ++touched;
         }
+    ++terrain_rev_;
     }
     log::infof("[terrain] FBM erosion baked into %d sculpted cells "
                "(amp=%.2f, freq=%.3f)", touched, amplitude_factor, frequency);

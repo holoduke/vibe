@@ -16,6 +16,7 @@
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/audio.h"
+#include "engine/cpu_prof.h"
 #include "engine/globe.h"
 #include "engine/terrain.h"
 #include "engine/water_course.h"
@@ -691,12 +692,13 @@ void VulkanEngine::tick_water_fx(float dt) {
                                         }),
                          water_ripples_.end());
     for (auto& s : water_splashes_) { s.t += dt; const glm::vec2 fl = water_flow_at(s.pos.x, s.pos.z); s.pos += glm::vec3(fl.x, 0.0f, fl.y) * dt; }
-    tick_water_spray(dt);      // (spray and mist at the falls, the rocks, the sea's whitecaps: water_spray.cpp)
+    { CPU_SCOPE("w-spray"); tick_water_spray(dt); }      // (spray and mist at the falls, the rocks, the sea's whitecaps: water_spray.cpp)
     water_splashes_.erase(std::remove_if(water_splashes_.begin(), water_splashes_.end(),
                                          [](const WaterSplash& s) { return s.t > 1.2f + 0.9f * std::sqrt(s.scale); }),
                           water_splashes_.end());
 
     const float wl = rt_.water_level;
+    CPU_SCOPE("w-drops");
     int rings = 0;
     for (size_t i = 0; i < water_drops_.size();) {
         WaterDrop& d = water_drops_[i];

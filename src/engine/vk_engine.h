@@ -734,6 +734,7 @@ private:
     // Jolt's HeightFieldShape collides with crates/projectiles but the
     // player runs on a custom AABB-sliding path that doesn't query Jolt.
     float sample_terrain_height(float x, float z) const;
+    uint32_t  terrain_rev_ = 0;        // counts every change of terrain_data_.heights (craters, sculpting, a load): what bakes from the heights asks it - sun_horizon.cpp
 
     // PBR-ish material textures. kTextureCount must match the size of the
     // sampler arrays in cube.frag. Slots 0-6 are file-loaded; 7-14 are the

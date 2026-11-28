@@ -241,10 +241,13 @@ void VulkanEngine::tick_sun_horizon() {
     if (sun_->horizon_baking || sun_->horizon_upload_pending) return;
     const float p = glm::radians(rt_.sun_pitch_deg), y = glm::radians(rt_.sun_yaw_deg);
     const glm::vec3 L(std::cos(p) * std::sin(y), std::sin(p), std::cos(p) * std::cos(y));
-    // 0.02 degrees of light motion, or every ~4 s regardless (craters and
-    // sculpting change the terrain under a stationary sun).
+    // 0.02 degrees of light motion, or the ground changed (craters, sculpting: terrain_rev_) - it
+    // was every ~4 s regardless, a million height samples on a worker each time. A slow safety
+    // rebuild (~2 min) is kept for whatever changes the heights without counting.
     ++sun_->horizon_age;
-    if (glm::distance(L, sun_->horizon_dir) < 3.5e-4f && sun_->horizon_age < 480) return;
+    static uint32_t baked_rev = ~0u;
+    if (glm::distance(L, sun_->horizon_dir) < 3.5e-4f && terrain_rev_ == baked_rev && sun_->horizon_age < 7200) return;
+    baked_rev = terrain_rev_;
     sun_->horizon_age = 0;
     sun_->horizon_bake_dir = L;
     sun_->horizon_baking = true;
