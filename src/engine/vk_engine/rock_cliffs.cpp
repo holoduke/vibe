@@ -64,7 +64,7 @@ constexpr int kMinFace = 16;                             // a face of fewer stee
 int g_base = -1;
 std::vector<int> g_scree[2];                              // the rock kit's large and medium boulders: scree at the foot of a tall face
 struct Shape { int piece = -1; float W = 1.0f, H = 1.0f, D = 1.0f, rel = 1.0f; };   // D: the block behind the plane
-std::vector<Shape> g_shapes[5][3];                       // kind of wall (Kind) x size
+std::vector<Shape> g_shapes[6][3];                       // kind of wall (Kind) x size
 std::vector<Inst> g_slots;
 std::vector<uint32_t> g_gen;
 std::vector<uint32_t> g_free;
@@ -106,7 +106,7 @@ float rs_vn(glm::vec2 p) {
 // massive); 20 - 62 degrees -> tilted strata running down to the left (dipl) or right (dipr);
 // beds near level on the face (it runs along the strike) -> massive rounded rock with fracture
 // lines (mass) - never shelves of level slabs.
-enum Kind { kVert = 0, kCol = 1, kDipL = 2, kDipR = 3, kMass = 4, kKinds = 5 };
+enum Kind { kVert = 0, kCol = 1, kDipL = 2, kDipR = 3, kMass = 4, kLayer = 5, kKinds = 6 };
 int kind_at(glm::vec3 p, glm::vec2 down, float angle) {
     const glm::vec3 F = structure_at(p.x, p.z);
     const glm::vec3 nb(std::sin(F.y) * std::cos(F.x), std::cos(F.y), std::sin(F.y) * std::sin(F.x));
@@ -125,6 +125,24 @@ int kind_at(glm::vec3 p, glm::vec2 down, float angle) {
     if (ar >= 62.0f) return F.z > 0.5f ? kCol : kVert;
     if (ar >= 20.0f) return F.z > 0.5f ? kCol : (rake > 0.0f ? kDipR : kDipL);
     return kMass;
+}
+
+// THE KIND BY THE FACE'S HEIGHT (2026-11-28, the owner on a river bank: "super spiky rocks, like the
+// tail of a dinosaur - make realistic formations, layers on top of each other, not sticking out so
+// much"). A low face - a bank, a road cut - is spanned by one piece; upright ribs and jointed pillars
+// laid side by side along it stood as a row of teeth. Below 14 m the layered beds (kLayer: near-level,
+// wider than tall, low relief); below 24 m no upright grain - the tilted strata, or the layers where the
+// rock is massive. The upright kinds are kept for the tall faces of the mountains. (`drop` < 0: not
+// measured - the gap pass's small pieces: never upright ones.)
+int kind_for_face(int geo, float drop, uint32_t h) {
+    if (g_shapes[kLayer][2].empty()) return geo;                                   // (an older kit without the layers)
+    if (drop < 0.0f) return (geo == kVert || geo == kCol || geo == kMass) ? kLayer : geo;
+    if (drop < 14.0f) return kLayer;
+    if (drop < 24.0f) {
+        if (geo == kMass) return kLayer;
+        if (geo == kVert || geo == kCol) return (h & 1u) ? kDipL : kDipR;
+    }
+    return geo;
 }
 
 uint64_t cell_key(int cx, int cz) { return (uint64_t(uint32_t(cx)) << 32) | uint64_t(uint32_t(cz)); }
@@ -352,9 +370,9 @@ CellOut make_cell(const Env& env, int cx, int cz) {
         if (s.covered || s.tried) continue;
         if (made >= kPerCell) break;
         s.tried = true;
-        const int geo = kind_at(s.p, s.down, s.angle);
         const Face f = measure_face(env, s.p, s.down, st);
         if (f.drop < 3.0f) continue;                     // (a step, not a face: left to the gap pass if it has neighbours)
+        const int geo = kind_for_face(kind_at(s.p, s.down, s.angle), f.drop, hash_u(s.key, 13u, 0x4Bu));
         Inst in; bool ok = false;
         // (on a face taller than any piece the rows must not line up into columns: a third of the
         //  anchors start a size down, each piece's size varies, and it is shifted along the contour
@@ -423,7 +441,7 @@ CellOut make_cell(const Env& env, int cx, int cz) {
     //    is a draw of its own - 1400 small ones on the cone at (660, 650) cost ~3 ms), else small ones
     for (Smp& s : smp) {
         if (s.covered || made >= kPerCell) continue;
-        const int geo = kind_at(s.p, s.down, s.angle);
+        const int geo = kind_for_face(kind_at(s.p, s.down, s.angle), -1.0f, 0u);
         const std::vector<Shape>& L = shapes(geo, 2);
         const std::vector<Shape>& Lm = shapes(geo, 1);
         if (L.empty()) break;
@@ -483,7 +501,7 @@ glm::vec3 structure_at(float x, float z) {
 
 bool load_cliff_kit(const char* path) {
     if (!load_kit(path, true, &g_base) || g_base < 0) { g_base = -1; return false; }
-    static const char* geos[kKinds] = { "vert", "col", "dipl", "dipr", "mass" };      // (Kind)
+    static const char* geos[kKinds] = { "vert", "col", "dipl", "dipr", "mass", "layer" };      // (Kind)
     int n = 0;
     for (size_t p = size_t(g_base); p < kit().size(); ++p) {
         const Piece& P = kit()[p];

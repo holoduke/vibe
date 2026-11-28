@@ -658,6 +658,12 @@ CLIFF_GEO = {
     "dipl": dict(bed=1.2, joint=4.5, amp=1.35, missing=0.07, warp=0.6, rake=40.0),
     "dipr": dict(bed=1.2, joint=4.5, amp=1.35, missing=0.07, warp=0.6, rake=-40.0),
     "mass": dict(bed=4.5, joint=9.0, amp=0.3, missing=0.0, warp=1.6, bosses=1.4, rake=78.0),
+    #   layer - (2026-11-28, the owner on a river bank's walls: "super spiky rocks, like the tail of a
+    #          dinosaur - make realistic formations, layers on top of each other, not sticking out so
+    #          much") near-level beds stacked up the face, a little tilted and wavering, each standing
+    #          out a little by its hardness with a shadowed groove under it; wider than tall, low relief.
+    #          rock_cliffs.cpp lays it on the low faces (banks) and where the beds run along the face.
+    "layer": dict(bed=0.8, joint=6.5, amp=0.55, missing=0.03, warp=0.5, rake=5.0),
 }
 
 
@@ -801,10 +807,12 @@ def f_columns(n):
     return f
 
 
-def f_strata(rake_deg, n):
+def f_strata(rake_deg, n, out=1.0):
     """Tilted strata: n beds whose edges run across the face at the rake (down to the right for a
-    positive rake), each standing out by its own hardness, a shadowed groove under each."""
+    positive rake), each standing out by its own hardness, a shadowed groove under each. `out`: how far
+    they stand out (x the relief's share)."""
     def f(bm, cuts, rng, W, H, rel, k):
+        rel = rel * out
         a = math.radians(rake_deg)
         g = np.array([math.cos(a), -math.sin(a)])        # (the trace in (x, z))
         e = np.array([math.sin(a), math.cos(a)])         # (across the beds, upward)
@@ -891,9 +899,14 @@ CLIFF_SHAPES = {   # per kind: (size + n, W, H, features) - taller than wide: a 
         ("m1", 13.0, 15.0, [f_fracture(0.1, 82.0), f_notch(0.2, 0.3)]),
         ("s1", 7.0, 8.0, [f_fracture(-0.1, 75.0)]),
     ],
+    "layer": [      # (wider than tall: bands along the bank, not a row of upright blocks)
+        ("l1", 28.0, 14.0, [f_strata(5.0, 7, 0.55), f_fracture(0.22, 84.0, 0.2)]),
+        ("m1", 16.0, 8.0, [f_strata(-4.0, 5, 0.55)]),
+        ("s1", 9.0, 4.5, [f_strata(3.0, 3, 0.5)]),
+    ],
 }
 CLIFFS = []
-for gi, geo in enumerate(("vert", "col", "dipl", "dipr", "mass")):
+for gi, geo in enumerate(("vert", "col", "dipl", "dipr", "mass", "layer")):
     for si, (tag, W, H, feats) in enumerate(CLIFF_SHAPES[geo]):
         CLIFFS.append(("cliff_%s_%s" % (geo, tag), 501 + 20 * gi + 2 * si, cliff_blockout(geo, W, H, feats)))
 
