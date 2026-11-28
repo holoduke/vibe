@@ -66,6 +66,22 @@ struct Session::Impl {
     // (rocket_t / strike_t: when this peer last restarted the rocket or called an airstrike - each
     //  restarts a long simulation or adds a flight on every machine, so at most one per 0.4 s)
     std::vector<PeerInfo> peers;           // host: the connected clients
+    // (host: who drives each car now - the last machine that sent the car's state with the driven flag,
+    //  and when. While somebody drives a car, nobody else's state or damage for it is taken: a client
+    //  could put any car anywhere and throw its driver out, or wreck it)
+    struct CarOwner { uint32_t id = 0; double t = -1e9; bool driven = false; };
+    CarOwner car_owner[64];
+    bool car_taken_by_other(uint8_t car, uint32_t who, double now) const {
+        if (car >= 64) return false;
+        const CarOwner& o = car_owner[car];
+        return o.driven && o.id && o.id != who && now - o.t < 1.0;
+    }
+    void car_seen(uint8_t car, uint32_t who, bool driven, double now) {
+        if (car >= 64) return;
+        CarOwner& o = car_owner[car];
+        if (driven) { o.id = who; o.t = now; o.driven = true; }
+        else if (o.id == who) { o.t = now; o.driven = false; }
+    }
     PlayerState local{};
     double    server_now_ms = 0.0;
     Session::Stats* stats = nullptr;
@@ -403,7 +419,10 @@ void Session::update(double now, const PlayerState& local) {
                 if (role_ == Role::Host) {
                     // from a client, about a car it simulates: taken, and passed on to the others at once
                     for (auto& pi : d_->peers)
-                        if (pi.peer == ev.peer && pi.id == m.id) { add_car(m.id, double(m.t) + double(m.t_frac) / 256.0, unpack_car(m.c), now); d_->send_all(&m, sizeof(m), false, ev.peer); }
+                        if (pi.peer == ev.peer && pi.id == m.id && !d_->car_taken_by_other(m.c.car, m.id, now)) {
+                            d_->car_seen(m.c.car, m.id, (m.c.flags & kCarDriven) != 0, now);
+                            add_car(m.id, double(m.t) + double(m.t_frac) / 256.0, unpack_car(m.c), now); d_->send_all(&m, sizeof(m), false, ev.peer);
+                        }
                 } else if (ev.peer == d_->server) {
                     add_car(m.id, double(m.t) + double(m.t_frac) / 256.0, unpack_car(m.c), now);
                 }
@@ -433,8 +452,14 @@ void Session::update(double now, const PlayerState& local) {
                 else ++stats_.duplicate_events;
             } else if (type == kMsgCarDamage && len > 1 && len <= 1 + kMaxCarDamageBytes) {
                 // (what is in it is car_damage::decode's to check; the host passes a client's on)
-                if (role_ == Role::Host) d_->send_all(data, len, true, ev.peer);
-                if (car_dmg_in_.size() < 256) car_dmg_in_.emplace_back(data + 1, data + len);
+                bool dmg_ok = true;
+                if (role_ == Role::Host) {
+                    uint32_t who = 0;
+                    for (auto& pi : d_->peers) if (pi.peer == ev.peer) who = pi.id;
+                    dmg_ok = who != 0 && !(len > 2 && d_->car_taken_by_other(data[2], who, now));      // (data[1] the format, data[2] the car: car_damage::encode)
+                    if (dmg_ok) d_->send_all(data, len, true, ev.peer);
+                } else dmg_ok = ev.peer == d_->server;
+                if (dmg_ok && car_dmg_in_.size() < 256) car_dmg_in_.emplace_back(data + 1, data + len);
             } else if (type == kMsgNpc && len > 1 && len <= 1 + kMaxNpcBytes) {
                 // (only the host's word counts; what is in it is npc::World::apply's to check)
                 if (ev.peer == d_->server) { npc_.assign(data + 1, data + len); npc_new_ = true; }
@@ -562,6 +587,7 @@ void Session::update(double now, const PlayerState& local) {
         for (const QueuedCar& qc : car_queue_) {
             const double ts = qc.t_ms;
             MsgCar m{ kMsgCar, id_, uint32_t(ts), uint8_t((ts - std::floor(ts)) * 256.0), pack_car(qc.s) };
+            if (role_ == Role::Host) d_->car_seen(m.c.car, id_, (m.c.flags & kCarDriven) != 0, now);      // (the host's own cars too)
             if (role_ == Role::Host) d_->send_all(&m, sizeof(m), false);
             else d_->send(d_->server, &m, sizeof(m), false);
         }

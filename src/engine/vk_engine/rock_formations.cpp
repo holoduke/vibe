@@ -1381,8 +1381,9 @@ void place_river_worn(const Env& env) {
     for (Inst& in : g_inst) {
         if (in.why == 5 || in.why == 6) continue;                    // (not the test row, not the sea cliff)
         const std::string& nm = g_kit[size_t(in.piece)].name;
-        if (nm.rfind("worn_", 0) == 0 || nm.rfind("boulder_", 0) == 0 || nm.rfind("river_", 0) == 0) continue;
-        if (!by_water(env, glm::vec2(in.pos.x, in.pos.z), 18.0f)) continue;
+        if (nm.rfind("worn_", 0) == 0 || nm.rfind("boulder_", 0) == 0) continue;
+        const bool big_river = nm.rfind("river_", 0) == 0;          // (the big rocks standing in the river: in the water, always)
+        if (!big_river && !by_water(env, glm::vec2(in.pos.x, in.pos.z), 18.0f)) continue;
         const uint32_t h = hash_u(uint32_t(int(in.pos.x * 4.0f) + 65536), uint32_t(int(in.pos.z * 4.0f) + 65536), 0x57E1u);
         int to = -1;
         if (nm == "outcrop") to = w_out;
@@ -1390,11 +1391,14 @@ void place_river_worn(const Env& env) {
         else if (nm == "arch") to = w_arch;
         else if (nm == "pillars") to = w_pil[h & 1u];
         else if (nm == "cleft" || nm == "overhang" || nm == "pile" || nm == "buttress") to = w_low[(h >> 1) & 3u];
+        // (the big river rocks: the tall ones scoured pillars, the slab a shelf, the rest whalebacks)
+        else if (big_river) to = nm.rfind("river_tall", 0) == 0 ? w_pil[h & 1u] : nm.rfind("river_slab", 0) == 0 ? w_low[2 + (h & 1u)] : w_low[h & 1u];
         if (to < 0) continue;
         const Piece& A = g_kit[size_t(in.piece)];
         const Piece& B = g_kit[size_t(to)];
         const float ea = std::max(A.bmax.x - A.bmin.x, A.bmax.z - A.bmin.z), eb = std::max(B.bmax.x - B.bmin.x, B.bmax.z - B.bmin.z);
-        const float k = glm::clamp(ea / std::max(eb, 0.1f), 0.5f, 2.5f);
+        float k = glm::clamp(ea / std::max(eb, 0.1f), 0.5f, 2.5f);
+        if (big_river && nm.rfind("river_tall", 0) == 0) k = glm::clamp(A.bmax.y / std::max(B.bmax.y, 0.1f), 0.5f, 2.5f);      // (a tall stone keeps its height)
         const float top_was = in.pos.y + in.scale * A.bmax.y;
         in.piece = to;
         in.scale *= k;

@@ -36,6 +36,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <unordered_map>
 #include <cmath>
 #include <cstring>
 
@@ -959,7 +960,34 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
                 const float d = glm::length(to);
                 if (d < 20.0f || d > kLampGlowFar || glm::dot(to, cam_fwd) < 0.0f) continue;
                 const bool street = i >= n_lantern;
-                const float k = night * glm::smoothstep(20.0f, 60.0f, d) * (1.0f - glm::smoothstep(0.8f * kLampGlowFar, kLampGlowFar, d));
+                // A LAMP BEHIND A HILL IS NOT SEEN (2026-11-28, the owner: "lights through the mountains
+                // at night"): these glows are drawn over the picture, and far land is not in the depth
+                // they are tested against. Beyond 200 m the line of sight is marched over the ground
+                // (the world's formula), as the launch site's lamps do - each lamp every 8th frame, the
+                // answer kept by where the lamp is and eased, so it comes out from behind a ridge softly.
+                float vis = 1.0f;
+                if (d > 200.0f) {
+                    static std::unordered_map<uint64_t, float> seen;
+                    if (seen.size() > 8192) seen.clear();
+                    const uint64_t key = (uint64_t(uint32_t(int32_t(std::floor(lamps[i].x * 2.0f)))) << 32) ^ (uint64_t(uint32_t(int32_t(std::floor(lamps[i].z * 2.0f)))) * 0x9E3779B1ull) ^ uint64_t(int32_t(std::floor(lamps[i].y)));
+                    auto it = seen.find(key);
+                    const bool fresh = it == seen.end();
+                    if (fresh || (i + size_t(frame_number_)) % 8 == 0) {
+                        const glm::vec3 dir = to / d;
+                        bool clear = true;
+                        for (float t = 30.0f; t < d - 25.0f; t += 18.0f + t * 0.025f) {
+                            const glm::vec3 p = eye + dir * t;
+                            if (p.y > 900.0f && dir.y >= 0.0f) break;
+                            if (p.y < world_ground_height(p.x, p.z, rt_.water_level, 6) - 0.5f) { clear = false; break; }
+                        }
+                        const float target = clear ? 1.0f : 0.0f;
+                        if (fresh) it = seen.emplace(key, target).first;
+                        else it->second += (target - it->second) * 0.5f;
+                    }
+                    vis = it->second;
+                    if (vis < 0.02f) continue;
+                }
+                const float k = vis * night * glm::smoothstep(20.0f, 60.0f, d) * (1.0f - glm::smoothstep(0.8f * kLampGlowFar, kLampGlowFar, d));
                 const glm::vec3 c = street ? glm::vec3(1.0f, 0.90f, 0.72f) : glm::vec3(1.0f, 0.66f, 0.32f);
                 const float r = std::max(street ? 0.55f : 0.36f, d * px_ang * 2.6f);
                 flash.billboard(lamps[i], r, cam_right, cam_up, c * (1.1f * k));

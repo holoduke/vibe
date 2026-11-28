@@ -44,6 +44,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <map>
 #include <chrono>
 #include <cstring>
 #include <cmath>
@@ -59,6 +60,16 @@ namespace vibe {
 
 
 namespace {
+// (the cars' mesh files parsed once while the car list is made - init_jeep: several cars share a
+//  model in other paint; each still gets meshes of its own, its damage dents them - then dropped)
+std::map<std::string, std::vector<game::MeshGroup>> g_mesh_file_cache;
+bool g_mesh_file_cache_on = false;
+std::vector<game::MeshGroup> car_mesh_groups(const std::string& path) {
+    if (!g_mesh_file_cache_on) return game::load_mesh_groups(path.c_str());
+    auto it = g_mesh_file_cache.find(path);
+    if (it == g_mesh_file_cache.end()) it = g_mesh_file_cache.emplace(path, game::load_mesh_groups(path.c_str())).first;
+    return it->second;
+}
 
 constexpr int   kPatchN = 128;
 constexpr float kPatchCell = 2.0f;
@@ -216,6 +227,7 @@ glm::mat4 mix_pose(const glm::mat4& a, const glm::mat4& b, float t) {
 bool VulkanEngine::jeep_driving() const { return jeep_ && jeep_->driving; }
 
 void VulkanEngine::init_jeep() {
+    g_mesh_file_cache_on = true;
     if (JeepState* c = jeep_load("assets/jeep", "jeep.json")) {
         c->tune.com_height = 0.54f; c->tune.front_weight = 0.52f;
         c->tune.grip = 0.90f; c->tune.drag = 0.75f;                 // (all-terrain tyres, a brick in the wind)
@@ -382,6 +394,7 @@ void VulkanEngine::init_jeep() {
     add("assets/van",       { 0.80f, 0.80f, 0.78f }, van, -1.0f);
     add("assets/roadster",  { 0.04f, 0.16f, 0.08f }, roadster, -1.0f);
     add("assets/truck",     { 0.10f, 0.12f, 0.06f }, truck, -1.0f);
+    g_mesh_file_cache_on = false; g_mesh_file_cache.clear();
     if (jeep_all_.empty()) return;
     // HANDLING, 2026-11-27 ("feels a bit sluggish, as if gravity is too low"). Every kind: it
     // falls at 1.45 g (lands sooner off a crest, floats less), springs a little stiffer and
@@ -515,7 +528,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
     // read once. `part`: -1 everything, else only the triangles of that piece (0 = the body).
     const bool has_doors = dir.find("jeep") == std::string::npos && !std::getenv("VIBE_NO_CAR_DOORS");      // (the jeep is open-sided)
     const bool has_pieces = !std::getenv("VIBE_NO_CAR_PIECES");
-    std::vector<game::MeshGroup> body_groups = game::load_mesh_groups((dir + "/body.mesh").c_str());
+    std::vector<game::MeshGroup> body_groups = car_mesh_groups(dir + "/body.mesh");
     car_damage::Shape shape;
     {
         glm::vec3 lo(1e9f), hi(-1e9f);
@@ -669,7 +682,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             for (size_t i = 0; i < made.size(); ++i) { jeep_draw_.push_back(made[i]); J.local.push_back(bounds[i]); J.kind.push_back(kinds[i]); J.painted.push_back(paints[i]); }
         return n;
     };
-    auto add_file = [&](const std::string& path, int copies) { return add_groups(game::load_mesh_groups(path.c_str()), copies, -1, false); };
+    auto add_file = [&](const std::string& path, int copies) { return add_groups(car_mesh_groups(path), copies, -1, false); };
     // THE WINDOWS (2026-11-28): the glass taken out of the body, the doors and the tailgate - one part a window
     // (car_damage::window_of: the windscreen, the rear window, a door's, a rear side window), so that each breaks
     // by itself and a door's can be wound down. Drawn after the caps (jeep_place). VIBE_NO_CAR_GLASS=1: as before.
