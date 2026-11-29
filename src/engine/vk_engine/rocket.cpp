@@ -790,13 +790,18 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
         int near_b = -1; float nd = 220.0f;
         for (size_t i = 0; i < n; ++i) { const float d = glm::distance(bus_live_[i].pos, eye); if (bus_shown_[i] && d < nd) { nd = d; near_b = int(i); } }
         if (near_b >= 0 && globe::current().home) {
-            if (bus_snd_set_ == -2) bus_snd_set_ = audio_->engine_set_load("assets/sounds/engines/truck.txt");
+            if (bus_snd_set_ == -2) bus_snd_set_ = audio_->engine_set_load("assets/sounds/engines/bus.txt");
             if (!bus_voice_ && bus_snd_set_ >= 0) { bus_voice_ = audio_->engine_start(bus_snd_set_); log::infof("[bus] engine voice %u (set %d)", bus_voice_, bus_snd_set_); }
             if (bus_voice_) {
                 const BusLive& L = bus_live_[size_t(near_b)];
                 const float acc = (L.speed - L.speed_prev) / std::max(dt, 1e-3f);
+                // (its own engine: a straight six baked with the engine simulator at 600 - 2800 rpm - tools/bus/vibe_bus.mr;
+                //  four gears of 4.5 m/s each: the revs climb through a gear and fall back into the next; 650 standing)
+                const float sp = std::abs(L.speed);
+                const int   gear = std::min(int(sp / 4.5f), 3);
+                const float bus_rpm = sp < 0.3f ? 650.0f : (gear < 3 ? 1000.0f + 1500.0f * (sp - 4.5f * float(gear)) / 4.5f : 1250.0f + 160.0f * (sp - 13.5f));
                 audio_->engine_update(bus_voice_, L.pos + glm::vec3(0.0f, 1.0f, 0.0f) - L.fwd * 3.0f, L.fwd * L.speed,
-                                      std::min(760.0f + 150.0f * std::abs(L.speed), 2700.0f), glm::clamp(0.25f + 0.35f * acc, 0.1f, 1.0f), 0.85f);
+                                      bus_rpm, glm::clamp(0.25f + 0.35f * acc, 0.1f, 1.0f), 0.85f);
             }
         } else if (bus_voice_) { audio_->engine_stop(bus_voice_); bus_voice_ = 0; }
     }
