@@ -1040,7 +1040,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
                               const glm::vec3& emissive, bool full_emissive,
                               VkDeviceAddress blas_ref,
                               const glm::vec4& tex_params,
-                              uint32_t mask = 0x7F) {
+                              uint32_t mask = 0x7F, uint32_t sbt_off = 0) {
         if (n >= tlas_max_instances_) return;
         VkAccelerationStructureInstanceKHR inst{};
         for (int row = 0; row < 3; ++row) {
@@ -1061,7 +1061,9 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         // bit 0 set — sparks + bullets are mask 0xFE so they're skipped);
         // GI + reflection rays use 0xFF and see everything.
         inst.mask = mask;
-        inst.instanceShaderBindingTableRecordOffset = 0;
+        // (no hit shaders are used - ray queries only - so the record offset is free as a tag: 1 = a person's
+        //  traced copy, which the lighting's rays look through near their start: deferred_lighting.frag g_rq_body)
+        inst.instanceShaderBindingTableRecordOffset = sbt_off;
         inst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         inst.accelerationStructureReference = blas_ref;
         dst[n] = inst;
@@ -1360,7 +1362,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
 
     // The soldiers (their BLAS is in model space).
     for (const RtBodyInstance& b : body_rt_list_)
-        write_instance(b.model, b.prev_model, glm::vec4(0.23f, 0.26f, 0.17f, 1.0f), glm::vec3(0.0f), false, b.blas, kNoTex, 0x7F);
+        write_instance(b.model, b.prev_model, glm::vec4(0.23f, 0.26f, 0.17f, 1.0f), glm::vec3(0.0f), false, b.blas, kNoTex, 0x7F, 1u);
 
     VkAccelerationStructureGeometryInstancesDataKHR inst_data{};
     inst_data.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;

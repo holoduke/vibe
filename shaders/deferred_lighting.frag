@@ -192,6 +192,7 @@ int rq_leaf_mode() { return scene.season.w > 0.02 ? 0 : ((scene.rt_flags.x >> 2)
 // carried on from that face. Without this the face counted as an occluder: ambient occlusion
 // and shadow in the pattern of the texture, flickering with every step of the camera.
 bool g_rq_from_solid = false;
+bool g_rq_body = false;        // (the last hit was a person's traced copy - rt.cpp tags it with record offset 1)
 bool any_hit_once(vec3 origin, vec3 dir, float t_max, uint mask, out float t_hit, out bool from_behind) {
     rayQueryEXT rq;
     rayQueryInitializeEXT(rq, topLevelAS,
@@ -201,15 +202,22 @@ bool any_hit_once(vec3 origin, vec3 dir, float t_max, uint mask, out float t_hit
         if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
             (g_rq_leaf_tint ? leaf_tint_candidate(rq) : leaf_card_hit(rq))) rayQueryConfirmIntersectionEXT(rq);
     }
-    t_hit = 0.0; from_behind = false;
+    t_hit = 0.0; from_behind = false; g_rq_body = false;
     if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionTriangleEXT) return false;
     t_hit = rayQueryGetIntersectionTEXT(rq, true);
     from_behind = !rayQueryGetIntersectionFrontFaceEXT(rq, true);
+    g_rq_body = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(rq, true) == 1u;
     return true;
 }
 bool any_hit_m(vec3 origin, vec3 dir, float t_max, uint mask) {
     float t; bool behind;
     if (!any_hit_once(origin, dir, t_max, mask, t, behind)) return false;
+    // (2026-11-29, the owner: "black patches sometimes" on people. A person is traced as its coarsest level
+    //  (body_rt.cpp) while drawn finer, with clothes: where the coarse copy stands out of the drawn skin a
+    //  ray leaving the skin met it at once, front or back - dark blotches that moved with the pose. A body's
+    //  copy met within 15 cm of the ray's start is looked through; further off it still casts.)
+    if (g_rq_body && t < 0.15)
+        return any_hit_once(origin + dir * (t + 0.004), dir, max(t_max - t - 0.004, 0.01), mask, t, behind) && !(g_rq_body && t < 0.15);
     if (!(g_rq_from_solid && behind && t < 0.30)) return true;
     // (carried on from the receiver's own face)
     return any_hit_once(origin + dir * (t + 0.004), dir, max(t_max - t - 0.004, 0.01), mask, t, behind);
@@ -266,6 +274,7 @@ bool closest_hit_once(vec3 origin, vec3 dir, float t_max, uint mask, out float o
         from_behind = !rayQueryGetIntersectionFrontFaceEXT(rq, true);
         g_rq_inst = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true);
         g_rq_prim = rayQueryGetIntersectionPrimitiveIndexEXT(rq, true);
+        g_rq_body = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(rq, true) == 1u;
 #ifdef VIBE_LP_POSFETCH
         if ((scene.lp_flags.x & 8) != 0) {
             vec3 v[3];
@@ -287,7 +296,14 @@ bool closest_hit_once(vec3 origin, vec3 dir, float t_max, uint mask, out float o
 }
 bool closest_hit_m(vec3 origin, vec3 dir, float t_max, uint mask, out float out_t) {
     bool behind;
+    g_rq_body = false;
     if (!closest_hit_once(origin, dir, t_max, mask, out_t, behind)) return false;
+    if (g_rq_body && out_t < 0.15) {      // (a person's coarse traced copy at the ray's start: looked through - any_hit_m)
+        float tb = out_t + 0.004, tn;
+        if (!closest_hit_once(origin + dir * tb, dir, max(t_max - tb, 0.01), mask, tn, behind) || (g_rq_body && tn < 0.15)) return false;
+        out_t = tb + tn;
+        return true;
+    }
     if (!(g_rq_from_solid && behind && out_t < 0.30)) return true;
     // (started inside the receiver's own traced shape - see g_rq_from_solid: carried on from its face)
     float t0 = out_t + 0.004, t1;
