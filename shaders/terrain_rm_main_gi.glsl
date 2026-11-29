@@ -426,6 +426,11 @@
             float om = 1.0 - cv; float om2 = om * om;
             float Fw = 0.02 + 0.98 * om2 * om2 * om;
             vec3 skyr = sample_sky_atmosphere(normalize(rr));
+            // (2026-11-29, the owner: "the river bed at the sides reflects the sun, but the sun is behind the
+            //  mountains" - at sunset the wet band's mirror showed the sky's glow round the sun, orange, while
+            //  the ridge hid the sun: a ray that close to the sun meets the same ridge. Dimmed by the sun's
+            //  own visibility here - sha: the horizon map, the traced shadow - as it nears the sun.)
+            skyr *= mix(1.0, sha, 0.9 * smoothstep(0.70, 0.97, dot(normalize(rr), sunDir)));
             float cov = scene.crater_info.y;
             skyr = mix(skyr, vec3(dot(skyr, vec3(0.2126, 0.7152, 0.0722))), cov);
             float film = max(puddle, 0.11 * wet * smoothstep(0.5, 0.95, nor.y));

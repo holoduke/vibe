@@ -1531,8 +1531,13 @@
             // distance — reuse it instead of recomputing a length() here.
             float w_dist = t_water_plane;
 #endif /* VIBE_WATER */
-            if (water_lit > 0.95 && w_dist < 80.0 &&
-                dot(wnor, sunDirW) > 0.05) {
+            // (2026-11-29, the owner: "the river bed at the sides reflects the sun, but the sun is behind the
+            //  mountains". Two gates let it through: the facet test - a ripple turned from the sun skipped the
+            //  march, yet the bed under it, its caustics and the glints round it all take water_lit - and the
+            //  80 m. Now any water with the sun up, and out to 200 m while the sun is low - when a ridge's
+            //  shadow is long; calcShadow takes fewer steps out there itself.)
+            float w_reach = mix(200.0, 80.0, smoothstep(0.25, 0.45, sunDirW.y));
+            if (water_lit > 0.95 && w_dist < w_reach && sunDirW.y > 0.0) {
                 float self_lit = water_only
                     ? calcShadowMesh(wpos + wnor * 0.05, sunDirW)
                     : calcShadow(wpos + wnor * 0.05, sunDirW);
