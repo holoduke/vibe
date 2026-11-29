@@ -346,7 +346,7 @@ void VulkanEngine::water_spray_fx(std::vector<Vertex>& drops, std::vector<Vertex
 void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) {
     static const bool off = std::getenv("VIBE_NO_CURTAIN") != nullptr;
     if (off || !globe::current().home) return;
-    struct Curtain { glm::vec2 mid, lip{ 0.0f }, dir{ 0.0f }; std::vector<Vertex> v; std::vector<glm::vec3> foot; float drop = 0.0f; };
+    struct Curtain { glm::vec2 mid, lip{ 0.0f }, dir{ 0.0f }; std::vector<Vertex> v; std::vector<size_t> rows; std::vector<glm::vec3> foot; float drop = 0.0f; };
     static std::vector<Curtain> cur;
     static float made_wl = -1e9f;
     const wc::Course& st = wc::stream(rt_.water_level);
@@ -410,8 +410,7 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
                     const float back = (r == 0 ? 0.7f : (r == 1 ? 0.35f : 0.1f));
                     // (straight back from the lip where it was interpolated over a stone - the surface there is the stone's gap -
                     //  and never more than 10 cm over the lip: a long roll-over drew a stretched glassy band)
-                    glm::vec3 q = c.interp ? glm::vec3(-1e9f) : at_l(s_lip - back, lat_of(ci));
-                    if (q.y < -1e8f) { q = lip - glm::vec3(dir.x, 0.0f, dir.y) * back; }
+                    glm::vec3 q = c.interp ? glm::vec3(-1e9f) : at_l(s_lip - back, lat_of(ci));                    if (q.y < -1e8f) { q = lip - glm::vec3(dir.x, 0.0f, dir.y) * back; }
                     q.y = glm::clamp(q.y, lip.y, lip.y + 0.1f) + 0.08f;      // (8 cm over the water: at 2.5 cm the stream's relief rose over it in patches and the clear water - seen steeply from above - showed the rock under the lip, 2026-11-29)
                     c.p.push_back(q); c.t.push_back(-back / 1.5f); c.v.push_back(-0.3f + 0.3f * float(r) / float(NO));      // (t < 0: before the lip, running at 1.5 m/s - the strands stream over the bend)
                 }
@@ -426,13 +425,15 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
                 const glm::vec2 fh = glm::vec2(lip.x, lip.z) + dir * (v0 * tf + 0.04f);
                 C.foot.push_back(glm::vec3(fh.x, B.z, fh.y));
             }
+            // (row by row, from the bend down: drawn back to front - see below - as nothing here writes depth)
             const int nr = NO + NR;
-            for (int ci = 0; ci + 1 < NC; ++ci) {
-                const Col &c0 = col[size_t(ci)], &c1 = col[size_t(ci) + 1];
-                if (!c0.ok || !c1.ok) continue;
-                const float l0 = (float(ci) / float(NC - 1) * 2.0f - 1.0f) * hw, l1 = (float(ci + 1) / float(NC - 1) * 2.0f - 1.0f) * hw;
-                const float u0 = float(ci) / float(NC - 1), u1 = float(ci + 1) / float(NC - 1);
-                for (int r = 0; r + 1 < nr; ++r) {
+            for (int r = 0; r + 1 < nr; ++r) {
+                C.rows.push_back(C.v.size());
+                for (int ci = 0; ci + 1 < NC; ++ci) {
+                    const Col &c0 = col[size_t(ci)], &c1 = col[size_t(ci) + 1];
+                    if (!c0.ok || !c1.ok) continue;
+                    const float l0 = (float(ci) / float(NC - 1) * 2.0f - 1.0f) * hw, l1 = (float(ci + 1) / float(NC - 1) * 2.0f - 1.0f) * hw;
+                    const float u0 = float(ci) / float(NC - 1), u1 = float(ci + 1) / float(NC - 1);
                     auto V = [&](const Col& c, int rr, float lat, float u) {
                         return Vertex{ c.p[size_t(rr)], glm::vec3(c.t[size_t(rr)], lat, tz), { u, c.v[size_t(rr)] } };
                     };
@@ -462,10 +463,17 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
         // (nothing here writes depth - the pass reads the scene's depth as it draws - so what is drawn later lies
         //  over what was drawn before. Seen from above the lip the crowns at the foot are BEHIND the sheet: drawn
         //  after it, they lay white sky-lit patches over the top of the fall, 2026-11-29. So the sheet goes after
-        //  them from upstream (the eye before the middle of the throw), before them from downstream.)
+        //  them from upstream (the eye before the middle of the throw), before them from downstream.
+        //  The sheet's own rows likewise: from upstream the falling part is behind the bend - drawn after it, it
+        //  covered the bend and only the fall's back was seen - so there the rows go from the bottom up.)
         const bool eye_up = glm::dot(glm::vec2(eye.x, eye.z) - C.lip, C.dir) < 0.8f;
         const size_t sheet_at = out.size();
-        out.insert(out.end(), C.v.begin(), C.v.end());
+        if (eye_up) {
+            for (size_t r = C.rows.size(); r-- > 0;)
+                out.insert(out.end(), C.v.begin() + std::ptrdiff_t(C.rows[r]), r + 1 < C.rows.size() ? C.v.begin() + std::ptrdiff_t(C.rows[r + 1]) : C.v.end());
+        } else {
+            out.insert(out.end(), C.v.begin(), C.v.end());
+        }
         if (C.foot.size() < 2 || glm::distance(C.mid, glm::vec2(eye.x, eye.z)) > 70.0f) continue;
         const size_t crowns_at = out.size();
         const float hgt = 0.55f * std::sqrt(std::min(C.drop, 4.0f));
