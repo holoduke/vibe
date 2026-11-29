@@ -119,6 +119,12 @@ void main() {
         float r = inUv.x - q;
         float prio = q / 1023.0;
         float g = clamp((detail - prio) / (0.03 + 0.25 * prio), 0.0, 1.0);
+        // A twig thinner than a pixel is not drawn: it came out as single dark pixels scattered
+        // round the crown against the sky - the grey fringe of every tree from a distance.
+        {
+            float pxm = distance(scene.camera_pos.xyz, I.pos_scale.xyz) * 2.0 * scene.viewport.w;      // ~metres a pixel
+            g *= smoothstep(0.45, 1.0, 2.0 * r * I.pos_scale.w / max(pxm, 1e-5));
+        }
         Pl = inPosition - inNormal * (r * (1.0 - g));
         mat0 = 0;
     }
