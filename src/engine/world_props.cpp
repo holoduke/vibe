@@ -91,7 +91,7 @@ std::vector<VegArchetype> build_veg_archetypes(int seed) {
     };
     // Pines: 7 variants - young / mature / tall-narrow spruce / broad old
     // pine (height, tier count, base radius).
-    for (int v = 0; v < 7; ++v) {
+    for (int v = 0; v < 10; ++v) {                     // (10: was 7)
         VegArchetype a; a.species = 0;
         const float kind = float(v % 4);
         float H  = (kind == 0 ? 8.0f : kind == 1 ? 11.0f : kind == 2 ? 15.0f : 12.0f) + 3.0f * U(rng);
@@ -110,7 +110,7 @@ std::vector<VegArchetype> build_veg_archetypes(int seed) {
     }
     // Broadleaf: 7 variants - wide oak, tall narrow (birch / poplar-like),
     // round ash, young tree; crown shape + branch count + outer clumps.
-    for (int v = 0; v < 7; ++v) {
+    for (int v = 0; v < 11; ++v) {                     // (11: was 7)
         VegArchetype a; a.species = 1;
         const int kind = v % 4;
         const glm::vec2 crown = kind == 0 ? glm::vec2(1.25f, 0.95f)    // wide oak

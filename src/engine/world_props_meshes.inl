@@ -727,10 +727,14 @@ void build_pine(LevelMesh& m, const PineParams& p, int lod, const Ico& lo, const
         const float v1 = glm::fract(p.seed * 5.3f), v2 = glm::fract(p.seed * 9.1f);
         o.habit.kind = scots ? 4 : 3;
         o.habit.age = p.old ? 0.80f + 0.20f * v1 : glm::clamp((p.H - 8.0f) / 12.0f, 0.05f, 0.70f);
-        o.habit.crown_w = glm::clamp(p.r0 / 2.6f, 0.75f, 1.3f);
-        o.habit.lean = glm::min(std::abs(p.lean) * 0.25f, 0.12f);
+        // (2026-11-29: more of a difference from one to the next - a third of them lean, up to
+        //  15 degrees; the crown reaches further to one side on some; some are thin, some full)
+        const float v3 = glm::fract(p.seed * 13.7f), v4 = glm::fract(p.seed * 17.3f);
+        o.habit.crown_w = glm::clamp(p.r0 / 2.6f, 0.75f, 1.3f) * (0.85f + 0.35f * v4);
+        o.habit.lean = v3 > 0.66f ? 0.10f + 0.16f * v1 : glm::min(std::abs(p.lean) * 0.25f, 0.12f);
         o.habit.lean_az = p.seed;
-        o.habit.asym = 0.08f + 0.22f * v2;
+        o.habit.asym = 0.05f + 0.42f * v2 * v2;
+        o.habit.density = 0.82f + 0.36f * v4;
         o.habit.asym_az = p.seed * 2.7f;
         o.leaf_kind = scots ? 3.0f : 1.0f;
         o.leaf_double = true;
@@ -787,17 +791,19 @@ void build_oak(LevelMesh& m, const OakParams& p, int lod, const Ico& lo, const I
         const bool  birch = small_leaf && !p.old;
         o.habit.kind = birch ? 2 : 1;
         o.habit.age = p.old ? 0.85f + 0.15f * v1 : glm::clamp((p.H - 5.0f) / 9.0f, 0.05f, 0.70f);
-        o.habit.crown_w = birch ? glm::clamp(wide, 0.8f, 1.25f) : glm::clamp(wide, 0.6f, 1.35f);
-        o.habit.lean = glm::min(glm::length(glm::vec2(p.top_off.x, p.top_off.z)) * 0.25f, 0.14f);
+        const float v3 = glm::fract(p.seed * 13.7f), v4 = glm::fract(p.seed * 17.3f);
+        o.habit.crown_w = (birch ? glm::clamp(wide, 0.8f, 1.25f) : glm::clamp(wide, 0.6f, 1.35f)) * (0.85f + 0.35f * v4);
+        // (a third of them lean, up to 17 degrees: a tree on a bank, one pushed by the wind)
+        o.habit.lean = v3 > 0.66f ? 0.12f + 0.18f * v1 : glm::min(glm::length(glm::vec2(p.top_off.x, p.top_off.z)) * 0.25f, 0.14f);
         o.habit.lean_az = std::atan2(p.top_off.z, p.top_off.x + 1e-6f);
-        o.habit.asym = 0.10f + 0.25f * v2;
+        o.habit.asym = 0.06f + 0.44f * v2 * v2;
         o.habit.asym_az = p.seed * 2.7f;
         o.leaf_kind = small_leaf ? 2.0f : 0.0f;
         o.leaf_double = true;
         o.leaf_size = (small_leaf ? 0.22f : 0.27f) + 0.030f * Ht;      // metres
         o.leaf_size_variance = 0.35f;
         o.leaf_count = 6;                                              // cards a twig
-        o.habit.density = p.old ? 0.92f : 1.15f;                       // (the old ones are large enough to be costly)
+        o.habit.density = (p.old ? 0.92f : 1.15f) * (0.80f + 0.36f * v4);      // (thin crowns and full ones)                       // (the old ones are large enough to be costly)
         // Roots: a birch stands on a modest foot, an oak on a spreading one, an old oak on buttresses.
         o.roots = p.old ? 1.10f + 0.40f * v1 : (birch ? 0.35f + 0.35f * v1 : 0.65f + 0.45f * v2);
         build_ez_tree(m, o, kVegDetail[lod], Ht);
