@@ -699,10 +699,14 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
 float wt_foam_lace_at(vec2 q, float thick) {
     // (2026-11-28, the owner: "the foam parts must be way smaller" - 38 and 14 cm cells were half-metre blots
     //  seen from the bank; now 19 and 7 cm, the size of the bubbles' walls in real froth)
-    float c1 = foam_cells(q * 5.2);
-    float c2 = foam_cells(q * 14.0 + 7.3);
-    float wall1 = 1.0 - smoothstep(0.04 + 0.22 * thick, 0.16 + 0.55 * thick, c1);
-    float wall2 = 1.0 - smoothstep(0.03 + 0.15 * thick, 0.14 + 0.40 * thick, c2);
+    // (2026-11-29: the walls were Voronoi cells - near-equal polygons that read as a net / honeycomb over the pool
+    //  under the fall. Now veins of ridged noise (1 - |2n - 1|), domain-warped and rotated against each other, at
+    //  the same two sizes: thin irregular walls of every shape, widening with the foam's thickness.)
+    vec2  wq = vec2(noise2(q * 0.9 + 3.1), noise2(q * 0.9 + 11.7)) - 0.5;
+    float v1 = 1.0 - abs(2.0 * noise2(mat2(0.80, 0.60, -0.60, 0.80) * q * 5.2 + wq * 2.0 + 19.0) - 1.0);
+    float v2 = 1.0 - abs(2.0 * noise2(mat2(0.36, -0.93, 0.93, 0.36) * q * 14.0 + wq * 3.0 + 41.0) - 1.0);
+    float wall1 = smoothstep(0.86 - 0.40 * thick, 0.97 - 0.25 * thick, v1);
+    float wall2 = smoothstep(0.88 - 0.35 * thick, 0.98 - 0.22 * thick, v2);
     return max(wall1, 0.75 * wall2 * mix(0.4, 1.0, clamp(wall1 + thick, 0.0, 1.0)));
 }
 // FOAM AS PART OF THE WATER (2026-11-27). The reference shades its river foam as
