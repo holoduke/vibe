@@ -689,18 +689,24 @@ float raymarchMesh(vec3 ro, vec3 rd, float t_max) {
 // Steps grow with distance so 96 of them reach the far mountains; a ray
 // that runs out of steps or range is a MISS (the old FBM version returned
 // wherever it had got to, which painted a dark sheet over the lake).
-float raymarchReflectHM(vec3 ro, vec3 rd) {
+// `lod` 0..1 (2026-11-29, the water's distance LOD): the reflection in water FAR from the eye. A
+// pixel of water 300 m off covers a metre or more of surface, and what it mirrors is seen
+// through that blur: the march takes steps up to four times as long, at most a third as many,
+// and three bisections. 0: as it was.
+float raymarchReflectHM(vec3 ro, vec3 rd, float lod) {
     float maxH = terrainMaxHeight();
     if (rd.y >= 0.0 && ro.y > maxH) return -1.0;
-    float t = 0.5, t_prev = 0.0;
-    for (int i = 0; i < 96; ++i) {
+    float t = 0.5 + 2.0 * lod, t_prev = 0.0;
+    float stride = 1.0 + 3.0 * lod;
+    int n_max = int(mix(96.0, 30.0, lod)), n_bis = lod > 0.5 ? 3 : 5;
+    for (int i = 0; i < n_max; ++i) {
         vec3 p = ro + rd * t;
         if (p.y > maxH && rd.y >= 0.0) return -1.0;
         if (any(greaterThan(abs(p.xz), vec2(kHeightmapSide * 0.5 - 2.0)))) return -1.0;
         float h = p.y - meshHeight(p.xz);
         if (h < 0.0) {
             float a = t_prev, b = t;
-            for (int k = 0; k < 5; ++k) {
+            for (int k = 0; k < n_bis; ++k) {
                 float m = 0.5 * (a + b);
                 vec3 q = ro + rd * m;
                 if (q.y - meshHeight(q.xz) > 0.0) a = m; else b = m;
@@ -708,11 +714,12 @@ float raymarchReflectHM(vec3 ro, vec3 rd) {
             return a;
         }
         t_prev = t;
-        t += max(0.6 + t * 0.03, h * 0.6);
+        t += max((0.6 + t * 0.03) * stride, h * 0.6);
         if (t > 1600.0) break;
     }
     return -1.0;
 }
+float raymarchReflectHM(vec3 ro, vec3 rd) { return raymarchReflectHM(ro, rd, 0.0); }
 float raymarchReflectMesh(vec3 ro, vec3 rd) {
 
     float maxH = scene.terrain_local_info.y;

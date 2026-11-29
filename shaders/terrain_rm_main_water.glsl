@@ -259,7 +259,8 @@
         // carried patterns, its height gradient tilts the normal, its foam is the white water; the
         // analytic obstacle effects below (wt_obstacles) give way to it (and stay outside it).
         WsAt wt_sw = ws_at(wpos.xz);
-        wt_sw.k *= 1.0 - smoothstep(0.2, 0.5, wt_seak);      // (the estuary: the solver's cells end where the sea's weight passes 0.5 - faded out before it, not cut)
+        if (scene.water_sw2.w < 0.5)      // (2026-11-29: with the solver on the sea by the shore its cells go on into the sea - ws_at fades them where they end)
+            wt_sw.k *= 1.0 - smoothstep(0.2, 0.5, wt_seak);      // (the estuary: the solver's cells end where the sea's weight passes 0.5 - faded out before it, not cut)
         float wt_riv_foam = 0.0;
         float wt_obs_foam = 0.0;        // white water round the piers and rocks (wt_obstacles)
         float wt_obs_collar = 0.0;      // ... and the froth ring hugging each stone (WtObs.collar: not left to the solver)
@@ -1181,7 +1182,7 @@
             // procedural march. All the shading below (material, grass
             // tint, extinction, fog) is FBM-free and shared.
             float t_r = water_only ? raymarchReflectMesh(r_ro, refl)
-                                   : raymarchReflectHM(r_ro, refl);
+                                   : raymarchReflectHM(r_ro, refl, smoothstep(120.0, 320.0, t_water));      // (WATER LOD: far water, a coarse march)
             if (t_r > 0.0) {
                 refl_terrain_t = t_r;
                 vec3 r_pos = r_ro + refl * t_r;
@@ -1288,7 +1289,11 @@
         // there, in addition to the dedicated water-TLAS toggle.
         bool tlas_refl_on = scene.water_shore.z > 0.5 ||
                             (water_only && pc.grass_params.w > 0.5);
-        if (tlas_refl_on && refl.y > 0.02) {
+        // WATER LOD (2026-11-29): the things in the mirror - trees, the castle, cars - fade out of
+        // water 280 to 380 m from the eye, and past that their ray is not traced (a tree in a
+        // pixel of water that far off is less than the pixel).
+        float tl_k = 1.0 - smoothstep(280.0, 380.0, t_water);
+        if (tlas_refl_on && refl.y > 0.02 && tl_k > 0.0) {
             vec3 r_ro = wpos + wnor * 0.05;
             // TLAS (castle, props, trees, vehicles, jets) plus the voxel
             // tower, which is not in the TLAS and needs its own march.
@@ -1361,7 +1366,7 @@
                                   vec3(1.0, 0.7, 0.3),
                                   0.3 * rfL8);
                 r_col = r_col * r_ext + r_fog * (1.0 - r_ext);
-                reflCol = r_col;
+                reflCol = mix(reflCol, r_col, tl_k);
             }
         }
 
@@ -1525,10 +1530,13 @@
             // Explicit TLAS shadow ray — catches brushes/dyn-props that
             // may not be in the sun shadow map cascade. Mask 0x01 = all
             // shadow casters (terrain + brushes + dyn-props).
-            if (water_lit > 0.05 && dot(wnor, sunDirW) > 0.05) {
+            // (WATER LOD: the shadows of things on the water fade between 300 and 420 m from the eye;
+            //  past that the ray is not traced - the shadow map and the clouds' shadow remain)
+            float sh_k = 1.0 - smoothstep(300.0, 420.0, t_water);
+            if (water_lit > 0.05 && dot(wnor, sunDirW) > 0.05 && sh_k > 0.0) {
                 if (any_hit_shadow_caster(wpos + wnor * 0.05,
                                           sunDirW, 200.0)) {
-                    water_lit = 0.0;
+                    water_lit *= 1.0 - sh_k;
                 }
             }
             // Voxel castle is NOT in the TLAS (it's rendered via SSBO +
