@@ -1002,6 +1002,8 @@ void PhysicsWorld::ragdoll_impulse(uint32_t id, size_t part, glm::vec3 impulse, 
                                                 JPH::RVec3(at.x, at.y, at.z));
 }
 
+float PhysicsWorld::gravity() const { return impl_->system.GetGravity().Length(); }
+
 void PhysicsWorld::ragdoll_set_velocity(uint32_t id, size_t part, glm::vec3 v) {
     auto it = impl_->ragdolls.find(id);
     if (it == impl_->ragdolls.end() || part >= it->second.bodies.size() || it->second.bodies[part].IsInvalid()) return;

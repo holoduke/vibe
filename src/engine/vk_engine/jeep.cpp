@@ -1473,7 +1473,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                     physics_->vehicle_impulse(I, c);
                     drag_sum += I / std::max(dt, 1e-4f);
                 }
-                const float lift = rho * 9.81f * 0.35f * (0.25f * kL * kW) * d;
+                const float lift = rho * J.tune.gravity * 0.35f * (0.25f * kL * kW) * d;      // (the car's own fall, 14.2: its weight is mass x that)
                 const float vy = glm::dot(J.st.velocity, up);
                 const float damp = -vy * 0.25f * J.tune.mass * 1.2f * (d / kH);
                 physics_->vehicle_impulse(up * ((lift + damp) * dt), c);
@@ -1482,7 +1482,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             J.water_depth = dmax;
             if (static const bool lw = std::getenv("VIBE_LOG_CAR_WATER") != nullptr; lw && frame_number_ % 60 == 0 && dmax > 0.0f)
                 log::infof("[car] %s in water %.2f m: drag %.0f N, lift %.0f N (weight %.0f N), %.1f km/h",
-                           J.dir.c_str(), double(dmax), double(glm::length(drag_sum)), double(lift_sum), double(J.tune.mass * 9.81f), double(speed * 3.6f));
+                           J.dir.c_str(), double(dmax), double(glm::length(drag_sum)), double(lift_sum), double(J.tune.mass * J.tune.gravity), double(speed * 3.6f));
         }
         if (static const bool ls = std::getenv("VIBE_LOG_CAR_SURFACE") != nullptr; ls && frame_number_ % 60 == 0)
             log::infof("[car] %s on %s/%s/%s/%s, grip %.2f %.2f %.2f %.2f, %.0f km/h, springs %.2f %.2f %.2f %.2f",

@@ -175,6 +175,7 @@ public:
     void ragdoll_impulse(uint32_t id, size_t part, glm::vec3 impulse, glm::vec3 at);
     void ragdoll_set_velocity(uint32_t id, size_t part, glm::vec3 v);      // (a body that was moving when it became the physics')
     bool ragdoll_active(uint32_t id) const;
+    float gravity() const;      // the world's fall (m/s2; 25, for the feel of a jump - ragdolls and props fall at it)
     void remove_ragdoll(uint32_t id);
     // WHAT A FALLEN BODY LIES ON BESIDES THE WORLD (layer CORPSE: only ragdolls meet these; a
     // walker, a bolt and the driven car do not). Furniture that has no collider of its own (a

@@ -470,6 +470,9 @@ void VulkanEngine::water_solver_update(VkCommandBuffer cmd) {
                 if (glm::dot(vel, vel) < 80.0f * 80.0f) body(cars[i], vel, 1.6f, cars[i].y - 0.4f, cars[i].y + 1.2f);
             }
         W.cars_prev = cars;
+        // (a body in the water, drifting: its wake and foam - ragdoll.cpp A BODY IN THE WATER, 2026-11-29)
+        for (const Corpse& c : corpses_)
+            if (c.rag && c.wet > 0.05f) body(c.pelvis_last, c.vel, 0.45f, c.pelvis_last.y - 0.25f, c.pelvis_last.y + 0.25f);
         for (const npc::View& v : npc_views_) {
             if (v.hidden || nb >= kBodies) continue;
             const bool car = v.kind == npc::Kind::Car;

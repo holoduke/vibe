@@ -1485,6 +1485,8 @@ private:
         glm::mat4 eye0{1.0f};                          // the head's frame then
         glm::vec3 half0[kCorpseParts]{};               // each part's capsule then: half its length (world), ...
         float     rad[kCorpseParts]{}, mass[kCorpseParts]{};      // ... its radius and mass (corpse_bolt_hits)
+        float     wet = 0.0f;                          // how much of it is in the water (0..1; ragdoll.cpp corpse_water)
+        glm::vec3 vel{0.0f};                           // the pelvis's velocity (its wake in the water solver)
     };
     std::array<Corpse, 6> corpses_{};
     void corpse_spawn(const glm::mat4& model, const glm::mat4& view_inv, glm::vec3 velocity,

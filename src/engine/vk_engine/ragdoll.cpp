@@ -340,6 +340,44 @@ void VulkanEngine::corpses_update(float dt) {
             if (c.went > 8.0f) log::warnf("[ragdoll] a body flew %.1f m from (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
             else log::infof("[ragdoll] fell within %.1f m of (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
         }
+        // A BODY IN THE WATER (2026-11-29, after the reference game, whose solver's read-back moves what lies in
+        // the water): it sank and lay on the bed like on land. Per part, its share under the surface as drawn
+        // (water_surface_live; three points along the capsule) lifts it by 1.06 x its weight x that share - a body
+        // floats low, most of it under - and the water drags it toward the current (water_flow_at) and damps its
+        // bobbing. A fall into the water splashes. Its pelvis's velocity goes to the solver as a body: a wake.
+        // VIBE_LOG_CORPSE_WATER=1: share, velocity, every second.
+        {
+            float wet_sum = 0.0f, m_sum = 0.0f;
+            glm::vec3 pel(0.0f);
+            for (int k = 0; k < kCorpseParts; ++k) {
+                glm::vec3 p = c.p0[k]; glm::quat q = c.q0[k];
+                if (!physics_->ragdoll_part(c.rag, size_t(k), p, q)) continue;
+                if (k == 0) pel = p;
+                m_sum += c.mass[k];
+                if (!rt_.water_enabled || !water_at(p.x, p.z)) continue;
+                const float ws = water_surface_live(p.x, p.z);
+                const glm::vec3 h = (q * glm::inverse(c.q0[k])) * c.half0[k];
+                const float r = std::max(c.rad[k], 0.03f);
+                float s = 0.0f;
+                for (int j = -1; j <= 1; ++j) s += glm::clamp((ws - (p.y + h.y * float(j) - r)) / (2.0f * r), 0.0f, 1.0f);
+                s *= 1.0f / 3.0f;
+                if (s <= 0.0f) continue;
+                wet_sum += s * c.mass[k];
+                const glm::vec2 cur = water_flow_at(p.x, p.z);
+                const glm::vec3 dv(cur.x - c.vel.x, -c.vel.y, cur.y - c.vel.z);
+                const float kd = std::min(dt * 1.6f, 0.5f), kv = std::min(dt * 2.6f, 0.6f);
+                const glm::vec3 I = glm::vec3(0.0f, c.mass[k] * physics_->gravity() * 1.06f * s * dt, 0.0f)      // (the physics' own fall: 25, not 9.81 - at 9.81 it lay on the bed)
+                                  + c.mass[k] * s * glm::vec3(dv.x * kd, dv.y * kv, dv.z * kd);
+                physics_->ragdoll_impulse(c.rag, size_t(k), I, p);
+            }
+            const float wet = m_sum > 0.0f ? wet_sum / m_sum : 0.0f;
+            if (dt > 1e-4f && c.age > 0.0f) c.vel = glm::mix(c.vel, (pel - c.pelvis_last) / dt, 0.5f);
+            if (c.wet < 0.05f && wet > 0.12f && c.vel.y < -1.5f)
+                spawn_water_splash(glm::vec3(pel.x, water_surface_live(pel.x, pel.z), pel.z), glm::clamp(-c.vel.y / 4.0f, 0.5f, 1.6f));
+            c.wet = wet;
+            if (static const bool lw = std::getenv("VIBE_LOG_CORPSE_WATER") != nullptr; lw && wet > 0.0f && frame_number_ % 60 == 0)
+                log::infof("[ragdoll] in water %.2f at (%.1f, %.2f, %.1f), velocity (%.2f, %.2f, %.2f)", double(wet), pel.x, pel.y, pel.z, double(c.vel.x), double(c.vel.y), double(c.vel.z));
+        }
         // Lying still: the final pose is sent again, nothing more to do.
         if (!physics_->ragdoll_active(c.rag)) {
             if (c.av.settle >= 2.0f && !c.av.pose_rows.empty()) { c.av.palette = body_push_rows(c.av.pose_rows); continue; }
