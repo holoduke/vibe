@@ -111,6 +111,19 @@ void main() {
     vec3  Ng  = ssdm_vn(s);
     vec3  D   = ssdm_oct_decode(g1.xy);                 // the shading normal (the game's detail normal, in world space)
     float zOut = 1.0 - rz;
+    // ACROSS AN OUTLINE (2026-11-29, the owner: "a grey band around that rock in front of green
+    // terrain"). The ground is lit when it is drawn: its colour is in u_color. A boulder, a wall
+    // or a trunk is lit LATER, from the G-buffer: its pixel in u_color is still the clear colour,
+    // a pale blue. A piece of displaced ground at the foot of a rock can have the rock's pixel
+    // as its source (the rasterizer's cells span the outline), or average it in on a stone's
+    // side (below) - and drew a pale line all along the rock. Ground that would be rebuilt from
+    // something that is not ground stays the pixel it was.
+    uint  mat_p = uint(texelFetch(u_g0, p, 0).a * 255.0 + 0.5);
+    uint  mat_s = uint(g0.a * 255.0 + 0.5);
+    if (covered && mat_p == 8u && mat_s != 8u) {
+        s = p; col = texelFetch(u_color, s, 0); g0 = texelFetch(u_g0, s, 0); g1 = texelFetch(u_g1, s, 0);
+        Ng = ssdm_vn(s); D = ssdm_oct_decode(g1.xy); Nd = Ng; zOut = sd; mat_s = mat_p;
+    }
     float linZ = ssdm_lin(zOut);
 
     vec3  Dout = D;
@@ -134,6 +147,11 @@ void main() {
             ivec2 lim = ivec2(pc.size.xy) - 1;
             ivec2 t0 = clamp(s + ivec2(ox, 0), ivec2(0), lim), t1 = clamp(s + ivec2(0, oy), ivec2(0), lim);
             ivec2 t2 = clamp(s - ivec2(ox, 0), ivec2(0), lim), t3 = clamp(s - ivec2(0, oy), ivec2(0), lim);
+            // (only pixels of the source's own material: see ACROSS AN OUTLINE)
+            if (uint(texelFetch(u_g0, t0, 0).a * 255.0 + 0.5) != mat_s) t0 = s;
+            if (uint(texelFetch(u_g0, t1, 0).a * 255.0 + 0.5) != mat_s) t1 = s;
+            if (uint(texelFetch(u_g0, t2, 0).a * 255.0 + 0.5) != mat_s) t2 = s;
+            if (uint(texelFetch(u_g0, t3, 0).a * 255.0 + 0.5) != mat_s) t3 = s;
             vec3 Davg = 0.25 * (ssdm_oct_decode(texelFetch(u_g1, t0, 0).xy) + ssdm_oct_decode(texelFetch(u_g1, t1, 0).xy)
                               + ssdm_oct_decode(texelFetch(u_g1, t2, 0).xy) + ssdm_oct_decode(texelFetch(u_g1, t3, 0).xy));
             Dout   = mix(Davg, Dr, clamp(linZ * 0.05, 0.0, 1.0));
