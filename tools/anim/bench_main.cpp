@@ -66,6 +66,9 @@ void drive(Actor& a, float t, float dt, const std::vector<collision::AABB>& worl
     game::update_player(a.p, a.pin, world, dt);
 }
 
+// SLIDE_NPC=<m/s>: the slide table at a pace of the NPC engine's (a stroll 1.35, a run 3.4) - the
+// character is carried at that speed and asks for no more, as npc_world.cpp does.
+float g_npc_speed = 0.0f;
 void animate(Actor& a, float dt) {
     anim::CharacterAnimationInput in;
     in.dt = dt;
@@ -78,6 +81,7 @@ void animate(Actor& a, float dt) {
     if (a.pin.right) wish += r;
     if (a.pin.left) wish -= r;
     if (glm::dot(wish, wish) > 0.0f) in.desired_velocity = glm::normalize(wish) * 8.0f * (a.pin.sprint ? 1.5f : a.pin.crawl ? 0.4f : 1.0f);
+    if (g_npc_speed > 0.0f) in.desired_velocity = in.velocity;
     in.facing_yaw = a.p.yaw;
     in.grounded = a.p.on_ground;
     in.wants_jump = a.pin.jump;
@@ -156,6 +160,7 @@ void slide_table(const anim::AnimationSet& set) {
                 double(set.db.cruise_speed(true, 0)), double(set.db.cruise_speed(true, 1)), double(set.db.cruise_speed(true, 2)));
     std::printf("| pace | direction | speed m/s | clip | clip speed | rate | stride | slide m/s while down | share of speed | foot on the ground while down | locked | fastest joint rad/s |\n");
     std::printf("|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|\n");
+    if (const char* e = std::getenv("SLIDE_NPC")) g_npc_speed = float(std::atof(e));
     const float dt = 1.0f / 60.0f;
     std::vector<collision::AABB> world{ { glm::vec3(-1e5f, -1.0f, -1e5f), glm::vec3(1e5f, 0.0f, 1e5f) } };
     static const char* kTraceEnv = std::getenv("SLIDE_TRACE");
@@ -192,8 +197,13 @@ void slide_table(const anim::AnimationSet& set) {
             std::string worst_joint;
             int n = 0;
             for (float t = 0.0f; t < 9.0f; t += dt) {
-                game::update_player(a.p, a.pin, world, dt * 0.5f);
-                game::update_player(a.p, a.pin, world, dt * 0.5f);
+                if (g_npc_speed > 0.0f) {
+                    glm::vec3 w(d.r ? 1.0f : 0.0f, 0.0f, d.f ? -1.0f : d.b ? 1.0f : 0.0f);
+                    a.p.velocity = glm::normalize(w) * g_npc_speed; a.p.position += a.p.velocity * dt; a.p.on_ground = true;
+                } else {
+                    game::update_player(a.p, a.pin, world, dt * 0.5f);
+                    game::update_player(a.p, a.pin, world, dt * 0.5f);
+                }
                 animate(a, dt);
                 if (t < 2.0f) continue;
                 {
