@@ -269,6 +269,8 @@
         float wt_aer = 0.0;             // air churned into the body (tumbling water at a rapid / steep sheet): whiter, opaque
         float wt_fall_k = 0.0;          // a waterfall's body and the boil at its foot: SOLID froth (no lace holes, no mirror)
         vec3  wt_dbg_rel = vec3(0.0);   // (VIBE_RM_SKIP=142606336: the stream relief - r its height x 2 + 0.5, gb its slope x 0.5 + 0.5)
+        float wt_glass = 0.0;           // water speeding over a hump: glassy, a lighter blue-green (THE GLASSY TONGUE)
+        float wt_glass_st = 0.5;        // ... its streaks along the flow (0..1)
         float wt_riv_k = 0.0;           // how much of this is the river's or the stream's running water
         float wt_riv_along = -1.0;      // metres down the river's course (its murk; -1: not the river)
         vec2  wt_riv_flow = vec2(0.0);  // the current here (m/s)
@@ -738,6 +740,16 @@
                             //  upstream face stay glassy - they were a white cap on every stone)
                             float pour = smoothstep(0.15, 0.5, -dot(rg, rv.xy));
                             wt_riv_foam = max(wt_riv_foam, smoothstep(0.15, 0.4, r0) * pour * smoothstep(0.45, 0.85, T) * 0.35);
+                            // THE GLASSY TONGUE (2026-11-29, the owner: the fast blue-green water over a fall's lip -
+                            // "similar colours when water goes over a bump, or in front of a boulder"): water
+                            // speeding over a hump goes smooth and glassy, a lighter blue-green streaked along the
+                            // flow - most on the hump's downstream face where it pours off, less on the pillow
+                            // heaped against a stone. Its colour is set with the body's below (wt_glass).
+                            float pour_soft = smoothstep(0.02, 0.35, -dot(rg, rv.xy));
+                            wt_glass = smoothstep(0.03, 0.14, r0) * mix(0.45, 1.0, pour_soft) * smoothstep(0.3, 1.0, speed);
+                            vec2 rq = vec2(dot(wpos.xz, rv.xy), wpos.x * rv.y - wpos.z * rv.x);
+                            wt_glass_st = noise2(vec2(rq.x * 1.1 - wave_t * speed * 1.1, rq.y * 7.0)) * 0.6
+                                        + noise2(vec2(rq.x * 2.6 - wave_t * speed * 1.6, rq.y * 19.0) + 7.0) * 0.4;
                         }
                     }
                     // THE RIVER'S RAPIDS (2026-11-27, they "barely read"): its level falls 0.23 m over
@@ -1618,6 +1630,13 @@
         float wt_subk = (0.45 + 0.55 * wt_fast) * wt_riv_k;
         wt_alb *= 1.0 + (wt_sub - 0.5) * 1.3 * wt_subk;
         wt_sig *= max(1.0 + (wt_sub - 0.45) * 2.4 * wt_subk, 0.5);
+        // (THE GLASSY TONGUE: over a hump the lighter blue-green of a fall's lip, streaked along the flow - its ropes
+        //  lighter, the water between darker - and a little thicker, so the colour shows over the bed)
+        if (wt_glass > 0.001) {
+            vec3 ga = vec3(0.10, 0.25, 0.25) * (0.70 + 0.65 * smoothstep(0.3, 0.7, wt_glass_st));
+            wt_alb = mix(wt_alb, ga, 0.75 * wt_glass);
+            wt_sig *= 1.0 + 0.9 * wt_glass;
+        }
         // (tumbling water, wt_aer: the bubbles scatter - a pale green-white body you cannot see into,
         //  thick within ~0.3 m; the stream's too, though its plain fast water stays clear)
         wt_alb = mix(wt_alb, vec3(0.62, 0.70, 0.68), 0.75 * clamp(wt_aer, 0.0, 1.0));
