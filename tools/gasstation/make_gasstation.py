@@ -71,18 +71,71 @@ def quad2(g, a, b, c, d):
     quad(g, a, b, c, d); quad(g, d, c, b, a)
 
 
+STRUCT = {'g_brick', 'g_clad', 'g_glass', 'g_wall', 'g_ceiling', 'g_asphalt', 'g_paver', 'g_kerb', 'g_conc', 'g_line', 'g_roof',
+          'g_checker', 'g_subway', 'g_light', 'g_light_c', 'g_lcd', 'g_poster', 'g_neon_r', 'g_neon_w', 'g_neon_b', 'g_neon_g', 'g_neon_y',
+          'o_concrete', 'g_soil'}
+
+
+def rbox(g, lo, hi, r):
+    """A box with its edges and corners rounded off (2026-11-29: everything that is a thing -
+    a pump, a machine, a cabinet, a seat - was a box with knife edges, which is what made it
+    read as made of cardboard). The six faces are set in by r; the strips along the edges and
+    the corner pieces carry the normals of the faces they join, so the light rolls round them."""
+    x0, y0, z0 = lo; x1, y1, z1 = hi
+    C = Vector(((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5))
+    def out(a, b, c, n):
+        a, b, c = Vector(a), Vector(b), Vector(c)
+        if (b - a).cross(c - a).dot((a + b + c) / 3.0 - C) < 0.0: b, c = c, b; n = (n[0], n[2], n[1])
+        tri(g, a, b, c, n)
+    X = (x0, x1); Y = (y0, y1); Z = (z0, z1)
+    def P(ax, i, j, k):
+        """The corner (i, j, k)'s point on the face across axis ax."""
+        sx, sy, sz = (-1.0, 1.0)[i], (-1.0, 1.0)[j], (-1.0, 1.0)[k]
+        return (X[i] - (sx * r if ax != 0 else 0.0), Y[j] - (sy * r if ax != 1 else 0.0), Z[k] - (sz * r if ax != 2 else 0.0))
+    def Nn(ax, i, j, k): return ((-1.0, 1.0)[i] if ax == 0 else 0.0, (-1.0, 1.0)[j] if ax == 1 else 0.0, (-1.0, 1.0)[k] if ax == 2 else 0.0)
+    # faces
+    for i in (0, 1):
+        n = Nn(0, i, 0, 0); a, b, c, d = P(0, i, 0, 0), P(0, i, 1, 0), P(0, i, 1, 1), P(0, i, 0, 1); out(a, b, c, (n, n, n)); out(a, c, d, (n, n, n))
+    for j in (0, 1):
+        n = Nn(1, 0, j, 0); a, b, c, d = P(1, 0, j, 0), P(1, 1, j, 0), P(1, 1, j, 1), P(1, 0, j, 1); out(a, b, c, (n, n, n)); out(a, c, d, (n, n, n))
+    for k in (0, 1):
+        n = Nn(2, 0, 0, k); a, b, c, d = P(2, 0, 0, k), P(2, 1, 0, k), P(2, 1, 1, k), P(2, 0, 1, k); out(a, b, c, (n, n, n)); out(a, c, d, (n, n, n))
+    # edges: along z (between an x face and a y face), along y, along x
+    for i in (0, 1):
+        for j in (0, 1):
+            a, b, c, d = P(0, i, j, 0), P(1, i, j, 0), P(1, i, j, 1), P(0, i, j, 1); n0, n1 = Nn(0, i, j, 0), Nn(1, i, j, 0)
+            out(a, b, c, (n0, n1, n1)); out(a, c, d, (n0, n1, n0))
+    for i in (0, 1):
+        for k in (0, 1):
+            a, b, c, d = P(0, i, 0, k), P(2, i, 0, k), P(2, i, 1, k), P(0, i, 1, k); n0, n1 = Nn(0, i, 0, k), Nn(2, i, 0, k)
+            out(a, b, c, (n0, n1, n1)); out(a, c, d, (n0, n1, n0))
+    for j in (0, 1):
+        for k in (0, 1):
+            a, b, c, d = P(1, 0, j, k), P(2, 0, j, k), P(2, 1, j, k), P(1, 1, j, k); n0, n1 = Nn(1, 0, j, k), Nn(2, 0, j, k)
+            out(a, b, c, (n0, n1, n1)); out(a, c, d, (n0, n1, n0))
+    # corners
+    for i in (0, 1):
+        for j in (0, 1):
+            for k in (0, 1):
+                out(P(0, i, j, k), P(1, i, j, k), P(2, i, j, k), (Nn(0, i, j, k), Nn(1, i, j, k), Nn(2, i, j, k)))
+
+
 def box(g, lo, hi, col=False):
     x0, y0, z0 = lo; x1, y1, z1 = hi
     if x1 < x0: x0, x1 = x1, x0
     if y1 < y0: y0, y1 = y1, y0
     if z1 < z0: z0, z1 = z1, z0
+    if col: COL.append(((x0, y0, z0), (x1, y1, z1)))
+    dmin, dmax = min(x1 - x0, y1 - y0, z1 - z0), max(x1 - x0, y1 - y0, z1 - z0)
+    if g not in STRUCT and dmin >= 0.014 and dmax <= 3.2:
+        rbox(g, (x0, y0, z0), (x1, y1, z1), min(max(0.10 * dmin, 0.004), 0.018))
+        return
     quad(g, (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1))
     quad(g, (x0, y1, z0), (x1, y1, z0), (x1, y0, z0), (x0, y0, z0))
     quad(g, (x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1))
     quad(g, (x1, y1, z0), (x0, y1, z0), (x0, y1, z1), (x1, y1, z1))
     quad(g, (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1))
     quad(g, (x0, y1, z0), (x0, y0, z0), (x0, y0, z1), (x0, y1, z1))
-    if col: COL.append(((x0, y0, z0), (x1, y1, z1)))
 
 
 def collide(lo, hi):
@@ -425,35 +478,92 @@ def ground():
 
 
 # ------------------------------------------------------------------ the canopy and the pumps
+def hose(g, pts, r, seg=10, sub=6):
+    """A hose through the points, bent smoothly (Catmull-Rom between them)."""
+    P = [Vector(p) for p in pts]
+    P = [P[0] + (P[0] - P[1])] + P + [P[-1] + (P[-1] - P[-2])]
+    out = []
+    for i in range(1, len(P) - 2):
+        for k in range(sub):
+            t = k / sub
+            out.append(0.5 * ((2.0 * P[i]) + (-P[i - 1] + P[i + 1]) * t + (2.0 * P[i - 1] - 5.0 * P[i] + 4.0 * P[i + 1] - P[i + 2]) * t * t + (-P[i - 1] + 3.0 * P[i] - 3.0 * P[i + 1] + P[i + 2]) * t * t * t))
+    out.append(P[-2])
+    for a, b in zip(out[:-1], out[1:]):
+        cyl(g, a, b, r, seg, caps=False)
+    for p in out[1:-1]: ball(g, p, r, seg=seg, rings=4)
+
+
 def dispenser(x, y, number):
-    """A fuel dispenser on the island at (x, y): two faces (east and west), three grades."""
+    """A fuel dispenser on the island at (x, y), its two faces east and west (2026-11-29, made
+    again): a plinth with a kick plate, a lower cabinet with a service door, vents and a red
+    skirt, the nozzle bay with three holsters a side - boots, nozzles with guard, spout and
+    grade collar, hoses that hang in a loop from swivels under the head -, a head with a hooded
+    screen, the three prices, grade buttons, a card reader with keypad and a receipt slot, a
+    speaker grille, and a lit crown with the pump's number."""
     z = ASPH + 0.16
-    box('g_steel', (x - 0.3, y - 0.52, z), (x + 0.3, y + 0.52, z + 0.12))                    # plinth
-    box(WHITE, (x - 0.27, y - 0.48, z + 0.12), (x + 0.27, y + 0.48, z + 1.25))                # lower cabinet
-    box(RED, (x - 0.285, y - 0.495, z + 0.12), (x + 0.285, y + 0.495, z + 0.5))
-    box('g_steel', (x - 0.24, y - 0.44, z + 1.25), (x + 0.24, y + 0.44, z + 1.34))
-    box(WHITE, (x - 0.27, y - 0.48, z + 1.34), (x + 0.27, y + 0.48, z + 2.02))                # head
-    box(RED, (x - 0.3, y - 0.52, z + 2.02), (x + 0.3, y + 0.52, z + 2.26))                    # crown
-    collide((x - 0.3, y - 0.52, z), (x + 0.3, y + 0.52, z + 2.3))
+    box('g_steel', (x - 0.33, y - 0.56, z), (x + 0.33, y + 0.56, z + 0.10))                     # plinth
+    box('g_chrome', (x - 0.305, y - 0.535, z + 0.10), (x + 0.305, y + 0.535, z + 0.16))           # kick plate
+    box(WHITE, (x - 0.28, y - 0.50, z + 0.16), (x + 0.28, y + 0.50, z + 0.98))                    # lower cabinet
+    box(RED, (x - 0.292, y - 0.512, z + 0.16), (x + 0.292, y + 0.512, z + 0.46))                  # its red skirt
+    box('g_steel', (x - 0.25, y - 0.46, z + 0.98), (x + 0.25, y + 0.46, z + 1.04))                # the waist
+    box(WHITE, (x - 0.20, y - 0.50, z + 1.04), (x + 0.20, y + 0.50, z + 1.42))                    # the spine behind the nozzle bay
+    for sy in (-1.0, 1.0):                                                                        # cheeks either side of the bay
+        box(WHITE, (x - 0.28, y + sy * 0.44, z + 1.04), (x + 0.28, y + sy * 0.50 if sy > 0 else y + sy * 0.44 + 0.0, z + 1.42)) if False else None
+        ya, yb = sorted((y + sy * 0.44, y + sy * 0.50))
+        box(WHITE, (x - 0.28, ya, z + 1.04), (x + 0.28, yb, z + 1.42))
+    box('g_steel', (x - 0.26, y - 0.48, z + 1.42), (x + 0.26, y + 0.48, z + 1.47))
+    box(WHITE, (x - 0.28, y - 0.50, z + 1.47), (x + 0.28, y + 0.50, z + 2.06))                    # the head
+    box('g_steel', (x - 0.30, y - 0.52, z + 2.06), (x + 0.30, y + 0.52, z + 2.10))
+    box(RED, (x - 0.32, y - 0.54, z + 2.10), (x + 0.32, y + 0.54, z + 2.36))                      # the crown
+    box('g_neon_w', (x - 0.325, y - 0.50, z + 2.115), (x + 0.325, y + 0.50, z + 2.135))           # a line of light under its edge
+    collide((x - 0.33, y - 0.56, z), (x + 0.33, y + 0.56, z + 2.36))
     for s, face in ((1.0, 'E'), (-1.0, 'W')):
-        fx = x + s * 0.272
-        box(BLACK, (fx, y - 0.4, z + 1.42), (fx + s * 0.012, y + 0.12, z + 1.94))             # display surround
-        box('g_lcd', (fx + s * 0.012, y - 0.36, z + 1.66), (fx + s * 0.024, y + 0.08, z + 1.9))
-        box('g_lcd', (fx + s * 0.012, y - 0.36, z + 1.46), (fx + s * 0.024, y - 0.14, z + 1.6))
-        box('g_lcd', (fx + s * 0.012, y - 0.1, z + 1.46), (fx + s * 0.024, y + 0.08, z + 1.6))
-        box('g_steel', (fx, y + 0.18, z + 1.5), (fx + s * 0.03, y + 0.4, z + 1.86))            # card reader
-        box('g_lcd', (fx + s * 0.03, y + 0.2, z + 1.72), (fx + s * 0.034, y + 0.38, z + 1.84))
-        for k in range(12): box('g_chrome', (fx + s * 0.03, y + 0.205 + 0.045 * (k % 4), z + 1.54 + 0.05 * (k // 4)), (fx + s * 0.036, y + 0.235 + 0.045 * (k % 4), z + 1.575 + 0.05 * (k // 4)))
-        text(WHITE, str(number), 0.2, (x + s * 0.302, y, z + 2.05), face, depth=0.01)
-        # three nozzles in their holsters, hoses from the head
+        fx = x + s * 0.28
+        def X(d0, d1): return tuple(sorted((fx + s * d0, fx + s * d1)))
+        # lower cabinet: a service door with its lock and a row of vents
+        a, b = X(0.0, 0.006); box('g_steel', (a, y - 0.42, z + 0.50), (b, y + 0.42, z + 0.94))
+        a, b = X(0.006, 0.010); box(WHITE, (a, y - 0.40, z + 0.52), (b, y + 0.40, z + 0.92))
+        a, b = X(0.010, 0.018); cyl('g_chrome', (a, y + 0.34, z + 0.72), (b, y + 0.34, z + 0.72), 0.018, 10)
+        for k in range(6):
+            a, b = X(0.010, 0.014); box('g_steel', (a, y - 0.30, z + 0.56 + 0.035 * k), (b, y + 0.10, z + 0.575 + 0.035 * k))
+        a, b = X(0.012, 0.016); box(YELLOW, (a, y - 0.50, z + 0.36), (b, y + 0.50, z + 0.44))    # a hazard band
+        # the head: a hooded screen, three prices, grade buttons
+        a, b = X(0.0, 0.05); box(BLACK, (a, y - 0.44, z + 1.98), (b, y + 0.10, z + 2.02))        # the hood
+        a, b = X(0.0, 0.014); box(BLACK, (a, y - 0.44, z + 1.52), (b, y + 0.10, z + 1.98))        # the bezel
+        a, b = X(0.014, 0.018); box('g_lcd', (a, y - 0.40, z + 1.76), (b, y + 0.06, z + 1.95))    # sale and litres
+        for k, gcol in enumerate(('g_neon_g', 'g_neon_w', 'g_neon_y')):
+            yy = y - 0.40 + 0.155 * k
+            a, b = X(0.014, 0.018); box('g_lcd', (a, yy, z + 1.62), (b, yy + 0.14, z + 1.72))
+            a, b = X(0.014, 0.022); box(gcol, (a, yy + 0.02, z + 1.55), (b, yy + 0.12, z + 1.60)) # the grade's button, lit
+        # the card reader: a housing with a small screen, a keypad, a card slot, a receipt slot
+        a, b = X(0.0, 0.040); box('g_steel', (a, y + 0.15, z + 1.52), (b, y + 0.44, z + 1.98))
+        a, b = X(0.040, 0.044); box('g_lcd', (a, y + 0.18, z + 1.84), (b, y + 0.41, z + 1.95))
+        for k in range(12):
+            a, b = X(0.040, 0.048); ky, kz = y + 0.19 + 0.058 * (k % 4), z + 1.64 + 0.055 * (k // 4)
+            box('g_chrome', (a, ky, kz), (b, ky + 0.042, kz + 0.04))
+        a, b = X(0.040, 0.046); box(BLACK, (a, y + 0.20, z + 1.585), (b, y + 0.40, z + 1.60))     # the card slot
+        a, b = X(0.040, 0.052); box('g_neon_g', (a, y + 0.18, z + 1.588), (b, y + 0.195, z + 1.597))
+        a, b = X(0.040, 0.046); box(BLACK, (a, y + 0.22, z + 1.545), (b, y + 0.38, z + 1.555))    # the receipt slot
+        for k in range(5):                                                                        # a speaker grille
+            a, b = X(0.0, 0.004); box(BLACK, (a, y - 0.30 + 0.0, z + 1.485 + 0.0), (b, y - 0.10, z + 1.487)) if k == 0 else None
+        text(WHITE, str(number), 0.20, (x + s * 0.322, y, z + 2.14), face, depth=0.012)
+        # the nozzle bay: a dark back, three holsters with boot, nozzle and hose
+        a, b = X(-0.08, -0.074); box(BLACK, (a, y - 0.44, z + 1.04), (b, y + 0.44, z + 1.42))
         for k, col in enumerate(('g_p_green', BLACK, YELLOW)):
-            ny = y - 0.3 + 0.3 * k
-            box('g_steel', (fx, ny - 0.08, z + 0.72), (fx + s * 0.07, ny + 0.08, z + 1.14))
-            box(col, (fx + s * 0.07, ny - 0.045, z + 0.86), (fx + s * 0.17, ny + 0.045, z + 1.1))  # the handle
-            cyl('g_chrome', (fx + s * 0.12, ny, z + 0.86), (fx + s * 0.1, ny, z + 0.66), 0.018, 6)
-            tube(BLACK, [(fx + s * 0.13, ny, z + 1.1), (fx + s * 0.3, ny, z + 1.3), (fx + s * 0.36, ny, z + 0.75), (fx + s * 0.24, ny, z + 0.42),
-                         (fx + s * 0.1, ny, z + 0.7), (fx + s * 0.02, ny, z + 1.28)], 0.017, 6)
-        box(YELLOW, (fx, y - 0.46, z + 0.52), (fx + s * 0.025, y + 0.46, z + 0.62))
+            ny = y - 0.29 + 0.29 * k
+            a, b = X(-0.074, 0.03); box('g_steel', (a, ny - 0.085, z + 1.06), (b, ny + 0.085, z + 1.16))        # the boot
+            a, b = X(-0.074, -0.02); box('g_chrome', (a, ny - 0.07, z + 1.16), (b, ny + 0.07, z + 1.40))         # the holster's back plate
+            # the nozzle: body, grade collar, guard, lever, spout down into the boot
+            a, b = X(-0.01, 0.13); box(col, (a, ny - 0.035, z + 1.24), (b, ny + 0.035, z + 1.33))
+            a, b = X(0.02, 0.05); box('g_chrome', (a, ny - 0.04, z + 1.235), (b, ny + 0.04, z + 1.335))
+            hose(BLACK, [(fx + s * 0.11, ny, z + 1.24), (fx + s * 0.12, ny, z + 1.14), (fx + s * 0.03, ny, z + 1.10), (fx + s * 0.0, ny, z + 1.22)], 0.007, 6, 3)   # the guard
+            cyl('g_chrome', (fx + s * 0.005, ny, z + 1.27), (fx - s * 0.03, ny, z + 1.13), 0.014, 8)
+            cyl('g_chrome', (fx + s * 0.13, ny, z + 1.285), (fx + s * 0.17, ny, z + 1.30), 0.020, 8)             # the swivel at the hose end
+            # the hose: from the nozzle out, down in a loop nearly to the plinth, up to the swivel under the head
+            hose(BLACK, [(fx + s * 0.17, ny, z + 1.30), (fx + s * 0.30, ny, z + 1.20), (fx + s * 0.36, ny + 0.02, z + 0.80), (fx + s * 0.30, ny + 0.04, z + 0.42),
+                         (fx + s * 0.20, ny + 0.05, z + 0.34), (fx + s * 0.12, ny + 0.05, z + 0.50), (fx + s * 0.10, ny + 0.04, z + 1.00), (fx + s * 0.06, ny + 0.03, z + 1.44)], 0.016, 8, 5)
+            cyl('g_chrome', (fx + s * 0.06, ny + 0.03, z + 1.42), (fx + s * 0.06, ny + 0.03, z + 1.47), 0.024, 8)
+        a, b = X(0.0, 0.02); box(YELLOW, (a, y - 0.50, z + 1.00), (b, y + 0.50, z + 1.04))
 
 
 def island(x):
@@ -1232,6 +1342,87 @@ def nav():
     way('outpark', [(3.3, -11.5), (4.2, -14.2), (7.0, -15.4), (18.0, -14.2), (23.2, -9.6)] + mouth_out)
 
 
+def equipment_detail():
+    """What makes the machines inside read as machines (2026-11-29): the tills' screens on arms
+    with scanner, printer and drawer; the coffee machines' hoppers, spouts, buttons and drip
+    trays; the cash machine's hood, keypad and slots; the slush machine's taps; the microwave's
+    door and handle; handles and feet on the fridges; the kitchen's fryer baskets and knobs."""
+    def till(x, y, z, sx):
+        """A point of sale at (x, y) on a counter top at z; sx: +1 the customer stands toward +x."""
+        box(BLACK, (x - 0.20, y - 0.24, z), (x + 0.20, y + 0.24, z + 0.11))                       # the cash drawer
+        box('g_chrome', (x + sx * 0.20 - 0.004, y - 0.06, z + 0.045), (x + sx * 0.20 + 0.004, y + 0.06, z + 0.065))
+        cyl('g_steel', (x, y, z + 0.11), (x - sx * 0.04, y, z + 0.36), 0.022, 10)                 # the arm
+        a = x - sx * 0.07
+        box(BLACK, (min(a, a - sx * 0.03), y - 0.19, z + 0.26), (max(a, a - sx * 0.03), y + 0.19, z + 0.52))            # the cashier's screen
+        box('g_lcd', (min(a - sx * 0.03, a - sx * 0.034), y - 0.17, z + 0.28), (max(a - sx * 0.03, a - sx * 0.034), y + 0.17, z + 0.50))
+        b = x + sx * 0.02
+        box(BLACK, (min(b, b + sx * 0.02), y - 0.10, z + 0.36), (max(b, b + sx * 0.02), y + 0.10, z + 0.50))            # the customer's display
+        box('g_lcd', (min(b + sx * 0.02, b + sx * 0.024), y - 0.085, z + 0.375), (max(b + sx * 0.02, b + sx * 0.024), y + 0.085, z + 0.485))
+        box('g_steel', (x - 0.07, y + 0.30, z), (x + 0.07, y + 0.44, z + 0.13))                   # the receipt printer
+        box(WHITE, (x - 0.045, y + 0.34, z + 0.13), (x + 0.045, y + 0.345, z + 0.19))
+        box(BLACK, (x + sx * 0.10 - 0.05, y - 0.46, z), (x + sx * 0.10 + 0.05, y - 0.36, z + 0.02))  # the scanner's foot, its neck, its head
+        cyl(BLACK, (x + sx * 0.10, y - 0.41, z + 0.02), (x + sx * 0.10, y - 0.41, z + 0.16), 0.012, 8)
+        box(BLACK, (x + sx * 0.10 - 0.035, y - 0.45, z + 0.16), (x + sx * 0.10 + 0.045, y - 0.37, z + 0.23))
+        box('g_neon_r', (x + sx * 0.145, y - 0.44, z + 0.18), (x + sx * 0.149, y - 0.38, z + 0.21))
+        box(BLACK, (x + sx * 0.16 - 0.045, y + 0.56, z), (x + sx * 0.16 + 0.045, y + 0.72, z + 0.06))  # the card terminal on its stand
+        box('g_lcd', (x + sx * 0.16 - 0.035, y + 0.64, z + 0.06), (x + sx * 0.16 + 0.035, y + 0.71, z + 0.064))
+        for k in range(12): box('g_chrome', (x + sx * 0.16 - 0.032 + 0.024 * (k % 3), y + 0.565 + 0.018 * (k // 3), z + 0.06), (x + sx * 0.16 - 0.014 + 0.024 * (k % 3), y + 0.578 + 0.018 * (k // 3), z + 0.066))
+
+    def coffee(x, y, z, fx, fy, w=0.60, h=0.74):
+        """Detail on a bean-to-cup machine whose front is at (x, y) facing (fx, fy), standing on z."""
+        def at(u, d0, d1, z0, z1, g):          # a box u wide (centre offset), from d0 to d1 out of the front
+            px, py = -fy, fx
+            lo = (x + px * u[0] + fx * d0, y + py * u[0] + fy * d0, z + z0); hi = (x + px * u[1] + fx * d1, y + py * u[1] + fy * d1, z + z1)
+            box(g, tuple(min(a, b) for a, b in zip(lo, hi)), tuple(max(a, b) for a, b in zip(lo, hi)))
+        at((-w / 2 + 0.02, w / 2 - 0.02), 0.0, 0.012, 0.30, 0.34, 'g_chrome')                     # the outlet's bar
+        for u in (-0.09, 0.09):
+            px, py = -fy, fx
+            cyl('g_chrome', (x + px * u + fx * 0.05, y + py * u + fy * 0.05, z + 0.24), (x + px * u + fx * 0.05, y + py * u + fy * 0.05, z + 0.31), 0.012, 8)
+        at((-0.16, 0.16), 0.0, 0.10, 0.275, 0.33, BLACK)                                          # the spout head
+        at((-w / 2 + 0.03, w / 2 - 0.03), 0.0, 0.16, 0.0, 0.03, 'g_steel')                        # the drip tray
+        for k in range(7): at((-w / 2 + 0.06 + k * 0.07, -w / 2 + 0.085 + k * 0.07), 0.02, 0.15, 0.03, 0.034, BLACK)
+        for k in range(6):                                                                        # six drink buttons round the screen
+            u0 = -0.24 + 0.085 * k
+            at((u0, u0 + 0.06), 0.0, 0.008, 0.36, 0.40, 'g_neon_w' if k != 2 else 'g_neon_g')
+        at((-w / 2 + 0.04, -0.02), -0.30, -0.06, h, h + 0.20, BLACK)                              # two bean hoppers, smoked
+        at((0.02, w / 2 - 0.04), -0.30, -0.06, h, h + 0.20, BLACK)
+        at((-w / 2 + 0.03, w / 2 - 0.03), -0.32, -0.04, h + 0.20, h + 0.215, 'g_chrome')
+        at((w / 2 - 0.10, w / 2 - 0.04), 0.0, 0.006, 0.05, 0.25, 'g_neon_b')                      # the water level's light
+
+    # ---- the diner: the till on the counter, the two machines on the back bar, the kitchen
+    till(-19.55, 5.92, FL + 1.07, 1.0)
+    for y in (6.4, 15.2): coffee(-20.93, y, FL + 0.94, 1.0, 0.0, 0.60, 0.46)
+    for y in (13.4, 14.4):                                                                         # fryer baskets with their handles, and the knobs
+        for d in (-0.14, 0.14):
+            box('g_steel', (-25.5, y + d - 0.10, FL + 1.12), (-25.2, y + d + 0.10, FL + 1.16)); cyl(BLACK, (-25.2, y + d, FL + 1.15), (-24.92, y + d, FL + 1.24), 0.012, 6)
+    for k in range(14):
+        yy = 7.3 + 0.66 * k
+        cyl(BLACK, (-24.85, yy, FL + 0.80), (-24.82, yy, FL + 0.80), 0.028, 10); box('g_neon_r' if k % 5 == 0 else 'g_chrome', (-24.852, yy - 0.004, FL + 0.84), (-24.848, yy + 0.004, FL + 0.848))
+    for y in (17.4, 19.55):                                                                        # the fridges' door handles and their feet
+        box('g_steel', (-22.55, y, FL + 0.9), (-22.5, y + 0.04, FL + 1.5))
+    # ---- the mart: the counter's till, the two machines of the coffee bar, slush taps, microwave, cash machine
+    till(-11.58, -5.6, FL + 1.04, -1.0)
+    S = BY0 + 0.3; E = BX1 - 0.3
+    for x in (-20.6, -19.2): coffee(x, S + 0.60, FL + 0.96, 0.0, 1.0, 0.60, 0.74)
+    for k in range(3):
+        x = -17.0 + 0.36 * k
+        box('g_chrome', (x - 0.02, S + 0.55, FL + 1.10), (x + 0.02, S + 0.60, FL + 1.20)); cyl(BLACK, (x, S + 0.59, FL + 1.20), (x, S + 0.66, FL + 1.27), 0.012, 6)
+        box('g_steel', (x - 0.13, S + 0.55, FL + 0.96), (x + 0.13, S + 0.66, FL + 0.985))
+        cyl('g_chrome', (x, S + 0.34, FL + 1.18), (x, S + 0.34, FL + 1.48), 0.02, 6)                # the auger's shaft, seen through the bowl
+    box('g_chrome', (-13.72, S + 0.555, FL + 1.02), (-13.56, S + 0.56, FL + 1.24))                   # the microwave's panel, its handle, its feet
+    box('g_lcd', (-13.70, S + 0.56, FL + 1.19), (-13.58, S + 0.562, FL + 1.23))
+    box('g_steel', (-13.80, S + 0.555, FL + 1.02), (-13.77, S + 0.59, FL + 1.24))
+    for k in range(6): box('g_steel', (-13.70 + 0.045 * (k % 3), S + 0.56, FL + 1.06 + 0.05 * (k // 3)), (-13.67 + 0.045 * (k % 3), S + 0.564, FL + 1.09 + 0.05 * (k // 3)))
+    # the cash machine: a hood over the screen, side blinds, a keypad on a sloped shelf, card and cash slots, a light
+    ax = E - 0.75
+    box(BLACK, (ax - 0.10, -20.52, FL + 1.42), (ax, -19.88, FL + 1.46)); box(BLACK, (ax - 0.08, -20.52, FL + 1.02), (ax, -20.49, FL + 1.42)); box(BLACK, (ax - 0.08, -19.91, FL + 1.02), (ax, -19.88, FL + 1.42))
+    box('g_steel', (ax - 0.16, -20.45, FL + 0.90), (ax, -19.95, FL + 0.98))
+    for k in range(12): box('g_chrome', (ax - 0.14 + 0.03 * (k // 4), -20.36 + 0.07 * (k % 4), FL + 0.98), (ax - 0.12 + 0.03 * (k // 4), -20.31 + 0.07 * (k % 4), FL + 0.988))
+    box(BLACK, (ax - 0.012, -20.08, FL + 0.99), (ax, -19.98, FL + 1.0)); box('g_neon_g', (ax - 0.016, -20.08, FL + 1.005), (ax, -19.98, FL + 1.012))
+    box(BLACK, (ax - 0.012, -20.40, FL + 0.70), (ax, -20.0, FL + 0.74)); box('g_chrome', (ax - 0.018, -20.42, FL + 0.68), (ax, -19.98, FL + 0.70))
+    box('g_neon_b', (ax - 0.02, -20.6, FL + 1.70), (ax, -19.8, FL + 1.74))
+
+
 def services():
     """What runs under the ceiling (2026-11-29: it was a bare white sheet): the ceiling itself is
     a dark painted deck, and under it hang a supply duct with outlets, a spiral duct, two red
@@ -1294,6 +1485,7 @@ shell()
 diner()
 mart()
 services()
+equipment_detail()
 site()
 nav()
 
