@@ -46,10 +46,15 @@ WsAt ws_at(vec2 p) {
         if (k <= 0.0) return r;
     }
     float cell = L * tx;
-    float hr = textureLod(WS_TEX, uv + vec2(tx, 0.0), 0.0).x, hl = textureLod(WS_TEX, uv - vec2(tx, 0.0), 0.0).x;
-    float hu = textureLod(WS_TEX, uv + vec2(0.0, tx), 0.0).x, hd = textureLod(WS_TEX, uv - vec2(0.0, tx), 0.0).x;
+    // (2026-11-29: the reference blurs the solver's height - a 9-tap Gaussian, sigma ~2 cells - before the
+    //  water takes its slope; here it was one-cell central differences of the raw height, and bow waves and
+    //  pile-ups mirrored in cell-sized facets and speckles. Four bilinear taps at the corners 1.5 cells out,
+    //  each the mean of 2 x 2 cells, give the slope over a ~4-cell footprint - a box-blurred gradient - at
+    //  the same four fetches.)
+    float hpp = textureLod(WS_TEX, uv + vec2( 1.5,  1.5) * tx, 0.0).x, hmp = textureLod(WS_TEX, uv + vec2(-1.5,  1.5) * tx, 0.0).x;
+    float hpm = textureLod(WS_TEX, uv + vec2( 1.5, -1.5) * tx, 0.0).x, hmm = textureLod(WS_TEX, uv + vec2(-1.5, -1.5) * tx, 0.0).x;
     r.k = k;
-    r.grad = vec2(hr - hl, hu - hd) / (2.0 * cell);
+    r.grad = vec2((hpp + hpm) - (hmp + hmm), (hpp + hmp) - (hpm + hmm)) / (2.0 * 3.0 * cell);
     r.grad *= 1.0 / max(1.0, length(r.grad) / 0.6);          // (a cell-sized spike at a stone's face is not a facet)
     r.vel = c.yz;
     r.foam = max(c.w, 0.0);

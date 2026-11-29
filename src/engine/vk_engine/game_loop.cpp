@@ -362,7 +362,7 @@ void VulkanEngine::loop_simulate(InputFrame& in, float frame_dt) {
             // feet no longer carry the body) and ends when it drops
             // back to the waist; in between the player wades.
             {
-                const float wl = water_surface_y(player_.position.x, player_.position.z);     // (the sea's swell lifts and drops it)
+                const float wl = water_surface_live(player_.position.x, player_.position.z);     // (the sea's swell lifts and drops it, and the solver's wave - a car's wake - as drawn)
                 const float feet0 = player_.position.y - 0.9f;
                 // Winter: the lake is frozen - no wading or swimming, the ice carries (below).
                 // (the stream runs on through the winter: the water shader draws no ice on it)

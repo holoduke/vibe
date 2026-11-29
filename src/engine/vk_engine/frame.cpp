@@ -1638,7 +1638,7 @@ void VulkanEngine::record_compose_and_ui(FrameData& frame, uint32_t img_index) {
             // Underwater view: the slot carries the eye depth below the
             // surface, the animation clock and the turbidity (w = -1).
             const glm::vec3 ueye = current_frame_view_.eye_pos;
-            const float usurf = water_surface_y(ueye.x, ueye.z);      // (the sea's swell: water_fx.cpp)
+            const float usurf = water_surface_live(ueye.x, ueye.z);      // (the sea's swell: water_fx.cpp; the solver's wave as drawn)
             if (rt_.water_enabled && ueye.y < usurf && water_at(ueye.x, ueye.z))
                 pc_data.brush_indicator = glm::vec4(usurf - ueye.y, anim_time_,
                                                      rt_.underwater_turbidity, -1.0f);

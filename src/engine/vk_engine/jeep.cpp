@@ -1442,6 +1442,48 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             grip[w] = J.surf_grip[w]; drag[w] = J.surf_drag[w];
         }
         physics_->vehicle_set_surface(grip, drag);
+        // THE CAR IN WATER (2026-11-29, after the reference game, whose solver's read-back moves what is in
+        // the water): it was only "sand" - a car driven into the river at speed barely slowed. Now per corner
+        // (so it pitches and rolls as the water takes it):
+        //  - the water's drag on what is under it: 0.5 rho Cd A |w| w, w = the car's velocity against the
+        //    current (water_flow_at), A = the car's width x the depth - never more than stops it in a tick;
+        //  - lift: rho g x the corner's quarter of the car x its depth, x 0.35 (not watertight: it floats only
+        //    once ~0.7 m deep), and the up/down motion damped there.
+        // VIBE_LOG_CAR_WATER=1: depth, drag and lift every second.
+        if (!g_car_tune_old) {
+            constexpr float rho = 1000.0f, kL = 4.2f, kW = 1.9f, kH = 1.3f;
+            const glm::vec3 up = glm::normalize(glm::vec3(J.st.body[1]));
+            float dmax = 0.0f, lift_sum = 0.0f;
+            glm::vec3 drag_sum(0.0f);
+            for (int w = 0; w < 4; ++w) {
+                const glm::vec3 c(J.st.wheel[w][3]);
+                const float floor_y = c.y - 0.5f * J.wheel_radius;      // (the underside: half way down the wheel)
+                const float d = std::clamp(water_surface_live(c.x, c.z) - floor_y, 0.0f, kH);
+                if (d <= 0.0f) continue;
+                dmax = std::max(dmax, d);
+                const glm::vec2 cur = water_flow_at(c.x, c.z);
+                const glm::vec3 vr = J.st.velocity - glm::vec3(cur.x, 0.0f, cur.y);
+                const glm::vec3 vh(vr.x, 0.0f, vr.z);
+                const float sp = glm::length(vh);
+                if (sp > 1e-3f) {
+                    const float A = kW * d;
+                    const float F = 0.5f * rho * 1.0f * A * sp * sp * 0.25f;      // (a quarter: each corner)
+                    const float Imax = 0.25f * J.tune.mass * sp * 0.5f;            // (never more than half stops it in a tick)
+                    const glm::vec3 I = -vh / sp * std::min(F * dt, Imax);
+                    physics_->vehicle_impulse(I, c);
+                    drag_sum += I / std::max(dt, 1e-4f);
+                }
+                const float lift = rho * 9.81f * 0.35f * (0.25f * kL * kW) * d;
+                const float vy = glm::dot(J.st.velocity, up);
+                const float damp = -vy * 0.25f * J.tune.mass * 1.2f * (d / kH);
+                physics_->vehicle_impulse(up * ((lift + damp) * dt), c);
+                lift_sum += lift;
+            }
+            J.water_depth = dmax;
+            if (static const bool lw = std::getenv("VIBE_LOG_CAR_WATER") != nullptr; lw && frame_number_ % 60 == 0 && dmax > 0.0f)
+                log::infof("[car] %s in water %.2f m: drag %.0f N, lift %.0f N (weight %.0f N), %.1f km/h",
+                           J.dir.c_str(), double(dmax), double(glm::length(drag_sum)), double(lift_sum), double(J.tune.mass * 9.81f), double(speed * 3.6f));
+        }
         if (static const bool ls = std::getenv("VIBE_LOG_CAR_SURFACE") != nullptr; ls && frame_number_ % 60 == 0)
             log::infof("[car] %s on %s/%s/%s/%s, grip %.2f %.2f %.2f %.2f, %.0f km/h, springs %.2f %.2f %.2f %.2f",
                        J.dir.c_str(), kSurfName[J.surf_kind[0]], kSurfName[J.surf_kind[1]], kSurfName[J.surf_kind[2]], kSurfName[J.surf_kind[3]],

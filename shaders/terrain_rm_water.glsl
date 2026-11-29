@@ -802,7 +802,7 @@ float wt_foam_lace(vec2 p, vec2 flow, float amt, float t, float px) {
         vec2  dir = sp > 1e-3 ? flow / sp : vec2(1.0, 0.0);
         float s = 1.0 + smoothstep(0.15, 1.5, sp);
         float T = mix(wt_foam_tex_at(q1, dir, s), wt_foam_tex_at(q0, dir, s), w0);
-        float lc = smoothstep(0.66 - 0.40 * thick, 0.80 - 0.30 * thick, T);
+        float lc = smoothstep(0.52 - 0.36 * thick, 0.70 - 0.30 * thick, T);      // (2026-11-29, the owner: "bring back that foam ... only white dots" - at 0.66 .. 0.80 thin foam was sparse faint flecks)
         lace = mix(lc, lace, far);
     }
     // (thin foam comes in patches that break up; thick foam keeps holes - 2026-11-27, the owner's "hard line
@@ -810,5 +810,5 @@ float wt_foam_lace(vec2 p, vec2 flow, float amt, float t, float px) {
     //  through it in rafts and holes, and it thins out toward its edge with the amount)
     float bn = mix(noise2(q1 * 0.55 + 3.0), noise2(q0 * 0.55 + 3.0), w0);
     float brk = mix(smoothstep(0.30, 0.70, bn), smoothstep(0.14, 0.44, bn), thick);
-    return clamp(min(amt * 1.4, 1.0) * mix(lace, 1.0, 0.12 * thick * thick) * brk, 0.0, 1.0);
+    return clamp(min(amt * 2.2, 1.0) * mix(lace, 1.0, 0.12 * thick * thick) * brk, 0.0, 1.0);      // (x 2.2, was 1.4: the lace's walls white, not grey)
 }

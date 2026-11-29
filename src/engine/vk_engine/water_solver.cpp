@@ -27,6 +27,7 @@
 #include "engine/vk_pipelines.h"
 #include "engine/globe.h"
 #include "engine/water_solver_cpu.h"
+#include "engine/water_course.h"
 #include "npc/npc.h"
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -371,6 +372,24 @@ glm::vec2 VulkanEngine::water_flow_at(float x, float z, float ring) const {
     }
     if (n < 3) return base;
     return glm::mix(base, sum / float(n), fs / float(n));
+}
+
+// The surface as it is drawn: the authored one (water_surface_y) and the solver's wave over it - its height
+// read back, over the authored top, faded and clamped as water_relief.glsl moves the drawn water (-0.15 ..
+// 0.3 m). 2026-11-29: the reference's read-back moves what is in the water; here only the current was used,
+// and the swimmer and the eye's waterline stayed on the flat level while the drawn water rose in a wake.
+float VulkanEngine::water_surface_live(float x, float z) const {
+    const float ws = water_surface_y(x, z);
+    const Solver& W = g_sw;
+    if (!W.cpu.valid || !W.have_state) return ws;
+    float h = 0.0f, fade = 0.0f;
+    glm::vec2 v(0.0f);
+    if (!W.cpu.sample(x, z, h, v, &fade)) return ws;
+    // (over the solver's own top - the course's surface without the humps of the relief, which ws has - as the
+    //  drawn water takes h - top: water_solver.glsl ws_dh)
+    const float st = wc::stream_surface(glm::vec2(x, z), rt_.water_level);
+    const float top = st > -1e8f ? st : ws;
+    return ws + std::clamp(h - top, -0.15f, 0.3f) * fade;
 }
 
 bool VulkanEngine::water_solver_drawing() const { return g_sw.parts_drawn; }
