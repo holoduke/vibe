@@ -316,7 +316,20 @@ void VulkanEngine::water_solver_fill(SceneUBO& d) {
     // (2026-11-29: also beyond the home tile where the near-field ground is baked - the sea's beaches lie there)
     static const bool no_sea_s = env_on("VIBE_NO_SEA_SOLVER");
     const bool ground_ok = globe::current().home || (!no_sea_s && wv_nf_ok() && normal_textures_[kTexVegShade].view != VK_NULL_HANDLE);
-    const bool on = W.ok && !off && rt_.water_enabled && ground_ok && low && terrain_height_full_view_ != VK_NULL_HANDLE;
+    // (2026-11-29, optimisation: only with water in its window - it ran over dry land too, 0.5 - 0.7 ms of GPU at
+    //  the airfield with no water near. A 9 x 9 look over the window every half second; when water comes into
+    //  it the solver starts fresh, as after a jump.)
+    static bool wet_near = true;
+    static double wet_t = -1.0;
+    if (const double tn = glfwGetTime(); tn - wet_t > 0.5) {
+        wet_t = tn;
+        const float half = 0.5f * float(kN) * kCell;
+        wet_near = false;
+        for (int j = 0; j <= 8 && !wet_near; ++j)
+            for (int i = 0; i <= 8 && !wet_near; ++i)
+                wet_near = water_at(eye0.x - half + half * 0.25f * float(i), eye0.z - half + half * 0.25f * float(j));
+    }
+    const bool on = W.ok && !off && rt_.water_enabled && ground_ok && low && wet_near && terrain_height_full_view_ != VK_NULL_HANDLE;
     W.steps = 0;
     if (on) {
         const glm::vec3 eye = current_frame_view_.eye_pos;
