@@ -1657,9 +1657,10 @@ def nav():
     # between the buildings), and the tower's foot
     # physical training on the lawn between the apron and the operations building: a squad of
     # six in two ranks and the one who leads them, facing each other (the "drill" kind)
-    for (x, y) in ((120.0, 63.0), (124.0, 63.0), (128.0, 63.0), (120.0, 67.0), (124.0, 67.0), (128.0, 67.0)):
-        SPOTS.append(('drill', x, y, 0.0, 0.0, -1.0))
-    SPOTS.append(('drill', 124.0, 57.5, 0.0, 0.0, 1.0))
+    # (on the apron's east edge, on the concrete: on the lawn they stood knee-deep in the grass)
+    for (x, y) in ((84.0, 63.0), (88.0, 63.0), (92.0, 63.0), (84.0, 67.0), (88.0, 67.0), (92.0, 67.0)):
+        SPOTS.append(('drill', x, y, PAVE, 0.0, -1.0))
+    SPOTS.append(('drill', 88.0, 57.5, PAVE, 0.0, 1.0))
     # work with a tool in the hands: brooms in the hangar, a rake on the lawn, and a marshaller
     # with two wands 16 m in front of the aircraft on stand 5, facing it
     for (x, y, fx, fy) in ((-22.0, 152.0, 1.0, 0.0), (9.0, 134.0, 0.0, -1.0), (-55.0, 160.0, 1.0, -0.3)):

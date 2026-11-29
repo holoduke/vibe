@@ -96,7 +96,7 @@ const Mat kMats[] = {
     { "o_metal",     -2, { 0.50f, 0.52f, 0.54f }, 1.0f, {}, false },
     { "o_roof",      -2, { 0.20f, 0.21f, 0.23f }, 1.0f, {}, false },
     { "o_corten",    25, { 0.80f, 0.66f, 0.60f }, 2.8f, {}, false },
-    { "o_wall",      -1, { 0.66f, 0.65f, 0.62f }, 1.0f, { 0.19f, 0.185f, 0.17f }, false },       // (a little light of its own: a room's walls are never as dark as the sky's share of them)
+    { "o_wall",      48, { 0.766f, 0.754f, 0.719f }, 2.0f, { 0.19f, 0.185f, 0.17f }, false },       // (a little light of its own: a room's walls are never as dark as the sky's share of them)
     { "o_ceiling",   26, { 1.04f, 1.00f, 0.95f }, 2.6f, { 0.30f, 0.245f, 0.17f }, false },
     { "o_wood",      26, { 1.00f, 0.97f, 0.92f }, 2.0f, { 0.07f, 0.055f, 0.036f }, false },
     { "o_glass",     -3, { 0.055f, 0.085f, 0.095f }, 1.0f, {}, false },
@@ -131,11 +131,11 @@ const Mat kMats[] = {
     { "g_black",     -1, { 0.018f, 0.018f, 0.020f }, 1.0f, {}, false },
     { "g_red",       -1, { 0.62f, 0.035f, 0.030f }, 1.0f, {}, false },
     { "g_yellow",    -1, { 0.86f, 0.62f, 0.03f }, 1.0f, {}, false },
-    { "g_wall",      -1, { 0.74f, 0.73f, 0.70f }, 1.0f, { 0.20f, 0.195f, 0.18f }, false },
+    { "g_wall",      48, { 0.86f, 0.85f, 0.81f }, 2.0f, { 0.20f, 0.195f, 0.18f }, false },
     { "g_ceiling",   48, { 0.17f, 0.18f, 0.20f }, 2.0f, { 0.035f, 0.036f, 0.04f }, false },      // (a dark painted deck with the services under it: make_gasstation.py services())
     { "g_door",      -1, { 0.16f, 0.20f, 0.24f }, 1.0f, {}, false },
     { "g_table",     -1, { 0.78f, 0.76f, 0.70f }, 1.0f, { 0.04f, 0.04f, 0.035f }, false },
-    { "g_seat",      -1, { 0.60f, 0.045f, 0.040f }, 1.0f, { 0.035f, 0.003f, 0.003f }, false },
+    { "g_seat",      50, { 0.92f, 0.07f, 0.06f }, 0.5f, { 0.035f, 0.003f, 0.003f }, false },
     { "g_wood",      26, { 0.95f, 0.90f, 0.82f }, 1.6f, {}, false },
     { "g_soil",      -1, { 0.050f, 0.038f, 0.028f }, 1.0f, {}, false },
     { "g_plant",     -1, { 0.075f, 0.23f, 0.060f }, 1.0f, {}, false },
