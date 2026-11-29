@@ -241,6 +241,7 @@ const AfMat kAfMats[] = {
     { "a_leather_l",50, { 0.26f, 0.15f, 0.085f }, 0.5f, { 0.015f, 0.008f, 0.004f }, false, false },
     { "a_locker",   51, { 0.30f, 0.35f, 0.26f }, 1.0f, {}, false, false },
     { "a_locker_d", 51, { 0.34f, 0.39f, 0.29f }, 1.0f, { 0.01f, 0.012f, 0.009f }, false, false },
+    { "a_hfloor",   -6, { 0.115f, 0.125f, 0.14f }, 1.0f, {}, false, false },
     { "a_plant",    -1, { 0.13f, 0.34f, 0.09f }, 1.0f, { 0.004f, 0.010f, 0.003f }, false, false },
     { "a_pot",      -1, { 0.42f, 0.20f, 0.12f }, 1.0f, {}, false, false },
     { "a_cork",     -1, { 0.46f, 0.33f, 0.20f }, 1.0f, { 0.03f, 0.022f, 0.013f }, false, false },

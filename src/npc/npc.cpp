@@ -374,6 +374,9 @@ struct World::Impl {
         else if (pl.kind == "point") st.style = 5;
         else if (pl.kind == "wall") st.style = r.chance(0.5f) ? 5 : 7;
         else if (pl.kind == "group" || pl.kind == "coffee") st.style = 6;
+        else if (pl.kind == "sweep") st.style = 9;                                  // (a broom: the renderer's clip and the tool in the hands)
+        else if (pl.kind == "rake") st.style = 10;
+        else if (pl.kind == "marshal") st.style = 11;                               // (hand signals with two wands, at an aircraft's stand)
         else if (pl.kind == "drill") st.style = 8;                                  // (physical training: the renderer's exercise clips)
         else if (pl.kind == "guard") st.style = r.chance(0.5f) ? 1 : 4;          // (the airfield's gate: arms crossed, or looking down the road)
         else st.style = 7;                                   // (window, terrace, rail, watch, edge: looks at what is there)
@@ -437,6 +440,10 @@ struct World::Impl {
             break;
         case Crew:
             if (r < 0.14f && zone_stand(a, plan, "group", 20.0f, 50.0f)) break;
+            // (a site with brooms, rakes and a marshaller's place: somebody is at each most of the time)
+            if (r < 0.32f && zone_stand(a, plan, "sweep", 40.0f, 110.0f)) break;
+            if (r < 0.44f && zone_stand(a, plan, "rake", 40.0f, 110.0f)) break;
+            if (r < 0.56f && zone_stand(a, plan, "marshal", 30.0f, 70.0f)) break;
             zone_stand(a, plan, "tech", 12.0f, 34.0f);
             break;
         case Drill:          // (stays on the square: a few minutes on one of its places, then another)

@@ -166,7 +166,18 @@ inline glm::mat4 set_down(uint8_t item, glm::vec3 place) {
 
 // What each shown body carries this frame (draw_npc_bodies draws it): the item and its frame in
 // the body's model space; and each body's chest last frame.
-struct Shown { uint8_t item = 0; glm::mat4 M{1.0f}; uint32_t id = 0; glm::vec3 chest{0.0f}; bool chest_ok = false; };
+struct Shown { uint8_t item = 0; glm::mat4 M{1.0f}; uint32_t id = 0; glm::vec3 chest{0.0f}; bool chest_ok = false;
+               uint8_t tool = 0; bool tool_ok = false; glm::mat4 T[2]{ glm::mat4(1.0f), glm::mat4(1.0f) }; };      // tool: 1 broom, 2 rake, 3 the marshaller's wands (T: where, model space, from the posed hands)
+// TOOLS (2026-11-29): a broom, a rake - a shaft through both hands down to the ground, its
+// origin the ground end, +y up the shaft - and a marshaller's wand, its origin in the fist.
+constexpr Piece kBroom[] = { { 1, { 0.0f, 0.74f, 0.0f }, { 0.014f, 0.74f, 0.014f }, { 0.45f, 0.33f, 0.18f }, 0.0f },
+                             { 0, { 0.0f, 0.045f, 0.0f }, { 0.36f, 0.05f, 0.06f }, { 0.50f, 0.10f, 0.06f }, 0.0f },
+                             { 0, { 0.0f, -0.03f, 0.0f }, { 0.35f, 0.10f, 0.045f }, { 0.62f, 0.52f, 0.30f }, 0.0f } };
+constexpr Piece kRake[] = { { 1, { 0.0f, 0.80f, 0.0f }, { 0.013f, 0.80f, 0.013f }, { 0.45f, 0.33f, 0.18f }, 0.0f },
+                            { 0, { 0.0f, 0.03f, 0.0f }, { 0.42f, 0.02f, 0.02f }, { 0.10f, 0.10f, 0.11f }, 0.0f },
+                            { 0, { 0.0f, -0.01f, 0.03f }, { 0.42f, 0.06f, 0.008f }, { 0.10f, 0.10f, 0.11f }, 0.0f } };
+constexpr Piece kWand[] = { { 1, { 0.0f, 0.0f, 0.0f }, { 0.017f, 0.07f, 0.017f }, { 0.03f, 0.03f, 0.03f }, 0.0f },
+                            { 1, { 0.0f, 0.24f, 0.0f }, { 0.022f, 0.17f, 0.022f }, { 0.95f, 0.30f, 0.03f }, 0.6f } };
 
 }  // namespace carry
 static carry::Shown g_carry_shown[kNpcBodies];      // (per shown body: npc_pose fills it, draw_npc_bodies draws it)
@@ -715,6 +726,9 @@ void VulkanEngine::npc_pose(float dt) {
                 // Physical training (style 8, the "drill" spots): the whole squad does the same
                 // exercise - warming up, jumping jacks, stretches, lifting - and changes together
                 // every 40 s (the world's clock, not the person's).
+                if (v.style == 9) loop_nm = have("wk_sweep_b") ? "wk_sweep_b" : nullptr;
+                if (v.style == 10) loop_nm = have("wk_rake") ? "wk_rake" : nullptr;
+                if (v.style == 11) loop_nm = have("st_signals") ? "st_signals" : nullptr;
                 if (v.style == 8) {
                     static const char* kDrill[] = { "ex_warmup", "ex_jacks", "ex_stretch", "ex_lift", "st_flex" };
                     const char* nm = kDrill[uint32_t(life_clock / 40.0) % (sizeof(kDrill) / sizeof(kDrill[0]))];
@@ -745,7 +759,7 @@ void VulkanEngine::npc_pose(float dt) {
                     const int dress = (v.look >> 4) & 7;
                     const char* extra = nullptr;
                     if (v.style == 6) { if ((pickn / 3u) % 2u == 0u) extra = kTalkers[pickn % (sizeof(kTalkers) / sizeof(kTalkers[0]))]; }
-                    else if (v.style == 8) { }
+                    else if (v.style >= 8) { }
                     else if (v.style < 5 && (slot + v.id) % 2u == 1u) {
                         extra = dress <= 1 ? kMil[pickn % (sizeof(kMil) / sizeof(kMil[0]))]
                               : dress == 3 ? kTech[pickn % (sizeof(kTech) / sizeof(kTech[0]))]
@@ -985,6 +999,14 @@ void VulkanEngine::npc_pose(float dt) {
             carry::Shown& sh = g_carry_shown[size_t(body_of[k])];
             if (sh.id != a.id || a.fresh_pose) { sh = carry::Shown{}; sh.id = a.id; }
             sh.item = 0;
+            {   // (a tool goes with the clip: the broom with the sweeping, the wands with the signals)
+                const std::string ln = loop_nm ? loop_nm : "";
+                const uint8_t tool = (near_[k].car >= 0 || v.act != npc::Act::None) ? uint8_t(0)
+                                   : (ln == "wk_sweep_b" || ln == "wk_sweep" || ln == "wk_push_broom" || ln == "wk_mop") ? uint8_t(1)
+                                   : ln == "wk_rake" ? uint8_t(2) : ln == "st_signals" && v.style == 11 ? uint8_t(3) : uint8_t(0);
+                if (tool != sh.tool) sh.tool_ok = false;
+                sh.tool = tool;
+            }
             const int sp2 = art.rig()[anim::Role::Spine2];
             const glm::vec3 C = sh.chest_ok ? sh.chest : (sp2 >= 0 ? art.skeleton().rest_pos[size_t(sp2)] : glm::vec3(0.0f, 1.25f, 0.0f));
             uint8_t item = near_[k].car >= 0 ? uint8_t(0) : uint8_t(v.item & 15);
@@ -992,6 +1014,7 @@ void VulkanEngine::npc_pose(float dt) {
             const bool phone_clip = v.act == npc::Act::None && ((v.pose == npc::Pose::Walk && v.look % 8 == 4) || (v.pose == npc::Pose::Stand && v.style == 3));
             if (!item && near_[k].car < 0 && phone_clip) item = uint8_t(npc::Item::Phone);
             if (run || a.seated || v.pose == npc::Pose::Sit) item = 0;
+            if (sh.tool) item = 0;                                           // (the hands are the tool's)
             const bool act_item = near_[k].car < 0 && (v.act == npc::Act::PutDown || v.act == npc::Act::PickUp);
             if (act_item && !item) item = uint8_t(v.item >> 4);              // (taking up: what lies there)
             static const bool kNoCarry = std::getenv("VIBE_NPC_NO_CARRY") != nullptr;
@@ -1209,6 +1232,40 @@ void VulkanEngine::npc_pose(float dt) {
                 carry::Shown& sh = g_carry_shown[size_t(&a - npc_bodies_.data())];
                 const int sp2 = anim_set_.runtime->rig()[anim::Role::Spine2];
                 if (sp2 >= 0 && a.lod < 3 && size_t(sp2) < a.animator->model().size()) { sh.chest = glm::vec3(a.animator->model()[size_t(sp2)][3]); sh.chest_ok = true; }
+                // (and where the tool is: from the hands as the clip has just put them)
+                sh.tool_ok = false;
+                if (sh.tool && a.lod < 3) {
+                    const auto& rig = anim_set_.runtime->rig();
+                    const auto& mm = a.animator->model();
+                    const int hl = rig[anim::Role::LeftHand], hr = rig[anim::Role::RightHand], fl = rig[anim::Role::LeftForeArm], fr = rig[anim::Role::RightForeArm];
+                    if (hl >= 0 && hr >= 0 && fl >= 0 && fr >= 0 && size_t(std::max({ hl, hr, fl, fr })) < mm.size()) {
+                        auto P = [&](int j) { return glm::vec3(mm[size_t(j)][3]); };
+                        auto frame_y = [](glm::vec3 o, glm::vec3 y) {
+                            y = glm::normalize(y);
+                            glm::vec3 x = glm::cross(y, glm::vec3(0.0f, 0.0f, 1.0f));
+                            x = glm::dot(x, x) > 1e-6f ? glm::normalize(x) : glm::vec3(1.0f, 0.0f, 0.0f);
+                            const glm::vec3 z = glm::cross(x, y);
+                            return glm::mat4(glm::vec4(x, 0.0f), glm::vec4(y, 0.0f), glm::vec4(z, 0.0f), glm::vec4(o, 1.0f));
+                        };
+                        if (sh.tool == 3) {
+                            // a wand in each fist, along the forearm and on past the knuckles
+                            sh.T[0] = frame_y(P(hl) + glm::normalize(P(hl) - P(fl)) * 0.07f, P(hl) - P(fl));
+                            sh.T[1] = frame_y(P(hr) + glm::normalize(P(hr) - P(fr)) * 0.07f, P(hr) - P(fr));
+                        } else {
+                            // the shaft: through both hands, the upper one near its top, down to the ground
+                            glm::vec3 lo = P(hl), hi = P(hr);
+                            if (lo.y > hi.y) std::swap(lo, hi);
+                            glm::vec3 d = hi - lo;
+                            if (glm::length(d) < 0.12f) d = glm::vec3(0.0f, 1.0f, 0.25f);
+                            d = glm::normalize(d);
+                            // (never flatter than 50 degrees: the capture's hands mime a shaft, often side by side)
+                            d = glm::normalize(glm::vec3(d.x, std::max(d.y, 1.2f * glm::length(glm::vec2(d.x, d.z))), d.z));
+                            const float down = std::min((lo.y - 0.05f) / d.y, 1.45f);
+                            sh.T[0] = frame_y(lo - d * std::max(down, 0.0f), d);
+                        }
+                        sh.tool_ok = true;
+                    }
+                }
             }
             // (where the rifle is drawn: the animator's frame for it - the soldiers on the run had
             //  theirs drawn at the view, level at the eye, while the hands were elsewhere)
@@ -1360,6 +1417,40 @@ VkCommandBuffer cmd, const glm::mat4& vp) {
             build = glm::scale(glm::mat4(1.0f), glm::vec3(L.width, L.height, L.width));
         }
         draw_thing(sh.item, a.model * build * sh.M);
+    }
+    // ... and the tools (carry::kBroom ...): where the posed hands have them
+    auto draw_pieces = [&](const carry::Piece* ps, int n, const glm::mat4& W) {
+        for (int i = 0; i < n; ++i) {
+            const carry::Piece& p = ps[i];
+            const Mesh& m = p.mesh == 0 ? cube_mesh_ : cylinder_mesh_;
+            if (!m.index_count) continue;
+            const glm::mat4 M = W * glm::translate(glm::mat4(1.0f), p.at) * glm::scale(glm::mat4(1.0f), p.size);
+            VkDeviceSize off = 0;
+            vkCmdBindVertexBuffers(cmd, 0, 1, &m.vertex_buffer, &off);
+            vkCmdBindIndexBuffer(cmd, m.index_buffer, 0, VK_INDEX_TYPE_UINT32);
+            PushConstants pc{};
+            pc.mvp = vp * M;
+            pc.model = M;
+            pc.prev_mvp = prev_view_proj_valid_ ? prev_view_proj_ * M : pc.mvp;
+            pc.color = glm::vec4(p.color * (1.0f + 2.5f * p.glow), 1.0f);
+            pc.emissive = glm::vec4(0.0f);
+            pc.tex_params = glm::vec4(-1.0f, -1.0f, 1.0f, -1.0f);
+            vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
+            vkCmdDrawIndexed(cmd, m.index_count, 1, 0, 0, 0);
+        }
+    };
+    for (size_t b = 0; b < npc_bodies_.size() && b < size_t(kNpcBodies); ++b) {
+        const MpAvatar& a = npc_bodies_[b];
+        const carry::Shown& sh = g_carry_shown[b];
+        if (!a.id || !a.drawn || !sh.tool || !sh.tool_ok || sh.id != a.id) continue;
+        glm::mat4 build(1.0f);
+        if (a.person && people_ && people_->ok) {
+            const PersonLook L = people_look(a.person, a.dress);
+            build = glm::scale(glm::mat4(1.0f), glm::vec3(L.width, L.height, L.width));
+        }
+        if (sh.tool == 1) draw_pieces(carry::kBroom, 3, a.model * build * sh.T[0]);
+        else if (sh.tool == 2) draw_pieces(carry::kRake, 3, a.model * build * sh.T[0]);
+        else for (int s2 = 0; s2 < 2; ++s2) draw_pieces(carry::kWand, 2, a.model * build * sh.T[s2]);
     }
     const glm::vec3 eye = current_frame_view_.eye_pos;
     for (const npc::View& v : npc_views_) {

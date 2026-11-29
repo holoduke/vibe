@@ -648,7 +648,8 @@ def arch_z(X):
 def hangar():
     F = 0.15
     # the floor slab (sealed concrete), and the apron's concrete runs in under the doors
-    box('a_conc_f', (HX0, HY0, -0.3), (HX1, HY1, F), col=True)
+    box('a_conc_f', (HX0, HY0, -0.3), (HX1, HY1, F - 0.004), col=True)
+    flat('a_hfloor', HX0 + 0.3, HY0, HX1 - 0.3, HY1 - 0.25, F)                 # a sealed, glossy floor: the lamps and the aircraft show in it
     NOGRASS.append((HX0 - 1.0, HY0 - 1.0, HX1 + 1.0, HY1 + 1.0))
     box(CONC, (HX0 + 2.0, HY0 - 3.0, -0.3), (HX1 - 2.0, HY0, PAVE + 0.03))           # a ramp under the doors
     # painted bays and safety lines on the floor
@@ -753,6 +754,104 @@ def hangar():
     NODES.append(('h_bw', -42.0, HY1 - 4.0, F)); NODES.append(('h_be', -2.0, HY1 - 4.0, F))
     LINKS.extend([('h_door', 'h_e'), ('h_e', 'h_mid'), ('h_mid', 'h_w'), ('h_mid', 'h_back'), ('h_back', 'h_bw'), ('h_back', 'h_be'), ('h_w', 'h_bw'), ('h_e', 'h_be')])
     SPOTS.append(('group', -22.0, HY0 + 8.0, F, 0.0, 1.0)); SPOTS.append(('group', -20.6, HY0 + 8.6, F, -1.0, 0.0)); SPOTS.append(('group', -21.0, HY0 + 7.0, F, -0.5, 1.0))
+
+
+def hangar_tech():
+    """The hangar as a place where aircraft are looked after by machines (2026-11-29): a scanning
+    gantry over each bay, lines of light in the floor round the bays, consoles with screens, a
+    row of avionics racks with their lamps, a robot arm on a pedestal, a light table with the
+    aircraft's picture, power carts with their cables, drones on their charging pads, cable
+    trays under the roof."""
+    F = 0.15
+    for xc in (-42.0, -2.0):
+        # lines of light in the floor, inside the painted bay
+        for (a, b, c, d) in ((xc - 13.5, HY0 + 4.6, xc - 13.44, HY1 - 6.6), (xc + 13.44, HY0 + 4.6, xc + 13.5, HY1 - 6.6), (xc - 13.5, HY1 - 6.66, xc + 13.5, HY1 - 6.6)):
+            box('a_lamp_b', (a, b, F + 0.002), (c, d, F + 0.012))
+        # the scanning gantry: two portals over the aircraft, a beam of lamps under each, a
+        # scanner head on a carriage, the rails they would run on
+        for y in (HY0 + 14.0, HY0 + 27.0):
+            for sx in (-1.0, 1.0):
+                X = xc + sx * 12.4
+                box('a_white', (X - 0.18, y - 0.18, F), (X + 0.18, y + 0.18, F + 6.4)); collide((X - 0.2, y - 0.2, F), (X + 0.2, y + 0.2, F + 6.4))
+                box('a_black', (X - 0.26, y - 0.26, F), (X + 0.26, y + 0.26, F + 0.35))
+                box('a_lamp_b', (X - 0.19 if sx < 0 else X + 0.17, y - 0.04, F + 0.6), (X - 0.17 if sx < 0 else X + 0.19, y + 0.04, F + 5.8))
+            box('a_white', (xc - 12.6, y - 0.22, F + 6.4), (xc + 12.6, y + 0.22, F + 6.85))
+            box('a_lamp_w', (xc - 11.8, y - 0.10, F + 6.36), (xc + 11.8, y + 0.10, F + 6.40))
+            box('a_black', (xc - 0.7, y - 0.35, F + 5.95), (xc + 0.7, y + 0.35, F + 6.4))            # the scanner head
+            box('a_lamp_g', (xc - 0.5, y - 0.02, F + 5.93), (xc + 0.5, y + 0.02, F + 5.95))
+            cyl('a_glass', (xc, y, F + 5.7), (xc, y, F + 5.95), 0.16, 12)
+            LIGHTS_IN.append((xc, y, F + 5.6))
+        for sx in (-1.0, 1.0):
+            X = xc + sx * 12.4
+            box('a_galv', (X - 0.05, HY0 + 12.0, F), (X + 0.05, HY0 + 29.0, F + 0.03))
+        # a console island by the nose: a slanted desk, three screens, a stool
+        cx, cy = xc + 8.5, HY0 + 7.0
+        box('a_console', (cx - 1.6, cy - 0.45, F), (cx + 1.6, cy + 0.45, F + 0.95), col=True)
+        box('a_black', (cx - 1.65, cy - 0.5, F + 0.95), (cx + 1.65, cy + 0.5, F + 1.0))
+        box('a_lamp_b', (cx - 1.6, cy - 0.47, F + 0.05), (cx + 1.6, cy - 0.45, F + 0.08))
+        for k in (-1, 0, 1):
+            box('a_black', (cx + k * 1.05 - 0.48, cy + 0.20, F + 1.05), (cx + k * 1.05 + 0.48, cy + 0.26, F + 1.75))
+            box('a_screen' if k else 'a_screen_b', (cx + k * 1.05 - 0.45, cy + 0.19, F + 1.08), (cx + k * 1.05 + 0.45, cy + 0.20, F + 1.72))
+            box('a_black', (cx + k * 1.05 - 0.2, cy - 0.3, F + 1.0), (cx + k * 1.05 + 0.2, cy - 0.1, F + 1.02))       # a keyboard
+        cyl('a_black', (cx, cy - 1.0, F), (cx, cy - 1.0, F + 0.62), 0.05, 8); cyl('a_seat', (cx, cy - 1.0, F + 0.62), (cx, cy - 1.0, F + 0.70), 0.2, 12)
+        SPOTS.append(('tech', cx - 0.9, cy - 0.95, F, 0.0, 1.0))
+        # a power cart with its cable to the aircraft
+        px, py = xc - 9.0, HY0 + 16.0
+        box('a_yellow', (px - 0.7, py - 0.45, F + 0.25), (px + 0.7, py + 0.45, F + 1.05), col=True)
+        box('a_black', (px - 0.72, py - 0.47, F + 1.05), (px + 0.72, py + 0.47, F + 1.09))
+        box('a_screen', (px - 0.3, py - 0.46, F + 0.7), (px + 0.3, py - 0.45, F + 0.95)); box('a_lamp_g', (px + 0.4, py - 0.46, F + 0.85), (px + 0.5, py - 0.45, F + 0.9))
+        for (wx, wy) in ((-0.5, -0.4), (0.5, -0.4), (-0.5, 0.4), (0.5, 0.4)): cyl('a_black', (px + wx, py + wy - 0.04, F + 0.13), (px + wx, py + wy + 0.04, F + 0.13), 0.13, 10)
+        prev = (px + 0.7, py, F + 0.5)
+        for (qx, qy, qz) in ((px + 1.4, py + 0.3, F + 0.04), (px + 3.5, py + 1.6, F + 0.04), (px + 6.0, py + 2.6, F + 0.04), (px + 7.6, py + 3.6, F + 0.9)):
+            cyl('a_black', prev, (qx, qy, qz), 0.03, 6, caps=False); prev = (qx, qy, qz)
+    # the avionics racks along the east wall: black cabinets with glass doors and rows of lamps
+    for k in range(14):
+        y0 = HY0 + 6.0 + k * 1.05
+        box('a_black', (HX1 - 1.35, y0, F), (HX1 - 0.4, y0 + 0.95, F + 2.15))
+        box('a_glass', (HX1 - 1.37, y0 + 0.06, F + 0.15), (HX1 - 1.35, y0 + 0.89, F + 2.05))
+        for r in range(9):
+            z = F + 0.3 + r * 0.2
+            box('a_metal', (HX1 - 1.352, y0 + 0.1, z), (HX1 - 1.348, y0 + 0.85, z + 0.12))
+            for c in range(5):
+                if RNG.random() < 0.7:
+                    box(RNG.choice(('a_lamp_g', 'a_lamp_g', 'a_lamp_b', 'a_lamp_r')), (HX1 - 1.356, y0 + 0.14 + c * 0.13, z + 0.04), (HX1 - 1.352, y0 + 0.17 + c * 0.13, z + 0.07))
+    collide((HX1 - 1.4, HY0 + 6.0, F), (HX1 - 0.4, HY0 + 6.0 + 14 * 1.05, F + 2.15))
+    box('a_lamp_b', (HX1 - 1.45, HY0 + 6.0, F + 0.002), (HX1 - 1.40, HY0 + 6.0 + 14 * 1.05, F + 0.012))
+    box('a_galv', (HX1 - 1.3, HY0 + 5.5, F + 2.6), (HX1 - 0.5, HY0 + 21.5, F + 2.7))                          # a cable tray over them
+    # the robot arm between the bays: a pedestal, three limbs, a wrist with a tool and a lamp
+    rx, ry = -22.0, HY0 + 20.0
+    cyl('a_black', (rx, ry, F), (rx, ry, F + 0.25), 0.75, 20); cyl('a_orange', (rx, ry, F + 0.25), (rx, ry, F + 1.1), 0.42, 16)
+    collide((rx - 0.75, ry - 0.75, F), (rx + 0.75, ry + 0.75, F + 1.1))
+    j = [(rx, ry, F + 1.1), (rx - 0.5, ry + 0.2, F + 3.0), (rx - 2.6, ry + 0.5, F + 3.9), (rx - 3.9, ry + 0.6, F + 3.0)]
+    for a, b, r in ((j[0], j[1], 0.22), (j[1], j[2], 0.17), (j[2], j[3], 0.12)):
+        cyl('a_orange', a, b, r, 12)
+    for p, r in ((j[0], 0.30), (j[1], 0.27), (j[2], 0.20), (j[3], 0.14)): ball('a_black', p, r, 1.0, 1.0, 12, 8)
+    cyl('a_galv', j[3], (j[3][0] - 0.1, j[3][1], j[3][2] - 0.5), 0.06, 8); box('a_lamp_r', (j[3][0] - 0.14, j[3][1] - 0.03, j[3][2] - 0.56), (j[3][0] - 0.06, j[3][1] + 0.03, j[3][2] - 0.5))
+    box('a_lamp_b', (rx - 0.9, ry - 0.9, F + 0.002), (rx + 0.9, ry - 0.86, F + 0.012)); box('a_lamp_b', (rx - 0.9, ry + 0.86, F + 0.002), (rx + 0.9, ry + 0.9, F + 0.012))
+    box('a_lamp_b', (rx - 0.9, ry - 0.9, F + 0.002), (rx - 0.86, ry + 0.9, F + 0.012)); box('a_lamp_b', (rx + 0.86, ry - 0.9, F + 0.002), (rx + 0.9, ry + 0.9, F + 0.012))
+    # the light table: a round table that shows the aircraft in lines of light
+    tx, ty = -22.0, HY0 + 31.0
+    cyl('a_console', (tx, ty, F), (tx, ty, F + 0.85), 0.5, 16, r1=0.9); cyl('a_black', (tx, ty, F + 0.85), (tx, ty, F + 0.95), 1.25, 28)
+    cyl('a_screen', (tx, ty, F + 0.95), (tx, ty, F + 0.956), 1.15, 28)
+    collide((tx - 1.25, ty - 1.25, F), (tx + 1.25, ty + 1.25, F + 0.95))
+    for (ax, ay, bx, by) in ((0.0, 0.9, 0.0, -0.8), (-0.85, -0.35, 0.0, 0.25), (0.85, -0.35, 0.0, 0.25), (-0.3, -0.75, 0.0, -0.45), (0.3, -0.75, 0.0, -0.45)):
+        cyl('a_screen_b', (tx + ax, ty + ay, F + 1.25), (tx + bx, ty + by, F + 1.25), 0.012, 5)
+    for k in range(3): cyl('a_lamp_b', (tx, ty, F + 0.96), (tx, ty, F + 0.962), 0.35 + k * 0.33, 28, caps=False)
+    SPOTS.append(('point', tx + 1.7, ty - 0.2, F, -1.0, 0.0)); SPOTS.append(('group', tx - 1.7, ty + 0.4, F, 1.0, 0.0))
+    # drones on charging pads by the west wall
+    for k in range(4):
+        dx, dy = HX0 + 2.2, HY0 + 8.0 + k * 2.2
+        box('a_black', (dx - 0.7, dy - 0.7, F), (dx + 0.7, dy + 0.7, F + 0.06)); box('a_lamp_g' if k != 2 else 'a_lamp_r', (dx - 0.7, dy - 0.7, F + 0.06), (dx - 0.6, dy + 0.7, F + 0.07))
+        box('a_white', (dx - 0.22, dy - 0.16, F + 0.16), (dx + 0.22, dy + 0.16, F + 0.30))
+        for (ox, oy) in ((-0.38, -0.38), (0.38, -0.38), (-0.38, 0.38), (0.38, 0.38)):
+            cyl('a_black', (dx, dy, F + 0.24), (dx + ox, dy + oy, F + 0.26), 0.02, 5); cyl('a_black', (dx + ox, dy + oy, F + 0.27), (dx + ox, dy + oy, F + 0.29), 0.2, 12)
+            cyl('a_galv', (dx + ox * 0.6, dy + oy * 0.6, F + 0.06), (dx + ox * 0.6, dy + oy * 0.6, F + 0.16), 0.012, 4)
+    # services under the roof: two cable trays and a duct along the hall, drops to the gantries
+    for X in (-22.0, HX0 + 4.0):
+        box('a_galv', (X - 0.3, HY0 + 2.0, HE + 1.0), (X + 0.3, HY1 - 1.0, HE + 1.1))
+        for k in range(8): cyl('a_black', (X, HY0 + 4.0 + k * 5.0, HE + 1.1), (X, HY0 + 4.0 + k * 5.0, arch_z(X) - 0.6), 0.02, 4, caps=False)
+    cyl('a_galv', (HX1 - 5.0, HY0 + 2.0, HE + 1.6), (HX1 - 5.0, HY1 - 1.0, HE + 1.6), 0.45, 14)
+    for k in range(6): box('a_black', (HX1 - 5.3, HY0 + 5.0 + k * 6.5, HE + 1.1), (HX1 - 4.7, HY0 + 5.6 + k * 6.5, HE + 1.16))
 
 
 def door_leaf(X0, y, w, h):
@@ -1561,6 +1660,14 @@ def nav():
     for (x, y) in ((120.0, 63.0), (124.0, 63.0), (128.0, 63.0), (120.0, 67.0), (124.0, 67.0), (128.0, 67.0)):
         SPOTS.append(('drill', x, y, 0.0, 0.0, -1.0))
     SPOTS.append(('drill', 124.0, 57.5, 0.0, 0.0, 1.0))
+    # work with a tool in the hands: brooms in the hangar, a rake on the lawn, and a marshaller
+    # with two wands 16 m in front of the aircraft on stand 5, facing it
+    for (x, y, fx, fy) in ((-22.0, 152.0, 1.0, 0.0), (9.0, 134.0, 0.0, -1.0), (-55.0, 160.0, 1.0, -0.3)):
+        SPOTS.append(('sweep', x, y, 0.15, fx, fy))
+    SPOTS.append(('sweep', 150.0, 36.0, PAVE, -1.0, 0.0))
+    for (x, y, fx, fy) in ((138.0, 73.0, -1.0, 0.0), (109.0, 76.0, 0.3, -1.0)):
+        SPOTS.append(('rake', x, y, 0.0, fx, fy))
+    SPOTS.append(('marshal', 35.0, 43.0, PAVE, 0.0, 1.0))
     for (x, y, fx, fy, nd) in ((190.0, 36.0, 0.0, -1.0, 'fc_e'), (150.0, 31.0, -1.0, 0.0, 'fc_m'), (110.0, 38.0, -1.0, 0.3, 'ap_e'), (-10.0, 112.0, 0.0, -1.0, 'ap_n'),
                                (60.0, 112.0, -1.0, 0.0, 'ap_ne'), (-120.0, 60.0, 1.0, 0.0, 'ap_w')):
         SPOTS.append(('terrace', x, y, PAVE, fx, fy))
@@ -1571,6 +1678,7 @@ taxiways()
 fence()
 gate()
 hangar()
+hangar_tech()
 tower()
 ops()
 apron_things()
