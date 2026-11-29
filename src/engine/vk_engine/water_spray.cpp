@@ -354,7 +354,7 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
     if (made_wl != rt_.water_level) {
         made_wl = rt_.water_level;
         cur.clear();
-        constexpr int NC = 28, NR = 20, NO = 6;      // columns across, rows down the fall, rows of the roll-over
+        constexpr int NC = 28, NR = 20, NO = 8;      // columns across, rows down the fall, rows of the roll-over
         constexpr float v0 = 2.0f, g = 9.81f;
         for (size_t k = 1; k + 1 < st.pts.size(); ++k) {
             const glm::vec4 A = st.pts[k - 1], B = st.pts[k];
@@ -408,15 +408,16 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
                 const float s_lip = slip[size_t(ci)];
                 for (int r = 0; r < NO; ++r) {
                     // (2026-11-29, the owner: the fast water "2 metres earlier, with a fade" - it began 0.7 m before the lip)
-                    constexpr float backs[NO] = { 2.0f, 1.5f, 1.0f, 0.6f, 0.3f, 0.1f };
+                    //  (then: "blend in more gradually" - from 3 m, faded in over 2.4 m)
+                    constexpr float backs[NO] = { 3.0f, 2.4f, 1.8f, 1.3f, 0.9f, 0.6f, 0.3f, 0.1f };
                     const float back = backs[r];
                     // (straight back from the lip where it was interpolated over a stone - the surface there is the stone's gap -
                     //  and never more than 10 cm over the lip: a long roll-over drew a stretched glassy band)
                     glm::vec3 q = c.interp ? glm::vec3(-1e9f) : at_l(s_lip - back, lat_of(ci));                    const bool off_water = !c.interp && q.y < -1e8f;      // (the stream narrower up there: over the bank, faded out)
                     if (q.y < -1e8f) { q = lip - glm::vec3(dir.x, 0.0f, dir.y) * back; }
                     q.y = glm::clamp(q.y, lip.y, lip.y + 0.1f + 0.05f * back) + 0.08f;      // (8 cm over the water: at 2.5 cm the stream's relief rose over it in patches and the clear water - seen steeply from above - showed the rock under the lip, 2026-11-29)
-                    // (v = -0.15 per metre back: the shader fades it in from 2 m to 1 m before the lip)
-                    c.p.push_back(q); c.t.push_back(-back / 1.5f); c.v.push_back(off_water ? -0.3f : -0.15f * back);      // (t < 0: before the lip, running at 1.5 m/s - the strands stream over the bend)
+                    // (v = -0.1 per metre back: the shader fades it in from 3 m to 0.6 m before the lip)
+                    c.p.push_back(q); c.t.push_back(-back / 1.5f); c.v.push_back(off_water ? -0.3f : -0.1f * back);      // (t < 0: before the lip, running at 1.5 m/s - the strands stream over the bend)
                 }
                 const float T = std::sqrt(2.0f * std::max(lip.y - (B.z - 0.35f), 0.2f) / g);
                 for (int r = 0; r < NR; ++r) {
