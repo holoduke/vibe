@@ -140,7 +140,7 @@ void mode_inputs(ivec2 c, uint li) {
     // swell and the surf are drawn as before - the solver adds the flow round things, its wakes and its foam);
     // the current it is pulled toward is the surf's own to and fro: the water under a front runs in at
     // eta sqrt(g / h), back in its trough - a quarter of it, the stand-in for the reference's surge push.
-    // scene.water_sw2.w: on (VIBE_SEA_SOLVER=1; off by default - its cost at a beach, 1 - 10 ms, is not yet understood).
+    // scene.water_sw2.w: on (VIBE_NO_SEA_SOLVER=1: off). ~0.1 ms at a beach once its drift foam and sudden-rise rule were left out there.
     if ((home || nf) && fl.z >= 0.5 && scene.water_params.x > 0.5 && scene.water_sw2.w > 0.5) {
         float dep = top - g;
         if (dep < 1.2 && dep > -1.5) {
@@ -548,7 +548,7 @@ void mode_pressure(ivec2 c) {
         if (O > 0.004) atomicAdd(C.stat[2], 1u);
     }
     imageStore(u_s0, c, vec4(h, vel, S.w));
-    if (drift_on) z = clamp(z + 0.004 * f, 0.0, 1.0);       // (the white water feeds the long-lived lines)
+    if (drift_on && flow_at(wp).z < 0.5) z = clamp(z + 0.004 * f, 0.0, 1.0);       // (the white water feeds the long-lived lines - not on the sea: the surf's to and fro fed them everywhere)
     imageStore(u_f0, c, vec4(f, fy, z, 1.0));
     bool wet = h - bp > 0.001;
     // (2026-11-27, the owner's "faint rings round the big river rocks": a DRY cell - a stamped stone's
@@ -583,6 +583,10 @@ void mode_pressure(ivec2 c) {
     // ---- new foam particles (the reference's rule; in the inner half, on frames a global random lets through)
     if (P.misc.w > 0.5 && P.part.z > 0.5 && pc.m.y == 0 && wet) {
         vec2 uv = cp / float(n);
+        // (the sea by the shore: its rising and falling sets off the sudden-rise rule and feeds the drift foam
+        //  everywhere - flecks shed from it all over the band every frame, 2 - 10 ms and rising. The surf's own
+        //  white water is drawn by water_surf.glsl; here only what bodies and rocks throw up: rules O and C)
+        bool sea_c = flow_at(wp).z > 0.5;
         float m = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
         float ww = (1.0 - 2.0 * m) * (1.0 - 2.0 * m);
         if (ww > 0.25 && ww > P.part.y) {
@@ -591,13 +595,13 @@ void mode_pressure(ivec2 c) {
             float SG = S1f(clamp((Gm - 0.01) / 0.19, 0.0, 1.0));
             bool A = clamp(125.0 * min(0.008, O / (O + 1.0)), 0.0, 1.0) > 0.98 + 1.5 * r1 ||
                      clamp(100.0 * min(0.01 * SG, Cc), 0.0, 1.0) > 0.98 + 1.5 * r2 ||
-                     (Gm > 0.0637 / dx && 100.0 * dhF > 4.0 && lap < -4.0);
+                     (!sea_c && Gm > 0.0637 / dx && 100.0 * dhF > 4.0 && lap < -4.0);
             if (A) spawn(wp, h, vel, 2.0 * clamp(0.5 + 0.5 * ww * u01(pcg(seed + 2u)), 0.0, 1.0), seed, int(5.0 * ww));
         }
         // (ours: flecks off the drift foam - every frame, not behind the global random - that live
         //  4 - 7 s riding the flow, so they gather in the eddies and along the foam lines; a life
         //  over 2 s marks them for the draw: full size from the start)
-        if (ww > 0.25 && z > 0.15) {
+        if (ww > 0.25 && z > 0.15 && !sea_c) {
             uint sd = pcg(uint(c.x) * 83492791u ^ uint(c.y) * 2654435761u ^ floatBitsToUint(P.misc.z));
             if (u01(sd) < 0.02 * z * ww) spawn(wp, h, vel, 4.0 + 3.0 * u01(pcg(sd + 5u)), sd, 1);
         }

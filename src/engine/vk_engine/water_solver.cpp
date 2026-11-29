@@ -314,7 +314,7 @@ void VulkanEngine::water_solver_fill(SceneUBO& d) {
     const glm::vec3 eye0 = current_frame_view_.eye_pos;
     const bool low = eye0.y - water_surface_y(eye0.x, eye0.z) < 400.0f;
     // (2026-11-29: also beyond the home tile where the near-field ground is baked - the sea's beaches lie there)
-    static const bool no_sea_s = !env_on("VIBE_SEA_SOLVER");      // (opt-in: at the beach it cost 1 - 10 ms of GPU, not yet found why)
+    static const bool no_sea_s = env_on("VIBE_NO_SEA_SOLVER");
     const bool ground_ok = globe::current().home || (!no_sea_s && wv_nf_ok() && normal_textures_[kTexVegShade].view != VK_NULL_HANDLE);
     const bool on = W.ok && !off && rt_.water_enabled && ground_ok && low && terrain_height_full_view_ != VK_NULL_HANDLE;
     W.steps = 0;
@@ -353,8 +353,8 @@ void VulkanEngine::water_solver_fill(SceneUBO& d) {
     static const bool no_tide = env_on("VIBE_NO_TIDE");
     const float tide = no_tide ? 0.0f : 0.3f * std::sin(6.2831853f * rt_.time_of_day / 12.42f);
     water_set_tide(tide);
-    // (w: the solver runs on the sea by the shore too - water_solver.comp THE SEA BY THE SHORE; VIBE_SEA_SOLVER=1: on - off by default)
-    static const bool no_sea = !env_on("VIBE_SEA_SOLVER");
+    // (w: the solver runs on the sea by the shore too - water_solver.comp THE SEA BY THE SHORE; VIBE_NO_SEA_SOLVER=1: off)
+    static const bool no_sea = env_on("VIBE_NO_SEA_SOLVER");
     d.water_sw2 = glm::vec4(on && !no_parts && W.draw ? 1.0f : 0.0f, dbg ? 1.0f : 0.0f, tide, no_sea ? 0.0f : 1.0f);
 }
 
