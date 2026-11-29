@@ -886,6 +886,12 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     // slow yaw rotation. Raster-only; no physics, no BLAS.
     if (!spacejet_->meshes.empty() && !spacejet_->flights.empty()) {
         for (const auto& f : spacejet_->flights) {
+            // (2026-11-29: not in the view - every flight's every part was drawn, 0.87 ms of GPU by a stream
+            //  with none in sight. A box 40 m x its scale round it: the largest airframe's span with room)
+            {
+                const glm::vec3 R(40.0f * std::max(f.scale, 0.1f));
+                if (!aabb_visible(frustum, f.pos - R, f.pos + R)) continue;
+            }
             if (f.dead || f.as_parts || f.hidden) continue;       // (hidden: the pilot's own, seen from its cockpit - pilot.cpp; as_parts: near the eye it is drawn, shadowed and traced as mesh parts - airfield.cpp airfield_jet_instances)
             // Full 3D attitude from the AI's fwd/up basis. The asset's
             // nose points -Z, so local Z = -fwd, Y = up, X = fwd x up.

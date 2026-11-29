@@ -1556,7 +1556,14 @@
             //  march, yet the bed under it, its caustics and the glints round it all take water_lit - and the
             //  80 m. Now any water with the sun up, and out to 200 m while the sun is low - when a ridge's
             //  shadow is long; calcShadow takes fewer steps out there itself.)
-            float w_reach = mix(200.0, 80.0, smoothstep(0.25, 0.45, sunDirW.y));
+            // (2026-11-29, optimisation: on the home map the far mountains' shadow is the ground's own -
+            //  the horizon map, one fetch (sun_horizon.glsl) - and the FBM march, up to 32 terrain
+            //  evaluations, is kept for the near 40 m only, where a bank's own shading counts. Off the map
+            //  as before.)
+            vec2 hz_uv = wpos.xz / 2048.0 + 0.5;
+            bool on_hz = all(greaterThan(hz_uv, vec2(0.0))) && all(lessThan(hz_uv, vec2(1.0)));
+            if (on_hz) water_lit = min(water_lit, sun_horizon_lit(u_sun_horizon, wpos));
+            float w_reach = on_hz ? 40.0 : mix(200.0, 80.0, smoothstep(0.25, 0.45, sunDirW.y));
             if (water_lit > 0.95 && w_dist < w_reach && sunDirW.y > 0.0) {
                 float self_lit = water_only
                     ? calcShadowMesh(wpos + wnor * 0.05, sunDirW)
@@ -1694,9 +1701,16 @@
                 float tb = depth_clean / -rr.y;
                 vec3  pb = wpos;
                 float hb = 0.0;
+                // (2026-11-29, optimisation: the bed where the bent ray lands - a few cm to dm off - is the bed
+                //  straight below (wt_bed_y, the full height, worked out once) plus the baked ground's change
+                //  between the two points: two fetches, where two full terrain evaluations cost ~3.7 ms a frame
+                //  over a stream's water (VIBE_NO_WATER_REFRACT: 12.0 -> 8.3 ms). Off the home map as before.)
+                vec2  hz_uv0 = wpos.xz / 2048.0 + 0.5;
+                bool  bake_d = !water_only && all(greaterThan(hz_uv0, vec2(0.002))) && all(lessThan(hz_uv0, vec2(0.998)));
+                float hb0 = bake_d ? meshHeight(wpos.xz) : 0.0;
                 RM_ONE_COPY for (int i = 0; i < 2; ++i) {      // (twice: the second time to the bed where the ray got to - one copy of the height in the code)
                     pb = wpos + rr * tb;
-                    hb = water_only ? meshHeight(pb.xz) : terrainM_lod(pb.xz, t_water);
+                    hb = water_only ? meshHeight(pb.xz) : bake_d ? wt_bed_y + (meshHeight(pb.xz) - hb0) : terrainM_lod(pb.xz, t_water);
                     if (i == 0) tb = max(wpos.y - hb, 0.0) / -rr.y;
                 }
                 if (hb < water_y - 0.01) {
