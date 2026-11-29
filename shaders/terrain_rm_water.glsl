@@ -558,10 +558,10 @@ float wt_stream_share(vec2 p, vec2 rdir, bool in_stream) {
 // ran in straight lines under the stone and out the other side. dframe moves that frame along the flow's
 // own lines round a cylinder: across by the stream function (lat (1 - a^2/r^2): the lines part round the
 // stone and close behind it), along by the potential (down (1 + a^2/r^2)), faded out from 2.5 to 5 radii.
-struct WtObs { vec2 dflow; vec2 slope; float foam; float hole; vec2 dframe; };
+struct WtObs { vec2 dflow; vec2 slope; float foam; float hole; vec2 dframe; float collar; };
 WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
     WtObs o;
-    o.dflow = vec2(0.0); o.slope = vec2(0.0); o.foam = 0.0; o.hole = 0.0; o.dframe = vec2(0.0);
+    o.dflow = vec2(0.0); o.slope = vec2(0.0); o.foam = 0.0; o.hole = 0.0; o.dframe = vec2(0.0); o.collar = 0.0;
     int n = int(scene.water_swell.w + 0.5);
     vec2 ac = vec2(-fdir.y, fdir.x);
     float U = max(speed, 0.15);
@@ -619,6 +619,11 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
                 float wrap = mix(0.3, 1.0, smoothstep(0.25, 1.3, th)) * (1.0 - 0.45 * smoothstep(2.4, 3.1, th));
                 float cvis = smoothstep(0.1, 0.6, speed) * mix(0.55, 1.0, smoothstep(0.8, 2.2, U));
                 o.foam = max(o.foam, band * wrap * smoothstep(0.32, 0.62, cn) * 0.75 * cvis);
+                // (2026-11-29, the owner: "the water / foam is not going round those two stones": laced and faded in slow
+                //  water the collar was a few grey specks, and inside the solver's window round the player it was switched
+                //  off with the rest. Its own term: a solid band, some even in still water, drawn past the lace and the
+                //  solver - terrain_rm_main_water.glsl wt_obs_collar.)
+                o.collar = max(o.collar, band * wrap * smoothstep(0.30, 0.58, cn) * mix(0.55, 1.0, smoothstep(0.1, 0.8, speed)));
                 // (the water wrapping round lifts a little where it runs fastest, on the flanks)
                 o.slope += (d / max(r, 1e-3)) * (band * sin(th) * 0.05 * min(U, 2.5));
             }

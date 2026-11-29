@@ -41,6 +41,67 @@ constexpr float kWalkReach = 14.0f;                      // ... and this near, t
 // (a piece whose far range is under the next levels' borders - the shore kit's cobbles and sticks,
 //  far2 = 130 x their size - is not drawn past it at all)
 int level_for(float d, const float* lim, float k, float far2) { if (d >= far2) return -1; return d < lim[0] * k ? 0 : (d < lim[1] * k ? 1 : 2); }
+
+// THE STONES AT THE WATERLINE (2026-11-29, the owner at the pool below the fall: "the water / foam is not
+// going round those 2 stones"). A formation in the water was ONE obstacle - a circle of 0.75 x half its box
+// round its middle - and a formation of two or three stones is a box of 5 - 6 m: the water parted round a
+// 2.4 m circle centred between the stones and ran straight through the stones themselves. Here the
+// formation's collision surface is cut at the water's surface: the points where its triangles' edges cross
+// the plane, linked into islands (points within 20 cm: two stones a hand apart are two), each island its own obstacle - its middle and its
+// size at the waterline. False: nothing crosses (the formation lies under the water or stands clear of it).
+bool waterline_piers(const rockf::Inst& in, float ss, bool lg) {
+    tricol::Mesh m;
+    rockf::collision_mesh(in, m);
+    std::vector<glm::vec2> pts;
+    for (size_t t = 0; t + 2 < m.v.size(); t += 3)
+        for (int e = 0; e < 3; ++e) {
+            const glm::vec3 a = m.v[t + size_t(e)], b = m.v[t + size_t((e + 1) % 3)];
+            if ((a.y - ss) * (b.y - ss) >= 0.0f) continue;
+            const glm::vec3 p = glm::mix(a, b, (ss - a.y) / (b.y - a.y));
+            pts.emplace_back(p.x, p.z);
+        }
+    if (pts.size() < 3) return false;
+    if (pts.size() > 3000) {      // (a big piece: every k-th point is plenty for its outline)
+        std::vector<glm::vec2> s;
+        const size_t k = pts.size() / 3000 + 1;
+        for (size_t i = 0; i < pts.size(); i += k) s.push_back(pts[i]);
+        pts.swap(s);
+    }
+    // islands: union-find over the pairs nearer than 20 cm
+    std::vector<int> par(pts.size());
+    for (size_t i = 0; i < par.size(); ++i) par[i] = int(i);
+    auto find = [&](int i) { while (par[size_t(i)] != i) { par[size_t(i)] = par[size_t(par[size_t(i)])]; i = par[size_t(i)]; } return i; };
+    for (size_t i = 0; i < pts.size(); ++i)
+        for (size_t j = i + 1; j < pts.size(); ++j)
+            if (glm::dot(pts[i] - pts[j], pts[i] - pts[j]) < 0.2f * 0.2f) {
+                const int a = find(int(i)), b = find(int(j));
+                if (a != b) par[size_t(a)] = b;
+            }
+    std::vector<int> root(pts.size());
+    for (size_t i = 0; i < pts.size(); ++i) root[i] = find(int(i));
+    bool any = false;
+    std::vector<char> done(pts.size(), 0);
+    for (size_t i = 0; i < pts.size(); ++i) {
+        if (done[size_t(root[i])]) continue;
+        done[size_t(root[i])] = 1;
+        glm::vec2 lo(1e30f), hi(-1e30f);
+        int n = 0;
+        for (size_t j = 0; j < pts.size(); ++j)
+            if (root[j] == root[i]) { lo = glm::min(lo, pts[j]); hi = glm::max(hi, pts[j]); ++n; }
+        if (n < 3) continue;
+        const glm::vec2 c = 0.5f * (lo + hi);
+        float dm = 0.0f, dx = 0.0f;
+        for (size_t j = 0; j < pts.size(); ++j)
+            if (root[j] == root[i]) { const float d = glm::distance(pts[j], c); dm += d; dx = std::max(dx, d); }
+        dm /= float(n);
+        const float r = 0.5f * (dm + dx) * 0.95f;      // (between its mean and widest: an outline is seldom round)
+        if (r < 0.08f) continue;
+        river_pier_add(c, r);
+        any = true;
+        if (lg) log::infof("[piers]   a stone at the waterline (%.1f, %.1f) radius %.2f", c.x, c.y, r);
+    }
+    return any;
+}
 }
 
 void VulkanEngine::rockf_poll() {
@@ -143,9 +204,12 @@ void VulkanEngine::rockf_poll() {
                 // (2026-11-27: or the river's level - the rapids' ledges lie under it: rock_formations.cpp place_rapid_ledges)
                 const float ss = std::max(wc::stream_surface(glm::vec2(in.pos.x, in.pos.z), rt_.water_level),
                                           in.why == 8 ? rt_.water_level + water_level_off(in.pos.x, in.pos.z) : -1e9f);
-                river_pier_add(glm::vec2(in.pos.x, in.pos.z), 0.75f * 0.5f * std::max(in.hi.x - in.lo.x, in.hi.z - in.lo.z),
-                               ((in.why == 8 || in_stream) && ss > -1e8f && in.hi.y < ss) ? in.hi.y : 1e5f);
-                if (std::getenv("VIBE_LOG_PIERS")) log::infof("[piers] formation (%.1f, %.1f) why %d: added, radius %.2f", in.pos.x, in.pos.z, int(in.why), 0.75f * 0.5f * std::max(in.hi.x - in.lo.x, in.hi.z - in.lo.z));
+                const bool under = (in.why == 8 || in_stream) && ss > -1e8f && in.hi.y < ss;
+                const bool lg = std::getenv("VIBE_LOG_PIERS") != nullptr;
+                if (lg) log::infof("[piers] formation (%.1f, %.1f) why %d: box radius %.2f%s", in.pos.x, in.pos.z, int(in.why), 0.75f * 0.5f * std::max(in.hi.x - in.lo.x, in.hi.z - in.lo.z), under ? ", under the water" : "");
+                // (standing out of the water: each of its stones where the surface cuts it - waterline_piers)
+                if (!under && ss > -1e8f && waterline_piers(in, ss, lg)) continue;
+                river_pier_add(glm::vec2(in.pos.x, in.pos.z), 0.75f * 0.5f * std::max(in.hi.x - in.lo.x, in.hi.z - in.lo.z), under ? in.hi.y : 1e5f);
             }
         }
     }

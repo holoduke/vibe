@@ -262,6 +262,7 @@
         wt_sw.k *= 1.0 - smoothstep(0.2, 0.5, wt_seak);      // (the estuary: the solver's cells end where the sea's weight passes 0.5 - faded out before it, not cut)
         float wt_riv_foam = 0.0;
         float wt_obs_foam = 0.0;        // white water round the piers and rocks (wt_obstacles)
+        float wt_obs_collar = 0.0;      // ... and the froth ring hugging each stone (WtObs.collar: not laced, not left to the solver)
         float wt_obs_hole = 0.0;        // ... and the dark hole in the lee of each
         float wt_riv_B = 0.0;           // fast / narrow water: whiter foam and milky water (the reference game's B term)
         float wt_aer = 0.0;             // air churned into the body (tumbling water at a rapid / steep sheet): whiter, opaque
@@ -370,6 +371,7 @@
                     WtObs obs = wt_obstacles(wpos.xz, rv.xy, speed, wave_t);
                     // (inside the solver's window the solver's flow does this: the analytic pillow, wake,
                     //  hole and eddies fade out as it fades in)
+                    wt_obs_collar = riv_k * obs.collar;
                     { float ko = 1.0 - wt_sw.k; obs.dflow *= ko; obs.slope *= ko; obs.foam *= ko; obs.hole *= ko; }
                     riv_frame += obs.dframe;      // (the streaks, lace and ripples follow the flow's lines round the stones: terrain_rm_water.glsl dframe)
                     fl += obs.dflow;
@@ -2279,7 +2281,7 @@
             float cn = noise2(wpos.xz * 6.0 - wt_riv_flow * (2.0 * mod(wave_t, 120.0))) * 0.6 + noise2(wpos.xz * 15.0 + 7.0) * 0.4;
             wt_obs_foam = max(wt_obs_foam, cr * smoothstep(0.35, 0.65, cn) * mix(0.45, 0.9, smoothstep(0.5, 2.5, wt_riv_speed)));
         }
-        if ((wt_riv_k > 0.001 && (wt_rB > 0.001 || wt_obs_foam > 0.01)) || wt_sw_white > 0.001 || wt_fall_k > 0.001) {
+        if ((wt_riv_k > 0.001 && (wt_rB > 0.001 || wt_obs_foam > 0.01)) || wt_sw_white > 0.001 || wt_fall_k > 0.001 || wt_obs_collar > 0.001) {
             float white = clamp(max(wt_obs_foam, wt_riv_k > 0.001 ? wt_riv_foam * mix(0.8, 1.0, wt_sk) * wt_rB : 0.0), 0.0, 1.0);
             // (the amount through the foam lace: bubble walls and open water, not smooth opaque
             //  blobs - terrain_rm_water.glsl wt_foam_lace. The solver's white is already laced by its
@@ -2293,6 +2295,7 @@
                 white = wt_foam_lace(wpos.xz, lfl, white, wave_t, max(t_water, 0.05) * 2.0 * scene.viewport.w);
             }
             white = max(white, wt_sw_white);        // (the shallow-water solver's foam, its particles in it)
+            white = max(white, wt_obs_collar * 0.85);
             white = max(white, wt_fall_k);          // (a fall's body and foot: solid, past the lace)
             wt_dbg_white = white;
 #ifdef VIBE_WATER
