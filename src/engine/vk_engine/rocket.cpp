@@ -710,7 +710,75 @@ void VulkanEngine::place_houses() {
                base.x, base.y, base.z, groups.size(), tris, boxes, lights, roofs);
 }
 
+// THE SHUTTLE BUS AND ITS STOPS (2026-11-29; tools/bus/make_bus.py; the NPC world drives it and
+// lays out the stops: npc.cpp "THE BUS"). Mesh parts with a transform of their own, as the
+// aircraft's: one set a bus, one a stop, placed every frame from the NPC world's views.
+void VulkanEngine::bus_place(const std::vector<npc::View>& views) {
+    if (!bus_tried_) {
+        bus_tried_ = true;
+        auto load = [&](const char* file, std::vector<CastleMeshGpu>& out) {
+            for (auto& g : game::load_mesh_groups(file)) {
+                dress(g.mesh, g.name, glm::vec3(0.0f));
+                game::LevelMesh& m = g.mesh;
+                m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
+                for (const auto& v : m.verts) { m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p); }
+                std::vector<CastleMeshGpu> one{ make_mesh_part(m) };
+                build_mesh_part_blas(one);
+                out.push_back(one[0]);
+            }
+        };
+        load("assets/bus/bus.mesh", bus_proto_);
+        load("assets/bus/stop.mesh", stop_proto_);
+        log::infof("[bus] the shuttle bus: %zu parts, its stop: %zu parts", bus_proto_.size(), stop_proto_.size());
+    }
+    if (bus_proto_.empty() || !npc_) return;
+    // the stops: once, where the NPC world laid them out (the road toward the model's +z)
+    if (stop_inst_.empty() && !stop_proto_.empty()) {
+        glm::vec3 kerb; float yaw = 0.0f;
+        for (int i = 0; npc_->bus_stop(i, kerb, yaw); ++i) {
+            const glm::vec3 fwd(std::sin(yaw), 0.0f, -std::cos(yaw)), right(std::cos(yaw), 0.0f, std::sin(yaw));
+            const glm::mat4 M(glm::vec4(-fwd, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-right, 0.0f), glm::vec4(kerb, 1.0f));
+            stop_inst_.push_back(stop_proto_);
+            for (CastleMeshGpu& g : stop_inst_.back()) { g.xf = g.xf_prev = M; g.bmin = kerb - glm::vec3(6.0f); g.bmax = kerb + glm::vec3(6.0f); }
+            world_.aabbs.push_back({ kerb + right * 2.0f - glm::vec3(2.1f, 0.0f, 2.1f) * 0.0f - glm::vec3(0.6f, 0.0f, 0.6f), kerb + right * 2.0f + glm::vec3(0.6f, 2.4f, 0.6f) });
+            log::infof("[bus] stop %d at (%.0f, %.1f, %.0f)", i, kerb.x, kerb.y, kerb.z);
+        }
+    }
+    const glm::vec3 eye = player_.eye_position();
+    size_t n = 0;
+    for (const npc::View& v : views) {
+        if (v.kind != npc::Kind::Car || !(v.style & npc::kCarBus)) continue;
+        if (bus_inst_.size() <= n) { bus_inst_.push_back(bus_proto_); bus_shown_.push_back(0); }
+        const glm::vec3 fwd(std::sin(v.yaw), 0.0f, -std::cos(v.yaw)), right(std::cos(v.yaw), 0.0f, std::sin(v.yaw));
+        const glm::mat4 M(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(v.pos, 1.0f));
+        const bool was = bus_shown_[n] != 0;
+        bus_shown_[n] = !v.hidden && glm::distance(v.pos, eye) < 1200.0f;
+        for (CastleMeshGpu& g : bus_inst_[n]) {
+            g.xf_prev = was ? g.xf : M; g.xf = M;
+            g.bmin = v.pos - glm::vec3(6.0f); g.bmax = v.pos + glm::vec3(6.0f);
+        }
+        ++n;
+    }
+    for (size_t i = n; i < bus_shown_.size(); ++i) bus_shown_[i] = 0;
+    if (static const bool lg = std::getenv("VIBE_LOG_BUS") != nullptr; lg && frame_number_ % 120 == 0) {
+        for (size_t k = 0; k < views.size(); ++k) {
+            const npc::View& v = views[k];
+            if (v.kind == npc::Kind::Car && (v.style & npc::kCarBus)) log::infof("[bus] agent %zu at (%.0f, %.1f, %.0f) yaw %.2f speed %.1f", k, v.pos.x, v.pos.y, v.pos.z, v.yaw, v.speed);
+        }
+    }
+}
+
+void VulkanEngine::bus_parts(std::vector<const CastleMeshGpu*>& out) const {
+    if (!globe::current().home) return;
+    for (size_t i = 0; i < bus_inst_.size(); ++i)
+        if (bus_shown_[i]) for (const CastleMeshGpu& g : bus_inst_[i]) out.push_back(&g);
+    const glm::vec3 eye = player_.eye_position();
+    for (const auto& st : stop_inst_)
+        if (!st.empty() && glm::distance(glm::vec3(st[0].xf[3]), eye) < 1200.0f) for (const CastleMeshGpu& g : st) out.push_back(&g);
+}
+
 void VulkanEngine::place_gasstation() {
+
 
     auto groups = game::load_mesh_groups("assets/gasstation/gasstation.mesh");
     if (groups.empty()) { log::warnf("[station] assets/gasstation/gasstation.mesh missing - no service station (blender -b --python tools/gasstation/make_gasstation.py)"); return; }

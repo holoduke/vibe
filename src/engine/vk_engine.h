@@ -2365,6 +2365,13 @@ private:
     float     pilot_net_t_ = 0.0f;
     float     pilot_respawn_t_[4] = { 0.0f, 0.0f, 0.0f, 0.0f };   // per flyable number: seconds until it is made again after a crash
     std::vector<CastleMeshGpu> pilot_cockpit_;      // the cockpit's parts (made once; placed each frame)
+    // the shuttle bus and its stops (rocket.cpp bus_place: drawn where the NPC world has them)
+    std::vector<CastleMeshGpu> bus_proto_, stop_proto_;
+    std::vector<std::vector<CastleMeshGpu>> bus_inst_, stop_inst_;
+    std::vector<char> bus_shown_;
+    bool      bus_tried_ = false;
+    void      bus_place(const std::vector<npc::View>& views);
+    void      bus_parts(std::vector<const CastleMeshGpu*>& out) const;
     bool      pilot_cockpit_tried_ = false;
     // Scree streamed round the camera (vk_engine/scree_stream.cpp, state/scree.h; the rule is
     // scatter.cpp scree_place): generated in cells near the eye, freed out of sight.

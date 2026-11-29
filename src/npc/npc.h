@@ -69,7 +69,7 @@ inline glm::vec3 item_place(glm::vec3 pos, float yaw, int kind, glm::vec3 desk_k
 
 // What a renderer needs of one agent, blended to the present moment.
 // View::style of a CAR: what kind it is and what it is doing (bits).
-constexpr uint8_t kCarPolice = 1, kCarSiren = 2, kCarOvertaking = 4;
+constexpr uint8_t kCarPolice = 1, kCarSiren = 2, kCarOvertaking = 4, kCarBus = 8;      // (kCarBus: the shuttle bus - drawn as one, bus.cpp)
 
 // Something on or by the road that is not this world's: a player's car, driven or left standing.
 // The traffic keeps behind it, stops for it, and goes round it when the other lane is free.
@@ -152,6 +152,15 @@ public:
     // (x, z), and whether somebody on foot can be there - not water, a cliff, a road or a roof.
     // Hikers (npc.cpp step_hiker) walk the country round the players by these two alone.
     void set_ground(std::function<float(float, float)> height, std::function<bool(float, float)> walkable);
+    // THE SHUTTLE BUS (before populate, after set_road and set_ground; npc.cpp "THE BUS"): `stops`
+    // are places near the road where it halts (it drives the course one way, round and round),
+    // `dests` where the people who get out at each go to do their work before they come back
+    // for the next bus; `buses` of them, spread round the course.
+    void set_bus(std::vector<glm::vec3> stops, std::vector<glm::vec3> dests, int buses);
+    // A stop as it was laid out (after populate): the middle of its kerb edge on the verge and
+    // the yaw of the road's direction there. False: no such stop.
+    bool bus_stop(int i, glm::vec3& kerb, float& yaw) const;
+
     // `traffic`: how many cars drive the road (tests make their own with add_car).
     void populate(uint32_t seed, int traffic = 26);
     // One more car on the road (tests and scenarios; the authority's, after populate): `s` metres

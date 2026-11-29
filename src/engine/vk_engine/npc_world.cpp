@@ -393,7 +393,7 @@ void VulkanEngine::npc_set_ground() {
 
     if (!npc_) return;
     npc_->set_ground(
-        [this](float x, float z) { return sample_terrain_height(x, z); },
+        [this](float x, float z) { return car_ground(x, z); },          // (the ground, and the paved pads laid on it)
         [this](float x, float z) {
             const float h = sample_terrain_height(x, z);
             if (h < rt_.water_level + 0.35f) return false;
@@ -406,6 +406,11 @@ void VulkanEngine::npc_set_ground() {
                 if (x > s.lo.x - 2.0f && x < s.hi.x + 2.0f && z > s.lo.y - 2.0f && z < s.hi.y + 2.0f) return false;
             return true;
         });
+    // The shuttle bus (npc.cpp "THE BUS"): a stop where the airfield's road meets the coast road and
+    // one by the launch pad's car park; who gets out goes to the airfield's gate, or to the car
+    // park and the pavilion. Three buses round the 12 km course: one at a stop every five minutes.
+    npc_->set_bus({ glm::vec3(1534.8f, 66.0f, -430.0f), glm::vec3(1680.0f, 36.0f, 738.0f) },
+                  { glm::vec3(1462.0f, 66.1f, -430.0f), glm::vec3(1652.0f, 36.35f, 742.0f) }, 3);
 }
 
 void VulkanEngine::npc_tick(float dt) {

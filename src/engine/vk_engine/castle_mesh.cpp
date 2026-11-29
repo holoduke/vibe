@@ -190,7 +190,8 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     airfield_parts(mesh_parts_now_);                                                                         // (the airfield's model, while it is in: airfield.cpp)
     const size_t n_af = mesh_parts_now_.size() - n_before_af;
     if (globe::current().home) for (const auto& g : jeep_draw_) mesh_parts_now_.push_back(&g);
-    pilot_parts(mesh_parts_now_);                                                                            // (the cockpit, from the pilot's eye: pilot.cpp)              // (jeep.cpp)       // (a highway's roadside objects: highway_furniture.cpp)
+    pilot_parts(mesh_parts_now_);
+    bus_parts(mesh_parts_now_);                                                                    // (the shuttle bus and its stops: rocket.cpp)                                                                            // (the cockpit, from the pilot's eye: pilot.cpp)              // (jeep.cpp)       // (a highway's roadside objects: highway_furniture.cpp)
     // (VIBE_LOG_TLAS=1: how many parts each kind gives - the ray-tracing structure takes them by priority: rt.cpp)
     if (static const bool lg = std::getenv("VIBE_LOG_TLAS") != nullptr; lg) {
         static uint64_t logged = ~0ull;

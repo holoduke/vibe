@@ -3187,13 +3187,14 @@ void VulkanEngine::npc_car_add(const JeepState& T) {
 }
 
 void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt) {
+    bus_place(views);                    // (the shuttle bus is not one of the cars' models: rocket.cpp)
     if (npc_cars_.empty()) return;
     const glm::vec3 eye = player_.eye_position();
     constexpr float kReach = 700.0f;
     // ---- which NPC cars are shown: those lent a car already (while in reach), then the nearest
     std::vector<std::pair<float, int>> want;
     for (size_t i = 0; i < views.size(); ++i)
-        if (views[i].kind == npc::Kind::Car && !views[i].hidden) { const float d = glm::distance(views[i].pos, eye); if (d < kReach) want.push_back({ d, int(i) }); }
+        if (views[i].kind == npc::Kind::Car && !views[i].hidden && !(views[i].style & npc::kCarBus)) { const float d = glm::distance(views[i].pos, eye); if (d < kReach) want.push_back({ d, int(i) }); }
     std::sort(want.begin(), want.end());
     auto wanted = [&](int agent) { for (const auto& w : want) if (w.second == agent) return true; return false; };
     for (NpcCar& c : npc_cars_) {
