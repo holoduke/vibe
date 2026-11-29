@@ -148,13 +148,13 @@ void main() {
         //  - glassy green water for the first ~0.15 s over the lip, torn to white froth below; solid, ragged at
         //    its sides, rolling in over the water above the lip, sinking softly into the pool.
         const float v0 = 2.0;
-        float t = max(vTint.x, 0.0), lat = vTint.y;
+        float tt = vTint.x, t = max(tt, 0.0), lat = vTint.y;      // (tt < 0 on the bend before the lip: the strands' clock, which keeps running there)
         float ang = (vTint.z - 3.0) / 0.9 * 6.2831853;
         vec3  D = vec3(cos(ang), 0.0, sin(ang)), S = vec3(-D.z, 0.0, D.x);
         vec3  T = normalize(D * v0 + vec3(0.0, -9.81 * t, 0.0));
         vec3  N = normalize(cross(S, T));
         vec3  V = normalize(scene.camera_pos.xyz - vWorld);
-        float c = time - t;
+        float c = time - tt;
         float s1 = vnoise(vec3(lat * 3.6, c * 2.2, 0.0)), s2 = vnoise(vec3(lat * 10.0, c * 5.5, 3.0)), s3 = vnoise(vec3(lat * 26.0, c * 13.0, 7.0));
         float s4 = vnoise(vec3(lat * 64.0, c * 30.0, 11.0));      // (fine streaks: the sheet is never smooth)
         float st = s1 * 0.45 + s2 * 0.29 + s3 * 0.16 + s4 * 0.10;
@@ -166,7 +166,7 @@ void main() {
         float white = air * mix(0.35, 1.0, rope);
         float x = min(vUv.x, 1.0 - vUv.x);
         float a = smoothstep(0.0, 0.05, x + (st - 0.5) * 0.05);               // (ragged sides)
-        a *= smoothstep(-0.3, -0.12, vUv.y);                                   // (rolling in over the water)
+        a *= smoothstep(-0.3, -0.22, vUv.y);                                   // (rolling in over the water: solid from half a metre before the lip - the clear water there showed what lies under the bend)
         a *= mix(0.9, 1.0, air);
         {
             float zs = texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r;
@@ -190,6 +190,9 @@ void main() {
         //  only a little sky in it: no angle makes it a mirror.)
         vec3  glass = vec3(0.16, 0.27, 0.25) * (sun * (max(NL, 0.0) * 0.85 + 0.12) * 0.62 + scene.sky_color.rgb * 0.45 + flocal * 0.3)
                     + min(F, 0.25) * scene.sky_color.rgb * 0.3;
+        // (the glassy water on the bend streams too: its ropes lighter, thin white lines along them - as the falling part)
+        glass *= 0.75 + 0.55 * smoothstep(0.3, 0.7, st);
+        glass += froth * 0.35 * smoothstep(0.62, 0.8, st);
         vec3  lit = mix(glass, froth, clamp(white + 0.15 * smoothstep(0.55, 0.8, st), 0.0, 1.0));
         lit *= 0.82 + 0.3 * s4;      // (the fine streaks in its light)
         a = clamp(a * inten, 0.0, 1.0);

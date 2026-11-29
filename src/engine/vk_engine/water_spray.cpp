@@ -373,7 +373,8 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
             std::vector<Col> col(NC);
             std::vector<float> slip(NC, -1.0f);
             auto lat_of = [&](int ci) { return (float(ci) / float(NC - 1) * 2.0f - 1.0f) * hw; };
-            auto at_l = [&](float s, float lat) { const glm::vec2 p = a + dir * s + side * lat; return glm::vec3(p.x, wc::stream_surface(p, rt_.water_level), p.y); };
+            // (the surface with its relief - the humps by the stones - as it is drawn: the sheet must lie over it)
+            auto at_l = [&](float s, float lat) { const glm::vec2 p = a + dir * s + side * lat; float y = wc::stream_surface(p, rt_.water_level); if (y > -1e8f) y = std::max(y, water_surface_y(p.x, p.y)); return glm::vec3(p.x, y, p.y); };
             // 1. each column's lip: the last point at the pool's level above before the surface drops (gaps in the
             //    water - a stone in it - are stepped over, not taken for its end)
             for (int ci = 0; ci < NC; ++ci) {
@@ -411,14 +412,14 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
                     //  and never more than 10 cm over the lip: a long roll-over drew a stretched glassy band)
                     glm::vec3 q = c.interp ? glm::vec3(-1e9f) : at_l(s_lip - back, lat_of(ci));
                     if (q.y < -1e8f) { q = lip - glm::vec3(dir.x, 0.0f, dir.y) * back; }
-                    q.y = glm::clamp(q.y, lip.y, lip.y + 0.1f) + 0.025f;
-                    c.p.push_back(q); c.t.push_back(0.0f); c.v.push_back(-0.3f + 0.3f * float(r) / float(NO));
+                    q.y = glm::clamp(q.y, lip.y, lip.y + 0.1f) + 0.08f;      // (8 cm over the water: at 2.5 cm the stream's relief rose over it in patches and the clear water - seen steeply from above - showed the rock under the lip, 2026-11-29)
+                    c.p.push_back(q); c.t.push_back(-back / 1.5f); c.v.push_back(-0.3f + 0.3f * float(r) / float(NO));      // (t < 0: before the lip, running at 1.5 m/s - the strands stream over the bend)
                 }
                 const float T = std::sqrt(2.0f * std::max(lip.y - (B.z - 0.35f), 0.2f) / g);
                 for (int r = 0; r < NR; ++r) {
                     const float f = float(r) / float(NR - 1), t = T * f;
                     const glm::vec2 h = glm::vec2(lip.x, lip.z) + dir * (v0 * t + 0.04f);
-                    c.p.push_back(glm::vec3(h.x, lip.y + 0.025f - 0.5f * g * t * t, h.y)); c.t.push_back(t); c.v.push_back(f);
+                    c.p.push_back(glm::vec3(h.x, lip.y + 0.08f - 0.5f * g * t * t, h.y)); c.t.push_back(t); c.v.push_back(f);
                 }
                 // (where it meets the pool: the splash crowns' line)
                 const float tf = std::sqrt(2.0f * std::max(lip.y - B.z, 0.05f) / g);
