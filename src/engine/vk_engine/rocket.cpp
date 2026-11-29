@@ -384,6 +384,7 @@ void VulkanEngine::place_launch_site() {
     place_house_path(hp);
 
     place_office();
+    place_houses();
     place_gasstation();
     place_parking();
     place_bridges();
@@ -669,7 +670,48 @@ void VulkanEngine::place_office() {
 // The service station on the coast highway, 300 m north of the launch pad (the model, its
 // colliders, lights, roofs and grass-free rectangles all come from tools/gasstation/
 // make_gasstation.py; its terrace is in the landscape formula: terrain.h kStation*).
+// THE SENIOR OFFICERS' HOUSES (2026-11-29; tools/houses/make_houses.py): four villas in echelon on
+// the launch terrace, north of the pavilion and of the car park, each looking east to the sea,
+// each with its carport and drive; a lane along their south side joins the car park. The model's
+// origin is (kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 132) = (1600, 36, 698). Its materials
+// are the pavilion's and the station's (kMats o_* / g_*): no new ones.
+void VulkanEngine::place_houses() {
+    auto groups = game::load_mesh_groups("assets/houses/houses.mesh");
+    if (groups.empty()) { log::warnf("[houses] assets/houses/houses.mesh missing - no officers' houses (blender -b --python tools/houses/make_houses.py)"); return; }
+    const glm::vec3 base(kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 132.0f);
+    size_t tris = 0;
+    for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); world_.meshes.push_back(std::move(g.mesh)); }
+    int boxes = 0, lights = 0, roofs = 0;
+    if (FILE* fp = std::fopen("assets/houses/houses.col", "r")) {
+        char line[160];
+        while (std::fgets(line, sizeof(line), fp)) {
+            glm::vec3 a, b; float top = 0.0f;
+            if (std::sscanf(line, "box %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) {
+                world_.aabbs.push_back({ base + glm::min(a, b), base + glm::max(a, b) });
+                ++boxes;
+            } else if (float k = 1.0f; std::sscanf(line, "lightin %f %f %f %f", &a.x, &a.y, &a.z, &k) >= 3) {
+                room_lights_.push_back(glm::vec4(base + a, k));      // (a room's ceiling lamp: lit day and night - descriptors.cpp, with the airfield's)
+                ++lights;
+            } else if (std::sscanf(line, "light %f %f %f", &a.x, &a.y, &a.z) == 3) {
+                lamp_lights_.push_back(base + a);
+                ++lights;
+            } else if (std::sscanf(line, "shelter %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &top) == 5) {
+                shelters_.push_back({ glm::vec2(base.x + a.x, base.z + a.z), glm::vec2(base.x + b.x, base.z + b.z), base.y + top, 3.0f });
+                ++roofs;
+            } else if (std::sscanf(line, "nograss %f %f %f %f", &a.x, &a.z, &b.x, &b.z) == 4) {
+                home_grass_cuts_.push_back(glm::vec4(base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z));
+            } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
+                drive_pads_.push_back({ base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z, base.y + h0, base.y + h1 });
+            }
+        }
+        std::fclose(fp);
+    }
+    log::infof("[houses] the officers' houses at (%.0f, %.1f, %.0f): %zu mesh parts, %zu tris, %d colliders, %d lights, %d roofs",
+               base.x, base.y, base.z, groups.size(), tris, boxes, lights, roofs);
+}
+
 void VulkanEngine::place_gasstation() {
+
     auto groups = game::load_mesh_groups("assets/gasstation/gasstation.mesh");
     if (groups.empty()) { log::warnf("[station] assets/gasstation/gasstation.mesh missing - no service station (blender -b --python tools/gasstation/make_gasstation.py)"); return; }
     const glm::vec3 base(kStationX, kStationH, kStationZ);

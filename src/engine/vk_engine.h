@@ -2013,6 +2013,8 @@ private:
     bool      site_here() const;                 // the slot's content exists where the engine is now
     void      place_house(game::Level& lv, glm::vec3 hp);    // (rocket.cpp)
     void      place_house_path(glm::vec3 hp);                // (rocket.cpp) the control house's slab and path
+    std::vector<glm::vec4> room_lights_;         // rooms' ceiling lamps of buildings in the home world (position, strength): lit day and night
+    void      place_houses();                    // (rocket.cpp) the senior officers' houses north of it
     void      place_office();                    // (rocket.cpp) the pavilion by the launch pad
     void      place_gasstation();                // (rocket.cpp) the service station on the coast highway (tools/gasstation)
     // Shelters: what has a roof - a box on the ground plan and the roof's height. Rain and snow

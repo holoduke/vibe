@@ -628,6 +628,15 @@ void VulkanEngine::update_scene_ubo() {
         {
             std::vector<glm::vec4> af;
             airfield_room_lights(player_.eye_position(), af, 400);
+            // (and the other buildings' rooms - the officers' houses: rocket.cpp place_houses - the same way)
+            if (!room_lights_.empty() && globe::current().home) {
+                const glm::vec3 e = player_.eye_position();
+                for (const glm::vec4& l : room_lights_) {
+                    const float d = glm::distance(e, glm::vec3(l));
+                    if (d < 150.0f) af.push_back(glm::vec4(glm::vec3(l), l.w * (1.0f - glm::smoothstep(110.0f, 150.0f, d))));
+                }
+                std::sort(af.begin(), af.end(), [&e](const glm::vec4& x, const glm::vec4& y) { return glm::distance(e, glm::vec3(x)) < glm::distance(e, glm::vec3(y)); });
+            }
             const float kRoom = 2.1f;      // (3.0 bleached the white walls)
             uint32_t white = 0u;
             if (light_port_pick_on(rt_.lp_lamp_pick)) {
