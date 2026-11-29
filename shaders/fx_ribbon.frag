@@ -166,7 +166,7 @@ void main() {
         float white = air * mix(0.35, 1.0, rope);
         float x = min(vUv.x, 1.0 - vUv.x);
         float a = smoothstep(0.0, 0.05, x + (st - 0.5) * 0.05);               // (ragged sides)
-        a *= smoothstep(-0.3, -0.22, vUv.y);                                   // (rolling in over the water: solid from half a metre before the lip - the clear water there showed what lies under the bend)
+        a *= smoothstep(-0.3, -0.15, vUv.y + (st - 0.5) * 0.06);              // (rolling in over the water - v = -0.15 per metre before the lip: fading in from 2 m, solid from 1 m before it, a ragged front; solid well before the lip - the clear water there showed what lies under the bend)
         a *= mix(0.9, 1.0, air);
         {
             float zs = texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r;
