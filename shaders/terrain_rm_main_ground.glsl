@@ -95,7 +95,10 @@
         float road_snow = 0.0;
         if (g_snow >= 0.01) road_snow = snow_road_patch(pos.xz) * smoothstep(0.15, 0.6, g_snow);
         if (t < 30.0) road_snow = max(road_snow, sand_road_patch(pos.xz));      // (nor where sand lies on it)
-        t = mix(t, t_s, clamp(rm_road.x + rm_road.y * 0.5, 0.0, 1.0) * (1.0 - smoothstep(0.02, 0.25, road_snow)));
+        // (not round the eye on the patch terrain: there the hit pass has put the pixel on the
+        //  paving's stones - rm_patch_hit - and the patch's height on the road is the baked one already)
+        float near_keep = (GND_SSDM && pc.tex_params.x < 0.0) ? 1.0 - gnd_near_share(t) : 1.0;
+        t = mix(t, t_s, clamp(rm_road.x + rm_road.y * 0.5, 0.0, 1.0) * (1.0 - smoothstep(0.02, 0.25, road_snow)) * near_keep);
         pos = ro + t * rd;
         rm_road = roadWeights(pos.xz, rm_road_uv, rm_road_dir);
     }
@@ -176,7 +179,7 @@
         //  pixels smear there - and the march takes the relief over: gnd_near_share)
         // (there at the displacement's own depth for the paving, 6.5 cm from joint to top - at the
         //  old 3.5 the stones at one's feet read as flat)
-        if (GND_SSDM) pom_D = 0.065 * gnd_near_share(t) * smoothstep(0.3, 0.9, rm_road.x);
+        if (GND_SSDM) pom_D = pc.tex_params.x < 0.0 ? 0.0 : 0.065 * gnd_near_share(t) * smoothstep(0.3, 0.9, rm_road.x);   // (patch terrain: the stones are marched as shapes in the hit pass)
         if (pom_D > 0.002) {
             vec3 Vt = vec3(dot(-rd, rT), dot(-rd, rB), dot(-rd, nor));
             Vt.z = max(Vt.z, 0.22);

@@ -995,6 +995,7 @@ float raymarch_far(vec3 ro, vec3 rd, float t_end, bool whole) {
 // (the mesh is the formula sampled at its vertices; between them it is off by a little, and the
 // sun-shadow march must not start under the ground), which turns the ray a little: `rd`.
 const float kPatchNear = 0.05;
+vec2 roadWeights(vec2 q, out vec2 road_uv, out vec2 r_dir);      // (terrain_rm_shading_helpers.glsl)
 float rm_patch_hit(vec3 ro, inout vec3 rd, float t_max) {
     float zg = texelFetch(u_patch_depth, ivec2(gl_FragCoord.xy), 0).r;
     if (zg <= 0.0) return -1.0;
@@ -1051,8 +1052,41 @@ float rm_patch_hit(vec3 ro, inout vec3 rd, float t_max) {
         vec2 gr = abs(sdet) > 1e-12 ? vec2(shx * sdy.y - shy * sdx.y, shy * sdx.x - shx * sdy.x) / sdet : vec2(0.0);
         gr = clamp(gr, vec2(-1.5), vec2(1.5));
         float slope = rd.y - dot(gr, rd.xz);                    // the ray's fall onto that plane, per metre
+        // The castle road's paving the same way: its stones' height is the paving scan's (alpha of
+        // its normal map), 6.5 cm from joint to top; the road's rows are straight over the short
+        // stretch the march covers, so the scan's coordinates go with the point.
+        vec2 ruv0 = vec2(0.0), rdir = vec2(0.0, 1.0);
+        vec2 rw = t < 12.0 ? roadWeights(p.xz, ruv0, rdir) : vec2(0.0);
+        if (slope < -0.03 && rw.x > 0.5) {
+            float hmax = 0.065 * nk;
+            float back = min(hmax / -slope, min(0.8, t - 0.06));
+            float lodr = log2(max(t * 2.0 * scene.viewport.w / RM_ROAD_TILE * float(textureSize(u_normal[kRmMatRoad], 0).x), 1.0));
+            const int kS = 14;
+            float ta = t - back, dt = back / float(kS);
+            float t0 = ta, t1 = -1.0;
+            for (int i = 0; i <= kS; ++i) {
+                float tt = ta + dt * float(i);
+                vec3  q  = ro + rd * tt;
+                vec2  dq = q.xz - p.xz;
+                vec2  uv = ruv0 + vec2(rdir.x * dq.y - rdir.y * dq.x, dot(dq, rdir)) / RM_ROAD_TILE;
+                float st = textureLod(u_normal[kRmMatRoad], uv, lodr).a * hmax;
+                if (q.y - (hp + dot(gr, dq)) < st) { t1 = tt; break; }
+                t0 = tt;
+            }
+            if (t1 > 0.0 && t1 < t - 1e-4) {
+                for (int i = 0; i < 4; ++i) {
+                    float tm = 0.5 * (t0 + t1);
+                    vec3  q  = ro + rd * tm;
+                    vec2  dq = q.xz - p.xz;
+                    vec2  uv = ruv0 + vec2(rdir.x * dq.y - rdir.y * dq.x, dot(dq, rdir)) / RM_ROAD_TILE;
+                    if (q.y - (hp + dot(gr, dq)) < textureLod(u_normal[kRmMatRoad], uv, lodr).a * hmax) t1 = tm; else t0 = tm;
+                }
+                t = t1;
+            }
+        } else
         if (slope < -0.03) {
             float pw = 1.0 - plateauWeight(p.xz);
+
             float hmax = 0.17 * nk * pw;
             float back = min(hmax / -slope, min(1.2, t - 0.06));
             int pm = g_peb_mode;
