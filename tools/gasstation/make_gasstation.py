@@ -20,7 +20,7 @@
 #
 # Blender space: X east (to the road), Y north, Z up. Game space: x = X, y = Z, z = -Y.
 # Origin: the middle of the plot, at the level of the terrace it stands on.
-import bpy, math, os, random
+import bpy, bmesh, math, os, random
 from mathutils import Vector
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -136,6 +136,57 @@ def box(g, lo, hi, col=False):
     quad(g, (x1, y1, z0), (x0, y1, z0), (x0, y1, z1), (x1, y1, z1))
     quad(g, (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1))
     quad(g, (x0, y1, z0), (x0, y0, z0), (x0, y0, z1), (x0, y1, z1))
+
+
+def rrect(hx, hy, r):
+    """A ring of eight points: a rectangle hx x hy (half sizes) with its corners cut by r - under
+    the subdivision it becomes a rectangle with round corners."""
+    return [(hx - r, -hy), (hx, -hy + r), (hx, hy - r), (hx - r, hy), (-hx + r, hy), (-hx, hy - r), (-hx, -hy + r), (-hx + r, -hy)]
+
+
+def circ(r, n=8, ry=None):
+    ry = r if ry is None else ry
+    return [(r * math.cos(TAU * k / n), ry * math.sin(TAU * k / n)) for k in range(n)]
+
+
+SC_LEVEL = [1]      # how many times the cage is subdivided: 1 for the many small things, 2 for the few large ones
+
+
+def sculpt(g, rings, at=(0.0, 0.0), yaw=0.0, level=None, cap=True):
+    """A SCULPTED solid (2026-11-29): a cage of rings - (z, [(x, y) ...]), all with the same
+    number of points, bottom to top - is made into a Blender mesh, given a Subdivision Surface
+    modifier, and what Blender makes of it (the evaluated mesh, with its own smooth normals) is
+    what goes into the model. Rings close together keep an edge crisp; rings far apart let the
+    surface swell. Local x, y are turned by `yaw` and moved to `at`."""
+    bm = bmesh.new()
+    vs = [[bm.verts.new((p[0], p[1], z)) for p in pts] for (z, pts) in rings]
+    n = len(vs[0])
+    for a, b in zip(vs[:-1], vs[1:]):
+        for k in range(n):
+            bm.faces.new((a[k], a[(k + 1) % n], b[(k + 1) % n], b[k]))
+    if cap:
+        bm.faces.new(tuple(reversed(vs[0]))); bm.faces.new(tuple(vs[-1]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    me = bpy.data.meshes.new('sc')
+    bm.to_mesh(me); bm.free()
+    for p in me.polygons: p.use_smooth = True
+    ob = bpy.data.objects.new('sc', me)
+    bpy.context.scene.collection.objects.link(ob)
+    level = SC_LEVEL[0] if level is None else level
+    md = ob.modifiers.new('sub', 'SUBSURF'); md.levels = level; md.render_levels = level
+    dg = bpy.context.evaluated_depsgraph_get()
+    ev = ob.evaluated_get(dg)
+    em = ev.to_mesh()
+    em.calc_loop_triangles()
+    c, s = math.cos(yaw), math.sin(yaw)
+    def W(v): return (at[0] + v.x * c - v.y * s, at[1] + v.x * s + v.y * c, v.z)
+    def N(v): return (v.x * c - v.y * s, v.x * s + v.y * c, v.z)
+    V = em.vertices
+    for t in em.loop_triangles:
+        i0, i1, i2 = t.vertices
+        tri(g, W(V[i0].co), W(V[i1].co), W(V[i2].co), (N(V[i0].normal), N(V[i1].normal), N(V[i2].normal)))
+    ev.to_mesh_clear()
+    bpy.data.objects.remove(ob); bpy.data.meshes.remove(me)
 
 
 def collide(lo, hi):
@@ -255,16 +306,61 @@ PRODUCTS = ['g_p_red', 'g_p_yellow', 'g_p_blue', 'g_p_green', 'g_p_orange', 'g_w
 
 # ------------------------------------------------------------------ small things, used many times
 def bollard(x, y, z=ASPH, h=1.0, g=YELLOW):
-    cyl(g, (x, y, z), (x, y, z + h), 0.085, 10); ball(g, (x, y, z + h), 0.085, seg=10, rings=4)
-    cyl(BLACK, (x, y, z + h * 0.62), (x, y, z + h * 0.72), 0.088, 10, caps=False)
+    sculpt(g, [(z, circ(0.095)), (z + 0.02, circ(0.095)), (z + 0.06, circ(0.085)), (z + h * 0.6, circ(0.085)), (z + h - 0.06, circ(0.085)),
+               (z + h, circ(0.07)), (z + h + 0.045, circ(0.03))], at=(x, y))
+    sculpt(BLACK, [(z + h * 0.62, circ(0.089)), (z + h * 0.63, circ(0.091)), (z + h * 0.71, circ(0.091)), (z + h * 0.72, circ(0.089))], at=(x, y), cap=False)
     collide((x - 0.09, y - 0.09, z), (x + 0.09, y + 0.09, z + h))
 
 
 def bin_(x, y, z=ASPH):
-    cyl(STEEL, (x, y, z), (x, y, z + 0.85), 0.27, 12)
-    cyl(BLACK, (x, y, z + 0.85), (x, y, z + 0.92), 0.29, 12)
-    cyl('g_p_green', (x, y, z + 0.3), (x, y, z + 0.5), 0.275, 12, caps=False)
-    collide((x - 0.28, y - 0.28, z), (x + 0.28, y + 0.28, z + 0.92))
+    """A litter bin: a barrel that swells a little, a rolled rim, a domed lid with its opening."""
+    sculpt(STEEL, [(z, circ(0.23)), (z + 0.015, circ(0.25)), (z + 0.06, circ(0.262)), (z + 0.45, circ(0.278)), (z + 0.80, circ(0.268)),
+                   (z + 0.84, circ(0.272)), (z + 0.86, circ(0.262))], at=(x, y))
+    sculpt('g_p_green', [(z + 0.30, circ(0.276)), (z + 0.31, circ(0.281)), (z + 0.49, circ(0.282)), (z + 0.50, circ(0.277))], at=(x, y), cap=False)
+    sculpt(BLACK, [(z + 0.86, circ(0.285)), (z + 0.875, circ(0.292)), (z + 0.90, circ(0.288)), (z + 0.95, circ(0.22)), (z + 0.975, circ(0.12)), (z + 0.98, circ(0.05))], at=(x, y))
+    box(BLACK, (x - 0.12, y - 0.295, z + 0.885), (x + 0.12, y - 0.27, z + 0.945))
+    collide((x - 0.28, y - 0.28, z), (x + 0.28, y + 0.28, z + 0.95))
+
+
+def chair(x, y, face, z=FL, seat='g_seat'):
+    """A diner chair: bent chrome legs, a padded seat that domes, a padded back that curves."""
+    SEATS.append(('chair', x, y, z + 0.5, -math.sin(face), math.cos(face)))
+    for (lx, ly) in ((-0.19, -0.19), (0.19, -0.19), (-0.19, 0.19), (0.19, 0.19)):
+        px, py = x + lx * math.cos(face) - ly * math.sin(face), y + lx * math.sin(face) + ly * math.cos(face)
+        qx, qy = x + lx * 0.86 * math.cos(face) - ly * 0.86 * math.sin(face), y + lx * 0.86 * math.sin(face) + ly * 0.86 * math.cos(face)
+        cyl('g_chrome', (px, py, z), (qx, qy, z + 0.44), 0.012, 8, caps=False); ball(BLACK, (px, py, z + 0.008), 0.016, seg=8, rings=4)
+    sculpt('g_chrome', [(z + 0.43, rrect(0.205, 0.205, 0.05)), (z + 0.445, rrect(0.21, 0.21, 0.05)), (z + 0.455, rrect(0.205, 0.205, 0.05))], at=(x, y), yaw=face)
+    sculpt(seat, [(z + 0.45, rrect(0.20, 0.20, 0.06)), (z + 0.462, rrect(0.212, 0.212, 0.06)), (z + 0.495, rrect(0.212, 0.212, 0.06)),
+                  (z + 0.515, rrect(0.19, 0.19, 0.07)), (z + 0.522, rrect(0.12, 0.12, 0.05))], at=(x, y), yaw=face)
+    # the back: a cushion standing up, a little wider at the top, on two chrome stays
+    c, s = math.cos(face), math.sin(face)
+    for k, (zz, hw, th) in enumerate(((0.62, 0.17, 0.012), (0.64, 0.195, 0.022), (0.78, 0.205, 0.026), (0.90, 0.20, 0.022), (0.925, 0.17, 0.012))):
+        pass
+    sculpt(seat, [(z + 0.615, [(a, b - 0.215) for (a, b) in rrect(0.165, 0.010, 0.006)]), (z + 0.635, [(a, b - 0.215) for (a, b) in rrect(0.195, 0.024, 0.012)]),
+                  (z + 0.78, [(a, b - 0.220) for (a, b) in rrect(0.205, 0.028, 0.014)]), (z + 0.905, [(a, b - 0.225) for (a, b) in rrect(0.198, 0.024, 0.012)]),
+                  (z + 0.928, [(a, b - 0.226) for (a, b) in rrect(0.165, 0.010, 0.006)])], at=(x, y), yaw=face)
+    for sx in (-0.17, 0.17):
+        px, py = x + sx * c + 0.235 * s, y + sx * s - 0.235 * c
+        cyl('g_chrome', (px, py, z + 0.44), (px + 0.012 * s, py - 0.012 * c, z + 0.88), 0.011, 8, caps=False)
+
+
+def stool(x, y, z=FL, rest=None):
+    # rest: (x, z) of the bar counter's near edge and top straight in front - the NPC engine's seat aim,
+    # where the sitter's forearms rest (npc_world.cpp "AT THE BAR")
+    SEATS.append(('stool', x, y, z + 0.78, -1.0, 0.0) + (((rest[0], y, rest[1]),) if rest else ()))
+    # a turned chrome pedestal: a foot that flares, a column, a foot ring, a cup under the seat
+    sculpt('g_chrome', [(z, circ(0.205)), (z + 0.012, circ(0.215)), (z + 0.03, circ(0.20)), (z + 0.055, circ(0.10)), (z + 0.09, circ(0.045)),
+                        (z + 0.20, circ(0.036)), (z + 0.60, circ(0.036)), (z + 0.655, circ(0.06)), (z + 0.685, circ(0.17)), (z + 0.70, circ(0.186))], at=(x, y))
+    for k in range(16):
+        a0, a1 = TAU * k / 16, TAU * (k + 1) / 16
+        cyl('g_chrome', (x + 0.165 * math.cos(a0), y + 0.165 * math.sin(a0), z + 0.24), (x + 0.165 * math.cos(a1), y + 0.165 * math.sin(a1), z + 0.24), 0.011, 6, caps=False)
+    for k in range(3):
+        a = TAU * k / 3 + 0.5
+        cyl('g_chrome', (x + 0.03 * math.cos(a), y + 0.03 * math.sin(a), z + 0.235), (x + 0.165 * math.cos(a), y + 0.165 * math.sin(a), z + 0.24), 0.009, 6, caps=False)
+    # the cushion: a band of piping, a dome, a button
+    sculpt('g_chrome', [(z + 0.70, circ(0.192)), (z + 0.705, circ(0.197)), (z + 0.715, circ(0.197)), (z + 0.72, circ(0.192))], at=(x, y), cap=False)
+    sculpt('g_seat', [(z + 0.715, circ(0.185)), (z + 0.725, circ(0.196)), (z + 0.76, circ(0.196)), (z + 0.785, circ(0.17)), (z + 0.798, circ(0.10)), (z + 0.80, circ(0.03))], at=(x, y))
+    collide((x - 0.19, y - 0.19, z), (x + 0.19, y + 0.19, z + 0.78))
 
 
 def planter_box(x0, y0, x1, y1, z, h=0.55):
@@ -277,29 +373,6 @@ def planter_box(x0, y0, x1, y1, z, h=0.55):
         cy = y0 + 0.25 + (y1 - y0 - 0.5) * (t if (y1 - y0) >= (x1 - x0) else RNG.random())
         r = RNG.uniform(0.26, 0.4)
         ball('g_plant' if i % 2 else 'g_plant_d', (cx, cy, z + h + r * 0.75), r, sz=0.9, seg=8, rings=5)
-
-
-def chair(x, y, face, z=FL, seat='g_seat'):
-    """A diner chair: chrome legs, a padded seat and back."""
-    SEATS.append(('chair', x, y, z + 0.5, -math.sin(face), math.cos(face)))
-    for (lx, ly) in ((-0.19, -0.19), (0.19, -0.19), (-0.19, 0.19), (0.19, 0.19)):
-        px, py = x + lx * math.cos(face) - ly * math.sin(face), y + lx * math.sin(face) + ly * math.cos(face)
-        cyl('g_chrome', (px, py, z), (px, py, z + 0.44), 0.014, 6, caps=False)
-    obox(seat, x, y, face, (-0.21, -0.21, z + 0.44), (0.21, 0.21, z + 0.5))
-    obox(seat, x, y, face, (-0.2, -0.235, z + 0.62), (0.2, -0.195, z + 0.92))
-    for sx in (-0.18, 0.18):
-        px, py = x + sx * math.cos(face) + 0.215 * math.sin(face), y + sx * math.sin(face) - 0.215 * math.cos(face)
-        cyl('g_chrome', (px, py, z + 0.44), (px, py, z + 0.9), 0.012, 6, caps=False)
-
-
-def stool(x, y, z=FL, rest=None):
-    # rest: (x, z) of the bar counter's near edge and top straight in front - the NPC engine's seat aim,
-    # where the sitter's forearms rest (npc_world.cpp "AT THE BAR")
-    SEATS.append(('stool', x, y, z + 0.78, -1.0, 0.0) + (((rest[0], y, rest[1]),) if rest else ()))
-    cyl('g_chrome', (x, y, z), (x, y, z + 0.03), 0.2, 14); cyl('g_chrome', (x, y, z + 0.03), (x, y, z + 0.66), 0.035, 8, caps=False)
-    cyl('g_chrome', (x, y, z + 0.22), (x, y, z + 0.24), 0.16, 12, caps=False)
-    cyl('g_chrome', (x, y, z + 0.66), (x, y, z + 0.7), 0.185, 14); cyl('g_seat', (x, y, z + 0.7), (x, y, z + 0.78), 0.19, 14)
-    collide((x - 0.19, y - 0.19, z), (x + 0.19, y + 0.19, z + 0.78))
 
 
 def table_setting(x, y, z):
@@ -501,21 +574,29 @@ def dispenser(x, y, number):
     screen, the three prices, grade buttons, a card reader with keypad and a receipt slot, a
     speaker grille, and a lit crown with the pump's number."""
     z = ASPH + 0.16
-    box('g_steel', (x - 0.33, y - 0.56, z), (x + 0.33, y + 0.56, z + 0.10))                     # plinth
-    box('g_chrome', (x - 0.305, y - 0.535, z + 0.10), (x + 0.305, y + 0.535, z + 0.16))           # kick plate
-    box(WHITE, (x - 0.28, y - 0.50, z + 0.16), (x + 0.28, y + 0.50, z + 0.98))                    # lower cabinet
-    box(RED, (x - 0.292, y - 0.512, z + 0.16), (x + 0.292, y + 0.512, z + 0.46))                  # its red skirt
-    box('g_steel', (x - 0.25, y - 0.46, z + 0.98), (x + 0.25, y + 0.46, z + 1.04))                # the waist
-    box(WHITE, (x - 0.20, y - 0.50, z + 1.04), (x + 0.20, y + 0.50, z + 1.42))                    # the spine behind the nozzle bay
-    for sy in (-1.0, 1.0):                                                                        # cheeks either side of the bay
-        box(WHITE, (x - 0.28, y + sy * 0.44, z + 1.04), (x + 0.28, y + sy * 0.50 if sy > 0 else y + sy * 0.44 + 0.0, z + 1.42)) if False else None
-        ya, yb = sorted((y + sy * 0.44, y + sy * 0.50))
-        box(WHITE, (x - 0.28, ya, z + 1.04), (x + 0.28, yb, z + 1.42))
-    box('g_steel', (x - 0.26, y - 0.48, z + 1.42), (x + 0.26, y + 0.48, z + 1.47))
-    box(WHITE, (x - 0.28, y - 0.50, z + 1.47), (x + 0.28, y + 0.50, z + 2.06))                    # the head
-    box('g_steel', (x - 0.30, y - 0.52, z + 2.06), (x + 0.30, y + 0.52, z + 2.10))
-    box(RED, (x - 0.32, y - 0.54, z + 2.10), (x + 0.32, y + 0.54, z + 2.36))                      # the crown
-    box('g_neon_w', (x - 0.325, y - 0.50, z + 2.115), (x + 0.325, y + 0.50, z + 2.135))           # a line of light under its edge
+    # THE BODY, SCULPTED (sculpt(): a cage under Blender's subdivision surface): a plinth, a lower
+    # cabinet that leans in a little toward its top, a red skirt round its foot, a waist, the
+    # spine and cheeks of the nozzle bay, a head whose top edge is rolled, and a crown that
+    # swells and domes over it.
+    P = (x, y)
+    SC_LEVEL[0] = 2
+    sculpt('g_steel', [(z, rrect(0.33, 0.56, 0.06)), (z + 0.012, rrect(0.335, 0.565, 0.06)), (z + 0.085, rrect(0.335, 0.565, 0.06)), (z + 0.10, rrect(0.32, 0.55, 0.06))], at=P)
+    sculpt('g_chrome', [(z + 0.095, rrect(0.300, 0.530, 0.06)), (z + 0.105, rrect(0.306, 0.536, 0.06)), (z + 0.155, rrect(0.306, 0.536, 0.06)), (z + 0.165, rrect(0.30, 0.53, 0.06))], at=P, cap=False)
+    sculpt(WHITE, [(z + 0.16, rrect(0.279, 0.50, 0.055)), (z + 0.18, rrect(0.279, 0.50, 0.055)), (z + 0.95, rrect(0.279, 0.50, 0.055)), (z + 0.975, rrect(0.279, 0.50, 0.055)),
+                   (z + 0.985, rrect(0.262, 0.483, 0.05))], at=P)
+    sculpt(RED, [(z + 0.158, rrect(0.292, 0.513, 0.058)), (z + 0.17, rrect(0.296, 0.517, 0.058)), (z + 0.43, rrect(0.294, 0.515, 0.058)), (z + 0.455, rrect(0.290, 0.511, 0.058)),
+                 (z + 0.462, rrect(0.280, 0.501, 0.056))], at=P, cap=False)
+    sculpt('g_steel', [(z + 0.975, rrect(0.25, 0.46, 0.05)), (z + 0.985, rrect(0.255, 0.465, 0.05)), (z + 1.035, rrect(0.255, 0.465, 0.05)), (z + 1.045, rrect(0.25, 0.46, 0.05))], at=P)
+    sculpt(WHITE, [(z + 1.03, rrect(0.20, 0.50, 0.05)), (z + 1.05, rrect(0.20, 0.50, 0.05)), (z + 1.40, rrect(0.20, 0.50, 0.05)), (z + 1.425, rrect(0.20, 0.50, 0.05))], at=P)
+    for sy in (-1.0, 1.0):
+        sculpt(WHITE, [(z + 1.03, rrect(0.279, 0.034, 0.016)), (z + 1.05, rrect(0.279, 0.034, 0.016)), (z + 1.40, rrect(0.279, 0.034, 0.016)), (z + 1.425, rrect(0.279, 0.034, 0.016))], at=(x, y + sy * 0.468))
+    sculpt('g_steel', [(z + 1.415, rrect(0.26, 0.48, 0.05)), (z + 1.425, rrect(0.265, 0.485, 0.05)), (z + 1.465, rrect(0.265, 0.485, 0.05)), (z + 1.475, rrect(0.26, 0.48, 0.05))], at=P)
+    sculpt(WHITE, [(z + 1.465, rrect(0.262, 0.483, 0.05)), (z + 1.475, rrect(0.279, 0.50, 0.055)), (z + 1.50, rrect(0.279, 0.50, 0.055)), (z + 2.02, rrect(0.279, 0.50, 0.055)),
+                   (z + 2.05, rrect(0.279, 0.50, 0.055)), (z + 2.065, rrect(0.262, 0.483, 0.05))], at=P)
+    sculpt(RED, [(z + 2.075, rrect(0.285, 0.505, 0.06)), (z + 2.09, rrect(0.318, 0.538, 0.07)), (z + 2.12, rrect(0.326, 0.546, 0.075)), (z + 2.27, rrect(0.326, 0.546, 0.075)),
+                 (z + 2.33, rrect(0.30, 0.52, 0.09)), (z + 2.375, rrect(0.20, 0.42, 0.09)), (z + 2.385, rrect(0.08, 0.30, 0.05))], at=P)
+    SC_LEVEL[0] = 1
+    box('g_neon_w', (x - 0.33, y - 0.50, z + 2.068), (x + 0.33, y + 0.50, z + 2.082))            # a line of light under the crown
     collide((x - 0.33, y - 0.56, z), (x + 0.33, y + 0.56, z + 2.36))
     for s, face in ((1.0, 'E'), (-1.0, 'W')):
         fx = x + s * 0.28
@@ -546,7 +627,7 @@ def dispenser(x, y, number):
         a, b = X(0.040, 0.046); box(BLACK, (a, y + 0.22, z + 1.545), (b, y + 0.38, z + 1.555))    # the receipt slot
         for k in range(5):                                                                        # a speaker grille
             a, b = X(0.0, 0.004); box(BLACK, (a, y - 0.30 + 0.0, z + 1.485 + 0.0), (b, y - 0.10, z + 1.487)) if k == 0 else None
-        text(WHITE, str(number), 0.20, (x + s * 0.322, y, z + 2.14), face, depth=0.012)
+        text(WHITE, str(number), 0.20, (x + s * 0.328, y, z + 2.125), face, depth=0.012)
         # the nozzle bay: a dark back, three holsters with boot, nozzle and hose
         a, b = X(-0.08, -0.074); box(BLACK, (a, y - 0.44, z + 1.04), (b, y + 0.44, z + 1.42))
         for k, col in enumerate(('g_p_green', BLACK, YELLOW)):
