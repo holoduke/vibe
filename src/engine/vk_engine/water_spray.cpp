@@ -328,18 +328,25 @@ void VulkanEngine::water_spray_fx(std::vector<Vertex>& drops, std::vector<Vertex
     }
 }
 
-// THE CURTAIN (2026-11-28, after the reference's waterfall sheets - cd-shaders survey/WATERFALL.md: blended
-// sheets over the fall's body, faded at their sides, top and bottom, their texture falling): a strip of quads
-// over each fall of the stream within 160 m, 10 columns across the width and 12 rows from the lip to the pool,
-// each column following the course's own surface (wc::stream_surface: the lip's horseshoe and wander, the
-// face's arc) 15 cm downstream of it. Worked out once per fall (the stream does not move). The vertices for
-// fx_ribbon.frag kind 14: tint = (metres under the lip, metres across, 1), uv = (0..1 across, 0..1 down) -
-// the shader lays the strands in the time since the water left the lip, as the face's own pattern.
+// THE WATERFALLS (2026-11-29, rebuilt - the owner: "the waterfalls look ugly and artifacty, reimplement it").
+// Before: the stream's height field stood in for the falling water - a steep face that can be seen only from
+// downstream (from behind the lip the eye looked under it), with blended strips laid over it. Now each fall of
+// the stream (a step of 1.2 m or more) is a SHEET OF WATER in its own right, as the reference's falls are a
+// body mesh: across the water's whole wet width, each column leaves its lip at v0 = 2 m/s and falls as thrown
+// water does (x = v0 t, y = -g t^2 / 2) to 35 cm under the pool's surface; it starts 0.7 m upstream of the
+// lip lying on the water (rolling over the edge: no seam where the stream's surface ends). The lip is found
+// per column on the course's own surface (wc::stream_surface: the horseshoe, the wander) - where it begins to
+// drop. Worked out once per fall (the stream does not move). The water's own steep face stays under it.
+// fx_ribbon.frag kind 14 with tint = (seconds since the lip - 0 on the roll-over, metres across, 3 + 0.9 x
+// the flow's angle / 2 pi), uv = (0..1 across, -0.3 .. 0 on the roll-over, 0..1 down the fall): the shader
+// takes the sheet's normal from the throw's own curve (smooth, not the triangles'), lays the strands in the
+// time since the lip, and draws it solid - white where the water is torn to air, glassy green just over the
+// lip. The splash crowns (kind 14, tint.z = 2) stand along the line where it meets the pool.
 // VIBE_NO_CURTAIN=1: none.
 void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) {
     static const bool off = std::getenv("VIBE_NO_CURTAIN") != nullptr;
     if (off || !globe::current().home) return;
-    struct Curtain { glm::vec2 mid; std::vector<Vertex> v; std::vector<glm::vec3> foot; float drop = 0.0f; glm::vec2 dir{ 1.0f, 0.0f }; };
+    struct Curtain { glm::vec2 mid; std::vector<Vertex> v; std::vector<glm::vec3> foot; float drop = 0.0f; };
     static std::vector<Curtain> cur;
     static float made_wl = -1e9f;
     const wc::Course& st = wc::stream(rt_.water_level);
@@ -347,54 +354,94 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
     if (made_wl != rt_.water_level) {
         made_wl = rt_.water_level;
         cur.clear();
-        constexpr int NC = 10, NR = 12, NS = 40;
+        constexpr int NC = 28, NR = 20, NO = 3;      // columns across, rows down the fall, rows of the roll-over
+        constexpr float v0 = 2.0f, g = 9.81f;
         for (size_t k = 1; k + 1 < st.pts.size(); ++k) {
-            const glm::vec4 A = st.pts[k - 1], B = st.pts[k], Cn = st.pts[k + 1];
+            const glm::vec4 A = st.pts[k - 1], B = st.pts[k];
             const float drop = A.z - B.z;
             if (B.w >= 0.0f || drop < 1.2f) continue;
-            const glm::vec2 a(A.x, A.y), b(B.x, B.y), cn(Cn.x, Cn.y);
+            const glm::vec2 a(A.x, A.y), b(B.x, B.y);
             const float L = std::max(glm::distance(a, b), 0.1f);
             const glm::vec2 dir = (b - a) / L, side(-dir.y, dir.x);
-            const float hw = std::abs(B.w) * 1.15f;      // (to the water's wet width: at 0.9 the eye looked under the fall past its sides; columns over dry ground drop out)
-            Curtain C; C.mid = b; C.drop = drop; C.dir = dir;
-            std::vector<glm::vec3> col[NC];
+            const float hw = std::abs(B.w) * 1.15f;
+            float ang = std::atan2(dir.y, dir.x) / 6.2831853f;
+            ang -= std::floor(ang);
+            const float tz = 3.0f + 0.9f * ang;
+            Curtain C; C.mid = b; C.drop = drop;
+            // each column: its lip (where the surface begins to drop) and its points
+            struct Col { bool ok = false, interp = false; glm::vec3 lip{ 0.0f }; std::vector<glm::vec3> p; std::vector<float> t, v; };
+            std::vector<Col> col(NC);
+            std::vector<float> slip(NC, -1.0f);
+            auto lat_of = [&](int ci) { return (float(ci) / float(NC - 1) * 2.0f - 1.0f) * hw; };
+            auto at_l = [&](float s, float lat) { const glm::vec2 p = a + dir * s + side * lat; return glm::vec3(p.x, wc::stream_surface(p, rt_.water_level), p.y); };
+            // 1. each column's lip: the last point at the pool's level above before the surface drops (gaps in the
+            //    water - a stone in it - are stepped over, not taken for its end)
             for (int ci = 0; ci < NC; ++ci) {
-                const float lat = (float(ci) / float(NC - 1) * 2.0f - 1.0f) * hw;
-                // the column's surface along the flow: from 40 % down the segment to 2 m into the next
-                std::vector<glm::vec3> s;
-                for (int j = 0; j <= NS; ++j) {
-                    const float t = float(j) / float(NS);
-                    const glm::vec2 p = (t < 0.8f ? a + dir * (L * (0.4f + 0.75f * t)) : b + glm::normalize(cn - b + glm::vec2(1e-5f)) * ((t - 0.8f) / 0.2f * 2.0f)) + side * lat;
-                    const float y = wc::stream_surface(p, rt_.water_level);
-                    if (y > -1e8f) s.push_back(glm::vec3(p.x, y, p.y));
-                }
-                if (s.size() < 4) { col[ci].clear(); continue; }
-                // rows at even heights from the lip to the pool: where the surface crosses each
-                for (int r = 0; r < NR; ++r) {
-                    const float yt = A.z - 0.02f - (drop - 0.04f) * float(r) / float(NR - 1);
-                    glm::vec3 q = s.back();
-                    for (size_t j = 1; j < s.size(); ++j)
-                        if (s[j - 1].y >= yt && s[j].y < yt) { const float f = (s[j - 1].y - yt) / std::max(s[j - 1].y - s[j].y, 1e-4f); q = glm::mix(s[j - 1], s[j], f); q.y = yt; break; }
-                    col[ci].push_back(q + glm::vec3(dir.x, 0.0f, dir.y) * 0.15f);
+                Col& c = col[size_t(ci)];
+                bool any = false; glm::vec3 prev(0.0f);
+                for (float s = 0.2f * L; s < L + 2.5f; s += 0.05f) {
+                    const glm::vec3 q = at_l(s, lat_of(ci));
+                    if (q.y < -1e8f) continue;
+                    if (any && q.y < A.z - 0.05f) { slip[size_t(ci)] = s - 0.05f; c.lip = prev; c.ok = true; break; }
+                    if (q.y >= A.z - 0.05f) { any = true; prev = q; }
                 }
             }
-            for (int ci = 0; ci < NC; ++ci)
-                if (col[ci].size() == size_t(NR)) C.foot.push_back(col[ci][size_t(NR - 1)]);
+            // 2. a column without one between two with one (a stone on the lip): its lip between theirs - a hole in the
+            //    sheet showed the water's glassy face through it
+            for (int ci = 1; ci + 1 < NC; ++ci) {
+                if (col[size_t(ci)].ok) continue;
+                int l = ci - 1, r = ci + 1;
+                while (l >= 0 && !col[size_t(l)].ok) --l;
+                while (r < NC && !col[size_t(r)].ok) ++r;
+                if (l < 0 || r >= NC) continue;
+                const float f = float(ci - l) / float(r - l);
+                col[size_t(ci)].lip = glm::mix(col[size_t(l)].lip, col[size_t(r)].lip, f);
+                slip[size_t(ci)] = glm::mix(slip[size_t(l)], slip[size_t(r)], f);
+                col[size_t(ci)].ok = true; col[size_t(ci)].interp = true;
+            }
+            // 3. the points: the roll-over on the water, then the throw
+            for (int ci = 0; ci < NC; ++ci) {
+                Col& c = col[size_t(ci)];
+                if (!c.ok) continue;
+                const glm::vec3 lip = c.lip;
+                const float s_lip = slip[size_t(ci)];
+                for (int r = 0; r < NO; ++r) {
+                    const float back = (r == 0 ? 0.7f : (r == 1 ? 0.35f : 0.1f));
+                    // (straight back from the lip where it was interpolated over a stone - the surface there is the stone's gap -
+                    //  and never more than 10 cm over the lip: a long roll-over drew a stretched glassy band)
+                    glm::vec3 q = c.interp ? glm::vec3(-1e9f) : at_l(s_lip - back, lat_of(ci));
+                    if (q.y < -1e8f) { q = lip - glm::vec3(dir.x, 0.0f, dir.y) * back; }
+                    q.y = glm::clamp(q.y, lip.y, lip.y + 0.1f) + 0.025f;
+                    c.p.push_back(q); c.t.push_back(0.0f); c.v.push_back(-0.3f + 0.3f * float(r) / float(NO));
+                }
+                const float T = std::sqrt(2.0f * std::max(lip.y - (B.z - 0.35f), 0.2f) / g);
+                for (int r = 0; r < NR; ++r) {
+                    const float f = float(r) / float(NR - 1), t = T * f;
+                    const glm::vec2 h = glm::vec2(lip.x, lip.z) + dir * (v0 * t + 0.04f);
+                    c.p.push_back(glm::vec3(h.x, lip.y + 0.025f - 0.5f * g * t * t, h.y)); c.t.push_back(t); c.v.push_back(f);
+                }
+                // (where it meets the pool: the splash crowns' line)
+                const float tf = std::sqrt(2.0f * std::max(lip.y - B.z, 0.05f) / g);
+                const glm::vec2 fh = glm::vec2(lip.x, lip.z) + dir * (v0 * tf + 0.04f);
+                C.foot.push_back(glm::vec3(fh.x, B.z, fh.y));
+            }
+            const int nr = NO + NR;
             for (int ci = 0; ci + 1 < NC; ++ci) {
-                if (col[ci].size() != size_t(NR) || col[ci + 1].size() != size_t(NR)) continue;
-                for (int r = 0; r + 1 < NR; ++r) {
-                    auto V = [&](int c, int rr) {
-                        const glm::vec3 p = col[c][size_t(rr)];
-                        const float lat = (float(c) / float(NC - 1) * 2.0f - 1.0f) * hw;
-                        return Vertex{ p, glm::vec3(A.z - p.y, lat, 1.0f), { float(c) / float(NC - 1), float(rr) / float(NR - 1) } };
+                const Col &c0 = col[size_t(ci)], &c1 = col[size_t(ci) + 1];
+                if (!c0.ok || !c1.ok) continue;
+                const float l0 = (float(ci) / float(NC - 1) * 2.0f - 1.0f) * hw, l1 = (float(ci + 1) / float(NC - 1) * 2.0f - 1.0f) * hw;
+                const float u0 = float(ci) / float(NC - 1), u1 = float(ci + 1) / float(NC - 1);
+                for (int r = 0; r + 1 < nr; ++r) {
+                    auto V = [&](const Col& c, int rr, float lat, float u) {
+                        return Vertex{ c.p[size_t(rr)], glm::vec3(c.t[size_t(rr)], lat, tz), { u, c.v[size_t(rr)] } };
                     };
-                    const Vertex q0 = V(ci, r), q1 = V(ci + 1, r), q2 = V(ci + 1, r + 1), q3 = V(ci, r + 1);
+                    const Vertex q0 = V(c0, r, l0, u0), q1 = V(c1, r, l1, u1), q2 = V(c1, r + 1, l1, u1), q3 = V(c0, r + 1, l0, u0);
                     C.v.insert(C.v.end(), { q0, q1, q2, q0, q2, q3 });
                 }
             }
             if (!C.v.empty()) cur.push_back(std::move(C));
         }
-        log::infof("[spray] waterfall curtains: %zu", cur.size());
+        log::infof("[spray] waterfall sheets: %zu", cur.size());
     }
     // THE SPLASH where the curtain meets the pool (the reference: splash sheets at the foot of its falls): crowns
     // of white water thrown up along the foot line, each a soft sheet turned to the eye that bursts up and
@@ -406,15 +453,7 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
     for (size_t ci = 0; ci < cur.size(); ++ci) {
         const Curtain& C = cur[ci];
         if (glm::distance(C.mid, glm::vec2(eye.x, eye.z)) >= 160.0f) continue;
-        // (2026-11-29, the owner at the lip: "I can see underneath the waterfall". The face is a height field whose
-        //  face looks downstream: from behind the lip the eye looks past its back, at the rock under it. Seen from
-        //  upstream the curtain is the fall's body: tint.z = 1 + 0.4 x how far behind it the eye is - fx_ribbon.frag
-        //  draws it nearly opaque then, its top meeting the lip.)
-        const glm::vec2 te = glm::vec2(eye.x, eye.z) - C.mid;
-        const float bk = glm::clamp(-glm::dot(te / std::max(glm::length(te), 1e-3f), C.dir) * 2.0f, 0.0f, 1.0f);
-        const size_t v0 = out.size();
         out.insert(out.end(), C.v.begin(), C.v.end());
-        for (size_t i = v0; i < out.size(); ++i) out[i].normal.z = 1.0f + 0.4f * bk;
         if (C.foot.size() < 2 || glm::distance(C.mid, glm::vec2(eye.x, eye.z)) > 70.0f) continue;
         const float hgt = 0.55f * std::sqrt(std::min(C.drop, 4.0f));
         const int ns = int(C.foot.size() - 1) * 3;

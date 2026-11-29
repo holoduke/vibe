@@ -113,7 +113,7 @@ void main() {
         float core = exp(-r2 * 12.0);
         vec3  c = vTint * body + mix(vTint, vec3(length(vTint)) * vec3(1.0, 0.94, 0.86), 0.5) * core * 0.6;
         outColor = vec4(min(c * inten, vec3(3.0)), 0.0);
-    } else if (kind == 14 && vTint.z > 1.5) {
+    } else if (kind == 14 && vTint.z > 1.5 && vTint.z < 2.5) {
         // A splash at a fall's foot (water_spray.cpp, after the reference's splash sheets): a crown of white
         // water thrown up where the curtain plunges. vTint = (age 0..1, seed, 2), uv = (-1..1 across, 0..1
         // up). Its top bursts up fast and sinks back; the sheet tears into drops from the top down as it ages.
@@ -138,41 +138,61 @@ void main() {
         a = clamp(a * 0.85 * inten, 0.0, 1.0);
         outColor = vec4(fxf_fog(lit * a, a, distance(vWorld, scene.camera_pos.xyz)), a);
     } else if (kind == 14) {
-        // A fall's curtain (water_spray.cpp water_fall_curtains; after the reference's waterfall sheets): a
-        // blended sheet over the fall's face. vTint = (metres under the lip, metres across, 1), uv = (0..1
-        // across, 0..1 down). The strands lie in the time since the water left the lip (c, as the face's own
-        // pattern: they speed up as they fall and stretch out), broken across into ropes; the sheet fades at
-        // its sides, under the lip and into the pool, and softly against what is behind it.
-        float d = max(vTint.x, 0.0), lat = vTint.y;
-        float c = time - sqrt(2.0 * (d + 0.15) / 9.81);
-        float rope = vnoise(vec3(lat * 4.5, c * 2.6, 0.0)) * 0.5 + vnoise(vec3(lat * 13.0, c * 6.5, 3.0)) * 0.32
-                   + vnoise(vec3(lat * 31.0, c * 15.0, 7.0)) * 0.18;
-        float split = smoothstep(0.0, 2.5, d);                              // (whole under the lip, torn lower)
-        float a = smoothstep(0.30 + 0.18 * split, 0.62 + 0.1 * split, rope);
-        float sidesF = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
-        a *= sidesF * smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.82, vUv.y);   // sides, lip, pool
-        // (seen from upstream - vTint.z 1 .. 1.4, water_spray.cpp - the sheet is the fall's body, nearly opaque,
-        //  its top meeting the lip: the water's height field cannot be seen from behind)
-        float bk = clamp((vTint.z - 1.0) / 0.4, 0.0, 1.0);
-        float sidesB = smoothstep(0.0, 0.05, vUv.x) * smoothstep(1.0, 0.95, vUv.x);
-        a = mix(a, mix(0.85, 1.0, smoothstep(0.3, 0.7, rope)) * sidesB * smoothstep(1.0, 0.85, vUv.y), bk);
+        // A WATERFALL'S SHEET (water_spray.cpp water_fall_curtains, 2026-11-29 rebuilt): the falling water itself,
+        // thrown off its lip at v0 = 2 m/s. vTint = (seconds since the lip - 0 on the roll-over, metres across,
+        // 3 + 0.9 x the flow's angle / 2 pi), uv = (0..1 across, -0.3 .. 0 the roll-over on the water, 0..1 down).
+        //  - the normal from the throw's curve: along it (v0 dir, -g t), across it the flow's side - smooth over
+        //    the triangles, turned to the eye (the sheet is seen from both sides);
+        //  - the pattern in the time since the lip (c = now - t: one parcel keeps its c as it falls, so the
+        //    strands run down at the water's own speed and draw out as it speeds up), ropes across;
+        //  - glassy green water for the first ~0.15 s over the lip, torn to white froth below; solid, ragged at
+        //    its sides, rolling in over the water above the lip, sinking softly into the pool.
+        const float v0 = 2.0;
+        float t = max(vTint.x, 0.0), lat = vTint.y;
+        float ang = (vTint.z - 3.0) / 0.9 * 6.2831853;
+        vec3  D = vec3(cos(ang), 0.0, sin(ang)), S = vec3(-D.z, 0.0, D.x);
+        vec3  T = normalize(D * v0 + vec3(0.0, -9.81 * t, 0.0));
+        vec3  N = normalize(cross(S, T));
+        vec3  V = normalize(scene.camera_pos.xyz - vWorld);
+        float c = time - t;
+        float s1 = vnoise(vec3(lat * 3.6, c * 2.2, 0.0)), s2 = vnoise(vec3(lat * 10.0, c * 5.5, 3.0)), s3 = vnoise(vec3(lat * 26.0, c * 13.0, 7.0));
+        float s4 = vnoise(vec3(lat * 64.0, c * 30.0, 11.0));      // (fine streaks: the sheet is never smooth)
+        float st = s1 * 0.45 + s2 * 0.29 + s3 * 0.16 + s4 * 0.10;
+        N = normalize(N + S * ((s2 - 0.5) * 0.5) + T * ((s3 - 0.5) * 0.25));
+        if (dot(N, V) < 0.0) N = -N;
+        float air = smoothstep(0.0, 0.14, t + (st - 0.5) * 0.10);           // (torn to air: 0 on the lip, 1 a seventh of a second down)
+        // (white ropes with darker, glassier water between them - torn wider apart the further it falls)
+        float rope = smoothstep(0.38 - 0.08 * air, 0.62, st);
+        float white = air * mix(0.35, 1.0, rope);
+        float x = min(vUv.x, 1.0 - vUv.x);
+        float a = smoothstep(0.0, 0.05, x + (st - 0.5) * 0.05);               // (ragged sides)
+        a *= smoothstep(-0.3, -0.12, vUv.y);                                   // (rolling in over the water)
+        a *= mix(0.9, 1.0, air);
         {
             float zs = texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r;
             float d_scene = 0.05 / max(1.0 - zs, 1e-7), d_here = 0.05 / max(1.0 - gl_FragCoord.z, 1e-7);
-            a *= smoothstep(0.0, 0.6, d_scene - d_here);
+            a *= mix(1.0, smoothstep(0.0, 0.25, d_scene - d_here), smoothstep(0.55, 0.85, vUv.y));      // (sinking into the pool only: higher up a rock just behind the sheet showed through it)
         }
-        vec3 V = normalize(scene.camera_pos.xyz - vWorld);
-        vec3 Nf = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
-        if (dot(Nf, V) < 0.0) Nf = -Nf;
-        float fres = 0.6 + 0.4 * pow(1.0 - clamp(dot(Nf, V), 0.0, 1.0), 3.0);
-        vec3 L = normalize(scene.sun_direction.xyz);
-        float wrap = clamp((dot(Nf, L) + 0.6) / 1.6, 0.0, 1.0);
+        vec3  L = normalize(scene.sun_direction.xyz);
         float fvis; vec3 flocal;
         fxf_light(vWorld, -V, fvis, flocal);
-        vec3 sun = scene.sun_color.rgb * scene.sun_color.a;
-        vec3 lit = vec3(0.92, 0.95, 0.97) * (sun * (0.30 * wrap + 0.08) * fvis + scene.sky_color.rgb * 0.55 + flocal * 0.25 + 0.02);
-        lit *= mix(1.0, 0.62 + 0.6 * smoothstep(0.25, 0.75, rope), bk);      // (from behind: the strands in its shading, not holes)
-        a = clamp(a * mix(0.75 * fres, 1.0, bk) * inten, 0.0, 1.0);
+        vec3  sun = scene.sun_color.rgb * scene.sun_color.a * fvis;
+        float NL = dot(N, L);
+        // the froth: as the water's own foam is lit (terrain_rm_main_water.glsl), a little sun through it from behind
+        vec3  froth = mix(vec3(0.70, 0.75, 0.78), vec3(0.92, 0.94, 0.96), white) *
+                      (sun * (max(NL, 0.0) * 0.85 + 0.12) * 0.62 + scene.sky_color.rgb * 0.45 * (0.65 + 0.35 * clamp(N.y, 0.0, 1.0)) + flocal * 0.3);
+        froth += sun * 0.10 * max(-NL, 0.0) * pow(max(dot(-V, L), 0.0), 4.0);
+        // the glassy water over the lip: its dark green body and the sky in it
+        float NV = clamp(dot(N, V), 0.0, 1.0);
+        float F = 0.04 + 0.96 * pow(1.0 - NV, 5.0);
+        // (2026-11-29: it was a mirror here - Fresnel sky and a sharp sun - and where the sheet folds over a stone its
+        //  normal turns edge-on to the eye and the mirror went chrome. Now lit as the froth is, a dark green body with
+        //  only a little sky in it: no angle makes it a mirror.)
+        vec3  glass = vec3(0.16, 0.27, 0.25) * (sun * (max(NL, 0.0) * 0.85 + 0.12) * 0.62 + scene.sky_color.rgb * 0.45 + flocal * 0.3)
+                    + min(F, 0.25) * scene.sky_color.rgb * 0.3;
+        vec3  lit = mix(glass, froth, clamp(white + 0.15 * smoothstep(0.55, 0.8, st), 0.0, 1.0));
+        lit *= 0.82 + 0.3 * s4;      // (the fine streaks in its light)
+        a = clamp(a * inten, 0.0, 1.0);
         outColor = vec4(fxf_fog(lit * a, a, distance(vWorld, scene.camera_pos.xyz)), a);
     } else if (kind == 6) {
         // Tyre mark (jeep.cpp): rubber laid on the road - a dark band lying on the ground,
