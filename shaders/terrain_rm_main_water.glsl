@@ -484,7 +484,11 @@
                     // a second, slower layer of streaks under the surface - silt and bubbles carried at a little
                     // over half the surface's drift, coarser and less drawn out - modulates what the body scatters
                     {
-                        vec2 u0 = riv_frame + 0.6 * vec2(dot(o0, ax), dot(o0, ay)), u1 = riv_frame + 0.6 * vec2(dot(o1, ax), dot(o1, ay));
+                        // (2026-11-29: a layer INSIDE the water - half way down, at most 35 cm - so it shifts against the
+                        //  surface as the eye moves, seen along the bent ray; it was drawn at the surface itself)
+                        vec2 par = rd.xz / max(-rd.y, 0.25) * min(0.5 * wt_depth, 0.35) * 0.75;
+                        vec2 pf = vec2(dot(par, ax), dot(par, ay));
+                        vec2 u0 = riv_frame + pf + 0.6 * vec2(dot(o0, ax), dot(o0, ay)), u1 = riv_frame + pf + 0.6 * vec2(dot(o1, ax), dot(o1, ay));
                         float n0 = noise2(vec2(u0.x * 0.30, u0.y * 0.95) + 17.0) * 0.65 + noise2(vec2(u0.x * 0.9, u0.y * 2.2) + 31.0) * 0.35;
                         float n1 = noise2(vec2(u1.x * 0.30, u1.y * 0.95) + 17.0) * 0.65 + noise2(vec2(u1.x * 0.9, u1.y * 2.2) + 31.0) * 0.35;
                         wt_sub = n0 * w0 + n1 * w1;
@@ -1060,7 +1064,13 @@
         // the shore at distance.
         float cosV = clamp(-dot(rd, wnor), 0.0, 1.0);
         const float F0 = 0.02;
-        float oneMinusV = 1.0 - cosV;
+        // (2026-11-29, the owner: "water is more reflective when looking at an angle". The ripples' normal
+        //  tilted half the facets of running water toward a low eye - a few percent of mirror each - and the
+        //  stream read as see-through from a distance. Seen low, the facets turned away are hidden behind the
+        //  ones in front (masking) and what is seen mirrors as the mean surface does: the Fresnel takes a
+        //  normal flattened toward the surface's own the lower the eye looks.)
+        float wt_low = smoothstep(0.35, 0.85, 1.0 - clamp(-rd.y, 0.0, 1.0));
+        float oneMinusV = 1.0 - clamp(-dot(rd, normalize(mix(wnor, vec3(0.0, 1.0, 0.0), 0.7 * wt_low))), 0.0, 1.0);
         float fv2 = oneMinusV * oneMinusV;
         float fv5 = fv2 * fv2 * oneMinusV;
 #ifndef VIBE_WATER
@@ -1595,7 +1605,11 @@
         float wt_fast = smoothstep(0.5, 2.2, wt_riv_speed) * wt_riv_k;
         wt_sig *= 1.0 + 1.4 * wt_fast;
         wt_alb = mix(wt_alb, min(wt_alb * 1.5 + vec3(0.015, 0.025, 0.02), vec3(0.9)), 0.4 * wt_fast);
-        wt_alb *= 1.0 + (wt_sub - 0.5) * 0.9 * (0.3 + 0.7 * wt_fast) * wt_riv_k;
+        // (the drifting cloud inside: paler where there is silt and bubbles, and the bed hidden behind it in
+        //  streaks - in clear water the albedo alone showed too little of it, 2026-11-29)
+        float wt_subk = (0.45 + 0.55 * wt_fast) * wt_riv_k;
+        wt_alb *= 1.0 + (wt_sub - 0.5) * 1.3 * wt_subk;
+        wt_sig *= max(1.0 + (wt_sub - 0.45) * 2.4 * wt_subk, 0.5);
         // (tumbling water, wt_aer: the bubbles scatter - a pale green-white body you cannot see into,
         //  thick within ~0.3 m; the stream's too, though its plain fast water stays clear)
         wt_alb = mix(wt_alb, vec3(0.62, 0.70, 0.68), 0.75 * clamp(wt_aer, 0.0, 1.0));
