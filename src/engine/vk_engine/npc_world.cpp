@@ -786,12 +786,14 @@ void VulkanEngine::npc_pose(float dt) {
                 fidgets = 1.0f;
                 if (at_desk) { fidgets = desk_do == 2 ? 1.0f : 0.3f; free_hands = desk_do == 2 ? 3 : desk_do == 3 ? 0 : 2; }
                 else if (!loop_nm) {
-                    if (v.id % 3 == 0) { layer_nm = "look_phone"; free_hands = 0; }
-                    else if (v.id % 3 == 1) layer_nm = "sit_idle";
+                    // (2026-11-29, the owner: "many soldiers that are sitting are holding their hand in front of
+                    //  them. not holding anything". A third of them played the phone clip with no phone, and
+                    //  the list below had a book, a phone, a notebook and a cup - none of them drawn. Until
+                    //  those things exist only what needs nothing in the hand is played.)
+                    if (v.id % 3 != 0) layer_nm = "sit_idle";
                     // (2026-11-29: and, two turns in three, one of the seated clips' upper body - a
                     //  book, a doze, a phone call, elbows on the knees, a stretch, a notebook, a cup)
-                    static const char* kSeat[] = { "si_read", "si_doze", "si_phone", "si_lean_fwd", "si_stretch", "si_write", "si_phone_look",
-                                                   "si_listen", "si_coffee", "si_laugh", "si_raise_hand" };
+                    static const char* kSeat[] = { "si_doze", "si_lean_fwd", "si_stretch", "si_listen", "si_laugh", "si_raise_hand" };
                     const uint32_t sslot = uint32_t((life_clock + double(v.id) * 5.3) / 16.0);
                     if ((sslot + v.id) % 3u != 0u) {
                         const char* nm = kSeat[(uint32_t(v.id) * 5u + sslot * 3u) % (sizeof(kSeat) / sizeof(kSeat[0]))];
@@ -921,7 +923,8 @@ void VulkanEngine::npc_pose(float dt) {
             // (a hand above the cushion's top; the hands on the knees)
             const glm::vec3 right(std::cos(v.yaw), 0.0f, std::sin(v.yaw));
             const glm::mat4 hip(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(v.pos + glm::vec3(0.0f, 0.10f, 0.0f), 1.0f));
-            sit(hip, glm::vec3(hip * glm::vec4(-0.17f, 0.14f, -0.36f, 1.0f)), glm::vec3(hip * glm::vec4(0.17f, 0.14f, -0.36f, 1.0f)), 0.0f);
+            // (on the thighs, a hand's length short of the knee - they were held 36 cm out, over the knees, fingers up)
+            sit(hip, glm::vec3(hip * glm::vec4(-0.14f, 0.10f, -0.27f, 1.0f)), glm::vec3(hip * glm::vec4(0.14f, 0.10f, -0.27f, 1.0f)), 0.0f);
         }
         // Something it is in the middle of doing: a clip, played over the time the NPC engine
         // gives the act (npc.h kActTime), the hips carried to the seat this chair or car

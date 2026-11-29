@@ -17,9 +17,9 @@ spot group 30.60 0.35 -29.20 -2.2689
 spot group -40.70 0.35 10.00 1.5708
 spot group -39.25 0.35 9.35 -1.1345
 spot group -39.40 0.35 10.80 -2.2689
-spot group 5.30 0.00 -73.40 1.5708
-spot group 6.75 0.00 -74.05 -1.1345
-spot group 6.60 0.00 -72.60 -2.2689
+spot group 5.30 0.45 -73.60 1.5708
+spot group 6.75 0.45 -74.25 -1.1345
+spot group 6.60 0.45 -73.20 -2.2689
 spot group 11.25 0.35 -48.00 0
 spot group 12.70 0.35 -48.70 0
 spot group 12.55 0.35 -47.15 0
@@ -61,7 +61,7 @@ spot tech -5.95 0.35 -14.50 1.5708
 spot tech 5.95 0.35 -14.50 -1.5708
 spot tech 0.00 0.35 -20.45 3.1416
 spot tech 13.40 0.35 7.80 -1.0439
-spot tech -90.00 0.00 -8.70 0.0
+spot tech -90.00 0.23 -8.70 0.0
 spot tech -41.60 0.35 47.85 3.1416
 spot tech -57.90 0.35 47.85 3.1416
 spot tech -13.40 0.35 7.80 1.0439
@@ -129,7 +129,7 @@ link p_w1 p_o_w
 link p_o_w p_sw
 link p_o_nw p_w1
 link p_w1 p_o_wn
-node p_gate 5.0 0.00 -71.3
+node p_gate 5.0 0.35 -71.3
 link p_n2 p_gate
 # (the pavilion's steps: office.nav's o_gnd)
 link p_n2 o_gnd

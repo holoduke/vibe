@@ -42,6 +42,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
 #include <GLFW/glfw3.h>
+#include "engine/vk_engine/state/spacejets.h"
 
 #include <algorithm>
 #include <map>
@@ -2094,7 +2095,43 @@ void VulkanEngine::jeep_marks(JeepState& J, float dt) {
 }
 
 // A car's beam: the lit car nearest the camera (one beam at a time, like the torch).
+// THE AIRCRAFT'S LANDING LIGHT (L while flying: pilot.cpp): the same kind of light as a car's head
+// lights and through the same slot - a cone from under the nose, aimed a little down, narrower
+// and reaching further (a landing light is a spot of some hundred thousand candela). Against
+// the day it is weighed as the car's is.
+bool VulkanEngine::pilot_landing_light(glm::vec4& pos, glm::vec4& dir, glm::vec4& col) const {
+    if (!pilot_lights_ || !pilot_id_ || !spacejet_) return false;
+    const SpacejetFlight* f = nullptr;
+    for (const auto& o : spacejet_->flights) if (o.pilot == 1 && !o.dead) { f = &o; break; }
+    if (!f) return false;
+    const float S = spacejet_->base_scale * f->scale;
+    const glm::vec3 fw = glm::normalize(f->fwd), up = glm::normalize(f->up);
+    const float sun_deg = env_->sun_elev > -999.0f ? env_->sun_elev : rt_.sun_pitch_deg;
+    const float k = std::min(1.0f, 14.0f / daylight_lux(sun_deg, env_->cloud_direct));
+    if (k < 2e-4f) return false;
+    pos = glm::vec4(f->pos + fw * (4.2f * S) - up * (0.55f * S), 600.0f);
+    dir = glm::vec4(glm::normalize(fw - up * 0.07f), std::cos(glm::radians(16.0f)));
+    col = glm::vec4(glm::vec3(1.0f, 0.97f, 0.92f) * (140.0f * k), std::cos(glm::radians(7.0f)));
+    return true;
+}
+// ... and its navigation lights, as glow lights (descriptors.cpp, with the exhausts'): pairs of
+// (position, reach) and (colour, 0).
+void VulkanEngine::pilot_nav_lights(std::vector<glm::vec4>& out) const {
+    if (!pilot_lights_ || !pilot_id_ || !spacejet_) return;
+    for (const auto& f : spacejet_->flights) {
+        if (f.pilot != 1 || f.dead) continue;
+        const float S = spacejet_->base_scale * f.scale;
+        const glm::vec3 fw = glm::normalize(f.fwd), up = glm::normalize(f.up), rt = glm::normalize(glm::cross(fw, up));
+        const struct { glm::vec3 p, c; } L[3] = {
+            { f.pos - rt * (2.7f * S) - fw * (1.2f * S), glm::vec3(1.0f, 0.06f, 0.04f) },
+            { f.pos + rt * (2.7f * S) - fw * (1.2f * S), glm::vec3(0.05f, 1.0f, 0.20f) },
+            { f.pos - fw * (5.6f * S) + up * (0.5f * S), glm::vec3(1.0f, 1.0f, 1.0f) } };
+        for (const auto& l : L) { out.push_back(glm::vec4(l.p, 5.0f)); out.push_back(glm::vec4(l.c * 0.9f, 0.0f)); }
+    }
+}
+
 bool VulkanEngine::jeep_headlights(glm::vec4& pos, glm::vec4& dir, glm::vec4& col) const {
+
     if (!globe::current().home) return false;
     const JeepState* best = nullptr; float bd = 350.0f;
     for (const JeepState* c : jeep_all_) {

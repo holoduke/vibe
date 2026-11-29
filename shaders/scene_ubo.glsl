@@ -627,4 +627,21 @@ float cloud_shadow(vec3 wp) {
 }
 #endif
 
+// THE MEADOW'S PATCHES (2026-11-29): a green `col` as it is at world (xz), height y, on ground whose
+// normal's y is ny - sun-bleached to an olive straw on the dry rises and the steeper ground,
+// deep and cool in the hollows and within a few metres of the water's level. ONE function for
+// the ground (terrain_rm_shading_helpers.glsl getMaterial) and for what grows on it (the tufts'
+// blades in scatter.frag, the marched grass in grass_raymarch.frag): the owner, "check grass
+// colour is correct" - the ground had the patches and the blades on it were one green.
+vec3 meadow_tint(vec3 col, vec2 xz, float y, float ny) {
+    float mv1 = tile_noise2(xz, 0.011, vec2(17.0));
+    float mv2 = tile_noise2(xz, 0.037, vec2(53.0));
+    float wet  = 1.0 - smoothstep(0.5, 6.0, y - scene.water_params.y);
+    float dryk = clamp(smoothstep(0.52, 0.76, mv1 * 0.65 + mv2 * 0.35) + (1.0 - smoothstep(0.78, 0.96, ny)) * 0.5 - wet, 0.0, 1.0);
+    float lushk = clamp(smoothstep(0.50, 0.26, mv1 * 0.5 + mv2 * 0.5) + wet * 0.6, 0.0, 1.0) * (1.0 - dryk);
+    float gl = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = mix(col, gl * vec3(1.50, 1.28, 0.56), dryk * 0.40);
+    return mix(col, col * vec3(0.70, 0.90, 0.80), lushk * 0.55);
+}
+
 #endif

@@ -39,6 +39,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <GLFW/glfw3.h>
 
 namespace vibe {
 
@@ -182,6 +183,15 @@ void VulkanEngine::pilot_tick(InputFrame& in, float dt) {
     // THE NEXT CAMERA: the middle mouse button, or the camera key (kPilotCams of them, pilot_after)
     if ((in.cam_key && !pilot_prev_cam_key_) || (in.mid_mouse && !pilot_prev_mid_)) pilot_cam_ = (pilot_cam_ + 1) % kPilotCams;
     pilot_prev_cam_key_ = in.cam_key; pilot_prev_mid_ = in.mid_mouse;
+    // L: THE LIGHTS (2026-11-29, the owner: "enable 'l' lighting on aircraft" - as in a car): the
+    // landing light under the nose, and the navigation lights - red on the left wing tip, green
+    // on the right, white on the tail. (jeep.cpp pilot_landing_light, pilot_nav_lights)
+    {
+        const bool l = glfwGetKey(window_->handle(), GLFW_KEY_L) == GLFW_PRESS;
+        if (l && !pilot_prev_l_) pilot_lights_ = !pilot_lights_;
+        pilot_prev_l_ = l;
+        if (static const bool tl = std::getenv("VIBE_TEST_PILOT_LIGHTS") != nullptr; tl) pilot_lights_ = true;
+    }
     flight::Controls& c = f->fc;
     c.roll = pilot_stick_[0]; c.pitch = pilot_stick_[1]; c.yaw = yaw_in;
     c.throttle = pilot_throttle_; c.afterburner = in.sprint && pilot_throttle_ > 0.95f;

@@ -907,6 +907,7 @@ void main() {
     vec3 grassCol = mix(scene.grass_color_bottom.rgb,
                         scene.grass_color_top.rgb, h_t);
     grassCol *= 1.0 - clump;
+    grassCol = meadow_tint(grassCol, p.xz, terrainY, 1.0);      // (the meadow's patches, as the ground under it: scene_ubo.glsl)
     // Colour by grass type and by blade. All of it is relative to the two
     // colours of the settings, so those still set the look of the meadow.
     vec3 straw = dot(scene.grass_color_top.rgb, vec3(0.3333)) * vec3(1.90, 1.55, 0.75);

@@ -798,7 +798,10 @@ void VulkanEngine::tick_water_fx(float dt) {
                                             return r.age > 2.5f + 1.5f * s;
                                         }),
                          water_ripples_.end());
-    for (auto& s : water_splashes_) { s.t += dt; const glm::vec2 fl = water_flow_at(s.pos.x, s.pos.z); s.pos += glm::vec3(fl.x, 0.0f, fl.y) * dt; }
+    // (2026-11-29, the owner: "the little fountain follows the speed of the river - not realistic".
+    //  The column is water thrown UP out of the river: it stands where it was struck and falls back
+    //  there. Only the rings on the surface, above, ride the current.)
+    for (auto& s : water_splashes_) s.t += dt;
     { CPU_SCOPE("w-spray"); tick_water_spray(dt); }      // (spray and mist at the falls, the rocks, the sea's whitecaps: water_spray.cpp)
     water_splashes_.erase(std::remove_if(water_splashes_.begin(), water_splashes_.end(),
                                          [](const WaterSplash& s) { return s.t > 1.2f + 0.9f * std::sqrt(s.scale); }),

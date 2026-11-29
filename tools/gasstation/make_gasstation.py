@@ -419,10 +419,15 @@ def wall(lo, hi, ext, inner=None, col=True):
     x0, y0, z0 = [min(a, b) for a, b in zip(lo, hi)]; x1, y1, z1 = [max(a, b) for a, b in zip(lo, hi)]
     box(ext, (x0, y0, z0), (x1, y1, z1), col)
     t = 0.012
-    if inner == 'W': box(WALL, (x0 - t, y0, z0), (x0, y1, min(z1, CEIL)))
-    if inner == 'E': box(WALL, (x1, y0, z0), (x1 + t, y1, min(z1, CEIL)))
-    if inner == 'S': box(WALL, (x0, y0 - t, z0), (x1, y0, min(z1, CEIL)))
-    if inner == 'N': box(WALL, (x0, y1, z0), (x1, y1 + t, min(z1, CEIL)))
+    # (2026-11-29, the owner: "flashing textures ... on the backside of fuelstation": a lining ran to
+    #  the building's outer corner, its 12 mm end in the plane of the wall round the corner - plaster
+    #  and brick fought there. A lining now stops 2 cm short of the building's outline.)
+    lx0, lx1 = max(x0, BX0 + 0.02), min(x1, BX1 - 0.02)
+    ly0, ly1 = max(y0, BY0 + 0.02), min(y1, BY1 - 0.02)
+    if inner == 'W': box(WALL, (x0 - t, ly0, z0), (x0, ly1, min(z1, CEIL)))
+    if inner == 'E': box(WALL, (x1, ly0, z0), (x1 + t, ly1, min(z1, CEIL)))
+    if inner == 'S': box(WALL, (lx0, y0 - t, z0), (lx1, y0, min(z1, CEIL)))
+    if inner == 'N': box(WALL, (lx0, y1, z0), (lx1, y1 + t, min(z1, CEIL)))
 
 
 def glazing_x(x, y0, y1, z0, z1, n, col=True):
@@ -761,7 +766,7 @@ def shell():
         wall((BX0, a, WALK), (BX0 + t, b, 1.1), BRICK, 'E'); wall((BX0, a, 1.1), (BX0 + t, b, ROOF), CLAD, 'E')
     for y in (-8.4, 9.6):                           # two steel doors in the back wall
         wall((BX0, y - 0.6, 2.3), (BX0 + t, y + 0.6, ROOF), CLAD, 'E')
-        box('g_door', (BX0 + 0.1, y - 0.6, WALK), (BX0 + 0.16, y + 0.6, 2.3), col=True)
+        box('g_door', (BX0 + 0.1, y - 0.59, WALK), (BX0 + 0.16, y + 0.59, 2.29), col=True)      # (1 cm clear of the jambs and the lintel: its edges lay in their planes)
         box('g_chrome', (BX0 + 0.05, y + 0.38, 1.15), (BX0 + 0.1, y + 0.5, 1.2))
         box(LIGHT, (BX0 - 0.1, y - 0.2, 2.5), (BX0, y + 0.2, 2.62)); box('g_steel', (BX0 - 0.12, y - 0.22, 2.62), (BX0, y + 0.22, 2.66))
     # ---- parapet, fascia, roof deck

@@ -366,7 +366,27 @@
                 float wt_calm = 0.0;
 #endif
                 speed *= 1.0 - 0.6 * wt_calm;
-                if (riv_k > 0.001) {
+                // THE FAR RIVER (2026-11-29, the owner: "make sure that river / water from a large
+                // distance is a very simplified river"). All that follows - the carried normals, the
+                // streaks, the flow lines, the stones' wakes, the rapids' rollers, the tumbling water -
+                // is drawn for a river one can stand by. From 260 m it gives way, pixel by pixel (a
+                // dither the temporal filter blends), to the river as it is seen from far off, and
+                // past 520 m only that is worked out: its place, its current, and WHITE where it
+                // runs fast - a rapid by its speed, a fall by the stream's slope.
+                float riv_far = smoothstep(260.0, 520.0, t_water);
+                bool  riv_simple = riv_far > 0.0 &&
+                    (riv_far >= 1.0 || riv_far > fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))));
+                if (riv_k > 0.001 && riv_simple) {
+                    wt_riv_k = riv_k;
+                    wt_riv_flow = rv.xy * speed * riv_k;
+                    wt_riv_speed = speed;
+                    float fast = smoothstep(1.5, 3.4, speed);
+                    float fall = wt_in_stream ? smoothstep(0.45, 1.6, wt_sl) : 0.0;
+                    wt_riv_foam = riv_k * max(0.55 * fast, 0.9 * fall);
+                    wt_riv_B = 0.30 * fast + 0.35 * smoothstep(0.15, 0.6, wt_sl) * wt_sk;
+                    wt_aer = riv_k * max(0.5 * fast, 0.85 * fall);
+                    wt_fall_k = riv_k * smoothstep(0.9, 2.2, wt_sl) * (wt_in_stream ? 1.0 : 0.0);
+                } else if (riv_k > 0.001) {
                     wt_riv_k = riv_k;
                     vec2 fl = rv.xy * speed + scene.water_wind.xy * (0.012 * wt_W);           // (the wind pushes the surface a little)
                     // The piers and rocks standing in it (terrain_rm_water.glsl wt_obstacles): the current

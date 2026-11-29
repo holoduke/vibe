@@ -2353,6 +2353,9 @@ private:
     bool      pilot_prev_gear_key_ = false, pilot_prev_cam_key_ = false;
     int       pilot_cam_ = 0;                       // the camera: pilot.cpp kPilotCams (0 the cockpit)
     bool      pilot_prev_mid_ = false;
+    bool      pilot_lights_ = false, pilot_prev_l_ = false;      // L while flying: the landing light and the navigation lights
+    bool      pilot_landing_light(glm::vec4& pos, glm::vec4& dir, glm::vec4& col) const;
+    void      pilot_nav_lights(std::vector<glm::vec4>& out) const;
     float     pilot_view_roll_ = 0.0f;
     float     pilot_chase_yaw_ = 0.0f, pilot_chase_pitch_ = 0.0f;
     float     pilot_net_t_ = 0.0f;

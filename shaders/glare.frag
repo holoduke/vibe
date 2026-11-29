@@ -10,13 +10,15 @@ void main() {
     vec2 a = abs(v_q);
     float r = length(v_q);
     if (r >= 1.0) discard;
-    float along = pow(1.0 - r, 7.0);
+    // (2026-11-29, the owner: "the streaks/flares of lighting is still too much": the star's arms
+    //  shorter and at 0.55, the horizontal streak a third as long and at 0.10 - it was 0.35)
+    float along = pow(1.0 - r, 11.0) * 0.55;
     float star = along * (pow(max(1.0 - a.x * 6.0, 0.0), 10.0) + pow(max(1.0 - a.y * 6.0, 0.0), 10.0));
     float core = exp(-r * r * 60.0) * 0.5;
-    float ex = pow(1.0 - a.x, 3.0);
+    float ex = pow(1.0 - a.x, 9.0);
     vec3 band = vec3(exp(-pow((v_q.y - 0.012) * 90.0, 2.0)),
                      exp(-pow(v_q.y * 90.0, 2.0)),
                      exp(-pow((v_q.y + 0.012) * 90.0, 2.0)));
-    vec3 streak = band * ex * 0.35;
+    vec3 streak = band * ex * 0.10;
     o_col = vec4(v_col.rgb * ((star + core) + streak), 0.0);
 }

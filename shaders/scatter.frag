@@ -261,7 +261,7 @@ void main() {
             // albedo's luminance. Wholly at the root (where blade and turf meet), partly above.
             {
                 const vec3 kLum = vec3(0.212671, 0.71516, 0.072169);
-                vec3  gcol = scene.grass_color_ground.rgb;
+                vec3  gcol = meadow_tint(scene.grass_color_ground.rgb, vWorldPos.xz, vWorldPos.y, 1.0);      // (the patch it stands in: dry straw, deep green)
                 vec3  g    = sqrt(max(gcol * albedo, vec3(0.0)));
                 vec3  hued = g * (dot(albedo, kLum) / max(dot(g, kLum), 0.001));
                 albedo = mix(albedo, hued, mix(0.9, 0.4, smoothstep(0.0, 0.3, t)));

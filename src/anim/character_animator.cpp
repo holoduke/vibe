@@ -511,7 +511,7 @@ void CharacterAnimator::seated(const CharacterAnimationInput& in) {
             const glm::vec3 cur = glm::normalize(model_rotation(c) * glm::inverse(rest_rot[s]) * fingers[s]);
             const glm::vec3 want = in.seat_desk ? glm::normalize(glm::vec3(s == 0 ? 0.20f : -0.20f, -0.10f, -0.97f))
                                  : in.seat_wheel || in.seat_feet ? glm::normalize(glm::vec3(s == 0 ? 0.22f : -0.22f, -0.20f, -0.95f))
-                                                                 : glm::normalize(glm::vec3(s == 0 ? 0.40f : -0.40f, 0.55f, -0.70f));
+                                                                 : glm::normalize(glm::vec3(s == 0 ? 0.22f : -0.22f, -0.28f, -0.93f));      // (lying on the thigh: forward, down along it, a little inward - it was up and forward, a hand held out)
             const glm::vec3 ax = glm::cross(cur, want);
             const float sl = glm::length(ax), cl = glm::dot(cur, want);
             if (sl > 1e-5f) rotate_in_model(c, glm::angleAxis(std::atan2(sl, cl), ax / sl));

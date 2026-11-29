@@ -563,16 +563,8 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     // gathers (the hollows, the banks within a few metres of the water's level). Two slow
     // fields (about 90 m and 27 m) say where; the ground's slope and its height over the water
     // push them the way the land would.
-    {
-        float mv1 = tile_noise2(pos.xz, 0.011, vec2(17.0));
-        float mv2 = tile_noise2(pos.xz, 0.037, vec2(53.0));
-        float wet  = 1.0 - smoothstep(0.5, 6.0, pos.y - scene.water_params.y);
-        float dryk = clamp(smoothstep(0.52, 0.76, mv1 * 0.65 + mv2 * 0.35) + (1.0 - smoothstep(0.78, 0.96, slope)) * 0.5 - wet, 0.0, 1.0);
-        float lushk = clamp(smoothstep(0.50, 0.26, mv1 * 0.5 + mv2 * 0.5) + wet * 0.6, 0.0, 1.0) * (1.0 - dryk);
-        float gl = dot(grass_top, vec3(0.2126, 0.7152, 0.0722));
-        grass_top = mix(grass_top, gl * vec3(1.50, 1.28, 0.56), dryk * 0.40);
-        grass_top = mix(grass_top, grass_top * vec3(0.70, 0.90, 0.80), lushk * 0.55);
-    }
+    // (scene_ubo.glsl meadow_tint: the grass's blades take the same - scatter.frag, grass_raymarch.frag)
+    grass_top = meadow_tint(grass_top, pos.xz, pos.y, slope);
     float tint_str  = clamp(scene.grass_color_ground.w, 0.0, 1.0);
     col = mix(col, grass_top, grass_amt * tint_str);
 #ifndef VIBE_WATER

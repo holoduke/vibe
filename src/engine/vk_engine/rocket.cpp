@@ -660,7 +660,7 @@ void VulkanEngine::place_office() {
     // Roofed: the hall and the concrete core (not the terrace under the slatted canopy).
     shelters_.push_back({ glm::vec2(base.x - 18.25f, base.z - 7.25f), glm::vec2(base.x + 19.4f, base.z + 7.2f), base.y + 9.3f });
     // No grass through its floor or its terrace (the near ground's bake: veg_stream.cpp).
-    home_grass_cuts_.push_back(glm::vec4(base.x - 19.7f, base.z - 7.8f, base.x + 20.8f, base.z + 14.2f));
+    home_grass_cuts_.push_back(glm::vec4(base.x - 19.7f, base.z - 7.8f, base.x + 20.8f, base.z + 16.3f));      // (to the apron: the forecourt)
     office_pos_ = base;
     log::infof("[office] the pavilion at (%.0f, %.1f, %.0f): %zu mesh parts, %zu tris, %d colliders, %d lights",
                base.x, base.y, base.z, groups.size(), tris, boxes, lights);

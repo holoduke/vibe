@@ -46,7 +46,8 @@ constexpr float kKey = kRefAtDay / 0.104f;
 constexpr float kLookLAtDay = 5.0f;
 // The glare sprites' brightness per unit of glare_strength (0.4 until 2026-11-27: the owner found
 // the glow round the station's and the cars' lights too much).
-constexpr float kGlareGain = 0.28f;
+// (0.28 until 2026-11-29: still too much, the owner)
+constexpr float kGlareGain = 0.20f;
 
 // How far the sights are raised (0 .. 1): the depth of field follows it. VIBE_TEST_AIM=1 holds
 // it at 1 for a capture.

@@ -345,9 +345,12 @@ def build():
     box('o_floor', (X0 + 0.02, YS + 0.02, F), (CORE_X, YN - 0.02, F + 0.012))                 # the hall's polished floor
     # timber deck let into the terrace, in front of the glass
     box(WOOD, (X0 + 1.0, YS - 4.6, F), (CORE_X - 1.0, YS - 0.5, F + 0.02))
-    # steps down to the apron, across the middle
-    for k in range(3):
-        box(CONC, (-7.0, YS - 6.0 - 0.36 * (k + 1), -0.9), (7.0, YS - 6.0 - 0.36 * k, F - 0.15 * (k + 1)), True)
+    # THE FORECOURT (2026-11-29, the owner: "connect entrance launchpad office with the concrete
+    # slab. there is terrain in between"): the launch apron's concrete (its top 0.35 over the
+    # terrace, its edge 3.1 m from the plinth) carried up to the plinth across the building's
+    # whole front - one kerb of 10 cm down from the terrace, no strip of ground. (Three steps
+    # went down to the bare terrain here.)
+    box(CONC, (X0 - 1.5, YS - 9.15, -0.9), (X1 + 2.6, YS - 6.0, 0.35), True)
     # a low wall-bench along the terrace's edge either side of the steps
     for xa, xb in ((X0 - 1.5, -7.6), (7.6, X1 + 2.6)):
         box(CONC, (xa, YS - 6.0, F), (xb, YS - 5.55, F + 0.46), True)
@@ -704,7 +707,7 @@ def nav():
     #      and one between them; the lounge, reception, the kitchen, the meeting room; the stair
     #      (its two ends are nodes, so a walker climbs along the line of the treads) and the
     #      mezzanine.
-    node('o_gnd', -3.0, YS - 7.5, 0.0); node('o_steps', -3.0, YS - 5.7); node('o_ter', -3.0, YS - 3.7); node('o_door', -3.0, YS + 0.1); node('o_in', -3.0, -5.6)
+    node('o_gnd', -3.0, YS - 7.5, 0.35); node('o_steps', -3.0, YS - 5.7); node('o_ter', -3.0, YS - 3.7); node('o_door', -3.0, YS + 0.1); node('o_in', -3.0, -5.6)
     link('o_gnd', 'o_steps', 'o_ter', 'o_door', 'o_in')
     node('o_ter_w', -12.0, YS - 3.9); node('o_ter_e', 7.6, YS - 4.0); link('o_ter_w', 'o_ter', 'o_ter_e')
     for x in (-9.5, 10.4): spot('terrace', x, YS - 5.0, F, 0.0, -1.0, ROCKET)
