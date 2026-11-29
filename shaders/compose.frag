@@ -1633,6 +1633,10 @@ void main() {
         vec2 sf = fract(sample_uv * vec2(textureSize(history_depth, 0)) - 0.5);
         vec4 sw = vec4((1.0 - sf.x) * sf.y, sf.x * sf.y, sf.x * (1.0 - sf.y), (1.0 - sf.x) * (1.0 - sf.y));
         shaft_col *= smoothstep(0.15, 0.85, dot(vec4(lessThan(sg, vec4(0.99999))), sw));
+        // A shaft is sunlight scattered by the AIR between the eye and the surface: none of it
+        // lies in front of a leaf ten metres away. (2026-11-29: without this every crown seen
+        // toward the sun wore a pale veil - "leaves greyish in front of blue sky".)
+        shaft_col *= 1.0 - exp(-eye_dist(uv_here, depth) / 140.0);
         hdr += shaft_col;
     }
 
