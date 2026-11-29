@@ -47,6 +47,9 @@ def leaf(img, depth, bx, by, ang, L, W, kind, tone, z):
         inside = (a > 0.0) & (a < 1.0) & (np.abs(b) < prof)
         vein = np.abs(b) < 0.012
         side = np.clip(b / np.maximum(prof, 1e-4), -1.0, 1.0)
+        edge = np.abs(side)
+        fine = np.abs(np.sin((a * 26.0 - np.abs(b) * 60.0) * np.pi)) < 0.10      # side veins, slanting to the tip
+        along = np.clip(a, 0.0, 1.0)
     else:                                               # maple: five lobes round a centre 0.45 up the leaf
         ca, cb = a - 0.42, b
         r = np.hypot(ca, cb); th = np.arctan2(cb, ca)
@@ -55,7 +58,13 @@ def leaf(img, depth, bx, by, ang, L, W, kind, tone, z):
         inside = r < lobes * (W / L) * 2.2
         vein = (np.abs(np.sin(2.5 * th)) < 0.035 * 0.3 / np.maximum(r, 0.03)) & (np.abs(th) < 2.4)
         side = np.clip(cb * 4.0, -1.0, 1.0)
-    g = tone * (0.80 + 0.20 * side) * (0.86 + 0.28 * MOTTLE)   # one half a little lighter (the blade is folded), a fine mottle
+        edge = np.clip(r / np.maximum(lobes * (W / L) * 2.2, 1e-4), 0.0, 1.0)
+        fine = (np.abs(np.sin(7.5 * th + r * 30.0)) < 0.07) & (r > 0.05)
+        along = np.clip(r * 2.5, 0.0, 1.0)
+    # (2026-11-29: a flat green leaf made a crown of smooth blobs - a haze. A leaf has a dark rim,
+    #  side veins, a base darker than its tip, and no two leaves the same tone.)
+    g = tone * (0.74 + 0.26 * side) * (0.78 + 0.44 * MOTTLE) * (1.0 - 0.45 * np.clip((edge - 0.78) / 0.22, 0.0, 1.0)) * (0.80 + 0.30 * along)
+    g = np.where(fine, g * 1.28, g)   # one half a little lighter (the blade is folded), a fine mottle
     base = (np.float32(0.070) * g, np.float32(0.215) * g, np.float32(0.016) * g) if kind == 'maple' else (np.float32(0.105) * g, np.float32(0.26) * g, np.float32(0.035) * g)
     rgb = [np.where(vein, c * 1.7 + 0.03, c) for c in base]
     put(img, depth, inside, rgb, z)
@@ -81,7 +90,7 @@ def maple():
             sx, sy = x + math.sin(ang) * stalk, y - math.cos(ang) * stalk
             stroke(img, dp, x, y, sx, sy, 0.0028, (0.10, 0.13, 0.03), 0.5)
             L = rng.uniform(0.30, 0.37) * (1.0 - 0.04 * k)
-            leaf(img, dp, sx - math.sin(ang) * 0.03, sy + math.cos(ang) * 0.03, ang + rng.uniform(-0.25, 0.25), L, L * 0.40, 'maple', rng.uniform(0.8, 1.2), z)
+            leaf(img, dp, sx - math.sin(ang) * 0.03, sy + math.cos(ang) * 0.03, ang + rng.uniform(-0.25, 0.25), L, L * 0.40, 'maple', rng.uniform(0.6, 1.35), z)
             z += 1.0
     return img
 
@@ -95,7 +104,7 @@ def willow():
         for side in (-1.0, 1.0):
             x, y = pts[k]
             ang = side * rng.uniform(0.85, 1.35)                    # out and up from the twig, long and narrow
-            leaf(img, dp, x, y, ang, rng.uniform(0.36, 0.46) * (1.0 - 0.03 * k), rng.uniform(0.026, 0.034), 'lance', rng.uniform(0.8, 1.25), z)
+            leaf(img, dp, x, y, ang, rng.uniform(0.36, 0.46) * (1.0 - 0.03 * k), rng.uniform(0.026, 0.034), 'lance', rng.uniform(0.6, 1.4), z)
             z += 1.0
     leaf(img, dp, pts[-1][0], pts[-1][1], 0.1, 0.13, 0.018, 'lance', 1.0, z)
     return img
@@ -120,7 +129,7 @@ def larch(seed):
         n = 22
         for q in range(n):                               # a tuft: needles all round a short spur
             a = r.uniform(0.0, 2.0 * math.pi); L = r.uniform(0.045, 0.085)
-            t = r.uniform(0.75, 1.2)
+            t = r.uniform(0.5, 1.4)
             stroke(img, dp, x, y, x + math.cos(a) * L, y + math.sin(a) * L, 0.0024, (0.085 * t, 0.24 * t, 0.045 * t), z)
         z += 1.0
     return img
