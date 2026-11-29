@@ -23,8 +23,12 @@ float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 // bloom mip chain reproduces the user's bloom_threshold setting.
 vec3 prefilter(vec3 c, float threshold) {
     float l = lum(c);
-    float soft = max(0.0, l - threshold + 0.5);
-    soft = soft * soft / (1.0 + 2.0 * 0.5);
+    // (the knee was 0.5 wide: everything from half the threshold up glowed a little, and sunlit
+    //  snow and pale rock - lit surfaces, not lights - laid a grey band into the sky along every
+    //  ridge. 2026-11-29: a knee of 0.12.)
+    const float knee = 0.12;
+    float soft = clamp(l - threshold + knee, 0.0, 2.0 * knee);
+    soft = soft * soft / (4.0 * knee);
     float w = max(soft, l - threshold);
     return c * (w / max(l, 1e-4));
 }
