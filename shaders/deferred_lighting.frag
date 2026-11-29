@@ -1982,6 +1982,18 @@ void main() {
             //  bough facing the sun's mirror direction lit up as one pale grey patch - from a distance
             //  the crown read as a few flat blobs instead of leaves.)
             sun_term = max(spec_keep, vec3(0.0)) * 0.03 + sunE * lit * diff_albedo * (nw * 0.9 + trans);
+            // AGAINST THE SUN (2026-11-29, the owner: "leaves are a bit grayish in front of blue
+            // sky when looking against the sun"). A crown seen toward the sun is mostly in its own
+            // shade, and what is in shade here had only the sky's blue light: grey-green. A real
+            // crown glows there - sunlight comes THROUGH the leaves, once and again, yellow-green
+            // and saturated. So, looking toward the sun (fwd), a leaf gets light let through its
+            // neighbours even where the shadow ray is blocked (thinner the deeper it is: 0.3 of it
+            // in full shade), coloured as leaf tissue passes it.
+            {
+                float toward = pow(clamp(dot(-Vv, L), 0.0, 1.0), 2.0);
+                vec3  through = diff_albedo * mix(vec3(1.0), vec3(1.55, 1.75, 0.40), green);
+                sun_term += sunE * through * toward * mix(0.30, 0.55, lit) * 0.55;
+            }
         }
     }
     // PEOPLE (people.glsl writes them): SKIN (material 4) and HAIR (9).
