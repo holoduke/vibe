@@ -736,7 +736,7 @@ void build_pine(LevelMesh& m, const PineParams& p, int lod, const Ico& lo, const
         o.habit.asym = 0.05f + 0.42f * v2 * v2;
         o.habit.density = 0.82f + 0.36f * v4;
         o.habit.asym_az = p.seed * 2.7f;
-        o.leaf_kind = scots ? 3.0f : 1.0f;
+        o.leaf_kind = scots ? 3.0f : (glm::fract(p.seed * 23.9f) > 0.72f && !p.old ? 5.0f : 1.0f);      // (some of the spruces are larches: soft light needles in tufts)
         o.leaf_double = true;
         o.leaf_size = 0.20f + 0.030f * p.H;                 // metres
         o.leaf_size_variance = 0.25f;
@@ -798,7 +798,8 @@ void build_oak(LevelMesh& m, const OakParams& p, int lod, const Ico& lo, const I
         o.habit.lean_az = std::atan2(p.top_off.z, p.top_off.x + 1e-6f);
         o.habit.asym = 0.06f + 0.44f * v2 * v2;
         o.habit.asym_az = p.seed * 2.7f;
-        o.leaf_kind = small_leaf ? 2.0f : 0.0f;
+        // (leaves: oak, birch - and a third of the oaks' kind are maples, a third of the birches' kind willows)
+        o.leaf_kind = small_leaf ? (glm::fract(p.seed * 23.9f) > 0.66f ? 6.0f : 2.0f) : (glm::fract(p.seed * 23.9f) > 0.66f ? 4.0f : 0.0f);
         o.leaf_double = true;
         o.leaf_size = (small_leaf ? 0.22f : 0.27f) + 0.030f * Ht;      // metres
         o.leaf_size_variance = 0.35f;
@@ -974,7 +975,7 @@ void build_bush(LevelMesh& m, const BushParams& p, int lod, const Ico& lo, const
         o.seed = uint32_t(p.seed * 6151.0f) + 5u;
         o.children[0] = 7 + p.blobs % 4;
         o.angle[1] = glm::clamp(62.0f * p.sx / glm::max(p.sy, 0.3f), 40.0f, 78.0f);
-        o.leaf_kind = glm::fract(p.seed * 2.3f) > 0.5f ? 2.0f : 0.0f;
+        o.leaf_kind = glm::fract(p.seed * 2.3f) > 0.5f ? 2.0f : (glm::fract(p.seed * 5.9f) > 0.6f ? 4.0f : 0.0f);
         build_ez_tree(m, o, kVegDetail[lod], 1.25f * p.sy + 0.25f);
         return;
     }

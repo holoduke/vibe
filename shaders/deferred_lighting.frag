@@ -145,8 +145,8 @@ vec4 leaf_card_sample(rayQueryEXT rq) {
     vec2 uv = ((rayQueryGetIntersectionPrimitiveIndexEXT(rq, false) & 1) == 0) ? vec2(b.x + b.y, b.y)
                                                                               : vec2(b.x, b.x + b.y);
     float cell = float(cell1 - 1u);
-    vec2 auv = vec2(mod(cell, 2.0) * 0.5 + clamp(uv.x, 0.006, 0.994) * 0.5,
-                    (cell >= 2.0 ? 0.5 : 0.0) + (1.0 - clamp(uv.y, 0.006, 0.994)) * 0.5);
+    vec2 auv = vec2((floor(cell * 0.25) + mod(cell, 2.0) * 0.5 + clamp(uv.x, 0.006, 0.994) * 0.5) * 0.5,
+                    (mod(cell, 4.0) >= 2.0 ? 0.5 : 0.0) + (1.0 - clamp(uv.y, 0.006, 0.994)) * 0.5);
     vec4 s = textureLod(LEAF_ATLAS, auv, 1.5);
     if (cell1 >= 100u) s.rgb = vec3(0.0);     // (bare in winter: no tint)
     return s;

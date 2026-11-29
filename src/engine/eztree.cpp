@@ -705,7 +705,7 @@ EzTreeOptions ez_preset_river_shrub() {
     o.force_dir = glm::vec3(0.0f, -1.0f, 0.0f);          // the stems bow over
     o.force_strength = 0.0045f;
     o.leaf_angle = 58; o.leaf_count = 9; o.leaf_start = 0.22f; o.leaf_size = 3.0f; o.leaf_size_variance = 0.45f;
-    o.leaf_double = true; o.leaf_kind = 2.0f;            // the small-leaf cell
+    o.leaf_double = true; o.leaf_kind = 6.0f;            // willow leaves (leaf_atlas2)
     return o;
 }
 

@@ -706,7 +706,25 @@ void VulkanEngine::load_foliage_textures() {
     if (std::string p = resolve("leaf_atlas.png"); !p.empty()) {
 
         int w = 0, h = 0, c = 0;
-        if (unsigned char* px = stbi_load(p.c_str(), &w, &h, &c, 4)) {
+        if (unsigned char* px0 = stbi_load(p.c_str(), &w, &h, &c, 4)) {
+            // TWO SHEETS SIDE BY SIDE (2026-11-29): the first (cells 0..3: oak, spruce, birch,
+            // pine) and leaf_atlas2.png (4..7: maple, larch, willow, larch; tools/foliage/
+            // make_leaf_atlas2.py) - without the second its half is the first again.
+            std::vector<unsigned char> wide(size_t(w) * 2 * size_t(h) * 4);
+            {
+                int w2 = 0, h2 = 0, c2 = 0;
+                unsigned char* p2 = nullptr;
+                if (const std::string q = resolve("leaf_atlas2.png"); !q.empty()) p2 = ::stbi_load(q.c_str(), &w2, &h2, &c2, 4);
+                const bool ok2 = p2 && w2 == w && h2 == h;
+                for (int y = 0; y < h; ++y) {
+                    std::memcpy(&wide[size_t(y) * size_t(w) * 8], px0 + size_t(y) * size_t(w) * 4, size_t(w) * 4);
+                    std::memcpy(&wide[size_t(y) * size_t(w) * 8 + size_t(w) * 4], (ok2 ? p2 : px0) + size_t(y) * size_t(w) * 4, size_t(w) * 4);
+                }
+                if (p2) ::stbi_image_free(p2);
+            }
+            stbi_image_free(px0);
+            unsigned char* px = wide.data();
+            w *= 2;
             // The leaves' colour is carried out into the empty texels round them (24 texels, a
             // pass each). The picture's empty parts are grey; filtering and the smaller mips
             // mixed that grey into every leaf's edge, and a crown against the sky had a dark
@@ -723,10 +741,10 @@ void VulkanEngine::load_foliage_textures() {
                             if (filled[i]) continue;
                             int r = 0, g = 0, b = 0, c2 = 0;
                             // (within the leaf's own quarter of the atlas: no colour from the next species)
-                            const int x0 = x / (w / 2) * (w / 2), y0 = y / (h / 2) * (h / 2);
+                            const int x0 = x / (w / 4) * (w / 4), y0 = y / (h / 2) * (h / 2);
                             for (int k = 0; k < 4; ++k) {
                                 const int xx = x + (k == 0) - (k == 1), yy = y + (k == 2) - (k == 3);
-                                if (xx < x0 || yy < y0 || xx >= x0 + w / 2 || yy >= y0 + h / 2) continue;
+                                if (xx < x0 || yy < y0 || xx >= x0 + w / 4 || yy >= y0 + h / 2) continue;
                                 const size_t j = size_t(yy) * size_t(w) + size_t(xx);
                                 if (!filled[j]) continue;
                                 r += px[j * 4]; g += px[j * 4 + 1]; b += px[j * 4 + 2]; ++c2;
@@ -742,7 +760,6 @@ void VulkanEngine::load_foliage_textures() {
             put(albedo_textures_[kTexLeaf], px, w, h, VK_FORMAT_R8G8B8A8_SRGB, "foliage/leaf_atlas");
 
             leaf_copy.assign(px, px + size_t(w) * h * 4); leaf_w = w; leaf_h = h;     // (for the tree impostors below)
-            stbi_image_free(px);
             ++loaded;
         }
     }

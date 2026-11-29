@@ -137,8 +137,8 @@ VegImpostorAtlas bake_veg_impostors
             return 1.0f - 1.6f * glm::length(uv - 0.5f);
         }
         const float m = 0.006f;
-        const float au = float(cell % 2) * 0.5f + glm::clamp(uv.x, m, 1.0f - m) * 0.5f;
-        const float av = (cell >= 2 ? 0.5f : 0.0f) + (1.0f - glm::clamp(uv.y, m, 1.0f - m)) * 0.5f;
+        const float au = (float(cell / 4) + float(cell % 2) * 0.5f + glm::clamp(uv.x, m, 1.0f - m) * 0.5f) * 0.5f;      // (two 2 x 2 sheets side by side: veg_leaf.glsl veg_card_uv)
+        const float av = (cell % 4 >= 2 ? 0.5f : 0.0f) + (1.0f - glm::clamp(uv.y, m, 1.0f - m)) * 0.5f;
         const int x = glm::clamp(int(au * float(leaf_w)), 0, leaf_w - 1);
         const int y = glm::clamp(int(av * float(leaf_h)), 0, leaf_h - 1);
         const unsigned char* p = leaf_px + (size_t(y) * leaf_w + x) * 4;
@@ -213,8 +213,8 @@ VegImpostorAtlas bake_veg_impostors
                     rr = glm::length(glm::vec3(p.x, (p.y - cy) * 1.25f, p.z)) / std::max(0.36f * H, 0.3f);
                 }
                 const float inner = glm::mix(0.42f, 1.0f, smooth(0.15f, 0.85f, rr));
-                const glm::vec3 kind = v0.cell % 2 == 1 ? glm::vec3(0.62f, 0.80f, 0.63f)
-                                     : v0.cell >= 2 ? glm::vec3(0.46f, 0.52f, 0.40f) : glm::vec3(0.60f, 0.64f, 0.50f);
+                const glm::vec3 kind = v0.cell % 2 == 1 ? (v0.cell >= 4 ? glm::vec3(0.52f, 0.62f, 0.46f) : glm::vec3(0.62f, 0.80f, 0.63f))
+                                     : v0.cell == 2 ? glm::vec3(0.46f, 0.52f, 0.40f) : v0.cell >= 4 ? glm::vec3(0.50f, 0.54f, 0.44f) : glm::vec3(0.60f, 0.64f, 0.50f);
                 const float cl = glm::dot(tex, glm::vec3(0.3f, 0.6f, 0.1f));
                 col = tex * kind * (0.80f + 0.40f * tone) * inner *
                       glm::mix(0.55f, 1.15f, smooth(0.10f, 0.45f, cl)) *

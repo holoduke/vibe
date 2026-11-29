@@ -136,8 +136,8 @@ vec2 veg_card_uv(vec2 uv, float kind, float m) {
     // 2 x 2 cells: 0 oak, 1 spruce (top row), 2 birch, 3 pine (bottom row).
     float cell = floor(kind);
     m = clamp(m, 0.006, 0.2);
-    return vec2(mod(cell, 2.0) * 0.5 + clamp(uv.x, m, 1.0 - m) * 0.5,
-                (cell >= 2.0 ? 0.5 : 0.0) + (1.0 - clamp(uv.y, m, 1.0 - m)) * 0.5);
+    return vec2((floor(cell * 0.25) + mod(cell, 2.0) * 0.5 + clamp(uv.x, m, 1.0 - m) * 0.5) * 0.5,
+                (mod(cell, 4.0) >= 2.0 ? 0.5 : 0.0) + (1.0 - clamp(uv.y, m, 1.0 - m)) * 0.5);
 }
 vec2 veg_card_uv(vec2 uv, float kind) { return veg_card_uv(uv, kind, 0.006); }
 
