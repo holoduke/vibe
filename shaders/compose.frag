@@ -649,8 +649,14 @@ vec3 ghost_blob(vec2 uv, vec2 center, vec2 axis_norm,
     float db2 = dot(d - ab, d - ab);
     // Vectorize the three chromatic exp() into one vec3 call — the
     // compiler emits a single SIMD exp instruction on most GPUs.
-    return exp(vec3(-dr2, -dg2, -db2) * inv_r2);
+    // (2026-11-29: a Gaussian blob read as a patch of FOG on whatever it fell on - over a tree's
+    //  crown the leaves looked smeared. A real ghost is the image of the aperture: a disc with
+    //  a clean edge, faint inside and a little brighter toward its rim - seen as glass, not as
+    //  haze.)
+    vec3 t = vec3(dr2, dg2, db2) * inv_r2;
+    return (1.0 - smoothstep(0.55, 1.0, t)) * (0.28 + 0.40 * t * t);
 }
+
 
 // Pseudo-lens-flare (John Chapman, 2017). Screen-space, no optical model:
 //
@@ -767,7 +773,7 @@ vec3 lens_flare(vec2 uv) {
         }
     }
 
-    return (ghosts + halo_rgb) * strength * vis;
+    return (ghosts + halo_rgb) * strength * vis * 0.4;
 }
 
 // Equirect → UV. Inverse of the loader's UV → direction mapping:
