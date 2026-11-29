@@ -945,7 +945,11 @@ def ops():
                 # (the corridor is 80 m long: a light for the shader every fourth panel, 16 m apart - one
                 #  in its middle left both ends dark)
                 if y1 - y0 < 4.0 and i % 4 == 2: LIGHTS_IN.append((cx, cy, F + OH - 0.4))
-        if y1 - y0 >= 4.0: LIGHTS_IN.append(((x0 + x1) * 0.5, (y0 + y1) * 0.5, F + OH - 0.4))
+        # (a light for the shader every 9 m or so along a room: one in the middle of the 32 m ready
+        #  room and the 32 m operations office left both their ends dark by day)
+        if y1 - y0 >= 4.0:
+            nl = max(1, int(round((x1 - x0) / 9.0)))
+            for i in range(nl): LIGHTS_IN.append((x0 + (x1 - x0) * (i + 0.5) / nl, (y0 + y1) * 0.5, F + OH - 0.4))
     SHELTERS.append((OX0, OY0, OX1, OY1, R))
     briefing(); planning(); ready_room(); ops_office(); lockers_room(); kit_store(); lobby(); entrance(); corridor(); interior_details()
 
@@ -1552,6 +1556,11 @@ def nav():
     node('gate_o', 249.0, -20.0); link('road_g', 'gate_o')
     # outdoor places people walk to and stand at for a while (the "terrace" kind: on the way
     # between the buildings), and the tower's foot
+    # physical training on the lawn between the apron and the operations building: a squad of
+    # six in two ranks and the one who leads them, facing each other (the "drill" kind)
+    for (x, y) in ((120.0, 63.0), (124.0, 63.0), (128.0, 63.0), (120.0, 67.0), (124.0, 67.0), (128.0, 67.0)):
+        SPOTS.append(('drill', x, y, 0.0, 0.0, -1.0))
+    SPOTS.append(('drill', 124.0, 57.5, 0.0, 0.0, 1.0))
     for (x, y, fx, fy, nd) in ((190.0, 36.0, 0.0, -1.0, 'fc_e'), (150.0, 31.0, -1.0, 0.0, 'fc_m'), (110.0, 38.0, -1.0, 0.3, 'ap_e'), (-10.0, 112.0, 0.0, -1.0, 'ap_n'),
                                (60.0, 112.0, -1.0, 0.0, 'ap_ne'), (-120.0, 60.0, 1.0, 0.0, 'ap_w')):
         SPOTS.append(('terrace', x, y, PAVE, fx, fy))

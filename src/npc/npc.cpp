@@ -44,7 +44,9 @@ enum Role : uint8_t { Cashier, Cook, Server, Local, Traveller, Runner,
                       // the people of an added site (THE ADDED SITES, below)
                       Desk, Floater, Visitor, Crew,
                       // the airfield's (THE ADDED SITES): at the gate, in the briefing room
-                      Guard, Pilot };
+                      Guard, Pilot,
+                      // soldiers at physical training on a site's "drill" spots (2026-11-29)
+                      Drill };
 // What a person of a role wears (npc.h Dress, in bits 4..6 of `look`; the rest of `look` as drawn).
 static uint8_t dressed(uint8_t look, Role role) {
     const uint32_t h = (uint32_t(look) * 2654435761u) >> 24;          // (0 .. 255, of the person's own byte)
@@ -55,6 +57,7 @@ static uint8_t dressed(uint8_t look, Role role) {
     case Desk: case Floater: d = h < 150 ? Dress::Office : Dress::Garrison; break;
     case Guard: d = Dress::Soldier; break;
     case Pilot: d = Dress::Garrison; break;
+    case Drill: d = Dress::Garrison; break;
     case Local: case Traveller: d = h < 50 ? Dress::Garrison : Dress::Civilian; break;
     default: d = Dress::Civilian; break;
     }
@@ -371,6 +374,7 @@ struct World::Impl {
         else if (pl.kind == "point") st.style = 5;
         else if (pl.kind == "wall") st.style = r.chance(0.5f) ? 5 : 7;
         else if (pl.kind == "group" || pl.kind == "coffee") st.style = 6;
+        else if (pl.kind == "drill") st.style = 8;                                  // (physical training: the renderer's exercise clips)
         else if (pl.kind == "guard") st.style = r.chance(0.5f) ? 1 : 4;          // (the airfield's gate: arms crossed, or looking down the road)
         else st.style = 7;                                   // (window, terrace, rail, watch, edge: looks at what is there)
         st.aim = pl.aim; st.has_aim = pl.has_aim;
@@ -434,6 +438,9 @@ struct World::Impl {
         case Crew:
             if (r < 0.14f && zone_stand(a, plan, "group", 20.0f, 50.0f)) break;
             zone_stand(a, plan, "tech", 12.0f, 34.0f);
+            break;
+        case Drill:          // (stays on the square: a few minutes on one of its places, then another)
+            zone_stand(a, plan, "drill", 120.0f, 300.0f);
             break;
         case Guard:          // (the airfield's gate: at the barrier and the road, now and then in the guard house)
             if (r < 0.80f && zone_stand(a, plan, "guard", 40.0f, 120.0f)) break;
@@ -1882,6 +1889,8 @@ void World::populate(uint32_t seed, int traffic) {
         const std::vector<int> brief = shuffled(of_kind(w.seats, "brief"));
         for (size_t i = 0; i < brief.size() && i < brief.size() / 3; ++i) add(Pilot, brief[i], -1);
         if (base) for (int i = 0; i < 2; ++i) add(Floater, -1, -1);
+        // a squad at physical training: one on every "drill" spot
+        for (int sp : of_kind(w.spots, "drill")) add(Drill, -1, sp);
     }
     w.snapshot(w.cur); w.prev = w.cur;
 }

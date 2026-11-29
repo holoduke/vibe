@@ -694,6 +694,15 @@ void VulkanEngine::npc_pose(float dt) {
                 loop_seat = loop_nm != nullptr;
             } else if (v.pose == npc::Pose::Work) {
                 loop_nm = v.style == 1 ? kTill[turn(3, 12.0)] : (v.style == 2 || v.car != 255) ? "fuel" : "till";
+                // (2026-11-29) Somebody seeing to a thing - a technician at an aircraft, a tank, a
+                // bench - does not only press buttons: by turns down on a knee at it, reaching up
+                // into it, both hands on a part, lifting something off the floor, noting it down.
+                if (v.style == 0 && v.car == 255) {
+                    static const char* kSee[] = { "till", "wk_plant", "wk_hang_picture", "wk_slice", "wk_mix", "wk_pickup", "till", "wk_chalkboard", "wk_paint" };
+                    const uint32_t ws = uint32_t((life_clock + double(v.id) * 2.9) / 11.0);
+                    const char* nm = kSee[(uint32_t(v.id) * 3u + ws * 5u) % (sizeof(kSee) / sizeof(kSee[0]))];
+                    if (have(nm)) loop_nm = nm;
+                }
                 if (!have(loop_nm) && v.style == 1) loop_nm = "cashier";
             } else if (v.pose == npc::Pose::Stand) {
                 // (5 points at something, 6 talks in a group, 7 looks at something - the pavilion's and
@@ -703,6 +712,14 @@ void VulkanEngine::npc_pose(float dt) {
                 static const char* kWatchStand[4] = { "look_far", "look_hips", nullptr, "look_crossed" };
                 loop_nm = v.style == 5 ? nullptr : v.style == 6 ? kTalkStand[v.id & 3] : v.style == 7 ? kWatchStand[v.id & 3] : kLook[v.style % 5][v.id & 1];
                 if (!have(loop_nm)) loop_nm = v.style >= 5 ? nullptr : kLook[v.style % 5][0];
+                // Physical training (style 8, the "drill" spots): the whole squad does the same
+                // exercise - warming up, jumping jacks, stretches, lifting - and changes together
+                // every 40 s (the world's clock, not the person's).
+                if (v.style == 8) {
+                    static const char* kDrill[] = { "ex_warmup", "ex_jacks", "ex_stretch", "ex_lift", "st_flex" };
+                    const char* nm = kDrill[uint32_t(life_clock / 40.0) % (sizeof(kDrill) / sizeof(kDrill[0]))];
+                    loop_nm = have(nm) ? nm : nullptr;
+                }
                 // MORE TO DO (2026-11-29; clips of tools: hy-motion vibe_prompts/lively.txt). Somebody
                 // who stands does not hold one stance for ever: half the time the stance above, the
                 // other half something of a list that goes with how the person is dressed - a
@@ -728,6 +745,7 @@ void VulkanEngine::npc_pose(float dt) {
                     const int dress = (v.look >> 4) & 7;
                     const char* extra = nullptr;
                     if (v.style == 6) { if ((pickn / 3u) % 2u == 0u) extra = kTalkers[pickn % (sizeof(kTalkers) / sizeof(kTalkers[0]))]; }
+                    else if (v.style == 8) { }
                     else if (v.style < 5 && (slot + v.id) % 2u == 1u) {
                         extra = dress <= 1 ? kMil[pickn % (sizeof(kMil) / sizeof(kMil[0]))]
                               : dress == 3 ? kTech[pickn % (sizeof(kTech) / sizeof(kTech[0]))]
