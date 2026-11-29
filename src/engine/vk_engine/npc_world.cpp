@@ -703,6 +703,38 @@ void VulkanEngine::npc_pose(float dt) {
                 static const char* kWatchStand[4] = { "look_far", "look_hips", nullptr, "look_crossed" };
                 loop_nm = v.style == 5 ? nullptr : v.style == 6 ? kTalkStand[v.id & 3] : v.style == 7 ? kWatchStand[v.id & 3] : kLook[v.style % 5][v.id & 1];
                 if (!have(loop_nm)) loop_nm = v.style >= 5 ? nullptr : kLook[v.style % 5][0];
+                // MORE TO DO (2026-11-29; clips of tools: hy-motion vibe_prompts/lively.txt). Somebody
+                // who stands does not hold one stance for ever: half the time the stance above, the
+                // other half something of a list that goes with how the person is dressed - a
+                // stretch, a yawn, a drink, a phone call, reading a paper, looking up at an
+                // aircraft; a soldier at ease or with a radio or binoculars; a technician with a
+                // clipboard, down on one knee at something, signalling. Which one changes every
+                // 13 s or so, at each person's own moment.
+                {
+                    // (the names: real capture from the CMU database, cooked with --cmu-actions - only
+                    //  takes that stay where they stand and last four seconds or more; the st_ / si_
+                    //  names of vibe_prompts/lively.txt are text-to-motion clips not made yet - a name
+                    //  the set does not have is skipped)
+                    static const char* kCivil[] = { "st_drink_soda", "st_bottle", "st_coffee_sip", "st_drink_water", "st_phone_answer", "st_phone_dial",
+                                                    "st_handheld", "st_camera", "st_headphones", "st_comb", "st_jacket_on", "st_swat_fly", "st_stretch_yawn_c",
+                                                    "st_wave", "st_happy", "st_laugh_c", "st_wait_old", "st_still", "st_buy", "st_yawn", "st_read", "st_look_sky" };
+                    static const char* kMil[] = { "st_still", "st_wait_strong", "st_drink_water", "st_bottle", "st_stretch_yawn_c", "st_signals", "st_swat_fly",
+                                                  "st_handheld", "st_flex", "st_wave", "ex_stretch", "st_at_ease", "wk_radio", "wk_binoculars" };
+                    static const char* kTech[] = { "st_signals", "st_handheld", "wk_pickup", "st_drink_soda", "st_reach", "st_swat_fly", "st_stretch_yawn_c",
+                                                   "st_headphones", "wk_plant", "wk_heavy_box", "wk_hang_picture", "st_wait_strong", "st_clipboard", "wk_kneel_wrench" };
+                    static const char* kTalkers[] = { "st_laugh_c", "st_happy", "st_handshake", "st_upset", "st_wave", "st_explain", "st_buy" };
+                    const uint32_t slot = uint32_t((life_clock + double(v.id) * 3.7) / 13.0);
+                    const uint32_t pickn = uint32_t(v.id) * 11u + slot * 7u;
+                    const int dress = (v.look >> 4) & 7;
+                    const char* extra = nullptr;
+                    if (v.style == 6) { if ((pickn / 3u) % 2u == 0u) extra = kTalkers[pickn % (sizeof(kTalkers) / sizeof(kTalkers[0]))]; }
+                    else if (v.style < 5 && (slot + v.id) % 2u == 1u) {
+                        extra = dress <= 1 ? kMil[pickn % (sizeof(kMil) / sizeof(kMil[0]))]
+                              : dress == 3 ? kTech[pickn % (sizeof(kTech) / sizeof(kTech[0]))]
+                              : kCivil[pickn % (sizeof(kCivil) / sizeof(kCivil[0]))];
+                    }
+                    if (have(extra)) loop_nm = extra;
+                }
             } else if (v.pose == npc::Pose::Walk && std::abs(v.speed) > 0.5f * 1.35f * npc::kPace[v.look % 8]) {
                 // (a way of walking of its own once it is under way: its first and last steps are
                 //  the plain walk's, which has starts and stops - a walking clip slowed to a
@@ -724,6 +756,15 @@ void VulkanEngine::npc_pose(float dt) {
                 else if (!loop_nm) {
                     if (v.id % 3 == 0) { layer_nm = "look_phone"; free_hands = 0; }
                     else if (v.id % 3 == 1) layer_nm = "sit_idle";
+                    // (2026-11-29: and, two turns in three, one of the seated clips' upper body - a
+                    //  book, a doze, a phone call, elbows on the knees, a stretch, a notebook, a cup)
+                    static const char* kSeat[] = { "si_read", "si_doze", "si_phone", "si_lean_fwd", "si_stretch", "si_write", "si_phone_look",
+                                                   "si_listen", "si_coffee", "si_laugh", "si_raise_hand" };
+                    const uint32_t sslot = uint32_t((life_clock + double(v.id) * 5.3) / 16.0);
+                    if ((sslot + v.id) % 3u != 0u) {
+                        const char* nm = kSeat[(uint32_t(v.id) * 5u + sslot * 3u) % (sizeof(kSeat) / sizeof(kSeat[0]))];
+                        if (have(nm)) { layer_nm = nm; free_hands = 0; }
+                    }
                 } else if (is("table_idle") && turn2 == 0) { layer_nm = "table_talk"; layer_mask = anim::LayerMask::Arms; }
                 else if ((is("bar_idle") || is("bar_sit")) && turn2 == 0) { layer_nm = "bar_talk"; layer_mask = anim::LayerMask::Head; }
                 // (the hand with the fork or the glass is the right one)

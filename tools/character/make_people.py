@@ -477,46 +477,94 @@ SIZES["people_head_0_lod2"] = write_file("people_head_0_lod2.qchar", soldier_hea
 # =====================================================================================
 # 2. A cap: a crown and a peak, in the uniform's camouflage, on the head bone
 # =====================================================================================
-def make_cap():
+def make_cap(hv=None):
+    """A baseball cap fitted to ONE head (hv: that head's vertices in the world; None = the
+    soldier's). Until 2026-11-29 there was one cap, fitted to the soldier's skull and worn by
+    every face: the rounder and the heavier heads came out through it. The crown follows the
+    skull's own outline at each height (its widest point in each of 28 directions, 9 mm out),
+    has an inside (so it is whole seen from below and from behind) and a peak with thickness."""
     hb = RIG.data.bones["head"]
-    top = RIG.matrix_world @ hb.tail_local
     hd = RIG.matrix_world @ hb.head_local
-    # the skull: the head's highest base-mesh vertex and its widest
-    hv = [BASE.matrix_world @ v.co for v in BASE.data.vertices if v.co.z > hd.z + 0.05]
+    if hv is None:
+        hv = [BASE.matrix_world @ v.co for v in BASE.data.vertices if v.co.z > hd.z + 0.05]
+    hv = [Vector(p) for p in hv]
     zt = max(p.z for p in hv)
-    cx = sum(p.x for p in hv) / len(hv)
-    cy = sum(p.y for p in hv) / len(hv)
-    rx = max(abs(p.x - cx) for p in hv if p.z > zt - 0.07) + 0.010
-    ry = max(abs(p.y - cy) for p in hv if p.z > zt - 0.07) + 0.010
+    top = [p for p in hv if p.z > zt - 0.09]
+    cx = sum(p.x for p in top) / len(top)
+    cy = sum(p.y for p in top) / len(top)
     mesh = bpy.data.meshes.new("cap")
     bm = bmesh.new()
-    rings, segs = 6, 28
-    z0 = zt - 0.085
-    verts = []
+    rings, segs = 7, 28
+    z0 = zt - 0.085                                   # the band: 8.5 cm under the crown of the head
+    GAP = 0.009
+
+    def reach(th, z):
+        """How far the skull reaches from the axis in direction th, at height z and above."""
+        dx, dy = math.sin(th), math.cos(th)
+        r = 0.0
+        for p in hv:
+            if p.z < z - 0.012:
+                continue
+            ox, oy = p.x - cx, p.y - cy
+            d = ox * dx + oy * dy
+            if d > r and abs(ox * dy - oy * dx) < 0.022:
+                r = d
+        return r
+
+    # The crown is a smooth dome over the band's outline (the skull's outline there, evened out
+    # round the head), made as much larger as it takes to clear the skull everywhere above it -
+    # following the skull point by point gave a lumpy crown.
+    band = [reach(2.0 * math.pi * sg / segs, z0) + GAP for sg in range(segs)]
+    for _ in range(3):
+        band = [0.25 * band[(sg - 1) % segs] + 0.5 * band[sg] + 0.25 * band[(sg + 1) % segs] for sg in range(segs)]
+    band = [b + 0.003 for b in band]
+    def prof(t): return max(math.cos(t * math.pi * 0.5), 0.0) ** 0.72
+    def zof(t): return z0 + (zt + GAP + 0.004 - z0) * math.sin(t * math.pi * 0.5)
+    grow = 1.0
+    for r in range(1, rings):
+        t = r / rings
+        for sg in range(segs):
+            need = reach(2.0 * math.pi * sg / segs, zof(t)) + 0.005
+            grow = max(grow, need / max(band[sg] * prof(t), 1e-4))
+    grow = min(grow, 1.12)
+    verts = []; inner = []
     for r in range(rings + 1):
         t = r / rings
-        a = t * math.pi * 0.5
-        row = []
-        for s in range(segs):
-            th = 2.0 * math.pi * s / segs
-            k = math.cos(a)
-            row.append(bm.verts.new((cx + rx * k * math.sin(th), cy + ry * k * math.cos(th), z0 + (zt + 0.012 - z0) * math.sin(a) * (0.86 if t < 1.0 else 0.92))))
-        verts.append(row)
+        z = zof(t)
+        row = []; rin = []
+        for sg in range(segs):
+            th = 2.0 * math.pi * sg / segs
+            rr = band[sg] * (prof(t) * (1.0 + (grow - 1.0) * math.sin(t * math.pi))) if r < rings else 0.012
+            rr = max(rr, 0.012)
+            row.append(bm.verts.new((cx + rr * math.sin(th), cy + rr * math.cos(th), z)))
+            rin.append(bm.verts.new((cx + (rr - 0.003) * math.sin(th), cy + (rr - 0.003) * math.cos(th), z - 0.002 * t)))
+        verts.append(row); inner.append(rin)
     for r in range(rings):
-        for s in range(segs):
-            a, b, c, d = verts[r][s], verts[r][(s + 1) % segs], verts[r + 1][(s + 1) % segs], verts[r + 1][s]
+        for sg in range(segs):
+            a, b, c, d = verts[r][sg], verts[r][(sg + 1) % segs], verts[r + 1][(sg + 1) % segs], verts[r + 1][sg]
             bm.faces.new((a, b, c, d))
-    # the peak, out over the brow (forward is -y)
+            a, b, c, d = inner[r][sg], inner[r][(sg + 1) % segs], inner[r + 1][(sg + 1) % segs], inner[r + 1][sg]
+            bm.faces.new((d, c, b, a))                 # the inside
+    # the button on top
+    bt = [bm.verts.new((cx + 0.011 * math.sin(2.0 * math.pi * k / 8), cy + 0.011 * math.cos(2.0 * math.pi * k / 8), zt + GAP + 0.004)) for k in range(8)]
+    bc = bm.verts.new((cx, cy, zt + GAP + 0.010))
+    for k in range(8):
+        bm.faces.new((bt[k], bt[(k + 1) % 8], bc))
+    # the peak, out over the brow (forward is -y): 7.5 cm, curved down at its sides, 4 mm thick
     peak = []
-    for s in range(9):
-        th = math.pi + (s - 4) / 4.0 * 1.05
-        p0 = (cx + rx * math.sin(th), cy + ry * math.cos(th), z0 + 0.004)
-        p1 = (cx + (rx + 0.065) * math.sin(th) * 0.95, cy + (ry + 0.075) * math.cos(th), z0 - 0.010)
-        q0 = (p0[0], p0[1], p0[2] - 0.003); q1 = (p1[0], p1[1], p1[2] - 0.003)
-        peak.append((bm.verts.new(p0), bm.verts.new(p1), bm.verts.new(q0), bm.verts.new(q1)))
-    for s in range(8):
-        bm.faces.new((peak[s][0], peak[s + 1][0], peak[s + 1][1], peak[s][1]))
-        bm.faces.new((peak[s][3], peak[s + 1][3], peak[s + 1][2], peak[s][2]))     # (the underside)
+    for k in range(11):
+        u = (k - 5) / 5.0
+        th = math.pi + u * 1.10
+        r0 = band[int(round(th / (2.0 * math.pi) * segs)) % segs]
+        droop = 0.012 * u * u
+        p0 = (cx + r0 * math.sin(th), cy + r0 * math.cos(th), z0 + 0.006 - droop * 0.3)
+        out = 0.075 * (1.0 - 0.55 * u * u)
+        p1 = (cx + (r0 + out) * math.sin(th) * (1.0 - 0.10 * abs(u)), cy + (r0 + out) * math.cos(th), z0 - 0.006 - droop)
+        peak.append((bm.verts.new(p0), bm.verts.new(p1), bm.verts.new((p0[0], p0[1], p0[2] - 0.004)), bm.verts.new((p1[0], p1[1], p1[2] - 0.004))))
+    for k in range(10):
+        bm.faces.new((peak[k][0], peak[k + 1][0], peak[k + 1][1], peak[k][1]))
+        bm.faces.new((peak[k][3], peak[k + 1][3], peak[k + 1][2], peak[k][2]))     # (the underside)
+        bm.faces.new((peak[k][1], peak[k + 1][1], peak[k + 1][3], peak[k][3]))     # (its edge)
     uvl = bm.loops.layers.uv.new()
     for f in bm.faces:
         for l in f.loops:
@@ -533,6 +581,7 @@ def make_cap():
 
 CAP = make_cap()
 SIZES["people_cap"] = write_file("people_cap.qchar", [Part(CAP, T_SUIT, R_CAMO, weights=head_only)])
+SIZES["people_cap_0"] = write_file("people_cap_0.qchar", [Part(CAP, T_SUIT, R_CAMO, weights=head_only)])
 
 if ONLY == "atlas":
     log("only the soldier: stopping before the outfits")
@@ -871,6 +920,10 @@ def make_face(i, spec):
         for lod, r in enumerate((1.0, 0.4)):
             fname = "people_hair_%d%s.qchar" % (i, "" if lod == 0 else "_lod%d" % lod)
             SIZES[fname[:-6]] = write_file(fname, [Part(hair, ht, R_HAIR, ratio=r, weights=head_only)])
+    # this head's own cap (make_cap): fitted to the skull as it is now
+    cap = make_cap([hm.matrix_world @ v.co for k, v in enumerate(hm.data.vertices) if HEADW[k] > 0.5 and (hm.matrix_world @ v.co).z > (RIG.matrix_world @ RIG.data.bones["head"].head_local).z + 0.05])
+    SIZES["people_cap_%d" % i] = write_file("people_cap_%d.qchar" % i, [Part(cap, T_SUIT, R_CAMO, weights=head_only)])
+    cap.hide_set(True)
     # (out of the way of the next one)
     for o in (hm, eyes, brow, hair):
         if o is not None:

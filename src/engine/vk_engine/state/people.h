@@ -36,7 +36,8 @@ struct VulkanEngine::PeopleState {
     SkinMesh bodies[kPeopleOutfits][kBodyLods];      // [0] unused: the soldier is body_lod_
     SkinMesh heads[kPeopleHeads][kBodyLods];
     SkinMesh hair[kPeopleHeads][kBodyLods];
-    SkinMesh helmet[kBodyLods], cap[kBodyLods];
+    SkinMesh helmet[kBodyLods];
+    SkinMesh cap[kPeopleHeads][kBodyLods];           // a cap for every head: each is fitted to that skull (make_people.py make_cap)
     bool     ok = false;
 };
 

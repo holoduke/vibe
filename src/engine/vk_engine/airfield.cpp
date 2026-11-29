@@ -235,7 +235,7 @@ const AfMat kAfMats[] = {
     { "a_door",     -1, { 0.17f, 0.23f, 0.19f }, 1.0f, {}, false, false },
     { "a_door_h",   40, { 0.40f, 0.45f, 0.40f }, 2.0f, {}, false, false },
     { "a_seat",     29, { 0.16f, 0.20f, 0.28f }, 0.4f, { 0.01f, 0.012f, 0.016f }, false, false },
-    { "a_desk",     52, { 0.95f, 0.93f, 0.90f }, 1.6f, { 0.03f, 0.03f, 0.028f }, false, false },
+    { "a_desk",     52, { 0.95f, 0.93f, 0.90f }, 0.8f, { 0.03f, 0.03f, 0.028f }, false, false },
     { "a_wood",     26, { 0.95f, 0.90f, 0.82f }, 1.6f, {}, false, false },
     { "a_leather",  50, { 0.20f, 0.105f, 0.058f }, 0.5f, { 0.012f, 0.006f, 0.003f }, false, false },
     { "a_leather_l",50, { 0.26f, 0.15f, 0.085f }, 0.5f, { 0.015f, 0.008f, 0.004f }, false, false },

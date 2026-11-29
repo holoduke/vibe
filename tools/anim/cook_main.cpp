@@ -27,13 +27,14 @@ int main(int argc, char** argv) {
     const std::string dir = argv[1], qchar = argv[2], out = argv[3];
     anim::offline::RetargetParams rp = anim::offline::style100_params();
     anim::offline::CompressParams cp;
-    std::string cmu_dir, act_dir;
+    std::string cmu_dir, act_dir, cmu_act_dir;
     bool reversed = true;
     for (int i = 4; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--rate") && i + 1 < argc) rp.out_rate = float(std::atof(argv[++i]));
         else if (!std::strcmp(argv[i], "--no-optimize")) cp.optimize = false;
         else if (!std::strcmp(argv[i], "--cmu") && i + 1 < argc) cmu_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--actions") && i + 1 < argc) act_dir = argv[++i];
+        else if (!std::strcmp(argv[i], "--cmu-actions") && i + 1 < argc) cmu_act_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--no-reversed")) reversed = false;
         else { std::fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
     }
@@ -77,6 +78,27 @@ int main(int argc, char** argv) {
         arp.out_rate = rp.out_rate;
         if (!anim::offline::cook_takes(act_dir, acts, skel, arp, cp, "Tencent HY-Motion 1.0 (text to motion), generated locally",
                                        "Tencent HY-Motion 1.0 Community License (territory-limited: see License.txt of the model)",
+                                       asset, cooked, log, &why)) {
+            std::fprintf(stderr, "cook failed: %s\n", why.c_str());
+            return 1;
+        }
+    }
+    // Actions from the CMU database (2026-11-29): every .bvh in the directory, named by its file
+    // (st_laugh.bvh -> "st_laugh"), retargeted as the CMU runs are. Real capture of everyday
+    // things - drinking, laughing, waving, sweeping, washing a window - where the text-to-motion
+    // generator cannot run (it needs the whole video card). docs/animation/actions.md.
+    if (!cmu_act_dir.empty()) {
+        std::vector<anim::offline::TakeSource> acts;
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(cmu_act_dir, ec)) {
+            if (!e.is_regular_file() || e.path().extension() != ".bvh") continue;
+            acts.push_back({ e.path().filename().string(), e.path().stem().string(), anim::kTagAction, false });
+        }
+        std::sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
+        anim::offline::RetargetParams arp = anim::offline::cmu_params();
+        arp.out_rate = rp.out_rate;
+        if (!anim::offline::cook_takes(cmu_act_dir, acts, skel, arp, cp, "CMU Graphics Lab Motion Capture Database",
+                                       "free to use and to include in products (mocap.cs.cmu.edu; created with funding from NSF EIA-0196217)",
                                        asset, cooked, log, &why)) {
             std::fprintf(stderr, "cook failed: %s\n", why.c_str());
             return 1;

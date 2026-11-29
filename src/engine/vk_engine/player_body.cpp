@@ -680,7 +680,7 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
         if (const SkinMesh* h = level(people_->heads[look.head])) head = h;
         if (look.hair) extra[0] = level(people_->hair[look.head]);
         if (look.gear == 1) extra[1] = level(people_->helmet);
-        else if (look.gear == 2) extra[1] = level(people_->cap);
+        else if (look.gear == 2) extra[1] = level(people_->cap[look.head]);
     }
     if (!body) return;
     // the look block: six rows after the bones in this character's region (shaders/people.glsl)
@@ -865,6 +865,9 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     const glm::vec3 eye = (m > 0.35f || r.chance(0.35f)) ? kEyes[0] : kEyes[r.pick(5)];
     L.row[5] = glm::vec4(eye, r.uni());
     // hair cards only where there is no headgear and the hair is not cropped
+    // VIBE_PEOPLE_GEAR=<0 none, 1 helmet, 2 cap>: everybody wears that (test captures of the headgear's fit).
+    static const int kGear = std::getenv("VIBE_PEOPLE_GEAR") ? std::atoi(std::getenv("VIBE_PEOPLE_GEAR")) : -1;
+    if (kGear >= 0) L.gear = uint8_t(kGear);
     L.hair = f.cards && L.gear == 0 && !military;
     L.height = r.range(0.965f, 1.035f);
     L.width = L.height * r.range(0.97f, 1.05f);
@@ -892,7 +895,7 @@ void VulkanEngine::init_people() {
             if (l < 2) load("people_hair_" + std::to_string(h) + kLod[l], P.hair[h][l]);
         }
     for (int l = 0; l < 2; ++l) load(std::string("people_helmet") + kLod[l], P.helmet[l]);
-    load("people_cap", P.cap[0]);
+    for (int h = 0; h < kPeopleHeads; ++h) load("people_cap_" + std::to_string(h), P.cap[h][0]);
     P.ok = P.heads[0][0].index_count > 0;
     if (body_bones_.size() > size_t(kLookRow / 3)) { log::warnf("[people] %zu bones: no room for the look block - everybody is the soldier", body_bones_.size()); P.ok = false; }
     log::infof("[people] %d meshes (%.1f MB on the GPU)%s", files, double(bytes) / 1048576.0,
@@ -907,7 +910,7 @@ void VulkanEngine::destroy_people() {
     for (auto& o : P.heads) for (SkinMesh& m : o) kill(m);
     for (auto& o : P.hair) for (SkinMesh& m : o) kill(m);
     for (SkinMesh& m : P.helmet) kill(m);
-    for (SkinMesh& m : P.cap) kill(m);
+    for (auto& o : P.cap) for (SkinMesh& m : o) kill(m);
     delete people_;
     people_ = nullptr;
 }
