@@ -542,7 +542,7 @@
         h += 0.03 * smoothstep(0.28, 0.42, gnd_lawn) * (1.0 - smoothstep(0.55, 0.9, gnd_lawn)) * (1.0 - gnd_rockw) * (1.0 - clamp(rm_road.x + rm_road.y, 0.0, 1.0));
         // The loose stones (terrain_rm_pebbles.glsl; the normal looked them up): with the march
         // they were part of the marched surface, with the patches they are raised here.
-        if (peb0_h > 0.0) h = max(h, min(peb0_h, 0.10) * (1.0 - smoothstep(10.0, 20.0, t)) * (1.0 - plateauWeight(pos.xz)));
+        if (peb0_h > 0.0) h = max(h, min(peb0_h, 0.17) * (1.0 - smoothstep(10.0, 20.0, t)) * (1.0 - plateauWeight(pos.xz)));
         // The paved road, worn: the stones stand 6.5 cm out of their joints; along the two wheel
         // lines (a cart's, 1.5 m apart) and where the bed has settled they are pressed down - the
         // road's height is a FACTOR on what is there, as the reference game's road decal does it

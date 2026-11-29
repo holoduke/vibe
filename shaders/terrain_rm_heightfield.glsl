@@ -1003,6 +1003,9 @@ float rm_patch_hit(vec3 ro, inout vec3 rd, float t_max) {
     if (t > 1500.0 || (t_max > 0.0 && t > t_max)) return -1.0;
     vec3 p = ro + rd * t;
     float hp = rm_patch_height(p.xz, t, false);
+    // (the ground's slope here from its neighbours on the screen: for the stones' march at the end)
+    vec2  sdx = dFdx(p.xz), sdy = dFdy(p.xz);
+    float shx = dFdx(hp), shy = dFdy(hp);
     // (2026-11-27, the "streaky cliff" under the castle lane's wall. Where the formula is steeper than
     //  the mesh's vertices can follow - a bank cut sheer, a road's shelf - the mesh draws the face as a
     //  slope a vertex spacing wide, and every pixel on it was put on the formula straight above or
@@ -1044,24 +1047,23 @@ float rm_patch_hit(vec3 ro, inout vec3 rd, float t_max) {
     // the hit (two more heights), the stones from their own formula (rm_pebbles).
     float nk = GND_SSDM ? gnd_near_share(t) * (1.0 - smoothstep(10.0, 20.0, t)) : 0.0;
     if (nk > 0.01 && g_snow < 0.5) {
-        const float e = 0.06;
-        vec2 gr = vec2(rm_patch_height(p.xz + vec2(e, 0.0), t, false) - hp,
-                       rm_patch_height(p.xz + vec2(0.0, e), t, false) - hp) / e;
+        float sdet = sdx.x * sdy.y - sdx.y * sdy.x;
+        vec2 gr = abs(sdet) > 1e-12 ? vec2(shx * sdy.y - shy * sdx.y, shy * sdx.x - shx * sdy.x) / sdet : vec2(0.0);
         gr = clamp(gr, vec2(-1.5), vec2(1.5));
         float slope = rd.y - dot(gr, rd.xz);                    // the ray's fall onto that plane, per metre
         if (slope < -0.03) {
             float pw = 1.0 - plateauWeight(p.xz);
-            float hmax = 0.10 * nk * pw;
+            float hmax = 0.17 * nk * pw;
             float back = min(hmax / -slope, min(1.2, t - 0.06));
             int pm = g_peb_mode;
             g_peb_mode = 2;
-            const int kS = 14;
+            const int kS = 12;
             float ta = t - back, dt = back / float(kS);
             float t0 = ta, t1 = -1.0;
             for (int i = 0; i <= kS; ++i) {
                 float tt = ta + dt * float(i);
                 vec3  q  = ro + rd * tt;
-                float st = min(rm_pebbles(q.xz, tt), 0.10) * nk * pw;
+                float st = min(rm_pebbles(q.xz, tt), 0.17) * nk * pw;
                 if (q.y - (hp + dot(gr, q.xz - p.xz)) < st) { t1 = tt; break; }
                 t0 = tt;
             }
@@ -1069,7 +1071,7 @@ float rm_patch_hit(vec3 ro, inout vec3 rd, float t_max) {
                 for (int i = 0; i < 4; ++i) {
                     float tm = 0.5 * (t0 + t1);
                     vec3  q  = ro + rd * tm;
-                    float st = min(rm_pebbles(q.xz, tm), 0.10) * nk * pw;
+                    float st = min(rm_pebbles(q.xz, tm), 0.17) * nk * pw;
                     if (q.y - (hp + dot(gr, q.xz - p.xz)) < st) t1 = tm; else t0 = tm;
                 }
                 t = t1;

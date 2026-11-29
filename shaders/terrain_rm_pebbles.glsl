@@ -127,7 +127,8 @@ float rm_pebbles(vec2 wp, float t) {
     if (wD > 0.0) {
         float d2 = 0.03 + 0.30 * smoothstep(0.45, 0.80, peb_vnoise(wp, 0.30, vec2(31.7)));
         float sid = g_peb_id, sk = g_peb_k, ssz = g_peb_sz, bb = 0.0;
-        float hb = wD * peb_layer(wp + 17.3, 0.420, d2, 4.0, 0.5, bb);
+        // (0.78, was 0.5: the largest stand 17 cm out of the soil - at 10 the ground's relief was hard to see)
+        float hb = wD * peb_layer(wp + 17.3, 0.420, d2, 4.0, 0.78, bb);
         if (hb > h) h = hb;
         else { g_peb_id = sid; g_peb_k = sk; g_peb_sz = ssz; }   // a smaller stone on top keeps its own look
     }
@@ -190,7 +191,7 @@ float rm_pebbles_g(vec2 wp, float t, out vec2 grad) {
     {
         float d2 = 0.03 + 0.30 * smoothstep(0.45, 0.80, peb_vnoise(wp, 0.30, vec2(31.7)));
         float sid = g_peb_id, sk = g_peb_k, ssz = g_peb_sz, bb = 0.0;
-        float hb = peb_layer_g(wp + 17.3, 0.420, d2, 4.0, 0.5, bb, g);
+        float hb = peb_layer_g(wp + 17.3, 0.420, d2, 4.0, 0.78, bb, g);
         if (hb > h) { h = hb; grad = g; }
         else { g_peb_id = sid; g_peb_k = sk; g_peb_sz = ssz; }
     }
