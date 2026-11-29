@@ -409,7 +409,7 @@ void VulkanEngine::npc_set_ground() {
     // The shuttle bus (npc.cpp "THE BUS"): a stop where the airfield's road meets the coast road and
     // one by the launch pad's car park; who gets out goes to the airfield's gate, or to the car
     // park and the pavilion. Three buses round the 12 km course: one at a stop every five minutes.
-    npc_->set_bus({ glm::vec3(1534.8f, 66.0f, -430.0f), glm::vec3(1680.0f, 36.0f, 738.0f) },
+    npc_->set_bus({ glm::vec3(1534.8f, 66.0f, -430.0f), glm::vec3(1680.0f, 36.0f, 760.0f) },      /* (clear of the car park ramp at z 730 .. 738) */
                   { glm::vec3(1462.0f, 66.1f, -430.0f), glm::vec3(1652.0f, 36.35f, 742.0f) }, 3);       // (three each way)
 }
 

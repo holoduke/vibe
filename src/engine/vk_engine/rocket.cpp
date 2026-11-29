@@ -791,7 +791,7 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
         for (size_t i = 0; i < n; ++i) { const float d = glm::distance(bus_live_[i].pos, eye); if (bus_shown_[i] && d < nd) { nd = d; near_b = int(i); } }
         if (near_b >= 0 && globe::current().home) {
             if (bus_snd_set_ == -2) bus_snd_set_ = audio_->engine_set_load("assets/sounds/engines/truck.txt");
-            if (!bus_voice_ && bus_snd_set_ >= 0) bus_voice_ = audio_->engine_start(bus_snd_set_);
+            if (!bus_voice_ && bus_snd_set_ >= 0) { bus_voice_ = audio_->engine_start(bus_snd_set_); log::infof("[bus] engine voice %u (set %d)", bus_voice_, bus_snd_set_); }
             if (bus_voice_) {
                 const BusLive& L = bus_live_[size_t(near_b)];
                 const float acc = (L.speed - L.speed_prev) / std::max(dt, 1e-3f);
