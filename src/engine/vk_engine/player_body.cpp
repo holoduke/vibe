@@ -778,6 +778,9 @@ constexpr FaceDef kFaces[kPeopleHeads] = {
     { 0.35f, 0.65f, false, true,  0.45f },   // 5 of mixed origin
     { 0.00f, 0.18f, false, false, 0.1f },    // 6 very young
     { 0.30f, 0.62f, false, true,  0.55f },   // 7 South Asian / Middle Eastern
+    { 0.00f, 0.22f, false, true,  0.30f },   // 8 a young woman, fair
+    { 0.68f, 0.96f, false, true,  0.45f },   // 9 a woman of African origin
+    { 0.16f, 0.36f, false, true,  0.25f },   // 10 a woman of East Asian origin
 };
 
 glm::vec3 skin_tone(float m, Rnd& r) {
@@ -814,7 +817,11 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     Rnd r(person * 2654435761u ^ 0x5bd1e995u);
     PersonLook L;
     // ---- the face, the skin
-    L.head = r.pick(kPeopleHeads);
+    // (WOMEN, 2026-11-29: about one in three, chosen by a hash of their own - the draws below are
+    //  what they were, so every man is who he was)
+    L.female = ((person * 2246822519u) >> 13) % 100u < 34u;
+    L.head = r.pick(kPeopleFirstWoman);
+    if (L.female) L.head = kPeopleFirstWoman + int(((person * 3266489917u) >> 11) % uint32_t(kPeopleHeads - kPeopleFirstWoman));
     const FaceDef& f = kFaces[L.head];
     const float m = r.range(f.m0, f.m1);
     const glm::vec3 skin = skin_tone(m, r);
@@ -871,6 +878,14 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     L.hair = f.cards && L.gear == 0 && !military;
     L.height = r.range(0.965f, 1.035f);
     L.width = L.height * r.range(0.97f, 1.05f);
+    if (L.female) {
+        // no beard, a full head of hair - and her hair shows whatever she wears, unless it is a
+        // helmet (no cap: it would stand in the hair); smaller and slighter than the men
+        if (L.gear == 2) L.gear = 0;
+        L.row[1].w = 1.0f; L.row[2].w = -1.0f; L.row[3].w = 0.0f; L.row[4].w = 0.0f;
+        L.hair = L.gear == 0;
+        L.height *= 0.925f; L.width = L.height * r.range(0.90f, 0.96f);
+    }
     return L;
 }
 

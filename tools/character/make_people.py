@@ -130,7 +130,10 @@ LAYOUT = {
     "boots": (1024, 3072, 512), "gloves": (1536, 3072, 512), "helmet": (2048, 3072, 512), "eyes": (2560, 3072, 512),
     "shoes": (3072, 3072, 512), "tee06": (3584, 3072, 512),
     "hair_a": (1024, 3584, 512), "hair_b": (1536, 3584, 512), "mask": (2048, 3584, 512),
-    "brow_a": (2560, 3584, 256), "brow_b": (2816, 3584, 256), "brow_c": (2560, 3840, 256), "brow_d": (2816, 3840, 256),
+    "brow_a": (2560, 3584, 256), "brow_b": (2816, 3584, 256), "brow_c": (2560, 3840, 256),
+    # (2026-11-29, the women's hair: two tiles under the flat colours' first row - the flats use 2 of their 128 places -
+    #  and one in the fourth brow tile, which nothing used)
+    "hair_c": (3072, 3648, 448), "hair_d": (3520, 3648, 448), "hair_e": (2816, 3840, 256),
 }
 FLAT0 = (3072, 3584)           # 64 px flat colours from here: 16 a row, 8 rows
 flat_tiles = {}
@@ -219,6 +222,8 @@ def flat(color, linear=True):
     if key in flat_tiles:
         return flat_tiles[key]
     i = len(flat_tiles)
+    if i >= 16:
+        raise RuntimeError("more than 16 flat colours: the rows under the first are the women's hair tiles (LAYOUT hair_c, hair_d)")
     x, y = FLAT0[0] + 64 * (i % 16), FLAT0[1] + 64 * (i // 16)
     c = np.array(color, np.float32)
     atlas[y:y + 64, x:x + 64] = srgb_encode(c) if linear else c
@@ -856,9 +861,23 @@ FACES = [
     # 7: South Asian / Middle Eastern features, forties
     dict(age=0.66, muscle=0.62, weight=0.6, race=(0.25, 0.6, 0.15), brow="eyebrow006", hair="short04",
          targets={"nose/nose-scale-vert-incr": 0.5, "nose/nose-hump-incr": 0.5, "head/head-oval": 0.3}),
+    # WOMEN (2026-11-29, the owner: "i dont see females. add females"): heads 8 .. 10, made as
+    # MakeHuman women (gender 0) and put on the same neck. Their bodies are the outfits' own,
+    # reshaped where they are drawn (cube_skin.vert: narrower shoulders and waist, wider hips, a
+    # bust) and drawn smaller (player_body.cpp people_look) - one skeleton, one set of clips.
+    # 8: a young woman, fair, a bob
+    dict(gender=0.0, age=0.46, muscle=0.45, weight=0.45, race=(0.0, 1.0, 0.0), brow="eyebrow009", hair="bob01",
+         targets={"head/head-oval": 0.4}),
+    # 9: a woman of African origin, in her thirties, hair tied back
+    dict(gender=0.0, age=0.56, muscle=0.5, weight=0.5, race=(0.0, 0.05, 0.95), brow="eyebrow006", hair="ponytail01",
+         targets={"head/head-round": 0.3}),
+    # 10: a woman of East Asian origin, young, a longer bob
+    dict(gender=0.0, age=0.44, muscle=0.42, weight=0.42, race=(1.0, 0.0, 0.0), brow="eyebrow009", hair="bob02",
+         targets={"head/head-oval": 0.5}),
 ]
-BROW_TILES = {"eyebrow001": "brow_a", "eyebrow006": "brow_b", "eyebrow009": "brow_c"}
-HAIR_TILES = {"short02": "hair_a", "short04": "hair_b"}
+BROW_TILES = {
+"eyebrow001": "brow_a", "eyebrow006": "brow_b", "eyebrow009": "brow_c"}
+HAIR_TILES = {"short02": "hair_a", "short04": "hair_b", "bob01": "hair_c", "ponytail01": "hair_d", "bob02": "hair_e"}
 
 
 def smoothstep(a, b, x):
@@ -868,7 +887,7 @@ def smoothstep(a, b, x):
 
 def make_face(i, spec):
     macro = TargetService.get_default_macro_info_dict()
-    macro.update({"gender": 1.0, "age": spec["age"], "muscle": spec["muscle"], "weight": spec["weight"], "proportions": 0.62, "height": 0.62})
+    macro.update({"gender": spec.get("gender", 1.0), "age": spec["age"], "muscle": spec["muscle"], "weight": spec["weight"], "proportions": 0.62, "height": 0.62})
     macro["race"] = {"asian": spec["race"][0], "caucasian": spec["race"][1], "african": spec["race"][2]}
     hm = HumanService.create_human(mask_helpers=True, detailed_helpers=True, extra_vertex_groups=True, feet_on_ground=True,
                                    scale=0.1, macro_detail_dict=macro)

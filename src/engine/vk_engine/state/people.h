@@ -19,6 +19,7 @@ struct PersonLook {
     bool  hair = false;        // the head's hair cards (only heads that have them)
     int   gear = 0;            // 0 nothing on the head, 1 the helmet, 2 a cap
     float height = 1.0f, width = 1.0f;   // the body drawn this much taller / broader
+    bool  female = false;      // a woman: her head (kPeopleFirstWoman ..), and the body reshaped in cube_skin.vert (row 2's a = -1)
     glm::vec4 row[6]{};
 };
 
@@ -29,7 +30,8 @@ PersonLook people_soldier_look();
 PersonLook people_look(uint32_t person, uint8_t dress);
 
 constexpr int kPeopleOutfits = 6;        // soldier, fatigues, tee, civil, work, jacket
-constexpr int kPeopleHeads = 8;
+constexpr int kPeopleHeads = 11;        // (8 .. 10: the women's - make_people.py FACES)
+constexpr int kPeopleFirstWoman = 8;
 constexpr uint32_t kLookRow = 62 * 3;    // the look block's first row in a character's palette region
 
 struct VulkanEngine::PeopleState {

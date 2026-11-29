@@ -48,7 +48,24 @@ void main() {
     const int base = int(pc.grass_params.y + 0.5);
     const float bone[4] = float[4](inSkinA.x, inSkinA.y, inSkinA.z, inSkinB.x);
     const float weight[4] = float[4](inSkinB.y, inSkinB.z, inSkinC.x, inSkinC.y);
-    const vec4 rest = vec4(inPosition, 1.0);
+    vec4 rest = vec4(inPosition, 1.0);
+    // A WOMAN'S BUILD (2026-11-29; the look block's row 2, a = -1: player_body.cpp people_look). The
+    // bodies and clothes are one set, made on the soldier's build; hers is that set reshaped in
+    // the rest pose, before the bones move it (y up, x across, the front toward -z; metres):
+    // the shoulders 2 cm narrower each side (the arms come in with them), the waist drawn in, the
+    // hips a little wider, a bust. The skeleton and every clip are the same.
+    if (bone_rows[base + 62 * 3 + 2].w < -0.5 && rest.y < 1.52) {
+        float ax = abs(rest.x), sx = rest.x < 0.0 ? -1.0 : 1.0;
+        float sh = smoothstep(1.18, 1.36, rest.y) * (1.0 - smoothstep(1.50, 1.56, rest.y));
+        rest.x -= sx * 0.020 * sh * smoothstep(0.03, 0.17, ax);
+        float core = 1.0 - smoothstep(0.17, 0.25, ax);                       // (the trunk, not a hand hanging beside it)
+        float waist = smoothstep(0.96, 1.08, rest.y) * (1.0 - smoothstep(1.14, 1.26, rest.y)) * core;
+        rest.x *= 1.0 - 0.10 * waist; rest.z *= 1.0 - 0.06 * waist;
+        float hips = smoothstep(0.78, 0.90, rest.y) * (1.0 - smoothstep(0.98, 1.06, rest.y)) * core;
+        rest.x *= 1.0 + 0.055 * hips;
+        float bust = smoothstep(1.20, 1.27, rest.y) * (1.0 - smoothstep(1.31, 1.38, rest.y)) * core;
+        if (rest.z < -0.02) rest.z -= 0.024 * bust * (1.0 - smoothstep(0.03, 0.15, abs(ax - 0.085)));
+    }
     vec3 p = vec3(0.0), n = vec3(0.0);
     for (int k = 0; k < 4; ++k) {
         const float w = weight[k];
