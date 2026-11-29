@@ -1232,11 +1232,68 @@ def nav():
     way('outpark', [(3.3, -11.5), (4.2, -14.2), (7.0, -15.4), (18.0, -14.2), (23.2, -9.6)] + mouth_out)
 
 
+def services():
+    """What runs under the ceiling (2026-11-29: it was a bare white sheet): the ceiling itself is
+    a dark painted deck, and under it hang a supply duct with outlets, a spiral duct, two red
+    sprinkler lines with heads, a cable tray, a pair of conduits - all on rods from the deck,
+    in the gaps between the rows of light panels."""
+    t = 0.25
+    y0, y1 = BY0 + t + 0.1, BY1 - t - 0.1
+    def rods(x, zt, step=2.6):
+        y = y0 + 0.8
+        while y < y1:
+            cyl('g_steel', (x, y, zt), (x, y, CEIL), 0.006, 4, caps=False)
+            y += step
+    # the supply duct: a galvanised box, flanged every 1.5 m, an outlet grille every 4.4 m
+    box('g_metal', (-13.75, y0, 3.08), (-13.05, y1, 3.42))
+    y = y0 + 0.2
+    while y < y1:
+        box('g_chrome', (-13.78, y - 0.02, 3.06), (-13.02, y + 0.02, 3.44)); y += 1.5
+    y = y0 + 2.2
+    while y < y1 - 1.0:
+        box('g_black', (-13.65, y - 0.25, 3.065), (-13.15, y + 0.25, 3.08)); y += 4.4
+    rods(-13.78, 3.42); rods(-13.02, 3.42)
+    # a spiral duct with its ribs
+    cyl('g_metal', (-17.35, y0, 3.27), (-17.35, y1, 3.27), 0.16, 14)
+    y = y0 + 0.3
+    while y < y1:
+        cyl('g_chrome', (-17.35, y, 3.27), (-17.35, y + 0.025, 3.27), 0.168, 14, caps=False); y += 0.6
+    rods(-17.35, 3.43, 3.0)
+    # sprinklers: two red lines, a head every 3 m
+    for x in (-10.2, -20.9):
+        cyl('g_red', (x, y0, 3.40), (x, y1, 3.40), 0.028, 8)
+        y = y0 + 1.5
+        while y < y1:
+            cyl('g_chrome', (x, y, 3.30), (x, y, 3.38), 0.012, 6); cyl('g_chrome', (x, y, 3.285), (x, y, 3.30), 0.035, 8)
+            y += 3.0
+        rods(x, 3.43, 3.4)
+    # the cable tray: two rails and rungs, cables lying in it
+    for x in (-9.45, -9.15): box('g_metal', (x - 0.012, y0, 3.31), (x + 0.012, y1, 3.37))
+    y = y0 + 0.2
+    while y < y1:
+        box('g_metal', (-9.45, y - 0.012, 3.31), (-9.15, y + 0.012, 3.325)); y += 0.45
+    for (x, g) in ((-9.38, 'g_black'), (-9.31, 'g_black'), (-9.24, 'g_p_blue'), (-9.19, 'g_black')):
+        cyl(g, (x, y0, 3.34), (x, y1, 3.34), 0.014, 5, caps=False)
+    rods(-9.3, 3.37, 3.2)
+    # conduits
+    for x in (-21.5, -21.38, -21.26):
+        cyl('g_chrome', (x, y0, 3.44), (x, y1, 3.44), 0.016, 6, caps=False)
+    y = y0 + 1.0
+    while y < y1:
+        box('g_steel', (-21.56, y - 0.015, 3.42), (-21.2, y + 0.015, 3.47)); y += 2.4
+    # cross runs over the party wall's side and the two ends: a duct branch and the sprinklers' feed
+    for y in (PARTY + 0.6, y0 + 0.5, y1 - 0.5):
+        cyl('g_red', (-20.9, y, 3.40), (-10.2, y, 3.40), 0.028, 8)
+    for y in (PARTY - 4.0, PARTY + 9.0):
+        cyl('g_metal', (-17.35, y, 3.27), (-13.75, y, 3.27), 0.12, 12)
+
+
 ground()
 canopy()
 shell()
 diner()
 mart()
+services()
 site()
 nav()
 

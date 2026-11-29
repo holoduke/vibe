@@ -132,7 +132,7 @@ const Mat kMats[] = {
     { "g_red",       -1, { 0.62f, 0.035f, 0.030f }, 1.0f, {}, false },
     { "g_yellow",    -1, { 0.86f, 0.62f, 0.03f }, 1.0f, {}, false },
     { "g_wall",      -1, { 0.74f, 0.73f, 0.70f }, 1.0f, { 0.20f, 0.195f, 0.18f }, false },
-    { "g_ceiling",   -1, { 0.82f, 0.82f, 0.80f }, 1.0f, { 0.22f, 0.215f, 0.20f }, false },
+    { "g_ceiling",   48, { 0.17f, 0.18f, 0.20f }, 2.0f, { 0.035f, 0.036f, 0.04f }, false },      // (a dark painted deck with the services under it: make_gasstation.py services())
     { "g_door",      -1, { 0.16f, 0.20f, 0.24f }, 1.0f, {}, false },
     { "g_table",     -1, { 0.78f, 0.76f, 0.70f }, 1.0f, { 0.04f, 0.04f, 0.035f }, false },
     { "g_seat",      -1, { 0.60f, 0.045f, 0.040f }, 1.0f, { 0.035f, 0.003f, 0.003f }, false },
