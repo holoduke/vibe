@@ -486,6 +486,12 @@ const LightPortFrame& light_port_frame();
 // Lamps beyond the scene block's 24 slots, this frame (position, intensity): update_scene_ubo
 // hands them over, light_port_fill puts them in the lamp list.
 void light_port_extra_lamps(const glm::vec4* lamps, size_t n);
+// More of them, added to those (white: the ceiling lamp of a room - neutral white, not the warm glow of a lantern).
+void light_port_add_lamps(const glm::vec4* lamps, size_t n, bool white);
+// Which of the scene block's slots hold the ceiling lamp of a room this frame (bit k = slot k).
+void light_port_white_slots(uint32_t mask);
+// Is the lamp list in use (the setting, or VIBE_LP_LAMP_PICK)?
+bool light_port_pick_on(bool setting);
 // The lamp list's buffer (deferred pass binding 26; made on first use) and its release.
 VkBuffer light_port_lamp_buffer(VmaAllocator a);
 void light_port_destroy(VmaAllocator a);

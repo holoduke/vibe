@@ -564,9 +564,9 @@ def hut(x0, x1, y0, y1):
     # inside: a desk along the east window with a monitor and a radio, a chair, a key cabinet
     box('a_desk', (x1 - 1.0, y0 + 1.0, F + 0.72), (x1 - t, y1 - 1.0, F + 0.76), col=True)
     box(STEEL, (x1 - 0.95, y0 + 1.05, F), (x1 - 0.9, y1 - 1.05, F + 0.72))
-    monitor(x1 - 0.6, y0 + 3.0, F + 0.76, math.pi * 0.5)
+    monitor(x1 - 0.6, y0 + 3.0, F + 0.76, 0.0)
     box(BLACK, (x1 - 0.7, y0 + 5.5, F + 0.76), (x1 - 0.35, y0 + 6.1, F + 0.98)); box('a_lamp_g', (x1 - 0.71, y0 + 5.6, F + 0.85), (x1 - 0.70, y0 + 5.75, F + 0.9))
-    chair(x1 - 1.6, y0 + 3.0, -math.pi * 0.5, F)
+    chair(x1 - 1.6, y0 + 3.0, 0.0, F)
     box(OLIVE, (x0 + t, y0 + 1.0, F), (x0 + t + 0.45, y0 + 2.2, F + 1.9), col=True)
     box('a_board', (x0 + t, y1 - 3.0, F + 1.1), (x0 + t + 0.03, y1 - 1.6, F + 1.9))
     SHELTERS.append((x0 - 0.6, y0 - 0.6, x1 + 0.6, y1 + 0.6, F + H))
@@ -918,8 +918,9 @@ def tower():
     for (x0, y0, x1, y1, face) in ((TX - c + 0.2, TY - c + 0.2, TX + c - 0.2, TY - c + 0.9, math.pi * 0.5), (TX + c - 0.9, TY - c + 1.0, TX + c - 0.2, TY + c - 1.0, math.pi)):
         box('a_console', (x0, y0, Z0 + 0.1), (x1, y1, Z0 + 0.95))
         for k in range(4):
-            if face == math.pi * 0.5: monitor(x0 + 1.0 + k * 2.2, (y0 + y1) * 0.5, Z0 + 0.95, face)
-            else: monitor((x0 + x1) * 0.5, y0 + 1.0 + k * 2.0, Z0 + 0.95, face)
+            # (the screens look INTO the cab - they faced the windows)
+            if face == math.pi * 0.5: monitor(x0 + 1.0 + k * 2.2, (y0 + y1) * 0.5, Z0 + 0.95, -math.pi * 0.5)
+            else: monitor((x0 + x1) * 0.5, y0 + 1.0 + k * 2.0, Z0 + 0.95, 0.0)
     box(LIGHT, (TX - 1.0, TY - 1.0, Z1 - 0.05), (TX + 1.0, TY + 1.0, Z1)); LIGHTS_IN.append((TX, TY, Z1 - 0.4))
     # on the roof: an antenna mast, a radar dish, the rotating beacon (green and white)
     cyl(GALV, (TX + 2.5, TY + 2.5, Z1 + 0.6), (TX + 2.5, TY + 2.5, Z1 + 7.0), 0.06, 6)
@@ -1036,19 +1037,19 @@ def ops():
     # ceiling lights: panels in every room, one light each for the shader by day
     for (x0, x1, y0, y1) in ((150.0, 182.0, 41.0, 50.0), (182.0, 198.0, 41.0, 50.0), (198.0, 230.0, 41.0, 50.0), (150.0, 230.0, 50.0, 53.0),
                              (150.0, 172.0, 53.0, 63.0), (172.0, 190.0, 53.0, 63.0), (190.0, 210.0, 53.0, 63.0), (210.0, 230.0, 53.0, 63.0)):
-        nx, ny = max(1, int((x1 - x0) / 4.0)), max(1, int((y1 - y0) / 3.2))
+        # (2026-11-29, the owner: "where there is light there must be also physical light. no fake
+        #  lights". Every panel is a lamp for the shader now - the fourth value is its strength -
+        #  so there are fewer, larger panels: one every 5.3 x 4.5 m.)
+        nx, ny = max(1, int((x1 - x0) / 5.3)), max(1, int((y1 - y0) / 4.5))
         for i in range(nx):
             for j in range(ny):
                 cx, cy = x0 + (x1 - x0) * (i + 0.5) / nx, y0 + (y1 - y0) * (j + 0.5) / ny
-                box(LIGHT, (cx - 0.6, cy - 0.3, F + OH - 0.03), (cx + 0.6, cy + 0.3, F + OH - 0.002))
+                box(LIGHT, (cx - 0.75, cy - 0.4, F + OH - 0.03), (cx + 0.75, cy + 0.4, F + OH - 0.002))
+                LIGHTS_IN.append((cx, cy, F + OH - 0.4, 0.5))
                 # (the corridor is 80 m long: a light for the shader every fourth panel, 16 m apart - one
                 #  in its middle left both ends dark)
-                if y1 - y0 < 4.0 and i % 4 == 2: LIGHTS_IN.append((cx, cy, F + OH - 0.4))
         # (a light for the shader every 9 m or so along a room: one in the middle of the 32 m ready
         #  room and the 32 m operations office left both their ends dark by day)
-        if y1 - y0 >= 4.0:
-            nl = max(1, int(round((x1 - x0) / 9.0)))
-            for i in range(nl): LIGHTS_IN.append((x0 + (x1 - x0) * (i + 0.5) / nl, (y0 + y1) * 0.5, F + OH - 0.4))
     SHELTERS.append((OX0, OY0, OX1, OY1, R))
     briefing(); planning(); ready_room(); ops_office(); lockers_room(); kit_store(); lobby(); entrance(); corridor(); interior_details()
 
@@ -1167,7 +1168,7 @@ def ops_office():
         for k in range(4):
             x = 201.0 + k * 6.5
             table(x, y, x + 2.8, y + 0.9, F)
-            monitor(x + 0.9, y + 0.6, F + 0.74, -math.pi * 0.5); monitor(x + 1.9, y + 0.6, F + 0.74, -math.pi * 0.5)
+            monitor(x + 0.9, y + 0.6, F + 0.74, math.pi * 0.5); monitor(x + 1.9, y + 0.6, F + 0.74, math.pi * 0.5)
             box(BLACK, (x + 1.0, y + 0.1, F + 0.74), (x + 1.8, y + 0.3, F + 0.76))
             chair(x + 1.4, y - 0.55, math.pi * 0.5, F)
             SEATS.append(('desk', x + 1.4, y - 0.55, F + 0.47, 0.0, 1.0, x + 1.4, y + 0.2, F + 0.77))       # (the keyboard: where the hands go)
@@ -1349,6 +1350,7 @@ def corridor():
     F = OF
     for (y0, y1) in ((CORR0 + 0.15, CORR0 + 0.21), (CORR1 - 0.21, CORR1 - 0.15)):
         box(LIGHT, (150.3, y0, F + OH - 0.10), (229.7, y1, F + OH - 0.05))
+        for k in range(8): LIGHTS_IN.append((155.0 + k * 10.0, (y0 + y1) * 0.5 + (0.25 if y0 < CORR0 + 1.0 else -0.25), F + OH - 0.3, 0.12))
     # the corridor's own faces of its two walls: white panels (they were the outside's board-marked
     # concrete), a dark skirting and a low line of blue light - all of it round the doors
     for (y, s, doors) in ((CORR0 + 0.15, 1.0, ((175.0, 176.2), (186.5, 193.5), (205.0, 206.2))),
@@ -1391,10 +1393,12 @@ def door_set(d0, d1, y, s, z):
         box('a_desk', (a, y - T / 2 - 0.02, z), (b, y + T / 2 + 0.02, z + 2.3))
     box('a_desk', (d0, y - T / 2 - 0.02, z + 2.25), (d1, y + T / 2 + 0.02, z + 2.3))
     w = d1 - d0 - 0.12
-    y0, y1 = sorted((y + s * T / 2, y + s * (T / 2 + w)))
-    box('a_door', (d0 + 0.05, y0, z + 0.01), (d0 + 0.09, y1, z + 2.24))
-    h0, h1 = sorted((y + s * (T / 2 + w - 0.12), y + s * (T / 2 + w - 0.06)))
-    box('a_galv', (d0 + 0.09, h0, z + 1.0), (d0 + 0.15, h1, z + 1.04))
+    # (2026-11-29, the owner: "some doors are half closed". The leaf stood square into the room,
+    #  across the way in: now it is swung right back, flat on the room's wall beside the opening.)
+    y0, y1 = sorted((y + s * (T / 2 + 0.02), y + s * (T / 2 + 0.06)))
+    box('a_door', (d0 + 0.03 - w, y0, z + 0.01), (d0 + 0.03, y1, z + 2.24))
+    h0, h1 = sorted((y + s * (T / 2 + 0.06), y + s * (T / 2 + 0.12)))
+    box('a_galv', (d0 + 0.09 - w, h0, z + 1.0), (d0 + 0.21 - w, h1, z + 1.04))
     e0, e1 = sorted((y - s * (T / 2 + 0.03), y - s * (T / 2 + 0.06)))
     box('a_exit', ((d0 + d1) * 0.5 - 0.22, e0, z + 2.42), ((d0 + d1) * 0.5 + 0.22, e1, z + 2.58))
 
@@ -1700,7 +1704,7 @@ with open(os.path.join(OUT, 'airfield.col'), 'w') as f:
     for lo, hi in COL:
         f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1]))
     for p in LIGHTS: f.write('light %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
-    for p in LIGHTS_IN: f.write('lightin %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
+    for p in LIGHTS_IN: f.write('lightin %.3f %.3f %.3f %.2f\n' % (p[0], p[2], -p[1], p[3] if len(p) > 3 else 1.0))
     for (x0, y0, x1, y1, top) in SHELTERS: f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, top))
     for (x0, y0, x1, y1) in NOGRASS: f.write('nograss %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0))
     for (x0, y0, x1, y1, h0, h1) in PADS: f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, h0, h1))

@@ -357,7 +357,7 @@ void VulkanEngine::airfield_init() {
     while (std::fgets(line, sizeof(line), fp)) {
         glm::vec3 p, q; float t = 0.0f, h0 = 0.0f, h1 = 0.0f;
         if (std::sscanf(line, "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) A.cols.push_back({ b + glm::min(p, q), b + glm::max(p, q) });
-        else if (std::sscanf(line, "lightin %f %f %f", &p.x, &p.y, &p.z) == 3) A.room_lights.push_back(b + p);
+        else if (std::sscanf(line, "lightin %f %f %f %f", &p.x, &p.y, &p.z, &t) >= 3) A.room_lights.push_back(glm::vec4(b + p, t > 0.0f ? t : 1.0f));      // (the fourth: the strength of the lamp, 1 if not given)
         else if (std::sscanf(line, "light %f %f %f", &p.x, &p.y, &p.z) == 3) A.lamps.push_back(b + p);
         else if (std::sscanf(line, "shelter %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &t) == 5) { shelters_.push_back({ glm::vec2(b.x + p.x, b.z + p.z), glm::vec2(b.x + q.x, b.z + q.z), b.y + t, 10.0f }); ++shelters; }
         else if (std::sscanf(line, "nograss %f %f %f %f", &p.x, &p.z, &q.x, &q.z) == 4) { home_grass_cuts_.push_back(glm::vec4(b.x + p.x, b.z + p.z, b.x + q.x, b.z + q.z)); ++cuts; }
@@ -621,7 +621,7 @@ const std::vector<collision::AABB>& VulkanEngine::airfield_colliders() const {
 void VulkanEngine::airfield_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const {
     if (!airfield_ || airfield_->stage != AirfieldState::In || airfield_->parts.empty() || !globe::current().home) return;
     for (const glm::vec3& p : airfield_->lamps) if (glm::distance(p, eye) < reach) out.push_back(p);
-    for (const glm::vec3& p : airfield_->room_lights) if (glm::distance(p, eye) < std::min(reach, 160.0f)) out.push_back(p);
+    // (the lamps of the rooms are not among these any more: they burn the same by day and by night - airfield_room_lights)
     // the afterburners light the ground and the aircraft at night: a lamp 3 m behind the tail
     if (spacejet_)
         for (const auto& f : spacejet_->flights)
@@ -629,16 +629,28 @@ void VulkanEngine::airfield_lamps_near(glm::vec3 eye, float reach, std::vector<g
                 out.push_back(f.pos - glm::normalize(f.fwd) * (6.4f * spacejet_->base_scale * f.scale + 2.5f) - glm::vec3(0.0f, 1.1f, 0.0f));      // (low, under the plume: higher up, the fog lit by it read as a ball of light over the aircraft)
 }
 
-void VulkanEngine::airfield_room_lights(glm::vec3 eye, std::vector<glm::vec3>& out, size_t max_n) const {
+// THE ROOMS' LAMPS, day and night: every one within 150 m of the eye, nearest first, its strength in w.
+// (2026-11-29, the owner: "a lot of light popping, turning on and off depending on distance" and
+//  "where there is light there must be also physical light. no fake lights". The six nearest of
+//  41 were lit; walking through a building a lamp went out and another came on every few steps,
+//  and most of the ceiling's panels gave no light at all. Now every fixture in the model has
+//  its lamp here (airfield.col "lightin x y z strength"), and all of them are handed to the
+//  lamp list (light_port.cpp: the nearest few shaded each, of the rest one picked per pixel by
+//  what it gives there). A lamp only goes out with distance, between 110 and 150 m - well
+//  past its 34 m reach as seen from the eye.)
+void VulkanEngine::airfield_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out, size_t max_n) const {
     out.clear();
     if (!airfield_ || airfield_->stage != AirfieldState::In || airfield_->parts.empty() || !globe::current().home) return;
     std::vector<std::pair<float, size_t>> near_l;
     for (size_t k = 0; k < airfield_->room_lights.size(); ++k) {
-        const float dd = glm::distance(eye, airfield_->room_lights[k]);
-        if (dd < 60.0f) near_l.push_back({ dd, k });
+        const float dd = glm::distance(eye, glm::vec3(airfield_->room_lights[k]));
+        if (dd < 150.0f) near_l.push_back({ dd, k });
     }
     std::sort(near_l.begin(), near_l.end());
-    for (size_t k = 0; k < near_l.size() && k < max_n; ++k) out.push_back(airfield_->room_lights[near_l[k].second]);
+    for (size_t k = 0; k < near_l.size() && k < max_n; ++k) {
+        const glm::vec4& l = airfield_->room_lights[near_l[k].second];
+        out.push_back(glm::vec4(glm::vec3(l), l.w * (1.0f - glm::smoothstep(110.0f, 150.0f, near_l[k].first))));
+    }
 }
 
 void VulkanEngine::airfield_destroy() {

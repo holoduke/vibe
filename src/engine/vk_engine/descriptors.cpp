@@ -621,11 +621,30 @@ void VulkanEngine::update_scene_ubo() {
             for (size_t k = 0; k < st_near.size() && k < 6; ++k)
                 put(k, glm::vec4(station_lights_[st_near[k].second], 3.4f));
         }
-        // ... and the airfield's rooms (the hangar, the tower, the operations building, the guard house), the six nearest.
-        if (night <= 0.01f) {
-            std::vector<glm::vec3> af;
-            airfield_room_lights(player_.eye_position(), af, 6);
-            for (size_t k = 0; k < af.size(); ++k) put(k, glm::vec4(af[k], 3.4f));
+        // ... and the airfield's rooms (the hangar, the tower, the operations building, the guard
+        // house): ALL their lamps, day and night (airfield.cpp airfield_room_lights). The six
+        // nearest take slots, the rest go into the lamp list; without the list (lp_lamp_pick off)
+        // the sixteen nearest take slots and the last of them fade toward the one left out.
+        {
+            std::vector<glm::vec4> af;
+            airfield_room_lights(player_.eye_position(), af, 400);
+            const float kRoom = 2.1f;      // (3.0 bleached the white walls)
+            uint32_t white = 0u;
+            if (light_port_pick_on(rt_.lp_lamp_pick)) {
+                const size_t ns = std::min<size_t>(af.size(), 6);
+                for (size_t k = 0; k < ns; ++k) { put(k, glm::vec4(glm::vec3(af[k]), kRoom * af[k].w)); white |= 1u << k; }
+                for (size_t k = ns; k < af.size(); ++k) af[k].w *= kRoom;
+                if (af.size() > ns) light_port_add_lamps(af.data() + ns, af.size() - ns, true);
+            } else {
+                const glm::vec3 eye = player_.eye_position();
+                const size_t ns = std::min<size_t>(af.size(), 16);
+                const float cut = af.size() > ns ? glm::distance(eye, glm::vec3(af[ns])) : 1e9f;
+                for (size_t k = 0; k < ns; ++k) {
+                    const float w = glm::clamp((cut - glm::distance(eye, glm::vec3(af[k]))) / 8.0f, 0.0f, 1.0f);
+                    if (w > 0.0f) { put(k, glm::vec4(glm::vec3(af[k]), kRoom * af[k].w * w)); white |= 1u << k; }
+                }
+            }
+            light_port_white_slots(white);
         }
         // The launch site's own lights, day and night: the lamp in the control house, and the
         // rocket's exhaust while it burns nearby.

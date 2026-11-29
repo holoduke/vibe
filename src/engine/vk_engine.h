@@ -2303,7 +2303,7 @@ private:
     void      airfield_destroy();
     const std::vector<collision::AABB>& airfield_colliders() const;
     void      airfield_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
-    void      airfield_room_lights(glm::vec3 eye, std::vector<glm::vec3>& out, size_t max_n) const;
+    void      airfield_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out, size_t max_n) const;
     void      airfield_jets_tick(float dt);
     bool      airfield_take_home(SpacejetFlight& f);
     // (world_render.cpp, in the aircraft's draw: its landing gear, for one of the field's, while it is not up)

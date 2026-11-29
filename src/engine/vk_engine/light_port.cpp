@@ -36,6 +36,8 @@ VkBuffer      g_lamp_buf = VK_NULL_HANDLE;
 VmaAllocation g_lamp_alloc = nullptr;
 glm::vec4*    g_lamp_map = nullptr;
 std::vector<glm::vec4> g_extra;       // this frame's lamps beyond the 24 slots
+std::vector<uint8_t>   g_extra_white; // ... and which of them are ceiling lamps of rooms
+uint32_t               g_white_slots = 0u;
 
 // A setting, unless the environment says otherwise.
 bool lp_switch(const char* env, bool setting) {
@@ -48,7 +50,14 @@ bool lp_switch(const char* env, bool setting) {
 
 const LightPortFrame& light_port_frame() { return g_lp; }
 
-void light_port_extra_lamps(const glm::vec4* lamps, size_t n) { g_extra.assign(lamps, lamps + n); }
+void light_port_extra_lamps(const glm::vec4* lamps, size_t n) { g_extra.assign(lamps, lamps + n); g_extra_white.assign(n, 0); }
+void light_port_add_lamps(const glm::vec4* lamps, size_t n, bool white) {
+    g_extra_white.resize(g_extra.size(), 0);
+    g_extra.insert(g_extra.end(), lamps, lamps + n);
+    g_extra_white.insert(g_extra_white.end(), n, white ? 1 : 0);
+}
+void light_port_white_slots(uint32_t mask) { g_white_slots = mask; }
+bool light_port_pick_on(bool setting) { return lp_switch("VIBE_LP_LAMP_PICK", setting); }
 
 VkBuffer light_port_lamp_buffer(VmaAllocator a) {
     if (!g_lamp_buf && a) {
@@ -161,22 +170,25 @@ void VulkanEngine::light_port_fill(SceneUBO& d) {
     // every lamp beyond them that update_scene_ubo found (street lamps out to 800 m), nearest
     // the eye first, up to kMaxLamps.
     if (lamps && light_port_lamp_buffer(allocator_) && g_lamp_map) {
-        struct E { float d; glm::vec4 a; float slot; };
+        struct E { float d; glm::vec4 a; float slot; float white; };
         std::vector<E> all;
         all.reserve(32 + g_extra.size());
         const glm::vec3 eye = player_.eye_position();
         const int used = int(d.lamp_info.y + 0.5f);
         for (int k = 0; k < used && k < int(std::size(d.lamp_lights)); ++k)
             if (d.lamp_lights[k].w != 0.0f)
-                all.push_back({ glm::distance(eye, glm::vec3(d.lamp_lights[k])), d.lamp_lights[k], float(k) });
-        for (const glm::vec4& e : g_extra)
-            if (e.w != 0.0f) all.push_back({ glm::distance(eye, glm::vec3(e)), e, -1.0f });
+                all.push_back({ glm::distance(eye, glm::vec3(d.lamp_lights[k])), d.lamp_lights[k], float(k), ((g_white_slots >> k) & 1u) ? 1.0f : 0.0f });
+        g_extra_white.resize(g_extra.size(), 0);
+        for (size_t i = 0; i < g_extra.size(); ++i) {
+            const glm::vec4& e = g_extra[i];
+            if (e.w != 0.0f) all.push_back({ glm::distance(eye, glm::vec3(e)), e, -1.0f, g_extra_white[i] ? 1.0f : 0.0f });
+        }
         std::sort(all.begin(), all.end(), [](const E& x, const E& y) { return x.d < y.d; });
         const uint32_t n = uint32_t(std::min<size_t>(all.size(), kMaxLamps));
         const uint32_t base = uint32_t(frame_number_ % kFrameOverlap) * kMaxLamps;
         for (uint32_t i = 0; i < n; ++i) {
             g_lamp_map[2 * (base + i)] = all[i].a;
-            g_lamp_map[2 * (base + i) + 1] = glm::vec4(all[i].slot, 0.0f, 0.0f, 0.0f);
+            g_lamp_map[2 * (base + i) + 1] = glm::vec4(all[i].slot, all[i].white, 0.0f, 0.0f);
         }
         vmaFlushAllocation(allocator_, g_lamp_alloc, 0, VK_WHOLE_SIZE);
         d.lp_flags.y = int(n);
@@ -186,7 +198,7 @@ void VulkanEngine::light_port_fill(SceneUBO& d) {
             log::infof("[light-port] lamp list: %u lamps (%d in the scene block's slots, %zu beyond), the nearest %d looped",
                        n, used, g_extra.size(), kLoopLamps);
     }
-    g_extra.clear();
+    g_extra.clear(); g_extra_white.clear(); g_white_slots = 0u;
 
     // A sudden drop of the sky's light (the reference game: more than 4x darker at once ->
     // the caches are scaled down rather than left to fade for seconds). The light the caches

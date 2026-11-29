@@ -22,7 +22,7 @@ struct VulkanEngine::AirfieldState {
     // Read once at start from assets/airfield/airfield.col (small): world positions.
     std::vector<collision::AABB> cols;          // colliders (given out only while the model is in)
     std::vector<glm::vec3> lamps;               // floodlights, street lamps, the gate's lamps: night
-    std::vector<glm::vec3> room_lights;         // in the rooms: also by day
+    std::vector<glm::vec4> room_lights;         // in the rooms: also by day
     std::vector<glm::vec4> stands;              // where aircraft stand: x, y (floor), z, yaw
     glm::vec3 base{0.0f};                       // the model's origin in the world
     // THE MODEL, STREAMED: read on a worker when the eye comes within kIn of the field, made into

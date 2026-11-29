@@ -2126,12 +2126,13 @@ void main() {
         }
         int n_shade = lp_pick ? lp_k + (lp_sel >= 0 ? 1 : 0) : int(scene.lamp_info.y + 0.5);
         for (int s = 0; s < n_shade; ++s) {
-            vec4 lamp; int slot; float wmul = 1.0;
+            vec4 lamp; int slot; float wmul = 1.0; float lwhite = 0.0;
             if (!lp_pick) { lamp = scene.lamp_lights[s]; slot = s; }
             else {
                 int e = (s < lp_k) ? s : lp_sel;
                 lamp = lp_lamps[2 * (lp_base + e)];
                 slot = int(lp_lamps[2 * (lp_base + e) + 1].x);
+                lwhite = lp_lamps[2 * (lp_base + e) + 1].y;
                 if (s >= lp_k) wmul = lp_wsum / max(lp_wsel, 1e-6);
             }
             float li = lamp.w;
@@ -2173,7 +2174,9 @@ void main() {
             if (slot >= 0 && slot < 24) LAMP_PLANT_VIS(u_clutter_shadow, world_pos + N * 0.03, slot, lamp_pv)
             if (foliage) lamp_pv = mix(1.0, lamp_pv, 0.35);   // plants: gentle self-shadow
             if (lawn_rx) lamp_pv *= mix(1.0, grass_blade_vis(lawn_p, lawn_gy, ld, 0.02), 0.7);
-            point_term += (diff_albedo * (1.0 - Fl) + sl) * vec3(1.0, 0.62, 0.28) * (li * pndl * fall * lamp_pv * wmul);
+            // (the glass of a lantern is warm; the ceiling panel of a room - the second entry in
+            //  lp_lamps, y = 1 - is a neutral white of about 4000 K: the offices were lit orange)
+            point_term += (diff_albedo * (1.0 - Fl) + sl) * mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.90, 0.76), lwhite) * (li * pndl * fall * lamp_pv * wmul);
         }
     }
     // Hand flashlight: a spot light with a shadow ray, diffuse + specular.
