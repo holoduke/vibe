@@ -559,7 +559,7 @@ float wt_stream_share(vec2 p, vec2 rdir, bool in_stream) {
 // own lines round a cylinder: across by the stream function (lat (1 - a^2/r^2): the lines part round the
 // stone and close behind it), along by the potential (down (1 + a^2/r^2)), faded out from 2.5 to 5 radii.
 struct WtObs { vec2 dflow; vec2 slope; float foam; float hole; vec2 dframe; float collar; };
-WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
+WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t, float wy) {      // (wy: the water surface here)
     WtObs o;
     o.dflow = vec2(0.0); o.slope = vec2(0.0); o.foam = 0.0; o.hole = 0.0; o.dframe = vec2(0.0); o.collar = 0.0;
     int n = int(scene.water_swell.w + 0.5);
@@ -623,7 +623,10 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
                 //  water the collar was a few grey specks, and inside the solver's window round the player it was switched
                 //  off with the rest. Its own term: a solid band, some even in still water, drawn past the lace and the
                 //  solver - terrain_rm_main_water.glsl wt_obs_collar.)
-                o.collar = max(o.collar, band * wrap * smoothstep(0.30, 0.58, cn) * mix(0.55, 1.0, smoothstep(0.1, 0.8, speed)));
+                // (only round a stone that stands out of the water - P.w its top, 1e5 a pier or rock standing out: round
+                //  one under the surface the solid band drew white circles on the water, 2026-11-29)
+                float sout = smoothstep(wy - 0.02, wy + 0.08, P.w);
+                o.collar = max(o.collar, band * wrap * smoothstep(0.30, 0.58, cn) * mix(0.55, 1.0, smoothstep(0.1, 0.8, speed)) * sout);
                 // (the water wrapping round lifts a little where it runs fastest, on the flanks)
                 o.slope += (d / max(r, 1e-3)) * (band * sin(th) * 0.05 * min(U, 2.5));
             }
@@ -791,7 +794,17 @@ float wt_foam_lace(vec2 p, vec2 flow, float amt, float t, float px) {
     vec2 q1 = p - flow * (ph1 * 2.0) + pm_hash2(floor(cyc + 0.5) + 53.0) * 9.0;
     float far = smoothstep(0.02, 0.06, px);          // (a pixel over a third of the small cells)
     float lace = 0.30 + 0.55 * thick;                // (about the lace's mean coverage)
-    if (far < 1.0) lace = mix(mix(wt_foam_lace_at(q1, thick), wt_foam_lace_at(q0, thick), w0), lace, far);
+    // (2026-11-29: the walls are the foam texture's own - streaks along the flow, veins, rafts - thresholded by the
+    //  thickness. Ridged-noise veins of their own drew closed loops: white circles on the water. Voronoi cells
+    //  before that a honeycomb. wt_foam_lace_at is left for reference.)
+    if (far < 1.0) {
+        float sp = length(flow);
+        vec2  dir = sp > 1e-3 ? flow / sp : vec2(1.0, 0.0);
+        float s = 1.0 + smoothstep(0.15, 1.5, sp);
+        float T = mix(wt_foam_tex_at(q1, dir, s), wt_foam_tex_at(q0, dir, s), w0);
+        float lc = smoothstep(0.66 - 0.40 * thick, 0.80 - 0.30 * thick, T);
+        lace = mix(lc, lace, far);
+    }
     // (thin foam comes in patches that break up; thick foam keeps holes - 2026-11-27, the owner's "hard line
     //  between quiet water and foam": a big area was one uniform sheet with a hard rim; now open water shows
     //  through it in rafts and holes, and it thins out toward its edge with the amount)
