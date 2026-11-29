@@ -22,6 +22,7 @@
 
 #include "scene_ubo.glsl"            // (set 0, binding 0: the scene block - the water level, the stream)
 #include "water_course.glsl"         // the stream's surface (wc_stream_surface)
+#include "water_surf.glsl"           // the surf on the beaches (su_at: the sea band's to and fro)
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
@@ -51,6 +52,26 @@ layout(std430, set = 0, binding = 9) buffer Parts { Part parts[]; };
 layout(std430, set = 0, binding = 10) buffer Counters { uint cnt[2]; uint args[4]; uint stat[8]; } C;   // stat: VIBE_LOG_SOLVER (max O x 1e4, max foam x 1e4, cells with O > 0.004, max approach speed x 100, max rough x rise x 1e4, max depth x 100)
 layout(std430, set = 0, binding = 11) buffer Pack { uvec2 pk[]; };
 layout(set = 0, binding = 12, r32ui) uniform uimage2D u_splat;  // the particles splatted per cell (x 256, bilinear): mode 6 adds, mode 7 reads
+layout(set = 0, binding = 13) uniform sampler2D u_nf;           // the ground round the camera beyond the home tile (veg_stream.cpp near-field bake; as terrain_rm_heightfield.glsl nf_height)
+// (its origin in texels 0, 1 of row 0, a marker in texel 2; heights packed in RGB, 1 m texels, 512 m)
+float nf_texel(ivec2 q) { vec3 c = texelFetch(u_nf, clamp(q, ivec2(0, 1), ivec2(511)), 0).rgb; return c.r * 255.0 + c.g * (255.0 / 256.0) + c.b * (255.0 / 65536.0) - 64.0; }
+// (the bake's origin, or a huge one when there is none: decoded once per invocation - nf_org)
+vec2 nf_org() {
+    if (scene.globe_info.z < 0.5) return vec2(1e9);
+    vec3 m = texelFetch(u_nf, ivec2(2, 0), 0).rgb * 255.0;
+    if (abs(m.r - 77.0) > 0.5 || abs(m.g - 123.0) > 0.5 || abs(m.b - 201.0) > 0.5) return vec2(1e9);
+    vec3 a = texelFetch(u_nf, ivec2(0, 0), 0).rgb * 255.0, b = texelFetch(u_nf, ivec2(1, 0), 0).rgb * 255.0;
+    return (vec2(a.r * 65536.0 + a.g * 256.0 + a.b, b.r * 65536.0 + b.g * 256.0 + b.b) - 8388608.0) * 64.0;
+}
+float nf_ground(vec2 wp, vec2 org) {
+    vec2 l = wp - org;
+    if (any(lessThan(l, vec2(3.0))) || any(greaterThan(l, vec2(508.0)))) return -1e9;
+    vec2 f = l - 0.5;                                   // (bilinear on the decoded heights: the packed bytes do not filter)
+    ivec2 i = ivec2(floor(f));
+    vec2 t = f - vec2(i);
+    float h = mix(mix(nf_texel(i), nf_texel(i + ivec2(1, 0)), t.x), mix(nf_texel(i + ivec2(0, 1)), nf_texel(i + ivec2(1, 1)), t.x), t.y);
+    return h > 188.0 ? -1e9 : h;
+}
 
 // m: x mode, y the step within the frame (0 = first: the shift, the frame-start height), z the
 //    particles' source list, w 1 = reset everything; s: xy the window's shift in cells (first step)
@@ -99,6 +120,10 @@ void mode_inputs(ivec2 c, uint li) {
     bool home = scene.globe_info.x < 0.5 && all(greaterThan(uvh, vec2(0.002))) && all(lessThan(uvh, vec2(0.998)));
     vec4 fl = flow_at(wp);
     float g = home ? textureLod(u_height_full, uvh, 0.0).r : -1e9;
+    // (beyond the home tile: the near-field bake - only for the sea by the shore, the stream and river are home's)
+    bool nf = false;
+    vec2 nfo = vec2(1e9);
+    if (!home && scene.water_sw2.w > 0.5) { nfo = nf_org(); g = nf_ground(wp, nfo); nf = g > -1e8; }
     float b = g;
     for (int k = 0; k < s_nobs; ++k) {
         vec4 o = P.obs[s_obs[k]];
@@ -108,7 +133,32 @@ void mode_inputs(ivec2 c, uint li) {
     }
     float top = max(scene.water_params.y + fl.w, wc_stream_surface(wp));      // (fl.w: the level under the datum here - water_fx.cpp water_level_off; the river falls to the sea)
     bool is_on = home && fl.z < 0.5 && scene.water_params.x > 0.5;
-    imageStore(u_in, c, uvec4(floatBitsToUint(b), floatBitsToUint(is_on ? top : -1e9), packHalf2x16(fl.xy), floatBitsToUint(g)));
+    vec2 tgt = fl.xy;
+    // THE SEA BY THE SHORE (2026-11-29, after the reference, whose solver runs on the near-shore sea too: the
+    // swash flows round rocks, a wader leaves foam in the surf). Sea cells less than 1.2 m deep (and the beach up
+    // to 1.5 m over the water, where the swash runs; deeper all the window was wet: 1.1 - 2 ms, not 0.3) are the solver's; its height stays the analytic sea's (the
+    // swell and the surf are drawn as before - the solver adds the flow round things, its wakes and its foam);
+    // the current it is pulled toward is the surf's own to and fro: the water under a front runs in at
+    // eta sqrt(g / h), back in its trough - a quarter of it, the stand-in for the reference's surge push.
+    // scene.water_sw2.w: on (VIBE_SEA_SOLVER=1; off by default - its cost at a beach, 1 - 10 ms, is not yet understood).
+    if ((home || nf) && fl.z >= 0.5 && scene.water_params.x > 0.5 && scene.water_sw2.w > 0.5) {
+        float dep = top - g;
+        if (dep < 1.2 && dep > -1.5) {
+            is_on = true;
+            if (su_on()) {
+                float e = 1.0;
+                vec2 gg = home ? vec2(textureLod(u_height_full, uvh + vec2(e / 2048.0, 0.0), 0.0).r - textureLod(u_height_full, uvh - vec2(e / 2048.0, 0.0), 0.0).r,
+                                      textureLod(u_height_full, uvh + vec2(0.0, e / 2048.0), 0.0).r - textureLod(u_height_full, uvh - vec2(0.0, e / 2048.0), 0.0).r) / (2.0 * e)
+                               : vec2(nf_ground(wp + vec2(e, 0.0), nfo) - nf_ground(wp - vec2(e, 0.0), nfo), nf_ground(wp + vec2(0.0, e), nfo) - nf_ground(wp - vec2(0.0, e), nfo)) / (2.0 * e);
+                float be = length(gg);
+                vec2 up = be > 1e-4 ? gg / be : vec2(0.0);      // (up the beach: landward)
+                SuAt S = su_at(g - top, be, scene.water_params.w, su_place(wp), su_wind());
+                float u = clamp(S.eta * sqrt(G / max(dep, 0.25)), -2.5, 2.5) * 0.25;
+                tgt = up * u;
+            }
+        }
+    }
+    imageStore(u_in, c, uvec4(floatBitsToUint(b), floatBitsToUint(is_on ? top : -1e9), packHalf2x16(tgt), floatBitsToUint(g)));
 }
 
 // ---------------------------------------------------------------- helpers

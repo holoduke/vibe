@@ -65,12 +65,13 @@ float wl_river_along(vec2 p, out float d) {
 float wl_off(vec2 p) {
     if (!SW_ON(8192)) return 0.0;
     float sk = wt_sea_k(p);
-    if (sk >= 0.999) return -kWlSeaDrop;
+    float sea = -kWlSeaDrop + scene.water_sw2.z;      // (+ the tide: water_fx.cpp water_set_tide, 2026-11-29 - on the sea only, the river keeps its level)
+    if (sk >= 0.999) return sea;
     float d;
     float s = wl_river_along(p, d);
     float rk = 1.0 - smoothstep(90.0, 170.0, d);
     float riv = rk > 0.0 ? rk * wl_profile(s) : 0.0;
-    return mix(riv, -kWlSeaDrop, sk);
+    return mix(riv, sea, sk);
 }
 float wl_at(vec2 p) { return scene.water_params.y + wl_off(p); }
 

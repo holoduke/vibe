@@ -201,20 +201,20 @@ void VulkanEngine::init_water_solver() {
     // The set: 0 the scene block, 1 the parameters, 2..7 the pictures, 8 the home tile's ground,
     // 9 the particles, 10 their counters and draw arguments, 11 the read-back's packing, 12 the particles' splat.
     {
-        VkDescriptorSetLayoutBinding b[13]{};
-        for (uint32_t i = 0; i < 13; ++i) {
+        VkDescriptorSetLayoutBinding b[14]{};
+        for (uint32_t i = 0; i < 14; ++i) {
             b[i].binding = i; b[i].descriptorCount = 1;
             b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
             b[i].descriptorType = i <= 1 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
                                 : i <= 7 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
-                                : i == 8 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : i == 12 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                                : (i == 8 || i == 13) ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : i == 12 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         }
         VkDescriptorSetLayoutCreateInfo lci{};
         lci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        lci.bindingCount = 13; lci.pBindings = b;
+        lci.bindingCount = 14; lci.pBindings = b;
         vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr, &W.dsl), "solver dsl");
         VkDescriptorPoolSize ps[4] = { { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 7 },
-                                       { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1 }, { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 } };
+                                       { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 }, { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 } };
         VkDescriptorPoolCreateInfo pci{};
         pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         pci.maxSets = 1; pci.poolSizeCount = 4; pci.pPoolSizes = ps;
@@ -313,7 +313,10 @@ void VulkanEngine::water_solver_fill(SceneUBO& d) {
     //  too far below to show its waves)
     const glm::vec3 eye0 = current_frame_view_.eye_pos;
     const bool low = eye0.y - water_surface_y(eye0.x, eye0.z) < 400.0f;
-    const bool on = W.ok && !off && rt_.water_enabled && globe::current().home && low && terrain_height_full_view_ != VK_NULL_HANDLE;
+    // (2026-11-29: also beyond the home tile where the near-field ground is baked - the sea's beaches lie there)
+    static const bool no_sea_s = !env_on("VIBE_SEA_SOLVER");      // (opt-in: at the beach it cost 1 - 10 ms of GPU, not yet found why)
+    const bool ground_ok = globe::current().home || (!no_sea_s && wv_nf_ok() && normal_textures_[kTexVegShade].view != VK_NULL_HANDLE);
+    const bool on = W.ok && !off && rt_.water_enabled && ground_ok && low && terrain_height_full_view_ != VK_NULL_HANDLE;
     W.steps = 0;
     if (on) {
         const glm::vec3 eye = current_frame_view_.eye_pos;
@@ -346,7 +349,13 @@ void VulkanEngine::water_solver_fill(SceneUBO& d) {
     }
     d.water_sw = on && W.have_state ? glm::vec4(glm::vec2(W.corner) * kCell, float(kN) * kCell, 1.0f) : glm::vec4(0.0f);
     static const bool dbg = env_on("VIBE_DEBUG_SOLVER");
-    d.water_sw2 = glm::vec4(on && !no_parts && W.draw ? 1.0f : 0.0f, dbg ? 1.0f : 0.0f, 0.0f, 0.0f);
+    // (z: the sea's tide - water_fx.cpp THE TIDE: 0.3 m, two highs a day of the game's clock)
+    static const bool no_tide = env_on("VIBE_NO_TIDE");
+    const float tide = no_tide ? 0.0f : 0.3f * std::sin(6.2831853f * rt_.time_of_day / 12.42f);
+    water_set_tide(tide);
+    // (w: the solver runs on the sea by the shore too - water_solver.comp THE SEA BY THE SHORE; VIBE_SEA_SOLVER=1: on - off by default)
+    static const bool no_sea = !env_on("VIBE_SEA_SOLVER");
+    d.water_sw2 = glm::vec4(on && !no_parts && W.draw ? 1.0f : 0.0f, dbg ? 1.0f : 0.0f, tide, no_sea ? 0.0f : 1.0f);
 }
 
 glm::vec2 VulkanEngine::water_flow_at(float x, float z, float ring) const {
@@ -427,6 +436,16 @@ void VulkanEngine::water_solver_update(VkCommandBuffer cmd) {
         //  with it when the view changes - the ground is baked again between frames)
         vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
         W.set_hview = terrain_height_full_view_;
+    }
+    // 13: the ground round the camera beyond the home tile (veg_stream.cpp's near-field bake, texture slot
+    // kTexVegShade - replaced when its first bake lands): the solver's bed there (THE SEA BY THE SHORE)
+    if (static VkImageView nfv = VK_NULL_HANDLE; nfv != normal_textures_[kTexVegShade].view && normal_textures_[kTexVegShade].view) {
+        VkDescriptorImageInfo ni{ W.samp, normal_textures_[kTexVegShade].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        VkWriteDescriptorSet w{};
+        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w.dstSet = W.set; w.dstBinding = 13; w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w.pImageInfo = &ni;
+        vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
+        nfv = normal_textures_[kTexVegShade].view;
     }
     const glm::vec3 eye = current_frame_view_.eye_pos;
     const float L = float(kN) * kCell;

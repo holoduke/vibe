@@ -455,6 +455,8 @@ void water_sim_grad_view(VkImageView& view, VkSampler& sampler);
 // The water's level under the datum rt_.water_level at (x, z) (<= 0; water_fx.cpp, the twin of
 // shaders/water_level.glsl): the open sea 1 m under it, the river falling to it down its course.
 float water_level_off(float x, float z);
+void  water_set_tide(float t);      // the sea's tide over its level (m; water_fx.cpp THE TIDE)
+float water_tide();
 // The piers standing in the river, for the foam behind them (water_fx.cpp; scene_ubo.glsl river_piers).
 void river_piers_clear();
 // top: the height of its top (1e5 = unknown, a wall standing out of the water); a stone whose top lies

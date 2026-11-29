@@ -142,11 +142,18 @@ static float river_level_jump(float x) {
 static float river_level_profile(float along) {
     return river_level_drop(along) + river_level_jump(along - 700.0f) + river_level_jump(along - 1250.0f) + river_level_jump(along - 1800.0f);
 }
+// THE TIDE (2026-11-29, after the reference's sea baseline): the sea rises and falls 0.3 m about its level, two
+// highs a day of the game's clock (12.42 h); the river keeps its own level. Set each frame (water_solver.cpp, with
+// the scene's water_sw2.z for the GPU twin, water_level.glsl wl_off). VIBE_NO_TIDE=1: none.
+namespace { float g_sea_tide = 0.0f; }
+void water_set_tide(float t) { g_sea_tide = t; }
+float water_tide() { return g_sea_tide; }
+
 float water_level_off(float x, float z) {
     static const bool off = [] { const char* e = std::getenv("VIBE_NO_SLOPED_RIVER"); return e && *e && *e != '0'; }();
     if (off) return 0.0f;
     const float sk = sea_weight(x, z);
-    if (sk >= 0.999f) return -1.0f;
+    if (sk >= 0.999f) return -1.0f + g_sea_tide;
     float riv = 0.0f;
     if (globe::current().home && x > -200.0f && x < 2250.0f && z > -250.0f && z < 900.0f) {
         const glm::vec2* rp = nullptr;
@@ -169,7 +176,7 @@ float water_level_off(float x, float z) {
         const float rk = 1.0f - glm::smoothstep(90.0f, 170.0f, std::sqrt(d2));
         if (rk > 0.0f) riv = rk * river_level_profile(along);
     }
-    return glm::mix(riv, -1.0f, sk);
+    return glm::mix(riv, -1.0f + g_sea_tide, sk);
 }
 
 // THE SURF - the CPU twin of shaders/water_surf.glsl su_at (its height only; keep the constants
