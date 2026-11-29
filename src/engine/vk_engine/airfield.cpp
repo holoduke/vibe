@@ -1289,6 +1289,7 @@ void VulkanEngine::airfield_jet_fx(const std::function<void(glm::vec3, glm::vec3
 void VulkanEngine::airfield_exhaust_lights(std::vector<glm::vec4>& out) const {
     if (!spacejet_) return;
     pilot_nav_lights(out);          // (the flown aircraft's navigation lights, L: jeep.cpp)
+    bus_lights(out);                // (the shuttle bus's head lights after dusk: rocket.cpp)
     const glm::vec3 eye = player_.eye_position();
     for (const auto& f : spacejet_->flights) {
         if (f.dead || f.destroying || (f.thr < 0.35f && f.ab < 0.05f)) continue;

@@ -713,7 +713,7 @@ void VulkanEngine::place_houses() {
 // THE SHUTTLE BUS AND ITS STOPS (2026-11-29; tools/bus/make_bus.py; the NPC world drives it and
 // lays out the stops: npc.cpp "THE BUS"). Mesh parts with a transform of their own, as the
 // aircraft's: one set a bus, one a stop, placed every frame from the NPC world's views.
-void VulkanEngine::bus_place(const std::vector<npc::View>& views) {
+void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
     if (!bus_tried_) {
         bus_tried_ = true;
         auto load = [&](const char* file, std::vector<CastleMeshGpu>& out) {
@@ -729,6 +729,9 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views) {
         };
         load("assets/bus/bus.mesh", bus_proto_);
         load("assets/bus/stop.mesh", stop_proto_);
+        load("assets/bus/wheel.mesh", wheel_proto_);
+        load("assets/bus/door_open.mesh", door_open_proto_);
+        load("assets/bus/door_shut.mesh", door_shut_proto_);
         log::infof("[bus] the shuttle bus: %zu parts, its stop: %zu parts", bus_proto_.size(), stop_proto_.size());
     }
     if (bus_proto_.empty() || !npc_) return;
@@ -748,7 +751,12 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views) {
     size_t n = 0;
     for (const npc::View& v : views) {
         if (v.kind != npc::Kind::Car || !(v.style & npc::kCarBus)) continue;
-        if (bus_inst_.size() <= n) { bus_inst_.push_back(bus_proto_); bus_shown_.push_back(0); }
+        if (bus_inst_.size() <= n) {
+            bus_inst_.push_back(bus_proto_); bus_shown_.push_back(0);
+            BusLive L; for (auto& w : L.wheel) w = wheel_proto_;
+            L.door_open = door_open_proto_; L.door_shut = door_shut_proto_;
+            bus_live_.push_back(std::move(L));
+        }
         const glm::vec3 fwd(std::sin(v.yaw), 0.0f, -std::cos(v.yaw)), right(std::cos(v.yaw), 0.0f, std::sin(v.yaw));
         const glm::mat4 M(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(v.pos, 1.0f));
         const bool was = bus_shown_[n] != 0;
@@ -757,9 +765,41 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views) {
             g.xf_prev = was ? g.xf : M; g.xf = M;
             g.bmin = v.pos - glm::vec3(6.0f); g.bmax = v.pos + glm::vec3(6.0f);
         }
+        {
+            // its wheels (tools/bus/make_bus.py: the front axle 3.8 m ahead of the middle, the twin
+            // rear 2.25 m behind; 0.47 m radius) turned by the way gone, and its door
+            BusLive& L = bus_live_[n];
+            L.speed_prev = L.speed; L.speed = v.speed; L.pos = v.pos; L.fwd = fwd;
+            L.spin = std::fmod(L.spin + v.speed * dt / 0.47f, 6.2831853f);
+            L.doors = (v.style & npc::kCarBusDoors) != 0;
+            static const glm::vec3 kW[6] = { { 1.09f, 0.47f, -3.8f }, { -1.09f, 0.47f, -3.8f }, { 1.09f, 0.47f, 2.25f }, { -1.09f, 0.47f, 2.25f }, { 0.77f, 0.47f, 2.25f }, { -0.77f, 0.47f, 2.25f } };
+            for (int k = 0; k < 6; ++k) {
+                glm::mat4 W = M * glm::translate(glm::mat4(1.0f), kW[k]) * glm::rotate(glm::mat4(1.0f), -L.spin, glm::vec3(1.0f, 0.0f, 0.0f));
+                if (kW[k].x < 0.0f) W = W * glm::rotate(glm::mat4(1.0f), 3.14159265f, glm::vec3(0.0f, 1.0f, 0.0f));
+                for (CastleMeshGpu& g : L.wheel[k]) { g.xf_prev = was ? g.xf : W; g.xf = W; g.bmin = v.pos - glm::vec3(6.0f); g.bmax = v.pos + glm::vec3(6.0f); }
+            }
+            for (auto* d : { &L.door_open, &L.door_shut })
+                for (CastleMeshGpu& g : *d) { g.xf_prev = was ? g.xf : M; g.xf = M; g.bmin = v.pos - glm::vec3(6.0f); g.bmax = v.pos + glm::vec3(6.0f); }
+        }
         ++n;
     }
     for (size_t i = n; i < bus_shown_.size(); ++i) bus_shown_[i] = 0;
+    // ITS ENGINE: one voice, the nearest bus within 220 m (the truck's engine set: a diesel) - idling
+    // at a stop, pulling away under load.
+    if (audio_) {
+        int near_b = -1; float nd = 220.0f;
+        for (size_t i = 0; i < n; ++i) { const float d = glm::distance(bus_live_[i].pos, eye); if (bus_shown_[i] && d < nd) { nd = d; near_b = int(i); } }
+        if (near_b >= 0 && globe::current().home) {
+            if (bus_snd_set_ == -2) bus_snd_set_ = audio_->engine_set_load("assets/sounds/engines/truck.txt");
+            if (!bus_voice_ && bus_snd_set_ >= 0) bus_voice_ = audio_->engine_start(bus_snd_set_);
+            if (bus_voice_) {
+                const BusLive& L = bus_live_[size_t(near_b)];
+                const float acc = (L.speed - L.speed_prev) / std::max(dt, 1e-3f);
+                audio_->engine_update(bus_voice_, L.pos + glm::vec3(0.0f, 1.0f, 0.0f) - L.fwd * 3.0f, L.fwd * L.speed,
+                                      std::min(760.0f + 150.0f * std::abs(L.speed), 2700.0f), glm::clamp(0.25f + 0.35f * acc, 0.1f, 1.0f), 0.85f);
+            }
+        } else if (bus_voice_) { audio_->engine_stop(bus_voice_); bus_voice_ = 0; }
+    }
     if (static const bool lg = std::getenv("VIBE_LOG_BUS") != nullptr; lg && frame_number_ % 120 == 0) {
         for (size_t k = 0; k < views.size(); ++k) {
             const npc::View& v = views[k];
@@ -770,11 +810,31 @@ if (v.kind == npc::Kind::Car && (v.style & npc::kCarBus)) log::infof("[bus] agen
 
 void VulkanEngine::bus_parts(std::vector<const CastleMeshGpu*>& out) const {
     if (!globe::current().home) return;
-    for (size_t i = 0; i < bus_inst_.size(); ++i)
-        if (bus_shown_[i]) for (const CastleMeshGpu& g : bus_inst_[i]) out.push_back(&g);
+    for (size_t i = 0; i < bus_inst_.size(); ++i) {
+        if (!bus_shown_[i]) continue;
+        for (const CastleMeshGpu& g : bus_inst_[i]) out.push_back(&g);
+        const BusLive& L = bus_live_[i];
+        for (const auto& w : L.wheel) for (const CastleMeshGpu& g : w) out.push_back(&g);
+        for (const CastleMeshGpu& g : (L.doors ? L.door_open : L.door_shut)) out.push_back(&g);
+    }
     const glm::vec3 eye = player_.eye_position();
     for (const auto& st : stop_inst_)
         if (!st.empty() && glm::distance(glm::vec3(st[0].xf[3]), eye) < 1200.0f) for (const CastleMeshGpu& g : st) out.push_back(&g);
+}
+
+// After dusk a bus lights the road ahead of it: a glow light 7 m in front, for the two nearest
+// within 250 m (descriptors.cpp, with the aircraft's: pairs of (position, reach), (colour, 0)).
+void VulkanEngine::bus_lights(std::vector<glm::vec4>& out) const {
+    if (!cars_need_lights()) return;
+    const glm::vec3 eye = player_.eye_position();
+    int given = 0;
+    for (size_t i = 0; i < bus_live_.size() && given < 2; ++i) {
+        if (i >= bus_shown_.size() || !bus_shown_[i] || glm::distance(bus_live_[i].pos, eye) > 250.0f) continue;
+        const BusLive& L = bus_live_[i];
+        out.push_back(glm::vec4(L.pos + L.fwd * 9.0f + glm::vec3(0.0f, 1.2f, 0.0f), 16.0f));
+        out.push_back(glm::vec4(glm::vec3(1.0f, 0.95f, 0.85f) * 1.6f, 0.0f));
+        ++given;
+    }
 }
 
 void VulkanEngine::place_gasstation() {

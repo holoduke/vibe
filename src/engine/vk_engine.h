@@ -2370,7 +2370,13 @@ private:
     std::vector<std::vector<CastleMeshGpu>> bus_inst_, stop_inst_;
     std::vector<char> bus_shown_;
     bool      bus_tried_ = false;
-    void      bus_place(const std::vector<npc::View>& views);
+    // (its wheels - six a bus, turned by the way it has gone - and its door, open or shut)
+    std::vector<CastleMeshGpu> wheel_proto_, door_open_proto_, door_shut_proto_;
+    struct BusLive { std::vector<CastleMeshGpu> wheel[6], door_open, door_shut; float spin = 0.0f; bool doors = false; glm::vec3 pos{0.0f}, fwd{0.0f, 0.0f, -1.0f}; float speed = 0.0f, speed_prev = 0.0f; };
+    std::vector<BusLive> bus_live_;
+    uint32_t  bus_voice_ = 0; int bus_snd_set_ = -2;
+    void      bus_lights(std::vector<glm::vec4>& out) const;
+    void      bus_place(const std::vector<npc::View>& views, float dt);
     void      bus_parts(std::vector<const CastleMeshGpu*>& out) const;
     bool      pilot_cockpit_tried_ = false;
     // Scree streamed round the camera (vk_engine/scree_stream.cpp, state/scree.h; the rule is

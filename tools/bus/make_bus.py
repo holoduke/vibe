@@ -176,19 +176,14 @@ def bus():
         if y > DOOR0 - 0.6 and y < DOOR1 + 0.6: y = DOOR1 + 0.55          # (the front axle is ahead of the door)
         for sx in (-1, 1):
             x_out = sx * (HX - 0.02)
-            cyl(BLACK, (x_out, y, 0.47), (x_out - sx * 0.28, y, 0.47), 0.47, 22)
-            cyl(STEEL, (x_out + sx * 0.005, y, 0.47), (x_out - sx * 0.02, y, 0.47), 0.27, 18)
-            cyl(CHROME, (x_out + sx * 0.02, y, 0.47), (x_out, y, 0.47), 0.09, 12)
-            if twin: cyl(BLACK, (x_out - sx * 0.32, y, 0.47), (x_out - sx * 0.60, y, 0.47), 0.47, 22)
+            # (the wheels themselves are wheel.mesh: the game turns them - rocket.cpp bus_place)
             # the arch: a dark lip round the wheel
             for k in range(8):
                 a0, a1 = math.pi * k / 8, math.pi * (k + 1) / 8
                 p0 = (x_out + sx * 0.012, y + 0.56 * math.cos(a0), 0.47 + 0.56 * math.sin(a0)); p1 = (x_out + sx * 0.012, y + 0.56 * math.cos(a1), 0.47 + 0.56 * math.sin(a1))
                 cyl(BLACK, p0, p1, 0.03, 6, caps=False)
     # ---- the door: two leaves folded open, standing out at the opening's ends; a step
-    for y in (DOOR0 + 0.03, DOOR1 - 0.03):
-        rbox(BLACK, (HX - 0.05, y - 0.025, FL - 0.2), (HX + 0.55, y + 0.025, HEAD - 0.05), 0.012)
-        quad2(GLASS, (HX + 0.02, y, FL + 0.5), (HX + 0.50, y, FL + 0.5), (HX + 0.50, y, HEAD - 0.15), (HX + 0.02, y, HEAD - 0.15))
+    # (the two leaves are door_open.mesh / door_shut.mesh: the game shows one of them)
     rbox(STEEL, (HX - 0.55, DOOR0 + 0.05, 0.34), (HX, DOOR1 - 0.05, 0.40), 0.015)              # the entrance step
     rbox(YELLOW, (HX - 0.06, DOOR0 + 0.05, 0.40), (HX, DOOR1 - 0.05, 0.415), 0.004)
     # ---- inside: the floor (stepped down at the door), the ceiling, the lamps
@@ -267,6 +262,44 @@ def write(name):
     return sum(len(v) for v in G.values()) // 3
 
 
+def wheel():
+    """One wheel at the origin, its axle along X, the outer face toward +X: tyre with a tread of
+    blocks, a steel rim with holes' shadows, a hub with nuts."""
+    cyl(BLACK, (-0.14, 0, 0), (0.14, 0, 0), 0.47, 26)
+    for k in range(20):                                   # the tread: blocks standing 8 mm proud
+        a = TAU * k / 20
+        c, s = math.cos(a), math.sin(a)
+        for xo in (-0.09, 0.03):
+            p = Vector((xo, 0.474 * c, 0.474 * s))
+            quad(BLACK, p + Vector((0, -0.05 * s, 0.05 * c)), p + Vector((0.06, -0.05 * s, 0.05 * c)), p + Vector((0.06, 0.05 * s, -0.05 * c)), p + Vector((0, 0.05 * s, -0.05 * c)))
+    cyl(STEEL, (0.10, 0, 0), (0.145, 0, 0), 0.28, 22)
+    cyl(BLACK, (0.146, 0, 0), (0.148, 0, 0), 0.20, 18)
+    cyl(STEEL, (0.10, 0, 0), (0.165, 0, 0), 0.13, 16)
+    cyl(CHROME, (0.16, 0, 0), (0.18, 0, 0), 0.06, 12)
+    for k in range(8):
+        a = TAU * k / 8
+        cyl(CHROME, (0.165, 0.10 * math.cos(a), 0.10 * math.sin(a)), (0.178, 0.10 * math.cos(a), 0.10 * math.sin(a)), 0.014, 6)
+        cyl(BLACK, (0.146, 0.215 * math.cos(a + 0.39), 0.215 * math.sin(a + 0.39)), (0.1475, 0.215 * math.cos(a + 0.39), 0.215 * math.sin(a + 0.39)), 0.04, 8)
+
+
+def door(open_):
+    if open_:       # folded out, standing at the opening's two ends
+        for y in (DOOR0 + 0.03, DOOR1 - 0.03):
+            rbox(BLACK, (HX - 0.05, y - 0.025, FL - 0.2), (HX + 0.55, y + 0.025, HEAD - 0.05), 0.012)
+            quad2(GLASS, (HX + 0.02, y, FL + 0.5), (HX + 0.50, y, FL + 0.5), (HX + 0.50, y, HEAD - 0.15), (HX + 0.02, y, HEAD - 0.15))
+    else:           # shut: two leaves side by side in the opening, a rubber joint between
+        mid = 0.5 * (DOOR0 + DOOR1)
+        for (a, b) in ((DOOR0 + 0.02, mid - 0.01), (mid + 0.01, DOOR1 - 0.02)):
+            rbox(BLACK, (HX - 0.05, a, FL - 0.2), (HX - 0.01, b, FL + 0.48), 0.012)
+            rbox(BLACK, (HX - 0.05, a, HEAD - 0.17), (HX - 0.01, b, HEAD - 0.05), 0.012)
+            for y in (a, b - 0.04): rbox(BLACK, (HX - 0.05, y, FL + 0.48), (HX - 0.01, y + 0.04, HEAD - 0.17), 0.01)
+            quad2(GLASS, (HX - 0.03, a + 0.04, FL + 0.48), (HX - 0.03, b - 0.04, FL + 0.48), (HX - 0.03, b - 0.04, HEAD - 0.17), (HX - 0.03, a + 0.04, HEAD - 0.17))
+            cyl(YELLOW, (HX - 0.07, 0.5 * (a + b), FL + 0.5), (HX - 0.07, 0.5 * (a + b), FL + 1.3), 0.014, 6)
+
+
+wheel(); tw = write('wheel.mesh'); G.clear()
+door(True); write('door_open.mesh'); G.clear()
+door(False); write('door_shut.mesh'); G.clear()
 bus()
 tb = write('bus.mesh')
 col = bpy.data.collections.new('bus'); bpy.context.scene.collection.children.link(col)

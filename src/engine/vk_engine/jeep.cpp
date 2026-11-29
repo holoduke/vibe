@@ -3187,7 +3187,7 @@ void VulkanEngine::npc_car_add(const JeepState& T) {
 }
 
 void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt) {
-    bus_place(views);                    // (the shuttle bus is not one of the cars' models: rocket.cpp)
+    bus_place(views, dt);                  // (the shuttle bus is not one of the cars' models: rocket.cpp)
     if (npc_cars_.empty()) return;
     const glm::vec3 eye = player_.eye_position();
     constexpr float kReach = 700.0f;

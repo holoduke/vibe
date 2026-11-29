@@ -69,7 +69,7 @@ inline glm::vec3 item_place(glm::vec3 pos, float yaw, int kind, glm::vec3 desk_k
 
 // What a renderer needs of one agent, blended to the present moment.
 // View::style of a CAR: what kind it is and what it is doing (bits).
-constexpr uint8_t kCarPolice = 1, kCarSiren = 2, kCarOvertaking = 4, kCarBus = 8;      // (kCarBus: the shuttle bus - drawn as one, bus.cpp)
+constexpr uint8_t kCarPolice = 1, kCarSiren = 2, kCarOvertaking = 4, kCarBus = 8, kCarBusDoors = 16;      // (kCarBus: the shuttle bus - drawn as one, bus.cpp)
 
 // Something on or by the road that is not this world's: a player's car, driven or left standing.
 // The traffic keeps behind it, stops for it, and goes round it when the other lane is free.

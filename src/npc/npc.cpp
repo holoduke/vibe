@@ -95,9 +95,9 @@ struct Agent {
     bool  hk_on = false;                 // ... it is somewhere in the land (not waiting to be put there)
     // a commuter (THE BUS): 0 waits at its stop, 1 walks to the bus's door, 2 rides, 3 walks to its
     // work, 4 is at work, 5 walks back to the stop
-    uint8_t cm_state = 0; int cm_stop = 0, cm_bus = -1, cm_seat = -1; float cm_t = 0.0f; glm::vec3 cm_spot{0.0f}, cm_work{0.0f};
+    uint8_t cm_state = 0; int cm_stop = 0, cm_place = 0, cm_bus = -1, cm_seat = -1, cm_leg = 0; float cm_t = 0.0f; glm::vec3 cm_spot{0.0f}, cm_work{0.0f};
     // the bus itself (a car): the stop it drives to, the one it stands at (-1), how long yet, who sits where
-    bool bus = false; int bus_next = 0, bus_at = -1; float bus_wait = 0.0f; uint32_t bus_seats = 0u;
+    bool bus = false; int bus_next = 0, bus_at = -1, bus_last = -1; float bus_wait = 0.0f; uint32_t bus_seats = 0u;
     float stall_t = 0.0f, stall_d = 1e9f;        // how long it has not come nearer its target, and the nearest it was
     uint8_t act = 0; float act_t = 0.0f; glm::vec3 aim{0.0f};      // an Act in progress (npc.h)
     glm::vec3 from{0.0f}; float settle = 1.0f;   // sitting down: where it stood, and how far down it is (0..1)
@@ -189,7 +189,8 @@ struct World::Impl {
     Rng hrng;                                // the hikers' own (likewise)
     std::function<float(float, float)> ground_h;     // the open land (set_ground)
     std::function<bool(float, float)>  ground_ok;
-    struct BusStop { float s = 0.0f; glm::vec3 kerb{0.0f}, dest{0.0f}; glm::vec2 fwd{0.0f, -1.0f}; };
+    struct BusStop { float s = 0.0f; glm::vec3 kerb{0.0f}, dest{0.0f}; glm::vec2 fwd{0.0f, -1.0f}; int dir = 1, place = 0; };
+    std::vector<glm::vec3> peds, peds_next, all_w;      // the commuters on foot near the road: the traffic brakes for them as for a player
     std::vector<BusStop> bus_stops;
     std::vector<glm::vec3> bus_hint, bus_dest; int bus_n = 0;
 
@@ -828,11 +829,14 @@ struct World::Impl {
     // THE BUS (2026-11-29, the owner: "add bus where +20 people can go inside ... make the bus go
     // from airfield to launchpad ... people must really have a goal ... bus stop with people
     // waiting"). A bus is a car of the traffic (the rules of the road are its own: it follows,
-    // is passed) that halts at every stop for twenty seconds and as long as somebody is still
-    // getting in. A COMMUTER has two places of work, one by each stop: he waits at a stop, walks
-    // to the door when the bus stands, rides in a seat (he is seen through the glass), gets out
-    // at the next stop, walks to his work there, stays a minute or two, walks back to the stop
-    // and waits for the next bus. Their walking is over the open ground (set_ground), straight.
+    // is passed) that halts at every stop on its side of the road - doors open - for twenty
+    // seconds and as long as somebody is still getting in or out. Buses run BOTH ways round
+    // the course, so each place has a stop on either side of the road. A COMMUTER has two
+    // places of work, one by each place: he waits at the stop on the side whose bus has the
+    // short way to the other place, walks to the door when the bus stands, climbs in, sits
+    // down (he is seen through the glass), rides, stands up at the other place, climbs out,
+    // walks to his work there (the traffic brakes for him if he must cross), stays a minute or
+    // two, and walks to the stop for the way back.
     static constexpr int kBusSeats = 24;
     glm::vec3 bus_point(const Agent& b, float right, float fwd, float up) const {
         const glm::vec3 f(std::sin(b.yaw), 0.0f, -std::cos(b.yaw)), r(std::cos(b.yaw), 0.0f, std::sin(b.yaw));
@@ -842,23 +846,41 @@ struct World::Impl {
         static const float kX[4] = { -0.85f, -0.40f, 0.40f, 0.85f };
         return bus_point(b, kX[k % 4], 2.2f - 0.8f * float(k / 4), 1.06f);
     }
-    // the bus's speed for what the road allows (`v`): down to a halt at its stop, standing there
+    glm::vec3 bus_door_out(const Agent& b) const { return bus_point(b, 1.85f, 2.65f, 0.0f); }
+    glm::vec3 bus_door_in(const Agent& b) const { return bus_point(b, 0.55f, 2.65f, 0.62f); }
+    int bus_stop_of(int place, int dir) const { return place * 2 + (dir > 0 ? 0 : 1); }
+    // the stop at `place` whose bus has the short way to the other place
+    int bus_stop_to_leave(int place) const {
+        const int other = 1 - place;
+        float best = 1e18f; int at = bus_stop_of(place, 1);
+        for (int dir : { 1, -1 }) {
+            const float d = wrap_s((bus_stops[size_t(bus_stop_of(other, dir))].s - bus_stops[size_t(bus_stop_of(place, dir))].s) * float(dir));
+            if (d < best) { best = d; at = bus_stop_of(place, dir); }
+        }
+        return at;
+    }
+    // the bus's speed for what the road allows (`v`): down to a halt at its next stop, standing there
     float bus_speed(Agent& c, float v, float dt, float& lat_want) {
         if (bus_stops.empty()) return v;
         const int me = int(&c - agents.data());
         if (c.bus_wait > 0.0f) {
             c.bus_wait -= dt;
-            if (c.bus_wait <= 0.0f) {
-                for (const Agent& o : agents) if (o.role == Commuter && o.cm_bus == me && o.cm_state == 1) { c.bus_wait = 1.0f; break; }
-            }
-            if (c.bus_wait <= 0.0f) { c.bus_at = -1; c.bus_next = (c.bus_next + 1) % int(bus_stops.size()); }
+            if (c.bus_wait <= 0.0f)
+                for (const Agent& o : agents) if (o.role == Commuter && o.cm_bus == me && (o.cm_state == 1 || o.cm_state == 6 || o.cm_state == 7)) { c.bus_wait = 1.0f; break; }
+            if (c.bus_wait <= 0.0f) { c.bus_last = c.bus_at; c.bus_at = -1; }
             lat_want = kLane + 1.0f;
             return 0.0f;
         }
-        float to = wrap_s((bus_stops[size_t(c.bus_next)].s - c.s) * float(c.dir));
-        if (to > road.length - 12.0f) to = 0.0f;                    // (a little past it: here will do)
+        float to = 1e18f; int next = -1;
+        for (size_t i = 0; i < bus_stops.size(); ++i) {
+            if (bus_stops[i].dir != c.dir || int(i) == c.bus_last) continue;
+            float d = wrap_s((bus_stops[i].s - c.s) * float(c.dir));
+            if (d > road.length - 12.0f) d = 0.0f;                  // (a little past it: here will do)
+            if (d < to) { to = d; next = int(i); }
+        }
+        if (next < 0) return v;
         lat_want = kLane + 1.0f * (1.0f - std::clamp((to - 15.0f) / 50.0f, 0.0f, 1.0f));      // (in to the kerb)
-        if (to < 1.5f && std::abs(c.speed) < 0.8f) { c.bus_wait = 20.0f; c.bus_at = c.bus_next; return 0.0f; }
+        if (to < 1.5f && std::abs(c.speed) < 0.8f) { c.bus_wait = 20.0f; c.bus_at = next; return 0.0f; }
         return std::min(v, std::sqrt(2.0f * 1.1f * std::max(to - 0.6f, 0.0f)) + 0.35f);
     }
     // on foot over the open ground, straight to `to` (x, z)
@@ -874,12 +896,32 @@ struct World::Impl {
         a.speed = a.walk_v; a.pose = Pose::Walk; a.style = 0;
         return false;
     }
+    // a step or two inside the standing bus: straight to `to` (its height too - the step up)
+    bool walk_in_bus(Agent& a, glm::vec3 to, float dt) {
+        const glm::vec3 d = to - a.pos;
+        const float dl = glm::length(d);
+        if (dl < 0.08f) { a.pos = to; a.speed = 0.0f; return true; }
+        const float st = std::min(0.85f * dt, dl);
+        a.pos += d / dl * st;
+        if (glm::length(glm::vec2(d.x, d.z)) > 0.05f) a.yaw = wrap_pi(a.yaw + std::clamp(wrap_pi(yaw_of(glm::vec2(d.x, d.z)) - a.yaw), -4.0f * dt, 4.0f * dt));
+        a.speed = 0.85f; a.pose = Pose::Walk; a.style = 0;
+        return false;
+    }
+    void commuter_plan(Agent& a) {          // (he has arrived at cm_place: where his work is there, and where he waits afterwards)
+        const int st = bus_stop_to_leave(a.cm_place);
+        const BusStop& ns = bus_stops[size_t(st)];
+        const float ang = hrng.range(0.0f, 2.0f * kPi), rr = hrng.range(1.0f, 7.0f);
+        a.cm_work = ns.dest + glm::vec3(std::cos(ang) * rr, 0.0f, std::sin(ang) * rr);
+        a.cm_stop = st;
+        a.cm_spot = ns.kerb + glm::vec3(ns.fwd.x, 0.0f, ns.fwd.y) * hrng.range(-3.6f, 3.6f) + glm::vec3(-ns.fwd.y, 0.0f, ns.fwd.x) * hrng.range(0.5f, 2.4f);
+        if (ground_h) a.cm_spot.y = ground_h(a.cm_spot.x, a.cm_spot.z);
+    }
     void step_commuter(Agent& a, float dt) {
-        if (bus_stops.empty()) { a.hidden = true; return; }
+        if (bus_stops.size() < 4) { a.hidden = true; return; }
         const int me = int(&a - agents.data());
         if (a.gone > 0.0f) {                                    // (shot: after a while somebody new waits at that stop)
             a.gone -= dt;
-            if (a.gone <= 0.0f) { a.look = dressed(uint8_t(hrng.pick(256)), Commuter); a.cm_state = 0; a.pos = a.cm_spot; a.hidden = false; }
+            if (a.gone <= 0.0f) { a.look = dressed(uint8_t(hrng.pick(256)), Commuter); a.cm_state = 0; a.pos = a.cm_spot; a.hidden = false; a.act = uint8_t(Act::None); }
             return;
         }
         const BusStop& st = bus_stops[size_t(a.cm_stop)];
@@ -889,48 +931,64 @@ struct World::Impl {
             a.yaw = wrap_pi(a.yaw + std::clamp(wrap_pi(yaw_of(-st.fwd + glm::vec2(-st.fwd.y, st.fwd.x) * -0.5f) - a.yaw), -2.0f * dt, 2.0f * dt));
             for (size_t b = 0; b < agents.size(); ++b) {
                 Agent& bus = agents[b];
-                if (!bus.bus || bus.bus_at != a.cm_stop || bus.bus_wait < 3.0f || bus.gone > 0.0f) continue;
+                if (!bus.bus || bus.bus_at != a.cm_stop || bus.bus_wait < 4.0f || bus.gone > 0.0f) continue;
                 for (int k = 0; k < kBusSeats; ++k) {
                     if (k % 4 >= 2 && k / 4 == 0) continue;                 // (the door's place has no seats)
                     if (bus.bus_seats & (1u << k)) continue;
-                    bus.bus_seats |= 1u << k; a.cm_bus = int(b); a.cm_seat = k; a.cm_state = 1; a.cm_t = 0.4f * float(me % 7);
+                    bus.bus_seats |= 1u << k; a.cm_bus = int(b); a.cm_seat = k; a.cm_state = 1; a.cm_t = 0.9f * float(me % 7);
                     break;
                 }
                 break;
             }
             break; }
-        case 1: {       // to the door (each a moment after the last), then in
+        case 1: {       // to the door (each a moment after the last)
             Agent& bus = agents[size_t(a.cm_bus)];
             if (!bus.bus || bus.bus_at != a.cm_stop) { bus.bus_seats &= ~(1u << a.cm_seat); a.cm_state = 5; a.cm_bus = -1; break; }      // (it left without him)
+            peds_next.push_back(a.pos);
             if (a.cm_t > 0.0f) { a.cm_t -= dt; break; }
-            if (walk_ground(a, bus_point(bus, 1.75f, 2.65f, 0.0f), dt)) { a.cm_state = 2; a.cm_t = 0.0f; }
+            if (walk_ground(a, bus_door_out(bus), dt)) { a.cm_state = 7; a.cm_leg = 0; }
+            break; }
+        case 7: {       // up the step and in, along the aisle to his row, then down on the seat
+            Agent& bus = agents[size_t(a.cm_bus)];
+            const glm::vec3 row = bus_point(bus, 0.0f, 2.2f - 0.8f * float(a.cm_seat / 4), 0.62f);
+            if (a.cm_leg == 0) { if (walk_in_bus(a, bus_door_in(bus), dt)) a.cm_leg = 1; }
+            else if (a.cm_leg == 1) { if (walk_in_bus(a, row, dt)) { a.cm_leg = 0; a.cm_state = 2; a.cm_t = 0.0f; a.act = uint8_t(Act::SitDown); a.act_t = 0.0f; a.pos = bus_seat(bus, a.cm_seat); a.yaw = bus.yaw; a.pose = Pose::Sit; } }
             break; }
         case 2: {       // riding: in his seat, carried
             Agent& bus = agents[size_t(a.cm_bus)];
             a.pos = bus_seat(bus, a.cm_seat); a.yaw = bus.yaw; a.pose = Pose::Sit; a.style = 0; a.speed = 0.0f; a.walk_v = 0.0f;
-            if (bus.bus_at >= 0 && bus.bus_at != a.cm_stop) {
+            if (a.act == uint8_t(Act::SitDown)) { a.act_t += dt; if (a.act_t >= kActTime[int(Act::SitDown)]) { a.act = uint8_t(Act::None); a.act_t = 0.0f; } break; }
+            if (bus.bus_at >= 0 && bus_stops[size_t(bus.bus_at)].place != a.cm_place) {
                 a.cm_t += dt;
-                if (a.cm_t > 1.0f + 0.7f * float(a.cm_seat % 8)) {          // (out one after another)
-                    bus.bus_seats &= ~(1u << a.cm_seat);
-                    a.cm_stop = bus.bus_at; a.cm_bus = -1; a.cm_seat = -1; a.cm_state = 3;
-                    a.pos = bus_point(bus, 1.75f, 2.65f, 0.0f);
-                    if (ground_h) a.pos.y = ground_h(a.pos.x, a.pos.z);
-                    a.yaw = wrap_pi(bus.yaw + 1.5708f); a.pose = Pose::Stand;
-                    const BusStop& ns = bus_stops[size_t(a.cm_stop)];
-                    const float ang = hrng.range(0.0f, 2.0f * kPi), rr = hrng.range(1.0f, 7.0f);
-                    a.cm_work = ns.dest + glm::vec3(std::cos(ang) * rr, 0.0f, std::sin(ang) * rr);
-                    a.cm_spot = ns.kerb + glm::vec3(ns.fwd.x, 0.0f, ns.fwd.y) * hrng.range(-3.6f, 3.6f) + glm::vec3(-ns.fwd.y, 0.0f, ns.fwd.x) * hrng.range(0.5f, 2.4f);
-                }
+                if (a.cm_t > 0.6f + 1.1f * float(a.cm_seat / 4)) { a.cm_state = 6; a.cm_leg = 0; a.act = uint8_t(Act::StandUp); a.act_t = 0.0f; }       // (the front rows first)
             } else a.cm_t = 0.0f;
             break; }
+        case 6: {       // up from the seat, along the aisle, down the step and out
+            Agent& bus = agents[size_t(a.cm_bus)];
+            if (a.act == uint8_t(Act::StandUp)) {
+                a.pos = bus_seat(bus, a.cm_seat); a.yaw = bus.yaw;
+                a.act_t += dt;
+                if (a.act_t >= kActTime[int(Act::StandUp)]) { a.act = uint8_t(Act::None); a.act_t = 0.0f; a.pose = Pose::Stand; a.pos = bus_point(bus, 0.0f, 2.2f - 0.8f * float(a.cm_seat / 4), 0.62f); }
+                break;
+            }
+            if (a.cm_leg == 0) { if (walk_in_bus(a, bus_door_in(bus), dt)) a.cm_leg = 1; }
+            else if (walk_in_bus(a, bus_door_out(bus) + glm::vec3(0.0f, (ground_h ? ground_h(bus_door_out(bus).x, bus_door_out(bus).z) : bus.pos.y) - bus.pos.y, 0.0f), dt)) {
+                bus.bus_seats &= ~(1u << a.cm_seat);
+                a.cm_place = bus_stops[size_t(bus.bus_at >= 0 ? bus.bus_at : a.cm_stop)].place;
+                a.cm_bus = -1; a.cm_seat = -1; a.cm_leg = 0; a.cm_state = 3;
+                commuter_plan(a);
+            }
+            break; }
         case 3:         // to his work at this end
+            peds_next.push_back(a.pos);
             if (walk_ground(a, a.cm_work, dt)) { a.cm_state = 4; a.cm_t = hrng.range(50.0f, 140.0f); a.style = (me & 1) ? 6 : 0; }
             break;
         case 4:         // at work
             a.pose = Pose::Stand; a.speed = 0.0f; a.cm_t -= dt;
             if (a.cm_t <= 0.0f) { a.cm_state = 5; a.style = 0; }
             break;
-        default:        // back to the stop
+        default:        // to the stop for the way back
+            peds_next.push_back(a.pos);
             if (walk_ground(a, a.cm_spot, dt)) a.cm_state = 0;
             break;
         }
@@ -1753,7 +1811,7 @@ struct World::Impl {
             }
             if (c.cs == Approach && !c.driverless && (to_in <= std::abs(c.speed) * dt + 0.5f || to_in > road.length - 20.0f)) { begin_leg(c); break; }
             // (nor into a player who stands on its lane: it brakes in good time, and waits)
-            for (const glm::vec3& wk : walkers) {
+            for (const glm::vec3& wk : all_w) {
                 if (std::abs(wk.x - c.pos.x) > 95.0f || std::abs(wk.z - c.pos.z) > 95.0f || std::abs(wk.y - c.pos.y) > 4.0f) continue;
                 for (float a = 0.0f; a <= 90.0f; a += 3.0f) {
                     glm::vec3 q; glm::vec2 qf;
@@ -1817,7 +1875,7 @@ struct World::Impl {
                     v = std::min(v, std::max(0.0f, (ahead - 3.6f) * 0.9f));
             }
             // (nor into a player on foot)
-            for (const glm::vec3& wk : walkers) {
+            for (const glm::vec3& wk : all_w) {
                 if (std::abs(wk.y - c.pos.y) > 4.0f) continue;
                 const glm::vec2 to(wk.x - c.pos.x, wk.z - c.pos.z);
                 const glm::vec2 f(std::sin(c.yaw), -std::cos(c.yaw));
@@ -1898,11 +1956,12 @@ struct World::Impl {
             v.car = (a.kind == Kind::Person && a.car >= 0) ? uint8_t(a.car) : uint8_t(255); v.seat = uint8_t(a.car_seat);
             v.act = Act(a.act); v.act_t = a.act_t; v.aim = a.aim; v.style = a.style;
             v.item = uint8_t((a.item & 15) | (a.placed << 4));
-            if (a.kind == Kind::Car) v.style = uint8_t((a.cls == Police ? kCarPolice : 0) | (a.siren ? kCarSiren : 0) | (a.ov ? kCarOvertaking : 0) | (a.bus ? kCarBus : 0));
+            if (a.kind == Kind::Car) v.style = uint8_t((a.cls == Police ? kCarPolice : 0) | (a.siren ? kCarSiren : 0) | (a.ov ? kCarOvertaking : 0) | (a.bus ? kCarBus : 0) | (a.bus && a.bus_wait > 0.0f ? kCarBusDoors : 0));
         }
     }
     void step() {
         build_things();
+        peds.swap(peds_next); peds_next.clear(); all_w = walkers; all_w.insert(all_w.end(), peds.begin(), peds.end());
         for (Agent& a : agents) if (a.kind == Kind::Car) step_car(a, kStep);
         wake_zones();
         for (Agent& a : agents) if (a.kind == Kind::Person) step_person(a, kStep);
@@ -2089,40 +2148,50 @@ void World::populate(uint32_t seed, int traffic) {
         // a squad at physical training: one on every "drill" spot
         for (int sp : of_kind(w.spots, "drill")) add(Drill, -1, sp);
     }
-    // THE BUS: its stops laid out on the road (the place on the course nearest each hint; the kerb
-    // 3.4 m right of the lane's middle as the bus drives, on the verge), the buses spread round
-    // the course, the commuters half at each stop to begin with.
+    // THE BUS: its stops laid out on the road - at each place one on either side (the point of the
+    // course nearest the hint; the kerb 3.4 m right of the lane's middle as that side's bus
+    // drives, on the verge); `bus_n` buses each way, spread round the course; the commuters
+    // half at each place to begin with, at the stop for their way.
     w.bus_stops.clear();
     if (w.road.at && w.road.length > 200.0f && w.bus_n > 0 && w.bus_hint.size() >= 2) {
         w.hrng.s = (seed ? seed : 1u) * 2891336453u + 747796405u;
-        for (size_t i = 0; i < w.bus_hint.size(); ++i) {
-            Impl::BusStop st; float best = 1e18f;
+        for (size_t i = 0; i < 2; ++i) {
+            float best = 1e18f, bs = 0.0f; glm::vec3 bp(0.0f); glm::vec2 bd(0.0f, -1.0f);
             for (float s = 0.0f; s < w.road.length; s += 2.0f) {
                 glm::vec3 p; glm::vec2 d;
                 if (!w.road.at(s, p, d)) continue;
                 const float q = (p.x - w.bus_hint[i].x) * (p.x - w.bus_hint[i].x) + (p.z - w.bus_hint[i].z) * (p.z - w.bus_hint[i].z);
-                if (q < best) { best = q; st.s = s; st.fwd = d; st.kerb = p + glm::vec3(-d.y, 0.0f, d.x) * (kLane + 1.0f + 2.4f); }
+                if (q < best) { best = q; bs = s; bp = p; bd = d; }
             }
-            if (w.ground_h) st.kerb.y = w.ground_h(st.kerb.x, st.kerb.z);
-            st.dest = i < w.bus_dest.size() ? w.bus_dest[i] : st.kerb;
-            w.bus_stops.push_back(st);
+            for (int dir : { 1, -1 }) {
+                Impl::BusStop st; st.dir = dir; st.place = int(i);
+                st.fwd = bd * float(dir);
+                // (the two stops of a place stand 24 m apart along the road: each a little before the place as its bus comes)
+                st.s = w.wrap_s(bs - 12.0f * float(dir));
+                glm::vec3 p = bp; glm::vec2 d = bd;
+                w.road.at(st.s, p, d);
+                st.fwd = d * float(dir);
+                st.kerb = p + glm::vec3(-st.fwd.y, 0.0f, st.fwd.x) * (kLane + 1.0f + 2.4f);
+                if (w.ground_h) st.kerb.y = w.ground_h(st.kerb.x, st.kerb.z);
+                st.dest = i < w.bus_dest.size() ? w.bus_dest[i] : st.kerb;
+                w.bus_stops.push_back(st);
+            }
         }
-        for (int i = 0; i < w.bus_n && int(w.agents.size()) < kMaxAgents; ++i) {
-            Agent c; c.kind = Kind::Car; c.cs = Cruise; c.pose = Pose::Drive; c.dir = 1; c.bus = true;
+        for (int i = 0; i < 2 * w.bus_n && int(w.agents.size()) < kMaxAgents; ++i) {
+            Agent c; c.kind = Kind::Car; c.cs = Cruise; c.pose = Pose::Drive; c.dir = i % 2 ? -1 : 1; c.bus = true;
             c.look = car_look(kTruck, uint8_t(w.hrng.pick(256)));
             c.cls = Slow; c.v_want = 15.0f; c.accel = 1.1f; c.side = 2.0f; c.gap_t = 1.9f; c.patience = 1e9f;
-            c.s = w.wrap_s(w.bus_stops[0].s - 30.0f - w.road.length * float(i) / float(w.bus_n));
-            c.speed = 0.0f; c.bus_next = 0;
+            // (the first of each way begins just short of the first place's stop: a bus soon after the game starts)
+            c.s = w.wrap_s(w.bus_stops[size_t(w.bus_stop_of(0, c.dir))].s - float(c.dir) * (30.0f + w.road.length * float(i / 2) / float(w.bus_n)));
+            c.speed = 0.0f;
             w.car_on_road(c);
             w.agents.push_back(c);
         }
         for (int i = 0; i < 14 && int(w.agents.size()) < kMaxAgents; ++i) {
             Agent a; a.kind = Kind::Person; a.role = Commuter; a.look = dressed(uint8_t(w.hrng.pick(256)), Commuter);
-            a.cm_stop = i % int(w.bus_stops.size());
-            const Impl::BusStop& st = w.bus_stops[size_t(a.cm_stop)];
-            a.cm_spot = st.kerb + glm::vec3(st.fwd.x, 0.0f, st.fwd.y) * (float(i / 2) * 1.0f - 3.0f) + glm::vec3(-st.fwd.y, 0.0f, st.fwd.x) * w.hrng.range(0.5f, 2.4f);
-            if (w.ground_h) a.cm_spot.y = w.ground_h(a.cm_spot.x, a.cm_spot.z);
-            a.pos = a.cm_spot; a.cm_work = st.dest; a.yaw = yaw_of(-st.fwd);
+            a.cm_place = i % 2;
+            w.commuter_plan(a);
+            a.pos = a.cm_spot; a.yaw = yaw_of(-w.bus_stops[size_t(a.cm_stop)].fwd);
             w.agents.push_back(a);
         }
     }
