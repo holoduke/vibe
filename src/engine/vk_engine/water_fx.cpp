@@ -15,6 +15,8 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/vk_engine/state/environment.h"
+#include "engine/vk_engine/state/voxel.h"
+#include "engine/vk_engine/state/car_damage.h"
 #include "engine/audio.h"
 #include "engine/cpu_prof.h"
 #include "engine/globe.h"
@@ -958,6 +960,70 @@ void VulkanEngine::tick_river_sound(float dt) {
         g_rs.log_t = 1.0f;
         log::infof("[river] sound at (%.0f, %.1f, %.0f), %.0f m away, level %.2f", g_rs.pos.x, g_rs.pos.y, g_rs.pos.z, glm::distance(g_rs.pos, ear), best_level);
     }
+}
+
+// LOOSE THINGS IN THE WATER (2026-11-29, after the reference game, whose solver's read-back moves what lies in
+// the water): crates, a fallen post or stone, a car's pieces and wheels, a wall's broken chunks sank and lay on
+// the bed as on land. Each now takes Jolt's own buoyancy (PhysicsWorld::water_float_h: the shape's volume
+// under the drawn surface - water_surface_live - at its centre of buoyancy, so it rights itself and tips) and
+// is dragged toward the current (water_flow_at); what crosses the surface fast splashes. How well each floats:
+// a crate, timber, a tyre float; a stone, a car's steel, a wall's rubble sink - slowly, held by the water.
+// Within 120 m of the eye. VIBE_LOG_FLOAT=1: how many are in the water, every second.
+void VulkanEngine::water_bodies_tick(float dt) {
+    if (!physics_ || !rt_.water_enabled || dt <= 0.0f) return;
+    const glm::vec3 eye = current_frame_view_.eye_pos;
+    // VIBE_TEST_FLOAT_BOX=<frame>: at that frame a crate drops 2.5 m into the water 5 m before the eye (a stone
+    // beside it with VIBE_TEST_FLOAT_STONE=1) - VIBE_LOG_FLOAT=1 tells where they are
+    static const int test_at = std::getenv("VIBE_TEST_FLOAT_BOX") ? std::atoi(std::getenv("VIBE_TEST_FLOAT_BOX")) : -1;
+    static std::vector<uint32_t> test_ids;
+    if (test_at >= 0 && int(frame_number_) == test_at) {
+        const glm::vec3 f = -glm::vec3(current_frame_view_.inv_view[2]);
+        const glm::vec3 fh = glm::length(glm::vec2(f.x, f.z)) > 1e-3f ? glm::normalize(glm::vec3(f.x, 0.0f, f.z)) : glm::vec3(0.0f, 0.0f, -1.0f);
+        const glm::vec3 at = eye + fh * 5.0f;
+        for (int s = 0; s < (std::getenv("VIBE_TEST_FLOAT_STONE") ? 2 : 1); ++s) {
+            const glm::vec3 pos(at.x + float(s) * 1.5f, water_surface_y(at.x, at.z) + 2.5f, at.z);
+            const uint32_t id = physics_->add_dynamic_box(pos, glm::vec3(0.35f), glm::vec3(0.3f, 0.5f, 0.2f), s == 0 ? 1000.0f : 2400.0f);
+            if (!id) continue;
+            DynamicProp p{};
+            p.body_id = id; p.jolt_handle = physics_->handle_of(id); p.full_size = glm::vec3(0.7f);
+            p.color = p.fallback_color = s == 0 ? glm::vec4(0.8f, 0.6f, 0.4f, 1.0f) : glm::vec4(0.5f, 0.5f, 0.5f, 1.0f);
+            p.tex_albedo = p.tex_normal = 1 + s;
+            p.buoy = s == 0 ? 1.6f : 0.45f;
+            dyn_props_.push_back(p);
+            test_ids.push_back(p.jolt_handle);
+        }
+    }
+    if (static const bool lg = std::getenv("VIBE_LOG_FLOAT") != nullptr; lg && !test_ids.empty() && frame_number_ % 60 == 0)
+        for (uint32_t h : test_ids) {
+            glm::vec3 p, v;
+            if (physics_->body_state_h(h, p, v))
+                log::infof("[float] test body at (%.2f, %.2f, %.2f), surface %.2f, velocity (%.2f, %.2f, %.2f)", p.x, p.y, p.z, water_surface_live(p.x, p.z), v.x, v.y, v.z);
+        }
+    int n_in = 0;
+    auto one = [&](uint32_t h, float buoy, float size) {
+        glm::vec3 p, v;
+        if (!physics_->body_state_h(h, p, v)) return;
+        if (glm::distance(p, eye) > 120.0f || !water_at(p.x, p.z)) return;
+        const float ws = water_surface_live(p.x, p.z);
+        if (p.y - size > ws) return;                       // (well above it)
+        const glm::vec2 cur = water_flow_at(p.x, p.z);
+        if (physics_->water_float_h(h, ws, glm::vec3(cur.x, 0.0f, cur.y), buoy, dt)) ++n_in;
+        // (just through the surface this frame, falling fast: a splash its size)
+        if (v.y < -2.5f && p.y <= ws && p.y - v.y * dt > ws)
+            spawn_water_splash(glm::vec3(p.x, ws, p.z), std::clamp(size * 1.5f * (-v.y / 5.0f), 0.3f, 1.4f));
+    };
+    for (const DynamicProp& d : dyn_props_)
+        one(d.jolt_handle, d.buoy, 0.5f * std::max({ d.full_size.x, d.full_size.y, d.full_size.z }));
+    if (voxel_)
+        for (const VoxelChunk& c : voxel_->chunks) one(c.jolt_handle, 0.55f, 0.5f);      // (rubble: sinks, slowly)
+    if (cdmg_)
+        for (auto& kv : cdmg_->cars) {
+            if (!kv.second) continue;
+            for (uint32_t id : kv.second->debris) if (id) one(physics_->handle_of(id), 0.6f, 0.5f);      // (panels: sink, slowly)
+            for (uint32_t id : kv.second->wdebris) if (id) one(physics_->handle_of(id), 1.3f, 0.4f);     // (a wheel: its tyre floats)
+        }
+    if (static const bool lg = std::getenv("VIBE_LOG_FLOAT") != nullptr; lg && n_in > 0 && frame_number_ % 60 == 0)
+        log::infof("[float] %d loose things in the water", n_in);
 }
 
 }  // namespace vibe

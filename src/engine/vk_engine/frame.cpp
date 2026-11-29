@@ -287,6 +287,7 @@ void VulkanEngine::pose_characters_for_frame() {
     mp_pose_avatars(last_frame_dt_);       // the other players (multiplayer)
     npc_tick(last_frame_dt_);              // the station's people and the traffic (npc_world.cpp)
     corpses_update(last_frame_dt_);        // the fallen (ragdoll.cpp)
+    water_bodies_tick(last_frame_dt_);     // loose things in the water (water_fx.cpp)
 }
 
 void VulkanEngine::submit_tlas_build(FrameData& frame) {

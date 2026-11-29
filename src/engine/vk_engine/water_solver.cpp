@@ -467,7 +467,7 @@ void VulkanEngine::water_solver_update(VkCommandBuffer cmd) {
         for (size_t i = 0; i < cars.size(); ++i)
             if (W.cars_prev.size() == cars.size()) {
                 const glm::vec3 vel = (cars[i] - W.cars_prev[i]) / std::max(1e-3f, float(W.steps) * sw::kStep);
-                if (glm::dot(vel, vel) < 80.0f * 80.0f) body(cars[i], vel, 1.6f, cars[i].y - 0.4f, cars[i].y + 1.2f);
+                if (glm::dot(vel, vel) < 80.0f * 80.0f) body(cars[i], vel, -0.95f, cars[i].y - 0.4f, cars[i].y + 1.2f);      // (< 0: a rounded box 1.9 m wide, 4.2 long, along its motion - water_solver.comp)
             }
         W.cars_prev = cars;
         // (a body in the water, drifting: its wake and foam - ragdoll.cpp A BODY IN THE WATER, 2026-11-29)
@@ -476,7 +476,7 @@ void VulkanEngine::water_solver_update(VkCommandBuffer cmd) {
         for (const npc::View& v : npc_views_) {
             if (v.hidden || nb >= kBodies) continue;
             const bool car = v.kind == npc::Kind::Car;
-            body(v.pos, glm::vec3(std::sin(v.yaw), 0.0f, -std::cos(v.yaw)) * v.speed, car ? 1.6f : 0.35f, v.pos.y - (car ? 0.4f : 0.9f), v.pos.y + (car ? 1.2f : 0.9f));
+            body(v.pos, glm::vec3(std::sin(v.yaw), 0.0f, -std::cos(v.yaw)) * v.speed, car ? -0.95f : 0.35f, v.pos.y - (car ? 0.4f : 0.9f), v.pos.y + (car ? 1.2f : 0.9f));
         }
         // VIBE_TEST_SW_WADER=1: a made-up wader walking a 2 m circle 6 m in front of the camera at 1.2 m/s
         static const bool test_wader = env_on("VIBE_TEST_SW_WADER");

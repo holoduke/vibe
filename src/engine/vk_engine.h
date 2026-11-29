@@ -887,6 +887,7 @@ private:
         int   tex_albedo = -1;
         int   tex_normal = -1;
         float uv_scale   = 1.0f;
+        float buoy       = 1.6f;    // in water: its lift when all under, x its weight (1.6 a crate, timber; < 1 sinks; water_fx.cpp water_bodies_tick)
     };
     std::vector<DynamicProp> dyn_props_;
 
@@ -1515,6 +1516,7 @@ private:
     std::vector<NpcDying> npc_dying_;
     void npc_dying_pose(float dt);
     void corpses_update(float dt);
+    void water_bodies_tick(float dt);      // loose things in the water float or sink, drift (water_fx.cpp)
     void corpse_obstacles(float dt);    // (ragdoll.cpp) chairs and the cars without physics, for the bodies that fell
     bool corpse_props_made_ = false;
     void corpses_destroy();

@@ -713,14 +713,10 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t, float wy) {      // 
 float wt_foam_lace_at(vec2 q, float thick) {
     // (2026-11-28, the owner: "the foam parts must be way smaller" - 38 and 14 cm cells were half-metre blots
     //  seen from the bank; now 19 and 7 cm, the size of the bubbles' walls in real froth)
-    // (2026-11-29: the walls were Voronoi cells - near-equal polygons that read as a net / honeycomb over the pool
-    //  under the fall. Now veins of ridged noise (1 - |2n - 1|), domain-warped and rotated against each other, at
-    //  the same two sizes: thin irregular walls of every shape, widening with the foam's thickness.)
-    vec2  wq = vec2(noise2(q * 0.9 + 3.1), noise2(q * 0.9 + 11.7)) - 0.5;
-    float v1 = 1.0 - abs(2.0 * noise2(mat2(0.80, 0.60, -0.60, 0.80) * q * 5.2 + wq * 2.0 + 19.0) - 1.0);
-    float v2 = 1.0 - abs(2.0 * noise2(mat2(0.36, -0.93, 0.93, 0.36) * q * 14.0 + wq * 3.0 + 41.0) - 1.0);
-    float wall1 = smoothstep(0.86 - 0.40 * thick, 0.97 - 0.25 * thick, v1);
-    float wall2 = smoothstep(0.88 - 0.35 * thick, 0.98 - 0.22 * thick, v2);
+    float c1 = foam_cells(q * 5.2);
+    float c2 = foam_cells(q * 14.0 + 7.3);
+    float wall1 = 1.0 - smoothstep(0.04 + 0.22 * thick, 0.16 + 0.55 * thick, c1);
+    float wall2 = 1.0 - smoothstep(0.03 + 0.15 * thick, 0.14 + 0.40 * thick, c2);
     return max(wall1, 0.75 * wall2 * mix(0.4, 1.0, clamp(wall1 + thick, 0.0, 1.0)));
 }
 // FOAM AS PART OF THE WATER (2026-11-27). The reference shades its river foam as
@@ -794,21 +790,14 @@ float wt_foam_lace(vec2 p, vec2 flow, float amt, float t, float px) {
     vec2 q1 = p - flow * (ph1 * 2.0) + pm_hash2(floor(cyc + 0.5) + 53.0) * 9.0;
     float far = smoothstep(0.02, 0.06, px);          // (a pixel over a third of the small cells)
     float lace = 0.30 + 0.55 * thick;                // (about the lace's mean coverage)
-    // (2026-11-29: the walls are the foam texture's own - streaks along the flow, veins, rafts - thresholded by the
-    //  thickness. Ridged-noise veins of their own drew closed loops: white circles on the water. Voronoi cells
-    //  before that a honeycomb. wt_foam_lace_at is left for reference.)
-    if (far < 1.0) {
-        float sp = length(flow);
-        vec2  dir = sp > 1e-3 ? flow / sp : vec2(1.0, 0.0);
-        float s = 1.0 + smoothstep(0.15, 1.5, sp);
-        float T = mix(wt_foam_tex_at(q1, dir, s), wt_foam_tex_at(q0, dir, s), w0);
-        float lc = smoothstep(0.52 - 0.36 * thick, 0.70 - 0.30 * thick, T);      // (2026-11-29, the owner: "bring back that foam ... only white dots" - at 0.66 .. 0.80 thin foam was sparse faint flecks)
-        lace = mix(lc, lace, far);
-    }
+    // (2026-11-29, the owner: "i dont see these foam textures anymore ... bring that back, was really nice": the
+    //  lace is the foam's own cell walls again, as on 2026-11-28 - today's ridged veins, then the thresholded
+    //  foam texture, lost it)
+    if (far < 1.0) lace = mix(mix(wt_foam_lace_at(q1, thick), wt_foam_lace_at(q0, thick), w0), lace, far);
     // (thin foam comes in patches that break up; thick foam keeps holes - 2026-11-27, the owner's "hard line
     //  between quiet water and foam": a big area was one uniform sheet with a hard rim; now open water shows
     //  through it in rafts and holes, and it thins out toward its edge with the amount)
     float bn = mix(noise2(q1 * 0.55 + 3.0), noise2(q0 * 0.55 + 3.0), w0);
     float brk = mix(smoothstep(0.30, 0.70, bn), smoothstep(0.14, 0.44, bn), thick);
-    return clamp(min(amt * 2.2, 1.0) * mix(lace, 1.0, 0.12 * thick * thick) * brk, 0.0, 1.0);      // (x 2.2, was 1.4: the lace's walls white, not grey)
+    return clamp(min(amt * 1.4, 1.0) * mix(lace, 1.0, 0.12 * thick * thick) * brk, 0.0, 1.0);
 }

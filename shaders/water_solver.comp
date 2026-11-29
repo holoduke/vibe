@@ -437,7 +437,14 @@ void mode_pressure(ivec2 c) {
     for (int i = 0; i < nb; ++i) {
         vec4 A = P.body_a[i], B = P.body_b[i];
         vec2 e2 = wp - A.xy;
-        float r2 = dot(e2, e2), R = max(A.z, dx);
+        // (2026-11-29: A.z < 0 - a car: a rounded box -A.z half wide and 2.2 x that half long, along its motion.
+        //  As a disc it pushed a round blob; a hull's flat bow and long sides throw a bow wave and a V.)
+        bool box = A.z < 0.0 && B.w >= 0.0;
+        float bhw = -A.z, bhl = 2.2 * bhw, brr = 0.35 * bhw;
+        vec2 bf = vec2(1.0, 0.0);
+        if (box) { float sv = length(B.xz); bf = sv > 0.05 ? B.xz / sv : vec2(1.0, 0.0); }
+        vec2 bq = vec2(dot(e2, bf), dot(e2, vec2(-bf.y, bf.x)));
+        float r2 = dot(e2, e2), R = box ? length(vec2(bhl, bhw)) : max(A.z, dx);
         if (B.w < 0.0) {
             // a splash (a bullet, a body dropped in, a blast): a crater pushed out, once
             if (pc.m.y != 0 || r2 > 9.0 * R * R) continue;
@@ -455,6 +462,15 @@ void mode_pressure(ivec2 c) {
         if (dot(V, V) < 0.01) continue;
         // the body's top seen from above: a rounded shape, its normal leaning out at its edges
         vec2 nh = e2 / R;
+        if (box) {
+            vec2 qa = abs(bq) - vec2(bhl - brr, bhw - brr);
+            float sd = length(max(qa, 0.0)) + min(max(qa.x, qa.y), 0.0) - brr;      // (the rounded box's distance)
+            if (sd > 0.0) continue;
+            vec2 gl = qa.x > 0.0 && qa.y > 0.0 ? normalize(qa) : (qa.x > qa.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+            gl *= sign(bq + vec2(1e-6));
+            vec2 gw = bf * gl.x + vec2(-bf.y, bf.x) * gl.y;                          // (its outward normal, in the world)
+            nh = gw * (1.0 - clamp(-sd / (0.6 * bhw), 0.0, 1.0));                    // (leaning out near its sides, flat inside)
+        }
         vec3 nrm = normalize(vec3(nh.x, sqrt(max(1.0 - dot(nh, nh), 0.0)) + 0.05, nh.y));
         bool submerged = B.w < h;
         if (V.y < 0.0) nrm.y = -nrm.y;                       // (faces the motion's vertical sense)

@@ -334,6 +334,7 @@ void VulkanEngine::drop_loose_objects(glm::vec3 pos, float radius) {
                 p.uv_scale = 1.0f;
                 p.color = (L.kind == 0) ? glm::vec4(0.85f, 0.80f, 0.74f, 1.0f) : glm::vec4(0.86f, 0.93f, 1.0f, 1.0f);
                 p.fallback_color = (L.kind == 0) ? glm::vec4(0.35f, 0.24f, 0.15f, 1.0f) : glm::vec4(0.42f, 0.40f, 0.36f, 1.0f);
+                p.buoy = (L.kind == 0) ? 1.6f : 0.45f;      // (timber floats, stone sinks)
                 dyn_props_.push_back(p);
             }
         }

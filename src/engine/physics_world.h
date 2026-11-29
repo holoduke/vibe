@@ -176,6 +176,12 @@ public:
     void ragdoll_set_velocity(uint32_t id, size_t part, glm::vec3 v);      // (a body that was moving when it became the physics')
     bool ragdoll_active(uint32_t id) const;
     float gravity() const;      // the world's fall (m/s2; 25, for the feel of a jump - ragdolls and props fall at it)
+    // A body in water (2026-11-29): Jolt's own buoyancy - the shape's volume under the plane y = surface_y lifts
+    // it by `buoyancy` x its weight when all under (1 neutral, < 1 sinks, > 1 floats) at its centre of buoyancy
+    // (so it rights itself and tips as a real one), and the water drags it toward `fluid_vel`. Wakes it if it
+    // slept. True if any of it is under. `out_pos`/`out_vel`: where it is and how it moves (for the caller's splash).
+    bool water_float_h(BodyHandle h, float surface_y, glm::vec3 fluid_vel, float buoyancy, float dt);
+    bool body_state_h(BodyHandle h, glm::vec3& out_pos, glm::vec3& out_vel) const;
     void remove_ragdoll(uint32_t id);
     // WHAT A FALLEN BODY LIES ON BESIDES THE WORLD (layer CORPSE: only ragdolls meet these; a
     // walker, a bolt and the driven car do not). Furniture that has no collider of its own (a

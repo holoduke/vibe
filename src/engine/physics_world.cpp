@@ -1004,6 +1004,28 @@ void PhysicsWorld::ragdoll_impulse(uint32_t id, size_t part, glm::vec3 impulse, 
 
 float PhysicsWorld::gravity() const { return impl_->system.GetGravity().Length(); }
 
+bool PhysicsWorld::water_float_h(BodyHandle h, float surface_y, glm::vec3 fluid_vel, float buoyancy, float dt) {
+    if (h == 0 || dt <= 0.0f) return false;
+    JPH::BodyInterface& bi = impl_->system.GetBodyInterfaceNoLock();
+    const JPH::BodyID id(h);
+    if (!bi.IsAdded(id)) return false;
+    const JPH::RVec3 p = bi.GetCenterOfMassPosition(id);
+    return bi.ApplyBuoyancyImpulse(id, JPH::RVec3(p.GetX(), surface_y, p.GetZ()), JPH::Vec3::sAxisY(), buoyancy, 0.5f, 0.05f,
+                                   JPH::Vec3(fluid_vel.x, fluid_vel.y, fluid_vel.z), impl_->system.GetGravity(), dt);
+}
+
+bool PhysicsWorld::body_state_h(BodyHandle h, glm::vec3& out_pos, glm::vec3& out_vel) const {
+    if (h == 0) return false;
+    const JPH::BodyInterface& bi = impl_->system.GetBodyInterfaceNoLock();
+    const JPH::BodyID id(h);
+    if (!bi.IsAdded(id)) return false;
+    const JPH::RVec3 p = bi.GetCenterOfMassPosition(id);
+    const JPH::Vec3 v = bi.GetLinearVelocity(id);
+    out_pos = glm::vec3(float(p.GetX()), float(p.GetY()), float(p.GetZ()));
+    out_vel = glm::vec3(v.GetX(), v.GetY(), v.GetZ());
+    return true;
+}
+
 void PhysicsWorld::ragdoll_set_velocity(uint32_t id, size_t part, glm::vec3 v) {
     auto it = impl_->ragdolls.find(id);
     if (it == impl_->ragdolls.end() || part >= it->second.bodies.size() || it->second.bodies[part].IsInvalid()) return;
