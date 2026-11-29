@@ -1991,8 +1991,8 @@ void main() {
             // in full shade), coloured as leaf tissue passes it.
             {
                 float toward = pow(clamp(dot(-Vv, L), 0.0, 1.0), 2.0);
-                vec3  through = diff_albedo * mix(vec3(1.0), vec3(1.55, 1.75, 0.40), green);
-                sun_term += sunE * through * toward * mix(0.30, 0.55, lit) * 0.55;
+                vec3  through = diff_albedo * mix(vec3(1.0), vec3(1.10, 1.50, 0.22), green);   // deep leaf green: the paler tint washed the crown out
+                sun_term += sunE * through * toward * mix(0.30, 0.55, lit) * 0.38;
             }
         }
     }
