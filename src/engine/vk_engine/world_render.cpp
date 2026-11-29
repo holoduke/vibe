@@ -929,7 +929,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
                 pc.prev_mvp = prev_vp * prev_model;
                 pc.color    = sm.base_color * hit_color;
                 pc.emissive = hit_emissive;
-                pc.tex_params = glm::vec4(-1.0f, -1.0f, 1.0f, 0.0f);
+                pc.tex_params = glm::vec4(-1.0f, -9.0f, 1.0f, 0.0f);      // (-9: the aircraft's paint, cube_surface_helpers.glsl jet_livery)
                 vkCmdPushConstants(cmd, pipeline_layout_,
                                    kPushConstantStages,
                                    0, sizeof(PushConstants), &pc);

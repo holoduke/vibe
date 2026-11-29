@@ -451,7 +451,60 @@ float ap_noise(vec3 x) {
     return mix(mix(mix(ap_hash(i), ap_hash(i + vec3(1, 0, 0)), f.x), mix(ap_hash(i + vec3(0, 1, 0)), ap_hash(i + vec3(1, 1, 0)), f.x), f.y),
                mix(mix(ap_hash(i + vec3(0, 0, 1)), ap_hash(i + vec3(1, 0, 1)), f.x), mix(ap_hash(i + vec3(0, 1, 1)), ap_hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
+// THE AIRCRAFT'S PAINT (2026-11-29, the owner: "add nice textures on the aircrafts"; paint id -9:
+// spacejets' pass in world_render.cpp, the parked / flown ones' parts in airfield.cpp). The
+// model came white: its textures are a tiling panel sheet the loader does not read. This is
+// a scheme laid on in the model's own space (assets/spacejet/scene.gltf as loaded: x across,
+// +-7.5; y up, 0.09 .. 2.6; z along, the nose at -8.8, the nozzles at +6.2):
+//   - two greys over the top in large soft patches, a paler grey underneath;
+//   - a dark radome on the nose, a dark anti-glare panel ahead of the canopy;
+//   - panel lines every 0.9 units both ways, a little darker, and rows of rivets beside them;
+//   - a roundel on each wing (a dark blue ring, white, an orange disc) and two orange bands
+//     round the rear fuselage - marks of no air force that exists;
+//   - soot behind the nozzles and streaks trailing aft over the skin; wear on the leading parts.
+// The canopy and the dark trim (base colour near black) are left as they are.
+vec3 jet_livery(vec3 op, vec3 on, vec3 base) {
+    float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
+    if (lum < 0.10) return base;
+    float topk = smoothstep(-0.15, 0.25, on.y);
+    float blot = ap_noise(vec3(op.x * 0.28, 1.7, op.z * 0.22)) * 0.7 + ap_noise(vec3(op.x * 0.9, 4.1, op.z * 0.8)) * 0.3;
+    vec3 top = mix(vec3(0.30, 0.335, 0.37), vec3(0.185, 0.215, 0.25), smoothstep(0.42, 0.50, blot));
+    vec3 col = mix(vec3(0.50, 0.53, 0.55), top, topk);
+    // the radome, and the anti-glare panel ahead of the canopy
+    col = mix(col, vec3(0.085, 0.09, 0.095), 1.0 - smoothstep(-7.75, -7.55, op.z));
+    float glarep = (1.0 - smoothstep(0.42, 0.52, abs(op.x))) * smoothstep(-7.5, -7.3, op.z) * (1.0 - smoothstep(-6.1, -5.95, op.z)) * topk;
+    col = mix(col, vec3(0.05, 0.055, 0.06), glarep);
+    // the wings' roundels (upper side) and the fuselage bands
+    {
+        float r = length(vec2(abs(op.x) - 3.9, op.z - 4.0));      // (on the wing, aft: the delta is narrow further forward)
+        float ink = (1.0 - smoothstep(0.80, 0.83, r)) * topk;
+        vec3 rc = r < 0.27 ? vec3(0.85, 0.36, 0.05) : r < 0.56 ? vec3(0.88, 0.88, 0.86) : vec3(0.04, 0.10, 0.34);
+        col = mix(col, rc, ink);
+        float band = (1.0 - smoothstep(0.09, 0.10, abs(op.z - 3.05))) + (1.0 - smoothstep(0.045, 0.055, abs(op.z - 3.32)));
+        col = mix(col, vec3(0.85, 0.36, 0.05), clamp(band, 0.0, 1.0) * (1.0 - smoothstep(1.5, 1.6, abs(op.x))) * 0.92);
+    }
+    // panel lines and rivets
+    {
+        vec2 g = vec2(op.x, op.z) / 0.9;
+        vec2 d = abs(fract(g + 0.5) - 0.5) * 0.9;                     // metres to the nearest line
+        float line = 1.0 - smoothstep(0.006, 0.014, min(d.x, d.y));
+        vec2 rv = abs(fract(vec2(op.x, op.z) / 0.075) - 0.5);
+        float rivet = (1.0 - smoothstep(0.10, 0.16, length(rv))) * (1.0 - smoothstep(0.03, 0.05, abs(min(d.x, d.y) - 0.045)));
+        col *= 1.0 - 0.38 * line - 0.16 * rivet;
+    }
+    // soot from the nozzles, streaks trailing aft, worn leading edges
+    {
+        float aft = smoothstep(4.3, 6.0, op.z) * (1.0 - smoothstep(2.3, 2.9, abs(op.x)));
+        col = mix(col, vec3(0.045, 0.04, 0.038), aft * (0.55 + 0.35 * ap_noise(op * 1.7)));
+        float streak = ap_noise(vec3(op.x * 3.1, op.y * 2.0, op.z * 0.22)) * ap_noise(vec3(op.x * 0.6, 2.0, op.z * 0.5));
+        col *= 1.0 - 0.30 * smoothstep(0.30, 0.60, streak);
+        float wear = ap_noise(op * 2.6) * 0.5 + ap_noise(op * 7.0) * 0.5;
+        col = mix(col, col * 1.22 + 0.015, smoothstep(0.62, 0.80, wear) * 0.5);
+    }
+    return col * (lum / 0.9);
+}
 vec3 army_paint(vec3 op, vec3 on, vec3 base) {
+
     float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
     if (lum < 0.10) return base;                                // rubber, tracks, gun steel
     vec3 q = op * 1.35;

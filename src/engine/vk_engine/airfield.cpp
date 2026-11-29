@@ -996,7 +996,7 @@ void VulkanEngine::airfield_jet_parts_make() {
         for (const Vertex& v : pr.vertices) m.verts.push_back({ v.position, v.normal, v.uv.x, v.uv.y });
         m.idx = pr.indices;
         if (m.idx.empty()) continue;
-        m.tex_albedo = m.tex_normal = -1; m.relief = 0.0f;
+        m.tex_albedo = -1; m.tex_normal = -9; m.relief = 0.0f;      // (-9: the aircraft's paint, cube_surface_helpers.glsl jet_livery)
         m.tint = m.fallback = glm::vec3(pr.base_color);
         m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
         for (const auto& v : m.verts) { m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p); }

@@ -763,6 +763,7 @@ void main() {
     // hoisting the optimiser might do.
     vec3 albedo = vColor;
     if (int(vTexParams.y - 0.5) == -7) albedo = army_paint(vObjectPos, normalize(vObjectNormal), albedo);
+    else if (int(vTexParams.y - 0.5) == -9) albedo = jet_livery(vObjectPos, normalize(vObjectNormal), albedo);      // (the aircraft's paint: cube_surface_helpers.glsl)
     // Baked sky visibility for terrain pixels (set in the is_terrain
     // block, multiplied into the ambient terms downstream — Phase 5).
     float terrain_sky_vis = 1.0;
@@ -835,7 +836,7 @@ void main() {
     // building (not rock) only what faces sideways: an up-facing face is a floor, a step, a
     // forecourt, and indoors (a roof within 4 m overhead - one ray, only near the ground) nothing.
     if (!is_terrain && !veg_imp && !g_veg_solid && (gp_on || g_gp_self_rock) && cam_dist < 1600.0 &&
-        !is_foliage_px && int(vTexParams.y - 0.5) != -8 && int(vTexParams.y - 0.5) != -7 && vTexParams.w > -0.5) {
+        !is_foliage_px && int(vTexParams.y - 0.5) != -8 && int(vTexParams.y - 0.5) != -7 && int(vTexParams.y - 0.5) != -9 && vTexParams.w > -0.5) {
         vec3 Ngp = normalize(vNormal);
         GpGround gg = gp_ground(vWorldPos, g_gp_rock_above);
         float reach = gfx.paste.w + 2.9 * clamp((cam_dist - 500.0) * 0.002, 0.0, 1.0) + 0.8;
