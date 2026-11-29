@@ -339,7 +339,7 @@ void VulkanEngine::water_spray_fx(std::vector<Vertex>& drops, std::vector<Vertex
 void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) {
     static const bool off = std::getenv("VIBE_NO_CURTAIN") != nullptr;
     if (off || !globe::current().home) return;
-    struct Curtain { glm::vec2 mid; std::vector<Vertex> v; std::vector<glm::vec3> foot; float drop = 0.0f; };
+    struct Curtain { glm::vec2 mid; std::vector<Vertex> v; std::vector<glm::vec3> foot; float drop = 0.0f; glm::vec2 dir{ 1.0f, 0.0f }; };
     static std::vector<Curtain> cur;
     static float made_wl = -1e9f;
     const wc::Course& st = wc::stream(rt_.water_level);
@@ -355,8 +355,8 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
             const glm::vec2 a(A.x, A.y), b(B.x, B.y), cn(Cn.x, Cn.y);
             const float L = std::max(glm::distance(a, b), 0.1f);
             const glm::vec2 dir = (b - a) / L, side(-dir.y, dir.x);
-            const float hw = std::abs(B.w) * 0.9f;
-            Curtain C; C.mid = b; C.drop = drop;
+            const float hw = std::abs(B.w) * 1.15f;      // (to the water's wet width: at 0.9 the eye looked under the fall past its sides; columns over dry ground drop out)
+            Curtain C; C.mid = b; C.drop = drop; C.dir = dir;
             std::vector<glm::vec3> col[NC];
             for (int ci = 0; ci < NC; ++ci) {
                 const float lat = (float(ci) / float(NC - 1) * 2.0f - 1.0f) * hw;
@@ -406,7 +406,15 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
     for (size_t ci = 0; ci < cur.size(); ++ci) {
         const Curtain& C = cur[ci];
         if (glm::distance(C.mid, glm::vec2(eye.x, eye.z)) >= 160.0f) continue;
+        // (2026-11-29, the owner at the lip: "I can see underneath the waterfall". The face is a height field whose
+        //  face looks downstream: from behind the lip the eye looks past its back, at the rock under it. Seen from
+        //  upstream the curtain is the fall's body: tint.z = 1 + 0.4 x how far behind it the eye is - fx_ribbon.frag
+        //  draws it nearly opaque then, its top meeting the lip.)
+        const glm::vec2 te = glm::vec2(eye.x, eye.z) - C.mid;
+        const float bk = glm::clamp(-glm::dot(te / std::max(glm::length(te), 1e-3f), C.dir) * 2.0f, 0.0f, 1.0f);
+        const size_t v0 = out.size();
         out.insert(out.end(), C.v.begin(), C.v.end());
+        for (size_t i = v0; i < out.size(); ++i) out[i].normal.z = 1.0f + 0.4f * bk;
         if (C.foot.size() < 2 || glm::distance(C.mid, glm::vec2(eye.x, eye.z)) > 70.0f) continue;
         const float hgt = 0.55f * std::sqrt(std::min(C.drop, 4.0f));
         const int ns = int(C.foot.size() - 1) * 3;

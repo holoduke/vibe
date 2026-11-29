@@ -149,8 +149,13 @@ void main() {
                    + vnoise(vec3(lat * 31.0, c * 15.0, 7.0)) * 0.18;
         float split = smoothstep(0.0, 2.5, d);                              // (whole under the lip, torn lower)
         float a = smoothstep(0.30 + 0.18 * split, 0.62 + 0.1 * split, rope);
-        a *= smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);   // sides
-        a *= smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.82, vUv.y);   // lip, pool
+        float sidesF = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
+        a *= sidesF * smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.82, vUv.y);   // sides, lip, pool
+        // (seen from upstream - vTint.z 1 .. 1.4, water_spray.cpp - the sheet is the fall's body, nearly opaque,
+        //  its top meeting the lip: the water's height field cannot be seen from behind)
+        float bk = clamp((vTint.z - 1.0) / 0.4, 0.0, 1.0);
+        float sidesB = smoothstep(0.0, 0.05, vUv.x) * smoothstep(1.0, 0.95, vUv.x);
+        a = mix(a, mix(0.85, 1.0, smoothstep(0.3, 0.7, rope)) * sidesB * smoothstep(1.0, 0.85, vUv.y), bk);
         {
             float zs = texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r;
             float d_scene = 0.05 / max(1.0 - zs, 1e-7), d_here = 0.05 / max(1.0 - gl_FragCoord.z, 1e-7);
@@ -166,7 +171,8 @@ void main() {
         fxf_light(vWorld, -V, fvis, flocal);
         vec3 sun = scene.sun_color.rgb * scene.sun_color.a;
         vec3 lit = vec3(0.92, 0.95, 0.97) * (sun * (0.30 * wrap + 0.08) * fvis + scene.sky_color.rgb * 0.55 + flocal * 0.25 + 0.02);
-        a = clamp(a * 0.75 * fres * inten, 0.0, 1.0);
+        lit *= mix(1.0, 0.62 + 0.6 * smoothstep(0.25, 0.75, rope), bk);      // (from behind: the strands in its shading, not holes)
+        a = clamp(a * mix(0.75 * fres, 1.0, bk) * inten, 0.0, 1.0);
         outColor = vec4(fxf_fog(lit * a, a, distance(vWorld, scene.camera_pos.xyz)), a);
     } else if (kind == 6) {
         // Tyre mark (jeep.cpp): rubber laid on the road - a dark band lying on the ground,

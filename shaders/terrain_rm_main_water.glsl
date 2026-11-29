@@ -423,7 +423,7 @@
                     // (the river's riffles too, by their Froude number: wt_rfl)
                     if (wt_sk > 0.0 || wt_rfl > 0.01) {
                         float px = max(t_water, 0.05) * 2.0 * scene.viewport.w;      // ~metres per pixel
-                        float fa = (0.07 + 0.17 * smoothstep(0.5, 3.0, speed)) * mix(0.8 * wt_rfl, 1.0, wt_sk);
+                        float fa = (0.10 + 0.17 * smoothstep(0.5, 3.0, speed)) * mix(0.8 * wt_rfl, 1.0, wt_sk);      // (2026-11-29, the owner: "the water is a bit like wax - can it be sharper": 0.07 at rest)
                         float k1 = 1.0 - smoothstep(0.07, 0.16, px), k2 = 1.0 - smoothstep(0.04, 0.09, px);
                         // (their own cycle, 1.2 s: carried for the 4 s of the coarse layers, the speed's
                         //  change across the stream - half at the banks - sheared them into fine stripes)
@@ -432,9 +432,13 @@
                         vec2 fh0 = pm_hash2(floor(fc) + 3.0) * 17.0, fh1 = pm_hash2(floor(fc + 0.5) + 11.0) * 17.0;
                         vec2 c0 = noised((wpos.xz - fl * (fp0 * 1.2 * 1.07) + fh0) * 3.1).yz * fw0 + noised((wpos.xz - fl * (fp1 * 1.2 * 1.07) + fh1) * 3.1).yz * fw1;
                         vec2 c1 = noised((wpos.xz - fl * (fp0 * 1.2 * 0.93) + fh1) * 5.6 + 31.0).yz * fw0 + noised((wpos.xz - fl * (fp1 * 1.2 * 0.93) + fh0) * 5.6 + 31.0).yz * fw1;
-                        vec2 g = (c0 * k1 + c1 * (0.6 * k2)) * fa;
+                        // (and a finer octave, 6 - 9 cm, close by only: the crisp small facets that keep running water from
+                        //  reading as wax)
+                        float k3 = 1.0 - smoothstep(0.02, 0.045, px);
+                        vec2 c2 = k3 > 0.0 ? noised((wpos.xz - fl * (fp0 * 1.2 * 1.13) + fh1) * 11.0 + 57.0).yz * fw0 + noised((wpos.xz - fl * (fp1 * 1.2 * 1.13) + fh0) * 11.0 + 57.0).yz * fw1 : vec2(0.0);
+                        vec2 g = (c0 * k1 + c1 * (0.6 * k2) + c2 * (0.35 * k3)) * fa;
                         nr = normalize(vec3(nr.x - g.x, nr.y, nr.z - g.y));
-                        wt_fine_var = fa * fa * 0.6 * ((1.0 - k1) + 0.36 * (1.0 - k2));
+                        wt_fine_var = fa * fa * 0.6 * ((1.0 - k1) + 0.36 * (1.0 - k2) + 0.12 * (1.0 - k3));
                     }
                     // The wind sea's cascades on running water (water_waves.glsl): the short ones a
                     // stretch of river has room for (fetch ~25 m), laid in the course's frame and
@@ -1362,7 +1366,7 @@
         // Running water: its murk along the course (wt_river_murk: clear at the spring, green in
         // the stone-bridge pool, silty at the mouth; the stream as clear as the spring) and the
         // reference game's milky fast water: albedo x (1 + 4.5 B).
-        vec4 wt_murk = mix(wt_river_murk(max(wt_in_stream ? wt_conf_along : wt_riv_along, 0.0)), vec4(0.045, 0.075, 0.045, 1.0), wt_sk);      // (the stream: a little milky - clear water over a mossy bed read as no water at all)
+        vec4 wt_murk = mix(wt_river_murk(max(wt_in_stream ? wt_conf_along : wt_riv_along, 0.0)), vec4(0.035, 0.062, 0.040, 0.6), wt_sk);      // (2026-11-29: was 0.045, 0.075, 0.045 at 1 /m - waxy; clearer now) (the stream: a little milky - clear water over a mossy bed read as no water at all)
         if (wt_riv_k > 0.001) {
             float mk = wt_riv_k * (wt_in_stream || wt_riv_along >= 0.0 ? 1.0 : 0.0);
             deep = mix(deep, wt_murk.rgb, 0.7 * mk) * (1.0 + 4.5 * wt_riv_B * wt_riv_k);
@@ -1589,8 +1593,8 @@
         // (fast water - the stream's too - is churned: cloudier, paler, less to see through, and the drifting
         //  cloud inside it shows the current under the surface; slow water stays clear)
         float wt_fast = smoothstep(0.5, 2.2, wt_riv_speed) * wt_riv_k;
-        wt_sig *= 1.0 + 2.2 * wt_fast;
-        wt_alb = mix(wt_alb, min(wt_alb * 1.5 + vec3(0.015, 0.025, 0.02), vec3(0.9)), 0.6 * wt_fast);
+        wt_sig *= 1.0 + 1.4 * wt_fast;
+        wt_alb = mix(wt_alb, min(wt_alb * 1.5 + vec3(0.015, 0.025, 0.02), vec3(0.9)), 0.4 * wt_fast);
         wt_alb *= 1.0 + (wt_sub - 0.5) * 0.9 * (0.3 + 0.7 * wt_fast) * wt_riv_k;
         // (tumbling water, wt_aer: the bubbles scatter - a pale green-white body you cannot see into,
         //  thick within ~0.3 m; the stream's too, though its plain fast water stays clear)
