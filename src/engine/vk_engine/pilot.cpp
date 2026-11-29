@@ -80,6 +80,8 @@ VulkanEngine::SpacejetFlight* VulkanEngine::pilot_plane() {
 bool VulkanEngine::pilot_flying() const { return pilot_id_ != 0; }
 float VulkanEngine::pilot_view_roll() const { return pilot_id_ != 0 ? pilot_view_roll_ : 0.0f; }
 
+namespace { constexpr int kPilotCams = 7; }      // (pilot_after: the cameras)
+
 void VulkanEngine::pilot_keep_planes() {
     if (!spacejet_ || spacejet_->meshes.empty() || !globe::current().home) return;
     const int n = std::min(airfield_flyable_count(), net::kMaxPlanes);
@@ -135,7 +137,8 @@ bool VulkanEngine::pilot_use() {
     if (!f.fm.on_ground && glm::length(f.fm.vel) < 1.0f) f.fm.vel = f.fwd * f.speed;
     f.fc = flight::Controls{}; f.fc.gear_down = f.gear_up < 0.5f;
     pilot_id_ = f.id; pilot_throttle_ = 0.0f; pilot_stick_[0] = pilot_stick_[1] = 0.0f; pilot_gear_ = f.fc.gear_down;
-    pilot_cam_ = std::getenv("VIBE_TEST_PILOT_CAM") ? 1 : 0;
+    // (VIBE_TEST_PILOT_CAM=n: start in camera n; set to anything else it is 1, as it was)
+    { const char* e = std::getenv("VIBE_TEST_PILOT_CAM"); pilot_cam_ = e ? ((e[0] >= '0' && e[0] <= '9') ? (e[0] - '0') % kPilotCams : 1) : 0; }
     fly_mode_ = false;
     log::infof("[pilot] in aircraft %d (flight %u) at (%.1f, %.1f, %.1f)", f.plane, f.id, f.pos.x, f.pos.y, f.pos.z);
     return true;
@@ -176,8 +179,9 @@ void VulkanEngine::pilot_tick(InputFrame& in, float dt) {
     if (in.reload && !pilot_prev_gear_key_ && !f->fm.on_ground) pilot_gear_ = !pilot_gear_;
     if (f->fm.on_ground) pilot_gear_ = true;
     pilot_prev_gear_key_ = in.reload;
-    if (in.cam_key && !pilot_prev_cam_key_) pilot_cam_ = 1 - pilot_cam_;
-    pilot_prev_cam_key_ = in.cam_key;
+    // THE NEXT CAMERA: the middle mouse button, or the camera key (kPilotCams of them, pilot_after)
+    if ((in.cam_key && !pilot_prev_cam_key_) || (in.mid_mouse && !pilot_prev_mid_)) pilot_cam_ = (pilot_cam_ + 1) % kPilotCams;
+    pilot_prev_cam_key_ = in.cam_key; pilot_prev_mid_ = in.mid_mouse;
     flight::Controls& c = f->fc;
     c.roll = pilot_stick_[0]; c.pitch = pilot_stick_[1]; c.yaw = yaw_in;
     c.throttle = pilot_throttle_; c.afterburner = in.sprint && pilot_throttle_ > 0.95f;
@@ -273,22 +277,49 @@ void VulkanEngine::pilot_after(float dt) {
     if (!f) { if (spacejet_) for (auto& o : spacejet_->flights) o.hidden = false; return; }
     const glm::vec3 right = glm::cross(f->fwd, f->up);
     glm::vec3 eye, look, up;
+    // THE CAMERAS (2026-11-29, the owner: "can we have more camera positions. with middle mouse"):
+    //   0 the cockpit            3 from the left side         6 from above, heading up
+    //   1 behind, far, level     4 from ahead, looking back
+    //   2 behind, close, rolling 5 on the tail fin, rolling
+    // "rolling": fixed to the aircraft, the horizon tilts as it banks. L: half the aircraft's length.
+    const glm::vec3 Y(0.0f, 1.0f, 0.0f);
+    const float L = 6.4f * (spacejet_ ? spacejet_->base_scale : 1.0f) * f->scale;
+    const glm::vec3 fl = glm::normalize(f->fwd);
+    bool rolling = false;
+    f->hidden = false;
     if (pilot_cam_ == 0) {
         eye = eye_at(f->pos, f->fwd, f->up); look = f->fwd; up = f->up;
-        f->hidden = true;
+        f->hidden = true; rolling = true;
+    } else if (pilot_cam_ == 2) {
+        eye = f->pos - fl * (L * 2.3f) + f->up * (L * 0.55f);
+        look = glm::normalize(fl - f->up * 0.14f); up = f->up; rolling = true;
+    } else if (pilot_cam_ == 5) {
+        eye = f->pos - fl * (L * 1.15f) + f->up * (L * 0.62f);
+        look = glm::normalize(fl - f->up * 0.20f); up = f->up; rolling = true;
+    } else if (pilot_cam_ == 3) {
+        eye = f->pos - right * (L * 2.6f) + Y * (L * 0.25f) + fl * (L * 0.3f);
+        look = glm::normalize(f->pos - eye); up = Y;
+    } else if (pilot_cam_ == 4) {
+        eye = f->pos + fl * (L * 2.8f) + Y * (L * 0.35f) + right * (L * 0.5f);
+        look = glm::normalize(f->pos - eye); up = Y;
+    } else if (pilot_cam_ == 6) {
+        glm::vec3 hd(fl.x, 0.0f, fl.z);
+        hd = glm::length(hd) > 1e-3f ? glm::normalize(hd) : glm::vec3(0.0f, 0.0f, -1.0f);
+        eye = f->pos + Y * (L * 5.5f) - hd * (L * 1.2f);
+        look = glm::normalize(f->pos + hd * (L * 0.4f) - eye); up = Y;
     } else {
         // behind it, a little above, following its heading and climb (not its roll), late
-        const glm::vec3 fl = glm::normalize(f->fwd);
         const float yaw_t = std::atan2(fl.x, -fl.z), pitch_t = std::asin(glm::clamp(fl.y, -1.0f, 1.0f)) * 0.6f - 0.12f;
         const float k = 1.0f - std::exp(-dt * 4.0f);
         pilot_chase_yaw_ += std::remainder(yaw_t - pilot_chase_yaw_, 6.2831853f) * k;
         pilot_chase_pitch_ += (pitch_t - pilot_chase_pitch_) * k;
         look = glm::vec3(std::sin(pilot_chase_yaw_) * std::cos(pilot_chase_pitch_), std::sin(pilot_chase_pitch_), -std::cos(pilot_chase_yaw_) * std::cos(pilot_chase_pitch_));
         eye = f->pos - look * 24.0f + glm::vec3(0.0f, 4.0f, 0.0f);
+        up = Y;
+    }
+    if (pilot_cam_ != 0) {                      // (an outside camera never goes under the ground)
         const float gy = car_ground(eye.x, eye.z) + 1.5f;
         if (eye.y < gy) eye.y = gy;
-        up = glm::vec3(0.0f, 1.0f, 0.0f);
-        f->hidden = false;
     }
     player_.yaw = std::atan2(look.x, -look.z);
     player_.pitch = glm::clamp(std::asin(glm::clamp(look.y, -1.0f, 1.0f)), -1.55f, 1.55f);
@@ -297,7 +328,7 @@ void VulkanEngine::pilot_after(float dt) {
         glm::vec3 lr = glm::cross(lf, glm::vec3(0.0f, 1.0f, 0.0f));
         lr = glm::length(lr) > 1e-4f ? glm::normalize(lr) : glm::vec3(std::cos(player_.yaw), 0.0f, std::sin(player_.yaw));
         const glm::vec3 lu = glm::cross(lr, lf);
-        pilot_view_roll_ = pilot_cam_ == 0 ? std::atan2(glm::dot(up, lr), glm::dot(up, lu)) : 0.0f;
+        pilot_view_roll_ = rolling ? std::atan2(glm::dot(up, lr), glm::dot(up, lu)) : 0.0f;
     }
     player_.position = eye - (player_.eye_position() - player_.position);
     player_.velocity = f->fm.vel;

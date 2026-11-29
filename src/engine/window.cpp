@@ -278,6 +278,7 @@ InputFrame Window::consume_input(const InputBindings& b) {
     f.wireframe_key   = act(Action::Wireframe);
     f.fly_key         = act(Action::Fly);
     f.cam_key         = act(Action::Camera);
+    f.mid_mouse       = glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
     f.home_key        = act(Action::Home);
     f.weapon1         = act(Action::Weapon1);
     f.weapon2         = act(Action::Weapon2);

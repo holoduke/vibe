@@ -2345,7 +2345,8 @@ private:
     float     pilot_throttle_ = 0.0f;
     bool      pilot_gear_ = true;
     bool      pilot_prev_gear_key_ = false, pilot_prev_cam_key_ = false;
-    int       pilot_cam_ = 0;                       // 0 the cockpit, 1 behind
+    int       pilot_cam_ = 0;                       // the camera: pilot.cpp kPilotCams (0 the cockpit)
+    bool      pilot_prev_mid_ = false;
     float     pilot_view_roll_ = 0.0f;
     float     pilot_chase_yaw_ = 0.0f, pilot_chase_pitch_ = 0.0f;
     float     pilot_net_t_ = 0.0f;
