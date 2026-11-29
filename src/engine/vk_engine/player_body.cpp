@@ -720,7 +720,8 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     // (.z: this character's first palette row - the fragment finds its look block there)
     pc.tex_params = glm::vec4(float(kTexSoldier), -8.0f, float(palette), 0.0f);
     // .y: first palette row; .z: 1 + last frame's (cube_skin.vert: the limbs' own motion)
-    pc.grass_params = glm::vec4(0.0f, float(palette), palette_prev >= 0 ? float(palette_prev + 1) : 0.0f, 0.0f);
+    // (.x: the face's expression, packed and NEGATIVE - cube_skin.vert shapes the mouth, the cheeks and the brows by it; 0 = none)
+    pc.grass_params = glm::vec4(mp_->draw ? -mp_->draw->face_pack : 0.0f, float(palette), palette_prev >= 0 ? float(palette_prev + 1) : 0.0f, 0.0f);
     vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
     draw_mesh(*body);
     if (head) draw_mesh(*head);

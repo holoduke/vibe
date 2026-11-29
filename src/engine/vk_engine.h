@@ -1454,6 +1454,8 @@ private:
         bool          corpse = false;                  // drawn as a body on the ground: head, no weapon
         float         npc_phase = 0.0f;                // seconds into the loop it plays (npc_world.cpp)
         bool          unarmed = false;                 // nothing in the hands (the station's people: npc_world.cpp)
+        float         face[8] = {};                    // the face's expression now (npc_world.cpp kEmotions: smile, wide, furrow, cheek, nose, jaw, brow, lid), eased
+        float         face_pack = 0.0f;                // ... the mouth's part of it for the shader (player_body.cpp -> cube_skin.vert)
         uint32_t      person = 0;                      // who this is (0: a player's soldier) and how dressed (npc::Dress): the face, outfit, colours - player_body.cpp people_look
         uint8_t       dress = 0;
         bool          die = false;                     // killed: the body buckles where it stands, then is a ragdoll (ragdoll.cpp)

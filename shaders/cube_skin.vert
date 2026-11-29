@@ -49,6 +49,11 @@ void main() {
     const float bone[4] = float[4](inSkinA.x, inSkinA.y, inSkinA.z, inSkinB.x);
     const float weight[4] = float[4](inSkinB.y, inSkinB.z, inSkinC.x, inSkinC.y);
     vec4 rest = vec4(inPosition, 1.0);
+    // (The two reshapings below are written in the MODEL's metres - make_people.py's. The mesh
+    //  is drawn at the soldier's scale, player_body.cpp body_scale_ = the player's eye height /
+    //  the model's = 0.904: into the model's metres here, back after them. Keep in step.)
+    const float kBodyScale = 0.904;
+    rest.xyz /= kBodyScale;
     // A WOMAN'S BUILD (2026-11-29; the look block's row 2, a = -1: player_body.cpp people_look). The
     // bodies and clothes are one set, made on the soldier's build; hers is that set reshaped in
     // the rest pose, before the bones move it (y up, x across, the front toward -z; metres):
@@ -66,8 +71,48 @@ void main() {
         float bust = smoothstep(1.20, 1.27, rest.y) * (1.0 - smoothstep(1.31, 1.38, rest.y)) * core;
         if (rest.z < -0.02) rest.z -= 0.024 * bust * (1.0 - smoothstep(0.03, 0.15, abs(ax - 0.085)));
     }
+    // THE FACE'S EXPRESSION (2026-11-29; pc.grass_params.x negative: npc_world.cpp face_toward packs
+    // it). The mouth, the cheeks and the brows' inner ends, reshaped in the head's rest pose round
+    // landmarks every face shares (make_people.py puts all heads on one neck; metres, y up, the
+    // face toward -z): the mouth's corners at (+-0.027, 1.699, -0.158), the cheeks, the wings of
+    // the nose, the upper lip, the brows' inner ends at (+-0.014, 1.795, -0.165). Each is a soft
+    // push that dies away within two or three centimetres. Jaw, lids and brows' height are bones.
+    if (pc.grass_params.x < -0.5 && rest.y > 1.62 && rest.y < 1.86 && rest.z < -0.085) {
+        float v = -pc.grass_params.x - 1.0;
+        float f0 = mod(v, 64.0), f1 = mod(floor(v / 64.0), 64.0), f2 = mod(floor(v / 4096.0), 64.0), f3 = floor(v / 262144.0);
+        float smile = f0 / 31.5 - 1.0, wide = f1 / 31.5 - 1.0, furrow = f2 / 31.5 - 1.0;
+        float cheek = mod(f3, 8.0) / 7.0, nose = floor(f3 / 8.0) / 7.0;
+        float sx = rest.x < 0.0 ? -1.0 : 1.0, ax = abs(rest.x);
+        vec3 q = vec3(ax, rest.y, rest.z), d = vec3(0.0);                 // (d.x: outward)
+        {   // the mouth's corners: up and back for a smile, down for its opposite; out or in
+            vec3 c = q - vec3(0.027, 1.699, -0.158);
+            float g = exp(-dot(c, c) / (0.021 * 0.021));
+            d += g * vec3(0.0055 * max(smile, 0.0) + 0.0075 * wide, 0.0095 * max(smile, 0.0) + 0.0075 * min(smile, 0.0), 0.0045 * abs(smile) - 0.0030 * min(wide, 0.0));
+            // pursed: the lips' middle comes forward
+            vec3 m = q - vec3(0.0, 1.699, -0.169);
+            d.z -= exp(-dot(m, m) / (0.016 * 0.016)) * 0.0045 * max(-wide, 0.0);
+        }
+        {   // the cheeks: lifted (and the lower lid with them)
+            vec3 c = q - vec3(0.047, 1.742, -0.150);
+            d += exp(-dot(c, c) / (0.026 * 0.026)) * cheek * vec3(0.0015, 0.0060, -0.0030);
+        }
+        {   // the nose's wings and the upper lip: drawn up
+            vec3 c = q - vec3(0.016, 1.741, -0.168);
+            d.y += exp(-dot(c, c) / (0.015 * 0.015)) * nose * 0.0045;
+            vec3 u = q - vec3(0.0, 1.709, -0.172);
+            d.y += exp(-dot(u, u) / (0.018 * 0.018)) * nose * 0.0040;
+        }
+        {   // the brows' inner ends: down and together (anger), or up (worry, grief)
+            vec3 c = q - vec3(0.014, 1.795, -0.165);
+            float g = exp(-dot(c, c) / (0.017 * 0.017));
+            d += g * vec3(-0.0055 * max(furrow, 0.0), -0.0080 * max(furrow, 0.0) - 0.0090 * min(furrow, 0.0), 0.0);
+        }
+        rest.xyz += vec3(sx * d.x, d.y, d.z);
+    }
+    rest.xyz *= kBodyScale;
     vec3 p = vec3(0.0), n = vec3(0.0);
     for (int k = 0; k < 4; ++k) {
+
         const float w = weight[k];
         if (w <= 0.0) continue;
         const int r = base + int(bone[k] + 0.5) * 3;

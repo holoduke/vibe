@@ -262,6 +262,10 @@ struct CharacterAnimationInput {
     glm::vec3 action_hips{0.0f};
     // Something worth a look (another player), model space; the head turns to it now and then
     // while the character is not aiming. `variation` makes two characters not move in step.
+    // THE FACE'S EXPRESSION, the part the face's bones make (the mouth's shape is the engine's:
+    // cube_skin.vert): the jaw open (radians), the brows up (-1 .. 1; 1 = 4.5 mm), the lids
+    // (-1 wide open .. 0 .. 1 nearly shut). Eased here; a hit, dying and a blink come on top.
+    float     face_jaw = 0.0f, face_brow = 0.0f, face_lid = 0.0f;
     bool      has_look_at = false;
     glm::vec3 look_at{0.0f, 1.6f, -5.0f};
     uint32_t  variation = 0;
@@ -473,6 +477,7 @@ private:
     int       blinks_ = 0;
     float     eye_yaw_ = 0.0f, eye_pitch_ = 0.0f, dart_yaw_ = 0.0f, dart_pitch_ = 0.0f, dart_left_ = 1.0f;
     float     jaw_ = 0.0f, jaw_v_ = 0.0f, brow_ = 0.0f, brow_v_ = 0.0f;
+    float     face_lid_ = 0.0f, face_lid_v_ = 0.0f;
     float     gaze_want_yaw_ = 0.0f, gaze_want_pitch_ = 0.0f;     // where the head is being turned to (the eyes are there first)
     void      face_layer(const CharacterAnimationInput& in);
     bool      mag_visible_ = false;

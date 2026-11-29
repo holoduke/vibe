@@ -1016,8 +1016,9 @@ void CharacterAnimator::face_layer(const CharacterAnimationInput& in) {
     const float hurt = std::clamp((std::abs(flinch_pitch_) + std::abs(flinch_roll_)) / std::max(tuning.flinch, 1e-3f), 0.0f, 1.0f);
     const float speed = glm::length(glm::vec2(in.velocity.x, in.velocity.z));
     const float breath = speed > 9.5f ? 0.035f + 0.02f * std::sin(time_ * 6.0f) : 0.0f;
-    spring_to(jaw_, jaw_v_, std::max({ 0.16f * hurt, 0.22f * smooth01(dying), breath, tuning.jaw_hold }), 0.06f, dt);
-    spring_to(brow_, brow_v_, std::max(hurt, 0.6f * smooth01(dying)), 0.06f, dt);
+    spring_to(jaw_, jaw_v_, std::max({ 0.16f * hurt, 0.22f * smooth01(dying), breath, tuning.jaw_hold, in.face_jaw }), 0.06f, dt);
+    spring_to(brow_, brow_v_, std::max(hurt, 0.6f * smooth01(dying)) + in.face_brow, 0.06f, dt);
+    spring_to(face_lid_, face_lid_v_, std::clamp(in.face_lid, -1.0f, 1.0f), 0.10f, dt);
 
     const float k = std::clamp(tuning.face, 0.0f, 1.0f);
     const glm::vec3 kY(0.0f, 1.0f, 0.0f);
@@ -1025,8 +1026,11 @@ void CharacterAnimator::face_layer(const CharacterAnimationInput& in) {
         // (+yaw looks right: about -Y; +pitch looks up: about +X; a lid comes down about -X)
         rotate_in_model(F.eye[side], glm::angleAxis(-eye_yaw_ * k, kY) * rot_x(eye_pitch_ * k));
         // the lids go with the eye's height, and shut
-        rotate_in_model(F.lid_up[side], rot_x((0.6f * eye_pitch_ - 0.50f * lid_) * k));
-        if (F.lid_lo[side] >= 0) rotate_in_model(F.lid_lo[side], rot_x((0.3f * eye_pitch_ + 0.10f * lid_) * k));
+        // (the expression's lids: narrowed - the upper down, the lower up -, or wide: the upper lifted)
+        const float el = face_lid_ > 0.0f ? 0.62f * face_lid_ : 0.30f * face_lid_;
+        const float lu = std::max(lid_, el), ll = std::max(lid_, std::max(face_lid_, 0.0f) * 1.6f);
+        rotate_in_model(F.lid_up[side], rot_x((0.6f * eye_pitch_ - 0.50f * lu) * k));
+        if (F.lid_lo[side] >= 0) rotate_in_model(F.lid_lo[side], rot_x((0.3f * eye_pitch_ + 0.10f * ll) * k));
         if (F.brow[side] >= 0) pose_[size_t(F.brow[side])].t.y += 0.0045f * brow_ * k;
     }
     if (F.jaw >= 0) rotate_in_model(F.jaw, rot_x(-jaw_ * k));

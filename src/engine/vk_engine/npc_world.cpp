@@ -29,6 +29,85 @@
 
 namespace vibe {
 
+// THE FACES (2026-11-29, the owner: "fix faces as well. we need at least 20 emotions"). A face had
+// a blink, eyes that look and a jaw that drops when hit. Now it has an expression: one of the
+// 22 below, chosen every several seconds by what its owner is doing, eased from the last. An
+// expression is eight numbers: five shape the mouth, the cheeks and the brows' inner ends in
+// the vertex shader (cube_skin.vert: the head's rest pose reshaped round landmarks every face
+// shares), three go to the face's bones (jaw, brows, lids: CharacterAnimationInput face_*).
+//   smile (-1 mouth corners down .. 1 up), wide (-1 pursed .. 1 stretched), furrow (-1 the inner
+//   brows up: worry .. 1 down and together: anger), cheek (0 .. 1 raised), nose (0 .. 1 wrinkled,
+//   the upper lip lifted), jaw (radians open), brow (-1 .. 1 raised), lid (-1 wide .. 1 nearly shut)
+// VIBE_NPC_FACE=<n>: everybody wears expression n (to look at them).
+namespace {
+struct Emotion { const char* name; float smile, wide, furrow, cheek, nose, jaw, brow, lid; };
+constexpr Emotion kEmotions[] = {
+    { "neutral",     0.00f,  0.00f,  0.00f, 0.0f, 0.0f, 0.00f,  0.0f,  0.00f },
+    { "content",     0.28f,  0.05f,  0.00f, 0.2f, 0.0f, 0.00f,  0.1f,  0.05f },
+    { "happy",       0.65f,  0.20f,  0.00f, 0.6f, 0.0f, 0.02f,  0.2f,  0.18f },
+    { "laughing",    1.00f,  0.45f,  0.00f, 1.0f, 0.2f, 0.24f,  0.3f,  0.40f },
+    { "amused",      0.42f,  0.00f,  0.00f, 0.3f, 0.0f, 0.00f,  0.4f,  0.10f },
+    { "sad",        -0.65f, -0.10f, -0.80f, 0.0f, 0.0f, 0.00f,  0.0f,  0.25f },
+    { "grieving",   -1.00f,  0.10f, -1.00f, 0.4f, 0.1f, 0.08f,  0.0f,  0.45f },
+    { "angry",      -0.35f, -0.15f,  1.00f, 0.1f, 0.4f, 0.00f, -0.5f,  0.28f },
+    { "furious",    -0.20f,  0.35f,  1.00f, 0.3f, 1.0f, 0.18f, -0.7f,  0.12f },
+    { "surprised",   0.00f, -0.10f, -0.20f, 0.0f, 0.0f, 0.20f,  1.0f, -1.00f },
+    { "afraid",     -0.30f,  0.55f, -0.70f, 0.0f, 0.0f, 0.10f,  0.8f, -1.00f },
+    { "disgusted",  -0.45f, -0.05f,  0.50f, 0.3f, 1.0f, 0.02f, -0.3f,  0.32f },
+    { "scornful",   -0.20f, -0.20f,  0.20f, 0.0f, 0.5f, 0.00f,  0.3f,  0.35f },
+    { "bored",      -0.15f,  0.00f,  0.00f, 0.0f, 0.0f, 0.00f, -0.2f,  0.48f },
+    { "tired",      -0.10f,  0.00f, -0.20f, 0.0f, 0.0f, 0.04f, -0.3f,  0.68f },
+    { "focused",    -0.05f, -0.15f,  0.45f, 0.0f, 0.0f, 0.00f, -0.2f,  0.20f },
+    { "worried",    -0.28f,  0.00f, -0.75f, 0.0f, 0.0f, 0.00f,  0.3f,  0.00f },
+    { "in pain",    -0.30f,  0.55f,  0.85f, 0.9f, 0.6f, 0.10f, -0.4f,  0.80f },
+    { "suspicious", -0.10f, -0.10f,  0.50f, 0.2f, 0.1f, 0.00f, -0.3f,  0.50f },
+    { "proud",       0.30f,  0.00f,  0.00f, 0.1f, 0.0f, 0.00f,  0.3f,  0.12f },
+    { "pensive",    -0.05f, -0.55f,  0.20f, 0.0f, 0.0f, 0.00f,  0.1f,  0.10f },
+    { "shouting",   -0.10f,  0.35f,  0.60f, 0.2f, 0.3f, 0.36f, -0.2f,  0.00f },
+};
+constexpr int kEmotionN = int(sizeof(kEmotions) / sizeof(kEmotions[0]));
+enum { kENeutral, kEContent, kEHappy, kELaughing, kEAmused, kESad, kEGrieving, kEAngry, kEFurious, kESurprised, kEAfraid, kEDisgusted,
+       kEScornful, kEBored, kETired, kEFocused, kEWorried, kEPain, kESuspicious, kEProud, kEPensive, kEShouting };
+
+// Which expression somebody wears now: by what they are doing, a new one every 5 - 11 s (each at
+// moments of their own).
+int npc_emotion(const npc::View& v, uint32_t id, double now, bool player_close) {
+    static const int kForce = std::getenv("VIBE_NPC_FACE") ? std::atoi(std::getenv("VIBE_NPC_FACE")) : -1;
+    if (kForce >= 0) return kForce % kEmotionN;
+    const double period = 5.0 + double(id % 7u);
+    const uint32_t slot = uint32_t((now + double(id) * 2.3) / period);
+    uint32_t h = (slot * 2654435761u) ^ (id * 2246822519u); h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+    auto pick = [&](std::initializer_list<int> l) { return *(l.begin() + (h >> 8) % uint32_t(l.size())); };
+    const npc::Dress dress = npc::Dress((v.look >> 4) & 7u);
+    if (v.act == npc::Act::CarExit || v.act == npc::Act::CarEnter) return kEFocused;
+    if (v.pose == npc::Pose::Run) return pick({ kEFocused, kETired, kEFocused, kEPain });
+    if (v.pose == npc::Pose::Drive) return pick({ kENeutral, kEFocused, kEBored, kEContent });
+    if (v.pose == npc::Pose::Sit && (v.style == 1 || v.style == 2 || v.style == 3)) return pick({ kEContent, kEHappy, kELaughing, kEAmused, kENeutral, kESurprised, kEPensive, kEHappy });
+    if (v.pose == npc::Pose::Sit && v.style == 4) return pick({ kEFocused, kEFocused, kENeutral, kEBored, kETired, kEPensive, kEWorried });
+    if (v.pose == npc::Pose::Sit) return pick({ kENeutral, kEBored, kETired, kEPensive, kEContent });
+    if (v.pose == npc::Pose::Work) return pick({ kEFocused, kEFocused, kENeutral, kEDisgusted, kETired });
+    if (v.pose == npc::Pose::Stand && v.style == 6) return pick({ kEContent, kEHappy, kELaughing, kEAmused, kEProud, kESurprised, kEScornful, kEWorried, kEAngry, kENeutral });
+    if (v.pose == npc::Pose::Stand && v.style == 5) return pick({ kEFocused, kEShouting, kEProud, kEAngry });
+    if (v.pose == npc::Pose::Stand && v.style == 8) return pick({ kEFocused, kEPain, kETired });               // (the drill squad)
+    if (dress == npc::Dress::Soldier) return player_close ? pick({ kESuspicious, kENeutral, kEFocused }) : pick({ kENeutral, kEBored, kEFocused, kESuspicious });
+    if (player_close) return pick({ kEContent, kESurprised, kEAmused, kENeutral, kESuspicious, kEHappy });
+    if (v.pose == npc::Pose::Walk) return pick({ kENeutral, kEContent, kEPensive, kEBored, kEWorried, kENeutral });
+    return pick({ kENeutral, kEContent, kEBored, kEPensive, kESad });
+}
+
+// Eases an avatar's face toward an expression and packs the mouth's part for the shader: four
+// values of 6 bits (smile, wide, furrow as -1 .. 1; cheek and nose as 3 bits each), plus 1.
+template <class Av> void face_toward(Av& a, const Emotion& e, float dt) {
+    const float want[8] = { e.smile, e.wide, e.furrow, e.cheek, e.nose, e.jaw, e.brow, e.lid };
+    const float k = 1.0f - std::exp(-dt / 0.28f);
+    for (int i = 0; i < 8; ++i) a.face[i] += (want[i] - a.face[i]) * k;
+    auto s6 = [](float x) { return float(int(std::clamp(x * 0.5f + 0.5f, 0.0f, 1.0f) * 63.0f + 0.5f)); };
+    auto u3 = [](float x) { return float(int(std::clamp(x, 0.0f, 1.0f) * 7.0f + 0.5f)); };
+    a.face_pack = 1.0f + s6(a.face[0]) + 64.0f * s6(a.face[1]) + 4096.0f * s6(a.face[2]) + 262144.0f * (u3(a.face[3]) + 8.0f * u3(a.face[4]));
+}
+}
+
+
 namespace {
 constexpr int   kNpcBodies = 40;           // posed and drawn at most (of the 48 a frame can skin; 28 until the pavilion and the pad had people)
 constexpr float kNpcBodyReach = 150.0f;    // metres from the eye
@@ -257,6 +336,8 @@ void VulkanEngine::npc_dying_pose(float dt) {
         in.action_warp_from_start = false; in.action_end_at_origin = false;
         in.velocity = in.desired_velocity = glm::vec3(0.0f);
         in.has_look_at = false; in.teleported = false; in.seated = false;
+        face_toward(d.av, kEmotions[kEPain], std::max(dt, 1e-3f));          // (shot: the face of it)
+        in.face_jaw = std::max(d.av.face[5], 0.0f); in.face_brow = d.av.face[6]; in.face_lid = d.av.face[7];
         // (of the life layers only the posture stays; what was going on lets go by itself)
         in.life_on_clip = false; in.fidgets = 0.0f; in.layer_clip = anim::kNoClip; in.action_mirror = d.mirror;
         in.lod = std::min(d.av.lod, 1);
@@ -309,6 +390,7 @@ void VulkanEngine::npc_dying_pose(float dt) {
 // where somebody on foot can be - above the water, not on a slope of more than about 35 degrees,
 // not within 9 m of a highway's middle, not under a roof (a building).
 void VulkanEngine::npc_set_ground() {
+
     if (!npc_) return;
     npc_->set_ground(
         [this](float x, float z) { return sample_terrain_height(x, z); },
@@ -1238,6 +1320,11 @@ void VulkanEngine::npc_pose(float dt) {
         }
         in.teleported = a.fresh_pose && !a.seated;
         in.lod = a.lod;
+        // the face's expression (kEmotions above): near enough to be seen (40 m), else none
+        if (near_[k].d < 40.0f) {
+            face_toward(a, kEmotions[npc_emotion(v, a.id, double(frame_number_) / 60.0, near_[k].d < 6.0f)], std::max(dt, 1e-3f));
+            in.face_jaw = std::max(a.face[5], 0.0f); in.face_brow = a.face[6]; in.face_lid = a.face[7];
+        } else a.face_pack = 0.0f;
         const bool skip = a.lod == 2 && !a.fresh_pose && !a.die && a.skipped == 0 && (frame_number_ & 1u) && !a.pose_rows.empty();
         if (skip) { a.skipped = 1; a.skip_dt = dt; }
         else { in.dt = dt + a.skip_dt; a.skipped = 0; a.skip_dt = 0.0f; if (a.lod >= 3) a.pose_rows.clear(); }
