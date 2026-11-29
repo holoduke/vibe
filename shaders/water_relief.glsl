@@ -25,6 +25,10 @@
 #ifndef VIBE_WATER_RELIEF_GLSL
 #define VIBE_WATER_RELIEF_GLSL
 
+// A smooth minimum (0.3 m wide): the free gaps beside p are the least of the stones' and the bank's, and a hard min
+// left a crease in the surface where two were equal - along a line of constant distance across, i.e. down the
+// flow: a thin straight line in the mirror of the pool below the fall (2026-11-29). CPU twin wr_smin the same.
+float wr_smin(float a, float b) { float k = 0.3, h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
 float wr_relief(vec2 p, WcAt A, bool with_solver) {
     if (!SW_ON(4096) || !A.on) return 0.0;
     float sl = max(A.sslope, A.drop > 0.01 ? A.slope : 0.0);      // (continuous across the segments: sslope is blended between them, a face's slope is 0 at its ends)
@@ -96,19 +100,24 @@ float wr_relief(vec2 p, WcAt A, bool with_solver) {
             //  line across the water behind every big rock, 2026-11-28)
             float side = smoothstep(-0.25 * a, 0.25 * a, lat);
             e += 20.0 * (1.0 - rf);                                  // (and pushed away toward its reach: it stopped there in an arc)
-            gr = min(gr, e + 20.0 * (1.0 - side));
-            gl = min(gl, e + 20.0 * side);
+            gr = wr_smin(gr, e + 20.0 * (1.0 - side));
+            gl = wr_smin(gl, e + 20.0 * side);
         }
     }
     // the squeeze: a stone on at least one side, the bank (or another stone) on the other (with no
     // stone near, the gap is the channel's own width: no squeeze)
     {
         float hwb = A.hw;
-        gl = min(gl, max(hwb - A.lat, 0.05));
-        gr = min(gr, max(hwb + A.lat, 0.05));
+        gl = wr_smin(gl, max(hwb - A.fy, 0.05));      // (the smooth frame across, as the CPU twin: A.lat jumps at the joints)
+        gr = wr_smin(gr, max(hwb + A.fy, 0.05));
         float g = gl + gr;
         float sq = 1.0 - smoothstep(0.35, 0.75, g / max(2.0 * hwb, 0.1));
-        h += 0.6 * hv_p * sq * pow(sin(3.1416 * clamp(gl / g, 0.0, 1.0)), 0.7);
+        // (2026-11-29: the bump across the gap was sin^0.7 - its slope runs to infinity where the gap to one side
+        //  closes, and that side's gap closes on the channel's half-width line, held at 5 cm beyond it: a crease down
+        //  the flow, the thin straight line in the pool below the fall. Now a full bump with a finite slope, faded
+        //  out before the half-width line. CPU twin the same.)
+        float su = sin(3.1416 * clamp(gl / g, 0.0, 1.0));
+        h += 0.6 * hv_p * sq * su * (1.7 - 0.7 * su) * (1.0 - smoothstep(0.6 * hwb, 0.95 * hwb, abs(A.fy)));
     }
     // the HYDRAULIC JUMP at a step's foot (2026-11-27, the owner: "rapids still read flat"): where the
     // fall's jet meets the pool the water stands up in a hump 0.22 m (A.foot: 1.2 m below the step, dying

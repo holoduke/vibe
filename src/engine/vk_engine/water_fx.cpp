@@ -488,6 +488,8 @@ int river_piers_fill(glm::vec4* out, glm::vec4* out_u, glm::vec3 eye, float wate
 // a rounded pillow where stones squeeze the flow. All stones within reach (the GPU has the 24
 // nearest the eye: the same ones near the player). water_wet bit 4096 (VIBE_NO_STREAM_RELIEF=1).
 namespace {
+// (the smooth minimum of the free gaps: water_relief.glsl wr_smin, the same)
+float wr_smin(float a, float b) { const float k = 0.3f, h = std::max(k - std::abs(a - b), 0.0f) / k; return std::min(a, b) - h * h * k * 0.25f; }
 float stream_relief(glm::vec2 p, const wc::At& A) {
     static const bool off = [] { const char* e = std::getenv("VIBE_NO_STREAM_RELIEF"); return e && *e && *e != '0'; }();
     if (off || !A.on) return 0.0f;
@@ -533,14 +535,14 @@ float stream_relief(glm::vec2 p, const wc::At& A) {
             const float e = std::max(std::abs(lat) - a, 0.0f) + 0.05f + 20.0f * std::max(glm::smoothstep(a + 0.3f, a + 0.8f, std::abs(down)), bsub);
             const float side = glm::smoothstep(-0.25f * a, 0.25f * a, lat);      // (the side faded: water_relief.glsl)
             const float e2 = e + 20.0f * (1.0f - rf);
-            gr = std::min(gr, e2 + 20.0f * (1.0f - side));
-            gl = std::min(gl, e2 + 20.0f * side);
+            gr = wr_smin(gr, e2 + 20.0f * (1.0f - side));
+            gl = wr_smin(gl, e2 + 20.0f * side);
         }
     }
     {
         const float hwb = A.half_w;
-        gl = std::min(gl, std::max(hwb - A.fy, 0.05f));      // (the smooth frame's distance across: water_relief.glsl)
-        gr = std::min(gr, std::max(hwb + A.fy, 0.05f));
+        gl = wr_smin(gl, std::max(hwb - A.fy, 0.05f));      // (the smooth frame's distance across: water_relief.glsl)
+        gr = wr_smin(gr, std::max(hwb + A.fy, 0.05f));
         const float g = gl + gr;
         const float sq = 1.0f - glm::smoothstep(0.35f, 0.75f, g / std::max(2.0f * hwb, 0.1f));
         // (in a fall's pool - below its lip in the face's segment, or in the boil - a pool's pace: water_relief.glsl)
@@ -551,7 +553,8 @@ float stream_relief(glm::vec2 p, const wc::At& A) {
             if (A.drop > 0.5f && k >= 0 && size_t(k + 1) < st.pts.size() && A.surf < st.pts[size_t(k + 1)].z + 0.35f * A.drop) hvp = std::min(hvp, 0.1f);
             hvp = glm::mix(hvp, std::min(hvp, 0.1f), glm::smoothstep(0.15f, 0.5f, A.foot));
         }
-        h += 0.6f * hvp * sq * std::pow(std::sin(3.1416f * std::clamp(gl / g, 0.0f, 1.0f)), 0.7f);
+        const float su = std::sin(3.1416f * std::clamp(gl / g, 0.0f, 1.0f));      // (a full bump, finite slope, faded before the half-width line: water_relief.glsl)
+        h += 0.6f * hvp * sq * su * (1.7f - 0.7f * su) * (1.0f - glm::smoothstep(0.6f * hwb, 0.95f * hwb, std::abs(A.fy)));
     }
     // (2026-11-27: the hydraulic jump at a step's foot - the water stands up in a hump where the fall's jet
     //  meets the pool: water_relief.glsl, the same)

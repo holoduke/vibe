@@ -266,6 +266,7 @@
         float wt_riv_B = 0.0;           // fast / narrow water: whiter foam and milky water (the reference game's B term)
         float wt_aer = 0.0;             // air churned into the body (tumbling water at a rapid / steep sheet): whiter, opaque
         float wt_fall_k = 0.0;          // a waterfall's body and the boil at its foot: SOLID froth (no lace holes, no mirror)
+        vec3  wt_dbg_rel = vec3(0.0);   // (VIBE_RM_SKIP=142606336: the stream relief - r its height x 2 + 0.5, gb its slope x 0.5 + 0.5)
         float wt_riv_k = 0.0;           // how much of this is the river's or the stream's running water
         float wt_riv_along = -1.0;      // metres down the river's course (its murk; -1: not the river)
         vec2  wt_riv_flow = vec2(0.0);  // the current here (m/s)
@@ -718,6 +719,7 @@
                             vec2  px = wpos.xz + vec2(re, 0.0), pz = wpos.xz + vec2(0.0, re);
                             vec2  rg = vec2(wr_relief(px, wc_stream_at(px), false) - r0, wr_relief(pz, wc_stream_at(pz), false) - r0) / re;
                             rg *= 1.0 / max(1.0, length(rg) / 0.8);
+                            wt_dbg_rel = vec3(r0 * 2.0 + 0.5, rg * 0.5 + 0.5);
                             wnor = normalize(vec3(wnor.x - rg.x, wnor.y, wnor.z - rg.y));
                             // (a crest's top is where the water breaks: a little white on the highest humps -
                             //  2026-11-27: only on the falling, downstream side of a hump, where the water
@@ -2395,6 +2397,7 @@
         //  obstacles, solver), g the solver's foam alone, b the ripple churn)
         if (RMDBG(134217728) && RMDBG(33554432)) col_w = vec3(dbg_band0, foam_cover, dbg_wcap);
         if (RMDBG(134217728) && RMDBG(67108864)) col_w = vec3(wt_dbg_white, wt_sw_white, dbg_rip);
+        if (RMDBG(134217728) && RMDBG(8388608)) col_w = wt_dbg_rel;
 #if defined(VIBE_WATER_PASS)
         // The stochastic cut-out over an object in the water (wt_ob_t above): the water's opacity a -
         // its froth is opaque - and a per-pixel, per-frame threshold (interleaved gradient noise); where

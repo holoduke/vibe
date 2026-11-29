@@ -611,8 +611,11 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
             float band = exp(-max(ring, 0.0) / cw) * smoothstep(-0.45 * a - 0.1, -0.05 * a, ring);
             if (band > 0.01) {
                 float sa = th * a - (1.4 * U + 0.2) * t;                  // (along the stone's side, drifting round it)
-                float side = lat >= 0.0 ? 1.0 : -1.0;
-                float cn = noise2(vec2(sa * 3.2 + side * 17.0 + float(i) * 5.3, ring * 7.0)) * 0.65 + noise2(vec2(sa * 8.5 + side * 5.0, ring * 15.0 + float(i))) * 0.35;
+                // (the two flanks' patterns blended over a fifth of the radius across the middle line - a hard
+                //  switch on the sign of lat was a seam at the stone's nose and in its lee)
+                float cnR = noise2(vec2(sa * 3.2 + 17.0 + float(i) * 5.3, ring * 7.0)) * 0.65 + noise2(vec2(sa * 8.5 + 5.0, ring * 15.0 + float(i))) * 0.35;
+                float cnL = noise2(vec2(sa * 3.2 - 17.0 + float(i) * 5.3, ring * 7.0)) * 0.65 + noise2(vec2(sa * 8.5 - 5.0, ring * 15.0 + float(i))) * 0.35;
+                float cn = mix(cnL, cnR, smoothstep(-0.1 * a, 0.1 * a, lat));
                 float wrap = mix(0.3, 1.0, smoothstep(0.25, 1.3, th)) * (1.0 - 0.45 * smoothstep(2.4, 3.1, th));
                 float cvis = smoothstep(0.1, 0.6, speed) * mix(0.55, 1.0, smoothstep(0.8, 2.2, U));
                 o.foam = max(o.foam, band * wrap * smoothstep(0.32, 0.62, cn) * 0.75 * cvis);
@@ -631,7 +634,7 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
             // (white on its arms only in fast water - in the river's slow reaches a thin white V
             //  drawn tens of metres long read as ruled lines on the water)
             o.foam = max(o.foam, vw * 0.35 * vis * smoothstep(1.2, 2.5, U));
-            o.slope += ac * (sign(lat) * vw * 0.12 * U);
+            o.slope += ac * (clamp(lat / max(0.1 * a, 0.02), -1.0, 1.0) * vw * 0.12 * U);
             // the trail in the lee
             float wl = a * (0.9 + 0.06 * down);
             float tail = exp(-lat * lat / (wl * wl)) * exp(-down / (a * (2.0 + 1.2 * U) + 0.8)) * smoothstep(1.2 * a, 3.0 * a, down);
@@ -648,9 +651,12 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t) {
                 float wv = (noise2(vec2(sd * 0.25, float(i) * 3.1)) - 0.5) * (0.3 + 0.05 * down);
                 float lw = 0.10 + 0.02 * down + 0.05 * a;
                 float e1 = lat - off - wv, e2 = lat + off - wv;
-                float lv = min(exp(-e1 * e1 / (lw * lw)) + exp(-e2 * e2 / (lw * lw)), 1.0);
-                float brk = smoothstep(0.35, 0.65, noise2(vec2(sd * 0.4 + sign(lat) * 13.0, float(i) * 7.7)));
-                o.foam = max(o.foam, lv * brk * exp(-down / Ll) * smoothstep(0.5 * a, 1.5 * a, down) * 0.5 * vis);
+                // (2026-11-29: each line its own break-up - it was picked by sign(lat), and far down, where the two
+                //  lines close over the middle, the switch drew a straight seam down the pool along the flow)
+                float brk1 = smoothstep(0.35, 0.65, noise2(vec2(sd * 0.4 + 13.0, float(i) * 7.7)));
+                float brk2 = smoothstep(0.35, 0.65, noise2(vec2(sd * 0.4 - 13.0, float(i) * 7.7)));
+                float lv = min(exp(-e1 * e1 / (lw * lw)) * brk1 + exp(-e2 * e2 / (lw * lw)) * brk2, 1.0);
+                o.foam = max(o.foam, lv * exp(-down / Ll) * smoothstep(0.5 * a, 1.5 * a, down) * 0.5 * vis);
             }
             // the HOLE right behind it: the water drops into the lee and turns back - dark, no
             // white (it breaks a white sheet into a dark gap), before the trail begins
