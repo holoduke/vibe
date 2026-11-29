@@ -135,7 +135,7 @@ void light_port_destroy(VmaAllocator a) {
 }
 
 void VulkanEngine::light_port_fill(SceneUBO& d) {
-    static_assert(kTextureCount == 48, "LP_TEX_COUNT in deferred_lighting.frag must match");
+    static_assert(kTextureCount == 53, "LP_TEX_COUNT in deferred_lighting.frag must match");
     const bool contact = lp_switch("VIBE_LP_CONTACT", rt_.lp_contact_shadows);
     const bool far_ao  = lp_switch("VIBE_LP_FAR_AO", rt_.lp_far_ao);
     const bool leaf    = lp_switch("VIBE_LP_LEAF_TINT", rt_.lp_leaf_tint);

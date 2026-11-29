@@ -229,7 +229,7 @@ layout(set = 0, binding = 25, std430) readonly buffer LpMaterials { LpMaterial l
 // candle) and (x = its slot in scene.lamp_lights or -1) - nearest the eye first, from entry
 // scene.lp_flags.w (two regions, one a frame in flight).
 layout(set = 0, binding = 26, std430) readonly buffer LpLamps { vec4 lp_lamps[]; };
-#define LP_TEX_COUNT 48
+#define LP_TEX_COUNT 53
 layout(set = 0, binding = 27) uniform sampler2D u_lp_albedo[LP_TEX_COUNT];
 // What the last closest hit was (closest_hit_once): its instance slot, primitive and - with
 // position fetch - the world normal of the triangle, turned toward the ray's origin.

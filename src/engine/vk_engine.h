@@ -747,7 +747,8 @@ private:
     static constexpr int kTexStation         = 37;    // the service station's six surfaces, 37..42: brick, asphalt, checker tile, cladding, pavers, wall tile (assets/gasstation/tex)
     static constexpr int kTexBed             = 43;    // the water's bed, 43..46: river stones, silt, steep rock, growth (assets/terrain_pbr; albedo.a = roughness; shaders/water_bed.glsl)
     static constexpr int kTexGoods           = 47;    // the mart's goods: one atlas of every product's print (assets/shop/goods.png; tools/shop/make_goods.py, shop_goods.cpp)
-    static constexpr int kTerrainMatCount    = 41;    // +ProcGrass, Roof, Road, Leaf atlas, Bark
+    static constexpr int kTexInterior        = 48;    // room surfaces, 48..52: painted plaster, ceiling tiles, leather, painted metal, veneer (assets/airfield/tex; tools/airfield/make_interior_tex.py)
+    static constexpr int kTerrainMatCount    = 46;    // +ProcGrass, Roof, Road, Leaf atlas, Bark
     static constexpr int kTextureCount       = kFileTextureCount +
                                                kTerrainMatCount;   // 20
     // Albedo/normal-array indices of the baked terrain materials.

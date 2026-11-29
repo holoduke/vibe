@@ -748,12 +748,15 @@ void VulkanEngine::load_foliage_textures() {
         struct OT { const char* file; float strength; };
         // (and the jeep's: its paint and its seat canvas - assets/jeep/tex/)
         // (and the service station's six: assets/gasstation/tex/)
-        const OT ot[14] = { { "corten", 2.6f }, { "oak", 1.6f }, { "floor", 0.7f }, { "board", 3.2f }, { "fabric", 3.0f },
+        // (and the rooms' five: assets/airfield/tex/)
+        const OT ot[19] = { { "corten", 2.6f }, { "oak", 1.6f }, { "floor", 0.7f }, { "board", 3.2f }, { "fabric", 3.0f },
                            { "../../jeep/tex/paint", 1.1f }, { "../../jeep/tex/canvas", 2.6f }, { "screens", 0.0f },
                             { "../../gasstation/tex/brick", 3.0f }, { "../../gasstation/tex/asphalt", 2.2f }, { "../../gasstation/tex/checker", 0.5f },
-                            { "../../gasstation/tex/cladding", 2.4f }, { "../../gasstation/tex/pavers", 2.6f }, { "../../gasstation/tex/subway", 1.4f } };
-        for (int k = 0; k < 14; ++k) {
-            const int slot = k < 5 ? kTexOffice + k : k < 7 ? kTexJeep + (k - 5) : k == 7 ? kTexScreens : kTexStation + (k - 8);
+                            { "../../gasstation/tex/cladding", 2.4f }, { "../../gasstation/tex/pavers", 2.6f }, { "../../gasstation/tex/subway", 1.4f },
+                            { "../../airfield/tex/plaster", 1.2f }, { "../../airfield/tex/ceiling", 3.0f }, { "../../airfield/tex/leather", 2.6f },
+                            { "../../airfield/tex/metal", 1.0f }, { "../../airfield/tex/laminate", 1.0f } };
+        for (int k = 0; k < 19; ++k) {
+            const int slot = k < 5 ? kTexOffice + k : k < 7 ? kTexJeep + (k - 5) : k == 7 ? kTexScreens : k < 14 ? kTexStation + (k - 8) : kTexInterior + (k - 14);
             const std::string p = resolve(std::string("../office/tex/") + ot[k].file + ".png");
             if (p.empty()) continue;
             int w = 0, h = 0, c = 0;
@@ -781,7 +784,7 @@ void VulkanEngine::load_foliage_textures() {
             // station's surfaces stretched so their joints are 0 and their tops 1 (5th and 98th
             // percentile), as the reference game's height maps are made; the others as they are.
             float h_lo = 0.0f, h_sc = 1.0f;
-            if (k >= 8 && !lum.empty()) {
+            if (k >= 8 && k < 14 && !lum.empty()) {
                 std::vector<float> s;
                 s.reserve(lum.size() / 16 + 1);
                 for (size_t i = 0; i < lum.size(); i += 16) s.push_back(lum[i]);
@@ -1476,6 +1479,11 @@ void VulkanEngine::bake_terrain_materials() {
         { TM_ROCK,  kTexStation + 3, "station/placeholder" },
         { TM_ROCK,  kTexStation + 4, "station/placeholder" },
         { TM_ROCK,  kTexStation + 5, "station/placeholder" },
+        { TM_ROCK,  kTexInterior + 0, "interior/placeholder" },
+        { TM_ROCK,  kTexInterior + 1, "interior/placeholder" },
+        { TM_ROCK,  kTexInterior + 2, "interior/placeholder" },
+        { TM_ROCK,  kTexInterior + 3, "interior/placeholder" },
+        { TM_ROCK,  kTexInterior + 4, "interior/placeholder" },
         // (the water's bed: replaced by the ambientCG sets in load_terrain_pbr_overrides())
         { TM_ROCK,  kTexBed + 0, "bed/stones_placeholder" },
         { TM_SAND,  kTexBed + 1, "bed/silt_placeholder" },

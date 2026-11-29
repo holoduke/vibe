@@ -947,7 +947,7 @@ def ops():
                 if y1 - y0 < 4.0 and i % 4 == 2: LIGHTS_IN.append((cx, cy, F + OH - 0.4))
         if y1 - y0 >= 4.0: LIGHTS_IN.append(((x0 + x1) * 0.5, (y0 + y1) * 0.5, F + OH - 0.4))
     SHELTERS.append((OX0, OY0, OX1, OY1, R))
-    briefing(); planning(); ready_room(); ops_office(); lockers_room(); kit_store(); lobby(); entrance(); corridor()
+    briefing(); planning(); ready_room(); ops_office(); lockers_room(); kit_store(); lobby(); entrance(); corridor(); interior_details()
 
 
 def briefing():
@@ -1267,6 +1267,131 @@ def corridor():
         award_poster(6 + k, x, CORR1 - 0.15, zp, 'S')
     for (x, y, fy) in ((166.5, CORR0 + 1.0, -1.0), (199.0, CORR0 + 1.0, -1.0), (176.0, CORR1 - 1.0, 1.0), (207.0, CORR1 - 1.0, 1.0)):
         SPOTS.append(('wall', x, y, F, 0.0, fy))
+
+
+# ------------------------------------------------------------------ what a lived-in building has (2026-11-29)
+def plant(x, y, z, h=1.5):
+    """A pot plant: a terracotta pot, soil, a bush of leaf clumps on a stem."""
+    cyl('a_pot', (x, y, z), (x, y, z + 0.42), 0.20, 14, r1=0.26)
+    cyl('a_black', (x, y, z + 0.40), (x, y, z + 0.425), 0.24, 14)
+    cyl('a_bench', (x, y, z + 0.42), (x, y, z + h * 0.6), 0.025, 6)
+    for k in range(9):
+        a = RNG.uniform(0.0, TAU); r = RNG.uniform(0.05, 0.30); zz = z + h * RNG.uniform(0.45, 1.0)
+        ball('a_plant', (x + r * math.cos(a), y + r * math.sin(a), zz), RNG.uniform(0.16, 0.26), RNG.uniform(0.8, 1.3), RNG.uniform(0.8, 1.3), 8, 5)
+
+
+def door_set(d0, d1, y, s, z):
+    """A door in a wall along X at y: a frame in the opening and the leaf standing open into the
+    room (s: +1 the room lies toward +Y), a green exit sign over it on the corridor side."""
+    T = 0.3
+    for (a, b) in ((d0, d0 + 0.05), (d1 - 0.05, d1)):
+        box('a_desk', (a, y - T / 2 - 0.02, z), (b, y + T / 2 + 0.02, z + 2.3))
+    box('a_desk', (d0, y - T / 2 - 0.02, z + 2.25), (d1, y + T / 2 + 0.02, z + 2.3))
+    w = d1 - d0 - 0.12
+    y0, y1 = sorted((y + s * T / 2, y + s * (T / 2 + w)))
+    box('a_door', (d0 + 0.05, y0, z + 0.01), (d0 + 0.09, y1, z + 2.24))
+    h0, h1 = sorted((y + s * (T / 2 + w - 0.12), y + s * (T / 2 + w - 0.06)))
+    box('a_galv', (d0 + 0.09, h0, z + 1.0), (d0 + 0.15, h1, z + 1.04))
+    e0, e1 = sorted((y - s * (T / 2 + 0.03), y - s * (T / 2 + 0.06)))
+    box('a_exit', ((d0 + d1) * 0.5 - 0.22, e0, z + 2.42), ((d0 + d1) * 0.5 + 0.22, e1, z + 2.58))
+
+
+def radiator(x0, x1, y, s, z):
+    """A panel radiator on a wall along X (s: +1 it stands out toward +Y)."""
+    y0, y1 = sorted((y, y + s * 0.10))
+    box('a_white', (x0, y0, z + 0.14), (x1, y1, z + 0.70))
+    r0, r1 = sorted((y + s * 0.10, y + s * 0.115))
+    for k in range(int((x1 - x0) / 0.08)):
+        xx = x0 + 0.04 + k * 0.08
+        box('a_white', (xx - 0.012, r0, z + 0.17), (xx + 0.012, r1, z + 0.67))
+    for xx in (x0 + 0.08, x1 - 0.08): cyl('a_galv', (xx, y + s * 0.05, z), (xx, y + s * 0.05, z + 0.14), 0.012, 6)
+
+
+def notice_board(x, y, s, z, w=1.6):
+    """A cork board with papers pinned to it on a wall along X."""
+    y0, y1 = sorted((y, y + s * 0.03)); p0, p1 = sorted((y + s * 0.03, y + s * 0.036))
+    box('a_wood', (x - w / 2 - 0.04, y0, z + 1.06), (x + w / 2 + 0.04, y1, z + 2.14))
+    c0, c1 = sorted((y, y + s * 0.032))
+    box('a_cork', (x - w / 2, c0, z + 1.10), (x + w / 2, c1, z + 2.10))
+    for k in range(9):
+        px = x - w / 2 + 0.08 + RNG.uniform(0.0, w - 0.40); pz = z + 1.16 + RNG.uniform(0.0, 0.60)
+        pw, ph = RNG.choice(((0.21, 0.30), (0.30, 0.21), (0.15, 0.21)))
+        box(RNG.choice((WHITE, WHITE, WHITE, 'a_paint_y', 'a_board')), (px, p0, pz), (px + pw, p1, pz + ph))
+        n0, n1 = sorted((y + s * 0.036, y + s * 0.046))
+        box('a_red', (px + pw / 2 - 0.008, n0, pz + ph - 0.03), (px + pw / 2 + 0.008, n1, pz + ph - 0.014))
+
+
+def extinguisher(x, y, s, z):
+    yy = y + s * 0.10
+    cyl('a_red', (x, yy, z + 0.55), (x, yy, z + 1.02), 0.07, 12)
+    cyl('a_black', (x, yy, z + 1.02), (x, yy, z + 1.10), 0.03, 8)
+    b0, b1 = sorted((yy, yy + s * 0.10))
+    box('a_black', (x - 0.02, b0, z + 1.08), (x + 0.02, b1, z + 1.11))
+    p0, p1 = sorted((y, y + s * 0.006)); q0, q1 = sorted((y, y + s * 0.008))
+    box('a_sign_r', (x - 0.10, p0, z + 1.35), (x + 0.10, p1, z + 1.60)); box(WHITE, (x - 0.06, q0, z + 1.42), (x + 0.06, q1, z + 1.46))
+
+
+def vending(x, y, s, z):
+    """A drinks machine against a wall along X: a lit front, a dark body, the tray, cans."""
+    y0, y1 = sorted((y, y + s * 0.78))
+    box('a_sign_b', (x - 0.48, y0, z), (x + 0.48, y1, z + 1.86), col=True)
+    f0, f1 = sorted((y + s * 0.78, y + s * 0.79))
+    box('a_screen_b', (x - 0.42, f0, z + 0.75), (x + 0.18, f1, z + 1.78))
+    box('a_black', (x + 0.22, f0, z + 0.95), (x + 0.42, f1, z + 1.55))
+    l0, l1 = sorted((y + s * 0.79, y + s * 0.794))
+    box('a_lamp_r', (x + 0.27, l0, z + 1.42), (x + 0.37, l1, z + 1.46))
+    box('a_black', (x - 0.40, f0, z + 0.25), (x + 0.30, f1, z + 0.50))
+    for r in range(4):
+        for c in range(5):
+            cx = x - 0.36 + c * 0.11
+            cyl(RNG.choice(('a_red', 'a_paint_y', 'a_orange', 'a_water', WHITE)), (cx, y + s * 0.80, z + 0.84 + r * 0.24), (cx, y + s * 0.80, z + 0.99 + r * 0.24), 0.033, 8)
+
+
+def wall_bench(x, y, s, z, w=1.8):
+    y0, y1 = sorted((y + s * 0.04, y + s * 0.46))
+    box('a_wood', (x - w / 2, y0, z + 0.42), (x + w / 2, y1, z + 0.47))
+    for xx in (x - w / 2 + 0.12, x + w / 2 - 0.12):
+        box('a_galv', (xx - 0.02, y0 + 0.04, z), (xx + 0.02, y0 + 0.08, z + 0.42)); box('a_galv', (xx - 0.02, y1 - 0.08, z), (xx + 0.02, y1 - 0.04, z + 0.42))
+    collide((x - w / 2, y0, z), (x + w / 2, y1, z + 0.47))
+
+
+def bin_(x, y, z):
+    cyl('a_galv', (x, y, z), (x, y, z + 0.62), 0.16, 14, r1=0.19); cyl('a_black', (x, y, z + 0.60), (x, y, z + 0.63), 0.15, 14)
+
+
+def wall_clock(x, y, s, z):
+    y0, y1 = sorted((y, y + s * 0.03))
+    box('a_black', (x - 0.19, y0, z - 0.19), (x + 0.19, y1, z + 0.19))
+    w0, w1 = sorted((y + s * 0.03, y + s * 0.034))
+    box(WHITE, (x - 0.17, w0, z - 0.17), (x + 0.17, w1, z + 0.17))
+    h0, h1 = sorted((y + s * 0.034, y + s * 0.038))
+    box('a_black', (x - 0.008, h0, z), (x + 0.008, h1, z + 0.13)); box('a_black', (x, h0, z - 0.008), (x + 0.09, h1, z + 0.008))
+
+
+def interior_details():
+    """Doors with frames and exit signs, radiators under the windows, and what stands and hangs
+    in a building people work in: plants, benches, drinks machines, notice boards, fire
+    extinguishers, bins, a clock, air grilles in the corridor ceiling."""
+    F = OF
+    for (d0, d1) in ((175.0, 176.2), (205.0, 206.2)): door_set(d0, d1, CORR0, -1.0, F)
+    for (d0, d1) in ((168.0, 169.4), (186.0, 187.4), (199.0, 200.2), (214.0, 215.4)): door_set(d0, d1, CORR1, 1.0, F)
+    ys, yn = CORR0 + 0.16, CORR1 - 0.16                   # the corridor: its south and north wall faces
+    wall_bench(153.5, ys, 1.0, F); vending(170.6, ys, 1.0, F); extinguisher(184.2, ys, 1.0, F); notice_board(216.8, ys, 1.0, F)
+    plant(196.0, ys + 0.32, F, 1.6); plant(226.5, ys + 0.32, F, 1.5); bin_(172.0, ys + 0.24, F)
+    plant(152.0, yn - 0.32, F, 1.6); extinguisher(161.0, yn, -1.0, F); wall_bench(172.3, yn, -1.0, F); notice_board(181.0, yn, -1.0, F)
+    bin_(190.2, yn - 0.24, F); vending(203.6, yn, -1.0, F); wall_bench(218.4, yn, -1.0, F); extinguisher(227.4, yn, -1.0, F)
+    wall_clock(190.0, yn, -1.0, F + 2.75)
+    for k in range(10): box('a_galv', (154.0 + k * 8.0 - 0.3, 51.2, F + OH - 0.025), (154.0 + k * 8.0 + 0.3, 51.8, F + OH - 0.003))
+    # radiators: under the window bands of the south and north walls, one every 6 m
+    for k in range(5): radiator(152.5 + k * 6.0, 154.1 + k * 6.0, OY0 + 0.16, 1.0, F)
+    for k in range(5): radiator(200.5 + k * 6.0, 202.1 + k * 6.0, OY0 + 0.16, 1.0, F)
+    for k in range(13):
+        x = 152.5 + k * 6.0
+        if 212.5 < x < 217.0: continue
+        radiator(x, x + 1.6, OY1 - 0.16, -1.0, F)
+    # the lobby and the ready room
+    plant(183.0, 42.4, F, 1.8); plant(197.0, 49.0, F, 1.7); plant(183.0, 49.0, F, 1.5)
+    plant(166.0, 42.3, F, 1.6); bin_(177.9, 41.9, F)
 
 
 # ------------------------------------------------------------------ vehicles and things on the apron

@@ -278,9 +278,10 @@ float wm_station(float h, vec2 wp) {
 // 60 m; under the paving the ground lies 0.40 m down (the paved meshes cover it).
 const vec4 wm_af_box = vec4(40.0, -685.0, 1570.0, -190.0);
 const vec4 wm_af_t[3] = vec4[3](vec4(100.0, -410.0, 1455.0, -250.0), vec4(1030.0, -625.0, 1455.0, -410.0), vec4(1455.0, -440.0, 1510.0, -420.0));
-const vec4 wm_af_p[7] = vec4[7](vec4(120.0, -352.5, 1440.0, -307.5), vec4(1290.0, -460.0, 1310.0, -352.5), vec4(1050.0, -460.0, 1070.0, -352.5),
+const vec4 wm_af_p[10] = vec4[10](vec4(120.0, -352.5, 1440.0, -307.5), vec4(1290.0, -460.0, 1310.0, -352.5), vec4(1050.0, -460.0, 1070.0, -352.5),
                                 vec4(1050.0, -460.0, 1310.0, -440.0), vec4(1070.0, -570.0, 1300.0, -460.0), vec4(1300.0, -436.0, 1505.0, -424.0),
-                                vec4(1300.0, -488.0, 1440.0, -436.0));
+                                vec4(1300.0, -488.0, 1440.0, -436.0),
+                                vec4(1139.0, -616.0, 1217.0, -570.0), vec4(1349.6, -513.4, 1430.4, -490.6), vec4(1433.0, -421.0, 1448.0, -410.0));      // (the last three: under the buildings' floors)
 bool  wm_af_in(vec2 wp) { return wp.x > wm_af_box.x && wp.x < wm_af_box.z && wp.y > wm_af_box.y && wp.y < wm_af_box.w; }
 float wm_af_out(vec2 p, vec4 r) { return length(max(max(r.xy - p, p - r.zw), vec2(0.0))); }
 float wm_af_sd(vec2 p, vec4 r) { vec2 e = max(r.xy - p, p - r.zw); float m = max(e.x, e.y); return m > 0.0 ? wm_af_out(p, r) : m; }
@@ -295,7 +296,7 @@ float wm_airfield(float h, vec2 wp) {
     float lv = 66.0 + 0.01 * max(0.0, 1000.0 - max(wp.x, 100.0));
     if (d <= 0.0) {
         float sd = 1e9;
-        for (int i = 0; i < 7; ++i) sd = min(sd, wm_af_sd(wp, wm_af_p[i]));
+        for (int i = 0; i < 10; ++i) sd = min(sd, wm_af_sd(wp, wm_af_p[i]));
         lv -= 0.40 * (1.0 - smoothstep(-0.8, -0.3, sd));
     }
     return mix(lv, h, smoothstep(0.0, 60.0, d));
