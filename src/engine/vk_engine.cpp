@@ -160,6 +160,8 @@ void VulkanEngine::init() {
     }
     for (int i = 0; i < 3; ++i)
         audio_->load_clip(ClipID(int(ClipID::Thunder1) + i), "assets/sounds/thunder_" + std::to_string(i + 1) + ".mp3");
+    jobs::init();        // worker pool (world build, frame jobs; and what is begun here)
+    early_texture_prep();                 // (world_textures.cpp: disk + processor work, while the device comes up)
     init_vulkan(); tm("init_vulkan");
     init_pipeline_cache(); tm("init_pipeline_cache");
     init_swapchain(); tm("init_swapchain");
@@ -194,7 +196,6 @@ void VulkanEngine::init() {
     // by the time init_textures() needs them they're (mostly) already
     // available and only the serial graphics-queue uploads remain.
     start_world_texture_decodes();
-    jobs::init();        // worker pool (world build, frame jobs)
     mem_mark("vulkan + cache");
     init_world(); tm("init_world");
     mem_mark("world");

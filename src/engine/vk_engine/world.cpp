@@ -16,6 +16,7 @@
 #include "engine/texture.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -417,14 +418,21 @@ void VulkanEngine::init_world() {
                 if (hi.x < lo.x) continue;
                 const int x0 = std::max(0, int((lo.x - reach - hm.origin_x) / hm.cell)), x1 = std::min(Wv - 1, int((hi.x + reach - hm.origin_x) / hm.cell) + 1);
                 const int z0 = std::max(0, int((lo.y - reach - hm.origin_z) / hm.cell)), z1 = std::min(Wv - 1, int((hi.y + reach - hm.origin_z) / hm.cell) + 1);
-                for (int z = z0; z <= z1; ++z)
-                    for (int x = x0; x <= x1; ++x) {
-                        const size_t k = size_t(z) * Wv + x;
-                        const float wx = hm.origin_x + float(x) * hm.cell, wz = hm.origin_z + float(z) * hm.cell;
-                        const float nh = highway::ground(hm.heights[k], wx, wz);
-                        if (nh != hm.heights[k]) { hm.heights[k] = nh; ++cut; }
-                        if (base_ok) terrain_baseline_heights_[k] = highway::ground(terrain_baseline_heights_[k], wx, wz);
-                    }
+                // (each cell by itself: the rows side by side on the workers - it was half a second of start-up)
+                std::atomic<size_t> cut_n{0};
+                jobs::parallel_for(z1 - z0 + 1, 16, [&](int r0, int r1) {
+                    size_t c = 0;
+                    for (int z = z0 + r0; z < z0 + r1; ++z)
+                        for (int x = x0; x <= x1; ++x) {
+                            const size_t k = size_t(z) * Wv + x;
+                            const float wx = hm.origin_x + float(x) * hm.cell, wz = hm.origin_z + float(z) * hm.cell;
+                            const float nh = highway::ground(hm.heights[k], wx, wz);
+                            if (nh != hm.heights[k]) { hm.heights[k] = nh; ++c; }
+                            if (base_ok) terrain_baseline_heights_[k] = highway::ground(terrain_baseline_heights_[k], wx, wz);
+                        }
+                    cut_n += c;
+                });
+                cut += cut_n.load();
             }
             if (cut) log::infof("[road] a road's shelf cut into %zu cells of the home tile", cut);
         } WTM();

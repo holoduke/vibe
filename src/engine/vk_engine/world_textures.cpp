@@ -689,11 +689,14 @@ std::string foliage_path(const std::string& tail) {
 // The leaf atlas as it is uploaded, and the tree impostors baked from it (see load_foliage_textures).
 struct LeafPrep { std::vector<unsigned char> wide; int w = 0, h = 0; VegImpostorAtlas ia; double bake_ms = 0.0; };
 std::future<LeafPrep> g_leaf_prep;
+std::future<LeafPrep> g_leaf_sheet;      // the sheet alone, begun at the game's start (early_texture_prep)
 template <class Arch> LeafPrep leaf_prep_make(const Arch* arch) {
     LeafPrep r;
+    bool have = false;
+    if (arch && g_leaf_sheet.valid()) { r = g_leaf_sheet.get(); have = true; }
     int w = 0, h = 0, c = 0;
     const std::string p = foliage_path("leaf_atlas.png");
-    unsigned char* px0 = p.empty() ? nullptr : ::stbi_load(p.c_str(), &w, &h, &c, 4);
+    unsigned char* px0 = (have || p.empty()) ? nullptr : ::stbi_load(p.c_str(), &w, &h, &c, 4);
     if (px0) {
         // TWO SHEETS SIDE BY SIDE (2026-11-29): the first (cells 0..3: oak, spruce, birch,
         // pine) and leaf_atlas2.png (4..7: maple, larch, willow, larch; tools/foliage/
@@ -761,7 +764,83 @@ template <class Arch> LeafPrep leaf_prep_make(const Arch* arch) {
     }
     return r;
 }
+// The buildings' textures: read, and their normal maps made (load_foliage_textures uploads them).
+struct OT { const char* file; float strength; };
+        // (and the jeep's: its paint and its seat canvas - assets/jeep/tex/)
+        // (and the service station's six: assets/gasstation/tex/)
+        // (and the rooms' five: assets/airfield/tex/)
+const OT ot[19] = { { "corten", 2.6f }, { "oak", 1.6f }, { "floor", 0.7f }, { "board", 3.2f }, { "fabric", 3.0f },
+                           { "../../jeep/tex/paint", 1.1f }, { "../../jeep/tex/canvas", 2.6f }, { "screens", 0.0f },
+                            { "../../gasstation/tex/brick", 3.0f }, { "../../gasstation/tex/asphalt", 2.2f }, { "../../gasstation/tex/checker", 0.5f },
+                            { "../../gasstation/tex/cladding", 2.4f }, { "../../gasstation/tex/pavers", 2.6f }, { "../../gasstation/tex/subway", 1.4f },
+                            { "../../airfield/tex/plaster", 1.2f }, { "../../airfield/tex/ceiling", 3.0f }, { "../../airfield/tex/leather", 2.6f },
+                            { "../../airfield/tex/metal", 1.0f }, { "../../airfield/tex/laminate", 1.0f } };
+        // (Each was read, and its normal map made, one after the other: 1.6 s. Now six at a time
+        //  on the workers; the uploads stay in order on this thread.)
+struct OTex { unsigned char* px = nullptr; int w = 0, h = 0; std::vector<unsigned char> nrm; };
+OTex office_tex_make(int k) {
+            OTex r;
+            const std::string p = foliage_path(std::string("../office/tex/") + ot[k].file + ".png");
+            if (p.empty()) return r;
+            int w = 0, h = 0, c = 0;
+            unsigned char* px = ::stbi_load(p.c_str(), &w, &h, &c, 4);
+            if (!px) return r;
+            r.px = px; r.w = w; r.h = h;
+            std::vector<float> lum(size_t(w) * size_t(h));
+            for (size_t i = 0; i < lum.size(); ++i)
+                lum[i] = (0.30f * float(px[i * 4]) + 0.59f * float(px[i * 4 + 1]) + 0.11f * float(px[i * 4 + 2])) / 255.0f;
+            // A height map of its own beside the picture ("<name>_h.png", same size): the relief
+            // is read from it. Where the picture's light and dark is not its relief - light
+            // mortar between dark bricks, black and white tiles - the derived one is wrong
+            // (tools/gasstation/make_maps.py writes these).
+            if (const std::string ph = foliage_path(std::string("../office/tex/") + ot[k].file + "_h.png"); !ph.empty()) {
+                int hw = 0, hh = 0, hc = 0;
+                if (unsigned char* hx = ::stbi_load(ph.c_str(), &hw, &hh, &hc, 1)) {
+                    if (hw == w && hh == h) for (size_t i = 0; i < lum.size(); ++i) lum[i] = float(hx[i]) / 255.0f;
+                    ::stbi_image_free(hx);
+                }
+            }
+            r.nrm.resize(lum.size() * 4);
+            auto Hh = [&](int x, int y) { return lum[size_t((y + h) % h) * size_t(w) + size_t((x + w) % w)]; };
+            const float st = ot[k].strength;
+            // The height in the alpha, for the screen-space displacement (ssdm_height.frag): the
+            // station's surfaces stretched so their joints are 0 and their tops 1 (5th and 98th
+            // percentile), as the reference game's height maps are made; the others as they are.
+            float h_lo = 0.0f, h_sc = 1.0f;
+            if (k >= 8 && k < 14 && !lum.empty()) {
+                std::vector<float> s;
+                s.reserve(lum.size() / 16 + 1);
+                for (size_t i = 0; i < lum.size(); i += 16) s.push_back(lum[i]);
+                std::sort(s.begin(), s.end());
+                h_lo = s[size_t(0.05f * float(s.size() - 1))];
+                const float hi = s[size_t(0.98f * float(s.size() - 1))];
+                h_sc = hi > h_lo + 0.02f ? 1.0f / (hi - h_lo) : 1.0f;
+            }
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    // (over two texels: the generator's finest grain is noise, not relief)
+                    const float dx = (Hh(x + 2, y) - Hh(x - 2, y)) * st, dy = (Hh(x, y + 2) - Hh(x, y - 2)) * st;
+                    const float il = 1.0f / std::sqrt(dx * dx + dy * dy + 1.0f);
+                    unsigned char* o = &r.nrm[(size_t(y) * size_t(w) + size_t(x)) * 4];
+                    o[0] = static_cast<unsigned char>(std::clamp((-dx * il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
+                    o[1] = static_cast<unsigned char>(std::clamp((dy * il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
+                    o[2] = static_cast<unsigned char>(std::clamp((il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
+                    o[3] = static_cast<unsigned char>(std::clamp((Hh(x, y) - h_lo) * h_sc * 255.0f, 0.0f, 255.0f));
+                }
+            return r;
+}
+std::vector<std::future<OTex>> g_office_fut;
 } // namespace
+
+// AT THE GAME'S VERY START, before the graphics device is made (3.5 s in the driver, the
+// processor idle): what needs only the disk and the processor is begun on the workers - the
+// leaf atlas's sheet and the buildings' 19 textures. Taken in load_foliage_textures.
+void VulkanEngine::early_texture_prep() {
+    using Arch = std::remove_reference_t<decltype(veg_arch_)>;
+    g_leaf_sheet = std::async(std::launch::async, []() { return leaf_prep_make<Arch>(nullptr); });
+    g_office_fut.clear();
+    for (int k = 0; k < 19; ++k) g_office_fut.push_back(std::async(std::launch::async, office_tex_make, k));
+}
 
 // Starts the leaf atlas and the tree impostors on a worker (init_textures calls it first; the
 // vegetation's archetypes are made by then and not touched until load_foliage_textures takes it).
@@ -849,84 +928,18 @@ void VulkanEngine::load_foliage_textures() {
     // 2K): colour as it is; the normal map and the height (its alpha) from the picture's own
     // light and dark, which for these surfaces - grain, weave, rust, pores - is what the relief is.
     {
-        struct OT { const char* file; float strength; };
-        // (and the jeep's: its paint and its seat canvas - assets/jeep/tex/)
-        // (and the service station's six: assets/gasstation/tex/)
-        // (and the rooms' five: assets/airfield/tex/)
-        const OT ot[19] = { { "corten", 2.6f }, { "oak", 1.6f }, { "floor", 0.7f }, { "board", 3.2f }, { "fabric", 3.0f },
-                           { "../../jeep/tex/paint", 1.1f }, { "../../jeep/tex/canvas", 2.6f }, { "screens", 0.0f },
-                            { "../../gasstation/tex/brick", 3.0f }, { "../../gasstation/tex/asphalt", 2.2f }, { "../../gasstation/tex/checker", 0.5f },
-                            { "../../gasstation/tex/cladding", 2.4f }, { "../../gasstation/tex/pavers", 2.6f }, { "../../gasstation/tex/subway", 1.4f },
-                            { "../../airfield/tex/plaster", 1.2f }, { "../../airfield/tex/ceiling", 3.0f }, { "../../airfield/tex/leather", 2.6f },
-                            { "../../airfield/tex/metal", 1.0f }, { "../../airfield/tex/laminate", 1.0f } };
-        // (Each was read, and its normal map made, one after the other: 1.6 s. Now six at a time
-        //  on the workers; the uploads stay in order on this thread.)
-        struct OTex { unsigned char* px = nullptr; int w = 0, h = 0; std::vector<unsigned char> nrm; };
-        auto make = [&ot](int k) -> OTex {
-            OTex r;
-            const std::string p = foliage_path(std::string("../office/tex/") + ot[k].file + ".png");
-            if (p.empty()) return r;
-            int w = 0, h = 0, c = 0;
-            unsigned char* px = ::stbi_load(p.c_str(), &w, &h, &c, 4);
-            if (!px) return r;
-            r.px = px; r.w = w; r.h = h;
-            std::vector<float> lum(size_t(w) * size_t(h));
-            for (size_t i = 0; i < lum.size(); ++i)
-                lum[i] = (0.30f * float(px[i * 4]) + 0.59f * float(px[i * 4 + 1]) + 0.11f * float(px[i * 4 + 2])) / 255.0f;
-            // A height map of its own beside the picture ("<name>_h.png", same size): the relief
-            // is read from it. Where the picture's light and dark is not its relief - light
-            // mortar between dark bricks, black and white tiles - the derived one is wrong
-            // (tools/gasstation/make_maps.py writes these).
-            if (const std::string ph = foliage_path(std::string("../office/tex/") + ot[k].file + "_h.png"); !ph.empty()) {
-                int hw = 0, hh = 0, hc = 0;
-                if (unsigned char* hx = ::stbi_load(ph.c_str(), &hw, &hh, &hc, 1)) {
-                    if (hw == w && hh == h) for (size_t i = 0; i < lum.size(); ++i) lum[i] = float(hx[i]) / 255.0f;
-                    ::stbi_image_free(hx);
-                }
-            }
-            r.nrm.resize(lum.size() * 4);
-            auto Hh = [&](int x, int y) { return lum[size_t((y + h) % h) * size_t(w) + size_t((x + w) % w)]; };
-            const float st = ot[k].strength;
-            // The height in the alpha, for the screen-space displacement (ssdm_height.frag): the
-            // station's surfaces stretched so their joints are 0 and their tops 1 (5th and 98th
-            // percentile), as the reference game's height maps are made; the others as they are.
-            float h_lo = 0.0f, h_sc = 1.0f;
-            if (k >= 8 && k < 14 && !lum.empty()) {
-                std::vector<float> s;
-                s.reserve(lum.size() / 16 + 1);
-                for (size_t i = 0; i < lum.size(); i += 16) s.push_back(lum[i]);
-                std::sort(s.begin(), s.end());
-                h_lo = s[size_t(0.05f * float(s.size() - 1))];
-                const float hi = s[size_t(0.98f * float(s.size() - 1))];
-                h_sc = hi > h_lo + 0.02f ? 1.0f / (hi - h_lo) : 1.0f;
-            }
-            for (int y = 0; y < h; ++y)
-                for (int x = 0; x < w; ++x) {
-                    // (over two texels: the generator's finest grain is noise, not relief)
-                    const float dx = (Hh(x + 2, y) - Hh(x - 2, y)) * st, dy = (Hh(x, y + 2) - Hh(x, y - 2)) * st;
-                    const float il = 1.0f / std::sqrt(dx * dx + dy * dy + 1.0f);
-                    unsigned char* o = &r.nrm[(size_t(y) * size_t(w) + size_t(x)) * 4];
-                    o[0] = static_cast<unsigned char>(std::clamp((-dx * il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
-                    o[1] = static_cast<unsigned char>(std::clamp((dy * il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
-                    o[2] = static_cast<unsigned char>(std::clamp((il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
-                    o[3] = static_cast<unsigned char>(std::clamp((Hh(x, y) - h_lo) * h_sc * 255.0f, 0.0f, 255.0f));
-                }
-            return r;
-        };
-        const int kWave = 6;
-        for (int k0 = 0; k0 < 19; k0 += kWave) {
-            std::vector<std::future<OTex>> wave;
-            for (int k = k0; k < 19 && k < k0 + kWave; ++k) wave.push_back(std::async(std::launch::async, make, k));
-            for (int k = k0; k < 19 && k < k0 + kWave; ++k) {
-                OTex r = wave[size_t(k - k0)].get();
-                if (!r.px) continue;
-                const int slot = k < 5 ? kTexOffice + k : k < 7 ? kTexJeep + (k - 5) : k == 7 ? kTexScreens : k < 14 ? kTexStation + (k - 8) : kTexInterior + (k - 14);
-                put(albedo_textures_[slot], r.px, r.w, r.h, VK_FORMAT_R8G8B8A8_SRGB, "office/albedo");
-                put(normal_textures_[slot], r.nrm.data(), r.w, r.h, VK_FORMAT_R8G8B8A8_UNORM, "office/normal");
-                ::stbi_image_free(r.px);
-                ++loaded;
-            }
+        // (made on the workers from the game's very start - early_texture_prep - while the graphics
+        //  device comes up; any that are not there are made here)
+        for (int k = 0; k < 19; ++k) {
+            OTex r = (k < int(g_office_fut.size()) && g_office_fut[size_t(k)].valid()) ? g_office_fut[size_t(k)].get() : office_tex_make(k);
+            if (!r.px) continue;
+            const int slot = k < 5 ? kTexOffice + k : k < 7 ? kTexJeep + (k - 5) : k == 7 ? kTexScreens : k < 14 ? kTexStation + (k - 8) : kTexInterior + (k - 14);
+            put(albedo_textures_[slot], r.px, r.w, r.h, VK_FORMAT_R8G8B8A8_SRGB, "office/albedo");
+            put(normal_textures_[slot], r.nrm.data(), r.w, r.h, VK_FORMAT_R8G8B8A8_UNORM, "office/normal");
+            ::stbi_image_free(r.px);
+            ++loaded;
         }
+        g_office_fut.clear();
     }
     // The launch site's own materials: colour from <name>.png, the normal map from the height
     // in <name>_h.png (tools/rocket/make_rocket.py writes both).
