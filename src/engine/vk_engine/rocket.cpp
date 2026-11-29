@@ -763,7 +763,7 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views) {
     if (static const bool lg = std::getenv("VIBE_LOG_BUS") != nullptr; lg && frame_number_ % 120 == 0) {
         for (size_t k = 0; k < views.size(); ++k) {
             const npc::View& v = views[k];
-            if (v.kind == npc::Kind::Car && (v.style & npc::kCarBus)) log::infof("[bus] agent %zu at (%.0f, %.1f, %.0f) yaw %.2f speed %.1f", k, v.pos.x, v.pos.y, v.pos.z, v.yaw, v.speed);
+if (v.kind == npc::Kind::Car && (v.style & npc::kCarBus)) log::infof("[bus] agent %zu at (%.0f, %.1f, %.0f) yaw %.2f speed %.1f", k, v.pos.x, v.pos.y, v.pos.z, v.yaw, v.speed);
         }
     }
 }

@@ -109,9 +109,27 @@ def bus():
     # ---- the body: skirt, the pillars' band, the roof - rounded
     rbox(WHITE, (-HX, Y0, 0.36), (HX, Y1, SILL), 0.14, 4) if False else None
     # (the skirt as four walls, so the inside is open: each a rounded slab)
-    rbox(WHITE, (-HX, Y0, 0.36), (-HX + t, Y1, SILL), 0.025)                                   # left side
-    rbox(WHITE, (HX - t, Y0, 0.36), (HX, DOOR0, SILL), 0.025)                                 # right side, behind the door
-    rbox(WHITE, (HX - t, DOOR1, 0.36), (HX, Y1, SILL), 0.025)                                 # ... ahead of it
+    # (the sides: a band above the wheels' height, and below it the panels BETWEEN the wheel
+    #  arches - the wheels stand in openings, with a dark well behind each)
+    WY = (DOOR1 + 0.55, -2.25)
+    ARCH = 0.60
+    def side(sx, ya, yb):
+        x0, x1 = (-HX, -HX + t) if sx < 0 else (HX - t, HX)
+        rbox(WHITE, (x0, ya, 1.06), (x1, yb, SILL), 0.02)
+        cuts = sorted((w - ARCH, w + ARCH) for w in WY if w + ARCH > ya and w - ARCH < yb)
+        y = ya
+        for (c0, c1) in cuts:
+            if c0 > y + 0.02: rbox(WHITE, (x0, y, 0.36), (x1, c0, 1.08), 0.02)
+            y = max(y, c1)
+        if yb > y + 0.02: rbox(WHITE, (x0, y, 0.36), (x1, yb, 1.08), 0.02)
+        for w in WY:
+            if w + ARCH > ya and w - ARCH < yb:
+                # (the well: a back plate behind the wheels, a top and two ends - the wheel itself stands in it)
+                xa, xb = sorted((sx * (HX - 0.70), sx * (HX - 0.66))); xo = sorted((sx * (HX - 0.66), sx * (HX - t)))
+                box(BLACK, (xa, w - ARCH, 0.30), (xb, w + ARCH, 1.06))
+                box(BLACK, (xo[0], w - ARCH, 1.02), (xo[1], w + ARCH, 1.06))
+                for ye in (w - ARCH, w + ARCH - 0.03): box(BLACK, (xo[0], ye, 0.36), (xo[1], ye + 0.03, 1.06))
+    side(-1, Y0, Y1); side(1, Y0, DOOR0); side(1, DOOR1, Y1)
     rbox(WHITE, (-HX, Y0, 0.36), (HX, Y0 + t, SILL), 0.025)                                   # the back
     rbox(WHITE, (-HX, Y1 - t, 0.36), (HX, Y1, 1.15), 0.025)                                   # the front, under the windscreen
     rbox(RED, (-HX - 0.006, Y0 - 0.006, 0.80), (HX + 0.006, Y0 + 0.02, 0.95), 0.01)
