@@ -197,6 +197,9 @@ void main() {
         lit *= 0.82 + 0.3 * s4;      // (the fine streaks in its light)
         a = clamp(a * inten, 0.0, 1.0);
         outColor = vec4(fxf_fog(lit * a, a, distance(vWorld, scene.camera_pos.xyz)), a);
+        // (debug view VIBE_RM_SKIP=268435456: the sheet solid, red on the bend, green to blue down the fall)
+        if ((int(scene.globe_info.w) & 268435456) != 0)
+            outColor = vec4(vUv.y < 0.0 ? vec3(1.0, 0.0, 0.0) : mix(vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), vUv.y), 1.0);
     } else if (kind == 6) {
         // Tyre mark (jeep.cpp): rubber laid on the road - a dark band lying on the ground,
         // soft at its edges, streaked along its length. uv = (strength, across).

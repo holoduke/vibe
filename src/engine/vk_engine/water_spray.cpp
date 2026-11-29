@@ -346,7 +346,7 @@ void VulkanEngine::water_spray_fx(std::vector<Vertex>& drops, std::vector<Vertex
 void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) {
     static const bool off = std::getenv("VIBE_NO_CURTAIN") != nullptr;
     if (off || !globe::current().home) return;
-    struct Curtain { glm::vec2 mid; std::vector<Vertex> v; std::vector<glm::vec3> foot; float drop = 0.0f; };
+    struct Curtain { glm::vec2 mid, lip{ 0.0f }, dir{ 0.0f }; std::vector<Vertex> v; std::vector<glm::vec3> foot; float drop = 0.0f; };
     static std::vector<Curtain> cur;
     static float made_wl = -1e9f;
     const wc::Course& st = wc::stream(rt_.water_level);
@@ -367,7 +367,7 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
             float ang = std::atan2(dir.y, dir.x) / 6.2831853f;
             ang -= std::floor(ang);
             const float tz = 3.0f + 0.9f * ang;
-            Curtain C; C.mid = b; C.drop = drop;
+            Curtain C; C.mid = b; C.drop = drop; C.dir = dir;
             // each column: its lip (where the surface begins to drop) and its points
             struct Col { bool ok = false, interp = false; glm::vec3 lip{ 0.0f }; std::vector<glm::vec3> p; std::vector<float> t, v; };
             std::vector<Col> col(NC);
@@ -440,6 +440,11 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
                     C.v.insert(C.v.end(), { q0, q1, q2, q0, q2, q3 });
                 }
             }
+            {
+                int n = 0;
+                for (const Col& c : col) if (c.ok) { C.lip += glm::vec2(c.lip.x, c.lip.z); ++n; }
+                if (n > 0) C.lip /= float(n);
+            }
             if (!C.v.empty()) cur.push_back(std::move(C));
         }
         log::infof("[spray] waterfall sheets: %zu", cur.size());
@@ -454,8 +459,15 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
     for (size_t ci = 0; ci < cur.size(); ++ci) {
         const Curtain& C = cur[ci];
         if (glm::distance(C.mid, glm::vec2(eye.x, eye.z)) >= 160.0f) continue;
+        // (nothing here writes depth - the pass reads the scene's depth as it draws - so what is drawn later lies
+        //  over what was drawn before. Seen from above the lip the crowns at the foot are BEHIND the sheet: drawn
+        //  after it, they lay white sky-lit patches over the top of the fall, 2026-11-29. So the sheet goes after
+        //  them from upstream (the eye before the middle of the throw), before them from downstream.)
+        const bool eye_up = glm::dot(glm::vec2(eye.x, eye.z) - C.lip, C.dir) < 0.8f;
+        const size_t sheet_at = out.size();
         out.insert(out.end(), C.v.begin(), C.v.end());
         if (C.foot.size() < 2 || glm::distance(C.mid, glm::vec2(eye.x, eye.z)) > 70.0f) continue;
+        const size_t crowns_at = out.size();
         const float hgt = 0.55f * std::sqrt(std::min(C.drop, 4.0f));
         const int ns = int(C.foot.size() - 1) * 3;
         for (int s = 0; s < ns; ++s) {
@@ -484,6 +496,7 @@ void VulkanEngine::water_fall_curtains(std::vector<Vertex>& out, glm::vec3 eye) 
             const Vertex q2{ p + R + U, tint, { 1.0f, 1.0f } }, q3{ p - R + U, tint, { -1.0f, 1.0f } };
             out.insert(out.end(), { q0, q1, q2, q0, q2, q3 });
         }
+        if (eye_up) std::rotate(out.begin() + std::ptrdiff_t(sheet_at), out.begin() + std::ptrdiff_t(crowns_at), out.end());      // (the crowns first)
     }
 }
 
