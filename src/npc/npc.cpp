@@ -46,7 +46,7 @@ enum Role : uint8_t { Cashier, Cook, Server, Local, Traveller, Runner,
                       // the airfield's (THE ADDED SITES): at the gate, in the briefing room
                       Guard, Pilot,
                       // soldiers at physical training on a site's "drill" spots (2026-11-29)
-                      Drill };
+                      Drill, Hiker };
 // What a person of a role wears (npc.h Dress, in bits 4..6 of `look`; the rest of `look` as drawn).
 static uint8_t dressed(uint8_t look, Role role) {
     const uint32_t h = (uint32_t(look) * 2654435761u) >> 24;          // (0 .. 255, of the person's own byte)
@@ -90,6 +90,9 @@ struct Agent {
     int car_seat = 0;                    // which seat of it: 0 the driver's, 1 beside, 2 behind
     float timer = 0.0f;
     float walk_v = 0.0f;                 // how fast it walks now
+    glm::vec2 hk_goal{0.0f};             // a hiker: where it is walking to (x, z)
+    float hk_wait = 0.0f;                // ... standing still for this long (a rest, a look round)
+    bool  hk_on = false;                 // ... it is somewhere in the land (not waiting to be put there)
     float stall_t = 0.0f, stall_d = 1e9f;        // how long it has not come nearer its target, and the nearest it was
     uint8_t act = 0; float act_t = 0.0f; glm::vec3 aim{0.0f};      // an Act in progress (npc.h)
     glm::vec3 from{0.0f}; float settle = 1.0f;   // sitting down: where it stood, and how far down it is (0..1)
@@ -178,6 +181,9 @@ struct World::Impl {
     std::vector<Zone> zones;
     std::vector<glm::vec3> eyes;             // where the players are (set_eyes)
     Rng zrng;                                // the added sites' own chances (the first site's life does not change with them)
+    Rng hrng;                                // the hikers' own (likewise)
+    std::function<float(float, float)> ground_h;     // the open land (set_ground)
+    std::function<bool(float, float)>  ground_ok;
 
     std::vector<Agent> agents;
     Rng rng;
@@ -803,8 +809,71 @@ struct World::Impl {
             car_on_road(a);
         }
     }
+    // HIKERS (2026-11-29, the owner: "add random hikers in the environment"). People who walk the
+    // open land, not a site: no nav graph, no seats, no tasks. One is put on walkable ground 140
+    // to 320 m from a player, out of sight more often than not, with somewhere to walk to a few
+    // hundred metres on; it walks there over the ground as it lies (its height from set_ground),
+    // turning aside from water, cliffs, roads and roofs, stops now and then to rest and look
+    // round, and takes a new way when it arrives. Left 460 m behind by every player it is taken
+    // away and put down again near one. Shot, another comes after a while. They are made last and
+    // have their own chances (hrng): the sites' life is what it was.
+    void step_hiker(Agent& a, float dt) {
+        if (a.gone > 0.0f) { a.gone -= dt; if (a.gone <= 0.0f) { a.hk_on = false; a.look = dressed(uint8_t(hrng.pick(256)), Hiker); } return; }
+        if (!ground_h || eyes.empty()) { a.hidden = true; a.hk_on = false; return; }
+        auto ok = [&](float x, float z) { return !ground_ok || ground_ok(x, z); };
+        float dn = 1e9f;
+        for (const glm::vec3& e : eyes) dn = std::min(dn, glm::distance(glm::vec2(e.x, e.z), glm::vec2(a.pos.x, a.pos.z)));
+        if (!a.hk_on || dn > 460.0f) {
+            a.hidden = true; a.hk_on = false; a.speed = 0.0f; a.walk_v = 0.0f; a.pose = Pose::Stand;
+            a.hk_wait -= dt;
+            if (a.hk_wait > 0.0f) return;
+            a.hk_wait = 1.5f;                      // (one try now and then: no searching every step)
+            const glm::vec3& e = eyes[size_t(hrng.pick(int(eyes.size())))];
+            const float ang = hrng.range(0.0f, 2.0f * kPi), r = hrng.range(110.0f, 280.0f);
+            const float x = e.x + std::cos(ang) * r, z = e.z + std::sin(ang) * r;
+            if (!ok(x, z)) return;
+            // (its first way leads past the player, within a hundred metres: a hiker is somebody one meets)
+            const float pa = hrng.range(0.0f, 2.0f * kPi), pr = hrng.range(15.0f, 100.0f);
+            a.pos = glm::vec3(x, ground_h(x, z), z);
+            a.hk_goal = glm::vec2(e.x + std::cos(pa) * pr, e.z + std::sin(pa) * pr);
+            a.yaw = yaw_of(a.hk_goal - glm::vec2(x, z));
+            a.hk_on = true; a.hidden = false; a.hk_wait = 0.0f; a.style = 0; a.item = 0;
+            return;
+        }
+        if (a.hk_wait > 0.0f) {                    // (a rest: standing, looking round)
+            a.hk_wait -= dt; a.pose = Pose::Stand; a.speed = 0.0f; a.walk_v = 0.0f;
+            a.pos.y = ground_h(a.pos.x, a.pos.z);
+            return;
+        }
+        glm::vec2 p(a.pos.x, a.pos.z);
+        const glm::vec2 to = a.hk_goal - p;
+        const float dl = glm::length(to);
+        if (dl < 4.0f) {
+            const float ga = hrng.range(0.0f, 2.0f * kPi);
+            a.hk_goal = p + glm::vec2(std::cos(ga), std::sin(ga)) * hrng.range(250.0f, 700.0f);
+            a.hk_wait = hrng.range(4.0f, 14.0f);
+            return;
+        }
+        const glm::vec2 want = to / dl;
+        // (the way ahead barred: the nearest heading to either side that is not, up to 1.5 rad off)
+        glm::vec2 d = want; bool found = false;
+        for (int k = 0; k < 7 && !found; ++k) {
+            const float t = k == 0 ? 0.0f : 0.5f * float((k + 1) / 2) * ((k & 1) ? 1.0f : -1.0f);
+            const glm::vec2 c(want.x * std::cos(t) - want.y * std::sin(t), want.x * std::sin(t) + want.y * std::cos(t));
+            if (ok(p.x + c.x * 2.5f, p.y + c.y * 2.5f) && ok(p.x + c.x * 7.0f, p.y + c.y * 7.0f)) { d = c; found = true; }
+        }
+        if (!found) { a.hk_goal = p - want * hrng.range(200.0f, 500.0f); a.hk_wait = 2.0f; return; }      // (a dead end: back the way it came)
+        a.yaw = wrap_pi(a.yaw + std::clamp(wrap_pi(yaw_of(d) - a.yaw), -2.5f * dt, 2.5f * dt));
+        const float v = 1.25f * (0.9f + 0.2f * float(a.look & 7u) / 7.0f);
+        a.walk_v += std::clamp(v - a.walk_v, -3.0f * dt, 2.2f * dt);
+        p += glm::vec2(std::sin(a.yaw), -std::cos(a.yaw)) * (a.walk_v * dt);
+        a.pos = glm::vec3(p.x, ground_h(p.x, p.y), p.y);
+        a.speed = a.walk_v; a.pose = Pose::Walk; a.style = 0;
+        if (hrng.chance(dt / 90.0f)) a.hk_wait = hrng.range(5.0f, 18.0f);
+    }
     void step_person(Agent& a, float dt) {
         if (a.asleep) return;                  // (of an added site nobody is near: not there)
+        if (a.role == Hiker) { step_hiker(a, dt); return; }
         if (a.zone && a.gone > 0.0f) {         // (shot: after a while somebody new is at that place)
             a.gone -= dt;
             if (a.gone <= 0.0f) { a.look = dressed(uint8_t(zrng.pick(256)), a.role); a.pos.y += 20000.0f; zone_start(a); }
@@ -1899,10 +1968,22 @@ void World::populate(uint32_t seed, int traffic) {
         // a squad at physical training: one on every "drill" spot
         for (int sp : of_kind(w.spots, "drill")) add(Drill, -1, sp);
     }
+    // The hikers (step_hiker): made LAST, with their own chances; not there until a player is.
+    if (w.ground_h) {
+        w.hrng.s = (seed ? seed : 1u) * 747796405u + 2891336453u;
+        for (int i = 0; i < 14 && int(w.agents.size()) < kMaxAgents; ++i) {
+            Agent a; a.kind = Kind::Person; a.role = Hiker; a.look = dressed(uint8_t(w.hrng.pick(256)), Hiker);
+            a.hidden = true; a.hk_wait = 0.7f * float(i); a.pos = glm::vec3(0.0f, -20000.0f, 0.0f);
+            w.agents.push_back(a);
+        }
+    }
     w.snapshot(w.cur); w.prev = w.cur;
 }
 
-void World::set_run_path(std::vector<glm::vec3> pts) { d_->run_path = std::move(pts); d_->run_len = poly_len(d_->run_path); }
+void World::set_ground(std::function<float(float, float)> height, std::function<bool(float, float)> walkable) { d_->ground_h = std::move(height); d_->ground_ok = std::move(walkable); }
+
+void World::set_run_path(
+std::vector<glm::vec3> pts) { d_->run_path = std::move(pts); d_->run_len = poly_len(d_->run_path); }
 
 bool World::kill(int id) {
     Impl& w = *d_;

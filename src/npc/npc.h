@@ -29,7 +29,7 @@
 
 namespace vibe::npc {
 
-constexpr int   kMaxAgents = 200;              // (100 until 2026-11-26: the pavilion and the launch pad got people of their own; 160 until 2026-11-27: the airfield's)
+constexpr int   kMaxAgents = 230;              // (100 until 2026-11-26: the pavilion and the launch pad got people of their own; 160 until 2026-11-27: the airfield's)
 constexpr float kStep = 0.1f;                  // seconds a step
 constexpr float kTakeSpeed = 1.5f;             // m/s: a car no faster than this can be taken (take_car)
 
@@ -148,6 +148,10 @@ public:
     // Makes the people and the cars. Call after the site and the road are set.
     // The way the soldiers run, there and back (before populate; empty: none).
     void set_run_path(std::vector<glm::vec3> pts);
+    // THE OPEN LAND (before populate; without it there are no hikers): the ground's height at
+    // (x, z), and whether somebody on foot can be there - not water, a cliff, a road or a roof.
+    // Hikers (npc.cpp step_hiker) walk the country round the players by these two alone.
+    void set_ground(std::function<float(float, float)> height, std::function<bool(float, float)> walkable);
     // `traffic`: how many cars drive the road (tests make their own with add_car).
     void populate(uint32_t seed, int traffic = 26);
     // One more car on the road (tests and scenarios; the authority's, after populate): `s` metres

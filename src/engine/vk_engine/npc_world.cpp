@@ -305,7 +305,29 @@ void VulkanEngine::npc_dying_pose(float dt) {
     }
 }
 
+// The open land as the NPC world's hikers know it (npc.h set_ground): the ground's height, and
+// where somebody on foot can be - above the water, not on a slope of more than about 35 degrees,
+// not within 9 m of a highway's middle, not under a roof (a building).
+void VulkanEngine::npc_set_ground() {
+    if (!npc_) return;
+    npc_->set_ground(
+        [this](float x, float z) { return sample_terrain_height(x, z); },
+        [this](float x, float z) {
+            const float h = sample_terrain_height(x, z);
+            if (h < rt_.water_level + 0.35f) return false;
+            const float e = 1.5f;
+            const float gx = sample_terrain_height(x + e, z) - sample_terrain_height(x - e, z);
+            const float gz = sample_terrain_height(x, z + e) - sample_terrain_height(x, z - e);
+            if (gx * gx + gz * gz > (2.0f * e * 0.70f) * (2.0f * e * 0.70f)) return false;
+            if (world_highway_distance(x, z) < 9.0f) return false;
+            for (const Shelter& s : shelters_)
+                if (x > s.lo.x - 2.0f && x < s.hi.x + 2.0f && z > s.lo.y - 2.0f && z < s.hi.y + 2.0f) return false;
+            return true;
+        });
+}
+
 void VulkanEngine::npc_tick(float dt) {
+
     static_assert(sizeof(npc_gone_) / sizeof(npc_gone_[0]) >= size_t(npc::kMaxAgents) && sizeof(npc_nodriver_) / sizeof(npc_nodriver_[0]) >= size_t(npc::kMaxAgents), "a place for every agent");
     // Made once the road and the station are there (the road is built on another thread).
     if (!npc_) {
@@ -366,6 +388,7 @@ void VulkanEngine::npc_tick(float dt) {
                 npc_->set_run_path(std::move(run));
             }
         }
+        npc_set_ground();          // (the open land, for the hikers: before populate)
         npc_->populate(20261124u);
         if (std::getenv("VIBE_TEST_SIREN")) npc_->set_sirens(true);      // (tests: every police car's siren on, and it stays on)
         // VIBE_NPC_WARM=<seconds>: so much of their life has passed already when the game starts
@@ -400,6 +423,7 @@ void VulkanEngine::npc_tick(float dt) {
         std::vector<uint8_t> m;
         if (net_->take_npc(m) && !npc_->apply(m.data(), m.size())) log::warnf("[npc] a damaged state from the host (%zu bytes)", m.size());
     } else if (npc_->replica()) {
+        npc_set_ground();          // (the open land, for the hikers: before populate)
         npc_->populate(20261124u);
         log::infof("[npc] the host is gone: this machine runs the world now");
     } else if (role == net::Role::Host) {

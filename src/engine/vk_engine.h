@@ -2433,13 +2433,15 @@ private:
     bool      npc_take_car(float reach);          // (jeep.cpp) the standing NPC car within reach becomes one of the player's
     // Multiplayer (docs/ARCHITECTURE.md "NPCs and every player"): a shot at somebody and a car that is
     // taken are events; the host's NPC world decides, every machine shows it.
-    float     npc_gone_[200] = {};                // seconds an agent is not shown here although the copy of the host's world still has it (a replica: shot or taken a moment ago)
+    float     npc_gone_[230] = {};
+    void      npc_set_ground();                   // (npc_world.cpp: the open land, for the hikers)
+    //                // seconds an agent is not shown here although the copy of the host's world still has it (a replica: shot or taken a moment ago)
     std::vector<net::NpcCarTaken> npc_taken_;     // the NPC cars that became players' cars, in the order of their numbers
     std::vector<net::NpcCarTaken> npc_taken_wait_; // ... told of before the ones in front of them
     float     npc_taken_resend_ = -1.0f;          // seconds until this machine tells a player who joined of them
     size_t    npc_players_seen_ = 0;
     float     npc_take_asked_ = 0.0f;             // (a client asked the host for a car: not again for a moment)
-    float     npc_nodriver_[200] = {};            // seconds a car is shown without the driver nobody of the NPC world sits for (he was shot, and a copy of the host's world has not heard yet)
+    float     npc_nodriver_[230] = {};            // seconds a car is shown without the driver nobody of the NPC world sits for (he was shot, and a copy of the host's world has not heard yet)
     void      npc_test_input(InputFrame& in);     // (npc_world.cpp) VIBE_TEST_NPC_SHOOT: aims at somebody and pulls the trigger
     void      npc_car_test(InputFrame& in);       // (jeep.cpp) VIBE_TEST_NPC_CAR: into an NPC car, and away
     void      npc_car_add(const JeepState& kind); // (jeep.cpp) one more car without physics of that kind in the pool lent to the NPC cars
