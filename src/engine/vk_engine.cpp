@@ -105,6 +105,14 @@ VulkanEngine::VulkanEngine() { alloc_private_state(); }
 VulkanEngine::~VulkanEngine() { shutdown(); free_private_state(); }
 
 void VulkanEngine::init() {
+    // VIBE_LOG_INIT=1: how long each start-up step took ("[init-step] ...", those over 15 ms).
+    auto tm = [t_prev = std::chrono::steady_clock::now()](const char* step) mutable {
+        static const bool li = std::getenv("VIBE_LOG_INIT") != nullptr;
+        const auto now = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(now - t_prev).count();
+        t_prev = now;
+        if (li && ms > 15.0) log::infof("[init-step] %-40s %7.0f ms", step, ms);
+    };
     log::info("VulkanEngine::init()");
     // VIBE_LOG_MEM=1: the process's memory after each start-up step ("[mem] init ...").
     auto mem_mark = [](const char* step) {
@@ -152,19 +160,19 @@ void VulkanEngine::init() {
     }
     for (int i = 0; i < 3; ++i)
         audio_->load_clip(ClipID(int(ClipID::Thunder1) + i), "assets/sounds/thunder_" + std::to_string(i + 1) + ".mp3");
-    init_vulkan();
-    init_pipeline_cache();
-    init_swapchain();
-    init_depth_image();
-    init_commands();
-    init_upload_ring();     // frames-in-flight staging + gfx timeline semaphore
-    init_sync();
-    init_gpu_query_pool();
+    init_vulkan(); tm("init_vulkan");
+    init_pipeline_cache(); tm("init_pipeline_cache");
+    init_swapchain(); tm("init_swapchain");
+    init_depth_image(); tm("init_depth_image");
+    init_commands(); tm("init_commands");
+    init_upload_ring(); tm("init_upload_ring");     // frames-in-flight staging + gfx timeline semaphore
+    init_sync(); tm("init_sync");
+    init_gpu_query_pool(); tm("init_gpu_query_pool");
     // FSR2 needs the swapchain (displaySize) before its context can be
     // created; the per-frame dispatch path (Phase 4) is still gated on
     // rt_.fsr2_enabled, so the toggle remains the sole runtime switch.
-    init_fsr2();
-    init_dlss();   // Streamline DLSS output (no-op without SDK / unsupported GPU)
+    init_fsr2(); tm("init_fsr2");
+    init_dlss(); tm("init_dlss");   // Streamline DLSS output (no-op without SDK / unsupported GPU)
     // FSR3 init is lazy (only fires when the user picks fsr_backend=1
     // in the UI). The ffx-api SDK's session-2 status was crash-on-
     // create at startup; deferring keeps the engine launchable even
@@ -173,13 +181,13 @@ void VulkanEngine::init() {
     // long-running ones (init_world / init_rt / shadow bake) that the
     // user used to stare at a blank window for.
     present_loader_frame("Building world",        0.05f);
-    init_readback_buffer();
+    init_readback_buffer(); tm("init_readback_buffer");
     // load_settings() runs AFTER init_world (it restores player pose
     // that init_world otherwise overwrites). But init_world needs to
     // know whether to source the heightmap from the shader-matching
     // FBM (when raymarch is enabled) or the default FastNoiseLite path.
     // Peek just that one flag here.
-    preload_terrain_raymarch_flag();
+    preload_terrain_raymarch_flag(); tm("preload_terrain_raymarch_flag");
     // Kick off JPG decodes for the world texture set BEFORE init_world
     // starts the multi-second terrain mesh + chunk upload. The decodes
     // run on worker threads while the main thread is busy with terrain;
@@ -188,17 +196,17 @@ void VulkanEngine::init() {
     start_world_texture_decodes();
     jobs::init();        // worker pool (world build, frame jobs)
     mem_mark("vulkan + cache");
-    init_world();
+    init_world(); tm("init_world");
     mem_mark("world");
     present_loader_frame("Loading skybox",        0.30f);
-    texture_upload_batch_begin();
-    init_skybox();
-    init_textures();
-    texture_upload_batch_flush(device_, allocator_, graphics_queue_);
+    texture_upload_batch_begin(); tm("texture_upload_batch_begin");
+    init_skybox(); tm("init_skybox");
+    init_textures(); tm("init_textures");
+    texture_upload_batch_flush(device_, allocator_, graphics_queue_); tm("texture_upload_batch_flush");
     if (physics_) physics_->finish_async();     // the terrain's collision shape, built during the texture loading
     mem_mark("textures");
     present_loader_frame("Loading settings",      0.40f);
-    load_settings();
+    load_settings(); tm("load_settings");
     apply_vendor_upscaler_defaults();
     // load_settings reads rt_.render_scale from disk, but init_swapchain
     // already ran with the default scale of 1.0 — render_extent_ is wrong
@@ -216,10 +224,10 @@ void VulkanEngine::init() {
     // above. The recreated sampler is what write_scene_descriptors_once
     // below captures — without this the FSR2 path runs with bias 0.
     update_texture_sampler_for_fsr2();
-    init_descriptors();
-    init_ground_fx();            // (scene set bindings 60, 61 - written here, with the layout; the deferred set's 30 when that set is made: ground_fx.cpp)
+    init_descriptors(); tm("init_descriptors");
+    init_ground_fx(); tm("init_ground_fx");            // (scene set bindings 60, 61 - written here, with the layout; the deferred set's 30 when that set is made: ground_fx.cpp)
     present_loader_frame("Building ray tracing",  0.50f);
-    init_rt();
+    init_rt(); tm("init_rt");
     {
         VkImageView alb[kTextureCount]{}, nrm[kTextureCount]{};
         for (int i = 0; i < kTextureCount; ++i) {
@@ -256,48 +264,48 @@ void VulkanEngine::init() {
     }
     mem_mark("rt + descriptors");
     present_loader_frame("Compiling pipelines",   0.70f);
-    init_pipeline();
-    init_voxel();
-    init_doors();
-    init_sun_horizon();          // before the deferred / fog sets that bind it
-    init_cloud_shadow_map();     // likewise (scene set binding 32, deferred 23)
-    init_deferred_lighting();
-    init_terrain_pipelines();
+    init_pipeline(); tm("init_pipeline");
+    init_voxel(); tm("init_voxel");
+    init_doors(); tm("init_doors");
+    init_sun_horizon(); tm("init_sun_horizon");          // before the deferred / fog sets that bind it
+    init_cloud_shadow_map(); tm("init_cloud_shadow_map");     // likewise (scene set binding 32, deferred 23)
+    init_deferred_lighting(); tm("init_deferred_lighting");
+    init_terrain_pipelines(); tm("init_terrain_pipelines");
     mem_mark("main pipelines");
     vkpipe::hold_queued_builds(true);    // (the large background builds start by priority once all are asked for: below)
-    init_terrain_raymarch_pipeline();
+    init_terrain_raymarch_pipeline(); tm("init_terrain_raymarch_pipeline");
     mem_mark("terrain rm (started)");
-    init_terrain_patches();      // before the low-resolution targets: their size depends on it
-    init_terrain_bake();
-    init_regions();              // (scene set bindings 49, 50: valid before any terrain shader runs)
+    init_terrain_patches(); tm("init_terrain_patches");      // before the low-resolution targets: their size depends on it
+    init_terrain_bake(); tm("init_terrain_bake");
+    init_regions(); tm("init_regions");              // (scene set bindings 49, 50: valid before any terrain shader runs)
     mem_mark("bake + regions");
-    init_terrain_water_pipeline();
+    init_terrain_water_pipeline(); tm("init_terrain_water_pipeline");
     vkpipe::hold_queued_builds(false);
-    init_terrain_raymarch_compose_pipeline();
-    init_terrain_raymarch_lowres();
-    init_shadow_lr();
+    init_terrain_raymarch_compose_pipeline(); tm("init_terrain_raymarch_compose_pipeline");
+    init_terrain_raymarch_lowres(); tm("init_terrain_raymarch_lowres");
+    init_shadow_lr(); tm("init_shadow_lr");
     // SVGF GI denoiser storage image (Session 1 — see docs/svgf_plan.md).
     // cube.frag writes raw irradiance to it via imageStore. No
     // consumer in session 1 — just allocates + binds.
-    init_svgf_targets();
+    init_svgf_targets(); tm("init_svgf_targets");
     // VRS attachment is sized in LR-tile units, so it must come after
     // init_terrain_raymarch_lowres() has set tr_->lr_extent.
-    init_vrs_attachment();
-    init_sun_shadow_pipeline();
-    init_grass_pipeline();
-    init_scatter_pipeline();
+    init_vrs_attachment(); tm("init_vrs_attachment");
+    init_sun_shadow_pipeline(); tm("init_sun_shadow_pipeline");
+    init_grass_pipeline(); tm("init_grass_pipeline");
+    init_scatter_pipeline(); tm("init_scatter_pipeline");
     present_loader_frame("Baking shadows",        0.85f);
     // Heightmap raw-heights texture (binding 8) for the procedural
     // raymarched terrain shader. Uploaded once, after descriptors and
     // init_world have populated terrain_data_. Cheap (~16 MB at 2048²
     // R32F).
-    init_terrain_height_texture();
-    init_terrain_height_full_texture();
+    init_terrain_height_texture(); tm("init_terrain_height_texture");
+    init_terrain_height_full_texture(); tm("init_terrain_height_full_texture");
     // Heightmap shadow texture must be baked AFTER descriptors and the
     // texture itself can be created; depends on terrain_data_ which
     // init_world fills. Done here so the descriptor write at the end
     // of rebuild_terrain_shadow_texture lands on the live scene set.
-    rebuild_terrain_shadow_texture(/*defer_bake=*/true);
+    rebuild_terrain_shadow_texture(/*defer_bake=*/true); tm("rebuild_terrain_shadow_texture");
     // Async worker thread bakes the heightmap shadow off the main
     // thread. Started after the initial full bake so the texture is
     // valid before grass renders.
@@ -306,42 +314,42 @@ void VulkanEngine::init() {
     // Sun shadow map (binding 7). Created after descriptors so the
     // one-shot binding-7 write at the end of init_sun_shadow_resources
     // lands on the live scene set.
-    init_sun_shadow_resources();
+    init_sun_shadow_resources(); tm("init_sun_shadow_resources");
     present_loader_frame("Initialising UI",       0.95f);
     // Order: TAA owns linear_sampler_ + history images that compose samples;
     // bloom must run before compose so binding 3's bloom_->mip_views[0] is
     // live when compose's descriptor set is written.
-    init_taa();
-    init_taau();
-    init_bloom();
-    init_compose();
+    init_taa(); tm("init_taa");
+    init_taau(); tm("init_taau");
+    init_bloom(); tm("init_bloom");
+    init_compose(); tm("init_compose");
     // SVGF moments + 3-pass a-trous pipelines (4a-deep). Must run
     // AFTER init_taa() (reuses linear_sampler_ + taa_->vert_module) and
     // AFTER init_svgf_targets() (binds the moments + atrous storage
     // image views). Toggled per-frame via rt_.svgf_enabled; pipelines
     // stand up regardless so the toggle is a per-frame branch.
-    init_svgf_passes();
+    init_svgf_passes(); tm("init_svgf_passes");
     // Must run AFTER init_taa() — needs linear_sampler_ for the binding-18
     // descriptor write that lets cube.frag sample the half-res shadow.
-    init_shadow_lr_pipeline();
+    init_shadow_lr_pipeline(); tm("init_shadow_lr_pipeline");
     // Must run AFTER init_taa() — grass raymarch reuses taa_->vert_module
     // as its fullscreen-triangle vertex shader.
-    init_grass_raymarch_pipeline();
+    init_grass_raymarch_pipeline(); tm("init_grass_raymarch_pipeline");
     mem_mark("shadows + post");
-    init_wm_cache();              // (after init_taa: the same full-screen triangle)
-    init_grass_trail();           // (the same triangle; scene bindings 41, 42)
-    init_wind_fluid();            // (scene binding 45)
-    init_water_sim();             // (scene bindings 51..53)
-    init_water_solver();          // (scene binding 54)
-    init_water_grid();            // (scene binding 62: the sea's projected grid)
+    init_wm_cache(); tm("init_wm_cache");              // (after init_taa: the same full-screen triangle)
+    init_grass_trail(); tm("init_grass_trail");           // (the same triangle; scene bindings 41, 42)
+    init_wind_fluid(); tm("init_wind_fluid");            // (scene binding 45)
+    init_water_sim(); tm("init_water_sim");             // (scene bindings 51..53)
+    init_water_solver(); tm("init_water_solver");          // (scene binding 54)
+    init_water_grid(); tm("init_water_grid");            // (scene binding 62: the sea's projected grid)
     mem_mark("water");
-    init_viewmodel();
-    init_spacejet();
-    init_fx();
-    init_flags();
-    init_vegetation_pipelines();
-    init_clutter_shadow();
-    init_imgui();
+    init_viewmodel(); tm("init_viewmodel");
+    init_spacejet(); tm("init_spacejet");
+    init_fx(); tm("init_fx");
+    init_flags(); tm("init_flags");
+    init_vegetation_pipelines(); tm("init_vegetation_pipelines");
+    init_clutter_shadow(); tm("init_clutter_shadow");
+    init_imgui(); tm("init_imgui");
     mem_mark("veg + ui (init done)");
     // (The terrain shaders go on compiling in the background; the game starts on the lite build:
     // finish_terrain_raymarch_pipeline(0) in the frame takes them over when they are ready.)

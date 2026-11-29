@@ -485,6 +485,14 @@ void VulkanEngine::init_jeep() {
 }
 
 VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const std::string& json, const glm::vec3* paint) {
+    auto jtm_ = [t_prev = std::chrono::steady_clock::now()](int line) mutable {
+        static const bool li = std::getenv("VIBE_LOG_INIT") != nullptr;
+        const auto now = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(now - t_prev).count();
+        t_prev = now;
+        if (li && ms > 8.0) log::infof("[jeep-step] up to line %d: %.0f ms", line, ms);
+    };
+#define JTM() jtm_(__LINE__)
     JeepState* jp = new JeepState();
     JeepState& J = *jp;
     J.dir = dir;
@@ -517,7 +525,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             J.boxes.push_back({ glm::vec3(c[0], c[1], c[2]), glm::vec3(h[0], h[1], h[2]) });
             at = e2;
         }
-    }
+    } JTM();
     if (J.boxes.empty()) J.boxes.push_back({ glm::vec3(0.0f, 0.75f, 0.0f), glm::vec3(0.8f, 0.35f, 1.8f) });
 
     // THE BODY IN PIECES (2026-11-27; car_damage.h "pieces", docs/ARCHITECTURE.md "Cars: damage"). The
@@ -547,7 +555,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             shape.boot_y = pts.empty() ? -1.0f : car_damage::boot_top(shape, pts.data(), pts.size());
             if (shape.boot == 1 && !(shape.boot_y > 0.0f && shape.boot_y < shape.seat.y - 0.15f)) shape.boot = 2;      // (no low deck: its back is a tailgate)
         }
-    }
+    } JTM();
     auto piece_of = [&](const glm::vec3& c) -> int {
         const int p = car_damage::piece_of(shape, c);
         if ((p == car_damage::kDoorL || p == car_damage::kDoorR) && !has_doors) return 0;
@@ -613,7 +621,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             after += g.mesh.idx.size() / 3;
         }
         log::infof("[jeep] %s: body cut along %zu planes for the pieces (%zu -> %zu triangles)", dir.c_str(), planes.size(), before, after);
-    }
+    } JTM();
     // (car damage keeps the body's vertices of each kind, once: car_damage.cpp bends them)
     std::shared_ptr<CarDamageState::Model> dmodel;
     bool dmodel_new = false;
@@ -626,7 +634,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             const std::string leaf = dir.substr(dir.find_last_of("/\\") + 1);
             dmodel->toughness = leaf == "truck" ? 2.0f : leaf == "jeep" ? 1.4f : (leaf == "pickup" || leaf == "suv" || leaf == "van") ? 1.2f : 1.0f;
         }
-    }
+    } JTM();
     auto add_groups = [&](std::vector<game::MeshGroup> groups, int copies, int part, bool keep) -> size_t {
         if (part >= 0)
             for (auto& g : groups) {
@@ -713,7 +721,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
         log::warnf("[jeep] %s/*.mesh missing - no such car", dir.c_str()); jeep_draw_.resize(J.draw_first);
         if (dmodel_new && cdmg_) cdmg_->models.erase(dir);
         delete jp; return nullptr;
-    }
+    } JTM();
     J.loaded = true;
     J.lights_on = std::getenv("VIBE_TEST_JEEP_LIGHTS") != nullptr;
     J.hip = J.seat + glm::vec3(0.0f, -0.52f, 0.0f);
@@ -721,19 +729,19 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
     if (auto v = json_nums(js, "legs"); !v.empty()) J.legs = glm::clamp(v[0], 0.0f, 1.0f);
     if (auto p = json_nums(js, "pedal_gas"), f = json_nums(js, "floor_y"), r = json_nums(js, "foot_rest"); p.size() >= 3 && !f.empty() && r.size() >= 2) {
         J.pedal = glm::vec3(p[0], p[1], p[2]); J.floor_y = f[0]; J.foot_rest = glm::vec2(r[0], r[1]); J.has_feet = true;
-    }
+    } JTM();
     if (auto v = json_nums(js, "seat_back_deg"); !v.empty()) J.back_deg = glm::clamp(v[0], 0.0f, 40.0f);
     if (const npc::CarEntryKind* ek = npc::car_entry_kind(dir.substr(dir.find_last_of("/\\") + 1).c_str())) {      // (getting in and out: car_entry.cpp)
         J.entry_variant = ek->variant; J.entry_handle_up = ek->handle_up; J.entry_t_in = ek->t_in;
         J.lean_rad = glm::radians(ek->lean_deg); J.lean_out = ek->lean_out;
         if (ek->door_deg > 0.0f) J.door_open_rad = glm::radians(ek->door_deg);
-    }
+    } JTM();
     if (J.n_steer) {
         float r = 0.0f;
         for (size_t i = J.n_body + 4 * J.n_wheel; i < J.local.size(); ++i)
             r = std::max({ r, std::abs(J.local[i].first.x), std::abs(J.local[i].second.x) });
         if (r > 0.08f) J.rim_r = r - 0.015f;
-    }
+    } JTM();
     // the doors, then the other pieces (car_damage::Piece order), each with its bounds
     for (int p = car_damage::kDoorL; p < car_damage::kPieces; ++p) {
         if ((p <= car_damage::kDoorR && !has_doors) || (p >= car_damage::kBumperF && !has_pieces)) continue;
@@ -746,7 +754,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
         // (a door's hinge: down its front edge - forward is -z - a little inside its outer skin)
         if (n && p <= car_damage::kDoorR) J.door_hinge[p - 1] = glm::vec3(p == car_damage::kDoorL ? lo.x + 0.06f : hi.x - 0.06f, 0.0f, lo.z + 0.02f);
         if (n && dmodel_new) { dmodel->pieces.has[p] = true; dmodel->pieces.c[p] = 0.5f * (lo + hi); dmodel->pieces.h[p] = 0.5f * (hi - lo); }
-    }
+    } JTM();
     // CAPS (2026-11-27): the skin is one sheet, so where a piece came off there was a hole into the
     // dark inside of the body. Behind each piece that can come off stands a dark panel - a beam
     // behind a bumper, a plate under the bonnet, an inner panel behind a door - drawn only once
@@ -790,7 +798,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
         jeep_owned_.push_back(made[0]);
         jeep_draw_.push_back(made[0]); J.local.push_back({ a, b }); J.kind.push_back(0); J.painted.push_back(0);
         J.n_cap[p] = 1;
-    }
+    } JTM();
     // the windows' parts (after the caps), each with its bounds and the piece that holds it
     for (int w = 0; w < car_damage::kWindows; ++w) {
         if (win_groups[size_t(w)].mesh.idx.empty()) continue;
@@ -801,12 +809,12 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
         for (size_t i = first; i < J.local.size(); ++i) { lo = glm::min(lo, J.local[i].first); hi = glm::max(hi, J.local[i].second); }
         J.win_lo[w] = lo; J.win_hi[w] = hi; J.win_host[w] = win_host[w];
         if (dmodel_new) { dmodel->pieces.whas[w] = true; dmodel->pieces.wc[w] = 0.5f * (lo + hi); dmodel->pieces.wh[w] = 0.5f * (hi - lo); }
-    }
+    } JTM();
     log::infof("[jeep] %s windows (parts): front %zu, rear %zu (on %d), doors %zu %zu, rear sides %zu %zu", dir.c_str(), J.n_win[0], J.n_win[1], J.win_host[1], J.n_win[2], J.n_win[3], J.n_win[4], J.n_win[5]);
     if (dmodel_new) {
         for (int i = 0; i < 4; ++i) dmodel->pieces.wheel[i] = J.wheel_pos[i];
         dmodel->pieces.wheel_r = J.wheel_radius;
-    }
+    } JTM();
     for (int i = 0; i < 4; ++i) J.tune.wheel_pos[i] = J.wheel_pos[i];
     J.tune.wheel_radius = J.wheel_radius; J.tune.wheel_width = J.wheel_width;
     J.tune.boxes = J.boxes;

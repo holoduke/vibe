@@ -1,6 +1,10 @@
 ﻿#include "game/level.h"
 
 #include <cstdio>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <system_error>
 #include <string>
 #include <glm/vec2.hpp>
 #include <glm/common.hpp>
@@ -900,8 +904,90 @@ float stone_bridge_deck_height(glm::vec3 a, glm::vec3 b, float width, float x, f
     return glm::mix(a.y, b.y, t) + 0.5f * std::sin(kPi * t) + 0.32f * r * r * (3.0f - 2.0f * r) * (1.0f - t);
 }
 
+// THE MODELS' BINARY COPIES (2026-11-29). A .mesh file is text - eight numbers a line, three lines
+// a triangle - and reading one with fscanf takes about a second per 300,000 triangles: the
+// service station, the ten cars and the pavilion were 2.5 s of every start, and the airfield
+// (34 MB of text) a long hitch when it streamed in. The first time a model is read its groups
+// are written as they are in memory to cache/mesh/<hash of the path>.vmc, with the text
+// file's size and time of writing; after that the copy is read (one fread per array) as long
+// as both still match. A model that is made again (the Blender scripts) is read from its text
+// once more. VIBE_NO_MESH_CACHE=1: always the text.
+namespace {
+constexpr uint32_t kVmcMagic = 0x31434D56u;       // "VMC1"
+struct VmcKey { uint64_t size = 0; int64_t time = 0; };
+bool vmc_key(const char* path, VmcKey& k) {
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(path, ec);
+    if (ec) return false;
+    const auto tm = std::filesystem::last_write_time(path, ec);
+    if (ec) return false;
+    k.size = uint64_t(sz); k.time = int64_t(tm.time_since_epoch().count());
+    return true;
+}
+std::string vmc_path(const char* path) {
+    uint64_t h = 1469598103934665603ull;
+    for (const char* c = path; *c; ++c) { h ^= uint64_t(uint8_t(*c == '\\' ? '/' : *c)); h *= 1099511628211ull; }
+    char name[64];
+    std::snprintf(name, sizeof(name), "cache/mesh/%016llx.vmc", static_cast<unsigned long long>(h));
+    return name;
+}
+bool vmc_read(const char* path, const VmcKey& k, std::vector<MeshGroup>& out) {
+    FILE* fp = std::fopen(vmc_path(path).c_str(), "rb");
+    if (!fp) return false;
+    bool ok = false;
+    uint32_t magic = 0, groups = 0; VmcKey fk;
+    if (std::fread(&magic, 4, 1, fp) == 1 && magic == kVmcMagic && std::fread(&fk, sizeof(fk), 1, fp) == 1 &&
+        fk.size == k.size && fk.time == k.time && std::fread(&groups, 4, 1, fp) == 1 && groups < 100000u) {
+        ok = true;
+        out.reserve(groups);
+        for (uint32_t g = 0; g < groups && ok; ++g) {
+            uint32_t nl = 0, nv = 0, ni = 0;
+            MeshGroup mg;
+            ok = std::fread(&nl, 4, 1, fp) == 1 && nl < 256u;
+            if (ok) { mg.name.resize(nl); ok = nl == 0 || std::fread(mg.name.data(), 1, nl, fp) == nl; }
+            ok = ok && std::fread(&nv, 4, 1, fp) == 1 && std::fread(&ni, 4, 1, fp) == 1 && nv < (1u << 28) && ni < (1u << 28);
+            if (ok) {
+                mg.mesh.verts.resize(nv); mg.mesh.idx.resize(ni);
+                ok = (nv == 0 || std::fread(mg.mesh.verts.data(), sizeof(LevelVertex), nv, fp) == nv) &&
+                     (ni == 0 || std::fread(mg.mesh.idx.data(), sizeof(uint32_t), ni, fp) == ni) &&
+                     std::fread(&mg.mesh.bmin, sizeof(glm::vec3), 1, fp) == 1 && std::fread(&mg.mesh.bmax, sizeof(glm::vec3), 1, fp) == 1;
+            }
+            if (ok) out.push_back(std::move(mg));
+        }
+    }
+    std::fclose(fp);
+    if (!ok) out.clear();
+    return ok;
+}
+void vmc_write(const char* path, const VmcKey& k, const std::vector<MeshGroup>& groups) {
+    std::error_code ec;
+    std::filesystem::create_directories("cache/mesh", ec);
+    const std::string dst = vmc_path(path), tmp = dst + ".tmp";
+    FILE* fp = std::fopen(tmp.c_str(), "wb");
+    if (!fp) return;
+    const uint32_t n = uint32_t(groups.size());
+    bool ok = std::fwrite(&kVmcMagic, 4, 1, fp) == 1 && std::fwrite(&k, sizeof(k), 1, fp) == 1 && std::fwrite(&n, 4, 1, fp) == 1;
+    for (const MeshGroup& mg : groups) {
+        const uint32_t nl = uint32_t(mg.name.size()), nv = uint32_t(mg.mesh.verts.size()), ni = uint32_t(mg.mesh.idx.size());
+        ok = ok && std::fwrite(&nl, 4, 1, fp) == 1 && (nl == 0 || std::fwrite(mg.name.data(), 1, nl, fp) == nl) &&
+             std::fwrite(&nv, 4, 1, fp) == 1 && std::fwrite(&ni, 4, 1, fp) == 1 &&
+             (nv == 0 || std::fwrite(mg.mesh.verts.data(), sizeof(LevelVertex), nv, fp) == nv) &&
+             (ni == 0 || std::fwrite(mg.mesh.idx.data(), sizeof(uint32_t), ni, fp) == ni) &&
+             std::fwrite(&mg.mesh.bmin, sizeof(glm::vec3), 1, fp) == 1 && std::fwrite(&mg.mesh.bmax, sizeof(glm::vec3), 1, fp) == 1;
+    }
+    std::fclose(fp);
+    // (written whole under another name, then renamed: a game closed mid-write leaves no half copy)
+    if (ok) { std::filesystem::remove(dst, ec); std::filesystem::rename(tmp, dst, ec); }
+    else std::filesystem::remove(tmp, ec);
+}
+} // namespace
+
 std::vector<MeshGroup> load_mesh_groups(const char* path) {
     std::vector<MeshGroup> out;
+    static const bool no_cache = std::getenv("VIBE_NO_MESH_CACHE") != nullptr;
+    VmcKey key;
+    const bool keyed = !no_cache && vmc_key(path, key);
+    if (keyed && vmc_read(path, key, out)) return out;
     FILE* fp = std::fopen(path, "r");
     if (!fp) return out;
     char name[32];
@@ -926,6 +1012,7 @@ std::vector<MeshGroup> load_mesh_groups(const char* path) {
         if (!m.idx.empty()) out.push_back(std::move(g));
     }
     std::fclose(fp);
+    if (keyed && !out.empty()) vmc_write(path, key, out);
     return out;
 }
 

@@ -344,6 +344,7 @@ private:
     // packed into the normal alpha for the POM marcher.
     void load_terrain_pbr_overrides();
     void load_foliage_textures();
+    void      leaf_prep_start();
     void destroy_textures();
     // Recreate texture_sampler_ with the FSR2 mip-bias if applicable.
     // Idempotent — bias resolves to 0 when fsr2 is off or render scale

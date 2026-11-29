@@ -19,6 +19,7 @@
 #include <cstring>
 #include <fstream>
 #include <future>
+#include "engine/jobs.h"
 #include <limits>
 #include <utility>
 #include <vector>
@@ -189,6 +190,15 @@ void VulkanEngine::start_world_texture_decodes() {
 }
 
 void VulkanEngine::init_textures() {
+    leaf_prep_start();       // (the leaf atlas + the tree impostors, on a worker: taken in load_foliage_textures)
+    auto wtm_ = [t_prev = std::chrono::steady_clock::now()](int line) mutable {
+        static const bool li = std::getenv("VIBE_LOG_INIT") != nullptr;
+        const auto now = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(now - t_prev).count();
+        t_prev = now;
+        if (li && ms > 30.0) log::infof("[tex-step] up to line %d: %.0f ms", line, ms);
+    };
+#define TTM() wtm_(__LINE__)
     {
         VkSamplerCreateInfo si{};
         si.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -205,7 +215,7 @@ void VulkanEngine::init_textures() {
         si.maxLod = VK_LOD_CLAMP_NONE;
         vk_check(vkCreateSampler(device_, &si, nullptr, &texture_sampler_),
                  "texture sampler");
-    }
+    } TTM();
 
     auto resolve_path = [](const std::string& tail) -> std::string {
         const std::string roots[] = {
@@ -350,9 +360,9 @@ void VulkanEngine::init_textures() {
                 }
             }
         }
-    }
+    } TTM();
     // Slots 7-11: procedurally-baked seamless terrain materials.
-    bake_terrain_materials();
+    bake_terrain_materials(); TTM();
 
     // SPOM displacement maps — bound to cube.frag as sampler2D u_height[5].
     // Order MUST match cube.frag's height_idx_for_albedo() switch:
@@ -387,7 +397,7 @@ void VulkanEngine::init_textures() {
                 spom_height_textures_[i] = s;
             }
         }
-    }
+    } TTM();
 
     // Stylized-grass texture set (assets/stylized_grass/...). Used as the
     // ground beneath where grass blades grow -- replaces the procedurally
@@ -487,7 +497,7 @@ void VulkanEngine::init_textures() {
         } else {
             log::warnf("[texture] stylized-grass albedo missing on every probe path");
         }
-    }
+    } TTM();
     TextureSlot sg_nrm = probe_grass(
         "stylized-grass1_normal-ogl.png", VK_FORMAT_R8G8B8A8_UNORM);
     TextureSlot sg_h   = probe_grass(
@@ -505,11 +515,11 @@ void VulkanEngine::init_textures() {
     if (sg_alb.image) {
         kill_slot(albedo_textures_[kTexGrass]);
         albedo_textures_[kTexGrass] = sg_alb;
-    }
+    } TTM();
     if (sg_nrm.image) {
         kill_slot(normal_textures_[kTexGrass]);
         normal_textures_[kTexGrass] = sg_nrm;
-    }
+    } TTM();
     // SPOM slot 4 is the stylized-grass height. Always populated; cube.frag's
     // height_idx_for_albedo() returns 4 for albedo idx kTexGrass, and the
     // .tese reads it through u_height[4] for vertex displacement.
@@ -562,7 +572,7 @@ void VulkanEngine::init_textures() {
     if (rr_h.image) {
         kill_slot(spom_height_textures_[5]);
         spom_height_textures_[5] = rr_h;
-    }
+    } TTM();
     // Rocky-rugged goes into the GRASS-BAND NON-MASK FALLBACK slot
     // (kTexProcGrass / slot 12). cube.frag's grass splat lerps:
     //   grass_mask = 1  -> kTexGrass slot 8  (stylized green grass)
@@ -573,14 +583,14 @@ void VulkanEngine::init_textures() {
     if (rr_alb.image) {
         kill_slot(albedo_textures_[kTexProcGrass]);
         albedo_textures_[kTexProcGrass] = rr_alb;
-    }
+    } TTM();
     if (rr_nrm.image) {
         kill_slot(normal_textures_[kTexProcGrass]);
         normal_textures_[kTexProcGrass] = rr_nrm;
-    }
+    } TTM();
 
-    load_terrain_pbr_overrides();
-    load_foliage_textures();
+    load_terrain_pbr_overrides(); TTM();
+    load_foliage_textures(); TTM();
 }
 
 // ----------------------------------------------------------------------
@@ -668,6 +678,98 @@ void VulkanEngine::rebake_veg_shade() {
 }
 
 // normal map (height in alpha) is derived from the luminance.
+namespace {
+std::string foliage_path(const std::string& tail) {
+    for (const std::string& p : { "assets/foliage/" + tail, "../assets/foliage/" + tail, "../../assets/foliage/" + tail }) {
+        std::ifstream f(p);
+        if (f.good()) return p;
+    }
+    return std::string();
+}
+// The leaf atlas as it is uploaded, and the tree impostors baked from it (see load_foliage_textures).
+struct LeafPrep { std::vector<unsigned char> wide; int w = 0, h = 0; VegImpostorAtlas ia; double bake_ms = 0.0; };
+std::future<LeafPrep> g_leaf_prep;
+template <class Arch> LeafPrep leaf_prep_make(const Arch* arch) {
+    LeafPrep r;
+    int w = 0, h = 0, c = 0;
+    const std::string p = foliage_path("leaf_atlas.png");
+    unsigned char* px0 = p.empty() ? nullptr : ::stbi_load(p.c_str(), &w, &h, &c, 4);
+    if (px0) {
+        // TWO SHEETS SIDE BY SIDE (2026-11-29): the first (cells 0..3: oak, spruce, birch,
+        // pine) and leaf_atlas2.png (4..7: maple, larch, willow, larch; tools/foliage/
+        // make_leaf_atlas2.py) - without the second its half is the first again.
+        r.wide.resize(size_t(w) * 2 * size_t(h) * 4);
+        {
+            int w2 = 0, h2 = 0, c2 = 0;
+            unsigned char* p2 = nullptr;
+            if (const std::string q = foliage_path("leaf_atlas2.png"); !q.empty()) p2 = ::stbi_load(q.c_str(), &w2, &h2, &c2, 4);
+            const bool ok2 = p2 && w2 == w && h2 == h;
+            for (int y = 0; y < h; ++y) {
+                std::memcpy(&r.wide[size_t(y) * size_t(w) * 8], px0 + size_t(y) * size_t(w) * 4, size_t(w) * 4);
+                std::memcpy(&r.wide[size_t(y) * size_t(w) * 8 + size_t(w) * 4], (ok2 ? p2 : px0) + size_t(y) * size_t(w) * 4, size_t(w) * 4);
+            }
+            if (p2) ::stbi_image_free(p2);
+        }
+        ::stbi_image_free(px0);
+        unsigned char* px = r.wide.data();
+        w *= 2;
+        // The colour of the leaves is carried out into the empty texels round them (24 texels, a
+        // pass each). The picture's empty parts are grey; filtering and the smaller mips
+        // mixed that grey into every leaf's edge, and a crown against the sky had a dark
+        // grey fringe (the owner's "gray borders"). The coverage (alpha) is not touched.
+        // (A pass reads only texels filled by the passes before it and writes only empty ones:
+        //  its rows are done side by side on the workers.)
+        {
+            const size_t n = size_t(w) * size_t(h);
+            std::vector<unsigned char> filled(n), next_f(n);
+            for (size_t i = 0; i < n; ++i) filled[i] = px[i * 4 + 3] >= 96 ? 1 : 0;
+            const int cw = w / 4, ch = h / 2;
+            for (int pass = 0; pass < 24; ++pass) {
+                next_f = filled;
+                jobs::parallel_for(h, 64, [&](int y_begin, int y_end) {
+                    for (int y = y_begin; y < y_end; ++y) {
+                        const int y0 = y / ch * ch;
+                        for (int x = 0; x < w; ++x) {
+                            const size_t i = size_t(y) * size_t(w) + size_t(x);
+                            if (filled[i]) continue;
+                            int cr = 0, cg = 0, cb = 0, cn = 0;
+                            // (within the leaf's own quarter of the atlas: no colour from the next species)
+                            const int x0 = x / cw * cw;
+                            for (int k = 0; k < 4; ++k) {
+                                const int xx = x + (k == 0) - (k == 1), yy = y + (k == 2) - (k == 3);
+                                if (xx < x0 || yy < y0 || xx >= x0 + cw || yy >= y0 + ch) continue;
+                                const size_t j = size_t(yy) * size_t(w) + size_t(xx);
+                                if (!filled[j]) continue;
+                                cr += px[j * 4]; cg += px[j * 4 + 1]; cb += px[j * 4 + 2]; ++cn;
+                            }
+                            if (!cn) continue;
+                            // (a little darker with every texel out: what lies between the leaves is their own colour in shade)
+                            px[i * 4] = static_cast<unsigned char>(cr * 94 / (cn * 100)); px[i * 4 + 1] = static_cast<unsigned char>(cg * 95 / (cn * 100)); px[i * 4 + 2] = static_cast<unsigned char>(cb * 94 / (cn * 100));
+                            next_f[i] = 1;
+                        }
+                    }
+                });
+                filled.swap(next_f);
+            }
+        }
+        r.w = w; r.h = h;
+    }
+    if (arch && !arch->empty()) {
+        const auto t0 = std::chrono::steady_clock::now();
+        r.ia = bake_veg_impostors(*arch, r.wide.empty() ? nullptr : r.wide.data(), r.w, r.h);
+        r.bake_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    }
+    return r;
+}
+} // namespace
+
+// Starts the leaf atlas and the tree impostors on a worker (init_textures calls it first; the
+// vegetation's archetypes are made by then and not touched until load_foliage_textures takes it).
+void VulkanEngine::leaf_prep_start() {
+    const auto* arch = &veg_arch_;
+    g_leaf_prep = std::async(std::launch::async, [arch]() { return leaf_prep_make(arch); });
+}
+
 void VulkanEngine::load_foliage_textures() {
     auto resolve = [](const std::string& tail) -> std::string {
         for (const std::string& p : { "assets/foliage/" + tail, "../assets/foliage/" + tail,
@@ -689,7 +791,7 @@ void VulkanEngine::load_foliage_textures() {
     // serial start-up); the uploads below take them in order.
     struct Pre { unsigned char* px = nullptr; int w = 0, h = 0, c = 0; };
     std::vector<std::pair<std::string, std::future<Pre>>> pre;
-    for (const char* tail : { "leaf_atlas.png", "timber.png", "../church/grave_stone.png", "../church/stained_glass.png",
+    for (const char* tail : { "timber.png", "../church/grave_stone.png", "../church/stained_glass.png",
                               "plant_atlas.png", "../character/soldier_atlas.jpg", "../rocks/rocks_bake.png" }) {
         std::string p = resolve(tail);
         if (p.empty()) continue;
@@ -701,67 +803,19 @@ void VulkanEngine::load_foliage_textures() {
             if (e.first == path && e.second.valid()) { Pre r = e.second.get(); *w = r.w; *h = r.h; *c = r.c; return r.px; }
         return ::stbi_load(path, w, h, c, req);
     };
-    std::vector<unsigned char> leaf_copy; int leaf_w = 0, leaf_h = 0;
+    int leaf_w = 0, leaf_h = 0; (void)leaf_w; (void)leaf_h;
     int loaded = 0;
-    if (std::string p = resolve("leaf_atlas.png"); !p.empty()) {
-
-        int w = 0, h = 0, c = 0;
-        if (unsigned char* px0 = stbi_load(p.c_str(), &w, &h, &c, 4)) {
-            // TWO SHEETS SIDE BY SIDE (2026-11-29): the first (cells 0..3: oak, spruce, birch,
-            // pine) and leaf_atlas2.png (4..7: maple, larch, willow, larch; tools/foliage/
-            // make_leaf_atlas2.py) - without the second its half is the first again.
-            std::vector<unsigned char> wide(size_t(w) * 2 * size_t(h) * 4);
-            {
-                int w2 = 0, h2 = 0, c2 = 0;
-                unsigned char* p2 = nullptr;
-                if (const std::string q = resolve("leaf_atlas2.png"); !q.empty()) p2 = ::stbi_load(q.c_str(), &w2, &h2, &c2, 4);
-                const bool ok2 = p2 && w2 == w && h2 == h;
-                for (int y = 0; y < h; ++y) {
-                    std::memcpy(&wide[size_t(y) * size_t(w) * 8], px0 + size_t(y) * size_t(w) * 4, size_t(w) * 4);
-                    std::memcpy(&wide[size_t(y) * size_t(w) * 8 + size_t(w) * 4], (ok2 ? p2 : px0) + size_t(y) * size_t(w) * 4, size_t(w) * 4);
-                }
-                if (p2) ::stbi_image_free(p2);
-            }
-            stbi_image_free(px0);
-            unsigned char* px = wide.data();
-            w *= 2;
-            // The leaves' colour is carried out into the empty texels round them (24 texels, a
-            // pass each). The picture's empty parts are grey; filtering and the smaller mips
-            // mixed that grey into every leaf's edge, and a crown against the sky had a dark
-            // grey fringe (the owner's "gray borders"). The coverage (alpha) is not touched.
-            {
-                const size_t n = size_t(w) * size_t(h);
-                std::vector<unsigned char> filled(n), next_f(n);
-                for (size_t i = 0; i < n; ++i) filled[i] = px[i * 4 + 3] >= 96 ? 1 : 0;
-                for (int pass = 0; pass < 24; ++pass) {
-                    next_f = filled;
-                    for (int y = 0; y < h; ++y)
-                        for (int x = 0; x < w; ++x) {
-                            const size_t i = size_t(y) * size_t(w) + size_t(x);
-                            if (filled[i]) continue;
-                            int r = 0, g = 0, b = 0, c2 = 0;
-                            // (within the leaf's own quarter of the atlas: no colour from the next species)
-                            const int x0 = x / (w / 4) * (w / 4), y0 = y / (h / 2) * (h / 2);
-                            for (int k = 0; k < 4; ++k) {
-                                const int xx = x + (k == 0) - (k == 1), yy = y + (k == 2) - (k == 3);
-                                if (xx < x0 || yy < y0 || xx >= x0 + w / 4 || yy >= y0 + h / 2) continue;
-                                const size_t j = size_t(yy) * size_t(w) + size_t(xx);
-                                if (!filled[j]) continue;
-                                r += px[j * 4]; g += px[j * 4 + 1]; b += px[j * 4 + 2]; ++c2;
-                            }
-                            if (!c2) continue;
-                            // (a little darker with every texel out: what lies between the leaves is their own colour in shade)
-                            px[i * 4] = static_cast<unsigned char>(r * 94 / (c2 * 100)); px[i * 4 + 1] = static_cast<unsigned char>(g * 95 / (c2 * 100)); px[i * 4 + 2] = static_cast<unsigned char>(b * 94 / (c2 * 100));
-                            next_f[i] = 1;
-                        }
-                    filled.swap(next_f);
-                }
-            }
-            put(albedo_textures_[kTexLeaf], px, w, h, VK_FORMAT_R8G8B8A8_SRGB, "foliage/leaf_atlas");
-
-            leaf_copy.assign(px, px + size_t(w) * h * 4); leaf_w = w; leaf_h = h;     // (for the tree impostors below)
-            ++loaded;
-        }
+    // The leaf atlas (two sheets side by side, the leaves' colour carried out into the empty
+    // texels) and the tree impostors baked from it were 2 s of this function, one after the
+    // other on this thread. They are made on a worker from the start of init_textures
+    // (leaf_prep_start) and only taken here.
+    LeafPrep lp;
+    if (g_leaf_prep.valid()) lp = g_leaf_prep.get();
+    else lp = leaf_prep_make(&veg_arch_);
+    if (!lp.wide.empty()) {
+        put(albedo_textures_[kTexLeaf], lp.wide.data(), lp.w, lp.h, VK_FORMAT_R8G8B8A8_SRGB, "foliage/leaf_atlas");
+        leaf_w = lp.w; leaf_h = lp.h;
+        ++loaded;
     }
     for (int which = 0; which < 3; ++which) {
         const int slot = which == 0 ? kTexTimber : which == 1 ? kTexGrave : kTexGlass;
@@ -805,14 +859,17 @@ void VulkanEngine::load_foliage_textures() {
                             { "../../gasstation/tex/cladding", 2.4f }, { "../../gasstation/tex/pavers", 2.6f }, { "../../gasstation/tex/subway", 1.4f },
                             { "../../airfield/tex/plaster", 1.2f }, { "../../airfield/tex/ceiling", 3.0f }, { "../../airfield/tex/leather", 2.6f },
                             { "../../airfield/tex/metal", 1.0f }, { "../../airfield/tex/laminate", 1.0f } };
-        for (int k = 0; k < 19; ++k) {
-            const int slot = k < 5 ? kTexOffice + k : k < 7 ? kTexJeep + (k - 5) : k == 7 ? kTexScreens : k < 14 ? kTexStation + (k - 8) : kTexInterior + (k - 14);
-            const std::string p = resolve(std::string("../office/tex/") + ot[k].file + ".png");
-            if (p.empty()) continue;
+        // (Each was read, and its normal map made, one after the other: 1.6 s. Now six at a time
+        //  on the workers; the uploads stay in order on this thread.)
+        struct OTex { unsigned char* px = nullptr; int w = 0, h = 0; std::vector<unsigned char> nrm; };
+        auto make = [&ot](int k) -> OTex {
+            OTex r;
+            const std::string p = foliage_path(std::string("../office/tex/") + ot[k].file + ".png");
+            if (p.empty()) return r;
             int w = 0, h = 0, c = 0;
             unsigned char* px = ::stbi_load(p.c_str(), &w, &h, &c, 4);
-            if (!px) continue;
-            put(albedo_textures_[slot], px, w, h, VK_FORMAT_R8G8B8A8_SRGB, "office/albedo");
+            if (!px) return r;
+            r.px = px; r.w = w; r.h = h;
             std::vector<float> lum(size_t(w) * size_t(h));
             for (size_t i = 0; i < lum.size(); ++i)
                 lum[i] = (0.30f * float(px[i * 4]) + 0.59f * float(px[i * 4 + 1]) + 0.11f * float(px[i * 4 + 2])) / 255.0f;
@@ -820,14 +877,14 @@ void VulkanEngine::load_foliage_textures() {
             // is read from it. Where the picture's light and dark is not its relief - light
             // mortar between dark bricks, black and white tiles - the derived one is wrong
             // (tools/gasstation/make_maps.py writes these).
-            if (const std::string ph = resolve(std::string("../office/tex/") + ot[k].file + "_h.png"); !ph.empty()) {
+            if (const std::string ph = foliage_path(std::string("../office/tex/") + ot[k].file + "_h.png"); !ph.empty()) {
                 int hw = 0, hh = 0, hc = 0;
                 if (unsigned char* hx = ::stbi_load(ph.c_str(), &hw, &hh, &hc, 1)) {
                     if (hw == w && hh == h) for (size_t i = 0; i < lum.size(); ++i) lum[i] = float(hx[i]) / 255.0f;
                     ::stbi_image_free(hx);
                 }
             }
-            std::vector<unsigned char> nrm(lum.size() * 4);
+            r.nrm.resize(lum.size() * 4);
             auto Hh = [&](int x, int y) { return lum[size_t((y + h) % h) * size_t(w) + size_t((x + w) % w)]; };
             const float st = ot[k].strength;
             // The height in the alpha, for the screen-space displacement (ssdm_height.frag): the
@@ -848,15 +905,27 @@ void VulkanEngine::load_foliage_textures() {
                     // (over two texels: the generator's finest grain is noise, not relief)
                     const float dx = (Hh(x + 2, y) - Hh(x - 2, y)) * st, dy = (Hh(x, y + 2) - Hh(x, y - 2)) * st;
                     const float il = 1.0f / std::sqrt(dx * dx + dy * dy + 1.0f);
-                    unsigned char* o = &nrm[(size_t(y) * size_t(w) + size_t(x)) * 4];
+                    unsigned char* o = &r.nrm[(size_t(y) * size_t(w) + size_t(x)) * 4];
                     o[0] = static_cast<unsigned char>(std::clamp((-dx * il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
                     o[1] = static_cast<unsigned char>(std::clamp((dy * il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
                     o[2] = static_cast<unsigned char>(std::clamp((il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
                     o[3] = static_cast<unsigned char>(std::clamp((Hh(x, y) - h_lo) * h_sc * 255.0f, 0.0f, 255.0f));
                 }
-            put(normal_textures_[slot], nrm.data(), w, h, VK_FORMAT_R8G8B8A8_UNORM, "office/normal");
-            stbi_image_free(px);
-            ++loaded;
+            return r;
+        };
+        const int kWave = 6;
+        for (int k0 = 0; k0 < 19; k0 += kWave) {
+            std::vector<std::future<OTex>> wave;
+            for (int k = k0; k < 19 && k < k0 + kWave; ++k) wave.push_back(std::async(std::launch::async, make, k));
+            for (int k = k0; k < 19 && k < k0 + kWave; ++k) {
+                OTex r = wave[size_t(k - k0)].get();
+                if (!r.px) continue;
+                const int slot = k < 5 ? kTexOffice + k : k < 7 ? kTexJeep + (k - 5) : k == 7 ? kTexScreens : k < 14 ? kTexStation + (k - 8) : kTexInterior + (k - 14);
+                put(albedo_textures_[slot], r.px, r.w, r.h, VK_FORMAT_R8G8B8A8_SRGB, "office/albedo");
+                put(normal_textures_[slot], r.nrm.data(), r.w, r.h, VK_FORMAT_R8G8B8A8_UNORM, "office/normal");
+                ::stbi_image_free(r.px);
+                ++loaded;
+            }
         }
     }
     // The launch site's own materials: colour from <name>.png, the normal map from the height
@@ -965,13 +1034,11 @@ void VulkanEngine::load_foliage_textures() {
     // atlases take the normal-map slots of the leaf and the small-plant atlas, which nothing
     // else reads (cube.frag / veg_depth.frag: IMP_COLOR, IMP_NORMAL).
     if (!veg_arch_.empty()) {
-        const auto t0 = std::chrono::steady_clock::now();
-        const VegImpostorAtlas ia = bake_veg_impostors(veg_arch_, leaf_copy.empty() ? nullptr : leaf_copy.data(), leaf_w, leaf_h);
+        const VegImpostorAtlas& ia = lp.ia;
         if (ia.rows > 0) {
             put(normal_textures_[kTexLeaf], ia.color.data(), ia.w, ia.h, VK_FORMAT_R8G8B8A8_SRGB, "tree impostors (colour)");
             put(normal_textures_[kTexPlant], ia.normal.data(), ia.w, ia.h, VK_FORMAT_R8G8B8A8_UNORM, "tree impostors (normal)");
-            log::infof("[veg] tree impostors: %d archetypes x 64 views baked in %.0f ms (%d x %d)", ia.rows,
-                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), ia.w, ia.h);
+            log::infof("[veg] tree impostors: %d archetypes x 64 views baked in %.0f ms on a worker (%d x %d)", ia.rows, lp.bake_ms, ia.w, ia.h);
             if (const char* dump = std::getenv("VIBE_DUMP_IMPOSTORS")) {       // (test hook: the colour atlas as a raw RGBA file)
                 if (FILE* fp = std::fopen(dump, "wb")) { std::fwrite(ia.color.data(), 1, ia.color.size(), fp); std::fclose(fp); }
             }

@@ -29,6 +29,15 @@
 namespace vibe {
 
 void VulkanEngine::init_world() {
+    // VIBE_LOG_INIT=1: how long each top-level block of this function took ("[world-step] line ...", over 30 ms).
+    auto wtm_ = [t_prev = std::chrono::steady_clock::now()](int line) mutable {
+        static const bool li = std::getenv("VIBE_LOG_INIT") != nullptr;
+        const auto now = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(now - t_prev).count();
+        t_prev = now;
+        if (li && ms > 30.0) log::infof("[world-step] up to line %d: %.0f ms", line, ms);
+    };
+#define WTM() wtm_(__LINE__)
     // load_settings() runs AFTER init_world, but world generation (road
     // levelling, vegetation / rock / scatter placement) depends on the
     // water level and terrain bands. Peek those keys from the cfg now -
@@ -48,7 +57,7 @@ void VulkanEngine::init_world() {
             else if (k == "terrain_h_rock_snow_start") rt_.terrain_h_rock_snow_start = v;
             else if (k == "terrain_heightmap_scale") rt_.terrain_heightmap_scale = int(v);
         }
-    }
+    } WTM();
     cube_mesh_ = create_cube_mesh(device_, allocator_, graphics_queue_, graphics_queue_family_);
     cylinder_mesh_ = create_cylinder_mesh(device_, allocator_,
                                           graphics_queue_, graphics_queue_family_);
@@ -95,8 +104,8 @@ void VulkanEngine::init_world() {
         // approach instead.
         hp.plateau_extent = glm::vec2(11.5f, 11.5f);
         hp.plateau_height = 22.0f;
-        init_sites();                    // (sites.cpp: needs the water level, and must be known before any ground height is asked for)
-        highway::build(rt_.water_level);           // (engine/highway.h: the coast road; the ground's height includes its shelf from here on)
+        init_sites(); WTM();                    // (sites.cpp: needs the water level, and must be known before any ground height is asked for)
+        highway::build(rt_.water_level); WTM();           // (engine/highway.h: the coast road; the ground's height includes its shelf from here on)
         { const glm::vec4 tb = highway::tightest_bend(); log::infof("highway: tightest bend: radius %.0f m at (%.1f, %.1f, %.1f)", double(tb.w), double(tb.x), double(tb.y), double(tb.z)); }
         log::infof("highway: the course is %.0f m round", double(highway::course_length()));
         if (const highway::Junction& jn = highway::junction(); jn.on)
@@ -108,7 +117,7 @@ void VulkanEngine::init_world() {
         for (float m : { 0.0f, 1500.0f, 3000.0f, 4500.0f, 6000.0f, 7500.0f, 9000.0f, 10500.0f, 12000.0f }) {
             glm::vec3 hp; glm::vec2 hd;
             if (highway::point_along(m, hp, hd)) log::infof("highway: %+.0f m along: (%.1f, %.1f, %.1f) heading (%.2f, %.2f)", double(m), double(hp.x), double(hp.y), double(hp.z), double(hd.x), double(hd.y));
-        }
+        } WTM();
         hp.water_level    = rt_.water_level;
         hp.plateau_blend  = 20.0f;
         hp.frequency      = 0.0014f;
@@ -234,7 +243,7 @@ void VulkanEngine::init_world() {
                                fdim, fcell, hm.dim, hm.cell);
                 }
             }
-        }
+        } WTM();
         // A saved sculpt holds whole heights: where the river now runs it would put the old
         // ground back. Cut the river into what was loaded (it leaves alone what is already
         // at or under its bed and banks).
@@ -248,7 +257,7 @@ void VulkanEngine::init_world() {
                     float& h = hm.heights[size_t(z) * DW + x];
                     h = world_river_cut(h, hm.origin_x + float(x) * hm.cell, hm.origin_z + float(z) * hm.cell, rt_.water_level);
                 }
-        }
+        } WTM();
         // The stream (engine/water_course.h): laid out over the ground as it now is (a saved
         // sculpt included - laid out over the bare formula it floated metres above sculpted
         // ground), then its channel cut into these heights AND into the baseline by the same
@@ -365,7 +374,7 @@ void VulkanEngine::init_world() {
                 }
                 log::infof("[stream banks] grid: %d footprint-edge cells in the water, %d seam cells", edge_bad, seam);
             }
-        }
+        } WTM();
         // The airfield's terrace inside the home tile (engine/airfield.h): the shader makes it
         // from the formula (wm_airfield) and adds (ground - baseline) from the bake, so it is cut
         // into both, by the same rule - as a road's shelf below. (Before the shelf: the formula
@@ -385,7 +394,7 @@ void VulkanEngine::init_world() {
                     if (base_ok) terrain_baseline_heights_[k] = airfield::ground(terrain_baseline_heights_[k], wx, wz);
                 }
             log::infof("[airfield] its terrace cut into %zu cells of the home tile", cut);
-        }
+        } WTM();
         // A road's shelf inside the home tile (the castle lane: engine/highway.h). The tile's
         // ground is these baked heights, so the shelf is cut into them - and into the BASELINE
         // by the same rule: the shader makes the shelf itself from the road's field
@@ -418,7 +427,7 @@ void VulkanEngine::init_world() {
                     }
             }
             if (cut) log::infof("[road] a road's shelf cut into %zu cells of the home tile", cut);
-        }
+        } WTM();
         // Castle-courtyard visual sink. The physics path already clamps
         // its own copy (see init_physics' kCastleSink), but the VISUAL
         // heights kept sculpt residue — with the CLOD terrain sampling
@@ -441,7 +450,7 @@ void VulkanEngine::init_world() {
                     hv = (std::min)(hv, kSinkH);
                 }
             }
-        }
+        } WTM();
         // Castle road: levelled spline from the gate into the valley.
         // Carved into the SOURCE heights here so raster, BLAS, Jolt, the
         // shadow/aux bakes and grass all agree with the shader paving.
@@ -449,7 +458,7 @@ void VulkanEngine::init_world() {
         // (42.7, 118.8), its door faces -x)
         const glm::vec2 chapel_door(35.2f, 118.8f);
         castle_road_ = make_castle_road(hm, rt_.water_level, hp.plateau_height + 0.05f, &chapel_door);
-        carve_heights(castle_road_, hm);
+        carve_heights(castle_road_, hm); WTM();
         castle_road_.paved_bb_min = castle_road_.bb_min; castle_road_.paved_bb_max = castle_road_.bb_max;
         castle_road_.with_highways = true;        // (from here on: what is scattered keeps off the castle lane too)
         for (int li = 0; li < highway::line_count(); ++li)
@@ -486,7 +495,7 @@ void VulkanEngine::init_world() {
                 }
             }
             log::infof("[lane] the car park's terrace at %.2f m (%.0f..%.0f, %.0f..%.0f); the lane ends at (%.1f, %.1f)", pad, kCastlePark[0], kCastlePark[2], kCastlePark[1], kCastlePark[3], le.x, le.z);
-        }
+        } WTM();
         log::infof("[road] %zu centreline points carved", castle_road_.pts.size());
         // VIBE_SCAN_CUTS=1: look for walls in the GROUND (not meshes): every 2 m over the home tile
         // (the baked grid) and every 4 m out to 3 km beyond it (the formula), a step between two
@@ -522,7 +531,7 @@ void VulkanEngine::init_world() {
                 log::infof("[cuts] (%.0f, %.0f): step %.1f m, %d samples; stream %s (dist %.0f), river edge %.0f m", double(b.x), double(b.z), double(b.dh), b.n,
                            A.on ? "near" : "-", double(A.dist), double(world_river_distance(b.x, b.z)));
             }
-        }
+        } WTM();
         // VIBE_DUMP_MAP=<file.ppm>[,x0,z0,x1,z1[,metres per pixel]]: a plan of the land as it is
         // now - heights shaded, 10 m contours, water, the highways' lines (red), the castle road
         // (yellow) - for laying out what is built on it. Default: from the castle to the river's mouth.
@@ -587,7 +596,7 @@ void VulkanEngine::init_world() {
                 for (size_t i = 0; i < P.size(); i += 100)
                     log::infof("[map]   %4zu: (%.1f, %.1f, %.1f) ground %.1f", i, P[i].x, P[i].y, P[i].z, world_ground_height_natural(P[i].x, P[i].z, rt_.water_level, 9));
             }
-        }
+        } WTM();
         if (std::getenv("VIBE_AIRFIELD_SEARCH"))          // (where the airfield could go: vk_engine/airfield.cpp)
             airfield_site_search([&](float x, float z) { return (std::abs(x) < 1020.0f && std::abs(z) < 1020.0f) ? hm.sample_world(x, z) : world_ground_height(x, z, rt_.water_level, 9); }, rt_.water_level);
         // Chapel site: a level pad cut into the SOURCE heights (so the drawn
@@ -619,7 +628,7 @@ void VulkanEngine::init_world() {
             church_pos_ = glm::vec3(c.x, pad, c.y);
             log::infof("[church] pad at (%.1f, %.2f, %.1f), road %.1f m away", c.x, pad, c.y,
                        castle_road_.empty() ? -1.0f : castle_road_.distance(c.x, c.y));
-        }
+        } WTM();
         // Cache for collision + Phase 4 sculpt access.
         terrain_data_.dim = hm.dim;
         terrain_data_.cell = hm.cell;
@@ -672,7 +681,7 @@ void VulkanEngine::init_world() {
                 }
             }
             terrain_max_grid_ready_ = true;
-        }
+        } WTM();
         // Skip the rasterised terrain (BLAS source mesh + CLOD patch)
         // when the procedural raymarch is the active terrain. Caveat:
         // toggling raymarch OFF at runtime lazy-builds via
@@ -688,7 +697,7 @@ void VulkanEngine::init_world() {
         } else {
             log::info("[terrain] raymarch enabled — deferring mesh/CLOD "
                       "build (will lazy-build if raymarch is toggled off)");
-        }
+        } WTM();
         // Lift every level brush by plateau_height so the castle's y=0
         // baseline lands on the plateau surface. Cheaper than rewriting
         // level.cpp — the brush AABBs / world matrices update through the
@@ -708,14 +717,14 @@ void VulkanEngine::init_world() {
             for (auto& v : m.verts) v.p.y += hp.plateau_height;
             m.bmin.y += hp.plateau_height;
             m.bmax.y += hp.plateau_height;
-        }
+        } WTM();
         // The castle's own lamp posts (gate and keep door).
         for (size_t i = 0; i < world_.lamp_spots.size(); ++i) {
             const auto& ls = world_.lamp_spots[i];
             const glm::vec3 base = ls.base + glm::vec3(0.0f, hp.plateau_height, 0.0f);
             lamp_lights_.push_back(game::append_lamp_post(world_, base, ls.arm, 0xCA571Eu + uint32_t(i) * 197u));
             log::infof("[lamp] castle post at (%.1f, %.1f, %.1f)", base.x, base.y, base.z);
-        }
+        } WTM();
         // Outpost towers on prominent spots in the foothills toward the
         // mountains (world-space meshes, appended after the castle lift).
         {
@@ -751,9 +760,9 @@ void VulkanEngine::init_world() {
                 outposts_.push_back(cd.p);
                 log::infof("[outpost] tower style %d at (%.0f, %.1f, %.0f)", st, cd.p.x, cd.p.y, cd.p.z);
             }
-        }
+        } WTM();
         church_placed_ = game::append_church(world_, church_pos_);
-        place_launch_site();             // the rocket's pad, tower and control house (rocket.cpp)
+        place_launch_site(); WTM();             // the rocket's pad, tower and control house (rocket.cpp)
         // The stone bridge over the river: from the end of the castle road (which was led up to
         // it, road.cpp) straight across to the far bank, where the ground comes back up to the
         // road's height. Laid out from where the player stood and looked when asking for it.
@@ -785,7 +794,7 @@ void VulkanEngine::init_world() {
             }
             log::infof("[bridge] stone bridge (%.1f, %.1f, %.1f) -> (%.1f, %.1f, %.1f)", bridge_a_.x, bridge_a_.y, bridge_a_.z,
                        bridge_b_.x, bridge_b_.y, bridge_b_.z);
-        }
+        } WTM();
         if (!church_placed_) log::warnf("[church] assets/church/church.mesh missing - no chapel");
         // Lamp posts along the castle road: one about every 50 m, on a
         // random side, arm over the verge toward the paving.
@@ -810,23 +819,23 @@ void VulkanEngine::init_world() {
                                                               0xC0FFEEu + uint32_t(i) * 131u));
                 log::infof("[lamp] post at (%.1f, %.1f, %.1f)", x, y, z);
             }
-        }
+        } WTM();
         if (church_placed_) {
             const int n = game::append_graveyard(world_, church_pos_, [&](float x, float z) { return hm.sample_world(x, z); });
             log::infof("[church] %d gravestones", n);
-        }
+        } WTM();
         // One lantern by the chapel door, its arm over the path.
         if (church_placed_) {
             const float x = church_pos_.x - 6.4f, z = church_pos_.z + 3.2f;
             lamp_lights_.push_back(game::append_lamp_post(world_, glm::vec3(x, hm.sample_world(x, z), z), glm::vec3(0.0f, 0.0f, -1.0f), 0xC4A9E1u));
-        }
+        } WTM();
         // Procedural trees, bushes, rock formations: GPU-instanced with LOD
 
         // over the whole map (vegetation.cpp). Adds trunk / rock colliders.
-        place_aa_vehicles(hm);           // before vegetation (keep-out)
-        init_aa_meshes();
-        init_rocket_meshes();
-        init_jeep();                     // (jeep.cpp)
+        place_aa_vehicles(hm); WTM();           // before vegetation (keep-out)
+        init_aa_meshes(); WTM();
+        init_rocket_meshes(); WTM();
+        init_jeep(); WTM();                     // (jeep.cpp)
         {
             auto t0 = std::chrono::steady_clock::now();
             init_vegetation_data(hm);
@@ -836,7 +845,7 @@ void VulkanEngine::init_world() {
             log::infof("[init] vegetation %.0f ms, castle meshes %.0f ms",
                        std::chrono::duration<double, std::milli>(t1 - t0).count(),
                        std::chrono::duration<double, std::milli>(t2 - t1).count());
-        }
+        } WTM();
         // Where a game starts that has no saved place (vibe_settings.cfg restores the player's
         // own after this): at the service station, by the mart's north end, looking south
         // along the building - where the user stood on 2026-11-25 when asking for this.
@@ -850,13 +859,13 @@ void VulkanEngine::init_world() {
         // color pass and sun-shadow pass. Static brushes don't move
         // after this; rebuilding (translate*scale) ~190 × 3 passes per
         // frame was ~25 µs/frame and a perfect cache target. (Perf P3.)
-        static_brush_models_.resize(world_.brushes.size());
+        static_brush_models_.resize(world_.brushes.size()); WTM();
         for (size_t i = 0; i < world_.brushes.size(); ++i) {
             const auto& b = world_.brushes[i];
             static_brush_models_[i] =
                 glm::translate(glm::mat4(1.0f), b.center) *
                 glm::scale    (glm::mat4(1.0f), b.size);
-        }
+        } WTM();
 
         // Grass: scatter blades on the heightmap. Acceptance band +
         // slope test mean only the grass-coloured layer of the
@@ -902,13 +911,13 @@ void VulkanEngine::init_world() {
         } else {
             log::info("[grass] raymarch grass enabled — deferring placement "
                       "build (will lazy-build if raymarch grass is toggled off)");
-        }
+        } WTM();
 
         // Ground clutter (AAA Phase 3): rocks + pebbles scattered by
         // splat rules. Rendered regardless of which grass path is on.
         terrain_hp_ = hp;
-        build_scatter_from(hm);          // veg_zones.cpp (also used when grass is repainted)
-    }
+        build_scatter_from(hm); WTM();          // veg_zones.cpp (also used when grass is repainted)
+    } WTM();
 
     physics_ = std::make_unique<PhysicsWorld>();
     // Batch-add the level brushes — Jolt's AddBodiesPrepare/Finalize takes
@@ -916,10 +925,10 @@ void VulkanEngine::init_world() {
     // For 150+ static brushes (the castle) this is the difference between
     // ~30 ms and ~3 ms at level load.
     std::vector<PhysicsWorld::StaticBox> sboxes;
-    sboxes.reserve(world_.brushes.size());
+    sboxes.reserve(world_.brushes.size()); WTM();
     for (const auto& b : world_.brushes) {
         sboxes.push_back({b.center, b.size * 0.5f});
-    }
+    } WTM();
     // Castle mesh colliders (round towers) sit after the brush AABBs.
     const size_t veg_begin = std::min(veg_col_begin_, world_.aabbs.size());
     // (Not the stone bridge's: its parapets and piers are thousands of small columns - one
@@ -929,8 +938,8 @@ void VulkanEngine::init_world() {
         if (i >= bridge_col_begin_ && i < bridge_col_end_) continue;
         const auto& a = world_.aabbs[i];
         sboxes.push_back({(a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f});
-    }
-    physics_->add_static_boxes(sboxes.data(), sboxes.size());
+    } WTM();
+    physics_->add_static_boxes(sboxes.data(), sboxes.size()); WTM();
     // Vegetation trunks + rocks: merged per-cell compound bodies.
     {
         std::vector<PhysicsWorld::StaticBox> vb;
@@ -944,7 +953,7 @@ void VulkanEngine::init_world() {
             vb.push_back({(a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f});
         }
         physics_->add_static_box_compounds(vb.data(), vb.size());
-    }
+    } WTM();
     // Heightfield collision for terrain. Player + crates collide cleanly
     // against the bumpy ground. Jolt requires the sample-count side to be
     // divisible by some block_size in [2, 8]; with dim=2048 (sample_count
@@ -1004,7 +1013,7 @@ void VulkanEngine::init_world() {
             std::move(jolt_heights), physics_samples - 1,
             glm::vec2(terrain_data_.origin_x, terrain_data_.origin_z),
             terrain_data_.cell);
-    }
+    } WTM();
 
     log::infof("Jolt: %d static bodies; dynamic boxes will spawn over time "
                "(max %d, every %.2fs)",
