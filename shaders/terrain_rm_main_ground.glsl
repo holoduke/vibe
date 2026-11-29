@@ -174,11 +174,13 @@
         //  shader marches only when its displacement pass is off - GND_SSDM, below)
         // (... except right round the eye, where that pass is turned down - ssdm_ground.frag: moved
         //  pixels smear there - and the march takes the relief over: gnd_near_share)
-        if (GND_SSDM) pom_D *= gnd_near_share(t);
+        // (there at the displacement's own depth for the paving, 6.5 cm from joint to top - at the
+        //  old 3.5 the stones at one's feet read as flat)
+        if (GND_SSDM) pom_D = 0.065 * gnd_near_share(t) * smoothstep(0.3, 0.9, rm_road.x);
         if (pom_D > 0.002) {
             vec3 Vt = vec3(dot(-rd, rT), dot(-rd, rB), dot(-rd, nor));
             Vt.z = max(Vt.z, 0.22);
-            int   steps = int(mix(24.0, 8.0, Vt.z));
+            int   steps = int(mix(24.0, 12.0, Vt.z));
             float layer = 1.0 / float(steps);
             vec2  dtex  = (Vt.xy / Vt.z) * pom_D * layer;
             vec2  uvc   = rm_road_uv;
