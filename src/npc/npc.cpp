@@ -1967,7 +1967,7 @@ struct World::Impl {
         for (Agent& a : agents) if (a.kind == Kind::Person) step_person(a, kStep);
         // (and once more when everybody has moved: somebody who got up from a seat, or out of a
         //  car, stands where a walker was passing - the walker steps clear)
-        for (Agent& a : agents) if (a.kind == Kind::Person && !a.hidden && a.gone <= 0.0f && a.pose == Pose::Walk) keep_apart(a);
+        for (Agent& a : agents) if (a.kind == Kind::Person && !a.hidden && a.gone <= 0.0f && a.pose == Pose::Walk && !(a.role == Commuter && (a.cm_state == 6 || a.cm_state == 7))) keep_apart(a);      // (not those inside a bus: they would be put out of its outline)
         ++steps;
     }
 };
