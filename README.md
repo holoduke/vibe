@@ -11,8 +11,13 @@ Important: This engine was written by AI for humans. No code was (and never will
 
 ![Vibe game engine: soldiers running beside a jeep on the lane along the river (Vulkan, C++)](docs/screenshots/lane_soldiers_jeep.jpg)
 
+![A river valley from the air: the road along the river, a stream falling into it over two waterfalls, snow mountains behind](docs/screenshots/valley_waterfalls.jpg)
+
 | | |
 |---|---|
+| ![A waterfall in the hills, foam spreading over the pool below it](docs/screenshots/waterfall.jpg) | ![The river's mouth: surf on the beach, the bridge, the launch tower and the service station behind](docs/screenshots/river_mouth_surf.jpg) |
+| ![The river in its gorge from above, sand banks and stones, the road on the cliff](docs/screenshots/river_gorge.jpg) | ![The airfield in its valley between snow mountains, the runway and the hangars](docs/screenshots/airfield_mountains.jpg) |
+| ![The service station: pumps, parked cars and the diner](docs/screenshots/station_diner.jpg) | ![Inside a hangar: aircraft on their stands, the snow mountain outside](docs/screenshots/hangar.jpg) |
 | ![The castle on its lake, seen over the forest, snow mountains behind](docs/screenshots/castle_lake_forest.jpg) | ![The castle gate and its cobbled road](docs/screenshots/castle_gate.jpg) |
 | ![The home valley from above: river, roads and snow ridges](docs/screenshots/valley_from_above.jpg) | ![The coast highway under the mountains, a car on it](docs/screenshots/highway_mountains.jpg) |
 | ![A lamp on the cobbled path at night](docs/screenshots/lamp_path_night.jpg) | ![The chapel lit at night](docs/screenshots/chapel_night.jpg) |
