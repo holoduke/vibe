@@ -14,6 +14,10 @@ YY, XX = np.mgrid[0:N, 0:N].astype(np.float32)
 XX = (XX + 0.5) / N; YY = (YY + 0.5) / N            # x right, y DOWN (0 = the tip's end)
 
 
+MOTTLE = rng.random((N // 4, N // 4)).astype(np.float32).repeat(4, axis=0).repeat(4, axis=1)
+MOTTLE = (MOTTLE + np.roll(MOTTLE, 2, 0) + np.roll(MOTTLE, 2, 1) + np.roll(MOTTLE, (2, 2), (0, 1))) * 0.25
+
+
 def blank():
     return np.zeros((N, N, 4), np.float32), np.full((N, N), -1.0, np.float32)
 
@@ -51,49 +55,49 @@ def leaf(img, depth, bx, by, ang, L, W, kind, tone, z):
         inside = r < lobes * (W / L) * 2.2
         vein = (np.abs(np.sin(2.5 * th)) < 0.035 * 0.3 / np.maximum(r, 0.03)) & (np.abs(th) < 2.4)
         side = np.clip(cb * 4.0, -1.0, 1.0)
-    g = tone * (0.86 + 0.14 * side)                     # one half a little lighter: the blade is folded
-    base = (np.float32(0.30) * g, np.float32(0.50) * g, np.float32(0.12) * g) if kind == 'maple' else (np.float32(0.36) * g, np.float32(0.52) * g, np.float32(0.17) * g)
-    rgb = [np.where(vein, c * 1.35 + 0.04, c) for c in base]
+    g = tone * (0.80 + 0.20 * side) * (0.86 + 0.28 * MOTTLE)   # one half a little lighter (the blade is folded), a fine mottle
+    base = (np.float32(0.070) * g, np.float32(0.215) * g, np.float32(0.016) * g) if kind == 'maple' else (np.float32(0.105) * g, np.float32(0.26) * g, np.float32(0.035) * g)
+    rgb = [np.where(vein, c * 1.7 + 0.03, c) for c in base]
     put(img, depth, inside, rgb, z)
 
 
 def twig(img, depth, pts, w0, w1):
     for k in range(len(pts) - 1):
         w = w0 + (w1 - w0) * k / max(len(pts) - 2, 1)
-        stroke(img, depth, pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], w, (0.19, 0.13, 0.08), 0.0)
+        stroke(img, depth, pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], w, (0.060, 0.036, 0.016), 0.0)
 
 
 def maple():
     img, dp = blank()
-    pts = [(0.5 + 0.03 * math.sin(k * 0.9), 1.0 - k * 0.11) for k in range(9)]
-    twig(img, dp, pts, 0.012, 0.005)
+    pts = [(0.5 + 0.015 * math.sin(k * 0.9), 0.99 - k * 0.135) for k in range(7)]
+    twig(img, dp, pts, 0.007, 0.003)
     z = 1.0
-    for k in range(1, 9):
+    for k in range(1, 7):
         for side in (-1.0, 1.0):
-            if k == 8 and side < 0: continue
+            if k == 6 and side < 0: continue
             x, y = pts[k]
-            ang = side * rng.uniform(0.75, 1.25) if k < 8 else rng.uniform(-0.2, 0.2)
-            stalk = rng.uniform(0.07, 0.11)
+            ang = side * rng.uniform(0.95, 1.30) if k < 6 else rng.uniform(-0.15, 0.15)
+            stalk = rng.uniform(0.10, 0.15) if k < 6 else 0.04
             sx, sy = x + math.sin(ang) * stalk, y - math.cos(ang) * stalk
-            stroke(img, dp, x, y, sx, sy, 0.0035, (0.30, 0.20, 0.10), 0.5)
-            leaf(img, dp, sx - math.sin(ang) * 0.02, sy + math.cos(ang) * 0.02, ang + rng.uniform(-0.3, 0.3), rng.uniform(0.20, 0.27), rng.uniform(0.085, 0.105), 'maple', rng.uniform(0.75, 1.2), z)
+            stroke(img, dp, x, y, sx, sy, 0.0028, (0.10, 0.13, 0.03), 0.5)
+            L = rng.uniform(0.30, 0.37) * (1.0 - 0.04 * k)
+            leaf(img, dp, sx - math.sin(ang) * 0.03, sy + math.cos(ang) * 0.03, ang + rng.uniform(-0.25, 0.25), L, L * 0.40, 'maple', rng.uniform(0.8, 1.2), z)
             z += 1.0
     return img
 
 
 def willow():
     img, dp = blank()
-    pts = [(0.5 + 0.05 * math.sin(k * 0.7 + 1.0), 1.0 - k * 0.075) for k in range(13)]
-    twig(img, dp, pts, 0.009, 0.003)
+    pts = [(0.5 + 0.03 * math.sin(k * 0.7 + 1.0), 0.99 - k * 0.085) for k in range(11)]
+    twig(img, dp, pts, 0.005, 0.002)
     z = 1.0
-    for k in range(1, 13):
+    for k in range(1, 11):
         for side in (-1.0, 1.0):
             x, y = pts[k]
-            # they leave the twig sideways and hang: the angle is past the horizontal
-            ang = side * rng.uniform(1.9, 2.5)
-            leaf(img, dp, x, y, ang, rng.uniform(0.20, 0.30), rng.uniform(0.016, 0.024), 'lance', rng.uniform(0.8, 1.25), z)
+            ang = side * rng.uniform(0.85, 1.35)                    # out and up from the twig, long and narrow
+            leaf(img, dp, x, y, ang, rng.uniform(0.36, 0.46) * (1.0 - 0.03 * k), rng.uniform(0.026, 0.034), 'lance', rng.uniform(0.8, 1.25), z)
             z += 1.0
-    leaf(img, dp, pts[-1][0], pts[-1][1], 0.1, 0.12, 0.014, 'lance', 1.0, z)
+    leaf(img, dp, pts[-1][0], pts[-1][1], 0.1, 0.13, 0.018, 'lance', 1.0, z)
     return img
 
 
@@ -101,23 +105,23 @@ def larch(seed):
     r = np.random.default_rng(seed)
     img, dp = blank()
     pts = [(0.5 + 0.02 * math.sin(k * 1.3 + seed), 1.0 - k * 0.09) for k in range(11)]
-    twig(img, dp, pts, 0.010, 0.004)
+    twig(img, dp, pts, 0.006, 0.0025)
     side_pts = []
     for k in range(2, 10, 2):                            # short side shoots
         x, y = pts[k]
         for s in (-1.0, 1.0):
-            L = r.uniform(0.16, 0.26) * (1.0 - 0.05 * k)
+            L = r.uniform(0.30, 0.42) * (1.0 - 0.05 * k)
             a = s * r.uniform(0.9, 1.25)
             ex, ey = x + math.sin(a) * L, y - math.cos(a) * L
-            stroke(img, dp, x, y, ex, ey, 0.005, (0.21, 0.14, 0.08), 0.1)
-            for q in range(1, 5): side_pts.append((x + (ex - x) * q / 4.0, y + (ey - y) * q / 4.0))
+            stroke(img, dp, x, y, ex, ey, 0.003, (0.065, 0.04, 0.018), 0.1)
+            for q in range(1, 7): side_pts.append((x + (ex - x) * q / 6.0, y + (ey - y) * q / 6.0))
     z = 1.0
     for (x, y) in pts[1:] + side_pts:
-        n = 16
+        n = 22
         for q in range(n):                               # a tuft: needles all round a short spur
-            a = r.uniform(0.0, 2.0 * math.pi); L = r.uniform(0.035, 0.06)
+            a = r.uniform(0.0, 2.0 * math.pi); L = r.uniform(0.045, 0.085)
             t = r.uniform(0.75, 1.2)
-            stroke(img, dp, x, y, x + math.cos(a) * L, y + math.sin(a) * L, 0.0028, (0.30 * t, 0.50 * t, 0.16 * t), z)
+            stroke(img, dp, x, y, x + math.cos(a) * L, y + math.sin(a) * L, 0.0024, (0.085 * t, 0.24 * t, 0.045 * t), z)
         z += 1.0
     return img
 
