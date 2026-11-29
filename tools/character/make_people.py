@@ -412,10 +412,15 @@ T_HELMET = put_tile("helmet", base_color_image(HELMET), "color")
 T_BROW = put_tile("brow_a", load_image(asset("eyebrows", "eyebrow001", "eyebrow001.png")), "grey", "image")
 
 
-def body_skin_part(ratio, gloved, head, masks=()):
+def body_skin_part(ratio, gloved, head, masks=(), only=None):
     """The base mesh: the body below the head (head=False) or the head (True). gloved: the hands
     are the gloves' colour (the gloves are short; the hand under them is painted)."""
     def keep(dom):
+        # (only: the bones whose skin can be seen at all in this outfit - the far levels of detail
+        #  drop the rest: a garment thinned to a tenth of its triangles no longer covers the body
+        #  under it, and skin came through the uniform in patches from a few metres off)
+        if only is not None and not any(d in only for d in dom):
+            return False
         return on_head(dom) == head
 
     def tile(mi, dom):
@@ -430,6 +435,16 @@ def body_skin_part(ratio, gloved, head, masks=()):
     p = Part(BASE, tile, region, keep, ratio)
     p.masks = set(masks)
     return p
+
+
+NECK_B = {i for i, n in enumerate(OUT_NAME) if n == "Neck"}
+FOREARM_B = {i for i, n in enumerate(OUT_NAME) if n.endswith("ForeArm")}
+SEEN_SLEEVED = HAND_BONES | NECK_B                       # a long-sleeved outfit
+SEEN_ROLLED = HAND_BONES | FOREARM_B | NECK_B           # sleeves rolled to the elbow
+SEEN_TEE = ARM_BONES | NECK_B                           # short sleeves
+def far(r, seen):
+    """`seen` for the far levels of detail (a body ratio under 1), None for the near one."""
+    return seen if r("body") < 0.99 else None
 
 
 # =====================================================================================
@@ -673,7 +688,7 @@ if ONLY != "atlas":
     bpy.context.scene.collection.objects.link(fat)
     cuff = rolled_sleeves(fat)
     outfit_files("fatigues", lambda r: [Part(fat, T_SUIT, R_CAMO, ratio=r("suit")), Part(cuff, T_SUIT, R_CAMO, ratio=r("suit")),
-                                        Part(BOOTS, T_BOOTS, R_GEAR, ratio=r("boots")), body_skin_part(r("body"), False, False, ("culturalibre_male_boots",))])
+                                        Part(BOOTS, T_BOOTS, R_GEAR, ratio=r("boots")), body_skin_part(r("body"), False, False, ("culturalibre_male_boots",), far(r, SEEN_ROLLED))])
 
     # -- a T-shirt over the camouflage trousers (the jacket off)
     tee6 = add_clothes("clothes", "male_casualsuit06", "male_casualsuit06.mhclo")
@@ -685,7 +700,7 @@ if ONLY != "atlas":
     bpy.context.scene.collection.objects.link(trousers)
     cut_faces(trousers, lambda ps, dom: min(p.z for p in ps) > HIPS.z + 0.07 or any(d in ARM_BONES for d in dom))
     outfit_files("tee", lambda r: [Part(tee6_top, T_TEE6, R_TOP, ratio=r("suit")), Part(trousers, T_SUIT, R_CAMO, ratio=r("suit")),
-                                   Part(BOOTS, T_BOOTS, R_GEAR, ratio=r("boots")), body_skin_part(r("body"), False, False, ("culturalibre_male_boots", "male_casualsuit06"))])
+                                   Part(BOOTS, T_BOOTS, R_GEAR, ratio=r("boots")), body_skin_part(r("body"), False, False, ("culturalibre_male_boots", "male_casualsuit06"), far(r, SEEN_TEE))])
 
     # -- civilian: T-shirt and jeans, shoes
     tee4 = add_clothes("clothes", "male_casualsuit04", "male_casualsuit04.mhclo")
@@ -693,18 +708,18 @@ if ONLY != "atlas":
     shoes = add_clothes("clothes", "shoes01", "shoes01.mhclo")
     T_SHOES = put_tile("shoes", base_color_image(shoes), "grey")
     outfit_files("civil", lambda r: [Part(tee4, T_TEE4, by_bones, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
-                                     body_skin_part(r("body"), False, False, ("male_casualsuit04", "shoes01"))])
+                                     body_skin_part(r("body"), False, False, ("male_casualsuit04", "shoes01"), far(r, SEEN_TEE))])
 
     # -- overalls over a T-shirt (the launch pad's crew, a mechanic)
     work = add_clothes("clothes", "male_worksuit01", "male_worksuit01.mhclo")
     T_WORK = put_tile("work", base_color_image(work), "grey")
     outfit_files("work", lambda r: [Part(work, T_WORK, lambda dom: R_BOTTOM, ratio=r("suit")), Part(BOOTS, T_BOOTS, R_GEAR, ratio=r("boots")),
-                                    body_skin_part(r("body"), False, False, ("male_worksuit01", "culturalibre_male_boots"))])
+                                    body_skin_part(r("body"), False, False, ("male_worksuit01", "culturalibre_male_boots"), far(r, SEEN_TEE))])
 
     # -- civilian: the field jacket in its own colours (any colour: the person's), shoes
     T_SUITP = put_tile("suit_plain", load_image(asset("clothes", "male_casualsuit05", "male_casualsuit05_diffuse.png")), "detail")
     outfit_files("jacket", lambda r: [Part(SUIT, T_SUITP, by_bones, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
-                                      body_skin_part(r("body"), False, False, ("male_casualsuit05", "shoes01"))])
+                                      body_skin_part(r("body"), False, False, ("male_casualsuit05", "shoes01"), far(r, SEEN_SLEEVED))])
 
 # =====================================================================================
 # 4. Where hair and beard grow: a mask in the skin's own texture space (people_head_*)
