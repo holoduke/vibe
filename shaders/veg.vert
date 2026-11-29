@@ -49,6 +49,34 @@ layout(location = 10) flat out vec4 vVegInfo;
 
 invariant gl_Position;      // the depth pre-pass and the colour pass must agree to the bit (colour pass tests EQUAL)
 
+// EVERY TREE ITS OWN GREEN (2026-11-29). A wood was one green with a slight drift: every tree a
+// little warmer or cooler than the next, nothing more. Real stands differ in three ways, and all
+// three come from the tree's own number and from where it stands:
+//   * its own brightness - a tree in full leaf beside one that is thin or in a neighbour's shade;
+//   * its kind of green - from a dark blue-green to a yellow-green; whole stands lean one way
+//     (a 180 m pattern over the land: the same species grow together), each tree a little off it;
+//   * now and then (6 in 100) one that is dry or turning: yellowed, a little brown.
+// `needles`: conifers keep to the dark, blue end and are never yellow-green.
+float veg_vn(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    #define VH(q) fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453)
+    float v = mix(mix(VH(i), VH(i + vec2(1.0, 0.0)), f.x), mix(VH(i + vec2(0.0, 1.0)), VH(i + vec2(1.0, 1.0)), f.x), f.y);
+    #undef VH
+    return v;
+}
+vec3 veg_tree_tint(float hj, vec2 at, bool needles) {
+    float h2 = fract(hj * 7.31 + 0.17), h3 = fract(hj * 13.73 + 0.61);
+    vec3 t = mix(vec3(0.85, 1.05, 0.8), vec3(1.15, 0.95, 1.1), hj);
+    t *= mix(0.74, 1.20, h2);
+    float stand = veg_vn(at / 180.0) * 0.65 + veg_vn(at / 47.0 + 9.3) * 0.35;
+    float k = clamp(stand + (h3 - 0.5) * 0.8, 0.0, 1.0);
+    t *= needles ? mix(vec3(0.82, 0.94, 1.08), vec3(1.08, 1.04, 0.86), k)
+                 : mix(vec3(0.78, 0.93, 1.10), vec3(1.24, 1.08, 0.60), k);
+    if (!needles && h3 > 0.94) t *= vec3(1.30, 1.02, 0.58);
+    return t;
+}
+
 void main() {
     uint  ve = visible[gl_InstanceIndex];
     VegInstance I = inst[ve & 0x7FFFFFFFu];
@@ -234,7 +262,9 @@ void main() {
     else if (mat == 4) { col = vec3(1.4, 1.34, 1.27); tp = vec4(7.0, 7.0, 0.22, 0.0); }
     // Per-instance hue jitter so a forest isn't one green.
     float hj = fract(I.rot_arch_phase.z * 0.6180339);
-    if ((mat >= 1 && mat <= 3) || mat == 6 || mat == 7) col *= mix(vec3(0.85, 1.05, 0.8), vec3(1.15, 0.95, 1.1), hj);
+    bool needles = mat == 1 || (mat == 7 && mod(floor(card_uvk.z), 2.0) > 0.5) || (mat0 == 5 && arch[uint(I.rot_arch_phase.y + 0.5)].w < 0.5);
+    vec3 tree_tint = veg_tree_tint(hj, I.pos_scale.xz, needles);
+    if ((mat >= 1 && mat <= 3) || mat == 6 || mat == 7) col *= tree_tint;
 
     gl_Position = pc.mvp * vec4(wp, 1.0);
     vPrevClip   = pc.prev_mvp * vec4(wp_prev, 1.0);
@@ -257,7 +287,7 @@ void main() {
     vTexParams  = tp;
     // The far card: the colour comes from its baked atlas (cube.frag); here only this tree's
     // own hue, the same one its mesh has.
-    if (mat0 == 5) { vUv = imp_uv; vColor = mix(vec3(0.85, 1.05, 0.8), vec3(1.15, 0.95, 1.1), hj); vObjectNormal = imp_info; vObjectPos = I.pos_scale.xyz; vShellBase = vec3(s, ysq, I.rot_arch_phase.x); }
+    if (mat0 == 5) { vUv = imp_uv; vColor = tree_tint; vObjectNormal = imp_info; vObjectPos = I.pos_scale.xyz; vShellBase = vec3(s, ysq, I.rot_arch_phase.x); }
     vVegInfo = vec4(fd, (ve & 0x80000000u) != 0u ? 1.0 : 0.0,
                     mat0 == 5 ? inNormal.y : rock_tag, I.rot_arch_phase.z);
     if (rock_tag < -0.5) {      // object-space surface point + the instance transform (per-pixel detail)
