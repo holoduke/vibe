@@ -42,6 +42,8 @@ struct TreeHabit {
     float asym = 0.0f;       // 0..0.5: the crown reaches further to one side
     float asym_az = 0.0f;
     float density = 1.0f;    // number of side branches and twigs (the triangle budget)
+    float bare = 0.0f;       // 0..1 dead wood: the share of low limbs that carry no leaves (and a few twigs
+                             // everywhere); 1 = a dead tree, standing bare
 };
 
 struct EzTreeOptions {

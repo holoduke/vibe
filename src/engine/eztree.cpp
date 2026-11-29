@@ -111,9 +111,16 @@ struct Gen {
 
     Rng prng{ 0x51ED270Bu };          // priorities: separate stream, the shape stays that of the seed
     float cur_prio = 0.0f;            // priority of the branch being grown
+    // DEAD WOOD (2026-11-29): a limb marked dead grows as any other, and bears nothing. The
+    // choice has its own stream, so a tree with habit.bare = 0 is the tree it was.
+    Rng  drng{ o.seed * 2654435761u + 0xDEADu };
+    bool dead = false;
+    void mark(float p) { dead = drng.u() < p * o.habit.bare || o.habit.bare >= 1.0f; }
     void record_leaf(glm::vec3 origin, glm::quat q) {
         const float size = o.leaf_size * (1.0f + rng.random(o.leaf_size_variance, -o.leaf_size_variance));
-        leaves.push_back({ origin, q, size, prng.u() });   // uniform: the leaf count is proportional to the detail
+        const float lp = prng.u();
+        if (dead) return;
+        leaves.push_back({ origin, q, size, lp });   // uniform: the leaf count is proportional to the detail
     }
     // Children appear after their parent; thin orders come in late.
     float child_prio(int level) {
@@ -340,7 +347,10 @@ struct Gen {
                         pr(base_prio, t.plo, t.phi));
             a.sag = t.sag; a.lift = t.lift; a.wander = 0.15f; a.tip = 0.3f;
             const auto ts = grow_axis(a);
+            const bool was = dead;
+            if (drng.u() < 0.25f * o.habit.bare) dead = true;
             bear_leaves(ts, 0.2f, t.leaves, t.leaf_ang, t.leaf_droop);
+            dead = was;
         }
     }
 
@@ -417,6 +427,7 @@ struct Gen {
             point_at(trunk, 0.97f, p, d, r);
             for (int j = 0; j < nt; ++j) {
                 const glm::vec3 ld = side_dir(d, a0 + 6.2832f * (float(j) + rr(-0.2f, 0.2f)) / float(nt), rr(0.40f, 0.72f));
+                mark(0.15f);
                 limb(p, ld, rt * (nt == 2 ? 0.80f : nt == 3 ? 0.70f : 0.62f) * rr(0.9f, 1.05f), 0.0f, 6,
                      0.10f + 0.20f * age, 0.30f, pr(0.0f, 0.0f, 0.04f));
             }
@@ -427,6 +438,7 @@ struct Gen {
                 point_at(trunk, glm::mix(hb / Lt, 0.88f, t), p, d, r);
                 gold += 2.39996f;
                 const float ang = glm::mix(1.30f, 0.90f, t) + rr(-0.12f, 0.12f);
+                mark(glm::mix(1.3f, 0.3f, t));          // the low, shaded limbs die first
                 limb(p, side_dir(d, gold, ang), r * rr(0.36f, 0.50f), std::min(r / std::sin(ang), 2.0f * r), 5,
                      0.15f + 0.35f * age, 0.35f, pr(0.0f, 0.0f, 0.10f));
             }
@@ -437,12 +449,15 @@ struct Gen {
                 point_at(trunk, glm::mix(hb / Lt, 0.92f, t), p, d, r);
                 gold += 2.39996f;
                 const float ang = birch ? rr(0.55f, 0.85f) : rr(0.8f, 1.1f);
+                mark(glm::mix(1.3f, 0.15f, glm::smoothstep(0.0f, 0.5f, t)));
                 limb(p, side_dir(d, gold, ang), std::max(0.006f, r * rr(0.32f, 0.45f)),
                      r > 0.035f ? std::min(r / std::sin(ang), 2.0f * r) : 0.0f, 4,
                      birch ? 0.0f : 0.15f, birch ? -0.45f : 0.30f, pr(0.0f, 0.0f, 0.50f));      // (many thin limbs: they thin out with distance)
             }
+            mark(0.0f);
             bear_twigs(trunk, 0.0f, 0.86f, 1.0f, 4, tw, 3);
         }
+        mark(0.0f);
     }
 
     // ---- Spruce (3) ----
@@ -482,6 +497,7 @@ struct Gen {
                             pr(0.0f, 0.02f, 0.85f));
                 a.sag = glm::mix(0.45f, 0.0f, t) * (0.5f + age); a.lift = glm::mix(0.55f, 0.15f, t); a.wander = 0.04f; a.tip = 0.12f;
                 const auto bs = grow_axis(a);
+                mark(glm::mix(2.2f, 0.10f, glm::smoothstep(0.0f, 0.35f, t)));     // the lowest boughs, in the tree's own shade
                 // Side shoots to the left and right of the bough, hanging a little: a flat spray.
                 const int nl = std::clamp(int(len / (0.06f * H) * dens + 0.5f), 1, 5);
                 float side = rng.u() < 0.5f ? 0.0f : kPi;
@@ -501,6 +517,7 @@ struct Gen {
                 bear_leaves(bs, 0.35f, std::min(leaves, 3), 0.5f, 0.1f);
             }
         }
+        mark(0.0f);
         bear_leaves(trunk, 0.93f, 3, 0.6f, 0.0f);           // the leader
     }
 
@@ -581,10 +598,12 @@ struct Gen {
                 const float len = Rmax * shape * rr(0.75f, 1.10f) * (1.0f + glm::dot(out, asym_v));
                 const float ang = glm::mix(1.45f, 0.75f, t) + rr(-0.12f, 0.12f);
                 const glm::vec3 ld = glm::normalize(out * std::sin(ang) + Y * std::cos(ang));
+                mark(glm::mix(1.6f, 0.15f, glm::smoothstep(0.0f, 0.5f, t)));
                 limb(p, ld, len, std::max(0.008f, r * rr(0.32f, 0.44f)), std::min(r / std::sin(ang), 2.0f * r),
                      0.30f * (1.0f - t) * (0.4f + age), pr(0.0f, 0.0f, 0.75f));
             }
         }
+        mark(0.0f);
         if (!young) {
             // The top: the stem ends in a few rising limbs - the rounded head of a grown pine.
             const float rt = trunk[trunk.size() - 2].radius;
