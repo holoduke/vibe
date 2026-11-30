@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 // FX ribbons / billboards, premultiplied-alpha output (blend ONE,
 // ONE_MINUS_SRC_ALPHA): alpha = 0 output is purely additive (glows).
 //   pc.color.x = kind: 0 smoke trail, 1 glow beam (laser / afterburner),
@@ -47,7 +48,7 @@ void main() {
         // Mirrored draw (reflection in the water): keep it only where the
         // visible surface is the water plane, dimmed like a reflection and
         // broken up a little by the ripples.
-        float zs = texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r;
+        float zs = dz_std(texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r);
         if (zs >= 0.99999) discard;
         vec2 suv = gl_FragCoord.xy * scene.viewport.zw;
         vec4 wp  = pc.prev_mvp * vec4(suv * 2.0 - 1.0, zs, 1.0);
@@ -73,8 +74,8 @@ void main() {
         // Soft where it meets the ground or anything else: fades out over the last metres
         // in front of the surface behind it (a flat strip cut the terrain along a hard line).
         {
-            float zs = texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r;
-            float d_scene = 0.05 / max(1.0 - zs, 1e-7), d_here = 0.05 / max(1.0 - gl_FragCoord.z, 1e-7);
+            float zs = dz_std(texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r);
+            float d_scene = 0.05 / max(1.0 - zs, 1e-7), d_here = 0.05 / max(1.0 - dz_std(gl_FragCoord.z), 1e-7);
             a *= smoothstep(0.0, 3.0 + 0.03 * d_here, d_scene - d_here);
         }
         vec3 sun = scene.sun_color.rgb * scene.sun_color.a;
@@ -125,8 +126,8 @@ void main() {
         float keep = 0.75 - 0.55 * smoothstep(0.25, 1.0, k) - 0.25 * y / max(top, 0.05);      // (whole at the base, in drops higher and later)
         float a = body * smoothstep(0.42, 0.62, n + keep * 0.6) * (1.0 - smoothstep(0.6, 1.0, k)) * (1.0 - smoothstep(0.7, 1.0, abs(x)));
         {
-            float zs = texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r;
-            float d_scene = 0.05 / max(1.0 - zs, 1e-7), d_here = 0.05 / max(1.0 - gl_FragCoord.z, 1e-7);
+            float zs = dz_std(texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r);
+            float d_scene = 0.05 / max(1.0 - zs, 1e-7), d_here = 0.05 / max(1.0 - dz_std(gl_FragCoord.z), 1e-7);
             a *= smoothstep(0.0, 0.35, d_scene - d_here);
         }
         vec3 V = normalize(scene.camera_pos.xyz - vWorld);
@@ -171,8 +172,8 @@ void main() {
         { float fi = smoothstep(-0.3, -0.06, vUv.y + (st - 0.5) * 0.08); a *= fi * fi; }
         a *= mix(0.9, 1.0, air);
         {
-            float zs = texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r;
-            float d_scene = 0.05 / max(1.0 - zs, 1e-7), d_here = 0.05 / max(1.0 - gl_FragCoord.z, 1e-7);
+            float zs = dz_std(texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r);
+            float d_scene = 0.05 / max(1.0 - zs, 1e-7), d_here = 0.05 / max(1.0 - dz_std(gl_FragCoord.z), 1e-7);
             a *= mix(1.0, smoothstep(0.0, 0.25, d_scene - d_here), smoothstep(0.55, 0.85, vUv.y));      // (sinking into the pool only: higher up a rock just behind the sheet showed through it)
         }
         vec3  L = normalize(scene.sun_direction.xyz);

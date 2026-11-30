@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 // GPU-driven vegetation / rock instances (vegetation.cpp). Draws come from
 // vkCmdDrawIndexedIndirect buckets (archetype x LOD) written by
 // veg_cull.comp; gl_InstanceIndex (incl. firstInstance) indexes the

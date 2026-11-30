@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_ray_query : require
+#include "depth_conv.glsl"
 
 // Per-vertex blade-mesh attributes (5-vert ribbon).
 layout(location = 0) in vec3 inPos;       // local-space (y in [0, blade_h])

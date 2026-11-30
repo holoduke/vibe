@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 // Ground clutter (AAA Phase 3): instanced lumpy-rock mesh. Same
 // instancing + shadow-sampling pattern as grass.vert; distance fade

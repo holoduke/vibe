@@ -345,7 +345,7 @@
                                         dot(rel_h, pc.model[1].xyz),
                                         dot(rel_h, pc.model[2].xyz)) * inv_sc;
                     vec4 rc = pc.mvp * vec4(hit_obj, 1.0);
-                    gl_FragDepth = max(gl_FragCoord.z, rc.z / rc.w);
+                    gl_FragDepth = dz_farther(gl_FragCoord.z, rc.z / rc.w);
                 }
             } else if (spom_mode == 3) {
                 // ---- Godot-style POM + Silhouette Clipping (full port) ----
@@ -473,7 +473,7 @@
                             ofs_in_tile.y < 0.0 || ofs_in_tile.y > 1.0) {
                             outColor     = vec4(0.0);
                             outMotion    = vec2(0.0);
-                            gl_FragDepth = 1.0;
+                            gl_FragDepth = dz_buf(1.0);
                             return;
                         }
 
@@ -512,7 +512,7 @@
                         if (surface_h < height_threshold) {
                             outColor     = vec4(0.0);
                             outMotion    = vec2(0.0);
-                            gl_FragDepth = 1.0;
+                            gl_FragDepth = dz_buf(1.0);
                             return;
                         }
 
@@ -541,7 +541,7 @@
                                              dot(rel_h3, pc.model[1].xyz),
                                              dot(rel_h3, pc.model[2].xyz)) * inv_sc3;
                         vec4 rc = pc.mvp * vec4(hit_obj3, 1.0);
-                        gl_FragDepth = max(gl_FragCoord.z, rc.z / rc.w);
+                        gl_FragDepth = dz_farther(gl_FragCoord.z, rc.z / rc.w);
 
                         // Update spom_world for the downstream RT lighting
                         // shaders so shadow / AO rays trace from the
@@ -599,7 +599,7 @@
                     // the sky color over this pixel.
                     outColor     = vec4(0.0);
                     outMotion    = vec2(0.0);
-                    gl_FragDepth = 1.0;
+                    gl_FragDepth = dz_buf(1.0);
                     return;
                 }
                 // Inner seam — fall back to the un-parallaxed wall so

@@ -561,7 +561,7 @@ void VulkanEngine::post_fx_upload(VkCommandBuffer cmd) {
         g.prev_rot_vp = P.prev_valid ? P.prev_rot_vp : rot_vp;
         P.prev_rot_vp = rot_vp;
         P.prev_valid = true;
-        g.proj = glm::vec4(pj[3][2], pj[2][2], 1.0f / float(render_extent_.width), 1.0f / float(render_extent_.height));
+        g.proj = glm::vec4(vkpipe::std_p32(pj), vkpipe::std_p22(pj), 1.0f / float(render_extent_.width), 1.0f / float(render_extent_.height));
         // Smoke from the fog volume (fx_fog.glsl): what dispatch_fog injects with this frame -
         // the next frame's FX read this frame's volume.
         const bool fog_on = rt_.particle_fog_light && rt_.fog_volumetric && P.fog_bound;

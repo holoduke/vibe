@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 // Glare sprites, step 1 (post_fx.cpp): find the light sources in the picture and append one
 // sprite for each. A source is picked by what it IS, each kind with its own threshold on
 // R + G + B against the adapted luminance L (the metered average), never by brightness alone -
@@ -44,8 +45,8 @@ const uint kMaxSprites = 1000u;
 bool g_sun = false;
 // The threshold for the source at uv (1e9: not a light source).
 float source_threshold(vec2 uv, float L) {
-    float dz = textureLod(u_depth, uv, 0.0).r;
-    vec4 wf = pfx.d.cur_rot_ivp * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    float dz = dz_std(textureLod(u_depth, uv, 0.0).r);
+    vec4 wf = pfx.d.cur_rot_ivp * vec4(uv * 2.0 - 1.0, dz_buf(1.0), 1.0);
     vec3 dir = normalize(wf.xyz / wf.w);
     float sun_c = dot(dir, pfx.d.sun_d.xyz);
     if (dz >= 0.99999) {

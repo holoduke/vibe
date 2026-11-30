@@ -183,7 +183,7 @@ VkPipeline build_graphics_pipeline(VkDevice device, const GraphicsPipelineConfig
         .pNext = nullptr, .flags = 0,
         .depthTestEnable = cfg.depth_test ? VK_TRUE : VK_FALSE,
         .depthWriteEnable = cfg.depth_write ? VK_TRUE : VK_FALSE,
-        .depthCompareOp = cfg.depth_compare,
+        .depthCompareOp = scene_depth_compare(cfg.depth_compare, cfg.own_depth),
         .depthBoundsTestEnable = VK_FALSE,
         .stencilTestEnable = VK_FALSE,
         .front = {}, .back = {},

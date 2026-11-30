@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_ray_query : require
+#include "depth_conv.glsl"
 
 // Raymarched grass — fullscreen pass that walks an SDF blade field.
 // Adapted from MonterMan / iq's "grass field with blades" shadertoy
@@ -743,9 +744,9 @@ void main() {
     float t_limit = kMaxDist;
     int   i_bias  = 0;
     {
-        float zpre = texelFetch(u_prepass_depth, ivec2(gl_FragCoord.xy), 0).r;
+        float zpre = dz_std(texelFetch(u_prepass_depth, ivec2(gl_FragCoord.xy), 0).r);
         if (zpre < 0.99999) {
-            vec4 sp = pc.model * vec4(ndc.xy, zpre, 1.0);
+            vec4 sp = pc.model * vec4(ndc.xy, dz_buf(zpre), 1.0);
             float t_surf = distance(sp.xyz / sp.w, ro);
             t_limit = min(t_limit, t_surf + 0.05);
             // Skip the empty air: when the prepass surface IS the terrain,

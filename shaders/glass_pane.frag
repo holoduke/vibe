@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 // A pane that has been shot (glass.cpp draws each damaged pane with this; a whole one: glass.frag).
 //
 // The pane carries up to 7 impacts (pc.hits: where, how far it has fallen out, a seed). Each
@@ -287,7 +288,7 @@ void main() {
 
     // ---- the glass itself ----
     vec3 extra = (T * bend.x + Bt * bend.y) * (0.035 * line + 0.012 * frost);
-    vec4 behind = glass_through(vWorld, N, V, pc.vp, uv, gl_FragCoord.z, dist, extra);
+    vec4 behind = glass_through(vWorld, N, V, pc.vp, uv, dz_std(gl_FragCoord.z), dist, extra);
     vec3 col = behind.rgb * glass_absorb(ndv);
     float fres = glass_fresnel(ndv);
     vec3 R = reflect(-V, N);

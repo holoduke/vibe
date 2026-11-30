@@ -103,6 +103,7 @@ void VulkanEngine::init_clutter_shadow() {
     cfg.depth_test = true;
     cfg.depth_write = true;
     cfg.depth_compare = VK_COMPARE_OP_LESS;
+    cfg.own_depth = true;       // (its own projection and depth picture: not the scene's reversed depth)
     VkVertexInputBindingDescription b0{ 0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX };
     VkVertexInputBindingDescription b1{ 1, sizeof(ScatterInstance), VK_VERTEX_INPUT_RATE_INSTANCE };
     cfg.vbindings = { b0, b1 };

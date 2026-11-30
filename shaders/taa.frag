@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 
 // Temporal AA + spatial à-trous denoise.
 //
@@ -50,7 +51,7 @@ float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 // Edge-aware 5x5 spatial filter on the current frame.
 vec3 atrous_filter(ivec2 ip) {
     vec3 center = texelFetch(current_color, ip, 0).rgb;
-    float center_d = texelFetch(current_depth, ip, 0).r;
+    float center_d = dz_std(texelFetch(current_depth, ip, 0).r);
     float center_l = lum(center);
 
     vec3 sum = vec3(0.0);
@@ -59,7 +60,7 @@ vec3 atrous_filter(ivec2 ip) {
         for (int i = -2; i <= 2; ++i) {
             ivec2 p = ip + ivec2(i, j);
             vec3 c = texelFetch(current_color, p, 0).rgb;
-            float d = texelFetch(current_depth, p, 0).r;
+            float d = dz_std(texelFetch(current_depth, p, 0).r);
             float l = lum(c);
 
             float wk = kAtrousKernel[i + 2] * kAtrousKernel[j + 2];
@@ -136,8 +137,8 @@ void main() {
     // Sky has no fragment that writes motion (cleared to 0): reproject it
     // as a direction at infinity so FX over the sky (smoke, contrails)
     // doesn't smear while the camera turns.
-    if (texelFetch(current_depth, ip, 0).r >= 0.99999 && taa.params.z > 0.5) {
-        vec4 wf  = taa.inv_vp * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    if (dz_std(texelFetch(current_depth, ip, 0).r) >= 0.99999 && taa.params.z > 0.5) {
+        vec4 wf  = taa.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(1.0), 1.0);
         vec3 dir = wf.xyz / wf.w - taa.eye.xyz;
         vec4 pc  = taa.prev_vp * vec4(dir, 0.0);
         if (pc.w > 1e-6) motion = uv - (pc.xy / pc.w * 0.5 + 0.5);
@@ -230,8 +231,8 @@ void main() {
     // relative gap is robust to the depth convention + normal camera
     // motion (same-surface reprojection gives ~0 gap -> untouched, so
     // static and smooth-tracked pixels are unaffected).
-    float curr_d   = texelFetch(current_depth, ip, 0).r;
-    float reproj_d = texture(current_depth, prev_uv).r;
+    float curr_d   = dz_std(texelFetch(current_depth, ip, 0).r);
+    float reproj_d = dz_std(texture(current_depth, prev_uv).r);
     float dgap     = abs(curr_d - reproj_d) / (max(curr_d, reproj_d) + 1e-4);
     // Threshold high (0.55): only a LARGE relative depth gap counts as a
     // disocclusion. The gun(near)-vs-background(far) gap is ~0.95; fine
@@ -244,7 +245,7 @@ void main() {
     if (taa.eye.w > 0.5) {
         vec4 wg0 = texelFetch(gbuf0, ip, 0), wg1 = texelFetch(gbuf1, ip, 0);
         if (int(wg0.a * 255.0 + 0.5) == 8 && abs(wg1.b - 0.66) < 0.015) {
-            vec4  wf = taa.inv_vp * vec4(uv * 2.0 - 1.0, curr_d, 1.0);
+            vec4  wf = taa.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(curr_d), 1.0);
             float d  = length(wf.xyz / wf.w - taa.eye.xyz);
             float fresh = 1.0 / (1.0 + 0.001 * d * d);
             alpha *= 1.0 - 0.85 * fresh;
@@ -256,7 +257,7 @@ void main() {
     for (int dy = -1; dy <= 1; ++dy)
         for (int dx = -1; dx <= 1; ++dx) {
             ivec2 q = clamp(ip + ivec2(dx, dy), ivec2(0), ivec2(taa.viewport.xy) - 1);
-            if (texelFetch(current_depth, q, 0).r < 0.99999) continue;
+            if (dz_std(texelFetch(current_depth, q, 0).r) < 0.99999) continue;
             float a = texelFetch(current_color, q, 0).a;
             a_mn = min(a_mn, a); a_mx = max(a_mx, a);
             any_sky = true;
@@ -264,7 +265,7 @@ void main() {
     // Clean sky (no FX anywhere in the 3x3) is painted analytically by
     // compose - it needs no history, and history there can only be a
     // silhouette that just moved away (dark trailing rim).
-    const bool center_sky = texelFetch(current_depth, ip, 0).r >= 0.99999;
+    const bool center_sky = dz_std(texelFetch(current_depth, ip, 0).r) >= 0.99999;
     const bool clean_sky = center_sky && any_sky && a_mn > 0.999;
     if (clean_sky) alpha = 0.0;
 

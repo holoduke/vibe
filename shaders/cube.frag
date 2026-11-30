@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_ray_query : require
 #extension GL_ARB_conservative_depth : require
+#include "depth_conv.glsl"
 
 // Conservative depth KEPT despite shell-mapping silhouette.
 //
@@ -20,7 +21,11 @@
 // perf review (cube.frag was running on every fragment that the depth
 // pre-pass should have culled). The user opted in to shell-mapping
 // silhouette but we don't have to pay 0.5-1 ms of early-Z loss for it.
+#ifdef VIBE_REVZ
+layout(depth_less) out float gl_FragDepth;         // (it only ever moves away from the eye; reversed depth: depth_conv.glsl)
+#else
 layout(depth_greater) out float gl_FragDepth;
+#endif
 
 layout(location = 0) in vec3 vNormal;
 // flat — see cube.vert for the rationale (these are push-constant values
@@ -452,7 +457,7 @@ void main() {
         imp_col = vec4(ic, 1.0); imp_nrm = vec4(inr, ilf);
         precise vec4 isc = pc.mvp * vec4(imp_surf, 1.0);
         precise float iz = isc.z / isc.w;
-        if (vObjectNormal.y > 0.0) gl_FragDepth = max(gl_FragCoord.z, iz);      // (a far card keeps its own depth: veg_imp_depth.frag does the same)
+        if (vObjectNormal.y > 0.0) gl_FragDepth = dz_farther(gl_FragCoord.z, iz);      // (a far card keeps its own depth: veg_imp_depth.frag does the same)
     } else if (pc.grass_params.w < -0.5 && pc.grass_params.x > 0.5) {
         // GPU vegetation canopy / bush: leafy cut-out silhouette (veg_leaf.glsl).
         int vm = int(vUv.y + 0.5);

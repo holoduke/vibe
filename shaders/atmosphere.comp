@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 // Atmosphere LUT generation (Hillaire 2020). One shader, four passes
 // selected by pc.sun.w:
 //   0 transmittance LUT   (init)
@@ -159,7 +160,7 @@ void pass_skyview(ivec2 px) {
 void pass_aerial(ivec2 px) {
     if (any(greaterThanEqual(px, ivec2(32)))) return;
     vec2 uv = (vec2(px) + 0.5) / 32.0;
-    vec4 wf = pc.inv_vp * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    vec4 wf = pc.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(1.0), 1.0);
     vec3 rd = normalize(wf.xyz / wf.w - pc.eye.xyz);
     vec3 ro = pc.cam.xyz;
     vec3 sun = normalize(pc.sun.xyz);

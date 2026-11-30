@@ -249,7 +249,7 @@ vec3 flat_light() { return 0.5 * scene.sun_color.rgb * scene.sun_color.a + 0.5 *
 // 10 km) the direction is left with two digits; neighbouring pixels then share a ray and
 // whatever is ray-marched comes out in blocks. scene.ray_mat has no position in it.
 vec3 scene_ray(vec2 ndc) {
-    vec4 a = scene.ray_mat * vec4(ndc, 0.0, 1.0), b = scene.ray_mat * vec4(ndc, 1.0, 1.0);
+    vec4 a = scene.ray_mat * vec4(ndc, dz_buf(0.0), 1.0), b = scene.ray_mat * vec4(ndc, dz_buf(1.0), 1.0);
     vec4 q = abs(a.w) > abs(b.w) ? a : b;          // (the near plane's point: the far plane may lie at infinity)
     return normalize(q.xyz / q.w);
 }

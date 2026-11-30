@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 // Glass (fx.cpp render_fx, "glass"; glass.cpp): window panes and windscreens, the pieces of a
 // broken pane, and the lenses of the weapons' sights - drawn after the lighting.
 //
@@ -64,7 +65,7 @@ vec4 lens(vec2 uv) {
     float mag = mix(1.0, max(pc.grass_params.y, 1.0), aim);
     vec2 uv_s = uv_c + (uv - uv_c) / mag * (1.0 - 0.07 * rr * rr);
     uv_s = clamp(uv_s, vec2(0.001), vec2(0.999));
-    if (textureLod(u_scene_depth, uv_s, 0.0).r < gl_FragCoord.z - 1e-6) uv_s = uv;     // (not the gun's own parts in front of it)
+    if (dz_std(textureLod(u_scene_depth, uv_s, 0.0).r) < dz_std(gl_FragCoord.z) - 1e-6) uv_s = uv;     // (not the gun's own parts in front of it)
     vec4 behind = textureLod(u_scene_copy, uv_s, 0.0);
     vec3 col = behind.rgb * mix(vec3(0.93, 0.97, 0.95), vec3(0.80, 0.90, 0.88), rr * rr);       // a subtle tint, deeper where the glass is thick
 
@@ -124,7 +125,7 @@ void main() {
     // large. A car's glass is laminated and thin and made to be driven behind: nearly clear -
     // a twentieth of a window's shift, a faint tint, the cabin mirrored only at a grazing angle.
     if (!shard && pc.grass_params.y > 0.5) {
-        vec4 thru = glass_through_k(vWorld, N, V, pc.prev_mvp, uv, gl_FragCoord.z, dist, vec3(0.0), 0.05);
+        vec4 thru = glass_through_k(vWorld, N, V, pc.prev_mvp, uv, dz_std(gl_FragCoord.z), dist, vec3(0.0), 0.05);
         vec3 c = thru.rgb * mix(vec3(0.965, 0.98, 0.975), vec3(0.90, 0.945, 0.935), pow(1.0 - ndv, 2.0));
         vec3 Rc = reflect(-V, N);
         float fc = 0.015 + 0.35 * pow(1.0 - ndv, 6.0);
@@ -134,7 +135,7 @@ void main() {
     }
 
     // ---- through it ----
-    vec4 behind = glass_through(vWorld, N, V, pc.prev_mvp, uv, gl_FragCoord.z, dist, vec3(0.0));
+    vec4 behind = glass_through(vWorld, N, V, pc.prev_mvp, uv, dz_std(gl_FragCoord.z), dist, vec3(0.0));
     vec3 col = behind.rgb * glass_absorb(ndv);
     // Tinted (privacy) glass (grass_params.w, internal.h glass_shade; the bus's windows): lets a
     // sixth of the light through, a cool grey - the inside reads dim, the reflections stay.

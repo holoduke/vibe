@@ -9,6 +9,7 @@
 // All FSR2 calls are gated on VIBE_HAVE_FSR2 so the engine still
 // builds if the submodule wasn't initialized.
 
+#include "engine/vk_pipelines.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/fsr2.h"
 #include "engine/vk_engine/state/compose.h"
@@ -87,7 +88,8 @@ void VulkanEngine::init_fsr2() {
     FfxFsr2ContextDescription desc{};
     desc.flags = FFX_FSR2_ENABLE_AUTO_EXPOSURE
                | FFX_FSR2_ENABLE_HIGH_DYNAMIC_RANGE
-               | FFX_FSR2_ENABLE_DEBUG_CHECKING;
+               | FFX_FSR2_ENABLE_DEBUG_CHECKING
+               | (vkpipe::kSceneDepthReversed ? FFX_FSR2_ENABLE_DEPTH_INVERTED : 0);       // (shaders/depth_conv.glsl)
     desc.maxRenderSize.width  = swapchain_extent_.width;
     desc.maxRenderSize.height = swapchain_extent_.height;
     desc.displaySize.width    = swapchain_extent_.width;

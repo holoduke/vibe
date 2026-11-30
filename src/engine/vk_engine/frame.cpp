@@ -486,7 +486,7 @@ void VulkanEngine::record_shadow_passes(FrameData& frame) {
     VkClearValue clear_color{};
     clear_color.color = { { 0.55f, 0.72f, 0.95f, 1.0f } };  // sky color matches UBO
     VkClearValue clear_depth{};
-    clear_depth.depthStencil.depth = 1.0f;
+    clear_depth.depthStencil.depth = vkpipe::kSceneDepthClear;
 
     // ---------- Pass 0: depth pre-pass (no color attachment) ----------
     // Populates depth_image_ with the front-most surface so the color pass's
@@ -600,7 +600,7 @@ void VulkanEngine::record_terrain_and_world(FrameData& frame) {
     VkClearValue clear_color{};
     clear_color.color = { { 0.55f, 0.72f, 0.95f, 1.0f } };  // sky color matches UBO
     VkClearValue clear_depth{};
-    clear_depth.depthStencil.depth = 1.0f;
+    clear_depth.depthStencil.depth = vkpipe::kSceneDepthClear;
     wm_cache_bake(frame.command_buffer);        // the world's slow fields, when the camera has moved on (wm_cache.cpp)
     // (the trail and the wind field are brought up to date before the depth pre-pass: draw())
     // ---------- Pass 0.45: the terrain's low-resolution march ("march pre-pass") ----------
@@ -709,7 +709,7 @@ void VulkanEngine::record_terrain_and_world(FrameData& frame) {
         VkClearValue lr_clear_m{};
         lr_clear_m.color = { { 0.0f, 0.0f, 0.0f, 0.0f } };
         VkClearValue lr_clear_d{};
-        lr_clear_d.depthStencil.depth = 1.0f;
+        lr_clear_d.depthStencil.depth = vkpipe::kSceneDepthClear;
 
         VkRenderingAttachmentInfo lr_color_att =
             vkinit::color_attachment_info(lr_cv, &lr_clear_c,

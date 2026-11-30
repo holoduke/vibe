@@ -255,6 +255,7 @@ void VulkanEngine::gfx_lsd_capture(VkCommandBuffer cmd) {
         cfg.cull = VK_CULL_MODE_NONE;
         cfg.depth_test = true; cfg.depth_write = true;
         cfg.depth_compare = VK_COMPARE_OP_LESS;
+        cfg.own_depth = true;       // (its own projection and depth picture: not the scene's reversed depth)
         G.lsd_pipeline = vkpipe::build_graphics_pipeline(device_, cfg);
         vkDestroyShaderModule(device_, v, nullptr);
         vkDestroyShaderModule(device_, f, nullptr);

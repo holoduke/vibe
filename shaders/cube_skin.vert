@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 // Skinned characters (the soldier: the local body, other players, the fallen). The rest-pose
 // mesh and its bone indices / weights are static buffers; the pose is a palette of 3x4 matrices

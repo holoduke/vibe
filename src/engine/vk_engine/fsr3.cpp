@@ -13,6 +13,7 @@
 // pacing, tuning) are NOT yet implemented — they need substantial
 // architecture work outside one session.
 
+#include "engine/vk_pipelines.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/streamline.h"
 #include "engine/vk_engine/state/compose.h"
@@ -199,7 +200,8 @@ void VulkanEngine::init_fsr3() {
     // in unjittered NDC + camera adds the jitter — we do the opposite.
     up.flags = FFX_UPSCALE_ENABLE_AUTO_EXPOSURE
              | FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE
-             | FFX_UPSCALE_ENABLE_DEPTH_INFINITE;
+             | FFX_UPSCALE_ENABLE_DEPTH_INFINITE
+             | (vkpipe::kSceneDepthReversed ? FFX_UPSCALE_ENABLE_DEPTH_INVERTED : 0);       // (shaders/depth_conv.glsl)
     up.maxRenderSize.width   = swapchain_extent_.width;
     up.maxRenderSize.height  = swapchain_extent_.height;
     up.maxUpscaleSize.width  = swapchain_extent_.width;
@@ -801,7 +803,7 @@ void VulkanEngine::init_fsr3_fg() {
     // generation work onto the asyncCompute queue we passed at
     // SwapChain context creation. Without it FG steals graphics queue
     // time from the next real frame's render, eating the perf benefit.
-    fg.flags           = FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT;
+    fg.flags           = FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT | (vkpipe::kSceneDepthReversed ? FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED : 0);
     fg.displaySize.width   = swapchain_extent_.width;
     fg.displaySize.height  = swapchain_extent_.height;
     fg.maxRenderSize.width  = swapchain_extent_.width;

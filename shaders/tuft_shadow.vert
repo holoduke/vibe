@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 // The grass placed on the GPU (tuft_place.comp: long tufts and turf), depth only, into the
 // small plants' shadow maps (clutter_shadow.cpp). The same blade maths as the colour pass

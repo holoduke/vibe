@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 // GPU culling of the small plants (flowers, ferns, reeds, grass tufts,
 // water lilies) - vk_engine/plant_gpu.cpp.
 //
@@ -34,7 +35,7 @@ bool occluded(vec3 c, float r, float d) {
     vec2 hi = uv + vec2(r_uv * pc.hiz.y / pc.hiz.x, r_uv);
     if (!(lo.x > 0.02 && lo.y > 0.02 && hi.x < 0.98 && hi.y < 0.98)) return false;
     vec4 fc = pc.prev_vp * vec4(c + normalize(pc.cam.xyz - c) * r, 1.0);
-    float zmin = fc.z / fc.w;
+    float zmin = dz_std(fc.z / fc.w);
     vec2 ext = (hi - lo) * pc.hiz.xy;
     float mip = clamp(ceil(log2(max(max(ext.x, ext.y), 1.0))), 0.0, pc.hiz.z - 1.0);
     float z = textureLod(u_hiz, vec2(lo.x, lo.y), mip).r;

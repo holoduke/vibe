@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 #define VIBE_PATCH_VS 1
 
 // The open sea as a CAMERA-PROJECTED GRID (vk_engine/water_grid.cpp; after the reference game's

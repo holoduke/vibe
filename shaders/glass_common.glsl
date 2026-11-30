@@ -15,7 +15,7 @@ vec4 glass_through_k(vec3 P, vec3 N, vec3 V, mat4 to_clip, vec2 uv, float frag_z
     vec2 uv_r = cl.w > 1e-4 ? (cl.xy / cl.w) * 0.5 + 0.5 : uv;
     uv_r = clamp(uv_r, vec2(0.001), vec2(0.999));
     // (not what stands in FRONT of the pane: there the background is taken straight)
-    if (textureLod(u_scene_depth, uv_r, 0.0).r < frag_z - 1e-6) uv_r = uv;
+    if (dz_std(textureLod(u_scene_depth, uv_r, 0.0).r) < frag_z - 1e-6) uv_r = uv;
     return textureLod(u_scene_copy, uv_r, 0.0);
 }
 vec4 glass_through(vec3 P, vec3 N, vec3 V, mat4 to_clip, vec2 uv, float frag_z, float dist, vec3 extra) {
@@ -63,7 +63,7 @@ vec4 glass_ssr(vec3 P, vec3 R, mat4 vp) {
         if (c.w < 0.08) break;                                         // (behind the eye)
         vec2 s = c.xy / c.w * 0.5 + 0.5;
         if (s.x < 0.0 || s.y < 0.0 || s.x > 1.0 || s.y > 1.0) break;
-        float zs = textureLod(u_scene_depth, s, 0.0).r;
+        float zs = dz_std(textureLod(u_scene_depth, s, 0.0).r);
         float ds = scene.lp_params.x / (zs + scene.lp_params.y);       // view depth of what is drawn there
         if (c.w > ds + 0.02 && ds > 0.05) {
             if (c.w - ds > (t - prev) * 1.5 + 0.25) break;             // went behind something thick: hidden, not hit
@@ -72,7 +72,7 @@ vec4 glass_ssr(vec3 P, vec3 R, mat4 vp) {
                 float m = 0.5 * (lo + hi);
                 vec4 cm = vp * vec4(P + R * m, 1.0);
                 vec2 sm = cm.xy / cm.w * 0.5 + 0.5;
-                float dm = scene.lp_params.x / (textureLod(u_scene_depth, sm, 0.0).r + scene.lp_params.y);
+                float dm = scene.lp_params.x / (dz_std(textureLod(u_scene_depth, sm, 0.0).r) + scene.lp_params.y);
                 if (cm.w > dm) hi = m; else lo = m;
             }
             vec4 ch = vp * vec4(P + R * hi, 1.0);

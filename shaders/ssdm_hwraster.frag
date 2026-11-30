@@ -5,6 +5,7 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 #extension GL_EXT_shader_atomic_int64 : require
+#include "depth_conv.glsl"
 #define SSDM_RASTER_BUF
 #include "ssdm_common.glsl"
 
@@ -21,7 +22,7 @@ void main() {
     if (!(n.z >= 0.0)) o = (1.0 - abs(o.yx)) * vec2(o.x >= 0.0 ? 1.0 : -1.0, o.y >= 0.0 ? 1.0 : -1.0);
     uint ox = uint(roundEven(o.x * 255.5 + 255.5)), oy = uint(roundEven(o.y * 255.5 + 255.5));
     uint offs = (ssdm_sm(dy) | (ssdm_sm(dx) << 9)) ^ 131328u;
-    float zf = 1.0 - gl_FragCoord.z;
+    float zf = 1.0 - dz_std(gl_FragCoord.z);
     uint64_t key = (uint64_t(floatBitsToUint(zf) & 0xFFFFFF00u) << 32)
                  | (uint64_t(offs) << 20)
                  | (uint64_t(((oy << 9) | ox) & 0x3FFFFu) << 2)

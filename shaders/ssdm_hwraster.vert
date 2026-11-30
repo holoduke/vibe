@@ -7,6 +7,7 @@
 // shader's rules of ssdm_displace (nothing beyond the reach, a vertex cut at a depth jump is
 // lost). As in the game the corners are always 2 px apart.
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 #include "ssdm_common.glsl"
 #include "ssdm_displace.glsl"
 

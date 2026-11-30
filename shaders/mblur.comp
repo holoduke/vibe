@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 // Motion blur, step 3 (post_fx.cpp): the gather. 8 taps along the tile's (neighbourhood-max)
 // velocity, 4 each way, jittered per pixel (interleaved-gradient noise), weighted by depth
 // order and by each sample's own velocity (McGuire et al. 2012): a sample in front blurs over
@@ -28,8 +29,8 @@ void main() {
     float lv = length(V);
     if (lv < 0.5) { imageStore(o_dst, ip, c0); return; }
     vec2 dir = V / lv;
-    float z0 = pfx_lin_depth(pfx.d, textureLod(u_depth, uv, 0.0).r);
-    float v0 = length(pfx_blur_vec(pfx.d, pfx_velocity(pfx.d, uv, textureLod(u_motion, uv, 0.0).rg, textureLod(u_depth, uv, 0.0).r, pc.p.xy)));
+    float z0 = pfx_lin_depth(pfx.d, dz_std(textureLod(u_depth, uv, 0.0).r));
+    float v0 = length(pfx_blur_vec(pfx.d, pfx_velocity(pfx.d, uv, textureLod(u_motion, uv, 0.0).rg, dz_std(textureLod(u_depth, uv, 0.0).r), pc.p.xy)));
     float noise = fract(52.9829189 * fract(dot(vec2(ip), vec2(0.06711056, 0.00583715))));
     float w0 = 1.0 / max(v0, 1.0);
     vec3 acc = c0.rgb * w0;
@@ -38,7 +39,7 @@ void main() {
         for (int sgn = -1; sgn <= 1; sgn += 2) {
             float t = (float(i) + noise) * 0.25 * 0.5 * lv;          // 0 .. half the length, each way
             vec2 suv = uv + dir * (t * float(sgn)) * inv;
-            float dzs = textureLod(u_depth, suv, 0.0).r;
+            float dzs = dz_std(textureLod(u_depth, suv, 0.0).r);
             float zs = pfx_lin_depth(pfx.d, dzs);
             float vs = length(pfx_blur_vec(pfx.d, pfx_velocity(pfx.d, suv, textureLod(u_motion, suv, 0.0).rg, dzs, pc.p.xy)));
             float f = softz(zs, z0);     // the sample is in front of the centre (1) or behind (0)

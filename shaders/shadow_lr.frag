@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_ray_query : require
+#include "depth_conv.glsl"
 
 // Half-rate sun-shadow producer (roadmap item #4, Phase 2).
 //

@@ -5,6 +5,7 @@
 // depth lies within a narrow band in front of this one (a rotating sub-pixel of the full-res
 // depth, four frames round), times 1.75 -> the blend weight ssdm_behind.comp uses.
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 #define SSDM_BEHIND_IMAGES
 #include "ssdm_common.glsl"
 

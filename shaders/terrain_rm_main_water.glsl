@@ -1625,7 +1625,7 @@
         float wt_ob_t = -1.0, wt_ob_d = 0.0, wt_ob_T = 0.0;
 #if defined(VIBE_WATER_PASS)
         if (pc.emissive.x < 0.0 && !cam_under) {
-            float zo = texelFetch(u_prepass_depth, ivec2(gl_FragCoord.xy), 0).r;
+            float zo = dz_std(texelFetch(u_prepass_depth, ivec2(gl_FragCoord.xy), 0).r);
             if (zo < 0.99999) {
                 vec4 Po4 = mix(vWNear, vWFar, zo);
                 Po4.xyz += ro * Po4.w;
@@ -2458,7 +2458,7 @@
         // threshold so far water doesn't get repainted as sky-below-
         // horizon (black). Guard against w<=0 (point behind camera) so
         // the depth divide doesn't produce NaN.
-        gl_FragDepth = min(clipW.z / max(clipW.w, 1e-4), 0.999989);
+        gl_FragDepth = dz_cap(clipW.z / max(clipW.w, 1e-4), 0.999989);
 #endif /* ! VIBE_WATER */
         // Distance fog on the water surface too.
         {

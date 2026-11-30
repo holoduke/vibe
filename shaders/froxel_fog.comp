@@ -15,6 +15,7 @@
 // compose.frag applies the integrated volume to every pixel by distance.
 #extension GL_EXT_ray_query : require
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -133,7 +134,7 @@ vec3 local_lights(vec3 p, vec3 rd, float u) {
 void inject(ivec3 c) {
     if (any(greaterThanEqual(c, kDim))) return;
     vec2 uv = (vec2(c.xy) + 0.5) / vec2(kDim.xy);
-    vec4 wf = pc.inv_vp * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    vec4 wf = pc.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(1.0), 1.0);
     vec3 rd = normalize(wf.xyz / wf.w - pc.eye.xyz);
     // Jitter inside the slice (frame-varying, decorrelated per froxel): with the history this
     // integrates the whole slice instead of one plane through it.

@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 // Screen-space displacement mapping - the height pass for the GROUND (the raymarched terrain).
 //
 // The stonework's height pass (ssdm_height) draws the displaced meshes once more. The ground is
@@ -36,9 +37,9 @@ layout(set = 0, binding = 4) uniform sampler2D u_g1;
 layout(location = 0) out vec4 outHeight;
 
 vec3 rel(ivec2 p, out float z) {
-    z = texelFetch(u_depth, p, 0).r;
+    z = dz_std(texelFetch(u_depth, p, 0).r);
     vec2 ndc = (vec2(p) + 0.5) * pc.size.zw * 2.0 - 1.0;
-    vec4 q = pc.inv_vp * vec4(ndc, z, 1.0);
+    vec4 q = pc.inv_vp * vec4(ndc, dz_buf(z), 1.0);
     return q.xyz / q.w;
 }
 

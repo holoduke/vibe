@@ -59,6 +59,7 @@ void VulkanEngine::init_sun_shadow_pipeline() {
     cfg.depth_test = true;
     cfg.depth_write = true;
     cfg.depth_compare = VK_COMPARE_OP_LESS;
+    cfg.own_depth = true;       // (the shadow map: its own projection and depth picture)
     cfg.depth_bias_enable = true;        // dynamic slope/constant bias
 
     VkVertexInputBindingDescription vb{};

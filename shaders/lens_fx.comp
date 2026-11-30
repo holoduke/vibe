@@ -14,6 +14,7 @@
 // compose.frag refracts the picture through it and adds the drops' highlight.
 #extension GL_EXT_ray_query : require
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -132,9 +133,9 @@ void shimmer(ivec2 p) {
     ivec2 sz = imageSize(o_shimmer);
     if (any(greaterThanEqual(p, sz))) return;
     vec2 uv = (vec2(p) + 0.5) / vec2(sz);
-    float dz = textureLod(u_depth, uv, 0.0).r;
-    vec4 a = fx.inv_vp * vec4(uv * 2.0 - 1.0, 0.0, 1.0);
-    vec4 b = fx.inv_vp * vec4(uv * 2.0 - 1.0, (dz < 0.99999) ? dz : 1.0, 1.0);
+    float dz = dz_std(textureLod(u_depth, uv, 0.0).r);
+    vec4 a = fx.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(0.0), 1.0);
+    vec4 b = fx.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf((dz < 0.99999) ? dz : 1.0), 1.0);
     vec3 ro = fx.cam.xyz;
     vec3 hit = b.xyz / b.w;
     vec3 rd = normalize(hit - a.xyz / a.w);

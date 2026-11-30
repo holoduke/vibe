@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 // Depth-only CLOD terrain for the sun shadow map. Mirrors terrain.vert's
 // height fetch + geomorph EXACTLY (same instance data, same camera-based

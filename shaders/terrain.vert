@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 // Quadtree CDLOD terrain vertex shader (vertex-free: no per-chunk
 // geometry). One shared grid patch is drawn instanced; each instance is

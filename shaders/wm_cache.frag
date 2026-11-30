@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 // The world's slow fields round the camera, drawn into a texture (vk_engine/wm_cache.cpp):
 // .r = land (> 0) or sea (< 0), .g = where the ranges stand - for every 4 m of the chart,

@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 // Skinned characters into a shadow map (depth only): the same skinning as cube_skin.vert, with
 // pc.mvp = light view-projection x the character's model matrix and pc.grass_params.y = its

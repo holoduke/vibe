@@ -59,10 +59,10 @@ layout(set = 0, binding = 15) uniform sampler2D u_behind_weight;      // the sam
 float ssdm_lin(float z)      { return pc.depth.x / max(pc.depth.y - z, 1e-9); }   // game: _nearFarProj.x / max(1e-7, raw)
 float ssdm_z_of_lin(float l) { return pc.depth.y - pc.depth.x / max(l, 1e-9); }
 vec3 ssdm_unproject(vec2 ndc, float z) {
-    vec4 q = pc.inv_vp * vec4(ndc, z, 1.0);
+    vec4 q = pc.inv_vp * vec4(ndc, dz_buf(z), 1.0);
     return q.xyz / q.w;
 }
-float ssdm_depth_at(ivec2 p) { return texelFetch(u_depth, clamp(p, ivec2(0), ivec2(pc.size.xy) - 1), 0).r; }
+float ssdm_depth_at(ivec2 p) { return dz_std(texelFetch(u_depth, clamp(p, ivec2(0), ivec2(pc.size.xy) - 1), 0).r); }
 
 // ---- the G-buffer as the game's displacement reads it ----
 vec3 ssdm_oct_decode(vec2 e) {          // (deferred_lighting.frag octa_decode)
@@ -100,7 +100,7 @@ float ssdm_mat(ivec2 p) { return floor(texelFetch(u_g0, clamp(p, ivec2(0), ivec2
 //   and the mesh terrain, material 3), 12 foliage (never displaced), 1 every other opaque surface.
 uint ssdm_class(ivec2 p) {
     if (!ssdm_in(p)) return 0u;
-    if (texelFetch(u_depth, p, 0).r >= 1.0) return 0u;
+    if (dz_std(texelFetch(u_depth, p, 0).r) >= 1.0) return 0u;
     vec4 g0 = texelFetch(u_g0, p, 0);
     uint m = uint(g0.a * 255.0 + 0.5);
     if (m == 8u || m == 3u) return 3u;

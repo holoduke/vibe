@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 
 // Compose pass:
 //   1. Sample HDR history (post-TAA, post-à-trous).
@@ -688,11 +689,11 @@ float sun_visibility() {
     // Clamp UVs so the cross taps near screen edges don't sample past the
     // [0,1] range and pick up CLAMP_TO_EDGE results that read as "sky"
     // (depth ≈ 1.0) → false-positive flare visibility at corners.
-    vis += float(texture(history_depth, c).r                                            >= kFar);
-    vis += float(texture(history_depth, clamp(c + vec2( r, 0), vec2(0.0), vec2(1.0))).r >= kFar);
-    vis += float(texture(history_depth, clamp(c + vec2(-r, 0), vec2(0.0), vec2(1.0))).r >= kFar);
-    vis += float(texture(history_depth, clamp(c + vec2(0,  r), vec2(0.0), vec2(1.0))).r >= kFar);
-    vis += float(texture(history_depth, clamp(c + vec2(0, -r), vec2(0.0), vec2(1.0))).r >= kFar);
+    vis += float(dz_std(texture(history_depth, c).r)                                            >= kFar);
+    vis += float(dz_std(texture(history_depth, clamp(c + vec2( r, 0), vec2(0.0), vec2(1.0))).r) >= kFar);
+    vis += float(dz_std(texture(history_depth, clamp(c + vec2(-r, 0), vec2(0.0), vec2(1.0))).r) >= kFar);
+    vis += float(dz_std(texture(history_depth, clamp(c + vec2(0,  r), vec2(0.0), vec2(1.0))).r) >= kFar);
+    vis += float(dz_std(texture(history_depth, clamp(c + vec2(0, -r), vec2(0.0), vec2(1.0))).r) >= kFar);
     // A cloud in front of the sun takes the glare, shafts and flare with it.
     float cl = textureLod(u_clouds, c, 0.0).a;
     return vis * 0.2 * (1.0 - 0.85 * smoothstep(0.15, 0.85, cl));  // 0/5 .. 5/5
@@ -1052,8 +1053,8 @@ vec3 view_ray(vec2 uv) {
 
 // Eye distance (m) of NDC depth d at screen uv.
 float eye_dist(vec2 uv, float d) {
-    vec4 wp = pc.inv_view_proj * vec4(uv * 2.0 - 1.0, d, 1.0);
-    vec4 ep = pc.inv_view_proj * vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+    vec4 wp = pc.inv_view_proj * vec4(uv * 2.0 - 1.0, dz_buf(d), 1.0);
+    vec4 ep = pc.inv_view_proj * vec4(uv * 2.0 - 1.0, dz_buf(0.0), 1.0);
     return distance(wp.xyz / wp.w, ep.xyz / ep.w);
 }
 
@@ -1082,7 +1083,7 @@ vec4 fog_at(vec2 uvp, float dm) {
     for (int k = 0; k < 4; ++k) {
         vec2 o = vec2(k & 1, k >> 1);
         vec2 cuv = clamp((f0 + o + 0.5) / fdim.xy, vec2(0.0), vec2(1.0));
-        float cd = texelFetch(history_depth, clamp(ivec2(cuv * vec2(dsz)), ivec2(0), dsz - 1), 0).r;
+        float cd = dz_std(texelFetch(history_depth, clamp(ivec2(cuv * vec2(dsz)), ivec2(0), dsz - 1), 0).r);
         float cdist = (cd < 0.99999) ? eye_dist(cuv, cd) : 1e9;
         float bw = (o.x > 0.5 ? ff.x : 1.0 - ff.x) * (o.y > 0.5 ? ff.y : 1.0 - ff.y);
         if (cdist >= dm * 0.85 - 1.0) {
@@ -1105,7 +1106,7 @@ vec4 fog_at(vec2 uvp, float dm) {
             for (int i = -1; i <= 2; ++i) {
                 if (i >= 0 && i <= 1 && j >= 0 && j <= 1) continue;     // (the 2x2 above)
                 vec2 cuv = clamp((f0 + vec2(i, j) + 0.5) / fdim.xy, vec2(0.0), vec2(1.0));
-                float cd = texelFetch(history_depth, clamp(ivec2(cuv * vec2(dsz)), ivec2(0), dsz - 1), 0).r;
+                float cd = dz_std(texelFetch(history_depth, clamp(ivec2(cuv * vec2(dsz)), ivec2(0), dsz - 1), 0).r);
                 float cdist = (cd < 0.99999) ? eye_dist(cuv, cd) : 1e9;
                 if (cdist < dm * 0.85 - 1.0) continue;
                 vec2 dd = vec2(i, j) - ff;
@@ -1147,7 +1148,7 @@ float uw_caustic(vec2 uv, float t) {
 // no post-upscale reconstruction at silhouettes (the dark rim).
 layout(location = 1) out vec2 outSkyMotion;
 void main() {
-    float d = texelFetch(history_depth, ivec2(gl_FragCoord.xy), 0).r;
+    float d = dz_std(texelFetch(history_depth, ivec2(gl_FragCoord.xy), 0).r);
     if (d < 0.99999) discard;
     vec2 uv = gl_FragCoord.xy * pc.viewport.zw;
     vec3 dir = view_ray(uv);
@@ -1174,7 +1175,7 @@ void main() {
 // has done that).
 void main() {
     float alt_m = (pc.atmo.z - 6360.0) * 1000.0;
-    float depth = texelFetch(history_depth, ivec2(gl_FragCoord.xy), 0).r;
+    float depth = dz_std(texelFetch(history_depth, ivec2(gl_FragCoord.xy), 0).r);
     // (from below the layer too: clouds.comp marches them in front of land that stands above the cloud base)
     if (depth <= 0.9995 || depth >= 0.99999) discard;
     vec2 cuv = gl_FragCoord.xy * pc.viewport.zw;
@@ -1199,7 +1200,7 @@ void main() {
 // pc.flare_params.x = frame number (the tap offset changes every frame so the
 // 24 taps average out to a smooth ray instead of a fixed grain).
 void main() {
-    float depth = texelFetch(history_depth, ivec2(gl_FragCoord.xy), 0).r;
+    float depth = dz_std(texelFetch(history_depth, ivec2(gl_FragCoord.xy), 0).r);
     if (depth >= 0.99999 || pc.sun_dir.w <= 0.001 || pc.sun_screen.z < 0.5) discard;
     vec2  uv_here = gl_FragCoord.xy * pc.viewport.zw;
     vec2  d_total = uv_here - pc.sun_screen.xy;
@@ -1211,7 +1212,7 @@ void main() {
     float w = 1.0, occ = 0.0;
     for (int i = 0; i < kN; ++i) {
         uv_t -= d_step;
-        if (texture(history_depth, uv_t).r >= 0.99999) occ += w;
+        if (dz_std(texture(history_depth, uv_t).r) >= 0.99999) occ += w;
         w *= kDecay;
     }
     const float kNorm = (1.0 - 0.2272278) / (1.0 - kDecay);
@@ -1277,7 +1278,7 @@ void main() {
     // All three are the standard CA failure mode: at high-contrast
     // edges R+B shift the same direction while G stays put → purple
     // (red+blue) fringe on one side. Vignette below stays, it's clean.
-    float depth = texture(history_depth, sample_uv).r;
+    float depth = dz_std(texture(history_depth, sample_uv).r);
 
     // Sky: per-texel classification of the 4 bilinear taps instead of a
     // bilinearly-filtered depth test. Filtered depth at a silhouette is
@@ -1306,7 +1307,7 @@ void main() {
         vec2 dsz = vec2(textureSize(history_depth, 0));
         vec2 pp  = sample_uv * dsz - 0.5;
         vec2 f   = fract(pp);
-        vec4 dg  = textureGather(history_depth, sample_uv, 0);   // (i0,j1)(i1,j1)(i1,j0)(i0,j0)
+        vec4 dg  = dz_std(textureGather(history_depth, sample_uv, 0));   // (i0,j1)(i1,j1)(i1,j0)(i0,j0)
         vec4 ag  = textureGather(history_color, sample_uv, 3);
         vec4 bw  = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
         vec4 sky_m = vec4(greaterThanEqual(dg, vec4(0.99999)));
@@ -1395,9 +1396,9 @@ void main() {
         // colour there (the real sky is reconstructed above, per pixel),
         // so the negative lobe pulled every silhouette pixel toward black
         // - the dark contour against the sky, worst while moving.
-        vec4 g4 = max(max(textureGather(history_depth, uN, 0), textureGather(history_depth, uS, 0)),
-                      max(textureGather(history_depth, uE, 0), textureGather(history_depth, uW, 0)));
-        g4 = max(g4, textureGather(history_depth, sample_uv, 0));
+        vec4 g4 = max(max(dz_std(textureGather(history_depth, uN, 0)), dz_std(textureGather(history_depth, uS, 0))),
+                      max(dz_std(textureGather(history_depth, uE, 0)), dz_std(textureGather(history_depth, uW, 0))));
+        g4 = max(g4, dz_std(textureGather(history_depth, sample_uv, 0)));
         float dmax = max(max(g4.x, g4.y), max(g4.z, g4.w));
         if (dmax < 0.99999) {
             vec3 sN = texture(history_color, uN).rgb;
@@ -1535,7 +1536,7 @@ void main() {
         float cam_d = max(pc.brush_indicator.x, 0.0);
         float ut    = pc.brush_indicator.y;
         float turb  = max(pc.brush_indicator.z, 0.05);
-        vec4  eh    = pc.inv_view_proj * vec4(uvp * 2.0 - 1.0, 0.0, 1.0);
+        vec4  eh    = pc.inv_view_proj * vec4(uvp * 2.0 - 1.0, dz_buf(0.0), 1.0);
         vec3  eye   = eh.xyz / eh.w;
         vec3  dir   = view_ray(uvp);
         float dist  = (depth < 0.99999) ? eye_dist(sample_uv, depth) : 600.0;
@@ -1617,7 +1618,7 @@ void main() {
         float occ = 0.0;
         for (int i = 0; i < kN; ++i) {
             uv_t -= d_step;
-            float dz = texture(history_depth, uv_t).r;
+            float dz = dz_std(texture(history_depth, uv_t).r);
             if (dz >= 0.99999) occ += w;
             w *= kDecay;
         }
@@ -1635,7 +1636,7 @@ void main() {
         // (weighted like a bilinear fetch: the depth is at render resolution,
         // and an unweighted 2x2 count showed as stair steps one render pixel
         // high along every outline against the sky)
-        vec4 sg = textureGather(history_depth, sample_uv, 0);   // (i0,j1)(i1,j1)(i1,j0)(i0,j0)
+        vec4 sg = dz_std(textureGather(history_depth, sample_uv, 0));   // (i0,j1)(i1,j1)(i1,j0)(i0,j0)
         vec2 sf = fract(sample_uv * vec2(textureSize(history_depth, 0)) - 0.5);
         vec4 sw = vec4((1.0 - sf.x) * sf.y, sf.x * sf.y, sf.x * (1.0 - sf.y), (1.0 - sf.x) * (1.0 - sf.y));
         shaft_col *= smoothstep(0.15, 0.85, dot(vec4(lessThan(sg, vec4(0.99999))), sw));

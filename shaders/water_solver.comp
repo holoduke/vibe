@@ -19,6 +19,7 @@
 //           foam: the particles become part of the foam the water shades (FOAM AS PART OF THE WATER)
 // Every picture stays in the GENERAL layout.
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 #include "scene_ubo.glsl"            // (set 0, binding 0: the scene block - the water level, the stream)
 #include "water_course.glsl"         // the stream's surface (wc_stream_surface)

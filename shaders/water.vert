@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 
 // Rasterised water-plane vertex stage. Real plane mesh at the water
 // level is drawn in the main world pass so the terrain↔water silhouette
@@ -39,7 +40,7 @@ void main() {
 
     vec2 ndc = clip.xy / max(abs(clip.w), 1e-4) * sign(clip.w);
     vNDC   = ndc;
-    vWNear = pc.model * vec4(ndc, 0.0, 1.0);
-    vWFar  = pc.model * vec4(ndc, 1.0, 1.0);
+    vWNear = pc.model * vec4(ndc, dz_buf(0.0), 1.0);
+    vWFar  = pc.model * vec4(ndc, dz_buf(1.0), 1.0);
     vWPos  = wp;
 }

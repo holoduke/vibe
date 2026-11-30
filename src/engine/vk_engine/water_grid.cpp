@@ -126,6 +126,7 @@ void VulkanEngine::init_water_grid() {
         cfg.cull = VK_CULL_MODE_NONE;                // (a folded crest turns cells over)
         cfg.depth_test = true;
         cfg.depth_write = true;
+        cfg.own_depth = true;                        // (its own projection, reversed since it was made)
         cfg.depth_compare = VK_COMPARE_OP_GREATER;   // reversed depth
         G.pipe = vkpipe::build_graphics_pipeline(device_, cfg);
     }

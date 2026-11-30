@@ -511,7 +511,7 @@ bool VulkanEngine::render_ssdm(VkCommandBuffer cmd) {
         pc.prev_vp = glm::mat4(prev);
         pc.size  = glm::vec4(rw, rh, 1.0f / rw, 1.0f / rh);
         // linear depth = x / (y - z): from the projection's z row (finite or infinite far plane)
-        pc.depth = glm::vec4(-fv.proj[3][2], -fv.proj[2][2], kSsdmReach, kSsdmAmpScale);
+        pc.depth = glm::vec4(-vkpipe::std_p32(fv.proj), -vkpipe::std_p22(fv.proj), kSsdmReach, kSsdmAmpScale);
         const glm::vec3 fwd = -glm::normalize(glm::vec3(fv.inv_view[2]));
         pc.view  = glm::vec4(fwd, 1.0f / std::max(std::abs(fv.proj[0][0]), 1e-6f));
         static const bool debug = std::getenv("VIBE_SSDM_DEBUG") != nullptr;

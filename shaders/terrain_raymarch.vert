@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 
 // Fullscreen-triangle vertex stage for the procedural FBM ray-marched
 // terrain. Three indices (0,1,2) cover the entire NDC quad without
@@ -32,8 +33,8 @@ void main() {
     // ray-march hit, so the position emitted here only fixes raster
     // coverage. depth_compare LESS_OR_EQUAL lets gl_FragDepth do the
     // actual occlusion against earlier rasterised draws.
-    gl_Position = vec4(ndc, 1.0, 1.0);
+    gl_Position = vec4(ndc, dz_buf(1.0), 1.0);
     vNDC = ndc;
-    vWNear = pc.model * vec4(ndc, 0.0, 1.0);
-    vWFar  = pc.model * vec4(ndc, 1.0, 1.0);
+    vWNear = pc.model * vec4(ndc, dz_buf(0.0), 1.0);
+    vWFar  = pc.model * vec4(ndc, dz_buf(1.0), 1.0);
 }

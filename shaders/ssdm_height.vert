@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 // Screen-space displacement mapping - the height pass (vertex stage). See ssdm_grid.vert for
 // the method and vk_engine/ssdm.cpp for the pass sequence.
 //

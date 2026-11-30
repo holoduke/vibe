@@ -5,6 +5,7 @@
 #ifdef VIBE_LP_POSFETCH
 #extension GL_EXT_ray_tracing_position_fetch : require
 #endif
+#include "depth_conv.glsl"
 
 // Deferred lighting pass (Phases 3-6 of the deferred-render migration).
 //
@@ -448,11 +449,11 @@ bool lp_screen_march(vec3 ro, vec3 rd, float len, float jit, out vec3 rad) {
         vec2 uv = (c.xy / c.w) * 0.5 + 0.5;
         if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return false;
         if (distance(uv * sz, s0) < 3.0) continue;
-        float zs = texelFetch(u_depth, ivec2(uv * sz), 0).r;
+        float zs = dz_std(texelFetch(u_depth, ivec2(uv * sz), 0).r);
         if (zs >= 0.999999) continue;
         float dz = c.w - lp_view_depth(zs);
         if (dz > 0.0 && dz < thick) {
-            vec4 w4 = pc.inv_vp * vec4(uv * 2.0 - 1.0, zs, 1.0);
+            vec4 w4 = pc.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(zs), 1.0);
             vec4 pp = pc.prev_vp * vec4(w4.xyz / w4.w, 1.0);
             if (pp.w < 1e-3) return false;
             vec2 puv = (pp.xy / pp.w) * 0.5 + 0.5;
@@ -562,7 +563,7 @@ void main() {
     // needs them to converge.
     uvec3 seed_stable = uvec3(uint(gl_FragCoord.x),
                               uint(gl_FragCoord.y), 0u);
-    float z = texture(u_depth, uv).r;
+    float z = dz_std(texture(u_depth, uv).r);
     // World-pos / view-direction reconstruction from depth + inverse-VP.
     vec2 ndc = uv * 2.0 - 1.0;
     // Sky / depth-cleared pixels — forward's compose pass samples an
@@ -579,7 +580,7 @@ void main() {
         if (all(lessThan(abs(sc - vec3(0.55, 0.72, 0.95)), vec3(0.004))))
             sc = scene.sky_color.rgb;
         {   // flashlight beam against the sky
-            vec4 wfar = pc.inv_vp * vec4(ndc, 1.0, 1.0);
+            vec4 wfar = pc.inv_vp * vec4(ndc, dz_buf(1.0), 1.0);
             vec3 rd_sky = normalize(wfar.xyz / wfar.w - scene.camera_pos.xyz);
             sc += flashlight_beam(scene.camera_pos.xyz, rd_sky, 1.0e6,
                                   hash12(gl_FragCoord.xy + vec2(float(scene.rt_flags.w & 63) * 7.31, 3.7)));
@@ -713,11 +714,11 @@ void main() {
     g_rq_from_solid = material_id != 3 && !foliage;
     if (material_id != 3 && !foliage && cam_dist < 90.0) {
         vec2 px = scene.viewport.zw;
-        float zl = texture(u_depth, uv - vec2(px.x, 0.0)).r, zr = texture(u_depth, uv + vec2(px.x, 0.0)).r;
-        float zd = texture(u_depth, uv - vec2(0.0, px.y)).r, zu = texture(u_depth, uv + vec2(0.0, px.y)).r;
+        float zl = dz_std(texture(u_depth, uv - vec2(px.x, 0.0)).r), zr = dz_std(texture(u_depth, uv + vec2(px.x, 0.0)).r);
+        float zd = dz_std(texture(u_depth, uv - vec2(0.0, px.y)).r), zu = dz_std(texture(u_depth, uv + vec2(0.0, px.y)).r);
         bool  rx = abs(zr - z) < abs(zl - z), ry = abs(zu - z) < abs(zd - z);
         vec2  ux = uv + vec2(rx ? px.x : -px.x, 0.0), uy = uv + vec2(0.0, ry ? px.y : -px.y);
-        vec4  ax = pc.inv_vp * vec4(ux * 2.0 - 1.0, rx ? zr : zl, 1.0), ay = pc.inv_vp * vec4(uy * 2.0 - 1.0, ry ? zu : zd, 1.0);
+        vec4  ax = pc.inv_vp * vec4(ux * 2.0 - 1.0, dz_buf(rx ? zr : zl), 1.0), ay = pc.inv_vp * vec4(uy * 2.0 - 1.0, dz_buf(ry ? zu : zd), 1.0);
         vec3  g = cross(ay.xyz / ay.w - world_pos, ax.xyz / ax.w - world_pos);
         if (dot(g, g) > 1e-14) {
             g = normalize(g);
@@ -732,7 +733,7 @@ void main() {
     // position on a grid matched to the pixel footprint (power-of-two
     // cell, ~1-2 px) instead: the grain sticks to surfaces like texture.
     {
-        vec4 w2 = pc.inv_vp * vec4(ndc + vec2(2.0 * scene.viewport.z, 0.0), z, 1.0);
+        vec4 w2 = pc.inv_vp * vec4(ndc + vec2(2.0 * scene.viewport.z, 0.0), dz_buf(z), 1.0);
         float fp = max(distance(w2.xyz / w2.w, world_pos), 1e-4);
         float lvl = ceil(log2(fp));
         float cell = exp2(lvl);
@@ -1556,13 +1557,13 @@ void main() {
                             !(hv.a >= 0.0 && hv.a <= 1600.0) ||
                             any(greaterThan(hv.rgb, vec3(64.0)))) continue;
                         vec2 tuv = (vec2(tp) + 0.5) / scene.viewport.xy;
-                        float tz = texture(u_depth, tuv).r;
+                        float tz = dz_std(texture(u_depth, tuv).r);
                         vec3  tn = octa_decode(texture(u_gbuffer1, tuv).rg);
                         // Edge stops: depth + normal similarity prevent the
                         // wide kernel from bleeding GI across geometry.
                         // Relative LINEAR-distance stop (raw D32 depth is so
                         // compressed past a few metres that 800*|dz| ~ 0).
-                        vec4  tw4 = pc.inv_vp * vec4(tuv * 2.0 - 1.0, tz, 1.0);
+                        vec4  tw4 = pc.inv_vp * vec4(tuv * 2.0 - 1.0, dz_buf(tz), 1.0);
                         float tdist = distance(tw4.xyz / tw4.w, scene.camera_pos.xyz);
                         float wz = exp(-abs(tdist - cam_dist) / (0.02 * cam_dist + 0.05));
                         float wn = pow(max(dot(tn, N), 0.0), 16.0);

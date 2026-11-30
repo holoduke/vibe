@@ -6,6 +6,7 @@
 // about a pixel wide with their coverage as alpha. Kept with a chance that falls from a quarter to
 // half of the window from the eye.
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 #include "scene_ubo.glsl"
 
 struct Part { vec4 p; vec4 v; };

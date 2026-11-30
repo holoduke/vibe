@@ -28,11 +28,11 @@ layout(set = 0, binding = 11) uniform sampler2D u_lr_depth;
 layout(set = 0, binding = 36) uniform sampler2D u_lrb_color;
 layout(set = 0, binding = 37) uniform sampler2D u_lrb_depth;
 vec3  lrC(vec2 uv)   { return textureLod(u_lr_color, uv, 0.0).rgb; }
-float lrD(vec2 uv)   { return textureLod(u_lr_depth, uv, 0.0).r; }
+float lrD(vec2 uv)   { return dz_std(textureLod(u_lr_depth, uv, 0.0).r); }
 vec4  lrCg0(vec2 uv) { return textureGather(u_lr_color, uv, 0); }
 vec4  lrCg1(vec2 uv) { return textureGather(u_lr_color, uv, 1); }
 vec4  lrCg2(vec2 uv) { return textureGather(u_lr_color, uv, 2); }
-vec4  lrDg(vec2 uv)  { return textureGather(u_lr_depth, uv); }
+vec4  lrDg(vec2 uv)  { return dz_std(textureGather(u_lr_depth, uv)); }
 
 // CAS-style adaptive sharpen — same idea, takes 4 corner neighbours
 // (from textureGather) instead of cardinals.

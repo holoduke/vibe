@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 // Light under the skin (skin_blur.cpp): one direction of the separable blur over the skin's
 // pixels (G-buffer material 4). Every other pixel is discarded - left as it was.
 // The light is blurred, not the colour: lit / albedo, blurred, x the albedo again.
@@ -19,7 +20,7 @@ void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
     vec4 g0 = texelFetch(u_g0, px, 0);
     if (int(g0.a * 255.0 + 0.5) != 4) discard;
-    float z0 = abs(metres(texelFetch(u_depth, px, 0).r));
+    float z0 = abs(metres(dz_std(texelFetch(u_depth, px, 0).r)));
     float wpx = min(pc.proj.w * pc.proj.z / max(z0, 0.05), 40.0);
     if (wpx < 0.75) discard;                          // (far off: less than a pixel - nothing to do)
     vec3 alb0 = max(g0.rgb, vec3(0.02));
@@ -37,7 +38,7 @@ void main() {
             vec3 irr = irr0;                          // (off the skin: as if it were the centre - the light is not taken from cloth or air)
             float k = 1.0;
             if (int(gq.a * 255.0 + 0.5) == 4) {
-                float dz = abs(metres(texelFetch(u_depth, q, 0).r)) - z0;
+                float dz = abs(metres(dz_std(texelFetch(u_depth, q, 0).r))) - z0;
                 k = exp(-(dz * dz) / (0.012 * 0.012));      // (held to the surface: a step of a centimetre or more counts little)
                 irr = mix(irr0, texelFetch(u_src, q, 0).rgb / max(gq.rgb, vec3(0.02)), k);
             }

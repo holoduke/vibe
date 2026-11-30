@@ -8,6 +8,7 @@
 // (The game also blends its surface byte; ours is the material id, which does not blend:
 //  the nearer of the two is kept.)
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 #define SSDM_OUT_IMAGES
 #include "ssdm_common.glsl"
 
@@ -26,7 +27,7 @@ void main() {
             vec4  an = ssdm_unpack1010102(imageLoad(o_g1, p).r);
             vec3  NA = ssdm_oct_decode(an.xy);
             float s  = pc.depth.w * (texelFetch(u_hn, p, 0).w * 255.0 * 0.0005882353 + 0.15);
-            vec3  P  = ssdm_pos_corner(p, texelFetch(u_depth, p, 0).r);
+            vec3  P  = ssdm_pos_corner(p, dz_std(texelFetch(u_depth, p, 0).r));
             rate = ssdm_screen_exit(P, NA, s) * ssdm_puddle5(uv);
         }
         w = max(wgt, clamp(1.0 - rate * rate, 0.0, 1.0));

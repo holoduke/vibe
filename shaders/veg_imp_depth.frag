@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 // Depth pre-pass for the far trees' cards (vegetation.cpp draws detail level 4 with it): the
 // same lookup as cube.frag (veg_leaf.glsl veg_imp_sample), to the bit - the colour pass tests
 // depth EQUAL. The card stands in front of the tree; the depth written is the baked
@@ -9,7 +10,11 @@ layout(location = 6) in vec3 vObjectPos;        // the tree's foot
 layout(location = 7) in vec3 vObjectNormal;     // its block in the atlas, the baked sphere's radius, its middle's height
 layout(location = 9) in vec3 vShellBase;        // size, y squash, turn
 layout(location = 10) flat in vec4 vVegInfo;
+#ifdef VIBE_REVZ
+layout(depth_less) out float gl_FragDepth;         // (it only ever moves away from the eye; reversed depth: depth_conv.glsl)
+#else
 layout(depth_greater) out float gl_FragDepth;
+#endif
 #include "scene_ubo.glsl"
 #include "veg_leaf.glsl"
 layout(set = 0, binding = 4) uniform sampler2D u_normal[19];      // 15 / 18: the baked tree impostors
@@ -37,5 +42,5 @@ void main() {
     if (veg_imp_bare(surf, leaf, vVegInfo.z, scene.season.w)) discard;
     precise vec4 sc = pc.mvp * vec4(surf, 1.0);
     precise float z = sc.z / sc.w;
-    if (vObjectNormal.y > 0.0) gl_FragDepth = max(gl_FragCoord.z, z);      // (a far card keeps its own depth)
+    if (vObjectNormal.y > 0.0) gl_FragDepth = dz_farther(gl_FragCoord.z, z);      // (a far card keeps its own depth)
 }

@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 // Raymarched explosion volume (fireball / smoke column / ground dust).
 //
 // Technique (volumetric explosions as used in games, cf. Dunn,
@@ -137,9 +138,9 @@ void main() {
     // Clip against the full opaque scene (the prepass copy lacked the gun,
     // props and dynamic objects: smoke painted over them from inside).
     vec2  suv = gl_FragCoord.xy * scene.viewport.zw;
-    float zs  = texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r;
+    float zs  = dz_std(texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r);
     if (zs < 0.99999) {
-        vec4 wp = pc.inv_vp * vec4(suv * 2.0 - 1.0, zs, 1.0);
+        vec4 wp = pc.inv_vp * vec4(suv * 2.0 - 1.0, dz_buf(zs), 1.0);
         float ts = distance(wp.xyz / wp.w, ro);
         t1 = min(t1, ts);
     }

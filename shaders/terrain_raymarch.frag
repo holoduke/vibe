@@ -7,6 +7,7 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_ray_query : require
 #extension GL_EXT_control_flow_attributes : require   // ([[dont_unroll]]: loops that keep one copy of a large function in the code)
+#include "depth_conv.glsl"
 #define RM_ONE_COPY [[dont_unroll]]
 
 // Procedural FBM heightfield ray-marched terrain — selectable alternate
@@ -943,7 +944,7 @@ float rm_rt_sun_shadow(vec3 pos, vec3 nor, vec3 sunDir, float self_shadow) {
 #ifndef VIBE_WATER
 void lite_out(vec3 p, vec3 col) {
     vec4 clip = pc.mvp * vec4(p, 1.0);
-    gl_FragDepth = min(clip.z / max(clip.w, 1e-4), 0.999989);
+    gl_FragDepth = dz_cap(clip.z / max(clip.w, 1e-4), 0.999989);
     if (!FLAT_GROUND) col = mix(col, scene.distance_fog_color.rgb, distanceFogAmount(p, scene.camera_pos.xyz));
     outColor = vec4(col, 1.0);
     outGBuffer0 = vec4(clamp(col, vec3(0.0), vec3(1.0)), 8.0 / 255.0);
@@ -1074,11 +1075,11 @@ void main() {
             float dv = scene.rm_perf.y;
             vec2 c = gl_FragCoord.xy * dv * scene.viewport.zw;            // the block's centre
             vec2 o = (dv > 2.5 ? 0.25 * dv : 0.0) * scene.viewport.zw;     // (wider blocks: four gathers)
-            vec4 g0 = textureGather(u_prepass_depth, c - o, 0);
+            vec4 g0 = dz_std(textureGather(u_prepass_depth, c - o, 0));
             float zf = max(max(g0.x, g0.y), max(g0.z, g0.w));
             if (dv > 2.5) {
-                vec4 g1 = textureGather(u_prepass_depth, c + o, 0), g2 = textureGather(u_prepass_depth, c + vec2(o.x, -o.y), 0),
-                     g3 = textureGather(u_prepass_depth, c + vec2(-o.x, o.y), 0);
+                vec4 g1 = dz_std(textureGather(u_prepass_depth, c + o, 0)), g2 = dz_std(textureGather(u_prepass_depth, c + vec2(o.x, -o.y), 0)),
+                     g3 = dz_std(textureGather(u_prepass_depth, c + vec2(-o.x, o.y), 0));
                 zf = max(max(zf, max(max(g1.x, g1.y), max(g1.z, g1.w))),
                          max(max(max(g2.x, g2.y), max(g2.z, g2.w)), max(max(g3.x, g3.y), max(g3.z, g3.w))));
             }
@@ -1166,7 +1167,7 @@ void main() {
         vec3 dc = rr == 1 ? vec3(0.1, 0.2, 1.0) : rr == 2 ? vec3(0.1, 0.8, 0.1) : rr == 3 ? vec3(0.0, 0.9, 0.9) : rr == 4 ? vec3(1.0, 0.9, 0.0) : vec3(1.0, 0.0, 1.0);
         dc *= (int(wrec.w - 1.0) & 1) != 0 ? 0.55 : 1.0;
         vec4 cd = pc.mvp * vec4(ro + rd * t, 1.0);
-        gl_FragDepth = min(cd.z / max(cd.w, 1e-4), 0.999989);
+        gl_FragDepth = dz_cap(cd.z / max(cd.w, 1e-4), 0.999989);
         outColor = vec4(dc * 0.3, 1.0);
         outMotion = vec2(0.0);
         outGBuffer0 = vec4(dc * 0.3, 8.0 / 255.0);
@@ -1193,7 +1194,7 @@ void main() {
     bool  obj_stop = false;
     float t_obj_end = -1.0;     // (the object's own distance, unpadded: the stream's search ends there)
     if (pc.emissive.x < 0.0 && !water_only) {
-        float zpre = texelFetch(u_prepass_depth, ivec2(gl_FragCoord.xy), 0).r;
+        float zpre = dz_std(texelFetch(u_prepass_depth, ivec2(gl_FragCoord.xy), 0).r);
         if (zpre < 0.99999) {
             vec4 Pp = mix(vWNear, vWFar, zpre);
             Pp.xyz += ro * Pp.w;                 // (vWNear / vWFar are relative to the camera)
@@ -1299,7 +1300,7 @@ void main() {
         // shows how many steps each pixel's march took (black 0 .. white 64, red beyond).
         if (t < 0.0) discard;
         vec4 cd = pc.mvp * vec4(ro + rd * t, 1.0);
-        gl_FragDepth = min(cd.z / max(cd.w, 1e-4), 0.999989);
+        gl_FragDepth = dz_cap(cd.z / max(cd.w, 1e-4), 0.999989);
         float sc = float(g_rm_steps) / 64.0;
         outColor = vec4(sc > 1.0 ? vec3(1.0, 0.0, 0.0) * min(sc - 1.0, 1.0) + vec3(0.0, 0.0, 0.2) : vec3(sc), 1.0);
         outMotion = vec2(0.0);
@@ -1648,7 +1649,7 @@ void main() {
 #endif /* VIBE_WATER */
     vec4 clip = pc.mvp * vec4(pos, 1.0);
 #ifndef VIBE_WATER
-    gl_FragDepth = min(clip.z / max(clip.w, 1e-4), 0.999989);
+    gl_FragDepth = dz_cap(clip.z / max(clip.w, 1e-4), 0.999989);
 #endif /* ! VIBE_WATER */
 
     // Distance fog — final atmospheric mix, after all the other

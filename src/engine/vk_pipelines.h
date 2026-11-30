@@ -1,12 +1,37 @@
 #pragma once
 
 #include <vulkan/vulkan.h>
+#include <glm/mat4x4.hpp>
 
 #include <future>
 #include <string>
 #include <vector>
 
 namespace vibe::vkpipe {
+
+// REVERSED DEPTH (shaders/depth_conv.glsl): what an empty scene depth buffer holds, and a depth test
+// written for standard depth as the scene's buffer needs it.
+#ifdef VIBE_REVZ
+inline constexpr float kSceneDepthClear = 0.0f;
+inline constexpr bool  kSceneDepthReversed = true;
+#else
+inline constexpr float kSceneDepthClear = 1.0f;
+inline constexpr bool  kSceneDepthReversed = false;
+#endif
+// The projection's two depth terms as STANDARD depth has them: shaders turn the (standard) depth they read
+// into a distance with these (P[2][2], P[3][2]); of a reversed projection they are -(1 + P[2][2]) and -P[3][2].
+inline float std_p22(const glm::mat4& P) { return kSceneDepthReversed ? -(1.0f + P[2][2]) : P[2][2]; }
+inline float std_p32(const glm::mat4& P) { return kSceneDepthReversed ? -P[3][2] : P[3][2]; }
+inline VkCompareOp scene_depth_compare(VkCompareOp op, bool own_depth) {
+    if (!kSceneDepthReversed || own_depth) return op;
+    switch (op) {
+    case VK_COMPARE_OP_LESS:             return VK_COMPARE_OP_GREATER;
+    case VK_COMPARE_OP_LESS_OR_EQUAL:    return VK_COMPARE_OP_GREATER_OR_EQUAL;
+    case VK_COMPARE_OP_GREATER:          return VK_COMPARE_OP_LESS;
+    case VK_COMPARE_OP_GREATER_OR_EQUAL: return VK_COMPARE_OP_LESS_OR_EQUAL;
+    default:                             return op;
+    }
+}
 
 VkShaderModule load_shader_module(VkDevice device, const std::string& spv_path);
 
@@ -42,6 +67,11 @@ struct GraphicsPipelineConfig {
     // pass's fragment must pass against the *equal* depth value written
     // earlier).
     VkCompareOp depth_compare = VK_COMPARE_OP_LESS_OR_EQUAL;
+    // REVERSED DEPTH (shaders/depth_conv.glsl): callers write their test for standard depth (LESS: the
+    // nearer wins); in a VIBE_REVZ build the builder turns LESS / LESS_OR_EQUAL / GREATER / GREATER_OR_EQUAL
+    // round for every pipeline that draws into the SCENE's depth. A pass with a projection and a depth
+    // picture of its own (a shadow map, a height picture from above) sets this and is left as written.
+    bool own_depth = false;
     int color_attachment_count = 1;
 
     // Per-attachment additive blend — used by the bloom upsample pass to

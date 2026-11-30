@@ -3,6 +3,7 @@
 // left (the reference game's GenerateIndirectCommandHardwareRasterizerCS: there
 // ((count + 15) >> 4) mesh-shader groups of 16 cells; here six vertices per cell).
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 #include "ssdm_common.glsl"
 
 layout(local_size_x = 1) in;

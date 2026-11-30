@@ -9,6 +9,7 @@
 // toggle, so jitter, mip bias, unjittered motion vectors and the compose
 // source routing are shared with the FSR paths.
 
+#include "engine/vk_pipelines.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/streamline.h"
 #include "engine/vk_engine/state/compose.h"
@@ -366,7 +367,7 @@ void VulkanEngine::dispatch_dlss(VkCommandBuffer cmd) {
     c.cameraFar = view_far_;
     c.cameraFOV = glm::radians(view_fov_deg_);
     c.cameraAspectRatio = float(render_extent_.width) / float(std::max(1u, render_extent_.height));
-    c.depthInverted = sl::Boolean::eFalse;
+    c.depthInverted = vkpipe::kSceneDepthReversed ? sl::Boolean::eTrue : sl::Boolean::eFalse;       // (shaders/depth_conv.glsl)
     c.cameraMotionIncluded = sl::Boolean::eTrue;
     c.motionVectors3D = sl::Boolean::eFalse;
     c.motionVectorsJittered = sl::Boolean::eFalse;

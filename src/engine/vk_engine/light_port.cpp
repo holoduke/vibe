@@ -9,6 +9,7 @@
 // VIBE_LP_LAMP_PICK, VIBE_LP_SCREEN_MARCH = 0 / 1. VIBE_LOG_LP=1 logs the state every 2 s.
 
 #include "engine/vk_engine.h"
+#include "engine/vk_pipelines.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/log.h"
 
@@ -163,7 +164,7 @@ void VulkanEngine::light_port_fill(SceneUBO& d) {
     // (the terrain's slot in the materials table: rt.cpp - after the brushes, when it is traced)
     d.lp_flags = glm::ivec4(bits, 0, tlas_includes_terrain_blas() ? int(world_.brushes.size()) : -1, 0);
     const glm::mat4& P = current_frame_view_.proj;
-    d.lp_params = glm::vec4(P[3][2], P[2][2], 1.0f, float(kLoopLamps));
+    d.lp_params = glm::vec4(vkpipe::std_p32(P), vkpipe::std_p22(P), 1.0f, float(kLoopLamps));       // (for standard depth: shaders/depth_conv.glsl)
     d.lp_vp = current_frame_view_.vp;
 
     // The lamp list: the scene block's slots (nearest the eye, rooms, candles, the rocket) and

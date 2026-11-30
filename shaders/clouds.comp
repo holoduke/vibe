@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 // Volumetric clouds.
 //
 // The cloud model is a port of leoawen's "Universal Planetary Volumetric
@@ -243,10 +244,10 @@ vec4 cumulus(ivec2 px) {
     // (the same from inside the layer: the land lies below the layer's base, so the march to
     // that base is always in front of it)
     bool from_above = altitude(ro) > pc.params3.x;
-    vec4 dg = textureGather(u_depth, uv, 0);
+    vec4 dg = dz_std(textureGather(u_depth, uv, 0));
     float dmax = max(max(dg.x, dg.y), max(dg.z, dg.w));
     if (dmax < 0.9995) { return vec4(0.0); }
-    vec4 wf = pc.inv_vp * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    vec4 wf = pc.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(1.0), 1.0);
     vec3 rd = normalize(wf.xyz / wf.w - ro);
     // From below the layer, land is in front of the clouds - unless it stands up into them: a
     // mountain whose flank is above the cloud base has cloud between the eye and itself. The
@@ -254,7 +255,7 @@ vec4 cumulus(ivec2 px) {
     // in front of a far peak was cut out along the peak's outline.
     float t_land = 1e9;
     if (!from_above && dmax < 0.99999) {
-        vec4 wl4 = pc.inv_vp * vec4(uv * 2.0 - 1.0, dmax, 1.0);
+        vec4 wl4 = pc.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(dmax), 1.0);
         vec3 wl = wl4.xyz / wl4.w;
         if (altitude(wl) < pc.params3.x + 20.0) { return vec4(0.0); }
         t_land = distance(wl, ro);
@@ -386,10 +387,10 @@ vec4 cirrus(ivec2 px) {
     if (pc.cirrus.x <= 0.001) return vec4(0.0);
     ivec2 sz = imageSize(o_clouds);
     vec2 uv = (vec2(px) + 0.5) / vec2(sz);
-    vec4 dg = textureGather(u_depth, uv, 0);
+    vec4 dg = dz_std(textureGather(u_depth, uv, 0));
     if (min(min(dg.x, dg.y), min(dg.z, dg.w)) < 0.99999) return vec4(0.0);     // (sky only)
     vec3 ro = pc.eye.xyz;
-    vec4 wf = pc.inv_vp * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    vec4 wf = pc.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(1.0), 1.0);
     vec3 rd = normalize(wf.xyz / wf.w - ro);
     float hc = max(8500.0, pc.params3.x + pc.params3.y + 1500.0);
     float cam_alt = altitude(ro);

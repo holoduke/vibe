@@ -45,7 +45,7 @@ SsdmVtx ssdm_displace(vec2 pxy, bool tilevs) {
     vec2  ndc = uv * 2.0 - 1.0;
 
     // ---- 2 x 2 depth gather (its weights are always 0.25: frac(floor(x) - 0.5) = 0.5) ----
-    vec4  g  = textureGather(u_depth, vec2(iW * (px + 0.5), iH * (py + 0.5)), 0);
+    vec4  g  = dz_std(textureGather(u_depth, vec2(iW * (px + 0.5), iH * (py + 0.5)), 0));
     vec4  dl = vec4(ssdm_lin(g.x), ssdm_lin(g.y), ssdm_lin(g.z), ssdm_lin(g.w));
     float d  = dl.w;
     vec2  b  = floor(uv * vec2(W, H)) - 0.5;

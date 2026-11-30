@@ -13,6 +13,7 @@
 // is ever pushed below the drawn surface (the ray-traced shadows are cast by that surface;
 // see docs/ARCHITECTURE.md).
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 #include "scene_ubo.glsl"
 
 layout(set = 0, binding = 12) uniform sampler2D u_height[6];

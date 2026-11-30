@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 // The ground's shading rate, worked out from the picture itself (frame.cpp, after the terrain's
 // low-resolution march): one texel of the rate image per tile of pixels (8 x 8 or 16 x 16, the

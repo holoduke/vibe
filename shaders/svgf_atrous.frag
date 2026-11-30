@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 
 // SVGF a-trous filter (4a-deep), one of three chained passes.
 //
@@ -59,9 +60,9 @@ float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 // a unit vector for the dot-product weight, so the basis doesn't
 // matter.
 vec3 normal_from_depth(ivec2 ip) {
-    float z  = texelFetch(u_depth, ip,                    0).r;
-    float zx = texelFetch(u_depth, ip + ivec2(1, 0),      0).r;
-    float zy = texelFetch(u_depth, ip + ivec2(0, 1),      0).r;
+    float z  = dz_std(texelFetch(u_depth, ip,                    0).r);
+    float zx = dz_std(texelFetch(u_depth, ip + ivec2(1, 0),      0).r);
+    float zy = dz_std(texelFetch(u_depth, ip + ivec2(0, 1),      0).r);
     // Build two tangent vectors in pixel-space (x, y, dz/dxy) and take
     // their cross product. Pixel scale is 1 in xy and (zx - z) in z
     // for the x-tangent (same for y); normalising kills the absolute
@@ -88,7 +89,7 @@ void main() {
     const float sigma_n = at.params.w;
 
     vec3  c0 = texelFetch(u_color,  ip, 0).rgb;
-    float z0 = texelFetch(u_depth,  ip, 0).r;
+    float z0 = dz_std(texelFetch(u_depth,  ip, 0).r);
     vec2  m0 = texelFetch(u_moments,ip, 0).rg;
     float var0 = max(0.0, m0.y - m0.x * m0.x);
     // sqrt(variance) with a small floor: the floor stops a perfectly
@@ -103,8 +104,8 @@ void main() {
     // Screen-space depth gradient used by the depth edge-stop. Pixel-
     // scale; for stride>1 we scale up so the gate matches the actual
     // sample spacing.
-    float dzdx = texelFetch(u_depth, ip + ivec2(1, 0), 0).r - z0;
-    float dzdy = texelFetch(u_depth, ip + ivec2(0, 1), 0).r - z0;
+    float dzdx = dz_std(texelFetch(u_depth, ip + ivec2(1, 0), 0).r) - z0;
+    float dzdy = dz_std(texelFetch(u_depth, ip + ivec2(0, 1), 0).r) - z0;
     // Sky pixels (z = 1.0 with default depth clear) have zero local
     // gradient and self-occlude all neighbours unless we let them
     // accept any tap. We can short-circuit: if z0 >= 0.9999 the pixel
@@ -125,7 +126,7 @@ void main() {
             if (p.x < 0 || p.y < 0 || p.x >= isz.x || p.y >= isz.y) continue;
 
             vec3  cq = texelFetch(u_color, p, 0).rgb;
-            float zq = texelFetch(u_depth, p, 0).r;
+            float zq = dz_std(texelFetch(u_depth, p, 0).r);
             // Sky neighbours get rejected via the depth gate below
             // (z0 < 1 but zq == 1 -> huge dz, w_z -> 0).
 

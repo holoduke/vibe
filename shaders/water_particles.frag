@@ -1,6 +1,7 @@
 #version 460
 // The shallow-water solver's foam particles (water_particles.vert): a lit white disc, premultiplied.
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 #include "scene_ubo.glsl"
 
 layout(location = 0) in vec2 vUv;

@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 // Hi-Z pyramid build for vegetation occlusion culling. Each dispatch
 // writes one mip: texel = MAX depth (farthest) of the 2x2 (or 3x3 at odd
 // edges) footprint in the source level. Level 0 reads the prepass depth
@@ -20,7 +21,7 @@ void main() {
         for (int x = 0; x < 3; ++x) {
             if ((x == 2 && (ssz.x & 1) == 0) || (y == 2 && (ssz.y & 1) == 0)) continue;
             ivec2 s = min(s0 + ivec2(x, y), ssz - 1);
-            float v = pc.info.x == 1 ? texelFetch(u_src_depth, s, 0).r : imageLoad(u_src, s).r;
+            float v = pc.info.x == 1 ? dz_std(texelFetch(u_src_depth, s, 0).r) : imageLoad(u_src, s).r;
             m = max(m, v);
         }
     imageStore(u_dst, d, vec4(m));

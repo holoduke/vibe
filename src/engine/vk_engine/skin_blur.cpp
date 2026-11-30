@@ -111,7 +111,7 @@ void VulkanEngine::render_skin_blur(VkCommandBuffer cmd) {
     // proj: x, y turn a depth into metres (P[2][2], P[3][2]); z pixels a metre covers at 1 m; w the
     // width of the scatter, metres (VIBE_SKIN_BLUR_MM, default 9)
     static const float kWidth = (std::getenv("VIBE_SKIN_BLUR_MM") ? float(std::atof(std::getenv("VIBE_SKIN_BLUR_MM"))) : 9.0f) * 0.001f;
-    pc.proj = glm::vec4(P[2][2], P[3][2], std::abs(P[1][1]) * 0.5f * float(render_extent_.height), kWidth);
+    pc.proj = glm::vec4(vkpipe::std_p22(P), vkpipe::std_p32(P), std::abs(P[1][1]) * 0.5f * float(render_extent_.height), kWidth);
     VkViewport vp{ 0.0f, 0.0f, float(render_extent_.width), float(render_extent_.height), 0.0f, 1.0f };
     VkRect2D sc{ { 0, 0 }, render_extent_ };
     auto pass = [&](VkImageView target, VkDescriptorSet set, glm::vec2 dir) {

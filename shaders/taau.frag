@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 
 // Temporal Anti-Aliasing Upsample (TAAU). Runs AFTER the standard TAA
 // pass; consumes its LR history output and a previous-frame native-res
@@ -82,7 +83,7 @@ void main() {
     // castle/mountain pixel into a sky pixel via a too-loose variance
     // clip at the silhouette is what produces the "ghost castle in
     // the sky right of it" artifact at non-100% render scale.
-    float d_lr = texelFetch(depth_lr, lr_ip, 0).r;
+    float d_lr = dz_std(texelFetch(depth_lr, lr_ip, 0).r);
     if (d_lr >= 0.99999) {
         outColor = vec4(texture(cur_lr, lr_uv).rgb, 1.0);
         return;

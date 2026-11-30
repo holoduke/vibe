@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 // The terrain's own temporal upscaler ("temporal reconstruction", with the terrain drawn at less
 // than full size). Drawn just before the world pass into a picture of the terrain alone, which
@@ -128,7 +129,7 @@ void main() {
         vec4  hr = (pc.tex_params.y > 0.5) ? texelFetch(u_lrb_color, px, 0) : texelFetch(u_lrb_depth, px, 0);
         if (!cur || g_edge_motion.z > 0.5 || hr.a <= 0.0) {
             if (w > 0.24) {
-                float sd = texelFetch(u_lr_depth, ki, 0).r;
+                float sd = dz_std(texelFetch(u_lr_depth, ki, 0).r);
                 if (sd >= 0.99999) { outResolved = vec4(0.0, 0.0, 0.0, -1.0); return; }
                 outResolved = vec4(hr.a > 0.0 ? mix(hr.rgb, smp, 0.6) : smp, 0.05 / max(1.0000016667 - sd, 1e-7));
                 return;

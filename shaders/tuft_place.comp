@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 // Grass, placed on the GPU every frame - the reference game's automatic placement (its
 // placement shader placement pass, read from the compiled shader; this is
 // our own code for it). vk_engine/plant_gpu.cpp runs it right after plant_cull.comp, once for
@@ -180,7 +181,7 @@ bool occluded(vec3 c, float r) {
     if (lo.x < 0.0 || lo.y < 0.0 || hi.x > 1.0 || hi.y > 1.0) return false;       // (partly off last frame's picture)
     vec4 nc = pc.prev_vp * vec4(c + normalize(pc.cam.xyz - c) * r, 1.0);
     if (nc.w <= 1e-4) return false;
-    float znear = nc.z / nc.w;
+    float znear = dz_std(nc.z / nc.w);
     vec2  sz  = vec2(textureSize(u_hiz, 0));
     float mip = clamp(ceil(log2(max(max(ext.x * sz.x, ext.y * sz.y), 1.0))), 0.0, float(textureQueryLevels(u_hiz) - 1));
     float z = textureLod(u_hiz, lo, mip).r;

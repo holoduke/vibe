@@ -3,6 +3,7 @@
 // the main render_world color pass that emits every cube/cylinder draw.
 // Split out of the old monolithic world.cpp (maintainability pass).
 
+#include "engine/vk_pipelines.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/terrain_raymarch.h"
 #include "engine/vk_engine/state/environment.h"
@@ -94,7 +95,13 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
         view_fov_deg_ = glm::mix(glm::clamp(rt_.fov_deg, 55.0f, 100.0f), kAimFov, glm::smoothstep(0.0f, 1.0f, aim_zoom_));
         view_fov_deg_ = std::min(view_fov_deg_ + jeep_fov_extra(), 115.0f);       // (driving: a little wider with speed and the boost - jeep.cpp)
     }
+#ifdef VIBE_REVZ
+    // (reversed depth: the same two planes the other way round - the near plane at 1, the far at 0. The
+    //  buffer then holds exactly 1 - what it held, and resolves the distance: shaders/depth_conv.glsl)
+    fv.proj = glm::perspective(glm::radians(view_fov_deg_), aspect, view_far_, 0.05f);
+#else
     fv.proj = glm::perspective(glm::radians(view_fov_deg_), aspect, 0.05f, view_far_);
+#endif
     fv.proj[1][1] *= -1.0f;
     if (rt_.taa_jitter_enabled || rt_.fsr2_enabled) {
         auto halton = [](int b, int i) {
@@ -867,8 +874,8 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
         // effective world-space push is sub-mm at near depth and a
         // few cm at 1 km — invisible to the eye, decisive for the
         // depth test.
-        vkCmdSetDepthBias(cmd, /*const*/ 16.0f, /*clamp*/ 0.0f,
-                          /*slope*/ 1.5f);
+        vkCmdSetDepthBias(cmd, /*const*/ vkpipe::kSceneDepthReversed ? -16.0f : 16.0f, /*clamp*/ 0.0f,
+                          /*slope*/ vkpipe::kSceneDepthReversed ? -1.5f : 1.5f);       // (away from the eye: the other sign in reversed depth)
         VkDeviceSize woff = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &water_plane_mesh_.vertex_buffer, &woff);
         vkCmdBindIndexBuffer(cmd, water_plane_mesh_.index_buffer, 0,

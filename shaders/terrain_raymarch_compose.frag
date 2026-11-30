@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 // Bilinear upscale + depth-aware composite for the half-res procedural
 // raymarched terrain. Runs as a fullscreen-tri AT THE START of the main
@@ -98,5 +99,5 @@ void main() {
     outGBuffer1  = vec4(0.5, 0.5, kept ? 0.7 : 0.6, 0.0);
     outColor     = vec4(c, 1.0);
     outMotion    = edge_motion.z > 0.5 ? edge_motion.xy : texture(u_lr_motion, uv).rg;
-    gl_FragDepth = lr_depth;
+    gl_FragDepth = dz_buf(lr_depth);
 }

@@ -621,6 +621,16 @@ target_compile_definitions(vibe_engine PRIVATE
     VIBE_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders"
 )
 
+# --- Reversed depth (shaders/depth_conv.glsl; docs/ARCHITECTURE.md "Reversed depth") ---
+# The scene's depth buffer with near = 1 and far = 0. One switch for the C++ (VIBE_REVZ: the projection,
+# the depth tests, the clears, what the upscalers are told) and for every shader (-DVIBE_REVZ=1).
+option(VIBE_REVERSED_DEPTH "The scene's depth buffer runs from 1 (near) to 0 (far)" OFF)
+set(VIBE_REVZ_DEF)
+if(VIBE_REVERSED_DEPTH)
+    add_compile_definitions(VIBE_REVZ=1)
+    set(VIBE_REVZ_DEF -DVIBE_REVZ=1)
+endif()
+
 # --- Shader compilation ---
 file(GLOB SHADER_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/shaders/*.vert"
@@ -654,7 +664,7 @@ foreach(SHADER ${SHADER_SOURCES})
         # -O = SPIR-V optimisation (perf preset). Enables dead-code
         # elimination, common-subexpression elim, loop unrolling.
         # Equivalent to running spirv-opt -O on the output.
-        COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${_vibe_def} ${SHADER} -o ${SPV_OUT}
+        COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF} ${_vibe_def} ${SHADER} -o ${SPV_OUT}
         DEPENDS ${SHADER} ${SHADER_INCLUDES}
         COMMENT "Compiling shader ${SHADER_NAME}"
         VERBATIM)
@@ -668,7 +678,7 @@ endforeach()
 set(CUBE_GBUF_SPV "${SHADER_OUTPUT_DIR}/cube_gbuf.frag.spv")
 add_custom_command(
     OUTPUT ${CUBE_GBUF_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
             -DVIBE_GBUFFER_ONLY=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/cube.frag -o ${CUBE_GBUF_SPV}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/cube.frag ${SHADER_INCLUDES}
@@ -682,7 +692,7 @@ list(APPEND COMPILED_SHADERS ${CUBE_GBUF_SPV})
 set(CUBE_GBUF_TERRAIN_SPV "${SHADER_OUTPUT_DIR}/cube_gbuf_terrain.frag.spv")
 add_custom_command(
     OUTPUT ${CUBE_GBUF_TERRAIN_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
             -DVIBE_GBUFFER_ONLY=1 -DVIBE_TERRAIN_ONLY=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/cube.frag -o ${CUBE_GBUF_TERRAIN_SPV}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/cube.frag ${SHADER_INCLUDES}
@@ -695,7 +705,7 @@ list(APPEND COMPILED_SHADERS ${CUBE_GBUF_TERRAIN_SPV})
 set(DEFERRED_PF_SPV "${SHADER_OUTPUT_DIR}/deferred_lighting_pf.frag.spv")
 add_custom_command(
     OUTPUT ${DEFERRED_PF_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
             -DVIBE_LP_POSFETCH=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/deferred_lighting.frag -o ${DEFERRED_PF_SPV}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/deferred_lighting.frag ${SHADER_INCLUDES}
@@ -710,7 +720,7 @@ list(APPEND COMPILED_SHADERS ${DEFERRED_PF_SPV})
 set(SUN_SHAFTS_SPV "${SHADER_OUTPUT_DIR}/sun_shafts.frag.spv")
 add_custom_command(
     OUTPUT ${SUN_SHAFTS_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
             -DSUN_SHAFTS=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/compose.frag -o ${SUN_SHAFTS_SPV}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/compose.frag ${SHADER_INCLUDES}
@@ -723,7 +733,7 @@ list(APPEND COMPILED_SHADERS ${SUN_SHAFTS_SPV})
 set(CLOUDS_OVER_SPV "${SHADER_OUTPUT_DIR}/clouds_over.frag.spv")
 add_custom_command(
     OUTPUT ${CLOUDS_OVER_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
             -DCLOUDS_OVER=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/compose.frag -o ${CLOUDS_OVER_SPV}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/compose.frag ${SHADER_INCLUDES}
@@ -738,7 +748,7 @@ list(APPEND COMPILED_SHADERS ${CLOUDS_OVER_SPV})
 set(SKY_FILL_SPV "${SHADER_OUTPUT_DIR}/sky_fill.frag.spv")
 add_custom_command(
     OUTPUT ${SKY_FILL_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
             -DSKY_FILL=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/compose.frag -o ${SKY_FILL_SPV}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/compose.frag ${SHADER_INCLUDES}
@@ -751,7 +761,7 @@ list(APPEND COMPILED_SHADERS ${SKY_FILL_SPV})
 set(TR_SUMMER_SPV "${SHADER_OUTPUT_DIR}/terrain_raymarch_summer.frag.spv")
 add_custom_command(
     OUTPUT ${TR_SUMMER_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
             -DVIBE_SUMMER=1 -DVIBE_GROUND=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_SUMMER_SPV}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
@@ -765,7 +775,7 @@ list(APPEND COMPILED_SHADERS ${TR_SUMMER_SPV})
 set(TR_LITE_SPV "${SHADER_OUTPUT_DIR}/terrain_raymarch_lite.frag.spv")
 add_custom_command(
     OUTPUT ${TR_LITE_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
             -DVIBE_LITE=1 -DVIBE_LITE_MASK=65023 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_LITE_SPV}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
@@ -778,7 +788,7 @@ list(APPEND COMPILED_SHADERS ${TR_LITE_SPV})
 set(TR_BAKE_SPV "${SHADER_OUTPUT_DIR}/terrain_bake.frag.spv")
 add_custom_command(
     OUTPUT ${TR_BAKE_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
             -DVIBE_BAKE=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_BAKE_SPV}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
@@ -791,7 +801,7 @@ list(APPEND COMPILED_SHADERS ${TR_BAKE_SPV})
 set(TR_MARCH_SPV "${SHADER_OUTPUT_DIR}/terrain_march_lo.frag.spv")
 add_custom_command(
     OUTPUT ${TR_MARCH_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
             -DVIBE_MARCH_ONLY=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_MARCH_SPV}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
@@ -802,7 +812,7 @@ list(APPEND COMPILED_SHADERS ${TR_MARCH_SPV})
 set(WATER_SPV "${SHADER_OUTPUT_DIR}/water.frag.spv")
 add_custom_command(
     OUTPUT ${WATER_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
             -DVIBE_WATER=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${WATER_SPV}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
@@ -815,7 +825,7 @@ list(APPEND COMPILED_SHADERS ${WATER_SPV})
 set(TR_WATER_PASS_SPV "${SHADER_OUTPUT_DIR}/terrain_water_pass.frag.spv")
 add_custom_command(
     OUTPUT ${TR_WATER_PASS_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
             -DVIBE_WATER_PASS=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_WATER_PASS_SPV}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
@@ -828,7 +838,7 @@ list(APPEND COMPILED_SHADERS ${TR_WATER_PASS_SPV})
 set(TR_HIT_SPV "${SHADER_OUTPUT_DIR}/terrain_hit.frag.spv")
 add_custom_command(
     OUTPUT ${TR_HIT_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
             -DVIBE_HIT=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_HIT_SPV}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}

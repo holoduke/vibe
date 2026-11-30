@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 // Depth-prepass fragment for GPU vegetation: same LOD-fade dither and
 // impostor silhouette cut as cube.frag so the prepass depth matches the
 // colour pass exactly (LESS_OR_EQUAL).

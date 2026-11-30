@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 // Projected laser-burn decal (screen-space / deferred decal technique:
 // the decal is a box volume; each covered pixel rebuilds its world position
 // from scene depth, moves it into the decal's frame and shades it there, so
@@ -74,10 +75,10 @@ vec3 heat_color(float t) {
 
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
-    float zs = texelFetch(u_scene_depth, px, 0).r;
+    float zs = dz_std(texelFetch(u_scene_depth, px, 0).r);
     if (zs >= 0.99999) discard;
     vec2 suv = gl_FragCoord.xy * scene.viewport.zw;
-    vec4 wp4 = pc.inv_vp * vec4(suv * 2.0 - 1.0, zs, 1.0);
+    vec4 wp4 = pc.inv_vp * vec4(suv * 2.0 - 1.0, dz_buf(zs), 1.0);
     vec3 P = wp4.xyz / wp4.w;
 
     vec3  C = pc.color.xyz;

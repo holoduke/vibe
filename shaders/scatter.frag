@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#include "depth_conv.glsl"
 
 // Ground clutter fragment: rock-textured Lambert with the scene's sun +
 // shadow + sky ambient. Ships pre-shaded colour through the gbuffer as
@@ -30,7 +31,11 @@ layout(push_constant) uniform PC {
 } pc;
 
 // (Stones are real geometry now; the depth write below is the raster depth.)
+#ifdef VIBE_REVZ
+layout(depth_less) out float gl_FragDepth;         // (it only ever moves away from the eye; reversed depth: depth_conv.glsl)
+#else
 layout(depth_greater) out float gl_FragDepth;
+#endif
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec2 outMotion;
 layout(location = 2) out vec4 outGBuffer0;
