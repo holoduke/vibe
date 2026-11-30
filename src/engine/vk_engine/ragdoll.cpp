@@ -140,23 +140,31 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     }
     // The ground it falls on: the ground the player walks on, which is not everywhere the
     // physics' own (the paved road lies higher; beyond the home terrain there is none).
+    // (2026-11-30, "dying people falling through ground" / "why not using terrain and object
+    // physics?": this was a flat slab at the bare terrain's height - a body on a paved pad or a
+    // floor fell through what it stood on. Now the body has THE REAL GROUND under it in the
+    // physics, as a car has: a height field 32 m across, a height every half metre, of the
+    // ground with its paved pads, kerbs and ramps (car_ground). It lies on the slope as it is,
+    // rolls down a bank, hangs over a pad's edge. What stands on the ground - walls, furniture,
+    // trees, rocks - is the physics' own already. Only a body that stood still on a floor the
+    // physics does not have (nothing solid found under its feet) still gets a flat slab there.)
+    constexpr int kGN = 64; constexpr float kGCell = 0.5f;
+    const glm::vec2 g_org(std::floor(c->origin.x / kGCell) * kGCell - 0.5f * float(kGN) * kGCell, std::floor(c->origin.z / kGCell) * kGCell - 0.5f * float(kGN) * kGCell);
+    std::vector<float> gh(size_t(kGN) * size_t(kGN));
+    for (int j = 0; j < kGN; ++j)
+        for (int i = 0; i < kGN; ++i) gh[size_t(j) * kGN + size_t(i)] = car_ground(g_org.x + float(i) * kGCell, g_org.y + float(j) * kGCell);
     glm::vec3 fp = c->origin;
-    const float e = 1.5f;
-    // (2026-11-30, "dying people falling through ground": this was the bare terrain's height. A
-    // body on a paved pad - the launch pad's concrete, the airfield's apron, a terrace, a car
-    // park - or on a floor in a building fell through what it stood on, down to the terrain
-    // underneath. Now: the ground with its paved pads, as the people and the cars have it
-    // (car_ground); and a body that stood still on something higher than that - a floor, a
-    // roof, a platform - lies on the level its feet were on.)
     fp.y = car_ground(fp.x, fp.z);
-    glm::vec3 fn = glm::normalize(glm::vec3(car_ground(fp.x - e, fp.z) - car_ground(fp.x + e, fp.z), 2.0f * e,
-                                            car_ground(fp.x, fp.z - e) - car_ground(fp.x, fp.z + e)));
+    bool slab = false;
     {
         float low = 1.0e9f;
         for (int k = 0; k < kCorpseParts; ++k) low = std::min(low, std::min(parts[k].a.y, parts[k].b.y) - parts[k].radius);
-        if (low > fp.y + 0.6f && low < fp.y + 40.0f && std::abs(velocity.y) < 1.0f) { fp.y = low; fn = glm::vec3(0.0f, 1.0f, 0.0f); }
+        if (low > fp.y + 0.6f && low < fp.y + 40.0f && std::abs(velocity.y) < 1.0f) {
+            const PhysicsWorld::RayHit under = physics_->raycast(glm::vec3(fp.x, low + 0.5f, fp.z), glm::vec3(0.0f, -1.0f, 0.0f), 1.0f);
+            if (!under.hit || under.dynamic) { fp.y = low; slab = true; }
+        }
     }
-    c->rag = physics_->add_ragdoll(parts, kCorpseParts, velocity, &fp, fn);
+    c->rag = physics_->add_ragdoll(parts, kCorpseParts, velocity, slab ? &fp : nullptr, glm::vec3(0.0f, 1.0f, 0.0f), gh.data(), kGN, g_org, kGCell);
     if (!c->rag) return;
     for (int k = 0; k < kCorpseParts; ++k) {
         c->q0[k] = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);

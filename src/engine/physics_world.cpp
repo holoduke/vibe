@@ -259,7 +259,7 @@ struct PhysicsWorld::Impl {
     // greedy decomposition produced the same boxes (e.g. carves outside
     // the collision-build radius, or no carves between two cadence ticks).
     size_t voxel_shape_hash = 0;
-    struct Ragdoll { std::vector<JPH::BodyID> bodies; std::vector<JPH::Ref<JPH::Constraint>> joints; JPH::BodyID floor; };
+    struct Ragdoll { std::vector<JPH::BodyID> bodies; std::vector<JPH::Ref<JPH::Constraint>> joints; JPH::BodyID floor, ground; };
     std::unordered_map<uint32_t, Ragdoll> ragdolls;
     std::unordered_map<uint32_t, JPH::BodyID> corpse_cars;     // (corpse_cars_set)
     std::unordered_map<uint32_t, JPH::BodyID> ids;
@@ -875,10 +875,24 @@ uint32_t PhysicsWorld::add_dynamic_sphere(glm::vec3 c, float radius,
 }
 
 uint32_t PhysicsWorld::add_ragdoll(const RagdollPart* parts, size_t n, glm::vec3 linvel,
-                                   const glm::vec3* floor_point, glm::vec3 floor_normal) {
+                                   const glm::vec3* floor_point, glm::vec3 floor_normal,
+                                   const float* ground, int ground_n, glm::vec2 ground_origin, float ground_cell) {
     if (n == 0 || n > 32) return 0;
     JPH::BodyInterface& bi = impl_->system.GetBodyInterface();
     Impl::Ragdoll rg;
+    if (ground && ground_n >= 4) {          // the real ground under it, as a height field (as a car's: vehicle_set_ground)
+        int block = 2;
+        for (int b = 8; b >= 2; b >>= 1) if (ground_n % b == 0) { block = b; break; }
+        JPH::HeightFieldShapeSettings ss(ground, JPH::Vec3(ground_origin.x, 0.0f, ground_origin.y), JPH::Vec3(ground_cell, 1.0f, ground_cell), JPH::uint32(ground_n));
+        ss.mBlockSize = JPH::uint32(block);
+        JPH::ShapeSettings::ShapeResult sr = ss.Create();
+        if (sr.HasError()) log::errorf("[jolt] a body's ground: %s", sr.GetError().c_str());
+        else {
+            JPH::BodyCreationSettings gb(sr.Get(), JPH::RVec3(0.0f, 0.0f, 0.0f), JPH::Quat::sIdentity(), JPH::EMotionType::Static, Layers::NON_MOVING);
+            gb.mFriction = 0.9f;
+            rg.ground = bi.CreateAndAddBody(gb, JPH::EActivation::DontActivate);
+        }
+    }
     if (floor_point) {
         const glm::vec3 nrm = glm::normalize(floor_normal);
         const glm::vec3 ax = glm::cross(glm::vec3(0, 1, 0), nrm);
@@ -1045,6 +1059,10 @@ void PhysicsWorld::remove_ragdoll(uint32_t id) {
     if (it == impl_->ragdolls.end()) return;
     for (auto& c : it->second.joints) impl_->system.RemoveConstraint(c);
     JPH::BodyInterface& bi = impl_->system.GetBodyInterface();
+    if (!it->second.ground.IsInvalid()) {
+        if (bi.IsAdded(it->second.ground)) bi.RemoveBody(it->second.ground);
+        bi.DestroyBody(it->second.ground);
+    }
     if (!it->second.floor.IsInvalid()) {
         if (bi.IsAdded(it->second.floor)) bi.RemoveBody(it->second.floor);
         bi.DestroyBody(it->second.floor);

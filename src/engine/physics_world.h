@@ -169,8 +169,14 @@ public:
     // `floor_point` / `floor_normal`: a floor of its own under it (a slab 16 m across through
     // that point), for where the ground the game stands on is not the physics' ground - the
     // paved road, the world beyond the home terrain. Removed with the ragdoll.
+    // `ground` (2026-11-30): THE REAL GROUND under it instead - a height field of ground_n x
+    // ground_n heights (rows along z) from ground_origin, ground_cell apart, as a car has under
+    // it (vehicle_set_ground): the body lies on the slope, the kerb, the pad's edge as they are.
+    // With it the flat slab is made only if floor_point is given too (a floor in a building
+    // that the physics does not have).
     uint32_t add_ragdoll(const RagdollPart* parts, size_t n, glm::vec3 linear_velocity,
-                         const glm::vec3* floor_point = nullptr, glm::vec3 floor_normal = glm::vec3(0.0f, 1.0f, 0.0f));
+                         const glm::vec3* floor_point = nullptr, glm::vec3 floor_normal = glm::vec3(0.0f, 1.0f, 0.0f),
+                         const float* ground = nullptr, int ground_n = 0, glm::vec2 ground_origin = glm::vec2(0.0f), float ground_cell = 0.5f);
     bool ragdoll_part(uint32_t id, size_t part, glm::vec3& pos, glm::quat& rot) const;   // centre + orientation
     void ragdoll_impulse(uint32_t id, size_t part, glm::vec3 impulse, glm::vec3 at);
     void ragdoll_set_velocity(uint32_t id, size_t part, glm::vec3 v);      // (a body that was moving when it became the physics')
