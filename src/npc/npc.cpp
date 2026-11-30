@@ -927,8 +927,15 @@ struct World::Impl {
         // above the ground at the kerb's middle - he stood sunk in it at the ground's height), in
         // front of the shelter or under its roof clear of the bench, the glass ends at 2 m either
         // side, the bin and the sign post (both 2.9 .. 3.2 m along).
-        const float back = hrng.range(0.5f, 2.1f), along = hrng.range(-1.0f, 1.0f) * (back > 1.35f ? 1.75f : 2.6f);
-        a.cm_spot = ns.kerb + glm::vec3(ns.fwd.x, 0.0f, ns.fwd.y) * along + glm::vec3(-ns.fwd.y, 0.0f, ns.fwd.x) * back;
+        // (not in another's body: a few tries for a spot 0.75 m from those who wait there already)
+        for (int k = 0; k < 12; ++k) {
+            const float back = hrng.range(0.5f, 2.1f), along = hrng.range(-1.0f, 1.0f) * (back > 1.35f ? 1.75f : 2.6f);
+            a.cm_spot = ns.kerb + glm::vec3(ns.fwd.x, 0.0f, ns.fwd.y) * along + glm::vec3(-ns.fwd.y, 0.0f, ns.fwd.x) * back;
+            bool clear = true;
+            for (const Agent& o : agents)
+                if (&o != &a && o.role == Commuter && o.cm_stop == st && glm::distance(glm::vec2(o.cm_spot.x, o.cm_spot.z), glm::vec2(a.cm_spot.x, a.cm_spot.z)) < 0.75f) { clear = false; break; }
+            if (clear) break;
+        }
         a.cm_spot.y = stop_floor(glm::vec2(a.cm_spot.x, a.cm_spot.z), ground_h ? ground_h(a.cm_spot.x, a.cm_spot.z) : ns.kerb.y);
     }
     void step_commuter(Agent& a, float dt) {

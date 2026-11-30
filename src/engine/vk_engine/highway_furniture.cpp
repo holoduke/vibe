@@ -79,8 +79,8 @@ std::vector<uint8_t> g_lamp;
 std::vector<glm::vec3> g_lamp_light;
 const float kLampSide = 7.5f, kLampHigh = 8.0f, kLampArm = 2.4f;
 // The junction with the castle lane (highway.h Junction). `g_mouth[i]`: station i lies across
-// the lane's mouth - 1: the lane leaves on the landward side (no lamp, no reflector post
-// there), 2: on the seaward side (no guard rail there). The stop sign: on the lane's
+// the lane's mouth - flags: 1 the lane leaves on the landward side (no lamp, no reflector post
+// there), 2 on the seaward side (no guard rail there); a bus stop sets both. The stop sign: on the lane's
 // right-hand side for whoever drives up to the highway, just before the stop line.
 std::vector<uint8_t> g_mouth;
 struct StopSign { int station = -1; glm::vec3 base{0.0f}; glm::vec2 w{0.0f}; };     // the station nearest its junction (its stretch makes it), the foot of its post (home coordinates), the way its side road leaves
@@ -191,7 +191,7 @@ void make_stations(glm::vec3 base) {
             const float d2 = glm::dot(r, r);
             if (d2 < bd) { bd = d2; jn_station = int(i); }
             if (std::abs(glm::dot(r, jn.w)) < 12.0f && std::abs(glm::dot(r, side)) < highway::kPaved * jn.k + highway::kJnFlare + 2.5f)
-                g_mouth[i] = glm::dot(glm::vec2(g_st[i].sea.x, g_st[i].sea.z), jn.w) > 0.0f ? 2 : 1;
+                g_mouth[i] |= glm::dot(glm::vec2(g_st[i].sea.x, g_st[i].sea.z), jn.w) > 0.0f ? 2 : 1;
         }
         const glm::vec2 right(jn.w.y, -jn.w.x);                  // (of a driver coming up the lane to the highway)
         // (beside the side road's paving: a lane's 4 m, the airfield's 12 m; a wide road's mouth
@@ -200,6 +200,19 @@ void make_stations(glm::vec3 base) {
         const float sv = highway::kPaved * jn.k + (kSignSide - 2.0f);        // (1.3 m off the paving's edge, as at the lane)
         const glm::vec2 f = jn.j + jn.w * su + right * sv;
         if (jn_station >= 0) g_signs.push_back({ jn_station, glm::vec3(f.x, highway::junction_lane_h(jn, su) - 0.05f, f.y), jn.w });
+    }
+    // The bus's places (internal.h kBusStopHints): a stop either side of the road, 12 m before and
+    // after the nearest point, each 9 m long on a strip 3.4 m deep from the verge - no guard rail
+    // along them (2026-11-30: it ran between the kerb and the shelter), no lamp or reflector post
+    // in them. Both sides, 24 m (six stations) either way of that point.
+    for (const glm::vec2& hint : kBusStopHints) {
+        size_t k = 0; float bd = 1e30f;
+        for (size_t i = 0; i < g_st.size(); ++i) {
+            const glm::vec2 r = glm::vec2(g_st[i].p.x, g_st[i].p.z) - hint;
+            if (glm::dot(r, r) < bd) { bd = glm::dot(r, r); k = i; }
+        }
+        if (bd > 40.0f * 40.0f) continue;
+        for (size_t i = (k > 6 ? k - 6 : 0); i <= k + 6 && i < g_st.size(); ++i) g_mouth[i] |= 3;
     }
     // The lamps: the station nearest the launch site, and 500 stations (2 km) either way along
     // the road (the course is a ring: counted round it).
@@ -213,12 +226,12 @@ void make_stations(glm::vec3 base) {
         const size_t n = g_st.size();
         for (size_t i0 = 5; i0 < n; i0 += 10) {
             size_t i = i0;
-            while (i + 1 < n && i < i0 + 5 && g_mouth[i] == 1) ++i;      // (not in the mouth of the castle lane: beside it)
+            while (i + 1 < n && i < i0 + 5 && (g_mouth[i] & 1)) ++i;      // (not in the mouth of the castle lane: beside it)
             const size_t d = i > k0 ? i - k0 : k0 - i;
             if (std::min(d, n - d) > 500) continue;
             // (not in the mouth of the service station's way in: terrain.h kStation*)
             if (std::abs(g_st[i].p.z - kStationZ) < 19.0f && std::abs(g_st[i].p.x - (kStationX + 42.7f)) < 14.0f) continue;
-            if (g_mouth[i] == 1) continue;
+            if ((g_mouth[i] & 1)) continue;
             g_lamp[i] = 1;
             g_lamp_light.push_back(g_st[i].p - g_st[i].sea * (kLampSide - kLampArm) + glm::vec3(0.0f, kLampHigh - 0.25f, 0.0f));
             // (VIBE_LOG_LAMPS=1: where they stand and which way the road runs there - for test views)
@@ -274,9 +287,9 @@ void build_stretch(size_t c, std::vector<game::LevelMesh>& out, const globe::Rin
     for (size_t i = c0; i < c1; ++i) {
         const St& s = st[i];
         // -- the post of the guard rail: a steel channel behind the beam (not across a side road's mouth) --
-        if (mouth(i) != 2) post(steel, s.p + s.sea * (kRail + 0.09f), s.dir, s.sea, 0.045f, 0.06f, -0.25f, 0.72f);
+        if (!(mouth(i) & 2)) post(steel, s.p + s.sea * (kRail + 0.09f), s.dir, s.sea, 0.045f, 0.06f, -0.25f, 0.72f);
         // -- the beam, from every second station to the one 8 m on, seen from both sides --
-        if (i % 2 == 0 && i + 2 < st.size() && mouth(i) != 2 && mouth(i + 1) != 2 && mouth(i + 2) != 2) {
+        if (i % 2 == 0 && i + 2 < st.size() && !(mouth(i) & 2) && !(mouth(i + 1) & 2) && !(mouth(i + 2) & 2)) {
             const St& e = st[i + 2];
             for (int k = 0; k < 4; ++k) {
                 auto at = [&](const St& q, int j) { return q.p + q.sea * (kRail - prof[j][0]) + up * prof[j][1]; };
@@ -306,7 +319,7 @@ void build_stretch(size_t c, std::vector<game::LevelMesh>& out, const globe::Rin
             quad(pole, h - s.sea * 0.58f - s.dir * 0.19f + up * 0.10f, h + s.sea * 0.13f - s.dir * 0.19f + up * 0.10f, h + s.sea * 0.13f + s.dir * 0.19f + up * 0.10f, h - s.sea * 0.58f + s.dir * 0.19f + up * 0.10f, up);
         }
         // -- a reflector post on the landward side, every 48 m --
-        if (i % 12 == 6 && mouth(i) != 1) {
+        if (i % 12 == 6 && !(mouth(i) & 1)) {
             const glm::vec3 b = s.p - s.sea * 6.7f;
             post(white, b, s.dir, s.sea, 0.06f, 0.022f, -0.2f, 1.05f);
             post(black, b, s.dir, s.sea, 0.063f, 0.025f, 0.74f, 0.96f);
@@ -472,7 +485,7 @@ void VulkanEngine::hw_rail_boxes(glm::vec3 at, float reach, std::vector<PhysicsW
     for (size_t i = 0; i + 1 < g_st.size(); ++i) {
         const St& s = g_st[i];
         if (std::abs(s.p.x - at.x) > reach || std::abs(s.p.z - at.z) > reach) continue;
-        if (g_mouth[i] == 2 || g_mouth[i + 1] == 2) continue;      // (no rail across a side road's mouth)
+        if ((g_mouth[i] & 2) || (g_mouth[i + 1] & 2)) continue;      // (no rail across a side road's mouth)
         const St& e = g_st[i + 1];
         const glm::vec3 a = s.p + s.sea * 6.35f, b = e.p + e.sea * 6.35f;
         const glm::vec3 d = b - a;

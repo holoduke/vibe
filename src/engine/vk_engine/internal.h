@@ -23,6 +23,11 @@
 
 namespace vibe {
 
+// The shuttle bus's two places on the coast road (npc_world.cpp npc_set_ground gives them to the
+// NPC world, which lays a stop either side of the road 12 m before and after the nearest point;
+// highway_furniture.cpp leaves the guard rail, lamps and reflector posts out there).
+inline constexpr glm::vec2 kBusStopHints[2] = { glm::vec2(1534.8f, -430.0f), glm::vec2(1680.0f, 760.0f) };
+
 // ---- Validation layer toggle ----
 // Debug builds: always on. Release builds: OFF by default (validation
 // is far too slow for shipping), but force-enable when the env var

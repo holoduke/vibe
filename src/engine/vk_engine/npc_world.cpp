@@ -409,7 +409,7 @@ void VulkanEngine::npc_set_ground() {
     // The shuttle bus (npc.cpp "THE BUS"): a stop where the airfield's road meets the coast road and
     // one by the launch pad's car park; who gets out goes to the airfield's gate, or to the car
     // park and the pavilion. Three buses round the 12 km course: one at a stop every five minutes.
-    npc_->set_bus({ glm::vec3(1534.8f, 66.0f, -430.0f), glm::vec3(1680.0f, 36.0f, 760.0f) },      /* (clear of the car park ramp at z 730 .. 738) */
+    npc_->set_bus({ glm::vec3(kBusStopHints[0].x, 66.0f, kBusStopHints[0].y), glm::vec3(kBusStopHints[1].x, 36.0f, kBusStopHints[1].y) },      /* (internal.h; clear of the car park ramp at z 730 .. 738) */
                   { glm::vec3(1462.0f, 66.1f, -430.0f), glm::vec3(1652.0f, 36.35f, 742.0f) }, 3);       // (three each way)
 }
 
@@ -627,6 +627,7 @@ void VulkanEngine::npc_tick(float dt) {
             if (w == "group") return v.pose == npc::Pose::Stand && v.style == 6;
             if (w == "watch") return v.pose == npc::Pose::Stand && v.style == 7;
             if (w == "tech") return v.pose == npc::Pose::Work && v.style == 0 && v.car == 255 && glm::distance(v.pos, launch_pad_) < 120.0f;
+            if (w == "wait") return v.pose == npc::Pose::Stand && v.style == 0;          // (at a bus stop)
             if (w == "run") return v.pose == npc::Pose::Run;
             if (w.rfind("walk", 0) == 0) return v.pose == npc::Pose::Walk && std::abs(v.speed) > 0.3f && (w.size() == 4 || int(v.look % 8) == std::atoi(w.c_str() + 4));
             return false;
@@ -874,13 +875,14 @@ void VulkanEngine::npc_pose(float dt) {
                     //  takes that stay where they stand and last four seconds or more; the st_ / si_
                     //  names of vibe_prompts/lively.txt are text-to-motion clips not made yet - a name
                     //  the set does not have is skipped)
-                    static const char* kCivil[] = { "st_drink_soda", "st_bottle", "st_coffee_sip", "st_drink_water", "st_phone_answer", "st_phone_dial",
-                                                    "st_handheld", "st_camera", "st_headphones", "st_comb", "st_jacket_on", "st_swat_fly", "st_stretch_yawn_c",
-                                                    "st_wave", "st_happy", "st_laugh_c", "st_wait_old", "st_still", "st_buy", "st_yawn", "st_read", "st_look_sky" };
-                    static const char* kMil[] = { "st_still", "st_wait_strong", "st_drink_water", "st_bottle", "st_stretch_yawn_c", "st_signals", "st_swat_fly",
-                                                  "st_handheld", "st_flex", "st_wave", "ex_stretch", "st_at_ease", "wk_radio", "wk_binoculars" };
-                    static const char* kTech[] = { "st_signals", "st_handheld", "wk_pickup", "st_drink_soda", "st_reach", "st_swat_fly", "st_stretch_yawn_c",
-                                                   "st_headphones", "wk_plant", "wk_heavy_box", "wk_hang_picture", "st_wait_strong", "st_clipboard", "wk_kneel_wrench" };
+                    // (2026-11-30, the owner: "some people make really weird arm movements. they are just
+                    //  waiting". Most of the list was a thing in the hand that is not drawn - a bottle, a
+                    //  cup, a phone, a camera, a comb, a jacket, a radio, binoculars, a box, a picture -
+                    //  or arms thrown about at nothing (a fly, signals, a wave, flexing). Until those things
+                    //  are drawn with the clip only what needs nothing in the hands is played.)
+                    static const char* kCivil[] = { "st_still", "st_wait_old", "st_yawn", "st_stretch_yawn_c", "st_look_sky", "st_still", "st_wait_old" };
+                    static const char* kMil[] = { "st_still", "st_wait_strong", "st_at_ease", "st_stretch_yawn_c", "ex_stretch", "st_look_sky", "st_at_ease" };
+                    static const char* kTech[] = { "st_still", "st_wait_strong", "st_stretch_yawn_c", "st_look_sky", "st_wait_strong" };
                     static const char* kTalkers[] = { "st_laugh_c", "st_happy", "st_handshake", "st_upset", "st_wave", "st_explain", "st_buy" };
                     const uint32_t slot = uint32_t((life_clock + double(v.id) * 3.7) / 13.0);
                     const uint32_t pickn = uint32_t(v.id) * 11u + slot * 7u;
