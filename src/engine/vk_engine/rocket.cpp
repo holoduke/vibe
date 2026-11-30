@@ -23,6 +23,7 @@
 #include <fstream>
 #include <string>
 #include "engine/audio.h"
+#include "engine/world_sound.h"
 #include "engine/log.h"
 #include "engine/terrain.h"
 #include "engine/highway.h"
@@ -790,8 +791,8 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
         int near_b = -1; float nd = 220.0f;
         for (size_t i = 0; i < n; ++i) { const float d = glm::distance(bus_live_[i].pos, eye); if (bus_shown_[i] && d < nd) { nd = d; near_b = int(i); } }
         if (near_b >= 0 && globe::current().home) {
-            if (bus_snd_set_ == -2) bus_snd_set_ = audio_->engine_set_load("assets/sounds/engines/bus.txt");
-            if (!bus_voice_ && bus_snd_set_ >= 0) { bus_voice_ = audio_->engine_start(bus_snd_set_); log::infof("[bus] engine voice %u (set %d)", bus_voice_, bus_snd_set_); }
+            if (bus_snd_set_ == -2) bus_snd_set_ = world_sound_->engine_set_load("assets/sounds/engines/bus.txt");
+            if (!bus_voice_ && bus_snd_set_ >= 0) { bus_voice_ = world_sound_->engine_start(bus_snd_set_); log::infof("[bus] engine voice %u (set %d)", bus_voice_, bus_snd_set_); }
             if (bus_voice_) {
                 const BusLive& L = bus_live_[size_t(near_b)];
                 const float acc = (L.speed - L.speed_prev) / std::max(dt, 1e-3f);
@@ -800,10 +801,10 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
                 const float sp = std::abs(L.speed);
                 const int   gear = std::min(int(sp / 4.5f), 3);
                 const float bus_rpm = sp < 0.3f ? 650.0f : (gear < 3 ? 1000.0f + 1500.0f * (sp - 4.5f * float(gear)) / 4.5f : 1250.0f + 160.0f * (sp - 13.5f));
-                audio_->engine_update(bus_voice_, L.pos + glm::vec3(0.0f, 1.0f, 0.0f) - L.fwd * 3.0f, L.fwd * L.speed,
+                world_sound_->engine_update(bus_voice_, L.pos + glm::vec3(0.0f, 1.0f, 0.0f) - L.fwd * 3.0f, L.fwd * L.speed,
                                       bus_rpm, glm::clamp(0.25f + 0.35f * acc, 0.1f, 1.0f), 0.85f);
             }
-        } else if (bus_voice_) { audio_->engine_stop(bus_voice_); bus_voice_ = 0; }
+        } else if (bus_voice_) { world_sound_->engine_stop(bus_voice_); bus_voice_ = 0; }
     }
     if (static const bool lg = std::getenv("VIBE_LOG_BUS") != nullptr; lg && frame_number_ % 120 == 0) {
         for (size_t k = 0; k < views.size(); ++k) {
@@ -944,7 +945,7 @@ bool VulkanEngine::rocket_press_button() {
         rocket_.countdown = 10.0f;
         rocket_.beep_at = 10;
         rocket_.button_t = static_cast<float>(glfwGetTime());
-        if (audio_) audio_->play_at(ClipID::Beep, launch_button_, 0.9f, 0.0f, 0.0f);
+        if (audio_) world_sound_->play_at(ClipID::Beep, launch_button_, 0.9f, 0.0f, 0.0f);
         log::info("[rocket] launch button pressed: T-10");
         rocket_.net_owner = true; rocket_.net_from = 0;       // (the others are told: rocket_net_send)
         rocket_net_send();
@@ -1107,7 +1108,7 @@ void VulkanEngine::tick_rocket(float dt) {
         R.countdown -= dt;
         if (R.countdown < float(R.beep_at) - 1.0f && R.beep_at > 1) {
             --R.beep_at;
-            if (audio_) audio_->play_at(ClipID::Beep, launch_button_, 0.8f, 0.0f, 0.0f);
+            if (audio_) world_sound_->play_at(ClipID::Beep, launch_button_, 0.8f, 0.0f, 0.0f);
         }
         // Ignition at T-3: the engines run up against the hold-down clamps.
         R.thr_vis = glm::clamp((3.0f - R.countdown) / 2.4f, 0.0f, 1.0f);
@@ -1248,14 +1249,14 @@ void VulkanEngine::tick_rocket(float dt) {
         vol = std::min(vol, 1.6f);
         const glm::vec3 sp = eye + glm::normalize(glm::vec3(R.pos - glm::dvec3(eye)) + glm::vec3(0.0f, 1e-3f, 0.0f)) * std::min(dist, 60.0f);
         if (vol < 0.004f) {
-            for (auto& h : R.voice) if (h) { audio_->stop_voice(h, 0.6f); h = 0; }
+            for (auto& h : R.voice) if (h) { world_sound_->stop_voice(h, 0.6f); h = 0; }
         } else {
             for (int i = 0; i < 2; ++i) {
-                if (!R.voice[i] || !audio_->voice_playing(R.voice[i])) {
+                if (!R.voice[i] || !world_sound_->voice_playing(R.voice[i])) {
                     const bool second = (i == 1 && R.voice[1] == 0);
-                    R.voice[i] = audio_->play_tracked(ClipID::RocketRoar, sp, vol, 1.0f, second ? 4.0f : 0.0f);
+                    R.voice[i] = world_sound_->play_tracked(ClipID::RocketRoar, sp, vol, 1.0f, second ? 4.0f : 0.0f);
                 } else {
-                    audio_->set_voice(R.voice[i], sp, vol);
+                    world_sound_->set_voice(R.voice[i], sp, vol);
                 }
             }
         }
@@ -1298,7 +1299,7 @@ void VulkanEngine::rocket_net_event(const net::Event& e) {
     if (stage == 1) {
         if (!(on_mount || (R.stage == 1 && R.net_from == e.from))) return;
         if (R.stage == 0) {
-            if (audio_) audio_->play_at(ClipID::Beep, launch_button_, 0.8f, 0.0f, 0.0f);
+            if (audio_) world_sound_->play_at(ClipID::Beep, launch_button_, 0.8f, 0.0f, 0.0f);
             if (net_) mp_feed(net_->name_of(e.from) + " started the rocket's count");
             log::infof("[rocket] the count, from another player: T-%.1f", double(val));
         }

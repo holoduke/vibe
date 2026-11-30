@@ -1,0 +1,316 @@
+// World sound (world_sound.h).
+#include "engine/world_sound.h"
+
+#include "engine/live_engine.h"
+#include "engine/log.h"
+#include "engine/sound_space.h"
+
+#include <glm/glm.hpp>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+
+namespace vibe {
+
+namespace {
+constexpr float kLiveFadeS   = 0.25f;       // loops <-> live: cross-faded over this long
+constexpr float kLiveGain    = 1.0f;        // the live engine against its loops (both are levelled alike)
+constexpr float kIdleThrottle = 0.05f;      // a closed pedal is not a shut throttle: the engine idles
+constexpr float kBlockEveryS = 0.5f;        // a voice's line to the listener is looked at this often
+constexpr float kDeg = 57.29578f;
+
+size_t live_read(void* user, float* out, size_t frames) { return static_cast<LiveEngine*>(user)->read(out, frames); }
+}  // namespace
+
+struct WorldSound::Entry {
+    Sound s;
+    uint32_t h = 0;             // AudioEngine's handle (engine, source or tracked voice)
+    uint32_t stream = 0;        // an engine's live stream
+    int   set = -1;             // an engine's set
+    sound_space::Shape shape;
+    float live_mix = 0.0f;      // 0 loops .. 1 live
+    float block_wait = 0.0f;
+    bool  spatial = false;      // placed by the spatialiser (it says what is heard); else by this class
+    bool  natural = false;      // a shot with the mixer's own distance law
+};
+
+struct WorldSound::Live {
+    std::unique_ptr<LiveEngine> eng;
+    uint32_t user = 0;          // the engine sound that has it
+    bool tried = false, told = false;
+};
+
+WorldSound::WorldSound(AudioEngine& audio) : audio_(audio) {
+    no_live_ = std::getenv("VIBE_NO_LIVE_ENGINE") != nullptr;
+    if (const char* e = std::getenv("VIBE_LOG_WORLD_SOUND")) { log_every_ = float(std::atof(e)); if (log_every_ < 0.1f) log_every_ = 2.0f; }
+    log::infof("[world-sound] the world's sounds in one list; live engines %s", !LiveEngine::available() ? "not built in (loops play)" : no_live_ ? "switched off (VIBE_NO_LIVE_ENGINE)" : "for the driven car");
+}
+
+WorldSound::~WorldSound() {
+    // (a stream is stopped before its engine goes: the audio thread reads from it)
+    for (auto& e : entries_) if (e->stream) audio_.stream_stop(e->stream);
+    live_.clear();
+}
+
+WorldSound::Entry* WorldSound::entry(uint32_t id) {
+    if (!id) return nullptr;
+    for (auto& e : entries_) if (e->s.id == id) return e.get();
+    return nullptr;
+}
+const WorldSound::Entry* WorldSound::entry(uint32_t id) const { return const_cast<WorldSound*>(this)->entry(id); }
+const WorldSound::Sound* WorldSound::find(uint32_t id) const { const Entry* e = entry(id); return e ? &e->s : nullptr; }
+
+WorldSound::Entry& WorldSound::add(Kind kind, std::string name) {
+    entries_.push_back(std::make_unique<Entry>());
+    Entry& e = *entries_.back();
+    e.s.id = next_id_++;
+    if (next_id_ == 0) next_id_ = 1;
+    e.s.kind = kind;
+    e.s.name = std::move(name);
+    e.block_wait = kBlockEveryS * float(e.s.id % 8u) / 8.0f;
+    return e;
+}
+
+void WorldSound::drop(uint32_t id) {
+    for (size_t i = 0; i < entries_.size(); ++i)
+        if (entries_[i]->s.id == id) { entries_[i] = std::move(entries_.back()); entries_.pop_back(); return; }
+}
+
+// Where a sound is from the listener: distance, bearing, elevation - and, for one the
+// spatialiser does not place, the side it is on and what is between.
+void WorldSound::place(Entry& e, glm::vec3 pos, glm::vec3 vel, float level) {
+    Sound& s = e.s;
+    s.pos = pos; s.vel = vel; s.level = level;
+    const glm::vec3 to = pos - ear_;
+    s.distance = glm::length(to);
+    const glm::vec3 dir = s.distance > 1.0e-3f ? to / s.distance : front_;
+    s.bearing_deg = std::atan2(glm::dot(dir, right_), glm::dot(dir, front_)) * kDeg;
+    s.elevation_deg = std::asin(std::clamp(dir.y, -1.0f, 1.0f)) * kDeg;
+    if (e.spatial) return;
+    s.pan = sound_space::ears(glm::dot(dir, right_), glm::dot(dir, front_), s.distance).pan;
+    e.block_wait -= dt_;
+    if (e.block_wait <= 0.0f) { e.block_wait = kBlockEveryS; s.blocked = audio_.blocked(pos); }
+    s.gain = e.natural ? level / (std::max)(s.distance, 1.0f) : level;
+}
+
+void WorldSound::heard(Entry& e, const AudioEngine::Heard& h) {
+    Sound& s = e.s;
+    s.gain = h.gain; s.lowpass_hz = h.cutoff_hz; s.doppler = h.doppler; s.pan = h.pan; s.reverb = h.send; s.blocked = h.occlusion;
+}
+
+void WorldSound::set_listener(glm::vec3 pos, glm::vec3 forward) {
+    audio_.set_listener(pos, forward);
+    ear_ = pos;
+    const glm::vec3 flat(forward.x, 0.0f, forward.z);
+    if (glm::dot(flat, flat) > 0.0025f) { front_ = glm::normalize(flat); right_ = glm::vec3(-front_.z, 0.0f, front_.x); }
+    static auto last = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    dt_ = std::clamp(std::chrono::duration<float>(now - last).count(), 0.001f, 0.1f);
+    last = now;
+
+    // Time passes: a shot ends, a voice that ran out is gone, what stays is placed again (the
+    // listener moved).
+    for (size_t i = 0; i < entries_.size();) {
+        Entry& e = *entries_[i];
+        e.s.age_s += dt_;
+        if (e.s.left_s >= 0.0f) e.s.left_s = (std::max)(e.s.left_s - dt_, 0.0f);
+        const bool over = (e.s.kind == Kind::Shot && e.s.left_s <= 0.0f) || (e.s.kind == Kind::Voice && !audio_.voice_playing(e.h));
+        if (over) { entries_[i] = std::move(entries_.back()); entries_.pop_back(); continue; }
+        if (!e.spatial) place(e, e.s.pos, e.s.vel, e.s.level);
+        ++i;
+    }
+    list_.clear();
+    for (const auto& e : entries_) list_.push_back(e->s);
+    std::sort(list_.begin(), list_.end(), [](const Sound& a, const Sound& b) { return a.distance < b.distance; });
+
+    if (log_every_ > 0.0f && (log_wait_ -= dt_) <= 0.0f) {
+        log_wait_ = log_every_;
+        static const char* kKind[] = { "engine", "source", "voice", "shot" };
+        const LiveCost lc = live_cost();
+        log::infof("[world-sound] %zu active; live engines %d (%d sounding, %.0f%% of a core, %u gaps)", list_.size(), lc.engines, lc.sounding, double(lc.core_share) * 100.0, lc.underruns);
+        for (const Sound& s : list_)
+            log::infof("[world-sound]   #%u %-6s %-18s %6.1f m  bearing %+4.0f  up %+3.0f  pan %+.2f  between %.2f  gain %.4f  low-pass %5.0f Hz  doppler %.3f  echo %.4f  level %.2f%s%s%s",
+                       s.id, kKind[size_t(s.kind)], s.name.c_str(), double(s.distance), double(s.bearing_deg), double(s.elevation_deg), double(s.pan), double(s.blocked),
+                       double(s.gain), double(s.lowpass_hz), double(s.doppler), double(s.reverb), double(s.level), s.ridden ? "  ridden" : "", s.live ? "  LIVE" : "",
+                       s.kind == Kind::Engine ? ("  " + std::to_string(int(s.rpm)) + " rpm, load " + std::to_string(int(s.load * 100.0f)) + "%").c_str() : "");
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Engines.
+int WorldSound::engine_set_load(std::string_view list_file) {
+    const int set = audio_.engine_set_load(list_file);
+    if (set < 0) return set;
+    std::string p(list_file);
+    const size_t a = p.find_last_of("/\\") + 1, b = p.find_last_of('.');
+    if (set_names_.size() <= size_t(set)) set_names_.resize(size_t(set) + 1);
+    set_names_[size_t(set)] = p.substr(a, b > a ? b - a : std::string::npos);
+    return set;
+}
+
+uint32_t WorldSound::engine_start(int set, sound_space::Shape shape, std::string name) {
+    const uint32_t h = audio_.engine_start(set, shape);
+    if (!h) return 0;
+    if (name.empty() && size_t(set) < set_names_.size()) name = set_names_[size_t(set)];
+    Entry& e = add(Kind::Engine, std::move(name));
+    e.h = h; e.set = set; e.shape = shape; e.spatial = true;
+    return e.s.id;
+}
+
+AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::vec3 vel, float rpm, float load, float level, float ridden_hz, bool simple, bool live) {
+    Entry* ep = entry(id);
+    if (!ep) return {};
+    Entry& e = *ep;
+    place(e, pos, vel, level);
+    e.s.rpm = rpm; e.s.load = load; e.s.ridden = ridden_hz > 0.0f;
+
+    // The live engine of this kind, if this sound asks for it and nobody else has it.
+    Live* L = nullptr;
+    if (e.set >= 0 && LiveEngine::available() && !no_live_ && (live || e.stream)) {
+        if (live_.size() <= size_t(e.set)) live_.resize(size_t(e.set) + 1);
+        if (!live_[size_t(e.set)]) live_[size_t(e.set)] = std::make_unique<Live>();
+        L = live_[size_t(e.set)].get();
+        if (live && !L->tried) {
+            L->tried = true;
+            const std::string script = "assets/engine_sim/" + (size_t(e.set) < set_names_.size() ? set_names_[size_t(e.set)] : std::string()) + ".mr";
+            L->eng = LiveEngine::create(script);
+            if (!L->eng) log::warnf("[world-sound] no engine script %s: the loops play", script.c_str());
+        }
+        if (!L->eng || (L->user && L->user != id)) L = nullptr;
+    }
+    bool on = false;
+    if (L) {
+        if (L->eng->failed()) {
+            if (!L->told) { L->told = true; log::warnf("[world-sound] live engine %s: %s - the loops play", e.s.name.c_str(), L->eng->info().c_str()); }
+        } else if (L->eng->ready()) {
+            if (!L->told) { L->told = true; log::infof("[world-sound] live engine %s: %s, on its own thread", e.s.name.c_str(), L->eng->info().c_str()); }
+            if (live) {
+                L->user = id;
+                L->eng->drive(rpm, kIdleThrottle + (1.0f - kIdleThrottle) * std::clamp(load, 0.0f, 1.0f));
+                if (!e.stream) e.stream = audio_.stream_start(live_read, L->eng.get(), LiveEngine::kRate, e.shape);
+                on = e.stream != 0;
+            }
+        }
+    }
+    e.live_mix += ((on ? 1.0f : 0.0f) - e.live_mix) * (std::min)(1.0f, dt_ / kLiveFadeS);
+    if (!on && e.live_mix < 0.01f) e.live_mix = 0.0f;
+    e.s.live = e.live_mix > 0.5f;
+
+    // (equal power through the change-over)
+    const float g_loops = std::cos(e.live_mix * 1.5707963f), g_live = std::sin(e.live_mix * 1.5707963f);
+    AudioEngine::Heard h = audio_.engine_update(e.h, pos, vel, rpm, load, level * g_loops, ridden_hz, simple);
+    if (e.stream) {
+        const AudioEngine::Heard hl = audio_.stream_update(e.stream, pos, vel, level * g_live * kLiveGain, ridden_hz);
+        if (e.live_mix <= 0.0f && hl.gain < sound_space::kFloor) {       // back on its loops, and silent: the engine rests
+            audio_.stream_stop(e.stream); e.stream = 0;
+            if (L && L->user == id) L->user = 0;
+            else for (auto& l : live_) if (l && l->user == id) l->user = 0;
+        } else if (hl.gain > h.gain) {
+            const float loops = h.gain;
+            h = hl; h.gain = (std::max)(hl.gain, loops);
+        }
+    }
+    heard(e, h);
+    return h;
+}
+
+void WorldSound::engine_stop(uint32_t id) {
+    Entry* e = entry(id);
+    if (!e) return;
+    if (e->stream) audio_.stream_stop(e->stream);
+    for (auto& l : live_) if (l && l->user == id) l->user = 0;
+    audio_.engine_stop(e->h);
+    drop(id);
+}
+
+WorldSound::LiveCost WorldSound::live_cost() const {
+    LiveCost c;
+    for (const auto& l : live_) {
+        if (!l || !l->eng) continue;
+        ++c.engines;
+        if (l->user) { ++c.sounding; c.core_share += l->eng->cost(); }
+        c.underruns += l->eng->underruns();
+    }
+    return c;
+}
+
+// ---------------------------------------------------------------------------------------
+// Sources.
+uint32_t WorldSound::source_start(ClipID clip, sound_space::Shape shape, bool loop, float start_s) {
+    const uint32_t h = audio_.source_start(clip, shape, loop, start_s);
+    if (!h) return 0;
+    Entry& e = add(Kind::Source, audio_.clip_name(clip));
+    e.h = h; e.shape = shape; e.spatial = true;
+    if (!loop) e.s.left_s = (std::max)(audio_.clip_seconds(clip) - start_s, 0.0f);
+    return e.s.id;
+}
+
+AudioEngine::Heard WorldSound::source_update(uint32_t id, glm::vec3 pos, glm::vec3 vel, float level, float pitch) {
+    Entry* e = entry(id);
+    if (!e) return {};
+    place(*e, pos, vel, level);
+    const AudioEngine::Heard h = audio_.source_update(e->h, pos, vel, level, pitch);
+    heard(*e, h);
+    return h;
+}
+
+void WorldSound::source_stop(uint32_t id) {
+    Entry* e = entry(id);
+    if (!e) return;
+    audio_.source_stop(e->h);       // (it fades out in the audio engine; it is no longer one of the world's sounds)
+    drop(id);
+}
+
+// ---------------------------------------------------------------------------------------
+// Voices.
+uint32_t WorldSound::play_tracked(ClipID clip, glm::vec3 pos, float volume, float rate, float start_s) {
+    const uint32_t h = audio_.play_tracked(clip, pos, volume, rate, start_s);
+    if (!h) return 0;
+    Entry& e = add(Kind::Voice, audio_.clip_name(clip));
+    e.h = h;
+    e.block_wait = 0.0f;
+    place(e, pos, glm::vec3(0.0f), volume);
+    return e.s.id;
+}
+
+void WorldSound::set_voice(uint32_t id, glm::vec3 pos, float volume) {
+    Entry* e = entry(id);
+    if (!e) return;
+    const glm::vec3 vel = (pos - e->s.pos) / (std::max)(dt_, 0.001f);
+    audio_.set_voice(e->h, pos, volume);
+    e->s.vel = glm::length(vel) < 2000.0f ? vel : glm::vec3(0.0f);
+    e->s.pos = pos; e->s.level = volume;
+}
+
+void  WorldSound::set_voice_rate(uint32_t id, float rate) { if (const Entry* e = entry(id)) audio_.set_voice_rate(e->h, rate); }
+float WorldSound::voice_time(uint32_t id) const { const Entry* e = entry(id); return e ? audio_.voice_time(e->h) : 0.0f; }
+bool  WorldSound::voice_playing(uint32_t id) const { const Entry* e = entry(id); return e && audio_.voice_playing(e->h); }
+void  WorldSound::stop_voice(uint32_t id, float fade_s) {
+    Entry* e = entry(id);
+    if (!e) return;
+    audio_.stop_voice(e->h, fade_s);
+    drop(id);
+}
+
+// ---------------------------------------------------------------------------------------
+// Shots.
+void WorldSound::play_at(ClipID clip, glm::vec3 pos, float volume, float pitch_jitter, float volume_jitter) {
+    audio_.play_at(clip, pos, volume, pitch_jitter, volume_jitter);
+    Entry& e = add(Kind::Shot, audio_.clip_name(clip));
+    e.natural = true;
+    e.block_wait = 0.0f;
+    e.s.left_s = audio_.clip_seconds(clip);
+    place(e, pos, glm::vec3(0.0f), volume);
+}
+
+void WorldSound::play_effect(ClipID clip, glm::vec3 pos, float volume, float pitch, float delay_s, float lpf_hz, int lpf_order, float start_s) {
+    audio_.play_effect(clip, pos, volume, pitch, delay_s, lpf_hz, lpf_order, start_s);
+    Entry& e = add(Kind::Shot, audio_.clip_name(clip));
+    e.block_wait = 0.0f;
+    e.s.left_s = (std::max)(delay_s, 0.0f) + (std::max)(audio_.clip_seconds(clip) - start_s, 0.0f) / (std::max)(pitch, 0.1f);
+    e.s.lowpass_hz = lpf_hz > 0.0f && lpf_hz < 18000.0f ? lpf_hz : 0.0f;
+    place(e, pos, glm::vec3(0.0f), volume);
+}
+
+}  // namespace vibe

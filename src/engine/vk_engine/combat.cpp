@@ -10,6 +10,7 @@
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/vk_engine/state/aim_spread.h"
 #include "engine/audio.h"
+#include "engine/world_sound.h"
 #include "engine/gun_synth.h"
 #include "engine/highway.h"     // highway::deck (bolts against the ground beyond the physics)
 #include "engine/log.h"
@@ -209,18 +210,18 @@ void VulkanEngine::play_rifle_shot(glm::vec3 at, bool local) {
             if (there) audio_->load_clip(c.id, c.path); else g_mg_state = -1;
         }
     }
-    if (g_mg_state < 0) { audio_->play_at(ClipID::Shot, at, 0.8f); return; }
+    if (g_mg_state < 0) { world_sound_->play_at(ClipID::Shot, at, 0.8f); return; }
     const ClipID shot = g_mg_next % 3u == 0u ? ClipID::MgShot1 : g_mg_next % 3u == 1u ? ClipID::MgShot2 : ClipID::MgShot3;
     ++g_mg_next;
     if (local) audio_->play_local(shot, 0.85f, 0.03f, 0.06f);
-    else if (const uint32_t h = audio_->source_start(shot, sound_space::Shape{ 10.0f, 14000.0f, 1600.0f, 0.004f, 700.0f }, false)) {
-        audio_->source_update(h, at, glm::vec3(0.0f), 1.6f, 1.0f + 0.03f * (frand(spawn_rng_state_) - 0.5f));
+    else if (const uint32_t h = world_sound_->source_start(shot, sound_space::Shape{ 10.0f, 14000.0f, 1600.0f, 0.004f, 700.0f }, false)) {
+        world_sound_->source_update(h, at, glm::vec3(0.0f), 1.6f, 1.0f + 0.03f * (frand(spawn_rng_state_) - 0.5f));
         g_mg_voices.push_back({ h, 0.5f });
     }
     // (the tail: from the gun, the shooter's own too - it is what the surroundings send back)
     if (g_mg_voices.size() < 24)
-        if (const uint32_t h = audio_->source_start(ClipID::MgTail, sound_space::Shape{ 14.0f, 6000.0f, 2200.0f, 0.003f, 900.0f }, false)) {
-            audio_->source_update(h, at, glm::vec3(0.0f), local ? 0.55f : 0.9f, 1.0f + 0.04f * (frand(spawn_rng_state_) - 0.5f));
+        if (const uint32_t h = world_sound_->source_start(ClipID::MgTail, sound_space::Shape{ 14.0f, 6000.0f, 2200.0f, 0.003f, 900.0f }, false)) {
+            world_sound_->source_update(h, at, glm::vec3(0.0f), local ? 0.55f : 0.9f, 1.0f + 0.04f * (frand(spawn_rng_state_) - 0.5f));
             g_mg_voices.push_back({ h, 1.7f });
         }
 }
@@ -230,7 +231,7 @@ void VulkanEngine::tick_rifle_sounds(float dt) {
     if (!audio_) { g_mg_voices.clear(); return; }
     for (MgVoice& v : g_mg_voices) {
         v.left -= dt;
-        if (v.left <= 0.0f) audio_->source_stop(v.h);
+        if (v.left <= 0.0f) world_sound_->source_stop(v.h);
     }
     g_mg_voices.erase(std::remove_if(g_mg_voices.begin(), g_mg_voices.end(), [](const MgVoice& v) { return v.left <= 0.0f; }), g_mg_voices.end());
 }
@@ -482,7 +483,7 @@ void VulkanEngine::update_projectiles(float dt) {
                         last_target_plane_hp_max_ = 3;
                         last_target_hud_ttl_      = 3.0f;
                         if (audio_) {
-                            audio_->play_at(ClipID::Impact, bp,
+                            world_sound_->play_at(ClipID::Impact, bp,
                                              0.85f, 0.10f, 0.06f);
                         }
                         if (f.hp <= 0) {
@@ -903,7 +904,7 @@ void VulkanEngine::update_projectiles(float dt) {
                 }
                 spawn_hit_particles(hit_pos, reflect, saved_dir);
                 if (audio_) {
-                    audio_->play_at(ClipID::Impact, hit_pos, 0.8f, 0.10f, 0.08f);
+                    world_sound_->play_at(ClipID::Impact, hit_pos, 0.8f, 0.10f, 0.08f);
                 }
                 }
             } else {

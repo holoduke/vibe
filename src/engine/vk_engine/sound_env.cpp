@@ -24,6 +24,7 @@
 #include "engine/vk_engine/state/sound_env.h"
 
 #include "engine/audio.h"
+#include "engine/world_sound.h"
 #include "engine/log.h"
 #include "engine/terrain.h"
 

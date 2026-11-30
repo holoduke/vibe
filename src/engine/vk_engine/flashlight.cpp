@@ -20,6 +20,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/audio.h"
+#include "engine/world_sound.h"
 #include "engine/log.h"
 #include "engine/window.h"
 

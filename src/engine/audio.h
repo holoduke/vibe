@@ -154,6 +154,20 @@ public:
     uint32_t source_start(ClipID id, sound_space::Shape shape = {}, bool loop = true, float start_s = 0.0f);
     Heard    source_update(uint32_t h, glm::vec3 pos, glm::vec3 vel, float level = 1.0f, float pitch = 1.0f);
     void     source_stop(uint32_t h);
+    // A STREAM: a source whose samples are made while it plays (a live engine: live_engine.h).
+    // `read` is called ON THE AUDIO THREAD for mono floats at `rate`: no lock, no allocation
+    // in it. Placed as an engine is (ridden_hz as there). stream_stop: when it returns `read`
+    // is not called again.
+    using StreamRead = size_t (*)(void* user, float* out, size_t frames);
+    uint32_t stream_start(StreamRead read, void* user, int rate, sound_space::Shape shape = {});
+    Heard    stream_update(uint32_t h, glm::vec3 pos, glm::vec3 vel, float level, float ridden_hz = 0.0f);
+    void     stream_stop(uint32_t h);
+    // What a clip is called (its file's name) and how long it is; where the listener is; what
+    // is between the listener and a place (the occlusion probe's answer, 0 clear .. 1 blocked).
+    std::string clip_name(ClipID id) const;
+    float    clip_seconds(ClipID id) const;
+    glm::vec3 ear() const;
+    float    blocked(glm::vec3 source) const;
     // The surroundings (how much echo, the listener under a roof or in a cabin): from the game
     // a few times a second, followed smoothly.
     void     set_space(const sound_space::Space& s);

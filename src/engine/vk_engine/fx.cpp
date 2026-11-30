@@ -26,6 +26,7 @@
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/audio.h"
+#include "engine/world_sound.h"
 #include "engine/cpu_prof.h"
 #include "engine/jobs.h"
 #include "engine/log.h"
@@ -82,13 +83,13 @@ void VulkanEngine::play_explosion_audio(glm::vec3 pos, float size) {
     const float w_far   = glm::smoothstep(80.0f, 260.0f, d);
     if (w_close > 0.01f) {
         int k = int(frand(spacejet_->rng_state) * 5.0f) % 5;
-        audio_->play_effect(ClipID(int(ClipID::ExplClose1) + k), pos,
+        world_sound_->play_effect(ClipID(int(ClipID::ExplClose1) + k), pos,
                             level * w_close * kG.near_g[k], pitch, delay, lpf);
     }
     if (w_far > 0.01f) {
         int k = int(frand(spacejet_->rng_state) * 5.0f) % 5;
         // Distant recordings are already dull - only the extra absorption.
-        audio_->play_effect(ClipID(int(ClipID::ExplFar1) + k), pos,
+        world_sound_->play_effect(ClipID(int(ClipID::ExplFar1) + k), pos,
                             level * w_far * kG.far_g[k] * 1.3f, pitch, delay,
                             std::max(lpf * 1.6f, 900.0f));
     }
@@ -182,7 +183,7 @@ void VulkanEngine::tick_aa_sounds(float dt) {
         if (s.due > 0.0f) { ++i; continue; }
         // Leave the last voices for explosions.
         if (audio_ && audio_->active_effects() < 48u)
-            audio_->play_effect(ClipID(s.clip), s.pos, s.vol, s.pitch, 0.0f, s.lpf, s.order, s.start);
+            world_sound_->play_effect(ClipID(s.clip), s.pos, s.vol, s.pitch, 0.0f, s.lpf, s.order, s.start);
         aa_sounds_[i] = aa_sounds_.back();
         aa_sounds_.pop_back();
     }

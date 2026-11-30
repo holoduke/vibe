@@ -16,6 +16,7 @@
 #include "engine/voxel/voxel_world.h"
 #include "game/tri_collision.h"
 #include "engine/audio.h"
+#include "engine/world_sound.h"
 #include "engine/frustum.h"
 #include "engine/gltf_loader.h"
 #include "engine/cpu_prof.h"
@@ -912,7 +913,7 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     // Audio listener follows the camera. Reaping drained one-shots
     // also runs here so the active-voice list stays small.
     if (audio_) {
-        audio_->set_listener(player_.eye_position(), player_.forward());
+        world_sound_->set_listener(player_.eye_position(), player_.forward());
         car_audio_tick(last_frame_dt_);
     }
 }

@@ -1,0 +1,130 @@
+#pragma once
+// WORLD SOUND (2026-11-30): every sound that has a place in the world, in one list.
+//
+// The game starts, moves and stops its sounds here - an engine, a siren, the river, a shot, an
+// explosion, the rain - and for each one that is active the list holds what it is and how the
+// listener has it now:
+//
+//     where it is and how fast it moves, how loud it is at its source,
+//     its DISTANCE, its DIRECTION (bearing and elevation from where the listener looks, and the
+//     side it is heard on), how much is BETWEEN it and the listener (a hill, a building: 0 clear
+//     .. 1 blocked), and what comes of those: the loudness heard, the low-pass, the Doppler
+//     shift, its share of the surroundings' echo.
+//
+// active() is that list (a HUD, a debugger, AI that hears can read it); VIBE_LOG_WORLD_SOUND=<s>
+// writes it to the log every s seconds (default 2).
+//
+// It is the front door, not a second mixer. The sound itself is AudioEngine's (audio.h: the
+// spatialiser, the loops, the clips) and the curves are sound_space.h's; this class owns the
+// handles, keeps the list, and makes a LIVE ENGINE (live_engine.h: simulated on its own thread
+// while it sounds) for an engine that asks for one, cross-faded with that engine's loops.
+//
+// Calls keep AudioEngine's names and arguments, so a call site reads the same. Game thread only.
+// Sounds without a place (the player's own click, jump, landing) stay AudioEngine::play_local.
+#include "engine/audio.h"
+
+#include <glm/vec3.hpp>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace vibe {
+
+class LiveEngine;
+
+class WorldSound {
+public:
+    enum class Kind : uint8_t {
+        Engine,         // an engine: loops, or simulated live (Sound::live)
+        Source,         // a clip through the spatialiser, looping (a siren, the river) or once (a shot)
+        Voice,          // a tracked voice the game steers itself (a jet's fly-by, the rain, the rocket)
+        Shot,           // fire and forget (an impact, a splash, an explosion with its delay)
+    };
+    struct Sound {
+        uint32_t    id = 0;
+        Kind        kind = Kind::Shot;
+        std::string name;
+        // at its source
+        glm::vec3   pos{0.0f}, vel{0.0f};
+        float       level = 0.0f;           // how loud it is beside it
+        // as the listener has it
+        float       distance = 0.0f;        // m
+        float       bearing_deg = 0.0f;     // 0 ahead, +90 to the right, +-180 behind
+        float       elevation_deg = 0.0f;   // + above
+        float       pan = 0.0f;             // -1 left .. +1 right
+        float       blocked = 0.0f;         // what is between: 0 clear .. 1 behind a hill or a building
+        float       gain = 0.0f;            // the loudness heard
+        float       lowpass_hz = 0.0f;      // its tone (0: not filtered)
+        float       doppler = 1.0f;         // pitch ratio
+        float       reverb = 0.0f;          // its share of the surroundings' echo
+        bool        ridden = false;         // the listener rides in or with it: no distance law
+        bool        live = false;           // an engine simulated as it sounds
+        float       rpm = 0.0f, load = 0.0f;// an engine's
+        float       age_s = 0.0f;           // how long it has sounded
+        float       left_s = -1.0f;         // how long it still will (-1: until it is stopped)
+    };
+
+    explicit WorldSound(AudioEngine& audio);
+    ~WorldSound();
+    WorldSound(const WorldSound&) = delete;
+    WorldSound& operator=(const WorldSound&) = delete;
+
+    // Once a frame, before the frame's sounds: where the listener is and looks.
+    void set_listener(glm::vec3 pos, glm::vec3 forward);
+    const std::vector<Sound>& active() const { return list_; }
+    const Sound* find(uint32_t id) const;
+
+    // ENGINES (audio.h "ENGINES"). live: simulate it instead of playing its loops (the car the
+    // player drives) - where the simulator is not built in, or until its script has compiled,
+    // the loops play.
+    int      engine_set_load(std::string_view list_file);
+    uint32_t engine_start(int set, sound_space::Shape shape = {}, std::string name = {});
+    AudioEngine::Heard engine_update(uint32_t id, glm::vec3 pos, glm::vec3 vel, float rpm, float load, float level,
+                                     float ridden_hz = 0.0f, bool simple = false, bool live = false);
+    void     engine_stop(uint32_t id);
+
+    // SOURCES (audio.h "A SOURCE").
+    uint32_t source_start(ClipID clip, sound_space::Shape shape = {}, bool loop = true, float start_s = 0.0f);
+    AudioEngine::Heard source_update(uint32_t id, glm::vec3 pos, glm::vec3 vel, float level = 1.0f, float pitch = 1.0f);
+    void     source_stop(uint32_t id);
+
+    // VOICES the game steers itself.
+    uint32_t play_tracked(ClipID clip, glm::vec3 pos, float volume, float rate, float start_s);
+    void     set_voice(uint32_t id, glm::vec3 pos, float volume);
+    void     set_voice_rate(uint32_t id, float rate);
+    float    voice_time(uint32_t id) const;
+    void     stop_voice(uint32_t id, float fade_s);
+    bool     voice_playing(uint32_t id) const;
+
+    // SHOTS.
+    void     play_at(ClipID clip, glm::vec3 pos, float volume = 1.0f, float pitch_jitter = 0.05f, float volume_jitter = 0.05f);
+    void     play_effect(ClipID clip, glm::vec3 pos, float volume, float pitch, float delay_s, float lpf_hz, int lpf_order = 2, float start_s = 0.0f);
+
+    // The live engines: how many are made, and what the one that sounds costs (a core's share).
+    struct LiveCost { int engines = 0, sounding = 0; float core_share = 0.0f; unsigned underruns = 0; };
+    LiveCost live_cost() const;
+
+private:
+    struct Entry;
+    struct Live;
+    Entry*   entry(uint32_t id);
+    const Entry* entry(uint32_t id) const;
+    Entry&   add(Kind kind, std::string name);
+    void     place(Entry& e, glm::vec3 pos, glm::vec3 vel, float level);
+    void     heard(Entry& e, const AudioEngine::Heard& h);
+    void     drop(uint32_t id);
+
+    AudioEngine& audio_;
+    std::vector<std::unique_ptr<Entry>> entries_;
+    std::vector<Sound> list_;
+    std::vector<std::string> set_names_;                // an engine set's name (its list file's)
+    std::vector<std::unique_ptr<Live>> live_;           // one a set, made when first asked for
+    glm::vec3 ear_{0.0f}, front_{0.0f, 0.0f, -1.0f}, right_{1.0f, 0.0f, 0.0f};
+    float    dt_ = 0.016f, log_wait_ = 0.0f, log_every_ = 0.0f;
+    uint32_t next_id_ = 1;
+    bool     no_live_ = false;
+};
+
+}  // namespace vibe

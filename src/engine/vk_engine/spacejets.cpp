@@ -6,6 +6,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/audio.h"
+#include "engine/world_sound.h"
 #include "engine/gltf_loader.h"
 #include "engine/terrain.h"
 #include "engine/airfield.h"
@@ -725,7 +726,7 @@ void VulkanEngine::tick_spacejet(float dt) {
     tick_jet_audio(dt);
     tick_jet_debris(dt);
     for (auto& f : spacejet_->flights)   // voices of removed jets stop with them
-        if (f.dead && f.trail.empty() && f.snd_voice && audio_) audio_->stop_voice(f.snd_voice, 0.3f);
+        if (f.dead && f.trail.empty() && f.snd_voice && audio_) world_sound_->stop_voice(f.snd_voice, 0.3f);
     spacejet_->flights.erase(
         std::remove_if(spacejet_->flights.begin(), spacejet_->flights.end(),
                        [](const SpacejetFlight& f) { return f.dead && f.trail.empty(); }),
@@ -845,39 +846,39 @@ void VulkanEngine::tick_jet_audio(float dt) {
     };
     const glm::vec3 eye = player_.eye_position();
     int active = 0;
-    for (const auto& f : spacejet_->flights) if (f.snd_voice && audio_->voice_playing(f.snd_voice)) ++active;
+    for (const auto& f : spacejet_->flights) if (f.snd_voice && world_sound_->voice_playing(f.snd_voice)) ++active;
 
     for (auto& f : spacejet_->flights) {
         f.snd_cool = std::max(0.0f, f.snd_cool - dt);
         if (f.snd_voice) {
-            if (!audio_->voice_playing(f.snd_voice)) {
+            if (!world_sound_->voice_playing(f.snd_voice)) {
                 f.snd_voice = 0;
                 f.snd_cool = 3.0f;
             } else if (f.destroying || f.dead) {
-                audio_->stop_voice(f.snd_voice, 0.8f);
+                world_sound_->stop_voice(f.snd_voice, 0.8f);
                 f.snd_voice = 0;
                 f.snd_cool = 1e9f;          // never again for this jet
             } else {
-                audio_->set_voice(f.snd_voice, f.pos, f.snd_vol);
+                world_sound_->set_voice(f.snd_voice, f.pos, f.snd_vol);
                 // Re-predict while approaching (jets turn, loop, orbit):
                 // steer the rate within +-15 % of the pass's base rate so
                 // the clip's peak keeps landing on the real closest
                 // approach; if the jet turns away before the peak, fade.
                 const ClipInfo& c = kClips[f.snd_clip];
-                const float pos_s = audio_->voice_time(f.snd_voice);
+                const float pos_s = world_sound_->voice_time(f.snd_voice);
                 if (pos_s < c.peak_s - 0.3f) {
                     const glm::vec3 r = f.pos - eye;
                     const glm::vec3 v = f.fwd * std::max(f.speed, 1.0f);
                     const float t_ca = -glm::dot(r, v) / glm::dot(v, v);
                     const float d_min = glm::length(r + v * std::max(t_ca, 0.0f));
                     if (t_ca < -0.5f || d_min > 900.0f) {
-                        audio_->stop_voice(f.snd_voice, 2.0f);   // no pass coming after all
+                        world_sound_->stop_voice(f.snd_voice, 2.0f);   // no pass coming after all
                         f.snd_voice = 0;
                         f.snd_cool = 2.5f;
                     } else if (t_ca > 0.2f) {
                         float want = (c.peak_s - pos_s) / t_ca;
                         want = glm::clamp(want, f.snd_rate * 0.85f, f.snd_rate * 1.15f);
-                        audio_->set_voice_rate(f.snd_voice, glm::clamp(want, 0.6f, 1.6f));
+                        world_sound_->set_voice_rate(f.snd_voice, glm::clamp(want, 0.6f, 1.6f));
                     }
                 } else {
                     if (!f.snd_peaked && pos_s >= c.peak_s) {
@@ -887,7 +888,7 @@ void VulkanEngine::tick_jet_audio(float dt) {
                         log::infof("[jet-audio] id %u clip peak: jet at %.0f m, closest approach in %.2f s",
                                    f.id, glm::length(r), -glm::dot(r, v) / glm::dot(v, v));
                     }
-                    audio_->set_voice_rate(f.snd_voice, f.snd_rate);   // recede at the base rate
+                    world_sound_->set_voice_rate(f.snd_voice, f.snd_rate);   // recede at the base rate
                 }
             }
             continue;
@@ -915,7 +916,7 @@ void VulkanEngine::tick_jet_audio(float dt) {
         f.snd_rate = rate;
         f.snd_clip = int(f.id % 3);
         f.snd_peaked = false;
-        f.snd_voice = audio_->play_tracked(c.id, f.pos, vol, rate, start_s);
+        f.snd_voice = world_sound_->play_tracked(c.id, f.pos, vol, rate, start_s);
         if (f.snd_voice) {
             ++active;
             log::infof("[jet-audio] id %u pass in %.1f s at %.0f m (speed %.0f): clip %d rate %.2f start %.1f s vol %.2f",

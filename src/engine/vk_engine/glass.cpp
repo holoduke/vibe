@@ -50,6 +50,7 @@
 #include "engine/vk_engine/state/fx.h"
 #include "engine/vk_engine/state/glass.h"
 #include "engine/audio.h"
+#include "engine/world_sound.h"
 #include "engine/glass_synth.h"
 #include "engine/globe.h"
 #include "engine/log.h"
@@ -269,8 +270,8 @@ void VulkanEngine::glass_sound(int kind, glm::vec3 at) {
         }
     }
     if (!G.sounds) return;
-    if (kind == 1) audio_->play_at(ClipID::GlassShatter, at, 1.0f, 0.08f, 0.06f);
-    else           audio_->play_at((xorshift32(G.rng) & 1u) ? ClipID::GlassCrack1 : ClipID::GlassCrack2, at, 0.85f, 0.14f, 0.10f);
+    if (kind == 1) world_sound_->play_at(ClipID::GlassShatter, at, 1.0f, 0.08f, 0.06f);
+    else           world_sound_->play_at((xorshift32(G.rng) & 1u) ? ClipID::GlassCrack1 : ClipID::GlassCrack2, at, 0.85f, 0.14f, 0.10f);
 }
 
 // The way from a to b (dir: the way the thing flies; energy: 1 = a bolt) against the glass.

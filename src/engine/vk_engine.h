@@ -874,6 +874,8 @@ private:
     game::Player player_{};
     std::unique_ptr<PhysicsWorld> physics_;
     std::unique_ptr<class AudioEngine> audio_;
+    // every sound that has a place in the world goes through this (engine/world_sound.h): made with audio_, gone before it
+    std::unique_ptr<class WorldSound> world_sound_;
 
     struct DynamicProp {
         uint32_t body_id;

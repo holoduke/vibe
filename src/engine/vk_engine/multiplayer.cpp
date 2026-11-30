@@ -13,6 +13,7 @@
 #include "engine/net/net_anim.h"
 #include "anim/anim_lod.h"
 #include "engine/audio.h"
+#include "engine/world_sound.h"
 #include "engine/cpu_prof.h"
 #include "engine/log.h"
 
@@ -113,7 +114,7 @@ void VulkanEngine::mp_update(float dt) {
             fire_projectile(o, d, rifle);
             shot_weapon_offset_ = nullptr;
             mp_->remote_shot = false;
-            if (audio_) { if (rifle) play_rifle_shot(o, false); else audio_->play_at(ClipID::Laser, o, 0.8f); }      // (the rifle: a machine gun, combat.cpp)
+            if (audio_) { if (rifle) play_rifle_shot(o, false); else world_sound_->play_at(ClipID::Laser, o, 0.8f); }      // (the rifle: a machine gun, combat.cpp)
             for (auto& a : mp_->avatars) if (a.id == e.from) { a.recoil_t = kRecoilDuration; a.muzzle_t = kMuzzleFlashDuration; a.combat_t = 0.0f; }
         } else if (e.kind == net::Event::Hit) {
             // (where and from where they were hit: the push their body gets if this kills them)

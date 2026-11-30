@@ -353,6 +353,29 @@ target_link_libraries(vibe_animcook PRIVATE vibe_anim_offline)
 add_executable(vibe_animbench tools/anim/bench_main.cpp)
 target_link_libraries(vibe_animbench PRIVATE vibe_anim)
 
+# vibe_live_engine: an engine simulated while it is heard (src/engine/live_engine.h), for the
+# car the player drives. It wraps an open-source engine simulator (MIT) that is NOT part of this
+# repository: a checkout with its core built as static libraries (its vibe/build.bat) is looked
+# for next to this one. Not found, or not a Release build (the libraries are Release): the class
+# is a stub and every engine plays its recorded loops.
+set(VIBE_ENGINE_SIM_DIR "${CMAKE_SOURCE_DIR}/../engine-sim" CACHE PATH "engine simulator checkout (optional)")
+add_library(vibe_live_engine STATIC src/engine/live_engine.cpp)
+target_include_directories(vibe_live_engine PRIVATE src)
+if(MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release" AND EXISTS "${VIBE_ENGINE_SIM_DIR}/vbuild/engine_sim_script.lib")
+    set(_es "${VIBE_ENGINE_SIM_DIR}")
+    target_compile_definitions(vibe_live_engine PRIVATE VIBE_LIVE_ENGINE ATG_ENGINE_SIM_PIRANHA_ENABLED NOMINMAX _USE_MATH_DEFINES)
+    target_include_directories(vibe_live_engine PRIVATE ${_es} ${_es}/dependencies/submodules ${_es}/include
+        ${_es}/dependencies/submodules/simple-2d-constraint-solver/include
+        ${_es}/dependencies/submodules/piranha/include ${_es}/dependencies/submodules/piranha/dependencies/libraries/flex/include
+        ${_es}/vbuild)
+    set_target_properties(vibe_live_engine PROPERTIES CXX_STANDARD 17)
+    target_link_libraries(vibe_live_engine PUBLIC ${_es}/vbuild/engine_sim_script.lib ${_es}/vbuild/engine_sim_core.lib
+        ${_es}/vbuild/piranha.lib ${_es}/vbuild/scs.lib)
+    message(STATUS "Live engines: simulator found at ${_es}")
+else()
+    message(STATUS "Live engines: simulator not found (engines play their loops)")
+endif()
+
 # vibe_engine: rendering, windowing, Vulkan. Depends on vibe_core.
 add_library(vibe_engine STATIC
     src/engine/window.cpp
@@ -475,6 +498,7 @@ add_library(vibe_engine STATIC
     src/engine/log.cpp
     src/engine/crash_handler.cpp
     src/engine/audio.cpp
+    src/engine/world_sound.cpp
     src/engine/terrain.cpp
     src/engine/water_course.cpp
     src/engine/terrain_clod.cpp
@@ -495,6 +519,7 @@ target_include_directories(vibe_engine PRIVATE
     ${fastnoiselite_SOURCE_DIR}/Cpp)
 target_link_libraries(vibe_engine PUBLIC
     vibe_core
+    vibe_live_engine
     vibe_anim
     Vulkan::Vulkan
     glfw

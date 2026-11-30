@@ -28,6 +28,7 @@
 #include "engine/voxel/voxel_world.h"
 
 #include "engine/audio.h"
+#include "engine/world_sound.h"
 
 #include "engine/frustum.h"
 #include "engine/gltf_loader.h"

@@ -18,6 +18,7 @@
 #include "engine/vk_engine/state/voxel.h"
 #include "engine/vk_engine/state/car_damage.h"
 #include "engine/audio.h"
+#include "engine/world_sound.h"
 #include "engine/cpu_prof.h"
 #include "engine/globe.h"
 #include "engine/terrain.h"
@@ -727,7 +728,7 @@ void VulkanEngine::spawn_water_splash(glm::vec3 pos, float scale) {
     if (audio_) {
         const float d = glm::distance(pos, player_.eye_position());
         if (d < 260.0f)
-            audio_->play_at(ClipID::Splash, pos, glm::clamp(0.45f + 0.18f * scale, 0.3f, 1.6f),
+            world_sound_->play_at(ClipID::Splash, pos, glm::clamp(0.45f + 0.18f * scale, 0.3f, 1.6f),
                             0.12f, 0.08f);
     }
 }
@@ -947,7 +948,7 @@ void VulkanEngine::tick_river_sound(float dt) {
         want = best_k > 0.0f && glm::distance(best_p, ear) < shape.hear_m;
     }
     if (!want) {
-        if (g_rs.src) { audio_->source_stop(g_rs.src); g_rs.src = 0; }
+        if (g_rs.src) { world_sound_->source_stop(g_rs.src); g_rs.src = 0; }
         return;
     }
     if (g_rs.clip == 0) {
@@ -959,11 +960,11 @@ void VulkanEngine::tick_river_sound(float dt) {
         log::infof("[river] its sound: %s%s", g_rs.clip > 0 ? path : "could not be written - none", made ? " (made now: 8 s, engine/river_synth.h)" : "");
     }
     if (g_rs.clip <= 0) return;
-    if (!g_rs.src) { g_rs.src = audio_->source_start(ClipID::River, shape, true, 0.0f); g_rs.pos = best_p; }
+    if (!g_rs.src) { g_rs.src = world_sound_->source_start(ClipID::River, shape, true, 0.0f); g_rs.pos = best_p; }
     if (!g_rs.src) return;
     // (the point slides along the bank with the listener; a jump to the other course is eased)
     g_rs.pos = glm::mix(g_rs.pos, best_p, std::min(1.0f, dt * 2.0f));
-    audio_->source_update(g_rs.src, g_rs.pos, glm::vec3(0.0f), std::min(best_level, 2.2f), 1.0f);
+    world_sound_->source_update(g_rs.src, g_rs.pos, glm::vec3(0.0f), std::min(best_level, 2.2f), 1.0f);
     static const bool lg = std::getenv("VIBE_LOG_RIVER") != nullptr;
     g_rs.log_t -= dt;
     if (lg && g_rs.log_t <= 0.0f) {

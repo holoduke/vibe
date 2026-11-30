@@ -29,6 +29,7 @@
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/globe.h"
 #include "engine/audio.h"
+#include "engine/world_sound.h"
 
 #include <algorithm>
 #include <cmath>
@@ -510,7 +511,7 @@ void VulkanEngine::apply_environment(float dt) {
                 // it arrives late and dull with distance.
                 const ClipID clip = dist > 700.0f ? ClipID::Thunder2
                                                   : (frand(rng) < 0.5f ? ClipID::Thunder1 : ClipID::Thunder3);
-                audio_->play_effect(clip, p, glm::clamp(1.5f - dist / 1300.0f, 0.45f, 1.4f),
+                world_sound_->play_effect(clip, p, glm::clamp(1.5f - dist / 1300.0f, 0.45f, 1.4f),
                                     frand_range(rng, 0.88f, 1.06f), dist / 343.0f,
                                     glm::mix(12000.0f, 900.0f, glm::clamp(dist / 1400.0f, 0.0f, 1.0f)));
             }
@@ -645,16 +646,16 @@ void VulkanEngine::tick_rain_audio(float rain) {
     const float vol = under ? 0.0f : glm::clamp(rain, 0.0f, 1.0f) * 0.9f;
     const glm::vec3 pos = player_.eye_position() + glm::vec3(0.0f, 1.0f, 0.0f);
     if (vol < 0.01f) {
-        for (auto& h : rain_voice_) if (h) { audio_->stop_voice(h, 0.5f); h = 0; }
+        for (auto& h : rain_voice_) if (h) { world_sound_->stop_voice(h, 0.5f); h = 0; }
         return;
     }
     for (int i = 0; i < 2; ++i) {
-        if (!rain_voice_[i] || !audio_->voice_playing(rain_voice_[i])) {
+        if (!rain_voice_[i] || !world_sound_->voice_playing(rain_voice_[i])) {
             const bool first = (rain_voice_[0] == 0 && rain_voice_[1] == 0);
-            rain_voice_[i] = audio_->play_tracked(ClipID::Rain, pos, vol, 1.0f,
+            rain_voice_[i] = world_sound_->play_tracked(ClipID::Rain, pos, vol, 1.0f,
                                                   (first && i == 1) || (i == 1 && rain_voice_[1] == 0) ? 4.0f : 0.0f);
         } else {
-            audio_->set_voice(rain_voice_[i], pos, vol);
+            world_sound_->set_voice(rain_voice_[i], pos, vol);
         }
     }
 }

@@ -77,7 +77,28 @@ void reverb_node_process(ma_node* node, const float** in, ma_uint32* frames_in, 
     const bool have = in && in[0] && frames_in && *frames_in >= *frames_out;
     r->dsp.process(have ? in[0] : nullptr, r->ch, out[0], r->ch, int(*frames_out));
 }
-ma_node_vtable g_spatial_vtable = { spatial_node_process, nullptr, 1, 2, 0 };
+// A STREAM's samples (audio.h "A STREAM"): a data source that asks its maker for them.
+struct StreamSource { ma_data_source_base base{}; AudioEngine::StreamRead read = nullptr; void* user = nullptr; ma_uint32 rate = 44100; };
+ma_result stream_ds_read(ma_data_source* ds, void* out, ma_uint64 frames, ma_uint64* got) {
+    auto* s = reinterpret_cast<StreamSource*>(ds);
+    s->read(s->user, static_cast<float*>(out), size_t(frames));
+    if (got) *got = frames;
+    return MA_SUCCESS;
+}
+ma_result stream_ds_seek(ma_data_source*, ma_uint64) { return MA_SUCCESS; }
+ma_result stream_ds_format(ma_data_source* ds, ma_format* fmt, ma_uint32* ch, ma_uint32* rate, ma_channel* map, size_t map_cap) {
+    if (fmt) *fmt = ma_format_f32;
+    if (ch) *ch = 1;
+    if (rate) *rate = reinterpret_cast<StreamSource*>(ds)->rate;
+    if (map && map_cap > 0) map[0] = MA_CHANNEL_MONO;
+    return MA_SUCCESS;
+}
+ma_result stream_ds_cursor(ma_data_source*, ma_uint64* c) { if (c) *c = 0; return MA_SUCCESS; }
+ma_result stream_ds_length(ma_data_source*, ma_uint64* l) { if (l) *l = 0; return MA_NOT_IMPLEMENTED; }
+ma_data_source_vtable g_stream_vtable = { stream_ds_read, stream_ds_seek, stream_ds_format, stream_ds_cursor, stream_ds_length, nullptr, 0 };
+
+ma_node_vtable g_spatial_vtable = {
+ spatial_node_process, nullptr, 1, 2, 0 };
 ma_node_vtable g_reverb_vtable  = { reverb_node_process, nullptr, 1, 1, MA_NODE_FLAG_CONTINUOUS_PROCESSING | MA_NODE_FLAG_ALLOW_NULL_INPUT };
 
 // How fast the game thread's own following is (s): the loudness up and down, what is in the
@@ -162,6 +183,10 @@ struct AudioEngine::Impl {
     };
     std::unordered_map<uint32_t, Source*> sources;
 
+    // Streams (audio.h "A STREAM").
+    struct Stream { StreamSource ds; ma_sound snd{}; Spatial* sp = nullptr; bool playing = false; };
+    std::unordered_map<uint32_t, Stream*> streams;
+
     // The listener, the frame's length by the clock, the surroundings (wanted, and as followed).
     glm::vec3 ear{0.0f}, ear_fwd{0.0f, 0.0f, -1.0f}, ear_right{1.0f, 0.0f, 0.0f}, ear_front{0.0f, 0.0f, -1.0f}, ear_vel{0.0f};
     std::chrono::steady_clock::time_point last_tick{};
@@ -214,6 +239,7 @@ AudioEngine::~AudioEngine() {
         if (e.has_lpf) ma_lpf_node_uninit(&e.lpf, nullptr);
     }
     while (!impl_->engines.empty()) engine_stop(impl_->engines.begin()->first);
+    while (!impl_->streams.empty()) stream_stop(impl_->streams.begin()->first);
     for (auto& kv : impl_->sources) { ma_sound_uninit(&kv.second->snd); impl_->spatial_free(kv.second->sp); delete kv.second; }
     impl_->sources.clear();
     if (impl_->has_reverb) ma_node_uninit(&impl_->reverb.base, nullptr);
@@ -443,7 +469,79 @@ void AudioEngine::source_stop(uint32_t h) {
     if (it != impl_->sources.end()) it->second->stopping = true;       // (faded and freed in set_listener)
 }
 
-void AudioEngine::set_space(const sound_space::Space& s) { if (impl_) impl_->space_want = s; }
+// Streams (audio.h "A STREAM").
+uint32_t AudioEngine::stream_start(StreamRead read, void* user, int rate, sound_space::Shape shape) {
+    if (!impl_->ok || !read) return 0;
+    Impl::Spatial* sp = impl_->spatial_new(shape);
+    if (!sp) return 0;
+    auto* s = new Impl::Stream();
+    s->sp = sp; s->ds.read = read; s->ds.user = user; s->ds.rate = ma_uint32(rate);
+    ma_data_source_config dc = ma_data_source_config_init();
+    dc.vtable = &g_stream_vtable;
+    bool ok = ma_data_source_init(&dc, &s->ds.base) == MA_SUCCESS;
+    if (ok) {
+        ma_sound_config c = ma_sound_config_init_2(&impl_->engine);
+        c.pDataSource = &s->ds.base;
+        c.flags = MA_SOUND_FLAG_NO_SPATIALIZATION;
+        c.pInitialAttachment = &sp->node.base;
+        ok = ma_sound_init_ex(&impl_->engine, &c, &s->snd) == MA_SUCCESS;
+        if (!ok) ma_data_source_uninit(&s->ds.base);
+    }
+    if (!ok) { impl_->spatial_free(sp); delete s; return 0; }
+    const uint32_t h = impl_->next_handle++;
+    if (impl_->next_handle == 0) impl_->next_handle = 1;
+    impl_->streams[h] = s;
+    return h;
+}
+
+AudioEngine::Heard AudioEngine::stream_update(uint32_t h, glm::vec3 pos, glm::vec3 vel, float level, float ridden_hz) {
+    if (!impl_->ok) return {};
+    const auto it = impl_->streams.find(h);
+    if (it == impl_->streams.end()) return {};
+    Impl::Stream& s = *it->second;
+    const Heard heard = impl_->spatial_update(*s.sp, pos, vel, level, ridden_hz);
+    ma_sound_set_pitch(&s.snd, heard.doppler);
+    // (under the floor it is not played: its maker is not asked for samples, and rests)
+    const bool audible = heard.gain >= sound_space::kFloor;
+    if (audible && !s.playing) { ma_sound_start(&s.snd); s.playing = true; }
+    else if (!audible && s.playing) { ma_sound_stop(&s.snd); s.playing = false; }
+    return heard;
+}
+
+void AudioEngine::stream_stop(uint32_t h) {
+    if (!impl_->ok) return;
+    const auto it = impl_->streams.find(h);
+    if (it == impl_->streams.end()) return;
+    Impl::Stream* s = it->second;
+    ma_sound_uninit(&s->snd);
+    ma_data_source_uninit(&s->ds.base);
+    impl_->spatial_free(s->sp);
+    delete s;
+    impl_->streams.erase(it);
+}
+
+std::string AudioEngine::clip_name(ClipID id) const {
+    const auto idx = static_cast<size_t>(id);
+    if (!impl_ || idx >= static_cast<size_t>(ClipID::Count)) return "?";
+    const std::string& p = impl_->clip_paths[idx];
+    const size_t a = p.find_last_of("/\\") + 1, b = p.find_last_of('.');
+    return p.substr(a, b > a ? b - a : std::string::npos);
+}
+
+float AudioEngine::clip_seconds(ClipID id) const {
+    const auto idx = static_cast<size_t>(id);
+    float len = 0.0f;
+    if (!impl_ || !impl_->ok || idx >= static_cast<size_t>(ClipID::Count) || !impl_->resident[idx]) return 1.0f;
+    return ma_sound_get_length_in_seconds(impl_->resident[idx], &len) == MA_SUCCESS && len > 0.0f ? len : 1.0f;
+}
+
+glm::vec3 AudioEngine::ear() const { return impl_ ? impl_->ear : glm::vec3(0.0f); }
+float AudioEngine::blocked(glm::vec3 source) const {
+    return impl_ && impl_->occlusion ? std::clamp(impl_->occlusion(impl_->ear, source), 0.0f, 1.0f) : 0.0f;
+}
+
+void AudioEngine::set_space(const sound_space::Space& s)
+ { if (impl_) impl_->space_want = s; }
 sound_space::Space AudioEngine::space() const { return impl_ ? impl_->space_now : sound_space::Space{}; }
 void AudioEngine::set_occlusion_probe(std::function<float(glm::vec3, glm::vec3)> fn) { if (impl_) impl_->occlusion = std::move(fn); }
 
