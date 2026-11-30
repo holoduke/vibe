@@ -34,6 +34,7 @@
 #include "engine/audio.h"
 #include "engine/world_sound.h"
 #include "engine/jet_synth.h"
+#include "engine/road_synth.h"
 
 #include <memory>
 #include <unordered_map>
@@ -299,6 +300,8 @@ void VulkanEngine::pilot_fly(SpacejetFlight& f, float dt) {
 namespace {
 struct JetVoice { std::unique_ptr<JetSynth> syn; uint32_t snd = 0; bool seen = false; glm::vec3 at{0.0f}, vel{0.0f}; };
 std::unordered_map<uint32_t, JetVoice> g_jet_voices;
+std::unique_ptr<RoadSynth> g_air;       // the air past the flown aircraft (lives to the end: the audio thread reads it)
+uint32_t g_air_snd = 0;
 size_t jet_read(void* user, float* out, size_t frames) { return static_cast<JetSynth*>(user)->read(out, frames); }
 // A jet carries: full loudness within 30 m, heard to 3 km. Its whine does not: the air takes
 // the highs (the cut-off is halved every 140 m - 6 kHz at 100 m, 3.5 kHz at 300 m, 1.4 kHz at
@@ -312,12 +315,15 @@ constexpr sound_space::Shape kJetShape{ 30.0f, 11000.0f, 3000.0f, 0.006f, 140.0f
 
 void VulkanEngine::pilot_audio_stop() {
     if (world_sound_) for (auto& kv : g_jet_voices) world_sound_->stream_stop(kv.second.snd);
+    if (world_sound_ && g_air_snd) world_sound_->stream_stop(g_air_snd);
+    g_air_snd = 0;
     g_jet_voices.clear();
 }
 
 void VulkanEngine::pilot_audio_tick(float dt) {
     if (!audio_ || !audio_->ok() || !world_sound_ || !spacejet_) return;
     for (auto& kv : g_jet_voices) kv.second.seen = false;
+    bool own_seen = false;
     // The aircraft the game flies itself: the nearest three within 3 km have an engine too (one
     // that has a voice counts as a little nearer: two equally far do not take it in turn).
     static const bool recorded = std::getenv("VIBE_JET_RECORDED") != nullptr;
@@ -358,6 +364,23 @@ void VulkanEngine::pilot_audio_tick(float dt) {
         // set by numbers against the cars' engines, not by ear)
         float level = flown_by_game ? 1.6f : 3.0f, ridden_hz = 0.0f;
         if (own) { ridden_hz = pilot_cam_ == 0 ? 2600.0f : 6000.0f; level = pilot_cam_ == 0 ? 1.5f : 2.2f; }
+        // THE AIR PAST THE FLOWN AIRCRAFT (2026-11-30): the rush over the canopy, by the airspeed
+        // (road_synth.h's wind alone, no tyres): little at 60 m/s, all of
+        // it at 250 m/s. In the cockpit it is most of what is heard beside the engine.
+        if (own) {
+            own_seen = true;
+            const float air = glm::length(f.fm.vel);
+            if (!g_air_snd) {
+                if (!g_air) g_air = std::make_unique<RoadSynth>();
+                g_air_snd = world_sound_->stream_start("air", [](void* u, float* out, size_t n) { return static_cast<RoadSynth*>(u)->read(out, n); }, g_air.get(), RoadSynth::kRate, sound_space::Shape{ 6.0f, 9000.0f });
+            }
+            if (g_air_snd) {
+                g_air->wind.store(std::clamp(0.25f + 0.75f * (air - 40.0f) / 210.0f, 0.0f, 1.0f) * std::min(1.0f, air / 40.0f));
+                g_air->roll.store(0.0f); g_air->rough.store(0.0f);
+                const AudioEngine::Heard ah = world_sound_->stream_update(g_air_snd, f.pos, f.fm.vel, pilot_cam_ == 0 ? 0.55f : 0.35f, pilot_cam_ == 0 ? 2200.0f : 7000.0f);
+                if (p_log() && frame_number_ % 120 == 0) log::infof("[pilot] the air past it: %.0f m/s, out rms %.4f, heard %.4f", double(air), double(g_air->rms.load()), double(ah.gain));
+            }
+        }
         v.at = at; v.vel = flown_by_game ? f.fwd * f.speed : f.fm.vel;
         const AudioEngine::Heard h = world_sound_->stream_update(v.snd, at, v.vel, level, ridden_hz);
         if (p_log() && frame_number_ % 120 == 0)
@@ -365,6 +388,7 @@ void VulkanEngine::pilot_audio_tick(float dt) {
                        double(v.syn->want.load()), double(v.syn->now.load()), double(v.syn->burner.load()), double(h.gain), double(h.distance), own ? " (flown)" : "");
         if (!runs && v.syn->now.load(std::memory_order_relaxed) < 0.02f) v.seen = false;       // (run down: let go below)
     }
+    if (!own_seen && g_air_snd && world_sound_->stream_update(g_air_snd, eye, glm::vec3(0.0f), 0.0f, 7000.0f).gain < sound_space::kFloor) { world_sound_->stream_stop(g_air_snd); g_air_snd = 0; }
     for (auto it = g_jet_voices.begin(); it != g_jet_voices.end();) {
         if (it->second.seen) { ++it; continue; }
         // (let go - a nearer one took its place, it is gone: turned down to nothing where it was, then freed; nothing is cut)

@@ -46,6 +46,7 @@ enum class ClipID : uint8_t {
     StepSoft1, StepSoft2, StepSoft3,       // ... on grass and earth
     StepCrunch1, StepCrunch2, StepCrunch3, // ... on sand, snow, scree
     Bird1, Bird2, Bird3, Bird4, Bird5, Bird6, Bird7, Bird8, Bird9,   // birds' calls (assets/sounds/bird_*.wav, synthesised: engine/ambient_synth.h bird::make - the last is the owl)
+    TyreRoll,                   // tyres rolling on a road at speed, 4 s that loop (assets/sounds/tyre_roll.wav, synthesised: engine/tyre_synth.h make_roll)
     Count
 };
 

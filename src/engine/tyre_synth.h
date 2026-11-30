@@ -69,8 +69,43 @@ inline std::vector<int16_t> make() {
     return out;
 }
 
-inline bool write_squeal_wav(const std::string& path) {
-    const std::vector<int16_t> pcm = make();
+// TYRES ROLLING on a road, heard from the roadside (2026-11-30): what a passing car is mostly
+// made of above 60 km/h. Tread noise - a broad hump round 900 Hz (the band a tyre on asphalt is
+// loudest in), a little hiss above it and a rumble under it. Four seconds that loop (the last
+// half second faded into the first); the game plays it faster and louder the faster the car goes.
+inline std::vector<int16_t> make_roll() {
+    const float seconds = 4.0f;
+    const int n_all = int((seconds + kFade) * float(kRate));
+    std::vector<float> s(static_cast<size_t>(n_all));
+    uint32_t r = 0x61C88647u;
+    auto noise = [&]() { r ^= r << 13; r ^= r >> 17; r ^= r << 5; return float(r) / 2147483648.0f - 1.0f; };
+    Band b1, b2;
+    float lp1 = 0.0f, lp2 = 0.0f, wob = 0.5f, wob_to = 0.5f;
+    int next = 0;
+    for (int i = 0; i < n_all; ++i) {
+        if (i >= next) { wob_to = 0.5f + 0.5f * noise(); next = i + int(0.25f * float(kRate)); }
+        wob += (wob_to - wob) * 0.0002f;                         // (the road is not even: the loudness wanders a little)
+        const float w = noise();
+        lp1 += (w - lp1) * 0.014f; lp2 += (lp1 - lp2) * 0.014f;     // (under about 100 Hz)
+        s[static_cast<size_t>(i)] = (b1.run(w, 900.0f, 0.7f) + 0.25f * b2.run(w, 2600.0f, 0.8f) + 6.0f * lp2) * (0.85f + 0.3f * wob);
+    }
+    const int n = int(seconds * float(kRate)), nf = n_all - n;
+    for (int i = 0; i < nf; ++i) {
+        const float a = float(i) / float(nf);
+        s[static_cast<size_t>(i)] = s[static_cast<size_t>(i)] * std::sin(a * 1.5707963f) + s[static_cast<size_t>(n + i)] * std::cos(a * 1.5707963f);
+    }
+    float peak = 1e-6f;
+    for (int i = 0; i < n; ++i) peak = std::fmax(peak, std::fabs(s[static_cast<size_t>(i)]));
+    std::vector<int16_t> out(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) out[static_cast<size_t>(i)] = int16_t(std::lround(s[static_cast<size_t>(i)] / peak * 24000.0f));
+    return out;
+}
+
+inline bool write_wav(const std::string& path, const std::vector<int16_t>& pcm);
+inline bool write_squeal_wav(const std::string& path) { return write_wav(path, make()); }
+inline bool write_roll_wav(const std::string& path) { return write_wav(path, make_roll()); }
+
+inline bool write_wav(const std::string& path, const std::vector<int16_t>& pcm) {
     std::FILE* f = nullptr;
 #ifdef _MSC_VER
     if (fopen_s(&f, path.c_str(), "wb") != 0) f = nullptr;

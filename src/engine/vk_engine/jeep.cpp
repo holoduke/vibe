@@ -62,6 +62,9 @@ namespace vibe {
 
 
 namespace {
+// The tyres of the cars that are heard (car_audio_tick): each one's source, by the car; the clip (0 not asked for, 1 there, -1 none).
+std::unordered_map<const void*, uint32_t> g_roll;
+int g_roll_clip = 0;
 // (the cars' mesh files parsed once while the car list is made - init_jeep: several cars share a
 //  model in other paint; each still gets meshes of its own, its damage dents them - then dropped)
 std::map<std::string, std::vector<game::MeshGroup>> g_mesh_file_cache;
@@ -834,6 +837,8 @@ void VulkanEngine::destroy_jeep() {
     destroy_mesh_parts(jeep_owned_);
     for (JeepState* c : jeep_all_) delete c;
     if (audio_) for (auto& kv : car_voices_) world_sound_->engine_stop(kv.second);
+    if (audio_) for (auto& kv : g_roll) world_sound_->source_stop(kv.second);
+    g_roll.clear();
     pilot_audio_stop();
     car_voices_.clear();
     if (cars_x_) { if (audio_) for (auto& kv : cars_x_->sirens) world_sound_->source_stop(kv.second.src); cars_x_->sirens.clear(); if (audio_ && cars_x_->squeal_src) world_sound_->source_stop(cars_x_->squeal_src); cars_x_->squeal_src = 0; if (audio_ && cars_x_->road_snd) world_sound_->stream_stop(cars_x_->road_snd); cars_x_->road_snd = 0; }
@@ -2289,7 +2294,9 @@ void VulkanEngine::car_audio_tick(float dt) {
         bool keep = false;
         for (const Cand& c : cand) if (c.J == it->first) { keep = true; break; }
         if (keep) { ++it; continue; }
-        if (it->first->snd_vol < sound_space::kFloor || !home || off || car_voices_.size() > kVoices + 6) { it->first->snd_vol = 0.0f; world_sound_->engine_stop(it->second); it = car_voices_.erase(it); continue; }
+        if (it->first->snd_vol < sound_space::kFloor || !home || off || car_voices_.size() > kVoices + 6) { it->first->snd_vol = 0.0f; world_sound_->engine_stop(it->second);
+            if (auto rt = g_roll.find(it->first); rt != g_roll.end()) { world_sound_->source_stop(rt->second); g_roll.erase(rt); }       // (and its tyres)
+            it = car_voices_.erase(it); continue; }
         cand.push_back({ it->first, glm::distance(glm::vec3(it->first->st.body[3]), eye), false });
         ++it;
     }
@@ -2367,6 +2374,29 @@ void VulkanEngine::car_audio_tick(float dt) {
         }
         const AudioEngine::Heard heard = world_sound_->engine_update(it->second, pos, J.snd_vel, J.snd_rpm, J.snd_load, level, ridden_hz, J.snd_far, live);       // (simulated as it sounds: live_engine.h)
         J.snd_vol = heard.gain;       // (the loudness its voice has now: followed by the spatialiser, never jumps)
+        // ITS TYRES (2026-11-30): a passing car was engine only - at speed it is mostly tyres. A second
+        // source at the car (tyre_synth.h make_roll, a loop): silent under 5 m/s, then with the speed
+        // to the power 1.7 (tyre noise grows about 10 dB a doubling), a little higher the faster. The
+        // driven car has its own (road_synth.h). Let go with the engine's voice.
+        if (!own && g_roll_clip >= 0) {
+            auto rt = g_roll.find(&J);
+            const float want = c.wanted && sp > 5.0f ? 0.40f * std::pow(std::min(sp / 30.0f, 1.5f), 1.7f) * kGain : 0.0f;
+            if (rt == g_roll.end() && want > 0.0f) {
+                if (g_roll_clip == 0) {
+                    const char* path = "assets/sounds/tyre_roll.wav";
+                    std::error_code ec;
+                    if (!std::filesystem::exists(path, ec)) tyre::write_roll_wav(path);
+                    g_roll_clip = std::filesystem::exists(path, ec) ? 1 : -1;
+                    if (g_roll_clip > 0) audio_->load_clip(ClipID::TyreRoll, path);
+                }
+                if (g_roll_clip > 0) if (const uint32_t h = world_sound_->source_start(ClipID::TyreRoll, sound_space::Shape{ 7.0f, 7000.0f }, true, float(g_roll.size() % 4) * 0.9f)) rt = g_roll.emplace(&J, h).first;
+            }
+            if (rt != g_roll.end()) {
+                const AudioEngine::Heard rh = world_sound_->source_update(rt->second, pos, J.snd_vel, want, std::clamp(0.75f + 0.012f * sp, 0.75f, 1.35f));
+                if (static const bool lg = std::getenv("VIBE_LOG_CAR_SOUND") != nullptr; lg && frame_number_ % 90 == 0)
+                    log::infof("[car-sound] %s tyres: %.0f m, %.1f m/s, level %.3f, heard %.4f (its engine %.4f)", J.dir.c_str(), double(d), double(sp), double(want), double(rh.gain), double(heard.gain));
+            }
+        }
         if (static const bool lg = std::getenv("VIBE_LOG_CAR_SOUND") != nullptr; lg && frame_number_ % 90 == 0)
             log::infof("[car-sound] %s%s: %.0f m, %.1f m/s, gear %d, %.0f rpm, load %.2f, level %.3f, heard %.4f%s%s, low-pass %.0f Hz", J.dir.c_str(), own ? " (driven)" : "", double(d), double(sp),
                        J.snd_gear + 1, double(J.snd_rpm), double(J.snd_load), double(level), double(heard.gain), J.snd_far ? " far voice" : "", c.wanted ? "" : " fading out", double(heard.cutoff_hz));
@@ -2855,6 +2885,8 @@ void VulkanEngine::jeep_snow_fill(glm::vec4 out[16]) const {
 // sound is made in code (engine/tyre_synth.h: 6 s that loop), written to
 // assets/sounds/tyre_squeal.wav the first time it is needed. VIBE_NO_TYRE_SQUEAL=1: none.
 void VulkanEngine::car_tyre_audio(float dt) {
+    for (auto rt = g_roll.begin(); rt != g_roll.end();)       // (a car whose voice is gone by another way: its tyres too)
+        if (!car_voices_.count(static_cast<JeepState*>(const_cast<void*>(rt->first)))) { world_sound_->source_stop(rt->second); rt = g_roll.erase(rt); } else ++rt;
     if (!cars_x_ || !audio_ || !audio_->ok() || dt <= 0.0f) return;
     CarTrafficState& X = *cars_x_;
     static const bool off = std::getenv("VIBE_NO_TYRE_SQUEAL") != nullptr;
