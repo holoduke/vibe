@@ -30,6 +30,7 @@ void main() {
     bool  cur = tr_upscale();          // this frame's low-resolution picture shows ground here
     vec3  c = g_c;
     float lr_depth = g_depth;
+    float lr_buf = g_depth_buf;        // (the same, as the buffer has it: what is written)
     vec3  edge_motion = g_edge_motion;
     vec2  uv = g_uv;
     bool  kept = false;
@@ -64,6 +65,11 @@ void main() {
             c = cs / wg;
             float z = dot(bw * gm, a4) / wg;
             lr_depth = min(1.0000016667 - 0.05 / max(z, 0.05), 0.999989);
+#ifdef VIBE_REVZ
+            lr_buf = max(0.05 / max(z, 0.05) - 0.0000016667, 1.0 - 0.999989);      // (1 - the line above, without the rounding)
+#else
+            lr_buf = lr_depth;
+#endif
             edge_motion = vec3(0.0, 0.0, 1.0);          // (a still camera: nothing moves)
             kept = true;
             outline_done = true;
@@ -99,5 +105,5 @@ void main() {
     outGBuffer1  = vec4(0.5, 0.5, kept ? 0.7 : 0.6, 0.0);
     outColor     = vec4(c, 1.0);
     outMotion    = edge_motion.z > 0.5 ? edge_motion.xy : texture(u_lr_motion, uv).rg;
-    gl_FragDepth = dz_buf(lr_depth);
+    gl_FragDepth = lr_buf;
 }

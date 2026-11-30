@@ -29,6 +29,11 @@ layout(set = 0, binding = 36) uniform sampler2D u_lrb_color;
 layout(set = 0, binding = 37) uniform sampler2D u_lrb_depth;
 vec3  lrC(vec2 uv)   { return textureLod(u_lr_color, uv, 0.0).rgb; }
 float lrD(vec2 uv)   { return dz_std(textureLod(u_lr_depth, uv, 0.0).r); }
+// THE BUFFER'S OWN VALUE beside the standard one (reversed depth, depth_conv.glsl): the logic below works in
+// standard depth, but what is handed on to be WRITTEN as depth is put together from these - the same
+// taps with the same weights - so the ground's depth keeps the buffer's precision.
+float lrDbuf(vec2 uv)  { return textureLod(u_lr_depth, uv, 0.0).r; }      // DZ_RAW
+vec4  lrDgbuf(vec2 uv) { return textureGather(u_lr_depth, uv); }           // DZ_RAW
 vec4  lrCg0(vec2 uv) { return textureGather(u_lr_color, uv, 0); }
 vec4  lrCg1(vec2 uv) { return textureGather(u_lr_color, uv, 1); }
 vec4  lrCg2(vec2 uv) { return textureGather(u_lr_color, uv, 2); }
@@ -77,7 +82,8 @@ vec3 lrCatmullRom(vec2 uv) {
 }
 
 vec3  g_c = vec3(0.0);            // the colour, from this frame's low-resolution picture alone
-float g_depth = 1.0;              // its depth (as the depth buffer has it)
+float g_depth = 1.0;              // its depth (standard: near 0, far 1)
+float g_depth_buf = 0.0;          // ... the same as the depth buffer has it (to write)
 vec3  g_edge_motion = vec3(0.0);  // xy: the motion at an outline, z: 1 = this pixel is on one
 vec2  g_uv = vec2(0.0), g_uv_true = vec2(0.0);
 vec3  g_lo = vec3(0.0), g_hi = vec3(0.0);     // the range of the four low-resolution colours round the pixel
@@ -96,6 +102,7 @@ bool tr_upscale() {
     vec2 uv_true = gl_FragCoord.xy * (g_inv_target.x > 0.0 ? g_inv_target : scene.viewport.zw);
     vec2 uv = uv_true - g_lr_offset;
     float lr_depth = lrD(uv);
+    float lr_buf = lrDbuf(uv);
     g_uv = uv; g_uv_true = uv_true;
 
     // Sky pixels: raymarch leaves depth = 1.0 on miss. Discard preserves
@@ -182,13 +189,14 @@ bool tr_upscale() {
             pick /= ps;
             c = cTL * pick.x + cTR * pick.y + cBR * pick.z + cBL * pick.w;
             lr_depth = dot(pick, d4);
+            lr_buf = dot(pick, lrDgbuf(uv));
             // Motion from the same side (a bilinear mix dragged in the sky's
             // zero motion / the far side's).
             vec4 mx4 = textureGather(u_lr_motion, uv, 0), my4 = textureGather(u_lr_motion, uv, 1);
             edge_motion = vec3(dot(pick, mx4), dot(pick, my4), 1.0);
         }
     }
-    g_c = c; g_depth = lr_depth; g_edge_motion = edge_motion;
+    g_c = c; g_depth = lr_depth; g_depth_buf = lr_buf; g_edge_motion = edge_motion;
     g_lo = min(min(cTL, cTR), min(cBR, cBL)); g_hi = max(max(cTL, cTR), max(cBR, cBL));
     return true;
 }
