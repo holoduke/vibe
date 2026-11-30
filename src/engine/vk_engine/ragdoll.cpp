@@ -142,9 +142,20 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     // physics' own (the paved road lies higher; beyond the home terrain there is none).
     glm::vec3 fp = c->origin;
     const float e = 1.5f;
-    fp.y = sample_terrain_height(fp.x, fp.z);
-    const glm::vec3 fn = glm::normalize(glm::vec3(sample_terrain_height(fp.x - e, fp.z) - sample_terrain_height(fp.x + e, fp.z), 2.0f * e,
-                                                  sample_terrain_height(fp.x, fp.z - e) - sample_terrain_height(fp.x, fp.z + e)));
+    // (2026-11-30, "dying people falling through ground": this was the bare terrain's height. A
+    // body on a paved pad - the launch pad's concrete, the airfield's apron, a terrace, a car
+    // park - or on a floor in a building fell through what it stood on, down to the terrain
+    // underneath. Now: the ground with its paved pads, as the people and the cars have it
+    // (car_ground); and a body that stood still on something higher than that - a floor, a
+    // roof, a platform - lies on the level its feet were on.)
+    fp.y = car_ground(fp.x, fp.z);
+    glm::vec3 fn = glm::normalize(glm::vec3(car_ground(fp.x - e, fp.z) - car_ground(fp.x + e, fp.z), 2.0f * e,
+                                            car_ground(fp.x, fp.z - e) - car_ground(fp.x, fp.z + e)));
+    {
+        float low = 1.0e9f;
+        for (int k = 0; k < kCorpseParts; ++k) low = std::min(low, std::min(parts[k].a.y, parts[k].b.y) - parts[k].radius);
+        if (low > fp.y + 0.6f && low < fp.y + 40.0f && std::abs(velocity.y) < 1.0f) { fp.y = low; fn = glm::vec3(0.0f, 1.0f, 0.0f); }
+    }
     c->rag = physics_->add_ragdoll(parts, kCorpseParts, velocity, &fp, fn);
     if (!c->rag) return;
     for (int k = 0; k < kCorpseParts; ++k) {
@@ -205,6 +216,7 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     c->av.model = c->av.prev_model = glm::translate(glm::mat4(1.0f), c->origin);
     c->av.person = person;
     c->av.dress = dress;
+    c->av.build = from ? from->build : uint8_t(0);
     c->av.unarmed = true;
     // (no pop on the frame of the hand-over: the same mesh level, and last frame's pose and place
     //  of the body that was drawn, so its motion vectors go on - corpses_update shifts them on)
@@ -427,7 +439,7 @@ void VulkanEngine::corpses_update(float dt) {
                 body_P_[i] = c.P0[i];
             }
         }
-        c.av.palette = body_push_pose(&c.av.pose_rows);
+        c.av.palette = body_push_pose(&c.av.pose_rows, c.av.build);
         // the head (drawn as a part of its own, like the other players')
         const glm::mat3 Dh = glm::mat3_cast(dq[2]);
         glm::mat4 e(Dh * glm::mat3(c.eye0));
