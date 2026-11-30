@@ -38,7 +38,50 @@ vec2 people_tile_uv(vec2 uv, vec2 from, vec2 from_size, vec2 to, vec2 to_size) {
     return vec2(b.x, 1.0 - b.y);
 }
 
-vec3 people_surface(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
+vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N);
+
+// WOUNDS (2026-11-30; player_body.cpp avatar_wound): up to three, two rows each after the look
+// block - where the bullet passed (posed, this frame) and how long ago, the way it came from and
+// its size. Shown along the bullet's line, so the hole is on whatever surface the body has
+// there: small where it went in, larger and more torn where it came out; the blood round it
+// spreads over a minute (soaked into cloth, a film on skin that runs down), wet and dark red,
+// drying browner. p: the point in the palette's space (vObjectPos).
+const int kPeopleWoundRow = 64 * 3;            // (people.h kWoundRow)
+vec3 people_wounds(vec3 col, vec3 p, int base) {
+    for (int i = 0; i < 3; ++i) {
+        vec4 A = people_rows[base + kPeopleWoundRow + 2 * i];
+        if (A.w < 0.0) continue;
+        vec4 B = people_rows[base + kPeopleWoundRow + 2 * i + 1];
+        vec3 v = p - A.xyz;
+        float along = dot(v, B.xyz);
+        if (abs(along) > 0.32) continue;
+        bool out_side = along < 0.0;
+        vec3 rad = v - B.xyz * along;
+        float age = A.w;
+        // (the blood runs down: below the hole the stain reaches further, more as time goes on)
+        float run = 1.0 + 2.2 * smoothstep(2.0, 40.0, age);
+        vec3 rr = rad; if (rr.y < 0.0) rr.y /= run;
+        float r = length(rr);
+        float n = people_hash(floor(p.xz * 400.0) + floor(p.y * 400.0) * 0.37);
+        r *= 0.85 + 0.3 * n;
+        float hole = (out_side ? 0.011 : 0.005) * B.w;
+        float stain = ((out_side ? 0.030 : 0.016) + 0.045 * smoothstep(0.0, 45.0, age)) * B.w;
+        float b = 1.0 - smoothstep(stain * 0.6, stain, r);
+        float h = 1.0 - smoothstep(hole * 0.6, hole, r);
+        float dry = smoothstep(25.0, 150.0, age);
+        vec3 blood = mix(vec3(0.24, 0.010, 0.008), vec3(0.075, 0.016, 0.010), dry);
+        col = mix(col, blood * mix(0.8, 1.1, n), b * 0.92);
+        col = mix(col, vec3(0.018, 0.003, 0.003), h);
+        if (b > 0.3) { g_people_rough = mix(g_people_rough, mix(0.22, 0.6, dry), b); if (g_people_mat == 9) g_people_mat = 1; }
+    }
+    return col;
+}
+
+vec3 people_surface(sampler2D atlas, vec2 vuv, int base, inout vec3 N, vec3 p) {
+    return people_wounds(people_surface_base(atlas, vuv, base, N), p, base);
+}
+
+vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
     int   region = int(floor(vuv.x * 0.25));
     vec2  uv = vec2(vuv.x - 4.0 * float(region), vuv.y);
     vec4  t = texture(atlas, uv);

@@ -1406,7 +1406,8 @@ private:
     bool          body_front_ = false;                // VIBE_BODY_FRONT: the local body is looked at from outside (head drawn)
     // The bone palette: three rows (a 3x4 matrix, rest -> posed, model space) per bone, for every
     // character drawn this frame, one region per frame in flight. Binding 33 of the scene set.
-    static constexpr uint32_t kSkinBones = 64, kSkinCharacters = 48;
+    // (a character's region of the palette: 62 bones, the look block (6 rows), its wounds (6 rows) - people.h)
+    static constexpr uint32_t kSkinBones = 66, kSkinCharacters = 48;
     // Regions of the palette: a frame reads its own and the one before (motion vectors) while the
     // next frame's is being written - one more than the frames in flight.
     static constexpr uint32_t kPaletteSlots = kFrameOverlap + 1;
@@ -1419,6 +1420,8 @@ private:
     std::vector<glm::vec4> body_rows_;
     int  body_push_pose(std::vector<glm::vec4>* keep = nullptr, int build = 0);     // body_R_ / body_P_ -> palette (on a build's joints: people.h); first row, or -1 when full
     int  people_body_build(uint32_t person, uint8_t dress) const;    // which build somebody is drawn and posed on (0 when its meshes are missing)
+    struct MpAvatar;
+    void avatar_wound(MpAvatar& a, glm::vec3 hit, glm::vec3 dir);      // a bullet hole in somebody drawn (player_body.cpp): it stays on the body
     int  body_push_rows(const std::vector<glm::vec4>& rows);
     VkPipeline pipeline_skin_ = VK_NULL_HANDLE, pipeline_skin_gbuf_ = VK_NULL_HANDLE;
     VkShaderModule skin_vert_module_ = VK_NULL_HANDLE;
@@ -1463,6 +1466,9 @@ private:
         uint32_t      person = 0;                      // who this is (0: a player's soldier) and how dressed (npc::Dress): the face, outfit, colours - player_body.cpp people_look
         uint8_t       dress = 0;
         uint8_t       build = 0;                       // ... and on which body (people_body_build): the pose is put on its joints
+        struct Wound { int bone = -1; glm::vec3 c{0.0f}, n{0.0f}; double born = 0.0; float size = 1.0f; };
+        std::array<Wound, 3> wounds{};                 // where bullets went in: the bone, the place and the way in, in its rest space (avatar_wound)
+        uint8_t       wound_next = 0;
         bool          die = false;                     // killed: the body buckles where it stands, then is a ragdoll (ragdoll.cpp)
         float         dying_t = -1.0f;                 // seconds since the kill while the body still stands (-1: alive)
         net::PlayerState dying_st{};                   // where and how they were then (they themselves respawn elsewhere at once)

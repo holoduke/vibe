@@ -122,6 +122,7 @@ void CharacterAnimator::reset() {
     air_ = AirborneState{};
     cur_ = MatcherOutput{};
     started_ = have_good_ = false;
+    imp_on_ = false; imp_th_.clear(); imp_w_.clear();
     yaw_rate_ = prev_yaw_ = time_ = reload_u_ = 0.0f;
     prev_vel_ = glm::vec3(0.0f);
     shot_seq_ = reload_seq_ = 0;
@@ -240,7 +241,7 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
         yaw_rate_ = 0.0f;
         accel_ = glm::vec3(0.0f);
         for (Lock& l : lock_) l = Lock{};
-        if (!started_) { shot_seq_ = in.shot_seq; reload_seq_ = in.reload_seq; hit_seq_ = in.hit_seq; held_ = in.held; gesture_seq_ = in.gesture_seq; look_id_ = in.look_id; }
+        if (!started_) { shot_seq_ = in.shot_seq; reload_seq_ = in.reload_seq; hit_seq_ = in.hit_seq; impact_seq_ = in.impact_seq; held_ = in.held; gesture_seq_ = in.gesture_seq; look_id_ = in.look_id; }
     }
     if (dt > 1e-4f) {
         const float yr = std::clamp(wrap_angle(in.facing_yaw - prev_yaw_) / dt, -12.0f, 12.0f);
@@ -314,6 +315,7 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
     }
     rest_layer(in);                       // (forearms on a counter in front: hold_layer.cpp)
     hold_layer(in, dt);                   // (hands on what is carried: hold_layer.cpp)
+    impact_layer(in, dt);                 // (a bullet's push: below)
 
     // A pose that is not finite is never handed on: the last good one stands in, and it is counted.
     if (!pose_is_valid(pose_) || !pose_is_valid(model_)) {
@@ -969,6 +971,82 @@ void CharacterAnimator::upper_body(const CharacterAnimationInput& in) {
         }
     }
     face_layer(in);
+}
+
+// A BULLET'S IMPACT (2026-11-30, the owner: "more bullet effect when hitting someone, like real
+// physics"). Where it struck and which way it went: the bone it struck and those it hangs from
+// are each given a turn about their own joint as a body takes a blow - the angular impulse r x J
+// (r from the joint to where the bullet struck) over that joint's reach (its moment of inertia,
+// which grows with r squared), less the further up the chain (more of the body to move): a shot
+// to the head snaps it back, one to a shoulder twists the trunk, one low on a leg buckles the
+// knee, one in the chest bends the spine at every vertebra a little. Then each springs back as
+// muscles hold it - quickly, a little past and back - or, dying, hardly: the blow goes on into
+// the fall (npc_dying_pose hands the parts' motion on to the ragdoll). In every mode, last of all.
+void CharacterAnimator::impact_layer(const CharacterAnimationInput& in, float dt) {
+    const IAnimationRuntime& rt = *set_.runtime;
+    const SkeletonDef& sk = rt.skeleton();
+    const size_t nb = size_t(sk.size());
+    if (imp_th_.size() != nb) { imp_th_.assign(nb, glm::vec3(0.0f)); imp_w_.assign(nb, glm::vec3(0.0f)); imp_on_ = false; }
+    if (in.impact_seq != impact_seq_) {
+        impact_seq_ = in.impact_seq;
+        const float dl = glm::length(in.impact_dir);
+        if (in.impact_power > 0.0f && dl > 1e-4f && model_.size() == nb) {
+            const glm::vec3 P = in.impact_point, d = in.impact_dir / dl;
+            // the bone struck: the one whose span (its joint to a child's) passes nearest
+            int best = -1;
+            float bd = 1e9f;
+            for (size_t c = 0; c < nb; ++c) {
+                const int p = sk.parents[c];
+                if (p < 0) continue;
+                const glm::vec3 a(model_[size_t(p)][3]), ab = glm::vec3(model_[c][3]) - a;
+                const float l2 = glm::dot(ab, ab);
+                if (l2 < 0.03f * 0.03f) continue;                       // (fingers, the face's small bones)
+                const float t = std::clamp(glm::dot(P - a, ab) / l2, 0.0f, 1.0f);
+                const float dd = glm::length(P - (a + ab * t));
+                if (dd < bd) { bd = dd; best = p; }
+            }
+            if (best >= 0) {
+                // (J: a rifle bullet's push, as a game shows it - the momentum itself, 3.6 N s,
+                //  would hardly be seen; the bones' "reach" is in m^2 plus a stiffness at the joint)
+                const glm::vec3 J = d * (3.0f * std::min(in.impact_power, 3.0f));
+                float share = 1.0f;
+                for (int j = best, depth = 0; j >= 0 && depth < 6; j = sk.parents[size_t(j)], ++depth) {
+                    const glm::vec3 r = P - glm::vec3(model_[size_t(j)][3]);
+                    imp_w_[size_t(j)] += share * glm::cross(r, J) / (glm::dot(r, r) + 0.02f);
+                    share *= 0.45f;
+                }
+                imp_on_ = true;
+            }
+        }
+    }
+    if (!imp_on_) return;
+    // the hold: 2.2 Hz a little under critical damping (one small swing back); dying, 1.4 Hz and
+    // damped (no hold, but the clip and then the ragdoll carry it - a looser spring bent the trunk
+    // double and a tight shirt let the skin through)
+    const float f = in.impact_limp ? 1.4f : 2.2f, zeta = in.impact_limp ? 0.9f : 0.55f;
+    const float w0 = 2.0f * kPi * f, K = w0 * w0, C = 2.0f * zeta * w0;
+    const float h = dt * 0.25f;
+    float energy = 0.0f;
+    for (size_t j = 0; j < nb; ++j) {
+        glm::vec3& th = imp_th_[j];
+        glm::vec3& w = imp_w_[j];
+        if (glm::dot(th, th) + glm::dot(w, w) < 1e-10f) continue;
+        for (int s = 0; s < 4; ++s) { w += (-K * th - C * w) * h; th += w * h; }
+        const float a = glm::length(th);
+        if (a > 0.6f) { th *= 0.6f / a; const glm::vec3 u = th / 0.6f; w -= u * glm::dot(w, u); }      // (35 degrees at a joint at most)
+        energy += a + 0.05f * glm::length(w);
+    }
+    if (energy < 1e-4f) {
+        std::fill(imp_th_.begin(), imp_th_.end(), glm::vec3(0.0f));
+        std::fill(imp_w_.begin(), imp_w_.end(), glm::vec3(0.0f));
+        imp_on_ = false;
+        return;
+    }
+    for (size_t j = 0; j < nb; ++j) {
+        const float a = glm::length(imp_th_[j]);
+        if (a > 1e-5f) rotate_in_model(int(j), glm::angleAxis(a, imp_th_[j] / a));
+    }
+    rt.local_to_model(*ctx_, pose_, model_);
 }
 
 // The face: blinks, eyes that get where the head is going before it does and dart about a little

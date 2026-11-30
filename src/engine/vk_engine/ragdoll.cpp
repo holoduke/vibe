@@ -223,6 +223,8 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     c->av.drawn = true;
     c->av.model = c->av.prev_model = glm::translate(glm::mat4(1.0f), c->origin);
     c->av.person = person;
+    c->av.wounds = {}; c->av.wound_next = 0;
+    if (from) { c->av.wounds = from->wounds; c->av.wound_next = from->wound_next; }      // (the bullet holes go with the body)
     c->av.dress = dress;
     c->av.build = from ? from->build : uint8_t(0);
     c->av.unarmed = true;
@@ -266,6 +268,7 @@ bool VulkanEngine::corpse_bolt_hits(glm::vec3 a, glm::vec3 b, glm::vec3& hit) {
     hit = a + d * best_t;
     const glm::vec3 dir = glm::normalize(d);
     physics_->ragdoll_impulse(best_c->rag, size_t(best_k), dir * std::min(best_c->mass[best_k] * 2.5f, 22.0f), hit);
+    avatar_wound(best_c->av, hit, dir);
     spawn_blood(hit, dir);
     return true;
 }

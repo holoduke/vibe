@@ -42,6 +42,7 @@ constexpr int kBuildWoman = 3;
 constexpr int kPeopleHeads = 13;        // (8 .. 12: the women's - make_people.py FACES)
 constexpr int kPeopleFirstWoman = 8;
 constexpr uint32_t kLookRow = 62 * 3;    // the look block's first row in a character's palette region
+constexpr uint32_t kWoundRow = 64 * 3;   // then its wounds: two rows each (shaders/people.glsl people_wounds)
 
 struct VulkanEngine::PeopleState {
     SkinMesh bodies[kPeopleBuilds][kPeopleOutfits][kBodyLods];      // [0][0] unused: the soldier is body_lod_; a build has only some outfits

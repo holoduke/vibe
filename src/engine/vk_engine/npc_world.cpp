@@ -732,7 +732,7 @@ void VulkanEngine::npc_pose(float dt) {
             if (a.id) continue;
             a.id = near_[k].id;
             a.present = true; a.fresh_pose = true; a.unarmed = true;
-            a.palette = a.palette_prev = -1; a.pose_rows.clear(); a.lod = 0; a.skipped = 0; a.skip_dt = 0.0f;
+            a.palette = a.palette_prev = -1; a.pose_rows.clear(); a.wounds = {}; a.wound_next = 0; a.lod = 0; a.skipped = 0; a.skip_dt = 0.0f;
             if (a.animator) a.animator->reset();
             body_of[k] = int(b);
             break;

@@ -330,6 +330,11 @@ void VulkanEngine::mp_pose_avatars(float dt) {
             in.hit_dir = glm::vec3(a.hit_dir.x * cy + a.hit_dir.z * sy, a.hit_dir.y, a.hit_dir.x * sy - a.hit_dir.z * cy);
             in.hit_dir.z = -in.hit_dir.z;
         }
+        // (and the bullet's push where it struck: CharacterAnimator::impact_layer)
+        in.impact_seq = a.hit_seq;
+        in.impact_point = glm::vec3(glm::inverse(model) * glm::vec4(a.hit_pos, 1.0f));
+        in.impact_dir = glm::mat3(glm::inverse(model)) * a.hit_dir;
+        in.impact_power = a.hit_age < 0.5f ? std::max(a.hit_power, 0.5f) : 0.0f;
         in.teleported = (a.teleported || a.fresh_pose) && !dying;        // (the respawn is not this body's)
         if (a.seated) in.teleported = false;
         a.teleported = false;

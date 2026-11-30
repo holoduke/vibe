@@ -710,6 +710,25 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     if (!body) return;
     // the look block: six rows after the bones in this character's region (shaders/people.glsl)
     if (body_palette_map_) std::memcpy(body_palette_map_ + size_t(palette) + kLookRow, look.row, sizeof(look.row));
+    // its wounds (avatar_wound): where each is now - its bone's row of this pose - and how old
+    static_assert(kWoundRow + 6 <= kSkinBones * 3, "the palette region holds the wounds");
+    if (body_palette_map_) {
+        glm::vec4 w[6];
+        for (glm::vec4& x : w) x = glm::vec4(0.0f, 0.0f, 0.0f, -1.0f);
+        if (mp_->draw) {
+            const double now = now_ms() * 0.001;
+            for (size_t k = 0; k < mp_->draw->wounds.size(); ++k) {
+                const MpAvatar::Wound& wd = mp_->draw->wounds[k];
+                if (wd.bone < 0 || size_t(wd.bone) >= body_bones_.size()) continue;
+                const glm::vec4* r = body_palette_map_ + size_t(palette) + size_t(wd.bone) * 3;
+                const glm::vec3 c(glm::dot(glm::vec3(r[0]), wd.c) + r[0].w, glm::dot(glm::vec3(r[1]), wd.c) + r[1].w, glm::dot(glm::vec3(r[2]), wd.c) + r[2].w);
+                const glm::vec3 n(glm::dot(glm::vec3(r[0]), wd.n), glm::dot(glm::vec3(r[1]), wd.n), glm::dot(glm::vec3(r[2]), wd.n));
+                w[k * 2] = glm::vec4(c, float(std::max(now - wd.born, 0.0)));
+                w[k * 2 + 1] = glm::vec4(n, wd.size);
+            }
+        }
+        std::memcpy(body_palette_map_ + size_t(palette) + kWoundRow, w, sizeof(w));
+    }
     auto draw_mesh = [&](const SkinMesh& m) {
         const VkBuffer streams[2] = { m.rest.vertex_buffer, m.skin.vertex_buffer };
         const VkDeviceSize offs[2] = { 0, 0 };
@@ -948,6 +967,49 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         if (L.outfit == kOutfitBlouse) L.row[5].a = w.chance(0.8f) ? 0.0f : 1.0f;          // (black shoes, now and then brown)
     }
     return L;
+}
+
+// A BULLET HOLE (2026-11-30). Where the bullet's path passes nearest a bone of the pose last
+// drawn (the hit itself is on a box round the person, not on the body), that bone keeps the
+// place and the way the bullet went, in its own rest space: the hole goes where the bone goes -
+// as they fall, in the ragdoll, on the ground. Shown by people.glsl along the bullet's line, so it
+// lands on whatever surface the body has there; on the far side, where it came out, a larger one.
+void VulkanEngine::avatar_wound(MpAvatar& a, glm::vec3 hit, glm::vec3 dir) {
+    const size_t nb = std::min<size_t>(body_bones_.size(), kSkinBones);
+    if (a.pose_rows.size() < nb * 3 || glm::dot(dir, dir) < 1e-8f) return;
+    glm::mat4 bm = a.model;
+    if (!a.corpse && a.person) { const PersonLook L = people_look(a.person, a.dress); bm = bm * glm::scale(glm::mat4(1.0f), glm::vec3(L.width, L.height, L.width)); }
+    const glm::mat4 inv = glm::inverse(bm);
+    const glm::vec3 q(inv * glm::vec4(hit, 1.0f)), d = glm::normalize(glm::mat3(inv) * dir);
+    const std::vector<glm::vec3>* g = a.build > 0 && a.build < kPeopleBuilds && people_ && people_->build_joints[a.build].size() >= nb ? &people_->build_joints[a.build] : nullptr;
+    auto R_of = [&](size_t i) { const glm::vec4* r = &a.pose_rows[i * 3]; return glm::mat3(glm::vec3(r[0].x, r[1].x, r[2].x), glm::vec3(r[0].y, r[1].y, r[2].y), glm::vec3(r[0].z, r[1].z, r[2].z)); };
+    auto T_of = [&](size_t i) { const glm::vec4* r = &a.pose_rows[i * 3]; return glm::vec3(r[0].w, r[1].w, r[2].w); };
+    auto joint = [&](size_t i) { return R_of(i) * (g ? (*g)[i] : body_bones_[i].head) + T_of(i); };
+    int best = -1; float bd = 0.35f; glm::vec3 at(0.0f);
+    for (size_t c = 0; c < nb; ++c) {
+        const int p = body_bones_[c].parent;
+        if (p < 0) continue;
+        const glm::vec3 s0 = joint(size_t(p)), s = joint(c) - s0;
+        const float l2 = glm::dot(s, s);
+        if (l2 < 0.03f * 0.03f) continue;
+        // (the nearest points of the bullet's line and the bone's span)
+        const glm::vec3 w0 = s0 - q;
+        const float b = glm::dot(s, d), e = glm::dot(d, w0), den = l2 - b * b;
+        float t = den > 1e-8f ? (b * e - glm::dot(s, w0)) / den : 0.0f;
+        t = std::clamp(t, 0.0f, 1.0f);
+        const glm::vec3 x = s0 + s * t;
+        const glm::vec3 on = q + d * glm::dot(x - q, d);
+        const float dd = glm::distance(x, on);
+        if (dd < bd) { bd = dd; best = p; at = on; }      // (on the bullet's own line: the hole is shown along it)
+    }
+    if (best < 0) return;
+    const glm::mat3 Rt = glm::transpose(R_of(size_t(best)));
+    MpAvatar::Wound& w = a.wounds[a.wound_next++ % a.wounds.size()];
+    w.bone = best;
+    w.c = Rt * (at - T_of(size_t(best)));
+    w.n = Rt * -d;
+    w.born = now_ms() * 0.001;
+    w.size = 1.0f;
 }
 
 // The build somebody is posed and drawn on: theirs, when its body in their outfit is there

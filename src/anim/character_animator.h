@@ -196,6 +196,14 @@ struct CharacterAnimationInput {
     float     dying = 0.0f;
     glm::vec3 hit_dir{0.0f, 0.0f, 1.0f};  // model space: the way the shot travelled
     float     hit_power = 1.0f;          // 1 = an ordinary hit
+    // A BULLET'S IMPACT (2026-11-30): where it struck (model space) and its push; a change of
+    // impact_seq gives the struck bone and the ones above it a turn, r x J over each one's reach
+    // (impact_layer). Every mode - on foot, seated, in a clip (a death reaction) - takes it.
+    uint32_t  impact_seq = 0;
+    glm::vec3 impact_point{0.0f};
+    glm::vec3 impact_dir{0.0f, 0.0f, 1.0f};
+    float     impact_power = 0.0f;           // 1 = a rifle bullet; 0 = none
+    bool      impact_limp = false;           // the body is dying: it does not come back from it
     bool      reloading = false;         // false while a reload runs = it was interrupted
     // Aiming (the player holds the aim button): the rifle is up in the shoulder, the head on the
     // sights. Not aiming it is carried at the ready - lower, canted, the muzzle down until a
@@ -412,6 +420,7 @@ private:
     void look_layer(const CharacterAnimationInput& in, float dt, bool busy, bool moving, bool sitting);
     void hold_layer(const CharacterAnimationInput& in, float dt);       // hands on what is carried (hold_layer.cpp)
     void rest_layer(const CharacterAnimationInput& in);                 // forearms on a counter (hold_layer.cpp)
+    void impact_layer(const CharacterAnimationInput& in, float dt);     // a bullet's push on the bones it reaches (character_animator.cpp)
     glm::vec3 rest_from_[2]{};                                          // (the wrists as the layers below had them; model space)
     float rest_k_[2] = { 0.0f, 0.0f };                                  // (how much each was put on the surface)
   public:
@@ -500,6 +509,9 @@ private:
     float     layer_eff_ = 0.0f;                       // the weight of the clip layer this frame (0: not there)
     float     hips_shift_ = 0.0f;                      // metres the layers moved the hips sideways this frame
     uint32_t  hit_seq_ = 0;
+    uint32_t  impact_seq_ = 0;
+    std::vector<glm::vec3> imp_th_, imp_w_;     // per bone: the turn a bullet gave it (model space, axis x angle) and its rate
+    bool      imp_on_ = false;
     float     flinch_pitch_ = 0.0f, flinch_pitch_v_ = 0.0f, flinch_roll_ = 0.0f, flinch_roll_v_ = 0.0f;
     AnimDebug dbg_;
 };
