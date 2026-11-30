@@ -144,7 +144,7 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     // physics?": this was a flat slab at the bare terrain's height - a body on a paved pad or a
     // floor fell through what it stood on. Now the body has THE REAL GROUND under it in the
     // physics, as a car has: a height field 32 m across, a height every half metre, of the
-    // ground with its paved pads, kerbs and ramps (car_ground). It lies on the slope as it is,
+    // ground with its paved pads and their edges (people_ground). It lies on the slope as it is,
     // rolls down a bank, hangs over a pad's edge. What stands on the ground - walls, furniture,
     // trees, rocks - is the physics' own already. Only a body that stood still on a floor the
     // physics does not have (nothing solid found under its feet) still gets a flat slab there.)
@@ -152,9 +152,9 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     const glm::vec2 g_org(std::floor(c->origin.x / kGCell) * kGCell - 0.5f * float(kGN) * kGCell, std::floor(c->origin.z / kGCell) * kGCell - 0.5f * float(kGN) * kGCell);
     std::vector<float> gh(size_t(kGN) * size_t(kGN));
     for (int j = 0; j < kGN; ++j)
-        for (int i = 0; i < kGN; ++i) gh[size_t(j) * kGN + size_t(i)] = car_ground(g_org.x + float(i) * kGCell, g_org.y + float(j) * kGCell);
+        for (int i = 0; i < kGN; ++i) gh[size_t(j) * kGN + size_t(i)] = people_ground(g_org.x + float(i) * kGCell, g_org.y + float(j) * kGCell);
     glm::vec3 fp = c->origin;
-    fp.y = car_ground(fp.x, fp.z);
+    fp.y = people_ground(fp.x, fp.z);
     bool slab = false;
     {
         float low = 1.0e9f;

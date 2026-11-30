@@ -393,7 +393,7 @@ void VulkanEngine::npc_set_ground() {
 
     if (!npc_) return;
     npc_->set_ground(
-        [this](float x, float z) { return car_ground(x, z); },          // (the ground, and the paved pads laid on it)
+        [this](float x, float z) { return people_ground(x, z); },       // (the ground, and the paved pads laid on it with their edges as they are seen: jeep.cpp)
         [this](float x, float z) {
             const float h = sample_terrain_height(x, z);
             if (h < rt_.water_level + 0.35f) return false;
@@ -568,6 +568,19 @@ void VulkanEngine::npc_tick(float dt) {
     }
     npc_dying_pose(dt);
     blood_update(dt);
+    // VIBE_LOG_NPC_FLOAT=1: every 300 frames, who stands or walks more than 0.15 m off the ground
+    // a person stands on (people_ground) - "sometimes people walk above the ground".
+    if (static const bool lf = std::getenv("VIBE_LOG_NPC_FLOAT") != nullptr; lf && frame_number_ % 300 == 0) {
+        int n = 0, off = 0;
+        for (size_t i = 0; i < npc_views_.size(); ++i) {
+            const npc::View& v = npc_views_[i];
+            if (v.kind != npc::Kind::Person || v.hidden || (v.pose != npc::Pose::Walk && v.pose != npc::Pose::Stand)) continue;
+            ++n;
+            const float g = people_ground(v.pos.x, v.pos.z), d = v.pos.y - g;
+            if (std::abs(d) > 0.15f) { ++off; log::infof("[npc-float] person %zu (pose %d style %d) at (%.1f, %.2f, %.1f): %+.2f m from the ground (land %.2f, car ground %.2f)", i, int(v.pose), int(v.style), v.pos.x, v.pos.y, v.pos.z, double(d), double(sample_terrain_height(v.pos.x, v.pos.z)), double(car_ground(v.pos.x, v.pos.z))); }
+        }
+        log::infof("[npc-float] %d of %d people on their feet are off the ground", off, n);
+    }
     // VIBE_TEST_NPC_KILL=<frame>[,<skip>]: at that frame the six people nearest the eye that have a
     // body are shot from where the eye is (after the <skip> nearest) - tests of how they fall.
     if (static const char* tk = std::getenv("VIBE_TEST_NPC_KILL"); tk) {
@@ -1435,6 +1448,14 @@ void VulkanEngine::npc_pose(float dt) {
             }
             NpcDying d;
             d.in = r.in; d.model = r.rf.model; d.view_inv = vi; d.clip = clip; d.hand = sc.hand;
+            {   // the bullet's own push where it struck, on top of the reaction (CharacterAnimator::impact_layer)
+                const glm::mat4 inv = glm::inverse(r.rf.model);
+                d.in.impact_seq = r.in.impact_seq + 1u;
+                d.in.impact_point = glm::vec3(inv * glm::vec4(a.hit_pos, 1.0f));
+                d.in.impact_dir = glm::mat3(inv) * a.hit_dir;
+                d.in.impact_power = std::max(a.hit_power, 1.0f);
+                d.in.impact_limp = true;
+            }
             d.hit_pos = a.hit_pos; d.hit_dir = a.hit_dir;
             d.model0 = r.rf.model; d.knock = pick.knock;
             {

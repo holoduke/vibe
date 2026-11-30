@@ -2547,6 +2547,7 @@ private:
     float     jeep_view_roll() const;                       // the seat view's roll about the line of sight, radians (world_render.cpp)
     bool      jeep_cockpit() const;                         // the eye is in the driver's seat (the seat view): the driver's head is not drawn
     void      car_tyre_audio(float dt);                     // the driven car's tyres squealing
+    float     people_ground(float x, float z) const;        // what a person's foot stands on at (x, z): the pads with their edges as they are seen (jeep.cpp)
     float     car_ground(float x, float z) const;           // what a car's wheel stands on at (x, z) (jeep.cpp)
     glm::mat4 car_on_ground(const JeepState& J, glm::vec3 pos, float yaw, glm::vec2* tilt = nullptr) const;     // a car laid on that ground under its four wheels
     void      car_settle(JeepState& J, glm::vec3 pos, float yaw);       // a car standing there on its four wheels, not simulated

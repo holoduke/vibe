@@ -873,6 +873,27 @@ float VulkanEngine::car_ground(float x, float z) const {
     return gh;
 }
 
+// WHAT A PERSON'S FOOT STANDS ON (2026-11-30, "sometimes people walk above the ground"). Not
+// car_ground: that makes a ramp 1.5 m wide round every paved pad, so that a wheel rolls on and
+// off it - and a person who walked beside a pad that lies above the land walked up that ramp,
+// which nobody sees: in the air, by as much as the pad is high. And it puts whoever passes
+// UNDER a bridge on top of its deck. Here a pad is what is seen: its top inside its edge (and
+// the 0.25 m of a step's tread outside it, so that a foot does not drop at the last stride),
+// the land outside; and a bridge's deck only where it is within 1.2 m of the land (the ends of
+// a bridge, an embankment) - under a span one walks on the land.
+float VulkanEngine::people_ground(float x, float z) const {
+    float gh = (std::abs(x) < 1022.0f && std::abs(z) < 1022.0f) ? sample_terrain_height(x, z) : world_ground_height(x, z, rt_.water_level, 9);
+    const float land = gh;
+    for (const DrivePad& p : drive_pads_) {
+        const float dx = std::max({ p.x0 - x, x - p.x1, 0.0f }), dz = std::max({ p.z0 - z, z - p.z1, 0.0f });
+        if (std::max(dx, dz) > 0.25f) continue;
+        const float t = glm::clamp((x - p.x0) / std::max(p.x1 - p.x0, 0.01f), 0.0f, 1.0f);
+        gh = std::max(gh, glm::mix(p.h0, p.h1, t));
+    }
+    if (float dh = 0.0f; highway::deck(x, z, dh) && dh < land + 1.2f) gh = std::max(gh, dh);
+    return gh;
+}
+
 // A car standing on that ground at (pos.x, pos.z), turned by `yaw` (as jeep_park): the ground is
 // found under each of its four wheels, and the body lies on the plane through them - height,
 // pitch along it and roll across it. `tilt` (if given) gets (pitch, roll) in radians.
