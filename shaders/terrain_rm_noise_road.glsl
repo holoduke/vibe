@@ -203,6 +203,20 @@ vec2 rm_hw_dh(vec2 wp) {             // x: signed distance to the centre line (t
         vec4 gd = g * 127.5 - 63.75;
         if (min(min(gd.x, gd.y), min(gd.z, gd.w)) < -16.5 && max(max(gd.x, gd.y), max(gd.z, gd.w)) > 16.5
             && all(greaterThan(abs(gd), vec4(16.5)))) dh.x = 64.0;
+        // And a RAMP'S SHELF (highway.cpp Line::ramp, bake_field): a ramp is written as verge only, 5.7 and up,
+        // never nearer - its surface is a mesh. Where its texels meet texels of the other sign (two ramps in a
+        // gore, a ramp beside a road's far side) the read went through zero: bands of asphalt and paint, zigzag
+        // from texel to texel. Four texels of both signs NONE of which is inside 5.6 are not a road's middle (a
+        // real one has a texel within 2.83 m: 5.2 in the measure of a road as narrow as 0.545 - the narrowest but
+        // the castle lane, which is left out by its width, 0.364; a ramp is 0.42): the distance there is read
+        // WITHOUT SIGNS - the shelf stays whole, and no asphalt is made.
+        else if (min(min(gd.x, gd.y), min(gd.z, gd.w)) < 0.0 && max(max(gd.x, gd.y), max(gd.z, gd.w)) > 0.0 && rm_hw_width(wp) > 0.39) {
+            vec4 ad4 = abs((g * 65280.0 + textureGather(u_normal[30], uv, 1) * 255.0) * (128.0 / 65535.0) - 64.0);
+            if (all(greaterThan(ad4, vec4(5.6)))) {
+                vec2 fr = fract(uv * vec2(textureSize(u_normal[30], 0)) - 0.5);
+                dh.x = mix(mix(ad4.w, ad4.z, fr.x), mix(ad4.x, ad4.y, fr.x), fr.y);
+            }
+        }
     }
     return dh;
 }

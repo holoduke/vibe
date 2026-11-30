@@ -28,7 +28,30 @@ struct Line {
     // it, so whatever road runs under it keeps its shelf, its asphalt and its markings. What drives on it asks
     // for its deck by name (deck_of).
     std::vector<uint8_t>   fly;
+    // A RAMP (2026-11-30, the interchange's): its SURFACE IS A MESH from end to end - a sheet of asphalt with
+    // its own lines where it is on the ground (`sheet`, Span::kind 3), a deck where it flies. In the ground it
+    // is a SHELF ONLY - level gravel, never asphalt or paint - and has no sign of its own (bake_field). (Tried and
+    // dropped: its own signed distance - bands of asphalt in every gore; texels at a change of sign written "far" -
+    // the shelf went from under the sheets.) And it YIELDS: within kMainFirst metres of a road that is
+    // not a ramp, that road has the texel (and `nearest`'s answer) - so the road's own shelf, asphalt and paint
+    // are untouched where a ramp leaves or joins it. Why: the field holds one road per 4 m texel and is read
+    // bilinearly; two roads that come near each other smeared into one another (paint in chevrons, asphalt in
+    // stair steps, seen at every fork of the interchange).
+    bool                   ramp = false;
+    // The line BEGINS SQUARE (the south highway, which begins between two ramps): nothing before its first point
+    // is its. Without this a line's end is round, and past it the two sides' signed distances meet along the
+    // line's own extension - the shader read a road's middle there: a zigzag band of asphalt with centre dashes
+    // ran on from the highway's end through the gore.
+    bool                   square0 = false;
+    // Written into the field with its sign turned (bake_field): the south highway, so that the side of it the
+    // ramps lie on has the sign that side of the course has. (The shader's blend between two texels of opposite
+    // signs passes through zero and reads as a road's middle: between the highway's east side and a ramp's shelf
+    // beside it that drew a band of asphalt.)
+    bool                   flip = false;
+    std::vector<uint8_t>   sheet;
 };
+constexpr float kMainFirst = 12.0f;
+
 
 std::vector<Line> g_lines;
 // Segments by 64 m cell: every cell a segment comes within kGridReach of. Value: line << 20 | segment.
@@ -72,6 +95,7 @@ void test_segment(const glm::vec2 q, uint32_t li, uint32_t i, Hit& best) {
     const Line& L = g_lines[li];
     if (!L.fly.empty() && L.fly[i]) return;                     // (a flyover is not a road in the ground: Line::fly)
     const glm::vec2 a(L.p[i].x, L.p[i].z), ab = glm::vec2(L.p[i + 1].x, L.p[i + 1].z) - a;
+    if (L.square0) { const glm::vec2 p0(L.p[0].x, L.p[0].z), p1(L.p[1].x, L.p[1].z); if (glm::dot(q - p0, p1 - p0) < 0.0f) return; }      // (behind its first point: no segment of it - the second's end would be a round end again)
     const float t = std::clamp(glm::dot(q - a, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
     const glm::vec2 dv = q - (a + ab * t);
     const float d2 = glm::dot(dv, dv) / (L.k * L.k);            // (in the road's own measure: highway.h nearest)
@@ -575,6 +599,16 @@ void build_south_highway(float wl) {
     }
     g_south_len = L.s.back() - kSouthS0;
     g_south_info = glm::vec4(lo, hi, steep, float(g_lines.size()));
+    L.square0 = !std::getenv("VIBE_NO_INTERCHANGE");
+    if (L.square0 && L.p.size() > 60) {
+        // (a point 30 m to the east of it, 200 m on - where a ramp leaves it: its side of this road, and of the course)
+        const glm::vec2 a(L.p[50].x, L.p[50].z), ab = glm::vec2(L.p[51].x, L.p[51].z) - a;
+        const glm::vec2 q = a - t * 30.0f, rel = q - a;
+        const float mine = (ab.x * rel.y - ab.y * rel.x) < 0.0f ? -1.0f : 1.0f;
+        const glm::vec2 ha(H.p[ji].x, H.p[ji].z), hab = glm::vec2(H.p[ji + 1].x, H.p[ji + 1].z) - ha, hrel = q - ha;
+        const float theirs = (hab.x * hrel.y - hab.y * hrel.x) < 0.0f ? -1.0f : 1.0f;
+        L.flip = mine != theirs;
+    }
     g_lines.push_back(std::move(L));
     build_interchange(ji, w, wl);
     // the side road: from the highway's edge abreast of the gate, west to the car park's gate, level
@@ -639,18 +673,21 @@ void build_interchange(size_t ji, glm::vec2 w, float wl) {
     };
     // A SLIP LANE lies on the road's own shelf, which is level to 8 m from the centre line (kVerge): 4.4 m of
     // asphalt from 3.6 m to 8 m - over the road's edge line, which so ends where the lane begins.
-    constexpr float kRampK = 0.4f;                       // a ramp's width: 4.4 m of asphalt
+    constexpr float kRampK = 0.42f;                      // a ramp's width: 4.6 m of asphalt (and over 0.39: terrain_rm_noise_road.glsl rm_hw_dh knows a ramp's shelf by it)
     constexpr float kEdge = 5.8f;                        // its centre line beside a highway
     constexpr float kIn = 5.8f;
     constexpr float kOut = 10.5f;                        // ... where it is clear of the highway (a flyover's parapet beside it)
-    constexpr float kLaneC = 1.875f;                     // the middle of a highway's lane
+    // (where the two ramps that make the highway's two lanes end on it: their outer edge lines on the highway's
+    //  own - 5.1 m out - and a nose of gravel 1.9 m wide between them, which the highway's centre line takes over)
+    constexpr float kLaneC = 3.15f;
     constexpr float kUp = 6.8f;                          // a flyover's surface over the road it crosses
     std::vector<glm::vec2> way[4];
     size_t mark[4] = {};                                 // (R3: the point where it crosses the highway)
     // R1: course eastbound -> south
     beside(H, sJ + 330.0f, sJ + 270.0f, kIn, kEdge, w, way[0]);
     beside(H, sJ + 270.0f, sJ + 150.0f, kEdge, kEdge, w, way[0]);
-    bend(side_pt(B, S0 + 0.5f, kLaneC, t), tB, way[0]);       // (it ends where the highway's two lanes begin: end to end, not laid over them)
+    bend(side_pt(B, S0 + 0.5f, kLaneC, t), tB, way[0]);
+    beside(B, S0 + 0.5f, S0 + 14.0f, kLaneC, kLaneC, t, way[0]);      // (14 m onto the highway: a lip, not a gap)
     // R2: south (northbound) -> course eastbound
     beside(B, S0 + 140.0f, S0 + 80.0f, kIn, kEdge, -t, way[1]);
     beside(B, S0 + 80.0f, S0 + 20.0f, kEdge, kEdge, -t, way[1]);
@@ -658,7 +695,7 @@ void build_interchange(size_t ji, glm::vec2 w, float wl) {
     beside(H, sJ - 150.0f, sJ - 270.0f, kEdge, kEdge, w, way[1]);
     beside(H, sJ - 270.0f, sJ - 330.0f, kEdge, kIn, w, way[1]);
     // R4: south (northbound) -> course westbound, over the course
-    way[2].push_back(side_pt(B, S0 + 0.5f, kLaneC, -t));
+    beside(B, S0 + 14.0f, S0 + 0.5f, kLaneC, kLaneC, -t, way[2]);
     { const glm::vec2 a = way[2].back(); for (float d = 4.0f; d <= 56.0f; d += 4.0f) way[2].push_back(a - w * d); }
     bend(side_pt(H, sJ + 235.0f, kEdge, -w), line_at(H, sJ + 235.0f).t, way[2]);
     beside(H, sJ + 235.0f, sJ + 270.0f, kEdge, kEdge, -w, way[2]);
@@ -703,6 +740,7 @@ void build_interchange(size_t ji, glm::vec2 w, float wl) {
         }
         Line L;
         L.k = kRampK;
+        L.ramp = true;
         for (size_t i = 0; i < n; ++i) {
             const LineNear a = line_near(H, P[i]), b = line_near(B, P[i]);
             float wa = 1.0f / ((a.d + 12.0f) * (a.d + 12.0f)), wb = 1.0f / ((b.d + 12.0f) * (b.d + 12.0f));
@@ -726,8 +764,7 @@ void build_interchange(size_t ji, glm::vec2 w, float wl) {
                 const LineNear a = line_near(H, P[i]), b = line_near(B, P[i]);
                 const float dmin = std::min(a.d, b.s < S0 + 1.0f ? 1e9f : b.d);          // (beside a road: not end to end with it)
                 if (up > 0.5f && ((u[i] > u0 - 8.0f && u[i] < u1 + 8.0f) || dmin < 20.0f || (up > 2.4f && world_ground_height_natural(P[i].x, P[i].y, wl, 9) < L.p[i].y - 0.8f))) f[i] = 1;
-                else if (dmin > 4.5f && dmin <= 6.6f) f[i] = 2;
-                else if (dmin > 6.6f && dmin < 14.0f) f[i] = 3;
+                else f[i] = 3;                           // (on the ground: a sheet, all of it - Line::ramp)
             }
             for (size_t i = 0; i < n;) {                 // (a short stretch of ground between two decks: deck too)
                 if (f[i]) { ++i; continue; }
@@ -1018,6 +1055,13 @@ void build(float water_level) {
         Line& L = g_lines[sp.li];
         for (size_t i = 0; i + 1 < L.p.size(); ++i) if (L.s[i + 1] > sp.a && L.s[i] < sp.b) L.fly[i] = 1;
     }
+    for (const Span& sp : g_spans) {
+        if (sp.kind != 3 || sp.li >= g_lines.size()) continue;
+        Line& L = g_lines[sp.li];
+        if (L.sheet.empty()) L.sheet.assign(L.p.size(), 0);
+        if (L.fly.empty()) L.fly.assign(L.p.size(), 0);
+        for (size_t i = 0; i + 1 < L.p.size(); ++i) if (L.s[i + 1] > sp.a && L.s[i] < sp.b) L.sheet[i] = 1;
+    }
     g_ready.store(true, std::memory_order_release);
 }
 
@@ -1029,7 +1073,10 @@ bool nearest_but(float x, float z, float reach, float& d, float& h, float& s, in
     if (it == g_grid.end()) return false;
     const glm::vec2 q(x, z);
     Hit best;
-    for (uint32_t key : it->second) if (int(key >> 20) != skip) test_segment(q, key >> 20, key & 0xFFFFFu, best);
+    Hit bestR;
+    for (uint32_t key : it->second) if (int(key >> 20) != skip) test_segment(q, key >> 20, key & 0xFFFFFu, g_lines[key >> 20].ramp ? bestR : best);
+    // (a ramp yields to a road: Line::ramp)
+    if (bestR.d2 < 1e29f && (best.d2 > 1e29f || (bestR.d2 < best.d2 && std::sqrt(best.d2) * g_lines[best.li].k > kMainFirst))) best = bestR;
     if (best.d2 > reach * reach) return false;
     resolve(g_lines, q, best, d, h, s);
     line = int(best.li);
@@ -1204,6 +1251,9 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
     const glm::vec2 org = center - glm::vec2(0.5f * kFieldSide);          // (texel i's centre: org + (i + 0.5) * cell)
     std::vector<float> D2(size_t(N) * N, 1e30f);
     std::vector<uint32_t> W(size_t(N) * N, 0);                            // the winning segment (line << 20 | i) + 1
+    std::vector<float> D2r(size_t(N) * N, 1e30f);                         // ... among the ramps (Line::ramp)
+    std::vector<uint32_t> Wr(size_t(N) * N, 0);
+    bool any_ramp = false;
     glm::vec2 lo(1e30f), hi(-1e30f);
     float s_near = 0.0f, s_best = 1e30f;
     bool any = false;
@@ -1232,11 +1282,13 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
                         const float u = glm::dot(r, cw), v = glm::dot(r, glm::vec2(-cw.y, cw.x));
                         if (u > kJnU0 && u < kJnFieldU && std::abs(v) < kJnV) continue;
                     }
+                    if (L.square0) { const glm::vec2 p0(L.p[0].x, L.p[0].z), p1(L.p[1].x, L.p[1].z); if (glm::dot(q - p0, p1 - p0) < 0.0f) continue; }
                     const float t = std::clamp(glm::dot(q - a, ab) * inv, 0.0f, 1.0f);
                     const glm::vec2 dv = q - (a + ab * t);
                     const float d2 = glm::dot(dv, dv) / (L.k * L.k);       // (the road's own measure)
                     const size_t k = size_t(j) * N + size_t(ii);
-                    if (d2 < D2[k]) { D2[k] = d2; W[k] = ((li << 20) | i) + 1u; }
+                    if (L.ramp) { if (d2 < D2r[k]) { D2r[k] = d2; Wr[k] = ((li << 20) | i) + 1u; any_ramp = true; } }
+                    else if (d2 < D2[k]) { D2[k] = d2; W[k] = ((li << 20) | i) + 1u; }
                 }
         }
     }
@@ -1262,6 +1314,22 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
         for (int i = 0; i < N; ++i) {
             const size_t k = size_t(j) * N + size_t(i);
             float d = kFieldMaxD, h = 0.0f, s = s_ref, wk = 1.0f;
+            // (a ramp has the texel where no road is within kMainFirst: Line::ramp. `main_sign`: the side of the
+            //  nearest road this texel is on - the ramp's distance is written with that sign, so the shader's
+            //  blend between this texel and the road's beside it does not pass through zero)
+            float main_sign = 0.0f;
+            if (any_ramp && Wr[k]) {
+                bool take = !W[k];
+                if (W[k]) {
+                    const uint32_t mli = (W[k] - 1u) >> 20, mi = (W[k] - 1u) & 0xFFFFFu;
+                    const Line& M = lines[mli];
+                    const glm::vec2 q = org + (glm::vec2(float(i), float(j)) + 0.5f) * kFieldCell;
+                    const glm::vec2 a(M.p[mi].x, M.p[mi].z), ab = glm::vec2(M.p[mi + 1].x, M.p[mi + 1].z) - a, rel = q - a;
+                    main_sign = (ab.x * rel.y - ab.y * rel.x) < 0.0f ? -1.0f : 1.0f;
+                    take = D2r[k] < D2[k] && std::sqrt(D2[k]) * M.k > kMainFirst;
+                }
+                if (take) { W[k] = Wr[k]; D2[k] = D2r[k]; }
+            }
             if (W[k]) {
                 Hit hit; hit.d2 = D2[k]; hit.li = (W[k] - 1u) >> 20; hit.i = (W[k] - 1u) & 0xFFFFFu;
                 const glm::vec2 q = org + (glm::vec2(float(i), float(j)) + 0.5f) * kFieldCell;
@@ -1271,12 +1339,37 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
                 resolve(lines, q, hit, d, h, s);
                 d = std::clamp(d, -kFieldMaxD, kFieldMaxD);
                 wk = L.k;
+                // A RAMP IN THE FIELD IS A SHELF ONLY (Line::ramp): its distance is written as the verge's
+                // (5.7 .. 8 m for 0 .. 4.5 m from its line: level gravel, never asphalt or paint - the sheet over it is
+                // the road), and WITHOUT A SIGN OF ITS OWN: a ramp's texel has the sign of the side of the course
+                // (line 0) it lies on; and the road the ramps lead to is written with its sign turned if need be
+                // (Line::flip), so that ALL THE LAND BETWEEN THE ROADS OF AN INTERCHANGE HAS ONE SIGN. Why: the shader's blend
+                // between two texels of opposite signs passes through zero, which reads as a road's middle - two
+                // ramps side by side, or a ramp beside a road, drew a zigzag band of asphalt along the seam.
+                if (L.ramp) {
+                    float sg = 1.0f;
+                    {
+                        // (the side of the course - line 0 - this texel is on, however far off)
+                        const Line& M = lines[0];
+                        float best = 1e30f;
+                        for (size_t u = 0; u + 1 < M.p.size(); ++u) {
+                            const glm::vec2 a(M.p[u].x, M.p[u].z), ab = glm::vec2(M.p[u + 1].x, M.p[u + 1].z) - a, rel = q - a;
+                            if (std::abs(rel.x) > 700.0f || std::abs(rel.y) > 700.0f) continue;
+                            const glm::vec2 dv = rel - ab * std::clamp(glm::dot(rel, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
+                            const float d2 = glm::dot(dv, dv);
+                            if (d2 < best) { best = d2; sg = (ab.x * rel.y - ab.y * rel.x) < 0.0f ? -1.0f : 1.0f; }
+                        }
+                    }
+                    const float ad = std::abs(d), kHalf = 4.5f / std::max(L.k, 0.1f);
+                    d = sg * std::min(ad < kHalf ? 5.7f + ad * ((kVerge - 5.7f) / kHalf) : kVerge + (ad - kHalf), kFieldMaxD);
+                }
                 // A bridge: no road in the ground here - the distance is "far". It keeps its SIGN:
                 // set to +far on both sides, the texels beside the span's end on the road's
                 // negative side read (-20 ... +64), and the shader's bilinear read between them
                 // went through zero - a strip of "road" a texel wide, shelf and asphalt, running
                 // straight out from each end of every bridge on one side, as far as the field reaches.
                 if (in_span(hit.li, s)) d = d < 0.0f ? -kFieldMaxD : kFieldMaxD;
+                if (L.flip) d = -d;
             }
             const uint32_t dv = uint32_t(std::clamp((d + kFieldMaxD) / (2.0f * kFieldMaxD), 0.0f, 1.0f) * 65535.0f + 0.5f);
             const uint32_t hv = uint32_t(std::clamp((h - kFieldHLo) / kFieldHSpan, 0.0f, 1.0f) * 65535.0f + 0.5f);
@@ -1301,6 +1394,7 @@ void bridge(int i, float& s0, float& s1) {
     for (const Span& b : g_spans) if (b.li == 0 && i-- == 0) { s0 = b.a - j; s1 = b.b - j; return; }
 }
 int span_count() { return ready() ? int(g_spans.size()) : 0; }
+bool line_is_ramp(int line) { return line >= 0 && size_t(line) < g_lines.size() && g_lines[size_t(line)].ramp; }
 int span_kind(int i) { return (i >= 0 && size_t(i) < g_spans.size()) ? g_spans[size_t(i)].kind : 0; }
 bool slip_lane_at(float x, float z, float reach) {
     if (!ready()) return false;
@@ -1361,7 +1455,7 @@ bool deck_of(int line, float x, float z, float& h) {
     const glm::vec2 q(x, z);
     float best = 1e30f; bool found = false;
     for (size_t i = 0; i + 1 < L.p.size(); ++i) {
-        if (!L.fly[i]) continue;
+        if (!L.fly[i] && (L.sheet.empty() || !L.sheet[i])) continue;
         const glm::vec2 a(L.p[i].x, L.p[i].z), ab = glm::vec2(L.p[i + 1].x, L.p[i + 1].z) - a;
         if (std::abs(q.x - a.x) > 16.0f || std::abs(q.y - a.y) > 16.0f) continue;
         const float tt = std::clamp(glm::dot(q - a, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
@@ -1373,6 +1467,7 @@ bool deck_of(int line, float x, float z, float& h) {
     const float ad = std::sqrt(best);
     if (ad > kPaved * L.k + 0.55f) return false;         // (the deck's half width: bridges.cpp)
     h -= cross_fall(std::min(ad / L.k, kPaved)) * L.k;
+    if (!L.sheet.empty()) h += 0.05f;                   // (a sheet lies this far over its line: bridges.cpp)
     return true;
 }
 int on_line(float x, float z, float y) {

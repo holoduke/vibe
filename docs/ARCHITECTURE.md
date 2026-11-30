@@ -2185,10 +2185,16 @@ Rules that came out of it:
 - A span has a **kind** (`Span::kind`, `highway::span_kind`): 0 bridge over water, 1 flyover, 2 slip lane,
   3 cover. Kinds 1 and 2 are **not roads in the ground** (`Line::fly`): `nearest` and the baked field do not see
   them, so the road beneath keeps its shelf and paint. What drives on one asks by name (`on_line`, `deck_of`).
-- **Two roads side by side cannot live in the field** (one road per 4 m texel: stair-stepped edges, tangled
-  paint). A ramp beside a road is a slip lane: a sheet of asphalt (`vk_engine/bridges.cpp`, `slab`) on that
-  road's own level shoulder (3.6 .. 8 m from its centre line).
-- Where a ramp in the ground runs near a road its **points run against that road's** (same sign of the field's
-  distance on both sides of the seam).
+- **A ramp's surface is a mesh from end to end** (`Line::ramp`): a sheet of asphalt with its own lines on the
+  ground (`Span::kind` 3, `vk_engine/bridges.cpp` `slab`), a deck where it flies. Two roads near each other
+  cannot both be drawn from the field (one road per 4 m texel, read bilinearly: stair-stepped edges, tangled
+  paint). In the field a ramp is a **shelf only** (written as verge, 5.7 and up: level gravel, no asphalt), and
+  it **yields**: within `kMainFirst` (12 m) of a road that is not a ramp, the road has the texel.
+- **Signs.** The field's distance is signed; a blend between texels of opposite signs passes through zero and
+  reads as a road's middle. `rm_hw_dh` (terrain_rm_noise_road.glsl) guards it: four texels of both signs none
+  of which is inside 5.6 are read without signs (the shelf stays, no asphalt). It tells a ramp by its width
+  (> 0.39; the castle lane, 0.364, is left out) - keep a ramp's width over that. The south highway is written
+  with its sign turned (`Line::flip`) and begins square (`Line::square0`).
 - A flyover is a deck only where the land lies under it; where a hillside is higher it is a road in the ground.
+- A car's ground on a sheet or a deck: `on_line` / `deck_of` (jeep.cpp patch).
 Switches: `VIBE_NO_SOUTH_HIGHWAY`, `VIBE_NO_INTERCHANGE`.

@@ -29,6 +29,7 @@ void VulkanEngine::place_bridges() {
         return m;
     };
     game::LevelMesh asphalt = start(kTexAsphalt, glm::vec3(0.60f, 0.62f, 0.66f));      // (the tone the road in the ground has)
+    game::LevelMesh sheet_asphalt = start(kTexAsphalt, glm::vec3(0.52f, 0.54f, 0.58f));      // (a ramp's sheet: lying in the open it read lighter than the road in the ground beside it)
     game::LevelMesh concrete = start(24, glm::vec3(1.04f, 1.03f, 1.0f));
     game::LevelMesh paint = start(-1, glm::vec3(0.80f, 0.80f, 0.77f));
     game::LevelMesh steel = start(-5, glm::vec3(0.34f, 0.35f, 0.37f));
@@ -79,23 +80,25 @@ void VulkanEngine::place_bridges() {
         // (The deck runs 6 m onto the land at either end, a hair above the road there: the
         //  road in the ground fades out over the last metres before the span, and the
         //  two never met - a gap of grass and a dark line across the lanes.)
-        const float kOn = 6.0f;
+        const float kOn = slab ? 0.5f : 6.0f;
         for (float s = s0 - kOn; s <= s1 + kOn + 0.01f; s += 2.0f) {
             glm::vec3 p; glm::vec2 d;
             if (!point_along(s, p, d)) continue;
-            p.y += 0.03f * glm::clamp(std::min(s - (s0 - kOn), (s1 + kOn) - s) / 2.0f, 0.35f, 1.0f);
+            p.y += slab ? 0.05f : 0.03f * glm::clamp(std::min(s - (s0 - kOn), (s1 + kOn) - s) / 2.0f, 0.35f, 1.0f);
             st.push_back({ p, glm::vec3(d.x, 0.0f, d.y), glm::vec3(-d.y, 0.0f, d.x), s });
         }
         if (st.size() < 3) continue;
         // (a slip lane: the side the road it runs beside is on - the line between the two is a broken one)
-        float inner = 0.0f;
-        if (kind == 2) {
-            const St& M = st[st.size() / 2];
-            float d1, h1, a1; int l1 = 0; float da = 1e9f, db = 1e9f;
-            if (highway::nearest(M.p.x + M.r.x * 3.0f, M.p.z + M.r.z * 3.0f, 30.0f, d1, h1, a1, l1)) da = std::abs(d1);
-            if (highway::nearest(M.p.x - M.r.x * 3.0f, M.p.z - M.r.z * 3.0f, 30.0f, d1, h1, a1, l1)) db = std::abs(d1);
-            inner = da < db ? 1.0f : -1.0f;
-        }
+        // (per station: +1 / -1 the side a road runs close beside it on, 0 none)
+        auto inner_at = [&](const St& M) {
+            if (!slab) return 0.0f;
+            for (float sd : { -1.0f, 1.0f }) {
+                float d1, h1, a1; int l1 = 0;
+                const glm::vec3 q = M.p + M.r * (sd * (kPave + 1.2f));
+                if (highway::nearest(q.x, q.z, 8.0f, d1, h1, a1, l1) && l1 != line && !highway::line_is_ramp(l1) && std::abs(d1) * highway::line_width(l1) < highway::kPaved - 0.2f) return sd;
+            }
+            return 0.0f;
+        };
         const glm::vec3 up(0.0f, 1.0f, 0.0f);
         // -- the deck, station to station: each profile segment a strip --
         struct Seg { float o0, y0, o1, y1; int mat; glm::vec2 out; float tile; };       // (offset across, height from the crown)
@@ -113,7 +116,7 @@ void VulkanEngine::place_bridges() {
         for (size_t i = 0; i + 1 < st.size(); ++i) {
             const St& A = st[i]; const St& B = st[i + 1];
             for (const Seg& g : prof) {
-                game::LevelMesh& m = g.mat == 0 ? asphalt : concrete;
+                game::LevelMesh& m = g.mat == 0 ? (slab ? sheet_asphalt : asphalt) : concrete;
                 const glm::vec3 a0 = A.p + A.r * g.o0 + up * g.y0, a1 = A.p + A.r * g.o1 + up * g.y1;
                 const glm::vec3 b0 = B.p + B.r * g.o0 + up * g.y0, b1 = B.p + B.r * g.o1 + up * g.y1;
                 const float w0 = (std::abs(g.o0) + std::abs(g.y0)) / g.tile, w1 = w0 + glm::distance(a0, a1) / g.tile;
@@ -121,7 +124,7 @@ void VulkanEngine::place_bridges() {
             }
             // markings: the edge lines, and the centre line's dashes (4 m in every 12)
             for (float sd : { -1.0f, 1.0f }) {
-                if (sd == inner && (i % 3) != 0) continue;
+                if (const float inner = inner_at(A); inner != 0.0f && sd == inner && (i % 3) != 0) continue;
                 const float o0 = sd * (lane ? kPave - 0.31f : 5.02f), o1 = sd * (lane ? kPave - 0.21f : 5.17f), y = -highway::cross_fall(5.1f) + 0.012f;
                 quad(paint, A.p + A.r * o0 + up * y, B.p + B.r * o0 + up * y, B.p + B.r * o1 + up * y, A.p + A.r * o1 + up * y, up, glm::vec2(0.0f), glm::vec2(1.0f));
             }
@@ -189,7 +192,7 @@ void VulkanEngine::place_bridges() {
         log::infof("[bridge] %d: %.0f m long, from (%.0f, %.1f, %.0f) to (%.0f, %.1f, %.0f), %d piers", b, double(len),
                    double(st.front().p.x), double(st.front().p.y), double(st.front().p.z), double(st.back().p.x), double(st.back().p.y), double(st.back().p.z), n_piers);
     }
-    for (game::LevelMesh* m : { &asphalt, &concrete, &paint, &steel, &lamp }) {
+    for (game::LevelMesh* m : { &asphalt, &sheet_asphalt, &concrete, &paint, &steel, &lamp }) {
         if (m->idx.empty()) continue;
         m->bmin = glm::vec3(1e9f); m->bmax = glm::vec3(-1e9f);
         for (const auto& v : m->verts) { m->bmin = glm::min(m->bmin, v.p); m->bmax = glm::max(m->bmax, v.p); }
