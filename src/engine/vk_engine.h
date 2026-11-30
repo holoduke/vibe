@@ -2345,6 +2345,8 @@ private:
     bool      pilot_flying() const;                 // this player sits in an aircraft
     void      pilot_tick(InputFrame& in, float dt); // the controls (before the simulation): stick, throttle, gear, view
     void      pilot_fly(SpacejetFlight& f, float dt);   // one step of a flyable aircraft (spacejets.cpp's loop, mode Player)
+    void      pilot_audio_tick(float dt);           // a piloted aircraft's engine, synthesised as it sounds (engine/jet_synth.h)
+    void      pilot_audio_stop();
     void      pilot_after(float dt);                // the camera at the cockpit or behind, the cockpit's parts placed
     float     pilot_view_roll() const;              // the cockpit view's roll about the line of sight (world_render.cpp)
     void      pilot_parts(std::vector<const CastleMeshGpu*>& out) const;   // the cockpit, from the eye (castle_mesh.cpp)

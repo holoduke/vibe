@@ -89,6 +89,12 @@ public:
                                      float ridden_hz = 0.0f, bool simple = false, bool live = false);
     void     engine_stop(uint32_t id);
 
+    // A SYNTHESISED engine (audio.h "A STREAM"): its samples are made as it sounds, by `read`
+    // on the audio thread (a jet: jet_synth.h). Listed as an engine that is live.
+    uint32_t stream_start(std::string name, AudioEngine::StreamRead read, void* user, int rate, sound_space::Shape shape = {});
+    AudioEngine::Heard stream_update(uint32_t id, glm::vec3 pos, glm::vec3 vel, float level, float ridden_hz = 0.0f);
+    void     stream_stop(uint32_t id);        // (when it returns `read` is not called again)
+
     // SOURCES (audio.h "A SOURCE").
     uint32_t source_start(ClipID clip, sound_space::Shape shape = {}, bool loop = true, float start_s = 0.0f);
     AudioEngine::Heard source_update(uint32_t id, glm::vec3 pos, glm::vec3 vel, float level = 1.0f, float pitch = 1.0f);

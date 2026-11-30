@@ -253,6 +253,31 @@ WorldSound::LiveCost WorldSound::live_cost() const {
     return c;
 }
 
+uint32_t WorldSound::stream_start(std::string name, AudioEngine::StreamRead read, void* user, int rate, sound_space::Shape shape) {
+    const uint32_t h = audio_.stream_start(read, user, rate, shape);
+    if (!h) return 0;
+    Entry& e = add(Kind::Engine, std::move(name));
+    e.stream = h; e.shape = shape; e.spatial = true; e.s.live = true;
+    return e.s.id;
+}
+
+AudioEngine::Heard WorldSound::stream_update(uint32_t id, glm::vec3 pos, glm::vec3 vel, float level, float ridden_hz) {
+    Entry* e = entry(id);
+    if (!e || e->h) return {};
+    place(*e, pos, vel, level);
+    e->s.ridden = ridden_hz > 0.0f;
+    const AudioEngine::Heard h = audio_.stream_update(e->stream, pos, vel, level, ridden_hz);
+    heard(*e, h);
+    return h;
+}
+
+void WorldSound::stream_stop(uint32_t id) {
+    Entry* e = entry(id);
+    if (!e || e->h) return;
+    audio_.stream_stop(e->stream);
+    drop(id);
+}
+
 // ---------------------------------------------------------------------------------------
 // Sources.
 uint32_t WorldSound::source_start(ClipID clip, sound_space::Shape shape, bool loop, float start_s) {

@@ -834,6 +834,7 @@ void VulkanEngine::destroy_jeep() {
     destroy_mesh_parts(jeep_owned_);
     for (JeepState* c : jeep_all_) delete c;
     if (audio_) for (auto& kv : car_voices_) world_sound_->engine_stop(kv.second);
+    pilot_audio_stop();
     car_voices_.clear();
     if (cars_x_) { if (audio_) for (auto& kv : cars_x_->sirens) world_sound_->source_stop(kv.second.src); cars_x_->sirens.clear(); if (audio_ && cars_x_->squeal_src) world_sound_->source_stop(cars_x_->squeal_src); cars_x_->squeal_src = 0; }
     for (NpcCar& c : npc_cars_) delete c.car;
@@ -2349,6 +2350,7 @@ void VulkanEngine::car_audio_tick(float dt) {
                        double(heard.cutoff_hz), double(heard.doppler), double(heard.pan), double(heard.send), double(heard.occlusion), double(sp), c.wanted ? "" : " (let go)");
     }
     car_tyre_audio(dt);         // (the driven car's tyres: a burnout, a slide)
+    pilot_audio_tick(dt);       // (a piloted aircraft's jet engine: pilot.cpp)
     siren_audio_tick(dt);       // (the sirens: sources of the same spatialiser, after the listener's speed and the surroundings are set)
     // VIBE_LOG_AUDIO_COST=1: every 300 frames, what the mixer cost since the last line (all the
     // engine's sound, on the audio thread) and how many engine voices and loops were in it.

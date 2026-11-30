@@ -31,6 +31,12 @@
 #include "engine/airfield.h"
 #include "engine/globe.h"
 #include "engine/log.h"
+#include "engine/audio.h"
+#include "engine/world_sound.h"
+#include "engine/jet_synth.h"
+
+#include <memory>
+#include <unordered_map>
 
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -282,7 +288,68 @@ void VulkanEngine::pilot_fly(SpacejetFlight& f, float dt) {
     }
 }
 
+// THE ENGINE'S SOUND (2026-11-30). An aircraft somebody sits in has a jet engine that is
+// synthesised as it sounds (engine/jet_synth.h: a turbine's whine and the roar of the burning,
+// both following the engine's speed; the afterburner a rumble on top) - the player's own and
+// one another player flies alike, through the world's sounds (engine/world_sound.h): from
+// outside it has its distance, direction, Doppler and what is in the way; the player's own is
+// in the middle, duller from inside the cockpit. Its speed: idle at 22 %, full throttle 100 %,
+// followed over 1.6 s (it spools). Left by its pilot it spools down, and is let go when it stands.
+// VIBE_LOG_PILOT=1 tells it.
+namespace {
+struct JetVoice { std::unique_ptr<JetSynth> syn; uint32_t snd = 0; bool seen = false; };
+std::unordered_map<uint32_t, JetVoice> g_jet_voices;
+size_t jet_read(void* user, float* out, size_t frames) { return static_cast<JetSynth*>(user)->read(out, frames); }
+// A jet carries: full loudness within 30 m, heard to 3 km, bright.
+constexpr sound_space::Shape kJetShape{ 30.0f, 11000.0f, 3000.0f, 0.004f, 600.0f };
+}  // namespace
+
+void VulkanEngine::pilot_audio_stop() {
+    if (world_sound_) for (auto& kv : g_jet_voices) world_sound_->stream_stop(kv.second.snd);
+    g_jet_voices.clear();
+}
+
+void VulkanEngine::pilot_audio_tick(float dt) {
+    (void)dt;
+    if (!audio_ || !audio_->ok() || !world_sound_ || !spacejet_) return;
+    for (auto& kv : g_jet_voices) kv.second.seen = false;
+    for (auto& f : spacejet_->flights) {
+        if (!f.flyable || f.dead || f.destroying) continue;
+        auto it = g_jet_voices.find(f.id);
+        if (it == g_jet_voices.end()) {
+            if (f.pilot == 0) continue;                 // (it stands, nobody in it: no engine runs)
+            JetVoice v;
+            v.syn = std::make_unique<JetSynth>();
+            v.snd = world_sound_->stream_start("jet", jet_read, v.syn.get(), JetSynth::kRate, kJetShape);
+            if (!v.snd) continue;
+            it = g_jet_voices.emplace(f.id, std::move(v)).first;
+            if (p_log()) log::infof("[pilot] aircraft %d: its engine starts (synthesised)", f.plane);
+        }
+        JetVoice& v = it->second;
+        v.seen = true;
+        const float thr = std::clamp(std::max(f.thr, f.fc.throttle), 0.0f, 1.0f);
+        v.syn->want.store(f.pilot != 0 ? 0.22f + 0.78f * thr : 0.0f, std::memory_order_relaxed);
+        v.syn->burner.store(f.pilot != 0 ? std::max(f.ab, f.fc.afterburner ? 1.0f : 0.0f) : 0.0f, std::memory_order_relaxed);
+        const bool own = f.id == pilot_id_;
+        // (the engines are behind the pilot: heard from the tail)
+        const glm::vec3 at = f.pos - glm::normalize(f.fwd) * 4.0f;
+        float level = 1.0f, ridden_hz = 0.0f;
+        if (own) { ridden_hz = pilot_cam_ == 0 ? 2600.0f : 9000.0f; level = pilot_cam_ == 0 ? 0.30f : 0.42f; }
+        const AudioEngine::Heard h = world_sound_->stream_update(v.snd, at, f.fm.vel, level, ridden_hz);
+        if (p_log() && frame_number_ % 120 == 0)
+            log::infof("[pilot] aircraft %d engine: asked %.2f, turns at %.2f, afterburner %.2f, heard %.4f at %.0f m%s", f.plane,
+                       double(v.syn->want.load()), double(v.syn->now.load()), double(v.syn->burner.load()), double(h.gain), double(h.distance), own ? " (flown)" : "");
+        if (f.pilot == 0 && v.syn->now.load(std::memory_order_relaxed) < 0.02f) v.seen = false;       // (run down: let go below)
+    }
+    for (auto it = g_jet_voices.begin(); it != g_jet_voices.end();) {
+        if (it->second.seen) { ++it; continue; }
+        world_sound_->stream_stop(it->second.snd);
+        it = g_jet_voices.erase(it);
+    }
+}
+
 void VulkanEngine::pilot_after(float dt) {
+
     SpacejetFlight* f = pilot_plane();
     if (!f) { if (spacejet_) for (auto& o : spacejet_->flights) o.hidden = false; return; }
     const glm::vec3 right = glm::cross(f->fwd, f->up);
