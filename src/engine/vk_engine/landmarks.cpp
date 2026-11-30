@@ -12,8 +12,9 @@
 // They go through the same drawing as every other mesh part (castle_mesh.cpp mesh_parts_now):
 // the levels made beforehand (engine/mesh_lod.h) take them down to a few hundred triangles, a
 // part under a pixel and a half is not drawn at all - a lit window or a beacon still is - and
-// the distance haze takes them as it takes a mountain (compose.frag: beyond where the terrain's
-// own depth ends, an object's haze is by its real distance).
+// the distance haze takes them as it takes a mountain (compose.frag: the same capped haze - by
+// its real distance a tower 10 km off was gone at the haze the player has set). What reads as
+// "sky" in the shaders begins at the far end now, not 4.3 km out (0.9999999, it was 0.99999).
 //
 // THE FIRST ONE, a test: a tower 300 m high, 10 km from the launch pad, on the nearest land in
 // that ring. Its windows are lit at night; red beacons on its top. No collision, no interior,
@@ -85,7 +86,7 @@ void VulkanEngine::init_landmarks() {
     // beacons. Dark glass and concrete by day, the bands lit at night.
     const glm::vec3 o(hx, ground - 6.0f, hz);       // (its foot a little in the ground: the land is not level)
     game::LevelMesh body;
-    body.tint = glm::vec3(1.0f); body.fallback = glm::vec3(0.30f, 0.36f, 0.42f); body.relief = 0.0f;
+    body.tint = glm::vec3(1.0f); body.fallback = glm::vec3(0.10f, 0.12f, 0.15f);       // (dark glass: a silhouette against the sky from far off) body.relief = 0.0f;
     add_box(body, o + glm::vec3(-22.0f, 0.0f, -22.0f), o + glm::vec3(22.0f, 226.0f, 22.0f));
     add_box(body, o + glm::vec3(-16.0f, 226.0f, -16.0f), o + glm::vec3(16.0f, 276.0f, 16.0f));
     add_box(body, o + glm::vec3(-9.0f, 276.0f, -9.0f), o + glm::vec3(9.0f, 300.0f, 9.0f));

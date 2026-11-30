@@ -1426,9 +1426,10 @@ void main() {
         // (no further than the terrain's depth reaches on the ground, ~1.2 km: above 1 km altitude the
         // far plane moves out and the same clamped depth meant three times the distance - the land
         // turned bluer in a step there)
-        // (2026-11-30: but what lies BEYOND where the terrain's own depth ends - 0.999989, 3.9 km - is an object,
-        //  a far landmark, a mountain's mesh: by its real distance, or a tower 10 km off stood as clear as one at 1 km)
-        vec4 ap = atmo_aerial(uvp, (obj_depth > 0.999989 ? obj_dist : min(obj_dist, 1200.0)) * 0.001);
+        // (2026-11-30: a far landmark - a tower 10 km off - takes the same capped haze as the mountains behind it.
+        //  By its real distance it was gone altogether at the haze the player has set, lit windows and all, while
+        //  the mountains at the same distance stood clear: the two are seen side by side and must agree.)
+        vec4 ap = atmo_aerial(uvp, min(obj_dist, 1200.0) * 0.001);
         hdr_obj = hdr_obj * ap.a + ap.rgb * atmo_sun_illum() * obj_w;
     }
     // From the air: the raymarched landscape hands over to the planet's far
