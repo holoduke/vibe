@@ -1795,6 +1795,14 @@ void main() {
                                             : mix(mix(0.18, 0.40, face_down), 1.0, sky_factor);
     vec3 ambient_combined = mix(ambient_ground * ground_atten,
                                  ambient_sky    * sky_factor, up);
+    // THE LIGHT IN A CROWN IS NOT THE SKY'S BLUE (2026-11-30, "blue tint on distant forest"): the shaded side of
+    // a wood, lit by the sky alone, came out teal - blue light on green leaves. What reaches a leaf in shade has
+    // mostly come through and off other leaves, which take the blue out of it and put green in: the same
+    // brightness, two thirds of the way to the hue of leaf-filtered light.
+    if (leafy) {
+        float al = dot(ambient_combined, vec3(0.2126, 0.7152, 0.0722));
+        ambient_combined = mix(ambient_combined, al * vec3(0.95, 1.06, 0.60), 0.66);
+    }
     // AO multiplies the combined term. 0.08 floor matches the residual
     // brightness forward shows in deeply-shadowed pixels (tiny GI bounce
     // + temporal-smoothed RTAO). Empirical sweep: removing the floor
