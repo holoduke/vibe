@@ -1,28 +1,42 @@
 # Builds the base's shuttle bus and its stop in Blender and exports them for the game:
-#   blender -b --python tools/bus/make_bus.py
-# Output (assets/bus/): bus.mesh, stop.mesh (one block per material: "mesh <name> <triangles>",
-# then position, normal, uv in metres per vertex), bus.blend.
+#   "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --python tools/bus/make_bus.py
+# Output (assets/bus/): bus.mesh, wheel.mesh, door_open.mesh, door_shut.mesh, stop.mesh (one block
+# per material: "mesh <name> <triangles>", then position, normal, uv in metres per vertex), bus.blend.
 #
 # (2026-11-29, the owner: "add bus where +20 people can go inside ... make it high quality in
 #  blender ... bus stop with people waiting".)
+# (2026-11-30, the owner: "the bus is really low polygon ... sculpt a highres one ... a driverless
+#  bus, high tech, no steering wheel, futuristic".)
 #
-# THE BUS: a 24-seat shuttle, 8.4 m long, 2.5 m wide, 3.0 m high - a rounded body (every solid
-# is a box under Blender's bevel modifier, evaluated: real rounded edges with smooth normals),
-# a deep windscreen, a band of side glass with slim pillars, a two-leaf door at the front right
-# standing open, wheel arches with twin rear wheels, bumpers, lamps, mirrors on arms, a lit
-# destination sign, a roof unit; inside a floor, six rows of 2 + 2 seats with grab handles, a
-# driver's seat and wheel, rails along the ceiling, ceiling lamps.
+# THE BUS: a driverless electric shuttle, 8.9 m long, 2.5 m wide, 3.0 m high, the same at both
+# ends. Its skin is ONE smooth lofted surface: a cross-section (vertical sides with a little
+# tumblehome, a big rounded roof edge, a rolled-under sill) swept along the length and rounded
+# into both end faces (radius RE), the windscreens raked back. The grid's lines lie exactly on
+# the design's lines (glass band, LED bars, door, pillars), so a cell's material is crisp: the
+# glass is flush with the paint. Wheel arches are cut by collapsing the section's lower samples
+# onto the arch's circle. It has a thickness (an inner skin 35 mm in, seals where glass and
+# door openings meet it).
+#   Outside: panoramic glass that wraps round both ends, a cyan halo line along the roof edge,
+#   full-width LED bars (white front, red back), destination displays front and back, a sensor
+#   panel with cameras low in both ends, lidar pods on the roof's four corners, a sensor bar
+#   on the roof's front, a roof module (batteries and air), camera pods instead of mirrors,
+#   wheel arches with dark wells and lips, a two-leaf sliding door with a lit frame.
+#   Inside: no driver's place - a rear-facing lounge bench in the front, a forward-facing one
+#   at the back, six rows of 2 + 2 cantilevered seats, grab poles and ceiling rails with
+#   handles, a ceiling spine with light strips, light coves, info screens, lit aisle lines.
 # Its origin is the middle of its footprint on the road; it faces Blender +Y (the game's -z).
-# The seats' places are npc.cpp's kBusSeat (keep in step): rows 2.2 .. -1.8 m, +-0.40 / +-0.85.
+# Axles at +-3.8 m (rocket.cpp bus_place kW: four single wheels, radius 0.47 m).
+# The seats' places are npc.cpp's kBusSeat (keep in step): rows 2.2 .. -1.8 m, +-0.40 / +-0.85;
+# the door at Y 2.05 .. 3.25 on the right (npc.cpp bus_door_in / bus_door_out at 2.65).
 #
 # THE STOP: a glass shelter 4 m long with a bench, a roof, a lit panel and a sign post, on a
-# paved strip. Its origin is the middle of its kerb edge; the road lies toward Blender -X...
-# no: toward -Y (the game's +z in its own frame; the engine turns it to the road).
-# Materials are the station's (rocket.cpp kMats g_*): no new ones.
+# paved strip. Its origin is the middle of its kerb edge; the road lies toward -Y (the game's
+# +z in its own frame; the engine turns it to the road).
+# Materials are the station's (rocket.cpp kMats g_* / o_*): no new ones.
 #
 # Blender space: X east, Y north, Z up. Game space: x = X, y = Z, z = -Y.
 import bpy, bmesh, math, os
-from mathutils import Vector
+from mathutils import Vector, Matrix
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'bus')
@@ -32,6 +46,7 @@ G = {}
 
 WHITE, BLACK, GLASS, CHROME, STEEL, RED, YELLOW, SEAT, LIGHT, LAMP_R, FLOORM, PAVER, WOOD, BLUE = \
     'g_white', 'g_black', 'g_glass', 'g_chrome', 'g_steel', 'g_red', 'g_yellow', 'g_seat', 'g_light', 'g_neon_r', 'g_conc', 'g_paver', 'g_wood', 'g_p_blue'
+METAL, DARK, CYAN, LED_W, LCD, LIGHT_C, FABRIC, FLOOR2 = 'g_metal', 'g_roof', 'g_neon_b', 'g_neon_w', 'g_lcd', 'g_light_c', 'o_fabric', 'o_floor'
 
 
 def planar_uv(p, n):
@@ -62,8 +77,9 @@ def box(g, lo, hi):
     quad(g, (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)); quad(g, (x0, y1, z0), (x0, y0, z0), (x0, y0, z1), (x0, y1, z1))
 
 
-def rbox(g, lo, hi, r=0.05, seg=3):
-    """A box with rounded edges: Blender's bevel modifier on a cube, evaluated - smooth normals."""
+def rbox(g, lo, hi, r=0.05, seg=3, M=None):
+    """A box with rounded edges: Blender's bevel modifier on a cube, evaluated - smooth normals.
+    M (a 4x4 Matrix) places it, about the box's own middle, when given."""
     x0, y0, z0 = [min(a, b) for a, b in zip(lo, hi)]; x1, y1, z1 = [max(a, b) for a, b in zip(lo, hi)]
     r = min(r, 0.49 * min(x1 - x0, y1 - y0, z1 - z0))
     bm = bmesh.new()
@@ -76,9 +92,17 @@ def rbox(g, lo, hi, r=0.05, seg=3):
     md = ob.modifiers.new('bev', 'BEVEL'); md.width = r; md.segments = seg; md.limit_method = 'NONE'
     ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()); em = ev.to_mesh(); em.calc_loop_triangles()
     V = em.vertices
+    if M is not None:
+        c = Vector((0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1)))
+        R3 = M.to_3x3()
+        P = lambda p: M @ (p - c) + c
+        Nf = lambda n: (R3 @ n).normalized()
+    else:
+        P = lambda p: p
+        Nf = lambda n: n
     for t in em.loop_triangles:
         i0, i1, i2 = t.vertices
-        tri(g, V[i0].co, V[i1].co, V[i2].co, (V[i0].normal, V[i1].normal, V[i2].normal))
+        tri(g, P(V[i0].co), P(V[i1].co), P(V[i2].co), (Nf(V[i0].normal), Nf(V[i1].normal), Nf(V[i2].normal)))
     ev.to_mesh_clear(); bpy.data.objects.remove(ob); bpy.data.meshes.remove(me)
 
 
@@ -93,135 +117,448 @@ def cyl(g, p0, p1, r, seg=14, caps=True):
         a, b = ring[i], ring[(i + 1) % seg]
         tri(g, p0 + a * r, p0 + b * r, p1 + b * r, (a, b, b)); tri(g, p0 + a * r, p1 + b * r, p1 + a * r, (a, b, a))
         if caps:
-            tri(g, p0, p0 + b * r, p0 + a * r); tri(g, p1, p1 + a * r, p1 + b * r)
+            tri(g, p0, p0 + b * r, p0 + a * r, (-ax, -ax, -ax)); tri(g, p1, p1 + a * r, p1 + b * r, (ax, ax, ax))
+
+
+def smooth(e0, e1, x):
+    t = max(0.0, min(1.0, (x - e0) / (e1 - e0)))
+    return t * t * (3.0 - 2.0 * t)
+
+
+# ============================================================ grids (the skin)
+def grid_normals(P, periodic=False):
+    R, C = len(P), len(P[0])
+    N = [[Vector((0, 0, 0)) for _ in range(C)] for _ in range(R)]
+    for i in range(R if periodic else R - 1):
+        i1 = (i + 1) % R
+        for j in range(C - 1):
+            a, b, c, d = P[i][j], P[i1][j], P[i1][j + 1], P[i][j + 1]
+            n = (b - a).cross(c - a) + (c - a).cross(d - a)
+            for (ii, jj) in ((i, j), (i1, j), (i1, j + 1), (i, j + 1)): N[ii][jj] += n
+    for row in N:
+        for n in row:
+            if n.length > 1e-12: n.normalize()
+            else: n.z = 1.0
+    return N
+
+
+def orient(N, i, j, want):
+    """Flips every normal of the grid if the one at (i, j) does not point along `want`."""
+    if N[i][j].dot(Vector(want)) < 0:
+        for row in N:
+            for n in row: n.negate()
+
+
+def emit_grid(P, N, cellfn, rim=BLACK, xf=None, periodic=False):
+    """Every cell (i, j) of the grid: cellfn -> None, or (outer material, inner material or None,
+    inner offset). The inner skin sits `offset` in along the normals (0 = the same surface, its
+    back). A seal (rim) closes the skin's edge where a thick cell meets a missing or thin one."""
+    R, C = len(P), len(P[0])
+    X = xf or (lambda p: p)
+    info = {}
+    for i in range(R if periodic else R - 1):
+        i1 = (i + 1) % R
+        for j in range(C - 1):
+            a, b, c, d = P[i][j], P[i1][j], P[i1][j + 1], P[i][j + 1]
+            if ((c - a).cross(d - b)).length < 1e-7: continue
+            k = cellfn(i, j)
+            if k is not None: info[(i, j)] = k
+    for (i, j), (mo, mi, off) in info.items():
+        i1 = (i + 1) % R
+        cs = [(i, j), (i1, j), (i1, j + 1), (i, j + 1)]
+        p = [P[a][b] for a, b in cs]; n = [N[a][b] for a, b in cs]
+        tri(mo, X(p[0]), X(p[1]), X(p[2]), (n[0], n[1], n[2])); tri(mo, X(p[0]), X(p[2]), X(p[3]), (n[0], n[2], n[3]))
+        if mi is not None:
+            q = [p[k] - n[k] * off for k in range(4)]; m = [-n[k] for k in range(4)]
+            tri(mi, X(q[0]), X(q[2]), X(q[1]), (m[0], m[2], m[1])); tri(mi, X(q[0]), X(q[3]), X(q[2]), (m[0], m[3], m[2]))
+        if off <= 0.0: continue
+        mid = (p[0] + p[1] + p[2] + p[3]) * 0.25
+        for (di, dj, e0, e1) in ((-1, 0, (i, j), (i, j + 1)), (1, 0, (i1, j), (i1, j + 1)), (0, -1, (i, j), (i1, j)), (0, 1, (i, j + 1), (i1, j + 1))):
+            ni, nj = i + di, j + dj
+            if periodic: ni %= R
+            if not (0 <= ni < (R if periodic else R - 1) and 0 <= nj < C - 1): continue
+            nb = info.get((ni, nj))
+            if nb is not None and nb[2] > 0.0: continue
+            A, B = P[e0[0]][e0[1]], P[e1[0]][e1[1]]
+            if (B - A).length < 1e-5: continue
+            NA, NB = N[e0[0]][e0[1]], N[e1[0]][e1[1]]
+            fn = (B - A).cross(NA)
+            if fn.length < 1e-9: continue
+            fn.normalize()
+            if fn.dot((A + B) * 0.5 - mid) < 0: fn.negate()
+            tri(rim, X(A), X(B), X(B - NB * off), (fn, fn, fn)); tri(rim, X(A), X(B - NB * off), X(A - NA * off), (fn, fn, fn))
+
+
+# ============================================================ the bus's shape
+L, W = 8.9, 2.5
+HW, Y0, Y1 = W / 2, -L / 2, L / 2          # the front is +Y
+RE = 0.25                                  # the ends' rounding
+FL = 0.62                                  # the floor
+SILL, HEAD, ROOF = 1.10, 2.60, 3.0         # the glass band, the roof's top
+DOOR0, DOOR1 = 2.05, 3.25                  # the door opening (front right: +X side), along Y
+AXLE, RA, WR = 3.8, 0.54, 0.47             # the axles at +-AXLE, the arches' radius, the wheels'
+SKIN = 0.035                               # the skin's thickness
+PIL = [-3.0, -1.6, -0.2, 1.2]              # the side windows' pillars (each 0.1 m wide)
+
+
+def xs(z):
+    """The side's half width at height z: a little tumblehome above the belt, tucked in below."""
+    if z >= 1.0: return HW - 0.08 * ((z - 1.0) / 1.6) ** 2
+    return HW - 0.025 * ((1.0 - z) / 0.7) ** 2
+
+
+def rake_f(z): return 0.30 * smooth(1.0, 3.0, z)       # the windscreen leans back
+def rake_b(z): return 0.12 * smooth(1.0, 3.0, z)
+def wf(s): return smooth(Y1 - RE - 0.85, Y1 - RE, s)
+def wb(s): return smooth(Y1 - RE - 0.85, Y1 - RE, -s)
+
+
+def zlow(y):
+    """The arch's edge over a wheel: the skin's lowest point at y."""
+    for ya in (AXLE, -AXLE):
+        dy = y - ya
+        if abs(dy) < RA: return WR + math.sqrt(RA * RA - dy * dy)
+    return -1.0
+
+
+# the right half of the cross-section, bottom to the roof's middle: (x, z)
+LOWZ = [0.36, 0.43, 0.50, 0.56, 0.66, 0.78, 0.90, 0.96, 1.02, 1.10]
+GLZ = [1.25, 1.40, 1.55, 1.70, 1.85, 2.00, 2.15, 2.30, 2.45, 2.52, 2.60]
+SEC = [(HW - 0.12, 0.30), (xs(0.33) - 0.012, 0.325)] + [(xs(z), z) for z in LOWZ] + [(xs(z), z) for z in GLZ]
+NLOW = 2 + len(LOWZ)                       # samples that the arches may collapse / that inset sideways only
+_cx = xs(HEAD) - 0.40
+for z in (2.63, 2.68, 2.78, 2.88, 2.94, 2.98):
+    t = (z - HEAD) / 0.38
+    SEC.append((_cx + 0.40 * math.sqrt(max(0.0, 1.0 - t * t)), z))
+for x in (0.62, 0.45, 0.28, 0.12, 0.0):
+    SEC.append((x, 2.98 + 0.02 * (1.0 - (x / _cx) ** 2)))
+M_SEC = len(SEC)
+SECN = []
+for k in range(M_SEC):
+    if k < NLOW: SECN.append((1.0, 0.0)); continue
+    if k == M_SEC - 1: SECN.append((0.0, 1.0)); continue
+    a, b = SEC[k - 1], SEC[k + 1]
+    tx, tz = b[0] - a[0], b[1] - a[1]
+    nx, nz = tz, -tx
+    ln = math.hypot(nx, nz)
+    if nx < 0 or (abs(nx) < 1e-6 and nz < 0): nx, nz = -nx, -nz
+    SECN.append((nx / ln, nz / ln))
+
+
+def shell_pt(kind, t, k, sx):
+    x, z = SEC[k]; nx, nz = SECN[k]
+    d = 0.0 if kind == 'L' else RE * (1.0 - math.cos(t))
+    x1, z1 = x - d * nx, z - d * nz
+    if kind == 'L': y = t - rake_f(z1) * wf(t) + rake_b(z1) * wb(t)
+    elif kind == 'F': y = Y1 - RE - rake_f(z1) + RE * math.sin(t)
+    else: y = Y0 + RE + rake_b(z1) - RE * math.sin(t)
+    if k < NLOW:
+        zl = zlow(y)
+        if z1 < zl: z1 = zl; x1 = xs(zl) - d
+    return Vector((sx * x1, y, z1))
+
+
+# the stations along the length: rows of the grid
+def stations():
+    S = [DOOR0, DOOR1, 2.0, 2.10, 2.60, 2.65, 2.70, 3.20, 3.30, 3.35, 1.95]
+    for p in PIL: S += [p - 0.05, p + 0.05]
+    S += [3.95, -3.95, Y1 - RE, Y0 + RE]
+    def add(v):
+        if -4.2 - 1e-6 <= v <= 4.2 + 1e-6 and all(abs(v - u) > 0.015 for u in S): S.append(v)
+    for ya in (AXLE, -AXLE):
+        for q in range(-15, 16): add(ya + q * 0.037)
+    v = Y0 + RE
+    while v <= Y1 - RE + 1e-6: add(v); v += 0.10
+    return sorted(u for u in S if -4.2 - 1e-6 <= u <= 4.2 + 1e-6)
+
+
+NEND = 7
+ROWS = [('B', 0.5 * math.pi * (1.0 - q / NEND)) for q in range(NEND)] + [('L', s) for s in stations()] + [('F', 0.5 * math.pi * q / NEND) for q in range(1, NEND + 1)]
+COLS = [(k, -1) for k in range(M_SEC)] + [(k, 1) for k in range(M_SEC - 2, -1, -1)]
+SP = [[shell_pt(kind, t, k, sx) for (k, sx) in COLS] for (kind, t) in ROWS]
+SN = grid_normals(SP)
+orient(SN, len(ROWS) // 2, len(COLS) - 1 - 15, (1, 0, 0))
+
+
+def cap_y(x, z, xr, front):
+    bulge = 0.05 * (1.0 - (x / xr) ** 2) if xr > 1e-4 else 0.0
+    return Y1 - rake_f(z) + bulge if front else Y0 + rake_b(z) - bulge
+
+
+CAPX = [-1.25, -1.1, -0.95, -0.75, -0.6, -0.42, -0.28, -0.14, 0.0, 0.14, 0.28, 0.42, 0.6, 0.75, 0.95, 1.1, 1.25]
+
+
+def cap_grid(front):
+    P = []
+    for k in range(M_SEC):
+        e = shell_pt('F' if front else 'B', 0.5 * math.pi, k, 1)
+        xr, z = e.x, e.z
+        P.append([Vector((max(-xr, min(xr, c)), cap_y(max(-xr, min(xr, c)), z, xr, front), z)) for c in CAPX])
+    N = grid_normals(P)
+    orient(N, 15, len(CAPX) // 2, (0, 1 if front else -1, 0))
+    return P, N
+
+
+def cell_kind(i, j):
+    """(region, s, side, nominal z) of the skin's cell (i, j)."""
+    (ka, ta), (kb, tb) = ROWS[i], ROWS[i + 1]
+    region = 'L' if ka == 'L' and kb == 'L' else ('F' if 'F' in (ka, kb) else 'B')
+    s = 0.5 * (ta + tb) if region == 'L' else None
+    (k0, s0), (k1, s1) = COLS[j], COLS[j + 1]
+    return region, s, (s0 if s0 == s1 else 0), 0.5 * (SEC[k0][1] + SEC[k1][1])
+
+
+def in_door(region, s, sx, z): return region == 'L' and sx > 0 and DOOR0 < s < DOOR1 and 0.43 < z < HEAD
+
+
+def side_mat(region, s, sx, z):
+    if in_door(region, s, sx, z): return 'DOOR'
+    if z < 0.50: return DARK
+    if region == 'L' and sx > 0 and (2.00 < s < DOOR0 or DOOR1 < s < 3.30) and 0.66 < z < 2.52: return CYAN    # (the door's lit frame)
+    if 0.96 < z < 1.02:
+        if region == 'F' or (region == 'L' and s > 3.95): return LED_W
+        if region == 'B' or (region == 'L' and s < -3.95): return LAMP_R
+    if SILL < z < HEAD:
+        if region == 'L' and (any(abs(s - p) < 0.05 for p in PIL) or 1.95 < s < 2.05 or 3.25 < s < 3.35): return BLACK
+        return GLASS
+    if HEAD < z < 2.63: return CYAN                                                                       # (the halo line)
+    return WHITE
+
+
+def thick(m):
+    if m == GLASS: return (GLASS, GLASS, 0.0)
+    return (m, BLACK if m == BLACK else WHITE, SKIN)
+
+
+def body_cell(i, j):
+    m = side_mat(*cell_kind(i, j))
+    return None if m == 'DOOR' else thick(m)
+
+
+def cap_mat(x, z, front):
+    if z < 0.50: return DARK
+    if 0.56 < z < 0.90 and abs(x) < 0.75: return BLACK
+    if 0.96 < z < 1.02: return LED_W if front else LAMP_R
+    if SILL < z < HEAD: return GLASS
+    if HEAD < z < 2.63: return CYAN
+    if 2.68 < z < 2.88 and abs(x) < 0.75: return LCD
+    return WHITE
+
+
+def caps():
+    for front in (True, False):
+        P, N = cap_grid(front)
+        def cf(i, j, P=P, front=front):
+            x = 0.25 * (P[i][j].x + P[i + 1][j].x + P[i][j + 1].x + P[i + 1][j + 1].x)
+            return thick(cap_mat(x, 0.5 * (SEC[i][1] + SEC[i + 1][1]), front))
+        emit_grid(P, N, cf)
 
 
 # ============================================================ the bus
-L, W = 8.4, 2.5
-HX, Y0, Y1 = W / 2, -L / 2, L / 2          # the front is +Y
-FL = 0.62                                  # the floor
-SILL, HEAD, ROOF = 1.45, 2.55, 3.0         # the glass band, the roof's top
-DOOR0, DOOR1 = 2.05, 3.25                  # the door opening (front right: +X side), along Y
+def housing(ya, sx):
+    """A wheel's well: a tunnel over the wheel (dark toward it, white toward the cabin) and a
+    plate on its inner side."""
+    RH, n = 0.56, 24
+    a0, a1 = -0.30, math.pi + 0.30
+    xi, xo = 0.86, 1.22
+    pt = lambda a, x, r: Vector((sx * x, ya + r * math.cos(a), WR + r * math.sin(a)))
+    for k in range(n):
+        a, b = a0 + (a1 - a0) * k / n, a0 + (a1 - a0) * (k + 1) / n
+        ra, rb = Vector((0, math.cos(a), math.sin(a))), Vector((0, math.cos(b), math.sin(b)))
+        tri(BLACK, pt(a, xi, RH), pt(b, xo, RH), pt(b, xi, RH), (-ra, -rb, -rb)); tri(BLACK, pt(a, xi, RH), pt(a, xo, RH), pt(b, xo, RH), (-ra, -ra, -rb))
+        tri(WHITE, pt(a, xi - 0.01, RH + 0.03), pt(b, xi - 0.01, RH + 0.03), pt(b, xo, RH + 0.03), (ra, rb, rb)); tri(WHITE, pt(a, xi - 0.01, RH + 0.03), pt(b, xo, RH + 0.03), pt(a, xo, RH + 0.03), (ra, rb, ra))
+        c = Vector((sx * xi, ya, WR)); nx = Vector((sx, 0, 0))
+        tri(BLACK, c, pt(a, xi, RH), pt(b, xi, RH), (nx, nx, nx))
+        c2 = Vector((sx * (xi - 0.01), ya, WR))
+        tri(WHITE, c2, pt(b, xi - 0.01, RH + 0.03), pt(a, xi - 0.01, RH + 0.03), (-nx, -nx, -nx))
+    # the lip round the arch on the skin
+    n2 = 22
+    pts = []
+    for k in range(n2 + 1):
+        a = a0 + (a1 - a0) * k / n2
+        z = WR + RA * math.sin(a)
+        pts.append(Vector((sx * (xs(max(z, 0.3)) - 0.004), ya + RA * math.cos(a), max(z, 0.30))))
+    for p, q in zip(pts[:-1], pts[1:]): cyl(BLACK, p, q, 0.022, 6, caps=False)
+
+
+def seat(x, y):
+    """A cantilevered shell seat facing +Y: the cushion's top at FL + 0.44 (npc.cpp sits there)."""
+    rbox(WHITE, (x - 0.225, y - 0.21, FL + 0.31), (x + 0.225, y + 0.235, FL + 0.375), 0.025, 2)          # the pan
+    rbox(FABRIC, (x - 0.205, y - 0.19, FL + 0.37), (x + 0.205, y + 0.215, FL + 0.44), 0.03, 2)            # the cushion
+    tilt = Matrix.Rotation(math.radians(9.0), 4, 'X')
+    rbox(FABRIC, (x - 0.205, y - 0.29, FL + 0.46), (x + 0.205, y - 0.22, FL + 1.00), 0.03, 2, tilt)       # the back
+    rbox(WHITE, (x - 0.225, y - 0.335, FL + 0.40), (x + 0.225, y - 0.28, FL + 1.06), 0.025, 2, tilt)     # its shell
+    cyl(CHROME, (x - 0.12, y - 0.385, FL + 1.04), (x + 0.12, y - 0.385, FL + 1.04), 0.013, 8)            # the grab handle
+    for xo in (-0.12, 0.12): cyl(CHROME, (x + xo, y - 0.385, FL + 1.04), (x + xo, y - 0.35, FL + 0.97), 0.010, 6, caps=False)
 
 
 def bus():
-    t = 0.06
-    # ---- the body: skirt, the pillars' band, the roof - rounded
-    rbox(WHITE, (-HX, Y0, 0.36), (HX, Y1, SILL), 0.14, 4) if False else None
-    # (the skirt as four walls, so the inside is open: each a rounded slab)
-    # (the sides: a band above the wheels' height, and below it the panels BETWEEN the wheel
-    #  arches - the wheels stand in openings, with a dark well behind each)
-    WY = (DOOR1 + 0.55, -2.25)
-    ARCH = 0.60
-    def side(sx, ya, yb):
-        x0, x1 = (-HX, -HX + t) if sx < 0 else (HX - t, HX)
-        rbox(WHITE, (x0, ya, 1.06), (x1, yb, SILL), 0.02)
-        cuts = sorted((w - ARCH, w + ARCH) for w in WY if w + ARCH > ya and w - ARCH < yb)
-        y = ya
-        for (c0, c1) in cuts:
-            if c0 > y + 0.02: rbox(WHITE, (x0, y, 0.36), (x1, c0, 1.08), 0.02)
-            y = max(y, c1)
-        if yb > y + 0.02: rbox(WHITE, (x0, y, 0.36), (x1, yb, 1.08), 0.02)
-        for w in WY:
-            if w + ARCH > ya and w - ARCH < yb:
-                # (the well: a back plate behind the wheels, a top and two ends - the wheel itself stands in it)
-                xa, xb = sorted((sx * (HX - 0.70), sx * (HX - 0.66))); xo = sorted((sx * (HX - 0.66), sx * (HX - t)))
-                box(BLACK, (xa, w - ARCH, 0.30), (xb, w + ARCH, 1.06))
-                box(BLACK, (xo[0], w - ARCH, 1.02), (xo[1], w + ARCH, 1.06))
-                for ye in (w - ARCH, w + ARCH - 0.03): box(BLACK, (xo[0], ye, 0.36), (xo[1], ye + 0.03, 1.06))
-    side(-1, Y0, Y1); side(1, Y0, DOOR0); side(1, DOOR1, Y1)
-    rbox(WHITE, (-HX, Y0, 0.36), (HX, Y0 + t, SILL), 0.025)                                   # the back
-    rbox(WHITE, (-HX, Y1 - t, 0.36), (HX, Y1, 1.15), 0.025)                                   # the front, under the windscreen
-    rbox(RED, (-HX - 0.006, Y0 - 0.006, 0.80), (HX + 0.006, Y0 + 0.02, 0.95), 0.01)
-    for sx in (-1, 1):                                                                        # a red band along the sides
-        ya, yb = (Y0, Y1) if sx < 0 else (Y0, DOOR0)
-        box(RED, (sx * HX - 0.006 * (sx < 0) + (0.0 if sx < 0 else 0.0), ya, 0.80), (sx * (HX + 0.006), yb, 0.95))
-    box(RED, (HX, DOOR1, 0.80), (HX + 0.006, Y1, 0.95))
-    rbox(WHITE, (-HX, Y0, HEAD), (HX, Y1, ROOF), 0.16, 5)                                     # the roof
-    rbox(STEEL, (-0.8, -2.6, ROOF - 0.02), (0.8, -0.6, ROOF + 0.22), 0.07)                    # the roof unit
-    box(BLACK, (-0.7, -2.5, ROOF + 0.22), (0.7, -0.7, ROOF + 0.235))
-    # ---- the glass band: pillars and panes
-    PIL = [Y0 + 0.08, -2.75, -1.35, 0.05, 1.45, DOOR0 - 0.02, DOOR1 + 0.02, Y1 - 0.10]
+    # ---- the skin
+    emit_grid(SP, SN, body_cell)
+    caps()
+    for ya in (AXLE, -AXLE):
+        for sx in (-1, 1): housing(ya, sx)
+    # the door's step (the floor is stepped down at the door) and its sill edge
+    rbox(METAL, (HW - 0.55, DOOR0 + 0.03, 0.34), (HW - 0.04, DOOR1 - 0.03, 0.40), 0.012, 2)
+    box(YELLOW, (HW - 0.10, DOOR0 + 0.05, 0.40), (HW - 0.05, DOOR1 - 0.05, 0.404))
+    # ---- outside: the sensor panels' cameras, number plates, the charging flap
+    for front in (True, False):
+        sy = 1 if front else -1
+        for x in (-0.32, 0.0, 0.32):
+            y = cap_y(x, 0.73, xs(0.73) - RE, front)
+            cyl(CHROME, (x, y - sy * 0.01, 0.73), (x, y + sy * 0.012, 0.73), 0.055 if x == 0 else 0.04, 18)
+            cyl(BLACK, (x, y + sy * 0.012, 0.73), (x, y + sy * 0.016, 0.73), 0.043 if x == 0 else 0.03, 18)
+        for x in (-0.95, 0.95):          # corner radars
+            y = cap_y(x, 0.73, xs(0.73) - RE, front)
+            rbox(BLACK, (x - 0.06, y - 0.03 * sy, 0.66), (x + 0.06, y + 0.012 * sy, 0.80), 0.02, 2)
+        yp = cap_y(0.0, 0.44, xs(0.44) - RE, front)
+        rbox(WHITE, (-0.26, yp - 0.01 * sy, 0.38), (0.26, yp + 0.015 * sy, 0.48), 0.008, 1)               # the number plate
+    rbox(BLACK, (-HW - 0.004, -2.80, 0.62), (-HW + 0.02, -2.50, 0.82), 0.01, 2)                              # the charging flap
+    box(CYAN, (-HW - 0.006, -2.77, 0.78), (-HW - 0.002, -2.53, 0.795))
+    # ---- the roof: lidar pods at the four corners, a sensor bar in front, the roof module
     for sx in (-1, 1):
-        x = sx * (HX - 0.03)
-        for y in PIL:
-            if sx > 0 and DOOR0 - 0.03 < y < DOOR1 + 0.03 and y not in (DOOR0 - 0.02, DOOR1 + 0.02): continue
-            rbox(BLACK, (x - 0.035, y - 0.05, SILL), (x + 0.035, y + 0.05, HEAD), 0.015)
-        for a, b in zip(PIL[:-1], PIL[1:]):
-            if sx > 0 and abs(a - (DOOR0 - 0.02)) < 1e-6: continue                                # (the door: open)
-            quad2(GLASS, (x, a + 0.05, SILL + 0.02), (x, b - 0.05, SILL + 0.02), (x, b - 0.05, HEAD - 0.02), (x, a + 0.05, HEAD - 0.02))
-    # the windscreen (deep, leaning back a little) and the rear window
-    quad2(GLASS, (-HX + 0.12, Y1 - 0.02, 1.15), (HX - 0.12, Y1 - 0.02, 1.15), (HX - 0.14, Y1 - 0.16, HEAD - 0.02), (-HX + 0.14, Y1 - 0.16, HEAD - 0.02))
-    for sx in (-1, 1): rbox(BLACK, (sx * (HX - 0.10) - 0.04, Y1 - 0.20, 1.12), (sx * (HX - 0.10) + 0.04, Y1 - 0.0, HEAD), 0.02)
-    quad2(GLASS, (-HX + 0.25, Y0 + 0.02, SILL + 0.05), (HX - 0.25, Y0 + 0.02, SILL + 0.05), (HX - 0.25, Y0 + 0.02, HEAD - 0.1), (-HX + 0.25, Y0 + 0.02, HEAD - 0.1))
-    # the destination sign over the windscreen, lit
-    rbox(BLACK, (-0.85, Y1 - 0.10, HEAD - 0.02), (0.85, Y1 + 0.015, HEAD + 0.26), 0.02)
-    box('g_neon_y', (-0.75, Y1 + 0.015, HEAD + 0.04), (0.75, Y1 + 0.02, HEAD + 0.20))
-    # ---- bumpers, lamps, mirrors, wipers
-    rbox(BLACK, (-HX - 0.02, Y1 - 0.05, 0.34), (HX + 0.02, Y1 + 0.09, 0.62), 0.05)
-    rbox(BLACK, (-HX - 0.02, Y0 - 0.09, 0.34), (HX + 0.02, Y0 + 0.05, 0.62), 0.05)
+        for sy in (-1, 1):
+            x, y = sx * 0.62, sy * 3.62
+            rbox(WHITE, (x - 0.14, y - 0.14, 2.95), (x + 0.14, y + 0.14, 3.08), 0.05, 3)
+            cyl(BLACK, (x, y, 3.08), (x, y, 3.21), 0.085, 22, caps=False)
+            cyl(CYAN, (x, y, 3.135), (x, y, 3.15), 0.088, 22, caps=False)
+            cyl(WHITE, (x, y, 3.21), (x, y, 3.245), 0.092, 22)
+            cyl(METAL, (x, y, 3.245), (x, y, 3.255), 0.05, 14)
+    rbox(BLACK, (-0.42, 3.42, 2.95), (0.42, 3.66, 3.06), 0.04, 3)                                     # the front sensor bar
+    box(CYAN, (-0.36, 3.66, 3.0), (0.36, 3.663, 3.012))
+    for x in (-0.25, 0.0, 0.25): cyl(CHROME, (x, 3.655, 3.03), (x, 3.672, 3.03), 0.022, 12)
+    rbox(WHITE, (-0.74, -3.0, 2.95), (0.74, 1.6, 3.15), 0.09, 4)                                       # the roof module
+    rbox(DARK, (-0.58, -2.75, 3.14), (0.58, -0.55, 3.158), 0.006, 1)                                   # its vents
+    for k in range(8): box(BLACK, (-0.52, -2.68 + 0.27 * k, 3.157), (0.52, -2.56 + 0.27 * k, 3.161))
+    rbox(BLUE, (-0.58, -0.35, 3.14), (0.58, 1.38, 3.156), 0.006, 1)                                    # solar film
+    box(CYAN, (-0.62, 1.58, 3.02), (0.62, 1.605, 3.035))
+    # ---- camera pods instead of mirrors: at the roof edge, front and back, looking back / out
     for sx in (-1, 1):
-        cyl(LIGHT, (sx * 0.88, Y1 + 0.0, 0.86), (sx * 0.88, Y1 + 0.03, 0.86), 0.11, 16); cyl(CHROME, (sx * 0.88, Y1 - 0.01, 0.86), (sx * 0.88, Y1 + 0.02, 0.86), 0.135, 16, caps=False)
-        cyl('g_neon_y', (sx * 1.08, Y1 + 0.0, 0.86), (sx * 1.08, Y1 + 0.025, 0.86), 0.06, 12)
-        box(LAMP_R, (sx * 0.95 - 0.14, Y0 - 0.012, 0.98), (sx * 0.95 + 0.14, Y0, 1.30)); box('g_neon_y', (sx * 0.95 - 0.14, Y0 - 0.012, 1.32), (sx * 0.95 + 0.14, Y0, 1.42))
-        # a mirror on an arm
-        cyl(BLACK, (sx * HX, Y1 - 0.25, 2.25), (sx * (HX + 0.32), Y1 + 0.05, 2.15), 0.02, 8)
-        rbox(BLACK, (sx * (HX + 0.26) - 0.03, Y1 + 0.02, 1.85), (sx * (HX + 0.26) + 0.10, Y1 + 0.08, 2.25), 0.02)
-        cyl(BLACK, (sx * 0.35, Y1 + 0.0, 1.17), (sx * 0.05, Y1 - 0.06, 1.75), 0.012, 6)
-    box(WHITE, (-0.26, Y0 - 0.008, 0.66), (0.26, Y0, 0.78))                                   # the number plate
-    # ---- wheels: single at the front, twin at the back; arches
-    for (y, twin) in ((2.55 - 0.0 if False else 1.45 + 1.15, False), (-2.35, True)):
-        pass
-    for (y, twin) in ((2.75, False), (-2.25, True)):
-        if y > DOOR0 - 0.6 and y < DOOR1 + 0.6: y = DOOR1 + 0.55          # (the front axle is ahead of the door)
-        for sx in (-1, 1):
-            x_out = sx * (HX - 0.02)
-            # (the wheels themselves are wheel.mesh: the game turns them - rocket.cpp bus_place)
-            # the arch: a dark lip round the wheel
-            for k in range(8):
-                a0, a1 = math.pi * k / 8, math.pi * (k + 1) / 8
-                p0 = (x_out + sx * 0.012, y + 0.56 * math.cos(a0), 0.47 + 0.56 * math.sin(a0)); p1 = (x_out + sx * 0.012, y + 0.56 * math.cos(a1), 0.47 + 0.56 * math.sin(a1))
-                cyl(BLACK, p0, p1, 0.03, 6, caps=False)
-    # ---- the door: two leaves folded open, standing out at the opening's ends; a step
-    # (the two leaves are door_open.mesh / door_shut.mesh: the game shows one of them)
-    rbox(STEEL, (HX - 0.55, DOOR0 + 0.05, 0.34), (HX, DOOR1 - 0.05, 0.40), 0.015)              # the entrance step
-    rbox(YELLOW, (HX - 0.06, DOOR0 + 0.05, 0.40), (HX, DOOR1 - 0.05, 0.415), 0.004)
-    # ---- inside: the floor (stepped down at the door), the ceiling, the lamps
-    box(FLOORM, (-HX + t, Y0 + t, FL - 0.05), (HX - t, DOOR0, FL)); box(FLOORM, (-HX + t, DOOR0, FL - 0.05), (HX - 0.55, Y1 - t, FL)); box(FLOORM, (HX - 0.55, DOOR1, FL - 0.05), (HX - t, Y1 - t, FL))
-    box(WHITE, (-HX + t, Y0 + t, HEAD - 0.012), (HX - t, Y1 - 0.2, HEAD))
-    for y in (-3.0, -1.2, 0.6, 2.4):
-        box(LIGHT, (-0.25, y - 0.5, HEAD - 0.03), (0.25, y + 0.5, HEAD - 0.012))
-    for sx in (-1, 1):                                                                        # rails along the ceiling, with hand loops
-        cyl(CHROME, (sx * 0.28, Y0 + 0.3, 2.28), (sx * 0.28, DOOR0 + 0.2, 2.28), 0.016, 8)
-        for y in (-3.2, -1.6, 0.0, 1.6): cyl(CHROME, (sx * 0.28, y, 2.28), (sx * 0.28, y, HEAD - 0.012), 0.012, 6, caps=False)
-        for y in (-2.6, -1.8, -1.0, -0.2, 0.6, 1.4):
-            cyl(BLACK, (sx * 0.28, y, 2.27), (sx * 0.28, y, 2.10), 0.008, 5, caps=False); cyl(YELLOW, (sx * 0.28 - 0.05, y, 2.08), (sx * 0.28 + 0.05, y, 2.08), 0.012, 6)
-    cyl(CHROME, (HX - 0.6, DOOR0 + 0.02, FL), (HX - 0.6, DOOR0 + 0.02, HEAD - 0.012), 0.018, 8)   # a pole by the door
-    cyl(YELLOW, (HX - 0.6, DOOR1 - 0.02, FL), (HX - 0.6, DOOR1 - 0.02, 2.0), 0.018, 8)
-    # ---- the seats: six rows of 2 + 2 (npc.cpp kBusSeat: rows at y 2.2 .. -1.8, x +-0.40 / +-0.85)
+        for (y0, y1, ly) in ((3.30, 3.62, 3.30), (-3.62, -3.30, -3.62)):
+            x0, x1 = sorted((sx * 1.08, sx * 1.30))
+            rbox(BLACK, (x0, y0, 2.62), (x1, y1, 2.74), 0.045, 3)
+            d = -1 if ly > 0 else 1
+            lx = sx * 1.22
+            cyl(CHROME, (lx, ly + 0.005 * d, 2.68), (lx, ly - 0.012 * d, 2.68), 0.034, 16)
+            cyl(BLACK, (lx, ly - 0.012 * d, 2.68), (lx, ly - 0.016 * d, 2.68), 0.025, 16)
+            box(CYAN, (sx * 1.296, y0 + 0.1, 2.67), (sx * 1.305, y1 - 0.1, 2.69))                     # its status light
+    # ---- inside: the floor (stepped down at the door, narrowed between the wheel wells)
+    HXI = HW - SKIN - 0.01
+    box(FLOOR2, (-HXI, -3.24, 0.36), (HXI, DOOR0, FL))
+    box(FLOOR2, (-HXI, DOOR0, 0.36), (HW - 0.55, 3.24, FL))
+    for y0, y1 in ((3.24, 4.38), (-4.38, -3.24)): box(FLOOR2, (-0.84, y0, 0.36), (0.84, y1, FL))
+    for sx in (-1, 1): box(CYAN, (sx * 0.19 - 0.008, -3.2, FL), (sx * 0.19 + 0.008, 1.9, FL + 0.004))         # lit aisle lines
+    # the seats: six rows of 2 + 2 (npc.cpp kBusSeat: rows at y 2.2 .. -1.8, x +-0.40 / +-0.85)
     for row in range(6):
         y = 2.2 - 0.8 * row
-        for x in (-0.85, -0.40, 0.40, 0.85):
-            if x > 0 and DOOR0 - 0.45 < y < DOOR1 + 0.1: continue                              # (the door's place)
-            rbox(SEAT, (x - 0.21, y - 0.20, FL + 0.36), (x + 0.21, y + 0.22, FL + 0.44), 0.03)          # the cushion
-            rbox(SEAT, (x - 0.21, y - 0.27, FL + 0.40), (x + 0.21, y - 0.19, FL + 1.02), 0.03)          # the back
-            rbox(BLACK, (x - 0.19, y - 0.285, FL + 0.50), (x + 0.19, y - 0.268, FL + 0.98), 0.01)       # its shell
-            cyl(STEEL, (x, y, FL), (x, y, FL + 0.36), 0.03, 8)
-            cyl(YELLOW, (x - 0.15, y - 0.25, FL + 1.04), (x + 0.15, y - 0.25, FL + 1.04), 0.014, 6)     # the grab handle
-    # ---- the driver's place (front left): a seat, the wheel on its column, a dash, a screen behind him
-    dx, dy = -0.62, 3.15
-    rbox(BLACK, (dx - 0.24, dy - 0.24, FL + 0.38), (dx + 0.24, dy + 0.24, FL + 0.48), 0.03); rbox(BLACK, (dx - 0.24, dy - 0.32, FL + 0.44), (dx + 0.24, dy - 0.22, FL + 1.15), 0.03)
-    cyl(STEEL, (dx, dy, FL), (dx, dy, FL + 0.38), 0.05, 8)
-    rbox(BLACK, (-HX + t, Y1 - 0.62, FL + 0.55), (HX - 0.6, Y1 - 0.2, FL + 0.80), 0.04)                 # the dash
-    cyl(BLACK, (dx, Y1 - 0.42, FL + 0.78), (dx, dy + 0.42, FL + 0.98), 0.025, 8)
-    wc, wn = Vector((dx, dy + 0.42, FL + 0.98)), Vector((0.0, -0.6, 0.8)).normalized()
-    wu = wn.cross(Vector((1, 0, 0))).normalized(); wv = Vector((1, 0, 0))
-    for k in range(18):
-        a0, a1 = TAU * k / 18, TAU * (k + 1) / 18
-        cyl(BLACK, wc + (wv * math.cos(a0) + wu * math.sin(a0)) * 0.21, wc + (wv * math.cos(a1) + wu * math.sin(a1)) * 0.21, 0.016, 6, caps=False)
-    for a in (0.0, 2.1, 4.2): cyl(BLACK, wc, wc + (wv * math.cos(a) + wu * math.sin(a)) * 0.21, 0.012, 5, caps=False)
-    quad2(GLASS, (-HX + t, dy - 0.45, FL + 0.9), (dx + 0.45, dy - 0.45, FL + 0.9), (dx + 0.45, dy - 0.45, 2.3), (-HX + t, dy - 0.45, 2.3))
-    box('g_lcd', (-0.2, Y1 - 0.5, FL + 0.80), (0.15, Y1 - 0.30, FL + 0.82))
+        for sx in (-1, 1):
+            xs_ = [x for x in (sx * 0.40, sx * 0.85) if not (x > 0 and DOOR0 - 0.45 < y < DOOR1 + 0.1)]      # (the door's place)
+            for x in xs_: seat(x, y)
+            if xs_:   # the cantilever beam from the wall under the pair
+                xa = min(abs(x) for x in xs_) - 0.17
+                x0, x1 = sorted((sx * xa, sx * HXI))
+                rbox(METAL, (x0, y - 0.08, FL + 0.22), (x1, y + 0.06, FL + 0.31), 0.02, 2)
+                rbox(METAL, (sx * (HXI - 0.06), y - 0.10, FL + 0.10), (sx * HXI, y + 0.08, FL + 0.40), 0.015, 2)   # its wall plate
+    # the lounge benches: rear-facing at the front (where a driver once sat), forward-facing at the back
+    for sy in (1, -1):
+        yb, yf = (3.40, 3.90) if sy > 0 else (-3.90, -3.40)
+        rbox(WHITE, (-0.83, yb, FL), (0.83, yf, FL + 0.37), 0.04, 3)
+        rbox(FABRIC, (-0.80, yb + 0.02, FL + 0.37), (0.80, yf - 0.02, FL + 0.45), 0.035, 2)
+        bb = (yf - 0.02, yf + 0.08) if sy > 0 else (yb - 0.08, yb + 0.02)
+        rbox(FABRIC, (-0.80, bb[0], FL + 0.45), (0.80, bb[1], FL + 1.02), 0.035, 2)
+        sb = (bb[1], bb[1] + 0.05) if sy > 0 else (bb[0] - 0.05, bb[0])
+        rbox(WHITE, (-0.83, sb[0], FL), (0.83, sb[1], FL + 1.08), 0.02, 2)
+        for x in (-0.84, 0.84): rbox(WHITE, (x - 0.03, yb, FL + 0.37), (x + 0.03, yf, FL + 0.62), 0.015, 2)   # arm rests
+        # a console under the windscreen with a screen on its top, a lit edge
+        cy0, cy1 = (4.02, 4.36) if sy > 0 else (-4.36, -4.02)
+        rbox(WHITE, (-1.0, cy0, FL), (1.0, cy1, FL + 0.52), 0.05, 3)
+        box(LCD, (-0.6, cy0 + 0.06, FL + 0.52), (0.6, cy1 - 0.10, FL + 0.524))
+        box(CYAN, (-0.95, cy0 - 0.004 if sy > 0 else cy1, FL + 0.46), (0.95, cy0 if sy > 0 else cy1 + 0.004, FL + 0.475))
+        # the big route screen high under the glass, facing the cabin
+        ys = 3.98 if sy > 0 else -3.98
+        rbox(BLACK, (-0.68, ys - 0.03, 2.22), (0.68, ys + 0.03, 2.58), 0.02, 2)
+        box(LCD, (-0.64, ys - 0.034 * sy - 0.002, 2.25), (0.64, ys - 0.034 * sy + 0.002, 2.55))
+    # the ceiling: a spine with light strips, light coves over the windows, rails with handles, screens
+    rbox(WHITE, (-0.40, -3.95, 2.78), (0.40, 3.95, 2.96), 0.07, 3)
+    for sx in (-1, 1):
+        x0, x1 = sorted((sx * 0.25, sx * 0.37))
+        box(LIGHT_C, (x0, -3.85, 2.776), (x1, 3.85, 2.781))
+        x0, x1 = sorted((sx * 1.06, sx * 1.12))
+        box(LIGHT_C, (x0, -4.0, 2.60), (x1, 4.0, 2.625))
+        rbox(WHITE, (sx * 1.04, -4.0, 2.625), (sx * 1.14, 4.0, 2.66), 0.01, 1)                           # the cove's lip
+        cyl(CHROME, (sx * 0.52, -3.3, 2.56), (sx * 0.52, 3.2, 2.56), 0.017, 10)
+        for y in (-3.0, -1.4, 0.2, 1.8):
+            cyl(CHROME, (sx * 0.52, y, 2.56), (sx * 0.45, y, 2.84), 0.012, 8, caps=False)
+        for y in (-2.6, -1.8, -1.0, -0.2, 0.6, 1.4, 2.6):
+            cyl(BLACK, (sx * 0.52, y, 2.545), (sx * 0.52, y, 2.36), 0.009, 6, caps=False)
+            rbox(WHITE, (sx * 0.52 - 0.012, y - 0.06, 2.28), (sx * 0.52 + 0.012, y + 0.06, 2.37), 0.01, 2)
+    for y in (0.95, -2.25):           # hanging info screens, both faces lit
+        rbox(BLACK, (-0.34, y - 0.03, 2.40), (0.34, y + 0.03, 2.62), 0.015, 2)
+        cyl(METAL, (0.0, y, 2.62), (0.0, y, 2.78), 0.02, 8, caps=False)
+        for sy in (-1, 1): box(LCD, (-0.31, y + sy * 0.031 - 0.002, 2.42), (0.31, y + sy * 0.031 + 0.002, 2.60))
+    # grab poles at the aisle (between the rows) and by the door, each with a lit ring
+    poles = [(-0.21, 1.83), (0.21, 1.83), (-0.21, 0.23), (0.21, 0.23), (-0.21, -1.37), (0.21, -1.37), (0.62, 1.98), (0.62, 3.32)]
+    for (x, y) in poles:
+        cyl(CHROME, (x, y, FL), (x, y, 2.80), 0.018, 10)
+        cyl(CYAN, (x, y, 1.62), (x, y, 1.66), 0.0195, 10, caps=False)
+
+
+def wheel():
+    """One wheel at the origin, its axle along X, the outer face toward +X: a tyre with three
+    grooves round it and lateral notches, a dark rim lip, an aero cover (white with eight dark
+    slots - they show it turning), a lit ring, a chrome hub; plain steel on the inner side."""
+    prof = [  # (x, r, material of the segment to the next point)
+        (-0.09, 0.0, STEEL), (-0.10, 0.20, STEEL), (-0.115, 0.305, BLACK),
+        (-0.135, 0.33, BLACK), (-0.146, 0.37, BLACK), (-0.146, 0.40, BLACK), (-0.140, 0.43, BLACK), (-0.128, 0.452, BLACK), (-0.112, 0.465, BLACK),
+        (-0.095, 0.47, BLACK), (-0.061, 0.47, BLACK), (-0.060, 0.458, BLACK), (-0.050, 0.458, BLACK), (-0.049, 0.47, BLACK),
+        (-0.006, 0.47, BLACK), (-0.005, 0.458, BLACK), (0.005, 0.458, BLACK), (0.006, 0.47, BLACK),
+        (0.049, 0.47, BLACK), (0.050, 0.458, BLACK), (0.060, 0.458, BLACK), (0.061, 0.47, BLACK), (0.095, 0.47, BLACK),
+        (0.112, 0.465, BLACK), (0.128, 0.452, BLACK), (0.140, 0.43, BLACK), (0.146, 0.40, BLACK), (0.146, 0.37, BLACK), (0.135, 0.33, BLACK),
+        (0.115, 0.305, METAL), (0.125, 0.300, METAL), (0.132, 0.292, WHITE),
+        (0.130, 0.275, WHITE), (0.126, 0.25, WHITE), (0.122, 0.225, WHITE), (0.120, 0.205, CYAN),
+        (0.121, 0.198, BLACK), (0.124, 0.185, BLACK), (0.128, 0.135, CHROME),
+        (0.136, 0.125, CHROME), (0.148, 0.105, CHROME), (0.156, 0.075, CHROME), (0.160, 0.04, CHROME), (0.161, 0.0, CHROME),
+    ]
+    SEG = 64
+    P = []
+    for i in range(SEG):
+        a = TAU * i / SEG
+        row = []
+        for (x, r, _) in prof:
+            if abs(r - 0.47) < 1e-6 and i % 4 == 0: r = 0.461           # (lateral notches across the tread)
+            row.append(Vector((x, r * math.cos(a), r * math.sin(a))))
+        P.append(row)
+    N = grid_normals(P, periodic=True)
+    orient(N, 1, 14, (0, math.cos(TAU / SEG), math.sin(TAU / SEG)))
+    def cf(i, j):
+        m = prof[j][2]
+        if m == WHITE and (i % 8) in (0, 1): m = BLACK
+        return (m, None, 0.0)
+    emit_grid(P, N, cf, periodic=True)
+
+
+def door(open_):
+    """The door's two leaves: the skin's own cells in the opening, given a thickness. Shut they
+    fill it; open they have slid back, one behind the other, outside the skin."""
+    for leaf in (0, 1):
+        lo, hi = (DOOR0, 2.65) if leaf == 0 else (2.65, DOOR1)
+        def cf(i, j, lo=lo, hi=hi):
+            region, s, sx, z = cell_kind(i, j)
+            if not in_door(region, s, sx, z) or not lo < s < hi: return None
+            if s < lo + 0.05 or s > hi - 0.05 or z > 2.52: m = BLACK
+            elif z < 0.50: m = DARK
+            elif z < 0.66: m = WHITE
+            else: m = GLASS
+            return (m, GLASS if m == GLASS else WHITE, 0.0 if m == GLASS else 0.03)
+        off = Vector((0.045, -0.60, 0.0)) if leaf == 0 else Vector((0.09, -1.20, 0.0))
+        emit_grid(SP, SN, cf, xf=(lambda p, off=off: p + off) if open_ else None)
+        # a lit stripe on each leaf's meeting edge, a handle bar inside
+        if not open_:
+            ye = 2.65 - 0.02 if leaf == 0 else 2.65 + 0.02
+            cyl(CHROME, (HW - SKIN - 0.06, ye, FL + 0.55), (HW - SKIN - 0.06, ye, FL + 1.35), 0.014, 8)
+
+
+def stats(name, n): print('%-16s %6d triangles' % (name, n))
 
 
 # ============================================================ the stop
@@ -262,53 +599,22 @@ def write(name):
     return sum(len(v) for v in G.values()) // 3
 
 
-def wheel():
-    """One wheel at the origin, its axle along X, the outer face toward +X: tyre with a tread of
-    blocks, a steel rim with holes' shadows, a hub with nuts."""
-    cyl(BLACK, (-0.14, 0, 0), (0.14, 0, 0), 0.47, 26)
-    for k in range(20):                                   # the tread: blocks standing 8 mm proud
-        a = TAU * k / 20
-        c, s = math.cos(a), math.sin(a)
-        for xo in (-0.09, 0.03):
-            p = Vector((xo, 0.474 * c, 0.474 * s))
-            quad(BLACK, p + Vector((0, -0.05 * s, 0.05 * c)), p + Vector((0.06, -0.05 * s, 0.05 * c)), p + Vector((0.06, 0.05 * s, -0.05 * c)), p + Vector((0, 0.05 * s, -0.05 * c)))
-    cyl(STEEL, (0.10, 0, 0), (0.145, 0, 0), 0.28, 22)
-    cyl(BLACK, (0.146, 0, 0), (0.148, 0, 0), 0.20, 18)
-    cyl(STEEL, (0.10, 0, 0), (0.165, 0, 0), 0.13, 16)
-    cyl(CHROME, (0.16, 0, 0), (0.18, 0, 0), 0.06, 12)
-    for k in range(8):
-        a = TAU * k / 8
-        cyl(CHROME, (0.165, 0.10 * math.cos(a), 0.10 * math.sin(a)), (0.178, 0.10 * math.cos(a), 0.10 * math.sin(a)), 0.014, 6)
-        cyl(BLACK, (0.146, 0.215 * math.cos(a + 0.39), 0.215 * math.sin(a + 0.39)), (0.1475, 0.215 * math.cos(a + 0.39), 0.215 * math.sin(a + 0.39)), 0.04, 8)
+def to_blend(col_name):
+    col = bpy.data.collections.new(col_name); bpy.context.scene.collection.children.link(col)
+    for g, v in G.items():
+        me = bpy.data.meshes.new(col_name + '_' + g)
+        me.from_pydata([tuple(p) for p, _, _ in v], [], [(i, i + 1, i + 2) for i in range(0, len(v), 3)]); me.update()
+        col.objects.link(bpy.data.objects.new(col_name + '_' + g, me))
 
 
-def door(open_):
-    if open_:       # folded out, standing at the opening's two ends
-        for y in (DOOR0 + 0.03, DOOR1 - 0.03):
-            rbox(BLACK, (HX - 0.05, y - 0.025, FL - 0.2), (HX + 0.55, y + 0.025, HEAD - 0.05), 0.012)
-            quad2(GLASS, (HX + 0.02, y, FL + 0.5), (HX + 0.50, y, FL + 0.5), (HX + 0.50, y, HEAD - 0.15), (HX + 0.02, y, HEAD - 0.15))
-    else:           # shut: two leaves side by side in the opening, a rubber joint between
-        mid = 0.5 * (DOOR0 + DOOR1)
-        for (a, b) in ((DOOR0 + 0.02, mid - 0.01), (mid + 0.01, DOOR1 - 0.02)):
-            rbox(BLACK, (HX - 0.05, a, FL - 0.2), (HX - 0.01, b, FL + 0.48), 0.012)
-            rbox(BLACK, (HX - 0.05, a, HEAD - 0.17), (HX - 0.01, b, HEAD - 0.05), 0.012)
-            for y in (a, b - 0.04): rbox(BLACK, (HX - 0.05, y, FL + 0.48), (HX - 0.01, y + 0.04, HEAD - 0.17), 0.01)
-            quad2(GLASS, (HX - 0.03, a + 0.04, FL + 0.48), (HX - 0.03, b - 0.04, FL + 0.48), (HX - 0.03, b - 0.04, HEAD - 0.17), (HX - 0.03, a + 0.04, HEAD - 0.17))
-            cyl(YELLOW, (HX - 0.07, 0.5 * (a + b), FL + 0.5), (HX - 0.07, 0.5 * (a + b), FL + 1.3), 0.014, 6)
-
-
-wheel(); tw = write('wheel.mesh'); G.clear()
-door(True); write('door_open.mesh'); G.clear()
-door(False); write('door_shut.mesh'); G.clear()
+wheel(); stats('wheel.mesh', write('wheel.mesh')); to_blend('wheel'); G.clear()
+door(True); stats('door_open.mesh', write('door_open.mesh')); G.clear()
+door(False); stats('door_shut.mesh', write('door_shut.mesh')); to_blend('door'); G.clear()
 bus()
-tb = write('bus.mesh')
-col = bpy.data.collections.new('bus'); bpy.context.scene.collection.children.link(col)
-for g, v in G.items():
-    me = bpy.data.meshes.new('bus_' + g)
-    me.from_pydata([tuple(p) for p, _, _ in v], [], [(i, i + 1, i + 2) for i in range(0, len(v), 3)]); me.update()
-    col.objects.link(bpy.data.objects.new('bus_' + g, me))
+stats('bus.mesh', write('bus.mesh'))
+for g, v in sorted(G.items(), key=lambda kv: -len(kv[1])): print('   %-10s %6d' % (g, len(v) // 3))
+to_blend('bus')
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'bus.blend'))
 G.clear()
 stop()
-ts = write('stop.mesh')
-print('BUS', tb, 'triangles; STOP', ts, 'triangles')
+stats('stop.mesh', write('stop.mesh'))

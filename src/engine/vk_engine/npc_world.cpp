@@ -600,7 +600,7 @@ void VulkanEngine::npc_tick(float dt) {
     // VIBE_NPC_CAM=<who>[,<metres>[,<degrees>[,<height>]]]: the eye is put beside somebody and
     // stays with them (tests and captures; use it with VIBE_TEST_HOLD). <who>: bar, table (eat,
     // talk), counter, look, walk or walk<0..7> (the way of walking), run, driver (a car that
-    // drives), car<k> (a driving car of kind k, npc/car_kinds.h), desk, point, group, watch, tech (the pavilion's and the pad's people), id<n>
+    // drives), car<k> (a driving car of kind k, npc/car_kinds.h), bus (the shuttle bus), desk, point, group, watch, tech (the pavilion's and the pad's people), id<n>
     // (w-<who>: a woman who fits - the builds' captures, player_body.cpp people_look.) The
     // nearest to where the game started that fits. <degrees>: 0 looks them
     // in the face, 90 from their right side, 180 from behind; <height> above their feet.
@@ -612,6 +612,7 @@ void VulkanEngine::npc_tick(float dt) {
         static int held = -1;
         auto fits = [&](const npc::View& v) {
             if (woman && (v.kind != npc::Kind::Person || !people_look(((uint32_t(v.id)) << 8 | uint32_t(v.look)) + 1u, uint8_t(npc::dress_of(v.look))).female)) return false;
+            if (v.kind == npc::Kind::Car && w == "bus") return (v.style & npc::kCarBus) != 0 && !v.hidden;     // (the shuttle bus, moving or at a stop)
             if (v.kind == npc::Kind::Car) return v.pose == npc::Pose::Drive && std::abs(v.speed) > 3.0f && (w == "driver" || (w.rfind("car", 0) == 0 && w.size() > 3 && npc::car_kind(v.look) == std::atoi(w.c_str() + 3)) || (w == "police" && (v.style & npc::kCarPolice)) || (w == "passing" && (v.style & npc::kCarOvertaking)));
             if (v.hidden) return false;
             if (w.rfind("id", 0) == 0) return int(v.id) == std::atoi(w.c_str() + 2);

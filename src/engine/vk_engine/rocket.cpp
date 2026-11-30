@@ -715,6 +715,7 @@ void VulkanEngine::place_houses() {
 // lays out the stops: npc.cpp "THE BUS"). Mesh parts with a transform of their own, as the
 // aircraft's: one set a bus, one a stop, placed every frame from the NPC world's views.
 void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
+    constexpr int kBusWheels = 4;          // (BusLive has room for six: the first bus had twin rear wheels)
     if (!bus_tried_) {
         bus_tried_ = true;
         auto load = [&](const char* file, std::vector<CastleMeshGpu>& out) {
@@ -754,7 +755,7 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
         if (v.kind != npc::Kind::Car || !(v.style & npc::kCarBus)) continue;
         if (bus_inst_.size() <= n) {
             bus_inst_.push_back(bus_proto_); bus_shown_.push_back(0);
-            BusLive L; for (auto& w : L.wheel) w = wheel_proto_;
+            BusLive L; for (int k = 0; k < kBusWheels; ++k) L.wheel[k] = wheel_proto_;      // (slots past kBusWheels stay empty)
             L.door_open = door_open_proto_; L.door_shut = door_shut_proto_;
             bus_live_.push_back(std::move(L));
         }
@@ -767,14 +768,14 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
             g.bmin = v.pos - glm::vec3(6.0f); g.bmax = v.pos + glm::vec3(6.0f);
         }
         {
-            // its wheels (tools/bus/make_bus.py: the front axle 3.8 m ahead of the middle, the twin
-            // rear 2.25 m behind; 0.47 m radius) turned by the way gone, and its door
+            // its wheels (tools/bus/make_bus.py: four single wheels, the axles 3.8 m ahead of and
+            // behind the middle; 0.47 m radius) turned by the way gone, and its door
             BusLive& L = bus_live_[n];
             L.speed_prev = L.speed; L.speed = v.speed; L.pos = v.pos; L.fwd = fwd;
             L.spin = std::fmod(L.spin + v.speed * dt / 0.47f, 6.2831853f);
             L.doors = (v.style & npc::kCarBusDoors) != 0;
-            static const glm::vec3 kW[6] = { { 1.09f, 0.47f, -3.8f }, { -1.09f, 0.47f, -3.8f }, { 1.09f, 0.47f, 2.25f }, { -1.09f, 0.47f, 2.25f }, { 0.77f, 0.47f, 2.25f }, { -0.77f, 0.47f, 2.25f } };
-            for (int k = 0; k < 6; ++k) {
+            static const glm::vec3 kW[kBusWheels] = { { 1.09f, 0.47f, -3.8f }, { -1.09f, 0.47f, -3.8f }, { 1.09f, 0.47f, 3.8f }, { -1.09f, 0.47f, 3.8f } };
+            for (int k = 0; k < kBusWheels; ++k) {
                 glm::mat4 W = M * glm::translate(glm::mat4(1.0f), kW[k]) * glm::rotate(glm::mat4(1.0f), -L.spin, glm::vec3(1.0f, 0.0f, 0.0f));
                 if (kW[k].x < 0.0f) W = W * glm::rotate(glm::mat4(1.0f), 3.14159265f, glm::vec3(0.0f, 1.0f, 0.0f));
                 for (CastleMeshGpu& g : L.wheel[k]) { g.xf_prev = was ? g.xf : W; g.xf = W; g.bmin = v.pos - glm::vec3(6.0f); g.bmax = v.pos + glm::vec3(6.0f); }
