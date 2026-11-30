@@ -93,6 +93,9 @@ bool interchange(float len[4]);
 //   road_under  a road in the ground other than `line` within `reach` (its own measure) of (x, z): no pier there.
 // A span's kind (highway.cpp Span): 0 a bridge over water, 1 a flyover, 2 a slip lane (a sheet of asphalt on a
 // road's shoulder), 3 a cover (the same over a ramp in the ground). slip_lane_at: one of 2 / 3 within `reach` metres.
+// A ramp (any stretch: sheet or deck) with its asphalt within `reach` metres of (x, z); h: its height there.
+// What is put in the world asks this as well as `nearest` / `deck`, which do not tell of ramps (highway.cpp ramp_dist).
+bool ramp_at(float x, float z, float reach, float& h);
 int  span_kind(int i);
 bool line_is_ramp(int line);        // (highway.cpp Line::ramp: its surface is a mesh, in the ground a shelf only)
 bool slip_lane_at(float x, float z, float reach);

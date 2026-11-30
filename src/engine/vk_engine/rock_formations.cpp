@@ -134,7 +134,7 @@ bool try_add(const Env& env, int piece, glm::vec2 c, float yaw, float scale, int
                     const float k = highway::line_width(ln);
                     if (std::abs(d) * k < highway::kVerge * k + 1.3f) return false;
                 }
-                float dk; if (highway::deck(q.x, q.y, dk)) return false;
+                float dk; if ((highway::deck(q.x, q.y, dk) || highway::ramp_at(q.x, q.y, 14.0f, dk))) return false;
             }
             low = std::min(low, env.ground(q.x, q.y));
         }
@@ -186,7 +186,7 @@ void place_lanes(const Env& env) {
         };
         auto usable = [&](const St& s) {
             float dk;
-            return s.run > 70.0f && s.run < len - 30.0f && !highway::deck(s.p.x, s.p.z, dk);
+            return s.run > 70.0f && s.run < len - 30.0f && !(highway::deck(s.p.x, s.p.z, dk) || highway::ramp_at(s.p.x, s.p.z, 14.0f, dk));
         };
         // -- the gates first (they need the most room) --
         for (int gate = 0; gate < 2; ++gate) {
@@ -285,7 +285,7 @@ bool add_fixed(const Env& env, int piece, glm::vec2 c, float y, float yaw, float
                     const float k = highway::line_width(ln);
                     if (std::abs(d) * k < highway::kVerge * k + 4.0f) return false;
                 }
-                float dk; if (highway::deck(q.x, q.y, dk)) return false;
+                float dk; if ((highway::deck(q.x, q.y, dk) || highway::ramp_at(q.x, q.y, 14.0f, dk))) return false;
             }
     }
     Inst in;
@@ -346,7 +346,7 @@ void place_coast(const Env& env) {
             const glm::vec2 p = q + in * o;
             float d, h, s; int ln = 0;
             if (highway::nearest(p.x, p.y, 64.0f, d, h, s, ln)) { const float k = highway::line_width(ln); if (std::abs(d) * k < highway::kVerge * k + 30.0f) return false; }
-            float dk; if (highway::deck(p.x, p.y, dk)) return false;
+            float dk; if ((highway::deck(p.x, p.y, dk) || highway::ramp_at(p.x, p.y, 14.0f, dk))) return false;
         }
         return !(env.blocked && env.blocked(q.x, q.y, 60.0f));
     };
@@ -620,7 +620,7 @@ bool clear_of_roads(const Inst& in, float margin, glm::vec3* where) {
                     if (std::abs(d) * k2 < highway::kVerge * k2 + margin && w.y > h - 0.4f && w.y < h + 5.0f) hit = true;
                 }
                 float dk;
-                if (!hit && highway::deck(w.x, w.z, dk) && w.y > dk - 2.5f && w.y < dk + 6.0f) hit = true;     // (a bridge's deck; under it the river's own rocks)
+                if (!hit && (highway::deck(w.x, w.z, dk) || highway::ramp_at(w.x, w.z, 14.0f, dk)) && w.y > dk - 2.5f && w.y < dk + 6.0f) hit = true;     // (a bridge's deck; under it the river's own rocks)
                 if (!hit && airfield::paved_sd(w.x, w.z) < margin && airfield::terrace_dist(w.x, w.z) < 1e8f) hit = true;   // (the airfield's paving)
                 if (hit) { if (where) *where = w; return false; }
             }
@@ -712,7 +712,7 @@ void place_water_rocks(const Env& env) {
                 if (glm::distance(w, glm::vec2(43.4f, 297.4f)) < 45.0f) continue;      // (the stone bridge and its pool)
                 bool near_bridge = false;
                 for (float ox = -35.0f; ox <= 35.0f && !near_bridge; ox += 7.0f)
-                    for (float oz = -35.0f; oz <= 35.0f && !near_bridge; oz += 7.0f) { float dk; if (highway::deck(w.x + ox, w.y + oz, dk)) near_bridge = true; }
+                    for (float oz = -35.0f; oz <= 35.0f && !near_bridge; oz += 7.0f) { float dk; if ((highway::deck(w.x + ox, w.y + oz, dk) || highway::ramp_at(w.x + ox, w.y + oz, 14.0f, dk))) near_bridge = true; }
                 if (near_bridge) continue;
                 const float hw = 7.0f + 9.0f * glm::smoothstep(1450.0f, 1900.0f, w.x);
                 const glm::vec2 nrm(-qd.y, qd.x);
@@ -780,7 +780,7 @@ void place_river_boulders(const Env& env) {
             {
                 bool near_bridge = false; float dk;
                 for (float ox = -25.0f; ox <= 25.0f && !near_bridge; ox += 5.0f)
-                    for (float oz = -25.0f; oz <= 25.0f && !near_bridge; oz += 5.0f) if (highway::deck(w0.x + ox, w0.y + oz, dk)) near_bridge = true;
+                    for (float oz = -25.0f; oz <= 25.0f && !near_bridge; oz += 5.0f) if ((highway::deck(w0.x + ox, w0.y + oz, dk) || highway::ramp_at(w0.x + ox, w0.y + oz, 14.0f, dk))) near_bridge = true;
                 if (near_bridge) continue;
             }
             const float hw = 7.0f + 9.0f * glm::smoothstep(1450.0f, 1900.0f, w0.x);  // (the channel's half-width, as place_water_rocks)
@@ -935,7 +935,7 @@ void place_river_big_rocks(const Env& env) {
         {
             bool near_bridge = false;
             for (float ox = -40.0f; ox <= 40.0f && !near_bridge; ox += 8.0f)
-                for (float oz = -40.0f; oz <= 40.0f && !near_bridge; oz += 8.0f) { float dk; if (highway::deck(c0.x + ox, c0.y + oz, dk)) near_bridge = true; }
+                for (float oz = -40.0f; oz <= 40.0f && !near_bridge; oz += 8.0f) { float dk; if ((highway::deck(c0.x + ox, c0.y + oz, dk) || highway::ramp_at(c0.x + ox, c0.y + oz, 14.0f, dk))) near_bridge = true; }
             if (near_bridge) continue;
         }
         const glm::vec2 nrm(-dir.y, dir.x);
@@ -1242,7 +1242,7 @@ void place_shore(const Env& env) {
         const float r = radius_of(P, sc);
         if (!free_at(c, r)) return false;
         if (env.blocked && env.blocked(c.x, c.y, r)) return false;
-        float dk; if (highway::deck(c.x, c.y, dk)) return false;
+        float dk; if ((highway::deck(c.x, c.y, dk) || highway::ramp_at(c.x, c.y, 14.0f, dk))) return false;
         { float d, h, s; int ln = 0;
           if (highway::nearest(c.x, c.y, 30.0f, d, h, s, ln) && std::abs(d) < highway::kVerge * highway::line_width(ln) + 0.8f + r) return false; }
         const glm::vec2 ax(std::cos(yaw), -std::sin(yaw)), az(std::sin(yaw), std::cos(yaw));

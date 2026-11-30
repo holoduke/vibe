@@ -50,7 +50,9 @@ struct Line {
     bool                   flip = false;
     std::vector<uint8_t>   sheet;
 };
-constexpr float kMainFirst = 12.0f;
+// (8.5 m: a road's own shelf, level to 8 m, and no more. At 12 the ramp left the land between 8 and 12 m to the
+//  road, whose cut has ended by there: a hillside stood through the ramp where it ran 10 m beside the south highway.)
+constexpr float kMainFirst = 8.5f;
 
 
 std::vector<Line> g_lines;
@@ -66,6 +68,7 @@ std::mutex g_build_mutex;
 // unsure whose texels are whose. land: not a road in the ground (kinds 1, 2).
 struct Span { uint32_t li; float a, b; bool land = false; int kind = 0; };      // (land: a flyover, not a bridge over water)
 std::vector<Span> g_fly_spans;    // the flyovers the interchange asks for (build_interchange): added to g_spans when those are made
+glm::vec4 g_ramp_box{ 1e9f, 1e9f, -1e9f, -1e9f };     // round all the ramps, 80 m wider (ramp_dist)
 std::vector<Span> g_spans;        // bridges: line li from a to b (that line's Line::s)
 bool in_span(uint32_t li, float s) { for (const Span& b : g_spans) if (b.kind != 3 && b.li == li && s >= b.a && s <= b.b) return true; return false; }
 int   g_junction = -1;             // index into g_lines[0] where the spur leaves
@@ -707,9 +710,8 @@ void build_interchange(size_t ji, glm::vec2 w, float wl) {
     bend(j0 - t * 38.0f + w * 105.0f, t * 0.35f + w * 0.94f, way[3]);
     bend(line_at(B, S0 + 45.0f).p + t * 2.0f, t * 0.30f + w * 0.95f, way[3]);
     mark[3] = way[3].size() - 1;
-    bend(side_pt(B, S0 + 235.0f, kOut, t), tB, way[3]);
-    beside(B, S0 + 235.0f, S0 + 280.0f, kOut, kEdge, t, way[3]);
-    beside(B, S0 + 280.0f, S0 + 340.0f, kEdge, kIn, t, way[3]);
+    bend(side_pt(B, S0 + 285.0f, kEdge, t), tB, way[3]);          // (one bend into the edge: a taper after it made a kink)
+    beside(B, S0 + 285.0f, S0 + 345.0f, kEdge, kIn, t, way[3]);
 
     for (int r = 0; r < 4; ++r) {
         std::vector<glm::vec2>& P = way[r];
@@ -763,7 +765,11 @@ void build_interchange(size_t ji, glm::vec2 w, float wl) {
                 const float up = r >= 2 ? kUp * sstep(u0 - 150.0f, u0, u[i]) * (1.0f - sstep(u1, u1 + 150.0f, u[i])) : 0.0f;
                 const LineNear a = line_near(H, P[i]), b = line_near(B, P[i]);
                 const float dmin = std::min(a.d, b.s < S0 + 1.0f ? 1e9f : b.d);          // (beside a road: not end to end with it)
-                if (up > 0.5f && ((u[i] > u0 - 8.0f && u[i] < u1 + 8.0f) || dmin < 20.0f || (up > 2.4f && world_ground_height_natural(P[i].x, P[i].y, wl, 9) < L.p[i].y - 0.8f))) f[i] = 1;
+                // (the land under it: a road's shelf within 9 m of that road, else the land as it lay. Beside the south
+                //  highway the rule was "a deck wherever it is up and a road is within 20 m": the deck ran into the
+                //  hillside the highway is cut through)
+                const float land = std::min(a.d, b.d) < 9.0f ? (a.d < b.d ? a.h : b.h) : world_ground_height_natural(P[i].x, P[i].y, wl, 9);
+                if (up > 0.5f && ((u[i] > u0 - 8.0f && u[i] < u1 + 8.0f) || land < L.p[i].y - 0.35f)) f[i] = 1;
                 else f[i] = 3;                           // (on the ground: a sheet, all of it - Line::ramp)
             }
             for (size_t i = 0; i < n;) {                 // (a short stretch of ground between two decks: deck too)
@@ -772,10 +778,16 @@ void build_interchange(size_t ji, glm::vec2 w, float wl) {
                 if (i > 0 && j < n && u[j] - u[i] < 24.0f) for (size_t k = i; k < j; ++k) f[k] = f[i - 1];
                 i = j;
             }
+            // (a deck too short to be one is a sheet: dropped, it left a hole in the ramp)
+            for (size_t i = 0; i < n;) {
+                size_t j = i; while (j < n && f[j] == f[i]) ++j;
+                if (f[i] == 1 && u[j - 1] - u[i] <= 30.0f) for (size_t k = i; k < j; ++k) f[k] = 3;
+                i = j;
+            }
             for (size_t i = 0; i < n;) {
                 if (!f[i]) { ++i; continue; }
                 size_t j = i; while (j < n && f[j] == f[i]) ++j;
-                if (u[j - 1] - u[i] > (f[i] == 1 ? 20.0f : 5.0f)) g_fly_spans.push_back({ uint32_t(g_lines.size()), L.s[i], L.s[j - 1], f[i] != 3, int(f[i]) });
+                if (j - i >= 2) g_fly_spans.push_back({ uint32_t(g_lines.size()), L.s[i], L.s[j - 1], f[i] != 3, int(f[i]) });
                 i = j;
             }
         }
@@ -1045,6 +1057,8 @@ void build(float water_level) {
       }
     }
     for (const Span& sp : g_fly_spans) g_spans.push_back(sp);
+    g_ramp_box = glm::vec4(1e9f, 1e9f, -1e9f, -1e9f);
+    for (const Line& L : g_lines) if (L.ramp) for (const glm::vec3& p : L.p) g_ramp_box = glm::vec4(std::min(g_ramp_box.x, p.x - 80.0f), std::min(g_ramp_box.y, p.z - 80.0f), std::max(g_ramp_box.z, p.x + 80.0f), std::max(g_ramp_box.w, p.z + 80.0f));
     for (const Span& sp : g_spans) {
         if (!sp.land || sp.li >= g_lines.size()) continue;
         Line& L = g_lines[sp.li];
@@ -1133,9 +1147,37 @@ float junction_ad(const Junction& J, float u, float v, float xh) {
     return kPaved + sd / glm::mix(1.0f, J.k, lw);
 }
 
+// WHAT IS PUT IN THE WORLD MUST KEEP OFF A RAMP TOO (trees, rocks, walls). `nearest` does not tell of one: a
+// flyover is not a road in the ground, and a ramp beside a road yields to it - a rock formation stood in the
+// ramp where it came down beside the south highway, trees in others. ramp_dist: metres from the nearest ramp's
+// centre line (any stretch of it: sheet or deck), its width and its height there; 1e9 when none is near.
+float ramp_dist(float x, float z, float& k, float& h) {
+    if (x < g_ramp_box.x || z < g_ramp_box.y || x > g_ramp_box.z || z > g_ramp_box.w) return 1e9f;
+    const glm::vec2 q(x, z);
+    float best = 1e18f;
+    for (const Line& L : g_lines) {
+        if (!L.ramp) continue;
+        for (size_t i = 0; i + 1 < L.p.size(); ++i) {
+            const glm::vec2 a(L.p[i].x, L.p[i].z), rel = q - a;
+            if (std::abs(rel.x) > 80.0f || std::abs(rel.y) > 80.0f) continue;
+            const glm::vec2 ab = glm::vec2(L.p[i + 1].x, L.p[i + 1].z) - a;
+            const float tt = std::clamp(glm::dot(rel, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
+            const glm::vec2 dv = rel - ab * tt;
+            const float d2 = glm::dot(dv, dv);
+            if (d2 < best) { best = d2; k = L.k; h = glm::mix(L.p[i].y, L.p[i + 1].y, tt); }
+        }
+    }
+    return best < 1e17f ? std::sqrt(best) : 1e9f;
+}
+bool ramp_at(float x, float z, float reach, float& h) {
+    if (!ready()) return false;
+    float k = 1.0f;
+    return ramp_dist(x, z, k, h) < kPaved * k + reach;
+}
 float distance(float x, float z) {
     float d, h, s;
     float r = nearest(x, z, kFieldMaxD, d, h, s) ? std::abs(d) : 1e9f;
+    { float rk = 1.0f, rh = 0.0f; const float rd = ramp_dist(x, z, rk, rh); if (rd < 1e8f) r = std::min(r, rd / rk); }      // (a ramp: in its own measure)
     // (the junction's mouth is paved between the two roads' own asphalt)
     for (const Junction& J : g_jns) {
         const glm::vec2 uv = jn_uv(x, z, J);
@@ -1326,6 +1368,8 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
                     const glm::vec2 q = org + (glm::vec2(float(i), float(j)) + 0.5f) * kFieldCell;
                     const glm::vec2 a(M.p[mi].x, M.p[mi].z), ab = glm::vec2(M.p[mi + 1].x, M.p[mi + 1].z) - a, rel = q - a;
                     main_sign = (ab.x * rel.y - ab.y * rel.x) < 0.0f ? -1.0f : 1.0f;
+                    if (M.flip) main_sign = -main_sign;
+                    if (std::sqrt(D2[k]) * M.k > 24.0f) main_sign = 0.0f;      // (only a road close by: its texels are this one's neighbours)
                     take = D2r[k] < D2[k] && std::sqrt(D2[k]) * M.k > kMainFirst;
                 }
                 if (take) { W[k] = Wr[k]; D2[k] = D2r[k]; }
@@ -1348,7 +1392,10 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
                 // ramps side by side, or a ramp beside a road, drew a zigzag band of asphalt along the seam.
                 if (L.ramp) {
                     float sg = 1.0f;
-                    {
+                    // (beside a road - within 24 m - that road's sign as it is written on this side: its texels inside
+                    //  5.6 are this one's neighbours, and there the shader reads signs; else the course's side)
+                    if (main_sign != 0.0f) sg = main_sign;
+                    else {
                         // (the side of the course - line 0 - this texel is on, however far off)
                         const Line& M = lines[0];
                         float best = 1e30f;
