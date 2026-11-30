@@ -343,11 +343,12 @@ WorldPropStats build_world_props(const Heightmap& hm, const Road* road,
 // =====================================================================
 namespace {
 
-struct PineParams { float H; int tiers; float r0; float seed; float lean; bool old = false; };
+struct PineParams { float H; int tiers; float r0; float seed; float lean; bool old = false; bool dead = false; };      // dead: a snag - no needle on it
 struct OakParams  { float H; int branches; float seed; float spread; glm::vec3 top_off;
                     glm::vec2 crown = glm::vec2(1.0f);   // crown scale (xz, y): wide oak / tall narrow / round
                     int clumps = 0;                  // extra small crown clumps (LOD0 lumpiness)
-                    bool old = false; };
+                    bool old = false;
+                    bool dead = false; };            // a snag: no leaf on it
 struct BushParams { int blobs; float seed; float sx = 1.0f, sy = 1.0f; };
 
 
@@ -736,7 +737,7 @@ void build_pine(LevelMesh& m, const PineParams& p, int lod, const Ico& lo, const
         o.habit.asym = 0.05f + 0.42f * v2 * v2;
         o.habit.density = 0.82f + 0.36f * v4;
         // Dead wood: every conifer keeps some bare boughs low down, the old ones many; a few stand dead.
-        o.habit.bare = glm::fract(p.seed * 13.7f) < 0.05f ? 1.0f : (p.old ? 0.35f + 0.4f * v2 : 0.12f + 0.3f * v1 * v1);
+        o.habit.bare = p.dead ? 1.0f : (p.old ? 0.35f + 0.4f * v2 : 0.12f + 0.3f * v1 * v1);      // (a dead tree is a kind of its own, world_props.cpp: it was whichever seed happened to say so)
         o.habit.asym_az = p.seed * 2.7f;
         o.leaf_kind = scots ? 3.0f : (glm::fract(p.seed * 23.9f) > 0.72f && !p.old ? 5.0f : 1.0f);      // (some of the spruces are larches: soft light needles in tufts)
         o.leaf_double = true;
@@ -806,7 +807,7 @@ void build_oak(LevelMesh& m, const OakParams& p, int lod, const Ico& lo, const I
         o.leaf_size = (small_leaf ? 0.22f : 0.27f) + 0.030f * Ht;      // metres
         o.leaf_size_variance = 0.35f;
         o.leaf_count = 6;                                              // cards a twig
-        o.habit.bare = glm::fract(p.seed * 13.7f) < 0.04f ? 1.0f : (p.old ? 0.25f + 0.35f * v2 : 0.25f * v1 * v1);      // dead limbs, mostly on the old; a few dead trees
+        o.habit.bare = p.dead ? 1.0f : (p.old ? 0.25f + 0.35f * v2 : 0.25f * v1 * v1);      // dead limbs, mostly on the old; a few dead trees
         o.habit.density = (p.old ? 0.92f : 1.15f) * (0.80f + 0.36f * v4);      // (thin crowns and full ones)                       // (the old ones are large enough to be costly)
         // Roots: a birch stands on a modest foot, an oak on a spreading one, an old oak on buttresses.
         o.roots = p.old ? 1.10f + 0.40f * v1 : (birch ? 0.35f + 0.35f * v1 : 0.65f + 0.45f * v2);

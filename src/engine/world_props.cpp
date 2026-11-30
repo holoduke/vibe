@@ -241,6 +241,20 @@ std::vector<VegArchetype> build_veg_archetypes(int seed) {
         }
         finish(a); out.push_back(std::move(a));
     }
+    // STANDING DEAD TREES (2026-11-30): a dead spruce and a dead oak, bare to the twig. The last two of the
+    // list (nothing before them changes its number) and from a random stream of their own (nothing before
+    // them changes its shape). Planted one in forty, in place of a living tree of their kind.
+    {
+        std::mt19937 drng{ uint32_t(seed) ^ 0x5EAD7AEEu };
+        VegArchetype a; a.species = 0; a.dead = true;
+        PineParams p{ 12.5f + 2.0f * U(drng), 7, 2.3f, U(drng) * 6.28f, (U(drng) - 0.5f) * 0.6f, false, true };
+        for (int l = 0; l < kVegLods; ++l) build_pine(a.lods[l], p, l, lo, hi);
+        finish(a); out.push_back(std::move(a));
+        VegArchetype b; b.species = 1; b.dead = true;
+        OakParams q{ 9.0f + 2.0f * U(drng), 5, U(drng) * 6.28f, 2.4f, glm::vec3((U(drng) - 0.5f) * 0.8f, 0.0f, (U(drng) - 0.5f) * 0.8f), glm::vec2(1.1f, 1.0f), 5, false, true };
+        for (int l = 0; l < kVegLods; ++l) build_oak(b.lods[l], q, l, lo, hi, tiny, ultra);
+        finish(b); out.push_back(std::move(b));
+    }
     if (std::getenv("VIBE_LOG_VEG")) {      // triangles of every tree / bush type, per detail bucket
         for (size_t i = 0; i < out.size(); ++i) {
             const VegArchetype& a = out[i];
@@ -292,7 +306,9 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
     std::vector<int> by_species[4];
     std::vector<int> river_pool;                       // river-bank scrub: its own rule below
     std::vector<int> old_trees[2];                     // old-growth pines / broadleaf
+    int dead_tree[2] = { -1, -1 };                     // the snag of each kind
     for (size_t i = 0; i < arch.size(); ++i) {
+        if (arch[i].dead && arch[i].species < 2) { dead_tree[arch[i].species] = int(i); continue; }
         if (arch[i].riverside) { river_pool.push_back(int(i)); continue; }
         if (arch[i].old && arch[i].species < 2) old_trees[arch[i].species].push_back(int(i));
         else by_species[arch[i].species].push_back(int(i));
@@ -601,6 +617,8 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
         if (!try_mark(x, z, (pine ? 1.6f : 2.4f) * scale * (old_tree ? 2.1f : 1.0f))) continue;
         const auto& pool = old_tree ? old_trees[pine ? 0 : 1] : by_species[pine ? 0 : 1];
         int ai = pool[size_t(u() * float(pool.size())) % pool.size()];
+        // (one in forty is dead - by its place, not by the random stream the others draw from)
+        if (!old_tree && dead_tree[pine ? 0 : 1] >= 0 && glm::fract(std::sin(x * 12.9898f + z * 78.233f) * 43758.5453f) < 0.025f) ai = dead_tree[pine ? 0 : 1];
         VegInstance vi{};
         vi.pos_scale = glm::vec4(x, h - 0.05f, z, scale);
         vi.rot_arch_phase = glm::vec4(u() * 6.2831853f, float(ai), u() * 6.2831853f, 0.0f);

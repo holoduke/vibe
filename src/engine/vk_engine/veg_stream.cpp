@@ -132,6 +132,7 @@ struct VulkanEngine::WvState {
     bool           nf_upload_pending = false;
     // Read-only for the workers.
     std::vector<int> pines, broads, old_pines, old_broads, bushes;
+    int dead_tree[2] = { -1, -1 };          // the standing dead tree of each kind (world_props.cpp)
     std::vector<int> river_shrubs;                 // river-bank scrub (world_props.h river_shrub_density)
     std::vector<float> arch_h;
     float water_level = 20.9f;
@@ -362,7 +363,8 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
             const auto& pool = old_tree ? oldp_pool : (pine ? S.pines : S.broads);
             if (pool.empty()) continue;
             const float scale = old_tree ? 0.95f + 0.35f * size : 0.75f + 0.55f * size;
-            const int ai = pool[size_t(which * float(pool.size())) % pool.size()];
+            int ai = pool[size_t(which * float(pool.size())) % pool.size()];
+            if (!old_tree && S.dead_tree[pine ? 0 : 1] >= 0 && glm::fract(which * 977.0f + rot * 31.0f) < 0.025f) ai = S.dead_tree[pine ? 0 : 1];       // (one in forty is dead)
             Ranked r;
             // Big trees outlast small ones as the wood thins with distance.
             r.rank = rank / (scale * (old_tree ? 1.8f : 1.0f));
@@ -616,7 +618,8 @@ void VulkanEngine::wv_update(glm::vec3 eye) {
         for (size_t a = 0; a < veg_arch_.size(); ++a) {
             const auto& A = veg_arch_[a];
             S.arch_h.push_back(A.height);
-            if (A.species == 0) (A.old ? S.old_pines : S.pines).push_back(int(a));
+            if (A.dead && A.species < 2) S.dead_tree[A.species] = int(a);       // (the snags: one tree in forty, below)
+            else if (A.species == 0) (A.old ? S.old_pines : S.pines).push_back(int(a));
             else if (A.species == 1) (A.old ? S.old_broads : S.broads).push_back(int(a));
             else if (A.species == 2) (A.riverside ? S.river_shrubs : S.bushes).push_back(int(a));
         }

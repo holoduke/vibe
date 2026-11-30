@@ -73,6 +73,7 @@ struct VegArchetype {
     int species = 0;                 // 0 pine, 1 broadleaf, 2 bush, 3 rock
     bool old = false;                // old-growth tree (placed in old-growth stands only)
     bool riverside = false;          // river-bank scrub: planted along the river only (species 2)
+    bool dead = false;               // a standing dead tree (a snag): one tree in forty is one, in place of a living one of its kind
     int  baked = -1;                 // rock sculpted + baked in Blender (tools/rocks): its number, else -1
     game::LevelMesh lods[kVegLods];
     float radius = 1.0f;             // bounding-sphere radius (scale 1)
