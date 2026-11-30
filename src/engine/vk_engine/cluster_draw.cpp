@@ -14,6 +14,7 @@
 #include "engine/vk_engine/state/static_clusters.h"
 #include "engine/vk_pipelines.h"
 #include "engine/log.h"
+#include "engine/terrain.h"
 
 #include <GLFW/glfw3.h>
 
@@ -273,6 +274,10 @@ void VulkanEngine::init_static_clusters() {
         CastleMeshGpu& g = castle_meshes_[ci++];
         // Dense, solid, still parts only (not the swaying trees of the level, not lamp glass / flames).
         if (lm.idx.size() < 3 * 3000 || lm.sway || lm.full_emissive || g.mesh.index_count != lm.idx.size()) continue;
+        // Not the tower's parts (terrain.h kTowerRect): its facade is thousands of separate flat panes, and the
+        // coarse clusters of such a part are all but empty - from afar the outside was not drawn and one looked
+        // in at the floor slabs. They keep the levels made beforehand (mesh_lod.h).
+        if (lm.bmin.x > kTowerRect[0] - 4.0f && lm.bmax.x < kTowerRect[2] + 4.0f && lm.bmin.z > kTowerRect[1] - 4.0f && lm.bmax.z < kTowerRect[3] + 4.0f) continue;
         ClusterMesh cm = build_cluster_mesh_cached(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(),
                                                    lm.idx.data(), lm.idx.size(), lm.triplanar ? 0.0f : 0.25f);
         if (cm.clusters.empty() || cm.depth.size() != cm.clusters.size()) continue;
