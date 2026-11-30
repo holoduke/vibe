@@ -645,7 +645,7 @@ void VulkanEngine::glass_draw_part(VkCommandBuffer cmd, const CastleMeshGpu* gp,
     pc.prev_mvp = vp;
     pc.color = glm::vec4(P.tint, 1.0f);
     pc.emissive = glm::vec4(0.0f);
-    pc.grass_params = glm::vec4(G.indoor, 0.0f, 0.0f, 0.0f);       // (glass.frag: the eye indoors)
+    pc.grass_params = glm::vec4(G.indoor, 0.0f, 0.0f, glass_shade(P.tint));       // (glass.frag: the eye indoors; tinted)
     vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
     if (P.damaged == 0) {
         vkCmdDrawIndexed(cmd, P.mesh.index_count, 1, 0, 0, 0);

@@ -1459,7 +1459,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             //  clear, no room mirrored - glass.frag "IN A CAR"; 2026-11-27. A car's roof is no shelter.)
             const bool car = !jeep_draw_.empty() && gp >= jeep_draw_.data() && gp < jeep_draw_.data() + jeep_draw_.size();
             const bool in_car = car && glm::all(glm::greaterThan(ge, gp->bmin - glm::vec3(1.0f))) && glm::all(glm::lessThan(ge, gp->bmax + glm::vec3(1.0f)));
-            pc.grass_params = glm::vec4(glass_ && !car ? glass_->indoor : 0.0f, in_car ? 1.0f : 0.0f, 0.0f, 0.0f);     // (glass.frag: the eye indoors / in this car)
+            pc.grass_params = glm::vec4(glass_ && !car ? glass_->indoor : 0.0f, in_car ? 1.0f : 0.0f, 0.0f, glass_shade(gp->tint));     // (glass.frag: the eye indoors / in this car / tinted)
             vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
             vkCmdBindVertexBuffers(cmd, 0, 1, &gp->mesh.vertex_buffer, &goff);
             vkCmdBindIndexBuffer(cmd, gp->mesh.index_buffer, 0, VK_INDEX_TYPE_UINT32);

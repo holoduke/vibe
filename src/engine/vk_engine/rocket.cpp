@@ -143,6 +143,7 @@ const Mat kMats[] = {
     { "g_plant_d",   -1, { 0.040f, 0.135f, 0.045f }, 1.0f, {}, false },
     { "g_bun",       -1, { 0.62f, 0.40f, 0.16f }, 1.0f, {}, false },
     { "g_glass",     -3, { 0.055f, 0.085f, 0.095f }, 1.0f, {}, false },
+    { "g_glass_t",   -3, { 0.012f, 0.020f, 0.024f }, 1.0f, {}, false },     // tinted (privacy) glass: the bus's (glass_shade)
     { "g_p_red",     -1, { 0.66f, 0.05f, 0.04f }, 1.0f, { 0.02f, 0.0f, 0.0f }, false },
     { "g_p_yellow",  -1, { 0.88f, 0.70f, 0.06f }, 1.0f, { 0.02f, 0.016f, 0.0f }, false },
     { "g_p_blue",    -1, { 0.05f, 0.18f, 0.58f }, 1.0f, { 0.0f, 0.004f, 0.016f }, false },
@@ -774,7 +775,9 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
             L.speed_prev = L.speed; L.speed = v.speed; L.pos = v.pos; L.fwd = fwd;
             L.spin = std::fmod(L.spin + v.speed * dt / 0.47f, 6.2831853f);
             L.doors = (v.style & npc::kCarBusDoors) != 0;
-            static const glm::vec3 kW[kBusWheels] = { { 1.09f, 0.47f, -3.8f }, { -1.09f, 0.47f, -3.8f }, { 1.09f, 0.47f, 3.8f }, { -1.09f, 0.47f, 3.8f } };
+            // (1.04 m out: the tyre's face 5 cm inside the skin - at 1.09 it stood flush, and past
+            //  the body where the nose rounds in, so it looked cut into the bodywork; 2026-11-30)
+            static const glm::vec3 kW[kBusWheels] = { { 1.04f, 0.47f, -3.8f }, { -1.04f, 0.47f, -3.8f }, { 1.04f, 0.47f, 3.8f }, { -1.04f, 0.47f, 3.8f } };
             for (int k = 0; k < kBusWheels; ++k) {
                 glm::mat4 W = M * glm::translate(glm::mat4(1.0f), kW[k]) * glm::rotate(glm::mat4(1.0f), -L.spin, glm::vec3(1.0f, 0.0f, 0.0f));
                 if (kW[k].x < 0.0f) W = W * glm::rotate(glm::mat4(1.0f), 3.14159265f, glm::vec3(0.0f, 1.0f, 0.0f));

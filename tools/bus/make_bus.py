@@ -47,6 +47,7 @@ G = {}
 WHITE, BLACK, GLASS, CHROME, STEEL, RED, YELLOW, SEAT, LIGHT, LAMP_R, FLOORM, PAVER, WOOD, BLUE = \
     'g_white', 'g_black', 'g_glass', 'g_chrome', 'g_steel', 'g_red', 'g_yellow', 'g_seat', 'g_light', 'g_neon_r', 'g_conc', 'g_paver', 'g_wood', 'g_p_blue'
 METAL, DARK, CYAN, LED_W, LCD, LIGHT_C, FABRIC, FLOOR2 = 'g_metal', 'g_roof', 'g_neon_b', 'g_neon_w', 'g_lcd', 'g_light_c', 'o_fabric', 'o_floor'
+TGLASS = 'g_glass_t'                       # the bus's tinted (privacy) glass - the shelter's stays clear (rocket.cpp, internal.h glass_shade)
 
 
 def planar_uv(p, n):
@@ -320,13 +321,13 @@ def side_mat(region, s, sx, z):
         if region == 'B' or (region == 'L' and s < -3.95): return LAMP_R
     if SILL < z < HEAD:
         if region == 'L' and (any(abs(s - p) < 0.05 for p in PIL) or 1.95 < s < 2.05 or 3.25 < s < 3.35): return BLACK
-        return GLASS
+        return TGLASS
     if HEAD < z < 2.63: return CYAN                                                                       # (the halo line)
     return WHITE
 
 
 def thick(m):
-    if m == GLASS: return (GLASS, GLASS, 0.0)
+    if m == TGLASS: return (TGLASS, TGLASS, 0.0)
     return (m, BLACK if m == BLACK else WHITE, SKIN)
 
 
@@ -339,7 +340,7 @@ def cap_mat(x, z, front):
     if z < 0.50: return DARK
     if 0.56 < z < 0.90 and abs(x) < 0.75: return BLACK
     if 0.96 < z < 1.02: return LED_W if front else LAMP_R
-    if SILL < z < HEAD: return GLASS
+    if SILL < z < HEAD: return TGLASS
     if HEAD < z < 2.63: return CYAN
     if 2.68 < z < 2.88 and abs(x) < 0.75: return LCD
     return WHITE
@@ -471,9 +472,9 @@ def bus():
         for x in (-0.84, 0.84): rbox(WHITE, (x - 0.03, yb, FL + 0.37), (x + 0.03, yf, FL + 0.62), 0.015, 2)   # arm rests
         # a console under the windscreen with a screen on its top, a lit edge
         cy0, cy1 = (4.02, 4.36) if sy > 0 else (-4.36, -4.02)
-        rbox(WHITE, (-1.0, cy0, FL), (1.0, cy1, FL + 0.52), 0.05, 3)
+        rbox(WHITE, (-0.84, cy0, FL), (0.84, cy1, FL + 0.52), 0.05, 3)        # (between the wheel wells: at 1.0 it stood in them, and the tyres in it)
         box(LCD, (-0.6, cy0 + 0.06, FL + 0.52), (0.6, cy1 - 0.10, FL + 0.524))
-        box(CYAN, (-0.95, cy0 - 0.004 if sy > 0 else cy1, FL + 0.46), (0.95, cy0 if sy > 0 else cy1 + 0.004, FL + 0.475))
+        box(CYAN, (-0.80, cy0 - 0.004 if sy > 0 else cy1, FL + 0.46), (0.80, cy0 if sy > 0 else cy1 + 0.004, FL + 0.475))
         # the big route screen high under the glass, facing the cabin
         ys = 3.98 if sy > 0 else -3.98
         rbox(BLACK, (-0.68, ys - 0.03, 2.22), (0.68, ys + 0.03, 2.58), 0.02, 2)
@@ -548,8 +549,8 @@ def door(open_):
             if s < lo + 0.05 or s > hi - 0.05 or z > 2.52: m = BLACK
             elif z < 0.50: m = DARK
             elif z < 0.66: m = WHITE
-            else: m = GLASS
-            return (m, GLASS if m == GLASS else WHITE, 0.0 if m == GLASS else 0.03)
+            else: m = TGLASS
+            return (m, TGLASS if m == TGLASS else WHITE, 0.0 if m == TGLASS else 0.03)
         off = Vector((0.045, -0.60, 0.0)) if leaf == 0 else Vector((0.09, -1.20, 0.0))
         emit_grid(SP, SN, cf, xf=(lambda p, off=off: p + off) if open_ else None)
         # a lit stripe on each leaf's meeting edge, a handle bar inside

@@ -136,6 +136,9 @@ void main() {
     // ---- through it ----
     vec4 behind = glass_through(vWorld, N, V, pc.prev_mvp, uv, gl_FragCoord.z, dist, vec3(0.0));
     vec3 col = behind.rgb * glass_absorb(ndv);
+    // Tinted (privacy) glass (grass_params.w, internal.h glass_shade; the bus's windows): lets a
+    // sixth of the light through, a cool grey - the inside reads dim, the reflections stay.
+    col *= mix(vec3(1.0), vec3(0.15, 0.17, 0.18), clamp(pc.grass_params.w, 0.0, 1.0));
 
     // ---- on it ----
     float fres = glass_fresnel(ndv);

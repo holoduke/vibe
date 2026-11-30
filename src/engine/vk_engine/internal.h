@@ -28,6 +28,11 @@ namespace vibe {
 // highway_furniture.cpp leaves the guard rail, lamps and reflector posts out there).
 inline constexpr glm::vec2 kBusStopHints[2] = { glm::vec2(1534.8f, -430.0f), glm::vec2(1680.0f, 760.0f) };
 
+// How tinted a pane of glass (a -3 material) is, from its colour: 0 clear (every window's
+// colour, green 0.075 .. 0.085), 1 privacy glass (green 0.02 and below; rocket.cpp g_glass_t).
+// glass.frag darkens what is seen through it by this (push constant grass_params.w).
+inline float glass_shade(glm::vec3 tint) { return glm::clamp((0.07f - tint.g) / 0.05f, 0.0f, 1.0f); }
+
 // ---- Validation layer toggle ----
 // Debug builds: always on. Release builds: OFF by default (validation
 // is far too slow for shipping), but force-enable when the env var
