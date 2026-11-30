@@ -62,6 +62,10 @@ void VulkanEngine::place_bridges() {
         float s0 = 0.0f, s1 = 0.0f;
         int line = 0;
         highway::span(b, line, s0, s1);
+        // A SLIP LANE or a COVER (highway.cpp Span::kind 2, 3): a sheet of asphalt on the ground - its surface, a
+        // skirt down either edge, its paint; no girder, parapet, pier or lamp.
+        const int   kind = highway::span_kind(b);
+        const bool  slab = kind >= 2;
         // A road's bridge is as wide as the road (highway.h add_line: `width`): the coast
         // road's has 5.5 m of asphalt each side of the crown and a walkway of 1.1 m; a lane's
         // has its 2 m, a kerb to keep a wheel on it, and no walkway, lamps or centre line.
@@ -83,12 +87,22 @@ void VulkanEngine::place_bridges() {
             st.push_back({ p, glm::vec3(d.x, 0.0f, d.y), glm::vec3(-d.y, 0.0f, d.x), s });
         }
         if (st.size() < 3) continue;
+        // (a slip lane: the side the road it runs beside is on - the line between the two is a broken one)
+        float inner = 0.0f;
+        if (kind == 2) {
+            const St& M = st[st.size() / 2];
+            float d1, h1, a1; int l1 = 0; float da = 1e9f, db = 1e9f;
+            if (highway::nearest(M.p.x + M.r.x * 3.0f, M.p.z + M.r.z * 3.0f, 30.0f, d1, h1, a1, l1)) da = std::abs(d1);
+            if (highway::nearest(M.p.x - M.r.x * 3.0f, M.p.z - M.r.z * 3.0f, 30.0f, d1, h1, a1, l1)) db = std::abs(d1);
+            inner = da < db ? 1.0f : -1.0f;
+        }
         const glm::vec3 up(0.0f, 1.0f, 0.0f);
         // -- the deck, station to station: each profile segment a strip --
         struct Seg { float o0, y0, o1, y1; int mat; glm::vec2 out; float tile; };       // (offset across, height from the crown)
         std::vector<Seg> prof;
         for (float sd : { -1.0f, 1.0f }) {
             prof.push_back({ 0.0f, 0.0f, sd * kPave, -cf, 0, { 0.0f, 1.0f }, 3.0f });                       // asphalt
+            if (slab) { prof.push_back({ sd * kPave, -cf, sd * kPave, -cf - 0.5f, 0, { sd, 0.0f }, 3.0f }); continue; }
             prof.push_back({ sd * kPave, -cf, sd * kPave, -cf + 0.15f, 1, { -sd, 0.0f }, 4.0f }); // kerb
             prof.push_back({ sd * kPave, -cf + 0.15f, sd * kHalf, -cf + 0.15f, 1, { 0.0f, 1.0f }, 4.0f });  // walkway
             prof.push_back({ sd * kHalf, -cf + 0.15f, sd * kHalf, -0.62f, 1, { sd, 0.0f }, 4.0f });                   // fascia
@@ -107,6 +121,7 @@ void VulkanEngine::place_bridges() {
             }
             // markings: the edge lines, and the centre line's dashes (4 m in every 12)
             for (float sd : { -1.0f, 1.0f }) {
+                if (sd == inner && (i % 3) != 0) continue;
                 const float o0 = sd * (lane ? kPave - 0.31f : 5.02f), o1 = sd * (lane ? kPave - 0.21f : 5.17f), y = -highway::cross_fall(5.1f) + 0.012f;
                 quad(paint, A.p + A.r * o0 + up * y, B.p + B.r * o0 + up * y, B.p + B.r * o1 + up * y, A.p + A.r * o1 + up * y, up, glm::vec2(0.0f), glm::vec2(1.0f));
             }
@@ -114,6 +129,7 @@ void VulkanEngine::place_bridges() {
                 quad(paint, A.p - A.r * 0.075f + up * 0.012f, B.p - B.r * 0.075f + up * 0.012f, B.p + B.r * 0.075f + up * 0.012f, A.p + A.r * 0.075f + up * 0.012f, up, glm::vec2(0.0f), glm::vec2(1.0f));
             // the railing: a post every 2 m, a hand rail and two below it
             for (float sd : { -1.0f, 1.0f }) {
+                if (slab) break;
                 const glm::vec3 a = A.p + A.r * (sd * (kHalf - 0.16f)) + up * (-cf + 0.15f), bb = B.p + B.r * (sd * (kHalf - 0.16f)) + up * (-cf + 0.15f);
                 obox(steel, a + up * 0.55f, A.r * 0.035f, up * 0.55f, A.t * 0.035f, 1.0f);
                 const glm::vec3 mid = 0.5f * (a + bb), half = 0.5f * (bb - a);
@@ -125,12 +141,13 @@ void VulkanEngine::place_bridges() {
         }
         // -- the ends of the girder, the abutments, the piers --
         for (const St* e : { &st[std::min<size_t>(3, st.size() - 1)], &st[st.size() - 1 - std::min<size_t>(3, st.size() - 1)] }) {
+            if (slab) break;
             const float gn = world_ground_height(e->p.x, e->p.z, rt_.water_level, 9);
             const float top = e->p.y - 0.62f, bot = std::min(gn, rt_.water_level) - 2.5f;
             obox(concrete, e->p + up * (0.5f * (top + bot) - e->p.y), e->r * (kHalf + 0.5f), up * (0.5f * (top - bot)), e->t * 0.9f, 4.0f);
         }
         const float len = st.back().s - st.front().s;
-        const int   n_piers = std::max(0, int(std::round(len / (lane ? 22.0f : 30.0f))) - 1);
+        const int   n_piers = slab ? 0 : std::max(0, int(std::round(len / (lane ? 22.0f : 30.0f))) - 1);
         for (int k = 1; k <= n_piers; ++k) {
             const St& P = st[std::min(st.size() - 1, size_t(std::round(float(k) * float(st.size() - 1) / float(n_piers + 1))))];
             const float gn = world_ground_height(P.p.x, P.p.z, rt_.water_level, 9);
@@ -157,7 +174,7 @@ void VulkanEngine::place_bridges() {
             lamp_lights_.push_back(foot + up * 7.6f - P.r * (sd * 1.9f));
         }
         // -- solid for a walker: the deck and the parapets, a metre at a time --
-        for (float s = s0; s <= s1; s += 1.0f) {
+        for (float s = s0; !slab && s <= s1; s += 1.0f) {
             glm::vec3 p; glm::vec2 d;
             if (!point_along(s, p, d)) continue;
             const glm::vec3 r(-d.y, 0.0f, d.x), t(d.x, 0.0f, d.y);

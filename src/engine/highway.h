@@ -91,6 +91,10 @@ bool interchange(float len[4]);
 //             at its height), else the road in the ground within its asphalt, else -1;
 //   deck_of   the deck of `line`'s flyover at (x, z): its surface height;
 //   road_under  a road in the ground other than `line` within `reach` (its own measure) of (x, z): no pier there.
+// A span's kind (highway.cpp Span): 0 a bridge over water, 1 a flyover, 2 a slip lane (a sheet of asphalt on a
+// road's shoulder), 3 a cover (the same over a ramp in the ground). slip_lane_at: one of 2 / 3 within `reach` metres.
+int  span_kind(int i);
+bool slip_lane_at(float x, float z, float reach);
 int  on_line(float x, float z, float y);
 bool deck_of(int line, float x, float z, float& h);
 bool road_under(int line, float x, float z, float reach);

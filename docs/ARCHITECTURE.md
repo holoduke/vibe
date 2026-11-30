@@ -2175,3 +2175,20 @@ Techniques only - no code or data was taken. "Same" = the same rule; "different"
 - **The airfield's rooms** use them through `kAfMats` (`airfield.cpp`): walls, ceilings, desks, sofas, lockers, consoles. `interior_details()` in `tools/airfield/make_airfield.py` adds door frames with open leaves and exit signs, radiators under the window bands, plants, benches, drinks machines, notice boards, fire extinguishers, bins, a clock, ceiling grilles.
 - **The ground under the buildings' floors lies 40 cm down** like the ground under the paving (`airfield.h kPaved` rows 8..10 = `world_map.glsl wm_af_p` - keep in step): a floor is 20 cm over the terrace and the ground's close relief (stones to 17 cm) and its plants came up through it.
 - (2026-11-29, later) **Tools in the hands** (`npc_world.cpp carry::kBroom / kRake / kWand`, `Shown::tool`): a broom, a rake - a shaft through both posed hands down to the ground - and a marshaller's two wands along the forearms; chosen by the clip that plays (`wk_sweep_b`, `wk_rake`, `st_signals` on style 11), placed from `animator->model()` after the pose, drawn after the carried things. Spot kinds `sweep` / `rake` / `marshal` / `drill` (styles 9 / 10 / 11 / 8; `npc.cpp spot_manner`, the ground crew's plan; `make_airfield.py nav()`). **The hangar** (`hangar_tech()`): a glossy sealed floor (`a_hfloor`, the car paint's gloss), scanning gantries, floor lights, consoles, avionics racks, a robot arm, a light table, power carts, drones, cable trays. **The service station's ceiling** (`make_gasstation.py services()`): a dark deck (`g_ceiling` on the plaster texture) with ducts, sprinkler lines, a cable tray and conduits under it; its walls and seats and the pavilion's walls use the room textures (48, 50).
+
+## The south highway and its interchange (2026-11-30)
+
+`src/engine/highway.cpp`: `build_south_highway` (line 2: from the course 730 m after the pad, south past the
+tower's plot and 1.5 km on; its plan is a least-cost search over the land; a side road to the car park's gate)
+and `build_interchange` (a three-leg directional interchange: four one-lane ramps, two of them flyovers).
+Rules that came out of it:
+- A span has a **kind** (`Span::kind`, `highway::span_kind`): 0 bridge over water, 1 flyover, 2 slip lane,
+  3 cover. Kinds 1 and 2 are **not roads in the ground** (`Line::fly`): `nearest` and the baked field do not see
+  them, so the road beneath keeps its shelf and paint. What drives on one asks by name (`on_line`, `deck_of`).
+- **Two roads side by side cannot live in the field** (one road per 4 m texel: stair-stepped edges, tangled
+  paint). A ramp beside a road is a slip lane: a sheet of asphalt (`vk_engine/bridges.cpp`, `slab`) on that
+  road's own level shoulder (3.6 .. 8 m from its centre line).
+- Where a ramp in the ground runs near a road its **points run against that road's** (same sign of the field's
+  distance on both sides of the seam).
+- A flyover is a deck only where the land lies under it; where a hillside is higher it is a road in the ground.
+Switches: `VIBE_NO_SOUTH_HIGHWAY`, `VIBE_NO_INTERCHANGE`.

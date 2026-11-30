@@ -158,6 +158,7 @@ void make(const Ground& ground, const std::function<bool(float, float)>& no_wall
                 float d, h, al; int ln = 0;
                 if (!highway::nearest(c.x, c.y, 4.0f, d, h, al, ln) || ln != li) continue;       // (where this road meets a wider one)
                 float dk; if (highway::deck(c.x, c.y, dk) || highway::deck(b.x, b.y, dk)) continue;   // (on a bridge)
+                if (highway::slip_lane_at(b.x, b.y, 5.0f)) continue;                             // (a slip lane leaves or joins here)
                 if (highway::distance(b.x, b.y) < highway::kVerge + 0.4f) continue;             // (on a road: another, or this one again round a hairpin)
                 if (no_wall && (no_wall(b.x, b.y) || no_wall(c.x, c.y))) continue;
                 s.want[sd] = 1;
