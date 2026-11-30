@@ -214,6 +214,18 @@ void make_stations(glm::vec3 base) {
         if (bd > 40.0f * 40.0f) continue;
         for (size_t i = (k > 6 ? k - 6 : 0); i <= k + 6 && i < g_st.size(); ++i) g_mouth[i] |= 3;
     }
+    // A ramp leaves or joins (highway.h ramp_at - the interchange's slip lanes): no rail, lamp or post on that side,
+    // two stations to spare either way. (The rail ran between the through lane and the exit.)
+    {
+        std::vector<uint8_t> rm(g_st.size(), 0);
+        for (size_t i = 0; i < g_st.size(); ++i) {
+            float rh = 0.0f;
+            const glm::vec3 a = g_st[i].p + g_st[i].sea * 7.0f, b = g_st[i].p - g_st[i].sea * 7.0f;
+            if (highway::ramp_at(a.x, a.z, 2.5f, rh) && std::abs(rh - g_st[i].p.y) < 1.5f) rm[i] |= 2;
+            if (highway::ramp_at(b.x, b.z, 2.5f, rh) && std::abs(rh - g_st[i].p.y) < 1.5f) rm[i] |= 1;
+        }
+        for (size_t i = 0; i < g_st.size(); ++i) for (size_t j = (i > 2 ? i - 2 : 0); j <= i + 2 && j < g_st.size(); ++j) g_mouth[j] |= rm[i];
+    }
     // The lamps: the station nearest the launch site, and 500 stations (2 km) either way along
     // the road (the course is a ring: counted round it).
     g_lamp.assign(g_st.size(), 0);

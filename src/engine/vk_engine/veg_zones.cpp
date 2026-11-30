@@ -31,6 +31,7 @@
 #include <fstream>
 
 namespace vibe {
+extern size_t g_hw_bridge_col_begin, g_hw_bridge_col_end;      // (bridges.cpp)
 
 namespace {
 const char* const kPaintFile = "assets/level1_paint.bin";
@@ -256,6 +257,10 @@ void VulkanEngine::finish_veg_replant(VegJobResult&& r) {
         for (const auto& a : cols) vb.push_back({ (a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f });
         // (the stone bridge's columns live in the same compounds: world.cpp)
         for (size_t i = bridge_col_begin_; i < bridge_col_end_ && i < world_.aabbs.size(); ++i) {
+            const auto& a = world_.aabbs[i];
+            vb.push_back({ (a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f });
+        }
+        for (size_t i = g_hw_bridge_col_begin; i < g_hw_bridge_col_end && i < world_.aabbs.size(); ++i) {      // (and the highway bridges': bridges.cpp)
             const auto& a = world_.aabbs[i];
             vb.push_back({ (a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f });
         }

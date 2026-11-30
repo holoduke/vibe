@@ -17,9 +17,18 @@
 
 namespace vibe {
 
+// The highway bridges' colliders in world_.aabbs (a metre of deck and parapet each: thousands with the
+// interchange's flyovers). They go into the merged compounds with the tree trunks and the stone bridge's
+// (world.cpp, veg_zones.cpp): one physics body each, they overran Jolt's 2048 bodies - the terrain's
+// heightfield, made after them, failed, and nothing could be shot or stood on (2026-11-30).
+size_t g_hw_bridge_col_begin = 0, g_hw_bridge_col_end = 0;
+
 void VulkanEngine::place_bridges() {
+    g_hw_bridge_col_begin = g_hw_bridge_col_end = world_.aabbs.size();
+    struct ColEnd { decltype(world_.aabbs)* v; ~ColEnd() { g_hw_bridge_col_end = v->size(); } };
     const int nb = highway::span_count();
     if (nb <= 0) return;
+    const ColEnd col_end{ &world_.aabbs };
     auto start = [](int tex, glm::vec3 tint, glm::vec4 emissive = glm::vec4(0.0f)) {
         game::LevelMesh m;
         m.tex_albedo = m.tex_normal = tex;

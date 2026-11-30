@@ -28,6 +28,7 @@
 #include <vector>
 
 namespace vibe {
+extern size_t g_hw_bridge_col_begin, g_hw_bridge_col_end;      // (bridges.cpp)
 
 void VulkanEngine::init_world() {
     // VIBE_LOG_INIT=1: how long each top-level block of this function took ("[world-step] line ...", over 30 ms).
@@ -949,6 +950,7 @@ void VulkanEngine::init_world() {
     // into the merged compounds below, with the tree trunks.)
     for (size_t i = world_.brushes.size(); i < veg_begin; ++i) {
         if (i >= bridge_col_begin_ && i < bridge_col_end_) continue;
+        if (i >= g_hw_bridge_col_begin && i < g_hw_bridge_col_end) continue;      // (the highway bridges': bridges.cpp)
         const auto& a = world_.aabbs[i];
         sboxes.push_back({(a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f});
     } WTM();
@@ -958,6 +960,10 @@ void VulkanEngine::init_world() {
         std::vector<PhysicsWorld::StaticBox> vb;
         vb.reserve(world_.aabbs.size() - veg_begin + (bridge_col_end_ - bridge_col_begin_));
         for (size_t i = bridge_col_begin_; i < bridge_col_end_ && i < world_.aabbs.size(); ++i) {
+            const auto& a = world_.aabbs[i];
+            vb.push_back({(a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f});
+        }
+        for (size_t i = g_hw_bridge_col_begin; i < g_hw_bridge_col_end && i < veg_begin; ++i) {
             const auto& a = world_.aabbs[i];
             vb.push_back({(a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f});
         }
