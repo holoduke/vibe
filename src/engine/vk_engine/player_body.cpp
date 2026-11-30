@@ -928,11 +928,12 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     L.height = r.range(0.965f, 1.035f);
     L.width = L.height * r.range(0.97f, 1.05f);
     // ---- the build (2026-11-30; make_people.py BUILDS): the men's by a hash of their own (the
-    //  draws above stay what they were); under arms mostly the soldier's own
+    //  draws above stay what they were). Mostly the average man (6): the soldier's own body is a
+    //  bodybuilder's (muscle 0.78) - a third of those under arms, a few of the rest.
     const uint32_t hb = ((person * 0x9E3779B1u) ^ 0x7f4a7c15u) >> 7;
     if (!L.female) {
         const uint32_t b = hb % 100u;
-        L.build = military ? (b < 12u ? 1 : b < 20u ? 2 : 0) : (b < 22u ? 1 : b < 48u ? 2 : 0);
+        L.build = military ? (b < 12u ? 1 : b < 20u ? 2 : b < 67u ? 6 : 0) : (b < 22u ? 1 : b < 48u ? 2 : b < 94u ? 6 : 0);
         if (L.build == 2) L.width = L.height * r.range(0.99f, 1.04f);         // (the build is broad already)
     }
     if (L.female) {

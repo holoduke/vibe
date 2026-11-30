@@ -37,7 +37,7 @@ PersonLook people_look(uint32_t person, uint8_t dress);
 constexpr int kPeopleOutfits = 9;
 enum : int { kOutfitKit = 0, kOutfitFatigues, kOutfitTee, kOutfitCivil, kOutfitWork, kOutfitJacket, kOutfitBlouse, kOutfitJeans, kOutfitShorts };
 // builds (make_people.py BUILDS): 0 the soldier, 1 slim, 2 heavy; 3 a woman, 4 slender, 5 curvy
-constexpr int kPeopleBuilds = 6;
+constexpr int kPeopleBuilds = 7;          // 0 the soldier's, 1 slim, 2 heavy, 3..5 women, 6 an average man
 constexpr int kBuildWoman = 3;
 constexpr int kPeopleHeads = 13;        // (8 .. 12: the women's - make_people.py FACES)
 constexpr int kPeopleFirstWoman = 8;

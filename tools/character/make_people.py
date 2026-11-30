@@ -828,6 +828,9 @@ BUILDS = [
     (3, True,  dict(gender=0.0, age=0.48, muscle=0.50, weight=0.46, proportions=0.90, cupsize=0.62, firmness=0.70)),   # a woman (the women's neck)
     (4, True,  dict(gender=0.0, age=0.45, muscle=0.48, weight=0.34, proportions=1.00, cupsize=0.52, firmness=0.78)),   # slender
     (5, True,  dict(gender=0.0, age=0.52, muscle=0.45, weight=0.64, proportions=0.85, cupsize=0.80, firmness=0.62)),   # curvy
+    # an average man (2026-11-30, the owner: "some people have shoulders wider than the terminator" -
+    # the soldier's own body, muscle 0.78, was half the civilians and most of the soldiers)
+    (6, False, dict(gender=1.0, age=0.50, muscle=0.50, weight=0.50, proportions=0.62)),
 ]
 BUILD_LODS = ((0, lambda k: 0.45 if k == "boots" else 0.55 if k == "vest" else 1.0), (1, lambda k: 0.30), (2, lambda k: 0.09))
 SEEN_SKIRT = HAND_BONES | NECK_B | {i for i, n in enumerate(OUT_NAME) if n.endswith("Leg") and not n.endswith("UpLeg")}
