@@ -892,9 +892,19 @@ struct World::Impl {
         a.yaw = wrap_pi(a.yaw + std::clamp(wrap_pi(yaw_of(d / dl) - a.yaw), -3.5f * dt, 3.5f * dt));
         a.walk_v += std::clamp(std::min(v, 0.4f + dl * 1.5f) - a.walk_v, -3.0f * dt, 2.2f * dt);
         p += glm::vec2(std::sin(a.yaw), -std::cos(a.yaw)) * (a.walk_v * dt);
-        a.pos = glm::vec3(p.x, ground_h ? ground_h(p.x, p.y) : to.y, p.y);
+        a.pos = glm::vec3(p.x, stop_floor(p, ground_h ? ground_h(p.x, p.y) : to.y), p.y);
         a.speed = a.walk_v; a.pose = Pose::Walk; a.style = 0;
         return false;
+    }
+    // On a bus stop's paved strip (make_bus.py stop(): 9 m along the kerb, 3.4 m deep, its top
+    // 0.14 m above the ground at the kerb's middle) the feet are on the strip, not the ground under it.
+    float stop_floor(glm::vec2 p, float h) const {
+        for (const BusStop& st : bus_stops) {
+            const glm::vec2 q = p - glm::vec2(st.kerb.x, st.kerb.z);
+            const float along = glm::dot(q, st.fwd), back = glm::dot(q, glm::vec2(-st.fwd.y, st.fwd.x));
+            if (std::abs(along) < 4.5f && back > -0.1f && back < 3.4f) h = std::max(h, st.kerb.y + 0.14f);
+        }
+        return h;
     }
     // a step or two inside the standing bus: straight to `to` (its height too - the step up)
     bool walk_in_bus(Agent& a, glm::vec3 to, float dt) {
@@ -913,8 +923,13 @@ struct World::Impl {
         const float ang = hrng.range(0.0f, 2.0f * kPi), rr = hrng.range(1.0f, 7.0f);
         a.cm_work = ns.dest + glm::vec3(std::cos(ang) * rr, 0.0f, std::sin(ang) * rr);
         a.cm_stop = st;
-        a.cm_spot = ns.kerb + glm::vec3(ns.fwd.x, 0.0f, ns.fwd.y) * hrng.range(-3.6f, 3.6f) + glm::vec3(-ns.fwd.y, 0.0f, ns.fwd.x) * hrng.range(0.5f, 2.4f);
-        if (ground_h) a.cm_spot.y = ground_h(a.cm_spot.x, a.cm_spot.z);
+        // Where he waits: on the stop's paved strip (tools/bus/make_bus.py stop(): its top 0.14 m
+        // above the ground at the kerb's middle - he stood sunk in it at the ground's height), in
+        // front of the shelter or under its roof clear of the bench, the glass ends at 2 m either
+        // side, the bin and the sign post (both 2.9 .. 3.2 m along).
+        const float back = hrng.range(0.5f, 2.1f), along = hrng.range(-1.0f, 1.0f) * (back > 1.35f ? 1.75f : 2.6f);
+        a.cm_spot = ns.kerb + glm::vec3(ns.fwd.x, 0.0f, ns.fwd.y) * along + glm::vec3(-ns.fwd.y, 0.0f, ns.fwd.x) * back;
+        a.cm_spot.y = stop_floor(glm::vec2(a.cm_spot.x, a.cm_spot.z), ground_h ? ground_h(a.cm_spot.x, a.cm_spot.z) : ns.kerb.y);
     }
     void step_commuter(Agent& a, float dt) {
         if (bus_stops.size() < 4) { a.hidden = true; return; }
