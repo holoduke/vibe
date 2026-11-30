@@ -1092,10 +1092,10 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     // An instance beyond kFarMaskD from the eye whose box diagonal is under kFarMaskDiag loses
     // the GI / reflection bits (0x04 | 0x08 | 0x10) and keeps its shadow bits: Vibe's far sun
     // shadows are rays, so it still casts; only bounce light and reflections stop seeing it.
-    // DEFAULT OFF (2026-11-30): measured at the service station (~2100 of ~6000 instances
-    // masked) the lighting pass did not change beyond run-to-run noise (0.35 vs 0.32 ms).
-    // VIBE_RT_FAR_MASK=1 switches it on, VIBE_NO_RT_FAR_MASK=1 keeps it off whatever else says.
-    static const bool kFarMaskOn = std::getenv("VIBE_RT_FAR_MASK") != nullptr && std::getenv("VIBE_NO_RT_FAR_MASK") == nullptr;
+    // ON (2026-11-30, the owner: "make sure it's all active"; measured at the service station,
+    // ~2100 of ~6000 instances masked, the lighting pass was within run-to-run noise - fewer
+    // instances for the bounce and reflection rays to walk). VIBE_NO_RT_FAR_MASK=1: off.
+    static const bool kFarMaskOn = std::getenv("VIBE_NO_RT_FAR_MASK") == nullptr;
     constexpr float kFarMaskD = 150.0f, kFarMaskDiag = 2.0f;
     constexpr uint32_t kRtMaskGiRefl = 0x04u | 0x08u | 0x10u;
     const glm::vec3 mask_eye = player_.eye_position();

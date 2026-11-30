@@ -109,6 +109,11 @@ void VulkanEngine::init_world() {
         highway::build(rt_.water_level); WTM();           // (engine/highway.h: the coast road; the ground's height includes its shelf from here on)
         { const glm::vec4 tb = highway::tightest_bend(); log::infof("highway: tightest bend: radius %.0f m at (%.1f, %.1f, %.1f)", double(tb.w), double(tb.x), double(tb.y), double(tb.z)); }
         log::infof("highway: the course is %.0f m round", double(highway::course_length()));
+        {
+            float sl = 0.0f, slo = 0.0f, shi = 0.0f, sst = 0.0f; int sli = 0;
+            if (highway::south_highway(sl, slo, shi, sst, sli))
+                log::infof("highway: the south highway (line %d): %.0f m, heights %.1f .. %.1f m, steepest %.1f %%", sli, double(sl), double(slo), double(shi), double(sst) * 100.0);
+        }
         if (const highway::Junction& jn = highway::junction(); jn.on)
             log::infof("highway: junction at (%.1f, %.1f, %.1f), the lane leaves (%.3f, %.3f); its heights 0..56 m: %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f", double(jn.j.x), double(jn.hs[0]), double(jn.j.y), double(jn.w.x), double(jn.w.y),
                        double(jn.hs[0]), double(jn.hs[1]), double(jn.hs[2]), double(jn.hs[3]), double(jn.hs[4]), double(jn.hs[5]), double(jn.hs[6]), double(jn.hs[7]));

@@ -80,6 +80,8 @@ float distance(float x, float z);
 float ground(float h, float x, float z);
 // How far the surface lies under the centre line's height, `ad` metres from it (the crown).
 float cross_fall(float ad);
+// The south highway (highway.cpp build_south_highway: from the course past the tower): false when there is none.
+bool south_highway(float& length, float& lowest, float& highest, float& steepest, int& line);
 // The length of the first line (the course), metres.
 float course_length();
 // Bridges: the stretches of the course over ground that is under water. No shelf is made
