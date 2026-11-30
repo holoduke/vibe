@@ -3513,7 +3513,8 @@ void VulkanEngine::cars_collide(float dt) {
     if (static const char* ts = std::getenv("VIBE_TEST_CAR_SLAM"); ts && sim) {
         int at = 0, way = 0; float sp = 12.0f;
         std::sscanf(ts, "%d,%f,%d", &at, &sp, &way);
-        if (int(frame_number_) == at && jeep_all_.size() > 1) {
+        if (static bool stood = false; !stood && int(frame_number_) >= at && jeep_all_.size() > 1) {       // (the first step from that frame on: not every frame has a step)
+            stood = true;
             JeepState* t = jeep_all_[jeep_all_[0] == jeep_ ? 1 : 0];
             const glm::vec3 r = glm::normalize(glm::vec3(me.st.body[0].x, 0.0f, me.st.body[0].z));
             const glm::vec3 f = glm::normalize(-glm::vec3(me.st.body[2].x, 0.0f, me.st.body[2].z));
@@ -3543,7 +3544,8 @@ void VulkanEngine::cars_collide(float dt) {
     if (static const char* tc = std::getenv("VIBE_TEST_CAR_CRASH"); tc && sim) {
         int at = 0; float ahead = 45.0f;
         std::sscanf(tc, "%d,%f", &at, &ahead);
-        if (int(frame_number_) == at && jeep_all_.size() > 1) {
+        if (static bool stood = false; !stood && int(frame_number_) >= at && jeep_all_.size() > 1) {       // (the first step from that frame on: not every frame has a step)
+            stood = true;
             JeepState* t = jeep_all_[jeep_all_[0] == jeep_ ? 1 : 0];
             const glm::vec3 f = -glm::vec3(me.st.body[2]);
             glm::vec3 p = glm::vec3(me.st.body[3]) + glm::normalize(glm::vec3(f.x, 0.0f, f.z)) * ahead;
