@@ -717,6 +717,7 @@ void VulkanEngine::place_houses() {
 // aircraft's: one set a bus, one a stop, placed every frame from the NPC world's views.
 void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
     constexpr int kBusWheels = 4;          // (BusLive has room for six: the first bus had twin rear wheels)
+    constexpr float kBusAxle = 3.8f, kBusTrack = 1.04f;      // (tools/bus/make_bus.py AXLE; the wheels' middles from the centre line)
     if (!bus_tried_) {
         bus_tried_ = true;
         auto load = [&](const char* file, std::vector<CastleMeshGpu>& out) {
@@ -761,7 +762,22 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
             bus_live_.push_back(std::move(L));
         }
         const glm::vec3 fwd(std::sin(v.yaw), 0.0f, -std::cos(v.yaw)), right(std::cos(v.yaw), 0.0f, std::sin(v.yaw));
-        const glm::mat4 M(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(v.pos, 1.0f));
+        glm::mat4 M(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(v.pos, 1.0f));
+        // ON ITS FOUR WHEELS (2026-11-30, the owner: "when the bus is going down hill its front or
+        // back is inside the concrete and the other side above"): it was set level at the height of
+        // the lane's centre line. Within reach of the eye it lies on the plane through the ground
+        // under its four wheels (car_ground, what the cars stand on): height, pitch and roll.
+        if (glm::distance(v.pos, eye) < 400.0f) {
+            float h[4];         // front right, front left, rear right, rear left (the front is the model's -z)
+            for (int k = 0; k < 4; ++k) {
+                const glm::vec3 p = v.pos + right * (k % 2 ? -kBusTrack : kBusTrack) + fwd * (k < 2 ? kBusAxle : -kBusAxle);
+                h[k] = car_ground(p.x, p.z);
+            }
+            const float pitch = std::atan2(0.5f * (h[0] + h[1]) - 0.5f * (h[2] + h[3]), 2.0f * kBusAxle);
+            const float roll = std::atan2(0.5f * (h[0] + h[2]) - 0.5f * (h[1] + h[3]), 2.0f * kBusTrack);
+            M[3].y = 0.25f * (h[0] + h[1] + h[2] + h[3]);
+            M = M * glm::rotate(glm::mat4(1.0f), pitch, glm::vec3(1.0f, 0.0f, 0.0f)) * glm::rotate(glm::mat4(1.0f), roll, glm::vec3(0.0f, 0.0f, 1.0f));
+        }
         const bool was = bus_shown_[n] != 0;
         bus_shown_[n] = !v.hidden && glm::distance(v.pos, eye) < 1200.0f;
         for (CastleMeshGpu& g : bus_inst_[n]) {
@@ -777,7 +793,7 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
             L.doors = (v.style & npc::kCarBusDoors) != 0;
             // (1.04 m out: the tyre's face 5 cm inside the skin - at 1.09 it stood flush, and past
             //  the body where the nose rounds in, so it looked cut into the bodywork; 2026-11-30)
-            static const glm::vec3 kW[kBusWheels] = { { 1.04f, 0.47f, -3.8f }, { -1.04f, 0.47f, -3.8f }, { 1.04f, 0.47f, 3.8f }, { -1.04f, 0.47f, 3.8f } };
+            static const glm::vec3 kW[kBusWheels] = { { kBusTrack, 0.47f, -kBusAxle }, { -kBusTrack, 0.47f, -kBusAxle }, { kBusTrack, 0.47f, kBusAxle }, { -kBusTrack, 0.47f, kBusAxle } };
             for (int k = 0; k < kBusWheels; ++k) {
                 glm::mat4 W = M * glm::translate(glm::mat4(1.0f), kW[k]) * glm::rotate(glm::mat4(1.0f), -L.spin, glm::vec3(1.0f, 0.0f, 0.0f));
                 if (kW[k].x < 0.0f) W = W * glm::rotate(glm::mat4(1.0f), 3.14159265f, glm::vec3(0.0f, 1.0f, 0.0f));
