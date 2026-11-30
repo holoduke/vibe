@@ -55,12 +55,7 @@ VkShaderModule load_shader_module(VkDevice device, const std::string& path_in) {
     std::string path = path_in;
     {
         const size_t slash = path_in.find_last_of("/\\");
-        // (the reversed-depth variant is built beside the standard one, in build_rz: its shaders are not the same)
-#ifdef VIBE_REVZ
-        const std::string local_dir = "build_rz/shaders/";
-#else
         const std::string local_dir = "build/shaders/";
-#endif
         const std::string local = local_dir + (slash == std::string::npos ? path_in : path_in.substr(slash + 1));
         if (std::ifstream t(local, std::ios::binary); t.good()) path = local;
         // VIBE_SHADER_OVERRIDE_DIR=<dir>: a shader of the same name in that folder is taken

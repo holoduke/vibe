@@ -624,9 +624,12 @@ target_compile_definitions(vibe_engine PRIVATE
 # --- Reversed depth (shaders/depth_conv.glsl; docs/ARCHITECTURE.md "Reversed depth") ---
 # The scene's depth buffer with near = 1 and far = 0. One switch for the C++ (VIBE_REVZ: the projection,
 # the depth tests, the clears, what the upscalers are told) and for every shader (-DVIBE_REVZ=1).
-option(VIBE_REVERSED_DEPTH "The scene's depth buffer runs from 1 (near) to 0 (far)" OFF)
+# ON since 2026-11-30 (checked by picture against the standard build: forest, station, roadside day and night,
+# river, snow, glass, the aircraft; DLSS RR, FSR 2 and 3, no upscaler). -DVIBE_STANDARD_DEPTH=ON builds the old
+# way round (a new option name: an existing build folder's cache then takes the new default).
+option(VIBE_STANDARD_DEPTH "The scene's depth buffer the old way round: 0 (near) to 1 (far)" OFF)
 set(VIBE_REVZ_DEF)
-if(VIBE_REVERSED_DEPTH)
+if(NOT VIBE_STANDARD_DEPTH)
     add_compile_definitions(VIBE_REVZ=1)
     set(VIBE_REVZ_DEF -DVIBE_REVZ=1)
 endif()
