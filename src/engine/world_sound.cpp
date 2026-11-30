@@ -140,14 +140,33 @@ void WorldSound::set_listener(glm::vec3 pos, glm::vec3 forward) {
 // ---------------------------------------------------------------------------------------
 // Engines.
 int WorldSound::engine_set_load(std::string_view list_file) {
-    const int set = audio_.engine_set_load(list_file);
-    if (set < 0) return set;
     std::string p(list_file);
     const size_t a = p.find_last_of("/\\") + 1, b = p.find_last_of('.');
+    const std::string kind = p.substr(a, b > a ? b - a : std::string::npos);
+    for (size_t i = 0; i < set_names_.size(); ++i) if (set_names_[i] == kind) return int(i);
+    const int set = audio_.engine_set_load(list_file);
+    if (set < 0) return set;
     if (set_names_.size() <= size_t(set)) set_names_.resize(size_t(set) + 1);
-    set_names_[size_t(set)] = p.substr(a, b > a ? b - a : std::string::npos);
+    set_names_[size_t(set)] = kind;
     return set;
 }
+
+// The live engine of a kind: made (its script compiled on its own thread) when first asked for.
+WorldSound::Live* WorldSound::live_for(int set, bool make) {
+    if (set < 0 || no_live_ || !LiveEngine::available()) return nullptr;
+    if (live_.size() <= size_t(set)) live_.resize(size_t(set) + 1);
+    if (!live_[size_t(set)]) live_[size_t(set)] = std::make_unique<Live>();
+    Live* L = live_[size_t(set)].get();
+    if (make && !L->tried) {
+        L->tried = true;
+        const std::string script = "assets/engine_sim/" + (size_t(set) < set_names_.size() ? set_names_[size_t(set)] : std::string()) + ".mr";
+        L->eng = LiveEngine::create(script);
+        if (!L->eng) log::warnf("[world-sound] no engine script %s: the loops play", script.c_str());
+    }
+    return L->eng ? L : nullptr;
+}
+
+void WorldSound::engine_prewarm(int set) { live_for(set, true); }
 
 uint32_t WorldSound::engine_start(int set, sound_space::Shape shape, std::string name) {
     const uint32_t h = audio_.engine_start(set, shape);
@@ -166,20 +185,18 @@ AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::ve
     e.s.rpm = rpm; e.s.load = load; e.s.ridden = ridden_hz > 0.0f;
 
     // The live engine of this kind, if this sound asks for it and nobody else has it.
-    Live* L = nullptr;
-    if (e.set >= 0 && LiveEngine::available() && !no_live_ && (live || e.stream)) {
-        if (live_.size() <= size_t(e.set)) live_.resize(size_t(e.set) + 1);
-        if (!live_[size_t(e.set)]) live_[size_t(e.set)] = std::make_unique<Live>();
-        L = live_[size_t(e.set)].get();
-        if (live && !L->tried) {
-            L->tried = true;
-            const std::string script = "assets/engine_sim/" + (size_t(e.set) < set_names_.size() ? set_names_[size_t(e.set)] : std::string()) + ".mr";
-            L->eng = LiveEngine::create(script);
-            if (!L->eng) log::warnf("[world-sound] no engine script %s: the loops play", script.c_str());
+    Live* L = (live || e.stream) ? live_for(e.set, live) : nullptr;
+    if (L && L->user && L->user != id) {
+        if (!live) L = nullptr;
+        else {      // (the player changed to another car of the kind: the engine is this one's now)
+            if (Entry* o = entry(L->user); o && o->stream) { audio_.stream_stop(o->stream); o->stream = 0; o->live_mix = 0.0f; }
+            L->user = 0;
         }
-        if (!L->eng || (L->user && L->user != id)) L = nullptr;
     }
     bool on = false;
+    // (the player's own vehicle is never its loops: while its engine is still being made -
+    // only if it was not warmed, about a second - it is silent, then it starts)
+    const bool own_wait = live && L && !L->eng->failed() && !L->eng->ready();
     if (L) {
         if (L->eng->failed()) {
             if (!L->told) { L->told = true; log::warnf("[world-sound] live engine %s: %s - the loops play", e.s.name.c_str(), L->eng->info().c_str()); }
@@ -193,13 +210,14 @@ AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::ve
             }
         }
     }
+    if (on && live && e.s.age_s < 0.5f) e.live_mix = 1.0f;       // (a voice that begins live begins live: nothing of the loops)
     e.live_mix += ((on ? 1.0f : 0.0f) - e.live_mix) * (std::min)(1.0f, dt_ / kLiveFadeS);
     if (!on && e.live_mix < 0.01f) e.live_mix = 0.0f;
     e.s.live = e.live_mix > 0.5f;
 
     // (equal power through the change-over)
     const float g_loops = std::cos(e.live_mix * 1.5707963f), g_live = std::sin(e.live_mix * 1.5707963f);
-    AudioEngine::Heard h = audio_.engine_update(e.h, pos, vel, rpm, load, level * g_loops, ridden_hz, simple);
+    AudioEngine::Heard h = audio_.engine_update(e.h, pos, vel, rpm, load, own_wait ? 0.0f : level * g_loops, ridden_hz, simple);
     if (e.stream) {
         const AudioEngine::Heard hl = audio_.stream_update(e.stream, pos, vel, level * g_live * kLiveGain, ridden_hz);
         if (e.live_mix <= 0.0f && hl.gain < sound_space::kFloor) {       // back on its loops, and silent: the engine rests

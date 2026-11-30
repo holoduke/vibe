@@ -79,7 +79,11 @@ public:
     // ENGINES (audio.h "ENGINES"). live: simulate it instead of playing its loops (the car the
     // player drives) - where the simulator is not built in, or until its script has compiled,
     // the loops play.
-    int      engine_set_load(std::string_view list_file);
+    int      engine_set_load(std::string_view list_file);        // (a kind of engine is loaded once, however many cars have it)
+    // The player's own vehicle is ALWAYS live. So that its engine runs the moment the player
+    // takes the wheel, the game warms the engines of the cars near the player: the script is
+    // compiled and the engine turned over on its thread, which then rests until it is heard.
+    void     engine_prewarm(int set);
     uint32_t engine_start(int set, sound_space::Shape shape = {}, std::string name = {});
     AudioEngine::Heard engine_update(uint32_t id, glm::vec3 pos, glm::vec3 vel, float rpm, float load, float level,
                                      float ridden_hz = 0.0f, bool simple = false, bool live = false);
@@ -112,6 +116,7 @@ private:
     Entry*   entry(uint32_t id);
     const Entry* entry(uint32_t id) const;
     Entry&   add(Kind kind, std::string name);
+    Live*    live_for(int set, bool make);
     void     place(Entry& e, glm::vec3 pos, glm::vec3 vel, float level);
     void     heard(Entry& e, const AudioEngine::Heard& h);
     void     drop(uint32_t id);

@@ -2241,6 +2241,15 @@ void VulkanEngine::car_audio_tick(float dt) {
         for (NpcCar& nc : npc_cars_)
             if (nc.agent >= 0 && nc.car->posed && nc.car->snd_running) cand.push_back({ nc.car, glm::distance(glm::vec3(nc.car->st.body[3]), eye), true, 0.0f, &nc });
     }
+    // THE PLAYER'S OWN VEHICLE IS ALWAYS SIMULATED LIVE (engine/live_engine.h), never its loops.
+    // So that its engine already runs when the player takes the wheel, the engines of the cars
+    // within 40 m of the player are warmed (one a kind; warmed, an engine's thread rests).
+    if (home && !off)
+        for (int pass = 0; pass < 2; ++pass) for (JeepState* c : jeep_all_) {       // (the driven car's first: its script is compiled before the others')
+            if (!c->posed || c->driving != (pass == 0) || (!c->driving && glm::distance(glm::vec3(c->st.body[3]), eye) > 40.0f)) continue;
+            if (c->snd_set == -2) c->snd_set = world_sound_->engine_set_load("assets/sounds/engines/" + c->dir.substr(c->dir.find_last_of("/\\") + 1) + ".txt");
+            if (c->snd_set >= 0) world_sound_->engine_prewarm(c->snd_set);
+        }
     // The nearest kVoices that can be heard at all. A car that has a voice counts as a little
     // nearer than it is: two cars equally far do not take the last voice from each other in turn.
     for (Cand& c : cand) c.rank = c.d * (car_voices_.count(c.J) ? 0.85f : 1.0f);
