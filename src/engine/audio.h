@@ -45,6 +45,7 @@ enum class ClipID : uint8_t {
     StepHard1, StepHard2, StepHard3,       // the player's footsteps on asphalt, paving, a floor (assets/sounds/step_*.wav, synthesised: engine/step_synth.h)
     StepSoft1, StepSoft2, StepSoft3,       // ... on grass and earth
     StepCrunch1, StepCrunch2, StepCrunch3, // ... on sand, snow, scree
+    Bird1, Bird2, Bird3, Bird4, Bird5, Bird6, Bird7, Bird8, Bird9,   // birds' calls (assets/sounds/bird_*.wav, synthesised: engine/ambient_synth.h bird::make - the last is the owl)
     Count
 };
 

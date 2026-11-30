@@ -27,6 +27,14 @@
 #include "engine/world_sound.h"
 #include "engine/log.h"
 #include "engine/terrain.h"
+#include "engine/ambient_synth.h"
+#include "engine/glass_synth.h"
+#include "engine/globe.h"
+#include "engine/highway.h"
+#include "engine/vk_engine/state/environment.h"
+
+#include <filesystem>
+#include <memory>
 
 #include <algorithm>
 #include <cmath>
@@ -60,6 +68,52 @@ float segment_box(glm::vec3 a, glm::vec3 b, const collision::AABB& box) {
     return t0;
 }
 
+// ---- THE WORLD'S OWN SOUNDS (2026-11-30; how each sounds: engine/ambient_synth.h) -------------
+// Without them the land was silent but for engines, the river and the rain. Each is there for
+// a reason the world gives, and is not there when the reason is not:
+//
+//   the wind      by the weather's wind (the one that drives the sea and the grass): nothing in a
+//                 calm, a low rush that gusts in a breeze. Stronger with height above the ground.
+//   leaves        that wind in the woods round the ear (the forest rule, 9 places within 60 m):
+//                 none in an open field. Bare in winter, dry in autumn: thinner and duller.
+//   grass         ... on open natural ground, not under snow, not on a road or a floor.
+//   the surf      where the land meets open water within 600 m (16 directions; not the river,
+//                 which has its own sound): a source AT the nearest shore, so it is heard from
+//                 its side, louder as one walks down to it, higher with the sea's wind.
+//   birds         by day, each from a perch in a tree or a bush near (it sings a few times from
+//                 there, then another does): most at dawn and dusk, about a third as much at noon,
+//                 fewer in a wind, none in rain; by the season - a full spring, a quieter summer,
+//                 little in autumn, in winter a robin or a tit now and then. Which bird: the
+//                 chiffchaff and the cuckoo only in spring and summer, sparrows by buildings, the
+//                 pigeon in the woods. None over the sea or high in the air.
+//   crickets      warm nights and evenings (summer, less in late spring and early autumn) on
+//                 grass, not in rain or snow or a strong wind.
+//   the owl       at night in or by the woods, far off, once a minute or less.
+//
+// Indoors and in a car's seat the streams are a quarter as loud and dull (the placed ones go
+// through the spatialiser's walls as every source does). Under water: nothing.
+// VIBE_NO_AMBIENT=1: none. VIBE_LOG_AMBIENT=1: every 2 s what decides and what comes out, and each bird.
+struct Ambient {
+    std::unique_ptr<WindSynth> wind; uint32_t wind_snd = 0;
+    std::unique_ptr<SurfSynth> surf; uint32_t surf_snd = 0;
+    std::unique_ptr<CricketSynth> crickets; uint32_t cricket_snd = 0;
+    glm::vec3 surf_at{0.0f}; bool surf_has = false;
+    float shore_d = -1.0f; glm::vec3 shore_at{0.0f}; bool at_sea = false;
+    float wood = 0.0f, open = 0.0f, agl = 0.0f, look_wait = 0.0f, log_wait = 0.0f;
+    int   birds = 0;                              // the clips: 0 not asked for yet, 1 there, -1 none
+    struct Perch { glm::vec3 at{0.0f}; int kind = -1, songs = 0; float busy = 0.0f; };
+    Perch perch[5];
+    struct Singing { uint32_t src; glm::vec3 at; float left, level; };
+    std::vector<Singing> singing;
+    float bird_wait = 3.0f, owl_wait = 15.0f;
+    uint32_t rng = 0x9E3779B9u;
+    float rnd() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return float(rng & 0xFFFFFFu) / 16777216.0f; }
+};
+Ambient g_amb;      // (lives to the end of the program: the audio thread reads its synthesisers)
+size_t wind_read(void* u, float* out, size_t n) { return static_cast<WindSynth*>(u)->read(out, n); }
+size_t surf_read(void* u, float* out, size_t n) { return static_cast<SurfSynth*>(u)->read(out, n); }
+size_t cricket_read(void* u, float* out, size_t n) { return static_cast<CricketSynth*>(u)->read(out, n); }
+
 bool inside(glm::vec3 p, const collision::AABB& b) {
     return p.x > b.min.x && p.x < b.max.x && p.y > b.min.y && p.y < b.max.y && p.z > b.min.z && p.z < b.max.z;
 }
@@ -92,6 +146,188 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
     if (!E.probe_set) {
         E.probe_set = true;
         audio_->set_occlusion_probe([this](glm::vec3 ear, glm::vec3 source) { return sound_occlusion(ear, source); });
+    }
+    // THE WORLD'S OWN SOUNDS (the rules: above, at struct Ambient).
+    if (static const bool no_ambient = std::getenv("VIBE_NO_AMBIENT") != nullptr; !no_ambient && world_sound_ && env_ && dt > 0.0f) {
+        Ambient& A = g_amb;
+        static const bool lg = std::getenv("VIBE_LOG_AMBIENT") != nullptr;
+        const glm::vec3 ear = player_.eye_position();
+        const float wl = rt_.water_level;
+        const bool here = globe::current().home && state_ == State::Playing;
+        const bool under = rt_.water_enabled && ear.y < water_surface_y(ear.x, ear.z);
+        // once a second: the ground, the woods, the shore
+        if ((A.look_wait -= dt) <= 0.0f) {
+            A.look_wait = 1.0f;
+            const float gh = world_ground_height(ear.x, ear.z, wl, 9);
+            A.agl = ear.y - (std::max)(gh, wl);
+            A.at_sea = gh < wl - 0.3f && world_river_distance(ear.x, ear.z) > 40.0f;
+            float wood = 0.0f;
+            for (int k = 0; k < 9; ++k) {
+                const float a = float(k) * 1.5707963f + (k > 4 ? 0.785f : 0.0f), r = k == 0 ? 0.0f : k < 5 ? 25.0f : 60.0f;
+                const float x = ear.x + std::cos(a) * r, z = ear.z + std::sin(a) * r;
+                const float h = world_ground_height(x, z, wl, 6);
+                if (h > wl + 0.3f) wood += std::clamp(world_forest(x, z, h, 1.0f, wl), 0.0f, 1.0f) / 9.0f;
+            }
+            A.wood = wood;
+            const bool natural = gh > wl + 0.4f && ear.y - gh < 3.0f && highway::distance(ear.x, ear.z) > 8.0f;
+            A.open = natural ? 1.0f - wood : 0.0f;
+            // the nearest shore
+            A.shore_d = -1.0f;
+            if (A.at_sea) { A.shore_d = 0.0f; A.shore_at = glm::vec3(ear.x, wl, ear.z); }
+            else {
+                static const float kR[10] = { 0.0f, 10.0f, 20.0f, 35.0f, 60.0f, 100.0f, 160.0f, 250.0f, 400.0f, 600.0f };
+                for (int k = 0; k < 16; ++k) {
+                    const float a = float(k) * 0.39269908f, cx = std::cos(a), cz = std::sin(a);
+                    for (int j = 1; j < 10; ++j) {
+                        if (A.shore_d >= 0.0f && kR[j - 1] >= A.shore_d) break;
+                        const float x = ear.x + cx * kR[j], z = ear.z + cz * kR[j];
+                        if (world_ground_height(x, z, wl, 6) >= wl - 0.3f || world_river_distance(x, z) < 40.0f) continue;
+                        float lo = kR[j - 1], hi = kR[j];           // (the water's edge between the two)
+                        for (int b = 0; b < 4; ++b) { const float m = 0.5f * (lo + hi); (world_ground_height(ear.x + cx * m, ear.z + cz * m, wl, 6) < wl - 0.3f ? hi : lo) = m; }
+                        if (A.shore_d < 0.0f || hi < A.shore_d) { A.shore_d = hi; A.shore_at = glm::vec3(ear.x + cx * hi, wl, ear.z + cz * hi); }
+                        break;
+                    }
+                }
+            }
+        }
+        const float wind_ms = env_->water_wind.z;
+        const float wind01 = std::clamp((wind_ms - 1.0f) / 17.0f, 0.0f, 1.0f);
+        const float high = sound_space::smooth01((A.agl - 30.0f) / 170.0f);
+        const float rain = std::clamp(env_->rain, 0.0f, 1.0f), snow = std::clamp(env_->snow, 0.0f, 1.0f);
+        const float elev = env_->sun_elev > -500.0f ? env_->sun_elev : glm::degrees(std::asin(std::clamp(env_->sun_dir.y, -1.0f, 1.0f)));
+        const bool inside_now = cabin || E.room;
+        const float in_gain = inside_now ? 0.25f : 1.0f, in_hz = inside_now ? 1200.0f : 14000.0f;
+        const float on = here && !under ? 1.0f : 0.0f;
+
+        // the wind, the leaves, the grass
+        const float leaves = A.wood * std::pow(wind01, 0.6f) * (1.0f - 0.5f * season_w_[3]) * (1.0f - high);
+        const float grass = A.open * std::pow(wind01, 0.7f) * (1.0f - snow) * (1.0f - high);
+        if (!A.wind_snd && on > 0.0f && wind01 > 0.01f) {
+            if (!A.wind) A.wind = std::make_unique<WindSynth>();
+            A.wind_snd = world_sound_->stream_start("wind", wind_read, A.wind.get(), WindSynth::kRate, sound_space::Shape{ 6.0f, 14000.0f });
+        }
+        if (A.wind_snd) {
+            A.wind->wind.store(std::clamp(wind01 * (1.0f + 0.6f * high), 0.0f, 1.0f)); A.wind->leaves.store(leaves); A.wind->grass.store(grass);
+            A.wind->dry.store(std::clamp(season_w_[3] + 0.6f * season_w_[2], 0.0f, 1.0f));
+            world_sound_->stream_update(A.wind_snd, ear, glm::vec3(0.0f), 1.0f * in_gain * on, in_hz);
+        }
+
+        // the surf
+        const float sea01 = std::clamp(env_->sea_wind / 14.0f, 0.25f, 1.0f);
+        const bool shore = on > 0.0f && A.shore_d >= 0.0f;
+        if (!A.surf_snd && shore) {
+            if (!A.surf) A.surf = std::make_unique<SurfSynth>();
+            sound_space::Shape S; S.ref_m = 30.0f; S.top_hz = 7000.0f; S.hear_m = 700.0f; S.excess_db_m = 0.012f; S.air_half_m = 200.0f;
+            A.surf_snd = world_sound_->stream_start("surf", surf_read, A.surf.get(), SurfSynth::kRate, S);
+            A.surf_at = A.shore_at;
+        }
+        if (A.surf_snd) {
+            if (shore) A.surf_at += (A.shore_at - A.surf_at) * (glm::distance(A.shore_at, A.surf_at) > 400.0f ? 1.0f : (std::min)(1.0f, dt * 1.5f));
+            A.surf->sea.store(sea01);
+            world_sound_->stream_update(A.surf_snd, A.surf_at, glm::vec3(0.0f), shore ? (A.at_sea ? 0.6f : 1.25f) * (0.6f + 0.4f * sea01) : 0.0f);
+        }
+
+        // crickets
+        const float warm = std::clamp(season_w_[1] + 0.4f * season_w_[2] + 0.3f * season_w_[0], 0.0f, 1.0f);
+        const float dusk = 1.0f - sound_space::smooth01((elev + 4.0f) / 12.0f);
+        const float cricket = on * warm * dusk * std::clamp(1.0f - 3.0f * rain, 0.0f, 1.0f) * (1.0f - snow) * (1.0f - 0.6f * A.wood) * (1.0f - high) * (A.at_sea ? 0.0f : 1.0f) * (wind01 < 0.7f ? 1.0f : 0.0f);
+        if (!A.cricket_snd && cricket > 0.03f) {
+            if (!A.crickets) A.crickets = std::make_unique<CricketSynth>();
+            A.cricket_snd = world_sound_->stream_start("crickets", cricket_read, A.crickets.get(), CricketSynth::kRate, sound_space::Shape{ 6.0f, 14000.0f });
+        }
+        if (A.cricket_snd) {
+            const AudioEngine::Heard h = world_sound_->stream_update(A.cricket_snd, ear, glm::vec3(0.0f), 0.40f * cricket * in_gain, in_hz);
+            if (cricket <= 0.0f && h.gain < sound_space::kFloor) { world_sound_->stream_stop(A.cricket_snd); A.cricket_snd = 0; }
+        }
+
+        // birds
+        for (size_t i = 0; i < A.singing.size();) {
+            Ambient::Singing& s = A.singing[i];
+            s.left -= dt;
+            if (s.left <= 0.0f || on <= 0.0f) { world_sound_->source_stop(s.src); A.singing[i] = A.singing.back(); A.singing.pop_back(); continue; }
+            world_sound_->source_update(s.src, s.at, glm::vec3(0.0f), s.level, 1.0f);
+            ++i;
+        }
+        for (Ambient::Perch& p : A.perch) p.busy -= dt;
+        const float dayf = sound_space::smooth01((elev + 5.0f) / 6.0f);
+        const float dawn = std::exp(-((elev - 6.0f) / 9.0f) * ((elev - 6.0f) / 9.0f));
+        const float season = season_w_[0] * 1.0f + season_w_[1] * 0.7f + season_w_[2] * 0.3f + season_w_[3] * 0.12f;
+        const float activity = on * dayf * (0.35f + 0.65f * dawn) * season * (1.0f - rain) * (1.0f - rain) * (1.0f - 0.5f * wind01) * (1.0f - high) * std::clamp(0.25f + 0.8f * A.wood, 0.0f, 1.0f) * (A.at_sea ? 0.0f : 1.0f);
+        auto ensure_clips = [&]() {
+            if (A.birds != 0) return A.birds > 0;
+            A.birds = 1;
+            for (int k = 0; k < bird::kKinds; ++k) {
+                char path[64]; std::snprintf(path, sizeof(path), "assets/sounds/bird_%d.wav", k + 1);
+                std::error_code ec;
+                bool there = std::filesystem::exists(path, ec);
+                if (!there) { there = glass_synth::write_wav(path, bird::make(k)); log::infof("[ambient] sound %s: %s (engine/ambient_synth.h)", path, there ? "made now" : "could not be written"); }
+                if (there) audio_->load_clip(ClipID(int(ClipID::Bird1) + k), path); else A.birds = -1;
+            }
+            return A.birds > 0;
+        };
+        // a place in a tree: the woodiest of six tries, lo .. hi m from the ear
+        auto perch_at = [&](float lo, float hi, glm::vec3& out) {
+            float best = -1.0f;
+            for (int k = 0; k < 6; ++k) {
+                const float a = A.rnd() * 6.2831853f, r = lo + (hi - lo) * A.rnd();
+                const float x = ear.x + std::cos(a) * r, z = ear.z + std::sin(a) * r;
+                const float h = world_ground_height(x, z, wl, 6);
+                if (h < wl + 0.5f) continue;
+                const float f = std::clamp(world_forest(x, z, h, 1.0f, wl), 0.0f, 1.0f), score = f + 0.2f * A.rnd();
+                if (score > best) { best = score; out = glm::vec3(x, h + 2.0f + 9.0f * f, z); }
+            }
+            return best >= 0.0f;
+        };
+        auto sing = [&](int kind, glm::vec3 at, float level) {
+            const ClipID id = ClipID(int(ClipID::Bird1) + kind);
+            const bool carries = kind == 4 || kind == 5 || kind == 8;      // (the pigeon, the cuckoo, the owl carry)
+            sound_space::Shape S; S.ref_m = carries ? 12.0f : 4.0f; S.top_hz = 12000.0f; S.hear_m = carries ? 700.0f : 350.0f;
+            const uint32_t src = world_sound_->source_start(id, S, false, 0.0f);
+            if (!src) return 0.0f;
+            const float len = audio_->clip_seconds(id);
+            world_sound_->source_update(src, at, glm::vec3(0.0f), level, 1.0f);
+            A.singing.push_back({ src, at, len + 0.3f, level });
+            if (lg) log::infof("[ambient] bird %d sings %.0f m off (level %.2f)", kind + 1, double(glm::distance(at, ear)), double(level));
+            return len;
+        };
+        if (activity > 0.02f) {
+            if ((A.bird_wait -= dt) <= 0.0f && A.singing.size() < 4 && ensure_clips()) {
+                A.bird_wait = (1.3f / activity) * (0.4f + 1.2f * A.rnd());
+                Ambient::Perch& p = A.perch[int(A.rnd() * 4.999f)];
+                if (p.busy <= 0.0f) {
+                    if (p.kind < 0 || p.songs <= 0 || glm::distance(p.at, ear) > 170.0f) {
+                        p.kind = -1;
+                        if (perch_at(15.0f, 120.0f, p.at)) {
+                            const float sp = season_w_[0], su = season_w_[1], au = season_w_[2], wi = season_w_[3];
+                            const float w[8] = { sp + 0.6f * su, sp + 0.4f * su + 0.4f * au + 0.8f * wi, (sp + 0.7f * su) * (0.5f + dawn), E.walls.empty() ? 0.15f : 1.2f,
+                                                 (0.6f * sp + 0.8f * su + 0.3f * au) * A.wood, A.wood > 0.2f ? 0.35f * sp + 0.1f * su : 0.0f, 0.5f + 0.5f * wi, 0.5f * (sp + su) + 0.4f * (au + wi) };
+                            float sum = 0.0f; for (float x : w) sum += x;
+                            float pick = A.rnd() * sum;
+                            for (int k = 0; k < 8; ++k) { pick -= w[k]; if (pick <= 0.0f || k == 7) { p.kind = k; break; } }
+                            p.songs = 2 + int(A.rnd() * 4.99f);
+                        }
+                    }
+                    if (p.kind >= 0) {
+                        const float len = sing(p.kind, p.at, 0.45f + 0.2f * A.rnd());
+                        --p.songs; p.busy = len + 1.5f + 5.0f * A.rnd();
+                    }
+                }
+            }
+        } else A.bird_wait = (std::min)(A.bird_wait, 4.0f);
+        // the owl
+        if (on > 0.0f && elev < -6.0f && A.wood > 0.2f && rain < 0.1f && high < 0.1f && !A.at_sea) {
+            if ((A.owl_wait -= dt) <= 0.0f && ensure_clips()) {
+                A.owl_wait = 30.0f + 70.0f * A.rnd();
+                glm::vec3 at;
+                if (perch_at(70.0f, 220.0f, at)) sing(8, at, 0.7f);
+            }
+        }
+        if (lg && (A.log_wait -= dt) <= 0.0f) {
+            A.log_wait = 2.0f;
+            log::infof("[ambient] wind %.1f m/s (%.2f), woods %.2f, open %.2f, %.0f m up, shore %.0f m%s, sun %.0f deg, rain %.2f, inside %d: leaves %.2f grass %.2f (out rms %.4f), surf rms %.4f, crickets %.2f, birds' activity %.2f (%zu singing)",
+                       double(wind_ms), double(wind01), double(A.wood), double(A.open), double(A.agl), double(A.shore_d), A.at_sea ? " (at sea)" : "", double(elev), double(rain), int(inside_now),
+                       double(leaves), double(grass), A.wind ? double(A.wind->rms.load()) : 0.0, A.surf ? double(A.surf->rms.load()) : 0.0, double(cricket), double(activity), A.singing.size());
+        }
     }
     E.wait -= dt;
     if (E.wait > 0.0f && cabin == E.cabin) return;        // (getting in or out of a car is heard at once)
