@@ -274,8 +274,8 @@ void VulkanEngine::upload_tuft_ground(bool first) {
 }
 
 void VulkanEngine::write_plant_hiz_binding() {
-    if (!pg_->set || !veg_hiz_view_ || !veg_hiz_sampler_) return;
-    VkDescriptorImageInfo ii{ veg_hiz_sampler_, veg_hiz_view_, VK_IMAGE_LAYOUT_GENERAL };
+    if (!pg_->set || !veg_hiz_arr_view_ || !veg_hiz_sampler_) return;
+    VkDescriptorImageInfo ii{ veg_hiz_sampler_, veg_hiz_arr_view_, VK_IMAGE_LAYOUT_GENERAL };      // (both layers: hiz_test.glsl)
     VkWriteDescriptorSet w{};
     w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     w.dstSet = pg_->set; w.dstBinding = 4; w.descriptorCount = 1;
@@ -450,8 +450,8 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
     for (int i = 0; i < 6; ++i) pc.planes[i] = fv.frustum.planes[i];
     const float ppr = float(swapchain_extent_.height) / (2.0f * std::tan(glm::radians(80.0f) * 0.5f));
     pc.cam = glm::vec4(fv.eye_pos, ppr);
-    const bool occl = veg_cull_hiz_on_ && !std::getenv("VIBE_NO_PLANT_OCCL");
-    pc.params = glm::vec4(float(pg_->total), float(ScatterSet::kPlantSpecies), occl ? 1.0f : 0.0f, ScatterSet::kPlantFarLod);
+    const bool occl = !std::getenv("VIBE_NO_PLANT_OCCL");
+    pc.params = glm::vec4(float(pg_->total), float(ScatterSet::kPlantSpecies), occl ? occl_mode_ : 0.0f, ScatterSet::kPlantFarLod);      // (.z the occlusion mode: occlusion_begin)
     pc.prev_vp = veg_cull_prev_vp_;
     pc.hiz = glm::vec4(float(veg_hiz_w_), float(veg_hiz_h_), float(veg_hiz_mips_), ScatterSet::kPlantFarLod2);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pg_->pipeline);
@@ -472,7 +472,7 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
         vkCmdPipelineBarrier2(cmd, &cdep);
         struct { glm::vec4 planes[6]; glm::vec4 cam; glm::mat4 prev_vp; glm::vec4 misc; } tp{};
         for (int i = 0; i < 6; ++i) tp.planes[i] = fv.frustum.planes[i];
-        tp.cam = glm::vec4(fv.eye_pos, occl ? 1.0f : 0.0f);
+        tp.cam = glm::vec4(fv.eye_pos, occl ? occl_mode_ : 0.0f);
         tp.prev_vp = veg_cull_prev_vp_;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pg_->tuft_pipeline);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pg_->layout, 0, 1, &pg_->set, 0, nullptr);

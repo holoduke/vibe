@@ -674,9 +674,9 @@
     if (is_terrain_pre && scene.rt_flags.x != 0 &&
         scene.rt_params2.x > 1e-4 && cam_dist < 50.0) {
         const int kProbeN = 4;
-        // Terrain instance mask is 0x05 (bits 0+2): 0xFD still hit it. 0xFA
-        // = every bit except 0 and 2 -> castle / brushes / props only.
-        const uint kProbeMask = 0xFAu;
+        // Terrain instance mask is 0x0D (bits 0, 2, 3): 0xFD still hit it. 0xF2
+        // = every bit except 0, 2 and 3 -> castle / brushes / props only.
+        const uint kProbeMask = 0xF2u;
         vec3 probe_origin = vWorldPos + vec3(0.0, 0.10, 0.0);
         int probe_misses = 0;
         for (int i = 0; i < kProbeN; ++i) {

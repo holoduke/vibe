@@ -456,6 +456,11 @@ ScatterSet build_scatter(VkDevice device, VmaAllocator alloc, VkQueue queue,
             s.plant_mesh[sp] = create_mesh_from_data(device, alloc, queue, queue_family,
                                                      pv.data(), uint32_t(pv.size()),
                                                      pi.data(), uint32_t(pi.size()));
+            {   // (box diagonal at scale 1: the clutter shadow maps' caster cut - clutter_shadow.cpp)
+                glm::vec3 lo(1e9f), hi(-1e9f);
+                for (const Vertex& v : pv) { lo = glm::min(lo, v.position); hi = glm::max(hi, v.position); }
+                s.plant_diag[sp] = pv.empty() ? 0.0f : glm::length(hi - lo);
+            }
             // Levels of detail. A simplified copy keeps the shape and the
             // per-part colouring (the uv carries the part id and the sway
             // weight, so it is an attribute the simplifier must respect).

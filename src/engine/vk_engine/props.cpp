@@ -264,6 +264,7 @@ void VulkanEngine::destroy_viewmodel() {
     corpses_destroy();
     destroy_player_body();
     destroy_static_clusters();
+    destroy_part_cull();
     destroy_landmarks();
     for (auto& vm : viewmodel_gltf_) destroy_mesh(allocator_, vm.mesh);
     viewmodel_gltf_.clear();

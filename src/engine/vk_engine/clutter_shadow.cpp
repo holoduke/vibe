@@ -257,6 +257,20 @@ void VulkanEngine::render_clutter_shadow(VkCommandBuffer cmd) {
             glm::vec4(anim_time_, 0.0f,
                       std::max(60.0f, rt_.grass_distance * 1.6f), 0.0f),
             layer == 3 ? glm::vec4(lamp_pos, 14.0f) : glm::vec4(0.0f) };
+        // Shadow-caster cut in the sun's two maps (clutter_shadow.vert): per instance, drop
+        // casters under 8 texels of the map (in the 64 m map only beyond 16 m from the eye - the
+        // map exists for sub-metre casters, and nearer than that a 25 cm flower's shadow shows),
+        // small far ones (diagonal <= 1 m, >= 16 m, diagonal / distance <= 0.015), and in the
+        // 64 m map those whose shadow falls wholly where the near map is read instead.
+        // .x = box diagonal at scale 1 (set per mesh below), .y = least size (m), .z = from what
+        // distance the size rule applies, .w = -1 / -2 (64 m / near map). VIBE_NO_SHADOW_CUT=1: off.
+        static const bool kNoCut = std::getenv("VIBE_NO_SHADOW_CUT") != nullptr;
+        const bool cut_on = !kNoCut && layer <= 1;
+        const float sin_el = std::max(std::sin(glm::radians(rt_.sun_pitch_deg)), 0.2f);   // (a low sun's shadows are longer than the caster)
+        const glm::vec4 cut_pc(3.46f,                                                       // the scatter stone: a unit sphere
+                               8.0f * (2.0f * half / float(kClutterDim)) * sin_el,
+                               layer == 0 ? 16.0f : 0.0f, layer == 0 ? -1.0f : -2.0f);
+        if (cut_on) pc.lamp = cut_pc;
         vkCmdPushConstants(cmd, clutter_->shadow_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pc), &pc);
         VkDeviceSize offs[2] = { 0, 0 };
         // Only cells overlapping this cascade's box around the camera (XZ).
@@ -270,6 +284,10 @@ void VulkanEngine::render_clutter_shadow(VkCommandBuffer cmd) {
             vkCmdBindVertexBuffers(cmd, 0, 2, b, offs);
             vkCmdBindIndexBuffer(cmd, scatter_.rock_mesh.index_buffer, 0, VK_INDEX_TYPE_UINT32);
             scatter_draw_cells(cmd, scatter_.rock_mesh.index_count, scatter_.rock_cells, in_box);
+            if (cut_on) {       // (the scree's own meshes: size not known here - no cut)
+                pc.lamp = glm::vec4(0.0f);
+                vkCmdPushConstants(cmd, clutter_->shadow_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pc), &pc);
+            }
             scree_draw(cmd, in_box);           // (the streamed scree: scree_stream.cpp)
         }
         if (scatter_.plant_buffer) {
@@ -281,6 +299,7 @@ void VulkanEngine::render_clutter_shadow(VkCommandBuffer cmd) {
                 if (!scatter_.plant_count[sp]) continue;
                 if (sp == 16) continue;          // water lilies lie flat on the water: no shadow pass
                 pc.p.z = plant_max_d(sp);   // same fade as the colour pass
+                if (cut_on) { pc.lamp = cut_pc; pc.lamp.x = scatter_.plant_diag[sp] > 0.0f ? scatter_.plant_diag[sp] : 1000.0f; }
                 vkCmdPushConstants(cmd, clutter_->shadow_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pc), &pc);
                 // The same levels of detail as the colour pass (by the cell's distance from the eye).
                 const Mesh* lods[3] = { &scatter_.plant_mesh[sp], &scatter_.plant_mesh_far[sp], &scatter_.plant_mesh_far2[sp] };

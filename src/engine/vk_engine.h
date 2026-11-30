@@ -2091,6 +2091,9 @@ private:
         uint32_t lod_first[3] = {}, lod_count[3] = {};
         float    lod_error[3] = {};
         int      lod_levels = 0;
+        // This frame's command slot of the GPU part cull (mesh_part_cull.cpp): valid while cull_frame == frame_number_.
+        mutable uint32_t cull_slot = 0;
+        mutable uint64_t cull_frame = ~0ull;
     };
     std::vector<CastleMeshGpu> castle_meshes_;
     // The site's mesh parts (the slot: sites.cpp); what was the site's before, waiting to be
@@ -2634,6 +2637,12 @@ private:
     void init_static_clusters();
     void destroy_static_clusters();
     void cull_static_clusters(VkCommandBuffer cmd);
+    // GPU visibility of the mesh parts (mesh_part_cull.cpp; state: vk_engine/state/mesh_part_cull.h).
+    struct PartCullState;
+    PartCullState* pcull_ = nullptr;
+    void cull_mesh_parts(VkCommandBuffer cmd);
+    bool part_cull_draw(VkCommandBuffer cmd, const CastleMeshGpu* gp, bool shadow);
+    void destroy_part_cull();
     void init_cluster_draw();
     void destroy_cluster_draw();
     void cull_clusters(VkCommandBuffer cmd);
@@ -2700,6 +2709,19 @@ private:
     VkPipeline       veg_hiz_pipeline_ = VK_NULL_HANDLE;
     uint32_t veg_hiz_w_ = 0, veg_hiz_h_ = 0, veg_hiz_mips_ = 0;
     bool     veg_hiz_ready_ = false, veg_hiz_have_prev_ = false;
+    // The pyramid image has two layers (shaders/hiz_test.glsl): 0 = last frame's depth (the
+    // views above), 1 = this frame's patch terrain (build_terrain_hiz). The culls read both
+    // through the array view; veg_hiz_view_ stays layer 0 alone.
+    VkImageView   veg_hiz_arr_view_ = VK_NULL_HANDLE;
+    VkImageView   veg_hiz_t_mip_views_[kVegHizMaxMips]{};
+    VkDescriptorSet veg_hiz_t_sets_[kVegHizMaxMips]{};
+    VkImageView   veg_hiz_t_src_ = VK_NULL_HANDLE;      // the patch depth the layer-1 sets read
+    bool          veg_hiz_terrain_ok_ = false;          // layer 1 holds this frame's terrain
+    float         occl_mode_ = 0.0f;                    // this frame's occlusion mode for the culls (hiz_test.glsl)
+    void occlusion_begin(VkCommandBuffer cmd);          // vegetation.cpp: layer 0, the camera-cut test, the mode
+    void build_terrain_hiz(VkCommandBuffer cmd);        // vegetation.cpp: layer 1 from the patch depth
+    void terrain_patches_early(VkCommandBuffer cmd);    // terrain_patches.cpp: cull + draw the patches before the object culls
+    void write_patch_hiz_binding();                     // terrain_patches.cpp
     void create_veg_hiz();
     void destroy_veg_hiz();
     void destroy_veg_hiz_pipeline();

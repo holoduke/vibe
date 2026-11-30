@@ -59,6 +59,7 @@ struct ScatterSet {
     // third of the triangles beyond kPlantFarLod, about a tenth beyond kPlantFarLod2.
     Mesh          plant_mesh_far[kPlantSpecies]{};
     Mesh          plant_mesh_far2[kPlantSpecies]{};
+    float         plant_diag[kPlantSpecies]{};  // the mesh's box diagonal at scale 1 (m): the clutter maps' caster cut
     static constexpr float kPlantFarLod  = 22.0f;
     static constexpr float kPlantFarLod2 = 48.0f;
     uint32_t      plant_first[kPlantSpecies]{};

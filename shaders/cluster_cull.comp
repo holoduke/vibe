@@ -19,13 +19,14 @@ layout(std430, set = 0, binding = 3) readonly buffer ArchInfo  { vec4 arch[]; };
 layout(std430, set = 0, binding = 4) readonly buffer Clusters  { Cluster cl[]; };
 layout(std430, set = 0, binding = 5) readonly buffer Table     { uvec4 tab[]; };     // per archetype: first cluster, count, index base, vertex base
 layout(std430, set = 0, binding = 6) buffer Commands           { uint cmd[]; };      // [0] = count; commands (5 uints each) from [4]
-layout(set = 0, binding = 7) uniform sampler2D u_hiz;                                // max-depth pyramid of the previous frame (vegetation.cpp)
+layout(set = 0, binding = 7) uniform sampler2DArray u_hiz;                                // max-depth pyramids (vegetation.cpp, hiz_test.glsl)
+#include "hiz_test.glsl"
 
 layout(push_constant) uniform PC {
     vec4  planes[6];
     vec4  cam;        // .xyz eye, .w pixels per radian
     uvec4 range;      // .x first instance, .y instance count, .z first visible slot, .w command capacity
-    vec4  params;     // .x max distance, .y error threshold (pixels), .z occlusion test on (0/1)
+    vec4  params;     // .x max distance, .y error threshold (pixels), .z occlusion mode (hiz_test.glsl)
     mat4  prev_vp;    // previous frame view-proj (the pyramid's view)
     vec4  hiz;        // .xy pyramid level-0 size, .z mip count
 } pc;
@@ -43,10 +44,10 @@ bool occluded(vec3 c, float r, float d) {
     float zmin = dz_std(fc.z / fc.w);
     vec2 ext = (hi - lo) * pc.hiz.xy;
     float mip = clamp(ceil(log2(max(max(ext.x, ext.y), 1.0))), 0.0, pc.hiz.z - 1.0);
-    float z = textureLod(u_hiz, vec2(lo.x, lo.y), mip).r;
-    z = max(z, textureLod(u_hiz, vec2(hi.x, lo.y), mip).r);
-    z = max(z, textureLod(u_hiz, vec2(lo.x, hi.y), mip).r);
-    z = max(z, textureLod(u_hiz, vec2(hi.x, hi.y), mip).r);
+    float z = textureLod(u_hiz, vec3(lo.x, lo.y, 0.0), mip).r;
+    z = max(z, textureLod(u_hiz, vec3(hi.x, lo.y, 0.0), mip).r);
+    z = max(z, textureLod(u_hiz, vec3(lo.x, hi.y, 0.0), mip).r);
+    z = max(z, textureLod(u_hiz, vec3(hi.x, hi.y, 0.0), mip).r);
     return zmin > z + 1e-5;
 }
 
@@ -67,8 +68,10 @@ void main() {
     float d_inst = distance(c, pc.cam.xyz);
     if (d_inst > pc.params.x + r) return;
     // The whole rock behind something (a hill, the castle, other rocks)?
-    bool occl_on = pc.params.z > 0.5;
+    int omode = int(pc.params.z + 0.5);       // (hiz_test.glsl: 0 off, 1 the old test, else HIZ_* bits)
+    bool occl_on = omode == 1;
     if (occl_on && d_inst > r + 30.0 && occluded(c, r, d_inst)) return;
+    if (omode >= 2 && hiz_sphere_hidden(u_hiz, omode, c, r, pc.prev_vp, pc.planes, pc.cam.xyz)) return;
 
     uint slot = pc.range.z + k;                        // veg.vert finds the instance through this slot
     visible[slot] = i;
@@ -104,6 +107,7 @@ void main() {
             if (out_of_view) continue;
             float bd = distance(bw, pc.cam.xyz);
             if (occl_on && bd > br + 12.0 && occluded(bw, br, bd)) continue;
+            if (omode >= 2 && hiz_sphere_hidden(u_hiz, omode, bw, br, pc.prev_vp, pc.planes, pc.cam.xyz)) continue;
             uint n = atomicAdd(cmd[0], 1u);
             if (n < pc.range.w) {
                 uint o = 4u + n * 5u;

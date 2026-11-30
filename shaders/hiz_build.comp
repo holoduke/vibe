@@ -1,14 +1,20 @@
 #version 460
 #include "depth_conv.glsl"
-// Hi-Z pyramid build for vegetation occlusion culling. Each dispatch
-// writes one mip: texel = MAX depth (farthest) of the 2x2 (or 3x3 at odd
-// edges) footprint in the source level. Level 0 reads the prepass depth
-// copy (sampler) directly; higher levels read the previous mip (image).
+// Hi-Z pyramid build for occlusion culling (vegetation.cpp; the test: hiz_test.glsl). Each
+// dispatch writes one mip: texel = MAX (the farthest) of the 2x2 (or 3x3 at odd edges)
+// footprint in the source level. Level 0 reads a depth picture (sampler) directly; higher
+// levels read the previous mip (image).
+//   info.x 1: level 0 of layer 0 from last frame's finished depth, as STANDARD depth;
+//          2: level 0 of layer 1 from this frame's patch terrain (terrain_patches.cpp: depth =
+//             kNear / view depth, 0 = no ground) as view DISTANCE (m; 1e30 = no ground);
+//          0: a higher level.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D u_src_depth;     // level 0 source
 layout(set = 0, binding = 1, r32f) uniform readonly image2D u_src;  // mip N-1
 layout(set = 0, binding = 2, r32f) uniform writeonly image2D u_dst; // mip N
-layout(push_constant) uniform PC { ivec4 info; } pc;  // .x first (1 = from depth), .yz src size
+layout(push_constant) uniform PC { ivec4 info; } pc;  // .x level-0 kind (above), .yz src size
+
+const float kPatchNear = 0.05;    // = TerrainPatchState::kNear
 
 void main() {
     ivec2 d = ivec2(gl_GlobalInvocationID.xy);
@@ -21,7 +27,10 @@ void main() {
         for (int x = 0; x < 3; ++x) {
             if ((x == 2 && (ssz.x & 1) == 0) || (y == 2 && (ssz.y & 1) == 0)) continue;
             ivec2 s = min(s0 + ivec2(x, y), ssz - 1);
-            float v = pc.info.x == 1 ? dz_std(texelFetch(u_src_depth, s, 0).r) : imageLoad(u_src, s).r;
+            float v;
+            if (pc.info.x == 1) v = dz_std(texelFetch(u_src_depth, s, 0).r);
+            else if (pc.info.x == 2) { float p = texelFetch(u_src_depth, s, 0).r; v = p > 1e-12 ? kPatchNear / p : 1e30; }
+            else v = imageLoad(u_src, s).r;
             m = max(m, v);
         }
     imageStore(u_dst, d, vec4(m));

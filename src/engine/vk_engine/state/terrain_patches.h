@@ -28,7 +28,7 @@ struct VulkanEngine::TerrainPatchState {
 
     struct Instance {
         glm::vec4 patch;        // corner x, corner z, vertex spacing, level
-        glm::vec4 view;         // the camera's height above the ground under it; spare
+        glm::vec4 view;         // the camera's height above the ground under it; the node box's lowest (skirt included) and highest ground (terrain_patch_cull.comp); spare
     };
 
     // The grid's index buffer (the vertices are made from gl_VertexIndex: no vertex buffer).
@@ -57,6 +57,27 @@ struct VulkanEngine::TerrainPatchState {
     std::unordered_map<uint64_t, Bounds> bounds;
     uint32_t       bounds_serial = ~0u;
     int            bounds_made   = 0;              // (this frame: for the log line)
+
+    // Occlusion (2026-11-30; terrain_patch_cull.comp, docs/ARCHITECTURE.md "Occlusion test"):
+    // the patches are tested against last frame's depth pyramid on the GPU and drawn with one
+    // indirect draw from the list it writes (per frame slot, kMaxPatches each). The command
+    // buffer is host-visible only for the VIBE_LOG_TERRAIN_PATCHES line.
+    VkBuffer       vis_buf     = VK_NULL_HANDLE;   // the patches that may be seen (vertex buffer)
+    VmaAllocation  vis_alloc   = nullptr;
+    VkBuffer       cmd_buf     = VK_NULL_HANDLE;   // one VkDrawIndexedIndirectCommand a frame slot
+    VmaAllocation  cmd_alloc   = nullptr;
+    void*          cmd_map     = nullptr;
+    VkShaderModule cull_module = VK_NULL_HANDLE;
+    VkDescriptorSetLayout cull_set_layout = VK_NULL_HANDLE;
+    VkDescriptorPool cull_pool = VK_NULL_HANDLE;
+    VkDescriptorSet  cull_set  = VK_NULL_HANDLE;
+    VkPipelineLayout cull_layout = VK_NULL_HANDLE;
+    VkPipeline     cull_pipeline = VK_NULL_HANDLE;
+    bool           hiz_bound   = false;            // the pyramid is in cull_set
+    bool           culled      = false;            // this frame: drawn from cmd_buf
+    bool           drawn_early = false;            // this frame: drawn before the object culls (this frame's terrain pyramid)
+    bool           drawn       = false;            // this frame's depth picture is made (render_terrain_patch_depth)
+    uint32_t       count_slot[kFrameOverlap] = {}; // patches handed to the cull, per frame slot (for the log)
 
     int            per_level[kLevels] = {};
     std::vector<Instance> list;

@@ -1,0 +1,120 @@
+#version 460
+#include "depth_conv.glsl"
+// mesh_part_cull.comp - which mesh parts the camera sees this frame, and at which level of
+// detail (vk_engine/mesh_part_cull.cpp; docs/ARCHITECTURE.md "Mesh parts on the GPU").
+//
+// One thread per part that passed the CPU's box-vs-frustum test (castle, sites, highway
+// stretches, rock formations, station, airfield, shop goods, cars, bus ...). It writes ONE
+// VkDrawIndexedIndirectCommand per part: instanceCount 1 or 0, and the index range of the
+// chosen level. draw_castle_meshes draws that command in the depth pre-pass AND the colour pass,
+// so the two always agree (the colour pass tests depth EQUAL against the pre-pass).
+//
+// Tests, in order:
+//   1. the box against the six planes;
+//   2. too small to draw: the same rule as castle_mesh.cpp "WHICH LEVEL" (half the box diagonal
+//      under 1.5 x lod_px pixels at the box's nearest point), lamps kept;
+//   3. far small-object cut (the reference game's mass placement): beyond 1024 m a part whose
+//      half-extent sum is under saturate((d - 1024) / 1024) * 2 m is dropped, lamps kept;
+//   4. occlusion: hiz_test.glsl hiz_box_hidden (last frame's depth, this frame's patch terrain;
+//      the mode from occlusion_begin: no last-frame test on a camera cut). Not within 3 m of the
+//      box (or inside it), not for parts that move or cars (last frame's depth holds their own
+//      old surface; a car's live flex leaves its box).
+//   5. level of detail: the coarsest level made beforehand (engine/mesh_lod.h) whose error is
+//      under lod_px pixels at the box's nearest point - again castle_mesh.cpp's rule, so the
+//      shadow pass (still drawn from the CPU with that rule) shows the same triangles.
+layout(local_size_x = 64) in;
+
+struct Part {
+    vec4  lo;       // .xyz box min (engine coordinates), .w unused
+    vec4  hi;       // .xyz box max
+    uvec4 a;        // whole mesh index count, level 1 first, level 1 count, level 2 first
+    uvec4 b;        // level 2 count, level 3 first, level 3 count, flags (1 occlusion, 2 LOD, 4 keep: a lamp)
+    vec4  err;      // the levels' errors (m), .w level count
+};
+layout(std430, set = 0, binding = 0) readonly buffer Parts { Part parts[]; };
+// [0..15] counters (VIBE_LOG_PART_CULL), commands (5 uints each) from [16]
+layout(std430, set = 0, binding = 1) buffer Commands { uint cmd[]; };
+layout(set = 0, binding = 2) uniform sampler2DArray u_hiz;      // max-depth pyramids (hiz_test.glsl)
+
+layout(push_constant) uniform PC {
+    vec4 planes[6];
+    vec4 cam;       // .xyz eye, .w pixels a metre covers at 1 m (castle_mesh.cpp lod_scale)
+    vec4 params;    // .x part count, .y occlusion mode (hiz_test.glsl: 0 off, 1 the old 4-tap test, else HIZ_* bits), .z LOD on, .w lod_px
+    mat4 prev_vp;   // last frame's view-projection (the pyramid's)
+    vec4 hiz;       // .xy pyramid level-0 size, .z mip count, .w far cut on
+} pc;
+
+#include "hiz_test.glsl"
+
+bool occluded(vec3 lo, vec3 hi) {
+    vec2 rlo = vec2(1e9), rhi = vec2(-1e9);
+    float zmin = 1e9;
+    for (int i = 0; i < 8; ++i) {
+        vec3 p = vec3((i & 1) != 0 ? hi.x : lo.x, (i & 2) != 0 ? hi.y : lo.y, (i & 4) != 0 ? hi.z : lo.z);
+        vec4 c = pc.prev_vp * vec4(p, 1.0);
+        if (c.w <= 0.05) return false;                     // a corner behind last frame's eye
+        vec3 n = c.xyz / c.w;
+        vec2 uv = n.xy * 0.5 + 0.5;
+        rlo = min(rlo, uv); rhi = max(rhi, uv);
+        zmin = min(zmin, dz_std(n.z));
+    }
+    if (!(rlo.x > 0.02 && rlo.y > 0.02 && rhi.x < 0.98 && rhi.y < 0.98)) return false;
+    vec2 ext = (rhi - rlo) * pc.hiz.xy;
+    // (at this mip the rect is at most one texel wide: its four corners cover it)
+    float mip = clamp(ceil(log2(max(max(ext.x, ext.y), 1.0))), 0.0, pc.hiz.z - 1.0);
+    float z = textureLod(u_hiz, vec3(rlo.x, rlo.y, 0.0), mip).r;
+    z = max(z, textureLod(u_hiz, vec3(rhi.x, rlo.y, 0.0), mip).r);
+    z = max(z, textureLod(u_hiz, vec3(rlo.x, rhi.y, 0.0), mip).r);
+    z = max(z, textureLod(u_hiz, vec3(rhi.x, rhi.y, 0.0), mip).r);
+    return zmin > z + 1e-5;
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(pc.params.x)) return;
+    Part P = parts[i];
+    vec3 lo = P.lo.xyz, hi = P.hi.xyz;
+    vec3 c = (lo + hi) * 0.5, e = (hi - lo) * 0.5;
+    uint flags = P.b.w;
+    bool keep = (flags & 4u) != 0u;
+    uint o = 16u + i * 5u;
+    uint count = P.a.x, first = 0u;
+    uint why = 0u;                                          // 0 drawn, 2 frustum, 3 small, 4 far, 5 occluded
+
+    for (int p = 0; p < 6 && why == 0u; ++p)
+        if (dot(pc.planes[p].xyz, c) + pc.planes[p].w < -dot(abs(pc.planes[p].xyz), e)) why = 2u;
+
+    float dn = distance(clamp(pc.cam.xyz, lo, hi), pc.cam.xyz);
+    float d = max(dn, 0.5);
+    float px_m = pc.cam.w / d;
+    if (why == 0u && !keep && pc.params.z > 0.5 && 0.5 * length(hi - lo) * px_m < 1.5 * pc.params.w) why = 3u;
+    if (why == 0u && !keep && pc.hiz.w > 0.5 && dn > 1024.0 && e.x + e.y + e.z < clamp((dn - 1024.0) / 1024.0, 0.0, 1.0) * 2.0) why = 4u;
+    int omode = int(pc.params.y + 0.5);
+    if (why == 0u && omode >= 1 && (flags & 1u) != 0u && dn > 3.0 &&
+        (omode == 1 ? occluded(lo, hi) : hiz_box_hidden(u_hiz, omode, lo, hi, pc.prev_vp, pc.planes, pc.cam.xyz))) why = 5u;
+
+    int lod = -1;
+    if (why == 0u && pc.params.z > 0.5 && (flags & 2u) != 0u) {
+        int levels = int(P.err.w);
+        for (int k = 0; k < levels; ++k) if (P.err[k] * px_m < pc.params.w) lod = k;
+    }
+    if (lod == 0) { first = P.a.y; count = P.a.z; }
+    else if (lod == 1) { first = P.a.w; count = P.b.x; }
+    else if (lod == 2) { first = P.b.y; count = P.b.z; }
+
+    cmd[o]      = count;
+    cmd[o + 1u] = why == 0u ? 1u : 0u;
+    cmd[o + 2u] = first;
+    cmd[o + 3u] = 0u;
+    cmd[o + 4u] = 0u;
+
+    // Counters: [0] parts in, [1] drawn, [2..5] dropped by test (frustum, small, far, occluded),
+    // [6..8] drawn at level 1..3, [9] triangles drawn, [10] triangles if all were whole.
+    atomicAdd(cmd[0], 1u);
+    if (why == 0u) {
+        atomicAdd(cmd[1], 1u);
+        if (lod >= 0) atomicAdd(cmd[6u + uint(lod)], 1u);
+        atomicAdd(cmd[9], count / 3u);
+        atomicAdd(cmd[10], P.a.x / 3u);
+    } else atomicAdd(cmd[why], 1u);
+}

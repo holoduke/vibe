@@ -457,6 +457,7 @@ add_library(vibe_engine STATIC
     src/engine/cluster_lod.cpp
     src/engine/mesh_lod.cpp
     src/engine/vk_engine/cluster_draw.cpp
+    src/engine/vk_engine/mesh_part_cull.cpp
     src/engine/vk_engine/plant_gpu.cpp
     src/engine/vk_engine/multiplayer.cpp
     src/engine/vk_engine/npc_world.cpp

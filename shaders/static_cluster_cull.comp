@@ -13,12 +13,13 @@ struct Cluster { vec4 bounds; vec4 self; vec4 parent; float self_error; float pa
 layout(std430, set = 0, binding = 0) readonly buffer Clusters { Cluster cl[]; };
 layout(std430, set = 0, binding = 1) readonly buffer Meta     { uvec4 meta[]; };   // per cluster: part, first command slot of the part, level (0 = finest)
 layout(std430, set = 0, binding = 2) buffer Commands          { uint cmd[]; };     // [0..63] counts per part; commands (5 uints) from [64]
-layout(set = 0, binding = 3) uniform sampler2D u_hiz;
+layout(set = 0, binding = 3) uniform sampler2DArray u_hiz;          // max-depth pyramids (hiz_test.glsl)
+#include "hiz_test.glsl"
 
 layout(push_constant) uniform PC {
     vec4  planes[6];
     vec4  cam;        // .xyz eye, .w pixels per radian
-    vec4  params;     // .x cluster count, .y error threshold (pixels), .z occlusion on (0/1)
+    vec4  params;     // .x cluster count, .y error threshold (pixels), .z occlusion mode (hiz_test.glsl)
     mat4  prev_vp;
     vec4  hiz;        // .xy pyramid level-0 size, .z mip count
     uvec4 loaded;     // bit per part: its finest level is on the GPU (streaming)
@@ -36,10 +37,10 @@ bool occluded(vec3 c, float r, float d) {
     float zmin = dz_std(fc.z / fc.w);
     vec2 ext = (hi - lo) * pc.hiz.xy;
     float mip = clamp(ceil(log2(max(max(ext.x, ext.y), 1.0))), 0.0, pc.hiz.z - 1.0);
-    float z = textureLod(u_hiz, vec2(lo.x, lo.y), mip).r;
-    z = max(z, textureLod(u_hiz, vec2(hi.x, lo.y), mip).r);
-    z = max(z, textureLod(u_hiz, vec2(lo.x, hi.y), mip).r);
-    z = max(z, textureLod(u_hiz, vec2(hi.x, hi.y), mip).r);
+    float z = textureLod(u_hiz, vec3(lo.x, lo.y, 0.0), mip).r;
+    z = max(z, textureLod(u_hiz, vec3(hi.x, lo.y, 0.0), mip).r);
+    z = max(z, textureLod(u_hiz, vec3(lo.x, hi.y, 0.0), mip).r);
+    z = max(z, textureLod(u_hiz, vec3(hi.x, hi.y, 0.0), mip).r);
     return zmin > z + 1e-5;
 }
 
@@ -65,7 +66,11 @@ void main() {
     float bd = distance(bw, pc.cam.xyz);
     // (the castle is its own main occluder: only clusters well away from the eye,
     // so nothing is dropped while walking through a doorway)
-    if (pc.params.z > 0.5 && bd > br + 12.0 && occluded(bw, br, bd)) return;
+    int omode = int(pc.params.z + 0.5);       // (hiz_test.glsl: 0 off, 1 the old test, else HIZ_* bits)
+    if (omode == 1 && bd > br + 12.0 && occluded(bw, br, bd)) return;
+    // (the new test keeps this one near skip: a castle cluster missing for a frame where a wall
+    //  edge close by uncovers it as the eye moves is a hole in the building, not a late tree)
+    if (omode >= 2 && bd > br + 12.0 && hiz_sphere_hidden(u_hiz, omode, bw, br, pc.prev_vp, pc.planes, pc.cam.xyz)) return;
 
     uint n = atomicAdd(cmd[m.x], 1u);
     uint o = 64u + (m.y + n) * 5u;

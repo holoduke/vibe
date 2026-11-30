@@ -19,6 +19,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/vk_engine/state/cluster_draw.h"
+#include "engine/vk_engine/state/terrain_raymarch.h"
 #include <meshoptimizer.h>
 #include "engine/log.h"
 #include "engine/vk_initializers.h"
@@ -349,7 +350,7 @@ void VulkanEngine::cull_vegetation(VkCommandBuffer cmd) {
     vkCmdPipelineBarrier2(cmd, &dep);
 
     const FrameView& fv = current_frame_view_;
-    build_veg_hiz(cmd);
+    // (the depth pyramids, the camera-cut test and the occlusion mode: occlusion_begin, earlier this frame)
     struct { glm::vec4 planes[6]; glm::vec4 cam; glm::vec4 params; glm::mat4 prev_vp; glm::vec4 hiz; } pc{};
     for (int i = 0; i < 6; ++i) pc.planes[i] = fv.frustum.planes[i];
     // Detail is chosen for the OUTPUT resolution (the upscaler reconstructs
@@ -358,27 +359,13 @@ void VulkanEngine::cull_vegetation(VkCommandBuffer cmd) {
     pc.cam = glm::vec4(fv.eye_pos, ppr);
     const uint32_t regular = veg_cluster_count_ ? veg_cluster_first_ : veg_count_;     // (clustered rocks: cull_clusters)
     pc.params = glm::vec4(float(regular), std::min(object_far_, rt_.tree_draw_distance), std::max(0.25f, rt_.veg_lod_bias) * veg_lod_res_scale(),
-                          (veg_hiz_ready_ && !std::getenv("VIBE_NO_HIZ")) ? 1.0f : 0.0f);
-    {
-        // Camera cut (teleport, respawn, big snap turn): last frame's Hi-Z
-        // no longer describes this view and would cull visible trees for a
-        // frame - skip the occlusion test once.
-        const glm::vec3 fwd = -glm::vec3(fv.inv_view[2]);
-        const bool cut = glm::distance(fv.eye_pos, veg_prev_eye_) > 8.0f ||
-                         glm::dot(fwd, veg_prev_fwd_) < 0.9f;
-        if (cut) pc.params.w = 0.0f;
-        veg_prev_eye_ = fv.eye_pos;
-        veg_prev_fwd_ = fwd;
-    }
-    pc.prev_vp = veg_prev_vp_;
+                          occl_mode_);
+    pc.prev_vp = veg_cull_prev_vp_;
     pc.hiz = glm::vec4(float(veg_hiz_w_), float(veg_hiz_h_), float(veg_hiz_mips_), glm::clamp(rt_.tree_impostor_px, 7.0f, 64.0f) * pc.params.z);   // .w: the size at which a tree becomes its card - in pixels of the OUTPUT, whatever the detail setting (the shader's measure carries that factor)
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, veg_cull_pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, veg_cull_layout_, 1, 1, &veg_set_, 0, nullptr);
     vkCmdPushConstants(cmd, veg_cull_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     vkCmdDispatch(cmd, (regular + 127) / 128, 1, 1);
-    veg_cull_prev_vp_ = pc.prev_vp;            // (cull_clusters runs next, with the same pyramid)
-    veg_cull_hiz_on_ = pc.params.w > 0.5f;
-    veg_prev_vp_ = fv.vp;          // next frame's Hi-Z = this frame's prepass
 
     mb.srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     mb.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
@@ -629,7 +616,7 @@ void VulkanEngine::create_veg_hiz() {
     ici.imageType = VK_IMAGE_TYPE_2D;
     ici.format = VK_FORMAT_R32_SFLOAT;
     ici.extent = { veg_hiz_w_, veg_hiz_h_, 1 };
-    ici.mipLevels = veg_hiz_mips_; ici.arrayLayers = 1;
+    ici.mipLevels = veg_hiz_mips_; ici.arrayLayers = 2;      // (layer 1: this frame's terrain - build_terrain_hiz)
     ici.samples = VK_SAMPLE_COUNT_1_BIT;
     ici.tiling = VK_IMAGE_TILING_OPTIMAL;
     ici.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -646,7 +633,12 @@ void VulkanEngine::create_veg_hiz() {
     for (uint32_t m = 0; m < veg_hiz_mips_; ++m) {
         vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, m, 1, 0, 1 };
         vk_check(vkCreateImageView(device_, &vci, nullptr, &veg_hiz_mip_views_[m]), "hiz mip view");
+        vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, m, 1, 1, 1 };
+        vk_check(vkCreateImageView(device_, &vci, nullptr, &veg_hiz_t_mip_views_[m]), "hiz terrain mip view");
     }
+    vci.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, veg_hiz_mips_, 0, 2 };
+    vk_check(vkCreateImageView(device_, &vci, nullptr, &veg_hiz_arr_view_), "hiz array view");
     if (!veg_hiz_sampler_) {
         VkSamplerCreateInfo si{};
         si.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -665,7 +657,7 @@ void VulkanEngine::create_veg_hiz() {
         b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
         b.image = veg_hiz_image_;
-        b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, veg_hiz_mips_, 0, 1 };
+        b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, veg_hiz_mips_, 0, 2 };
         VkDependencyInfo dep{};
         dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
         dep.imageMemoryBarrierCount = 1; dep.pImageMemoryBarriers = &b;
@@ -698,11 +690,11 @@ void VulkanEngine::create_veg_hiz() {
         cci.layout = veg_hiz_layout_;
         vk_check(vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &cci, nullptr, &veg_hiz_pipeline_), "hiz pipeline");
     }
-    VkDescriptorPoolSize ps[2] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, uint32_t(kVegHizMaxMips) },
-                                   { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, uint32_t(2 * kVegHizMaxMips) } };
+    VkDescriptorPoolSize ps[2] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, uint32_t(2 * kVegHizMaxMips) },
+                                   { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, uint32_t(4 * kVegHizMaxMips) } };     // (two layers)
     VkDescriptorPoolCreateInfo pci{};
     pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    pci.maxSets = kVegHizMaxMips; pci.poolSizeCount = 2; pci.pPoolSizes = ps;
+    pci.maxSets = 2 * kVegHizMaxMips; pci.poolSizeCount = 2; pci.pPoolSizes = ps;
     vk_check(vkCreateDescriptorPool(device_, &pci, nullptr, &veg_hiz_pool_), "hiz pool");
     for (uint32_t m = 0; m < veg_hiz_mips_; ++m) {
         VkDescriptorSetAllocateInfo dai{};
@@ -722,12 +714,33 @@ void VulkanEngine::create_veg_hiz() {
         w[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;          w[2].pImageInfo = &di2;
         vkUpdateDescriptorSets(device_, 3, w, 0, nullptr);
     }
+    // Layer 1's sets: the patch depth goes into binding 0 when it is there (build_terrain_hiz).
+    for (uint32_t m = 0; m < veg_hiz_mips_; ++m) {
+        VkDescriptorSetAllocateInfo dai{};
+        dai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        dai.descriptorPool = veg_hiz_pool_; dai.descriptorSetCount = 1; dai.pSetLayouts = &veg_hiz_set_layout_;
+        vk_check(vkAllocateDescriptorSets(device_, &dai, &veg_hiz_t_sets_[m]), "hiz terrain set");
+        VkDescriptorImageInfo di0{ depth_copy_sampler_, depth_copy_view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        VkDescriptorImageInfo di1{ VK_NULL_HANDLE, veg_hiz_t_mip_views_[m > 0 ? m - 1 : 0], VK_IMAGE_LAYOUT_GENERAL };
+        VkDescriptorImageInfo di2{ VK_NULL_HANDLE, veg_hiz_t_mip_views_[m], VK_IMAGE_LAYOUT_GENERAL };
+        VkWriteDescriptorSet w[3]{};
+        for (int k = 0; k < 3; ++k) {
+            w[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w[k].dstSet = veg_hiz_t_sets_[m]; w[k].dstBinding = uint32_t(k); w[k].descriptorCount = 1;
+        }
+        w[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[0].pImageInfo = &di0;
+        w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;          w[1].pImageInfo = &di1;
+        w[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;          w[2].pImageInfo = &di2;
+        vkUpdateDescriptorSets(device_, 3, w, 0, nullptr);
+    }
+    veg_hiz_t_src_ = VK_NULL_HANDLE;
+    veg_hiz_terrain_ok_ = false;
     veg_hiz_ready_ = false;
 }
 
 void VulkanEngine::write_veg_hiz_binding() {
     if (!veg_set_ || !veg_hiz_view_) return;
-    VkDescriptorImageInfo di{ veg_hiz_sampler_, veg_hiz_view_, VK_IMAGE_LAYOUT_GENERAL };
+    VkDescriptorImageInfo di{ veg_hiz_sampler_, veg_hiz_arr_view_, VK_IMAGE_LAYOUT_GENERAL };
     VkWriteDescriptorSet w{};
     w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     w.dstSet = veg_set_; w.dstBinding = 4; w.descriptorCount = 1;
@@ -736,10 +749,14 @@ void VulkanEngine::write_veg_hiz_binding() {
     vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
     write_cluster_hiz_binding();
     write_plant_hiz_binding();
+    write_patch_hiz_binding();
 }
 
 void VulkanEngine::destroy_veg_hiz() {
     for (auto& v : veg_hiz_mip_views_) if (v) { vkDestroyImageView(device_, v, nullptr); v = VK_NULL_HANDLE; }
+    for (auto& v : veg_hiz_t_mip_views_) if (v) { vkDestroyImageView(device_, v, nullptr); v = VK_NULL_HANDLE; }
+    if (veg_hiz_arr_view_) { vkDestroyImageView(device_, veg_hiz_arr_view_, nullptr); veg_hiz_arr_view_ = VK_NULL_HANDLE; }
+    veg_hiz_t_src_ = VK_NULL_HANDLE; veg_hiz_terrain_ok_ = false;
     if (veg_hiz_view_) vkDestroyImageView(device_, veg_hiz_view_, nullptr);
     if (veg_hiz_image_) vmaDestroyImage(allocator_, veg_hiz_image_, veg_hiz_alloc_);
     if (veg_hiz_pool_) vkDestroyDescriptorPool(device_, veg_hiz_pool_, nullptr);
@@ -797,6 +814,78 @@ void VulkanEngine::build_veg_hiz(VkCommandBuffer cmd) {
         sw = dw; sh = dh;
     }
     veg_hiz_ready_ = true;
+}
+
+// Once a frame, before any cull (frame.cpp): layer 0 of the pyramid from last frame's depth,
+// the camera-cut test, and the occlusion mode every cull shader is handed (hiz_test.glsl).
+//   VIBE_NO_HIZ=1   no occlusion culling at all;
+//   VIBE_HIZ_OLD=1  the test before 2026-11-30 (sphere, four taps, near skips, off on a 25 degree turn).
+// With the new test only a teleport (> 8 m) or a turn of more than 60 degrees in a frame is a
+// cut: it widens its rect by the motion on screen instead, and this frame's terrain (layer 1,
+// build_terrain_hiz) still culls on a cut.
+void VulkanEngine::occlusion_begin(VkCommandBuffer cmd) {
+    static const bool off = std::getenv("VIBE_NO_HIZ") != nullptr;
+    static const bool old = std::getenv("VIBE_HIZ_OLD") != nullptr;
+    const FrameView& fv = current_frame_view_;
+    build_veg_hiz(cmd);
+    const glm::vec3 fwd = -glm::vec3(fv.inv_view[2]);
+    const bool cut = glm::distance(fv.eye_pos, veg_prev_eye_) > 8.0f ||
+                     glm::dot(fwd, veg_prev_fwd_) < (old ? 0.9f : 0.5f);
+    veg_prev_eye_ = fv.eye_pos;
+    veg_prev_fwd_ = fwd;
+    veg_cull_prev_vp_ = veg_prev_vp_;          // the view the pyramid's layer 0 was made for
+    veg_cull_hiz_on_ = veg_hiz_ready_ && !off && !cut;
+    veg_prev_vp_ = fv.vp;                      // next frame's layer 0 = this frame's depth
+    veg_hiz_terrain_ok_ = false;
+    occl_mode_ = !veg_cull_hiz_on_ ? 0.0f : (old ? 1.0f : 2.0f);
+}
+
+// Layer 1 of the pyramid: this frame's patch terrain, drawn before the culls
+// (terrain_patches_early). View distance in metres, MAX of each 2 x 2 (hiz_build.comp mode 2).
+void VulkanEngine::build_terrain_hiz(VkCommandBuffer cmd) {
+    static const bool off = std::getenv("VIBE_NO_HIZ") != nullptr || std::getenv("VIBE_HIZ_OLD") != nullptr;
+    if (off || !veg_hiz_pipeline_ || !veg_hiz_image_ || !tr_ || !tr_->lr_depth_view) return;
+    if (tr_->lr_extent.width != render_extent_.width || tr_->lr_extent.height != render_extent_.height) return;
+    if (veg_hiz_t_src_ != tr_->lr_depth_view) {
+        // (the patch depth was made anew - a resize, the setting: rare; the sets may be in use)
+        vkDeviceWaitIdle(device_);
+        VkDescriptorImageInfo di0{ depth_copy_sampler_, tr_->lr_depth_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        for (uint32_t m = 0; m < veg_hiz_mips_; ++m) {
+            VkWriteDescriptorSet w{};
+            w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w.dstSet = veg_hiz_t_sets_[m]; w.dstBinding = 0; w.descriptorCount = 1;
+            w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w.pImageInfo = &di0;
+            vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
+        }
+        veg_hiz_t_src_ = tr_->lr_depth_view;
+    }
+    VkMemoryBarrier2 mb{};
+    mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+    mb.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    mb.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
+                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    VkDependencyInfo dep{};
+    dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dep.memoryBarrierCount = 1; dep.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(cmd, &dep);
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    mb.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, veg_hiz_pipeline_);
+    uint32_t sw = render_extent_.width, sh = render_extent_.height;
+    for (uint32_t m = 0; m < veg_hiz_mips_; ++m) {
+        uint32_t dw = std::max(1u, veg_hiz_w_ >> m), dh = std::max(1u, veg_hiz_h_ >> m);
+        int32_t info[4] = { m == 0 ? 2 : 0, int32_t(sw), int32_t(sh), 0 };
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, veg_hiz_layout_, 0, 1,
+                                &veg_hiz_t_sets_[m], 0, nullptr);
+        vkCmdPushConstants(cmd, veg_hiz_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, info);
+        vkCmdDispatch(cmd, (dw + 7) / 8, (dh + 7) / 8, 1);
+        vkCmdPipelineBarrier2(cmd, &dep);
+        sw = dw; sh = dh;
+    }
+    veg_hiz_terrain_ok_ = true;
+    occl_mode_ = float(int(occl_mode_ + 0.5f) | 4);
 }
 
 // Blast damage to the forest. Every tree / bush whose base lies inside the

@@ -344,6 +344,8 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
             vkCmdDrawIndexedIndirectCount(cmd, cb, 256 + VkDeviceSize(g.cl_cmd_base) * sizeof(VkDrawIndexedIndirectCommand),
                                           cb, VkDeviceSize(g.cl_part) * 4, g.cl_count, sizeof(VkDrawIndexedIndirectCommand));
         }
+        // (the camera's passes: the part's command from the GPU cull - hidden or not, at which level: mesh_part_cull.cpp)
+        else if (part_cull_draw(cmd, gp, shadow_layout != VK_NULL_HANDLE)) {}
         else if (lod >= 0)
             vkCmdDrawIndexed(cmd, g.lod_count[lod], 1, g.lod_first[lod], 0, 0);
         else

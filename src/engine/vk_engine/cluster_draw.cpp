@@ -139,8 +139,8 @@ void VulkanEngine::init_cluster_draw() {
 
 // The depth pyramid (re-made when the window size changes: vegetation.cpp calls this again).
 void VulkanEngine::write_cluster_hiz_binding() {
-    if (scl_->set && veg_hiz_view_ && veg_hiz_sampler_) {
-        VkDescriptorImageInfo si{ veg_hiz_sampler_, veg_hiz_view_, VK_IMAGE_LAYOUT_GENERAL };
+    if (scl_->set && veg_hiz_arr_view_ && veg_hiz_sampler_) {
+        VkDescriptorImageInfo si{ veg_hiz_sampler_, veg_hiz_arr_view_, VK_IMAGE_LAYOUT_GENERAL };      // (both layers: hiz_test.glsl)
         VkWriteDescriptorSet sw{};
         sw.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         sw.dstSet = scl_->set; sw.dstBinding = 3; sw.descriptorCount = 1;
@@ -150,8 +150,8 @@ void VulkanEngine::write_cluster_hiz_binding() {
         if (scl_->set_shadow) { sw.dstSet = scl_->set_shadow; vkUpdateDescriptorSets(device_, 1, &sw, 0, nullptr); }
         scl_->hiz_bound = true;
     }
-    if (!cl_->set || !veg_hiz_view_ || !veg_hiz_sampler_) return;
-    VkDescriptorImageInfo ii{ veg_hiz_sampler_, veg_hiz_view_, VK_IMAGE_LAYOUT_GENERAL };
+    if (!cl_->set || !veg_hiz_arr_view_ || !veg_hiz_sampler_) return;
+    VkDescriptorImageInfo ii{ veg_hiz_sampler_, veg_hiz_arr_view_, VK_IMAGE_LAYOUT_GENERAL };
     VkWriteDescriptorSet w{};
     w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     w.dstSet = cl_->set; w.dstBinding = 7; w.descriptorCount = 1;
@@ -213,8 +213,8 @@ void VulkanEngine::cull_clusters(VkCommandBuffer cmd) {
     pc.cam = glm::vec4(fv.eye_pos, ppr);
     pc.range = glm::uvec4(veg_cluster_first_, veg_cluster_count_, cl_->vis_base, cl_->cmd_cap);
     // One pixel of error at detail 1; the vegetation detail slider scales it.
-    const bool occl = veg_cull_hiz_on_ && veg_hiz_view_ && !std::getenv("VIBE_NO_CLUSTER_OCCL");
-    pc.params = glm::vec4(object_far_, 1.0f / std::max(0.25f, rt_.veg_lod_bias), occl ? 1.0f : 0.0f, 0.0f);
+    const bool occl = veg_hiz_view_ && !std::getenv("VIBE_NO_CLUSTER_OCCL");
+    pc.params = glm::vec4(object_far_, 1.0f / std::max(0.25f, rt_.veg_lod_bias), occl ? occl_mode_ : 0.0f, 0.0f);      // (.z the occlusion mode: occlusion_begin)
     pc.prev_vp = veg_cull_prev_vp_;
     pc.hiz = glm::vec4(float(veg_hiz_w_), float(veg_hiz_h_), float(veg_hiz_mips_), 0.0f);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cl_->pipeline);
@@ -518,8 +518,8 @@ void VulkanEngine::cull_static_clusters(VkCommandBuffer cmd) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, scl_->pipeline);
     // 1. The camera's view.
     for (int i = 0; i < 6; ++i) pc.planes[i] = fv.frustum.planes[i];
-    const bool occl = veg_cull_hiz_on_ && !std::getenv("VIBE_NO_CLUSTER_OCCL");
-    pc.params = glm::vec4(float(scl_->total), 1.0f, occl ? 1.0f : 0.0f, 0.0f);
+    const bool occl = !std::getenv("VIBE_NO_CLUSTER_OCCL");
+    pc.params = glm::vec4(float(scl_->total), 1.0f, occl ? occl_mode_ : 0.0f, 0.0f);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, scl_->layout, 0, 1, &scl_->set, 0, nullptr);
     vkCmdPushConstants(cmd, scl_->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     vkCmdDispatch(cmd, (scl_->total + 63) / 64, 1, 1);

@@ -1207,9 +1207,9 @@ void main() {
         // noise in shadowed ground. With shared directions sky_vis is a
         // deterministic function of world position: smooth, stable.
         const int kProbeN = 16;
-        // Terrain instance mask is 0x05 (bits 0+2): 0xFD still hit it. 0xFA
-        // = every bit except 0 and 2 -> castle / brushes / props only.
-        const uint kProbeMask = 0xFAu;
+        // Terrain instance mask is 0x0D (bits 0, 2, 3): 0xFD still hit it. 0xF2
+        // = every bit except 0, 2 and 3 -> castle / brushes / props only.
+        const uint kProbeMask = 0xF2u;
         vec3 probe_origin = world_pos + vec3(0.0, 0.10, 0.0);
         // Hemisphere around the surface normal (was world-up: on slopes
         // half the rays pointed into the hill).
@@ -1871,7 +1871,7 @@ void main() {
                                     hash12(gl_FragCoord.xy + fs * 53.0 + 17.0), sm_rad)) {
                     refl = sm_rad;
                 } else
-                if (closest_hit_m(ro, rd, rr_q ? 300.0 : 120.0, 0x01u, th)) {
+                if (closest_hit_m(ro, rd, rr_q ? 300.0 : 120.0, 0x08u, th)) {      // (0x08: the reflection mask - far small instances are out of it, rt.cpp kRtMaskGiRefl)
                     vec3 hp = ro + rd * th;
                     vec3 hn = lp_hit_normal(rd);
                     vec3 halb = (rd.y < -0.3 && hp.y < 23.5) ? vec3(0.33, 0.45, 0.27)

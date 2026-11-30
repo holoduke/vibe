@@ -40,7 +40,8 @@ struct Inst { vec4 pos_scale; vec4 rot_tint; };
 layout(std430, set = 0, binding = 1) writeonly buffer Packed { Inst packed[]; };
 layout(std430, set = 0, binding = 2) buffer Commands        { uint cmd[]; };       // 5 uints per (species, level)
 layout(std430, set = 0, binding = 3) readonly buffer Params { vec4 par[]; };       // (after the species table: this pass's numbers)
-layout(set = 0, binding = 4) uniform sampler2D u_hiz;                              // max-depth pyramid of the previous frame
+layout(set = 0, binding = 4) uniform sampler2DArray u_hiz;                              // max-depth pyramids (hiz_test.glsl)
+#include "hiz_test.glsl"
 layout(set = 0, binding = 5) uniform sampler2D u_rules;                            // long grass: density (0 = none), dryness, -, -
 layout(set = 0, binding = 6) uniform sampler2D u_height;                           // the home tile's heights (m), 2048 m square
 layout(set = 0, binding = 7) uniform sampler2D u_lawn;                             // the lawn's mask: r = grass, g = slope
@@ -50,7 +51,7 @@ layout(set = 0, binding = 9) uniform sampler2D u_shade;                         
 
 layout(push_constant) uniform PC {
     vec4  planes[6];
-    vec4  cam;        // .xyz eye, .w 1 = use the depth pyramid
+    vec4  cam;        // .xyz eye, .w the occlusion mode (hiz_test.glsl)
     mat4  prev_vp;
     vec4  misc;       // .x where this kind's numbers start in `par`, .y 1 = the ground has its close relief (raymarched terrain), .z water level, .w 1 = the ground beyond the home tile may be read (u_near)
 } pc;
@@ -182,13 +183,13 @@ bool occluded(vec3 c, float r) {
     vec4 nc = pc.prev_vp * vec4(c + normalize(pc.cam.xyz - c) * r, 1.0);
     if (nc.w <= 1e-4) return false;
     float znear = dz_std(nc.z / nc.w);
-    vec2  sz  = vec2(textureSize(u_hiz, 0));
+    vec2  sz  = vec2(textureSize(u_hiz, 0).xy);
     float mip = clamp(ceil(log2(max(max(ext.x * sz.x, ext.y * sz.y), 1.0))), 0.0, float(textureQueryLevels(u_hiz) - 1));
-    float z = textureLod(u_hiz, lo, mip).r;
-    z = max(z, textureLod(u_hiz, vec2(hi.x, lo.y), mip).r);
-    z = max(z, textureLod(u_hiz, vec2(lo.x, hi.y), mip).r);
-    z = max(z, textureLod(u_hiz, hi, mip).r);
-    z = max(z, textureLod(u_hiz, (lo + hi) * 0.5, mip).r);
+    float z = textureLod(u_hiz, vec3(lo, 0.0), mip).r;
+    z = max(z, textureLod(u_hiz, vec3(hi.x, lo.y, 0.0), mip).r);
+    z = max(z, textureLod(u_hiz, vec3(lo.x, hi.y, 0.0), mip).r);
+    z = max(z, textureLod(u_hiz, vec3(hi, 0.0), mip).r);
+    z = max(z, textureLod(u_hiz, vec3((lo + hi) * 0.5, 0.0), mip).r);
     return znear > z + 1e-5;
 }
 
@@ -440,7 +441,9 @@ void main() {
     if (distance(c, pc.cam.xyz) >= r) {
         for (int p = 0; p < 6; ++p)
             if (dot(pc.planes[p].xyz, c) + pc.planes[p].w < -r) return;
-        if (pc.cam.w > 0.5 && occluded(c, r)) return;
+        int omode = int(pc.cam.w + 0.5);      // (hiz_test.glsl: 0 off, 1 the old test, else HIZ_* bits)
+        if (omode == 1 && occluded(c, r)) return;
+        if (omode >= 2 && hiz_sphere_hidden(u_hiz, omode, c, r, pc.prev_vp, pc.planes, pc.cam.xyz)) return;
     }
 
     // ---- 7. The record ----

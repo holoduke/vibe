@@ -860,7 +860,9 @@ void VulkanEngine::bake_static_brushes() {
         // bit 2 (0x04) = "GI occluder" — terrain must bounce GI (the green
         // ground bounce), so it's set here. Dynamic crates clear bit 2 so
         // moving crates inject no GI; the GI ray uses cull-mask 0x04.
-        tinst.mask = 0x05;
+        // bit 3 (0x08) = "seen by the deferred reflection rays" (they used 0x01 before the far
+        // mask: the terrain keeps being seen by them). See kRtMaskGiRefl in rebuild_tlas.
+        tinst.mask = 0x0D;
         tinst.instanceShaderBindingTableRecordOffset = 0;
         tinst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         tinst.accelerationStructureReference = terrain_blas_device_address_;
@@ -1060,6 +1062,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         // Shadow + AO rays use cull-mask 0x01 (excludes anything without
         // bit 0 set — sparks + bullets are mask 0xFE so they're skipped);
         // GI + reflection rays use 0xFF and see everything.
+        // (2026-11-30: no longer so - the masks by ray type are listed at kRtMaskGiRefl below.)
         inst.mask = mask;
         // (no hit shaders are used - ray queries only - so the record offset is free as a tag: 1 = a person's
         //  traced copy, which the lighting's rays look through near their start: deferred_lighting.frag g_rq_body)
@@ -1077,6 +1080,34 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     };
 
     constexpr glm::vec4 kNoTex(-1.0f, -1.0f, 1.0f, 0.0f);
+
+    // Far TLAS masking, the mild form. The masks by ray type:
+    //   0x01 sun shadow / AO for non-terrain receivers (and the terrain BLAS)
+    //   0x02 the terrain's sun shadow / AO (no terrain BLAS)
+    //   0x04 deferred GI bounce (deferred_lighting.frag) - static geometry only
+    //   0x08 deferred reflections (deferred_lighting.frag; they used 0x01 before)
+    //   0x10 the raymarched terrain's GI bounce and the water's reflection
+    //        (terrain_raymarch.frag closest_hit_material_no_terrain; they used 0x02 before)
+    //   0x80 castle masonry (wall relief); the sky probe uses 0xF2 (no terrain)
+    // An instance beyond kFarMaskD from the eye whose box diagonal is under kFarMaskDiag loses
+    // the GI / reflection bits (0x04 | 0x08 | 0x10) and keeps its shadow bits: Vibe's far sun
+    // shadows are rays, so it still casts; only bounce light and reflections stop seeing it.
+    // DEFAULT OFF (2026-11-30): measured at the service station (~2100 of ~6000 instances
+    // masked) the lighting pass did not change beyond run-to-run noise (0.35 vs 0.32 ms).
+    // VIBE_RT_FAR_MASK=1 switches it on, VIBE_NO_RT_FAR_MASK=1 keeps it off whatever else says.
+    static const bool kFarMaskOn = std::getenv("VIBE_RT_FAR_MASK") != nullptr && std::getenv("VIBE_NO_RT_FAR_MASK") == nullptr;
+    constexpr float kFarMaskD = 150.0f, kFarMaskDiag = 2.0f;
+    constexpr uint32_t kRtMaskGiRefl = 0x04u | 0x08u | 0x10u;
+    const glm::vec3 mask_eye = player_.eye_position();
+    uint32_t n_far_masked = 0;
+    auto far_mask = [&](uint32_t mask, const glm::vec3& mn, const glm::vec3& mx) -> uint32_t {
+        if (!kFarMaskOn) return mask;
+        if (glm::length(mx - mn) >= kFarMaskDiag) return mask;
+        const glm::vec3 q = glm::clamp(mask_eye, mn, mx);
+        if (glm::dot(q - mask_eye, q - mask_eye) <= kFarMaskD * kFarMaskD) return mask;
+        ++n_far_masked;
+        return mask & ~kRtMaskGiRefl;
+    };
 
     // Vegetation / rocks near the camera (per-archetype LOD1 BLAS) - the
     // first dynamic block, so their material slots [static_mats,
@@ -1098,6 +1129,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
             if (want > mesh_reserve + 64u || want + 64u < mesh_reserve) mesh_reserve = want;
         }
         static uint32_t veg_cap_used = 0;
+        static uint32_t veg_far_masked_n = 0;      // (the cached trees and rocks taken out of the GI / reflection masks)
         const uint32_t veg_cap_now = tlas_max_instances_ > static_n + 1024u + mesh_reserve ? tlas_max_instances_ - static_n - 1024u - mesh_reserve : 0u;
         if (veg_tlas_cache_list_ != veg_rt_list_ || veg_tlas_cache_base_ != static_mats ||
             veg_tlas_cache_tex_ != tex_on || veg_tlas_cache_season_ != season_sig || veg_cap_used != veg_cap_now) {
@@ -1107,6 +1139,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
             veg_tlas_cache_base_ = static_mats;
             veg_tlas_cache_tex_ = tex_on;
             veg_tlas_inst_.clear();
+            veg_far_masked_n = 0;
             std::vector<glm::vec4> vmats;
             std::vector<glm::mat4> vprevs;
             // Leave room for the mesh parts (above), jets, crates, projectiles and particles.
@@ -1149,6 +1182,11 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
                     for (int col4 = 0; col4 < 4; ++col4) inst.transform.matrix[row][col4] = m[col4][row];
                 inst.instanceCustomIndex = static_mats + uint32_t(veg_tlas_inst_.size());
                 inst.mask = 0x7F;
+                {   // far small bush / rock: out of the GI and reflection masks (above; picked again every 12 m)
+                    const float r = veg_arch_[size_t(a)].radius * s * std::max(ysq, 1.0f);
+                    const float dv = glm::distance(mask_eye, glm::vec3(I.pos_scale)) - r;
+                    if (kFarMaskOn && 2.0f * r < kFarMaskDiag && dv > kFarMaskD) { inst.mask &= ~kRtMaskGiRefl; ++veg_far_masked_n; }
+                }
                 inst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
                 inst.accelerationStructureReference = veg_blas_[bq].addr;
                 {   // foliage-atlas cell + 1 for the alpha-tested leaf cards (ray queries read it back)
@@ -1173,6 +1211,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
             }
         }
         const uint32_t nv = uint32_t(veg_tlas_inst_.size());
+        n_far_masked += veg_far_masked_n;
         if (nv > 0) std::memcpy(dst + n, veg_tlas_inst_.data(), sizeof(VkAccelerationStructureInstanceKHR) * nv);
         n += nv;
         mat_idx += nv;
@@ -1322,8 +1361,12 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
                         g.triplanar ? g.uv_scale : (g.tex_albedo == 1 ? 0.12f : 0.55f), 0.0f)
             : kNoTex;
         write_instance(g.xf, g.xf_prev, glm::vec4(tex_on ? g.tint : g.fallback, 1.0f),
-                       glm::vec3(0.0f), false, g.blas_addr, tex, 0xFFu);
+                       glm::vec3(0.0f), false, g.blas_addr, tex, far_mask(0xFFu, g.bmin, g.bmax));
     }
+    { static const bool lg = std::getenv("VIBE_LOG_TLAS") != nullptr;
+      if (lg && frame_number_ % 120 == 0)
+          log::infof("[rt] far mask%s: %u instances out of the GI / reflection masks (beyond %.0f m, diagonal under %.1f m)",
+                     kFarMaskOn ? "" : " (off)", n_far_masked, kFarMaskD, kFarMaskDiag); }
     { static const bool lg = std::getenv("VIBE_LOG_TLAS") != nullptr;      // (VIBE_LOG_TLAS=1: how full the structure is)
       if (lg && frame_number_ % 120 == 0) log::infof("[rt] TLAS instances after the mesh parts: %u of %u", n, tlas_max_instances_); }
 
@@ -1349,15 +1392,16 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         glm::mat4 scale_m = glm::scale(glm::mat4(1.0f),
                                        glm::vec3(0.006f, p.half_length, 0.006f));
         glm::mat4 m = align * scale_m;
-        // Mask 0xFC: clears bit 0 (no shadow-caster for non-terrain
+        // Mask 0x60: clears bit 0 (no shadow-caster for non-terrain
         // receivers) AND bit 1 (no shadow-caster for terrain receivers).
         // Bullets are sub-mm cylinders moving at 600 m/s — their contact
-        // shadow streaks alias visibly in the soft-shadow penumbra. GI/
-        // reflection rays still see them via mask 0xFF so the tracer
-        // line shows up in shiny surfaces.
+        // shadow streaks alias visibly in the soft-shadow penumbra. Rays
+        // with mask 0xFF and the sky probe still see them. (Was 0x78; bits
+        // 3 and 4 are now the reflection / terrain-GI masks, which did not
+        // see bullets before either - see the far-mask note above.)
         write_instance(m, m, p.color, p.emissive,
                        /*full_emissive=*/true, cylinder_blas_device_address_,
-                       kNoTex, 0x78);
+                       kNoTex, 0x60);
     }
 
     // The soldiers (their BLAS is in model space).

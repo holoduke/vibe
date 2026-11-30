@@ -413,7 +413,10 @@ void VulkanEngine::begin_frame_commands(FrameData& frame, uint32_t gpu_query_slo
             vkCmdUpdateBuffer(frame.command_buffer, exposure_buf_, 112, sizeof(gb), &gb);
         }
     }
-    { CPU_SCOPE("+veg-cull"); cull_vegetation(frame.command_buffer); prof_mark(frame.command_buffer, "cull_veg"); cull_clusters(frame.command_buffer); prof_mark(frame.command_buffer, "cull_clusters"); cull_plants(frame.command_buffer); prof_mark(frame.command_buffer, "cull_plants"); cull_static_clusters(frame.command_buffer); }
+    // The depth pyramids the culls test against (shaders/hiz_test.glsl): last frame's depth, then
+    // this frame's patch terrain - drawn here, before the culls (terrain_patches_early).
+    { CPU_SCOPE("+occlusion"); occlusion_begin(frame.command_buffer); terrain_patches_early(frame.command_buffer); prof_mark(frame.command_buffer, "occl_pyramids"); }
+    { CPU_SCOPE("+veg-cull"); cull_vegetation(frame.command_buffer); prof_mark(frame.command_buffer, "cull_veg"); cull_clusters(frame.command_buffer); prof_mark(frame.command_buffer, "cull_clusters"); cull_plants(frame.command_buffer); prof_mark(frame.command_buffer, "cull_plants"); cull_static_clusters(frame.command_buffer); cull_mesh_parts(frame.command_buffer); prof_mark(frame.command_buffer, "cull_parts"); }
     prof_mark(frame.command_buffer, "cull");
 
     // Quadtree CLOD terrain: select nodes + fill this frame's instance

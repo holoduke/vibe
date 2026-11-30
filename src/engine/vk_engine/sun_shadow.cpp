@@ -11,8 +11,44 @@
 #include "engine/vk_engine/state/sun_shadow.h"
 #include "engine/vk_pipelines.h"
 #include "engine/frustum.h"
+#include "engine/vk_engine/state/static_clusters.h"
+#include "engine/log.h"
 
 namespace vibe {
+
+namespace {
+// Shadow-caster cut (the sun map). What the map is read for: the sun shadow on grass
+// (grass.vert, grass_raymarch.frag), the scatter plants (scatter.vert) and the water
+// (terrain_rm_main_water.glsl) - every other surface takes its sun shadow from rays. So a
+// caster is dropped when (a) its box, projected into the map, is under kMinTexels texels in
+// BOTH x and y (sized by the projected box: a thin long pole spans many texels along its
+// length and stays), or (b) it is small and far: box diagonal <= 1 m, more than 16 m from
+// the eye, and diagonal / distance <= 0.015. VIBE_NO_SHADOW_CUT=1 switches both off.
+const bool kNoShadowCut = std::getenv("VIBE_NO_SHADOW_CUT") != nullptr;
+constexpr float kMinTexels = 8.0f;
+struct CasterCut {
+    glm::mat4 vp;
+    float half_dim = 512.0f;        // texels per NDC unit
+    glm::vec3 eye{ 0.0f };
+    float y_stretch = 1.0f;         // 1 / sin(sun elevation): the map's y runs along the sun's ground direction
+    bool keep(const glm::vec3& mn, const glm::vec3& mx) const {
+        if (kNoShadowCut) return true;
+        const glm::vec3 s = mx - mn;
+        // ortho light: NDC extent of a box = sum over its axes of |row| * size (exact, no corners)
+        const float tx = (std::abs(vp[0][0]) * s.x + std::abs(vp[1][0]) * s.y + std::abs(vp[2][0]) * s.z) * half_dim;
+        // (along the sun's ground direction the shadow on the ground is longer than the caster's
+        //  extent seen from the sun: at a low sun a 1 m post throws a 4 m shadow - size it by that)
+        const float ty = (std::abs(vp[0][1]) * s.x + std::abs(vp[1][1]) * s.y + std::abs(vp[2][1]) * s.z) * half_dim * y_stretch;
+        if (tx < kMinTexels && ty < kMinTexels) return false;
+        const float diag = glm::length(s);
+        if (diag <= 1.0f) {
+            const float d = glm::distance(eye, glm::clamp(eye, mn, mx));
+            if (d >= 16.0f && diag <= 0.015f * d) return false;
+        }
+        return true;
+    }
+};
+}
 
 void VulkanEngine::init_sun_shadow_pipeline() {
     std::string sd = VIBE_SHADER_DIR;
@@ -322,17 +358,47 @@ void VulkanEngine::render_sun_shadow_pass(VkCommandBuffer cmd) {
     // whose AABB intersects the ortho box need rasterising. Cuts ~80%
     // of brush draws when the player isn't inside the keep — was the
     // dominant cost behind the 14-second TDR repro.
+    const CasterCut cut{ vp, 0.5f * float(sun_->shadow_dim), player_.eye_position(),
+                         1.0f / std::max(std::sin(glm::radians(rt_.sun_pitch_deg)), 0.2f) };
+    uint32_t n_drawn[3] = { 0, 0, 0 }, n_cut[3] = { 0, 0, 0 };     // brushes, mesh parts, props
     VkDeviceSize cube_off = 0;
     vkCmdBindVertexBuffers(cmd, 0, 1, &cube_mesh_.vertex_buffer, &cube_off);
     vkCmdBindIndexBuffer(cmd, cube_mesh_.index_buffer, 0, VK_INDEX_TYPE_UINT32);
     for (size_t i = 0; i < world_.brushes.size(); ++i) {
         const auto& a = world_.render_aabbs[i];
         if (!aabb_visible(light_frustum, a.min, a.max)) continue;
+        if (!cut.keep(a.min, a.max)) { ++n_cut[0]; continue; }
+        ++n_drawn[0];
         push_shadow(static_brush_models_[i]);   // pre-baked, see init_world
         vkCmdDrawIndexed(cmd, cube_mesh_.index_count, 1, 0, 0, 0);
     }
     if (!castle_meshes_.empty()) {
-        draw_castle_meshes(cmd, vp, vp, light_frustum, true, sun_->shadow_pipeline_layout);
+        if (kNoShadowCut) {
+            draw_castle_meshes(cmd, vp, vp, light_frustum, true, sun_->shadow_pipeline_layout);
+        } else {
+            // The mesh parts with the caster cut: the sun map's own selection (the same draws as
+            // draw_castle_meshes' depth-only shadow branch - glass skipped, the sun's cluster
+            // selection for clustered parts - minus the parts too small to show in the map).
+            VkDeviceSize off = 0;
+            for (const CastleMeshGpu* gp : mesh_parts_now()) {
+                const CastleMeshGpu& g = *gp;
+                if (!aabb_visible(light_frustum, g.bmin, g.bmax)) continue;
+                if (g.tex_albedo == -3) continue;
+                if (!cut.keep(g.bmin, g.bmax)) { ++n_cut[1]; continue; }
+                ++n_drawn[1];
+                const bool clustered = scl_->ready && g.cl_part >= 0 && size_t(g.cl_part) < scl_->parts.size();
+                vkCmdBindVertexBuffers(cmd, 0, 1, &g.mesh.vertex_buffer, &off);
+                VkBuffer ib = g.mesh.index_buffer;
+                if (clustered) { const SclPart& P = scl_->parts[size_t(g.cl_part)]; ib = (P.state == 2 && P.ib_full) ? P.ib_full : P.ib_coarse; }
+                vkCmdBindIndexBuffer(cmd, ib, 0, VK_INDEX_TYPE_UINT32);
+                push_shadow(g.xf);
+                if (clustered)
+                    vkCmdDrawIndexedIndirectCount(cmd, scl_->cmd_shadow_buf, 256 + VkDeviceSize(g.cl_cmd_base) * sizeof(VkDrawIndexedIndirectCommand),
+                                                  scl_->cmd_shadow_buf, VkDeviceSize(g.cl_part) * 4, g.cl_count, sizeof(VkDrawIndexedIndirectCommand));
+                else
+                    vkCmdDrawIndexed(cmd, g.mesh.index_count, 1, 0, 0, 0);
+            }
+        }
         draw_aa(cmd, vp, vp, light_frustum, true, sun_->shadow_pipeline_layout);
         draw_rocket(cmd, vp, vp, true, sun_->shadow_pipeline_layout);
         vkCmdBindVertexBuffers(cmd, 0, 1, &cube_mesh_.vertex_buffer, &cube_off);
@@ -346,6 +412,8 @@ void VulkanEngine::render_sun_shadow_pass(VkCommandBuffer cmd) {
                                                             : DynRender{};
         if (!dr.valid) continue;
         if (!aabb_visible(light_frustum, dr.aabb_min, dr.aabb_max)) continue;
+        if (!cut.keep(dr.aabb_min, dr.aabb_max)) { ++n_cut[2]; continue; }
+        ++n_drawn[2];
         // dr.model = dr.world * scale(full_size), baked once per frame.
         push_shadow(dr.model);
         vkCmdDrawIndexed(cmd, cube_mesh_.index_count, 1, 0, 0, 0);
@@ -408,6 +476,12 @@ void VulkanEngine::render_sun_shadow_pass(VkCommandBuffer cmd) {
     }
 
     vkCmdEndRendering(cmd);
+    {   // VIBE_LOG_SHADOW_CUT=1: what the caster cut kept and dropped (every 120th frame)
+        static const bool lg = std::getenv("VIBE_LOG_SHADOW_CUT") != nullptr;
+        if (lg && frame_number_ % 120 < 2)
+            log::infof("[shadow cut] sun map%s: brushes %u drawn / %u cut, mesh parts %u / %u, props %u / %u",
+                       kNoShadowCut ? " (cut off)" : "", n_drawn[0], n_cut[0], n_drawn[1], n_cut[1], n_drawn[2], n_cut[2]);
+    }
 
     // Transition back to SHADER_READ_ONLY so grass.vert can sample it.
     vkinit::transition_image_aspect(cmd, sun_->shadow_image,

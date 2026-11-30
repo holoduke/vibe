@@ -239,16 +239,18 @@ bool closest_hit_no_terrain(vec3 origin, vec3 dir, float t_max,
     return true;
 }
 
-// Closest-hit + material lookup (mask 0x02 — terrain BLAS skipped).
+// Closest-hit + material lookup (mask 0x10 — terrain BLAS skipped; was 0x02,
+// the same set less the far small instances: rt.cpp kRtMaskGiRefl).
 // Used by the path-traced GI loop to find castle / dyn-prop bounce
-// hits and look up their albedo for the throughput tint.
+// hits and look up their albedo for the throughput tint, and by the
+// water's reflection.
 bool closest_hit_material_no_terrain(vec3 origin, vec3 dir, float t_max,
                                      out float out_t,
                                      out int out_inst,
                                      out int out_prim) {
     rayQueryEXT rq;
     rayQueryInitializeEXT(rq, topLevelAS, g_rq_leaf_solid ? gl_RayFlagsOpaqueEXT : gl_RayFlagsNoneEXT,
-                          0x02, origin, 0.001, dir, t_max);
+                          0x10, origin, 0.001, dir, t_max);
     while (rayQueryProceedEXT(rq)) {
         if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
             leaf_card_hit(rq)) rayQueryConfirmIntersectionEXT(rq);

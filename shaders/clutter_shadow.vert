@@ -27,6 +27,27 @@ void main() {
     }
     // Distance fade (scatter.vert): shrink over the last 25 % of reach.
     float dist = distance(base, pc.cam.xyz);
+    // Shadow-caster cut (the sun's two maps: lamp.w -1 = the 64 m map, -2 = the 16 m near map;
+    // clutter_shadow.cpp sets it, VIBE_NO_SHADOW_CUT=1 leaves it 0). lamp.x = the mesh's box
+    // diagonal at scale 1, .y = the least size kept (8 texels of this map, m), .z = from what
+    // distance that size rule applies.
+    if (pc.lamp.w < 0.0) {
+        float diag = pc.lamp.x * s;
+        bool cut = (diag < pc.lamp.y && dist >= pc.lamp.z) ||                       // under 8 texels
+                   (diag <= 1.0 && dist >= 16.0 && diag <= 0.015 * dist);          // small and far
+        // The 64 m map is not read where the near map has full weight (|ndc| < 0.80 / 4:
+        // deferred_lighting.frag, terrain_rm_main_light.glsl): a caster whose whole shadow
+        // falls there is drawn into the near map only. (32 m: kClutterHalf; + 2 texels of PCF
+        // and the sway as margin.)
+        if (pc.lamp.w > -1.5) {
+            vec4 lc0 = pc.light_vp * vec4(base, 1.0);
+            cut = cut || max(abs(lc0.x), abs(lc0.y)) + (diag + 0.1) / 32.0 + 0.002 < 0.2;      // (every point of it lies within diag of its base)
+        }
+        if (cut) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            return;
+        }
+    }
     float max_d = max(pc.p.z, 10.0);
     float reach = max_d * clamp(s * 2.2 + 0.22, 0.22, 0.85);
     if (pc.p.y < 0.5 && inRotTint.x > 12.5) reach = max_d * 0.85;      // (scree: seen to the full range, scatter.vert)

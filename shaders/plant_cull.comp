@@ -16,12 +16,13 @@ layout(std430, set = 0, binding = 0) readonly buffer Plants  { Inst inst[]; };
 layout(std430, set = 0, binding = 1) writeonly buffer Packed { Inst packed[]; };
 layout(std430, set = 0, binding = 2) buffer Commands        { uint cmd[]; };       // 5 uints per (species, level): VkDrawIndexedIndirectCommand
 layout(std430, set = 0, binding = 3) readonly buffer Species { vec4 spec[]; };     // per species: first instance, count, max draw distance, -
-layout(set = 0, binding = 4) uniform sampler2D u_hiz;                              // max-depth pyramid of the previous frame
+layout(set = 0, binding = 4) uniform sampler2DArray u_hiz;                              // max-depth pyramids (hiz_test.glsl)
+#include "hiz_test.glsl"
 
 layout(push_constant) uniform PC {
     vec4  planes[6];
     vec4  cam;        // .xyz eye, .w pixels per radian
-    vec4  params;     // .x plant count, .y species count, .z occlusion on (0/1), .w far-level distance 1
+    vec4  params;     // .x plant count, .y species count, .z occlusion mode (hiz_test.glsl), .w far-level distance 1
     mat4  prev_vp;
     vec4  hiz;        // .xy pyramid level-0 size, .z mip count, .w far-level distance 2
 } pc;
@@ -38,10 +39,10 @@ bool occluded(vec3 c, float r, float d) {
     float zmin = dz_std(fc.z / fc.w);
     vec2 ext = (hi - lo) * pc.hiz.xy;
     float mip = clamp(ceil(log2(max(max(ext.x, ext.y), 1.0))), 0.0, pc.hiz.z - 1.0);
-    float z = textureLod(u_hiz, vec2(lo.x, lo.y), mip).r;
-    z = max(z, textureLod(u_hiz, vec2(hi.x, lo.y), mip).r);
-    z = max(z, textureLod(u_hiz, vec2(lo.x, hi.y), mip).r);
-    z = max(z, textureLod(u_hiz, vec2(hi.x, hi.y), mip).r);
+    float z = textureLod(u_hiz, vec3(lo.x, lo.y, 0.0), mip).r;
+    z = max(z, textureLod(u_hiz, vec3(hi.x, lo.y, 0.0), mip).r);
+    z = max(z, textureLod(u_hiz, vec3(lo.x, hi.y, 0.0), mip).r);
+    z = max(z, textureLod(u_hiz, vec3(hi.x, hi.y, 0.0), mip).r);
     return zmin > z + 1e-5;
 }
 
@@ -75,7 +76,9 @@ void main() {
     for (int p = 0; p < 6; ++p)
         if (dot(pc.planes[p].xyz, c) + pc.planes[p].w < -r) return;
     // Behind a wall, a hill, a rock?
-    if (pc.params.z > 0.5 && dist > r + 14.0 && occluded(c, r, dist)) return;
+    int omode = int(pc.params.z + 0.5);       // (hiz_test.glsl: 0 off, 1 the old test, else HIZ_* bits)
+    if (omode == 1 && dist > r + 14.0 && occluded(c, r, dist)) return;
+    if (omode >= 2 && hiz_sphere_hidden(u_hiz, omode, c, r, pc.prev_vp, pc.planes, pc.cam.xyz)) return;
 
     uint lod = dist < pc.params.w ? 0u : (dist < pc.hiz.w ? 1u : 2u);
     uint b = (sp * 3u + lod) * 5u;

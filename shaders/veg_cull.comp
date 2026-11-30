@@ -21,13 +21,14 @@ layout(std430, set = 1, binding = 1) writeonly buffer Visible  { uint visible[];
 layout(std430, set = 1, binding = 2) buffer Indirect { uint cmd[]; };
 // Per archetype: .x bounding radius, .y half height, .z has impostor (0/1).
 layout(std430, set = 1, binding = 3) readonly buffer ArchInfo { vec4 arch[]; };
-layout(set = 1, binding = 4) uniform sampler2D u_hiz;    // max-depth pyramid
+layout(set = 1, binding = 4) uniform sampler2DArray u_hiz;    // max-depth pyramids (hiz_test.glsl)
+#include "hiz_test.glsl"
 layout(std430, set = 1, binding = 5) buffer Fade { float fade[]; };  // per visible slot
 
 layout(push_constant) uniform PC {
     vec4 planes[6];
     vec4 cam;        // .xyz eye, .w pixels-per-radian
-    vec4 params;     // .x count, .y max dist, .z LOD bias, .w hiz on (0/1)
+    vec4 params;     // .x count, .y max dist, .z LOD bias, .w occlusion mode (hiz_test.glsl: 0 off, 1 old test, else HIZ_* bits)
     mat4 prev_vp;    // previous frame view-proj (Hi-Z reprojection)
     vec4 hiz;        // .xy hiz level-0 size, .z mip count, .w the bounding radius (px) below which a tree is its baked card (0: 7)
 } pc;
@@ -78,7 +79,9 @@ void main() {
     if (keep < smoothstep(0.8 * pc.params.y, pc.params.y, d)) return;
 
     // ---- Hi-Z occlusion (conservative) ----
-    if (pc.params.w > 0.5 && d > r + 30.0) {
+    int omode = int(pc.params.w + 0.5);
+    if (omode >= 2 && hiz_sphere_hidden(u_hiz, omode, c, r, pc.prev_vp, pc.planes, pc.cam.xyz)) return;
+    if (omode == 1 && d > r + 30.0) {          // (the old test: VIBE_HIZ_OLD=1)
         vec4 cc = pc.prev_vp * vec4(c, 1.0);
         if (cc.w > r) {
             vec3 ndc = cc.xyz / cc.w;
@@ -94,10 +97,10 @@ void main() {
                 float mip = ceil(log2(max(max(ext.x, ext.y), 1.0)));
                 mip = clamp(mip, 0.0, pc.hiz.z - 1.0);
                 float z = 0.0;
-                z = max(z, textureLod(u_hiz, vec2(lo.x, lo.y), mip).r);
-                z = max(z, textureLod(u_hiz, vec2(hi.x, lo.y), mip).r);
-                z = max(z, textureLod(u_hiz, vec2(lo.x, hi.y), mip).r);
-                z = max(z, textureLod(u_hiz, vec2(hi.x, hi.y), mip).r);
+                z = max(z, textureLod(u_hiz, vec3(lo.x, lo.y, 0.0), mip).r);
+                z = max(z, textureLod(u_hiz, vec3(hi.x, lo.y, 0.0), mip).r);
+                z = max(z, textureLod(u_hiz, vec3(lo.x, hi.y, 0.0), mip).r);
+                z = max(z, textureLod(u_hiz, vec3(hi.x, hi.y, 0.0), mip).r);
                 if (zmin > z + 1e-5) return;          // fully behind the depth
             }
         }
