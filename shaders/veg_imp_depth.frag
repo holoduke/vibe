@@ -11,7 +11,7 @@ layout(location = 7) in vec3 vObjectNormal;     // its block in the atlas, the b
 layout(location = 9) in vec3 vShellBase;        // size, y squash, turn
 layout(location = 10) flat in vec4 vVegInfo;
 #ifdef VIBE_REVZ
-layout(depth_any) out float gl_FragDepth;         // (it only ever moves away from the eye; reversed depth: depth_conv.glsl)
+layout(depth_less) out float gl_FragDepth;         // (it only ever moves away from the eye; reversed depth: depth_conv.glsl)
 #else
 layout(depth_greater) out float gl_FragDepth;
 #endif

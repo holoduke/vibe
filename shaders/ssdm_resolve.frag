@@ -39,7 +39,8 @@ void main() {
     ivec2 p  = ivec2(gl_FragCoord.xy);
     uint64_t r = ssdm_r[uint(p.y) * uint(pc.size.x) + uint(p.x)];
     uint  lo = uint(r & 0xFFFFFFFFUL), hi = uint(r >> 32);
-    float sd = dz_std(texelFetch(u_depth, p, 0).r);
+    float sd_buf = texelFetch(u_depth, p, 0).r;      // (as the buffer has it: a pixel this pass does not move keeps EXACTLY that - depth_conv.glsl)
+    float sd = dz_std(sd_buf);
     float rz = uintBitsToFloat(hi & 0xFFFFFF00u);                  // 1 - z of the displaced surface
     bool  covered = ((hi & 192u) == 64u) && !(rz < 1e-05);
     // A pixel the G-buffer does not describe (material 0 / no albedo: its colour comes from a
@@ -93,7 +94,7 @@ void main() {
         outG0     = vec4(ssdm_to_srgb(g0.rgb), g0.a);
         outG1     = ssdm_pack1010102(g1);
         outMotion = off > 0.0 ? camera_motion(p, outDepth) : texelFetch(u_motion, p, 0).xy;
-        gl_FragDepth = dz_buf(outDepth);
+        gl_FragDepth = (outDepth == sd) ? sd_buf : dz_buf(outDepth);
         return;
     }
 
@@ -169,5 +170,5 @@ void main() {
     outG1     = ssdm_pack1010102(vec4(ssdm_oct_encode(normalize(Dout)), g1.b, g1.a));
     outMotion = covered ? camera_motion(p, zOut) : texelFetch(u_motion, p, 0).xy;
     if (covered && pc.misc.y > 0.5) { outG0.rgb = vec3(0.8, 0.1, 0.1); outColor.rgb = vec3(0.6, 0.05, 0.05); }   // debug view
-    gl_FragDepth = dz_buf(zOut);
+    gl_FragDepth = (zOut == sd) ? sd_buf : dz_buf(zOut);
 }

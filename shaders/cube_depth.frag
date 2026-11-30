@@ -11,7 +11,7 @@
 // against this pass's depth (EQUAL for the trees). The rasteriser's own depth and gl_FragCoord.z agree to the
 // last bit only by the luck of a coarse buffer; now that the buffer is fine, this pass writes it the same way.
 #ifdef VIBE_REVZ
-layout(depth_any) out float gl_FragDepth;
+layout(depth_less) out float gl_FragDepth;
 #endif
 void main() {
 #ifdef VIBE_REVZ
