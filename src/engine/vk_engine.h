@@ -2086,11 +2086,24 @@ private:
         glm::mat4 xf{1.0f};
         glm::mat4 xf_prev{1.0f};      // where it was a frame ago (motion vectors): = xf for what stands still
         uint32_t cl_count = 0, cl_cmd_base = 0;
+        // Coarser levels made beforehand (engine/mesh_lod.h): index lists over the same vertices, after the
+        // mesh's own in its index buffer (first index, count), each with the error it makes (m). 0 levels: none.
+        uint32_t lod_first[3] = {}, lod_count[3] = {};
+        float    lod_error[3] = {};
+        int      lod_levels = 0;
     };
     std::vector<CastleMeshGpu> castle_meshes_;
     // The site's mesh parts (the slot: sites.cpp); what was the site's before, waiting to be
     // freed (frames in flight may still draw or trace it); and every part to draw this frame.
     std::vector<CastleMeshGpu> site_meshes_;
+    // Far landmarks (vk_engine/landmarks.cpp): parts that are always there, placed each frame from home coordinates.
+    std::vector<CastleMeshGpu> landmark_parts_;
+    std::vector<std::pair<glm::vec3, glm::vec3>> landmark_box_;      // each part's bounds in home coordinates
+    glm::vec3 landmark_home_{0.0f};
+    bool      landmark_placed_ = false;
+    void init_landmarks();
+    void destroy_landmarks();
+    void landmark_parts(std::vector<const CastleMeshGpu*>& out);
     std::vector<std::pair<int, std::vector<CastleMeshGpu>>> site_retired_;
     std::vector<const CastleMeshGpu*> mesh_parts_now_;
     const std::vector<const CastleMeshGpu*>& mesh_parts_now();

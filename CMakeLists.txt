@@ -419,6 +419,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/descriptors.cpp
     src/engine/vk_engine/rt.cpp
     src/engine/vk_engine/castle_mesh.cpp
+    src/engine/vk_engine/landmarks.cpp
     src/engine/vk_engine/fx.cpp
     src/engine/vk_engine/lens_fx.cpp
     src/engine/vk_engine/glass.cpp
@@ -454,6 +455,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/body_rt.cpp
     src/engine/net/net.cpp
     src/engine/cluster_lod.cpp
+    src/engine/mesh_lod.cpp
     src/engine/vk_engine/cluster_draw.cpp
     src/engine/vk_engine/plant_gpu.cpp
     src/engine/vk_engine/multiplayer.cpp

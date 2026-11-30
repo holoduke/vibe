@@ -139,7 +139,7 @@ void main() {
     // props and dynamic objects: smoke painted over them from inside).
     vec2  suv = gl_FragCoord.xy * scene.viewport.zw;
     float zs  = dz_std(texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r);
-    if (zs < 0.99999) {
+    if (zs < 0.9999999) {
         vec4 wp = pc.inv_vp * vec4(suv * 2.0 - 1.0, dz_buf(zs), 1.0);
         float ts = distance(wp.xyz / wp.w, ro);
         t1 = min(t1, ts);

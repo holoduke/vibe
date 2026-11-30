@@ -38,7 +38,7 @@ float contact_shadow(sampler2D dep, vec3 p, vec3 L, float len, float jit, out ve
         vec2 uv = (c.xy / c.w) * 0.5 + 0.5;
         if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) break;
         float zs = texelFetch(dep, ivec2(uv * sz), 0).r;
-        if (zs >= 0.999999) continue;
+        if (zs >= 0.9999999) continue;
         float ws = lp_view_depth(zs);
         float dz = c.w - ws;                          // > 0: the picture's surface is in front of the march
         if (dz > 0.002 + 0.0005 * c.w && dz < thick) {

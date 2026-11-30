@@ -49,7 +49,7 @@ void main() {
         // visible surface is the water plane, dimmed like a reflection and
         // broken up a little by the ripples.
         float zs = dz_std(texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r);
-        if (zs >= 0.99999) discard;
+        if (zs >= 0.9999999) discard;
         vec2 suv = gl_FragCoord.xy * scene.viewport.zw;
         vec4 wp  = pc.prev_mvp * vec4(suv * 2.0 - 1.0, zs, 1.0);
         vec3 sp  = wp.xyz / wp.w;

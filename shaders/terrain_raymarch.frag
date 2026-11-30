@@ -1083,7 +1083,7 @@ void main() {
                 zf = max(max(zf, max(max(g1.x, g1.y), max(g1.z, g1.w))),
                          max(max(max(g2.x, g2.y), max(g2.z, g2.w)), max(max(g3.x, g3.y), max(g3.z, g3.w))));
             }
-            if (zf < 0.99999) {
+            if (zf < 0.9999999) {
                 vec4 Pp = mix(vWNear, vWFar, zf);
                 t_obj_far = length(Pp.xyz / Pp.w) * 1.02 + 0.3;
                 if (t_lim < 0.0 || t_obj_far < t_lim) t_lim = t_obj_far;
@@ -1195,7 +1195,7 @@ void main() {
     float t_obj_end = -1.0;     // (the object's own distance, unpadded: the stream's search ends there)
     if (pc.emissive.x < 0.0 && !water_only) {
         float zpre = dz_std(texelFetch(u_prepass_depth, ivec2(gl_FragCoord.xy), 0).r);
-        if (zpre < 0.99999) {
+        if (zpre < 0.9999999) {
             vec4 Pp = mix(vWNear, vWFar, zpre);
             Pp.xyz += ro * Pp.w;                 // (vWNear / vWFar are relative to the camera)
             t_obj_end = distance(Pp.xyz / Pp.w, ro);

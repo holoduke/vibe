@@ -48,7 +48,7 @@ void main() {
     for (int y = 0; y < 8; ++y) {
         for (int x = 0; x < 8; ++x) {
             vec2 uv = (vec2(gl_LocalInvocationID.xy * 8u + uvec2(x, y)) + 0.5) / 128.0;
-            bool sky = dz_std(textureLod(u_depth, uv, 0.0).r) >= 0.99999;
+            bool sky = dz_std(textureLod(u_depth, uv, 0.0).r) >= 0.9999999;
             float l;
             if (sky && !sky_in_colour) {
                 l = pfx.d.expo3.y;
@@ -121,7 +121,7 @@ void main() {
             vec2 uv = vec2(0.5) + vec2((k & 1) == 0 ? -0.02 : 0.02, (k & 2) == 0 ? -0.02 : 0.02);
             float dz = dz_std(textureLod(u_depth, uv, 0.0).r);
             float zl = pfx_lin_depth(pfx.d, dz);
-            if (dz < 0.99999 && zl > 1.2) zf = min(zf, zl);     // (not the weapon in the hands)
+            if (dz < 0.9999999 && zl > 1.2) zf = min(zf, zl);     // (not the weapon in the hands)
         }
         zf = min(zf, 2000.0);
         float fo = pfx.d.focus;

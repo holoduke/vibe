@@ -90,7 +90,7 @@ float pfx_lin_depth(PostFxData d, float z) { return d.proj.x / min(z + d.proj.y,
 // (the weapon, the cabin of the car one rides in: they turn with the camera) stays still.
 // The sky has the turn only. Scaled by the strength, at most mb.y long.
 vec2 pfx_velocity(PostFxData d, vec2 uv, vec2 mv, float dz, vec2 out_size) {
-    bool sky = dz >= 0.99999;
+    bool sky = dz >= 0.9999999;
     vec4 wf = d.cur_rot_ivp * vec4(uv * 2.0 - 1.0, dz_buf(1.0), 1.0);
     vec4 pc = d.prev_rot_vp * vec4(wf.xyz / wf.w, 0.0);
     vec2 vrot = (pc.w > 1e-6) ? uv - (pc.xy / pc.w * 0.5 + 0.5) : vec2(0.0);

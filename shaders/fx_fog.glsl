@@ -73,7 +73,7 @@ vec3 fxf_fog(vec3 c, float a, float d_p) {
     float zs = dz_std(texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r);
     float maxd = pfx_fx.d.fog1.w;
     float d_bg = maxd;
-    if (zs < 0.99999) {
+    if (zs < 0.9999999) {
         // (eye distance from the depth: view-axis distance over the ray's cosine to the axis)
         vec4 wf = pfx_fx.d.cur_rot_ivp * vec4(uv * 2.0 - 1.0, dz_buf(1.0), 1.0);
         vec3 rdir = normalize(wf.xyz / wf.w);

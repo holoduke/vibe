@@ -72,7 +72,7 @@ void main() {
     // Sky and pixels drawn without G-buffer outputs (particles, viewmodel
     // overlays): no surface to guide with - colour as albedo (see above),
     // zero normal marks "no surface".
-    if (z >= 0.99999 || !has_gbuffer) {
+    if (z >= 0.9999999 || !has_gbuffer) {
         imageStore(o_albedo, px, vec4(color_as_albedo(px), 0.0));
         imageStore(o_spec_albedo, px, vec4(0.0));
         imageStore(o_normal_rough, px, vec4(0.0, 0.0, 0.0, 1.0));

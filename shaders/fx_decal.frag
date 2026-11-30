@@ -76,7 +76,7 @@ vec3 heat_color(float t) {
 void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
     float zs = dz_std(texelFetch(u_scene_depth, px, 0).r);
-    if (zs >= 0.99999) discard;
+    if (zs >= 0.9999999) discard;
     vec2 suv = gl_FragCoord.xy * scene.viewport.zw;
     vec4 wp4 = pc.inv_vp * vec4(suv * 2.0 - 1.0, dz_buf(zs), 1.0);
     vec3 P = wp4.xyz / wp4.w;

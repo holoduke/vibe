@@ -49,7 +49,7 @@ float source_threshold(vec2 uv, float L) {
     vec4 wf = pfx.d.cur_rot_ivp * vec4(uv * 2.0 - 1.0, dz_buf(1.0), 1.0);
     vec3 dir = normalize(wf.xyz / wf.w);
     float sun_c = dot(dir, pfx.d.sun_d.xyz);
-    if (dz >= 0.99999) {
+    if (dz >= 0.9999999) {
         if (pfx.d.sun_d.w > 0.5) {
             if (sun_c > 0.99995) { g_sun = true; return 4.0 * L + 1.0; }          // the sun's disc (about its radius)
             if (sun_c > 0.906) return 1e9;                       // (the bright sky round the sun)

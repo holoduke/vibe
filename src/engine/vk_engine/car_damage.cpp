@@ -236,6 +236,7 @@ void VulkanEngine::car_mesh_write(std::vector<CastleMeshGpu>& parts, const std::
         CastleMeshGpu& g = parts[i];
         if (create) {
             g.mesh = Mesh{};
+            g.lod_levels = 0;       // (its own index buffer, without the coarser levels: a dented car is drawn whole - mesh_lod.h)
             make_buf(verts[i].size() * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | kGeo, false, g.mesh.vertex_buffer, g.mesh.vertex_alloc, nullptr, false);
             make_buf(idx[i]->size() * sizeof(uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | kGeo, false, g.mesh.index_buffer, g.mesh.index_alloc, nullptr, false);
             g.mesh.vertex_count = uint32_t(verts[i].size());

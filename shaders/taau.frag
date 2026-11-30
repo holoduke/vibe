@@ -84,7 +84,7 @@ void main() {
     // clip at the silhouette is what produces the "ghost castle in
     // the sky right of it" artifact at non-100% render scale.
     float d_lr = dz_std(texelFetch(depth_lr, lr_ip, 0).r);
-    if (d_lr >= 0.99999) {
+    if (d_lr >= 0.9999999) {
         outColor = vec4(texture(cur_lr, lr_uv).rgb, 1.0);
         return;
     }

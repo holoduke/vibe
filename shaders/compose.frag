@@ -680,7 +680,7 @@ float sun_visibility() {
     if (pc.sun_screen.z < 0.5) return 0.0;
     vec2 c = pc.sun_screen.xy;
     if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0) return 0.0;
-    const float kFar = 0.99999;
+    const float kFar = 0.9999999;
     // 5 taps in a small cross — covers the sun's apparent disc on screen
     // for typical FOVs. Each tap counts as "sun visible there" if its
     // depth is beyond kFar (no geometry occluding).
@@ -1084,7 +1084,7 @@ vec4 fog_at(vec2 uvp, float dm) {
         vec2 o = vec2(k & 1, k >> 1);
         vec2 cuv = clamp((f0 + o + 0.5) / fdim.xy, vec2(0.0), vec2(1.0));
         float cd = dz_std(texelFetch(history_depth, clamp(ivec2(cuv * vec2(dsz)), ivec2(0), dsz - 1), 0).r);
-        float cdist = (cd < 0.99999) ? eye_dist(cuv, cd) : 1e9;
+        float cdist = (cd < 0.9999999) ? eye_dist(cuv, cd) : 1e9;
         float bw = (o.x > 0.5 ? ff.x : 1.0 - ff.x) * (o.y > 0.5 ? ff.y : 1.0 - ff.y);
         if (cdist >= dm * 0.85 - 1.0) {
             acc += textureLod(u_fog, vec3(cuv, wz), 0.0) * bw;
@@ -1107,7 +1107,7 @@ vec4 fog_at(vec2 uvp, float dm) {
                 if (i >= 0 && i <= 1 && j >= 0 && j <= 1) continue;     // (the 2x2 above)
                 vec2 cuv = clamp((f0 + vec2(i, j) + 0.5) / fdim.xy, vec2(0.0), vec2(1.0));
                 float cd = dz_std(texelFetch(history_depth, clamp(ivec2(cuv * vec2(dsz)), ivec2(0), dsz - 1), 0).r);
-                float cdist = (cd < 0.99999) ? eye_dist(cuv, cd) : 1e9;
+                float cdist = (cd < 0.9999999) ? eye_dist(cuv, cd) : 1e9;
                 if (cdist < dm * 0.85 - 1.0) continue;
                 vec2 dd = vec2(i, j) - ff;
                 float w = exp(-dot(dd, dd));
@@ -1149,7 +1149,7 @@ float uw_caustic(vec2 uv, float t) {
 layout(location = 1) out vec2 outSkyMotion;
 void main() {
     float d = dz_std(texelFetch(history_depth, ivec2(gl_FragCoord.xy), 0).r);
-    if (d < 0.99999) discard;
+    if (d < 0.9999999) discard;
     vec2 uv = gl_FragCoord.xy * pc.viewport.zw;
     vec3 dir = view_ray(uv);
     // Where this piece of sky was on screen last frame (the camera turned):
@@ -1177,7 +1177,7 @@ void main() {
     float alt_m = (pc.atmo.z - 6360.0) * 1000.0;
     float depth = dz_std(texelFetch(history_depth, ivec2(gl_FragCoord.xy), 0).r);
     // (from below the layer too: clouds.comp marches them in front of land that stands above the cloud base)
-    if (depth <= 0.9995 || depth >= 0.99999) discard;
+    if (depth <= 0.9995 || depth >= 0.9999999) discard;
     vec2 cuv = gl_FragCoord.xy * pc.viewport.zw;
     vec4 cl = textureLod(u_clouds, cuv, 0.0);
     if (alt_m > u_exposure.misc.x) {
@@ -1201,7 +1201,7 @@ void main() {
 // 24 taps average out to a smooth ray instead of a fixed grain).
 void main() {
     float depth = dz_std(texelFetch(history_depth, ivec2(gl_FragCoord.xy), 0).r);
-    if (depth >= 0.99999 || pc.sun_dir.w <= 0.001 || pc.sun_screen.z < 0.5) discard;
+    if (depth >= 0.9999999 || pc.sun_dir.w <= 0.001 || pc.sun_screen.z < 0.5) discard;
     vec2  uv_here = gl_FragCoord.xy * pc.viewport.zw;
     vec2  d_total = uv_here - pc.sun_screen.xy;
     const int   kN     = 24;
@@ -1212,7 +1212,7 @@ void main() {
     float w = 1.0, occ = 0.0;
     for (int i = 0; i < kN; ++i) {
         uv_t -= d_step;
-        if (dz_std(texture(history_depth, uv_t).r) >= 0.99999) occ += w;
+        if (dz_std(texture(history_depth, uv_t).r) >= 0.9999999) occ += w;
         w *= kDecay;
     }
     const float kNorm = (1.0 - 0.2272278) / (1.0 - kDecay);
@@ -1300,7 +1300,7 @@ void main() {
     // far" depth extinguished the sky share of every edge pixel twice
     // (the sky radiance already contains the atmosphere): a dark rim
     // around everything in front of the sky, worst looking into the sun.
-    float edge_w = (depth >= 0.99999) ? 1.0 : 0.0;
+    float edge_w = (depth >= 0.9999999) ? 1.0 : 0.0;
     vec3  edge_sky = vec3(0.0);
     float obj_depth = depth;
     {
@@ -1310,7 +1310,7 @@ void main() {
         vec4 dg  = dz_std(textureGather(history_depth, sample_uv, 0));   // (i0,j1)(i1,j1)(i1,j0)(i0,j0)
         vec4 ag  = textureGather(history_color, sample_uv, 3);
         vec4 bw  = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
-        vec4 sky_m = vec4(greaterThanEqual(dg, vec4(0.99999)));
+        vec4 sky_m = vec4(greaterThanEqual(dg, vec4(0.9999999)));
         float sky_w = dot(bw, sky_m);
         if (pc.tone.x > 15.5) {
             // FSR 3 output with the sky already in it (sky-fill pass before the upscaler).
@@ -1388,7 +1388,7 @@ void main() {
     // neighbours are read raw from history, so sharpening a fogged centre
     // against unfogged neighbours drew a dark outline along every edge
     // in haze (worst looking into the sun).
-    if (depth < 0.99999 && pc.sharpen_params.x > 0.0) {
+    if (depth < 0.9999999 && pc.sharpen_params.x > 0.0) {
         vec2 hr_step = pc.viewport.zw;
         vec2 uN = sample_uv + vec2(0.0,  hr_step.y), uS = sample_uv - vec2(0.0, hr_step.y);
         vec2 uE = sample_uv + vec2(hr_step.x, 0.0),  uW = sample_uv - vec2(hr_step.x, 0.0);
@@ -1400,7 +1400,7 @@ void main() {
                       max(dz_std(textureGather(history_depth, uE, 0)), dz_std(textureGather(history_depth, uW, 0))));
         g4 = max(g4, dz_std(textureGather(history_depth, sample_uv, 0)));
         float dmax = max(max(g4.x, g4.y), max(g4.z, g4.w));
-        if (dmax < 0.99999) {
+        if (dmax < 0.9999999) {
             vec3 sN = texture(history_color, uN).rgb;
             vec3 sS = texture(history_color, uS).rgb;
             vec3 sE = texture(history_color, uE).rgb;
@@ -1426,7 +1426,9 @@ void main() {
         // (no further than the terrain's depth reaches on the ground, ~1.2 km: above 1 km altitude the
         // far plane moves out and the same clamped depth meant three times the distance - the land
         // turned bluer in a step there)
-        vec4 ap = atmo_aerial(uvp, min(obj_dist, 1200.0) * 0.001);
+        // (2026-11-30: but what lies BEYOND where the terrain's own depth ends - 0.999989, 3.9 km - is an object,
+        //  a far landmark, a mountain's mesh: by its real distance, or a tower 10 km off stood as clear as one at 1 km)
+        vec4 ap = atmo_aerial(uvp, (obj_depth > 0.999989 ? obj_dist : min(obj_dist, 1200.0)) * 0.001);
         hdr_obj = hdr_obj * ap.a + ap.rgb * atmo_sun_illum() * obj_w;
     }
     // From the air: the raymarched landscape hands over to the planet's far
@@ -1539,7 +1541,7 @@ void main() {
         vec4  eh    = pc.inv_view_proj * vec4(uvp * 2.0 - 1.0, dz_buf(0.0), 1.0);
         vec3  eye   = eh.xyz / eh.w;
         vec3  dir   = view_ray(uvp);
-        float dist  = (depth < 0.99999) ? eye_dist(sample_uv, depth) : 600.0;
+        float dist  = (depth < 0.9999999) ? eye_dist(sample_uv, depth) : 600.0;
         float water_y = eye.y + cam_d;
         float t_surf = (dir.y > 1e-3) ? cam_d / dir.y : 1e9;      // where the ray leaves the water
         float dw = min(dist, t_surf);
@@ -1548,7 +1550,7 @@ void main() {
         vec3  sunc = pc.sun_color.rgb * pc.sun_color.a;
         vec3  sig = vec3(0.30, 0.095, 0.060) * turb;              // extinction per metre
         vec2  sun_slope = sun.xz / max(sun.y, 0.25);
-        if (depth < 0.99999 && dist < t_surf) {
+        if (depth < 0.9999999 && dist < t_surf) {
             vec3  P  = eye + dir * dist;
             float pd = max(water_y - P.y, 0.0);                    // depth of the surface point
             float c  = uw_caustic((P.xz + sun_slope * pd) * 0.42, ut * 0.9 + 23.0);
@@ -1594,7 +1596,7 @@ void main() {
     // the user looks into it (every tap is sky, occ saturates to 1).
     // Shafts are a "light streaks through silhouettes onto geometry"
     // effect; the sky already has its own sun disc + bloom + halo.
-    if (pc.sun_dir.w > 0.001 && pc.sun_screen.z > 0.5 && depth < 0.99999) {
+    if (pc.sun_dir.w > 0.001 && pc.sun_screen.z > 0.5 && depth < 0.9999999) {
         vec2  uv_here = gl_FragCoord.xy * pc.viewport.zw;
         vec2  uv_sun  = pc.sun_screen.xy;
         vec2  d_total = uv_here - uv_sun;
@@ -1619,7 +1621,7 @@ void main() {
         for (int i = 0; i < kN; ++i) {
             uv_t -= d_step;
             float dz = dz_std(texture(history_depth, uv_t).r);
-            if (dz >= 0.99999) occ += w;
+            if (dz >= 0.9999999) occ += w;
             w *= kDecay;
         }
         // Σ w_i = (1 − decay^N) / (1 − decay); divide so shaft ∈ [0,1].
@@ -1639,7 +1641,7 @@ void main() {
         vec4 sg = dz_std(textureGather(history_depth, sample_uv, 0));   // (i0,j1)(i1,j1)(i1,j0)(i0,j0)
         vec2 sf = fract(sample_uv * vec2(textureSize(history_depth, 0)) - 0.5);
         vec4 sw = vec4((1.0 - sf.x) * sf.y, sf.x * sf.y, sf.x * (1.0 - sf.y), (1.0 - sf.x) * (1.0 - sf.y));
-        shaft_col *= smoothstep(0.15, 0.85, dot(vec4(lessThan(sg, vec4(0.99999))), sw));
+        shaft_col *= smoothstep(0.15, 0.85, dot(vec4(lessThan(sg, vec4(0.9999999))), sw));
         // A shaft is sunlight scattered by the AIR between the eye and the surface: none of it
         // lies in front of a leaf ten metres away. (2026-11-29: without this every crown seen
         // toward the sun wore a pale veil - "leaves greyish in front of blue sky".)
@@ -1762,7 +1764,7 @@ void main() {
     // XZ distance to the brush radius, and tint pixels within a thin
     // band on either side of the radius. Skipped for background
     // pixels (depth ≈ 1) so the ring doesn't draw on the sky.
-    if (pc.brush_indicator.w > 0.5 && depth < 0.99999) {
+    if (pc.brush_indicator.w > 0.5 && depth < 0.9999999) {
         vec2 uv = gl_FragCoord.xy * pc.viewport.zw;
         // NDC for this pixel - same convention as view_ray(): the
         // projection already carries the Vulkan Y flip, so ndc.y = 2uv-1

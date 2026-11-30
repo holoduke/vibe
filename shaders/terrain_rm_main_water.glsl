@@ -1626,7 +1626,7 @@
 #if defined(VIBE_WATER_PASS)
         if (pc.emissive.x < 0.0 && !cam_under) {
             float zo = dz_std(texelFetch(u_prepass_depth, ivec2(gl_FragCoord.xy), 0).r);
-            if (zo < 0.99999) {
+            if (zo < 0.9999999) {
                 vec4 Po4 = mix(vWNear, vWFar, zo);
                 Po4.xyz += ro * Po4.w;
                 vec3  Po = Po4.xyz / Po4.w;

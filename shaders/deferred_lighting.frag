@@ -450,7 +450,7 @@ bool lp_screen_march(vec3 ro, vec3 rd, float len, float jit, out vec3 rad) {
         if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return false;
         if (distance(uv * sz, s0) < 3.0) continue;
         float zs = dz_std(texelFetch(u_depth, ivec2(uv * sz), 0).r);
-        if (zs >= 0.999999) continue;
+        if (zs >= 0.9999999) continue;
         float dz = c.w - lp_view_depth(zs);
         if (dz > 0.0 && dz < thick) {
             vec4 w4 = pc.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(zs), 1.0);
@@ -570,7 +570,7 @@ void main() {
     // equirect skybox texture we don't have bound in the deferred
     // descriptor set. Pass scene_color through so the forward sky path
     // wins at depth=1, matching cube.frag's behaviour exactly.
-    if (z >= 0.999999) {
+    if (z >= 0.9999999) {
         // Clear-colour sky pixels get the frame sky colour instead (compose
         // subtracts the same value via pc.sky_color before adding the real
         // sky): any DLSS colour-vs-alpha mismatch at silhouettes then

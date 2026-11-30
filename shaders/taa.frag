@@ -137,7 +137,7 @@ void main() {
     // Sky has no fragment that writes motion (cleared to 0): reproject it
     // as a direction at infinity so FX over the sky (smoke, contrails)
     // doesn't smear while the camera turns.
-    if (dz_std(texelFetch(current_depth, ip, 0).r) >= 0.99999 && taa.params.z > 0.5) {
+    if (dz_std(texelFetch(current_depth, ip, 0).r) >= 0.9999999 && taa.params.z > 0.5) {
         vec4 wf  = taa.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(1.0), 1.0);
         vec3 dir = wf.xyz / wf.w - taa.eye.xyz;
         vec4 pc  = taa.prev_vp * vec4(dir, 0.0);
@@ -257,7 +257,7 @@ void main() {
     for (int dy = -1; dy <= 1; ++dy)
         for (int dx = -1; dx <= 1; ++dx) {
             ivec2 q = clamp(ip + ivec2(dx, dy), ivec2(0), ivec2(taa.viewport.xy) - 1);
-            if (dz_std(texelFetch(current_depth, q, 0).r) < 0.99999) continue;
+            if (dz_std(texelFetch(current_depth, q, 0).r) < 0.9999999) continue;
             float a = texelFetch(current_color, q, 0).a;
             a_mn = min(a_mn, a); a_mx = max(a_mx, a);
             any_sky = true;
@@ -265,7 +265,7 @@ void main() {
     // Clean sky (no FX anywhere in the 3x3) is painted analytically by
     // compose - it needs no history, and history there can only be a
     // silhouette that just moved away (dark trailing rim).
-    const bool center_sky = dz_std(texelFetch(current_depth, ip, 0).r) >= 0.99999;
+    const bool center_sky = dz_std(texelFetch(current_depth, ip, 0).r) >= 0.9999999;
     const bool clean_sky = center_sky && any_sky && a_mn > 0.999;
     if (clean_sky) alpha = 0.0;
 

@@ -28,7 +28,7 @@ void main() {
         for (int x = 0; x < 4; ++x) {
             vec2 uv = uv0 + (vec2(x, y) * 2.0 - 3.0) * px;
             vec3 s = textureLod(u_scene, uv, 0.0).rgb;
-            if (!sky_in && dz_std(textureLod(u_depth, uv, 0.0).r) >= 0.99999) s = vec3(pfx.d.expo3.y);
+            if (!sky_in && dz_std(textureLod(u_depth, uv, 0.0).r) >= 0.9999999) s = vec3(pfx.d.expo3.y);
             c += s;
         }
     c = clamp(c * (1.0 / 16.0), vec3(0.0), vec3(64.0));
