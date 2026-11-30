@@ -38,6 +38,7 @@ const std::string& LiveEngine::info() const { static const std::string s; return
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <fstream>
 #include <mutex>
 #include <thread>
@@ -207,6 +208,13 @@ void LiveEngine::Impl::work() {
     const double red = units::toRpm(engine->getRedline());
 
     std::vector<int16_t> tmp(4096);
+    // VIBE_LIVE_DUMP=<dir>: what this engine makes, as 16 bit mono 44.1 kHz samples without a header, to <dir>/<script's name>.<n>.raw (to measure it)
+    std::FILE* dump = nullptr;
+    if (const char* d = std::getenv("VIBE_LIVE_DUMP")) {
+        static std::atomic<int> nth{ 0 };
+        const size_t a = script.find_last_of("/\\") + 1;
+        dump = std::fopen((std::string(d) + "/" + script.substr(a) + "." + std::to_string(nth.fetch_add(1)) + ".raw").c_str(), "wb");
+    }
     double busy_s = 0.0, made_s = 0.0;
     bool warm = false;
     auto pull = [&](bool keep) {        // what the synthesiser has made, into the ring
@@ -214,6 +222,7 @@ void LiveEngine::Impl::work() {
             const int n = sim->readAudioOutput(int(tmp.size()), tmp.data());
             if (n <= 0) break;
             if (keep) {
+                if (dump) std::fwrite(tmp.data(), 2, size_t(n), dump);
                 const size_t w = wr.load(std::memory_order_relaxed);
                 const size_t room = kRing - (w - rd.load(std::memory_order_acquire));
                 const size_t m = (std::min)(size_t(n), room);
@@ -250,6 +259,7 @@ void LiveEngine::Impl::work() {
         busy_s += std::chrono::duration<double>(t1 - t0).count(); made_s += dt;
         if (made_s > 0.5) { cost.store(float(busy_s / made_s), std::memory_order_relaxed); busy_s = 0.0; made_s = 0.0; }
     }
+    if (dump) std::fclose(dump);
     sim->endAudioRenderingThread();
     // (the simulation's objects are left as they are: an engine lives until the game ends)
 }

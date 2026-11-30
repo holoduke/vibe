@@ -300,8 +300,14 @@ namespace {
 struct JetVoice { std::unique_ptr<JetSynth> syn; uint32_t snd = 0; bool seen = false; glm::vec3 at{0.0f}, vel{0.0f}; };
 std::unordered_map<uint32_t, JetVoice> g_jet_voices;
 size_t jet_read(void* user, float* out, size_t frames) { return static_cast<JetSynth*>(user)->read(out, frames); }
-// A jet carries: full loudness within 30 m, heard to 3 km, bright.
-constexpr sound_space::Shape kJetShape{ 30.0f, 11000.0f, 3000.0f, 0.004f, 600.0f };
+// A jet carries: full loudness within 30 m, heard to 3 km. Its whine does not: the air takes
+// the highs (the cut-off is halved every 140 m - 6 kHz at 100 m, 3.5 kHz at 300 m, 1.4 kHz at
+// 1 km), so from far off it is a rumble. (2026-11-30, "some cars have really high pitch sound
+// when from the outside": the cars' live engines measured the same as their loops; what was
+// new and high was this - the jets the game flies, bright to 600 m a halving and at level 4,
+// whined at 3 - 4 kHz from a kilometre off as loud as a car beside the listener, and only the
+// cabin's low-pass hid it.)
+constexpr sound_space::Shape kJetShape{ 30.0f, 11000.0f, 3000.0f, 0.006f, 140.0f };
 }  // namespace
 
 void VulkanEngine::pilot_audio_stop() {
@@ -350,8 +356,8 @@ void VulkanEngine::pilot_audio_tick(float dt) {
         // (the synthesiser's own output is low - about 0.05 rms at full power: a jet beside it is
         // four times that, the flown one's 1.5 in the cockpit and 2.2 from the outside cameras;
         // set by numbers against the cars' engines, not by ear)
-        float level = 4.0f, ridden_hz = 0.0f;
-        if (own) { ridden_hz = pilot_cam_ == 0 ? 2600.0f : 9000.0f; level = pilot_cam_ == 0 ? 1.5f : 2.2f; }
+        float level = flown_by_game ? 1.6f : 3.0f, ridden_hz = 0.0f;
+        if (own) { ridden_hz = pilot_cam_ == 0 ? 2600.0f : 6000.0f; level = pilot_cam_ == 0 ? 1.5f : 2.2f; }
         v.at = at; v.vel = flown_by_game ? f.fwd * f.speed : f.fm.vel;
         const AudioEngine::Heard h = world_sound_->stream_update(v.snd, at, v.vel, level, ridden_hz);
         if (p_log() && frame_number_ % 120 == 0)
