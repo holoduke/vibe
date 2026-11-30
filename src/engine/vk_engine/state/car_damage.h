@@ -87,6 +87,14 @@ struct VulkanEngine::CarDamageState {
     const car_damage::Cage* cage_of(const std::string& dir);      // a kind's cage as built (made now if it is not yet: cheap)
     // one contact on car J: `p` world, `n_out` the way out of J toward what it touched; true: it changed
     bool hit(const VulkanEngine::JeepState& J, glm::vec3 p, glm::vec3 n_out, float closing, float slide, const char* what);
+    // THE SOUND of the blows (2026-11-30): what hit() was given this frame; sound() plays the hardest
+    // of them (a knock, a crash by how fast they met) and a scrape while one lasts, at the place struck.
+    struct Bang { glm::vec3 p; float closing, slide; };
+    std::vector<Bang> bangs;
+    float bang_wait = 0.0f, scrape_wait = 0.0f;
+    int   sounds = 0;                             // 0 not asked for yet, 1 there, -1 none
+    uint32_t sound_rng = 0x3C6EF372u;
+    void sound(class WorldSound& world, class AudioEngine& audio, float dt);
     static std::vector<std::vector<Vertex>> vertices(const Model& M, const car_damage::State& st);     // the bending meshes as a damage says (a worker thread)
     // each shading group's normal from the faces round it (area-weighted), for the parts' positions `pos`
     static void group_normals(const Model& M, const std::vector<std::vector<glm::vec3>>& pos, std::vector<glm::vec3>& out, size_t n);

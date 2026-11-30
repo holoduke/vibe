@@ -25,6 +25,9 @@
 #include "engine/vk_engine/state/car_damage.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/car_damage.h"
+#include "engine/audio.h"
+#include "engine/crash_synth.h"
+#include "engine/world_sound.h"
 #include "engine/net/net.h"
 #include "engine/vk_initializers.h"
 #include "engine/globe.h"
@@ -38,6 +41,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 
 namespace vibe {
 
@@ -122,6 +126,7 @@ bool VulkanEngine::CarDamageState::hit(const JeepState& J, glm::vec3 p, glm::vec
     CarDamageState& X = *this;
     auto* C = car(J, true);
     if (!C) return false;
+    if ((closing > 1.0f || slide > 1.2f) && bangs.size() < 32) bangs.push_back({ p, closing, slide });      // (its sound: sound())
     const glm::mat4 inv = glm::inverse(J.st.body);
     const glm::vec3 lp(inv * glm::vec4(p, 1.0f));
     const glm::vec3 ln(inv * glm::vec4(-n_out, 0.0f));
@@ -139,6 +144,55 @@ bool VulkanEngine::CarDamageState::hit(const JeepState& J, glm::vec3 p, glm::vec
                    double(car_damage::max_displacement(C->st.cage)), C->st.marks.size(), off ? ", off: " : "",
                    off ? car_damage::piece_name(first_bit(off)) : "");
     return true;
+}
+
+// THE SOUND OF A BLOW (2026-11-30): a car struck a wall, a tree, another car and nothing was heard
+// but its glass. The hardest contact of the frame sounds at the place struck: under 4 m/s a knock,
+// above it a crash, as loud as they met fast (full at 16 m/s); not again within 0.15 s (one blow is
+// several contacts over a few steps). A contact that slides (and does not strike) scrapes: the
+// scrape's 0.6 s again every 0.3 s while it lasts, as loud as it is fast. The clips are made in code
+// (engine/crash_synth.h) the first time. VIBE_NO_CRASH_SOUND=1: none. VIBE_LOG_CAR_DAMAGE=1 tells.
+void VulkanEngine::CarDamageState::sound(WorldSound& world, AudioEngine& audio, float dt) {
+    bang_wait -= dt; scrape_wait -= dt;
+    if (bangs.empty()) return;
+    static const bool off = std::getenv("VIBE_NO_CRASH_SOUND") != nullptr;
+    Bang hard{ glm::vec3(0.0f), 0.0f, 0.0f }, slid = hard;
+    for (const Bang& b : bangs) {
+        if (b.closing > hard.closing) hard = b;
+        if (b.closing <= 1.0f && b.slide > slid.slide) slid = b;
+    }
+    bangs.clear();
+    if (off) return;
+    if (sounds == 0) {
+        struct Clip { ClipID id; const char* path; int what, variant; };
+        const Clip clips[6] = { { ClipID::CarCrash1, "assets/sounds/car_crash_1.wav", 0, 0 }, { ClipID::CarCrash2, "assets/sounds/car_crash_2.wav", 0, 1 },
+                                { ClipID::CarCrash3, "assets/sounds/car_crash_3.wav", 0, 2 }, { ClipID::CarKnock1, "assets/sounds/car_knock_1.wav", 1, 0 },
+                                { ClipID::CarKnock2, "assets/sounds/car_knock_2.wav", 1, 1 }, { ClipID::CarScrape, "assets/sounds/car_scrape.wav", 2, 0 } };
+        sounds = 1;
+        for (const Clip& c : clips) {
+            std::error_code ec;
+            bool there = std::filesystem::exists(c.path, ec);
+            if (!there) {
+                there = glass_synth::write_wav(c.path, c.what == 0 ? crash_synth::crash(c.variant) : c.what == 1 ? crash_synth::knock(c.variant) : crash_synth::scrape());
+                log::infof("[car damage] sound %s: %s (engine/crash_synth.h)", c.path, there ? "made now" : "could not be written");
+            }
+            if (there) audio.load_clip(c.id, c.path); else sounds = -1;
+        }
+    }
+    if (sounds < 0) return;
+    auto rnd = [&]() { sound_rng ^= sound_rng << 13; sound_rng ^= sound_rng >> 17; sound_rng ^= sound_rng << 5; return sound_rng; };
+    if (hard.closing > 1.0f && bang_wait <= 0.0f) {
+        const bool crash = hard.closing > 4.0f;
+        const ClipID id = crash ? ClipID(int(ClipID::CarCrash1) + int(rnd() % 3u)) : ClipID(int(ClipID::CarKnock1) + int(rnd() % 2u));
+        const float vol = crash ? glm::clamp(0.35f + 0.65f * (hard.closing - 4.0f) / 12.0f, 0.35f, 1.0f) : glm::clamp(0.25f + 0.15f * hard.closing, 0.25f, 0.85f);
+        world.play_at(id, hard.p, vol, 0.10f, 0.05f);
+        bang_wait = crash ? 0.15f : 0.4f;       // (a car held against a wall knocks, it does not rattle)
+        if (g_log()) log::infof("[car damage] sound: a %s at %.1f m/s, volume %.2f", crash ? "crash" : "knock", double(hard.closing), double(vol));
+    }
+    if (slid.slide > 1.2f && scrape_wait <= 0.0f) {
+        world.play_at(ClipID::CarScrape, slid.p, glm::clamp(0.12f + slid.slide / 22.0f, 0.12f, 0.75f), 0.12f, 0.10f);
+        scrape_wait = 0.3f;
+    }
 }
 
 // Records into `cb`: `verts[i]` into parts[i]'s vertex buffer (made first when `create`, with `idx[i]`)

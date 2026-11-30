@@ -836,7 +836,7 @@ void VulkanEngine::destroy_jeep() {
     if (audio_) for (auto& kv : car_voices_) world_sound_->engine_stop(kv.second);
     pilot_audio_stop();
     car_voices_.clear();
-    if (cars_x_) { if (audio_) for (auto& kv : cars_x_->sirens) world_sound_->source_stop(kv.second.src); cars_x_->sirens.clear(); if (audio_ && cars_x_->squeal_src) world_sound_->source_stop(cars_x_->squeal_src); cars_x_->squeal_src = 0; }
+    if (cars_x_) { if (audio_) for (auto& kv : cars_x_->sirens) world_sound_->source_stop(kv.second.src); cars_x_->sirens.clear(); if (audio_ && cars_x_->squeal_src) world_sound_->source_stop(cars_x_->squeal_src); cars_x_->squeal_src = 0; if (audio_ && cars_x_->road_snd) world_sound_->stream_stop(cars_x_->road_snd); cars_x_->road_snd = 0; }
     for (NpcCar& c : npc_cars_) delete c.car;
     npc_cars_.clear();
     jeep_all_.clear();
@@ -2859,6 +2859,61 @@ void VulkanEngine::car_tyre_audio(float dt) {
     CarTrafficState& X = *cars_x_;
     static const bool off = std::getenv("VIBE_NO_TYRE_SQUEAL") != nullptr;
     const bool on = !off && jeep_ && jeep_->driving && jeep_->spawned && globe::current().home;
+    // The driven car's own blows: the physics bends its cage by itself and tells of no contact with a
+    // speed (car_damage_tick sees scrapes only), so a blow is known by what it does - speed lost at
+    // more than 3 g (brakes and tyres give 1). How hard: how fast the car went toward what stopped it.
+    // A landing after a jump is one too.
+    if (cdmg_) {
+        const bool drive = jeep_ && jeep_->driving && jeep_->spawned && jeep_->posed;
+        if (drive && X.own_v_has) {
+            const glm::vec3 dv = jeep_->st.velocity - X.own_v;
+            const float lost = glm::length(dv);
+            if (lost > 0.5f && lost > 30.0f * dt) {
+                const glm::vec3 from = -dv / lost;                                  // (toward what it struck)
+                const float closing = glm::dot(X.own_v, from);
+                if (closing > 1.5f && cdmg_->bangs.size() < 32) cdmg_->bangs.push_back({ glm::vec3(jeep_->st.body[3]) + from * 1.5f + glm::vec3(0.0f, 0.5f, 0.0f), closing, 0.0f });
+            }
+        }
+        X.own_v_has = drive;
+        if (drive) X.own_v = jeep_->st.velocity;
+        cdmg_->sound(*world_sound_, *audio_, dt);       // (blows and scrapes: car_damage.cpp)
+    }
+    // THE ROAD AND THE WIND (2026-11-30, engine/road_synth.h): the driven car's tyres rolling - by the
+    // speed of the wheels that stand on something, rougher off the road (grass, sand, snow, rock) -
+    // and the air past it by its speed. A stream that rides with the listener as the engine does:
+    // through the cabin's low-pass in the seat (where the wind is most of it), open from outside.
+    // Started when the car first moves, silent when it stands. VIBE_NO_ROAD_SOUND=1: none;
+    // VIBE_LOG_CAR_SOUND=1: what it is given and what comes out, every 1.5 s.
+    {
+        static const bool no_road = std::getenv("VIBE_NO_ROAD_SOUND") != nullptr;
+        const bool ride = jeep_ && jeep_->driving && jeep_->spawned && globe::current().home && !no_road;
+        float roll = 0.0f, rough = 0.0f, wind = 0.0f;
+        if (ride) {
+            const JeepState& J = *jeep_;
+            const float sp = glm::length(J.st.velocity);
+            int down = 0;
+            for (int w = 0; w < 4; ++w) if (J.st.wheel_contact[w]) { ++down; rough += J.surf_kind[w] == 0 ? 0.0f : J.surf_kind[w] == 3 ? 0.45f : 1.0f; }
+            if (down) rough /= float(down);
+            roll = std::min(1.0f, sp / 45.0f) * float(down) * 0.25f;
+            wind = std::min(1.0f, sp / 60.0f);
+        }
+        if (!X.road_snd && roll > 0.02f) {
+            if (!X.road) X.road = std::make_unique<RoadSynth>();
+            X.road_snd = world_sound_->stream_start("road", [](void* u, float* out, size_t n) { return static_cast<RoadSynth*>(u)->read(out, n); }, X.road.get(), RoadSynth::kRate, sound_space::Shape{ 6.0f, 9000.0f });
+        }
+        if (X.road_snd) {
+            X.road->roll.store(roll); X.road->rough.store(rough); X.road->wind.store(wind);
+            const bool cabin = ride && jeep_->cam_mode == 3;
+            const glm::vec3 pos = ride ? glm::vec3(jeep_->st.body[3]) : player_.eye_position();
+            const float level = ride ? (cabin ? 0.55f : 0.42f) : 0.0f;
+            const AudioEngine::Heard h = world_sound_->stream_update(X.road_snd, pos, ride ? jeep_->st.velocity : glm::vec3(0.0f), level, cabin ? 1500.0f : 9000.0f);
+            if (!ride && h.gain < sound_space::kFloor) { world_sound_->stream_stop(X.road_snd); X.road_snd = 0; }
+            if (static const bool lg = std::getenv("VIBE_LOG_CAR_SOUND") != nullptr; lg && (X.road_log -= dt) <= 0.0f) {
+                X.road_log = 1.5f;
+                log::infof("[car-sound] road: roll %.2f, rough %.2f, wind %.2f, level %.2f, out rms %.4f (heard %.4f)", double(roll), double(rough), double(wind), double(level), double(X.road->rms.load()), double(h.gain));
+            }
+        }
+    }
     float want = on ? jeep_->squeal : 0.0f;
     X.squeal_level += (want - X.squeal_level) * (1.0f - std::exp(-dt * (want > X.squeal_level ? 14.0f : 6.0f)));
     if (X.squeal_level < 0.01f && want < 0.01f) {

@@ -4,6 +4,9 @@
 // sirens. Private to jeep.cpp; vk_engine.h holds a pointer (private_state.cpp makes and frees it).
 #include "engine/vk_engine.h"
 
+#include "engine/road_synth.h"
+
+#include <memory>
 #include <unordered_map>
 
 namespace vibe {
@@ -44,6 +47,12 @@ struct VulkanEngine::CarTrafficState {
     uint32_t squeal_src = 0;
     int      squeal_clip = 0;
     float    squeal_level = 0.0f;
+    // The driven car's tyres on the ground and the air past it (engine/road_synth.h, car_tyre_audio).
+    std::unique_ptr<RoadSynth> road;
+    uint32_t road_snd = 0;
+    float    road_log = 0.0f;
+    glm::vec3 own_v{0.0f};                               // the driven car's speed a frame ago (a blow: its speed lost at once)
+    bool     own_v_has = false;
     uint8_t style_was[100] = {};                         // each NPC car's View::style last frame (VIBE_LOG_TRAFFIC: what changed)
 };
 

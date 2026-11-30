@@ -39,6 +39,9 @@ enum class ClipID : uint8_t {
     MgShot1, MgShot2, MgShot3,  // the rifle as a machine gun: one round (assets/sounds/mg_shot_v1_*.wav, synthesised: engine/gun_synth.h)
     MgTail,                     // ... and its tail from the surroundings (mg_tail_v1.wav), played through the spatialiser
     TyreSqueal,                 // tyres sliding on asphalt, 6 s that loop (assets/sounds/tyre_squeal.wav, synthesised: engine/tyre_synth.h)
+    CarCrash1, CarCrash2, CarCrash3,   // a car striking something hard (assets/sounds/car_crash_*.wav, synthesised: engine/crash_synth.h)
+    CarKnock1, CarKnock2,              // ... a bump (car_knock_*.wav)
+    CarScrape,                         // ... dragged along something, 0.6 s under a Hann window, overlapped (car_scrape.wav)
     Count
 };
 
