@@ -23,6 +23,7 @@
 #include "engine/vk_engine/state/compose.h"
 #include "engine/vk_engine/state/post_fx.h"
 #include "engine/vk_engine/state/environment.h"
+#include "engine/vk_engine/state/spacejets.h"
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"
 #include "engine/log.h"
@@ -372,6 +373,26 @@ void VulkanEngine::dispatch_lens_fx(VkCommandBuffer cmd) {
             hot.push_back(glm::vec4(e.pos + glm::vec3(0.0f, 4.0f + 3.0f * e.size * std::min(e.t, 3.0f), 0.0f) + e.drift, 7.0f * e.size));
             hot.push_back(glm::vec4(2.0f * k, 5.0f, 1.5f, 1.6f / std::max(e.size, 0.3f)));
         }
+        // Fires: a shot-down aircraft burning on its way down, and the burning pieces of a
+        // break-up or of a blasted tree (jet_debris_ - the same list fx.cpp draws their flames
+        // from). The hot air stands over the flame, not on it.
+        if (spacejet_) {
+            for (const auto& f : spacejet_->flights) {
+                if (f.dead || !f.destroying || glm::distance(f.pos, eye) > 400.0f) continue;
+                const float S = std::max(f.scale, 0.3f);
+                hot.push_back(glm::vec4(f.pos + glm::vec3(0.0f, 2.5f * S, 0.0f), 4.0f * S));
+                hot.push_back(glm::vec4(1.6f, 3.0f, 1.6f, 2.0f / S));
+            }
+        }
+        for (const JetDebris& d : jet_debris_) {
+            if (d.dead || !d.burning || glm::distance(d.pos, eye) > 250.0f) continue;
+            const float r = (d.chunk >= 0 ? 2.2f : 0.9f) * std::max(d.scale, 0.5f);
+            hot.push_back(glm::vec4(d.pos + glm::vec3(0.0f, 0.8f * r, 0.0f), r));
+            hot.push_back(glm::vec4(1.4f, 2.0f, 1.5f, 3.0f / r));
+        }
+        // VIBE_NO_HEAT_SHIMMER=1: no shimmer at all (no sources, no hot road).
+        static const bool kNoShimmer = std::getenv("VIBE_NO_HEAT_SHIMMER") != nullptr;
+        if (kNoShimmer) hot.clear();
         // Nearest first, at most kHotMax.
         const int n = int(hot.size() / 2);
         std::vector<int> ord(n);
@@ -393,7 +414,11 @@ void VulkanEngine::dispatch_lens_fx(VkCommandBuffer cmd) {
         }
         static const float kMirage = std::getenv("VIBE_TEST_MIRAGE") ? float(std::atof(std::getenv("VIBE_TEST_MIRAGE"))) : -1.0f;
         if (kMirage >= 0.0f) mirage = kMirage;
-        u.sh_info = glm::vec4(float(m), mirage, 0.0f, 0.0f);
+        if (kNoShimmer) mirage = 0.0f;
+        // (z: VIBE_FOG_PLAIN_UPSAMPLE=1 - compose.frag fog_at reads the fog volume plain trilinear,
+        //  without its depth-aware column choice; a test switch that rides in this block)
+        static const bool kPlainFog = std::getenv("VIBE_FOG_PLAIN_UPSAMPLE") != nullptr;
+        u.sh_info = glm::vec4(float(m), mirage, kPlainFog ? 1.0f : 0.0f, 0.0f);
         L.shimmer_on = m > 0 || mirage > 0.01f;
         u.lens.y = L.shimmer_on ? 1.0f : 0.0f;
     }

@@ -39,11 +39,20 @@ vec4 fxf_integ(vec2 uv, float dist) {
     return (s < 0.0) ? mix(vec4(0.0, 0.0, 0.0, 1.0), f, clamp(s + 1.0, 0.0, 1.0)) : f;
 }
 
-// The light at world point p for a view ray rd: the sun's visibility there, and the local
-// lights' light (engine units, as scene.sun_color x intensity is).
-void fxf_light(vec3 p, vec3 rd, out float vis, out vec3 local) {
-    vis = 1.0; local = vec3(0.0);
-    if (!fxf_on()) return;
+// The flash of the moment (scene.muzzle_pos: a muzzle flash or an explosion's fireball): not in
+// the injected volume (froxel_fog.comp adds it in the integrate pass only, so it does not linger
+// in the history), so it is taken here directly - smoke by the gun lights up with each shot, the
+// smoke round a blast glows orange. Unshadowed, capped (a fresh blast is 70 x its size).
+vec3 fxf_flash(vec3 p) {
+    if (scene.muzzle_pos.w <= 0.0) return vec3(0.0);
+    float d = distance(p, scene.muzzle_pos.xyz);
+    float R = max(scene.muzzle_color.w, 0.1);
+    if (d >= R) return vec3(0.0);
+    float att = 1.0 - d / R; att *= att;
+    return scene.muzzle_color.rgb * min(scene.muzzle_pos.w * att, 3.0);
+}
+
+void fxf_light_fog(vec3 p, vec3 rd, inout float vis, inout vec3 local) {
     float dist;
     vec3 fc = fxf_coord(p, dist);
     if (dist > pfx_fx.d.fog1.w * 0.95) return;
@@ -63,6 +72,15 @@ void fxf_light(vec3 p, vec3 rd, out float vis, out vec3 local) {
     float f = smoothstep(0.95, 0.75, dist / max(pfx_fx.d.fog1.w, 1.0));
     vis = mix(1.0, vis, f);
     local *= f;
+}
+
+// The light at world point p for a view ray rd: the sun's visibility there, and the local
+// lights' light (engine units, as scene.sun_color x intensity is).
+void fxf_light(vec3 p, vec3 rd, out float vis, out vec3 local) {
+    vis = 1.0; local = vec3(0.0);
+    if (!fxf_on()) return;
+    fxf_light_fog(p, rd, vis, local);
+    local += fxf_flash(p);
 }
 
 // Premultiplied FX colour c with coverage a at world point p (eye distance d_p) over the pixel's

@@ -96,6 +96,7 @@ struct VulkanEngine::PostFxState {
     // Tracks in snow and sand (track_stamp.comp, track_rim.comp; scene binding 55).
     static constexpr uint32_t kTrkN = 1024;
     static constexpr float kTrkTexel = 0.0625f;
+    static constexpr int kTrkMaxStamps = 160;       // capsules a frame (cars 4, people 2, a fallen body up to 11)
     PfxImage trk_c, trk_tmp;
     PfxPass p_trk_stamp, p_trk_rim;
     VkDescriptorSet s_trk_stamp = VK_NULL_HANDLE, s_trk_rim = VK_NULL_HANDLE;
@@ -103,6 +104,7 @@ struct VulkanEngine::PostFxState {
     VmaAllocation trk_alloc = nullptr;
     glm::vec2 trk_org{ 0.0f };
     bool trk_have = false;
+    double trk_t = 0.0;                             // when the tracks were last stamped (their refill goes by time)
 
     // CPU side.
     float enclosed = 0.0f;                          // smoothed share of the up-rays that hit within reach

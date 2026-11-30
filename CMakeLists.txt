@@ -391,6 +391,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/sites.cpp
     src/engine/vk_engine/highway_field.cpp
     src/engine/vk_engine/light_port.cpp
+    src/engine/vk_engine/lights.cpp
     src/engine/vk_engine/highway_furniture.cpp
     src/engine/vk_engine/lane_edge.cpp
     src/engine/vk_engine/rock_formations.cpp
@@ -458,6 +459,8 @@ add_library(vibe_engine STATIC
     src/engine/mesh_lod.cpp
     src/engine/vk_engine/cluster_draw.cpp
     src/engine/vk_engine/mesh_part_cull.cpp
+    src/engine/vk_engine/part_impostor.cpp
+    src/engine/vk_engine/chr_occl.cpp
     src/engine/vk_engine/plant_gpu.cpp
     src/engine/vk_engine/multiplayer.cpp
     src/engine/vk_engine/npc_world.cpp
@@ -705,6 +708,29 @@ add_custom_command(
     COMMENT "Compiling shader cube_gbuf_terrain.frag (terrain-only G-buffer variant)"
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${CUBE_GBUF_TERRAIN_SPV})
+
+# The batched mesh-part draws (vk_engine/mesh_part_cull.cpp, shaders/part_batch.glsl): cube.vert and
+# cube.frag reading each part's constants from a record by gl_InstanceIndex instead of push constants.
+foreach(_pb "cube_batch.vert|cube.vert|vert|" "cube_batch.frag|cube.frag|frag|" "cube_gbuf_batch.frag|cube.frag|frag|-DVIBE_GBUFFER_ONLY=1")
+    string(REPLACE "|" ";" _pbl "${_pb}")
+    list(GET _pbl 0 _pb_out)
+    list(GET _pbl 1 _pb_src)
+    list(GET _pbl 2 _pb_stage)
+    list(LENGTH _pbl _pb_n)
+    set(_pb_def)
+    if(_pb_n GREATER 3)
+        list(GET _pbl 3 _pb_def)
+    endif()
+    add_custom_command(
+        OUTPUT ${SHADER_OUTPUT_DIR}/${_pb_out}.spv
+        COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+                -DVIBE_PART_BATCH=1 ${_pb_def} -fshader-stage=${_pb_stage}
+                ${CMAKE_SOURCE_DIR}/shaders/${_pb_src} -o ${SHADER_OUTPUT_DIR}/${_pb_out}.spv
+        DEPENDS ${CMAKE_SOURCE_DIR}/shaders/${_pb_src} ${SHADER_INCLUDES}
+        COMMENT "Compiling shader ${_pb_out} (batched mesh parts)"
+        VERBATIM)
+    list(APPEND COMPILED_SHADERS ${SHADER_OUTPUT_DIR}/${_pb_out}.spv)
+endforeach()
 
 # Deferred lighting that reads a hit triangle's corners (VK_KHR_ray_tracing_position_fetch): the
 # true normal at a bounce / reflection hit (light_port.cpp). Bound when the GPU has it.

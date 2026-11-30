@@ -1,0 +1,47 @@
+#version 460
+#include "depth_conv.glsl"
+// chr_occl.comp - is a person (an NPC body, another player) seen this frame? (vk_engine/chr_occl.cpp;
+// docs/ARCHITECTURE.md "People: occlusion").
+//
+// One thread a body. Its box (this frame's and last frame's place together, so its own old surface
+// in last frame's depth cannot hide it) is tested against the view's planes and the two-layer Hi-Z
+// pyramid (hiz_test.glsl hiz_box_hidden: last frame's depth, this frame's patch terrain). Not within
+// pc.cam.w metres of the eye. Writes:
+//   [16 + i]                    1 seen / 0 hidden (read back by the CPU a few frames later: the
+//                               animation level of detail of somebody hidden for a while);
+//   the instanceCount of the body's four draw commands (body, head, two extras - the CPU fills the
+//   rest of each command when it records the draw), so a hidden body costs no vertex work at all.
+// Counters: [0] bodies in, [1] seen, [2] out of the view, [3] hidden.
+layout(local_size_x = 64) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer Boxes { vec4 box[]; };      // 2 per body: lo.xyz, hi.xyz
+layout(std430, set = 0, binding = 1) buffer Io { uint io[]; };
+layout(set = 0, binding = 2) uniform sampler2DArray u_hiz;
+
+layout(push_constant) uniform PC {
+    vec4 planes[6];
+    vec4 cam;       // .xyz eye, .w no occlusion within this distance (m)
+    vec4 params;    // .x bodies, .y occlusion mode (hiz_test.glsl), .z first uint of the commands
+    mat4 prev_vp;   // last frame's view-projection (the pyramid's layer 0)
+} pc;
+
+#include "hiz_test.glsl"
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(pc.params.x)) return;
+    vec3 lo = box[i * 2u].xyz, hi = box[i * 2u + 1u].xyz;
+    vec3 c = (lo + hi) * 0.5, e = (hi - lo) * 0.5;
+    uint why = 0u;                                          // 0 seen, 2 out of the view, 3 hidden
+    for (int p = 0; p < 6 && why == 0u; ++p)
+        if (dot(pc.planes[p].xyz, c) + pc.planes[p].w < -dot(abs(pc.planes[p].xyz), e)) why = 2u;
+    int omode = int(pc.params.y + 0.5);
+    float dn = distance(clamp(pc.cam.xyz, lo, hi), pc.cam.xyz);
+    if (why == 0u && omode >= 2 && dn > pc.cam.w && hiz_box_hidden(u_hiz, omode, lo, hi, pc.prev_vp, pc.planes, pc.cam.xyz)) why = 3u;
+    uint vis = why == 0u ? 1u : 0u;
+    io[16u + i] = vis;
+    uint o = uint(pc.params.z) + i * 20u;
+    for (uint k = 0u; k < 4u; ++k) io[o + k * 5u + 1u] = vis;
+    atomicAdd(io[0], 1u);
+    atomicAdd(io[why == 0u ? 1u : why], 1u);
+}

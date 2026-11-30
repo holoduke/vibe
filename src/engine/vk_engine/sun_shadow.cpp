@@ -395,6 +395,8 @@ void VulkanEngine::render_sun_shadow_pass(VkCommandBuffer cmd) {
                 if (clustered)
                     vkCmdDrawIndexedIndirectCount(cmd, scl_->cmd_shadow_buf, 256 + VkDeviceSize(g.cl_cmd_base) * sizeof(VkDrawIndexedIndirectCommand),
                                                   scl_->cmd_shadow_buf, VkDeviceSize(g.cl_part) * 4, g.cl_count, sizeof(VkDrawIndexedIndirectCommand));
+                // (its command from the GPU cull: 0 instances when last time's map already covers it - mesh_part_cull.cpp)
+                else if (part_cull_draw(cmd, gp, true)) {}
                 else
                     vkCmdDrawIndexed(cmd, g.mesh.index_count, 1, 0, 0, 0);
             }
@@ -488,6 +490,8 @@ void VulkanEngine::render_sun_shadow_pass(VkCommandBuffer cmd) {
                                      VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                      VK_IMAGE_ASPECT_DEPTH_BIT);
+    // Its MAX pyramid: the next redraw's casters are tested against it (mesh_part_cull.cpp).
+    build_shadow_pyramid(cmd);
 }
 
 } // namespace vibe

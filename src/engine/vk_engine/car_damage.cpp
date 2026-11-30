@@ -217,7 +217,7 @@ void VulkanEngine::car_mesh_write(std::vector<CastleMeshGpu>& parts, const std::
         vk_check(vmaCreateBuffer(allocator_, &bci, &aci, &b, &a, &ai), "car damage buffer");
         if (map) *map = ai.pMappedData;
     };
-    constexpr VkBufferUsageFlags kGeo = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+    constexpr VkBufferUsageFlags kGeo = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | /* (the batched part draws copy it: mesh_part_cull.cpp) */ VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
                                         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
     // the staging buffer: every part's vertices (and, made now, its indices)
     VkDeviceSize total = 0;
@@ -247,6 +247,7 @@ void VulkanEngine::car_mesh_write(std::vector<CastleMeshGpu>& parts, const std::
             at += ib;
             g.blas = VK_NULL_HANDLE; g.blas_buf = VK_NULL_HANDLE; g.blas_alloc = nullptr; g.blas_addr = 0;
         }
+        part_geometry_changed(g);       // (its vertices are written again: the batched draws' copy is out of date - mesh_part_cull.cpp)
         const VkDeviceSize vb = verts[i].size() * sizeof(Vertex);
         std::memcpy(static_cast<uint8_t*>(map) + at, verts[i].data(), size_t(vb));
         copies.push_back({ g.mesh.vertex_buffer, VkBufferCopy{ at, 0, vb } });

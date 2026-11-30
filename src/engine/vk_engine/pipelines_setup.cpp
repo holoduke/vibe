@@ -9,6 +9,8 @@
 #include "engine/vk_engine/state/terrain_raymarch.h"
 #include "engine/terrain_keep.h"
 #include "engine/vk_engine/state/taa.h"
+#include "engine/vk_engine/state/mesh_part_cull.h"
+#include "engine/vk_engine/state/part_impostor.h"
 #include "engine/vk_pipelines.h"
 #include "engine/window.h"
 
@@ -158,6 +160,8 @@ void VulkanEngine::init_pipeline() {
     dcfg.depth_test = true;
     dcfg.depth_compare = VK_COMPARE_OP_LESS;
     depth_pipeline_ = vkpipe::build_graphics_pipeline(device_, dcfg);
+    part_batch_keep_configs(cfg, dcfg);      // (the batched mesh parts' builds of these: mesh_part_cull.cpp)
+    part_imp_keep_configs(cfg, dcfg);        // (the far mesh-part cards' pipelines: part_impostor.cpp)
     log::info("graphics + depth-prepass pipelines built");
 }
 

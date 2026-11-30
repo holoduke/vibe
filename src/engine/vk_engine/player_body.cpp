@@ -729,12 +729,15 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
         }
         std::memcpy(body_palette_map_ + size_t(palette) + kWoundRow, w, sizeof(w));
     }
-    auto draw_mesh = [&](const SkinMesh& m) {
+    // (k: which of the body's meshes - another body's draw is indirect when the people's occlusion
+    //  test has a slot for it this frame: chr_occl.cpp, 0 instances when hidden)
+    auto draw_mesh = [&](const SkinMesh& m, uint32_t k = 4u) {
         const VkBuffer streams[2] = { m.rest.vertex_buffer, m.skin.vertex_buffer };
         const VkDeviceSize offs[2] = { 0, 0 };
         vkCmdBindVertexBuffers(cmd, 0, 2, streams, offs);
         vkCmdBindIndexBuffer(cmd, m.rest.index_buffer, 0, VK_INDEX_TYPE_UINT32);
-        vkCmdDrawIndexed(cmd, m.index_count, 1, 0, 0, 0);
+        if (!chr_occl_draw(cmd, mp_->draw, k, m.index_count))
+            vkCmdDrawIndexed(cmd, m.index_count, 1, 0, 0, 0);
     };
     PushConstants pc{};
     // (somebody taller or broader than the soldier: the whole body, from the feet)
@@ -767,9 +770,9 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     // (.x: the face's expression, packed and NEGATIVE - cube_skin.vert shapes the mouth, the cheeks and the brows by it; 0 = none)
     pc.grass_params = glm::vec4(mp_->draw ? -mp_->draw->face_pack : 0.0f, float(palette), palette_prev >= 0 ? float(palette_prev + 1) : 0.0f, 0.0f);
     vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
-    draw_mesh(*body);
-    if (head) draw_mesh(*head);
-    for (const SkinMesh* x : extra) if (x) draw_mesh(*x);
+    draw_mesh(*body, 0u);
+    if (head) draw_mesh(*head, 1u);
+    for (uint32_t xi = 0; xi < 2; ++xi) if (extra[xi]) draw_mesh(*extra[xi], 2u + xi);
     // Test hook: VIBE_BODY_CROWD=<n> draws the local body n more times in a block ahead
     // (the same pose): what n skinned characters cost the GPU (gpu-passes: w_viewmodel).
     static const int kCrowd = std::getenv("VIBE_BODY_CROWD") ? std::atoi(std::getenv("VIBE_BODY_CROWD")) : 0;

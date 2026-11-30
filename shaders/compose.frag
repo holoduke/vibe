@@ -1066,6 +1066,10 @@ float eye_dist(vec2 uv, float d) {
 vec4 fog_at(vec2 uvp, float dm) {
     float s = sqrt(dm / pc.tone.y) * 64.0 - 1.0;   // slice k stores [0, d(k+1)]
     float wz = (max(s, 0.0) + 0.5) / 64.0;
+    if (lfx.sh_info.z > 0.5) {          // (test: plain trilinear - VIBE_FOG_PLAIN_UPSAMPLE=1, lens_fx.cpp)
+        vec4 fq = textureLod(u_fog, vec3(uvp, wz), 0.0);
+        return (s < 0.0) ? mix(vec4(0.0, 0.0, 0.0, 1.0), fq, clamp(s + 1.0, 0.0, 1.0)) : fq;
+    }
     vec3 fdim = vec3(textureSize(u_fog, 0));
     vec2 fp = uvp * fdim.xy - 0.5;
     vec2 f0 = floor(fp), ff = fp - f0;
@@ -1717,7 +1721,20 @@ void main() {
     vec3 mapped = tone_curve(hdr, tm, pfx.d.look.x, pfx_look_L(pfx.d), pfx.d.look.y);
     // Local tone mapping (exposure fusion, ltm_*.comp): the low-resolution guided fit of the
     // fused luma against this luma gives the gain for this pixel (post_fx.glsl).
-    if (pfx.d.ltm.x > 0.0) mapped = pfx_ltm_apply(mapped, textureLod(u_ltm, gl_FragCoord.xy * pc.viewport.zw, 0.0).xy, pfx.d.ltm.x);
+    // (2026-11-30) The fit's coefficients are AVERAGED over a window before use - the guided
+    // filter's second step (mean a, mean b), which was missing: neighbouring low-resolution
+    // texels can fit very different slopes, and bilinear blending of those alone showed as
+    // hard-edged rectangles of gain wherever the picture is bright and flat (lamp halos in fog
+    // at night). Four bilinear taps one texel out on the diagonals = a 4x4 tent mean; the
+    // slope is kept >= 0 (a negative one would invert local contrast).
+    if (pfx.d.ltm.x > 0.0) {
+        vec2 luv = gl_FragCoord.xy * pc.viewport.zw;
+        vec2 lt = 1.0 / vec2(textureSize(u_ltm, 0));
+        vec2 lab = 0.25 * (textureLod(u_ltm, luv + vec2(-lt.x, -lt.y), 0.0).xy + textureLod(u_ltm, luv + vec2(lt.x, -lt.y), 0.0).xy
+                         + textureLod(u_ltm, luv + vec2(-lt.x,  lt.y), 0.0).xy + textureLod(u_ltm, luv + vec2(lt.x,  lt.y), 0.0).xy);
+        lab.x = max(lab.x, 0.0);
+        mapped = pfx_ltm_apply(mapped, lab, pfx.d.ltm.x);
+    }
     // Tone controls applied post-tonemap, pre-sRGB. Order: brightness
     // (linear scale) -> contrast (pivot around 0.5) -> gamma curve.
     float brightness = max(pc.sharpen_params.w, 0.001);

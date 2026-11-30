@@ -1,11 +1,20 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#ifdef VIBE_PART_BATCH
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#endif
 #include "depth_conv.glsl"
 
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inUv;
 
+#ifdef VIBE_PART_BATCH
+// cube_batch.vert: the batched mesh parts (part_batch.glsl) - `pc` is the part's record.
+#include "part_batch.glsl"
+layout(location = 11) flat out uint vPartInst;
+#else
 layout(push_constant) uniform PC {
     mat4 mvp;
     mat4 model;     // for world-space position + normal
@@ -22,6 +31,7 @@ layout(push_constant) uniform PC {
     // relief path in cube.frag; no shell extrusion needed).
     vec4 grass_params;
 } pc;
+#endif
 
 // Scene UBO -- declare only the prefix through spom_params so we can
 // scale the shell thickness with the runtime SPOM-strength slider.
@@ -77,6 +87,10 @@ layout(location = 10) flat out vec4 vVegInfo;
 const float kShellThickness = 0.04;
 
 void main() {
+#ifdef VIBE_PART_BATCH
+    part_batch_load(uint(gl_InstanceIndex));
+    vPartInst = uint(gl_InstanceIndex);
+#endif
     // SPOM shell-mapping wall extrusion. Gates:
     //  - albedo is a SPOM wall material (1 = Bricks067 castle outer
     //    walls, 4 = PaintedBricks001 keep walls -- matches

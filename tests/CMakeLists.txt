@@ -3,6 +3,7 @@ add_executable(vibe_tests
     test_collision.cpp
     test_tri_collision.cpp
     test_frustum.cpp
+    test_range_alloc.cpp
     test_site_store.cpp
     test_globe.cpp
     test_sector.cpp

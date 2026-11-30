@@ -22,29 +22,62 @@
 //   5. level of detail: the coarsest level made beforehand (engine/mesh_lod.h) whose error is
 //      under lod_px pixels at the box's nearest point - again castle_mesh.cpp's rule, so the
 //      shadow pass (still drawn from the CPU with that rule) shows the same triangles.
+//
+// BATCHED parts (flag 8; mesh_part_cull.cpp "Batched draws"): their geometry has a copy in the
+// shared vertex / index buffers, so instead of the slot's own command a visible one is APPENDED to
+// the colour pass's list (and, unless flag 16 keeps it out of the depth pre-pass, to the pre-pass's
+// list), with firstIndex / vertexOffset into the shared buffers and firstInstance = its slot (its
+// record of constants: part_batch.glsl). Counts at [11] (colour) and [12] (pre-pass): each pass
+// draws its list with ONE vkCmdDrawIndexedIndirectCount.
+//
+// SHADOW mode (ext.z = 1; the sun's shadow map, every other frame): the planes are the light box's,
+// no size / far / level tests (the map draws whole meshes), and the occlusion test is against last
+// time's shadow depth (shadow_hiz_test.glsl; binding 2 is then that pyramid). Slot commands only.
 layout(local_size_x = 64) in;
 
 struct Part {
     vec4  lo;       // .xyz box min (engine coordinates), .w unused
     vec4  hi;       // .xyz box max
     uvec4 a;        // whole mesh index count, level 1 first, level 1 count, level 2 first
-    uvec4 b;        // level 2 count, level 3 first, level 3 count, flags (1 occlusion, 2 LOD, 4 keep: a lamp)
+    uvec4 b;        // level 2 count, level 3 first, level 3 count, flags (1 occlusion, 2 LOD, 4 keep: a lamp, 8 batched, 16 not in the pre-pass)
     vec4  err;      // the levels' errors (m), .w level count
+    uvec4 c;        // batched: first index and vertex offset in the shared buffers
 };
 layout(std430, set = 0, binding = 0) readonly buffer Parts { Part parts[]; };
 // [0..15] counters (VIBE_LOG_PART_CULL), commands (5 uints each) from [16]
 layout(std430, set = 0, binding = 1) buffer Commands { uint cmd[]; };
-layout(set = 0, binding = 2) uniform sampler2DArray u_hiz;      // max-depth pyramids (hiz_test.glsl)
+layout(set = 0, binding = 2) uniform sampler2DArray u_hiz;      // max-depth pyramids (hiz_test.glsl); shadow mode: last time's shadow depth
 
 layout(push_constant) uniform PC {
     vec4 planes[6];
     vec4 cam;       // .xyz eye, .w pixels a metre covers at 1 m (castle_mesh.cpp lod_scale)
-    vec4 params;    // .x part count, .y occlusion mode (hiz_test.glsl: 0 off, 1 the old 4-tap test, else HIZ_* bits), .z LOD on, .w lod_px
-    mat4 prev_vp;   // last frame's view-projection (the pyramid's)
-    vec4 hiz;       // .xy pyramid level-0 size, .z mip count, .w far cut on
+    vec4 params;    // .x part count, .y occlusion mode (hiz_test.glsl: 0 off, 1 the old 4-tap test, else HIZ_* bits; shadow mode: 1 on), .z LOD on, .w lod_px
+    mat4 prev_vp;   // last frame's view-projection (the pyramid's); shadow mode: last shadow map's light view-projection
+    vec4 hiz;       // .xy pyramid level-0 size, .z mip count, .w far cut on (shadow mode: the light box's depth range, m)
+    vec4 ext;       // .x colour list's first uint, .y pre-pass list's first uint, .z shadow mode, .w first part (shadow mode)
 } pc;
 
 #include "hiz_test.glsl"
+#include "shadow_hiz_test.glsl"
+
+void shadow_main(uint i) {
+    Part P = parts[uint(pc.ext.w) + i];
+    vec3 lo = P.lo.xyz, hi = P.hi.xyz;
+    vec3 c = (lo + hi) * 0.5, e = (hi - lo) * 0.5;
+    uint why = 0u;
+    for (int p = 0; p < 6 && why == 0u; ++p)
+        if (dot(pc.planes[p].xyz, c) + pc.planes[p].w < -dot(abs(pc.planes[p].xyz), e)) why = 2u;
+    if (why == 0u && pc.params.y > 0.5 && (P.b.w & 1u) != 0u && shadow_box_hidden(u_hiz, lo, hi, pc.prev_vp, pc.hiz)) why = 5u;
+    uint o = 16u + i * 5u;
+    cmd[o]      = P.a.x;
+    cmd[o + 1u] = why == 0u ? 1u : 0u;
+    cmd[o + 2u] = 0u;
+    cmd[o + 3u] = 0u;
+    cmd[o + 4u] = 0u;
+    atomicAdd(cmd[0], 1u);
+    if (why == 0u) { atomicAdd(cmd[1], 1u); atomicAdd(cmd[9], P.a.x / 3u); }
+    else atomicAdd(cmd[why], 1u);
+}
 
 bool occluded(vec3 lo, vec3 hi) {
     vec2 rlo = vec2(1e9), rhi = vec2(-1e9);
@@ -72,6 +105,7 @@ bool occluded(vec3 lo, vec3 hi) {
 void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= uint(pc.params.x)) return;
+    if (pc.ext.z > 0.5) { shadow_main(i); return; }
     Part P = parts[i];
     vec3 lo = P.lo.xyz, hi = P.hi.xyz;
     vec3 c = (lo + hi) * 0.5, e = (hi - lo) * 0.5;
@@ -102,11 +136,23 @@ void main() {
     else if (lod == 1) { first = P.a.w; count = P.b.x; }
     else if (lod == 2) { first = P.b.y; count = P.b.z; }
 
-    cmd[o]      = count;
-    cmd[o + 1u] = why == 0u ? 1u : 0u;
-    cmd[o + 2u] = first;
-    cmd[o + 3u] = 0u;
-    cmd[o + 4u] = 0u;
+    if ((flags & 8u) != 0u) {
+        // Batched: appended to the passes' lists (firstInstance = the slot: its record).
+        if (why == 0u) {
+            uint oc = uint(pc.ext.x) + atomicAdd(cmd[11], 1u) * 5u;
+            cmd[oc] = count; cmd[oc + 1u] = 1u; cmd[oc + 2u] = P.c.x + first; cmd[oc + 3u] = P.c.y; cmd[oc + 4u] = i;
+            if ((flags & 16u) == 0u) {
+                uint od = uint(pc.ext.y) + atomicAdd(cmd[12], 1u) * 5u;
+                cmd[od] = count; cmd[od + 1u] = 1u; cmd[od + 2u] = P.c.x + first; cmd[od + 3u] = P.c.y; cmd[od + 4u] = i;
+            }
+        }
+    } else {
+        cmd[o]      = count;
+        cmd[o + 1u] = why == 0u ? 1u : 0u;
+        cmd[o + 2u] = first;
+        cmd[o + 3u] = 0u;
+        cmd[o + 4u] = 0u;
+    }
 
     // Counters: [0] parts in, [1] drawn, [2..5] dropped by test (frustum, small, far, occluded),
     // [6..8] drawn at level 1..3, [9] triangles drawn, [10] triangles if all were whole.

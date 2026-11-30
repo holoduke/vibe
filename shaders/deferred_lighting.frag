@@ -234,10 +234,11 @@ bool any_hit(vec3 origin, vec3 dir, float t_max) {
 // and the albedo textures, read at their smallest mip for a texture's mean colour.
 struct LpMaterial { vec4 color; vec4 emissive; vec4 tex; };
 layout(set = 0, binding = 25, std430) readonly buffer LpMaterials { LpMaterial lp_mats[]; };
-// All lamps (light_port.cpp; scene.lp_flags bit 16): two vec4 a lamp - (position, intensity; < 0 a
-// candle) and (x = its slot in scene.lamp_lights or -1) - nearest the eye first, from entry
-// scene.lp_flags.w (two regions, one a frame in flight).
-layout(set = 0, binding = 26, std430) readonly buffer LpLamps { vec4 lp_lamps[]; };
+// Every local light near the player and its grid of cell lists (lights.cpp; scene.lp_flags bit 16):
+// binding 26.
+#define VL_SET 0
+#define VL_BINDING 26
+#include "light_list.glsl"
 #define LP_TEX_COUNT 53
 layout(set = 0, binding = 27) uniform sampler2D u_lp_albedo[LP_TEX_COUNT];
 // What the last closest hit was (closest_hit_once): its instance slot, primitive and - with
@@ -1354,6 +1355,21 @@ void main() {
                     // Lantern light arriving at the bounce point (with its own
                     // shadow ray): the lit road and walls under a lantern throw
                     // warm light back onto what surrounds them.
+                    // With the light list (scene.lp_flags bit 16): ONE light of the hit's
+                    // cell picked by weight, one shadow ray, scaled by sum / weight (light_list.glsl).
+                    if (vl_on()) {
+                        float vwr;
+                        int vi = vl_pick(hit_pos, hit_n, hit_n, hash12(gl_FragCoord.xy + fseed + vec2(i * 13.0, 331.0)), vwr);
+                        if (vi >= 0) {
+                            VlLight vL = vl_light(vi);
+                            vec3 vld; float vd;
+                            vec3 vc = vl_at(vL, hit_pos, vld, vd);
+                            float vndl = (vl_flags(vL) & VL_FLAG_GLOW) != 0 ? max(0.3 + 0.7 * dot(hit_n, vld), 0.0) : max(dot(hit_n, vld), 0.0);
+                            if (vndl > 0.0 && ((vl_flags(vL) & VL_FLAG_SHADOW) == 0 ||
+                                !any_hit_m(hit_pos + hit_n * 0.02, vld, max(vd - max(2.6 * vL.col_size.w, 0.1), 0.05), 0x04u)))
+                                hit_light += vc * (vndl * min(vwr, 32.0));
+                        }
+                    } else
                     for (int li_i = 0, li_n = int(scene.lamp_info.y + 0.5); li_i < li_n; ++li_i) {
                         float lI = scene.lamp_lights[li_i].w;
                         if (lI < 1e-3) continue;
@@ -1816,7 +1832,9 @@ void main() {
     // 0.08 -> 0.05 (still above the scattered-black-pixel regime).
     // (the game's rule for its foliage: occlusion only comes in with distance - close by a
     // crown's leaves would speckle each other)
-    if (material_id == 2) ao = mix(1.0, ao, clamp(cam_dist * 0.005, 0.0, 1.0));
+    // (all its foliage ids, so also the scatter's plants - flowers, ferns, bushes: material 1 with
+    //  the leaf flag; their feet get their shade from the paste in scatter.frag instead)
+    if (material_id == 2 || leafy) ao = mix(1.0, ao, clamp(cam_dist * 0.005, 0.0, 1.0));
     float ao_floored = mix(0.05, 1.0, mix(ao * ao, ao, 0.7 * face_down));
     // Diffuse ambient keeps the energy the specular lobe did not take.
     vec3 ambient_term = diff_albedo * (1.0 - F_env) * ambient_combined * ao_floored;
@@ -2107,85 +2125,102 @@ void main() {
                       pc.light_col[i].a * pndl * fall;
     }
 
-    // Road lanterns: small warm area lights. Diffuse + specular, and a
-    // shadow ray toward a random point of the lantern glass each frame -
-    // the temporal filter turns that into a soft-edged shadow that sharpens
-    // toward the object casting it.
+    // Local lights: lanterns, street lamps, rooms, candles, the cars' lights, floodlights, the
+    // glow lights (gun flashes, bolts, tracers). Diffuse + specular, and a shadow ray toward a
+    // random point of the light each frame - the temporal filter turns that into a soft-edged
+    // shadow that sharpens toward the object casting it.
+    // The light list (scene.lp_flags bit 16; lights.cpp, light_list.glsl - the reference game's
+    // many-light sampling): this pixel's grid cell lists every light whose reach touches it (at
+    // most 64, the strongest first). Each is weighed here (luminance x falloff x cone x N.L x a
+    // glossy lobe: vl_weight); the strongest K are shaded exactly (K = lp_params.w, else 1 with
+    // Ray Reconstruction and 2 without - the path without RR has only the history filter to
+    // clean the noise), and of the rest ONE is picked by weighted reservoir sampling (kept with
+    // probability w / sum) and shaded scaled by sum / w (at most 32: a firefly cap). One shadow
+    // ray each: at most K + 1 rays whatever the number of lights. The temporal filter averages
+    // the picks. Off (VIBE_OLD_LIGHTS=1): the 24 slots of the scene block, all looped.
     {
         vec2 lseed = vec2(float(scene.rt_flags.w & 31)) * vec2(17.13, 9.71);
-        // One picked lamp per pixel (scene.lp_flags bit 16; the reference game's many-light
-        // sampling): every lamp is in one list (binding 26, nearest the eye first, from
-        // light_port.cpp). The first lp_params.w of them are looped as before, each with its
-        // shadow ray - where only a few lamps are near nothing changes. Of the rest ONE is picked
-        // per pixel and frame by weighted reservoir sampling (weight: intensity x falloff x N.L
-        // at this pixel, so the lamp that lights this spot is picked nearly always) and shaded
-        // with one shadow ray, scaled by sum / weight; the temporal filter (Ray Reconstruction,
-        // FSR, TAA) averages the picks. Off: the 24 slots of the scene block, all looped.
-        bool lp_pick = (scene.lp_flags.x & 16) != 0 && scene.lp_flags.y > 0;
-        int  lp_base = scene.lp_flags.w;
-        int  lp_n = scene.lp_flags.y;
-        int  lp_k = lp_pick ? min(int(scene.lp_params.w + 0.5), lp_n) : 0;
-        int  lp_sel = -1;
-        float lp_wsum = 0.0, lp_wsel = 0.0;
-        if (lp_pick && lp_n > lp_k) {
+        bool vl = vl_on();
+        int   sh_i[4] = int[4](-1, -1, -1, -1);
+        float sh_w[4] = float[4](1.0, 1.0, 1.0, 1.0);
+        int   n_shade = 0;
+        if (vl) {
+            int K = int(scene.lp_params.w);
+            if (K < 0) K = (scene.rt_flags.x & 2) != 0 ? 1 : 2;
+            K = min(K, 3);
+            int   tk_i[3] = int[3](-1, -1, -1);
+            float tk_w[3] = float[3](0.0, 0.0, 0.0);
+            int   sel = -1;
+            float wsum = 0.0, wsel = 0.0;
             float u = hash12(gl_FragCoord.xy + lseed + vec2(401.0, 97.0));
-            for (int i = lp_k; i < lp_n; ++i) {
-                vec4 la = lp_lamps[2 * (lp_base + i)];
-                float wi = abs(la.w);
-                if (wi < 1e-3) continue;
-                float rr = la.w < 0.0 ? 3.2 : 34.0;
-                vec3 to = la.xyz - world_pos;
-                float d2 = dot(to, to);
-                if (d2 >= rr * rr) continue;
-                float d = sqrt(d2);
-                float nl = dot(N, to) / max(d, 1e-3);
-                if (nl <= 0.0) continue;
-                float f = 1.0 - d / rr; f = la.w < 0.0 ? f * f : f * f * f * f * f;
-                float w = wi * f * nl;
-                if (w < 1e-6) continue;
-                lp_wsum += w;
-                float p = w / lp_wsum;
-                if (u < p) { lp_sel = i; lp_wsel = w; u = u / p; }
-                else       { u = (u - p) / max(1.0 - p, 1e-6); }
+            uint vfirst, vcount;
+            if (vl_cell(world_pos, vfirst, vcount)) {
+                for (uint k = 0u; k < vcount; ++k) {
+                    int   ci = vl_ref(vfirst + k);
+                    float cw = vl_weight(vl_light(ci), world_pos, N, Vv);
+                    if (cw <= 0.0) continue;
+                    // (into the strongest K; what falls out of them goes to the pick)
+                    for (int t = 0; t < 3; ++t) {
+                        if (t >= K) break;
+                        if (cw > tk_w[t]) { int ti = tk_i[t]; float tw = tk_w[t]; tk_i[t] = ci; tk_w[t] = cw; ci = ti; cw = tw; }
+                    }
+                    if (ci < 0 || cw <= 0.0) continue;
+                    wsum += cw;
+                    float pr = cw / wsum;
+                    if (u < pr) { sel = ci; wsel = cw; u = u / pr; }
+                    else        { u = (u - pr) / max(1.0 - pr, 1e-6); }
+                }
             }
+            for (int t = 0; t < 3; ++t)
+                if (t < K && tk_i[t] >= 0) { sh_i[n_shade] = tk_i[t]; ++n_shade; }
+            if (sel >= 0) { sh_i[n_shade] = sel; sh_w[n_shade] = min(wsum / max(wsel, 1e-8), 32.0); ++n_shade; }
+        } else {
+            n_shade = int(scene.lamp_info.y + 0.5);
         }
-        int n_shade = lp_pick ? lp_k + (lp_sel >= 0 ? 1 : 0) : int(scene.lamp_info.y + 0.5);
         for (int s = 0; s < n_shade; ++s) {
-            vec4 lamp; int slot; float wmul = 1.0; float lwhite = 0.0;
-            if (!lp_pick) { lamp = scene.lamp_lights[s]; slot = s; }
+            VlLight Lr;
+            float wmul = 1.0;
+            if (vl) { Lr = vl_light(sh_i[min(s, 3)]); wmul = sh_w[min(s, 3)]; }
             else {
-                int e = (s < lp_k) ? s : lp_sel;
-                lamp = lp_lamps[2 * (lp_base + e)];
-                slot = int(lp_lamps[2 * (lp_base + e) + 1].x);
-                lwhite = lp_lamps[2 * (lp_base + e) + 1].y;
-                if (s >= lp_k) wmul = lp_wsum / max(lp_wsel, 1e-6);
+                // (the old slot: w < 0 a candle - a small flame, short reach)
+                vec4 lamp = scene.lamp_lights[s];
+                bool candle = lamp.w < 0.0;
+                Lr.pos_reach = vec4(lamp.xyz, candle ? 3.2 : 34.0);
+                Lr.col_size  = vec4(vec3(1.0, 0.62, 0.28) * abs(lamp.w), candle ? 0.025 : 0.17);
+                Lr.dir_cos   = vec4(0.0, 0.0, 0.0, -2.0);
+                Lr.info      = vec4(candle ? 2.0 : 5.0, float(s), 1.0, 1.0);
             }
-            float li = lamp.w;
-            // w < 0: a candle - a small flame, short reach (3.2 m).
-            bool candle = li < 0.0;
-            li = abs(li);
-            if (li < 1e-3) continue;
-            vec3 lpos = lamp.xyz;
-            vec3 to = lpos - world_pos;
-            float d = length(to);
-            float kLampR = candle ? 3.2 : 34.0;
-            if (d >= kLampR) continue;
-            vec3 ld = to / max(d, 1e-3);
+            vec3 ld; float d;
+            vec3 lc = vl_at(Lr, world_pos, ld, d);
+            if (dot(lc, lc) <= 1e-12) continue;
+            int   lfl = vl_flags(Lr);
+            float lrad = Lr.col_size.w;
+            if ((lfl & VL_FLAG_GLOW) != 0) {
+                // A glow light (gun flash, bolt, tracer): wrapped N.L, no highlight.
+                float w = max(0.3 + 0.7 * dot(N, ld), 0.0);
+                if (w <= 0.0) continue;
+                if ((lfl & VL_FLAG_SHADOW) != 0 && any_hit_m(wp_safe + N * 0.06, ld, max(d - 0.3, 0.05), 0x01u)) continue;
+                if (lawn_rx) w *= mix(1.0, grass_blade_vis(lawn_p, lawn_gy, ld, 0.02), 0.7);
+                point_term += diff_albedo * lc * (w * wmul);
+                continue;
+            }
             float pndl = max(dot(N, ld), 0.0);
             if (pndl <= 0.0) continue;
-            float fall = 1.0 - d / kLampR; fall = candle ? fall * fall : fall * fall * fall * fall * fall;
-            vec3 jit = vec3(hash12(gl_FragCoord.xy + lseed + vec2(31.0 + float(s) * 7.0, 5.0)),
-                            hash12(gl_FragCoord.xy + lseed + vec2(57.0 + float(s) * 7.0, 11.0)),
-                            hash12(gl_FragCoord.xy + lseed + vec2(83.0 + float(s) * 7.0, 23.0))) - 0.5;
-            vec3 tj = lpos + jit * (candle ? 0.05 : 0.34) - world_pos;
-            float dj = length(tj);
-            if (any_hit_m(wp_safe + N * 0.06, tj / max(dj, 1e-3), max(dj - (candle ? 0.10 : 0.45), 0.05), 0x01u)) continue;
+            vec3 lpos = Lr.pos_reach.xyz;
+            vec3 to = lpos - world_pos;
+            if ((lfl & VL_FLAG_SHADOW) != 0) {
+                vec3 jit = vec3(hash12(gl_FragCoord.xy + lseed + vec2(31.0 + float(s) * 7.0, 5.0)),
+                                hash12(gl_FragCoord.xy + lseed + vec2(57.0 + float(s) * 7.0, 11.0)),
+                                hash12(gl_FragCoord.xy + lseed + vec2(83.0 + float(s) * 7.0, 23.0))) - 0.5;
+                vec3 tj = lpos + jit * (2.0 * lrad) - world_pos;
+                float dj = length(tj);
+                if (any_hit_m(wp_safe + N * 0.06, tj / max(dj, 1e-3), max(dj - max(2.6 * lrad, 0.10), 0.05), 0x01u)) continue;
+            }
             // A lamp is not a point (2026-11-27): its highlight is taken from the point of the lamp
-            // (a sphere of 17 cm, a candle's 2.5) nearest the reflected ray, and normalised by how much
-            // the lamp's size widens the lobe (a sphere light, (a / a')^2). As a point, its
-            // highlight on a smooth surface was hundreds of times the lamp itself: a chrome stool
-            // foot under the diner's ceiling lamps went a glowing white blob, an eye a star.
-            float lrad = candle ? 0.025 : 0.17;
+            // (a sphere of its radius - a lantern's 17 cm, a candle's 2.5) nearest the reflected ray,
+            // and normalised by how much the lamp's size widens the lobe (a sphere light, (a / a')^2).
+            // As a point, its highlight on a smooth surface was hundreds of times the lamp itself: a
+            // chrome stool foot under the diner's ceiling lamps went a glowing white blob, an eye a star.
             vec3  Rl = reflect(-Vv, N);
             vec3  ctr = dot(to, Rl) * Rl - to;
             vec3  lsp = normalize(to + ctr * clamp(lrad / max(length(ctr), 1e-4), 0.0, 1.0));
@@ -2196,12 +2231,13 @@ void main() {
             vec3 sl = d_ggx(clamp(dot(N, Hl), 0.0, 1.0), a_r) * lnorm *
                       v_smith_ggx_correlated(NoV, pndl, a_r) * Fl * ms_comp * kPI;
             float lamp_pv = 1.0;
+            int slot = int(floor(Lr.info.y + 0.5));
             if (slot >= 0 && slot < 24) LAMP_PLANT_VIS(u_clutter_shadow, world_pos + N * 0.03, slot, lamp_pv)
             if (foliage) lamp_pv = mix(1.0, lamp_pv, 0.35);   // plants: gentle self-shadow
             if (lawn_rx) lamp_pv *= mix(1.0, grass_blade_vis(lawn_p, lawn_gy, ld, 0.02), 0.7);
-            // (the glass of a lantern is warm; the ceiling panel of a room - the second entry in
-            //  lp_lamps, y = 1 - is a neutral white of about 4000 K: the offices were lit orange)
-            point_term += (diff_albedo * (1.0 - Fl) + sl) * mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.90, 0.76), lwhite) * (li * pndl * fall * lamp_pv * wmul);
+            // (the colour is the light's: a lantern's warm glass, a room's neutral white of about
+            //  4000 K - the offices were lit orange -, a car's head lamp, a red tail light)
+            point_term += (diff_albedo * (1.0 - Fl) + sl) * lc * (pndl * lamp_pv * wmul);
         }
     }
     // Hand flashlight: a spot light with a shadow ray, diffuse + specular.
@@ -2223,10 +2259,10 @@ void main() {
             point_term += (diff_albedo * (1.0 - Ff) + sf) * fl * (fl_ndl * plant_vis);
         }
     }
-    point_term += diff_albedo * fx_lights_diffuse(world_pos, N);   // tracers (no shadows)
+    if (!vl_on()) point_term += diff_albedo * fx_lights_diffuse(world_pos, N);   // tracers (no shadows; in the light list when it is on)
     // Laser bolts and gun flashes: the same sphere lights, with a shadow ray.
     {
-        int fxn = int(scene.ripple_info.w + 0.5);
+        int fxn = vl_on() ? 0 : int(scene.ripple_info.w + 0.5);     // (in the light list when it is on)
         for (int i = 0; i < fxn; ++i) {
             if (scene.fx_light_col[i].a < 0.5) continue;
             vec3 to = scene.fx_lights[i].xyz - world_pos;

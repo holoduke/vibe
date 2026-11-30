@@ -310,6 +310,7 @@ void VulkanEngine::drop_loose_objects(glm::vec3 pos, float radius) {
                 vkCmdCopyBuffer(cb, stage, g.mesh.vertex_buffer, 1, &r);
             });
             vmaDestroyBuffer(allocator_, stage, stage_alloc);
+            part_geometry_changed(g);       // (the batched draws' copy of its vertices is out of date: mesh_part_cull.cpp)
             if (std::find(touched.begin(), touched.end(), gi) == touched.end()) touched.push_back(gi);
         }
         // Collider and light.

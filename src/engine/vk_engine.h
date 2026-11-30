@@ -221,6 +221,8 @@ private:
     void destroy_rt();
     void update_scene_ubo();
     void light_port_fill(struct SceneUBO& d);   // the lighting ports' part of the scene block (light_port.cpp)
+    void light_list_fill(struct SceneUBO& d);   // the light list for this frame (lights.cpp; state/lights.h)
+    void light_list_gather(const struct SceneUBO& d, glm::vec3 eye);   // its cars' and launch site's lights (lights.cpp)
     void rebuild_tlas(VkCommandBuffer cmd);
     // Rebuild static_brush_instances_ / static_brush_materials_ from
     // world_.brushes for the current rt_.textures_enabled. Cheap; called only
@@ -2094,6 +2096,11 @@ private:
         // This frame's command slot of the GPU part cull (mesh_part_cull.cpp): valid while cull_frame == frame_number_.
         mutable uint32_t cull_slot = 0;
         mutable uint64_t cull_frame = ~0ull;
+        // Its command slot in the sun shadow map's GPU cull (same file): valid while shadow_frame == frame_number_.
+        mutable uint32_t shadow_slot = 0;
+        mutable uint64_t shadow_frame = ~0ull;
+        // The frame its group's far card stands in for it (part_impostor.cpp): the camera's passes skip it then.
+        mutable uint64_t imp_frame = ~0ull;
     };
     std::vector<CastleMeshGpu> castle_meshes_;
     // The site's mesh parts (the slot: sites.cpp); what was the site's before, waiting to be
@@ -2643,6 +2650,34 @@ private:
     void cull_mesh_parts(VkCommandBuffer cmd);
     bool part_cull_draw(VkCommandBuffer cmd, const CastleMeshGpu* gp, bool shadow);
     void destroy_part_cull();
+    // Far impostors of mesh parts (part_impostor.cpp; state: vk_engine/state/part_impostor.h): groups of
+    // parts baked into octahedral cards, drawn instead of the parts when small on the screen.
+    struct PartImpState;
+    PartImpState* pimp_ = nullptr;
+    void part_imp_frame(VkCommandBuffer cmd);
+    void part_imp_draw(VkCommandBuffer cmd, bool depth_only, const glm::mat4& vp, const glm::mat4& prev_vp);
+    void destroy_part_impostors();
+    // People's occlusion (chr_occl.cpp; state: vk_engine/state/chr_occl.h): the NPC bodies and the
+    // other players tested against the Hi-Z pyramid on the GPU; their skinned draws are indirect
+    // (0 instances when hidden); the read-back lowers a long-hidden NPC's animation level.
+    struct ChrOcclState;
+    ChrOcclState* chrocc_ = nullptr;
+    void cull_characters(VkCommandBuffer cmd);
+    bool chr_occl_draw(VkCommandBuffer cmd, const void* who, uint32_t k, uint32_t index_count);
+    bool chr_occl_hidden(uint32_t key) const;
+    void destroy_chr_occl();
+    // Batched draws of the culled parts (one indirect-count draw a pass) and shadow-caster occlusion
+    // (mesh_part_cull.cpp): the batch's draw at the end of draw_castle_meshes; a part's constants
+    // (color, emissive, tex_params, grass_params - castle_mesh.cpp); the batch's copy of a part's
+    // geometry dropped after its vertices were rewritten (craters.cpp); the MAX pyramid of the sun
+    // map built after it is drawn, and what the static clusters' sun selection needs to test against it.
+    void part_batch_draw(VkCommandBuffer cmd, bool depth_only, const glm::mat4& vp, const glm::mat4& prev_vp);
+    void mesh_part_consts(const CastleMeshGpu* gp, glm::vec4 out[4]);
+    void part_geometry_changed(const CastleMeshGpu& g);
+    void build_shadow_pyramid(VkCommandBuffer cmd);
+    void shadow_pyramid_prepare();
+    bool shadow_occl_params(glm::mat4& light_vp, glm::vec4& info) const;
+    VkImageView shadow_occl_view() const;
     void init_cluster_draw();
     void destroy_cluster_draw();
     void cull_clusters(VkCommandBuffer cmd);

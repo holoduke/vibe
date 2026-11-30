@@ -5,7 +5,8 @@
 // (max with what is there), the picture follows the player in whole texels, what leaves it is
 // gone. Each body stamps a short capsule (where it is, back along how far it went this frame,
 // so a fast car leaves an unbroken rut): a car its four wheels, a person a trodden path.
-// With no snow lying the tracks slowly fill again (pc decay).
+// While snow falls (slowly) or with no snow lying (quickly) the tracks fill again (head.y:
+// the decay for this frame's time, post_fx.cpp).
 //   1024 x 1024 texels of 6.25 cm (a 64 m square).
 
 layout(local_size_x = 8, local_size_y = 8) in;

@@ -20,6 +20,7 @@
 #include "engine/mesh_lod.h"
 #include "engine/vk_initializers.h"
 
+#include <chrono>
 #include <cstring>
 
 namespace vibe {
@@ -257,11 +258,51 @@ void VulkanEngine::destroy_mesh_parts(std::vector<CastleMeshGpu>& parts) {
     parts.clear();
 }
 
+// A part's constants as the colour pass pushes them (color, emissive, tex_params, grass_params) -
+// for its own draw here and for its record in the batched draws (mesh_part_cull.cpp).
+void VulkanEngine::mesh_part_consts(const CastleMeshGpu* gp, glm::vec4 out[4]) {
+    const CastleMeshGpu& g = *gp;
+    const bool tex_on = rt_.textures_enabled;
+    // Static-mesh mode flag (see file header).
+    // .y = wind sway (uv = weight, phase), .z = world triplanar.
+    // .x <= 0: relief reduction (0 = full depth, -1 = flat).
+    // (a part displaced in screen space is drawn flat: its stones are moved there)
+    const float relief = (g.ssdm > 0.0f && ssdm_active()) ? 0.0f : glm::clamp(g.relief, 0.0f, 1.0f);
+    out[3] = glm::vec4(relief - 1.0f, g.sway ? 1.0f : 0.0f, g.triplanar ? 1.0f : 0.0f, -1.0f);
+    // (.a: 2 + the kit piece of a rock formation - cube_main_surfaces.glsl reads its bake by it)
+    glm::vec4 color = glm::vec4(tex_on ? g.tint : g.fallback, g.rock_piece >= 0 ? 2.0f + float(g.rock_piece) : 1.0f);
+    // Self-lit parts (lantern glass) glow faintly by day, fully at night.
+    glm::vec4 emissive = g.emissive;
+    if (g.tex_albedo == -7) {          // (a pane whose room the shader draws - cube.frag interior_window: .r how much it is night)
+        const float night7 = env_->night >= 0.0f ? env_->night : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg);
+        emissive = glm::vec4(night7, 0.0f, 0.0f, 3.0f);
+    }
+    if (g.emissive.a > 0.5f && g.emissive.a < 1.5f && (g.emissive.r < 3.5f || g.emissive.a > 1.2f)) {       // (flames burn at full strength by day too; .a 1.25: a bright lamp that is dimmed by day all the same - the airfield's runway lights, airfield.cpp)
+        const float night = env_->night >= 0.0f ? env_->night : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg);
+        emissive = glm::vec4(glm::vec3(g.emissive) * glm::mix(0.12f, 1.0f, night), g.emissive.a);
+        color = glm::vec4(glm::vec3(color) * glm::mix(0.45f, 1.0f, night), color.a);
+    }
+    out[0] = color;
+    out[1] = emissive;
+    // (w -1: the cars are kept clean of the ground paste - cube.frag, ground_paste.glsl)
+    const bool car = (!jeep_draw_.empty() && gp >= jeep_draw_.data() && gp < jeep_draw_.data() + jeep_draw_.size()) || shop_owns(gp);       // (and the mart's goods)
+    out[2] = tex_on
+        ? glm::vec4(static_cast<float>(g.tex_albedo),
+                    static_cast<float>(g.tex_normal), g.uv_scale, car ? jeep_draw_w(gp) : 0.0f)
+        : glm::vec4(-1.0f, -1.0f, 1.0f, car ? jeep_draw_w(gp) : 0.0f);
+}
+
 void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
                                       const glm::mat4& prev_vp, const Frustum& fr,
                                       bool depth_only, VkPipelineLayout shadow_layout) {
     if (castle_meshes_.empty()) return;
-    const bool tex_on = rt_.textures_enabled;
+    // VIBE_LOG_PART_RECORD=1: the CPU time of recording the camera passes' mesh-part draws (depth
+    // pre-pass + colour pass), averaged over 120 frames - with and without the batched draws
+    // (VIBE_NO_PART_BATCH=1), mesh_part_cull.cpp.
+    static const bool rec_log = std::getenv("VIBE_LOG_PART_RECORD") != nullptr;
+    const auto rec_t0 = std::chrono::steady_clock::now();
+    static double rec_sum = 0.0;
+    static uint32_t rec_n = 0, rec_calls = 0;
     VkDeviceSize off = 0;
     // WHICH LEVEL (engine/mesh_lod.h). By the camera, whichever pass this is (the depth pre-pass, the
     // colour pass and the sun's shadow must draw the same triangles): the coarsest level whose error is
@@ -274,10 +315,14 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
     const glm::vec3 lod_eye = current_frame_view_.eye_pos;
     const float lod_scale = 0.5f * float(render_extent_.height) * std::abs(current_frame_view_.proj[1][1]);      // pixels a metre covers at 1 m
     size_t lod_parts[5] = {}, lod_tris[2] = {};       // [level 0..3, culled], [drawn, as if all were whole]
+    // (the camera's passes: the parts in this frame's batch are drawn together at the end - part_batch_draw)
+    const bool batch_skip = !shadow_layout;
     for (const CastleMeshGpu* gp : mesh_parts_now()) {
         const CastleMeshGpu& g = *gp;
+        if (batch_skip && g.cull_frame == frame_number_ && (g.cull_slot & 0x80000000u)) continue;
+        if (batch_skip && g.imp_frame == frame_number_) continue;      // (its group's far card stands in for it: part_impostor.cpp)
         if (!aabb_visible(fr, g.bmin, g.bmax)) continue;
-        int lod = -1;                                 // -1: the mesh itself
+        int lod = -1;                                // -1: the mesh itself
         if (!lod_off) {
             const glm::vec3 nearest = glm::clamp(lod_eye, g.bmin, g.bmax);
             const float d = std::max(glm::distance(lod_eye, nearest), 0.5f);
@@ -297,6 +342,7 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
             (g.tex_albedo == 1 || g.tex_albedo == 4)) continue;
         // The clusters picked for this frame (cull_static_clusters): one selection for the camera, one for the sun.
         const bool clustered = scl_->ready && g.cl_part >= 0 && size_t(g.cl_part) < scl_->parts.size();
+        if (!shadow_layout) ++rec_calls;
         vkCmdBindVertexBuffers(cmd, 0, 1, &g.mesh.vertex_buffer, &off);
         VkBuffer ib = g.mesh.index_buffer;
         if (clustered) { const SclPart& P = scl_->parts[size_t(g.cl_part)]; ib = (P.state == 2 && P.ib_full) ? P.ib_full : P.ib_coarse; }
@@ -310,34 +356,10 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
             pc.mvp = vp * g.xf;
             pc.model = g.xf;
             pc.prev_mvp = prev_vp * g.xf_prev;
-            // Static-mesh mode flag (see file header).
-            // .y = wind sway (uv = weight, phase), .z = world triplanar.
-            // .x <= 0: relief reduction (0 = full depth, -1 = flat).
-            // (a part displaced in screen space is drawn flat: its stones are moved there)
-            const float relief = (g.ssdm > 0.0f && ssdm_active()) ? 0.0f : glm::clamp(g.relief, 0.0f, 1.0f);
-            pc.grass_params = glm::vec4(relief - 1.0f, g.sway ? 1.0f : 0.0f,
-                                        g.triplanar ? 1.0f : 0.0f, -1.0f);
-            if (!depth_only) {
-                // (.a: 2 + the kit piece of a rock formation - cube_main_surfaces.glsl reads its bake by it)
-                pc.color = glm::vec4(tex_on ? g.tint : g.fallback, g.rock_piece >= 0 ? 2.0f + float(g.rock_piece) : 1.0f);
-                // Self-lit parts (lantern glass) glow faintly by day, fully at night.
-                pc.emissive = g.emissive;
-                if (g.tex_albedo == -7) {          // (a pane whose room the shader draws - cube.frag interior_window: .r how much it is night)
-                    const float night7 = env_->night >= 0.0f ? env_->night : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg);
-                    pc.emissive = glm::vec4(night7, 0.0f, 0.0f, 3.0f);
-                }
-                if (g.emissive.a > 0.5f && g.emissive.a < 1.5f && (g.emissive.r < 3.5f || g.emissive.a > 1.2f)) {       // (flames burn at full strength by day too; .a 1.25: a bright lamp that is dimmed by day all the same - the airfield's runway lights, airfield.cpp)
-                    const float night = env_->night >= 0.0f ? env_->night : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg);
-                    pc.emissive = glm::vec4(glm::vec3(g.emissive) * glm::mix(0.12f, 1.0f, night), g.emissive.a);
-                    pc.color = glm::vec4(glm::vec3(pc.color) * glm::mix(0.45f, 1.0f, night), pc.color.a);
-                }
-                // (w -1: the cars are kept clean of the ground paste - cube.frag, ground_paste.glsl)
-                const bool car = (!jeep_draw_.empty() && gp >= jeep_draw_.data() && gp < jeep_draw_.data() + jeep_draw_.size()) || shop_owns(gp);       // (and the mart's goods)
-                pc.tex_params = tex_on
-                    ? glm::vec4(static_cast<float>(g.tex_albedo),
-                                static_cast<float>(g.tex_normal), g.uv_scale, car ? jeep_draw_w(gp) : 0.0f)
-                    : glm::vec4(-1.0f, -1.0f, 1.0f, car ? jeep_draw_w(gp) : 0.0f);
-            }
+            glm::vec4 k[4];
+            mesh_part_consts(gp, k);
+            pc.grass_params = k[3];
+            if (!depth_only) { pc.color = k[0]; pc.emissive = k[1]; pc.tex_params = k[2]; }
             // (the depth pre-pass too: the driven car's live flex moves its vertices - cube.vert - and the two passes must agree)
             if (depth_only && !jeep_draw_.empty() && gp >= jeep_draw_.data() && gp < jeep_draw_.data() + jeep_draw_.size()) pc.tex_params.w = jeep_draw_w(gp);
             vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages,
@@ -355,6 +377,16 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
         else
             vkCmdDrawIndexed(cmd, g.mesh.index_count, 1, 0, 0, 0);
         if (lod_log && !clustered) { ++lod_parts[lod + 1]; lod_tris[0] += (lod >= 0 ? g.lod_count[lod] : g.mesh.index_count) / 3; lod_tris[1] += g.mesh.index_count / 3; }
+    }
+    if (!shadow_layout) part_batch_draw(cmd, depth_only, vp, prev_vp);
+    if (!shadow_layout) part_imp_draw(cmd, depth_only, vp, prev_vp);      // (far groups' cards, colour pass: part_impostor.cpp)
+    if (rec_log && !shadow_layout) {
+        rec_sum += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - rec_t0).count();
+        if (!depth_only && ++rec_n == 120) {
+            log::infof("[part-record] mesh-part draws recorded on the CPU: %.1f us a frame (depth pre-pass + colour pass), %.1f parts a frame drawn one by one%s",
+                       rec_sum / 120.0, double(rec_calls) / 120.0, std::getenv("VIBE_NO_PART_BATCH") ? " (batching off)" : "");
+            rec_sum = 0.0; rec_n = 0; rec_calls = 0;
+        }
     }
     if (lod_log && !depth_only && !shadow_layout && frame_number_ % 120 == 0)
         log::infof("[mesh-lod] parts drawn: %zu whole, %zu / %zu / %zu at levels 1 / 2 / 3, %zu too small to draw; %zu triangles instead of %zu",

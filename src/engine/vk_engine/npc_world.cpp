@@ -1219,6 +1219,9 @@ void VulkanEngine::npc_pose(float dt) {
         li.combat = false;
         li.previous = a.lod;
         a.lod = std::max(anim::select_lod(li), near_[k].d < 12.0f ? 0 : 1);      // (full detail only close by: there are many of them)
+        // (behind a wall or a hill for the last two occlusion results - chr_occl.cpp: posed twice a
+        //  second only; still posed, so its shadows stay, and its draw is this frame's GPU test)
+        if (a.lod < 2 && chr_occl_hidden(a.id)) a.lod = 2;
         in.dt = dt;
         in.variation = a.id * 7919u;
         // (VIBE_LOG_NPC: what each body that is shown plays - a clip by its name, or which of the animator's own poses)

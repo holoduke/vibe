@@ -340,6 +340,9 @@ float rmRand(uvec3 seed) {
 layout(set = 0, binding = 32) uniform sampler2D u_cloud_shadow;   // sunlight through the cloud layer (clouds.comp)
 #define CLOUD_SHADOW_MAP u_cloud_shadow
 #include "scene_ubo.glsl"
+#define VL_SET 0
+#define VL_BINDING 65
+#include "light_list.glsl"       // every local light near the player (lights.cpp): the ground's lamps (terrain_rm_main_gi.glsl)
 #include "contact_shadow.glsl"   // (the ground's contact shadow against the pre-pass depth: terrain_rm_main_light.glsl)
 
 #include "atmosphere.glsl"

@@ -2,6 +2,10 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_ray_query : require
 #extension GL_ARB_conservative_depth : require
+#ifdef VIBE_PART_BATCH
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#endif
 #include "depth_conv.glsl"
 
 // Conservative depth KEPT despite shell-mapping silhouette.
@@ -263,6 +267,11 @@ int height_idx_for_albedo(int a) {
 // only reads `model` (for the brush's world center + per-axis size used
 // by the SPOM silhouette test); the rest are unused here but the layout
 // must mirror the vertex shader because both stages share the range.
+#ifdef VIBE_PART_BATCH
+// cube_batch.frag / cube_gbuf_batch.frag: the batched mesh parts (part_batch.glsl) - `pc` is the part's record.
+#include "part_batch.glsl"
+layout(location = 11) flat in uint vPartInst;
+#else
 layout(push_constant) uniform PC {
     mat4 mvp;
     mat4 model;
@@ -275,6 +284,7 @@ layout(push_constant) uniform PC {
     //   .x = sand ripple scale, .y = grass line scale.
     vec4 grass_params;
 } pc;
+#endif
 
 #include "cube_surface_helpers.glsl"   // Texturing helpers: triplanar sampling, terrain / mesh parallax (tpom_*, pom_*), grass blade shadow, army paint, roughness table
 #include "cube_noise_rays.glsl"   // Noise + random, ray-query helpers (any_hit*), sky sampling, voxel tower DDA
@@ -295,6 +305,9 @@ float g_gp_rock_above = 1e9;
 float g_gp_share = 0.0;          // the ground's share at the pixel (its roughness)
 float g_rf_rough = 1.0;          // a rock formation's detail roughness close by (x the surface's)
 void main() {
+#ifdef VIBE_PART_BATCH
+    part_batch_load(vPartInst);
+#endif
     // Default depth = rasterized depth; SPOM silhouette path may bump
     // to 1.0 below. The depth_greater qualifier on the gl_FragDepth
     // declaration keeps early-Z enabled regardless.

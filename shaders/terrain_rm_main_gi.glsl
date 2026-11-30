@@ -245,11 +245,11 @@
             lin += fl * (fl_ndl * blade_vis * plant_vis);
         }
     }
-    lin += fx_lights_diffuse(pos, nor);   // tracers (no shadows)
+    if (!vl_on()) lin += fx_lights_diffuse(pos, nor);   // tracers (no shadows; in the light list when it is on)
     // Laser bolts and gun flashes: shadowed by objects, bushes and trees, and
     // near the camera by the lawn's own blades.
     {
-        int fxn = int(scene.ripple_info.w + 0.5);
+        int fxn = vl_on() ? 0 : int(scene.ripple_info.w + 0.5);     // (in the light list when it is on)
         for (int i = 0; i < fxn; ++i) {
             if (scene.fx_light_col[i].a < 0.5) continue;
             vec3 to = scene.fx_lights[i].xyz - pos;
@@ -271,28 +271,79 @@
             lin += scene.fx_light_col[i].rgb * (fall * w * blade_vis);
         }
     }
-    // Road lanterns (dusk / night): warm pools on the road and verge, with
-    // a soft shadow (ray toward a random point of the lantern glass).
+    // Local lights on the ground (dusk / night): lanterns' and street lamps' warm pools on the
+    // road and verge, the cars' beams, floodlights, glow lights - each with a soft shadow (a ray
+    // toward a random point of the light). With the light list (scene.lp_flags bit 16; lights.cpp,
+    // light_list.glsl): the strongest K of this point's grid cell exactly and ONE of the rest
+    // picked by weight, scaled by sum / weight (as deferred_lighting.frag) - at most K + 1 rays
+    // whatever the number of lights. Off (VIBE_OLD_LIGHTS=1): the 24 slots, all looped.
     {
         vec2 lseed = gl_FragCoord.xy + vec2(float(scene.rt_flags.w & 31)) * vec2(17.13, 9.71);
-        for (int li = 0, li_n = int(scene.lamp_info.y + 0.5); li < li_n; ++li) {
-            float lI = scene.lamp_lights[li].w;
-            if (lI < 1e-3) continue;
-            vec3 lpos = scene.lamp_lights[li].xyz;
-            vec3 to = lpos - pos;
-            float d = length(to);
-            if (d >= 34.0) continue;
-            vec3 ld = to / max(d, 1e-3);
-            float ndl = max(dot(nor, ld), 0.0);
+        bool vl = vl_on();
+        int   sh_i[4] = int[4](-1, -1, -1, -1);
+        float sh_w[4] = float[4](1.0, 1.0, 1.0, 1.0);
+        int   li_n = 0;
+        if (vl) {
+            int K = int(scene.lp_params.w);
+            if (K < 0) K = (scene.rt_flags.x & 2) != 0 ? 1 : 2;
+            K = min(K, 3);
+            int   tk_i[3] = int[3](-1, -1, -1);
+            float tk_w[3] = float[3](0.0, 0.0, 0.0);
+            int   sel = -1;
+            float wsum = 0.0, wsel = 0.0;
+            float u = fract(sin(dot(lseed, vec2(27.619, 57.583))) * 43758.5453);
+            uint vfirst, vcount;
+            if (vl_cell(pos, vfirst, vcount)) {
+                for (uint k = 0u; k < vcount; ++k) {
+                    int   ci = vl_ref(vfirst + k);
+                    float cw = vl_weight(vl_light(ci), pos, nor, nor);
+                    if (cw <= 0.0) continue;
+                    for (int t = 0; t < 3; ++t) {
+                        if (t >= K) break;
+                        if (cw > tk_w[t]) { int ti = tk_i[t]; float tw = tk_w[t]; tk_i[t] = ci; tk_w[t] = cw; ci = ti; cw = tw; }
+                    }
+                    if (ci < 0 || cw <= 0.0) continue;
+                    wsum += cw;
+                    float pr = cw / wsum;
+                    if (u < pr) { sel = ci; wsel = cw; u = u / pr; }
+                    else        { u = (u - pr) / max(1.0 - pr, 1e-6); }
+                }
+            }
+            for (int t = 0; t < 3; ++t)
+                if (t < K && tk_i[t] >= 0) { sh_i[li_n] = tk_i[t]; ++li_n; }
+            if (sel >= 0) { sh_i[li_n] = sel; sh_w[li_n] = min(wsum / max(wsel, 1e-8), 32.0); ++li_n; }
+        } else {
+            li_n = int(scene.lamp_info.y + 0.5);
+        }
+        for (int li = 0; li < li_n; ++li) {
+            VlLight Lr;
+            float wmul = 1.0;
+            if (vl) { Lr = vl_light(sh_i[min(li, 3)]); wmul = sh_w[min(li, 3)]; }
+            else {
+                vec4 lamp = scene.lamp_lights[li];
+                bool candle = lamp.w < 0.0;
+                // (the old ground loop: a candle was a lantern here too - kept)
+                Lr.pos_reach = vec4(lamp.xyz, 34.0);
+                Lr.col_size  = vec4(vec3(1.0, 0.62, 0.28) * (candle ? 0.0 : lamp.w), 0.17);
+                Lr.dir_cos   = vec4(0.0, 0.0, 0.0, -2.0);
+                Lr.info      = vec4(5.0, float(li), 1.0, 1.0);
+            }
+            vec3 ld; float d;
+            vec3 lc = vl_at(Lr, pos, ld, d);
+            if (dot(lc, lc) <= 1e-12) continue;
+            int   lfl = vl_flags(Lr);
+            float lrad = Lr.col_size.w;
+            float ndl = (lfl & VL_FLAG_GLOW) != 0 ? max(0.3 + 0.7 * dot(nor, ld), 0.0) : max(dot(nor, ld), 0.0);
             if (ndl <= 0.0) continue;
-            float fall = 1.0 - d / 34.0; fall = fall * fall * fall * fall * fall;      // (as bright near the lamp as when it reached 13 m, and a long thin tail)
-            vec3 jit = fract(sin(vec3(dot(lseed, vec2(12.9898, 78.233)) + float(li) * 3.1,
-                                      dot(lseed, vec2(39.3468, 11.135)) + float(li) * 5.7,
-                                      dot(lseed, vec2(73.1560, 52.235)) + float(li) * 9.3)) * 43758.5453) - 0.5;
-            vec3 tj = lpos + jit * 0.34 - pos;
-            float dj = length(tj);
-            if (any_hit_no_terrain(pos + nor * 0.08, tj / max(dj, 1e-3), max(dj - 0.45, 0.05))) continue;
-            // The lawn's own blades shade the ground from the lantern (the same
+            if ((lfl & VL_FLAG_SHADOW) != 0) {
+                vec3 jit = fract(sin(vec3(dot(lseed, vec2(12.9898, 78.233)) + float(li) * 3.1,
+                                          dot(lseed, vec2(39.3468, 11.135)) + float(li) * 5.7,
+                                          dot(lseed, vec2(73.1560, 52.235)) + float(li) * 9.3)) * 43758.5453) - 0.5;
+                vec3 tj = Lr.pos_reach.xyz + jit * (2.0 * lrad) - pos;
+                float dj = length(tj);
+                if (any_hit_no_terrain(pos + nor * 0.08, tj / max(dj, 1e-3), max(dj - max(2.6 * lrad, 0.10), 0.05))) continue;
+            }
+            // The lawn's own blades shade the ground from the light (the same
             // blade field the sun uses): exact near the camera, an averaged
             // darkening further out.
             float blade_vis = 1.0;
@@ -310,9 +361,10 @@
 #endif
             float lamp_pv = 1.0;
 #ifndef VIBE_WATER
-            LAMP_PLANT_VIS(u_clutter_shadow, pos + nor * 0.03, li, lamp_pv)
+            int slot = int(floor(Lr.info.y + 0.5));
+            if (slot >= 0 && slot < 24) LAMP_PLANT_VIS(u_clutter_shadow, pos + nor * 0.03, slot, lamp_pv)
 #endif
-            lin += vec3(1.0, 0.62, 0.28) * (lI * ndl * fall * blade_vis * lamp_pv);
+            lin += lc * (ndl * blade_vis * lamp_pv * wmul);
         }
     }
     vec3 col = mate * lin + gi_indirect;

@@ -36,6 +36,7 @@
 // VIBE_TEST_TRAIL_R=<m>: the player's disc that wide (test shots with a standing camera).
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/taa.h"
+#include "engine/vk_engine/state/post_fx.h"
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"
 #include "npc/npc.h"
@@ -284,27 +285,48 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
         vkinit::transition_image(cmd, img[0], TS, RO);
     }
 
-    // ---- Tracks in snow and sand (post_fx.cpp post_fx_tracks): from the same bodies, a car's
-    // four wheels (from its heading, while it moves) and a person's trodden path; each a short
+    // ---- Tracks in snow and sand (post_fx.cpp post_fx_tracks): from EVERY body in the window
+    // (not only the twelve the plants see), nearest first: a car's four wheels (from its heading,
+    // while it moves), a person's two feet (a line each, a hip's width apart, across its heading)
+    // and the parts of a body that fell (ragdoll.cpp), where they lie on the ground. Each a short
     // capsule back along this frame's move, so a fast car leaves an unbroken rut. ----
     {
         std::vector<glm::vec4> trk;
-        for (int i = 0; i < n; ++i) {
-            const Pusher& B = all[size_t(i)];
+        const size_t cap = 2 * size_t(PostFxState::kTrkMaxStamps);
+        auto stamp = [&](glm::vec2 p, glm::vec2 back, float r, float depth) {
+            if (trk.size() + 2 > cap) return;
+            trk.push_back(glm::vec4(p, back));
+            trk.push_back(glm::vec4(r, depth, 0.0f, 0.0f));
+        };
+        // The fallen first (few, and they lie still: a hollow the shape of the body).
+        for (size_t k = 0; physics_ && k < corpses_.size(); ++k) {
+            const Corpse& c = corpses_[k];
+            if (!c.rag) continue;
+            for (int part = 0; part < kCorpseParts; ++part) {
+                glm::vec3 p = c.p0[part]; glm::quat q = c.q0[part];
+                physics_->ragdoll_part(c.rag, size_t(part), p, q);
+                if (std::abs(p.x - eye.x) > half || std::abs(p.z - eye.z) > half) continue;
+                const float r = std::max(c.rad[part], 0.06f);
+                // (a part lying on the ground - within its radius and a little of it - presses its capsule in; one held up does not)
+                if (p.y - r - people_ground(p.x, p.z) > 0.12f) continue;
+                const glm::vec3 ax = (q * glm::inverse(c.q0[part])) * c.half0[part];       // (half the capsule's axis, as corpse_bolt_hits)
+                stamp(glm::vec2(p.x + ax.x, p.z + ax.z), glm::vec2(2.0f * ax.x, 2.0f * ax.z), r * 1.15f, 0.6f * r);
+            }
+        }
+        for (const Pusher& B : all) {
             const glm::vec2 pos(B.p.x, B.p.y), vel(B.p.z, B.p.w);
             const float sp = glm::length(vel);
             const glm::vec2 back = vel * dt;
             if (B.r > 1.0f) {
                 if (sp < 0.3f) continue;
                 const glm::vec2 fw = vel / sp, rt(-fw.y, fw.x);
-                for (int k = 0; k < 4; ++k) {
-                    const glm::vec2 wpos = pos + fw * ((k < 2) ? 1.3f : -1.3f) + rt * ((k & 1) ? 0.78f : -0.78f);
-                    trk.push_back(glm::vec4(wpos, back));
-                    trk.push_back(glm::vec4(0.15f, 0.10f, 0.0f, 0.0f));     // (a tyre's width, 10 cm deep)
-                }
+                for (int k = 0; k < 4; ++k)
+                    stamp(pos + fw * ((k < 2) ? 1.3f : -1.3f) + rt * ((k & 1) ? 0.78f : -0.78f), back, 0.15f, 0.10f);   // (a tyre's width, 10 cm deep)
             } else {
-                trk.push_back(glm::vec4(pos, back));
-                trk.push_back(glm::vec4(0.20f, 0.05f, 0.0f, 0.0f));         // (a path trodden 5 cm deep)
+                // Two feet 9 cm either side of the line walked, each a 7 cm wide print 6 cm deep (standing still: two hollows)
+                const glm::vec2 fw = sp > 0.2f ? vel / sp : glm::vec2(0.0f, -1.0f), rt(-fw.y, fw.x);
+                stamp(pos + rt * 0.09f, back, 0.075f, 0.06f);
+                stamp(pos - rt * 0.09f, back, 0.075f, 0.06f);
             }
         }
         post_fx_tracks(cmd, trk, eye);

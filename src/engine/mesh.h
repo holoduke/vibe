@@ -28,6 +28,9 @@ struct Mesh {
 };
 
 void destroy_mesh(VmaAllocator alloc, Mesh& mesh);
+// Called by destroy_mesh before a mesh's buffers are freed, when set: the batched mesh-part draws
+// (vk_engine/mesh_part_cull.cpp) keep a copy of a part's geometry by its vertex buffer and let it go here.
+extern void (*g_destroy_mesh_hook)(const Mesh& mesh);
 
 // Build a unit cube mesh (extents -0.5..+0.5) with per-face flat normals.
 // Uses 24 vertices (4 per face for sharp normals) and 36 indices.

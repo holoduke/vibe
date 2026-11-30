@@ -15,14 +15,16 @@ layout(std430, set = 0, binding = 1) readonly buffer Meta     { uvec4 meta[]; };
 layout(std430, set = 0, binding = 2) buffer Commands          { uint cmd[]; };     // [0..63] counts per part; commands (5 uints) from [64]
 layout(set = 0, binding = 3) uniform sampler2DArray u_hiz;          // max-depth pyramids (hiz_test.glsl)
 #include "hiz_test.glsl"
+#include "shadow_hiz_test.glsl"
 
 layout(push_constant) uniform PC {
     vec4  planes[6];
     vec4  cam;        // .xyz eye, .w pixels per radian
-    vec4  params;     // .x cluster count, .y error threshold (pixels), .z occlusion mode (hiz_test.glsl)
-    mat4  prev_vp;
-    vec4  hiz;        // .xy pyramid level-0 size, .z mip count
+    vec4  params;     // .x cluster count, .y error threshold (pixels), .z occlusion mode (hiz_test.glsl), .w 1: the sun's selection, tested against last time's shadow depth
+    mat4  prev_vp;    // (the sun's selection with .w: last shadow map's light view-projection)
+    vec4  hiz;        // .xy pyramid level-0 size, .z mip count (.w the light box's depth range, m)
     uvec4 loaded;     // bit per part: its finest level is on the GPU (streaming)
+    uvec4 skip;       // bit per part: not selected - its group's far card stands in for it (part_impostor.cpp; the camera's selection only)
 } pc;
 
 bool occluded(vec3 c, float r, float d) {
@@ -54,6 +56,7 @@ void main() {
     if (C.parent_error < 1e29)
         e_parent = C.parent_error / max(distance(C.parent.xyz, pc.cam.xyz) - C.parent.w, 0.05) * pc.cam.w;
     uvec4 m = meta[j];
+    if (((pc.skip[m.x >> 5] >> (m.x & 31u)) & 1u) != 0u) return;
     // Streaming: while a part's finest level is not loaded, level 1 stands in for it.
     bool fine_in = ((pc.loaded[m.x >> 5] >> (m.x & 31u)) & 1u) != 0u;
     if (m.z == 0u && !fine_in) return;
@@ -71,6 +74,9 @@ void main() {
     // (the new test keeps this one near skip: a castle cluster missing for a frame where a wall
     //  edge close by uncovers it as the eye moves is a hole in the building, not a late tree)
     if (omode >= 2 && bd > br + 12.0 && hiz_sphere_hidden(u_hiz, omode, bw, br, pc.prev_vp, pc.planes, pc.cam.xyz)) return;
+    // The sun's selection: a cluster behind what last time's shadow map already holds casts nothing new
+    // (binding 3 is then that map's MAX pyramid - mesh_part_cull.cpp build_shadow_pyramid).
+    if (pc.params.w > 0.5 && shadow_box_hidden(u_hiz, bw - vec3(br), bw + vec3(br), pc.prev_vp, pc.hiz)) return;
 
     uint n = atomicAdd(cmd[m.x], 1u);
     uint o = 64u + (m.y + n) * 5u;

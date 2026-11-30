@@ -21,6 +21,19 @@ float iw_hash(vec2 p) {
     return fract((q.x + q.y) * q.z);
 }
 
+// A room's light averaged over all the rooms and over the window (what interior_window gives from
+// afar): the walls (0.58 on average, x the fall-off into the room ~0.65), the lit ceiling panels
+// where seen, half the rooms lit at night (mean level 0.675, mean tone), a blind over 12 % of the
+// glass on average. Keep in step with the numbers in interior_window.
+vec3 interior_window_room_mean(float night) {
+    vec3  day_light = 0.5 * scene.sun_color.rgb * scene.sun_color.a + 0.5 * scene.sky_color.rgb;
+    const vec3 tone = vec3(0.92, 0.87, 0.79);
+    vec3  room_day = 0.38 * day_light * 0.16 + vec3(0.9, 0.88, 0.82) * 0.25 * 0.6 * 0.05;
+    vec3  room_night = 0.52 * tone * 0.675 * (0.38 * 0.55 + 0.05 * 1.9);
+    vec3  blind_c = vec3(0.70, 0.68, 0.62) * mix(day_light * 0.30, 0.52 * tone * 0.675 * 0.9, night);
+    return mix(mix(room_day, room_night, night), blind_c, 0.12);
+}
+
 // P: the pixel's place on the pane (world). Ng: the pane's outward normal. uv: as above.
 // night: 0 day .. 1 night. Returns the light that comes off the pane toward the eye (HDR).
 vec3 interior_window(vec3 P, vec3 Ng, vec2 uv, float night) {
@@ -86,6 +99,13 @@ vec3 interior_window(vec3 P, vec3 Ng, vec2 uv, float night) {
     float blind = step(0.66, h3) * step(1.0 - 0.75 * (0.25 + 0.75 * h2) * 0.76, f.y);
     vec3  blind_c = vec3(0.70, 0.68, 0.62) * (mix(day_light * 0.30, lit_night * tone * level * 0.9, night));
     room = mix(room, blind_c, blind);
+    // FROM AFAR (2026-12-01): when a room is a pixel or less, the rooms above are point samples of a
+    // pattern finer than the pixel - dark rooms, pale blinds, lit panels in a speckle that crawls as the
+    // eye moves, and reads as a facade one sees the sky through ("the skyscraper is a bit
+    // transparent"). There the room fades to its average (interior_window_room_mean), as a texture's
+    // smaller mips would. (The far card of the tower, part_imp.frag, shows the same average.)
+    float far_k = smoothstep(0.12, 0.5, max(fwidth(uv.x) * 0.5, fwidth(uv.y)));      // (all of it once a storey is two pixels or less)
+    room = mix(room, interior_window_room_mean(night), far_k);
 
     // the glass over it: tinted, and a mirror of the sky by the angle
     float cosv = clamp(dot(-d, Ng), 0.0, 1.0);
@@ -93,7 +113,7 @@ vec3 interior_window(vec3 P, vec3 Ng, vec2 uv, float night) {
     vec3  r = reflect(d, Ng);
     vec3  sky = scene.sky_color.rgb * mix(0.55, 1.15, clamp(r.y * 0.5 + 0.5, 0.0, 1.0));
     // (the sun's glint where the pane mirrors it)
-    sky += scene.sun_color.rgb * scene.sun_color.a * pow(max(dot(r, normalize(scene.sun_direction.xyz)), 0.0), 600.0) * 6.0;
+    sky += scene.sun_color.rgb * scene.sun_color.a * pow(max(dot(r, normalize(scene.sun_direction.xyz)), 0.0), 600.0) * 6.0 * (1.0 - far_k);      // (from afar a glint is one pane in a pixel: a sparkle, not a reflection - gone with the rooms)
     vec3  glass_tint = vec3(0.72, 0.82, 0.86);
     return room * glass_tint * (1.0 - F) + sky * F * mix(1.0, 0.25, night);
 }

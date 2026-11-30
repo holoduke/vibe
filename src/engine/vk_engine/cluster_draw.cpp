@@ -148,7 +148,9 @@ void VulkanEngine::write_cluster_hiz_binding() {
         sw.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         sw.pImageInfo = &si;
         vkUpdateDescriptorSets(device_, 1, &sw, 0, nullptr);
-        if (scl_->set_shadow) { sw.dstSet = scl_->set_shadow; vkUpdateDescriptorSets(device_, 1, &sw, 0, nullptr); }
+        // (the sun's selection: the sun map's MAX pyramid when there is one - mesh_part_cull.cpp shadow_pyramid_prepare)
+        VkDescriptorImageInfo ssi{ veg_hiz_sampler_, shadow_occl_view() ? shadow_occl_view() : veg_hiz_arr_view_, VK_IMAGE_LAYOUT_GENERAL };
+        if (scl_->set_shadow) { sw.dstSet = scl_->set_shadow; sw.pImageInfo = &ssi; vkUpdateDescriptorSets(device_, 1, &sw, 0, nullptr); sw.pImageInfo = &si; }
         scl_->hiz_bound = true;
     }
     if (!cl_->set || !veg_hiz_arr_view_ || !veg_hiz_sampler_) return;
@@ -385,7 +387,7 @@ void VulkanEngine::init_static_clusters() {
     }
     write_cluster_hiz_binding();
 
-    VkPushConstantRange pcr{ VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(glm::vec4) * 14 };
+    VkPushConstantRange pcr{ VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(glm::vec4) * 15 };
     VkPipelineLayoutCreateInfo pli{};
     pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pli.setLayoutCount = 1; pli.pSetLayouts = &scl_->set_layout;
@@ -494,6 +496,7 @@ void VulkanEngine::stream_static_clusters(glm::vec3 eye, float ppr) {
 }
 
 void VulkanEngine::cull_static_clusters(VkCommandBuffer cmd) {
+    shadow_pyramid_prepare();       // (shadow-caster occlusion: before this frame binds the sets it writes - mesh_part_cull.cpp)
     scl_->ready = false;
     if (!scl_->pipeline || !scl_->hiz_bound || scl_->total == 0) return;
     const FrameView& fv = current_frame_view_;
@@ -515,8 +518,11 @@ void VulkanEngine::cull_static_clusters(VkCommandBuffer cmd) {
     dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
     dep.memoryBarrierCount = 1; dep.pMemoryBarriers = &mb;
     vkCmdPipelineBarrier2(cmd, &dep);
-    struct { glm::vec4 planes[6]; glm::vec4 cam; glm::vec4 params; glm::mat4 prev_vp; glm::vec4 hiz; glm::uvec4 loaded; } pc{};
+    struct { glm::vec4 planes[6]; glm::vec4 cam; glm::vec4 params; glm::mat4 prev_vp; glm::vec4 hiz; glm::uvec4 loaded; glm::uvec4 skip; } pc{};
     pc.cam = glm::vec4(fv.eye_pos, ppr);
+    // (the parts whose group is drawn as its far card this frame: not selected for the camera - part_impostor.cpp, run before this)
+    for (const CastleMeshGpu* gp : mesh_parts_now())
+        if (gp->imp_frame == frame_number_ && gp->cl_part >= 0 && gp->cl_part < 128) pc.skip[gp->cl_part / 32] |= 1u << (gp->cl_part % 32);
     pc.prev_vp = veg_cull_prev_vp_;
     pc.hiz = glm::vec4(float(veg_hiz_w_), float(veg_hiz_h_), float(veg_hiz_mips_), 0.0f);
     pc.loaded = loaded;
@@ -534,6 +540,12 @@ void VulkanEngine::cull_static_clusters(VkCommandBuffer cmd) {
         const Frustum lf = extract_frustum(sun_->shadow_light_vp);
         for (int i = 0; i < 6; ++i) pc.planes[i] = lf.planes[i];
         pc.params = glm::vec4(float(scl_->total), 2.0f, 0.0f, 0.0f);
+        pc.skip = glm::uvec4(0u);                 // (the sun map keeps every part)
+        // (and, with the latest sun map's MAX pyramid at binding 3, against what it already holds:
+        //  static_cluster_cull.comp params.w; VIBE_NO_SHADOW_OCCL=1 off)
+        glm::mat4 lvp(1.0f);
+        glm::vec4 sinfo(0.0f);
+        if (shadow_occl_params(lvp, sinfo)) { pc.params.w = 1.0f; pc.prev_vp = lvp; pc.hiz = sinfo; }
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, scl_->layout, 0, 1, &scl_->set_shadow, 0, nullptr);
         vkCmdPushConstants(cmd, scl_->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         vkCmdDispatch(cmd, (scl_->total + 63) / 64, 1, 1);

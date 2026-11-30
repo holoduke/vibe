@@ -7,11 +7,14 @@
 //                TLAS (real shafts through trees / castle) x the cloud
 //                layer's shadow map (shafts and dark bands under broken
 //                cloud), HG phase, ambient sky term, the local lights
-//                (lanterns, street and station lamps, a car's beam: one
-//                picked at random per froxel and frame, with a shadow ray),
+//                (the light list - lamps, cars' lamps, floodlights - and a
+//                car's beam: one picked at random per froxel and frame, with
+//                a shadow ray),
 //                -> (in-scatter, extinction), blended with last frame's
 //                volume reprojected (temporal accumulation)
-//   1 integrate - front-to-back along each froxel column -> (L, T)
+//   1 integrate - front-to-back along each froxel column -> (L, T); the
+//                flash of the moment (muzzle / fireball) is added here, out
+//                of the history
 // compose.frag applies the integrated volume to every pixel by distance.
 #extension GL_EXT_ray_query : require
 #extension GL_GOOGLE_include_directive : require
@@ -34,6 +37,9 @@ layout(set = 0, binding = 9, rgba16f) uniform writeonly image3D o_inject;
 #include "sun_horizon.glsl"
 #define CLOUD_SHADOW_MAP u_cloud_shadow
 #include "scene_ubo.glsl"
+#define VL_SET 0
+#define VL_BINDING 10                                          // the light list (lights.cpp; atmosphere.cpp binds it)
+#include "light_list.glsl"
 
 layout(push_constant) uniform PC {
     mat4 inv_vp;
@@ -75,19 +81,51 @@ float ign(ivec3 c, float salt) {
 // Lanterns / street / station lamps (scene.lamp_lights, warm, as deferred_lighting.frag
 // lights the ground with them) and a car's beam (scene.flash_*, when it is a car's - the
 // hand torch has its own per-pixel beam, scene_ubo.glsl flashlight_beam).
-vec3 local_lights(vec3 p, vec3 rd, float u) {
+// With the light list (lights.cpp, light_list.glsl - lamps, every car's head and tail lamps, the
+// pad's floodlights): one light of the cell's list picked by weight (vl_pick, no N.L), and the car
+// beam in the torch slot (not in the list: flagged skip there); one of those two is then picked in
+// proportion and its shadow ray traced - still one ray a froxel. Without the list
+// (VIBE_OLD_LIGHTS=1): the 24 lamp slots of the scene block, as before.
+vec3 local_lights(vec3 p, vec3 rd, float u, float u2, vec3 jr) {
     const float g = 0.55;                         // droplets: strongly forward-scattering
     float csum = 0.0, cpick = 0.0;
     vec3  epick = vec3(0.0), lpick = vec3(0.0);
-    float tpick = 0.0;
-    int lamp_n = int(scene.lamp_info.y + 0.5);
+    float tpick = 0.0, rpick = 0.0;     // (rpick: the source's radius - the shadow ray aims at a random point within it)
+    bool  use_vl = vl_on();
+    int lamp_n = use_vl ? 0 : int(scene.lamp_info.y + 0.5);
+    // The list's pick: its light here x sum / weight (unshadowed).
+    vec3  e_vl = vec3(0.0), l_vl = vec3(0.0);
+    float t_vl = 0.0, r_vl = 0.0;
+    bool  sh_vl = false;
+    if (use_vl) {
+        float wr;
+        int i = vl_pick(p, vec3(0.0), -rd, u2, wr);
+        if (i >= 0) {
+            VlLight L = vl_light(i);
+            vec3 ld; float d;
+            vec3 c = vl_at(L, p, ld, d);
+            e_vl = c * (kPI * wr) * hg(dot(rd, ld), g);
+            l_vl = L.pos_reach.xyz;
+            t_vl = d - max(0.15, 3.0 * L.col_size.w);
+            sh_vl = (vl_flags(L) & VL_FLAG_SHADOW) != 0;
+            r_vl = 2.0 * L.col_size.w;
+        }
+    }
     // First pass: the total (for the pick); second: walk to the picked one. Cheap - a few dozen
     // distance tests - so it is done twice rather than kept in an array.
+    float c_vl = lum3(e_vl);
     for (int pass = 0; pass < 2; ++pass) {
         float acc = 0.0;
         float target = u * csum;
+        if (c_vl > 1e-6) {                            // (the list's pick goes first)
+            if (pass == 0) csum += c_vl;
+            else {
+                acc += c_vl;
+                if (acc >= target) { epick = e_vl; cpick = c_vl; lpick = l_vl; rpick = r_vl; tpick = sh_vl ? t_vl : 0.0; break; }
+            }
+        }
         for (int i = 0; i <= lamp_n; ++i) {
-            vec3 e = vec3(0.0); vec3 lp; float tmax = 0.0;
+            vec3 e = vec3(0.0); vec3 lp; float tmax = 0.0, rad = 0.1;
             if (i < lamp_n) {
                 float li = scene.lamp_lights[i].w;
                 bool candle = li < 0.0;
@@ -101,6 +139,7 @@ vec3 local_lights(vec3 p, vec3 rd, float u) {
                 float fall = 1.0 - d / R; fall = candle ? fall * fall : fall * fall * fall * fall * fall;
                 e = vec3(1.0, 0.62, 0.28) * (li * fall * kPI) * hg(dot(rd, to / max(d, 1e-3)), g);
                 tmax = d - (candle ? 0.10 : 0.45);
+                rad = candle ? 0.03 : 0.34;
             } else {
                 if (scene.flash_pos.w < 150.0) continue;          // (a car's beam reaches 270 m; the torch less)
                 vec3 tl; float dist;
@@ -114,15 +153,19 @@ vec3 local_lights(vec3 p, vec3 rd, float u) {
             if (c <= 1e-6) continue;
             if (pass == 0) { csum += c; continue; }
             acc += c;
-            if (acc >= target) { epick = e; cpick = c; lpick = lp; tpick = tmax; break; }
+            if (acc >= target) { epick = e; cpick = c; lpick = lp; rpick = rad; tpick = tmax; break; }
         }
         if (pass == 0 && csum <= 1e-6) return vec3(0.0);
     }
     if (cpick <= 0.0) return vec3(0.0);
-    vec3 to = lpick - p;
+    // (a random point on the source, not its centre: an edge that half hides a lamp gives
+    //  partial light over the frames instead of a hard line through the froxel grid)
+    vec3 lt = lpick + (jr * 2.0 - 1.0) * rpick;
+    vec3 to = lt - p;
     float d = length(to);
+    if (tpick > 0.0) tpick += d - distance(lpick, p);      // (0: a light without a shadow ray stays so)
     float vis = 1.0;
-    if (tpick > 0.06) {
+    if (tpick > 0.06 && pc.misc.w < 512.0) {            // (+512: no shadow rays for the lights - VIBE_FOG_LIGHTS_NO_SHADOW)
         rayQueryEXT rq;
         rayQueryInitializeEXT(rq, topLevelAS, gl_RayFlagsTerminateOnFirstHitEXT, 0x01u, p, 0.05, to / max(d, 1e-3), tpick);
         RQ_PROCEED_LEAVES(rq)
@@ -133,7 +176,12 @@ vec3 local_lights(vec3 p, vec3 rd, float u) {
 
 void inject(ivec3 c) {
     if (any(greaterThanEqual(c, kDim))) return;
-    vec2 uv = (vec2(c.xy) + 0.5) / vec2(kDim.xy);
+    // Jitter across the froxel too (2026-11-30): a lamp half hidden by a canopy showed as hard
+    // square blocks - every froxel took its shadow ray from its centre, so a whole froxel was lit
+    // or dark. A random point in the froxel each frame, averaged by the history, gives the soft
+    // partial visibility in between. (The history's motion stays 0 for a still camera: the
+    // reprojection below starts from the same jittered point.)
+    vec2 uv = (vec2(c.xy) + vec2(ign(c, 4.0), ign(c, 5.0))) / vec2(kDim.xy);
     vec4 wf = pc.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(1.0), 1.0);
     vec3 rd = normalize(wf.xyz / wf.w - pc.eye.xyz);
     // Jitter inside the slice (frame-varying, decorrelated per froxel): with the history this
@@ -199,7 +247,7 @@ void inject(ivec3 c) {
     // The cloud layer between this point and the sun (the same map the ground's cloud shadows
     // come from): the air under a cloud is in its shade - shafts through the gaps of a broken
     // deck, dark bands under it. (VIBE_FOG_NO_CLOUD_SHADOW=1: off - engine side)
-    if (vis > 0.0 && pc.misc.w < 256.0) vis *= cloud_shadow(p);
+    if (vis > 0.0 && mod(pc.misc.w, 512.0) < 256.0) vis *= cloud_shadow(p);
     float ph = hg(dot(rd, sun), pc.params.z);
     vec3 S = (dens - mist) * (pc.sun_col.rgb * vis * ph + pc.amb.rgb * (1.0 / (4.0 * kPI)) * 4.0);
     // Mist is water droplets: it scatters nearly all the light it gets, in
@@ -210,7 +258,7 @@ void inject(ivec3 c) {
     // night shows little.
     float dens_l = dens + pc.misc.y;
     if (pc.misc.z > 0.0 && dens_l > 1e-6)
-        S += dens_l * pc.misc.z * local_lights(p, rd, ign(c, 1.0));
+        S += dens_l * pc.misc.z * local_lights(p, rd, ign(c, 1.0), ign(c, 3.0), vec3(ign(c, 6.0), ign(c, 7.0), ign(c, 8.0)));
 
     // Temporal accumulation: last frame's volume at this point (reprojected through last
     // frame's view; the slice from the distance to last frame's eye). Its weight falls with
@@ -234,16 +282,46 @@ void inject(ivec3 c) {
     imageStore(o_inject, c, cur);
 }
 
+// The flash of the moment (scene.muzzle_pos / muzzle_color: a muzzle flash, or the brightest
+// explosion's fireball - the one dynamic point light, descriptors.cpp): its light in the air at p.
+// Added here, in the integrate pass, and NOT in the inject pass: the inject volume is the
+// history, and a flash lasting a few frames would there count only ~4 % a frame and then hang in
+// the air for a second. Unshadowed (a ray per froxel for a light this brief is not worth it);
+// faded over its first metres, so there is no glowing ball at the lens when the player fires.
+vec3 flash_light(vec3 p, vec3 rd) {
+    vec3 to = scene.muzzle_pos.xyz - p;
+    float d = length(to);
+    float R = max(scene.muzzle_color.w, 0.1);
+    if (d >= R) return vec3(0.0);
+    float att = 1.0 - d / R; att *= att;
+    return scene.muzzle_color.rgb * (min(scene.muzzle_pos.w, 8.0) * att * kPI * smoothstep(0.5, 2.5, d))
+         * hg(dot(rd, to / max(d, 1e-3)), 0.55);
+}
+
 void integrate(ivec2 c) {
     if (any(greaterThanEqual(c, kDim.xy))) return;
     vec3 L = vec3(0.0);
     float T = 1.0;
     float prev = 0.0;
+    // (the flash: only while there is one and the local lights are on)
+    bool flash = scene.muzzle_pos.w > 0.0 && pc.misc.z > 0.0;
+    vec3 rd = vec3(0.0, 0.0, 1.0);
+    if (flash) {
+        vec2 uv = (vec2(c) + 0.5) / vec2(kDim.xy);
+        vec4 wf = pc.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(1.0), 1.0);
+        rd = normalize(wf.xyz / wf.w - pc.eye.xyz);
+        // (the whole column outside the light's sphere: skip)
+        vec3 oc = pc.eye.xyz - scene.muzzle_pos.xyz;
+        float b = dot(oc, rd), cc = dot(oc, oc) - scene.muzzle_color.w * scene.muzzle_color.w;
+        if (cc > 0.0 && (b > 0.0 || b * b < cc)) flash = false;
+    }
     for (int k = 0; k < kDim.z; ++k) {
         float z = slice_dist(float(k) + 1.0);
         float dz = z - prev;
-        prev = z;
         vec4 s = texelFetch(u_inject, ivec3(c, k), 0);
+        if (flash)
+            s.rgb += (s.a + pc.misc.y) * pc.misc.z * flash_light(pc.eye.xyz + rd * (0.5 * (prev + z)), rd);
+        prev = z;
         float ext = max(s.a, 1e-7);
         float st = exp(-ext * dz);
         L += T * s.rgb * (1.0 - st) / ext;

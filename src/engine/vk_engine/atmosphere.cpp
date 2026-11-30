@@ -16,6 +16,7 @@
 #include "engine/vk_engine/state/clouds.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/sun_shadow.h"
+#include "engine/vk_engine/state/lights.h"
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"
 #include "engine/log.h"
@@ -648,8 +649,8 @@ struct FogPC {
 static_assert(sizeof(FogPC) <= 256, "fog push constants");
 // Fog bindings: 0 scene UBO, 1 this frame's inject (sampled), 2 integrated (storage), 3 noise,
 // 4 TLAS, 5 leaf atlas, 6 far-mountain sun shadow, 7 cloud shadow map, 8 last frame's inject
-// (sampled), 9 this frame's inject (storage).
-constexpr int kFogBindings = 10;
+// (sampled), 9 this frame's inject (storage), 10 the light list (lights.cpp; storage buffer).
+constexpr int kFogBindings = 11;
 }  // namespace
 
 void VulkanEngine::init_fog() {
@@ -705,7 +706,8 @@ void VulkanEngine::init_fog() {
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     // 6: whole-map terrain sun shadow
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     // 7: cloud shadow map
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     // 8: last frame's inject (history)
-        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE };            // 9: this frame's inject (written)
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              // 9: this frame's inject (written)
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER };           // 10: the light list (lights.cpp)
     {
         VkDescriptorSetLayoutBinding b[kFogBindings]{};
         for (int i = 0; i < kFogBindings; ++i) {
@@ -723,10 +725,11 @@ void VulkanEngine::init_fog() {
             { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 12 },
             { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2 },
             { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 },
+            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 },
         };
         VkDescriptorPoolCreateInfo pci{};
         pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        pci.maxSets = 2; pci.poolSizeCount = 4; pci.pPoolSizes = sizes;
+        pci.maxSets = 2; pci.poolSizeCount = 5; pci.pPoolSizes = sizes;
         vk_check(vkCreateDescriptorPool(device_, &pci, nullptr, &fog_->pool), "fog pool");
         const VkDescriptorSetLayout lays[2] = { fog_->set_layout, fog_->set_layout };
         VkDescriptorSetAllocateInfo dai{};
@@ -760,6 +763,18 @@ void VulkanEngine::init_fog() {
                 ++n;
             }
             vkUpdateDescriptorSets(device_, n, w, 0, nullptr);
+            // The light list (binding 10): lamps, cars' lamps, floodlights in the air
+            // (froxel_fog.comp local_lights). Made on first use; without it the shader keeps to
+            // the scene block's lamp slots (the list's flag in lp_flags is off then).
+            if (VkBuffer lb = light_list_buffer(allocator_)) {
+                VkDescriptorBufferInfo lbi{ lb, 0, VK_WHOLE_SIZE };
+                VkWriteDescriptorSet wv{};
+                wv.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                wv.dstSet = fog_->sets[k]; wv.dstBinding = 10; wv.descriptorCount = 1;
+                wv.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                wv.pBufferInfo = &lbi;
+                vkUpdateDescriptorSets(device_, 1, &wv, 0, nullptr);
+            }
             if (sun_->horizon_view) {
                 VkDescriptorImageInfo hz{ sun_->horizon_sampler, sun_->horizon_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
                 VkWriteDescriptorSet wh{};
@@ -867,17 +882,20 @@ void VulkanEngine::dispatch_fog(VkCommandBuffer cmd) {
     // density is the rest). VIBE_FOG_LIGHTS=<k>: their strength (0 = off; default 4 - more than the medium alone gives, so a halo reads in a light mist).
     // VIBE_FOG_NO_CLOUD_SHADOW=1: the cloud layer's shade left out of the fog.
     {
-        static const float kLights = std::getenv("VIBE_FOG_LIGHTS") ? float(std::atof(std::getenv("VIBE_FOG_LIGHTS"))) : 4.0f;
+        // (VIBE_NO_FOG_LIGHTS=1: the same as VIBE_FOG_LIGHTS=0 - no lamps, beams or flashes in the air)
+        static const float kLights = std::getenv("VIBE_NO_FOG_LIGHTS") ? 0.0f
+                                   : std::getenv("VIBE_FOG_LIGHTS") ? float(std::atof(std::getenv("VIBE_FOG_LIGHTS"))) : 4.0f;
         static const bool kNoCs = std::getenv("VIBE_FOG_NO_CLOUD_SHADOW") != nullptr;
         pc.misc.y = 0.006f * glm::clamp(env_->rain, 0.0f, 1.0f);
         pc.misc.z = std::max(0.0f, kLights);
-        pc.misc.w = float(frame_number_ % 256) + (kNoCs ? 256.0f : 0.0f);
+        static const bool kNoLs = std::getenv("VIBE_FOG_LIGHTS_NO_SHADOW") != nullptr;   // (test: the lights in the air without their shadow rays)
+        pc.misc.w = float(frame_number_ % 256) + (kNoCs ? 256.0f : 0.0f) + (kNoLs ? 512.0f : 0.0f);
     }
     // The history: last frame's volume, reprojected. Not after start-up, nor when the eye
     // jumped (a teleport, a chart change re-centring the coordinates: the old volume stands for
     // other air). VIBE_FOG_NO_HISTORY=1: off.
     {
-        static const bool kNoHist = std::getenv("VIBE_FOG_NO_HISTORY") != nullptr;
+        static const bool kNoHist = std::getenv("VIBE_FOG_NO_HISTORY") != nullptr || std::getenv("VIBE_NO_FOG_HISTORY") != nullptr;
         const bool ok = fog_->have_hist && !kNoHist && glm::distance(fog_->last_eye, fv.eye_pos) < 30.0f;
         pc.prev_vp = ok ? fog_->last_vp : fv.vp;
         pc.hist = glm::vec4(ok ? fog_->last_eye : fv.eye_pos, ok ? 1.0f : 0.0f);

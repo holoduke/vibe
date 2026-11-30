@@ -268,7 +268,7 @@ void VulkanEngine::pfx_create_passes() {
     {
         VkBufferCreateInfo bci{};
         bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        bci.size = 48 + 64 * 32;
+        bci.size = 48 + size_t(PostFxState::kTrkMaxStamps) * 32;
         bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         VmaAllocationCreateInfo aci{};
         aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
@@ -564,7 +564,9 @@ void VulkanEngine::post_fx_upload(VkCommandBuffer cmd) {
         g.proj = glm::vec4(vkpipe::std_p32(pj), vkpipe::std_p22(pj), 1.0f / float(render_extent_.width), 1.0f / float(render_extent_.height));
         // Smoke from the fog volume (fx_fog.glsl): what dispatch_fog injects with this frame -
         // the next frame's FX read this frame's volume.
-        const bool fog_on = rt_.particle_fog_light && rt_.fog_volumetric && P.fog_bound;
+        // (VIBE_NO_FX_FOG=1: off for this run without touching the saved setting)
+        static const bool kNoFxFog = std::getenv("VIBE_NO_FX_FOG") != nullptr;
+        const bool fog_on = rt_.particle_fog_light && rt_.fog_volumetric && P.fog_bound && !kNoFxFog;
         g.fog0 = glm::vec4(last_sun_rgb_ * rt_.sun_intensity * 3.14159265f, glm::clamp(rt_.fog_anisotropy, -0.9f, 0.95f));
         g.fog1 = glm::vec4(last_sky_rgb_ * rt_.ambient_strength * 0.8f, std::max(20.0f, rt_.fog_max_dist));
         g.fog2 = glm::vec4(current_frame_view_.eye_pos, fog_on ? 1.0f : 0.0f);
@@ -887,7 +889,8 @@ namespace vibe {
 void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::vec4>& stamps, glm::vec3 eye) {
     PostFxState& P = *pfx_;
     if (!P.buf || !P.s_trk_stamp || !P.p_trk_stamp.pipe || !P.p_trk_rim.pipe) return;
-    if (!rt_.snow_tracks) {
+    static const bool no_tracks = [] { const char* e = std::getenv("VIBE_NO_SNOW_TRACKS"); return e && std::atoi(e) != 0; }();
+    if (!rt_.snow_tracks || no_tracks) {
         if (!P.trk_have) return;
         P.trk_have = false;           // (switched off: the ground stops reading them)
         const float off[3] = { 0.0f, 0.0f, 0.0f };
@@ -899,11 +902,21 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
     const glm::vec2 prev = P.trk_have ? P.trk_org : glm::vec2(1e6f);
     P.trk_org = glm::floor((glm::vec2(eye.x, eye.z) - glm::vec2(half)) / tex) * tex;
     P.trk_have = true;
-    // With no snow lying they fill again over half a minute (the reference never refills; its
-    // snow comes and goes with the weather here).
+    // Refill, by the time since the frame before (not per frame): while snow falls the tracks
+    // fill again slowly - a rut is about gone after 4 minutes of heavy snow, 15 of light
+    // (time constant 80 s / snowfall); in still lying snow they stay; with no snow lying (sand,
+    // a thaw) they go over half a minute. (The reference never refills; snow comes and goes
+    // with the weather here.)
     const float snow = env_ ? env_->snow : 0.0f;
-    const float decay = snow > 0.05f ? 1.0f : 0.9995f;
-    struct { glm::vec4 head, org, flags; glm::vec4 s[128]; } blk{};
+    const float fall = env_ ? env_->snowfall : 0.0f;
+    const double now = anim_time_;
+    const float tdt = float(std::clamp(now - P.trk_t, 0.0, 0.25));
+    P.trk_t = now;
+    float tau = 1e30f;
+    if (snow <= 0.05f) tau = 6.0f;                              // (exp(-30/6): under 1 % left after half a minute)
+    else if (fall > 0.02f) tau = 80.0f / fall;
+    const float decay = std::exp(-tdt / tau);
+    struct { glm::vec4 head, org, flags; glm::vec4 s[2 * PostFxState::kTrkMaxStamps]; } blk{};
     std::vector<glm::vec4> st = stamps;
     // VIBE_TEST_TRACKS=1: a made-up car drives a circle of 4.5 m, 9 m ahead of where the camera
     // looks, and a walker a smaller one - tracks to look at from a held camera.
@@ -924,7 +937,7 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
         st.push_back(glm::vec4(c + glm::vec2(4.0f, 2.0f) + 2.5f * glm::vec2(std::cos(b), std::sin(b)), glm::vec2(0.0f)));
         st.push_back(glm::vec4(0.20f, 0.05f, 0.0f, 0.0f));
     }
-    const int n = int(std::min<size_t>(st.size() / 2, 64));
+    const int n = int(std::min<size_t>(st.size() / 2, size_t(PostFxState::kTrkMaxStamps)));
     blk.head = glm::vec4(float(n), decay, tex, float(PostFxState::kTrkN));
     blk.org = glm::vec4(P.trk_org, prev);
     for (int i = 0; i < 2 * n; ++i) blk.s[i] = st[size_t(i)];

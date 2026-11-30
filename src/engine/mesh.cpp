@@ -167,13 +167,15 @@ Mesh create_mesh_from_data(VkDevice device, VmaAllocator alloc, VkQueue queue,
         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
     Buffer vbo = make_buffer(alloc, vbo_size,
                              VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                             VK_BUFFER_USAGE_TRANSFER_DST_BIT | kRtFlags,
+                             VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | kRtFlags,
                              VMA_MEMORY_USAGE_GPU_ONLY);
     Buffer ibo = make_buffer(alloc, ibo_size,
                              VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-                             VK_BUFFER_USAGE_TRANSFER_DST_BIT | kRtFlags,
+                             VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | kRtFlags,
                              VMA_MEMORY_USAGE_GPU_ONLY);
 
+    // (TRANSFER_SRC on both: the batched mesh-part draws copy a part into their shared buffers -
+    //  mesh_part_cull.cpp)
     // Both copies in one submit, not waited for: the staging is freed once its fence signals
     // (gpu_async_reap). Draws and BLAS builds recorded later on this queue are ordered after it.
     gpu_async_submit(device, queue, queue_family,
@@ -197,7 +199,10 @@ Mesh create_mesh_from_data(VkDevice device, VmaAllocator alloc, VkQueue queue,
     return m;
 }
 
+void (*g_destroy_mesh_hook)(const Mesh& mesh) = nullptr;
+
 void destroy_mesh(VmaAllocator alloc, Mesh& m) {
+    if (g_destroy_mesh_hook && m.vertex_buffer) g_destroy_mesh_hook(m);
     if (m.vertex_buffer) vmaDestroyBuffer(alloc, m.vertex_buffer, m.vertex_alloc);
     if (m.index_buffer)  vmaDestroyBuffer(alloc, m.index_buffer,  m.index_alloc);
     m = {};

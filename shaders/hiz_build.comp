@@ -7,6 +7,8 @@
 //   info.x 1: level 0 of layer 0 from last frame's finished depth, as STANDARD depth;
 //          2: level 0 of layer 1 from this frame's patch terrain (terrain_patches.cpp: depth =
 //             kNear / view depth, 0 = no ground) as view DISTANCE (m; 1e30 = no ground);
+//          3: level 0 from the sun's shadow map as it is (its own standard depth, never reversed -
+//             mesh_part_cull.cpp build_shadow_pyramid);
 //          0: a higher level.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D u_src_depth;     // level 0 source
@@ -29,6 +31,7 @@ void main() {
             ivec2 s = min(s0 + ivec2(x, y), ssz - 1);
             float v;
             if (pc.info.x == 1) v = dz_std(texelFetch(u_src_depth, s, 0).r);
+            else if (pc.info.x == 3) v = texelFetch(u_src_depth, s, 0).r;
             else if (pc.info.x == 2) { float p = texelFetch(u_src_depth, s, 0).r; v = p > 1e-12 ? kPatchNear / p : 1e30; }
             else v = imageLoad(u_src, s).r;
             m = max(m, v);

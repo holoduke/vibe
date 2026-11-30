@@ -14,6 +14,7 @@
 #include "engine/vk_engine/state/terrain_raymarch.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/sun_shadow.h"
+#include "engine/vk_engine/state/lights.h"
 #include "engine/globe.h"
 #include "engine/water_course.h"
 #include "engine/voxel/voxel_world.h"
@@ -54,7 +55,7 @@ void VulkanEngine::init_descriptors() {
         { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1 },
         // 2 originals (materials, prev_transforms) + 2 ReSTIR reservoirs
         // + 2 voxel SSBOs (brick atlas + shape directory, bindings 24/25).
-        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 9 },      // + the bone palette (33), the post-effects block (59), the ground effects block (60)
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 10 },     // + the bone palette (33), the post-effects block (59), the ground effects block (60), the light list (65)
         // SVGF GI denoiser storage images: 1 raw gi (binding 19) +
         // 2 history ping-pong (bindings 20, 21) +
         // 2 variance-moments ping-pong (bindings 22, 23 — 4a-deep).
@@ -469,6 +470,16 @@ void VulkanEngine::init_descriptors() {
         x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
         all_bindings.push_back(x);
     }
+    // Binding 65 (lights.cpp; shaders/light_list.glsl, state/lights.h): the light list - every
+    // local light near the player and its grid of cell lists (the ground's lamps). Written below.
+    {
+        VkDescriptorSetLayoutBinding x{};
+        x.binding = 65;
+        x.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        x.descriptorCount = 1;
+        x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+        all_bindings.push_back(x);
+    }
     VkDescriptorSetLayoutCreateInfo lci{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
         .pNext = nullptr, .flags = 0,
@@ -511,6 +522,16 @@ void VulkanEngine::init_descriptors() {
         VkWriteDescriptorSet w{};
         w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w.dstSet = scene_desc_set_; w.dstBinding = 33;
+        w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        w.pBufferInfo = &bi;
+        vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
+    }
+    if (VkBuffer lb = light_list_buffer(allocator_)) {      // (binding 65: the light list - lights.cpp)
+        VkDescriptorBufferInfo bi{ lb, 0, VK_WHOLE_SIZE };
+        VkWriteDescriptorSet w{};
+        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w.dstSet = scene_desc_set_; w.dstBinding = 65;
         w.descriptorCount = 1;
         w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         w.pBufferInfo = &bi;
@@ -1291,6 +1312,14 @@ void VulkanEngine::update_scene_ubo() {
             data.fx_light_col[i] = i < n ? glm::vec4(cands[i].col, cands[i].shadow) : glm::vec4(0.0f);
         }
         data.ripple_info.w = float(n);
+        // (the rest go into the light list: lights.cpp - the shaders that read it shade them all)
+        if (light_port_pick_on(rt_.lp_lamp_pick))
+            for (size_t i = n; i < cands.size(); ++i) {
+                LightIn L;
+                L.pos = cands[i].pos; L.reach = std::min(cands[i].radius, 64.0f); L.col = cands[i].col;
+                L.size = 0.15f; L.falloff = 2.0f; L.flags = kVlGlow | (cands[i].shadow > 0.5f ? kVlShadow : 0u);
+                light_list_add(L);
+            }
     }
     // Seasons: the grass and the green of the ground. Spring is a fresher,
     // lighter green; autumn dries toward straw and ochre.
@@ -1408,6 +1437,7 @@ void VulkanEngine::update_scene_ubo() {
         for (int i = 0; i < n; ++i) data.road_pts[i] = road_gpu[size_t(i)];
     }
 
+    light_list_fill(data);              // (every local light in one list, after the slots and glow lights above: lights.cpp)
     VmaAllocationInfo ai{};
     vmaGetAllocationInfo(allocator_, scene_ubo_alloc_, &ai);
     wm_cache_plan(data);
