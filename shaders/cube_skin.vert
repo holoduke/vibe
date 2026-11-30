@@ -54,23 +54,8 @@ void main() {
     //  the model's = 0.904: into the model's metres here, back after them. Keep in step.)
     const float kBodyScale = 0.904;
     rest.xyz /= kBodyScale;
-    // A WOMAN'S BUILD (2026-11-29; the look block's row 2, a = -1: player_body.cpp people_look). The
-    // bodies and clothes are one set, made on the soldier's build; hers is that set reshaped in
-    // the rest pose, before the bones move it (y up, x across, the front toward -z; metres):
-    // the shoulders 2 cm narrower each side (the arms come in with them), the waist drawn in, the
-    // hips a little wider, a bust. The skeleton and every clip are the same.
-    if (bone_rows[base + 62 * 3 + 2].w < -0.5 && rest.y < 1.52) {
-        float ax = abs(rest.x), sx = rest.x < 0.0 ? -1.0 : 1.0;
-        float sh = smoothstep(1.18, 1.36, rest.y) * (1.0 - smoothstep(1.50, 1.56, rest.y));
-        rest.x -= sx * 0.020 * sh * smoothstep(0.03, 0.17, ax);
-        float core = 1.0 - smoothstep(0.17, 0.25, ax);                       // (the trunk, not a hand hanging beside it)
-        float waist = smoothstep(0.96, 1.08, rest.y) * (1.0 - smoothstep(1.14, 1.26, rest.y)) * core;
-        rest.x *= 1.0 - 0.10 * waist; rest.z *= 1.0 - 0.06 * waist;
-        float hips = smoothstep(0.78, 0.90, rest.y) * (1.0 - smoothstep(0.98, 1.06, rest.y)) * core;
-        rest.x *= 1.0 + 0.055 * hips;
-        float bust = smoothstep(1.20, 1.27, rest.y) * (1.0 - smoothstep(1.31, 1.38, rest.y)) * core;
-        if (rest.z < -0.02) rest.z -= 0.024 * bust * (1.0 - smoothstep(0.03, 0.15, abs(ax - 0.085)));
-    }
+    // (A woman's build was the men's outfits reshaped here until 2026-11-30; women are bodies of
+    //  their own now, on joints of their own - make_people.py BUILDS, player_body.cpp body_push_pose.)
     // THE FACE'S EXPRESSION (2026-11-29; pc.grass_params.x negative: npc_world.cpp face_toward packs
     // it). The mouth, the cheeks and the brows' inner ends, reshaped in the head's rest pose round
     // landmarks every face shares (make_people.py puts all heads on one neck; metres, y up, the

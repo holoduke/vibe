@@ -6,7 +6,7 @@
 // stored normalised in the atlas (a linear 0.5 is the tile's mean); their colour is the person's,
 // from the LOOK BLOCK: six rows of the bone palette after the 62 bones of the character's region
 // (player_body.cpp people_look), found through vTexParams.z = the character's first palette row.
-//   L0 skin tone (linear albedo), a: 1 = the older skin's texture
+//   L0 skin tone (linear albedo), a: 1 = the older skin's texture, 2 = a woman's
 //   L1 hair colour,               a: scalp hair (0 shaved .. 1 a full head)
 //   L2 the unit's shade (camouflage, vest, helmet; 1 = as painted), a: beard
 //   L3 top garment colour,        a: moustache
@@ -18,19 +18,20 @@
 layout(set = 0, binding = 33, std430) readonly buffer PeopleLook { vec4 people_rows[]; };
 
 const int   kPeopleLookRow = 62 * 3;           // (player_body.cpp kLookRow)
-const float kAtlas = 4096.0;
+const vec2  kAtlas = vec2(4096.0, 5120.0);     // (make_people.py ATLAS x ATLAS_H)
 // atlas tiles (make_people.py LAYOUT), in texture space: origin (u, v of the tile's bottom row
 // in the image the game samples - v is flipped there) and size
-const vec2  kSkinYoung = vec2(0.0, 2048.0) / kAtlas, kSkinOld = vec2(1024.0, 2048.0) / kAtlas, kMaskT = vec2(2048.0, 3584.0) / kAtlas;
-const float kSkinSize = 1024.0 / kAtlas, kMaskSize = 512.0 / kAtlas;
+const vec2  kSkinYoung = vec2(0.0, 2048.0) / kAtlas, kSkinOld = vec2(1024.0, 2048.0) / kAtlas, kMaskT = vec2(2048.0, 3584.0) / kAtlas,
+            kSkinFemale = vec2(0.0, 4096.0) / kAtlas;
+const vec2  kSkinSize = vec2(1024.0) / kAtlas, kMaskSize = vec2(512.0) / kAtlas;
 
 int   g_people_mat = 0;        // 0 = not a person's pixel (or the plain material)
 float g_people_rough = -1.0;
 
 float people_hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
-// The image is stored bottom row first: a tile at atlas (x, y) is at v = 1 - (y + s) / 4096 .. 1 - y / 4096.
-vec2 people_tile_uv(vec2 uv, vec2 from, float from_size, vec2 to, float to_size) {
+// The image is stored bottom row first: a tile at atlas (x, y) is at v = 1 - (y + s) / 5120 .. 1 - y / 5120.
+vec2 people_tile_uv(vec2 uv, vec2 from, vec2 from_size, vec2 to, vec2 to_size) {
     vec2 a = vec2(uv.x, 1.0 - uv.y);                         // back to the atlas' own rows
     vec2 t = (a - from) / from_size;
     vec2 b = to + t * to_size;
@@ -51,13 +52,13 @@ vec3 people_surface(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
         // SKIN: the detail of the younger or the older texture, the person's own tone; hair and
         // beard painted where they grow (the mask in the skin's texture space)
         vec2 suv = uv;
-        if (L0.a > 0.5) suv = people_tile_uv(uv, kSkinYoung, kSkinSize, kSkinOld, kSkinSize);
+        if (L0.a > 0.5) suv = people_tile_uv(uv, kSkinYoung, kSkinSize, L0.a > 1.5 ? kSkinFemale : kSkinOld, kSkinSize);
         vec3 d = (L0.a > 0.5 ? texture(atlas, suv).rgb : t.rgb) * 2.0;
         vec3 alb = d * L0.rgb;
         vec3 m = texture(atlas, people_tile_uv(uv, kSkinYoung, kSkinSize, kMaskT, kMaskSize)).rgb;
         m = pow(max(m, vec3(0.0)), vec3(1.0 / 2.2));           // (stored as data, sampled as colour)
         // a strand of hair, a pore: noise at the texel scale of the skin (about 0.3 mm on a face)
-        vec2  q = uv * kAtlas * 2.0;
+        vec2  q = uv * kAtlas * 2.0;          // (the texel scale of the young tile; a woman's is the same size)
         float n = people_hash(floor(q)), n2 = people_hash(floor(q * 0.5) + 17.0);
         float scalp = m.r * L1.a, beard = max(m.g * L2.a, m.b * max(L3.a, L2.a));
         float stub = max(m.g, m.b) * L4.a + m.r * (L1.a < 0.05 ? 0.35 : 0.0);      // (shaved: the scalp shows the dark of the roots)

@@ -54,7 +54,7 @@ int VulkanEngine::body_bone(const char* name) const {
 
 // Reads one .qchar. with_bones: this is the file the skeleton is taken from (and the scale that
 // puts the model's eyes at the player's eye height); every other file must be on that skeleton.
-bool VulkanEngine::load_skin_mesh(const char* file, SkinMesh& out, bool with_bones, bool rt_part) {
+bool VulkanEngine::load_skin_mesh(const char* file, SkinMesh& out, bool with_bones, bool rt_part, std::vector<glm::vec3>* joints) {
     std::string path;
     for (const char* dir : { "assets/character/", "../assets/character/" }) {
         std::ifstream t(std::string(dir) + file, std::ios::binary);
@@ -120,6 +120,10 @@ bool VulkanEngine::load_skin_mesh(const char* file, SkinMesh& out, bool with_bon
         if (!same) {
             log::warnf("[body] %s is on another skeleton than the body: not used (export the character again)", file);
             return false;
+        }
+        if (joints) {                   // (a build's: the same bones, its own joints)
+            joints->resize(bones.size());
+            for (size_t i = 0; i < bones.size(); ++i) (*joints)[i] = bones[i].head * body_scale_;
         }
     }
     // Two static vertex streams: the rest pose, and each vertex's bones and weights. The GPU
@@ -319,7 +323,7 @@ void VulkanEngine::pose_update_all(PoseJob* jobs, int count) {
     anim_ms_ += float(now_ms() - t0);          // (wall time: what the frame waits for)
 }
 
-void VulkanEngine::pose_finish(anim::CharacterAnimator& a, const anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep) {
+void VulkanEngine::pose_finish(anim::CharacterAnimator& a, const anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep, int build) {
     if (in.lod >= 3) return;
     const double t1 = now_ms();
     const std::span<const glm::mat4> m = a.model();
@@ -329,7 +333,7 @@ void VulkanEngine::pose_finish(anim::CharacterAnimator& a, const anim::Character
         body_P_[i] = glm::vec3(m[i][3]);
     }
     if (palette) {
-        *palette = body_push_pose(keep);
+        *palette = body_push_pose(keep, build);
         skin_ms_ += float(now_ms() - t1);
     }
 }
@@ -616,12 +620,31 @@ void VulkanEngine::anim_debug_overlay() {
 // The pose in body_R_ / body_P_ as this frame's next palette entry: per bone the 3x4 matrix that
 // takes a rest-pose vertex to its posed place (model space). Returns its first row for
 // pc.grass_params.y, or -1 when the palette is full (the character is then not drawn).
-int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep) {
+//
+// ON A BUILD (people.h, make_people.py BUILDS; 2026-11-30): the pose is the soldier's - every
+// bone turned as the animation turns it - put on the build's own joints. Each joint is carried
+// by its parent as the soldier's is (the parent's turn applied to the build's own bone), plus
+// whatever the pose moves it by beyond that (the hips' bob and sway over the root, a ragdoll's
+// parts pulling apart a little): the same pose, the limbs their own length, the shoulders and
+// hips their own width. On the soldier's joints this gives back the soldier's pose exactly.
+int VulkanEngine::body_push_pose(std::vector<glm::vec4>* keep, int build) {
     const size_t nb = std::min<size_t>(body_bones_.size(), kSkinBones);
+    const std::vector<glm::vec3>* g = build > 0 && build < kPeopleBuilds && people_ && people_->build_joints[build].size() >= nb ? &people_->build_joints[build] : nullptr;
+    if (g) {
+        body_Pb_.resize(nb);
+        for (size_t i = 0; i < nb; ++i) {
+            const int p = body_bones_[i].parent;
+            const glm::vec3& h = body_bones_[i].head;
+            if (p < 0 || size_t(p) >= i) { body_Pb_[i] = body_P_[i] + body_R_[i] * ((*g)[i] - h); continue; }
+            const glm::mat3& Rp = body_R_[size_t(p)];
+            const glm::vec3 beyond = body_P_[i] - body_P_[size_t(p)] - Rp * (h - body_bones_[size_t(p)].head);
+            body_Pb_[i] = body_Pb_[size_t(p)] + Rp * ((*g)[i] - (*g)[size_t(p)]) + beyond;
+        }
+    }
     body_rows_.resize(nb * 3);
     for (size_t i = 0; i < nb; ++i) {
         const glm::mat3& R = body_R_[i];
-        const glm::vec3 T = body_P_[i] - R * body_bones_[i].head;
+        const glm::vec3 T = g ? body_Pb_[i] - R * (*g)[i] : body_P_[i] - R * body_bones_[i].head;
         body_rows_[i * 3 + 0] = glm::vec4(R[0][0], R[1][0], R[2][0], T.x);
         body_rows_[i * 3 + 1] = glm::vec4(R[0][1], R[1][1], R[2][1], T.y);
         body_rows_[i * 3 + 2] = glm::vec4(R[0][2], R[1][2], R[2][2], T.z);
@@ -676,7 +699,9 @@ VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam) {
     const PersonLook look = person ? people_look(mp_->draw->person, mp_->draw->dress) : people_soldier_look();
     const SkinMesh* extra[2] = { nullptr, nullptr };
     if (person) {
-        if (look.outfit > 0) if (const SkinMesh* b = level(people_->bodies[look.outfit])) body = b;
+        // (the build its pose was put on: the same choice, made when it was posed)
+        const int build = mp_->draw->build;
+        if (build > 0 || look.outfit > 0) if (const SkinMesh* b = level(people_->bodies[build][look.outfit])) body = b;
         if (const SkinMesh* h = level(people_->heads[look.head])) head = h;
         if (look.hair) extra[0] = level(people_->hair[look.head]);
         if (look.gear == 1) extra[1] = level(people_->helmet);
@@ -782,6 +807,8 @@ constexpr FaceDef kFaces[kPeopleHeads] = {
     { 0.00f, 0.22f, false, true,  0.30f },   // 8 a young woman, fair
     { 0.68f, 0.96f, false, true,  0.45f },   // 9 a woman of African origin
     { 0.16f, 0.36f, false, true,  0.25f },   // 10 a woman of East Asian origin
+    { 0.00f, 0.20f, false, true,  0.25f },   // 11 a young woman, fair, long hair
+    { 0.25f, 0.55f, false, true,  0.35f },   // 12 a woman of mixed origin, a braid
 };
 
 glm::vec3 skin_tone(float m, Rnd& r) {
@@ -818,9 +845,12 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     Rnd r(person * 2654435761u ^ 0x5bd1e995u);
     PersonLook L;
     // ---- the face, the skin
-    // (WOMEN, 2026-11-29: about one in three, chosen by a hash of their own - the draws below are
-    //  what they were, so every man is who he was)
-    L.female = ((person * 2246822519u) >> 13) % 100u < 34u;
+    // (WOMEN, 2026-11-29: chosen by a hash of their own - the draws below are what they were, so
+    //  every man is who he was. 2026-11-30: more of them where people work at desks and in the
+    //  station and the diner - half and more - and fewer under arms.)
+    const npc::Dress d = npc::Dress(dress);
+    const uint32_t women_pc = d == npc::Dress::Office ? 58u : d == npc::Dress::Civilian ? 48u : d == npc::Dress::Soldier ? 18u : 28u;
+    L.female = ((person * 2246822519u) >> 13) % 100u < women_pc;
     L.head = r.pick(kPeopleFirstWoman);
     if (L.female) L.head = kPeopleFirstWoman + int(((person * 3266489917u) >> 11) % uint32_t(kPeopleHeads - kPeopleFirstWoman));
     const FaceDef& f = kFaces[L.head];
@@ -833,7 +863,6 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
                                         { 0.30f, 0.21f, 0.11f }, { 0.20f, 0.065f, 0.028f }, { 0.24f, 0.235f, 0.225f } };
     glm::vec3 hair = m > 0.45f ? kHair[r.chance(0.8f) ? 0 : 1] : kHair[r.pick(100) < 25 ? 1 : r.pick(100) < 40 ? 2 : r.pick(100) < 55 ? 0 : r.chance(0.7f) ? 3 : 4];
     if (f.age > 0.9f || (f.age > 0.5f && r.chance(0.3f))) hair = glm::mix(hair, kHair[5], f.age > 0.9f ? 0.85f : 0.45f);
-    const npc::Dress d = npc::Dress(dress);
     const bool military = d == npc::Dress::Soldier || d == npc::Dress::Garrison || (d == npc::Dress::Technician && r.chance(0.3f));
     // scalp: soldiers shaved, buzzed or cropped; civilians fuller (or cards, below)
     float scalp = military ? (r.chance(0.25f) ? 0.0f : r.chance(0.5f) ? 0.5f : 0.85f) : r.range(0.85f, 1.0f);
@@ -879,32 +908,81 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     L.hair = f.cards && L.gear == 0 && !military;
     L.height = r.range(0.965f, 1.035f);
     L.width = L.height * r.range(0.97f, 1.05f);
+    // ---- the build (2026-11-30; make_people.py BUILDS): the men's by a hash of their own (the
+    //  draws above stay what they were); under arms mostly the soldier's own
+    const uint32_t hb = ((person * 0x9E3779B1u) ^ 0x7f4a7c15u) >> 7;
+    if (!L.female) {
+        const uint32_t b = hb % 100u;
+        L.build = military ? (b < 12u ? 1 : b < 20u ? 2 : 0) : (b < 22u ? 1 : b < 48u ? 2 : 0);
+        if (L.build == 2) L.width = L.height * r.range(0.99f, 1.04f);         // (the build is broad already)
+    }
     if (L.female) {
         // no beard, a full head of hair - and her hair shows whatever she wears, unless it is a
-        // helmet (no cap: it would stand in the hair); smaller and slighter than the men
+        // helmet (no cap: it would stand in the hair); a woman's build, smaller than the men
+        Rnd w(person * 0x85EBCA77u ^ 0xC2B2AE3Du);
         if (L.gear == 2) L.gear = 0;
-        L.row[1].w = 1.0f; L.row[2].w = -1.0f; L.row[3].w = 0.0f; L.row[4].w = 0.0f;
+        L.row[0].a = 2.0f;                       // her skin's texture (people.glsl)
+        L.row[1].w = 1.0f; L.row[2].w = 0.0f; L.row[3].w = 0.0f; L.row[4].w = 0.0f;
         L.hair = L.gear == 0;
-        L.height *= 0.925f; L.width = L.height * r.range(0.90f, 0.96f);
+        const uint32_t b = hb % 100u;
+        L.build = kBuildWoman + (b < 40u ? 0 : b < 75u ? 1 : 2);
+        L.height *= w.range(0.915f, 0.945f);
+        L.width = L.height * w.range(0.98f, 1.02f);
+        // what she wears: the soldier's kit, the camouflage trousers and a T-shirt, the overalls;
+        // in the offices mostly a blouse and a skirt; elsewhere jeans, shorts or a blouse
+        static const glm::vec3 kBlouse[8] = { { 0.80f, 0.80f, 0.78f }, { 0.78f, 0.70f, 0.58f }, { 0.42f, 0.55f, 0.75f }, { 0.70f, 0.38f, 0.45f },
+                                              { 0.03f, 0.03f, 0.035f }, { 0.30f, 0.04f, 0.07f }, { 0.04f, 0.06f, 0.16f }, { 0.20f, 0.36f, 0.30f } };
+        static const glm::vec3 kSkirt[5] = { { 0.02f, 0.02f, 0.02f }, { 0.16f, 0.16f, 0.17f }, { 0.03f, 0.04f, 0.10f }, { 0.40f, 0.32f, 0.22f }, { 0.22f, 0.04f, 0.05f } };
+        switch (d) {
+        case npc::Dress::Soldier: L.outfit = kOutfitKit; break;
+        case npc::Dress::Garrison: L.outfit = w.chance(0.3f) ? kOutfitKit : kOutfitTee; break;
+        case npc::Dress::Technician: L.outfit = w.chance(0.7f) ? kOutfitWork : kOutfitTee; break;
+        case npc::Dress::Office: L.outfit = w.chance(0.68f) ? kOutfitBlouse : kOutfitJeans; break;
+        default: { const float o = w.uni(); L.outfit = o < 0.45f ? kOutfitJeans : o < 0.72f ? kOutfitBlouse : kOutfitShorts; break; }
+        }
+        if (L.outfit == kOutfitBlouse) { L.row[3] = glm::vec4(kBlouse[w.pick(8)] * w.range(0.9f, 1.1f), 0.0f); L.row[4] = glm::vec4(kSkirt[w.pick(5)] * w.range(0.9f, 1.1f), 0.0f); }
+        else if (L.outfit == kOutfitJeans || L.outfit == kOutfitShorts) {
+            L.row[3] = glm::vec4(kTops[w.pick(10)] * w.range(0.85f, 1.15f), 0.0f);
+            L.row[4] = glm::vec4(kJeans[w.pick(4)] * w.range(0.85f, 1.15f), 0.0f);
+        }
+        if (L.outfit == kOutfitBlouse) L.row[5].a = w.chance(0.8f) ? 0.0f : 1.0f;          // (black shoes, now and then brown)
     }
     return L;
+}
+
+// The build somebody is posed and drawn on: theirs, when its body in their outfit is there
+// (else the soldier's - the files of the builds are missing).
+int VulkanEngine::people_body_build(uint32_t person, uint8_t dress) const {
+    if (!person || !people_ || !people_->ok) return 0;
+    const PersonLook L = people_look(person, dress);
+    if (L.build <= 0 || L.build >= kPeopleBuilds) return 0;
+    return people_->build_joints[L.build].empty() || !people_->bodies[L.build][L.outfit][0].index_count ? 0 : L.build;
 }
 
 void VulkanEngine::init_people() {
     destroy_people();
     people_ = new PeopleState();
     PeopleState& P = *people_;
-    static const char* kOutfit[kPeopleOutfits] = { "", "fatigues", "tee", "civil", "work", "jacket" };
+    static const char* kOutfit[kPeopleOutfits] = { "kit", "fatigues", "tee", "civil", "work", "jacket", "blouse", "jeans", "shorts" };
     static const char* kLod[kBodyLods] = { "", "_lod1", "_lod2" };
     int files = 0;
     size_t bytes = 0;
-    auto load = [&](const std::string& name, SkinMesh& m) {
-        if (!load_skin_mesh((name + ".qchar").c_str(), m, false)) return false;
+    auto load = [&](const std::string& name, SkinMesh& m, std::vector<glm::vec3>* joints = nullptr) {
+        if (!load_skin_mesh((name + ".qchar").c_str(), m, false, false, joints)) return false;
         ++files; bytes += size_t(m.vertex_count) * 2 * sizeof(Vertex) + size_t(m.index_count) * 4;
         return true;
     };
-    for (int o = 1; o < kPeopleOutfits; ++o)
-        for (int l = 0; l < kBodyLods; ++l) load(std::string("people_body_") + kOutfit[o] + kLod[l], P.bodies[o][l]);
+    // the soldier's body: people_body_<outfit> (the kit is the player's own, body_lod_); a build's:
+    // people_body_<outfit>_b<build>, only the outfits it has. Its joints come with its files.
+    for (int b = 0; b < kPeopleBuilds; ++b)
+        for (int o = b == 0 ? 1 : 0; o < kPeopleOutfits; ++o)
+            for (int l = 0; l < kBodyLods; ++l) {
+                const std::string name = std::string("people_body_") + kOutfit[o] + (b ? "_b" + std::to_string(b) : std::string()) + kLod[l];
+                load(name, P.bodies[b][o][l], b && P.build_joints[b].empty() ? &P.build_joints[b] : nullptr);
+            }
+    // (a build's pose is worked out parent before child: the skeleton's order must allow it)
+    for (size_t i = 0; i < body_bones_.size(); ++i)
+        if (body_bones_[i].parent >= int(i)) { for (auto& j : P.build_joints) j.clear(); log::warn("[people] the skeleton has a child before its parent: no builds"); break; }
     for (int h = 0; h < kPeopleHeads; ++h)
         for (int l = 0; l < kBodyLods; ++l) {
             load("people_head_" + std::to_string(h) + kLod[l], P.heads[h][l]);
@@ -922,7 +1000,7 @@ void VulkanEngine::destroy_people() {
     if (!people_) return;
     PeopleState& P = *people_;
     auto kill = [&](SkinMesh& m) { destroy_mesh(allocator_, m.rest); destroy_mesh(allocator_, m.skin); m = SkinMesh{}; };
-    for (auto& o : P.bodies) for (SkinMesh& m : o) kill(m);
+    for (auto& b : P.bodies) for (auto& o : b) for (SkinMesh& m : o) kill(m);
     for (auto& o : P.heads) for (SkinMesh& m : o) kill(m);
     for (auto& o : P.hair) for (SkinMesh& m : o) kill(m);
     for (SkinMesh& m : P.helmet) kill(m);

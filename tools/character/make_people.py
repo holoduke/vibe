@@ -118,12 +118,17 @@ FACE_BONE_NAMES = ("head", "jaw", "eye.L", "eye.R", "orbicularis03.L", "orbicula
 log("skeleton", len(bones), "bones")
 
 # =====================================================================================
-# The atlas (4096 x 4096): a fixed layout. Top half: what the player's own view fills.
+# The atlas (4096 x 5120): a fixed layout. Top half: what the player's own view fills.
+# (2026-11-30: a fifth row of 1024 for the women - their skin, their clothes, two more hair
+#  styles; shaders/people.glsl kAtlas is this size)
 # =====================================================================================
-ATLAS = 4096
-atlas = np.zeros((ATLAS, ATLAS, 3), np.float32)
-alpha = np.ones((ATLAS, ATLAS), np.float32)
+ATLAS = 4096                   # its width
+ATLAS_H = 5120
+atlas = np.zeros((ATLAS_H, ATLAS, 3), np.float32)
+alpha = np.ones((ATLAS_H, ATLAS), np.float32)
 LAYOUT = {
+    "skin_female": (0, 4096, 1024), "fblouse": (1024, 4096, 1024), "fjeans": (2048, 4096, 1024),
+    "fshorts": (3072, 4096, 512), "fshoes": (3584, 4096, 512), "hair_f": (3072, 4608, 512), "hair_g": (3584, 4608, 512),
     "suit": (0, 0, 2048), "vest": (2048, 0, 2048),
     "skin_young": (0, 2048, 1024), "skin_old": (1024, 2048, 1024), "tee04": (2048, 2048, 1024), "work": (3072, 2048, 1024),
     "suit_plain": (0, 3072, 1024),
@@ -152,7 +157,7 @@ def srgb_decode(c):
 
 def tile_uv(key):
     x, y, s = LAYOUT[key]
-    return (x / ATLAS, y / ATLAS, s / ATLAS, s / ATLAS)
+    return (x / ATLAS, y / ATLAS_H, s / ATLAS, s / ATLAS_H)
 
 
 def image_pixels(img, size):
@@ -192,10 +197,22 @@ def put_tile(key, img, mode="color", alpha_mode="one"):
     elif mode == "detail":
         # (only the cloth's own shading - folds, seams, weave - relative to its local average: a printed
         # pattern goes, so the person's colour is the colour)
+        # (2026-11-30: the average is a smooth one over the CLOTH only - it was over 16 px blocks
+        #  with the image's empty background in them, and every edge of a piece of cloth came out
+        #  as dark and light steps: a T-shirt's hem was a saw. The background is the corner's colour.)
         lum = rgb[..., 0] * 0.2126 + rgb[..., 1] * 0.7152 + rgb[..., 2] * 0.0722
-        k = 16                                   # (divides every tile size)
-        local = np.kron(lum.reshape(s // k, k, s // k, k).mean(axis=(1, 3)), np.ones((k, k), np.float32))
-        rgb = np.repeat((np.clip(lum / np.maximum(local, 0.02), 0.5, 1.6) * 0.5)[..., None], 3, axis=2)
+        bg = rgb[2, 2]
+        cloth = (np.abs(rgb - bg).max(axis=2) > 0.03).astype(np.float32)
+        r = max(4, s // 96)
+
+        def box(a):
+            for ax in (0, 1):
+                c = np.cumsum(np.pad(a, [(r + 1, r) if i == ax else (0, 0) for i in range(2)], mode="edge"), axis=ax)
+                a = (np.take(c, range(2 * r + 1, c.shape[ax]), axis=ax) - np.take(c, range(0, c.shape[ax] - 2 * r - 1), axis=ax)) / (2 * r + 1)
+            return a
+        local = box(lum * cloth) / np.maximum(box(cloth), 1e-3)
+        d = np.where(cloth > 0.5, np.clip(lum / np.maximum(local, 0.02), 0.5, 1.6) * 0.5, 0.5)
+        rgb = np.repeat(d.astype(np.float32)[..., None], 3, axis=2)
     elif mode == "grey":
         lum = rgb[..., 0] * 0.2126 + rgb[..., 1] * 0.7152 + rgb[..., 2] * 0.0722
         w = (px[..., 3] > 0.5) if alpha_mode == "image" else np.ones((s, s), bool)
@@ -227,7 +244,7 @@ def flat(color, linear=True):
     x, y = FLAT0[0] + 64 * (i % 16), FLAT0[1] + 64 * (i // 16)
     c = np.array(color, np.float32)
     atlas[y:y + 64, x:x + 64] = srgb_encode(c) if linear else c
-    flat_tiles[key] = ((x + 32) / ATLAS, (y + 32) / ATLAS, 0.0, 0.0)
+    flat_tiles[key] = ((x + 32) / ATLAS, (y + 32) / ATLAS_H, 0.0, 0.0)
     return flat_tiles[key]
 
 
@@ -274,7 +291,8 @@ class Part:
         self.masks = None
 
 
-def write_file(fname, parts, neck_cap=False):
+def write_file(fname, parts, neck_cap=False, table=None):
+    """table: the bone table written (a build's own joints - BUILDS below); None = the soldier's."""
     out_v, out_i, vmap = [], [], {}
     for part in parts:
         obj = part.obj
@@ -325,13 +343,45 @@ def write_file(fname, parts, neck_cap=False):
                 q.append(0)
             vw.append((tuple(bi), tuple(q)))
         kept = 0
+        island_region = None
+        if part.region is by_island:
+            # (2026-11-30) a garment of two pieces in one mesh - a T-shirt and jeans, a blouse and
+            # a skirt: each connected piece is top or bottom as a whole, by the bones most of it
+            # follows. Face by face, the faces round the hips went one way and the next, and the
+            # hem was a saw of the shirt's colour and the jeans'.
+            par = list(range(len(me.vertices)))
+
+            def find(a):
+                while par[a] != a:
+                    par[a] = par[par[a]]
+                    a = par[a]
+                return a
+            for poly in me.polygons:
+                vs = list(poly.vertices)
+                for v in vs[1:]:
+                    ra, rb = find(vs[0]), find(v)
+                    if ra != rb:
+                        par[rb] = ra
+            votes = {}
+            for poly in me.polygons:
+                dom = [vw[v][0][0] for v in poly.vertices]
+                legs = sum(1 for d in dom if d in LEG_BONES)
+                c = votes.setdefault(find(poly.vertices[0]), [0, 0])
+                c[0] += legs; c[1] += len(dom) - legs
+            island_region = {k: (R_BOTTOM if c[0] > c[1] else R_TOP) for k, c in votes.items()}
+            log(fname, obj.name, "pieces", len(votes), "bottom", sum(1 for x in island_region.values() if x == R_BOTTOM))
+            if len(set(island_region.values())) < 2:
+                island_region = None              # (one piece, or all one way: face by face after all)
         for poly in me.polygons:
             vs = list(poly.vertices)
             dom = [vw[v][0][0] for v in vs]
             if part.keep and not part.keep(dom):
                 continue
             tile = part.tile(poly.material_index, dom) if callable(part.tile) else part.tile
-            region = part.region(dom) if callable(part.region) else part.region
+            if island_region is not None:
+                region = island_region[find(vs[0])]
+            else:
+                region = (by_bones if part.region is by_island else part.region)(dom) if callable(part.region) else part.region
             for li, v in zip(poly.loop_indices, vs):
                 co = mw @ me.vertices[v].co
                 n = me.corner_normals[li].vector if hasattr(me, "corner_normals") and len(me.corner_normals) else me.loops[li].normal
@@ -375,7 +425,7 @@ def write_file(fname, parts, neck_cap=False):
     with open(path, "wb") as f:
         f.write(b"QCH1")
         f.write(struct.pack("<III", len(BONE_TABLE), len(out_v), len(out_i)))
-        for name, parent, head, tail in BONE_TABLE:
+        for name, parent, head, tail in (table or BONE_TABLE):
             f.write(struct.pack("<32s", name.encode("ascii", "replace")[:31]))
             f.write(struct.pack("<i", parent))
             f.write(struct.pack("<3f", *head))
@@ -397,6 +447,12 @@ def by_bones(dom):
     return R_BOTTOM if legs * 2 > len(dom) else R_TOP
 
 
+def by_island(dom):
+    """Top or bottom of a garment of separate pieces (a shirt and trousers in one mesh): each
+    piece as a whole (write_file works it out; this is only the marker)."""
+    return R_TOP
+
+
 SIZES = {}
 
 # =====================================================================================
@@ -404,6 +460,8 @@ SIZES = {}
 # =====================================================================================
 SKIN_Y = put_tile("skin_young", load_image(asset("skins", "textures", "young_lightskinned_male_diffuse.png")), "norm")
 SKIN_O = put_tile("skin_old", load_image(asset("skins", "textures", "old_lightskinned_male_diffuse.png")), "norm")
+# (a woman's skin: same layout - every file points at the young tile, people.glsl swaps it for hers)
+SKIN_F = put_tile("skin_female", load_image(asset("skins", "textures", "young_lightskinned_female_diffuse.png")), "norm")
 EYES = put_tile("eyes", load_image(asset("eyes", "materials", "lightblue_eye.png")), "color", "iris")
 
 objs = {o.name: o for o in bpy.data.objects if o.type == "MESH"}
@@ -417,9 +475,10 @@ T_HELMET = put_tile("helmet", base_color_image(HELMET), "color")
 T_BROW = put_tile("brow_a", load_image(asset("eyebrows", "eyebrow001", "eyebrow001.png")), "grey", "image")
 
 
-def body_skin_part(ratio, gloved, head, masks=(), only=None):
+def body_skin_part(ratio, gloved, head, masks=(), only=None, human=None):
     """The base mesh: the body below the head (head=False) or the head (True). gloved: the hands
-    are the gloves' colour (the gloves are short; the hand under them is painted)."""
+    are the gloves' colour (the gloves are short; the hand under them is painted). human: a
+    build's base mesh (BUILDS below); None = the soldier's."""
     def keep(dom):
         # (only: the bones whose skin can be seen at all in this outfit - the far levels of detail
         #  drop the rest: a garment thinned to a tenth of its triangles no longer covers the body
@@ -437,7 +496,7 @@ def body_skin_part(ratio, gloved, head, masks=(), only=None):
         if gloved and all(d in HAND_BONES for d in dom):
             return R_PLAIN
         return R_SKIN
-    p = Part(BASE, tile, region, keep, ratio)
+    p = Part(human or BASE, tile, region, keep, ratio)
     p.masks = set(masks)
     return p
 
@@ -645,17 +704,19 @@ HIPS = bone_pos("pelvis")
 FOREARM = {BONE_INDEX["lowerarm_l"]: (ELBOW_L, WRIST_L), BONE_INDEX["lowerarm_r"]: (ELBOW_R, WRIST_R)}
 
 
-def rolled_sleeves(obj):
+def rolled_sleeves(obj, forearm=None):
     """Sleeves rolled up to just below the elbow: the rest of each sleeve goes, the rolled cuff is
-    a band of the sleeve's own cloth pushed out a little."""
+    a band of the sleeve's own cloth pushed out a little. forearm: a build's (elbow, wrist) by bone."""
+    FOREARM_ = forearm or FOREARM
+
     def along(p, b):
-        e, w = FOREARM[b]
+        e, w = FOREARM_[b]
         d = (w - e)
         return (p - e).dot(d) / d.length_squared
     def drop(ps, dom):
         if any(d in HAND_BONES for d in dom):
             return True
-        fs = [(p, d) for p, d in zip(ps, dom) if d in FOREARM]
+        fs = [(p, d) for p, d in zip(ps, dom) if d in FOREARM_]
         return len(fs) == len(ps) and all(along(p, d) > 0.22 for p, d in fs)
     cut_faces(obj, drop)
     # the cuff: a copy of the band 0.10 .. 0.22 of the forearm, pushed out 7 mm
@@ -665,7 +726,7 @@ def rolled_sleeves(obj):
     bpy.ops.object.duplicate()
     cuff = bpy.context.view_layer.objects.active
     cuff.name = obj.name + ".cuff"
-    cut_faces(cuff, lambda ps, dom: not (all(d in FOREARM for d in dom) and all(0.08 < along(p, d) <= 0.23 for p, d in zip(ps, dom))))
+    cut_faces(cuff, lambda ps, dom: not (all(d in FOREARM_ for d in dom) and all(0.08 < along(p, d) <= 0.23 for p, d in zip(ps, dom))))
     for v in cuff.data.vertices:
         v.co = v.co + v.normal * 0.007
     cuff.data.update()
@@ -712,7 +773,7 @@ if ONLY != "atlas":
     T_TEE4 = put_tile("tee04", base_color_image(tee4), "grey")
     shoes = add_clothes("clothes", "shoes01", "shoes01.mhclo")
     T_SHOES = put_tile("shoes", base_color_image(shoes), "grey")
-    outfit_files("civil", lambda r: [Part(tee4, T_TEE4, by_bones, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
+    outfit_files("civil", lambda r: [Part(tee4, T_TEE4, by_island, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
                                      body_skin_part(r("body"), False, False, ("male_casualsuit04", "shoes01"), far(r, SEEN_TEE))])
 
     # -- overalls over a T-shirt (the launch pad's crew, a mechanic)
@@ -723,8 +784,186 @@ if ONLY != "atlas":
 
     # -- civilian: the field jacket in its own colours (any colour: the person's), shoes
     T_SUITP = put_tile("suit_plain", load_image(asset("clothes", "male_casualsuit05", "male_casualsuit05_diffuse.png")), "detail")
-    outfit_files("jacket", lambda r: [Part(SUIT, T_SUITP, by_bones, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
+    outfit_files("jacket", lambda r: [Part(SUIT, T_SUITP, by_island, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
                                       body_skin_part(r("body"), False, False, ("male_casualsuit05", "shoes01"), far(r, SEEN_SLEEVED))])
+
+# =====================================================================================
+# 3b. BUILDS (people_body_<outfit>_b<k>): other bodies, each on joints of its own
+#
+# (2026-11-30, the owner: "make some builds"; until then everybody had the soldier's body and a
+#  woman was that body reshaped in cube_skin.vert.) A build is a whole MakeHuman human - gender,
+#  build, proportions, bust - with MPFB's game-engine rig fitted to it: the joints are where
+#  that body's own are. Its file's bone table carries them; the game puts the soldier's pose on
+#  them (player_body.cpp body_push_pose: each bone keeps its turn, the joints their own places).
+#  Every MakeHuman base mesh has the same vertices: the weights are the soldier's, vertex for
+#  vertex, and every garment is fitted to the build by MPFB itself.
+#
+#  THE NECK IS SHARED. Every head (section 5) must fit every body of its sex at the collar. So a
+#  build is scaled (as a whole, from the feet) until its neck is at the soldier's height, its
+#  neck and head joints ARE the soldier's, and the vertices of its neck take the neck of its
+#  family - the soldier's for a man, the first woman's for a woman - blending into its own body
+#  at the base of the neck. How tall somebody is, the game says (people_look height).
+# =====================================================================================
+TARGETS = os.path.join(os.path.dirname(TargetService.target_full_path("head-square") or ""), "..")
+CANON = np.array([tuple(BASE.matrix_world @ v.co) for v in BASE.data.vertices], np.float32)
+_gn = {g.index: g.name for g in BASE.vertex_groups}
+CANON_GROUPS = [[(_gn[g.group], g.weight) for g in v.groups if _gn[g.group] in BONE_INDEX and g.weight > 1e-4] for v in BASE.data.vertices]
+HEADW = np.array([sum(w for n, w in gs if n in FACE_BONE_NAMES) for gs in CANON_GROUPS], np.float32)
+NECKW = np.array([sum(w for n, w in gs if n == "neck_01") for gs in CANON_GROUPS], np.float32)
+NECK_RING = NECKW > 0.6
+log("faces: %d vertices follow the head, %d the neck" % (int((HEADW > 0.5).sum()), int(NECK_RING.sum())))
+CANON_F = None                    # the women's neck (the first woman's build, as made below)
+HEADGROUP = {"neck_01", "head"} | set(FACE_BONE_NAMES)
+
+
+def smoothstep(a, b, x):
+    t = np.clip((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+# (macro: MakeHuman's; 1 slim .. 2 heavy are men, 3 .. 5 women - player_body.cpp kBuild* in step)
+BUILDS = [
+    (1, False, dict(gender=1.0, age=0.48, muscle=0.55, weight=0.30, proportions=0.75)),               # a slim man
+    (2, False, dict(gender=1.0, age=0.64, muscle=0.45, weight=0.90, proportions=0.45)),               # a heavy man
+    (3, True,  dict(gender=0.0, age=0.48, muscle=0.50, weight=0.46, proportions=0.90, cupsize=0.62, firmness=0.70)),   # a woman (the women's neck)
+    (4, True,  dict(gender=0.0, age=0.45, muscle=0.48, weight=0.34, proportions=1.00, cupsize=0.52, firmness=0.78)),   # slender
+    (5, True,  dict(gender=0.0, age=0.52, muscle=0.45, weight=0.64, proportions=0.85, cupsize=0.80, firmness=0.62)),   # curvy
+]
+BUILD_LODS = ((0, lambda k: 0.45 if k == "boots" else 0.55 if k == "vest" else 1.0), (1, lambda k: 0.30), (2, lambda k: 0.09))
+SEEN_SKIRT = HAND_BONES | NECK_B | {i for i, n in enumerate(OUT_NAME) if n.endswith("Leg") and not n.endswith("UpLeg")}
+SEEN_SHORTS = ARM_BONES | NECK_B | {i for i, n in enumerate(OUT_NAME) if n.endswith(("UpLeg", "Leg"))}
+
+
+def add_clothes_on(hm, *parts):
+    obj = HumanService.add_mhclo_asset(asset(*parts), hm, asset_type="Clothes", subdiv_levels=0, material_type="GAMEENGINE")
+    log("added", parts[-1], "to", hm.name, "->", obj.name if obj else None)
+    return obj
+
+
+def make_build(k, female, mac):
+    global CANON_F
+    macro = TargetService.get_default_macro_info_dict()
+    macro.update({"proportions": 0.62, "height": 0.62})
+    macro.update(mac)
+    macro["race"] = {"asian": 0.0, "caucasian": 1.0, "african": 0.0}
+    hm = HumanService.create_human(mask_helpers=True, detailed_helpers=True, extra_vertex_groups=True, feet_on_ground=True,
+                                   scale=0.1, macro_detail_dict=macro)
+    TargetService.bake_targets(hm)
+    if len(hm.data.vertices) != len(CANON):
+        raise RuntimeError("build %d: %d vertices, the soldier has %d" % (k, len(hm.data.vertices), len(CANON)))
+    mw = hm.matrix_world
+    var = np.array([tuple(mw @ v.co) for v in hm.data.vertices], np.float32)
+    # the neck at the soldier's height (scaled from the feet), and over the same spot
+    ring_s, ring_b = CANON[NECK_RING].mean(axis=0), var[NECK_RING].mean(axis=0)
+    s = float(ring_s[2] / ring_b[2])
+    var = var * s
+    off = ring_s - var[NECK_RING].mean(axis=0)
+    off[2] = 0.0
+    var = var + off
+    family = CANON if not female else (CANON_F if CANON_F is not None else var)
+    m = smoothstep(0.05, 0.35, NECKW + HEADW)[:, None]
+    final = var * (1.0 - m) + family * m
+    if female and CANON_F is None:
+        CANON_F = final.copy()
+    inv = mw.inverted()
+    for i, v in enumerate(hm.data.vertices):
+        v.co = inv @ Vector(final[i].tolist())
+    hm.data.update()
+    # its joints: MPFB's game-engine rig fitted to it (the soldier's rig is that rig and 9 face bones)
+    rig = HumanService.add_builtin_rig(hm, "game_engine", import_weights=True)
+    rmw = rig.matrix_world
+    J, table = {}, []
+    for b in bones:
+        own = b.name in rig.data.bones and b.name not in HEADGROUP
+        src, smw = (rig.data.bones[b.name], rmw) if own else (b, RIG.matrix_world)
+        h, t = smw @ src.head_local, smw @ src.tail_local
+        J[b.name] = h
+        table.append((OUT_NAME[BONE_INDEX[b.name]], BONE_INDEX[b.parent.name] if b.parent else -1, to_game(h), to_game(t)))
+    log("build %d (%s): scale %.3f, hips %.3f, shoulders %.3f apart, knees %.3f" % (
+        k, "woman" if female else "man", s, J["pelvis"].z, (J["upperarm_l"] - J["upperarm_r"]).length, J["calf_l"].z))
+    # the soldier's weights, vertex for vertex (the garments take theirs from these)
+    for g in list(hm.vertex_groups):
+        if g.name in BONE_INDEX:
+            hm.vertex_groups.remove(g)
+    made = {}
+    for vi, gs in enumerate(CANON_GROUPS):
+        for n, w in gs:
+            if n not in made:
+                made[n] = hm.vertex_groups.new(name=n)
+            made[n].add([vi], w, "REPLACE")
+    return hm, J, table
+
+
+def build_outfits(k, female, hm, J, table):
+    tag = "_b%d" % k
+    forearm = {BONE_INDEX["lowerarm_l"]: (J["lowerarm_l"], J["hand_l"]), BONE_INDEX["lowerarm_r"]: (J["lowerarm_r"], J["hand_r"])}
+    hips = J["pelvis"]
+
+    def files(name, parts_of):
+        for lod, rat in BUILD_LODS:
+            fname = "people_body_%s%s%s.qchar" % (name, tag, "" if lod == 0 else "_lod%d" % lod)
+            SIZES[fname[:-6]] = write_file(fname, parts_of(rat), neck_cap=True, table=table)
+
+    def skin(r, masks, seen, gloved=False):
+        return body_skin_part(r("body"), gloved, False, masks, far(r, seen), human=hm)
+
+    suit = add_clothes_on(hm, "clothes", "male_casualsuit05", "male_casualsuit05.mhclo")
+    boots = add_clothes_on(hm, "clothes", "culturalibre_male_boots", "culturalibre_male_boots.mhclo")
+    shoes = add_clothes_on(hm, "clothes", "shoes01", "shoes01.mhclo")
+    work = add_clothes_on(hm, "clothes", "male_worksuit01", "male_worksuit01.mhclo")
+    tee6 = add_clothes_on(hm, "clothes", "male_casualsuit06", "male_casualsuit06.mhclo")
+    tee6_top = tee6.copy(); tee6_top.data = tee6.data.copy(); tee6_top.name = hm.name + ".tee6top"
+    bpy.context.scene.collection.objects.link(tee6_top)
+    cut_faces(tee6_top, lambda ps, dom: max(p.z for p in ps) < hips.z - 0.03)
+    trousers = suit.copy(); trousers.data = suit.data.copy(); trousers.name = hm.name + ".trousers"
+    bpy.context.scene.collection.objects.link(trousers)
+    cut_faces(trousers, lambda ps, dom: min(p.z for p in ps) > hips.z + 0.07 or any(d in ARM_BONES for d in dom))
+    files("tee", lambda r: [Part(tee6_top, T_TEE6, R_TOP, ratio=r("suit")), Part(trousers, T_SUIT, R_CAMO, ratio=r("suit")),
+                            Part(boots, T_BOOTS, R_GEAR, ratio=r("boots")), skin(r, ("culturalibre_male_boots", "male_casualsuit06"), SEEN_TEE)])
+    files("work", lambda r: [Part(work, T_WORK, lambda dom: R_BOTTOM, ratio=r("suit")), Part(boots, T_BOOTS, R_GEAR, ratio=r("boots")),
+                             skin(r, ("male_worksuit01", "culturalibre_male_boots"), SEEN_TEE)])
+    if not female:
+        fat = suit.copy(); fat.data = suit.data.copy(); fat.name = hm.name + ".fatigues"
+        bpy.context.scene.collection.objects.link(fat)
+        cuff = rolled_sleeves(fat, forearm)
+        files("fatigues", lambda r: [Part(fat, T_SUIT, R_CAMO, ratio=r("suit")), Part(cuff, T_SUIT, R_CAMO, ratio=r("suit")),
+                                     Part(boots, T_BOOTS, R_GEAR, ratio=r("boots")), skin(r, ("culturalibre_male_boots",), SEEN_ROLLED)])
+        tee4 = add_clothes_on(hm, "clothes", "male_casualsuit04", "male_casualsuit04.mhclo")
+        files("civil", lambda r: [Part(tee4, T_TEE4, by_island, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
+                                  skin(r, ("male_casualsuit04", "shoes01"), SEEN_TEE)])
+        files("jacket", lambda r: [Part(suit, T_SUITP, by_island, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
+                                   skin(r, ("male_casualsuit05", "shoes01"), SEEN_SLEEVED)])
+        return
+    # A WOMAN: the soldier's kit on her, and her own clothes - a blouse and a skirt (the offices),
+    # a T-shirt and jeans, a T-shirt and shorts (the diner, the road)
+    vest = add_clothes_on(hm, "clothes", "mindfront_tactical_vest_male", "mindfront_tactical_vest_male.mhclo")
+    gloves = add_clothes_on(hm, "clothes", "toigo_gloves_short", "toigo_gloves_short.mhclo")
+    files("kit", lambda r: [Part(suit, T_SUIT, R_CAMO, ratio=r("suit")), Part(vest, T_VEST, R_GEAR, ratio=r("vest")),
+                            Part(boots, T_BOOTS, R_GEAR, ratio=r("boots")), Part(gloves, T_GLOVES, R_PLAIN, ratio=r("gloves")),
+                            skin(r, ("male_casualsuit05", "culturalibre_male_boots", "toigo_gloves_short"), SEEN_SLEEVED, gloved=True)])
+    blouse = add_clothes_on(hm, "clothes", "female_elegantsuit01", "female_elegantsuit01.mhclo")
+    jeans = add_clothes_on(hm, "clothes", "female_casualsuit01", "female_casualsuit01.mhclo")
+    shorts = add_clothes_on(hm, "clothes", "female_casualsuit02", "female_casualsuit02.mhclo")
+    dress_shoes = add_clothes_on(hm, "clothes", "shoes03", "shoes03.mhclo")
+    t_blouse = put_tile("fblouse", base_color_image(blouse), "grey")          # (the stripes stay, in her colours)
+    t_jeans = put_tile("fjeans", base_color_image(jeans), "detail")           # (the print goes)
+    t_shorts = put_tile("fshorts", base_color_image(shorts), "detail")
+    t_fshoes = put_tile("fshoes", base_color_image(dress_shoes), "grey")
+    files("blouse", lambda r: [Part(blouse, t_blouse, by_island, ratio=r("suit")), Part(dress_shoes, t_fshoes, R_SHOE, ratio=r("boots")),
+                               skin(r, ("female_elegantsuit01", "shoes03"), SEEN_SKIRT)])
+    files("jeans", lambda r: [Part(jeans, t_jeans, by_island, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
+                              skin(r, ("female_casualsuit01", "shoes01"), SEEN_TEE)])
+    files("shorts", lambda r: [Part(shorts, t_shorts, by_island, ratio=r("suit")), Part(shoes, T_SHOES, R_SHOE, ratio=r("boots")),
+                               skin(r, ("female_casualsuit02", "shoes01"), SEEN_SHORTS)])
+
+
+if ONLY != "atlas":
+    for k, female, mac in BUILDS:
+        hm, J, table = make_build(k, female, mac)
+        build_outfits(k, female, hm, J, table)
+        for o in set([hm] + list(hm.children) + ([hm.parent] if hm.parent else []) + (list(hm.parent.children) if hm.parent else [])):
+            o.hide_set(True)
+
 
 # =====================================================================================
 # 4. Where hair and beard grow: a mask in the skin's own texture space (people_head_*)
@@ -829,14 +1068,6 @@ build_mask()
 # =====================================================================================
 # 5. Faces (people_head_<n>): other people's heads on the soldier
 # =====================================================================================
-TARGETS = os.path.join(os.path.dirname(TargetService.target_full_path("head-square") or ""), "..")
-CANON = np.array([tuple(BASE.matrix_world @ v.co) for v in BASE.data.vertices], np.float32)
-_gn = {g.index: g.name for g in BASE.vertex_groups}
-CANON_GROUPS = [[(_gn[g.group], g.weight) for g in v.groups if _gn[g.group] in BONE_INDEX and g.weight > 1e-4] for v in BASE.data.vertices]
-HEADW = np.array([sum(w for n, w in gs if n in FACE_BONE_NAMES) for gs in CANON_GROUPS], np.float32)
-NECKW = np.array([sum(w for n, w in gs if n == "neck_01") for gs in CANON_GROUPS], np.float32)
-NECK_RING = NECKW > 0.6
-log("faces: %d vertices follow the head, %d the neck" % (int((HEADW > 0.5).sum()), int(NECK_RING.sum())))
 
 # (age 0.5 = 25 years, 1.0 = 90; race weights; targets: file under MPFB's targets -> weight)
 FACES = [
@@ -865,19 +1096,35 @@ FACES = [
     # MakeHuman women (gender 0) and put on the same neck. Their bodies are the outfits' own,
     # reshaped where they are drawn (cube_skin.vert: narrower shoulders and waist, wider hips, a
     # bust) and drawn smaller (player_body.cpp people_look) - one skeleton, one set of clips.
+    # (2026-11-30, "beautiful women in the offices and restaurants": the women's faces finer - BEAUTY,
+    #  below: larger eyes, fuller lips, a narrower nose and chin, higher cheekbones - and two more,
+    #  with long hair and a braid. Their neck is the women's builds' (section 3b).)
     # 8: a young woman, fair, a bob
-    dict(gender=0.0, age=0.46, muscle=0.45, weight=0.45, race=(0.0, 1.0, 0.0), brow="eyebrow009", hair="bob01",
-         targets={"head/head-oval": 0.4}),
+    dict(gender=0.0, age=0.46, muscle=0.45, weight=0.42, race=(0.0, 1.0, 0.0), brow="eyebrow009", hair="bob01",
+         targets={"head/head-oval": 0.5, "BEAUTY": 1.0}),
     # 9: a woman of African origin, in her thirties, hair tied back
-    dict(gender=0.0, age=0.56, muscle=0.5, weight=0.5, race=(0.0, 0.05, 0.95), brow="eyebrow006", hair="ponytail01",
-         targets={"head/head-round": 0.3}),
+    dict(gender=0.0, age=0.54, muscle=0.5, weight=0.45, race=(0.0, 0.05, 0.95), brow="eyebrow006", hair="ponytail01",
+         targets={"head/head-oval": 0.3, "BEAUTY": 0.8}),
     # 10: a woman of East Asian origin, young, a longer bob
-    dict(gender=0.0, age=0.44, muscle=0.42, weight=0.42, race=(1.0, 0.0, 0.0), brow="eyebrow009", hair="bob02",
-         targets={"head/head-oval": 0.5}),
+    dict(gender=0.0, age=0.44, muscle=0.42, weight=0.40, race=(1.0, 0.0, 0.0), brow="eyebrow009", hair="bob02",
+         targets={"head/head-oval": 0.5, "BEAUTY": 0.9}),
+    # 11: a young woman, fair, long hair
+    dict(gender=0.0, age=0.45, muscle=0.45, weight=0.40, race=(0.0, 0.95, 0.05), brow="eyebrow009", hair="long01",
+         targets={"head/head-invertedtriangular": 0.35, "head/head-oval": 0.3, "BEAUTY": 1.0}),
+    # 12: a woman of mixed origin, late twenties, a braid
+    dict(gender=0.0, age=0.50, muscle=0.48, weight=0.42, race=(0.15, 0.5, 0.35), brow="eyebrow006", hair="braid01",
+         targets={"head/head-oval": 0.45, "BEAUTY": 0.9}),
 ]
+# (both sides of each; weight x the face's BEAUTY)
+BEAUTY = {"eyes/%s-eye-scale-incr": 0.35, "eyes/%s-eye-corner2-up": 0.25, "mouth/mouth-upperlip-volume-incr": 0.35,
+          "mouth/mouth-lowerlip-volume-incr": 0.40, "mouth/mouth-cupidsbow-incr": 0.30, "nose/nose-scale-horiz-decr": 0.30,
+          "nose/nose-point-width-decr": 0.35, "nose/nose-scale-vert-decr": 0.15, "chin/chin-width-decr": 0.30,
+          "chin/chin-prominent-decr": 0.15, "cheek/%s-cheek-bones-incr": 0.35, "cheek/%s-cheek-volume-decr": 0.20,
+          "head/head-fat-decr": 0.25}
 BROW_TILES = {
 "eyebrow001": "brow_a", "eyebrow006": "brow_b", "eyebrow009": "brow_c"}
-HAIR_TILES = {"short02": "hair_a", "short04": "hair_b", "bob01": "hair_c", "ponytail01": "hair_d", "bob02": "hair_e"}
+HAIR_TILES = {"short02": "hair_a", "short04": "hair_b", "bob01": "hair_c", "ponytail01": "hair_d", "bob02": "hair_e",
+              "long01": "hair_f", "braid01": "hair_g"}
 
 
 def smoothstep(a, b, x):
@@ -891,7 +1138,16 @@ def make_face(i, spec):
     macro["race"] = {"asian": spec["race"][0], "caucasian": spec["race"][1], "african": spec["race"][2]}
     hm = HumanService.create_human(mask_helpers=True, detailed_helpers=True, extra_vertex_groups=True, feet_on_ground=True,
                                    scale=0.1, macro_detail_dict=macro)
+    targets = {}
     for t, w in spec["targets"].items():
+        if t == "BEAUTY":
+            for bt, bw in BEAUTY.items():
+                for side in (("l", "r") if "%s" in bt else ("",)):
+                    n = bt % side if side else bt
+                    targets[n] = targets.get(n, 0.0) + bw * w
+        else:
+            targets[t] = targets.get(t, 0.0) + w
+    for t, w in targets.items():
         p = os.path.join(TARGETS, t + ".target.gz")
         if os.path.exists(p):
             TargetService.load_target(hm, p, weight=w)
@@ -901,10 +1157,12 @@ def make_face(i, spec):
     if len(hm.data.vertices) != len(CANON):
         raise RuntimeError("face %d: %d vertices, the soldier has %d" % (i, len(hm.data.vertices), len(CANON)))
     var = np.array([tuple(hm.matrix_world @ v.co) for v in hm.data.vertices], np.float32)
-    off = CANON[NECK_RING].mean(axis=0) - var[NECK_RING].mean(axis=0)
+    # (a woman's head goes on the women's neck: the builds' - section 3b)
+    neck = CANON_F if spec.get("gender", 1.0) < 0.5 and CANON_F is not None else CANON
+    off = neck[NECK_RING].mean(axis=0) - var[NECK_RING].mean(axis=0)
     mask = smoothstep(0.30, 0.85, HEADW)
     final = var + off
-    final = final * mask[:, None] + CANON * (1.0 - mask[:, None])
+    final = final * mask[:, None] + neck * (1.0 - mask[:, None])
     # eyes, brows and hair fitted to the face as it was made, then moved as the head was
     eyes = HumanService.add_mhclo_asset(asset("eyes", "low-poly", "low-poly.mhclo"), hm, asset_type="Eyes", subdiv_levels=0, material_type="GAMEENGINE")
     brow = HumanService.add_mhclo_asset(asset("eyebrows", spec["brow"], spec["brow"] + ".mhclo"), hm, asset_type="Eyebrows", subdiv_levels=0, material_type="GAMEENGINE")
@@ -973,19 +1231,19 @@ if ONLY != "atlas":
 # =====================================================================================
 # The atlas: colour as JPEG, coverage (hair, brows, iris) as PNG
 # =====================================================================================
-img = bpy.data.images.new("people_atlas", ATLAS, ATLAS, alpha=True)
+img = bpy.data.images.new("people_atlas", ATLAS, ATLAS_H, alpha=True)
 img.colorspace_settings.name = "Non-Color"
-rgba = np.concatenate([atlas, np.ones((ATLAS, ATLAS, 1), np.float32)], axis=2)
+rgba = np.concatenate([atlas, np.ones((ATLAS_H, ATLAS, 1), np.float32)], axis=2)
 img.pixels.foreach_set(rgba.ravel())
 img.file_format = "JPEG"
 img.filepath_raw = os.path.join(OUT, "soldier_atlas.jpg")
 bpy.context.scene.render.image_settings.quality = 92
 img.save()
 log("wrote soldier_atlas.jpg", os.path.getsize(img.filepath_raw))
-aimg = bpy.data.images.new("people_alpha", ATLAS, ATLAS, alpha=False)
+aimg = bpy.data.images.new("people_alpha", ATLAS, ATLAS_H, alpha=False)
 aimg.colorspace_settings.name = "Non-Color"
 a3 = np.repeat(alpha[..., None], 3, axis=2)
-aimg.pixels.foreach_set(np.concatenate([a3, np.ones((ATLAS, ATLAS, 1), np.float32)], axis=2).ravel())
+aimg.pixels.foreach_set(np.concatenate([a3, np.ones((ATLAS_H, ATLAS, 1), np.float32)], axis=2).ravel())
 aimg.file_format = "PNG"
 aimg.filepath_raw = os.path.join(OUT, "soldier_atlas_alpha.png")
 bpy.context.scene.render.image_settings.color_mode = "BW"

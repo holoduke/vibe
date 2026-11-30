@@ -1323,7 +1323,7 @@ private:
     // pose taken over in turn (pose_finish: the palette and the scratch pose are the engine's).
     struct PoseJob { anim::CharacterAnimator* animator; anim::CharacterAnimationInput* in; };
     void pose_update_all(PoseJob* jobs, int count);
-    void pose_finish(anim::CharacterAnimator& a, const anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep = nullptr);
+    void pose_finish(anim::CharacterAnimator& a, const anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep = nullptr, int build = 0);
     float anim_ground_height(float x, float z, float feet_y) const;   // what a foot at (x, z) stands on
     void apply_anim_tuning(anim::AnimTuning& t) const; // VIBE_ANIM_TUNE
     void anim_debug_overlay();                         // VIBE_ANIM_DEBUG=1 / the menu: chosen clip, costs, contacts, IK targets
@@ -1353,6 +1353,7 @@ private:
     std::vector<BodyBone> body_bones_;
     std::vector<glm::mat3> body_R_;
     std::vector<glm::vec3> body_P_;
+    std::vector<glm::vec3> body_Pb_;                 // (scratch: a build's joints in that pose - body_push_pose)
     // A skinned mesh: two static vertex streams (the rest pose; bone indices and weights packed
     // as floats in a Vertex) and its indices. The soldier's body has no head (the player looks
     // out of it); the head, with helmet and eyes, is a mesh of its own, drawn on other players
@@ -1361,7 +1362,7 @@ private:
     struct SkinMesh { Mesh rest{}, skin{}; uint32_t index_count = 0, vertex_count = 0; };
     static constexpr int kBodyLods = 3;
     SkinMesh      body_lod_[kBodyLods], head_lod_[kBodyLods];
-    bool load_skin_mesh(const char* file, SkinMesh& out, bool with_bones, bool rt_part = false);
+    bool load_skin_mesh(const char* file, SkinMesh& out, bool with_bones, bool rt_part = false, std::vector<glm::vec3>* joints = nullptr);   // joints: the file's own (a build's), at the soldier's scale
     // The other people (player_body.cpp "PEOPLE", state/people.h): outfits, faces, hair, headgear and
     // what they carry; chosen per person from its number (people_look).
     struct PeopleState;
@@ -1416,7 +1417,8 @@ private:
     int           body_palette_ = -1;                 // the local body: its first row this frame
     int           body_palette_prev_ = -1;            //   ... and last frame (-1: none)
     std::vector<glm::vec4> body_rows_;
-    int  body_push_pose(std::vector<glm::vec4>* keep = nullptr);     // body_R_ / body_P_ -> palette; first row, or -1 when full
+    int  body_push_pose(std::vector<glm::vec4>* keep = nullptr, int build = 0);     // body_R_ / body_P_ -> palette (on a build's joints: people.h); first row, or -1 when full
+    int  people_body_build(uint32_t person, uint8_t dress) const;    // which build somebody is drawn and posed on (0 when its meshes are missing)
     int  body_push_rows(const std::vector<glm::vec4>& rows);
     VkPipeline pipeline_skin_ = VK_NULL_HANDLE, pipeline_skin_gbuf_ = VK_NULL_HANDLE;
     VkShaderModule skin_vert_module_ = VK_NULL_HANDLE;
@@ -1460,6 +1462,7 @@ private:
         float         face_pack = 0.0f;                // ... the mouth's part of it for the shader (player_body.cpp -> cube_skin.vert)
         uint32_t      person = 0;                      // who this is (0: a player's soldier) and how dressed (npc::Dress): the face, outfit, colours - player_body.cpp people_look
         uint8_t       dress = 0;
+        uint8_t       build = 0;                       // ... and on which body (people_body_build): the pose is put on its joints
         bool          die = false;                     // killed: the body buckles where it stands, then is a ragdoll (ragdoll.cpp)
         float         dying_t = -1.0f;                 // seconds since the kill while the body still stands (-1: alive)
         net::PlayerState dying_st{};                   // where and how they were then (they themselves respawn elsewhere at once)

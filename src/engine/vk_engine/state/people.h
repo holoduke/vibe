@@ -2,8 +2,11 @@
 // The people the NPC engine shows (player_body.cpp "PEOPLE"): their meshes and what decides how
 // each looks. Private to player_body.cpp and npc_world.cpp - vk_engine.h only holds a pointer.
 //
-// Everything is on the soldier's skeleton and in the soldier's texture atlas
-// (tools/character/make_people.py): one bone palette, one set of animations, one texture.
+// Everything is in the soldier's texture atlas and animated on the soldier's skeleton
+// (tools/character/make_people.py): one bone palette, one set of animations, one texture. A
+// BUILD (2026-11-30) is another body - a slim or a heavy man, three builds of woman - with its
+// joints where that body has them; the soldier's pose is put on them as the palette is written
+// (player_body.cpp body_push_pose).
 
 #include "engine/vk_engine.h"
 
@@ -14,12 +17,13 @@ namespace vibe {
 
 // How one person looks: which meshes, and the six rows of the look block (shaders/people.glsl).
 struct PersonLook {
-    int   outfit = 0;          // kPeopleOutfits: 0 the soldier's kit (the player's own body mesh)
+    int   outfit = 0;          // kPeopleOutfits: 0 the soldier's kit (on build 0 the player's own body mesh)
+    int   build = 0;           // kPeopleBuilds: 0 the soldier's body
     int   head = 0;            // kPeopleHeads
     bool  hair = false;        // the head's hair cards (only heads that have them)
     int   gear = 0;            // 0 nothing on the head, 1 the helmet, 2 a cap
     float height = 1.0f, width = 1.0f;   // the body drawn this much taller / broader
-    bool  female = false;      // a woman: her head (kPeopleFirstWoman ..), and the body reshaped in cube_skin.vert (row 2's a = -1)
+    bool  female = false;      // a woman: her head (kPeopleFirstWoman ..), her build (kBuildWoman ..), her skin (row 0's a = 2)
     glm::vec4 row[6]{};
 };
 
@@ -29,13 +33,19 @@ PersonLook people_soldier_look();
 // byte) and how they are dressed (npc::Dress).
 PersonLook people_look(uint32_t person, uint8_t dress);
 
-constexpr int kPeopleOutfits = 6;        // soldier, fatigues, tee, civil, work, jacket
-constexpr int kPeopleHeads = 11;        // (8 .. 10: the women's - make_people.py FACES)
+// outfits: the soldier's kit, fatigues, tee, civil, work, jacket; the women's blouse (and skirt), jeans, shorts
+constexpr int kPeopleOutfits = 9;
+enum : int { kOutfitKit = 0, kOutfitFatigues, kOutfitTee, kOutfitCivil, kOutfitWork, kOutfitJacket, kOutfitBlouse, kOutfitJeans, kOutfitShorts };
+// builds (make_people.py BUILDS): 0 the soldier, 1 slim, 2 heavy; 3 a woman, 4 slender, 5 curvy
+constexpr int kPeopleBuilds = 6;
+constexpr int kBuildWoman = 3;
+constexpr int kPeopleHeads = 13;        // (8 .. 12: the women's - make_people.py FACES)
 constexpr int kPeopleFirstWoman = 8;
 constexpr uint32_t kLookRow = 62 * 3;    // the look block's first row in a character's palette region
 
 struct VulkanEngine::PeopleState {
-    SkinMesh bodies[kPeopleOutfits][kBodyLods];      // [0] unused: the soldier is body_lod_
+    SkinMesh bodies[kPeopleBuilds][kPeopleOutfits][kBodyLods];      // [0][0] unused: the soldier is body_lod_; a build has only some outfits
+    std::vector<glm::vec3> build_joints[kPeopleBuilds];             // each build's joints in the rest pose (its files' bone table; [0] empty: the soldier's)
     SkinMesh heads[kPeopleHeads][kBodyLods];
     SkinMesh hair[kPeopleHeads][kBodyLods];
     SkinMesh helmet[kBodyLods];

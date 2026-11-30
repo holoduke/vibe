@@ -18,7 +18,7 @@ particular:
 - Car engine sounds (assets/sounds/engines): rendered with engine-sim by Ange Yaghi, MIT.
 - Sea wave function: after "Seascape" by Alexander Alekseev (TDM),
   CC BY-NC-SA 3.0 (non-commercial, share-alike).
-- Character assets: MakeHuman / MPFB community assets (CC0, CC BY).
+- Character assets: MakeHuman / MPFB community assets (CC0, CC BY); the women's clothes and skin from the MakeHuman system assets (CC0).
 - Textures, sky and models under assets/: the licences of their sources.
 - NVIDIA DLSS / Streamline and AMD FidelityFX binaries shipped with releases:
   the licences of NVIDIA and AMD.

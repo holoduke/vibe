@@ -587,15 +587,18 @@ void VulkanEngine::npc_tick(float dt) {
     // VIBE_NPC_CAM=<who>[,<metres>[,<degrees>[,<height>]]]: the eye is put beside somebody and
     // stays with them (tests and captures; use it with VIBE_TEST_HOLD). <who>: bar, table (eat,
     // talk), counter, look, walk or walk<0..7> (the way of walking), run, driver (a car that
-    // drives), car<k> (a driving car of kind k, npc/car_kinds.h), desk, point, group, watch, tech (the pavilion's and the pad's people), id<n>. The
+    // drives), car<k> (a driving car of kind k, npc/car_kinds.h), desk, point, group, watch, tech (the pavilion's and the pad's people), id<n>
+    // (w-<who>: a woman who fits - the builds' captures, player_body.cpp people_look.) The
     // nearest to where the game started that fits. <degrees>: 0 looks them
     // in the face, 90 from their right side, 180 from behind; <height> above their feet.
     if (static const char* nc = std::getenv("VIBE_NPC_CAM"); nc) {
         char who[32] = { 0 }; float dist = 3.0f, ang = 35.0f, up = 1.45f;
         std::sscanf(nc, "%31[^,],%f,%f,%f", who, &dist, &ang, &up);
-        const std::string w(who);
+        const bool woman = std::strncmp(who, "w-", 2) == 0;
+        const std::string w(woman ? who + 2 : who);
         static int held = -1;
         auto fits = [&](const npc::View& v) {
+            if (woman && (v.kind != npc::Kind::Person || !people_look(((uint32_t(v.id)) << 8 | uint32_t(v.look)) + 1u, uint8_t(npc::dress_of(v.look))).female)) return false;
             if (v.kind == npc::Kind::Car) return v.pose == npc::Pose::Drive && std::abs(v.speed) > 3.0f && (w == "driver" || (w.rfind("car", 0) == 0 && w.size() > 3 && npc::car_kind(v.look) == std::atoi(w.c_str() + 3)) || (w == "police" && (v.style & npc::kCarPolice)) || (w == "passing" && (v.style & npc::kCarOvertaking)));
             if (v.hidden) return false;
             if (w.rfind("id", 0) == 0) return int(v.id) == std::atoi(w.c_str() + 2);
@@ -741,6 +744,7 @@ void VulkanEngine::npc_pose(float dt) {
         // NPC engine says (npc::Dress); a police car's driver is a soldier of the base.
         a.person = ((uint32_t(v.id) + (v.kind == npc::Kind::Car ? 1000u : 0u)) << 8 | uint32_t(v.look)) + 1u;
         a.dress = v.kind == npc::Kind::Person ? uint8_t(npc::dress_of(v.look)) : uint8_t((v.style & npc::kCarPolice) ? npc::Dress::Garrison : npc::Dress::Civilian);
+        a.build = uint8_t(people_body_build(a.person, a.dress));       // (the body its pose is put on - and drawn with)
         a.palette_prev = a.fresh_pose ? -1 : a.palette;
         a.palette = -1;
         if (!a.animator) { a.animator = std::make_unique<anim::CharacterAnimator>(anim_set_); apply_anim_tuning(a.animator->tuning); a.fresh_pose = true; }
@@ -1346,7 +1350,7 @@ void VulkanEngine::npc_pose(float dt) {
         MpAvatar& a = *r.a;
         if (r.skip) a.palette = body_push_rows(a.pose_rows);
         else {
-            pose_finish(*a.animator, r.in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows);
+            pose_finish(*a.animator, r.in, a.lod >= 3 ? nullptr : &a.palette, &a.pose_rows, a.build);
             {   // (where the chest is: what is carried is held from it next frame)
                 carry::Shown& sh = g_carry_shown[size_t(&a - npc_bodies_.data())];
                 const int sp2 = anim_set_.runtime->rig()[anim::Role::Spine2];
