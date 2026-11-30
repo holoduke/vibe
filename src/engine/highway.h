@@ -82,6 +82,18 @@ float ground(float h, float x, float z);
 float cross_fall(float ad);
 // The south highway (highway.cpp build_south_highway: from the course past the tower): false when there is none.
 bool south_highway(float& length, float& lowest, float& highest, float& steepest, int& line);
+// The interchange where the south highway meets the course (highway.cpp build_interchange): its four ramps'
+// lengths, false when there is none.
+bool interchange(float len[4]);
+// FLYOVERS (a ramp carried over another road). The searches above do not see them - the road beneath is
+// the road there. What drives on one asks by name:
+//   on_line   the line the thing at (x, y, z) is on: a flyover's when it is on its deck (within its width and
+//             at its height), else the road in the ground within its asphalt, else -1;
+//   deck_of   the deck of `line`'s flyover at (x, z): its surface height;
+//   road_under  a road in the ground other than `line` within `reach` (its own measure) of (x, z): no pier there.
+int  on_line(float x, float z, float y);
+bool deck_of(int line, float x, float z, float& h);
+bool road_under(int line, float x, float z, float reach);
 // The length of the first line (the course), metres.
 float course_length();
 // Bridges: the stretches of the course over ground that is under water. No shelf is made

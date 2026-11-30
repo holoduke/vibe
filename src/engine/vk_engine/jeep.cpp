@@ -64,6 +64,7 @@ namespace vibe {
 namespace {
 // The tyres of the cars that are heard (car_audio_tick): each one's source, by the car; the clip (0 not asked for, 1 there, -1 none).
 std::unordered_map<const void*, uint32_t> g_roll;
+int g_patch_line = -2;      // the road the driven car was on when its ground patch was made (jeep_feed_world)
 int g_roll_clip = 0;
 // (the cars' mesh files parsed once while the car list is made - init_jeep: several cars share a
 //  model in other paint; each still gets meshes of its own, its damage dents them - then dropped)
@@ -971,12 +972,16 @@ void VulkanEngine::jeep_feed_world() {
         physics_->vehicle_set_ground(std::move(P.h), kPatchN, P.org, kPatchCell);
         J.patch_centre = P.centre; J.patch_valid = true;
     }
-    if (!J.patch_busy && (!J.patch_valid || glm::distance(p2, J.patch_centre) > 48.0f)) {
+    // (made again too when the car has come onto another road: a ramp that becomes a flyover further on)
+    if (!J.patch_busy && (!J.patch_valid || glm::distance(p2, J.patch_centre) > 48.0f || highway::on_line(pos.x, pos.z, pos.y) != g_patch_line)) {
         const glm::vec2 c = glm::round(p2 / 16.0f) * 16.0f;
         const float wl = rt_.water_level;
         const std::vector<DrivePad> pads = drive_pads_;
         J.patch_busy = true;
-        J.patch_job = std::async(std::launch::async, [c, wl, pads]() {
+        // (a flyover's deck is ground only for the car that is ON that ramp: under it the road beneath is - highway.h on_line)
+        const int my_line = highway::on_line(pos.x, pos.z, pos.y);
+        g_patch_line = my_line;
+        J.patch_job = std::async(std::launch::async, [c, wl, pads, my_line]() {
             JeepState::Patch P;
             P.centre = c;
             P.org = c - glm::vec2(0.5f * float(kPatchN - 1) * kPatchCell);
@@ -998,6 +1003,7 @@ void VulkanEngine::jeep_feed_world() {
                             gh = std::max(gh, glm::mix(ph, gh, d / 1.5f));
                         }
                     if (float dh = 0.0f; gh < 1e29f && highway::deck(x, z, dh)) gh = std::max(gh, dh);       // (a bridge's deck)
+                    if (float dh = 0.0f; gh < 1e29f && my_line >= 0 && highway::deck_of(my_line, x, z, dh)) gh = std::max(gh, dh);       // (the flyover it is on)
                     P.h[size_t(j) * kPatchN + i] = gh;
 
                 }

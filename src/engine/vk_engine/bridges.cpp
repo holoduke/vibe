@@ -136,6 +136,7 @@ void VulkanEngine::place_bridges() {
             const float gn = world_ground_height(P.p.x, P.p.z, rt_.water_level, 9);
             const float top = P.p.y - kDeep, bot = std::min(gn, rt_.water_level) - 3.0f;
             if (top - bot < 0.3f) continue;
+            if (highway::road_under(line, P.p.x, P.p.z, 9.5f)) continue;      // (a flyover: no pier in the road it crosses)
             // (standing in the river: its current foams behind it - water_fx.cpp river_piers)
             if (gn < rt_.water_level + water_level_off(P.p.x, P.p.z) - 0.2f && world_river_distance(P.p.x, P.p.z) < 12.0f) {
                 river_pier_add(glm::vec2(P.p.x, P.p.z), lane ? 0.45f : 0.6f);
