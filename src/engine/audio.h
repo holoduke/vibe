@@ -42,6 +42,9 @@ enum class ClipID : uint8_t {
     CarCrash1, CarCrash2, CarCrash3,   // a car striking something hard (assets/sounds/car_crash_*.wav, synthesised: engine/crash_synth.h)
     CarKnock1, CarKnock2,              // ... a bump (car_knock_*.wav)
     CarScrape,                         // ... dragged along something, 0.6 s under a Hann window, overlapped (car_scrape.wav)
+    StepHard1, StepHard2, StepHard3,       // the player's footsteps on asphalt, paving, a floor (assets/sounds/step_*.wav, synthesised: engine/step_synth.h)
+    StepSoft1, StepSoft2, StepSoft3,       // ... on grass and earth
+    StepCrunch1, StepCrunch2, StepCrunch3, // ... on sand, snow, scree
     Count
 };
 

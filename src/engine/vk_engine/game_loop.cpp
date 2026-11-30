@@ -17,6 +17,7 @@
 #include "game/tri_collision.h"
 #include "engine/audio.h"
 #include "engine/world_sound.h"
+#include "engine/step_synth.h"
 #include "engine/frustum.h"
 #include "engine/gltf_loader.h"
 #include "engine/cpu_prof.h"
@@ -670,6 +671,59 @@ void VulkanEngine::loop_simulate(InputFrame& in, float frame_dt) {
                 // ground" test flickers while walking over bumps - that is why it was removed.
                 if (!was_on_ground && player_.on_ground && pre_vel.y < -5.0f && !player_swimming_)
                     audio_->play_local(ClipID::Land, glm::clamp(-pre_vel.y / 15.0f, 0.3f, 1.0f), 0.06f, 0.08f);
+            }
+            // FOOTSTEPS (2026-11-30): the player walked without a sound. A step every stride walked on
+            // the ground (three a second at most, however fast the player goes; 0.62 m apart at a careful walk), by what is underfoot: hard on the
+            // road and on anything built (a paved place, a floor, a bridge: the feet are above the
+            // natural ground), a crunch on the sand by the water, on snow and on steep scree, else the
+            // soft step of grass. Louder the faster; crouched, half. Not in the air, in the water, in a
+            // seat or flying. The clips are made in code (engine/step_synth.h) the first time.
+            // VIBE_NO_STEPS=1: none. VIBE_LOG_STEPS=1: each step.
+            if (audio_ && audio_->ok() && state_ == State::Playing) {
+                static const bool no_steps = std::getenv("VIBE_NO_STEPS") != nullptr;
+                static float walked = 0.0f;
+                static int   made = 0, last = -1;
+                const float sp = glm::length(glm::vec2(player_.velocity.x, player_.velocity.z));
+                const bool walking = !no_steps && player_.on_ground && !player_swimming_ && !fly_mode_ && !body_seated_ && sp > 0.8f && sp < 14.0f;
+                if (!walking) walked = std::min(walked, 0.3f);       // (the first step after standing comes soon)
+                else {
+                    walked += sp * kFixedDt;
+                    const float stride = glm::clamp(sp / 3.2f, 0.62f, 4.0f);       // (the player runs at 8 m/s: by the stride of a body that was six steps a second)
+                    if (walked >= stride) {
+                        walked = 0.0f;
+                        if (made == 0) {
+                            made = 1;
+                            static const char* kName[3] = { "hard", "soft", "crunch" };
+                            for (int k = 0; k < 9; ++k) {
+                                char path[64]; std::snprintf(path, sizeof(path), "assets/sounds/step_%s_%d.wav", kName[k / 3], k % 3 + 1);
+                                std::error_code ec;
+                                bool there = std::filesystem::exists(path, ec);
+                                if (!there) {
+                                    there = glass_synth::write_wav(path, k < 3 ? step_synth::hard(k) : k < 6 ? step_synth::soft(k - 3) : step_synth::crunch(k - 6));
+                                    log::infof("[steps] sound %s: %s (engine/step_synth.h)", path, there ? "made now" : "could not be written");
+                                }
+                                if (there) audio_->load_clip(ClipID(int(ClipID::StepHard1) + k), path); else made = -1;
+                            }
+                        }
+                        if (made > 0) {
+                            const float x = player_.position.x, z = player_.position.z, feet = player_.position.y - game::Player::kHalfExtents.y;
+                            const float nat = world_ground_height(x, z, rt_.water_level, 9);
+                            int ground = 0;
+                            if (!(highway::distance(x, z) < 5.7f || feet > nat + 0.25f)) {
+                                const float hx = world_ground_height(x + 1.0f, z, rt_.water_level, 9) - nat, hz = world_ground_height(x, z + 1.0f, rt_.water_level, 9) - nat;
+                                const float ny = 1.0f / std::sqrt(1.0f + hx * hx + hz * hz);
+                                ground = (nat < rt_.water_level + 1.8f || season_w_[3] > 0.5f || ny < 0.80f) ? 2 : 1;
+                            }
+                            int v = int(frame_number_ + uint64_t(walked * 1000.0f)) % 3;
+                            if (ground * 3 + v == last) v = (v + 1) % 3;
+                            last = ground * 3 + v;
+                            const float vol = glm::clamp(0.14f + 0.02f * sp, 0.16f, 0.40f) * (1.0f - 0.5f * player_.crouch_factor);
+                            audio_->play_local(ClipID(int(ClipID::StepHard1) + last), vol, 0.07f, 0.12f);
+                            if (static const bool lg = std::getenv("VIBE_LOG_STEPS") != nullptr; lg)
+                                log::infof("[steps] %s %d at %.1f m/s, volume %.2f", ground == 0 ? "hard" : ground == 1 ? "soft" : "crunch", v + 1, double(sp), double(vol));
+                        }
+                    }
+                }
             }
             { CPU_SCOPE("+pushes"); apply_player_pushes(pre_vel); }
             if (physics_) { CPU_SCOPE("+physics"); physics_->step(kFixedDt); }

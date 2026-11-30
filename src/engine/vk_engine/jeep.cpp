@@ -2905,7 +2905,7 @@ void VulkanEngine::car_tyre_audio(float dt) {
             X.road->roll.store(roll); X.road->rough.store(rough); X.road->wind.store(wind);
             const bool cabin = ride && jeep_->cam_mode == 3;
             const glm::vec3 pos = ride ? glm::vec3(jeep_->st.body[3]) : player_.eye_position();
-            const float level = ride ? (cabin ? 0.55f : 0.42f) : 0.0f;
+            const float level = ride ? (cabin ? 0.30f : 0.22f) : 0.0f;       // (measured at 117 km/h: out rms about 0.09 - with 0.42 it was over the engine)
             const AudioEngine::Heard h = world_sound_->stream_update(X.road_snd, pos, ride ? jeep_->st.velocity : glm::vec3(0.0f), level, cabin ? 1500.0f : 9000.0f);
             if (!ride && h.gain < sound_space::kFloor) { world_sound_->stream_stop(X.road_snd); X.road_snd = 0; }
             if (static const bool lg = std::getenv("VIBE_LOG_CAR_SOUND") != nullptr; lg && (X.road_log -= dt) <= 0.0f) {
