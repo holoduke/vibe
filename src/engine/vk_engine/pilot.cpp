@@ -333,8 +333,11 @@ void VulkanEngine::pilot_audio_tick(float dt) {
         const bool own = f.id == pilot_id_;
         // (the engines are behind the pilot: heard from the tail)
         const glm::vec3 at = f.pos - glm::normalize(f.fwd) * 4.0f;
-        float level = 1.0f, ridden_hz = 0.0f;
-        if (own) { ridden_hz = pilot_cam_ == 0 ? 2600.0f : 9000.0f; level = pilot_cam_ == 0 ? 0.30f : 0.42f; }
+        // (the synthesiser's own output is low - about 0.05 rms at full power: a jet beside it is
+        // four times that, the flown one's 1.5 in the cockpit and 2.2 from the outside cameras;
+        // set by numbers against the cars' engines, not by ear)
+        float level = 4.0f, ridden_hz = 0.0f;
+        if (own) { ridden_hz = pilot_cam_ == 0 ? 2600.0f : 9000.0f; level = pilot_cam_ == 0 ? 1.5f : 2.2f; }
         const AudioEngine::Heard h = world_sound_->stream_update(v.snd, at, f.fm.vel, level, ridden_hz);
         if (p_log() && frame_number_ % 120 == 0)
             log::infof("[pilot] aircraft %d engine: asked %.2f, turns at %.2f, afterburner %.2f, heard %.4f at %.0f m%s", f.plane,

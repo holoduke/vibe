@@ -1395,6 +1395,8 @@ Free data that covers part of the wish: the CMU database (already used for the r
 - Built only where the simulator checkout is found (`VIBE_ENGINE_SIM_DIR`, default `../engine-sim`, its `vibe/build.bat` run; Release only): CMake target `vibe_live_engine`, define `VIBE_LIVE_ENGINE`. The checkout carries one local patch (`es_script::Compiler::initialize(extra search path, log path)`). The engine scripts the game reads at run time are in `assets/engine_sim/` (`<car kind>.mr`, `engines/`, the script library `es/`).
 - Measured (jeep, flat four simulated at 20 kHz): 41-49 % of one core while it sounds, nothing when it does not. `VIBE_NO_LIVE_ENGINE=1` switches it off.
 
+- `engine/jet_synth.h` - **a jet engine synthesised as it sounds** (the published procedural model: five turbine sines x engine speed + a filtered-noise burn; added: 1.6 s spool, loudness by speed, an afterburner rumble). Runs in the audio callback (`WorldSound::stream_start`). `pilot.cpp pilot_audio_tick`: every flyable aircraft somebody sits in has one (the player's own ridden, duller in the cockpit view); flyable aircraft no longer get a recorded fly-by (`spacejets.cpp`). The AI jets keep their recorded passes. `VIBE_LOG_PILOT=1`.
+
 ### Sound in space (2026-11-25; car sound, fifth pass)
 
 "Still the fading of car sounds is not so nice. Make a really nice sound engine, with echo, doppler, fading, dampening." The four passes above each changed a curve inside `car_audio_tick`; this one takes the question out of it. Every moving source goes through ONE spatialiser, and `car_audio_tick` only says where each car is, how fast it goes and how loud its engine is beside it. (`engine/car_sound_curve.h` and `VIBE_CAR_SOUND_OLD` / `VIBE_LOG_CAR_SOUND_CURVE` are gone.)
