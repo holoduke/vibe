@@ -66,11 +66,14 @@ float rm_height_blend(float ha, float hb, float w) {
 }
 float rm_ground_detail_raw(vec2 wp, float t, float h);
 // The close relief, less on a highway: none on the asphalt, growing over the verge (a hard stop
-// at the asphalt's edge stood up as a wall of streaks).
+// at the asphalt's edge stood up as a wall of streaks), and only half of it on the graded dirt of
+// the road's shelf beside the gravel, full again from about 20 m (2026-11-30, the owner: the dirt
+// next to the main road had a little too much displacement).
 float rm_ground_detail(vec2 wp, float t, float h) {
     float keep = 1.0;
     if (t < 26.0 && rm_hw_in(wp)) {
-        keep = smoothstep(5.4, 8.4, rm_hw_ad(wp, rm_hw_dh(wp).x));
+        float ad = rm_hw_ad(wp, rm_hw_dh(wp).x);
+        keep = smoothstep(5.4, 9.0, ad) * mix(0.5, 1.0, smoothstep(11.0, 20.0, ad));
         if (keep <= 0.0) return 0.0;
     }
     // No rills and stones under the service station's paving and its way in (terrain.h kStation*):
