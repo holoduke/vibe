@@ -7,4 +7,14 @@
 // Subsequent color pass binds a pipeline with depth_compare=LESS_OR_EQUAL +
 // depth_write=false, so the GPU's hierarchical early-Z kicks in and only
 // runs the expensive cube.frag for fragments that match the pre-pass z.
-void main() {}
+// REVERSED DEPTH (depth_conv.glsl): the colour pass (cube.frag) writes gl_FragDepth = gl_FragCoord.z and is drawn
+// against this pass's depth (EQUAL for the trees). The rasteriser's own depth and gl_FragCoord.z agree to the
+// last bit only by the luck of a coarse buffer; now that the buffer is fine, this pass writes it the same way.
+#ifdef VIBE_REVZ
+layout(depth_any) out float gl_FragDepth;
+#endif
+void main() {
+#ifdef VIBE_REVZ
+    gl_FragDepth = gl_FragCoord.z;
+#endif
+}

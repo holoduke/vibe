@@ -14,7 +14,16 @@ layout(location = 10) flat in vec4 vVegInfo;
 #include "veg_leaf.glsl"
 layout(set = 0, binding = 3) uniform sampler2D u_albedo[19];
 layout(set = 0, binding = 4) uniform sampler2D u_normal[19];      // 15 / 18: the baked tree impostors (colour + coverage, normal + leaf mark)
+// REVERSED DEPTH (depth_conv.glsl): the colour pass (cube.frag) writes gl_FragDepth = gl_FragCoord.z and is drawn
+// against this pass's depth (EQUAL for the trees). The rasteriser's own depth and gl_FragCoord.z agree to the
+// last bit only by the luck of a coarse buffer; now that the buffer is fine, this pass writes it the same way.
+#ifdef VIBE_REVZ
+layout(depth_any) out float gl_FragDepth;
+#endif
 void main() {
+#ifdef VIBE_REVZ
+    gl_FragDepth = gl_FragCoord.z;
+#endif
     if (vVegInfo.x > 0.0) {
         float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(uint(scene.rt_flags.w) & 7u),
                                                   vec2(0.06711056, 0.00583715))));

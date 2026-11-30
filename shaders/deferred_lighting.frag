@@ -588,7 +588,7 @@ void main() {
         outColor = vec4(sc, 1.0);
         return;
     }
-    vec4 clip = vec4(ndc, z, 1.0);
+    vec4 clip = vec4(ndc, dz_buf(z), 1.0);
     vec4 world4 = pc.inv_vp * clip;
     vec3 world_pos = world4.xyz / world4.w;
 

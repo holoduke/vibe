@@ -1042,8 +1042,8 @@ vec3 sample_catmull_rom(sampler2D tex, vec2 uv, vec2 src_size) {
 }
 
 vec3 view_ray(vec2 uv) {
-    vec4 ndc_far  = vec4(uv * 2.0 - 1.0, 1.0, 1.0);
-    vec4 ndc_near = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+    vec4 ndc_far  = vec4(uv * 2.0 - 1.0, dz_buf(1.0), 1.0);
+    vec4 ndc_near = vec4(uv * 2.0 - 1.0, dz_buf(0.0), 1.0);
     vec4 world_far_h  = pc.inv_view_proj * ndc_far;
     vec4 world_near_h = pc.inv_view_proj * ndc_near;
     vec3 world_far    = world_far_h.xyz  / world_far_h.w;
@@ -1767,7 +1767,7 @@ void main() {
         // NDC for this pixel - same convention as view_ray(): the
         // projection already carries the Vulkan Y flip, so ndc.y = 2uv-1
         // (the old 1-2uv mirrored the ring). Vulkan z range is [0,1].
-        vec4 ndc = vec4(uv * 2.0 - 1.0, depth, 1.0);
+        vec4 ndc = vec4(uv * 2.0 - 1.0, dz_buf(depth), 1.0);
         vec4 wp_h = pc.inv_view_proj * ndc;
         vec3 world = wp_h.xyz / wp_h.w;
         float d = length(world.xz - pc.brush_indicator.xy);

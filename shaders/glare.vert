@@ -1,4 +1,5 @@
 #version 460
+#include "depth_conv.glsl"
 // Glare sprites, step 2 (post_fx.cpp): one quad per sprite found by glare_find.comp, drawn
 // additively into the post colour (HDR, before the exposure and the tone curve).
 layout(location = 0) out vec2 v_q;        // -1 .. 1 over the quad
@@ -16,7 +17,7 @@ void main() {
     Sprite sp = spr.s[i];
     vec2 q = k[gl_VertexIndex];
     vec2 px = sp.pos.xy + q * sp.pos.z;
-    gl_Position = vec4(px / pc.p.xy * 2.0 - 1.0, 0.0, 1.0);
+    gl_Position = vec4(px / pc.p.xy * 2.0 - 1.0, dz_buf(0.0), 1.0);
     v_q = q;
     v_col = vec4(sp.col.rgb * sp.col.w * sp.pos.w * pc.p.z, 0.0);
 }

@@ -22,7 +22,7 @@
 // pre-pass should have culled). The user opted in to shell-mapping
 // silhouette but we don't have to pay 0.5-1 ms of early-Z loss for it.
 #ifdef VIBE_REVZ
-layout(depth_less) out float gl_FragDepth;         // (it only ever moves away from the eye; reversed depth: depth_conv.glsl)
+layout(depth_any) out float gl_FragDepth;         // (it only ever moves away from the eye; reversed depth: depth_conv.glsl)
 #else
 layout(depth_greater) out float gl_FragDepth;
 #endif

@@ -1,8 +1,9 @@
 #version 460
+#include "depth_conv.glsl"
 
 // Vertexless fullscreen triangle: 3 vertices that cover the entire viewport.
 // Standard trick — no vertex buffer required.
 void main() {
     vec2 p = vec2(float((gl_VertexIndex << 1) & 2), float(gl_VertexIndex & 2));
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    gl_Position = vec4(p * 2.0 - 1.0, dz_buf(0.0), 1.0);       // (the nearest depth: where a depth test is on, it passes everywhere)
 }

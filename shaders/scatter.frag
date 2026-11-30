@@ -32,7 +32,7 @@ layout(push_constant) uniform PC {
 
 // (Stones are real geometry now; the depth write below is the raster depth.)
 #ifdef VIBE_REVZ
-layout(depth_less) out float gl_FragDepth;         // (it only ever moves away from the eye; reversed depth: depth_conv.glsl)
+layout(depth_any) out float gl_FragDepth;         // (it only ever moves away from the eye; reversed depth: depth_conv.glsl)
 #else
 layout(depth_greater) out float gl_FragDepth;
 #endif
