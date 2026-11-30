@@ -2350,6 +2350,7 @@ private:
     void      pilot_after(float dt);                // the camera at the cockpit or behind, the cockpit's parts placed
     float     pilot_view_roll() const;              // the cockpit view's roll about the line of sight (world_render.cpp)
     void      pilot_parts(std::vector<const CastleMeshGpu*>& out) const;   // the cockpit, from the eye (castle_mesh.cpp)
+    void      world_sound_hud();                    // F9: the world's active sounds on the screen (pilot.cpp)
     void      pilot_hud();                          // speed, height, heading, throttle, the pitch ladder
     void      pilot_net_send(float dt);
     void      pilot_net_receive();

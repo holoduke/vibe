@@ -682,6 +682,7 @@ void VulkanEngine::run(const RunOptions& opts) {
             build_hud_ui();
             mp_hud();
             jeep_hud();
+            world_sound_hud();                 // (F9: the list of the world's sounds)
             pilot_hud();                       // (an aircraft's HUD, or the prompt at one: pilot.cpp)
             site_labels_hud();                 // the sites' names, from high up (sites.cpp)
             anim_debug_overlay();

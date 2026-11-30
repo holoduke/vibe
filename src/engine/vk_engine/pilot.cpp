@@ -297,7 +297,7 @@ void VulkanEngine::pilot_fly(SpacejetFlight& f, float dt) {
 // followed over 1.6 s (it spools). Left by its pilot it spools down, and is let go when it stands.
 // VIBE_LOG_PILOT=1 tells it.
 namespace {
-struct JetVoice { std::unique_ptr<JetSynth> syn; uint32_t snd = 0; bool seen = false; };
+struct JetVoice { std::unique_ptr<JetSynth> syn; uint32_t snd = 0; bool seen = false; glm::vec3 at{0.0f}, vel{0.0f}; };
 std::unordered_map<uint32_t, JetVoice> g_jet_voices;
 size_t jet_read(void* user, float* out, size_t frames) { return static_cast<JetSynth*>(user)->read(out, frames); }
 // A jet carries: full loudness within 30 m, heard to 3 km, bright.
@@ -310,7 +310,6 @@ void VulkanEngine::pilot_audio_stop() {
 }
 
 void VulkanEngine::pilot_audio_tick(float dt) {
-    (void)dt;
     if (!audio_ || !audio_->ok() || !world_sound_ || !spacejet_) return;
     for (auto& kv : g_jet_voices) kv.second.seen = false;
     // The aircraft the game flies itself: the nearest three within 3 km have an engine too (one
@@ -353,7 +352,8 @@ void VulkanEngine::pilot_audio_tick(float dt) {
         // set by numbers against the cars' engines, not by ear)
         float level = 4.0f, ridden_hz = 0.0f;
         if (own) { ridden_hz = pilot_cam_ == 0 ? 2600.0f : 9000.0f; level = pilot_cam_ == 0 ? 1.5f : 2.2f; }
-        const AudioEngine::Heard h = world_sound_->stream_update(v.snd, at, flown_by_game ? f.fwd * f.speed : f.fm.vel, level, ridden_hz);
+        v.at = at; v.vel = flown_by_game ? f.fwd * f.speed : f.fm.vel;
+        const AudioEngine::Heard h = world_sound_->stream_update(v.snd, at, v.vel, level, ridden_hz);
         if (p_log() && frame_number_ % 120 == 0)
             log::infof("[pilot] aircraft %d engine: asked %.2f, turns at %.2f, afterburner %.2f, heard %.4f at %.0f m%s", f.plane,
                        double(v.syn->want.load()), double(v.syn->now.load()), double(v.syn->burner.load()), double(h.gain), double(h.distance), own ? " (flown)" : "");
@@ -361,6 +361,9 @@ void VulkanEngine::pilot_audio_tick(float dt) {
     }
     for (auto it = g_jet_voices.begin(); it != g_jet_voices.end();) {
         if (it->second.seen) { ++it; continue; }
+        // (let go - a nearer one took its place, it is gone: turned down to nothing where it was, then freed; nothing is cut)
+        it->second.at += it->second.vel * dt;
+        if (world_sound_->stream_update(it->second.snd, it->second.at, it->second.vel, 0.0f, 0.0f).gain >= sound_space::kFloor) { ++it; continue; }
         world_sound_->stream_stop(it->second.snd);
         it = g_jet_voices.erase(it);
     }
@@ -521,7 +524,56 @@ void VulkanEngine::pilot_net_receive() {
     }
 }
 
+// F9: THE WORLD'S SOUNDS ON THE SCREEN (engine/world_sound.h). A round chart - the listener in
+// the middle looking up the screen, every active sound a dot at its bearing, further out the
+// further off (to 400 m, beyond on the rim), the brighter the louder, red when something is
+// between - and the list beside it: what, how far, where, how much is between, how loud, its
+// tone, and LIVE for an engine that is simulated or synthesised as it sounds.
+void VulkanEngine::world_sound_hud() {
+    if (!imgui_initialized_ || !world_sound_ || !window_) return;
+    static bool show = std::getenv("VIBE_SOUND_HUD") != nullptr, was = false;
+    const bool down = glfwGetKey(window_->handle(), GLFW_KEY_F9) == GLFW_PRESS;
+    if (down && !was) show = !show;
+    was = down;
+    if (!show || state_ != State::Playing) return;
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    const float k = disp.y / 1080.0f, R = 110.0f * k;
+    const ImVec2 c(40.0f * k + R, 300.0f * k + R);
+    const auto& list = world_sound_->active();
+    const float rows = float(std::min<size_t>(list.size(), 24));
+    dl->AddRectFilled(ImVec2(c.x - R - 14.0f * k, c.y - R - 44.0f * k), ImVec2(c.x + R + 610.0f * k, c.y + std::max(R + 14.0f * k, -R + 30.0f * k + rows * 19.0f * k)), IM_COL32(8, 10, 14, 170), 8.0f * k);
+    dl->AddCircleFilled(c, R, IM_COL32(20, 26, 34, 200), 48);
+    dl->AddCircle(c, R, IM_COL32(120, 140, 160, 200), 48, 1.5f * k);
+    dl->AddCircle(c, R * 0.5f, IM_COL32(80, 95, 110, 140), 48, 1.0f * k);
+    dl->AddLine(ImVec2(c.x, c.y - R), ImVec2(c.x, c.y + R), IM_COL32(80, 95, 110, 110), 1.0f * k);
+    dl->AddLine(ImVec2(c.x - R, c.y), ImVec2(c.x + R, c.y), IM_COL32(80, 95, 110, 110), 1.0f * k);
+    dl->AddTriangleFilled(ImVec2(c.x, c.y - 7.0f * k), ImVec2(c.x - 5.0f * k, c.y + 5.0f * k), ImVec2(c.x + 5.0f * k, c.y + 5.0f * k), IM_COL32(230, 235, 240, 255));
+    char b[200];
+    const WorldSound::LiveCost lc = world_sound_->live_cost();
+    std::snprintf(b, sizeof(b), "WORLD SOUND  %zu active   live engines: %d sounding, %.0f%% of a core   (F9)", list.size(), lc.sounding, double(lc.core_share) * 100.0);
+    dl->AddText(nullptr, 17.0f * k, ImVec2(c.x - R, c.y - R - 34.0f * k), IM_COL32(235, 240, 245, 255), b);
+    static const char* kKind[] = { "engine", "source", "voice", "shot" };
+    float y = c.y - R;
+    const float x = c.x + R + 22.0f * k;
+    dl->AddText(nullptr, 14.0f * k, ImVec2(x, y - 3.0f * k), IM_COL32(150, 165, 180, 255), "what                         dist   bearing  between   heard   tone");
+    y += 17.0f * k;
+    int n = 0;
+    for (const WorldSound::Sound& s : list) {
+        const float loud = std::clamp(0.25f + 0.25f * (std::log10(std::max(s.gain, 1.0e-4f)) + 4.0f), 0.2f, 1.0f);      // (-80 dB .. 0 dB)
+        const ImU32 col = s.blocked > 0.5f ? IM_COL32(255, 110, 90, int(255 * loud)) : s.live ? IM_COL32(110, 255, 170, int(255 * loud)) : IM_COL32(120, 200, 255, int(255 * loud));
+        const float r = R * std::min(std::sqrt(s.distance / 400.0f), 1.0f), a = s.bearing_deg * 0.0174533f;
+        dl->AddCircleFilled(ImVec2(c.x + std::sin(a) * r, c.y - std::cos(a) * r), (s.kind == WorldSound::Kind::Engine ? 5.0f : 3.5f) * k, col);
+        if (n++ >= 24) continue;
+        std::snprintf(b, sizeof(b), "%-6s %-18.18s %6.0f m   %+4.0f     %3.0f%%   %5.1f dB  %5.0f Hz %s%s", kKind[size_t(s.kind)], s.name.c_str(), double(s.distance), double(s.bearing_deg),
+                      double(s.blocked) * 100.0, s.gain > 0.0f ? 20.0 * std::log10(double(s.gain)) : -99.9, double(s.lowpass_hz), s.live ? " LIVE" : "", s.ridden ? " ridden" : "");
+        dl->AddText(nullptr, 14.0f * k, ImVec2(x, y), col | IM_COL32(0, 0, 0, 255), b);
+        y += 19.0f * k;
+    }
+}
+
 void VulkanEngine::pilot_hud() {
+
     if (!imgui_initialized_ || state_ != State::Playing) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const ImVec2 disp = ImGui::GetIO().DisplaySize;
