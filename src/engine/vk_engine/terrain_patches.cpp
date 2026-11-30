@@ -486,6 +486,10 @@ void VulkanEngine::terrain_patches_early(VkCommandBuffer cmd) {
     static const bool off = std::getenv("VIBE_NO_TERRAIN_OCCL") != nullptr || std::getenv("VIBE_NO_HIZ") != nullptr ||
                             std::getenv("VIBE_HIZ_OLD") != nullptr;
     if (off || !terrain_patches_active() || !tr_->lr_depth_view) return;
+    // (not while the full ground or the water-on-the-land shader is still compiling - the first
+    //  minute after a start: the stand-in path the frame takes then drew the river flat, unlit,
+    //  with the patches drawn here; 2026-11-30, "the water shader is not working for the river")
+    if (terrain_raymarch_pipeline_ == VK_NULL_HANDLE || terrain_water_pipeline_ == VK_NULL_HANDLE) return;
     wm_cache_bake(cmd);
     render_terrain_patch_depth(cmd);
     tp_->drawn_early = true;
