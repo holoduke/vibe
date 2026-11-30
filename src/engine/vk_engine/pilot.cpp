@@ -313,11 +313,26 @@ void VulkanEngine::pilot_audio_tick(float dt) {
     (void)dt;
     if (!audio_ || !audio_->ok() || !world_sound_ || !spacejet_) return;
     for (auto& kv : g_jet_voices) kv.second.seen = false;
+    // The aircraft the game flies itself: the nearest three within 3 km have an engine too (one
+    // that has a voice counts as a little nearer: two equally far do not take it in turn).
+    static const bool recorded = std::getenv("VIBE_JET_RECORDED") != nullptr;
+    const glm::vec3 eye = player_.eye_position();
+    uint32_t ai[3] = { 0, 0, 0 }; float ai_d[3] = { 3000.0f, 3000.0f, 3000.0f };
+    if (!recorded)
+        for (const auto& f : spacejet_->flights) {
+            if (f.flyable || f.dead || f.destroying || f.hidden) continue;
+            float d = glm::distance(f.pos, eye) * (g_jet_voices.count(f.id) ? 0.85f : 1.0f);
+            uint32_t id = f.id;
+            for (int k = 0; k < 3; ++k) if (d < ai_d[k]) { std::swap(d, ai_d[k]); std::swap(id, ai[k]); }
+        }
     for (auto& f : spacejet_->flights) {
-        if (!f.flyable || f.dead || f.destroying) continue;
+        if (f.dead || f.destroying) continue;
+        const bool flown_by_game = !f.flyable;
+        if (flown_by_game && f.id != ai[0] && f.id != ai[1] && f.id != ai[2]) continue;
+        const bool runs = flown_by_game || f.pilot != 0;
         auto it = g_jet_voices.find(f.id);
         if (it == g_jet_voices.end()) {
-            if (f.pilot == 0) continue;                 // (it stands, nobody in it: no engine runs)
+            if (!runs) continue;                        // (it stands, nobody in it: no engine runs)
             JetVoice v;
             v.syn = std::make_unique<JetSynth>();
             v.snd = world_sound_->stream_start("jet", jet_read, v.syn.get(), JetSynth::kRate, kJetShape);
@@ -328,8 +343,8 @@ void VulkanEngine::pilot_audio_tick(float dt) {
         JetVoice& v = it->second;
         v.seen = true;
         const float thr = std::clamp(std::max(f.thr, f.fc.throttle), 0.0f, 1.0f);
-        v.syn->want.store(f.pilot != 0 ? 0.22f + 0.78f * thr : 0.0f, std::memory_order_relaxed);
-        v.syn->burner.store(f.pilot != 0 ? std::max(f.ab, f.fc.afterburner ? 1.0f : 0.0f) : 0.0f, std::memory_order_relaxed);
+        v.syn->want.store(runs ? 0.22f + 0.78f * thr : 0.0f, std::memory_order_relaxed);
+        v.syn->burner.store(runs ? std::max(f.ab, f.fc.afterburner ? 1.0f : 0.0f) : 0.0f, std::memory_order_relaxed);
         const bool own = f.id == pilot_id_;
         // (the engines are behind the pilot: heard from the tail)
         const glm::vec3 at = f.pos - glm::normalize(f.fwd) * 4.0f;
@@ -338,11 +353,11 @@ void VulkanEngine::pilot_audio_tick(float dt) {
         // set by numbers against the cars' engines, not by ear)
         float level = 4.0f, ridden_hz = 0.0f;
         if (own) { ridden_hz = pilot_cam_ == 0 ? 2600.0f : 9000.0f; level = pilot_cam_ == 0 ? 1.5f : 2.2f; }
-        const AudioEngine::Heard h = world_sound_->stream_update(v.snd, at, f.fm.vel, level, ridden_hz);
+        const AudioEngine::Heard h = world_sound_->stream_update(v.snd, at, flown_by_game ? f.fwd * f.speed : f.fm.vel, level, ridden_hz);
         if (p_log() && frame_number_ % 120 == 0)
             log::infof("[pilot] aircraft %d engine: asked %.2f, turns at %.2f, afterburner %.2f, heard %.4f at %.0f m%s", f.plane,
                        double(v.syn->want.load()), double(v.syn->now.load()), double(v.syn->burner.load()), double(h.gain), double(h.distance), own ? " (flown)" : "");
-        if (f.pilot == 0 && v.syn->now.load(std::memory_order_relaxed) < 0.02f) v.seen = false;       // (run down: let go below)
+        if (!runs && v.syn->now.load(std::memory_order_relaxed) < 0.02f) v.seen = false;       // (run down: let go below)
     }
     for (auto it = g_jet_voices.begin(); it != g_jet_voices.end();) {
         if (it->second.seen) { ++it; continue; }

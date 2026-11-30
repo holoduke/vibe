@@ -802,7 +802,7 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
                 const int   gear = std::min(int(sp / 4.5f), 3);
                 const float bus_rpm = sp < 0.3f ? 650.0f : (gear < 3 ? 1000.0f + 1500.0f * (sp - 4.5f * float(gear)) / 4.5f : 1250.0f + 160.0f * (sp - 13.5f));
                 world_sound_->engine_update(bus_voice_, L.pos + glm::vec3(0.0f, 1.0f, 0.0f) - L.fwd * 3.0f, L.fwd * L.speed,
-                                      bus_rpm, glm::clamp(0.25f + 0.35f * acc, 0.1f, 1.0f), 0.85f);
+                                      bus_rpm, glm::clamp(0.25f + 0.35f * acc, 0.1f, 1.0f), 0.85f, 0.0f, false, nd < 140.0f);       // (near: simulated as it sounds, if an engine is to be had - world_sound.h)
             }
         } else if (bus_voice_) { world_sound_->engine_stop(bus_voice_); bus_voice_ = 0; }
     }

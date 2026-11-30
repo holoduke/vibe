@@ -183,7 +183,7 @@ void VulkanEngine::tick_aa_sounds(float dt) {
         if (s.due > 0.0f) { ++i; continue; }
         // Leave the last voices for explosions.
         if (audio_ && audio_->active_effects() < 48u)
-            world_sound_->play_effect(ClipID(s.clip), s.pos, s.vol, s.pitch, 0.0f, s.lpf, s.order, s.start);
+            world_sound_->play_effect(ClipID(s.clip), s.pos, s.vol, s.pitch, 0.0f, s.lpf, s.order, s.start, false);       // (the hill between was looked at when it was fired)
         aa_sounds_[i] = aa_sounds_.back();
         aa_sounds_.pop_back();
     }

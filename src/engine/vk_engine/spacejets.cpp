@@ -894,7 +894,9 @@ void VulkanEngine::tick_jet_audio(float dt) {
             continue;
         }
         if (f.dead || f.destroying || f.snd_cool > 0.0f || active >= 4) continue;
-        if (f.flyable) continue;        // (an aircraft a player can fly has a synthesised engine of its own, not a recorded pass: pilot.cpp pilot_audio_tick)
+        // (every aircraft's engine is synthesised as it sounds - pilot.cpp pilot_audio_tick; the
+        //  recorded passes only with VIBE_JET_RECORDED=1, and never on one a player can fly)
+        if (static const bool rec = std::getenv("VIBE_JET_RECORDED") != nullptr; f.flyable || !rec) continue;
 
         const glm::vec3 r = f.pos - eye;
         const glm::vec3 v = f.fwd * std::max(f.speed, 1.0f);

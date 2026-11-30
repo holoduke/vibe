@@ -2272,6 +2272,9 @@ void VulkanEngine::car_audio_tick(float dt) {
         cand.push_back({ it->first, glm::distance(glm::vec3(it->first->st.body[3]), eye), false });
         ++it;
     }
+    // Of the others, the nearest three within 150 m are simulated live as well (kept to 200 m;
+    // world_sound.h decides whether an engine is to be had), the rest play their loops.
+    int live_left = 3;
     for (const Cand& c : cand) {
         JeepState& J = *c.J;
         if (J.snd_set == -2) {
@@ -2336,7 +2339,12 @@ void VulkanEngine::car_audio_tick(float dt) {
         // quietest and not back and forth. It is brought up to date every frame all the same -
         // every fourth frame made its fading a staircase.
         if (own) J.snd_far = false; else if (J.snd_vol < 0.006f) J.snd_far = true; else if (J.snd_vol > 0.010f) J.snd_far = false;
-        const AudioEngine::Heard heard = world_sound_->engine_update(it->second, pos, J.snd_vel, J.snd_rpm, J.snd_load, level, ridden_hz, J.snd_far, own);       // (the driven car's engine is simulated as it sounds: live_engine.h)
+        bool live = own;
+        if (!own && c.wanted && live_left > 0) {
+            const WorldSound::Sound* ws = world_sound_->find(it->second);
+            if (c.d < (ws && ws->live ? 200.0f : 150.0f)) { live = true; --live_left; }
+        }
+        const AudioEngine::Heard heard = world_sound_->engine_update(it->second, pos, J.snd_vel, J.snd_rpm, J.snd_load, level, ridden_hz, J.snd_far, live);       // (simulated as it sounds: live_engine.h)
         J.snd_vol = heard.gain;       // (the loudness its voice has now: followed by the spatialiser, never jumps)
         if (static const bool lg = std::getenv("VIBE_LOG_CAR_SOUND") != nullptr; lg && frame_number_ % 90 == 0)
             log::infof("[car-sound] %s%s: %.0f m, %.1f m/s, gear %d, %.0f rpm, load %.2f, level %.3f, heard %.4f%s%s, low-pass %.0f Hz", J.dir.c_str(), own ? " (driven)" : "", double(d), double(sp),

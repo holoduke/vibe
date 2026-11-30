@@ -85,6 +85,9 @@ public:
     // compiled and the engine turned over on its thread, which then rests until it is heard.
     void     engine_prewarm(int set);
     uint32_t engine_start(int set, sound_space::Shape shape = {}, std::string name = {});
+    // live: this engine asks to be simulated. The one the listener rides (ridden_hz > 0) always
+    // is; of the others as many as max_live_ leaves (each costs about half a core) - who asks is
+    // the game's choice (the nearest). An engine that is not given one plays its loops.
     AudioEngine::Heard engine_update(uint32_t id, glm::vec3 pos, glm::vec3 vel, float rpm, float load, float level,
                                      float ridden_hz = 0.0f, bool simple = false, bool live = false);
     void     engine_stop(uint32_t id);
@@ -110,7 +113,9 @@ public:
 
     // SHOTS.
     void     play_at(ClipID clip, glm::vec3 pos, float volume = 1.0f, float pitch_jitter = 0.05f, float volume_jitter = 0.05f);
-    void     play_effect(ClipID clip, glm::vec3 pos, float volume, float pitch, float delay_s, float lpf_hz, int lpf_order = 2, float start_s = 0.0f);
+    // obstacles: a hill or a building between it and the listener makes it quieter and duller
+    // (false: the caller has looked at that itself).
+    void     play_effect(ClipID clip, glm::vec3 pos, float volume, float pitch, float delay_s, float lpf_hz, int lpf_order = 2, float start_s = 0.0f, bool obstacles = true);
 
     // The live engines: how many are made, and what the one that sounds costs (a core's share).
     struct LiveCost { int engines = 0, sounding = 0; float core_share = 0.0f; unsigned underruns = 0; };
@@ -122,7 +127,8 @@ private:
     Entry*   entry(uint32_t id);
     const Entry* entry(uint32_t id) const;
     Entry&   add(Kind kind, std::string name);
-    Live*    live_for(int set, bool make);
+    Live*    live_for(int set, uint32_t id, bool make, bool own);
+    void     live_release(uint32_t id);
     void     place(Entry& e, glm::vec3 pos, glm::vec3 vel, float level);
     void     heard(Entry& e, const AudioEngine::Heard& h);
     void     drop(uint32_t id);
@@ -131,7 +137,8 @@ private:
     std::vector<std::unique_ptr<Entry>> entries_;
     std::vector<Sound> list_;
     std::vector<std::string> set_names_;                // an engine set's name (its list file's)
-    std::vector<std::unique_ptr<Live>> live_;           // one a set, made when first asked for
+    std::vector<std::unique_ptr<Live>> live_;           // the live engines made so far: each of one kind, had by one sound or resting
+    int      max_live_ = 4;                             // how many may sound at once (VIBE_LIVE_ENGINES): the player's own and the nearest others
     glm::vec3 ear_{0.0f}, front_{0.0f, 0.0f, -1.0f}, right_{1.0f, 0.0f, 0.0f};
     float    dt_ = 0.016f, log_wait_ = 0.0f, log_every_ = 0.0f;
     uint32_t next_id_ = 1;
