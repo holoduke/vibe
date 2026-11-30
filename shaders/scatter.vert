@@ -121,7 +121,7 @@ void main() {
     }
     vCullKill = (fade < 0.03) ? 1.0 : 0.0;
     if (vCullKill > 0.5) {
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        gl_Position = vec4(2.0, 2.0, dz_buf(2.0), 1.0);
         vPrevClip   = gl_Position;
         vNormal = vec3(0, 1, 0); vColor = vec3(0);
         vWorldPos = vec3(0); vSunShadow = 0.0; vDistToCam = 0.0;
@@ -191,7 +191,7 @@ void main() {
                         !placed, pc.tex_params.x < 0.5, gone);
         if (gone) {
             vCullKill = 1.0;
-            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            gl_Position = vec4(2.0, 2.0, dz_buf(2.0), 1.0);
             vPrevClip   = gl_Position;
             vNormal = vec3(0, 1, 0); vColor = vec3(0);
             vWorldPos = vec3(0); vSunShadow = 0.0; vDistToCam = 0.0;

@@ -98,7 +98,7 @@ void main() {
     // ---- this thread's vertex ----
     SsdmVtx vx = ssdm_displace(vec2(vpix), false);
     uint i = tid.y * 17u + tid.x;
-    float zf = vx.clip.w > 0.0 ? 1.0 - vx.clip.z / vx.clip.w : -1.0;      // (behind the camera: dropped, as the game's reverse-Z does)
+    float zf = vx.clip.w > 0.0 ? 1.0 - dz_std(vx.clip.z / vx.clip.w) : -1.0;      // (behind the camera: dropped, as the game's reverse-Z does)
     uint flags = (vx.state < 0.0 ? 1u : 0u) | (vx.state > 0.5 ? 2u : 0u);
     s_pos[i] = vec4((vx.clip.x / vx.clip.w * 0.5 + 0.5) * pc.size.x, (vx.clip.y / vx.clip.w * 0.5 + 0.5) * pc.size.y, zf,
                     uintBitsToFloat(flags));

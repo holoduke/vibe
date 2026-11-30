@@ -286,7 +286,7 @@ void main() {
     vCullKill = (view_dist_base > pc.grass_params.x + 5.0 ||
                  cull_factor < 0.04) ? 1.0 : 0.0;
     if (vCullKill > 0.5) {
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        gl_Position = vec4(2.0, 2.0, dz_buf(2.0), 1.0);
         vPrevClip   = vec4(2.0, 2.0, 2.0, 1.0);
         vNormal = vec3(0.0, 1.0, 0.0);
         vColor  = vec3(0.0);

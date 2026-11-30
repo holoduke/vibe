@@ -43,5 +43,5 @@ void main() {
     }
     // Toward the camera by a hair: this is the surface already in the depth buffer, and the
     // test must pass on it whatever the last bit of the two vertex shaders' arithmetic says.
-    gl_Position.z -= 4e-7 * gl_Position.w;
+    gl_Position.z += (dz_buf(0.0) > 0.5 ? 4e-7 : -4e-7) * gl_Position.w;       // (a hair toward the eye, whichever way depth runs)
 }

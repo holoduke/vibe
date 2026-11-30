@@ -109,7 +109,7 @@ void main() {
         // A leaf the tree's detail leaves out (or that has fallen): its four corners all get
         // g = 0, so the card is a point. Out of the view at once - the wind, the crown's
         // normal and the colours below were worked out for nothing, in both passes.
-        if (g <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        if (g <= 0.0) { gl_Position = vec4(2.0, 2.0, dz_buf(2.0), 1.0); return; }
         Pl = origin + inNormal * (g * comp);
         card_org = origin;
         card_uvk = vec3(mod(corner, 2.0), floor(corner * 0.5 + 0.01), (matRaw == 7 ? 0.0 : float(matRaw - 8)) + 0.05 + 0.9 * tone);   // z = atlas cell + tone
