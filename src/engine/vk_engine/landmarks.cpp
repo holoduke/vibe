@@ -63,6 +63,9 @@ void add_box(game::LevelMesh& m, glm::vec3 lo, glm::vec3 hi) {
 void VulkanEngine::init_landmarks() {
     landmark_parts_.clear(); landmark_box_.clear();
     if (std::getenv("VIBE_NO_LANDMARKS")) return;
+    // (2026-11-30, later: the real tower stands 3.3 km south of the pad - rocket.cpp, assets/tower - and is a
+    //  part of the level: the test tower is made only when asked for, VIBE_LANDMARK_TEST=1)
+    if (!std::getenv("VIBE_LANDMARK_TEST") && !std::getenv("VIBE_LANDMARK_AT")) return;
     // Where: given, or 10 km from the launch pad on the first land found round that ring.
     float hx = 0.0f, hz = 0.0f, ground = 0.0f;
     bool found = false;

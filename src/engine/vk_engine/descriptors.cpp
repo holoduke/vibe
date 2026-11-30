@@ -5,6 +5,7 @@
 // fills the bindings; from then on update_scene_ubo() is the only per-frame
 // descriptor work (memcpy into a host-mapped UBO buffer).
 
+#include "engine/terrain.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/atmosphere.h"
 #include "engine/vk_engine/state/voxel.h"
@@ -614,7 +615,8 @@ void VulkanEngine::update_scene_ubo() {
             for (size_t k = 0; k < office_lights_.size() && k < 6; ++k)
                 put(k, glm::vec4(office_lights_[k], 3.4f));
         // ... and the service station's, the six nearest the eye.
-        if (night <= 0.01f && !station_lights_.empty() && glm::distance(player_.eye_position(), station_pos_) < 110.0f) {
+        if (night <= 0.01f && !station_lights_.empty() && (glm::distance(player_.eye_position(), station_pos_) < 110.0f ||
+                                                           glm::distance(player_.eye_position(), glm::vec3(kTowerX - 52.0f, kTowerH + 4.0f, kTowerZ)) < 90.0f)) {       // (or in and round the tower's lobby: its lights are in the same list)
             std::vector<std::pair<float, size_t>> st_near;
             for (size_t k = 0; k < station_lights_.size(); ++k) st_near.push_back({ glm::distance(player_.eye_position(), station_lights_[k]), k });
             std::sort(st_near.begin(), st_near.end());

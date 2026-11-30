@@ -322,6 +322,10 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
                 pc.color = glm::vec4(tex_on ? g.tint : g.fallback, g.rock_piece >= 0 ? 2.0f + float(g.rock_piece) : 1.0f);
                 // Self-lit parts (lantern glass) glow faintly by day, fully at night.
                 pc.emissive = g.emissive;
+                if (g.tex_albedo == -7) {          // (a pane whose room the shader draws - cube.frag interior_window: .r how much it is night)
+                    const float night7 = env_->night >= 0.0f ? env_->night : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg);
+                    pc.emissive = glm::vec4(night7, 0.0f, 0.0f, 3.0f);
+                }
                 if (g.emissive.a > 0.5f && g.emissive.a < 1.5f && (g.emissive.r < 3.5f || g.emissive.a > 1.2f)) {       // (flames burn at full strength by day too; .a 1.25: a bright lamp that is dimmed by day all the same - the airfield's runway lights, airfield.cpp)
                     const float night = env_->night >= 0.0f ? env_->night : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg);
                     pc.emissive = glm::vec4(glm::vec3(g.emissive) * glm::mix(0.12f, 1.0f, night), g.emissive.a);

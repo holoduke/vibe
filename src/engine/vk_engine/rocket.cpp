@@ -143,6 +143,18 @@ const Mat kMats[] = {
     { "g_plant_d",   -1, { 0.040f, 0.135f, 0.045f }, 1.0f, {}, false },
     { "g_bun",       -1, { 0.62f, 0.40f, 0.16f }, 1.0f, {}, false },
     { "g_glass",     -3, { 0.055f, 0.085f, 0.095f }, 1.0f, {}, false },
+    // The tower's (tools/tower/make_tower.py). g_t_window is -7: a pane whose room is drawn by the shader
+    // (cube.frag interior_window: the room behind every window, from the pane's uv = bay, floor).
+    { "g_t_window",  -7, { 0.10f, 0.14f, 0.17f }, 1.0f, {}, false },
+    { "g_t_spandrel", -2, { 0.060f, 0.075f, 0.095f }, 1.0f, {}, false },
+    { "g_t_frame",   -2, { 0.26f, 0.21f, 0.15f }, 1.0f, {}, false },
+    { "g_t_brass",   -2, { 0.95f, 0.70f, 0.28f }, 1.0f, {}, false },
+    { "g_t_marble",  27, { 1.30f, 1.26f, 1.18f }, 3.2f, { 0.07f, 0.068f, 0.062f }, false },
+    { "g_t_stone",   27, { 0.26f, 0.25f, 0.24f }, 2.4f, { 0.012f, 0.012f, 0.012f }, false },
+    { "g_t_onyx",    -1, { 1.0f, 0.62f, 0.28f }, 1.0f, { 1.5f, 0.86f, 0.36f }, true },
+    { "g_t_crown",   -1, { 1.0f, 0.92f, 0.78f }, 1.0f, { 2.2f, 2.0f, 1.6f }, true },
+    { "g_t_rug",     29, { 0.30f, 0.07f, 0.06f }, 1.2f, { 0.012f, 0.003f, 0.003f }, false },
+    { "g_t_leather", -1, { 0.085f, 0.050f, 0.030f }, 1.0f, { 0.006f, 0.004f, 0.002f }, false },
     { "g_glass_t",   -3, { 0.012f, 0.020f, 0.024f }, 1.0f, {}, false },     // tinted (privacy) glass: the bus's (glass_shade)
     { "g_p_red",     -1, { 0.66f, 0.05f, 0.04f }, 1.0f, { 0.02f, 0.0f, 0.0f }, false },
     { "g_p_yellow",  -1, { 0.88f, 0.70f, 0.06f }, 1.0f, { 0.02f, 0.016f, 0.0f }, false },
@@ -893,6 +905,43 @@ void VulkanEngine::place_gasstation() {
             }
         }
         std::fclose(fp);
+    }
+    // THE TOWER (2026-11-30; tools/tower/make_tower.py -> assets/tower): a 300 m glass high-rise with a lobby
+    // one walks into, a plaza and a car park, on its own level plot (terrain.h kTowerRect) 3.3 km south of
+    // the launch pad. Its parts join the level's meshes as the station's do: the big ones are cut into the
+    // cluster hierarchy (cluster_lod.h), the small ones have their levels made beforehand (mesh_lod.h), so it
+    // is drawn from the lobby's door handle to a sliver on the horizon. Its windows' rooms are the shader's
+    // (material -7). VIBE_NO_TOWER=1: none.
+    if (!std::getenv("VIBE_NO_TOWER")) {
+        auto tg = game::load_mesh_groups("assets/tower/tower.mesh");
+        if (tg.empty()) log::warnf("[tower] assets/tower/tower.mesh missing - no tower (blender -b --python tools/tower/make_tower.py)");
+        else {
+            const glm::vec3 tb(kTowerX, kTowerH, kTowerZ);
+            size_t ttris = 0;
+            for (auto& g : tg) { ttris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, tb); world_.meshes.push_back(std::move(g.mesh)); }
+            int tboxes = 0, tlights = 0;
+            if (FILE* fp = std::fopen("assets/tower/tower.col", "r")) {
+                char line[160];
+                while (std::fgets(line, sizeof(line), fp)) {
+                    glm::vec3 a, b; float top = 0.0f;
+                    if (std::sscanf(line, "box %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) {
+                        world_.aabbs.push_back({ tb + glm::min(a, b), tb + glm::max(a, b) }); ++tboxes;
+                    } else if (std::sscanf(line, "light %f %f %f", &a.x, &a.y, &a.z) == 3) {
+                        lamp_lights_.push_back(tb + a);
+                        if (a.y < 11.0f && a.x < -28.0f) station_lights_.push_back(tb + a);       // (the lobby's: on by day too)
+                        ++tlights;
+                    } else if (std::sscanf(line, "shelter %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &top) == 5) {
+                        shelters_.push_back({ glm::vec2(tb.x + a.x, tb.z + a.z), glm::vec2(tb.x + b.x, tb.z + b.z), tb.y + top, 6.0f });
+                    } else if (std::sscanf(line, "nograss %f %f %f %f", &a.x, &a.z, &b.x, &b.z) == 4) {
+                        home_grass_cuts_.push_back(glm::vec4(tb.x + a.x, tb.z + a.z, tb.x + b.x, tb.z + b.z));
+                    } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
+                        drive_pads_.push_back({ tb.x + a.x, tb.z + a.z, tb.x + b.x, tb.z + b.z, tb.y + h0, tb.y + h1 });
+                    }
+                }
+                std::fclose(fp);
+            }
+            log::infof("[tower] the tower at (%.0f, %.1f, %.0f): %zu mesh parts, %zu tris, %d colliders, %d lights", tb.x, tb.y, tb.z, tg.size(), ttris, tboxes, tlights);
+        }
     }
     station_pos_ = base;
     log::infof("[station] the service station at (%.0f, %.1f, %.0f): %zu mesh parts, %zu tris, %d colliders, %d lights, %d roofs",

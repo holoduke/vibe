@@ -285,6 +285,7 @@ layout(push_constant) uniform PC {
 #include "ground_fx.glsl"      // the ground's object effects block (scene binding 60: ground_fx.cpp)
 #include "ground_paste.glsl"   // meshes pasted into the ground at their contact line (gp_*): used after cube_main_surfaces.glsl
 #include "rock_breaker.glsl"   // the rock kit's bake, the breaker pattern, the colour strip by altitude (rk_*): the rock branch of cube_main_surfaces.glsl
+#include "interior_window.glsl"   // the room behind a window, by arithmetic (the tower's panes)
 #include "people.glsl"         // skinned characters: regions, the look block, skin / hair materials (people_surface; the skinned branch of cube_main_surfaces.glsl)
 // (set by the surface branches for the paste below: the material's own height 0..1 where it
 //  knows one (-1: taken from the colour), a rock (its ground line, metres))
@@ -487,6 +488,8 @@ void main() {
 
     if (vEmissive.a > 0.5) {
         vec3 e = vColor + vEmissive.rgb;
+        // (.a 3: a pane whose room is drawn here - interior_window.glsl; .r is how much it is night)
+        if (vEmissive.a > 2.5) e = interior_window(vWorldPos, normalize(vNormal), vUv, vEmissive.r);
         // Self-lit textured mesh (stained glass): the texture is the light.
         if (pc.grass_params.w < -0.5 && vTexParams.x > -0.5 && vTexParams.x < float(kTextureCount) - 0.5) {
             vec2 tuv = vUv * vTexParams.z;

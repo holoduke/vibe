@@ -391,10 +391,12 @@ float rm_world_h(float a, vec2 wp) {
         float h = a * 120.0;
         float w = smoothstep(1450.0, 1900.0, length(wp));     // (as wm_height_land: home's own formula within)
         if (w > 0.0) { vec2 vr = rm_world_vr(wp); h = wm_height_core(h, a, w, vr.y, vr.x, RM_WATER_LEVEL); }
-        return rm_highway(wc_stream_carve(wm_river(wm_airfield(wm_pad(h, wp), wp), wp, RM_WATER_LEVEL), wp), wp);      // (CPU: terrain.cpp world_ground_height_impl, rm_terrain; the airfield: world_map.glsl wm_airfield)
+        return rm_highway(wc_stream_carve(wm_river(wm_tower(wm_airfield(wm_pad(h, wp), wp), wp), wp, RM_WATER_LEVEL), wp), wp);      // (CPU: terrain.cpp world_ground_height_impl, rm_terrain; the airfield: world_map.glsl wm_airfield)
     }
     vec2 vr = rm_world_vr(wp);
-    return rm_site_ground(rm_highway(wm_height_core(a * 120.0, a, 1.0, vr.y, vr.x, RM_WATER_LEVEL), wp), wp);
+    float hg = wm_height_core(a * 120.0, a, 1.0, vr.y, vr.x, RM_WATER_LEVEL);
+    if (rm_ring()) hg = wm_tower(hg, rm_ring_hp(wp));        // (the tower's plot, 4 km from home: also when the engine has re-centred near it)
+    return rm_site_ground(rm_highway(hg, wp), wp);
 }
 float rm_continent(vec2 wp) { return rm_world_vr(wp).x; }
 float rm_forest(vec2 wp, float h, float ny, float wl) {

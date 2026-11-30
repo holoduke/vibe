@@ -128,6 +128,14 @@ constexpr float kLaunchSiteX = 1600.0f, kLaunchSiteZ = 830.0f, kLaunchSiteH = 36
 // of the stone bridge's far end. x0, z0, x1, z1.
 constexpr float kCastlePark[4] = { 100.0f, 324.0f, 126.0f, 346.0f };
 constexpr float kStationX = 1616.0f, kStationZ = 545.0f, kStationH = 41.825f;
+// The tower's plot (tools/tower/make_tower.py; rocket.cpp places it; the terrace: terrain.cpp wm::tower and
+// shaders/world_map.glsl wm_tower - keep in step): level at kTowerH, met by the natural ground over 45 m.
+// 3.3 km south of the launch pad, on the hill above the coast. x0, z0, x1, z1.
+constexpr float kTowerX = 1768.0f, kTowerZ = 4096.0f, kTowerH = 66.0f;
+// (the GROUND of the plot lies 45 cm under that: everything on it is paved, and a slab a few centimetres
+//  over the terrain lets its stones, relief and grass through - the rule of every paved place)
+constexpr float kTowerGround = kTowerH - 0.45f;
+constexpr float kTowerRect[4] = { 1684.0f, 4020.0f, 1878.0f, 4172.0f };
 constexpr float kStationRect[4] = { 1586.0f, 507.0f, 1643.0f, 583.0f };
 // East of this x (the plot's edge and its kerb) the ground leaves the terrace's level and runs
 // as a straight ramp to the road's verge: highway.cpp ground(), terrain_rm_noise_road.glsl

@@ -16,7 +16,7 @@ uint64_t fnv1a(const void* data, size_t n, uint64_t h) {
     for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; }
     return h;
 }
-constexpr uint32_t kCacheVersion = 2;      // bump when the levels are made another way
+constexpr uint32_t kCacheVersion = 3;      // bump when the levels are made another way
 // Each level: this share of the mesh's triangles at most, and no further from it than this
 // share of its size (the simplifier stops at whichever comes first).
 constexpr float kShare[kMeshLods] = { 0.40f, 0.12f, 0.035f };
@@ -57,7 +57,7 @@ MeshLods build_mesh_lods_cached(const Vertex* verts, size_t vertex_count, const 
     // Most of the models are flat-shaded: every face has vertices of its own, so every edge is a
     // seam of normals and the careful simplifier can collapse next to nothing. For those the same
     // collapses are done on the mesh WELDED by position (each vertex stands for all that lie where
-    // it does: a face then borrows a neighbour's normal), and for the far levels by clustering. A
+    // it does: a face then borrows a neighbour's normal), A
     // level made that way shades a little otherwise, so it is given an error no smaller than a
     // share of the part's size: it is drawn only once the part is small on the screen.
     std::vector<uint32_t> welded(index_count);
@@ -76,11 +76,10 @@ MeshLods build_mesh_lods_cached(const Vertex* verts, size_t vertex_count, const 
             const size_t n2 = meshopt_simplify(out.data(), welded.data(), index_count, &verts[0].position.x, vertex_count, sizeof(Vertex), target, kMaxErr[k] * 2.0f, 0, &e2);
             if (n2 >= 3 && n2 < n) { n = n2; err = e2; floor_err = kWeldedFloor[k]; }
         }
-        if (k >= 1 && n > target * 2) {            // (loose plates and bars that share no edge: by clustering)
-            float e3 = 0.0f;
-            const size_t n3 = meshopt_simplifySloppy(out.data(), welded.data(), index_count, &verts[0].position.x, vertex_count, sizeof(Vertex), target, kMaxErr[k] * 3.0f, &e3);
-            if (n3 >= 3 && n3 < n) { n = n3; err = e3; floor_err = kWeldedFloor[k] * 1.5f; }
-        }
+        // (No clustering as a last resort: on a part made of many loose pieces spread over a plot - the leaves
+        //  of forty planters - it joined pieces tens of metres apart with triangles as long, and the error it
+        //  reported for that was small: green ribbons across the sky. A part that will not collapse keeps its
+        //  triangles; it is still dropped whole when it is under a pixel.)
         // (not worth a level of its own unless it is a quarter fewer than the one before)
         if (n < 3 || n > prev - prev / 4) continue;
         out.resize(n);

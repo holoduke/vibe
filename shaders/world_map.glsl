@@ -301,7 +301,18 @@ float wm_airfield(float h, vec2 wp) {
     }
     return mix(lv, h, smoothstep(0.0, 60.0, d));
 }
-float wm_height(float a, vec2 wp, float wl) { return wm_river(wm_station(wm_airfield(wm_pad(wm_height_land(a, wp, wl), wp), wp), wp), wp, wl); }
+// The tower's plot (src/engine/terrain.h kTowerRect, terrain.cpp wm::tower - KEEP IN STEP): the paving at 66 m,
+// met by the natural ground over 45 m.
+const vec4  wm_tw_rect = vec4(1684.0, 4020.0, 1878.0, 4172.0);     // x0, z0, x1, z1
+float wm_tw_out(vec2 wp) {
+    vec2 c = 0.5 * (wm_tw_rect.xy + wm_tw_rect.zw), e = 0.5 * (wm_tw_rect.zw - wm_tw_rect.xy);
+    return min(length(max(abs(wp - c) - e, vec2(0.0))) / 45.0, 1.0);
+}
+float wm_tower(float h, vec2 wp) {
+    if (abs(wp.x - 1781.0) > 143.0 || abs(wp.y - 4096.0) > 122.0) return h;
+    return mix(65.55, h, smoothstep(0.0, 1.0, wm_tw_out(wp)));       // (45 cm under the paving: kTowerGround)
+}
+float wm_height(float a, vec2 wp, float wl) { return wm_river(wm_tower(wm_station(wm_airfield(wm_pad(wm_height_land(a, wp, wl), wp), wp), wp), wp), wp, wl); }
 
 // Where woods grow (0 = open ground, 1 = closed forest) at world position wp (m), for ground
 // height h, the ground normal's y, and the water level. One rule for the whole world: the far
