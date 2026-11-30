@@ -100,6 +100,10 @@ struct Ambient {
     glm::vec3 surf_at{0.0f}; bool surf_has = false;
     float shore_d = -1.0f; glm::vec3 shore_at{0.0f}; bool at_sea = false;
     float wood = 0.0f, open = 0.0f, agl = 0.0f, look_wait = 0.0f, log_wait = 0.0f;
+    // THE TREES THAT STAND (the forest rule says where woods may grow, not what was planted): the tops of
+    // the trunks near the ear - the level's own (gathered with the walls) and the streamed cells'.
+    std::vector<glm::vec3> trunks_home, trunks;
+    int   trees_near = 0;
     int   birds = 0;                              // the clips: 0 not asked for yet, 1 there, -1 none
     struct Perch { glm::vec3 at{0.0f}; int kind = -1, songs = 0; float busy = 0.0f; };
     Perch perch[5];
@@ -168,6 +172,12 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
                 const float h = world_ground_height(x, z, wl, 6);
                 if (h > wl + 0.3f) wood += std::clamp(world_forest(x, z, h, 1.0f, wl), 0.0f, 1.0f) / 9.0f;
             }
+            // ... and the trees that stand: a dozen trunks within 45 m is a wood
+            A.trunks = A.trunks_home;
+            for (const collision::AABB& a : wv_cols_) A.trunks.push_back(glm::vec3(0.5f * (a.min.x + a.max.x), a.max.y, 0.5f * (a.min.z + a.max.z)));
+            A.trees_near = 0;
+            for (const glm::vec3& t : A.trunks) { const float dx = t.x - ear.x, dz = t.z - ear.z; if (dx * dx + dz * dz < 45.0f * 45.0f) ++A.trees_near; }
+            wood = (std::max)(wood, std::clamp(float(A.trees_near) / 12.0f, 0.0f, 1.0f));
             A.wood = wood;
             const bool natural = gh > wl + 0.4f && ear.y - gh < 3.0f && highway::distance(ear.x, ear.z) > 8.0f;
             A.open = natural ? 1.0f - wood : 0.0f;
@@ -194,7 +204,7 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
         const float wind01 = std::clamp((wind_ms - 1.0f) / 17.0f, 0.0f, 1.0f);
         const float high = sound_space::smooth01((A.agl - 30.0f) / 170.0f);
         const float rain = std::clamp(env_->rain, 0.0f, 1.0f), snow = std::clamp(env_->snow, 0.0f, 1.0f);
-        const float elev = env_->sun_elev > -500.0f ? env_->sun_elev : glm::degrees(std::asin(std::clamp(env_->sun_dir.y, -1.0f, 1.0f)));
+        const float elev = env_->sun_elev > -500.0f ? env_->sun_elev : rt_.sun_pitch_deg;       // (no clock: the sun stands where it was set)
         const bool inside_now = cabin || E.room;
         const float in_gain = inside_now ? 0.25f : 1.0f, in_hz = inside_now ? 1200.0f : 14000.0f;
         const float on = here && !under ? 1.0f : 0.0f;
@@ -267,6 +277,14 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
         };
         // a place in a tree: the woodiest of six tries, lo .. hi m from the ear
         auto perch_at = [&](float lo, float hi, glm::vec3& out) {
+            // (in a tree that stands, if any is that far: one of them by chance, in its crown)
+            int found = 0;
+            for (const glm::vec3& t : A.trunks) {
+                const float d = glm::distance(glm::vec2(t.x, t.z), glm::vec2(ear.x, ear.z));
+                if (d < lo || d > hi) continue;
+                if (A.rnd() * float(++found) < 1.0f) out = t + glm::vec3(1.5f * (A.rnd() - 0.5f), 1.0f + 2.0f * A.rnd(), 1.5f * (A.rnd() - 0.5f));
+            }
+            if (found) return true;
             float best = -1.0f;
             for (int k = 0; k < 6; ++k) {
                 const float a = A.rnd() * 6.2831853f, r = lo + (hi - lo) * A.rnd();
@@ -324,8 +342,8 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
         }
         if (lg && (A.log_wait -= dt) <= 0.0f) {
             A.log_wait = 2.0f;
-            log::infof("[ambient] wind %.1f m/s (%.2f), woods %.2f, open %.2f, %.0f m up, shore %.0f m%s, sun %.0f deg, rain %.2f, inside %d: leaves %.2f grass %.2f (out rms %.4f), surf rms %.4f, crickets %.2f, birds' activity %.2f (%zu singing)",
-                       double(wind_ms), double(wind01), double(A.wood), double(A.open), double(A.agl), double(A.shore_d), A.at_sea ? " (at sea)" : "", double(elev), double(rain), int(inside_now),
+            log::infof("[ambient] wind %.1f m/s (%.2f), woods %.2f (%d trees within 45 m), open %.2f, %.0f m up, shore %.0f m%s, sun %.0f deg, rain %.2f, inside %d: leaves %.2f grass %.2f (out rms %.4f), surf rms %.4f, crickets %.2f, birds' activity %.2f (%zu singing)",
+                       double(wind_ms), double(wind01), double(A.wood), A.trees_near, double(A.open), double(A.agl), double(A.shore_d), A.at_sea ? " (at sea)" : "", double(elev), double(rain), int(inside_now),
                        double(leaves), double(grass), A.wind ? double(A.wind->rms.load()) : 0.0, A.surf ? double(A.surf->rms.load()) : 0.0, double(cricket), double(activity), A.singing.size());
         }
     }
@@ -341,9 +359,12 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
     if (glm::distance(ear, E.walls_at) > 40.0f) {
         E.walls_at = ear;
         E.walls.clear();
+        g_amb.trunks_home.clear();
         if (home)
             for (const collision::AABB& a : world_.aabbs) {
                 const glm::vec3 size = a.max - a.min;
+                if (size.y >= 2.5f && (std::max)(size.x, size.z) < 1.6f && std::abs(a.min.x - ear.x) < kWallReach && std::abs(a.min.z - ear.z) < kWallReach)       // (a trunk)
+                    g_amb.trunks_home.push_back(glm::vec3(0.5f * (a.min.x + a.max.x), a.max.y, 0.5f * (a.min.z + a.max.z)));
                 if (size.y < 2.0f || (std::max)(size.x, size.z) < 3.0f) continue;
                 const glm::vec3 c = glm::clamp(ear, a.min, a.max);
                 if (glm::distance(c, ear) < kWallReach) E.walls.push_back(a);

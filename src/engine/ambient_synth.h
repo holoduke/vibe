@@ -106,7 +106,7 @@ struct WindSynth {
                 b1_ += (w - b1_) * body_a; b2_ += (b1_ - b2_) * body_a;
                 flick_ += (n_.u01() - flick_) * 0.004f;                    // (the leaves' flicker, some 30 a second)
                 float v = b2_ * 5.0f * body_amp + whistle_.run(w) * whistle_amp;
-                v += leaf_.run(n_.pm()) * leaf_amp * (0.55f + 0.9f * flick_) * 0.9f;
+                v += leaf_.run(n_.pm()) * leaf_amp * (0.55f + 0.9f * flick_) * 0.7f;
                 v += blade_.run(n_.pm()) * grass_amp * 0.45f;
                 out[i] = 0.5f * v;
                 sum += double(out[i]) * double(out[i]);
