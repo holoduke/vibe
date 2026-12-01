@@ -703,7 +703,7 @@ void VulkanEngine::place_office() {
                 lamp_lights_.push_back(base + a);
                 office_lights_.push_back(base + a);
                 ++lights;
-            }
+            } else garden_line(line, base);      // (planters, pots: garden_world.cpp)
         }
         std::fclose(fp);
     }
@@ -752,7 +752,7 @@ void VulkanEngine::place_houses() {
             } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
                 drive_pads_.push_back({ base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z, base.y + h0, base.y + h1 });
                 boxes += paved_colliders(world_.aabbs, base, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (the drives are solid: paved_colliders)
-            }
+            } else garden_line(line, base);      // (planters, pots, hedges: garden_world.cpp)
         }
         std::fclose(fp);
     }
@@ -940,7 +940,7 @@ void VulkanEngine::place_gasstation() {
             } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
                 drive_pads_.push_back({ base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z, base.y + h0, base.y + h1 });       // (paved ground a car drives on)
                 boxes += paved_colliders(world_.aabbs, base, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (and the player stands on: paved_colliders)
-            }
+            } else garden_line(line, base);      // (planters, pots: garden_world.cpp)
         }
         std::fclose(fp);
     }
@@ -975,7 +975,7 @@ void VulkanEngine::place_gasstation() {
                     } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
                         drive_pads_.push_back({ tb.x + a.x, tb.z + a.z, tb.x + b.x, tb.z + b.z, tb.y + h0, tb.y + h1 });
                         tboxes += paved_colliders(world_.aabbs, tb, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (the slab is solid)
-                    }
+                    } else garden_line(line, tb);      // (planters, pots: garden_world.cpp)
                 }
                 std::fclose(fp);
             }
@@ -1011,6 +1011,7 @@ void VulkanEngine::place_gasstation() {
                         drive_pads_.push_back({ hb.x + a.x, hb.z + a.z, hb.x + b.x, hb.z + b.z, hb.y + h0, hb.y + h1 });
                         hboxes += paved_colliders(world_.aabbs, hb, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (the slab is solid)
                     } else if (medic_hospital_line(line, hb)) ++hways;
+                    else garden_line(line, hb);      // (planters, beds, trees: garden_world.cpp)
                 }
                 std::fclose(fp);
             }
@@ -1172,6 +1173,14 @@ void VulkanEngine::globe_update() {
         static const bool test_near = std::getenv("VIBE_TEST_NEAR_CHART") != nullptr;
         // (and at the wheel: the jeep's physics is in home's coordinates - jeep.cpp)
         if (rh < (test_near ? 3000.0 : globe::kHomeNear) || ((up > globe::kHighDown || jeep_driving()) && rh < globe::kHomeReach)) return;
+        // AT AN AIRCRAFT'S CONTROLS: home's chart, however far and however low (2026-12-01, the owner
+        // flying: "trees suddenly disappearing and appearing again ... multiple times"). The aircraft
+        // is flown in home's coordinates and is not carried into another chart (pilot.cpp) - under
+        // 900 m, 12 km out, the player was put into a near chart and pulled back by the aircraft
+        // the next frame: a change of chart EVERY frame (1 600 in a few seconds of a test flight),
+        // each one dropping what the woods' generators had under way - no trees at all out there,
+        // and everything that follows the chart laid out again each time.
+        if (pilot_flying()) return;
     } else {
         const glm::dvec3 G = globe::to_planet(c, x, z);
         rh = glm::length(globe::home_az(G));

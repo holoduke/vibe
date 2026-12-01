@@ -143,9 +143,9 @@ struct VulkanEngine::WvState {
 };
 
 uint32_t VulkanEngine::wv_quota(size_t a) const {
-    if (a >= veg_arch_.size() || veg_arch_[a].species > 2) return 0;
+    if (a >= veg_arch_.size() || veg_arch_[a].species > 2 || veg_arch_[a].garden >= 0) return 0;      // (garden plants are not streamed)
     size_t n = 0;
-    for (const auto& A : veg_arch_) if (A.species <= 2) ++n;
+    for (const auto& A : veg_arch_) if (A.species <= 2 && A.garden < 0) ++n;
     // Twice an even share: species are not used evenly (pines up high, broadleaf low).
     return uint32_t(std::max<size_t>(2 * size_t(kWvPool) / std::max<size_t>(n, 1), 3000));
 }
@@ -280,6 +280,10 @@ glm::dvec2 chart_to_key(const globe::Chart& C, const glm::dvec2& p) {
 // `lite`: only the trees the far levels show (rank under kFarRank[0]) - the same trees, in the
 // same order, as the head of the whole cell's list (every decision below is made the same way;
 // the others are only skipped sooner).
+// (VIBE_LOG_WVEG: cells the generators made since the last line, the time they took, how many were made across a change of chart and not used)
+std::atomic<uint64_t> g_gen_us{0};
+std::atomic<uint32_t> g_gen_n{0}, g_gen_dropped{0};
+
 std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState& S, bool lite) {
     auto out = std::make_shared<CellData>();
     out->lite = lite;
@@ -622,6 +626,7 @@ void VulkanEngine::wv_update(glm::vec3 eye) {
         for (size_t a = 0; a < veg_arch_.size(); ++a) {
             const auto& A = veg_arch_[a];
             S.arch_h.push_back(A.height);
+            if (A.garden >= 0) continue;                                         // (garden plants: only in the buildings' planters - garden.h)
             if (A.dead && A.species < 2) S.dead_tree[A.species] = int(a);       // (the snags: one tree in forty, below)
             else if (A.species == 0) (A.old ? S.old_pines : S.pines).push_back(int(a));
             else if (A.species == 1) (A.old ? S.old_broads : S.broads).push_back(int(a));
@@ -648,8 +653,11 @@ void VulkanEngine::wv_update(glm::vec3 eye) {
                     }
                     const uint32_t serial0 = globe::chart_serial();
                     const uint32_t ground0 = W.ground_serial.load();
+                    const auto g0 = std::chrono::steady_clock::now();
                     auto d = generate_cell(k.k, W, k.lite);
-                    if (serial0 != globe::chart_serial()) continue;        // (made while the engine changed chart: half in each - not used)
+                    g_gen_us.fetch_add(uint64_t(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - g0).count()));
+                    g_gen_n.fetch_add(1);
+                    if (serial0 != globe::chart_serial()) { g_gen_dropped.fetch_add(1); continue; }        // (made while the engine changed chart: half in each - not used)
                     d->ground_serial = ground0;
                     std::lock_guard<std::mutex> lk(W.mu);
                     W.done.emplace_back(k.k, std::move(d));
@@ -694,10 +702,21 @@ void VulkanEngine::wv_update(glm::vec3 eye) {
     // was the frame-rate drop in space - a full rescan and thousands of new requests every frame.
     const auto now = std::chrono::steady_clock::now();
     const float dt = std::max(std::chrono::duration<float>(now - S.last_t).count(), 1e-3f);
-    const float speed = S.last_eye.x > 1e8f ? 0.0f : glm::distance(eye, S.last_eye) / dt;
+    // THE SPEED IS THE GAME'S, NOT THE CLOCK'S (2026-12-01, the owner flying: "trees suddenly
+    // disappearing and appearing again ... multiple times"). It was the eye's move divided by the
+    // wall clock's time between two calls - but the game moves by its own step: the frame after
+    // a hitch catches up a long step in a short moment, a frame-generated frame is half as long
+    // as its step, a seat entered or a chart changed is a jump. Each read as thousands of
+    // metres a second, and at over 900 everything is given back and made again - every tree in
+    // sight gone and growing back, 559 times in one test flight at 290 m/s. Now: the move over
+    // the game's step, and "too fast" only when it has been so for half a second on end.
+    const float step = std::max(last_frame_dt_, 1e-3f);
+    const float speed = S.last_eye.x > 1e8f ? 0.0f : glm::distance(eye, S.last_eye) / step;
     S.last_eye = eye; S.last_t = now;
+    static float fast_s = 0.0f;
+    fast_s = speed > 900.0f ? fast_s + step : 0.0f;
     const float height = eye.y - rt_.water_level;
-    if (height > far_m + 400.0f || speed > 900.0f) {
+    if (height > far_m + 400.0f || fast_s > 0.5f) {
         if (!S.parked) {
             {
                 std::lock_guard<std::mutex> lk(S.mu);
@@ -726,6 +745,7 @@ void VulkanEngine::wv_update(glm::vec3 eye) {
                 veg_rt_valid_ = false;
             }
             S.parked = true;
+            log::infof("[wveg] the woods given up: height %.0f m, speed %.0f m/s for %.1f s (the eye moved %.1f m in a step of %.2f ms)", double(height), double(speed), double(fast_s), double(speed * step), double(step) * 1000.0);
         }
         S.scan_eye = eye;                       // (the near-field bake reads it)
         return;
@@ -910,6 +930,8 @@ void VulkanEngine::wv_update(glm::vec3 eye) {
                 if (kv.second.data->lite) ++lite;
                 bytes += kv.second.data->items.capacity() * sizeof(VegInstance) + kv.second.data->cols.capacity() * sizeof(collision::AABB) + sizeof(CellData);
             }
+            { const uint32_t gn = g_gen_n.exchange(0), gd = g_gen_dropped.exchange(0); const uint64_t gu = g_gen_us.exchange(0);
+              log::infof("[wveg] generators: %u cells since the last line, %.1f ms each, %u not used (the chart changed), chart serial %u, eye (%.0f, %.0f)", gn, gn ? double(gu) / 1000.0 / double(gn) : 0.0, gd, globe::chart_serial(), double(eye.x), double(eye.z)); }
             log::infof("[wveg] to %.0f m: %zu cells in range, %zu made (%zu lite), %zu waiting, %zu plants live of %u, cell data %zu KB, scan %.2f ms",
                        far_m, S.cells.size(), made, lite, want_jobs.size(), size_t(kWvPool) - S.free_slots.size(), unsigned(kWvPool), bytes / 1024,
                        std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - now).count());

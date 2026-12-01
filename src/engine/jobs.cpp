@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <exception>
 #include <mutex>
@@ -191,6 +192,9 @@ void parallel_for(int count, int grain, const std::function<void(int, int)>& fn)
 
 LowPriority::LowPriority() {
 #ifdef _WIN32
+    // (VIBE_NO_LOW_PRIORITY=1: the loaders at normal priority, as before 2026-12-01 - to compare)
+    static const bool off = std::getenv("VIBE_NO_LOW_PRIORITY") != nullptr;
+    if (off) return;
     const HANDLE t = GetCurrentThread();
     old_ = GetThreadPriority(t);
     if (old_ != THREAD_PRIORITY_ERROR_RETURN && old_ > THREAD_PRIORITY_BELOW_NORMAL)
