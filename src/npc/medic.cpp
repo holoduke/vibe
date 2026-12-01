@@ -134,6 +134,7 @@ struct Medic::Impl {
     std::vector<Case> cases;
     uint32_t  next_id = 1;
     float     acc = 0.0f;
+    std::vector<Unit> before;                  // (the units as they were before the last step: what is drawn is blended from them - units())
     std::vector<Done> done, recent;            // (recent: the last few, sent to the others every time)
     std::vector<glm::vec3> last_way;
     // replica
@@ -585,25 +586,42 @@ void Medic::update(float dt) {
     d_->acc += dt;
     while (d_->acc >= kDt) {
         d_->acc -= kDt;
+        d_->before.clear();
+        for (const Amb& A : d_->amb) d_->before.push_back(d_->unit_of(A));
         d_->dispatch();
         for (Amb& A : d_->amb) d_->step_amb(A);
     }
 }
 
+// From a (earlier) toward u (later) by t: where it is drawn between two states.
+static void medic_blend(const Medic::Unit& a, Medic::Unit& u, float t) {
+    auto lerp_yaw = [&](float y0, float y1) { return y0 + std::remainder(y1 - y0, 6.2831853f) * t; };
+    if (glm::distance(a.pos, u.pos) < 30.0f) { u.pos = glm::mix(a.pos, u.pos, t); u.yaw = lerp_yaw(a.yaw, u.yaw); u.speed = a.speed + (u.speed - a.speed) * t; }
+    for (int k = 0; k < 2; ++k)
+        if (a.crew[k].shown && u.crew[k].shown && glm::distance(a.crew[k].pos, u.crew[k].pos) < 5.0f) { u.crew[k].pos = glm::mix(a.crew[k].pos, u.crew[k].pos, t); u.crew[k].yaw = lerp_yaw(a.crew[k].yaw, u.crew[k].yaw); }
+    if (a.stretcher.shown && u.stretcher.shown && glm::distance(a.stretcher.pos, u.stretcher.pos) < 5.0f) { u.stretcher.pos = glm::mix(a.stretcher.pos, u.stretcher.pos, t); u.stretcher.yaw = lerp_yaw(a.stretcher.yaw, u.stretcher.yaw); }
+}
+
+// What is drawn (2026-12-01, "the ambulances move in steps while the game runs smoothly"): the service
+// steps ten times a second; between two steps every frame is blended from the state before the last
+// step to the last one by how far the next step has come (a tenth of a second behind, never ahead) -
+// the way npc::World::views does. A replica blends between the host's last two states the same way.
 void Medic::units(std::vector<Unit>& out) const {
     out.clear();
-    if (!d_->replica) { for (const Amb& A : d_->amb) out.push_back(d_->unit_of(A)); return; }
+    if (!d_->replica) {
+        const float t = std::clamp(d_->acc / kDt, 0.0f, 1.0f);
+        const bool blend = d_->before.size() == d_->amb.size();
+        for (size_t i = 0; i < d_->amb.size(); ++i) {
+            Unit u = d_->unit_of(d_->amb[i]);
+            if (blend) medic_blend(d_->before[i], u, t);
+            out.push_back(u);
+        }
+        return;
+    }
     const float t = std::clamp(d_->since / std::max(d_->gap, 0.05f), 0.0f, 1.0f);
     for (size_t i = 0; i < d_->snap_b.size(); ++i) {
         Unit u = d_->snap_b[i];
-        if (i < d_->snap_a.size()) {
-            const Unit& a = d_->snap_a[i];
-            auto lerp_yaw = [&](float y0, float y1) { return y0 + std::remainder(y1 - y0, 6.2831853f) * t; };
-            if (glm::distance(a.pos, u.pos) < 30.0f) { u.pos = glm::mix(a.pos, u.pos, t); u.yaw = lerp_yaw(a.yaw, u.yaw); }
-            for (int k = 0; k < 2; ++k)
-                if (a.crew[k].shown && u.crew[k].shown && glm::distance(a.crew[k].pos, u.crew[k].pos) < 5.0f) { u.crew[k].pos = glm::mix(a.crew[k].pos, u.crew[k].pos, t); u.crew[k].yaw = lerp_yaw(a.crew[k].yaw, u.crew[k].yaw); }
-            if (a.stretcher.shown && u.stretcher.shown && glm::distance(a.stretcher.pos, u.stretcher.pos) < 5.0f) { u.stretcher.pos = glm::mix(a.stretcher.pos, u.stretcher.pos, t); u.stretcher.yaw = lerp_yaw(a.stretcher.yaw, u.stretcher.yaw); }
-        }
+        if (i < d_->snap_a.size()) medic_blend(d_->snap_a[i], u, t);
         out.push_back(u);
     }
 }

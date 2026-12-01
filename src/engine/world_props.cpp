@@ -4,6 +4,7 @@
 #include "engine/road.h"
 #include "engine/terrain.h"
 #include "engine/airfield.h"
+#include "engine/quarry.h"
 #include "engine/water_course.h"
 #include "engine/lsystem.h"
 #include "engine/log.h"
@@ -333,6 +334,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
             if ((x - k.x) * (x - k.x) + (z - k.y) * (z - k.y) < k.z * k.z) return true;
         if (wc::stream_distance(glm::vec2(x, z), P.water_level) < 2.0f) return true;      // (not in the stream: engine/water_course.h)
         if (airfield::clear_of(x, z, 25.0f)) return true;                                    // (not on the airfield: engine/airfield.h)
+        if (quarry::clear_of(x, z, 6.0f)) return true;                                        // (nor in the quarry: engine/quarry.h)
         if (!std::getenv("VIBE_NO_SANDSTONE_GROUND") && rockf::sand_ground(x, z) > 0.0f) return true;   // (the white sandstone country is bare, its soft edge too: vk_engine/rock_sandstone.h)
         return false;
     };

@@ -7,7 +7,7 @@
 //   mode 2  ... along z, the checkerboard sign, and the displacement picture (x: choppy x,
 //           y: height, z: choppy z; metres)
 //   mode 3  the gradient picture: the slope (per metre, central difference) and the FOLD
-//           1 - Jacobian of the choppy displacement (whitecaps where > 0); w: height
+//           1 - Jacobian of the choppy displacement (whitecaps where > 0); w: the slope's square
 //   mode 4  one step of the ripple field round the camera: the wave equation on 512 x 512 cells
 //           of 12.5 cm, reflected where the ground stands above the water (banks, stones),
 //           carried by the river's and the stream's current, fed by impulses (people wading,
@@ -163,7 +163,10 @@ void mode_grad(uvec3 id) {
     float jxx = (xp.x - xm.x) * inv, jzz = (zp.z - zm.z) * inv;
     float jxz = (zp.x - zm.x) * inv, jzx = (xp.z - xm.z) * inv;
     float J = (1.0 + jxx) * (1.0 + jzz) - jxz * jzx;
-    imageStore(u_grad, q, vec4(slope, 1.0 - J, o.y));
+    // w: the slope's square (sx^2 + sz^2) - its mips are the mean square over a footprint, so the shading
+    // gets the slope variance a pixel hides (E[s^2] - E[s]^2, LEAN / Toksvig) and widens its lobe by it
+    // (water_waves.glsl ww_fft_slope_var). (Was the height: nothing read it there - the CPU twin reads 52.)
+    imageStore(u_grad, q, vec4(slope, 1.0 - J, dot(slope, slope)));
 }
 
 // ---------------------------------------------------------------- the ripple field

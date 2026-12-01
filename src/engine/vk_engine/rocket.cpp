@@ -407,6 +407,7 @@ void VulkanEngine::place_launch_site() {
     place_bridges();
     place_castle_parking();
     airfield_init();                     // (the airfield north of the river: its roofs, pads, colliders - its model is streamed: airfield.cpp)
+    quarry_init();                       // (the sandstone quarry west of the castle: its colliders, floodlights, roofs - its model is streamed: quarry.cpp)
 
     launch_pad_ = pad;
     // A field of yellow flowers round the site: on the level terrace, from the apron out.

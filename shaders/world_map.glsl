@@ -316,7 +316,8 @@ float wm_tower(float h, vec2 wp) {
     if (abs(wp.x - 1781.0) > 143.0 || abs(wp.y - 4036.0) > 182.0) return h;
     return mix(65.55, h, smoothstep(0.0, 1.0, wm_tw_out(wp)));       // (45 cm under the paving: kTowerGround)
 }
-float wm_height(float a, vec2 wp, float wl) { return wm_river(wm_tower(wm_station(wm_airfield(wm_pad(wm_height_land(a, wp, wl), wp), wp), wp), wp), wp, wl); }
+#include "quarry_region.glsl"   // (the sandstone quarry: its pit, benches, ramp, yard - src/engine/quarry.h)
+float wm_height(float a, vec2 wp, float wl) { return wm_river(wm_tower(wm_station(qr_ground(wm_airfield(wm_pad(wm_height_land(a, wp, wl), wp), wp), wp), wp), wp), wp, wl); }
 
 // Where woods grow (0 = open ground, 1 = closed forest) at world position wp (m), for ground
 // height h, the ground normal's y, and the water level. One rule for the whole world: the far

@@ -87,6 +87,7 @@
             wt_gx = vec2(-hz.y, hz.x) * px;
             wt_gy = hz * (px / max(abs(rd.y), 0.03));
         }
+        float wt_sea_var = 0.0;     // the wind sea's slope variance hidden in the pixel (the glint's width; ww_fft_slope_var)
         float wt_fold = 0.0;        // the wind sea's fold (> 0 where its surface crowds together: whitecaps)
         vec3 wnor;
         float pm_foam_tex = 1.0;  // 1 = no extra foam; <1 darkens
@@ -207,9 +208,23 @@
                     // their slopes filtered over the pixel through the mips are the sea's glitter and
                     // its far look; far out the gusts and slicks above still vary their strength.
                     // (They replace the analytic wave field and trains below: VIBE_NO_FFT=1 brings those back.)
-                    vec3 sf = ww_fft_slope(wpos.xz, wt_gx, wt_gy, vec4(1.0));
-                    g_sea = sf.xy * sea_amp;
-                    wt_fold = sf.z * sea_k;
+                    if (wt_sea_new) {
+                        // (2026-12-01) At the undisplaced point that the choppy motion carried to this pixel
+                        // (water_waves.glsl ww_fft_undisplace - the geometry's own place, so crests and their
+                        // light agree), the long cascades faded toward the coast as the surface's height is
+                        // (wt_fft_k: the slope of a wave the surface no longer has read as spikes on flat
+                        // water), and the slope variance the footprint hides kept for the glint's width.
+                        vec2  up = ww_fft_undisplace(wpos.xz, foot, wt_fft_k);
+                        float lk = clamp(wt_fft_k / max(sea_k, 1e-3), 0.0, 1.0);
+                        vec4  sv = ww_fft_slope_var(up, wt_gx, wt_gy, vec4(lk, lk, 1.0, 1.0));
+                        g_sea = sv.xy * sea_amp;
+                        wt_fold = sv.z * sea_k;
+                        wt_sea_var = sv.w * sea_amp * sea_amp * sea_k * sea_k;
+                    } else {
+                        vec3 sf = ww_fft_slope(wpos.xz, wt_gx, wt_gy, vec4(1.0));
+                        g_sea = sf.xy * sea_amp;
+                        wt_fold = sf.z * sea_k;
+                    }
                 } else if (sea_far < 1.0) {
                     float tm = 1.0 + wave_t * 0.8;
                     float e  = max(foot, 0.04);
@@ -1526,7 +1541,11 @@
         {
             vec3  dnx = dFdx(wnor), dny = dFdy(wnor);
             float var_px = clamp(0.5 * (dot(dnx, dnx) + dot(dny, dny)), 0.0, 0.25);
-            float a2 = 1.6e-7 + 2.0 * var_px + 0.15 * (0.003 + 0.00512 * wt_W) + 2.0 * wt_fine_var;
+            // (+ wt_sea_var: the cascades' slope variance inside the pixel - far and sub-pixel waves widen the
+            //  lobe into a glossy sheen instead of single-pixel sparkle; the screen-space term below then only
+            //  carries what is not the cascades', so it is cut by the share the cascades explain)
+            if (wt_sea_new) var_px = max(var_px - wt_sea_var, 0.0);
+            float a2 = 1.6e-7 + 2.0 * var_px + 0.15 * (0.003 + 0.00512 * wt_W) + 2.0 * wt_fine_var + wt_sea_var;
             float NH = max(dot(wnor, H), 0.0), NL = max(dot(wnor, sunDirW), 0.0), NV = max(cosV, 1e-3);
             float dd = 1.0 + (a2 - 1.0) * NH * NH;
             float D = a2 / (3.14159265 * dd * dd);
@@ -2180,6 +2199,21 @@
                     float wall1 = 1.0 - smoothstep(0.04 + 0.22 * thick, 0.16 + 0.55 * thick, c1);
                     float wall2 = 1.0 - smoothstep(0.03 + 0.15 * thick, 0.14 + 0.40 * thick, c2);
                     float lace  = max(wall1, 0.75 * wall2 * mix(0.4, 1.0, wall1 + thick));
+                    // THE SEA'S FOAM (2026-12-01, "the foam on the beach reads as polka dots"): the cell walls
+                    // above (Voronoi F1 thresholds) left round holes of equal size everywhere - a lake's lace
+                    // the owner asked for, not surf. At the sea the foam is the reference's kind of texture
+                    // (terrain_rm_water.glsl wt_foam_tex: streaks, ridged veins, clumps - noise, nothing
+                    // that repeats) carried in two phases by the water's to-and-fro (the solver's current by
+                    // the shore, else a drift down the wind) and stretched along it, thresholded softly by the
+                    // amount, and broken into rafts and open patches by a slow noise.
+                    if (wt_seak > 0.01) {
+                        vec2  sfl = wt_sw.k > 0.05 && dot(wt_sw.vel, wt_sw.vel) > 0.0025 ? wt_sw.vel : scene.water_wind.xy * 0.3;
+                        float T   = wt_foam_tex(wpos.xz, sfl * 1.6, wave_t, max(t_water, 0.05) * 2.0 * scene.viewport.w);
+                        float sl  = smoothstep(0.66 - 0.42 * thick, 0.86 - 0.30 * thick, T);
+                        float bn  = noise2(wpos.xz * 0.32 + vec2(wave_t * 0.03, -wave_t * 0.02) + 13.0) * 0.7 + noise2(wpos.xz * 0.9 + 5.0) * 0.3;
+                        sl *= mix(smoothstep(0.28, 0.66, bn), smoothstep(0.10, 0.42, bn), thick);
+                        lace = mix(lace, sl, wt_seak);
+                    }
                     band = min(band * 1.5, 1.0) * mix(lace, 1.0, 0.10 * thick);
                     // (the surf's bore and the swash's leading edge: white water, solid - the lace is for the foam left behind)
                     if (su_on()) band = max(band, smoothstep(0.55, 0.95, wt_surf_foam));
@@ -2515,12 +2549,18 @@
         if (RMDBG(134217728) && RMDBG(33554432)) col_w = vec3(dbg_band0, foam_cover, dbg_wcap);
         if (RMDBG(134217728) && RMDBG(67108864)) col_w = vec3(wt_dbg_white, wt_sw_white, dbg_rip);
         if (RMDBG(134217728) && RMDBG(8388608)) col_w = wt_dbg_rel;
+        bool wt_cut = false;     // (the cut-out over an object in the water ran here: its pixels are not marked as water below)
 #if defined(VIBE_WATER_PASS)
         // The stochastic cut-out over an object in the water (wt_ob_t above): the water's opacity a -
         // its froth is opaque - and a per-pixel, per-frame threshold (interleaved gradient noise); where
         // the water is not drawn the object, drawn after it, shows. The drawn share is divided by a
         // (at most x 5), so on average: the water's light + what comes through x the object.
+        // (2026-12-01, the screen-door round the sea's rocks: the cut-out is meant to be averaged over frames, but
+        //  a water pixel marks itself 0.66 and the upscalers then keep little history for it (taa.frag, taau.frag
+        //  x 0.45, the reference's fresh-sample term) - the threshold's pattern stood on the screen as a cross-hatch.
+        //  The cut-out's own water pixels are marked 0.63 instead: full history, so the pattern resolves.)
         if (wt_ob_t > 0.0 && wt_ob_T > 0.0 && !cam_under) {
+            wt_cut = true;
             float a = 1.0 - wt_ob_T * (1.0 - clamp(wt_dbg_white, 0.0, 1.0));
             float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(scene.rt_flags.w & 63), vec2(0.06711056, 0.00583715))));
             if (ign > a) discard;
@@ -2537,7 +2577,7 @@
             vec3  gn = wt_guide_n / (abs(wt_guide_n.x) + abs(wt_guide_n.y) + abs(wt_guide_n.z));
             vec2  oe = gn.z >= 0.0 ? gn.xy : (1.0 - abs(gn.yx)) * vec2(gn.x >= 0.0 ? 1.0 : -1.0, gn.y >= 0.0 ? 1.0 : -1.0);
             outGBuffer0 = vec4(clamp(wt_guide_alb, vec3(0.0), vec3(1.0)), 8.0 / 255.0);
-            outGBuffer1 = vec4(oe * 0.5 + 0.5, 0.66, 0.0);
+            outGBuffer1 = vec4(oe * 0.5 + 0.5, wt_cut ? 0.63 : 0.66, 0.0);
             if (cam_under) { outGBuffer0.rgb = clamp(col_w, vec3(0.0), vec3(1.0)); outGBuffer1 = vec4(0.5, 0.5, 0.7, 0.0); }
         }
 #else /* VIBE_WATER */

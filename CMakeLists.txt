@@ -292,6 +292,7 @@ add_library(vibe_core STATIC
     src/npc/commute.cpp
     src/npc/road_graph.cpp
     src/npc/medic.cpp
+    src/npc/quarry.cpp
     src/engine/car_damage.cpp
     src/engine/cage_car.cpp
     src/engine/car_entry.cpp
@@ -489,6 +490,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/multiplayer.cpp
     src/engine/vk_engine/npc_world.cpp
     src/engine/vk_engine/medic_world.cpp
+    src/engine/vk_engine/quarry.cpp
     src/engine/vk_engine/npc_hits.cpp
     src/engine/vk_engine/ui_gamehud.cpp
     src/engine/cpu_prof.cpp

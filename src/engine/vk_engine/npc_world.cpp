@@ -12,6 +12,7 @@
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/highway.h"
 #include "engine/airfield.h"
+#include "engine/quarry.h"
 #include "engine/net/net_anim.h"
 #include "engine/terrain.h"
 #include "engine/log.h"
@@ -642,6 +643,9 @@ void VulkanEngine::npc_tick(float dt) {
             // ground crew, pilots in the briefing room. VIBE_NO_AIRFIELD=1: none.
             if (!std::getenv("VIBE_NO_AIRFIELD") && !npc_->add_site("assets/airfield/airfield.nav", glm::vec3(airfield::kOriginX, airfield::kLevel, airfield::kOriginZ)))
                 log::warnf("[npc] assets/airfield/airfield.nav missing - nobody on the airfield");
+            // The quarry's workers (tools/quarry/make_quarry.py writes its nav; "dress worker": high-vis and hard hats).
+            if (!std::getenv("VIBE_NO_QUARRY") && !npc_->add_site("assets/quarry/quarry.nav", glm::vec3(quarry::kOriginX, quarry::kF, quarry::kOriginZ)))
+                log::warnf("[npc] assets/quarry/quarry.nav missing - nobody at the quarry");
         }
         // The soldiers' run: from the launch pad along the coast road (on its edge, the side the
         // castle lane leaves it) and up the lane to the castle's car park - and back.
@@ -778,7 +782,41 @@ void VulkanEngine::npc_tick(float dt) {
     medic_tick(dt, kFast);
     medic_views(npc_views_);
     medic_place_stretchers();
+    // THE QUARRY'S LORRIES (quarry.cpp, npc/quarry.h): the same way, after the ambulances' views
+    quarry_tick(dt, kFast);
+    quarry_views(npc_views_);
+    quarry_place_loads();
     npc_cars_place(npc_views_, dt);
+    // VIBE_LOG_NPC_SMOOTH=1: how evenly the NPC cars' drawn bodies move (2026-12-01, "the ambulances and the
+    // lorries move in steps"): per shown car that drives, the drawn speed (the body's ground-plan move over the
+    // frame's dt) over 120 frames - its mean, spread (std / mean) and least and most; a car in steps has a
+    // spread near 1 or more and frames that do not move at all.
+    if (static const bool ls = std::getenv("VIBE_LOG_NPC_SMOOTH") != nullptr; ls && dt > 1e-4f) {
+        struct Acc { int agent = -1; glm::vec2 last{0.0f}; double s = 0.0, ss = 0.0; float lo = 1e9f, hi = 0.0f; int n = 0; };
+        static std::vector<Acc> acc;
+        acc.resize(npc_cars_.size());
+        for (size_t k = 0; k < npc_cars_.size(); ++k) {
+            const NpcCar& c = npc_cars_[k]; Acc& A = acc[k];
+            const glm::vec2 p(c.last.x, c.last.z);          // (where npc_cars_place put the body this frame: its view's place)
+            const bool drives = c.agent >= 0 && size_t(c.agent) < npc_views_.size() && npc_views_[size_t(c.agent)].pose == npc::Pose::Drive && std::abs(npc_views_[size_t(c.agent)].speed) > 2.0f;
+            if (c.agent != A.agent || !drives) { A = Acc(); A.agent = drives ? c.agent : -1; A.last = p; continue; }
+            const float v = glm::distance(p, A.last) / dt;
+            A.last = p; A.s += v; A.ss += double(v) * v; A.lo = std::min(A.lo, v); A.hi = std::max(A.hi, v); ++A.n;
+        }
+        if (frame_number_ % 120 == 0) {
+            for (size_t k = 0; k < acc.size(); ++k) {
+                Acc& A = acc[k];
+                if (A.n < 30) continue;
+                const npc::View& v = npc_views_[size_t(A.agent)];
+                const double m = A.s / A.n, sd = std::sqrt(std::max(0.0, A.ss / A.n - m * m));
+                const int kind = npc::car_kind(v.look);
+                log::infof("[npc-smooth] car %d (%s) at %.0f m: drawn speed mean %.2f m/s, spread %.3f, least %.2f, most %.2f over %d frames (its speed %.1f)", A.agent,
+                           kind == npc::kAmbulance ? "ambulance" : kind == npc::kTipper ? "tipper" : (v.style & npc::kCarBus) ? "bus" : "car",
+                           double(glm::distance(v.pos, player_.eye_position())), m, m > 1e-3 ? sd / m : 0.0, double(A.lo), double(A.hi), A.n, double(v.speed));
+                const int agent = A.agent; A = Acc(); A.agent = agent; A.last = glm::vec2(npc_cars_[k].last.x, npc_cars_[k].last.z);
+            }
+        }
+    }
     police_place(dt);                          // (the police cars' light bars and sirens; VIBE_LOG_TRAFFIC - jeep.cpp)
     {
         const auto t_pose = std::chrono::steady_clock::now();

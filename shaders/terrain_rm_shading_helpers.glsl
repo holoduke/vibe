@@ -617,6 +617,11 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
             float flat_s = smoothstep(0.55, 0.85, slope);
             col = mix(col, srock, sw_in * (1.0 - flat_s));
             col = mix(col, sandc, rm_band(g_mat_h, 0.42, sw * flat_s * (1.0 - 0.5 * grass_amt)));
+            // THE QUARRY's working ground (quarry_region.glsl qr_haul: the pit's floor, the yard, the
+            // ramp): crushed sand and stone driven hard - paler, greyer, finer than the sand round it;
+            // darker bands where the wheels run (along x, the yard's lanes), oil and wet patches.
+            float qh = qr_haul(pos.xz) * flat_s;
+            if (qh > 0.001) col = mix(col, qr_grit(pos.xz, cam_d), qh);      // (quarry_region.glsl qr_grit; the light pass lays it again over the scan's tint)
         }
     }
 

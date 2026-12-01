@@ -11,7 +11,8 @@ namespace vibe::npc {
 enum CarKind : uint8_t {
     kSportsCar = 0, kSaloon = 1, kPickup = 2, kHatchback = 3, kEstate = 4, kSuv = 5, kVan = 6, kRoadster = 7, kTruck = 8,
     kAmbulance = 9,            // (2026-12-01: npc/medic.h's; no share of the traffic - net_state.h protocol 19)
-    kCarKinds = 10
+    kTipper = 10,              // (2026-12-01: the quarry's lorries, npc/quarry.h; no share of the traffic - protocol 21)
+    kCarKinds = 11
 };
 
 struct CarKindInfo {
@@ -38,12 +39,13 @@ inline constexpr CarKindInfo kCarKind[kCarKinds] = {
     { "roadster",  4,  9.0f,  9.0f, 2.35f, 1.02f, true  },
     { "truck",     6,  0.76f, 1.1f,  3.15f, 1.02f, false },
     { "ambulance", 0,  1.0f,  9.0f,  2.70f, 1.02f, false },      // (the hospital's: never drawn for the traffic)
+    { "tipper",    0,  0.70f, 1.0f,  3.20f, 1.02f, false },      // (the quarry's: never drawn for the traffic)
 };
 
 inline int car_kind(uint8_t look) { return int(look % kCarKinds); }
 inline int car_paint(uint8_t look) { return int(look / kCarKinds) % 10; }
 // A look of that kind keeping (as far as it can) the paint of `look`.
-inline uint8_t car_look(int kind, uint8_t look) { return uint8_t((int(look) / kCarKinds % 25) * kCarKinds + kind); }      // (25 x 10 kinds: under 256)
+inline uint8_t car_look(int kind, uint8_t look) { return uint8_t((int(look) / kCarKinds % 23) * kCarKinds + kind); }      // (23 x 11 kinds: under 256)
 // A kind for a random number 0..1, by the shares above.
 inline int car_kind_pick(float u) {
     int acc = 0;

@@ -37,6 +37,20 @@ vec3 ww_fft_slope(vec2 p, vec2 gx, vec2 gy, vec4 w) {
     }
     return s;
 }
+// The same, plus (w) the slope variance the pixel's footprint hides: per cascade E[s^2] - |E[s]|^2 from
+// the mips of the slope and of its square (water_sim.comp mode 3), summed with the weights squared -
+// waves too small for the pixel become a wider glint lobe (roughness), not sparkle (LEAN / Toksvig).
+vec4 ww_fft_slope_var(vec2 p, vec2 gx, vec2 gy, vec4 w) {
+    vec4 s = vec4(0.0);
+    for (int i = 0; i < 4; ++i) {
+        if (w[i] <= 0.001) continue;
+        float L = scene.water_fft_L[i];
+        vec4 g = textureGrad(WW_GRAD, vec3(p / L, float(i)), gx / L, gy / L);
+        s.xyz += w[i] * g.xyz;
+        s.w += w[i] * w[i] * max(g.w - dot(g.xy, g.xy), 0.0);
+    }
+    return s;
+}
 // Running water: the cascades laid in the course's own frame (fp = metres down the course and
 // across it, carried with the current as the caller's two phases do) so that their waves run
 // DOWN the current instead of with the wind - the spectrum's wind axis is put along the course.
@@ -65,6 +79,35 @@ float ww_fft_height(vec2 p, float foot, vec4 w) {
         h += k * textureLod(WW_DISP, vec3(p / L, float(i)), 0.0).y;
     }
     return h;
+}
+// THE CHOPPY SURFACE SEEN FROM ABOVE (2026-12-01). The cascades move each point of the sea sideways
+// (x z: the choppy displacement) as well as up; the projected grid draws them so, but a pixel's hit is
+// a place x on the DISPLACED surface. The point of the undisplaced sea that ended up at x is u with
+// u + k D(u) = x - found by fixed-point iteration (two steps: |dD/du| is well under 1 except where the
+// sea folds). The height there and every shading input (slope, fold, foam) belong to u, as the
+// reference's pixel shader samples them at the undisplaced place its vertices carry.
+// k: the cascades' weight here (the coast's fade); foot: the pixel's footprint (m) - a cascade whose
+// waves are smaller than it is left out, as ww_fft_height does.
+vec2 ww_fft_undisplace(vec2 x, float foot, float k) {
+    if (k <= 1e-4) return x;
+    vec2 u = x;
+    for (int it = 0; it < 2; ++it) {
+        vec2 d = vec2(0.0);
+        for (int i = 0; i < 4; ++i) {
+            float L = scene.water_fft_L[i];
+            float c = 1.0 - smoothstep(0.03, 0.12, foot / L);
+            if (c <= 0.001) continue;
+            d += c * textureLod(WW_DISP, vec3(u / L, float(i)), 0.0).xz;
+        }
+        u = x - k * d;
+    }
+    return u;
+}
+// The cascades' height at the DISPLACED place x (m about the level, x k): ww_fft_height at the
+// undisplaced point that moved there.
+float ww_fft_height_at(vec2 x, float foot, float k) {
+    if (k <= 1e-4) return 0.0;
+    return k * ww_fft_height(ww_fft_undisplace(x, foot, k), foot, vec4(1.0));
 }
 #endif
 

@@ -41,6 +41,7 @@
 #include "npc/car_kinds.h"
 #include "npc/car_handling.h"
 #include "npc/medic.h"
+#include "npc/quarry.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
@@ -407,6 +408,15 @@ void VulkanEngine::init_jeep() {
     add("assets/roadster",  { 0.04f, 0.16f, 0.08f }, roadster, -1.0f);
     add("assets/truck",     { 0.10f, 0.12f, 0.06f }, truck, -1.0f);
     add("assets/ambulance", { 0.86f, 0.86f, 0.84f }, van, -1.0f);       // (2026-12-01: the hospital's - npc/medic.h; the van with its kit, it drives like one)
+    // (2026-12-01: the quarry's tipper - npc/quarry.h; the truck's cab and chassis with a tipper body, a slow-revving
+    //  straight-six diesel - its sound the bus's, 600 - 2800 rpm - and a long box, heavier than the truck)
+    add("assets/tipper", { 0.85f, 0.40f, 0.05f }, [&](PhysicsWorld::VehicleDesc& t) {
+        truck(t);
+        t.mass = 7500.0f; t.front_drive = 0.0f;
+        t.gears = { 7.20f, 4.40f, 2.80f, 1.85f, 1.30f, 1.00f };
+        t.engine_torque = 1600.0f; t.engine_max_rpm = 2800.0f; t.engine_idle_rpm = 600.0f; t.final_drive = 5.6f;
+        t.torque_peak = 0.45f; t.shift_time = 0.75f;
+    }, -1.0f);
     g_mesh_file_cache_on = false; g_mesh_file_cache.clear();
     if (jeep_all_.empty()) return;
     // HANDLING, 2026-11-27 ("feels a bit sluggish, as if gravity is too low"). Every kind: it
@@ -1024,7 +1034,7 @@ void VulkanEngine::jeep_feed_world() {
         }
     }
     // -- what stands near --
-    const size_t sig = wv_cols_.size() * 31u + world_.aabbs.size() + lane_rock_cols_.size() * 7u + airfield_colliders().size() * 13u;
+    const size_t sig = wv_cols_.size() * 31u + world_.aabbs.size() + lane_rock_cols_.size() * 7u + airfield_colliders().size() * 13u + quarry_colliders().size() * 17u;
     if (glm::distance(p2, J.obst_centre) > 22.0f || sig != J.obst_sig) {
         J.obst_centre = p2; J.obst_sig = sig;
         std::vector<PhysicsWorld::OrientedBox> ob;
@@ -1039,6 +1049,7 @@ void VulkanEngine::jeep_feed_world() {
         for (const auto& a : wv_cols_) take(a);
         for (const auto& a : world_.aabbs) take(a);
         for (const auto& a : airfield_colliders()) take(a);        // (the airfield's buildings, fence and gate: airfield.cpp)
+        for (const auto& a : quarry_colliders()) take(a);          // (the quarry's plant, cabins, stockpiles, machines: quarry.cpp)
         hw_rail_boxes(pos, reach, ob);
         // (the rock formations are in the physics world as their own surface: rock_formations_gpu.cpp)
         if (ob.size() > 900) ob.resize(900);
@@ -3468,6 +3479,7 @@ void VulkanEngine::npc_cars_init() {
         static const int pool = std::getenv("VIBE_NPC_CAR_POOL") ? std::atoi(std::getenv("VIBE_NPC_CAR_POOL")) : 40;      // (for cars that move: 26 until 2026-12-01; the cars that stand have a pool of their own, below)
         int n = std::max(2, (int(npc::kCarKind[k].share) * pool + 50) / 100);
         if (k == npc::kAmbulance) n = dir_kind(m->dir) == npc::kAmbulance ? npc::Medic::kFleet : 0;      // (the hospital's fleet, all of it may stand in sight: npc/medic.h)
+        if (k == npc::kTipper) n = dir_kind(m->dir) == npc::kTipper ? npc::Quarry::kFleet : 0;           // (the quarry's lorries, all of them may be in sight: npc/quarry.h)
         for (int i = 0; i < n; ++i) npc_car_add(*m);
     }
     // THE CARS THAT STAND (2026-12-01: the commuters fill the tower's car park - npc/commute.h): a pool of its own,
@@ -3479,7 +3491,7 @@ void VulkanEngine::npc_cars_init() {
         static const int parked = std::getenv("VIBE_NPC_PARKED_POOL") ? std::atoi(std::getenv("VIBE_NPC_PARKED_POOL")) : 150;
         for (int k = 0; k < npc::kCarKinds; ++k) {
             JeepState* m = kind_model(jeep_all_, k);
-            if (!m || k == npc::kAmbulance || k == npc::kTruck) continue;
+            if (!m || k == npc::kAmbulance || k == npc::kTruck || k == npc::kTipper) continue;
             const int n = std::max(2, (int(npc::kCarKind[k].share) * parked + 50) / 100);
             for (int i = 0; i < n; ++i) { npc_car_add(*m); npc_cars_.back().still = true; }
         }
@@ -3560,6 +3572,7 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
             if (npc_cars_[k].agent >= 0) continue;
             if (npc_cars_[k].still && !standing(v)) continue;      // (one that moves: only the pool for cars that move)
             if ((dir_kind(npc_cars_[k].car->dir) == npc::kAmbulance) != (npc::car_kind(v.look) == npc::kAmbulance)) continue;      // (an ambulance's model only for an ambulance, and an ambulance only as one)
+            if ((dir_kind(npc_cars_[k].car->dir) == npc::kTipper) != (npc::car_kind(v.look) == npc::kTipper)) continue;          // (and a tipper's only for the quarry's lorries: npc/quarry.h)
             if (pick < 0) pick = int(k);
             if (dir_kind(npc_cars_[k].car->dir) == npc::car_kind(v.look) && npc_cars_[k].still == standing(v)) { pick = int(k); break; }
             if (pick >= 0 && !npc_cars_[size_t(pick)].still && npc_cars_[k].still && standing(v)) pick = int(k);      // (one that stands: rather of its own pool)
@@ -3569,7 +3582,7 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
         c.agent = w.second; c.roll = 0.0f; c.pitch = 0.0f; c.steer = 0.0f; c.last = v.pos; c.last_yaw = v.yaw; c.last_speed = v.speed;
         c.car->snow = (v.pose == npc::Pose::Drive && std::abs(v.speed) > 2.0f) ? 0.0f : 1.0f;      // (one that is under way has driven its snow off)
         c.car->posed = false;                                  // (it jumps there: no motion from where it was)
-        const glm::vec3 paint = (v.style & npc::kCarPolice) ? kPolicePaint : (v.style & npc::kCarAmbulance) ? glm::vec3(0.86f, 0.86f, 0.84f) : kPaint[npc::car_paint(v.look)];      // (the military police: olive drab; an ambulance white)
+        const glm::vec3 paint = (v.style & npc::kCarPolice) ? kPolicePaint : (v.style & npc::kCarAmbulance) ? glm::vec3(0.86f, 0.86f, 0.84f) : npc::car_kind(v.look) == npc::kTipper ? glm::vec3(0.85f, 0.40f, 0.05f) : kPaint[npc::car_paint(v.look)];      // (the military police: olive drab; an ambulance white)
         for (size_t i = 0; i < c.car->painted.size(); ++i)
             if (c.car->painted[i]) { CastleMeshGpu& g = jeep_draw_[c.car->draw_first + i]; g.tint = paint; g.fallback = paint; }
     }
@@ -4045,6 +4058,7 @@ void VulkanEngine::npc_feed_obstacles() {
         obs.push_back(o);
     }
     if (!off) medic_obstacles(obs);        // (and the ambulances: the traffic keeps behind them, goes round one that stands - medic_world.cpp)
+    if (!off) quarry_obstacles(obs);       // (and the quarry's lorries: quarry.cpp)
     npc_->set_obstacles(obs);
 }
 

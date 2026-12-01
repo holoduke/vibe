@@ -185,6 +185,7 @@ struct World::Impl {
     // are only there while a player is near (set_eyes): see wake_zones.
     struct Zone { glm::vec3 centre{0.0f}; float radius = 0.0f; bool awake = false; };
     std::vector<Zone> zones;
+    std::vector<uint8_t> worker_zones;       // (added sites whose people all wear Dress::Worker: "dress worker")
     std::vector<glm::vec3> eyes;             // where the players are (set_eyes)
     Rng zrng;                                // the added sites' own chances (the first site's life does not change with them)
     Rng hrng;                                // the hikers' own (likewise)
@@ -252,7 +253,7 @@ struct World::Impl {
     // `zone` 0: the site (everything there was is dropped). 1..: a site ADDED to it - its nodes,
     // seats and spots join the same lists (a link may name a node of a site read before it).
     bool parse(std::istream& in, uint8_t zone = 0) {
-        if (zone == 0) { nodes.clear(); node_of.clear(); seats.clear(); spots.clear(); bays.clear(); stops.clear(); paths.clear(); zones.clear(); }
+        if (zone == 0) { nodes.clear(); node_of.clear(); seats.clear(); spots.clear(); bays.clear(); stops.clear(); paths.clear(); zones.clear(); worker_zones.clear(); }
         const size_t node0 = nodes.size();
         std::string line;
         std::vector<std::pair<std::string, std::string>> links;
@@ -274,6 +275,8 @@ struct World::Impl {
                 Place p; p.kind = "bay"; ls >> p.p.x >> p.p.y >> p.p.z >> p.yaw; p.p += origin; bays.push_back(p);
             } else if (kw == "path") {
                 std::string nm; glm::vec3 p; ls >> nm >> p.x >> p.y >> p.z; paths[nm].push_back(p + origin);
+            } else if (kw == "dress") {             // ("dress worker": everybody of this site in high-vis and a hard hat - the quarry)
+                std::string d; ls >> d; if (d == "worker" && zone > 0) worker_zones.push_back(zone);
             }
         }
         for (const auto& l : links) {
@@ -2232,6 +2235,7 @@ void World::populate(uint32_t seed, int traffic) {
         auto add = [&](Role role, int seat, int spot) {
             if (int(w.agents.size()) >= kMaxAgents) return;
             Agent a; a.kind = Kind::Person; a.role = role; a.look = dressed(uint8_t(w.zrng.pick(256)), role);
+            if (std::find(w.worker_zones.begin(), w.worker_zones.end(), zone) != w.worker_zones.end()) a.look = uint8_t((a.look & 0x8F) | (uint8_t(Dress::Worker) << 4));
             a.zone = zone; a.home_seat = seat; a.home_spot = spot; a.hidden = true; a.asleep = true;
             a.pos = w.zones[zi].centre;
             w.agents.push_back(a);
@@ -2537,7 +2541,10 @@ void World::views(std::vector<View>& out) const {
     const float t = std::clamp(w.acc / gap, 0.0f, 1.0f);
     for (size_t i = 0; i < out.size() && i < w.prev.size(); ++i) {
         const View& a = w.prev[i]; View& b = out[i];
-        if (a.kind != b.kind || a.hidden != b.hidden || glm::distance(a.pos, b.pos) > 8.0f) continue;      // (appeared, or moved in one go: no blend)
+        // (appeared, or moved in one go: no blend. 2026-12-01: what a car drives in one gap is no jump - a
+        //  replica's gap is a quarter second, and a speeder at 47 m/s drives 12 m in it: it went in steps)
+        const float jump = std::max(8.0f, std::abs(b.speed) * gap * 1.5f + 2.0f);
+        if (a.kind != b.kind || a.hidden != b.hidden || glm::distance(a.pos, b.pos) > jump) continue;
         b.pos = glm::mix(a.pos, b.pos, t);
         b.yaw = wrap_pi(a.yaw + wrap_pi(b.yaw - a.yaw) * t);
         b.speed = a.speed + (b.speed - a.speed) * t;

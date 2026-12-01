@@ -1,6 +1,7 @@
 #include "engine/terrain.h"
 #include "engine/highway.h"
 #include "engine/airfield.h"
+#include "engine/quarry.h"        // (the sandstone quarry's pit and yard: quarry::ground - shaders/quarry_region.glsl)
 #include "engine/globe.h"
 #include "engine/region_tile.h"
 #include "engine/water_course.h"
@@ -372,7 +373,7 @@ inline float tower(float h, glm::vec2 wp) {
     if (std::abs(wp.x - 1781.0f) > 143.0f || std::abs(wp.y - 4036.0f) > 182.0f) return h;
     return glm::mix(kTowerGround, h, sstep(0.0f, 1.0f, tower_out(wp)));
 }
-inline float height(float a, glm::vec2 wp, float wl) { return river(tower(station(airfield::ground(pad(height_land(a, wp, wl), wp), wp.x, wp.y), wp), wp), wp, wl); }      // (the airfield: engine/airfield.h)
+inline float height(float a, glm::vec2 wp, float wl) { return river(tower(station(quarry::ground(airfield::ground(pad(height_land(a, wp, wl), wp), wp.x, wp.y), wp.x, wp.y), wp), wp), wp, wl); }      // (the airfield: engine/airfield.h)
 // (shaders/world_map.glsl wm_forest: keep in step)
 inline float forest(glm::vec2 wp, float h, float ny, float wl) {
     const float alt  = h - wl;
@@ -571,7 +572,7 @@ float world_natural_height(const glm::dvec3& G, float water_level, int octaves) 
     return natural_height_impl(G, water_level, octaves);
 }
 
-void world_ground_without_station(bool on) { wm::t_no_station = on; airfield::t_off = on; }
+void world_ground_without_station(bool on) { wm::t_no_station = on; airfield::t_off = on; quarry::t_off = on; }
 float world_ground_height_natural(float x, float z, float water_level, int octaves) {
     return world_ground_height_impl(x, z, water_level, octaves);
 }

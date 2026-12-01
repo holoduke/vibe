@@ -350,7 +350,10 @@ void VulkanEngine::water_sim_fill(SceneUBO& d) {
     static const bool no_refr = env_on("VIBE_NO_WATER_REFRACT"), no_caus = env_on("VIBE_NO_REFL_CAUSTICS");
     static const bool no_sdf = env_on("VIBE_NO_SHORE_SDF"), no_sky = env_on("VIBE_NO_WATER_SKY_AMB");
     const bool ok = g_ws.ok && rt_.water_enabled;
-    d.water_fft = glm::vec4(ok && !no_fft ? 1.0f : 0.0f, ok && !no_fft ? 1.0f : 0.0f, water_fft_bound(), g_ws.var_slope);
+    // (y: 2 = the choppy sea seen right - the hit refined on the grid, shading at the undisplaced place, the
+    //  slope variance in the glint (2026-12-01; terrain_raymarch.frag wt_sea_new); VIBE_OLD_SEA=1: 1, as before)
+    static const bool old_sea = env_on("VIBE_OLD_SEA");
+    d.water_fft = glm::vec4(ok && !no_fft ? 1.0f : 0.0f, ok && !no_fft ? (old_sea ? 1.0f : 2.0f) : 0.0f, water_fft_bound(), g_ws.var_slope);
     d.water_fft_L = glm::vec4(kL[0], kL[1], kL[2], kL[3]);
     d.water_rip = glm::vec4(g_ws.org, float(kRipN) * kRipCell, ok && !no_rip && g_ws.have_org ? 1.0f : 0.0f);
     d.water_flags = glm::vec4(no_refr ? 0.0f : 1.0f, no_caus ?  0.0f : (env_on("VIBE_DEBUG_REFL_CAUSTICS") ? 2.0f : 1.0f), no_sdf ? 0.0f : 1.0f, no_sky ? 0.0f : 1.0f);

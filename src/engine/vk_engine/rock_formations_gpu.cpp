@@ -18,6 +18,7 @@
 #include "engine/vk_engine/rock_sandstone.h"
 #include "engine/highway.h"
 #include "engine/airfield.h"
+#include "engine/quarry.h"
 #include "engine/terrain.h"
 #include "engine/road.h"
 #include "engine/globe.h"
@@ -189,6 +190,7 @@ void VulkanEngine::rockf_poll() {
             if (x > kCastlePark[0] - 8.0f - r && x < kCastlePark[2] + 8.0f + r && z > kCastlePark[1] - 8.0f - r && z < kCastlePark[3] + 8.0f + r) return true;
             if (x > kStationRect[0] - 12.0f - r && x < kStationRect[2] + 12.0f + r && z > kStationRect[1] - 12.0f - r && z < kStationRect[3] + 12.0f + r) return true;
             if (airfield::clear_of(x, z, 20.0f + r)) return true;                                            // the airfield (engine/airfield.h)
+            if (quarry::clear_of(x, z, r)) return true;                                                       // the quarry's pit and yard (engine/quarry.h): its rim keeps its boulders
             if (glm::length(glm::vec2(x, z)) < 95.0f + r) return true;                                        // the castle on its rock
             if (glm::distance(glm::vec2(x, z), glm::vec2(kLaunchSiteX, kLaunchSiteZ)) < 230.0f + r) return true;
             if (!road->empty() && road->distance(x, z) < road->half_width + road->shoulder + 1.0f + r) return true;

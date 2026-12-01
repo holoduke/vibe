@@ -13,6 +13,7 @@
 #include "engine/water_course.h"
 #include "engine/highway.h"
 #include "engine/airfield.h"
+#include "engine/quarry.h"
 #include "engine/texture.h"
 #include "engine/static_cells.h"
 
@@ -413,6 +414,23 @@ void VulkanEngine::init_world() {
                     if (base_ok) terrain_baseline_heights_[k] = airfield::ground(terrain_baseline_heights_[k], wx, wz);
                 }
             log::infof("[airfield] its terrace cut into %zu cells of the home tile", cut);
+        } WTM();
+        // The sandstone quarry (engine/quarry.h): its pit, benches, ramp and yard, the same way.
+        {
+            const int Wv = hm.width();
+            const bool base_ok = terrain_baseline_heights_.size() == hm.heights.size();
+            size_t cut = 0;
+            const int x0 = std::max(0, int((quarry::kBox[0] - hm.origin_x) / hm.cell)), x1 = std::min(Wv - 1, int((quarry::kBox[2] - hm.origin_x) / hm.cell) + 1);
+            const int z0 = std::max(0, int((quarry::kBox[1] - hm.origin_z) / hm.cell)), z1 = std::min(Wv - 1, int((quarry::kBox[3] - hm.origin_z) / hm.cell) + 1);
+            for (int z = z0; z <= z1; ++z)
+                for (int x = x0; x <= x1; ++x) {
+                    const size_t k = size_t(z) * Wv + x;
+                    const float wx = hm.origin_x + float(x) * hm.cell, wz = hm.origin_z + float(z) * hm.cell;
+                    const float nh = quarry::ground(hm.heights[k], wx, wz);
+                    if (nh != hm.heights[k]) { hm.heights[k] = nh; ++cut; }
+                    if (base_ok) terrain_baseline_heights_[k] = quarry::ground(terrain_baseline_heights_[k], wx, wz);
+                }
+            log::infof("[quarry] its pit and yard cut into %zu cells of the home tile (%.2f m a cell)", cut, double(hm.cell));
         } WTM();
         // A road's shelf inside the home tile (the castle lane: engine/highway.h). The tile's
         // ground is these baked heights, so the shelf is cut into them - and into the BASELINE

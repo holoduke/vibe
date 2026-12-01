@@ -818,6 +818,7 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     { CPU_SCOPE("rockf"); rockf_poll(); }                            // (rock formations near the player: rock_formations_gpu.cpp)
     { CPU_SCOPE("shop"); shop_poll(); }                             // (the mart's goods near the station: shop_goods.cpp)
     { CPU_SCOPE("airfield"); airfield_poll(); }                         // (the airfield's model streamed in near it: airfield.cpp)
+    { CPU_SCOPE("quarry"); quarry_poll(); }                             // (the quarry's works streamed in near it: quarry.cpp)
     { CPU_SCOPE("scree"); scree_poll(); }                            // (scree round the camera: scree_stream.cpp)
     river_stream::poll(allocator_, player_.eye_position(), globe::current().home, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24));   // (the river's plants beyond the home tile)
     if (veg_job_active_ && veg_job_.valid() &&

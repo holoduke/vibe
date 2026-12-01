@@ -1921,6 +1921,7 @@ After the reference game's deferred wetness pass and its sea (survey notes outsi
 - **Light inside the water from the fog volume** (`terrain_raymarch.frag wfx_light`, bindings 57 / 58 as `fx_fog.glsl` reads them): in the near 3/4 of the volume's slices, four taps along the refracted path to the bed: the sun's visibility there against the surface's, and the lamps' light - ADDED to the analytic in-scatter (never in place of it: that turned the castle lake grey), with the water's albedo and grey extinction.
 - **Lamps glinting on water** (`terrain_rm_main_water.glsl`): every lamp of `scene.lamp_lights` (the deferred pass's lamp list, binding 26, is not in the terrain pass's set) weighed by its mirror-GGX glint (the sun's lobe widened by the lamp's 0.17 m glass), one picked by weight, a ray of at most 10 m toward it, the sum kept where it is free.
 - **Foam lift**: where the cascades fold (`saturate(fold)^4`), the open sea stands up to 0.24 m higher - in the grid and in the search's `WT_SEA_H` (`wt_foam_lift`, the two long cascades). Not in the CPU twin.
+- **The choppy sea seen right** (2026-12-01, the owner's "spiky patterns close by"; `VIBE_OLD_SEA=1` restores the previous, `scene.water_fft.y` 1 instead of 2, `wt_sea_new` in the shaders). Found at the test beach (`1722 22.8 552`, yaw 1.571, `VIBE_TEST_WATER_WIND=10`): saw-toothed shards along the surf's fronts and the cascades' crests - the grid's 8 px triangles were the drawn surface (its hit was taken as it is), and the shading sampled the cascades at the DISPLACED place while the grid had moved each point sideways (choppy x 2), so light and shape disagreed; the long cascades' slopes stayed at full strength on the last 150 m where their height is faded out. Now: (1) `water_waves.glsl ww_fft_undisplace` - the undisplaced point u with u + k D(u) = x (two fixed-point steps; `ww_fft_height_at` the height there); the hit's `WT_SEA_H` uses it, and (2) within 150 m the grid's hit is only the start - three secant steps on `WT_SEA_H` along the ray (kept where |f| < 5 cm; at a fold the grid's hit stays); (3) the water pass (`terrain_rm_main_water.glsl`) samples slope and fold at u, the two long cascades weighted by the hit's coast fade (`wt_fft_k`, handed over in the hit record's y: 1 + 0.4 k); (4) slope variance (LEAN / Toksvig, which the reference does not have): `water_sim.comp` mode 3 writes the slope's square into the gradient picture's w (was the height, unread), its mips give E[s^2]; `ww_fft_slope_var` sums E[s^2] - E[s]^2 per cascade and the glint's alpha^2 takes it (the screen-space normal spread less that), so waves smaller than a pixel widen the lobe instead of sparkling. The grid's foam lift uses the two long cascades as the hit does. The spectrum, cascades, gains and the far sea are unchanged. Where the refine does not converge (a bore's near-vertical face, a fold) the pixel goes to the bracketing 6 + 4 step search instead of the grid's triangle (those were the remaining vertical teeth on a surf front). Same day: **the sea's foam** (`terrain_rm_main_water.glsl`, the shore band) was the lake's Voronoi cell lace - round holes of one size, polka dots on the swash; at the sea (x `wt_seak`) it is now `wt_foam_tex` (noise streaks, veins, clumps) carried in two phases by the solver's to-and-fro (else a drift down the wind) and stretched along it, soft-thresholded by the amount and broken into rafts by a slow noise; lakes and the river keep the cell lace. **The cross-hatch round rocks in the water**: the stochastic cut-out over an object in the water (`wt_ob_t`, IGN threshold) was not averaged away because water pixels (gbuffer1.b 0.66) keep little history in `taa.frag` / `taau.frag`; the cut-out's water pixels now write 0.63 (full history). Checked with `VIBE_TEST_ANIM_TIME=100` at the test beach: one shot, no teeth, foam in streaky patches, the hatch resolved to a faint grain.
 - **Checked** (one look each, 1280 x 720 test window, render scale 0.5): the river bank by the stone bridge (`33 22 312`); rain on the cobbles at the castle lake (`-31 22.7 33.5`, `VIBE_TEST_WET=1`: wet dark cobbles, a puddle in a hollow mirroring the sky; the joints' pattern needs the displacement's height byte, which is off until the screen-space displacement rewrite lands); the castle lake from the owner's spot and two steeper looks at its bank (lilies, reeds and a tree's shade there: the bed in the shallows NOT verified in a picture); the rapid (`800 46 406`: the stream wider, pebbles under clear water, the stripes fewer and broken - some banding remains far up the stream); the confluence (`850 30 505`); the sea at 18 m/s from 9 m (`2200 30 616`: choppy surface from the grid, no gaps at the frame's edges). Costs (`gpu-passes`; other sessions' test copies may have shared the GPU): `water_grid` under 0.05 ms (not listed), the terrain pass at sea 0.58 ms, lake 1.48, rapid 2.14 (earlier figures 0.54 / 1.42 / 2.08). NOT checked: the lamps' glint (the night look at the station faced the road, no water in view); the light inside the water from the fog volume (no view with shafts); growth under water and the bed's relief in a close look; the low eye at 18 m/s (`2200 22.6 616`: the eye 1.7 m above the mean level lies under the swell's crest there, and the shader's rule then skips both the grid and the search - a flat sea is drawn; a trough-level eye in a gale is left as it was); motion vectors under a pan on the grid sea (the pan run was that low-eye view); the beach's swash; snow at the waterline; the mesh rocks' growth reaching the displacement (the mesh height feed is in the `ssdm*` files, not touched).
 
 ## White water as lace, the stream's banks, the bed from scanned sets (2026-11-26, late)
@@ -2394,6 +2395,15 @@ called in the frame before `jeep_tick`).
   carry it back, stow it, drive home without the siren to the stop under the canopy, carry the stretcher in through the
   doors, come out, drive on to the apron and back into the bay. Replication: `serialize` (~650 bytes: phases, places, crew,
   stretchers, the last closed cases) / `apply` + blending, like `npc::World`. Tests: `tests/test_medic.cpp`.
+- **Drawn between steps** (2026-12-01, "ambulances and lorries move in steps while the game runs smoothly"): `Medic::units`
+  and `Quarry::units` gave the last 0.1 s step's state as is on the host / alone (only a replica blended), so the
+  ambulances and the tipper lorries - and the steering, lean and dip `npc_cars_place` works out from their per-frame
+  moves - went in 10 Hz steps. Now each step keeps the units before it (`before`) and `units` blends from them to the
+  last by `acc / kDt` (place, yaw, speed; crew and stretchers; load and tip), as `npc::World::views` does for the
+  traffic and the commuters; ground fitting stays per frame in `npc_cars_place`. `npc::World::views`' "jumped, no
+  blend" limit is no longer a flat 8 m but grows with the car's speed and the gap (a replica's quarter-second gap at
+  47 m/s is 12 m). Hook: `VIBE_LOG_NPC_SMOOTH=1` (npc_world.cpp: per shown driving NPC car, the drawn speed's mean,
+  spread std/mean, least and most over 120 frames).
 - **The road graph** (`npc/road_graph.h|.cpp`): every highway line (the course closed, the castle lane, the south highway, the
   ramps, the side roads) as nodes ~8 m apart, joined where a line's open end lies within 25 m of another (160 m when nothing is
   nearer); Dijkstra; `lane_points` puts a route on the right-hand lane (1.9 m on the highways, 1.4 on the side roads, the middle
@@ -2529,3 +2539,69 @@ keep in step with the two headers), `gpu_particles.comp`, `gpu_particles.vert/.f
   the screen-sized ones are ~110 MB; the rest are fixed-size maps - clutter shadow 80 MB (5 x 2048 D32), sun shadow
   64 MB (4096 D32, a setting), the ground bake (3 x 40 MB), the world-map cache 32 MB (RG32F, its precision is needed).
   Not changed: no safe win of size at this resolution.
+
+## The sandstone quarry and its lorries (2026-12-01)
+
+The owner: "The sandstone area - can you make it a lorry site / mining site." The white sandstone country west of the
+castle (round (-460, 420)) now has a working open-pit quarry.
+- **The ground** (`src/engine/quarry.h` `quarry::ground`, GLSL twin `shaders/quarry_region.glsl` `qr_ground` - KEEP IN
+  STEP; in `terrain.cpp wm::height` after the airfield, `world_map.glsl wm_height`, `terrain_rm_noise_road.glsl rm_world_h`;
+  cut into the home tile's bake and baseline in `world.cpp` as the airfield's terrace): a hillside pit, floor x -590..-480,
+  z 400..470 at kF = 92 m; seven benches round it (a 6 m face over 2 m, a 7 m ledge), then a 3:1 cut back to the land -
+  the natural ground cuts them off where it is lower, so the pit is open to the north-east; filled up to the floor's level
+  round the floor where the land is lower; an in-pit ramp along the south wall (12 m up over 90 m, on fill with a 1.4:1
+  bank); the works yard x -475..-340, z 355..420 level at kF (30 m blend). Material: `getMaterial` gives the floor, yard
+  and ramp (`qr_haul`) compacted pale dust with wheel tracks; cut faces (`qr_fresh`) lose the varnish and get the drill
+  holes' half-barrels every 0.75 m (`qr_face_key`, called at the end of `sand_strata_key`). Nothing else stands in the pit
+  and yard (`quarry::clear_of`: rock formations, cliff walls, sandstone boulders - `rock_formations_gpu.cpp keep_out`;
+  trees, bushes - `world_props.cpp`); the rim keeps its boulders. The ground stays with `VIBE_NO_QUARRY`.
+- **The haul road** (`highway.cpp build_quarry_road`, `highway::quarry_road_line()`): a road line of two narrow lanes
+  (6 m) from a T on the castle lane (its point nearest the quarry, at ~(173, 368), on the river's west side - no bridge) up
+  to the yard's gate (-340, 390) at kF; planned as the south highway (least-cost stations, 10 % cones on the fixed ends).
+  576 m, steepest 10.4 %. In the road graph by itself (every line is). `VIBE_NO_QUARRY_ROAD=1`: none. Not in the
+  commuters' lane graph (they do not go there).
+- **The works** (`tools/quarry/make_quarry.py` -> `assets/quarry/quarry.mesh|.col|.nav`, 54 k triangles, 3 s): jaw
+  crusher with hopper, walkways, flywheels, motor; control cabin; three-deck screen tower; conveyors (truss, idlers, belt
+  with sand, walkway, trestles - none in the lorries' lanes); three cone stockpiles on radial stackers; site office of
+  stacked portacabins with a stair, a container store, a sign; weighbridge with its office and traffic lights; bunded
+  diesel tank; seven floodlight masts; a 40 t tracked excavator at the south-west face, a rigid haul truck under it, two
+  wheel loaders; cut blocks on pallets; spoil heaps and raw blocks on the floor. Materials `q_*` in `vk_engine/quarry.cpp`
+  `kQMats` (existing slots only). Streamed as the airfield (`quarry_poll`: in within 1.6 km, out beyond 2.1 km);
+  colliders while in; the floodlights (and the cabins' lamps) join the lamp list at night (`quarry_lamps_near`,
+  descriptors.cpp); roofs in `shelters_`.
+- **The lorries** (`npc/quarry.h|.cpp`, vibe_core, no renderer / network; 0.1 s steps): 10 tippers (`VIBE_QUARRY_LORRIES`)
+  run a loop - in by road, along the yard's in-lane (z 388), round its west end, to the loading bay (-445, 400) queueing
+  behind each other (a lorry keeps 9.5 m behind any lorry ahead on its line), four buckets in 44 s (`Unit::load`), over the
+  weighbridge (8 s stop), out by road to a drop (the far end of the south highway; the tower's side road), pulled over,
+  tipped (22 s: `Unit::tip`, the load out), back. Every drive planned up front on the road graph between the yard's ways,
+  speeds planned along it (medic's way). Some begin in the yard (one loading, two queued, one on the weighbridge), the rest
+  spread along their drives. Shown as NPC cars of the new kind `kTipper` (`npc/car_kinds.h`, `car_look` now % 23;
+  `tools/tipper/make_tipper.py` = the truck's cab and chassis with a steel tipper body; a pool of 10 never lent to others;
+  orange); its engine sound is the bus's straight six (`assets/sounds/engines/tipper.txt`, `assets/engine_sim/tipper.mr`).
+  The load: one drawn part a lorry (`quarry_place_loads`, a sand heap on the lent model's body, pressed flat as it goes).
+  Network: host-authoritative, `kMsgQuarry` four times a second, **protocol 21**. The traffic keeps clear of them
+  (`quarry_obstacles`).
+- **Workers**: `quarry.nav` is an NPC added site with `dress worker` - everybody there is `npc::Dress::Worker`
+  (`player_body.cpp people_look`: high-vis orange jacket with the reflective bands, dark trousers, the helmet as a white or
+  yellow hard hat - `people.glsl` colours region 8 from L2 when L3.a = -2).
+- **Sound and dust**: the crusher is a world sound (`WorldSound::stream_start`, synthesised `CrusherSynth` in quarry.cpp,
+  within 600 m). Dust (GPU particles) off the lorries' wheels on the yard / pit ground, where the bucket pours, where a
+  load is tipped, at the crusher and the screen.
+- Hooks: `VIBE_NO_QUARRY=1`, `VIBE_LOG_QUARRY=1` (streaming; every 5 s every lorry), `VIBE_QUARRY_LORRIES=<n>`,
+  `VIBE_NO_QUARRY_ROAD=1`, `VIBE_QUARRY_TEST_TIP=1` (the only drop on the castle lane's verge 300 m from the T, lorry 4
+  put 45 m short of it), `VIBE_QUARRY_CAM=tip` (the eye put beside a lorry in mid-pour, the lorries then stand still).
+- **Polish round (same day)**: the working ground's colour is `qr_grit` (quarry_region.glsl: buff grit at three scales,
+  two darker compacted wheel paths along each lane and along the floor's way to the face, damp patches, oil stains round
+  the plant, the loader's bay, the fuel tank and the weighbridge), laid by `getMaterial` and again in the light pass over
+  the scan's tint (which had brightened it toward white). The stockpiles are heaps, not cones (`make_quarry.py
+  stockpile`: angle harmonics and a ripple down the slope, a flared toe, a rounded crown, bucket bites on the loading side,
+  spilled lumps at the foot; the concrete scan's grain in sand colours). THE TIPPER TIPS: `make_tipper.py` splits the
+  body off `body.mesh` into `tipbody.mesh` and `tailgate.mesh`; `quarry_place_loads` draws them for every lorry with a
+  lent model and every players' tipper - the body turned 52 degrees about its rear pivot, the tailgate hanging plumb from
+  its top hinge and swinging out 32 degrees as the load pushes, the ram (barrel and rod) from the chassis to the body's
+  front, the heap pressed flat and sliding back; grit (Debris particles) pours off the tail with dust; a heap is left at
+  the drop (a ring of 16). After tipping a THREE-POINT TURN (forward on left lock 65 degrees, back on right lock 75,
+  forward 40, a second's pause at each leg's end; `Drive::reverse`). ONE-LANE ROADS (the castle lane): the lorries keep
+  1.5 m right of its middle (its shoulder), and where two meet head on within 90 m the empty one (else the higher
+  number) stops where it is until the other is past, which goes by at 2.5 m/s (`npc/quarry.cpp meet_limit`,
+  `QuarrySite::narrow`; the log says "WAITING"). No marked passing bays are built into the road.

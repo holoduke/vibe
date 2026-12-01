@@ -609,6 +609,7 @@ void VulkanEngine::rebuild_tick_aabbs() {
             if (site_here()) take(site_cols_);  // the site's, where the engine is at one (sites.cpp)
             take(wv_cols_);                     // trees beyond the home tile (veg_stream.cpp)
             take(airfield_colliders());          // the airfield's, while its model is in (airfield.cpp)
+            take(quarry_colliders());            // the quarry's, while its works are in (quarry.cpp)
             // Voxel-tower solid boxes count as STATIC geometry (auto step-up
             // onto carved ledges works): they stay in the static prefix.
             take(voxel_->collision_aabbs);

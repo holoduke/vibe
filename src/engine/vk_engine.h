@@ -2394,6 +2394,20 @@ private:
     const std::vector<collision::AABB>& airfield_colliders() const;
     void      airfield_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
     void      airfield_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out, size_t max_n) const;
+    // The sandstone quarry west of the castle (vk_engine/quarry.cpp, state/quarry.h; its ground: engine/quarry.h;
+    // its lorries: npc/quarry.h): the works streamed in near it, colliders, floodlights, the lorries.
+    struct QuarryState;
+    QuarryState* quarry_ = nullptr;
+    void      quarry_init();
+    void      quarry_poll();
+    void      quarry_parts(std::vector<const CastleMeshGpu*>& out) const;
+    void      quarry_destroy();
+    const std::vector<collision::AABB>& quarry_colliders() const;
+    void      quarry_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
+    void      quarry_tick(float dt, float fast);                        // (npc_tick) the lorries: made, stepped, sent; the crusher's sound; dust
+    void      quarry_views(std::vector<npc::View>& views);              // (npc_tick) the lorries after the NPC world's and the ambulances' views
+    void      quarry_place_loads();                                     // (npc_tick) the heap in each body
+    void      quarry_obstacles(std::vector<npc::Obstacle>& obs) const;  // (jeep.cpp) the traffic keeps clear of them
     void      airfield_jets_tick(float dt);
     bool      airfield_take_home(SpacejetFlight& f);
     // (world_render.cpp, in the aircraft's draw: its landing gear, for one of the field's, while it is not up)

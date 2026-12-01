@@ -1,0 +1,33 @@
+import "engine_sim.mr"
+import "engines/atg-video-2/03_2jz.mr"
+
+units units()
+
+label vb_mass(24000 * units.lb)
+private node vb_vehicle {
+    alias output __out:
+        vehicle(
+            mass: vb_mass,
+            drag_coefficient: 0.4,
+            cross_sectional_area: (72 * units.inch) * (60 * units.inch),
+            diff_ratio: 5.1,
+            tire_radius: 13 * units.inch,
+            rolling_resistance: 0.015 * vb_mass * 9.81
+        );
+}
+
+private node vb_transmission {
+    alias output __out:
+        transmission(
+            max_clutch_torque: 900 * units.lb_ft
+        )
+        .add_gear(3.5)
+        .add_gear(2.2)
+        .add_gear(1.5)
+        .add_gear(1.1)
+        .add_gear(0.85);
+}
+
+set_engine(t2jz())
+set_vehicle(vb_vehicle())
+set_transmission(vb_transmission())

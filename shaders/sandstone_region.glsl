@@ -11,6 +11,7 @@
 //   * broken up by a 28 m noise (patches of paler and darker sand).
 #ifndef SANDSTONE_REGION_GLSL
 #define SANDSTONE_REGION_GLSL
+#include "quarry_region.glsl"   // (the quarry's fresh cut faces: sand_strata_key, qr_face_key)
 float sg_h21(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
@@ -84,6 +85,6 @@ float sand_strata_key(vec3 p, vec3 n, float px) {
     float u  = abs(n.x) > abs(n.z) ? p.z : p.x;
     float s  = sg_vn(vec2(u * 0.33, p.y * 0.045 + 5.0)) * 0.7 + sg_vn(vec2(u * 1.1, p.y * 0.12)) * 0.3;
     float varnish = smoothstep(0.66, 0.88, s) * steep;
-    return clamp(mix(key, 0.62 + 0.3 * s, varnish * mix(0.45, 0.8, fine)), 0.0, 1.0);
+    return qr_face_key(p, n, clamp(mix(key, 0.62 + 0.3 * s, varnish * mix(0.45, 0.8, fine)), 0.0, 1.0), px);      // (in the quarry: fresh faces, drill marks - quarry_region.glsl)
 }
 #endif

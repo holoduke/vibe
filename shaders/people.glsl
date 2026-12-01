@@ -88,6 +88,11 @@ vec3 people_wounds(vec3 col, vec3 p, int base) {
 // as the person walks.
 vec3 people_medic_bands(vec3 col, vec2 vuv, int base, vec3 p) {
     int region = int(floor(vuv.x * 0.25));
+    // (a quarry worker - Dress::Worker, L3.a = -2: the helmet, region 8, is a hard hat in L2's colour, smooth plastic)
+    if (region == 8 && people_rows[base + kPeopleLookRow + 3].a < -1.5) {
+        g_people_rough = 0.35; g_people_mat = 1;
+        return people_rows[base + kPeopleLookRow + 2].rgb * mix(0.85, 1.0, clamp(dot(col, vec3(0.333)) * 2.0, 0.0, 1.0));
+    }
     if ((region != 3 && region != 4) || people_rows[base + kPeopleLookRow + 3].a > -0.5) return col;
     float y = p.y;
     float band = region == 3 ? max(step(abs(y - 1.20), 0.030), step(abs(y - 1.03), 0.030))

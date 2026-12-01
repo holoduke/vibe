@@ -1,0 +1,8 @@
+600 bus_00600_on.wav bus_00600_off.wav
+914 bus_00914_on.wav bus_00914_off.wav
+1229 bus_01229_on.wav bus_01229_off.wav
+1543 bus_01543_on.wav bus_01543_off.wav
+1857 bus_01857_on.wav bus_01857_off.wav
+2171 bus_02171_on.wav bus_02171_off.wav
+2486 bus_02486_on.wav bus_02486_off.wav
+2800 bus_02800_on.wav bus_02800_off.wav

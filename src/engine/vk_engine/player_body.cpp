@@ -921,6 +921,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     case npc::Dress::Technician: L.outfit = r.chance(0.7f) ? 4 : 1; L.gear = r.chance(0.3f) ? 2 : 0; bottom = kWork[r.pick(4)]; break;
     case npc::Dress::Office: { const int o = r.pick(4); L.outfit = o < 2 ? 5 : o == 2 ? 3 : 2; if (L.outfit == 2) top = kMil[r.pick(3)]; break; }
     case npc::Dress::Medic: L.outfit = kOutfitCivil; L.gear = 0; break;      // (the colours and the bands: below)
+    case npc::Dress::Worker: L.outfit = kOutfitCivil; L.gear = 1; break;     // (the quarry's: the helmet coloured as a hard hat, the colours and the bands: below)
     default: L.outfit = r.chance(0.6f) ? 3 : 5; break;
     }
     if (L.outfit == 5) { top = kJacket[r.pick(5)]; bottom = kTrousers[r.pick(4)]; }
@@ -972,6 +973,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         case npc::Dress::Technician: L.outfit = w.chance(0.7f) ? kOutfitWork : kOutfitTee; break;
         case npc::Dress::Office: L.outfit = w.chance(0.68f) ? kOutfitBlouse : kOutfitJeans; break;
         case npc::Dress::Medic: L.outfit = kOutfitJeans; break;
+        case npc::Dress::Worker: L.outfit = kOutfitJeans; break;
         default:{ const float o = w.uni(); L.outfit = o < 0.45f ? kOutfitJeans : o < 0.72f ? kOutfitBlouse : kOutfitShorts; break; }
         }
         if (L.outfit == kOutfitBlouse) { L.row[3] = glm::vec4(kBlouse[w.pick(8)] * w.range(0.9f, 1.1f), 0.0f); L.row[4] = glm::vec4(kSkirt[w.pick(5)] * w.range(0.9f, 1.1f), 0.0f); }
@@ -987,6 +989,15 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     if (d == npc::Dress::Medic) {
         L.row[3] = glm::vec4(glm::vec3(0.50f, 0.66f, 0.03f) * r.range(0.95f, 1.05f), -1.0f);
         L.row[4] = glm::vec4(glm::vec3(0.035f, 0.11f, 0.05f) * r.range(0.9f, 1.1f), L.female ? 0.0f : L.row[4].w);
+        L.row[5].a = 0.0f;
+    }
+    // A QUARRY WORKER (npc/quarry.h, the site's "dress worker"): a high-vis orange jacket with the bands, dark work
+    // trousers, black boots; row 3's a = -2: the bands AND the helmet (region 8) as a white or yellow hard hat
+    // (shaders/people.glsl people_medic_bands); row 2 says which.
+    if (d == npc::Dress::Worker) {
+        L.row[3] = glm::vec4(glm::vec3(0.88f, 0.30f, 0.02f) * r.range(0.95f, 1.05f), -2.0f);
+        L.row[4] = glm::vec4(glm::vec3(0.03f, 0.04f, 0.07f) * r.range(0.9f, 1.1f), L.female ? 0.0f : L.row[4].w);
+        L.row[2] = glm::vec4(r.chance(0.5f) ? glm::vec3(0.80f, 0.80f, 0.78f) : glm::vec3(0.82f, 0.62f, 0.04f), L.row[2].w);
         L.row[5].a = 0.0f;
     }
     return L;

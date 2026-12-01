@@ -33,7 +33,7 @@ struct MsgCar     { uint8_t type; uint32_t id; uint32_t t; uint8_t t_frac; Packe
 struct MsgPlane   { uint8_t type; uint32_t id; PackedPlane p; };                                // (id: its flyer)
 #pragma pack(pop)
 
-enum : uint8_t { kMsgState = 1, kMsgSnap = 2, kMsgEvent = 3, kMsgHello = 4, kMsgWorld = 5, kMsgCar = 6, kMsgNpc = 7, kMsgCarDamage = 8, kMsgPlane = 9, kMsgMedic = 10 };
+enum : uint8_t { kMsgState = 1, kMsgSnap = 2, kMsgEvent = 3, kMsgHello = 4, kMsgWorld = 5, kMsgCar = 6, kMsgNpc = 7, kMsgCarDamage = 8, kMsgPlane = 9, kMsgMedic = 10, kMsgQuarry = 11 };
 constexpr uint8_t kVersion = kProtocolVersion;
 
 // VIBE_NET_PORT=<n>: another discovery port (game ports follow it), so test instances on a
@@ -328,6 +328,21 @@ bool Session::take_medic(std::vector<uint8_t>& out) {
     return true;
 }
 
+void Session::send_quarry(const uint8_t* data, size_t size) {
+    if (!d_->host || role_ != Role::Host || !data || size == 0 || size > kMaxMedicBytes) return;
+    uint8_t buf[1 + kMaxMedicBytes];
+    buf[0] = kMsgQuarry;
+    std::memcpy(buf + 1, data, size);
+    d_->send_all(buf, 1 + size, false);
+}
+
+bool Session::take_quarry(std::vector<uint8_t>& out) {
+    if (!quarry_new_) return false;
+    quarry_new_ = false;
+    out = quarry_;
+    return true;
+}
+
 void Session::send_car_damage(const uint8_t* data, size_t size) {
     if (!d_->host || !data || size == 0 || size > kMaxCarDamageBytes) return;
     uint8_t buf[1 + kMaxCarDamageBytes];
@@ -509,6 +524,8 @@ void Session::update(double now, const PlayerState& local) {
                 if (ev.peer == d_->server) { npc_.assign(data + 1, data + len); npc_new_ = true; }
             } else if (type == kMsgMedic && len > 1 && len <= 1 + kMaxMedicBytes) {
                 if (ev.peer == d_->server) { medic_.assign(data + 1, data + len); medic_new_ = true; }      // (only the host's; npc::Medic::apply checks it)
+            } else if (type == kMsgQuarry && len > 1 && len <= 1 + kMaxMedicBytes) {
+                if (ev.peer == d_->server) { quarry_.assign(data + 1, data + len); quarry_new_ = true; }     // (only the host's; npc::Quarry::apply checks it)
             } else if (type == kMsgWorld && len == sizeof(MsgWorld)) {
                 MsgWorld m; std::memcpy(&m, data, sizeof(m));
                 // host: only requests from clients; client: only from the host

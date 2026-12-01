@@ -124,7 +124,8 @@ constexpr int kSeatHeightCm[2] = { 45, 75 };      // a chair's seat above its fl
 // player_body.cpp people_look). 0 a soldier in full kit (the runners), 1 a soldier off duty or at
 // the base, 2 a civilian, 3 a technician, 4 somebody of the office.
 enum class Dress : uint8_t { Soldier = 0, Garrison = 1, Civilian = 2, Technician = 3, Office = 4,
-                             Medic = 5 };      // (a paramedic of npc/medic.h: a high-vis jacket and green trousers with reflective bands)
+                             Medic = 5,        // (a paramedic of npc/medic.h: a high-vis jacket and green trousers with reflective bands)
+                             Worker = 6 };     // (the quarry's: a high-vis orange jacket with bands, work trousers, a hard hat - a site's "dress worker")
 inline Dress dress_of(uint8_t look) { return Dress((look >> 4) & 7); }
 
 struct Road {

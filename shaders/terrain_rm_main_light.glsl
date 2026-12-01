@@ -259,6 +259,12 @@
     g_mat_hk = 1.0 - smoothstep(20.0, 45.0, t);
     mate = getMaterial(pos, nor) * rm_det_tint;
     g_mat_h = -1.0;
+    // (the quarry's working ground: its own grit colour over the scan's tint - only the scan's light and dark at a
+    //  quarter, which brightened it toward white: quarry_region.glsl qr_grit)
+    {
+        float qh = qr_haul(pos.xz) * smoothstep(0.7, 0.9, nor.y);
+        if (qh > 0.001) mate = mix(mate, qr_grit(pos.xz, t) * mix(1.0, clamp(dot(rm_det_tint, vec3(0.333)), 0.75, 1.2), 0.25), qh);
+    }
     // (a steep face: the rock itself - terrain_rm_main_ground.glsl rm_cliff. A little of what
     //  grows there is left: moss in streaks, not a lawn.)
     if (rm_cliff > 0.001) mate = mix(mate, rm_cliff_alb * mix(vec3(1.0), vec3(0.80, 0.95, 0.70), 0.35 * (1.0 - rm_cliff_sand) * smoothstep(0.55, 0.8, tile_noise2(pos.xz, 0.09, vec2(4.0)))), rm_cliff * 0.92);

@@ -1243,6 +1243,8 @@ void main() {
     float wt_sw_k = wrec.y > 1.5 ? 0.0 : wrec.z;
     vec2  wt_sw_g = wt_sw_k > 1e-4 ? wt_sw_k * wt_swell((ro + rd * t_water).xz, scene.water_params.w).yz : vec2(0.0);
     float wt_shore_d = wrec.w;
+    float wt_fft_k = wrec.y > 1.5 ? 0.0 : clamp((wrec.y - 1.0) / 0.4, 0.0, 1.0);      // (the hit's cascade weight)
+    bool  wt_sea_new = scene.water_fft.y > 1.5;
 #endif
 #else
 #ifndef VIBE_WATER
@@ -1518,6 +1520,7 @@ void main() {
     // coast only) as well as by the depth (a trough never reaches the bed).
     float wt_shore_d = 1e4;     // the distance to the coast (m), the open sea near a coast only
     float wt_fft_k = 0.0;
+    bool  wt_sea_new = scene.water_fft.y > 1.5;     // (2026-12-01 the choppy sea seen right: refined hit, shading at the undisplaced place, slope variance; water_sim.cpp, VIBE_OLD_SEA=1: off)
     // (the surf near a sea beach, water_surf.glsl: the bed's height over the sea's level at the hit, its
     //  slope and the place's numbers - the search below takes the bed along the ray from its slope)
     bool  wt_su = false;
@@ -1558,7 +1561,11 @@ void main() {
         //  pixel is wider than its waves)
         //  + the foam's lift: where the cascades fold over the surface stands up to water_grid.y m
         //  higher - a whitecap is a body of foam, for the hit as for the colour)
-        #define WT_SEA_H(tt) (wt_sw_k * wt_swell(ro.xz + rd.xz * (tt), tw_t).x + (wt_fft_k > 1e-4 ? wt_fft_k * (ww_fft_height(ro.xz + rd.xz * (tt), max(tt, 1.0) * 0.0025 / max(abs(rd.y), 0.12), vec4(1.0)) + wt_foam_lift(ro.xz + rd.xz * (tt), max(tt, 1.0) * 0.0025 / max(abs(rd.y), 0.12))) : 0.0) + WT_SU_H(tt))
+        // (2026-12-01: the cascades' height at the DISPLACED place - water_waves.glsl ww_fft_height_at undoes the
+        //  choppy sideways motion, so the hit meets the surface the grid draws; VIBE_OLD_SEA=1: at the place itself)
+        #define WT_FFT_FOOT(tt) (max(tt, 1.0) * 0.0025 / max(abs(rd.y), 0.12))
+        #define WT_FFT_H(tt) (wt_sea_new ? ww_fft_height_at(ro.xz + rd.xz * (tt), WT_FFT_FOOT(tt), wt_fft_k) : wt_fft_k * ww_fft_height(ro.xz + rd.xz * (tt), WT_FFT_FOOT(tt), vec4(1.0)))
+        #define WT_SEA_H(tt) (wt_sw_k * wt_swell(ro.xz + rd.xz * (tt), tw_t).x + (wt_fft_k > 1e-4 ? WT_FFT_H(tt) + wt_fft_k * wt_foam_lift(ro.xz + rd.xz * (tt), WT_FFT_FOOT(tt)) : 0.0) + WT_SU_H(tt))
         // (+ the surf: its fronts' height near a beach, the bed along the ray from its slope at the hit)
         #define WT_SU_H(tt) (wt_su ? wt_su_k * su_at(wt_su_z0 + dot(wt_su_g, ro.xz + rd.xz * (tt) - wt_su_p0), wt_su_b, tw_t, wt_su_pl, wt_su_W).eta : 0.0)
         // THE SEA'S PROJECTED GRID (water_grid.cpp, water_grid.vert): the surface - swell, the
@@ -1569,6 +1576,27 @@ void main() {
         if (wt_swash_hit) { wt_grid_done = true; wt_su = false; wt_shore_d = wt_swash_d; }
         if (!wt_grid_done && scene.water_grid.x > 0.5 && (wt_sw_k > 1e-4 || wt_fft_k > 1e-4 || wt_su) && ro.y > water_y + scene.water_swell.x && rd.y < 0.05) {
             float tg = wg_hit(ro, rd);
+            // (2026-12-01, the owner's "spiky patterns close by": the grid's 8 px triangles ARE the surface
+            //  it draws - a surf front's steep face and the folds of the choppy cascades were cut into saw
+            //  teeth along the cells. Near the camera the grid's hit is now only the start: three secant
+            //  steps on the surface's own height along the ray (WT_SEA_H: swell, the cascades at the
+            //  displaced place, the foam's lift, the surf) put the hit on the smooth surface; far out a
+            //  cell is a pixel or less and the grid stays. VIBE_OLD_SEA=1: the grid's hit as it is.)
+            if (tg > 0.0 && wt_sea_new && tg < 150.0) {
+                float ta = tg, fa = ro.y + rd.y * ta - water_y - WT_SEA_H(ta);
+                float tb = tg * (fa > 0.0 ? 1.03 : 0.97) + (fa > 0.0 ? 0.05 : -0.05);
+                float fb = ro.y + rd.y * tb - water_y - WT_SEA_H(tb);
+                for (int i = 0; i < 3; ++i) {
+                    float dfd = fb - fa;
+                    if (abs(dfd) < 1e-6) break;
+                    float tn = clamp(tb - fb * (tb - ta) / dfd, tg * 0.8 - 0.3, tg * 1.25 + 0.3);
+                    ta = tb; fa = fb;
+                    tb = tn; fb = ro.y + rd.y * tb - water_y - WT_SEA_H(tb);
+                }
+                // (kept where it converged; where it did not - a surf bore's near-vertical face, a fold - the
+                //  grid's triangles would cut it into teeth again: the bracketing search below takes the pixel)
+                if (abs(fb) < 0.05 && tb > 0.0) tg = tb; else tg = -1.0;
+            }
             if (tg > 0.0) {
                 wt_grid_done = true;
                 t_water = (t > 0.0 && tg > t) ? -1.0 : tg;      // (ground in front of the sea: the ground)
@@ -1632,7 +1660,9 @@ void main() {
         }
     }
     // The hit pass's result (binding 64): the water's hit, or the ground's (y = 3).
-    if (t_water > 0.0) imageStore(u_water_hit, ivec2(gl_FragCoord.xy), vec4(t_water, wt_stream_y > -1e8 ? 2.0 : 1.0, wt_stream_y > -1e8 ? wt_stream_y : wt_sw_k, wt_shore_d));
+    // (y 1 .. 1.4 the lake / river / sea: + 0.4 x the cascades' weight wt_fft_k, which the water pass needs to
+    //  undo the choppy motion as the hit did - 2026-12-01; 2 the stream)
+    if (t_water > 0.0) imageStore(u_water_hit, ivec2(gl_FragCoord.xy), vec4(t_water, wt_stream_y > -1e8 ? 2.0 : 1.0 + 0.4 * clamp(wt_fft_k, 0.0, 1.0), wt_stream_y > -1e8 ? wt_stream_y : wt_sw_k, wt_shore_d));
     else               imageStore(u_water_hit, ivec2(gl_FragCoord.xy), vec4(t, 3.0 + 0.5 * g_patch_steep, wt_dbg_r, wt_dbg_s));     // (y 3 .. 3.5: how far a face the patch mesh cannot follow - rm_patch_hit)
     return;
 #endif

@@ -1,0 +1,25 @@
+# quarry: where its people sit, stand and walk - game space (x east, y up, z south), from its origin (engine/quarry.h)
+dress worker
+seat desk 31.500 0.450 -27.000 0.0000
+seat desk 36.000 0.450 -27.000 0.0000
+seat desk 32.000 3.300 -27.000 0.0000
+seat desk 57.000 0.450 14.000 0.0000
+node off 34.000 0.000 -23.500
+node store 22.000 0.000 -24.000
+node plant -25.000 0.000 -28.000
+link off store
+link plant off
+spot tech -45.400 0.000 -27.400 -1.5708
+spot group 32.000 0.000 -23.400 0.0000
+spot group 33.200 0.000 -22.800 -1.1071
+spot group 31.400 0.000 -22.200 0.4636
+spot tech 22.000 0.000 -24.800 0.0000
+spot tech 9.400 0.000 -24.400 0.0000
+spot tech 53.600 0.000 12.800 0.0000
+spot tech 14.400 0.000 20.000 1.5708
+spot tech -39.000 0.000 -18.000 0.0000
+spot tech -14.600 0.000 -19.500 -1.5708
+spot tech -10.000 0.000 4.000 0.0000
+spot tech -116.000 0.000 66.000 -2.0344
+spot group -10.000 0.000 -28.000 1.5708
+spot group -8.600 0.000 -28.400 -1.5708
