@@ -393,17 +393,17 @@ float wt_sea_k(vec2 xz) {
 // NO SURF ON THE RIVER MOUTH'S BANKS (2026-12-01, the owner: "the river mouth to the sea also got waves
 // to its side ... more correct if waves go inside the river for a short while, but not to the side"). The
 // surf's fronts (water_surf.glsl) run along the distance to the nearest shore - in the mouth that is the
-// river's own banks, so they broke sideways onto them. In the corridor along the river's line (the
-// estuary's above), from inside the river out to where its channel drops into deep water, 130 - 200 m beyond where the coast crosses its line (x 1662; the bed lies 2 - 3 m under the level as far as x ~1780), the surf's
+// river's own banks, so they broke sideways onto them. In a NARROW corridor along the river's line (35 m to
+// either side, faded out by 70 m: the channel and its banks only - wider took the surf off the sea's beaches beside the mouth), from inside the river out to where its channel drops into deep water, 105 - 145 m beyond where the coast crosses its line (x 1662; the bed lies 2 - 3 m under the level as far as x ~1780), the surf's
 // weight is 0: what comes in there is the sea's swell and waves, which the sea's weight already lets run
 // up the river over its ramp. 1 everywhere else. Every user of su_at multiplies by it; CPU twin:
 // water_fx.cpp surf_weight (keep in step).
 float wt_surf_k(vec2 xz) {
     if (rm_far_chart() || xz.x < 1450.0 || xz.x > 2300.0 || abs(xz.y - 610.0) > 200.0) return 1.0;
-    float w = 1.0 - smoothstep(50.0, 130.0, abs(xz.y - wt_mouth_y(xz.x)));
+    float w = 1.0 - smoothstep(35.0, 70.0, abs(xz.y - wt_mouth_y(xz.x)));
     if (w <= 0.0) return 1.0;
     float xc = wt_coast_x();
-    return 1.0 - w * (1.0 - smoothstep(xc + 130.0, xc + 200.0, xz.x));
+    return 1.0 - w * (1.0 - smoothstep(xc + 105.0, xc + 145.0, xz.x));
 }
 // The swell fades out toward the coast by the depth under the water level, always faster than
 // the water gets shallow: a trough never drops below the bed and a crest never floods the beach
