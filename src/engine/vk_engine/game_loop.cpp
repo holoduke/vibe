@@ -783,7 +783,7 @@ void VulkanEngine::loop_simulate(InputFrame& in, float frame_dt) {
 void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     // Voxel destruction: debounced heavy work (collapse + collision
     // rebuild) once per frame, off the per-bullet impact path.
-    process_voxel_updates(frame_dt);
+    { CPU_SCOPE("+uk-voxel"); process_voxel_updates(frame_dt); }
     tick_flashlight(frame_dt);       // F key, sway, beam direction
     // Test hooks: VIBE_TEST_ZONE=<zone> paints a 70 m disc of that zone
     // 90 m ahead of the camera on frame 5; VIBE_TEST_EDIT=1 opens edit
@@ -824,7 +824,7 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     { CPU_SCOPE("airfield"); airfield_poll(); }                         // (the airfield's model streamed in near it: airfield.cpp)
     { CPU_SCOPE("quarry"); quarry_poll(); }                             // (the quarry's works streamed in near it: quarry.cpp)
     { CPU_SCOPE("scree"); scree_poll(); }                            // (scree round the camera: scree_stream.cpp)
-    river_stream::poll(allocator_, player_.eye_position(), globe::current().home, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24));   // (the river's plants beyond the home tile)
+    { CPU_SCOPE("+uk-river"); river_stream::poll(allocator_, player_.eye_position(), globe::current().home, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24)); }   // (the river's plants beyond the home tile)
     if (veg_job_active_ && veg_job_.valid() &&
         veg_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         VegJobResult r = veg_job_.get();
@@ -848,14 +848,14 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     // Castle gate animation — proximity trigger + lerp toward target
     // angles. Runs once per frame (the lerp is dt-relative so it's
     // not tied to the physics fixed-step).
-    update_doors(frame_dt);
+    { CPU_SCOPE("+uk-doors"); update_doors(frame_dt); }
 
     // Recompute the sun shadow-map light view-proj before update_scene_ubo
     // so the matrix copied into the UBO this frame matches the geometry
     // we'll draw into the shadow target.
     // The sun's shadow map and the small plants' are redrawn in turn, one a frame (each
     // keeps the light matrix it was drawn with until its next turn).
-    if ((frame_number_ & 1) == 0) update_sun_shadow_light_vp();
+    { CPU_SCOPE("+uk-sun-vp"); if ((frame_number_ & 1) == 0) update_sun_shadow_light_vp(); }
     // If the user changed the shadow-map resolution slider, recreate the
     // image at the new size. Cheap (one vkDeviceWaitIdle + a 4-16MB
     // alloc); only fires when the slider actually moves.
@@ -907,20 +907,20 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     }
     // TAAU toggle: re-point compose's history sampler at taau_->view or
     // history_view_. Cheap when state matches.
-    rewrite_compose_for_taau();
+    { CPU_SCOPE("+uk-taau"); rewrite_compose_for_taau(); }
     // FSR2 toggle: takes priority over TAAU/TAA in compose's history
     // binding when the context is valid. wait_idle is paid only on the
     // actual switch.
-    rewrite_compose_for_fsr2();
+    { CPU_SCOPE("+uk-fsr2"); rewrite_compose_for_fsr2(); }
     // FSR3 toggle: only meaningful when fsr2_enabled is on AND the
     // backend is 1 (FSR3). Same wait-idle-only-on-actual-switch semantics.
-    rewrite_compose_for_fsr3();
+    { CPU_SCOPE("+uk-fsr3"); rewrite_compose_for_fsr3(); }
     // DLSS: output (re)creation + compose rebind, never mid-recording.
-    ensure_dlss_bindings();
-    ensure_cloud_target();
+    { CPU_SCOPE("+uk-dlss"); ensure_dlss_bindings(); }
+    { CPU_SCOPE("+uk-cloud"); ensure_cloud_target(); }
     // Day / night clock + weather drive the sun, sky, clouds, fog and wind.
     { CPU_SCOPE("env"); apply_environment(state_ == State::Playing ? frame_dt : 0.0f); }
-    tick_sun_horizon();      // far-mountain sun shadow follows the light
+    { CPU_SCOPE("+uk-horizon"); tick_sun_horizon(); }      // far-mountain sun shadow follows the light
 
     // Heightmap-shadow texture is sampled by cube.frag's mesh-terrain
     // branch and grass.vert (raster grass). When raymarch terrain is on
@@ -934,7 +934,7 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
         if (glm::distance(cur_sun, terrain_shadow_target_sun_dir_) > 0.025f) {
             enqueue_terrain_shadow_rebake(cur_sun);
         }
-        tick_terrain_shadow_progressive();
+        { CPU_SCOPE("+uk-terrain-shadow"); tick_terrain_shadow_progressive(); }
     }
     // Menu: 'Recalculate shadows' - force a full re-bake of everything
     // precomputed: the heightmap sun-shadow texture (mesh terrain, grass,
@@ -972,8 +972,8 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     // Audio listener follows the camera. Reaping drained one-shots
     // also runs here so the active-voice list stays small.
     if (audio_) {
-        world_sound_->set_listener(player_.eye_position(), player_.forward());
-        car_audio_tick(last_frame_dt_);
+        { CPU_SCOPE("+uk-listener"); world_sound_->set_listener(player_.eye_position(), player_.forward()); }
+        { CPU_SCOPE("+uk-car-audio"); car_audio_tick(last_frame_dt_); }
     }
 }
 

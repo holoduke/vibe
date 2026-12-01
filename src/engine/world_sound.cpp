@@ -1,5 +1,6 @@
 // World sound (world_sound.h).
 #include "engine/world_sound.h"
+#include "engine/cpu_prof.h"
 
 #include "engine/live_engine.h"
 #include "engine/log.h"
@@ -174,6 +175,7 @@ int WorldSound::engine_set_load(std::string_view list_file) {
 // or (make) a new one - its script compiled on its own thread - if the player's own asks, or
 // fewer than max_live_ sound and the kind has fewer than three.
 WorldSound::Live* WorldSound::live_for(int set, uint32_t id, bool make, bool own) {
+    CPU_SCOPE("+snd-live-for");
     if (set < 0 || no_live_ || !LiveEngine::available()) return nullptr;
     Live* rest = nullptr;
     int others = 0, of_kind = 0;
@@ -191,7 +193,7 @@ WorldSound::Live* WorldSound::live_for(int set, uint32_t id, bool make, bool own
         const std::string script = "assets/engine_sim/" + (size_t(set) < set_names_.size() ? set_names_[size_t(set)] : std::string()) + ".mr";
         auto l = std::make_unique<Live>();
         l->set = set;
-        l->eng = LiveEngine::create(script);
+        { CPU_SCOPE("+snd-live-create"); l->eng = LiveEngine::create(script); }
         if (!l->eng) {
             static std::string told;
             if (told.find(script) == std::string::npos) { told += script; log::warnf("[world-sound] no engine script %s: the loops play", script.c_str()); }
@@ -206,11 +208,11 @@ WorldSound::Live* WorldSound::live_for(int set, uint32_t id, bool make, bool own
     rest->demoted = false;
     rest->since = ++taken;
     rest->under_seen = rest->eng->underruns();
-    rest->eng->set_priority(own);
+    { CPU_SCOPE("+snd-live-prio"); rest->eng->set_priority(own); }
     return rest;
 }
 
-void WorldSound::live_release(uint32_t id) { for (auto& l : live_) if (l->user == id) { l->user = 0; if (l->own) l->eng->set_priority(false); l->own = false; l->demoted = false; } }
+void WorldSound::live_release(uint32_t id) { CPU_SCOPE("+snd-live-release"); for (auto& l : live_) if (l->user == id) { l->user = 0; if (l->own) l->eng->set_priority(false); l->own = false; l->demoted = false; } }
 
 // THE BUDGET of the live engines (world_sound.h): the player's own engine first. Twice a second:
 // the gaps each sounding engine had since the last look and what they cost together.
@@ -254,6 +256,7 @@ void WorldSound::live_budget() {
 void WorldSound::engine_prewarm(int set) { live_for(set, 0, true, false); }
 
 uint32_t WorldSound::engine_start(int set, sound_space::Shape shape, std::string name) {
+    CPU_SCOPE("+snd-eng-start");
     const uint32_t h = audio_.engine_start(set, shape);
     if (!h) return 0;
     if (name.empty() && size_t(set) < set_names_.size()) name = set_names_[size_t(set)];
@@ -286,7 +289,7 @@ AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::ve
             if (!L->told) { L->told = true; log::infof("[world-sound] live engine %s: %s, on its own thread", e.s.name.c_str(), L->eng->info().c_str()); }
             if (live) {
                 L->eng->drive(rpm, kIdleThrottle + (1.0f - kIdleThrottle) * std::clamp(load, 0.0f, 1.0f));
-                if (!e.stream) e.stream = audio_.stream_start(live_read, L->eng.get(), LiveEngine::kRate, e.shape);
+                if (!e.stream) { CPU_SCOPE("+snd-stream-start"); e.stream = audio_.stream_start(live_read, L->eng.get(), LiveEngine::kRate, e.shape); }
                 on = e.stream != 0;
             }
         }
@@ -303,7 +306,7 @@ AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::ve
         const AudioEngine::Heard hl = audio_.stream_update(e.stream, pos, vel, level * g_live * kLiveGain, ridden_hz);
         const float out = std::sqrt(h.out_rms * h.out_rms + hl.out_rms * hl.out_rms);      // (the loops' voice and the live one's, as energy)
         if (e.live_mix <= 0.0f && hl.gain < sound_space::kFloor) {       // back on its loops, and silent: the engine rests
-            audio_.stream_stop(e.stream); e.stream = 0;
+            { CPU_SCOPE("+snd-stream-stop"); audio_.stream_stop(e.stream); } e.stream = 0;
             live_release(id);
         } else if (hl.gain > h.gain) {
             const float loops = h.gain;
@@ -316,6 +319,7 @@ AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::ve
 }
 
 void WorldSound::engine_stop(uint32_t id) {
+    CPU_SCOPE("+snd-eng-stop");
     Entry* e = entry(id);
     if (!e) return;
     if (e->stream) audio_.stream_stop(e->stream);
@@ -362,6 +366,7 @@ void WorldSound::stream_stop(uint32_t id) {
 // ---------------------------------------------------------------------------------------
 // Sources.
 uint32_t WorldSound::source_start(ClipID clip, sound_space::Shape shape, bool loop, float start_s) {
+    CPU_SCOPE("+snd-src-start");
     const uint32_t h = audio_.source_start(clip, shape, loop, start_s);
     if (!h) return 0;
     Entry& e = add(Kind::Source, audio_.clip_name(clip));
@@ -380,6 +385,7 @@ AudioEngine::Heard WorldSound::source_update(uint32_t id, glm::vec3 pos, glm::ve
 }
 
 void WorldSound::source_stop(uint32_t id) {
+    CPU_SCOPE("+snd-src-stop");
     Entry* e = entry(id);
     if (!e) return;
     audio_.source_stop(e->h);       // (it fades out in the audio engine; it is no longer one of the world's sounds)

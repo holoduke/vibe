@@ -1,5 +1,6 @@
 #include "engine/audio.h"
 #include "engine/log.h"
+#include "engine/jobs.h"
 #include "engine/sound_dsp.h"
 
 #include <glm/glm.hpp>
@@ -184,8 +185,16 @@ struct AudioEngine::Impl {
         std::vector<ma_sound>  snd;        // per band: on, off
         std::vector<uint8_t>   ok, playing;
         Spatial* sp = nullptr;
+        // Made and taken down on a long-job thread (jobs.h): its node and its sixteen or so loops
+        // took the game thread 25 ms each time a car came within earshot or left it - a hitch
+        // every few seconds in traffic. 0 being made, 1 ready (the game thread's from here),
+        // 2 stopped before it was ready (whoever made it takes it down).
+        std::atomic<int> state{0};
     };
     std::unordered_map<uint32_t, EngineVoice*> engines;
+    jobs::Group voice_jobs;
+    bool closing = false;              // (the destructor: voices are taken down at once)
+    void engine_voice_free(EngineVoice* v);
 
     // Sources (audio.h "A SOURCE").
     struct Source {
@@ -211,7 +220,7 @@ struct AudioEngine::Impl {
     bool  has_reverb = false;
     sound_space::Space space_want, space_now;
     OcclusionProbe occlusion;
-    uint32_t stagger = 0;
+    std::atomic<uint32_t> stagger{0};       // (spatial_new is also called from the voice jobs)
     int      probes_left = 0;           // this frame's budget of looks at what is between (kOccPerFrame)
 
     std::default_random_engine rng{ std::random_device{}() };
@@ -255,7 +264,10 @@ AudioEngine::~AudioEngine() {
         ma_sound_uninit(&e.sound);
         if (e.has_lpf) ma_lpf_node_uninit(&e.lpf, nullptr);
     }
+    impl_->closing = true;
+    jobs::wait(impl_->voice_jobs);          // (voices still being made or taken down)
     while (!impl_->engines.empty()) engine_stop(impl_->engines.begin()->first);
+
     while (!impl_->streams.empty()) stream_stop(impl_->streams.begin()->first);
     for (auto& kv : impl_->sources) { ma_sound_uninit(&kv.second->snd); impl_->spatial_free(kv.second->sp); delete kv.second; }
     impl_->sources.clear();
@@ -295,7 +307,7 @@ AudioEngine::Impl::Spatial* AudioEngine::Impl::spatial_new(sound_space::Shape sh
     ma_node_attach_output_bus(&s->node.base, 0, ma_engine_get_endpoint(&engine), 0);
     if (has_reverb) ma_node_attach_output_bus(&s->node.base, 1, &reverb.base, 0);
     // (each source looks at its line to the ear at its own moment, not all in one frame)
-    s->occ_wait = kOccEveryS * float(stagger++ % 8u) / 8.0f;
+    s->occ_wait = kOccEveryS * float(stagger.fetch_add(1) % 8u) / 8.0f;
     return s;
 }
 
@@ -392,23 +404,38 @@ AudioEngine::Heard AudioEngine::Impl::spatial_update(Spatial& s, glm::vec3 pos, 
 uint32_t AudioEngine::engine_start(int set, sound_space::Shape shape) {
     if (!impl_->ok || set < 0 || size_t(set) >= impl_->engine_sets.size()) return 0;
     const Impl::EngineSet& es = impl_->engine_sets[size_t(set)];
-    Impl::Spatial* sp = impl_->spatial_new(shape);
-    if (!sp) return 0;
     auto* v = new Impl::EngineVoice();
     v->set = set;
-    v->sp = sp;
     const size_t n = es.rpm.size() * 2;
     v->snd.resize(n); v->ok.assign(n, 0); v->playing.assign(n, 0);
-    for (size_t i = 0; i < n; ++i) {
-        const std::string& p = (i & 1) ? es.off[i / 2] : es.on[i / 2];
-        if (!impl_->sound_into(*sp, p, &v->snd[i])) continue;
-        v->ok[i] = 1;
-        ma_sound_set_looping(&v->snd[i], MA_TRUE);
-        ma_sound_set_volume(&v->snd[i], 0.0f);
-    }
+    // (the files' names are copied: the list of sets may grow while the job runs)
+    std::vector<std::string> paths(n);
+    for (size_t i = 0; i < n; ++i) paths[i] = (i & 1) ? es.off[i / 2] : es.on[i / 2];
+    Impl* I = impl_.get();
+    jobs::run_long(I->voice_jobs, [I, v, shape, paths = std::move(paths)] {
+        Impl::Spatial* sp = I->spatial_new(shape);
+        if (sp) {
+            for (size_t i = 0; i < paths.size(); ++i) {
+                if (!I->sound_into(*sp, paths[i], &v->snd[i])) continue;
+                v->ok[i] = 1;
+                ma_sound_set_looping(&v->snd[i], MA_TRUE);
+                ma_sound_set_volume(&v->snd[i], 0.0f);
+            }
+        }
+        v->sp = sp;
+        int made = 0;
+        if (!v->state.compare_exchange_strong(made, 1)) I->engine_voice_free(v);       // (stopped meanwhile)
+    });
     const uint32_t h = impl_->next_handle++;
     impl_->engines[h] = v;
     return h;
+}
+
+// A voice's loops and its node, and the voice (any thread: nobody else has it by now).
+void AudioEngine::Impl::engine_voice_free(EngineVoice* v) {
+    for (size_t i = 0; i < v->snd.size(); ++i) if (v->ok[i]) ma_sound_uninit(&v->snd[i]);
+    spatial_free(v->sp);
+    delete v;
 }
 
 AudioEngine::Heard AudioEngine::engine_update(uint32_t h, glm::vec3 pos, glm::vec3 vel, float rpm, float load, float level, float ridden_hz, bool simple) {
@@ -416,7 +443,9 @@ AudioEngine::Heard AudioEngine::engine_update(uint32_t h, glm::vec3 pos, glm::ve
     const auto it = impl_->engines.find(h);
     if (it == impl_->engines.end()) return {};
     Impl::EngineVoice& v = *it->second;
+    if (v.state.load(std::memory_order_acquire) != 1 || !v.sp) return {};       // (still being made: silent for a frame or two)
     const Heard heard = impl_->spatial_update(*v.sp, pos, vel, level, ridden_hz);
+
     const Impl::EngineSet& es = impl_->engine_sets[size_t(v.set)];
     const size_t K = es.rpm.size();
     rpm = std::clamp(rpm, es.rpm.front() * 0.7f, es.rpm.back() * 1.08f);
@@ -457,10 +486,14 @@ void AudioEngine::engine_stop(uint32_t h) {
     const auto it = impl_->engines.find(h);
     if (it == impl_->engines.end()) return;
     Impl::EngineVoice* v = it->second;
-    for (size_t i = 0; i < v->snd.size(); ++i) if (v->ok[i]) ma_sound_uninit(&v->snd[i]);
-    impl_->spatial_free(v->sp);
-    delete v;
     impl_->engines.erase(it);
+    int making = 0;
+    if (v->state.compare_exchange_strong(making, 2)) return;       // (still being made: its job takes it down)
+    if (impl_->closing) { impl_->engine_voice_free(v); return; }
+    // (silent at once; the loops and the node are let go where it stalls nobody)
+    for (size_t i = 0; i < v->snd.size(); ++i) if (v->ok[i] && v->playing[i]) ma_sound_set_volume(&v->snd[i], 0.0f);
+    Impl* I = impl_.get();
+    jobs::run_long(I->voice_jobs, [I, v] { I->engine_voice_free(v); });
 }
 
 // Sources (audio.h "A SOURCE").

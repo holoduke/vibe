@@ -22,6 +22,7 @@
 // Drawn through the static-mesh path (CastleMeshGpu with a transform), so it is lit, shadowed
 // and ray traced like everything else. Home's chart only (the course lies within it).
 #include "engine/vk_engine/internal.h"
+#include "engine/cpu_prof.h"
 #include "engine/vk_engine/hud_mode.h"
 #include "engine/highway.h"
 #include "engine/audio.h"
@@ -2431,7 +2432,7 @@ void VulkanEngine::car_audio_tick(float dt) {
     std::vector<Cand> cand;
     const bool home = globe::current().home;
     const bool cabin = jeep_ && jeep_->driving && jeep_->cam_mode == 3;      // (the view from the driver's seat)
-    sound_env_tick(dt, cabin);
+    { CPU_SCOPE("+ca-env"); sound_env_tick(dt, cabin); }
     if (home && !off) {
         for (JeepState* c : jeep_all_) {
             c->snd_running = c->posed && (c->driving || (c->net_owner && c->net_driven));
@@ -2547,6 +2548,7 @@ void VulkanEngine::car_audio_tick(float dt) {
             const WorldSound::Sound* ws = world_sound_->find(it->second);
             if (c.d < (ws && ws->live ? 200.0f : 150.0f)) { live = true; --live_left; }
         }
+        CPU_SCOPE("+ca-voice");
         const AudioEngine::Heard heard = world_sound_->engine_update(it->second, pos, J.snd_vel, J.snd_rpm, J.snd_load, level, ridden_hz, J.snd_far, live);       // (simulated as it sounds: live_engine.h)
         J.snd_vol = heard.gain;       // (the loudness its voice has now: followed by the spatialiser, never jumps)
         // ITS TYRES (2026-11-30): a passing car was engine only - at speed it is mostly tyres. A second

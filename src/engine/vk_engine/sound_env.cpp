@@ -26,6 +26,8 @@
 #include "engine/audio.h"
 #include "engine/world_sound.h"
 #include "engine/log.h"
+#include "engine/cpu_prof.h"
+#include "engine/jobs.h"
 #include "engine/terrain.h"
 #include "engine/ambient_synth.h"
 #include "engine/glass_synth.h"
@@ -401,7 +403,20 @@ void VulkanEngine::sound_occluder_remove(uint32_t id) {
     for (size_t i = 0; i < v.size(); ++i) if (v[i].id == id) { v[i] = v.back(); v.pop_back(); return; }
 }
 
+// The scan of the level's boxes for the walls near the ear (sound_env_tick): a long job's
+// input and output. The game thread touches it only while `busy` is false or the job is done.
+struct WallScan {
+    jobs::Group job;
+    bool busy = false, remake = false;
+    glm::vec3 ear{0.0f};
+    std::vector<collision::AABB> boxes;                               // in: a copy of the level's
+    std::vector<collision::AABB> walls, room_boxes, far_walls, grid;  // out (grid: in too when it is not remade)
+    std::vector<glm::vec3> trunks;
+};
+WallScan g_wall_scan;
+
 void VulkanEngine::sound_env_tick(float dt, bool cabin) {
+
     if (!audio_ || !audio_->ok() || !sound_env_) return;
     SoundEnvState& E = *sound_env_;
     if (!E.probe_set) {
@@ -448,6 +463,8 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
         const bool under = rt_.water_enabled && ear.y < water_surface_y(ear.x, ear.z);
         // once a second: the ground, the woods, the shore
         if ((A.look_wait -= dt) <= 0.0f) {
+            CPU_SCOPE("+env-look");
+            CPU_SCOPE("+env-look");
             A.look_wait = 1.0f;
             const float gh = world_ground_height(ear.x, ear.z, wl, 9);
             A.agl = ear.y - (std::max)(gh, wl);
@@ -560,14 +577,19 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
         const float activity = on * dayf * (0.35f + 0.65f * dawn) * season * (1.0f - rain) * (1.0f - rain) * (1.0f - 0.5f * wind01) * (1.0f - high) * std::clamp(0.25f + 0.8f * A.wood, 0.0f, 1.0f) * (A.at_sea ? 0.0f : 1.0f);
         auto ensure_clips = [&]() {
             if (A.birds != 0) return A.birds > 0;
-            A.birds = 1;
-            for (int k = 0; k < bird::kKinds; ++k) {
+            // (one kind a frame: all of them at once stalled the game for 24 ms the first time a bird sang)
+            CPU_SCOPE("+env-clips");
+            static int k = 0;
+            static bool bad = false;
+            {
                 char path[64]; std::snprintf(path, sizeof(path), "assets/sounds/bird_%d.wav", k + 1);
                 std::error_code ec;
                 bool there = std::filesystem::exists(path, ec);
                 if (!there) { there = glass_synth::write_wav(path, bird::make(k)); log::infof("[ambient] sound %s: %s (engine/ambient_synth.h)", path, there ? "made now" : "could not be written"); }
-                if (there) audio_->load_clip(ClipID(int(ClipID::Bird1) + k), path); else A.birds = -1;
+                if (there) audio_->load_clip(ClipID(int(ClipID::Bird1) + k), path); else bad = true;
             }
+            if (++k < bird::kKinds) return false;
+            A.birds = bad ? -1 : 1;
             return A.birds > 0;
         };
         // a place in a tree: the woodiest of six tries, lo .. hi m from the ear
@@ -643,7 +665,8 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
         }
     }
     E.wait -= dt;
-    if (E.wait > 0.0f && cabin == E.cabin) return;        // (getting in or out of a car is heard at once)
+    if (E.wait > 0.0f && cabin == E.cabin) return;
+    CPU_SCOPE("+env-space");        // (getting in or out of a car is heard at once)
     E.wait = kLookEveryS;
     E.cabin = cabin;
     const glm::vec3 ear = player_.eye_position();
@@ -651,42 +674,64 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
 
     // The walls near: the level's boxes that are big enough to be one (at least 3 m long and
     // 2 m high - not a trunk, a kerb, a parapet, a table).
+    // (2026-12-01: the scan goes over EVERY box of the level, twice - 23 ms on the game thread
+    //  each time the number of boxes had changed, which with a streamed world is every 5 s: a
+    //  hitch. It is a long job now (jobs.h) over a copy of the boxes; the lists it makes are
+    //  taken a few frames later, the old ones serve meanwhile.)
+    WallScan& WS = g_wall_scan;
+    if (WS.busy && !WS.job.busy()) {
+        WS.busy = false;
+        E.walls.swap(WS.walls); E.room_boxes.swap(WS.room_boxes); E.far_walls.swap(WS.far_walls);
+        g_amb.trunks_home.swap(WS.trunks);
+        if (WS.remake) E.grid.swap(WS.grid);
+    }
     E.grid_wait -= kLookEveryS;
-    if (glm::distance(ear, E.walls_at) > 40.0f || (home && world_.aabbs.size() != E.grid_sig && E.grid_wait <= 0.0f)) {
+    if (!WS.busy && (glm::distance(ear, E.walls_at) > 40.0f || (home && world_.aabbs.size() != E.grid_sig && E.grid_wait <= 0.0f))) {
         E.grid_wait = 5.0f;         // (the level's boxes changed: looked at again at most every 5 s)
         E.walls_at = ear;
-        E.walls.clear(); E.room_boxes.clear(); E.far_walls.clear();
-        g_amb.trunks_home.clear();
-        if (home) {
-            for (const collision::AABB& a : world_.aabbs) {
-                const glm::vec3 size = a.max - a.min;
-                if (size.y >= 2.5f && (std::max)(size.x, size.z) < 1.6f && std::abs(a.min.x - ear.x) < kWallReach && std::abs(a.min.z - ear.z) < kWallReach)       // (a trunk)
-                    g_amb.trunks_home.push_back(glm::vec3(0.5f * (a.min.x + a.max.x), a.max.y, 0.5f * (a.min.z + a.max.z)));
-                if (size.y >= 1.8f && (std::max)(size.x, size.z) < 400.0f && glm::distance(glm::clamp(ear, a.min, a.max), ear) < 60.0f) E.room_boxes.push_back(a);
-                if (size.y < 2.0f || (std::max)(size.x, size.z) < 3.0f) continue;
-                const glm::vec3 c = glm::clamp(ear, a.min, a.max);
-                if (glm::distance(c, ear) < kWallReach) E.walls.push_back(a);
-            }
+        if (!home) {
+            E.walls.clear(); E.room_boxes.clear(); E.far_walls.clear();
+            g_amb.trunks_home.clear();
+        } else {
+            WS.boxes = world_.aabbs;
+            WS.ear = ear;
             // THE FAR WALLS: the big boxes merged per 32 m cell, made once (again when the level's boxes change)
-            if (world_.aabbs.size() != E.grid_sig) {
-                E.grid_sig = world_.aabbs.size();
-                std::unordered_map<int64_t, collision::AABB> cells;
-                for (const collision::AABB& a : world_.aabbs) {
+            WS.remake = world_.aabbs.size() != E.grid_sig;
+            E.grid_sig = world_.aabbs.size();
+            if (!WS.remake) WS.grid = E.grid;
+            WS.busy = true;
+            jobs::run_long(WS.job, [] {
+                WallScan& W = g_wall_scan;
+                const glm::vec3 ear = W.ear;
+                W.walls.clear(); W.room_boxes.clear(); W.far_walls.clear(); W.trunks.clear();
+                for (const collision::AABB& a : W.boxes) {
                     const glm::vec3 size = a.max - a.min;
-                    if (size.y < 2.5f || (std::max)(size.x, size.z) < 3.0f || (std::max)(size.x, size.z) > 400.0f || a.min.y < -8000.0f) continue;
-                    const glm::vec3 c = 0.5f * (a.min + a.max);
-                    const int64_t key = (int64_t(std::floor(c.x / kFarCellM)) << 32) ^ (int64_t(std::floor(c.z / kFarCellM)) & 0xFFFFFFFFll);
-                    auto it = cells.find(key);
-                    if (it == cells.end()) cells.emplace(key, a);
-                    else { it->second.min = glm::min(it->second.min, a.min); it->second.max = glm::max(it->second.max, a.max); }
+                    if (size.y >= 2.5f && (std::max)(size.x, size.z) < 1.6f && std::abs(a.min.x - ear.x) < kWallReach && std::abs(a.min.z - ear.z) < kWallReach)       // (a trunk)
+                        W.trunks.push_back(glm::vec3(0.5f * (a.min.x + a.max.x), a.max.y, 0.5f * (a.min.z + a.max.z)));
+                    if (size.y >= 1.8f && (std::max)(size.x, size.z) < 400.0f && glm::distance(glm::clamp(ear, a.min, a.max), ear) < 60.0f) W.room_boxes.push_back(a);
+                    if (size.y < 2.0f || (std::max)(size.x, size.z) < 3.0f) continue;
+                    const glm::vec3 c = glm::clamp(ear, a.min, a.max);
+                    if (glm::distance(c, ear) < kWallReach) W.walls.push_back(a);
                 }
-                E.grid.clear();
-                for (const auto& kv : cells) E.grid.push_back(kv.second);
-            }
-            for (const collision::AABB& g : E.grid) {
-                const float dd = glm::distance(glm::clamp(ear, g.min, g.max), ear);
-                if (dd >= kWallReach && dd < kFarReach) E.far_walls.push_back(g);
-            }
+                if (W.remake) {
+                    std::unordered_map<int64_t, collision::AABB> cells;
+                    for (const collision::AABB& a : W.boxes) {
+                        const glm::vec3 size = a.max - a.min;
+                        if (size.y < 2.5f || (std::max)(size.x, size.z) < 3.0f || (std::max)(size.x, size.z) > 400.0f || a.min.y < -8000.0f) continue;
+                        const glm::vec3 c = 0.5f * (a.min + a.max);
+                        const int64_t key = (int64_t(std::floor(c.x / kFarCellM)) << 32) ^ (int64_t(std::floor(c.z / kFarCellM)) & 0xFFFFFFFFll);
+                        auto it = cells.find(key);
+                        if (it == cells.end()) cells.emplace(key, a);
+                        else { it->second.min = glm::min(it->second.min, a.min); it->second.max = glm::max(it->second.max, a.max); }
+                    }
+                    W.grid.clear();
+                    for (const auto& kv : cells) W.grid.push_back(kv.second);
+                }
+                for (const collision::AABB& g : W.grid) {
+                    const float dd = glm::distance(glm::clamp(ear, g.min, g.max), ear);
+                    if (dd >= kWallReach && dd < kFarReach) W.far_walls.push_back(g);
+                }
+            });
         }
     }
 

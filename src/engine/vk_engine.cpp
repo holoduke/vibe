@@ -593,7 +593,7 @@ void VulkanEngine::run(const RunOptions& opts) {
                    ? 1.0f / frame_dt
                    : (ema_fps_ * 0.9f + (1.0f / frame_dt) * 0.1f);
 
-        InputFrame in = window_->consume_input(input_);
+        InputFrame in; { CPU_SCOPE("up-input"); in = window_->consume_input(input_); }
         {   // zoomed in (aiming), the same hand movement turns the view less: the picture moves as much as ever
             const double zoom_k = double(std::tan(glm::radians(view_fov_deg_) * 0.5f) / std::tan(glm::radians(rt_.fov_vertical_deg()) * 0.5f));
             in.mouse_dx *= zoom_k;
@@ -633,20 +633,20 @@ void VulkanEngine::run(const RunOptions& opts) {
             pending_screenshot_path_ = buf;
             log::infof("[screenshot] F12 queued %s", buf);
         }
-        loop_test_input(in, frame_dt, autodemo, headless, now, demo_start);
-        phys_stream_tick();                // (world.cpp: the static world's cells where they are needed, before anything asks the physics)
-        jeep_tick(in, frame_dt);           // (jeep.cpp: the driver's controls, before the physics)
-        pilot_tick(in, frame_dt);          // (pilot.cpp: an aircraft's controls - the stick, the throttle, the gear, the view)
-        loop_handle_keys(in, frame_dt);
+        { CPU_SCOPE("up-test-input"); loop_test_input(in, frame_dt, autodemo, headless, now, demo_start); }
+        { CPU_SCOPE("up-phys-stream"); phys_stream_tick(); }                // (world.cpp: the static world's cells where they are needed, before anything asks the physics)
+        { CPU_SCOPE("up-jeep"); jeep_tick(in, frame_dt); }           // (jeep.cpp: the driver's controls, before the physics)
+        { CPU_SCOPE("up-pilot"); pilot_tick(in, frame_dt); }          // (pilot.cpp: an aircraft's controls - the stick, the throttle, the gear, the view)
+        { CPU_SCOPE("up-keys"); loop_handle_keys(in, frame_dt); }
 
-        loop_weapons_and_edit(in, frame_dt);
+        { CPU_SCOPE("up-weapons"); loop_weapons_and_edit(in, frame_dt); }
 
-        loop_simulate(in, frame_dt);
-        jeep_after_sim(frame_dt);
-        jeep_net_send(frame_dt);           // (multiplayer: the cars simulated here, as they are now)
+        { CPU_SCOPE("up-simulate"); loop_simulate(in, frame_dt); }
+        { CPU_SCOPE("up-jeep-after"); jeep_after_sim(frame_dt); }
+        { CPU_SCOPE("up-net"); jeep_net_send(frame_dt); }           // (multiplayer: the cars simulated here, as they are now)
         pilot_net_send(frame_dt);          // (... and the aircraft flown here: pilot.cpp)
 
-        loop_upkeep(in, frame_dt);
+        { CPU_SCOPE("up-upkeep"); loop_upkeep(in, frame_dt); }
         hz_ms[0] = hz_mark(hz_t);
         // Spacejet flyovers: advance active flights, spawn next wave.
         // The pause menu freezes the whole simulation (jets, bombs, AA,
