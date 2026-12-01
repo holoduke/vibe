@@ -21,13 +21,13 @@ using namespace vibe;
 
 int main(int argc, char** argv) {
     if (argc < 4) {
-        std::fprintf(stderr, "usage: vibe_animcook <100STYLE dir> <soldier_fp.qchar> <out.qanim> [--cmu <dir of CMU .bvh>] [--actions <dir of action .bvh>] [--no-reversed] [--rate HZ] [--no-optimize]\n");
+        std::fprintf(stderr, "usage: vibe_animcook <100STYLE dir> <soldier_fp.qchar> <out.qanim> [--cmu <dir of CMU .bvh>] [--actions <dir of action .bvh>] [--cmu-actions <dir>] [--loco <dir of locomotion .bvh>] [--no-reversed] [--rate HZ] [--no-optimize]\n");
         return 2;
     }
     const std::string dir = argv[1], qchar = argv[2], out = argv[3];
     anim::offline::RetargetParams rp = anim::offline::style100_params();
     anim::offline::CompressParams cp;
-    std::string cmu_dir, act_dir, cmu_act_dir;
+    std::string cmu_dir, act_dir, cmu_act_dir, loco_dir;
     bool reversed = true;
     for (int i = 4; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--rate") && i + 1 < argc) rp.out_rate = float(std::atof(argv[++i]));
@@ -35,6 +35,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--cmu") && i + 1 < argc) cmu_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--actions") && i + 1 < argc) act_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--cmu-actions") && i + 1 < argc) cmu_act_dir = argv[++i];
+        else if (!std::strcmp(argv[i], "--loco") && i + 1 < argc) loco_dir = argv[++i];
         else if (!std::strcmp(argv[i], "--no-reversed")) reversed = false;
         else { std::fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
     }
@@ -77,6 +78,30 @@ int main(int argc, char** argv) {
         anim::offline::RetargetParams arp = anim::offline::smplh_params();
         arp.out_rate = rp.out_rate;
         if (!anim::offline::cook_takes(act_dir, acts, skel, arp, cp, "Tencent HY-Motion 1.0 (text to motion), generated locally",
+                                       "Tencent HY-Motion 1.0 Community License (territory-limited: see License.txt of the model)",
+                                       asset, cooked, log, &why)) {
+            std::fprintf(stderr, "cook failed: %s\n", why.c_str());
+            return 1;
+        }
+    }
+    // Locomotion from text to motion (2026-12-01): every .bvh in the directory is a clip of its file's
+    // name, tagged for the locomotion search (kTagLocomotion | kTagShortTake) - the sprints, starts,
+    // stops, pivots and turns at speed that no capture set here has (the CMU runs top out at 4 m/s).
+    // Chosen takes live in C:/Users/gillis/dev/mocap/hy_loco (docs/animation/actions.md).
+    if (!loco_dir.empty()) {
+        std::vector<anim::offline::TakeSource> takes;
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(loco_dir, ec)) {
+            if (!e.is_regular_file() || e.path().extension() != ".bvh") continue;
+            takes.push_back({ e.path().filename().string(), "hy_" + e.path().stem().string(), anim::kTagLocomotion | anim::kTagShortTake, false, true });   // (clean_skate: the generated feet slide)
+        }
+        std::sort(takes.begin(), takes.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
+        anim::offline::RetargetParams lrp = anim::offline::smplh_params();
+        lrp.out_rate = rp.out_rate;
+        // (feet at a run and a sprint: the CMU runs' contact rule - the default one, made for walking,
+        //  found a planted foot in 10 - 16 % of a generated sprint's frames)
+        lrp.contact = anim::offline::cmu_params().contact;
+        if (!anim::offline::cook_takes(loco_dir, takes, skel, lrp, cp, "Tencent HY-Motion 1.0 (text to motion), generated locally",
                                        "Tencent HY-Motion 1.0 Community License (territory-limited: see License.txt of the model)",
                                        asset, cooked, log, &why)) {
             std::fprintf(stderr, "cook failed: %s\n", why.c_str());

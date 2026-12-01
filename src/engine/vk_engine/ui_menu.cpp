@@ -172,6 +172,8 @@ void VulkanEngine::build_menu_ui() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Degrees across a 16:9 picture (90 is usual). A wider screen keeps the same height of view and sees more at the sides.");
         ImGui::Checkbox("Third person (T)", &game_.third_person);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The camera over the shoulder, behind your soldier. Middle mouse swaps the shoulder. In a vehicle its own cameras stay.");
+        ImGui::Checkbox("Third person: face the view", &game_.third_person_strafe);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("On: your soldier always faces where you look and points the weapon at the crosshair, walking sideways and backwards; right mouse raises it to the shoulder. Off: he turns to the way he walks.");
         ImGui::SliderFloat("Mouse sensitivity", &rt_.mouse_sens, 0.2f, 4.0f, "%.2f");
         ImGui::Checkbox("Invert mouse up / down", &input_.invert_mouse_y);
 

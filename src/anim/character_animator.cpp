@@ -11,7 +11,7 @@ namespace vibe::anim {
 namespace {
 
 constexpr float kPi = 3.14159265f;
-constexpr float kDipHalflife = 0.10f;      // seconds: how quickly the pelvis gives under a landing and comes back
+constexpr float kDipHalflife = 0.13f;      // seconds: how quickly the pelvis gives under a landing and comes back (0.10 until the knees took it, 2026-12-01)
 
 float smooth01(float x) { x = std::clamp(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); }
 
@@ -141,7 +141,7 @@ void CharacterAnimator::reset() {
     legs_yaw_ = dyaw_ = still_t_ = 0.0f; legs_turning_ = false;
     prev_pitch_ = pitch_rate_ = 0.0f;
     fp_sway_ = fp_sway_v_ = glm::vec2(0.0f); fp_lag_ = fp_lag_v_ = fp_hips_mean_ = glm::vec3(0.0f);
-    fp_sprint_ = fp_sprint_v_ = fp_air_ = fp_air_v_ = 0.0f; fp_land_ = fp_land_v_ = 0.0f; fp_init_ = false;
+    fp_sprint_ = fp_sprint_v_ = fp_air_ = fp_air_v_ = 0.0f; fp_land_ = fp_land_v_ = 0.0f; fp_init_ = false; cam_bob_ = cam_bob_v_ = glm::vec4(0.0f); cam_contact_[0] = cam_contact_[1] = false;
     recoil_t_ = 0.0f; reload_t_ = -1.0f; reload_w_ = 0.0f; equip_t_ = 1.0f;
     aim_w_ = 1.0f; since_shot_ = 1e9f; carry_w_ = 0.0f;
     rng_ = 0x9E3779B9u; rng_seeded_ = false;
@@ -715,7 +715,9 @@ const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rat
         const float cruise = db.cruise_speed(in.crouch > 0.5f, axis);
         if (cruise > 0.0f) {
             mp.run_speed = cruise;
-            mp.walk_speed = std::min(mp.walk_speed, 0.6f * cruise);
+            // (2026-12-01: the game's paces are a human's now - asked for 1:1 up to 90 % of what the
+            //  capture sustains, eased toward it above. Was 0.6 x: at 8 / 12 m/s everything had to be squeezed.)
+            mp.walk_speed = 0.9f * cruise;
         }
     }
     const float k = speed > 1e-3f ? capture_speed(speed, mp) / speed : 1.0f;
@@ -848,10 +850,14 @@ const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rat
         warp_t = std::clamp(wrap_angle(std::atan2(v_local.x, v_local.y) - std::atan2(cur_.root_vel.x, cur_.root_vel.y)),
                             -tuning.max_orient_warp, tuning.max_orient_warp);
     }
-    const float e = 1.0f - std::exp(-dt * 10.0f);
+    // (stopping, the stride and rate come back to the capture's at once: easing them out under feet that
+    //  already stand moved those feet over the ground - 0.2 - 0.7 m/s after a stop, 2026-12-01)
+    const float e = 1.0f - std::exp(-dt * (speed < 0.5f && glm::length(wish) < 0.1f ? 30.0f : 10.0f));      // (stopping only: a start is as it was)
     rate_ += (rate_t - rate_) * e;
     stride_ += ((tuning.stride_warp ? stride_t : 1.0f) - stride_) * e;
-    warp_ += ((tuning.orient_warp ? warp_t : 0.0f) - warp_) * e;
+    const float warp_was = warp_;
+    warp_ += ((tuning.orient_warp ? warp_t : 0.0f) - warp_) * (1.0f - std::exp(-dt * 10.0f));
+    warp_rate_ = dt > 1e-4f ? (warp_ - warp_was) / dt : 0.0f;
     dbg_.rate = rate_;
     dbg_.stride = stride_;
     dbg_.warp = warp_;
@@ -868,9 +874,14 @@ void CharacterAnimator::pelvis_and_warp(const CharacterAnimationInput& in, glm::
     // Crouch depth beyond what the capture has, and the dip of a landing.
     const float drop = std::max(in.stand_eye_height - in.eye_local.y, 0.0f) * (crouch_clip ? 0.50f : 0.62f);
     decay_spring(dip_, dip_v_, kDipHalflife, dt);
-    pose_[size_t(hips)].t.y -= drop + std::max(dip_, 0.0f);
+    // (2026-12-01) The hips go down by bending the knees: feet() puts the feet back on the ground by
+    // this much (pelvis_drop_). Never lower than a deep squat (hips 0.42 m up) - the legs cannot fold
+    // further, and below that the feet had gone into the ground (the crawl: 0.5 m under it).
+    const float total_drop = std::min(drop + std::max(dip_, 0.0f), std::max(pose_[size_t(hips)].t.y - 0.42f, 0.0f));
+    pelvis_drop_ = airborne ? 0.0f : total_drop;
+    pose_[size_t(hips)].t.y -= total_drop;
     pose_[size_t(hips)].t.z += 0.10f * std::clamp(in.crouch, 0.0f, 1.0f);
-    dbg_.pelvis_offset = -(drop + std::max(dip_, 0.0f));
+    dbg_.pelvis_offset = -total_drop;
     if (in.dying > 0.0f) {
         const float d = std::clamp(in.dying, 0.0f, 1.0f);
         pose_[size_t(hips)].t.y -= 0.38f * d * d;                       // (slow to start, then it goes)
@@ -1212,9 +1223,11 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
     glm::vec3 target[2];
     float slope[2] = { 0.0f, 0.0f }, roll[2] = { 0.0f, 0.0f };
     float lowest = 0.0f;
+    bool  any_planted = false;
     for (int side = 0; side < 2; ++side) {
         const int ft = rig[side == 0 ? Role::LeftFoot : Role::RightFoot];
-        const glm::vec3 base(model_[size_t(ft)][3]);
+        glm::vec3 base(model_[size_t(ft)][3]);
+        base.y += pelvis_drop_;                // (the crouch's and the landing's hips drop is taken by the knees, not the feet)
         glm::vec3 t = base;
         // Stride warp: the feet reach further along the way the character goes, so a foot on the
         // ground travels back under the body as fast as the ground does. A leg is only so long:
@@ -1250,7 +1263,8 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
         // the air, at speed, or through a hard start or stop: that would pull like rubber.
         Lock& lk = lock_[side];
         const bool want = full && tuning.foot_lock && cur_.contact[side] && on_ground && air_.phase == AirPhase::Ground &&
-                          speed < tuning.foot_lock_max_speed && accel < tuning.foot_lock_max_accel;
+                          speed < tuning.foot_lock_max_speed && accel < tuning.foot_lock_max_accel &&
+                          std::abs(warp_rate_) < tuning.lock_max_warp_rate;
         const glm::vec3 tw = in.position + model_to_world_vec(t, in.facing_yaw);
         // STEPS (standing: a turn in place, a shift of the stance): a held foot that has fallen
         // behind its place is not dragged there - it is lifted and set down at it, one foot at a
@@ -1258,12 +1272,16 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
         const bool standing = full && on_ground && tuning.foot_lock && speed < 1.0f && air_.phase == AirPhase::Ground && in.dying <= 0.0f;
         float lift = 0.0f;
         if (lk.step >= 0.0f) {
-            lk.step += dt / std::max(tuning.step_time, 0.05f);
+            lk.step += dt / std::max(lk.quick ? tuning.recover_step_time : tuning.step_time, 0.05f);
             const float s = std::min(lk.step, 1.0f);
-            lk.off = lk.step_from * (1.0f - smooth01((s - 0.12f) / 0.72f));
+            // (the foot holds its place in the world until it lifts, then travels: measured from the held
+            //  point each frame - a fixed offset carried it along with the pose for the first frames)
+            glm::vec3 hold = lk.world - tw;
+            hold.y = 0.0f;
+            lk.off = hold * (1.0f - smooth01((s - 0.12f) / 0.72f));
             lk.off_v = glm::vec3(0.0f);
             lift = std::min(tuning.step_height, 0.025f + 0.45f * glm::length(lk.step_from)) * std::sin(kPi * s);
-            if (lk.step >= 1.0f || !standing) lk.step = -1.0f;      // (done; or the body moves off: the offset eases away below)
+            if (lk.step >= 1.0f || (!standing && !lk.quick) || !on_ground) { lk.step = -1.0f; lk.quick = false; }      // (done; or the body moves off: the offset eases away below)
         } else {
         // (a lock given up because the body turned or was pushed away is taken up again where the
         // foot now stands, once the body is at rest)
@@ -1276,7 +1294,15 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
             // (standing, a foot steps long before it would be let go: the far limit is for a push)
             const float brk = standing && tuning.turn_in_place ? std::max(tuning.foot_lock_break, 0.40f)
                             : glm::mix(tuning.foot_lock_break, tuning.foot_lock_break_fast, std::clamp((speed - 2.5f) / 3.0f, 0.0f, 1.0f));
-            if (!want || glm::length(lk.off) > brk) { lk.on = false; lk.broken = want; }
+            if (!want || glm::length(lk.off) > brk) {
+                lk.on = false; lk.broken = want && speed < 0.2f;     // (moving: taken up again at once - or the recovery step below)
+                // RECOVERY STEP (2026-12-01): a held foot let go far from where the pose has it (a clip
+                // switch, a hard stop or reversal) is lifted and set down there, not slid over the ground
+                // (the release spring dragged it at up to 6 m/s through a stop).
+                if (full && on_ground && cur_.contact[side] && glm::length(lk.off) > tuning.recover_step_min) {
+                    lk.step = 0.0f; lk.step_from = lk.off; lk.quick = true; lk.broken = false;
+                }
+            }
         }
         if (lk.on && standing && tuning.turn_in_place && lock_[side ^ 1].step < 0.0f) {
             const float trig = legs_turning_ ? 0.045f : still_t_ > 0.6f ? 0.06f : tuning.step_trigger;
@@ -1309,13 +1335,17 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
         slope[side] = lk.pitch;
         roll[side] = lk.roll;
         t.y += lk.ground * w;
-        lowest = std::min(lowest, lk.ground * w);
+        // (the hips follow the lower of the feet that STAND - a swinging foot over a slope is no reason to
+        //  drop them: running up a 20 degree ramp the hips went down and up 20 cm a step, 48 rad/s at the knee)
+        if (cur_.contact[side] || speed < 1.0f) { lowest = std::min(lowest, lk.ground * w); any_planted = true; }
         target[side] = t;
         dbg_.locked[side] = lk.on;
         dbg_.foot_target[side] = t;
     }
     // Pelvis compensation: when a foot has to go down, the hips go with it so the other leg is not
     // stretched; and a long stride is taken lower.
+    if (!any_planted) lowest = pelvis_ik_target_;            // (both feet in the air: as it was)
+    pelvis_ik_target_ = lowest;
     if (on_ground) lowest -= std::clamp((stride_ - 1.0f) * tuning.stride_drop, 0.0f, tuning.max_stride_drop);
     spring_to(pelvis_ik_, pelvis_ik_v_, lowest, 0.08f, dt);
     if (std::abs(pelvis_ik_) > 1e-4f) {
@@ -1378,9 +1408,27 @@ glm::mat4 CharacterAnimator::fp_weapon_motion(const CharacterAnimationInput& in)
     spring_to(fp_lag_, fp_lag_v_, lag_t, 0.09f, dt);
     spring_to(fp_air_, fp_air_v_, ground ? 0.0f : std::clamp(-in.velocity.y * 0.0030f, -0.025f, 0.025f), 0.10f, dt);
     // sprint: fast on the ground, not aiming, not firing or reloading, a rifle in the hands
-    const bool sprint = ground && speed > 9.5f && !in.aiming && held_ == HeldItem::Rifle && since_shot_ > 0.4f && reload_t_ < 0.0f;
+    const bool sprint = ground && speed > 6.0f && !in.aiming && held_ == HeldItem::Rifle && since_shot_ > 0.4f && reload_t_ < 0.0f;
     spring_to(fp_sprint_, fp_sprint_v_, sprint ? 1.0f : 0.0f, sprint ? 0.12f : 0.06f, dt);
     const float sp = std::clamp(fp_sprint_, 0.0f, 1.0f);
+    // CAMERA BOB from the foot plants: a foot the capture sets down (its contact flag rises) on the
+    // ground, at a pace, kicks the camera down, toward that foot and into a hair of roll; critically
+    // damped springs (0.12 s) bring it back. About 1 cm down at the run (4 m/s), 2 at the sprint.
+    {
+        const float kb = std::clamp(tuning.fp_camera_bob, 0.0f, 2.0f) * (1.0f - 0.8f * smooth01(aim_w_));
+        for (int side = 0; side < 2; ++side) {
+            const bool c = cur_.contact[side];
+            if (c && !cam_contact_[side] && ground && air_.phase == AirPhase::Ground && speed > 0.8f && kb > 0.0f) {
+                const float s = std::min(speed, 8.0f);
+                const float toward = side == 0 ? -1.0f : 1.0f;          // (0 left foot: the camera goes a little left)
+                cam_bob_v_ += glm::vec4(0.028f * s * toward, -0.085f * s, 0.0f, 0.030f * s * -toward) * kb;
+            }
+            cam_contact_[side] = c;
+        }
+        for (int i = 0; i < 4; ++i) decay_spring(cam_bob_[i], cam_bob_v_[i], 0.12f, dt);
+        if (kb <= 0.0f) cam_bob_ = cam_bob_v_ = glm::vec4(0.0f);
+        cam_bob_ = glm::clamp(cam_bob_, glm::vec4(-0.03f, -0.04f, -0.03f, -0.02f), glm::vec4(0.03f, 0.04f, 0.03f, 0.02f));
+    }
     // (the bob is the GAIT's: standing, the hips' breathing, a flinch or a landing are not steps)
     const float ground_w = (ground ? 1.0f : 0.3f) * smooth01((speed - 0.5f) / 2.0f);
     decay_spring(fp_land_, fp_land_v_, 0.10f, dt);               // (a landing only: a hit dips the pelvis too, but the weapon stays on the view)
@@ -1478,7 +1526,7 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
     // much as the rifle is up: not while it hangs at the ready, is carried low, drawn or reloaded.
     glm::mat4 corr(1.0f);
     if (in.has_aim_point && !in.first_person && held_ == HeldItem::Rifle) {
-        const float w = (1.0f - sunk) * (1.0f - lowered) * (1.0f - reload_w_) * (1.0f - carry);
+        const float w = (in.aim_point_always ? 1.0f : 1.0f - sunk) * (1.0f - lowered) * (1.0f - reload_w_) * (1.0f - carry);
         const glm::vec3 pivot_m(W * glm::vec4(weapon.butt, 1.0f));
         glm::quat C(1.0f, 0.0f, 0.0f, 0.0f);
         bool ok = w > 1e-3f;

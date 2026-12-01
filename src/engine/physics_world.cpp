@@ -1674,6 +1674,26 @@ PhysicsWorld::RayHit PhysicsWorld::raycast_static(glm::vec3 origin, glm::vec3 di
     return out;
 }
 
+PhysicsWorld::RayHit PhysicsWorld::raycast_shot(glm::vec3 origin, glm::vec3 direction, float max_distance) const {
+    RayHit out{};
+    JPH::RRayCast ray(JPH::RVec3(origin.x, origin.y, origin.z), JPH::Vec3(direction.x, direction.y, direction.z) * max_distance);
+    JPH::RayCastResult res;
+    struct BoltSees final : JPH::ObjectLayerFilter {          // (what a bolt's layer collides with: the pair filter's BULLET row)
+        bool ShouldCollide(JPH::ObjectLayer l) const override { return l == Layers::NON_MOVING || l == Layers::MOVING; }
+    } bolt_sees;
+    if (!impl_->system.GetNarrowPhaseQuery().CastRay(ray, res, JPH::BroadPhaseLayerFilter(), bolt_sees)) return out;
+    out.hit = true;
+    out.distance = res.mFraction * max_distance;
+    out.position = origin + direction * out.distance;
+    JPH::BodyLockRead lock(impl_->system.GetBodyLockInterface(), res.mBodyID);
+    if (lock.Succeeded()) {
+        const JPH::Vec3 n = lock.GetBody().GetWorldSpaceSurfaceNormal(res.mSubShapeID2, JPH::RVec3(out.position.x, out.position.y, out.position.z));
+        out.normal = glm::vec3(n.GetX(), n.GetY(), n.GetZ());
+        out.dynamic = lock.GetBody().GetMotionType() == JPH::EMotionType::Dynamic;
+    }
+    return out;
+}
+
 void PhysicsWorld::remove_body(uint32_t id) {
     auto it = impl_->ids.find(id);
     if (it == impl_->ids.end()) return;

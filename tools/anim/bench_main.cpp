@@ -95,6 +95,10 @@ void bench_tune(anim::CharacterAnimator& an) {
             else if (k == "halflife") t.inertial_halflife = v;
             else if (k == "release") t.foot_release_halflife = v;
             else if (k == "lockfast") t.foot_lock_break_fast = v;
+            else if (k == "warpgate") t.lock_max_warp_rate = v;
+            else if (k == "rtime") t.recover_step_time = v;
+            else if (k == "rmin") t.recover_step_min = v;
+            else if (k == "lockaccel") t.foot_lock_max_accel = v;
         }
         p = q + 1;
     }
@@ -115,7 +119,7 @@ void animate(Actor& a, float dt) {
     if (a.pin.back) wish -= f;
     if (a.pin.right) wish += r;
     if (a.pin.left) wish -= r;
-    if (glm::dot(wish, wish) > 0.0f) in.desired_velocity = glm::normalize(wish) * 8.0f * (a.pin.sprint ? 1.5f : a.pin.crawl ? 0.4f : 1.0f);
+    if (glm::dot(wish, wish) > 0.0f) in.desired_velocity = glm::normalize(wish) * game::kPlayerMove.max_walk_speed * game::pace_mult(a.pin.sprint, a.pin.crawl, a.pin.aiming);
     if (g_npc_speed > 0.0f) in.desired_velocity = in.velocity;
     in.facing_yaw = a.p.yaw;
     in.grounded = a.p.on_ground;
@@ -358,8 +362,12 @@ void moves_table(const anim::AnimationSet& set) {
         { "walk up a 20 deg ramp", 0.364f, [](float, game::PlayerInput& p, float&) { p.fwd = true; }, 0 },
         { "stand on a 20 deg ramp", 0.364f, [](float, game::PlayerInput&, float&) {}, 0 },
         { "walk across a 20 deg ramp", 0.364f, [](float, game::PlayerInput& p, float&) { p.right = true; }, 0 },
+        { "crouch walk (crawl key)", 0.0f, [](float, game::PlayerInput& p, float&) { p.fwd = true; p.crawl = true; }, 0 },
+        { "crouch still", 0.0f, [](float, game::PlayerInput& p, float&) { p.crawl = true; }, 0 },
+        { "sprint start (stand -> sprint)", 0.0f, [](float t, game::PlayerInput& p, float&) { p.fwd = t >= 2.0f; p.sprint = true; }, 1 },
+        { "sprint stop", 0.0f, [](float t, game::PlayerInput& p, float&) { p.fwd = t < 2.0f; p.sprint = true; }, 2 },
     };
-    std::printf("| move | peak joint rate before | peak after (rad/s) | joint | planted slide before | after (m/s) | worst planted slide (m/s) | foot error on ramp (cm, mean / worst) | response (s) | stance twist at the end (deg) |\n");
+    std::printf("| move | peak joint rate before | peak after (rad/s) | joint | planted slide before | after (m/s) | worst planted slide (m/s) | foot error, planted (cm, mean / worst) | response (s) | stance twist at the end (deg) |\n");
     std::printf("|---|---:|---:|---|---:|---:|---:|---|---:|---:|\n");
     const float dt = 1.0f / 60.0f;
     std::vector<collision::AABB> world{ { glm::vec3(-1e5f, -1.0f, -1e5f), glm::vec3(1e5f, 0.0f, 1e5f) } };
@@ -414,9 +422,14 @@ void moves_table(const anim::AnimationSet& set) {
                 const glm::vec3 dv = w[k] - last[k];
                 const double sp = double(std::sqrt(dv.x * dv.x + dv.z * dv.z)) / double(dt);
                 if (after && t < 3.2f) { sl_a += sp; ++n_a; sl_worst = std::max(sl_worst, sp); } else if (!after) { sl_b += sp; ++n_b; }
+                // MOVES_TRACE_MOVE=<start of a move's name>: every planted frame of that move after the change
+                if (const char* tm = std::getenv("MOVES_TRACE_MOVE"); tm && std::string(mv.name).rfind(tm, 0) == 0 && after && t < 3.2f)
+                    std::printf("  t %.3f foot %d slide %.2f m/s  clip %s @ %.2f  speed %.2f anim %.2f rate %.2f stride %.2f  locked %d step %d broken %d warp %.2f\n", double(t), k, sp,
+                                g.clip >= 0 ? set.runtime->clip(g.clip).name.c_str() : "-", double(g.clip_time), double(g.speed), double(g.anim_speed),
+                                double(g.rate), double(g.stride), int(g.locked[k]), int(a.anim->stepping(k)), int(a.anim->lock_broken(k)), double(g.warp));
                 if (std::getenv("MOVES_TRACE") && g_ramp != 0.0f && std::fmod(t, 0.5f) < dt)
                     std::printf("  t %.2f foot %d world %.3f %.3f %.3f above %.3f origin %.3f %.3f %.3f\n", double(t), k, double(w[k].x), double(w[k].y), double(w[k].z), double(above), double(origin.x), double(origin.y), double(origin.z));
-                if (g_ramp != 0.0f && t >= 1.0f) { const double e = std::abs(double(above - foot_h)) * 100.0; ferr += e; ferr_worst = std::max(ferr_worst, e); ++n_f; }
+                if (t >= 1.0f) { const double e = std::abs(double(above - foot_h)) * 100.0; ferr += e; ferr_worst = std::max(ferr_worst, e); ++n_f; }
             }
             last[0] = w[0]; last[1] = w[1]; have_last = true;
             if (after && response < 0.0f) {
@@ -433,7 +446,7 @@ void moves_table(const anim::AnimationSet& set) {
         char resp[32] = "-";
         if (mv.response) std::snprintf(resp, sizeof resp, "%.2f", double(response));
         char fe[48] = "-";
-        if (mv.ramp != 0.0f) std::snprintf(fe, sizeof fe, "%.1f / %.1f", n_f ? ferr / n_f : 0.0, ferr_worst);
+        if (n_f) std::snprintf(fe, sizeof fe, "%.1f / %.1f", n_f ? ferr / n_f : 0.0, ferr_worst);
         std::printf("| %s | %.0f | %.0f | %s | %.2f | %.2f | %.2f | %s | %s | %.0f |\n", mv.name, double(rate_b), double(rate_a), rate_j.c_str(),
                     n_b ? sl_b / n_b : 0.0, n_a ? sl_a / n_a : 0.0, sl_worst, fe, resp, double(twist));
     }

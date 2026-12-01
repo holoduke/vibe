@@ -40,6 +40,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace vibe {
 
@@ -79,7 +80,7 @@ bool VulkanEngine::tps_active() const {
            hud_mode() == HudMode::OnFoot;
 }
 
-void VulkanEngine::tps_keys(const InputFrame& in) {
+void VulkanEngine::tps_keys(InputFrame& in) {
     if (!tps_) tps_ = new TpsState();
     TpsState& S = *tps_;
     static bool test_done = false;
@@ -108,6 +109,18 @@ void VulkanEngine::tps_keys(const InputFrame& in) {
         player_.yaw = S.test_base + S.test_yaw;
         player_.pitch = S.test_pitch;
         body_aim_ = true;
+    }
+    // VIBE_TEST_TPS_WALK=<keys>[,<frame>]: from that frame on (default 120) the movement keys held -
+    // any of f b l r (forward, back, left, right) - the view not turned (run without VIBE_TEST_HOLD).
+    if (static const char* tw = std::getenv("VIBE_TEST_TPS_WALK"); tw && state_ == State::Playing) {
+        static const int from = std::strchr(tw, ',') ? std::atoi(std::strchr(tw, ',') + 1) : 120;
+        if (int(frame_number_) >= from)
+            for (const char* c = tw; *c && *c != ','; ++c) {
+                if (*c == 'f') in.fwd = true;
+                if (*c == 'b') in.back = true;
+                if (*c == 'l') in.left = true;
+                if (*c == 'r') in.right = true;
+            }
     }
 
     // VIBE_LOG_HEIGHTS=1: how tall the player stands against the people drawn near (by numbers).
@@ -282,7 +295,9 @@ bool VulkanEngine::tps_body_frame(float& yaw, float& pitch, float& aim_yaw) {
     const float dt = glm::clamp(last_frame_dt_, 0.0f, 0.1f);
     const double now = glfwGetTime();
     if (body_shot_seq_ != S.shot_seq) { S.shot_seq = body_shot_seq_; S.shot_t = now; }
-    const bool aim = body_aim_ || now - S.shot_t < double(kShotHold) || std::getenv("VIBE_TEST_FIRE") != nullptr;
+    // (third_person_strafe, the default: always on the aim - the hips follow the view, the body walks
+    //  sideways and backwards, the weapon at the hip points at the crosshair; right mouse raises it)
+    const bool aim = game_.third_person_strafe || body_aim_ || now - S.shot_t < double(kShotHold) || std::getenv("VIBE_TEST_FIRE") != nullptr;
     const glm::vec3 d = S.aim_smooth - S.eye;
     const float dl = glm::length(d);
     const float want_yaw = dl > 0.3f ? std::atan2(d.x, -d.z) : player_.yaw;
@@ -360,13 +375,16 @@ void VulkanEngine::tps_after_pose(glm::vec3 eye, float yaw, float pitch) {
     // The aim error: the angle at the muzzle between the rifle's line and the way to the crosshair's
     // point (eased, as the body aims; and the camera ray's own point this frame). VIBE_LOG_TPS=1 or
     // VIBE_TEST_TPS_AIM: twice a second.
-    static const bool lg = std::getenv("VIBE_LOG_TPS") != nullptr || std::getenv("VIBE_TEST_TPS_AIM") != nullptr;
+    static const bool lg = std::getenv("VIBE_LOG_TPS") != nullptr || std::getenv("VIBE_TEST_TPS_AIM") != nullptr || std::getenv("VIBE_TEST_TPS_WALK") != nullptr;
     if (lg && body_animator_ && frame_number_ % 30 == 0) {
         const glm::vec3 m(body_model_ * glm::vec4(body_animator_->muzzle_position(), 1.0f));
         const glm::vec3 d = glm::normalize(glm::mat3(body_model_) * body_animator_->muzzle_direction());
         auto err = [&](glm::vec3 p) { const glm::vec3 t = p - m; const float l = glm::length(t); return l > 1e-3f ? glm::degrees(std::acos(glm::clamp(glm::dot(d, t / l), -1.0f, 1.0f))) : 0.0f; };
-        log::infof("[tps] aim: hips yaw %.1f deg, chest twist %+.1f deg, pitch %+.1f deg, on the aim %.2f%s; muzzle (%.2f %.2f %.2f); aim error %.2f deg (eased point, %.1f m), %.2f deg (this frame's point, %.1f m)",
-                   double(glm::degrees(S.body_yaw)), double(glm::degrees(wrap_pi(yaw - S.body_yaw))), double(glm::degrees(pitch)), double(S.aim_w), S.turning ? ", turning" : "",
+        const glm::vec2 v(player_.velocity.x, player_.velocity.z);
+        log::infof("[tps] aim: camera yaw %.1f, hips yaw %.1f deg (%+.1f from the camera), chest twist %+.1f deg, pitch %+.1f deg, on the aim %.2f%s%s; moving %.1f m/s toward %.1f deg; muzzle (%.2f %.2f %.2f); aim error %.2f deg (eased point, %.1f m), %.2f deg (this frame's point, %.1f m)",
+                   double(glm::degrees(wrap_pi(player_.yaw))), double(glm::degrees(S.body_yaw)), double(glm::degrees(wrap_pi(S.body_yaw - player_.yaw))),
+                   double(glm::degrees(wrap_pi(yaw - S.body_yaw))), double(glm::degrees(pitch)), double(S.aim_w), S.turning ? ", turning" : "", body_aim_ ? ", raised" : ", at the hip",
+                   double(glm::length(v)), glm::length(v) > 0.1f ? double(glm::degrees(std::atan2(v.x, -v.y))) : 0.0,
                    double(m.x), double(m.y), double(m.z), double(err(S.aim_smooth)), double(glm::distance(m, S.aim_smooth)), double(err(S.aim_point)), double(glm::distance(m, S.aim_point)));
     }
 }

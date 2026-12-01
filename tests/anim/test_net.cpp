@@ -484,8 +484,8 @@ TEST_CASE("net: respawn, late join, weapon switch and reload as seen by an obser
     // and the wish direction is rebuilt from their keys in their frame
     s.move = kMoveRight | kMoveSprint;
     remote_animation_input(s, in);
-    CHECK_THAT(in.desired_velocity.x, WithinAbs(std::cos(0.7f) * 12.0f, 1e-4));
-    CHECK_THAT(in.desired_velocity.z, WithinAbs(std::sin(0.7f) * 12.0f, 1e-4));
+    CHECK_THAT(in.desired_velocity.x, WithinAbs(std::cos(0.7f) * game::kPlayerMove.max_walk_speed * game::pace_mult(true, false, true), 1e-4));
+    CHECK_THAT(in.desired_velocity.z, WithinAbs(std::sin(0.7f) * game::kPlayerMove.max_walk_speed * game::pace_mult(true, false, true), 1e-4));
 }
 
 TEST_CASE("net: what is sent holds no pose - bytes per player per second", "[net]") {

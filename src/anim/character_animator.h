@@ -138,7 +138,7 @@ struct AnimTuning {
     float stride_leg = 0.90f;                          // ... and is lifted off the ground where the leg would be longer than this share
     float stride_drop = 0.04f, max_stride_drop = 0.10f;// metres the hips come down per unit of extra stride, and at most
     float max_orient_warp = 1.45f;       // radians the legs may turn away from the capture's travel direction
-    float strafe_run_speed = 5.5f;       // m/s: faster than this sideways, the legs run forward turned to the side (no sidestep)
+    float strafe_run_speed = 3.2f;       // (was 5.5 with the old 8 m/s run) m/s: faster than this sideways, the legs run forward turned to the side (no sidestep)
     float lean_strength = 1.0f;          // 0 = none
     float accel_lean = 0.012f;           // radians per m/s^2 (turning at speed is an acceleration too)
     float speed_lean = 0.010f;           // radians per m/s, into the direction of travel
@@ -164,12 +164,15 @@ struct AnimTuning {
     float foot_ik_weight = 1.0f;
     float foot_lock_max_speed = 20.0f;   // m/s: above it feet are never held (was 4: at a walk and a sprint a planted foot slid 9 - 11 % of the speed; held, 0 %)
     float foot_lock_break_fast = 0.10f;  // metres a held foot may lag at 5.5 m/s and more (foot_lock_break below 2.5; between: in proportion) - a long hold at speed snapped the knee on release
-    float foot_lock_max_accel = 30.0f;   // m/s^2: a hard start or stop lets go at once
+    float foot_lock_max_accel = 1000.0f; // m/s^2: a hard start or stop lets go at once (2026-12-01: was 30 - the planted foot slid 2 - 3.6 m/s through a reversal; now held, and a recovery step when it falls too far behind)
     float foot_lock_break = 0.22f;       // metres a held foot may lag before it is let go
     float foot_release_halflife = 0.09f; // seconds: a foot let go eases back to where the pose has it
+    float recover_step_min = 0.20f;      // metres: a held foot let go further than this from its place steps there (lifted), not slides
+    float recover_step_time = 0.16f;     // seconds such a step takes
+    float lock_max_warp_rate = 6.0f;     // rad/s: the orientation warp swinging the legs faster than this lets a held foot go (2 until the recovery step)
     float foot_ground_range = 0.40f;     // metres up / down a foot follows the ground
     float land_dip = 0.022f;             // metres of pelvis dip per m/s of impact
-    float max_land_dip = 0.28f;
+    float max_land_dip = 0.14f;          // (0.28 while the feet went down with the hips - into the ground; the knees take it now)
     // TURN IN PLACE (2026-12-01): standing, the hips and legs stay where they face in the world while
     // the facing turns (the spine takes the twist); past turn_start - or a smaller twist held still
     // for a moment - they turn after it at turn_rate, and the feet STEP round (each held foot that
@@ -185,6 +188,11 @@ struct AnimTuning {
     // with the body - lag behind a turn of the view and behind a change of speed, a bob in step with
     // the hips of the gait (so with the footfalls), the sprint pose, the jump and the landing. 0 = none.
     float fp_motion = 1.0f;
+    // FIRST-PERSON CAMERA BOB (2026-12-01): at each foot plant of the played gait the camera dips,
+    // sways a little toward the planted foot and rolls a hair, then comes back (critically damped).
+    // Scales with the speed; aiming takes 80 % away. 0 = none. The caller moves its camera by
+    // fp_camera_bob().
+    float fp_camera_bob = 1.0f;
     float airborne_pose_strength = 1.0f; // 0 = keep standing pose in the air (comparison)
     float air_sway = 1.0f;               // movement of the limbs through a long fall
     bool  shoulder_weapon = true;        // seen from outside, the rifle's butt is in the shoulder (off: where the player's own view has it)
@@ -210,6 +218,8 @@ struct CharacterAnimationInput {
     // fresh shot); a point within 0.5 m of the muzzle or behind it is ignored.
     bool      has_aim_point = false;
     glm::vec3 aim_point{0.0f, 1.5f, -10.0f};
+    bool      aim_point_always = false;  // ... also at the ready (hip fire): the rifle held low but pointed at it
+
     bool      grounded = true;
     bool      swimming = false;
     bool      wants_jump = false;
@@ -485,6 +495,9 @@ private:
     float  prev_yaw_ = 0.0f, yaw_rate_ = 0.0f;
     glm::vec3 prev_vel_{0.0f}, accel_{0.0f};
     float  rate_ = 1.0f, stride_ = 1.0f, warp_ = 0.0f;
+    float  pelvis_ik_target_ = 0.0f;    // the hips' ground offset last asked for by a standing foot
+    float  pelvis_drop_ = 0.0f;         // metres the hips were lowered for a crouch or a landing this frame (feet() keeps the feet on the ground)
+    float  warp_rate_ = 0.0f;           // radians a second the legs are being turned by the orientation warp (a held foot lets go while they swing)
     float  aim_w_ = 1.0f;                // 1 = aiming, 0 = at the ready
     float  since_shot_ = 1e9f;           // seconds: a weapon fired from the hip stays level for a moment
     float  carry_w_ = 0.0f;              // the low carry, as it is now (eased)
@@ -495,7 +508,7 @@ private:
     float  air_blend_ = 0.0f, time_ = 0.0f, stand_hips_ = 0.0f;
     // (step >= 0: the foot is stepping to its place, 0 .. 1 of the step; step_from: its offset when it began)
     struct Lock { bool on = false, broken = false; glm::vec3 world{0.0f}, off{0.0f}, off_v{0.0f}; float ground = 0.0f, ground_v = 0.0f;
-                  float step = -1.0f; glm::vec3 step_from{0.0f};
+                  float step = -1.0f; glm::vec3 step_from{0.0f}; bool quick = false;     // (quick: a recovery step while moving)
                   float pitch = 0.0f, pitch_v = 0.0f, roll = 0.0f, roll_v = 0.0f; } lock_[2];     // (the sole's tilt to the ground, eased)
     // turn in place: the legs' yaw from the facing (+ right), whether they are turning, seconds the body has been still
     float  legs_yaw_ = 0.0f, dyaw_ = 0.0f, still_t_ = 0.0f;
@@ -508,9 +521,14 @@ private:
     glm::vec3 fp_lag_{0.0f}, fp_lag_v_{0.0f}, fp_hips_mean_{0.0f};
     float  fp_sprint_ = 0.0f, fp_sprint_v_ = 0.0f, fp_air_ = 0.0f, fp_air_v_ = 0.0f, fp_land_ = 0.0f, fp_land_v_ = 0.0f;
     bool   fp_init_ = false;
+    glm::vec4 cam_bob_{0.0f}, cam_bob_v_{0.0f};       // (view x right, y up, z back; w roll)
+    bool   cam_contact_[2] = { false, false };
   public:
+    // First person: where the camera is moved by the feet's plants (view space metres; w = roll, radians).
+    glm::vec4 fp_camera_bob() const { return cam_bob_; }
     float  legs_yaw() const { return legs_yaw_; }          // (tests, debug)
     bool   stepping(int side) const { return lock_[side & 1].step >= 0.0f; }
+    bool   lock_broken(int side) const { return lock_[side & 1].broken; }
   private:
     uint32_t shot_seq_ = 0, reload_seq_ = 0;
     float  recoil_t_ = 0.0f, reload_t_ = -1.0f, reload_u_ = 0.0f, reload_w_ = 0.0f, equip_t_ = 1.0f;

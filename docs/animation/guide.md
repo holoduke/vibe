@@ -166,10 +166,18 @@ lock,footik,hand,lean,rate` switches layers off for comparison; `SLIDE_STRIDE`, 
   planted foot slides 8 - 11 % of the body's speed forward, diagonally and sideways (sideways above
   5.5 m/s is a run on legs turned to the side), 14 - 18 % backward, 0 - 1 % at the crawl pace
   (`vibe_animbench <asset> slide`, table in `performance.md`). A real sprint (8 m/s and more) and a
-  real fast back-pedal would close the rest.
+  real fast back-pedal would close the rest. (2026-12-01: feet are now held at every pace - planted
+  slide 0 - 2 % at walk and sprint, the legs a little faster: 26 - 36 rad/s at most. The cadence is
+  still the capture's x1.5. `vibe_animbench <asset> moves` measures the transitions; see
+  docs/ARCHITECTURE.md "Audit against a modern AAA animation system".) Later the same day the game's
+  paces became a human's (run 4.0, sprint 6.8 m/s; `game::pace_mult`) and generated sprints, starts,
+  stops, pivots and turns were cooked in (`--loco`): both steady gaits now play at stride 1.0, rate
+  about 1.05. Left of G1: no fast back-pedal capture.
 - **G2 — no captured aiming, firing, reload, fall or hard landing.** These are procedural
   layers; the landing uses the two-foot-jump capture's own landing.
 - **G3 — stops.** No distance matching; a stop is found by the search (the StartStop takes help).
+  Turning on the spot is procedural (2026-12-01, `turn_in_place`: the hips lag, then follow, the feet
+  step); there are no captured turn or pivot clips.
 - **G4 — ground under remote players** far from the local one is the terrain only when in the air
   (time to contact may be late over a floor) and level when grounded.
 - **G5 - at most 48 skinned characters are drawn in a frame** (`kSkinCharacters`). Skinning is on

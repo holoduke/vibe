@@ -78,7 +78,10 @@ struct Player {
     // and the animation asset: re-cook soldier.qanim after a change - docs/animation/actions.md).
     // (2026-12-01: was 0.7 - an eye at 1.60 m, which made every body 1.71 m tall.)
     static constexpr float kEyeOffsetStand = 0.76f;
-    static constexpr float kEyeOffsetCrawl = -0.5f;   // crawling: eye near floor
+    // Crouched (the crawl key): the eye 1.02 m above the feet, a deep crouch (2026-12-01: was -0.5,
+    // an eye 0.40 m up - a prone eye on a body that crouches: the animation had to push the hips
+    // into the ground and the feet went half a metre under it. The hitbox never changed anyway).
+    static constexpr float kEyeOffsetCrawl = 0.12f;
     static constexpr float kMouseSensitivity = 0.0035f;
 
     collision::AABB shape() const {
@@ -108,11 +111,28 @@ inline constexpr physics::MoveParams kPlayerMove{
     .air_accel       = 10.0f,
     .air_wish_cap    = 0.75f,
     .stop_speed      = 2.5f,
-    .max_walk_speed  = 8.0f,
+    // HUMAN PACES (2026-12-01; was 8 m/s with a sprint of 12 - twice an athlete's run, and no
+    // captured gait goes that fast, so the legs were stretched over the ground). The movement key
+    // alone is a run, 4.0 m/s; sprint 6.8; crouched 1.6; aiming (sights up) a careful walk of 1.8;
+    // a stick pushed part way walks. Multipliers: pace_mult() below. Vehicles and aircraft have
+    // their own speeds and are not affected.
+    .max_walk_speed  = 4.0f,
     .gravity         = 25.0f,
     // ~1.45 m vertical clearance: jump_speed^2 / (2 * gravity).
     .jump_speed      = 8.5f,
 };
+
+// The share of kPlayerMove.max_walk_speed a key combination asks for (the controller, the
+// animation's request, the network's reconstruction of it - one rule). Sprint wins over crawl;
+// aiming caps it at a careful walk.
+inline constexpr float kSprintMult = 1.7f;     // 6.8 m/s
+inline constexpr float kCrawlMult  = 0.4f;     // 1.6 m/s, crouched
+inline constexpr float kAimMult    = 0.45f;    // 1.8 m/s, sights up
+inline constexpr float pace_mult(bool sprint, bool crawl, bool aiming) {
+    float m = sprint ? kSprintMult : crawl ? kCrawlMult : 1.0f;
+    if (aiming) m = (m < 1.0f ? m : 1.0f) * kAimMult;
+    return m;
+}
 
 // `static_count` is the number of leading entries in world_aabbs that are
 // STATIC level geometry — collision::slide_move uses it so the auto step-up

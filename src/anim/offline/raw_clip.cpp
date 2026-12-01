@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace vibe::anim::offline {
 
@@ -58,6 +59,173 @@ void label_contacts(const SkeletonDef& s, RawClip& c, const ContactParams& p) {
         const std::vector<float> sm = gauss(raw, p.smooth_sigma);
         for (int f = 0; f < c.frames; ++f) c.contact[size_t(f) * 2 + size_t(k)] = sm[size_t(f)] > 0.5f ? 1 : 0;
     }
+}
+
+namespace {
+// Per foot: ankle positions over the clip, the clip's ground for it (3rd percentile of its height),
+// horizontal speeds (central differences), and the root's horizontal speed.
+struct FootTrack {
+    std::vector<glm::vec3> p[2];
+    std::vector<float>     speed[2], root_speed;
+    float                  ground[2] = { 0.0f, 0.0f };
+};
+FootTrack track_feet(const SkeletonDef& s, const RawClip& c, const int feet[2]) {
+    FootTrack t;
+    std::vector<glm::quat> rot;
+    std::vector<glm::vec3> pos, root;
+    for (int f = 0; f < c.frames; ++f) {
+        clip_fk(s, c, f, rot, pos);
+        for (int k = 0; k < 2; ++k) t.p[k].push_back(pos[size_t(feet[k])]);
+        root.push_back(pos[0]);
+    }
+    const float rate = c.info.sample_rate;
+    auto hspeed = [&](const std::vector<glm::vec3>& v, int f) {
+        const int a = std::max(f - 1, 0), b = std::min(f + 1, c.frames - 1);
+        return glm::length(glm::vec2(v[size_t(b)].x - v[size_t(a)].x, v[size_t(b)].z - v[size_t(a)].z)) * rate / float(std::max(b - a, 1));
+    };
+    for (int k = 0; k < 2; ++k) {
+        std::vector<float> ys;
+        for (const glm::vec3& q : t.p[k]) ys.push_back(q.y);
+        const size_t n = size_t(double(ys.size() - 1) * 0.03);
+        std::nth_element(ys.begin(), ys.begin() + std::ptrdiff_t(n), ys.end());
+        t.ground[k] = ys[n];
+        for (int f = 0; f < c.frames; ++f) t.speed[k].push_back(hspeed(t.p[k], f));
+    }
+    for (int f = 0; f < c.frames; ++f) t.root_speed.push_back(hspeed(root, f));
+    return t;
+}
+}  // namespace
+
+void relabel_contacts_strict(const SkeletonDef& s, RawClip& c, const StrictContactParams& p) {
+    const int feet[2] = { s.find("LeftFoot"), s.find("RightFoot") };
+    c.contact.assign(size_t(c.frames) * 2, 0);
+    if (feet[0] < 0 || feet[1] < 0 || c.frames < 2) return;
+    const FootTrack t = track_feet(s, c, feet);
+    // (the ball of the foot too: through a run's stance the heel lifts and the ankle rolls forward
+    //  while the toes stand - the ankle alone found 0 - 10 % contact in the CMU runs)
+    const int toes[2] = { s.find("LeftToeBase"), s.find("RightToeBase") };
+    const bool has_toes = toes[0] >= 0 && toes[1] >= 0;
+    const FootTrack tt = has_toes ? track_feet(s, c, toes) : t;
+    for (int k = 0; k < 2; ++k) {
+        bool on = false;
+        int run = 0, out = 0;
+        std::vector<uint8_t> lab(size_t(c.frames), 0);
+        for (int f = 0; f < c.frames; ++f) {
+            // (the ground under this step: the lowest the point gets within half a second either side - a
+            //  capture's floor is not level over its volume: one ground for the clip found 1 low frame in
+            //  some CMU runs)
+            auto local_ground = [&](const std::vector<glm::vec3>& v) {
+                const int r = std::max(2, int(0.5f * c.info.sample_rate));
+                float g = 1e9f;
+                for (int q = std::max(0, f - r); q <= std::min(c.frames - 1, f + r); ++q) g = std::min(g, v[size_t(q)].y);
+                return g;
+            };
+            const float ha = t.p[k][size_t(f)].y - local_ground(t.p[k]), va = t.speed[k][size_t(f)];
+            const float ht = tt.p[k][size_t(f)].y - local_ground(tt.p[k]), vt = tt.speed[k][size_t(f)];
+            const bool down = (ha < p.max_height && va < p.max_speed) || (ht < p.max_height && vt < p.max_speed);
+            const bool up = (ha > p.exit_height || va > p.exit_speed) && (ht > p.exit_height || vt > p.exit_speed);
+            if (!on) {
+                run = down ? run + 1 : 0;
+                if (run >= p.enter_frames) {
+                    on = true;
+                    for (int b = f - run + 1; b <= f; ++b) lab[size_t(b)] = 1;     // (planted from where the run began)
+                }
+            } else {
+                out = up ? out + 1 : 0;
+                if (out >= 2) { on = false; run = 0; out = 0; lab[size_t(f - 1)] = 0; }
+                else lab[size_t(f)] = 1;
+            }
+        }
+        for (int f = 0; f < c.frames; ++f) c.contact[size_t(f) * 2 + size_t(k)] = lab[size_t(f)];
+        if (std::getenv("VIBE_COOK_CONTACT_TRACE")) {         // (diagnosis: what the rule saw in this foot)
+            float vlow = 1e9f, vtl = 1e9f; int low = 0;
+            for (int f = 0; f < c.frames; ++f) {
+                if (t.p[k][size_t(f)].y - t.ground[k] < p.max_height) { ++low; vlow = std::min(vlow, t.speed[k][size_t(f)]); }
+                if (tt.p[k][size_t(f)].y - tt.ground[k] < p.max_height) vtl = std::min(vtl, tt.speed[k][size_t(f)]);
+            }
+            std::printf("  contact trace: %d frames, foot %d: %d low ankle frames, slowest low ankle %.2f m/s, slowest low toe %.2f m/s\n", c.frames, k, low, double(vlow), double(vtl));
+        }
+    }
+}
+
+int clean_foot_skate(const SkeletonDef& s, RawClip& c, const SkateCleanupParams& p) {
+    const int feet[2] = { s.find("LeftFoot"), s.find("RightFoot") };
+    const int legs[2][2] = { { s.find("LeftUpLeg"), s.find("LeftLeg") }, { s.find("RightUpLeg"), s.find("RightLeg") } };
+    if (feet[0] < 0 || feet[1] < 0 || legs[0][0] < 0 || legs[0][1] < 0 || legs[1][0] < 0 || legs[1][1] < 0 || c.frames < 4) return 0;
+    const FootTrack t = track_feet(s, c, feet);
+    // where each foot should be, and how much (0 = as captured)
+    std::vector<glm::vec3> want[2];
+    std::vector<float> w[2];
+    int pinned = 0;
+    for (int k = 0; k < 2; ++k) {
+        want[k] = t.p[k];
+        w[k].assign(size_t(c.frames), 0.0f);
+        std::vector<uint8_t> st(size_t(c.frames), 0);
+        for (int f = 0; f < c.frames; ++f) {
+            const float lim = std::max(p.min_speed, p.body_share * t.root_speed[size_t(f)]);
+            st[size_t(f)] = (t.p[k][size_t(f)].y - t.ground[k] < p.max_height && t.speed[k][size_t(f)] < lim) ? 1 : 0;
+        }
+        for (int f = 1; f + 1 < c.frames; ++f) if (!st[size_t(f)] && st[size_t(f - 1)] && st[size_t(f + 1)]) st[size_t(f)] = 1;   // (one-frame gaps)
+        for (int a = 0; a < c.frames;) {
+            if (!st[size_t(a)]) { ++a; continue; }
+            int b = a;
+            while (b + 1 < c.frames && st[size_t(b + 1)]) ++b;
+            if (b - a + 1 >= p.min_frames) {
+                int slow = a;
+                for (int f = a; f <= b; ++f) if (t.speed[k][size_t(f)] < t.speed[k][size_t(slow)]) slow = f;
+                glm::vec3 pin = t.p[k][size_t(slow)];
+                for (int f = a - p.blend_frames; f <= b + p.blend_frames; ++f) {
+                    if (f < 0 || f >= c.frames) continue;
+                    const float k_in = f < a ? float(f - (a - p.blend_frames - 1)) / float(p.blend_frames + 1)
+                                     : f > b ? float((b + p.blend_frames + 1) - f) / float(p.blend_frames + 1) : 1.0f;
+                    if (k_in <= w[k][size_t(f)]) continue;
+                    w[k][size_t(f)] = k_in;
+                    glm::vec3 q = t.p[k][size_t(f)];
+                    q.x = pin.x; q.z = pin.z;
+                    q.y = std::max(q.y, t.ground[k]);
+                    want[k][size_t(f)] = q;
+                }
+                ++pinned;
+            }
+            a = b + 1;
+        }
+    }
+    // the legs solved to the pinned feet, frame by frame
+    std::vector<glm::quat> rot;
+    std::vector<glm::vec3> pos;
+    for (int f = 0; f < c.frames; ++f) {
+        for (int k = 0; k < 2; ++k) {
+            const float wk = w[k][size_t(f)];
+            if (wk <= 0.0f) continue;
+            clip_fk(s, c, f, rot, pos);
+            const int A = legs[k][0], B = legs[k][1], C = feet[k];
+            const glm::vec3 pa = pos[size_t(A)], pb0 = pos[size_t(B)], pc0 = pos[size_t(C)];
+            const glm::vec3 target = glm::mix(pc0, want[k][size_t(f)], wk);
+            const float l1 = glm::length(pb0 - pa), l2 = glm::length(pc0 - pb0);
+            glm::vec3 d = target - pa;
+            float dist = glm::length(d);
+            if (l1 < 1e-5f || l2 < 1e-5f || dist < 1e-4f) continue;
+            const glm::vec3 dir = d / dist;
+            dist = std::clamp(dist, std::abs(l1 - l2) + 0.01f, (l1 + l2) * 0.999f);
+            const float ca = std::clamp((l1 * l1 + dist * dist - l2 * l2) / (2.0f * l1 * dist), -1.0f, 1.0f);
+            glm::vec3 pole = pb0 - pa;
+            pole -= dir * glm::dot(pole, dir);
+            if (glm::dot(pole, pole) < 1e-8f) continue;
+            pole = glm::normalize(pole);
+            const glm::vec3 pb = pa + dir * (l1 * ca) + pole * (l1 * std::sqrt(std::max(0.0f, 1.0f - ca * ca)));
+            const glm::vec3 pc = pa + dir * dist;
+            const int par = s.parents[size_t(A)];
+            const glm::quat P = par >= 0 ? rot[size_t(par)] : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            const glm::quat Ra = rot[size_t(A)], Rb = rot[size_t(B)], Rc = rot[size_t(C)];
+            const glm::quat Ra2 = glm::normalize(quat_from_to(glm::normalize(pb0 - pa), glm::normalize(pb - pa)) * Ra);
+            const glm::quat turned = Ra2 * glm::inverse(Ra);
+            const glm::quat Rb2 = glm::normalize(quat_from_to(glm::normalize(turned * (pc0 - pb0)), glm::normalize(pc - pb)) * turned * Rb);
+            c.at(f, A).r = glm::normalize(glm::inverse(P) * Ra2);
+            c.at(f, B).r = glm::normalize(glm::inverse(Ra2) * Rb2);
+            c.at(f, C).r = glm::normalize(glm::inverse(Rb2) * Rc);     // (the foot keeps its orientation)
+        }
+    }
+    return pinned;
 }
 
 ClipReport validate_clip(const SkeletonDef& s, const RawClip& c, float max_root_speed) {

@@ -71,6 +71,14 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
     // view matrix. Without this the raw physics-tick eye is ahead of
     // the lerped camera and grass/terrain visibly lag rasterised geo.
     fv.eye_pos = player_.eye_position();
+    // First person on foot: the camera bob of the feet's plants (player_body.cpp body_cam_bob_ from
+    // CharacterAnimator::fp_camera_bob - a dip and a sway to the planted foot at each step, a little
+    // roll). Moved together: the view and the eye the raymarched passes use.
+    if (!tps_view && body_cam_bob_ != glm::vec4(0.0f)) {
+        const glm::vec3 b(body_cam_bob_);
+        fv.eye_pos += glm::transpose(glm::mat3(fv.view)) * b;       // (view space -> world, before the roll)
+        fv.view = glm::rotate(glm::mat4(1.0f), body_cam_bob_.w, glm::vec3(0.0f, 0.0f, 1.0f)) * glm::translate(glm::mat4(1.0f), -b) * fv.view;
+    }
     player_eye_drawn_ = fv.eye_pos;               // (the player's own eye, wherever the camera is)
     if (tps_view) fv.eye_pos = tps_camera_pos();
     player_.position = saved;

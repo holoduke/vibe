@@ -361,6 +361,7 @@ void State::reset(const Cage& built) {
     windows = 0;
     for (int w = 0; w < kWindows; ++w) win_hp[w] = window_hp(w);
     for (float& h : wheel_hp) h = kWheelHp;
+    flat = 0; burn = 0.0f; exploded = false;
     gen = 0;
 }
 
@@ -484,8 +485,8 @@ uint16_t hit(State& s, const Pieces& pc, glm::vec3 p, glm::vec3 n_in, float clos
 // ---- THE WIRE: [3 format][car][gen lo, hi][lost lo, hi][windows][hp x 10][points][3 x int8 cm each][marks][11 bytes each]
 std::vector<uint8_t> encode(const State& s, uint8_t car) {
     std::vector<uint8_t> o;
-    o.reserve(16 + 3 * s.cage.pos.size() + 11 * s.marks.size());
-    o.push_back(3); o.push_back(car);
+    o.reserve(19 + 3 * s.cage.pos.size() + 11 * s.marks.size());
+    o.push_back(4); o.push_back(car);
     o.push_back(uint8_t(s.gen & 0xFF)); o.push_back(uint8_t(s.gen >> 8));
     o.push_back(uint8_t(s.lost & 0xFF)); o.push_back(uint8_t(s.lost >> 8));
     o.push_back(s.windows);
@@ -502,11 +503,14 @@ std::vector<uint8_t> encode(const State& s, uint8_t car) {
         o.push_back(u8(m.r * 100.0f)); o.push_back(u8(m.scratch * 255.0f)); o.push_back(u8(m.dent * 1000.0f));
         o.push_back(0); o.push_back(0);      // (spare)
     }
+    // (format 4: the shots' - the flat tyres, the burn, blown up)
+    o.push_back(s.flat); o.push_back(u8(s.burn * 255.0f)); o.push_back(s.exploded ? 1 : 0);
     return o;
 }
 
 bool decode(const uint8_t* d, size_t n, uint8_t& car, State& s) {
-    if (!d || n < 7 + size_t(kPieces) || (d[0] != 2 && d[0] != 3)) return false;      // (format 2: eleven pieces, two bytes of them lost; 3: and the windows, the wheels in `lost`)
+    if (!d || n < 7 + size_t(kPieces) || (d[0] != 2 && d[0] != 3 && d[0] != 4)) return false;      // (format 2: eleven pieces, two bytes of them lost; 3: and the windows, the wheels in `lost`; 4: and the shots')
+    const size_t tail = d[0] >= 4 ? 3 : 0;
     size_t at = 1;
     car = d[at++];
     const uint16_t gen = uint16_t(d[at] | (d[at + 1] << 8)); at += 2;
@@ -520,7 +524,7 @@ bool decode(const uint8_t* d, size_t n, uint8_t& car, State& s) {
     for (size_t i = 0; i < np; ++i, at += 3)
         pos[i] = s.cage.rest[i] + glm::vec3(float(int8_t(d[at])), float(int8_t(d[at + 1])), float(int8_t(d[at + 2]))) * 0.01f;
     const size_t nm = d[at++];
-    if (nm > size_t(kMaxMarks) || n != at + 11 * nm) return false;
+    if (nm > size_t(kMaxMarks) || n != at + 11 * nm + tail) return false;
     s.marks.clear();
     for (size_t i = 0; i < nm; ++i, at += 11) {
         Mark m;
@@ -530,6 +534,7 @@ bool decode(const uint8_t* d, size_t n, uint8_t& car, State& s) {
         m.r = std::max(0.02f, float(d[at + 6]) * 0.01f); m.scratch = float(d[at + 7]) / 255.0f; m.dent = float(d[at + 8]) * 0.001f;
         s.marks.push_back(m);
     }
+    if (tail) { s.flat = d[at]; s.burn = float(d[at + 1]) / 255.0f; s.exploded = d[at + 2] != 0; }
     s.cage.pos = pos;
     // (the beams take the shape as it is: if this machine gets the car and strikes it again,
     //  it bends on from here)
@@ -584,6 +589,102 @@ bool window_shot(State& s, int w) {
     s.win_hp[w] = 0.0f;
     s.windows |= uint8_t(1u << w);
     return true;
+}
+
+uint16_t explode(State& s, const Pieces& pc) {
+    if (s.exploded) return 0;
+    s.exploded = true;
+    s.burn = 1.0f;
+    uint16_t off = 0;
+    for (int k = 1; k < kPieces; ++k)
+        if (pc.has[k] && !(s.lost & (1u << k))) { s.hp[k] = 0.0f; s.lost |= uint16_t(1u << k); off |= uint16_t(1u << k); }
+    // (two wheels go - the front left and the rear right: the wreck sits down crooked; the tyres all burn flat)
+    for (int w : { 0, 3 }) {
+        const uint16_t bit = uint16_t(1u << (kWheelBit + w));
+        if (pc.wheel_r > 0.0f && !(s.lost & bit)) { s.wheel_hp[w] = 0.0f; s.lost |= bit; off |= bit; }
+    }
+    s.flat = 0x0F;
+    for (int w = 0; w < kWindows; ++w) { s.win_hp[w] = 0.0f; }
+    s.windows = uint8_t((1u << kWindows) - 1u);
+    // the cage blown out from inside: the roof up, the sides out (a push from the middle, outward everywhere)
+    if (s.cage.valid()) {
+        glm::vec3 c(0.0f);
+        for (const glm::vec3& p : s.cage.rest) c += p;
+        c /= float(s.cage.rest.size());
+        for (size_t i = 0; i < s.cage.pos.size(); ++i) {
+            glm::vec3 d = s.cage.rest[i] - c;
+            d.y = std::max(d.y, 0.0f) * 1.5f;
+            const float l = glm::length(d);
+            if (l > 1e-3f) s.cage.pos[i] += d / l * (0.10f + 0.06f * float(i % 3));
+        }
+        for (Beam& b : s.cage.beams) b.rest = glm::distance(s.cage.pos[b.a], s.cage.pos[b.b]);
+    }
+    ++s.gen;
+    return off;
+}
+
+ShotOut shot(State& s, const Pieces& pc, glm::vec3 p, glm::vec3 dir, float toughness) {
+    ShotOut out;
+    if (!s.cage.valid() || s.exploded) return out;
+    toughness = std::max(toughness, 0.2f);
+    dir = glm::length(dir) > 1e-4f ? glm::normalize(dir) : glm::vec3(0.0f, 0.0f, 1.0f);
+    // a scorch with a small dent of its own (the mark's scratch is the burnt paint, its dent the softened panel)
+    {
+        const float mr = 0.12f;
+        Mark* close_by = nullptr;
+        float nd = 1e9f;
+        for (Mark& m : s.marks) {
+            const float d = glm::distance(m.p, p);
+            if (d < 0.6f * std::max(m.r, mr) && d < nd) { nd = d; close_by = &m; }
+        }
+        if (close_by) {
+            close_by->r = std::min(0.35f, close_by->r + 0.015f);
+            close_by->scratch = std::min(1.0f, close_by->scratch + 0.35f);
+            close_by->dent = std::min(0.06f, close_by->dent + 0.006f / toughness);
+        } else {
+            Mark m; m.p = p; m.dir = dir; m.r = mr; m.scratch = 0.55f; m.dent = 0.008f / toughness;
+            if (int(s.marks.size()) < kMaxMarks) s.marks.push_back(m);
+            else {
+                size_t weak = 0;
+                for (size_t i = 1; i < s.marks.size(); ++i)
+                    if (s.marks[i].scratch + 10.0f * s.marks[i].dent < s.marks[weak].scratch + 10.0f * s.marks[weak].dent) weak = i;
+                s.marks[weak] = m;
+            }
+        }
+    }
+    // a tyre: within the wheel's radius of its centre, across the tyre's width (no heat: it is not the bay or the tank)
+    bool on_wheel = false;
+    if (pc.wheel_r > 0.0f)
+        for (int w = 0; w < 4; ++w) {
+            if (s.lost & (1u << (kWheelBit + w))) continue;
+            const glm::vec3 d = p - pc.wheel[w];
+            if (std::abs(d.x) < 0.30f && glm::length(glm::vec2(d.y, d.z)) < pc.wheel_r * 1.05f) {
+                on_wheel = true;
+                if (!(s.flat & (1u << w))) { s.flat |= uint8_t(1u << w); out.tyre = w; }
+                break;
+            }
+        }
+    // a piece whose hinge, latch or mount the shot lands next to (a mirror goes at once, a door takes several)
+    for (int k = 1; k < kPieces; ++k) {
+        if (!pc.has[k] || (s.lost & (1u << k))) continue;
+        glm::vec3 a[4];
+        const int na = anchors(pc, k, a);
+        float w = 0.0f;
+        for (int i = 0; i < na; ++i) w = std::max(w, 1.0f - glm::distance(a[i], p) / 0.25f);
+        if (w <= 0.0f) continue;
+        s.hp[k] -= 14.0f * w / toughness;
+        if (s.hp[k] <= 0.0f) { s.hp[k] = 0.0f; s.lost |= uint16_t(1u << k); out.off |= uint16_t(1u << k); }
+    }
+    // the engine bay (the front third), the fuel tank (the rear third, low down), elsewhere the body
+    float z0 = 1e9f, z1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+    for (const glm::vec3& q : s.cage.rest) { z0 = std::min(z0, q.z); z1 = std::max(z1, q.z); y0 = std::min(y0, q.y); y1 = std::max(y1, q.y); }
+    const float lz = std::max(z1 - z0, 0.5f);
+    out.bay = !on_wheel && p.z < z0 + 0.33f * lz;
+    out.tank = !on_wheel && !out.bay && p.z > z0 + 0.62f * lz && p.y < y0 + 0.45f * (y1 - y0);
+    s.burn = std::min(1.0f, s.burn + (out.bay ? kShotBay : out.tank ? kShotTank : kShotBody) / toughness);
+    if (s.burn >= 1.0f) { out.off |= explode(s, pc); out.blew_up = true; return out; }
+    ++s.gen;
+    return out;
 }
 
 }  // namespace vibe::car_damage

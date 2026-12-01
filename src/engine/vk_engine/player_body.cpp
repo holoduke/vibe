@@ -249,6 +249,9 @@ void VulkanEngine::apply_anim_tuning(anim::AnimTuning& t) const {
         else if (k == "eyes") t.eyes_hold = v;
         else if (k == "idle_look") t.idle_look = v;
         else if (k == "lock_speed") t.foot_lock_max_speed = v;
+        else if (k == "turn_in_place") t.turn_in_place = v != 0.0f;     // (2026-12-01: hips lag, then follow; feet step)
+        else if (k == "fp_motion") t.fp_motion = v;                     // (the own weapon's sway / bob / sprint; 0 = none)
+        else if (k == "cam_bob") t.fp_camera_bob = v;                  // (the first-person camera bob from the foot plants; 0 = none)
         else log::warnf("[body] VIBE_ANIM_TUNE: unknown name '%s'", k.c_str());
     }
 }
@@ -352,6 +355,7 @@ void VulkanEngine::update_player_body(float dt) {
     body_palette_used_ = 0;                // (first of the frame's three: this, mp_pose_avatars, corpses_update)
     body_palette_prev_ = body_palette_;
     body_palette_ = -1;
+    body_cam_bob_ = glm::vec4(0.0f);                  // (the first-person camera bob: set below when the body is posed on foot)
     for (int& c : anim_lod_count_) c = 0;
     // The cosmetic reload runs out by itself; firing ends it at once (combat.cpp).
     if (body_reload_left_ > 0.0f) body_reload_left_ = std::max(0.0f, body_reload_left_ - glm::clamp(dt, 0.0f, 0.1f));
@@ -404,6 +408,7 @@ void VulkanEngine::update_player_body(float dt) {
     in.aim_pitch = pitch;
     in.aim_yaw = tps_aim_yaw;
     if (glm::vec3 ap; tps && tps_aim_target(ap)) { in.has_aim_point = true; in.aim_point = to_model(ap); }   // (the rifle's line through what the crosshair is on)
+    in.aim_point_always = tps && game_.third_person_strafe;     // (... also held low at the hip: third_person_strafe)
     in.grounded = player_.on_ground && !player_swimming_;
     in.swimming = player_swimming_;
     in.wants_jump = last_pin_.jump;
@@ -417,7 +422,7 @@ void VulkanEngine::update_player_body(float dt) {
         if (last_pin_.right) wish += view_right;
         if (last_pin_.left) wish -= view_right;
         if (glm::dot(wish, wish) > 1e-6f && state_ == State::Playing && !fly_mode_) {
-            const float mult = (last_pin_.sprint ? 1.5f : last_pin_.crawl ? 0.4f : 1.0f) * (1.0f - 0.55f * glm::clamp(last_pin_.wade, 0.0f, 1.0f));
+            const float mult = game::pace_mult(last_pin_.sprint, last_pin_.crawl, last_pin_.aiming) * (1.0f - 0.55f * glm::clamp(last_pin_.wade, 0.0f, 1.0f));
             in.desired_velocity = glm::normalize(wish) * game::kPlayerMove.max_walk_speed * mult;
         }
     }
@@ -503,6 +508,8 @@ void VulkanEngine::update_player_body(float dt) {
     pose_character(*body_animator_, in, &body_palette_);
     if (entering) car_entry_after_pose(*body_animator_, body_model_);
     body_weapon_offset_ = body_animator_->weapon_offset();
+    // The first-person camera bob from the feet's plants (CharacterAnimator::fp_camera_bob; world_render.cpp)
+    if (in.first_person && !in.seated && !entering && !in.swimming) body_cam_bob_ = body_animator_->fp_camera_bob();
 
     body_fire_offset_ = body_animator_->weapon_fire_offset();
     tps_after_pose(eye, yaw + tps_aim_yaw, pitch);        // (third person: the body is drawn whole, as another player's; its view frame turned with the aim - tps.cpp)

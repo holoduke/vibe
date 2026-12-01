@@ -260,6 +260,9 @@ public:
     // terrain, buildings, trees): not ragdolls, not the corpse layer's floors and cars, not
     // vehicles or crates. For what must stay where it lands (blood stains).
     RayHit raycast_static(glm::vec3 origin, glm::vec3 direction, float max_distance) const;
+    // Rays that see what a bolt meets (NON_MOVING and MOVING: not the voxel tower's debounced body, not
+    // bodies, cars or sparks): the laser's straight shot (combat.cpp, hitscan).
+    RayHit raycast_shot(glm::vec3 origin, glm::vec3 direction, float max_distance) const;
 
     // Apply a directional impulse (kg·m/s) to a dynamic body.
     void apply_impulse(uint32_t id, glm::vec3 impulse);

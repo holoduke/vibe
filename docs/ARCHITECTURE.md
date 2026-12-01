@@ -375,14 +375,128 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
 - **Every change of source** is hidden by inertialisation (`inertializer.cpp`).
 - **Fitting to the game**: game speed mapped onto the pace the capture sustains in that direction,
   playback rate, stride (a foot beyond the leg's reach leaves the ground), legs turned to the
-  travel direction (diagonals included), lean; feet locked in the world below 4 m/s and following
-  the ground. `vibe_animbench <asset> slide` measures what is left of foot slide.
+  travel direction (diagonals included), lean; feet locked in the world at every pace (was: below
+  4 m/s) and following the ground; standing, the hips turn in place and the feet step round. `vibe_animbench <asset> slide` measures what is left of foot slide.
 - **Weapon**: the weapon frame comes from the view; both arms are fitted to its grips last;
   recoil, reload and equip move the frame (`weapon_offset`, which `draw_viewmodel` uses too).
 - **Data**: `assets/character/soldier.qanim`, cooked by `build/vibe_animcook.exe <100STYLE dir>
   assets/character/soldier_fp.qchar assets/character/soldier.qanim` (raw BVH not in the repo).
 - Hooks: `VIBE_ANIM_DEBUG=1` (overlay), `VIBE_BODY_FRONT` / `_TURN` / `_WALK` / `_STRAFE` / `_AIR` /
   `_FIRE` / `_RELOAD`, `VIBE_ANIM_TUNE="name=value,..."`. R reloads (cosmetic; firing ends it).
+- **Audit against a modern AAA animation system (2026-12-01)**, measured with `vibe_animbench <asset>
+  slide` (steady gaits) and the new `vibe_animbench <asset> moves` (a change of input each: start,
+  stop, reversal, strafe flip, sprint 180, turns in place of 30 / 90 / 180 degrees, jump, 20-degree
+  ramp up / across / standing; peak joint rate after the change against before, planted-foot slide,
+  foot height error on the ramp, start / stop response, stance twist at the end; `BENCH_TUNE=
+  "lockmax=..,lockbreak=..,lockfast=..,release=..,turn=0|1,turnstart=..,turnrate=..,steptrig=..,
+  steptime=..,halflife=.."` for comparisons). What the system has, and how it stands:
+  - *Inertialisation*: every change of source (clip switch, air phase, seat, action, back to
+    locomotion) is inertialised per joint (`inertializer.cpp`, 0.085 s). Smaller blends (aim, carry,
+    reload, lean) are critically damped springs or first-order eases. No linear crossfades. OK.
+  - *Motion matching*: exhaustive AVX2 search every 0.1 s (0.04 s on a change), trajectory predicted
+    with the controller's own movement model, hysteresis, mirror; start response 0.18 s to half of
+    the capture's pace, stop 0.02 s. Coverage is the weak part (G1: the capture tops out at 3.5 m/s
+    forward, 1.4 sideways; the game walks at 8 and sprints at 12): rate x1.5 and stride x1.6 - 2.3
+    make up the rest. No captured starts / stops / pivots with distance matching (G3), no turn clips.
+  - *Stride / orientation warping*: both, plus a fast strafe as a run on legs turned to the side.
+  - *Foot locking + two-bone leg IK + pelvis*: locks, ground probes, pelvis lowered to the lower foot,
+    sole pitched to the slope - now also rolled across it, both eased. **Changed**: locks were off
+    above 4 m/s, so at a walk (8) and a sprint (12) a planted foot slid 0.7 - 1.0 m/s (9 - 11 % of the
+    speed). Now held at every pace (`foot_lock_max_speed` 20), let go sooner at speed
+    (`foot_lock_break` 0.22 m below 2.5 m/s to `foot_lock_break_fast` 0.10 m at 5.5) and never while
+    the orientation warp swings the legs (> 2 rad/s): planted slide 0 - 2 % of the speed in every
+    direction (0.00 - 0.21 m/s), the fastest joint of a steady gait 26 - 36 rad/s (was 20 - 27; the
+    `[asset]` bound 45 holds, sprint sideways 40). Reversal planted slide 1.10 -> 0.06 m/s, jump 2.82 ->
+    1.85, sprint 180 4.87 -> 3.98.
+  - *Turn in place*: **new** (`turn_in_place`, `AnimTuning::turn_*`, `step_*`). Before, a standing
+    body turning kept its held feet where they were and the legs crossed (stance 95 degrees off the
+    hips after a 90-degree turn) or, past 0.22 m, slid them back. Now the hips stay as they face in
+    the world while the spine takes the twist; past 40 degrees (or a smaller twist held 0.5 s) they
+    follow at 4.5 rad/s and each foot that falls behind is lifted and set down at its place, one at
+    a time (0.26 s a step, up to 7 cm high). Stance after the turn 6 - 8 degrees (30 / 90 / 180),
+    planted slide during a slow 180 0.27 -> 0.09 m/s, peak joint 12 - 13 rad/s. Works for the player
+    (first and third person: the third-person turn at 65 degrees is smoothed by it), remote players
+    and NPCs. Test: "standing, a turn of the facing is followed by the hips and the feet step round".
+  - *Lean* into acceleration and travel; landing dip of the pelvis; airborne model with time to
+    contact (legs reach down before landing). Jump anticipation is not possible without delaying the
+    controller's jump, so there is none (by design: input is never delayed).
+  - *Procedural layers*: breathing / weight shift / look / face / gestures (life layers), recoil,
+    reload, hit flinch, bullet impacts, dying buckle. OK.
+  - *Crouch*: a captured crouch walk. **Found, not fixed**: the crawl key lowers the eye to 0.4 m
+    (`kEyeOffsetCrawl`), the animator lowers the hips to match, and the feet end up ~0.5 m under the
+    ground (`vibe_animbench slide`, `SLIDE_TRACE="crawl key/forward"`: foot y -0.45 .. -0.52). It
+    needs a prone / crawl capture (or a crouch that does not go that low).
+  - *Swimming*: the ground clips with the body stretched along the stroke - no swim capture.
+    No ladders or vaults in the game.
+  - *First person*: **new** `fp_weapon_motion`: the weapon (and the hands fitted to it) lags a turn of
+    the view (both axes, critically damped, 0.07 s), lags the body's acceleration, bobs with the
+    played gait's own hips (high-passed, so in step with the footfalls; gated by speed, so a hit or
+    the idle's breathing does not move the sights), cants into a strafe, takes a sprint pose (turned
+    in, muzzle down) above 9.5 m/s when not aiming / firing / reloading, sinks going up and rises
+    coming down in the air, and drops with a landing. Aiming takes 80 % of it away. `fp_motion`
+    scales it (0 = none). Not done: camera bob tied to footfalls (the view is the controller's; a
+    bob there is a design decision), a captured reload / draw.
+  - *Still open*: a 20-degree ramp at a walk shows 48 rad/s at the knee (flat: 30) - the ground
+    probes at the stride's reach; distance-matched starts / stops / pivots; captured turn-in-place
+    and pivot clips; a real sprint and back-pedal capture (G1); the crawl above.
+  - *Round two (2026-12-01, later)* - the open gaps, in the coordinator's order:
+    - **Human paces** (`game/player.h`: `kPlayerMove.max_walk_speed` 4.0, `kSprintMult` 1.7,
+      `kCrawlMult` 0.4, `kAimMult` 0.45, `pace_mult()` - one rule for the controller, the body's
+      request, the network's reconstruction, the bench and the tests): the movement key is a run of
+      4.0 m/s (was 8), sprint 6.8 (was 12), crouched 1.6, aiming 1.8, a stick part way walks. Nothing
+      in the docs gave a gameplay reason for 8 / 12 (the old "Quake feel" numbers); jump height,
+      gravity, air control and every vehicle and aircraft are unchanged. The strafe-jump bonus now
+      runs from the run to the sprint pace. There is no walk key: walking is aiming, crouching or a
+      part-way stick.
+    - **Running data**: 18 text-to-motion takes cooked into the motion database as locomotion
+      (`vibe_animcook ... --loco C:/Users/gillis/dev/mocap/hy_loco`; prompts
+      `hy-motion/vibe_prompts/loco.txt`; names `hy_*`): sprints (6.4 - 7.5 m/s), sprint and run starts
+      and stops, run pivots, run turns left / right. Contacts labelled with the CMU runs' rule. The
+      database's cruise pace per direction now counts a few seconds of a fast take
+      (`motion_db.cpp kCruiseFrames`: forward 7.6 m/s), and requests are 1:1 up to 90 % of it
+      (`character_animator.cpp`). Steady gaits now play at their own pace: the run (4.0) is CMU at
+      rate 1.06, stride 1.00 (was rate 1.5, stride 1.63 at 8 m/s); the sprint (6.8) is `hy_sprint_s23`
+      at rate 1.04, stride 1.00 (was CMU at 1.5 / 2.29); fastest joint 16 - 27 rad/s (was 26 - 36).
+      Turning on the spot stays procedural (turn in place above): a turn clip would fight it, and the
+      measured stance after a turn is 6 - 8 degrees. Not done: a captured walk (the generated walks were
+      0.7 - 0.9 m/s), a fast back-pedal (the reversed CMU runs at 3.5 stand in).
+    - **The crawl**: `kEyeOffsetCrawl` 0.12 (an eye 1.02 m up: a deep crouch; was -0.5, a prone eye on a
+      crouching body), and the hips' crouch drop and landing dip are taken by the knees
+      (`pelvis_drop_`: feet() puts the feet back on the ground; never lower than hips 0.42 m up).
+      Crouch walk: ankle within 0.4 cm (mean) / 1.3 cm (worst) of the ground (was 45 - 52 cm under it).
+      Landing dip 0.14 m at most and slower (0.13 s) now that the knees take it. No prone crawl clip.
+    - **Camera bob** (`CharacterAnimator::fp_camera_bob`, `AnimTuning::fp_camera_bob`,
+      `VIBE_ANIM_TUNE=cam_bob=<0..2>`; applied in `world_render.cpp compute_frame_view`, first person
+      on foot only): each foot plant of the played gait kicks the camera down, toward that foot and into
+      0.2 degrees of roll; critically damped (0.12 s) back. 1.2 cm at the run, about 2 at the sprint;
+      aiming 80 % less; nothing standing.
+    - **The ramp knee**: the hips followed the lower of BOTH feet, so over a slope the swinging foot
+      pulled them down and up 20 cm a step. Now only standing feet count. Up a 20-degree ramp: 21
+      rad/s at the knee (48 at the old 8 m/s, 32 at 4 m/s before this fix).
+    - Transitions with the new set (`vibe_animbench moves`): sprint start response 0.05 s, sprint stop
+      0.13 s (decelerates through a stop take instead of 0.02 s to the idle). Shot: side view of the
+      sprint (`VIBE_BODY_FRONT=3.2 VIBE_BODY_TURN=90 VIBE_BODY_WALK=6.8`).
+    - **Foot contacts and foot skate, in the cook** (fixing the stop / reversal regression: 0.97 and
+      1.35 m/s of planted slide): every cooked clip's contacts are recomputed from the foot's own motion
+      (`relabel_contacts_strict`, raw_clip.h: the ankle or the ball of the foot within 4 cm of the ground
+      under that step - its lowest within half a second - and under 0.45 m/s for 3 frames to plant;
+      lifted above 7 cm or faster than 0.6 m/s for 2 frames; hysteresis). The generated takes are
+      cleaned first (`clean_foot_skate`, `TakeSource::clean_skate`): each stance's foot pinned to one
+      place with a two-frame blend and the leg solved by a two-bone fit that keeps the knee's plane and
+      the foot's orientation. At run time (character_animator.cpp feet()): a held foot let go more
+      than 0.20 m from where the pose has it takes a RECOVERY STEP (lifted over 0.16 s; it held its
+      world place until it lifts) instead of being slid back by the release spring; locks are no longer
+      dropped for a hard start or stop (`foot_lock_max_accel` 30 -> off) and only for an orientation
+      warp swinging faster than 6 rad/s (`lock_max_warp_rate`, was 2); a lock given up while moving is
+      taken up again at once; stopping, stride and rate return to 1 three times faster. Measured:
+      planted slide at a stop 0.97 -> 0.07 m/s, at a reversal 1.35 -> 0.00, sprint stop 0.07; peak
+      joint rate stop 18, reversal 22, start 29 rad/s (16 - 22 / 22 / 28 - 33 before) - no new spikes.
+      Costs: the CMU runs' contacts went from 20 - 50 % (lenient rule) to 10 - 15 % a foot (one stance
+      in a 1.1 s take; a few takes have none for one foot); 471 jumps found (was 490); sprinting
+      backward (reversed CMU runs x1.5, no capture of its own) plays almost no stance. Bench:
+      `BENCH_TUNE` keys `rmin`, `rtime`, `warpgate`, `lockaccel`; `MOVES_TRACE_MOVE=<move>` prints every
+      planted frame (clip, speeds, locked / stepping / broken). Cook diagnosis:
+      `VIBE_COOK_CONTACT_TRACE=1`.
 - **How tall everybody is** (2026-12-01): one number sets it, the standing eye `game::Player::kEyeOffsetStand`
   (0.76 above the capsule's centre = 1.66 m above the feet). The soldier's mesh, every NPC build
   (`body_scale_`, player_body.cpp) and the cooked animation (`vibe_animcook`, same rule) are scaled
@@ -424,6 +538,14 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   (`tps_net_aim`, hips + twist, the eased pitch) instead of the camera's. Hook
   `VIBE_TEST_TPS_AIM=<pitch>,<yaw>` (degrees; the view held there, aiming, hips on the starting
   yaw); `VIBE_LOG_TPS=1` / that hook log the aim error at the muzzle twice a second ("[tps] aim:").
+  **Face the view** (setting `third_person_strafe`, default on; off = the body faces the way it
+  walks, as first built): the body is always on the aim - the hips follow the view (turn in place
+  past 65 degrees, at once when moving: the motion matcher walks sideways and backwards), the
+  spine twists and bends to the crosshair's point, and the rifle at the hip (the ready pose) is
+  turned through that point too (`CharacterAnimationInput::aim_point_always`); right mouse raises
+  it to the shoulder and brings the camera in. Hook `VIBE_TEST_TPS_WALK=<f|b|l|r...>[,<frame>]`
+  holds movement keys from that frame (run without `VIBE_TEST_HOLD`); the "[tps] aim:" line then
+  has the camera's yaw, the hips' yaw from it and the way the body moves.
 
 ## Ragdolls (`vk_engine/ragdoll.cpp`, `PhysicsWorld::add_ragdoll`)
 
@@ -723,6 +845,8 @@ Cost: none measured (benchmark 25.3 / 21.3 / 27.7 ms).
 
 - Aiming slows the player to 55 % (`player.cpp`, `aiming`).
 - The laser and the muzzle flash start at the barrel's own muzzle (`viewmodel_muzzle_`, found from the weapon's vertices in `props.cpp`); the bolt is drawn from 1 m in front of it.
+- **The laser is a straight ray (2026-12-01; the owner: "the laser goes in a parabola").** It was a physics body like the rifle's bullet: it fell under the world's 25 m/s2 (~6 m over 100 m at the default speed), carried the shooter's velocity, and its trail was bent from the barrel onto the flight line over the first 12 m. Now (`combat.cpp fire_projectile`, `Projectile::hitscan`) it has no body: its way is the aim line (eye -> crosshair, third person too), ended by `PhysicsWorld::raycast_shot` (what a bolt's layer meets) or a car (`car_shot_find`), range 600 m; the next update tests that way in 20 m steps with every test a bolt gets (people, players, bodies, glass, cars' windows, aircraft, voxel tower, water, trees, rails, the ground beyond the physics). The beam is one `TracerSeg` (`beam`) from 0.25 m ahead of the muzzle as it was when fired to where it stopped, fixed in the world, fading over `kBeamFade` 0.16 s. The rifle keeps its ballistics. `VIBE_LASER_BOLT=1`: the old bolt. `VIBE_LOG_BOLT=1`: a `[laser] beam a -> b` line per shot with its distance off the aim line.
+- **Laser shots damage cars** (`car_shot.cpp`, `car_damage::shot` / `explode`, 2026-12-01): every car shown - the players' and the NPC world's (traffic, commuters, parked, ambulances, tippers; not the shuttle bus, which is not one of the car models) - as two boxes (below the windows, the cabin) and its wheels; a shot in through a window lands 0.8 m inside. A shot scorches and dents a little where it lands (a mark), loosens a piece whose hinge it lands next to, blows a tyre (drawn squashed by `car_wheel_m`, sparks off the rim while rolling, the simulated car loses grip and drags on that wheel - it pulls), and heats the engine bay (front third, 0.09 a shot) or the fuel tank (rear third, low, 0.12); the engine's health follows the heat (smoke, then flames from the bonnet at 0.6 and the blast ~16 s later by itself, or at 1.0). The blast (`car_explode_fx`): `spawn_explosion` (fireball, debris, a fire left on the ground, the crowd's Blast threat, windows round it), every piece and window gone, two wheels off, the cage blown out, the body charred (its parts' tint, put back when an NPC model is lent again: `car_damage_reset`), the simulated car thrown up, people within 6 m and whoever sits in it killed (`npc_hit`), cars within 8 m struck and heated. NPC cars hit in a tyre or hot brake to a stop (`push_car`, a client sends `NpcCarPush`). The wire's format 4 carries tyres, heat and the blast; a shot is replayed on every machine. Hook: `VIBE_TEST_CAR_SHOOT=<car>,<frame>,<what>,<n>[,0]` (car: `jeep_all_` index, -1 the nearest NPC car; what 0 tyre, 1 engine bay, 2 fuel tank; n shots 8 frames apart; ,0: the player does not turn). Tests: `tests/test_car_damage.cpp` "laser shots".
 - Anti-air vehicles keep 45 m from the chapel (`aa.cpp`, `by_chapel`).
 - Grass: a ray that looks nearly along the ground took too-small steps above the blade tops and gave up in the middle distance (a band without grass). It now advances by its height above the tops (`grass_raymarch.frag`, `g_above_top`).
 

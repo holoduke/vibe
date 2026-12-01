@@ -101,8 +101,11 @@ std::vector<uint8_t> MotionDatabaseBuilder::serialize() const {
     return std::move(w.bytes);
 }
 
-// (of the frames going one way, the share that is slower than the "cruise" pace)
+// (of the frames going one way, the share that is slower than the "cruise" pace - or, when that
+// leaves more than kCruiseFrames above it, the pace that kCruiseFrames frames still reach: a few
+// seconds of sprint among minutes of runs and walks is a pace the capture sustains. 2026-12-01.)
 static const double kCruisePercentile = 0.95;
+static const size_t kCruiseFrames = 300;
 
 bool MotionDatabase::load(const uint8_t* data, size_t size, uint64_t rig_id, std::string* why) {
     *this = MotionDatabase{};
@@ -179,7 +182,8 @@ bool MotionDatabase::load(const uint8_t* data, size_t size, uint64_t rig_id, std
         }
         for (int a = 0; a < 3; ++a) {
             if (sp[a].size() < 30) continue;
-            const size_t nth = size_t(double(sp[a].size() - 1) * kCruisePercentile);
+            const size_t above = std::min(kCruiseFrames, size_t(double(sp[a].size()) * (1.0 - kCruisePercentile)));
+            const size_t nth = sp[a].size() - 1 - above;
             std::nth_element(sp[a].begin(), sp[a].begin() + std::ptrdiff_t(nth), sp[a].end());
             cruise_[stance][a] = sp[a][nth];
         }

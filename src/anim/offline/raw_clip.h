@@ -30,6 +30,34 @@ struct ContactParams {
 };
 void label_contacts(const SkeletonDef& s, RawClip& c, const ContactParams& p = {});
 
+// FOOT CONTACTS, THE STRICT RULE (2026-12-01, every cooked clip): from the foot's own motion -
+// the ankle's height above the clip's ground (that foot's 3rd-percentile height over the clip) and
+// its horizontal speed. A foot becomes planted after `enter_frames` frames below `max_height` and
+// `max_speed`, and stays planted until it rises above `exit_height` or moves faster than
+// `exit_speed` for two frames (hysteresis); plants shorter than `enter_frames` are dropped.
+// What the runtime locks and what the bench calls "planted" are then feet that really stand.
+struct StrictContactParams {
+    float max_height = 0.04f, max_speed = 0.45f;      // to plant (0.30 lost one foot of some CMU runs entirely: their stance ankles creep at 0.3 - 0.4) (metres over the clip's ground, m/s)
+    float exit_height = 0.07f, exit_speed = 0.60f;    // to lift
+    int   enter_frames = 3;
+};
+void relabel_contacts_strict(const SkeletonDef& s, RawClip& c, const StrictContactParams& p = {});
+
+// FOOT-SKATE CLEANUP (2026-12-01; the generated takes): stances are found with a looser rule (low,
+// and slow against the body's own pace: under max(min_speed, body_share x the root's speed)),
+// each stance's foot is pinned to one place on the ground (where it was slowest; never under the
+// clip's ground) with a two-frame blend in and out, and the leg is solved to it by a two-bone fit
+// that keeps the knee's bend plane and the foot's orientation (bone lengths unchanged). Returns the
+// number of stances pinned.
+struct SkateCleanupParams {
+    float max_height = 0.07f;      // metres over the clip's ground
+    float min_speed = 0.6f;        // m/s: a stance's foot is slower than this ...
+    float body_share = 0.35f;      // ... or than this share of the body's speed
+    int   min_frames = 3;
+    int   blend_frames = 2;
+};
+int clean_foot_skate(const SkeletonDef& s, RawClip& c, const SkateCleanupParams& p = {});
+
 struct ClipReport {
     bool        ok = true;
     std::string errors;           // what makes the clip unusable

@@ -125,6 +125,11 @@ struct State {
     float    win_hp[kWindows]{};
     float    wheel_hp[4]{};
     uint16_t gen = 0;                  // counts up with every change (what is drawn, what is sent)
+    // SHOT (2026-12-01, shot()): tyres blown (bit w: wheel w is flat), the heat in the engine bay or the
+    // fuel tank 0 .. 1 (it smokes, burns, and at 1 the car blows up: `exploded`)
+    uint8_t  flat = 0;
+    float    burn = 0.0f;
+    bool     exploded = false;
     void reset(const Cage& built);     // as new: the cage as built, full hit points, no marks
     bool loose(int p) const { return hp[p] < 0.5f * piece_hp(p); }
 };
@@ -144,6 +149,17 @@ constexpr float kRoofCrush = 2.2f;
 // A bolt through window w: true when it broke with it (the windscreen holds a few).
 bool window_shot(State& s, int w);
 
+// A LASER SHOT (2026-12-01) at `p` (the car's frame), going `dir` (into the car). It scorches and dents the panel
+// there (a mark, no bend of the cage), loosens a piece whose hinge or latch it lands next to, blows a tyre it lands
+// on (within the wheel's radius of its centre), and heats the engine bay (the front third, toward -z) or the fuel
+// tank (the rear third, low): kShotBay / kShotTank a shot (elsewhere kShotBody); at a burn of 1 the car blows up -
+// every piece and window gone, two wheels off, the cage pushed out from below (`exploded`, once).
+constexpr float kShotBay = 0.09f, kShotTank = 0.12f, kShotBody = 0.012f;
+struct ShotOut { int tyre = -1; bool bay = false, tank = false, blew_up = false; uint16_t off = 0; };
+ShotOut shot(State& s, const Pieces& pc, glm::vec3 p, glm::vec3 dir, float toughness = 1.0f);
+// The whole car blows up now (shot() calls it at a burn of 1; a blast that reaches a burning car too).
+uint16_t explode(State& s, const Pieces& pc);
+
 // THE PIECES LOSE HIT POINTS BY THE CAGE'S OVERLOAD (a simulated cage: cage_car.h take_overload): each
 // point's yield (metres) costs the pieces within 0.3 m of it `hp_per_m` x that. Returns the pieces that
 // came off (bits).
@@ -156,7 +172,7 @@ void deform(const State& s, const std::vector<Frame>& rest_f, const std::vector<
 // crash bends the alignment mildly (at most 2 degrees).
 float toe(const Cage& c, glm::vec3 wheel);
 
-// ---- the wire (one car's damage; protocol 15, Session::send_car_damage)
+// ---- the wire (one car's damage; protocol 15, Session::send_car_damage; format 4 adds flat, burn, exploded)
 std::vector<uint8_t> encode(const State& s, uint8_t car);
 // Reads what encode wrote into `s` (whose cage must be the same car's, as built). False: not one.
 bool decode(const uint8_t* d, size_t n, uint8_t& car, State& s);

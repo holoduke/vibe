@@ -1616,6 +1616,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             J.surf_grip[w] += (kGrip[kind] - J.surf_grip[w]) * k;
             J.surf_drag[w] += (kDrag[kind] - J.surf_drag[w]) * k;
             grip[w] = J.surf_grip[w]; drag[w] = J.surf_drag[w];
+            if (car_tyre_flat(J, w)) { grip[w] *= 0.45f; drag[w] += 0.18f; }      // (a tyre shot flat: car_shot.cpp - the car pulls to that side)
         }
         physics_->vehicle_set_surface(grip, drag);
         // THE CAR IN WATER (2026-11-29, after the reference game, whose solver's read-back moves what is in
@@ -3900,6 +3901,7 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
         if (pick < 0) continue;                                // (all of its sort lent: the far ones are not shown)
         NpcCar& c = npc_cars_[size_t(pick)];
         c.agent = w.second; c.roll = 0.0f; c.pitch = 0.0f; c.steer = 0.0f; c.last = v.pos; c.last_yaw = v.yaw; c.last_speed = v.speed;
+        car_damage_reset(*c.car);                              // (the model lent to another car: the last one's shot damage is not its - car_shot.cpp)
         c.car->snow = (v.pose == npc::Pose::Drive && std::abs(v.speed) > 2.0f) ? 0.0f : 1.0f;      // (one that is under way has driven its snow off)
         c.car->posed = false;                                  // (it jumps there: no motion from where it was)
         const glm::vec3 paint = (v.style & npc::kCarPolice) ? kPolicePaint : (v.style & npc::kCarAmbulance) ? glm::vec3(0.86f, 0.86f, 0.84f) : npc::car_kind(v.look) == npc::kTipper ? glm::vec3(0.85f, 0.40f, 0.05f) : kPaint[npc::car_paint(v.look)];      // (the military police: olive drab; an ambulance white)

@@ -945,6 +945,7 @@ struct GameSettings {
         bool  player_body      = true;    // you see your own body, arms and legs
         bool  third_person     = false;   // T: the camera over the shoulder, behind the body (tps.cpp)
         bool  third_person_left = false;  // ... over the left shoulder (middle mouse swaps)
+        bool  third_person_strafe = true; // ... the body always faces the view and points the weapon at the crosshair (off: it faces the way it walks)
         bool  weapons_enabled  = true;    // the player can shoot / call airstrikes
 
         bool operator==(const GameSettings&) const = default;

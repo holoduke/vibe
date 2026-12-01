@@ -960,6 +960,15 @@ private:
         glm::vec3 trail_prev{0.0f};
         glm::vec3 trail_offset{0.0f};  // barrel tip minus muzzle spawn
         bool      remote = false;      // another player's shot (multiplayer): looks only, no hit decisions
+        // THE LASER IS A STRAIGHT RAY (2026-12-01, combat.cpp): no body, no gravity, no flight time. Its way is
+        // tested in steps along the aim line in the next update (the same tests as a bolt's), up to hs_end:
+        // what the physics' ray (hs_stop 1) or a car (2: hs_car, a JeepState) stopped it at, else its range.
+        // The beam is drawn once, beam_from (the muzzle when it fired) to where it stopped, fixed in the world.
+        bool      hitscan = false;
+        float     hs_end = 0.0f;
+        int       hs_stop = 0;
+        void*     hs_car = nullptr;
+        glm::vec3 beam_from{0.0f};
     };
     std::vector<Projectile> projectiles_;
     void fire_projectile(glm::vec3 origin, glm::vec3 direction, bool rifle = false);   // rifle: a bullet, not a laser bolt
@@ -973,7 +982,9 @@ private:
         glm::vec3 a{0.0f};
         glm::vec3 b{0.0f};
         float age = 0.0f;
+        bool  beam = false;      // a laser shot's whole beam (fades over kBeamFade, not kTracerFade)
     };
+    static constexpr float  kBeamFade = 0.16f;
     std::vector<TracerSeg> tracer_segs_;
     // Short fade => short streak: 220 m/s x 0.07 s ~ 15 m comet that
     // visibly RACES with the bullet. The old 0.22 s left ~50 m of line
@@ -1369,6 +1380,7 @@ private:
     void play_rifle_shot(glm::vec3 at, bool local);
     void tick_rifle_sounds(float dt);
     glm::mat4 body_weapon_offset_{1.0f};               // recoil, reload, equip: what is carried is drawn at view * this
+    glm::vec4 body_cam_bob_{0.0f};                     // first person on foot: the camera's bob from the foot plants (view x, y, z metres; w roll)
     float     anim_ms_ = 0.0f, skin_ms_ = 0.0f;        // this frame, all characters
     int       anim_lod_count_[4]{};
     std::vector<BodyBone> body_bones_;
@@ -1604,7 +1616,7 @@ private:
     // ---- Third person (tps.cpp; state: vk_engine/state/tps.h). T toggles, middle mouse swaps the shoulder. ----
     glm::vec3 player_eye_drawn_{0.0f};                 // the player's own eye this frame (interpolated), also when the camera is elsewhere
     bool tps_active() const;                           // the setting is on and the player is on foot / swimming
-    void tps_keys(const InputFrame& in);               // (loop_handle_keys) T, the shoulder; VIBE_TEST_TPS
+    void tps_keys(InputFrame& in);                     // (loop_handle_keys) T, the shoulder; VIBE_TEST_TPS, VIBE_TEST_TPS_WALK (presses keys)
     bool tps_camera(glm::mat4& view);                  // (compute_frame_view) the camera behind the body; false: first person
     glm::vec3 tps_camera_pos() const;
     bool tps_body_frame(float& yaw, float& pitch, float& aim_yaw);   // (update_player_body) which way the hips face, the aim's pitch, the aim's yaw from the hips; false: first person
@@ -2655,6 +2667,16 @@ private:
     glm::mat4 car_wheel_m(const JeepState& J, int wheel, const glm::mat4& attached) const;  // a wheel: on its car, or come off (on its own tumbling body)
     bool      car_glass_ray(glm::vec3 a, glm::vec3 b, glm::vec3 dir);                     // a bolt's way against the cars' windows (combat.cpp)
     void      car_glass_blast(glm::vec3 pos, float radius);                                // a blast bursts the cars' windows near it
+    // LASER SHOTS AT CARS (car_shot.cpp, 2026-12-01): the first car on the segment a..b (every car shown: the
+    // players', the NPC world's; its body as two boxes - below the windows and the cabin - and its wheels; a
+    // ray through a window goes on), and what the shot does to it (car_damage::shot: scorch, tyre, engine, fire,
+    // blowing up). car_shot_tick: the fires, the blasts, the flat tyres' sparks (car_damage_tick calls it).
+    bool      car_shot_find(glm::vec3 a, glm::vec3 b, glm::vec3& hit, glm::vec3& n_out, JeepState*& car);
+    void      car_shot_apply(JeepState& car, glm::vec3 hit, glm::vec3 dir, bool ours);
+    void      car_shot_tick(float dt);
+    bool      car_tyre_flat(const JeepState& J, int wheel) const;
+    void      car_explode_fx(JeepState& J);
+    void      car_damage_reset(JeepState& J);      // as new (an NPC car's model lent to another car of the traffic)
     void      car_glass_burst(const JeepState& J, int window);                             // a broken window's glass flies (glass.cpp's pieces)
     float     jeep_draw_w(const CastleMeshGpu* g) const;                 // tex_params.w of a car's part: -2 a damaged car's (scratches), else -1
     void      car_damage_restore(const JeepState& from, size_t first);   // a copy of a car's parts made at `first`: the kind's own meshes, not the bent ones

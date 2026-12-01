@@ -185,6 +185,7 @@ bool cook_style100(const std::string& dir, const SkeletonDef& skel, const std::v
             clip.info.tags = src.tags | (kind == "ID" && (src.tags & kTagJump) == 0 ? uint32_t(kTagIdle) : 0u);
             clip.info.provenance = "100STYLE " + file + " frames " + c0 + ".." + c1;
             clip.info.licence = "CC BY 4.0 - 100STYLE dataset, Ian Mason, Sebastian Starke, Taku Komura";
+            relabel_contacts_strict(skel, clip);          // (2026-12-01: feet that really stand - raw_clip.h)
             const ClipReport rep = validate_clip(skel, clip);
             if (!rep.ok) return fail(clip.info.name + ": " + rep.errors);
             std::vector<uint8_t> blob;
@@ -245,6 +246,13 @@ bool cook_takes(const std::string& dir, const std::vector<TakeSource>& sources, 
                 std::swap(clip.contact[size_t(a) * 2 + 1], clip.contact[size_t(b) * 2 + 1]);
             }
         }
+        // (2026-12-01) Generated takes: their stance feet slide - pinned and the legs solved in the cook.
+        // Every take: contacts from the feet's own motion, the strict rule (raw_clip.h).
+        if (src.clean_skate) {
+            const int n = clean_foot_skate(skel, clip);
+            if (log) log(src.name + ": " + std::to_string(n) + " stances pinned (foot-skate cleanup)");
+        }
+        relabel_contacts_strict(skel, clip);
         clip.info.name = src.name;
         clip.info.loop = false;
         clip.info.tags = src.tags;

@@ -80,6 +80,13 @@ struct VulkanEngine::CarDamageState {
         float     engine = 1.0f;                  // the engine's health 0..1 (car_engine_health: from the cage's crush; cached for engine_gen)
         uint32_t  engine_gen = 0xFFFFFFFFu;
         float     smoke_acc = 0.0f;               // the bonnet's smoke still owed (puffs)
+        // LASER SHOTS (car_shot.cpp): the blast shown, the flames and sparks owed, the wreck's paint (kept to put back
+        // when an NPC car's model is lent to another), the pieces thrown by the blast
+        bool      exploded_seen = false;
+        float     fire_acc = 0.0f, spark_acc = 0.0f, since_blast = 0.0f;
+        bool      blackened = false;
+        std::vector<glm::vec3> tint0, fallback0;
+        uint16_t  blasted = 0;
     };
     std::unordered_map<const void*, std::unique_ptr<Car>> cars;
     const void* self_bending = nullptr;        // the car whose cage the physics simulates (it bends by itself: hit() does not push its cage)

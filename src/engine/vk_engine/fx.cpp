@@ -1059,7 +1059,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         }
     }
     for (const auto& t : tracer_segs_) {
-        float fade = 1.0f - t.age / kTracerFade;
+        float fade = 1.0f - t.age / (t.beam ? kBeamFade : kTracerFade);      // (a laser's beam: combat.cpp)
 
         if (fade <= 0.0f) continue;
         float tk = glm::smoothstep(1.2f, 2.4f, glm::distance(0.5f * (t.a + t.b), eye));

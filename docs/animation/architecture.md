@@ -26,7 +26,7 @@ phases land. Status per phase is in the last section.
 
 | Quantity | Value |
 |---|---|
-| Ground speed | 8 m/s; sprint x1.5 = 12 m/s; crawl x0.4 = 3.2 m/s; wading up to -55 % |
+| Ground speed | 4 m/s (a run; 8 until 2026-12-01); sprint x1.7 = 6.8 m/s; crouched x0.4 = 1.6 m/s; aiming x0.45 = 1.8 m/s; wading up to -55 % (`game::pace_mult`) |
 | Ground acceleration / friction | Quake `PM_Accelerate` 10, friction 6, stop speed 2.5 m/s |
 | Air control | `PM_AirAccelerate` 10 with wish speed capped at 0.75 m/s (strafe jumping gains speed) |
 | Gravity | 25 m/s^2, a menu setting (`RtSettings::gravity`) |

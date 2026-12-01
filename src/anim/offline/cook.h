@@ -43,6 +43,7 @@ struct TakeSource {
     std::string file, name;
     uint32_t    tags = 0;
     bool        reversed = false;     // played backward: a forward run becomes a run going backward
+    bool        clean_skate = false;  // pin the stance feet and solve the legs (generated takes: clean_foot_skate)
 };
 // The runs of the CMU Graphics Lab Motion Capture Database (subjects 9, 16, 35): 2.3 - 4.1 m/s,
 // a second or two each. Free to use, also in products (mocap.cs.cmu.edu).

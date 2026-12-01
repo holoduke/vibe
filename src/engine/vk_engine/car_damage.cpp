@@ -713,6 +713,7 @@ void VulkanEngine::car_damage_tick(float dt) {
                 C->net_sent = C->changes; C->net_t = 0.25f;
             }
         }
+    car_shot_tick(dt);                     // (laser shots: fires, blasts, flat tyres' sparks - car_shot.cpp)
     X.ms_tick += ms_since(t0);
     if (g_log() && frame_number_ % 300 == 0 && !X.cars.empty()) {
         log::infof("[car damage] cost over 300 frames: %.3f ms a frame in all (meshes %.2f ms over %d writes, %.2f ms each), %d contacts taken as damage, %zu damaged cars",
@@ -813,6 +814,7 @@ float VulkanEngine::car_engine_health(const JeepState& J) const {
         if (B->pos[i].z < zf) bay = std::max(bay, d);
     }
     float h = 1.0f - 0.92f * glm::smoothstep(0.03f, 0.42f, bay) - 0.3f * glm::smoothstep(0.35f, 0.9f, any);
+    h = std::min(h, C.st.exploded ? 0.0f : 1.0f - 0.95f * C.st.burn);      // (laser shots heat the bay or the tank: car_shot.cpp)
     // (never better again: the simulated cage springs back a little after a blow - an engine does not mend)
     C.engine = std::min(C.engine, std::clamp(h, 0.0f, 1.0f));
     if (g_log()) log::infof("[car damage] %s: the engine bay crushed %.2f m (%.2f m at most anywhere): engine at %.0f %%", J.dir.c_str(), double(bay), double(any), double(100.0f * C.engine));
@@ -940,7 +942,15 @@ glm::mat4 VulkanEngine::car_wheel_m(const JeepState& J, int w, const glm::mat4& 
     if (it == cdmg_->cars.end()) return attached;
     const CarDamageState::Car& C = *it->second;
     const uint16_t bit = uint16_t(1u << (car_damage::kWheelBit + w));
-    if (!(C.st.lost & bit) || !(C.lost_seen & bit)) return attached;
+    if (!(C.st.lost & bit) || !(C.lost_seen & bit)) {
+        if (!(C.st.flat & (1u << w))) return attached;
+        // A FLAT TYRE (a laser shot: car_shot.cpp): squashed to 72 % of its height onto the ground under it - in the
+        // car's frame, not the wheel's (it does not turn with the wheel)
+        const glm::vec3 up = glm::normalize(glm::vec3(J.st.body[1]));
+        const glm::vec3 g = glm::vec3(attached[3]) - up * J.wheel_radius;
+        const glm::mat3 S = glm::mat3(1.0f) - 0.28f * glm::outerProduct(up, up);
+        return glm::translate(glm::mat4(1.0f), g) * glm::mat4(S) * glm::translate(glm::mat4(1.0f), -g) * attached;
+    }
     if (C.wdebris_xf[w][3].y < -10000.0f) return kHidden;
     // (the body's axis is its y; the wheel mesh's axle is its x, its outer face +x - a left wheel turned round)
     glm::mat4 m = C.wdebris_xf[w] * glm::rotate(glm::mat4(1.0f), 1.5707963f, glm::vec3(0.0f, 0.0f, 1.0f));
@@ -1003,11 +1013,10 @@ bool VulkanEngine::car_glass_ray(glm::vec3 a, glm::vec3 b, glm::vec3 dir) {
     bool any = false;
     const glm::vec3 ab = b - a;
     const float L2 = std::max(glm::dot(ab, ab), 1e-8f);
-    for (JeepState* c : jeep_all_) {
+    static std::vector<JeepState*> all; all = jeep_all_;          // (and the NPC world's cars: they can be shot too, car_shot.cpp)
+    for (const NpcCar& nc : npc_cars_) if (nc.agent >= 0) all.push_back(nc.car);
+    for (JeepState* c : all) {
         if (!c || !c->posed) continue;
-        bool npc = false;
-        for (const NpcCar& nc : npc_cars_) if (nc.car == c) { npc = true; break; }
-        if (npc) continue;                                  // (the NPC world's cars are lent from a pool: not damaged)
         const glm::vec3 cc(c->st.body[3]);
         const float t = std::clamp(glm::dot(cc - a, ab) / L2, 0.0f, 1.0f);
         if (glm::distance(a + ab * t, cc) > 4.5f) continue;
@@ -1044,11 +1053,10 @@ bool VulkanEngine::car_glass_ray(glm::vec3 a, glm::vec3 b, glm::vec3 dir) {
 
 void VulkanEngine::car_glass_blast(glm::vec3 pos, float radius) {
     if (!cdmg_ || g_off()) return;
-    for (JeepState* c : jeep_all_) {
+    static std::vector<JeepState*> all; all = jeep_all_;          // (and the NPC world's cars: they can be shot too, car_shot.cpp)
+    for (const NpcCar& nc : npc_cars_) if (nc.agent >= 0) all.push_back(nc.car);
+    for (JeepState* c : all) {
         if (!c || !c->posed || glm::distance(glm::vec3(c->st.body[3]), pos) > radius + 3.0f) continue;
-        bool npc = false;
-        for (const NpcCar& nc : npc_cars_) if (nc.car == c) { npc = true; break; }
-        if (npc) continue;
         for (int w = 0; w < car_damage::kWindows; ++w) {
             if (!c->n_win[w]) continue;
             const glm::vec3 wc(c->st.body * glm::vec4(0.5f * (c->win_lo[w] + c->win_hi[w]), 1.0f));

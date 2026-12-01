@@ -169,6 +169,42 @@ TEST_CASE("the wire carries a car's damage and nothing else", "[car_damage]") {
     CHECK(!decode(w.data(), w.size(), car, other));
 }
 
+TEST_CASE("laser shots: scorch, a blown tyre, the engine bay heats up and the car blows up", "[car_damage]") {
+    State s; s.reset(make());
+    Pieces pc = pieces();
+    pc.wheel_r = 0.34f;
+    pc.wheel[0] = { -0.8f, 0.34f, -1.45f }; pc.wheel[1] = { 0.8f, 0.34f, -1.45f };
+    pc.wheel[2] = { -0.8f, 0.34f, 1.45f }; pc.wheel[3] = { 0.8f, 0.34f, 1.45f };
+    // the flank: a scorch, no bend of the cage, a little heat
+    ShotOut o = shot(s, pc, { -0.9f, 0.9f, 0.2f }, { 1.0f, 0.0f, 0.0f });
+    CHECK(o.tyre < 0); CHECK(!o.bay); CHECK(!o.blew_up);
+    REQUIRE(s.marks.size() == 1);
+    CHECK(s.marks[0].scratch > 0.3f);
+    CHECK(max_displacement(s.cage) < 1e-6f);
+    CHECK(s.burn == Catch::Approx(kShotBody));
+    // the front left tyre
+    o = shot(s, pc, { -0.9f, 0.40f, -1.45f }, { 1.0f, 0.0f, 0.0f });
+    CHECK(o.tyre == 0);
+    CHECK(s.flat == 1u);
+    // the engine bay: it blows up within 1 / kShotBay shots, once
+    int n = 0;
+    while (!s.exploded && n < 30) { o = shot(s, pc, { 0.0f, 1.2f, -1.9f }, { 0.0f, -1.0f, 0.0f }); ++n; CHECK(o.bay); }
+    CHECK(s.exploded);
+    CHECK(n <= int(1.0f / kShotBay) + 1);
+    CHECK(o.blew_up);
+    CHECK((s.lost & (1u << kBumperF)));
+    CHECK((s.lost & (1u << (kWheelBit + 0))));
+    CHECK(s.windows == uint8_t((1u << kWindows) - 1u));
+    CHECK(max_displacement(s.cage) > 0.05f);
+    CHECK(explode(s, pc) == 0);                     // (once)
+    // the wire carries it
+    const std::vector<uint8_t> w = encode(s, 3);
+    State b; b.reset(make());
+    uint8_t car = 0;
+    REQUIRE(decode(w.data(), w.size(), car, b));
+    CHECK(b.exploded); CHECK(b.flat == s.flat); CHECK(b.burn == Catch::Approx(1.0f).margin(0.01f));
+}
+
 TEST_CASE("the pieces' rule finds bumpers, bonnet, mirrors and doors", "[car_damage]") {
     Shape s;
     s.lo = { -1.0f, 0.15f, -2.35f }; s.hi = { 1.0f, 1.45f, 2.5f }; s.hull_x = 0.93f;

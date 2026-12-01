@@ -136,10 +136,7 @@ void update_player(Player& p, const PlayerInput& in,
         const float amount = std::min(len, 1.0f);
         // Sprint wins over crawl if both keys are held. Air movement keeps
         // the base air_wish_cap regardless — sprint/crawl are ground-only.
-        float speed_mult = 1.0f;
-        if      (in.sprint) speed_mult = 1.5f;
-        else if (in.crawl)  speed_mult = 0.4f;
-        if (in.aiming) speed_mult = std::min(speed_mult, 1.0f) * 0.55f;
+        float speed_mult = pace_mult(in.sprint, in.crawl, in.aiming);
         // Wading: water around the legs / waist slows the walk.
         speed_mult *= 1.0f - 0.55f * std::clamp(in.wade, 0.0f, 1.0f);
         wishspeed = kPlayerMove.max_walk_speed * speed_mult * amount;
@@ -180,7 +177,7 @@ void update_player(Player& p, const PlayerInput& in,
             float hsp = std::sqrt(p.velocity.x * p.velocity.x +
                                    p.velocity.z * p.velocity.z);
             constexpr float kStrafeFloor = kPlayerMove.max_walk_speed;  // 8
-            constexpr float kMaxStrafe   = 12.0f;
+            constexpr float kMaxStrafe   = kPlayerMove.max_walk_speed * kSprintMult;   // (12 when the run was 8)
             float strafe = glm::clamp((hsp - kStrafeFloor) /
                                        (kMaxStrafe - kStrafeFloor),
                                        0.0f, 1.0f);

@@ -182,6 +182,16 @@ The player's own sequence (docs/ARCHITECTURE.md "Getting in and out of a car") p
 
 - `vibe_animcook ... --cmu-actions C:/Users/gillis/dev/mocap/cmu_actions`: every `.bvh` there is an action clip of its file name, retargeted with `cmu_params()` (as the CMU runs). The full cook line is now
   `build/vibe_animcook.exe C:/Users/gillis/dev/mocap/100style/100STYLE assets/character/soldier_fp.qchar assets/character/soldier.qanim --cmu C:/Users/gillis/dev/mocap/cmu/bvh --actions C:/Users/gillis/dev/mocap/hy_actions --cmu-actions C:/Users/gillis/dev/mocap/cmu_actions` (211 clips, 38 MB).
+  **Since 2026-12-01 add `--loco C:/Users/gillis/dev/mocap/hy_loco`** (229 clips, 39 MB): 18 text-to-motion
+  takes cooked as LOCOMOTION (`hy_sprint_*`, `hy_sprint_start_*`, `hy_sprint_stop_*`, `hy_run_start_*`,
+  `hy_run_stop_*`, `hy_run_pivot_*`, `hy_run_turn_left/right_*`), found by the motion-matching search like
+  the capture. Prompts `C:/Users/gillis/dev/hy-motion/vibe_prompts/loco.txt` (three seeds each, out to
+  `vibe_out_loco`), chosen by their root speed per half second (scratch `bvhroot.pl`: the sprints run at
+  6.4 - 7.5 m/s, the stops come down to 0.2 - 0.4, the starts reach 6 - 7.6). Discarded: `run` (a 2.2 m/s
+  jog - the CMU runs are better), `walk`, `walk_start`, `walk_stop2` (barely moved). Their feet slide in
+  stance, so the cook pins each stance's foot and re-solves the leg (`clean_foot_skate`, raw_clip.h);
+  every clip's contacts are then recomputed by the strict rule (`relabel_contacts_strict`) -
+  docs/ARCHITECTURE.md "Foot contacts and foot skate, in the cook".
 - Which take is which clip: `C:/Users/gillis/dev/mocap/cmu_actions_src/list.txt` (name, CMU subject_trial; fetched from raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/NNN/NN_MM.bvh). The database's own index of 18 subjects, parsed: `C:/Users/gillis/dev/mocap/cmu_idx/all.tsv`.
 - `st_*` standing (drinking, a phone, laughing, waving, shrugging, stretching, waiting, hand signals, a camera, headphones, a jacket ...), `wk_*` work (washing a window, sweeping, mopping, digging, raking, a heavy box, planting, hanging a picture ...), `ex_*` exercise.
 - Played by `npc_world.cpp` "MORE TO DO": somebody who stands does one of a list for their dress every other 13 s (only takes that stay in place and last 4 s or more). The `wk_*` with a tool in the hands, the `ex_*` and the long takes are cooked but nobody plays them yet - they need places (somebody sweeping the hangar, soldiers at exercise on the apron).

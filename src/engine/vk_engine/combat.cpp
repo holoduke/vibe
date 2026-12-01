@@ -237,6 +237,10 @@ void VulkanEngine::tick_rifle_sounds(float dt) {
     g_mg_voices.erase(std::remove_if(g_mg_voices.begin(), g_mg_voices.end(), [](const MgVoice& v) { return v.left <= 0.0f; }), g_mg_voices.end());
 }
 
+// The laser's reach, and the steps its way is tested in (each step: people, cars' glass, aircraft, the voxel
+// tower, water, trees, the road's rails, the ground beyond the physics - nearest first within a step).
+static constexpr float kLaserRange = 600.0f, kHitscanStep = 20.0f;
+
 void VulkanEngine::fire_projectile(glm::vec3 origin, glm::vec3 direction, bool rifle) {
     if (!physics_) return;
     glm::vec3 dir = glm::normalize(direction);
@@ -262,13 +266,24 @@ void VulkanEngine::fire_projectile(glm::vec3 origin, glm::vec3 direction, bool r
 
     // A rifle bullet flies faster than a laser bolt (and is drawn shorter, below).
     float speed = std::max(10.0f, game_.bullet_speed) * (rifle ? kRifleSpeedScale : 1.0f);
-    uint32_t id = physics_->add_dynamic_cylinder_ccd(
-        spawn, kProjectileRad, kProjectileHalf, orient,
-        // + the shooter's own velocity, as any projectile has: fired while
-        // strafing, successive bolts then stay on one line of sight instead
-        // of forming a row of parallel beams.
-        dir * speed + player_.velocity, std::max(0.1f, game_.bullet_mass));
-    if (id == 0) return;
+    // THE LASER IS A STRAIGHT RAY (2026-12-01, the owner: "the laser goes in a parabola"). It was a body of the
+    // physics like the rifle's bullet: it fell under the world's 25 m/s2 (6 m over 100 m at the default
+    // speed), carried the shooter's own velocity, and its trail was bent from the barrel onto the flight line
+    // over the first 12 m. Now it has no body: its way is the aim line itself (eye -> crosshair), tested at
+    // the next update in steps against everything a bolt is tested against, and its beam is one straight
+    // segment from the muzzle to where it stopped. The rifle keeps its ballistics. VIBE_LASER_BOLT=1: the old bolt.
+    static const bool old_bolt = std::getenv("VIBE_LASER_BOLT") != nullptr;
+    const bool hitscan = !rifle && !old_bolt;
+    uint32_t id = 0;
+    if (!hitscan) {
+        id = physics_->add_dynamic_cylinder_ccd(
+            spawn, kProjectileRad, kProjectileHalf, orient,
+            // + the shooter's own velocity, as any projectile has: fired while
+            // strafing, successive bolts then stay on one line of sight instead
+            // of forming a row of parallel beams.
+            dir * speed + player_.velocity, std::max(0.1f, game_.bullet_mass));
+        if (id == 0) return;
+    }
     // THE CROWD (npc/crowd.h): a shot is heard by the people round - the host's world decides (a replica ignores it)
     if (npc_) npc_->threat(npc::Threat{ origin, rifle ? npc::crowd::kShotDb : npc::crowd::kShotDb - 12.0f, npc::ThreatKind::Shot });
 
@@ -289,7 +304,7 @@ void VulkanEngine::fire_projectile(glm::vec3 origin, glm::vec3 direction, bool r
 
     Projectile p{};
     p.body_id = id;
-    p.jolt_handle = physics_->handle_of(id);
+    p.jolt_handle = id ? physics_->handle_of(id) : 0;
     p.radius = kProjectileRad;
     // The faster the gun fires, the shorter each bolt: at a high rate long
     // bolts ran together into one continuous beam. Full length up to 6
@@ -334,8 +349,24 @@ void VulkanEngine::fire_projectile(glm::vec3 origin, glm::vec3 direction, bool r
         glm::vec3 barrel = origin + right * m.x + up * m.y - dir * m.z;
         p.trail_prev   = barrel + dir * 1.0f;      // (the beam is seen from a metre in front of the gun)
         p.trail_offset = barrel - spawn;
+        p.beam_from    = barrel + dir * 0.25f;     // (the laser's beam: from just ahead of the muzzle, fixed in the world)
     }
     p.remote = mp_->remote_shot;
+    if (hitscan) {
+        // where its way ends: the first thing a bolt would stop on (the physics: level, terrain, buildings, crates),
+        // or a car's body (car_shot.cpp - the players' and the NPC world's), or the range
+        p.hitscan = true;
+        p.prev_pos = spawn;
+        p.trail_prev = p.beam_from;
+        p.hs_end = kLaserRange;
+        const auto rh = physics_->raycast_shot(spawn, dir, kLaserRange);
+        if (rh.hit) { p.hs_end = rh.distance; p.hs_stop = 1; }
+        glm::vec3 ch, cn; JeepState* car = nullptr;
+        if (car_shot_find(spawn, spawn + dir * std::min(kLaserRange, p.hs_end + 0.6f), ch, cn, car)) {
+            p.hs_end = glm::distance(ch, spawn); p.hs_stop = 2; p.hs_car = car;
+        }
+        p.ttl = 1.0f;
+    }
     projectiles_.push_back(p);
 }
 
@@ -348,7 +379,7 @@ void VulkanEngine::update_projectiles(float dt) {
         tracer_segs_.erase(
             std::remove_if(tracer_segs_.begin(), tracer_segs_.end(),
                            [](const TracerSeg& t) {
-                               return t.age >= kTracerFade;
+                               return t.age >= (t.beam ? kBeamFade : kTracerFade);
                            }),
             tracer_segs_.end());
     }
@@ -376,10 +407,20 @@ void VulkanEngine::update_projectiles(float dt) {
         bool ground_hit = false;             // stopped by the analytic ground (no physics there)
         glm::vec3 ground_n(0.0f, 1.0f, 0.0f);
         glm::vec3 hit_pos(0.0f);
+        bool was_car_hit = false;            // a laser shot stopped on a car (car_shot.cpp did its damage and sparks)
+        glm::vec3 hs_at = it->prev_pos;      // a laser shot: how far its way was tested
 
-        if (!drop) {
+        // (a laser shot: its whole way now, step by step - a bolt: this step)
+        for (int hs_pass = 0; !drop && hs_pass < (it->hitscan ? 1000 : 1); ++hs_pass) {
             glm::mat4 m;
-            if (!physics_->get_body_world_matrix_h(it->jolt_handle, m)) {
+            bool hs_last = false;
+            if (it->hitscan) {
+                const float done = glm::distance(it->prev_pos, it->spawn_origin);
+                hs_last = done + kHitscanStep >= it->hs_end;
+                hs_at = it->spawn_origin + it->initial_dir * std::min(done + kHitscanStep, it->hs_end);
+                m = glm::translate(glm::mat4(1.0f), hs_at);
+            }
+            if (!it->hitscan && !physics_->get_body_world_matrix_h(it->jolt_handle, m)) {
                 drop = true;
             } else if (m[3].y < -100.0f) {
                 drop = true;     // fell out of the world
@@ -419,9 +460,12 @@ void VulkanEngine::update_projectiles(float dt) {
                 // far off that still has its physics box: its way is taken that much further.)
                 if (!drop) {
                     glm::vec3 to = bp;
+                    if (it->hitscan) { if (hs_last && it->hs_stop == 1) to = bp + it->initial_dir * 1.3f; }
+                    else {
                     const glm::vec3 gv = physics_->get_linear_velocity_h(it->jolt_handle);
                     const float gs = glm::length(gv);
                     if (gs < 30.0f || glm::dot(gv / std::max(gs, 1e-3f), it->initial_dir) < 0.906f) to = bp + it->initial_dir * 1.3f;
+                    }
                     glass_ray(std::isnan(it->prev_pos.x) ? it->spawn_origin : it->prev_pos, to, it->initial_dir, 1.0f);
                     car_glass_ray(std::isnan(it->prev_pos.x) ? it->spawn_origin : it->prev_pos, to, it->initial_dir);      // (the cars' windows: car_damage.cpp)
                 }
@@ -781,7 +825,17 @@ void VulkanEngine::update_projectiles(float dt) {
                 // Jolt's step the bullet's velocity tells us what happened:
                 // any noticeable direction change or a big slowdown = impact.
                 // Only a near-grazing deflection (≤ ~25°) lets it ricochet.
-                if (!drop) {
+                // (A laser shot: at the end of its way - what the physics' ray or a car stopped it on, or its range.)
+                if (!drop && it->hitscan) {
+                    if (hs_last) {
+                        drop = true;
+                        if (it->hs_stop) { was_impact = true; hit_pos = bp; }
+                        if (it->hs_stop == 2 && it->hs_car) {
+                            was_car_hit = true;
+                            car_shot_apply(*static_cast<JeepState*>(it->hs_car), bp, it->initial_dir, !it->remote);
+                        }
+                    }
+                } else if (!drop) {
                     glm::vec3 v = physics_->get_linear_velocity_h(it->jolt_handle);
                     float speed = glm::length(v);
                     // (half its own launch speed at most: the bolt-speed slider goes down to 20 m/s, and a
@@ -841,7 +895,9 @@ void VulkanEngine::update_projectiles(float dt) {
                 }
                 // Latch this frame's position so next tick's swept tests
                 // have a valid prev. Only when the bullet survives this tick.
-                if (!drop) {
+                if (!drop && it->hitscan) {
+                    it->prev_pos = bp;               // (a laser shot: on to its next step; its beam is drawn once, below)
+                } else if (!drop) {
                     // Tracer afterimage for the path covered this frame
                     // (muzzle -> first position on the spawn frame).
                     // Range-gated: a bullet lives 8 s (~1.7 km) but only
@@ -872,11 +928,26 @@ void VulkanEngine::update_projectiles(float dt) {
             }
         }
 
+        if (drop && it->hitscan) {
+            // THE LASER'S BEAM: one straight segment from the muzzle as it was when it fired to where the shot
+            // stopped (its range: the end of its way), fixed in the world - the gun moving on does not move it
+            const glm::vec3 end = was_impact ? hit_pos : hs_at;
+            if (tracer_segs_.size() >= kTracerMax) tracer_segs_.erase(tracer_segs_.begin());
+            TracerSeg s; s.a = it->beam_from; s.b = end; s.beam = true;
+            tracer_segs_.push_back(s);
+            if (static const bool lg = std::getenv("VIBE_LOG_BOLT") != nullptr; lg)
+                log::infof("[laser] beam (%.2f, %.2f, %.2f) -> (%.2f, %.2f, %.2f), %.1f m; aim line from (%.2f, %.2f, %.2f) dir (%.3f, %.3f, %.3f); the end is %.3f m off the aim line; %s",
+                           double(s.a.x), double(s.a.y), double(s.a.z), double(end.x), double(end.y), double(end.z), double(glm::distance(s.a, end)),
+                           double(it->spawn_origin.x), double(it->spawn_origin.y), double(it->spawn_origin.z),
+                           double(it->initial_dir.x), double(it->initial_dir.y), double(it->initial_dir.z),
+                           double(glm::length(glm::cross(end - it->spawn_origin, it->initial_dir))),
+                           was_car_hit ? "a car" : was_water_hit ? "water" : was_impact ? "stopped" : "out of range");
+        }
         if (drop) {
             if (was_impact) {
                 // Final tracer segment up to the impact point so the
                 // trail visually reaches the surface it hit.
-                if (glm::distance(it->trail_prev, hit_pos) < 30.0f &&
+                if (!it->hitscan && glm::distance(it->trail_prev, hit_pos) < 30.0f &&
                     glm::distance(it->trail_prev, hit_pos) > 0.05f) {
                     if (tracer_segs_.size() >= kTracerMax) {
                         tracer_segs_.erase(tracer_segs_.begin());
@@ -901,9 +972,11 @@ void VulkanEngine::update_projectiles(float dt) {
                 // (that's what made decals float in midair). Then place
                 // the decal BEFORE spawning sparks so the ray doesn't
                 // hit the freshly-spawned spark spheres either.
-                physics_->remove_body(saved_body);
+                if (saved_body) physics_->remove_body(saved_body);
                 if (was_water_hit) {
                     spawn_water_splash(hit_pos, 1.0f);
+                } else if (was_car_hit) {
+                    // (car_shot_apply: the car's own scorch, sparks and knock - no decal in the world behind it)
                 } else {
                 if (!was_voxel_hit) {
                     spawn_impact_decal(hit_pos, saved_dir, ground_hit ? &ground_n : nullptr);
@@ -931,7 +1004,7 @@ void VulkanEngine::update_projectiles(float dt) {
                     world_sound_->play_at(ClipID::Impact, hit_pos, 0.8f, 0.10f, 0.08f);
                 }
                 }
-            } else {
+            } else if (it->body_id) {
                 physics_->remove_body(it->body_id);
             }
             it = projectiles_.erase(it);
@@ -1192,7 +1265,7 @@ void VulkanEngine::draw_tracers(VkCommandBuffer cmd, const glm::mat4& vp) {
     // glowing bolt rather than a persistent laser wall. Bloom picks the
     // HDR emissive up for the halo.
     for (const auto& t : tracer_segs_) {
-        float fade = 1.0f - t.age / kTracerFade;
+        float fade = 1.0f - t.age / (t.beam ? kBeamFade : kTracerFade);      // (a laser's beam fades a little slower)
         if (fade <= 0.0f) continue;
         glm::vec3 d = t.b - t.a;
         float len = glm::length(d);

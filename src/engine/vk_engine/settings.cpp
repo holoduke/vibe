@@ -665,6 +665,7 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("player_body", s.game_.player_body);
     f("third_person", s.game_.third_person);
     f("third_person_left", s.game_.third_person_left);
+    f("third_person_strafe", s.game_.third_person_strafe);
     f("player_pos_x", s.player_.position.x);
     f("player_pos_y", s.player_.position.y);
     f("player_pos_z", s.player_.position.z);
