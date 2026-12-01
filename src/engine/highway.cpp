@@ -679,24 +679,29 @@ int g_quarry_road = -1;
 void build_quarry_road(float wl) {
     g_quarry_road = -1;
     if (std::getenv("VIBE_NO_QUARRY_ROAD") || g_lines.size() < 2) return;
-    const Line* lane = nullptr;
-    for (const Line& L : g_lines) if (!L.s.empty() && std::abs(L.s.front() - kLaneS0) < 0.5f && L.p.size() > 40) lane = &L;
-    if (!lane) return;
+    // (2026-12-01, the owner: "the road to the mine: make it a dirt road, and don't connect it with a bridge to the
+    //  small road - instead 50 m from the mine let it take a right corner through the mountains towards the highway".
+    //  It was a T on the castle lane with a bridge over the river. Now: out of the gate eastward, 50 m on a right
+    //  turn - south - and through the hills to a T on the COURSE's southern stretch, its point nearest that corner.
+    //  A DIRT road: its width class kDirtK is what the ground shader knows it by - terrain_rm_main_ground.glsl.)
+    const Line* lane = g_lines.empty() ? nullptr : &g_lines[0];
+    if (!lane || lane->p.size() < 40) return;
     auto Hn = [&](glm::vec2 p) { return world_ground_height_natural(p.x, p.y, wl, 9); };
     const glm::vec2 gate(quarry::kGateX, quarry::kGateZ);
-    // the T: the lane's point nearest the gate, not in its last 60 m (the knoll's climb to the car park)
+    const glm::vec2 g1 = gate + glm::vec2(50.0f, 0.0f);       // (the corner: 50 m out of the gate)
+    // the T: the course's point nearest the corner, among those south of it
     size_t bi = 0; float bd = 1e30f;
-    for (size_t i = 8; i < lane->p.size(); ++i) {
-        if (lane->s.back() - lane->s[i] < 60.0f) break;
-        const float d = glm::distance(glm::vec2(lane->p[i].x, lane->p[i].z), gate);
+    for (size_t i = 0; i < lane->p.size(); ++i) {
+        if (lane->p[i].z < gate.y + 400.0f || std::abs(lane->p[i].x - g1.x) > 450.0f) continue;      // (the stretch SOUTH of the corner: not the course's west side, which is as near)
+        const float d = glm::distance(glm::vec2(lane->p[i].x, lane->p[i].z), g1);
         if (d < bd) { bd = d; bi = i; }
     }
+    if (bd > 1e29f) return;
     const LineAt la = line_at(*lane, lane->s[bi]);
     glm::vec2 out(-la.t.y, la.t.x);
     if (glm::dot(out, gate - la.p) < 0.0f) out = -out;
-    const glm::vec2 a0 = la.p + out * 4.0f;                    // (its first point on the lane's edge)
-    const glm::vec2 a1 = la.p + out * 40.0f;                   // (square off the lane for its first metres)
-    const glm::vec2 g1 = gate + glm::vec2(30.0f, 0.0f);       // (and straight into the gate, from the east)
+    const glm::vec2 a0 = la.p + out * 7.0f;                    // (its first point beside the highway's asphalt)
+    const glm::vec2 a1 = la.p + out * 45.0f;                   // (square off the highway for its first metres)
     std::vector<glm::vec2> way{ a0, a1 };
     {
         const glm::vec2 a = a1, b = g1;
@@ -715,7 +720,8 @@ void build_quarry_road(float wl) {
                 const glm::vec2 p = at(i, j);
                 const float h = hh[size_t(i * K + j)];
                 float own = 0.0f;
-                if (h < wl + 1.0f) own += 220.0f;                                                  // (the river: crossed, not followed)
+                if (h < wl + 1.0f) own += 4000.0f;                                                 // (water: gone round - a dirt road has no bridge)
+                if (p.x < quarry::kGateX + 20.0f && p.y > gate.y - 110.0f && p.y < gate.y + 190.0f) own += 1.0e5f;   // (not through the yard and the pit)
                 if (glm::length(p) < 140.0f) own += 1.0e5f;                                        // (the castle on its rock)
                 if (p.x > kCastlePark[0] - 30.0f && p.x < kCastlePark[2] + 30.0f && p.y > kCastlePark[1] - 30.0f && p.y < kCastlePark[3] + 30.0f) own += 1.0e5f;
                 for (int k = std::max(0, j - 3); k <= std::min(K - 1, j + 3); ++k) {
@@ -753,9 +759,17 @@ void build_quarry_road(float wl) {
         i = j;
     }
     smooth(hs, 4, 3);
+    {   // NOWHERE STEEPER THAN 10 % (through the hills the land's own height, smoothed, rose at 25 %): the mean of
+        // the land's lower and upper 10 % envelopes - cuts through the crests, fill across the hollows.
+        const float g = 0.10f;
+        std::vector<float> lo2 = hs, hi2 = hs;
+        for (size_t i = 1; i < m; ++i) { const float ds = sa[i] - sa[i - 1]; lo2[i] = std::min(lo2[i], lo2[i - 1] + g * ds); hi2[i] = std::max(hi2[i], hi2[i - 1] - g * ds); }
+        for (size_t i = m - 1; i-- > 0;) { const float ds = sa[i + 1] - sa[i]; lo2[i] = std::min(lo2[i], lo2[i + 1] + g * ds); hi2[i] = std::max(hi2[i], hi2[i + 1] - g * ds); }
+        for (size_t i = 0; i < m; ++i) hs[i] = 0.5f * (lo2[i] + hi2[i]);
+    }
     {   // the two fixed heights as hard limits: 10 % cones on them
         std::vector<float> lo(m, -1e9f), hi(m, 1e9f);
-        const float y0 = la.h - cross_fall(4.0f);
+        const float y0 = la.h - cross_fall(7.0f);
         for (size_t i = 0; i < m; ++i) {
             if (sa[i] < 12.0f) lo[i] = hi[i] = y0;
             else if (glm::distance(pts[i], gate) < 26.0f) lo[i] = hi[i] = quarry::kF;
@@ -767,7 +781,7 @@ void build_quarry_road(float wl) {
         smooth(hs, 2, 1);
     }
     Line S;
-    S.k = 3.0f / kPaved;                                       // 6 m of asphalt: two narrow lanes
+    S.k = kDirtK;                                              // 5.2 m of dirt: the ground shader lays no asphalt on this width class
     auto P3 = [&](long i) { const size_t k = size_t(std::clamp(i, 0L, long(m) - 1)); return glm::vec3(pts[k].x, hs[k], pts[k].y); };
     for (long i = 0; i + 1 < long(m); ++i) {
         const glm::vec3 p0 = P3(i - 1), p1 = P3(i), p2 = P3(i + 1), p3 = P3(i + 2);
@@ -780,7 +794,7 @@ void build_quarry_road(float wl) {
     finish_line(S, kQuarryS0);
     float steep = 0.0f;
     for (size_t i = 1; i < S.p.size(); ++i) steep = std::max(steep, std::abs(S.p[i].y - S.p[i - 1].y) / std::max(S.s[i] - S.s[i - 1], 0.5f));
-    log::infof("[quarry] the haul road: from the castle lane at (%.1f, %.1f, %.1f) to the yard's gate (%.1f, %.1f, %.1f), %.0f m, steepest %.1f %%",
+    log::infof("[quarry] the haul road (dirt): from the highway at (%.1f, %.1f, %.1f) to the yard's gate (%.1f, %.1f, %.1f), %.0f m, steepest %.1f %%",
                S.p.front().x, S.p.front().y, S.p.front().z, S.p.back().x, S.p.back().y, S.p.back().z, double(S.s.back() - kQuarryS0), double(steep * 100.0f));
     g_quarry_road = int(g_lines.size());
     g_lines.push_back(std::move(S));

@@ -458,6 +458,7 @@
     // A highway (engine/highway.h): asphalt to about 5.5 m from the centre line, gravel under
     // its edge and out to 8 m. The surface's relief comes from the scans' normal maps.
     float hw_verge = 0.0, hw_d = 0.0, hw_s = 0.0, hw_lod = 0.0, hw_hgt = 0.5, hw_wk = 1.0, hw_ad = 64.0;
+    float hw_dirt = 0.0;                // a DIRT road (highway.h kDirtK, the quarry's haul road): no asphalt - gravel and earth from edge to edge
     vec2  hw_mk = vec2(1.0, 0.0);       // a junction's paint (rm_hw_jn_surface)
     RmAt  hw_at, gv_at;                 // the asphalt's and the gravel's layouts here (rm_at: anti-tiling)
     hw_at.n = 0; gv_at.n = 0;
@@ -474,6 +475,8 @@
         if (hw_pave + hw_verge > 0.001) {
             hw_s = rm_hw_s(pos.xz);
             hw_wk = rm_hw_width(pos.xz);
+            hw_dirt = 1.0 - smoothstep(0.012, 0.024, abs(hw_wk - 0.47));
+            hw_pave *= 1.0 - hw_dirt;
             rm_hw_jn_surface(pos.xz, t, hw_d, hw_s, hw_wk, hw_mk);      // (at a junction: whose asphalt this is)
             float fp = t * 2.0 / max(scene.viewport.y, 1.0);
             hw_uv = pos.xz / TILE_CELL(2.6);

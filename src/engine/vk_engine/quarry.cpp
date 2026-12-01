@@ -305,10 +305,13 @@ void VulkanEngine::quarry_tick(float dt, float fast) {
         for (glm::vec2 p : { glm::vec2(-430.0f, 400.0f), glm::vec2(-400.0f, 400.0f), glm::vec2(-363.0f, 400.0f) }) S.out.push_back(G(p.x, p.y));
         for (glm::vec2 p : { glm::vec2(-354.0f, 400.0f), glm::vec2(-347.0f, 398.5f), glm::vec2(-342.5f, 393.5f), glm::vec2(-341.5f, 391.4f) }) S.exit.push_back(G(p.x, p.y));
         S.yard = glm::vec4(quarry::kYard[0], quarry::kYard[1], quarry::kYard[2], quarry::kYard[3]);
-        // THE DROPS: building works at the far end of the south highway, and the side road to the tower
+        // THE DROPS: building works at the far end of the south highway, and a lay-by far out on the course
         float len = 0.0f, lo = 0.0f, hi = 0.0f, st = 0.0f; int south = -1;
         if (highway::south_highway(len, lo, hi, st, south) && south >= 0) S.drops.push_back(highway::line_points(south)[highway::line_points(south).size() - 12]);
-        if (const int tr = highway::tower_road_line(); tr >= 0) { const auto& P = highway::line_points(tr); S.drops.push_back(P[P.size() / 2]); }
+        // (2026-12-01: NOT the tower's side road any more - the owner: "lots of mine trucks near the four luxury
+        //  buildings, why is that?" - ten lorries queued and tipped sand in front of the houses. The second drop is a
+        //  lay-by far out on the course, 55 % of the way round from its start: open country.)
+        { const auto& P = highway::line_points(0); if (P.size() > 100) S.drops.push_back(P[size_t(double(P.size()) * 0.55)]); }
         if (S.drops.empty()) S.drops.push_back(highway::line_points(0).front());
         std::vector<npc::RoadGraph::LineIn> lines;
         int lane_li = -1;

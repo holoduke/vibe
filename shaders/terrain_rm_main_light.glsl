@@ -655,6 +655,14 @@
     if (hw_pave + hw_verge > 0.001) {
         vec3 grav = rm_at_albedo(kRmMatGravel, gv_at, hw_lod + 0.6) * 0.50;
         grav *= mix(0.78, 1.12, tile_noise2(pos.xz, 0.6, vec2(2.0))) * vec3(1.0, 0.97, 0.92);
+        // A DIRT ROAD (hw_dirt): earth with the gravel through it, two wheel tracks pressed dark and smooth
+        // 1.9 m apart, the strip between them and the edges paler and stonier.
+        if (hw_dirt > 0.001) {
+            float dm = abs(hw_d) * hw_wk;       // (metres from the middle)
+            float tr = 1.0 - smoothstep(0.22, 0.62, abs(dm - 0.95) + (tile_noise2(pos.xz, 0.35, vec2(9.0)) - 0.5) * 0.25);
+            vec3 earth = vec3(0.34, 0.27, 0.19) * mix(0.82, 1.15, tile_noise2(pos.xz, 0.22, vec2(41.0)));
+            grav = mix(grav, mix(mix(earth, grav, 0.35), earth * 0.70, tr), hw_dirt);
+        }
         // (the land's own cover comes back through it toward its outer edge)
         float grav_w = hw_verge * (1.0 - 0.55 * smoothstep(7.0, 8.6, hw_ad) * tile_noise2(pos.xz, 1.9, vec2(0.0)));
         // (close by the gravel thins out stone by stone: the land comes up between the stones first)

@@ -42,6 +42,7 @@ namespace vibe::highway {
 // The cross-section (m from the centre line). Shaders: the same numbers in
 // terrain_rm_noise_road.glsl (rm_highway) and terrain_rm_main_ground.glsl.
 constexpr float kPaved   = 5.5f;      // asphalt to here: two 3.75 m lanes and a strip beyond each edge line
+constexpr float kDirtK   = 0.47f;     // a DIRT road's width class (5.2 m): no asphalt, no paint - terrain_rm_main_ground.glsl hw_dirt knows it by this number
 constexpr float kVerge   = 8.0f;      // gravel to here; the shelf is level this far
 constexpr float kBlend   = 30.0f;     // the cut / fill has met the natural ground by here
 // The field (bake()).
