@@ -155,6 +155,13 @@ void VulkanEngine::rockf_poll() {
         if (!std::getenv("VIBE_NO_SANDSTONE") && !rockf::kit().empty() && rockf::kit().back().name.rfind("worn_", 0) == 0 &&
             !rockf::load_sand_kit("assets/rocks/sand.rockf"))
             log::warnf("[rocks] assets/rocks/sand.rockf missing or not understood - no white sandstone (tools/rocks/make_formations.py --set sand makes it)");
+        // the sea's boulders and reef rocks as a seventh (make_formations.py --set sea; rock_formations.cpp
+        // place_sea_rocks). Its bake follows the sandstone's (rock_bake.cpp), so only right after that kit.
+        if (!std::getenv("VIBE_NO_SEA_ROCKS") && !rockf::kit().empty() && rockf::kit().back().name.rfind("sand_", 0) == 0) {
+            int sb = -1;
+            if (!rockf::load_kit("assets/rocks/sea.rockf", true, &sb))
+                log::warnf("[rocks] assets/rocks/sea.rockf missing or not understood - no rocks in the sea (tools/rocks/make_formations.py --set sea makes it)");
+        }
         R.kit.resize(rockf::kit().size());
     }
     if (!R.ok) return;

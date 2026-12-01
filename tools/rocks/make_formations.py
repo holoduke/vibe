@@ -90,6 +90,7 @@ if SET == "river" and "--out" not in argv: OUT = os.path.join(ROOT, "assets", "r
 if SET == "river" and BAKE == 0: BAKE = 512
 if SET == "worn" and "--out" not in argv: OUT = os.path.join(ROOT, "assets", "rocks", "worn.rockf")      # (the water-worn kit: WORN)
 if SET == "sand" and "--out" not in argv: OUT = os.path.join(ROOT, "assets", "rocks", "sand.rockf")      # (the white sandstone: SAND, bake 1024)
+if SET == "sea" and "--out" not in argv: OUT = os.path.join(ROOT, "assets", "rocks", "sea.rockf")        # (the sea's boulders and reef rocks: SEA, bake 1024)
 
 DENSE_TRIS = 500000 if QUICK else 2000000
 if BAKE == 0: BAKE = 512 if QUICK else 1024
@@ -1088,6 +1089,95 @@ WORN = [
 ]
 
 
+# ---------------------------------------------------------------- rocks in the sea ----------
+# (2026-12-01, the owner: "a few realistic boulders and rocks in the ocean, also near the shore")
+# --set sea -> assets/rocks/sea.rockf + sea_bake.bin (bake 1024); a seventh kit after the white
+# sandstone (rock_formations_gpu.cpp, rock_bake.cpp; placed by rock_formations.cpp place_sea_rocks).
+# Style "sea": hard rock the surf has worked on. z = 0 is the WATER LINE; every piece reaches 2.5 m
+# and more under it. The fused block-out is rounded (less than the river's rocks: the sea breaks as
+# well as polishes), then
+#   * FACETS AND FRACTURES: broad planes where blocks came off, a few long open cracks;
+#   * THE WAVE NOTCH: a scoured hollow just over the water line, the rock above standing out;
+#   * THE SPLASH ZONE (0.2 m under to ~1.6 m over the water): pitted like a honeycomb - the small
+#     hollows of salt weathering and limpets - densest low down, fading upward;
+#   * under water smooth and swollen (weed-covered rock), on top broad swells and a rock pool;
+# and in the fine pass grain everywhere, fine pits in the splash zone.
+def geology_sea(co, no, P, seed):
+    x, y, z = co[:, 0], co[:, 1], co[:, 2]
+    zero = np.zeros(len(co))
+    s = P.get("grain", 1.0)
+    nh = np.sqrt(no[:, 0] ** 2 + no[:, 1] ** 2)
+    side = sstep(0.15, 0.6, nh)
+    top = sstep(0.55, 0.9, no[:, 2])
+    above = sstep(-0.5, 0.4, z)                     # (0 well under water, 1 above it)
+    q = co / s
+    # facets: the cells of a coarse noise, each pushed in or out as a whole
+    cell = np.floor(q * 0.55 + (fbm(q * 0.35, seed + 1, 2)[:, None] - 0.5) * 1.6)
+    facet = (hash3(cell[:, 0], cell[:, 1], cell[:, 2], seed + 2) - 0.5) * 0.16 * s
+    lumps = (fbm(q * 0.9, seed + 3, 4) - 0.5) * 0.22 * s
+    # fractures: thin deep lines where a noise crosses its middle
+    r1 = fbm(q * 0.45 + 7.0, seed + 4, 3)
+    crack = -(np.clip(1.0 - np.abs(2.0 * r1 - 1.0) * 14.0, 0.0, 1.0) ** 2) * 0.11 * s
+    r2 = fbm(np.stack([q[:, 0] * 0.8, q[:, 1] * 0.8, q[:, 2] * 0.25], 1) + 21.0, seed + 5, 3)
+    crack2 = -(np.clip(1.0 - np.abs(2.0 * r2 - 1.0) * 18.0, 0.0, 1.0) ** 2) * 0.07 * s
+    # the wave notch
+    zn = P.get("notch", 0.35) + 0.12 * (vnoise(np.stack([x * 0.4, y * 0.4, zero], 1), seed + 6) - 0.5)
+    notch = -P.get("notch_amp", 0.16) * np.exp(-((z - zn) / P.get("notch_w", 0.30)) ** 2) * side
+    # the splash zone's honeycomb
+    zone = sstep(-0.3, 0.1, z) * (1.0 - sstep(0.9, 1.9, z))
+    pv = vnoise(q * 5.5, seed + 7)
+    honey = -np.clip(pv - 0.52, 0.0, 1.0) * 0.20 * s * zone * (0.4 + 0.6 * fbm(q * 0.6 + 3.0, seed + 8, 2))
+    dh = above * (facet + crack + crack2) * (1.0 - 0.6 * top) + lumps * (0.5 + 0.5 * above) + notch + honey
+    co += no * dh[:, None]
+    # tops: broad swells, a rock pool here and there
+    swell = (fbm(np.stack([x * 0.35 / s, y * 0.35 / s, zero], 1), seed + 9, 2) - 0.5) * 0.10 * s
+    pool = -np.clip(vnoise(np.stack([x * 0.55, y * 0.55, zero], 1), seed + 10) - 0.80, 0.0, 1.0) * 0.9 * s
+    co[:, 2] += top * above * (swell + pool)
+
+
+def geology_sea_fine(co, no, P, seed):
+    s = P.get("grain", 1.0)
+    z = co[:, 2]
+    q = co / s
+    zone = sstep(-0.3, 0.1, z) * (1.0 - sstep(1.0, 2.2, z))
+    grain = (fbm(q * 3.0, seed + 11, 4) - 0.5) * 0.022 * s
+    pits = -np.clip(vnoise(q * 16.0, seed + 12) - 0.60, 0.0, 1.0) * 0.07 * s * (0.25 + 0.75 * zone)
+    hair = fbm(q * 1.7 + 11.0, seed + 13, 3)
+    hairline = -(np.clip(1.0 - np.abs(2.0 * hair - 1.0) * 26.0, 0.0, 1.0) ** 2) * 0.018 * s * sstep(-0.2, 0.3, z)
+    co += no * (grain + pits + hairline)[:, None]
+
+
+def sea(radii_list, lods, **over):
+    """A sea rock from lumps: (centre, radii, chops) each; z = 0 the water line."""
+    def fn(rng, seed):
+        bm = bmesh.new()
+        for c, rad, chops in radii_list:
+            lump(bm, rng, c, rad, chops=chops, sub=5, r=(rng.uniform(-0.12, 0.12), rng.uniform(-0.12, 0.12), rng.uniform(-3.1, 3.1)))
+        P = dict(style="sea", bed=0.4, joint=2.0, amp=0.3, warp=0.5, round=12, lods=lods)
+        P.update(over)
+        return bm, [], P
+    return fn
+
+
+_S1 = (20000, 5000, 1200)
+_S2 = (30000, 7500, 1800)
+SEA = [
+    # boulders: one stone each, two thirds of it showing
+    ("sea_boulder1", 701, sea([((0.0, 0.0, 0.2), (2.3, 1.9, 2.9), 7)], _S1)),
+    ("sea_boulder2", 703, sea([((0.0, 0.0, 0.0), (3.2, 2.3, 2.7), 8), ((1.6, 0.9, -0.9), (1.8, 1.5, 1.8), 5)], _S1, round=16)),
+    ("sea_boulder3", 705, sea([((0.0, 0.0, -0.3), (1.7, 1.5, 2.4), 6)], _S1, round=18, notch_amp=0.12)),
+    # a skerry: a low reef the swell washes over
+    ("sea_skerry", 707, sea([((0.0, 0.0, -1.2), (6.5, 3.6, 2.3), 9), ((3.4, 1.0, -1.1), (3.2, 2.4, 2.6), 7), ((-3.6, -0.8, -1.5), (3.0, 2.2, 2.1), 6),
+                             ((0.8, -1.6, -1.0), (2.2, 1.6, 2.3), 6)], _S2, round=10)),
+    # a crag: a taller broken rock, 6 m over the water
+    ("sea_crag", 709, sea([((0.0, 0.0, 1.2), (3.0, 2.5, 5.0), 10), ((1.9, 0.6, -0.4), (2.4, 2.0, 3.2), 8), ((-1.6, 1.2, -0.8), (2.2, 1.9, 2.4), 7),
+                           ((0.4, -2.0, -1.2), (1.9, 1.5, 1.9), 6)], _S2, round=8, notch_amp=0.22, grain=1.3)),
+    # a group: five stones against each other
+    ("sea_group", 711, sea([((0.0, 0.0, -0.2), (2.2, 1.8, 2.6), 7), ((2.9, 0.7, -0.7), (1.6, 1.4, 1.9), 6), ((-2.4, 1.4, -0.9), (1.5, 1.2, 1.7), 6),
+                            ((0.9, -2.4, -1.0), (1.3, 1.1, 1.5), 5), ((-1.3, -2.0, -1.1), (1.0, 0.9, 1.3), 5), ((0.0, 0.0, -2.2), (4.6, 3.8, 1.3), 6)], _S2, round=12)),
+]
+
+
 # ---------------------------------------------------------------- white sandstone ------------
 # (2026-12-01, the owner: "large areas of white sandstone formations ... really high-res ones ...
 #  near the river") - style "sand", --set sand -> assets/rocks/sand.rockf + sand_bake.bin (bake
@@ -1872,7 +1962,7 @@ def make(name, seed, blockout):
     set_coords(ob.data, co)
     # 3. holes
     for c in cuts: cut(ob, c)
-    if P.get("style") in ("worn", "sand"): worn_round(ob, big, P)          # (water-worn / wind-worn: every edge rounded before the dense mesh)
+    if P.get("style") in ("worn", "sand", "sea"): worn_round(ob, big, P)          # (water-worn / wind-worn: every edge rounded before the dense mesh)
     elif SET == "kit" and P.get("style") not in ("face", "cliff"):
         # (the main kit, 2026-11-28 - the owner: "really make sure we dont have those spikey rocks,
         #  much more smooth": every block-out rounded a little before the geology, and the beds and
@@ -1889,6 +1979,7 @@ def make(name, seed, blockout):
     if face: geology_face(co, no, P, seed)
     elif P.get("style") == "worn": geology_worn(co, no, P, seed)
     elif P.get("style") == "sand": geology_sand(co, no, P, seed)
+    elif P.get("style") == "sea": geology_sea(co, no, P, seed)
     else: geology_coarse(co, no, P, seed)
     if Rk is not None: co = co @ Rk
     set_coords(ob.data, co)
@@ -1906,6 +1997,7 @@ def make(name, seed, blockout):
     if Rk is not None: co = co @ Rk.T; no = no @ Rk.T
     if P.get("style") == "worn": geology_worn_fine(co, no, P, seed)
     elif P.get("style") == "sand": geology_sand_fine(co, no, P, seed)
+    elif P.get("style") == "sea": geology_sea_fine(co, no, P, seed)
     else: geology_fine(co, no, P, seed)
     if Rk is not None: co = co @ Rk
     set_coords(ob.data, co)
@@ -1944,7 +2036,7 @@ def make(name, seed, blockout):
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if PREVIEW: os.makedirs(PREVIEW, exist_ok=True)
-    kit = [k for k in (CLIFFS if SET == "cliffs" else RIVER_ROCKS if SET == "river" else WORN if SET == "worn" else SAND if SET == "sand" else KIT + BOULDERS) if ONLY is None or k[0] in ONLY]
+    kit = [k for k in (CLIFFS if SET == "cliffs" else RIVER_ROCKS if SET == "river" else WORN if SET == "worn" else SAND if SET == "sand" else SEA if SET == "sea" else KIT + BOULDERS) if ONLY is None or k[0] in ONLY]
     blob = bytearray()
     blob += b"RKF2" + struct.pack("<I", len(kit))
     bake = []; ranges = []

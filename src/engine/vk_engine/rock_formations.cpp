@@ -1426,6 +1426,94 @@ void place_river_worn(const Env& env) {
     log::infof("[rocks] %d formations by the river made water-worn", swapped);
 }
 
+// ROCKS IN THE SEA (2026-12-01, the owner: "a few realistic boulders and rocks in the ocean, also near
+// the shore"; the kit: make_formations.py --set sea -> assets/rocks/sea.rockf, a seventh kit). Along the
+// open shore near home (the same search as the sea cliff's): about one shore point in five gets a
+// boulder or a group 3 - 16 m out from the waterline, one in fourteen a skerry or a crag 35 - 130 m out
+// with a boulder or two beside it. A piece's z = 0 is its water line: it stands at the sea's level, and
+// only where its root (2.5 m and more under it, x size) reaches the bed - else it is made larger, up to
+// a limit, or left out. Not within reach of another formation (the sea cliff, its stacks), a road, a
+// bridge or a building. VIBE_NO_SEA_ROCKS=1: none.
+void place_sea_rocks(const Env& env) {
+    const int bo[3] = { find("sea_boulder1"), find("sea_boulder2"), find("sea_boulder3") };
+    const int skerry = find("sea_skerry"), crag = find("sea_crag"), group = find("sea_group");
+    if (bo[0] < 0 || bo[1] < 0 || bo[2] < 0) return;
+    auto level = [&](glm::vec2 p) { return env.level ? env.level(p.x, p.y) : env.water; };
+    constexpr float kX0 = 900.0f, kX1 = 3700.0f, kZ0 = -2600.0f, kZ1 = 3400.0f, kStep = 28.0f;
+    const int nx = int((kX1 - kX0) / kStep), nz = int((kZ1 - kZ0) / kStep);
+    std::vector<float> hh(size_t(nx * nz));
+    for (int j = 0; j < nz; ++j) for (int i = 0; i < nx; ++i) hh[size_t(j * nx + i)] = env.ground(kX0 + float(i) * kStep, kZ0 + float(j) * kStep);
+    const float wl = env.water;
+    const size_t first = g_inst.size();
+    int n_near = 0, n_far = 0;
+    // one rock: in the water, its root on the bed, clear of what stands already
+    auto put = [&](int piece, glm::vec2 p, float sc, float sc_max, Rng& r) {
+        if (piece < 0) return false;
+        const Piece& P = g_kit[size_t(piece)];
+        const float lv = level(p), depth = lv - env.ground(p.x, p.y);
+        if (depth < 0.25f) return false;                                        // (on the beach: the shore kit's place)
+        const float need = (depth + 0.3f) / std::max(-P.bmin.y, 0.5f);          // (the size at which its root reaches the bed)
+        if (need > sc_max) return false;
+        sc = std::max(sc, need);
+        const float rad = radius_of(P, sc);
+        for (size_t k = 0; k < g_inst.size(); ++k) {
+            const Inst& o = g_inst[k];
+            const float gap = k >= first ? 0.6f * rad : rad + 6.0f;              // (its own kind may lean on each other)
+            if (p.x > o.lo.x - gap && p.x < o.hi.x + gap && p.y > o.lo.z - gap && p.y < o.hi.z + gap) return false;
+        }
+        return add_fixed(env, piece, p, lv - r.in(0.0f, 0.25f) * sc, r.in(-3.14f, 3.14f), sc, 8, 0);
+    };
+    for (int j = 1; j + 1 < nz; ++j)
+        for (int i = 1; i + 1 < nx; ++i) {
+            const float h = hh[size_t(j * nx + i)];
+            if (h < wl + 0.3f) continue;
+            if (!(hh[size_t(j * nx + i - 1)] < wl - 0.2f || hh[size_t(j * nx + i + 1)] < wl - 0.2f || hh[size_t((j - 1) * nx + i)] < wl - 0.2f || hh[size_t((j + 1) * nx + i)] < wl - 0.2f)) continue;
+            // the waterline near this point and the way inland
+            const glm::vec2 guess(kX0 + float(i) * kStep, kZ0 + float(j) * kStep);
+            const glm::vec2 g(env.ground(guess.x + 10.0f, guess.y) - env.ground(guess.x - 10.0f, guess.y), env.ground(guess.x, guess.y + 10.0f) - env.ground(guess.x, guess.y - 10.0f));
+            if (glm::length(g) < 1e-4f) continue;
+            const glm::vec2 in = glm::normalize(g), t(-in.y, in.x);
+            float at = 1e9f, fa = env.ground(guess.x - in.x * 48.0f, guess.y - in.y * 48.0f) - wl;
+            for (float b = -44.0f; b <= 48.0f; b += 4.0f) {
+                const float fb = env.ground(guess.x + in.x * b, guess.y + in.y * b) - wl;
+                if (fa < 0.0f && fb >= 0.0f) { at = b - 4.0f * fb / std::max(fb - fa, 1e-3f); break; }
+                fa = fb;
+            }
+            if (at > 1e8f) continue;
+            const glm::vec2 q = guess + in * at;
+            // (the open sea, not the river or a pond: water still 120 m and 220 m out)
+            if (env.ground(q.x - in.x * 120.0f, q.y - in.y * 120.0f) > wl - 1.0f || env.ground(q.x - in.x * 220.0f, q.y - in.y * 220.0f) > wl - 1.0f) continue;
+            Rng r(hash_u(uint32_t(i), uint32_t(j), 0x5EA20Cu));
+            const float u = r();
+            if (u < 0.20f) {
+                // near the shore: a boulder, now and then two or a group
+                const glm::vec2 p = q - in * r.in(3.0f, 16.0f) + t * r.in(-9.0f, 9.0f);
+                const bool grp = group >= 0 && r() < 0.22f;
+                if (put(grp ? group : bo[size_t(r() * 3.0f) % 3], p, grp ? r.in(0.6f, 1.0f) : r.in(0.45f, 1.05f), 1.6f, r)) {
+                    ++n_near;
+                    if (r() < 0.45f && put(bo[size_t(r() * 3.0f) % 3], p + glm::vec2(std::cos(r.in(0.0f, 6.28f)), std::sin(r.in(0.0f, 6.28f))) * r.in(3.5f, 8.0f), r.in(0.3f, 0.6f), 1.2f, r)) ++n_near;
+                }
+            } else if (u < 0.27f) {
+                // out in the sea: a skerry or a crag, a boulder or two beside it
+                // (as far out as the bed lets it stand: from the distance drawn, nearer by 8 m at a time)
+                const float out0 = r.in(35.0f, 130.0f), side = r.in(-12.0f, 12.0f), sc0 = r.in(0.9f, 1.7f);
+                const int big = (r() < 0.5f && crag >= 0) ? crag : skerry >= 0 ? skerry : bo[1];
+                glm::vec2 p(0.0f);
+                bool stood = false;
+                for (float o = out0; o >= 18.0f && !stood; o -= 8.0f) { p = q - in * o + t * side; stood = put(big, p, sc0, 3.6f, r); }
+                if (stood) {
+                    ++n_far;
+                    for (int k = 0; k < 2; ++k)
+                        if (r() < 0.6f && put(bo[size_t(r() * 3.0f) % 3], p + glm::vec2(std::cos(r.in(0.0f, 6.28f)), std::sin(r.in(0.0f, 6.28f))) * r.in(9.0f, 20.0f), r.in(0.6f, 1.3f), 3.0f, r)) ++n_far;
+                }
+            }
+        }
+    log::infof("[rocks] sea rocks: %d near the shore, %d out in the sea", n_near, n_far);
+    if (std::getenv("VIBE_LOG_SEA_ROCKS"))
+        for (size_t k = first; k < g_inst.size(); ++k)
+            log::infof("[rocks]   %s at (%.0f, %.1f, %.0f) x %.2f", g_kit[size_t(g_inst[k].piece)].name.c_str(), double(g_inst[k].pos.x), double(g_inst[k].pos.y), double(g_inst[k].pos.z), double(g_inst[k].scale));
+}
+
 void place(const Env& env) {
     g_placed = true;
     g_inst.clear();
@@ -1457,6 +1545,7 @@ void place(const Env& env) {
     if (!std::getenv("VIBE_NO_STREAM_BOULDERS")) place_stream_boulders(env);
     if (!std::getenv("VIBE_NO_WORN_ROCKS")) place_river_worn(env);
     place_shore(env);
+    if (!std::getenv("VIBE_NO_SEA_ROCKS")) place_sea_rocks(env);
     log::infof("[rocks] %zu formations: %d at cuts beside a road, %d at the foot of a bank, %d beside a road, %d gates, %d on cliffs, %d in crag bands, %d of the sea cliff, %d in the test row",
                g_inst.size(), g_why[0], g_why[1], g_why[2], g_why[3], g_why[4], g_why[7], g_why[6], g_why[5]);
     log::infof("[rocks] %d in the water (the stream's steps and rapids, the river's banks)", g_why[8]);
