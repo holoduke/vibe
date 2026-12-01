@@ -76,7 +76,7 @@ void VulkanEngine::ensure_loader_bg_loaded_() {
     }
     Texture2D r = upload_texture_from_file(
         device_, allocator_, graphics_queue_, graphics_queue_family_,
-        path, VK_FORMAT_R8G8B8A8_SRGB);
+        path, VK_FORMAT_R8G8B8A8_SRGB, /*compress=*/false);   // (a blit source)
     if (!r.ok) {
         log::warnf("[loader] failed to load %s", path.c_str());
         return;

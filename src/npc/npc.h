@@ -203,6 +203,9 @@ public:
     // A stop as it was laid out (after populate): the middle of its kerb edge on the verge and
     // the yaw of the road's direction there. False: no such stop.
     bool bus_stop(int i, glm::vec3& kerb, float& yaw) const;
+    // VIBE_LOG_BUS: one line a bus - where, how fast, the stop it stands at and for how long yet,
+    // what is in front of it, who it waits for.
+    std::string bus_census() const;
 
     // THE COMMUTERS (before populate, after set_road; npc/commute.h): their roads, their homes and
     // the tower's car park, and how many (0: none; at most kMaxCommuters). False (and none) when the

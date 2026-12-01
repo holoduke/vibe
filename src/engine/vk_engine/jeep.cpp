@@ -32,6 +32,7 @@
 #include "engine/globe.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/siren_synth.h"
+#include "engine/gpu_particles.h"
 #include "engine/tyre_synth.h"
 #include "engine/vk_engine/state/car_traffic.h"
 #include "engine/vk_engine/state/jeep.h"
@@ -2149,13 +2150,37 @@ void VulkanEngine::jeep_marks(JeepState& J, float dt) {
         const glm::vec3 g = c - up * (J.wheel_radius - 0.035f);
         const bool hard = highway::distance(g.x, g.z) < 5.7f || g.y > world_ground_height(g.x, g.z, rt_.water_level, 9) + 0.15f;
         if (hard) J.squeal = std::max(J.squeal, glm::smoothstep(0.12f, 0.7f, k));
+        // (the GPU decal store's tyre marks - gpu_decals.cpp: rubber on a hard surface, a rut off it;
+        //  while it draws them the strips below are not drawn - jeep_fx)
+        gpu_decal_tyre(&J, w, g, axle * (0.42f * J.wheel_width), up, J.st.wheel_contact[w] ? k : 0.0f, hard);
         auto& M = J.marks[w];
         if (k > 0.08f && hard) {
             if (M.empty() || M.back().a <= 0.0f || glm::distance(M.back().p, g) > 0.30f)
                 M.push_back({ g, axle * (0.42f * J.wheel_width), std::min(1.0f, k * 1.25f) });
         } else if (!M.empty() && M.back().a > 0.0f) M.push_back({ g, axle * (0.42f * J.wheel_width), 0.0f });
         if (M.size() > 700) M.erase(M.begin(), M.begin() + 150);
-        if (k > 0.22f) {
+        // DUST OFF THE WHEELS (GPU particles, engine/gpu_particles.h): off the road a rolling wheel throws up
+        // earth by its speed - a trail of dust that hangs behind the car, drifts with the wind and settles -
+        // and a sliding one throws much more (in place of the tyre smoke's puffs off-road). Wet ground
+        // (rain) throws little.
+        if (!hard && J.st.wheel_contact[w] && gpup::on()) {
+            const float wet = glm::clamp(env_->rain * 1.5f, 0.0f, 0.85f);
+            const float roll = glm::smoothstep(3.0f, 22.0f, v_long);
+            const float rate = (18.0f * roll + 60.0f * glm::smoothstep(0.15f, 0.6f, k)) * (1.0f - wet);
+            if (const uint32_t n = gpup::take_rate(J.dust_acc[w], rate, dt)) {
+                gpup::Burst b; b.kind = gpup::Dust; b.count = n;
+                b.pos = g + up * 0.15f; b.pos_jit = glm::vec3(0.18f, 0.06f, 0.18f);
+                b.vel = v * 0.12f - fw * (glm::dot(v, fw) * 0.08f) + up * (0.6f + 1.2f * roll) + axle * ((J.wheel_pos[w].x < 0.0f ? -1.0f : 1.0f) * (glm::dot(axle, glm::vec3(B[0])) < 0.0f ? -1.0f : 1.0f) * 0.6f);
+                b.vel_jit = 0.8f + 1.2f * roll;
+                b.size = 0.22f + 0.18f * roll; b.size_jit = 0.35f;
+                b.life = 2.6f + 2.0f * roll; b.life_jit = 0.35f;
+                b.color = glm::vec3(0.50f, 0.43f, 0.33f);
+                b.opacity = 0.22f + 0.18f * glm::smoothstep(0.15f, 0.6f, k);
+                b.floor_y = g.y - 0.05f;
+                gpup::emit(b);
+            }
+        }
+        if (k > 0.22f && !(!hard && gpup::on())) {
             J.puff_acc += dt * k * (hard ? 22.0f : 16.0f) * (burn && w >= 2 ? 3.0f : 1.0f);
             while (J.puff_acc >= 1.0f) {
                 J.puff_acc -= 1.0f;
@@ -2555,7 +2580,7 @@ void VulkanEngine::jeep_fx(std::vector<Vertex>& marks, std::vector<Vertex>& puff
                     flare(glm::vec3(B * glm::vec4(c->tail[s], 1.0f)) - f * 0.05f, -f, braking ? 0.30f : 0.20f, glm::vec3(1.0f, 0.06f, 0.04f) * (glow_old ? (braking ? 2.6f : 0.9f) : (braking ? 1.5f : 0.5f)), braking ? 40.0f : 30.0f);
             }
         }
-        for (int w = 0; w < 4; ++w) {
+        for (int w = 0; w < 4 && !gpu_decals_on(); ++w) {          // (the GPU decal store lays them instead: gpu_decal_tyre)
             const auto& M = c->marks[w];
             for (size_t i = 0; i + 1 < M.size(); ++i) {
                 if (M[i].a <= 0.0f) continue;                       // (the end of one mark: a gap to the next)
@@ -2916,13 +2941,29 @@ float VulkanEngine::jeep_view_roll() const { return jeep_cockpit() ? jeep_->view
 // cars included; a car that drives loses it: the share it still carries goes down by speed x
 // time - 60 s at 72 km/h, never faster than 15 s - and comes back on one that stands in falling
 // snow over about three minutes (by how hard it snows). The NPC cars' in npc_cars_place.
+// (2026-12-01: and its own wetness - the weather each car carries, engine/weather_surface.h
+//  car_weather_step: a roof over it - a ray straight up through what does not move, every half
+//  second - keeps rain and snow off; it dries there, and wets when it is driven out into the rain.
+//  `snow` is now absolute; jeep_snow_fill hands the shader its share of the ground's.)
+template <class Car> static void car_weather_tick(Car& c, float speed, float dt, const PhysicsWorld* phys, CarWeatherIn in, float game_rate) {
+    c.roof_check -= dt;
+    if (c.roof_check <= 0.0f && phys) {
+        c.roof_check = 0.5f;
+        const glm::vec3 top = glm::vec3(c.st.body[3]) + glm::vec3(0.0f, 1.6f, 0.0f);
+        c.roofed = phys->raycast_static(top, glm::vec3(0.0f, 1.0f, 0.0f), 40.0f).hit;
+    }
+    in.roofed = c.roofed; in.speed = speed;
+    car_weather_step(c.wet, c.snow, in, dt * game_rate, dt);
+}
+#define VIBE_CAR_WEATHER_IN(in) CarWeatherIn in; \
+    in.rain = env_->rain; in.snowfall = env_->snowfall; in.sun = env_->ws_sun; in.wind = wx_cur_.wind; \
+    in.humidity = std::max(wx_cur_.fog, 0.6f * wx_cur_.overcast); in.temp_c = env_->temp_c; in.melt_per_h = env_->ws.melt;
 void VulkanEngine::cars_snow_tick(float dt) {
     if (dt <= 0.0f) return;
+    VIBE_CAR_WEATHER_IN(in)
     for (JeepState* c : jeep_all_) {
         if (!c->posed) continue;
-        const float sp = glm::length(c->st.velocity);
-        if (sp > 1.0f) c->snow = std::max(0.0f, c->snow - dt * std::min(sp / 20.0f, 4.0f) / 60.0f);
-        else if (env_->snowfall > 0.05f) c->snow = std::min(1.0f, c->snow + dt * env_->snowfall / 180.0f);
+        car_weather_tick(*c, glm::length(c->st.velocity), dt, physics_.get(), in, env_->ws_rate);
     }
 }
 
@@ -2936,7 +2977,7 @@ void VulkanEngine::jeep_snow_fill(glm::vec4 out[16]) const {
     const glm::vec3 eye = player_.eye_position();
     std::vector<std::pair<float, const JeepState*>> near_;
     auto add = [&](const JeepState* c) {
-        if (!c || !c->posed || c->snow > 0.995f) return;
+        if (!c || !c->posed) return;          // (every car near: each carries its own wetness too)
         const float d = glm::distance(glm::vec3(c->st.body[3]), eye);
         if (d < 300.0f) near_.push_back({ d, c });
     };
@@ -2952,7 +2993,9 @@ void VulkanEngine::jeep_snow_fill(glm::vec4 out[16]) const {
         float hx, z0, z1; c->body_box(hx, z0, z1);
         const glm::vec3 mid(B * glm::vec4(0.0f, 0.0f, 0.5f * (z0 + z1), 1.0f));
         out[2 * k]     = glm::vec4(mid.x, mid.z, f.x, f.y);
-        out[2 * k + 1] = glm::vec4(hx + 0.05f, 0.5f * (z1 - z0) + 0.05f, mid.y, c->snow);
+        out[2 * k + 1] = glm::vec4(hx + 0.05f, 0.5f * (z1 - z0) + 0.05f, mid.y,
+                                   // (w: its snow as a share of the ground's, 0 .. 0.999, plus its own wetness x 255 in the whole part - scene_ubo.glsl car_snow_at, car_wet_at)
+                                   std::min(c->snow / std::max(env_->snow, 1e-3f), 0.999f) + std::floor(glm::clamp(c->wet, 0.0f, 1.0f) * 255.0f));
     }
 }
 
@@ -3603,9 +3646,8 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
                 glm::rotate(glm::mat4(1.0f), c.pitch, glm::vec3(1.0f, 0.0f, 0.0f));
         }
         {   // (its snow: blown off as it drives, settling again where it stands in falling snow - cars_snow_tick)
-            const float sp = std::abs(v.speed);
-            if (sp > 1.0f) J.snow = std::max(0.0f, J.snow - dt * std::min(sp / 20.0f, 4.0f) / 60.0f);
-            else if (env_->snowfall > 0.05f) J.snow = std::min(1.0f, J.snow + dt * env_->snowfall / 180.0f);
+            VIBE_CAR_WEATHER_IN(cw_in)
+            car_weather_tick(J, std::abs(v.speed), dt, physics_.get(), cw_in, env_->ws_rate);      // (and its wetness: engine/weather_surface.h)
         }
         const glm::vec3 pivot(0.0f, J.wheel_radius + 0.15f, 0.0f);
         const glm::mat4 B = G * glm::translate(glm::mat4(1.0f), pivot) * glm::rotate(glm::mat4(1.0f), c.lean, glm::vec3(0.0f, 0.0f, 1.0f)) *

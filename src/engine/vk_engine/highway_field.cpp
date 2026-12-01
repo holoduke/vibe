@@ -95,7 +95,7 @@ void VulkanEngine::hw_poll() {
         // The first time: make the textures and put them in their slots.
         for (int k = 0; k < 2; ++k) {
             Texture2D t = upload_texture_from_pixels(device_, allocator_, graphics_queue_, graphics_queue_family_,
-                                                     F.px[k].data(), highway::kFieldN, highway::kFieldN, VK_FORMAT_R8G8B8A8_UNORM, "road_field");
+                                                     F.px[k].data(), highway::kFieldN, highway::kFieldN, VK_FORMAT_R8G8B8A8_UNORM, "road_field", /*compress=*/false);   // (later bakes are copied into it)
             if (!t.ok) return;
             texture_upload_batch_sync(device_, allocator_, graphics_queue_);
             vkDeviceWaitIdle(device_);

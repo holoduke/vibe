@@ -1,0 +1,171 @@
+#version 460
+// terrain_bake_bc.comp - block compression of the baked ground texture (vk_engine/terrain_bake.cpp,
+// shaders/terrain_rm_bake.glsl). The reference game bakes its ground into uncompressed staging
+// pages and compresses them by compute into its page cache (one thread = one 4 x 4 block); this
+// is the same idea for our levels: the bake draws its rectangles into three uncompressed staging
+// pictures, then this pass encodes the same rectangles into the level's layer of the three
+// block-compressed arrays (written through 128-bit-per-block views of them):
+//   picture a  sqrt(albedo) rgb + displacement height  -> BC7 mode 6 (one RGBA line, 16 levels)
+//   picture n  the normal's x and z                    -> BC5 (two BC4 blocks)
+//   picture m  asphalt, sand, gloss, "may be used"     -> BC3
+// 12 bytes a texel become 3. Encoders (our own, plain): the colour block's endpoints are the
+// extremes along the block's principal axis (three power iterations on the covariance), the
+// BC4 blocks use min / max in the eight-value mode - so a block that is all 0 or all 1 (the
+// "may be used" flag) decodes exactly.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D s_a;      // staging pictures (texelFetch)
+layout(set = 0, binding = 1) uniform sampler2D s_n;
+layout(set = 0, binding = 2) uniform sampler2D s_m;
+layout(set = 0, binding = 3, rgba32ui) uniform writeonly uimage2D o_a;   // block views of the level's layer of the arrays
+layout(set = 0, binding = 4, rgba32ui) uniform writeonly uimage2D o_n;
+layout(set = 0, binding = 5, rgba32ui) uniform writeonly uimage2D o_m;
+
+layout(push_constant) uniform PC {
+    ivec4 rect;     // first block x, y; blocks across, down
+    ivec4 spare;
+} pc;
+
+// BC4: 16 values in 0..1 -> two words (a0, a1, then 16 x 3-bit indices).
+uvec2 bc4(float v[16]) {
+    float lo = 1.0, hi = 0.0;
+    for (int i = 0; i < 16; ++i) { lo = min(lo, v[i]); hi = max(hi, v[i]); }
+    uint a0 = uint(round(clamp(hi, 0.0, 1.0) * 255.0));
+    uint a1 = uint(round(clamp(lo, 0.0, 1.0) * 255.0));
+    uvec2 r = uvec2(a0 | (a1 << 8), 0u);
+    if (a0 == a1) return r;                    // (all indices 0: a0)
+    float f0 = float(a0) / 255.0, f1 = float(a1) / 255.0;
+    for (int i = 0; i < 16; ++i) {
+        // a0 > a1: index 0 = a0, 1 = a1, 2..7 = ((8 - i) a0 + (i - 1) a1) / 7
+        int s = int(round(clamp((f0 - v[i]) / (f0 - f1), 0.0, 1.0) * 7.0));
+        uint idx = s == 0 ? 0u : (s == 7 ? 1u : uint(s + 1));
+        int bit = 16 + 3 * i;
+        if (bit < 32) {
+            r.x |= idx << bit;
+            if (bit + 3 > 32) r.y |= idx >> (32 - bit);
+        } else {
+            r.y |= idx << (bit - 32);
+        }
+    }
+    return r;
+}
+
+uint pack565(vec3 c) {
+    uvec3 q = uvec3(round(clamp(c, 0.0, 1.0) * vec3(31.0, 63.0, 31.0)));
+    return (q.r << 11) | (q.g << 5) | q.b;
+}
+vec3 unpack565(uint p) {
+    return vec3(float((p >> 11) & 31u) / 31.0, float((p >> 5) & 63u) / 63.0, float(p & 31u) / 31.0);
+}
+
+// The colour block of BC3 (always the four-colour mode there): two words.
+uvec2 bc1(vec3 c[16]) {
+    vec3 mean = vec3(0.0);
+    for (int i = 0; i < 16; ++i) mean += c[i];
+    mean /= 16.0;
+    mat3 cov = mat3(0.0);
+    for (int i = 0; i < 16; ++i) { vec3 d = c[i] - mean; cov += outerProduct(d, d); }
+    vec3 ax = vec3(0.577);
+    for (int k = 0; k < 3; ++k) { ax = cov * ax; float l = length(ax); ax = l > 1e-9 ? ax / l : vec3(0.577); }
+    float tmin = 1e9, tmax = -1e9;
+    for (int i = 0; i < 16; ++i) { float t = dot(c[i] - mean, ax); tmin = min(tmin, t); tmax = max(tmax, t); }
+    uint p0 = pack565(mean + ax * tmax), p1 = pack565(mean + ax * tmin);
+    uvec2 r = uvec2(p0 | (p1 << 16), 0u);
+    if (p0 == p1) return r;
+    vec3 e0 = unpack565(p0), e1 = unpack565(p1), d = e1 - e0;
+    float dd = max(dot(d, d), 1e-12);
+    for (int i = 0; i < 16; ++i) {
+        int s = int(round(clamp(dot(c[i] - e0, d) / dd, 0.0, 1.0) * 3.0));
+        uint idx = s == 0 ? 0u : (s == 3 ? 1u : uint(s + 1));      // 0 = e0, 1 = e1, 2 = 2/3 e0 + 1/3 e1, 3 = 1/3 e0 + 2/3 e1
+        r.y |= idx << (2 * i);
+    }
+    return r;
+}
+
+// BC7 mode 6 (one subset, RGBA endpoints of 7 bits + a shared-per-endpoint p-bit, 16 four-bit
+// indices): for picture a, where BC1's 5:6:5 endpoints and four colours a block lost the sand's
+// grain. Endpoints: the extremes of the 16 texels along their principal axis in RGBA (power
+// iterations on the 4 x 4 covariance), each endpoint's p-bit the one that lands nearer.
+uvec4 g_bc7 = uvec4(0u);
+void bc7_put(int pos, int n, uint v) {
+    int w = pos >> 5, b = pos & 31;
+    g_bc7[w] |= v << b;
+    if (b + n > 32) g_bc7[w + 1] |= v >> (32 - b);
+}
+// One endpoint (0..1 RGBA) as 7 bits a channel + p-bit; returns the 8-bit values it decodes to.
+vec4 bc7_quant(vec4 e, out uvec4 q, out uint p) {
+    vec4 best = vec4(0.0); float be = 1e9; q = uvec4(0u); p = 0u;
+    for (uint pp = 0u; pp < 2u; ++pp) {
+        uvec4 qq = uvec4(clamp(round((clamp(e, 0.0, 1.0) * 255.0 - float(pp)) * 0.5), 0.0, 127.0));
+        vec4 d = vec4((qq << 1u) | uvec4(pp)) / 255.0;
+        vec4 df = d - e;
+        float err = dot(df, df);
+        if (err < be) { be = err; best = d; q = qq; p = pp; }
+    }
+    return best;
+}
+uvec4 bc7_mode6(vec4 c[16]) {
+    vec4 mean = vec4(0.0);
+    for (int i = 0; i < 16; ++i) mean += c[i];
+    mean /= 16.0;
+    mat4 cov = mat4(0.0);
+    for (int i = 0; i < 16; ++i) { vec4 d = c[i] - mean; cov += outerProduct(d, d); }
+    vec4 ax = vec4(0.5);
+    for (int k = 0; k < 4; ++k) { ax = cov * ax; float l = length(ax); ax = l > 1e-9 ? ax / l : vec4(0.5); }
+    float tmin = 1e9, tmax = -1e9;
+    for (int i = 0; i < 16; ++i) { float t = dot(c[i] - mean, ax); tmin = min(tmin, t); tmax = max(tmax, t); }
+    uvec4 q0, q1; uint p0, p1;
+    vec4 e0 = bc7_quant(mean + ax * tmin, q0, p0);
+    vec4 e1 = bc7_quant(mean + ax * tmax, q1, p1);
+    const int kW[16] = int[16](0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64);
+    uint idx[16];
+    vec4 d = e1 - e0;
+    float dd = dot(d, d);
+    for (int i = 0; i < 16; ++i) {
+        float t = dd > 1e-12 ? clamp(dot(c[i] - e0, d) / dd, 0.0, 1.0) * 64.0 : 0.0;
+        int bi = 0; float bd = 1e9;
+        for (int k = 0; k < 16; ++k) { float df = abs(float(kW[k]) - t); if (df < bd) { bd = df; bi = k; } }
+        idx[i] = uint(bi);
+    }
+    // (the first texel's index must have its top bit clear: else the endpoints swap and the indices turn round)
+    if (idx[0] >= 8u) {
+        uvec4 tq = q0; q0 = q1; q1 = tq; uint tp = p0; p0 = p1; p1 = tp;
+        for (int i = 0; i < 16; ++i) idx[i] = 15u - idx[i];
+    }
+    g_bc7 = uvec4(0u);
+    bc7_put(0, 7, 64u);                                   // mode 6: bit 6
+    int pos = 7;
+    for (int ch = 0; ch < 4; ++ch) { bc7_put(pos, 7, q0[ch]); pos += 7; bc7_put(pos, 7, q1[ch]); pos += 7; }
+    bc7_put(pos, 1, p0); pos += 1;
+    bc7_put(pos, 1, p1); pos += 1;
+    bc7_put(pos, 3, idx[0]); pos += 3;
+    for (int i = 1; i < 16; ++i) { bc7_put(pos, 4, idx[i]); pos += 4; }
+    return g_bc7;
+}
+
+void main() {
+    ivec2 b = ivec2(gl_GlobalInvocationID.xy);
+    if (b.x >= pc.rect.z || b.y >= pc.rect.w) return;
+    ivec2 blk = pc.rect.xy + b;                // the block in the picture
+    ivec2 t0 = blk * 4;
+    vec3  ca[16], cm[16];
+    float ha[16], nx[16], nz[16], ma[16];
+    for (int i = 0; i < 16; ++i) {
+        ivec2 p = t0 + ivec2(i & 3, i >> 2);
+        vec4 a = texelFetch(s_a, p, 0);
+        vec2 n = texelFetch(s_n, p, 0).rg;
+        vec4 m = texelFetch(s_m, p, 0);
+        ca[i] = a.rgb; ha[i] = a.a;
+        nx[i] = n.x;   nz[i] = n.y;
+        cm[i] = m.rgb; ma[i] = m.a;
+    }
+    ivec2 o = blk;                             // (the level: the descriptor set, one a level)
+    vec4 c4[16];
+    for (int i = 0; i < 16; ++i) c4[i] = vec4(ca[i], ha[i]);
+    imageStore(o_a, o, bc7_mode6(c4));
+    uvec2 n0 = bc4(nx), n1 = bc4(nz);
+    imageStore(o_n, o, uvec4(n0, n1));
+    uvec2 ma4 = bc4(ma), mc = bc1(cm);
+    imageStore(o_m, o, uvec4(ma4, mc));
+}

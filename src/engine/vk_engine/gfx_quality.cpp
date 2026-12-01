@@ -395,6 +395,10 @@ void VulkanEngine::prof_sweep_tick() {
     struct Exp { const char* label; int skip; void (*set)(R&); };
     static const Exp ex[] = {
         { "base", 0, [](R&) {} },
+        // -- the ground cache (terrain_bake.cpp): its far levels not read (bit 268435456: CPU side only,
+        //    terrain_bake_read_t0), or no cache at all --
+        { "terrain: far ground cache off", 268435456, [](R&) {} },
+        { "terrain: ground cache off", 0, [](R& r) { r.terrain_bake = false; } },
         // -- the terrain shader: sections (RMDBG bits) --
         { "terrain: march only (no shading)", 64, [](R&) {} },
         { "terrain: no relief in the march", 128, [](R&) {} },
@@ -464,7 +468,7 @@ void VulkanEngine::prof_sweep_tick() {
     };
     static const int kN = int(std::size(ex));
     static const uint64_t kSeg = uint64_t(std::max(60, std::atoi(on)));
-    static const uint64_t kWarm = 700;
+    static const uint64_t kWarm = std::getenv("VIBE_PROF_WARM") ? uint64_t(std::max(60, std::atoi(std::getenv("VIBE_PROF_WARM")))) : 700;   // (VIBE_PROF_WARM=<frames>)
     static R base;
     static int cur = -1;
     static uint64_t seg_start = 0;
@@ -481,6 +485,16 @@ void VulkanEngine::prof_sweep_tick() {
         base = rt_;
     }
     ++cur;
+    // (VIBE_PROF_SWEEP_ONLY=<label prefix>, e.g. "terrain": only those steps, with "base" first and last)
+    static const char* only = std::getenv("VIBE_PROF_SWEEP_ONLY");
+    if (only) while (cur < kN && std::strncmp(ex[cur].label, only, std::strlen(only)) != 0 && std::strncmp(ex[cur].label, "base", 4) != 0) ++cur;
+    // (VIBE_PROF_SWEEP_N=<n>: the first n steps of the list, then "base again")
+    static const int only_n = std::getenv("VIBE_PROF_SWEEP_N") ? std::atoi(std::getenv("VIBE_PROF_SWEEP_N")) : 0;
+    // (VIBE_PROF_SWEEP_REPEAT=<k>: the list k times over - under a busy GPU take the least of each step)
+    static int reps_left = std::getenv("VIBE_PROF_SWEEP_REPEAT") ? std::max(1, std::atoi(std::getenv("VIBE_PROF_SWEEP_REPEAT"))) - 1 : 0;
+    if (only_n > 0 && cur >= only_n && cur < kN - 1) {
+        if (reps_left > 0) { --reps_left; cur = 0; } else cur = kN - 1;
+    }
     if (cur >= kN) { log::infof("[prof] done"); rt_ = base; prof_rm_skip_ = 0; opts_.max_frames = int(frame_number_) + 2; return; }
     R next = base;
     ex[cur].set(next);

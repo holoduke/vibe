@@ -59,6 +59,10 @@
     bool  rm_baked = false;
 #if !defined(VIBE_WATER) && !defined(VIBE_BAKE) && !defined(VIBE_MARCH_ONLY) && !defined(VIBE_LITE)
     if (g_bake_t0 > 0.0 && g_patch_steep <= 0.0) rm_baked = rm_bake_fetch(pos, t, nor, mate, hw_pave, hw_gloss, sand_cov);     // (not on a face the patch mesh cannot follow: the bake is top-down - rm_patch_hit)
+    // (a baked pixel takes the low-resolution pass's sun shadows too, as the per-pixel path does below:
+    //  without them its own full-resolution march put hard shadows of the sand's lumps on it, dark
+    //  stains the per-pixel path - softened by that pass - never showed)
+    if (rm_baked && !water_only) lo_ok = rm_lo_shadow(rd, t, nor, lo_sh);
 #endif
     if (!rm_baked) {
     // Castle road: cobble normal map in road space, before any lighting.
@@ -116,26 +120,7 @@
     // plane through this point. Where none qualifies (an edge, something in front, a ridge)
     // the pixel works its shadows out itself, exactly as before.
 #if !defined(VIBE_WATER) && !defined(VIBE_MARCH_ONLY)
-    if ((int(scene.rm_perf.x) & 5) == 5 && pc.emissive.x < 0.0 && !water_only && t > 0.0 && t < 1400.0) {
-        float dv = scene.rm_perf.y;
-        vec2  tc = gl_FragCoord.xy / dv - 0.5;
-        ivec2 i0 = ivec2(floor(tc));
-        vec2  f  = fract(tc);
-        ivec2 mx = textureSize(u_shade_lo, 0) - 1;
-        vec3  Np = g_nb_ok ? g_nrm_plain : nor;
-        float cg  = max(abs(dot(rd, Np)), 0.04);
-        // (+ the relief the low-resolution hit leaves out, along this ray)
-        float tol = t * (1.6 * dv * 1.68 * scene.viewport.w / cg + 0.004) + 0.05 + 0.32 * (1.0 - smoothstep(10.0, 26.0, t)) / cg;
-        float ws = 0.0;
-        for (int k = 0; k < 4; ++k) {
-            ivec2 o = ivec2(k & 1, k >> 1);
-            vec4 s = texelFetch(u_shade_lo, clamp(i0 + o, ivec2(0), mx), 0);
-            float w = ((o.x == 1) ? f.x : 1.0 - f.x) * ((o.y == 1) ? f.y : 1.0 - f.y);
-            w *= (s.w > 0.5 && abs(s.z - t) < tol) ? 1.0 : 0.0;
-            lo_sh += s.xy * w; ws += w;
-        }
-        if (ws > 0.2) { lo_sh /= ws; lo_ok = true; }
-    }
+    if (!water_only) lo_ok = rm_lo_shadow(rd, t, g_nb_ok ? g_nrm_plain : nor, lo_sh);     // (terrain_rm_bake.glsl)
 #endif
     peb0_h = g_pebN_h;
     float peb0_id = g_pebN_id, peb0_k = g_pebN_k, peb0_sz = g_pebN_sz;
@@ -669,7 +654,27 @@
     }
 #endif /* RM_PART == 1 */
 #if RM_PART == 3
-    float dif = clamp(dot(nor, sunDir), 0.0, 1.0);
+    // The sun's cosine (2026-12-01). The fine relief's normal (grain, clods, the stones, the bake's
+    // texel-scale normal) fades toward the landscape's own as the sun gets low and with distance -
+    // a bump smaller than a texel that turns from a low sun must not cut the sun off as if the
+    // ground behind it were a wall (that left hard dark stains on baked sand); a little wrap gives
+    // the sub-texel relief a soft terminator. The landscape's normal: calcNormal's (g_nb), or for
+    // a baked pixel at home the baked home heights (below). Turned away from the sun at THAT
+    // scale the ground is in its own shade (dif_macro: gates the march in part 4).
+    vec3 n_macro = nor;
+    if (g_nb_ok) n_macro = normalize(vec3(g_nb.x, 1.0, g_nb.y));
+#if !defined(VIBE_BAKE)
+    // (a baked pixel at home: the home tile's baked heights, four texture reads 1.5 m apart. Measured:
+    //  the patch mesh's own normal, rm_patch_coarse_n - four formula heights - made the close view
+    //  7.0 ms instead of 3.0; the hit point's screen-space slope showed the mesh's facets. Beyond
+    //  home the fine normal is kept: wrap only.)
+    else if (rm_baked && all(lessThan(abs(pos.xz), vec2(kHeightmapSide * 0.5 - 2.0)))) n_macro = meshNormal(pos.xz);
+#endif
+    float w_fine  = smoothstep(0.08, 0.45, sunDir.y) * (1.0 - smoothstep(40.0, 160.0, t));
+    vec3  nor_sun = normalize(mix(n_macro, nor, w_fine));
+    float dif_macro = dot(n_macro, sunDir);
+    const float kSunWrap = 0.12;
+    float dif = clamp((dot(nor_sun, sunDir) + kSunWrap) / (1.0 + kSunWrap), 0.0, 1.0) * smoothstep(-0.03, 0.05, dif_macro);
 
     // Match cube.frag's terrain contrast power on n_dot_l. Without
     // this, the 'Terrain shading contrast' slider only affected the

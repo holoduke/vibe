@@ -12,8 +12,9 @@
 //   L3 top garment colour,        a: moustache
 //   L4 bottom garment colour,     a: stubble
 //   L5 iris colour,               a: shoes (0 black .. 1 brown)
-// What it writes besides the colour: the G-buffer material (4 skin, 9 hair, 1 the rest - the
-// deferred pass lights skin and hair their own way) and the roughness.
+// What it writes besides the colour: the G-buffer material (4 skin, 9 hair, 10 an eye, 11 cloth,
+// 1 the rest - the deferred pass lights these their own way) and the roughness (or, for hair and
+// the eye, what people_gbuf.glsl says).
 
 layout(set = 0, binding = 33, std430) readonly buffer PeopleLook { vec4 people_rows[]; };
 
@@ -27,6 +28,10 @@ const vec2  kSkinSize = vec2(1024.0) / kAtlas, kMaskSize = vec2(512.0) / kAtlas;
 
 int   g_people_mat = 0;        // 0 = not a person's pixel (or the plain material)
 float g_people_rough = -1.0;
+vec3  g_people_T = vec3(0.0, -1.0, 0.0);   // hair (9): the strand's direction, world (root to tip)
+float g_people_aux = 1.0;                  // the eye (10): its occlusion
+
+#include "people_gbuf.glsl"
 
 float people_hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
@@ -87,7 +92,7 @@ vec3 people_medic_bands(vec3 col, vec2 vuv, int base, vec3 p) {
     float y = p.y;
     float band = region == 3 ? max(step(abs(y - 1.20), 0.030), step(abs(y - 1.03), 0.030))
                              : max(step(abs(y - 0.33), 0.026), step(abs(y - 0.22), 0.026));
-    if (band > 0.5) { g_people_rough = 0.32; return vec3(0.62, 0.63, 0.62); }
+    if (band > 0.5) { g_people_rough = 0.32; g_people_mat = 1; return vec3(0.62, 0.63, 0.62); }     // (tape, not cloth: no sheen)
     return col;
 }
 
@@ -95,9 +100,157 @@ vec3 people_surface(sampler2D atlas, vec2 vuv, int base, inout vec3 N, vec3 p) {
     return people_wounds(people_medic_bands(people_surface_base(atlas, vuv, base, N), vuv, base, p), p, base);
 }
 
+// CLOSE UP (2026-12-01; after the reference game's character shaders, dev notes in
+// cd-shaders/characters/REPORT.md): hair strands with a direction, the eye seen through its
+// cornea, cloth with a weave and a sheen. These need the surface's texture directions: from the
+// screen derivatives (worked out before any branch, so every pixel of a quad has them).
+//   Tu, Tv: how far the point moves (m) per unit of u, of v;  gu, gv: how u, v change per metre.
+void people_uv_frame(vec2 uv, vec3 N, out vec3 Tu, out vec3 Tv, out vec3 gu, out vec3 gv, out vec2 du1, out vec2 du2) {
+    vec3 dp1 = dFdx(vWorldPos), dp2 = dFdy(vWorldPos);
+    du1 = dFdx(uv); du2 = dFdy(uv);
+    vec3 dp2p = cross(dp2, N), dp1p = cross(N, dp1);
+    float D = dot(dp1, dp2p);
+    float det = du1.x * du2.y - du2.x * du1.y;
+    gu = abs(D) > 1e-24 ? (dp2p * du1.x + dp1p * du2.x) / D : vec3(0.0);
+    gv = abs(D) > 1e-24 ? (dp2p * du1.y + dp1p * du2.y) / D : vec3(0.0);
+    Tu = abs(det) > 1e-20 ? (dp1 * du2.y - dp2 * du1.y) / det : vec3(0.0);
+    Tv = abs(det) > 1e-20 ? (dp2 * du1.x - dp1 * du2.x) / det : vec3(0.0);
+}
+
+// THE EYE (region 7; the reference's eye material: the iris is found by a search along the
+// view ray in the iris' height map, the pupil scaled by the exposure). Here: the eyeball mesh
+// is the wet cornea (its normal stays the G-buffer's: the highlight and the reflection of the
+// world - the catch-light - are on it); the iris lies behind it, a dome kIrisDepth deep in the
+// middle; the view ray is bent at the cornea (n 1.376) and followed down to the iris (three
+// fixed-point steps), the texture read there. The pupil opens in the dark. The occlusion of the
+// lids and corners grows away from the iris (the eyeball's visible part is an almond round it).
+// The two eyes of the atlas tile (make_people.py "eyes", MakeHuman's eye texture): their iris
+// centres and radius in texture space (v as the game samples it: 0 at the image's top).
+const vec2  kEyeC0 = vec2(2710.0 / 4096.0, 1891.0 / 5120.0), kEyeC1 = vec2(2920.0 / 4096.0, 1688.0 / 5120.0);
+const vec2  kIrisR = vec2(57.0 / 4096.0, 57.0 / 5120.0);
+const float kPupilTex = 17.0 / 57.0;          // the pupil's radius in the texture, of the iris'
+const float kIrisDepth = 0.0022;              // m: cornea surface to iris at the middle
+// THE IRIS'S SIZE (2026-12-01). On the game's eyeballs the texture's iris (57 texels) filled
+// nearly the whole opening of the lids (VIBE_OLD_EYES=1 shows it so too: the mesh and texture,
+// not the shading) - about 60 % of the opening's width where a real one is about 40 % (11.7 mm in
+// some 30 mm). The iris is drawn kIrisShow times its texture size: inside that the iris is read
+// scaled up to fill it, outside the white is read stretched from the iris' edge to the white's
+// own edge (kScleraTex iris radii), so the texture's white is all used and nothing is cut.
+const float kIrisShow = 0.66;
+const float kScleraTex = 2.5;
+// texture radius (iris radii) read for a point shown at radius r (iris radii of the texture)
+float people_iris_remap(float r) {
+    if (r < kIrisShow) return r / kIrisShow;
+    if (r < kScleraTex) return 1.0 + (r - kIrisShow) * (kScleraTex - 1.0) / (kScleraTex - kIrisShow);
+    return r;
+}
+vec3 people_eye(sampler2D atlas, vec2 uv, vec3 N, vec3 gu, vec3 gv, vec2 du1, vec2 du2, vec3 L5) {
+    vec2  c = length((uv - kEyeC0) / kIrisR) < length((uv - kEyeC1) / kIrisR) ? kEyeC0 : kEyeC1;
+    if ((scene.lp_flags.x & 4096) != 0) {          // VIBE_OLD_EYES=1: as before (plain, roughness 0.06)
+        vec4 t0 = texture(atlas, uv);
+        g_people_rough = 0.06;
+        return mix(t0.rgb, t0.r * 2.0 * L5.rgb, t0.a);
+    }
+    vec3  V = normalize(scene.camera_pos.xyz - vWorldPos);
+    vec3  Nc = dot(N, V) < 0.0 ? -N : N;
+    vec3  Rf = refract(-V, Nc, 1.0 / 1.376);
+    // The iris is a flat disc across the eye's axis. The axis from this point's normal: on the
+    // ball (radius about 2.05 shown iris radii), a point r shown iris radii from the middle has
+    // its normal tilted out by asin(r / 2.05), toward where r grows (tout).
+    vec2  d0 = (uv - c) / kIrisR;
+    vec3  tout = d0.x * gu / max(dot(gu, gu), 1e-12) + d0.y * gv / max(dot(gv, gv), 1e-12);
+    tout -= Nc * dot(tout, Nc);
+    float sa = clamp(length(d0) / (2.05 * kIrisShow), 0.0, 0.9);
+    vec3  ax = dot(tout, tout) > 1e-16 ? normalize(Nc - normalize(tout) * sa) : Nc;
+    float cosr = max(-dot(Rf, ax), 0.25);
+    // where the bent ray meets the disc, against where the straight line down the axis meets it
+    // (a straight ray, no bending, reads the texture where it is: no shift), per metre of depth
+    vec3  slide = Rf / cosr + ax;
+    vec2  q = uv;
+    for (int i = 0; i < 3; ++i) {
+        vec2  d = (q - c) / (kIrisR * kIrisShow);       // (shown iris radii)
+        vec3  o = slide * (kIrisDepth * max(1.0 - dot(d, d), 0.0));
+        q = uv + vec2(dot(o, gu), dot(o, gv));
+    }
+    // shown radius -> the texture's radius; then the pupil: wide in the dark, narrow by day
+    // (the texture's own pupil: kPupilTex of the iris)
+    vec2  d = (q - c) / kIrisR;
+    float r = length(d);
+    float rt = people_iris_remap(r);
+    float day = smoothstep(-0.05, 0.35, scene.sun_direction.y);
+    float pup = mix(0.46, 0.25, day);
+    if (rt < 1.0) rt = rt < pup ? rt / pup * kPupilTex : kPupilTex + (rt - pup) / (1.0 - pup) * (1.0 - kPupilTex);
+    q = c + d * (rt / max(r, 1e-5)) * kIrisR;
+    // (the texture's derivatives as the shown point moves: the remap stretches the white)
+    vec4  t = textureGrad(atlas, q, du1 / kIrisShow, du2 / kIrisShow);
+    float r0 = length((uv - c) / kIrisR) / kIrisShow;   // (shown iris radii)
+    g_people_aux = 1.0 - 0.55 * smoothstep(1.6, 3.5, r0);
+    g_people_mat = 10;
+    g_people_rough = kPeopleCorneaRough;
+    return mix(t.rgb, t.r * 2.0 * L5.rgb, t.a);
+}
+
+// HAIR CARDS (region 5): the strand's direction. The reference reads it from a flow texture; the
+// MakeHuman hair has none, so it is read off the colour itself: strands are lines, the colour
+// changes across them - the direction is the one along which it changes least (a gradient of
+// four taps a texel and a half apart at the mip in use). Where the texture says little, the
+// texture's v (MakeHuman's cards run root to tip down v). Pointed root to tip (+v).
+vec3 people_hair_tangent(sampler2D atlas, vec2 uv, vec3 N, vec3 Tu, vec3 Tv, vec2 du1, vec2 du2) {
+    float lod = max(0.0, log2(max(length(du1 * kAtlas), length(du2 * kAtlas))));
+    vec2  o = 1.5 * exp2(lod) / kAtlas;
+    const vec3 Y = vec3(0.2126, 0.7152, 0.0722);
+    float lx = dot(textureLod(atlas, uv + vec2(o.x, 0.0), lod).rgb - textureLod(atlas, uv - vec2(o.x, 0.0), lod).rgb, Y);
+    float ly = dot(textureLod(atlas, uv + vec2(0.0, o.y), lod).rgb - textureLod(atlas, uv - vec2(0.0, o.y), lod).rgb, Y);
+    vec2  g = vec2(lx, ly);
+    float gl = length(g);
+    vec2  s = vec2(0.0, 1.0);
+    if (gl > 1e-4) {
+        vec2 a = vec2(-g.y, g.x) / gl;
+        if (a.y < 0.0) a = -a;
+        s = normalize(mix(s, a, smoothstep(0.02, 0.10, gl) * 0.85));
+    }
+    vec3 T = s.x * Tu + s.y * Tv;
+    T -= N * dot(T, N);
+    if (dot(T, T) < 1e-12) { T = vec3(0.0, -1.0, 0.0) - N * (-N.y); }
+    return dot(T, T) > 1e-12 ? normalize(T) : vec3(0.0, -1.0, 0.0);
+}
+
+// CLOTH (regions 2 - 4): a weave in the normal, only close by (the reference: per-garment detail
+// normal maps tiled over the garment; there are none here, so a plain weave - a thread over,
+// a thread under, h = sin(pi x) sin(pi y) in thread units - pitch kWeave texels of the
+// garment's tile, about 2 mm). Faded out before the threads get under two pixels (no shimmer).
+const float kWeave = 0.5;             // threads per atlas texel
+vec3 people_weave(vec2 uv, vec3 N, vec3 gu, vec3 gv, vec2 du1, vec2 du2) {
+    vec2  fw = (abs(du1) + abs(du2)) * kAtlas * kWeave;          // threads per pixel
+    float fade = 1.0 - smoothstep(0.25, 0.5, max(fw.x, fw.y));
+    if (fade <= 0.0 || dot(gu, gu) < 1e-12 || dot(gv, gv) < 1e-12) return N;
+    vec2  a = uv * kAtlas * kWeave * 3.14159265;
+    vec2  dh = vec2(cos(a.x) * sin(a.y), sin(a.x) * cos(a.y));
+    // (and fibres: a fine ridge along each thread)
+    dh += 0.25 * vec2(cos(a.x * 6.0) * step(0.0, sin(a.y)), cos(a.y * 6.0) * step(sin(a.y), 0.0));
+    vec3  eu = gu - N * dot(gu, N), ev = gv - N * dot(gv, N);
+    eu = normalize(eu); ev = normalize(ev);
+    return normalize(N - 0.32 * fade * (dh.x * eu + dh.y * ev));
+}
+
+// What a person's pixel writes to gbuffer1 (cube.frag): the normal quantised as the target
+// stores it (so the frame for the hair's direction is built from the very normal the deferred
+// pass reads), and in .b the hair's direction / the eye's occlusion / the roughness
+// (people_gbuf.glsl).
+vec4 people_gbuf1(vec3 N, vec4 g1) {
+    vec2 e = round(clamp(g1.xy, 0.0, 1.0) * 1023.0) / 1023.0;
+    vec3 nq = people_octa_decode(e);
+    float b = g1.z;
+    if (g_people_mat == 9) b = people_tangent_encode(nq, g_people_T);
+    else if (g_people_mat == 10) b = clamp(g_people_aux, 0.0, 1.0);
+    return vec4(e, b, g1.w);
+}
+
 vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
     int   region = int(floor(vuv.x * 0.25));
     vec2  uv = vec2(vuv.x - 4.0 * float(region), vuv.y);
+    vec3  pTu, pTv, pgu, pgv; vec2 pdu1, pdu2;
+    people_uv_frame(uv, N, pTu, pTv, pgu, pgv, pdu1, pdu2);
     vec4  t = texture(atlas, uv);
     g_people_mat = 1;
     g_people_rough = 0.85;
@@ -130,24 +283,26 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
         g_people_rough = clamp(0.50 + (1.0 - cav) * 0.35, 0.35, 0.8);
         g_people_rough = mix(g_people_rough, 0.72, dense);
         g_people_mat = dense > 0.6 ? 9 : 4;
+        if (g_people_mat == 9) {                 // (painted hair: the strands taken to run down the head)
+            vec3 T = vec3(0.0, -1.0, 0.0) - N * (-N.y);
+            g_people_T = dot(T, T) > 1e-6 ? normalize(T) : normalize(cross(N, vec3(1.0, 0.0, 0.0)));
+        }
         return alb;
     }
-    if (region == 2) { g_people_rough = 0.88; return t.rgb * L2.rgb; }
-    if (region == 3) { g_people_rough = 0.86; return t.r * 2.0 * L3.rgb; }
-    if (region == 4) { g_people_rough = 0.80; return t.r * 2.0 * L4.rgb; }
+    // garments: cloth (material 11 - the sheen in deferred_lighting.frag), a weave close by
+    if (region == 2) { g_people_rough = 0.88; g_people_mat = 11; N = people_weave(uv, N, pgu, pgv, pdu1, pdu2); return t.rgb * L2.rgb; }
+    if (region == 3) { g_people_rough = 0.86; g_people_mat = 11; N = people_weave(uv, N, pgu, pgv, pdu1, pdu2); return t.r * 2.0 * L3.rgb; }
+    if (region == 4) { g_people_rough = 0.80; g_people_mat = 11; N = people_weave(uv, N, pgu, pgv, pdu1, pdu2); return t.r * 2.0 * L4.rgb; }
     if (region == 5 || region == 6) {
         // HAIR CARDS, BROWS: the coverage dithered (the temporal filter makes it soft; no blending)
         float k = people_hash(gl_FragCoord.xy + vec2(float(scene.rt_flags.w & 63) * 3.17, 0.0));
         if (t.a < mix(0.25, 0.75, k)) discard;
         g_people_mat = region == 5 ? 9 : 1;
-        g_people_rough = region == 5 ? 0.45 : 0.7;
+        g_people_rough = region == 5 ? kPeopleHairRough : 0.7;
+        if (region == 5) g_people_T = people_hair_tangent(atlas, uv, N, pTu, pTv, pdu1, pdu2);
         return t.r * 2.0 * L1.rgb * (region == 6 ? 0.75 : 1.0);
     }
-    if (region == 7) {
-        // THE EYE: wet; the iris the person's colour
-        g_people_rough = 0.06;
-        return mix(t.rgb, t.r * 2.0 * L5.rgb, t.a);
-    }
+    if (region == 7) return people_eye(atlas, uv, N, pgu, pgv, pdu1, pdu2, L5.rgb);   // THE EYE: wet; the iris the person's colour, seen through the cornea
     if (region == 8) { g_people_rough = 0.72; return t.rgb * L2.rgb; }
     if (region == 9) { g_people_rough = 0.5; return t.r * 2.0 * mix(vec3(0.030, 0.028, 0.026), vec3(0.20, 0.11, 0.055), L5.a); }
     return t.rgb;

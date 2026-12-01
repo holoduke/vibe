@@ -1,0 +1,30 @@
+#version 460
+// gpu_decal_bin.comp - the visible decals into 16 x 16-pixel tiles (vk_engine/gpu_decals.cpp).
+// One group a visible decal (indirect: bin_args): its threads walk the tiles of its rectangle and
+// set the decal's bit in each (32 words a tile = kGdMaxVis decals). A tile that gets its first bit
+// is put on the tile list, which is the apply pass's dispatch and the write pass's instances (the
+// reference game's CullDecalTilesCS + SetDecalDispatchIndirectArgumentsCS, folded into one).
+layout(local_size_x = 64) in;
+#include "gpu_decal.glsl"
+
+void main() {
+    uint v = gl_WorkGroupID.x;
+    if (v >= min(gd_ctl.vis_count, kGdMaxVis)) return;
+    uvec2 r = gd_ctl.rect[v];
+    uint x0 = r.x & 0xFFFFu, y0 = r.x >> 16, x1 = r.y & 0xFFFFu, y1 = r.y >> 16;
+    uint w = x1 - x0 + 1u, h = y1 - y0 + 1u;
+    uint ntiles = uint(pc.screen.z) * uint(pc.screen.w);
+    uint word = v >> 5, bit = 1u << (v & 31u);
+    for (uint t = gl_LocalInvocationID.x; t < w * h; t += 64u) {
+        uint tile = (y0 + t / w) * uint(pc.screen.z) + x0 + t % w;
+        atomicOr(gd_mask.w[ntiles + tile * 32u + word], bit);
+        if (atomicOr(gd_mask.w[tile], 1u) == 0u) {
+            uint k = atomicAdd(gd_ctl.tile_count, 1u);
+            if (k < kGdMaxTiles) {
+                gd_ctl.tiles[k] = tile;
+                atomicAdd(gd_ctl.apply_args.x, 1u);
+                atomicAdd(gd_ctl.draw_args.y, 1u);
+            }
+        }
+    }
+}

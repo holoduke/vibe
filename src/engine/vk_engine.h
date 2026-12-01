@@ -645,6 +645,7 @@ private:
     void regions_menu();
     bool terrain_bake_ready() const;                        // the terrain pass may read the pictures this frame
     float terrain_bake_t0() const;                          // ... and the distance their first level is made for
+    float terrain_bake_read_t0() const;                     // ... as the terrain pass reads it (+4: no far levels)
 
     bool tr_march_prepass_on() const;
     void render_terrain_march_prepass(VkCommandBuffer cmd);
@@ -1727,6 +1728,9 @@ private:
     float lightning_timer_ = 6.0f, lightning_t_ = -1.0f, lightning_seed_ = 0.0f;
     uint32_t rain_voice_[2]{};
     void  apply_environment(float dt);
+    void  weather_shelter_init();                          // the shelter map round the player (weather_shelter.cpp): with the scene set
+    void  weather_shelter_dispatch(VkCommandBuffer cmd);
+    void  weather_shelter_destroy();
     void  env_swap_base();
     void  tick_rain_audio(float rain);
     const char* weather_name() const;
@@ -2894,6 +2898,13 @@ private:
     void water_solver_fill(struct SceneUBO& d);
     void water_solver_draw(VkCommandBuffer cmd);
     bool water_solver_drawing() const;
+    // GPU particles (vk_engine/gpu_particles_gpu.cpp; emitters: engine/gpu_particles.h): simulated
+    // and sorted before render_fx, drawn in it. State private to that file (state/gpu_particles.h).
+    void init_gpu_particles();
+    void destroy_gpu_particles();
+    void gpu_particles_update(VkCommandBuffer cmd);
+    void gpu_particles_draw(VkCommandBuffer cmd);
+    bool gpu_particles_drawing() const;
     // The open sea's camera-projected grid (vk_engine/water_grid.cpp): its depth picture, scene
     // binding 62, read by the terrain pass for the sea's hit. State private to that file.
     void init_water_grid();
@@ -3385,6 +3396,27 @@ private:
     void ground_fx_bind_deferred();                    // the block into the deferred lighting set (binding 30)
     void gfx_lsd_capture(VkCommandBuffer cmd);         // the top-down capture: what came into the window / changed
     void gfx_decals_frame();                           // the decals near the camera, culled and binned into tiles
+    // GPU DECALS (vk_engine/gpu_decals.cpp; state/gpu_decals.h; shaders/gpu_decal_*): one store of box
+    // decals on the GPU - the authored ground decals, the gun's marks, dried blood, tyre marks, crater
+    // earth - culled and binned into 16 x 16 tiles every frame, applied to the G-buffer before the
+    // lighting. VIBE_NO_GPU_DECALS=1: the old CPU route (ground_decals.glsl), VIBE_LOG_DECALS=1.
+    struct GpuDecalState;
+    GpuDecalState* gdec_ = nullptr;
+    struct GpuDecalSpec {                              // one decal: a box, ay the projection axis (out of the surface)
+        glm::vec3 c{0.0f}, ax{0.0f}, ay{0.0f}, az{0.0f};
+        int      look = 0;                             // decal_looks.glsl kGd*
+        uint32_t flags = 0;                            // gpu_decal.glsl kGdc*: channels, any face, on vehicles / people
+        float    strength = 1.0f, ratio = 1.0f, seed = 0.0f;
+        float    delay = 0.0f, life = 0.0f, fade_in = 0.0f, fade_out = 0.0f;   // seconds; life 0 = for ever
+        glm::vec4 tint{0.0f};                          // multiplies the look's colour (x2) by tint.a
+    };
+    bool gpu_decals_on() const;                        // the GPU route draws this frame's decals
+    void gpu_decal_add(const GpuDecalSpec& s);         // into the ring (the oldest is written over)
+    void gpu_decals_authored(const std::vector<GpuDecalSpec>& set);   // the authored set near the camera (ground_fx.cpp)
+    void gpu_decal_tyre(const void* car, int wheel, glm::vec3 at, glm::vec3 half_across, glm::vec3 up, float k, bool hard);
+    void gpu_decals_shift(glm::dvec2 s);               // the chart moved by s (globe_shift_history)
+    void gpu_decals_render(VkCommandBuffer cmd);       // after the world pass, before the deferred lighting (frame.cpp)
+    void destroy_gpu_decals();
     void init_post_fx();
     void destroy_post_fx();
     void post_fx_settings_env();                       // VIBE_PFX_<KEY> overrides + clamps (load_settings)

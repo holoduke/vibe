@@ -308,6 +308,27 @@ void VulkanEngine::blood_update(float dt) {
                 d.run_len += s; d.run -= s;
                 d.run_v = std::max(0.02f, d.run_v * (1.0f - 0.8f * dt));
             }
+            // DRIED BLOOD (gpu_decals.cpp): three seconds before a stain of some size goes, a decal of
+            // dried blood fades in where it lay (its final size; a run down a wall as a streak) and
+            // stays ten minutes - the stain drawn here is gone by then.
+            if (d.life > 3.0f && d.t >= d.life - 3.0f && d.t - dt < d.life - 3.0f && (d.size >= 0.012f || d.grow > 0.0f) && gpu_decals_on()) {
+                const glm::vec3 n = glm::length(d.vel) > 0.5f ? glm::normalize(d.vel) : glm::vec3(0.0f, 1.0f, 0.0f);
+                glm::vec3 along = d.in_dir - n * glm::dot(d.in_dir, n);
+                along = glm::length(along) > 0.1f ? glm::normalize(along) : glm::normalize(glm::cross(n, std::abs(n.y) < 0.9f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0)));
+                const glm::vec3 across = glm::cross(n, along);
+                const float r = 0.55f * d.size;
+                GpuDecalSpec s;
+                s.c = d.pos; s.ax = along * (r * (d.grow > 0.0f ? 1.0f : 1.35f)); s.ay = n * std::max(0.08f, r); s.az = across * r;
+                s.look = 10; s.flags = 1u | 4u;          // dried blood (decal_looks.glsl): colour, roughness
+                s.ratio = 0.8f; s.seed = d.seed; s.life = 600.0f; s.fade_in = 3.0f; s.fade_out = 120.0f;
+                gpu_decal_add(s);
+                if (d.run_len > 0.02f) {
+                    const glm::vec3 rd = d.run_dir, rx = glm::normalize(glm::cross(n, rd));
+                    s.c = d.pos + rd * (0.5f * d.run_len); s.ax = rd * (0.5f * d.run_len + 0.3f * d.size); s.az = rx * (0.22f * d.size + 0.002f);
+                    s.ay = n * 0.08f; s.seed = d.seed + 3.0f;
+                    gpu_decal_add(s);
+                }
+            }
             continue;
         }
         ++flying;

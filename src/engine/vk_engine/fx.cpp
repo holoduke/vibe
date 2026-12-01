@@ -25,6 +25,7 @@
 #include "engine/vk_engine/state/glass.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/spacejets.h"
+#include "engine/gpu_particles.h"
 #include "engine/audio.h"
 #include "engine/world_sound.h"
 #include "engine/cpu_prof.h"
@@ -208,6 +209,23 @@ void VulkanEngine::spawn_explosion(glm::vec3 pos, float size, bool ground) {
     // Over open water: a column of spray and a heavy ring wave instead of
     // a scorch mark.
     const bool on_water = ground && water_at(pos.x, pos.z) && pos.y < rt_.water_level + 3.0f;
+    // GPU particles (engine/gpu_particles.h): earth and stone thrown out of a ground burst, falling,
+    // bouncing and lying where they land; a big one on land leaves a fire burning in its crater
+    // (flames, a column of hot smoke, sparks) for half a minute and more. The smoke that hangs on after
+    // the raymarched volumes is emitted in tick_fx.
+    if (gpup::on()) {
+        const float gy = sample_terrain_height(pos.x, pos.z);
+        gpup::Burst d; d.kind = ground && !on_water ? gpup::Debris : gpup::Spark;
+        d.count = uint32_t((ground ? 90.0f : 40.0f) * std::sqrt(std::max(size, 0.1f)));
+        d.pos = pos + glm::vec3(0.0f, 0.6f, 0.0f); d.pos_jit = glm::vec3(1.0f, 0.4f, 1.0f) * size;
+        d.vel = ground ? glm::vec3(0.0f, 16.0f, 0.0f) * std::sqrt(std::max(size, 0.1f)) : glm::vec3(0.0f); d.cone = ground ? 0.2f : 0.0f; d.speed_jit = 0.75f; d.vel_jit = ground ? 3.0f : 14.0f;
+        d.size = ground && !on_water ? 0.06f : 0.02f; d.size_jit = 0.6f; d.life = ground ? 5.0f : 2.0f; d.life_jit = 0.4f;
+        d.color = ground && !on_water ? glm::vec3(0.26f, 0.22f, 0.17f) : glm::vec3(1.0f, 0.55f, 0.2f);
+        d.floor_y = gy - 0.05f;
+        if (!(ground && on_water)) gpup::emit(d);
+        if (ground && !on_water && size >= 0.7f && glm::distance(pos, player_.eye_position()) < 1500.0f)
+            gpup::add_fire(glm::vec3(pos.x, gy, pos.z), 0.6f + 0.5f * size, 30.0f + 15.0f * size, gy);
+    }
     if (on_water) {
         spawn_water_splash(pos, glm::clamp(9.0f * size, 2.0f, 16.0f));
         if (!explosions_.empty()) explosions_.back().water = true;
@@ -381,6 +399,21 @@ void VulkanEngine::tick_fx(float dt) {
         // Smoke drift is integrated (not wind * age): gusts then only
         // nudge the cloud instead of teleporting every puff at once.
         if (e.t > 0.6f) e.drift += wind_vel_ * 0.35f * dt;
+        // The smoke that hangs on (GPU particles, engine/gpu_particles.h): as the fireball goes out, a
+        // cloud of puffs where it was - they rise while hot, spread, drift off with the wind and thin
+        // out over ten seconds and more, after the raymarched puffs (fx_volume.frag) have faded.
+        if (e.t >= 2.4f && e.t - dt < 2.4f && gpup::on() && !e.water) {
+            const float s = e.size;
+            gpup::Burst b; b.kind = gpup::Smoke; b.hot = true;
+            b.count = uint32_t(60.0f * std::sqrt(std::max(s, 0.1f)));
+            b.pos = e.pos + e.drift + glm::vec3(0.0f, (e.ground ? 9.0f : 3.0f) * s, 0.0f);
+            b.pos_jit = glm::vec3(6.0f, 5.0f, 6.0f) * s;
+            b.vel = glm::vec3(0.0f, 1.5f, 0.0f); b.vel_jit = 2.0f * s;
+            b.size = 2.2f * s; b.size_jit = 0.4f; b.life = 11.0f + 4.0f * s; b.life_jit = 0.3f;
+            b.color = glm::vec3(0.16f, 0.15f, 0.14f); b.opacity = 0.55f;
+            b.floor_y = e.ground ? e.pos.y - 0.5f : -1.0e9f;
+            gpup::emit(b);
+        }
     }
     // Delayed secondary detonations (crash fuel / ordnance cook-off).
     for (size_t i = 0; i < pending_booms_.size();) {
@@ -1388,7 +1421,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
     const bool any_glass = !panes.empty() || !shard_v.empty() || lenses;
 
     const size_t n_smoke = smoke.v.size(), n_glow = glow.v.size(), n_flash = flash.v.size();
-    if (vols.empty() && decals_.empty() && !any_glass && !water_solver_drawing() &&
+    if (vols.empty() && decals_.empty() && !any_glass && !water_solver_drawing() && !gpu_particles_drawing() &&
         n_smoke + n_glow + n_flash + cloth.v.size() + spray.v.size() + mist.v.size() + blood.v.size() + wmist.v.size() + curtain.v.size() == 0) return;
 
     // Upload ribbon vertices.
@@ -1615,6 +1648,9 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         draw(r_flame, 9.0f, 1.0f);
         draw(r_jflame, 13.0f, 1.0f);
     }
+    // GPU particles (gpu_particles_gpu.cpp): smoke, dust, sparks, debris, exhaust, flames - sorted far
+    // to near among themselves, over the ribbons and the volumes.
+    gpu_particles_draw(cmd);
     // The shallow-water solver's foam particles (water_solver.cpp; its own pipeline and set - last,
     // so the scene set bound above stays for everything before).
     water_solver_draw(cmd);

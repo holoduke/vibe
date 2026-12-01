@@ -290,6 +290,7 @@ void VulkanEngine::destroy_viewmodel() {
     destroy_player_body();
     destroy_static_clusters();
     destroy_part_cull();
+    destroy_gpu_decals();
     destroy_part_impostors();
     destroy_chr_occl();
     destroy_landmarks();

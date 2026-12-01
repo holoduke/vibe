@@ -27,6 +27,7 @@
 #include "engine/log.h"
 #include "engine/terrain.h"
 #include "engine/highway.h"
+#include "engine/gpu_particles.h"
 #include "engine/globe.h"
 #include "engine/net/net.h"
 #include "game/level.h"
@@ -844,6 +845,7 @@ void VulkanEngine::bus_place(const std::vector<npc::View>& views, float dt) {
             const npc::View& v = views[k];
             if (v.kind == npc::Kind::Car && (v.style & npc::kCarBus)) log::infof("[bus] agent %zu at (%.0f, %.1f, %.0f) yaw %.2f speed %.1f", k, v.pos.x, v.pos.y, v.pos.z, v.yaw, v.speed);
         }
+        if (frame_number_ % 600 == 0) log::infof("%s", npc_->bus_census().c_str());      // (why each stands: npc.h bus_census)
     }
 }
 
@@ -1078,6 +1080,7 @@ void VulkanEngine::globe_shift_history(glm::dvec2 s) {
     for (auto& r : water_ripples_) { r.xz.x -= float(s.x); r.xz.y -= float(s.y); }
     hw_shift(s);
     hw_objects_shift(s);
+    gpu_decals_shift(s);
 }
 
 void VulkanEngine::globe_enter(const GlobeChartRef& ref) {
@@ -1343,6 +1346,23 @@ void VulkanEngine::tick_rocket(float dt) {
         R.pad_smoke_k = std::min(1.0f, R.pad_smoke_k + dt * 0.5f * R.thr_vis * near_ground);
     } else {
         R.pad_smoke_k = std::max(0.0f, R.pad_smoke_k - dt / 45.0f);
+    }
+    // THE EXHAUST AS GPU PARTICLES (engine/gpu_particles.h): while the engines burn near the ground the
+    // exhaust is thrown down from the nozzles, hits the pad and the ground (the particles collide with the
+    // depth buffer and the ground and slide along them) and rolls out into the clouds round the pad,
+    // rising and drifting off with the wind. They stand in for the drawn clouds (rocket_build_fx) while on.
+    if (blasting && at_home && gpup::on()) {
+        const float k = R.thr_vis * near_ground;
+        static float acc = 0.0f;
+        if (const uint32_t n = gpup::take_rate(acc, 260.0f * k, dt)) {
+            gpup::Burst b; b.kind = gpup::Exhaust; b.count = n;
+            b.pos = glm::vec3(R.pos - glm::dvec3(R.axis) * 5.0); b.pos_jit = glm::vec3(2.0f);
+            b.vel = -R.axis * 70.0f; b.cone = 0.93f; b.speed_jit = 0.4f; b.vel_jit = 6.0f;
+            b.size = 3.0f; b.size_jit = 0.35f; b.life = 24.0f; b.life_jit = 0.3f;
+            b.color = glm::vec3(0.90f, 0.89f, 0.87f); b.opacity = 0.30f;
+            b.floor_y = launch_pad_.y;
+            gpup::emit(b);
+        }
     }
 
     // Sound: the roar, by distance (none above the air), and the ground shaking near the pad.
@@ -1620,7 +1640,7 @@ void VulkanEngine::rocket_build_fx(glm::vec3 eye, float px_ang, std::vector<Rock
         strips.push_back(std::move(st));
     }
     // ---- clouds round the pad ----
-    if (fx_home && R.pad_smoke_k > 0.005f && R.pad_smoke_t0 >= 0.0f) {
+    if (fx_home && R.pad_smoke_k > 0.005f && R.pad_smoke_t0 >= 0.0f && !gpup::on()) {     // (GPU particles: tick_rocket's exhaust makes them)
         const float age = now - R.pad_smoke_t0;                // since the engines lit
         const float fade = R.pad_smoke_k;
         const glm::vec3 c = launch_pad_ + glm::vec3(0.0f, 1.5f, 0.0f);

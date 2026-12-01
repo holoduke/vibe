@@ -513,7 +513,7 @@ void VulkanEngine::wv_nf_poll() {
             return;
         }
         Texture2D t = upload_texture_from_pixels(device_, allocator_, graphics_queue_, graphics_queue_family_,
-                                                 px.data(), N, N, VK_FORMAT_R8G8B8A8_UNORM, "near_ground");
+                                                 px.data(), N, N, VK_FORMAT_R8G8B8A8_UNORM, "near_ground", /*compress=*/false);   // (later bakes are copied into it)
         if (t.ok) {
             texture_upload_batch_sync(device_, allocator_, graphics_queue_);
             vkDeviceWaitIdle(device_);

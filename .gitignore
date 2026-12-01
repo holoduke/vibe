@@ -67,6 +67,10 @@ d*.err
 
 # Texture decode cache (auto-generated, ~2.4 GB at 8K)
 *.qtc
+# packed copies for a release (tools/release/stage.sh) - made from the sources, never committed
+*.vtex
+*.pmesh
+*.vpk
 
 # NVIDIA Streamline SDK (fetched by scripts/fetch_streamline.ps1, ~280 MB)
 external/streamline/
@@ -86,3 +90,6 @@ cache/
 vibe_pipeline.cache.stamp
 vibe_pipeline.cache.tmp
 vibe_pipeline_times.txt
+
+# older logs kept by the game
+vibe.log.prev*

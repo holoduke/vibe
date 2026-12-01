@@ -13,7 +13,11 @@ namespace vibe {
 
 struct VulkanEngine::TerrainBakeState {
     // (shaders/terrain_rm_bake.glsl kBakeLevels / kBakeSize / kBakeTexel0 - keep them the same)
-    static constexpr int   kLevels = 7;
+    // Levels 0..6 are the near ground (7.5 mm .. 48 cm a texel); 7..9 the far ground (0.96 .. 3.84 m,
+    // read out to 512 x t0 = 1.6 km). VIBE_NO_GROUND_VT=1 leaves the far three out (`levels` = 7: the
+    // terrain pass then works the material out per pixel beyond 64 x t0, as before).
+    static constexpr int   kLevels = 10;
+    static constexpr int   kNearLevels = 7;
     static constexpr int   kSize   = 2048;
     static constexpr float kTexel0 = 0.0075f;
     static constexpr int   kSnap   = 16;        // a level's window moves in steps of this many texels
@@ -27,6 +31,22 @@ struct VulkanEngine::TerrainBakeState {
     VkImageView    layer_view[3][kLevels]{};
     VkFormat       format[3]{};
     VkSampler      sampler = VK_NULL_HANDLE;    // linear, repeating: a texel's place is its world index modulo kSize
+    // Block compression (terrain_bake_bc.comp; VIBE_GROUND_VT_RAW=1 keeps the pictures uncompressed,
+    // drawn straight into the levels): the bake draws into three uncompressed staging pictures of
+    // one level's size, and a compute pass encodes the same rectangles into the level's layer of the
+    // BC7 / BC5 / BC3 arrays above (12 bytes a texel -> 3).
+    bool           bc = true;
+    VkFormat       stage_format[3]{};
+    VkImage        stage[3]{};
+    VmaAllocation  stage_alloc[3]{};
+    VkImageView    stage_view[3]{};
+    VkImageView    block_view[3][kLevels]{};    // a level's layer as 128-bit blocks (R32G32B32A32_UINT)
+    VkShaderModule bc_module = VK_NULL_HANDLE;
+    VkDescriptorSetLayout bc_set_layout = VK_NULL_HANDLE;
+    VkDescriptorPool bc_pool = VK_NULL_HANDLE;
+    VkDescriptorSet  bc_set[kLevels]{};
+    VkPipelineLayout bc_layout = VK_NULL_HANDLE;
+    VkPipeline       bc_pipeline = VK_NULL_HANDLE;
     VkShaderModule frag = VK_NULL_HANDLE;
     VkPipeline     pipeline = VK_NULL_HANDLE;
     std::future<VkPipeline> build;              // the bake shader is as large as the terrain's: built on a thread
@@ -37,6 +57,7 @@ struct VulkanEngine::TerrainBakeState {
         int        tiles = 0;   // while filling: quarters done
     };
     Level    level[kLevels];
+    int      levels = kLevels;  // in use (allocated): kLevels, or kNearLevels with VIBE_NO_GROUND_VT=1
     // What the material depends on, hashed (terrain_bake_signature): the pictures are made
     // again when it has changed and then stood still for a moment.
     uint64_t sig = 0, sig_baked = ~0ull, sig_seen = 0;

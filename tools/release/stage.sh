@@ -1,0 +1,120 @@
+#!/bin/bash
+# Stage a release: the files the game uses, in their compact forms.
+#
+#   tools/release/stage.sh <version> [--prev <previous staging Vibe folder>] [--zip]
+#
+# Makes $VIBE_RELEASE_DIR/v<version>/Vibe (default C:/Users/gillis/dev/vibe_release) from this tree:
+#   - assets: `git ls-files assets` plus what the previous release shipped under assets that is still
+#     on disk (git-ignored maps the game reads), minus what the game does not read (DROP below);
+#   - the textures that go through engine/texture.cpp (PACK_TEX) as packed BC7 copies only
+#     (<source>.vtex - engine/tex_pack.h, made by build/vibe_texpack.exe), no source, no .qtc;
+#   - every .mesh as its packed copy only (.pmesh - game/mesh_pack.h, build/vibe_meshpack.exe,
+#     which reads it back and compares it with the text before it is kept); every .qchar and
+#     .rockf as its losslessly packed .vpk only (engine/seg_pack.h, checked byte for byte);
+#   - build/vibe.exe, build/shaders/*.spv, the upscaler / latency DLLs and Vibe.cmd from the
+#     previous staging folder; docs/screenshots, LICENSE, README.md.
+# --zip: one zip beside the folder (Windows tar), Vibe-<version>-windows-x64.zip.
+# Build first (vibe, vibe_texpack, vibe_meshpack). Run from anywhere; nothing in the tree changes.
+set -e
+VER=""; PREV=""; ZIP=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --prev) PREV="$2"; shift 2 ;;
+    --zip) ZIP=1; shift ;;
+    *) VER="$1"; shift ;;
+  esac
+done
+[ -n "$VER" ] || { echo "usage: stage.sh <version> [--prev <dir>] [--zip]"; exit 2; }
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+ROOT=${VIBE_RELEASE_DIR:-/c/Users/gillis/dev/vibe_release}
+OUT="$ROOT/v$VER"; DEST="$OUT/Vibe"
+TEXPACK="$REPO/build/vibe_texpack.exe"; MESHPACK="$REPO/build/vibe_meshpack.exe"
+for t in "$TEXPACK" "$MESHPACK" "$REPO/build/vibe.exe"; do [ -x "$t" ] || { echo "missing $t - build first"; exit 1; }; done
+[ -e "$DEST" ] && { echo "$DEST exists - remove it first"; exit 1; }
+if [ -z "$PREV" ]; then   # the newest other staging folder that has a Vibe/build
+  PREV=$(ls -d "$ROOT"/v*/Vibe 2>/dev/null | grep -v "/v$VER/" | sort -V | tail -1)
+fi
+[ -d "$PREV/build" ] || { echo "no previous staging folder (--prev): its DLLs and Vibe.cmd are needed"; exit 1; }
+echo "staging $DEST (DLLs and Vibe.cmd from $PREV)"
+
+# Textures loaded through engine/texture.cpp (world_textures.cpp: kWorldTexSpecs, kWorldSpomPaths,
+# the stylized grass's normal + height, the rocky ground's three maps). They ship packed only.
+# (Not the loading screen's picture: it is a blit source, which a block format cannot be.)
+PACK_TEX="
+assets/tex/Ground054/Ground054_2K-JPG_Color.jpg
+assets/tex/Ground054/Ground054_2K-JPG_NormalGL.jpg
+assets/tex/Bricks078/Bricks078_8K-JPG_Color.jpg
+assets/tex/Bricks078/Bricks078_8K-JPG_NormalGL.jpg
+assets/tex/Bricks078/Bricks078_SSDM.png
+assets/tex/Wood048/Wood048_2K-JPG_Color.jpg
+assets/tex/Wood048/Wood048_2K-JPG_NormalGL.jpg
+assets/tex/Metal042A/Metal042A_2K-JPG_Color.jpg
+assets/tex/Metal042A/Metal042A_2K-JPG_NormalGL.jpg
+assets/tex/PaintedBricks001/PaintedBricks001_8K-JPG_Color.jpg
+assets/tex/PaintedBricks001/PaintedBricks001_8K-JPG_NormalGL.jpg
+assets/tex/PaintedBricks001/PaintedBricks001_8K-JPG_Displacement.jpg
+assets/tex/Tiles130/Tiles130_8K-JPG_Color.jpg
+assets/tex/Tiles130/Tiles130_8K-JPG_NormalGL.jpg
+assets/tex/Tiles130/Tiles130_SSDM.png
+assets/tex/Tiles074/Tiles074_8K-JPG_Color.jpg
+assets/tex/Tiles074/Tiles074_8K-JPG_NormalGL.jpg
+assets/tex/Tiles074/Tiles074_8K-JPG_Displacement.jpg
+assets/stylized_grass/stylized-grass1-bl/stylized-grass1_normal-ogl.png
+assets/stylized_grass/stylized-grass1-bl/stylized-grass1_height.png
+assets/rocky_terrain/rocky-rugged-terrain-bl/rocky-rugged-terrain_1_albedo.png
+assets/rocky_terrain/rocky-rugged-terrain-bl/rocky-rugged-terrain_1_normal-ogl.png
+assets/rocky_terrain/rocky-rugged-terrain-bl/rocky-rugged-terrain_1_height.png
+"
+# What the game does not read (checked against src/ on 2026-12-01; keep it to files proven unused):
+#  - decoded caches (.qtc) and earlier packed copies (made again here), Blender backups, sources;
+#  - Bricks078 / Tiles130 Displacement: their _SSDM.png replaced them (kWorldSpomPaths);
+#  - Bricks067, Bricks076A, PaintedPlaster017, PavingStones131: named only in comments;
+#  - the texture packs' previews, metallic maps, thumbnails, the rocky ground's AO.
+DROP_RE='(\.qtc$|\.vtex$|\.pmesh$|\.tmp$|\.blend1$|/src/|/preview_|_preview\.|_metallic\.png$|^assets/level1_heights\.bin$|^assets/tex/(Bricks078|Tiles130)/.*_Displacement|^assets/tex/(Bricks067|Bricks076A|PaintedPlaster017)/|^assets/terrain_pbr/PavingStones131/|^assets/terrain_pbr/([A-Za-z0-9]+)/\4\.png$|rocky-rugged-terrain_1_ao\.png$)'
+
+cd "$REPO"
+LIST=$(mktemp)
+{ git ls-files assets docs/screenshots LICENSE README.md
+  (cd "$PREV" && find assets -type f) ; } | sort -u > "$LIST"
+mkdir -p "$DEST"
+n_copy=0; n_drop=0; n_mesh=0
+while IFS= read -r f; do
+  [ -f "$f" ] || continue
+  if echo "$f" | grep -qE "$DROP_RE"; then n_drop=$((n_drop + 1)); continue; fi
+  if echo "$PACK_TEX" | grep -qxF "$f"; then continue; fi          # (packed below)
+  mkdir -p "$DEST/$(dirname "$f")"
+  case "$f" in
+    *.mesh)
+      "$MESHPACK" "$f" "$DEST/${f%.mesh}.pmesh" > /dev/null
+      n_mesh=$((n_mesh + 1)) ;;
+    *.qchar|*.rockf)
+      "$MESHPACK" "$f" "$DEST/$f.vpk" > /dev/null
+      n_mesh=$((n_mesh + 1)) ;;
+    *) cp -p "$f" "$DEST/$f"; n_copy=$((n_copy + 1)) ;;
+  esac
+done < "$LIST"
+rm -f "$LIST"
+n_tex=0
+for f in $PACK_TEX; do
+  [ -f "$f" ] || { echo "PACK_TEX source missing: $f"; exit 1; }
+  mkdir -p "$DEST/$(dirname "$f")"
+  line=$("$TEXPACK" "$f" "$DEST/$f.vtex")
+  echo "$line" | sed "s|^.*/assets/|  assets/|"
+  # (a map BC7 keeps badly comes out as plain RGBA8 mips - larger to download than its JPG/PNG:
+  #  the source ships instead and the game decodes it as before)
+  if echo "$line" | grep -q " RGBA8 "; then rm -f "$DEST/$f.vtex"; cp -p "$f" "$DEST/$f"; echo "    (the source ships instead)"; fi
+  n_tex=$((n_tex + 1))
+done
+
+mkdir -p "$DEST/build/shaders"
+cp -p build/vibe.exe "$DEST/build/"
+cp -p build/shaders/*.spv "$DEST/build/shaders/"
+cp -p "$PREV"/build/*.dll "$DEST/build/"
+cp -p "$PREV/Vibe.cmd" "$DEST/"
+echo "copied $n_copy, packed $n_mesh models / characters / rock kits and $n_tex textures, left out $n_drop"
+du -sh "$DEST" | sed 's/^/install size: /'
+
+if [ $ZIP = 1 ]; then
+  (cd "$OUT" && rm -f "Vibe-$VER-windows-x64.zip" && /c/Windows/System32/tar.exe -a -c -f "Vibe-$VER-windows-x64.zip" Vibe)
+  ls -la "$OUT/Vibe-$VER-windows-x64.zip" | awk '{printf "zip: %.0f MB\n", $5 / 1e6}'
+fi

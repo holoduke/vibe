@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include "game/mesh_pack.h"
 #include <filesystem>
 #include <system_error>
 #include <string>
@@ -993,19 +994,22 @@ std::vector<MeshGroup> load_mesh_groups(const char* path) {
     VmcKey key;
     const bool keyed = !no_cache && vmc_key(path, key);
     if (keyed && vmc_read(path, key, out)) return out;
-    FILE* fp = std::fopen(path, "r");
-    if (!fp) return out;
-    char name[32];
-    int tris = 0;
-    while (std::fscanf(fp, " mesh %31s %d", name, &tris) == 2) {
+    // (the text, or in a release its packed copy - game/mesh_pack.h)
+    std::vector<meshpack::SoupGroup> soup;
+    if (!meshpack::read_any(path, soup)) return out;
+    for (const meshpack::SoupGroup& sg : soup) {
+        const size_t tris = sg.v.size() / 24;
         MeshGroup g;
-        g.name = name;
+        g.name = sg.name;
         LevelMesh& m = g.mesh;
-        m.verts.reserve(size_t(tris) * 3); m.idx.reserve(size_t(tris) * 3);
-        for (int t = 0; t < tris; ++t) {
+        m.verts.reserve(tris * 3); m.idx.reserve(tris * 3);
+        for (size_t t = 0; t < tris; ++t) {
             LevelVertex v[3];
-            for (auto& q : v)
-                if (std::fscanf(fp, "%f %f %f %f %f %f %f %f", &q.p.x, &q.p.y, &q.p.z, &q.n.x, &q.n.y, &q.n.z, &q.u, &q.v) != 8) { std::fclose(fp); return out; }
+            for (int k = 0; k < 3; ++k) {
+                const float* s = &sg.v[(t * 3 + size_t(k)) * 8];
+                LevelVertex& q = v[k];
+                q.p = glm::vec3(s[0], s[1], s[2]); q.n = glm::vec3(s[3], s[4], s[5]); q.u = s[6]; q.v = s[7];
+            }
             // Front faces: cross(b - a, c - a) must point along the normal.
             const glm::vec3 gn = glm::cross(v[1].p - v[0].p, v[2].p - v[0].p);
             const bool flip = glm::dot(gn, v[0].n + v[1].n + v[2].n) < 0.0f;
@@ -1016,21 +1020,19 @@ std::vector<MeshGroup> load_mesh_groups(const char* path) {
         }
         if (!m.idx.empty()) out.push_back(std::move(g));
     }
-    std::fclose(fp);
     if (keyed && !out.empty()) vmc_write(path, key, out);
     return out;
 }
 
 bool append_church(Level& lv, glm::vec3 base) {
-    FILE* fp = std::fopen("assets/church/church.mesh", "r");
-    if (!fp) return false;
+    std::vector<meshpack::SoupGroup> soup;
+    if (!meshpack::read_any("assets/church/church.mesh", soup)) return false;
     constexpr int kBrick = 1, kRoof = 13, kWood = 17, kMetal = 3;
-    char name[32];
-    int tris = 0;
-    while (std::fscanf(fp, " mesh %31s %d", name, &tris) == 2) {
+    for (const meshpack::SoupGroup& sg : soup) {
+        const int tris = int(sg.v.size() / 24);
         LevelMesh m;
         float tile = 1.0f;
-        const std::string nm(name);
+        const std::string& nm = sg.name;
         if (nm == "floor")        { m.tex_albedo = 5; m.tex_normal = 5; m.tint = glm::vec3(0.72f, 0.70f, 0.66f); m.fallback = glm::vec3(0.45f, 0.42f, 0.38f); tile = 2.0f; m.relief = 0.30f; }   // (flags worn level by feet: their height map has deep joints - make_ssdm_heights.py)
         else if (nm == "wax")     { m.tint = glm::vec3(0.86f, 0.80f, 0.62f); m.fallback = m.tint; }
         else if (nm == "flame")   { m.tint = glm::vec3(1.0f, 0.72f, 0.30f); m.fallback = m.tint; m.emissive = glm::vec3(4.0f, 2.2f, 0.7f); m.full_emissive = true; }
@@ -1051,8 +1053,10 @@ bool append_church(Level& lv, glm::vec3 base) {
         else                    { m.tint = glm::vec3(0.035f, 0.05f, 0.08f); m.fallback = m.tint; m.emissive = glm::vec3(0.030f, 0.022f, 0.010f); }
         for (int t = 0; t < tris; ++t) {
             LevelVertex v[3];
-            for (auto& q : v) {
-                if (std::fscanf(fp, "%f %f %f %f %f %f %f %f", &q.p.x, &q.p.y, &q.p.z, &q.n.x, &q.n.y, &q.n.z, &q.u, &q.v) != 8) { std::fclose(fp); return false; }
+            for (int k = 0; k < 3; ++k) {
+                const float* s = &sg.v[(size_t(t) * 3 + size_t(k)) * 8];
+                LevelVertex& q = v[k];
+                q.p = glm::vec3(s[0], s[1], s[2]); q.n = glm::vec3(s[3], s[4], s[5]); q.u = s[6]; q.v = s[7];
                 q.p += base;
                 q.u /= tile; q.v /= tile;
             }
@@ -1066,7 +1070,6 @@ bool append_church(Level& lv, glm::vec3 base) {
         }
         if (!m.idx.empty()) lv.meshes.push_back(std::move(m));
     }
-    std::fclose(fp);
     // Player colliders (the chapel is closed): nave, apse, door step.
     auto col = [&](glm::vec3 lo, glm::vec3 hi) { lv.aabbs.push_back({ base + lo, base + hi }); };
     // The chapel is open: floor, four walls (a gap for the door), furniture.
@@ -1094,19 +1097,20 @@ bool append_church(Level& lv, glm::vec3 base) {
 // them go into one mesh (one draw) with the gravestone texture.
 // ---------------------------------------------------------------------
 int append_graveyard(Level& lv, glm::vec3 church, const std::function<float(float, float)>& ground) {
-    FILE* fp = std::fopen("assets/church/graves.mesh", "r");
-    if (!fp) return 0;
+    std::vector<meshpack::SoupGroup> soup;
+    if (!meshpack::read_any("assets/church/graves.mesh", soup)) return 0;
     struct Model { std::string name; std::vector<LevelVertex> v; };
     std::vector<Model> models;
-    char name[32]; int tris = 0;
-    while (std::fscanf(fp, " mesh %31s %d", name, &tris) == 2) {
-        Model m; m.name = name;
-        m.v.resize(size_t(tris) * 3);
-        for (auto& q : m.v)
-            if (std::fscanf(fp, "%f %f %f %f %f %f %f %f", &q.p.x, &q.p.y, &q.p.z, &q.n.x, &q.n.y, &q.n.z, &q.u, &q.v) != 8) { std::fclose(fp); return 0; }
+    for (const meshpack::SoupGroup& sg : soup) {
+        Model m; m.name = sg.name;
+        m.v.resize(sg.v.size() / 8);
+        for (size_t i = 0; i < m.v.size(); ++i) {
+            const float* s = &sg.v[i * 8];
+            LevelVertex& q = m.v[i];
+            q.p = glm::vec3(s[0], s[1], s[2]); q.n = glm::vec3(s[3], s[4], s[5]); q.u = s[6]; q.v = s[7];
+        }
         models.push_back(std::move(m));
     }
-    std::fclose(fp);
     if (models.empty()) return 0;
     auto find = [&](const char* n) { for (size_t i = 0; i < models.size(); ++i) if (models[i].name == n) return int(i); return 0; };
     const int i_stump = find("stump"), i_fallen = find("fallen"), i_ledger = find("ledger");

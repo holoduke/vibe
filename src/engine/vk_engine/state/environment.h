@@ -6,6 +6,7 @@
 // whole engine. Created and freed in vk_engine/private_state.cpp.
 
 #include "engine/vk_engine.h"
+#include "engine/weather_surface.h"
 
 namespace vibe {
 
@@ -15,7 +16,29 @@ struct VulkanEngine::EnvState {
     float rain = 0.0f;           // rain intensity 0..1
     float snow = 0.0f;           // snow lying on the ground 0..1
     float snowfall = 0.0f;       // snow falling 0..1
-    float wet = 0.0f;            // ground wetness 0..1
+    float wet = 0.0f;            // ground wetness 0..1 (a typical surface: ws.wet_at; the old single number)
+    // Weather on surfaces over time (engine/weather_surface.h; scene.weather / weather_b):
+    // stepped in game time, ws_rate game seconds a real second (the day clock's rate x the test scale).
+    WeatherSurface ws{};
+    float temp_c = 15.0f;        // the air's temperature now (weather_temperature)
+    float ws_rate = 13.5f;
+    float ws_sun = 0.0f;         // direct sun on open ground 0..1, as the step saw it
+    // THE SHELTER MAP (weather_shelter.cpp, shaders/weather_shelter.comp): what is over the ground
+    // round the player, seen from above through the ray-tracing structure - the top of what is solid
+    // (roofs, canopies, bridges, cars) and the leaves of crowns - in a 128 m window of 0.5 m texels
+    // (scene binding 66, scene.weather_c). Read by the raymarched ground (weather_surface.glsl wx_cover).
+    struct Shelter {
+        VkImage image = VK_NULL_HANDLE; VmaAllocation alloc = nullptr; VkImageView view = VK_NULL_HANDLE;
+        VkSampler sampler = VK_NULL_HANDLE;
+        VkDescriptorSetLayout set_layout = VK_NULL_HANDLE; VkDescriptorPool pool = VK_NULL_HANDLE; VkDescriptorSet set = VK_NULL_HANDLE;
+        VkPipelineLayout layout = VK_NULL_HANDLE; VkPipeline pipeline = VK_NULL_HANDLE;
+        VkAccelerationStructureKHR tlas_bound = VK_NULL_HANDLE;
+        bool  failed = false;
+        glm::vec2 corner{ 0.0f };    // world xz of texel (0, 0)'s corner
+        float base_y = 0.0f;         // heights are stored relative to this (half floats)
+        bool  valid = false;         // the whole window has been traced at this corner and base
+        int   next_row = 0;          // (the window is traced a quarter a frame; all of it when it moves)
+    } shelter;
     // Dusk / dawn (environment.cpp): warm-tint amount, the real sun's
     // elevation (-1000 = no clock), and the sky's own sun direction while
     // the sun is under the horizon.

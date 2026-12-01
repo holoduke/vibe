@@ -1147,11 +1147,12 @@ void main() {
             albedo *= m * mix(vec3(1.0, 0.99, 0.96), vec3(1.0), big);
         }
         float rain_pool = 0.0, rain_wet = 0.0;
-        if (!is_terrain_pre && !is_mesh_draw && albedo_idx_raw == 5 && N.y > 0.85 && scene_wet() > 0.02) {
+        if (!is_terrain_pre && !is_mesh_draw && albedo_idx_raw == 5 && N.y > 0.85 && max(scene_wet(), scene.weather.z) > 0.02) {
             rain_wet = scene_wet();
             float pn = br_noise(vec3(vWorldPos.xz * 0.42, 3.0)) * 0.65 + br_noise(vec3(vWorldPos.xz * 1.5, 9.0)) * 0.35;
-            float thr = 0.66 - 0.30 * rain_wet;
-            rain_pool = smoothstep(thr, thr + 0.05, pn) * smoothstep(0.2, 0.6, rain_wet);
+            float pl = scene.weather.z;              // (the puddles' own level: weather_surface.glsl)
+            float thr = 0.66 - 0.30 * pl;
+            rain_pool = smoothstep(thr, thr + 0.05, pn) * smoothstep(0.2, 0.6, pl);
             albedo *= mix(1.0, 0.72, rain_wet) * mix(1.0, 0.50, rain_pool);
             N = normalize(mix(N, vec3(0.0, 1.0, 0.0), rain_pool));
         }
@@ -1217,6 +1218,7 @@ void main() {
             rmf = vec2(clamp(g_people_rough, 0.04, 1.0), 0.0);
         }
         outGBuffer1 = vec4(octa_encode(N), is_terrain_pre ? terrain_pom_vis : rmf.x, gbuf_flags(is_foliage_px, rmf.y));
+        if (g_people_mat > 0) outGBuffer1 = people_gbuf1(N, outGBuffer1);     // (hair's direction / the eye's occlusion in .b: people_gbuf.glsl)
         return;
     }
 
@@ -1231,5 +1233,6 @@ void main() {
     if (cd_leaf2) rmf.x = veg_imp ? 0.902 : min(length(vWorldPos - scene.camera_pos.xyz) * 0.005 + 0.45, 0.99);
     if (g_people_mat > 0) rmf = vec2(clamp(g_people_rough, 0.04, 1.0), 0.0);
     outGBuffer1 = vec4(octa_encode(N), is_terrain_pre ? terrain_pom_vis : rmf.x, gbuf_flags(is_foliage_px, rmf.y));
+    if (g_people_mat > 0) outGBuffer1 = people_gbuf1(N, outGBuffer1);
 }
 

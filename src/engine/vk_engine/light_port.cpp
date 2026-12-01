@@ -135,9 +135,12 @@ void VulkanEngine::light_port_fill(SceneUBO& d) {
     // VIBE_LEAF_SHADE_OLD=1: leaves / grass in ANY shadow lose 55 % of their sky light again (the
     // old rule; now only under a blocker within a few metres - deferred_lighting.frag 'canopy').
     static const bool leaf_shade_old = [] { const char* e = std::getenv("VIBE_LEAF_SHADE_OLD"); return e && e[0] == '1'; }();
+    // VIBE_OLD_EYES=1: people's eyes as before 2026-12-01 (no cornea / iris refraction, no eye
+    // material - shaders/people.glsl people_eye)
+    static const bool old_eyes = [] { const char* e = std::getenv("VIBE_OLD_EYES"); return e && e[0] == '1'; }();
     const int bits = (contact ? 1 : 0) | (far_ao ? 2 : 0) | (leaf ? 4 : 0) | (albedo ? 8 : 0) |
                      (lamps ? 16 : 0) | ((smarch && light_port_prev_lit() != VK_NULL_HANDLE) ? 32 : 0) |
-                     (leaf_shade_old ? 1024 : 0);
+                     (leaf_shade_old ? 1024 : 0) | (old_eyes ? 4096 : 0);
     // (the terrain's slot in the materials table: rt.cpp - after the brushes, when it is traced)
     d.lp_flags = glm::ivec4(bits, 0, tlas_includes_terrain_blas() ? int(world_.brushes.size()) : -1, 0);
     const glm::mat4& P = current_frame_view_.proj;

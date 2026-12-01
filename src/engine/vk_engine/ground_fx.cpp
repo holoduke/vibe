@@ -410,11 +410,21 @@ void VulkanEngine::gfx_decals_frame() {
     GroundFxState& G = *gfx_;
     G.frame_list.clear();
     G.tiles_x = G.tiles_y = 0;
-    if (!rt_.ground_decals) return;
+    // THE GPU ROUTE (gpu_decals.cpp, 2026-12-01): the authored set goes into the GPU decal store's
+    // authored slots whenever it is made again; the gun's marks go there when they are made
+    // (combat.cpp spawn_impact_decal). Nothing is sent to deferred_lighting.frag then (gfx.dec.w = 0).
+    const bool gpu = gpu_decals_on();
+    static bool gpu_sent = false;                    // (this set is in the GPU store)
+    if (!gpu) gpu_sent = false;
+    if (!rt_.ground_decals) {
+        if (gpu && gpu_sent) { gpu_decals_authored({}); gpu_sent = false; }
+        return;
+    }
     const glm::vec3 eye = current_frame_view_.eye_pos;
     using D = GroundFxState::Decal;
     const glm::ivec2 cell(int(std::floor(eye.x / 64.0f)), int(std::floor(eye.z / 64.0f)));
     const bool home = globe::current().home;
+    if (cell != G.placed_cell) gpu_sent = false;
     if (cell != G.placed_cell) {
         G.placed_cell = cell;
         G.placed.clear();
@@ -497,6 +507,23 @@ void VulkanEngine::gfx_decals_frame() {
             }
         }
         if (G.log) log::infof("[ground_fx] decals: %zu placed round cell (%d, %d)", G.placed.size(), cell.x, cell.y);
+    }
+    if (gpu) {
+        if (!gpu_sent) {
+            std::vector<GpuDecalSpec> set;
+            set.reserve(G.placed.size());
+            for (const D& d : G.placed) {
+                GpuDecalSpec s;
+                s.c = d.c; s.ax = d.ax; s.ay = d.ay; s.az = d.az;
+                s.look = d.kind & 15;
+                s.flags = 1u | 2u | 4u | ((d.kind & kOmni) ? 16u : 0u);       // (gpu_decal.glsl: colour, normal, roughness, any face)
+                s.strength = d.strength; s.seed = d.seed; s.ratio = d.ratio;
+                set.push_back(s);
+            }
+            gpu_decals_authored(set);
+            gpu_sent = true;
+        }
+        return;
     }
     // This frame's: the placed ones and the gun's marks, visible, nearest first.
     struct Cand { float d2; GfxDecalGpu g; };

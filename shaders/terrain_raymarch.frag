@@ -340,6 +340,8 @@ float rmRand(uvec3 seed) {
 layout(set = 0, binding = 32) uniform sampler2D u_cloud_shadow;   // sunlight through the cloud layer (clouds.comp)
 #define CLOUD_SHADOW_MAP u_cloud_shadow
 #include "scene_ubo.glsl"
+#define WX_SHELTER_MAP                 // (scene binding 66: what is over the ground - weather_shelter.cpp)
+#include "weather_surface.glsl"   // weather on surfaces over time: wetness, puddle level, streams (terrain_rm_main_gi.glsl)
 #define VL_SET 0
 #define VL_BINDING 65
 #include "light_list.glsl"       // every local light near the player (lights.cpp): the ground's lamps (terrain_rm_main_gi.glsl)
@@ -1160,6 +1162,7 @@ void main() {
     g_bake_t0 = patch_mode ? pc.grass_params.y : 0.0;
     g_bake_lmin = floor(g_bake_t0 / 8.0);
     g_bake_t0 -= 8.0 * g_bake_lmin;
+    if (g_bake_t0 >= 4.0) { g_bake_t0 -= 4.0; g_bake_top = 6.0; }       // (no far levels: VIBE_NO_GROUND_VT=1 - terrain_rm_bake.glsl)
 #ifdef VIBE_GROUND
     float t = wrec.x;                                // (the ground's hit)
     g_patch_steep = clamp((wrec.y - 3.0) * 2.0, 0.0, 1.0);      // (the weight of the patch mesh over the formula: terrain_rm_heightfield.glsl rm_patch_hit)
@@ -1275,6 +1278,7 @@ void main() {
     g_bake_t0 = patch_mode ? pc.grass_params.y : 0.0;       // (the baked ground texture: with the patches only - terrain_rm_bake.glsl)
     g_bake_lmin = floor(g_bake_t0 / 8.0);                   // (its first level in use rides in the eights)
     g_bake_t0 -= 8.0 * g_bake_lmin;
+    if (g_bake_t0 >= 4.0) { g_bake_t0 -= 4.0; g_bake_top = 6.0; }   // (4 more: no far levels, VIBE_NO_GROUND_VT=1)
     float t = water_only ? raymarchMesh(ro, rd, t_water_plane)
                          : (air ? -1.0 : patch_mode ? rm_patch_hit(ro, rd, t_stop)
                                 : (t_start > 1e8 ? -1.0 : raymarch(ro, rd, t_stop, t_start)));
@@ -1601,12 +1605,25 @@ void main() {
 #undef RM_PART
 #ifdef VIBE_BAKE
     {
-        bool use = nor.y > 0.6 && !(water_on && pos.y < water_y + 0.05) && !(abs(pos.x) < 11.3 && abs(pos.z) < 11.3);
+        // (steep goes by the LANDSCAPE's slope under the texel - a picture from above has too few texels
+        //  down a wall -, not by the material's own normal: a pebble's or a clod's steep side made single
+        //  texels unusable and left speckles and whole banks to the per-pixel path)
+        // (the slope of the surface the patch mesh draws, over a metre or two texels)
+        float land_ny;
+        {
+            float le = max(pc.model[0].z * 2.0, 0.5);
+            float lx = rm_patch_height(bake_xz + vec2(le, 0.0), pc.model[0].w, false) - rm_patch_height(bake_xz - vec2(le, 0.0), pc.model[0].w, false);
+            float lz = rm_patch_height(bake_xz + vec2(0.0, le), pc.model[0].w, false) - rm_patch_height(bake_xz - vec2(0.0, le), pc.model[0].w, false);
+            land_ny = 2.0 * le * inversesqrt(4.0 * le * le + lx * lx + lz * lz);
+        }
+        bool use = land_ny > 0.6 && !(water_on && pos.y < water_y + 0.05) && !(abs(pos.x) < 11.3 && abs(pos.z) < 11.3);
+        // (VIBE_TEST_GROUND_VT=1, model[1].x: the far levels - texels of 0.96 m and more - tinted magenta)
+        if (pc.model[1].x > 0.5 && pc.model[0].z > 0.9) mate = mix(mate, vec3(0.6, 0.0, 0.6), 0.6);
         outColor = vec4(sqrt(clamp(mate, vec3(0.0), vec3(1.0))), clamp(g_gnd_ssdm_h / kGndSsdmMax, 0.0, 1.0));
         outMotion = nor.xz * 0.5 + 0.5;
         // (ground under the water: 0.5 - not for the ground pass, but the bed seen through the water
         //  reads it, so the bed under the shallows is the same material as the bank beside it)
-        bool use_bed = !use && nor.y > 0.6 && water_on && pos.y < water_y + 0.05 && !(abs(pos.x) < 11.3 && abs(pos.z) < 11.3);
+        bool use_bed = !use && land_ny > 0.6 && water_on && pos.y < water_y + 0.05 && !(abs(pos.x) < 11.3 && abs(pos.z) < 11.3);
         outGBuffer0 = vec4(hw_pave, sand_cov, hw_gloss, use ? 1.0 : (use_bed ? 0.5 : 0.0));
         outGBuffer1 = vec4(0.0);
     }
@@ -1664,6 +1681,13 @@ void main() {
         float fa = distanceFogAmount(pos, scene.camera_pos.xyz);
         col = mix(col, scene.distance_fog_color.rgb, fa);
     }
+#if !defined(VIBE_WATER)
+    // (VIBE_RM_SKIP views of the material, unlit - to compare the baked ground texture with the per-pixel
+    //  path, VIBE_TERRAIN_BAKE=0. Every bit is taken: 256 + 262144 = 262400 the albedo (x 2), + 8192 =
+    //  270592 the normal, + 4096 = 266496 asphalt share, sand cover, gloss)
+    if (RMDBG(256) && RMDBG(262144))
+        col = RMDBG(4096) ? g_dbg_mat : RMDBG(8192) ? g_dbg_nor * 0.5 + 0.5 : g_dbg_mate * 2.0;
+#endif
     outColor = vec4(col, 1.0);
 #ifndef VIBE_WATER
     outGBuffer0 = vec4(clamp(col, vec3(0.0), vec3(1.0)), 8.0 / 255.0);

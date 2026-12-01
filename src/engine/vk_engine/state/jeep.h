@@ -37,6 +37,7 @@ struct VulkanEngine::JeepState {
         hx += 0.12f;
     }
     float puff_acc = 0.0f;
+    float dust_acc[4] = {};       // (jeep_marks: the wheels' dust as GPU particles, engine/gpu_particles.h)
     float test_t = 0.0f;
     float tc = 1.0f;                   // traction control: the share of the throttle let through
     // Turbo boost (Sprint, while on the throttle): a tank of 3.2 s of extra push. It fills again by
@@ -54,6 +55,12 @@ struct VulkanEngine::JeepState {
     // Blown off by driving - speed x time, gone after about a minute - and settling again on a
     // car that stands in falling snow.
     float snow = 1.0f;
+    // Its own wetness 0..1 and whether a roof is over it (engine/weather_surface.h car_weather_step;
+    // jeep.cpp car_weather_tick): wet in the open in rain, dries under a roof and as it drives.
+    // From 2026-12-01 `snow` above is absolute (0..1 of a full cover), not a share of the ground's.
+    float wet = 0.0f;
+    bool  roofed = false;
+    float roof_check = 0.0f;           // (real seconds to the next look up for a roof)
     // Lights: head lights on / off (L), brake lights by the pedal. Where they are (the car's
     // frame), and which drawn parts are lamps (1 head, 2 tail).
     bool      lights_on = false, prev_l = false, prev_mm = false;

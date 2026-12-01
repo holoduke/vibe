@@ -451,6 +451,9 @@ struct SceneUBO {
     glm::vec4  water_wet;        // materials at the water: switches, growth rate, band heights (water_wet.cpp; scene_ubo.glsl water_wet)
     glm::vec4  water_grid;       // the sea's projected grid, foam lift, lamp glint, in-water fog light (water_wet.cpp)
     glm::vec4  car_flex;         // the driven car's live twist and bend (jeep.cpp jeep_flex_fill; scene_ubo.glsl car_flex)
+    glm::vec4  weather;          // weather on surfaces: film, air drying, puddle level, runoff (engine/weather_surface.h; descriptors.cpp)
+    glm::vec4  weather_b;        // sun drying, drops on glass, temperature (C), rain now
+    glm::vec4  weather_c;        // the shelter map: corner x z, size (m; 0 = none), base y (weather_shelter.cpp)
 };
 // Materials at the water and the sea's surface switches (water_wet.cpp): fills water_wet / water_grid.
 void water_wet_fill(SceneUBO& d);

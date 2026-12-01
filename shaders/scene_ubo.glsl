@@ -232,6 +232,16 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     //   tex_params.w -3 / -4): x twist (rad per m along the car), y bend (m per m2), z the length's
     //   middle, w the twist's axis height (the car's own frame)
     vec4   car_flex;
+    // Weather on surfaces over time (engine/weather_surface.h, stepped by environment.cpp; read by
+    // weather_surface.glsl): weather.x = the film of water the rain left (0..1), .y = the drying done
+    // since by the air and wind (1 = a standard surface is dry), .z = the puddles' level 0..1,
+    // .w = water running down steep faces 0..1. weather_b.x = the extra drying of a sunlit surface,
+    // .y = drops on glass 0..1, .z = the air's temperature (C), .w = rain falling now 0..1.
+    vec4   weather;
+    vec4   weather_b;
+    // weather_c: the shelter map (weather_shelter.cpp, scene binding 66): xy the world xz of its corner,
+    // z its size (m; 0 = no map), w the height its heights are measured from.
+    vec4   weather_c;
 } scene;
 #define SW_ON(bit) ((int(scene.water_wet.x + 0.5) & (bit)) != 0)
 
@@ -380,9 +390,21 @@ float car_snow_at(vec3 wp, out vec2 local) {
         if (e.x <= 0.0) break;
         vec2 d = wp.xz - c.xy;
         float along = dot(d, c.zw), across = dot(d, vec2(-c.w, c.z));
-        if (abs(along) < e.y && abs(across) < e.x && wp.y > e.z + 0.35 && wp.y < e.z + 2.6) { local = vec2(across, along) + vec2(17.0, 31.0); return e.w; }
+        if (abs(along) < e.y && abs(across) < e.x && wp.y > e.z + 0.35 && wp.y < e.z + 2.6) { local = vec2(across, along) + vec2(17.0, 31.0); return min(fract(e.w) / 0.999, 1.0); }
     }
     return 1.0;
+}
+// A car's own wetness (2026-12-01; jeep.cpp jeep_snow_fill packs it in the whole part of car_snow's
+// w, x 255): 0..1 on one of the listed cars, -1 elsewhere (weather_surface.glsl decides then).
+float car_wet_at(vec3 wp) {
+    for (int i = 0; i < 8; ++i) {
+        vec4 c = scene.car_snow[2 * i], e = scene.car_snow[2 * i + 1];
+        if (e.x <= 0.0) break;
+        vec2 d = wp.xz - c.xy;
+        float along = dot(d, c.zw), across = dot(d, vec2(-c.w, c.z));
+        if (abs(along) < e.y && abs(across) < e.x && wp.y > e.z - 0.2 && wp.y < e.z + 2.8) return floor(e.w) / 255.0;
+    }
+    return -1.0;
 }
 float snow_cover(vec3 n, vec3 wp) {
     float s = scene_snow();

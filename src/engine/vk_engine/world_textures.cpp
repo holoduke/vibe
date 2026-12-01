@@ -131,8 +131,7 @@ static std::string resolve_tex_path(const std::string& tail) {
         "../../assets/tex/" + tail,
     };
     for (const std::string& p : roots) {
-        std::ifstream f(p);
-        if (f.good()) return p;
+        if (texture_file_exists(p)) return p;   // (or its packed copy: a release)
     }
     return std::string();
 }
@@ -224,8 +223,7 @@ void VulkanEngine::init_textures() {
             "../../assets/tex/" + tail,
         };
         for (const std::string& p : roots) {
-            std::ifstream f(p);
-            if (f.good()) return p;
+            if (texture_file_exists(p)) return p;   // (or its packed copy: a release)
         }
         return std::string();
     };
@@ -268,7 +266,7 @@ void VulkanEngine::init_textures() {
                 continue;
             }
             TextureCpuPixels cpu = futs[i].get();
-            if (!cpu.pixels) {
+            if (!cpu.loaded()) {
                 log::warnf("[texture] %s decode failed",
                             items[i].first.c_str());
                 continue;
@@ -328,7 +326,7 @@ void VulkanEngine::init_textures() {
             // Re-do the path probe-log on miss so users still see which
             // file was missing.
             if (cpu.size() <= static_cast<size_t>(ni) ||
-                !cpu[ci].pixels) {
+                !cpu[ci].loaded()) {
                 log::warnf("[texture] %s missing on every probe path",
                             specs[i].color_jpg);
             } else {
@@ -344,7 +342,7 @@ void VulkanEngine::init_textures() {
                 }
             }
             if (cpu.size() <= static_cast<size_t>(ni) ||
-                !cpu[ni].pixels) {
+                !cpu[ni].loaded()) {
                 log::warnf("[texture] %s missing on every probe path",
                             specs[i].normal_jpg);
             } else {
@@ -381,7 +379,7 @@ void VulkanEngine::init_textures() {
             finish_background_decode(world_spom_decode_handle_);
         world_spom_decode_handle_ = {};
         for (int i = 0; i < 4; ++i) {
-            if (cpu.size() <= static_cast<size_t>(i) || !cpu[i].pixels) {
+            if (cpu.size() <= static_cast<size_t>(i) || !cpu[i].loaded()) {
                 log::warnf("[texture] %s missing on every probe path",
                             kWorldSpomPaths[i]);
                 continue;
@@ -419,8 +417,7 @@ void VulkanEngine::init_textures() {
             std::string("../../assets/stylized_grass/stylized-grass1-bl/") + tail,
         };
         for (const std::string& p : roots) {
-            std::ifstream f(p);
-            if (f.good()) return p;
+            if (texture_file_exists(p)) return p;   // (or its packed copy: a release)
         }
         return std::string();
     };
@@ -539,8 +536,7 @@ void VulkanEngine::init_textures() {
             std::string("../../assets/rocky_terrain/rocky-rugged-terrain-bl/") + tail,
         };
         for (const std::string& p : roots) {
-            std::ifstream f(p);
-            if (f.good()) return p;
+            if (texture_file_exists(p)) return p;   // (or its packed copy: a release)
         }
         return std::string();
     };

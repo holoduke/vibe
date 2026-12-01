@@ -1,0 +1,46 @@
+#version 460
+#extension GL_EXT_ray_query : require
+// THE SHELTER MAP (weather_shelter.cpp; read by weather_surface.glsl wx_cover): what is over the
+// ground round the player, seen from above - the reference game's top-down capture of objects,
+// made here with one ray straight down per texel through the ray-tracing structure.
+//   r = the height of the top of what is solid over the texel (a roof, a canopy, a bridge's deck,
+//       a car), relative to pc.win.w; -1000 = nothing
+//   g = how much the leaves of crowns over it hold back, 0 .. 0.95 (leaf cards met above the solid)
+//   b = the height of the lowest leaf met, relative to pc.win.w; -1000 = none
+// A point lower than r by more than a few decimetres is under a roof: no rain, no snow there.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform accelerationStructureEXT topLevelAS;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D o_map;
+layout(push_constant) uniform PC {
+    vec4 win;    // xy world xz of the corner, z metres a texel, w the base height
+    vec4 ray;    // x the rays' start above the base, y their length, z the first row, w unused
+} pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy) + ivec2(0, int(pc.ray.z));
+    ivec2 sz = imageSize(o_map);
+    if (p.x >= sz.x || p.y >= sz.y) return;
+    vec2 xz = pc.win.xy + (vec2(p) + 0.5) * pc.win.z;
+    vec3 o = vec3(xz.x, pc.win.w + pc.ray.x, xz.y);
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq, topLevelAS, gl_RayFlagsNoneEXT, 0x01u, o, 0.0, vec3(0.0, -1.0, 0.0), pc.ray.y);
+    float T = 1.0, t_leaf = -1.0;
+    while (rayQueryProceedEXT(rq)) {
+        // (the only candidates are the alpha-tested leaf cards: each counts as some leaves - the
+        //  texture is not read here; the solid geometry is opaque and commits by itself)
+        if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+            float t = rayQueryGetIntersectionTEXT(rq, false);
+            T *= 0.72;
+            t_leaf = max(t_leaf, t);
+        }
+    }
+    float top = -1000.0;
+    if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+        float t = rayQueryGetIntersectionTEXT(rq, true);
+        top = o.y - t - pc.win.w;
+        if (t_leaf > t) { t_leaf = t; }          // (leaves under the roof do not count as a crown)
+    }
+    float crown = min(1.0 - T, 0.95);
+    float leaf_lo = t_leaf >= 0.0 ? o.y - t_leaf - pc.win.w : -1000.0;
+    imageStore(o_map, p, vec4(top, crown, leaf_lo, 1.0));
+}

@@ -156,6 +156,34 @@ void VulkanEngine::init_rock_bake() {
         log::warnf("[rocks] assets/rocks/kit_bake.bin %s - the rock kit has no bake and steep rock no breaker pattern (tools/rocks/make_formations.py makes it)",
                    fmt_ok ? "missing or not understood" : "cannot be used: no two-channel block format on this GPU");
     }
+    // THE VRAM BUDGET: with less than 6 GB of video memory for the game (a smaller card, or other
+    // programs holding it - VK_EXT_memory_budget), the array starts at its second mip: a quarter of
+    // its ~370 MB, the rocks a little softer close up. VIBE_ROCK_BAKE_HALF=1 / =0 forces it.
+    if (ok && hdr[2] >= 2 && (hdr[0] >> 1) >> (hdr[2] - 2) >= 4) {
+        bool drop = false;
+        if (const char* e = std::getenv("VIBE_ROCK_BAKE_HALF")) drop = std::atoi(e) != 0;
+        else {
+            const VkPhysicalDeviceMemoryProperties* mp = nullptr;
+            vmaGetMemoryProperties(allocator_, &mp);
+            VmaBudget bud[VK_MAX_MEMORY_HEAPS]{};
+            vmaGetHeapBudgets(allocator_, bud);
+            double budget = 0.0;
+            for (uint32_t h = 0; h < mp->memoryHeapCount; ++h)
+                if (mp->memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) budget += double(bud[h].budget);
+            drop = budget > 0.0 && budget < 6.0 * 1073741824.0;
+        }
+        if (drop) {
+            size_t per = 0, top = (hdr[0] / 4) * (hdr[0] / 4) * 16;
+            for (uint32_t m = 0; m < hdr[2]; ++m) { const size_t s = hdr[0] >> m; per += (s / 4) * (s / 4) * 16; }
+            std::vector<uint8_t> out;
+            out.reserve((per - top) * hdr[1]);
+            for (uint32_t l = 0; l < hdr[1]; ++l)
+                out.insert(out.end(), data.begin() + per * l + top, data.begin() + per * (l + 1));
+            data.swap(out);
+            hdr[0] >>= 1; hdr[2] -= 1;
+            log::infof("[rocks] little video memory: the bake array starts at %u (its largest mip dropped)", hdr[0]);
+        }
+    }
     B.size = int(hdr[0]); B.layers = int(hdr[1]); B.mips = int(hdr[2]); B.pieces = int(hdr[3]);
 
     VkImageCreateInfo ici{};
@@ -173,6 +201,7 @@ void VulkanEngine::init_rock_bake() {
     VmaAllocationCreateInfo aci{};
     aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     vk_check(vmaCreateImage(allocator_, &ici, &aci, &B.image, &B.alloc, nullptr), "rock bake image");
+    vmaSetAllocationName(allocator_, B.alloc, "rock bake array");
     VkImageViewCreateInfo vci{};
     vci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     vci.image = B.image;

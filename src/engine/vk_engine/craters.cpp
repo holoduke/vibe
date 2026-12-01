@@ -249,6 +249,17 @@ void VulkanEngine::make_crater(glm::vec3 pos, float size) {
 
     tp[5] = lap();   // grass mask
     drop_loose_objects(pos, Rc * 1.05f);
+    // CRATER EARTH (gpu_decals.cpp): burnt soil in the bowl and the dark earth thrown round it - a
+    // box from the floor to above the rim, projected straight down. Stays 20 minutes.
+    if (gpu_decals_on()) {
+        GpuDecalSpec s;
+        s.c = glm::vec3(pos.x, h0 - 0.5f * D + 0.5f * rimh, pos.z);
+        s.ax = glm::vec3(Rmax, 0.0f, 0.0f); s.az = glm::vec3(0.0f, 0.0f, Rmax);
+        s.ay = glm::vec3(0.0f, 0.5f * (D + rimh) + 1.0f, 0.0f);
+        s.look = 12; s.flags = 1u | 2u | 4u;            // crater earth (decal_looks.glsl): colour, normal, roughness
+        s.ratio = 0.9f; s.seed = phase; s.life = 1200.0f; s.fade_in = 0.4f; s.fade_out = 300.0f;
+        gpu_decal_add(s);
+    }
     log::infof("[crater] r %.1f m depth %.1f m at (%.0f, %.0f, %.0f): %dx%d cells, %.2f ms "
                "(drain %.2f, heights %.2f, gpu copies %.2f, physics %.2f, reseat %.2f, grass mask %.2f)",
                Rc, D, pos.x, pos.y, pos.z, rw, rh,

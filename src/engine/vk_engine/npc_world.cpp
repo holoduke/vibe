@@ -822,9 +822,11 @@ void VulkanEngine::npc_tick(float dt) {
     // (w-<who>: a woman who fits - the builds' captures, player_body.cpp people_look.) The
     // nearest to where the game started that fits. <degrees>: 0 looks them
     // in the face, 90 from their right side, 180 from behind; <height> above their feet.
+    // A fifth number, <aim>: the height over the feet the eye looks at (default 1.05, sitting
+    // 0.95; 1.6 for a face close up).
     if (static const char* nc = std::getenv("VIBE_NPC_CAM"); nc) {
-        char who[32] = { 0 }; float dist = 3.0f, ang = 35.0f, up = 1.45f;
-        std::sscanf(nc, "%31[^,],%f,%f,%f", who, &dist, &ang, &up);
+        char who[32] = { 0 }; float dist = 3.0f, ang = 35.0f, up = 1.45f, aim = -1.0f;
+        std::sscanf(nc, "%31[^,],%f,%f,%f,%f", who, &dist, &ang, &up, &aim);
         const bool woman = std::strncmp(who, "w-", 2) == 0;
         const std::string w(woman ? who + 2 : who);
         static int held = -1;
@@ -872,7 +874,7 @@ void VulkanEngine::npc_tick(float dt) {
             if (sits) feet.y -= float(npc::kSeatHeightCm[v.style == 1 ? 1 : 0]) * 0.01f;
             const float a = v.yaw + glm::radians(ang);
             const glm::vec3 eye = feet + glm::vec3(std::sin(a) * dist, up, -std::cos(a) * dist);
-            const glm::vec3 d = glm::normalize(feet + glm::vec3(0.0f, sits ? 0.95f : 1.05f, 0.0f) - eye);
+            const glm::vec3 d = glm::normalize(feet + glm::vec3(0.0f, aim > 0.0f ? aim : (sits ? 0.95f : 1.05f), 0.0f) - eye);
             player_.position = eye - (player_.eye_position() - player_.position);
             player_.velocity = glm::vec3(0.0f);
             player_.yaw = std::atan2(d.x, -d.z);
@@ -1572,6 +1574,11 @@ void VulkanEngine::npc_pose(float dt) {
         } else if (near_[k].d < 7.0f && !a.seated && !run && !loop_seat && v.act == npc::Act::None) {
             // (the soldiers on their run, and with VIBE_NPC_NO_LIFE everybody: somebody near looks at the player)
             in.has_look_at = true; in.look_at = glm::vec3(glm::inverse(rf.model) * glm::vec4(cam, 1.0f));
+        }
+        // VIBE_TEST_LOOK_CAM=1: everybody near keeps looking at the camera (eye and face captures)
+        if (static const bool kLookCam = std::getenv("VIBE_TEST_LOOK_CAM") != nullptr; kLookCam && near_[k].d < 12.0f) {
+            in.has_look_at = true; in.look_at = glm::vec3(glm::inverse(rf.model) * glm::vec4(cam, 1.0f));
+            in.look_weight = 50.0f; in.look_id = 1;
         }
         in.teleported = a.fresh_pose && !a.seated;
         in.lod = a.lod;

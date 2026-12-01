@@ -29,6 +29,7 @@
 #include <vector>
 
 namespace vibe {
+void process_memory_mb(double& working, double& committed);   // (mem_log.cpp)
 extern size_t g_hw_bridge_col_begin, g_hw_bridge_col_end;      // (bridges.cpp)
 
 void VulkanEngine::init_world() {
@@ -39,6 +40,16 @@ void VulkanEngine::init_world() {
         const double ms = std::chrono::duration<double, std::milli>(now - t_prev).count();
         t_prev = now;
         if (li && ms > 30.0) log::infof("[world-step] up to line %d: %.0f ms", line, ms);
+        // VIBE_LOG_MEM=1: the steps that commit 40 MB or more of RAM
+        static const bool lm = std::getenv("VIBE_LOG_MEM") != nullptr;
+        static double prev_pv = -1.0;
+        if (lm) {
+            double ws = 0.0, pv = 0.0;
+            process_memory_mb(ws, pv);
+            if (prev_pv >= 0.0 && std::abs(pv - prev_pv) >= 40.0)
+                log::infof("[world-step] up to line %d: ram committed %+.0f MB (now %.0f MB, %.0f MB in use)", line, pv - prev_pv, pv, ws);
+            prev_pv = pv;
+        }
     };
 #define WTM() wtm_(__LINE__)
     // load_settings() runs AFTER init_world, but world generation (road

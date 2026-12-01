@@ -22,3 +22,5 @@ particular:
 - Textures, sky and models under assets/: the licences of their sources.
 - NVIDIA DLSS / Streamline and AMD FidelityFX binaries shipped with releases:
   the licences of NVIDIA and AMD.
+- bc7enc (tools/third_party/bc7enc, Richard Geldreich, Jr.): MIT or public domain - the BC7
+  encoder of the release packer (tools/texpack), not linked into the game.

@@ -99,6 +99,7 @@ bool make_image(VkDevice dev, VmaAllocator al, VkFormat fmt, uint32_t w, uint32_
     VmaAllocationCreateInfo aci{};
     aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     if (vmaCreateImage(al, &ici, &aci, &img, &alloc, nullptr) != VK_SUCCESS) return false;
+    vmaSetAllocationName(al, alloc, "part impostor atlas");
     VkImageViewCreateInfo vci{};
     vci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     vci.image = img;

@@ -79,8 +79,18 @@ struct VulkanEngine::PartCullState {
         }
     };
     struct ArenaEntry { uint32_t vfirst = 0, vcount = 0, ifirst = 0, icount = 0; uint64_t used = 0; };
-    static constexpr uint32_t kArenaVerts = 4u << 20;        // 4 M vertices (128 MB)
-    static constexpr uint32_t kArenaIdx   = 16u << 20;       // 16 M indices (64 MB)
+    // The arena starts small and doubles when a part does not fit (mesh_part_cull.cpp arena_grow:
+    // the old contents copied on the GPU, the old buffer freed when no frame in flight reads it),
+    // up to these: 4 M vertices (128 MB), 16 M indices (64 MB).
+    static constexpr uint32_t kArenaVerts = 4u << 20;
+    static constexpr uint32_t kArenaIdx   = 16u << 20;
+    static constexpr uint32_t kArenaVerts0 = 512u << 10;     // at the start: 16 MB
+    static constexpr uint32_t kArenaIdx0   = 2u << 20;       //               8 MB
+    struct ArenaGrow { VkBuffer from = VK_NULL_HANDLE, to = VK_NULL_HANDLE; VkDeviceSize bytes = 0; };
+    std::vector<ArenaGrow> arena_grow_copies;                 // this frame's: recorded before the parts' copies
+    struct ArenaRetired { uint64_t frame = 0; VkBuffer buf = VK_NULL_HANDLE; VmaAllocation alloc = nullptr; };
+    std::vector<ArenaRetired> arena_retired;                 // old buffers, freed from that frame on
+    uint64_t arena_grown_frame[2] = { ~0ull, ~0ull };         // (one growth a frame of each buffer)
     std::unordered_map<ArenaKey, ArenaEntry, ArenaKeyHash> arena;
     std::vector<std::pair<uint64_t, ArenaEntry>> arena_dead;  // (frame from which its ranges are free, ranges)
     RangeAlloc vtx, idx;

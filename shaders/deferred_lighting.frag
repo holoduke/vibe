@@ -228,6 +228,8 @@ bool any_hit_m(vec3 origin, vec3 dir, float t_max, uint mask) {
 bool any_hit(vec3 origin, vec3 dir, float t_max) {
     return any_hit_m(origin, dir, t_max, 0x01u);
 }
+#define WX_RAYS
+#include "weather_surface.glsl"      // weather on surfaces over time: wetness, streams, the ray up (wx_*)
 
 // ---- True colour at a bounce / reflection hit (scene.lp_flags bit 8; light_port.cpp) ----
 // The TLAS instances' materials table (rt.cpp: three vec4 a slot, the slot is the instance's
@@ -534,6 +536,7 @@ vec2 env_brdf_approx(float NoV, float r) {
 float spec_occlusion(float NoV, float ao, float r) {
     return clamp(pow(NoV + ao, exp2(-16.0 * r - 1.0)) - 1.0 + ao, 0.0, 1.0);
 }
+#include "people_light.glsl"   // people close up: hair strands, cloth sheen (and people_gbuf.glsl: what gbuffer1.b holds for them)
 
 // Distance-LOD sample reducer — same as cube.frag's lod_samples. Close
 // pixels get the full requested count; far pixels collapse toward 1.
@@ -619,6 +622,12 @@ void main() {
         // terrain: snow / wet-ish rock smoother than soil and grass
         ? mix(0.92, 0.48, smoothstep(0.45, 0.75, dot(g0.rgb, vec3(0.333))))
         : clamp(g1.b, 0.05, 1.0);
+    // People (people_gbuf.glsl): for hair .b is the strand's direction, for the eye its occlusion;
+    // their roughness is fixed.
+    vec3  hair_T = vec3(0.0, -1.0, 0.0);
+    float eye_ao = 1.0;
+    if (material_id == 9)  { hair_T = people_tangent_decode(N, g1.b); roughness = kPeopleHairRough; }
+    if (material_id == 10) { eye_ao = g1.b; roughness = kPeopleCorneaRough; }
     // DECALS (ground_decals.glsl): moss, damp, dirt, oil, litter, cracks, mud, the gun's marks -
     // projected onto what the G-buffer holds, the surface's high points poking through. On the
     // raymarched ground (material 8, lit already) they tint the lit colour instead (gd_tint).
@@ -635,28 +644,56 @@ void main() {
     // Rain: wet surfaces are darker (water fills the pores, light is
     // trapped) and much smoother (a film of water). Mostly on faces the
     // rain can reach; leaves just get glossier.
+    // WEATHER OVER TIME (2026-12-01; weather_surface.glsl, engine/weather_surface.h): the wetness is
+    // the film the rain left less what has dried since, at the surface's own rate (porous and
+    // upright faster, smooth slower, under a crown slower) and - once the sun's shadow is known,
+    // below ("weather: the sun's share") - faster in the sun. Skin only takes a sheen, hair darkens.
+    // Heavy rain runs down steep faces in streams.
+    vec3  wx_alb0 = albedo;
+    float wx_r0 = roughness, wx_scale = 0.0, wx_rt = 1.0, wx_st = 0.0, wx_sc = 0.0, wx_car = -1.0;
+    bool  wx_on = false;
     {
-        float wet = scene_sheltered(world_pos) ? 0.0 : scene_wet();       // (dry under a roof)
-        if (wet > 0.01) {
-            float up = mix(0.35, 1.0, smoothstep(-0.2, 0.6, N.y));
-            float wk = wet * up;
-            if (!leafy && metallic < 0.5) albedo *= mix(1.0, 0.58, wk);
-            roughness = mix(roughness, min(roughness, 0.16), wk * 0.85);
-        }
+        float wx_d = distance(world_pos, scene.camera_pos.xyz);
+        bool  wet_here = scene.weather.x > 0.01 && !scene_sheltered(world_pos);       // (dry under a listed roof)
         // Winter: snow on what faces up - roofs, wall tops, branches, stones.
         // (not on the player's own arms and gun: they are within a metre of the eye - they came out white)
-        float sc = distance(world_pos, scene.camera_pos.xyz) < 1.3 ? 0.0 : snow_cover(N, world_pos);
+        float sc = wx_d < 1.3 ? 0.0 : snow_cover(N, world_pos);
         // (2026-11-28, the owner: "in winter many inside places are white". Snow kept off only the listed
         //  shelters (scene_sheltered: the station, the airfield); every other roof - the office, the castle's
-        //  halls, bridges, the mart's canopy - had snow on the floor under it. Now one ray straight up: if
-        //  anything is over the surface within 40 m, no snow fell on it. Under a tree's crown little does
-        //  either, as in a real wood.)
-        if (sc > 0.001 && any_hit(world_pos + N * 0.05 + vec3(0.0, 0.05, 0.0), vec3(0.0, 1.0, 0.0), 40.0)) sc = 0.0;
-        if (sc > 0.001) {
-            albedo = mix(albedo, vec3(0.86, 0.89, 0.93), sc * (leafy ? 0.75 : 1.0));
-            roughness = mix(roughness, 0.8, sc);
+        //  halls, bridges, the mart's canopy - had snow on the floor under it. One ray straight up: if
+        //  anything solid is over the surface within 40 m, no snow and no rain fell on it. Under a tree's
+        //  crown less of either does, as in a real wood. Rain: within 150 m only.)
+        // (a car carries its own wetness - wet out in the rain, drying under a roof and as it drives:
+        //  jeep.cpp car_weather_tick; car_wet_at -1 = not on a listed car)
+        wx_car = car_wet_at(world_pos);
+        if (wx_car >= 0.0) wet_here = wx_car > 0.003;
+        float canopy = 0.0;
+        if (sc > 0.001 || (wet_here && wx_d < 150.0 && wx_car < 0.0)) {
+            canopy = wx_sky_cover(world_pos + N * 0.05 + vec3(0.0, 0.05, 0.0));
+            if (canopy >= 1.0) { sc = 0.0; wet_here = false; }
+            sc *= 1.0 - canopy;
         }
+        if (wet_here) {
+            wx_on = true;
+            float up = mix(0.35, 1.0, smoothstep(-0.2, 0.6, N.y));
+            wx_scale = up * (1.0 - 0.6 * canopy);                     // (less rain gets under a crown ...)
+            wx_rt = wx_rate(roughness, N) * (leafy ? 1.3 : 1.0) * (metallic > 0.5 ? 0.8 : 1.0) * mix(1.0, 0.45, canopy);   // (... and it dries slower there)
+            vec3 tilt;
+            wx_st = wx_streams(world_pos, N, scene.water_params.w, wx_d * 1.2 * scene.viewport.w, tilt) * (1.0 - canopy);
+            if (wx_car >= 0.0) wx_st *= wx_car * step(0.03, scene.weather_b.w);      // (on a car: only while it rains on it)
+            if (wx_st > 0.001) N = normalize(N + tilt * wx_st);
+        }
+        wx_sc = sc;
     }
+    // (the look of the weather on the surface, from its dry albedo / roughness: wet k, then snow)
+    #define WX_LOOK(wk_) { \
+        float wk__ = max((wk_), wx_st); \
+        if (material_id == 4)      { albedo *= mix(1.0, 0.94, wk__); roughness = mix(roughness, min(roughness, 0.22), wk__); } \
+        else if (material_id == 9) { albedo *= mix(1.0, 0.55, wk__); roughness = mix(roughness, min(roughness, 0.25), wk__); } \
+        else { if (!leafy && metallic < 0.5) albedo *= mix(1.0, 0.58, wk__); \
+               roughness = mix(roughness, min(roughness, wx_st > 0.3 ? 0.06 : 0.16), wk__ * 0.85); } \
+        if (wx_sc > 0.001) { albedo = mix(albedo, vec3(0.86, 0.89, 0.93), wx_sc * (leafy ? 0.75 : 1.0)); roughness = mix(roughness, 0.8, wx_sc); } }
+    if (wx_on || wx_sc > 0.001) WX_LOOK(wx_on ? (wx_car >= 0.0 ? wx_car : wx_wet(wx_rt, 0.5)) * wx_scale : 0.0)
 
     // Pre-shaded materials (5..8 = brush / voxel / water / raymarched
     // terrain) write LIT colour directly into scene_color in the
@@ -678,7 +715,7 @@ void main() {
     // alpha=1/255 for some interpolated cases), and the lighting block
     // multiplies by zero albedo and emits true black. Treat near-zero
     // albedo as "no real gbuffer write here" and pass scene_color.
-    if ((material_id >= 5 && material_id != 9) || material_id == 0 ||          // (9: hair, lit here - people.glsl)
+    if ((material_id >= 5 && material_id != 9 && material_id != 10 && material_id != 11) || material_id == 0 ||          // (9 hair, 10 an eye, 11 cloth: lit here - people.glsl)
         dot(g0.rgb, vec3(1.0)) < 1e-4) {
         // alpha 0 = geometry: carries exact sky COVERAGE through DLSS
         // (sky pixels keep 1, FX multiply it down to transmittance).
@@ -1080,6 +1117,14 @@ void main() {
                 shadow = max(shadow, occ * 0.85);
             }
         }
+    }
+
+    // Weather: the sun's share. A surface in the sun dries faster than one in the shade (the shadow
+    // of now stands for where the sun has lain); the wet look above, again, with it.
+    if (wx_on && wx_car < 0.0 && scene.weather_b.x > 0.005) {
+        float wx_lit = (1.0 - clamp(shadow, 0.0, 1.0)) * smoothstep(0.0, 0.3, ndl_raw);
+        albedo = wx_alb0; roughness = wx_r0;
+        WX_LOOK(wx_wet(wx_rt, wx_lit) * wx_scale)
     }
 
     // ---------------------------------------------------------------
@@ -1779,6 +1824,7 @@ void main() {
     vec3  Vv  = normalize(view_vec);
     float NoV = clamp(dot(N, Vv), 1e-4, 1.0);
     vec3  F0  = mix(vec3(0.04), albedo, metallic);
+    if (material_id == 10) F0 = vec3(0.025);          // (the cornea: n 1.376)
     vec3  diff_albedo = albedo * (1.0 - metallic);
     float a_r = max(roughness * roughness, 0.002);
     // Leaves / blades: the G-buffer normal is the crown's (a blob's, a little jittered per leaf),
@@ -1933,6 +1979,18 @@ void main() {
             spec_ambient = env * F_env * ms_comp * so;
         }
     }
+    // An eye (material 10): the lids and the corners hold back the sky and its reflection
+    // (people.glsl people_eye: the occlusion in gbuffer1.b).
+    if (material_id == 10) { spec_ambient *= eye_ao; ambient_term *= eye_ao; }
+    // Cloth (11): the sky's and the ground's light as a sheen instead of the plain reflection -
+    // the sheen colour (people_light.glsl) times the lobe's directional albedo, which rises toward
+    // the grazing rim (a fit of mine, 0.15 + 0.6 (1 - N.V)^3; the reference's table is not read).
+    if (material_id == 11) {
+        vec3  Rr  = reflect(-Vv, N);
+        vec3  env = mix(ambient_ground * ground_atten, sky_tint * ambient_strength * sky_factor, smoothstep(-0.15, 0.35, Rr.y));
+        float x = 1.0 - NoV;
+        spec_ambient = env * people_sheen_colour(diff_albedo) * (0.15 + 0.6 * x * x * x) * ao_floored;
+    }
     // sky_fill drops out as a separate term — it's been folded into
     // ambient_sky above. Zero it so the addition below stays valid.
     vec3 sky_fill = vec3(0.0);
@@ -2065,9 +2123,31 @@ void main() {
     //    surface's roughness, a sixth of it broad (F0 0.028); the diffuse light reaches past the
     //    terminator, red furthest (light that went under the skin; the screen-space blur of
     //    skin_blur.frag does the rest, over the lit picture).
-    //  * Hair: strands, not a surface - a highlight across them (Kajiya-Kay with the two shifted
-    //    lobes: a white one and a second, coloured by the hair, further down the strand); the
-    //    strands are taken to run down the head (the tangent: down, in the surface).
+    //  * Hair (2026-12-01): strands, not a surface - the reference's three-lobe strand model
+    //    (people_light.glsl people_hair_spec: R, TT, TRT) about each pixel's own strand direction
+    //    (gbuffer1.b, people_gbuf.glsl), and a wrapped multiple-scattering term (people_hair_multi).
+    //  * An eye (10): the cornea's sharp highlight (its occlusion holds it back in the corners), a
+    //    soft wrapped diffuse for the white (light goes into it). The iris was read through the
+    //    cornea already (people.glsl people_eye).
+    //  * Cloth (11): the reference's cloth sheen (people_cloth_spec) in place of the plain highlight.
+    if (material_id == 11) {
+        sun_term = (diff_albedo + people_cloth_spec(N, Vv, L, diff_albedo, roughness) * kPI) * sun_rad;
+    }
+    if (material_id == 10) {
+        vec3  sunE = scene.sun_color.rgb * scene.sun_color.a * sun_gate * sun_tint;
+        float lit  = 1.0 - shadow;
+        vec3  He   = normalize(L + Vv);
+        // (the sun's glint on the cornea - the catch-light: its lobe spread to alpha 0.06, the same
+        //  energy, so that it is a dot of 2 - 3 pixels close up instead of a sub-pixel spark the
+        //  temporal filter averages away; about 3x the brightness of the sunlit skin round it)
+        float ae   = max(a_r, 0.06);
+        float Fe   = f_schlick(vec3(0.025), clamp(dot(Vv, He), 0.0, 1.0)).x;
+        float spec = d_ggx(clamp(dot(N, He), 0.0, 1.0), ae) * v_smith_ggx_correlated(NoV, max(ndl, 1e-4), ae);
+        vec3  wk   = vec3(0.26, 0.20, 0.17);
+        vec3  wrap = clamp((vec3(ndl_raw) + wk) / (1.0 + wk), 0.0, 1.0);
+        sun_term = sunE * lit * (diff_albedo * (1.0 - Fe) * wrap * mix(1.0, eye_ao, 0.5) +
+                                 vec3(spec * Fe * kPI * ndl * term_fade * eye_ao));
+    }
     if (material_id == 4 || material_id == 9) {
         vec3  sunE = scene.sun_color.rgb * scene.sun_color.a * sun_gate * sun_tint;
         float lit  = 1.0 - shadow;
@@ -2084,14 +2164,9 @@ void main() {
             sun_term = sunE * lit * (diff_albedo * (1.0 - Fs) * wrap +
                                      vec3(lobe * Fs * kPI * ndl * term_fade));
         } else {
-            vec3  T  = vec3(0.0, -1.0, 0.0) - N * (-N.y);
-            T = dot(T, T) > 1e-4 ? normalize(T) : normalize(cross(N, vec3(1.0, 0.0, 0.0)));
-            vec3  T1 = normalize(T + N * 0.10), T2 = normalize(T - N * 0.15);
-            float s1 = pow(sqrt(max(1.0 - dot(T1, Hs) * dot(T1, Hs), 0.0)), 90.0);
-            float s2 = pow(sqrt(max(1.0 - dot(T2, Hs) * dot(T2, Hs), 0.0)), 22.0);
-            float facing = smoothstep(-0.1, 0.25, ndl_raw);
-            sun_term = sunE * lit * (diff_albedo * clamp(0.75 * ndl_raw + 0.25, 0.0, 1.0) +
-                                     (vec3(0.22 * s1) + 0.30 * s2 * diff_albedo / max(dot(diff_albedo, vec3(0.333)), 0.05) * 0.5) * facing);
+            // (the multiple-scattering share: the reference keeps it per material - 0.35 here)
+            sun_term = sunE * lit * (people_hair_spec(hair_T, Vv, L, diff_albedo, roughness) * kPI * term_fade +
+                                     people_hair_multi(hair_T, Vv, L, diff_albedo, lit) * 0.35);
         }
     }
     // Light thrown up by the water onto what stands over it and faces it (refl_caustic above).
@@ -2142,6 +2217,7 @@ void main() {
         vec3 Fp = f_schlick(F0, clamp(dot(Vv, Hp), 0.0, 1.0));
         vec3 sp = d_ggx(clamp(dot(N, Hp), 0.0, 1.0), a_r) *
                   v_smith_ggx_correlated(NoV, pndl, a_r) * Fp * ms_comp * kPI;
+        if (material_id == 11) sp = people_cloth_spec(N, Vv, ld, diff_albedo, roughness) * kPI;
         point_term += (diff_albedo * (1.0 - Fp) + sp) * pc.light_col[i].rgb *
                       pc.light_col[i].a * pndl * fall;
     }
@@ -2225,6 +2301,9 @@ void main() {
             vec3 Fl = f_schlick(F0, clamp(dot(Vv, Hl), 0.0, 1.0));
             vec3 sl = d_ggx(clamp(dot(N, Hl), 0.0, 1.0), a_r) * lnorm *
                       v_smith_ggx_correlated(NoV, pndl, a_r) * Fl * ms_comp * kPI;
+            // (people: cloth's sheen and the hair's strand lobes under lamps too - people_light.glsl)
+            if (material_id == 11) sl = people_cloth_spec(N, Vv, lsp, diff_albedo, roughness) * kPI;
+            if (material_id == 9)  sl = people_hair_spec(hair_T, Vv, lsp, diff_albedo, roughness) * kPI / max(pndl, 0.05);
             float lamp_pv = 1.0;
             int slot = int(floor(Lr.info.y + 0.5));
             if (slot >= 0 && slot < 24) LAMP_PLANT_VIS(u_clutter_shadow, world_pos + N * 0.03, slot, lamp_pv)
@@ -2246,6 +2325,8 @@ void main() {
             vec3 Ff = f_schlick(F0, clamp(dot(Vv, Hf), 0.0, 1.0));
             vec3 sf = d_ggx(clamp(dot(N, Hf), 0.0, 1.0), a_r) *
                       v_smith_ggx_correlated(NoV, fl_ndl, a_r) * Ff * ms_comp * kPI;
+            if (material_id == 11) sf = people_cloth_spec(N, Vv, fl_dir, diff_albedo, roughness) * kPI;
+            if (material_id == 9)  sf = people_hair_spec(hair_T, Vv, fl_dir, diff_albedo, roughness) * kPI / max(fl_ndl, 0.05);
             float plant_vis;
             FLASH_PLANT_VIS(u_clutter_shadow, world_pos + N * 0.03, plant_vis)
             // (plants themselves: only a gentle self-shadow, they are thin)

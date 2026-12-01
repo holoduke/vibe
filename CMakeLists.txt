@@ -305,10 +305,17 @@ add_library(vibe_core STATIC
     src/game/tri_collision.cpp
     src/game/level.cpp
     src/game/player.cpp
+    src/game/mesh_pack.cpp
+    src/engine/tex_pack.cpp
+    tools/third_party/bc7enc/bc7enc.cpp
+    tools/third_party/bc7enc/bc7decomp.cpp
+    src/engine/seg_pack.cpp
     src/engine/frustum.cpp
+    src/engine/gpu_particles.cpp
 )
 target_include_directories(vibe_core PUBLIC src)
-target_link_libraries(vibe_core PUBLIC glm::glm)
+target_include_directories(vibe_core PUBLIC tools/third_party/bc7enc)   # (BC7 encoder: engine/tex_cache.cpp, vibe_texpack)
+target_link_libraries(vibe_core PUBLIC glm::glm meshoptimizer)
 target_compile_definitions(vibe_core PUBLIC
     GLM_FORCE_RADIANS
     GLM_FORCE_DEPTH_ZERO_TO_ONE
@@ -355,6 +362,14 @@ target_link_libraries(vibe_animcook PRIVATE vibe_anim_offline)
 # What animation costs for 1 .. 1000 characters on this machine (docs/animation/performance.md).
 add_executable(vibe_animbench tools/anim/bench_main.cpp)
 target_link_libraries(vibe_animbench PRIVATE vibe_anim)
+
+# Release packing (tools/release/stage.sh): textures to BC7 .vtex (src/engine/tex_pack.h, the
+# encoder is tools/third_party/bc7enc, MIT), .mesh text to .pmesh (src/game/mesh_pack.h).
+add_executable(vibe_texpack tools/texpack/texpack_main.cpp)   # (bc7enc comes with vibe_core)
+target_include_directories(vibe_texpack PRIVATE tools/third_party/bc7enc ${tinygltf_SOURCE_DIR})
+target_link_libraries(vibe_texpack PRIVATE vibe_core)
+add_executable(vibe_meshpack tools/texpack/meshpack_main.cpp)
+target_link_libraries(vibe_meshpack PRIVATE vibe_core)
 
 # vibe_live_engine: an engine simulated while it is heard (src/engine/live_engine.h), for the
 # car the player drives. It wraps an open-source engine simulator (MIT) that is NOT part of this
@@ -427,6 +442,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/landmarks.cpp
     src/engine/vk_engine/fx.cpp
     src/engine/vk_engine/lens_fx.cpp
+    src/engine/vk_engine/weather_shelter.cpp
     src/engine/vk_engine/glass.cpp
     src/engine/vk_engine/skin_blur.cpp
     src/engine/vk_engine/vegetation.cpp
@@ -449,6 +465,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/wind_fluid.cpp
     src/engine/vk_engine/water_sim.cpp
     src/engine/vk_engine/water_solver.cpp
+    src/engine/vk_engine/gpu_particles_gpu.cpp
     src/engine/vk_engine/water_spray.cpp
     src/engine/vk_engine/water_wet.cpp
     src/engine/vk_engine/water_grid.cpp
@@ -463,6 +480,7 @@ add_library(vibe_engine STATIC
     src/engine/mesh_lod.cpp
     src/engine/vk_engine/cluster_draw.cpp
     src/engine/vk_engine/mesh_part_cull.cpp
+    src/engine/vk_engine/gpu_decals.cpp
     src/engine/vk_engine/prim_stats.cpp
     src/engine/vk_engine/part_impostor.cpp
     src/engine/vk_engine/chr_occl.cpp
@@ -505,10 +523,12 @@ add_library(vibe_engine STATIC
     src/engine/gltf_loader.cpp
     src/engine/skybox.cpp
     src/engine/texture.cpp
+    src/engine/tex_cache.cpp
     src/engine/physics_world.cpp
     src/engine/vma_impl.cpp
     src/engine/log.cpp
     src/engine/crash_handler.cpp
+    src/engine/big_alloc_log.cpp
     src/engine/audio.cpp
     src/engine/world_sound.cpp
     src/engine/terrain.cpp

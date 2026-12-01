@@ -1,0 +1,62 @@
+// GPU particles (vk_engine/gpu_particles_gpu.cpp; engine/gpu_particles.h the CPU's emitters): the
+// layouts shared by gpu_particles.comp (emit, simulate, sort) and gpu_particles.vert / .frag (draw).
+// Keep in step with state/gpu_particles.h (GpuParams, the buffer sizes) and engine/gpu_particles.h
+// (GpuRequest). The particle set is set 0 in the compute pipeline and set 1 in the draw pipeline
+// (where set 0 is the scene's): GPUP_SET says which.
+#ifndef GPU_PARTICLES_GLSL
+#define GPU_PARTICLES_GLSL
+#ifndef GPUP_SET
+#define GPUP_SET 0
+#endif
+
+// One particle, 64 bytes.
+//   pos_size: world position, radius (m)
+//   vel_age : velocity (m/s), age (s)
+//   info    : x life (s), y kind + 16 x flags (flag 1: resting on what it hit), z seed 0..1, w the
+//             ground under its emitter (world y; a floor where no better ground is known)
+//   color   : rgb albedo (or the glow's colour for sparks and flames), a opacity / strength
+struct Particle { vec4 pos_size; vec4 vel_age; vec4 info; vec4 color; };
+
+// One emission request (a burst of `count` particles), 112 bytes: engine/gpu_particles.h GpuRequest.
+//   pos.xyz + jit.xyz: a box (half extents) round the point; vel.xyz + vel.w: a ball of that radius
+//   (m/s) round the velocity; jit.w radius; color; life = (life, life jitter 0..1, ground y, heat);
+//   meta = (first particle of this request in the frame's numbering, count, kind, seed);
+//   extra = (radius jitter 0..1, cone: >0 = velocity spread as a cone of this cos round vel, -, -)
+struct Request { vec4 pos; vec4 vel; vec4 jit; vec4 color; vec4 life; uvec4 meta; vec4 extra; };
+
+layout(std140, set = GPUP_SET, binding = 1) uniform GpuParams {
+    mat4 vp;            // this frame's view-projection (jittered, as the depth buffer was drawn)
+    vec4 planes[5];     // the view frustum's sides and near plane (xyz . p + w >= 0 inside)
+    vec4 cam;           // xyz eye, w dt (s)
+    vec4 fwd;           // xyz the view's forward axis, w time (s, wrapped)
+    vec4 right;         // xyz the camera's right, w radians a render pixel
+    vec4 up;            // xyz the camera's up, w 1 = the wind field is on
+    vec4 wind;          // xyz the global wind (m/s), w turbulence scale
+    vec4 misc;          // x requests, y particles to emit, z the pool's size, w 1 = the home tile's height map is valid
+    vec4 screen;        // render width, height, 1/width, 1/height
+    vec4 lp;            // xy the projection's [3][2], [2][2] (view depth = x / (depth + y)), z collisions on, w the frame's seed
+    vec4 opt;           // x 1 = big puffs are drawn at half resolution, y from this radius on screen (render pixels)
+} P;
+
+layout(std430, set = GPUP_SET, binding = 2) buffer Parts   { Particle parts[]; };
+layout(std430, set = GPUP_SET, binding = 3) buffer Dead    { uint dead[]; };
+layout(std430, set = GPUP_SET, binding = 4) buffer Alive0  { uint alive0[]; };
+layout(std430, set = GPUP_SET, binding = 5) buffer Alive1  { uint alive1[]; };
+layout(std430, set = GPUP_SET, binding = 6) buffer Vis     { uvec2 vis[]; };       // (particle, sort bin) of those in view
+layout(std430, set = GPUP_SET, binding = 7) buffer Sorted  { uint sorted[]; };     // the drawn ones, far to near
+// counters: 0 dead count, 1 / 2 alive in list 0 / 1, 3 in view, 4..6 the simulation's dispatch,
+// 8..10 the sort's dispatch, 12..15 the full-resolution draw's arguments, 16 emitted this frame, 17 emits
+// that found the pool empty, 18 collisions this frame, 19 died this frame, 20..23 the half-resolution draw's
+layout(std430, set = GPUP_SET, binding = 8) buffer Counters { uint cnt[]; };
+layout(std430, set = GPUP_SET, binding = 9) buffer Bins    { uint bins[]; };       // 0..2047 counts (0..1023 drawn at full resolution, 1024..2047 at half), 2048..4095 offsets
+layout(std430, set = GPUP_SET, binding = 10) readonly buffer Requests { Request req[]; };
+
+const uint kBins = 1024u;
+
+// The kinds (engine/gpu_particles.h Kind).
+const int K_SMOKE = 0, K_DUST = 1, K_SPARK = 2, K_DEBRIS = 3, K_EXHAUST = 4, K_SPRAY = 5, K_FLAME = 6;
+
+int   gp_kind(Particle q)  { return int(q.info.y + 0.5) & 15; }
+int   gp_flags(Particle q) { return int(q.info.y + 0.5) >> 4; }
+
+#endif

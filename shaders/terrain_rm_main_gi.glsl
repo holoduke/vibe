@@ -411,13 +411,28 @@
                 col = mix(col, sandc * blin + gi_indirect * 0.5, beach);
             }
         }
-        float wet = max(scene_wet(), shore);
+        // WEATHER OVER TIME (weather_surface.glsl; 2026-12-01): the film the rain left less what has
+        // dried - the ground is porous (rate 1.2), steep ground sheds its water, the sun dries what it
+        // lies on (sha x cl_sh: its shadow here); the puddles have their own level, which outlasts the
+        // film; heavy rain runs down steep ground in streams. A listed roof keeps it all dry.
+        // (what is over the ground: the shelter map traced from above round the player - mesh roofs,
+        //  the canopy, bridges, cars; a crown lets less rain by and dries slower - weather_shelter.cpp)
+        vec2  wx_cv = (scene.weather.x > 0.01 || scene.weather.z > 0.01) ? wx_cover(pos) : vec2(0.0);
+        bool  wx_roof = wx_cv.x > 0.98;
+        float wx_open = (1.0 - wx_cv.x) * (1.0 - 0.6 * wx_cv.y);
         float pd = distance(pos, ro);
-        if (wet > 0.01 && pd < 400.0) {
+        float wx_rain = wx_roof ? 0.0 : wx_open * wx_wet(1.2 * mix(1.0, 1.5, 1.0 - smoothstep(0.6, 0.95, nor.y)) * mix(1.0, 0.45, wx_cv.y), sha * cl_sh);
+        float wx_pl = wx_roof ? 0.0 : wx_puddle() * (1.0 - wx_cv.x) * (1.0 - 0.8 * wx_cv.y);
+        vec3  wx_tilt = vec3(0.0);
+        float wx_st = (wx_roof || pd > 200.0) ? 0.0 : wx_streams(pos, nor, scene.water_params.w, pd * 1.2 * scene.viewport.w, wx_tilt);
+        float wet = max(max(wx_rain, wx_st), shore);
+        col *= mix(1.0, 0.68, max(wx_rain, wx_st) * (1.0 - shore));     // (soaked soil and stone are darker: was the palette's, descriptors.cpp)
+        if ((wet > 0.01 || wx_pl > 0.01) && pd < 400.0) {
             float flatn = smoothstep(0.80, 0.95, nor.y);            // (was 0.90..0.985: almost no ground qualified)
             float pn = tile_noise2(pos.xz, 0.33, vec2(0.0)) * 0.65 + tile_noise2(pos.xz, 1.21, vec2(7.0)) * 0.35;
-            float thr = 0.66 - 0.34 * wet;
-            float puddle = flatn * smoothstep(thr, thr + 0.06, pn) * smoothstep(0.2, 0.6, wet);
+            float wx_pw = max(wx_pl, shore);          // (the puddles' own level: they fill and dry slower than the film)
+            float thr = 0.66 - 0.34 * wx_pw;
+            float puddle = flatn * smoothstep(thr, thr + 0.06, pn) * smoothstep(0.2, 0.6, wx_pw);
             float pd_flat = puddle;          // (how far the puddle's normal goes to straight up)
             if (SW_ON(4)) {
                 // PUDDLES IN THE HOLLOWS (the reference's rule): the material's height h (the
@@ -427,8 +442,8 @@
                 //   P = saturate((saturate(2.5 rate noise - 1.5 h) - 0.5) 2.5 + 0.5) flat
                 float hb = (GND_SSDM && g_gnd_ssdm_h > 0.0) ? clamp(g_gnd_ssdm_h / kGndSsdmMax, 0.0, 1.0) : g_sw_mat_h * 0.6;
                 float fl = clamp(2.0 * (nor.y - 0.5), 0.0, 1.0); fl *= fl * fl;
-                float x = clamp(2.5 * wet * smoothstep(0.15, 0.75, pn) - 1.5 * hb, 0.0, 1.0);
-                puddle = clamp((x - 0.5) * 2.5 + 0.5, 0.0, 1.0) * fl * smoothstep(0.2, 0.6, wet) * (1.0 - sw_w);
+                float x = clamp(2.5 * wx_pl * smoothstep(0.15, 0.75, pn) - 1.5 * hb, 0.0, 1.0);
+                puddle = clamp((x - 0.5) * 2.5 + 0.5, 0.0, 1.0) * fl * smoothstep(0.2, 0.6, wx_pl) * (1.0 - sw_w);
                 // (height x (1 - 0.4 p): standing water flattens the relief by up to 40 %)
                 if (GND_SSDM && g_gnd_ssdm_h > 0.0) g_gnd_ssdm_h = max(g_gnd_ssdm_h * (1.0 - 0.4 * puddle), 0.006 * kGndSsdmMax);
                 // (the flat water normal only in the lowest texels: m^2 (1 - saturate((h' - 0.1) / 0.9))^4 > 0.8)
@@ -447,6 +462,7 @@
                 vec3 rw = water_ripples(pos.xz);
                 pn_n = normalize(vec3(pn_n.x - rw.x * puddle, pn_n.y, pn_n.z - rw.y * puddle));
             }
+            if (wx_st > 0.001) pn_n = normalize(pn_n + wx_tilt * wx_st);      // (a stream's rounded bead catches the light)
             vec3 rr = reflect(rd, pn_n);
             rr.y = max(rr.y, 0.03);
             float cv = clamp(dot(-rd, pn_n), 0.0, 1.0);
@@ -460,7 +476,7 @@
             skyr *= mix(1.0, sha, 0.9 * smoothstep(0.70, 0.97, dot(normalize(rr), sunDir)));
             float cov = scene.crater_info.y;
             skyr = mix(skyr, vec3(dot(skyr, vec3(0.2126, 0.7152, 0.0722))), cov);
-            float film = max(puddle, 0.11 * wet * smoothstep(0.5, 0.95, nor.y));
+            float film = max(max(puddle, 0.11 * wet * smoothstep(0.5, 0.95, nor.y)), 0.5 * wx_st);
             if (SW_ON(1)) {
                 // (the band's roughness (1 - w') r: a mirror at the waterline fading up the bank;
                 //  its darkening is already in the albedo, above)

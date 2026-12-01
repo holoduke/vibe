@@ -29,9 +29,11 @@ struct Texture2D {
 // `format` controls how the GPU samples the data: pass VK_FORMAT_R8G8B8A8_SRGB
 // for albedo (sampler does the gamma decode for free), R8G8B8A8_UNORM for
 // data-textures like normal/roughness maps.
+// `compress` (default): kept BC7 in video memory through the run-time cache (engine/tex_cache.h)
+// when it keeps well - pass false for an image the caller later writes into or blits from.
 Texture2D upload_texture_from_file(VkDevice device, VmaAllocator alloc,
                                    VkQueue queue, uint32_t queue_family,
-                                   const std::string& path, VkFormat format);
+                                   const std::string& path, VkFormat format, bool compress = true);
 
 // Upload an already-decoded, tightly-packed RGBA8 mip-0 buffer (w*h*4
 // bytes) as a 2D texture with a GPU-generated mip chain. Same proven
@@ -41,7 +43,7 @@ Texture2D upload_texture_from_pixels(VkDevice device, VmaAllocator alloc,
                                      VkQueue queue, uint32_t queue_family,
                                      const unsigned char* pixels,
                                      int w, int h, VkFormat format,
-                                     const char* label);
+                                     const char* label, bool compress = true);
 
 void destroy_texture_2d(VkDevice device, VmaAllocator alloc, Texture2D& t);
 
@@ -54,7 +56,17 @@ struct TextureCpuPixels {
     int            width  = 0;
     int            height = 0;
     std::string    debug_path;         // for logging; copied from request
+    // Or (pixels == nullptr) the packed copy (engine/tex_pack.h): BC7 blocks, `packed_mips` mips
+    // from width x height down - uploaded as they are.
+    std::vector<uint8_t> packed;
+    int            packed_mips = 0;
+    uint32_t       packed_format = 1;  // texpack::kFormatBC7 or kFormatRGBA8
+    bool loaded() const { return pixels != nullptr || !packed.empty(); }
 };
+
+// The file or its packed copy (<path>.vtex, engine/tex_pack.h) is there. The resolvers that
+// probe several roots for a texture use it: a release ships only the packed copy.
+bool texture_file_exists(const std::string& path);
 
 // Decode-only helper. Tries .qtc cache then stbi_load(). No GPU work —
 // safe to call from any thread. Returns empty struct on failure. Caller

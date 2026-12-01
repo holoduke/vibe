@@ -54,6 +54,15 @@ public:
         }
         free_[first] = count;
     }
+    // More room at the end (the buffer behind it grew): [capacity, new_capacity) becomes free,
+    // joined to a free range that ends at the old capacity.
+    void grow(uint32_t new_capacity) {
+        if (new_capacity <= cap_) return;
+        const uint32_t first = cap_, count = new_capacity - cap_;
+        cap_ = new_capacity;
+        used_ += count;            // (release takes it off again)
+        release(first, count);
+    }
     uint32_t capacity() const { return cap_; }
     uint32_t used() const { return used_; }
     size_t   free_ranges() const { return free_.size(); }

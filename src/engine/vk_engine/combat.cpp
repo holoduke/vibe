@@ -13,6 +13,7 @@
 #include "engine/world_sound.h"
 #include "engine/gun_synth.h"
 #include "engine/highway.h"     // highway::deck (bolts against the ground beyond the physics)
+#include "engine/gpu_particles.h"
 #include "engine/log.h"
 #include "engine/voxel/voxel_world.h"   // VoxelWorld::raycast for bullet carving
 
@@ -905,7 +906,25 @@ void VulkanEngine::update_projectiles(float dt) {
                 if (!was_voxel_hit) {
                     spawn_impact_decal(hit_pos, saved_dir, ground_hit ? &ground_n : nullptr);
                 }
-                spawn_hit_particles(hit_pos, reflect, saved_dir);
+                // (GPU particles: a hit in the earth throws up chips and a puff of dust, no sparks;
+                //  anything harder sparks - engine/gpu_particles.h)
+                const float gy = gpup::on() ? world_ground_height(hit_pos.x, hit_pos.z, rt_.water_level, 9) : -1e9f;
+                if (gpup::on() && (ground_hit || std::abs(hit_pos.y - gy) < 0.35f)) {
+                    const glm::vec3 n = ground_hit ? ground_n : glm::vec3(0.0f, 1.0f, 0.0f);
+                    const glm::vec3 out = glm::normalize(n * 1.4f + glm::normalize(reflect + glm::vec3(1e-5f)) * 0.6f);
+                    gpup::Burst d; d.kind = gpup::Debris; d.count = 10;
+                    d.pos = hit_pos + n * 0.03f; d.pos_jit = glm::vec3(0.03f);
+                    d.vel = out * 4.5f; d.cone = 0.45f; d.speed_jit = 0.6f;
+                    d.size = 0.018f; d.size_jit = 0.5f; d.life = 2.5f; d.life_jit = 0.4f;
+                    d.color = glm::vec3(0.30f, 0.25f, 0.19f); d.floor_y = gy - 0.02f;
+                    gpup::emit(d);
+                    gpup::Burst s; s.kind = gpup::Dust; s.count = 6;
+                    s.pos = hit_pos + n * 0.12f; s.pos_jit = glm::vec3(0.06f);
+                    s.vel = out * 1.6f; s.vel_jit = 0.7f;
+                    s.size = 0.12f; s.size_jit = 0.3f; s.life = 1.8f; s.life_jit = 0.3f;
+                    s.color = glm::vec3(0.48f, 0.41f, 0.32f); s.opacity = 0.45f; s.floor_y = gy - 0.02f;
+                    gpup::emit(s);
+                } else spawn_hit_particles(hit_pos, reflect, saved_dir);
                 if (audio_) {
                     world_sound_->play_at(ClipID::Impact, hit_pos, 0.8f, 0.10f, 0.08f);
                 }
@@ -922,6 +941,29 @@ void VulkanEngine::update_projectiles(float dt) {
 
 void VulkanEngine::spawn_hit_particles(glm::vec3 pos, glm::vec3 reflect_dir,
                                        glm::vec3 incoming_dir) {
+    // GPU SPARKS (engine/gpu_particles.h; 2026-12-01): the sparks are GPU particles now - they bounce off
+    // whatever the depth buffer and the ground show, come to rest and cool - instead of a Jolt body and a
+    // row of draw calls each (384 at most). The cone and the speeds are the ones below.
+    // VIBE_NO_GPU_PARTICLES=1: the physics sparks as they were.
+    if (gpup::on()) {
+        const glm::vec3 fwd = glm::length(reflect_dir) > 1e-3f ? glm::normalize(reflect_dir) : glm::vec3(0, 1, 0);
+        const float scale = std::max(0.05f, game_.spark_scale);
+        const float head_on = glm::clamp(glm::dot(fwd, -glm::normalize(incoming_dir + glm::vec3(1e-5f))), 0.0f, 1.0f);
+        const float sp = 9.0f * (1.0f - 0.5f * head_on) * scale;
+        gpup::Burst b; b.kind = gpup::Spark;
+        b.count = uint32_t(std::max(4.0f, 2.0f * float(kParticlesPerHit) * scale));
+        b.pos = pos + fwd * 0.04f; b.pos_jit = glm::vec3(0.02f);
+        b.vel = fwd * sp + glm::vec3(0.0f, 1.2f * scale, 0.0f); b.cone = 0.35f; b.speed_jit = 0.7f; b.vel_jit = 1.0f;
+        b.size = 0.010f; b.size_jit = 0.4f;
+        b.life = kParticleTtl * 1.6f; b.life_jit = 0.4f;
+        b.color = glm::vec3(1.0f, 0.6f, 0.2f); b.opacity = 1.0f;
+        b.floor_y = sample_terrain_height(pos.x, pos.z) - 0.02f;
+        gpup::emit(b);
+        // a few long screamers
+        b.count = 2; b.vel = fwd * (sp * 2.6f) + glm::vec3(0.0f, 3.0f * scale, 0.0f); b.cone = 0.6f; b.life *= 1.5f;
+        gpup::emit(b);
+        return;
+    }
     if (!physics_) return;
     if (static_cast<int>(particles_.size()) >= kMaxParticles) return;
 
@@ -1029,7 +1071,8 @@ void VulkanEngine::draw_decals(VkCommandBuffer cmd, const glm::mat4& vp, const g
         if (life <= 0.0f) continue;
         // (a mark on the still world is a deferred decal once its glow has gone - ground_fx.cpp
         //  gfx_decals_frame, kind "scorch"; here only its first second, and marks on moving bodies)
-        if (rt_.ground_decals && d.parent_body_id == 0 && d.age > 1.0f) continue;
+        //  (or the GPU decal store's - gpu_decals.cpp)
+        if ((rt_.ground_decals || gpu_decals_on()) && d.parent_body_id == 0 && d.age > 1.0f) continue;
 
         glm::vec3 world_pos    = d.pos;
         glm::vec3 world_normal = d.normal;
@@ -1368,6 +1411,28 @@ void VulkanEngine::spawn_impact_decal(glm::vec3 hit_pos, glm::vec3 incoming_dir,
         d.normal = normal;
     }
     decals_.push_back(d);
+    // The mark on the still world in the GPU decal store (gpu_decals.cpp): soot and a hole, from
+    // half a second on (the FX pass draws the fresh glow - draw_decals), fading over the last quarter.
+    if (d.parent_body_id == 0 && gpu_decals_on()) {
+        const float nl = glm::length(d.normal);
+        if (nl > 1e-5f) {
+            const glm::vec3 n = d.normal / nl;
+            const glm::vec3 ref = std::abs(n.y) < 0.95f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
+            const glm::vec3 x = glm::normalize(glm::cross(ref, n)), z = glm::cross(n, x);
+            const float rad = d.size * 1.6f;
+            GpuDecalSpec s;
+            s.c = d.pos; s.ax = x * rad; s.ay = n * 0.14f; s.az = z * rad;
+            s.look = 8;                                  // scorch (decal_looks.glsl)
+            s.flags = 1u | 4u;                           // colour, roughness
+            s.ratio = 0.6f; s.seed = std::fmod(std::abs(d.pos.x * 12.9898f + d.pos.y * 78.233f + d.pos.z * 37.719f), 1.0f);
+            s.delay = 0.5f; s.fade_in = 0.5f; s.life = d.ttl - 0.5f; s.fade_out = 0.25f * d.ttl;
+            gpu_decal_add(s);
+            s.look = 9;                                  // the hole
+            s.ax = x * (rad * 0.18f); s.ay = n * 0.08f; s.az = z * (rad * 0.18f);
+            s.ratio = 1.0f; s.seed = 0.5f; s.fade_in = 0.0f;
+            gpu_decal_add(s);
+        }
+    }
     // Single-range erase. Each `erase(begin())` is O(N) — over multiple
     // calls in a burst that's O(excess × N). Erasing the front range in
     // one call collapses to a single shift.

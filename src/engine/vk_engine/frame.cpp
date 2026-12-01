@@ -384,6 +384,8 @@ void VulkanEngine::begin_frame_commands(FrameData& frame, uint32_t gpu_query_slo
     record_region_uploads(frame.command_buffer, gpu_query_slot);     // (regions.cpp: a height tile -> its layer)
     record_tlas_publish(frame.command_buffer);   // this frame's TLAS -> tlas_
     prof_mark(frame.command_buffer, "uploads_tlas");
+    weather_shelter_dispatch(frame.command_buffer);   // what is over the ground round the player, for the rain (weather_shelter.cpp)
+    prof_mark(frame.command_buffer, "weather_shelter");
     // GPU vegetation: cull + LOD-select every instance, fill indirect draws.
     // Where the camera is on the planet's map, the water level and the snow: for the ground seen from high up (compose.frag planet_surface).
     if (exposure_buf_) {
@@ -1032,6 +1034,12 @@ void VulkanEngine::record_lighting_and_upscale(FrameData& frame) {
         }
     }
 
+    // ---------- Pass 1c: GPU decals into the G-buffer (gpu_decals.cpp) ----------
+    // After the whole world pass (the depth is final, screen-space displacement included),
+    // before anything lights or reads the G-buffer.
+    { CPU_SCOPE("+rec-decals"); gpu_decals_render(frame.command_buffer); }
+    prof_mark(frame.command_buffer, "gpu_decals");
+
     // ---------- Pass 1d: Deferred lighting (Phase 3 of migration) ----------
     // Reads gbuffer0/1 + depth + sun_shadow and writes lit colour to
     // staging_color_image_. Skipped when deferred_lighting_active_ is
@@ -1081,6 +1089,8 @@ void VulkanEngine::record_lighting_and_upscale(FrameData& frame) {
     prof_mark(frame.command_buffer, "deferred_blit");
     // FX: explosions (volumetric), contrails, laser beams - blended into
     // the lit HDR scene before SVGF/TAA/bloom.
+    // GPU particles: emitted, simulated against this frame's depth and sorted (gpu_particles_gpu.cpp); drawn in render_fx.
+    { CPU_SCOPE("+gpu-particles"); gpu_particles_update(frame.command_buffer); }
     { CPU_SCOPE("+render-fx"); render_fx(frame.command_buffer); }
     prof_mark(frame.command_buffer, "fx");
     { CPU_SCOPE("+rec-svgf"); render_svgf(frame.command_buffer, static_cast<uint32_t>(frame_number_)); }

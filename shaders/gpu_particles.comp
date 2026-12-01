@@ -1,0 +1,303 @@
+#version 460
+// GPU particles: emission, simulation and the depth sort, one pass per mode (vk_engine/
+// gpu_particles_gpu.cpp records them in this order every frame; docs/ARCHITECTURE.md "GPU particles").
+//
+//   2  frame start : clear the sort's bins, this frame's counts and the list the survivors go to
+//   1  emit        : one thread per new particle - its request found by a binary search over the
+//                    requests' first numbers, a free slot popped off the dead list, appended to the
+//                    live list
+//   7  sim args    : the simulation's indirect dispatch from the live list's count
+//   3  simulate    : gravity, drag toward the air (the global wind + the wind field round the camera
+//                    + curl-noise turbulence), buoyancy, growth; collision against this frame's depth
+//                    buffer (its normal from neighbouring depths) and the ground (the home tile's
+//                    height map, the emitter's ground) with slide / bounce / rest / die; the dead go
+//                    back to the dead list, the living to the other live list, those in view (a
+//                    sphere against the frustum) to the draw list with a depth bin (log of the
+//                    distance, far first)
+//   4  prefix      : the bins' offsets (one group), the sort's dispatch and the draw's arguments
+//   5  scatter     : the draw list sorted far to near by bin (a counting sort: within a bin, ~1 % of
+//                    the distance, the order is whatever the atomics gave)
+//   0  init        : (once) every slot on the dead list
+//
+// After the reference game's GPU particle update (notes outside the repo: dev/cd-shaders/particles/
+// REPORT.md): there the update also runs on the GPU, from per-emitter constants, with collision against
+// the depth buffer and the G-buffer's normal, against a top-down capture of the terrain, bounce by
+// elasticity and friction, rest on a floor, and the air from its wind fluid simulation.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64) in;
+
+#define GPUP_SET 0
+#include "depth_conv.glsl"
+#include "scene_ubo.glsl"
+#include "gpu_particles.glsl"
+
+layout(set = 0, binding = 11) uniform sampler2D u_depth;     // this frame's scene depth (scene binding 29)
+layout(set = 0, binding = 12) uniform sampler2D u_hfull;     // the home tile's heights, 2048 m square (scene binding 17)
+layout(set = 0, binding = 13) uniform sampler3D u_wind;      // the wind field round the camera (scene binding 45; wind_fluid.cpp)
+
+layout(push_constant) uniform PC { ivec4 m; } pc;           // x mode, y the live list read (0 / 1), z particles to emit, w requests
+shared uint part_sum[64];                                  // (mode 4)
+
+// ---- per kind (engine/gpu_particles.h Kind: smoke, dust, spark, debris, exhaust, spray, flame) ----
+const float kGrav[7]   = float[7](0.0, 0.10, 1.0, 1.0, 0.0, 1.0, 0.0);      // x g
+const float kDrag[7]   = float[7](0.9, 1.4, 0.12, 0.04, 1.5, 0.30, 1.2);    // 1/s, toward the air's velocity
+const float kWindK[7]  = float[7](1.0, 1.0, 0.3, 0.1, 1.0, 0.7, 0.8);       // how much of the wind it takes
+const float kBuoy[7]   = float[7](1.6, 0.15, 0.0, 0.0, 0.8, 0.0, 4.5);      // m/s2 while hot
+const float kHeatT[7]  = float[7](5.0, 1.5, 1.0, 1.0, 3.0, 1.0, 0.8);       // s, the heat's time constant
+const float kTurb[7]   = float[7](0.8, 0.5, 0.3, 0.0, 1.4, 0.1, 1.2);       // m/s of curl-noise velocity
+const float kGrow[7]   = float[7](0.50, 0.40, 0.0, 0.0, 1.5, 0.0, 0.15);    // m/s of radius at birth, falling as 1 / (1 + age)
+const int   kColl[7]   = int[7](1, 1, 2, 2, 1, 3, 1);                       // 1 slide, 2 bounce and rest, 3 die
+const float kElast[7]  = float[7](0.0, 0.0, 0.38, 0.22, 0.0, 0.0, 0.0);
+const float kFric[7]   = float[7](0.5, 0.8, 0.30, 0.65, 0.4, 1.0, 0.5);
+
+uint pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+float rnd(inout uint s) { s = pcg(s); return float(s >> 8) * (1.0 / 16777216.0); }
+
+// Curl noise: the curl of a vector potential made of a few travelling sine waves per component (its
+// gradient is analytic), so the velocity field has no divergence - smoke swirls without bunching up.
+vec3 grad_psi(vec3 p, float t, vec3 k1, vec3 k2, vec3 k3, float ph) {
+    return k1 * cos(dot(k1, p) + t * 0.7 + ph) + k2 * (0.6 * cos(dot(k2, p) - t * 0.9 + ph * 1.7)) + k3 * (0.35 * cos(dot(k3, p) + t * 1.3 + ph * 2.3));
+}
+vec3 curl_noise(vec3 p, float t) {
+    vec3 gx = grad_psi(p, t, vec3(0.83, 0.41, -0.37), vec3(-1.71, 0.93, 1.13), vec3(2.9, -2.3, 1.7), 0.0);
+    vec3 gy = grad_psi(p, t, vec3(-0.52, 0.77, 0.61), vec3(1.37, 1.21, -1.53), vec3(-2.1, 3.1, 2.6), 2.1);
+    vec3 gz = grad_psi(p, t, vec3(0.44, -0.69, 0.83), vec3(1.11, -1.63, -1.29), vec3(3.3, 1.9, -2.4), 4.2);
+    return vec3(gz.y - gy.z, gx.z - gz.x, gy.x - gx.y) * 0.5;
+}
+
+// A point on the depth buffer: the world position seen at pixel px (its centre).
+bool depth_point(ivec2 px, out vec3 wp, out float vd) {
+    px = clamp(px, ivec2(0), ivec2(P.screen.xy) - 1);
+    float raw = texelFetch(u_depth, px, 0).r;
+    if (dz_std(raw) >= 0.9999999) { wp = vec3(0.0); vd = 1e9; return false; }
+    vd = P.lp.x / (raw + P.lp.y);
+    vec2 ndc = (vec2(px) + 0.5) * P.screen.zw * 2.0 - 1.0;
+    vec3 rd = scene_ray(ndc);
+    wp = P.cam.xyz + rd * (vd / max(dot(rd, P.fwd.xyz), 1e-3));
+    return true;
+}
+
+// The surface the particle at p (moving at v, radius r) has run into this step, if any: the depth
+// buffer where it is on screen, the ground under it everywhere.
+bool collide(vec3 p, vec3 v, float r, float floor_y, float dt, out vec3 hp, out vec3 hn) {
+    hp = p; hn = vec3(0.0, 1.0, 0.0);
+    if (P.lp.z > 0.5) {
+        vec4 c = P.vp * vec4(p, 1.0);
+        if (c.w > 0.2) {
+            vec2 ndc = c.xy / c.w;
+            if (all(lessThan(abs(ndc), vec2(0.995)))) {
+                ivec2 px = ivec2((ndc * 0.5 + 0.5) * P.screen.xy);
+                float raw = texelFetch(u_depth, px, 0).r;
+                if (dz_std(raw) < 0.9999999) {
+                    float ds = P.lp.x / (raw + P.lp.y);
+                    // (behind the surface by less than this step's travel and a little: it went in now.
+                    //  Further behind it is something hidden behind a nearer surface, not a hit)
+                    float th = max(0.15, length(v) * dt * 1.5);
+                    if (c.w > ds - 0.03 && c.w < ds + th) {
+                        vec3 s = p - P.cam.xyz;
+                        vec3 rd = s / max(length(s), 1e-4);
+                        hp = P.cam.xyz + rd * (ds / max(dot(rd, P.fwd.xyz), 1e-3));
+                        // the normal from the neighbours' depths: on each axis the side that is
+                        // nearer in depth (not across an edge)
+                        vec3 p0, a, b, a2, b2; float d0, da, db, da2, db2;
+                        bool ok0 = depth_point(px, p0, d0);
+                        depth_point(px + ivec2(2, 0), a, da); depth_point(px - ivec2(2, 0), a2, da2);
+                        depth_point(px + ivec2(0, 2), b, db); depth_point(px - ivec2(0, 2), b2, db2);
+                        vec3 ex = abs(da - d0) < abs(da2 - d0) ? a - p0 : p0 - a2;
+                        vec3 ey = abs(db - d0) < abs(db2 - d0) ? b - p0 : p0 - b2;
+                        vec3 n = cross(ex, ey);
+                        if (ok0 && dot(n, n) > 1e-12) {
+                            n = normalize(n);
+                            if (dot(n, P.cam.xyz - p0) < 0.0) n = -n;
+                            hn = n;
+                        } else hn = -rd;
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    // the ground: the emitter's, and the home tile's height map
+    float g = floor_y;
+    vec3 gn = vec3(0.0, 1.0, 0.0);
+    if (P.misc.w > 0.5 && all(lessThan(abs(p.xz), vec2(1020.0)))) {
+        vec2 uv = p.xz / 2048.0 + 0.5;
+        float h = textureLod(u_hfull, uv, 0.0).r;
+        if (h > g) {
+            g = h;
+            const float e = 1.0;
+            float hx = textureLod(u_hfull, uv + vec2(e / 2048.0, 0.0), 0.0).r - textureLod(u_hfull, uv - vec2(e / 2048.0, 0.0), 0.0).r;
+            float hz = textureLod(u_hfull, uv + vec2(0.0, e / 2048.0), 0.0).r - textureLod(u_hfull, uv - vec2(0.0, e / 2048.0), 0.0).r;
+            gn = normalize(vec3(-hx, 2.0 * e, -hz));
+        }
+    }
+    if (p.y < g) { hp = vec3(p.x, g, p.z); hn = gn; return true; }
+    return false;
+}
+
+void main() {
+    uint t = gl_GlobalInvocationID.x;
+    int mode = pc.m.x;
+    uint cur = uint(pc.m.y);
+    uint maxp = uint(P.misc.z);
+
+    if (mode == 0) {                                    // ---- init: every slot free
+        if (t < maxp) dead[t] = t;
+        if (t == 0u) { cnt[0] = maxp; cnt[1] = 0u; cnt[2] = 0u; cnt[3] = 0u; }
+        return;
+    }
+    if (mode == 2) {                                    // ---- frame start
+        if (t < 2u * kBins) bins[t] = 0u;
+        if (t == 0u) { cnt[1u + (1u - cur)] = 0u; cnt[3] = 0u; cnt[16] = 0u; cnt[17] = 0u; cnt[18] = 0u; cnt[19] = 0u; }
+        return;
+    }
+    if (mode == 1) {                                    // ---- emit
+        if (t >= uint(pc.m.z)) return;
+        int lo = 0, hi = pc.m.w - 1;
+        while (lo < hi) {
+            int mid = (lo + hi + 1) >> 1;
+            if (req[mid].meta.x <= t) lo = mid; else hi = mid - 1;
+        }
+        Request R = req[lo];
+        int d = int(atomicAdd(cnt[0], 0xFFFFFFFFu));         // (pop: count - 1)
+        if (d <= 0) { atomicAdd(cnt[0], 1u); atomicAdd(cnt[17], 1u); return; }
+        uint idx = dead[uint(d - 1)];
+        uint s = pcg(R.meta.w ^ pcg(t - R.meta.x + 0x9E3779B9u));
+        vec3 pos = R.pos.xyz + (vec3(rnd(s), rnd(s), rnd(s)) * 2.0 - 1.0) * R.jit.xyz;
+        vec3 vel = R.vel.xyz;
+        if (R.extra.y > 0.0) {
+            // a cone of directions round vel, cos down to extra.y; the speed jittered by extra.z
+            float sp = length(vel);
+            vec3 ax = sp > 1e-4 ? vel / sp : vec3(0.0, 1.0, 0.0);
+            vec3 tt = normalize(cross(ax, abs(ax.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+            vec3 bb = cross(ax, tt);
+            float cz = mix(1.0, R.extra.y, rnd(s)), sz = sqrt(max(0.0, 1.0 - cz * cz)), ph = 6.2831853 * rnd(s);
+            vel = (ax * cz + (tt * cos(ph) + bb * sin(ph)) * sz) * sp * (1.0 - R.extra.z * rnd(s));
+        }
+        {   // + a ball of radius vel.w
+            vec3 b = vec3(rnd(s), rnd(s), rnd(s)) * 2.0 - 1.0;
+            vel += b * R.vel.w * rnd(s);
+        }
+        float rad  = R.jit.w * (1.0 + R.extra.x * (rnd(s) * 2.0 - 1.0));
+        float life = max(R.life.x * (1.0 + R.life.y * (rnd(s) * 2.0 - 1.0)), 0.05);
+        float kind = float(R.meta.z & 15u) + 16.0 * float(R.life.w > 0.5 ? 2 : 0);
+        Particle q;
+        q.pos_size = vec4(pos, rad);
+        q.vel_age  = vec4(vel, 0.0);
+        q.info     = vec4(life, kind, rnd(s), R.life.z);
+        q.color    = vec4(R.color.rgb * (0.92 + 0.16 * rnd(s)), R.color.a);
+        parts[idx] = q;
+        uint at = atomicAdd(cnt[1u + cur], 1u);
+        if (cur == 0u) alive0[at] = idx; else alive1[at] = idx;
+        atomicAdd(cnt[16], 1u);
+        return;
+    }
+    if (mode == 7) {                                    // ---- the simulation's dispatch
+        if (t == 0u) { uint n = cnt[1u + cur]; cnt[4] = (n + 63u) / 64u; cnt[5] = 1u; cnt[6] = 1u; }
+        return;
+    }
+    if (mode == 3) {                                    // ---- simulate
+        uint n = cnt[1u + cur];
+        if (t >= n) return;
+        uint idx = cur == 0u ? alive0[t] : alive1[t];
+        Particle q = parts[idx];
+        float dt = P.cam.w;
+        int kind = gp_kind(q), fl = gp_flags(q);
+        float age = q.vel_age.w + dt, life = q.info.x;
+        bool dies = age >= life;
+        vec3 p = q.pos_size.xyz, v = q.vel_age.xyz;
+        float r = q.pos_size.w;
+        if (!dies && (fl & 1) == 0 && dt > 0.0) {
+            // the air: the global wind, the wind field round the camera, turbulence
+            vec3 air = P.wind.xyz * kWindK[kind];
+            if (P.up.w > 0.5) {
+                vec3 centre = (floor(P.cam.xyz / 2.0) + 0.5) * 2.0;
+                vec3 uvw = ((p - centre) / 2.0 + 24.0) / 48.0;
+                if (all(greaterThan(uvw, vec3(0.0))) && all(lessThan(uvw, vec3(1.0))))
+                    air += textureLod(u_wind, uvw, 0.0).xyz * (30.0 * kWindK[kind]);       // (metres per 1/30 s)
+            }
+            if (kTurb[kind] > 0.0) {
+                float fq = 0.9 / (1.0 + r);
+                air += curl_noise(p * fq + q.info.z * 17.0, P.fwd.w) * (kTurb[kind] * P.wind.w);
+            }
+            float heat = exp(-age / kHeatT[kind]) * ((fl & 2) != 0 ? 1.6 : 1.0);
+            vec3 acc = vec3(0.0, -9.81 * kGrav[kind] + kBuoy[kind] * heat, 0.0);
+            v += acc * dt;
+            v = air + (v - air) * exp(-kDrag[kind] * dt);
+            vec3 pn = p + v * dt;
+            vec3 hp, hn;
+            if (collide(pn, v, r, q.info.w, dt, hp, hn)) {
+                atomicAdd(cnt[18], 1u);
+                int cm = kColl[kind];
+                float vn = dot(v, hn);
+                if (cm == 3) dies = true;
+                else if (vn < 0.0 || cm == 1) {
+                    vec3 vt = v - hn * vn;
+                    if (cm == 1) {
+                        // slide: lose the speed into the surface, a little friction along it; sit on it by a share of the radius
+                        v = vt * exp(-kFric[kind] * 4.0 * dt) + hn * max(vn, 0.0);
+                        pn = hp + hn * (0.05 + 0.35 * r);
+                    } else {
+                        // bounce: the normal part reflected by the elasticity, the tangential part slowed by friction
+                        v = vt * max(0.0, 1.0 - kFric[kind]) - hn * vn * kElast[kind];
+                        pn = hp + hn * 0.01;
+                        if (hn.y > 0.6 && length(v) < 0.9) { v = vec3(0.0); fl |= 1; }       // (at rest on a floor)
+                    }
+                }
+            }
+            p = pn;
+            r += kGrow[kind] * dt / (1.0 + age);
+        }
+        if (dies) {
+            dead[atomicAdd(cnt[0], 1u)] = idx;
+            atomicAdd(cnt[19], 1u);
+            return;
+        }
+        q.pos_size = vec4(p, r);
+        q.vel_age = vec4(v, age);
+        q.info.y = float(kind) + 16.0 * float(fl);
+        parts[idx] = q;
+        uint at = atomicAdd(cnt[1u + (1u - cur)], 1u);
+        if (cur == 0u) alive1[at] = idx; else alive0[at] = idx;
+        // in view? (a sphere against the frustum; streaks a little longer)
+        float rv = r * 1.5 + length(v) * 0.05 + 0.05;
+        bool seen = q.color.a > 0.0;
+        for (int i = 0; i < 5 && seen; ++i) seen = dot(P.planes[i].xyz, p) + P.planes[i].w >= -rv;
+        if (seen) {
+            float dd = distance(p, P.cam.xyz);
+            uint bin = uint(clamp(log2(1.0 + dd) * (float(kBins) / 13.0), 0.0, float(kBins - 1u)));
+            uint key = kBins - 1u - bin;                       // (far first)
+            // (a big puff - smoke, dust, exhaust - covering more than opt.y render pixels: drawn at half
+            //  resolution and brought up to full with the depth in mind, gpu_particles_up.frag)
+            if (P.opt.x > 0.5 && (kind == K_SMOKE || kind == K_DUST || kind == K_EXHAUST) && r > P.opt.y * dd * P.right.w) key += kBins;
+            atomicAdd(bins[key], 1u);
+            vis[atomicAdd(cnt[3], 1u)] = uvec2(idx, key);
+        }
+        return;
+    }
+    if (mode == 4) {                                    // ---- the bins' offsets (one group of 64)
+        uint lt = gl_LocalInvocationID.x;
+        uint sum = 0u;
+        for (uint i = 0u; i < 32u; ++i) sum += bins[lt * 32u + i];
+        part_sum[lt] = sum;
+        barrier();
+        if (lt == 0u) {
+            uint run = 0u;
+            for (uint i = 0u; i < 64u; ++i) { uint x = part_sum[i]; part_sum[i] = run; run += x; }
+            uint nv = cnt[3], nf = part_sum[32];               // (bins 0..1023: full resolution)
+            cnt[8] = (nv + 63u) / 64u; cnt[9] = 1u; cnt[10] = 1u;
+            cnt[12] = nf * 6u; cnt[13] = 1u; cnt[14] = 0u; cnt[15] = 0u;
+            cnt[20] = (nv - nf) * 6u; cnt[21] = 1u; cnt[22] = nf * 6u; cnt[23] = 0u;
+        }
+        barrier();
+        uint run = part_sum[lt];
+        for (uint i = 0u; i < 32u; ++i) { uint k = lt * 32u + i; uint x = bins[k]; bins[2u * kBins + k] = run; run += x; }
+        return;
+    }
+    if (mode == 5) {                                    // ---- scatter into depth order
+        if (t >= cnt[3]) return;
+        uvec2 e = vis[t];
+        sorted[atomicAdd(bins[2u * kBins + e.y], 1u)] = e.x;
+        return;
+    }
+}

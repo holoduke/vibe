@@ -50,6 +50,7 @@ layout(set = 0, binding = 38) uniform sampler2D u_scene_copy;
 #endif
 
 #include "glass_common.glsl"
+#include "weather_surface.glsl"      // rain drops on the glass (wx_glass_drops)
 
 // A sight's lens: clear, coated glass in a dark housing. The scene is seen through it (a little
 // larger while aiming), a coloured sheen and the sun's glint lie on its curve toward the rim.
@@ -163,17 +164,22 @@ void main() {
     // large. A car's glass is laminated and thin and made to be driven behind: nearly clear -
     // a twentieth of a window's shift, a faint tint, the cabin mirrored only at a grazing angle.
     if (!shard && pc.grass_params.y > 0.5) {
-        vec4 thru = glass_through_k(vWorld, N, V, pc.prev_mvp, uv, dz_std(gl_FragCoord.z), dist, vec3(0.0), 0.05);
+        // (rain drops on the outside: each bends what is seen through it and catches the sky)
+        vec4 drops = wx_glass_drops(vWorld, N, dist * 1.2 * scene.viewport.w, car_wet_at(vWorld));
+        vec3 Nd = normalize(N + drops.xyz);
+        vec4 thru = glass_through_k(vWorld, N, V, pc.prev_mvp, uv, dz_std(gl_FragCoord.z), dist, -drops.xyz * dist * 0.12, 0.05);
         vec3 c = thru.rgb * mix(vec3(0.965, 0.98, 0.975), vec3(0.90, 0.945, 0.935), pow(1.0 - ndv, 2.0));
-        vec3 Rc = reflect(-V, N);
-        float fc = 0.015 + 0.35 * pow(1.0 - ndv, 6.0);
+        vec3 Rc = reflect(-V, Nd);
+        float fc = 0.015 + 0.35 * pow(1.0 - clamp(dot(Nd, V), 0.0, 1.0), 6.0) + 0.10 * drops.w;
         c = mix(c, glass_reflection(vWorld, Rc, pc.prev_mvp, uv, 0.0), fc);
         outColor = vec4(c, thru.a);
         return;
     }
 
     // ---- through it ----
-    vec4 behind = glass_through(vWorld, N, V, pc.prev_mvp, uv, dz_std(gl_FragCoord.z), dist, vec3(0.0));
+    // (rain drops on it, weather_surface.glsl: lenses that bend the view behind and mirror the sky)
+    vec4 drops = shard ? vec4(0.0) : wx_glass_drops(vWorld, N, dist * 1.2 * scene.viewport.w, car_wet_at(vWorld));
+    vec4 behind = glass_through(vWorld, N, V, pc.prev_mvp, uv, dz_std(gl_FragCoord.z), dist, -drops.xyz * dist * 0.12);
     vec3 col = behind.rgb * glass_absorb(ndv);
     // Tinted (privacy) glass (grass_params.w, internal.h glass_shade; the bus's windows): lets a
     // sixth of the light through, a cool grey - the inside reads dim, the reflections stay.
@@ -197,8 +203,11 @@ void main() {
     }
     // (the scene mirrored where it is on the screen; else the room - eye indoors, grass_params.x -
     //  or the sky, the ground and the sun: glass_common.glsl glass_reflection)
-    env = glass_reflection(vWorld, R, pc.prev_mvp, uv, pc.grass_params.x);
-    col = mix(col, env, fres);
+    vec3 Nd = normalize(N + drops.xyz);
+    vec3 Rd = reflect(-V, Nd);
+    env = glass_reflection(vWorld, Rd, pc.prev_mvp, uv, pc.grass_params.x);
+    col = mix(col, env, clamp(glass_fresnel(clamp(dot(Nd, V), 0.0, 1.0)) + 0.08 * drops.w, 0.0, 1.0));
+    col += glass_glint(Rd, 260.0, 14.0, 20.0, 0.10) * drops.w;          // (a drop's spark of sun)
     // A window is never spotless: a breath of dust, seen where the light rakes it.
     float dust = fract(sin(dot(floor(vUv * 37.0), vec2(12.9898, 78.233))) * 43758.5453);
     col += sky * 0.012 * dust * (0.4 + 0.6 * (1.0 - ndv));

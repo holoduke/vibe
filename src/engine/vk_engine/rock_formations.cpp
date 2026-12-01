@@ -31,6 +31,7 @@
 #include "engine/airfield.h"
 #include "engine/water_course.h"
 #include "engine/log.h"
+#include "engine/seg_pack.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -541,24 +542,32 @@ bool no_collider(const Inst& in) {
 bool load_kit(const char* path, bool append, int* base) {
     const size_t keep = append ? g_kit.size() : 0;
     if (!append) { g_kit.clear(); g_shore_base = -1; }
-    FILE* fp = std::fopen(path, "rb");
-    if (!fp) return false;
+    // (the file, or in a release its packed copy unpacked to the same bytes - engine/seg_pack.h)
+    std::vector<uint8_t> bytes;
+    if (!segpack::read_file_or_packed(path, bytes)) return false;
+    size_t at = 0;
+    auto rd = [&](void* dst, size_t size, size_t n) -> size_t {
+        const size_t k = size ? std::min(n, (bytes.size() - at) / size) : 0;
+        if (k) std::memcpy(dst, bytes.data() + at, k * size);
+        at += k * size;
+        return k;
+    };
     const bool wood_ok = append;          // (the shore kit's driftwood: wood, not the rock scan)
     char magic[4]; uint32_t count = 0;
-    bool ok = std::fread(magic, 1, 4, fp) == 4 && std::memcmp(magic, "RKF2", 4) == 0 && std::fread(&count, 4, 1, fp) == 1 && count < 64;
+    bool ok = rd(magic, 1, 4) == 4 && std::memcmp(magic, "RKF2", 4) == 0 && rd(&count, 4, 1) == 1 && count < 64;
     for (uint32_t pi = 0; ok && pi < count; ++pi) {
         Piece P;
         char name[25] = {}; uint32_t levels = 0;
-        ok = std::fread(name, 1, 24, fp) == 24 && std::fread(&levels, 4, 1, fp) == 1 && levels == uint32_t(kLevels);
+        ok = rd(name, 1, 24) == 24 && rd(&levels, 4, 1) == 1 && levels == uint32_t(kLevels);
         P.name = name;
         for (int l = 0; ok && l < kLevels; ++l) {
             uint32_t nv = 0, ni = 0; float bb[6];
-            ok = std::fread(&nv, 4, 1, fp) == 1 && std::fread(&ni, 4, 1, fp) == 1 && std::fread(bb, 4, 6, fp) == 6 && nv < 4000000u && ni < 12000000u;
+            ok = rd(&nv, 4, 1) == 1 && rd(&ni, 4, 1) == 1 && rd(bb, 4, 6) == 6 && nv < 4000000u && ni < 12000000u;
             if (!ok) break;
             game::LevelMesh& m = P.lod[l];
             static_assert(sizeof(game::LevelVertex) == 32, "the file's vertex is the engine's");
             m.verts.resize(nv); m.idx.resize(ni);
-            ok = std::fread(m.verts.data(), sizeof(game::LevelVertex), nv, fp) == nv && std::fread(m.idx.data(), 4, ni, fp) == ni;
+            ok = rd(m.verts.data(), sizeof(game::LevelVertex), nv) == nv && rd(m.idx.data(), 4, ni) == ni;
             m.bmin = glm::vec3(bb[0], bb[1], bb[2]); m.bmax = glm::vec3(bb[3], bb[4], bb[5]);
             // (the rock material: the landscape's rock scan laid on by world position - cube.frag,
             //  rock_form.glsl; normal index -9 says "a rock formation")
@@ -574,15 +583,14 @@ bool load_kit(const char* path, bool append, int* base) {
             if (l == 0) { P.bmin = m.bmin; P.bmax = m.bmax; }
         }
         float g[4]; uint32_t n[3];
-        ok = ok && std::fread(g, 4, 4, fp) == 4 && std::fread(n, 4, 3, fp) == 3 && n[0] * n[1] * n[2] < 4000000u;
+        ok = ok && rd(g, 4, 4) == 4 && rd(n, 4, 3) == 3 && n[0] * n[1] * n[2] < 4000000u;
         if (ok) {
             P.org = glm::vec3(g[0], g[1], g[2]); P.cell = g[3]; P.n = glm::ivec3(int(n[0]), int(n[1]), int(n[2]));
             P.solid.resize(size_t(n[0]) * n[1] * n[2]);
-            ok = std::fread(P.solid.data(), 1, P.solid.size(), fp) == P.solid.size();
+            ok = rd(P.solid.data(), 1, P.solid.size()) == P.solid.size();
         }
         if (ok) g_kit.push_back(std::move(P));
     }
-    std::fclose(fp);
     if (!ok) { g_kit.resize(keep); return false; }
     if (append && g_kit.size() > keep) { if (base) *base = int(keep); else g_shore_base = int(keep); }
     return !g_kit.empty();

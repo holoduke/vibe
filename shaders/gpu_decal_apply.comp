@@ -1,0 +1,148 @@
+#version 460
+// gpu_decal_apply.comp - every decal of a tile onto its pixels (vk_engine/gpu_decals.cpp).
+// After the reference game's GlobalDeferredClusterDecalTiledCS: one 16 x 16 group a listed tile
+// (indirect: apply_args). Each pixel: the FINAL depth (the screen-space displacement of walls and
+// ground included - this runs after the whole world pass) -> its world position; the G-buffer read
+// once; the tile's bits walked with findLSB, every decal applied in order (decal_looks.glsl); the
+// result kept for the write pass (gpu_decal_write.frag copies it into the G-buffer, whose formats
+// cannot be written from here).
+//
+// What takes a decal (Vibe has no stencil; the G-buffer's material id instead):
+//   1 meshes, 3 the mesh terrain, 6 the voxel tower: colour, normal, roughness, wetness by the
+//     decal's channel flags (not the mesh terrain's roughness: its blue holds the relief's light);
+//   8 the raymarched ground (lit already): the decal TINTS the lit scene colour (as the old route);
+//     the water (8 with gbuffer1 blue 0.6 .. 0.69) none;
+//   4 skin, 9 hair: only decals flagged kGdcPeople; metal (the cars' bodies) only kGdcVehicles;
+//   2 leaves and grass, 5 self-lit, 7 water, 0 nothing: never.
+#extension GL_GOOGLE_include_directive : enable
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "gpu_decal.glsl"
+#include "depth_conv.glsl"
+#include "decal_looks.glsl"
+
+layout(set = 0, binding = 4) uniform sampler2D u_depth;
+layout(set = 0, binding = 5) uniform sampler2D u_g0;
+layout(set = 0, binding = 6) uniform sampler2D u_g1;
+layout(set = 0, binding = 7) uniform sampler2D u_scene;
+
+shared uint s_bits[8];
+
+vec3 octa_decode(vec2 e) {
+    e = e * 2.0 - 1.0;
+    vec3 n = vec3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    float t = max(-n.z, 0.0);
+    n.x += (n.x > 0.0) ? -t : t;
+    n.y += (n.y > 0.0) ? -t : t;
+    return normalize(n);
+}
+vec2 octa_encode(vec3 n) {
+    n /= (abs(n.x) + abs(n.y) + abs(n.z));
+    vec2 e = (n.z >= 0.0) ? n.xy : ((1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0));
+    return e * 0.5 + 0.5;
+}
+float to_srgb(float c) { c = clamp(c, 0.0, 1.0); return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055; }
+uint pack_g0(vec4 g) {
+    return uint(round(to_srgb(g.r) * 255.0)) | (uint(round(to_srgb(g.g) * 255.0)) << 8) |
+           (uint(round(to_srgb(g.b) * 255.0)) << 16) | (uint(round(clamp(g.a, 0.0, 1.0) * 255.0)) << 24);
+}
+uint pack_g1(vec4 g) {
+    g = clamp(g, 0.0, 1.0);
+    return uint(round(g.r * 1023.0)) | (uint(round(g.g * 1023.0)) << 10) | (uint(round(g.b * 1023.0)) << 20) | (uint(round(g.a * 3.0)) << 30);
+}
+
+void main() {
+    uint li = gl_LocalInvocationIndex;
+    if (li < 8u) s_bits[li] = 0u;
+    barrier();
+    uint k = gl_WorkGroupID.x;
+    uint tile = gd_ctl.tiles[k];
+    uint ntx = uint(pc.screen.z);
+    ivec2 pix = ivec2((tile % ntx) * kGdTile + gl_LocalInvocationID.x, (tile / ntx) * kGdTile + gl_LocalInvocationID.y);
+    bool changed = false;
+    vec4 g0 = vec4(0.0), g1 = vec4(0.0), sc = vec4(0.0);
+    if (pix.x < int(pc.screen.x) && pix.y < int(pc.screen.y)) {
+        float zb = texelFetch(u_depth, pix, 0).r;
+        g0 = texelFetch(u_g0, pix, 0);
+        g1 = texelFetch(u_g1, pix, 0);
+        int mat = int(g0.a * 255.0 + 0.5);
+        bool metal = g1.a > 0.5 && g1.a < 0.83;
+        bool water = mat == 8 && g1.b > 0.6 && g1.b < 0.69;
+        bool takes = dz_std(zb) < 0.9999999 && !water &&
+                     (mat == 1 || mat == 3 || mat == 6 || mat == 8 || mat == 4 || mat == 9);
+        if (takes) {
+            vec2 uv = (vec2(pix) + 0.5) / pc.screen.xy;
+            vec4 w4 = pc.inv_vp * vec4(uv * 2.0 - 1.0, zb, 1.0);
+            vec3 wp = w4.xyz / w4.w;
+            bool pre = mat == 8;
+            bool person = mat == 4 || mat == 9;
+            vec3 albedo = pre ? vec3(0.2) : g0.rgb;
+            vec3 N = pre ? vec3(0.0, 1.0, 0.0) : octa_decode(g1.xy);
+            float rough = pre ? 0.9 : g1.b;
+            // the surface's height (the height-aware blend): the ground writes it into gbuffer1 blue
+            // (0.7 + 0.3 h); a mesh's from its colour's brightness (the brighter faces of its stones)
+            float h = pre ? (g1.b > 0.69 ? clamp((g1.b - 0.7) / 0.3, 0.0, 1.0) : 0.3)
+                          : 0.2 + 0.55 * smoothstep(0.15, 0.7, dot(g0.rgb, vec3(0.333)));
+            uint nvis = min(gd_ctl.vis_count, kGdMaxVis);
+            uint nw = (nvis + 31u) / 32u;
+            uint ntiles = ntx * uint(pc.screen.w);
+            float wet = 0.0;
+            for (uint w = 0u; w < nw; ++w) {
+                uint bits = gd_mask.w[ntiles + tile * 32u + w];
+                while (bits != 0u) {
+                    uint b = uint(findLSB(bits));
+                    bits &= bits - 1u;
+                    uint slot = gd_ctl.vis[w * 32u + b];
+                    GpuDecal d = gd_store.decals[slot];
+                    vec3 r = wp - d.c.xyz;
+                    vec3 l = vec3(dot(r, d.ax.xyz) / dot(d.ax.xyz, d.ax.xyz), dot(r, d.ay.xyz) / dot(d.ay.xyz, d.ay.xyz), dot(r, d.az.xyz) / dot(d.az.xyz, d.az.xyz));
+                    if (any(greaterThan(abs(l), vec3(1.0)))) continue;
+                    uint flags = (d.p.x >> 8) & 0xFFu;
+                    if (person && (flags & kGdcPeople) == 0u) continue;
+                    if (metal && (flags & kGdcVehicles) == 0u) continue;
+                    // its fades: in after birth, out at the end of its life, and out when it is among
+                    // the ring's oldest 256 (the next to be written over)
+                    float age = pc.eye.w - d.c.w;
+                    float fade = d.ay.w > 0.0 ? clamp(age / d.ay.w, 0.0, 1.0) : 1.0;
+                    if (d.ax.w > 0.0 && d.az.w > 0.0) fade *= clamp((d.ax.w - age) / d.az.w, 0.0, 1.0);
+                    if (pc.ring.w != 0u && slot >= pc.ring.x) {
+                        uint from_oldest = (slot - pc.ring.x + pc.ring.y - (pc.ring.z - pc.ring.x)) % pc.ring.y;
+                        fade *= clamp(float(from_oldest + 1u) / 256.0, 0.0, 1.0);
+                    }
+                    vec2 sr = unpackHalf2x16(d.p.w);
+                    if (fade * sr.x <= 0.002) continue;
+                    GdLook o = gd_look(int(d.p.x & 0xFFu), (flags & kGdcOmni) != 0u, l, r,
+                                       normalize(d.ax.xyz), normalize(d.ay.xyz), normalize(d.az.xyz),
+                                       sr.x * fade, uintBitsToFloat(d.p.y), sr.y, albedo, N, rough, h);
+                    if (o.a <= 0.002) continue;
+                    vec4 tint = unpackUnorm4x8(d.p.z);
+                    if (tint.a > 0.0) o.col *= mix(vec3(1.0), tint.rgb * 2.0, tint.a);
+                    if ((flags & kGdcAlbedo) != 0u) albedo = mix(albedo, o.col, o.a);
+                    if ((flags & kGdcRough) != 0u) rough = mix(rough, o.rgh, o.a);
+                    if ((flags & kGdcNormal) != 0u) N = normalize(mix(N, o.nn, o.a));
+                    if ((flags & kGdcWet) != 0u) wet = max(wet, o.wet * o.a);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                // wetness: water fills the pores (darker), a film on top (smoother) - the rain's rule
+                albedo *= mix(1.0, 0.6, wet);
+                rough = mix(rough, min(rough, 0.12), wet);
+                if (pre) {
+                    vec4 s = texelFetch(u_scene, pix, 0);
+                    sc = vec4(s.rgb * (albedo / 0.2), s.a);
+                } else {
+                    sc = texelFetch(u_scene, pix, 0);
+                    g0.rgb = albedo;
+                    g1.xy = octa_encode(N);
+                    if (mat != 3) g1.b = rough;
+                }
+            }
+        }
+    }
+    if (changed) {
+        gd_out.px[k * 256u + li] = uvec4(pack_g0(g0), pack_g1(g1), packHalf2x16(sc.rg), packHalf2x16(sc.ba));
+        atomicOr(s_bits[li >> 5], 1u << (li & 31u));
+    }
+    barrier();
+    if (li < 8u) gd_out.bits[k * 8u + li] = s_bits[li];
+}

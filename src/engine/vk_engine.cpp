@@ -90,6 +90,10 @@ extern "C" __declspec(dllimport) int __stdcall TerminateProcess(void*, unsigned 
 
 namespace vibe {
 void process_memory_mb(double& working, double& committed);      // (mem_log.cpp)
+void vram_report(VmaAllocator allocator, const char* where);       // (mem_log.cpp)
+void vram_report_targets();                                        // (mem_log.cpp)
+void install_big_alloc_log();                                      // (big_alloc_log.cpp: VIBE_LOG_BIG_ALLOC=<MB>)
+void largest_private_rw_mb(double& first, double& second);        // (mem_log.cpp)
 // Which step of closing the game is running (the exit watchdog in run() logs it if closing hangs).
 static std::atomic<const char*> g_exit_stage{ "running" };
 
@@ -115,13 +119,16 @@ void VulkanEngine::init() {
         if (li && ms > 15.0) log::infof("[init-step] %-40s %7.0f ms", step, ms);
     };
     log::info("VulkanEngine::init()");
+    install_big_alloc_log();
     // VIBE_LOG_MEM=1: the process's memory after each start-up step ("[mem] init ...").
     auto mem_mark = [](const char* step) {
         static const bool lm = std::getenv("VIBE_LOG_MEM") != nullptr;
         if (!lm) return;
         double ws = 0.0, pv = 0.0;
         process_memory_mb(ws, pv);
-        log::infof("[mem] init %-22s ram %.0f MB in use, %.0f MB committed", step, ws, pv);
+        double b1 = 0.0, b2 = 0.0;
+        largest_private_rw_mb(b1, b2);
+        log::infof("[mem] init %-22s ram %.0f MB in use, %.0f MB committed (largest plain private blocks %.0f, %.0f MB)", step, ws, pv, b1, b2);
     };
     // VIBE_TEST_SIZE=WxH: window size for profiling at the played resolution.
     uint32_t win_w = 1280, win_h = 720;
@@ -344,6 +351,7 @@ void VulkanEngine::init() {
     init_wind_fluid(); tm("init_wind_fluid");            // (scene binding 45)
     init_water_sim(); tm("init_water_sim");             // (scene bindings 51..53)
     init_water_solver(); tm("init_water_solver");          // (scene binding 54)
+    init_gpu_particles(); tm("init_gpu_particles");        // (copies scene bindings 17, 29, 45 each frame)
     init_water_grid(); tm("init_water_grid");            // (scene binding 62: the sea's projected grid)
     mem_mark("water");
     init_viewmodel(); tm("init_viewmodel");
@@ -863,6 +871,14 @@ void VulkanEngine::run(const RunOptions& opts) {
             }
             prof_sweep_tick();
             auto_scale_tick();
+            // (the allocator re-reads the OS's video memory budget once a frame: the texture budget guard)
+            vmaSetCurrentFrameIndex(allocator_, uint32_t(frame_number_));
+            // VIBE_LOG_VRAM=<frame>: once at that frame, video memory by kind and the biggest allocations,
+            // and the process's address space (mem_log.cpp `vram_report`; VIBE_LOG_VRAM_TOP=<n> rows).
+            {
+                static const long long vr_at = [] { const char* e = std::getenv("VIBE_LOG_VRAM"); return e ? std::atoll(e) : -1LL; }();
+                if (vr_at >= 0 && frame_number_ == uint64_t(vr_at)) { vram_report(allocator_, "frame"); vram_report_targets(); }
+            }
             // VIBE_LOG_MEM=1: every 600 frames, what the game holds - to see whether moving
             // about the world leaves anything behind (it must come back to where it was).
             // (VIBE_LOG_MEM=<n>, n >= 30: every n frames instead.)
@@ -1062,6 +1078,7 @@ void VulkanEngine::shutdown() {
     guarded("destroy_wind_fluid", [&]{ destroy_wind_fluid(); });
     guarded("destroy_water_sim", [&]{ destroy_water_sim(); });
     guarded("destroy_water_solver", [&]{ destroy_water_solver(); });
+    guarded("destroy_gpu_particles", [&]{ destroy_gpu_particles(); });
     guarded("destroy_water_grid", [&]{ destroy_water_grid(); });
     guarded("destroy_grass_pipeline", [&]{ destroy_grass_pipeline(); });
     guarded("destroy_scatter_pipeline", [&]{ destroy_scatter_pipeline(); });

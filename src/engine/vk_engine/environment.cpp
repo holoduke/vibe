@@ -36,6 +36,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <cctype>
 
 namespace vibe {
 
@@ -153,6 +155,38 @@ const char* VulkanEngine::weather_name() const {
 }
 
 void VulkanEngine::apply_environment(float dt) {
+    // VIBE_TEST_WEATHER_SEQ=<frame>:<preset>,... : at that frame (of this function's calls) the weather
+    // type becomes that preset - its index in kWxPresets or the start of its name ("0:rain,300:clear").
+    // VIBE_TEST_WEATHER_SCALE=<k>: the weather on surfaces runs k times faster (weather_surface.h).
+    {
+        static const char* seq = std::getenv("VIBE_TEST_WEATHER_SEQ");
+        static long frame = -1;
+        ++frame;
+        for (const char* p = seq; p && *p;) {
+            char* end = nullptr;
+            const long f = std::strtol(p, &end, 10);
+            if (!end || *end != ':') break;
+            const char* v = end + 1;
+            const char* comma = std::strchr(v, ',');
+            const size_t len = comma ? size_t(comma - v) : std::strlen(v);
+            if (f == frame) {
+                int pick = -1;
+                if (len > 0 && v[0] >= '0' && v[0] <= '9') pick = std::atoi(v);
+                else for (int i = 0; i < kWxPresetCount && pick < 0; ++i) {
+                    const char* n = kWxPresets[i].name;
+                    size_t k = 0;
+                    while (k < len && n[k] && std::tolower((unsigned char)n[k]) == std::tolower((unsigned char)v[k])) ++k;
+                    if (k == len) pick = i;
+                }
+                if (pick >= 0 && pick < kWxPresetCount) {
+                    rt_.weather_enabled = true; rt_.weather_preset = pick;
+                    log::infof("[weather] test sequence: frame %ld -> %s", frame, kWxPresets[pick].name);
+                }
+            }
+            if (!comma) break;
+            p = comma + 1;
+        }
+    }
     const bool want = rt_.day_night_enabled || rt_.weather_enabled;
     // Back to the user's own values first; everything below derives from them.
     if (env_->applied) { env_swap_base(); env_->applied = false; }
@@ -161,8 +195,38 @@ void VulkanEngine::apply_environment(float dt) {
     //  on, the water's patterns still moved and two test frames could not be compared)
     static const bool held_clock = std::getenv("VIBE_TEST_ANIM_TIME") != nullptr;
     if (!held_clock) env_->water_drift += glm::vec2(env_->water_wind) * glm::clamp(dt, 0.0f, 0.1f);
+    // WEATHER ON SURFACES (engine/weather_surface.h): stepped in game time - the day clock's rate
+    // (without the clock: as a 60-minute day), times VIBE_TEST_WEATHER_SCALE. Sets env_->wet (a
+    // typical surface, for what still reads the one number) and the temperature.
+    auto ws_tick = [&](float dt_real, float rain_now, float snowfall_now, float sun_now, float wind_now, float hum_now, float overcast_now) {
+        static const float scale = [] { const char* e = std::getenv("VIBE_TEST_WEATHER_SCALE"); const float k = e ? float(std::atof(e)) : 1.0f; return k > 0.0f ? k : 1.0f; }();
+        env_->ws_rate = (rt_.day_night_enabled && rt_.day_length_minutes > 0.01f ? 1440.0f / rt_.day_length_minutes : 24.0f) * scale;
+        env_->temp_c = weather_temperature(season_w_, rt_.time_of_day, overcast_now, rain_now, snowfall_now);
+        static const char* test_temp = std::getenv("VIBE_TEST_TEMP");
+        if (test_temp) env_->temp_c = float(std::atof(test_temp));
+        env_->ws_sun = sun_now;
+        WeatherInputs in;
+        in.rain = rain_now; in.snowfall = snowfall_now; in.sun = sun_now; in.wind = wind_now; in.humidity = hum_now; in.temp_c = env_->temp_c;
+        weather_surface_step(env_->ws, in, std::max(dt_real, 0.0f) * env_->ws_rate);
+        env_->wet = env_->ws.wet_at(1.0f, 0.5f);
+        // VIBE_LOG_WEATHER=1: the weather on surfaces once a second
+        static const bool log_wx = [] { const char* e = std::getenv("VIBE_LOG_WEATHER"); return e && *e && *e != '0'; }();
+        static float log_t = 0.0f;
+        log_t += dt_real;
+        if (log_wx && log_t >= 1.0f) {
+            log_t = 0.0f;
+            const WeatherSurface& s = env_->ws;
+            log::infof("[weather] %s rain %.2f snowfall %.2f sun %.2f wind %.2f hum %.2f temp %.1f C | film %.2f dry air %.2f sun %.2f puddle %.2f runoff %.2f glass %.2f snow %.2f melt %.2f/h | wet shade %.2f sun %.2f | %.2f game h since rain (x%.0f)",
+                       weather_name(), rain_now, snowfall_now, sun_now, wind_now, hum_now, env_->temp_c, s.film, s.dry_air, s.dry_sun, s.puddle, s.runoff,
+                       s.glass, s.snow, s.melt, s.wet_at(1.0f, 0.0f), s.wet_at(1.0f, 1.0f), s.hours_since_rain, env_->ws_rate);
+        }
+    };
+    // (VIBE_TEST_WET=<0..1>: the ground's wetness held - the puddles without waiting for the rain)
+    static const char* test_wet = std::getenv("VIBE_TEST_WET");
     if (!want) {
-        env_->night = -1.0f; env_->rain = 0.0f; env_->snow = 0.0f; env_->snowfall = 0.0f; env_->wet = std::max(0.0f, env_->wet - dt / 60.0f);
+        ws_tick(glm::clamp(dt, 0.0f, 0.1f), 0.0f, 0.0f, 0.6f, 0.2f, 0.0f, 0.0f);
+        if (test_wet) { env_->ws.film = env_->wet = glm::clamp(float(std::atof(test_wet)), 0.0f, 1.0f); env_->ws.puddle = env_->wet; env_->ws.dry_air = env_->ws.dry_sun = 0.0f; }
+        env_->night = -1.0f; env_->rain = 0.0f; env_->snow = 0.0f; env_->snowfall = 0.0f;
         env_->golden = 1.0f; env_->sun_elev = -1000.0f; env_->sky_real = false;
         env_->lightning = 0.0f; env_->cloud_k = 1.0f; env_->cloud_direct = 1.0f; env_->cloud_shadow_k = 0.72f;
         tick_rain_audio(0.0f);
@@ -249,20 +313,10 @@ void VulkanEngine::apply_environment(float dt) {
         ease(wx_cur_.thunder, wx_tgt_.thunder * (weather_init_ ? glm::smoothstep(0.5f, 0.9f, wx_cur_.overcast) : 1.0f), 1.0f);
         ease(wx_cur_.wind, wx_tgt_.wind, 1.0f);
         ease(wx_cur_.fog, wx_tgt_.fog, 1.0f);
-        // Snow on the ground is what the snowfall leaves: it builds up while it
-        // snows and stays after - for good in winter, some minutes in spring
-        // and autumn, briefly in summer.
-        {
-            // (2026-11-28, the owner: "from winter to summer the surface stays white". The melt TIME was the
-            //  seasons' weighted mean - 30 s summer .. 1e6 s winter - so while winter still had any weight in
-            //  the cross-fade the 1e6 dominated and nothing melted: the snow lay on into the summer. Now the
-            //  melt RATES are mixed: half way to summer it melts in a minute; winter alone keeps it.)
-            const float melt_rate = season_w_[1] / 30.0f + (season_w_[0] + season_w_[2]) / 150.0f;
-            if (wx_cur_.snowfall > 0.05f && season_w_[3] > 0.25f) wx_cur_.snow += dt / std::max(swing * 1.5f, 6.0f) * wx_cur_.snowfall;
-            else if (wx_cur_.snowfall > 0.05f) wx_cur_.snow += dt / std::max(swing * 1.5f, 6.0f) * wx_cur_.snowfall * 0.25f;     // (a summer snow shower: little lies)
-            else                               wx_cur_.snow -= dt * melt_rate;
-            wx_cur_.snow = glm::clamp(wx_cur_.snow, 0.0f, 1.0f);
-        }
+        // Snow on the ground is what the snowfall leaves: it builds up while it snows and the air is
+        // cold, and melts by the temperature and the sun (engine/weather_surface.h, stepped below in
+        // game time; 2026-12-01 - was a fixed time per season, in real seconds).
+        wx_cur_.snow = env_->ws.snow;
         ease(wx_cur_.snowfall, wx_tgt_.snowfall, 1.0f);
         ease(wx_cur_.dark, wx_tgt_.dark, 1.0f);
         weather_init_ = true;
@@ -309,12 +363,7 @@ void VulkanEngine::apply_environment(float dt) {
     env_->rain = rain;
     env_->snow = std::max(wx_cur_.snow, winter);
     env_->snowfall = std::max(wx_cur_.snowfall, wx_cur_.rain * winter);
-    // Ground gets wet in ~20 s of rain and takes minutes to dry.
-    env_->wet += (rain > 0.02f ? (rain - env_->wet) * dt / 20.0f * (0.5f + rain) : -env_->wet * dt / 150.0f);
-    env_->wet = glm::clamp(env_->wet, 0.0f, 1.0f);
-    // (VIBE_TEST_WET=<0..1>: the ground's wetness held - the puddles without waiting for the rain)
-    static const char* test_wet = std::getenv("VIBE_TEST_WET");
-    if (test_wet) env_->wet = glm::clamp(float(std::atof(test_wet)), 0.0f, 1.0f);
+    // (how wet things are: ws_tick at the end, once the sun's strength is known)
 
     // ---------------- clock -> sun / moon ----------------
     float sun_k = 1.0f;       // direct sunlight factor (horizon dimming, night)
@@ -581,6 +630,13 @@ void VulkanEngine::apply_environment(float dt) {
     env_->haze_k = std::clamp(1.0f + 0.6f * overcast + 2.0f * rain + 6.0f * wx_cur_.fog + 1.5f * wx_cur_.snowfall, 1.0f, 8.0f);
     rt_.grass_wind = base.grass_wind * glm::mix(1.0f, 2.6f, wind_k);
     env_->wind_scale = glm::mix(1.0f, 2.4f, wind_k);
+
+    // Weather on surfaces: the sun that dries is the real sun's direct light on open ground.
+    {
+        const float sun_dry = (!rt_.day_night_enabled || env_->light_is_sun) ? glm::clamp(sun_k * cloud_sun * dark_k, 0.0f, 1.0f) : 0.0f;
+        ws_tick(dt, rain, env_->snowfall, sun_dry, wind_k, std::max(wx_cur_.fog, 0.6f * overcast), overcast);
+        if (test_wet) { env_->ws.film = env_->wet = glm::clamp(float(std::atof(test_wet)), 0.0f, 1.0f); env_->ws.puddle = env_->wet; env_->ws.dry_air = env_->ws.dry_sun = 0.0f; }
+    }
 
     tick_rain_audio(rain);
     update_footprints(dt);

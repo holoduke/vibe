@@ -15,8 +15,11 @@
 //     are whole the terrain pass works the material out per pixel, as without the bake.
 //   * a level whose window has moved (by kSnap texels or more) gets its new strips at once.
 // The terrain pass (terrain_raymarch.frag, with the patch terrain only) reads the pictures for
-// ground nearer than 64 x t0 and works the material out itself beyond that, on steep faces,
-// under water and round footprints.
+// ground nearer than 512 x t0 (1.6 km; 64 x t0 with VIBE_NO_GROUND_VT=1) and works the material
+// out itself beyond that, on steep faces, under water and round footprints.
+//
+// The levels are kept block-compressed: the bake draws into uncompressed staging pictures and
+// terrain_bake_bc.comp encodes the same rectangles (VIBE_GROUND_VT_RAW=1: uncompressed).
 //
 // Setting: rt_.terrain_bake (VIBE_TERRAIN_BAKE=0|1). VIBE_LOG_TERRAIN_BAKE=1 logs what is drawn.
 
@@ -40,6 +43,12 @@ namespace vibe {
 
 void VulkanEngine::init_terrain_bake() {
     TerrainBakeState& S = *tb_;
+    // The far levels (7..9: the ground out to 1.6 km from the cache too). VIBE_NO_GROUND_VT=1: the
+    // near seven only, as before (the terrain pass is told by terrain_bake_read_t0).
+    {
+        const char* e = std::getenv("VIBE_NO_GROUND_VT");
+        S.levels = (e && std::atoi(e) != 0) ? TerrainBakeState::kNearLevels : TerrainBakeState::kLevels;
+    }
     // The normal's two numbers want more than 8 bits (the asphalt's gloss shows steps).
     S.format[0] = VK_FORMAT_R8G8B8A8_UNORM;
     S.format[1] = VK_FORMAT_R16G16_UNORM;
@@ -50,6 +59,29 @@ void VulkanEngine::init_terrain_bake() {
         const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
         if ((fp.optimalTilingFeatures & need) != need) S.format[1] = VK_FORMAT_R16G16_SFLOAT;
     }
+    // Block compression (terrain_bake_bc.comp): BC7 / BC5 / BC3 when the device filters them and
+    // the encoder is there. VIBE_GROUND_VT_RAW=1: uncompressed, as before.
+    {
+        const char* e = std::getenv("VIBE_GROUND_VT_RAW");
+        S.bc = !(e && std::atoi(e) != 0);
+        const VkFormat bcf[3] = { VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK };
+        for (int i = 0; i < 3 && S.bc; ++i) {
+            VkFormatProperties fp{};
+            vkGetPhysicalDeviceFormatProperties(physical_device_, bcf[i], &fp);
+            if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) S.bc = false;
+        }
+        if (S.bc) {
+            VkFormatProperties fp{};
+            vkGetPhysicalDeviceFormatProperties(physical_device_, VK_FORMAT_R32G32B32A32_UINT, &fp);
+            if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) S.bc = false;
+        }
+        if (S.bc) {
+            S.bc_module = vkpipe::load_shader_module(device_, std::string(VIBE_SHADER_DIR) + "/terrain_bake_bc.comp.spv");
+            if (!S.bc_module) S.bc = false;
+        }
+        if (S.bc)
+            for (int i = 0; i < 3; ++i) { S.stage_format[i] = S.format[i]; S.format[i] = bcf[i]; }
+    }
     for (int i = 0; i < 3; ++i) {
         VkImageCreateInfo ici{};
         ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -57,10 +89,12 @@ void VulkanEngine::init_terrain_bake() {
         ici.format = S.format[i];
         ici.extent = { uint32_t(TerrainBakeState::kSize), uint32_t(TerrainBakeState::kSize), 1 };
         ici.mipLevels = 1;
-        ici.arrayLayers = uint32_t(TerrainBakeState::kLevels);
+        ici.arrayLayers = uint32_t(S.levels);
         ici.samples = VK_SAMPLE_COUNT_1_BIT;
         ici.tiling = VK_IMAGE_TILING_OPTIMAL;
-        ici.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        ici.usage = S.bc ? (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT) : (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        // (compressed: written as 128-bit blocks through a R32G32B32A32_UINT view of each layer)
+        if (S.bc) ici.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
         ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         VmaAllocationCreateInfo aci{};
@@ -71,13 +105,36 @@ void VulkanEngine::init_terrain_bake() {
         vci.image = S.image[i];
         vci.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
         vci.format = S.format[i];
-        vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, uint32_t(TerrainBakeState::kLevels) };
+        vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, uint32_t(S.levels) };
+        VkImageViewUsageCreateInfo vu{};       // (a BC view is only sampled; the storage use is the block view's)
+        vu.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
+        vu.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+        vci.pNext = S.bc ? &vu : nullptr;
         vk_check(vkCreateImageView(device_, &vci, nullptr, &S.array_view[i]), "terrain bake view");
-        for (int l = 0; l < TerrainBakeState::kLevels; ++l) {
+        vci.pNext = nullptr;
+        for (int l = 0; l < S.levels; ++l) {
             vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
             vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, uint32_t(l), 1 };
-            vk_check(vkCreateImageView(device_, &vci, nullptr, &S.layer_view[i][l]), "terrain bake layer view");
+            if (S.bc) {
+                vci.format = VK_FORMAT_R32G32B32A32_UINT;
+                vk_check(vkCreateImageView(device_, &vci, nullptr, &S.block_view[i][l]), "terrain bake block view");
+                vci.format = S.format[i];
+            } else {
+                vk_check(vkCreateImageView(device_, &vci, nullptr, &S.layer_view[i][l]), "terrain bake layer view");
+            }
         }
+        if (!S.bc) continue;
+        // The staging picture the bake draws into (one level's size, uncompressed).
+        ici.flags = 0;
+        ici.format = S.stage_format[i];
+        ici.arrayLayers = 1;
+        ici.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        vk_check(vmaCreateImage(allocator_, &ici, &aci, &S.stage[i], &S.stage_alloc[i], nullptr), "terrain bake staging");
+        vci.image = S.stage[i];
+        vci.format = S.stage_format[i];
+        vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        vk_check(vkCreateImageView(device_, &vci, nullptr, &S.stage_view[i]), "terrain bake staging view");
     }
     {
         VkSamplerCreateInfo si{};
@@ -101,6 +158,9 @@ void VulkanEngine::init_terrain_bake() {
             b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, VK_REMAINING_ARRAY_LAYERS };
             b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+            if (!S.stage[i]) continue;
+            b.image = S.stage[i];
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
         }
     });
     VkDescriptorImageInfo ii[3]{};
@@ -116,13 +176,66 @@ void VulkanEngine::init_terrain_bake() {
     }
     vkUpdateDescriptorSets(device_, 3, w, 0, nullptr);
 
-    S.frag = vkpipe::load_shader_module(device_, std::string(VIBE_SHADER_DIR) + "/terrain_bake.frag.spv");
+    // The encoder's sets, one a level: 0..2 the staging pictures, 3..5 the level's block views.
+    if (S.bc) {
+        VkDescriptorSetLayoutBinding b[6]{};
+        for (uint32_t i = 0; i < 6; ++i) {
+            b[i].binding = i;
+            b[i].descriptorType = i < 3 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            b[i].descriptorCount = 1;
+            b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        }
+        VkDescriptorSetLayoutCreateInfo lci{};
+        lci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        lci.bindingCount = 6; lci.pBindings = b;
+        vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr, &S.bc_set_layout), "terrain bake bc set layout");
+        const uint32_t nl = uint32_t(S.levels);
+        VkDescriptorPoolSize ps[2] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3 * nl }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3 * nl } };
+        VkDescriptorPoolCreateInfo pci{};
+        pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        pci.maxSets = nl; pci.poolSizeCount = 2; pci.pPoolSizes = ps;
+        vk_check(vkCreateDescriptorPool(device_, &pci, nullptr, &S.bc_pool), "terrain bake bc pool");
+        for (int l = 0; l < S.levels; ++l) {
+            VkDescriptorSetAllocateInfo dai{};
+            dai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+            dai.descriptorPool = S.bc_pool; dai.descriptorSetCount = 1; dai.pSetLayouts = &S.bc_set_layout;
+            vk_check(vkAllocateDescriptorSets(device_, &dai, &S.bc_set[l]), "terrain bake bc set");
+            VkDescriptorImageInfo bi[6]{};
+            VkWriteDescriptorSet bw[6]{};
+            for (uint32_t i = 0; i < 6; ++i) {
+                bi[i] = i < 3 ? VkDescriptorImageInfo{ S.sampler, S.stage_view[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL }
+                              : VkDescriptorImageInfo{ VK_NULL_HANDLE, S.block_view[i - 3][l], VK_IMAGE_LAYOUT_GENERAL };
+                bw[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                bw[i].dstSet = S.bc_set[l]; bw[i].dstBinding = i; bw[i].descriptorCount = 1;
+                bw[i].descriptorType = b[i].descriptorType;
+                bw[i].pImageInfo = &bi[i];
+            }
+            vkUpdateDescriptorSets(device_, 6, bw, 0, nullptr);
+        }
+        VkPushConstantRange pcr{ VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(glm::ivec4) * 2 };
+        VkPipelineLayoutCreateInfo pli{};
+        pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        pli.setLayoutCount = 1; pli.pSetLayouts = &S.bc_set_layout;
+        pli.pushConstantRangeCount = 1; pli.pPushConstantRanges = &pcr;
+        vk_check(vkCreatePipelineLayout(device_, &pli, nullptr, &S.bc_layout), "terrain bake bc layout");
+        VkComputePipelineCreateInfo cci{};
+        cci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        cci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        cci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        cci.stage.module = S.bc_module;
+        cci.stage.pName = "main";
+        cci.layout = S.bc_layout;
+        vk_check(vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &cci, nullptr, &S.bc_pipeline), "terrain bake bc pipeline");
+    }
+
+    S.frag =vkpipe::load_shader_module(device_, std::string(VIBE_SHADER_DIR) + "/terrain_bake.frag.spv");
     if (S.frag && terrain_raymarch_vert_module_) {
         vkpipe::GraphicsPipelineConfig cfg{};
         cfg.vert = terrain_raymarch_vert_module_;       // the full-screen triangle
         cfg.frag = S.frag;
         cfg.layout = pipeline_layout_;
-        cfg.color_formats = { S.format[0], S.format[1], S.format[2] };
+        cfg.color_formats = S.bc ? std::vector<VkFormat>{ S.stage_format[0], S.stage_format[1], S.stage_format[2] }
+                                 : std::vector<VkFormat>{ S.format[0], S.format[1], S.format[2] };
         cfg.depth_format = VK_FORMAT_UNDEFINED;
         cfg.cull = VK_CULL_MODE_NONE;
         cfg.depth_test = false;
@@ -131,9 +244,11 @@ void VulkanEngine::init_terrain_bake() {
         // look waits for it)
         S.build = vkpipe::build_graphics_pipeline_async(device_, cfg, -1);
     }
-    log::infof("[terrain] baked ground texture: %d levels of %d x %d texels (3 pictures, %.0f MB), level 0 at %.2f cm a texel",
-               TerrainBakeState::kLevels, TerrainBakeState::kSize, TerrainBakeState::kSize,
-               double(TerrainBakeState::kLevels) * TerrainBakeState::kSize * TerrainBakeState::kSize * 12.0 / (1024.0 * 1024.0),
+    const double mtex = double(TerrainBakeState::kSize) * TerrainBakeState::kSize / (1024.0 * 1024.0);
+    log::infof("[terrain] baked ground texture: %d levels of %d x %d texels (3 pictures, %.0f MB%s), level 0 at %.2f cm a texel",
+               S.levels, TerrainBakeState::kSize, TerrainBakeState::kSize,
+               S.bc ? double(S.levels) * mtex * 3.0 + mtex * 12.0 : double(S.levels) * mtex * 12.0,
+               S.bc ? ": BC7 / BC5 / BC3 + 48 MB staging" : ", uncompressed",
                double(TerrainBakeState::kTexel0) * 100.0);
 }
 
@@ -144,7 +259,15 @@ void VulkanEngine::destroy_terrain_bake() {
     if (S.pipeline) vkDestroyPipeline(device_, S.pipeline, nullptr);
     if (S.frag) vkDestroyShaderModule(device_, S.frag, nullptr);
     if (S.sampler) vkDestroySampler(device_, S.sampler, nullptr);
+    if (S.bc_pipeline) vkDestroyPipeline(device_, S.bc_pipeline, nullptr);
+    if (S.bc_layout) vkDestroyPipelineLayout(device_, S.bc_layout, nullptr);
+    if (S.bc_pool) vkDestroyDescriptorPool(device_, S.bc_pool, nullptr);
+    if (S.bc_set_layout) vkDestroyDescriptorSetLayout(device_, S.bc_set_layout, nullptr);
+    if (S.bc_module) vkDestroyShaderModule(device_, S.bc_module, nullptr);
     for (int i = 0; i < 3; ++i) {
+        for (VkImageView& v : S.block_view[i]) if (v) vkDestroyImageView(device_, v, nullptr);
+        if (S.stage_view[i]) vkDestroyImageView(device_, S.stage_view[i], nullptr);
+        if (S.stage[i]) vmaDestroyImage(allocator_, S.stage[i], S.stage_alloc[i]);
         for (VkImageView& v : S.layer_view[i]) if (v) vkDestroyImageView(device_, v, nullptr);
         if (S.array_view[i]) vkDestroyImageView(device_, S.array_view[i], nullptr);
         if (S.image[i]) vmaDestroyImage(allocator_, S.image[i], S.alloc[i]);
@@ -196,6 +319,13 @@ void VulkanEngine::terrain_bake_signature(const SceneUBO& d) {
 bool VulkanEngine::terrain_bake_ready() const { return tb_ && tb_->ready && terrain_patches_active(); }
 // (with the first level in use this frame in the eights: terrain_raymarch.frag takes the two apart)
 float VulkanEngine::terrain_bake_t0() const { return tb_ ? tb_->t0 + 8.0f * float(tb_->lmin) : 0.0f; }
+// The same for the terrain pass, plus 4 when the far levels are not there (VIBE_NO_GROUND_VT=1;
+// t0 is at most 3.2: terrain_raymarch.frag takes the 4 off and reads levels 0..6 only).
+float VulkanEngine::terrain_bake_read_t0() const {
+    // (the profiling sweep's "far ground cache off" step: bit 268435456 of prof_rm_skip_ - gfx_quality.cpp)
+    const bool no_far = tb_ && (tb_->levels < TerrainBakeState::kLevels || (prof_rm_skip_ & 268435456) != 0);
+    return tb_ ? terrain_bake_t0() + (no_far ? 4.0f : 0.0f) : 0.0f;
+}
 
 void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
     if (!tb_) return;
@@ -247,6 +377,11 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
     // rectangles of the picture it falls on (the picture repeats).
     const auto add_world = [&](int level, glm::ivec2 w0, int x0, int x1, int z0, int z1) {
         if (x1 <= x0 || z1 <= z0) return;
+        // (compressed: whole 4 x 4 blocks - the encoder reads and writes blocks; a picture texel drawn
+        //  beyond the box is still drawn right for the window it is in)
+        if (S.bc) {
+            x0 &= ~3; z0 &= ~3; x1 = std::min((x1 + 3) & ~3, x0 + N); z1 = std::min((z1 + 3) & ~3, z0 + N);
+        }
         int xs[2][2], zs[2][2], nx = 0, nz = 0;
         const auto spans = [&](int a, int b, int out[2][2], int& n) {
             const int am = a & (N - 1), len = b - a;
@@ -260,7 +395,7 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
                 S.texels_frame += uint32_t(xs[i][1]) * uint32_t(zs[j][1]);
             }
     };
-    for (int l = 0; l < TerrainBakeState::kLevels; ++l) {
+    for (int l = 0; l < S.levels; ++l) {
         const TerrainBakeState::Level& lv = S.level[l];
         if (!lv.valid) continue;                              // (being filled: it gets the crater anyway)
         const double texel = double(TerrainBakeState::kTexel0) * double(1 << l);
@@ -274,7 +409,7 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
     }
     // Boxes whose height changed (terrain_bake_redraw): the same. A level that is being filled
     // and has drawn part of such a box already starts again.
-    for (int l = 0; l < TerrainBakeState::kLevels; ++l) {
+    for (int l = 0; l < S.levels; ++l) {
         TerrainBakeState::Level& lv = S.level[l];
         const double texel = double(TerrainBakeState::kTexel0) * double(1 << l);
         const glm::ivec2 w0 = lv.c - H;
@@ -312,7 +447,7 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
     }
     int fill_budget = TerrainBakeState::kFillTexels;
     bool all = true;
-    for (int l = TerrainBakeState::kLevels - 1; l >= 0; --l) {      // (the coarse levels first: they are needed whatever the speed)
+    for (int l = S.levels - 1; l >= 0; --l) {      // (the coarse levels first: they are needed whatever the speed)
         TerrainBakeState::Level& lv = S.level[l];
         if (l < S.want_min) { lv.valid = false; lv.tiles = 0; continue; }
         const double step = double(TerrainBakeState::kTexel0) * double(1 << l) * double(TerrainBakeState::kSnap);
@@ -346,7 +481,7 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
     const bool was_ready = S.ready;
     // (read from the finest level below which all are whole - so after a fill, or when the camera
     //  slows down, the coarser levels serve until the finer ones are there)
-    int le = TerrainBakeState::kLevels;
+    int le = S.levels;
     while (le > 0 && S.level[le - 1].valid) --le;
     (void)all;
     S.ready = le <= 2;
@@ -368,7 +503,24 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
         vkCmdPipelineBarrier(cmd, from == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ? co : fs,
                              to == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ? co : fs, 0, 0, nullptr, 0, nullptr, 3, b);
     };
-    barrier(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    // Compressed: the staging pictures and the arrays' layouts (terrain_bake_bc.comp).
+    const auto ibar = [&](VkImage* imgs, VkImageLayout from, VkImageLayout to, VkAccessFlags sa, VkAccessFlags da,
+                          VkPipelineStageFlags ss, VkPipelineStageFlags ds) {
+        VkImageMemoryBarrier b[3]{};
+        for (int i = 0; i < 3; ++i) {
+            b[i].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            b[i].oldLayout = from; b[i].newLayout = to;
+            b[i].srcQueueFamilyIndex = b[i].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b[i].image = imgs[i];
+            b[i].subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, VK_REMAINING_ARRAY_LAYERS };
+            b[i].srcAccessMask = sa; b[i].dstAccessMask = da;
+        }
+        vkCmdPipelineBarrier(cmd, ss, ds, 0, 0, nullptr, 0, nullptr, 3, b);
+    };
+    const VkPipelineStageFlags kFs = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, kCs = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                               kCo = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    if (!S.bc) barrier(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    else ibar(S.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT, kFs | kCs, kCs);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, S.pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1, &scene_desc_set_, 0, nullptr);
     PushConstants pc{};
@@ -390,14 +542,16 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
     VkViewport vp{};
     vp.width = float(N); vp.height = float(N);
     vp.minDepth = 0.0f; vp.maxDepth = 1.0f;
-    for (int l = 0; l < TerrainBakeState::kLevels; ++l) {
+    for (int l = 0; l < S.levels; ++l) {
         bool any = false;
         for (const Rect& r : rects) any = any || r.level == l;
         if (!any) continue;
+        if (S.bc) ibar(S.stage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
+                       VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT, kCs, kCo);
         VkRenderingAttachmentInfo att[3]{};
         for (int i = 0; i < 3; ++i) {
             att[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            att[i].imageView = S.layer_view[i][l];
+            att[i].imageView = S.bc ? S.stage_view[i] : S.layer_view[i][l];
             att[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             att[i].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
             att[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -416,12 +570,28 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
             vkCmdSetScissor(cmd, 0, 1, &r.sc);
             pc.model = glm::mat4(0.0f);
             pc.model[0] = glm::vec4(float(r.w0.x), float(r.w0.y), texel, S.t0 * float(1 << l));
+            // (VIBE_TEST_GROUND_VT=1: the far levels are baked tinted magenta, to see where they are read)
+            static const bool kTestVt = std::getenv("VIBE_TEST_GROUND_VT") && std::atoi(std::getenv("VIBE_TEST_GROUND_VT")) != 0;
+            pc.model[1] = glm::vec4(kTestVt ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
             vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
             vkCmdDraw(cmd, 3, 1, 0, 0);
         }
         vkCmdEndRendering(cmd);
+        if (!S.bc) continue;
+        // The same rectangles, encoded into this level's layer (one thread a 4 x 4 block).
+        ibar(S.stage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+             VK_ACCESS_SHADER_READ_BIT, kCo, kCs);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.bc_pipeline);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.bc_layout, 0, 1, &S.bc_set[l], 0, nullptr);
+        for (const Rect& r : rects) {
+            if (r.level != l) continue;
+            const glm::ivec4 bp[2] = { glm::ivec4(r.sc.offset.x / 4, r.sc.offset.y / 4, int(r.sc.extent.width + 3) / 4, int(r.sc.extent.height + 3) / 4), glm::ivec4(0) };
+            vkCmdPushConstants(cmd, S.bc_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(bp), bp);
+            vkCmdDispatch(cmd, uint32_t(bp[0].z + 7) / 8u, uint32_t(bp[0].w + 7) / 8u, 1);
+        }
     }
-    barrier(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (!S.bc) barrier(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    else ibar(S.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, kCs, kFs | kCs);
 
     static const bool kLog = std::getenv("VIBE_LOG_TERRAIN_BAKE") != nullptr;
     if (kLog && crater_texels > 0) log::infof("[terrain-bake] crater: %u texels drawn again round it", crater_texels);

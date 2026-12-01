@@ -16,6 +16,7 @@
 #include "engine/cpu_prof.h"
 #include "engine/log.h"
 #include "game/tri_collision.h"
+#include "engine/seg_pack.h"
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -28,6 +29,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <sstream>
 
 namespace vibe {
 
@@ -57,11 +59,14 @@ int VulkanEngine::body_bone(const char* name) const {
 bool VulkanEngine::load_skin_mesh(const char* file, SkinMesh& out, bool with_bones, bool rt_part, std::vector<glm::vec3>* joints) {
     std::string path;
     for (const char* dir : { "assets/character/", "../assets/character/" }) {
-        std::ifstream t(std::string(dir) + file, std::ios::binary);
-        if (t.good()) { path = std::string(dir) + file; break; }
+        if (segpack::file_or_packed_exists(std::string(dir) + file)) { path = std::string(dir) + file; break; }
     }
     if (path.empty()) return false;
-    std::ifstream f(path, std::ios::binary);
+    // (the file, or in a release its packed copy unpacked to the same bytes - engine/seg_pack.h)
+    std::vector<uint8_t> bytes;
+    if (!segpack::read_file_or_packed(path, bytes)) { log::warnf("[body] %s: cannot be read", file); return false; }
+    std::istringstream f(std::string(bytes.begin(), bytes.end()), std::ios::binary);
+    bytes = {};
     char magic[4]{};
     uint32_t nb = 0, nv = 0, ni = 0;
     f.read(magic, 4);
@@ -875,6 +880,10 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     L.female = ((person * 2246822519u) >> 13) % 100u < women_pc;
     L.head = r.pick(kPeopleFirstWoman);
     if (L.female) L.head = kPeopleFirstWoman + int(((person * 3266489917u) >> 11) % uint32_t(kPeopleHeads - kPeopleFirstWoman));
+    // VIBE_PEOPLE_HEAD=<n>: every woman (n from the first woman's face on) or every man has face n -
+    // captures of one face's hair (e.g. 11: long hair, 12: a braid)
+    if (static const int kHead = std::getenv("VIBE_PEOPLE_HEAD") ? std::atoi(std::getenv("VIBE_PEOPLE_HEAD")) : -1;
+        kHead >= 0 && kHead < kPeopleHeads && L.female == (kHead >= kPeopleFirstWoman)) L.head = kHead;
     const FaceDef& f = kFaces[L.head];
     const float m = r.range(f.m0, f.m1);
     const glm::vec3 skin = skin_tone(m, r);

@@ -1,0 +1,79 @@
+#version 460
+// gpu_decal_cull.comp - which decals of the store are seen this frame (vk_engine/gpu_decals.cpp).
+// After the reference game's VisibilityAndCompactionCS: one thread a decal - alive (its age within
+// its life), near enough, big enough on the screen, its box (three half axes) against the four
+// side planes by the corner furthest along each plane's normal; the eye inside the box counts as
+// seen (the whole screen). The survivors are compacted with one atomic per subgroup (a ballot),
+// each with its rectangle of 16 x 16 tiles (the box's eight corners projected; the whole screen
+// when one is behind the eye).
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_basic : require
+layout(local_size_x = 64) in;
+#include "gpu_decal.glsl"
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    bool vis = false;
+    uvec2 rect = uvec2(0u);
+    if (i < uint(pc.params.x)) {
+        GpuDecal d = gd_store.decals[i];
+        float age = pc.eye.w - d.c.w;
+        bool alive = age >= 0.0 && (d.ax.w <= 0.0 || age <= d.ax.w) && dot(d.ay.xyz, d.ay.xyz) > 0.0;
+        if (alive) {
+            vec3 c = d.c.xyz, A = d.ax.xyz, B = d.ay.xyz, C = d.az.xyz;
+            float rad = sqrt(dot(A, A) + dot(B, B) + dot(C, C));
+            vec3 to = c - pc.eye.xyz;
+            float dist = length(to);
+            vis = dist - rad < pc.params.y && rad * pc.params.z >= pc.params.w * max(dist - rad, 0.05);
+            for (int k = 0; k < 4 && vis; ++k) {
+                vec3 n = pc.planes[k].xyz;
+                vec3 far_c = c + (dot(n, A) >= 0.0 ? A : -A) + (dot(n, B) >= 0.0 ? B : -B) + (dot(n, C) >= 0.0 ? C : -C);
+                if (dot(n, far_c) + pc.planes[k].w < 0.0) vis = false;
+            }
+            if (vis) {
+                // the eye inside the box (with a margin for the near plane): the whole screen
+                vec3 e = -to;
+                bool inside = abs(dot(e, A)) <= dot(A, A) + 0.1 * length(A) &&
+                              abs(dot(e, B)) <= dot(B, B) + 0.1 * length(B) &&
+                              abs(dot(e, C)) <= dot(C, C) + 0.1 * length(C);
+                vec2 lo = vec2(1e9), hi = vec2(-1e9);
+                bool behind = inside;
+                for (int k = 0; k < 8 && !behind; ++k) {
+                    vec3 p = c + A * ((k & 1) != 0 ? 1.0 : -1.0) + B * ((k & 2) != 0 ? 1.0 : -1.0) + C * ((k & 4) != 0 ? 1.0 : -1.0);
+                    vec4 q = pc.vp * vec4(p, 1.0);
+                    if (q.w < 0.05) { behind = true; break; }
+                    vec2 s = (q.xy / q.w * 0.5 + 0.5) * pc.screen.xy;
+                    lo = min(lo, s); hi = max(hi, s);
+                }
+                ivec2 tmax = ivec2(pc.screen.zw) - 1;
+                ivec2 t0 = ivec2(0), t1 = tmax;
+                if (!behind) {
+                    if (hi.x < 0.0 || hi.y < 0.0 || lo.x > pc.screen.x || lo.y > pc.screen.y) vis = false;
+                    t0 = clamp(ivec2(floor(lo)) / int(kGdTile), ivec2(0), tmax);
+                    t1 = clamp(ivec2(floor(hi)) / int(kGdTile), ivec2(0), tmax);
+                }
+                rect = uvec2(uint(t0.x) | (uint(t0.y) << 16), uint(t1.x) | (uint(t1.y) << 16));
+            }
+        }
+    }
+    // compaction: one atomic per subgroup
+    uvec4 ballot = subgroupBallot(vis);
+    uint n = subgroupBallotBitCount(ballot);
+    uint base = 0u;
+    if (subgroupElect() && n > 0u) {
+        base = atomicAdd(gd_ctl.vis_count, n);
+        // (the bin pass's groups: one a visible decal, at most kGdMaxVis)
+        uint room = base < kGdMaxVis ? min(n, kGdMaxVis - base) : 0u;
+        if (room > 0u) atomicAdd(gd_ctl.bin_args.x, room);
+    }
+    uint ntested = subgroupBallotBitCount(subgroupBallot(i < uint(pc.params.x)));
+    if (subgroupElect() && ntested > 0u) atomicAdd(gd_ctl.tested, ntested);
+    base = subgroupBroadcastFirst(base);
+    if (vis) {
+        uint idx = base + subgroupBallotExclusiveBitCount(ballot);
+        if (idx < kGdMaxVis) {
+            gd_ctl.vis[idx] = i;
+            gd_ctl.rect[idx] = rect;
+        }
+    }
+}

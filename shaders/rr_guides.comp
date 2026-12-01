@@ -85,7 +85,7 @@ void main() {
     // emissive) store their LIT colour in gbuffer0. Their shading is not
     // noisy ray-traced light; treat them as fully rough diffuse so RR does
     // not hallucinate reflections, with their colour as the albedo guide.
-    if ((material_id >= 5 && material_id != 9) || material_id == 0) {      // (9: a person's hair - lit, as 1)
+    if ((material_id >= 5 && material_id != 9 && material_id != 10 && material_id != 11) || material_id == 0) {      // (9 hair, 10 an eye, 11 cloth: a person's - lit, as 1)
         // The ground upscaled from its low-resolution picture (terrain_raymarch_compose.frag
         // marks it: material 8, gbuffer1.b = 0.6). Its colour changes in blocks of several
         // pixels from frame to frame (each low-resolution sample moves with the sub-pixel
@@ -119,6 +119,8 @@ void main() {
     float roughness = (material_id == 3)
         ? mix(0.92, 0.48, smoothstep(0.45, 0.75, dot(g0.rgb, vec3(0.333))))
         : clamp(g1.b, 0.05, 1.0);
+    if (material_id == 9) roughness = 0.42;            // (hair: .b is the strand's direction - people_gbuf.glsl)
+    if (material_id == 10) roughness = 0.035;          // (an eye: .b is its occlusion)
 
     vec2 uv  = (vec2(px) + 0.5) / vec2(size);
     vec4 wp4 = pc.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(z), 1.0);

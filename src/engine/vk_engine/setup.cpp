@@ -32,6 +32,7 @@
 #include "engine/vk_engine/prim_stats.h"     // (VIBE_LOG_PRIMS: triangles by kind)
 
 namespace vibe {
+void vram_track_functions(VmaVulkanFunctions& f);   // (mem_log.cpp)
 
 void VulkanEngine::detect_gpu_vendor() {
     // Throw-away instance through the plain loader: which GPU will we get?
@@ -182,6 +183,7 @@ void VulkanEngine::init_vulkan() {
     base_feats.shaderInt16 = VK_TRUE;
     base_feats.shaderInt64 = VK_TRUE;   // screen-space displacement: 64-bit words (ssdm_raster.comp)
     base_feats.pipelineStatisticsQuery = VK_TRUE;   // (VIBE_LOG_PRIMS: triangles by kind - prim_stats.cpp)
+    base_feats.textureCompressionBC = VK_TRUE;      // packed textures (BC7, engine/tex_pack.h), the rock bake (BC5)
 
     vkb::PhysicalDeviceSelector selector{ vkb_inst };
     auto phys_ret = selector.set_minimum_version(1, 3)
@@ -302,6 +304,11 @@ void VulkanEngine::init_vulkan() {
             g_rt.pos_fetch = true;
     }
     log::infof("[gpu] ray-traced position fetch %s", g_rt.pos_fetch ? "available (true normals at bounce hits)" : "not available");
+    // VK_EXT_memory_budget (optional): the allocator reads the budget the OS gives this process (it
+    // shrinks when other programs hold video memory) and its real use, instead of guessing 80 % of the
+    // heap - the VRAM budget guard (vram_budget.cpp) acts on it.
+    const bool mem_budget_ext = vkb_phys.enable_extension_if_present(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    log::infof("[gpu] memory budget extension %s", mem_budget_ext ? "on" : "not available (budget estimated)");
     if (!device_fault_supported_) {
         log::info("VK_EXT_device_fault not present — device-lost dumps CPU stack only");
     }
@@ -402,6 +409,10 @@ void VulkanEngine::init_vulkan() {
     aci.device = device_;
     aci.instance = instance_;
     aci.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+    VmaVulkanFunctions vma_fns{};
+    vram_track_functions(vma_fns);           // (VIBE_LOG_VRAM: each image's shape for the report, mem_log.cpp)
+    aci.pVulkanFunctions = &vma_fns;
+    if (mem_budget_ext) aci.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     vk_check(vmaCreateAllocator(&aci, &allocator_), "vmaCreateAllocator");
 
     load_rt_functions(device_);

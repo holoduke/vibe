@@ -23,7 +23,9 @@
     // front of a hill stayed sunlit at medium range and the ray-traced
     // object shadows (which ignore the terrain) were drawn onto it.
     float self_shadow = 1.0;
-    if (dif > 0.0 && !RMDBG(4)) self_shadow = lo_ok ? lo_sh.x : rm_self_shadow_base(pos, nor, sunDir);
+    // (gated by the LANDSCAPE facing the sun, not by `dif`: the fine relief's cosine shades through `dif`
+    //  itself; a sub-texel bump turned from the sun is not a shadow - part 3)
+    if (dif_macro > -0.03 && !RMDBG(4)) self_shadow = lo_ok ? lo_sh.x : rm_self_shadow_base(pos, nor, sunDir);
     float dbg_sh_self = self_shadow;      // (the sun-term debug views, terrain_rm_main_gi.glsl)
 
 
@@ -261,7 +263,7 @@
     //  grows there is left: moss in streaks, not a lawn.)
     if (rm_cliff > 0.001) mate = mix(mate, rm_cliff_alb * mix(vec3(1.0), vec3(0.80, 0.95, 0.70), 0.35 * (1.0 - rm_cliff_sand) * smoothstep(0.55, 0.8, tile_noise2(pos.xz, 0.09, vec2(4.0)))), rm_cliff * 0.92);
 #if !defined(VIBE_LITE) && !defined(VIBE_WATER)
-    if (RMDBG(256)) mate = lo_ok ? vec3(0.1, 0.8, 0.1) : vec3(0.9, 0.1, 0.1);    // profiling: green = sun shadows taken from the low-resolution pass
+    if (RMDBG(256) && !RMDBG(262144)) mate = lo_ok ? vec3(0.1, 0.8, 0.1) : vec3(0.9, 0.1, 0.1);    // profiling: green = sun shadows taken from the low-resolution pass
 #endif
     // The ground is darker where plants stand over it (leaf litter, damp soil,
     // less sky): a little under grass, more under bushes and trees, most where
@@ -466,14 +468,6 @@
             mate = mix(mate, fieldc, fw * grow * 0.94 * smoothstep(20.0, 185.0, t) * (1.0 - smoothstep(0.1, 0.5, g_snow)));
         }
     }
-#ifndef VIBE_BAKE
-    // The far ground carries the colour of the objects placed on it (ground_lsd.glsl: a capture
-    // from above round the camera; nothing close by, where the meshes themselves are drawn).
-    {
-        vec4 lsd = gfx_lsd(pos, t);
-        if (lsd.a > 0.0) mate = mix(mate, lsd.rgb, lsd.a);
-    }
-#endif
     // The lake bed seen directly (camera under water): the same stones as
     // the bed seen through the surface from above (water branch, bed_h).
     float bed_sub = 0.0;
@@ -714,6 +708,23 @@
 
     }   // (!rm_baked: opened in terrain_rm_main_ground.glsl)
 #if !defined(VIBE_BAKE)
+    // (VIBE_RM_SKIP=134217728: red where the material was worked out per pixel, not read from the
+    //  baked ground texture - terrain_rm_bake.glsl)
+    //  by reason: red not usable (steep, water, castle), magenta beyond the last level, yellow tracks,
+    //  green footprints, blue not tried (a face the patch mesh cannot follow, or no texture this frame)
+    g_dbg_mate = mate; g_dbg_nor = nor; g_dbg_mat = vec3(hw_pave, sand_cov, hw_gloss);
+    if (RMDBG(134217728) && !rm_baked)
+        mate = g_bake_t0 <= 0.0 || g_patch_steep > 0.0 ? vec3(0.0, 0.0, 0.8) : g_bake_why == 1 ? vec3(0.8, 0.0, 0.8)
+             : g_bake_why == 2 ? vec3(0.0, 0.8, 0.0) : g_bake_why == 3 ? vec3(0.8, 0.8, 0.0)
+             : vec3(0.8, 0.0, 0.0) + vec3(0.0, 1.6, 1.6) * min(g_bake_ma, 0.5);     // (red to cyan: the flag read, 0 .. 0.5+)
+    // The far ground carries the colour of the objects placed on it (ground_lsd.glsl: a capture
+    // from above round the camera; nothing close by, where the meshes themselves are drawn).
+    // After the material, baked or not: the capture is redrawn as objects come and go, so it is
+    // not in the baked ground texture (whose far levels reach 1.6 km - terrain_rm_bake.glsl).
+    {
+        vec4 lsd = gfx_lsd(pos, t);
+        if (lsd.a > 0.0) mate = mix(mate, lsd.rgb, lsd.a);
+    }
     // Tracks (post_fx.cpp): snow pressed into a rut is packed - greyer and a little blue - and
     // its floor lies in its own shade; on a sunlit sheet that clips to white the relief alone
     // did not read.

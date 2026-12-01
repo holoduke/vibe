@@ -1,0 +1,83 @@
+// PEOPLE close up, lit (deferred_lighting.frag "PEOPLE"): hair as strands, cloth's sheen. After the
+// reference game's lighting pass (its many-lights resolve and hair scattering shaders; read
+// 2026-12-01, notes in cd-shaders/characters/REPORT.md). The engine's convention: a diffuse term
+// is albedo x E x N.L with the 1/pi folded into E, so a physical BRDF is multiplied by pi here.
+#ifndef VIBE_PEOPLE_LIGHT_GLSL
+#define VIBE_PEOPLE_LIGHT_GLSL
+
+#include "people_gbuf.glsl"
+
+// HAIR: the three-lobe strand model the reference uses (R reflected at the cuticle, TT through the
+// strand, TRT in and back out), with the same approximations and constants as its shaders: index
+// 1.55 (F0 0.04652), longitudinal Gaussians of width r^2 x (sqrt2 cos(phi/2), 1/2, 2) shifted by
+// the cuticle's tilt (+2s, -s, -4s), azimuthal TT exp(-3.65 cos phi - 3.98), TRT exp(17 cos phi -
+// 16.78), the strand's colour as absorption (TT: ^(sqrt(1 - (h a)^2) / 2cos thetaD), TRT:
+// ^(0.8 / cos thetaD)). The tilt s and the roughness are run-time values in the game (not read):
+// 0.035 and kPeopleHairRough here.
+float ph_gauss(float B, float th) { return exp(-0.5 * th * th / (B * B)) / (2.5066283 * B); }
+float ph_fresnel(float c) { float x = 1.0 - clamp(c, 0.0, 1.0); float x2 = x * x; return 0.04652056 + 0.95347944 * x2 * x2 * x; }
+// Returns the strand's BRDF x cos (physical units, as the reference: no separate N.L) - x pi by the caller.
+vec3 people_hair_spec(vec3 T, vec3 V, vec3 L, vec3 base, float rough) {
+    base = max(base, vec3(1e-4));
+    float sl = clamp(dot(T, L), -1.0, 1.0), sv = clamp(dot(T, V), -1.0, 1.0);
+    float cosD = max(cos(0.5 * abs(asin(sv) - asin(sl))), 0.05);
+    vec3  Lp = L - sl * T, Vp = V - sv * T;
+    float cosPhi = dot(Lp, Vp) * inversesqrt(dot(Lp, Lp) * dot(Vp, Vp) + 1e-4);
+    float cosHalf = sqrt(clamp(0.5 + 0.5 * cosPhi, 0.0, 1.0));
+    float r = clamp(rough, 0.098, 1.0), r2 = r * r;
+    const float s = 0.035;
+    float sum = sl + sv;
+    // R
+    vec3 S = vec3(ph_gauss(r2 * 1.4142136 * max(cosHalf, 0.05), sum + 2.0 * s) * 0.25 * cosHalf *
+                  ph_fresnel(sqrt(clamp(0.5 + 0.5 * dot(L, V), 0.0, 1.0))));
+    // TT
+    float a = 1.0 / (1.19 / cosD + 0.36 * cosD);
+    float h = cosHalf * (1.0 + a * (0.6 - 0.8 * cosPhi));
+    float f = ph_fresnel(cosD * sqrt(clamp(1.0 - h * h, 0.0, 1.0)));
+    vec3  Ttt = pow(base, vec3(0.5 * sqrt(max(1.0 - (h * a) * (h * a), 0.0)) / cosD));
+    S += ph_gauss(r2 * 0.5, sum - s) * exp(-3.65 * cosPhi - 3.98) * (1.0 - f) * (1.0 - f) * Ttt;
+    // TRT
+    float f2 = ph_fresnel(cosD * 0.5);
+    S += ph_gauss(r2 * 2.0, sum - 4.0 * s) * exp(17.0 * cosPhi - 16.78) * (1.0 - f2) * (1.0 - f2) * f2 * pow(base, vec3(0.8 / cosD));
+    return S;
+}
+// Light scattered many times through the hair (the reference: a dual-scattering table and a
+// hair-density volume - not ported). The cheap stand-in of the same family of models: a wrapped
+// term toward the view about the strand, the colour deepened where the light came through hair
+// (shadowed: less of it went straight). Engine units (no 1/pi).
+vec3 people_hair_multi(vec3 T, vec3 V, vec3 L, vec3 base, float lit) {
+    vec3  Nf = V - T * dot(V, T);
+    Nf = dot(Nf, Nf) > 1e-8 ? normalize(Nf) : V;
+    float wrapped = clamp((dot(Nf, L) + 1.0) * 0.25, 0.0, 1.0);
+    float kk = 1.0 - abs(dot(T, L));
+    float luma = max(dot(base, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+    vec3  tint = pow(max(base / luma, vec3(1e-3)), vec3(1.0 - lit));
+    return sqrt(max(base, vec3(0.0))) * mix(wrapped, kk, 0.33) * tint;
+}
+
+// CLOTH: the reference's cloth class lights the sheen with an inverted-Gaussian distribution
+// D = (1 + 4 exp(-cot^2 / a2) / sin^4) / (pi (1 + 4 a2)), a2 = roughness^4, the cloth visibility
+// 1 / (4 (N.L + N.V - N.L N.V)), Schlick toward the sheen colour (the 50 x F0 gate of its F90).
+// The sheen colour there comes from the albedo (between its luminance and its square root) times a
+// per-material sheen amount (4 bits in the G-buffer); here the amount is kPeopleSheen. Physical
+// BRDF (x pi by the caller), without N.L.
+const float kPeopleSheen = 0.45;
+vec3 people_sheen_colour(vec3 albedo) {
+    float luma = max(dot(albedo, vec3(0.2126, 0.7152, 0.0722)), 0.04);
+    return mix(vec3(luma), sqrt(max(albedo, vec3(0.0))), 0.5) * kPeopleSheen;
+}
+vec3 people_cloth_spec(vec3 N, vec3 V, vec3 L, vec3 albedo, float rough) {
+    vec3  H = normalize(L + V);
+    float NoH = clamp(dot(N, H), 0.0, 0.9999), NoV = clamp(dot(N, V), 1e-4, 1.0), NoL = clamp(dot(N, L), 1e-4, 1.0);
+    float VoH = clamp(dot(V, H), 0.0, 1.0);
+    float a = rough * rough, a2 = a * a;
+    float c2 = NoH * NoH, s2 = 1.0 - c2;
+    float D = (4.0 * exp(-c2 / (s2 * a2)) / (s2 * s2) + 1.0) / (3.14159265 * (1.0 + 4.0 * a2));
+    float Vis = 1.0 / (4.0 * (NoL + NoV - NoL * NoV));
+    vec3  F0 = people_sheen_colour(albedo);
+    float x = 1.0 - VoH, Fc = x * x; Fc = Fc * Fc * x;
+    vec3  F = Fc * clamp(50.0 * F0.g, 0.0, 1.0) + (1.0 - Fc) * F0;
+    return D * Vis * F;
+}
+
+#endif

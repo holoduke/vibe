@@ -133,6 +133,7 @@ bool rm_flat_on() { return !rm_far_chart() || rm_ring(); }
 // 524288 the normal's relief from the main rills alone   1048576 one tap of the relief in the normal, not three
 // 2097152 view: the cloud shadow map on the ground (white = open sky)
 // 4194304 no ground material (one colour, no road or highway surface; with 1 + 2 + 512: what the light alone costs)
+// 134217728 view: red where the ground's material was worked out per pixel (by reason, terrain_rm_main_light.glsl) (not read from the baked ground texture)
 // 8388608 view: the running water's white (r: round rocks and piers, g: all white water, b: the fast-water term B)
 // 16777216 view: the running water's carried ripple pattern (its normal's x red, z green), to measure how fast it moves
 // 33554432 view: what the water mirrors (before the Fresnel); 92274688 (= 67108864 + 25165824): the running water's pattern frame (r: fract of metres down the course / 12.5, g: across / 2.2) and streak noise (b)

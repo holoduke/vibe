@@ -79,7 +79,7 @@ void VulkanEngine::init_descriptors() {
         // +1 (now 11) for the terrain aux bake (curvature + sky-vis)
         // at binding 26 — AAA terrain Phases 4/5.
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            kTextureCount * 2 + 34 + 4 + 3 + 1 + 1 + 1 + kSpomMaterialCount },      // (+1: the sea's projected grid, 62)     // (+1: the shallow-water solver, 54)      // (+1: the ground effects' capture, 61)      // + the water's cascades and ripple field (51..53, water_sim.cpp), the tracks (55), the fog volumes for the FX (56..58), the terrain's low-resolution march (34), its second low-resolution picture (36, 37)
+            kTextureCount * 2 + 34 + 4 + 3 + 1 + 1 + 1 + 1 + kSpomMaterialCount },      // (+1: the weather's shelter map, 66)      // (+1: the sea's projected grid, 62)     // (+1: the shallow-water solver, 54)      // (+1: the ground effects' capture, 61)      // + the water's cascades and ripple field (51..53, water_sim.cpp), the tracks (55), the fog volumes for the FX (56..58), the terrain's low-resolution march (34), its second low-resolution picture (36, 37)
     };
     VkDescriptorPoolCreateInfo pci{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -480,6 +480,16 @@ void VulkanEngine::init_descriptors() {
         x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
         all_bindings.push_back(x);
     }
+    // Binding 66 (weather_shelter.cpp; shaders/weather_surface.glsl wx_cover): the weather's shelter
+    // map - what is over the ground round the player. Written by its first dispatch, before any draw.
+    {
+        VkDescriptorSetLayoutBinding x{};
+        x.binding = 66;
+        x.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        x.descriptorCount = 1;
+        x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+        all_bindings.push_back(x);
+    }
     VkDescriptorSetLayoutCreateInfo lci{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
         .pNext = nullptr, .flags = 0,
@@ -537,10 +547,12 @@ void VulkanEngine::init_descriptors() {
         w.pBufferInfo = &bi;
         vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
     }
+    weather_shelter_init();       // (binding 66: the weather's shelter map - weather_shelter.cpp)
     log::info("descriptors created");
 }
 
 void VulkanEngine::destroy_descriptors() {
+    weather_shelter_destroy();
     if (scene_desc_set_layout_) vkDestroyDescriptorSetLayout(device_, scene_desc_set_layout_, nullptr);
     if (scene_desc_pool_)       vkDestroyDescriptorPool(device_, scene_desc_pool_, nullptr);
     if (scene_ubo_buffer_)      vmaDestroyBuffer(allocator_, scene_ubo_buffer_, scene_ubo_alloc_);
@@ -1157,7 +1169,7 @@ void VulkanEngine::update_scene_ubo() {
         data.globe_frame = glm::mat4(glm::mat3(gc.F));
         data.globe_info = glm::vec4(gc.home ? 0.0f : 1.0f, float(gc.ox()), wv_nf_ok() ? 1.0f : 0.0f,
                                     // VIBE_RM_SKIP=<bits>: leave sections of the terrain shader out, to measure them (terrain_raymarch.frag RMDBG)
-                                    float((prof_rm_skip_ | shade_rm_skip_ | (rt_.terrain_rm_skip & (128 | 1024 | 32768))) | []{ static const char* e = std::getenv("VIBE_RM_SKIP"); return e ? std::atoi(e) : 0; }()));
+                                    float(((prof_rm_skip_ & ~268435456) | shade_rm_skip_ | (rt_.terrain_rm_skip & (128 | 1024 | 32768))) | []{ static const char* e = std::getenv("VIBE_RM_SKIP"); return e ? std::atoi(e) : 0; }()));
         int32_t cells[globe::kOctaves][4]; float fracs[globe::kOctaves][4];
         globe::lattice(gc.F[1] * globe::kR, cells, fracs);
         for (int i = 0; i < 12; ++i) {
@@ -1241,6 +1253,10 @@ void VulkanEngine::update_scene_ubo() {
     data.ripple_info = glm::vec4(float(std::min<size_t>(16, water_ripples_.size())), env_->rain,
                                    std::min(env_->wet, 0.99f) + std::floor(glm::clamp(env_->snow, 0.0f, 1.0f) * 255.0f),   // fract = wet, whole = snow (scene_ubo.glsl)
                                    0.0f);
+    // Weather on surfaces over time (engine/weather_surface.h; weather_surface.glsl).
+    data.weather   = glm::vec4(env_->ws.film, env_->ws.dry_air, env_->ws.puddle, env_->ws.runoff);
+    data.weather_b = glm::vec4(env_->ws.dry_sun, env_->ws.glass, env_->temp_c, env_->rain);
+    data.weather_c = env_->shelter.valid ? glm::vec4(env_->shelter.corner, 128.0f, env_->shelter.base_y) : glm::vec4(0.0f);
     // Hand flashlight.
     flash_vp_ = glm::mat4(0.0f);
     static const bool kNoFlashMap = std::getenv("VIBE_NO_FLASH_SHADOWMAP") != nullptr;   // A/B test hook
@@ -1342,14 +1358,10 @@ void VulkanEngine::update_scene_ubo() {
             tint(data.rm_ground_green, kSpring, kAutumn);
         }
     }
-    // Wet ground is darker and a little more saturated.
-    if (env_->wet > 0.001f) {
-        const float k = 1.0f - 0.34f * env_->wet;
-        for (glm::vec4* c : { &data.rm_ground_dry, &data.rm_ground_green, &data.rm_red_sand })
-            *c = glm::vec4(glm::vec3(*c) * k, c->w);
-    }
-    data.rm_rock         = glm::vec4(rt_.rm_rock_color * (1.0f - 0.30f * env_->wet),
-                                     glm::clamp(rt_.rm_ground_saturation * (1.0f + 0.25f * env_->wet), 0.0f, 2.0f));
+    // (Wet ground is darker per pixel now - terrain_rm_main_gi.glsl, weather_surface.glsl wx_wet: in
+    //  the sun it dries sooner than in the shade. Until 2026-12-01 the palette here was darkened by the
+    //  one wetness number, which also changed the baked ground's signature every frame of a drying.)
+    data.rm_rock         = glm::vec4(rt_.rm_rock_color, glm::clamp(rt_.rm_ground_saturation, 0.0f, 2.0f));
     {
         const float deg2rad = 3.14159265358979f / 180.0f;
         if (rt_.water_style == 2) {
