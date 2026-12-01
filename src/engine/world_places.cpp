@@ -31,7 +31,7 @@ bool fail(std::string* error, int line, const std::string& what) {
 bool Registry::parse(std::string_view text, std::string* error) {
     std::vector<Place> places;
     std::vector<std::string> layer_names;
-    struct GroundStmt { uint32_t place; int line; int kind; float h, blend, h1; glm::vec2 a, b; float e0, e1; std::vector<std::string> with; glm::vec4 side{0.0f}; bool unseen = false; };
+    struct GroundStmt { uint32_t place; int line; int kind; float h, blend, h1; glm::vec2 a, b; float e0, e1; std::vector<std::string> with; glm::vec4 side{0.0f}; bool unseen = false; std::string feature; };
     // (`west 5` .. after a blend: that side's own distance)
     const auto side_words = [](std::istringstream& ls, GroundStmt& g, std::string& kw, bool& more) {
         more = bool(ls >> kw);
@@ -109,7 +109,10 @@ bool Registry::parse(std::string_view text, std::string* error) {
             } else if (kind == "sink") {
                 g.kind = Stamp::Sink;
                 if (!(ls >> g.h >> kw >> g.e0 >> g.e1) || kw != "feather" || !(g.e0 < g.e1) || g.e1 > 0.0f) return fail(error, ln, "ground sink <d> feather <e0> <e1> (e0 < e1 <= 0: metres from the edge, inside)");
-            } else return fail(error, ln, "ground '" + kind + "': flat, slope or sink");
+            } else if (kind == "feature") {
+                g.kind = Stamp::Feature;
+                if (!(ls >> g.feature)) return fail(error, ln, "ground feature <name>");
+            } else return fail(error, ln, "ground '" + kind + "': flat, slope, sink or feature");
             bool more = false;
             if (!side_words(ls, g, kw, more)) return fail(error, ln, "west | east | north | south <m> (m > 0)");
             if ((g.side != glm::vec4(0.0f)) && g.kind != Stamp::Flat) return fail(error, ln, "a side's own blend: for `ground flat` only");
@@ -158,6 +161,7 @@ bool Registry::parse(std::string_view text, std::string* error) {
         st.kind = g.kind; st.h1 = g.h1; st.a = g.a; st.b = g.b; st.e0 = g.e0; st.e1 = g.e1;
         st.tags = places[g.place].tags;
         st.unseen = g.unseen;
+        st.feature = g.feature;
         // (a side without its own distance has the blend's)
         if (g.side != glm::vec4(0.0f)) for (int q = 0; q < 4; ++q) st.side[q] = g.side[q] > 0.0f ? g.side[q] : g.blend;
         std::vector<const Place*> of{ &places[g.place] };
@@ -168,7 +172,7 @@ bool Registry::parse(std::string_view text, std::string* error) {
             of.push_back(w);
         }
         glm::vec2 lo(1e30f), hi(-1e30f);
-        float grow = g.kind == Stamp::Sink ? 0.0f : g.blend;            // (a sink changes nothing outside its outline)
+        float grow = (g.kind == Stamp::Sink || g.kind == Stamp::Feature) ? 0.0f : g.blend;      // (a sink and a feature change nothing outside their outline)
         for (int q = 0; q < 4; ++q) grow = (std::max)(grow, st.side[q]);
         for (const Place* q : of) {
             std::vector<std::pair<Shape, glm::vec4>> outs{ { q->shape, q->a } };
@@ -193,6 +197,7 @@ bool Registry::parse(std::string_view text, std::string* error) {
     if (stamps.size() > 60000) return fail(error, ln, "more ground shapes than this build indexes (60000)");
     stamps_ = std::move(stamps);
     tag_names_ = std::move(tag_names);
+    resolve_features();
     index_stamps();
     places_ = std::move(places);
     layers_.clear();
@@ -212,6 +217,20 @@ bool Registry::load(const std::string& path, std::string* error) {
 }
 
 void Registry::code_shape(const std::string& name, CodeShape fn) { codes_[name] = std::move(fn); }
+
+void Registry::feature(const std::string& name, int shader_number, FeatureRule fn) {
+    for (Feat& f : features_) if (f.name == name) { f.number = shader_number; f.fn = std::move(fn); resolve_features(); return; }
+    features_.push_back({ name, shader_number, std::move(fn) });
+    resolve_features();
+}
+
+void Registry::resolve_features() {
+    for (Stamp& s : stamps_) {
+        s.feature_at = -1;
+        if (s.kind != Stamp::Feature) continue;
+        for (size_t i = 0; i < features_.size(); ++i) if (features_[i].name == s.feature) s.feature_at = int(i);
+    }
+}
 
 void Registry::index() {
     for (Layer& L : layers_) { L.codes.clear(); L.big.clear(); L.grid.clear(); }
@@ -284,6 +303,10 @@ float Registry::ground(float h, float x, float z, uint32_t skip, uint32_t only) 
         if (x < s.box.x || z < s.box.y || x > s.box.z || z > s.box.w) continue;
         if (s.kind == Stamp::Woods || (s.tags & skip) != 0u || (only != 0u && (s.tags & only) == 0u)) continue;
         const glm::vec2 p(x, z);
+        if (s.kind == Stamp::Feature) {
+            if (s.feature_at >= 0) h = features_[size_t(s.feature_at)].fn(h, x, z);
+            continue;
+        }
         if (s.kind == Stamp::Sink) {
             // (metres to the nearest outline's edge, negative inside: the deepest inside of all)
             float sd = 1e9f;
@@ -352,6 +375,7 @@ int Registry::fill_gpu(GpuStamps& out, glm::vec2 near_xz) const {
             out.p0[k] = glm::vec4(1.0f, s.h1, s.a.x, s.a.y);
             out.p1[k] = glm::vec4(ab, 1.0f / glm::dot(ab, ab), 0.0f);
         } else if (s.kind == Stamp::Sink) out.p0[k] = glm::vec4(2.0f, s.e0, s.e1, 0.0f);
+        else if (s.kind == Stamp::Feature) out.p0[k] = glm::vec4(4.0f, s.feature_at >= 0 ? float(features_[size_t(s.feature_at)].number) : 0.0f, 0.0f, 0.0f);
         else if (s.kind == Stamp::Woods) {
             out.p0[k] = glm::vec4(3.0f, s.h / s.blend, 0.0f, 0.0f);
             const glm::vec4 sd = s.side == glm::vec4(0.0f) ? glm::vec4(s.blend) : s.side;
@@ -435,6 +459,9 @@ const Registry& home() {
         // (outlines still in code: their plans are functions - engine/airfield.h, engine/quarry.h)
         R.code_shape("airfield", [](float x, float z, float reach) { return airfield::clear_of(x, z, reach); });
         R.code_shape("quarry", [](float x, float z, float reach) { return quarry::clear_of(x, z, reach); });
+        // (ground features: rules of their own, named by the file - `ground feature quarry_pit`;
+        //  the number is the shader's: shaders/world_map.glsl wm_stamps)
+        R.feature("quarry_pit", 1, [](float h, float x, float z) { return quarry::ground(h, x, z); });
         // (the working directory is the project's; a test or a tool may run from the build folder)
         std::string path = "assets/world/home.places", err;
         for (const char* p : { "assets/world/home.places", "../assets/world/home.places",

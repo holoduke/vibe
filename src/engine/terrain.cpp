@@ -355,7 +355,7 @@ inline float stamps(float h, glm::vec2 wp) {
 }
 // (the level's shapes first: none of them reaches the airfield, the quarry or the station, so the
 //  order among those does not matter - the tower's terrace came after them before)
-inline float height(float a, glm::vec2 wp, float wl) { return river(quarry::ground(stamps(height_land(a, wp, wl), wp), wp.x, wp.y), wp, wl); }      // (the airfield is among the level's shapes)
+inline float height(float a, glm::vec2 wp, float wl) { return river(stamps(height_land(a, wp, wl), wp), wp, wl); }      // (the airfield is among the level's shapes)
 // (shaders/world_map.glsl wm_forest: keep in step)
 inline float forest(glm::vec2 wp, float h, float ny, float wl) {
     const float alt  = h - wl;

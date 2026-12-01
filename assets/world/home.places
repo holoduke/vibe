@@ -24,10 +24,12 @@
 #   tag <word>                      a name the code can leave a place's ground out by
 #   A place may have several `shape` lines: its outline is all of them.
 #
-# THE GROUND: every place's is a `ground` statement here but the quarry's - a pit with benches
-# and a ramp, a formula in engine/quarry.h and shaders/quarry_region.glsl: moving the quarry
-# here moves its model and its claims, not its ground. (The station's ramp to the road is the
-# highway's: highway.cpp, kStationEdge.)
+#   ground feature <name>           ground by a rule of its own inside the outline (the quarry)
+#
+# THE GROUND: every place's is a `ground` statement here. The quarry's is a FEATURE: its pit,
+# benches and ramp are made by a rule in code (engine/quarry.h, shaders/quarry_region.glsl) -
+# this file says that it is there; its numbers are still the rule's own. (The station's ramp
+# to the road is the highway's: highway.cpp, kStationEdge.)
 
 place home_tile               # the 2 km round the castle: it has its own planting
   shape rect -1000 -1000 1000 1000
@@ -117,3 +119,11 @@ place airfield_paving
   tag airfield
   tag paving
   ground sink 0.40 feather -0.8 -0.3
+
+# The quarry's ground: the pit cut down in benches, the yard levelled, the ramp (the rule
+# quarry_pit; this rectangle is all the rule looks at).
+place quarry_ground
+  shape rect -680 300 -300 560
+  tag roadside
+  tag quarry
+  ground feature quarry_pit

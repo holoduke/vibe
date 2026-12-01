@@ -423,15 +423,17 @@ void VulkanEngine::init_world() {
             const int Wv = hm.width();
             const bool base_ok = terrain_baseline_heights_.size() == hm.heights.size();
             size_t cut = 0;
+            const uint32_t qr_tag = places::home().tag("quarry");
             const int x0 = std::max(0, int((quarry::kBox[0] - hm.origin_x) / hm.cell)), x1 = std::min(Wv - 1, int((quarry::kBox[2] - hm.origin_x) / hm.cell) + 1);
             const int z0 = std::max(0, int((quarry::kBox[1] - hm.origin_z) / hm.cell)), z1 = std::min(Wv - 1, int((quarry::kBox[3] - hm.origin_z) / hm.cell) + 1);
             for (int z = z0; z <= z1; ++z)
                 for (int x = x0; x <= x1; ++x) {
                     const size_t k = size_t(z) * Wv + x;
                     const float wx = hm.origin_x + float(x) * hm.cell, wz = hm.origin_z + float(z) * hm.cell;
-                    const float nh = quarry::ground(hm.heights[k], wx, wz);
+                    // (the quarry's ground: assets/world/home.places, tag `quarry` - a `ground feature`)
+                    const float nh = places::home().ground(hm.heights[k], wx, wz, 0u, qr_tag);
                     if (nh != hm.heights[k]) { hm.heights[k] = nh; ++cut; }
-                    if (base_ok) terrain_baseline_heights_[k] = quarry::ground(terrain_baseline_heights_[k], wx, wz);
+                    if (base_ok) terrain_baseline_heights_[k] = places::home().ground(terrain_baseline_heights_[k], wx, wz, 0u, qr_tag);
                 }
             log::infof("[quarry] its pit and yard cut into %zu cells of the home tile (%.2f m a cell)", cut, double(hm.cell));
         } WTM();

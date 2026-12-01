@@ -247,6 +247,7 @@ float wm_height_land(float a, vec2 wp, float wl) {
 }
 // The launch site: a level terrace on the coast east of home (the rocket's pad stands on it;
 // src/engine/terrain.cpp wm::pad and kLaunchSite* in terrain.h - keep in step).
+#include "quarry_region.glsl"   // (the sandstone quarry: its pit, benches, ramp, yard - src/engine/quarry.h; a `ground feature`, number 1)
 // THE LEVEL'S GROUND SHAPES (src/engine/world_places.h; assets/world/home.places `ground`):
 // the terraces a level's places lay over the formula - the launch site's, the tower's and the
 // hospital's were functions here (wm_pad, wm_tower) with their numbers typed in. Now the
@@ -263,6 +264,10 @@ float wm_stamps(float h, vec2 wp) {
         vec4 b = scene.stamp_box[i];
         if (wp.x < b.x || wp.y < b.y || wp.x > b.z || wp.y > b.w) continue;
         vec4 hb = scene.stamp_hb[i], p0 = scene.stamp_p0[i];
+        if (p0.x > 3.5) {              // a feature: ground by a rule of its own, known by its number (places::Registry::feature)
+            if (int(p0.y + 0.5) == 1) h = qr_ground(h, wp);
+            continue;
+        }
         if (p0.x > 2.5) continue;      // (a `woods` entry: wm_level_woods)
         int s0 = int(hb.z), s1 = s0 + int(hb.w);
         if (p0.x > 1.5) {       // a sink: the ground hb.x lower inside the outlines, feathered from p0.y to p0.z m from the edge
@@ -300,7 +305,7 @@ float wm_level_woods(vec2 wp) {
     int n = int(scene.stamp_info.x);
     for (int i = 0; i < n; ++i) {
         vec4 p0 = scene.stamp_p0[i];
-        if (p0.x < 2.5) continue;
+        if (p0.x < 2.5 || p0.x > 3.5) continue;
         vec4 b = scene.stamp_box[i];
         if (wp.x < b.x || wp.y < b.y || wp.x > b.z || wp.y > b.w) continue;
         vec4 hb = scene.stamp_hb[i], p1 = scene.stamp_p1[i];
@@ -327,8 +332,7 @@ float wm_level_woods(vec2 wp) { return 1.0; }
 // (wm_station, wm_airfield and their rectangles are gone: the places' ground and their "no woods"
 //  are the level's file's - wm_stamps, wm_level_woods. The station's terrace is not in the drawn
 //  ground at all: it stands on its own walls over the slope - `unseen` in the file.)
-#include "quarry_region.glsl"   // (the sandstone quarry: its pit, benches, ramp, yard - src/engine/quarry.h)
-float wm_height(float a, vec2 wp, float wl) { return wm_river(qr_ground(wm_stamps(wm_height_land(a, wp, wl), wp), wp), wp, wl); }
+float wm_height(float a, vec2 wp, float wl) { return wm_river(wm_stamps(wm_height_land(a, wp, wl), wp), wp, wl); }
 
 // Where woods grow (0 = open ground, 1 = closed forest) at world position wp (m), for ground
 // height h, the ground normal's y, and the water level. One rule for the whole world: the far

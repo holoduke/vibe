@@ -382,3 +382,40 @@ TEST_CASE("places: home's file gives the station its ground and every place its 
     REQUIRE(R.ground(30.0f, 1616.0f, 545.0f, R.tag("roadside")) == 30.0f);
     REQUIRE(R.ground(30.0f, 1616.0f, 545.0f) == kStationH);
 }
+
+TEST_CASE("places: a ground feature is a rule by name, where the file says and in its order", "[places]") {
+    Registry R;
+    std::string err;
+    REQUIRE(R.parse("place hole\n shape rect 0 0 100 100\n tag pits\n ground feature dig\nplace lid\n shape rect 0 0 100 100\n ground flat 7 blend 5\nplace odd\n shape rect 500 0 600 100\n ground feature nobody_gave_this\n", &err));
+    REQUIRE(R.ground(50.0f, 50.0f, 50.0f) == 7.0f);                    // (the rule is not given yet: the lid alone)
+    R.feature("dig", 9, [](float h, float, float) { return h - 30.0f; });
+    REQUIRE(R.ground(50.0f, 50.0f, 50.0f, 0u, R.tag("pits")) == 20.0f);       // the rule, inside its outline
+    REQUIRE(R.ground(50.0f, 150.0f, 50.0f, 0u, R.tag("pits")) == 50.0f);      // ... and not outside it
+    REQUIRE(R.ground(50.0f, 50.0f, 50.0f) == 7.0f);                    // in the file's order: dug, then levelled
+    REQUIRE(R.ground(50.0f, 50.0f, 50.0f, R.tag("pits")) == 7.0f);
+    REQUIRE(R.ground(50.0f, 550.0f, 50.0f) == 50.0f);                  // a rule nobody gave changes nothing
+    GpuStamps g;
+    REQUIRE(R.fill_gpu(g, glm::vec2(0.0f)) == 0);
+    REQUIRE(g.p0[0] == glm::vec4(4.0f, 9.0f, 0.0f, 0.0f));             // the shader's number
+    REQUIRE(g.p0[2].y == 0.0f);
+    REQUIRE(!R.parse("place a\n shape rect 0 0 1 1\n ground feature\n", &err));
+
+    // home's quarry: the file's feature is the rule of engine/quarry.h, nothing else
+    std::ifstream in(VIBE_SOURCE_DIR "/assets/world/home.places");
+    REQUIRE(in.good());
+    std::stringstream ss;
+    ss << in.rdbuf();
+    Registry H;
+    REQUIRE(H.parse(ss.str(), &err));
+    H.feature("quarry_pit", 1, [](float h, float x, float z) { return quarry::ground(h, x, z); });
+    uint32_t s = 5150u;
+    auto rnd = [&]() { s = s * 1664525u + 1013904223u; return float((s >> 8) & 0xFFFFu) / 65535.0f; };
+    int changed = 0;
+    for (int i = 0; i < 200000; ++i) {
+        const float x = -900.0f + rnd() * 900.0f, z = 100.0f + rnd() * 700.0f, h = 70.0f + rnd() * 70.0f;
+        const float was = quarry::ground(h, x, z);
+        REQUIRE(H.ground(h, x, z) == was);
+        changed += was != h ? 1 : 0;
+    }
+    REQUIRE(changed > 5000);
+}

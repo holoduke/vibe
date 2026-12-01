@@ -34,6 +34,11 @@
 //                                  the ground <d> m lower inside the outline: all of <d> from
 //                                  e0 m inside its edge (negative: inside), none at e1 - the
 //                                  ground under paving, so nothing of it shows through the slab
+//     ground feature <name>        ground made by a RULE OF ITS OWN inside the outline - a quarry's
+//                                  pit with its benches and ramp is not a shape laid on the land
+//                                  but a little generator. The rule is code, known by its name
+//                                  (Registry::feature; the shader: its number in wm_stamps); the
+//                                  file says that it is there, where, and in which order.
 //     ... blend <m> [west <m>] [east <m>] [north <m>] [south <m>] [unseen]
 //                                  a flat ground's blend may differ by side (a plot whose east
 //                                  side meets a road within 5 m); `unseen`: the ground the game
@@ -78,7 +83,7 @@ struct Claim { int layer = -1; float margin = 0.0f; };
 struct StampShape { glm::vec2 c{0.0f}, e{0.0f}; float round = 0.0f; };
 // A ground shape: level at `h` on its outlines, the ground under it back `blend` m out.
 struct Stamp {
-    enum Kind : int { Flat = 0, Slope = 1, Sink = 2, Woods = 3 };      // (Woods: not ground - how much of the formula's woods is left; h = d0, blend = d1)
+    enum Kind : int { Flat = 0, Slope = 1, Sink = 2, Woods = 3, Feature = 4 };      // (Woods: not ground - how much of the formula's woods is left; h = d0, blend = d1)
     uint32_t place = 0;
     int      kind = Flat;
     uint32_t tags = 0;              // the place's tags (Registry::tag)
@@ -86,6 +91,8 @@ struct Stamp {
     float    h1 = 0.0f;                     // Slope: the level at `b`
     glm::vec2 a{0.0f}, b{0.0f};             // Slope: the line
     float    e0 = 0.0f, e1 = 0.0f;          // Sink: the feather (metres from the edge, negative inside)
+    std::string feature;                    // Feature: the rule's name
+    int      feature_at = -1;               // ... and where it is in the registry's list (-1: no such rule given)
     glm::vec4 side{0.0f};                   // Flat, Woods: the blend toward west, east, north, south when they differ (all 0: `blend` all round)
     bool     unseen = false;                // not in the shader's list (the drawn ground does not have it)
     std::vector<StampShape> shapes;
@@ -96,7 +103,7 @@ constexpr int kGpuStamps = 24, kGpuShapes = 48;
 struct GpuStamps {
     glm::vec4 info{0.0f};                    // x: how many
     glm::vec4 hb[kGpuStamps];                // h (Sink: depth), blend, first shape, shapes
-    glm::vec4 p0[kGpuStamps];                // kind, then Slope: h1, a.x, a.z; Sink: e0, e1
+    glm::vec4 p0[kGpuStamps];                // kind, then Slope: h1, a.x, a.z; Sink: e0, e1; Feature: its number
     glm::vec4 p1[kGpuStamps];                // Slope: b - a (x, z), 1 / |b - a|^2. Woods: 1 / the blend toward w, e, n, s
     glm::vec4 box[kGpuStamps];
     glm::vec4 shape[kGpuShapes];             // c.x, c.z, e.x, e.z
@@ -118,6 +125,8 @@ struct Place {
 
 // "Is (x, z) within `reach` of the outline?" - for outlines not yet described in the file.
 using CodeShape = std::function<bool(float x, float z, float reach)>;
+// A ground feature's rule: the ground h at (x, z) -> the ground with the feature.
+using FeatureRule = std::function<float(float h, float x, float z)>;
 
 class Registry {
 public:
@@ -128,6 +137,10 @@ public:
 
     // An outline given in code (before or after parse; a place that names one not given blocks nothing).
     void code_shape(const std::string& name, CodeShape fn);
+
+    // A ground feature's rule (`ground feature <name>`); `shader_number`: what the terrain shader
+    // knows it by (world_map.glsl wm_stamps). A place that names a rule not given changes nothing.
+    void feature(const std::string& name, int shader_number, FeatureRule fn);
 
     // A layer's number for the queries (-1: no place claims that layer - nothing is ever blocked).
     int layer(std::string_view name) const;
@@ -170,6 +183,9 @@ private:
     std::vector<Place> places_;
     std::vector<Stamp> stamps_;
     std::vector<std::string> tag_names_;
+    struct Feat { std::string name; int number = 0; FeatureRule fn; };
+    std::vector<Feat> features_;
+    void resolve_features();
     // (which stamps reach a cell of a grid over all of them, in the file's order: one array look-up a query)
     glm::vec4 sg_box_{0.0f};
     float     sg_cell_ = 1.0f;
