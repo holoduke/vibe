@@ -1199,3 +1199,25 @@ TEST_CASE("npc crowd: ten minutes - shots early, then far shots, a gun that keep
     REQUIRE(worst_after == 0);
     REQUIRE(w.sane());
 }
+
+TEST_CASE("npc: a car's paint finish comes from its look, a third of the sports cars matte", "[npc]") {
+    int matte_sport = 0, matte_other = 0, metallic = 0, n_sport = 0, n_other = 0;
+    bool colours[4] = {};
+    for (int slot = 0; slot < 21; ++slot)
+        for (int k = 0; k < npc::kCarKinds; ++k) {
+            const uint8_t look = uint8_t(slot * npc::kCarKinds + k);
+            REQUIRE(npc::car_kind(look) == k);
+            const npc::PaintFinish f = npc::car_finish(look);
+            if (k == npc::kTipper) { REQUIRE(f == npc::kFinishWork); continue; }
+            if (k == npc::kAmbulance || k == npc::kBus) { REQUIRE(f == npc::kFinishGloss); continue; }
+            REQUIRE(npc::car_finish(npc::car_look(k, look)) == f);       // (kept when the kind is set again)
+            const bool sport = k == npc::kSportsCar || k == npc::kRoadster;
+            (sport ? n_sport : n_other) += 1;
+            if (f == npc::kFinishMatte) { (sport ? matte_sport : matte_other) += 1; if (sport) colours[npc::car_matte_colour(look)] = true; }
+            if (f == npc::kFinishMetallic) ++metallic;
+        }
+    REQUIRE(matte_sport * 3 == n_sport);                     // 7 of 21
+    REQUIRE(matte_other * 7 == n_other);                     // 3 of 21
+    REQUIRE(metallic > 0);
+    for (bool c : colours) REQUIRE(c);                        // (every matte colour on the sports cars)
+}

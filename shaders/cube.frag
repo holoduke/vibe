@@ -1234,6 +1234,31 @@ void main() {
             outGBuffer0.a = float(g_people_mat) / 255.0;
             rmf = vec2(clamp(g_people_rough, 0.04, 1.0), 0.0);
         }
+        // CAR PAINT (2026-12-01; jeep.cpp THE PAINT'S FINISH): a clear coat over the paint - material 12 over solid
+        // paint, 13 over metallic flakes (deferred_lighting.frag lights the two layers). gbuffer1.b carries the coat's
+        // roughness in its top 5 bits (code / 31: 0.06 clean, a work vehicle's dusty coat 0.24, scratched or burnt
+        // through to 0.6 - its strength falls with it) and the sun's glint off the flakes here in the low 5 (0..1).
+        // Read as a plain roughness by the other passes it is about the coat's. Matte paint (-14) stays material 1.
+        if (is_mesh_draw && (albedo_idx_raw == -6 || albedo_idx_raw == -13 || albedo_idx_raw == -15) && g_people_mat <= 0 && vEmissive.a < 0.5) {
+            float cc_r = albedo_idx_raw == -15 ? 0.24 : 0.06;
+            cc_r = mix(cc_r, 0.6, smoothstep(0.15, 0.6, car_scr));          // (a scratch takes the coat off)
+            float glint = 0.0;
+            if (albedo_idx_raw == -13) {
+                // flakes of ~2 mm, each tilted its own way; one that turns the sun to the eye glints
+                vec3  fp = vObjectPos * 520.0;
+                vec3  fc = floor(fp);
+                vec4  fh = fract(sin(vec4(dot(fc, vec3(127.1, 311.7, 74.7)), dot(fc, vec3(269.5, 183.3, 246.1)),
+                                          dot(fc, vec3(113.5, 271.9, 124.6)), dot(fc, vec3(41.3, 97.1, 199.7)))) * 43758.5453);
+                vec3  Nf = normalize(N + (fh.xyz - 0.5) * 0.45);
+                vec3  Hs = normalize(normalize(scene.sun_direction.xyz) + normalize(scene.camera_pos.xyz - vWorldPos));
+                float fw = length(fwidth(fp));                               // (flakes across a pixel: they average out)
+                glint = pow(max(dot(Nf, Hs), 0.0), 700.0) * step(0.35, fh.w) / max(fw * fw, 1.0);
+            }
+            int cc_code = clamp(int(cc_r * 31.0 + 0.5), 1, 31);
+            int fl_code = clamp(int(glint * 31.0 + 0.5), 0, 31);
+            outGBuffer0.a = (albedo_idx_raw == -13 ? 13.0 : 12.0) / 255.0;
+            rmf.x = float(cc_code * 32 + fl_code) / 1023.0;
+        }
         outGBuffer1 = vec4(octa_encode(N), is_terrain_pre ? terrain_pom_vis : rmf.x, gbuf_flags(is_foliage_px, rmf.y));
         if (g_people_mat > 0) outGBuffer1 = people_gbuf1(N, outGBuffer1);     // (hair's direction / the eye's occlusion in .b: people_gbuf.glsl)
         return;

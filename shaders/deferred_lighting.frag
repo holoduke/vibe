@@ -629,6 +629,21 @@ void dl_main() {
     float eye_ao = 1.0;
     if (material_id == 9)  { hair_T = people_tangent_decode(N, g1.b); roughness = kPeopleHairRough; }
     if (material_id == 10) { eye_ao = g1.b; roughness = kPeopleCorneaRough; }
+    // CAR PAINT (2026-12-01; cube.frag writes it, jeep.cpp picks the finish): two layers. On top a clear coat
+    // (F0 0.04, roughness cc_r - 0.06 clean, lower wet, higher dusty or scratched; its strength cc_k falls as it
+    // roughens), which takes the single reflection ray below (sharp mirror of the sky, the buildings, the other
+    // cars, by Fresnel: strong at grazing angles, faint head-on) and a tight sun / lamp highlight. Under it the
+    // paint: diffuse plus a broad lobe - solid (12) roughness 0.5, metallic flakes (13) 0.36 with a share of the
+    // colour in its F0, darker toward grazing angles and the flakes' glints in the sun.
+    // (no switch of its own: VIBE_TEST_PAINT_MATTE / _GLOSS in jeep.cpp choose the NPC cars' finish).
+    bool  cpaint = material_id == 12 || material_id == 13;
+    float cc_r = 0.06, cc_k = 0.0, cc_flake = 0.0;
+    if (cpaint) {
+        int cc_code = int(g1.b * 1023.0 + 0.5);
+        cc_r = max(float(cc_code >> 5) / 31.0, 0.025);
+        cc_flake = float(cc_code & 31) / 31.0;
+        roughness = material_id == 13 ? 0.36 : 0.5;
+    }
     // DECALS (ground_decals.glsl): moss, damp, dirt, oil, litter, cracks, mud, the gun's marks -
     // projected onto what the G-buffer holds, the surface's high points poking through. On the
     // raymarched ground (material 8, lit already) they tint the lit colour instead (gd_tint).
@@ -638,6 +653,10 @@ void dl_main() {
             vec3 a8 = vec3(0.2), n8 = vec3(0.0, 1.0, 0.0);
             float r8 = 0.9, h8 = g1.b > 0.69 ? clamp((g1.b - 0.7) / 0.3, 0.0, 1.0) : 0.3;
             if (gfx_decals_apply(world_pos, ivec2(gl_FragCoord.xy), a8, n8, r8, h8) > 0.0) gd_tint = a8 / 0.2;
+        } else if (cpaint) {      // (car paint: mud or dust on it dulls the coat as much as it roughens the paint)
+            float r0 = roughness;
+            gfx_decals_apply(world_pos, ivec2(gl_FragCoord.xy), albedo, N, roughness, 0.4);
+            cc_r = max(cc_r, cc_r + (roughness - r0) * 1.5);
         } else if (material_id == 1 || material_id == 3) {
             gfx_decals_apply(world_pos, ivec2(gl_FragCoord.xy), albedo, N, roughness, 0.2 + 0.55 * smoothstep(0.15, 0.7, dot(albedo, vec3(0.333))));      // (a mesh: the brighter faces of its stones stand out)
         }
@@ -691,9 +710,10 @@ void dl_main() {
         float wk__ = max((wk_), wx_st); \
         if (material_id == 4)      { albedo *= mix(1.0, 0.94, wk__); roughness = mix(roughness, min(roughness, 0.22), wk__); } \
         else if (material_id == 9) { albedo *= mix(1.0, 0.55, wk__); roughness = mix(roughness, min(roughness, 0.25), wk__); } \
+        else if (cpaint) { albedo *= mix(1.0, 0.93, wk__); cc_r = mix(cc_r, 0.025, wk__); }      /* (car paint: water on the coat makes it glossier still; the paint under it is sealed) */ \
         else { if (!leafy && metallic < 0.5) albedo *= mix(1.0, 0.58, wk__); \
                roughness = mix(roughness, min(roughness, wx_st > 0.3 ? 0.06 : 0.16), wk__ * 0.85); } \
-        if (wx_sc > 0.001) { albedo = mix(albedo, vec3(0.86, 0.89, 0.93), wx_sc * (leafy ? 0.75 : 1.0)); roughness = mix(roughness, 0.8, wx_sc); } }
+        if (wx_sc > 0.001) { albedo = mix(albedo, vec3(0.86, 0.89, 0.93), wx_sc * (leafy ? 0.75 : 1.0)); roughness = mix(roughness, 0.8, wx_sc); cc_r = mix(cc_r, 0.8, wx_sc); } }
     if (wx_on || wx_sc > 0.001) WX_LOOK(wx_on ? (wx_car >= 0.0 ? wx_car : wx_wet(wx_rt, 0.5)) * wx_scale : 0.0)
 
     // Pre-shaded materials (5..8 = brush / voxel / water / raymarched
@@ -716,7 +736,7 @@ void dl_main() {
     // alpha=1/255 for some interpolated cases), and the lighting block
     // multiplies by zero albedo and emits true black. Treat near-zero
     // albedo as "no real gbuffer write here" and pass scene_color.
-    if ((material_id >= 5 && material_id != 9 && material_id != 10 && material_id != 11) || material_id == 0 ||          // (9 hair, 10 an eye, 11 cloth: lit here - people.glsl)
+    if ((material_id >= 5 && material_id != 9 && material_id != 10 && material_id != 11 && material_id != 12 && material_id != 13) || material_id == 0 ||          // (9 hair, 10 an eye, 11 cloth: lit here - people.glsl; 12, 13 car paint)
         dot(g0.rgb, vec3(1.0)) < 1e-4) {
         // alpha 0 = geometry: carries exact sky COVERAGE through DLSS
         // (sky pixels keep 1, FX multiply it down to transmittance).
@@ -1827,6 +1847,18 @@ void dl_main() {
     vec3  F0  = mix(vec3(0.04), albedo, metallic);
     if (material_id == 10) F0 = vec3(0.025);          // (the cornea: n 1.376)
     vec3  diff_albedo = albedo * (1.0 - metallic);
+    // (CAR PAINT's base: metallic flakes give part of the colour back as a mirror and the paint darkens and
+    //  deepens toward grazing angles - the colour's "flop"; the coat's strength by its roughness)
+    if (cpaint) {
+        cc_k = 1.0 - smoothstep(0.12, 0.6, cc_r);
+        if (material_id == 13) {
+            float flop = sqrt(NoV);
+            vec3  deep = albedo * albedo / max(max(albedo.r, max(albedo.g, albedo.b)), 0.02);      // (more saturated)
+            albedo = mix(deep * 0.6, albedo * 1.12, flop);
+            F0 = mix(vec3(0.04), albedo, 0.30);
+            diff_albedo = albedo * 0.70;
+        }
+    }
     float a_r = max(roughness * roughness, 0.002);
     // Leaves / blades: the G-buffer normal is the crown's (a blob's, a little jittered per leaf),
     // but the pixel is a mass of small leaves turned every which way. At the crown's outline that
@@ -1839,6 +1871,11 @@ void dl_main() {
     // single-scatter GGX loses energy on rough surfaces.
     vec3  ms_comp = 1.0 + F0 * (1.0 / max(dfg.x + dfg.y, 1e-3) - 1.0);
     vec3  F_env = F0 * dfg.x + dfg.y;
+    // (CAR PAINT's coat: its share of the light from the surroundings - Fresnel 0.04 face-on toward 1 at
+    //  grazing - and what it leaves the paint under it)
+    float cc_a = max(cc_r * cc_r, 0.0006);
+    float cc_Fe = 0.0;
+    if (cpaint) { vec2 cdfg = env_brdf_approx(NoV, cc_r); cc_Fe = (0.04 * cdfg.x + cdfg.y) * cc_k; }
     vec3 sky_tint = mix(scene.sky_color.rgb, scene.sun_color.rgb, 0.12);
     float ambient_strength = clamp(scene.rt_params.z, 0.0, 1.0);
     // ambient.a is `terrain_ao_punch` on the C++ side (descriptors.cpp line
@@ -1913,7 +1950,8 @@ void dl_main() {
         vec3  Rr   = reflect(-Vv, N);
         float up_r = smoothstep(-0.15, 0.35, Rr.y);
         vec3  env  = mix(ambient_ground * ground_atten, sky_tint * ambient_strength * sky_factor, up_r);
-        float so   = spec_occlusion(NoV, ao_floored * sky_factor, roughness);
+        float rr_r = cpaint ? cc_r : roughness, rr_a = cpaint ? cc_a : a_r;      // (the lobe the ray takes: car paint's coat)
+        float so   = spec_occlusion(NoV, ao_floored * sky_factor, rr_r);
         // Specular occlusion by the bent cone (scene.lp_flags bit 2): the open cone has the
         // aperture cos = sqrt(1 - ao) about the bent direction; a reflection leaving outside it
         // is occluded, in proportion to how occluded the surface is.
@@ -1921,6 +1959,8 @@ void dl_main() {
             float cos_c = sqrt(max(1.0 - ao, 0.0));
             so *= mix(1.0, smoothstep(cos_c - 0.3, cos_c + 0.2, dot(ao_bent, Rr)), 1.0 - ao);
         }
+        vec3  env_g = env;      // (the sky / ground gradient and its occlusion, before the ray: car paint's base lobe)
+        float so_g  = so;
         // Ray-traced glossy reflections (roughness < 0.6, < 60 m): one
         // GGX-sampled ray per pixel (frame-varying; TAA / DLSS integrate it).
         // Hit = the GI's sun-visibility-lit surface estimate, miss = sky.
@@ -1931,14 +1971,14 @@ void dl_main() {
         g_rq_leaf_solid = false;
         bool  rr_q = (scene.rt_flags.x & 2) != 0;
         float rt_w = rr_q
-            ? (1.0 - smoothstep(0.55, 0.85, roughness)) * (1.0 - smoothstep(110.0, 150.0, cam_dist))
-            : (1.0 - smoothstep(0.35, 0.6, roughness)) * (1.0 - smoothstep(40.0, 60.0, cam_dist));
+            ? (1.0 - smoothstep(0.55, 0.85, rr_r)) * (1.0 - smoothstep(110.0, 150.0, cam_dist))
+            : (1.0 - smoothstep(0.35, 0.6, rr_r)) * (1.0 - smoothstep(40.0, 60.0, cam_dist));
         if (rt_w > 0.01 && scene.rt_flags.x != 0 && !foliage) {
             vec2 fs = vec2(float(scene.rt_flags.w & 63)) * vec2(0.618, 0.382);
             float u1 = hash12(gl_FragCoord.xy + fs * 37.0);
             float u2 = hash12(gl_FragCoord.xy * 1.37 + fs * 91.0 + 5.0);
             // GGX half-vector sample around N (Walter 2007).
-            float a2s = a_r * a_r;
+            float a2s = rr_a * rr_a;
             float cth = sqrt((1.0 - u1) / max(1.0 + (a2s - 1.0) * u1, 1e-5));
             float sth = sqrt(max(0.0, 1.0 - cth * cth));
             float ph  = 6.2831853 * u2;
@@ -1969,20 +2009,35 @@ void dl_main() {
                     refl = halb * hl;
                 } else {
                     refl = mix(ambient_ground, sky_tint * ambient_strength, smoothstep(-0.15, 0.35, rd.y));
+                    // (car paint's coat is a mirror: the sky it shows is the drawn sky's own - the sky-view LUT
+                    //  in that direction, pale at the horizon, deep overhead, bright toward the sun - so a
+                    //  car's flank carries the horizon's line; as ground_haze.glsl reads it)
+                    if (cpaint && scene.atmo_params.x > 0.5 && rd.y > -0.05) {
+                        float e_c  = max(asin(clamp(rd.y, 0.0, 1.0)), 0.025);
+                        float az_c = (dot(rd.xz, rd.xz) > 1e-8 && dot(L.xz, L.xz) > 1e-8)
+                                   ? acos(clamp(dot(normalize(rd.xz), normalize(L.xz)), -1.0, 1.0)) : 0.0;
+                        vec3 sky_c = textureLod(u_skyview, vec2(az_c / 3.14159265, 0.5 + 0.5 * sqrt(e_c / 1.5707963)), 0.0).rgb
+                                   * scene.sun_color.rgb * (scene.sun_color.a * scene.atmo_params.y * max(scene.atmo_params.w, 0.0));
+                        refl = mix(refl, sky_c, smoothstep(-0.05, 0.03, rd.y));
+                    }
                 }
-                float so_rt = spec_occlusion(NoV, ao_floored, roughness);
+                float so_rt = spec_occlusion(NoV, ao_floored, rr_r);
                 env = mix(env, refl, rt_w);
-                spec_ambient = env * F_env * ms_comp * mix(so, so_rt, rt_w);
+                so  = mix(so, so_rt, rt_w);
+                spec_ambient = env * F_env * ms_comp * so;
             } else {
                 spec_ambient = env * F_env * ms_comp * so;
             }
         } else {
             spec_ambient = env * F_env * ms_comp * so;
         }
+        // (car paint: the base's broad lobe from the gradient, under the coat; the coat's mirror - the ray's - on top)
+        if (cpaint) spec_ambient = env_g * F_env * ms_comp * so_g * (1.0 - cc_Fe) + env * cc_Fe * so;
     }
     // An eye (material 10): the lids and the corners hold back the sky and its reflection
     // (people.glsl people_eye: the occlusion in gbuffer1.b).
     if (material_id == 10) { spec_ambient *= eye_ao; ambient_term *= eye_ao; }
+    if (cpaint) ambient_term *= 1.0 - cc_Fe;      // (car paint: what the coat reflects does not reach the paint)
     // Cloth (11): the sky's and the ground's light as a sheen instead of the plain reflection -
     // the sheen colour (people_light.glsl) times the lobe's directional albedo, which rises toward
     // the grazing rim (a fit of mine, 0.15 + 0.6 (1 - N.V)^3; the reference's table is not read).
@@ -2053,6 +2108,15 @@ void dl_main() {
         // into E), so the specular BRDF is scaled by pi to match.
         vec3 spec = d_ggx(NoH, a_r) * v_smith_ggx_correlated(NoV, max(ndl, 1e-4), a_r) * F * ms_comp * kPI;
         sun_term = (diff_albedo * (1.0 - F) + spec) * sun_rad;
+        // (car paint: the coat's tight highlight - its lobe no narrower than the sun's disc, 0.27 degrees - over
+        //  the paint, which gets what the coat lets through; metallic flakes that face the sun's mirror glint)
+        if (cpaint) {
+            float a_s = max(cc_a, 0.0045);
+            float Fc  = (0.04 + 0.96 * pow(1.0 - VoH, 5.0)) * cc_k;
+            float sc  = d_ggx(NoH, a_s) * v_smith_ggx_correlated(NoV, max(ndl, 1e-4), a_s) * Fc * kPI;
+            sun_term = sun_term * (1.0 - Fc) + sc * sun_rad;
+            if (material_id == 13) sun_term += cc_flake * 9.0 * mix(albedo, vec3(dot(albedo, vec3(0.333))), 0.4) / max(dot(albedo, vec3(0.333)), 0.08) * sun_rad;
+        }
     }
     // Leaves and needles: scattering instead of plain Lambert.
     //  * wrap diffuse + a warm band at the light/shadow transition
@@ -2329,6 +2393,15 @@ void dl_main() {
             if (lawn_rx) lamp_pv *= mix(1.0, grass_blade_vis(lawn_p, lawn_gy, ld, 0.02), 0.7);
             // (the colour is the light's: a lantern's warm glass, a room's neutral white of about
             //  4000 K - the offices were lit orange -, a car's head lamp, a red tail light)
+            // (car paint: the coat's own small sharp image of the lamp - the sphere light at its roughness - on top)
+            if (cpaint) {
+                float a_lc = clamp(cc_a + lrad / (2.0 * max(d, 0.05)), 0.0, 1.0);
+                float Flc  = (0.04 + 0.96 * pow(1.0 - clamp(dot(Vv, Hl), 0.0, 1.0), 5.0)) * cc_k;
+                vec3  slc  = vec3(d_ggx(clamp(dot(N, Hl), 0.0, 1.0), cc_a) * (cc_a / a_lc) * (cc_a / a_lc) *
+                                  v_smith_ggx_correlated(NoV, pndl, cc_a) * Flc * kPI);
+                sl = sl * (1.0 - Flc) + slc;
+                Fl = 1.0 - (1.0 - Fl) * (1.0 - Flc);
+            }
             point_term += (diff_albedo * (1.0 - Fl) + sl) * lc * (pndl * lamp_pv * wmul);
         }
         // (this pixel's pick for the next frame's neighbours: its weight, 0 when its shadow ray was blocked)

@@ -68,7 +68,7 @@ void main() {
         bool metal = g1.a > 0.5 && g1.a < 0.83;
         bool water = mat == 8 && g1.b > 0.6 && g1.b < 0.69;
         bool takes = dz_std(zb) < 0.9999999 && !water &&
-                     (mat == 1 || mat == 3 || mat == 6 || mat == 8 || mat == 4 || mat == 9);
+                     (mat == 1 || mat == 3 || mat == 6 || mat == 8 || mat == 4 || mat == 9 || mat == 12 || mat == 13);      // (12, 13: car paint)
         if (takes) {
             vec2 uv = (vec2(pix) + 0.5) / pc.screen.xy;
             vec4 w4 = pc.inv_vp * vec4(uv * 2.0 - 1.0, zb, 1.0);
@@ -78,6 +78,11 @@ void main() {
             vec3 albedo = pre ? vec3(0.2) : g0.rgb;
             vec3 N = pre ? vec3(0.0, 1.0, 0.0) : octa_decode(g1.xy);
             float rough = pre ? 0.9 : g1.b;
+            // (car paint, 12 and 13: .b packs the clear coat's roughness in its top 5 bits over the flakes' glint -
+            //  cube.frag CAR PAINT; a decal works on the coat's and the code is packed again below)
+            bool cpaint = mat == 12 || mat == 13;
+            int  cp_code = int(g1.b * 1023.0 + 0.5);
+            if (cpaint) rough = float(cp_code >> 5) / 31.0;
             // the surface's height (the height-aware blend): the ground writes it into gbuffer1 blue
             // (0.7 + 0.3 h); a mesh's from its colour's brightness (the brighter faces of its stones)
             float h = pre ? (g1.b > 0.69 ? clamp((g1.b - 0.7) / 0.3, 0.0, 1.0) : 0.3)
@@ -134,7 +139,8 @@ void main() {
                     sc = texelFetch(u_scene, pix, 0);
                     g0.rgb = albedo;
                     g1.xy = octa_encode(N);
-                    if (mat != 3) g1.b = rough;
+                    if (cpaint) g1.b = float(clamp(int(rough * 31.0 + 0.5), 1, 31) * 32 + (cp_code & 31)) / 1023.0;
+                    else if (mat != 3) g1.b = rough;
                 }
             }
         }

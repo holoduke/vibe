@@ -61,7 +61,7 @@ float source_threshold(vec2 uv, float L) {
     int mat = int(g0.a * 255.0 + 0.5);
     if (mat == 5) return max(8.0 * L + 0.5, 2.0);      // (2: over what a self-lit picture - stained glass, a screen - reaches)
     bool metal = g1.a > 0.5 && g1.a < 0.83;
-    bool glossy = (mat == 1 && g1.b < 0.3) || metal || mat == 7;
+    bool glossy = (mat == 1 && g1.b < 0.3) || metal || mat == 7 || mat == 12 || mat == 13;      // (12, 13: car paint under a clear coat)
     if (glossy) {
         float dist = pfx_lin_depth(pfx.d, dz);
         return (100.0 + 900.0 * clamp(L, 0.0, 1.0)) * L * (1.0 + 4.0 * clamp(dist / 200.0, 0.0, 1.0));

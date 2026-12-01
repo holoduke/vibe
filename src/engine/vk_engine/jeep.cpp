@@ -264,9 +264,13 @@ void VulkanEngine::init_jeep() {
         jeep_all_.push_back(c);
     }
     // The others: a kind (its folder and what it drives like) in one or more colours.
-    auto add = [&](const char* dir, glm::vec3 paint, const std::function<void(PhysicsWorld::VehicleDesc&)>& tune, float legs) {
+    // (`finish`: the paint's material - -6 gloss over solid paint, -13 gloss over metallic flakes, -14 matte,
+    //  -15 a work vehicle's dulled coat: THE PAINT'S FINISH, below at kNpcPaint)
+    auto add = [&](const char* dir, glm::vec3 paint, const std::function<void(PhysicsWorld::VehicleDesc&)>& tune, float legs, int finish = -6) {
         JeepState* c = jeep_load(dir, "car.json", &paint);
         if (!c) return;
+        for (size_t i = 0; i < c->painted.size(); ++i)
+            if (c->painted[i]) { CastleMeshGpu& g = jeep_draw_[c->draw_first + i]; g.tex_albedo = g.tex_normal = finish; }
         tune(c->tune);
         if (legs >= 0.0f) c->legs = legs;
         jeep_all_.push_back(c);
@@ -319,10 +323,10 @@ void VulkanEngine::init_jeep() {
         t.grip = 0.97f; t.drag = 0.80f;
     };
     add("assets/sportscar", { 0.62f, 0.022f, 0.018f }, sports, 1.0f);
-    add("assets/saloon",    { 0.20f, 0.21f, 0.23f }, saloon, -1.0f);
-    add("assets/pickup",    { 0.72f, 0.72f, 0.70f }, pickup, -1.0f);
-    add("assets/sportscar", { 0.80f, 0.52f, 0.02f }, sports, 1.0f);
-    add("assets/saloon",    { 0.025f, 0.045f, 0.11f }, saloon, -1.0f);
+    add("assets/saloon",    { 0.20f, 0.21f, 0.23f }, saloon, -1.0f, -13);
+    add("assets/pickup",    { 0.72f, 0.72f, 0.70f }, pickup, -1.0f, -13);
+    add("assets/sportscar", { 0.022f, 0.022f, 0.024f }, sports, 1.0f, -14);      // (matte black: was gloss yellow - THE PAINT'S FINISH)
+    add("assets/saloon",    { 0.025f, 0.045f, 0.11f }, saloon, -1.0f, -13);
     add("assets/pickup",    { 0.045f, 0.10f, 0.065f }, pickup, -1.0f);
     add("assets/saloon",    { 0.70f, 0.70f, 0.68f }, saloon, -1.0f);
     // SIX MORE KINDS (2026-11-27; models by tools/<kind>/make_<kind>.py, sounds baked per kind -
@@ -414,12 +418,12 @@ void VulkanEngine::init_jeep() {
         t.max_steer = 0.52f; t.brake_torque = 9000.0f; t.handbrake_torque = 12000.0f;
         t.wheel_mass = 70.0f; t.grip = 0.90f; t.drag = 1.40f;
     };
-    add("assets/hatchback", { 0.05f, 0.18f, 0.55f }, hatchback, -1.0f);
-    add("assets/estate",    { 0.12f, 0.16f, 0.14f }, estate, -1.0f);
-    add("assets/suv",       { 0.78f, 0.78f, 0.76f }, suv, -1.0f);
+    add("assets/hatchback", { 0.05f, 0.18f, 0.55f }, hatchback, -1.0f, -13);
+    add("assets/estate",    { 0.12f, 0.16f, 0.14f }, estate, -1.0f, -13);
+    add("assets/suv",       { 0.78f, 0.78f, 0.76f }, suv, -1.0f, -13);
     add("assets/van",       { 0.80f, 0.80f, 0.78f }, van, -1.0f);
-    add("assets/roadster",  { 0.04f, 0.16f, 0.08f }, roadster, -1.0f);
-    add("assets/truck",     { 0.10f, 0.12f, 0.06f }, truck, -1.0f);
+    add("assets/roadster",  { 0.085f, 0.10f, 0.055f }, roadster, -1.0f, -14);      // (matte army green)
+    add("assets/truck",     { 0.10f, 0.12f, 0.06f }, truck, -1.0f, -15);
     add("assets/ambulance", { 0.86f, 0.86f, 0.84f }, van, -1.0f);       // (2026-12-01: the hospital's - npc/medic.h; the van with its kit, it drives like one)
     // (2026-12-01: the quarry's tipper - npc/quarry.h; the truck's cab and chassis with a tipper body, a slow-revving
     //  straight-six diesel - its sound the bus's, 600 - 2800 rpm - and a long box, heavier than the truck)
@@ -429,7 +433,7 @@ void VulkanEngine::init_jeep() {
         t.gears = { 7.20f, 4.40f, 2.80f, 1.85f, 1.30f, 1.00f };
         t.engine_torque = 1600.0f; t.engine_max_rpm = 2800.0f; t.engine_idle_rpm = 600.0f; t.final_drive = 5.6f;
         t.torque_peak = 0.45f; t.shift_time = 0.75f;
-    }, -1.0f);
+    }, -1.0f, -15);
     // (2026-12-01: the shuttle bus as a players' car - tools/bus/make_bus.py writes its car folder. 12.5 t on four
     //  wheels, rear-driven, a slow long box; it sounds as the bus's engine set. Loaded here so it is tuned with the
     //  others below, then taken out of jeep_all_: it is only the model a taken bus is copied from - bus_model_)
@@ -3332,6 +3336,29 @@ const glm::vec3 kNpcPaint[10] = {
     { 0.55f, 0.56f, 0.58f }, { 0.03f, 0.03f, 0.035f }, { 0.70f, 0.70f, 0.68f }, { 0.36f, 0.02f, 0.02f }, { 0.02f, 0.06f, 0.20f },
     { 0.10f, 0.11f, 0.12f }, { 0.04f, 0.14f, 0.08f }, { 0.45f, 0.32f, 0.16f }, { 0.30f, 0.33f, 0.37f }, { 0.62f, 0.40f, 0.05f } };
 const glm::vec3 kPolicePaint(0.075f, 0.095f, 0.055f);      // the military police's: olive drab (THE MILITARY POLICE, below)
+// THE PAINT'S FINISH (npc/car_kinds.h car_finish): the material a painted part is drawn with - cube.frag /
+// deferred_lighting.frag "CAR PAINT": -6 a clear coat over solid paint, -13 over metallic flakes, -14 matte
+// (satin, no coat), -15 a work vehicle's coat dulled by dust. Matte colours run a little darker than gloss ones.
+const glm::vec3 kMattePaint[4] = { { 0.022f, 0.022f, 0.024f }, { 0.15f, 0.155f, 0.16f }, { 0.085f, 0.10f, 0.055f }, { 0.022f, 0.040f, 0.10f } };
+int finish_tex(npc::PaintFinish f) { return f == npc::kFinishMetallic ? -13 : f == npc::kFinishMatte ? -14 : f == npc::kFinishWork ? -15 : -6; }
+// A car's paint and finish on every drawn part that carries the body's paint.
+template <class Draws, class Car>
+void paint_car(Draws& draws, const Car& J, const glm::vec3& paint, int tex) {
+    for (size_t i = 0; i < J.painted.size(); ++i)
+        if (J.painted[i]) { auto& g = draws[J.draw_first + i]; g.tint = paint; g.fallback = paint; g.tex_albedo = g.tex_normal = tex; }
+}
+// An NPC car's paint and finish from its look (and its service: the police olive and matte, an ambulance white).
+glm::vec3 npc_paint_of(uint8_t look, bool police, bool ambulance, int& tex) {
+    const int kind = npc::car_kind(look);
+    if (police)                   { tex = -14; return kPolicePaint; }
+    if (ambulance || kind == npc::kAmbulance) { tex = -6; return glm::vec3(0.86f, 0.86f, 0.84f); }
+    if (kind == npc::kTipper)     { tex = -15; return glm::vec3(0.85f, 0.40f, 0.05f); }
+    const npc::PaintFinish f = npc::car_finish(look);
+    tex = finish_tex(f);
+    if (std::getenv("VIBE_TEST_PAINT_MATTE")) { tex = -14; return kMattePaint[npc::car_matte_colour(look)]; }      // (every NPC car matte: a test view)
+    if (std::getenv("VIBE_TEST_PAINT_GLOSS")) tex = (f == npc::kFinishMetallic) ? -13 : -6;                          // (none matte)
+    return tex == -14 ? kMattePaint[npc::car_matte_colour(look)] : kNpcPaint[npc::car_paint(look)];
+}
 }
 
 // EVERY ROAD VEHICLE (2026-12-01, the owner: "make sure we can drive every car, also from NPCs"): besides the
@@ -3470,10 +3497,10 @@ bool VulkanEngine::npc_car_make(const net::NpcCarTaken& t) {
     int sk = -1;
     const int sv = npc_service_of(int(t.agent), sk);
     const bool police = size_t(t.agent) < npc_views_.size() && (npc_views_[t.agent].style & npc::kCarPolice) && npc_views_[t.agent].kind == npc::Kind::Car;
-    const glm::vec3 paint = bus ? glm::vec3(0.93f, 0.94f, 0.95f) : int(t.kind) == npc::kAmbulance ? glm::vec3(0.86f, 0.86f, 0.84f) : int(t.kind) == npc::kTipper ? glm::vec3(0.85f, 0.40f, 0.05f)
-                          : police ? kPolicePaint : kNpcPaint[npc::car_paint(t.look)];
-    for (size_t i = 0; i < J->painted.size(); ++i)
-        if (J->painted[i]) { CastleMeshGpu& g = jeep_draw_[J->draw_first + i]; g.tint = paint; g.fallback = paint; }
+    int ptex = -6;
+    const glm::vec3 paint = bus ? glm::vec3(0.93f, 0.94f, 0.95f)
+                          : npc_paint_of(npc::car_look(int(t.kind), t.look), police, int(t.kind) == npc::kAmbulance, ptex);      // (and its finish: car_kinds.h car_finish)
+    paint_car(jeep_draw_, *J, paint, ptex);
     J->net_owner = 0; J->net_driven = false; J->net_mine = false; J->snd_running = false; J->lights_on = false; J->brake_in = 0.0f;
     // (its own work: a lorry keeps the load it had - every machine reads it from the lorries' last state)
     J->siren = false; J->tip = J->tip_want = 0.0f; J->load = 0.0f;
@@ -3881,7 +3908,6 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
             c.car->posed = false;
         }
     }
-    const glm::vec3* kPaint = kNpcPaint;
     for (const auto& w : want) {
         bool has = false;
         for (const NpcCar& c : npc_cars_) if (c.agent == w.second) { has = true; break; }
@@ -3904,9 +3930,9 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
         car_damage_reset(*c.car);                              // (the model lent to another car: the last one's shot damage is not its - car_shot.cpp)
         c.car->snow = (v.pose == npc::Pose::Drive && std::abs(v.speed) > 2.0f) ? 0.0f : 1.0f;      // (one that is under way has driven its snow off)
         c.car->posed = false;                                  // (it jumps there: no motion from where it was)
-        const glm::vec3 paint = (v.style & npc::kCarPolice) ? kPolicePaint : (v.style & npc::kCarAmbulance) ? glm::vec3(0.86f, 0.86f, 0.84f) : npc::car_kind(v.look) == npc::kTipper ? glm::vec3(0.85f, 0.40f, 0.05f) : kPaint[npc::car_paint(v.look)];      // (the military police: olive drab; an ambulance white)
-        for (size_t i = 0; i < c.car->painted.size(); ++i)
-            if (c.car->painted[i]) { CastleMeshGpu& g = jeep_draw_[c.car->draw_first + i]; g.tint = paint; g.fallback = paint; }
+        int ptex = -6;      // (the military police: olive drab, matte; an ambulance white; the finish: car_kinds.h car_finish)
+        const glm::vec3 paint = npc_paint_of(v.look, (v.style & npc::kCarPolice) != 0, (v.style & npc::kCarAmbulance) != 0, ptex);
+        paint_car(jeep_draw_, *c.car, paint, ptex);
     }
     // ---- where they are
     const bool dark = cars_need_lights();

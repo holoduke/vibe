@@ -191,7 +191,11 @@ void VulkanEngine::car_damage_reset(JeepState& J) {
     for (int p = 1; p < car_damage::kPieces; ++p) if (C.debris[p] && physics_) { physics_->remove_body(C.debris[p]); C.debris[p] = 0; }
     for (int w = 0; w < 4; ++w) if (C.wdebris[w] && physics_) { physics_->remove_body(C.wdebris[w]); C.wdebris[w] = 0; }
     if (C.blackened)
-        for (size_t i = 0; i < C.tint0.size() && J.draw_first + i < jeep_draw_.size(); ++i) { jeep_draw_[J.draw_first + i].tint = C.tint0[i]; jeep_draw_[J.draw_first + i].fallback = C.fallback0[i]; }
+        for (size_t i = 0; i < C.tint0.size() && J.draw_first + i < jeep_draw_.size(); ++i) {
+            CastleMeshGpu& g = jeep_draw_[J.draw_first + i];
+            g.tint = C.tint0[i]; g.fallback = C.fallback0[i];
+            if (i < C.tex0.size()) g.tex_albedo = g.tex_normal = C.tex0[i];
+        }
     const uint16_t g = C.st.gen;
     C.st.reset(C.model->cage);
     C.st.gen = uint16_t(g + 1);
@@ -216,11 +220,12 @@ void VulkanEngine::car_explode_fx(JeepState& J) {
     // the body charred: every part of it drawn near black (kept to be put back if the model is lent again)
     if (!C.blackened) {
         const size_t n = J.n_parts();
-        C.tint0.resize(n); C.fallback0.resize(n);
+        C.tint0.resize(n); C.fallback0.resize(n); C.tex0.resize(n);
         for (size_t i = 0; i < n && J.draw_first + i < jeep_draw_.size(); ++i) {
             CastleMeshGpu& g = jeep_draw_[J.draw_first + i];
-            C.tint0[i] = g.tint; C.fallback0[i] = g.fallback;
+            C.tint0[i] = g.tint; C.fallback0[i] = g.fallback; C.tex0[i] = g.tex_albedo;
             g.tint = g.tint * 0.10f + glm::vec3(0.012f); g.fallback = g.fallback * 0.10f + glm::vec3(0.012f);
+            if (g.tex_albedo == -6 || g.tex_albedo == -13 || g.tex_albedo == -14 || g.tex_albedo == -15) g.tex_albedo = g.tex_normal = -1;      // (burnt paint: no clear coat, matt)
         }
         C.blackened = true;
     }

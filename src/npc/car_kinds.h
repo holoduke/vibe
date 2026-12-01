@@ -48,6 +48,27 @@ inline int car_kind(uint8_t look) { return int(look % kCarKinds); }
 inline int car_paint(uint8_t look) { return int(look / kCarKinds) % 10; }
 // A look of that kind keeping (as far as it can) the paint of `look`.
 inline uint8_t car_look(int kind, uint8_t look) { return uint8_t((int(look) / kCarKinds % 21) * kCarKinds + kind); }      // (21 x 12 kinds: under 256)
+// THE PAINT'S FINISH (2026-12-01, the owner: "cars should be a bit reflective, like in real life ... also some
+// matte versions for sport versions"). The look's paint slot is look / kCarKinds, 0..20 (car_look keeps 21 of
+// them); car_paint above is its colour, slot % 10. The finish comes from the slot and the kind - no more bits on
+// the wire, every machine works out the same: matte for a third of the sports cars and roadsters and a seventh of
+// the rest (its colour then from a matte list of its own: car_matte_colour), else a clear coat over solid or
+// metallic-flake paint by the colour (silver, red, blue, graphite, bronze, blue-grey are metallic). The
+// ambulance, the tipper and the bus keep their own paint (gloss; the tipper's coat dulled by its work).
+enum PaintFinish : uint8_t { kFinishGloss = 0, kFinishMetallic = 1, kFinishMatte = 2, kFinishWork = 3 };
+inline int car_paint_slot(uint8_t look) { return int(look / kCarKinds) % 21; }
+inline PaintFinish car_finish(uint8_t look) {
+    const int k = car_kind(look), s = car_paint_slot(look);
+    if (k == kTipper) return kFinishWork;
+    if (k == kAmbulance || k == kBus) return kFinishGloss;
+    const int r = (s * 13 + 5) % 21;                                   // (a shuffle of the 21 slots)
+    if (r < ((k == kSportsCar || k == kRoadster) ? 7 : 3)) return kFinishMatte;
+    switch (s % 10) { case 0: case 3: case 4: case 5: case 7: case 8: return kFinishMetallic; default: return kFinishGloss; }
+}
+// Which of the matte colours (0 black, 1 grey, 2 army green, 3 deep blue) a matte look wears.
+// (by the slot's place in the shuffle: the 3 matte slots of the other kinds are black, grey, army green;
+//  the 7 of the sports cars all four)
+inline int car_matte_colour(uint8_t look) { return ((car_paint_slot(look) * 13 + 5) % 21) % 4; }
 // A kind for a random number 0..1, by the shares above.
 inline int car_kind_pick(float u) {
     int acc = 0;

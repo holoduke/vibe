@@ -86,6 +86,7 @@ struct VulkanEngine::CarDamageState {
         float     fire_acc = 0.0f, spark_acc = 0.0f, since_blast = 0.0f;
         bool      blackened = false;
         std::vector<glm::vec3> tint0, fallback0;
+        std::vector<int>       tex0;              // (and the paint's material: a charred body has no clear coat - jeep.cpp THE PAINT'S FINISH)
         uint16_t  blasted = 0;
     };
     std::unordered_map<const void*, std::unique_ptr<Car>> cars;
