@@ -228,7 +228,8 @@ bool VulkanEngine::load_site(int k) {
             vb.push_back({ (a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f });
             site_phys_xz_.push_back(glm::vec2(vb.back().center.x, vb.back().center.z));
         }
-        physics_->add_static_box_compounds(vb.data(), vb.size());
+        // (the static world by cell, physics_world.h: the site is a group of its own, replaced whole)
+        physics_->static_set_group(PhysicsWorld::kStaticSite, vb.data(), vb.size());
     }
     // Lanterns: at the end of the list of them, so that they can be taken off again.
     site_lamp0_ = lamp_lights_.size();
@@ -250,7 +251,7 @@ void VulkanEngine::unload_site() {
     log::infof("[site] %s unloaded", globe::site(site_loaded_).name.c_str());
     if (!site_meshes_.empty()) site_retired_.emplace_back(12, std::move(site_meshes_));
     site_meshes_.clear();
-    if (physics_ && !site_phys_xz_.empty()) physics_->remove_compound_boxes_at(site_phys_xz_.data(), site_phys_xz_.size(), 0.02f);
+    if (physics_ && !site_phys_xz_.empty()) physics_->static_set_group(PhysicsWorld::kStaticSite, nullptr, 0);
     site_phys_xz_.clear();
     site_cols_.clear();
     site_shelters_.clear();

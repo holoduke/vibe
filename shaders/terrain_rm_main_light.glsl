@@ -562,6 +562,16 @@
                 pc0 = mix(pc0, gl * vec3(0.55, 1.05, 0.40), smoothstep(0.50, 0.72, ms) * smoothstep(0.35, 0.8, k) * step(0.35, fract(id * 2.7)));
                 pc0 = mix(pc0, gl * vec3(1.9, 1.85, 1.5), smoothstep(0.80, 0.86, tile_noise2(pos.xz, 55.0, vec2(3.0))) * 0.7);   // lichen spots
             }
+            // (the white sandstone country - sandstone_region.glsl: its stones are bits of the sandstone,
+            //  cream, buff, pink and ochre, a few varnished dark - not the mixed greys, slate and quartz)
+            float peb_sw = sand_ground(pos.xz);
+            if (peb_sw > 0.01) {
+                vec3 ps = mix(vec3(0.62, 0.55, 0.43), vec3(0.60, 0.44, 0.34), fract(id * 5.3));
+                ps = mix(ps, vec3(0.58, 0.40, 0.22), step(0.80, fract(id * 17.9)));       // ochre
+                ps = mix(ps, vec3(0.22, 0.15, 0.10), step(0.92, fract(id * 3.1)));        // varnished
+                ps *= mix(0.80, 1.10, fract(id * 23.1));
+                pc0 = mix(pc0, ps, smoothstep(0.1, 0.5, peb_sw));
+            }
             pc0 *= mix(0.85, 1.15, tile_noise2(pos.xz, 140.0, vec2(id * 50.0)));                    // speckle
             pc0 *= mix(0.40, 1.0, smoothstep(0.0, 0.22, k));                               // sits in the soil
             peb_cover = smoothstep(0.0, 0.12, k) * pw;
@@ -586,25 +596,11 @@
             //  single stones of the ragged edge, and - darker, damp - in the joints)
             mate = mix(mate, verge, max(rm_road.y, rm_road.x));
         }
-        // Stone-to-stone colour variation: patches of lighter / darker and
-        // slightly warmer / cooler stone, plus some sun-bleached wear.
-        vec3 cob = textureLod(u_albedo[kRmMatRoad], rm_road_uv, rm_road_lod).rgb * kRmAlbedoScale;
-        // Limestone: the scan's cobbles are mostly dark field stones; the castle road's are pale
-        // limestone - cream to light grey, a few a shade warmer. The scan's own light and dark
-        // (each stone's grain, its edges, the joints) is kept, measured against the scan's mean.
-        {
-            const vec3 kLum = vec3(0.2126, 0.7152, 0.0722);
-            float lm = max(dot(textureLod(u_albedo[kRmMatRoad], rm_road_uv, 12.0).rgb * kRmAlbedoScale, kLum), 0.01);
-            float detail = clamp(dot(cob, kLum) / lm, 0.35, 1.7);
-            float tone = tile_noise2(pos.xz, 3.1, vec2(23.0));                                   // (stone to stone: cream, grey, a warmer one)
-            // (2026-11-27, the owner: "too white - a bit more like sand colour": sandy stone, buff to
-            //  a greyer sand, a few ochre ones; was cream 0.46/0.43/0.36 and grey 0.42/0.42/0.40)
-            vec3 lime = mix(vec3(0.300, 0.235, 0.145), vec3(0.280, 0.235, 0.170), smoothstep(0.35, 0.65, tone));
-            lime = mix(lime, vec3(0.31, 0.22, 0.12), smoothstep(0.82, 0.95, tone));
-            cob = mix(cob, lime * mix(1.0, detail, 0.65), 0.88);
-        }
-        float cv1 = tile_noise2(pos.xz, 6.5, vec2(9.1)) * 0.6 + tile_noise2(pos.xz, 2.1, vec2(1.7)) * 0.4, cv2 = tile_noise2(pos.xz, 0.55, vec2(3.3));
-        cob *= mix(0.74, 1.22, cv1) * mix(vec3(1.06, 1.0, 0.92), vec3(0.94, 0.98, 1.05), cv2);
+        // The paving: sandy limestone, the scan's grain kept, the joints darkened by the paving's height,
+        // stone-to-stone tones (road_paving.glsl - the stone bridge's deck uses the same).
+        vec3 cob = rp_cobble_colour(textureLod(u_albedo[kRmMatRoad], rm_road_uv, rm_road_lod).rgb * kRmAlbedoScale,
+                                    dot(textureLod(u_albedo[kRmMatRoad], rm_road_uv, 12.0).rgb * kRmAlbedoScale, vec3(0.2126, 0.7152, 0.0722)),
+                                    rm_cob_h, pos.xz);
         {   // (the wheel lines of terrain_rm_main_ground.glsl: dirt in the joints, the tops rubbed pale)
             float lat = abs(rm_road_uv.x) * RM_ROAD_TILE;
             float line = 1.0 - smoothstep(0.16, 0.46, abs(lat - min(0.75, 0.5 * scene.road_info.y)));

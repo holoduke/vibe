@@ -58,6 +58,7 @@ struct LevelMesh {
     glm::vec3 emissive{0.0f};      // self-lit meshes (lantern glass)
     bool  full_emissive = false;
     bool  lit_by_day = false;      // a full-emissive part that glows as much by day (screens, room lights); lantern glass does not
+    float point_lamp = 0.0f;       // > 0: its lit surfaces are lamps about this big (m) that have a glow sprite of their own (fx.cpp): under ~2 px the surface fades out and the sprite carries the light (castle_mesh.cpp mesh_part_consts)
     bool  triplanar = false;
     bool  sway      = false;
     float uv_scale  = 1.0f;

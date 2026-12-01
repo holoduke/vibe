@@ -25,6 +25,7 @@
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"
 #include "engine/physics_world.h"
+#include "engine/vk_engine/prim_stats.h"
 
 #include <algorithm>
 #include <chrono>
@@ -37,6 +38,13 @@
 #endif
 
 namespace vibe {
+
+// The trees' and bushes' triangle budget (2026-12-01; veg_cull.comp lod2.x): at most this many triangles per
+// pixel of a crown's disc on the screen. VIBE_VEG_TRI_PX=<n> (0: none - only the detail curve).
+static float veg_tri_budget() {
+    static const float v = std::getenv("VIBE_VEG_TRI_PX") ? std::max(0.0f, float(std::atof(std::getenv("VIBE_VEG_TRI_PX")))) : 1.0f;
+    return v;
+}
 
 namespace {
 VkBuffer make_buffer(VmaAllocator a, VkDeviceSize size, VkBufferUsageFlags usage,
@@ -276,7 +284,7 @@ void VulkanEngine::init_vegetation_pipelines() {
     plci.pushConstantRangeCount = 1; plci.pPushConstantRanges = &pc;
     vk_check(vkCreatePipelineLayout(device_, &plci, nullptr, &veg_layout_), "veg layout");
 
-    VkPushConstantRange cpc{ VK_SHADER_STAGE_COMPUTE_BIT, 0, 208 };
+    VkPushConstantRange cpc{ VK_SHADER_STAGE_COMPUTE_BIT, 0, 224 };
     VkPipelineLayoutCreateInfo cplci = plci;
     cplci.pPushConstantRanges = &cpc;
     vk_check(vkCreatePipelineLayout(device_, &cplci, nullptr, &veg_cull_layout_), "veg cull layout");
@@ -351,7 +359,8 @@ void VulkanEngine::cull_vegetation(VkCommandBuffer cmd) {
 
     const FrameView& fv = current_frame_view_;
     // (the depth pyramids, the camera-cut test and the occlusion mode: occlusion_begin, earlier this frame)
-    struct { glm::vec4 planes[6]; glm::vec4 cam; glm::vec4 params; glm::mat4 prev_vp; glm::vec4 hiz; } pc{};
+    struct { glm::vec4 planes[6]; glm::vec4 cam; glm::vec4 params; glm::mat4 prev_vp; glm::vec4 hiz; glm::vec4 lod2; } pc{};
+    pc.lod2 = glm::vec4(veg_tri_budget(), 0.0f, 0.0f, 0.0f);      // (veg_cull.comp: the trees' triangle budget)
     for (int i = 0; i < 6; ++i) pc.planes[i] = fv.frustum.planes[i];
     // Detail is chosen for the OUTPUT resolution (the upscaler reconstructs
     // to it), not the internal render resolution.
@@ -425,7 +434,10 @@ void VulkanEngine::draw_vegetation(VkCommandBuffer cmd, bool depth_only) {
                                      sizeof(VkDrawIndexedIndirectCommand));
         }
     }
+    const bool prim_split = prims::active_kind() == prims::kVeg;       // (VIBE_LOG_PRIMS: the rocks counted on their own)
+    if (prim_split) prims::prim_switch(cmd, prims::kRockClusters);
     draw_clusters(cmd);     // the rocks, as clusters (same pipeline and sets)
+    if (prim_split) prims::prim_switch(cmd, prims::kVeg);
     // Restore set 0 on the world layout for the callers' following draws.
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
                             &scene_desc_set_, 0, nullptr);
@@ -589,7 +601,11 @@ void VulkanEngine::collect_veg_rt_instances(glm::vec3 eye, uint32_t cap,
         const float px = r / std::max(glm::distance(cc, eye), 0.1f) * ppr * dither;
         uint32_t lvl = px > 85.0f ? 0u : px > 40.0f ? 1u : px > 16.0f ? 2u : 3u;
         if (a < veg_arch_.size() && veg_arch_[a].species <= 2) {     // trees / bushes: same detail curve as veg_cull.comp
-            const float detail = std::clamp(std::pow(px / (veg_arch_[a].species == 2 ? 25.0f : 60.0f), 1.4f), 0.03f, 1.0f);
+            float detail = std::clamp(std::pow(px / (veg_arch_[a].species == 2 ? 25.0f : 60.0f), 1.4f), 0.03f, 1.0f);
+            if (veg_tri_budget() > 0.0f && size_t(a) * kVegDrawLods < veg_cmd_template_.size()) {      // (veg_cull.comp's triangle budget)
+                const float full = std::max(float(veg_cmd_template_[size_t(a) * kVegDrawLods].indexCount) / 3.0f, 1.0f);
+                detail = std::min(detail, std::max(veg_tri_budget() * 3.14159f * px * px / full, 0.03f));
+            }
             lvl = detail > 0.5f ? 0u : detail > 0.22f ? 1u : detail > 0.09f ? 2u : 3u;
         }
         out.push_back(c.second | (lvl << 30));
@@ -953,7 +969,8 @@ void VulkanEngine::blast_vegetation(glm::vec3 pos, float radius) {
     }
     if (n_trees == 0) return;
     if (jet_debris_.size() > 400) jet_debris_.erase(jet_debris_.begin(), jet_debris_.begin() + (jet_debris_.size() - 400));
-    size_t cols = physics_ ? physics_->remove_compound_boxes_at(trunks.data(), trunks.size(), 0.8f) : 0;
+    size_t cols = !physics_ ? 0 : physics_->remove_compound_boxes_at(trunks.data(), trunks.size(), 0.8f) +
+                                  physics_->static_remove_at(PhysicsWorld::kStaticVegetation, trunks.data(), trunks.size(), 0.8f);      // (the static world by cell: physics_world.h)
     veg_rt_valid_ = false;          // re-pick the RT tree set (destroyed ones drop out)
     log::infof("[veg] blast at (%.0f, %.0f, %.0f) r %.0f m: %d trees/bushes destroyed, %zu colliders removed",
                pos.x, pos.y, pos.z, radius, n_trees, cols);

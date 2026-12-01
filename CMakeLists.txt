@@ -289,6 +289,9 @@ target_link_libraries(imgui PUBLIC Vulkan::Vulkan glfw)
 # vibe_core: pure logic with no Vulkan/GLFW deps. Tests link this directly.
 add_library(vibe_core STATIC
     src/npc/npc.cpp
+    src/npc/commute.cpp
+    src/npc/road_graph.cpp
+    src/npc/medic.cpp
     src/engine/car_damage.cpp
     src/engine/cage_car.cpp
     src/engine/car_entry.cpp
@@ -399,6 +402,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/shop_goods.cpp
     src/engine/vk_engine/airfield.cpp
     src/engine/vk_engine/rock_cliffs.cpp
+    src/engine/vk_engine/rock_sandstone.cpp
     src/engine/vk_engine/scree_stream.cpp
     src/engine/vk_engine/rock_bake.cpp
     src/engine/vk_engine/river_stream.cpp
@@ -459,11 +463,13 @@ add_library(vibe_engine STATIC
     src/engine/mesh_lod.cpp
     src/engine/vk_engine/cluster_draw.cpp
     src/engine/vk_engine/mesh_part_cull.cpp
+    src/engine/vk_engine/prim_stats.cpp
     src/engine/vk_engine/part_impostor.cpp
     src/engine/vk_engine/chr_occl.cpp
     src/engine/vk_engine/plant_gpu.cpp
     src/engine/vk_engine/multiplayer.cpp
     src/engine/vk_engine/npc_world.cpp
+    src/engine/vk_engine/medic_world.cpp
     src/engine/vk_engine/npc_hits.cpp
     src/engine/vk_engine/ui_gamehud.cpp
     src/engine/cpu_prof.cpp
@@ -711,7 +717,7 @@ list(APPEND COMPILED_SHADERS ${CUBE_GBUF_TERRAIN_SPV})
 
 # The batched mesh-part draws (vk_engine/mesh_part_cull.cpp, shaders/part_batch.glsl): cube.vert and
 # cube.frag reading each part's constants from a record by gl_InstanceIndex instead of push constants.
-foreach(_pb "cube_batch.vert|cube.vert|vert|" "cube_batch.frag|cube.frag|frag|" "cube_gbuf_batch.frag|cube.frag|frag|-DVIBE_GBUFFER_ONLY=1")
+foreach(_pb "cube_batch.vert|cube.vert|vert|" "cube_batch.frag|cube.frag|frag|" "cube_gbuf_batch.frag|cube.frag|frag|-DVIBE_GBUFFER_ONLY=1" "cube_depth_batch.frag|cube_depth.frag|frag|")
     string(REPLACE "|" ";" _pbl "${_pb}")
     list(GET _pbl 0 _pb_out)
     list(GET _pbl 1 _pb_src)
@@ -772,6 +778,19 @@ add_custom_command(
     COMMENT "Compiling shader clouds_over.frag (compose clouds-over-land variant)"
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${CLOUDS_OVER_SPV})
+
+# The sights' lenses drawn after the upscaler, at the output's resolution (glass.cpp
+# glass_draw_lenses_hr): glass.frag with the upscaled picture's copy in set 1.
+set(GLASS_LENS_HR_SPV "${SHADER_OUTPUT_DIR}/glass_lens_hr.frag.spv")
+add_custom_command(
+    OUTPUT ${GLASS_LENS_HR_SPV}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+            -DLENS_HR=1 -fshader-stage=frag
+            ${CMAKE_SOURCE_DIR}/shaders/glass.frag -o ${GLASS_LENS_HR_SPV}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/glass.frag ${SHADER_INCLUDES}
+    COMMENT "Compiling shader glass_lens_hr.frag (lenses after the upscaler)"
+    VERBATIM)
+list(APPEND COMPILED_SHADERS ${GLASS_LENS_HR_SPV})
 
 
 # Sky-fill variant of compose.frag: writes the real sky into the render-res

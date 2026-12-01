@@ -686,7 +686,17 @@ void main() {
         float pre_d = length(pre_to);
         vec3 pre_beam = flashlight_beam(scene.camera_pos.xyz, pre_to / max(pre_d, 1e-3), pre_d,
                                         hash12(gl_FragCoord.xy + vec2(float(scene.rt_flags.w & 63) * 7.31, 3.7)));
-        outColor = vec4(texture(u_scene_color, uv).rgb * gd_tint + pre_beam, 0.0);
+        vec3 pre_c = texture(u_scene_color, uv).rgb * gd_tint;
+        // A self-lit surface (5: the tower's window panes, lamps, a far card's windows) fades into the
+        // same air as everything lit here (ground_haze, below). It had none: from a kilometre the
+        // tower's panes kept their colour while its frames and the land round it were hazed - a
+        // speckle of the haze's colour on a dark facade (2026-12-01; possible since there is one
+        // haze: ground_haze.glsl ground_haze_ext).
+        if (material_id == 5 && dot(g0.rgb, vec3(1.0)) >= 1e-4)
+            pre_c = ((int(scene.globe_info.w) & 402653184) == 402653184)          // (VIBE_RM_SKIP=402653184: the haze's own colour - it must match the sky behind)
+                  ? ground_haze_colour(pre_to / max(pre_d, 1e-3), normalize(scene.sun_direction.xyz))
+                  : ground_haze(pre_c, pre_d, pre_to / max(pre_d, 1e-3), normalize(scene.sun_direction.xyz));
+        outColor = vec4(pre_c + pre_beam, 0.0);
         return;
     }
 
@@ -1359,7 +1369,10 @@ void main() {
                     // cell picked by weight, one shadow ray, scaled by sum / weight (light_list.glsl).
                     if (vl_on()) {
                         float vwr;
-                        int vi = vl_pick(hit_pos, hit_n, hit_n, hash12(gl_FragCoord.xy + fseed + vec2(i * 13.0, 331.0)), vwr);
+                        // (2026-12-01, "lights vibrate": the pick by a stratified value - the golden-ratio
+                        //  step per frame, as the direct light's vl_select - and its scale capped at 8,
+                        //  not 32: a white-noise pick x 32 left the lamp-lit road speckled)
+                        int vi = vl_pick(hit_pos, hit_n, hit_n, vl_ign(gl_FragCoord.xy, scene.rt_flags.w, 11.0 + float(i) * 5.0), vwr);
                         if (vi >= 0) {
                             VlLight vL = vl_light(vi);
                             vec3 vld; float vd;
@@ -1367,7 +1380,7 @@ void main() {
                             float vndl = (vl_flags(vL) & VL_FLAG_GLOW) != 0 ? max(0.3 + 0.7 * dot(hit_n, vld), 0.0) : max(dot(hit_n, vld), 0.0);
                             if (vndl > 0.0 && ((vl_flags(vL) & VL_FLAG_SHADOW) == 0 ||
                                 !any_hit_m(hit_pos + hit_n * 0.02, vld, max(vd - max(2.6 * vL.col_size.w, 0.1), 0.05), 0x04u)))
-                                hit_light += vc * (vndl * min(vwr, 32.0));
+                                hit_light += vc * (vndl * min(vwr, kVlPickCap));
                         }
                     } else
                     for (int li_i = 0, li_n = int(scene.lamp_info.y + 0.5); li_i < li_n; ++li_i) {
@@ -2145,35 +2158,11 @@ void main() {
         float sh_w[4] = float[4](1.0, 1.0, 1.0, 1.0);
         int   n_shade = 0;
         if (vl) {
-            int K = int(scene.lp_params.w);
+            // (all exactly when at most four reach here; else the strongest K + one stratified pick:
+            //  light_list.glsl vl_select)
+            int K = vl_K();
             if (K < 0) K = (scene.rt_flags.x & 2) != 0 ? 1 : 2;
-            K = min(K, 3);
-            int   tk_i[3] = int[3](-1, -1, -1);
-            float tk_w[3] = float[3](0.0, 0.0, 0.0);
-            int   sel = -1;
-            float wsum = 0.0, wsel = 0.0;
-            float u = hash12(gl_FragCoord.xy + lseed + vec2(401.0, 97.0));
-            uint vfirst, vcount;
-            if (vl_cell(world_pos, vfirst, vcount)) {
-                for (uint k = 0u; k < vcount; ++k) {
-                    int   ci = vl_ref(vfirst + k);
-                    float cw = vl_weight(vl_light(ci), world_pos, N, Vv);
-                    if (cw <= 0.0) continue;
-                    // (into the strongest K; what falls out of them goes to the pick)
-                    for (int t = 0; t < 3; ++t) {
-                        if (t >= K) break;
-                        if (cw > tk_w[t]) { int ti = tk_i[t]; float tw = tk_w[t]; tk_i[t] = ci; tk_w[t] = cw; ci = ti; cw = tw; }
-                    }
-                    if (ci < 0 || cw <= 0.0) continue;
-                    wsum += cw;
-                    float pr = cw / wsum;
-                    if (u < pr) { sel = ci; wsel = cw; u = u / pr; }
-                    else        { u = (u - pr) / max(1.0 - pr, 1e-6); }
-                }
-            }
-            for (int t = 0; t < 3; ++t)
-                if (t < K && tk_i[t] >= 0) { sh_i[n_shade] = tk_i[t]; ++n_shade; }
-            if (sel >= 0) { sh_i[n_shade] = sel; sh_w[n_shade] = min(wsum / max(wsel, 1e-8), 32.0); ++n_shade; }
+            n_shade = vl_select(world_pos, N, Vv, K, vl_ign(gl_FragCoord.xy, scene.rt_flags.w, 0.0), sh_i, sh_w);
         } else {
             n_shade = int(scene.lamp_info.y + 0.5);
         }
@@ -2209,12 +2198,10 @@ void main() {
             vec3 lpos = Lr.pos_reach.xyz;
             vec3 to = lpos - world_pos;
             if ((lfl & VL_FLAG_SHADOW) != 0) {
-                vec3 jit = vec3(hash12(gl_FragCoord.xy + lseed + vec2(31.0 + float(s) * 7.0, 5.0)),
-                                hash12(gl_FragCoord.xy + lseed + vec2(57.0 + float(s) * 7.0, 11.0)),
-                                hash12(gl_FragCoord.xy + lseed + vec2(83.0 + float(s) * 7.0, 23.0))) - 0.5;
-                vec3 tj = lpos + jit * (2.0 * lrad) - world_pos;
-                float dj = length(tj);
-                if (any_hit_m(wp_safe + N * 0.06, tj / max(dj, 1e-3), max(dj - max(2.6 * lrad, 0.10), 0.05), 0x01u)) continue;
+                float tsh;      // (a point on the lamp's disc, the ray ending clear of its fixture: light_list.glsl vl_shadow_ray)
+                vec3 dsh = vl_shadow_ray(world_pos, lpos, lrad, vl_ign(gl_FragCoord.xy, scene.rt_flags.w, 1.0 + float(s) * 3.0),
+                                         vl_ign(gl_FragCoord.xy, scene.rt_flags.w * 3, 2.0 + float(s) * 3.0), tsh);
+                if (any_hit_m(wp_safe + N * 0.06, dsh, tsh, 0x01u)) continue;
             }
             // A lamp is not a point (2026-11-27): its highlight is taken from the point of the lamp
             // (a sphere of its radius - a lantern's 17 cm, a candle's 2.5) nearest the reflected ray,

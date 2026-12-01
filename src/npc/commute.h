@@ -1,0 +1,81 @@
+#pragma once
+// THE COMMUTERS (2026-12-01): a few hundred cars with their drivers who live at the airfield or by the
+// service station and work in the tower. Part of the NPC world (npc.h World owns one, steps it with
+// its own agents, puts its cars and people in the same views and on the same wire); no drawing,
+// physics or network in it.
+//
+// A commuter's day, over and over (the hour of the day decides how long each stay is):
+//   home      the car is in the garage at home (not in the world);
+//   to work   it leaves home, drives the route to a bay of the tower's car park and parks nose first;
+//   alight    the driver gets out (Act::CarExit), walks to the lobby and goes in (not in the world);
+//   at work   a while;
+//   back      he comes out, walks to his car, gets in (Act::CarEnter); the car backs out of the bay and
+//             drives the route home, where it leaves the world as soon as nobody is near to see it.
+//
+// NAVIGATION UP FRONT. The roads are a GRAPH of one-way lanes (CommuteSetup in npc.h; the course's two
+// directions are added from the World's road): where a lane leaves or joins another is found from the
+// geometry, and the conflicts - where a lane given way on is met or crossed - too. When a commuter is
+// given a task (to work / home) the whole route is planned there and then (Dijkstra over the lanes'
+// junctions, by time at each lane's speed) and turned into ONE path: points along every lane it takes,
+// the speed allowed at each (the lane's, the bends', a stop at the end), and the places where it must
+// give way. Then it only drives that path.
+//
+// DRIVING. Each step (0.1 s), each car looks along its own path ahead: whatever stands or drives on it
+// (another commuter, a car of the world's traffic, a player's car, a player on foot) is followed at a
+// time gap and never closer than it can brake for (two cars each on the other's path - crossing - the
+// one nearer the crossing goes first). Before a place where its lane gives way it looks along the lane
+// it meets for what comes (commuters, and the world's traffic on the course) and goes only into a gap.
+// NEAR a player (kNear) a car is a car: the bicycle model with pure pursuit, as the world's traffic
+// (npc.cpp "HOW A CAR MOVES"); FAR it is moved along its path (no steering): the cheap way, and the same
+// path, speeds and gaps. Commuters on the course are given to the world's traffic as things on the road
+// (it follows them as it follows its own), and they see the world's cars.
+//
+// Nothing stands for good: a car that has stood 40 s where it should drive, with nobody near to see,
+// (90 s if seen) drives on through whatever holds it (logged: "stuck").
+#include "npc/npc.h"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace vibe::npc {
+
+class Commute {
+public:
+    Commute();
+    ~Commute();
+    // The graph (see above). `road`: the world's course; `lane`: its lanes' distance from the centre line.
+    bool build(const CommuteSetup& setup, const Road& road, float lane);
+    bool ready() const;
+    void populate(uint32_t seed, int count);
+    int  count() const;
+
+    // What is not the commuters' (the world's cars, the players' cars): where it is, how it moves.
+    // `course`: it drives the course (s: metres along it, goff: metres right of the centre line, both
+    // for increasing s; v_s: its speed along increasing s).
+    struct Other { glm::vec3 pos{0.0f}; float yaw = 0.0f, speed = 0.0f, hl = 2.35f, hw = 1.02f; bool course = false; float s = 0.0f, goff = 0.0f, v_s = 0.0f; };
+    void step(float dt, const std::vector<Other>& others, const std::vector<glm::vec3>& eyes, const std::vector<glm::vec3>& walkers, float hours);
+
+    // Its cars and people as views (2 a commuter, numbers base + 2k and base + 2k + 1).
+    void views(std::vector<View>& out, int base) const;
+    // Its cars on the course, for the world's traffic: metres along, right of the centre line, speed along
+    // increasing s, half length and width.
+    struct OnCourse { float s, goff, v, hl, hw; int key; };
+    void on_course(std::vector<OnCourse>& out) const;
+    // Its cars within r of p (x, z, yaw, half length) - for the station's own cars on the site.
+    void cars_near(glm::vec3 p, float r, std::vector<glm::vec4>& out) const;
+
+    // Shot: k is a view number from base (even: a car - its driver; odd: the person).
+    bool kill(int k);
+
+    std::string take_log();
+    std::string census() const;
+    World::CommuteCount counts() const;
+    bool route(const std::string& through, std::vector<glm::vec4>& pts) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> d_;
+};
+
+}  // namespace vibe::npc

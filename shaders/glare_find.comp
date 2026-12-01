@@ -13,7 +13,7 @@
 //     or a car's lights against the night sky): T = 60 L + 2, never within 25 degrees of the sun;
 //   - anything else (plain diffuse surfaces, plants, the ground): never.
 //
-// One workgroup per 8x8 block of the output, one thread per pixel: EVERY pixel is looked at
+// One workgroup per 8x8 block of the output (it sums the 16x16 window round it: below): EVERY pixel is looked at
 // (2026-11-27: it used to be 16 taps of the 64, so a light of one or two pixels was seen in one
 // frame and missed in the next as it moved - the blinking stars), each weighted softly over its
 // own threshold (T .. 3T). The block's sprite sits at the energy-weighted centre of what is over
@@ -78,24 +78,34 @@ void main() {
     ivec2 b = ivec2(gl_WorkGroupID.xy);
     uint li = gl_LocalInvocationIndex;
     bool inside = b.x < int(pc.p.x) && b.y < int(pc.p.y);
-    ivec2 ip = b * 8 + ivec2(gl_LocalInvocationID.xy);
+    // A LIGHT ON A BLOCK'S EDGE IS ONE SPRITE (2026-12-01, the owner: "the glow vibrates"): each
+    // block used to sum only its own 8x8 pixels, so a lamp a few pixels across lying over an edge
+    // made two sprites, each sized (sqrt) and star-faded (spread) by ITS share - and the upscaler's
+    // jitter moved that share every frame: a star that changed shape and brightness frame to frame.
+    // Now every block sums the 16x16 window round it (4 px margin each side: four pixels a thread)
+    // and makes a sprite only when the energy's centre lies in its own 8x8: a light is counted
+    // whole, by the one block that holds its centre.
     vec4 col = vec4(0.0), pos = vec4(0.0);
     float r2 = 0.0;
-    if (inside && ip.x < int(pc.p.z) && ip.y < int(pc.p.w)) {
-        vec2 uv = (vec2(ip) + 0.5) / pc.p.zw;
-        vec3 c = textureLod(u_src, uv, 0.0).rgb;
-        float v = c.r + c.g + c.b;
-        if (v == v && v > 1.0) {      // (nothing under 1 is over any threshold: skip the G-buffer reads)
-            float L = max(pfx.d.avg, 1e-4);
+    if (inside) {
+        float L = max(pfx.d.avg, 1e-4);
+        for (int k = 0; k < 4; ++k) {
+            ivec2 lpi = ivec2(gl_LocalInvocationID.xy) * 2 - 4 + ivec2(k & 1, k >> 1);   // (-4 .. 11 in the block)
+            ivec2 ip = b * 8 + lpi;
+            if (ip.x < 0 || ip.y < 0 || ip.x >= int(pc.p.z) || ip.y >= int(pc.p.w)) continue;
+            vec2 uv = (vec2(ip) + 0.5) / pc.p.zw;
+            vec3 c = textureLod(u_src, uv, 0.0).rgb;
+            float v = c.r + c.g + c.b;
+            if (!(v == v && v > 1.0)) continue;      // (nothing under 1 is over any threshold: skip the G-buffer reads)
+            g_sun = false;
             float T = source_threshold(uv, L) * pfx.d.glare.y;
-            if (T < 1e8) {
-                float w = smoothstep(T, 3.0 * T, v);
-                float e = v * w;
-                col = vec4(c * w, e);
-                vec2 lp = vec2(gl_LocalInvocationID.xy) + 0.5;
-                pos = vec4(lp * e, e / T, g_sun ? w : 0.0);
-                r2 = dot(lp, lp) * e;
-            }
+            if (T >= 1e8) continue;
+            float w = smoothstep(T, 3.0 * T, v);
+            float e = v * w;
+            col += vec4(c * w, e);
+            vec2 lp = vec2(lpi) + 0.5;
+            pos += vec4(lp * e, e / T, g_sun ? w : 0.0);
+            r2 += dot(lp, lp) * e;
         }
     }
     s_col[li] = col; s_pos[li] = pos; s_r2[li] = r2;
@@ -106,8 +116,12 @@ void main() {
     }
     if (li != 0u || !inside) return;
     float E = s_col[0].a;
-    imageStore(u_hold, b, vec4(min(E, 60000.0)));         // (the block's energy, for debugging views)
+    imageStore(u_hold, b, vec4(min(E, 60000.0)));         // (the window's energy, for debugging views)
     if (E < 1e-3) return;
+    {   // (the centre must be in this block's own 8x8, else a neighbour makes the sprite)
+        vec2 c0 = s_pos[0].xy / E;
+        if (c0.x < 0.0 || c0.y < 0.0 || c0.x >= 8.0 || c0.y >= 8.0) return;
+    }
     // Brightness: the energy over the threshold of about four pixels' worth (a lamp head a few
     // pixels across shines as one bright pixel did before), capped at six thresholds of the
     // brightest part (a lit window filling the block is not a searchlight).

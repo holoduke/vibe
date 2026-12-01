@@ -9,6 +9,7 @@
 #include "engine/log.h"
 #include "engine/eztree.h"
 #include "engine/vk_engine/rock_formations.h"     // (rockf::structure_at: the region's bedding, for the boulders' beds)
+#include "engine/vk_engine/rock_sandstone.h"      // (rockf::sand_ground: no trees in the sandstone country)
 
 #include <glm/geometric.hpp>
 #include <glm/common.hpp>
@@ -332,6 +333,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
             if ((x - k.x) * (x - k.x) + (z - k.y) * (z - k.y) < k.z * k.z) return true;
         if (wc::stream_distance(glm::vec2(x, z), P.water_level) < 2.0f) return true;      // (not in the stream: engine/water_course.h)
         if (airfield::clear_of(x, z, 25.0f)) return true;                                    // (not on the airfield: engine/airfield.h)
+        if (!std::getenv("VIBE_NO_SANDSTONE_GROUND") && rockf::sand_ground(x, z) > 0.5f) return true;   // (the white sandstone country is bare: vk_engine/rock_sandstone.h)
         return false;
     };
     const float road_clear = road ? road->half_width + road->shoulder : 0.0f;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/sound_space.h"
+#include "engine/sound_occlusion.h"
 
 #include <glm/vec3.hpp>
 #include <cstdint>
@@ -109,6 +110,9 @@ public:
                          float delay_s, float lpf_hz, int lpf_order = 2, float start_s = 0.0f);
     size_t   active_effects() const;          // scheduled + playing play_effect voices
     void     set_voice(uint32_t h, glm::vec3 pos, float volume);
+    // A tracked voice goes through what is between like every placed sound (sound_occlusion.h);
+    // its caller may add a tone of its own on top (the rain under a roof): loudness x gain, low-pass.
+    void     set_voice_tone(uint32_t h, float gain, float lowpass_hz);
     void     set_voice_rate(uint32_t h, float rate);
     float    voice_time(uint32_t h) const;   // playback position in the clip (s)
     void     stop_voice(uint32_t h, float fade_s);
@@ -148,7 +152,8 @@ public:
         float doppler = 1.0f;       // the pitch ratio
         float pan = 0.0f;           // -1 left .. +1 right
         float send = 0.0f;          // what goes to the reverb
-        float occlusion = 0.0f;     // 0 clear .. 1 behind a hill or a building
+        float occlusion = 0.0f;     // 0 clear .. 1 behind a hill or a building (none of the highs come through)
+        uint16_t between = 0;       // what is between (sound_occl::kLand, kWall, ... bits)
     };
     // A SOURCE: any clip, looping or not, at a place in the world (a siren, a generator, a
     // radio). The whole interface:
@@ -176,13 +181,17 @@ public:
     float    clip_seconds(ClipID id) const;
     glm::vec3 ear() const;
     float    blocked(glm::vec3 source) const;
+    sound_occl::Result occlusion_at(glm::vec3 source) const;      // ... all of it: the gain and the low-pass it gives
+    bool     voice_heard(uint32_t h, Heard& out) const;      // a tracked voice as its node has it (false: none)
     // The surroundings (how much echo, the listener under a roof or in a cabin): from the game
     // a few times a second, followed smoothly.
     void     set_space(const sound_space::Space& s);
     sound_space::Space space() const;       // as it is now (followed)
-    // What is between the listener's ear and a source, 0 clear .. 1 blocked. Asked on the
-    // game thread, about five times a second for each source.
-    void     set_occlusion_probe(std::function<float(glm::vec3 ear, glm::vec3 source)> fn);
+    // What is between the listener's ear and a source (engine/sound_occlusion.h: the gain and the
+    // low-pass it gives). Asked on the game thread for each source, the near and loud ones every
+    // 0.1 s, the far and faint every 0.5 s, at most kOccPerFrame a frame (audio.cpp); followed smoothly.
+    using OcclusionProbe = std::function<sound_occl::Result(glm::vec3 ear, glm::vec3 source)>;
+    void     set_occlusion_probe(OcclusionProbe fn);
     void     set_listener_velocity(glm::vec3 v);
     void     engine_counts(int& voices, int& loops_playing) const;       // engine voices held, and how many of their loops are being mixed
 

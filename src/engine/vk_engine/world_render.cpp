@@ -5,6 +5,7 @@
 
 #include "engine/vk_pipelines.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/prim_stats.h"
 #include "engine/vk_engine/state/terrain_raymarch.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/spacejets.h"
@@ -467,6 +468,7 @@ void VulkanEngine::render_world_depth_pass(VkCommandBuffer cmd) {
     VkRect2D scissor{ {0, 0}, render_extent_ };
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
+    prims::prim_switch(cmd, prims::kPrepass);      // (VIBE_LOG_PRIMS)
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depth_pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_,
                             0, 1, &scene_desc_set_, 0, nullptr);
@@ -545,7 +547,9 @@ void VulkanEngine::render_world_depth_pass(VkCommandBuffer cmd) {
     prof_mark(cmd, "d_solid");
     // GPU-instanced vegetation + rocks (indirect, culled on the GPU).
     if (veg_count_ > 0) {
+        prims::prim_switch(cmd, prims::kPrepassVeg);
         draw_vegetation(cmd, true);
+        prims::prim_switch(cmd, prims::kPrepass);
         prof_mark(cmd, "d_veg");
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depth_pipeline_);
         vkCmdBindVertexBuffers(cmd, 0, 1, &cube_mesh_.vertex_buffer, &offset);
@@ -590,6 +594,7 @@ void VulkanEngine::render_world_depth_pass(VkCommandBuffer cmd) {
         // Re-bind the caller's depth pipeline for any post-terrain draws.
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depth_pipeline_);
     }
+    prims::prim_stop(cmd);
 }
 
 // Half-rate sun-shadow producer pass (roadmap item #4, Phase 2). Re-uses
@@ -709,6 +714,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
 
     if (brush_face_mask_.size() != world_.brushes.size()) compute_brush_face_masks();
     prof_mark(cmd, "w_begin");
+    prims::prim_switch(cmd, prims::kTerrainMesh);      // (VIBE_LOG_PRIMS: triangles by kind - prim_stats.cpp)
     int culled_static = 0, culled_dyn = 0, drawn_static = 0, drawn_dyn = 0;
     // Terrain pass — chunked. Each visible chunk is drawn at full LOD
     // when within `near_lod` metres of the camera, otherwise half LOD.
@@ -759,6 +765,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
         vkCmdBindIndexBuffer(cmd, cube_mesh_.index_buffer, 0, VK_INDEX_TYPE_UINT32);
     }
     prof_mark(cmd, "w_terrain_mesh");
+    prims::prim_stop(cmd);
 
     // Raymarch pass. Runs for the full FBM terrain (raymarch enabled) OR,
     // when the mesh terrain is active, as a water-only pass: the shader
@@ -1000,6 +1007,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     }
 
     prof_mark(cmd, "w_jets");
+    prims::prim_switch(cmd, prims::kGrassScatter);
     // Grass — instanced billboard blades. Single draw call covers
     // every blade; the grass.vert collapses out-of-range blades to
     // a degenerate triangle (NaN clip space) so no fragment work runs
@@ -1183,6 +1191,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
                 // (the two grass meshes: height, blades, root radius, root depth - tuft_cd.glsl)
                 if (sp == 15 || sp == 17 || sp == 18) { const float* s = sp == 15 ? ScatterSet::kTuftShape : sp == 17 ? ScatterSet::kTurfShape : ScatterSet::kMeadowShape; ppc.tex_params = glm::vec4(s[0], s[1], s[2], s[3]); }
                 vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &ppc);
+                prims::prim_switch(cmd, (sp == 15 || sp == 17 || sp == 18) ? prims::kGrassGpu : prims::kPlants);      // (VIBE_LOG_PRIMS)
                 // GPU path: only the plants that can be seen, each with the mesh its distance needs.
                 if (draw_plants_gpu(cmd, sp)) continue;
                 if (scatter_.plant_count[sp] == 0) continue;
@@ -1212,6 +1221,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
                                        [&](const ScatterCell& c) { return band(c) == l && cell_in(c, plant_d); });
                 }
             }
+            prims::prim_switch(cmd, prims::kPlants);
             // The river's plants beyond the home tile (river_stream.cpp): the same pipeline and meshes.
             if (globe::current().home)
                 river_stream::draw(cmd, scatter_, eye_c,
@@ -1227,6 +1237,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
         vkCmdBindIndexBuffer(cmd, cube_mesh_.index_buffer, 0, VK_INDEX_TYPE_UINT32);
     }
     prof_mark(cmd, "w_scatter");
+    prims::prim_switch(cmd, prims::kBrushes);
     for (size_t i = 0; i < world_.brushes.size(); ++i) {
         const auto& b = world_.brushes[i];
         const auto& a = world_.render_aabbs[i];
@@ -1240,6 +1251,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
         ++drawn_static;
     }
     prof_mark(cmd, "w_brushes");
+    prims::prim_switch(cmd, prims::kParts);
     if (!castle_meshes_.empty()) {
         draw_castle_meshes(cmd, vp, prev_vp, frustum, false, VK_NULL_HANDLE);
         vkCmdBindVertexBuffers(cmd, 0, 1, &cube_mesh_.vertex_buffer, &offset);
@@ -1256,6 +1268,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
         vkCmdBindIndexBuffer(cmd, cube_mesh_.index_buffer, 0, VK_INDEX_TYPE_UINT32);
     }
     prof_mark(cmd, "w_castle");
+    prims::prim_stop(cmd);      // (the screen-space displacement interrupts the pass)
     // Screen-space displacement mapping (ssdm.cpp), on the G-buffer: the static stonework is
     // in, the lighting is not done and trees, moving things, effects, grass and the weapon are
     // not drawn yet - they come after, against the displaced depth. The pass is interrupted
@@ -1268,7 +1281,9 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
         prof_mark(cmd, "w_ssdm");
     }
     if (veg_count_ > 0) {
+        prims::prim_switch(cmd, prims::kVeg);
         draw_vegetation(cmd, false);
+        prims::prim_stop(cmd);
         prof_mark(cmd, "w_veg");
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, world_pipeline());
         vkCmdBindVertexBuffers(cmd, 0, 1, &cube_mesh_.vertex_buffer, &offset);
@@ -1379,11 +1394,14 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     // fv.inv_view is cached in compute_frame_view (was a per-frame
     // glm::inverse(fv.view) here -- a full 4x4 mat inverse is ~80 fmuls).
     prof_mark(cmd, "w_grass_rm");
+    prims::prim_switch(cmd, prims::kChars);
     draw_remote_players(cmd, vp);          // multiplayer: the other players, with their guns
     draw_npc_bodies(cmd, vp);              // the station's people (npc_world.cpp)
     draw_corpses(cmd, vp);
+    prims::prim_switch(cmd, prims::kViewmodel);
     if (!pilot_flying()) draw_viewmodel(cmd, vp, fv.inv_view);      // (in an aircraft: no body, no gun - pilot.cpp draws the cockpit)
     prof_mark(cmd, "w_viewmodel");
+    prims::prim_stop(cmd);
 
     // (Voxel buildings were drawn earlier, before the water raster, so
     // the water plane's alpha blend correctly tints submerged voxel

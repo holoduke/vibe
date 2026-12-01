@@ -21,17 +21,66 @@ float iw_hash(vec2 p) {
     return fract((q.x + q.y) * q.z);
 }
 
+// THE FACADE FROM AFAR (2026-12-01, "from a distance the skyscraper is a bit transparent"). It was
+// a sky-coloured cut-out: every pane mirrored the SKY whichever way it faced - 0.55 .. 1.15 x the sky
+// colour even where the mirrored ray points down at the land and the sea - and every room had the
+// same light, sun side or shade side. From a kilometre the rooms are their dim average, so what
+// was left was the sky's own hue on every face, and the haze added more of it. A real curtain
+// wall mirrors its surroundings: the sky above the horizon (bright toward the sun, paler and darker
+// low down), the land and the sea below it - much darker than the sky - and the faces toward the
+// sun are lit inside, those away from it are not. So the face of a tower differs from face to
+// face and from top (sky) to foot (ground), and reads as a building, not a hole.
+//
+// What the glass mirrors in the direction r (the scene's own sky and sun numbers, as every lit
+// surface uses them; below the horizon a ground of land and sea lit by the sun and the sky, the
+// horizon's haze over the first degrees).
+vec3 iw_environment(vec3 r) {
+    vec3  L = normalize(scene.sun_direction.xyz);
+    vec3  sun = scene.sun_color.rgb * scene.sun_color.a * step(0.0, L.y);
+    vec3  horizon = scene.sky_color.rgb * 0.55 + scene.sun_color.rgb * 0.10;
+    vec3  sky = mix(horizon, scene.sky_color.rgb, sqrt(clamp(r.y, 0.0, 1.0)));
+    float h = max(dot(r, L), 0.0); h *= h; h *= h; h *= h;
+    sky += sun * 0.08 * h;                                            // (brighter toward the sun)
+    vec3  ground = vec3(0.075, 0.085, 0.085) * (sun * max(L.y, 0.0) + scene.sky_color.rgb * 0.6);
+    return mix(sky, ground, smoothstep(0.0, 0.10, -r.y));
+}
+
+// The daylight that reaches a room through a face with outward normal Ng: the sky's, and the sun's
+// where the face looks toward it (a sunlit room is bright, one on the shade side is not).
+vec3 iw_day_light(vec3 Ng) {
+    vec3  L = normalize(scene.sun_direction.xyz);
+    float sun_in = 0.15 + 0.85 * max(dot(Ng, L), 0.0);
+    return scene.sun_color.rgb * scene.sun_color.a * sun_in + 0.5 * scene.sky_color.rgb;
+}
+
 // A room's light averaged over all the rooms and over the window (what interior_window gives from
 // afar): the walls (0.58 on average, x the fall-off into the room ~0.65), the lit ceiling panels
 // where seen, half the rooms lit at night (mean level 0.675, mean tone), a blind over 12 % of the
 // glass on average. Keep in step with the numbers in interior_window.
-vec3 interior_window_room_mean(float night) {
-    vec3  day_light = 0.5 * scene.sun_color.rgb * scene.sun_color.a + 0.5 * scene.sky_color.rgb;
+vec3 interior_window_room_mean(float night, vec3 Ng) {
+    vec3  day_light = iw_day_light(Ng);
     const vec3 tone = vec3(0.92, 0.87, 0.79);
     vec3  room_day = 0.38 * day_light * 0.16 + vec3(0.9, 0.88, 0.82) * 0.25 * 0.6 * 0.05;
     vec3  room_night = 0.52 * tone * 0.675 * (0.38 * 0.55 + 0.05 * 1.9);
     vec3  blind_c = vec3(0.70, 0.68, 0.62) * mix(day_light * 0.30, 0.52 * tone * 0.675 * 0.9, night);
     return mix(mix(room_day, room_night, night), blind_c, 0.12);
+}
+
+// The glass over a room's light: tinted, and a mirror of the surroundings by the angle (Fresnel).
+// d: from the eye. glint: how much of the sun's glint is kept (none from afar: one pane in a pixel).
+// TINTED GLASS (2026-12-01, "the facade is too bright before the haze"): a curtain wall's glass is
+// tinted - it lets through some 40 - 50 % (more of the green), and mirrors 5 - 8 % head-on, rising
+// only at a grazing angle. Daylight in a room passes the glass twice (in, and back out to the eye):
+// T^2; a lamp's light at night once: T. It was a near-clear 0.72 - 0.86 once, which made the
+// facade by day brighter than the land round it, and pale in the haze.
+const vec3 kIwGlassT = vec3(0.42, 0.52, 0.50);
+vec3 iw_glass(vec3 room, vec3 d, vec3 Ng, float night, float glint) {
+    float cosv = clamp(dot(-d, Ng), 0.0, 1.0);
+    float F = 0.06 + 0.94 * pow(1.0 - cosv, 5.0);
+    vec3  r = reflect(d, Ng);
+    vec3  env = iw_environment(r);
+    env += scene.sun_color.rgb * scene.sun_color.a * pow(max(dot(r, normalize(scene.sun_direction.xyz)), 0.0), 600.0) * 6.0 * glint;
+    return room * pow(kIwGlassT, vec3(2.0 - clamp(night, 0.0, 1.0))) * (1.0 - F) + env * F * mix(1.0, 0.25, night);
 }
 
 // P: the pixel's place on the pane (world). Ng: the pane's outward normal. uv: as above.
@@ -91,7 +140,7 @@ vec3 interior_window(vec3 P, vec3 Ng, vec2 uv, float night) {
     float lit_night = step(h0, 0.52);                                                       // about half the rooms have their light on
     vec3  tone = mix(vec3(1.0, 0.86, 0.66), vec3(0.80, 0.90, 1.0), step(0.6, h1));          // warm or cool
     float level = mix(0.35, 1.0, h2);                                                       // dimmed .. bright
-    vec3  day_light = 0.5 * scene.sun_color.rgb * scene.sun_color.a + 0.5 * scene.sky_color.rgb;
+    vec3  day_light = iw_day_light(Ng);                                                    // (the sun's share by the face: above)
     vec3  room_day = col * day_light * 0.16 + lamp * vec3(0.9, 0.88, 0.82) * 0.25 * step(h3, 0.6);
     vec3  room_night = lit_night * (col * tone * level * 0.55 + lamp * tone * level * 1.9);
     vec3  room = mix(room_day, room_night, night);
@@ -105,15 +154,13 @@ vec3 interior_window(vec3 P, vec3 Ng, vec2 uv, float night) {
     // transparent"). There the room fades to its average (interior_window_room_mean), as a texture's
     // smaller mips would. (The far card of the tower, part_imp.frag, shows the same average.)
     float far_k = smoothstep(0.12, 0.5, max(fwidth(uv.x) * 0.5, fwidth(uv.y)));      // (all of it once a storey is two pixels or less)
-    room = mix(room, interior_window_room_mean(night), far_k);
+    room = mix(room, interior_window_room_mean(night, Ng), far_k);
 
-    // the glass over it: tinted, and a mirror of the sky by the angle
-    float cosv = clamp(dot(-d, Ng), 0.0, 1.0);
-    float F = 0.05 + 0.95 * pow(1.0 - cosv, 5.0);
-    vec3  r = reflect(d, Ng);
-    vec3  sky = scene.sky_color.rgb * mix(0.55, 1.15, clamp(r.y * 0.5 + 0.5, 0.0, 1.0));
-    // (the sun's glint where the pane mirrors it)
-    sky += scene.sun_color.rgb * scene.sun_color.a * pow(max(dot(r, normalize(scene.sun_direction.xyz)), 0.0), 600.0) * 6.0 * (1.0 - far_k);      // (from afar a glint is one pane in a pixel: a sparkle, not a reflection - gone with the rooms)
-    vec3  glass_tint = vec3(0.72, 0.82, 0.86);
-    return room * glass_tint * (1.0 - F) + sky * F * mix(1.0, 0.25, night);
+    // the glass over it: tinted, a mirror of the surroundings by the angle, the sun's glint where it
+    // mirrors the sun (from afar a glint is one pane in a pixel: a sparkle, not a reflection - gone
+    // with the rooms)
+    // (VIBE_RM_SKIP=1207959552: r the mirror's share F, g how far the rooms are averaged, b the rooms' light)
+    if ((int(scene.globe_info.w) & 1207959552) == 1207959552)
+        return vec3(0.05 + 0.95 * pow(1.0 - clamp(dot(-d, Ng), 0.0, 1.0), 5.0), far_k, dot(room, vec3(0.3333)));
+    return iw_glass(room, d, Ng, night, 1.0 - far_k);
 }

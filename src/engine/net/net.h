@@ -129,6 +129,10 @@ public:
     static constexpr size_t kMaxNpcBytes = 4 + size_t(npc::kMaxAgents) * 28;      // (npc::kMaxAgents agents of 28 bytes: wire format 6 - npc.cpp Wire)
     void send_npc(const uint8_t* data, size_t size);
     bool take_npc(std::vector<uint8_t>& out);
+    // THE AMBULANCES (npc/medic.h): the host's service, as its own bytes (npc::Medic::serialize), the same way.
+    static constexpr size_t kMaxMedicBytes = 2048;
+    void send_medic(const uint8_t* data, size_t size);
+    bool take_medic(std::vector<uint8_t>& out);
     // A CAR'S DAMAGE (engine/car_damage.h encode): told by the machine that simulates the car, when it
     // changes and now and then (late joiners); reliable. The host passes a client's on to the others.
     static constexpr size_t kMaxCarDamageBytes = 512;
@@ -166,6 +170,8 @@ private:
     bool world_new_ = false;
     std::vector<uint8_t> npc_;
     bool npc_new_ = false;
+    std::vector<uint8_t> medic_;
+    bool medic_new_ = false;
     std::deque<std::vector<uint8_t>> car_dmg_in_;
     struct InPlane { PlaneState s; uint32_t from; };
     std::deque<InPlane> planes_in_;

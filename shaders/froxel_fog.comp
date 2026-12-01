@@ -74,6 +74,17 @@ float ign(ivec3 c, float salt) {
     v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
     return float(v.x >> 8u) * (1.0 / 16777216.0);
 }
+// The same, STRATIFIED over frames (2026-12-01, "lights vibrate"): a fixed value per froxel stepped by
+// the golden ratio each frame, so the history's average of the light pick converges evenly instead
+// of drawing white noise every frame.
+float ign_s(ivec3 c, float salt) {
+    uvec4 v = uvec4(uvec3(c), uint(salt) * 2891336453u);
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    v ^= v >> 16u;
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    return fract(float(v.x >> 8u) * (1.0 / 16777216.0) + 0.61803399 * mod(pc.misc.w, 256.0));
+}
 
 // The local lights in the air at p (looking along rd): what each would add, unshadowed;
 // one of them is picked in proportion to that and its shadow ray traced, so the estimate is
@@ -258,7 +269,7 @@ void inject(ivec3 c) {
     // night shows little.
     float dens_l = dens + pc.misc.y;
     if (pc.misc.z > 0.0 && dens_l > 1e-6)
-        S += dens_l * pc.misc.z * local_lights(p, rd, ign(c, 1.0), ign(c, 3.0), vec3(ign(c, 6.0), ign(c, 7.0), ign(c, 8.0)));
+        S += dens_l * pc.misc.z * local_lights(p, rd, ign_s(c, 1.0), ign_s(c, 3.0), vec3(ign(c, 6.0), ign(c, 7.0), ign(c, 8.0)));
 
     // Temporal accumulation: last frame's volume at this point (reprojected through last
     // frame's view; the slice from the distance to last frame's eye). Its weight falls with

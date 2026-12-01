@@ -562,7 +562,8 @@ void VulkanEngine::update_scene_ubo() {
     update_clutter_shadow_vp();
     data.clutter_vp = clutter_->shadow_vp;
     data.atmo_params = glm::vec4((rt_.sky_mode == 1 && atmo_->sky.view) ? 1.0f : 0.0f,
-                                 rt_.atmosphere_intensity * 3.14159265f, 0.0f, 0.0f);
+                                 rt_.atmosphere_intensity * 3.14159265f, env_->haze_k,
+                                 rt_.sun_glare_strength);     // (z: the weather's haze; w: the drawn sky's own scale - compose.frag atmo_sun_illum; ground_haze.glsl)
     {
         // Road lanterns (dusk / night only): the two nearest to the eye.
         const float night = env_->night >= 0.0f ? env_->night

@@ -32,7 +32,11 @@
 #include "engine/globe.h"
 #include "engine/highway.h"
 #include "engine/vk_engine/state/environment.h"
+#include "engine/vk_engine/state/jeep.h"
+#include "engine/vk_engine/state/car_damage.h"
+#include "engine/car_damage.h"
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 
@@ -51,21 +55,30 @@ constexpr float kLandAmount   = 0.55f;      // ... a closed valley adds this
 constexpr float kWallAmount   = 0.45f;      // ... walls all round
 constexpr float kWoodAmount   = 0.28f;      // ... closed woods
 constexpr float kBridgeAmount = 0.70f;      // ... under the bridge
-constexpr float kHillFullM    = 4.0f;       // this much hill above the line: fully blocked
-constexpr float kWallBlock    = 0.85f;      // a wall in the line
+// What is between (sound_occlusion): the physics rays leave this much at each end alone - the
+// listener's own body and car, the source's own (a car's engine sits in its body).
+constexpr float kEarClearM    = 2.0f;
+constexpr float kSourceClearM = 2.5f;
+constexpr float kFarCellM     = 32.0f;      // beyond kWallReach the level's big boxes are merged per cell this big ...
+constexpr float kFarReach     = 1500.0f;    // ... out to here
 
-// Where a segment a -> b enters a box (0..1 along it), or -1.
-float segment_box(glm::vec3 a, glm::vec3 b, const collision::AABB& box) {
-    float t0 = 0.0f, t1 = 1.0f;
+// Where a segment a -> b enters a box and leaves it (0..1 along it); false: it misses.
+bool segment_box_span(glm::vec3 a, glm::vec3 b, const collision::AABB& box, float& t0, float& t1) {
+    t0 = 0.0f; t1 = 1.0f;
     for (int k = 0; k < 3; ++k) {
         const float d = b[k] - a[k];
-        if (std::abs(d) < 1.0e-6f) { if (a[k] < box.min[k] || a[k] > box.max[k]) return -1.0f; continue; }
+        if (std::abs(d) < 1.0e-6f) { if (a[k] < box.min[k] || a[k] > box.max[k]) return false; continue; }
         float u0 = (box.min[k] - a[k]) / d, u1 = (box.max[k] - a[k]) / d;
         if (u0 > u1) std::swap(u0, u1);
         t0 = (std::max)(t0, u0); t1 = (std::min)(t1, u1);
-        if (t0 > t1) return -1.0f;
+        if (t0 > t1) return false;
     }
-    return t0;
+    return true;
+}
+// Where a segment a -> b enters a box (0..1 along it), or -1.
+float segment_box(glm::vec3 a, glm::vec3 b, const collision::AABB& box) {
+    float t0, t1;
+    return segment_box_span(a, b, box, t0, t1) ? t0 : -1.0f;
 }
 
 // ---- THE WORLD'S OWN SOUNDS (2026-11-30; how each sounds: engine/ambient_synth.h) -------------
@@ -122,26 +135,255 @@ bool inside(glm::vec3 p, const collision::AABB& b) {
     return p.x > b.min.x && p.x < b.max.x && p.y > b.min.y && p.y < b.max.y && p.z > b.min.z && p.z < b.max.z;
 }
 
+// A ROOM'S WALLS round a place: of 8 directions, how many end on something within 15 m at its
+// height - a box of the level (a wall, a glass pane: room_boxes, walls) or anything else with a
+// collider (a mesh building's walls, a site's): a physics ray that meets more than the ground.
+template <class Env, class Ground>      // (Env: VulkanEngine::SoundEnvState - its name is the engine's own)
+int closed_sides(glm::vec3 p, const Env& E, const PhysicsWorld* ph, Ground ground) {
+    int sides = 0;
+    for (int k = 0; k < 8; ++k) {
+        const float a = float(k) * 0.78539816f;
+        const glm::vec3 dir(std::cos(a), 0.0f, std::sin(a));
+        const glm::vec3 to = p + dir * 15.0f;
+        bool shut = false;
+        for (const auto* list : { &E.room_boxes, &E.walls }) {
+            for (const collision::AABB& w : *list) if (!inside(p, w) && segment_box(p, to, w) >= 0.0f) { shut = true; break; }
+            if (shut) break;
+        }
+        if (!shut && ph) {
+            const PhysicsWorld::RayHit h = ph->raycast(p, dir, 15.0f);
+            shut = h.hit && h.distance > 0.2f && h.position.y > ground(h.position.x, h.position.z) + 0.6f;
+        }
+        if (shut) ++sides;
+    }
+    return sides;
+}
+
 }  // namespace
 
-float VulkanEngine::sound_occlusion(glm::vec3 ear, glm::vec3 source) const {
-    // the land: the line over the height field (as a gun's report is tested, fx.cpp)
+// THE MAIN PROCESSOR: what is between the ear and one source (the maths: engine/sound_occlusion.h;
+// the audio engine asks for each source it places, the near and loud ones more often, a budget a
+// frame - audio.cpp; a gun's report and a shot ask once when they sound).
+//   the enclosures   the listener in the car's cabin (its openings: sound_env_tick) or in a room;
+//                    the source in a room the listener is not in.
+//   the land         the height profile along the line (5 m steps, 6 .. 40 of them): the way
+//                    over it, one ridge or several.
+//   boxes            the level's walls and buildings near the ear and the boxes the game added
+//                    (sound_occluder_add): through them by material and thickness, over their
+//                    top (with the land), round their sides.
+//   solids           anything else with a collider (a mesh building, a rock, a car): five physics
+//                    rays - the line and four round it at the first Fresnel zone's radius (1 kHz)
+//                    - each finds the first solid that is not the land or a box, how thick it is
+//                    (a ray back from the source) and how high its top is (a ray down onto it).
+//   trees            the trunks that stand near the line (with their crowns) and the woods it runs through.
+sound_occl::Result VulkanEngine::sound_occlusion(glm::vec3 ear, glm::vec3 source) const {
+    namespace so = sound_occl;
+    so::Result res;
+    if (!sound_env_ || sound_env_->occl_off) return res;
+    SoundEnvState& E = *sound_env_;
+    const auto t_start = std::chrono::steady_clock::now();
     const glm::vec3 b = source + glm::vec3(0.0f, 0.4f, 0.0f);
-    float over = 0.0f;
-    constexpr int n = 10;
+    const glm::vec3 dv = b - ear;
+    const float d = glm::length(dv);
+    if (d < 0.75f) return res;          // (at the ear: the wind, the crickets - their callers make them indoors themselves)
+    const float dh = glm::length(glm::vec2(dv.x, dv.z));
+    so::Band total{};
+    uint16_t what = 0;
+
+    // THE ENCLOSURES. A room: a roof over the place and walls on most sides (as the listener's is found).
+    auto room_at = [&](glm::vec3 p, glm::vec2& lo, glm::vec2& hi) {
+        std::vector<Shelter> sh;
+        shelters_near(p, 1.0f, sh, 4);
+        bool roof = false;
+        for (const Shelter& r : sh)
+            if (p.x > r.lo.x && p.x < r.hi.x && p.z > r.lo.y && p.z < r.hi.y && p.y < r.top) { roof = true; lo = r.lo; hi = r.hi; break; }
+        if (!roof) return false;
+        return closed_sides(p, E, physics_.get(), [this](float x, float z) { return sample_terrain_height(x, z); }) >= 5;
+    };
+    auto in_plan = [](glm::vec3 p, glm::vec2 lo, glm::vec2 hi, float m) { return p.x > lo.x - m && p.x < hi.x + m && p.z > lo.y - m && p.z < hi.y + m; };
+    const bool with_ear = E.room && in_plan(b, E.room_lo, E.room_hi, 0.0f);       // the source is in the listener's own room
+    glm::vec2 src_lo(0.0f), src_hi(0.0f);
+    const bool src_room = !with_ear && room_at(b, src_lo, src_hi);
+    if (E.cabin) { total = total * so::cabin(E.cabin_open); what |= so::kInCabin; }
+    else if (E.room && !with_ear) { total = total * so::band(so::kRoom); what |= so::kInRoom; }
+    if (src_room) { total = total * so::band(so::kRoom); what |= so::kSourceInRoom; }
+    // (an enclosure's own walls are what it does: not counted again as boxes)
+    auto box_of_room = [&](const collision::AABB& w) {
+        auto touches = [&](glm::vec2 lo, glm::vec2 hi) { return w.max.x > lo.x - 1.0f && w.min.x < hi.x + 1.0f && w.max.z > lo.y - 1.0f && w.min.z < hi.y + 1.0f; };
+        return (E.room && touches(E.room_lo, E.room_hi)) || (src_room && touches(src_lo, src_hi));
+    };
+
+    // THE LAND: its profile along the line, and the woods the line runs through.
+    static thread_local std::vector<so::Pt> land, all;
+    land.clear(); all.clear();
+    const so::Pt pa{ 0.0f, ear.y }, pb{ dh, b.y };
+    const int n = std::clamp(int(dh / 5.0f), 6, 40);
     for (int i = 1; i < n; ++i) {
-        const glm::vec3 p = glm::mix(ear, b, float(i) / float(n));
-        over = (std::max)(over, sample_terrain_height(p.x, p.z) - p.y);
+        const float f = float(i) / float(n);
+        const glm::vec3 p = ear + dv * f;
+        const float h = sample_terrain_height(p.x, p.z);
+        land.push_back({ f * dh, h });
+        const float agl = p.y - h;
+        if (agl > -1.0f && agl < 18.0f && h > rt_.water_level + 0.3f)
+            res.woods_m += std::clamp(world_forest(p.x, p.z, h, 1.0f, rt_.water_level), 0.0f, 1.0f) * d / float(n);
     }
-    float occ = std::clamp(over / kHillFullM, 0.0f, 1.0f);
-    // walls: a big box in the line that neither end is in (not from inside a room: its own
-    // walls are in every line, and what they do is the room's - Space::outside_gain, outside_hz)
-    if (sound_env_ && !sound_env_->room && occ < kWallBlock)
-        for (const collision::AABB& w : sound_env_->walls) {
-            if (inside(ear, w) || inside(b, w)) continue;
-            if (segment_box(ear, b, w) >= 0.0f) { occ = kWallBlock; break; }
+    so::Band path{};
+    if (dh > 1.0f) {
+        const so::Over o = so::over_the_top(pa, pb, land.data(), land.size());
+        res.land_z = o.z; res.land_edges = o.edges;
+        path = so::barrier(o.z, o.e, o.edges);
+        if (o.z > 0.0f) what |= so::kLand;
+    }
+    const so::Band over_land = path;
+
+    // BOXES on the line.
+    so::Band through{};
+    const collision::AABB* biggest = nullptr; float biggest_m = 0.0f;
+    all = land;
+    auto box = [&](const collision::AABB& w, int mat) {
+        if (inside(ear, w) || inside(b, w) || box_of_room(w)) return;
+        float t0, t1;
+        if (!segment_box_span(ear, b, w, t0, t1)) return;
+        const float m = (t1 - t0) * d;
+        const so::Mat M = mat >= 0 ? so::Mat(mat) : m < 1.5f ? so::Mat::Wall : so::Mat::Building;
+        through = through * so::band(so::transmission(M));
+        what |= M == so::Mat::Building ? so::kBuilding : so::kWall;
+        all.push_back({ t0 * dh, w.max.y }); all.push_back({ t1 * dh, w.max.y });
+        ++res.boxes;
+        if (m > biggest_m) { biggest_m = m; biggest = &w; }
+    };
+    for (const collision::AABB& w : E.walls) box(w, -1);
+    for (const SoundEnvState::Occluder& o : E.occluders) box(o.box, int(o.mat));
+    if (d > kWallReach) for (const collision::AABB& w : E.far_walls) box(w, -1);      // (beyond the near walls: a block a cell, coarse)
+    if (res.boxes > 0 && dh > 1.0f) {
+        std::sort(all.begin(), all.end(), [](const so::Pt& x, const so::Pt& y) { return x.s < y.s; });
+        const so::Over o = so::over_the_top(pa, pb, all.data(), all.size());
+        const so::Band top = so::barrier(o.z, o.e, o.edges);
+        so::Band round{ 0.0f, 0.0f };
+        if (biggest) {      // (round the sides of the biggest one: in plan)
+            const so::Round r = so::round_the_sides(ear.x, ear.z, b.x, b.z, biggest->min.x, biggest->min.z, biggest->max.x, biggest->max.z);
+            for (int k = 0; k < 2; ++k) if (r.z[k] < 1.0e8f) round = round + so::barrier(r.z[k], r.e[k], r.e[k] > 0.0f ? 2 : 1);
         }
-    return occ;
+        path = so::least(over_land, top + over_land * (through + round));
+    }
+
+    // SOLIDS: five physics rays.
+    if (physics_) {
+        const glm::vec3 dir = dv / d;
+        glm::vec3 side = glm::cross(dir, glm::vec3(0.0f, 1.0f, 0.0f));
+        side = glm::dot(side, side) > 1.0e-4f ? glm::normalize(side) : glm::vec3(1.0f, 0.0f, 0.0f);
+        const glm::vec3 upv = glm::cross(side, dir);
+        const float rf = std::clamp(0.5f * std::sqrt(so::kC / 1000.0f * d), 0.3f, 6.0f);      // (the first Fresnel zone at the middle, 1 kHz)
+        const glm::vec3 ends[5] = { b, b + upv * 2.0f * rf, b + side * 2.0f * rf, b - side * 2.0f * rf, b - upv * rf };
+        // (even weights: a post or a pole that only the line itself meets is narrower than the zone
+        // the sound comes through, and takes a fifth, not more)
+        const float wt[5] = { 0.2f, 0.2f, 0.2f, 0.2f, 0.2f };
+        auto terrain_like = [&](const PhysicsWorld::RayHit& h) {
+            // (the ground, flat or a cliff's face: at or under the height field's height there)
+            if (h.position.y < sample_terrain_height(h.position.x, h.position.z) + (h.normal.y > 0.55f ? 0.6f : 1.5f)) return true;
+            // (a tree's trunk has a collider: it is counted as a tree, below, not as a wall)
+            for (const glm::vec3& tr : g_amb.trunks)
+                if (std::abs(tr.x - h.position.x) < 1.2f && std::abs(tr.z - h.position.z) < 1.2f && h.position.y < tr.y + 0.5f) return true;
+            return false;
+        };
+        auto in_a_box = [&](glm::vec3 p, glm::vec3 from, glm::vec3 to, float& exit_t) {
+            for (const collision::AABB& w : E.walls) {
+                collision::AABB g = w; g.min -= glm::vec3(0.2f); g.max += glm::vec3(0.2f);
+                float t0, t1;
+                if (inside(p, g) && segment_box_span(from, to, g, t0, t1)) { exit_t = t1; return true; }
+            }
+            return false;
+        };
+        auto top_at = [&](glm::vec3 p) {
+            const PhysicsWorld::RayHit h = physics_->raycast(p + glm::vec3(0.0f, 40.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 40.5f);
+            return h.hit && h.position.y > p.y - 0.1f ? h.position.y : p.y + 0.5f;
+        };
+        so::Band solids{ 0.0f, 0.0f };
+        bool moving_any = false;
+        for (int r = 0; r < 5; ++r) {
+            const glm::vec3 to = ends[r];
+            const glm::vec3 rd = to - ear;
+            const float len = glm::length(rd);
+            const glm::vec3 u = rd / len;
+            // the first solid along the ray that is neither near an end, nor the land, nor a box
+            float t = 0.0f, s_in = -1.0f; bool moving = false; glm::vec3 p_in(0.0f);
+            for (int k = 0; k < 5 && t < len - kSourceClearM; ++k) {
+                const PhysicsWorld::RayHit h = physics_->raycast(ear + u * t, u, len - t);
+                if (!h.hit) break;
+                const float s = t + h.distance;
+                if (s > len - kSourceClearM) break;
+                float exit_t;
+                if (s < kEarClearM || terrain_like(h)) { t = s + 0.3f; continue; }
+                if (in_a_box(h.position, ear, to, exit_t)) { t = (std::max)(exit_t * len + 0.05f, s + 0.3f); continue; }
+                s_in = s; moving = h.dynamic; p_in = h.position;
+                break;
+            }
+            if (s_in < 0.0f) { solids = solids + so::Band{ wt[r], wt[r] }; continue; }
+            // how thick: a ray back from the source's side
+            float s_out = s_in + 0.2f;
+            const float back_from = len - kSourceClearM;
+            if (back_from > s_in + 0.2f) {
+                const PhysicsWorld::RayHit h = physics_->raycast(ear + u * back_from, -u, back_from - s_in);
+                if (h.hit) s_out = (std::max)(back_from - h.distance, s_in + 0.05f);
+            }
+            const float thick = s_out - s_in;
+            const so::Mat M = so::material_of(thick, moving);
+            // over its top (where it was met, and where it is left if it is thick)
+            const glm::vec3 p_out = ear + u * s_out;
+            const float k_h = dh / (std::max)(d, 1.0e-3f);
+            const so::Pt tops[2] = { { s_in * k_h, top_at(p_in) }, { s_out * k_h, thick > 1.0f ? top_at(p_out) : top_at(p_in) } };
+            const so::Over o = so::over_the_top(pa, { dh, to.y }, tops, 2);
+            const so::Band e = so::least(so::barrier(o.z, o.e, o.edges) + so::band(so::transmission(M)), so::Band{});
+            solids = solids + e * wt[r];
+            res.solid_share += wt[r];
+            if (r == 0 || res.solid_m == 0.0f) res.solid_m = thick;
+            moving_any |= moving;
+        }
+        if (res.solid_share > 0.0f) { path = path * solids; what |= moving_any ? so::kCar : so::kSolid; }
+    }
+
+    // TREES: the trunks that stand near the line (crowns 2.5 m round, up to 6 m over the trunk's
+    // collider), not the ones at either end.
+    {
+        const glm::vec2 a2(ear.x, ear.z), d2(dv.x, dv.z);
+        const float dd = glm::dot(d2, d2);
+        if (dd > 1.0f)
+            for (const glm::vec3& tr : g_amb.trunks) {
+                const glm::vec2 q = glm::vec2(tr.x, tr.z) - a2;
+                const float u = glm::dot(q, d2) / dd;
+                if (u * dh < 2.0f || (1.0f - u) * dh < 2.0f) continue;
+                const glm::vec2 c = q - d2 * u;
+                if (glm::dot(c, c) > 2.5f * 2.5f) continue;
+                if (ear.y + dv.y * u > tr.y + 6.0f) continue;
+                ++res.trees;
+            }
+        if (res.trees > 0) what |= so::kTrees;
+        if (res.woods_m > so::kWoodsFromM) what |= so::kWoods;
+        path = path * so::foliage(res.woods_m, res.trees);
+    }
+
+    total = total * path;
+    const float woods_m = res.woods_m, land_z = res.land_z, solid_share = res.solid_share, solid_m = res.solid_m;
+    const int land_edges = res.land_edges, boxes = res.boxes, trees = res.trees;
+    res = so::to_result(total);
+    res.what = what; res.woods_m = woods_m; res.land_z = land_z; res.land_edges = land_edges; res.boxes = boxes; res.trees = trees;
+    res.solid_share = solid_share; res.solid_m = solid_m;
+    res.cost_us = std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - t_start).count();
+    ++E.probes; E.probe_us += double(res.cost_us); E.probe_us_max = (std::max)(E.probe_us_max, double(res.cost_us));
+    return res;
+}
+
+uint32_t VulkanEngine::sound_occluder_add(glm::vec3 lo, glm::vec3 hi, sound_occl::Mat mat) {
+    if (!sound_env_) return 0;
+    SoundEnvState& E = *sound_env_;
+    collision::AABB b; b.min = glm::min(lo, hi); b.max = glm::max(lo, hi);
+    E.occluders.push_back({ E.next_occluder, b, mat });
+    return E.next_occluder++;
+}
+void VulkanEngine::sound_occluder_remove(uint32_t id) {
+    if (!sound_env_) return;
+    auto& v = sound_env_->occluders;
+    for (size_t i = 0; i < v.size(); ++i) if (v[i].id == id) { v[i] = v.back(); v.pop_back(); return; }
 }
 
 void VulkanEngine::sound_env_tick(float dt, bool cabin) {
@@ -149,7 +391,28 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
     SoundEnvState& E = *sound_env_;
     if (!E.probe_set) {
         E.probe_set = true;
+        E.occl_off = std::getenv("VIBE_NO_SOUND_OCCL") != nullptr;
         audio_->set_occlusion_probe([this](glm::vec3 ear, glm::vec3 source) { return sound_occlusion(ear, source); });
+        if (E.occl_off) log::infof("[sound-occl] VIBE_NO_SOUND_OCCL: nothing is between; the cabin and the room muffle everything alike (the old way)");
+    }
+    // the cabin's openings (the driven car's doors, wound-down and broken windows): every frame, cheap
+    E.cabin_open = 0.0f;
+    if (cabin && jeep_) {
+        const JeepState& J = *jeep_;
+        float open = 0.5f * ((std::max)(J.door[0], J.door[1])) + 0.12f * (J.win_down[0] + J.win_down[1]);
+        // (no glass in the doors - the open jeep, a windscreen and nothing else: open sides, no roof - hardly a cabin at all)
+        if (J.n_win[car_damage::kWinDoorL] == 0 && J.n_win[car_damage::kWinDoorR] == 0) open += 0.85f;
+        if (cdmg_)
+            if (const CarDamageState::Car* C = cdmg_->car(J, false))
+                for (int w = 0; w < car_damage::kWindows; ++w)
+                    if (C->st.windows & (1u << w)) open += w == car_damage::kWinFront ? 0.22f : 0.12f;
+        E.cabin_open = std::clamp(open, 0.0f, 1.0f);
+    }
+    if (static const bool lg = std::getenv("VIBE_LOG_SOUND_OCCL") != nullptr; lg && (E.cost_log_wait -= dt) <= 0.0f) {
+        E.cost_log_wait = 2.0f;
+        log::infof("[sound-occl] listener: cabin %d (open %.2f), room %d; %d looks in 2 s, %.0f us each on average, %.0f us the most (%.2f ms a second)",
+                   int(E.cabin), double(E.cabin_open), int(E.room), E.probes, E.probes ? E.probe_us / E.probes : 0.0, E.probe_us_max, E.probe_us / 2000.0);
+        E.probes = 0; E.probe_us = 0.0; E.probe_us_max = 0.0;
     }
     // THE WORLD'S OWN SOUNDS (the rules: above, at struct Ambient).
     if (static const bool no_ambient = std::getenv("VIBE_NO_AMBIENT") != nullptr; !no_ambient && world_sound_ && env_ && dt > 0.0f) {
@@ -356,19 +619,43 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
 
     // The walls near: the level's boxes that are big enough to be one (at least 3 m long and
     // 2 m high - not a trunk, a kerb, a parapet, a table).
-    if (glm::distance(ear, E.walls_at) > 40.0f) {
+    E.grid_wait -= kLookEveryS;
+    if (glm::distance(ear, E.walls_at) > 40.0f || (home && world_.aabbs.size() != E.grid_sig && E.grid_wait <= 0.0f)) {
+        E.grid_wait = 5.0f;         // (the level's boxes changed: looked at again at most every 5 s)
         E.walls_at = ear;
-        E.walls.clear();
+        E.walls.clear(); E.room_boxes.clear(); E.far_walls.clear();
         g_amb.trunks_home.clear();
-        if (home)
+        if (home) {
             for (const collision::AABB& a : world_.aabbs) {
                 const glm::vec3 size = a.max - a.min;
                 if (size.y >= 2.5f && (std::max)(size.x, size.z) < 1.6f && std::abs(a.min.x - ear.x) < kWallReach && std::abs(a.min.z - ear.z) < kWallReach)       // (a trunk)
                     g_amb.trunks_home.push_back(glm::vec3(0.5f * (a.min.x + a.max.x), a.max.y, 0.5f * (a.min.z + a.max.z)));
+                if (size.y >= 1.8f && (std::max)(size.x, size.z) < 400.0f && glm::distance(glm::clamp(ear, a.min, a.max), ear) < 60.0f) E.room_boxes.push_back(a);
                 if (size.y < 2.0f || (std::max)(size.x, size.z) < 3.0f) continue;
                 const glm::vec3 c = glm::clamp(ear, a.min, a.max);
                 if (glm::distance(c, ear) < kWallReach) E.walls.push_back(a);
             }
+            // THE FAR WALLS: the big boxes merged per 32 m cell, made once (again when the level's boxes change)
+            if (world_.aabbs.size() != E.grid_sig) {
+                E.grid_sig = world_.aabbs.size();
+                std::unordered_map<int64_t, collision::AABB> cells;
+                for (const collision::AABB& a : world_.aabbs) {
+                    const glm::vec3 size = a.max - a.min;
+                    if (size.y < 2.5f || (std::max)(size.x, size.z) < 3.0f || (std::max)(size.x, size.z) > 400.0f || a.min.y < -8000.0f) continue;
+                    const glm::vec3 c = 0.5f * (a.min + a.max);
+                    const int64_t key = (int64_t(std::floor(c.x / kFarCellM)) << 32) ^ (int64_t(std::floor(c.z / kFarCellM)) & 0xFFFFFFFFll);
+                    auto it = cells.find(key);
+                    if (it == cells.end()) cells.emplace(key, a);
+                    else { it->second.min = glm::min(it->second.min, a.min); it->second.max = glm::max(it->second.max, a.max); }
+                }
+                E.grid.clear();
+                for (const auto& kv : cells) E.grid.push_back(kv.second);
+            }
+            for (const collision::AABB& g : E.grid) {
+                const float dd = glm::distance(glm::clamp(ear, g.min, g.max), ear);
+                if (dd >= kWallReach && dd < kFarReach) E.far_walls.push_back(g);
+            }
+        }
     }
 
     sound_space::Space s;
@@ -422,9 +709,10 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
         std::vector<Shelter> sh;
         shelters_near(ear, 1.0f, sh, 4);
         for (const Shelter& r : sh)
-            if (ear.x > r.lo.x && ear.x < r.hi.x && ear.z > r.lo.y && ear.z < r.hi.y && ear.y < r.top) roof = true;
+            if (ear.x > r.lo.x && ear.x < r.hi.x && ear.z > r.lo.y && ear.z < r.hi.y && ear.y < r.top) { roof = true; E.room_lo = r.lo; E.room_hi = r.hi; }
     }
-    const bool room = roof && sides >= 5;
+    // (a room: walls on most sides - the level's boxes, or a mesh building's walls the physics rays meet)
+    const bool room = roof && (sides >= 5 || closed_sides(ear, E, physics_.get(), [this](float x, float z) { return sample_terrain_height(x, z); }) >= 5);
     E.room = room;
 
     // The stone bridge over the ear.
@@ -453,9 +741,12 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
         s.slap     = 0.45f * echo_face;
         s.slap_pan = std::clamp(glm::dot(echo_dir, right), -1.0f, 1.0f);
     }
-    if (cabin)     { s.outside_gain = 0.45f; s.outside_hz = 1400.0f; }                       // (the driver's seat: as before the spatialiser)
+    // (the cabin's and the room's walls are each source's own now - what is between, sound_occlusion;
+    // with VIBE_NO_SOUND_OCCL=1 they muffle everything alike, as before)
+    if (cabin)     { if (E.occl_off) { s.outside_gain = 0.45f; s.outside_hz = 1400.0f; } }   // (the driver's seat)
     else if (room) {       // (behind walls and glass; and a furnished room is no hall: what comes in from outside does not ring)
-        s.outside_gain = 0.50f; s.outside_hz = 1800.0f; s.slap = 0.0f;
+        if (E.occl_off) { s.outside_gain = 0.50f; s.outside_hz = 1800.0f; }
+        s.slap = 0.0f;
         s.amount = (std::min)(s.amount, 0.25f); s.decay_s = (std::min)(s.decay_s, 0.5f);
     }
     E.space = s;

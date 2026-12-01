@@ -112,6 +112,201 @@ namespace {
 constexpr int   kNpcBodies = 40;           // posed and drawn at most (of the 48 a frame can skin; 28 until the pavilion and the pad had people)
 constexpr float kNpcBodyReach = 150.0f;    // metres from the eye
 constexpr float kNpcCarBodyReach = 90.0f; // ... for those who sit in a car
+
+// THE COMMUTERS' ROADS (npc/commute.h; npc.h CommuteSetup): the south highway's two lanes, the interchange's
+// four ramps, the side road to the tower and its T junction, the tower's car park (its circulation, aisles,
+// bays and the walk to the lobby - tools/tower/make_tower.py site()), the airfield's road to the coast road
+// and its mouth, the service station's ways (the site's own paths). The course is the NPC world's road.
+glm::vec2 cm_h(glm::vec2 a, glm::vec2 ta, glm::vec2 b, glm::vec2 tb, float x) {
+    const float len = glm::distance(a, b), x2 = x * x, x3 = x2 * x;
+    return (2.0f * x3 - 3.0f * x2 + 1.0f) * a + (x3 - 2.0f * x2 + x) * glm::normalize(ta) * len + (-2.0f * x3 + 3.0f * x2) * b + (x3 - x2) * glm::normalize(tb) * len;
+}
+void cm_curve(std::vector<glm::vec3>& out, glm::vec2 b, glm::vec2 tb, float y) {
+    const glm::vec2 a(out.back().x, out.back().z);
+    const glm::vec2 ta = glm::normalize(a - glm::vec2(out[out.size() - 2].x, out[out.size() - 2].z));
+    const int n = std::max(4, int(glm::distance(a, b) / 1.5f));
+    for (int i = 1; i <= n; ++i) { const glm::vec2 q = cm_h(a, ta, b, tb, float(i) / float(n)); out.push_back(glm::vec3(q.x, y, q.y)); }
+}
+// A lane beside a centre line: `off` metres right of the way it is driven (rev: against the points' order).
+std::vector<glm::vec3> cm_lane(const std::vector<glm::vec3>& C, float off, bool rev, float drop) {
+    std::vector<glm::vec3> out;
+    const size_t n = C.size();
+    for (size_t k = 0; k < n; ++k) {
+        const size_t i = rev ? n - 1 - k : k;
+        const size_t a = rev ? std::min(i + 1, n - 1) : (i ? i - 1 : 0), b = rev ? (i ? i - 1 : 0) : std::min(i + 1, n - 1);
+        glm::vec2 t(C[b].x - C[a].x, C[b].z - C[a].z);
+        if (glm::dot(t, t) < 1e-8f) continue;
+        t = glm::normalize(t);
+        out.push_back(C[i] + glm::vec3(-t.y, 0.0f, t.x) * off - glm::vec3(0.0f, drop, 0.0f));
+    }
+    return out;
+}
+// A point of a lane `u` metres from its start (and the way it runs there).
+glm::vec3 cm_at(const std::vector<glm::vec3>& L, float u, glm::vec2& t) {
+    for (size_t i = 1; i < L.size(); ++i) {
+        const float l = glm::distance(glm::vec2(L[i].x, L[i].z), glm::vec2(L[i - 1].x, L[i - 1].z));
+        if (u <= l || i + 1 == L.size()) { t = glm::normalize(glm::vec2(L[i].x - L[i - 1].x, L[i].z - L[i - 1].z)); return glm::mix(L[i - 1], L[i], std::clamp(u / std::max(l, 1e-4f), 0.0f, 1.0f)); }
+        u -= l;
+    }
+    t = glm::vec2(0.0f, -1.0f); return L.empty() ? glm::vec3(0.0f) : L.back();
+}
+float cm_u_near(const std::vector<glm::vec3>& L, glm::vec2 q) {
+    float u = 0.0f, bu = 0.0f, bd = 1e30f;
+    for (size_t i = 0; i < L.size(); ++i) {
+        if (i) u += glm::distance(glm::vec2(L[i].x, L[i].z), glm::vec2(L[i - 1].x, L[i - 1].z));
+        const float d = glm::distance(glm::vec2(L[i].x, L[i].z), q);
+        if (d < bd) { bd = d; bu = u; }
+    }
+    return bu;
+}
+// A connector: from lane A at ua to lane B at ub (a turn, a mouth).
+std::vector<glm::vec3> cm_join(const std::vector<glm::vec3>& A, float ua, const std::vector<glm::vec3>& B, float ub) {
+    glm::vec2 ta, tb; const glm::vec3 a = cm_at(A, ua, ta), b = cm_at(B, ub, tb);
+    std::vector<glm::vec3> out;
+    const int n = std::max(6, int(glm::distance(glm::vec2(a.x, a.z), glm::vec2(b.x, b.z)) / 1.5f));
+    for (int i = 0; i <= n; ++i) {
+        const float x = float(i) / float(n);
+        const glm::vec2 q = cm_h(glm::vec2(a.x, a.z), ta, glm::vec2(b.x, b.z), tb, x);
+        out.push_back(glm::vec3(q.x, glm::mix(a.y, b.y, x), q.y));
+    }
+    return out;
+}
+npc::CommuteSetup commute_setup(float wl, bool with_station) {
+    npc::CommuteSetup S;
+    auto add = [&](const char* name, std::vector<glm::vec3> pts, float v, bool minor, bool attach) {
+        npc::CommuteLane L; L.name = name; L.pts = std::move(pts); L.v_max = v; L.minor = minor; L.attach = attach;
+        S.lanes.push_back(std::move(L)); return int(S.lanes.size()) - 1;
+    };
+    float len = 0.0f, lo = 0.0f, hi = 0.0f, steep = 0.0f; int bl = -1;
+    if (!highway::south_highway(len, lo, hi, steep, bl) || highway::tower_road_line() < 0) return S;
+    const std::vector<glm::vec3>& B = highway::line_points(bl);
+    const std::vector<glm::vec3> sb = cm_lane(B, 1.9f, false, highway::cross_fall(1.9f)), nb = cm_lane(B, 1.9f, true, highway::cross_fall(1.9f));
+    add("south-sb", sb, 24.0f, false, false);
+    add("south-nb", nb, 24.0f, false, false);
+    // the ramps, each in the order it is driven (R4 and R3 have their points the other way: highway.h ramp_line)
+    const char* rname[4] = { "R1", "R2", "R4", "R3" };
+    for (int r = 0; r < 4; ++r) {
+        const int li = highway::ramp_line(r);
+        if (li < 0) continue;
+        std::vector<glm::vec3> p = highway::line_points(li);
+        if (r >= 2) std::reverse(p.begin(), p.end());
+        add(rname[r], p, 15.0f, true, true);
+    }
+    // the side road to the tower and its T junction with the south highway: in on a right turn, out on a left
+    // turn across the southbound lane (it gives way)
+    const std::vector<glm::vec3>& T = highway::line_points(highway::tower_road_line());
+    const std::vector<glm::vec3> tin = cm_lane(T, 1.5f, false, 0.03f), tout = cm_lane(T, 1.5f, true, 0.03f);
+    const int l_tin = add("tower-in", tin, 11.0f, false, false), l_tout = add("tower-out", tout, 11.0f, false, false);
+    (void)l_tin; (void)l_tout;
+    {
+        const glm::vec2 j(T.front().x, T.front().z);
+        const float us = cm_u_near(sb, j), un = cm_u_near(nb, j);
+        float tl = 0.0f; for (size_t i = 1; i < tout.size(); ++i) tl += glm::distance(tout[i], tout[i - 1]);
+        add("turn-in", cm_join(sb, std::max(us - 16.0f, 0.0f), tin, 9.0f), 7.0f, false, true);
+        add("turn-out", cm_join(tout, std::max(tl - 5.0f, 0.0f), nb, un + 16.0f), 7.0f, true, true);
+    }
+    // THE CAR PARK (make_tower.py: Blender X east, Y north, from the plot's middle; game x = kTowerX + X, z = kTowerZ - Y)
+    {
+        const float yv = kTowerH + 0.06f;
+        auto G = [&](float X, float Y) { return glm::vec3(kTowerX + X, yv, kTowerZ - Y); };
+        auto G2 = [&](float X, float Y) { return glm::vec2(kTowerX + X, kTowerZ - Y); };
+        const glm::vec2 kE(1.0f, 0.0f), kW(-1.0f, 0.0f), kN(0.0f, -1.0f), kS(0.0f, 1.0f);
+        float AX[5]; for (int k = 0; k < 5; ++k) AX[k] = 13.5f + 15.5f * float(k) + 7.75f;
+        // in at the gate (the lane's end), north up the east aisle, west along the north end
+        std::vector<glm::vec3> pin; pin.push_back(tin.back());
+        pin.push_back(G(106.0f, 1.5f));
+        cm_curve(pin, G2(100.0f, 8.0f), kN, yv);
+        pin.push_back(G(100.0f, 58.0f));
+        cm_curve(pin, G2(93.0f, 67.0f), kW, yv);
+        for (float X = 90.0f; X > AX[0] + 7.0f; X -= 3.0f) pin.push_back(G(X, 67.0f));
+        pin.push_back(G(AX[0] + 7.0f, 67.0f));
+        add("park-in", pin, 4.5f, false, true);
+        // down each aisle (it gives way where it runs into the way out)
+        const int aisle0 = int(S.lanes.size());
+        static const char* an[5] = { "aisle-1", "aisle-2", "aisle-3", "aisle-4", "aisle-5" };
+        for (int k = 0; k < 5; ++k) {
+            std::vector<glm::vec3> a; a.push_back(G(AX[k] + 6.0f, 67.0f)); a.push_back(G(AX[k] + 5.0f, 67.0f));
+            cm_curve(a, G2(AX[k], 60.0f), kS, yv);
+            for (float Y = 57.0f; Y > -60.0f; Y -= 3.0f) a.push_back(G(AX[k], Y));
+            a.push_back(G(AX[k], -60.0f));
+            cm_curve(a, G2(AX[k] + 6.0f, -67.0f), kE, yv);
+            add(an[k], a, 4.0f, true, true);
+        }
+        // out: east along the south end, north up the east aisle, out at the gate (on to the lane out)
+        std::vector<glm::vec3> pout; pout.push_back(G(AX[0] + 5.0f, -67.0f)); pout.push_back(G(AX[0] + 8.0f, -67.0f));
+        for (float X = AX[0] + 11.0f; X < 93.0f; X += 3.0f) pout.push_back(G(X, -67.0f));
+        pout.push_back(G(93.0f, -67.0f));
+        cm_curve(pout, G2(100.0f, -58.0f), kN, yv);
+        pout.push_back(G(100.0f, -8.0f));
+        cm_curve(pout, G2(106.0f, -1.5f), kE, yv);
+        pout.push_back(tout.front());
+        add("park-out", pout, 4.5f, false, true);
+        // the bays either side of each aisle, not by the walkway (|Y| < 4.5) nor where the aisles turn
+        for (int k = 0; k < 5; ++k) {
+            const float xr = 13.5f + 15.5f * float(k);
+            for (int j = 0; j <= 50; ++j) {
+                const float Y = -62.75f + 2.5f * float(j);
+                if (std::abs(Y) < 4.5f || std::abs(Y) > 56.0f) continue;
+                S.bays.push_back({ G(xr + 2.5f, Y), -1.5707963f, aisle0 + k });            // (row k's east side: nose west)
+                S.bays.push_back({ G(xr + 15.5f - 2.5f, Y), 1.5707963f, aisle0 + k });     // (row k + 1's west side: nose east)
+            }
+        }
+        // the walk: along the walkway (Y 0) to the lobby's door (X -29) and in
+        for (float X = 100.0f; X > -29.0f; X -= 4.0f) S.walk.push_back(G(X, 0.0f) + glm::vec3(0.0f, X < 4.0f ? 0.14f : 0.0f, 0.0f));
+        S.walk.push_back(G(-29.0f, 0.0f) + glm::vec3(0.0f, 0.16f, 0.0f));
+        S.walk.push_back(G(-37.0f, 0.0f) + glm::vec3(0.0f, 0.16f, 0.0f));
+    }
+    // THE AIRFIELD: its road from the base (x 1312) to the coast road (x 1534 at z -430), a lane each way, and
+    // the mouth: out on a right turn (south), in on a left turn across the southbound lane (it gives way)
+    {
+        const std::vector<glm::vec3>& C = highway::line_points(0);
+        int ci = 0; float cd = 1e30f;
+        for (size_t i = 0; i < C.size(); ++i) { const float d = glm::distance(glm::vec2(C[i].x, C[i].z), glm::vec2(1534.0f, -430.0f)); if (d < cd) { cd = d; ci = int(i); } }
+        if (cd < 40.0f && C.size() > 20) {
+            // the course's two lanes here, 120 m either way of the mouth, in the order they are driven
+            std::vector<glm::vec3> piece;
+            for (int k = -30; k <= 30; ++k) piece.push_back(C[size_t((ci + k + int(C.size())) % int(C.size()))]);
+            const bool line_south = piece.back().z > piece.front().z;
+            const std::vector<glm::vec3> csb = cm_lane(piece, 1.9f, !line_south, highway::cross_fall(1.9f)), cnb = cm_lane(piece, 1.9f, line_south, highway::cross_fall(1.9f));
+            auto lane_x = [&](float z, float side) {      // (the airfield's road: level with the ground)
+                std::vector<glm::vec3> p;
+                const float x0 = side > 0.0f ? 1312.0f : 1518.0f, x1 = side > 0.0f ? 1518.0f : 1312.0f, st = side > 0.0f ? 4.0f : -4.0f;
+                for (float x = x0; side > 0.0f ? x <= x1 : x >= x1; x += st) p.push_back(glm::vec3(x, world_ground_height(x, z, wl, 9) + 0.04f, z));
+                return p;
+            };
+            const std::vector<glm::vec3> eb = lane_x(-427.5f, 1.0f), wb = lane_x(-432.5f, -1.0f);
+            const int l_out = add("base-out", eb, 11.0f, false, false), l_in = add("base-in", wb, 11.0f, false, false);
+            float el = 0.0f; for (size_t i = 1; i < eb.size(); ++i) el += glm::distance(eb[i], eb[i - 1]);
+            add("base-mouth-out", cm_join(eb, el, csb, cm_u_near(csb, glm::vec2(1532.0f, -430.0f)) + 14.0f), 7.0f, true, true);
+            add("base-mouth-in", cm_join(cnb, cm_u_near(cnb, glm::vec2(1536.0f, -430.0f)) - 16.0f, wb, 0.0f), 7.0f, true, true);
+            S.homes.push_back({ "airfield", l_out, l_in, 0.8f });
+        }
+    }
+    // THE SERVICE STATION: in by its way into the parking aisle (the site's paths "inpark" and "aisle"), out by
+    // "outpark" (npc.cpp World::set_commute reads them from the site)
+    if (with_station) {
+        const int l_in = add("site:inpark+aisle", {}, 4.2f, false, true);
+        const int l_out = add("site:outpark", {}, 4.2f, true, true);
+        add("site-turn:inpark", {}, 6.0f, true, true);         // (in from the far lane: a left turn across the near one)
+        S.homes.push_back({ "station", l_out, l_in, 0.2f });
+    }
+    return S;
+}
+// VIBE_COMMUTERS=<n> (220; 0: none), VIBE_NO_COMMUTE=1: none. Without the station's ways (a site file that has
+// them not) the airfield alone.
+void npc_commute_set(npc::World& w, float wl) {
+    if (std::getenv("VIBE_NO_COMMUTE")) return;
+    const int n = std::getenv("VIBE_COMMUTERS") ? std::atoi(std::getenv("VIBE_COMMUTERS")) : 220;
+    if (n <= 0) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    bool ok = w.set_commute(commute_setup(wl, true), n);
+    std::string lg = w.commute_log();
+    if (!ok) { ok = w.set_commute(commute_setup(wl, false), n); lg += "[commute] (without the station)\n" + w.commute_log(); }
+    std::istringstream ls(lg);
+    for (std::string line; std::getline(ls, line);) log::infof("%s", line.c_str());
+    log::infof("[commute] %s: %d commuters, the graph made in %.1f ms", ok ? "on" : "NOT USABLE", ok ? n : 0,
+               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+}
 }
 
 // WHAT THEY CARRY (npc.h Item; docs/ARCHITECTURE.md "What people carry"). The NPC engine says what
@@ -415,7 +610,7 @@ void VulkanEngine::npc_set_ground() {
 
 void VulkanEngine::npc_tick(float dt) {
 
-    static_assert(sizeof(npc_gone_) / sizeof(npc_gone_[0]) >= size_t(npc::kMaxAgents) && sizeof(npc_nodriver_) / sizeof(npc_nodriver_[0]) >= size_t(npc::kMaxAgents), "a place for every agent");
+    static_assert(sizeof(npc_gone_) / sizeof(npc_gone_[0]) >= size_t(npc::kMaxViews) && sizeof(npc_nodriver_) / sizeof(npc_nodriver_[0]) >= size_t(npc::kMaxViews), "a place for every agent");
     // Made once the road and the station are there (the road is built on another thread).
     if (!npc_) {
         static const bool no_npc = std::getenv("VIBE_NO_NPC") != nullptr;
@@ -476,6 +671,7 @@ void VulkanEngine::npc_tick(float dt) {
             }
         }
         npc_set_ground();          // (the open land, for the hikers: before populate)
+        npc_commute_set(*npc_, rt_.water_level);   // (the commuters: before populate - npc/commute.h)
         npc_->populate(20261124u);
         if (std::getenv("VIBE_TEST_SIREN")) npc_->set_sirens(true);      // (tests: every police car's siren on, and it stays on)
         // VIBE_NPC_WARM=<seconds>: so much of their life has passed already when the game starts
@@ -511,6 +707,7 @@ void VulkanEngine::npc_tick(float dt) {
         if (net_->take_npc(m) && !npc_->apply(m.data(), m.size())) log::warnf("[npc] a damaged state from the host (%zu bytes)", m.size());
     } else if (npc_->replica()) {
         npc_set_ground();          // (the open land, for the hikers: before populate)
+        npc_commute_set(*npc_, rt_.water_level);   // (the commuters: before populate - npc/commute.h)
         npc_->populate(20261124u);
         log::infof("[npc] the host is gone: this machine runs the world now");
     } else if (role == net::Role::Host) {
@@ -548,17 +745,39 @@ void VulkanEngine::npc_tick(float dt) {
     // (VIBE_LOG_NPC: what the world's steps and the bodies' poses cost, as a mean over 300 frames)
     static double cost_step = 0.0, cost_pose = 0.0;
     const auto t_step = std::chrono::steady_clock::now();
+    npc_->set_time_of_day(rt_.time_of_day);      // (the commuters' day: npc/commute.h)
     for (float left = dt * kFast; left > 1e-5f; left -= 0.1f) npc_->update(std::min(left, 0.1f));
+    // VIBE_LOG_COMMUTE=1: the commuters' routes as they are planned, cars stuck, and every 600 frames a census
+    if (static const bool lc = std::getenv("VIBE_LOG_COMMUTE") != nullptr; !npc_->replica()) {
+        const std::string cl = npc_->commute_log();       // (taken every frame, logged or not)
+        if (lc) {
+            std::istringstream ls(cl);
+            for (std::string line; std::getline(ls, line);) log::infof("%s", line.c_str());
+            if (frame_number_ % 600 == 0) {
+                log::infof("%s", npc_->commute_census().c_str());
+                // (the models lent: to cars that move, to cars that stand - jeep.cpp npc_cars_place - and how many cars stand within 700 m)
+                int lent[2] = { 0, 0 }, pool[2] = { 0, 0 }, stand = 0;
+                for (const NpcCar& c : npc_cars_) { ++pool[c.still ? 1 : 0]; if (c.agent >= 0) ++lent[c.still ? 1 : 0]; }
+                for (const npc::View& v : npc_views_) if (v.kind == npc::Kind::Car && !v.hidden && v.pose == npc::Pose::Park && glm::distance(v.pos, player_.eye_position()) < 700.0f) ++stand;
+                log::infof("[commute] car models lent: %d of %d to cars that move, %d of %d to cars that stand; %d cars stand within 700 m", lent[0], pool[0], lent[1], pool[1], stand);
+            }
+        }
+    }
     cost_step += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_step).count();
     npc_->views(npc_views_);
     for (float& t : npc_nodriver_) t = std::max(0.0f, t - dt);
     // (shot or taken a moment ago, and this copy of the host's world has not heard yet)
-    for (size_t i = 0; i < npc_views_.size() && i < size_t(npc::kMaxAgents); ++i) {
+    for (size_t i = 0; i < npc_views_.size() && i < size_t(npc::kMaxViews); ++i) {
         if (npc_gone_[i] <= 0.0f) continue;
         npc_gone_[i] -= dt;
         npc::View& v = npc_views_[i];
-        v.hidden = true; v.car = 255; v.pos.y -= 20000.0f;
+        v.hidden = true; v.car = npc::kNoCar; v.pos.y -= 20000.0f;
     }
+    // THE AMBULANCES (medic_world.cpp, npc/medic.h): stepped as fast as the NPC world, their cars and
+    // paramedics after its views (from npc::kMaxViews on), their stretchers
+    medic_tick(dt, kFast);
+    medic_views(npc_views_);
+    medic_place_stretchers();
     npc_cars_place(npc_views_, dt);
     police_place(dt);                          // (the police cars' light bars and sirens; VIBE_LOG_TRAFFIC - jeep.cpp)
     {
@@ -566,8 +785,7 @@ void VulkanEngine::npc_tick(float dt) {
         npc_pose(dt);
         cost_pose += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_pose).count();
     }
-    npc_dying_pose(dt);
-    blood_update(dt);
+    npc_dying_pose(dt);                    // (blood_update: frame.cpp, every frame whatever the NPC world does)
     // VIBE_LOG_NPC_FLOAT=1: every 300 frames, who stands or walks more than 0.15 m off the ground
     // a person stands on (people_ground) - "sometimes people walk above the ground".
     if (static const bool lf = std::getenv("VIBE_LOG_NPC_FLOAT") != nullptr; lf && frame_number_ % 300 == 0) {
@@ -587,7 +805,7 @@ void VulkanEngine::npc_tick(float dt) {
         int at = 0, skip = 0; std::sscanf(tk, "%d,%d", &at, &skip);
         if (int(frame_number_) == at) {
             std::vector<std::pair<float, int>> who;
-            for (const MpAvatar& a : npc_bodies_) if (a.present && a.id >= 1 && a.id <= uint32_t(npc::kMaxAgents) && a.id <= npc_views_.size() && !npc_views_[a.id - 1].hidden) who.push_back({ glm::distance(a.eye, current_frame_view_.eye_pos), int(a.id) - 1 });
+            for (const MpAvatar& a : npc_bodies_) if (a.present && a.id >= 1 && a.id <= uint32_t(npc::kMaxViews) && a.id <= npc_views_.size() && !npc_views_[a.id - 1].hidden) who.push_back({ glm::distance(a.eye, current_frame_view_.eye_pos), int(a.id) - 1 });
             std::sort(who.begin(), who.end());
             for (size_t i = size_t(skip); i < who.size() && i < size_t(skip) + 6; ++i) {
                 const npc::View& v = npc_views_[size_t(who[i].second)];
@@ -613,6 +831,8 @@ void VulkanEngine::npc_tick(float dt) {
         auto fits = [&](const npc::View& v) {
             if (woman && (v.kind != npc::Kind::Person || !people_look(((uint32_t(v.id)) << 8 | uint32_t(v.look)) + 1u, uint8_t(npc::dress_of(v.look))).female)) return false;
             if (v.kind == npc::Kind::Car && w == "bus") return (v.style & npc::kCarBus) != 0 && !v.hidden;     // (the shuttle bus, moving or at a stop)
+            // (the car the eye is with stays the one, also once its driver was shot and it rolls to a stop)
+            if (v.kind == npc::Kind::Car && w == "driver" && held >= 0 && size_t(held) < npc_views_.size() && &v == &npc_views_[size_t(held)]) return !v.hidden;
             if (v.kind == npc::Kind::Car) return v.pose == npc::Pose::Drive && std::abs(v.speed) > 3.0f && (w == "driver" || (w.rfind("car", 0) == 0 && w.size() > 3 && npc::car_kind(v.look) == std::atoi(w.c_str() + 3)) || (w == "police" && (v.style & npc::kCarPolice)) || (w == "passing" && (v.style & npc::kCarOvertaking)));
             if (v.hidden) return false;
             if (w.rfind("id", 0) == 0) return int(v.id) == std::atoi(w.c_str() + 2);
@@ -627,7 +847,7 @@ void VulkanEngine::npc_tick(float dt) {
             if (w == "point") return v.pose == npc::Pose::Stand && v.style == 5;
             if (w == "group") return v.pose == npc::Pose::Stand && v.style == 6;
             if (w == "watch") return v.pose == npc::Pose::Stand && v.style == 7;
-            if (w == "tech") return v.pose == npc::Pose::Work && v.style == 0 && v.car == 255 && glm::distance(v.pos, launch_pad_) < 120.0f;
+            if (w == "tech") return v.pose == npc::Pose::Work && v.style == 0 && v.car == npc::kNoCar && glm::distance(v.pos, launch_pad_) < 120.0f;
             if (w == "wait") return v.pose == npc::Pose::Stand && v.style == 0;          // (at a bus stop)
             if (w == "run") return v.pose == npc::Pose::Run;
             if (w.rfind("walk", 0) == 0) return v.pose == npc::Pose::Walk && std::abs(v.speed) > 0.3f && (w.size() == 4 || int(v.look % 8) == std::atoi(w.c_str() + 4));
@@ -710,7 +930,7 @@ void VulkanEngine::npc_pose(float dt) {
     for (size_t i = 0; i < npc_views_.size(); ++i) {
         const npc::View& v = npc_views_[i];
         if (v.kind != npc::Kind::Car || has_driver[i] || v.pose != npc::Pose::Drive) continue;
-        if (i < size_t(npc::kMaxAgents) && npc_nodriver_[i] > 0.0f) continue;      // (that driver was shot a moment ago: npc_hit)
+        if (i < size_t(npc::kMaxViews) && npc_nodriver_[i] > 0.0f) continue;      // (that driver was shot a moment ago: npc_hit)
         const float d = glm::distance(v.pos, cam);
         if (d < kNpcCarBodyReach) near_.push_back({ d, int(i), int(i), 0, 1000u + uint32_t(v.id) });
     }
@@ -834,11 +1054,11 @@ void VulkanEngine::npc_pose(float dt) {
                 if (!have(loop_nm)) loop_nm = v.style == 1 ? "bar_sit" : v.style == 2 ? "table_eat" : v.style == 3 ? "table_talk" : nullptr;      // (a set cooked before these were made)
                 loop_seat = loop_nm != nullptr;
             } else if (v.pose == npc::Pose::Work) {
-                loop_nm = v.style == 1 ? kTill[turn(3, 12.0)] : (v.style == 2 || v.car != 255) ? "fuel" : "till";
+                loop_nm = v.style == 1 ? kTill[turn(3, 12.0)] : (v.style == 2 || v.car != npc::kNoCar) ? "fuel" : "till";
                 // (2026-11-29) Somebody seeing to a thing - a technician at an aircraft, a tank, a
                 // bench - does not only press buttons: by turns down on a knee at it, reaching up
                 // into it, both hands on a part, lifting something off the floor, noting it down.
-                if (v.style == 0 && v.car == 255) {
+                if (v.style == 0 && v.car == npc::kNoCar) {
                     static const char* kSee[] = { "till", "wk_plant", "wk_hang_picture", "wk_slice", "wk_mix", "wk_pickup", "till", "wk_chalkboard", "wk_paint" };
                     const uint32_t ws = uint32_t((life_clock + double(v.id) * 2.9) / 11.0);
                     const char* nm = kSee[(uint32_t(v.id) * 3u + ws * 5u) % (sizeof(kSee) / sizeof(kSee[0]))];
@@ -881,9 +1101,16 @@ void VulkanEngine::npc_pose(float dt) {
                     //  cup, a phone, a camera, a comb, a jacket, a radio, binoculars, a box, a picture -
                     //  or arms thrown about at nothing (a fly, signals, a wave, flexing). Until those things
                     //  are drawn with the clip only what needs nothing in the hands is played.)
-                    static const char* kCivil[] = { "st_still", "st_wait_old", "st_yawn", "st_stretch_yawn_c", "st_look_sky", "st_still", "st_wait_old" };
-                    static const char* kMil[] = { "st_still", "st_wait_strong", "st_at_ease", "st_stretch_yawn_c", "ex_stretch", "st_look_sky", "st_at_ease" };
-                    static const char* kTech[] = { "st_still", "st_wait_strong", "st_stretch_yawn_c", "st_look_sky", "st_wait_strong" };
+                    // (2026-12-01, "still people weirdly waving their arms when waiting": measured with
+                    //  VIBE_LOG_NPC_ARMS at a bus stop - st_stretch_yawn_c, a 6 s stretch with both arms over the
+                    //  head, was LOOPED for the whole 13 s turn: arms up, a jump back to its start, arms up again;
+                    //  ex_stretch the same. Out: a stretch or a yawn is once, not a way of waiting. And every change
+                    //  of clip snapped the arms over - character_animator.cpp action(), calm_blend_.)
+                    // (and st_wait_old - CMU 137_32, an old man waiting - is hunched 57 - 73 degrees over a stick that is
+                    //  not drawn: the "people bent over the bench", VIBE_LOG_NPC_ODD. Out.)
+                    static const char* kCivil[] = { "st_still", "st_wait_strong", "st_look_sky", "st_still", "st_wait_strong" };
+                    static const char* kMil[] = { "st_still", "st_wait_strong", "st_at_ease", "st_look_sky", "st_at_ease" };
+                    static const char* kTech[] = { "st_still", "st_wait_strong", "st_look_sky", "st_wait_strong" };
                     static const char* kTalkers[] = { "st_laugh_c", "st_happy", "st_handshake", "st_upset", "st_wave", "st_explain", "st_buy" };
                     const uint32_t slot = uint32_t((life_clock + double(v.id) * 3.7) / 13.0);
                     const uint32_t pickn = uint32_t(v.id) * 11u + slot * 7u;
@@ -1071,7 +1298,7 @@ void VulkanEngine::npc_pose(float dt) {
                 bool have = true;
                 if (v.act == npc::Act::CarEnter || v.act == npc::Act::CarExit) {
                     glm::mat4 hip; glm::vec3 hl, hr; float legs = 0.0f;
-                    have = v.car != 255 && npc_car_seat(int(v.car), int(v.seat), hip, hl, hr, legs);
+                    have = v.car != npc::kNoCar && npc_car_seat(int(v.car), int(v.seat), hip, hl, hr, legs);
                     if (have) hips_at = glm::vec3(hip[3]);
                 }
                 in.action_warp = have;
@@ -1413,6 +1640,59 @@ void VulkanEngine::npc_pose(float dt) {
             //  theirs drawn at the view, level at the eye, while the hands were elsewhere)
             a.weapon_offset = a.animator->weapon_offset();
             a.fire_offset = a.animator->weapon_fire_offset();
+            // VIBE_LOG_NPC_ARMS=<metres>: somebody standing within that distance whose hands move fast
+            // against the chest (over 0.6 m/s - an arm swung, a wave) says so, with what plays then: the
+            // clip, the second clip, the gesture. To find what makes the arms of people who wait wave.
+            if (static const float arms_r = std::getenv("VIBE_LOG_NPC_ARMS") ? float(std::atof(std::getenv("VIBE_LOG_NPC_ARMS"))) : 0.0f;
+                arms_r > 0.0f && r.in.dt > 1e-4f && !r.in.seated && glm::length(r.in.velocity) < 0.2f && glm::distance(glm::vec3(r.rf.model[3]), player_.position) < arms_r) {
+                static std::unordered_map<uint32_t, std::pair<glm::vec3, glm::vec3>> last;
+                const auto& rig = a.animator->set().runtime->rig();
+                const auto M = a.animator->model();
+                const int ch = rig[anim::Role::Spine2], hl = rig[anim::Role::LeftHand], hr = rig[anim::Role::RightHand];
+                if (ch >= 0 && hl >= 0 && hr >= 0 && size_t(std::max({ ch, hl, hr })) < M.size()) {
+                    const glm::vec3 c(M[size_t(ch)][3]), l = glm::vec3(M[size_t(hl)][3]) - c, rr = glm::vec3(M[size_t(hr)][3]) - c;
+                    auto it = last.find(a.id);
+                    if (a.fresh_pose) it = last.end();          // (a body just given to this person: no step from the last time it was seen)
+                    if (it != last.end()) {
+                        const float sl = glm::distance(l, it->second.first) / r.in.dt, sr = glm::distance(rr, it->second.second) / r.in.dt;
+                        if (std::max(sl, sr) > 0.6f)
+                            log::infof("[npc-arms] body %u: hands %.2f / %.2f m/s, %s at %.2f s, layer clip %d (w %.2f), gesture %d (w %.2f), fidgets %.2f",
+                                       a.id, double(sl), double(sr), r.in.action_clip >= 0 ? a.animator->set().runtime->clip(r.in.action_clip).name.c_str() : "the motion-matched stand",
+                                       double(r.in.action_time), int(r.in.layer_clip), double(a.animator->layer_weight()), int(a.animator->gesture()), double(a.animator->gesture_weight()), double(r.in.fidgets));
+                    }
+                    last[a.id] = { l, rr };
+                }
+            }
+            // VIBE_LOG_NPC_ODD=<n>: every n frames, each standing body whose arms are held out (a wrist at
+            // shoulder height, 40 cm or more out from it, both sides: a T) or whose trunk is bent more than
+            // 35 degrees from upright says who and what plays (2026-12-01: at the bus stop a man with his
+            // arms straight out, people bent over the bench).
+            if (static const int lodd = std::getenv("VIBE_LOG_NPC_ODD") ? std::max(1, std::atoi(std::getenv("VIBE_LOG_NPC_ODD"))) : 0; lodd > 0 && frame_number_ % uint64_t(lodd) == 0 && !a.seated) {
+                const auto& rig = a.animator->set().runtime->rig();
+                const auto M = a.animator->model();
+                const int j[6] = { rig[anim::Role::LeftArm], rig[anim::Role::RightArm], rig[anim::Role::LeftHand], rig[anim::Role::RightHand], rig[anim::Role::Hips], rig[anim::Role::Neck] };
+                bool ok = true; for (int q : j) ok = ok && q >= 0 && size_t(q) < M.size();
+                if (ok) {
+                    auto P = [&](int q) { return glm::vec3(M[size_t(q)][3]); };
+                    bool out = true;
+                    for (int s = 0; s < 2; ++s) { const glm::vec3 d = P(j[2 + s]) - P(j[s]); out = out && d.y > -0.32f && glm::length(glm::vec2(d.x, d.z)) > 0.36f; }
+                    const glm::vec3 tr = P(j[5]) - P(j[4]);
+                    const float bend = glm::degrees(std::acos(glm::clamp(tr.y / std::max(glm::length(tr), 1e-4f), -1.0f, 1.0f)));
+                    if (out || bend > 35.0f) {
+                        const int ag = int(a.id) - 1;
+                        const npc::View* vv = (ag >= 0 && size_t(ag) < npc_views_.size()) ? &npc_views_[size_t(ag)] : nullptr;
+                        const auto& rtx = *a.animator->set().runtime;
+                        log::infof("[npc-odd] body %u (pose %d style %d act %d speed %.2f lod %d seated %d loop-seat %d): %s%s, trunk %.0f deg; plays %s at %.2f s%s, layer %s (w %.2f), gesture %d (w %.2f), warp %d",
+                                   a.id, vv ? int(vv->pose) : -1, vv ? int(vv->style) : -1, vv ? int(vv->act) : -1, vv ? double(vv->speed) : 0.0, int(r.in.lod), int(r.in.seated), int(a.seated),
+                                   out ? "ARMS OUT" : "", bend > 35.0f ? (out ? ", BENT" : "BENT") : "", double(bend),
+                                   r.in.action_clip >= 0 ? rtx.clip(r.in.action_clip).name.c_str() : "the motion-matched stand/walk", double(r.in.action_time), r.in.action_mirror ? " mirrored" : "",
+                                   r.in.layer_clip >= 0 ? rtx.clip(r.in.layer_clip).name.c_str() : "none", double(a.animator->layer_weight()), int(a.animator->gesture()), double(a.animator->gesture_weight()), int(r.in.action_warp));
+                        log::infof("[npc-odd]   body %u: the animator is in %s, its clip %s at %.2f s, wrists L %.2f %.2f R %.2f %.2f (down, out from the shoulder) at (%.1f, %.1f, %.1f); view at (%.1f, %.1f, %.1f) hidden %d car %d seat %d", a.id, a.animator->debug().mode,
+                                   a.animator->debug().clip >= 0 ? rtx.clip(a.animator->debug().clip).name.c_str() : "none", double(a.animator->debug().clip_time),
+                                   double(P(j[0]).y - P(j[2]).y), double(glm::length(glm::vec2(P(j[2]).x - P(j[0]).x, P(j[2]).z - P(j[0]).z))), double(P(j[1]).y - P(j[3]).y), double(glm::length(glm::vec2(P(j[3]).x - P(j[1]).x, P(j[3]).z - P(j[1]).z))), r.rf.model[3].x, r.rf.model[3].y, r.rf.model[3].z, vv ? vv->pos.x : 0.0f, vv ? vv->pos.y : 0.0f, vv ? vv->pos.z : 0.0f, vv ? int(vv->hidden) : -1, vv ? int(vv->car) : -1, vv ? int(vv->seat) : -1);
+                    }
+                }
+            }
             // (VIBE_LOG_NPC: at the bar, where the clip had the wrists against the counter - in front of its edge, over its top - and how much the rest layer moved them)
             if (static const bool lg = std::getenv("VIBE_LOG_NPC") != nullptr; lg && frame_number_ % 300 == 0 && r.in.rest_hands) {
                 const glm::vec3 wl = a.animator->rest_wrist_before(0), wr = a.animator->rest_wrist_before(1);
@@ -1432,9 +1712,9 @@ void VulkanEngine::npc_pose(float dt) {
             if (a.lod >= 3) { r.in.lod = 2; r.in.dt = 0.0f; pose_character(*a.animator, r.in, nullptr); }
             const glm::mat4 vi(glm::vec4(std::cos(a.dying_st.yaw), 0.0f, std::sin(a.dying_st.yaw), 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f),
                                glm::vec4(-std::sin(a.dying_st.yaw), 0.0f, std::cos(a.dying_st.yaw), 0.0f), glm::vec4(r.rf.eye, 1.0f));
-            if (npc_ && a.id >= 1 && a.id <= uint32_t(npc::kMaxAgents)) { if (npc_->replica()) npc_gone_[a.id - 1] = 3.0f; else npc_->kill(int(a.id) - 1); }
+            if (npc_ && a.id >= 1 && a.id <= uint32_t(npc::kMaxViews)) { if (npc_->replica()) npc_gone_[a.id - 1] = 3.0f; else npc_->kill(int(a.id) - 1); }
             // (the driver of a car that has nobody of the NPC world at its wheel: the car's to lose)
-            if (npc_ && a.id >= 1000u && a.id < 1000u + uint32_t(npc::kMaxAgents)) { if (npc_->replica()) npc_nodriver_[a.id - 1000u] = 3.0f; else npc_->kill(int(a.id - 1000u)); }
+            if (npc_ && a.id >= 1000u && a.id < 1000u + uint32_t(npc::kMaxViews)) { if (npc_->replica()) npc_nodriver_[a.id - 1000u] = 3.0f; else npc_->kill(int(a.id - 1000u)); }
             // On its feet: the reaction first (npc_dying_pose). On a seat, or in the middle of
             // sitting down or getting into a car (the hips carried by a warp): the physics' at once.
             const glm::vec3 fwd(std::sin(a.dying_st.yaw), 0.0f, -std::cos(a.dying_st.yaw));

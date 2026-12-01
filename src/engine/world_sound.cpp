@@ -92,13 +92,15 @@ void WorldSound::place(Entry& e, glm::vec3 pos, glm::vec3 vel, float level) {
     if (e.spatial) return;
     s.pan = sound_space::ears(glm::dot(dir, right_), glm::dot(dir, front_), s.distance).pan;
     e.block_wait -= dt_;
-    if (e.block_wait <= 0.0f) { e.block_wait = kBlockEveryS; s.blocked = audio_.blocked(pos); }
+    // (a tracked voice has its node, which looked already: taken from there, not asked again)
+    if (AudioEngine::Heard hv; s.kind == Kind::Voice && audio_.voice_heard(e.h, hv)) { s.blocked = hv.occlusion; s.between = hv.between; s.lowpass_hz = hv.cutoff_hz < 19000.0f ? hv.cutoff_hz : 0.0f; }
+    else if (e.block_wait <= 0.0f) { e.block_wait = kBlockEveryS; const sound_occl::Result r = audio_.occlusion_at(pos); s.blocked = r.blocked; s.between = r.what; }
     s.gain = e.natural ? level / (std::max)(s.distance, 1.0f) : level;
 }
 
 void WorldSound::heard(Entry& e, const AudioEngine::Heard& h) {
     Sound& s = e.s;
-    s.gain = h.gain; s.lowpass_hz = h.cutoff_hz; s.doppler = h.doppler; s.pan = h.pan; s.reverb = h.send; s.blocked = h.occlusion;
+    s.gain = h.gain; s.lowpass_hz = h.cutoff_hz; s.doppler = h.doppler; s.pan = h.pan; s.reverb = h.send; s.blocked = h.occlusion; s.between = h.between;
 }
 
 void WorldSound::set_listener(glm::vec3 pos, glm::vec3 forward) {
@@ -341,6 +343,7 @@ void WorldSound::set_voice(uint32_t id, glm::vec3 pos, float volume) {
     e->s.pos = pos; e->s.level = volume;
 }
 
+void  WorldSound::set_voice_tone(uint32_t id, float gain, float lowpass_hz) { if (const Entry* e = entry(id)) audio_.set_voice_tone(e->h, gain, lowpass_hz); }
 void  WorldSound::set_voice_rate(uint32_t id, float rate) { if (const Entry* e = entry(id)) audio_.set_voice_rate(e->h, rate); }
 float WorldSound::voice_time(uint32_t id) const { const Entry* e = entry(id); return e ? audio_.voice_time(e->h) : 0.0f; }
 bool  WorldSound::voice_playing(uint32_t id) const { const Entry* e = entry(id); return e && audio_.voice_playing(e->h); }
@@ -354,25 +357,30 @@ void  WorldSound::stop_voice(uint32_t id, float fade_s) {
 // ---------------------------------------------------------------------------------------
 // Shots.
 void WorldSound::play_at(ClipID clip, glm::vec3 pos, float volume, float pitch_jitter, float volume_jitter) {
-    // (a hill or a building between: quieter - as every source of the spatialiser is)
-    const float occ = audio_.blocked(pos);
-    audio_.play_at(clip, pos, volume * sound_space::occluded_gain(occ), pitch_jitter, volume_jitter);
+    // (what is between: quieter - as every source of the spatialiser is; this voice has no
+    // low-pass of its own, so the loudness is the band between the two the obstacles left)
+    const sound_occl::Result occ = audio_.occlusion_at(pos);
+    const float og = std::pow(10.0f, -(occ.lo_db + occ.hi_db) / 40.0f);
+    audio_.play_at(clip, pos, volume * og, pitch_jitter, volume_jitter);
     Entry& e = add(Kind::Shot, audio_.clip_name(clip));
     e.natural = true;
     e.block_wait = 0.0f;
     e.s.left_s = audio_.clip_seconds(clip);
-    e.s.blocked = occ; e.block_wait = kBlockEveryS;
-    place(e, pos, glm::vec3(0.0f), volume * sound_space::occluded_gain(occ));
+    e.s.blocked = occ.blocked; e.s.between = occ.what; e.block_wait = kBlockEveryS;
+    place(e, pos, glm::vec3(0.0f), volume * og);
 }
 
 void WorldSound::play_effect(ClipID clip, glm::vec3 pos, float volume, float pitch, float delay_s, float lpf_hz, int lpf_order, float start_s, bool obstacles) {
-    if (obstacles) {        // (behind a hill or a building: quieter, and its highs gone)
-        const float occ = audio_.blocked(pos);
-        volume *= sound_space::occluded_gain(occ);
-        if (occ > 0.02f) lpf_hz = (lpf_hz > 0.0f && lpf_hz < 18000.0f ? lpf_hz : 18000.0f) * sound_space::occluded_cutoff(occ);
+    uint16_t between = 0; float blocked = 0.0f;
+    if (obstacles) {        // (what is between: quieter, and the highs it takes gone - sound_occlusion.h)
+        const sound_occl::Result occ = audio_.occlusion_at(pos);
+        volume *= occ.gain;
+        if (occ.cutoff_hz < 18000.0f) lpf_hz = (std::min)(lpf_hz > 0.0f && lpf_hz < 18000.0f ? lpf_hz : 18000.0f, occ.cutoff_hz);
+        between = occ.what; blocked = occ.blocked;
     }
     audio_.play_effect(clip, pos, volume, pitch, delay_s, lpf_hz, lpf_order, start_s);
     Entry& e = add(Kind::Shot, audio_.clip_name(clip));
+    e.s.between = between; e.s.blocked = blocked;
     e.block_wait = 0.0f;
     e.s.left_s = (std::max)(delay_s, 0.0f) + (std::max)(audio_.clip_seconds(clip) - start_s, 0.0f) / (std::max)(pitch, 0.1f);
     e.s.lowpass_hz = lpf_hz > 0.0f && lpf_hz < 18000.0f ? lpf_hz : 0.0f;

@@ -18,6 +18,7 @@
 #include <cmath>
 #include "engine/log.h"
 #include "engine/mesh_lod.h"
+#include "engine/vk_engine/part_lod.h"
 #include "engine/vk_initializers.h"
 
 #include <chrono>
@@ -30,6 +31,7 @@ static_assert(sizeof(game::LevelVertex) == sizeof(Vertex),
 
 // One mesh part of a level onto the GPU (home's at start-up; a site's when it is loaded).
 VulkanEngine::CastleMeshGpu VulkanEngine::make_mesh_part(const game::LevelMesh& lm) {
+    static_assert(sizeof(CastleMeshGpu::lod_first) == kMeshLods * sizeof(uint32_t), "CastleMeshGpu::lod_* hold kMeshLods levels");
     {
         CastleMeshGpu g{};
         // LEVELS OF DETAIL MADE BEFOREHAND (engine/mesh_lod.h): up to three coarser index lists over the
@@ -86,6 +88,7 @@ VulkanEngine::CastleMeshGpu VulkanEngine::make_mesh_part(const game::LevelMesh& 
             g.ssdm = kStationRelief[lm.tex_albedo - kTexStation];      // (their `relief` is 0: no parallax march on them)
         }
         g.emissive = glm::vec4(lm.emissive, lm.full_emissive ? (lm.lit_by_day ? 2.0f : 1.0f) : 0.0f);      // (.a 2: as bright by day)
+        g.point_lamp = lm.point_lamp;
         return g;
     }
 }
@@ -282,6 +285,22 @@ void VulkanEngine::mesh_part_consts(const CastleMeshGpu* gp, glm::vec4 out[4]) {
         emissive = glm::vec4(glm::vec3(g.emissive) * glm::mix(0.12f, 1.0f, night), g.emissive.a);
         color = glm::vec4(glm::vec3(color) * glm::mix(0.45f, 1.0f, night), color.a);
     }
+    // A LAMP UNDER A PIXEL (2026-12-01, the owner: "the red lights at the launch pad glow too much,
+    // also far away"): a lit lamp head a few decimetres across is under a render pixel from a hundred
+    // metres on, and a surface that small is hit by the pixel's sample in some frames and not in
+    // others - a full-brightness red pixel or none, which the upscaler and the bloom turned into a
+    // blob of fixed size and brightness at any distance. A lamp that has a glow sprite of its own
+    // (fx.cpp point_glow: never under 3 px, dimming with 1/d^2) lets the sprite carry its light: its
+    // lit surface fades out between 3 and 1 px across. VIBE_TEST_GLOW_OLD=1: as it was.
+    static const bool glow_old = std::getenv("VIBE_TEST_GLOW_OLD") != nullptr;
+    if (g.point_lamp > 0.0f && emissive.a > 0.5f && !glow_old) {
+        const glm::vec3 eye = current_frame_view_.eye_pos;
+        const float d = std::max(glm::distance(eye, glm::clamp(eye, g.bmin, g.bmax)), 0.5f);
+        const float px = g.point_lamp * 0.5f * float(render_extent_.height) * std::abs(current_frame_view_.proj[1][1]) / d;
+        const float f = glm::smoothstep(1.0f, 3.0f, px);
+        emissive = glm::vec4(glm::vec3(emissive) * f, emissive.a);
+        color = glm::vec4(glm::vec3(color) * f, color.a);       // (a full-emissive surface shows its tint as light too: cube.frag)
+    }
     out[0] = color;
     out[1] = emissive;
     // (w -1: the cars are kept clean of the ground paste - cube.frag, ground_paste.glsl)
@@ -314,7 +333,7 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
     static const float lod_px = std::getenv("VIBE_MESH_LOD_PX") ? std::max(0.1f, float(std::atof(std::getenv("VIBE_MESH_LOD_PX")))) : 1.0f;
     const glm::vec3 lod_eye = current_frame_view_.eye_pos;
     const float lod_scale = 0.5f * float(render_extent_.height) * std::abs(current_frame_view_.proj[1][1]);      // pixels a metre covers at 1 m
-    size_t lod_parts[5] = {}, lod_tris[2] = {};       // [level 0..3, culled], [drawn, as if all were whole]
+    size_t lod_parts[kMeshLods + 2] = {}, lod_tris[2] = {};       // [whole, level 1..kMeshLods, culled], [drawn, as if all were whole]
     // (the camera's passes: the parts in this frame's batch are drawn together at the end - part_batch_draw)
     const bool batch_skip = !shadow_layout;
     for (const CastleMeshGpu* gp : mesh_parts_now()) {
@@ -327,9 +346,9 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
             const glm::vec3 nearest = glm::clamp(lod_eye, g.bmin, g.bmax);
             const float d = std::max(glm::distance(lod_eye, nearest), 0.5f);
             const float px_m = lod_scale / d;
-            if (g.emissive.a <= 0.0f && 0.5f * glm::length(g.bmax - g.bmin) * px_m < 1.5f * lod_px) { ++lod_parts[4]; continue; }
-            if (g.ssdm <= 0.0f)                       // (a displaced wall is drawn again whole by ssdm.cpp: the two must agree)
-                for (int k = 0; k < g.lod_levels; ++k) if (g.lod_error[k] * px_m < lod_px) lod = k;
+            if (g.emissive.a <= 0.0f && 0.5f * glm::length(g.bmax - g.bmin) * px_m < 1.5f * lod_px) { ++lod_parts[kMeshLods + 1]; continue; }
+            if (part_far_cut(g, lod_eye)) { ++lod_parts[kMeshLods + 1]; continue; }
+            lod = part_lod_pick(g, lod_eye, lod_scale, 0.5f * float(render_extent_.height));      // (part_lod.h: the one rule)
         }
         // Glass (material -3): not in the depth pre-pass nor in any shadow pass - it is drawn
         // see-through (cube.frag), and what is behind it must be there to see.
@@ -389,8 +408,9 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
         }
     }
     if (lod_log && !depth_only && !shadow_layout && frame_number_ % 120 == 0)
-        log::infof("[mesh-lod] parts drawn: %zu whole, %zu / %zu / %zu at levels 1 / 2 / 3, %zu too small to draw; %zu triangles instead of %zu",
-                   lod_parts[0], lod_parts[1], lod_parts[2], lod_parts[3], lod_parts[4], lod_tris[0], lod_tris[1]);
+        log::infof("[mesh-lod] parts drawn from the CPU: %zu whole, at levels 1..8: %zu %zu %zu %zu %zu %zu %zu %zu; %zu too small or far cut; %zu triangles instead of %zu",
+                   lod_parts[0], lod_parts[1], lod_parts[2], lod_parts[3], lod_parts[4], lod_parts[5], lod_parts[6], lod_parts[7], lod_parts[8],
+                   lod_parts[kMeshLods + 1], lod_tris[0], lod_tris[1]);
 }
 
 } // namespace vibe

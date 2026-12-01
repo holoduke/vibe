@@ -39,7 +39,15 @@ layout(push_constant) uniform PC {
 #include "scene_ubo.glsl"
 
 layout(set = 0, binding = 29) uniform sampler2D u_scene_depth;
+#ifdef LENS_HR
+// (glass_lens_hr.frag.spv, 2026-12-01, "make the aim visor sharp": the lenses drawn AFTER the
+//  upscaler, at the output's resolution - glass.cpp glass_draw_lenses_hr. What is seen through
+//  is then a copy of the upscaled picture, the reticle is drawn at full resolution, and the
+//  upscaler never sees the magnified view, whose motion it could not follow.)
+layout(set = 1, binding = 0) uniform sampler2D u_scene_copy;
+#else
 layout(set = 0, binding = 38) uniform sampler2D u_scene_copy;
+#endif
 
 #include "glass_common.glsl"
 
@@ -82,7 +90,7 @@ vec4 lens(vec2 uv) {
     col += glass_glint(Rl, 260.0, 14.0, 20.0, 0.10);
 
     // the reticle, etched in the glass and lit: a fine cross open in the middle, a dot, ticks
-    if (pc.grass_params.z > 0.5) {
+    if (pc.grass_params.z > 0.5 && pc.grass_params.z < 1.5) {
         vec3 e1 = cross(ax, vec3(0.0, 1.0, 0.0));
         e1 = dot(e1, e1) > 1e-4 ? normalize(e1) : vec3(1.0, 0.0, 0.0);
         vec3 e2 = cross(ax, e1);
@@ -101,6 +109,24 @@ vec4 lens(vec2 uv) {
         vec3 glow = max(pc.color.rgb, vec3(0.02)) / max(max(pc.color.r, pc.color.g), max(pc.color.b, 0.02));
         col = mix(col, glow * 2.6, ln * (0.25 + 0.75 * aim) * (1.0 - smoothstep(0.80, 0.86, rr)));
     }
+    // a sight's dot (grass_params.z = 2; only after the upscaler: the model's own glowing part is
+    // then left out - props.cpp sight_dot): the lit tip on the lens's axis (color.a: how far along
+    // it from the lens's centre), seen through the glass - enlarged with it about its centre.
+    // grass_params.w: its angular radius; color.rgb: its light.
+    if (pc.grass_params.z > 1.5) {
+        vec3 fwd = normalize(c + ax * pc.color.a);
+        vec3 dv = P / max(dist, 1e-5);
+        vec3 cd = normalize(c);
+        dv = normalize(cd + (dv - cd) / mag);
+        float a = length(cross(dv, fwd)) * step(0.0, dot(dv, fwd));
+        float px = max(length(dFdx(dv)), length(dFdy(dv)));
+        float r = max(pc.grass_params.w, px * 0.8);
+        float core = 1.0 - smoothstep(r - px * 0.5, r + px * 0.5, a);
+        vec3 dc = max(pc.color.rgb, vec3(0.0)) / max(max(pc.color.r, pc.color.g), max(pc.color.b, 0.02));
+        float inside = 1.0 - smoothstep(0.80, 0.86, rr);
+        col = mix(col, dc * 3.2, core * inside);
+        col += dc * 0.10 * exp(-a / (2.0 * r)) * inside;
+    }
 
     // the housing: the tube's shadow inside the rim, and a thin dark edge
     col *= 1.0 - 0.32 * smoothstep(0.70, 0.94, rr);
@@ -109,6 +135,18 @@ vec4 lens(vec2 uv) {
 }
 
 void main() {
+#ifdef LENS_HR
+    {
+        vec2 uvh = gl_FragCoord.xy / vec2(textureSize(u_scene_copy, 0));
+        // (the gun's own parts in front of the glass: the scene's depth is the render resolution's)
+        ivec2 dsz = textureSize(u_scene_depth, 0);
+        ivec2 dp = clamp(ivec2(uvh * vec2(dsz)), ivec2(0), dsz - 1);
+        bool hidden = dz_std(texelFetch(u_scene_depth, dp, 0).r) < dz_std(gl_FragCoord.z) - 1e-6;
+        outColor = lens(uvh);                          // (before the discard: it takes derivatives)
+        if (hidden) discard;
+        return;
+    }
+#endif
     vec2 uv = gl_FragCoord.xy * scene.viewport.zw;
     if (pc.emissive.w > 1.5) { outColor = lens(uv); return; }
     bool shard = pc.emissive.w > 0.5;

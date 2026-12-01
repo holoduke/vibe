@@ -106,10 +106,7 @@
     // Hand-laid look: the stone rows wander and bulge (two scales of domain
     // warp on the paving uv), so the cobbles are not a perfect repeat.
     if (rm_road.x > 0.001) {
-        vec2 wq = pos.xz;
-        vec2 warp = vec2(noise2(wq * 0.31) - 0.5, noise2(wq * 0.31 + 17.7) - 0.5) * 0.24 +
-                    vec2(noise2(wq * 1.13 + 5.3) - 0.5, noise2(wq * 1.13 + 41.1) - 0.5) * 0.08;
-        rm_road_uv += warp;
+        rm_road_uv += rm_road_warp(pos.xz);      // (terrain_rm_noise_road.glsl: the relief march round the eye adds the same)
     }
     nor = calcNormal(pos, t);
     if (g_patch_steep > 0.0) nor = normalize(mix(nor, rm_patch_coarse_n(pos.xz, t), g_patch_steep));       // (a face the patch mesh cannot follow: shaded as the mesh draws it - terrain_rm_heightfield.glsl rm_patch_hit)
@@ -497,8 +494,10 @@
     // Beaches (the palette's sand by the water): the wind's fine ripples, as on the sand that
     // lies on the road - in the normal here, and as height for the displacement below.
     float beach_w = 0.0, beach_rip = 0.5;
-    if (t < 24.0 && !water_only && nor.y > 0.5 && pos.y < 2.5 && g_snow < 0.3) {
-        beach_w = smoothstep(2.5, 1.0, pos.y) * smoothstep(0.5, 0.9, nor.y) * (1.0 - clamp(rm_road.x + rm_road.y, 0.0, 1.0));
+    // (2026-12-01: and the white sandstone country's sand - sandstone_region.glsl - has the same ripples)
+    float rm_sandw = (t < 24.0 && !water_only && nor.y > 0.5 && g_snow < 0.3) ? sand_ground(pos.xz) : 0.0;
+    if (t < 24.0 && !water_only && nor.y > 0.5 && (pos.y < 2.5 || rm_sandw > 0.05) && g_snow < 0.3) {
+        beach_w = max(smoothstep(2.5, 1.0, pos.y), smoothstep(0.25, 0.65, rm_sandw)) * smoothstep(0.5, 0.9, nor.y) * (1.0 - clamp(rm_road.x + rm_road.y, 0.0, 1.0));
         float rip_f = (1.0 - smoothstep(6.0, 18.0, t)) * beach_w * smoothstep(0.30, 0.55, tile_noise2(pos.xz, 0.9, vec2(31.0)));
         if (rip_f > 0.01) {
             float wn = tile_noise2(pos.xz, 0.6, vec2(3.0));

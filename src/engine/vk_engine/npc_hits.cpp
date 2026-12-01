@@ -7,6 +7,7 @@
 #include "engine/vk_engine/state/people.h"
 #include "engine/net/net_anim.h"
 #include "engine/terrain.h"
+#include "engine/highway.h"
 #include "engine/log.h"
 #include "game/collision.h"
 #include "npc/npc.h"
@@ -45,7 +46,7 @@ bool VulkanEngine::npc_bolt_hits(glm::vec3 a, glm::vec3 b, glm::vec3& hit) {
     for (const MpAvatar& av : npc_bodies_) {
         if (!av.present || !av.id) continue;
         const int agent = av.id >= 1000u ? int(av.id - 1000u) : int(av.id) - 1;
-        if (agent < 0 || size_t(agent) >= npc_views_.size() || agent >= npc::kMaxAgents) continue;
+        if (agent < 0 || size_t(agent) >= npc_views_.size() || agent >= npc::kMaxViews) continue;
         if (av.id < 1000u && !npc_views_[size_t(agent)].hidden) continue;      // (on foot: above)
         const glm::vec3 mn = av.eye + glm::vec3(-0.27f, -0.70f, -0.27f), mx = av.eye + glm::vec3(0.27f, 0.22f, 0.27f);
         float t = 0.0f;
@@ -71,7 +72,7 @@ bool VulkanEngine::npc_bolt_hits(glm::vec3 a, glm::vec3 b, glm::vec3& hit) {
 // world: the authority's kill(), which the copies follow. Until a copy has followed, the person
 // is kept from being drawn again beside their own body (npc_gone_).
 void VulkanEngine::npc_hit(int agent, glm::vec3 hit, glm::vec3 dir) {
-    if (!npc_ || agent < 0 || size_t(agent) >= npc_views_.size() || agent >= npc::kMaxAgents) return;
+    if (!npc_ || agent < 0 || size_t(agent) >= npc_views_.size() || agent >= npc::kMaxViews) return;
     const npc::View& v = npc_views_[size_t(agent)];
     // Who: somebody on foot or on a seat; somebody in a car (hidden, with a car); or - `agent`
     // is a car - the driver of a car that drives with nobody of the NPC world at its wheel.
@@ -160,73 +161,195 @@ void VulkanEngine::npc_event(const net::Event& e) {
     }
 }
 
-// BLOOD. A shot that hits somebody throws a spray the way the bolt went (the exit side: most of
-// it, fast, in a cone) and a little back at the shooter (the entry side), plus a fine mist;
-// drops of many sizes (a few large, many small - as a real spatter) fall and leave stains where
-// they land: drawn out into a teardrop along the way they were going when they struck at a
-// slant, round when they fell straight - fresh red and glossy, drying to a dark brown over a
-// minute or two (fx_ribbon.frag kind 7). A fatal hit also leaves a pool that spreads under the
-// body for half a minute. Drawn by fx.cpp; the stains fade over two minutes (the pool over four).
+// BLOOD (2026-12-01 rebuilt; the owner: "blood is sometimes stuck in the air ... low res ... dynamic
+// fluid"). A shot throws a spurt of many small droplets - most out of the exit side in a cone, fast,
+// some back at the shooter, a fine mist - each a little body of its own: gravity, air drag by its
+// size (the fine ones slow and drift, the big ones fly), a ray against the world for where it lands.
+// Where a droplet lands it becomes a splat: drawn out into a teardrop along the way it went when it
+// struck at a slant, round when it fell straight, bigger the faster it hit. On a wall the larger
+// ones RUN down (run_dir: gravity along the surface) and slow to a stop, leaving a trail with a bead
+// at its end. A body that fell keeps bleeding from the wound (blood_wound, from corpse_spawn): a few
+// spurts with the heart's beat, then drips that slow over 45 s - and where the drips land a POOL
+// starts and grows with every drip that lands in it. Drawn by fx.cpp / fx_ribbon.frag kind 7: the
+// droplets as lit spheres drawn out along their motion, the splats and pools with a wet surface
+// (their thickness as a bump: a meniscus at the edge, a highlight of the sun and the sky in it),
+// drying from glossy red to dull brown.
+// WHY DROPS STOOD IN THE AIR (the fault fixed here): the drops' ray saw everything in the physics,
+// the CORPSE layer too - the ragdoll's own capsules (the spray from the wound flies into the body
+// made a frame later, or the body falling past), the kinematic boxes of the cars near a body (moved
+// with the car, removed when the body goes) and the bodies' floors. A splat stays where it landed:
+// on a capsule that then fell away, or a car that drove on, it hung in the air. Now the drops see
+// only what does not move (PhysicsWorld::raycast_static) and the ground people walk on
+// (people_ground: the paved pads, and the land beyond the home terrain, where the physics has no
+// ground and the drops fell through). And blood is stepped every frame whatever the NPC world does
+// (frame.cpp calls blood_update; it was inside npc_tick, which returns early off the home world or
+// with no NPC world - a player's blood froze where it was).
+// VIBE_LOG_BLOOD=1: every two seconds, how many fly, lie, run, pool and bleed.
 void VulkanEngine::spawn_blood(glm::vec3 pos, glm::vec3 dir, bool fatal) {
-    if (blood_.size() > 600) blood_.erase(blood_.begin(), blood_.begin() + 160);
+    if (!std::isfinite(pos.x + pos.y + pos.z)) return;
     auto fr = [&](float a, float b) { return frand_range(spawn_rng_state_, a, b); };
+    // (the flying ones are few at any time; the splats are many: the oldest go first past 1400)
+    if (blood_.size() > 1400) blood_.erase(blood_.begin(), blood_.begin() + 300);
     // a frame round the bolt's way, for the cone
     const glm::vec3 d = glm::length(dir) > 1e-4f ? glm::normalize(dir) : glm::vec3(0.0f, 0.0f, -1.0f);
     const glm::vec3 s1 = glm::normalize(glm::cross(d, std::abs(d.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f)));
     const glm::vec3 s2 = glm::cross(d, s1);
-    for (int i = 0; i < 30; ++i) {
+    const int n = fatal ? 110 : 80;
+    for (int i = 0; i < n; ++i) {
         Blood b;
-        const bool mist = i < 3, back = i >= 3 && i < 8;
-        const float ang = fr(0.0f, 6.2831853f), spread = back ? fr(0.15f, 0.7f) : fr(0.0f, 0.45f);
+        const bool mist = i < 4, back = !mist && i < 4 + n / 6;
+        const float ang = fr(0.0f, 6.2831853f), spread = back ? fr(0.15f, 0.8f) : fr(0.0f, 0.5f) * fr(0.3f, 1.0f);
         const glm::vec3 cone = glm::normalize((back ? -d : d) + (s1 * std::cos(ang) + s2 * std::sin(ang)) * spread);
         b.pos = pos + glm::vec3(fr(-0.03f, 0.03f), fr(-0.03f, 0.03f), fr(-0.03f, 0.03f));
-        b.vel = cone * (back ? fr(0.6f, 2.0f) : fr(1.5f, 6.5f)) + glm::vec3(0.0f, fr(0.0f, 0.8f), 0.0f);
-        // sizes: a power law - most drops small, a few large
+        // sizes: a power law - most droplets fine, a few large; the fine ones fastest (torn off the jet)
         const float u = fr(0.0f, 1.0f);
-        b.size = mist ? fr(0.12f, 0.20f) : 0.010f + 0.045f * u * u * u;
-        b.life = mist ? 0.5f : 4.0f;
+        b.size = mist ? fr(0.12f, 0.20f) : 0.004f + 0.028f * u * u;      // (2026-12-01: was 0.0025 + 0.022 u^3 - most splats a centimetre or less, unseen at 4 m)
+        const float sp = back ? fr(0.6f, 2.2f) : fr(1.5f, 7.0f) * (1.15f - 0.4f * u);
+        b.vel = cone * sp + glm::vec3(0.0f, fr(0.0f, 0.8f), 0.0f);
+        b.life = mist ? 0.6f : 4.0f;
         b.seed = fr(0.0f, 50.0f);
-        blood_.push_back(b);
-    }
-    if (fatal) {
-        // (the pool: a drop let fall from the wound, which spreads where it lands)
-        Blood b;
-        b.pos = pos; b.vel = glm::vec3(0.0f, -0.5f, 0.0f);
-        b.size = 0.06f; b.life = 6.0f; b.seed = fr(0.0f, 50.0f);
-        b.grow = fr(0.025f, 0.04f); b.max_size = fr(0.45f, 0.75f);
         blood_.push_back(b);
     }
 }
 
+void VulkanEngine::blood_wound(int corpse, int part, glm::vec3 local) {
+    if (corpse < 0 || size_t(corpse) >= corpses_.size() || !corpses_[size_t(corpse)].rag) return;
+    if (bleeders_.size() >= 12) bleeders_.erase(bleeders_.begin());
+    Bleeder w;
+    w.corpse = corpse; w.part = part; w.local = local; w.rag = corpses_[size_t(corpse)].rag;
+    w.life = frand_range(spawn_rng_state_, 35.0f, 55.0f);
+    w.next = 0.2f; w.pulse = 0.35f;
+    bleeders_.push_back(w);
+}
+
 void VulkanEngine::blood_update(float dt) {
+    if (dt <= 0.0f) return;
+    dt = std::min(dt, 0.1f);
+    auto fr = [&](float a, float b) { return frand_range(spawn_rng_state_, a, b); };
+    // THE WOUNDS. Where the wound is now: the part's place and turn from the physics.
+    for (Bleeder& w : bleeders_) {
+        w.t += dt;
+        const Corpse* c = (w.corpse >= 0 && size_t(w.corpse) < corpses_.size()) ? &corpses_[size_t(w.corpse)] : nullptr;
+        if (!c || c->rag != w.rag || !physics_) { w.t = w.life + 1.0f; continue; }
+        if (c->car_pin) continue;          // (in a car's cabin: it bleeds into the seat - nothing to see from the road)
+        glm::vec3 p; glm::quat q;
+        if (!physics_->ragdoll_part(c->rag, size_t(w.part), p, q)) { w.t = w.life + 1.0f; continue; }
+        const glm::vec3 at = p + q * w.local;
+        const glm::vec3 outw = glm::length(w.local) > 1e-4f ? glm::normalize(q * w.local) : glm::vec3(0.0f, 1.0f, 0.0f);
+        // spurts with the heart's beat, for the first few seconds, weaker each time
+        if (w.t < 5.0f) {
+            w.pulse -= dt;
+            if (w.pulse <= 0.0f) {
+                w.pulse += 0.85f;
+                const float k = 1.0f - w.t / 5.0f;
+                for (int i = 0; i < 7; ++i) {
+                    Blood b;
+                    b.pos = at;
+                    b.vel = glm::normalize(outw + glm::vec3(fr(-0.35f, 0.35f), fr(-0.1f, 0.45f), fr(-0.35f, 0.35f))) * fr(0.6f, 1.9f) * (0.4f + 0.6f * k);
+                    b.size = fr(0.003f, 0.010f);
+                    b.life = 4.0f; b.seed = fr(0.0f, 50.0f); b.from_wound = 1;
+                    blood_.push_back(b);
+                }
+            }
+        }
+        // drips: often at first, slower as it ebbs
+        w.next -= dt;
+        if (w.next <= 0.0f) {
+            const float k = std::clamp(w.t / w.life, 0.0f, 1.0f);
+            w.next = glm::mix(0.10f, 1.6f, k * k) * fr(0.6f, 1.4f);
+            Blood b;
+            b.pos = at + outw * 0.01f;
+            b.vel = outw * fr(0.05f, 0.25f) + glm::vec3(0.0f, -0.2f, 0.0f);
+            b.size = fr(0.008f, 0.016f);
+            b.life = 4.0f; b.seed = fr(0.0f, 50.0f); b.from_wound = 1;
+            blood_.push_back(b);
+        }
+    }
+    bleeders_.erase(std::remove_if(bleeders_.begin(), bleeders_.end(), [](const Bleeder& w) { return w.t > w.life; }), bleeders_.end());
+
+    // A splat lands: on a wall the larger ones run down; a wound's drip feeds the pool it falls in, or starts one.
+    auto land = [&](Blood& d, glm::vec3 at, glm::vec3 nrm) {
+        const float speed = glm::length(d.vel);
+        d.pos = at;
+        d.in_dir = speed > 1e-3f ? d.vel / speed : glm::vec3(0.0f, -1.0f, 0.0f);
+        d.vel = nrm; d.stain = true; d.t = 0.0f;
+        d.life = 120.0f;
+        if (d.from_wound && nrm.y > 0.6f) {
+            // (into a pool within reach: it grows - its area by this drop's - and the drop is gone)
+            for (Blood& o : blood_) {
+                if (!o.stain || o.grow <= 0.0f) continue;
+                if (glm::distance(o.pos, at) < std::max(o.size, 0.06f) * 0.9f) {
+                    o.max_size = std::min(1.1f, std::sqrt(o.max_size * o.max_size + 0.0045f));
+                    o.life = 240.0f; o.t = std::min(o.t, 60.0f);           // (fed: fresh again)
+                    d.life = -1.0f;
+                    return;
+                }
+            }
+            d.grow = 0.025f; d.max_size = 0.09f; d.size = 0.03f; d.life = 240.0f;
+            return;
+        }
+        d.size *= fr(1.4f, 2.2f) * (1.0f + 0.08f * std::min(speed, 8.0f));
+        const glm::vec3 g = glm::vec3(0.0f, -1.0f, 0.0f) - nrm * (-nrm.y);
+        if (nrm.y < 0.6f && nrm.y > -0.3f && d.size > 0.012f && glm::length(g) > 0.3f) {
+            d.run_dir = glm::normalize(g);
+            d.run = fr(0.04f, 0.10f) + d.size * fr(4.0f, 12.0f);
+            d.run_v = fr(0.10f, 0.25f);
+        }
+    };
+
+    int flying = 0, frozen = 0;
     for (Blood& d : blood_) {
         d.t += dt;
         if (d.stain) {
             if (d.grow > 0.0f && d.size < d.max_size) d.size = std::min(d.max_size, d.size + d.grow * dt * (1.0f - 0.7f * d.size / d.max_size));
+            if (d.run > 0.0f) {
+                // (running down: slows as it thins; it stops for good where it ran out)
+                const float s = std::min(d.run, d.run_v * dt);
+                d.run_len += s; d.run -= s;
+                d.run_v = std::max(0.02f, d.run_v * (1.0f - 0.8f * dt));
+            }
             continue;
         }
-        const bool mist = d.size > 0.09f && d.grow <= 0.0f;
+        ++flying;
+        const bool mist = d.size > 0.09f;
+        // gravity, and the air's drag: a force by the area, a mass by the volume - the fine droplets slow fast
         d.vel.y -= (mist ? 2.0f : 9.8f) * dt;
-        if (mist) d.vel *= std::max(0.0f, 1.0f - 5.0f * dt);
+        const float drag = mist ? 5.0f : std::min(0.004f / std::max(d.size, 0.002f), 3.0f);
+        d.vel *= std::max(0.0f, 1.0f - drag * dt);
         const glm::vec3 step = d.vel * dt;
         const float len = glm::length(step);
-        if (!mist && physics_ && len > 1e-5f) {
-            const auto h = physics_->raycast(d.pos, step / len, len + 0.02f);
-            if (h.hit) {
-                // (lands: a stain lying on what it hit, drawn out along the way the drop was going;
-                //  a faster drop spreads wider)
-                d.pos = d.pos + step / len * std::max(h.distance - 0.012f, 0.0f);
-                const float speed = glm::length(d.vel);
-                d.in_dir = speed > 1e-3f ? d.vel / speed : glm::vec3(0.0f, -1.0f, 0.0f);
-                d.vel = h.normal; d.stain = true; d.t = 0.0f;
-                d.life = d.grow > 0.0f ? 240.0f : 120.0f;
-                if (d.grow <= 0.0f) d.size *= frand_range(spawn_rng_state_, 1.4f, 2.2f) * (1.0f + 0.08f * std::min(speed, 8.0f));
-                continue;
-            }
+        if (mist) { d.pos += step; continue; }
+        if (len < 1e-6f) { ++frozen; d.pos += step; continue; }
+        if (physics_) {
+            // (something that moves in the way - a body, a car, a crate - takes the drop: it is not left as a
+            //  splat that the thing then leaves hanging in the air; shot in a car, it stays in the car)
+            const auto any = physics_->raycast(d.pos, step / len, len + 0.02f);
+            const auto h = any.hit ? physics_->raycast_static(d.pos, step / len, len + 0.02f) : any;
+            if (any.hit && (!h.hit || h.distance > any.distance + 0.01f)) { d.t = d.life + 1.0f; continue; }
+            if (h.hit) { land(d, d.pos + step / len * std::max(h.distance - 0.006f, 0.0f), glm::length(h.normal) > 0.5f ? glm::normalize(h.normal) : glm::vec3(0.0f, 1.0f, 0.0f)); continue; }
         }
-        d.pos += step;
+        // (the ground people walk on: the pads, and the land where the physics has none)
+        const glm::vec3 np = d.pos + step;
+        float gy = people_ground(np.x, np.z);
+        // (and the asphalt: the road is drawn over the ground, up to its crown - splats under the ground's height were under the road)
+        if (float rd = 0.0f, rh = 0.0f, rs = 0.0f; highway::nearest(np.x, np.z, 8.0f, rd, rh, rs) && rd < 5.6f) gy = std::max(gy, rh - highway::cross_fall(rd));
+        if (np.y <= gy + 0.003f && d.pos.y >= gy - 0.25f) {
+            const float e = 0.25f;
+            const glm::vec3 n = glm::normalize(glm::vec3(people_ground(np.x - e, np.z) - people_ground(np.x + e, np.z), 2.0f * e,
+                                                         people_ground(np.x, np.z - e) - people_ground(np.x, np.z + e)));
+            land(d, glm::vec3(np.x, gy + 0.008f, np.z), n);      // (a little over the walked ground: the paving as drawn can lie a few mm higher)
+            continue;
+        }
+        d.pos = np;
     }
     blood_.erase(std::remove_if(blood_.begin(), blood_.end(), [](const Blood& d) { return d.t > d.life; }), blood_.end());
+    if (static const bool lg = std::getenv("VIBE_LOG_BLOOD") != nullptr; lg && frame_number_ % 120 == 0) {
+        int pools = 0, runs = 0;
+        float biggest = 0.0f;
+        for (const Blood& d : blood_) { if (d.stain && d.grow > 0.0f) { ++pools; biggest = std::max(biggest, d.size); } if (d.stain && d.run_len > 0.0f) ++runs; }
+        log::infof("[blood] %d flying (%d not moving), %zu lying, %d running down, %d pools (biggest %.2f m), %zu wounds bleeding",
+                   flying, frozen, blood_.size() - size_t(flying), runs, pools, double(biggest), bleeders_.size());
+    }
 }
 
 

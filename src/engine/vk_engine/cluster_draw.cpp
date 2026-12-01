@@ -280,6 +280,7 @@ void VulkanEngine::init_static_clusters() {
         // coarse clusters of such a part are all but empty - from afar the outside was not drawn and one looked
         // in at the floor slabs. They keep the levels made beforehand (mesh_lod.h).
         if (lm.bmin.x > kTowerRect[0] - 4.0f && lm.bmax.x < kTowerRect[2] + 4.0f && lm.bmin.z > kTowerRect[1] - 4.0f && lm.bmax.z < kTowerRect[3] + 4.0f) continue;
+        if (lm.bmin.x > kHospitalRect[0] - 4.0f && lm.bmax.x < kHospitalRect[2] + 4.0f && lm.bmin.z > kHospitalRect[1] - 4.0f && lm.bmax.z < kHospitalRect[3] + 4.0f) continue;      // (the hospital's: the same facade of panes)
         ClusterMesh cm = build_cluster_mesh_cached(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(),
                                                    lm.idx.data(), lm.idx.size(), lm.triplanar ? 0.0f : 0.25f);
         if (cm.clusters.empty() || cm.depth.size() != cm.clusters.size()) continue;

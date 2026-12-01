@@ -23,6 +23,7 @@
 #include "engine/vk_engine/state/glass.h"
 #include "engine/vk_engine/state/lens_fx.h"
 #include "engine/vk_engine/state/multiplayer.h"
+#include "engine/vk_engine/state/medic.h"
 #include "engine/vk_engine/state/plant_gpu.h"
 #include "engine/vk_engine/state/regions.h"
 #include "engine/vk_engine/state/rr_guides.h"
@@ -65,6 +66,7 @@ void VulkanEngine::alloc_private_state() {
     glass_ = new GlassState();
     lens_fx_ = new LensFxState();
     mp_ = new MultiplayerState();
+    medic_ = new MedicState();
     pg_ = new PlantGpuState();
     rr_ = new RrGuideState();
     spacejet_ = new SpacejetState();
@@ -105,6 +107,7 @@ void VulkanEngine::free_private_state() {
     delete glass_; glass_ = nullptr;
     delete lens_fx_; lens_fx_ = nullptr;
     delete mp_; mp_ = nullptr;
+    delete medic_; medic_ = nullptr;
     delete pg_; pg_ = nullptr;
     delete rr_; rr_ = nullptr;
     delete spacejet_; spacejet_ = nullptr;

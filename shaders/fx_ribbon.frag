@@ -256,49 +256,116 @@ void main() {
         a = clamp(a * inten, 0.0, 1.0);
         outColor = vec4(fxf_fog(lit * a, a, distance(vWorld, scene.camera_pos.xyz)), a);
     } else if (kind == 7) {
-        // Blood (npc_world.cpp; uv in [-1,1]^2): a drop, a stain on the ground or a thin red
-        // mist - a soft disc with a ragged edge. vTint = (alpha, brightness, seed).
-        vec3 sun = scene.sun_color.rgb * scene.sun_color.a;
+        // Blood (npc_hits.cpp, drawn by fx.cpp; uv in [-1,1]^2). vTint.y says what it is: 0.5 a thin red
+        // mist; 1 a flying droplet; 2 .. 9 a splat or pool lying on what it hit (2 + its stretch);
+        // >= 10 the trail of a splat that ran down a wall (10 + length / width). vTint.x alpha, z seed
+        // (+ how dry it is, in the fraction, for what lies).
+        // 2026-12-01 ("low res ... like a fluid"): the droplets are lit spheres and what lies is a wet
+        // liquid surface - its thickness as a bump (a meniscus round the edge), the sun's highlight and
+        // the sky's reflection in it while it is wet, drying dull - instead of flat-shaded discs.
+        vec3  V = normalize(scene.camera_pos.xyz - vWorld);
+        vec3  L = normalize(scene.sun_direction.xyz);
+        float fvis; vec3 flocal;
+        fxf_light(vWorld, -V, fvis, flocal);
+        vec3  sun = scene.sun_color.rgb * scene.sun_color.a;
+        vec3  sunv = sun * fvis;
+        // (the quad's own frame in the world from the screen derivatives: dP/du, dP/dv)
+        vec3  dpx = dFdx(vWorld), dpy = dFdy(vWorld);
+        vec2  dux = dFdx(vUv), duy = dFdy(vUv);
+        float det = dux.x * duy.y - duy.x * dux.y;
+        vec3  Tu = (dpx * duy.y - dpy * dux.y) / (abs(det) > 1e-12 ? det : 1e-12);
+        vec3  Tv = (dpy * dux.x - dpx * duy.x) / (abs(det) > 1e-12 ? det : 1e-12);
+        // the wet surface's light: a little diffuse body colour, a sharp sun highlight, the sky at grazing angles
+        #define BLOOD_SHADE(N_, alb_, wet_) { \
+            vec3  H_ = normalize(L + V); \
+            float NL_ = max(dot(N_, L), 0.0), NV_ = clamp(dot(N_, V), 0.0, 1.0); \
+            float F_ = 0.03 + 0.97 * pow(1.0 - NV_, 5.0); \
+            float sp_ = pow(max(dot(N_, H_), 0.0), mix(24.0, 600.0, wet_)) * mix(0.2, 14.0, wet_); \
+            lit = alb_ * (sunv * (NL_ * 0.75 + 0.08) + scene.sky_color.rgb * 0.40 + flocal * 0.6 + 0.02) \
+                + (sunv * sp_ * NL_ + scene.sky_color.rgb * F_ * 0.55 + flocal * F_ * 0.3) * wet_; }
+        vec3 lit = vec3(0.0);
         if (vTint.y >= 2.0) {
-            // A STAIN (2026-11-28, "more realistic blood spatters"): the quad is drawn out along the
-            // way the drop was going (fx.cpp: y = 2 + that stretch). A slanting drop leaves a
-            // teardrop - the round body where it struck, a tail that tapers the way it went (+u) -
-            // and droplets thrown round it; a straight one a round splash with a crown of droplets.
-            // Its edge is darker (the blood dries there first); fresh it is red and wet, drying to a
-            // dark brown over a minute and a half (z's fraction).
-            float stretch = vTint.y - 2.0, seed = floor(vTint.z), dry = fract(vTint.z);
+            float seed = floor(vTint.z), dry = fract(vTint.z);
             vec2  p = vUv;
-            float tail_k = smoothstep(1.3, 2.6, stretch);
-            float n = vnoise(vec3(p * 3.1, seed)) * 0.6 + vnoise(vec3(p * 8.3, seed + 3.0)) * 0.4;
-            vec2  q = p - vec2(-0.28 * tail_k, 0.0);
-            float br = length(q) / 0.6 + (n - 0.5) * 0.35;                  // (the body: 1 at its edge)
-            float body = 1.0 - smoothstep(0.85, 1.0, br);
-            float w = 0.30 * clamp(1.0 - (p.x + 0.05) / 0.95, 0.0, 1.0) * tail_k;
-            float tail = p.x > -0.1 ? 1.0 - smoothstep(w * 0.75, w, abs(p.y + (n - 0.5) * 0.06)) : 0.0;
-            // the droplets: in a 6 x 6 grid over the quad, one in a cell now and then, outside the body
-            vec2  gc = floor((p * 0.5 + 0.5) * 6.0);
-            float hh = fract(sin(dot(gc + seed, vec2(12.9898, 78.233))) * 43758.5453);
-            vec2  cc = (gc + 0.25 + 0.5 * vec2(fract(hh * 7.1), fract(hh * 13.7))) / 6.0 * 2.0 - 1.0;
-            float sr = 0.025 + 0.05 * fract(hh * 31.3);
-            float sat = (hh < 0.30 && br > 1.05) ? 1.0 - smoothstep(sr * 0.7, sr, length(p - cc)) : 0.0;
-            float m = max(max(body, tail), sat);
-            if (m < 0.01) discard;
-            float rim = smoothstep(0.65, 0.95, br) * body;
-            vec3 fresh = vec3(0.40, 0.012, 0.010), dried = vec3(0.12, 0.025, 0.018);
-            vec3 alb = mix(fresh, dried, smoothstep(0.0, 1.0, dry)) * (1.0 - 0.35 * rim) * (0.85 + 0.3 * n);
-            vec3 lit = alb * (sun * 0.55 + scene.sky_color.rgb * 0.45 + 0.03);
-            lit += sun * 0.06 * (1.0 - dry) * (1.0 - rim) * body;           // (wet: a little sheen while fresh)
+            float m, rim = 0.0, n;
+            if (vTint.y >= 10.0) {
+                // A TRAIL down a wall: a thin line, wavering, a bead where it stopped (+u)
+                float k = vTint.y - 10.0;                       // (half length / half width)
+                float uw = p.x * k;                             // (along, in widths; 0 at the middle)
+                n = vnoise(vec3(uw * 0.35, seed, 1.0));
+                float endw = k - 1.0;                           // (the bead's middle, in widths)
+                float w = (0.45 + 0.25 * n) * (0.75 + 0.25 * smoothstep(-k, endw, uw));
+                float line = (uw < endw) ? 1.0 - smoothstep(w * 0.7, w, abs(p.y + (n - 0.5) * 0.25)) : 0.0;
+                float bead = 1.0 - smoothstep(0.75, 0.98, length(vec2(uw - endw, p.y)));
+                m = max(line, bead);
+                rim = 1.0 - smoothstep(0.2, 0.6, m);
+            } else {
+                // A SPLAT (2026-11-28, "more realistic blood spatters"): the quad is drawn out along the
+                // way the drop was going (fx.cpp: y = 2 + that stretch). A slanting drop leaves a
+                // teardrop - the round body where it struck, a tail that tapers the way it went (+u) -
+                // and droplets thrown round it; a straight one a round splash with a crown of droplets.
+                float stretch = vTint.y - 2.0;
+                float tail_k = smoothstep(1.3, 2.6, stretch);
+                n = vnoise(vec3(p * 3.1, seed)) * 0.6 + vnoise(vec3(p * 8.3, seed + 3.0)) * 0.4;
+                float fine = vnoise(vec3(p * 23.0, seed + 7.0));
+                vec2  q = p - vec2(-0.28 * tail_k, 0.0);
+                float br = length(q) / 0.6 + (n - 0.5) * 0.35 + (fine - 0.5) * 0.05;     // (the body: 1 at its edge)
+                float aa = max(fwidth(br), 1e-4);
+                float body = 1.0 - smoothstep(1.0 - aa * 1.5, 1.0, br);
+                float w = 0.30 * clamp(1.0 - (p.x + 0.05) / 0.95, 0.0, 1.0) * tail_k;
+                float ty = abs(p.y + (n - 0.5) * 0.06);
+                float tail = p.x > -0.1 ? 1.0 - smoothstep(w - max(fwidth(ty), 1e-4) * 1.5, w, ty) : 0.0;
+                // the droplets: in a 6 x 6 grid over the quad, one in a cell now and then, outside the body
+                vec2  gc = floor((p * 0.5 + 0.5) * 6.0);
+                float hh = fract(sin(dot(gc + seed, vec2(12.9898, 78.233))) * 43758.5453);
+                vec2  cc = (gc + 0.25 + 0.5 * vec2(fract(hh * 7.1), fract(hh * 13.7))) / 6.0 * 2.0 - 1.0;
+                float sr = 0.025 + 0.05 * fract(hh * 31.3);
+                float ds = length(p - cc);
+                float sat = (hh < 0.30 && br > 1.05) ? 1.0 - smoothstep(sr - max(fwidth(ds), 1e-4) * 1.5, sr, ds) : 0.0;
+                m = max(max(body, tail), sat);
+                rim = smoothstep(0.65, 0.97, br) * body;
+            }
+            // the surface: the plane, bent by the liquid's thickness (a bead's height ~6 % of its
+            // radius in the middle, falling to nothing at the edge: the meniscus catches the light)
+            vec3  Np = normalize(cross(dpx, dpy));
+            if (dot(Np, V) < 0.0) Np = -Np;
+            float wet = 1.0 - smoothstep(0.05, 0.9, dry);
+            float hw = (m * m * (3.0 - 2.0 * m)) * 0.06 * min(length(Tu), length(Tv)) * (0.3 + 0.7 * wet);
+            vec3  R1 = cross(dpy, Np), R2 = cross(Np, dpx);
+            float dd = dot(dpx, R1);
+            vec3  sg = sign(dd) * (dFdx(hw) * R1 + dFdy(hw) * R2);
+            vec3  N = normalize(abs(dd) * Np - sg);
+            if (m < 0.01) discard;                              // (after the derivatives: they need the whole pixel quad)
+            vec3  fresh = vec3(0.30, 0.008, 0.007), dried = vec3(0.10, 0.022, 0.016);
+            vec3  alb = mix(fresh, dried, smoothstep(0.0, 1.0, dry)) * (1.0 - 0.45 * rim) * (0.85 + 0.3 * n);
+            BLOOD_SHADE(N, alb, wet)
             float a = clamp(vTint.x * m * inten, 0.0, 1.0);
-            outColor = vec4(lit * a, a);
+            outColor = vec4(fxf_fog(lit * a, a, distance(vWorld, scene.camera_pos.xyz)), a);
+        } else if (vTint.y > 0.75) {
+            // A DROPLET: a sphere (an ellipsoid when drawn out along its motion), its normal from where on the
+            // quad this is; red light through it from the sun behind; a sharp edge, smoothed over one pixel.
+            float r2 = dot(vUv, vUv);
+            float r = sqrt(r2);
+            float aa = max(fwidth(r), 1e-4);
+            if (r > 1.0 + aa) discard;
+            vec3  nu = normalize(Tu), nv = normalize(Tv);
+            vec3  N = normalize(vUv.x * nu + vUv.y * nv + sqrt(max(1.0 - r2, 0.0)) * V);
+            vec3  alb = vec3(0.26, 0.006, 0.005);
+            BLOOD_SHADE(N, alb, 1.0)
+            lit += sunv * vec3(0.55, 0.03, 0.02) * pow(max(dot(-V, L), 0.0), 6.0) * (1.0 - r2);      // (the sun through it)
+            float a = clamp(vTint.x * (1.0 - smoothstep(1.0 - aa, 1.0 + aa, r)) * inten, 0.0, 1.0);
+            outColor = vec4(fxf_fog(lit * a, a, distance(vWorld, scene.camera_pos.xyz)), a);
         } else {
-        float r2 = dot(vUv, vUv);
-        if (r2 > 1.0) discard;
-        float n = vnoise(vec3(vUv * 2.3, vTint.z)) * 0.6 + vnoise(vec3(vUv * 6.1, vTint.z + 3.0)) * 0.4;
-        float a = vTint.x * (1.0 - smoothstep(0.30, 1.0, r2 + (n - 0.5) * 0.7));
-        vec3 lit = vec3(0.34, 0.008, 0.006) * (sun * 0.55 + scene.sky_color.rgb * 0.45 + 0.03) * vTint.y;
-        a = clamp(a * inten, 0.0, 1.0);
-        outColor = vec4(lit * a, a);
+            // the mist: a soft disc with a ragged edge
+            float r2 = dot(vUv, vUv);
+            if (r2 > 1.0) discard;
+            float n = vnoise(vec3(vUv * 2.3, vTint.z)) * 0.6 + vnoise(vec3(vUv * 6.1, vTint.z + 3.0)) * 0.4;
+            float a = vTint.x * (1.0 - smoothstep(0.30, 1.0, r2 + (n - 0.5) * 0.7));
+            lit = vec3(0.34, 0.008, 0.006) * (sunv * 0.55 + scene.sky_color.rgb * 0.45 + flocal * 0.5 + 0.03);
+            a = clamp(a * inten, 0.0, 1.0);
+            outColor = vec4(fxf_fog(lit * a, a, distance(vWorld, scene.camera_pos.xyz)), a);
         }
+        #undef BLOOD_SHADE
     } else if (kind == 3) {
         // Cloth flag: flat normal from screen derivatives, two-sided
         // Lambert + sun shining THROUGH the cloth when back-lit (thin

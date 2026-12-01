@@ -19,6 +19,7 @@
 #include "engine/veg_paint.h"
 #include "engine/window.h"
 #include "engine/world_props.h"
+#include "engine/static_cells.h"
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -250,7 +251,13 @@ void VulkanEngine::finish_veg_replant(VegJobResult&& r) {
     veg_col_count_ = cols.size();
     near_static_src_[0] = SIZE_MAX;            // refresh the player broadphase now
     // Physics (bullets, bombs, crates).
-    if (physics_) {
+    if (physics_ && !static_cells::old_way()) {
+        // (the static world by cell: only the vegetation's group is replaced - the bridges, buildings and a site stay)
+        std::vector<PhysicsWorld::StaticBox> vb;
+        vb.reserve(cols.size());
+        for (const auto& a : cols) vb.push_back({ (a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f });
+        physics_->static_set_group(PhysicsWorld::kStaticVegetation, vb.data(), vb.size());
+    } else if (physics_) {
         physics_->clear_static_box_compounds();
         std::vector<PhysicsWorld::StaticBox> vb;
         vb.reserve(cols.size());

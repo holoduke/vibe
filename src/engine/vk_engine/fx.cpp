@@ -124,21 +124,14 @@ void VulkanEngine::queue_distant_sound(int clip, glm::vec3 muzzle, float start_s
     float level = gain * 22.0f / std::max(d, 22.0f) * std::exp(-d / 700.0f);
     float lpf   = 17000.0f * std::exp(-d / 160.0f);
 
-    // Terrain occlusion: walk the sight line over the heightmap. A gun
-    // behind a ridge is quieter and loses most of its crack (only the
-    // low end diffracts over the hill).
-    float blocked = 0.0f;
+    // What is between (the sound environment's processor, sound_env.cpp sound_occlusion): a gun
+    // behind a ridge or a building is quieter and loses most of its crack (only the low end
+    // comes over or through).
     {
-        const glm::vec3 a = ear, b = muzzle + glm::vec3(0.0f, 1.5f, 0.0f);
-        const int n = 14;
-        for (int i = 1; i < n; ++i) {
-            const glm::vec3 p = glm::mix(a, b, float(i) / float(n));
-            blocked = std::max(blocked, sample_terrain_height(p.x, p.z) - p.y);
-        }
-        blocked = glm::clamp(blocked / 6.0f, 0.0f, 1.0f);   // 6 m of hill = fully occluded
+        const sound_occl::Result occ = sound_occlusion(ear, muzzle + glm::vec3(0.0f, 1.0f, 0.0f));
+        level *= occ.gain;
+        lpf    = std::min(lpf, occ.cutoff_hz);
     }
-    level *= glm::mix(1.0f, 0.45f, blocked);
-    lpf   *= glm::mix(1.0f, 0.22f, blocked);
     lpf    = glm::clamp(lpf, 260.0f, 18000.0f);
     if (level < 0.004f) return;
 
@@ -528,6 +521,8 @@ void VulkanEngine::init_fx() {
     cfg.vert = glass_->pane_vert;
     cfg.frag = glass_->pane_frag;
     glass_->pane_pipeline = vkpipe::build_graphics_pipeline(device_, cfg);
+    // The lenses after the upscaler, at the output's resolution (glass.cpp glass_draw_lenses_hr).
+    glass_lens_hr_init();
 
     for (int i = 0; i < 2; ++i) {
         VkBufferCreateInfo bci{};
@@ -628,6 +623,26 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
     static RibbonBuilder smoke, glow, flash, flame, jflame;      // (flame: the aircraft's afterburners - kind 9 in fx_ribbon.frag; jflame: their puffs, kind 13)
     smoke.v.clear(); glow.v.clear(); flash.v.clear(); flame.v.clear(); jflame.v.clear();
     smoke.eye = glow.eye = flash.eye = flame.eye = jflame.eye = eye;
+    // A LAMP'S GLOW SEEN FROM AFAR (2026-12-01, the owner: "the red lights at the launch pad glow
+    // too much; I expect less glow when distance increases", "the glow vibrates"). The glow discs
+    // were max(world radius, N pixels) at a fixed brightness: from a few hundred metres every lamp
+    // was the same 2 - 3 px disc at full brightness (a constant screen-size blob, and the glare's
+    // star over it), and its core, 0.3 of that, was under a pixel - a source under a pixel is
+    // sampled differently every frame under the upscaler's jitter, so it shimmered.
+    // Now: (1) never under kGlowMinPx render pixels of radius (the profile's core is then about a
+    // pixel wide: stable under jitter); (2) the brightness falls with the square of the distance
+    // beyond `far_m` metres, where the lamp has become a point - what it sends to the eye falls
+    // with 1/d^2, its glow (lens, bloom) keeps a fixed angular size and dims. Inside `far` as
+    // before. VIBE_TEST_GLOW_OLD=1: as it was.
+    static const bool glow_old = std::getenv("VIBE_TEST_GLOW_OLD") != nullptr;
+    constexpr float kGlowMinPx = 3.0f;
+    auto point_glow = [&](glm::vec3 p, float r_world, float px_old, float far_m, glm::vec3 tint) {
+        const float d = glm::distance(p, eye);
+        if (glow_old) { flash.billboard(p, std::max(r_world, d * px_ang * px_old), cam_right, cam_up, tint); return; }
+        const float fall = d > far_m ? (far_m / d) * (far_m / d) : 1.0f;
+        if (fall < 0.004f) return;
+        flash.billboard(p, std::max(r_world, d * px_ang * kGlowMinPx), cam_right, cam_up, tint * fall);
+    };
 
     // Contrails + afterburner glow.
     for (const auto& f : spacejet_->flights) {
@@ -910,15 +925,22 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             if (L.kind == 0) {
                 // (a floodlight is seen bright only from where it points)
                 const float facing = glm::clamp(glm::dot(-to / d, L.dir) * 1.4f + 0.35f, 0.0f, 1.0f);
-                const float k = glm::mix(0.10f, 1.0f, night) * (0.25f + 0.75f * facing) * vis;
+                // (2026-12-01: a quarter of the glow was kept for a lamp seen from BEHIND - drawn
+                //  round the lamp's centre, its dark housing hid the middle: the white rings by the
+                //  pad. A floodlight seen from behind sends nothing this way. VIBE_TEST_GLOW_OLD: as it was.)
+                const float k = glm::mix(0.10f, 1.0f, night) * (glow_old ? 0.25f + 0.75f * facing : facing * facing) * vis;
+                if (k < 0.005f) continue;
                 const glm::vec3 c(1.0f, 0.93f, 0.78f);
-                const float r = std::max(glm::mix(1.2f, 4.5f, night) * (0.5f + 0.5f * facing), d * px_ang * 3.0f);
-                flash.billboard(L.pos, r, cam_right, cam_up, c * (1.6f * k));
-                flash.billboard(L.pos, r * 0.28f, cam_right, cam_up, c * (5.0f * k));
+                const float rw = glm::mix(1.2f, 4.5f, night) * (0.5f + 0.5f * facing);      // (its glow's size near)
+                const float r = std::max(rw, d * px_ang * 3.0f);
+                constexpr float kFloodFar = 300.0f;     // (a point from here on: point_glow)
+                point_glow(L.pos, rw, 3.0f, kFloodFar, c * (1.6f * k));
+                point_glow(L.pos, rw * 0.28f, 0.84f, kFloodFar, c * (5.0f * k));
+                const float ffall = glow_old || d <= kFloodFar ? 1.0f : (kFloodFar / d) * (kFloodFar / d);
                 if (night > 0.05f) {
                     const float sl = r * 3.4f * night * facing;                      // the streak
                     glow.strip({ L.pos - cam_right * sl, L.pos, L.pos + cam_right * sl },
-                               { r * 0.02f, min_w(L.pos, r * 0.07f, 1.2f), r * 0.02f }, { 0.0f, 0.9f * night * facing * vis, 0.0f }, c);
+                               { r * 0.02f, min_w(L.pos, r * 0.07f, 1.2f), r * 0.02f }, { 0.0f, 0.9f * night * facing * vis * ffall, 0.0f }, c);
                     // The beam: the air it shines through - soft discs along it, wider and
                     // fainter toward the pad (a strip seen end-on twists into a line).
                     for (int q = 1; q <= 7; ++q) {
@@ -935,9 +957,10 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
                 }
                 if (k < 0.01f) continue;
                 const glm::vec3 c(1.0f, 0.06f, 0.03f);
-                const float r = std::max(glm::mix(0.35f, 1.3f, night) * (L.kind == 2 ? 1.7f : 1.0f), d * px_ang * 2.2f);
-                flash.billboard(L.pos, r, cam_right, cam_up, c * (2.2f * k));
-                flash.billboard(L.pos, r * 0.3f, cam_right, cam_up, glm::vec3(1.0f, 0.35f, 0.25f) * (4.0f * k));
+                const float rw = glm::mix(0.35f, 1.3f, night) * (L.kind == 2 ? 1.7f : 1.0f);
+                constexpr float kRedFar = 60.0f;        // (a point from here on: point_glow)
+                point_glow(L.pos, rw, 2.2f, kRedFar, c * (2.2f * k));
+                point_glow(L.pos, rw * 0.3f, 0.66f, kRedFar, glm::vec3(1.0f, 0.35f, 0.25f) * (4.0f * k));
             }
         }
     }
@@ -990,9 +1013,10 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
                 }
                 const float k = vis * night * glm::smoothstep(20.0f, 60.0f, d) * (1.0f - glm::smoothstep(0.8f * kLampGlowFar, kLampGlowFar, d));
                 const glm::vec3 c = street ? glm::vec3(1.0f, 0.90f, 0.72f) : glm::vec3(1.0f, 0.66f, 0.32f);
-                const float r = std::max(street ? 0.55f : 0.36f, d * px_ang * 2.6f);
-                flash.billboard(lamps[i], r, cam_right, cam_up, c * (1.1f * k));
-                flash.billboard(lamps[i], r * 0.4f, cam_right, cam_up, c * (3.6f * k));
+                const float rw = street ? 0.55f : 0.36f;
+                const float far_m = street ? 150.0f : 80.0f;      // (a point from here on: point_glow)
+                point_glow(lamps[i], rw, 2.6f, far_m, c * (1.1f * k));
+                point_glow(lamps[i], rw * 0.4f, 1.04f, far_m, c * (3.6f * k));
                 ++drawn;
             }
             if (static const bool lg = std::getenv("VIBE_LOG_LAMPS") != nullptr; lg && frame_number_ % 120 == 0)
@@ -1111,12 +1135,31 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             const float stretch = 1.0f + 2.5f * glm::smoothstep(0.15f, 0.95f, slant);
             const float fade = glm::clamp((d.life - d.t) / 20.0f, 0.0f, 1.0f);
             const float dry = glm::clamp(d.t / 90.0f, 0.0f, 0.98f);
-            blood.billboard(d.pos + nrm * 0.004f, d.size * 1.5f, t1 * stretch, glm::cross(nrm, t1), glm::vec3(0.95f * fade, 2.0f + stretch, std::floor(d.seed) + dry));
+            blood.billboard(d.pos + nrm * 0.004f, d.size * 1.5f, t1 * stretch, glm::cross(nrm, t1), glm::vec3(0.95f * fade, 2.0f + std::min(stretch, 7.0f), std::floor(d.seed) + dry));
+            // (it ran down the wall: a trail from where it struck to a bead where it stopped - kind 7, y = 10 + length / width)
+            if (d.run_len > 0.01f) {
+                const float w = std::max(d.size * 0.32f, 0.004f), hl = 0.5f * d.run_len + w;
+                const glm::vec3 side = glm::normalize(glm::cross(nrm, d.run_dir));
+                blood.billboard(d.pos + nrm * 0.0045f + d.run_dir * (hl - w), 1.0f, d.run_dir * hl, side * w,
+                                glm::vec3(0.95f * fade, 10.0f + std::min(hl / w, 80.0f), std::floor(d.seed) + dry));
+            }
         } else {
             const bool is_mist = d.size > 0.09f;
             const float k = d.t / d.life;
-            blood.billboard(d.pos, is_mist ? d.size * (1.0f + 2.2f * k) : min_w(d.pos, d.size, 0.9f), cam_right, cam_up,
-                            glm::vec3(is_mist ? 0.55f * (1.0f - k) : 0.95f * glm::clamp((d.life - d.t) * 3.0f, 0.0f, 1.0f), 1.0f, d.seed));
+            if (is_mist) {
+                blood.billboard(d.pos, d.size * (1.0f + 2.2f * k), cam_right, cam_up, glm::vec3(0.55f * (1.0f - k), 0.5f, d.seed));
+            } else {
+                // A DROPLET (2026-12-01): a little sphere of liquid, lit (fx_ribbon.frag kind 7, y = 1), drawn out along
+                // its motion over a 1/120 s shutter, at least a pixel wide.
+                const float sp = glm::length(d.vel);
+                const glm::vec3 to_eye = glm::normalize(eye - d.pos);
+                glm::vec3 side = sp > 0.05f ? glm::cross(d.vel / sp, to_eye) : cam_right;
+                side = glm::length(side) > 1e-3f ? glm::normalize(side) : cam_right;
+                const glm::vec3 along = glm::normalize(glm::cross(to_eye, side));
+                const float r = min_w(d.pos, d.size, 0.75f);
+                const float stretch = 1.0f + std::min(sp / 120.0f / r, 6.0f);
+                blood.billboard(d.pos, r, along * stretch, side, glm::vec3(0.95f * glm::clamp((d.life - d.t) * 3.0f, 0.0f, 1.0f) * glm::clamp(d.size / r, 0.35f, 1.0f), 1.0f, d.seed));
+            }
         }
     }
     for (const auto& d : water_drops_) {
@@ -1340,7 +1383,8 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             if (gp->tex_albedo == -3 && aabb_visible(gfr, gp->bmin, gp->bmax)) panes.push_back(gp);
         glass_shard_verts(shard_v);
     }
-    const bool lenses = fx_->glass_pipeline && scene_copy_image_ && glass_lenses_pending();
+    // (the lenses go after the upscaler when one writes an output of its own: glass.cpp glass_draw_lenses_hr)
+    const bool lenses = fx_->glass_pipeline && scene_copy_image_ && glass_lenses_pending() && !glass_lens_hr_target();
     const bool any_glass = !panes.empty() || !shard_v.empty() || lenses;
 
     const size_t n_smoke = smoke.v.size(), n_glow = glow.v.size(), n_flash = flash.v.size();
@@ -1478,7 +1522,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             vkCmdDraw(cmd, r_shard.second, 1, r_shard.first, 0);
         }
         // The lenses of the sights of the weapons in view: last, they are nearest the eye.
-        glass_draw_lenses(cmd);
+        if (!glass_lens_hr_target()) glass_draw_lenses(cmd);
     }
 
     // Opaque cloth FIRST: drawn after the volumes it overwrote smoke that

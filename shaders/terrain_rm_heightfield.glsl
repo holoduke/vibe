@@ -1057,7 +1057,8 @@ float rm_patch_hit(vec3 ro, inout vec3 rd, float t_max) {
         float slope = rd.y - dot(gr, rd.xz);                    // the ray's fall onto that plane, per metre
         // The castle road's paving the same way: its stones' height is the paving scan's (alpha of
         // its normal map), 6.5 cm from joint to top; the road's rows are straight over the short
-        // stretch the march covers, so the scan's coordinates go with the point.
+        // stretch the march covers, so the scan's coordinates go with the point - plus the rows'
+        // wander (rm_road_warp), exactly as the colour reads them.
         vec2 ruv0 = vec2(0.0), rdir = vec2(0.0, 1.0);
         vec2 rw = t < 12.0 ? roadWeights(p.xz, ruv0, rdir) : vec2(0.0);
         if (slope < -0.03 && rw.x > 0.5) {
@@ -1071,7 +1072,7 @@ float rm_patch_hit(vec3 ro, inout vec3 rd, float t_max) {
                 float tt = ta + dt * float(i);
                 vec3  q  = ro + rd * tt;
                 vec2  dq = q.xz - p.xz;
-                vec2  uv = ruv0 + vec2(rdir.x * dq.y - rdir.y * dq.x, dot(dq, rdir)) / RM_ROAD_TILE;
+                vec2  uv = ruv0 + vec2(rdir.x * dq.y - rdir.y * dq.x, dot(dq, rdir)) / RM_ROAD_TILE + rm_road_warp(q.xz);
                 float st = textureLod(u_normal[kRmMatRoad], uv, lodr).a * hmax;
                 if (q.y - (hp + dot(gr, dq)) < st) { t1 = tt; break; }
                 t0 = tt;
@@ -1081,7 +1082,7 @@ float rm_patch_hit(vec3 ro, inout vec3 rd, float t_max) {
                     float tm = 0.5 * (t0 + t1);
                     vec3  q  = ro + rd * tm;
                     vec2  dq = q.xz - p.xz;
-                    vec2  uv = ruv0 + vec2(rdir.x * dq.y - rdir.y * dq.x, dot(dq, rdir)) / RM_ROAD_TILE;
+                    vec2  uv = ruv0 + vec2(rdir.x * dq.y - rdir.y * dq.x, dot(dq, rdir)) / RM_ROAD_TILE + rm_road_warp(q.xz);
                     if (q.y - (hp + dot(gr, dq)) < textureLod(u_normal[kRmMatRoad], uv, lodr).a * hmax) t1 = tm; else t0 = tm;
                 }
                 t = t1;

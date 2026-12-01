@@ -476,6 +476,8 @@ LineNear line_near(const Line& L, glm::vec2 q) {
     return r;
 }
 float g_ix_len[4] = {};        // the four ramps' lengths (the log)
+int g_ix_line[4] = { -1, -1, -1, -1 };  // ... and their lines (ramp_line)
+int g_tower_road = -1;               // the side road to the tower's car park (tower_road_line)
 void build_interchange(size_t ji, glm::vec2 w, float wl);
 
 constexpr glm::vec2 kSouthJ{ 1394.9f, 1480.7f };       // where it leaves the course (the nearest point of the course is taken)
@@ -498,7 +500,7 @@ void build_south_highway(float wl) {
     if (w.y < 0.0f) w = -w;                             // the side that looks south
     const glm::vec2 gate(kTowerRect[2] + 70.0f, kTowerZ);                 // abreast of the car park's gate, 70 m east of the plot
     const glm::vec2 end(gate.x - 80.0f, gate.y + 1500.0f);
-    auto in_plot = [&](glm::vec2 p) { return p.x > kTowerRect[0] - 55.0f && p.x < kTowerRect[2] + 40.0f && p.y > kTowerRect[1] - 55.0f && p.y < kTowerRect[3] + 55.0f; };
+    auto in_plot = [&](glm::vec2 p) { return p.x > std::min(kTowerRect[0], kHospitalRect[0]) - 55.0f && p.x < kTowerRect[2] + 40.0f && p.y > kHospitalRect[1] - 55.0f && p.y < kTowerRect[3] + 55.0f; };      // (the tower's plot and the hospital's north of it)
     // one leg of the plan: from a to b (both fixed)
     auto leg = [&](glm::vec2 a, glm::vec2 b, std::vector<glm::vec2>& out) {
         const float len = glm::distance(a, b);
@@ -561,27 +563,32 @@ void build_south_highway(float wl) {
     }
     smooth(hs, 3, 2);
     size_t gi = 0; float gd = 1e18f;
-    for (size_t i = 0; i < m; ++i) {
-        const float dj = glm::distance(pts[i], pts[0]);
-        // (the interchange lies at the course's height: so does this road where it begins)
-        hs[i] = glm::mix(J.y - 0.25f, hs[i], sstep(20.0f, 200.0f, dj));
-        // (abreast of the plot it is at the car park's level, for the side road to run in level)
-        const float dg = glm::distance(pts[i], gate);
-        hs[i] = glm::mix(kTowerH + 0.06f, hs[i], sstep(40.0f, 260.0f, dg));
-        if (dg < gd) { gd = dg; gi = i; }
-    }
-    // (the two fixed heights have bent the profile: the grade is brought under 8 % again, from those points outward -
-    //  what is fixed is fixed, the land between gives way)
-    for (int pass = 0; pass < 3; ++pass) {
-        const float g = 0.075f * 8.0f;
+    for (size_t i = 0; i < m; ++i) { const float dg = glm::distance(pts[i], gate); if (dg < gd) { gd = dg; gi = i; } }
+    // TWO FIXED HEIGHTS: where it begins, the interchange's (the course's height), and abreast of the plot the car
+    // park's level (for the side road to run in level). They are held as HARD LIMITS: every point lies within
+    // the 7.5 % cones that stand on the fixed points (lo / hi below), the land's own profile (itself under 7 %)
+    // clamped between them. (Until 2026-12-01 the fixed heights were blended in over 180 - 220 m and the grade
+    // brought down again by a mean of up / down envelopes mixed with the fixed weights: the mix was not under
+    // the limit where the land fell away from a fixed point - the log said 19 % against the 8 % aimed at.)
+    {
+        const float g = 0.07f * 8.0f;          // (the land's profile, under 7 % between 8 m points)
         std::vector<float> up = hs, dn = hs;
         for (size_t i = 1; i < m; ++i) { up[i] = std::max(up[i], up[i - 1] - g); dn[i] = std::min(dn[i], dn[i - 1] + g); }
         for (size_t i = m - 1; i-- > 0;) { up[i] = std::max(up[i], up[i + 1] - g); dn[i] = std::min(dn[i], dn[i + 1] + g); }
+        for (size_t i = 0; i < m; ++i) hs[i] = std::max(0.5f * (up[i] + dn[i]), wl + 3.5f);
+    }
+    {
+        std::vector<float> sa(m, 0.0f), lo(m, -1e9f), hi(m, 1e9f);
+        for (size_t i = 1; i < m; ++i) sa[i] = sa[i - 1] + glm::distance(pts[i], pts[i - 1]);
         for (size_t i = 0; i < m; ++i) {
-            const float fixed = std::max(1.0f - sstep(40.0f, 110.0f, glm::distance(pts[i], pts[0])), 1.0f - sstep(30.0f, 70.0f, glm::distance(pts[i], gate)));
-            hs[i] = glm::mix(std::max(0.5f * (up[i] + dn[i]), wl + 3.5f), hs[i], fixed);
+            if (glm::distance(pts[i], pts[0]) < 20.0f) lo[i] = hi[i] = J.y - 0.25f;
+            else if (glm::distance(pts[i], gate) < 40.0f) lo[i] = hi[i] = kTowerH + 0.06f;
         }
-        smooth(hs, 2, 1);
+        const float g = 0.075f;
+        for (size_t i = 1; i < m; ++i) { lo[i] = std::max(lo[i], lo[i - 1] - g * (sa[i] - sa[i - 1])); hi[i] = std::min(hi[i], hi[i - 1] + g * (sa[i] - sa[i - 1])); }
+        for (size_t i = m - 1; i-- > 0;) { lo[i] = std::max(lo[i], lo[i + 1] - g * (sa[i + 1] - sa[i])); hi[i] = std::min(hi[i], hi[i + 1] + g * (sa[i + 1] - sa[i])); }
+        for (size_t i = 0; i < m; ++i) hs[i] = lo[i] <= hi[i] ? std::clamp(hs[i], lo[i], hi[i]) : 0.5f * (lo[i] + hi[i]);
+        smooth(hs, 2, 1);                       // (a mean of points under the limit is under it; the fixed stretches are level, so they stay)
     }
     Line L;
     L.k = 1.0f;
@@ -629,6 +636,28 @@ void build_south_highway(float wl) {
             }
             S.p.push_back(glm::vec3(g2.x, kTowerH + 0.06f, g2.y));
             finish_line(S, kSouthS0 + 20000.0f);
+            g_tower_road = int(g_lines.size());
+            g_lines.push_back(std::move(S));
+        }
+    }
+    // the hospital's road (2026-12-01; terrain.h kHospitalRect, npc/medic.h): the same, from the highway's
+    // nearest point west to the gate in the middle of the hospital plot's east edge. VIBE_NO_HOSPITAL=1: none.
+    if (!std::getenv("VIBE_NO_HOSPITAL")) {
+        const glm::vec2 g3(kHospitalRect[2], kHospitalZ);
+        size_t hi = 0; float hd = 1e18f;
+        for (size_t i = 0; i < m; ++i) { const float d = glm::distance(pts[i], g3); if (d < hd) { hd = d; hi = i; } }
+        const glm::vec2 q = pts[hi];
+        const float len = glm::distance(q, g3);
+        if (len > 20.0f && len < 250.0f) {
+            const glm::vec2 dir = (g3 - q) / len;
+            Line S;
+            S.k = 3.0f / kPaved;                         // 6 m of asphalt: two narrow lanes
+            for (float d = 7.0f; d < len + 0.01f; d += 4.0f) {
+                const float y = glm::mix(hs[hi] - cross_fall(std::min(d, kVerge)), kTowerH + 0.06f, sstep(7.0f, std::max(len - 14.0f, 12.0f), d));
+                S.p.push_back(glm::vec3(q.x + dir.x * d, y, q.y + dir.y * d));
+            }
+            S.p.push_back(glm::vec3(g3.x, kTowerH + 0.06f, g3.y));
+            finish_line(S, kSouthS0 + 25000.0f);
             g_lines.push_back(std::move(S));
         }
     }
@@ -792,6 +821,7 @@ void build_interchange(size_t ji, glm::vec2 w, float wl) {
             }
         }
         g_ix_len[r] = L.s.back() - L.s.front();
+        g_ix_line[r] = int(g_lines.size());
         g_lines.push_back(std::move(L));
     }
 }
@@ -1490,6 +1520,8 @@ bool south_highway(float& length, float& lowest, float& highest, float& steepest
     length = g_south_len; lowest = g_south_info.x; highest = g_south_info.y; steepest = g_south_info.z; line = int(g_south_info.w);
     return true;
 }
+int ramp_line(int r) { return (ready() && r >= 0 && r < 4) ? g_ix_line[r] : -1; }
+int tower_road_line() { return ready() ? g_tower_road : -1; }
 bool interchange(float len[4]) {
     if (!ready() || g_ix_len[0] <= 0.0f) return false;
     for (int r = 0; r < 4; ++r) len[r] = g_ix_len[r];

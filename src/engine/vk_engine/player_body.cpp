@@ -911,6 +911,7 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
     case npc::Dress::Garrison: L.outfit = r.chance(0.55f) ? 1 : 2; L.gear = r.chance(0.45f) ? 2 : 0; top = kMil[r.pick(3)]; break;
     case npc::Dress::Technician: L.outfit = r.chance(0.7f) ? 4 : 1; L.gear = r.chance(0.3f) ? 2 : 0; bottom = kWork[r.pick(4)]; break;
     case npc::Dress::Office: { const int o = r.pick(4); L.outfit = o < 2 ? 5 : o == 2 ? 3 : 2; if (L.outfit == 2) top = kMil[r.pick(3)]; break; }
+    case npc::Dress::Medic: L.outfit = kOutfitCivil; L.gear = 0; break;      // (the colours and the bands: below)
     default: L.outfit = r.chance(0.6f) ? 3 : 5; break;
     }
     if (L.outfit == 5) { top = kJacket[r.pick(5)]; bottom = kTrousers[r.pick(4)]; }
@@ -961,7 +962,8 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
         case npc::Dress::Garrison: L.outfit = w.chance(0.3f) ? kOutfitKit : kOutfitTee; break;
         case npc::Dress::Technician: L.outfit = w.chance(0.7f) ? kOutfitWork : kOutfitTee; break;
         case npc::Dress::Office: L.outfit = w.chance(0.68f) ? kOutfitBlouse : kOutfitJeans; break;
-        default: { const float o = w.uni(); L.outfit = o < 0.45f ? kOutfitJeans : o < 0.72f ? kOutfitBlouse : kOutfitShorts; break; }
+        case npc::Dress::Medic: L.outfit = kOutfitJeans; break;
+        default:{ const float o = w.uni(); L.outfit = o < 0.45f ? kOutfitJeans : o < 0.72f ? kOutfitBlouse : kOutfitShorts; break; }
         }
         if (L.outfit == kOutfitBlouse) { L.row[3] = glm::vec4(kBlouse[w.pick(8)] * w.range(0.9f, 1.1f), 0.0f); L.row[4] = glm::vec4(kSkirt[w.pick(5)] * w.range(0.9f, 1.1f), 0.0f); }
         else if (L.outfit == kOutfitJeans || L.outfit == kOutfitShorts) {
@@ -969,6 +971,14 @@ PersonLook people_look(uint32_t person, uint8_t dress) {
             L.row[4] = glm::vec4(kJeans[w.pick(4)] * w.range(0.85f, 1.15f), 0.0f);
         }
         if (L.outfit == kOutfitBlouse) L.row[5].a = w.chance(0.8f) ? 0.0f : 1.0f;          // (black shoes, now and then brown)
+    }
+    // A PARAMEDIC (npc/medic.h): a high-vis yellow-green jacket, dark green trousers, black boots, no beard
+    // over the collar; row 3's a = -1 tells shaders/people.glsl to lay reflective bands round the jacket
+    // and the trousers (people_medic_bands).
+    if (d == npc::Dress::Medic) {
+        L.row[3] = glm::vec4(glm::vec3(0.50f, 0.66f, 0.03f) * r.range(0.95f, 1.05f), -1.0f);
+        L.row[4] = glm::vec4(glm::vec3(0.035f, 0.11f, 0.05f) * r.range(0.9f, 1.1f), L.female ? 0.0f : L.row[4].w);
+        L.row[5].a = 0.0f;
     }
     return L;
 }

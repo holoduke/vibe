@@ -47,7 +47,8 @@ bool allocate_fsr2_output(VmaAllocator allocator, VkDevice device,
     // failures — black instead of garbage).
     ici.usage = VK_IMAGE_USAGE_STORAGE_BIT
               | VK_IMAGE_USAGE_SAMPLED_BIT
-              | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+              | VK_IMAGE_USAGE_TRANSFER_DST_BIT
+              | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;   // (the lenses are drawn into it: glass.cpp glass_draw_lenses_hr)
     ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     ici.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
 

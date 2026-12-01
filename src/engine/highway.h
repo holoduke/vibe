@@ -85,6 +85,11 @@ bool south_highway(float& length, float& lowest, float& highest, float& steepest
 // The interchange where the south highway meets the course (highway.cpp build_interchange): its four ramps'
 // lengths, false when there is none.
 bool interchange(float len[4]);
+// The lines of the interchange's ramps (r = 0..3: R1 course eastbound -> south, R2 south -> course eastbound,
+// R4 south -> course westbound, R3 course westbound -> south; highway.cpp build_interchange - r 2 and 3 have
+// their points AGAINST the traffic's way) and of the side road to the tower's car park; -1: none.
+int ramp_line(int r);
+int tower_road_line();
 // FLYOVERS (a ramp carried over another road). The searches above do not see them - the road beneath is
 // the road there. What drives on one asks by name:
 //   on_line   the line the thing at (x, y, z) is on: a flyover's when it is on its deck (within its width and

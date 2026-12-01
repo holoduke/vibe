@@ -44,6 +44,31 @@ public:
     void add_static_box_compounds(const StaticBox* boxes, size_t count, float cell = 128.0f);
     // Removes every compound added above (the forest is being re-planted).
     void clear_static_box_compounds();
+
+    // ---- THE WORLD'S STATIC COLLIDERS, STREAMED BY CELL (static_cells.h; docs/ARCHITECTURE.md
+    // "Static colliders by cell"). Boxes are handed over in groups and kept in 128 m cells; a cell
+    // is ONE static body (a compound of all its boxes, its own bounding-volume tree) only while
+    // something needs it: the places given to static_stream() and every body of this world that
+    // moves (crates, bolts, sparks, ragdolls, the vehicle). Out of reach it is freed. Raycasts,
+    // the vehicle's wheels and everything else query these bodies as any other.
+    enum StaticGroup : int { kStaticWorld = 0, kStaticVegetation = 1, kStaticSite = 2, kStaticGroups = 3 };
+    // Replaces everything group `group` had (count 0: empties it). Live cells are rebuilt on the worker; the old body stays until then.
+    void static_set_group(int group, const StaticBox* boxes, size_t count);
+    // Removes the group's boxes whose centre lies within `tol` (XZ) of any point (trees blown down); live cells rebuilt at once.
+    size_t static_remove_at(int group, const glm::vec2* xz, size_t n, float tol);
+    // The rock formations (rock_formations_gpu.cpp) in the same cells: every placement of a triangle-mesh piece
+    // (mesh_pieces_build_async) the world has, handed over whole whenever it changes. A cell's rocks are a second
+    // body of that cell (their friction is the rock's, 0.8); only cells whose list changed are rebuilt. A piece
+    // whose shape is still being built is added to its cells when it is there.
+    // Triangles of group `group` (three corners each, world), each in the cell of its middle; a cell's triangles are one mesh
+    // in that cell's body. For a surface boxes cannot make smooth (the stone bridge's deck). Replaces what the group had.
+    void static_set_triangles(int group, const glm::vec3* corners, size_t count);
+    struct StaticMesh { int piece = -1; glm::vec3 pos{0.0f}; float yaw = 0.0f, scale = 1.0f, tilt = 0.0f; };
+    void static_set_meshes(const StaticMesh* meshes, size_t count);
+    // A place that needs the static world: the cells within `want` m (built on the worker), within `urgent` m (there before
+    // this returns). Called once a frame, before the simulation.
+    struct StreamPlace { glm::vec3 pos{0.0f}; float want = 512.0f, urgent = 96.0f; };
+    void static_stream(const StreamPlace* places, size_t n);
     // Remove the compound boxes whose centre lies within `tol` (XZ) of any
     // given point and rebuild the affected cells. Returns boxes removed.
     size_t remove_compound_boxes_at(const glm::vec2* xz, size_t n, float tol);
@@ -200,6 +225,10 @@ public:
     struct CorpseCar { uint32_t key = 0; glm::mat4 body{1.0f}; const StaticBox* boxes = nullptr; size_t n_boxes = 0; };
     void corpse_cars_set(const CorpseCar* cars, size_t n, float dt);
     size_t corpse_cars_count() const;
+    // A body that died in a car is held to it (a seat belt, 2026-12-01): part `part` of ragdoll `rag`
+    // stays within `slack` m of where it is now, in the frame of the corpse car `car_key`
+    // (corpse_cars_set). While that car moves the ragdoll is kept awake. Removed with either.
+    bool ragdoll_pin_to_corpse_car(uint32_t rag, size_t part, uint32_t car_key, float slack);
 
     // Remove and destroy a previously-added dynamic body.
     void remove_body(uint32_t id);
@@ -215,6 +244,10 @@ public:
 
     // Cast a world-space ray. Returns the closest hit (statics + dynamics).
     RayHit raycast(glm::vec3 origin, glm::vec3 direction, float max_distance) const;
+    // Rays that see only what does not move (NON_MOVING and VOXEL layers: the level, the home
+    // terrain, buildings, trees): not ragdolls, not the corpse layer's floors and cars, not
+    // vehicles or crates. For what must stay where it lands (blood stains).
+    RayHit raycast_static(glm::vec3 origin, glm::vec3 direction, float max_distance) const;
 
     // Apply a directional impulse (kg·m/s) to a dynamic body.
     void apply_impulse(uint32_t id, glm::vec3 impulse);

@@ -30,7 +30,7 @@ constexpr int kLevels = 3;
 // The kinds of grass tuft_place.comp places (the game: the objects of a placement group), and
 // how many vec4 each has after the species table in the buffer at binding 3.
 constexpr int kGrassKinds = 4;           // 0 = long tufts (species 15), 1 = turf (species 17), 2 = flowering meadow (species 18, in fields only), 3 = small debris (species 19..26 by rule)
-constexpr int kGrassParams = 14;
+constexpr int kGrassParams = 15;      // (= tuft_place.comp P_* rows; 14: the projected-size cut)
 constexpr uint32_t kTuftRoom = 60000u, kTurfRoom = 150000u, kMeadowRoom = 120000u, kDebrisRoom = 16000u;      // room in each list of the species
 // (the debris' "mesh": 5 cm high at size 1, 0.5 m across - the culling sphere; tuft_place.comp P_SHAPE)
 const float kDebrisShape[4] = { 0.05f, 0.0f, 0.25f, 0.0f };
@@ -423,6 +423,10 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             }
             // (.z: winter's snow cover - short grass is under it; .w: autumn, how much of the leaves are down - the debris)
             P[13] = glm::vec4(K.fade0, K.fade1, glm::clamp(env_->snow, 0.0f, 1.0f), season_w_[2]);
+            // PROJECTED-SIZE CUT (2026-12-01, tuft_place.comp P_PIX): pixels a metre covers at 1 m (of the output), and
+            // the height (px) under which clumps thin out (the ones left grown to keep the cover). VIBE_GRASS_MIN_PX=<px> (0: none).
+            static const float min_px = std::getenv("VIBE_GRASS_MIN_PX") ? std::max(0.0f, float(std::atof(std::getenv("VIBE_GRASS_MIN_PX")))) : 6.0f;
+            P[14] = glm::vec4(0.5f * float(std::max(swapchain_extent_.height, 1u)) * std::abs(fv.proj[1][1]), min_px, 0.0f, 0.0f);
         }
         vkCmdUpdateBuffer(cmd, pg_->spec_buf, 0, sizeof(spec), spec);
     }

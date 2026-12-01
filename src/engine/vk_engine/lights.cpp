@@ -299,7 +299,10 @@ void VulkanEngine::light_list_fill(SceneUBO& d) {
     d.lp_flags.y = int(n);
     d.lp_flags.w = int(frame_number_ % kFrameOverlap);
     static const int exact = [] { const char* e = std::getenv("VIBE_LIGHTS_EXACT"); return e && *e ? std::clamp(std::atoi(e), 0, 3) : -1; }();
-    d.lp_params.w = float(exact);
+    // VIBE_TEST_LAMP_STILL=1 (tests: is a flicker the lamps' soft-shadow jitter?): every lamp's
+    // shadow ray aims at the lamp's centre, no random point - lp_params.w + 1000 (light_list.glsl vl_K).
+    static const bool lamp_still = env_on("VIBE_TEST_LAMP_STILL");
+    d.lp_params.w = float(exact) + (lamp_still ? 1000.0f : 0.0f);
 
     static const bool lg = env_on("VIBE_LOG_LIGHTS");
     if (lg && frame_number_ % 120 == 0) {

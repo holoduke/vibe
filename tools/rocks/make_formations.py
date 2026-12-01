@@ -12,6 +12,7 @@
 #                      --bake N           the bake's size (1024; 512 with --quick)
 #                      --set river        the big river rocks (RIVER_ROCKS) into assets/rocks/river.rockf
 #                      --set worn         the water-worn rocks of the river (WORN) into assets/rocks/worn.rockf
+#                      --set sand         the white sandstone formations (SAND) into assets/rocks/sand.rockf
 # Deterministic: the same script gives the same file (every random number comes from the
 # piece's seed; no Blender random operators are used).
 #
@@ -88,6 +89,7 @@ if SET == "cliffs" and BAKE == 0: BAKE = 512
 if SET == "river" and "--out" not in argv: OUT = os.path.join(ROOT, "assets", "rocks", "river.rockf")
 if SET == "river" and BAKE == 0: BAKE = 512
 if SET == "worn" and "--out" not in argv: OUT = os.path.join(ROOT, "assets", "rocks", "worn.rockf")      # (the water-worn kit: WORN)
+if SET == "sand" and "--out" not in argv: OUT = os.path.join(ROOT, "assets", "rocks", "sand.rockf")      # (the white sandstone: SAND, bake 1024)
 
 DENSE_TRIS = 500000 if QUICK else 2000000
 if BAKE == 0: BAKE = 512 if QUICK else 1024
@@ -1086,6 +1088,287 @@ WORN = [
 ]
 
 
+# ---------------------------------------------------------------- white sandstone ------------
+# (2026-12-01, the owner: "large areas of white sandstone formations ... really high-res ones ...
+#  near the river") - style "sand", --set sand -> assets/rocks/sand.rockf + sand_bake.bin (bake
+# 1024, the dense meshes at 3 - 4 million triangles). Wind-eroded cross-bedded sandstone:
+#   * SETS: beds 0.9 - 2.4 m thick whose bounding surfaces wave slowly; each set its own
+#     hardness - soft ones eaten back, hard ones standing as ledges (the butte's steps);
+#   * CROSS-BEDDING inside each set: laminae 12 - 18 cm apart, dipping 17 - 29 degrees in a
+#     direction of the set's own, curved into TROUGHS (festoons) and truncated where one trough
+#     cuts the next - etched by the wind into fine ribs and grooves, so the flowing wave-like
+#     lines show on faces and on the slickrock's tops alike;
+#   * SCOOPS: broad wind-carved hollows; the shape rounded first (worn_round), so every edge flows;
+#   * TAFONI: honeycomb weathering - cells hollowed out of a face with thin walls between them
+#     (Worley cells: F2 - F1 small = a wall), in patches on the lower faces;
+#   * POTHOLES on the domes' tops.
+# THE BAKE's third layer carries, instead of the ground's weight on tops, the ALBEDO's key
+# (sand_tone): 0 .. 0.55 the beds' colour (cream-white, pale pink, ochre - per set, per lamina,
+# iron bands), 0.6 .. 1 DESERT VARNISH (dark streaks hanging from rims down steep faces). The
+# game's shader (rock_form.glsl rf_sand_colour, normal index -11) turns the key into colour.
+def worley(p, seed):
+    """F1, F2 of a cellular noise at points p (N, 3), in cell units."""
+    f = np.floor(p).astype(np.int64)
+    F1 = np.full(len(p), 1e9); F2 = np.full(len(p), 1e9)
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                cx, cy, cz = f[:, 0] + dx, f[:, 1] + dy, f[:, 2] + dz
+                o = np.stack([hash3(cx, cy, cz, seed), hash3(cx, cy, cz, seed + 1), hash3(cx, cy, cz, seed + 2)], 1)
+                d2 = ((np.stack([cx, cy, cz], 1) + o - p) ** 2).sum(1)
+                F2 = np.where(d2 < F1, F1, np.minimum(F2, d2))
+                F1 = np.minimum(F1, d2)
+    return np.sqrt(F1), np.sqrt(F2)
+
+
+def sand_field(x, y, z, P, seed):
+    """The sandstone's structure at points: the set (id, place 0..1 through it) and the lamina's
+    coordinate (one unit = one lamina) - trough cross-bedding."""
+    tset = P.get("set", 1.8); L = P.get("trough", 11.0); lsp = P.get("lam", 0.16)
+    zero = np.zeros(len(x))
+    warp = (fbm(np.stack([x / 35.0, y / 35.0, zero], 1), seed + 31, 3) - 0.5) * 1.2 * tset
+    sc = (z + warp + P.get("dip_x", 0.0) * x) / tset
+    sid = np.floor(sc); fs = sc - sid
+    ang = hash3(sid, 1, 0, seed) * 2.0 * math.pi
+    dip = 0.30 + 0.25 * hash3(sid, 2, 0, seed)
+    u = x * np.cos(ang) + y * np.sin(ang) + 2.5 * (vnoise(np.stack([x / 9.0, y / 9.0, sid * 3.1], 1), seed + 32) - 0.5)
+    uu = u / L + hash3(sid, 3, 0, seed) * 7.0
+    fa = uu - np.floor(uu)
+    bowl = (2.0 * fa - 1.0) ** 2
+    lam_h = fs * tset + dip * L * fa * 0.5 - 0.35 * tset * bowl
+    lp = lam_h / lsp + 0.6 * (vnoise(np.stack([x * 0.4, y * 0.4, z * 0.4], 1), seed + 35) - 0.5)
+    return sid, fs, lp
+
+
+def geology_sand(co, no, P, seed):
+    x, y, z = co[:, 0], co[:, 1], co[:, 2]
+    nh = np.sqrt(no[:, 0] ** 2 + no[:, 1] ** 2)
+    side = sstep(0.15, 0.55, nh)
+    top = sstep(0.5, 0.85, no[:, 2])
+    sid, fs, lp = sand_field(x, y, z, P, seed)
+    lid = np.floor(lp); lf = lp - lid
+    hl = hash3(lid, sid, 4, seed)
+    lam = P.get("lam_amp", 0.04) * ((0.55 + 0.45 * hl) * (0.5 - 0.5 * np.cos(2.0 * math.pi * lf)) - 0.5)
+    bound = -P.get("bound_amp", 0.10) * (1.0 - sstep(0.0, 0.05, np.minimum(fs, 1.0 - fs)))
+    hs = hash3(sid, 5, 0, seed)
+    setoff = (hs - 0.5) * P.get("set_amp", 0.25)
+    scoop = (fbm(co / P.get("scoop", 6.0), seed + 33, 3) - 0.5) * P.get("scoop_amp", 0.5)
+    dh = lam * (side + 0.6 * top) + bound * (side + 0.4 * top) + side * (setoff + scoop)
+    ta = P.get("tafoni", 0.0)
+    if ta > 0.0:
+        mask = side * (1.0 - top) * sstep(0.42, 0.58, fbm(co / 4.0, seed + 34, 2)) * (1.0 - sstep(0.55, 0.9, z / max(float(z.max()), 1.0)))
+        idx = np.nonzero(mask > 0.01)[0]
+        if len(idx):
+            F1, F2 = worley(co[idx] / P.get("cell", 0.7), seed + 40)
+            cav = sstep(0.04, 0.35, F2 - F1)
+            dh[idx] -= ta * cav * mask[idx] * (0.6 + 0.4 * hash3(np.floor(co[idx, 0] / 3.0), np.floor(co[idx, 2] / 3.0), 9, seed))
+        log("  tafoni on %d points" % len(idx))
+    pot = -np.clip(vnoise(np.stack([x / 3.5, y / 3.5, np.zeros(len(x))], 1), seed + 36) - 0.8, 0.0, 1.0) * 5.0 * P.get("pot", 0.3) * top
+    dh += pot
+    co += no * dh[:, None]
+
+
+def geology_sand_fine(co, no, P, seed):
+    x, y, z = co[:, 0], co[:, 1], co[:, 2]
+    nh = np.sqrt(no[:, 0] ** 2 + no[:, 1] ** 2)
+    side = sstep(0.15, 0.55, nh)
+    sid, fs, lp = sand_field(x, y, z, P, seed)
+    fine = (0.5 - 0.5 * np.cos(2.0 * math.pi * lp * 3.0)) - 0.5
+    grain = fbm(co / 0.07, seed + 37, 2) - 0.5
+    co += no * (0.008 * fine * (0.4 + 0.6 * side) + 0.005 * grain)[:, None]
+
+
+def sand_tone(pos, nrm, P, seed, zmax):
+    """The albedo's key at baked points (Blender axes): 0..0.55 the beds' colour, 0.6..1 varnish."""
+    x, y, z = pos[:, 0], pos[:, 1], pos[:, 2]
+    sid, fs, lp = sand_field(x, y, z, P, seed)
+    hs = hash3(sid, 6, 0, seed); hv = hash3(sid, 7, 0, seed)
+    base = np.where(hs < 0.55, 0.02 + 0.10 * hv, np.where(hs < 0.85, 0.24 + 0.10 * hv, 0.42 + 0.12 * hv))
+    base = base + 0.06 * (hash3(np.floor(lp), sid, 8, seed) - 0.5)
+    lb = np.sin(z * 2.1 + 3.0 * vnoise(pos / 5.0, seed + 51)) * 0.5 + 0.5          # (iron bands across the laminae)
+    base = base + 0.09 * sstep(0.72, 0.95, lb)
+    base = base * (1.0 - 0.5 * sstep(0.6, 0.9, nrm[:, 2]))                           # (tops bleached)
+    base = np.clip(base, 0.0, 0.55)
+    # (a hoodoo's CAPROCK: the harder, iron-cemented bed that shields the column - ochre, darker in
+    #  its laminae, not the column's cream; P["caps"] from hoodoo())
+    for cx, cy, cz, cr in P.get("caps", []):
+        dxy = np.sqrt((x - cx) ** 2 + (y - cy) ** 2)
+        m = sstep(cr + 0.4, cr - 0.2, dxy) * sstep(1.05, 0.7, np.abs(z - cz))
+        cap = 0.50 + 0.05 * (hash3(np.floor(lp), sid, 10, seed) - 0.5)
+        base = base * (1.0 - m) + cap * m
+    nh = np.sqrt(nrm[:, 0] ** 2 + nrm[:, 1] ** 2)
+    face = sstep(0.55, 0.88, nh)
+    streak = vnoise(np.stack([x * 0.9, y * 0.9, z * 0.06], 1), seed + 52)
+    s2 = fbm(pos / 4.0, seed + 53, 2)
+    v = face * sstep(0.55, 0.78, streak) * sstep(0.35, 0.62, s2) * sstep(0.15 * zmax, 0.55 * zmax, z) * P.get("varnish", 1.0)
+    k = sstep(0.05, 0.25, v)
+    return np.clip(base * (1.0 - k) + (0.6 + 0.4 * v) * k, 0.0, 1.0)
+
+
+def sand(**P0):
+    def deco(fn):
+        def f(rng, seed):
+            bm, cuts, P = fn(rng, seed)
+            Q = dict(style="sand", warp=0.5, bed=1.0, joint=3.0, round=20, seed=seed)
+            Q.update(P0); Q.update(P)
+            return bm, cuts, Q
+        return f
+    return deco
+
+
+@sand(set=2.4, lam=0.16, lam_amp=0.045, bound_amp=0.10, set_amp=0.18, scoop=7.0, scoop_amp=0.5, round=30, pot=0.5, dense=3500000, lods=(50000, 12000, 2600))
+def blockout_sand_dome(rng, seed):
+    """SLICKROCK DOMES: one broad dome and two smaller ones grown into it, a joint or two between."""
+    bm = bmesh.new()
+    lump(bm, rng, (0.0, 0.0, -2.0), (13.0, 10.0, 8.5), chops=3, sub=5, r=(0.0, 0.0, rng.uniform(-0.4, 0.4)))
+    lump(bm, rng, (9.0, 4.0, -1.5), (7.0, 6.0, 5.5), chops=3, sub=4, r=(0.0, 0.0, rng.uniform(-3.0, 3.0)))
+    lump(bm, rng, (-8.5, -3.5, -1.8), (6.0, 5.0, 4.5), chops=3, sub=4, r=(0.0, 0.0, rng.uniform(-3.0, 3.0)))
+    cuts = [cutter_box("j0", (3.0, 0.0, 3.0), (0.5, 30.0, 9.0), (0.0, 0.0, 0.3)),
+            cutter_box("j1", (-5.0, 0.0, 3.0), (0.4, 30.0, 9.0), (0.0, 0.0, -0.5))]
+    return bm, cuts, {}
+
+
+@sand(set=2.0, lam=0.14, lam_amp=0.05, bound_amp=0.10, set_amp=0.15, scoop=9.0, scoop_amp=0.4, round=34, pot=0.8, dense=3000000, lods=(45000, 10000, 2200))
+def blockout_sand_pavement(rng, seed):
+    """A LOW SLICKROCK SPREAD: a wide whaleback with three small domes on it."""
+    bm = bmesh.new()
+    lump(bm, rng, (0.0, 0.0, -2.5), (16.0, 12.0, 4.5), chops=3, sub=5, r=(0.0, 0.0, rng.uniform(-0.4, 0.4)))
+    for k in range(3):
+        a = k * math.tau / 3 + rng.uniform(-0.4, 0.4)
+        r = rng.uniform(3.0, 4.5)
+        lump(bm, rng, (7.0 * math.cos(a), 5.0 * math.sin(a), 0.2), (r, r * 0.85, r * 0.75), chops=2, sub=4, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    return bm, [], {}
+
+
+@sand(set=1.6, lam=0.12, lam_amp=0.07, bound_amp=0.14, set_amp=0.25, trough=9.0, scoop=5.0, scoop_amp=0.6, round=26, dense=3500000, lods=(50000, 12000, 2600))
+def blockout_sand_wave(rng, seed):
+    """THE WAVE: a long ridge of cross-bedded rock scooped out by the wind - the laminae run in
+    flowing curves over its bowls."""
+    bm = bmesh.new()
+    lump(bm, rng, (0.0, 0.0, -1.0), (15.0, 6.0, 6.5), chops=4, sub=5, r=(0.0, 0.0, rng.uniform(-0.2, 0.2)))
+    lump(bm, rng, (6.0, 2.0, -1.0), (8.0, 5.0, 5.0), chops=3, sub=4, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    lump(bm, rng, (-7.0, 1.5, -1.2), (7.0, 5.0, 4.6), chops=3, sub=4, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    cuts = [cutter_ball("s0", rng, (2.0, -6.5, 3.0), (7.0, 3.5, 4.5), seed=seed),
+            cutter_ball("s1", rng, (-8.0, -5.5, 2.0), (4.0, 3.0, 3.0), seed=seed + 3),
+            cutter_ball("s2", rng, (9.0, 6.0, 3.6), (4.5, 3.0, 3.2), seed=seed + 5)]
+    return bm, cuts, {}
+
+
+def hoodoo(bm, rng, bx, by, h, r, caps=1):
+    """Returns its caps (x, y, the cap's middle height, radius) - the bake colours them as caprock (sand_tone)."""
+    out = []
+    lump(bm, rng, (bx, by, 0.6), (r * 1.8, r * 1.6, 2.2), chops=5, sub=4, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    lump(bm, rng, (bx, by, h * 0.42), (r, r * 0.9, h * 0.45), chops=6, sub=4, r=(rng.uniform(-0.05, 0.05), rng.uniform(-0.05, 0.05), rng.uniform(-3.0, 3.0)))
+    lump(bm, rng, (bx, by, h * 0.80), (r * 0.6, r * 0.55, h * 0.12), chops=4, sub=3, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    for c in range(caps):
+        zc = h * (0.93 if c == 0 else 0.62)
+        lump_m(bm, rng, Matrix.Translation(Vector((bx + rng.uniform(-0.2, 0.2), by + rng.uniform(-0.2, 0.2), zc))) @ Matrix.Rotation(rng.uniform(-0.08, 0.08), 4, "X") @ Matrix.Rotation(rng.uniform(-3.0, 3.0), 4, "Z"),
+               (r * 1.35, r * 1.2, 0.55 + 0.1 * c), chops=9, sub=3, boxy=0.45)
+        out.append((bx, by, zc, r * 1.35 + 0.5))
+    return out
+
+
+@sand(set=0.9, lam=0.12, lam_amp=0.03, bound_amp=0.08, set_amp=0.35, scoop=3.0, scoop_amp=0.25, round=10, dense=3000000, lods=(45000, 10000, 2200))
+def blockout_sand_hoodoos(rng, seed):
+    """HOODOOS: three columns of banded rock on a common apron, each with a harder cap on a
+    narrow neck."""
+    bm = bmesh.new()
+    lump(bm, rng, (0.0, 0.0, -0.8), (7.5, 4.5, 1.6), chops=5, sub=4, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    caps = []
+    for bx, by, h, r in ((-3.5, 0.5, 10.0, 1.3), (1.0, -0.6, 13.0, 1.5), (4.6, 1.2, 8.0, 1.1)):
+        caps += hoodoo(bm, rng, bx, by, h, r)
+    return bm, [], {"caps": caps}
+
+
+@sand(set=1.1, lam=0.13, lam_amp=0.03, bound_amp=0.09, set_amp=0.40, scoop=3.5, scoop_amp=0.3, round=10, dense=2500000, lods=(36000, 8000, 1800))
+def blockout_sand_hoodoo_tall(rng, seed):
+    """ONE TALL HOODOO, 15 m, two caps (the lower half undercut)."""
+    bm = bmesh.new()
+    caps = hoodoo(bm, rng, 0.0, 0.0, 15.0, 1.8, caps=2)
+    lump(bm, rng, (0.0, 0.0, -0.6), (4.5, 4.0, 1.5), chops=5, sub=4, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    return bm, [], {"caps": caps}
+
+
+@sand(set=1.3, lam=0.18, lam_amp=0.035, bound_amp=0.12, set_amp=0.70, scoop=8.0, scoop_amp=0.6, round=8, tafoni=0.25, cell=0.8, dense=4000000, lods=(60000, 14000, 3000))
+def blockout_sand_butte(rng, seed):
+    """A BUTTE: tiers of rock stepping back, a hard cap, a talus apron, alcoves in its faces."""
+    bm = bmesh.new()
+    lump(bm, rng, (0.0, 0.0, -1.5), (19.0, 16.0, 3.5), chops=6, sub=4, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    box(bm, (0.0, 0.0, 1.0), (30.0, 25.0, 6.0), (0.0, 0.0, 0.05))
+    box(bm, (0.5, 0.8, 6.5), (24.0, 19.0, 5.5), (0.02, -0.02, 0.12))
+    box(bm, (1.0, 1.2, 11.0), (19.0, 15.0, 4.5), (-0.02, 0.0, 0.2))
+    box(bm, (1.2, 1.4, 14.5), (18.0, 14.0, 2.6), (0.0, 0.02, 0.22))
+    cuts = [cutter_ball("a0", rng, (-6.0, -10.5, 4.0), (4.0, 3.0, 3.0), seed=seed),
+            cutter_ball("a1", rng, (8.0, 9.0, 9.0), (3.5, 3.0, 2.6), seed=seed + 3),
+            cutter_box("g0", (11.5, -7.0, 8.0), (2.2, 6.0, 20.0), (0.0, 0.0, 0.6))]
+    return bm, cuts, {}
+
+
+@sand(set=1.8, lam=0.17, lam_amp=0.035, bound_amp=0.12, set_amp=0.50, scoop=10.0, scoop_amp=0.8, round=8, tafoni=0.3, cell=0.9, dense=4000000, lods=(60000, 14000, 3000))
+def blockout_sand_mesa(rng, seed):
+    """A MESA: a broad flat-topped block, its rim broken, alcoves and a gully in its walls."""
+    bm = bmesh.new()
+    box(bm, (0.0, 0.0, 5.0), (46.0, 32.0, 14.0), (0.0, 0.0, 0.03))
+    lump(bm, rng, (0.0, 0.0, -1.5), (27.0, 20.0, 3.5), chops=6, sub=4, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    for k in range(4):
+        a = k * math.tau / 4 + 0.6 + rng.uniform(-0.3, 0.3)
+        lump(bm, rng, (21.0 * math.cos(a), 14.0 * math.sin(a), 6.0), (5.0, 4.5, 6.5), chops=6, sub=3, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    cuts = [cutter_ball("a0", rng, (-12.0, -16.5, 4.5), (5.0, 3.5, 3.6), seed=seed),
+            cutter_ball("a1", rng, (10.0, -16.0, 7.0), (4.0, 3.0, 3.0), seed=seed + 3),
+            cutter_ball("a2", rng, (23.5, 3.0, 5.0), (3.0, 4.5, 3.4), seed=seed + 5),
+            cutter_box("g0", (-3.0, 15.5, 8.0), (3.0, 8.0, 22.0), (0.0, 0.0, 0.4))]
+    return bm, cuts, {}
+
+
+@sand(set=1.5, lam=0.15, lam_amp=0.05, bound_amp=0.10, set_amp=0.25, scoop=5.0, scoop_amp=0.4, round=16, dense=3500000, lods=(50000, 12000, 2600))
+def blockout_sand_arch(rng, seed):
+    """AN ARCH: a fin of rock with a window worn through it, 9 m wide."""
+    bm = bmesh.new()
+    box(bm, (0.0, 0.0, 6.0), (28.0, 6.0, 14.0), (0.0, 0.0, 0.03))
+    lump(bm, rng, (-9.0, 0.3, 11.0), (5.5, 3.6, 3.0), chops=4, sub=4, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    lump(bm, rng, (8.0, -0.3, 11.5), (6.0, 3.5, 2.8), chops=4, sub=4, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    lump(bm, rng, (0.0, 0.0, -0.8), (15.0, 5.0, 2.0), chops=5, sub=4, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    cuts = [cutter_tunnel("a0", (1.0, 0.0, 3.8), 4.8, 14.0, 1.25),
+            cutter_box("a1", (1.0, 0.0, -1.6), (9.0, 14.0, 4.0))]
+    return bm, cuts, {}
+
+
+@sand(set=1.0, lam=0.12, lam_amp=0.03, bound_amp=0.08, set_amp=0.2, scoop=3.0, scoop_amp=0.3, round=14, tafoni=0.45, cell=0.6, dense=3000000, lods=(40000, 10000, 2200))
+def blockout_sand_tafoni(rng, seed):
+    """A HONEYCOMBED BLOCK: a rounded mass whose faces are eaten into cells, an alcove under it."""
+    bm = bmesh.new()
+    lump(bm, rng, (0.0, 0.0, 1.5), (6.5, 4.0, 4.5), chops=6, sub=4, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    lump(bm, rng, (3.0, 1.0, 0.5), (4.0, 3.0, 3.0), chops=5, sub=4, r=(rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), rng.uniform(-3.0, 3.0)))
+    cuts = [cutter_ball("a0", rng, (-1.0, -4.0, 2.0), (3.0, 2.0, 2.2), seed=seed)]
+    return bm, cuts, {}
+
+
+@sand(set=1.4, lam=0.14, lam_amp=0.045, bound_amp=0.10, set_amp=0.25, scoop=4.0, scoop_amp=0.4, round=22, dense=3500000, lods=(50000, 12000, 2600))
+def blockout_sand_fins(rng, seed):
+    """FINS: three narrow parallel walls of rock, rounded on top, passages between them."""
+    bm = bmesh.new()
+    for k in (-1, 0, 1):
+        h = rng.uniform(8.0, 11.0)
+        box(bm, (k * 4.6, rng.uniform(-1.0, 1.0), 0.5 * h - 1.0), (2.4, rng.uniform(15.0, 19.0), h + 2.0), (0.0, rng.uniform(-0.04, 0.04), rng.uniform(-0.08, 0.08)))
+        lump(bm, rng, (k * 4.6, 0.0, h - 1.0), (1.4, 7.5, 1.4), chops=3, sub=4)
+    lump(bm, rng, (0.0, 0.0, -1.0), (8.0, 10.0, 1.8), chops=4, sub=4)
+    return bm, [], {}
+
+
+SAND = [
+    ("sand_dome", 601, blockout_sand_dome),
+    ("sand_pavement", 603, blockout_sand_pavement),
+    ("sand_wave", 605, blockout_sand_wave),
+    ("sand_hoodoos", 607, blockout_sand_hoodoos),
+    ("sand_hoodoo_tall", 609, blockout_sand_hoodoo_tall),
+    ("sand_butte", 611, blockout_sand_butte),
+    ("sand_mesa", 613, blockout_sand_mesa),
+    ("sand_arch", 615, blockout_sand_arch),
+    ("sand_tafoni", 617, blockout_sand_tafoni),
+    ("sand_fins", 619, blockout_sand_fins),
+]
+
+
 # ---------------------------------------------------------------- game meshes -------------
 def decimate(ob_dense, target):
     me = ob_dense.data
@@ -1378,6 +1661,7 @@ def bake_piece(low, dense, name, P):
     for p in low.data.polygons: p.use_smooth = True
     big = float((hi - lo).max())
     extr = float(np.clip(0.012 * big, 0.08, 0.35))
+    if P.get("style") == "sand": extr = float(np.clip(0.025 * big, 0.15, 0.5))      # (the tafoni's cells and the scoops lie deeper than the usual cage: 12 % of the texels were missed)
     n_hi = bake_pass("NORMAL", low, dense, img, extr) * 2.0 - 1.0
     p_hi = bake_pass("EMIT", low, dense, img, extr)
     ao = bake_pass("AO", low, dense, img, extr, samples=24)[:, :, 0]
@@ -1401,13 +1685,20 @@ def bake_piece(low, dense, name, P):
     h = (((p_hi - p_lo) * (hi - lo)[None, None, :]) * n_lo).sum(2)
     hr = float(np.clip(np.percentile(np.abs(h[cov]), 99.0), 0.01, 0.5))
     H = np.clip(0.5 + 0.5 * h / hr, 0.0, 1.0)
+    # (sandstone: the albedo's key from the sculpt's own strata at each texel's point - sand_tone)
+    T = None
+    if P.get("style") == "sand":
+        pos = lo[None, None, :] + p_hi * (hi - lo)[None, None, :]
+        T = sand_tone(pos.reshape(-1, 3), n_hi.reshape(-1, 3), P, P.get("seed", 1), float(co[:, 2].max())).reshape(S, S)
     (nx, ny, nz, H, ao, lz), full = spread([n_hi[:, :, 0], n_hi[:, :, 1], n_hi[:, :, 2], H, ao, n_lo[:, :, 2]], cov)
+    if T is not None: (T,), _ = spread([T], cov)
     nx[~full] = 0.0; ny[~full] = 0.0; nz[~full] = 1.0; H[~full] = 0.5; ao[~full] = 1.0; lz[~full] = 0.0
     n_hi = np.stack([nx, ny, nz], 2)
     n_hi = n_hi / np.maximum(np.linalg.norm(n_hi, axis=2, keepdims=True), 1e-6)
     # the ground's weight: broad tops and ledges open to the sky (not faces, not under overhangs)
     W = sstep(0.70, 0.92, lz) * sstep(0.50, 0.90, n_hi[:, :, 2]) * sstep(0.45, 0.75, blur(ao, 2))
     W = blur(W, 1)
+    if T is not None: W = np.where(full, T, 0.0)          # (sandstone: the third layer's second channel is the albedo's key, not the tops' weight)
     bpy.data.images.remove(img)
     low.data.materials.clear(); dense.data.materials.clear()
     bpy.data.materials.remove(ml); bpy.data.materials.remove(mh)
@@ -1526,7 +1817,7 @@ def make(name, seed, blockout):
     set_coords(ob.data, co)
     # 3. holes
     for c in cuts: cut(ob, c)
-    if P.get("style") == "worn": worn_round(ob, big, P)          # (water-worn: every edge rounded before the dense mesh)
+    if P.get("style") in ("worn", "sand"): worn_round(ob, big, P)          # (water-worn / wind-worn: every edge rounded before the dense mesh)
     elif SET == "kit" and P.get("style") not in ("face", "cliff"):
         # (the main kit, 2026-11-28 - the owner: "really make sure we dont have those spikey rocks,
         #  much more smooth": every block-out rounded a little before the geology, and the beds and
@@ -1542,6 +1833,7 @@ def make(name, seed, blockout):
     if Rk is not None: co = co @ Rk.T; no = no @ Rk.T
     if face: geology_face(co, no, P, seed)
     elif P.get("style") == "worn": geology_worn(co, no, P, seed)
+    elif P.get("style") == "sand": geology_sand(co, no, P, seed)
     else: geology_coarse(co, no, P, seed)
     if Rk is not None: co = co @ Rk
     set_coords(ob.data, co)
@@ -1558,6 +1850,7 @@ def make(name, seed, blockout):
     co = coords(ob.data); no = normals(ob.data)
     if Rk is not None: co = co @ Rk.T; no = no @ Rk.T
     if P.get("style") == "worn": geology_worn_fine(co, no, P, seed)
+    elif P.get("style") == "sand": geology_sand_fine(co, no, P, seed)
     else: geology_fine(co, no, P, seed)
     if Rk is not None: co = co @ Rk
     set_coords(ob.data, co)
@@ -1596,7 +1889,7 @@ def make(name, seed, blockout):
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if PREVIEW: os.makedirs(PREVIEW, exist_ok=True)
-    kit = [k for k in (CLIFFS if SET == "cliffs" else RIVER_ROCKS if SET == "river" else WORN if SET == "worn" else KIT + BOULDERS) if ONLY is None or k[0] in ONLY]
+    kit = [k for k in (CLIFFS if SET == "cliffs" else RIVER_ROCKS if SET == "river" else WORN if SET == "worn" else SAND if SET == "sand" else KIT + BOULDERS) if ONLY is None or k[0] in ONLY]
     blob = bytearray()
     blob += b"RKF2" + struct.pack("<I", len(kit))
     bake = []; ranges = []

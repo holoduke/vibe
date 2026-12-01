@@ -831,6 +831,9 @@ void VulkanEngine::update_projectiles(float dt) {
                             const glm::vec3 wp = it->spawn_origin + it->initial_dir * tw;
                             if (water_at(wp.x, wp.z) && std::abs(water_surface_y(wp.x, wp.z) - ws) < 0.5f) { hit_pos = wp; was_water_hit = true; }
                         }
+                        if (static const bool lg = std::getenv("VIBE_LOG_BOLT") != nullptr; lg)
+                            log::infof("[bolt] stopped by the physics at (%.1f, %.1f, %.1f), %.0f m from the muzzle, aim ray %s", double(hit_pos.x), double(hit_pos.y), double(hit_pos.z),
+                                       double(glm::distance(hit_pos, it->spawn_origin)), aim_hit.hit ? "hit" : "missed");
                     }
                 }
                 // Latch this frame's position so next tick's swept tests

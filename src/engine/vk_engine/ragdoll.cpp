@@ -201,6 +201,13 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
         const glm::vec3 ab = parts[near_k].b - parts[near_k].a;
         const float tt = glm::clamp(glm::dot(hit_pos - parts[near_k].a, ab) / std::max(glm::dot(ab, ab), 1e-8f), 0.0f, 1.0f);
         physics_->ragdoll_impulse(c->rag, size_t(near_k), dir * knock, parts[near_k].a + ab * tt);
+        // (the wound bleeds: npc_hits.cpp blood_wound - on the capsule's surface where the shot went in)
+        {
+            const glm::vec3 on = parts[near_k].a + ab * tt;
+            glm::vec3 out = hit_pos - on;
+            out = glm::dot(out, out) > 1e-6f ? glm::normalize(out) : -dir;
+            blood_wound(int(c - corpses_.data()), near_k, glm::inverse(c->q0[near_k]) * (on + out * parts[near_k].radius - c->p0[near_k]));
+        }
         const glm::vec3 flat = glm::length(glm::vec3(dir.x, 0.0f, dir.z)) > 1e-3f ? glm::normalize(glm::vec3(dir.x, 0.0f, dir.z)) : glm::vec3(0.0f, 0.0f, 1.0f);
         if (region == Legs) {
             // the feet go on the way the shot went, the trunk tips back toward the shooter and down
@@ -218,6 +225,7 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     }
     c->age = 0.0f;
     c->went = c->fastest = 0.0f; c->told = false; c->pelvis_last = c->p0[0];
+    c->car_pin = 0; c->pin_tried = false;
     c->av.id = 1;
     c->av.corpse = true;
     c->av.drawn = true;
@@ -238,6 +246,7 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     c->av.recoil_t = 0.0f;
     c->av.settle = 0.0f;        // frames skinned since the physics went to sleep
     corpse_obstacles(0.0f);     // (the cars beside it are there before it falls)
+    medic_corpse_fell(*c, hit_pos, from);      // (a case for the ambulances - dead, or wounded: medic_world.cpp)
 }
 
 // A bolt through a body that fell or is falling. The bolt's own body does not touch it (the
@@ -325,10 +334,18 @@ void VulkanEngine::corpse_obstacles(float dt) {
     // The cars near any body that lies or falls.
     static std::vector<PhysicsWorld::CorpseCar> cars;
     cars.clear();
-    for (const Corpse& c : corpses_) {
+    // (2026-12-01: round where the pelvis IS - a body in a car that rolls on goes with it - and a body
+    //  in a car's cabin gets the cabin's inside and is held in its seat: jeep.cpp car_inside)
+    uint32_t inside_of[6] = {};
+    static_assert(std::tuple_size<decltype(corpses_)>::value == 6, "inside_of");
+    for (size_t ci = 0; ci < corpses_.size(); ++ci) {
+        const Corpse& c = corpses_[ci];
         if (!c.rag) continue;
+        glm::vec3 pel = c.p0[0]; glm::quat pq;
+        physics_->ragdoll_part(c.rag, 0, pel, pq);
         const size_t before = cars.size();
-        corpse_car_bodies(c.p0[0], 9.0f, cars);
+        corpse_car_bodies(pel, 9.0f, cars);
+        for (size_t i = before; i < cars.size(); ++i) if (cars[i].key & 0x40000000u) inside_of[ci] = cars[i].key;
         // (one car near two bodies: once)
         for (size_t i = before; i < cars.size();) {
             bool dup = false;
@@ -336,9 +353,27 @@ void VulkanEngine::corpse_obstacles(float dt) {
             if (dup) cars.erase(cars.begin() + ptrdiff_t(i)); else ++i;
         }
     }
+    // (a car with a body inside is its inside only: its solid boxes round the same body would throw it out)
+    {
+        std::vector<uint32_t> inside;
+        for (const auto& o : cars) if (o.key & 0x40000000u) inside.push_back(o.key & ~0x40000000u);
+        if (!inside.empty())
+            cars.erase(std::remove_if(cars.begin(), cars.end(), [&](const PhysicsWorld::CorpseCar& k) {
+                return !(k.key & 0x40000000u) && std::find(inside.begin(), inside.end(), k.key) != inside.end(); }), cars.end());
+    }
     const size_t had = physics_->corpse_cars_count();
     physics_->corpse_cars_set(cars.data(), cars.size(), dt);
     if (lg && had != physics_->corpse_cars_count()) log::infof("[ragdoll] %zu car(s) are something a fallen body lies on", physics_->corpse_cars_count());
+    // (the seat belt: once, the moment it falls; VIBE_NO_CAR_PIN=1 leaves it loose in the cabin)
+    static const bool no_pin = std::getenv("VIBE_NO_CAR_PIN") != nullptr;
+    for (size_t ci = 0; ci < corpses_.size(); ++ci) {
+        Corpse& c = corpses_[ci];
+        if (!c.rag || c.pin_tried) continue;
+        c.pin_tried = true;
+        if (!inside_of[ci]) continue;
+        c.car_pin = (!no_pin && physics_->ragdoll_pin_to_corpse_car(c.rag, 0, inside_of[ci], 0.12f)) ? inside_of[ci] : 0u;
+        log::infof("[ragdoll] a body died in a car (key %u): it stays in the cabin%s", inside_of[ci] & 0xFFFFu, c.car_pin ? ", its pelvis held to the seat" : " (not held)");
+    }
 }
 
 void VulkanEngine::corpses_update(float dt) {
@@ -352,7 +387,7 @@ void VulkanEngine::corpses_update(float dt) {
         if (c.age > 0.0f) c.av.prev_model = c.av.model;
         c.av.palette = -1;
         c.age += dt;
-        if (c.age > kLife) {
+        if (c.age > kLife && !medic_keeps_corpse(c)) {          // (an ambulance on its way: it stays - medic_world.cpp)
             physics_->remove_ragdoll(c.rag);
             c.rag = 0;
             c.av.drawn = false;
@@ -360,7 +395,8 @@ void VulkanEngine::corpses_update(float dt) {
         }
         if (!c.told && c.age >= 3.0f) {
             c.told = true;
-            if (c.went > 8.0f) log::warnf("[ragdoll] a body flew %.1f m from (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
+            if (c.car_pin) log::infof("[ragdoll] a body in a car went %.1f m with it from (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
+            else if (c.went > 8.0f) log::warnf("[ragdoll] a body flew %.1f m from (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
             else log::infof("[ragdoll] fell within %.1f m of (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
         }
         // A BODY IN THE WATER (2026-11-29, after the reference game, whose solver's read-back moves what lies in

@@ -49,6 +49,11 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/fx.h"
 #include "engine/vk_engine/state/glass.h"
+#include "engine/vk_engine/state/compose.h"
+#include "engine/vk_engine/state/dlss.h"
+#include "engine/vk_engine/state/fsr2.h"
+#include "engine/vk_engine/state/fsr3.h"
+#include "engine/vk_pipelines.h"
 #include "engine/audio.h"
 #include "engine/world_sound.h"
 #include "engine/glass_synth.h"
@@ -115,7 +120,16 @@ void VulkanEngine::glass_destroy() {
     G.lenses.clear();
     if (G.pane_pipeline) vkDestroyPipeline(device_, G.pane_pipeline, nullptr);
     G.pane_pipeline = VK_NULL_HANDLE;
-    for (VkShaderModule* m : { &G.pane_vert, &G.pane_frag }) {
+    if (G.hr_pipeline) vkDestroyPipeline(device_, G.hr_pipeline, nullptr);
+    if (G.hr_layout) vkDestroyPipelineLayout(device_, G.hr_layout, nullptr);
+    if (G.hr_pool) vkDestroyDescriptorPool(device_, G.hr_pool, nullptr);
+    if (G.hr_set_layout) vkDestroyDescriptorSetLayout(device_, G.hr_set_layout, nullptr);
+    if (G.hr_copy_view) vkDestroyImageView(device_, G.hr_copy_view, nullptr);
+    if (G.hr_copy) vmaDestroyImage(allocator_, G.hr_copy, G.hr_copy_alloc);
+    G.hr_pipeline = VK_NULL_HANDLE; G.hr_layout = VK_NULL_HANDLE; G.hr_pool = VK_NULL_HANDLE;
+    G.hr_set_layout = VK_NULL_HANDLE; G.hr_set = VK_NULL_HANDLE;
+    G.hr_copy_view = VK_NULL_HANDLE; G.hr_copy = VK_NULL_HANDLE; G.hr_copy_alloc = nullptr;
+    for (VkShaderModule* m : { &G.pane_vert, &G.pane_frag, &G.hr_frag }) {
         if (*m) vkDestroyShaderModule(device_, *m, nullptr);
         *m = VK_NULL_HANDLE;
     }
@@ -727,6 +741,16 @@ void VulkanEngine::glass_lens(const ViewmodelMesh& vm, const glm::mat4& model, c
     // on its red dot.
     L.mag = rifle ? 1.06f : 1.22f;
     L.reticle = (own && !rifle) ? 1.0f : 0.0f;
+    // A sight's dot on the axis: drawn by the lens itself after the upscaler (the part is then
+    // left out: props.cpp), at the angle the part spans from the eye.
+    if (vm.dot_radius > 0.0f && glass_lens_hr_target() != VK_NULL_HANDLE) {
+        const glm::vec3 dp = glm::vec3(model * glm::vec4(vm.dot_centre, 1.0f));
+        const float dd = glm::length(dp);
+        L.dot_s = glm::dot(dp - L.centre, L.axis);
+        L.reticle = 2.0f;
+        L.glow = vm.dot_color;
+        L.dot_ang = dd > 1e-4f ? vm.dot_radius * scale / dd : 0.002f;
+    }
     G.lenses.push_back(L);
 }
 
@@ -745,12 +769,203 @@ void VulkanEngine::glass_draw_lenses(VkCommandBuffer cmd) {
         pc.color = glm::vec4(L.glow, 1.0f);
         pc.emissive = glm::vec4(L.centre, 2.0f);
         pc.tex_params = glm::vec4(L.axis, L.radius);
-        pc.grass_params = glm::vec4(L.aim, L.mag, L.reticle, 0.0f);
+        pc.grass_params = glm::vec4(L.aim, L.mag, L.reticle, L.dot_ang);
         vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
         vkCmdBindVertexBuffers(cmd, 0, 1, &L.mesh->vertex_buffer, &off);
         vkCmdBindIndexBuffer(cmd, L.mesh->index_buffer, 0, VK_INDEX_TYPE_UINT32);
         vkCmdDrawIndexed(cmd, L.mesh->index_count, 1, 0, 0, 0);
     }
+    G.lenses.clear();
+}
+
+// ------------------------------------------------------------------ the lenses after the upscaler
+// (2026-12-01, "make the aim visor sharp too, it is a bit blurred"): drawn before the upscaler
+// the lens was a half-resolution picture that the upscaler then made larger - and it could not
+// follow it: what is seen through moves 1.22 times as fast as the world behind it (the
+// magnification), and the reticle lies on no surface the upscaler knows. So, when a temporal
+// upscaler writes an output of its own (DLSS, FSR 3, FSR 2 - not the TAA history, which is fed
+// back), the lenses are drawn INTO THAT OUTPUT, at its resolution, after it ran: the scene
+// before the glass is the upscaled picture (a copy of the screen rectangle the lenses cover),
+// the reticle and a red dot are drawn sharp, the projection without the sub-pixel jitter. The
+// gun's parts in front of a lens are found in the scene's depth (render resolution).
+// VIBE_LENS_LOWRES=1: the old way (before the upscaler), to compare.
+
+VkImage VulkanEngine::glass_lens_hr_target(VkImageView* view) const {
+    const GlassState& G = *glass_;
+    if (G.hr_off || !G.hr_pipeline || !G.hr_set || !compose_) return VK_NULL_HANDLE;
+    VkImage img = VK_NULL_HANDLE; VkImageView v = VK_NULL_HANDLE;
+    if (compose_->uses_dlss && dlss_ && dlss_->output_view) { img = dlss_->output_image; v = dlss_->output_view; }
+    else if (compose_->uses_fsr3 && fsr3_ && fsr3_->output_view) { img = fsr3_->output_image; v = fsr3_->output_view; }
+    else if (compose_->uses_fsr2 && fsr2_ && fsr2_->output_view) { img = fsr2_->output_image; v = fsr2_->output_view; }
+    if (view) *view = v;
+    return img;
+}
+
+void VulkanEngine::glass_lens_hr_init() {
+    GlassState& G = *glass_;
+    G.hr_off = std::getenv("VIBE_LENS_LOWRES") != nullptr;
+    G.hr_frag = vkpipe::load_shader_module(device_, std::string(VIBE_SHADER_DIR) + "/glass_lens_hr.frag.spv");
+    if (!G.hr_frag || !fx_->glass_vert_module) { log::warn("[glass] no glass_lens_hr.frag.spv: the lenses are drawn before the upscaler"); return; }
+    VkDescriptorSetLayoutBinding b{};
+    b.binding = 0; b.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    b.descriptorCount = 1; b.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutCreateInfo lci{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+    lci.bindingCount = 1; lci.pBindings = &b;
+    vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr, &G.hr_set_layout), "lens hr set layout");
+    VkDescriptorSetLayout sets[2] = { scene_desc_set_layout_, G.hr_set_layout };
+    VkPushConstantRange pr{ kPushConstantStages, 0, sizeof(PushConstants) };
+    VkPipelineLayoutCreateInfo plci{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+    plci.setLayoutCount = 2; plci.pSetLayouts = sets;
+    plci.pushConstantRangeCount = 1; plci.pPushConstantRanges = &pr;
+    vk_check(vkCreatePipelineLayout(device_, &plci, nullptr, &G.hr_layout), "lens hr layout");
+    VkDescriptorPoolSize ps{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1 };
+    VkDescriptorPoolCreateInfo pci{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+    pci.maxSets = 1; pci.poolSizeCount = 1; pci.pPoolSizes = &ps;
+    vk_check(vkCreateDescriptorPool(device_, &pci, nullptr, &G.hr_pool), "lens hr pool");
+    VkDescriptorSetAllocateInfo ai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+    ai.descriptorPool = G.hr_pool; ai.descriptorSetCount = 1; ai.pSetLayouts = &G.hr_set_layout;
+    vk_check(vkAllocateDescriptorSets(device_, &ai, &G.hr_set), "lens hr set");
+
+    vkpipe::GraphicsPipelineConfig cfg{};
+    cfg.vert = fx_->glass_vert_module;
+    cfg.frag = G.hr_frag;
+    cfg.layout = G.hr_layout;
+    cfg.color_format = VK_FORMAT_R16G16B16A16_SFLOAT;     // (the upscalers' outputs)
+    cfg.color_attachment_count = 1;
+    cfg.depth_format = VK_FORMAT_UNDEFINED;
+    VkVertexInputBindingDescription vb{};
+    vb.binding = 0; vb.stride = sizeof(Vertex); vb.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+    cfg.vbindings = { vb };
+    VkVertexInputAttributeDescription a0{}, a1{}, a2{};
+    a0.location = 0; a0.format = VK_FORMAT_R32G32B32_SFLOAT; a0.offset = offsetof(Vertex, position);
+    a1.location = 1; a1.format = VK_FORMAT_R32G32B32_SFLOAT; a1.offset = offsetof(Vertex, normal);
+    a2.location = 2; a2.format = VK_FORMAT_R32G32_SFLOAT;    a2.offset = offsetof(Vertex, uv);
+    cfg.vattrs = { a0, a1, a2 };
+    cfg.cull = VK_CULL_MODE_NONE;
+    cfg.depth_test = false;
+    cfg.depth_write = false;
+    cfg.own_depth = true;
+    cfg.premultiplied_blend = false;
+    G.hr_pipeline = vkpipe::build_graphics_pipeline(device_, cfg);
+    if (G.hr_off) log::info("[glass] VIBE_LENS_LOWRES: the lenses are drawn before the upscaler");
+}
+
+void VulkanEngine::glass_draw_lenses_hr(VkCommandBuffer cmd) {
+    GlassState& G = *glass_;
+    if (!glass_lenses_pending()) return;
+    VkImageView out_view = VK_NULL_HANDLE;
+    const VkImage out = glass_lens_hr_target(&out_view);
+    if (!out) return;          // (then the FX pass drew them, before the upscaler)
+    const VkExtent2D ext = swapchain_extent_;
+
+    // The copy of what is behind the glass: the output's size (made again when that changes).
+    if (!G.hr_copy || G.hr_extent.width != ext.width || G.hr_extent.height != ext.height) {
+        vkDeviceWaitIdle(device_);
+        if (G.hr_copy_view) vkDestroyImageView(device_, G.hr_copy_view, nullptr);
+        if (G.hr_copy) vmaDestroyImage(allocator_, G.hr_copy, G.hr_copy_alloc);
+        G.hr_copy_view = VK_NULL_HANDLE; G.hr_copy = VK_NULL_HANDLE; G.hr_copy_alloc = nullptr;
+        VkImageCreateInfo ici{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+        ici.imageType = VK_IMAGE_TYPE_2D;
+        ici.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+        ici.extent = { ext.width, ext.height, 1 };
+        ici.mipLevels = 1; ici.arrayLayers = 1;
+        ici.samples = VK_SAMPLE_COUNT_1_BIT;
+        ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ici.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        VmaAllocationCreateInfo aci{};
+        aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        vk_check(vmaCreateImage(allocator_, &ici, &aci, &G.hr_copy, &G.hr_copy_alloc, nullptr), "lens hr copy");
+        VkImageViewCreateInfo vci{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+        vci.image = G.hr_copy; vci.viewType = VK_IMAGE_VIEW_TYPE_2D; vci.format = ici.format;
+        vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        vk_check(vkCreateImageView(device_, &vci, nullptr, &G.hr_copy_view), "lens hr copy view");
+        VkDescriptorImageInfo ii{ linear_sampler_, G.hr_copy_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        VkWriteDescriptorSet w{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+        w.dstSet = G.hr_set; w.dstBinding = 0; w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w.pImageInfo = &ii;
+        vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
+        G.hr_extent = ext;
+    }
+
+    // Without the jitter: the output is the picture as it is meant, not one of its samples
+    // (the jitter moved clip.xy by -j w: add it back).
+    glm::mat4 unjit(1.0f);
+    unjit[3][0] = current_frame_view_.jitter.x;
+    unjit[3][1] = current_frame_view_.jitter.y;
+
+    // The screen rectangle the lenses cover (their rims projected, a margin round them).
+    glm::vec2 lo(1e9f), hi(-1e9f);
+    bool whole = false;
+    for (const GlassState::Lens& L : G.lenses) {
+        glm::vec3 e1 = glm::cross(L.axis, glm::vec3(0.0f, 1.0f, 0.0f));
+        e1 = glm::dot(e1, e1) > 1e-6f ? glm::normalize(e1) : glm::vec3(1.0f, 0.0f, 0.0f);
+        const glm::vec3 e2 = glm::cross(L.axis, e1);
+        const glm::mat4 tc = unjit * L.to_clip;
+        for (int k = 0; k < 16 && !whole; ++k) {
+            const float t = 6.2831853f * float(k) / 16.0f;
+            for (float s : { -1.0f, 1.0f }) {
+                const glm::vec3 p = L.centre + L.radius * 1.15f * (std::cos(t) * e1 + std::sin(t) * e2) + L.axis * (s * L.radius * 0.6f);
+                const glm::vec4 c = tc * glm::vec4(p, 1.0f);
+                if (c.w < 1e-3f) { whole = true; break; }
+                const glm::vec2 q = (glm::vec2(c) / c.w * 0.5f + 0.5f) * glm::vec2(float(ext.width), float(ext.height));
+                lo = glm::min(lo, q); hi = glm::max(hi, q);
+            }
+        }
+    }
+    int x0 = 0, y0 = 0, x1 = int(ext.width), y1 = int(ext.height);
+    if (!whole) {
+        x0 = std::max(0, int(std::floor(lo.x)) - 4); y0 = std::max(0, int(std::floor(lo.y)) - 4);
+        x1 = std::min(int(ext.width), int(std::ceil(hi.x)) + 4); y1 = std::min(int(ext.height), int(std::ceil(hi.y)) + 4);
+    }
+    if (x1 <= x0 || y1 <= y0) { G.lenses.clear(); return; }
+    const VkRect2D rect{ { x0, y0 }, { uint32_t(x1 - x0), uint32_t(y1 - y0) } };
+
+    vkinit::transition_image(cmd, out, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    vkinit::transition_image(cmd, G.hr_copy, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageCopy rg{};
+    rg.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    rg.dstSubresource = rg.srcSubresource;
+    rg.srcOffset = { x0, y0, 0 };
+    rg.dstOffset = rg.srcOffset;
+    rg.extent = { rect.extent.width, rect.extent.height, 1 };
+    vkCmdCopyImage(cmd, out, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, G.hr_copy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
+    vkinit::transition_image(cmd, G.hr_copy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    vkinit::transition_image(cmd, out, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+
+    VkRenderingAttachmentInfo ca{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+    ca.imageView = out_view;
+    ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri{ VK_STRUCTURE_TYPE_RENDERING_INFO };
+    ri.renderArea = rect;
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &ca;
+    vkCmdBeginRendering(cmd, &ri);
+    VkViewport vp{ 0.0f, 0.0f, float(ext.width), float(ext.height), 0.0f, 1.0f };
+    vkCmdSetViewport(cmd, 0, 1, &vp);
+    vkCmdSetScissor(cmd, 0, 1, &rect);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G.hr_pipeline);
+    const VkDescriptorSet sets[2] = { scene_desc_set_, G.hr_set };
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G.hr_layout, 0, 2, sets, 0, nullptr);
+    VkDeviceSize off = 0;
+    for (const GlassState::Lens& L : G.lenses) {
+        PushConstants pc{};
+        pc.mvp = unjit * L.mvp;
+        pc.model = L.model;
+        pc.prev_mvp = unjit * L.to_clip;
+        pc.color = glm::vec4(L.glow, L.dot_s);          // (a: where the dot is along the axis)
+        pc.emissive = glm::vec4(L.centre, 2.0f);
+        pc.tex_params = glm::vec4(L.axis, L.radius);
+        pc.grass_params = glm::vec4(L.aim, L.mag, L.reticle, L.dot_ang);
+        vkCmdPushConstants(cmd, G.hr_layout, kPushConstantStages, 0, sizeof(PushConstants), &pc);
+        vkCmdBindVertexBuffers(cmd, 0, 1, &L.mesh->vertex_buffer, &off);
+        vkCmdBindIndexBuffer(cmd, L.mesh->index_buffer, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(cmd, L.mesh->index_count, 1, 0, 0, 0);
+    }
+    vkCmdEndRendering(cmd);
+    vkinit::transition_image(cmd, out, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     G.lenses.clear();
 }
 

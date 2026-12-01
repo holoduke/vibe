@@ -445,6 +445,7 @@ private:
     int       last_mode_ = 0;                  // what made the last pose: 0 locomotion, 1 the seat, 2 an action
     ClipId    action_clip_ = kNoClip;          // the action playing
     float     action_last_t_ = 0.0f;           // its time last frame (a jump back = it loops: blended)
+    float     calm_blend_ = 0.0f;              // seconds left of a slow blend: somebody who stays changed what they do (an idle clip, its loop, back to the stand)
     glm::vec3 action_ref_hips_{0.0f};          // where that clip has the hips at its end (or start), model space
     MatcherState match_;
     AirborneState air_;

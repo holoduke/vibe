@@ -104,7 +104,9 @@ ma_node_vtable g_reverb_vtable  = { reverb_node_process, nullptr, 1, 1, MA_NODE_
 // How fast the game thread's own following is (s): the loudness up and down, what is in the
 // way, the Doppler shift, the surroundings.
 constexpr float kRiseS = 0.10f, kFallS = 0.25f, kOccS = 0.30f, kDopplerS = 0.15f, kSpaceS = 0.60f;
-constexpr float kOccEveryS = 0.20f;         // a source's line to the ear is looked at this often
+constexpr float kOccEveryS = 0.20f;         // a source's line to the ear is looked at this often (the middle) ...
+constexpr float kOccNearS = 0.12f, kOccFarS = 0.50f;   // ... a loud one this often (-10 dB), a faint one this often (-50 dB)
+constexpr int   kOccPerFrame = 12;          // at most this many looks a frame (each some 15 rays): the rest wait a frame
 constexpr float kRiddenSend = 0.5f;         // the car the listener rides: this share of the surroundings' echo
 
 inline float follow(float dt, float tau) { return 1.0f - std::exp(-dt / tau); }
@@ -157,7 +159,18 @@ struct AudioEngine::Impl {
         SpatialNode node;
         sound_space::Shape shape;
         float heard = 0.0f, send = 0.0f;      // followed: the loudness and the reverb's share
+        // what is between (sound_occlusion.h): the gain and the low-pass's corner (as its log), as
+        // found and as followed; `occ` the 0..1 summary for a HUD
         float occ = 0.0f, occ_target = 0.0f, occ_wait = 0.0f;
+        float occ_gain = 1.0f, occ_gain_t = 1.0f, occ_lhz = 9.903f, occ_lhz_t = 9.903f;     // (ln 20 kHz)
+        uint16_t between = 0;
+        float occ_log_wait = 0.0f;
+        // a TRACKED VOICE's node (play_tracked): the caller sets its loudness itself (no distance
+        // law, no air, no Doppler, no reverb - as before), the node adds the direction and what is
+        // between; tone_*: the caller's own filter on top (the rain under a roof)
+        bool  own_law = false;
+        glm::vec3 at{0.0f};
+        float at_level = 0.0f, tone_gain = 1.0f, tone_hz = 20000.0f;
         float doppler = 1.0f;
         bool  fresh = true, occ_known = false;
     };
@@ -182,6 +195,7 @@ struct AudioEngine::Impl {
         bool loop = true, playing = false, stopping = false, updated = false;
     };
     std::unordered_map<uint32_t, Source*> sources;
+    std::unordered_map<uint32_t, Spatial*> tracked_sp;      // the tracked voices' nodes (by the voice's handle)
 
     // Streams (audio.h "A STREAM").
     struct Stream { StreamSource ds; ma_sound snd{}; Spatial* sp = nullptr; bool playing = false; };
@@ -196,8 +210,9 @@ struct AudioEngine::Impl {
     ReverbNode reverb;
     bool  has_reverb = false;
     sound_space::Space space_want, space_now;
-    std::function<float(glm::vec3, glm::vec3)> occlusion;
+    OcclusionProbe occlusion;
     uint32_t stagger = 0;
+    int      probes_left = 0;           // this frame's budget of looks at what is between (kOccPerFrame)
 
     std::default_random_engine rng{ std::random_device{}() };
 };
@@ -233,6 +248,8 @@ AudioEngine::~AudioEngine() {
     if (!impl_->ok) return;
     for (auto& s : impl_->oneshots) ma_sound_uninit(&s);
     for (auto& kv : impl_->tracked) { ma_sound_uninit(kv.second); delete kv.second; }
+    for (auto& kv : impl_->tracked_sp) impl_->spatial_free(kv.second);
+    impl_->tracked_sp.clear();
     for (auto*& s : impl_->resident) if (s) { ma_sound_uninit(s); delete s; s = nullptr; }
     for (auto& e : impl_->effects) {
         ma_sound_uninit(&e.sound);
@@ -311,20 +328,42 @@ AudioEngine::Heard AudioEngine::Impl::spatial_update(Spatial& s, glm::vec3 pos, 
         g = level; hz = ridden_hz;
         send = level * kRiddenSend * space_now.amount;
         s.occ = s.occ_target = 0.0f;
+        s.occ_gain = s.occ_gain_t = 1.0f; s.occ_lhz = s.occ_lhz_t = 9.903f; s.between = 0;
     } else {
-        const float dg = ss::gain(d, s.shape);
+        const float dg = s.own_law ? 1.0f : ss::gain(d, s.shape);      // (a tracked voice's loudness is its caller's)
+        // WHAT IS BETWEEN (sound_occlusion.h, the probe: vk_engine/sound_env.cpp): looked at again
+        // the sooner the louder the source is heard, within the frame's budget (a source over it
+        // waits a frame; its first look is never put off).
         s.occ_wait -= dt;
-        if (s.occ_wait <= 0.0f) {
-            s.occ_wait = kOccEveryS;
-            s.occ_target = (occlusion && dg > 0.0f && level > 0.0f) ? std::clamp(occlusion(ear, pos), 0.0f, 1.0f) : 0.0f;
-            if (!s.occ_known) { s.occ = s.occ_target; s.occ_known = true; }       // (the first look: taken as found)
+        if (s.occ_wait <= 0.0f && (probes_left > 0 || !s.occ_known)) {
+            --probes_left;
+            const float heard_now = level * dg;
+            const float t = std::clamp((std::log10((std::max)(heard_now, 1.0e-6f)) + 2.5f) / 2.0f, 0.0f, 1.0f);       // (-50 dB .. -10 dB)
+            s.occ_wait = kOccFarS + (kOccNearS - kOccFarS) * t;
+            sound_occl::Result r;
+            if (occlusion && dg > 0.0f && level > 0.0f) r = occlusion(ear, pos);
+            s.occ_target = r.blocked; s.occ_gain_t = r.gain; s.occ_lhz_t = std::log(std::clamp(r.cutoff_hz, 100.0f, 20000.0f)); s.between = r.what;
+            if (!s.occ_known) { s.occ = s.occ_target; s.occ_gain = s.occ_gain_t; s.occ_lhz = s.occ_lhz_t; s.occ_known = true; }       // (the first look: taken as found)
+            static const bool lg = std::getenv("VIBE_LOG_SOUND_OCCL") != nullptr;
+            if (lg && (s.occ_log_wait -= kOccEveryS) <= 0.0f && heard_now > 1.0e-4f) {
+                s.occ_log_wait = 1.0f;
+                log::infof("[sound-occl] source at %.0f m (%.0f, %.0f, %.0f), heard %.4f: %s", double(d), double(pos.x), double(pos.y), double(pos.z), double(heard_now), sound_occl::describe(r).c_str());
+            }
         }
-        s.occ += (s.occ_target - s.occ) * follow(dt, kOccS);
+        const float ko = follow(dt, kOccS);
+        s.occ += (s.occ_target - s.occ) * ko;
+        s.occ_gain += (s.occ_gain_t - s.occ_gain) * ko;
+        s.occ_lhz += (s.occ_lhz_t - s.occ_lhz) * ko;
         e = ss::ears(glm::dot(-n, ear_right), glm::dot(-n, ear_front), d);
-        g = level * dg * ss::occluded_gain(s.occ) * space_now.outside_gain;
-        hz = (std::min)(ss::cutoff_hz(d, s.shape.top_hz, s.shape.air_half_m) * ss::occluded_cutoff(s.occ) * (1.0f - ss::kRearDull * e.rear), space_now.outside_hz);
-        send = level * ss::send(dg) * space_now.amount * space_now.outside_gain;
+        g = level * dg * s.occ_gain * space_now.outside_gain;
+        hz = (std::min)((std::min)(ss::cutoff_hz(d, s.shape.top_hz, s.shape.air_half_m) * (1.0f - ss::kRearDull * e.rear), std::exp(s.occ_lhz)), space_now.outside_hz);
+        send = level * ss::send(dg) * space_now.amount * space_now.outside_gain * std::sqrt(s.occ_gain);       // (behind a wall a source is heard more by what comes back from round about: its echo loses half the dB)
         dop = ss::doppler(glm::dot(vel, n), glm::dot(ear_vel, n), d);
+        if (s.own_law) {        // (a tracked voice: the caller's loudness and tone, what is between, the direction - nothing else)
+            g = level * s.occ_gain * s.tone_gain * space_now.outside_gain;
+            hz = (std::min)((std::min)(std::exp(s.occ_lhz), s.tone_hz), space_now.outside_hz) * (1.0f - ss::kRearDull * e.rear);
+            send = 0.0f; dop = 1.0f;
+        }
     }
     hz = std::clamp(hz, 150.0f, 20000.0f);
     if (s.fresh) { s.doppler = dop; s.fresh = false; }
@@ -345,7 +384,7 @@ AudioEngine::Heard AudioEngine::Impl::spatial_update(Spatial& s, glm::vec3 pos, 
     s.node.dsp.set(P::DelayR, e.delay_r_s * sr);
     s.node.dsp.set(P::Send, s.send);
 
-    h.gain = s.heard; h.distance = d; h.cutoff_hz = hz; h.doppler = s.doppler; h.pan = e.pan; h.send = s.send; h.occlusion = s.occ;
+    h.gain = s.heard; h.distance = d; h.cutoff_hz = hz; h.doppler = s.doppler; h.pan = e.pan; h.send = s.send; h.occlusion = s.occ; h.between = s.between;
     return h;
 }
 
@@ -536,14 +575,15 @@ float AudioEngine::clip_seconds(ClipID id) const {
 }
 
 glm::vec3 AudioEngine::ear() const { return impl_ ? impl_->ear : glm::vec3(0.0f); }
-float AudioEngine::blocked(glm::vec3 source) const {
-    return impl_ && impl_->occlusion ? std::clamp(impl_->occlusion(impl_->ear, source), 0.0f, 1.0f) : 0.0f;
+float AudioEngine::blocked(glm::vec3 source) const { return occlusion_at(source).blocked; }
+sound_occl::Result AudioEngine::occlusion_at(glm::vec3 source) const {
+    return impl_ && impl_->occlusion ? impl_->occlusion(impl_->ear, source) : sound_occl::Result{};
 }
 
 void AudioEngine::set_space(const sound_space::Space& s)
  { if (impl_) impl_->space_want = s; }
 sound_space::Space AudioEngine::space() const { return impl_ ? impl_->space_now : sound_space::Space{}; }
-void AudioEngine::set_occlusion_probe(std::function<float(glm::vec3, glm::vec3)> fn) { if (impl_) impl_->occlusion = std::move(fn); }
+void AudioEngine::set_occlusion_probe(OcclusionProbe fn) { if (impl_) impl_->occlusion = std::move(fn); }
 
 void AudioEngine::set_listener_velocity(glm::vec3 v) {
     if (!impl_->ok) return;
@@ -588,6 +628,7 @@ void AudioEngine::set_listener(glm::vec3 pos, glm::vec3 forward) {
         const auto now = std::chrono::steady_clock::now();
         I.dt = std::clamp(std::chrono::duration<float>(now - I.last_tick).count(), 0.001f, 0.1f);
         I.last_tick = now;
+        I.probes_left = kOccPerFrame;
         const float k = follow(I.dt, kSpaceS);
         sound_space::Space& c = I.space_now; const sound_space::Space& w = I.space_want;
         c.amount += (w.amount - c.amount) * k;   c.decay_s += (w.decay_s - c.decay_s) * k;
@@ -619,12 +660,18 @@ void AudioEngine::set_listener(glm::vec3 pos, glm::vec3 forward) {
             ++it;
         }
     }
-    // Reap finished tracked voices (handle then reads as not playing).
+    // Reap finished tracked voices (handle then reads as not playing); the others are placed again
+    // through their node (what is between, where it is heard from: spatial_update, own_law).
     for (auto it = impl_->tracked.begin(); it != impl_->tracked.end();) {
+        const auto sp = impl_->tracked_sp.find(it->first);
         if (ma_sound_is_playing(it->second) == MA_FALSE) {
             ma_sound_uninit(it->second);
             delete it->second;
+            if (sp != impl_->tracked_sp.end()) { impl_->spatial_free(sp->second); impl_->tracked_sp.erase(sp); }
             it = impl_->tracked.erase(it);
+        } else if (sp != impl_->tracked_sp.end()) {
+            impl_->spatial_update(*sp->second, sp->second->at, glm::vec3(0.0f), sp->second->at_level, 0.0f);
+            ++it;
         } else {
             ++it;
         }
@@ -727,15 +774,23 @@ uint32_t AudioEngine::play_tracked(ClipID id, glm::vec3 pos, float volume,
     const std::string& path = impl_->clip_paths[idx];
     if (path.empty()) return 0;
     ma_sound* s = new ma_sound;
-    if (ma_sound_init_from_file(&impl_->engine, path.c_str(), MA_SOUND_FLAG_DECODE,
-                                nullptr, nullptr, s) != MA_SUCCESS) {
+    // Through a node of its own as every placed sound (what is between, the direction: spatial_update
+    // with own_law - the caller's loudness stays the caller's). Without a node: miniaudio's panning.
+    Impl::Spatial* sp = impl_->spatial_new(sound_space::Shape{});
+    if (sp) {
+        sp->own_law = true; sp->at = pos; sp->at_level = volume;
+        if (!impl_->sound_into(*sp, path, s)) { impl_->spatial_free(sp); delete s; return 0; }
+    } else if (ma_sound_init_from_file(&impl_->engine, path.c_str(), MA_SOUND_FLAG_DECODE,
+                                       nullptr, nullptr, s) != MA_SUCCESS) {
         delete s;
         return 0;
     }
-    ma_sound_set_attenuation_model(s, ma_attenuation_model_none);
-    ma_sound_set_doppler_factor(s, 0.0f);
-    ma_sound_set_position(s, pos.x, pos.y, pos.z);
-    ma_sound_set_volume(s, volume);
+    if (!sp) {
+        ma_sound_set_attenuation_model(s, ma_attenuation_model_none);
+        ma_sound_set_doppler_factor(s, 0.0f);
+        ma_sound_set_position(s, pos.x, pos.y, pos.z);
+        ma_sound_set_volume(s, volume);
+    }
     ma_sound_set_pitch(s, rate);
     if (start_s > 0.0f) {
         ma_uint32 sr = 0;
@@ -747,6 +802,7 @@ uint32_t AudioEngine::play_tracked(ClipID id, glm::vec3 pos, float volume,
     const uint32_t h = impl_->next_handle++;
     if (impl_->next_handle == 0) impl_->next_handle = 1;
     impl_->tracked[h] = s;
+    if (sp) { impl_->tracked_sp[h] = sp; impl_->spatial_update(*sp, pos, glm::vec3(0.0f), volume, 0.0f); }
     return h;
 }
 
@@ -754,8 +810,27 @@ void AudioEngine::set_voice(uint32_t h, glm::vec3 pos, float volume) {
     if (!impl_->ok) return;
     auto it = impl_->tracked.find(h);
     if (it == impl_->tracked.end()) return;
+    if (const auto sp = impl_->tracked_sp.find(h); sp != impl_->tracked_sp.end()) { sp->second->at = pos; sp->second->at_level = volume; return; }
     ma_sound_set_position(it->second, pos.x, pos.y, pos.z);
     ma_sound_set_volume(it->second, volume);
+}
+
+bool AudioEngine::voice_heard(uint32_t h, Heard& out) const {
+    if (!impl_ || !impl_->ok) return false;
+    const auto sp = impl_->tracked_sp.find(h);
+    if (sp == impl_->tracked_sp.end()) return false;
+    const Impl::Spatial& s = *sp->second;
+    out.gain = s.heard; out.distance = glm::distance(s.at, impl_->ear); out.cutoff_hz = std::exp(s.occ_lhz);
+    out.occlusion = s.occ; out.between = s.between; out.doppler = 1.0f;
+    return true;
+}
+
+void AudioEngine::set_voice_tone(uint32_t h, float gain, float lowpass_hz) {
+    if (!impl_ || !impl_->ok) return;
+    if (const auto sp = impl_->tracked_sp.find(h); sp != impl_->tracked_sp.end()) {
+        sp->second->tone_gain = (std::max)(gain, 0.0f);
+        sp->second->tone_hz = std::clamp(lowpass_hz > 0.0f ? lowpass_hz : 20000.0f, 150.0f, 20000.0f);
+    }
 }
 
 void AudioEngine::play_effect(ClipID id, glm::vec3 pos, float volume, float pitch,

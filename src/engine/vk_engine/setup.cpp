@@ -29,6 +29,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "engine/vk_engine/prim_stats.h"     // (VIBE_LOG_PRIMS: triangles by kind)
 
 namespace vibe {
 
@@ -179,6 +180,7 @@ void VulkanEngine::init_vulkan() {
     base_feats.fragmentStoresAndAtomics = VK_TRUE;
     base_feats.shaderInt16 = VK_TRUE;
     base_feats.shaderInt64 = VK_TRUE;   // screen-space displacement: 64-bit words (ssdm_raster.comp)
+    base_feats.pipelineStatisticsQuery = VK_TRUE;   // (VIBE_LOG_PRIMS: triangles by kind - prim_stats.cpp)
 
     vkb::PhysicalDeviceSelector selector{ vkb_inst };
     auto phys_ret = selector.set_minimum_version(1, 3)
@@ -826,6 +828,7 @@ void VulkanEngine::prof_begin_frame(VkCommandBuffer cmd, uint32_t slot) {
             return;
         }
     }
+    prims::frame_begin(device_, cmd, slot);       // (VIBE_LOG_PRIMS: prim_stats.cpp)
     prof_slot_ = slot & 1u;
     prof_count_[prof_slot_] = 0;
     vkCmdResetQueryPool(cmd, prof_pool_, prof_slot_ * kProfMaxMarks, kProfMaxMarks);
@@ -845,6 +848,7 @@ void VulkanEngine::prof_mark(VkCommandBuffer cmd, const char* name) {
 
 void VulkanEngine::prof_read_slot(uint32_t slot) {
     slot &= 1u;
+    prims::read(device_, slot);
     if (!prof_pool_ || !prof_valid_[slot] || prof_count_[slot] < 2) return;
     uint64_t ts[kProfMaxMarks] = {};
     const uint32_t n = prof_count_[slot];
@@ -891,9 +895,11 @@ void VulkanEngine::prof_log() {
     std::snprintf(buf, sizeof(buf), " | sum=%.2f", total);
     s += buf;
     log::info(s.c_str());
+    prims::log_line();
 }
 
 void VulkanEngine::destroy_gpu_query_pool() {
+    prims::destroy(device_);
     if (prof_pool_) {
         vkDestroyQueryPool(device_, prof_pool_, nullptr);
         prof_pool_ = VK_NULL_HANDLE;

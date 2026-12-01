@@ -77,8 +77,22 @@ vec3 people_wounds(vec3 col, vec3 p, int base) {
     return col;
 }
 
+// A PARAMEDIC'S REFLECTIVE BANDS (2026-12-01; player_body.cpp people_look, Dress::Medic: L3.a = -1): two
+// bands of silver-grey tape round the jacket (chest and waist height, arms included) and two round the
+// trousers' legs above the boots - at heights in the body's own space (p: feet at 0), so they stay level
+// as the person walks.
+vec3 people_medic_bands(vec3 col, vec2 vuv, int base, vec3 p) {
+    int region = int(floor(vuv.x * 0.25));
+    if ((region != 3 && region != 4) || people_rows[base + kPeopleLookRow + 3].a > -0.5) return col;
+    float y = p.y;
+    float band = region == 3 ? max(step(abs(y - 1.20), 0.030), step(abs(y - 1.03), 0.030))
+                             : max(step(abs(y - 0.33), 0.026), step(abs(y - 0.22), 0.026));
+    if (band > 0.5) { g_people_rough = 0.32; return vec3(0.62, 0.63, 0.62); }
+    return col;
+}
+
 vec3 people_surface(sampler2D atlas, vec2 vuv, int base, inout vec3 N, vec3 p) {
-    return people_wounds(people_surface_base(atlas, vuv, base, N), p, base);
+    return people_wounds(people_medic_bands(people_surface_base(atlas, vuv, base, N), vuv, base, p), p, base);
 }
 
 vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {

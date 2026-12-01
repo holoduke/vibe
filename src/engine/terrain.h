@@ -136,6 +136,12 @@ constexpr float kTowerX = 1768.0f, kTowerZ = 4096.0f, kTowerH = 66.0f;
 //  over the terrain lets its stones, relief and grass through - the rule of every paved place)
 constexpr float kTowerGround = kTowerH - 0.45f;
 constexpr float kTowerRect[4] = { 1684.0f, 4020.0f, 1878.0f, 4172.0f };
+// The hospital's plot (tools/hospital/make_hospital.py; rocket.cpp places it; npc/medic.h runs its
+// ambulances): north of the tower's, touching it, at the same level - the tower's terrace runs on over it
+// (terrain.cpp wm::tower, shaders/world_map.glsl wm_tower: keep in step). Its road comes in at the east
+// edge's middle from the south highway (highway.cpp). x0, z0, x1, z1; the middle (the model's origin).
+constexpr float kHospitalRect[4] = { 1720.0f, 3900.0f, 1878.0f, 4020.0f };
+constexpr float kHospitalX = 1799.0f, kHospitalZ = 3960.0f;
 constexpr float kStationRect[4] = { 1586.0f, 507.0f, 1643.0f, 583.0f };
 // East of this x (the plot's edge and its kerb) the ground leaves the terrace's level and runs
 // as a straight ramp to the road's verge: highway.cpp ground(), terrain_rm_noise_road.glsl

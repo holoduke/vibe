@@ -10,7 +10,9 @@ add_executable(vibe_tests
     test_region_tile.cpp
     test_terrain_keep.cpp
     test_npc.cpp
+    test_medic.cpp
     test_sound_space.cpp
+    test_sound_occlusion.cpp
     test_glass.cpp
     test_car_damage.cpp
     test_car_damage_where.cpp
@@ -20,12 +22,18 @@ add_executable(vibe_tests
     test_water_course.cpp
     test_water_solver.cpp
     test_flight.cpp
+    test_static_cells.cpp
+    test_mesh_lod.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/mesh_lod.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/water_course.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/log.cpp
 )
 
 target_link_libraries(vibe_tests PRIVATE
     vibe_core
+    meshoptimizer
+    Vulkan::Vulkan
+    GPUOpen::VulkanMemoryAllocator
     Catch2::Catch2WithMain
 )
 

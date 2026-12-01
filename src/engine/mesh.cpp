@@ -196,6 +196,7 @@ Mesh create_mesh_from_data(VkDevice device, VmaAllocator alloc, VkQueue queue,
     m.index_alloc = ibo.alloc;
     m.vertex_count = vert_count;
     m.index_count = idx_count;
+    m.index_capacity = idx_count;
     return m;
 }
 

@@ -1,0 +1,178 @@
+{
+  "comment": "engine frame: +y up, front = -z, +x = right; metres. body.mesh origin = on the ground under the middle of the wheelbase",
+  "wheel_radius": 0.34,
+  "wheel_width": 0.215,
+  "wheelbase": 3.3,
+  "track": 1.7,
+  "wheel_mesh_axle_axis": [
+    1,
+    0,
+    0
+  ],
+  "wheel_mesh_outer_side": "+x (draw as is on the right, rotated 180 deg about y on the left)",
+  "wheels": {
+    "front_left": [
+      -0.85,
+      0.34,
+      -1.65
+    ],
+    "front_right": [
+      0.85,
+      0.34,
+      -1.65
+    ],
+    "rear_left": [
+      -0.85,
+      0.34,
+      1.65
+    ],
+    "rear_right": [
+      0.85,
+      0.34,
+      1.65
+    ]
+  },
+  "seat_driver": [
+    -0.55,
+    1.47,
+    -0.15
+  ],
+  "seat_passenger": [
+    0.55,
+    1.47,
+    -0.15
+  ],
+  "hip_driver": [
+    -0.55,
+    0.95,
+    -0.15
+  ],
+  "pedal_gas": [
+    -0.295,
+    0.66,
+    -0.8
+  ],
+  "floor_y": 0.55,
+  "foot_rest": [
+    -0.7,
+    -0.65
+  ],
+  "seat_back_deg": 7.0,
+  "legs": 0.0,
+  "steering_hub": [
+    -0.55,
+    1.3,
+    -0.57
+  ],
+  "steering_axis": [
+    0.0,
+    0.84805,
+    0.52992
+  ],
+  "steering_tilt_deg": 58.0,
+  "steering_mesh_axis": [
+    0,
+    0,
+    1
+  ],
+  "steering_placement": "spin about mesh +z, then rotate about +x by -steering_tilt_deg, then translate to steering_hub",
+  "headlights": [
+    [
+      -0.7,
+      0.85,
+      -2.5632
+    ],
+    [
+      0.7,
+      0.85,
+      -2.5632
+    ]
+  ],
+  "tail_lights": [
+    [
+      -0.9041,
+      1.3041,
+      2.6781
+    ],
+    [
+      0.9041,
+      1.3041,
+      2.6781
+    ]
+  ],
+  "exit_left": [
+    -2.0183,
+    0.0,
+    -0.05
+  ],
+  "exit_right": [
+    2.0183,
+    0.0,
+    -0.05
+  ],
+  "bounds_min": [
+    -1.3002,
+    0.24,
+    -2.6
+  ],
+  "bounds_max": [
+    1.3002,
+    2.49,
+    2.7743
+  ],
+  "bounds_note": "bounds are of the whole body.mesh, door mirrors included; without the mirrors it is 2.037 wide",
+  "collision_boxes": [
+    {
+      "name": "nose",
+      "center": [
+        0.0,
+        0.78,
+        -1.79
+      ],
+      "half_extents": [
+        1.0183,
+        0.42,
+        0.79
+      ]
+    },
+    {
+      "name": "body",
+      "center": [
+        0.0,
+        1.33,
+        0.8515
+      ],
+      "half_extents": [
+        1.0183,
+        0.97,
+        1.8515
+      ]
+    },
+    {
+      "name": "windscreen",
+      "center": [
+        0.0,
+        1.41,
+        -1.31
+      ],
+      "half_extents": [
+        0.95,
+        0.21,
+        0.31
+      ]
+    },
+    {
+      "name": "header",
+      "center": [
+        0.0,
+        1.835,
+        -1.125
+      ],
+      "half_extents": [
+        0.95,
+        0.215,
+        0.125
+      ]
+    }
+  ]
+}

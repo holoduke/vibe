@@ -64,11 +64,8 @@ void main() {
         // the room and the glass over it, self-lit): what it gives from afar - the rooms' average
         // (interior_window_room_mean, the same the mesh fades to), the sky mirrored by the angle.
         vec3  V = normalize(pc.cam.xyz - surf);
-        vec3  room = interior_window_room_mean(night);
-        float F = 0.05 + 0.95 * pow(1.0 - clamp(dot(V, nrm), 0.0, 1.0), 5.0);
-        vec3  r = reflect(-V, nrm);
-        vec3  sky = scene.sky_color.rgb * mix(0.55, 1.15, clamp(r.y * 0.5 + 0.5, 0.0, 1.0));
-        e = room * vec3(0.72, 0.82, 0.86) * (1.0 - F) + sky * F * mix(1.0, 0.25, night) + 1e-4;
+        // (the glass and what it mirrors as the mesh has them: interior_window.glsl iw_glass)
+        e = iw_glass(interior_window_room_mean(night, nrm), -V, nrm, night, 0.0) + 1e-4;
     }
     // (VIBE_PART_IMP_DEBUG=1: the baked colour unlit, 2: the normal, 3: the sun on the normal)
     if (pc.params.y > 0.5) e = pc.params.y > 2.5 ? vec3(max(dot(nrm, normalize(scene.sun_direction.xyz)), 0.0) * 0.8 + 0.05)

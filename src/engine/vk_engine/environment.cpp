@@ -27,6 +27,7 @@
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/spacejets.h"
+#include "engine/vk_engine/state/sound_env.h"
 #include "engine/globe.h"
 #include "engine/audio.h"
 #include "engine/world_sound.h"
@@ -556,8 +557,9 @@ void VulkanEngine::apply_environment(float dt) {
     rt_.atmosphere_intensity = base.atmosphere_intensity * sky_k * sky_dim / direct;
     // VIBE_LOG_ENV=1: what the light is made of, every 60 frames (to find what differs between runs).
     { static int n = 0; if (std::getenv("VIBE_LOG_ENV") && (n++ % 60) == 0)
-        log::infof("[env] tod %.3f elev %.2f pitch %.2f yaw %.2f sun_k %.3f sky_k %.3f overcast %.3f rain %.3f dark %.3f direct %.3f sun_I %.3f atm %.3f cloud_sh %.3f night %.2f",
-                   rt_.time_of_day, env_->sun_elev, pitch, yaw, sun_k, sky_k, overcast, rain, wx_cur_.dark, direct, rt_.sun_intensity, rt_.atmosphere_intensity, env_->cloud_shadow_k, env_->night); }
+        log::infof("[env] tod %.3f elev %.2f pitch %.2f yaw %.2f sun_k %.3f sky_k %.3f overcast %.3f rain %.3f dark %.3f direct %.3f sun_I %.3f atm %.3f cloud_sh %.3f night %.2f snow %.3f wet %.3f winter %.2f",
+                   rt_.time_of_day, env_->sun_elev, pitch, yaw, sun_k, sky_k, overcast, rain, wx_cur_.dark, direct, rt_.sun_intensity, rt_.atmosphere_intensity, env_->cloud_shadow_k, env_->night,
+                   env_->snow, env_->wet, season_w_[3]); }
     const float sky_lum = glm::dot(base.sky_color, glm::vec3(0.2126f, 0.7152f, 0.0722f));
     rt_.sky_color = glm::mix(base.sky_color, glm::vec3(0.92f, 0.96f, 1.04f) * sky_lum, overcast * 0.85f) * amb_k;
     env_->amb_k = amb_k;
@@ -574,6 +576,9 @@ void VulkanEngine::apply_environment(float dt) {
     rt_.cloud_density = base.cloud_density * glm::mix(1.0f, 2.4f, overcast) * (1.0f + 0.6f * rain);
     rt_.cloud_speed = base.cloud_speed * glm::mix(1.0f, 3.2f, wind_k);
     rt_.fog_density = base.fog_density * (1.0f + 0.6f * overcast + 2.0f * rain + 6.0f * wx_cur_.fog + 1.5f * wx_cur_.snowfall);
+    // The distance haze thickens with the same weather (ground_haze.glsl: a clear day sees 20 km and more,
+    // fog a few) - 2026-12-01, one haze, thinned for clear weather.
+    env_->haze_k = std::clamp(1.0f + 0.6f * overcast + 2.0f * rain + 6.0f * wx_cur_.fog + 1.5f * wx_cur_.snowfall, 1.0f, 8.0f);
     rt_.grass_wind = base.grass_wind * glm::mix(1.0f, 2.6f, wind_k);
     env_->wind_scale = glm::mix(1.0f, 2.4f, wind_k);
 
@@ -644,10 +649,20 @@ void VulkanEngine::tick_rain_audio(float rain) {
     if (!audio_) return;
     const bool under = rt_.water_enabled && current_frame_view_.eye_pos.y < water_surface_y(current_frame_view_.eye_pos.x, current_frame_view_.eye_pos.z);
     const float vol = under ? 0.0f : glm::clamp(rain, 0.0f, 1.0f) * 0.9f;
-    const glm::vec3 pos = player_.eye_position() + glm::vec3(0.0f, 1.0f, 0.0f);
+    // (at the ear: the rain is all round, nothing is between it and the ear but the listener's own
+    // roof - which is this function's: sound_occlusion leaves a source at the ear alone)
+    const glm::vec3 pos = audio_->ear();
     if (vol < 0.01f) {
         for (auto& h : rain_voice_) if (h) { world_sound_->stop_voice(h, 0.5f); h = 0; }
         return;
+    }
+    // UNDER A ROOF (the sound environment's enclosure, sound_env.cpp): in a car's cabin the rain drums on
+    // the roof and the glass - nearly as loud, the hiss of the open air gone; open doors and windows (or
+    // the open jeep) let the open air back in. In a room it is the roof and the windows: quieter, duller.
+    float tone_g = 1.0f, tone_hz = 20000.0f;
+    if (sound_env_ && !sound_env_->occl_off) {
+        if (sound_env_->cabin) { const float o = sound_env_->cabin_open; tone_g = 0.85f + 0.15f * o; tone_hz = std::exp(glm::mix(std::log(2400.0f), std::log(20000.0f), o)); }
+        else if (sound_env_->room) { tone_g = 0.40f; tone_hz = 1500.0f; }
     }
     for (int i = 0; i < 2; ++i) {
         if (!rain_voice_[i] || !world_sound_->voice_playing(rain_voice_[i])) {
@@ -657,6 +672,7 @@ void VulkanEngine::tick_rain_audio(float rain) {
         } else {
             world_sound_->set_voice(rain_voice_[i], pos, vol);
         }
+        world_sound_->set_voice_tone(rain_voice_[i], tone_g, tone_hz);
     }
 }
 

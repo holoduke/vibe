@@ -481,6 +481,7 @@ float g_bake_cam_d = 0.0;       // the level's distance, where the material asks
 // up through the earth stone by stone, and sand lies in the scan's hollows first, instead of
 // the bands fading through each other (rm_height_blend). -1: plain cross-fades.
 float g_mat_h = -1.0, g_mat_hk = 0.0;
+#include "sandstone_region.glsl"   // where the white sandstone is (sand_ground): getMaterial's sandy-cream ground
 float rm_band(float h_under, float h_over, float w) {
     if (g_mat_h < 0.0 || g_mat_hk <= 0.0 || w <= 0.001 || w >= 0.999) return w;
     return mix(w, rm_height_blend(h_under, h_over, w), g_mat_hk);
@@ -588,6 +589,30 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
         col = mix(col, fl, fw);
     }
 #endif
+
+    // THE WHITE SANDSTONE COUNTRY (sandstone_region.glsl sand_ground; the formations on it:
+    // rock_sandstone.cpp): the ground between the formations is sand weathered out of them -
+    // cream, a little pink in places - lying in the scan's hollows first; steep ground there is
+    // the pale rock itself. Its grass is thinned where the grass mask is made (terrain_textures.cpp).
+    {
+        float sw = sand_ground(pos.xz);
+        if (sw > 0.001) {
+            // (2026-12-01, second pass - "a flat, bland near-white": warm buff sand, its tone wandering
+            //  at three scales between buff, a pinkish and a pale cream; drifts of paler wind-blown
+            //  sand; darker, damper sand in the hollows - the scan's low places and the slow dips)
+            float sn = tile_noise2(pos.xz, 0.07, vec2(19.0)), sn2 = tile_noise2(pos.xz, 0.011, vec2(23.0)), sn3 = tile_noise2(pos.xz, 0.33, vec2(29.0));
+            vec3  buff  = vec3(0.47, 0.35, 0.22), pinkb = vec3(0.50, 0.33, 0.24), pale = vec3(0.56, 0.47, 0.33);
+            vec3  sandc = mix(buff, pinkb, smoothstep(0.50, 0.80, sn2));
+            sandc = mix(sandc, pale, smoothstep(0.55, 0.85, sn) * 0.7);                     // drifts
+            sandc *= mix(0.88, 1.08, sn3);
+            float hollow = (g_mat_h >= 0.0 ? smoothstep(0.45, 0.15, g_mat_h) : 0.0) * 0.6 + smoothstep(0.45, 0.25, sn) * 0.4;
+            sandc = mix(sandc, sandc * vec3(0.72, 0.66, 0.62), clamp(hollow, 0.0, 1.0) * 0.8);   // damp hollows
+            vec3  srock = mix(vec3(0.46, 0.36, 0.25), vec3(0.52, 0.38, 0.28), sn2) * mix(0.85, 1.05, sn);
+            float flat_s = smoothstep(0.55, 0.85, slope);
+            col = mix(col, srock, sw * (1.0 - flat_s) * 0.85);
+            col = mix(col, sandc, rm_band(g_mat_h, 0.42, sw * flat_s * (1.0 - 0.5 * grass_amt)));
+        }
+    }
 
     // Two-region shore tint — grass-area gets one colour, bare-
     // terrain gets another. Both fade smoothly with height above the

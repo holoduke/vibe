@@ -107,6 +107,11 @@ vec3 atmo_sun_illum() {
     // albedo * E * N.L), Hillaire LUTs are per unit PHYSICAL illuminance.
     return pc.sun_color.rgb * pc.sun_color.a * pc.atmo.y * 3.14159265;
 }
+// How much of the aerial-perspective volume an object gets on top of the ground haze it already has
+// (ground_haze.glsl): none near the ground - one haze there - all of it from 4 km up, where the
+// ground haze has thinned to the clear air and the volume is the real atmosphere (aerial_scale eases
+// to 1 over the same heights: atmosphere.cpp).
+float aerial_obj_w() { return smoothstep(0.3, 4.0, pc.atmo.z - 6360.0); }
 // Sky radiance from the sky-view LUT + a transmittance-tinted sun disc.
 // ---- The planet, seen from high up -----------------------------------
 // Below about a kilometre nothing here is used (the sky is exactly what it
@@ -396,7 +401,7 @@ vec4 planet_surface(vec3 dir, vec3 sun) {
     // (as the raymarched landscape in front of it gets it: the volume over the first 1.5 km, then the
     // slow ground haze of terrain_raymarch.frag rm_haze_dist, toward the colour of fully hazed air)
     vec2 uvh = gl_FragCoord.xy * pc.viewport.zw;
-    vec4 ap = atmo_aerial(uvh, min(t, 1.2));
+    vec4 ap = mix(vec4(0.0, 0.0, 0.0, 1.0), atmo_aerial(uvh, min(t, 1.2)), aerial_obj_w());     // (one haze near the ground: aerial_obj_w)
     // (the haze colour of terrain_raymarch.frag: grey by day, dark at night)
     // (pc.sun_dir is the moon at night: go by how much light there is)
     // (2026-11-23: the sky just over the horizon that way, as ground_haze.glsl has it now -
@@ -411,7 +416,7 @@ vec4 planet_surface(vec3 dir, vec3 sun) {
         hazed = textureLod(u_atmo_sky, skyview_uv(0.03, haz), 0.0).rgb * atmo_sun_illum();
     }
     float tm = t * 1000.0 * min(1.0, 2.5 / max(alt, 0.001));         // the part of the ray in the hazy air near the ground
-    vec3 ext = exp(-((tm > 1500.0) ? 1500.0 + (tm - 1500.0) * 0.004 : tm) * 0.00025 * vec3(1.0, 1.3, 2.0));
+    vec3 ext = exp(-((tm > 1500.0) ? 1500.0 + (tm - 1500.0) * 0.004 : tm) * vec3(0.00019, 0.000213, 0.000247));      // (ground_haze.glsl kGroundHazeClear: keep in step; clear weather - compose has not the weather's haze_k)
     ext = mix(ext, vec3(1.0), smoothstep(20.0, 80.0, alt));          // from space: the veil in atmo_sky is the air
     vec3 seen = lit * T * ap.a + ap.rgb * atmo_sun_illum();
     return vec4(seen * ext + hazed * (1.0 - ext), k);
@@ -1433,7 +1438,10 @@ void main() {
         // (2026-11-30: a far landmark - a tower 10 km off - takes the same capped haze as the mountains behind it.
         //  By its real distance it was gone altogether at the haze the player has set, lit windows and all, while
         //  the mountains at the same distance stood clear: the two are seen side by side and must agree.)
-        vec4 ap = atmo_aerial(uvp, min(obj_dist, 1200.0) * 0.001);
+        // (ONE HAZE, 2026-12-01: near the ground every object already has its haze - ground_haze.glsl, in the
+        //  deferred pass and the raymarched ground, which carries this volume's share now. Laid on again here it
+        //  counted the same air twice. It eases in from 300 m up, where the ground haze thins: aerial_obj_w.)
+        vec4 ap = mix(vec4(0.0, 0.0, 0.0, 1.0), atmo_aerial(uvp, min(obj_dist, 1200.0) * 0.001), aerial_obj_w());
         hdr_obj = hdr_obj * ap.a + ap.rgb * atmo_sun_illum() * obj_w;
     }
     // From the air: the raymarched landscape hands over to the planet's far

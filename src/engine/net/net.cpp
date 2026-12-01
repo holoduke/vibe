@@ -33,7 +33,7 @@ struct MsgCar     { uint8_t type; uint32_t id; uint32_t t; uint8_t t_frac; Packe
 struct MsgPlane   { uint8_t type; uint32_t id; PackedPlane p; };                                // (id: its flyer)
 #pragma pack(pop)
 
-enum : uint8_t { kMsgState = 1, kMsgSnap = 2, kMsgEvent = 3, kMsgHello = 4, kMsgWorld = 5, kMsgCar = 6, kMsgNpc = 7, kMsgCarDamage = 8, kMsgPlane = 9 };
+enum : uint8_t { kMsgState = 1, kMsgSnap = 2, kMsgEvent = 3, kMsgHello = 4, kMsgWorld = 5, kMsgCar = 6, kMsgNpc = 7, kMsgCarDamage = 8, kMsgPlane = 9, kMsgMedic = 10 };
 constexpr uint8_t kVersion = kProtocolVersion;
 
 // VIBE_NET_PORT=<n>: another discovery port (game ports follow it), so test instances on a
@@ -313,6 +313,21 @@ void Session::send_npc(const uint8_t* data, size_t size) {
     d_->send_all(buf, 1 + size, false);
 }
 
+void Session::send_medic(const uint8_t* data, size_t size) {
+    if (!d_->host || role_ != Role::Host || !data || size == 0 || size > kMaxMedicBytes) return;
+    uint8_t buf[1 + kMaxMedicBytes];
+    buf[0] = kMsgMedic;
+    std::memcpy(buf + 1, data, size);
+    d_->send_all(buf, 1 + size, false);
+}
+
+bool Session::take_medic(std::vector<uint8_t>& out) {
+    if (!medic_new_) return false;
+    medic_new_ = false;
+    out = medic_;
+    return true;
+}
+
 void Session::send_car_damage(const uint8_t* data, size_t size) {
     if (!d_->host || !data || size == 0 || size > kMaxCarDamageBytes) return;
     uint8_t buf[1 + kMaxCarDamageBytes];
@@ -492,6 +507,8 @@ void Session::update(double now, const PlayerState& local) {
             } else if (type == kMsgNpc && len > 1 && len <= 1 + kMaxNpcBytes) {
                 // (only the host's word counts; what is in it is npc::World::apply's to check)
                 if (ev.peer == d_->server) { npc_.assign(data + 1, data + len); npc_new_ = true; }
+            } else if (type == kMsgMedic && len > 1 && len <= 1 + kMaxMedicBytes) {
+                if (ev.peer == d_->server) { medic_.assign(data + 1, data + len); medic_new_ = true; }      // (only the host's; npc::Medic::apply checks it)
             } else if (type == kMsgWorld && len == sizeof(MsgWorld)) {
                 MsgWorld m; std::memcpy(&m, data, sizeof(m));
                 // host: only requests from clients; client: only from the host

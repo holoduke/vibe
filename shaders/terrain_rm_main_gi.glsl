@@ -284,34 +284,11 @@
         float sh_w[4] = float[4](1.0, 1.0, 1.0, 1.0);
         int   li_n = 0;
         if (vl) {
-            int K = int(scene.lp_params.w);
+            // (all exactly when at most four reach here; else the strongest K + one stratified pick:
+            //  light_list.glsl vl_select)
+            int K = vl_K();
             if (K < 0) K = (scene.rt_flags.x & 2) != 0 ? 1 : 2;
-            K = min(K, 3);
-            int   tk_i[3] = int[3](-1, -1, -1);
-            float tk_w[3] = float[3](0.0, 0.0, 0.0);
-            int   sel = -1;
-            float wsum = 0.0, wsel = 0.0;
-            float u = fract(sin(dot(lseed, vec2(27.619, 57.583))) * 43758.5453);
-            uint vfirst, vcount;
-            if (vl_cell(pos, vfirst, vcount)) {
-                for (uint k = 0u; k < vcount; ++k) {
-                    int   ci = vl_ref(vfirst + k);
-                    float cw = vl_weight(vl_light(ci), pos, nor, nor);
-                    if (cw <= 0.0) continue;
-                    for (int t = 0; t < 3; ++t) {
-                        if (t >= K) break;
-                        if (cw > tk_w[t]) { int ti = tk_i[t]; float tw = tk_w[t]; tk_i[t] = ci; tk_w[t] = cw; ci = ti; cw = tw; }
-                    }
-                    if (ci < 0 || cw <= 0.0) continue;
-                    wsum += cw;
-                    float pr = cw / wsum;
-                    if (u < pr) { sel = ci; wsel = cw; u = u / pr; }
-                    else        { u = (u - pr) / max(1.0 - pr, 1e-6); }
-                }
-            }
-            for (int t = 0; t < 3; ++t)
-                if (t < K && tk_i[t] >= 0) { sh_i[li_n] = tk_i[t]; ++li_n; }
-            if (sel >= 0) { sh_i[li_n] = sel; sh_w[li_n] = min(wsum / max(wsel, 1e-8), 32.0); ++li_n; }
+            li_n = vl_select(pos, nor, nor, K, vl_ign(gl_FragCoord.xy, scene.rt_flags.w, 0.0), sh_i, sh_w);
         } else {
             li_n = int(scene.lamp_info.y + 0.5);
         }
@@ -336,12 +313,10 @@
             float ndl = (lfl & VL_FLAG_GLOW) != 0 ? max(0.3 + 0.7 * dot(nor, ld), 0.0) : max(dot(nor, ld), 0.0);
             if (ndl <= 0.0) continue;
             if ((lfl & VL_FLAG_SHADOW) != 0) {
-                vec3 jit = fract(sin(vec3(dot(lseed, vec2(12.9898, 78.233)) + float(li) * 3.1,
-                                          dot(lseed, vec2(39.3468, 11.135)) + float(li) * 5.7,
-                                          dot(lseed, vec2(73.1560, 52.235)) + float(li) * 9.3)) * 43758.5453) - 0.5;
-                vec3 tj = Lr.pos_reach.xyz + jit * (2.0 * lrad) - pos;
-                float dj = length(tj);
-                if (any_hit_no_terrain(pos + nor * 0.08, tj / max(dj, 1e-3), max(dj - max(2.6 * lrad, 0.10), 0.05))) continue;
+                float tsh;      // (a point on the lamp's disc, the ray ending clear of its fixture: light_list.glsl vl_shadow_ray)
+                vec3 dsh = vl_shadow_ray(pos, Lr.pos_reach.xyz, lrad, vl_ign(gl_FragCoord.xy, scene.rt_flags.w, 1.0 + float(li) * 3.0),
+                                         vl_ign(gl_FragCoord.xy, scene.rt_flags.w * 3, 2.0 + float(li) * 3.0), tsh);
+                if (any_hit_no_terrain(pos + nor * 0.08, dsh, tsh)) continue;
             }
             // The lawn's own blades shade the ground from the light (the same
             // blade field the sun uses): exact near the camera, an averaged

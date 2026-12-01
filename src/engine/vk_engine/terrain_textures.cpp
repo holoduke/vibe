@@ -16,6 +16,7 @@
 #include "engine/terrain.h"
 #include "engine/texture.h"
 #include "engine/water_course.h"
+#include "engine/vk_engine/rock_sandstone.h"   // (sand_ground: the grass is thin in the sandstone country)
 
 #include <GLFW/glfw3.h>
 
@@ -763,6 +764,23 @@ void VulkanEngine::init_grass_mask_texture() {
                     uint8_t& r = grass_mask_data_[(size_t(mz) * dim + mx) * 2];
                     r = uint8_t(float(r) * glm::smoothstep(0.0f, 1.5f, d));
                 }
+        }
+    }
+    // ... and thin in the white sandstone country (rock_sandstone.h sand_ground; the ground there is
+    // sandy cream - getMaterial): a few dry tufts left between the formations.
+    if (!grass_mask_data_.empty() && !std::getenv("VIBE_NO_SANDSTONE_GROUND")) {
+        const float cell = kWorldSide / float(dim);
+        for (int mz = 0; mz < dim; ++mz) {
+            const float wz = (float(mz) + 0.5f) * cell - 0.5f * kWorldSide;
+            if (wz < -160.0f || wz > 810.0f) continue;
+            for (int mx = 0; mx < dim; ++mx) {
+                const float wx = (float(mx) + 0.5f) * cell - 0.5f * kWorldSide;
+                if (wx < -130.0f) continue;
+                const float sw = rockf::sand_ground(wx, wz);
+                if (sw <= 0.0f) continue;
+                uint8_t& r = grass_mask_data_[(size_t(mz) * dim + mx) * 2];
+                r = uint8_t(float(r) * (1.0f - 0.85f * glm::smoothstep(0.15f, 0.7f, sw)));
+            }
         }
     }
     // VIBE_DUMP_GRASS=<x>,<z>: the grass mask's presence round that place, 3 m apart (0..255), to the log.

@@ -24,6 +24,7 @@ struct VulkanEngine::EnvState {
     float sky_pitch = 0.0f, sky_yaw = 0.0f, sky_ease = 1.0f;
     bool  moon_light = false;     // the night sky model in use: moon (true) or the glow of the sun under the horizon
     float amb_k = 1.0f;          // night fill-light factor (1 by day and on a clear full-moon night)
+    float haze_k = 1.0f;         // the weather's thickening of the distance haze (1 clear; ground_haze.glsl via scene.atmo_params.z)
     float moon_vis = 1.0f;       // moon not hidden by terrain from the player (eased 0..1)
     float moon = 1.0f;           // moonlight in the sky right now, 0..1 (phase, height, setting)
     // Where the moon and the real sun stand (unit vectors toward them; the moon is drawn as a

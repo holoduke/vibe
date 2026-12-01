@@ -237,8 +237,9 @@ void CharacterAnimator::gesture_layer(const CharacterAnimationInput& in, float d
         gest_ = g;
         gest_t_ = 0.0f;
         const float r = rnd();
-        gest_dur_ = g == Gesture::Wave ? 2.3f + 0.9f * r : g == Gesture::CheckWrist ? 2.6f + 1.2f * r : g == Gesture::Shift ? 1.8f + 0.9f * r
-                  : g == Gesture::Point ? 2.7f + 1.3f * r : g == Gesture::Talk ? 3.0f + 2.4f * r : 2.4f + 1.8f * r;
+        // (2026-12-01: each half a second longer - the arm goes up and comes down over a second now, see `env`)
+        gest_dur_ = g == Gesture::Wave ? 2.8f + 0.9f * r : g == Gesture::CheckWrist ? 3.1f + 1.2f * r : g == Gesture::Shift ? 1.8f + 0.9f * r
+                  : g == Gesture::Point ? 3.2f + 1.3f * r : g == Gesture::Talk ? 3.5f + 2.4f * r : 2.9f + 1.8f * r;
         // (the wrist that has the watch is the left one, the hand that waves the right - if it is
         //  free; the arm that points is the one on the side the thing is)
         int side = g == Gesture::CheckWrist ? 0 : g == Gesture::Wave ? 1 : (rnd() < 0.5f ? 0 : 1);
@@ -253,7 +254,7 @@ void CharacterAnimator::gesture_layer(const CharacterAnimationInput& in, float d
     if (alive && in.fidgets > 0.0f && !moving && gest_ == Gesture::None) {
         fidget_left_ -= dt * in.fidgets * glm::mix(1.0f, style_.fidget, std::clamp(in.individuality, 0.0f, 1.0f));
         if (fidget_left_ <= 0.0f) {
-            fidget_left_ = 7.0f + 13.0f * rnd();
+            fidget_left_ = 15.0f + 25.0f * rnd();          // (2026-12-01: was 7 + 13 s - with the clips' own moves, a hand to the head every few seconds)
             const float r = rnd();
             start(!hands_free ? Gesture::Shift : r < 0.30f ? Gesture::ScratchHead : r < 0.52f ? Gesture::RubNeck : r < 0.76f ? Gesture::CheckWrist : Gesture::Shift);
         }
@@ -263,8 +264,11 @@ void CharacterAnimator::gesture_layer(const CharacterAnimationInput& in, float d
     if (gest_ == Gesture::None) { gest_w_ = 0.0f; return; }
     gest_t_ += dt;
     if (!alive) gest_dur_ = std::min(gest_dur_, gest_t_ + 0.3f);            // (something came up: let go)
-    const float env = gest_t_ >= gest_dur_ ? 0.0f : smooth01(gest_t_ / 0.5f) * smooth01((gest_dur_ - gest_t_) / 0.55f);
-    gest_w_ += std::clamp(env - gest_w_, -4.0f * dt, 4.0f * dt);            // (never a jump, whatever cut it short)
+    // (2026-12-01, "people weirdly waving their arms when waiting": in over 0.5 s and out over 0.55 s the hand
+    //  went from the hip to the head at 3.5 - 4 m/s (VIBE_LOG_NPC_ARMS) - a fling. A second each way: under 2 m/s.)
+    const float g_in = gest_ == Gesture::Shift ? 0.5f : 1.0f, g_out = gest_ == Gesture::Shift ? 0.55f : 1.0f;
+    const float env = gest_t_ >= gest_dur_ ? 0.0f : smooth01(gest_t_ / g_in) * smooth01((gest_dur_ - gest_t_) / g_out);
+    gest_w_ += std::clamp(env - gest_w_, -2.0f * dt, 2.0f * dt);            // (never a jump, whatever cut it short)
     if (gest_t_ >= gest_dur_ && gest_w_ < 1e-3f) { gest_ = Gesture::None; gest_w_ = 0.0f; return; }
     const float w = gest_w_, t = gest_t_;
     const float sx = gest_side_ == 0 ? -1.0f : 1.0f;

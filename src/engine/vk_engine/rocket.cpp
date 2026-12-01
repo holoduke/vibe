@@ -185,6 +185,7 @@ void dress(game::LevelMesh& m, const std::string& name, glm::vec3 base) {
     m.tex_albedo = m.tex_normal = mt->tex;
     m.tint = mt->tint; m.fallback = mt->tex >= 0 ? mt->tint * 0.5f : mt->tint;
     m.emissive = mt->emissive; m.full_emissive = mt->full_emissive;
+    if (name == "lamp_red") m.point_lamp = 0.4f;          // (the obstruction lights: fx.cpp draws their glow sprites - castle_mesh.cpp)
     m.lit_by_day = mt->full_emissive && (name.rfind("o_", 0) == 0 || name.rfind("g_", 0) == 0);       // (the pavilion's and the station's screens, signs and room lights)
     m.relief = 0.0f;
     m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
@@ -941,6 +942,40 @@ void VulkanEngine::place_gasstation() {
                 std::fclose(fp);
             }
             log::infof("[tower] the tower at (%.0f, %.1f, %.0f): %zu mesh parts, %zu tris, %d colliders, %d lights", tb.x, tb.y, tb.z, tg.size(), ttris, tboxes, tlights);
+        }
+    }
+    // THE HOSPITAL (2026-12-01; tools/hospital/make_hospital.py -> assets/hospital): a ward block with a
+    // helipad, the emergency wing and its ambulance bay, the ambulance station, a car park - on its plot
+    // north of the tower's (terrain.h kHospitalRect, the same terrace). Placed as the tower is; its file
+    // also holds the medics' ways (bay / out / in / stop / apron / door: medic_world.cpp, npc/medic.h).
+    // VIBE_NO_HOSPITAL=1: none (and no road to it, no ambulances).
+    if (!std::getenv("VIBE_NO_HOSPITAL")) {
+        auto hg = game::load_mesh_groups("assets/hospital/hospital.mesh");
+        if (hg.empty()) log::warnf("[hospital] assets/hospital/hospital.mesh missing - no hospital (blender -b --python tools/hospital/make_hospital.py)");
+        else {
+            const glm::vec3 hb(kHospitalX, kTowerH, kHospitalZ);
+            size_t htris = 0;
+            for (auto& g : hg) { htris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, hb); world_.meshes.push_back(std::move(g.mesh)); }
+            int hboxes = 0, hlights = 0, hways = 0;
+            if (FILE* fp = std::fopen("assets/hospital/hospital.col", "r")) {
+                char line[160];
+                while (std::fgets(line, sizeof(line), fp)) {
+                    glm::vec3 a, b; float top = 0.0f;
+                    if (std::sscanf(line, "box %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) {
+                        world_.aabbs.push_back({ hb + glm::min(a, b), hb + glm::max(a, b) }); ++hboxes;
+                    } else if (std::sscanf(line, "light %f %f %f", &a.x, &a.y, &a.z) == 3) {
+                        lamp_lights_.push_back(hb + a); ++hlights;
+                    } else if (std::sscanf(line, "shelter %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &top) == 5) {
+                        shelters_.push_back({ glm::vec2(hb.x + a.x, hb.z + a.z), glm::vec2(hb.x + b.x, hb.z + b.z), hb.y + top, 6.0f });
+                    } else if (std::sscanf(line, "nograss %f %f %f %f", &a.x, &a.z, &b.x, &b.z) == 4) {
+                        home_grass_cuts_.push_back(glm::vec4(hb.x + a.x, hb.z + a.z, hb.x + b.x, hb.z + b.z));
+                    } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
+                        drive_pads_.push_back({ hb.x + a.x, hb.z + a.z, hb.x + b.x, hb.z + b.z, hb.y + h0, hb.y + h1 });
+                    } else if (medic_hospital_line(line, hb)) ++hways;
+                }
+                std::fclose(fp);
+            }
+            log::infof("[hospital] the hospital at (%.0f, %.1f, %.0f): %zu mesh parts, %zu tris, %d colliders, %d lights, %d points of the medics' ways", hb.x, hb.y, hb.z, hg.size(), htris, hboxes, hlights, hways);
         }
     }
     station_pos_ = base;

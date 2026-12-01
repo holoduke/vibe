@@ -1,0 +1,79 @@
+// The mesh parts' levels of detail (engine/mesh_lod.h): the halving chain and the pick.
+#include "engine/mesh_lod.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <glm/geometric.hpp>
+
+#include <cmath>
+#include <vector>
+
+using namespace vibe;
+
+namespace {
+// A UV sphere of radius 1: smooth (shared vertices) or flat-shaded (three vertices a face).
+void sphere(int seg, bool flat, std::vector<Vertex>& v, std::vector<uint32_t>& idx) {
+    std::vector<glm::vec3> p;
+    for (int j = 0; j <= seg; ++j)
+        for (int i = 0; i <= 2 * seg; ++i) {
+            const float th = 3.14159265f * float(j) / float(seg), ph = 3.14159265f * float(i) / float(seg);
+            p.push_back({ std::sin(th) * std::cos(ph), std::cos(th), std::sin(th) * std::sin(ph) });
+        }
+    std::vector<uint32_t> t;
+    const int row = 2 * seg + 1;
+    for (int j = 0; j < seg; ++j)
+        for (int i = 0; i < 2 * seg; ++i) {
+            const uint32_t a = uint32_t(j * row + i), b = a + 1, c = a + uint32_t(row), d = c + 1;
+            if (j > 0) t.insert(t.end(), { a, c, b });
+            if (j < seg - 1) t.insert(t.end(), { b, c, d });
+        }
+    v.clear(); idx.clear();
+    if (!flat) {
+        for (const auto& q : p) v.push_back({ q, q, glm::vec2(0.0f) });
+        idx = t;
+        return;
+    }
+    for (size_t k = 0; k < t.size(); k += 3) {
+        const glm::vec3 n = glm::normalize(glm::cross(p[t[k + 1]] - p[t[k]], p[t[k + 2]] - p[t[k]]));
+        for (int m = 0; m < 3; ++m) { idx.push_back(uint32_t(v.size())); v.push_back({ p[t[k + m]], n, glm::vec2(0.0f) }); }
+    }
+}
+}  // namespace
+
+TEST_CASE("mesh_lod: a chain of halving levels, errors growing, down to a few dozen triangles", "[mesh_lod]") {
+    for (bool flat : { false, true }) {
+        std::vector<Vertex> v; std::vector<uint32_t> idx;
+        sphere(48, flat, v, idx);                       // ~9000 triangles
+        const MeshLods L = build_mesh_lods(v.data(), v.size(), idx.data(), idx.size());
+        INFO("flat " << flat << ", levels " << L.levels);
+        REQUIRE(L.levels >= 5);
+        uint32_t prev = uint32_t(idx.size());
+        float prev_err = 0.0f;
+        for (int k = 0; k < L.levels; ++k) {
+            REQUIRE(L.count[k] % 3 == 0);
+            REQUIRE(L.count[k] <= prev - prev / 5);         // at least a fifth fewer each time
+            REQUIRE(L.error[k] >= prev_err);                // the errors only grow
+            REQUIRE(L.error[k] < 1.0f);                     // (radius 1: never the whole thing)
+            prev = L.count[k]; prev_err = L.error[k];
+            for (uint32_t i = 0; i < L.count[k]; ++i) REQUIRE(L.indices[L.first[k] + i] < v.size());
+        }
+        REQUIRE(prev / 3 <= 400);                           // the last level is small
+    }
+}
+
+TEST_CASE("mesh_lod: the pick - whole when near, coarser with distance, error bounded on the screen", "[mesh_lod]") {
+    std::vector<Vertex> v; std::vector<uint32_t> idx;
+    sphere(48, false, v, idx);
+    const MeshLods L = build_mesh_lods(v.data(), v.size(), idx.data(), idx.size());
+    REQUIRE(L.levels >= 4);
+    const float px_m = 0.5f * 1080.0f / std::tan(0.5f * 1.2f), half_h = 540.0f;      // 1080 lines, ~69 degrees
+    const float diag = std::sqrt(12.0f);
+    int prev = -1;
+    for (float d : { 1.0f, 5.0f, 20.0f, 80.0f, 300.0f, 1200.0f, 5000.0f }) {
+        const int lod = pick_mesh_lod(L.error, L.count, L.levels, uint32_t(idx.size()), diag, d, px_m, half_h, 1.0f, 1.0f);
+        REQUIRE(lod >= prev);                               // never finer further off
+        if (lod >= 0) REQUIRE(L.error[lod] * px_m / d <= kMaxErrPx + 1e-3f);
+        prev = lod;
+    }
+    REQUIRE(pick_mesh_lod(L.error, L.count, L.levels, uint32_t(idx.size()), diag, 1.0f, px_m, half_h, 1.0f, 1.0f) == -1);
+    REQUIRE(pick_mesh_lod(L.error, L.count, L.levels, uint32_t(idx.size()), diag, 5000.0f, px_m, half_h, 1.0f, 1.0f) == L.levels - 1);
+}

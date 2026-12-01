@@ -25,7 +25,11 @@ struct Mesh {
     VmaAllocation index_alloc = nullptr;
     uint32_t vertex_count = 0;
     uint32_t index_count = 0;
+    // How many indices the index buffer really holds (create_mesh_from_data); 0 = index_count. More than
+    // index_count when coarser levels follow the mesh's own list (castle_mesh.cpp make_mesh_part).
+    uint32_t index_capacity = 0;
 };
+inline uint32_t mesh_index_capacity(const Mesh& m) { return m.index_capacity ? m.index_capacity : m.index_count; }
 
 void destroy_mesh(VmaAllocator alloc, Mesh& mesh);
 // Called by destroy_mesh before a mesh's buffers are freed, when set: the batched mesh-part draws

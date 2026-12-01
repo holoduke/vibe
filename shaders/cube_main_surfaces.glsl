@@ -672,7 +672,7 @@
                         N = normalize(N + normalize(br_round_n) - spom_face_n);
                 }
             }
-        } else if (is_mesh_draw && pc.grass_params.z > 0.5 && (int(vTexParams.y - 0.5) == -9 || int(vTexParams.y - 0.5) == -10)) {
+        } else if (is_mesh_draw && pc.grass_params.z > 0.5 && (int(vTexParams.y - 0.5) == -9 || int(vTexParams.y - 0.5) == -10 || int(vTexParams.y - 0.5) == -11)) {
             // A ROCK FORMATION (vk_engine/rock_formations.h; material: rock_form.glsl). The mesh's
             // uv is the unwrap of the piece's BAKE (rock_breaker.glsl rk_bake; pc.color.a - 2 = the
             // piece): the sculpt's normal, height, ambient occlusion and the ground's weight on its
@@ -684,6 +684,7 @@
             RfMat rf = rf_material_b(vWorldPos, rf_ng, dFdx(vWorldPos), dFdy(vWorldPos), cam_dist, rf_bump);
             RkBake rb = rk_bake(vUv, pc.color.a - 2.0, mat3(pc.model), rf_ng);
             bool  rf_chalk = int(vTexParams.y - 0.5) == -10;      // (the white look of a sea cliff)
+            bool  rf_sand  = int(vTexParams.y - 0.5) == -11;      // (white sandstone: its colour is in the bake - rock_form.glsl rf_sand_colour)
             float rf_hgt = vObjectPos.y * rf_size;                // metres above the piece's ground line
             vec3  rf_base = RK_ON(RK_BAKE) ? rb.n : rf_ng;
             float rf_scan_h = rf.h;
@@ -707,6 +708,9 @@
                 vec3  grad = sign(det) * (dFdx(ch) * r1 + dFdy(ch) * r2);
                 N = normalize(abs(det) * N - 0.06 * fine * clamp(grad, vec3(-4.0 * abs(det)), vec3(4.0 * abs(det))));
                 albedo = rf_chalk_colour(vWorldPos, rf_ng, N, rf, rb.ao, rf_curv, rf_hgt, mix(1.0, ch, fine), fl * (1.0 - smoothstep(0.10, 0.5, px))) * vColor;
+            } else if (rf_sand) {
+                albedo = rf_sand_colour(rb.w, vWorldPos, rf_ng, N, rf, rb.ao, rf_curv, rf_hgt) * vColor;
+                rb.w = 0.0;                                       // (the key is not a weight for the ground on its tops)
             } else {
                 // The breaker pattern and the colour strip by altitude, as on the terrain's cliffs
                 // (rock_breaker.glsl): large beds, faults and stains across the face.
@@ -739,6 +743,7 @@
             if (RK_ON(RK_TOPS)) {
                 float upr = step(0.9848, pc.model[1].y / max(rf_size, 1e-5));
                 float B = clamp(clamp(N.y * N.y, 0.0, 1.0) * clamp((0.3 - 1.0 + N.y) / 0.3, 0.0, 1.0) + rb.w * upr, 0.0, 1.0);
+                if (rf_sand) B *= 0.35;                           // (slickrock and caprock are mostly bare: a little sand in the hollows of the tops only)
                 if (B > 0.004) {
                     vec3  tg_col, tg_n; float tg_h;
                     gp_top_material(vWorldPos, cam_dist, tg_col, tg_h, tg_n);
@@ -894,6 +899,15 @@
                 float patch_ = clamp(mix(1.0, pa, 0.75) * mix(1.0, pb, 0.9), 0.72, 1.3);
                 vec3  plain = mean * vColor * mesh_pom_shade;
                 albedo = mix(albedo, plain, far) * mix(1.0, patch_, 0.35 + 0.65 * far);
+            }
+            // The castle road's paving set (slot 14 - only the stone bridge's deck carries it as a mesh):
+            // the same sandy limestone as the road it carries on (road_paving.glsl; the scan's own
+            // colours are dark field stones). Its scale is the ground palette's: no vertex tint.
+            if (ai == kMatRoad) {
+                vec3  scan = textureGrad(u_albedo[ai], muv, du1, du2).rgb * 0.5;
+                float lm   = dot(textureLod(u_albedo[ai], muv, 16.0).rgb * 0.5, vec3(0.2126, 0.7152, 0.0722));
+                float ph   = textureGrad(u_normal[ai], muv, du1, du2).a;
+                albedo = rp_cobble_colour(scan, lm, ph, vWorldPos.xz) * mesh_pom_shade;
             }
             if (use_normal) {
                 int  ni = clamp(normal_idx_raw, 0, kTextureCount - 1);

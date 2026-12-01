@@ -26,6 +26,7 @@ struct VulkanEngine::CarTrafficState {
         size_t    first = 0;
         int       agent = -1;
         bool      siren = false;
+        bool      blue = false;                          // an ambulance's (npc/medic.h): both lamps blue
         glm::vec3 lamp[2]{};                             // where the two lamps are (world): their glow (jeep_fx)
         bool      lit[2] = { false, false };
     };

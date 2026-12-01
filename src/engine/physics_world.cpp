@@ -1,5 +1,14 @@
 #include "engine/physics_world.h"
 #include "engine/cage_car.h"
+#include "engine/static_cells.h"
+#include <Jolt/Jolt.h>
+#include <Jolt/Core/UnorderedSet.h>
+#include <Jolt/Physics/Body/BodyLockInterface.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Body/Body.h>
+#include <glm/glm.hpp>
+#include <condition_variable>
+#include <deque>
 
 #include "engine/log.h"
 
@@ -23,6 +32,7 @@
 #include <Jolt/Physics/Collision/GroupFilterTable.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
@@ -262,6 +272,8 @@ struct PhysicsWorld::Impl {
     struct Ragdoll { std::vector<JPH::BodyID> bodies; std::vector<JPH::Ref<JPH::Constraint>> joints; JPH::BodyID floor, ground; };
     std::unordered_map<uint32_t, Ragdoll> ragdolls;
     std::unordered_map<uint32_t, JPH::BodyID> corpse_cars;     // (corpse_cars_set)
+    struct CorpsePin { uint32_t rag, car; JPH::Ref<JPH::Constraint> c; };
+    std::vector<CorpsePin> corpse_pins;                         // (ragdoll_pin_to_corpse_car)
     std::unordered_map<uint32_t, JPH::BodyID> ids;
     // Reverse lookup so raycast hits → user id is O(1) instead of a
     // linear walk over `ids`. Keyed on BodyID's internal index value
@@ -276,7 +288,96 @@ struct PhysicsWorld::Impl {
     std::thread mesh_thread;
     std::unordered_map<uint32_t, JPH::BodyID> mesh_bodies;
     uint32_t next_mesh = 1;
+    // VIBE_LOG_PHYS=1 (step()): the step's time, logged every 2 s with what the world holds.
+    double step_ms_sum = 0.0, step_ms_max = 0.0, cage_ms_sum = 0.0;
+    int    step_n = 0;
+    void log_stats(const char* extra);
+
+    // THE STATIC WORLD BY CELL (static_set_group, static_stream; static_cells.h). `gen` changes with the
+    // cell's boxes; `built` is the gen its live body has (0: none), `queued` the gen a worker job is making.
+    // Two sets on the same grid: [0] the boxes (by group), [1] the rock formations' mesh placements (their own
+    // body per cell: a rock's friction). `missing`: built while a piece's shape was not there yet; `pieces_at`:
+    // pieces_ready when it was built (a cell is made again when more pieces have come).
+    struct SCell {
+        std::vector<PhysicsWorld::StaticBox> g[PhysicsWorld::kStaticGroups];
+        std::vector<PhysicsWorld::StaticMesh> m;
+        std::vector<glm::vec3> t[PhysicsWorld::kStaticGroups];       // (triangles, three corners each: static_set_triangles)
+        JPH::BodyID body;
+        uint32_t gen = 1, built = 0, queued = 0, pieces_at = 0;
+        bool missing = false;
+        double needed_t = 0.0;            // (when something last needed it: a cell is let go 10 s after that)
+        size_t boxes() const { size_t n = m.size(); for (const auto& v : g) n += v.size(); for (const auto& v : t) n += v.size() / 3; return n; }
+    };
+    static constexpr int kSets = 2;
+    std::unordered_map<int64_t, SCell> scells_[kSets];
+    std::unordered_map<int64_t, SCell>& scells = scells_[0];
+    float scell = 128.0f;
+    std::atomic<uint32_t> pieces_ready{0};          // (the mesh thread counts each piece it finishes)
+    std::unordered_map<int64_t, static_cells::CellNeed> sneed;      // (last static_stream's)
+    std::vector<PhysicsWorld::StreamPlace> places;                  // (the last places given: step() looks again with them before each step)
+    struct SJob { int set; int64_t key; uint32_t gen; std::vector<PhysicsWorld::StaticBox> boxes; std::vector<PhysicsWorld::StaticMesh> meshes; uint32_t pieces_at; std::vector<glm::vec3> tris; };
+    struct SDone { int set; int64_t key; uint32_t gen; JPH::RefConst<JPH::Shape> shape; JPH::RVec3 org; bool missing; uint32_t pieces_at; };
+    std::thread sc_thread;
+    std::mutex sc_m;
+    std::condition_variable sc_cv;
+    bool sc_stop = false;
+    std::deque<SJob> sc_jobs;
+    std::vector<SDone> sc_done;
+    // (VIBE_LOG_PHYS: since the last line)
+    double sc_ms_max = 0.0;           // the longest static_stream call (the stream-in hitch on the main thread)
+    int sc_made = 0, sc_freed = 0, sc_now = 0, sc_fail_logged = 0;
+    // A cell's body from its boxes and mesh placements (any thread). Null when it has none. `missing`: a piece's shape was not ready.
+    JPH::RefConst<JPH::Shape> scell_shape(const std::vector<PhysicsWorld::StaticBox>& boxes, const std::vector<PhysicsWorld::StaticMesh>& meshes,
+                                          JPH::RVec3& org, bool& missing, const std::vector<glm::vec3>* tris = nullptr);
+    static void scell_gather(const SCell& c, std::vector<PhysicsWorld::StaticBox>& out) {
+        out.clear(); out.reserve(c.boxes());
+        for (const auto& v : c.g) out.insert(out.end(), v.begin(), v.end());
+    }
+    static void scell_gather_tris(const SCell& c, std::vector<glm::vec3>& out) {
+        out.clear();
+        for (const auto& v : c.t) out.insert(out.end(), v.begin(), v.end());
+    }
+    void scell_install(int set, int64_t key, SCell& c, uint32_t gen, JPH::RefConst<JPH::Shape> shape, JPH::RVec3 org, bool missing, uint32_t pieces_at);
+    void scell_free(SCell& c);
+    void scell_build_now(int set, int64_t key, SCell& c);
+    void sc_worker();
 };
+
+// One line of what the physics world holds (VIBE_LOG_PHYS): bodies by kind, the static shapes'
+// memory (the heightfields apart: the home tile's alone is tens of MB), and the step's time.
+void PhysicsWorld::Impl::log_stats(const char* extra) {
+    Impl& I = *this;
+    JPH::BodyIDVector ids;
+    I.system.GetBodies(ids);
+    const JPH::BodyLockInterfaceNoLock& li = I.system.GetBodyLockInterfaceNoLock();
+    int n_static = 0, n_dyn = 0, n_kin = 0;
+    size_t bytes_static = 0, bytes_hf = 0;
+    JPH::Shape::VisitedShapes seen;
+    for (const JPH::BodyID& id : ids) {
+        JPH::BodyLockRead lk(li, id);
+        if (!lk.Succeeded()) continue;
+        const JPH::Body& b = lk.GetBody();
+        if (b.IsStatic()) {
+            ++n_static;
+            const JPH::Shape::Stats s = b.GetShape()->GetStatsRecursive(seen);
+            (b.GetShape()->GetSubType() == JPH::EShapeSubType::HeightField ? bytes_hf : bytes_static) += s.mSizeBytes;
+        } else if (b.IsKinematic()) ++n_kin; else ++n_dyn;
+    }
+    log::infof("[phys] bodies %d (static %d, dynamic %d, kinematic %d; limit %d), static shapes %.1f MB (heightfields %.1f MB), step avg %.3f ms (cage car %.3f) max %.3f ms over %d%s",
+               int(ids.size()), n_static, n_dyn, n_kin, int(I.system.GetMaxBodies()), double(bytes_static) / 1048576.0, double(bytes_hf) / 1048576.0,
+               I.step_n ? I.step_ms_sum / I.step_n : 0.0, I.step_n ? I.cage_ms_sum / I.step_n : 0.0, I.step_ms_max, I.step_n, extra ? extra : "");
+    I.cage_ms_sum = 0.0;
+    if (!I.scells_[0].empty() || !I.scells_[1].empty()) {
+        size_t live[2] = {}, items_live[2] = {}, items_all[2] = {};
+        for (int s = 0; s < kSets; ++s)
+            for (const auto& kv : I.scells_[s]) { const size_t b = kv.second.boxes(); items_all[s] += b; if (!kv.second.body.IsInvalid()) { ++live[s]; items_live[s] += b; } }
+        log::infof("[phys] static cells %zu of %zu live (%zu of %zu boxes), rock cells %zu of %zu (%zu of %zu placements); made %d (%d at once), freed %d; longest stream call %.2f ms",
+                   live[0], I.scells_[0].size(), items_live[0], items_all[0], live[1], I.scells_[1].size(), items_live[1], items_all[1],
+                   I.sc_made, I.sc_now, I.sc_freed, I.sc_ms_max);
+        I.sc_made = I.sc_now = I.sc_freed = 0; I.sc_ms_max = 0.0;
+    }
+    I.step_ms_sum = I.step_ms_max = 0.0; I.step_n = 0;
+}
 
 PhysicsWorld::PhysicsWorld() {
     global_init_once();
@@ -304,6 +405,11 @@ PhysicsWorld::PhysicsWorld() {
 PhysicsWorld::~PhysicsWorld() {
     finish_async();          // (a heightfield still being built on its thread: joined before the world goes)
     if (impl_ && impl_->mesh_thread.joinable()) impl_->mesh_thread.join();
+    if (impl_ && impl_->sc_thread.joinable()) {      // (the static cells' worker)
+        { std::lock_guard<std::mutex> lk(impl_->sc_m); impl_->sc_stop = true; }
+        impl_->sc_cv.notify_all();
+        impl_->sc_thread.join();
+    }
     vehicle_remove();
     impl_.reset();
     global_shutdown_if_last();
@@ -345,6 +451,7 @@ void PhysicsWorld::mesh_pieces_build_async(std::vector<std::vector<glm::vec3>> p
             std::lock_guard<std::mutex> lk(impl_->mesh_mutex);
             impl_->mesh_pieces[i] = sr.Get();
             impl_->mesh_ready[i] = 1;
+            impl_->pieces_ready.fetch_add(1);         // (the static cells waiting for it are made again: static_stream)
         }
     });
 }
@@ -391,6 +498,20 @@ void PhysicsWorld::remove_mesh_instance(uint32_t h) {
 void PhysicsWorld::step(float dt) {
     finish_async();
     if (dt <= 0.0f) return;
+    static const bool log_phys = std::getenv("VIBE_LOG_PHYS") != nullptr;
+    const auto t_step = std::chrono::steady_clock::now();
+    struct Timed {
+        PhysicsWorld::Impl& I; std::chrono::steady_clock::time_point t0;
+        ~Timed() {
+            if (!log_phys) return;
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            I.step_ms_sum += ms; I.step_ms_max = std::max(I.step_ms_max, ms);
+            if (++I.step_n >= 240) I.log_stats(nullptr);
+        }
+    } timed{ *impl_, t_step };
+    // (the static cells once more, with the frame's places: a body put somewhere new since - a car teleported, a
+    //  ragdoll made, a bolt fired - has the cells it needs now under it before the step, not a frame later)
+    static_stream(impl_->places.data(), impl_->places.size());
     vehicle_keep_prev();
     constexpr float kFixed = 1.0f / 60.0f;
     int collision_steps = 1;
@@ -398,7 +519,9 @@ void PhysicsWorld::step(float dt) {
     float sub_dt = dt / subdivisions;
     for (int i = 0; i < subdivisions; ++i) {
         // (the cage-driven car first: its own substeps; then Jolt's body for it is moved to where it is)
+        const auto t_cage = std::chrono::steady_clock::now();
         cage_step(sub_dt);
+        if (log_phys) impl_->cage_ms_sum += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_cage).count();
         impl_->system.Update(sub_dt, collision_steps,
                              &impl_->temp_alloc, &impl_->job_system);
     }
@@ -500,6 +623,18 @@ bool PhysicsWorld::remove_static_box(glm::vec3 c, glm::vec3 he) {
         bi.DestroyBody(id);
         return true;
     }
+    // (the static world by cell: the box is taken out of its cell, and a live cell is rebuilt at once)
+    const int64_t key = static_cells::key_of(static_cells::cell_of(c.x, impl_->scell), static_cells::cell_of(c.z, impl_->scell));
+    if (auto it = impl_->scells.find(key); it != impl_->scells.end())
+        for (auto& v : it->second.g)
+            for (size_t i = 0; i < v.size(); ++i) {
+                const StaticBox& b = v[i];
+                if (glm::any(glm::greaterThan(glm::abs(b.center - c), glm::vec3(0.01f))) || glm::any(glm::greaterThan(glm::abs(b.half_extents - he), glm::vec3(0.01f)))) continue;
+                v.erase(v.begin() + std::ptrdiff_t(i));
+                ++it->second.gen;
+                if (!it->second.body.IsInvalid()) impl_->scell_build_now(0, key, it->second);
+                return true;
+            }
     return false;
 }
 
@@ -592,6 +727,329 @@ size_t PhysicsWorld::remove_compound_boxes_at(const glm::vec2* xz, size_t n, flo
         bc.body = bi.CreateAndAddBody(bcs, JPH::EActivation::DontActivate);
     }
     return removed;
+}
+
+// ===================== THE STATIC WORLD BY CELL (physics_world.h, static_cells.h) =====================
+
+JPH::RefConst<JPH::Shape> PhysicsWorld::Impl::scell_shape(const std::vector<StaticBox>& boxes, const std::vector<StaticMesh>& meshes,
+                                                          JPH::RVec3& org, bool& missing, const std::vector<glm::vec3>* tris) {
+    missing = false;
+    // (the rocks' pieces that are there; a piece still being built is left out and the cell made again later)
+    std::vector<std::pair<const StaticMesh*, JPH::RefConst<JPH::Shape>>> ms;
+    if (!meshes.empty()) {
+        std::lock_guard<std::mutex> lk(mesh_mutex);
+        for (const StaticMesh& m : meshes) {
+            if (m.piece < 0 || size_t(m.piece) >= mesh_ready.size()) continue;
+            const uint8_t r = mesh_ready[size_t(m.piece)];
+            if (r == 0) { missing = true; continue; }
+            if (r != 1) continue;                                   // (failed for good)
+            JPH::RefConst<JPH::Shape> s = mesh_pieces[size_t(m.piece)];
+            if (std::abs(m.scale - 1.0f) > 1e-4f) s = new JPH::ScaledShape(s, JPH::Vec3::sReplicate(m.scale));
+            ms.push_back({ &m, s });
+        }
+    }
+    // (a box thinner than 1 mm on any side is no box: Jolt's BoxShapeSettings refuses it - the old body-per-box path
+    //  skipped it that way - and made directly it gives contacts with no normal: NaN in the car that touched it)
+    std::vector<StaticBox> okb;
+    okb.reserve(boxes.size());
+    for (const StaticBox& b : boxes)
+        if (std::min({ b.half_extents.x, b.half_extents.y, b.half_extents.z }) >= 0.001f && std::isfinite(b.center.x + b.center.y + b.center.z)) okb.push_back(b);
+    const std::vector<StaticBox>& bx = okb;
+    const bool has_tris = tris && tris->size() >= 3;
+    if (bx.empty() && ms.empty() && !has_tris) return nullptr;
+    glm::vec3 lo(1e30f), hi(-1e30f);
+    for (const StaticBox& b : bx) { lo = glm::min(lo, b.center - b.half_extents); hi = glm::max(hi, b.center + b.half_extents); }
+    for (const auto& m : ms) { lo = glm::min(lo, m.first->pos); hi = glm::max(hi, m.first->pos); }
+    if (has_tris) for (const glm::vec3& v : *tris) { lo = glm::min(lo, v); hi = glm::max(hi, v); }
+    const glm::vec3 o = 0.5f * (lo + hi);         // (the sub-shapes' places are floats about the cell's middle)
+    org = JPH::RVec3(o.x, o.y, o.z);
+    // (triangles - a surface no box tiling makes smooth: the stone bridge's deck - as one mesh about o)
+    JPH::RefConst<JPH::Shape> tri_shape;
+    if (has_tris) {
+        JPH::TriangleList tl;
+        tl.reserve(tris->size() / 3);
+        for (size_t k = 0; k + 2 < tris->size(); k += 3) {
+            const glm::vec3 p0 = (*tris)[k] - o, p1 = (*tris)[k + 1] - o, p2 = (*tris)[k + 2] - o;
+            tl.push_back(JPH::Triangle(JPH::Float3(p0.x, p0.y, p0.z), JPH::Float3(p1.x, p1.y, p1.z), JPH::Float3(p2.x, p2.y, p2.z)));
+        }
+        JPH::MeshShapeSettings mss(tl);
+        mss.mActiveEdgeCosThresholdAngle = 0.996195f;      // (5 degrees: no snagging on the seams of a smooth surface)
+        JPH::ShapeSettings::ShapeResult r = mss.Create();
+        if (r.HasError()) log::errorf("[jolt] static cell triangles: %s", r.GetError().c_str());
+        else tri_shape = r.Get();
+    }
+    if (bx.empty() && ms.empty()) {
+        if (!tri_shape) return nullptr;
+        return new JPH::RotatedTranslatedShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), tri_shape);
+    }
+    auto box = [](const StaticBox& b) {
+        const glm::vec3 he = b.half_extents;
+        return new JPH::BoxShape(JPH::Vec3(he.x, he.y, he.z), calc_box_convex_radius(std::min({ he.x, he.y, he.z })));
+    };
+    auto turn = [](const StaticMesh& m) { return JPH::Quat::sRotation(JPH::Vec3::sAxisY(), m.yaw) * JPH::Quat::sRotation(JPH::Vec3::sAxisX(), m.tilt); };
+    if (bx.size() == 1 && ms.empty() && !tri_shape) {
+        org = JPH::RVec3(bx[0].center.x, bx[0].center.y, bx[0].center.z);
+        return box(bx[0]);
+    }
+    JPH::StaticCompoundShapeSettings cs;
+    if (tri_shape) cs.AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), tri_shape);
+    for (const StaticBox& b : bx) {
+        const glm::vec3 p = b.center - o;
+        cs.AddShape(JPH::Vec3(p.x, p.y, p.z), JPH::Quat::sIdentity(), box(b));
+    }
+    for (const auto& m : ms) {          // (as add_mesh_instance stood one: turned about the vertical, then tilted about its own x)
+        const glm::vec3 p = m.first->pos - o;
+        cs.AddShape(JPH::Vec3(p.x, p.y, p.z), turn(*m.first), m.second);
+    }
+    if (bx.empty() && ms.size() == 1 && !tri_shape) {          // (a compound needs two: one rock alone is its own body, as before)
+        org = JPH::RVec3(ms[0].first->pos.x, ms[0].first->pos.y, ms[0].first->pos.z);
+        return new JPH::RotatedTranslatedShape(JPH::Vec3::sZero(), turn(*ms[0].first), ms[0].second);
+    }
+    JPH::ShapeSettings::ShapeResult sr = cs.Create();
+    if (sr.HasError()) { log::errorf("[jolt] static cell: %s", sr.GetError().c_str()); return nullptr; }
+    return sr.Get();
+}
+
+void PhysicsWorld::Impl::scell_free(SCell& c) {
+    if (c.body.IsInvalid()) return;
+    JPH::BodyInterface& bi = system.GetBodyInterface();
+    bi.RemoveBody(c.body);
+    bi.DestroyBody(c.body);
+    c.body = JPH::BodyID();
+    c.built = 0;
+    ++sc_freed;
+}
+
+void PhysicsWorld::Impl::scell_install(int set, int64_t key, SCell& c, uint32_t gen, JPH::RefConst<JPH::Shape> shape, JPH::RVec3 org, bool missing, uint32_t pieces_at) {
+    // (the old body goes in the same breath as the new one comes: no step sees the cell empty)
+    if (!c.body.IsInvalid()) { --sc_freed; scell_free(c); }
+    c.built = gen;
+    c.missing = missing; c.pieces_at = pieces_at;
+    if (!shape) return;                      // (no boxes left: nothing to stand)
+    JPH::BodyInterface& bi = system.GetBodyInterface();
+    JPH::BodyCreationSettings bcs(shape, org, JPH::Quat::sIdentity(), JPH::EMotionType::Static, Layers::NON_MOVING);
+    if (set == 1) { bcs.mFriction = 0.8f; bcs.mRestitution = 0.05f; }      // (rough rock: as add_mesh_instance)
+    JPH::Body* b = bi.CreateBody(bcs);
+    if (!b) {
+        if (sc_fail_logged++ < 4)
+            log::errorf("[jolt] static cell (%d, %d): no body (%u of %u in use)", static_cells::key_x(key), static_cells::key_z(key),
+                        system.GetNumBodies(), system.GetMaxBodies());
+        c.built = 0;
+        return;
+    }
+    bi.AddBody(b->GetID(), JPH::EActivation::DontActivate);
+    c.body = b->GetID();
+    ++sc_made;
+}
+
+void PhysicsWorld::Impl::scell_build_now(int set, int64_t key, SCell& c) {
+    std::vector<StaticBox> all;
+    scell_gather(c, all);
+    JPH::RVec3 org;
+    bool missing = false;
+    const uint32_t pa = pieces_ready.load();
+    std::vector<glm::vec3> tris;
+    scell_gather_tris(c, tris);
+    JPH::RefConst<JPH::Shape> s = scell_shape(all, c.m, org, missing, &tris);
+    scell_install(set, key, c, c.gen, s, org, missing, pa);
+    ++sc_now;
+}
+
+void PhysicsWorld::Impl::sc_worker() {
+    for (;;) {
+        SJob job;
+        {
+            std::unique_lock<std::mutex> lk(sc_m);
+            sc_cv.wait(lk, [&] { return sc_stop || !sc_jobs.empty(); });
+            if (sc_stop) return;
+            job = std::move(sc_jobs.front());
+            sc_jobs.pop_front();
+        }
+        SDone d{ job.set, job.key, job.gen, nullptr, JPH::RVec3::sZero(), false, job.pieces_at };
+        d.shape = scell_shape(job.boxes, job.meshes, d.org, d.missing, &job.tris);
+        std::lock_guard<std::mutex> lk(sc_m);
+        sc_done.push_back(std::move(d));
+    }
+}
+
+void PhysicsWorld::static_set_group(int group, const StaticBox* boxes, size_t count) {
+    if (group < 0 || group >= kStaticGroups) return;
+    Impl& I = *impl_;
+    for (auto& kv : I.scells)
+        if (!kv.second.g[group].empty()) { kv.second.g[group].clear(); ++kv.second.gen; }
+    for (size_t i = 0; i < count; ++i) {
+        const StaticBox& b = boxes[i];
+        const int64_t k = static_cells::key_of(static_cells::cell_of(b.center.x, I.scell), static_cells::cell_of(b.center.z, I.scell));
+        Impl::SCell& c = I.scells[k];
+        if (c.g[group].empty()) ++c.gen;
+        c.g[group].push_back(b);
+    }
+    // (cells with nothing left and no body are forgotten; one with a body goes when its rebuild - empty - lands)
+    for (auto it = I.scells.begin(); it != I.scells.end();)
+        if (it->second.boxes() == 0 && it->second.body.IsInvalid()) it = I.scells.erase(it); else ++it;
+}
+
+size_t PhysicsWorld::static_remove_at(int group, const glm::vec2* xz, size_t n, float tol) {
+    if (group < 0 || group >= kStaticGroups || n == 0) return 0;
+    Impl& I = *impl_;
+    size_t removed = 0;
+    std::vector<int64_t> dirty;
+    for (size_t k = 0; k < n; ++k) {
+        // (a box's centre within tol of the point: its cell, or a neighbour when the point is near an edge)
+        const int x0 = static_cells::cell_of(xz[k].x - tol, I.scell), x1 = static_cells::cell_of(xz[k].x + tol, I.scell);
+        const int z0 = static_cells::cell_of(xz[k].y - tol, I.scell), z1 = static_cells::cell_of(xz[k].y + tol, I.scell);
+        for (int cz = z0; cz <= z1; ++cz)
+            for (int cx = x0; cx <= x1; ++cx) {
+                const int64_t key = static_cells::key_of(cx, cz);
+                auto it = I.scells.find(key);
+                if (it == I.scells.end()) continue;
+                auto& v = it->second.g[group];
+                const size_t before = v.size();
+                v.erase(std::remove_if(v.begin(), v.end(), [&](const StaticBox& b) {
+                            const float dx = b.center.x - xz[k].x, dz = b.center.z - xz[k].y;
+                            return dx * dx + dz * dz < tol * tol;
+                        }), v.end());
+                if (v.size() != before) { removed += before - v.size(); ++it->second.gen; dirty.push_back(key); }
+            }
+    }
+    // (what was there is gone NOW: a bolt flies through where the tree stood)
+    for (int64_t key : dirty) {
+        Impl::SCell& c = I.scells[key];
+        if (!c.body.IsInvalid() && c.built != c.gen) I.scell_build_now(0, key, c);
+    }
+    return removed;
+}
+
+void PhysicsWorld::static_set_triangles(int group, const glm::vec3* corners, size_t count) {
+    if (group < 0 || group >= kStaticGroups) return;
+    Impl& I = *impl_;
+    for (auto& kv : I.scells)
+        if (!kv.second.t[group].empty()) { kv.second.t[group].clear(); ++kv.second.gen; }
+    for (size_t i = 0; i + 2 < count; i += 3) {
+        const glm::vec3 c = (corners[i] + corners[i + 1] + corners[i + 2]) / 3.0f;       // (a triangle goes to the cell of its middle)
+        Impl::SCell& cell = I.scells[static_cells::key_of(static_cells::cell_of(c.x, I.scell), static_cells::cell_of(c.z, I.scell))];
+        if (cell.t[group].empty()) ++cell.gen;
+        cell.t[group].insert(cell.t[group].end(), corners + i, corners + i + 3);
+    }
+    for (auto it = I.scells.begin(); it != I.scells.end();)
+        if (it->second.boxes() == 0 && it->second.body.IsInvalid()) it = I.scells.erase(it); else ++it;
+}
+
+void PhysicsWorld::static_set_meshes(const StaticMesh* meshes, size_t count) {
+    Impl& I = *impl_;
+    auto& cells = I.scells_[1];
+    std::unordered_map<int64_t, std::vector<StaticMesh>> fresh;
+    for (size_t i = 0; i < count; ++i) {
+        const StaticMesh& m = meshes[i];
+        if (m.piece < 0) continue;
+        fresh[static_cells::key_of(static_cells::cell_of(m.pos.x, I.scell), static_cells::cell_of(m.pos.z, I.scell))].push_back(m);
+    }
+    // (only a cell whose list is not the same as before changes: the rock streaming hands the whole list over often)
+    auto same = [](const std::vector<StaticMesh>& a, const std::vector<StaticMesh>& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i)
+            if (a[i].piece != b[i].piece || a[i].pos != b[i].pos || a[i].yaw != b[i].yaw || a[i].scale != b[i].scale || a[i].tilt != b[i].tilt) return false;
+        return true;
+    };
+    for (auto& kv : cells)
+        if (!fresh.count(kv.first) && !kv.second.m.empty()) { kv.second.m.clear(); ++kv.second.gen; }
+    for (auto& kv : fresh) {
+        Impl::SCell& c = cells[kv.first];
+        if (same(c.m, kv.second)) continue;
+        c.m = std::move(kv.second);
+        ++c.gen;
+    }
+    for (auto it = cells.begin(); it != cells.end();)
+        if (it->second.boxes() == 0 && it->second.body.IsInvalid()) it = cells.erase(it); else ++it;
+}
+
+void PhysicsWorld::static_stream(const StreamPlace* places, size_t n) {
+    Impl& I = *impl_;
+    if (I.scells_[0].empty() && I.scells_[1].empty()) return;
+    if (places != I.places.data()) I.places.assign(places, places + n);
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!I.sc_thread.joinable()) I.sc_thread = std::thread([this] { impl_->sc_worker(); });
+    // Where the static world is needed: the places given, and every body here that moves.
+    std::vector<static_cells::Centre> cs;
+    cs.reserve(n + I.ids.size() + 16);
+    for (size_t i = 0; i < n; ++i) cs.push_back({ places[i].pos.x, places[i].pos.z, places[i].want, places[i].urgent });
+    const JPH::BodyInterface& bi = I.system.GetBodyInterfaceNoLock();
+    auto body = [&](const JPH::BodyID& id) {
+        if (id.IsInvalid() || !bi.IsAdded(id)) return;
+        const JPH::RVec3 p = bi.GetPosition(id);
+        const float sp = bi.GetLinearVelocity(id).Length();
+        static_cells::Centre c{ float(p.GetX()), float(p.GetZ()), 0.0f, 0.0f };
+        static_cells::body_radii(sp, c.want, c.urgent);
+        cs.push_back(c);
+    };
+    for (const auto& kv : I.ids) body(kv.second);
+    for (const auto& kv : I.ragdolls) if (!kv.second.bodies.empty()) body(kv.second.bodies[0]);
+    {   // (and whatever else is awake: the vehicle, the cage car's body, a ragdoll's limbs)
+        JPH::BodyIDVector act;
+        I.system.GetActiveBodies(JPH::EBodyType::RigidBody, act);
+        for (const JPH::BodyID& id : act) body(id);
+    }
+    static_cells::needs(cs.data(), cs.size(), I.scell, 64.0f, I.sneed);
+
+    // What the worker finished: put in where it is still wanted and still current.
+    std::vector<Impl::SDone> done;
+    { std::lock_guard<std::mutex> lk(I.sc_m); done.swap(I.sc_done); }
+    for (Impl::SDone& d : done) {
+        auto& cells = I.scells_[d.set];
+        auto it = cells.find(d.key);
+        if (it == cells.end() || it->second.gen != d.gen || it->second.built == d.gen) continue;
+        if (it->second.queued == d.gen) it->second.queued = 0;
+        auto nd = I.sneed.find(d.key);
+        if (nd == I.sneed.end() || nd->second.need < static_cells::kKeep) continue;
+        I.scell_install(d.set, d.key, it->second, d.gen, d.shape, d.org, d.missing, d.pieces_at);
+    }
+    // Out of reach: freed. Not current and wanted: built (at once when needed now, else on the worker, nearest first).
+    const uint32_t pieces_now = I.pieces_ready.load();
+    const double now_s = std::chrono::duration<double>(t0.time_since_epoch()).count();
+    std::vector<std::pair<float, std::pair<int, int64_t>>> ask;
+    for (int set = 0; set < Impl::kSets; ++set) {
+    auto& cells = I.scells_[set];
+    for (auto it = cells.begin(); it != cells.end();) {
+        Impl::SCell& c = it->second;
+        auto nd = I.sneed.find(it->first);
+        const uint8_t need = nd == I.sneed.end() ? static_cells::kNone : nd->second.need;
+        // (built while one of its rocks' shapes was not there, and more have come since: made again)
+        if (c.missing && c.built == c.gen && c.pieces_at != pieces_now) { ++c.gen; c.missing = false; }
+        // (let go only after 10 s unneeded: a parked car that wakes and sleeps again made its cell come and go each time)
+        if (need != static_cells::kNone) c.needed_t = now_s;
+        if (need == static_cells::kNone && now_s - c.needed_t < 10.0) { ++it; continue; }
+        if (need == static_cells::kNone) {
+            I.scell_free(c);
+            if (c.boxes() == 0) { it = cells.erase(it); continue; }
+        } else if (c.built != c.gen && need >= static_cells::kWant) {
+            if (need == static_cells::kUrgent) {
+                // (VIBE_LOG_PHYS: each cell that had to be made on the spot, and how near the nearest that needed it was -
+                //  0 m: something was already over it, i.e. the cell came late)
+                static const bool lg = std::getenv("VIBE_LOG_PHYS") != nullptr;
+                if (lg) log::infof("[phys] %s cell (%d, %d) made at once (%zu items), nearest need %.1f m%s", set ? "rock" : "static", static_cells::key_x(it->first), static_cells::key_z(it->first),
+                                   c.boxes(), double(nd->second.dist), c.queued == c.gen ? ", the worker had it queued" : "");
+                I.scell_build_now(set, it->first, c);
+            }
+            else if (c.queued != c.gen) ask.push_back({ nd->second.dist, { set, it->first } });
+        } else if (c.built != c.gen && c.boxes() == 0) I.scell_free(c);    // (emptied: nothing to wait for)
+        ++it;
+    }
+    }
+    if (!ask.empty()) {
+        std::sort(ask.begin(), ask.end());
+        std::vector<Impl::SJob> jobs;
+        for (const auto& a : ask) {
+            Impl::SCell& c = I.scells_[a.second.first][a.second.second];
+            Impl::SJob j{ a.second.first, a.second.second, c.gen, {}, c.m, pieces_now };
+            Impl::scell_gather(c, j.boxes);
+            Impl::scell_gather_tris(c, j.tris);
+            c.queued = c.gen;
+            jobs.push_back(std::move(j));
+        }
+        { std::lock_guard<std::mutex> lk(I.sc_m); for (auto& j : jobs) I.sc_jobs.push_back(std::move(j)); }
+        I.sc_cv.notify_one();
+    }
+    I.sc_ms_max = std::max(I.sc_ms_max, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 }
 
 void PhysicsWorld::set_voxel_collision(const StaticBox* boxes, size_t count) {
@@ -1058,6 +1516,9 @@ void PhysicsWorld::remove_ragdoll(uint32_t id) {
     auto it = impl_->ragdolls.find(id);
     if (it == impl_->ragdolls.end()) return;
     for (auto& c : it->second.joints) impl_->system.RemoveConstraint(c);
+    for (auto p = impl_->corpse_pins.begin(); p != impl_->corpse_pins.end();) {
+        if (p->rag == id) { impl_->system.RemoveConstraint(p->c); p = impl_->corpse_pins.erase(p); } else ++p;
+    }
     JPH::BodyInterface& bi = impl_->system.GetBodyInterface();
     if (!it->second.ground.IsInvalid()) {
         if (bi.IsAdded(it->second.ground)) bi.RemoveBody(it->second.ground);
@@ -1125,15 +1586,63 @@ void PhysicsWorld::corpse_cars_set(const CorpseCar* cars, size_t n, float dt) {
             bi.SetPositionAndRotation(it->second, p, q, JPH::EActivation::Activate);
             bi.SetLinearAndAngularVelocity(it->second, JPH::Vec3::sZero(), JPH::Vec3::sZero());
         } else bi.MoveKinematic(it->second, p, q, (std::max)(dt, 1.0f / 240.0f));
+        // (a body held in it is kept awake while the car moves: asleep, the car would drive away from it)
+        if ((p - was).Length() > 1e-3f)
+            for (const auto& pin : impl_->corpse_pins)
+                if (pin.car == c.key)
+                    if (auto r = impl_->ragdolls.find(pin.rag); r != impl_->ragdolls.end())
+                        for (const JPH::BodyID& b : r->second.bodies) if (!b.IsInvalid()) bi.ActivateBody(b);
     }
     for (auto it = impl_->corpse_cars.begin(); it != impl_->corpse_cars.end();) {
         if (seen.count(it->first)) { ++it; continue; }
+        for (auto p = impl_->corpse_pins.begin(); p != impl_->corpse_pins.end();) {
+            if (p->car == it->first) { impl_->system.RemoveConstraint(p->c); p = impl_->corpse_pins.erase(p); } else ++p;
+        }
         bi.RemoveBody(it->second); bi.DestroyBody(it->second);
         it = impl_->corpse_cars.erase(it);
     }
 }
 
 size_t PhysicsWorld::corpse_cars_count() const { return impl_->corpse_cars.size(); }
+
+bool PhysicsWorld::ragdoll_pin_to_corpse_car(uint32_t rag, size_t part, uint32_t car_key, float slack) {
+    auto r = impl_->ragdolls.find(rag);
+    auto c = impl_->corpse_cars.find(car_key);
+    if (r == impl_->ragdolls.end() || c == impl_->corpse_cars.end() || part >= r->second.bodies.size() || r->second.bodies[part].IsInvalid()) return false;
+    JPH::Body* b1 = impl_->system.GetBodyLockInterfaceNoLock().TryGetBody(c->second);
+    JPH::Body* b2 = impl_->system.GetBodyLockInterfaceNoLock().TryGetBody(r->second.bodies[part]);
+    if (!b1 || !b2) return false;
+    JPH::DistanceConstraintSettings ds;
+    ds.mSpace = JPH::EConstraintSpace::WorldSpace;
+    ds.mPoint1 = ds.mPoint2 = b2->GetCenterOfMassPosition();
+    ds.mMinDistance = 0.0f;
+    ds.mMaxDistance = (std::max)(slack, 0.0f);
+    JPH::Ref<JPH::Constraint> k = ds.Create(*b1, *b2);
+    if (!k) return false;
+    impl_->system.AddConstraint(k);
+    impl_->corpse_pins.push_back({ rag, car_key, k });
+    return true;
+}
+
+PhysicsWorld::RayHit PhysicsWorld::raycast_static(glm::vec3 origin, glm::vec3 direction, float max_distance) const {
+    RayHit out{};
+    JPH::RRayCast ray(JPH::RVec3(origin.x, origin.y, origin.z), JPH::Vec3(direction.x, direction.y, direction.z) * max_distance);
+    JPH::RayCastResult res;
+    struct StillOnly final : JPH::ObjectLayerFilter {
+        bool ShouldCollide(JPH::ObjectLayer l) const override { return l == Layers::NON_MOVING || l == Layers::VOXEL; }
+    } still_only;
+    if (!impl_->system.GetNarrowPhaseQuery().CastRay(ray, res, JPH::BroadPhaseLayerFilter(), still_only)) return out;
+    out.hit = true;
+    out.distance = res.mFraction * max_distance;
+    out.position = origin + direction * out.distance;
+    JPH::BodyLockRead lock(impl_->system.GetBodyLockInterface(), res.mBodyID);
+    if (lock.Succeeded()) {
+        const JPH::Vec3 n = lock.GetBody().GetWorldSpaceSurfaceNormal(res.mSubShapeID2, JPH::RVec3(out.position.x, out.position.y, out.position.z));
+        out.normal = glm::vec3(n.GetX(), n.GetY(), n.GetZ());
+        out.dynamic = lock.GetBody().GetMotionType() == JPH::EMotionType::Dynamic;
+    }
+    return out;
+}
 
 void PhysicsWorld::remove_body(uint32_t id) {
     auto it = impl_->ids.find(id);
@@ -1911,6 +2420,11 @@ void PhysicsWorld::vehicle_set_obstacles(const OrientedBox* boxes, size_t count)
     JPH::BodyInterface& bi = impl_->system.GetBodyInterface();
     if (!vehicle_->obstacles.IsInvalid()) { bi.RemoveBody(vehicle_->obstacles); bi.DestroyBody(vehicle_->obstacles); vehicle_->obstacles = JPH::BodyID(); }
     if (!count) return;
+    const auto t_ob = std::chrono::steady_clock::now();
+    struct LogOb { size_t n; std::chrono::steady_clock::time_point t0; ~LogOb() {
+        static const bool lg = std::getenv("VIBE_LOG_PHYS") != nullptr;
+        if (lg) log::infof("[phys] vehicle obstacles: %zu boxes in %.2f ms", n, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    } } log_ob{ count, t_ob };
     JPH::StaticCompoundShapeSettings cs;
     for (size_t i = 0; i < count; ++i) {
         const OrientedBox& b = boxes[i];

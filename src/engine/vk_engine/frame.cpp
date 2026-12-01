@@ -63,6 +63,7 @@
 #include <string>
 #include <thread>
 #include <typeinfo>
+#include "engine/vk_engine/prim_stats.h"     // (VIBE_LOG_PRIMS)
 
 #ifndef VIBE_SHADER_DIR
 #define VIBE_SHADER_DIR "shaders"
@@ -288,6 +289,7 @@ void VulkanEngine::pose_characters_for_frame() {
     mp_pose_avatars(last_frame_dt_);       // the other players (multiplayer)
     npc_tick(last_frame_dt_);              // the station's people and the traffic (npc_world.cpp)
     corpses_update(last_frame_dt_);        // the fallen (ragdoll.cpp)
+    blood_update(last_frame_dt_);          // drops, splats, pools, bleeding wounds (npc_hits.cpp; was in npc_tick, which can return early)
     water_bodies_tick(last_frame_dt_);     // loose things in the water (water_fx.cpp)
 }
 
@@ -442,7 +444,9 @@ void VulkanEngine::record_shadow_passes(FrameData& frame) {
         (rt_.water_enabled && rt_.water_shadows_enabled) ||
         scatter_.instance_count > 0;   // scatter.vert samples it every frame
     if (sun_shadow_needed && (frame_number_ & 1) == 0) {       // (every other frame: see update_sun_shadow_light_vp's call)
+        prims::prim_switch(frame.command_buffer, prims::kSunMap);
         render_sun_shadow_pass(frame.command_buffer);
+        prims::prim_stop(frame.command_buffer);
     }
     prof_mark(frame.command_buffer, "sun_shadow_map");
     // The trail and the wind field, BEFORE anything draws a plant: the depth pre-pass, the
@@ -788,7 +792,9 @@ void VulkanEngine::record_terrain_and_world(FrameData& frame) {
     //  target of the low-resolution terrain above - which does not run then. The terrain pass
     //  in the world pass reads it in place of marching.)
     if (terrain_patches_active()) {
+        prims::prim_switch(frame.command_buffer, prims::kTerrainPatches);
         render_terrain_patch_depth(frame.command_buffer);
+        prims::prim_stop(frame.command_buffer);
         prof_mark(frame.command_buffer, "terrain_patches");
     }
     // ---------- Pass 0.53: the baked ground texture - what is missing of it ----------
@@ -1430,6 +1436,10 @@ void VulkanEngine::record_lighting_and_upscale(FrameData& frame) {
             dispatch_fsr2(frame.command_buffer);
         }
     }
+
+    // The sights' lenses, into the upscaler's output at its resolution (glass.cpp; nothing when
+    // there is no such output: then the FX pass drew them).
+    glass_draw_lenses_hr(frame.command_buffer);
 
     // (DLSS on/off + output (re)creation: ensure_dlss_bindings(), before recording.)
 

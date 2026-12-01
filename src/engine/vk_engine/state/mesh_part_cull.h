@@ -31,8 +31,11 @@ struct VulkanEngine::PartCullState {
     struct PartInst {                    // = part_batch.glsl PartInst: what a part's own draw pushed
         glm::mat4 model, prev_model;
         glm::vec4 color, emissive, tex_params, grass_params;
+        glm::vec4 lod_fade;              // .x the level cross-fade 0..1 (0: none)
     };
-    static_assert(sizeof(PartInst) == 192, "part_batch.glsl PartInst");
+    static_assert(sizeof(PartInst) == 208, "part_batch.glsl PartInst");
+    static constexpr uint32_t kOldLevelBit = 0x40000u;       // = part_batch.glsl kPartOldLevelBit (the outgoing level's draw)
+    static constexpr uint64_t kLodFadeFrames = 16;           // a level change cross-fades over this many frames
     struct PerFrame {                    // one per frame in flight: the CPU writes `in` / `inst` while the other frame runs
         VkBuffer in = VK_NULL_HANDLE, cmd = VK_NULL_HANDLE, scmd = VK_NULL_HANDLE, rb = VK_NULL_HANDLE, inst = VK_NULL_HANDLE;
         VmaAllocation in_alloc = nullptr, cmd_alloc = nullptr, scmd_alloc = nullptr, rb_alloc = nullptr, inst_alloc = nullptr;
@@ -86,11 +89,12 @@ struct VulkanEngine::PartCullState {
     bool arena_ok = false, arena_full_logged = false;
     uint64_t now = 0;                                         // frame_number_ at the last cull (the destroy hook's clock)
     // the pipelines: 0 depth pre-pass, 1 colour (forward), 2 colour (G-buffer)
-    VkShaderModule bvert = VK_NULL_HANDLE, bfrag = VK_NULL_HANDLE, bfrag_gbuf = VK_NULL_HANDLE;
+    VkShaderModule bvert = VK_NULL_HANDLE, bfrag = VK_NULL_HANDLE, bfrag_gbuf = VK_NULL_HANDLE, bfrag_depth = VK_NULL_HANDLE;
     VkPipeline bp[3] = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
     std::future<VkPipeline> bp_build[3];
     bool bp_asked[3] = { false, false, false };
     uint32_t batched = 0;                                     // this frame's batched parts
+    uint32_t batched_max = 0;                                 // their commands at most (a cross-fading part has two)
     int batch_colour = 1;                                     // the colour pipeline this frame's batch uses (1 / 2)
 
     // ---- Shadow-caster occlusion: last time's sun map as a MAX pyramid ----

@@ -70,9 +70,13 @@ void VulkanEngine::init_rock_bake() {
     // cliffs': the fourth kit (rock_formations_gpu.cpp, rock_formations.cpp place_river_big_rocks).
     // THE WATER-WORN ROCKS' bake (make_formations.py --set worn -> assets/rocks/worn_bake.bin) after the
     // river rocks': the fifth kit (rock_formations_gpu.cpp loads it only after the river kit).
-    for (int kk = 0; kk < 4; ++kk) {
-    const char* bake_path = kk == 3 ? "assets/rocks/worn_bake.bin" : kk == 2 ? "assets/rocks/river_bake.bin" : kk ? "assets/cliffs/cliffs_bake.bin" : "assets/shore/shore_bake.bin";
-    const bool wanted = !std::getenv(kk == 3 ? "VIBE_NO_WORN_ROCKS" : kk == 2 ? "VIBE_NO_RIVER_BIG_ROCKS" : kk ? "VIBE_NO_CLIFF_WALLS" : "VIBE_NO_SHORE_KIT") && (kk != 3 || !std::getenv("VIBE_NO_RIVER_BIG_ROCKS"));
+    // THE WHITE SANDSTONE's bake (make_formations.py --set sand -> assets/rocks/sand_bake.bin, 1024) after the
+    // water-worn rocks': the sixth kit (rock_formations_gpu.cpp loads it only right after the worn kit). Its
+    // third layer's second channel is the albedo's key, not the tops' weight (rock_form.glsl rf_sand_colour).
+    for (int kk = 0; kk < 5; ++kk) {
+    const char* bake_path = kk == 4 ? "assets/rocks/sand_bake.bin" : kk == 3 ? "assets/rocks/worn_bake.bin" : kk == 2 ? "assets/rocks/river_bake.bin" : kk ? "assets/cliffs/cliffs_bake.bin" : "assets/shore/shore_bake.bin";
+    const bool wanted = !std::getenv(kk == 4 ? "VIBE_NO_SANDSTONE" : kk == 3 ? "VIBE_NO_WORN_ROCKS" : kk == 2 ? "VIBE_NO_RIVER_BIG_ROCKS" : kk ? "VIBE_NO_CLIFF_WALLS" : "VIBE_NO_SHORE_KIT") &&
+                        (kk < 3 || !std::getenv("VIBE_NO_RIVER_BIG_ROCKS")) && (kk != 4 || !std::getenv("VIBE_NO_WORN_ROCKS"));
     bool merged = false;
     if (ok && wanted && prev_ok) {
         if (FILE* fs = std::fopen(bake_path, "rb")) {
@@ -135,7 +139,7 @@ void VulkanEngine::init_rock_bake() {
                 B.range.insert(B.range.end(), srange.begin(), srange.end());
                 hdr[3] += hs[3];
                 hdr[1] += hs[3] * 3;
-                log::infof("[rocks] the %s kit's bake: %u pieces%s", kk == 3 ? "water-worn" : kk == 2 ? "river rock" : kk ? "cliff" : "shore", hs[3], half ? " (512, doubled to the rock kit's size)" : "");
+                log::infof("[rocks] the %s kit's bake: %u pieces%s", kk == 4 ? "sandstone" : kk == 3 ? "water-worn" : kk == 2 ? "river rock" : kk ? "cliff" : "shore", hs[3], half ? " (512, doubled to the rock kit's size)" : "");
                 merged = true;
             } else {
                 log::warnf("[rocks] %s missing or not understood - those pieces have no bake", bake_path);

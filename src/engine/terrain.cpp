@@ -361,12 +361,15 @@ inline float station(float h, glm::vec2 wp) {
 }
 // The tower's plot (shaders/world_map.glsl wm_tower: keep in step).
 inline float tower_out(glm::vec2 wp) {            // 0 on the plot .. 1 where the natural ground is back, 45 m out
-    const glm::vec2 c(0.5f * (kTowerRect[0] + kTowerRect[2]), 0.5f * (kTowerRect[1] + kTowerRect[3]));
-    const glm::vec2 e(0.5f * (kTowerRect[2] - kTowerRect[0]), 0.5f * (kTowerRect[3] - kTowerRect[1]));
-    return std::min(glm::length(glm::max(glm::abs(wp - c) - e, glm::vec2(0.0f))) / 45.0f, 1.0f);
+    auto out = [&](const float* r) {
+        const glm::vec2 c(0.5f * (r[0] + r[2]), 0.5f * (r[1] + r[3]));
+        const glm::vec2 e(0.5f * (r[2] - r[0]), 0.5f * (r[3] - r[1]));
+        return glm::length(glm::max(glm::abs(wp - c) - e, glm::vec2(0.0f)));
+    };
+    return std::min(std::min(out(kTowerRect), out(kHospitalRect)) / 45.0f, 1.0f);      // (and the hospital's plot beside it: one terrace)
 }
 inline float tower(float h, glm::vec2 wp) {
-    if (std::abs(wp.x - 1781.0f) > 143.0f || std::abs(wp.y - 4096.0f) > 122.0f) return h;
+    if (std::abs(wp.x - 1781.0f) > 143.0f || std::abs(wp.y - 4036.0f) > 182.0f) return h;
     return glm::mix(kTowerGround, h, sstep(0.0f, 1.0f, tower_out(wp)));
 }
 inline float height(float a, glm::vec2 wp, float wl) { return river(tower(station(airfield::ground(pad(height_land(a, wp, wl), wp), wp.x, wp.y), wp), wp), wp, wl); }      // (the airfield: engine/airfield.h)
@@ -380,7 +383,7 @@ inline float forest(glm::vec2 wp, float h, float ny, float wl) {
     m += (noise(wp * 0.00013f + glm::vec2(41.0f)) - 0.5f) * 0.35f;
     float band2 = band;
     if (std::abs(wp.x - 1614.5f) < 51.0f && std::abs(wp.y - 545.0f) < 61.0f) band2 *= sstep(0.3f, 1.0f, station_out(wp));      // (nor on the service station's plot)
-    if (std::abs(wp.x - 1781.0f) < 143.0f && std::abs(wp.y - 4096.0f) < 122.0f) band2 *= sstep(0.25f, 0.9f, tower_out(wp));     // (nor on the tower's)
+    if (std::abs(wp.x - 1781.0f) < 143.0f && std::abs(wp.y - 4036.0f) < 182.0f) band2 *= sstep(0.25f, 0.9f, tower_out(wp));     // (nor on the tower's, nor the hospital's)
     band2 *= airfield::woods(wp.x, wp.y);                       // (nor on the airfield, nor at its edge)
     return band2 * sstep(0.37f, 0.53f, m) * sstep(150.0f, 230.0f, glm::distance(wp, glm::vec2(kLaunchSiteX, kLaunchSiteZ)));
 }

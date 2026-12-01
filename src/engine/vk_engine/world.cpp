@@ -14,6 +14,7 @@
 #include "engine/highway.h"
 #include "engine/airfield.h"
 #include "engine/texture.h"
+#include "engine/static_cells.h"
 
 #include <algorithm>
 #include <atomic>
@@ -934,6 +935,61 @@ void VulkanEngine::init_world() {
     } WTM();
 
     physics_ = std::make_unique<PhysicsWorld>();
+    const size_t veg_begin = std::min(veg_col_begin_, world_.aabbs.size());
+    // THE STATIC WORLD BY CELL (2026-12-01; physics_world.h static_set_group, static_cells.h): every box
+    // here - the level's brushes, the castle's towers, the buildings, both kinds of bridge, the rails,
+    // the trunks - goes into 128 m cells, a cell ONE body only while something is near it
+    // (phys_stream_tick, game_loop.cpp). Was a body per box for most of them (1160 bodies of Jolt's 2048
+    // at start-up; the interchange's flyovers overran it). VIBE_STATIC_BODIES_OLD=1: the old way.
+    if (!static_cells::old_way()) {
+        std::vector<PhysicsWorld::StaticBox> wb;
+        wb.reserve(veg_begin);
+        for (const auto& b : world_.brushes) wb.push_back({b.center, b.size * 0.5f});
+        for (size_t i = world_.brushes.size(); i < veg_begin; ++i) {
+            const auto& a = world_.aabbs[i];
+            wb.push_back({(a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f});
+        }
+        physics_->static_set_group(PhysicsWorld::kStaticWorld, wb.data(), wb.size());
+        std::vector<PhysicsWorld::StaticBox> vb;
+        vb.reserve(world_.aabbs.size() - veg_begin);
+        for (size_t i = veg_begin; i < world_.aabbs.size(); ++i) {
+            const auto& a = world_.aabbs[i];
+            vb.push_back({(a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f});
+        }
+        physics_->static_set_group(PhysicsWorld::kStaticVegetation, vb.data(), vb.size());
+        // THE STONE BRIDGE'S DECK (2026-12-01): it had no collider at all - level.cpp append_stone_bridge gives the walker a
+        // smooth floor (stone_bridge_deck_height) and the physics only the parapets and the abutments' columns, 0.45 m under
+        // the road. A car stood on those at the ends and fell through over the arches at (64, 317); a bolt, a crate or a body
+        // went through the road. Now the deck is triangles, from the same height function, 0.5 m apart along it and a
+        // hand's width wider than the road each side (into the parapets' columns: no slot along the kerb).
+        std::vector<glm::vec3> deck;
+        if (bridge_placed_) {
+            const float width = 2.0f * castle_road_.half_width, hw = 0.5f * width + 0.08f;
+            const glm::vec2 a2(bridge_a_.x, bridge_a_.z), b2(bridge_b_.x, bridge_b_.z);
+            const float L = glm::length(b2 - a2);
+            const glm::vec2 d = (b2 - a2) / std::max(L, 1e-3f), n(-d.y, d.x);
+            auto at = [&](float s, float u) {
+                const glm::vec2 p = a2 + d * s + n * u;
+                const float sc = std::clamp(s, 0.0f, L);
+                const glm::vec2 q = a2 + d * sc;      // (the height across is the centre line's: the function is flat across)
+                return glm::vec3(p.x, game::stone_bridge_deck_height(bridge_a_, bridge_b_, width, q.x, q.y), p.y);
+            };
+            const int ns = int(std::ceil((L + 1.0f) / 0.5f));
+            for (int k = 0; k < ns; ++k) {
+                const float s0 = -0.5f + float(k) * 0.5f, s1 = std::min(s0 + 0.5f, L + 0.5f);
+                const glm::vec3 p00 = at(s0, -hw), p01 = at(s0, hw), p10 = at(s1, -hw), p11 = at(s1, hw);
+                auto push = [&](glm::vec3 x, glm::vec3 y, glm::vec3 z) {      // (wound so the face looks up)
+                    if (glm::cross(y - x, z - x).y < 0.0f) std::swap(y, z);
+                    deck.push_back(x); deck.push_back(y); deck.push_back(z);
+                };
+                push(p00, p10, p11);
+                push(p00, p11, p01);
+            }
+            physics_->static_set_triangles(PhysicsWorld::kStaticWorld, deck.data(), deck.size());
+        }
+        log::infof("[phys] static world by cell: %zu boxes of the level and its buildings, %zu of vegetation, %zu triangles of the stone bridge's deck",
+                   wb.size(), vb.size(), deck.size() / 3);
+    } else {
     // Batch-add the level brushes — Jolt's AddBodiesPrepare/Finalize takes
     // the broadphase mutex once for the whole pile instead of per body.
     // For 150+ static brushes (the castle) this is the difference between
@@ -944,7 +1000,6 @@ void VulkanEngine::init_world() {
         sboxes.push_back({b.center, b.size * 0.5f});
     } WTM();
     // Castle mesh colliders (round towers) sit after the brush AABBs.
-    const size_t veg_begin = std::min(veg_col_begin_, world_.aabbs.size());
     // (Not the stone bridge's: its parapets and piers are thousands of small columns - one
     // physics body each overran the body limit, and every body made after that failed. They go
     // into the merged compounds below, with the tree trunks.)
@@ -973,6 +1028,7 @@ void VulkanEngine::init_world() {
         }
         physics_->add_static_box_compounds(vb.data(), vb.size());
     } WTM();
+    }       // (VIBE_STATIC_BODIES_OLD)
     // Heightfield collision for terrain. Player + crates collide cleanly
     // against the bumpy ground. Jolt requires the sample-count side to be
     // divisible by some block_size in [2, 8]; with dim=2048 (sample_count
@@ -1038,6 +1094,31 @@ void VulkanEngine::init_world() {
                "(max %d, every %.2fs)",
                physics_->body_count(),
                kMaxDynProps, kSpawnInterval);
+}
+
+// The static world's cells (physics_world.h static_stream): where the player is - 512 m, for a bolt is
+// aimed 400 m (game_loop.cpp) and a shot's impact is cast along it; what the physics has that moves
+// it adds itself (crates, bolts, bodies, the car). The cells round the player's feet are there
+// before anything this frame asks; the rest come from a worker, nearest first.
+void VulkanEngine::phys_stream_tick() {
+    if (!physics_) return;
+    PhysicsWorld::StreamPlace pl;
+    pl.pos = player_.position;
+    pl.want = 512.0f;
+    pl.urgent = std::min(64.0f + glm::length(player_.velocity) * 0.25f, 512.0f);
+    physics_->static_stream(&pl, 1);
+    // VIBE_LOG_PHYS: the simulated car twice a second - where, its wheels' contact, its origin (the ground line under
+    // mid-wheelbase) over car_ground (what it should stand on: the land, a pad, a deck).
+    static const bool lg = std::getenv("VIBE_LOG_PHYS") != nullptr;
+    if (lg && physics_->vehicle_exists() && frame_number_ % 30 == 0) {
+        PhysicsWorld::VehicleState st;
+        if (physics_->vehicle_state(st)) {
+            const glm::vec3 p(st.body[3]);
+            log::infof("[phys] car at (%.1f, %.1f, %.1f) %.1f m/s, wheels on the ground %d%d%d%d, %.2f m over car_ground",
+                       p.x, p.y, p.z, double(glm::length(st.velocity)), int(st.wheel_contact[0]), int(st.wheel_contact[1]), int(st.wheel_contact[2]),
+                       int(st.wheel_contact[3]), double(p.y - car_ground(p.x, p.z)));
+        }
+    }
 }
 
 

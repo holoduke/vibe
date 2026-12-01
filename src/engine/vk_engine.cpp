@@ -625,6 +625,7 @@ void VulkanEngine::run(const RunOptions& opts) {
             log::infof("[screenshot] F12 queued %s", buf);
         }
         loop_test_input(in, frame_dt, autodemo, headless, now, demo_start);
+        phys_stream_tick();                // (world.cpp: the static world's cells where they are needed, before anything asks the physics)
         jeep_tick(in, frame_dt);           // (jeep.cpp: the driver's controls, before the physics)
         pilot_tick(in, frame_dt);          // (pilot.cpp: an aircraft's controls - the stick, the throttle, the gear, the view)
         loop_handle_keys(in, frame_dt);

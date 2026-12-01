@@ -15,12 +15,14 @@
 #include <chrono>
 #include <future>
 #include "engine/vk_engine/state/rock_formations.h"
+#include "engine/vk_engine/rock_sandstone.h"
 #include "engine/highway.h"
 #include "engine/airfield.h"
 #include "engine/terrain.h"
 #include "engine/road.h"
 #include "engine/globe.h"
 #include "engine/water_course.h"
+#include "engine/static_cells.h"
 
 #include <algorithm>
 #include <cmath>
@@ -123,6 +125,7 @@ void VulkanEngine::rockf_poll() {
         // (a cliff cell still being made read the home chart's ground: let it finish and drop it, else
         //  its walls - made on the ground of the chart left behind - were taken in back home)
         rockf::cliff_wait();
+        rockf::sand_wait();
         return;
     }
     if (!R.tried) {
@@ -147,6 +150,11 @@ void VulkanEngine::rockf_poll() {
             else if (!std::getenv("VIBE_NO_WORN_ROCKS") && !rockf::load_kit("assets/rocks/worn.rockf", true))
                 log::warnf("[rocks] assets/rocks/worn.rockf missing or not understood - no water-worn rocks by the river (tools/rocks/make_formations.py --set worn makes it)");
         }
+        // the white sandstone as a sixth (rock_sandstone.cpp; make_formations.py --set sand). Its bake
+        // follows the water-worn kit's (rock_bake.cpp), so only right after that kit.
+        if (!std::getenv("VIBE_NO_SANDSTONE") && !rockf::kit().empty() && rockf::kit().back().name.rfind("worn_", 0) == 0 &&
+            !rockf::load_sand_kit("assets/rocks/sand.rockf"))
+            log::warnf("[rocks] assets/rocks/sand.rockf missing or not understood - no white sandstone (tools/rocks/make_formations.py --set sand makes it)");
         R.kit.resize(rockf::kit().size());
     }
     if (!R.ok) return;
@@ -226,13 +234,19 @@ void VulkanEngine::rockf_poll() {
             return e;
         };
         if (rockf::cliff_stream(env_for, player_.eye_position())) R.all_dirty = true;
+        if (rockf::sand_stream(env_for, player_.eye_position())) R.all_dirty = true;      // (the white sandstone: rock_sandstone.cpp)
     }
     if (R.all_dirty) {
         R.all_dirty = false;
         const std::vector<rockf::Inst>& F = rockf::instances();
         const std::vector<rockf::Inst>& S = rockf::cliff_slots();
-        const std::vector<uint32_t>& gen = rockf::cliff_slot_gen();
+        // (ALL = the fixed list, the sandstone's slots - a fixed block, rock_sandstone.h - then the
+        //  cliff walls' slots, which grow; `gen` the slots' generations in that order)
+        const std::vector<rockf::Inst>& SS = rockf::sand_slots();
+        std::vector<uint32_t> gen(rockf::sand_slot_gen());
+        gen.insert(gen.end(), rockf::cliff_slot_gen().begin(), rockf::cliff_slot_gen().end());
         R.all.assign(F.begin(), F.end());
+        R.all.insert(R.all.end(), SS.begin(), SS.end());
         R.all.insert(R.all.end(), S.begin(), S.end());
         // VIBE_TEST_ROCK_ROADS=1: every formation as it comes (the fixed list once, each cliff wall
         // when its cell is made) is checked against the road system (rockf::clear_of_roads, no
@@ -243,7 +257,7 @@ void VulkanEngine::rockf_poll() {
             int checked = 0, bad = 0;
             for (size_t i = 0; i < R.all.size(); ++i) {
                 const rockf::Inst& in = R.all[i];
-                const uint32_t tag = i < F.size() ? 1u : rockf::cliff_slot_gen()[i - F.size()] + 1u;
+                const uint32_t tag = i < F.size() ? 1u : gen[i - F.size()] + 1u;
                 if (in.piece < 0 || seen[i] == tag) continue;
                 seen[i] = tag; ++checked;
                 glm::vec3 w(0.0f);
@@ -267,6 +281,15 @@ void VulkanEngine::rockf_poll() {
             R.walk.erase(key);
             R.cols_at = glm::vec3(1e9f);                       // (the walker's list is made again below, this frame)
             R.force_draw = true;
+        }
+        // THE PHYSICS' ROCKS (2026-12-01): every placement goes into the static world's cells (physics_world.h
+        // static_set_meshes) - a body per 128 m cell where something needs it, not a body per formation.
+        if (physics_ && !static_cells::old_way()) {
+            std::vector<PhysicsWorld::StaticMesh> sm;
+            sm.reserve(R.all.size());
+            for (const rockf::Inst& in : R.all)
+                if (in.piece >= 0 && !rockf::no_collider(in)) sm.push_back({ in.piece, in.pos, in.yaw, in.scale, in.tilt });
+            physics_->static_set_meshes(sm.data(), sm.size());
         }
     }
     const std::vector<rockf::Inst>& I = R.all;
@@ -336,11 +359,12 @@ void VulkanEngine::rockf_poll() {
             if (i < R.traced.size() && !R.traced[i]) g.blas_addr = 0;
             else traced_sig = (traced_sig ^ (uint64_t(i) * 8u + uint64_t(R.level[i]) + 1u)) * 1099511628211ull;
             if (in.look == 1) { g.tex_normal = -10; g.ssdm = 0.10f; }       // (chalk: its blocks stand out a hand's width - rock_form.glsl rf_chalk_h)
+            if (in.look == 2) { g.tex_normal = -11; g.ssdm = 0.06f; }       // (white sandstone: its colour from the bake's key - rock_form.glsl rf_sand_colour)
             // (each formation a shade of its own: warmer or cooler, lighter or darker by a few percent)
             const uint32_t h = uint32_t(i) * 2654435761u;
             const float t0 = float(h & 255u) / 255.0f, t1 = float((h >> 8) & 255u) / 255.0f;
             g.tint = glm::mix(glm::vec3(1.04f, 1.0f, 0.94f), glm::vec3(0.96f, 0.99f, 1.03f), t0) * glm::mix(0.90f, 1.08f, t1);
-            if (in.why >= 6 && in.why != 9) g.tint = glm::vec3(1.0f);       // (the pieces of a run are one rock; boulders keep their own shade)
+            if (in.why >= 6 && in.why != 9 && in.why != 12) g.tint = glm::vec3(1.0f);       // (the pieces of a run are one rock; boulders and the sandstone keep their own shade)
             R.draw.push_back(g);
             R.tris += L.tris;
         }
@@ -388,7 +412,7 @@ void VulkanEngine::rockf_poll() {
             if (in.piece < 0 || rockf::no_collider(in)) d = 1e9f;                  // (the shore kit's small cobbles and sticks: walked over, not into)
             const int key = int(i);
             // physics bodies (the car, crates): within kBodyReach, given back beyond 1.5 x
-            if (physics_) {
+            if (physics_ && static_cells::old_way()) {          // (VIBE_STATIC_BODIES_OLD: a body per formation; else the cells above)
                 auto b = R.bodies.find(key);
                 if (d < kBodyReach) {
                     if (b == R.bodies.end()) b = R.bodies.emplace(key, 0u).first;
@@ -460,7 +484,7 @@ void VulkanEngine::rockf_tops_poll() {
     struct Item { const game::LevelMesh* m; glm::mat4 M; bool washed; };
     std::vector<Item> items;
     items.reserve(in_win.size());
-    for (size_t idx : in_win) items.push_back({ &rockf::kit()[size_t(I[idx].piece)].lod[1], rockf::transform(I[idx]), I[idx].why == 8 });
+    for (size_t idx : in_win) items.push_back({ &rockf::kit()[size_t(I[idx].piece)].lod[1], rockf::transform(I[idx]), I[idx].why == 8 || I[idx].look == 2 });      // (the sandstone's slickrock: bare, no grass on it)
     job = std::async(std::launch::async, [items = std::move(items), N, T, org, n_in = in_win.size()]() {
     std::vector<float> P(size_t(N) * N * 2, 0.0f);
     for (const Item& it : items) {
@@ -532,6 +556,7 @@ const std::vector<const tricol::Mesh*>& VulkanEngine::rockf_walk_meshes() const 
 
 void VulkanEngine::rockf_destroy() {
     rockf::cliff_wait();                                     // (a cell still being made on the worker reads the engine's ground)
+    rockf::sand_wait();
     if (!rockf_) return;
     rockf_drop_colliders();
     for (auto& r : rockf_->retired) destroy_mesh_parts(r.second);

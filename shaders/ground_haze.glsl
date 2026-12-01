@@ -31,7 +31,12 @@ vec3 ground_haze_air(vec3 rd, vec3 sun_dir) {
         // sky's colour from there (mirrored). With the horizon's colour for every downward ray
         // the land seen from 600 m up was washed out to white (2026-11-24).
         float e_rd = asin(clamp(rd.y, -1.0, 1.0));
-        float elev = (e_rd >= 0.0 ? clamp(e_rd, 0.0, 0.30) : clamp(-e_rd, 0.0, 1.30)) + 0.025;
+        // (2026-12-01: an upward ray takes the sky at its own elevation - the sky drawn right behind
+        //  what it meets, so a far thing converges to it. It was 0.025 rad over it: near the horizon
+        //  a bluer, darker sky than the pale band behind, and a dark far tower went bluer than the sky.)
+        // (at the horizon itself the 0.025 of the downward rays, so the two halves of something that
+        //  stands across the horizon meet)
+        float elev = e_rd >= 0.0 ? mix(0.025, min(e_rd, 0.30), smoothstep(0.0, 0.05, e_rd)) : clamp(-e_rd, 0.0, 1.30) + 0.025;
         float az = 0.0;
         if (dot(rd.xz, rd.xz) > 1e-8 && dot(sun_dir.xz, sun_dir.xz) > 1e-8)
             az = acos(clamp(dot(normalize(rd.xz), normalize(sun_dir.xz)), -1.0, 1.0));
@@ -46,7 +51,10 @@ vec3 ground_haze_air(vec3 rd, vec3 sun_dir) {
         //  horizon, y = elevation with the horizon stretched)
         float v = elev / 1.5707963;
         vec2 uv = vec2(az / 3.14159265, 0.5 + 0.5 * sqrt(v));
-vec3 air = textureLod(u_skyview, uv, 0.0).rgb * scene.sun_color.rgb * (scene.sun_color.a * scene.atmo_params.y);
+        // (x atmo_params.w, 2026-12-01: the drawn sky's own scale - compose.frag atmo_sun_illum takes the sun
+        //  intensity x sun_glare_strength. Without it the haze was 1 / 0.565 = 1.8 x brighter than the sky behind:
+        //  a dark facade at 1.5 km went paler than the land, as if one saw through it.)
+        vec3 air = textureLod(u_skyview, uv, 0.0).rgb * scene.sun_color.rgb * (scene.sun_color.a * scene.atmo_params.y * max(scene.atmo_params.w, 0.0));
         // ... and that sky is the light of the whole depth of the atmosphere, while the air
         // under the eye is only what lies below it: the share of the air's light that a
         // downward view gets grows with the camera's height (about a fifth at 600 m, two
@@ -63,8 +71,34 @@ vec3 air = textureLod(u_skyview, uv, 0.0).rgb * scene.sun_color.rgb * (scene.sun
     return scene.crater_info.w * mix(vec3(0.55, 0.55, 0.58), vec3(1.0, 0.7, 0.3), 0.3 * sn8);
 }
 
-// col seen through t metres of air along rd. Blue fades about twice as fast as red.
+// How much of what lies t metres away along the ground comes through the air. Blue fades faster
+// than red.
+// ONE HAZE (2026-12-01): this was 0.00025 x (1, 1.3, 2) per metre, and compose.frag laid its
+// aerial-perspective volume (the physical air, stretched by aerial_scale) over everything again
+// - the same air counted twice, and the second time with an in-scatter of its own on top of a
+// haze that had already reached the sky's colour: a dark facade 1.5 km off came out BRIGHTER and
+// bluer than the sky behind it. Now this is the only haze near the ground (compose's volume
+// eases in only from 300 m up, where this one thins out), and it carries what the volume added:
+// at the ground the volume's 7.2 km of air (1.2 km x aerial_scale 6) let 0.857 through on average
+// - 0.000129 per metre more on every channel. Water uses the same (terrain_rm_main_water.glsl).
+// THINNER IN CLEAR WEATHER (2026-12-01): that sum - (0.00038, 0.00045, 0.00063) per metre - is a
+// visibility of 6 - 8 km, a hazy day; a clear day sees 20 km and more, which is why a glass tower
+// 1.5 km off reads as a solid building. So in clear weather it is half that, and less blue (an
+// aerosol haze dims all colours nearly alike): 0.00019 x (1, 1.12, 1.3). The weather thickens it
+// (scene.atmo_params.z, environment.cpp haze_k: overcast, rain, fog, snowfall - up to 8 x in fog).
+const vec3 kGroundHazeClear = vec3(0.00019, 0.000213, 0.000247);
+vec3 ground_haze_ext(float t) {
+    return exp(-ground_haze_dist(t) * kGroundHazeClear * clamp(scene.atmo_params.z, 1.0, 8.0));
+}
+
+// col seen through t metres of air along rd: toward the colour of the sky just over the horizon
+// that way (ground_haze_air), the sky that is drawn behind it.
+vec3 ground_haze_colour(vec3 rd, vec3 sun_dir) {
+    // (a quarter of the way to grey: aerosol haze is paler than the clear sky over the horizon - 2026-12-01)
+    vec3 air = ground_haze_air(rd, sun_dir);
+    return mix(air, vec3(dot(air, vec3(0.2126, 0.7152, 0.0722))), 0.25);
+}
 vec3 ground_haze(vec3 col, float t, vec3 rd, vec3 sun_dir) {
-    vec3 extinction = exp(-ground_haze_dist(t) * 0.00025 * vec3(1.0, 1.3, 2.0));
-    return col * extinction + ground_haze_air(rd, sun_dir) * (1.0 - extinction);
+    vec3 extinction = ground_haze_ext(t);
+    return col * extinction + ground_haze_colour(rd, sun_dir) * (1.0 - extinction);
 }

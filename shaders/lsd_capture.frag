@@ -25,6 +25,7 @@ void main() {
     vec3 c = pc.color.rgb;
     if (ni == -9)       c = vec3(0.165, 0.152, 0.133) * pc.color.rgb;        // rock formation (its mean tone)
     else if (ni == -10) c = vec3(0.74, 0.73, 0.68) * pc.color.rgb;           // chalk
+    else if (ni == -11) c = vec3(0.76, 0.66, 0.54) * pc.color.rgb;           // white sandstone (rock_form.glsl rf_sand_key, its mean)
     else if (ai >= 0 && ai < kTextureCount) c = textureLod(u_albedo[ai], vec2(0.5), 14.0).rgb * pc.color.rgb;
     // (what faces the sky is seen most from above: a slanting face a little darker, as a mean of its shade)
     float up = clamp(normalize(vN).y, 0.0, 1.0);

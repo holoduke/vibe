@@ -572,7 +572,7 @@ void VulkanEngine::world_sound_hud() {
     const ImVec2 c(40.0f * k + R, 300.0f * k + R);
     const auto& list = world_sound_->active();
     const float rows = float(std::min<size_t>(list.size(), 24));
-    dl->AddRectFilled(ImVec2(c.x - R - 14.0f * k, c.y - R - 44.0f * k), ImVec2(c.x + R + 610.0f * k, c.y + std::max(R + 14.0f * k, -R + 34.0f * k + rows * 22.0f * k)), IM_COL32(8, 10, 14, 170), 8.0f * k);
+    dl->AddRectFilled(ImVec2(c.x - R - 14.0f * k, c.y - R - 44.0f * k), ImVec2(c.x + R + 645.0f * k, c.y + std::max(R + 14.0f * k, -R + 34.0f * k + rows * 22.0f * k)), IM_COL32(8, 10, 14, 170), 8.0f * k);
     dl->AddCircleFilled(c, R, IM_COL32(20, 26, 34, 200), 48);
     dl->AddCircle(c, R, IM_COL32(120, 140, 160, 200), 48, 1.5f * k);
     dl->AddCircle(c, R * 0.5f, IM_COL32(80, 95, 110, 140), 48, 1.0f * k);
@@ -587,7 +587,7 @@ void VulkanEngine::world_sound_hud() {
     float y = c.y - R;
     const float x = c.x + R + 22.0f * k;
     // (columns at fixed places: the font is not one of equal widths)
-    const float fs = 18.0f * k, cx[6] = { 0.0f, 190.0f * k, 270.0f * k, 345.0f * k, 420.0f * k, 500.0f * k };
+    const float fs = 18.0f * k, cx[6] = { 0.0f, 190.0f * k, 270.0f * k, 345.0f * k, 455.0f * k, 535.0f * k };
     static const char* kHead[6] = { "what", "dist", "bearing", "between", "heard", "tone" };
     for (int i = 0; i < 6; ++i) dl->AddText(nullptr, fs * 0.85f, ImVec2(x + cx[i], y - 6.0f * k), IM_COL32(150, 165, 180, 255), kHead[i]);
     y += 17.0f * k;
@@ -603,7 +603,14 @@ void VulkanEngine::world_sound_hud() {
         dl->AddText(nullptr, fs, ImVec2(x + cx[0], y), tc, b);
         std::snprintf(b, sizeof(b), "%.0f m", double(s.distance));          dl->AddText(nullptr, fs, ImVec2(x + cx[1], y), tc, b);
         std::snprintf(b, sizeof(b), "%+.0f", double(s.bearing_deg));        dl->AddText(nullptr, fs, ImVec2(x + cx[2], y), tc, b);
-        std::snprintf(b, sizeof(b), "%.0f%%", double(s.blocked) * 100.0);   dl->AddText(nullptr, fs, ImVec2(x + cx[3], y), tc, b);
+        {   // how much of the highs is gone, and what takes them (sound_occlusion.h): Land Wall Building Solid Car Trees Forest, cabin room source-in-room
+            static const char kWhat[] = "LWBSCTFcrs";
+            char w[12]; int nw = 0;
+            for (int i = 0; i < 10; ++i) if (s.between & (1u << i)) w[nw++] = kWhat[i];
+            w[nw] = 0;
+            std::snprintf(b, sizeof(b), "%.0f%% %s", double(s.blocked) * 100.0, w);
+            dl->AddText(nullptr, fs, ImVec2(x + cx[3], y), tc, b);
+        }
         std::snprintf(b, sizeof(b), "%.0f dB", s.gain > 0.0f ? 20.0 * std::log10(double(s.gain)) : -99.0); dl->AddText(nullptr, fs, ImVec2(x + cx[4], y), tc, b);
         std::snprintf(b, sizeof(b), "%.0f Hz%s", double(s.lowpass_hz), s.ridden ? " (ridden)" : ""); dl->AddText(nullptr, fs, ImVec2(x + cx[5], y), tc, b);
         y += 22.0f * k;

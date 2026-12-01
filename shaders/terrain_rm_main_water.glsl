@@ -495,6 +495,28 @@
                     vec2 ax = rv.xy, ay = vec2(-rv.y, rv.x);
                     float churn = 0.0;      // how hard the water tumbles here (0..1): the steep faces, the feet (TUMBLING WATER below)
                     float churn_foot = 0.0; // ... of which the foot's hydraulic jump (boils)
+                    // STREAKED CHUTES (2026-12-01, the owner at the stream's steep last reach: "very white
+                    // because it's steep - more streak-like water, a bit like a waterfall, following the
+                    // foam's direction"): on a steep sheet the white is no longer churned all over; the
+                    // water is drawn out into strands along the flow - the waterfall's pattern
+                    // (wt_flow_streaks), carried down the course at the water's speed in two phases (2 s
+                    // cycle) - white strands over the dark, clear fast water, which shows between them.
+                    // st_k: how much of that look (steeper than ~1 in 8, full from 1 in 2.5; not a step's
+                    // face, which has its own fall); st_mask: 1 on a strand. VIBE_RM_SKIP bit 8388608 +
+                    // 16777216 shows the stream's white by source (g = the sheet's).
+                    float st_k = wt_in_stream ? smoothstep(0.06, 0.20, wt_sl) * smoothstep(0.12, 0.40, wt_sl) * (1.0 - wt_face) : 0.0;
+                    float st_mask = 0.5, st_raw = 0.5;
+                    if (st_k > 0.001) {
+                        float spx = max(t_water, 0.05) * 2.0 * scene.viewport.w;
+                        float vs  = max(speed, 1.5) * 1.15;                  // (the surface runs a little faster than the mean)
+                        float tc  = wave_t * 0.5, sp0 = fract(tc), sp1 = fract(tc + 0.5);
+                        float sw0 = 1.0 - abs(1.0 - 2.0 * sp0), sw1 = 1.0 - sw0;
+                        vec2  sa  = riv_frame - vec2(vs * 2.0 * sp0, 0.0) + pm_hash2(floor(tc) + 61.0) * 17.0;
+                        vec2  sb  = riv_frame - vec2(vs * 2.0 * sp1, 0.0) + pm_hash2(floor(tc + 0.5) + 67.0) * 17.0;
+                        float sv  = wt_flow_streaks(sa.y, sa.x * 0.35, spx) * sw0 + wt_flow_streaks(sb.y, sb.x * 0.35, spx) * sw1;
+                        st_raw  = 0.5 + (sv - 0.5) / max(sqrt(sw0 * sw0 + sw1 * sw1), 0.5);      // (the blend of two phases keeps its contrast)
+                        st_mask = smoothstep(0.50, 0.70, st_raw);
+                    }
                     // (in the course's own frame - metres down it and across it - plus the drift along
                     //  and across the flow: not the absolute position projected on the flow's direction,
                     //  whose kilometre lever turned every small turn of the direction into metres - the
@@ -551,6 +573,7 @@
                     // (the stream: in patches where the streaks gather, not as a veil - T^3 x B lay a
                     //  thin even froth over every sheet; VIBE_RM_SKIP=25165824 shows it as red)
                     foam_B = mix(foam_B, smoothstep(0.58, 0.85, T) * clamp(wt_riv_B * 2.5, 0.0, 1.0), wt_sk);
+                    foam_B *= 1.0 - 0.75 * st_k;        // (a steep chute: its white is the strands, below)
                     wt_dbg3 = RMDBG(67108864) ? vec3(fract(q0.x * 0.08), fract(q0.y * 0.45), T) : vec3(foam_B, wt_in_stream ? 0.15 : 0.0, foam_s);
                     wt_riv_foam = riv_k * max(foam_s, foam_B) * (1.0 - wt_sw_dev);
                     // FLOW LINES (2026-11-28, the owner: "more streaks in fast pacing water so the movement
@@ -653,10 +676,9 @@
                             const float lip = scene.stream_pts[clamp(int(wt_st.seg), 0, 127)].z;
                             const float dfall = max(lip - wpos.y, 0.0);
                             const float c = wave_t - sqrt(2.0 * (dfall + 0.15) / 9.81);
-                            float s1 = noise2(vec2(wt_st.lat * 4.5, c * 2.6) + 7.0);
+                            // (the strands: wt_flow_streaks, shared with the steep chutes below)
+                            float st3 = wt_flow_streaks(wt_st.lat, c * 2.6, 0.0);
                             float s2 = noise2(vec2(wt_st.lat * 13.0, c * 6.5) + 2.0);
-                            float s3 = noise2(vec2(wt_st.lat * 31.0, c * 15.0) + 5.0);
-                            float st3 = s1 * 0.5 + s2 * 0.32 + s3 * 0.18;
                             float torn = smoothstep(0.32, 0.6, st3);
                             // (a body of white: dark glassy strands between only near the lip, where the water has not
                             //  yet broken up; lower it is torn to air nearly everywhere)
@@ -738,6 +760,13 @@
                             float cascade = sheet * smoothstep(0.28, 0.75, wt_sl);
                             wwhite = max(wwhite, cascade * smoothstep(0.12, 0.5, strands * 0.65 + T * 0.45 + 0.15 * smoothstep(0.3, 0.95, crest)));
                             churn = max(churn, cascade);
+                            // (STREAKED CHUTES, above: on the steep part the strands take over - white along
+                            //  the flow, the clear water between; the strands groove the surface across)
+                            if (st_k > 0.001) {
+                                float sw_white = sheet * smoothstep(0.8, 2.5, speed) * mix(0.04, 1.0, st_mask) * mix(0.7, 1.0, smoothstep(0.25, 0.65, wt_sl));
+                                wwhite = mix(wwhite, sw_white, st_k);
+                                wnor = normalize(wnor + vec3(rv.y, 0.0, -rv.x) * ((st_raw - 0.5) * 0.5 * st_k));
+                            }
                             wt_riv_foam = max(wt_riv_foam, clamp(wwhite, 0.0, 1.0) * (0.65 + 0.35 * tongue));
                             wt_dbg3.y = wwhite;
                         }
@@ -901,9 +930,10 @@
                         float lump = 0.5 + 0.5 * (a0.x * tw0 + a1.x * tw1);       // (the lumps' tops catch more air)
                         float aer = churn * smoothstep(0.30, 0.62, bk * 0.75 + lump * 0.35 + 0.25 * churn - 0.2);
                         aer = max(aer * (1.0 - 0.8 * boil_c), rim * 0.85);
+                        aer = mix(aer, churn * mix(0.03, 0.9, st_mask) * mix(0.8, 1.0, bk), st_k);      // (a steep chute: torn along its strands only - STREAKED CHUTES)
                         wt_riv_foam = max(wt_riv_foam, riv_k * clamp(aer, 0.0, 1.0));
                         wt_riv_B = max(wt_riv_B, 0.30 * churn);           // (the river's white is gated by B)
-                        wt_aer = max(wt_aer, riv_k * churn * mix(0.45, 1.0, bk) * (1.0 - 0.6 * boil_c));
+                        wt_aer = max(wt_aer, riv_k * churn * mix(mix(0.45, 1.0, bk) * (1.0 - 0.6 * boil_c), mix(0.10, 0.85, st_mask), st_k));
                     }
                     // The white water round the piers and rocks: pillow, wake, trail, eddy spirals.
                     if (obs.foam > 0.0) wt_riv_foam = max(wt_riv_foam, riv_k * obs.foam * mix(0.55, 1.0, smoothstep(0.3, 0.8, T)));
@@ -2433,12 +2463,12 @@
         // existing block by jumping to a tail). To keep the diff
         // tight we re-do the fog inline here using the same code path.
         float sundotW = clamp(dot(rd, sunDirW), 0.0, 1.0);
-        vec3 ext_w = exp(-rm_haze_dist(t_water) * 0.00025 * vec3(1.0, 1.3, 2.0));
+        vec3 ext_w = ground_haze_ext(t_water);          // (ground_haze.glsl: the one haze)
         // pow(x, 8) → 3 squarings.
         float sd2 = sundotW * sundotW;
         float sd4 = sd2 * sd2;
         float sd8 = sd4 * sd4;
-        vec3 fogColW = ground_haze_air(rd, sunDirW);       // (ground_haze.glsl: the colour of the sky behind it)
+        vec3 fogColW = ground_haze_colour(rd, sunDirW);    // (ground_haze.glsl: as everything else)
         col_w = col_w * ext_w + fogColW * (1.0 - ext_w);
 
 #ifndef VIBE_WATER

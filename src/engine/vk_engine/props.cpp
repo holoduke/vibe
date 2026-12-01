@@ -243,6 +243,31 @@ void VulkanEngine::init_viewmodel() {
             }
             meshes.push_back(std::move(vm));
         }
+        // A red dot: a glowing part standing on a lens's axis (within a third of its radius of
+        // it), within a metre of the glass along it: a red dot, or the lit tip of a front post. The lens keeps its size and light.
+        for (size_t li = 0; li < meshes.size() && li < gltf.primitives.size(); ++li) {
+            ViewmodelMesh& L = meshes[li];
+            if (!L.lens) continue;
+            for (size_t k = 0; k < meshes.size() && k < gltf.primitives.size(); ++k) {
+                const auto& prim = gltf.primitives[k];
+                if (meshes[k].lens || prim.vertices.empty() || prim.emissive.x + prim.emissive.y + prim.emissive.z <= 0.0f) continue;
+                glm::vec3 lo(1e9f), hi(-1e9f);
+                for (const auto& v : prim.vertices) { lo = glm::min(lo, v.position); hi = glm::max(hi, v.position); }
+                const glm::vec3 c = 0.5f * (lo + hi);
+                const float off = glm::length(glm::vec2(c.y - L.lens_centre.y, c.z - L.lens_centre.z));
+                const float ext = 0.5f * std::max(hi.y - lo.y, hi.z - lo.z);
+                if (off > L.lens_radius * 0.34f || ext > L.lens_radius * 0.5f || std::abs(c.x - L.lens_centre.x) > 1.0f / std::max(scale, 1e-6f)) {
+                    log::infof("viewmodel: %s: a glowing part %.0f mm off its lens's axis, %.1f mm across: not a sight's dot", path,
+                               double(off) * 1000.0 * double(scale), double(ext) * 2000.0 * double(scale));
+                    continue;
+                }
+                meshes[k].sight_dot = true;
+                L.dot_centre = c;
+                L.dot_radius = std::max(ext, 1e-5f);
+                L.dot_color = prim.emissive;
+                log::infof("viewmodel: %s: a sight's dot on its lens's axis (%.1f mm across, %.0f mm from the glass)", path, double(ext) * 2000.0 * double(scale), double(c.x - L.lens_centre.x) * 1000.0 * double(scale));
+            }
+        }
         if (caps_removed) log::infof("viewmodel: %s: %zu triangles of the housing behind its lenses left out (the sight is looked through)", path, caps_removed);
         log::infof("viewmodel: %s loaded with %zu primitives", path, meshes.size());
         return true;
@@ -443,7 +468,10 @@ void VulkanEngine::draw_viewmodel(VkCommandBuffer cmd, const glm::mat4& vp_world
         const auto& meshes = rifle ? rifle_gltf_ : viewmodel_gltf_;
         if (!meshes.empty()) {
             glm::mat4 root = view_inv_recoil * (rifle ? rifle_root_offset_ : viewmodel_root_offset_);
+            const bool lens_hr = rel && glass_lens_hr_target() != VK_NULL_HANDLE;
             for (const auto& vm : meshes) {
+                // (a red dot: the lens draws it, sharp, when it is drawn after the upscaler - glass.cpp)
+                if (vm.sight_dot && lens_hr) continue;
                 // (a sight's lens is glass: left for the glass pass, after the lighting - glass.cpp)
                 if (vm.lens && rel) { glass_lens(vm, root, vp, mp_->draw == nullptr, rifle); continue; }
                 draw_part(vm.mesh, root, vm.base_color, vm.emissive, false);

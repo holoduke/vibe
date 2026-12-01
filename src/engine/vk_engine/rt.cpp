@@ -7,6 +7,7 @@
 
 #include "engine/vk_engine/internal.h"
 #include "engine/terrain.h"
+#include "engine/vk_engine/state/jeep.h"      // (the NPC cars that stand: JeepState - below)
 
 #include <algorithm>
 #include <cstring>
@@ -1320,7 +1321,39 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     // less 256 for what comes after, goes to the parts that look biggest from the camera (bounding
     // radius / distance) - the near ones always get in, the far small ones are left out first. The
     // aircraft near the eye come first in mesh_parts_now and are always kept.
-    const std::vector<const CastleMeshGpu*>& parts_all = mesh_parts_now();
+    // PARKED NPC CARS (2026-12-01, the commuters fill the tower's car park: npc/commute.h, jeep.cpp npc_cars_place
+    // "the cars that stand"): a hundred cars of some twenty overlapping parts each, side by side, made every ray that
+    // crossed the car park walk through two thousand instances - deferred lighting 0.36 -> 2 ms, the ground 0.5 ->
+    // 1.2 ms at the car park view. Now a standing car is in the ray-traced set only within kParkedRt of the eye, and
+    // then only its body, and only for shadow rays (mask bits 0 and 1); beyond, it is raster only.
+    // VIBE_RT_PARKED_ALL=1: every part of them as before (to compare).
+    static const bool kParkedAll = std::getenv("VIBE_RT_PARKED_ALL") != nullptr;
+    constexpr float kParkedRt = 60.0f;
+    static std::vector<uint8_t> parked;               // per jeep_draw_ entry: 0 not a standing car's, 1 its body, 2 another part of it
+    parked.assign(jeep_draw_.size(), 0);
+    if (!kParkedAll)
+        for (const NpcCar& c : npc_cars_) {
+            if (!c.still || c.agent < 0) continue;
+            const JeepState& J = *c.car;
+            const size_t n = J.n_parts();
+            for (size_t i = 0; i < n && J.draw_first + i < parked.size(); ++i) parked[J.draw_first + i] = i < J.n_body ? 1 : 2;
+        }
+    auto parked_of = [&](const CastleMeshGpu* gp) -> uint8_t {
+        if (jeep_draw_.empty() || gp < jeep_draw_.data() || gp >= jeep_draw_.data() + jeep_draw_.size()) return 0;
+        return parked[size_t(gp - jeep_draw_.data())];
+    };
+    static std::vector<const CastleMeshGpu*> parts_f;
+    parts_f.clear();
+    {
+        const glm::vec3 eye = player_.eye_position();
+        for (const CastleMeshGpu* gp : mesh_parts_now()) {
+            const uint8_t pk = parked_of(gp);
+            if (pk == 2) continue;
+            if (pk == 1 && glm::distance(eye, 0.5f * (gp->bmin + gp->bmax)) > kParkedRt) continue;
+            parts_f.push_back(gp);
+        }
+    }
+    const std::vector<const CastleMeshGpu*>& parts_all = parts_f;
     static std::vector<const CastleMeshGpu*> parts_pick;
     parts_pick.clear();
     {
@@ -1360,8 +1393,13 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
                         static_cast<float>(g.tex_normal),
                         g.triplanar ? g.uv_scale : (g.tex_albedo == 1 ? 0.12f : 0.55f), 0.0f)
             : kNoTex;
-        write_instance(g.xf, g.xf_prev, glm::vec4(tex_on ? g.tint : g.fallback, 1.0f),
-                       glm::vec3(0.0f), false, g.blas_addr, tex, far_mask(0xFFu, g.bmin, g.bmax));
+        glm::vec3 hit_col = tex_on ? g.tint : g.fallback;
+        // (white sandstone - rock_sandstone.cpp, normal index -11: its colour is the bake's key, which the
+        //  hit shading does not read; the rock scan's mean in slot 7 made its bounce light and reflections
+        //  dark grey. Its own mean colour instead (rock_form.glsl rf_sand_key), no texture.)
+        if (g.tex_normal == -11) { hit_col = glm::vec3(0.76f, 0.66f, 0.54f) * g.tint; tex.x = -1.0f; }
+        write_instance(g.xf, g.xf_prev, glm::vec4(hit_col, 1.0f),
+                       glm::vec3(0.0f), false, g.blas_addr, tex, parked_of(gp) == 1 ? 0x03u : far_mask(0xFFu, g.bmin, g.bmax));      // (a parked car's body: shadow rays only - above)
     }
     { static const bool lg = std::getenv("VIBE_LOG_TLAS") != nullptr;
       if (lg && frame_number_ % 120 == 0)

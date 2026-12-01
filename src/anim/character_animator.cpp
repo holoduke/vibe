@@ -241,6 +241,10 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
         yaw_rate_ = 0.0f;
         accel_ = glm::vec3(0.0f);
         for (Lock& l : lock_) l = Lock{};
+        // (2026-12-01: a body handed to somebody else - the NPC bodies are lent to whoever is nearest -
+        //  kept the blend still running from the one before: the new person's arms swung from the old
+        //  one's pose at 4 - 9 m/s for a tenth of a second. A new place is a new start.)
+        if (started_ && in.teleported) { inert_.reset(set_.runtime->skeleton().size()); calm_blend_ = 0.0f; }
         if (!started_) { shot_seq_ = in.shot_seq; reload_seq_ = in.reload_seq; hit_seq_ = in.hit_seq; impact_seq_ = in.impact_seq; held_ = in.held; gesture_seq_ = in.gesture_seq; look_id_ = in.look_id; }
     }
     if (dt > 1e-4f) {
@@ -557,38 +561,51 @@ void CharacterAnimator::action(const CharacterAnimationInput& in) {
     const ClipInfo& ci = rt.clip(in.action_clip);
     const float dt = std::clamp(in.dt, 0.0f, 0.1f);
     const float last = std::max(ci.duration - 1e-3f, 0.0f);
-    const float t = std::clamp(in.action_time, 0.0f, last);
+    // (2026-12-01, "a man at the bus stop with his arms held straight out": the CMU database's takes all
+    //  begin with one frame of the performer's calibration T-pose - measured on all 69 action takes, frame 0
+    //  is 50 - 110 degrees off the take at both shoulders, frame 1 is the motion. Sampled from 0, every start
+    //  and every loop of such a clip blended through the T (and the inertialiser took its 40 rad/s jump as
+    //  the motion's speed). The first two cooked frames of a CMU clip are never played.)
+    const float lead = ci.provenance.rfind("CMU", 0) == 0 ? std::min(2.0f / std::max(ci.sample_rate, 1.0f), 0.5f * last) : 0.0f;
+    const float t = std::clamp(in.action_time, lead, last);
     const int hips = rig[Role::Hips];
     auto sample_at = [&](int slot, float tt, std::vector<Transform>& p) {
         rt.sample(*ctx_, slot, in.action_clip, tt, p);
-        p[0] = rt.root_motion(*ctx_, in.action_clip, 0.0f, tt);          // (the clip's travel since its first frame)
+        p[0] = rt.root_motion(*ctx_, in.action_clip, lead, tt);          // (the clip's travel since its first frame - its first played one)
         if (in.action_mirror) mirror_pose(rig, p, scratch_);             // (left for right, its travel too)
         if (in.action_in_place) p[0] = Transform{};
     };
     sample_at(0, t, src_);
     const float u = ci.duration > 0.05f ? t / ci.duration : 1.0f;
     if (in.action_end_at_origin) {
-        const Transform all = rt.root_motion(*ctx_, in.action_clip, 0.0f, last);
+        const Transform all = rt.root_motion(*ctx_, in.action_clip, lead, last);
         const float k = smooth01(u);
         src_[0].t.x -= (in.action_mirror ? -all.t.x : all.t.x) * k; src_[0].t.z -= all.t.z * k;
     }
     const bool looped = last_mode_ == 2 && action_clip_ == in.action_clip && t < action_last_t_ - 0.25f;
     action_last_t_ = t;
-    if (looped && started_) inert_.transition(src_, src_, 0.0f);
+    // (2026-12-01, the owner: "still people weirdly waving their arms when waiting". Measured
+    //  (VIBE_LOG_NPC_ARMS): at each change of a waiting person's clip - every 13 s - and at each loop
+    //  of it the hands went from one pose to the other at 6 - 20 m/s: the 85 ms half-life made for
+    //  the motion-matched walk snapped the arms over. Somebody who stays (life_on_clip) changes over
+    //  a 0.3 s half-life for 1.5 s - the hands at under 2 m/s.)
+    const bool calm = in.life_on_clip;
+    if (looped && started_) { inert_.transition(src_, src_, 0.0f); if (calm) calm_blend_ = 1.5f; }
     if (last_mode_ != 2 || action_clip_ != in.action_clip || action_mirror_ != in.action_mirror) {
         action_mirror_ = in.action_mirror;
         const float h = 1.0f / 30.0f;
         sample_at(1, std::min(t + h, last), next_);
-        if (started_ && !in.teleported) inert_.transition(src_, next_, h);
+        if (started_ && !in.teleported) { inert_.transition(src_, next_, h); if (calm) calm_blend_ = 1.5f; }
         action_clip_ = in.action_clip;
         last_mode_ = 2;
         if (hips >= 0) {
-            sample_at(1, in.action_warp_from_start ? 0.0f : last, next_);
+            sample_at(1, in.action_warp_from_start ? lead : last, next_);
             rt.local_to_model(*ctx_, next_, model_);
             action_ref_hips_ = glm::vec3(model_[size_t(hips)][3]);
         }
     }
-    inert_.apply(src_, dt, tuning.inertial_halflife, pose_);
+    inert_.apply(src_, dt, calm_blend_ > 0.0f ? std::max(tuning.inertial_halflife, 0.3f) : tuning.inertial_halflife, pose_);
+    calm_blend_ = std::max(0.0f, calm_blend_ - dt);
     started_ = true;
     rt.local_to_model(*ctx_, pose_, model_);
     // The feet as the clip has them, before anything moves the hips: a foot that stands (an
@@ -792,7 +809,7 @@ const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rat
     };
     rt.sample(*ctx_, 0, cur_.clip, cur_.time, src_);
     prepare(src_);
-    if (last_mode_ != 0) { switched = true; last_mode_ = 0; action_clip_ = kNoClip; }      // (back from a seat or an action)
+    if (last_mode_ != 0) { switched = true; if (last_mode_ == 2 && in.life_on_clip) calm_blend_ = 1.5f; last_mode_ = 0; action_clip_ = kNoClip; }      // (back from a seat or an action; somebody who stays: slowly - action())
     if (switched && started_) {
         const float h = 1.0f / db.sample_rate();
         if (ao.active) inert_.transition(src_, src_, 0.0f);     // (a scrubbed flight has no pace of its own)
@@ -802,7 +819,8 @@ const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rat
             inert_.transition(src_, next_, h / std::max(rate_, 0.1f));
         }
     }
-    inert_.apply(src_, dt, tuning.inertial_halflife, pose_);
+    inert_.apply(src_, dt, calm_blend_ > 0.0f ? std::max(tuning.inertial_halflife, 0.3f) : tuning.inertial_halflife, pose_);
+    calm_blend_ = std::max(0.0f, calm_blend_ - dt);
     started_ = true;
 
     // ---- how the capture is fitted to the real speed and direction ----

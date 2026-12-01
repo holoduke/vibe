@@ -44,6 +44,7 @@
 #include "engine/net/net.h"   // LAN multiplayer session (plain data + Session)
 #include "engine/cluster_lod.h"
 #include "engine/flight_model.h" // the aircraft a player flies (vk_engine/pilot.cpp)
+#include "engine/sound_occlusion.h" // what is between a sound and the ear (vk_engine/sound_env.cpp)
 #include "npc/npc.h"            // the people and cars that live their own life (src/npc)
 
 struct ImFont;      // Dear ImGui (HUD fonts)
@@ -1087,6 +1088,12 @@ private:
         bool      lens = false;
         glm::vec3 lens_centre{0.0f}, lens_axis{1.0f, 0.0f, 0.0f};
         float     lens_radius = 0.0f;
+        // A red-dot sight: a glowing part on the lens's axis behind it (sight_dot). When the lenses
+        // are drawn after the upscaler that part is left out and the lens draws the dot itself,
+        // sharp (glass.frag, reticle 2): the lens keeps the dot's size and light here.
+        bool      sight_dot = false;
+        float     dot_radius = 0.0f;                // (model units; 0: no dot)
+        glm::vec3 dot_centre{0.0f}, dot_color{0.0f};
     };
     std::vector<ViewmodelMesh> viewmodel_gltf_;
     glm::mat4 viewmodel_root_offset_{ 1.0f };    // local-to-camera placement
@@ -1305,6 +1312,7 @@ private:
     void loop_weapons_and_edit(InputFrame& in, float frame_dt);
     void loop_simulate(InputFrame& in, float frame_dt);
     void loop_upkeep(InputFrame& in, float frame_dt);
+    void phys_stream_tick();      // (world.cpp: the static world's cells near the player and what moves - physics_world.h static_stream)
     void draw_flashlight_model(VkCommandBuffer cmd, const glm::mat4& vp);
     Mesh flash_mesh_[9]{};           // body, bezel, reflector, emitter, glass, switch, sphere, forearm, (spare)
     int   flash_level_ = 1;          // brightness 0..3 (left click cycles; after the brightest back to the lowest)
@@ -1484,6 +1492,14 @@ private:
     // (the state of this is private to its own files: vk_engine/state/multiplayer.h)
     struct MultiplayerState;
     MultiplayerState* mp_ = nullptr;
+    // ---- The ambulances (medic_world.cpp; the service: npc/medic.h; state: vk_engine/state/medic.h). ----
+    struct MedicState;
+    MedicState* medic_ = nullptr;
+    bool medic_hospital_line(const char* line, glm::vec3 base);      // a line of hospital.col that is one of the medics' ways (rocket.cpp)
+    void medic_tick(float dt, float fast);                           // (npc_tick) the service: made, stepped, sent; the bodies it took removed
+    void medic_views(std::vector<npc::View>& views);                 // (npc_tick) its ambulances and paramedics after the NPC world's views
+    void medic_place_stretchers();                                   // (npc_tick) the stretchers' drawn parts
+    void medic_obstacles(std::vector<npc::Obstacle>& obs) const;     // (jeep.cpp npc_feed_obstacles) the traffic keeps clear of them
     // ---- Ragdolls (ragdoll.cpp): a killed player's body, handed to the physics. ----
     static constexpr int kCorpseParts = 11;
     struct Corpse {
@@ -1503,6 +1519,9 @@ private:
         float     rad[kCorpseParts]{}, mass[kCorpseParts]{};      // ... its radius and mass (corpse_bolt_hits)
         float     wet = 0.0f;                          // how much of it is in the water (0..1; ragdoll.cpp corpse_water)
         glm::vec3 vel{0.0f};                           // the pelvis's velocity (its wake in the water solver)
+        uint32_t  medic_case = 0;                      // the ambulances' case for this body (npc/medic.h; 0 none): kept while it is open (medic_world.cpp)
+        uint32_t  car_pin = 0;                         // the car it died in, its pelvis held there (corpse_obstacles; 0: none)
+        bool      pin_tried = false;
     };
     std::array<Corpse, 6> corpses_{};
     void corpse_spawn(const glm::mat4& model, const glm::mat4& view_inv, glm::vec3 velocity,
@@ -1534,6 +1553,8 @@ private:
     void water_bodies_tick(float dt);      // loose things in the water float or sink, drift (water_fx.cpp)
     void corpse_obstacles(float dt);    // (ragdoll.cpp) chairs and the cars without physics, for the bodies that fell
     bool corpse_props_made_ = false;
+    void medic_corpse_fell(Corpse& c, glm::vec3 hit_pos, const MpAvatar* from);      // (corpse_spawn) a body fell: a case for the ambulances - dead, or only wounded (an NPC hit in a limb) - medic_world.cpp
+    bool medic_keeps_corpse(const Corpse& c) const;        // (corpses_update) not cleared away while an ambulance comes for it
     void corpses_destroy();
     void draw_corpses(VkCommandBuffer cmd, const glm::mat4& vp);
     void mp_init();
@@ -2075,6 +2096,7 @@ private:
         float ssdm = 0.0f;            // screen-space displacement: how far its stones stand out (m), 0 = none (ssdm.cpp)
         int   rock_piece = -1;        // a rock formation: its piece of the kit (the bake's layers: rock_bake.cpp), -1 = not one
         glm::vec4 emissive{0.0f};     // rgb, a = 1 full-emissive
+        float point_lamp = 0.0f;      // LevelMesh::point_lamp: lamps of this size (m) with their own glow sprite
         VkAccelerationStructureKHR blas = VK_NULL_HANDLE;
         VkBuffer blas_buf = VK_NULL_HANDLE;
         VmaAllocation blas_alloc = nullptr;
@@ -2090,9 +2112,13 @@ private:
         uint32_t cl_count = 0, cl_cmd_base = 0;
         // Coarser levels made beforehand (engine/mesh_lod.h): index lists over the same vertices, after the
         // mesh's own in its index buffer (first index, count), each with the error it makes (m). 0 levels: none.
-        uint32_t lod_first[3] = {}, lod_count[3] = {};
-        float    lod_error[3] = {};
+        uint32_t lod_first[8] = {}, lod_count[8] = {};      // (8 = kMeshLods)
+        float    lod_error[8] = {};
         int      lod_levels = 0;
+        // The level the camera's passes show and the one it is fading from (dithered cross-fade, mesh_part_cull.cpp):
+        // -1 the mesh itself, -2 none yet; lod_since the frame the change began, lod_seen the last frame it was picked.
+        mutable int      lod_shown = -2, lod_from = -2;
+        mutable uint64_t lod_since = 0, lod_seen = 0;
         // This frame's command slot of the GPU part cull (mesh_part_cull.cpp): valid while cull_frame == frame_number_.
         mutable uint32_t cull_slot = 0;
         mutable uint64_t cull_frame = ~0ull;
@@ -2138,6 +2164,9 @@ private:
     void glass_lens(const ViewmodelMesh& vm, const glm::mat4& model, const glm::mat4& vp, bool own, bool rifle);
     bool glass_lenses_pending() const;
     void glass_draw_lenses(VkCommandBuffer cmd);
+    VkImage glass_lens_hr_target(VkImageView* view = nullptr) const;   // the upscaler's output the lenses go into (none: before the upscaler)
+    void glass_lens_hr_init();
+    void glass_draw_lenses_hr(VkCommandBuffer cmd);     // after the upscaler, at the output's resolution
     void wv_nf_invalidate();                     // (veg_stream.cpp) the near ground is baked again
     void wv_ground_changed(glm::vec2 c, float radius);      // (veg_stream.cpp) the ground there changed: the woods' cells are made again
     void wv_rechart(const globe::Chart& from, const globe::Chart& to, const globe::Chart* from_ptr);       // (veg_stream.cpp) the streamed woods carried into another chart
@@ -2470,7 +2499,7 @@ private:
     std::vector<npc::View>      npc_views_;      // this frame's
     float                       npc_send_ = 0.0f; // seconds until the host tells the clients again
     std::vector<MpAvatar>       npc_bodies_;     // the people near enough to be drawn
-    struct NpcCar { JeepState* car = nullptr; int agent = -1; float roll = 0.0f, pitch = 0.0f, steer = 0.0f, last_speed = 0.0f, lean = 0.0f, dip = 0.0f; glm::vec3 last{0.0f}; float last_yaw = 0.0f; };
+    struct NpcCar { JeepState* car = nullptr; int agent = -1; float roll = 0.0f, pitch = 0.0f, steer = 0.0f, last_speed = 0.0f, lean = 0.0f, dip = 0.0f; glm::vec3 last{0.0f}; float last_yaw = 0.0f; bool still = false; };      // (still: of the pool for cars that stand - posed once, never moved: npc_cars_place)
     std::vector<NpcCar>         npc_cars_;       // cars without physics, lent to the NPC cars nearest the eye
     void      npc_tick(float dt);
     void      npc_pose(float dt);
@@ -2480,14 +2509,20 @@ private:
     // (in_dir: the way a drop was going when it landed - its stain is drawn out along it; grow / max_size:
     //  a pool under a body that spreads - npc_hits.cpp)
     struct Blood { glm::vec3 pos{0.0f}, vel{0.0f}; float t = 0.0f, life = 1.0f, size = 0.05f; bool stain = false; float seed = 0.0f;
-                   glm::vec3 in_dir{0.0f}; float grow = 0.0f, max_size = 0.0f; };
+                   glm::vec3 in_dir{0.0f}; float grow = 0.0f, max_size = 0.0f;
+                   glm::vec3 run_dir{0.0f}; float run = 0.0f, run_len = 0.0f, run_v = 0.0f;   // (a stain on a wall runs down: run_len so far, run metres left)
+                   uint8_t from_wound = 0; };                                                   // (a drip from a body's wound: it starts a pool where it lands)
     std::vector<Blood> blood_;
+    // A body's wound that bleeds (2026-12-01): spurts for the first seconds, then drips that pool under it.
+    struct Bleeder { int corpse = -1, part = 0; glm::vec3 local{0.0f}; float t = 0.0f, life = 45.0f, next = 0.0f, pulse = 0.0f; uint32_t rag = 0; };
+    std::vector<Bleeder> bleeders_;
+    void      blood_wound(int corpse, int part, glm::vec3 local);                  // (ragdoll.cpp corpse_spawn: where the shot struck the body)
     void      spawn_blood(glm::vec3 pos, glm::vec3 dir, bool fatal = false);       // (fatal: a pool spreads where the body lies)
     void      blood_update(float dt);
     bool      npc_take_car(float reach);          // (jeep.cpp) the standing NPC car within reach becomes one of the player's
     // Multiplayer (docs/ARCHITECTURE.md "NPCs and every player"): a shot at somebody and a car that is
     // taken are events; the host's NPC world decides, every machine shows it.
-    float     npc_gone_[230] = {};
+    float     npc_gone_[npc::kMaxViews] = {};
     void      npc_set_ground();                   // (npc_world.cpp: the open land, for the hikers)
     //                // seconds an agent is not shown here although the copy of the host's world still has it (a replica: shot or taken a moment ago)
     std::vector<net::NpcCarTaken> npc_taken_;     // the NPC cars that became players' cars, in the order of their numbers
@@ -2495,7 +2530,7 @@ private:
     float     npc_taken_resend_ = -1.0f;          // seconds until this machine tells a player who joined of them
     size_t    npc_players_seen_ = 0;
     float     npc_take_asked_ = 0.0f;             // (a client asked the host for a car: not again for a moment)
-    float     npc_nodriver_[230] = {};            // seconds a car is shown without the driver nobody of the NPC world sits for (he was shot, and a copy of the host's world has not heard yet)
+    float     npc_nodriver_[npc::kMaxViews] = {};            // seconds a car is shown without the driver nobody of the NPC world sits for (he was shot, and a copy of the host's world has not heard yet)
     void      npc_test_input(InputFrame& in);     // (npc_world.cpp) VIBE_TEST_NPC_SHOOT: aims at somebody and pulls the trigger
     void      npc_car_test(InputFrame& in);       // (jeep.cpp) VIBE_TEST_NPC_CAR: into an NPC car, and away
     void      npc_car_add(const JeepState& kind); // (jeep.cpp) one more car without physics of that kind in the pool lent to the NPC cars
@@ -2513,7 +2548,13 @@ private:
     struct SoundEnvState;
     SoundEnvState* sound_env_ = nullptr;
     void      sound_env_tick(float dt, bool cabin);
-    float     sound_occlusion(glm::vec3 ear, glm::vec3 source) const;
+    sound_occl::Result sound_occlusion(glm::vec3 ear, glm::vec3 source) const;    // what is between (engine/sound_occlusion.h)
+public:
+    // A box that stands between sounds (a prop, a wall without a collision box): heard as its
+    // material. Anything with a collider is heard without this (the physics rays find it).
+    uint32_t  sound_occluder_add(glm::vec3 lo, glm::vec3 hi, sound_occl::Mat mat);
+    void      sound_occluder_remove(uint32_t id);
+private:
     std::unordered_map<JeepState*, uint32_t> car_voices_;
     glm::vec3 car_ear_last_{0.0f}, car_ear_vel_{0.0f};
     bool      car_ear_has_ = false;

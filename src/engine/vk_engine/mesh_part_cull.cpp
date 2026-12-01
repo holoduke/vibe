@@ -52,6 +52,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/mesh_part_cull.h"
+#include "engine/vk_engine/part_lod.h"
 #include "engine/vk_engine/state/static_clusters.h"
 #include "engine/vk_engine/state/sun_shadow.h"
 #include "engine/vk_pipelines.h"
@@ -213,7 +214,7 @@ void VulkanEngine::destroy_part_cull() {
         if (S.bp_build[k].valid()) { VkPipeline p = S.bp_build[k].get(); if (p) vkDestroyPipeline(device_, p, nullptr); }
         if (S.bp[k]) vkDestroyPipeline(device_, S.bp[k], nullptr);
     }
-    for (VkShaderModule m : { S.bvert, S.bfrag, S.bfrag_gbuf }) if (m) vkDestroyShaderModule(device_, m, nullptr);
+    for (VkShaderModule m : { S.bvert, S.bfrag, S.bfrag_gbuf, S.bfrag_depth }) if (m) vkDestroyShaderModule(device_, m, nullptr);
     for (auto& v : S.spyr_mip) if (v) vkDestroyImageView(device_, v, nullptr);
     if (S.spyr_arr) vkDestroyImageView(device_, S.spyr_arr, nullptr);
     if (S.spyr) vmaDestroyImage(allocator_, S.spyr, S.spyr_alloc);
@@ -306,6 +307,8 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
             c.vert = S.bvert;
             if (k == 1) { if (!S.bfrag) S.bfrag = vkpipe::load_shader_module(device_, sd + "/cube_batch.frag.spv"); c.frag = S.bfrag; }
             if (k == 2) { if (!S.bfrag_gbuf) S.bfrag_gbuf = vkpipe::load_shader_module(device_, sd + "/cube_gbuf_batch.frag.spv"); c.frag = S.bfrag_gbuf; }
+            // (the pre-pass: its own fragment shader for the level cross-fade's dither - the colour pass drops the same pixels)
+            if (k == 0) { if (!S.bfrag_depth) S.bfrag_depth = vkpipe::load_shader_module(device_, sd + "/cube_depth_batch.frag.spv"); if (S.bfrag_depth) c.frag = S.bfrag_depth; }
             if (k > 0 && !c.frag) return;
             S.bp_asked[k] = true;
             S.bp_build[k] = vkpipe::build_graphics_pipeline_async(device_, c, 1);
@@ -330,10 +333,28 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
     auto* in = static_cast<PartCullState::PartIn*>(F.in_map);
     auto* inst = static_cast<PartCullState::PartInst*>(F.inst_map);
     const bool relief_out_of_prepass = rt_.spom_strength > 0.01f;      // (castle_mesh.cpp: relief stone is not in the depth pre-pass)
+    const float half_h = 0.5f * float(render_extent_.height);
+    // (VIBE_LOG_PART_CULL: the levels sent, and the parts with the most triangles - what they are)
+    uint32_t lod_hist[kMeshLods + 1] = {};
+    struct Top { const CastleMeshGpu* g; uint32_t tris; int lod; };
+    Top top[10] = {};
+    auto top_note = [&](const CastleMeshGpu* tg, uint32_t tris, int tl) {
+        int at = -1;
+        for (int k = 0; k < 10; ++k) if (!top[k].g || top[k].tris < tris) { at = k; break; }
+        if (at < 0) return;
+        for (int k = 9; k > at; --k) top[k] = top[k - 1];
+        top[at] = { tg, tris, tl };
+    };
     struct Copy { VkBuffer src_v, src_i; VkBufferCopy v, i; };
     static std::vector<Copy> copies;
     copies.clear();
-    uint32_t n = 0, nb = 0;
+    uint32_t n = 0, nb = 0, nfade = 0;
+    // LEVEL CROSS-FADE (2026-12-01): a part whose level changes draws both levels for kLodFadeFrames, each
+    // keeping the pixels the other drops (part_batch.glsl part_lod_dither_drop), in both camera passes.
+    // Batched parts only, and only with the pre-pass's dither shader. VIBE_NO_LOD_FADE=1: none.
+    static const bool no_fade = std::getenv("VIBE_NO_LOD_FADE") != nullptr;
+    static const bool no_part_lod = std::getenv("VIBE_NO_PART_LOD") != nullptr;
+    const bool fade_on = !no_fade && !no_part_lod && S.bfrag_depth != VK_NULL_HANDLE;
     const auto& parts = mesh_parts_now();
     for (const CastleMeshGpu* gp : parts) {
         if (n >= PartCullState::kCap) break;
@@ -347,7 +368,24 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
         if (!mesh_lod_off && g.emissive.a <= 0.0f) {
             const float d = std::max(glm::distance(fv.eye_pos, glm::clamp(fv.eye_pos, g.bmin, g.bmax)), 0.5f);
             if (0.5f * glm::length(g.bmax - g.bmin) * (lod_scale / d) < 1.5f * lod_px) continue;
+            if (part_far_cut(g, fv.eye_pos)) continue;          // (part_lod.h; the GPU tests it again)
         }
+        // The level: picked here (part_lod.h - the one rule; there are more levels than the GPU record holds)
+        const int lod = part_lod_pick(g, fv.eye_pos, lod_scale, half_h);
+        uint32_t lod_first = lod >= 0 ? g.lod_first[lod] : 0u, lod_count = lod >= 0 ? g.lod_count[lod] : g.mesh.index_count;
+        {   // (never a range past the end of the part's index buffer: the indirect draws read it as given)
+            const uint32_t cap = mesh_index_capacity(g.mesh);
+            if (lod_first >= cap || lod_count > cap - lod_first) { lod_first = 0u; lod_count = std::min(g.mesh.index_count, cap); }
+        }
+        // (the cross-fade's state: a part not seen in the last frames starts at its level)
+        if (g.lod_shown == -2 || g.lod_seen + 2 < frame_number_) { g.lod_shown = lod; g.lod_from = -2; }
+        else if (lod != g.lod_shown) { g.lod_from = g.lod_shown; g.lod_shown = lod; g.lod_since = frame_number_; }
+        g.lod_seen = frame_number_;
+        float lod_fade = 0.0f;
+        if (g.lod_from != -2 && frame_number_ - g.lod_since < PartCullState::kLodFadeFrames)
+            lod_fade = float(frame_number_ - g.lod_since + 1) / float(PartCullState::kLodFadeFrames + 1);
+        else g.lod_from = -2;
+        if (lg) { ++lod_hist[lod + 1]; top_note(gp, lod_count / 3, lod); }
         const bool car = !jeep_draw_.empty() && gp >= jeep_draw_.data() && gp < jeep_draw_.data() + jeep_draw_.size();
         // Occlusion only for what stands still: a moving part's old surface is in last frame's depth
         // (and a car's live flex moves its vertices beyond its box).
@@ -370,14 +408,13 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
             moving_ok = !car || glm::distance(fv.eye_pos, glm::clamp(fv.eye_pos, blo, bhi)) > 12.0f;
         }
         const bool still = (!car && g.xf == g.xf_prev) || moving_ok;
-        uint32_t flags = (still ? 1u : 0u) | ((g.ssdm <= 0.0f && g.lod_levels > 0) ? 2u : 0u) | (g.emissive.a > 0.0f ? 4u : 0u);
+        uint32_t flags = (still ? 1u : 0u) | ((g.ssdm <= 0.0f && part_lod_levels(g) > 0) ? 2u : 0u) | (g.emissive.a > 0.0f ? 4u : 0u);
         PartCullState::PartIn& P = in[n];
         P.lo = glm::vec4(blo, 0.0f);
         P.hi = glm::vec4(bhi, 0.0f);
-        const int L = std::min(g.lod_levels, 3);
-        P.a = glm::uvec4(g.mesh.index_count, L > 0 ? g.lod_first[0] : 0u, L > 0 ? g.lod_count[0] : 0u, L > 1 ? g.lod_first[1] : 0u);
-        P.b = glm::uvec4(L > 1 ? g.lod_count[1] : 0u, L > 2 ? g.lod_first[2] : 0u, L > 2 ? g.lod_count[2] : 0u, flags);
-        P.err = glm::vec4(L > 0 ? g.lod_error[0] : 0.0f, L > 1 ? g.lod_error[1] : 0.0f, L > 2 ? g.lod_error[2] : 0.0f, float(L));
+        P.a = glm::uvec4(g.mesh.index_count, lod_first, lod_count, 0u);
+        P.b = glm::uvec4(0u, 0u, 0u, flags);
+        P.err = glm::vec4(float(lod), 0.0f, 0.0f, 0.0f);
         P.c = glm::uvec4(0u);
         uint32_t slot = n;
         // Batched: its geometry in the arena (copied now if it is not there yet).
@@ -387,8 +424,25 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
             const PartCullState::ArenaKey key{ g.mesh.vertex_buffer, g.mesh.index_buffer };
             auto it = S.arena.find(key);
             if (it == S.arena.end() && !gpu_async_as_pending((uint64_t)g.mesh.vertex_buffer) && !gpu_async_as_pending((uint64_t)g.mesh.index_buffer)) {
-                const uint32_t icount = g.lod_levels > 0 ? g.lod_first[g.lod_levels - 1] + g.lod_count[g.lod_levels - 1] : g.mesh.index_count;
-                const uint32_t vf = S.vtx.alloc(g.mesh.vertex_count);
+                // (what the buffers really hold - not the level table, which a swapped mesh - a dented
+                //  car's - does not match: part_lod.h part_lod_levels)
+                uint32_t icount = mesh_index_capacity(g.mesh);
+                // (and never more than the buffers' memory: a mesh made some other way that says more
+                //  than it holds is drawn one by one, with one warning)
+                bool fits = true;
+                if (g.mesh.vertex_alloc && g.mesh.index_alloc) {
+                    VmaAllocationInfo va{}, ia{};
+                    vmaGetAllocationInfo(allocator_, g.mesh.vertex_alloc, &va);
+                    vmaGetAllocationInfo(allocator_, g.mesh.index_alloc, &ia);
+                    fits = VkDeviceSize(g.mesh.vertex_count) * sizeof(Vertex) <= va.size && VkDeviceSize(icount) * sizeof(uint32_t) <= ia.size;
+                    if (!fits) {
+                        static int warned = 0;
+                        if (warned++ < 4)
+                            log::warnf("[part-cull] a part says it has %u vertices / %u indices but its buffers hold %llu / %llu bytes: drawn one by one",
+                                       g.mesh.vertex_count, icount, (unsigned long long)va.size, (unsigned long long)ia.size);
+                    }
+                }
+                const uint32_t vf = fits ? S.vtx.alloc(g.mesh.vertex_count) : RangeAlloc::kFail;
                 const uint32_t ifs = vf == RangeAlloc::kFail ? RangeAlloc::kFail : S.idx.alloc(icount);
                 if (vf != RangeAlloc::kFail && ifs != RangeAlloc::kFail) {
                     PartCullState::ArenaEntry e{ vf, g.mesh.vertex_count, ifs, icount, frame_number_ };
@@ -396,7 +450,7 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
                     copies.push_back({ g.mesh.vertex_buffer, g.mesh.index_buffer,
                                        VkBufferCopy{ 0, VkDeviceSize(vf) * sizeof(Vertex), VkDeviceSize(g.mesh.vertex_count) * sizeof(Vertex) },
                                        VkBufferCopy{ 0, VkDeviceSize(ifs) * sizeof(uint32_t), VkDeviceSize(icount) * sizeof(uint32_t) } });
-                } else {
+                } else if (fits) {
                     if (vf != RangeAlloc::kFail) S.vtx.release(vf, g.mesh.vertex_count);
                     if (!S.arena_full_logged) {
                         S.arena_full_logged = true;
@@ -422,6 +476,15 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
                 glm::vec4 k[4];
                 mesh_part_consts(gp, k);
                 I.color = k[0]; I.emissive = k[1]; I.tex_params = k[2]; I.grass_params = k[3];
+                I.lod_fade = glm::vec4(0.0f);
+                if (fade_on && lod_fade > 0.0f && n + nb + nfade + 2 < PartCullState::kCap) {
+                    const int old = g.lod_from < part_lod_levels(g) ? g.lod_from : -1;     // (the mesh may have been swapped since)
+                    P.b.x = old >= 0 ? g.lod_first[old] : 0u;
+                    P.b.y = old >= 0 ? g.lod_count[old] : g.mesh.index_count;
+                    P.b.w |= 32u;
+                    I.lod_fade.x = lod_fade;
+                    ++nfade;
+                }
                 slot |= PartCullState::kBatchedBit;
                 ++nb;
             }
@@ -446,13 +509,30 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
             PartCullState::PartIn& P = in[PartCullState::kCap + ns];
             P.lo = glm::vec4(g.bmin, 0.0f);
             P.hi = glm::vec4(g.bmax, 0.0f);
-            P.a = glm::uvec4(g.mesh.index_count, 0u, 0u, 0u);
+            // (the level the camera draws: part_lod.h)
+            const int slod = part_lod_pick(g, fv.eye_pos, lod_scale, half_h);
+            uint32_t sf = slod >= 0 ? g.lod_first[slod] : 0u, sc = slod >= 0 ? g.lod_count[slod] : g.mesh.index_count;
+            const uint32_t scap = mesh_index_capacity(g.mesh);
+            if (sf >= scap || sc > scap - sf) { sf = 0u; sc = std::min(g.mesh.index_count, scap); }      // (as above)
+            P.a = glm::uvec4(g.mesh.index_count, sf, sc, 0u);
             P.b = glm::uvec4(0u, 0u, 0u, (!car && g.xf == g.xf_prev) ? 1u : 0u);
             P.err = glm::vec4(0.0f);
             P.c = glm::uvec4(0u);
             g.shadow_slot = ns;
             g.shadow_frame = frame_number_;
             ++ns;
+        }
+    }
+    if (lg && frame_number_ % 120 == 0) {
+        log::infof("[part-cull] levels sent: whole %u, 1..8: %u %u %u %u %u %u %u %u", lod_hist[0], lod_hist[1], lod_hist[2], lod_hist[3],
+                   lod_hist[4], lod_hist[5], lod_hist[6], lod_hist[7], lod_hist[8]);
+        for (int k = 0; k < 10 && top[k].g; ++k) {
+            const CastleMeshGpu& tg = *top[k].g;
+            const float d = glm::distance(fv.eye_pos, glm::clamp(fv.eye_pos, tg.bmin, tg.bmax));
+            log::infof("[part-cull]   top %d: %u tris (whole %u, level %d of %d), %.0f m off, %.1f m across, at (%.0f, %.0f, %.0f), albedo %d%s", k, top[k].tris,
+                       tg.mesh.index_count / 3, top[k].lod + 1, tg.lod_levels, double(d), double(glm::length(tg.bmax - tg.bmin)),
+                       double(0.5f * (tg.bmin.x + tg.bmax.x)), double(0.5f * (tg.bmin.y + tg.bmax.y)), double(0.5f * (tg.bmin.z + tg.bmax.z)), tg.tex_albedo,
+                       tg.rock_piece >= 0 ? " (rock)" : "");
         }
     }
     if (n == 0 && ns == 0) return;
@@ -541,6 +621,7 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
         S.stamp = frame_number_;
         S.cur_cmd = F.cmd;
         S.batched = nb;
+        S.batched_max = nb + nfade;
     }
     if (ns > 0) {
         S.shadow_stamp = frame_number_;
@@ -580,7 +661,7 @@ void VulkanEngine::part_batch_draw(VkCommandBuffer cmd, bool depth_only, const g
         glm::uvec4(uint32_t(F.inst_addr & 0xFFFFFFFFull), uint32_t(F.inst_addr >> 32), 0u, 0u) };
     vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(pc), &pc);
     vkCmdDrawIndexedIndirectCount(cmd, S.cur_cmd, depth_only ? PartCullState::kListD : PartCullState::kListC,
-                                  S.cur_cmd, depth_only ? 48 : 44, S.batched, sizeof(VkDrawIndexedIndirectCommand));
+                                  S.cur_cmd, depth_only ? 48 : 44, S.batched_max, sizeof(VkDrawIndexedIndirectCommand));
     // (the caller goes on with its own pipeline)
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depth_only ? depth_pipeline_ : world_pipeline());
 }

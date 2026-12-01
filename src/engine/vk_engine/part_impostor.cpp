@@ -18,7 +18,8 @@
 //              wins); under the limit the parts are no longer drawn in the camera's passes
 //              (CastleMeshGpu::imp_frame: draw_castle_meshes and the GPU part cull skip them). The
 //              sun's shadow map and the ray-tracing structure keep the parts (the traced shadows and
-//              light of the card's pixels are the parts').
+//              light of the card's pixels are the parts'). A heavy group (many triangles) hands over
+//              sooner: up to twice the limit at 80 000 triangles (2026-12-01).
 //   BAKE     - lazily, on the GPU, when a group first wants its card (nearest first, one group a
 //              frame): every part of it drawn once with 64 instances, one per view of the
 //              hemi-octahedron (8 x 8, 64 px tiles - the trees' layout), into a 512 x 512 block (the
@@ -46,6 +47,7 @@
 #include "engine/frustum.h"
 #include "engine/globe.h"
 #include "engine/log.h"
+#include "engine/vk_engine/part_lod.h"      // (part_lod_levels: the levels the part's buffer really holds)
 
 #include <algorithm>
 #include <chrono>
@@ -370,7 +372,15 @@ void VulkanEngine::part_imp_frame(VkCommandBuffer cmd) {
         ++it;
         if (R < kMinRadius) continue;
         ++n_elig;
-        const float px = 2.0f * R * lod_scale / std::max(glm::distance(fv.eye_pos, c), 1.0f);
+        const float px0 = 2.0f * R * lod_scale / std::max(glm::distance(fv.eye_pos, c), 1.0f);
+        // EARLIER FOR HEAVY GROUPS (2026-12-01): a group of many triangles for its size on the screen
+        // hands over sooner - up to twice the limit for 80 000 triangles or more (its whole meshes; the
+        // card costs the same whatever they are). Taken as a smaller size on the screen, so the bands
+        // below keep their shape.
+        size_t gtris = 0;
+        for (const CastleMeshGpu* gp : G.parts) gtris += gp->mesh.index_count / 3;
+        const float heavy = glm::clamp(std::sqrt(float(gtris) / 20000.0f), 1.0f, 2.0f);
+        const float px = px0 / heavy;
         if (px >= T * kBand) continue;                                  // (near: the parts)
         const bool baked = G.slot >= 0 && G.baked_sig == G.sig && S.slot_busy[size_t(G.slot)] && S.slot_key[size_t(G.slot)] == key;
         if (!baked) {                                                   // (the nearest first)
@@ -469,7 +479,7 @@ void VulkanEngine::part_imp_frame(VkCommandBuffer cmd) {
             for (const CastleMeshGpu* gp : G.parts) {
                 const CastleMeshGpu& g = *gp;
                 uint32_t first = 0, count = g.mesh.index_count;
-                for (int k = 0; k < g.lod_levels; ++k) if (g.lod_error[k] < 0.5f * texel) { first = g.lod_first[k]; count = g.lod_count[k]; }
+                for (int k = 0, nl = part_lod_levels(g); k < nl; ++k) if (g.lod_error[k] < 0.5f * texel) { first = g.lod_first[k]; count = g.lod_count[k]; }
                 int kind = 0;
                 if (g.tex_albedo == -7) kind = 1;
                 else if (g.emissive.a > 0.5f) kind = (g.emissive.a < 1.5f && (g.emissive.r < 3.5f || g.emissive.a > 1.2f)) ? 2 : 3;

@@ -1,6 +1,7 @@
 // The NPC engine: see npc.h.
 #include "npc/npc.h"
 #include "npc/car_kinds.h"
+#include "npc/commute.h"
 
 #include <algorithm>
 #include <cmath>
@@ -163,10 +164,10 @@ std::vector<glm::vec3> smooth(std::vector<glm::vec3> p) {
 }
 
 #pragma pack(push, 1)
-struct Wire { uint8_t id; uint8_t bits; uint8_t look; uint8_t car; float x, y, z; int16_t yaw; int8_t speed; uint8_t act; uint8_t act_t; int16_t aim[3]; uint8_t item; };
+struct Wire { uint16_t id; uint8_t bits; uint8_t look; uint16_t car; float x, y, z; int16_t yaw; int8_t speed; uint8_t act; uint8_t act_t; int16_t aim[3]; uint8_t item; };
 #pragma pack(pop)
-static_assert(sizeof(Wire) == 28, "an agent on the wire is 28 bytes");
-static_assert(kMaxAgents < 255, "an agent's id and car are one byte on the wire, 255 = none");
+static_assert(sizeof(Wire) == 30, "an agent on the wire is 30 bytes (two-byte numbers since the commuters, wire format 7)");
+static_assert(kMaxViews < 0xFFFF, "a view's id and car are two bytes on the wire, kNoCar = none");
 
 }  // namespace
 
@@ -210,6 +211,9 @@ struct World::Impl {
     int steps = 0;
     float acc = 0.0f;
     std::vector<View> prev, cur;             // the last two states, for views()
+    // THE COMMUTERS (npc/commute.h): their own simulation, stepped with this world's; their views after the agents'
+    std::unique_ptr<Commute> commute; int n_commuters = 0; float hours = 12.0f; uint32_t commute_seed = 1u;
+    std::vector<Commute::Other> c_others;
     bool is_replica = false;
     float replica_gap = 0.25f;               // seconds between the last two states taken in
 
@@ -1372,6 +1376,8 @@ struct World::Impl {
             things.push_back({ at.s, at.goff, glm::dot(glm::vec2(o.vel.x, o.vel.z), d), ca * o.half_l + sa * o.half_w, ca * o.half_w + sa * o.half_l, 1000 + int(o.id % 100000u), false });
         }
         obs_at.swap(seen);
+        // (the commuters' cars on the course: followed and passed as this world's own)
+        if (commute) { std::vector<Commute::OnCourse> oc; commute->on_course(oc); for (const auto& t : oc) things.push_back({ t.s, t.goff, t.v, t.hl, t.hw, t.key, false }); }
     }
     // What one of the things is to this car: metres ahead of it (centre to centre; behind: < 0),
     // metres right of the centre line and speed, both the way this car drives.
@@ -1917,6 +1923,16 @@ struct World::Impl {
                 if (ahead > 0.5f && ahead < 8.0f && yield && c.stuck < 20.0f)
                     v = std::min(v, std::max(0.0f, (ahead - 5.5f) * 1.0f));
             }
+            // (nor into a commuter's car: they use the station's parking aisle too - npc/commute.h)
+            if (commute) {
+                std::vector<glm::vec4> cn; commute->cars_near(c.pos, 10.0f, cn);
+                const glm::vec2 f(std::sin(c.yaw), -std::cos(c.yaw));
+                for (const glm::vec4& o : cn) {
+                    const glm::vec2 to(o.x - c.pos.x, o.y - c.pos.z);
+                    const float ahead = glm::dot(to, f) * (c.reverse ? -1.0f : 1.0f);
+                    if (ahead > 0.5f && ahead < 8.0f && std::abs(to.x * f.y - to.y * f.x) < 1.7f && c.stuck < 20.0f) v = std::min(v, std::max(0.0f, (ahead - 5.5f) * 1.0f));
+                }
+            }
             // (out on to the road: not in front of a car that is nearly there)
             if (last && left < 16.0f && left > 5.0f && c.stuck < 20.0f) {
                 for (const Agent& o : agents) {
@@ -1967,24 +1983,50 @@ struct World::Impl {
         }
     }
 
+    // ---------------------------------------------------------------- THE COMMUTERS (npc/commute.h)
+    // They see this world's cars (on the course: where along it and in which lane) and the players'.
+    void step_commute() {
+        if (!commute || commute->count() == 0) return;
+        c_others.clear();
+        for (const Agent& a : agents) {
+            if (a.kind != Kind::Car || a.gone > 0.0f || a.hidden) continue;
+            Commute::Other o; o.pos = a.pos; o.yaw = a.yaw; o.speed = a.speed;
+            o.hl = kCarKind[car_kind(a.look)].half_l; o.hw = kCarKind[car_kind(a.look)].half_w;
+            if (a.cs == Cruise || a.cs == Approach) { o.course = true; o.s = a.s; o.goff = a.lat * float(a.dir); o.v_s = a.speed * float(a.dir); }
+            c_others.push_back(o);
+        }
+        for (const Obstacle& ob : obstacles) {
+            Commute::Other o; o.pos = ob.pos; o.yaw = ob.yaw; o.speed = glm::length(glm::vec2(ob.vel.x, ob.vel.z)); o.hl = ob.half_l; o.hw = ob.half_w;
+            c_others.push_back(o);
+        }
+        commute->step(kStep, c_others, eyes, walkers, hours);
+    }
     // ---------------------------------------------------------------- the step
     void snapshot(std::vector<View>& out) const {
         out.resize(agents.size());
         for (size_t i = 0; i < agents.size(); ++i) {
             const Agent& a = agents[i];
             View& v = out[i];
-            v.id = uint8_t(i); v.kind = a.kind; v.pose = a.pose; v.look = a.look; v.hidden = a.hidden;
+            v.id = uint16_t(i); v.kind = a.kind; v.pose = a.pose; v.look = a.look; v.hidden = a.hidden;
             v.pos = a.pos; v.yaw = a.yaw; v.speed = a.speed;
-            v.car = (a.kind == Kind::Person && a.car >= 0) ? uint8_t(a.car) : uint8_t(255); v.seat = uint8_t(a.car_seat);
+            v.car = (a.kind == Kind::Person && a.car >= 0) ? uint16_t(a.car) : kNoCar; v.seat = uint8_t(a.car_seat);
             v.act = Act(a.act); v.act_t = a.act_t; v.aim = a.aim; v.style = a.style;
             v.item = uint8_t((a.item & 15) | (a.placed << 4));
             if (a.kind == Kind::Car) v.style = uint8_t((a.cls == Police ? kCarPolice : 0) | (a.siren ? kCarSiren : 0) | (a.ov ? kCarOvertaking : 0) | (a.bus ? kCarBus : 0) | (a.bus && a.bus_wait > 0.0f ? kCarBusDoors : 0));
+        }
+        // (the commuters: from number kMaxAgents on, the numbers between unused - hidden)
+        if (commute && commute->count() > 0) {
+            View none; none.hidden = true; none.pos = glm::vec3(0.0f, -20000.0f, 0.0f);
+            for (size_t i = out.size(); i < size_t(kMaxAgents); ++i) { none.id = uint16_t(i); out.push_back(none); }
+            out.resize(size_t(kMaxAgents));
+            commute->views(out, kMaxAgents);
         }
     }
     void step() {
         build_things();
         peds.swap(peds_next); peds_next.clear(); all_w = walkers; all_w.insert(all_w.end(), peds.begin(), peds.end());
         for (Agent& a : agents) if (a.kind == Kind::Car) step_car(a, kStep);
+        step_commute();
         wake_zones();
         for (Agent& a : agents) if (a.kind == Kind::Person) step_person(a, kStep);
         // (and once more when everybody has moved: somebody who got up from a seat, or out of a
@@ -2226,8 +2268,66 @@ void World::populate(uint32_t seed, int traffic) {
             w.agents.push_back(a);
         }
     }
+    // The commuters (npc/commute.h): their own generator; the rest of the world is step for step what it is without them.
+    if (w.commute) w.commute->populate((seed ? seed : 1u) * 2246822519u + 3266489917u, w.n_commuters);
     w.snapshot(w.cur); w.prev = w.cur;
 }
+
+bool World::set_commute(const CommuteSetup& setup, int commuters) {
+    Impl& w = *d_;
+    w.commute.reset(); w.n_commuters = 0;
+    if (commuters <= 0 || !w.road.at) return false;
+    // (a lane with no points named "site:a+b": the site's own ways of those names, one after the other)
+    CommuteSetup s = setup;
+    for (CommuteLane& L : s.lanes) {
+        if (!L.pts.empty() || L.name.rfind("site:", 0) != 0) continue;
+        std::string rest = L.name.substr(5);
+        for (size_t at = 0; at <= rest.size();) {
+            const size_t plus = rest.find('+', at);
+            const std::string nm = rest.substr(at, plus == std::string::npos ? std::string::npos : plus - at);
+            auto it = w.paths.find(nm);
+            if (it != w.paths.end()) L.pts.insert(L.pts.end(), it->second.begin(), it->second.end());
+            if (plus == std::string::npos) break;
+            at = plus + 1;
+        }
+    }
+    // (a lane with no points named "site-turn:a": a left turn into the site's way `a` from the road's far lane -
+    //  across the near one; the site's ways are made for the near lane only)
+    for (CommuteLane& L : s.lanes) {
+        if (!L.pts.empty() || L.name.rfind("site-turn:", 0) != 0) continue;
+        auto it = w.paths.find(L.name.substr(10));
+        if (it == w.paths.end() || it->second.size() < 3) continue;
+        std::vector<glm::vec3> P = it->second;
+        float sp = 0.0f, goff = 0.0f, dist = 0.0f;
+        if (!w.locate(P[0], -1.0f, sp, goff, dist) || dist > 12.0f) continue;
+        const int opp = goff > 0.0f ? -1 : 1;                  // (the path begins on the near side: the far lane drives the other way)
+        glm::vec3 c0; glm::vec2 d0;
+        if (!w.road.at(w.wrap_s(sp - float(opp) * 30.0f), c0, d0)) continue;
+        const glm::vec2 f0 = d0 * float(opp);
+        const glm::vec3 a = c0 + glm::vec3(-f0.y, 0.0f, f0.x) * kLane;
+        // (into the path a few metres in, the way it runs there)
+        float u = 0.0f; size_t k = 1;
+        for (; k + 1 < P.size(); ++k) { u += glm::distance(P[k - 1], P[k]); if (u > 14.0f) break; }      // (where the way has turned off the road: its direction there is the smoothed lane's)
+        const glm::vec3 b = P[k];
+        const glm::vec2 tb = glm::normalize(glm::vec2(P[k + 1 < P.size() ? k + 1 : k].x - P[k - 1].x, P[k + 1 < P.size() ? k + 1 : k].z - P[k - 1].z));
+        const float len = glm::distance(glm::vec2(a.x, a.z), glm::vec2(b.x, b.z));
+        for (int i = 0; i <= 24; ++i) {
+            const float x = float(i) / 24.0f, x2 = x * x, x3 = x2 * x;
+            const glm::vec2 q = (2.0f * x3 - 3.0f * x2 + 1.0f) * glm::vec2(a.x, a.z) + (x3 - 2.0f * x2 + x) * f0 * len + (-2.0f * x3 + 3.0f * x2) * glm::vec2(b.x, b.z) + (x3 - x2) * tb * len;
+            L.pts.push_back(glm::vec3(q.x, glm::mix(a.y, b.y, x), q.y));
+        }
+    }
+    auto c = std::make_unique<Commute>();
+    const bool ok = c->build(s, w.road, kLane);
+    w.commute = std::move(c);                 // (kept even when not usable: its log says why)
+    w.n_commuters = ok ? std::min(commuters, kMaxCommuters) : 0;
+    return ok;
+}
+void World::set_time_of_day(float hours) { d_->hours = hours; }
+std::string World::commute_log() { return d_->commute ? d_->commute->take_log() : std::string(); }
+std::string World::commute_census() const { return d_->commute ? d_->commute->census() : std::string(); }
+World::CommuteCount World::commute_count() const { return d_->commute ? d_->commute->counts() : CommuteCount{}; }
+bool World::commute_route(const std::string& through, std::vector<glm::vec4>& pts) const { return d_->commute && d_->commute->route(through, pts); }
 
 void World::set_bus(std::vector<glm::vec3> stops, std::vector<glm::vec3> dests, int buses) { d_->bus_hint = std::move(stops); d_->bus_dest = std::move(dests); d_->bus_n = buses; }
 bool World::bus_stop(int i, glm::vec3& kerb, float& yaw) const {
@@ -2242,6 +2342,7 @@ std::vector<glm::vec3> pts) { d_->run_path = std::move(pts); d_->run_len = poly_
 
 bool World::kill(int id) {
     Impl& w = *d_;
+    if (!w.is_replica && w.commute && id >= kMaxAgents) { const bool ok = w.commute->kill(id - kMaxAgents); if (ok) w.snapshot(w.cur); return ok; }
     if (w.is_replica || id < 0 || size_t(id) >= w.agents.size()) return false;
     Agent& a = w.agents[size_t(id)];
     if (a.gone > 0.0f) return false;
@@ -2378,11 +2479,17 @@ void World::views(std::vector<View>& out) const {
 
 void World::serialize(std::vector<uint8_t>& out) const {
     const Impl& w = *d_;
-    out.resize(4 + w.cur.size() * sizeof(Wire));
-    out[0] = 'N'; out[1] = 'P'; out[2] = 6;      // (wire format 6: + what a person carries)
-    out[3] = uint8_t(w.cur.size());
+    // (wire format 7, 2026-12-01: numbers in two bytes; a view that is not in the world - a car not out, somebody not
+    //  there and in no car - is not sent: the header says how many views there are and how many follow)
+    auto absent = [](const View& v) { return v.hidden && (v.kind == Kind::Car || v.car == kNoCar); };
+    size_t sent = 0; for (const View& v : w.cur) sent += absent(v) ? 0 : 1;
+    out.assign(7 + sent * sizeof(Wire), 0);
+    out[0] = 'N'; out[1] = 'P'; out[2] = 7;
+    out[3] = uint8_t(w.cur.size() & 255); out[4] = uint8_t(w.cur.size() >> 8); out[5] = uint8_t(sent & 255); out[6] = uint8_t(sent >> 8);
+    size_t at = 0;
     for (size_t i = 0; i < w.cur.size(); ++i) {
         const View& v = w.cur[i];
+        if (absent(v)) continue;
         Wire r;
         r.id = v.id; r.bits = uint8_t(uint8_t(v.kind) | (uint8_t(v.pose) << 1) | ((v.seat & 3) << 4) | (v.hidden ? 0x80 : 0)); r.look = v.look; r.car = v.car;
         r.act = uint8_t(uint8_t(v.act) | (v.style << 3)); r.act_t = uint8_t(std::clamp(std::lround(v.act_t * 20.0f), 0L, 255L));
@@ -2391,19 +2498,21 @@ void World::serialize(std::vector<uint8_t>& out) const {
         r.item = v.item;
         r.yaw = int16_t(std::lround(wrap_pi(v.yaw) * 10000.0f));
         r.speed = int8_t(std::clamp(std::lround(v.speed * 2.0f), -127L, 127L));      // (halves of a m/s: to 63 m/s - a speeder passing drives 47)
-        std::memcpy(out.data() + 4 + i * sizeof(Wire), &r, sizeof(Wire));
+        std::memcpy(out.data() + 7 + (at++) * sizeof(Wire), &r, sizeof(Wire));
     }
 }
 
 bool World::apply(const uint8_t* data, size_t size) {
     Impl& w = *d_;
-    if (!data || size < 4 || data[0] != 'N' || data[1] != 'P' || data[2] != 6) return false;
-    const size_t n = data[3];
-    if (n > size_t(kMaxAgents) || size != 4 + n * sizeof(Wire)) return false;
+    if (!data || size < 7 || data[0] != 'N' || data[1] != 'P' || data[2] != 7) return false;
+    const size_t n = size_t(data[3]) | (size_t(data[4]) << 8), sent = size_t(data[5]) | (size_t(data[6]) << 8);
+    if (n > size_t(kMaxViews) || sent > n || size != 7 + sent * sizeof(Wire)) return false;
     std::vector<View> in(n);
-    for (size_t i = 0; i < n; ++i) {
-        Wire r; std::memcpy(&r, data + 4 + i * sizeof(Wire), sizeof(Wire));
-        View& v = in[i];
+    for (size_t i = 0; i < n; ++i) { in[i].id = uint16_t(i); in[i].hidden = true; in[i].pos = glm::vec3(0.0f, -20000.0f, 0.0f); }      // (those not sent: not in the world)
+    for (size_t k = 0; k < sent; ++k) {
+        Wire r; std::memcpy(&r, data + 7 + k * sizeof(Wire), sizeof(Wire));
+        if (r.id >= n) return false;
+        View& v = in[r.id];
         v.id = r.id; v.kind = Kind(r.bits & 1); v.pose = Pose((r.bits >> 1) & 7); v.hidden = (r.bits & 0x80) != 0; v.look = r.look; v.car = r.car; v.seat = uint8_t((r.bits >> 4) & 3);
         v.act = Act((r.act & 7) <= uint8_t(Act::PickUp) ? (r.act & 7) : 0); v.item = r.item; v.style = uint8_t(r.act >> 3); v.act_t = float(r.act_t) * 0.05f;
         v.pos = glm::vec3(r.x, r.y, r.z); v.yaw = float(r.yaw) * 0.0001f; v.speed = float(r.speed) * 0.5f;
@@ -2469,7 +2578,7 @@ bool World::sane() const {
     }
     std::vector<int> seen;
     for (const Place& s : w.seats) if (s.user >= 0) { if (std::find(seen.begin(), seen.end(), s.user) != seen.end()) return false; seen.push_back(s.user); }
-    return int(w.cur.size()) <= kMaxAgents;
+    return int(w.cur.size()) <= kMaxViews;
 }
 
 }  // namespace vibe::npc

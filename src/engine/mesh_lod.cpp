@@ -5,6 +5,7 @@
 #include <glm/vec3.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -16,16 +17,83 @@ uint64_t fnv1a(const void* data, size_t n, uint64_t h) {
     for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; }
     return h;
 }
-constexpr uint32_t kCacheVersion = 3;      // bump when the levels are made another way
-// Each level: this share of the mesh's triangles at most, and no further from it than this
-// share of its size (the simplifier stops at whichever comes first).
-constexpr float kShare[kMeshLods] = { 0.40f, 0.12f, 0.035f };
-constexpr float kMaxErr[kMeshLods] = { 0.004f, 0.015f, 0.05f };
+constexpr uint32_t kCacheVersion = 5;      // bump when the levels are made another way (4: the halving chain, eight levels; 5: loose pieces pruned from the first level)
+constexpr size_t   kMinTris = 64;           // a mesh under this keeps its one list
+constexpr size_t   kFloorTris = 24;         // no level under this many triangles
+// The error each step may make at most, as a share of the mesh's size (meshopt_simplifyScale):
+// generous - what a level costs on the screen is judged when it is picked (pick_mesh_lod), by its
+// error; this only stops a step from flattening the thing outright.
+constexpr float kStepMaxErr[kMeshLods] = { 0.004f, 0.008f, 0.016f, 0.03f, 0.06f, 0.1f, 0.15f, 0.2f };
+constexpr int   kPruneFrom = 3;             // from this level on, pieces under the error go whole
 }  // namespace
+
+MeshLods build_mesh_lods(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count) {
+    MeshLods L;
+    if (!verts || !indices || index_count < 3 * kMinTris || vertex_count < 16) return L;
+    const float scale = meshopt_simplifyScale(&verts[0].position.x, vertex_count, sizeof(Vertex));
+    // (what is kept in place beside the shape: the normal - a level must not shade otherwise - and
+    //  the texture coordinates; light weights: across a flat-shaded model's seams they differ by a lot)
+    const float w[5] = { 0.35f, 0.35f, 0.35f, 0.15f, 0.15f };
+    // The mesh WELDED by position (each vertex stands for all that lie where it does): the fallback
+    // for a step the careful simplifier cannot make (a face then borrows a neighbour's normal).
+    std::vector<uint32_t> welded(index_count);
+    meshopt_generateShadowIndexBuffer(welded.data(), indices, index_count, &verts[0].position.x, vertex_count, sizeof(glm::vec3), sizeof(Vertex));
+
+    // (each vertex's representative in the welded mesh)
+    std::vector<uint32_t> rep(vertex_count);
+    for (size_t i = 0; i < vertex_count; ++i) rep[i] = uint32_t(i);
+    for (size_t i = 0; i < index_count; ++i) rep[indices[i]] = welded[i];
+    std::vector<uint32_t> src(indices, indices + index_count), src_w = welded;
+    std::vector<uint32_t> out(index_count), out_w(index_count);
+    float err_sum = 0.0f;
+    size_t prev = index_count;
+    for (int k = 0; k < kMeshLods; ++k) {
+        const size_t target = std::max<size_t>(3 * kFloorTris, (prev / 2) / 3 * 3);
+        if (target >= prev) break;
+        const unsigned opts = meshopt_SimplifyPermissive | (k >= kPruneFrom ? meshopt_SimplifyPrune : 0u);
+        float e = 0.0f;
+        size_t n = meshopt_simplifyWithAttributes(out.data(), src.data(), src.size(), &verts[0].position.x, vertex_count, sizeof(Vertex),
+                                                  &verts[0].normal.x, sizeof(Vertex), w, 5, nullptr, target, kStepMaxErr[k], opts, &e);
+        bool use_welded = false;
+        if (n > target + target / 2) {                     // (it would not go: try the welded mesh)
+            float e2 = 0.0f;
+            const size_t n2 = meshopt_simplify(out_w.data(), src_w.data(), src_w.size(), &verts[0].position.x, vertex_count, sizeof(Vertex),
+                                               target, kStepMaxErr[k], k >= kPruneFrom ? meshopt_SimplifyPrune : 0u, &e2);
+            if (n2 >= 3 && n2 < n - n / 5) { n = n2; e = e2; use_welded = true; }
+        }
+        if (n > prev - prev / 5 && k < kPruneFrom) {        // (made of many loose pieces - road paint, kerbs, slats: let the ones under the error go)
+            float e3 = 0.0f;
+            const size_t n3 = meshopt_simplify(out_w.data(), src_w.data(), src_w.size(), &verts[0].position.x, vertex_count, sizeof(Vertex),
+                                               target, kStepMaxErr[k], meshopt_SimplifyPrune, &e3);
+            if (n3 >= 3 && n3 < n) { n = n3; e = e3; use_welded = true; }
+        }
+        // (not worth a level of its own unless it is a fifth fewer than the one before; nothing
+        //  further will go either)
+        if (n < 3 || n > prev - prev / 5) break;
+        std::vector<uint32_t>& got = use_welded ? out_w : out;
+        got.resize(n);
+        meshopt_optimizeVertexCache(got.data(), got.data(), n, vertex_count);
+        err_sum += e;
+        const int at = L.levels++;
+        L.first[at] = uint32_t(L.indices.size());
+        L.count[at] = uint32_t(n);
+        L.error[at] = err_sum * scale;
+        L.indices.insert(L.indices.end(), got.begin(), got.end());
+        // The next step starts from this level (both chains: the welded one from its own last
+        // result if it made this one, else from this level's indices welded).
+        src.assign(got.begin(), got.end());
+        src_w.resize(n);
+        for (size_t i = 0; i < n; ++i) src_w[i] = rep[got[i]];
+        got.resize(index_count);
+        prev = n;
+        if (n <= 3 * kFloorTris) break;
+    }
+    return L;
+}
 
 MeshLods build_mesh_lods_cached(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count) {
     MeshLods L;
-    if (!verts || !indices || index_count < 3 * 300 || vertex_count < 16) return L;
+    if (!verts || !indices || index_count < 3 * kMinTris || vertex_count < 16) return L;
     uint64_t h = 1469598103934665603ull;
     h = fnv1a(verts, vertex_count * sizeof(Vertex), h);
     h = fnv1a(indices, index_count * sizeof(uint32_t), h);
@@ -49,49 +117,7 @@ MeshLods build_mesh_lods_cached(const Vertex* verts, size_t vertex_count, const 
         }
         L = MeshLods{};
     }
-
-    const float scale = meshopt_simplifyScale(&verts[0].position.x, vertex_count, sizeof(Vertex));
-    // (what is kept in place beside the shape: the normal - a level must not shade otherwise -
-    //  and the texture coordinates)
-    const float w[5] = { 0.6f, 0.6f, 0.6f, 0.35f, 0.35f };
-    // Most of the models are flat-shaded: every face has vertices of its own, so every edge is a
-    // seam of normals and the careful simplifier can collapse next to nothing. For those the same
-    // collapses are done on the mesh WELDED by position (each vertex stands for all that lie where
-    // it does: a face then borrows a neighbour's normal), A
-    // level made that way shades a little otherwise, so it is given an error no smaller than a
-    // share of the part's size: it is drawn only once the part is small on the screen.
-    std::vector<uint32_t> welded(index_count);
-    meshopt_generateShadowIndexBuffer(welded.data(), indices, index_count, &verts[0].position.x, vertex_count, sizeof(glm::vec3), sizeof(Vertex));
-    static constexpr float kWeldedFloor[kMeshLods] = { 0.006f, 0.014f, 0.035f };
-    std::vector<uint32_t> out(index_count);
-    size_t prev = index_count;
-    for (int k = 0; k < kMeshLods; ++k) {
-        const size_t target = std::max<size_t>(36, size_t(float(index_count) * kShare[k]) / 3 * 3);
-        if (target >= prev) break;
-        float err = 0.0f, floor_err = 0.0f;
-        size_t n = meshopt_simplifyWithAttributes(out.data(), indices, index_count, &verts[0].position.x, vertex_count, sizeof(Vertex),
-                                                  &verts[0].normal.x, sizeof(Vertex), w, 5, nullptr, target, kMaxErr[k], 0, &err);
-        if (n > target + target / 2) {             // (seams everywhere: welded)
-            float e2 = 0.0f;
-            const size_t n2 = meshopt_simplify(out.data(), welded.data(), index_count, &verts[0].position.x, vertex_count, sizeof(Vertex), target, kMaxErr[k] * 2.0f, 0, &e2);
-            if (n2 >= 3 && n2 < n) { n = n2; err = e2; floor_err = kWeldedFloor[k]; }
-        }
-        // (No clustering as a last resort: on a part made of many loose pieces spread over a plot - the leaves
-        //  of forty planters - it joined pieces tens of metres apart with triangles as long, and the error it
-        //  reported for that was small: green ribbons across the sky. A part that will not collapse keeps its
-        //  triangles; it is still dropped whole when it is under a pixel.)
-        // (not worth a level of its own unless it is a quarter fewer than the one before)
-        if (n < 3 || n > prev - prev / 4) continue;
-        out.resize(n);
-        meshopt_optimizeVertexCache(out.data(), out.data(), n, vertex_count);
-        const int at = L.levels++;
-        L.first[at] = uint32_t(L.indices.size());
-        L.count[at] = uint32_t(n);
-        L.error[at] = (std::max)(err, floor_err) * scale;
-        L.indices.insert(L.indices.end(), out.begin(), out.end());
-        out.resize(index_count);
-        prev = n;
-    }
+    L = build_mesh_lods(verts, vertex_count, indices, index_count);
     if (FILE* fp = std::fopen(name, "wb")) {
         Header hd{};
         hd.version = kCacheVersion; hd.levels = uint32_t(L.levels); hd.n_indices = uint32_t(L.indices.size());
@@ -101,6 +127,29 @@ MeshLods build_mesh_lods_cached(const Vertex* verts, size_t vertex_count, const 
         std::fclose(fp);
     }
     return L;
+}
+
+int pick_mesh_lod(const float* err, const uint32_t* count, int levels, uint32_t whole, float diag, float dist,
+                  float px_m, float half_h, float lod_px, float quality) {
+    if (levels <= 0) return -1;
+    const float d = (std::max)(dist, 0.5f);
+    const float px = px_m / d;                                   // pixels a metre covers there
+    // (1) the reference game's rule: the index i of the first s >= max(0.01, C / 2^(i+1)), as a budget
+    const float s = 0.5f * diag * px / (std::max)(half_h, 1.0f);
+    float C = quality;
+    if (diag <= 2.0f) C *= (std::min)(1.0f, float(whole) / (std::max)(diag * diag, 1e-4f) * 2e-5f);
+    int i = 0;
+    for (; i <= kMeshLods; ++i) if (s >= (std::max)(0.01f, C / float(1u << (i + 1)))) break;
+    const double budget = double(whole) / double(1u << (std::min)(i, kMeshLods));
+    int lod = -1;
+    for (int k = 0; k < levels; ++k) {
+        if (double(lod < 0 ? whole : count[lod]) <= budget) break;    // (within the budget: no coarser)
+        if (err[k] * px > kMaxErrPx * lod_px) break;                   // (its error shows: nor any further - the errors grow)
+        lod = k;
+    }
+    // (2) always the coarsest whose error is under lod_px
+    for (int k = levels - 1; k > lod; --k) if (err[k] * px < lod_px) { lod = k; break; }
+    return lod;
 }
 
 }  // namespace vibe

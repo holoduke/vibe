@@ -702,6 +702,20 @@ WtObs wt_obstacles(vec2 p, vec2 fdir, float speed, float t, float wy) {      // 
     return o;
 }
 
+// FLOW STREAKS (2026-12-01): the pattern of water torn into strands along its flow - the stream's
+// waterfall sheet and its steep chutes share it (terrain_rm_main_water.glsl). `across` in metres
+// across the flow; `along` is the coordinate down the flow already scaled to the coarse strand's
+// length (the fall passes its time of flight x 2.6, a chute its carried metres x 0.35). Three sizes
+// of strand, each ~10x longer than wide (30, 8 and 3 cm across); `px` = metres per pixel - a size a
+// pixel is wider than goes to its mean (no sparkle far off; 0 = no fade). 0..1, mean ~0.5.
+float wt_flow_streaks(float across, float along, float px) {
+    float s1 = noise2(vec2(across * 4.5, along) + 7.0);
+    float s2 = noise2(vec2(across * 13.0, along * 2.5) + 2.0);
+    float s3 = noise2(vec2(across * 31.0, along * 5.77) + 5.0);
+    float k2 = 1.0 - smoothstep(0.05, 0.14, px), k3 = 1.0 - smoothstep(0.02, 0.06, px);
+    return s1 * 0.5 + mix(0.5, s2, k2) * 0.32 + mix(0.5, s3, k3) * 0.18;
+}
+
 
 // FOAM AS LACE (2026-11-26, the owner's "huge white spots"): the reference draws white water as
 // amount x a foam TEXTURE - bubble walls with open water between, thick foam with narrow holes,

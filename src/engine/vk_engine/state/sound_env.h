@@ -7,6 +7,7 @@
 // whole engine. Created and freed in vk_engine/private_state.cpp.
 
 #include "engine/sound_space.h"
+#include "engine/sound_occlusion.h"
 #include "engine/vk_engine.h"
 
 #include <vector>
@@ -22,6 +23,24 @@ struct VulkanEngine::SoundEnvState {
     sound_space::Space space;                 // the last look's result
     std::vector<collision::AABB> walls;       // the big boxes near the ear: walls, buildings (not trunks, kerbs, parapets)
     glm::vec3 walls_at{1.0e9f};               // where they were gathered
+    // beyond them (to kFarReach): the level's big boxes merged per 32 m cell - coarse, one box a
+    // block - gathered with them; the grid itself is made again when the level's boxes change
+    std::vector<collision::AABB> far_walls, grid;
+    size_t    grid_sig = 0;
+    float     grid_wait = 0.0f;
+    // every box at least 1.8 m high within 60 m (a glass pane, a stretch of wall): the room test's
+    std::vector<collision::AABB> room_boxes;
+    // WHAT IS BETWEEN (sound_occlusion.h; sound_env.cpp sound_occlusion): the listener's enclosure ...
+    glm::vec2 room_lo{0.0f}, room_hi{0.0f};   // the room's roof in plan (room: true)
+    float     cabin_open = 0.0f;              // the cabin's openings: 0 shut .. 1 every door and window open (or gone)
+    // ... boxes the game adds itself (sound_occluder_add: a prop, a wall that has no collision box),
+    // each with its material
+    struct Occluder { uint32_t id; collision::AABB box; sound_occl::Mat mat; };
+    std::vector<Occluder> occluders;
+    uint32_t  next_occluder = 1;
+    bool      occl_off = false;               // VIBE_NO_SOUND_OCCL=1
+    // the cost: probes and the time they took since the last log
+    int       probes = 0; double probe_us = 0.0, probe_us_max = 0.0; float cost_log_wait = 2.0f;
 };
 
 } // namespace vibe

@@ -100,9 +100,25 @@ struct VulkanEngine::GlassState {
         float radius = 0.01f;
         glm::vec3 glow{0.0f};
         float aim = 0.0f, mag = 1.0f, reticle = 0.0f;
+        float dot_ang = 0.0f;                   // a sight dot's angular radius (reticle 2)
+        float dot_s = 0.0f;                     // where it is: along the axis from the lens's centre (eye-relative units)
     };
     std::vector<Lens> lenses;
     uint64_t lens_frame = ~0ull;
+
+    // The lenses AFTER THE UPSCALER (glass_draw_lenses_hr, 2026-12-01): drawn at the output's
+    // resolution into the upscaler's output, reading a copy of the part of it they cover.
+    VkShaderModule        hr_frag = VK_NULL_HANDLE;
+    VkDescriptorSetLayout hr_set_layout = VK_NULL_HANDLE;
+    VkPipelineLayout      hr_layout = VK_NULL_HANDLE;
+    VkPipeline            hr_pipeline = VK_NULL_HANDLE;
+    VkDescriptorPool      hr_pool = VK_NULL_HANDLE;
+    VkDescriptorSet       hr_set = VK_NULL_HANDLE;
+    VkImage               hr_copy = VK_NULL_HANDLE;
+    VmaAllocation         hr_copy_alloc = nullptr;
+    VkImageView           hr_copy_view = VK_NULL_HANDLE;
+    VkExtent2D            hr_extent{0, 0};
+    bool                  hr_off = false;       // VIBE_LENS_LOWRES=1: the old way, before the upscaler
 
     double   now = 0.0;
     float    scan_in = 0.0f;

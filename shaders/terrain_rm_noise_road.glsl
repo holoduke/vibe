@@ -32,6 +32,15 @@ vec3 noised(in vec2 p) {
 }
 
 float noise2(vec2 p) { return noised(p).x; }
+// The castle road's hand-laid look: the paving's rows wander and bulge - two scales of domain warp
+// added to its uv (in repeats of the scan) at world point `wq`. EVERY reader of the paving scan
+// adds it - the colour and normal (terrain_rm_main_ground.glsl) and the stones marched as relief
+// round the eye (terrain_rm_heightfield.glsl) - or the raised stones and the drawn ones part
+// (2026-12-01: the march left it out; the stones stood up to 40 cm off their colours).
+vec2 rm_road_warp(vec2 wq) {
+    return vec2(noise2(wq * 0.31) - 0.5, noise2(wq * 0.31 + 17.7) - 0.5) * 0.24 +
+           vec2(noise2(wq * 1.13 + 5.3) - 0.5, noise2(wq * 1.13 + 41.1) - 0.5) * 0.08;
+}
 // noised() for octave `oct` of the flat FBM: at home as it is; from another chart with that
 // octave's lattice cell and position added (cells wrapped to +-2^22: exact in a float, and
 // the same cell for a place from whichever chart it is seen).

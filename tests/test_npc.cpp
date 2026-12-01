@@ -126,7 +126,7 @@ TEST_CASE("npc: a state goes over the wire and a replica follows it", "[npc]") {
     run(host, 30.0f);
     std::vector<uint8_t> msg;
     host.serialize(msg);
-    REQUIRE(msg.size() == 4 + size_t(host.agent_count()) * 28);
+    REQUIRE(msg.size() <= 7 + size_t(host.agent_count()) * 30);      // (wire format 7: the views not in the world are not sent)
     REQUIRE(peer.apply(msg.data(), msg.size()));
     REQUIRE(peer.replica());
     REQUIRE(peer.agent_count() == host.agent_count());
@@ -385,7 +385,7 @@ TEST_CASE("npc: a car on the road stops for a player on its lane, and can be tak
     for (int id : inside) {                            // its people stand beside where it stood
         const npc::View& p = w.state()[size_t(id)];
         REQUIRE_FALSE(p.hidden);
-        REQUIRE(p.car == 255);
+        REQUIRE(p.car == npc::kNoCar);
         REQUIRE(glm::distance(p.pos, where) < 3.0f);
         REQUIRE(glm::distance(p.pos, where) > 1.0f);
     }
@@ -961,4 +961,48 @@ TEST_CASE("npc traffic jam: when the blockage is cleared the queue drives on", "
     }
     REQUIRE(nearest > 2.6f);
     REQUIRE(w.sane());
+}
+
+// THE COMMUTERS (npc/commute.h): from the site's parking aisle (home) round the ring to a car park beside it
+// and back. Navigation up front, give way where the car park's aisle runs back into the road, nobody stuck.
+TEST_CASE("npc: commuters drive to work, park, go in, come out and drive home", "[npc][commute]") {
+    npc::World w;
+    REQUIRE(w.load_site_text(kSite, glm::vec3(0.0f)));
+    w.set_road(ring_road());
+    const npc::Road r = ring_road();
+    auto lane_pt = [&](float s, float off, glm::vec2& d) { glm::vec3 p; r.at(s, p, d); return p + glm::vec3(-d.y, 0.0f, d.x) * off; };
+    auto sst = [](float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
+    npc::CommuteSetup S;
+    npc::CommuteLane in; in.name = "site:inpark+aisle"; in.v_max = 4.2f;
+    npc::CommuteLane out; out.name = "site:outpark"; out.v_max = 4.2f; out.minor = true;
+    npc::CommuteLane aisle; aisle.name = "aisle"; aisle.v_max = 5.0f; aisle.minor = true;
+    glm::vec2 d;
+    for (float s = 500.0f; s <= 700.0f; s += 2.0f) aisle.pts.push_back(lane_pt(s, 1.9f - 25.0f * sst(500.0f, 545.0f, s) * (1.0f - sst(655.0f, 700.0f, s)), d));
+    npc::CommuteLane turn; turn.name = "site-turn:inpark"; turn.v_max = 6.0f; turn.minor = true;
+    S.lanes = { in, out, aisle, turn };
+    S.homes.push_back({ "station", 1, 0, 1.0f });
+    for (float s = 560.0f; s <= 640.0f; s += 2.6f) {
+        const glm::vec3 p = lane_pt(s, 1.9f - 25.0f - 5.25f, d);
+        const glm::vec2 left(d.y, -d.x);
+        S.bays.push_back({ p, std::atan2(left.x, -left.y), 2 });
+    }
+    for (int k = 0; k < 6; ++k) S.walk.push_back(lane_pt(600.0f, 1.9f - 25.0f - 4.0f * float(k), d));
+    REQUIRE(w.set_commute(S, 24));
+    { std::vector<glm::vec4> rt; REQUIRE(w.commute_route("site-turn:inpark", rt)); }      // (the left turn in from the far lane is joined at both ends)
+    INFO(w.commute_log());
+    w.populate(3);
+    REQUIRE(w.commute_count().total == 24);
+    run(w, 2400.0f);
+    const npc::World::CommuteCount n = w.commute_count();
+    INFO(w.commute_census());
+    INFO(w.commute_log());
+    REQUIRE(w.sane());
+    REQUIRE(n.trips >= 4);                              // (cars came home: they got there, parked, and back)
+    REQUIRE(n.stuck <= 4);                             // (the station's own cars share its aisle and do not see a commuter that waits behind them: now and then one drives through after 40 s)
+    // the wire carries them: a replica has every view, the commuters' cars among them
+    std::vector<uint8_t> m; w.serialize(m);
+    npc::World copy;
+    REQUIRE(copy.apply(m.data(), m.size()));
+    REQUIRE(copy.agent_count() == w.agent_count());
+    REQUIRE(w.agent_count() == npc::kMaxAgents + 2 * 24);
 }

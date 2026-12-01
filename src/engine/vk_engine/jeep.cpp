@@ -39,6 +39,7 @@
 #include "engine/car_damage.h"
 #include "npc/car_kinds.h"
 #include "npc/car_handling.h"
+#include "npc/medic.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
@@ -129,6 +130,10 @@ const JMat kSMats[] = {
     { "s_light_red",   -1, { 0.60f, 0.02f, 0.02f }, 1.0f, { 0.9f, 0.03f, 0.02f }, true },
     { "s_light_amber", -1, { 0.80f, 0.38f, 0.03f }, 1.0f, {}, false },
     { "s_gauge",       -1, { 0.80f, 0.79f, 0.74f }, 1.0f, {}, false },
+    // the ambulance's livery (tools/ambulance/make_ambulance.py): red and yellow blocks, the lenses of its beacons
+    { "s_red",         -1, { 0.62f, 0.035f, 0.030f }, 1.0f, {}, false },
+    { "s_yellow",      -1, { 0.86f, 0.66f, 0.04f }, 1.0f, { 0.02f, 0.015f, 0.0f }, false },
+    { "s_blue",        -1, { 0.05f, 0.14f, 0.70f }, 1.0f, { 0.0f, 0.01f, 0.05f }, false },
 };
 const JMat* jmat(const std::string& n) {
     for (const JMat& m : kSMats) if (n == m.name) return &m;
@@ -400,6 +405,7 @@ void VulkanEngine::init_jeep() {
     add("assets/van",       { 0.80f, 0.80f, 0.78f }, van, -1.0f);
     add("assets/roadster",  { 0.04f, 0.16f, 0.08f }, roadster, -1.0f);
     add("assets/truck",     { 0.10f, 0.12f, 0.06f }, truck, -1.0f);
+    add("assets/ambulance", { 0.86f, 0.86f, 0.84f }, van, -1.0f);       // (2026-12-01: the hospital's - npc/medic.h; the van with its kit, it drives like one)
     g_mesh_file_cache_on = false; g_mesh_file_cache.clear();
     if (jeep_all_.empty()) return;
     // HANDLING, 2026-11-27 ("feels a bit sluggish, as if gravity is too low"). Every kind: it
@@ -1254,6 +1260,58 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             const float sp = glm::length(J.st.velocity);
             float d = 0.0f, h = 0.0f, s = 0.0f;
             steer_in = 0.0f;
+            // VIBE_TEST_DRIVE=<lane>|tower|home (with VIBE_TEST_JEEP=<t>,9): the car is put at the start of a
+            // commuters' route through that lane (npc::World::commute_route: R1 .. R4, turn-out, base-mouth-in ...;
+            // "tower": the first home to the car park, "home": back) and drives it as they plan it - at the
+            // route's own speeds, at most <t> x 30 m/s. The log ([drive]) says every second how far it is off the
+            // route and how high its body is over the route's surface, and at the end the worst of each.
+            // (several routes one after another: "R1+R2+R3+R4" - the car is put at the start of each in turn)
+            static const char* drv_all = std::getenv("VIBE_TEST_DRIVE");
+            static std::string drv_list = drv_all ? drv_all : "", drv_name;
+            static const char* drv = drv_all ? drv_name.c_str() : nullptr;
+            static std::vector<glm::vec4> route; static bool placed = false, done = false; static size_t ri = 0;
+            static float worst_off = 0.0f, dy_min = 1e9f, dy_max = -1e9f;
+            if (drv_all && npc_ && route.empty() && !done) {
+                if (drv_list.empty()) done = true;
+                else {
+                    const size_t plus = drv_list.find('+');
+                    drv_name = drv_list.substr(0, plus); drv_list = plus == std::string::npos ? std::string() : drv_list.substr(plus + 1);
+                    drv = drv_name.c_str(); placed = false; ri = 0; worst_off = 0.0f; dy_min = 1e9f; dy_max = -1e9f;
+                }
+            }
+            if (drv_all && npc_ && route.empty() && !done) {
+                if (!npc_->commute_route(drv, route) || route.size() < 4) { log::warnf("[drive] no route through %s", drv); done = true; route.clear(); }
+            }
+            if (drv && !route.empty() && !placed) {
+                const glm::vec2 t = glm::normalize(glm::vec2(route[3].x - route[0].x, route[3].z - route[0].z));
+                physics_->vehicle_teleport(glm::vec3(route[0]) + glm::vec3(0.0f, 0.6f, 0.0f), std::atan2(-t.x, -t.y));
+                placed = true;
+                float len = 0.0f; for (size_t i = 1; i < route.size(); ++i) len += glm::distance(glm::vec3(route[i]), glm::vec3(route[i - 1]));
+                log::infof("[drive] the route through %s: %zu points, %.0f m, from (%.1f, %.1f, %.1f)", drv, route.size(), double(len), route[0].x, route[0].y, route[0].z);
+            } else if (drv && !route.empty() && placed) {
+                // (the route's point nearest the car, never back)
+                for (size_t k = ri, e = std::min(route.size(), ri + 40); k < e; ++k)
+                    if (glm::distance(glm::vec2(route[k].x, route[k].z), glm::vec2(p.x, p.z)) < glm::distance(glm::vec2(route[ri].x, route[ri].z), glm::vec2(p.x, p.z))) ri = k;
+                const float off = glm::distance(glm::vec2(route[ri].x, route[ri].z), glm::vec2(p.x, p.z));
+                const float dy = p.y - route[ri].y;
+                if (frame_number_ % 6 == 0 && ri > 2 && ri + 4 < route.size()) { worst_off = std::max(worst_off, off); dy_min = std::min(dy_min, dy); dy_max = std::max(dy_max, dy); }
+                const size_t look = std::min(route.size() - 1, ri + size_t(1.5f + (5.0f + sp * 0.4f) / 3.0f));      // (a short look: on a ramp 4.6 m wide a long one cuts the bends)
+                const glm::vec2 f2 = glm::normalize(glm::vec2(f0.x, f0.z));
+                const glm::vec2 to = glm::normalize(glm::vec2(route[look].x - p.x, route[look].z - p.z) + glm::vec2(1e-6f, 0.0f));
+                steer_in = glm::clamp(std::atan2(f2.x * to.y - f2.y * to.x, glm::dot(f2, to)) * 2.5f, -1.0f, 1.0f);
+                float top = throttle * 30.0f;
+                for (size_t k = ri; k < std::min(route.size(), ri + 30); ++k) top = std::min(top, std::sqrt(route[k].w * route[k].w + 2.0f * 2.5f * 3.0f * float(k - ri)));
+                top = std::min(top, std::sqrt(2.0f * 2.5f * std::max(3.0f * float(route.size() - 1 - ri) - 4.0f, 0.0f)));      // (to a stop at its end)
+                const bool end = ri + 3 >= route.size();
+                if (end) top = 0.0f;
+                throttle = sp < top ? 1.0f : (sp > top + 1.5f ? -0.6f : 0.0f);
+                if (frame_number_ % 60 == 0)
+                    log::infof("[drive] at (%.1f, %.1f, %.1f) point %zu of %zu, %.2f m off the route, body %.2f m over its surface, %.1f m/s, on line %d", p.x, p.y, p.z, ri, route.size(), double(off), double(dy), double(sp), highway::on_line(p.x, p.z, p.y));
+                if (end && sp < 0.5f && !done) {
+                    route.clear();          // (the next one, if there is one)
+                    log::infof("[drive] done with %s: the worst %.2f m off the route; the body %.2f .. %.2f m over its surface", drv, double(worst_off), double(dy_min), double(dy_max));
+                }
+            } else
             if (highway::nearest(p.x, p.z, 300.0f, d, h, s)) {
                 glm::vec3 tp; glm::vec2 td;
                 const glm::vec2 f2 = glm::normalize(glm::vec2(f0.x, f0.z));
@@ -1267,8 +1325,10 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                     steer_in = glm::clamp((f2.x * to.y - f2.y * to.x) * 3.0f, -1.0f, 1.0f);
                 }
             }
-            const float top = throttle * 30.0f;
-            throttle = sp < top ? 1.0f : (sp > top + 2.0f ? -0.3f : 0.0f);
+            if (!(drv && placed && !route.empty())) {      // (VIBE_TEST_DRIVE has set its own)
+                const float top = throttle * 30.0f;
+                throttle = sp < top ? 1.0f : (sp > top + 2.0f ? -0.3f : 0.0f);
+            }
         }
     }
 
@@ -1575,7 +1635,9 @@ void VulkanEngine::jeep_place(JeepState& J, const PhysicsWorld::VehicleState& pr
         const uint8_t kd = J.kind[i - J.draw_first];
         if (kd == 1) g.emissive = J.lights_on ? glm::vec4(2.8f, 2.7f, 2.3f, 2.0f) : glm::vec4(0.0f);
         if (kd == 2) {
-            const float s = J.braking() ? 3.2f : (J.lights_on ? 0.75f : 0.0f);
+            // (2026-12-01, the owner: "the red lights glow too much": 3.2 / 0.75 were well over the
+            // glare's emissive threshold and the bloom's - a deep red at that level blows into a halo)
+            const float s = J.braking() ? 2.2f : (J.lights_on ? 0.5f : 0.0f);
             g.emissive = glm::vec4(s, s * 0.04f, s * 0.03f, s > 0.0f ? 2.0f : 0.0f);
         }
         glm::vec3 lo(1e9f), hi(-1e9f);
@@ -2442,14 +2504,23 @@ void VulkanEngine::jeep_fx(std::vector<Vertex>& marks, std::vector<Vertex>& puff
     static const bool smoke_old = std::getenv("VIBE_TEST_SMOKE_OLD") != nullptr;       // (tests: as it was, to compare)
     // (a head lamp's glow by day: a third of the night's - a lamp that is on shows, it does not blaze; the dusk brings it up)
     const float head_day = 0.35f + 0.65f * glm::smoothstep(0.001f, 0.2f, std::min(1.0f, 5.0f / daylight_lux(env_->sun_elev > -999.0f ? env_->sun_elev : rt_.sun_pitch_deg, env_->cloud_direct)));
-    auto flare = [&](glm::vec3 p, glm::vec3 out, float r, glm::vec3 tint) {
+    // A LAMP FAR OFF IS A DIMMER POINT, NOT A CONSTANT BLOB (2026-12-01, the owner: "car lights glow a
+    // bit too much, especially the red lights"): the glow was max(r, 0.012 d) - from 20 m on a disc of
+    // about five render pixels at full brightness at any distance (1.2 m wide at 100 m). Now never under
+    // three render pixels (stable under the upscaler's jitter) and, beyond `far_m` metres, its brightness
+    // falls with 1/d^2 (fx.cpp point_glow, the same rule). VIBE_TEST_GLOW_OLD=1: as it was.
+    static const bool glow_old = std::getenv("VIBE_TEST_GLOW_OLD") != nullptr;
+    const float px_ang = 1.678f / std::max(1.0f, static_cast<float>(render_extent_.height));
+    auto flare = [&](glm::vec3 p, glm::vec3 out, float r, glm::vec3 tint, float far_m) {
         const glm::vec3 to = eye - p;
         const float d = glm::length(to);
         const float facing = d > 1e-3f ? glm::dot(to / d, out) : 0.0f;       // (a lamp shines to its own side)
         if (facing < 0.05f || d > 900.0f) return;
         const float k = glm::smoothstep(0.05f, 0.5f, facing);
-        const float rr = std::max(r, 0.012f * d) * (0.6f + 0.4f * k);       // (never smaller than a few pixels: a light far off is still a point of light)
-        const glm::vec3 t = tint * k, a = R * rr, b = U * rr;
+        const float fall = glow_old || d <= far_m ? 1.0f : (far_m / d) * (far_m / d);
+        if (fall < 0.004f) return;
+        const float rr = (glow_old ? std::max(r, 0.012f * d) : std::max(r, d * px_ang * 3.0f)) * (0.6f + 0.4f * k);
+        const glm::vec3 t = tint * (k * fall), a = R * rr, b = U * rr;
         const Vertex q0{ p - a - b, t, { -1.0f, -1.0f } }, q1{ p + a - b, t, { 1.0f, -1.0f } };
         const Vertex q2{ p + a + b, t, { 1.0f, 1.0f } }, q3{ p - a + b, t, { -1.0f, 1.0f } };
         glow.insert(glow.end(), { q0, q1, q2, q0, q2, q3 });
@@ -2462,26 +2533,26 @@ void VulkanEngine::jeep_fx(std::vector<Vertex>& marks, std::vector<Vertex>& puff
         const glm::vec3 f = -glm::normalize(glm::vec3(B[2]));
         const bool braking = c->braking();
         for (int s = 0; s < 2; ++s) {
-            if (c->lights_on) flare(glm::vec3(B * glm::vec4(c->head[s], 1.0f)) + f * 0.05f, f, 0.42f, glm::vec3(1.0f, 0.95f, 0.85f) * 2.4f * head_day);
+            if (c->lights_on) flare(glm::vec3(B * glm::vec4(c->head[s], 1.0f)) + f * 0.05f, f, 0.42f, glm::vec3(1.0f, 0.95f, 0.85f) * 2.4f * head_day, 60.0f);
             if (c->lights_on || braking)
-                flare(glm::vec3(B * glm::vec4(c->tail[s], 1.0f)) - f * 0.05f, -f, braking ? 0.30f : 0.20f, glm::vec3(1.0f, 0.06f, 0.04f) * (braking ? 2.6f : 0.9f));
+                flare(glm::vec3(B * glm::vec4(c->tail[s], 1.0f)) - f * 0.05f, -f, braking ? 0.30f : 0.20f, glm::vec3(1.0f, 0.06f, 0.04f) * (glow_old ? (braking ? 2.6f : 0.9f) : (braking ? 1.5f : 0.5f)), braking ? 40.0f : 30.0f);
         }
     }
     // (the police cars' light bars: the lamp that is lit, seen from all round)
     if (cars_x_)
         for (const CarTrafficState::Bar& b : cars_x_->bars)
             for (int s = 0; s < 2 && b.agent >= 0; ++s)
-                if (b.lit[s]) { const glm::vec3 to = eye - b.lamp[s]; if (glm::dot(to, to) > 1e-4f) flare(b.lamp[s], glm::normalize(to), 0.50f, (s == 0 ? glm::vec3(0.10f, 0.28f, 1.0f) : glm::vec3(1.0f, 0.06f, 0.05f)) * 3.4f); }
+                if (b.lit[s]) { const glm::vec3 to = eye - b.lamp[s]; if (glm::dot(to, to) > 1e-4f) flare(b.lamp[s], glm::normalize(to), 0.50f, (s == 0 || b.blue ? glm::vec3(0.10f, 0.28f, 1.0f) : glm::vec3(1.0f, 0.06f, 0.05f)) * 3.4f, 120.0f); }
     for (const JeepState* c : jeep_all_) {
         if (c->posed) {
             const glm::mat4& B = c->st.body;
             const glm::vec3 f = -glm::normalize(glm::vec3(B[2]));
             const bool braking = c->braking();
             for (int s = 0; s < 2; ++s) {
-                if (c->lights_on) flare(glm::vec3(B * glm::vec4(c->head[s], 1.0f)) + f * 0.05f, f, 0.42f, glm::vec3(1.0f, 0.95f, 0.85f) * 2.4f * head_day);
-                if (c->boosting) flare(glm::vec3(B * glm::vec4(c->tail[s], 1.0f)) - f * 0.08f, -f, 0.36f, glm::vec3(0.35f, 0.65f, 1.0f) * 3.2f);
+                if (c->lights_on) flare(glm::vec3(B * glm::vec4(c->head[s], 1.0f)) + f * 0.05f, f, 0.42f, glm::vec3(1.0f, 0.95f, 0.85f) * 2.4f * head_day, 60.0f);
+                if (c->boosting) flare(glm::vec3(B * glm::vec4(c->tail[s], 1.0f)) - f * 0.08f, -f, 0.36f, glm::vec3(0.35f, 0.65f, 1.0f) * 3.2f, 40.0f);
                 if (c->lights_on || braking)
-                    flare(glm::vec3(B * glm::vec4(c->tail[s], 1.0f)) - f * 0.05f, -f, braking ? 0.30f : 0.20f, glm::vec3(1.0f, 0.06f, 0.04f) * (braking ? 2.6f : 0.9f));
+                    flare(glm::vec3(B * glm::vec4(c->tail[s], 1.0f)) - f * 0.05f, -f, braking ? 0.30f : 0.20f, glm::vec3(1.0f, 0.06f, 0.04f) * (glow_old ? (braking ? 2.6f : 0.9f) : (braking ? 1.5f : 0.5f)), braking ? 40.0f : 30.0f);
             }
         }
         for (int w = 0; w < 4; ++w) {
@@ -3021,11 +3092,79 @@ void VulkanEngine::jeep_player_colliders(std::vector<collision::AABB>& out) cons
 // The cars that have no physics of their own, as bodies for what has fallen beside them
 // (ragdoll.cpp corpse_obstacles; PhysicsWorld::corpse_cars_set): the parked ones and the NPC
 // engine's, within `reach` of `at`. Not the driven one (it is a vehicle of the physics already).
+// THE INSIDE OF A CAR, for a body that died in it (2026-12-01, the owner: "when shooting someone driving
+// a car, the body falls through the car"). The car's collision boxes are solid blocks - the cabin box holds
+// the seats - so a ragdoll made in a seat started deep inside a box and the physics pushed it out through
+// the floor. A body whose pelvis is inside the cabin gets the cabin's inside instead (kCorpseInside bit on
+// the key): floor, firewall, dashboard and the wheel's hub, the two front seats (cushion and back) and a
+// rear bench if there is room, doors (sill-high on an open car), roof (if the car has one), back wall -
+// boxes 15 cm thick in the car's frame, from the car file's own numbers (hip_driver, steering_hub,
+// floor_y, pedal_gas, the collision boxes). corpse_obstacles also pins the pelvis to it (a seat belt).
+namespace {
+constexpr uint32_t kCorpseInside = 0x40000000u;
+struct CarInside { std::vector<PhysicsWorld::StaticBox> boxes; glm::vec3 lo{0.0f}, hi{0.0f}; };
+const CarInside& car_inside(const std::string& dir, glm::vec3 hip_d, glm::vec3 hub, const std::vector<PhysicsWorld::StaticBox>& boxes,
+                            bool has_feet, float floor_d, glm::vec3 pedal) {
+    static std::map<std::string, CarInside> made;
+    auto it = made.find(dir);
+    if (it != made.end()) return it->second;
+    CarInside& in = made[dir];
+    using SB = PhysicsWorld::StaticBox;
+    const glm::vec3 hip(std::abs(hip_d.x), hip_d.y, hip_d.z);
+    const float T = 0.15f;
+    float W = 0.0f, rear = hip.z + 0.45f;
+    bool roofed = false;
+    float roof_box = 1e9f;
+    for (const SB& b : boxes) {
+        W = std::max(W, std::abs(b.center.x) + b.half_extents.x);
+        const float z0 = b.center.z - b.half_extents.z, z1 = b.center.z + b.half_extents.z, top = b.center.y + b.half_extents.y;
+        if (hip.z >= z0 && hip.z <= z1) {
+            if (hip.y >= b.center.y - b.half_extents.y && hip.y <= top) rear = std::max(rear, z1);
+            if (top > hip.y + 0.75f) { roofed = true; roof_box = std::min(roof_box, top); }
+        }
+    }
+    rear = std::min(rear, hip.z + 1.7f) - 0.05f;
+    const float floor_y = has_feet ? floor_d : hip.y - 0.32f;
+    const float win = W - 0.12f;                                                 // (the doors' inner face)
+    const float roof = roofed ? std::min(hip.y + 0.95f, roof_box - 0.06f) : hip.y + 0.35f;      // (an open car: the sides sill-high, no roof)
+    const float dash = hub.z - 0.10f;                                            // (the dashboard's face)
+    const float fire = has_feet ? std::min(pedal.z - 0.12f, dash - 0.25f) : dash - 0.55f;
+    auto box = [&](glm::vec3 lo, glm::vec3 hi) { in.boxes.push_back({ (lo + hi) * 0.5f, glm::max((hi - lo) * 0.5f, glm::vec3(0.02f)) }); };
+    box({ -W, floor_y - T, fire - T }, { W, floor_y, rear + T });                           // floor
+    box({ -W, floor_y, fire - T }, { W, hub.y + 0.10f, fire });                             // firewall
+    box({ -W, hub.y - 0.22f, fire }, { W, hub.y + 0.08f, dash });                           // dashboard
+    box({ -hip.x - 0.12f, hub.y - 0.12f, dash }, { -hip.x + 0.12f, hub.y + 0.12f, hub.z + 0.03f });   // the wheel's hub (driver's side, -x)
+    for (float s : { -1.0f, 1.0f }) {
+        box({ s * hip.x - 0.24f, floor_y, hip.z - 0.22f }, { s * hip.x + 0.24f, hip.y - 0.13f, hip.z + 0.27f });     // seat cushion
+        box({ s * hip.x - 0.24f, hip.y - 0.13f, hip.z + 0.27f }, { s * hip.x + 0.24f, hip.y + 0.62f, hip.z + 0.37f });  // seat back
+        box({ s * win, floor_y, fire - T }, { s * (win + T), roof, rear + T });            // door / side
+    }
+    if (rear - hip.z > 1.15f) {
+        box({ -win, floor_y, hip.z + 0.70f }, { win, hip.y - 0.13f, hip.z + 1.15f });       // rear bench
+        box({ -win, hip.y - 0.13f, std::min(hip.z + 1.25f, rear - 0.1f) }, { win, hip.y + 0.55f, std::min(hip.z + 1.35f, rear) });
+    }
+    box({ -W, floor_y, rear }, { W, roof, rear + T });                                       // back wall
+    if (roofed) box({ -W, roof, fire - T }, { W, roof + T, rear + T });                     // roof
+    // (whose pelvis lies in here is inside)
+    in.lo = glm::vec3(-win, floor_y - 0.10f, dash - 0.20f);
+    in.hi = glm::vec3(win, (roofed ? roof : hip.y + 0.80f), rear);
+    log::infof("[ragdoll] the inside of %s: %zu boxes, %s, floor %.2f, top %.2f, dash %.2f .. back %.2f", dir.c_str(), in.boxes.size(), roofed ? "roofed" : "open", double(floor_y), double(roof), double(dash), double(rear));
+    return in;
+}
+}  // namespace
+
 void VulkanEngine::corpse_car_bodies(glm::vec3 at, float reach, std::vector<PhysicsWorld::CorpseCar>& out) const {
     auto add = [&](const JeepState& J, uint32_t key) {
         if (!J.loaded || !J.posed || J.boxes.empty()) return;
         const glm::vec3 c(J.st.body[3]);
         if (std::abs(c.x - at.x) > reach || std::abs(c.z - at.z) > reach || std::abs(c.y - at.y) > reach) return;
+        // (a body in the cabin: the cabin's inside - car_inside)
+        const glm::vec3 l = glm::vec3(glm::inverse(J.st.body) * glm::vec4(at, 1.0f));
+        const CarInside& in = car_inside(J.dir, J.hip, J.steering_hub, J.boxes, J.has_feet, J.floor_y, J.pedal);
+        if (glm::all(glm::greaterThanEqual(l, in.lo)) && glm::all(glm::lessThanEqual(l, in.hi))) {
+            out.push_back({ key | kCorpseInside, J.st.body, in.boxes.data(), in.boxes.size() });
+            return;
+        }
         out.push_back({ key, J.st.body, J.boxes.data(), J.boxes.size() });
     };
     for (size_t i = 0; i < jeep_all_.size(); ++i)
@@ -3283,8 +3422,24 @@ void VulkanEngine::npc_cars_init() {
     for (int k = 0; k < npc::kCarKinds; ++k) {
         JeepState* m = kind_model(jeep_all_, k);
         if (!m) continue;
-        const int n = std::max(2, (int(npc::kCarKind[k].share) * 26 + 50) / 100);
+        static const int pool = std::getenv("VIBE_NPC_CAR_POOL") ? std::atoi(std::getenv("VIBE_NPC_CAR_POOL")) : 40;      // (for cars that move: 26 until 2026-12-01; the cars that stand have a pool of their own, below)
+        int n = std::max(2, (int(npc::kCarKind[k].share) * pool + 50) / 100);
+        if (k == npc::kAmbulance) n = dir_kind(m->dir) == npc::kAmbulance ? npc::Medic::kFleet : 0;      // (the hospital's fleet, all of it may stand in sight: npc/medic.h)
         for (int i = 0; i < n; ++i) npc_car_add(*m);
+    }
+    // THE CARS THAT STAND (2026-12-01: the commuters fill the tower's car park - npc/commute.h): a pool of its own,
+    // lent only to NPC cars that are parked. Such a car is posed once when it is lent (on its four wheels) and then
+    // left alone: its parts keep their matrices (this frame's = last frame's: no motion), go through the mesh-part
+    // path like every part (culled on the GPU, levels of detail made beforehand, batched draws), and nothing of it is
+    // worked out per frame. VIBE_NPC_PARKED_POOL=<n> (150).
+    {
+        static const int parked = std::getenv("VIBE_NPC_PARKED_POOL") ? std::atoi(std::getenv("VIBE_NPC_PARKED_POOL")) : 150;
+        for (int k = 0; k < npc::kCarKinds; ++k) {
+            JeepState* m = kind_model(jeep_all_, k);
+            if (!m || k == npc::kAmbulance || k == npc::kTruck) continue;
+            const int n = std::max(2, (int(npc::kCarKind[k].share) * parked + 50) / 100);
+            for (int i = 0; i < n; ++i) { npc_car_add(*m); npc_cars_.back().still = true; }
+        }
     }
     police_init();                          // (the light bars of the police cars among them)
 }
@@ -3330,9 +3485,20 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
     for (size_t i = 0; i < views.size(); ++i)
         if (views[i].kind == npc::Kind::Car && !views[i].hidden && !(views[i].style & npc::kCarBus)) { const float d = glm::distance(views[i].pos, eye); if (d < kReach) want.push_back({ d, int(i) }); }
     std::sort(want.begin(), want.end());
+    // (a car that stands: parked, not rolling - the pool of the cars that stand is lent to it; npc_cars_init)
+    auto standing = [](const npc::View& v) { return v.pose == npc::Pose::Park && std::abs(v.speed) < 0.05f; };
     auto wanted = [&](int agent) { for (const auto& w : want) if (w.second == agent) return true; return false; };
-    for (NpcCar& c : npc_cars_) {
-        if (c.agent >= 0 && !(c.agent < int(views.size()) && wanted(c.agent))) {
+    // (2026-12-01: a model with a dead body in it - ragdoll.cpp corpse_obstacles, the body's pelvis held to
+    //  the car under key 1000 + its place in npc_cars_ - is not let go nor swapped for another while the body
+    //  is there: the model went under the ground or to another car and the body stayed in the air)
+    auto holds_body = [&](size_t k) {
+        for (const Corpse& b : corpses_) if (b.rag && b.car_pin && (b.car_pin & ~0x40000000u) == 1000u + uint32_t(k)) return true;
+        return false;
+    };
+    for (size_t k = 0; k < npc_cars_.size(); ++k) {
+        NpcCar& c = npc_cars_[k];
+        if (c.agent >= 0 && c.agent < int(views.size()) && !views[size_t(c.agent)].hidden && holds_body(k)) continue;
+        if (c.agent >= 0 && (!(c.agent < int(views.size()) && wanted(c.agent)) || (c.still && !standing(views[size_t(c.agent)])))) {
             c.agent = -1;
             c.car->snd_running = false;
             jeep_park(*c.car, glm::vec3(0.0f, -20000.0f, 0.0f), 0.0f);
@@ -3349,15 +3515,18 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
         int pick = -1;
         for (size_t k = 0; k < npc_cars_.size(); ++k) {
             if (npc_cars_[k].agent >= 0) continue;
+            if (npc_cars_[k].still && !standing(v)) continue;      // (one that moves: only the pool for cars that move)
+            if ((dir_kind(npc_cars_[k].car->dir) == npc::kAmbulance) != (npc::car_kind(v.look) == npc::kAmbulance)) continue;      // (an ambulance's model only for an ambulance, and an ambulance only as one)
             if (pick < 0) pick = int(k);
-            if (dir_kind(npc_cars_[k].car->dir) == npc::car_kind(v.look)) { pick = int(k); break; }
+            if (dir_kind(npc_cars_[k].car->dir) == npc::car_kind(v.look) && npc_cars_[k].still == standing(v)) { pick = int(k); break; }
+            if (pick >= 0 && !npc_cars_[size_t(pick)].still && npc_cars_[k].still && standing(v)) pick = int(k);      // (one that stands: rather of its own pool)
         }
-        if (pick < 0) break;                                   // (all lent: the far ones are not shown)
+        if (pick < 0) continue;                                // (all of its sort lent: the far ones are not shown)
         NpcCar& c = npc_cars_[size_t(pick)];
         c.agent = w.second; c.roll = 0.0f; c.pitch = 0.0f; c.steer = 0.0f; c.last = v.pos; c.last_yaw = v.yaw; c.last_speed = v.speed;
         c.car->snow = (v.pose == npc::Pose::Drive && std::abs(v.speed) > 2.0f) ? 0.0f : 1.0f;      // (one that is under way has driven its snow off)
         c.car->posed = false;                                  // (it jumps there: no motion from where it was)
-        const glm::vec3 paint = (v.style & npc::kCarPolice) ? kPolicePaint : kPaint[npc::car_paint(v.look)];      // (the military police: olive drab)
+        const glm::vec3 paint = (v.style & npc::kCarPolice) ? kPolicePaint : (v.style & npc::kCarAmbulance) ? glm::vec3(0.86f, 0.86f, 0.84f) : kPaint[npc::car_paint(v.look)];      // (the military police: olive drab; an ambulance white)
         for (size_t i = 0; i < c.car->painted.size(); ++i)
             if (c.car->painted[i]) { CastleMeshGpu& g = jeep_draw_[c.car->draw_first + i]; g.tint = paint; g.fallback = paint; }
     }
@@ -3368,6 +3537,23 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
         if (c.agent < 0) continue;
         const npc::View& v = views[size_t(c.agent)];
         JeepState& J = *c.car;
+        // (a standing model kept for the body in it - above - goes with its car if that drives off after all)
+        if (c.still && !(std::abs(v.speed) > 0.05f && holds_body(size_t(&c - npc_cars_.data())))) {          // (a car that stands: laid on its wheels once, when it is lent - then left alone)
+            // (on its four wheels - car_on_ground - within 320 m of the eye; beyond, at its view's height, and laid again
+            //  on its wheels once the eye comes within 320 m: c.roll 1 says it was laid the simple way)
+            const bool near_eye = glm::distance(v.pos, eye) < 320.0f;
+            if (!J.posed || (near_eye && c.roll > 0.5f)) {
+                const glm::mat4 G = near_eye ? car_on_ground(J, v.pos, -v.yaw) : glm::translate(glm::mat4(1.0f), v.pos) * glm::rotate(glm::mat4(1.0f), -v.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+                c.roll = near_eye ? 0.0f : 1.0f;
+                J.st.body = G; J.st.steer = 0.0f;
+                for (int w = 0; w < 4; ++w) J.st.wheel[w] = jeep_wheel_from(J, G, w, 0.0f, 0.0f, 0.0f);
+                J.lights_on = false; J.snd_running = false; J.brake_in = 0.0f; J.door_want[0] = J.door_want[1] = 0.0f;
+                J.body_prev = G; J.posed = true;
+                jeep_place(J, J.st, dt);
+                c.last = v.pos; c.last_yaw = v.yaw; c.last_speed = 0.0f;
+            }
+            continue;
+        }
         // What the body does on its springs, from how the car moves: it lies on the slope it
         // climbs, leans out of a bend with the sideways pull, squats under power and dips its
         // nose under the brakes. The front wheels point where the turn says they must.
@@ -3816,6 +4002,7 @@ void VulkanEngine::npc_feed_obstacles() {
         o.half_w = 0.6f; o.half_l = 1.0f;
         obs.push_back(o);
     }
+    if (!off) medic_obstacles(obs);        // (and the ambulances: the traffic keeps behind them, goes round one that stands - medic_world.cpp)
     npc_->set_obstacles(obs);
 }
 
@@ -3869,7 +4056,7 @@ void VulkanEngine::police_init() {
     build_mesh_part_blas(made);
     for (auto& g : made) jeep_owned_.push_back(g);
     const glm::mat4 away = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -20000.0f, 0.0f));
-    for (int k = 0; k < 2; ++k) {
+    for (int k = 0; k < 2 + npc::Medic::kFleet; ++k) {       // (the two police cars' and the ambulances': npc/medic.h)
         CarTrafficState::Bar b;
         b.first = jeep_draw_.size();
         for (int p = 0; p < 3; ++p) {
@@ -3914,10 +4101,10 @@ void VulkanEngine::police_place(float dt) {
         if (k >= X.bars.size()) break;
         if (nc.agent < 0 || !nc.car->posed || size_t(nc.agent) >= npc_views_.size()) continue;
         const npc::View& v = npc_views_[size_t(nc.agent)];
-        if (v.kind != npc::Kind::Car || v.hidden || !(v.style & npc::kCarPolice)) continue;
+        if (v.kind != npc::Kind::Car || v.hidden || !(v.style & (npc::kCarPolice | npc::kCarAmbulance))) continue;      // (and the ambulances': npc/medic.h)
         const JeepState& J = *nc.car;
         CarTrafficState::Bar& b = X.bars[k];
-        b.agent = nc.agent; b.siren = (v.style & npc::kCarSiren) != 0;
+        b.agent = nc.agent; b.siren = (v.style & npc::kCarSiren) != 0; b.blue = (v.style & npc::kCarAmbulance) != 0;
         float top = 0.0f;
         for (size_t i = 0; i < J.n_body && i < J.local.size(); ++i) top = std::max(top, J.local[i].second.y);
         const glm::mat4 on_roof = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, top - 0.012f, J.seat.z + 0.12f));
@@ -3933,7 +4120,7 @@ void VulkanEngine::police_place(float dt) {
             CastleMeshGpu& g = jeep_draw_[b.first + size_t(p)];
             g.xf_prev = Mp; g.xf = M;
             world_aabb_of_box(M * glm::translate(glm::mat4(1.0f), kBarC[p]), kBarH[p], g.bmin, g.bmax);
-            if (p > 0) g.emissive = b.lit[p - 1] ? glm::vec4(kBarLamp[p - 1] * 9.0f, 2.0f) : glm::vec4(0.0f);
+            if (p > 0) g.emissive = b.lit[p - 1] ? glm::vec4(kBarLamp[b.blue ? 0 : p - 1] * 9.0f, 2.0f) : glm::vec4(0.0f);
         }
         for (int s = 0; s < 2; ++s) b.lamp[s] = glm::vec3(M * glm::vec4(kBarC[s + 1] + glm::vec3(0.0f, 0.06f, 0.0f), 1.0f));
         ++k;
@@ -3972,7 +4159,7 @@ void VulkanEngine::siren_audio_tick(float dt) {
     constexpr float kLevel = 0.55f;                     // how loud it is beside the car (1 = the clip as written)
     const sound_space::Shape S = sound_space::kSirenShape;
     const uint8_t kOn = npc::kCarPolice | npc::kCarSiren;
-    auto sounds = [&](const npc::View& v) { return v.kind == npc::Kind::Car && !v.hidden && (v.style & kOn) == kOn; };
+    auto sounds = [&](const npc::View& v) { return v.kind == npc::Kind::Car && !v.hidden && ((v.style & kOn) == kOn || ((v.style & npc::kCarAmbulance) && (v.style & npc::kCarSiren) && std::abs(v.speed) > 0.5f)); };      // (an ambulance's only while it drives out: at a case its lamps flash, the siren is off - npc/medic.h)
     // VIBE_TEST_SIREN=stay: once, the eye is put 12 m beside the nearest police car that drives
     // with its siren on, and stays there (with VIBE_TEST_HOLD) - the car drives away: the fade
     // read as numbers (VIBE_LOG_TRAFFIC).
@@ -3996,9 +4183,9 @@ void VulkanEngine::siren_audio_tick(float dt) {
         }
     }
     const glm::vec3 eye = player_.eye_position();
-    bool seen[npc::kMaxAgents] = {};
+    std::vector<uint8_t> seen(npc_views_.size(), 0);       // (every view: the ambulances' come after the NPC world's - medic_world.cpp)
     if (!off && globe::current().home) {
-        for (size_t i = 0; i < npc_views_.size() && i < size_t(npc::kMaxAgents); ++i) {
+        for (size_t i = 0; i < npc_views_.size(); ++i) {
             const npc::View& v = npc_views_[i];
             if (!sounds(v)) continue;
             const glm::vec3 pos = v.pos + glm::vec3(0.0f, 1.5f, 0.0f);      // (the roof)
@@ -4048,7 +4235,7 @@ void VulkanEngine::siren_audio_tick(float dt) {
     }
     // (switched off, taken, gone, another part of the planet: it fades out where it was)
     for (auto it = X.sirens.begin(); it != X.sirens.end();) {
-        if (it->first >= 0 && it->first < npc::kMaxAgents && seen[it->first]) { ++it; continue; }
+        if (it->first >= 0 && size_t(it->first) < seen.size() && seen[size_t(it->first)]) { ++it; continue; }
         world_sound_->source_stop(it->second.src);
         if (lg) log::infof("[traffic] siren of police car %d: off", it->first);
         it = X.sirens.erase(it);

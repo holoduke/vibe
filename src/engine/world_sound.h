@@ -55,6 +55,7 @@ public:
         float       elevation_deg = 0.0f;   // + above
         float       pan = 0.0f;             // -1 left .. +1 right
         float       blocked = 0.0f;         // what is between: 0 clear .. 1 behind a hill or a building
+        uint16_t    between = 0;            // ... what it is (sound_occl::kLand, kWall, kTrees, kInCabin ... bits)
         float       gain = 0.0f;            // the loudness heard
         float       lowpass_hz = 0.0f;      // its tone (0: not filtered)
         float       doppler = 1.0f;         // pitch ratio
@@ -106,6 +107,7 @@ public:
     // VOICES the game steers itself.
     uint32_t play_tracked(ClipID clip, glm::vec3 pos, float volume, float rate, float start_s);
     void     set_voice(uint32_t id, glm::vec3 pos, float volume);
+    void     set_voice_tone(uint32_t id, float gain, float lowpass_hz);      // (audio.h: the caller's own filter on top of what is between)
     void     set_voice_rate(uint32_t id, float rate);
     float    voice_time(uint32_t id) const;
     void     stop_voice(uint32_t id, float fade_s);

@@ -15,7 +15,7 @@
 //            parking bay - wait for their people and leave again; a few stand parked.
 //
 // MULTIPLAYER. One machine is the AUTHORITY: it calls update(). It serialises the state a few
-// times a second (serialize(): 27 bytes an agent - no bones or clips: place, heading, speed, pose, act, style); the others apply() what they receive and
+// times a second (serialize(): 30 bytes a view, wire format 7 - no bones or clips: place, heading, speed, pose, act, style); the others apply() what they receive and
 // call update() too, which for them only moves the clock that views() blends two states with.
 // Nothing here depends on frame rate or on who is watching: the same seed and the same number
 // of steps give the same world (tests/test_npc.cpp).
@@ -30,6 +30,13 @@
 namespace vibe::npc {
 
 constexpr int   kMaxAgents = 230;              // (100 until 2026-11-26: the pavilion and the launch pad got people of their own; 160 until 2026-11-27: the airfield's)
+// THE COMMUTERS (2026-12-01, npc/commute.h): up to kMaxCommuters cars with their drivers, between the
+// airfield / the service station and the tower. Their views come after the agents': a commuter k has the
+// car view kMaxAgents + 2k and the person view kMaxAgents + 2k + 1 (fixed numbers, so a renderer's
+// per-number state stays with the same car). kMaxViews: every number there can be (View::id < kMaxViews).
+constexpr int   kMaxCommuters = 300;
+constexpr int   kMaxViews = kMaxAgents + 2 * kMaxCommuters;
+constexpr uint16_t kNoCar = 0xFFFF;            // View::car: none
 constexpr float kStep = 0.1f;                  // seconds a step
 constexpr float kTakeSpeed = 1.5f;             // m/s: a car no faster than this can be taken (take_car)
 
@@ -70,6 +77,7 @@ inline glm::vec3 item_place(glm::vec3 pos, float yaw, int kind, glm::vec3 desk_k
 // What a renderer needs of one agent, blended to the present moment.
 // View::style of a CAR: what kind it is and what it is doing (bits).
 constexpr uint8_t kCarPolice = 1, kCarSiren = 2, kCarOvertaking = 4, kCarBus = 8, kCarBusDoors = 16;      // (kCarBus: the shuttle bus - drawn as one, bus.cpp)
+constexpr uint8_t kCarAmbulance = 32;          // an ambulance of npc/medic.h (its light bar flashes blue while kCarSiren is set: vk_engine/medic_world.cpp)
 
 // Something on or by the road that is not this world's: a player's car, driven or left standing.
 // The traffic keeps behind it, stops for it, and goes round it when the other lane is free.
@@ -82,12 +90,12 @@ struct Obstacle {
 };
 
 struct View {
-    uint8_t   id = 0;
+    uint16_t  id = 0;            // (< kMaxViews; two bytes since the commuters, 2026-12-01)
     Kind      kind = Kind::Person;
     Pose      pose = Pose::Stand;
     uint8_t   look = 0;          // which of the person's or the car's appearances (the renderer's to map)
     bool      hidden = false;    // a person inside a car
-    uint8_t   car = 255;         // a person: the car (an agent's id) it came in - it sits in it while hidden; 255 none
+    uint16_t  car = kNoCar;      // a person: the car (a view's id) it came in - it sits in it while hidden; kNoCar none
     uint8_t   seat = 0;          // ... and on which seat: 0 the driver's, 1 beside, 2 behind
     glm::vec3 pos{0.0f};
     Act       act = Act::None;   // a person: what it is in the middle of doing (it stands at `pos` meanwhile) ...
@@ -115,12 +123,47 @@ constexpr int kSeatHeightCm[2] = { 45, 75 };      // a chair's seat above its fl
 // the renderer picks the outfit, face and colours from it and the person's number - npc_world.cpp,
 // player_body.cpp people_look). 0 a soldier in full kit (the runners), 1 a soldier off duty or at
 // the base, 2 a civilian, 3 a technician, 4 somebody of the office.
-enum class Dress : uint8_t { Soldier = 0, Garrison = 1, Civilian = 2, Technician = 3, Office = 4 };
+enum class Dress : uint8_t { Soldier = 0, Garrison = 1, Civilian = 2, Technician = 3, Office = 4,
+                             Medic = 5 };      // (a paramedic of npc/medic.h: a high-vis jacket and green trousers with reflective bands)
 inline Dress dress_of(uint8_t look) { return Dress((look >> 4) & 7); }
 
 struct Road {
     float length = 0.0f;
     std::function<bool(float s, glm::vec3& pos, glm::vec2& dir)> at;
+};
+
+// THE COMMUTERS' ROADS (World::set_commute; npc/commute.h). The course (the Road above) is in it by
+// itself: both its directions, a lane kLane (1.9 m) right of the centre line. Everything else is given
+// as ONE-WAY LANES: points in the order they are driven, along the middle of the lane, at the height of
+// its surface. How lanes join is found from where they begin and end (commute.cpp "THE GRAPH"):
+//   * a lane that begins on or beside another lane (within 9 m, running the same way) leaves it there:
+//     a diverge (a slip road, a turn) - with a lane change blended in when it begins off that lane;
+//   * a lane that ends on or beside another lane runs into it there: a merge (or a turn into it);
+//   * `attach` false: its own ends are not joined to anything (main roads, a home's lanes - others
+//     join THEM).
+// `minor`: who drives it gives way where it meets or crosses another lane (a slip road, a turn across a
+// road, an aisle into the car park's way out); the conflicts are found from the lanes' geometry.
+struct CommuteLane {
+    std::string            name;          // (logs: the route's lanes by name)
+    std::vector<glm::vec3> pts;
+    float                  v_max = 14.0f;  // m/s
+    bool                   minor = false;
+    bool                   attach = true;
+};
+struct CommuteSetup {
+    std::vector<CommuteLane> lanes;
+    // A HOME: where its commuters' cars come from and go back to. They leave by the start of `out_lane`
+    // and come back to the end of `in_lane` (the garage, not modelled: there a car that is home leaves
+    // the world as soon as nobody is near to see it go; meanwhile it stands, and those behind it queue).
+    struct Home { std::string name; int out_lane = -1, in_lane = -1; float share = 1.0f; };
+    std::vector<Home> homes;
+    // THE CAR PARK at the tower: its bays (the middle of the bay, the way a car stands in it nose
+    // first, the aisle lane it is reached from), the walk from the car park to the lobby (a line of
+    // points: a driver walks from his bay to the aisle, along the aisle to this line, along it to its
+    // end) and where people go in (the last point: they are inside there).
+    struct Bay { glm::vec3 p{0.0f}; float yaw = 0.0f; int aisle = -1; };
+    std::vector<Bay>       bays;
+    std::vector<glm::vec3> walk;
 };
 
 class World {
@@ -161,6 +204,22 @@ public:
     // the yaw of the road's direction there. False: no such stop.
     bool bus_stop(int i, glm::vec3& kerb, float& yaw) const;
 
+    // THE COMMUTERS (before populate, after set_road; npc/commute.h): their roads, their homes and
+    // the tower's car park, and how many (0: none; at most kMaxCommuters). False (and none) when the
+    // roads do not make a network that reaches the car park from every home and back.
+    bool set_commute(const CommuteSetup& setup, int commuters);
+    // The hour of the day (0..24): when the commuters go to work and come home.
+    void set_time_of_day(float hours);
+    // Logs of the commuters (VIBE_LOG_COMMUTE): what has happened since the last call (routes planned,
+    // cars stuck), and a census - how many are where, how many wait, the step's cost.
+    std::string commute_log();
+    std::string commute_census() const;
+    struct CommuteCount { int total = 0, home = 0, driving = 0, parked = 0, walking = 0, inside = 0, waiting = 0, stuck = 0, close = 0, off_road = 0, wrong_way = 0, trips = 0; };
+    CommuteCount commute_count() const;
+    // A route through the named lane as the commuters would drive it, from 300 m before it to 300 m
+    // after it (or "tower": from the first home to the car park; "home": back): points with the speed
+    // the planner allows in w. Tests drive it (VIBE_TEST_DRIVE). False: no such lane or no way.
+    bool commute_route(const std::string& through, std::vector<glm::vec4>& pts) const;
     // `traffic`: how many cars drive the road (tests make their own with add_car).
     void populate(uint32_t seed, int traffic = 26);
     // One more car on the road (tests and scenarios; the authority's, after populate): `s` metres

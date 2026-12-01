@@ -704,6 +704,11 @@ void append_stone_bridge(Level& lv, glm::vec3 a, glm::vec3 b, float width,
     m.tint = glm::vec3(0.80f, 0.78f, 0.72f); m.fallback = glm::vec3(0.52f, 0.48f, 0.40f);
     LevelMesh road; road.tex_albedo = 14; road.tex_normal = 14;      // (engine kTexRoad)
     road.tint = glm::vec3(0.5f); road.fallback = glm::vec3(0.40f, 0.38f, 0.34f); road.relief = 0.5f;
+    // (displaced in screen space like the castle road it carries on: the cobbles' height is the
+    //  paving set's own - its normal map's alpha, joint 0 .. top 1 - read by ssdm_height.frag with
+    //  these UVs, 6.5 cm from joint to top as on the road, terrain_rm_main_ground.glsl. Only
+    //  masonry 1 / 4 got a displacement from `relief`: the deck was drawn flat with a parallax march.)
+    road.ssdm = 0.065f;
     m.relief = 0.5f;                 // (the castle's stone relief, at half its depth)
     auto P = [&](float s, float u, float y) { return glm::vec3(a.x, 0.0f, a.z) + D * s + N * u + U * y; };
     auto V = [&](float s, float u, float y, glm::vec3 nn, float tu, float tv) { return LevelVertex{ P(s, u, y), nn, tu / tile, tv / tile }; };

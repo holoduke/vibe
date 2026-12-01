@@ -19,9 +19,8 @@
 //      the mode from occlusion_begin: no last-frame test on a camera cut). Not within 3 m of the
 //      box (or inside it), not for parts that move or cars (last frame's depth holds their own
 //      old surface; a car's live flex leaves its box).
-//   5. level of detail: the coarsest level made beforehand (engine/mesh_lod.h) whose error is
-//      under lod_px pixels at the box's nearest point - again castle_mesh.cpp's rule, so the
-//      shadow pass (still drawn from the CPU with that rule) shows the same triangles.
+//   5. level of detail: picked by the CPU (vk_engine/part_lod.h: the reference game's halving rule
+//      bounded by the error in pixels, up to eight levels), so every pass shows the same triangles.
 //
 // BATCHED parts (flag 8; mesh_part_cull.cpp "Batched draws"): their geometry has a copy in the
 // shared vertex / index buffers, so instead of the slot's own command a visible one is APPENDED to
@@ -38,9 +37,9 @@ layout(local_size_x = 64) in;
 struct Part {
     vec4  lo;       // .xyz box min (engine coordinates), .w unused
     vec4  hi;       // .xyz box max
-    uvec4 a;        // whole mesh index count, level 1 first, level 1 count, level 2 first
-    uvec4 b;        // level 2 count, level 3 first, level 3 count, flags (1 occlusion, 2 LOD, 4 keep: a lamp, 8 batched, 16 not in the pre-pass)
-    vec4  err;      // the levels' errors (m), .w level count
+    uvec4 a;        // whole mesh index count; the drawn level's first index and index count (picked by the CPU: part_lod.h)
+    uvec4 b;        // .w flags (1 occlusion, 2 has levels, 4 keep: a lamp, 8 batched, 16 not in the pre-pass)
+    vec4  err;      // .x the level drawn (-1: the mesh itself; for the counters)
     uvec4 c;        // batched: first index and vertex offset in the shared buffers
 };
 layout(std430, set = 0, binding = 0) readonly buffer Parts { Part parts[]; };
@@ -69,13 +68,13 @@ void shadow_main(uint i) {
         if (dot(pc.planes[p].xyz, c) + pc.planes[p].w < -dot(abs(pc.planes[p].xyz), e)) why = 2u;
     if (why == 0u && pc.params.y > 0.5 && (P.b.w & 1u) != 0u && shadow_box_hidden(u_hiz, lo, hi, pc.prev_vp, pc.hiz)) why = 5u;
     uint o = 16u + i * 5u;
-    cmd[o]      = P.a.x;
+    cmd[o]      = P.a.z;                                   // (the level the camera draws: .a.y first, .a.z count)
     cmd[o + 1u] = why == 0u ? 1u : 0u;
-    cmd[o + 2u] = 0u;
+    cmd[o + 2u] = P.a.y;
     cmd[o + 3u] = 0u;
     cmd[o + 4u] = 0u;
     atomicAdd(cmd[0], 1u);
-    if (why == 0u) { atomicAdd(cmd[1], 1u); atomicAdd(cmd[9], P.a.x / 3u); }
+    if (why == 0u) { atomicAdd(cmd[1], 1u); atomicAdd(cmd[9], P.a.z / 3u); }
     else atomicAdd(cmd[why], 1u);
 }
 
@@ -127,14 +126,9 @@ void main() {
     if (why == 0u && omode >= 1 && (flags & 1u) != 0u && dn > 3.0 &&
         (omode == 1 ? occluded(lo, hi) : hiz_box_hidden(u_hiz, omode, lo, hi, pc.prev_vp, pc.planes, pc.cam.xyz))) why = 5u;
 
-    int lod = -1;
-    if (why == 0u && pc.params.z > 0.5 && (flags & 2u) != 0u) {
-        int levels = int(P.err.w);
-        for (int k = 0; k < levels; ++k) if (P.err[k] * px_m < pc.params.w) lod = k;
-    }
-    if (lod == 0) { first = P.a.y; count = P.a.z; }
-    else if (lod == 1) { first = P.a.w; count = P.b.x; }
-    else if (lod == 2) { first = P.b.y; count = P.b.z; }
+    // (the level: picked by the CPU - vk_engine/part_lod.h, the one rule for every pass - in .a.yz)
+    int lod = int(P.err.x);
+    if (pc.params.z > 0.5) { first = P.a.y; count = P.a.z; } else lod = -1;
 
     if ((flags & 8u) != 0u) {
         // Batched: appended to the passes' lists (firstInstance = the slot: its record).
@@ -144,6 +138,16 @@ void main() {
             if ((flags & 16u) == 0u) {
                 uint od = uint(pc.ext.y) + atomicAdd(cmd[12], 1u) * 5u;
                 cmd[od] = count; cmd[od + 1u] = 1u; cmd[od + 2u] = P.c.x + first; cmd[od + 3u] = P.c.y; cmd[od + 4u] = i;
+            }
+            // (a level cross-fade, flag 32: the old level too, instance index with kPartOldLevelBit - part_batch.glsl)
+            if ((flags & 32u) != 0u && pc.params.z > 0.5) {
+                const uint kOld = 0x40000u;
+                uint oc2 = uint(pc.ext.x) + atomicAdd(cmd[11], 1u) * 5u;
+                cmd[oc2] = P.b.y; cmd[oc2 + 1u] = 1u; cmd[oc2 + 2u] = P.c.x + P.b.x; cmd[oc2 + 3u] = P.c.y; cmd[oc2 + 4u] = i | kOld;
+                if ((flags & 16u) == 0u) {
+                    uint od2 = uint(pc.ext.y) + atomicAdd(cmd[12], 1u) * 5u;
+                    cmd[od2] = P.b.y; cmd[od2 + 1u] = 1u; cmd[od2 + 2u] = P.c.x + P.b.x; cmd[od2 + 3u] = P.c.y; cmd[od2 + 4u] = i | kOld;
+                }
             }
         }
     } else {
@@ -159,7 +163,7 @@ void main() {
     atomicAdd(cmd[0], 1u);
     if (why == 0u) {
         atomicAdd(cmd[1], 1u);
-        if (lod >= 0) atomicAdd(cmd[6u + uint(lod)], 1u);
+        if (lod >= 0) atomicAdd(cmd[6u + uint(min(lod, 2))], 1u);
         atomicAdd(cmd[9], count / 3u);
         atomicAdd(cmd[10], P.a.x / 3u);
     } else atomicAdd(cmd[why], 1u);

@@ -1,0 +1,1160 @@
+// THE COMMUTERS: see commute.h.
+#include "npc/commute.h"
+#include "npc/car_kinds.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <queue>
+#include <sstream>
+#include <unordered_map>
+
+namespace vibe::npc {
+namespace {
+
+constexpr float kPi = 3.14159265f;
+float wrap_pi(float a) { while (a > kPi) a -= 2.0f * kPi; while (a < -kPi) a += 2.0f * kPi; return a; }
+float yaw_of(glm::vec2 d) { return std::atan2(d.x, -d.y); }
+glm::vec2 fwd_of(float yaw) { return glm::vec2(std::sin(yaw), -std::cos(yaw)); }
+glm::vec2 xz(glm::vec3 p) { return glm::vec2(p.x, p.z); }
+float sstep(float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
+
+struct Rng {
+    uint32_t s = 1;
+    uint32_t next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+    float uni() { return float(next() >> 8) * (1.0f / 16777216.0f); }
+    float range(float a, float b) { return a + (b - a) * uni(); }
+    int   pick(int n) { return n <= 0 ? 0 : int(next() % uint32_t(n)); }
+};
+
+constexpr float kNear = 400.0f;        // within this of a player a car is driven as a car (the bicycle model); beyond, moved along its path
+constexpr float kStepPts = 3.0f;       // the lanes' points
+constexpr float kAttach = 9.0f;        // a lane that begins / ends within this of another lane (running its way) leaves / joins it
+constexpr float kBlend = 35.0f;        // ... and a lane change there is blended over this
+constexpr float kConflict = 2.2f;      // two lanes closer than this (and within 2.5 m in height) meet there
+constexpr float kGapT = 3.0f;          // seconds a gap in the traffic must have to be taken
+constexpr float kWatch = 160.0f;       // nothing appears at a garage or goes into it while a player is this near
+constexpr float kWheelbase = 2.7f, kMaxSteer = 0.60f, kSteerRate = 1.5f;
+constexpr float kAccel = 1.8f, kBrake = 3.2f, kSide = 2.4f, kPlanBrake = 2.0f;
+constexpr float kParkV = 2.0f;         // into a bay, out of it
+
+// ---------------------------------------------------------------- lanes
+struct Lane {
+    std::string name;
+    std::vector<glm::vec3> p;
+    std::vector<float> u;
+    float len = 0.0f;
+    float v_max = 14.0f;
+    bool minor = false, attach = true, ring = false;
+    int cdir = 0;                       // the course: +1 / -1 (increasing / decreasing road s), else 0
+    std::vector<float> cs;              // ... and the road's s at each point
+    int start_parent = -1, end_target = -1;
+    struct Conflict { int lane; float u_other, u_mine; };
+    std::vector<Conflict> conf;         // (minor lanes: where they meet or cross another lane, in order along this one)
+};
+
+void finish(Lane& L) {
+    L.u.assign(L.p.size(), 0.0f);
+    for (size_t i = 1; i < L.p.size(); ++i) L.u[i] = L.u[i - 1] + glm::distance(xz(L.p[i]), xz(L.p[i - 1]));
+    L.len = L.u.empty() ? 0.0f : L.u.back();
+    if (L.ring && L.p.size() > 2) L.len += glm::distance(xz(L.p.back()), xz(L.p.front()));
+}
+float lwrap(const Lane& L, float u) {
+    if (!L.ring) return std::clamp(u, 0.0f, L.len);
+    u = std::fmod(u, L.len);
+    return u < 0.0f ? u + L.len : u;
+}
+// The point u along a lane, its direction (x, z) and (course) the road's s there.
+glm::vec3 lane_at(const Lane& L, float u, glm::vec2* dir = nullptr, float* cs = nullptr) {
+    const size_t n = L.p.size();
+    u = lwrap(L, u);
+    size_t i = size_t(std::upper_bound(L.u.begin(), L.u.end(), u) - L.u.begin());
+    size_t a, b; float ua, ub;
+    if (i >= n) {
+        if (L.ring) { a = n - 1; b = 0; ua = L.u[n - 1]; ub = L.len; }
+        else { a = n - 2; b = n - 1; ua = L.u[a]; ub = L.u[b]; }
+    } else { b = std::max<size_t>(i, 1); a = b - 1; ua = L.u[a]; ub = L.u[b]; }
+    const float t = std::clamp((u - ua) / std::max(ub - ua, 1e-4f), 0.0f, 1.0f);
+    if (dir) { const glm::vec2 d = xz(L.p[b]) - xz(L.p[a]); *dir = glm::dot(d, d) > 1e-8f ? glm::normalize(d) : glm::vec2(0.0f, -1.0f); }
+    if (cs && !L.cs.empty()) {
+        float s0 = L.cs[a], s1 = L.cs[b];
+        // (the road's s wraps on a closed course)
+        if (std::abs(s1 - s0) > 1000.0f) s1 = s0 + (L.cdir > 0 ? 1.0f : -1.0f) * (ub - ua);
+        *cs = s0 + (s1 - s0) * t;
+    }
+    return glm::mix(L.p[a], L.p[b], t);
+}
+// The nearest point of a lane to q (plan): u, the distance.
+struct Near { float u = 0.0f, d = 1e9f; };
+Near lane_near(const Lane& L, glm::vec2 q) {
+    Near r;
+    const size_t n = L.p.size(), segs = L.ring ? n : n - 1;
+    for (size_t i = 0; i < segs; ++i) {
+        const size_t j = (i + 1) % n;
+        const glm::vec2 a = xz(L.p[i]), ab = xz(L.p[j]) - a;
+        const float t = std::clamp(glm::dot(q - a, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
+        const float d = glm::length(q - (a + ab * t));
+        if (d < r.d) { r.d = d; r.u = L.u[i] + t * glm::length(ab); }
+    }
+    return r;
+}
+std::vector<glm::vec3> resample(const std::vector<glm::vec3>& in, float step) {
+    std::vector<glm::vec3> out;
+    if (in.empty()) return out;
+    out.push_back(in.front());
+    float carry = 0.0f;
+    for (size_t i = 1; i < in.size(); ++i) {
+        const glm::vec3 a = in[i - 1], b = in[i];
+        const float l = glm::distance(xz(a), xz(b));
+        if (l < 1e-4f) continue;
+        float d = step - carry;
+        while (d < l) { out.push_back(glm::mix(a, b, d / l)); d += step; }
+        carry = l - (d - step);
+    }
+    if (glm::distance(xz(out.back()), xz(in.back())) > 0.4f) out.push_back(in.back()); else out.back() = in.back();
+    return out;
+}
+std::vector<glm::vec3> chaikin(std::vector<glm::vec3> p) {
+    for (int pass = 0; pass < 2 && p.size() > 2; ++pass) {
+        std::vector<glm::vec3> q; q.push_back(p.front());
+        for (size_t i = 0; i + 1 < p.size(); ++i) { q.push_back(glm::mix(p[i], p[i + 1], 0.25f)); q.push_back(glm::mix(p[i], p[i + 1], 0.75f)); }
+        q.push_back(p.back());
+        p.swap(q);
+    }
+    return p;
+}
+// From a (running ta) to b (arriving tb): a cubic, points every `step` metres; the height eased between.
+std::vector<glm::vec3> hermite(glm::vec3 a, glm::vec2 ta, glm::vec3 b, glm::vec2 tb, float step = 2.0f) {
+    std::vector<glm::vec3> out;
+    const float len = std::max(glm::distance(xz(a), xz(b)), 0.5f);
+    const glm::vec2 m0 = glm::normalize(ta) * len, m1 = glm::normalize(tb) * len;
+    const int n = std::max(3, int(len * 1.2f / step));
+    for (int i = 0; i <= n; ++i) {
+        const float x = float(i) / float(n), x2 = x * x, x3 = x2 * x;
+        const glm::vec2 q = (2.0f * x3 - 3.0f * x2 + 1.0f) * xz(a) + (x3 - 2.0f * x2 + x) * m0 + (-2.0f * x3 + 3.0f * x2) * xz(b) + (x3 - x2) * m1;
+        out.push_back(glm::vec3(q.x, glm::mix(a.y, b.y, x * x * (3.0f - 2.0f * x)), q.y));
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- paths
+struct PathPt { glm::vec3 p; float s; float v; int lane; float lu; float cs; };
+struct Event { float s_stop, s_conf; int lane; float u_other; };       // a place to give way: stop at s_stop until lane `lane` is clear at u_other
+struct Path {
+    std::vector<PathPt> pts;
+    std::vector<Event> ev;
+    float len = 0.0f;
+    bool rev = false;                   // driven backwards (out of a bay)
+    std::string route;                  // (logs)
+};
+size_t path_idx(const Path& P, float s) {
+    size_t i = size_t(std::upper_bound(P.pts.begin(), P.pts.end(), s, [](float v, const PathPt& q) { return v < q.s; }) - P.pts.begin());
+    return std::clamp<size_t>(i, 1, P.pts.size() - 1) - 1;
+}
+glm::vec3 path_at(const Path& P, float s, glm::vec2* dir = nullptr) {
+    if (P.pts.size() < 2) { if (dir) *dir = glm::vec2(0.0f, -1.0f); return P.pts.empty() ? glm::vec3(0.0f) : P.pts[0].p; }
+    s = std::clamp(s, 0.0f, P.len);
+    const size_t i = path_idx(P, s);
+    const PathPt& a = P.pts[i]; const PathPt& b = P.pts[i + 1];
+    const float t = std::clamp((s - a.s) / std::max(b.s - a.s, 1e-4f), 0.0f, 1.0f);
+    if (dir) { const glm::vec2 d = xz(b.p) - xz(a.p); *dir = glm::dot(d, d) > 1e-8f ? glm::normalize(d) : glm::vec2(0.0f, -1.0f); }
+    return glm::mix(a.p, b.p, t);
+}
+
+enum Phase : uint8_t { Home, ToWork, Alight, WalkIn, Inside, WalkOut, Board, BackOut, ToHome, AtGarage };
+const char* kPhaseName[] = { "home", "to-work", "alight", "walk-in", "inside", "walk-out", "board", "back-out", "to-home", "at-garage" };
+
+struct Car {
+    uint8_t look = 0, plook = 0;
+    int home = 0, bay = -1;
+    float factor = 1.0f, gap_t = 1.4f;
+    Phase phase = Home; float timer = 0.0f;
+    bool present = false, dead = false, pdead = false;
+    std::shared_ptr<Path> path, next;
+    float s = 0.0f, v = 0.0f;
+    glm::vec3 pos{0.0f}; float yaw = 0.0f; glm::vec3 rear{0.0f}; float steer = 0.0f; bool near_ = false;
+    size_t ev = 0; bool committed = false; bool waiting = false;
+    float stand = 0.0f, ghost = 0.0f, gone_t = 0.0f;
+    bool off_logged = false, wrong_logged = false; float wrong_t = 0.0f;
+    // the driver on foot
+    bool p_hidden = true, p_in_car = false;
+    glm::vec3 p_pos{0.0f}; float p_yaw = 0.0f, p_v = 0.0f;
+    Act act = Act::None; float act_t = 0.0f;
+    std::vector<glm::vec3> walk; float walk_s = 0.0f, walk_len = 0.0f;
+};
+
+// The stretch of a lane a route takes: from a to b (on a closed lane b may be less than a: over its seam).
+struct Seg { int lane; float a, b; };
+struct Link { int la; float ua; int lb; float ub; };
+
+}  // namespace
+
+struct Commute::Impl {
+    std::vector<Lane> lanes;
+    std::vector<Link> links;
+    CommuteSetup setup;
+    float lane_off = 1.9f;
+    bool ok = false;
+    // the graph's nodes: every place a route may change lanes (and the lanes' ends)
+    struct Node { int lane; float u; };
+    std::vector<Node> nodes;
+    std::vector<std::vector<int>> lane_nodes;            // per lane, its nodes by u
+    std::vector<std::vector<std::pair<int, float>>> adj; // node -> (node, seconds)
+    std::vector<Car> cars;
+    std::vector<int> bay_user;
+    struct BayGeo { float u_in, u_out; glm::vec3 door; std::vector<glm::vec3> walk; };
+    std::vector<BayGeo> bay_geo;
+    Rng rng;
+    std::vector<glm::vec3> eyes;
+    std::ostringstream log;
+    int plans_logged = 0, n_plans = 0, n_stuck = 0, n_off = 0, n_wrong = 0, n_trips = 0, n_fail = 0;
+    double cost_ms = 0.0; int cost_n = 0;
+    float hours = 12.0f;
+    bool ignore_tod = false;
+
+    // ------------------------------------------------------------ THE GRAPH
+    int add_link(int la, float ua, int lb, float ub) {
+        for (const Link& l : links) if (l.la == la && l.lb == lb && std::abs(l.ua - ua) < 1.0f && std::abs(l.ub - ub) < 1.0f) return -1;
+        links.push_back({ la, ua, lb, ub });
+        return int(links.size()) - 1;
+    }
+    // The best lane to join for the end (at_start false) or the start of lane i: within kAttach, running its way.
+    int find_join(int i, glm::vec2 q, glm::vec2 t, Near& best) const {
+        int bj = -1; best = Near{};
+        for (size_t j = 0; j < lanes.size(); ++j) {
+            if (int(j) == i || lanes[j].p.size() < 2) continue;
+            const Near n = lane_near(lanes[j], q);
+            if (n.d > kAttach || n.d >= best.d) continue;
+            glm::vec2 dj; lane_at(lanes[j], n.u, &dj);
+            if (glm::dot(dj, t) < 0.8f) continue;
+            best = n; bj = int(j);
+        }
+        return bj;
+    }
+    bool build(const CommuteSetup& s, const Road& road, float lane) {
+        setup = s; lane_off = lane; lanes.clear(); links.clear();
+        if (!road.at || road.length < 100.0f) return false;
+        // the course, both ways
+        for (int dir : { 1, -1 }) {
+            Lane L; L.name = dir > 0 ? "course+" : "course-"; L.v_max = 21.0f; L.ring = true; L.attach = false; L.cdir = dir;
+            const int n = int(road.length / kStepPts);
+            for (int k = 0; k < n; ++k) {
+                const float sv = dir > 0 ? float(k) * road.length / float(n) : road.length - float(k) * road.length / float(n);
+                glm::vec3 c; glm::vec2 d;
+                if (!road.at(std::fmod(sv, road.length), c, d)) return false;
+                const glm::vec2 f = d * float(dir);
+                L.p.push_back(c + glm::vec3(-f.y, 0.0f, f.x) * lane);
+                L.cs.push_back(std::fmod(sv, road.length));
+            }
+            finish(L);
+            lanes.push_back(std::move(L));
+        }
+        for (const CommuteLane& in : s.lanes) {
+            Lane L; L.name = in.name; L.v_max = in.v_max; L.minor = in.minor; L.attach = in.attach;
+            if (in.pts.size() >= 2) L.p = resample(chaikin(resample(in.pts, kStepPts)), kStepPts);
+            finish(L);
+            lanes.push_back(std::move(L));
+        }
+        // ---- the joins (pass 1: what joins what, and each joining lane's own ends blended onto it)
+        struct Pending { int base, lane; bool at_start; };
+        std::vector<Pending> pend;
+        for (size_t i = 2; i < lanes.size(); ++i) {
+            Lane& L = lanes[i];
+            if (!L.attach || L.p.size() < 2) continue;
+            const size_t n = L.p.size();
+            const glm::vec2 te = glm::normalize(xz(L.p[n - 1]) - xz(L.p[n - 2]) + glm::vec2(1e-7f, 0.0f));
+            Near nb; const int j = find_join(int(i), xz(L.p.back()), te, nb);
+            if (j < 0) continue;
+            const Lane& B = lanes[size_t(j)];
+            if (!B.ring && nb.u >= B.len - 3.0f) continue;              // (an end beside an end: nothing)
+            float uc = nb.u;
+            if (!B.ring && nb.u <= 3.0f) uc = 0.0f;                     // (it runs on into that lane's beginning)
+            else if (nb.d > 0.5f) uc = lwrap(B, nb.u + 8.0f);
+            if (nb.d > 0.5f) {
+                glm::vec2 tb; const glm::vec3 tgt = lane_at(B, uc, &tb);
+                const float keep = L.len - std::min(kBlend, 0.5f * L.len);
+                std::vector<glm::vec3> q;
+                for (size_t k = 0; k < n && L.u[k] <= keep; ++k) q.push_back(L.p[k]);
+                if (q.size() < 2) q.assign(L.p.begin(), L.p.begin() + 2);
+                const glm::vec2 tq = glm::normalize(xz(q.back()) - xz(q[q.size() - 2]) + glm::vec2(1e-7f, 0.0f));
+                const auto h = hermite(q.back(), tq, tgt, tb);
+                q.insert(q.end(), h.begin() + 1, h.end());
+                L.p = resample(q, kStepPts); finish(L);
+            }
+            L.end_target = j;
+            pend.push_back({ j, int(i), false });
+        }
+        for (size_t i = 2; i < lanes.size(); ++i) {
+            Lane& L = lanes[i];
+            if (!L.attach || L.p.size() < 2) continue;
+            const glm::vec2 ts = glm::normalize(xz(L.p[1]) - xz(L.p[0]) + glm::vec2(1e-7f, 0.0f));
+            Near nb; const int j = find_join(int(i), xz(L.p.front()), ts, nb);
+            if (j < 0) continue;
+            const Lane& B = lanes[size_t(j)];
+            if (!B.ring && nb.u <= 3.0f) continue;                      // (a beginning beside a beginning: nothing)
+            bool from_end = !B.ring && nb.u >= B.len - 3.0f;
+            if (from_end && B.end_target == int(i)) { L.start_parent = j; continue; }      // (that lane runs into this one already)
+            float uc = from_end ? B.len : (nb.d > 0.5f ? lwrap(B, nb.u - 8.0f) : nb.u);
+            if (nb.d > 0.5f) {
+                glm::vec2 tb; const glm::vec3 src = lane_at(B, uc, &tb);
+                const float skip = std::min(kBlend, 0.5f * L.len);
+                glm::vec2 tl; const glm::vec3 to = lane_at(L, skip, &tl);
+                std::vector<glm::vec3> q = hermite(src, tb, to, tl);
+                for (size_t k = 0; k < L.p.size(); ++k) if (L.u[k] > skip + 0.5f) q.push_back(L.p[k]);
+                L.p = resample(q, kStepPts); finish(L);
+            }
+            L.start_parent = j;
+            pend.push_back({ j, int(i), true });
+        }
+        // ---- pass 2: where on the lane joined, now that every lane has its final shape
+        for (const Pending& pd : pend) {
+            const Lane& L = lanes[size_t(pd.lane)];
+            const Lane& B = lanes[size_t(pd.base)];
+            if (pd.at_start) {
+                const bool from_end = !B.ring && B.end_target == pd.lane;
+                const Near nb = lane_near(B, xz(L.p.front()));
+                add_link(pd.base, from_end || (!B.ring && nb.u > B.len - 3.0f) ? B.len : nb.u, pd.lane, 0.0f);
+            } else {
+                const Near nb = lane_near(B, xz(L.p.back()));
+                add_link(pd.lane, L.len, pd.base, (!B.ring && nb.u < 3.0f) ? 0.0f : nb.u);
+            }
+        }
+        // (a lane that ran into another's beginning and that one's start: the link above made once)
+        for (size_t i = 2; i < lanes.size(); ++i) {
+            const Lane& L = lanes[i];
+            if (L.end_target >= 0) continue;
+            (void)L;
+        }
+        // ---- the conflicts of the lanes that give way
+        {
+            std::unordered_map<int64_t, std::vector<std::pair<int, int>>> pgrid;
+            auto key = [](float x, float z) { return (int64_t(int32_t(std::floor(x / 8.0f))) << 32) ^ int64_t(uint32_t(int32_t(std::floor(z / 8.0f)))); };
+            for (size_t j = 0; j < lanes.size(); ++j) for (size_t k = 0; k < lanes[j].p.size(); ++k) pgrid[key(lanes[j].p[k].x, lanes[j].p[k].z)].push_back({ int(j), int(k) });
+            for (size_t i = 0; i < lanes.size(); ++i) {
+                Lane& L = lanes[i];
+                if (!L.minor) continue;
+                // (a lane met again further on - a lane that leaves a road and joins it again, a road crossed twice - is
+                //  another place to give way: a contact begins a new one 30 m after the last point within reach)
+                std::unordered_map<int, float> last;
+                for (size_t k = 0; k < L.p.size(); ++k) {
+                    if (L.u[k] < 3.0f) continue;
+                    const glm::vec3 q = L.p[k];
+                    for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) {
+                        auto it = pgrid.find(key(q.x + float(dx) * 8.0f, q.z + float(dz) * 8.0f));
+                        if (it == pgrid.end()) continue;
+                        for (const auto& [j, m] : it->second) {
+                            if (j == int(i)) continue;
+                            const Lane& O = lanes[size_t(j)];
+                            if ((j == L.start_parent && L.u[k] < 40.0f) || O.start_parent == int(i) || O.end_target == int(i)) continue;
+                            auto lt = last.find(j);
+                            if (lt != last.end() && L.u[k] - lt->second < 1.0f) continue;      // (this point seen already, by another cell)
+                            if (glm::distance(xz(O.p[size_t(m)]), xz(q)) > kConflict + kStepPts || std::abs(O.p[size_t(m)].y - q.y) > 2.5f) continue;
+                            const Near nb = lane_near(O, xz(q));
+                            if (nb.d > kConflict) continue;
+                            const bool fresh = lt == last.end() || L.u[k] - lt->second > 30.0f;
+                            last[j] = L.u[k];
+                            if (fresh) L.conf.push_back({ j, nb.u, L.u[k] });
+                        }
+                    }
+                }
+                std::sort(L.conf.begin(), L.conf.end(), [](const Lane::Conflict& a, const Lane::Conflict& b) { return a.u_mine < b.u_mine; });
+            }
+        }
+        // ---- the nodes: each lane's ends and every link's two places
+        nodes.clear(); lane_nodes.assign(lanes.size(), {});
+        auto node_at = [&](int l, float u) {
+            for (int n : lane_nodes[size_t(l)]) if (std::abs(nodes[size_t(n)].u - u) < 0.05f) return n;
+            nodes.push_back({ l, u }); lane_nodes[size_t(l)].push_back(int(nodes.size()) - 1);
+            return int(nodes.size()) - 1;
+        };
+        for (size_t l = 0; l < lanes.size(); ++l) if (!lanes[l].ring && lanes[l].p.size() >= 2) { node_at(int(l), 0.0f); node_at(int(l), lanes[l].len); }
+        std::vector<std::pair<int, int>> link_nodes;
+        for (const Link& k : links) link_nodes.push_back({ node_at(k.la, k.ua), node_at(k.lb, k.ub) });
+        for (auto& v : lane_nodes) std::sort(v.begin(), v.end(), [&](int a, int b) { return nodes[size_t(a)].u < nodes[size_t(b)].u; });
+        adj.assign(nodes.size(), {});
+        for (size_t l = 0; l < lanes.size(); ++l) {
+            const auto& v = lane_nodes[l];
+            for (size_t k = 0; k + 1 < v.size(); ++k) adj[size_t(v[k])].push_back({ v[k + 1], (nodes[size_t(v[k + 1])].u - nodes[size_t(v[k])].u) / lanes[l].v_max });
+            if (lanes[l].ring && v.size() > 1) adj[size_t(v.back())].push_back({ v.front(), (lanes[l].len - nodes[size_t(v.back())].u + nodes[size_t(v.front())].u) / lanes[l].v_max });
+        }
+        for (const auto& [a, b] : link_nodes) adj[size_t(a)].push_back({ b, 0.0f });
+        // ---- the car park's bays: where on its aisle a car turns in and backs out to, where its driver walks
+        bay_geo.assign(setup.bays.size(), {});
+        bay_user.assign(setup.bays.size(), -1);
+        int good_bays = 0;
+        for (size_t b = 0; b < setup.bays.size(); ++b) {
+            const CommuteSetup::Bay& B = setup.bays[b];
+            const int al = B.aisle >= 0 ? B.aisle + 2 : -1;
+            BayGeo& g = bay_geo[b];
+            if (al < 2 || size_t(al) >= lanes.size()) { bay_user[b] = -2; continue; }
+            const Lane& A = lanes[size_t(al)];
+            const Near nb = lane_near(A, xz(B.p));
+            g.u_in = nb.u - 6.0f; g.u_out = nb.u - 3.2f;
+            if (g.u_in < 4.0f || nb.u > A.len - 4.0f) { bay_user[b] = -2; continue; }
+            // (the driver's door: on the car's left, a metre beyond its side)
+            const glm::vec2 f = fwd_of(B.yaw), left(f.y, -f.x);
+            g.door = B.p + glm::vec3(left.x, 0.0f, left.y) * 1.35f - glm::vec3(f.x, 0.0f, f.y) * 0.4f;
+            // the walk: to the aisle, along it to the walkway, along the walkway to the lobby
+            g.walk.push_back(g.door);
+            g.walk.push_back(lane_at(A, nb.u) + glm::vec3(0.0f, 0.02f, 0.0f));
+            if (setup.walk.size() >= 2) {
+                // (the aisle's point nearest the walkway, and the walkway's nearest to that)
+                float bu = nb.u, bd = 1e9f; size_t bw = 0;
+                for (float u = 0.0f; u <= A.len; u += 1.0f) {
+                    const glm::vec3 q = lane_at(A, u);
+                    for (size_t w = 0; w < setup.walk.size(); ++w) { const float d = glm::distance(xz(q), xz(setup.walk[w])); if (d < bd) { bd = d; bu = u; bw = w; } }
+                }
+                const float step = bu > nb.u ? 2.0f : -2.0f;
+                for (float u = nb.u + step; (step > 0.0f ? u < bu : u > bu); u += step) g.walk.push_back(lane_at(A, u));
+                for (size_t w = bw; w < setup.walk.size(); ++w) g.walk.push_back(setup.walk[w]);
+            }
+            ++good_bays;
+        }
+        ok = good_bays > 0 && !setup.homes.empty();
+        // every home must reach a bay and be reached back
+        if (ok) {
+            int b0 = -1; for (size_t b = 0; b < bay_user.size(); ++b) if (bay_user[b] == -1) { b0 = int(b); break; }
+            for (const CommuteSetup::Home& h : setup.homes) {
+                const int ol = h.out_lane + 2, il = h.in_lane + 2;
+                if (b0 < 0 || ol < 2 || il < 2 || size_t(ol) >= lanes.size() || size_t(il) >= lanes.size()) { ok = false; break; }
+                std::vector<Seg> a, b;
+                if (!plan(ol, 0.0f, setup.bays[size_t(b0)].aisle + 2, bay_geo[size_t(b0)].u_in, a) ||
+                    !plan(setup.bays[size_t(b0)].aisle + 2, bay_geo[size_t(b0)].u_out, il, lanes[size_t(il)].len, b)) {
+                    log << "[commute] home " << h.name << ": no way " << (a.empty() ? "to the car park" : "back") << '\n';
+                    ok = false;
+                }
+            }
+        }
+        // (the graph, for the log)
+        log << "[commute] graph: " << lanes.size() << " lanes, " << links.size() << " joins, " << nodes.size() << " nodes, " << good_bays << " bays" << (ok ? "" : " - NOT USABLE") << '\n';
+        for (size_t l = 2; l < lanes.size(); ++l) {
+            const Lane& L = lanes[l];
+            log << "[commute]   lane " << L.name << ": " << int(L.len) << " m, from " << (L.start_parent >= 0 ? lanes[size_t(L.start_parent)].name : std::string("-"))
+                << " to " << (L.end_target >= 0 ? lanes[size_t(L.end_target)].name : std::string("-"));
+            if (!L.conf.empty()) { log << ", gives way to"; for (const auto& c : L.conf) log << ' ' << lanes[size_t(c.lane)].name << "@" << int(c.u_mine); }
+            log << '\n';
+        }
+        return ok;
+    }
+
+    // ------------------------------------------------------------ NAVIGATION: Dijkstra over the junctions
+    bool plan(int la, float ua, int lb, float ub, std::vector<Seg>& out) const {
+        out.clear();
+        if (la < 0 || lb < 0) return false;
+        const Lane& A = lanes[size_t(la)]; const Lane& B = lanes[size_t(lb)];
+        auto fwd_dist = [](const Lane& L, float a, float b) { return L.ring ? (b >= a ? b - a : L.len - a + b) : (b >= a ? b - a : 1e9f); };
+        float best = 1e30f; int best_node = -2;
+        if (la == lb && fwd_dist(A, ua, ub) < 1e8f) { best = fwd_dist(A, ua, ub) / A.v_max; best_node = -1; }
+        std::vector<float> dist(nodes.size(), 1e30f); std::vector<int> from(nodes.size(), -1);
+        typedef std::pair<float, int> QE;
+        std::priority_queue<QE, std::vector<QE>, std::greater<QE>> q;
+        for (int n : lane_nodes[size_t(la)]) {
+            const float d = fwd_dist(A, ua, nodes[size_t(n)].u);
+            if (d > 1e8f) continue;
+            const float c = d / A.v_max;
+            if (c < dist[size_t(n)]) { dist[size_t(n)] = c; from[size_t(n)] = -1; q.push({ c, n }); }
+            if (!A.ring) break;                       // (the next node along suffices)
+        }
+        if (A.ring) {      // (on a closed lane: only the next node along)
+            int bn = -1; float bd = 1e30f;
+            for (int n : lane_nodes[size_t(la)]) { const float d = fwd_dist(A, ua, nodes[size_t(n)].u); if (d < bd) { bd = d; bn = n; } }
+            while (!q.empty()) q.pop();
+            std::fill(dist.begin(), dist.end(), 1e30f);
+            if (bn >= 0) { dist[size_t(bn)] = bd / A.v_max; q.push({ dist[size_t(bn)], bn }); }
+        }
+        while (!q.empty()) {
+            const QE e = q.top(); q.pop();
+            if (e.first > dist[size_t(e.second)] || e.first > best) continue;
+            const Node& nd = nodes[size_t(e.second)];
+            if (nd.lane == lb) {
+                const float d = fwd_dist(B, nd.u, ub);
+                if (d < 1e8f && e.first + d / B.v_max < best) { best = e.first + d / B.v_max; best_node = e.second; }
+            }
+            for (const auto& [m, c] : adj[size_t(e.second)]) {
+                const float nc = e.first + c;
+                if (nc < dist[size_t(m)]) { dist[size_t(m)] = nc; from[size_t(m)] = e.second; q.push({ nc, m }); }
+            }
+        }
+        if (best_node == -2) return false;
+        if (best_node == -1) { out.push_back({ la, ua, ub }); return true; }
+        std::vector<int> chain;
+        for (int n = best_node; n >= 0; n = from[size_t(n)]) chain.push_back(n);
+        std::reverse(chain.begin(), chain.end());
+        // segments: from (la, ua) to the first node, then along each lane, links between
+        int cl = la; float cu = ua;
+        for (int n : chain) {
+            const Node& nd = nodes[size_t(n)];
+            if (nd.lane == cl) { if (std::abs(nd.u - cu) > 0.01f) out.push_back({ cl, cu, nd.u }); cu = nd.u; }
+            else { cl = nd.lane; cu = nd.u; }        // (a link: the same place on another lane)
+        }
+        if (std::abs(ub - cu) > 0.01f || out.empty()) out.push_back({ lb, cu, ub });
+        return true;
+    }
+    // The path of a route (and what is added after it: into a bay), with its speeds and places to give way.
+    std::shared_ptr<Path> make_path(const std::vector<Seg>& segs, const std::vector<glm::vec3>& tail, float factor, bool rev = false) const {
+        auto P = std::make_shared<Path>();
+        P->rev = rev;
+        auto add = [&](glm::vec3 p, int lane, float lu, float cs) {
+            if (!P->pts.empty() && glm::distance(P->pts.back().p, p) < 0.25f) return;
+            P->pts.push_back({ p, 0.0f, 0.0f, lane, lu, cs });
+        };
+        std::ostringstream r;
+        for (const Seg& sg : segs) {
+            const Lane& L = lanes[size_t(sg.lane)];
+            const float span = L.ring ? (sg.b >= sg.a ? sg.b - sg.a : L.len - sg.a + sg.b) : sg.b - sg.a;
+            const int n = std::max(1, int(std::ceil(span / kStepPts)));
+            for (int k = 0; k <= n; ++k) {
+                const float u = lwrap(L, sg.a + span * float(k) / float(n));
+                float cs = -1.0f; const glm::vec3 p = lane_at(L, u, nullptr, L.cdir ? &cs : nullptr);
+                add(p, sg.lane, u, cs);
+            }
+            r << (r.tellp() > 0 ? " > " : "") << L.name << " (" << int(span) << " m)";
+        }
+        for (const glm::vec3& p : tail) add(p, -1, 0.0f, -1.0f);
+        if (P->pts.size() < 2) return nullptr;
+        for (size_t i = 1; i < P->pts.size(); ++i) P->pts[i].s = P->pts[i - 1].s + glm::distance(xz(P->pts[i].p), xz(P->pts[i - 1].p));
+        P->len = P->pts.back().s;
+        // speeds: the lane's (as this driver drives), the bends', slow into and out of a bay
+        for (PathPt& q : P->pts) q.v = q.lane >= 0 ? lanes[size_t(q.lane)].v_max * factor : kParkV;
+        if (rev) for (PathPt& q : P->pts) q.v = kParkV;
+        const size_t n = P->pts.size();
+        std::vector<float> vb(n);
+        for (size_t i = 0; i < n; ++i) {
+            vb[i] = P->pts[i].v;
+            if (i == 0 || i + 1 == n) continue;
+            const glm::vec2 a = xz(P->pts[i].p) - xz(P->pts[i - 1].p), b = xz(P->pts[i + 1].p) - xz(P->pts[i].p);
+            const float la = glm::length(a), lb = glm::length(b);
+            if (la < 1e-3f || lb < 1e-3f) continue;
+            const float ang = std::acos(std::clamp(glm::dot(a, b) / (la * lb), -1.0f, 1.0f));
+            const float kappa = ang / (0.5f * (la + lb));
+            if (kappa > 1e-4f) vb[i] = std::min(vb[i], std::max(std::sqrt(kSide / kappa), 2.0f));
+        }
+        for (size_t i = 0; i < n; ++i) { float m = vb[i]; for (size_t k = (i > 2 ? i - 2 : 0); k < std::min(n, i + 3); ++k) m = std::min(m, vb[k]); P->pts[i].v = m; }
+        // places to give way: on a lane that gives way, where it meets another
+        float s0 = 0.0f;
+        size_t pi = 0;
+        for (const Seg& sg : segs) {
+            const Lane& L = lanes[size_t(sg.lane)];
+            const float span = L.ring ? (sg.b >= sg.a ? sg.b - sg.a : L.len - sg.a + sg.b) : sg.b - sg.a;
+            if (L.minor && !L.ring)
+                for (const auto& c : L.conf)
+                    if (c.u_mine >= sg.a - 0.1f && c.u_mine <= sg.b + 0.1f) {
+                        const float sc = s0 + (c.u_mine - sg.a);
+                        P->ev.push_back({ std::max(0.0f, sc - 5.0f), sc, c.lane, c.u_other });
+                    }
+            s0 += span;
+            (void)pi;
+        }
+        std::sort(P->ev.begin(), P->ev.end(), [](const Event& a, const Event& b) { return a.s_conf < b.s_conf; });
+        P->route = r.str();
+        return P;
+    }
+    // to work: from the home's way out to the bay (nose in)
+    std::shared_ptr<Path> path_to_bay(const Car& c, int bay, float from_u = 0.0f, int from_lane = -1) const {
+        const CommuteSetup::Bay& B = setup.bays[size_t(bay)];
+        const int al = B.aisle + 2;
+        std::vector<Seg> segs;
+        const int ol = from_lane >= 0 ? from_lane : setup.homes[size_t(c.home)].out_lane + 2;
+        if (!plan(ol, from_u, al, bay_geo[size_t(bay)].u_in, segs)) return nullptr;
+        glm::vec2 ta; const glm::vec3 a = lane_at(lanes[size_t(al)], bay_geo[size_t(bay)].u_in, &ta);
+        auto tail = hermite(a, ta, B.p, fwd_of(B.yaw), 0.5f);
+        return make_path(segs, tail, c.factor);
+    }
+    // out of the bay, backwards, to the aisle
+    std::shared_ptr<Path> path_out_of_bay(int bay) const {
+        const CommuteSetup::Bay& B = setup.bays[size_t(bay)];
+        const int al = B.aisle + 2;
+        glm::vec2 ta; const glm::vec3 a = lane_at(lanes[size_t(al)], bay_geo[size_t(bay)].u_out, &ta);
+        auto pts = hermite(B.p, -fwd_of(B.yaw), a, -ta, 0.5f);
+        return make_path({}, pts, 1.0f, true);
+    }
+    // home: from the aisle to the garage
+    std::shared_ptr<Path> path_home(const Car& c, int bay) const {
+        const CommuteSetup::Bay& B = setup.bays[size_t(bay)];
+        const int il = setup.homes[size_t(c.home)].in_lane + 2;
+        std::vector<Seg> segs;
+        if (!plan(B.aisle + 2, bay_geo[size_t(bay)].u_out, il, lanes[size_t(il)].len, segs)) return nullptr;
+        return make_path(segs, {}, c.factor);
+    }
+
+    // ------------------------------------------------------------ the day
+    bool watched(glm::vec3 p, float r) const {
+        for (const glm::vec3& e : eyes) if (glm::distance(xz(e), xz(p)) < r) return true;
+        return false;
+    }
+    bool night() const { return !ignore_tod && (hours < 5.5f || hours > 21.0f); }
+    float home_stay() { float t = rng.range(240.0f, 900.0f); if (night()) t *= 4.0f; if (!ignore_tod && hours > 6.0f && hours < 10.0f) t *= 0.5f; return t; }
+    float work_stay() { float t = rng.range(360.0f, 1200.0f); if (!ignore_tod && hours > 15.0f && hours < 19.0f) t *= 0.5f; if (night()) t *= 0.5f; return t; }
+    int pick_bay() {
+        // (of three free bays, the one nearest the lobby: most park near the door)
+        int best = -1; float bd = 1e30f;
+        const glm::vec3 lobby = setup.walk.empty() ? glm::vec3(0.0f) : setup.walk.back();
+        std::vector<int> free_b;
+        for (size_t b = 0; b < bay_user.size(); ++b) if (bay_user[b] == -1) free_b.push_back(int(b));
+        if (free_b.empty()) return -1;
+        for (int k = 0; k < 3; ++k) {
+            const int b = free_b[size_t(rng.pick(int(free_b.size())))];
+            const float d = glm::distance(setup.bays[size_t(b)].p, lobby);
+            if (d < bd) { bd = d; best = b; }
+        }
+        return best;
+    }
+    void log_plan(int k, const Car& c, const Path& P, const char* what) {
+        ++n_plans;
+        if (plans_logged < 16 || n_plans % 50 == 0) {
+            ++plans_logged;
+            char b[160]; std::snprintf(b, sizeof(b), "[commute] car %d (%s) plans %s, bay %d: %.0f m, %zu places to give way: ", k, setup.homes[size_t(c.home)].name.c_str(), what, c.bay, double(P.len), P.ev.size());
+            log << b << P.route << '\n';
+        }
+    }
+    void begin_walk(Car& c, bool in) {
+        const BayGeo& g = bay_geo[size_t(c.bay)];
+        c.walk = g.walk;
+        if (!in) std::reverse(c.walk.begin(), c.walk.end());
+        c.walk_s = 0.0f; c.walk_len = 0.0f;
+        for (size_t i = 1; i < c.walk.size(); ++i) c.walk_len += glm::distance(c.walk[i - 1], c.walk[i]);
+        c.p_pos = c.walk.front(); c.p_hidden = false; c.p_in_car = false;
+    }
+    bool walk_on(Car& c, float dt) {
+        c.walk_s += 1.35f * dt; c.p_v = 1.35f;
+        float d = c.walk_s;
+        for (size_t i = 1; i < c.walk.size(); ++i) {
+            const float l = glm::distance(c.walk[i - 1], c.walk[i]);
+            if (d <= l) {
+                const glm::vec3 dir = l > 1e-4f ? (c.walk[i] - c.walk[i - 1]) / l : glm::vec3(0.0f, 0.0f, -1.0f);
+                c.p_pos = c.walk[i - 1] + dir * d;
+                if (glm::length(glm::vec2(dir.x, dir.z)) > 0.1f) c.p_yaw = yaw_of(glm::vec2(dir.x, dir.z));
+                return false;
+            }
+            d -= l;
+        }
+        c.p_pos = c.walk.back(); c.p_v = 0.0f;
+        return true;
+    }
+    void park_at_bay(Car& c) {
+        const CommuteSetup::Bay& B = setup.bays[size_t(c.bay)];
+        c.pos = B.p; c.yaw = B.yaw; c.v = 0.0f; c.steer = 0.0f;
+        const glm::vec2 f = fwd_of(c.yaw); c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f);
+    }
+    void go_home(Car& c, bool count_trip) {
+        if (c.bay >= 0 && bay_user[size_t(c.bay)] == int(&c - cars.data())) bay_user[size_t(c.bay)] = -1;
+        c.bay = -1; c.present = false; c.phase = Home; c.timer = home_stay(); c.path.reset(); c.next.reset();
+        c.p_hidden = true; c.p_in_car = false; c.act = Act::None; c.dead = c.pdead = false; c.v = 0.0f; c.ghost = 0.0f; c.stand = 0.0f;
+        if (count_trip) ++n_trips;
+    }
+    void start_path(Car& c, std::shared_ptr<Path> P, float s = 0.0f) {
+        c.path = std::move(P); c.s = s; c.ev = 0; c.committed = false; c.stand = 0.0f; c.off_logged = c.wrong_logged = false; c.wrong_t = 0.0f;
+        while (c.ev < c.path->ev.size() && c.path->ev[c.ev].s_conf < s) ++c.ev;
+        glm::vec2 d; c.pos = path_at(*c.path, s, &d);
+        c.yaw = yaw_of(c.path->rev ? -d : d);
+        const glm::vec2 f = fwd_of(c.yaw); c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f); c.steer = 0.0f;
+    }
+    void populate(uint32_t seed, int count) {
+        rng.s = seed ? seed : 1u;
+        cars.clear();
+        for (int& u : bay_user) if (u >= 0) u = -1;
+        if (!ok) return;
+        count = std::clamp(count, 0, kMaxCommuters);
+        float share = 0.0f; for (const auto& h : setup.homes) share += std::max(h.share, 0.0f);
+        cars.resize(size_t(count));
+        // (half the stays: the day already under way)
+        for (int k = 0; k < count; ++k) {
+            Car& c = cars[size_t(k)];
+            float r = rng.uni() * share; c.home = 0;
+            for (size_t h = 0; h < setup.homes.size(); ++h) { r -= std::max(setup.homes[h].share, 0.0f); if (r <= 0.0f) { c.home = int(h); break; } }
+            int kind = car_kind_pick(rng.uni());
+            if (kind == kTruck) kind = kSaloon;                   // (not into a bay)
+            c.look = car_look(kind, uint8_t(rng.pick(256)));
+            const uint8_t dress = rng.uni() < 0.6f ? 4 : 2;      // (npc.h Dress: Office, Civilian)
+            c.plook = uint8_t((rng.pick(256) & 0x8F) | (dress << 4));
+            c.factor = rng.range(0.86f, 1.06f); c.gap_t = rng.range(1.2f, 1.8f);
+            const float roll = rng.uni();
+            if (roll < 0.38f) {                                   // at work, the car in its bay
+                c.bay = pick_bay();
+                if (c.bay < 0) { go_home(c, false); continue; }
+                bay_user[size_t(c.bay)] = k;
+                c.present = true; park_at_bay(c);
+                c.phase = Inside; c.timer = rng.range(0.0f, work_stay()); c.p_hidden = true;
+            } else if (roll < 0.62f) {
+                go_home(c, false); c.timer = rng.range(0.0f, c.timer * 0.6f);
+            } else {                                              // on the way, somewhere along its route
+                c.bay = pick_bay();
+                if (c.bay < 0) { go_home(c, false); continue; }
+                bay_user[size_t(c.bay)] = k;
+                const bool to_work = roll < 0.81f;
+                auto P = to_work ? path_to_bay(c, c.bay) : path_home(c, c.bay);
+                if (!P) { go_home(c, false); continue; }
+                // (not on top of a car put there already: further back along the way)
+                float s = rng.range(0.05f, 0.85f) * P->len;
+                bool placed = false;
+                for (int t = 0; t < 12 && !placed; ++t, s -= 17.0f) {
+                    if (s < 5.0f) break;
+                    const glm::vec3 p = path_at(*P, s);
+                    placed = true;
+                    for (int o = 0; o < k && placed; ++o) if (cars[size_t(o)].present && glm::distance(cars[size_t(o)].pos, p) < 14.0f) placed = false;
+                }
+                if (!placed) { go_home(c, false); continue; }
+                c.present = true; c.p_hidden = true; c.p_in_car = true;
+                c.phase = to_work ? ToWork : ToHome;
+                if (!to_work) { /* (it has left its bay already) */ bay_user[size_t(c.bay)] = -1; }
+                start_path(c, P, s);
+                c.v = std::min(10.0f, P->pts[path_idx(*P, s)].v);
+                log_plan(k, c, *P, to_work ? "home -> tower" : "tower -> home");
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ DRIVING
+    struct Body { glm::vec3 p; glm::vec2 vel; float hl, hw; int car; bool walker; };
+    std::vector<Body> bodies;
+    std::unordered_map<int64_t, std::vector<int>> grid;
+    static int64_t gkey(int x, int z) { return (int64_t(x) << 32) ^ int64_t(uint32_t(z)); }
+    static constexpr float kCell = 24.0f;
+    std::vector<std::vector<std::pair<float, float>>> occ;       // per lane: (u, speed) of the commuters on it
+    const std::vector<Commute::Other>* others = nullptr;
+
+    // Where the body b lies on car c's path ahead (within `range`): metres along (centre to centre), or < 0.
+    float on_path(const Car& c, glm::vec3 bp, float thr, float range, float* lat = nullptr) const {
+        const Path& P = *c.path;
+        size_t i = path_idx(P, c.s);
+        float best_d = 1e9f, best_along = -1.0f;
+        for (; i + 1 < P.pts.size(); ++i) {
+            const PathPt& a = P.pts[i]; const PathPt& b = P.pts[i + 1];
+            if (a.s - c.s > range) break;
+            if (std::abs(a.p.y - bp.y) > 3.0f && std::abs(b.p.y - bp.y) > 3.0f) continue;
+            const glm::vec2 qa = xz(a.p), ab = xz(b.p) - qa;
+            const float t = std::clamp(glm::dot(xz(bp) - qa, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
+            const float d = glm::length(xz(bp) - (qa + ab * t));
+            if (d < best_d) { best_d = d; best_along = a.s + t * (b.s - a.s) - c.s; }
+        }
+        if (lat) *lat = best_d;
+        return best_d < thr ? best_along : -1.0f;
+    }
+    float follow(const Car& c, float gap, float vl) const {
+        const float room = gap - (vl < 1.0f ? 3.0f : 2.0f);
+        float v1 = room > 0.0f ? std::sqrt(vl * vl + 2.0f * 2.4f * room) : 0.0f;
+        if (gap < 12.0f + 2.5f * c.v) v1 = std::min(v1, std::max(0.0f, vl + (room - c.gap_t * std::max(vl, 0.0f)) * 0.5f));
+        return v1;
+    }
+    // May c go past the place to give way e? (nothing on the lane it meets near, or coming within the gap)
+    bool clear(const Car& c, const Event& e, float* why_v = nullptr) const {
+        const Lane& O = lanes[size_t(e.lane)];
+        const float d_me = std::max(e.s_conf - c.s, 0.0f);
+        const float t_me = d_me / std::max(c.v, 3.0f) + 0.5f;
+        auto test = [&](float d, float v) {
+            if (d < -8.0f || d > 300.0f) return true;
+            if (d < 4.0f) return false;                     // (on the place itself, or just past it)
+            const float t = d / std::max(v, 0.1f);
+            if (t < t_me + kGapT) { if (why_v) *why_v = v; return false; }
+            return true;
+        };
+        for (const auto& [u, v] : occ[size_t(e.lane)]) {
+            float d = e.u_other - u;
+            if (O.ring) { d = std::fmod(d, O.len); if (d > 0.5f * O.len) d -= O.len; if (d < -0.5f * O.len) d += O.len; }
+            if (!test(d, v)) return false;
+        }
+        if (O.cdir != 0 && others) {
+            float cs = 0.0f; lane_at(O, e.u_other, nullptr, &cs);
+            const float road_len = O.len;              // (the course lane's length is the road's, near enough)
+            for (const Commute::Other& o : *others) {
+                if (!o.course || std::abs(o.goff * float(O.cdir) - lane_off) > 1.6f) continue;
+                float d = (cs - o.s) * float(O.cdir);
+                d = std::fmod(d, road_len); if (d > 0.5f * road_len) d -= road_len; if (d < -0.5f * road_len) d += road_len;
+                if (!test(d, o.v_s * float(O.cdir))) return false;
+            }
+        }
+        return true;
+    }
+    // One step of the bicycle model (npc.cpp "HOW A CAR MOVES"): steer at target, come to v_want.
+    void drive(Car& c, glm::vec3 target, float v_want, float dt, bool rev, bool hard) {
+        const glm::vec2 right(std::cos(c.yaw), std::sin(c.yaw));
+        const glm::vec2 to(target.x - c.rear.x, target.z - c.rear.z);
+        float kappa = 2.0f * glm::dot(to, right) / std::max(glm::dot(to, to), 0.25f);
+        const glm::vec2 fw = fwd_of(c.yaw);
+        if (glm::dot(to, fw) * (rev ? -1.0f : 1.0f) < 0.0f) {
+            kappa = (glm::dot(to, right) >= 0.0f ? 1.0f : -1.0f) * std::tan(kMaxSteer) / kWheelbase * (rev ? -1.0f : 1.0f);
+            v_want = std::min(v_want, 1.6f);
+        }
+        if (std::abs(kappa) > 1e-3f) v_want = std::min(v_want, std::sqrt(kSide / std::abs(kappa)));
+        float sp = std::abs(c.v);
+        sp = std::max(0.0f, sp + std::clamp(v_want - sp, -(hard ? 7.0f : kBrake) * dt, kAccel * dt));
+        const float steer_want = std::clamp(std::atan(kWheelbase * kappa), -kMaxSteer, kMaxSteer);
+        c.steer += std::clamp(steer_want - c.steer, -kSteerRate * dt, kSteerRate * dt);
+        const float v = rev ? -sp : sp;
+        c.yaw = wrap_pi(c.yaw + v / kWheelbase * std::tan(c.steer) * dt);
+        const glm::vec2 f = fwd_of(c.yaw);
+        c.rear.x += f.x * v * dt; c.rear.z += f.y * v * dt;
+        c.v = sp;
+        c.pos.x = c.rear.x + f.x * kWheelbase * 0.5f; c.pos.z = c.rear.z + f.y * kWheelbase * 0.5f;
+    }
+    // A car on its path: how fast it may go (the path, what is on it, where it gives way), then it moves.
+    // True when it has come to the end of its path.
+    bool step_drive(Car& c, int k, float dt) {
+        const Path& P = *c.path;
+        const float hl = kCarKind[car_kind(c.look)].half_l, hw = kCarKind[car_kind(c.look)].half_w;
+        // the path's speeds, braking in good time
+        float vt = 1e9f;
+        {
+            size_t i = path_idx(P, c.s);
+            const float reach = c.v * c.v / (2.0f * kPlanBrake) + 25.0f;
+            for (; i < P.pts.size(); ++i) {
+                const float d = P.pts[i].s - c.s;
+                if (d > reach) break;
+                vt = std::min(vt, std::sqrt(P.pts[i].v * P.pts[i].v + 2.0f * kPlanBrake * std::max(d - 1.0f, 0.0f)));
+            }
+            const float left = P.len - c.s;
+            vt = std::min(vt, std::sqrt(2.0f * kPlanBrake * std::max(left - 0.15f, 0.0f)) + 0.1f);
+            if (left < 0.3f) vt = 0.0f;
+        }
+        const float v_path = vt;
+        if (c.dead) vt = 0.0f;
+        // what is on the path ahead
+        int held_by = -1; float held_gap = 0.0f;
+        if (c.ghost <= 0.0f) {
+            const float range = std::min(14.0f + c.v * 2.5f + c.v * c.v / (2.0f * 2.4f), 140.0f);
+            const bool slow_pt = P.pts[path_idx(P, c.s)].v <= kParkV + 0.1f || P.rev;
+            const int cx0 = int(std::floor((c.pos.x - range) / kCell)), cx1 = int(std::floor((c.pos.x + range) / kCell));
+            const int cz0 = int(std::floor((c.pos.z - range) / kCell)), cz1 = int(std::floor((c.pos.z + range) / kCell));
+            for (int gz = cz0; gz <= cz1; ++gz) for (int gx = cx0; gx <= cx1; ++gx) {
+                auto it = grid.find(gkey(gx, gz));
+                if (it == grid.end()) continue;
+                for (int bi : it->second) {
+                    const Body& b = bodies[size_t(bi)];
+                    if (b.car == k) continue;
+                    if (glm::distance(xz(b.p), xz(c.pos)) > range + 6.0f) continue;
+                    const float thr = b.walker ? 1.6f : (slow_pt ? 1.45f : hw + b.hw + 0.3f);
+                    const float along = on_path(c, b.p, thr, range);
+                    if (along <= 0.0f) continue;
+                    // (two cars each on the other's path: the one nearer the place goes first)
+                    if (b.car >= 0) {
+                        const Car& o = cars[size_t(b.car)];
+                        if (o.path && o.present) {
+                            const float back = on_path(o, c.pos, hw + b.hw + 0.3f, 60.0f);
+                            if (back > 0.0f && (back < along - 0.5f || (std::abs(back - along) <= 0.5f && b.car < k))) {}      // (it goes first: I keep behind)
+                            else if (back > 0.0f) continue;                                                                       // (I go first)
+                        }
+                    }
+                    const float gap = along - hl - b.hl - (b.walker ? 2.5f : 0.0f);
+                    glm::vec2 pd; path_at(P, c.s + along, &pd);
+                    const float vl = std::max(0.0f, glm::dot(b.vel, P.rev ? -pd : pd));
+                    const float v1 = follow(c, gap, vl);
+                    if (v1 < vt) { vt = v1; held_by = b.car; held_gap = gap; }
+                }
+            }
+            // where it gives way
+            while (c.ev < P.ev.size() && c.s > P.ev[c.ev].s_conf + 3.0f) { ++c.ev; c.committed = false; }
+            c.waiting = false;
+            if (c.ev < P.ev.size()) {
+                const Event& e = P.ev[c.ev];
+                if (!c.committed && e.s_conf - c.s < 140.0f) {
+                    if (!clear(c, e)) {
+                        const float to_stop = e.s_stop - c.s;
+                        if (to_stop > -1.0f) {
+                            const float vs = to_stop > 0.3f ? std::sqrt(2.0f * 2.5f * to_stop) : 0.0f;
+                            if (vs < vt) { vt = vs; c.waiting = vs < 3.0f; }
+                        } else c.committed = true;            // (past the line already: on)
+                    } else if (c.s > e.s_stop - 1.0f) c.committed = true;
+                }
+            }
+        }
+        // (stood where it should drive: nothing may stand for good)
+        if (c.v < 0.2f && vt < 0.3f && v_path > 0.5f && !c.dead) {
+            c.stand += dt;
+            const bool seen = watched(c.pos, 250.0f);
+            if (c.stand > (seen ? 90.0f : 40.0f)) {
+                c.ghost = 6.0f; c.stand = 0.0f; ++n_stuck;
+                char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d stuck %s at (%.0f, %.0f) on %s, held by %d (gap %.1f)%s: drives on through", k, kPhaseName[c.phase], double(c.pos.x), double(c.pos.z),
+                                           P.pts[path_idx(P, c.s)].lane >= 0 ? lanes[size_t(P.pts[path_idx(P, c.s)].lane)].name.c_str() : "a bay", held_by, double(held_gap), c.waiting ? " (giving way)" : "");
+                log << b << '\n';
+            }
+        } else c.stand = std::max(0.0f, c.stand - dt);
+        c.ghost = std::max(0.0f, c.ghost - dt);
+        const bool hard = vt < c.v - 3.0f;
+        // move
+        const bool near_now = watched(c.pos, kNear);
+        if (near_now && !c.near_) { const glm::vec2 f = fwd_of(c.yaw); c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f); c.steer = 0.0f; }
+        c.near_ = near_now;
+        if (c.near_) {
+            const float look = P.rev ? 2.2f : std::clamp(c.v * 0.75f, 3.0f, 25.0f);
+            glm::vec3 tgt = path_at(P, std::min(c.s + look, P.len));
+            if (c.s + look > P.len) { glm::vec2 d; path_at(P, P.len, &d); tgt += glm::vec3(d.x, 0.0f, d.y) * (c.s + look - P.len); }
+            drive(c, tgt, vt, dt, P.rev, hard);
+            // (how far along: the nearest point ahead, never back)
+            for (int it = 0; it < 120 && c.s < P.len; ++it) {
+                const glm::vec3 a = path_at(P, c.s), b = path_at(P, std::min(c.s + 0.25f, P.len));
+                if (glm::dot(xz(b - c.pos), xz(b - c.pos)) >= glm::dot(xz(a - c.pos), xz(a - c.pos))) break;
+                c.s = std::min(c.s + 0.25f, P.len);
+            }
+            glm::vec2 d; const glm::vec3 on = path_at(P, c.s, &d);
+            c.pos.y = on.y;
+            const float off = glm::distance(xz(on), xz(c.pos));
+            if (off > 2.5f && !c.off_logged) {
+                c.off_logged = true; ++n_off;
+                char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d is %.1f m off its path at (%.0f, %.0f) on %s, %.1f m/s", k, double(off), double(c.pos.x), double(c.pos.z),
+                                           P.pts[path_idx(P, c.s)].lane >= 0 ? lanes[size_t(P.pts[path_idx(P, c.s)].lane)].name.c_str() : "a bay", double(c.v));
+                log << b << '\n';
+            }
+            if (off > 6.0f) {          // (lost it altogether: back on its path, where it is)
+                c.pos = on; c.yaw = yaw_of(P.rev ? -d : d); const glm::vec2 f = fwd_of(c.yaw);
+                c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f); c.steer = 0.0f;
+            }
+            if (!P.rev && c.v > 2.0f && glm::dot(fwd_of(c.yaw), d) < 0.0f) {
+                c.wrong_t += dt;
+                if (c.wrong_t > 1.0f && !c.wrong_logged) { c.wrong_logged = true; ++n_wrong; log << "[commute] car " << k << " faces against its way at (" << int(c.pos.x) << ", " << int(c.pos.z) << ")\n"; }
+            } else c.wrong_t = 0.0f;
+        } else {
+            float sp = c.v;
+            sp = std::max(0.0f, sp + std::clamp(vt - sp, -(hard ? 7.0f : kBrake) * dt, kAccel * dt));
+            c.v = sp;
+            c.s = std::min(c.s + sp * dt, P.len);
+            glm::vec2 d; c.pos = path_at(P, c.s, &d);
+            c.yaw = yaw_of(P.rev ? -d : d);
+        }
+        // (at the end; or, driven as a car, stopped within a metre of it - pure pursuit need not put it on the last centimetre)
+        return c.v < 0.35f && (c.s >= P.len - 0.35f || (P.len - c.s < 1.5f && glm::distance(xz(c.pos), xz(P.pts.back().p)) < 1.2f));
+    }
+
+    void step(float dt, const std::vector<Commute::Other>& oth, const std::vector<glm::vec3>& walkers) {
+        others = &oth;
+        // the bodies everybody looks for on his path, in a grid
+        bodies.clear(); grid.clear();
+        occ.assign(lanes.size(), {});
+        for (size_t k = 0; k < cars.size(); ++k) {
+            const Car& c = cars[k];
+            if (!c.present) continue;
+            const glm::vec2 f = fwd_of(c.yaw) * (c.path && c.path->rev ? -1.0f : 1.0f);
+            const bool moving = c.path && (c.phase == ToWork || c.phase == ToHome || c.phase == BackOut);
+            bodies.push_back({ c.pos, moving ? f * c.v : glm::vec2(0.0f), kCarKind[car_kind(c.look)].half_l, kCarKind[car_kind(c.look)].half_w, int(k), false });
+            if (moving) { const PathPt& q = c.path->pts[path_idx(*c.path, c.s)]; if (q.lane >= 0) occ[size_t(q.lane)].push_back({ q.lu + (c.s - q.s), c.v }); }
+        }
+        for (const Commute::Other& o : oth) bodies.push_back({ o.pos, fwd_of(o.yaw) * o.speed, o.hl, o.hw, -1, false });
+        for (const glm::vec3& w : walkers) bodies.push_back({ w, glm::vec2(0.0f), 0.3f, 0.3f, -1, true });
+        for (size_t i = 0; i < bodies.size(); ++i) grid[gkey(int(std::floor(bodies[i].p.x / kCell)), int(std::floor(bodies[i].p.z / kCell)))].push_back(int(i));
+
+        for (size_t ki = 0; ki < cars.size(); ++ki) {
+            Car& c = cars[ki];
+            const int k = int(ki);
+            if (c.act != Act::None) c.act_t += dt;
+            switch (c.phase) {
+            case Home: {
+                c.timer -= dt;
+                if (c.timer > 0.0f) break;
+                const CommuteSetup::Home& h = setup.homes[size_t(c.home)];
+                const Lane& O = lanes[size_t(h.out_lane + 2)];
+                const glm::vec3 at = O.p.front();
+                bool free = !watched(at, kWatch);
+                for (const Body& b : bodies) if (free && glm::distance(xz(b.p), xz(at)) < 11.0f) free = false;
+                if (!free) { c.timer = 5.0f; break; }
+                const int bay = pick_bay();
+                if (bay < 0) { c.timer = 30.0f; break; }
+                c.bay = bay;
+                auto P = path_to_bay(c, bay);
+                if (!P) { ++n_fail; c.bay = -1; c.timer = 120.0f; break; }
+                bay_user[size_t(bay)] = k;
+                c.present = true; c.p_hidden = true; c.p_in_car = true; c.v = 0.0f;
+                start_path(c, P); c.phase = ToWork;
+                log_plan(k, c, *P, "home -> tower");
+                break; }
+            case ToWork: case ToHome: case BackOut: {
+                if (!c.path) { go_home(c, false); break; }
+                const bool end = step_drive(c, k, dt);
+                if (c.dead) {
+                    c.gone_t += dt;
+                    if (c.v < 0.1f && c.gone_t > 60.0f && !watched(c.pos, 250.0f)) go_home(c, false);
+                    break;
+                }
+                if (!end) break;
+                if (c.phase == ToWork) {
+                    park_at_bay(c);
+                    c.phase = Alight; c.act = Act::CarExit; c.act_t = 0.0f;
+                    c.p_hidden = false; c.p_in_car = true; c.p_pos = bay_geo[size_t(c.bay)].door; c.p_yaw = c.yaw;
+                } else if (c.phase == BackOut) {
+                    if (c.bay >= 0 && bay_user[size_t(c.bay)] == k) bay_user[size_t(c.bay)] = -1;
+                    if (!c.next) { go_home(c, false); break; }
+                    start_path(c, c.next, 0.0f); c.next.reset(); c.phase = ToHome;
+                } else {
+                    c.phase = AtGarage; c.v = 0.0f;
+                }
+                break; }
+            case AtGarage:
+                c.v = 0.0f;
+                if (!watched(c.pos, kWatch)) go_home(c, true);
+                break;
+            case Alight:
+                if (c.pdead) { c.phase = Inside; c.timer = 1e9f; break; }
+                if (c.act_t >= kActTime[int(Act::CarExit)]) { c.act = Act::None; c.phase = WalkIn; begin_walk(c, true); }
+                break;
+            case WalkIn:
+                if (c.pdead) { c.phase = Inside; c.timer = 1e9f; break; }
+                if (walk_on(c, dt)) { c.phase = Inside; c.timer = work_stay(); c.p_hidden = true; }
+                break;
+            case Inside: {
+                if (c.pdead) {                   // (its driver was shot: the car is left; later, unseen, it is gone)
+                    c.gone_t += dt;
+                    if (c.gone_t > 120.0f && !watched(c.pos, 250.0f)) go_home(c, false);
+                    break;
+                }
+                c.timer -= dt;
+                if (c.timer > 0.0f) break;
+                // (home's garage seen and cars waiting there: a while longer at work)
+                const CommuteSetup::Home& h = setup.homes[size_t(c.home)];
+                const glm::vec3 g = lanes[size_t(h.in_lane + 2)].p.back();
+                int queue = 0; for (const Car& o : cars) if (o.home == c.home && o.phase == AtGarage) ++queue;
+                if (queue >= 3 && watched(g, kWatch)) { c.timer = 60.0f; break; }
+                c.phase = WalkOut; begin_walk(c, false);
+                break; }
+            case WalkOut:
+                if (c.pdead) { c.phase = Inside; c.timer = 1e9f; break; }
+                if (walk_on(c, dt)) {
+                    c.phase = Board; c.act = Act::CarEnter; c.act_t = 0.0f; c.p_in_car = true;
+                    c.p_pos = bay_geo[size_t(c.bay)].door; c.p_yaw = c.yaw;
+                }
+                break;
+            case Board:
+                if (c.act_t >= kActTime[int(Act::CarEnter)]) {
+                    c.act = Act::None; c.p_hidden = true;
+                    // THE TASK: home. The whole way is planned now: out of the bay, and the route.
+                    auto out = path_out_of_bay(c.bay);
+                    auto home = path_home(c, c.bay);
+                    if (!out || !home) { ++n_fail; go_home(c, false); break; }
+                    log_plan(k, c, *home, "tower -> home");
+                    c.next = home; start_path(c, out); c.phase = BackOut;
+                }
+                break;
+            }
+        }
+    }
+};
+
+Commute::Commute() : d_(new Impl) {}
+Commute::~Commute() = default;
+bool Commute::build(const CommuteSetup& s, const Road& road, float lane) { return d_->build(s, road, lane); }
+bool Commute::ready() const { return d_->ok; }
+void Commute::populate(uint32_t seed, int count) { d_->populate(seed, count); }
+int Commute::count() const { return int(d_->cars.size()); }
+
+void Commute::step(float dt, const std::vector<Other>& others, const std::vector<glm::vec3>& eyes, const std::vector<glm::vec3>& walkers, float hours) {
+    if (!d_->ok) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    d_->eyes = eyes; d_->hours = hours;
+    d_->step(dt, others, walkers);
+    d_->cost_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); ++d_->cost_n;
+}
+
+void Commute::views(std::vector<View>& out, int base) const {
+    const auto& cars = d_->cars;
+    for (size_t k = 0; k < cars.size(); ++k) {
+        const Car& c = cars[k];
+        View v;
+        v.id = uint16_t(base + 2 * int(k)); v.kind = Kind::Car; v.look = c.look; v.hidden = !c.present;
+        const bool moving = c.phase == ToWork || c.phase == ToHome || c.phase == BackOut;
+        v.pose = moving && !c.dead ? Pose::Drive : Pose::Park;
+        v.pos = c.present ? c.pos : glm::vec3(c.pos.x, -20000.0f, c.pos.z); v.yaw = c.yaw;
+        v.speed = moving ? (c.path && c.path->rev ? -c.v : c.v) : 0.0f;
+        out.push_back(v);
+        View p;
+        p.id = uint16_t(base + 2 * int(k) + 1); p.kind = Kind::Person; p.look = c.plook;
+        p.hidden = c.p_hidden || c.pdead;
+        const bool in_car = c.p_in_car && c.present && !c.pdead;
+        p.car = in_car ? v.id : kNoCar; p.seat = 0;
+        if (p.hidden && !in_car) p.car = kNoCar;
+        p.pos = p.hidden ? (in_car ? c.pos : glm::vec3(c.pos.x, -20000.0f, c.pos.z)) : c.p_pos;
+        p.yaw = c.p_hidden ? c.yaw : c.p_yaw;
+        p.pose = (c.phase == WalkIn || c.phase == WalkOut) ? Pose::Walk : Pose::Stand;
+        p.speed = p.pose == Pose::Walk ? c.p_v : 0.0f;
+        p.act = c.act; p.act_t = c.act_t;
+        if (c.act != Act::None) p.aim = c.pos;
+        out.push_back(p);
+    }
+}
+
+void Commute::on_course(std::vector<OnCourse>& out) const {
+    const auto& cars = d_->cars;
+    for (size_t k = 0; k < cars.size(); ++k) {
+        const Car& c = cars[k];
+        if (!c.present || !c.path || !(c.phase == ToWork || c.phase == ToHome)) continue;
+        const PathPt& q = c.path->pts[path_idx(*c.path, c.s)];
+        if (q.lane < 0 || q.lane > 1) continue;
+        const Lane& L = d_->lanes[size_t(q.lane)];
+        float cs = 0.0f; lane_at(L, q.lu + (c.s - q.s), nullptr, &cs);
+        out.push_back({ cs, d_->lane_off * float(L.cdir), c.v * float(L.cdir), kCarKind[car_kind(c.look)].half_l, kCarKind[car_kind(c.look)].half_w, 200000 + int(k) });
+    }
+}
+
+void Commute::cars_near(glm::vec3 p, float r, std::vector<glm::vec4>& out) const {
+    for (const Car& c : d_->cars)
+        if (c.present && glm::distance(xz(c.pos), xz(p)) < r) out.push_back(glm::vec4(c.pos.x, c.pos.z, c.yaw, kCarKind[car_kind(c.look)].half_l));
+}
+
+bool Commute::kill(int k) {
+    if (k < 0 || size_t(k / 2) >= d_->cars.size()) return false;
+    Car& c = d_->cars[size_t(k / 2)];
+    const bool person = (k & 1) != 0;
+    const bool driving = c.present && (c.phase == ToWork || c.phase == ToHome || c.phase == BackOut);
+    if (person && !c.p_hidden && !c.pdead) { c.pdead = true; c.p_hidden = true; c.act = Act::None; c.gone_t = 0.0f; if (c.phase == Board) { c.phase = Inside; c.timer = 1e9f; } return true; }
+    if ((person && c.p_hidden && driving) || (!person && driving && !c.dead)) { c.dead = true; c.pdead = true; c.gone_t = 0.0f; return true; }
+    return false;
+}
+
+std::string Commute::take_log() { std::string s = d_->log.str(); d_->log.str(""); d_->log.clear(); return s; }
+
+World::CommuteCount Commute::counts() const {
+    World::CommuteCount n;
+    for (const Car& c : d_->cars) {
+        ++n.total;
+        switch (c.phase) {
+        case Home: ++n.home; break;
+        case ToWork: case ToHome: case BackOut: ++n.driving; if (c.waiting) ++n.waiting; if (c.near_) ++n.close; break;
+        case AtGarage: ++n.driving; ++n.waiting; break;
+        case Alight: case Board: ++n.parked; break;
+        case WalkIn: case WalkOut: ++n.walking; ++n.parked; break;
+        case Inside: ++n.inside; ++n.parked; break;
+        }
+    }
+    n.stuck = d_->n_stuck; n.off_road = d_->n_off; n.wrong_way = d_->n_wrong; n.trips = d_->n_trips;
+    return n;
+}
+
+std::string Commute::census() const {
+    const World::CommuteCount n = counts();
+    char b[400];
+    std::snprintf(b, sizeof(b), "[commute] %d commuters: %d at home, %d on the road (%d near a player, %d giving way or queued), %d at the tower (%d walking, %d inside); "
+                  "trips done %d, routes planned %d (failed %d), stuck %d, off the path %d, wrong way %d; step %.3f ms",
+                  n.total, n.home, n.driving, n.close, n.waiting, n.parked, n.walking, n.inside, n.trips, d_->n_plans, d_->n_fail, n.stuck, n.off_road, n.wrong_way,
+                  d_->cost_n ? d_->cost_ms / d_->cost_n : 0.0);
+    d_->cost_ms = 0.0; d_->cost_n = 0;
+    return b;
+}
+
+bool Commute::route(const std::string& through, std::vector<glm::vec4>& pts) const {
+    const Impl& w = *d_;
+    pts.clear();
+    if (!w.ok) return false;
+    std::shared_ptr<Path> P;
+    int b0 = -1; for (size_t b = 0; b < w.bay_user.size(); ++b) if (w.bay_user[b] != -2) { b0 = int(b); break; }
+    Car probe; probe.home = 0; probe.factor = 1.0f;
+    if (through == "tower" && b0 >= 0) P = w.path_to_bay(probe, b0);
+    else if (through == "home" && b0 >= 0) P = w.path_home(probe, b0);
+    else {
+        int li = -1;
+        for (size_t l = 0; l < w.lanes.size(); ++l) if (w.lanes[l].name == through) li = int(l);
+        if (li < 0) return false;
+        const Lane& L = w.lanes[size_t(li)];
+        if (L.start_parent < 0 || L.end_target < 0) return false;
+        float ua = 0.0f, ub = 0.0f;
+        for (const Link& k : w.links) { if (k.lb == li && k.ub < 0.5f) ua = k.ua; if (k.la == li && k.ua > L.len - 0.5f) ub = k.ub; }
+        const Lane& A = w.lanes[size_t(L.start_parent)]; const Lane& B = w.lanes[size_t(L.end_target)];
+        const float a0 = A.ring ? lwrap(A, ua - 300.0f) : std::max(0.0f, ua - 300.0f);
+        const float b1 = B.ring ? lwrap(B, ub + 300.0f) : std::min(B.len, ub + 300.0f);
+        std::vector<Seg> s1, s2;
+        if (!w.plan(L.start_parent, a0, li, 0.0f, s1) || !w.plan(li, L.len, L.end_target, b1, s2)) return false;
+        std::vector<Seg> all = s1; all.push_back({ li, 0.0f, L.len }); all.insert(all.end(), s2.begin(), s2.end());
+        P = w.make_path(all, {}, 1.0f);
+    }
+    if (!P) return false;
+    for (const PathPt& q : P->pts) pts.push_back(glm::vec4(q.p, q.v));
+    return true;
+}
+
+}  // namespace vibe::npc

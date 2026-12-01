@@ -661,6 +661,7 @@ vec3 sample_sky(vec3 dir) {
 }
 
 #include "terrain_rm_noise_road.glsl"   // Noise, plateau weight, road distance
+#include "road_paving.glsl"           // the castle road's paving colour (shared with the stone bridge's deck, cube.frag)
 #include "terrain_rm_pebbles.glsl"   // Procedural pebbles, lake-bed stones, foam cells
 #include "terrain_rm_heightfield.glsl"   // Terrain height (FBM + ground relief) and the ray march against it
 #include "terrain_rm_shading_helpers.glsl"   // Normal, terrain / grass shadows, road weights, ground material, reflection marches

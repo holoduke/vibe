@@ -1,4 +1,13 @@
 #version 460
+#ifdef VIBE_PART_BATCH
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#include "part_batch.glsl"
+// cube_depth_batch.frag: the batched mesh parts' pre-pass - the level cross-fade's dither, the same
+// pixels as the colour pass keeps (part_batch.glsl part_lod_dither_drop).
+layout(location = 11) flat in uint vPartInst;
+#endif
 
 // Depth-only fragment shader. The depth pre-pass writes z but doesn't need a
 // color output — the rasterizer fills the depth buffer using the vertex
@@ -14,6 +23,10 @@
 layout(depth_less) out float gl_FragDepth;
 #endif
 void main() {
+#ifdef VIBE_PART_BATCH
+    part_batch_load(vPartInst);
+    if (part_lod_dither_drop(vPartInst, gl_FragCoord.xy)) discard;
+#endif
 #ifdef VIBE_REVZ
     gl_FragDepth = gl_FragCoord.z;
 #endif
