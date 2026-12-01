@@ -206,7 +206,7 @@ TEST_CASE("places: the shader's list holds all shapes, or the nearest in the fil
     float last = -1.0f;
     for (int k = 0; k < kGpuStamps; ++k) {
         REQUIRE(g.hb[k].x > last);                                 // the file's order
-        REQUIRE(std::abs(g.hb[k].x - 20.0f) <= 8.5f);             // the nearest to x = 20 km
+        REQUIRE(std::abs(g.hb[k].x - 20.0f) <= 0.5f * float(kGpuStamps) + 0.5f);      // the nearest to x = 20 km
         REQUIRE(int(g.hb[k].z) == k);                              // its outline's place in the list
         REQUIRE(g.shape[k].x == g.hb[k].x * 1000.0f);
         REQUIRE(g.round[k].x == 50.0f);
@@ -255,7 +255,7 @@ TEST_CASE("places: home's ground shapes are the launch site's and the tower's te
         else if (i % 3 == 1) wp = glm::vec2(1781.0f, 4036.0f) + glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * 500.0f;
         else wp = glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * 12000.0f;
         const float h = rnd() * 120.0f - 10.0f;
-        const float was = tower(pad(h, wp), wp), is = R.ground(h, wp.x, wp.y, R.tag("airfield"));      // (the airfield's shapes have their own test)
+        const float was = tower(pad(h, wp), wp), is = R.ground(h, wp.x, wp.y, R.tag("roadside"));      // (the airfield's and the station's shapes have their own tests)
         worst = std::max(worst, std::abs(was - is));
         changed += was != h ? 1 : 0;
     }
@@ -310,5 +310,75 @@ TEST_CASE("places: home's file gives the airfield the ground the code gave it", 
     // the shader's list holds every shape of home
     GpuStamps g;
     REQUIRE(R.fill_gpu(g, glm::vec2(0.0f)) == 0);
-    REQUIRE(int(g.info.x) == int(R.stamps().size()));
+    int seen = 0;
+    for (const Stamp& st : R.stamps()) seen += st.unseen ? 0 : 1;
+    REQUIRE(int(g.info.x) == seen);
+    REQUIRE(seen < int(R.stamps().size()));         // (the station's ground is walked on, not drawn)
+}
+
+// The station's terrace (terrain.cpp wm::station) and the woods' clearings (wm::forest's four
+// lines) as the code had them, against home's file.
+TEST_CASE("places: home's file gives the station its ground and every place its clearing in the woods", "[places]") {
+    std::ifstream in(VIBE_SOURCE_DIR "/assets/world/home.places");
+    REQUIRE(in.good());
+    std::stringstream ss;
+    ss << in.rdbuf();
+    Registry R;
+    std::string err;
+    REQUIRE(R.parse(ss.str(), &err));
+    auto sstep = [](float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
+    auto station_out = [](glm::vec2 wp) {
+        const glm::vec2 c(0.5f * (kStationRect[0] + kStationRect[2]), 0.5f * (kStationRect[1] + kStationRect[3]));
+        const glm::vec2 e(0.5f * (kStationRect[2] - kStationRect[0]), 0.5f * (kStationRect[3] - kStationRect[1]));
+        const glm::vec2 q = glm::max(glm::abs(wp - c) - e, glm::vec2(0.0f));
+        const float dx = q.x / (wp.x > c.x ? 5.0f : 22.0f), dz = q.y / 22.0f;
+        return std::min(std::sqrt(dx * dx + dz * dz), 1.0f);
+    };
+    auto station = [&](float h, glm::vec2 wp) {
+        if (std::abs(wp.x - 1614.5f) > 51.0f || std::abs(wp.y - 545.0f) > 61.0f) return h;
+        return glm::mix(kStationH, h, sstep(0.0f, 1.0f, station_out(wp)));
+    };
+    auto tower_out = [](glm::vec2 wp) {
+        auto out = [&](const float* r) {
+            const glm::vec2 c(0.5f * (r[0] + r[2]), 0.5f * (r[1] + r[3]));
+            const glm::vec2 e(0.5f * (r[2] - r[0]), 0.5f * (r[3] - r[1]));
+            return glm::length(glm::max(glm::abs(wp - c) - e, glm::vec2(0.0f)));
+        };
+        return std::min(std::min(out(kTowerRect), out(kHospitalRect)) / 45.0f, 1.0f);
+    };
+    auto woods_was = [&](glm::vec2 wp) {
+        float w = 1.0f;
+        if (std::abs(wp.x - 1614.5f) < 51.0f && std::abs(wp.y - 545.0f) < 61.0f) w *= sstep(0.3f, 1.0f, station_out(wp));
+        if (std::abs(wp.x - 1781.0f) < 143.0f && std::abs(wp.y - 4036.0f) < 182.0f) w *= sstep(0.25f, 0.9f, tower_out(wp));
+        w *= airfield::woods(wp.x, wp.y);
+        return w * sstep(150.0f, 230.0f, glm::distance(wp, glm::vec2(kLaunchSiteX, kLaunchSiteZ)));
+    };
+    const uint32_t af = R.tag("airfield");
+    uint32_t s = 31337u;
+    auto rnd = [&]() { s = s * 1664525u + 1013904223u; return float((s >> 8) & 0xFFFFu) / 65535.0f; };
+    const glm::vec2 near_[4] = { { 1614.5f, 545.0f }, { 1781.0f, 4036.0f }, { 800.0f, -430.0f }, { kLaunchSiteX, kLaunchSiteZ } };
+    float worst_g = 0.0f, worst_w = 0.0f;
+    int levelled = 0, cleared = 0, part = 0;
+    for (int i = 0; i < 400000; ++i) {
+        glm::vec2 wp = near_[size_t(i) % 4] + glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * (i % 4 == 2 ? 1900.0f : 700.0f);
+        if (i % 9 == 0) wp = glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * 12000.0f;
+        const float h = 20.0f + rnd() * 60.0f;
+        // (the station's ground alone: the launch site's reaches into its box, as it always did - both orders are the same there)
+        const float g_was = station(h, wp);
+        const float g_is = R.ground(h, wp.x, wp.y, af, R.tag("roadside"));
+        worst_g = std::max(worst_g, std::abs(g_was - g_is));
+        levelled += g_was != h ? 1 : 0;
+        const float w_was = woods_was(wp), w_is = R.woods(wp.x, wp.y);
+        worst_w = std::max(worst_w, std::abs(w_was - w_is));
+        cleared += w_was == 0.0f ? 1 : 0;
+        part += w_was > 0.0f && w_was < 1.0f ? 1 : 0;
+    }
+    REQUIRE(worst_g < 1e-3f);
+    REQUIRE(worst_w < 2e-3f);
+    REQUIRE(levelled > 2000);
+    REQUIRE(cleared > 20000);
+    REQUIRE(part > 5000);
+    // without the roadside places: the land as it was
+    REQUIRE(R.ground(30.0f, 1616.0f, 545.0f, R.tag("roadside")) == 30.0f);
+    REQUIRE(R.ground(30.0f, 1616.0f, 545.0f) == kStationH);
 }

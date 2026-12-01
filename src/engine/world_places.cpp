@@ -31,7 +31,21 @@ bool fail(std::string* error, int line, const std::string& what) {
 bool Registry::parse(std::string_view text, std::string* error) {
     std::vector<Place> places;
     std::vector<std::string> layer_names;
-    struct GroundStmt { uint32_t place; int line; int kind; float h, blend, h1; glm::vec2 a, b; float e0, e1; std::vector<std::string> with; };
+    struct GroundStmt { uint32_t place; int line; int kind; float h, blend, h1; glm::vec2 a, b; float e0, e1; std::vector<std::string> with; glm::vec4 side{0.0f}; bool unseen = false; };
+    // (`west 5` .. after a blend: that side's own distance)
+    const auto side_words = [](std::istringstream& ls, GroundStmt& g, std::string& kw, bool& more) {
+        more = bool(ls >> kw);
+        while (more && (kw == "west" || kw == "east" || kw == "north" || kw == "south" || kw == "unseen")) {
+            if (kw == "unseen") g.unseen = true;
+            else {
+                float m = 0.0f;
+                if (!(ls >> m) || !(m > 0.0f)) return false;
+                g.side[kw == "west" ? 0 : kw == "east" ? 1 : kw == "north" ? 2 : 3] = m;
+            }
+            more = bool(ls >> kw);
+        }
+        return true;
+    };
     std::vector<std::string> tag_names;
     std::vector<GroundStmt> grounds;
     auto layer_id = [&](const std::string& n) {
@@ -96,14 +110,31 @@ bool Registry::parse(std::string_view text, std::string* error) {
                 g.kind = Stamp::Sink;
                 if (!(ls >> g.h >> kw >> g.e0 >> g.e1) || kw != "feather" || !(g.e0 < g.e1) || g.e1 > 0.0f) return fail(error, ln, "ground sink <d> feather <e0> <e1> (e0 < e1 <= 0: metres from the edge, inside)");
             } else return fail(error, ln, "ground '" + kind + "': flat, slope or sink");
-            if (ls >> kw) {
+            bool more = false;
+            if (!side_words(ls, g, kw, more)) return fail(error, ln, "west | east | north | south <m> (m > 0)");
+            if ((g.side != glm::vec4(0.0f)) && g.kind != Stamp::Flat) return fail(error, ln, "a side's own blend: for `ground flat` only");
+            if (more) {
                 if (kw != "with") return fail(error, ln, "'" + kw + "' after the blend: with <place> ...");
                 std::string id;
                 while (ls >> id) g.with.push_back(id);
                 if (g.with.empty()) return fail(error, ln, "with: a place's name is missing");
             }
-            for (const GroundStmt& o : grounds) if (o.place == g.place) return fail(error, ln, "place " + p.id + ": a second ground");
+            for (const GroundStmt& o : grounds) if (o.place == g.place && o.kind != Stamp::Woods) return fail(error, ln, "place " + p.id + ": a second ground");
             grounds.push_back(std::move(g));
+        } else if (word == "woods") {
+            GroundStmt g{ uint32_t(places.size() - 1), ln, Stamp::Woods, 0.0f, 1.0f, 0.0f, glm::vec2(0.0f), glm::vec2(0.0f), 0.0f, 0.0f, {} };
+            std::string kw;
+            bool more = false;
+            if (!(ls >> g.h >> g.blend) || g.h < 0.0f || !(g.blend > g.h)) return fail(error, ln, "woods <d0> <d1> (0 <= d0 < d1)");
+            if (!side_words(ls, g, kw, more) || g.unseen || (more && kw != "with")) return fail(error, ln, "woods <d0> <d1> [west | east | north | south <m> ...] [with <place> ...]");
+            if (more) {
+                std::string id;
+                while (ls >> id) g.with.push_back(id);
+                if (g.with.empty()) return fail(error, ln, "with: a place's name is missing");
+            }
+            for (const GroundStmt& o : grounds) if (o.place == g.place && o.kind == Stamp::Woods) return fail(error, ln, "place " + p.id + ": a second woods");
+            grounds.push_back(std::move(g));
+            continue;
         } else if (word == "tag") {
             std::string t;
             if (!(ls >> t)) return fail(error, ln, "tag <word>");
@@ -126,6 +157,9 @@ bool Registry::parse(std::string_view text, std::string* error) {
         st.place = g.place; st.h = g.h; st.blend = g.blend;
         st.kind = g.kind; st.h1 = g.h1; st.a = g.a; st.b = g.b; st.e0 = g.e0; st.e1 = g.e1;
         st.tags = places[g.place].tags;
+        st.unseen = g.unseen;
+        // (a side without its own distance has the blend's)
+        if (g.side != glm::vec4(0.0f)) for (int q = 0; q < 4; ++q) st.side[q] = g.side[q] > 0.0f ? g.side[q] : g.blend;
         std::vector<const Place*> of{ &places[g.place] };
         for (const std::string& id : g.with) {
             const Place* w = nullptr;
@@ -134,7 +168,8 @@ bool Registry::parse(std::string_view text, std::string* error) {
             of.push_back(w);
         }
         glm::vec2 lo(1e30f), hi(-1e30f);
-        const float grow = g.kind == Stamp::Sink ? 0.0f : g.blend;      // (a sink changes nothing outside its outline)
+        float grow = g.kind == Stamp::Sink ? 0.0f : g.blend;            // (a sink changes nothing outside its outline)
+        for (int q = 0; q < 4; ++q) grow = (std::max)(grow, st.side[q]);
         for (const Place* q : of) {
             std::vector<std::pair<Shape, glm::vec4>> outs{ { q->shape, q->a } };
             outs.insert(outs.end(), q->more.begin(), q->more.end());
@@ -151,6 +186,7 @@ bool Registry::parse(std::string_view text, std::string* error) {
                 st.shapes.push_back(sh);
             }
         }
+        if (st.side != glm::vec4(0.0f)) for (const StampShape& sh : st.shapes) if (sh.round > 0.0f) return fail(error, g.line, "a side's own blend: for rect outlines only");
         st.box = glm::vec4(lo, hi);
         stamps.push_back(std::move(st));
     }
@@ -221,6 +257,23 @@ void Registry::index_stamps() {
     }
 }
 
+// How far outside a shape's outlines p lies, in blends (0 on them, 1 where the blend ends): by
+// the blend all round, or by each side's own distance.
+static float out_of(const Stamp& s, const glm::vec2& p) {
+    float o = 1e9f;
+    if (s.side == glm::vec4(0.0f)) {
+        for (const StampShape& sh : s.shapes)
+            o = (std::min)(o, (std::max)(glm::length(glm::max(glm::abs(p - sh.c) - sh.e, glm::vec2(0.0f))) - sh.round, 0.0f));
+        return o / s.blend;
+    }
+    for (const StampShape& sh : s.shapes) {
+        const glm::vec2 q = glm::max(glm::abs(p - sh.c) - sh.e, glm::vec2(0.0f));
+        const float dx = q.x / (p.x > sh.c.x ? s.side[1] : s.side[0]), dz = q.y / (p.y > sh.c.y ? s.side[3] : s.side[2]);
+        o = (std::min)(o, std::sqrt(dx * dx + dz * dz));
+    }
+    return o;
+}
+
 // (shaders/world_map.glsl wm_stamps: the same lines - keep in step. One rule for every shape, so
 //  "in step" is this one function, not one per place.)
 float Registry::ground(float h, float x, float z, uint32_t skip, uint32_t only) const {
@@ -229,7 +282,7 @@ float Registry::ground(float h, float x, float z, uint32_t skip, uint32_t only) 
     for (const uint16_t i : sg_[size_t(cz) * size_t(sg_nx_) + size_t(cx)]) {
         const Stamp& s = stamps_[i];
         if (x < s.box.x || z < s.box.y || x > s.box.z || z > s.box.w) continue;
-        if ((s.tags & skip) != 0u || (only != 0u && (s.tags & only) == 0u)) continue;
+        if (s.kind == Stamp::Woods || (s.tags & skip) != 0u || (only != 0u && (s.tags & only) == 0u)) continue;
         const glm::vec2 p(x, z);
         if (s.kind == Stamp::Sink) {
             // (metres to the nearest outline's edge, negative inside: the deepest inside of all)
@@ -243,10 +296,7 @@ float Registry::ground(float h, float x, float z, uint32_t skip, uint32_t only) 
             h -= s.h * (1.0f - t * t * (3.0f - 2.0f * t));
             continue;
         }
-        float o = 1e9f;
-        for (const StampShape& sh : s.shapes)
-            o = (std::min)(o, (std::max)(glm::length(glm::max(glm::abs(p - sh.c) - sh.e, glm::vec2(0.0f))) - sh.round, 0.0f));
-        const float t = std::clamp((std::min)(o / s.blend, 1.0f), 0.0f, 1.0f);
+        const float t = std::clamp((std::min)(out_of(s, p), 1.0f), 0.0f, 1.0f);
         float lv = s.h;
         if (s.kind == Stamp::Slope) {
             const glm::vec2 ab = s.b - s.a;
@@ -257,7 +307,23 @@ float Registry::ground(float h, float x, float z, uint32_t skip, uint32_t only) 
     return h;
 }
 
+// (shaders/world_map.glsl wm_level_woods: the same lines - keep in step)
+float Registry::woods(float x, float z) const {
+    if (sg_.empty() || x < sg_box_.x || z < sg_box_.y || x > sg_box_.z || z > sg_box_.w) return 1.0f;
+    const int cx = (std::min)(sg_nx_ - 1, int((x - sg_box_.x) / sg_cell_)), cz = (std::min)(sg_nz_ - 1, int((z - sg_box_.y) / sg_cell_));
+    float w = 1.0f;
+    for (const uint16_t i : sg_[size_t(cz) * size_t(sg_nx_) + size_t(cx)]) {
+        const Stamp& s = stamps_[i];
+        if (s.kind != Stamp::Woods || x < s.box.x || z < s.box.y || x > s.box.z || z > s.box.w) continue;
+        const float k0 = s.h / s.blend;
+        const float t = std::clamp(((std::min)(out_of(s, glm::vec2(x, z)), 1.0f) - k0) / (1.0f - k0), 0.0f, 1.0f);
+        w *= t * t * (3.0f - 2.0f * t);
+    }
+    return w;
+}
+
 uint32_t Registry::tag(std::string_view name) const {
+
     for (size_t i = 0; i < tag_names_.size(); ++i) if (tag_names_[i] == name) return 1u << i;
     return 0u;
 }
@@ -265,8 +331,8 @@ uint32_t Registry::tag(std::string_view name) const {
 int Registry::fill_gpu(GpuStamps& out, glm::vec2 near_xz) const {
     out = GpuStamps{};
     // which fit: all, or the nearest (by their boxes) - then in the file's order again
-    std::vector<uint32_t> pick(stamps_.size());
-    for (uint32_t i = 0; i < pick.size(); ++i) pick[i] = i;
+    std::vector<uint32_t> pick;
+    for (uint32_t i = 0; i < stamps_.size(); ++i) if (!stamps_[i].unseen) pick.push_back(i);
     auto dist = [&](uint32_t i) {
         const glm::vec4 b = stamps_[i].box;
         return glm::distance(near_xz, glm::clamp(near_xz, glm::vec2(b.x, b.y), glm::vec2(b.z, b.w)));
@@ -286,6 +352,11 @@ int Registry::fill_gpu(GpuStamps& out, glm::vec2 near_xz) const {
             out.p0[k] = glm::vec4(1.0f, s.h1, s.a.x, s.a.y);
             out.p1[k] = glm::vec4(ab, 1.0f / glm::dot(ab, ab), 0.0f);
         } else if (s.kind == Stamp::Sink) out.p0[k] = glm::vec4(2.0f, s.e0, s.e1, 0.0f);
+        else if (s.kind == Stamp::Woods) {
+            out.p0[k] = glm::vec4(3.0f, s.h / s.blend, 0.0f, 0.0f);
+            const glm::vec4 sd = s.side == glm::vec4(0.0f) ? glm::vec4(s.blend) : s.side;
+            out.p1[k] = glm::vec4(1.0f) / sd;
+        }
         out.box[k] = s.box;
         for (const StampShape& sh : s.shapes) { out.shape[sk] = glm::vec4(sh.c, sh.e); out.round[sk] = glm::vec4(sh.round, 0.0f, 0.0f, 0.0f); ++sk; }
         ++k;

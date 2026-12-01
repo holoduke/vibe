@@ -247,7 +247,6 @@ float wm_height_land(float a, vec2 wp, float wl) {
 }
 // The launch site: a level terrace on the coast east of home (the rocket's pad stands on it;
 // src/engine/terrain.cpp wm::pad and kLaunchSite* in terrain.h - keep in step).
-const vec2  wm_pad_c = vec2(1600.0, 830.0);      // (still named by wm_forest below: no woods there)
 // THE LEVEL'S GROUND SHAPES (src/engine/world_places.h; assets/world/home.places `ground`):
 // the terraces a level's places lay over the formula - the launch site's, the tower's and the
 // hospital's were functions here (wm_pad, wm_tower) with their numbers typed in. Now the
@@ -264,6 +263,7 @@ float wm_stamps(float h, vec2 wp) {
         vec4 b = scene.stamp_box[i];
         if (wp.x < b.x || wp.y < b.y || wp.x > b.z || wp.y > b.w) continue;
         vec4 hb = scene.stamp_hb[i], p0 = scene.stamp_p0[i];
+        if (p0.x > 2.5) continue;      // (a `woods` entry: wm_level_woods)
         int s0 = int(hb.z), s1 = s0 + int(hb.w);
         if (p0.x > 1.5) {       // a sink: the ground hb.x lower inside the outlines, feathered from p0.y to p0.z m from the edge
             float sd = 1e9;
@@ -292,47 +292,43 @@ float wm_stamps(float h, vec2 wp) {
     }
     return h;
 }
+// How much of the formula's woods is left at wp: none on a place that wants none (its `woods`
+// statement: nothing within hb.x of its outline, all back at hb.y - each side by its own
+// distance, p1). places::Registry::woods is the CPU's twin - KEEP IN STEP.
+float wm_level_woods(vec2 wp) {
+    float w = 1.0;
+    int n = int(scene.stamp_info.x);
+    for (int i = 0; i < n; ++i) {
+        vec4 p0 = scene.stamp_p0[i];
+        if (p0.x < 2.5) continue;
+        vec4 b = scene.stamp_box[i];
+        if (wp.x < b.x || wp.y < b.y || wp.x > b.z || wp.y > b.w) continue;
+        vec4 hb = scene.stamp_hb[i], p1 = scene.stamp_p1[i];
+        float o = 1e9;
+        int s0 = int(hb.z), s1 = s0 + int(hb.w);
+        for (int s = s0; s < s1; ++s) {
+            vec4 sh = scene.stamp_shape[s];
+            float rd = scene.stamp_round[s].x;
+            if (rd > 0.0) o = min(o, max(length(max(abs(wp - sh.xy) - sh.zw, vec2(0.0))) - rd, 0.0) * p1.x);
+            else {
+                vec2 q = max(abs(wp - sh.xy) - sh.zw, vec2(0.0));
+                o = min(o, length(q * vec2(wp.x > sh.x ? p1.y : p1.x, wp.y > sh.y ? p1.w : p1.z)));
+            }
+        }
+        float t = clamp((min(o, 1.0) - p0.y) / (1.0 - p0.y), 0.0, 1.0);
+        w *= t * t * (3.0 - 2.0 * t);
+    }
+    return w;
+}
 #else
 float wm_stamps(float h, vec2 wp) { return h; }
+float wm_level_woods(vec2 wp) { return 1.0; }
 #endif
-// The service station on the coast highway north of the launch site: a level rectangle
-// (src/engine/terrain.cpp wm::station and kStation* in terrain.h - keep in step). Toward the
-// road, on its east side, the ground comes back to the natural slope within a few metres - the
-// road's own shelf takes over there, and the ground under the road's centre line (which the
-// road's height is taken from) is not touched.
-const vec4  wm_st_rect = vec4(1586.0, 507.0, 1643.0, 583.0);       // x0, z0, x1, z1
-const float wm_st_h = 41.825;
-float wm_st_out(vec2 wp) {            // 0 on the rectangle .. 1 where the natural ground is back
-    vec2 c = 0.5 * (wm_st_rect.xy + wm_st_rect.zw), e = 0.5 * (wm_st_rect.zw - wm_st_rect.xy);
-    vec2 q = max(abs(wp - c) - e, vec2(0.0));
-    float dx = q.x / (wp.x > c.x ? 5.0 : 22.0), dz = q.y / 22.0;
-    return min(sqrt(dx * dx + dz * dz), 1.0);
-}
-float wm_station(float h, vec2 wp) {
-    if (abs(wp.x - 1614.5) > 51.0 || abs(wp.y - 545.0) > 61.0) return h;
-    return mix(wm_st_h, h, smoothstep(0.0, 1.0, wm_st_out(wp)));
-}
-// The airfield in the green valley north of the river (src/engine/airfield.h - KEEP IN STEP: the
-// rectangles, the level, the blend, the dip under the paving): a level terrace over three
-// rectangles, 66 m east of x = 1000 and rising 1 % westward, met by the natural ground over
-// 60 m; under the paving the ground lies 0.40 m down (the paved meshes cover it).
-const vec4 wm_af_box = vec4(40.0, -685.0, 1570.0, -190.0);
-const vec4 wm_af_t[3] = vec4[3](vec4(100.0, -410.0, 1455.0, -250.0), vec4(1030.0, -625.0, 1455.0, -410.0), vec4(1455.0, -440.0, 1510.0, -420.0));
-const vec4 wm_af_p[10] = vec4[10](vec4(120.0, -352.5, 1440.0, -307.5), vec4(1290.0, -460.0, 1310.0, -352.5), vec4(1050.0, -460.0, 1070.0, -352.5),
-                                vec4(1050.0, -460.0, 1310.0, -440.0), vec4(1070.0, -570.0, 1300.0, -460.0), vec4(1300.0, -436.0, 1505.0, -424.0),
-                                vec4(1300.0, -488.0, 1440.0, -436.0),
-                                vec4(1139.0, -616.0, 1217.0, -570.0), vec4(1349.6, -513.4, 1430.4, -490.6), vec4(1433.0, -421.0, 1448.0, -410.0));      // (the last three: under the buildings' floors)
-bool  wm_af_in(vec2 wp) { return wp.x > wm_af_box.x && wp.x < wm_af_box.z && wp.y > wm_af_box.y && wp.y < wm_af_box.w; }
-float wm_af_out(vec2 p, vec4 r) { return length(max(max(r.xy - p, p - r.zw), vec2(0.0))); }
-float wm_af_sd(vec2 p, vec4 r) { vec2 e = max(r.xy - p, p - r.zw); float m = max(e.x, e.y); return m > 0.0 ? wm_af_out(p, r) : m; }
-float wm_af_dist(vec2 wp) {           // metres from the terrace (1e9 far away)
-    if (!wm_af_in(wp)) return 1e9;
-    return min(min(wm_af_out(wp, wm_af_t[0]), wm_af_out(wp, wm_af_t[1])), wm_af_out(wp, wm_af_t[2]));
-}
-// (wm_airfield - the terrace, its rise, the dip under the paving - is gone: the airfield's ground
-//  is two of the level's shapes, wm_stamps above. wm_af_dist is still the woods' mask's.)
+// (wm_station, wm_airfield and their rectangles are gone: the places' ground and their "no woods"
+//  are the level's file's - wm_stamps, wm_level_woods. The station's terrace is not in the drawn
+//  ground at all: it stands on its own walls over the slope - `unseen` in the file.)
 #include "quarry_region.glsl"   // (the sandstone quarry: its pit, benches, ramp, yard - src/engine/quarry.h)
-float wm_height(float a, vec2 wp, float wl) { return wm_river(wm_station(qr_ground(wm_stamps(wm_height_land(a, wp, wl), wp), wp), wp), wp, wl); }
+float wm_height(float a, vec2 wp, float wl) { return wm_river(qr_ground(wm_stamps(wm_height_land(a, wp, wl), wp), wp), wp, wl); }
 
 // Where woods grow (0 = open ground, 1 = closed forest) at world position wp (m), for ground
 // height h, the ground normal's y, and the water level. One rule for the whole world: the far
@@ -351,9 +347,7 @@ float wm_forest(vec2 wp, float h, float ny, float wl) {
     float m = WM_NOISE(wp * 0.0011 + 3.7) * 0.55 + WM_NOISE(wp * 0.0043 + 17.0) * 0.30 + WM_NOISE(wp * 0.017 + 5.0) * 0.15;
     m += 0.10 * (1.0 - smoothstep(4.0, 25.0, alt));
     m += (WM_NOISE(wp * 0.00013 + 41.0) - 0.5) * 0.35;
-    if (abs(wp.x - 1614.5) < 51.0 && abs(wp.y - 545.0) < 61.0) band *= smoothstep(0.3, 1.0, wm_st_out(wp));      // (nor on the service station's plot)
-    if (wm_af_in(wp)) band *= smoothstep(15.0, 45.0, wm_af_dist(wp));                                                // (nor on the airfield, nor at its edge)
-    return band * smoothstep(0.37, 0.53, m) * smoothstep(150.0, 230.0, distance(wp, wm_pad_c));      // (no woods at the launch site)
+    return band * wm_level_woods(wp) * smoothstep(0.37, 0.53, m);      // (no woods on the level's places: the file's `woods`)
 }
 
 // ======================================================================

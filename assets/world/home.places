@@ -17,13 +17,17 @@
 #                                   the same, the level running from h0 to h1 along that line
 #   ground sink <d> feather <e0> <e1>
 #                                   the ground <d> m lower inside the outline (under paving)
+#   ... blend <m> [west|east|north|south <m>] [unseen]
+#                                   a side's own blend; unseen: walked on, not drawn
+#   woods <d0> <d1> [west|east|north|south <m>]
+#                                   no woods within d0 m of the outline, all of them back at d1
 #   tag <word>                      a name the code can leave a place's ground out by
 #   A place may have several `shape` lines: its outline is all of them.
 #
-# THE GROUND: the launch site's, the tower's and the airfield's are `ground` statements here.
-# The station's and the quarry's are still formulas in terrain.cpp and the shaders (the
-# station's is tied to the highway's ramp, the quarry is a pit with benches and a ramp): moving
-# one of THOSE here moves its model and its claims, not its ground.
+# THE GROUND: every place's is a `ground` statement here but the quarry's - a pit with benches
+# and a ramp, a formula in engine/quarry.h and shaders/quarry_region.glsl: moving the quarry
+# here moves its model and its claims, not its ground. (The station's ramp to the road is the
+# highway's: highway.cpp, kStationEdge.)
 
 place home_tile               # the 2 km round the castle: it has its own planting
   shape rect -1000 -1000 1000 1000
@@ -41,12 +45,18 @@ place service_station         # the station, mart and diner on the coast highway
   shape rect 1586 507 1643 583
   clear rocks 12
   at 1616 41.825 545
+  tag roadside
+  # (its plot stands on its own retaining walls over the slope: the ground the game walks on is
+  #  level here, the drawn ground is the slope - `unseen`. Toward the road, east, it gives way in 5 m.)
+  ground flat 41.825 blend 22 east 5 unseen
+  woods 6.6 22 east 5
 
 place launch_site             # the pad, its office and houses
   shape disc 1600 830 150
   clear rocks 80
   clear trees 0
   ground flat 36 blend 120
+  woods 0 80
 
 place office                  # by the launch pad
   shape rect 1580 736 1621 761
@@ -60,6 +70,7 @@ place tower                   # the tower's plot, 3.3 km south of the pad
   shape rect 1684 4020 1878 4172
   at 1768 66 4096
   ground flat 65.55 blend 45 with hospital      # 45 cm under the paving; one terrace with the hospital's plot
+  woods 11.25 40.5 with hospital
 
 place hospital                # north of the tower's plot, touching it
   shape rect 1720 3900 1878 4020
@@ -87,6 +98,7 @@ place airfield_terrace
   tag roadside
   tag airfield
   ground slope 66 at 1000 0 to 75 at 100 0 blend 60
+  woods 15 45
 
 # ... and under its paving and its buildings' floors the ground lies 40 cm lower (the slabs
 # cover it: nothing of the ground's relief or its plants comes up through them).

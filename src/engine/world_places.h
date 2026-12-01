@@ -34,6 +34,16 @@
 //                                  the ground <d> m lower inside the outline: all of <d> from
 //                                  e0 m inside its edge (negative: inside), none at e1 - the
 //                                  ground under paving, so nothing of it shows through the slab
+//     ... blend <m> [west <m>] [east <m>] [north <m>] [south <m>] [unseen]
+//                                  a flat ground's blend may differ by side (a plot whose east
+//                                  side meets a road within 5 m); `unseen`: the ground the game
+//                                  walks and builds on, NOT the drawn one - a place that stands
+//                                  on its own retaining walls over the natural slope (the
+//                                  service station) shows the slope, and has its floor's level
+//     woods <d0> <d1> [west|east|north|south <m> ...]
+//                                  NO WOODS on the place: none within d0 m of its outline, all
+//                                  of the formula's woods back at d1 (a side's own distance in
+//                                  place of d1 there)
 //   A place may have SEVERAL `shape` lines (discs and rects): its outline is all of them.
 //     tag <word>                   a name a caller can leave shapes out by ("the ground as it was
 //                                  before the roadside places": Registry::ground's skip)
@@ -68,7 +78,7 @@ struct Claim { int layer = -1; float margin = 0.0f; };
 struct StampShape { glm::vec2 c{0.0f}, e{0.0f}; float round = 0.0f; };
 // A ground shape: level at `h` on its outlines, the ground under it back `blend` m out.
 struct Stamp {
-    enum Kind : int { Flat = 0, Slope = 1, Sink = 2 };
+    enum Kind : int { Flat = 0, Slope = 1, Sink = 2, Woods = 3 };      // (Woods: not ground - how much of the formula's woods is left; h = d0, blend = d1)
     uint32_t place = 0;
     int      kind = Flat;
     uint32_t tags = 0;              // the place's tags (Registry::tag)
@@ -76,16 +86,18 @@ struct Stamp {
     float    h1 = 0.0f;                     // Slope: the level at `b`
     glm::vec2 a{0.0f}, b{0.0f};             // Slope: the line
     float    e0 = 0.0f, e1 = 0.0f;          // Sink: the feather (metres from the edge, negative inside)
+    glm::vec4 side{0.0f};                   // Flat, Woods: the blend toward west, east, north, south when they differ (all 0: `blend` all round)
+    bool     unseen = false;                // not in the shader's list (the drawn ground does not have it)
     std::vector<StampShape> shapes;
     glm::vec4 box{0.0f};            // x0, z0, x1, z1: outside it the stamp changes nothing
 };
 // What the shader reads (the scene constants' stamp_* fields; std140: every member a vec4).
-constexpr int kGpuStamps = 16, kGpuShapes = 24;
+constexpr int kGpuStamps = 24, kGpuShapes = 48;
 struct GpuStamps {
     glm::vec4 info{0.0f};                    // x: how many
     glm::vec4 hb[kGpuStamps];                // h (Sink: depth), blend, first shape, shapes
     glm::vec4 p0[kGpuStamps];                // kind, then Slope: h1, a.x, a.z; Sink: e0, e1
-    glm::vec4 p1[kGpuStamps];                // Slope: b - a (x, z), 1 / |b - a|^2
+    glm::vec4 p1[kGpuStamps];                // Slope: b - a (x, z), 1 / |b - a|^2. Woods: 1 / the blend toward w, e, n, s
     glm::vec4 box[kGpuStamps];
     glm::vec4 shape[kGpuShapes];             // c.x, c.z, e.x, e.z
     glm::vec4 round[kGpuShapes];             // x: the corners' radius
@@ -135,6 +147,8 @@ public:
     // `skip`: shapes of places with one of these tags are left out; `only` (if not 0): only
     // shapes of places with one of those.
     float ground(float h, float x, float z, uint32_t skip = 0, uint32_t only = 0) const;
+    // How much of the formula's woods is left at (x, z): 0 on a place that wants none .. 1.
+    float woods(float x, float z) const;
     // A tag's bit (0: no place has that tag).
     uint32_t tag(std::string_view name) const;
     const std::vector<Stamp>& stamps() const { return stamps_; }

@@ -344,41 +344,18 @@ inline float height_globe(float a, glm::vec2 hp, const glm::dvec3& G, float wl) 
 // terraces of the launch site and of the tower's and the hospital's plot were two functions
 // here (pad, tower) and two more in shaders/world_map.glsl. They are data now, and one rule
 // (places::Registry::ground; the shader's twin: wm_stamps).
+inline thread_local bool t_no_station = false;       // (world_ground_without_station: the land before the roadside places)
 inline float stamps(float h, glm::vec2 wp) {
     static const places::Registry& PL = places::home();
     // (the callers' switches, as tags: "the land as it was before the roadside places" - the
     //  highway plans its route on it - and "without the dip under the paving")
     static const uint32_t roadside = PL.tag("roadside"), paving = PL.tag("paving");
-    const uint32_t skip = (airfield::t_off ? roadside : 0u) | (airfield::t_no_dip ? paving : 0u);
+    const uint32_t skip = ((airfield::t_off || t_no_station) ? roadside : 0u) | (airfield::t_no_dip ? paving : 0u);
     return PL.ground(h, wp.x, wp.y, skip);
-}
-// The service station's terrace (shaders/world_map.glsl wm_station: keep in step).
-inline float station_out(glm::vec2 wp) {
-    const glm::vec2 c(0.5f * (kStationRect[0] + kStationRect[2]), 0.5f * (kStationRect[1] + kStationRect[3]));
-    const glm::vec2 e(0.5f * (kStationRect[2] - kStationRect[0]), 0.5f * (kStationRect[3] - kStationRect[1]));
-    const glm::vec2 q = glm::max(glm::abs(wp - c) - e, glm::vec2(0.0f));
-    const float dx = q.x / (wp.x > c.x ? 5.0f : 22.0f), dz = q.y / 22.0f;
-    return std::min(std::sqrt(dx * dx + dz * dz), 1.0f);
-}
-inline thread_local bool t_no_station = false;       // (world_ground_without_station)
-inline float station(float h, glm::vec2 wp) {
-    if (t_no_station) return h;
-    if (std::abs(wp.x - 1614.5f) > 51.0f || std::abs(wp.y - 545.0f) > 61.0f) return h;
-    return glm::mix(kStationH, h, sstep(0.0f, 1.0f, station_out(wp)));
-}
-// (the woods mask below still asks how far outside the tower's and the hospital's plots a point is:
-//  it goes onto the level's file with the woods, its shader twin with it - wm_forest)
-inline float tower_out(glm::vec2 wp) {            // 0 on the plot .. 1 where the natural ground is back, 45 m out
-    auto out = [&](const float* r) {
-        const glm::vec2 c(0.5f * (r[0] + r[2]), 0.5f * (r[1] + r[3]));
-        const glm::vec2 e(0.5f * (r[2] - r[0]), 0.5f * (r[3] - r[1]));
-        return glm::length(glm::max(glm::abs(wp - c) - e, glm::vec2(0.0f)));
-    };
-    return std::min(std::min(out(kTowerRect), out(kHospitalRect)) / 45.0f, 1.0f);
 }
 // (the level's shapes first: none of them reaches the airfield, the quarry or the station, so the
 //  order among those does not matter - the tower's terrace came after them before)
-inline float height(float a, glm::vec2 wp, float wl) { return river(station(quarry::ground(stamps(height_land(a, wp, wl), wp), wp.x, wp.y), wp), wp, wl); }      // (the airfield is among the level's shapes)
+inline float height(float a, glm::vec2 wp, float wl) { return river(quarry::ground(stamps(height_land(a, wp, wl), wp), wp.x, wp.y), wp, wl); }      // (the airfield is among the level's shapes)
 // (shaders/world_map.glsl wm_forest: keep in step)
 inline float forest(glm::vec2 wp, float h, float ny, float wl) {
     const float alt  = h - wl;
@@ -387,11 +364,10 @@ inline float forest(glm::vec2 wp, float h, float ny, float wl) {
     float m = noise(wp * 0.0011f + glm::vec2(3.7f)) * 0.55f + noise(wp * 0.0043f + glm::vec2(17.0f)) * 0.30f + noise(wp * 0.017f + glm::vec2(5.0f)) * 0.15f;
     m += 0.10f * (1.0f - sstep(4.0f, 25.0f, alt));
     m += (noise(wp * 0.00013f + glm::vec2(41.0f)) - 0.5f) * 0.35f;
-    float band2 = band;
-    if (std::abs(wp.x - 1614.5f) < 51.0f && std::abs(wp.y - 545.0f) < 61.0f) band2 *= sstep(0.3f, 1.0f, station_out(wp));      // (nor on the service station's plot)
-    if (std::abs(wp.x - 1781.0f) < 143.0f && std::abs(wp.y - 4036.0f) < 182.0f) band2 *= sstep(0.25f, 0.9f, tower_out(wp));     // (nor on the tower's, nor the hospital's)
-    band2 *= airfield::woods(wp.x, wp.y);                       // (nor on the airfield, nor at its edge)
-    return band2 * sstep(0.37f, 0.53f, m) * sstep(150.0f, 230.0f, glm::distance(wp, glm::vec2(kLaunchSiteX, kLaunchSiteZ)));
+    // (no woods on the level's places - the station, the tower, the airfield, the launch site were
+    //  named here: assets/world/home.places `woods`, places::Registry::woods; the shader: wm_level_woods)
+    static const places::Registry& PL = places::home();
+    return band * PL.woods(wp.x, wp.y) * sstep(0.37f, 0.53f, m);
 }
 inline float forest_globe(glm::vec2 hp, const glm::dvec3& G, float h, float ny, float wl) {
     const float wT = sstep(float(globe::kBlend0), float(globe::kBlend1), glm::length(hp));

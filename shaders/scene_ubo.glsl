@@ -246,12 +246,12 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     // stamp_info.x = how many; per stamp its level, blend, first outline, outlines, and the box
     // outside which it changes nothing; per outline its middle and half-sizes, and its corners' radius.
     vec4   stamp_info;
-    vec4   stamp_hb[16];
-    vec4   stamp_p0[16];     // x: 0 level, 1 slope (y: the level at its far end, zw: its near end), 2 sink (y, z: the feather)
-    vec4   stamp_p1[16];     // a slope's line (xy) and 1 / its length squared
-    vec4   stamp_box[16];
-    vec4   stamp_shape[24];
-    vec4   stamp_round[24];
+    vec4   stamp_hb[24];
+    vec4   stamp_p0[24];     // x: 0 level, 1 slope (y: the level at its far end, zw: its near end), 2 sink (y, z: the feather)
+    vec4   stamp_p1[24];     // a slope's line (xy) and 1 / its length squared
+    vec4   stamp_box[24];
+    vec4   stamp_shape[48];
+    vec4   stamp_round[48];
 } scene;
 
 #define SW_ON(bit) ((int(scene.water_wet.x + 0.5) & (bit)) != 0)
