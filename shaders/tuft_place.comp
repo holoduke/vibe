@@ -368,6 +368,7 @@ void main() {
         grows = rules.r; dryness = rules.g;
     }
     if (grows <= 0.02) return;                                                 // nothing grows here
+    if (P_CAP.w < 2.5 && sand_ground(xz) > 0.0) return;                        // (no grass, turf or flowers on the white sandstone's sand, its soft edge too - sandstone_region.glsl)
     float h  = ground_h(xz);
     const float e = 1.0;
     vec3  Nn = normalize(vec3(ground_h(xz - vec2(e, 0.0)) - ground_h(xz + vec2(e, 0.0)), 2.0 * e,

@@ -1,8 +1,8 @@
 #pragma once
-// WHITE SANDSTONE (2026-12-01): large areas of pale cross-bedded sandstone formations - slickrock
-// domes, a wind-scooped "wave" ridge, hoodoos, a butte, a mesa, an arch, fins, a honeycombed
-// (tafoni) block - in a sandstone country by the stream's lower valley and in stretches along
-// the river's banks. The kit: tools/rocks/make_formations.py --set sand -> assets/rocks/sand.rockf
+// WHITE SANDSTONE (2026-12-01): pale cross-bedded sandstone - slickrock domes, a low slickrock
+// spread, big rounded / layered boulders, a honeycombed (tafoni) block, now and then a butte - in
+// ONE sandstone country on the high plateau west of the castle (fourth pass: away from the river;
+// no pillars). The kit: tools/rocks/make_formations.py --set sand -> assets/rocks/sand.rockf
 // + sand_bake.bin (a sixth kit after the water-worn one; its bake carries the ALBEDO's key -
 // shaders/rock_form.glsl rf_sand_colour, normal index -11). The rule and the streaming:
 // rock_sandstone.cpp. Where it is (the ground turns sandy cream there too): sand_ground, twin of

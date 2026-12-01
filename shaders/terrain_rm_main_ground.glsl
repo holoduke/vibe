@@ -64,6 +64,9 @@
     //  stains the per-pixel path - softened by that pass - never showed)
     if (rm_baked && !water_only) lo_ok = rm_lo_shadow(rd, t, nor, lo_sh);
 #endif
+#ifdef VIBE_GSC_READ
+    g_rm_sun_cache_ok = rm_baked && !water_only;     // (the ground's cached sun visibility may stand for the far ray here: ground_sun_cache.glsl)
+#endif
     if (!rm_baked) {
     // Castle road: cobble normal map in road space, before any lighting.
     vec2 rm_road_uv, rm_road_dir;
@@ -382,9 +385,9 @@
                     // formations' own palette (sand_key_colour) from the strata in the world
                     // (sand_strata_key), at the ground's scale of albedo; the scan's grain at a third.
                     // (2026-12-01: it was the dark rock above - grey cliffs among the white formations)
-                    rm_cliff_sand = sand_ground(pos.xz);
+                    rm_cliff_sand = smoothstep(0.0, 0.35, sand_ground(pos.xz));     // (full in the country: its 28 m noise let the grey rock through - fourth pass)
                     if (rm_cliff_sand > 0.001) {
-                        vec3 sc = sand_key_colour(sand_strata_key(pos, nor, fp)) * 0.66 * mix(vec3(1.0), clamp(aK, vec3(0.6), vec3(1.5)), 0.33);
+                        vec3 sc = sand_key_colour(sand_strata_key(pos, nor, fp)) * 0.66 * mix(1.0, clamp(dot(aK, vec3(0.299, 0.587, 0.114)), 0.6, 1.5), 0.33);     // (the scan's luminance only - fourth pass)
                         rm_cliff_alb = mix(rm_cliff_alb, sc, rm_cliff_sand);
                     }
                 }
@@ -397,6 +400,13 @@
             float cav = mix(0.62, 1.10, smoothstep(0.15, 0.85, nD.a));  // pits darker, bumps a touch brighter
             gnd_det_h = clamp(nD.a, 0.0, 1.0) * dw; gnd_rockw = rockw;
             rm_det_tint = mix(vec3(1.0), clamp(mix(vec3(1.0), aD, 0.55), vec3(0.6), vec3(1.5)) * cav, dw);
+            // (2026-12-01, fourth pass - "the shaded sandstone slopes read grey-green mottled": on the
+            //  white sandstone's ground the scan gives only a little light and dark - its luminance,
+            //  at 40 % - never its own grey / green colour over the sandstone palette)
+            {
+                float sdw = smoothstep(0.35, 0.5, sand_ground(pos.xz));
+                if (sdw > 0.001) rm_det_tint = mix(rm_det_tint, vec3(mix(1.0, dot(rm_det_tint, vec3(0.299, 0.587, 0.114)), 0.4)), sdw);
+            }
         }
     }
 

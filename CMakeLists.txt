@@ -404,6 +404,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/private_state.cpp
     src/engine/vk_engine/terrain_patches.cpp
     src/engine/vk_engine/terrain_bake.cpp
+    src/engine/vk_engine/ground_sun.cpp
     src/engine/vk_engine/ground_fx.cpp
     src/engine/vk_engine/regions.cpp
     src/engine/vk_engine/sites.cpp
@@ -866,6 +867,19 @@ add_custom_command(
     COMMENT "Compiling shader terrain_bake.frag (baked ground texture variant)"
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${TR_BAKE_SPV})
+
+# The ground's cached sun visibility (VIBE_BAKE + VIBE_SUN_CACHE; shaders/ground_sun_cache.glsl,
+# vk_engine/ground_sun.cpp): the bake's texel walk, one shadow ray a texel - nothing of the material.
+set(TR_SUNC_SPV "${SHADER_OUTPUT_DIR}/ground_sun_cache.frag.spv")
+add_custom_command(
+    OUTPUT ${TR_SUNC_SPV}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+            -DVIBE_BAKE=1 -DVIBE_SUN_CACHE=1 -fshader-stage=frag
+            ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_SUNC_SPV}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
+    COMMENT "Compiling shader ground_sun_cache.frag (the ground's cached sun visibility)"
+    VERBATIM)
+list(APPEND COMPILED_SHADERS ${TR_SUNC_SPV})
 
 # The low-resolution march of the terrain (VIBE_MARCH_ONLY in the shader): the same source,
 # cut down to "how far can a ray go before the ground comes near" - one value per block of pixels.

@@ -802,6 +802,8 @@ void VulkanEngine::record_terrain_and_world(FrameData& frame) {
     // ---------- Pass 0.53: the baked ground texture - what is missing of it ----------
     update_terrain_bake(frame.command_buffer);
     prof_mark(frame.command_buffer, "terrain_bake");
+    update_ground_sun(frame.command_buffer);    // the still objects' sun shadow on far ground, kept (ground_sun.cpp)
+    prof_mark(frame.command_buffer, "ground_sun");
     // ---------- Pass 0.54: the ground's object effects (ground_fx.cpp): the capture of placed objects, the decals, their block ----------
     ground_fx_frame(frame.command_buffer);
     prof_mark(frame.command_buffer, "ground_fx");

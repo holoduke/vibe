@@ -279,7 +279,10 @@ void VulkanEngine::render_clutter_shadow(VkCommandBuffer cmd) {
             float qx = std::clamp(cam.x, c.mn.x, c.mx.x), qz = std::clamp(cam.z, c.mn.z, c.mx.z);
             return (qx - cam.x) * (qx - cam.x) + (qz - cam.z) * (qz - cam.z) < box_r * box_r;
         };
-        {
+        // (VIBE_CLUTTER_NO_STILL=1: the still casters - scatter stones, scree - left out, to measure their
+        //  share: everything else in these maps sways or moves, see the note at render_clutter_shadow's end)
+        static const bool kNoStill = std::getenv("VIBE_CLUTTER_NO_STILL") != nullptr;
+        if (!kNoStill) {
             VkBuffer b[2] = { scatter_.rock_mesh.vertex_buffer, scatter_.instance_buffer };
             vkCmdBindVertexBuffers(cmd, 0, 2, b, offs);
             vkCmdBindIndexBuffer(cmd, scatter_.rock_mesh.index_buffer, 0, VK_INDEX_TYPE_UINT32);

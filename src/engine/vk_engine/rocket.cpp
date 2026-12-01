@@ -31,6 +31,7 @@
 #include "engine/globe.h"
 #include "engine/net/net.h"
 #include "game/level.h"
+#include "engine/vk_engine/state/lights.h"     // (light_static_from_mesh: the buildings' lit windows and signs)
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
@@ -657,7 +658,7 @@ void VulkanEngine::place_office() {
     // clear of the apron (70 m) and of the tower.
     const glm::vec3 base(kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 86.0f);
     size_t tris = 0;
-    for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); world_.meshes.push_back(std::move(g.mesh)); }
+    for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its glazing's light at night: lights.cpp)
     int boxes = 0, lights = 0;
     if (FILE* fp = std::fopen("assets/office/office.col", "r")) {
         char line[160];
@@ -885,7 +886,7 @@ void VulkanEngine::place_gasstation() {
     if (groups.empty()) { log::warnf("[station] assets/gasstation/gasstation.mesh missing - no service station (blender -b --python tools/gasstation/make_gasstation.py)"); return; }
     const glm::vec3 base(kStationX, kStationH, kStationZ);
     size_t tris = 0;
-    for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); world_.meshes.push_back(std::move(g.mesh)); }
+    for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its neon signs light round them at night: lights.cpp)
     int boxes = 0, lights = 0, roofs = 0;
     if (FILE* fp = std::fopen("assets/gasstation/gasstation.col", "r")) {
         char line[160];
@@ -921,7 +922,7 @@ void VulkanEngine::place_gasstation() {
         else {
             const glm::vec3 tb(kTowerX, kTowerH, kTowerZ);
             size_t ttris = 0;
-            for (auto& g : tg) { ttris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, tb); world_.meshes.push_back(std::move(g.mesh)); }
+            for (auto& g : tg) { ttris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, tb); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its lit rooms light the plaza at night: lights.cpp)
             int tboxes = 0, tlights = 0;
             if (FILE* fp = std::fopen("assets/tower/tower.col", "r")) {
                 char line[160];
@@ -957,7 +958,7 @@ void VulkanEngine::place_gasstation() {
         else {
             const glm::vec3 hb(kHospitalX, kTowerH, kHospitalZ);
             size_t htris = 0;
-            for (auto& g : hg) { htris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, hb); world_.meshes.push_back(std::move(g.mesh)); }
+            for (auto& g : hg) { htris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, hb); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its lit wards and signs: lights.cpp)
             int hboxes = 0, hlights = 0, hways = 0;
             if (FILE* fp = std::fopen("assets/hospital/hospital.col", "r")) {
                 char line[160];

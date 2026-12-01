@@ -512,7 +512,7 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     float snow_aspect = clamp(nor.z * 30.0, -16.0, 16.0);
     float snowMask = smoothstep(80.0 - 20.0 * nz, 90.0, h - snow_aspect)
                    * smoothstep(0.3, 0.7, slope);
-    if (snowMask > 0.001) snowMask *= stream_snow_clear(pos.xz) * (1.0 - sand_ground(pos.xz));     // (none in the dry white sandstone country: sandstone_region.glsl)
+    if (snowMask > 0.001) snowMask *= stream_snow_clear(pos.xz) * sand_snow_keep(pos.xz);     // (none in the dry white sandstone country, thinning out in patches round it: sandstone_region.glsl)
     col = mix(col, snow, snowMask);
     float beachMask = smoothstep(2.5, 1.0, h) * smoothstep(0.5, 0.9, slope);
     col = mix(col, sand, rm_band(g_mat_h, 0.42, beachMask));       // (sand in the hollows first)
@@ -607,9 +607,15 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
             sandc *= mix(0.88, 1.08, sn3);
             float hollow = (g_mat_h >= 0.0 ? smoothstep(0.45, 0.15, g_mat_h) : 0.0) * 0.6 + smoothstep(0.45, 0.25, sn) * 0.4;
             sandc = mix(sandc, sandc * vec3(0.72, 0.66, 0.62), clamp(hollow, 0.0, 1.0) * 0.8);   // damp hollows
-            vec3  srock = mix(vec3(0.46, 0.36, 0.25), vec3(0.52, 0.38, 0.28), sn2) * mix(0.85, 1.05, sn);
+            // (2026-12-01, fourth pass - "the steep faces read grey": the slopes between the flats and
+            //  the cliffs were a dull brown mixed by sw, whose 28 m noise (0.62 .. 1) let the grey
+            //  rock show through. Now the layered cream sandstone itself - the formations' palette
+            //  from level strata in the world (sandstone_region.glsl sand_strata_key), as the cliffs
+            //  - at full weight once in the country.)
+            float sw_in = smoothstep(0.0, 0.35, sw);
+            vec3  srock = sand_key_colour(sand_strata_key(pos, nor, max(cam_d, 1.0) * 0.0016)) * 0.66 * mix(0.9, 1.06, sn);
             float flat_s = smoothstep(0.55, 0.85, slope);
-            col = mix(col, srock, sw * (1.0 - flat_s) * 0.85);
+            col = mix(col, srock, sw_in * (1.0 - flat_s));
             col = mix(col, sandc, rm_band(g_mat_h, 0.42, sw * flat_s * (1.0 - 0.5 * grass_amt)));
         }
     }

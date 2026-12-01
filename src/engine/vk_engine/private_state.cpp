@@ -37,6 +37,7 @@
 #include "engine/vk_engine/state/taa.h"
 #include "engine/vk_engine/state/taau.h"
 #include "engine/vk_engine/state/terrain_bake.h"
+#include "engine/vk_engine/state/ground_sun.h"
 #include "engine/vk_engine/state/ground_fx.h"
 #include "engine/vk_engine/state/terrain_patches.h"
 #include "engine/vk_engine/state/terrain_raymarch.h"
@@ -80,6 +81,7 @@ void VulkanEngine::alloc_private_state() {
     tr_ = new TerrainRaymarchState();
     tp_ = new TerrainPatchState();
     tb_ = new TerrainBakeState();
+    gsun_ = new GroundSunState();
     gfx_ = new GroundFxState();
     rg_ = new RegionState();
     voxel_ = new VoxelState();
@@ -121,6 +123,7 @@ void VulkanEngine::free_private_state() {
     delete tr_; tr_ = nullptr;
     delete tp_; tp_ = nullptr;
     delete tb_; tb_ = nullptr;
+    delete gsun_; gsun_ = nullptr;
     delete gfx_; gfx_ = nullptr;
     delete rg_; rg_ = nullptr;
     delete voxel_; voxel_ = nullptr;

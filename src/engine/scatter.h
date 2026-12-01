@@ -22,6 +22,8 @@
 
 namespace vibe {
 
+namespace rockf { float sand_ground(float x, float z); }     // (vk_engine/rock_sandstone.h: the white sandstone's sand - nothing grows on it)
+
 struct Heightmap;
 struct HeightmapParams;
 
@@ -121,6 +123,7 @@ struct ScatterParams {
         for (const auto& r : keep_rects) if (x > r.x && x < r.z && z > r.y && z < r.w) return true;
         if (wc::stream_distance(glm::vec2(x, z), water_level) < 0.8f) return true;      // (the stream's water: engine/water_course.h)
         if (airfield::grass_free(x, z)) return true;                                       // (the airfield's paving and floors: engine/airfield.h)
+        if (rockf::sand_ground(x, z) > 0.0f) return true;                                  // (the white sandstone's sand, its soft edge too: no flowers, ferns, tufts)
         return false;
     }
     // Optional extra keep-out (the castle road). Null = none.

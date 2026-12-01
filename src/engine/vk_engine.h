@@ -623,6 +623,14 @@ private:
     void terrain_bake_signature(const struct SceneUBO& d);  // hash what the material depends on (update_scene_ubo)
     void terrain_bake_invalidate();                         // the ground itself was changed
     void terrain_bake_redraw(float x0, float z0, float x1, float z1);   // ... inside this box only (chart x, z)
+    // The ground's cached sun visibility: the still objects' sun shadow per texel of the far levels
+    // of the ground's pictures (vk_engine/ground_sun.cpp; state: vk_engine/state/ground_sun.h;
+    // shaders/ground_sun_cache.glsl). The terrain pass reads it beyond the soft-shadow band.
+    struct GroundSunState;
+    GroundSunState* gsun_ = nullptr;
+    void init_ground_sun();
+    void destroy_ground_sun();
+    void update_ground_sun(VkCommandBuffer cmd);            // what is missing or stale of it (after update_terrain_bake)
     // Regions: stored ground (height tiles) anywhere on the planet, streamed round the camera
     // (vk_engine/regions.cpp; state: vk_engine/state/regions.h; engine/region_tile.h, engine/sector.h;
     // docs/ARCHITECTURE.md "Regions").
@@ -2147,6 +2155,10 @@ private:
     std::vector<std::pair<int, std::vector<CastleMeshGpu>>> site_retired_;
     std::vector<const CastleMeshGpu*> mesh_parts_now_;
     const std::vector<const CastleMeshGpu*>& mesh_parts_now();
+    // Of mesh_parts_now: the parts that can move (aircraft, cars, cockpit, bus), sorted - kept out of
+    // the cached sun shadows (sun_shadow.cpp, ground_sun.cpp) and of the TLAS's still-caster bit 0x40.
+    std::vector<const CastleMeshGpu*> mesh_parts_moving_;
+    bool mesh_part_moves(const CastleMeshGpu* gp) const;
     CastleMeshGpu make_mesh_part(const game::LevelMesh& lm);
     void destroy_mesh_parts(std::vector<CastleMeshGpu>& parts);
     // Breakable glass and the weapons' lenses (glass.cpp; its state is private to it:

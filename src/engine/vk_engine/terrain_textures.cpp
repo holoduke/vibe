@@ -766,20 +766,21 @@ void VulkanEngine::init_grass_mask_texture() {
                 }
         }
     }
-    // ... and thin in the white sandstone country (rock_sandstone.h sand_ground; the ground there is
-    // sandy cream - getMaterial): a few dry tufts left between the formations.
+    // ... and NONE in the white sandstone country (rock_sandstone.h sand_ground; the ground there is
+    // sandy cream - getMaterial): 2026-12-01, the owner: "no grass at all on the sand-coloured
+    // terrain", its soft edge too - gone from where the sand's tint begins (sw 0.04).
     if (!grass_mask_data_.empty() && !std::getenv("VIBE_NO_SANDSTONE_GROUND")) {
         const float cell = kWorldSide / float(dim);
         for (int mz = 0; mz < dim; ++mz) {
             const float wz = (float(mz) + 0.5f) * cell - 0.5f * kWorldSide;
-            if (wz < -160.0f || wz > 810.0f) continue;
+            if (wz < 90.0f || wz > 750.0f) continue;                // (sand_ground's reach)
             for (int mx = 0; mx < dim; ++mx) {
                 const float wx = (float(mx) + 0.5f) * cell - 0.5f * kWorldSide;
-                if (wx < -130.0f) continue;
+                if (wx < -790.0f || wx > -130.0f) continue;
                 const float sw = rockf::sand_ground(wx, wz);
                 if (sw <= 0.0f) continue;
                 uint8_t& r = grass_mask_data_[(size_t(mz) * dim + mx) * 2];
-                r = uint8_t(float(r) * (1.0f - 0.85f * glm::smoothstep(0.15f, 0.7f, sw)));
+                r = uint8_t(float(r) * (1.0f - glm::smoothstep(0.0f, 0.04f, sw)));
             }
         }
     }

@@ -747,6 +747,7 @@ float wt_foam_lift(vec2 p, float foot) {
     return scene.water_grid.y * f * f;
 }
 #include "terrain_rm_bake.glsl"   // The baked ground texture: its pictures and the read of them
+#include "ground_sun_cache.glsl"  // the ground's cached sun visibility: still objects' shadows on far ground (ground_sun.cpp)
 #include "ground_fx.glsl"         // the ground effects' block (ground_fx.cpp)
 #include "ground_lsd.glsl"        // the far ground's colour of placed objects (terrain_rm_main_light.glsl)
 #include "rock_breaker.glsl"      // the breaker pattern and the colour strip of steep rock, shared with the rock formations (terrain_rm_main_ground.glsl)
@@ -933,10 +934,20 @@ float rm_rt_sun_shadow(vec3 pos, vec3 nor, vec3 sunDir, float self_shadow) {
     if (scene.rt_flags.x != 0 && scene.rt_params.w > 1e-3 &&
         rt_lod_t < 0.999 && cam_dist_pos < 900.0 && self_shadow < 0.99 && !RMDBG(32)) {
         float far_w = 1.0 - smoothstep(700.0, 900.0, cam_dist_pos);
+        // (the still objects' part from the ground's cached sun visibility where it is made -
+        //  ground_sun_cache.glsl; what moves casts through the contact shadow there)
+        float far_v = -1.0;
+#ifdef VIBE_GSC_READ
+        far_v = gsc_read(pos, cam_dist_pos);
+#endif
+        float far_sh;
+        if (far_v >= 0.0) far_sh = (1.0 - far_v) * scene.rt_params.w * far_w;
+        else {
         vec3  fo = pos + nor * (0.15 + cam_dist_pos * 0.002) + sunDir * (0.3 + cam_dist_pos * 0.002);
         g_rq_leaf_solid = scene.season.w <= 0.02 && ((scene.rt_flags.x >> 2) & 3) >= 1;
-        float far_sh = any_hit_no_terrain(fo, sunDir, 220.0) ? scene.rt_params.w * far_w : 0.0;
+        far_sh = any_hit_no_terrain(fo, sunDir, 220.0) ? scene.rt_params.w * far_w : 0.0;
         g_rq_leaf_solid = false;
+        }
         dyn_shadow = mix(far_sh, dyn_shadow, rt_lod_t);
     }
     return dyn_shadow;
@@ -995,6 +1006,33 @@ void main() {
     vec2  bake_xz = (vec2(bake_i) + 0.5) * pc.model[0].z;
     float t = pc.model[0].w;
     g_bake_cam_d = t;
+#ifdef VIBE_SUN_CACHE
+    // The ground's cached sun visibility (ground_sun_cache.glsl; vk_engine/ground_sun.cpp): this
+    // texel's ground, one ray toward the sun against the still objects - the far ray of
+    // rm_rt_sun_shadow, from the same place. model[1].xy: the distances from the eye this level is
+    // made for (outside them: 0, "not made" - the terrain pass traces there itself).
+    {
+        float v = 0.0;
+        vec2  dxz = bake_xz - scene.camera_pos.xz;
+        if (dot(dxz, dxz) <= pc.model[1].y * pc.model[1].y && scene.sun_direction.y > 0.0) {
+            vec3  sp = vec3(bake_xz.x, rm_patch_height(bake_xz, t, false), bake_xz.y);
+            float d3 = distance(sp, scene.camera_pos.xyz);
+            if (d3 >= pc.model[1].x && d3 <= pc.model[1].y) {
+                float e  = max(pc.model[0].z, 0.25);
+                float hx = rm_patch_height(bake_xz + vec2(e, 0.0), t, false);
+                float hz = rm_patch_height(bake_xz + vec2(0.0, e), t, false);
+                vec3  nr = normalize(vec3(sp.y - hx, e, sp.y - hz));
+                vec3  L  = scene.sun_direction.xyz;
+                vec3  fo = sp + nr * (0.15 + d3 * 0.002) + L * (0.3 + d3 * 0.002);
+                g_rq_leaf_solid = scene.season.w <= 0.02 && ((scene.rt_flags.x >> 2) & 3) >= 1;
+                v = gsc_any_hit(fo, L, 220.0) ? 1.0 / 255.0 : 1.0;
+                if (pc.model[1].z > 0.5) v = 1.0 / 255.0;      // (VIBE_TEST_GROUND_SUN=1: all "shadowed" - to see where it is read)
+            }
+        }
+        outColor = vec4(v, 0.0, 0.0, 1.0);
+        return;
+    }
+#endif
     vec3  rd = vec3(0.0, -1.0, 0.0);
     vec3  ro = vec3(bake_xz.x, rm_patch_height(bake_xz, t, false) + t, bake_xz.y);
     bool  water_on = scene.water_params.x > 0.5, water_only = false;

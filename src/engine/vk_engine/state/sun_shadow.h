@@ -39,6 +39,27 @@ struct VulkanEngine::SunShadowState {
     VkPipelineLayout shadow_pipeline_layout = VK_NULL_HANDLE;
     VkShaderModule   shadow_vert_module = VK_NULL_HANDLE;
     glm::mat4       shadow_light_vp = glm::mat4(1.0f);
+    // The still casters' cache (sun_shadow.cpp "THE CACHE"; opt-in, VIBE_SHADOW_CACHE=1): a second
+    // depth picture of the map's size holding only what does not move, laid out by world texel
+    // modulo its size (a texel's place is its index in the light's frame); the map itself is a
+    // copy of the window round the camera plus the moving casters drawn on top. The light's frame
+    // (sun direction, the origin along it) is held until the sun turns past a small angle.
+    VkImage         cache_image = VK_NULL_HANDLE;
+    VmaAllocation   cache_alloc = nullptr;
+    VkImageView     cache_view = VK_NULL_HANDLE;
+    VkImageLayout   cache_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    bool            cache_frame_ok = false;         // the held light frame below is set
+    glm::vec3       cache_sun{0.0f}, cache_r{1.0f, 0.0f, 0.0f}, cache_u{0.0f, 1.0f, 0.0f};
+    float           cache_d0 = 0.0f, cache_half = 0.0f, cache_texel = 0.0f;
+    int             cache_dim = 0;
+    glm::ivec2      cache_win{0};                   // the map's window: its first world texel (column, row)
+    bool            cache_s_valid = false;          // the cache holds the still casters for cache_s_win
+    glm::ivec2      cache_s_win{0};
+    bool            cache_l_valid = false;          // the map holds the cache's window cache_l_win (+ moving casters)
+    glm::ivec2      cache_l_win{0};
+    std::vector<glm::ivec4> cache_dyn;              // map texel rectangles the moving casters were drawn into last time
+    bool            cache_dyn_all = false;          // ... or anywhere (the rocket: no box known)
+    uint32_t        cache_full = 0, cache_strips = 0, cache_redraws = 0;      // (VIBE_LOG_SHADOW_CACHE)
     VkShaderModule         shafts_frag_module = VK_NULL_HANDLE;  // compose.frag -DSUN_SHAFTS
     VkPipeline             shafts_pipeline = VK_NULL_HANDLE;
     bool                   shafts_prepass_ran = false;           // this frame: compose skips its own shafts

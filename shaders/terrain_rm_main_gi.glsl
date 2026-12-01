@@ -204,7 +204,20 @@
     // Under trees / beside objects the sky is partly covered as well: the
     // shadow of a canopy takes most of the sky fill with it (a forest
     // floor is dark, an open slope in the shade of a hill is not).
-    lin += amb * scene.sky_color.rgb * 0.75 * ao_shaped * mix(1.0, 0.30, dyn_shadow);
+    // (2026-12-01, fourth pass: in the white sandstone country the lower half of a sloping face's
+    //  hemisphere is the warm sand ground, not more sky - the fill there takes the sand's light by
+    //  the share of the hemisphere the ground fills (0 flat .. 0.5 upright), the sky's brightness
+    //  kept: the shaded slopes read cream, not blue-grey. The objects' bounce: deferred_lighting.frag.)
+    vec3 rm_fill = scene.sky_color.rgb;
+    {
+        float sfw = smoothstep(0.35, 0.5, sand_ground(pos.xz)) * 0.5 * (1.0 - clamp(nor.y, 0.0, 1.0));
+        if (sfw > 0.001) {
+            const vec3 kSandBounce = vec3(0.62, 0.51, 0.37);
+            float skl = dot(rm_fill, vec3(0.299, 0.587, 0.114));
+            rm_fill = mix(rm_fill, kSandBounce * (skl / dot(kSandBounce, vec3(0.299, 0.587, 0.114))), sfw);
+        }
+    }
+    lin += amb * rm_fill * 0.75 * ao_shaped * mix(1.0, 0.30, dyn_shadow);
     lin += fre * scene.sky_color.rgb * 0.25 * ao_shaped;
 
     // Dynamic point light (muzzle flash or the brightest explosion, same UBO
@@ -288,7 +301,12 @@
             //  light_list.glsl vl_select)
             int K = vl_K();
             if (K < 0) K = (scene.rt_flags.x & 2) != 0 ? 1 : 2;
-            li_n = vl_select(pos, nor, nor, K, vl_ign(gl_FragCoord.xy, scene.rt_flags.w, 0.0), sh_i, sh_w);
+            // (with the light tree - every light of the world - the light sprites too, summed:
+            //  windows, signs, and every light seen from beyond the far band; vl_select_ex)
+            vec3 vl_spr; int vl_pk; float vl_ws, vl_pp;
+            li_n = vl_select_ex(pos, nor, nor, K, vl_ign(gl_FragCoord.xy, scene.rt_flags.w, 0.0),
+                                vl_ign(gl_FragCoord.xy, scene.rt_flags.w * 5, 23.0), sh_i, sh_w, vl_spr, vl_pk, vl_ws, vl_pp);
+            lin += vl_spr;
         } else {
             li_n = int(scene.lamp_info.y + 0.5);
         }

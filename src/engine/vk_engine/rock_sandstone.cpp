@@ -6,9 +6,9 @@
 //   1. CANDIDATES on a 12 m grid over the world, each moved by a hash within its square; one is
 //      ACTIVE with a chance of 0.45 w^2, w = sand_ground there (the country's core: one in three
 //      squares; its frayed edge and the river's stretches: fewer);
-//   2. its PIECE by hash: in the core (w > 0.7) one in ten a mesa, one in eight a butte; else
-//      domes, low slickrock spreads, the wave ridge, fins, hoodoos, a tall hoodoo, the arch, the
-//      honeycombed block; size 0.75 - 1.25 (the mesa and butte 0.7 - 1.05), turned at random;
+//   2. its PIECE by hash: in the core (w > 0.7) one in twelve a butte; else (fourth pass: big
+//      boulders only, no pillars) domes, low slickrock spreads, the four boulders (round, block,
+//      split, pile), the honeycombed block; size 0.75 - 1.25 (the butte 0.7 - 1.05), turned at random;
 //   3. its SITE: not where the caller says no (roads' corridors, buildings, the castle, the
 //      station, the airfield, the launch site: Env::blocked), not within 5 m of the river's
 //      waterline or 4 m of the stream, no part of its footprint in the water, not on ground
@@ -103,7 +103,7 @@ bool candidate(int ix, int iz, Cand& k) {
     const float pk = h01(hash_u(h, 3u, 0u)), ps = h01(hash_u(h, 4u, 0u));
     int tier = kMid;
     if (w > 0.7f && pk < 0.10f && g_mesa >= 0) { k.piece = g_mesa; tier = kBig; }
-    else if (w > 0.7f && pk < 0.225f && g_butte >= 0) { k.piece = g_butte; tier = kBig; }
+    else if (w > 0.7f && pk < 0.08f && g_butte >= 0) { k.piece = g_butte; tier = kBig; }
     else {
         float tot = 0.0f;
         for (const Kind& K : g_kinds) tot += K.weight;
@@ -216,33 +216,12 @@ uint32_t take_slot(const Inst& in) {
 }  // namespace
 
 float sand_ground(float x, float z) {
-    if (x < -120.0f || x > 2150.0f || z < -150.0f || z > 800.0f) return 0.0f;
+    // (2026-12-01, fourth pass: ONE lobe on the high plateau west of the castle - not by the river)
+    if (x < -780.0f || x > -140.0f || z < 100.0f || z > 740.0f) return 0.0f;
     const glm::vec2 p(x, z);
-    const float r = glm::distance(p, glm::vec2(830.0f, 240.0f));
-    const float e = 230.0f + 140.0f * (sg_vn(p * (1.0f / 150.0f) + glm::vec2(5.3f, 1.7f)) - 0.5f);
-    const float A = 1.0f - sstep(e - 60.0f, e, r);
-    // (the river's course and the metres down it to each point - river_line.glsl kRivCum; made once, thread-safe)
-    struct Course { const glm::vec2* p = nullptr; int n = 0; float cum[64] = {}; };
-    static const Course C = [] {
-        Course c;
-        c.n = std::min(world_river_course(c.p), 64);
-        for (int i = 1; i < c.n; ++i) c.cum[i] = c.cum[i - 1] + glm::distance(c.p[i - 1], c.p[i]);
-        return c;
-    }();
-    const glm::vec2* R = C.p;
-    const int n = C.n;
-    const float* cum = C.cum;
-    float best = 1e9f, s = 0.0f;
-    for (int i = 0; i + 1 < n; ++i) {
-        const glm::vec2 a = R[i], ab = R[i + 1] - a;
-        const float t = std::clamp(glm::dot(p - a, ab) / glm::dot(ab, ab), 0.0f, 1.0f);
-        const float d = glm::length(p - a - ab * t);
-        if (d < best) { best = d; s = cum[i] + t * (cum[i + 1] - cum[i]); }
-    }
-    const float dr = best + 20.0f * (sg_vn(p * (1.0f / 40.0f) + glm::vec2(2.2f, 8.1f)) - 0.5f);
-    const float band = sstep(14.0f, 22.0f, best) * (1.0f - sstep(50.0f, 75.0f, dr));
-    const float stretch = sstep(0.42f, 0.58f, sg_vn(glm::vec2(s * (1.0f / 260.0f), 3.7f))) * sstep(400.0f, 500.0f, s) * (1.0f - sstep(1950.0f, 2050.0f, s));
-    const float w = std::max(A, band * stretch);
+    const float r = glm::distance(p, glm::vec2(-460.0f, 420.0f));
+    const float e = 200.0f + 120.0f * (sg_vn(p * (1.0f / 150.0f) + glm::vec2(5.3f, 1.7f)) - 0.5f);
+    const float w = 1.0f - sstep(e - 60.0f, e, r);
     return std::clamp(w * glm::mix(0.62f, 1.0f, sg_vn(p * (1.0f / 28.0f) + glm::vec2(11.1f, 4.2f))), 0.0f, 1.0f);
 }
 
@@ -250,14 +229,15 @@ bool load_sand_kit(const char* path) {
     if (!load_kit(path, true, &g_base) || g_base < 0) { g_base = -1; return false; }
     // (name, tier, chance among the common pieces)
     static const struct { const char* name; int tier; float w; } kCommon[] = {
-        { "sand_dome", kMid, 0.18f }, { "sand_pavement", kMid, 0.16f }, { "sand_wave", kMid, 0.12f }, { "sand_fins", kMid, 0.10f },
-        { "sand_arch", kMid, 0.06f }, { "sand_hoodoos", kSmall, 0.14f }, { "sand_hoodoo_tall", kSmall, 0.08f }, { "sand_tafoni", kSmall, 0.16f },
+        // (2026-12-01, fourth pass - the owner: "no pillars, only big boulders": the hoodoos, the tall
+        //  hoodoo, the fins, the arch and the wave are out; the mesa too. Big rounded / blocky pieces.)
+        { "sand_dome", kMid, 0.18f }, { "sand_pavement", kMid, 0.16f }, { "sand_tafoni", kSmall, 0.14f },
+        { "sand_boulder_round", kSmall, 0.16f }, { "sand_boulder_block", kSmall, 0.14f }, { "sand_boulder_split", kSmall, 0.11f }, { "sand_boulder_pile", kSmall, 0.11f },
     };
     g_kinds.clear(); g_mesa = g_butte = -1;
     for (size_t p = size_t(g_base); p < kit().size(); ++p) {
         const std::string& nm = kit()[p].name;
-        if (nm == "sand_mesa") g_mesa = int(p);
-        else if (nm == "sand_butte") g_butte = int(p);
+        if (nm == "sand_butte") g_butte = int(p);
         else for (const auto& c : kCommon) if (nm == c.name) g_kinds.push_back({ int(p), c.tier, c.w });
     }
     if (g_kinds.empty() && g_mesa < 0 && g_butte < 0) { g_base = -1; return false; }

@@ -3,19 +3,14 @@
 // getMaterial) and the sandstone formations stand on it (src/engine/vk_engine/rock_sandstone.cpp
 // places them by the same rule). CPU twin: rockf::sand_ground (rock_sandstone.cpp) - KEEP THE TWO
 // IN STEP (constants, hashes and order of operations).
-//   * THE SANDSTONE COUNTRY: a lobe round (830, 240), about 230 m across its radius, its edge bent
-//     by +-70 m of a 150 m noise, faded over 60 m - the lower valley of the stream and the slopes
-//     north of the river there;
-//   * THE RIVER'S BANKS: 16 - 70 m from the river's course line, in stretches (a slow noise along
-//     the course decides which), not by the castle's lake (s < 450 m) nor by the mouth (s > 2050 m);
-//   * broken up by a 28 m noise (patches of plain ground between).
+//   * THE SANDSTONE COUNTRY (2026-12-01, fourth pass - the owner: "not by the river, one area further
+//     up"): ONE lobe on the high plateau west of the castle, round (-460, 420), about 200 m across
+//     its radius, its edge bent by +-60 m of a 150 m noise, faded over 60 m - 480 m from the river,
+//     clear of the castle, its lake, its lane, the airfield and every road; the river's banks and the
+//     stream's valley are plain ground again;
+//   * broken up by a 28 m noise (patches of paler and darker sand).
 #ifndef SANDSTONE_REGION_GLSL
 #define SANDSTONE_REGION_GLSL
-// (the river's course: river_line.glsl's wm_riv / kRivCum, copied under names of its own - some
-//  shaders that include this one define those names themselves without the include guard)
-const vec2 sg_riv[26] = vec2[26](vec2(62.0, 36.0), vec2(86.0, 70.0), vec2(100.0, 112.0), vec2(96.0, 170.0), vec2(74.0, 228.0), vec2(56.0, 290.0), vec2(22.0, 350.0), vec2(48.0, 406.0), vec2(150.0, 412.0), vec2(248.0, 470.0), vec2(344.0, 536.0), vec2(410.0, 628.0), vec2(504.0, 634.0), vec2(600.0, 570.0), vec2(696.0, 536.0), vec2(792.0, 474.0), vec2(888.0, 456.0), vec2(984.0, 456.0), vec2(1080.0, 410.0), vec2(1176.0, 410.0), vec2(1272.0, 486.0), vec2(1368.0, 552.0), vec2(1464.0, 584.0), vec2(1600.0, 604.0), vec2(1752.0, 616.0), vec2(1950.0, 620.0));
-const float sg_cum[26] = float[26](0.0, 41.6, 85.9, 144.0, 206.1, 270.6, 339.6, 401.3, 503.5, 617.4, 733.9, 847.1, 941.3, 1056.7, 1158.5, 1272.8, 1370.5, 1466.5, 1572.9, 1668.9, 1791.4, 1907.9, 2009.1, 2146.5, 2299.0, 2497.0);
-
 float sg_h21(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
@@ -27,23 +22,27 @@ float sg_vn(vec2 p) {
     return mix(mix(sg_h21(i), sg_h21(i + vec2(1.0, 0.0)), f.x), mix(sg_h21(i + vec2(0.0, 1.0)), sg_h21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 float sand_ground(vec2 p) {
-    // (far from both: nothing - the course runs x 22 .. 1950, z 36 .. 634)
-    if (p.x < -120.0 || p.x > 2150.0 || p.y < -150.0 || p.y > 800.0) return 0.0;
-    float r = length(p - vec2(830.0, 240.0));
-    float e = 230.0 + 140.0 * (sg_vn(p * (1.0 / 150.0) + vec2(5.3, 1.7)) - 0.5);
-    float A = 1.0 - smoothstep(e - 60.0, e, r);
-    float best = 1e9, s = 0.0;
-    for (int i = 0; i < 25; ++i) {
-        vec2 a = sg_riv[i], b = sg_riv[i + 1], ab = b - a;
-        float t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
-        float d = length(p - a - ab * t);
-        if (d < best) { best = d; s = sg_cum[i] + t * (sg_cum[i + 1] - sg_cum[i]); }
-    }
-    float dr = best + 20.0 * (sg_vn(p * (1.0 / 40.0) + vec2(2.2, 8.1)) - 0.5);
-    float band = smoothstep(14.0, 22.0, best) * (1.0 - smoothstep(50.0, 75.0, dr));
-    float stretch = smoothstep(0.42, 0.58, sg_vn(vec2(s * (1.0 / 260.0), 3.7))) * smoothstep(400.0, 500.0, s) * (1.0 - smoothstep(1950.0, 2050.0, s));
-    float w = max(A, band * stretch);
+    // (outside the lobe's reach: nothing)
+    if (p.x < -780.0 || p.x > -140.0 || p.y < 100.0 || p.y > 740.0) return 0.0;
+    float r = length(p - vec2(-460.0, 420.0));
+    float e = 200.0 + 120.0 * (sg_vn(p * (1.0 / 150.0) + vec2(5.3, 1.7)) - 0.5);
+    float w = 1.0 - smoothstep(e - 60.0, e, r);
     return clamp(w * mix(0.62, 1.0, sg_vn(p * (1.0 / 28.0) + vec2(11.1, 4.2))), 0.0, 1.0);
+}
+
+// HOW MUCH OF THE SNOW IS LEFT round the sandstone country (2026-12-01, fourth pass - "the snow
+// stops abruptly at the area's edge"): the country lies just below the snow, so the snow thins out
+// over ~150 m outside its edge (a 45 m noise bends that band by +-35 m) and ends in PATCHES, not a
+// veil: a patch noise (9 m and 3 m) against the band's weight - where the band is half done, half
+// the ground is white, the rest bare. 1 = all the snow, 0 = none (the country itself).
+float sand_snow_keep(vec2 p) {
+    if (p.x < -1000.0 || p.x > 80.0 || p.y < -120.0 || p.y > 960.0) return 1.0;
+    float r = length(p - vec2(-460.0, 420.0));
+    float e = 200.0 + 120.0 * (sg_vn(p * (1.0 / 150.0) + vec2(5.3, 1.7)) - 0.5);       // (sand_ground's edge)
+    float d = r - e + 70.0 * (sg_vn(p * (1.0 / 45.0) + vec2(7.3, 2.9)) - 0.5);        // metres past the edge
+    float freeb = 1.0 - smoothstep(-50.0, 150.0, d);                                    // 1 inside .. 0 150 m out
+    float patchn = 0.7 * sg_vn(p * (1.0 / 9.0) + vec2(1.9, 6.4)) + 0.3 * sg_vn(p * (1.0 / 3.0) + vec2(8.2, 0.7));
+    return clamp((patchn - mix(-0.25, 1.15, freeb)) * 6.0 + 0.5, 0.0, 1.0);
 }
 
 // THE SANDSTONE'S COLOUR KEY -> colour (the formations' scale of albedo; rock_form.glsl rf_sand_colour

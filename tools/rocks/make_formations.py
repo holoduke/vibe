@@ -1355,16 +1355,71 @@ def blockout_sand_fins(rng, seed):
     return bm, [], {}
 
 
+# BIG BOULDERS (2026-12-01, fourth pass - the owner: "no pillars, only big boulders"): rounded,
+# layered, wind-worn blocks of 4 - 12 m - the beds show as ribs and ledges on them, the wind has
+# scooped their feet and rounded every edge.
+@sand(set=1.3, lam=0.14, lam_amp=0.045, bound_amp=0.11, set_amp=0.30, scoop=4.5, scoop_amp=0.45, round=24, pot=0.4, dense=2500000, lods=(40000, 9000, 2000))
+def blockout_sand_boulder_round(rng, seed):
+    """A BIG ROUNDED BOULDER, 9 x 7 m, 5.5 m high: one worn mass with a smaller one grown into its
+    side, its foot scooped by the wind."""
+    bm = bmesh.new()
+    lump(bm, rng, (0.0, 0.0, 1.8), (4.6, 3.6, 3.4), chops=4, sub=5, r=(rng.uniform(-0.05, 0.05), rng.uniform(-0.05, 0.05), rng.uniform(-3.0, 3.0)))
+    lump(bm, rng, (3.2, 1.6, 0.8), (2.6, 2.2, 2.2), chops=3, sub=4, r=(0.0, 0.0, rng.uniform(-3.0, 3.0)))
+    cuts = [cutter_ball("s0", rng, (-1.0, -4.3, 0.6), (3.2, 1.6, 1.4), seed=seed)]
+    return bm, cuts, {}
+
+
+@sand(set=1.1, lam=0.15, lam_amp=0.04, bound_amp=0.12, set_amp=0.45, scoop=5.0, scoop_amp=0.4, round=12, tafoni=0.18, cell=0.7, dense=2500000, lods=(40000, 9000, 2000))
+def blockout_sand_boulder_block(rng, seed):
+    """A LAYERED BLOCK, 11 x 7 m, 6.5 m high: a squared mass of beds, a narrower tier on it, the
+    soft beds eaten back into ledges."""
+    bm = bmesh.new()
+    lump_m(bm, rng, Matrix.Translation(Vector((0.0, 0.0, 2.0))) @ Matrix.Rotation(rng.uniform(-0.05, 0.05), 4, "X") @ Matrix.Rotation(rng.uniform(-3.0, 3.0), 4, "Z"),
+           (5.6, 3.6, 3.2), chops=6, sub=4, boxy=0.55)
+    lump_m(bm, rng, Matrix.Translation(Vector((0.8, 0.3, 5.0))) @ Matrix.Rotation(rng.uniform(-0.06, 0.06), 4, "Y") @ Matrix.Rotation(rng.uniform(-0.3, 0.3), 4, "Z"),
+           (3.6, 2.6, 1.5), chops=5, sub=4, boxy=0.45)
+    return bm, [], {}
+
+
+@sand(set=1.5, lam=0.15, lam_amp=0.045, bound_amp=0.10, set_amp=0.25, scoop=5.0, scoop_amp=0.4, round=20, pot=0.4, dense=2500000, lods=(40000, 9000, 2000))
+def blockout_sand_boulder_split(rng, seed):
+    """A SPLIT BOULDER, 10 x 8 m, 5 m high: one rounded mass cracked along a joint, the two halves
+    a little apart."""
+    bm = bmesh.new()
+    lump(bm, rng, (0.0, 0.0, 1.5), (5.0, 4.0, 3.5), chops=4, sub=5, r=(rng.uniform(-0.04, 0.04), rng.uniform(-0.04, 0.04), rng.uniform(-3.0, 3.0)))
+    cuts = [cutter_box("j0", (0.6, 0.0, 2.0), (0.9, 14.0, 10.0), (0.0, 0.08, 0.25))]
+    return bm, cuts, {}
+
+
+@sand(set=1.2, lam=0.14, lam_amp=0.04, bound_amp=0.10, set_amp=0.30, scoop=4.0, scoop_amp=0.4, round=22, dense=2500000, lods=(40000, 9000, 2000))
+def blockout_sand_boulder_pile(rng, seed):
+    """A PILE OF BOULDERS, 12 x 8 m: three rounded blocks of 4 - 7 m leaning together."""
+    bm = bmesh.new()
+    lump(bm, rng, (-2.2, 0.0, 1.4), (3.6, 3.0, 2.9), chops=4, sub=4, r=(rng.uniform(-0.08, 0.08), rng.uniform(-0.08, 0.08), rng.uniform(-3.0, 3.0)))
+    lump(bm, rng, (2.6, 1.0, 1.0), (2.9, 2.4, 2.3), chops=4, sub=4, r=(rng.uniform(-0.1, 0.1), rng.uniform(-0.1, 0.1), rng.uniform(-3.0, 3.0)))
+    lump(bm, rng, (0.8, -2.6, 0.6), (2.2, 2.0, 1.8), chops=3, sub=4, r=(rng.uniform(-0.1, 0.1), rng.uniform(-0.1, 0.1), rng.uniform(-3.0, 3.0)))
+    return bm, [], {}
+
+
+# The kit the game loads (--set sand). The pillars - the hoodoos, the tall hoodoo, the fins, the
+# arch - and the wave ridge and the mesa stay in this script but out of the kit (the owner, fourth
+# pass: big boulders only); SAND_ALL has them all.
 SAND = [
     ("sand_dome", 601, blockout_sand_dome),
     ("sand_pavement", 603, blockout_sand_pavement),
+    ("sand_butte", 611, blockout_sand_butte),
+    ("sand_tafoni", 617, blockout_sand_tafoni),
+    ("sand_boulder_round", 621, blockout_sand_boulder_round),
+    ("sand_boulder_block", 623, blockout_sand_boulder_block),
+    ("sand_boulder_split", 625, blockout_sand_boulder_split),
+    ("sand_boulder_pile", 627, blockout_sand_boulder_pile),
+]
+SAND_ALL = SAND + [
     ("sand_wave", 605, blockout_sand_wave),
     ("sand_hoodoos", 607, blockout_sand_hoodoos),
     ("sand_hoodoo_tall", 609, blockout_sand_hoodoo_tall),
-    ("sand_butte", 611, blockout_sand_butte),
     ("sand_mesa", 613, blockout_sand_mesa),
     ("sand_arch", 615, blockout_sand_arch),
-    ("sand_tafoni", 617, blockout_sand_tafoni),
     ("sand_fins", 619, blockout_sand_fins),
 ]
 

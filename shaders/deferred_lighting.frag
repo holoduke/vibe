@@ -241,6 +241,7 @@ layout(set = 0, binding = 25, std430) readonly buffer LpMaterials { LpMaterial l
 // binding 26.
 #define VL_SET 0
 #define VL_BINDING 26
+#define VL_REUSE_BINDING 31          // (the light tree's neighbour reuse: last frame's picks - lights.cpp light_reuse_buffer)
 #include "light_list.glsl"
 #define LP_TEX_COUNT 53
 layout(set = 0, binding = 27) uniform sampler2D u_lp_albedo[LP_TEX_COUNT];
@@ -2241,12 +2242,29 @@ void main() {
         int   sh_i[4] = int[4](-1, -1, -1, -1);
         float sh_w[4] = float[4](1.0, 1.0, 1.0, 1.0);
         int   n_shade = 0;
+        int   vl_pk = -1;                     // (which of sh_i is the pick of the rest, for the neighbour reuse)
+        bool  vl_pk_vis = true;
+        float vl_pk_M = 1.0;
+        bool  vl_ru_on = vl && vl_reuse_on();
         if (vl) {
             // (all exactly when at most four reach here; else the strongest K + one stratified pick:
-            //  light_list.glsl vl_select)
+            //  light_list.glsl vl_select; with the light tree - every light of the world - also the
+            //  light sprites, summed: vl_select_ex)
             int K = vl_K();
             if (K < 0) K = (scene.rt_flags.x & 2) != 0 ? 1 : 2;
-            n_shade = vl_select(world_pos, N, Vv, K, vl_ign(gl_FragCoord.xy, scene.rt_flags.w, 0.0), sh_i, sh_w);
+            vec3 vl_spr; float vl_ws, vl_pp;
+            n_shade = vl_select_ex(world_pos, N, Vv, K, vl_ign(gl_FragCoord.xy, scene.rt_flags.w, 0.0),
+                                   vl_ign(gl_FragCoord.xy, scene.rt_flags.w * 5, 23.0), sh_i, sh_w, vl_spr, vl_pk, vl_ws, vl_pp);
+            point_term += diff_albedo * vl_spr;
+            if (vl_pk >= 0 && vl_ru_on) {
+                // the neighbour reuse: this pick against 32 of last frame's round where this pixel was
+                vec4 pclip = pc.prev_vp * vec4(world_pos, 1.0);
+                vec2 ppx = pclip.w > 1e-3 ? ((pclip.xy / pclip.w) * 0.5 + 0.5) * scene.viewport.xy : gl_FragCoord.xy;
+                float W_r;
+                int y = vl_reuse(world_pos, N, Vv, ppx, sh_i[vl_pk], vl_pp, vl_ws, sh_i, vl_pk,
+                                 vl_ign(gl_FragCoord.xy, scene.rt_flags.w * 7, 29.0), vl_ign(gl_FragCoord.xy, scene.rt_flags.w * 11, 31.0), W_r, vl_pk_M);
+                if (y >= 0) { sh_i[vl_pk] = y; sh_w[vl_pk] = W_r; }
+            }
         } else {
             n_shade = int(scene.lamp_info.y + 0.5);
         }
@@ -2272,7 +2290,7 @@ void main() {
                 // A glow light (gun flash, bolt, tracer): wrapped N.L, no highlight.
                 float w = max(0.3 + 0.7 * dot(N, ld), 0.0);
                 if (w <= 0.0) continue;
-                if ((lfl & VL_FLAG_SHADOW) != 0 && any_hit_m(wp_safe + N * 0.06, ld, max(d - 0.3, 0.05), 0x01u)) continue;
+                if ((lfl & VL_FLAG_SHADOW) != 0 && any_hit_m(wp_safe + N * 0.06, ld, max(d - 0.3, 0.05), 0x01u)) { if (s == vl_pk) vl_pk_vis = false; continue; }
                 if (lawn_rx) w *= mix(1.0, grass_blade_vis(lawn_p, lawn_gy, ld, 0.02), 0.7);
                 point_term += diff_albedo * lc * (w * wmul);
                 continue;
@@ -2285,7 +2303,7 @@ void main() {
                 float tsh;      // (a point on the lamp's disc, the ray ending clear of its fixture: light_list.glsl vl_shadow_ray)
                 vec3 dsh = vl_shadow_ray(world_pos, lpos, lrad, vl_ign(gl_FragCoord.xy, scene.rt_flags.w, 1.0 + float(s) * 3.0),
                                          vl_ign(gl_FragCoord.xy, scene.rt_flags.w * 3, 2.0 + float(s) * 3.0), tsh);
-                if (any_hit_m(wp_safe + N * 0.06, dsh, tsh, 0x01u)) continue;
+                if (any_hit_m(wp_safe + N * 0.06, dsh, tsh, 0x01u)) { if (s == vl_pk) vl_pk_vis = false; continue; }
             }
             // A lamp is not a point (2026-11-27): its highlight is taken from the point of the lamp
             // (a sphere of its radius - a lantern's 17 cm, a candle's 2.5) nearest the reflected ray,
@@ -2313,6 +2331,10 @@ void main() {
             //  4000 K - the offices were lit orange -, a car's head lamp, a red tail light)
             point_term += (diff_albedo * (1.0 - Fl) + sl) * lc * (pndl * lamp_pv * wmul);
         }
+        // (this pixel's pick for the next frame's neighbours: its weight, 0 when its shadow ray was blocked)
+        if (vl_ru_on)
+            vl_reuse_store(ivec2(gl_FragCoord.xy), world_pos, N, vl_pk >= 0 ? sh_i[vl_pk] : -1,
+                           vl_pk >= 0 && vl_pk_vis ? sh_w[vl_pk] : 0.0, vl_pk_M);
     }
     // Hand flashlight: a spot light with a shadow ray, diffuse + specular.
     {

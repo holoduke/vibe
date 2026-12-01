@@ -19,9 +19,13 @@
 #include "engine/vk_engine/state/environment.h"
 #include "engine/globe.h"
 #include "engine/log.h"
+#include "game/level.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
+#include <map>
+#include <tuple>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -69,10 +73,252 @@ float falloff_at(const VlLight& l, float d) {
     return w * w / (1.0f + (d / -k) * (d / -k));
 }
 
+// ---- the light tree (state/lights.h VlNode; light_list.glsl vl_tree_*) ----
+std::vector<LightIn> g_static;          // lights of the buildings' models (light_static_from_mesh): at night intensity 1
+VkBuffer      g_reuse = VK_NULL_HANDLE; // the neighbour reuse's per-pixel picks (light_reuse_buffer)
+VmaAllocation g_reuse_alloc = nullptr;
+VkDeviceSize  g_reuse_bytes = 0;
+int           g_reuse_w = 0, g_reuse_h = 0;
+std::vector<std::pair<VkBuffer, VmaAllocation>> g_reuse_old;     // (outgrown: freed at the end - a frame may still use them)
+
+float luma(glm::vec3 c) { return glm::dot(c, glm::vec3(0.2126f, 0.7152f, 0.0722f)); }
+
+// 21 bits a coordinate over 80 km (3.8 cm), interleaved: the order the lights are kept in.
+uint64_t morton_part(uint32_t v) {
+    uint64_t x = v & 0x1FFFFFu;
+    x = (x | x << 32) & 0x1F00000000FFFFull;
+    x = (x | x << 16) & 0x1F0000FF0000FFull;
+    x = (x | x << 8)  & 0x100F00F00F00F00Full;
+    x = (x | x << 4)  & 0x10C30C30C30C30C3ull;
+    x = (x | x << 2)  & 0x1249249249249249ull;
+    return x;
+}
+uint64_t morton(glm::vec3 p) {
+    auto q = [](float v) { return uint32_t(std::clamp((v + 40000.0f) * (2097151.0f / 80000.0f), 0.0f, 2097151.0f)); };
+    return morton_part(q(p.x)) | morton_part(q(p.y)) << 1 | morton_part(q(p.z)) << 2;
+}
+
+// A subtree's summary (a node's fields before packing).
+struct Agg {
+    glm::vec3 lo, hi;
+    float lum, reach;
+    glm::vec3 axis;
+    float cosw;                 // < -1: all round
+    int count;
+};
+Agg agg_light(const VlLight& l) {
+    Agg a;
+    a.lo = a.hi = glm::vec3(l.pos_reach);
+    a.lum = luma(glm::vec3(l.col_size));
+    a.reach = l.pos_reach.w;
+    a.axis = glm::vec3(l.dir_cos);
+    a.cosw = l.dir_cos.w < -1.0f ? -2.0f : l.dir_cos.w;
+    a.count = 1;
+    return a;
+}
+// Two cones in one (the light-tree papers' union of bounding cones).
+void cone_union(const Agg& a0, const Agg& b0, glm::vec3& axis, float& cosw) {
+    if (a0.cosw < -1.0f || b0.cosw < -1.0f) { axis = glm::vec3(0.0f); cosw = -2.0f; return; }
+    Agg a = a0, b = b0;
+    float ta = std::acos(std::clamp(a.cosw, -1.0f, 1.0f)), tb = std::acos(std::clamp(b.cosw, -1.0f, 1.0f));
+    if (tb > ta) { std::swap(a, b); std::swap(ta, tb); }
+    const float td = std::acos(std::clamp(glm::dot(a.axis, b.axis), -1.0f, 1.0f));
+    if (std::min(td + tb, 3.14159265f) <= ta) { axis = a.axis; cosw = a.cosw; return; }
+    const float to = 0.5f * (ta + td + tb);
+    if (to >= 3.14159265f) { axis = glm::vec3(0.0f); cosw = -2.0f; return; }
+    const float tr = to - ta;
+    const glm::vec3 c = glm::cross(a.axis, b.axis);
+    if (glm::dot(c, c) < 1e-10f) { axis = a.axis; cosw = std::cos(to); return; }
+    const glm::vec3 k = glm::normalize(c);
+    // (a.axis turned by tr toward b.axis about k: Rodrigues)
+    axis = glm::normalize(a.axis * std::cos(tr) + glm::cross(k, a.axis) * std::sin(tr) + k * glm::dot(k, a.axis) * (1.0f - std::cos(tr)));
+    cosw = std::cos(to);
+}
+Agg agg_merge(const Agg& a, const Agg& b) {
+    Agg m;
+    m.lo = glm::min(a.lo, b.lo); m.hi = glm::max(a.hi, b.hi);
+    m.lum = a.lum + b.lum; m.reach = std::max(a.reach, b.reach);
+    cone_union(a, b, m.axis, m.cosw);
+    m.count = a.count + b.count;
+    return m;
+}
+
+struct TreeBuild {
+    const std::vector<uint64_t>* mc = nullptr;
+    const std::vector<VlLight>*  lit = nullptr;
+    std::vector<VlNode> nodes;
+    std::vector<Agg>    aggs;
+    int depth = 0;
+    // [lo, hi): returns the child code (>= 0 a node, < 0 the light -(c + 1)) and its summary
+    int build(int lo, int hi, int dep, Agg& out) {
+        depth = std::max(depth, dep);
+        if (hi - lo == 1) { out = agg_light((*lit)[size_t(lo)]); return -(lo + 1); }
+        const std::vector<uint64_t>& m = *mc;
+        int split;
+        const uint64_t a = m[size_t(lo)], b = m[size_t(hi - 1)];
+        if (a == b) split = (lo + hi) / 2 - 1;
+        else {
+            // (the highest bit in which the range's first and last codes differ: Karras' split)
+            const int common = std::countl_zero(a ^ b);
+            split = lo;
+            int step = hi - 1 - lo;
+            do {
+                step = (step + 1) >> 1;
+                const int ns = split + step;
+                if (ns < hi - 1 && std::countl_zero(a ^ m[size_t(ns)]) > common) split = ns;
+            } while (step > 1);
+        }
+        const int me = int(nodes.size());
+        nodes.emplace_back();
+        Agg al, ar;
+        const int cl = build(lo, split + 1, dep + 1, al);
+        const int cr = build(split + 1, hi, dep + 1, ar);
+        out = agg_merge(al, ar);
+        VlNode& n = nodes[size_t(me)];
+        n.bmin_lum = glm::vec4(out.lo, out.lum);
+        n.bmax_reach = glm::vec4(out.hi, out.reach);
+        n.cone = glm::vec4(out.axis, out.cosw);
+        n.kids = glm::ivec4(cl, cr, out.count, 0);
+        return me;
+    }
+};
+
+// The room shader's hash (interior_window.glsl iw_hash), in single precision as the GPU has it.
+float iw_hash(glm::vec2 p) {
+    glm::vec3 q = glm::fract(glm::vec3(p.x, p.y, p.x) * glm::vec3(0.1031f, 0.1030f, 0.0973f));
+    q += glm::dot(q, glm::vec3(q.y, q.z, q.x) + 33.33f);
+    return glm::fract((q.x + q.y) * q.z);
+}
+
 } // namespace
+
+// LIGHTS OF THE BUILDINGS' MODELS (2026-12-01): registered once as a model is placed (rocket.cpp).
+//   g_t_window (the tower's and the hospital's interior-mapped panes): each room (uv: x half a room
+//     a unit... floor(uv) is the room, as interior_window.glsl) is lit at night when iw_hash(room)
+//     < 0.52, warm or cool and dimmed by its hash as the shader draws it; the lit rooms are summed
+//     into sections of about 14 x 12 m of one face (a few rooms, three floors) - one light sprite
+//     each, 1.2 m outside the glass, shining outward (a half-space spot).
+//   g_neon_* (signs): one sprite per 4 m of tube, its colour x its glowing area.
+//   o_glass (the office's glazing): one sprite per 6 m of glass, the hall's warm light.
+void light_static_from_mesh(const game::LevelMesh& m, const std::string& name) {
+    const bool win = name == "g_t_window", neon = name.rfind("g_neon_", 0) == 0, glass = name == "o_glass";
+    if (!win && !neon && !glass) return;
+    if (m.verts.empty() || m.idx.empty()) return;
+    {   // (a model placed again - a return home - is not counted twice)
+        static std::vector<std::pair<std::string, glm::ivec3>> seen;
+        const std::pair<std::string, glm::ivec3> key{ name, glm::ivec3(glm::floor(m.verts[0].p * 10.0f)) };
+        if (std::find(seen.begin(), seen.end(), key) != seen.end()) return;
+        seen.push_back(key);
+    }
+    struct Acc { glm::vec3 p{ 0.0f }; glm::vec3 n{ 0.0f }; glm::vec3 c{ 0.0f }; float w = 0.0f; };
+    std::map<std::tuple<int, int, int>, Acc> rooms;       // (window: per room)
+    std::map<std::tuple<int, int, int, int>, Acc> cells;
+    auto cell_of = [](glm::vec3 p, float sh, float sv) { return std::make_tuple(int(std::floor(p.x / sh)), int(std::floor(p.y / sv)), int(std::floor(p.z / sh))); };
+    auto sector = [](glm::vec3 n) { return int(std::floor((std::atan2(n.z, n.x) + 3.14159265f) / (6.2831853f / 8.0f) + 0.5f)) & 7; };
+    for (size_t t = 0; t + 2 < m.idx.size(); t += 3) {
+        const game::LevelVertex& a = m.verts[m.idx[t]];
+        const game::LevelVertex& b = m.verts[m.idx[t + 1]];
+        const game::LevelVertex& c = m.verts[m.idx[t + 2]];
+        const glm::vec3 cr = glm::cross(b.p - a.p, c.p - a.p);
+        const float area = 0.5f * glm::length(cr);
+        if (area < 1e-5f) continue;
+        const glm::vec3 ctr = (a.p + b.p + c.p) / 3.0f;
+        const glm::vec3 nn = glm::normalize(a.n + b.n + c.n);
+        if (win) {
+            const glm::vec2 uv((a.u + b.u + c.u) / 3.0f, (a.v + b.v + c.v) / 3.0f);
+            const glm::vec2 id = glm::floor(uv);
+            Acc& r = rooms[{ int(id.x), int(id.y), sector(nn) }];      // (by face too: the hospital numbers each face's rooms apart, not always far apart)
+            r.p += ctr * area; r.n += nn * area; r.w += area;
+        } else {
+            const float sh = neon ? 4.0f : 6.0f;
+            auto k = cell_of(ctr, sh, sh);
+            Acc& r = cells[{ std::get<0>(k), std::get<1>(k), std::get<2>(k), 0 }];
+            r.p += ctr * area; r.n += nn * area; r.w += area;
+        }
+    }
+    int added = 0, lit_rooms = 0;
+    if (win) {
+        // the lit rooms, into sections of one face
+        for (const auto& [key, r] : rooms) {
+            const glm::vec2 id(float(std::get<0>(key)), float(std::get<1>(key)));
+            if (iw_hash(id) >= 0.52f) continue;                                   // (dark tonight)
+            ++lit_rooms;
+            const float h1 = iw_hash(id + 17.3f), h2 = iw_hash(id + 41.9f);
+            const glm::vec3 tone = h1 >= 0.6f ? glm::vec3(0.80f, 0.90f, 1.0f) : glm::vec3(1.0f, 0.86f, 0.66f);
+            const float level = 0.35f + 0.65f * h2;
+            const glm::vec3 p = r.p / r.w, n = glm::normalize(glm::vec3(r.n.x, 0.0f, r.n.z) + glm::vec3(1e-6f, 0.0f, 0.0f));
+            auto k = cell_of(p, 14.0f, 12.0f);
+            Acc& s = cells[{ std::get<0>(k), std::get<1>(k), std::get<2>(k), sector(n) }];
+            const float w = level * std::min(r.w / 14.0f, 1.2f);       // (a room's glass is some 13 - 16 m^2; part of one on a rounded corner counts in part)
+            s.p += p * w; s.n += n * w; s.c += tone * w; s.w += w;
+        }
+    }
+    for (const auto& [key, s] : cells) {
+        if (s.w <= 0.0f) continue;
+        LightIn L;
+        const glm::vec3 n = glm::length(s.n) > 1e-4f ? glm::normalize(s.n) : glm::vec3(0.0f, 1.0f, 0.0f);
+        L.flags = kVlSprite;
+        if (win) {
+            // (a lit section's light on the pavement below: a soft warm wash about a fifth of a street
+            //  lamp's pool at 8 m - a section of ~6 lit rooms gives ~6 x 1.5 here, x 1 / (1 + (d / 6)^2):
+            //  ~1 at 15 m against the lamp's ~4 at 8 m. Tuned 2026-12-01 by one look at the tower's
+            //  plaza; 0.25 at d0 4 m was a physical value and nothing showed.)
+            L.pos = s.p / s.w + n * 1.2f;
+            L.col = s.c * 1.5f;
+            L.reach = 40.0f; L.falloff = -6.0f; L.size = 2.0f;
+            L.dir = n; L.cos_outer = -0.15f; L.cos_inner = 0.35f;
+        } else if (neon) {
+            L.pos = s.p / s.w + n * 0.3f;
+            L.col = m.emissive * (s.w * 8.0f);
+            L.reach = 20.0f; L.falloff = -2.0f; L.size = 0.4f;
+        } else {
+            // (the hall's light through its glass: 0.15 an m^2, warm)
+            L.pos = s.p / s.w;
+            L.col = glm::vec3(1.0f, 0.88f, 0.72f) * (s.w * 0.15f);
+            L.reach = 24.0f; L.falloff = -4.0f; L.size = 1.5f;
+        }
+        if (luma(L.col) < 1e-4f) continue;
+        g_static.push_back(L);
+        ++added;
+    }
+    log::infof("[lights] %s: %d light sprite(s)%s", name.c_str(), added,
+               win ? (std::string(" from ") + std::to_string(lit_rooms) + " lit rooms of " + std::to_string(rooms.size())).c_str() : "");
+}
+
+VkBuffer light_reuse_buffer(VmaAllocator a, VkExtent2D render) {
+    if (!a || render.width == 0 || render.height == 0) return g_reuse;
+    const int w = int(render.width + 1) / 2, h = int(render.height + 1) / 2;
+    const VkDeviceSize need = VkDeviceSize(w) * VkDeviceSize(h) * 16u * 3u;      // uvec4 a half-pixel, three frames
+    if (!g_reuse || need > g_reuse_bytes) {
+        if (g_reuse) g_reuse_old.push_back({ g_reuse, g_reuse_alloc });
+        VkBufferCreateInfo bci{};
+        bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        bci.size = need;
+        bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VmaAllocationCreateInfo aci{};
+        aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        if (vmaCreateBuffer(a, &bci, &aci, &g_reuse, &g_reuse_alloc, nullptr) != VK_SUCCESS) {
+            g_reuse = VK_NULL_HANDLE; g_reuse_alloc = nullptr; g_reuse_bytes = 0;
+            log::info("[lights] neighbour reuse buffer: allocation failed");
+            return VK_NULL_HANDLE;
+        }
+        g_reuse_bytes = need;
+        log::infof("[lights] neighbour reuse buffer %d x %d (%.1f MB)", w, h, double(need) / 1048576.0);
+    }
+    g_reuse_w = w; g_reuse_h = h;
+    return g_reuse;
+}
+
+void light_reuse_destroy(VmaAllocator a) {
+    if (g_reuse) vmaDestroyBuffer(a, g_reuse, g_reuse_alloc);
+    for (auto& [b, al] : g_reuse_old) vmaDestroyBuffer(a, b, al);
+    g_reuse_old.clear();
+    g_reuse = VK_NULL_HANDLE; g_reuse_alloc = nullptr; g_reuse_bytes = 0; g_reuse_w = g_reuse_h = 0;
+}
 
 void light_list_add(const LightIn& l) { g_in.push_back(l); }
 bool light_list_old() { static const bool o = env_on("VIBE_OLD_LIGHTS"); return o; }
+bool light_tree_on() { static const bool t = !env_on("VIBE_NO_LIGHT_TREE"); return t && !light_list_old(); }
 
 VkBuffer light_list_buffer(VmaAllocator a) {
     if (!g_buf && a) {
@@ -98,6 +344,7 @@ VkBuffer light_list_buffer(VmaAllocator a) {
 void light_list_destroy(VmaAllocator a) {
     if (g_buf) vmaDestroyBuffer(a, g_buf, g_alloc);
     g_buf = VK_NULL_HANDLE; g_alloc = nullptr; g_map = nullptr;
+    light_reuse_destroy(a);
 }
 
 // The lighting ports' names for the same list (internal.h; descriptors.cpp, deferred_lighting.cpp).
@@ -122,6 +369,10 @@ void VulkanEngine::light_list_gather(const SceneUBO& d, glm::vec3 eye) {
                                                     : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg);
     if (night <= 0.01f) return;
     static const bool no_cars = env_on("VIBE_LIGHTS_NO_CARS"), no_pad = env_on("VIBE_LIGHTS_NO_PAD");
+    // (with the tree a car's lamps light the road as far as the car is drawn, the launch site's from
+    //  across the bay; with the grid, only what the grid holds)
+    const bool tree = light_tree_on();
+    const float car_far = tree ? 1600.0f : 700.0f, pad_far = tree ? 6000.0f : 1300.0f;
     if (!no_cars && globe::current().home) {
         // (the car whose beam is in the flashlight slot - descriptors.cpp jeep_headlights - is lit
         //  there, with its full pattern: not twice)
@@ -129,7 +380,7 @@ void VulkanEngine::light_list_gather(const SceneUBO& d, glm::vec3 eye) {
         auto car = [&](const JeepState* c) {
             if (!c || !c->posed) return;
             const glm::mat4& B = c->st.body;
-            if (glm::distance(glm::vec3(B[3]), eye) > 700.0f) return;
+            if (glm::distance(glm::vec3(B[3]), eye) > car_far) return;
             const glm::vec3 f = -glm::normalize(glm::vec3(B[2])), up = glm::normalize(glm::vec3(B[1]));
             if (c->lights_on) {
                 const glm::vec3 p = glm::vec3(B * glm::vec4(0.5f * (c->head[0] + c->head[1]), 1.0f)) + f * 0.12f;
@@ -159,7 +410,7 @@ void VulkanEngine::light_list_gather(const SceneUBO& d, glm::vec3 eye) {
             if (nc.agent >= 0 && std::find(jeep_all_.begin(), jeep_all_.end(), nc.car) == jeep_all_.end()) car(nc.car);
     }
     // The launch site: floodlights on the masts (spots toward the pad), red obstruction lights.
-    if (!no_pad && launch_site_placed_ && globe::current().home && glm::distance(eye, launch_pad_) < 1300.0f) {
+    if (!no_pad && launch_site_placed_ && globe::current().home && glm::distance(eye, launch_pad_) < pad_far) {
         for (const PadLight& P : pad_lights_) {
             LightIn L;
             L.pos = P.pos;
@@ -208,9 +459,94 @@ void VulkanEngine::light_list_fill(SceneUBO& d) {
     }
     all.insert(all.end(), g_in.begin(), g_in.end());
     g_in.clear(); g_extra.clear(); g_extra_white.clear(); g_white_slots = 0u;
+    // (the buildings' lit windows and signs, at night: light_static_from_mesh)
+    static const bool no_static = env_on("VIBE_LIGHTS_NO_WINDOWS");
+    const size_t n_static0 = all.size();
+    if (!no_static && light_tree_on() && globe::current().home) {      // (sprites: the grid's shaders have no such class)
+        const float night = env_ && env_->night >= 0.0f ? env_->night : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg);
+        if (night > 0.01f)
+            for (const LightIn& s : g_static) { LightIn L = s; L.col *= night; all.push_back(L); }
+    }
+    const size_t n_static = all.size() - n_static0;
+
+    VlRegion& R = g_map[frame_number_ % kFrameOverlap];
+    R.head3 = glm::ivec4(0);
+    if (light_tree_on()) {
+        // THE TREE (2026-12-01): every light, wherever it is - the nearest kVlMaxLights if more -,
+        // kept in Morton order along the curve through their positions, and a binary tree over
+        // them (Karras' split at the highest differing bit of the codes). The shaders walk it
+        // (light_list.glsl vl_tree_*): a range query by reach, far clusters by importance.
+        static std::vector<std::pair<float, uint32_t>> ord;
+        ord.clear();
+        for (uint32_t i = 0; i < all.size(); ++i) {
+            const LightIn& L = all[i];
+            if (std::min(L.reach, 64.0f) <= 0.0f || glm::dot(L.col, L.col) <= 1e-8f) continue;
+            ord.push_back({ glm::distance(eye, L.pos), i });
+        }
+        if (ord.size() > kVlMaxLights) {
+            std::nth_element(ord.begin(), ord.begin() + kVlMaxLights, ord.end());
+            ord.resize(kVlMaxLights);
+        }
+        const uint32_t n = uint32_t(ord.size());
+        static std::vector<std::pair<uint64_t, uint32_t>> mk;
+        mk.clear();
+        for (const auto& o : ord) mk.push_back({ morton(all[o.second].pos), o.second });
+        std::sort(mk.begin(), mk.end(), [&](const auto& a, const auto& b) {
+            if (a.first != b.first) return a.first < b.first;
+            const glm::vec3 &p = all[a.second].pos, &q = all[b.second].pos;      // (same code: by place, then by kind - a fixed order)
+            if (p.x != q.x) return p.x < q.x;
+            if (p.z != q.z) return p.z < q.z;
+            if (p.y != q.y) return p.y < q.y;
+            return all[a.second].flags < all[b.second].flags;
+        });
+        static std::vector<VlLight> lit;
+        static std::vector<uint64_t> mc;
+        lit.resize(n); mc.resize(n);
+        for (uint32_t k = 0; k < n; ++k) {
+            const LightIn& L = all[mk[k].second];
+            VlLight& o = lit[k];
+            o.pos_reach = glm::vec4(L.pos, std::min(L.reach, 64.0f));
+            o.col_size = glm::vec4(L.col, L.size);
+            o.dir_cos = glm::vec4(L.cos_outer < -1.0f ? glm::vec3(0.0f) : L.dir, L.cos_outer);
+            o.info = glm::vec4(L.falloff, float(L.slot), float(L.flags), L.cos_inner);
+            mc[k] = mk[k].first;
+        }
+        static TreeBuild tb;
+        tb.nodes.clear(); tb.depth = 0; tb.mc = &mc; tb.lit = &lit;
+        int root = 0;
+        if (n > 0) { Agg ra; root = tb.build(0, int(n), 0, ra); }
+        if (n) std::memcpy(R.light, lit.data(), sizeof(VlLight) * n);
+        if (!tb.nodes.empty()) std::memcpy(R.node, tb.nodes.data(), sizeof(VlNode) * tb.nodes.size());
+        R.head = glm::vec4(0.0f);
+        R.head2 = glm::ivec4(int(n), 0, 0, 0);                 // (no grid)
+        static const bool no_reuse = env_on("VIBE_NO_LIGHT_REUSE");
+        const bool reuse = !no_reuse && g_reuse && g_reuse_w > 0;
+        R.head3 = glm::ivec4(n > 0 ? std::max<int>(int(tb.nodes.size()), 1) : 0, root, reuse ? g_reuse_w : 0, reuse ? g_reuse_h : 0);
+        // the band where a light turns into a sprite as seen from the eye (VIBE_LIGHT_SPRITE_FAR=m: its far edge)
+        static const float far_m = [] { const char* e = std::getenv("VIBE_LIGHT_SPRITE_FAR"); return e && *e ? std::max(20.0f, float(std::atof(e))) : 250.0f; }();
+        R.head4 = glm::vec4(far_m * 0.6f, far_m, reuse ? 32.0f : 0.0f, 0.0f);
+        const VkDeviceSize off = VkDeviceSize(frame_number_ % kFrameOverlap) * sizeof(VlRegion);
+        vmaFlushAllocation(allocator_, g_alloc, off, sizeof(VlRegion));
+        d.lp_flags.y = int(n);
+        d.lp_flags.w = int(frame_number_ % kFrameOverlap);
+        static const int exact = [] { const char* e = std::getenv("VIBE_LIGHTS_EXACT"); return e && *e ? std::clamp(std::atoi(e), 0, 3) : -1; }();
+        static const bool lamp_still = env_on("VIBE_TEST_LAMP_STILL");
+        d.lp_params.w = float(exact) + (lamp_still ? 1000.0f : 0.0f);
+        static const bool lg = env_on("VIBE_LOG_LIGHTS");
+        if (lg && frame_number_ % 120 == 0) {
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            size_t n_far = 0, spr = 0;
+            for (uint32_t k = 0; k < n; ++k) {
+                if (glm::distance(glm::vec3(lit[k].pos_reach), eye) > 575.0f) ++n_far;
+                if ((uint32_t(lit[k].info.z + 0.5f) & kVlSprite) != 0u) ++spr;
+            }
+            log::infof("[lights] tree: %u lights (%zu offered, %zu of the buildings' windows / signs, %u sprites, %zu beyond 575 m), %zu nodes, depth %d, reuse %s, built in %.3f ms",
+                       n, all.size(), n_static, unsigned(spr), n_far, tb.nodes.size(), tb.depth, reuse ? "on" : "off", ms);
+        }
+        return;
+    }
 
     // 2. Inside the grid, strongest-near first, at most kVlMaxLights.
-    VlRegion& R = g_map[frame_number_ % kFrameOverlap];
     const float cs = kVlCell;
     const int G = int(kVlGrid);
     const glm::vec2 corner((std::floor(eye.x / cs) - float(G / 2)) * cs, (std::floor(eye.z / cs) - float(G / 2)) * cs);

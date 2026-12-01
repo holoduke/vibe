@@ -21,12 +21,16 @@
 
 #include <glm/glm.hpp>
 #include <cstdint>
+#include <string>
+#include <vector>
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
 
 namespace vibe {
 
-constexpr uint32_t kVlMaxLights = 2048;
+namespace game { struct LevelMesh; }
+
+constexpr uint32_t kVlMaxLights = 4096;     // (2048 with the grid; the tree takes every light of the world)
 constexpr uint32_t kVlGrid      = 48;       // cells a side
 constexpr float    kVlCell      = 24.0f;    // m (the grid: 1152 m square round the eye)
 constexpr uint32_t kVlMaxRefs   = 32768;
@@ -50,18 +54,44 @@ struct VlLight {
     glm::vec4 dir_cos;
     glm::vec4 info;
 };
+// THE LIGHT TREE (2026-12-01; docs/ARCHITECTURE.md "Light from far away"): a binary tree over every
+// light of the world (no radius round the player), built on the CPU each frame over the lights
+// sorted along a Morton curve (so a light keeps its index from frame to frame while the set stays
+// the same - the neighbour reuse checks it). One node (64 bytes):
+//   bmin_lum:   xyz the lights' positions' lower corner, w their summed luminance
+//   bmax_reach: xyz the upper corner, w the longest reach of a light below
+//   cone:       xyz the spots' mean axis, w cos of the half angle that holds every light's cone
+//               (< -1: some light shines all round)
+//   kids:       x, y the two children: >= 0 a node, < 0 the light -(c + 1); z lights below; w unused
+struct VlNode {
+    glm::vec4  bmin_lum;
+    glm::vec4  bmax_reach;
+    glm::vec4  cone;
+    glm::ivec4 kids;
+};
 struct VlRegion {
     glm::vec4  head;
     glm::ivec4 head2;
     VlLight    light[kVlMaxLights];
     glm::uvec2 cell[kVlGrid * kVlGrid];
     uint32_t   ref[kVlMaxRefs];
+    // the tree: x nodes in use (0: the grid is used), y the root (a node, or < 0 one light),
+    // z the reuse buffer's width (half the render width; 0: no reuse), w its height
+    glm::ivec4 head3;
+    // x, y: the band (m from the eye) over which shadowed lights turn into light sprites
+    // (unshadowed, diffuse only); z the reuse taps (0: none); w unused
+    glm::vec4  head4;
+    VlNode     node[kVlMaxLights];
 };
 static_assert(sizeof(VlLight) == 64, "light_list.glsl VlLight");
-static_assert(sizeof(VlRegion) == 32 + 64 * kVlMaxLights + 8 * kVlGrid * kVlGrid + 4 * kVlMaxRefs, "light_list.glsl VlRegion");
+static_assert(sizeof(VlNode) == 64, "light_list.glsl VlNode");
+static_assert(sizeof(VlRegion) == 32 + 64 * kVlMaxLights + 8 * kVlGrid * kVlGrid + 4 * kVlMaxRefs + 32 + 64 * kVlMaxLights, "light_list.glsl VlRegion");
 static_assert(sizeof(VlRegion) % 16 == 0, "std430 array stride");
 
-enum : uint32_t { kVlShadow = 1u, kVlGlow = 2u, kVlDipped = 4u, kVlSkip = 8u };
+// flags: 16 = a LIGHT SPRITE - the cheap class (the reference game's): no shadow ray, diffuse only,
+// summed exactly wherever it reaches (lit windows, signs). Any light seen from beyond the far
+// band (head4) is treated as one too.
+enum : uint32_t { kVlShadow = 1u, kVlGlow = 2u, kVlDipped = 4u, kVlSkip = 8u, kVlSprite = 16u };
 
 // A light for this frame's list (lights.cpp turns them into VlLight).
 struct LightIn {
@@ -84,5 +114,22 @@ VkBuffer light_list_buffer(VmaAllocator a);
 void light_list_destroy(VmaAllocator a);
 // VIBE_OLD_LIGHTS=1: the list is off (the old loop over the 24 slots of the scene block).
 bool light_list_old();
+// The light tree is in use (the list on, VIBE_NO_LIGHT_TREE unset): every lamp of the world goes in,
+// not those within 800 m (descriptors.cpp, lights.cpp).
+bool light_tree_on();
+
+// Lights that belong to a building's model (home coordinates; registered once as the model is
+// placed - rocket.cpp): the lit rooms of a facade of interior-mapped windows (material g_t_window:
+// one light sprite per lit section of a few rooms and floors, by the room shader's own lit-room
+// rule, interior_window.glsl) and its neon signs (g_neon_*: one sprite per few metres of tube).
+// The office's glazing (o_glass): one sprite per few metres of glass, the hall's light at night.
+// Called with each dressed mesh group (world positions); groups of other names are ignored.
+void light_static_from_mesh(const game::LevelMesh& m, const std::string& name);
+
+// THE NEIGHBOUR REUSE (the reference's spatial pass, here over last frame's picks): per half-
+// resolution pixel the light picked of "the rest" and its weight, three frames' regions. Device
+// memory; made / grown for the render size, bound at deferred set binding 31.
+VkBuffer light_reuse_buffer(VmaAllocator a, VkExtent2D render);
+void light_reuse_destroy(VmaAllocator a);
 
 } // namespace vibe

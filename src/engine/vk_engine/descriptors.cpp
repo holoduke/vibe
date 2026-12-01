@@ -79,7 +79,7 @@ void VulkanEngine::init_descriptors() {
         // +1 (now 11) for the terrain aux bake (curvature + sky-vis)
         // at binding 26 — AAA terrain Phases 4/5.
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            kTextureCount * 2 + 34 + 4 + 3 + 1 + 1 + 1 + 1 + kSpomMaterialCount },      // (+1: the weather's shelter map, 66)      // (+1: the sea's projected grid, 62)     // (+1: the shallow-water solver, 54)      // (+1: the ground effects' capture, 61)      // + the water's cascades and ripple field (51..53, water_sim.cpp), the tracks (55), the fog volumes for the FX (56..58), the terrain's low-resolution march (34), its second low-resolution picture (36, 37)
+            kTextureCount * 2 + 34 + 4 + 3 + 1 + 1 + 1 + 1 + 1 + kSpomMaterialCount },      // (+1: the ground's cached sun visibility, 67 - ground_sun.cpp)      // (+1: the weather's shelter map, 66)      // (+1: the sea's projected grid, 62)     // (+1: the shallow-water solver, 54)      // (+1: the ground effects' capture, 61)      // + the water's cascades and ripple field (51..53, water_sim.cpp), the tracks (55), the fog volumes for the FX (56..58), the terrain's low-resolution march (34), its second low-resolution picture (36, 37)
     };
     VkDescriptorPoolCreateInfo pci{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -490,6 +490,16 @@ void VulkanEngine::init_descriptors() {
         x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
         all_bindings.push_back(x);
     }
+    // Binding 67 (ground_sun.cpp; shaders/ground_sun_cache.glsl): the ground's cached sun visibility -
+    // the still objects' shadow per texel of the ground's far levels. Written in init_ground_sun.
+    {
+        VkDescriptorSetLayoutBinding x{};
+        x.binding = 67;
+        x.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        x.descriptorCount = 1;
+        x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        all_bindings.push_back(x);
+    }
     VkDescriptorSetLayoutCreateInfo lci{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
         .pNext = nullptr, .flags = 0,
@@ -585,7 +595,8 @@ void VulkanEngine::update_scene_ubo() {
         // the nearest few lamps lit it). VIBE_LAMPS_OLD=1: as it was (8 from 220 m), to compare.
         static const bool kLampsOld = std::getenv("VIBE_LAMPS_OLD") != nullptr;
         const size_t kLampSlots = kLampsOld ? 8 : std::size(data.lamp_lights);
-        const float  kLampPick = kLampsOld ? 220.0f : 800.0f;
+        // (with the light tree - lights.cpp - every lamp of the world: the rest go into its list)
+        const float  kLampPick = kLampsOld ? 220.0f : (light_tree_on() && light_port_pick_on(rt_.lp_lamp_pick)) ? 1.0e6f : 800.0f;
         for (auto& l : data.lamp_lights) l = glm::vec4(0.0f);
         // A light with a slot of its own (a room's, the rocket's flame) does not put out the
         // lantern that had the slot: that one moves to a free slot further up.

@@ -1043,7 +1043,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
                               const glm::vec3& emissive, bool full_emissive,
                               VkDeviceAddress blas_ref,
                               const glm::vec4& tex_params,
-                              uint32_t mask = 0x7F, uint32_t sbt_off = 0) {
+                              uint32_t mask = 0x3F, uint32_t sbt_off = 0) {      // (no 0x40 by default: what is written through here moves - the mesh parts pass their own)
         if (n >= tlas_max_instances_) return;
         VkAccelerationStructureInstanceKHR inst{};
         for (int row = 0; row < 3; ++row) {
@@ -1090,6 +1090,12 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     //   0x10 the raymarched terrain's GI bounce and the water's reflection
     //        (terrain_raymarch.frag closest_hit_material_no_terrain; they used 0x02 before)
     //   0x80 castle masonry (wall relief); the sky probe uses 0xF2 (no terrain)
+    //   0x40 (2026-12-01) what stands still: the ground's cached sun visibility (ground_sun.cpp) traces
+    //        its rays against it - brushes, trees and rocks, mesh parts that do not move. Taken off
+    //        everything that moves (props, doors, the rocket, the aa vehicles, cars, aircraft, the bus,
+    //        people, bullets): with that cache on (opt-in, VIBE_GROUND_SUN_CACHE=1) their shadows on far
+    //        ground come from the contact shadow. No other ray asks for 0x40 alone; the sky probe (0xF2)
+    //        sees the same instances as before (what lost 0x40 keeps 0x02, bullets keep 0x20).
     // An instance beyond kFarMaskD from the eye whose box diagonal is under kFarMaskDiag loses
     // the GI / reflection bits (0x04 | 0x08 | 0x10) and keeps its shadow bits: Vibe's far sun
     // shadows are rays, so it still casts; only bounce light and reflections stop seeing it.
@@ -1249,12 +1255,13 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         glm::vec4 dyn_base = tex_on
             ? dyn_props_[i].color
             : dyn_props_[i].fallback_color;
+        // Mask 0x3B (no 0x40: it moves - see the mask list above).
         // Mask 0xFB: full visibility EXCEPT bit 2 (GI occluder). A moving
         // crate keeps its direct sun shadow + AO (bit 0) and shows in
         // reflections (mask 0xFF rays), but injects NO indirect light, so
         // it can't smear GI across the castle floor as it moves.
         write_instance(dr.model, dr.prev_model, dyn_base, glm::vec3(0.0f),
-                       false, blas_device_address_, tex, 0x7Bu);
+                       false, blas_device_address_, tex, 0x3Bu);
     }
     // Castle gate panels as TLAS instances so RT shadow + GI rays see
     // them. Same cube BLAS the dyn-props use; per-panel hinge-rotated
@@ -1273,7 +1280,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
             ? glm::vec4(2.0f, 2.0f, 0.7f, 0.0f)
             : kNoTex;
         write_instance(model, model, door_color, glm::vec3(0.0f),
-                       false, blas_device_address_, door_tex, 0x7Fu);
+                       false, blas_device_address_, door_tex, 0x3Fu);
     }
 
     // The rocket (shadows / reflections while it is near; a far proxy is not in the TLAS).
@@ -1403,7 +1410,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         //  sandstone_region.glsl kSandMeanColour)
         if (g.tex_normal == -11 || g.tex_normal == -12) { hit_col = glm::vec3(0.80f, 0.66f, 0.50f) * g.tint; tex.x = -1.0f; }
         write_instance(g.xf, g.xf_prev, glm::vec4(hit_col, 1.0f),
-                       glm::vec3(0.0f), false, g.blas_addr, tex, parked_of(gp) == 1 ? 0x03u : far_mask(0xFFu, g.bmin, g.bmax));      // (a parked car's body: shadow rays only - above)
+                       glm::vec3(0.0f), false, g.blas_addr, tex, parked_of(gp) == 1 ? 0x03u : far_mask(mesh_part_moves(gp) ? 0xBFu : 0xFFu, g.bmin, g.bmax));      // (a parked car's body: shadow rays only - above; 0x40 only on what stands still)
     }
     { static const bool lg = std::getenv("VIBE_LOG_TLAS") != nullptr;
       if (lg && frame_number_ % 120 == 0)
@@ -1434,7 +1441,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         glm::mat4 scale_m = glm::scale(glm::mat4(1.0f),
                                        glm::vec3(0.006f, p.half_length, 0.006f));
         glm::mat4 m = align * scale_m;
-        // Mask 0x60: clears bit 0 (no shadow-caster for non-terrain
+        // Mask 0x20 (0x60 before 2026-12-01: 0x40 is now the still casters'): clears bit 0 (no shadow-caster for non-terrain
         // receivers) AND bit 1 (no shadow-caster for terrain receivers).
         // Bullets are sub-mm cylinders moving at 600 m/s — their contact
         // shadow streaks alias visibly in the soft-shadow penumbra. Rays
@@ -1443,12 +1450,12 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         // see bullets before either - see the far-mask note above.)
         write_instance(m, m, p.color, p.emissive,
                        /*full_emissive=*/true, cylinder_blas_device_address_,
-                       kNoTex, 0x60);
+                       kNoTex, 0x20);
     }
 
     // The soldiers (their BLAS is in model space).
     for (const RtBodyInstance& b : body_rt_list_)
-        write_instance(b.model, b.prev_model, glm::vec4(0.23f, 0.26f, 0.17f, 1.0f), glm::vec3(0.0f), false, b.blas, kNoTex, 0x7F, 1u);
+        write_instance(b.model, b.prev_model, glm::vec4(0.23f, 0.26f, 0.17f, 1.0f), glm::vec3(0.0f), false, b.blas, kNoTex, 0x3F, 1u);
 
     if (as_check_enabled()) {      // VIBE_CHECK_TLAS=1: every reference must be a live structure's (helpers.cpp)
         static int reported = 0;

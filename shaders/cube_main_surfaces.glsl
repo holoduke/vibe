@@ -729,7 +729,7 @@
                 // kept out of the raised texels' flanks). And the scan's grain in the gloss, near only.
                 float rate = 0.8 * smoothstep(70.0, 90.0, vWorldPos.y - clamp(N.z * 30.0, -16.0, 16.0)) * (vWorldPos.y > 60.0 ? stream_snow_clear(vWorldPos.xz) : 1.0);      // (none along the stream: scene_ubo.glsl)
                 if (rf_sand) rate = 0.0;                          // (none on the white sandstone: its country is dry - sandstone_region.glsl)
-                else if (rate > 0.0) rate *= 1.0 - sand_ground(vWorldPos.xz);      // (nor on other rock standing in it)
+                else if (rate > 0.0) rate *= sand_snow_keep(vWorldPos.xz);      // (nor on other rock standing in it; thinning out round it as the ground does)
                 float dn = rf_bump.x + rf_bump.z;
                 float acc = ceil(clamp(rate - 1.0 + N.y - dn * dn * (1.0 - rf.h), 0.0, 1.0));
                 albedo = mix(albedo, vec3(0.62, 0.65, 0.70), acc);

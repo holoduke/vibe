@@ -15,6 +15,7 @@
 #include "engine/vk_engine/state/static_clusters.h"
 #include "engine/vk_engine/river_stream.h"
 #include <unordered_map>
+#include <algorithm>
 #include <cmath>
 #include "engine/log.h"
 #include "engine/mesh_lod.h"
@@ -207,6 +208,7 @@ void VulkanEngine::build_mesh_part_blas(std::vector<CastleMeshGpu>& parts) {
 const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_now() {
     mesh_parts_now_.clear();
     airfield_jet_parts(mesh_parts_now_);                                                                     // (the aircraft near the eye: first, so that the ray-tracing structure always has room for them - airfield.cpp)
+    const size_t n_jets = mesh_parts_now_.size();
     // (home's own parts only in home's chart: in any other the same coordinates are another place)
     if (globe::current().home) for (const auto& g : castle_meshes_) mesh_parts_now_.push_back(&g);
     if (site_here()) for (const auto& g : site_meshes_) mesh_parts_now_.push_back(&g);
@@ -218,10 +220,19 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     const size_t n_before_af = mesh_parts_now_.size();
     airfield_parts(mesh_parts_now_);                                                                         // (the airfield's model, while it is in: airfield.cpp)
     const size_t n_af = mesh_parts_now_.size() - n_before_af;
+    const size_t n_before_cars = mesh_parts_now_.size();
     if (globe::current().home) for (const auto& g : jeep_draw_) mesh_parts_now_.push_back(&g);
     pilot_parts(mesh_parts_now_);
+    const size_t n_after_cars = mesh_parts_now_.size();
     landmark_parts(mesh_parts_now_);                                                               // (far landmarks: landmarks.cpp)
-    bus_parts(mesh_parts_now_);                                                                    // (the shuttle bus and its stops: rocket.cpp)                                                                            // (the cockpit, from the pilot's eye: pilot.cpp)              // (jeep.cpp)       // (a highway's roadside objects: highway_furniture.cpp)
+    const size_t n_before_bus = mesh_parts_now_.size();
+    bus_parts(mesh_parts_now_);                                                                 // (the shuttle bus and its stops: rocket.cpp)                                                                            // (the cockpit, from the pilot's eye: pilot.cpp)              // (jeep.cpp)       // (a highway's roadside objects: highway_furniture.cpp)
+    // The ones that can move - the aircraft, the cars, the cockpit, the bus (and its stops, with it):
+    // kept out of what is cached of the sun's shadows (sun_shadow.cpp, ground_sun.cpp; mesh_part_moves).
+    mesh_parts_moving_.clear();
+    for (size_t i = 0; i < mesh_parts_now_.size(); ++i)
+        if (i < n_jets || (i >= n_before_cars && i < n_after_cars) || i >= n_before_bus) mesh_parts_moving_.push_back(mesh_parts_now_[i]);
+    std::sort(mesh_parts_moving_.begin(), mesh_parts_moving_.end());
     // (VIBE_LOG_TLAS=1: how many parts each kind gives - the ray-tracing structure takes them by priority: rt.cpp)
     if (static const bool lg = std::getenv("VIBE_LOG_TLAS") != nullptr; lg) {
         static uint64_t logged = ~0ull;
@@ -232,6 +243,11 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
         }
     }
     return mesh_parts_now_;
+}
+
+// A part that moves or may move (of the last mesh_parts_now): not cached in the sun's shadows.
+bool VulkanEngine::mesh_part_moves(const CastleMeshGpu* gp) const {
+    return gp->sway || gp->xf != gp->xf_prev || std::binary_search(mesh_parts_moving_.begin(), mesh_parts_moving_.end(), gp);
 }
 
 void VulkanEngine::destroy_castle_meshes() {
