@@ -247,14 +247,37 @@ float wm_height_land(float a, vec2 wp, float wl) {
 }
 // The launch site: a level terrace on the coast east of home (the rocket's pad stands on it;
 // src/engine/terrain.cpp wm::pad and kLaunchSite* in terrain.h - keep in step).
-const vec2  wm_pad_c = vec2(1600.0, 830.0);
-const float wm_pad_h = 36.0;
-float wm_pad(float h, vec2 wp) {
-    vec2 d = wp - wm_pad_c;
-    float r2 = dot(d, d);
-    if (r2 > 270.0 * 270.0) return h;
-    return mix(wm_pad_h, h, smoothstep(150.0, 270.0, sqrt(r2)));
+const vec2  wm_pad_c = vec2(1600.0, 830.0);      // (still named by wm_forest below: no woods there)
+// THE LEVEL'S GROUND SHAPES (src/engine/world_places.h; assets/world/home.places `ground`):
+// the terraces a level's places lay over the formula - the launch site's, the tower's and the
+// hospital's were functions here (wm_pad, wm_tower) with their numbers typed in. Now the
+// numbers come from the level's file through the scene constants (stamp_*), and this is the
+// one rule: level at hb.x on the shape's outlines (boxes with rounded corners), the ground
+// under it back hb.y metres out. places::Registry::ground is the CPU's twin - KEEP IN STEP.
+// A shape is exact at any distance: there is nothing coarser to make for a far view.
+// (WM_NO_LEVEL_GROUND: a shader without the scene constants - the planet seen from space,
+//  compose.frag - shows the formula's ground; a terrace is far under a pixel from there.)
+#ifndef WM_NO_LEVEL_GROUND
+float wm_stamps(float h, vec2 wp) {
+    int n = int(scene.stamp_info.x);
+    for (int i = 0; i < n; ++i) {
+        vec4 b = scene.stamp_box[i];
+        if (wp.x < b.x || wp.y < b.y || wp.x > b.z || wp.y > b.w) continue;
+        vec4 hb = scene.stamp_hb[i];
+        float o = 1e9;
+        int s0 = int(hb.z), s1 = s0 + int(hb.w);
+        for (int s = s0; s < s1; ++s) {
+            vec4 sh = scene.stamp_shape[s];
+            o = min(o, max(length(max(abs(wp - sh.xy) - sh.zw, vec2(0.0))) - scene.stamp_round[s].x, 0.0));
+        }
+        float t = clamp(min(o / hb.y, 1.0), 0.0, 1.0);
+        h = mix(hb.x, h, t * t * (3.0 - 2.0 * t));
+    }
+    return h;
 }
+#else
+float wm_stamps(float h, vec2 wp) { return h; }
+#endif
 // The service station on the coast highway north of the launch site: a level rectangle
 // (src/engine/terrain.cpp wm::station and kStation* in terrain.h - keep in step). Toward the
 // road, on its east side, the ground comes back to the natural slope within a few metres - the
@@ -301,23 +324,8 @@ float wm_airfield(float h, vec2 wp) {
     }
     return mix(lv, h, smoothstep(0.0, 60.0, d));
 }
-// The tower's plot (src/engine/terrain.h kTowerRect, terrain.cpp wm::tower - KEEP IN STEP): the paving at 66 m,
-// met by the natural ground over 45 m.
-const vec4  wm_tw_rect = vec4(1684.0, 4020.0, 1878.0, 4172.0);     // x0, z0, x1, z1
-const vec4  wm_hp_rect = vec4(1720.0, 3900.0, 1878.0, 4020.0);     // the hospital's plot beside it (terrain.h kHospitalRect): one terrace
-float wm_rect_d(vec4 r, vec2 wp) {
-    vec2 c = 0.5 * (r.xy + r.zw), e = 0.5 * (r.zw - r.xy);
-    return length(max(abs(wp - c) - e, vec2(0.0)));
-}
-float wm_tw_out(vec2 wp) {
-    return min(min(wm_rect_d(wm_tw_rect, wp), wm_rect_d(wm_hp_rect, wp)) / 45.0, 1.0);
-}
-float wm_tower(float h, vec2 wp) {
-    if (abs(wp.x - 1781.0) > 143.0 || abs(wp.y - 4036.0) > 182.0) return h;
-    return mix(65.55, h, smoothstep(0.0, 1.0, wm_tw_out(wp)));       // (45 cm under the paving: kTowerGround)
-}
 #include "quarry_region.glsl"   // (the sandstone quarry: its pit, benches, ramp, yard - src/engine/quarry.h)
-float wm_height(float a, vec2 wp, float wl) { return wm_river(wm_tower(wm_station(qr_ground(wm_airfield(wm_pad(wm_height_land(a, wp, wl), wp), wp), wp), wp), wp), wp, wl); }
+float wm_height(float a, vec2 wp, float wl) { return wm_river(wm_station(qr_ground(wm_airfield(wm_stamps(wm_height_land(a, wp, wl), wp), wp), wp), wp), wp, wl); }
 
 // Where woods grow (0 = open ground, 1 = closed forest) at world position wp (m), for ground
 // height h, the ground normal's y, and the water level. One rule for the whole world: the far

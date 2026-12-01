@@ -162,3 +162,103 @@ TEST_CASE("places: home's file keeps the rocks and props where the code's lists 
     REQUIRE(R.origin("nowhere", glm::vec3(1.0f, 2.0f, 3.0f)) == glm::vec3(1.0f, 2.0f, 3.0f));      // (not in the file: the caller's own)
     REQUIRE(R.origin("castle", glm::vec3(7.0f)) == glm::vec3(7.0f));                                // (a place without an `at`)
 }
+
+TEST_CASE("places: a ground shape levels its outline and gives the ground back over its blend", "[places]") {
+    Registry R;
+    std::string err;
+    REQUIRE(R.parse("place a\n shape rect 0 0 100 50\n ground flat 10 blend 20 with b\nplace b\n shape rect 100 0 150 50\nplace c\n shape disc 1000 1000 30\n ground flat 5 blend 10\n", &err));
+    REQUIRE(R.stamps().size() == 2);
+    REQUIRE(R.stamps()[0].shapes.size() == 2);
+    REQUIRE(R.ground(77.0f, 50.0f, 25.0f) == 10.0f);              // on the outline: level
+    REQUIRE(R.ground(77.0f, 125.0f, 25.0f) == 10.0f);             // ... and on the one named after `with`
+    REQUIRE(R.ground(77.0f, 50.0f, 71.0f) == 77.0f);              // past the blend: the ground as it was
+    const float mid = R.ground(77.0f, 50.0f, 60.0f);              // half way out: half way between
+    REQUIRE(mid > 43.0f);
+    REQUIRE(mid < 44.0f);
+    REQUIRE(R.ground(77.0f, 1000.0f, 1029.0f) == 5.0f);           // the disc
+    REQUIRE(R.ground(77.0f, 1000.0f, 1041.0f) == 77.0f);
+    REQUIRE(R.ground(77.0f, -5000.0f, 9000.0f) == 77.0f);         // nowhere near anything
+    // no step anywhere along a line out of the terrace
+    float prev = R.ground(77.0f, 50.0f, 40.0f);
+    for (float z = 40.0f; z < 80.0f; z += 0.05f) {
+        const float g = R.ground(77.0f, 50.0f, z);
+        REQUIRE(std::abs(g - prev) < 0.5f);
+        REQUIRE(g >= prev - 1e-4f);
+        prev = g;
+    }
+    // what the file may not say
+    Registry B;
+    REQUIRE(!B.parse("place a\n shape code x\n ground flat 1 blend 2\n", &err));              // an outline in code has no numbers to level
+    REQUIRE(!B.parse("place a\n shape disc 0 0 1\n ground flat 1 blend 0\n", &err));          // no blend: a cliff
+    REQUIRE(!B.parse("place a\n shape disc 0 0 1\n ground flat 1 blend 2 with nobody\n", &err));
+    REQUIRE(!B.parse("place a\n shape disc 0 0 1\n ground flat 1 blend 2\n ground flat 3 blend 2\n", &err));
+    REQUIRE(!B.parse("place a\n shape disc 0 0 1\n ground bumpy 1\n", &err));
+}
+
+TEST_CASE("places: the shader's list holds all shapes, or the nearest in the file's order", "[places]") {
+    std::ostringstream f;
+    for (int i = 0; i < 40; ++i) f << "place p" << i << "\n shape disc " << i * 1000 << " 0 50\n ground flat " << i << " blend 10\n";
+    Registry R;
+    REQUIRE(R.parse(f.str()));
+    GpuStamps g;
+    REQUIRE(R.fill_gpu(g, glm::vec2(20000.0f, 0.0f)) == 40 - kGpuStamps);
+    REQUIRE(int(g.info.x) == kGpuStamps);
+    float last = -1.0f;
+    for (int k = 0; k < kGpuStamps; ++k) {
+        REQUIRE(g.hb[k].x > last);                                 // the file's order
+        REQUIRE(std::abs(g.hb[k].x - 20.0f) <= 8.5f);             // the nearest to x = 20 km
+        REQUIRE(int(g.hb[k].z) == k);                              // its outline's place in the list
+        REQUIRE(g.shape[k].x == g.hb[k].x * 1000.0f);
+        REQUIRE(g.round[k].x == 50.0f);
+        last = g.hb[k].x;
+    }
+    Registry S;
+    REQUIRE(S.parse("place a\n shape rect 0 0 10 10\n ground flat 1 blend 2\n"));
+    REQUIRE(S.fill_gpu(g, glm::vec2(0.0f)) == 0);
+    REQUIRE(int(g.info.x) == 1);
+    REQUIRE(g.shape[0] == glm::vec4(5.0f, 5.0f, 5.0f, 5.0f));
+    REQUIRE(g.box[0] == glm::vec4(-2.0f, -2.0f, 12.0f, 12.0f));
+}
+
+// The terraces as they were typed into terrain.cpp (wm::pad, wm::tower) against home's file.
+TEST_CASE("places: home's ground shapes are the launch site's and the tower's terraces as the code had them", "[places]") {
+    std::ifstream in(VIBE_SOURCE_DIR "/assets/world/home.places");
+    REQUIRE(in.good());
+    std::stringstream ss;
+    ss << in.rdbuf();
+    Registry R;
+    std::string err;
+    REQUIRE(R.parse(ss.str(), &err));
+    auto sstep = [](float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
+    auto pad = [&](float h, glm::vec2 wp) {
+        const glm::vec2 d = wp - glm::vec2(kLaunchSiteX, kLaunchSiteZ);
+        const float r2 = glm::dot(d, d);
+        if (r2 > 270.0f * 270.0f) return h;
+        return glm::mix(kLaunchSiteH, h, sstep(150.0f, 270.0f, std::sqrt(r2)));
+    };
+    auto tower = [&](float h, glm::vec2 wp) {
+        auto out = [&](const float* r) {
+            const glm::vec2 c(0.5f * (r[0] + r[2]), 0.5f * (r[1] + r[3]));
+            const glm::vec2 e(0.5f * (r[2] - r[0]), 0.5f * (r[3] - r[1]));
+            return glm::length(glm::max(glm::abs(wp - c) - e, glm::vec2(0.0f)));
+        };
+        if (std::abs(wp.x - 1781.0f) > 143.0f || std::abs(wp.y - 4036.0f) > 182.0f) return h;
+        return glm::mix(kTowerGround, h, sstep(0.0f, 1.0f, std::min(std::min(out(kTowerRect), out(kHospitalRect)) / 45.0f, 1.0f)));
+    };
+    uint32_t s = 4242u;
+    auto rnd = [&]() { s = s * 1664525u + 1013904223u; return float((s >> 8) & 0xFFFFu) / 65535.0f; };
+    float worst = 0.0f;
+    int changed = 0;
+    for (int i = 0; i < 300000; ++i) {
+        glm::vec2 wp;
+        if (i % 3 == 0) wp = glm::vec2(kLaunchSiteX, kLaunchSiteZ) + glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * 700.0f;
+        else if (i % 3 == 1) wp = glm::vec2(1781.0f, 4036.0f) + glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * 500.0f;
+        else wp = glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * 12000.0f;
+        const float h = rnd() * 120.0f - 10.0f;
+        const float was = tower(pad(h, wp), wp), is = R.ground(h, wp.x, wp.y);
+        worst = std::max(worst, std::abs(was - is));
+        changed += was != h ? 1 : 0;
+    }
+    REQUIRE(worst < 1e-4f);                // (a tenth of a millimetre: rounding only)
+    REQUIRE(changed > 50000);
+}

@@ -155,6 +155,7 @@ vec3 pl_noised(vec2 p) {
 #define WM_NOISE(p) pl_noised(p).x
 #define WM_CELL(i) u_exposure.gcell[i].xyz
 #define WM_FRAC(i) u_exposure.gfrac[i].xyz
+#define WM_NO_LEVEL_GROUND      // (no scene constants here: the planet from space shows the formula's ground)
 #include "world_map.glsl"
 float g_pl_dd = 0.0;      // (the FBM's slope term, for the octaves left out)
 float pl_shape2(vec2 wp, float octf) {

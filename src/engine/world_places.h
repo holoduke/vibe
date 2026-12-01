@@ -22,6 +22,21 @@
 //     shape code <name>            an outline still given by a function in code (code_shape)
 //     clear <layer> <margin>       the rule <layer> keeps <margin> m clear of the outline
 //     at <x> <y> <z>               where its content stands: its model's origin (x east, y up, z south)
+//     ground flat <h> blend <m> [with <place> ...]
+//                                  THE GROUND UNDER IT: level at <h> on the outline (and on the
+//                                  outlines of the places named after `with`: one terrace), the
+//                                  formula's ground back <m> out. A disc or a rect, not `code`.
+//
+// THE GROUND SHAPES ("stamps"). The world's ground is the formula's; a place lays a shape over
+// it. A shape is a few numbers, not a grid of samples: it is exact at any distance and any
+// detail (a far view and a near one read the same numbers - there is no coarse copy to make or
+// to keep in step), it costs nothing where nobody looks (it is only worked out for a point
+// somebody asks about), and every thread can ask for any point of the world at any time (the
+// traffic at the tower needs its car park's ground while the player is at the castle - a
+// streamed grid would not be loaded there). Free-form ground - sculpting, craters - is the
+// other kind: stored samples (engine/region_tile.h), streamed round the viewer.
+// The CPU's rule (Registry::ground) and the shader's (shaders/world_map.glsl wm_stamps) are the
+// same lines over the same numbers (GpuStamps: what the shader gets).
 // No engine types here: the logic is unit-tested (tests/test_world_places.cpp).
 
 #include <glm/glm.hpp>
@@ -38,7 +53,27 @@ enum class Shape { None, Disc, Rect, Code };
 
 struct Claim { int layer = -1; float margin = 0.0f; };
 
+// One outline of a ground shape: a box with rounded corners (a rect: round = 0; a disc: e = 0).
+struct StampShape { glm::vec2 c{0.0f}, e{0.0f}; float round = 0.0f; };
+// A ground shape: level at `h` on its outlines, the ground under it back `blend` m out.
+struct Stamp {
+    uint32_t place = 0;
+    float    h = 0.0f, blend = 1.0f;
+    std::vector<StampShape> shapes;
+    glm::vec4 box{0.0f};            // x0, z0, x1, z1: outside it the stamp changes nothing
+};
+// What the shader reads (the scene constants' stamp_* fields; std140: every member a vec4).
+constexpr int kGpuStamps = 16, kGpuShapes = 24;
+struct GpuStamps {
+    glm::vec4 info{0.0f};                    // x: how many
+    glm::vec4 hb[kGpuStamps];                // h, blend, first shape, shapes
+    glm::vec4 box[kGpuStamps];
+    glm::vec4 shape[kGpuShapes];             // c.x, c.z, e.x, e.z
+    glm::vec4 round[kGpuShapes];             // x: the corners' radius
+};
+
 struct Place {
+
     std::string id;
     Shape       shape = Shape::None;
     glm::vec4   a{0.0f};            // disc: x, z, radius; rect: x0, z0, x1, z1
@@ -75,6 +110,13 @@ public:
     glm::vec3 origin(std::string_view id, glm::vec3 fallback) const;
     bool loaded() const { return loaded_; }
 
+    // The ground with the level's shapes laid over it: `h` the formula's ground at (x, z).
+    float ground(float h, float x, float z) const;
+    const std::vector<Stamp>& stamps() const { return stamps_; }
+    // The shapes for the shader: all of them while they fit, else the nearest to `near_xz`
+    // (in the file's order either way). Returns how many were left out.
+    int fill_gpu(GpuStamps& out, glm::vec2 near_xz) const;
+
 private:
     struct Entry { uint32_t place; float margin; };            // one claim of one place
     struct Layer {
@@ -87,6 +129,13 @@ private:
     void index();
 
     std::vector<Place> places_;
+    std::vector<Stamp> stamps_;
+    // (which stamps reach a cell of a grid over all of them, in the file's order: one array look-up a query)
+    glm::vec4 sg_box_{0.0f};
+    float     sg_cell_ = 1.0f;
+    int       sg_nx_ = 0, sg_nz_ = 0;
+    std::vector<std::vector<uint16_t>> sg_;
+    void index_stamps();
     std::vector<Layer> layers_;
     std::unordered_map<std::string, CodeShape> codes_;
     bool loaded_ = false;

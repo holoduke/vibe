@@ -317,6 +317,7 @@ add_library(vibe_core STATIC
     src/engine/gpu_particles.cpp
 )
 target_include_directories(vibe_core PUBLIC src)
+target_compile_definitions(vibe_core PRIVATE VIBE_ASSET_ROOT="${CMAKE_SOURCE_DIR}")      # (a last place to look for a level's file: tests and tools run from the build folder)
 target_include_directories(vibe_core PUBLIC tools/third_party/bc7enc)   # (BC7 encoder: engine/tex_cache.cpp, vibe_texpack)
 target_link_libraries(vibe_core PUBLIC glm::glm meshoptimizer)
 target_compile_definitions(vibe_core PUBLIC

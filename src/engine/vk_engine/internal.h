@@ -21,6 +21,8 @@
 #include <cstdlib>
 #include <functional>
 
+#include "engine/world_places.h"      // (the level's ground shapes in the scene constants; after the headers above: included first, min / max end up as macros in what follows)
+
 namespace vibe {
 
 // The shuttle bus's two places on the coast road (npc_world.cpp npc_set_ground gives them to the
@@ -454,6 +456,7 @@ struct SceneUBO {
     glm::vec4  weather;          // weather on surfaces: film, air drying, puddle level, runoff (engine/weather_surface.h; descriptors.cpp)
     glm::vec4  weather_b;        // sun drying, drops on glass, temperature (C), rain now
     glm::vec4  weather_c;        // the shelter map: corner x z, size (m; 0 = none), base y (weather_shelter.cpp)
+    places::GpuStamps stamps;    // the level's ground shapes (engine/world_places.h; scene_ubo.glsl stamp_*)
 };
 // Materials at the water and the sea's surface switches (water_wet.cpp): fills water_wet / water_grid.
 void water_wet_fill(SceneUBO& d);

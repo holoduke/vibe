@@ -5,6 +5,7 @@
 #include "engine/globe.h"
 #include "engine/region_tile.h"
 #include "engine/water_course.h"
+#include "engine/world_places.h"
 
 #include "engine/log.h"
 
@@ -339,12 +340,13 @@ inline float height_globe(float a, glm::vec2 hp, const glm::dvec3& G, float wl) 
     const float rng = ranges_globe(mk, G);
     return height_core(a * 120.0f, a, 1.0f, rng, continent_globe(mk, G), wl);
 }
-// The launch site's terrace (shaders/world_map.glsl wm_pad: keep in step).
-inline float pad(float h, glm::vec2 wp) {
-    const glm::vec2 d = wp - glm::vec2(kLaunchSiteX, kLaunchSiteZ);
-    const float r2 = glm::dot(d, d);
-    if (r2 > 270.0f * 270.0f) return h;
-    return glm::mix(kLaunchSiteH, h, sstep(150.0f, 270.0f, std::sqrt(r2)));
+// THE LEVEL'S GROUND SHAPES (engine/world_places.h; assets/world/home.places `ground`): the
+// terraces of the launch site and of the tower's and the hospital's plot were two functions
+// here (pad, tower) and two more in shaders/world_map.glsl. They are data now, and one rule
+// (places::Registry::ground; the shader's twin: wm_stamps).
+inline float stamps(float h, glm::vec2 wp) {
+    static const places::Registry& PL = places::home();
+    return PL.ground(h, wp.x, wp.y);
 }
 // The service station's terrace (shaders/world_map.glsl wm_station: keep in step).
 inline float station_out(glm::vec2 wp) {
@@ -360,20 +362,19 @@ inline float station(float h, glm::vec2 wp) {
     if (std::abs(wp.x - 1614.5f) > 51.0f || std::abs(wp.y - 545.0f) > 61.0f) return h;
     return glm::mix(kStationH, h, sstep(0.0f, 1.0f, station_out(wp)));
 }
-// The tower's plot (shaders/world_map.glsl wm_tower: keep in step).
+// (the woods mask below still asks how far outside the tower's and the hospital's plots a point is:
+//  it goes onto the level's file with the woods, its shader twin with it - wm_forest)
 inline float tower_out(glm::vec2 wp) {            // 0 on the plot .. 1 where the natural ground is back, 45 m out
     auto out = [&](const float* r) {
         const glm::vec2 c(0.5f * (r[0] + r[2]), 0.5f * (r[1] + r[3]));
         const glm::vec2 e(0.5f * (r[2] - r[0]), 0.5f * (r[3] - r[1]));
         return glm::length(glm::max(glm::abs(wp - c) - e, glm::vec2(0.0f)));
     };
-    return std::min(std::min(out(kTowerRect), out(kHospitalRect)) / 45.0f, 1.0f);      // (and the hospital's plot beside it: one terrace)
+    return std::min(std::min(out(kTowerRect), out(kHospitalRect)) / 45.0f, 1.0f);
 }
-inline float tower(float h, glm::vec2 wp) {
-    if (std::abs(wp.x - 1781.0f) > 143.0f || std::abs(wp.y - 4036.0f) > 182.0f) return h;
-    return glm::mix(kTowerGround, h, sstep(0.0f, 1.0f, tower_out(wp)));
-}
-inline float height(float a, glm::vec2 wp, float wl) { return river(tower(station(quarry::ground(airfield::ground(pad(height_land(a, wp, wl), wp), wp.x, wp.y), wp.x, wp.y), wp), wp), wp, wl); }      // (the airfield: engine/airfield.h)
+// (the level's shapes first: none of them reaches the airfield, the quarry or the station, so the
+//  order among those does not matter - the tower's terrace came after them before)
+inline float height(float a, glm::vec2 wp, float wl) { return river(station(quarry::ground(airfield::ground(stamps(height_land(a, wp, wl), wp), wp.x, wp.y), wp.x, wp.y), wp), wp, wl); }      // (the airfield: engine/airfield.h)
 // (shaders/world_map.glsl wm_forest: keep in step)
 inline float forest(glm::vec2 wp, float h, float ny, float wl) {
     const float alt  = h - wl;
@@ -479,7 +480,7 @@ float world_ground_height_impl(float x, float z, float water_level, int octaves)
             a = globe::shape3(G * globe::kR, float(octaves));
         }
         float hg = wm::height_globe(a, glm::vec2(hp), G, water_level);
-        if (globe::ring_now().on) hg = wm::tower(hg, glm::vec2(hp));        // (the tower's plot: shaders rm_world_h)
+        if (globe::ring_now().on) hg = wm::stamps(hg, glm::vec2(hp));       // (the level's ground shapes - the tower's plot, 4 km from home: shaders rm_world_h)
         return site_ground(hg, G, water_level);
     }
     glm::vec2 q = glm::vec2(x, z) * kRmTerrainScale;

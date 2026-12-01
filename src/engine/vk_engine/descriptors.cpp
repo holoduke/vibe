@@ -1290,6 +1290,13 @@ void VulkanEngine::update_scene_ubo() {
     data.weather   = glm::vec4(env_->ws.film, env_->ws.dry_air, env_->ws.puddle, env_->ws.runoff);
     data.weather_b = glm::vec4(env_->ws.dry_sun, env_->ws.glass, env_->temp_c, env_->rain);
     data.weather_c = env_->shelter.valid ? glm::vec4(env_->shelter.corner, 128.0f, env_->shelter.base_y) : glm::vec4(0.0f);
+    {   // The level's ground shapes (engine/world_places.h): the shader's copy - the nearest to the
+        // camera, in home coordinates, when a level has more than the shader's list holds.
+        const globe::Ring rg = globe::ring_now();
+        const glm::vec2 cam_home = rg.on ? glm::vec2(float(rg.h0.x), float(rg.h0.y)) : glm::vec2(current_frame_view_.eye_pos.x, current_frame_view_.eye_pos.z);
+        const int left = places::home().fill_gpu(data.stamps, cam_home);
+        if (static bool told = false; left > 0 && !told) { told = true; log::warnf("[places] %d ground shapes more than the terrain shader's list holds are near: the farthest are not drawn (kGpuStamps)", left); }
+    }
     // Hand flashlight.
     flash_vp_ = glm::mat4(0.0f);
     static const bool kNoFlashMap = std::getenv("VIBE_NO_FLASH_SHADOWMAP") != nullptr;   // A/B test hook

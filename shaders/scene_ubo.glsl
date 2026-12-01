@@ -242,7 +242,16 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     // weather_c: the shelter map (weather_shelter.cpp, scene binding 66): xy the world xz of its corner,
     // z its size (m; 0 = no map), w the height its heights are measured from.
     vec4   weather_c;
+    // The level's ground shapes (world_map.glsl wm_stamps; src/engine/world_places.h GpuStamps):
+    // stamp_info.x = how many; per stamp its level, blend, first outline, outlines, and the box
+    // outside which it changes nothing; per outline its middle and half-sizes, and its corners' radius.
+    vec4   stamp_info;
+    vec4   stamp_hb[16];
+    vec4   stamp_box[16];
+    vec4   stamp_shape[24];
+    vec4   stamp_round[24];
 } scene;
+
 #define SW_ON(bit) ((int(scene.water_wet.x + 0.5) & (bit)) != 0)
 
 // The "shading test" (Graphics tab; gfx_quality.cpp apply_shade_test): measuring switches.
