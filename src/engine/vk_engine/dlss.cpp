@@ -130,6 +130,15 @@ void VulkanEngine::sl_init_early() {
             else if (k == "fsr2_enabled") upscale = v;
         }
     }
+    // Under the validation layer frame generation stays unloaded: its pacer submits to the game's
+    // queue from its own thread (the layer reports a THREADING error), waits on timeline values the
+    // layer cannot follow (the layer then stalls a submit for 120 s: "timeout waiting for timeline
+    // semaphore") and every other report it causes is inside its own command buffers - none of it
+    // ours. VIBE_DLSS_FG=<n> still loads it on purpose.
+    if (vk_validation_enabled() && want_fg > 0) {
+        want_fg = 0;
+        log::info("[dlss-g] not loaded under the validation layer (VIBE_DLSS_FG=<n> forces it)");
+    }
     if (const char* e = std::getenv("VIBE_DLSS_FG")) want_fg = std::atoi(e);   // test override
     const bool load_fg = want_fg > 0 && backend == 2 && upscale != 0;
     static const sl::Feature kFeatures[] = { sl::kFeatureDLSS, sl::kFeatureDLSS_RR, sl::kFeatureReflex,
@@ -284,6 +293,19 @@ void VulkanEngine::sl_shutdown() {
 // compose at it. Doing this inside dispatch_dlss / draw() rewrote descriptor
 // sets the frame had already bound (invalid command buffer).
 void VulkanEngine::ensure_dlss_bindings() {
+    // VIBE_TEST_RR_SEQ="150:0,220:1": at those frames, Ray Reconstruction off / on (the menu
+    // checkbox, while the game runs).
+    if (static const char* seq = std::getenv("VIBE_TEST_RR_SEQ"); seq) {
+        for (const char* p = seq; *p; ) {
+            int fr = 0, on = 0;
+            if (std::sscanf(p, "%d:%d", &fr, &on) == 2 && uint64_t(fr) == uint64_t(frame_number_)) {
+                rt_.dlss_rr = on != 0;
+                log::infof("[dlss] test: Ray Reconstruction set %s at frame %d", on ? "on" : "off", fr);
+            }
+            while (*p && *p != ',') ++p;
+            if (*p == ',') ++p;
+        }
+    }
 #ifdef VIBE_HAVE_STREAMLINE
     if (dlss_->supported && rt_.fsr2_enabled && rt_.fsr_backend == 2 &&
         (!dlss_->output_view || dlss_->output_extent.width != swapchain_extent_.width ||
@@ -455,8 +477,12 @@ void VulkanEngine::dispatch_dlss(VkCommandBuffer cmd) {
     const sl::BaseStructure* inputs[] = { &viewport };
     sl::Result r = slEvaluateFeature(use_rr ? sl::kFeatureDLSS_RR : sl::kFeatureDLSS, *token, inputs, 1,
                                      reinterpret_cast<sl::CommandBuffer*>(cmd));
-    static bool logged = false;
-    if (r != sl::Result::eOk && !logged) {
+    // (eWarnOutOfVRAM = 39 is a warning: the feature ran, the GPU's memory is over its budget)
+    static bool logged = false, logged_vram = false;
+    if (r == sl::Result::eWarnOutOfVRAM) {
+        if (!logged_vram) log::warn("[dlss] ran, but the GPU memory is over its budget (Streamline eWarnOutOfVRAM)");
+        logged_vram = true;
+    } else if (r != sl::Result::eOk && !logged) {
         log::warnf("[dlss] slEvaluateFeature failed (%d)", int(r));
         logged = true;
     }
@@ -574,7 +600,8 @@ void VulkanEngine::sl_update_frame_gen(bool game_frame) {
     dlssg_mode_on_ = want && r == sl::Result::eOk;
     dlssg_frames_sent_ = frames;
     log::infof("[dlss-g] %s (%dx)%s", dlssg_mode_on_ ? "ON" : "off", frames + 1,
-               r == sl::Result::eOk ? "" : " - slDLSSGSetOptions failed");
+               r == sl::Result::eOk ? "" : r == sl::Result::eWarnOutOfVRAM ? " - slDLSSGSetOptions: GPU memory over budget (39)"
+                                                                         : " - slDLSSGSetOptions failed");
 #else
     (void)game_frame;
 #endif

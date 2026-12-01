@@ -7,6 +7,9 @@
 #include "engine/vk_engine/internal.h"
 
 #include <cmath>
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace vibe {
@@ -72,6 +75,58 @@ static_assert(sizeof(SceneUBO) == 14208, "scene ubo layout");      // (+16: car_
 
 RtFuncs g_rt;
 
+// VIBE_CHECK_TLAS=1: every acceleration structure's address is kept while it lives (the
+// address query and the destroy go through these two wrappers), and rebuild_tlas checks each
+// instance's reference against them before the build (rt.cpp) - the CPU side of the
+// validation layer's VUID-vkCmdBuildAccelerationStructuresKHR-pInfos-12281, which names only
+// an instance number; this names the block it is in and the frame.
+namespace {
+std::mutex g_as_mx;
+std::unordered_map<uint64_t, VkDeviceAddress> g_as_addr;      // live structure -> its address (once asked)
+std::unordered_set<VkDeviceAddress> g_as_live;
+PFN_vkDestroyAccelerationStructureKHR g_as_real_destroy = nullptr;
+PFN_vkGetAccelerationStructureDeviceAddressKHR g_as_real_addr = nullptr;
+std::unordered_map<VkDeviceAddress, uint64_t> g_as_used;     // address -> the last frame a TLAS build referred to it
+uint64_t g_as_frame = 0;
+VKAPI_ATTR void VKAPI_CALL as_check_destroy(VkDevice d, VkAccelerationStructureKHR as, const VkAllocationCallbacks* a) {
+    {
+        std::lock_guard<std::mutex> lk(g_as_mx);
+        if (auto it = g_as_addr.find(uint64_t(as)); it != g_as_addr.end()) {
+            // (a structure a TLAS build of the last frames referred to may still be read by the GPU)
+            if (auto u = g_as_used.find(it->second); u != g_as_used.end()) {
+                if (g_as_frame < u->second + 4)
+                    log::errorf("[rt] TLAS check: 0x%llx destroyed in frame %llu, a TLAS build of frame %llu referred to it",
+                                (unsigned long long)it->second, (unsigned long long)g_as_frame, (unsigned long long)u->second);
+                g_as_used.erase(u);
+            }
+            g_as_live.erase(it->second); g_as_addr.erase(it);
+        }
+    }
+    g_as_real_destroy(d, as, a);
+}
+VKAPI_ATTR VkDeviceAddress VKAPI_CALL as_check_addr(VkDevice d, const VkAccelerationStructureDeviceAddressInfoKHR* i) {
+    const VkDeviceAddress r = g_as_real_addr(d, i);
+    std::lock_guard<std::mutex> lk(g_as_mx);
+    g_as_addr[uint64_t(i->accelerationStructure)] = r;
+    g_as_live.insert(r);
+    return r;
+}
+}
+bool as_check_enabled() {
+    static const bool on = std::getenv("VIBE_CHECK_TLAS") != nullptr;
+    return on;
+}
+void as_check_idle() {
+    std::lock_guard<std::mutex> lk(g_as_mx);
+    g_as_used.clear();
+}
+bool as_address_live(VkDeviceAddress a, uint64_t frame) {
+    std::lock_guard<std::mutex> lk(g_as_mx);
+    g_as_frame = frame;
+    g_as_used[a] = frame;
+    return g_as_live.count(a) != 0;
+}
+
 void load_rt_functions(VkDevice device) {
     g_rt.create_as = reinterpret_cast<PFN_vkCreateAccelerationStructureKHR>(
         vkGetDeviceProcAddr(device, "vkCreateAccelerationStructureKHR"));
@@ -87,6 +142,10 @@ void load_rt_functions(VkDevice device) {
         vkGetDeviceProcAddr(device, "vkCmdWriteAccelerationStructuresPropertiesKHR"));
     g_rt.cmd_copy_as = reinterpret_cast<PFN_vkCmdCopyAccelerationStructureKHR>(
         vkGetDeviceProcAddr(device, "vkCmdCopyAccelerationStructureKHR"));
+    if (as_check_enabled()) {      // (VIBE_CHECK_TLAS: above)
+        g_as_real_destroy = g_rt.destroy_as;   g_rt.destroy_as = &as_check_destroy;
+        g_as_real_addr = g_rt.get_as_device_addr; g_rt.get_as_device_addr = &as_check_addr;
+    }
 }
 
 VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(

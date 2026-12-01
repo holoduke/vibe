@@ -602,6 +602,11 @@ inline VkDeviceAddress scratch_device_address(VkDevice device, VkBuffer buffer) 
     return (buffer_device_address(device, buffer) + (kAsScratchPad - 1)) & ~VkDeviceAddress(kAsScratchPad - 1);
 }
 VkDeviceAddress as_device_address(VkDevice device, VkAccelerationStructureKHR as);
+// VIBE_CHECK_TLAS=1: the live acceleration structures' addresses are kept (helpers.cpp) and
+// rebuild_tlas checks every instance against them (rt.cpp).
+bool as_check_enabled();
+bool as_address_live(VkDeviceAddress a, uint64_t frame);      // (also notes the frame it was referred to in)
+void as_check_idle();      // (the device is idle - shutdown: what is destroyed after it is in use nowhere)
 
 // ---- Descriptor wiring ----
 //

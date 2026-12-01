@@ -35,6 +35,7 @@
 // ready; given back beyond 560 m. A formation keeps its slot while it lives; the engine
 // (rock_formations_gpu.cpp) draws, traces and collides with the slots as with the fixed list.
 #include "engine/vk_engine/rock_formations.h"
+#include "engine/vk_engine/rock_sandstone.h"
 #include "engine/log.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -144,6 +145,10 @@ int kind_for_face(int geo, float drop, uint32_t h) {
     }
     return geo;
 }
+
+// The white sandstone country (rock_sandstone.h sand_ground): its faces get the layered kind of wall
+// and the sandstone's look (2026-12-01).
+bool in_sandstone(glm::vec3 p) { return sand_ground(p.x, p.z) > 0.45f; }
 
 uint64_t cell_key(int cx, int cz) { return (uint64_t(uint32_t(cx)) << 32) | uint64_t(uint32_t(cz)); }
 
@@ -372,7 +377,7 @@ CellOut make_cell(const Env& env, int cx, int cz) {
         s.tried = true;
         const Face f = measure_face(env, s.p, s.down, st);
         if (f.drop < 3.0f) continue;                     // (a step, not a face: left to the gap pass if it has neighbours)
-        const int geo = kind_for_face(kind_at(s.p, s.down, s.angle), f.drop, hash_u(s.key, 13u, 0x4Bu));
+        const int geo = in_sandstone(s.p) ? kLayer : kind_for_face(kind_at(s.p, s.down, s.angle), f.drop, hash_u(s.key, 13u, 0x4Bu));
         Inst in; bool ok = false;
         // (on a face taller than any piece the rows must not line up into columns: a third of the
         //  anchors start a size down, each piece's size varies, and it is shifted along the contour
@@ -441,7 +446,7 @@ CellOut make_cell(const Env& env, int cx, int cz) {
     //    is a draw of its own - 1400 small ones on the cone at (660, 650) cost ~3 ms), else small ones
     for (Smp& s : smp) {
         if (s.covered || made >= kPerCell) continue;
-        const int geo = kind_for_face(kind_at(s.p, s.down, s.angle), -1.0f, 0u);
+        const int geo = in_sandstone(s.p) ? kLayer : kind_for_face(kind_at(s.p, s.down, s.angle), -1.0f, 0u);
         const std::vector<Shape>& L = shapes(geo, 2);
         const std::vector<Shape>& Lm = shapes(geo, 1);
         if (L.empty()) break;
@@ -468,6 +473,10 @@ CellOut make_cell(const Env& env, int cx, int cz) {
         ++made;
         cover(in);
     }
+    // In the white sandstone country the walls and their scree are that sandstone: its colours from
+    // level strata (look 3 -> normal index -12: rock_form.glsl / sandstone_region.glsl sand_strata_key).
+    for (Inst& w : out.walls)
+        if (in_sandstone(0.5f * (w.lo + w.hi))) w.look = 3;
     out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     std::copy(t_why, t_why + 8, out.why);
     return out;

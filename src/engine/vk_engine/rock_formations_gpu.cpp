@@ -360,6 +360,7 @@ void VulkanEngine::rockf_poll() {
             else traced_sig = (traced_sig ^ (uint64_t(i) * 8u + uint64_t(R.level[i]) + 1u)) * 1099511628211ull;
             if (in.look == 1) { g.tex_normal = -10; g.ssdm = 0.10f; }       // (chalk: its blocks stand out a hand's width - rock_form.glsl rf_chalk_h)
             if (in.look == 2) { g.tex_normal = -11; g.ssdm = 0.06f; }       // (white sandstone: its colour from the bake's key - rock_form.glsl rf_sand_colour)
+            if (in.look == 3) { g.tex_normal = -12; }                       // (a cliff wall / scree in the sandstone country: the same colours from level strata - rock_cliffs.cpp)
             // (each formation a shade of its own: warmer or cooler, lighter or darker by a few percent)
             const uint32_t h = uint32_t(i) * 2654435761u;
             const float t0 = float(h & 255u) / 255.0f, t1 = float((h >> 8) & 255u) / 255.0f;
@@ -484,7 +485,7 @@ void VulkanEngine::rockf_tops_poll() {
     struct Item { const game::LevelMesh* m; glm::mat4 M; bool washed; };
     std::vector<Item> items;
     items.reserve(in_win.size());
-    for (size_t idx : in_win) items.push_back({ &rockf::kit()[size_t(I[idx].piece)].lod[1], rockf::transform(I[idx]), I[idx].why == 8 || I[idx].look == 2 });      // (the sandstone's slickrock: bare, no grass on it)
+    for (size_t idx : in_win) items.push_back({ &rockf::kit()[size_t(I[idx].piece)].lod[1], rockf::transform(I[idx]), I[idx].why == 8 || I[idx].look >= 2 });      // (the sandstone's slickrock and cliff walls: bare, no grass on them)
     job = std::async(std::launch::async, [items = std::move(items), N, T, org, n_in = in_win.size()]() {
     std::vector<float> P(size_t(N) * N * 2, 0.0f);
     for (const Item& it : items) {

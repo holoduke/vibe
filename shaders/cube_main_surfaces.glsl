@@ -672,7 +672,7 @@
                         N = normalize(N + normalize(br_round_n) - spom_face_n);
                 }
             }
-        } else if (is_mesh_draw && pc.grass_params.z > 0.5 && (int(vTexParams.y - 0.5) == -9 || int(vTexParams.y - 0.5) == -10 || int(vTexParams.y - 0.5) == -11)) {
+        } else if (is_mesh_draw && pc.grass_params.z > 0.5 && (int(vTexParams.y - 0.5) == -9 || int(vTexParams.y - 0.5) == -10 || int(vTexParams.y - 0.5) == -11 || int(vTexParams.y - 0.5) == -12)) {
             // A ROCK FORMATION (vk_engine/rock_formations.h; material: rock_form.glsl). The mesh's
             // uv is the unwrap of the piece's BAKE (rock_breaker.glsl rk_bake; pc.color.a - 2 = the
             // piece): the sculpt's normal, height, ambient occlusion and the ground's weight on its
@@ -684,7 +684,8 @@
             RfMat rf = rf_material_b(vWorldPos, rf_ng, dFdx(vWorldPos), dFdy(vWorldPos), cam_dist, rf_bump);
             RkBake rb = rk_bake(vUv, pc.color.a - 2.0, mat3(pc.model), rf_ng);
             bool  rf_chalk = int(vTexParams.y - 0.5) == -10;      // (the white look of a sea cliff)
-            bool  rf_sand  = int(vTexParams.y - 0.5) == -11;      // (white sandstone: its colour is in the bake - rock_form.glsl rf_sand_colour)
+            bool  rf_sand_lvl = int(vTexParams.y - 0.5) == -12;   // (a cliff wall / scree in the sandstone country: the key from level strata - rock_cliffs.cpp)
+            bool  rf_sand  = int(vTexParams.y - 0.5) == -11 || rf_sand_lvl;      // (white sandstone: its colour is in the bake - rock_form.glsl rf_sand_colour)
             float rf_hgt = vObjectPos.y * rf_size;                // metres above the piece's ground line
             vec3  rf_base = RK_ON(RK_BAKE) ? rb.n : rf_ng;
             float rf_scan_h = rf.h;
@@ -709,8 +710,9 @@
                 N = normalize(abs(det) * N - 0.06 * fine * clamp(grad, vec3(-4.0 * abs(det)), vec3(4.0 * abs(det))));
                 albedo = rf_chalk_colour(vWorldPos, rf_ng, N, rf, rb.ao, rf_curv, rf_hgt, mix(1.0, ch, fine), fl * (1.0 - smoothstep(0.10, 0.5, px))) * vColor;
             } else if (rf_sand) {
-                albedo = rf_sand_colour(rb.w, vWorldPos, rf_ng, N, rf, rb.ao, rf_curv, rf_hgt) * vColor;
-                rb.w = 0.0;                                       // (the key is not a weight for the ground on its tops)
+                float rf_key = rf_sand_lvl ? sand_strata_key(vWorldPos, rf_ng, 0.5 * (length(dFdx(vWorldPos)) + length(dFdy(vWorldPos)))) : rb.w;
+                albedo = rf_sand_colour(rf_key, vWorldPos, rf_ng, N, rf, rb.ao, rf_curv, rf_hgt) * vColor;
+                if (!rf_sand_lvl) rb.w = 0.0;                     // (the key is not a weight for the ground on its tops; a cliff wall's bake has the weight)
             } else {
                 // The breaker pattern and the colour strip by altitude, as on the terrain's cliffs
                 // (rock_breaker.glsl): large beds, faults and stains across the face.
@@ -726,6 +728,8 @@
                 // reference's accumulation: binary by slope, its edge broken by the detail normal,
                 // kept out of the raised texels' flanks). And the scan's grain in the gloss, near only.
                 float rate = 0.8 * smoothstep(70.0, 90.0, vWorldPos.y - clamp(N.z * 30.0, -16.0, 16.0)) * (vWorldPos.y > 60.0 ? stream_snow_clear(vWorldPos.xz) : 1.0);      // (none along the stream: scene_ubo.glsl)
+                if (rf_sand) rate = 0.0;                          // (none on the white sandstone: its country is dry - sandstone_region.glsl)
+                else if (rate > 0.0) rate *= 1.0 - sand_ground(vWorldPos.xz);      // (nor on other rock standing in it)
                 float dn = rf_bump.x + rf_bump.z;
                 float acc = ceil(clamp(rate - 1.0 + N.y - dn * dn * (1.0 - rf.h), 0.0, 1.0));
                 albedo = mix(albedo, vec3(0.62, 0.65, 0.70), acc);

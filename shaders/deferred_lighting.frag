@@ -34,6 +34,7 @@ layout(set = 0, binding = 23) uniform sampler2D u_cloud_shadow;   // sunlight th
 #include "sun_horizon.glsl"
 layout(set = 0, binding = 24) uniform sampler2D u_skyview;       // the sky-view LUT (ground_haze.glsl: what the haze fades into)
 #include "ground_haze.glsl"
+#include "sandstone_region.glsl"   // where the white sandstone is: the bounce off its sand ground (sand_ground)
 #include "contact_shadow.glsl"
 layout(set = 0, binding = 20) uniform sampler2D u_sun_horizon;   // far-mountain sun shadow
 layout(set = 0, binding = 21) uniform sampler2D u_lawn_height;   // baked terrain height (blade roots)
@@ -1345,6 +1346,13 @@ void main() {
                                        ? vec3(0.33, 0.45, 0.27)
                                        : vec3(0.55, 0.50, 0.44);
                     if (lp_alb.x >= 0.0) hit_alb = lp_alb;
+                    // (the ground in the white sandstone country is cream sand and pale rock, not the
+                    //  green / stone guess: the light it throws onto the formations' shaded faces is warm.
+                    //  2026-12-01 - with the guess, their big shaded faces came out grey)
+                    else {
+                        float sgw = sand_ground(hit_pos.xz);
+                        if (sgw > 0.001) hit_alb = mix(hit_alb, vec3(0.62, 0.51, 0.37), sgw);
+                    }
                     vec3 hit_light = scene.ambient.rgb * 0.6;
                     float n_dot_sun = max(dot(hit_n, L), 0.0);
                     if (n_dot_sun > 0.0 &&

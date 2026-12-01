@@ -8,6 +8,7 @@
 // lost). As in the game the corners are always 2 px apart.
 #extension GL_GOOGLE_include_directive : require
 #include "depth_conv.glsl"
+#define SSDM_VERTEX_STAGE      // (its list of cells read-only: ssdm_common.glsl)
 #include "ssdm_common.glsl"
 #include "ssdm_displace.glsl"
 

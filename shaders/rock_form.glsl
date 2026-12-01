@@ -17,6 +17,7 @@
 // Needs before it: scene_ubo.glsl, u_normal[] (and u_albedo[] unless RF_HEIGHT_ONLY).
 
 #include "rock_structure.glsl"   // the region's bedding: the colour's beds follow it (rf_colour)
+#include "sandstone_region.glsl" // the white sandstone's palette and its level strata (rf_sand_colour)
 
 const int   kRfRock = 7;
 const float kRfTile = 0.30;
@@ -239,15 +240,12 @@ vec3 rf_chalk_colour(vec3 wp, vec3 Ng, vec3 Nd, RfMat m, float ao, float curv, f
 // down a face. Here the key becomes colour; the scan adds only its grain (a third of its
 // contrast), the bake's occlusion darkens clefts and the tafoni's cells a little.
 // (2026-12-01, second pass - the first look read grey-brown: brighter, the pink and ochre fainter,
-//  the varnish thinner - its darkest only in the strongest streaks)
-vec3 rf_sand_key(float t) {
-    if (t < 0.15) return mix(vec3(0.82, 0.77, 0.66), vec3(0.80, 0.71, 0.58), t / 0.15);
-    if (t < 0.32) return mix(vec3(0.80, 0.71, 0.58), vec3(0.80, 0.64, 0.54), (t - 0.15) / 0.17);
-    if (t < 0.55) return mix(vec3(0.80, 0.64, 0.54), vec3(0.78, 0.56, 0.38), (t - 0.32) / 0.23);
-    if (t < 0.60) return mix(vec3(0.78, 0.56, 0.38), vec3(0.66, 0.54, 0.42), (t - 0.55) / 0.05);
-    float v = (t - 0.6) / 0.4;
-    return mix(vec3(0.66, 0.54, 0.42), vec3(0.30, 0.21, 0.14), v * v * 0.85);
-}
+//  the varnish thinner - its darkest only in the strongest streaks; third pass: warmer - the palette
+//  is sandstone_region.glsl sand_key_colour, shared with the terrain's sandstone cliffs)
+// Normal index -12: the same look on a piece whose bake has no colour key (a cliff wall or scree in
+// the sandstone country - rock_cliffs.cpp): the key from the level strata in the world instead
+// (sandstone_region.glsl sand_strata_key).
+vec3 rf_sand_key(float t) { return sand_key_colour(t); }
 vec3 rf_sand_colour(float key, vec3 wp, vec3 Ng, vec3 Nd, RfMat m, float ao, float curv, float hgt) {
     vec3  mR  = max(textureLod(u_albedo[kRfRock], vec2(0.5), 12.0).rgb, vec3(0.02));
     float lum = clamp(dot(m.alb / mR, vec3(0.333)), 0.55, 1.5);
@@ -261,7 +259,9 @@ vec3 rf_sand_colour(float key, vec3 wp, vec3 Ng, vec3 Nd, RfMat m, float ao, flo
     float n1 = rf_vn(wp.xz * 0.9 + wp.y * 0.3);
     float lichen = smoothstep(0.78, 0.92, n1) * smoothstep(0.3, 0.8, Nd.y) * (1.0 - occ) * 0.35;
     c = mix(c, vec3(0.30, 0.31, 0.22), lichen);
-    float snow = smoothstep(70.0, 90.0, wp.y - clamp(Nd.z * 30.0, -16.0, 16.0)) * smoothstep(0.5, 0.8, Nd.y) * (wp.y > 60.0 ? stream_snow_clear(wp.xz) : 1.0);
-    return mix(c, vec3(0.62, 0.65, 0.70), clamp(snow, 0.0, 1.0));
+    // (no snow on it: the sandstone country is dry - getMaterial keeps its ground clear too. 2026-12-01:
+    //  the formations stand 90 - 130 m up, over the snow line, and the snow's grey-blue on every top
+    //  and ledge was what read as "pale grey-cream" from a hundred metres on)
+    return c;
 }
 #endif

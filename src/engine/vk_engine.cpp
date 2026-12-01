@@ -968,6 +968,7 @@ void VulkanEngine::shutdown() {
     // a hung GPU just stalls shutdown for seconds before returning DEVICE_LOST
     // anyway. Subsequent vkDestroy* calls accept a "device_lost" device.
     if (device_ && !device_lost_) vkDeviceWaitIdle(device_);
+    as_check_idle();      // (VIBE_CHECK_TLAS: nothing is in flight now - helpers.cpp)
     log::infof("VulkanEngine::shutdown() (device_lost=%d)",
                device_lost_ ? 1 : 0);
 

@@ -1217,6 +1217,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         n += nv;
         mat_idx += nv;
     }
+    const uint32_t n_after_veg = n;          // (VIBE_CHECK_TLAS: the blocks it names)
     const uint32_t dyn_mat_base = mat_idx;   // first per-build dynamic material slot
 
     // Angular-size TLAS culling (Khronos hybrid-RT best practice; Wolfenstein
@@ -1381,6 +1382,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
             log::infof("[rt] TLAS: %u static, %u trees and rocks, %u up to the mesh parts; mesh parts %zu of %zu taken (room %u) - capacity %u",
                        static_n, uint32_t(veg_tlas_inst_.size()), n, parts_pick.size(), cand, room, tlas_max_instances_);
     }
+    const uint32_t n_before_parts = n;       // (VIBE_CHECK_TLAS)
     for (const CastleMeshGpu* gp : parts_pick) {       // (home's, and the site's where the engine is at one)
         const CastleMeshGpu& g = *gp;
         if (!g.blas_addr || gpu_async_as_pending((uint64_t)g.blas)) continue;      // (still being built on the graphics queue: mesh.h)
@@ -1397,7 +1399,9 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         // (white sandstone - rock_sandstone.cpp, normal index -11: its colour is the bake's key, which the
         //  hit shading does not read; the rock scan's mean in slot 7 made its bounce light and reflections
         //  dark grey. Its own mean colour instead (rock_form.glsl rf_sand_key), no texture.)
-        if (g.tex_normal == -11) { hit_col = glm::vec3(0.76f, 0.66f, 0.54f) * g.tint; tex.x = -1.0f; }
+        //  (-12: a cliff wall / scree in the sandstone country - rock_cliffs.cpp - the same; the mean is
+        //  sandstone_region.glsl kSandMeanColour)
+        if (g.tex_normal == -11 || g.tex_normal == -12) { hit_col = glm::vec3(0.80f, 0.66f, 0.50f) * g.tint; tex.x = -1.0f; }
         write_instance(g.xf, g.xf_prev, glm::vec4(hit_col, 1.0f),
                        glm::vec3(0.0f), false, g.blas_addr, tex, parked_of(gp) == 1 ? 0x03u : far_mask(0xFFu, g.bmin, g.bmax));      // (a parked car's body: shadow rays only - above)
     }
@@ -1445,6 +1449,19 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     // The soldiers (their BLAS is in model space).
     for (const RtBodyInstance& b : body_rt_list_)
         write_instance(b.model, b.prev_model, glm::vec4(0.23f, 0.26f, 0.17f, 1.0f), glm::vec3(0.0f), false, b.blas, kNoTex, 0x7F, 1u);
+
+    if (as_check_enabled()) {      // VIBE_CHECK_TLAS=1: every reference must be a live structure's (helpers.cpp)
+        static int reported = 0;
+        for (uint32_t i = 0; i < n; ++i) {
+            const VkDeviceAddress a = dst[i].accelerationStructureReference;
+            if (a == 0 || as_address_live(a, frame_number_) || reported >= 200) continue;
+            ++reported;
+            const char* block = i < static_n ? "static" : i < n_after_veg ? "trees and rocks" : i < n_before_parts ? "dynamic (props, doors, rocket, aa)"
+                              : i < n_before_parts + uint32_t(parts_pick.size()) ? "mesh parts" : "after the mesh parts";
+            log::errorf("[rt] TLAS check: instance %u of %u (%s, frame %llu) refers to 0x%llx - no live acceleration structure has it",
+                        i, n, block, (unsigned long long)frame_number_, (unsigned long long)a);
+        }
+    }
 
     VkAccelerationStructureGeometryInstancesDataKHR inst_data{};
     inst_data.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;

@@ -512,7 +512,7 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     float snow_aspect = clamp(nor.z * 30.0, -16.0, 16.0);
     float snowMask = smoothstep(80.0 - 20.0 * nz, 90.0, h - snow_aspect)
                    * smoothstep(0.3, 0.7, slope);
-    if (snowMask > 0.001) snowMask *= stream_snow_clear(pos.xz);
+    if (snowMask > 0.001) snowMask *= stream_snow_clear(pos.xz) * (1.0 - sand_ground(pos.xz));     // (none in the dry white sandstone country: sandstone_region.glsl)
     col = mix(col, snow, snowMask);
     float beachMask = smoothstep(2.5, 1.0, h) * smoothstep(0.5, 0.9, slope);
     col = mix(col, sand, rm_band(g_mat_h, 0.42, beachMask));       // (sand in the hollows first)

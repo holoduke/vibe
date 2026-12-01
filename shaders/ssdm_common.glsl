@@ -38,6 +38,11 @@ layout(set = 0, binding = 5) uniform sampler2D u_motion;
 //   19..11 / 10..2 the displaced normal, octahedral 9 + 9 bits      0 written by the hardware path
 layout(std430, set = 0, binding = 6) buffer SsdmRaster { uint64_t ssdm_r[]; };
 #endif
+// (read-only where SSDM_VERTEX_STAGE is defined: a storage buffer in a vertex shader must be
+// NonWritable unless the device enables vertexPipelineStoresAndAtomics, which this one does not)
+#ifdef SSDM_VERTEX_STAGE
+readonly
+#endif
 layout(std430, set = 0, binding = 7) buffer SsdmHwList { uint ssdm_hw_idx[]; };     // cells left to the hardware path: x << 16 | y
 layout(std430, set = 0, binding = 8) buffer SsdmHwCtl {                             // its count, and the indirect draw made of it
     uint ssdm_hw_count;

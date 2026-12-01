@@ -267,6 +267,7 @@
     float rm_cliff = 0.0;
     vec3  rm_cliff_alb = vec3(0.0);
     vec3  rm_cliff_grad = vec3(0.0);        // the breaker pattern's slope on the face (rock_breaker.glsl)
+    float rm_cliff_sand = 0.0;              // the white sandstone country's share of the face (no moss streaks there)
     {
         // The ground sets carry on into the distance. A photo tiled at one size reads as a grid
         // as soon as a dozen repeats are in view, and is gone (averaged out by the mips) a little
@@ -390,6 +391,16 @@
                         vec3  rk_tone = rk_breaker(pos, nor, t, fp, rm_cliff_grad, rk_bm);
                         rm_cliff_alb = rk_gradient(pos, rm_cliff_alb * rk_tone, 1.0 - clamp(nor.y, 0.0, 1.0), scene.water_params.y);
                         rm_cliff_grad *= rm_cliff;
+                    }
+                    // In the WHITE SANDSTONE COUNTRY (sandstone_region.glsl sand_ground) the face is that
+                    // sandstone: cream with level beds of pink and ochre and the varnish's streaks, the
+                    // formations' own palette (sand_key_colour) from the strata in the world
+                    // (sand_strata_key), at the ground's scale of albedo; the scan's grain at a third.
+                    // (2026-12-01: it was the dark rock above - grey cliffs among the white formations)
+                    rm_cliff_sand = sand_ground(pos.xz);
+                    if (rm_cliff_sand > 0.001) {
+                        vec3 sc = sand_key_colour(sand_strata_key(pos, nor, fp)) * 0.66 * mix(vec3(1.0), clamp(aK, vec3(0.6), vec3(1.5)), 0.33);
+                        rm_cliff_alb = mix(rm_cliff_alb, sc, rm_cliff_sand);
                     }
                 }
             }
