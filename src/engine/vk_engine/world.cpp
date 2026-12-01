@@ -403,15 +403,18 @@ void VulkanEngine::init_world() {
             const int Wv = hm.width();
             const bool base_ok = terrain_baseline_heights_.size() == hm.heights.size();
             size_t cut = 0;
+            const places::Registry& PL = places::home();
+            const uint32_t af_tag = PL.tag("airfield");
             const int x0 = std::max(0, int((airfield::kBox[0] - hm.origin_x) / hm.cell)), x1 = std::min(Wv - 1, int((airfield::kBox[2] - hm.origin_x) / hm.cell) + 1);
             const int z0 = std::max(0, int((airfield::kBox[1] - hm.origin_z) / hm.cell)), z1 = std::min(Wv - 1, int((airfield::kBox[3] - hm.origin_z) / hm.cell) + 1);
             for (int z = z0; z <= z1; ++z)
                 for (int x = x0; x <= x1; ++x) {
                     const size_t k = size_t(z) * Wv + x;
                     const float wx = hm.origin_x + float(x) * hm.cell, wz = hm.origin_z + float(z) * hm.cell;
-                    const float nh = airfield::ground(hm.heights[k], wx, wz);
+                    // (the airfield's ground shapes: assets/world/home.places, tag `airfield` - engine/world_places.h)
+                    const float nh = PL.ground(hm.heights[k], wx, wz, 0u, af_tag);
                     if (nh != hm.heights[k]) { hm.heights[k] = nh; ++cut; }
-                    if (base_ok) terrain_baseline_heights_[k] = airfield::ground(terrain_baseline_heights_[k], wx, wz);
+                    if (base_ok) terrain_baseline_heights_[k] = PL.ground(terrain_baseline_heights_[k], wx, wz, 0u, af_tag);
                 }
             log::infof("[airfield] its terrace cut into %zu cells of the home tile", cut);
         } WTM();

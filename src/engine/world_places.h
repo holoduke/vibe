@@ -26,6 +26,17 @@
 //                                  THE GROUND UNDER IT: level at <h> on the outline (and on the
 //                                  outlines of the places named after `with`: one terrace), the
 //                                  formula's ground back <m> out. A disc or a rect, not `code`.
+//     ground slope <h0> at <x0> <z0> to <h1> at <x1> <z1> blend <m> [with ...]
+//                                  the same, its level running from h0 at the first point to h1
+//                                  at the second along the line between them (held beyond its
+//                                  ends): a runway's strip rising 1 % to the west
+//     ground sink <d> feather <e0> <e1>
+//                                  the ground <d> m lower inside the outline: all of <d> from
+//                                  e0 m inside its edge (negative: inside), none at e1 - the
+//                                  ground under paving, so nothing of it shows through the slab
+//   A place may have SEVERAL `shape` lines (discs and rects): its outline is all of them.
+//     tag <word>                   a name a caller can leave shapes out by ("the ground as it was
+//                                  before the roadside places": Registry::ground's skip)
 //
 // THE GROUND SHAPES ("stamps"). The world's ground is the formula's; a place lays a shape over
 // it. A shape is a few numbers, not a grid of samples: it is exact at any distance and any
@@ -57,8 +68,14 @@ struct Claim { int layer = -1; float margin = 0.0f; };
 struct StampShape { glm::vec2 c{0.0f}, e{0.0f}; float round = 0.0f; };
 // A ground shape: level at `h` on its outlines, the ground under it back `blend` m out.
 struct Stamp {
+    enum Kind : int { Flat = 0, Slope = 1, Sink = 2 };
     uint32_t place = 0;
-    float    h = 0.0f, blend = 1.0f;
+    int      kind = Flat;
+    uint32_t tags = 0;              // the place's tags (Registry::tag)
+    float    h = 0.0f, blend = 1.0f;        // Flat, Slope: the level (at `a`), the blend. Sink: the depth, -
+    float    h1 = 0.0f;                     // Slope: the level at `b`
+    glm::vec2 a{0.0f}, b{0.0f};             // Slope: the line
+    float    e0 = 0.0f, e1 = 0.0f;          // Sink: the feather (metres from the edge, negative inside)
     std::vector<StampShape> shapes;
     glm::vec4 box{0.0f};            // x0, z0, x1, z1: outside it the stamp changes nothing
 };
@@ -66,7 +83,9 @@ struct Stamp {
 constexpr int kGpuStamps = 16, kGpuShapes = 24;
 struct GpuStamps {
     glm::vec4 info{0.0f};                    // x: how many
-    glm::vec4 hb[kGpuStamps];                // h, blend, first shape, shapes
+    glm::vec4 hb[kGpuStamps];                // h (Sink: depth), blend, first shape, shapes
+    glm::vec4 p0[kGpuStamps];                // kind, then Slope: h1, a.x, a.z; Sink: e0, e1
+    glm::vec4 p1[kGpuStamps];                // Slope: b - a (x, z), 1 / |b - a|^2
     glm::vec4 box[kGpuStamps];
     glm::vec4 shape[kGpuShapes];             // c.x, c.z, e.x, e.z
     glm::vec4 round[kGpuShapes];             // x: the corners' radius
@@ -79,6 +98,8 @@ struct Place {
     glm::vec4   a{0.0f};            // disc: x, z, radius; rect: x0, z0, x1, z1
     std::string code;               // Shape::Code: the outline's name
     std::vector<Claim> claims;
+    std::vector<std::pair<Shape, glm::vec4>> more;      // further outlines (a place may have several `shape` lines)
+    uint32_t    tags = 0;
     bool        has_at = false;     // `at`: where its model stands
     glm::vec3   at{0.0f};
 };
@@ -111,7 +132,11 @@ public:
     bool loaded() const { return loaded_; }
 
     // The ground with the level's shapes laid over it: `h` the formula's ground at (x, z).
-    float ground(float h, float x, float z) const;
+    // `skip`: shapes of places with one of these tags are left out; `only` (if not 0): only
+    // shapes of places with one of those.
+    float ground(float h, float x, float z, uint32_t skip = 0, uint32_t only = 0) const;
+    // A tag's bit (0: no place has that tag).
+    uint32_t tag(std::string_view name) const;
     const std::vector<Stamp>& stamps() const { return stamps_; }
     // The shapes for the shader: all of them while they fit, else the nearest to `near_xz`
     // (in the file's order either way). Returns how many were left out.
@@ -130,6 +155,7 @@ private:
 
     std::vector<Place> places_;
     std::vector<Stamp> stamps_;
+    std::vector<std::string> tag_names_;
     // (which stamps reach a cell of a grid over all of them, in the file's order: one array look-up a query)
     glm::vec4 sg_box_{0.0f};
     float     sg_cell_ = 1.0f;

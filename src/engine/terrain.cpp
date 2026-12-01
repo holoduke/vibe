@@ -346,7 +346,11 @@ inline float height_globe(float a, glm::vec2 hp, const glm::dvec3& G, float wl) 
 // (places::Registry::ground; the shader's twin: wm_stamps).
 inline float stamps(float h, glm::vec2 wp) {
     static const places::Registry& PL = places::home();
-    return PL.ground(h, wp.x, wp.y);
+    // (the callers' switches, as tags: "the land as it was before the roadside places" - the
+    //  highway plans its route on it - and "without the dip under the paving")
+    static const uint32_t roadside = PL.tag("roadside"), paving = PL.tag("paving");
+    const uint32_t skip = (airfield::t_off ? roadside : 0u) | (airfield::t_no_dip ? paving : 0u);
+    return PL.ground(h, wp.x, wp.y, skip);
 }
 // The service station's terrace (shaders/world_map.glsl wm_station: keep in step).
 inline float station_out(glm::vec2 wp) {
@@ -374,7 +378,7 @@ inline float tower_out(glm::vec2 wp) {            // 0 on the plot .. 1 where th
 }
 // (the level's shapes first: none of them reaches the airfield, the quarry or the station, so the
 //  order among those does not matter - the tower's terrace came after them before)
-inline float height(float a, glm::vec2 wp, float wl) { return river(station(quarry::ground(airfield::ground(stamps(height_land(a, wp, wl), wp), wp.x, wp.y), wp.x, wp.y), wp), wp, wl); }      // (the airfield: engine/airfield.h)
+inline float height(float a, glm::vec2 wp, float wl) { return river(station(quarry::ground(stamps(height_land(a, wp, wl), wp), wp.x, wp.y), wp), wp, wl); }      // (the airfield is among the level's shapes)
 // (shaders/world_map.glsl wm_forest: keep in step)
 inline float forest(glm::vec2 wp, float h, float ny, float wl) {
     const float alt  = h - wl;

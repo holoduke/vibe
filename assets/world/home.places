@@ -13,10 +13,17 @@
 # Layers in use: rocks (rock formations, cliff walls, sandstone), props (ground clutter),
 # trees (the streamed woods beyond the home tile).
 #
-# THE GROUND: the launch site's and the tower's terraces are `ground` statements here. The
-# station's, the airfield's and the quarry's are still formulas in terrain.cpp and the shaders
-# (the station's is tied to the highway's ramp, the other two are whole plans): moving one of
-# THOSE here moves its model and its claims, not its ground.
+#   ground slope <h0> at <x0> <z0> to <h1> at <x1> <z1> blend <m>
+#                                   the same, the level running from h0 to h1 along that line
+#   ground sink <d> feather <e0> <e1>
+#                                   the ground <d> m lower inside the outline (under paving)
+#   tag <word>                      a name the code can leave a place's ground out by
+#   A place may have several `shape` lines: its outline is all of them.
+#
+# THE GROUND: the launch site's, the tower's and the airfield's are `ground` statements here.
+# The station's and the quarry's are still formulas in terrain.cpp and the shaders (the
+# station's is tied to the highway's ramp, the quarry is a pit with benches and a ramp): moving
+# one of THOSE here moves its model and its claims, not its ground.
 
 place home_tile               # the 2 km round the castle: it has its own planting
   shape rect -1000 -1000 1000 1000
@@ -70,3 +77,31 @@ place quarry                  # pit and yard (its plan: engine/quarry.h); its ri
   clear rocks 0
   clear props 6
   at -420 92 390
+
+# The airfield's ground. Its terrace: three rectangles, level at 66 m east of x = 1000 and rising
+# 1 % to the west (75 m at x = 100), the natural ground back 60 m out.
+place airfield_terrace
+  shape rect 100 -410 1455 -250       # the runway's strip
+  shape rect 1030 -625 1455 -410      # the base: apron, hangar, tower, operations, car park
+  shape rect 1455 -440 1510 -420      # the access road to the coast road
+  tag roadside
+  tag airfield
+  ground slope 66 at 1000 0 to 75 at 100 0 blend 60
+
+# ... and under its paving and its buildings' floors the ground lies 40 cm lower (the slabs
+# cover it: nothing of the ground's relief or its plants comes up through them).
+place airfield_paving
+  shape rect 120 -352.5 1440 -307.5   # the runway and its blast pads
+  shape rect 1290 -460 1310 -352.5    # taxiway A
+  shape rect 1050 -460 1070 -352.5    # taxiway B
+  shape rect 1050 -460 1310 -440      # the parallel taxiway
+  shape rect 1070 -570 1300 -460      # the apron
+  shape rect 1300 -436 1505 -424      # the road from the gate
+  shape rect 1300 -488 1440 -436      # the car park and the forecourt
+  shape rect 1139 -616 1217 -570      # the hangar's floor
+  shape rect 1349.6 -513.4 1430.4 -490.6      # the operations building's
+  shape rect 1433 -421 1448 -410      # the guard house's
+  tag roadside
+  tag airfield
+  tag paving
+  ground sink 0.40 feather -0.8 -0.3

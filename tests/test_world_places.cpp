@@ -255,10 +255,60 @@ TEST_CASE("places: home's ground shapes are the launch site's and the tower's te
         else if (i % 3 == 1) wp = glm::vec2(1781.0f, 4036.0f) + glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * 500.0f;
         else wp = glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * 12000.0f;
         const float h = rnd() * 120.0f - 10.0f;
-        const float was = tower(pad(h, wp), wp), is = R.ground(h, wp.x, wp.y);
+        const float was = tower(pad(h, wp), wp), is = R.ground(h, wp.x, wp.y, R.tag("airfield"));      // (the airfield's shapes have their own test)
         worst = std::max(worst, std::abs(was - is));
         changed += was != h ? 1 : 0;
     }
     REQUIRE(worst < 1e-4f);                // (a tenth of a millimetre: rounding only)
     REQUIRE(changed > 50000);
+}
+
+// The airfield's ground as engine/airfield.h had it (ground: the terrace over three rectangles,
+// its rise, the dip under the paving) against the two places in home's file.
+TEST_CASE("places: home's file gives the airfield the ground the code gave it", "[places]") {
+    std::ifstream in(VIBE_SOURCE_DIR "/assets/world/home.places");
+    REQUIRE(in.good());
+    std::stringstream ss;
+    ss << in.rdbuf();
+    Registry R;
+    std::string err;
+    REQUIRE(R.parse(ss.str(), &err));
+    const uint32_t roadside = R.tag("roadside"), paving = R.tag("paving"), af = R.tag("airfield");
+    REQUIRE(roadside != 0u);
+    REQUIRE(paving != 0u);
+    REQUIRE(af != 0u);
+    auto was = [](float h, float x, float z, bool no_dip) {
+        if (!airfield::in_box(x, z)) return h;
+        const float d = airfield::terrace_dist(x, z);
+        if (d >= airfield::kBlend) return h;
+        float lv = airfield::level(x);
+        if (!no_dip && d <= 0.0f) lv -= airfield::kDip * (1.0f - airfield::sstep(-0.8f, -0.3f, airfield::paved_sd(x, z)));
+        return lv + (h - lv) * airfield::sstep(0.0f, airfield::kBlend, d);
+    };
+    uint32_t s = 777u;
+    auto rnd = [&]() { s = s * 1664525u + 1013904223u; return float((s >> 8) & 0xFFFFu) / 65535.0f; };
+    float worst = 0.0f, worst_nodip = 0.0f;
+    int changed = 0, dipped = 0;
+    for (int i = 0; i < 400000; ++i) {
+        const float x = -100.0f + rnd() * 1800.0f, z = -800.0f + rnd() * 750.0f, h = 40.0f + rnd() * 60.0f;
+        const float a = was(h, x, z, false);
+        worst = std::max(worst, std::abs(a - R.ground(h, x, z, 0u, af)));
+        worst_nodip = std::max(worst_nodip, std::abs(was(h, x, z, true) - R.ground(h, x, z, paving, af)));
+        REQUIRE(R.ground(h, x, z, roadside) == R.ground(h, x, z, roadside | paving));       // (the land as it was: no airfield at all)
+        changed += a != h ? 1 : 0;
+        dipped += a != was(h, x, z, true) ? 1 : 0;
+    }
+    REQUIRE(worst < 1e-3f);                // (a millimetre: the rise is worked out along a line now, not from x alone)
+    REQUIRE(worst_nodip < 1e-3f);
+    REQUIRE(changed > 100000);
+    REQUIRE(dipped > 10000);
+    // (and nothing of the airfield is left when its tag is skipped)
+    for (int i = 0; i < 2000; ++i) {
+        const float x = 100.0f + rnd() * 1400.0f, z = -620.0f + rnd() * 360.0f;
+        REQUIRE(R.ground(50.0f, x, z, roadside, af) == 50.0f);
+    }
+    // the shader's list holds every shape of home
+    GpuStamps g;
+    REQUIRE(R.fill_gpu(g, glm::vec2(0.0f)) == 0);
+    REQUIRE(int(g.info.x) == int(R.stamps().size()));
 }

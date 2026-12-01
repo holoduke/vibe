@@ -263,15 +263,32 @@ float wm_stamps(float h, vec2 wp) {
     for (int i = 0; i < n; ++i) {
         vec4 b = scene.stamp_box[i];
         if (wp.x < b.x || wp.y < b.y || wp.x > b.z || wp.y > b.w) continue;
-        vec4 hb = scene.stamp_hb[i];
-        float o = 1e9;
+        vec4 hb = scene.stamp_hb[i], p0 = scene.stamp_p0[i];
         int s0 = int(hb.z), s1 = s0 + int(hb.w);
+        if (p0.x > 1.5) {       // a sink: the ground hb.x lower inside the outlines, feathered from p0.y to p0.z m from the edge
+            float sd = 1e9;
+            for (int s = s0; s < s1; ++s) {
+                vec4 sh = scene.stamp_shape[s];
+                vec2 q = abs(wp - sh.xy) - sh.zw;
+                float m = max(q.x, q.y);
+                sd = min(sd, (m > 0.0 ? length(max(q, vec2(0.0))) : m) - scene.stamp_round[s].x);
+            }
+            float ts = clamp((sd - p0.y) / (p0.z - p0.y), 0.0, 1.0);
+            h -= hb.x * (1.0 - ts * ts * (3.0 - 2.0 * ts));
+            continue;
+        }
+        float o = 1e9;
         for (int s = s0; s < s1; ++s) {
             vec4 sh = scene.stamp_shape[s];
             o = min(o, max(length(max(abs(wp - sh.xy) - sh.zw, vec2(0.0))) - scene.stamp_round[s].x, 0.0));
         }
         float t = clamp(min(o / hb.y, 1.0), 0.0, 1.0);
-        h = mix(hb.x, h, t * t * (3.0 - 2.0 * t));
+        float lv = hb.x;
+        if (p0.x > 0.5) {       // a slope: from hb.x at p0.zw to p0.y along p1.xy
+            vec4 p1 = scene.stamp_p1[i];
+            lv = hb.x + (p0.y - hb.x) * clamp(dot(wp - p0.zw, p1.xy) * p1.z, 0.0, 1.0);
+        }
+        h = mix(lv, h, t * t * (3.0 - 2.0 * t));
     }
     return h;
 }
@@ -312,20 +329,10 @@ float wm_af_dist(vec2 wp) {           // metres from the terrace (1e9 far away)
     if (!wm_af_in(wp)) return 1e9;
     return min(min(wm_af_out(wp, wm_af_t[0]), wm_af_out(wp, wm_af_t[1])), wm_af_out(wp, wm_af_t[2]));
 }
-float wm_airfield(float h, vec2 wp) {
-    if (!wm_af_in(wp)) return h;
-    float d = wm_af_dist(wp);
-    if (d >= 60.0) return h;
-    float lv = 66.0 + 0.01 * max(0.0, 1000.0 - max(wp.x, 100.0));
-    if (d <= 0.0) {
-        float sd = 1e9;
-        for (int i = 0; i < 10; ++i) sd = min(sd, wm_af_sd(wp, wm_af_p[i]));
-        lv -= 0.40 * (1.0 - smoothstep(-0.8, -0.3, sd));
-    }
-    return mix(lv, h, smoothstep(0.0, 60.0, d));
-}
+// (wm_airfield - the terrace, its rise, the dip under the paving - is gone: the airfield's ground
+//  is two of the level's shapes, wm_stamps above. wm_af_dist is still the woods' mask's.)
 #include "quarry_region.glsl"   // (the sandstone quarry: its pit, benches, ramp, yard - src/engine/quarry.h)
-float wm_height(float a, vec2 wp, float wl) { return wm_river(wm_station(qr_ground(wm_airfield(wm_stamps(wm_height_land(a, wp, wl), wp), wp), wp), wp), wp, wl); }
+float wm_height(float a, vec2 wp, float wl) { return wm_river(wm_station(qr_ground(wm_stamps(wm_height_land(a, wp, wl), wp), wp), wp), wp, wl); }
 
 // Where woods grow (0 = open ground, 1 = closed forest) at world position wp (m), for ground
 // height h, the ground normal's y, and the water level. One rule for the whole world: the far

@@ -99,15 +99,13 @@ inline float paved_sd(float x, float z) {
 // (what the paving itself is laid on: vk_engine/airfield.cpp).
 inline thread_local bool t_no_dip = false;
 inline thread_local bool t_off = false;        // (and without the airfield at all: the highway plans its route from the land as it was)
-// THE RULE: the natural ground h at (x, z) -> the ground with the airfield.
-inline float ground(float h, float x, float z) {
-    if (t_off || !in_box(x, z)) return h;
-    const float d = terrace_dist(x, z);
-    if (d >= kBlend) return h;
-    float lv = level(x);
-    if (!t_no_dip && d <= 0.0f) lv -= kDip * (1.0f - sstep(-0.8f, -0.3f, paved_sd(x, z)));
-    return lv + (h - lv) * sstep(0.0f, kBlend, d);
-}
+// THE RULE "the natural ground -> the ground with the airfield" was a function here (ground) and
+// again in shaders/world_map.glsl (wm_airfield). It is DATA now: the places airfield_terrace (a
+// `ground slope` over the three rectangles) and airfield_paving (a `ground sink` under the ten)
+// in assets/world/home.places, applied by the one rule of engine/world_places.h. The two
+// switches above are read where the level's shapes are asked for (terrain.cpp wm::stamps).
+// (The rectangles above are still what clear_of, grass_free and woods read: they go to the
+//  file with the claims - tests/test_world_places.cpp holds the two to each other meanwhile.)
 // Where the floors of the buildings, the guard house and the road's mouth on the coast road
 // stand (x0, z0, x1, z1; tools/airfield/make_airfield.py's "nograss" rectangles - keep in step).
 constexpr int kFloorsN = 4;

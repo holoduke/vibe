@@ -31,7 +31,8 @@ bool fail(std::string* error, int line, const std::string& what) {
 bool Registry::parse(std::string_view text, std::string* error) {
     std::vector<Place> places;
     std::vector<std::string> layer_names;
-    struct GroundStmt { uint32_t place; int line; float h, blend; std::vector<std::string> with; };
+    struct GroundStmt { uint32_t place; int line; int kind; float h, blend, h1; glm::vec2 a, b; float e0, e1; std::vector<std::string> with; };
+    std::vector<std::string> tag_names;
     std::vector<GroundStmt> grounds;
     auto layer_id = [&](const std::string& n) {
         for (size_t i = 0; i < layer_names.size(); ++i) if (layer_names[i] == n) return int(i);
@@ -59,17 +60,21 @@ bool Registry::parse(std::string_view text, std::string* error) {
         if (word == "shape") {
             std::string kind;
             if (!(ls >> kind)) return fail(error, ln, "shape: disc, rect or code?");
-            if (p.shape != Shape::None) return fail(error, ln, "place " + p.id + ": a second shape");
+            Shape sk = Shape::None;
+            glm::vec4 sa(0.0f);
             if (kind == "disc") {
-                if (!(ls >> p.a.x >> p.a.y >> p.a.z) || p.a.z < 0.0f) return fail(error, ln, "shape disc <x> <z> <radius>");
-                p.shape = Shape::Disc;
+                if (!(ls >> sa.x >> sa.y >> sa.z) || sa.z < 0.0f) return fail(error, ln, "shape disc <x> <z> <radius>");
+                sk = Shape::Disc;
             } else if (kind == "rect") {
-                if (!(ls >> p.a.x >> p.a.y >> p.a.z >> p.a.w) || p.a.z < p.a.x || p.a.w < p.a.y) return fail(error, ln, "shape rect <x0> <z0> <x1> <z1>, x0 <= x1, z0 <= z1");
-                p.shape = Shape::Rect;
+                if (!(ls >> sa.x >> sa.y >> sa.z >> sa.w) || sa.z < sa.x || sa.w < sa.y) return fail(error, ln, "shape rect <x0> <z0> <x1> <z1>, x0 <= x1, z0 <= z1");
+                sk = Shape::Rect;
             } else if (kind == "code") {
                 if (!(ls >> p.code)) return fail(error, ln, "shape code <name>");
-                p.shape = Shape::Code;
+                sk = Shape::Code;
             } else return fail(error, ln, "shape '" + kind + "': disc, rect or code");
+            if (p.shape == Shape::None) { p.shape = sk; p.a = sa; }
+            else if (p.shape == Shape::Code || sk == Shape::Code) return fail(error, ln, "place " + p.id + ": an outline in code is the only one a place has");
+            else p.more.emplace_back(sk, sa);
         } else if (word == "clear") {
             std::string layer;
             Claim c;
@@ -77,10 +82,20 @@ bool Registry::parse(std::string_view text, std::string* error) {
             c.layer = layer_id(layer);
             p.claims.push_back(c);
         } else if (word == "ground") {
-            GroundStmt g{ uint32_t(places.size() - 1), ln, 0.0f, 0.0f, {} };
-            std::string kind, kw;
-            if (!(ls >> kind) || kind != "flat") return fail(error, ln, "ground flat <h> blend <m> [with <place> ...]");
-            if (!(ls >> g.h >> kw >> g.blend) || kw != "blend" || !(g.blend > 0.0f)) return fail(error, ln, "ground flat <h> blend <m> (m > 0) [with <place> ...]");
+            GroundStmt g{ uint32_t(places.size() - 1), ln, Stamp::Flat, 0.0f, 1.0f, 0.0f, glm::vec2(0.0f), glm::vec2(0.0f), 0.0f, 0.0f, {} };
+            std::string kind, kw, k2, k3, k4;
+            if (!(ls >> kind)) return fail(error, ln, "ground flat | slope | sink ...");
+            if (kind == "flat") {
+                if (!(ls >> g.h >> kw >> g.blend) || kw != "blend" || !(g.blend > 0.0f)) return fail(error, ln, "ground flat <h> blend <m> (m > 0) [with <place> ...]");
+            } else if (kind == "slope") {
+                g.kind = Stamp::Slope;
+                if (!(ls >> g.h >> kw >> g.a.x >> g.a.y >> k2 >> g.h1 >> k3 >> g.b.x >> g.b.y >> k4 >> g.blend) || kw != "at" || k2 != "to" || k3 != "at" || k4 != "blend" ||
+                    !(g.blend > 0.0f) || g.a == g.b)
+                    return fail(error, ln, "ground slope <h0> at <x0> <z0> to <h1> at <x1> <z1> blend <m> (two different points, m > 0)");
+            } else if (kind == "sink") {
+                g.kind = Stamp::Sink;
+                if (!(ls >> g.h >> kw >> g.e0 >> g.e1) || kw != "feather" || !(g.e0 < g.e1) || g.e1 > 0.0f) return fail(error, ln, "ground sink <d> feather <e0> <e1> (e0 < e1 <= 0: metres from the edge, inside)");
+            } else return fail(error, ln, "ground '" + kind + "': flat, slope or sink");
             if (ls >> kw) {
                 if (kw != "with") return fail(error, ln, "'" + kw + "' after the blend: with <place> ...");
                 std::string id;
@@ -89,6 +104,13 @@ bool Registry::parse(std::string_view text, std::string* error) {
             }
             for (const GroundStmt& o : grounds) if (o.place == g.place) return fail(error, ln, "place " + p.id + ": a second ground");
             grounds.push_back(std::move(g));
+        } else if (word == "tag") {
+            std::string t;
+            if (!(ls >> t)) return fail(error, ln, "tag <word>");
+            size_t ti = 0;
+            while (ti < tag_names.size() && tag_names[ti] != t) ++ti;
+            if (ti == tag_names.size()) { if (ti >= 32) return fail(error, ln, "more tags than a level may have (32)"); tag_names.push_back(t); }
+            p.tags |= 1u << ti;
         } else if (word == "at") {
             if (p.has_at) return fail(error, ln, "place " + p.id + ": a second 'at'");
             if (!(ls >> p.at.x >> p.at.y >> p.at.z)) return fail(error, ln, "at <x> <y> <z>");
@@ -102,6 +124,8 @@ bool Registry::parse(std::string_view text, std::string* error) {
     for (const GroundStmt& g : grounds) {
         Stamp st;
         st.place = g.place; st.h = g.h; st.blend = g.blend;
+        st.kind = g.kind; st.h1 = g.h1; st.a = g.a; st.b = g.b; st.e0 = g.e0; st.e1 = g.e1;
+        st.tags = places[g.place].tags;
         std::vector<const Place*> of{ &places[g.place] };
         for (const std::string& id : g.with) {
             const Place* w = nullptr;
@@ -110,23 +134,29 @@ bool Registry::parse(std::string_view text, std::string* error) {
             of.push_back(w);
         }
         glm::vec2 lo(1e30f), hi(-1e30f);
+        const float grow = g.kind == Stamp::Sink ? 0.0f : g.blend;      // (a sink changes nothing outside its outline)
         for (const Place* q : of) {
-            StampShape sh;
-            if (q->shape == Shape::Disc) { sh.c = glm::vec2(q->a.x, q->a.y); sh.round = q->a.z; }
-            else if (q->shape == Shape::Rect) {
-                // (the middle and the half-sizes as the code's terraces worked them out)
-                sh.c = glm::vec2(0.5f * (q->a.x + q->a.z), 0.5f * (q->a.y + q->a.w));
-                sh.e = glm::vec2(0.5f * (q->a.z - q->a.x), 0.5f * (q->a.w - q->a.y));
-            } else return fail(error, g.line, "place " + q->id + ": the ground needs a disc or a rect outline");
-            const glm::vec2 r = sh.e + glm::vec2(sh.round + g.blend);
-            lo = glm::min(lo, sh.c - r); hi = glm::max(hi, sh.c + r);
-            st.shapes.push_back(sh);
+            std::vector<std::pair<Shape, glm::vec4>> outs{ { q->shape, q->a } };
+            outs.insert(outs.end(), q->more.begin(), q->more.end());
+            for (const auto& o : outs) {
+                StampShape sh;
+                if (o.first == Shape::Disc) { sh.c = glm::vec2(o.second.x, o.second.y); sh.round = o.second.z; }
+                else if (o.first == Shape::Rect) {
+                    // (the middle and the half-sizes as the code's terraces worked them out)
+                    sh.c = glm::vec2(0.5f * (o.second.x + o.second.z), 0.5f * (o.second.y + o.second.w));
+                    sh.e = glm::vec2(0.5f * (o.second.z - o.second.x), 0.5f * (o.second.w - o.second.y));
+                } else return fail(error, g.line, "place " + q->id + ": the ground needs a disc or a rect outline");
+                const glm::vec2 r = sh.e + glm::vec2(sh.round + grow);
+                lo = glm::min(lo, sh.c - r); hi = glm::max(hi, sh.c + r);
+                st.shapes.push_back(sh);
+            }
         }
         st.box = glm::vec4(lo, hi);
         stamps.push_back(std::move(st));
     }
     if (stamps.size() > 60000) return fail(error, ln, "more ground shapes than this build indexes (60000)");
     stamps_ = std::move(stamps);
+    tag_names_ = std::move(tag_names);
     index_stamps();
     places_ = std::move(places);
     layers_.clear();
@@ -157,8 +187,13 @@ void Registry::index() {
             if (p.shape == Shape::Code) { L.codes.push_back(e); continue; }
             // the outline's box, grown by its margin and by the largest r one cell answers
             const float g = (std::max)(c.margin, 0.0f) + kReach;
-            const float x0 = (p.shape == Shape::Disc ? p.a.x - p.a.z : p.a.x) - g, x1 = (p.shape == Shape::Disc ? p.a.x + p.a.z : p.a.z) + g;
-            const float z0 = (p.shape == Shape::Disc ? p.a.y - p.a.z : p.a.y) - g, z1 = (p.shape == Shape::Disc ? p.a.y + p.a.z : p.a.w) + g;
+            float x0 = 1e30f, x1 = -1e30f, z0 = 1e30f, z1 = -1e30f;
+            const auto grow = [&](Shape k, const glm::vec4& a) {
+                x0 = (std::min)(x0, (k == Shape::Disc ? a.x - a.z : a.x) - g); x1 = (std::max)(x1, (k == Shape::Disc ? a.x + a.z : a.z) + g);
+                z0 = (std::min)(z0, (k == Shape::Disc ? a.y - a.z : a.y) - g); z1 = (std::max)(z1, (k == Shape::Disc ? a.y + a.z : a.w) + g);
+            };
+            grow(p.shape, p.a);
+            for (const auto& m : p.more) grow(m.first, m.second);
             const int cx0 = cell_of(x0), cx1 = cell_of(x1), cz0 = cell_of(z0), cz1 = cell_of(z1);
             if (int64_t(cx1 - cx0 + 1) * int64_t(cz1 - cz0 + 1) > kBigCells) { L.big.push_back(e); continue; }
             for (int cz = cz0; cz <= cz1; ++cz)
@@ -188,20 +223,43 @@ void Registry::index_stamps() {
 
 // (shaders/world_map.glsl wm_stamps: the same lines - keep in step. One rule for every shape, so
 //  "in step" is this one function, not one per place.)
-float Registry::ground(float h, float x, float z) const {
+float Registry::ground(float h, float x, float z, uint32_t skip, uint32_t only) const {
     if (sg_.empty() || x < sg_box_.x || z < sg_box_.y || x > sg_box_.z || z > sg_box_.w) return h;
     const int cx = (std::min)(sg_nx_ - 1, int((x - sg_box_.x) / sg_cell_)), cz = (std::min)(sg_nz_ - 1, int((z - sg_box_.y) / sg_cell_));
     for (const uint16_t i : sg_[size_t(cz) * size_t(sg_nx_) + size_t(cx)]) {
         const Stamp& s = stamps_[i];
         if (x < s.box.x || z < s.box.y || x > s.box.z || z > s.box.w) continue;
+        if ((s.tags & skip) != 0u || (only != 0u && (s.tags & only) == 0u)) continue;
         const glm::vec2 p(x, z);
+        if (s.kind == Stamp::Sink) {
+            // (metres to the nearest outline's edge, negative inside: the deepest inside of all)
+            float sd = 1e9f;
+            for (const StampShape& sh : s.shapes) {
+                const glm::vec2 q = glm::abs(p - sh.c) - sh.e;
+                const float m = (std::max)(q.x, q.y);
+                sd = (std::min)(sd, (m > 0.0f ? glm::length(glm::max(q, glm::vec2(0.0f))) : m) - sh.round);
+            }
+            const float t = std::clamp((sd - s.e0) / (s.e1 - s.e0), 0.0f, 1.0f);
+            h -= s.h * (1.0f - t * t * (3.0f - 2.0f * t));
+            continue;
+        }
         float o = 1e9f;
         for (const StampShape& sh : s.shapes)
             o = (std::min)(o, (std::max)(glm::length(glm::max(glm::abs(p - sh.c) - sh.e, glm::vec2(0.0f))) - sh.round, 0.0f));
         const float t = std::clamp((std::min)(o / s.blend, 1.0f), 0.0f, 1.0f);
-        h = glm::mix(s.h, h, t * t * (3.0f - 2.0f * t));
+        float lv = s.h;
+        if (s.kind == Stamp::Slope) {
+            const glm::vec2 ab = s.b - s.a;
+            lv = s.h + (s.h1 - s.h) * std::clamp(glm::dot(p - s.a, ab) / glm::dot(ab, ab), 0.0f, 1.0f);
+        }
+        h = glm::mix(lv, h, t * t * (3.0f - 2.0f * t));
     }
     return h;
+}
+
+uint32_t Registry::tag(std::string_view name) const {
+    for (size_t i = 0; i < tag_names_.size(); ++i) if (tag_names_[i] == name) return 1u << i;
+    return 0u;
 }
 
 int Registry::fill_gpu(GpuStamps& out, glm::vec2 near_xz) const {
@@ -223,6 +281,11 @@ int Registry::fill_gpu(GpuStamps& out, glm::vec2 near_xz) const {
     for (const uint32_t i : pick) {
         const Stamp& s = stamps_[i];
         out.hb[k] = glm::vec4(s.h, s.blend, float(sk), float(s.shapes.size()));
+        if (s.kind == Stamp::Slope) {
+            const glm::vec2 ab = s.b - s.a;
+            out.p0[k] = glm::vec4(1.0f, s.h1, s.a.x, s.a.y);
+            out.p1[k] = glm::vec4(ab, 1.0f / glm::dot(ab, ab), 0.0f);
+        } else if (s.kind == Stamp::Sink) out.p0[k] = glm::vec4(2.0f, s.e0, s.e1, 0.0f);
         out.box[k] = s.box;
         for (const StampShape& sh : s.shapes) { out.shape[sk] = glm::vec4(sh.c, sh.e); out.round[sk] = glm::vec4(sh.round, 0.0f, 0.0f, 0.0f); ++sk; }
         ++k;
@@ -252,11 +315,15 @@ glm::vec3 Registry::origin(std::string_view id, glm::vec3 fallback) const {
 //  rule onto the registry moves nothing in the world)
 bool Registry::hit(const Entry& e, float x, float z, float r) const {
     const Place& p = places_[e.place];
+    const auto one = [&](Shape k, const glm::vec4& a) {
+        if (k == Shape::Rect) return x > a.x - e.margin - r && x < a.z + e.margin + r && z > a.y - e.margin - r && z < a.w + e.margin + r;
+        return k == Shape::Disc && glm::distance(glm::vec2(x, z), glm::vec2(a.x, a.y)) < a.z + e.margin + r;
+    };
+    for (const auto& m : p.more) if (one(m.first, m.second)) return true;
     switch (p.shape) {
     case Shape::Rect:
-        return x > p.a.x - e.margin - r && x < p.a.z + e.margin + r && z > p.a.y - e.margin - r && z < p.a.w + e.margin + r;
     case Shape::Disc:
-        return glm::distance(glm::vec2(x, z), glm::vec2(p.a.x, p.a.y)) < p.a.z + e.margin + r;
+        return one(p.shape, p.a);
     case Shape::Code: {
         const auto it = codes_.find(p.code);
         return it != codes_.end() && it->second(x, z, e.margin + r);

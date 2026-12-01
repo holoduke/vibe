@@ -415,7 +415,7 @@ float rm_world_h(float a, vec2 wp) {
         float h = a * 120.0;
         float w = smoothstep(1450.0, 1900.0, length(wp));     // (as wm_height_land: home's own formula within)
         if (w > 0.0) { vec2 vr = rm_world_vr(wp); h = wm_height_core(h, a, w, vr.y, vr.x, RM_WATER_LEVEL); }
-        return rm_highway(wc_stream_carve(wm_river(qr_ground(wm_airfield(wm_stamps(h, wp), wp), wp), wp, RM_WATER_LEVEL), wp), wp);      // (CPU: terrain.cpp world_ground_height_impl, rm_terrain; the airfield: world_map.glsl wm_airfield)
+        return rm_highway(wc_stream_carve(wm_river(qr_ground(wm_stamps(h, wp), wp), wp, RM_WATER_LEVEL), wp), wp);      // (CPU: terrain.cpp world_ground_height_impl, rm_terrain; the airfield: world_map.glsl wm_airfield)
     }
     vec2 vr = rm_world_vr(wp);
     float hg = wm_height_core(a * 120.0, a, 1.0, vr.y, vr.x, RM_WATER_LEVEL);
