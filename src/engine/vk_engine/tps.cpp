@@ -110,6 +110,10 @@ void VulkanEngine::tps_keys(InputFrame& in) {
         player_.pitch = S.test_pitch;
         body_aim_ = S.test_up;              // (a third number 0: the same view at the hip, not aimed)
     }
+    // VIBE_TEST_TPS_SHOT=<frame>: one shot's kick at that frame (the body's recoil and hip fire only:
+    // nothing leaves the gun) - mid-recoil captures; the "[tps] sight:" line is then logged every frame for 12.
+    if (static const int shot_at = std::getenv("VIBE_TEST_TPS_SHOT") ? std::atoi(std::getenv("VIBE_TEST_TPS_SHOT")) : -1; shot_at >= 0 && int(frame_number_) == shot_at)
+        ++body_shot_seq_;
     // VIBE_TEST_TPS_WALK=<keys>[,<frame>]: from that frame on (default 120) the movement keys held -
     // any of f b l r (forward, back, left, right) - the view not turned (run without VIBE_TEST_HOLD).
     if (static const char* tw = std::getenv("VIBE_TEST_TPS_WALK"); tw && state_ == State::Playing) {
@@ -366,6 +370,21 @@ glm::vec3 VulkanEngine::held_sight(bool rifle) const {
     return glm::vec3(-w.ads_shift_fp.x, -w.ads_shift_fp.y, w.butt.z - 0.15f);
 }
 
+// A LOW READY for a player seen from outside (2026-12-01, the owner: "more natural"): the stock at the
+// lower ribs, the muzzle about 30 degrees down and a little across the body; a shot from the hip snaps
+// it level for a moment (hip_fire_hold) and it sinks again; the recoil a short kick; the shouldered
+// pose's eye relief 9 cm (the rifle up to an upright head). The own third-person body and every other
+// player's copy (multiplayer.cpp); off: the defaults (first person, the NPC world).
+void VulkanEngine::tps_weapon_style(anim::WeaponDef& w, bool on) const {
+    const anim::WeaponDef& d0 = anim::default_rifle();
+    w.ready_shift = on ? glm::vec3(0.02f, -0.25f, 0.09f) : d0.ready_shift;
+    w.ready_pitch = on ? -0.52f : d0.ready_pitch;
+    w.ready_yaw = on ? 0.22f : d0.ready_yaw;
+    w.hip_fire_hold = on ? 0.4f : d0.hip_fire_hold;
+    w.recoil_duration = on ? 0.12f : d0.recoil_duration;
+    w.eye_relief = on ? 0.09f : d0.eye_relief;
+}
+
 bool VulkanEngine::tps_net_aim(float& yaw, float& pitch) const {
     if (!tps_ || !tps_->on) return false;
     yaw = tps_->out_yaw;
@@ -404,7 +423,9 @@ void VulkanEngine::tps_after_pose(glm::vec3 eye, float yaw, float pitch) {
     // point (eased, as the body aims; and the camera ray's own point this frame). VIBE_LOG_TPS=1 or
     // VIBE_TEST_TPS_AIM: twice a second.
     static const bool lg = std::getenv("VIBE_LOG_TPS") != nullptr || std::getenv("VIBE_TEST_TPS_AIM") != nullptr || std::getenv("VIBE_TEST_TPS_WALK") != nullptr;
-    if (lg && body_animator_ && frame_number_ % 30 == 0) {
+    static const int shot_at = std::getenv("VIBE_TEST_TPS_SHOT") ? std::atoi(std::getenv("VIBE_TEST_TPS_SHOT")) : -1;
+    const bool near_shot = shot_at >= 0 && int(frame_number_) >= shot_at && int(frame_number_) < shot_at + 12;
+    if ((lg || near_shot) && body_animator_ && (frame_number_ % 30 == 0 || near_shot)) {
         const glm::vec3 m(body_model_ * glm::vec4(body_animator_->muzzle_position(), 1.0f));
         const glm::vec3 d = glm::normalize(glm::mat3(body_model_) * body_animator_->muzzle_direction());
         auto err = [&](glm::vec3 p) { const glm::vec3 t = p - m; const float l = glm::length(t); return l > 1e-3f ? glm::degrees(std::acos(glm::clamp(glm::dot(d, t / l), -1.0f, 1.0f))) : 0.0f; };
@@ -414,8 +435,12 @@ void VulkanEngine::tps_after_pose(glm::vec3 eye, float yaw, float pitch) {
                    double(glm::degrees(wrap_pi(yaw - S.body_yaw))), double(glm::degrees(pitch)), double(S.aim_w), S.turning ? ", turning" : "", body_aim_ ? ", raised" : ", at the hip",
                    double(glm::length(v)), glm::length(v) > 0.1f ? double(glm::degrees(std::atan2(v.x, -v.y))) : 0.0,
                    double(m.x), double(m.y), double(m.z), double(err(S.aim_smooth)), double(glm::distance(m, S.aim_smooth)), double(err(S.aim_point)), double(glm::distance(m, S.aim_point)));
-        log::infof("[tps] sight: shouldered %.2f; eye to the rear sight %.3f m (%.3f m off its line); butt to the shoulder pocket %.3f m (to the shoulder joint %.3f m); weapon %d",
-                   double(body_animator_->sight_weight()), double(body_animator_->eye_to_sight()), double(body_animator_->eye_off_sight_line()),
+        log::infof("[tps] sight: frame %llu shouldered %.2f; head pitch %+.1f deg, line of sight %+.1f deg (the head %.1f deg down from it); recoil %.2f; eye to the rear sight %.3f m (%.3f m off its line: %+.3f to the side, %+.3f up); butt to the shoulder pocket %.3f m (to the shoulder joint %.3f m); weapon %d",
+                   static_cast<unsigned long long>(frame_number_), double(body_animator_->sight_weight()),
+                   double(glm::degrees(body_animator_->head_pitch())), double(glm::degrees(body_animator_->sight_line_pitch())),
+                   double(glm::degrees(body_animator_->sight_line_pitch() - body_animator_->head_pitch())), double(body_animator_->debug().recoil),
+                   double(body_animator_->eye_to_sight()), double(body_animator_->eye_off_sight_line()),
+                   double(body_animator_->eye_off_side()), double(body_animator_->eye_off_up()),
                    double(body_animator_->butt_to_shoulder()), double(body_animator_->butt_to_shoulder_joint()), weapon_);
     }
 }

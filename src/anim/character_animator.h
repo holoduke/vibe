@@ -120,7 +120,7 @@ struct WeaponDef {
     // it) and how far behind it the eye is held. The engine sets it from the drawn gun's lens.
     glm::vec3 sight{0.162f, -0.119f, -0.15f};
     float     eye_relief = 0.07f;
-    glm::vec3 shoulder_pocket{-0.04f, -0.01f, -0.05f};    // where the butt sits from the right shoulder joint, aimed (aim frame: just inside it, in front)
+    glm::vec3 shoulder_pocket{-0.08f, 0.03f, -0.06f};    // where the butt sits from the right shoulder joint, aimed (aim frame: just inside it, in front, up toward the collarbone - the head stays upright)
     float     hip_fire_hold = 0.7f;     // seconds a weapon fired from the hip stays level before it sinks again
     // CARRIED (CharacterAnimationInput::carry; seen from outside): not aimed at all - the rifle
     // held across the body at the low ready, as a soldier runs with it. About the butt: the muzzle
@@ -460,6 +460,10 @@ public:
     float eye_to_sight() const { return eye_sight_; }
     float butt_to_shoulder() const { return butt_shoulder_; }
     float eye_off_sight_line() const { return eye_line_; }
+    float eye_off_side() const { return eye_side_; }       // (+ right of the line of sight)
+    float eye_off_up() const { return eye_up_; }           // (+ above it)
+    float head_pitch() const { return head_pitch_; }          // radians, + up: where the head looks, shouldered
+    float sight_line_pitch() const { return line_pitch_; }    // radians: the line of sight's pitch, shouldered
     float butt_to_shoulder_joint() const { return butt_joint_; }
     const AnimDebug& debug() const { return dbg_; }
     const AnimationSet& set() const { return set_; }
@@ -521,6 +525,11 @@ private:
     float  sight_w_ = 0.0f, sight_w_v_ = 0.0f;   // third person, aimed at a known point: 1 = the eye behind the sight (spring)
     float  eye_sight_ = 0.0f, butt_shoulder_ = 0.0f;   // ... the eye to the rear sight, the butt to the shoulder pocket (metres, this frame)
     float  eye_line_ = 0.0f, butt_joint_ = 0.0f;       // ... the eye off the line of sight, the butt to the shoulder joint itself
+    float  eye_side_ = 0.0f, eye_up_ = 0.0f;           // ... the eye off the line: to the rifle's right, above it (metres)
+    float  head_pitch_ = 0.0f, line_pitch_ = 0.0f;     // ... where the head looks (radians, + up; from its rest frame) and the line of sight's pitch
+    glm::quat rest_head_q_{1.0f, 0.0f, 0.0f, 0.0f};    // the head's model rotation in the rest pose (for head_pitch_)
+    bool   rest_head_ok_ = false;
+    float  level_s_ = 0.0f, level_v_ = 0.0f;           // the weapon brought level by a shot from the hip: a quick spring, no snap
     float  since_shot_ = 1e9f;           // seconds: a weapon fired from the hip stays level for a moment
     float  carry_w_ = 0.0f;              // the low carry, as it is now (eased)
     float  snap_axis_ = 0.0f;            // the captured direction (a multiple of 90 degrees) a diagonal request is turned onto

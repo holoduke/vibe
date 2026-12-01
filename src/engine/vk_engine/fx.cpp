@@ -20,6 +20,7 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/beam_pieces.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/fx.h"
 #include "engine/vk_engine/state/glass.h"
@@ -1062,9 +1063,20 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         float fade = 1.0f - t.age / (t.beam ? kBeamFade : kTracerFade);      // (a laser's beam: combat.cpp)
 
         if (fade <= 0.0f) continue;
-        float tk = glm::smoothstep(1.2f, 2.4f, glm::distance(0.5f * (t.a + t.b), eye));
-        glow.segment(t.a, t.b, min_w(t.b, 0.03f * fade + 0.01f, 1.0f), 0.8f * fade * fade * tk,
-                     glm::vec3(1.0f, 0.25f, 0.75f));
+        // (piece by piece, each as wide as its own distance asks - beam_pieces.h: one width from the far end made a
+        //  long beam metres wide where it passed the camera, an almost screen-wide streak; at most ~8 px wide;
+        //  a laser's beam comes up over its first 0.3 m from the muzzle)
+        const glm::vec3 camp(fv.inv_view[3]);              // (the camera: behind the shoulder in third person)
+        beam_pieces(t.a, t.b, camp, cam_fwd, 0.12f, [&](glm::vec3 p0, glm::vec3 p1, float s0, float s1) {
+            const glm::vec3 mid = 0.5f * (p0 + p1);
+            const float dnear = std::min(glm::distance(p0, camp), glm::distance(p1, camp));
+            // (a bolt's tracer is kept out of the eye's first 2.4 m; a laser's beam starts at the drawn muzzle - 0.7 m ahead in
+            //  first person - and only comes up over its own first 0.3 m: kept off up to 2.4 m it began in the distance)
+            const float tk = t.beam ? 1.0f : glm::smoothstep(1.2f, 2.4f, glm::distance(mid, eye));
+            const float start = t.beam ? glm::smoothstep(0.0f, 0.3f, 0.5f * (s0 + s1)) : 1.0f;
+            const float w = std::min(min_w(mid, 0.03f * fade + 0.01f, 1.0f), std::max(dnear, 0.01f) * px_ang * 4.0f);
+            if (tk * start > 0.001f) glow.segment(p0, p1, w, 0.8f * fade * fade * tk * start, glm::vec3(1.0f, 0.25f, 0.75f));
+        });
     }
     // Flags: cloth triangles (kind 3, lit two-sided in fx_ribbon.frag).
     // Normal slot carries the design index, uv = cloth uv.

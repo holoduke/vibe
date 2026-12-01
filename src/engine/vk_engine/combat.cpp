@@ -3,12 +3,14 @@
 // horizontal-impulse loop. All depend on `physics_` (Jolt) being live.
 
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/beam_pieces.h"
 #include "engine/vk_engine/state/voxel.h"
 #include "engine/vk_engine/state/fx.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/sun_shadow.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/vk_engine/state/aim_spread.h"
+#include "engine/vk_engine/state/tps.h"
 #include "engine/audio.h"
 #include "engine/world_sound.h"
 #include "engine/gun_synth.h"
@@ -347,9 +349,31 @@ void VulkanEngine::fire_projectile(glm::vec3 origin, glm::vec3 direction, bool r
                             : (!mp_->remote_shot && body_animator_ && game_.player_body ? &body_fire_offset_ : nullptr);
         if (wo) m = glm::vec3(*wo * glm::vec4(m, 1.0f));
         glm::vec3 barrel = origin + right * m.x + up * m.y - dir * m.z;
+        // THE DRAWN MUZZLE (2026-12-01, the owner: "the laser starts too close to the camera"): the player's own
+        // shot starts where the gun is drawn - in first person the view x the weapon's offset as draw_viewmodel
+        // places it (the camera as last drawn x body_weapon_offset_), in third person the gun in the
+        // body's hands (tps.cpp: the avatar's view x its fire offset). The basis above was built from the shot's direction
+        // round the EYE: in third person that is the head, not the hands, and the gun's sway was not in it.
+        if (!mp_->remote_shot && !shot_weapon_offset_) {
+            const glm::vec4 mv(held_muzzle(rifle), 1.0f);
+            if (tps_ && tps_->on && tps_->body_ok) barrel = glm::vec3(tps_->av.view_inv * tps_->av.fire_offset * mv);
+            // (first person: the camera as last drawn - player_.view_matrix() is the eye of the physics step, not the camera
+            //  with its smoothing and bob: the beam started half a metre below the gun on the screen)
+            else barrel = glm::vec3(current_frame_view_.inv_view * ((body_animator_ && game_.player_body) ? body_weapon_offset_ : glm::mat4(1.0f)) * mv);
+            if (static const bool lg = std::getenv("VIBE_LOG_BOLT") != nullptr; lg) {
+                // (where the beam starts and where the gun was last drawn, on the last frame's screen: x, y -1..1, and depth)
+                const glm::mat4& V = current_frame_view_.view;
+                auto scr = [&](glm::vec3 w) { const glm::vec4 c = current_frame_view_.vp * glm::vec4(w, 1.0f); const glm::vec3 v(V * glm::vec4(w, 1.0f)); return glm::vec4(c.x / c.w, -c.y / c.w, -v.z, glm::length(v)); };
+                const glm::vec3 drawn = (tps_ && tps_->on && tps_->body_ok) ? glm::vec3(tps_->av.view_inv * tps_->av.weapon_offset * mv)
+                                                                         : glm::vec3(current_frame_view_.inv_view * ((body_animator_ && game_.player_body) ? body_weapon_offset_ : glm::mat4(1.0f)) * mv);
+                const glm::vec4 a = scr(barrel), b = scr(drawn);
+                log::infof("[laser] muzzle: the beam's start on screen (%.2f, %.2f) %.2f m ahead; the gun as last drawn (%.2f, %.2f) %.2f m ahead; %s; player_body %d",
+                           double(a.x), double(a.y), double(a.z), double(b.x), double(b.y), double(b.z), (tps_ && tps_->on && tps_->body_ok) ? "third person" : "first person", int(body_animator_ && game_.player_body));
+            }
+        }
         p.trail_prev   = barrel + dir * 1.0f;      // (the beam is seen from a metre in front of the gun)
         p.trail_offset = barrel - spawn;
-        p.beam_from    = barrel + dir * 0.25f;     // (the laser's beam: from just ahead of the muzzle, fixed in the world)
+        p.beam_from    = barrel;                   // (the laser's beam: from the muzzle, fixed in the world; drawn coming up over its first 0.3 m)
     }
     p.remote = mp_->remote_shot;
     if (hitscan) {
@@ -1264,41 +1288,49 @@ void VulkanEngine::draw_tracers(VkCommandBuffer cmd, const glm::mat4& vp) {
     // and dim with fade^2 — the ribbon reads as motion blur of a fast
     // glowing bolt rather than a persistent laser wall. Bloom picks the
     // HDR emissive up for the halo.
+    // (THE WIDTH BY THE DISTANCE OF EACH PIECE - beam_pieces.h: one width from the segment's middle made a long
+    //  beam metres wide where it passed the camera, an almost screen-wide streak; the part nearer than 0.12 m in
+    //  front of the camera is cut away, and a laser's beam comes up over its first 0.3 m from the muzzle)
+    const glm::vec3 cam(current_frame_view_.inv_view[3]);
+    const glm::vec3 cam_fwd = -glm::normalize(glm::vec3(current_frame_view_.inv_view[2]));
+    const float px_ang = 1.678f / std::max(1.0f, static_cast<float>(render_extent_.height));
     for (const auto& t : tracer_segs_) {
         float fade = 1.0f - t.age / (t.beam ? kBeamFade : kTracerFade);      // (a laser's beam fades a little slower)
         if (fade <= 0.0f) continue;
-        glm::vec3 d = t.b - t.a;
-        float len = glm::length(d);
-        if (len < 1e-4f) continue;
-        glm::vec3 dir = d / len;
-        glm::vec3 mid = (t.a + t.b) * 0.5f;
-        // Thin (2.5 mm) fading streak, floored to ~0.5 px so a distant
-        // trail does not alias into dashes (80 deg FOV).
-        float px_ang = 1.678f / std::max(1.0f,
-                           static_cast<float>(render_extent_.height));
-        float dcam = glm::distance(mid, player_.eye_position());
-        float radius = std::max(0.0025f * (0.40f + 0.60f * fade),
-                                dcam * px_ang * 0.5f);
-        // +2 cm half-length overlap hides the joints between segments.
-        glm::mat4 model = align_local_y_to(mid, dir) *
-                          glm::scale(glm::mat4(1.0f),
-                                     glm::vec3(radius, len * 0.5f + 0.02f,
-                                               radius));
-        // Matches the projectile's red-magenta core, boosted at the
-        // head so the trail flashes and vanishes. Kept moderate — the
-        // bloom halo widens with brightness and would fatten the thin
-        // cylinder right back up.
-        glm::vec3 emi = glm::vec3(2.6f, 0.45f, 2.0f) * (fade * fade * 1.8f);
-        PushConstants pc{};
-        pc.mvp = vp * model;
-        pc.model = model;
-        pc.prev_mvp = pc.mvp;
-        pc.color = glm::vec4(glm::min(emi, glm::vec3(1.0f)), 1.0f);
-        pc.emissive = glm::vec4(emi, 1.0f);    // .a > 0 → unlit emissive
-        vkCmdPushConstants(cmd, pipeline_layout_,
-                           kPushConstantStages,
-                           0, sizeof(PushConstants), &pc);
-        vkCmdDrawIndexed(cmd, cylinder_mesh_.index_count, 1, 0, 0, 0);
+        beam_pieces(t.a, t.b, cam, cam_fwd, 0.12f, [&](glm::vec3 p0, glm::vec3 p1, float s0, float s1) {
+            glm::vec3 d = p1 - p0;
+            float len = glm::length(d);
+            if (len < 1e-4f) return;
+            glm::vec3 dir = d / len;
+            glm::vec3 mid = (p0 + p1) * 0.5f;
+            // Thin (2.5 mm) fading streak, floored to ~0.5 px so a distant trail does not alias into dashes
+            // (80 deg FOV), and never wider than ~4 px where it passes close to the camera.
+            const float dnear = std::min(glm::distance(p0, cam), glm::distance(p1, cam));
+            float radius = std::max(0.0025f * (0.40f + 0.60f * fade), dnear * px_ang * 0.5f);
+            radius = std::min(radius, std::max(dnear, 0.01f) * px_ang * 2.0f);
+            const float start = t.beam ? glm::smoothstep(0.0f, 0.3f, 0.5f * (s0 + s1)) : 1.0f;
+            if (start <= 0.01f) return;
+            // +2 cm half-length overlap hides the joints between segments.
+            glm::mat4 model = align_local_y_to(mid, dir) *
+                              glm::scale(glm::mat4(1.0f),
+                                         glm::vec3(radius, len * 0.5f + std::min(0.02f, 0.1f * len),
+                                                   radius));
+            // Matches the projectile's red-magenta core, boosted at the
+            // head so the trail flashes and vanishes. Kept moderate — the
+            // bloom halo widens with brightness and would fatten the thin
+            // cylinder right back up.
+            glm::vec3 emi = glm::vec3(2.6f, 0.45f, 2.0f) * (fade * fade * 1.8f * start);
+            PushConstants pc{};
+            pc.mvp = vp * model;
+            pc.model = model;
+            pc.prev_mvp = pc.mvp;
+            pc.color = glm::vec4(glm::min(emi, glm::vec3(1.0f)), 1.0f);
+            pc.emissive = glm::vec4(emi, 1.0f);    // .a > 0 → unlit emissive
+            vkCmdPushConstants(cmd, pipeline_layout_,
+                               kPushConstantStages,
+                               0, sizeof(PushConstants), &pc);
+            vkCmdDrawIndexed(cmd, cylinder_mesh_.index_count, 1, 0, 0, 0);
+        });
     }
 }
 

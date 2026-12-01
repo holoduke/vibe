@@ -547,17 +547,29 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   holds movement keys from that frame (run without `VIBE_TEST_HOLD`); the "[tps] aim:" line then
   has the camera's yaw, the hips' yaw from it and the way the body moves.
   **Shouldered** (right mouse, third person; `CharacterAnimationInput::sight_aim`, set for the own
-  body and for other players' copies - `aiming` is replicated - not for the NPC world): a chain in
-  `CharacterAnimator::arms` - the chest a little toward the gun; the rifle's butt in the shoulder
-  pocket (`WeaponDef::shoulder_pocket` from the right shoulder joint) and turned about it until the
-  line of sight (along -z through `WeaponDef::sight`, the drawn gun's rearmost lens: `held_sight`)
-  passes through the aim point (other players' copies: 60 m along their aim); neck and head (limited)
-  turned to bring the right eye `eye_relief` (7 cm) behind the sight; what they cannot reach the
-  collarbone (up to 0.6 rad) and at most 2.5 cm of the stock off the pocket give, and the head
-  settles again; the arms fitted last (the right collarbone left where it is), the elbows up.
-  Measured (one pose each): rifle - butt 2.5 cm off the pocket, eye 10.8 cm from the rear sight and
-  3.8 cm off its line; laser - butt 2.5 cm, eye 7.9 cm, 1.1 cm off the line. Blended from the hip
-  pose by a critically damped spring (`AnimTuning::sight_halflife` 0.07 s, settled in about 0.2 s).
+  body and for other players' copies - `aiming` is replicated - not for the NPC world). An upright
+  tactical stance (the owner, 2026-12-01: "the head is too tilted"): the rifle comes UP to the eye.
+  A chain in `CharacterAnimator::arms`: chest square, upper body ~8 degrees forward; head nearly
+  upright (a fixed small tilt; `head_to_sights` is off for `sight_aim`); the rear sight
+  (`WeaponDef::sight`, the drawn gun's rearmost lens: `held_sight`) `eye_relief` in front of the
+  right eye on the line from the eye through the aim point (other players' copies: 60 m along their
+  aim); the collarbone (up to 0.9 rad) raises the shoulder's pocket (`WeaponDef::shoulder_pocket`)
+  to the KICKED butt (the shoulder takes the recoil, the head stays); what is left, at most 5 cm of
+  the rifle toward the pocket; arms last, the right elbow down and out, the support elbow down.
+  The shoulder pocket sits up toward the collarbone (`shoulder_pocket` y +3 cm); what the raised
+  shoulder does not reach, the rifle slides to (at most 7 cm), then the head alone (at most 0.16 rad,
+  after a fixed cant of about 7 degrees to the stock) turns the eye toward the line of sight. Measured
+  with the rifle, one pose: head 13.5 degrees down from the line of sight, butt 0.9 cm off the pocket
+  (`shoulder_pocket` x -8 cm: inside the joint, toward the collarbone), eye 10.1 cm from the rear
+  sight and 2.6 cm off its line - all of it sideways (0.0 up). A last step (g) splits what is left by
+  its direction in the rifle frame: sideways a roll at the neck base about the line (at most
+  0.13 rad), up or down the rifle itself (at most 2 cm). The "[tps] sight:" line logs both parts. Blended from the hip pose by a
+  critically damped spring (`AnimTuning::sight_halflife` 0.07 s, settled in about 0.2 s). Third
+  person sets for the own body (player_body.cpp): a low ready (stock at the lower ribs, muzzle 30
+  degrees down and across the body: `ready_shift`, `ready_pitch`, `ready_yaw`), `hip_fire_hold` 0.4 s
+  (a shot from the hip snaps the rifle level - a 0.03 s spring on `level` - and onto the crosshair,
+  then it sinks again), `recoil_duration` 0.12 s, `eye_relief` 9 cm. `VIBE_TEST_TPS_SHOT=<frame>`:
+  one kick at that frame (no projectile), the sight line logged every frame for 12.
   `VIBE_TEST_TPS_ORBIT=<degrees>` turns the picture's camera round the head (to see a pose from the side). Not aiming, the third-person
   hip pose is lower (`weapon.ready_shift` 0.04 / -0.26 / 0.06, set in player_body.cpp only for the
   own body). `VIBE_TEST_TPS_AIM=<pitch>,<yaw>,0` gives the same view at the hip; the log's
@@ -861,7 +873,7 @@ Cost: none measured (benchmark 25.3 / 21.3 / 27.7 ms).
 
 - Aiming slows the player to 55 % (`player.cpp`, `aiming`).
 - The laser and the muzzle flash start at the barrel's own muzzle (`viewmodel_muzzle_`, found from the weapon's vertices in `props.cpp`); the bolt is drawn from 1 m in front of it.
-- **The laser is a straight ray (2026-12-01; the owner: "the laser goes in a parabola").** It was a physics body like the rifle's bullet: it fell under the world's 25 m/s2 (~6 m over 100 m at the default speed), carried the shooter's velocity, and its trail was bent from the barrel onto the flight line over the first 12 m. Now (`combat.cpp fire_projectile`, `Projectile::hitscan`) it has no body: its way is the aim line (eye -> crosshair, third person too), ended by `PhysicsWorld::raycast_shot` (what a bolt's layer meets) or a car (`car_shot_find`), range 600 m; the next update tests that way in 20 m steps with every test a bolt gets (people, players, bodies, glass, cars' windows, aircraft, voxel tower, water, trees, rails, the ground beyond the physics). The beam is one `TracerSeg` (`beam`) from 0.25 m ahead of the muzzle as it was when fired to where it stopped, fixed in the world, fading over `kBeamFade` 0.16 s. The rifle keeps its ballistics. `VIBE_LASER_BOLT=1`: the old bolt. `VIBE_LOG_BOLT=1`: a `[laser] beam a -> b` line per shot with its distance off the aim line.
+- **The laser is a straight ray (2026-12-01; the owner: "the laser goes in a parabola").** It was a physics body like the rifle's bullet: it fell under the world's 25 m/s2 (~6 m over 100 m at the default speed), carried the shooter's velocity, and its trail was bent from the barrel onto the flight line over the first 12 m. Now (`combat.cpp fire_projectile`, `Projectile::hitscan`) it has no body: its way is the aim line (eye -> crosshair, third person too), ended by `PhysicsWorld::raycast_shot` (what a bolt's layer meets) or a car (`car_shot_find`), range 600 m; the next update tests that way in 20 m steps with every test a bolt gets (people, players, bodies, glass, cars' windows, aircraft, voxel tower, water, trees, rails, the ground beyond the physics). The beam is one `TracerSeg` (`beam`) from the drawn muzzle as it was when fired (first person: the view x `body_fire_offset_` x `held_muzzle`; third person: the avatar's view x its fire offset - at the trigger `body_weapon_offset_` is still the lowered ready pose, pulled back toward the eye) to where it stopped, fixed in the world, coming up over its first 0.3 m, fading over `kBeamFade` 0.16 s. **Drawn piece by piece** (`beam_pieces.h`, the glow in `render_fx` - the only one drawn; `draw_tracers` too, though nothing calls it): each piece ~35 % of its distance from the camera long and as wide as that distance asks, at most ~8 px wide, and the part closer than 0.12 m in front of the camera cut away; a beam is not kept out of the first 2.4 m from the eye as a bolt's tracer is (in first person that hid it up to 2 m past the muzzle). One width for the whole line - from its middle or its far end - made a long beam metres wide where it passed the camera: the "almost screen-wide streak" (2026-12-01). The rifle keeps its ballistics. `VIBE_LASER_BOLT=1`: the old bolt. `VIBE_LOG_BOLT=1`: a `[laser] beam a -> b` line per shot with its distance off the aim line.
 - **Laser shots damage cars** (`car_shot.cpp`, `car_damage::shot` / `explode`, 2026-12-01): every car shown - the players' and the NPC world's (traffic, commuters, parked, ambulances, tippers; not the shuttle bus, which is not one of the car models) - as two boxes (below the windows, the cabin) and its wheels; a shot in through a window lands 0.8 m inside. A shot scorches and dents a little where it lands (a mark), loosens a piece whose hinge it lands next to, blows a tyre (drawn squashed by `car_wheel_m`, sparks off the rim while rolling, the simulated car loses grip and drags on that wheel - it pulls), and heats the engine bay (front third, 0.09 a shot) or the fuel tank (rear third, low, 0.12); the engine's health follows the heat (smoke, then flames from the bonnet at 0.6 and the blast ~16 s later by itself, or at 1.0). The blast (`car_explode_fx`): `spawn_explosion` (fireball, debris, a fire left on the ground, the crowd's Blast threat, windows round it), every piece and window gone, two wheels off, the cage blown out, the body charred (its parts' tint, put back when an NPC model is lent again: `car_damage_reset`), the simulated car thrown up, people within 6 m and whoever sits in it killed (`npc_hit`), cars within 8 m struck and heated. NPC cars hit in a tyre or hot brake to a stop (`push_car`, a client sends `NpcCarPush`). The wire's format 4 carries tyres, heat and the blast; a shot is replayed on every machine. Hook: `VIBE_TEST_CAR_SHOOT=<car>,<frame>,<what>,<n>[,0]` (car: `jeep_all_` index, -1 the nearest NPC car; what 0 tyre, 1 engine bay, 2 fuel tank; n shots 8 frames apart; ,0: the player does not turn). Tests: `tests/test_car_damage.cpp` "laser shots".
 - Anti-air vehicles keep 45 m from the chapel (`aa.cpp`, `by_chapel`).
 - Grass: a ray that looks nearly along the ground took too-small steps above the blade tops and gave up in the middle distance (a band without grass). It now advances by its height above the tops (`grass_raymarch.frag`, `g_above_top`).

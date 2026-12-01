@@ -409,7 +409,7 @@ void VulkanEngine::update_player_body(float dt) {
     in.aim_pitch = pitch;
     in.aim_yaw = tps_aim_yaw;
     if (glm::vec3 ap; tps && tps_aim_target(ap)) { in.has_aim_point = true; in.aim_point = to_model(ap); }   // (the rifle's line through what the crosshair is on)
-    in.aim_point_always = tps && game_.third_person_strafe;     // (... also held low at the hip: third_person_strafe)
+    in.aim_point_always = false;            // (third person at the low ready: the rifle points at the crosshair only when fired from the hip - the animator's `level`)
     in.sight_aim = tps;                     // (aiming: the shouldered pose - butt in the shoulder, the eye behind the sight)
     in.grounded = player_.on_ground && !player_swimming_;
     in.swimming = player_swimming_;
@@ -474,8 +474,8 @@ void VulkanEngine::update_player_body(float dt) {
         // (the bore of the gun in the hand: where its line is aimed through the crosshair's point in third person)
         body_animator_->weapon.muzzle = held_muzzle(weapon_ == 2);
         body_animator_->weapon.sight = held_sight(weapon_ == 2);      // (third person, aiming: the eye behind it - tps.cpp)
-        // (third person, not aiming: the rifle clearly low, at the hip - right mouse brings it up to the eye)
-        body_animator_->weapon.ready_shift = tps ? glm::vec3(0.04f, -0.26f, 0.06f) : anim::default_rifle().ready_shift;
+        // (third person: the low ready, hip fire and recoil of a player seen from outside - tps.cpp; other players' copies get the same)
+        tps_weapon_style(body_animator_->weapon, tps);
     }
     // (VIBE_READY="x,y,z": where the weapon is held when NOT aiming, in the player's own view - right, up, towards the eye)
     if (static const char* e = std::getenv("VIBE_READY"); e) {
