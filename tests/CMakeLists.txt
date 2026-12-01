@@ -27,6 +27,7 @@ add_executable(vibe_tests
     test_mesh_lod.cpp
     test_object_field.cpp
     test_jobs.cpp
+    test_world_places.cpp
     test_asset_pack.cpp
     test_gpu_particles.cpp
     test_weather_surface.cpp
@@ -45,6 +46,7 @@ target_link_libraries(vibe_tests PRIVATE
     Catch2::Catch2WithMain
 )
 
+target_compile_definitions(vibe_tests PRIVATE VIBE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 include(Catch)
 catch_discover_tests(vibe_tests)
 

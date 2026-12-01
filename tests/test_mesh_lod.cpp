@@ -115,7 +115,7 @@ TEST_CASE("mesh_lod: levels prepared beforehand are taken once, by the same arra
     REQUIRE(got.levels == made.levels);
     REQUIRE(got.indices == made.indices);
     // ... and many prepared, never taken, do not pile up without end (the next call still answers)
-    for (int k = 0; k < 20; ++k) prepare_mesh_lods(v.data(), v.size() - size_t(k), idx.data(), idx.size());
+    for (int k = 1; k <= 20; ++k) prepare_mesh_lods(v.data(), v.size(), idx.data(), idx.size() - size_t(3 * k));      // (other counts: other meshes)
     const MeshLods again = build_mesh_lods_cached(v.data(), v.size(), idx.data(), idx.size());
     REQUIRE(again.levels == made.levels);
 }

@@ -288,6 +288,7 @@ target_link_libraries(imgui PUBLIC Vulkan::Vulkan glfw)
 
 # vibe_core: pure logic with no Vulkan/GLFW deps. Tests link this directly.
 add_library(vibe_core STATIC
+    src/engine/world_places.cpp
     src/npc/npc.cpp
     src/npc/commute.cpp
     src/npc/road_graph.cpp

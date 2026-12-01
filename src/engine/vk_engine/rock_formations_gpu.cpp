@@ -14,6 +14,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/jobs.h"
 #include "engine/mesh_lod.h"
+#include "engine/world_places.h"
 #include "engine/cpu_prof.h"
 #include <chrono>
 #include <future>
@@ -203,12 +204,12 @@ void VulkanEngine::rockf_poll() {
         // (the keep-out, given the boxes to keep clear of: the world's own for the placement here; a
         //  copy of those round a cell for the cliff walls, made on a worker: rock_cliffs.cpp)
         R.keep_out = [road, ground](float x, float z, float r, const std::vector<collision::AABB>& boxes) {
-            if (x > kCastlePark[0] - 8.0f - r && x < kCastlePark[2] + 8.0f + r && z > kCastlePark[1] - 8.0f - r && z < kCastlePark[3] + 8.0f + r) return true;
-            if (x > kStationRect[0] - 12.0f - r && x < kStationRect[2] + 12.0f + r && z > kStationRect[1] - 12.0f - r && z < kStationRect[3] + 12.0f + r) return true;
-            if (airfield::clear_of(x, z, 20.0f + r)) return true;                                            // the airfield (engine/airfield.h)
-            if (quarry::clear_of(x, z, r)) return true;                                                       // the quarry's pit and yard (engine/quarry.h): its rim keeps its boulders
-            if (glm::length(glm::vec2(x, z)) < 95.0f + r) return true;                                        // the castle on its rock
-            if (glm::distance(glm::vec2(x, z), glm::vec2(kLaunchSiteX, kLaunchSiteZ)) < 230.0f + r) return true;
+            // (the hand-made places that keep rocks off: assets/world/home.places, layer "rocks" -
+            //  the castle, its car park, the station, the launch site, the airfield, the quarry
+            //  were named here one by one; engine/world_places.h)
+            static const places::Registry& PL = places::home();
+            static const int rocks_layer = PL.layer("rocks");
+            if (PL.blocked(rocks_layer, x, z, r)) return true;
             if (!road->empty() && road->distance(x, z) < road->half_width + road->shoulder + 1.0f + r) return true;
             const float gy = ground(x, z);
             for (const collision::AABB& a : boxes) {                                                           // buildings, bridges, towers

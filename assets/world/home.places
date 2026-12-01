@@ -1,0 +1,34 @@
+# HOME'S HAND-MADE PLACES (src/engine/world_places.h; docs/ARCHITECTURE.md "A level is a file").
+# One block a place: its outline, and what it asks of the rules that place things by themselves.
+# Lengths in metres, home coordinates (x east, z south).
+#
+#   shape disc <x> <z> <radius>     shape rect <x0> <z0> <x1> <z1>     shape code <name>
+#   clear <layer> <margin>          the layer's rule keeps <margin> m clear of the outline
+#
+# Layers in use: rocks (rock formations, cliff walls, sandstone), props (ground clutter).
+
+place castle                  # the castle on its rock, at the origin
+  shape disc 0 0 95
+  clear rocks 0
+
+place castle_car_park         # at the castle lane's end, east of the stone bridge
+  shape rect 100 324 126 346
+  clear rocks 8
+
+place service_station         # the station, mart and diner on the coast highway
+  shape rect 1586 507 1643 583
+  clear rocks 12
+
+place launch_site             # the pad, its office and houses
+  shape disc 1600 830 0
+  clear rocks 230
+
+place airfield                # runway, apron, hangars (its plan: engine/airfield.h)
+  shape code airfield
+  clear rocks 20
+  clear props 25
+
+place quarry                  # pit and yard (its plan: engine/quarry.h); its rim keeps its boulders
+  shape code quarry
+  clear rocks 0
+  clear props 6

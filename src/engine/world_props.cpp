@@ -6,6 +6,7 @@
 #include "engine/airfield.h"
 #include "engine/quarry.h"
 #include "engine/water_course.h"
+#include "engine/world_places.h"
 #include "engine/lsystem.h"
 #include "engine/log.h"
 #include "engine/eztree.h"
@@ -329,12 +330,15 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
         if (x < road->bb_min.x || x > road->bb_max.x || z < road->bb_min.y || z > road->bb_max.y) return 1e9f;
         return road->distance(x, z);
     };
+    const places::Registry& PL = places::home();
+    const int props_layer = PL.layer("props");
     auto excluded = [&](float x, float z) {
         for (const auto& k : P.keep_out)
             if ((x - k.x) * (x - k.x) + (z - k.y) * (z - k.y) < k.z * k.z) return true;
         if (wc::stream_distance(glm::vec2(x, z), P.water_level) < 2.0f) return true;      // (not in the stream: engine/water_course.h)
-        if (airfield::clear_of(x, z, 25.0f)) return true;                                    // (not on the airfield: engine/airfield.h)
-        if (quarry::clear_of(x, z, 6.0f)) return true;                                        // (nor in the quarry: engine/quarry.h)
+        // (not on a hand-made place that keeps the clutter off - the airfield, the quarry:
+        //  assets/world/home.places, layer "props"; engine/world_places.h)
+        if (PL.blocked(props_layer, x, z, 0.0f)) return true;
         if (!std::getenv("VIBE_NO_SANDSTONE_GROUND") && rockf::sand_ground(x, z) > 0.0f) return true;   // (the white sandstone country is bare, its soft edge too: vk_engine/rock_sandstone.h)
         return false;
     };
