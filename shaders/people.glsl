@@ -238,6 +238,32 @@ vec3 people_weave(vec2 uv, vec3 N, vec3 gu, vec3 gv, vec2 du1, vec2 du2) {
     return normalize(N - 0.32 * fade * (dh.x * eu + dh.y * ev));
 }
 
+// THE RELIEF THE PICTURE SHOWS (2026-12-01, "the characters look flat ... all of them": PEOPLE-9, 10).
+// There are no normal maps for skin or for clothes - a face was as smooth as its few thousand
+// triangles, a shirt had its folds painted on and lit as if it were a board. The painted detail
+// IS a relief seen under soft light (darker = deeper: a pore, a wrinkle, a fold's valley): its
+// slope across the surface, from four taps at the mip in use, turns the normal - so the light of
+// the place plays over the same pores and folds the colour shows. Only where that detail is on
+// the screen (faded out over the mips: no shimmer, and no reaching into the neighbouring tile).
+vec3 people_bump(sampler2D atlas, vec2 uv, vec3 N, vec3 gu, vec3 gv, vec2 du1, vec2 du2, float k) {
+    if (dot(gu, gu) < 1e-12 || dot(gv, gv) < 1e-12) return N;
+    float lod = max(0.0, log2(max(length(du1 * kAtlas), length(du2 * kAtlas))));
+    float fade = 1.0 - smoothstep(2.0, 4.5, lod);
+    if (fade <= 0.0) return N;
+    vec2  o = exp2(lod) / kAtlas;
+    const vec3 Y = vec3(0.2126, 0.7152, 0.0722);
+    float hx = dot(textureLod(atlas, uv + vec2(o.x, 0.0), lod).rgb - textureLod(atlas, uv - vec2(o.x, 0.0), lod).rgb, Y);
+    float hy = dot(textureLod(atlas, uv + vec2(0.0, o.y), lod).rgb - textureLod(atlas, uv - vec2(0.0, o.y), lod).rgb, Y);
+    vec3  eu = normalize(gu - N * dot(gu, N)), ev = normalize(gv - N * dot(gv, N));
+    return normalize(N - k * fade * (clamp(hx, -0.2, 0.2) * eu + clamp(hy, -0.2, 0.2) * ev));
+}
+// Smooth noise 0..1 (the skin's uneven colour).
+float people_vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(people_hash(i), people_hash(i + vec2(1.0, 0.0)), f.x), mix(people_hash(i + vec2(0.0, 1.0)), people_hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
 // What a person's pixel writes to gbuffer1 (cube.frag): the normal quantised as the target
 // stores it (so the frame for the hair's direction is built from the very normal the deferred
 // pass reads), and in .b the hair's direction / the eye's occlusion / the roughness
@@ -288,6 +314,17 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
         g_people_rough = clamp(0.50 + (1.0 - cav) * 0.35, 0.35, 0.8);
         g_people_rough = mix(g_people_rough, 0.72, dense);
         g_people_mat = dense > 0.6 ? 9 : 4;
+        // PEOPLE-5: skin was as bright as paper (its tone x the detail x 2: an albedo of 0.7 and more) - in
+        // shade a face glowed beside a wall. Skin reflects 30 - 55 % at its lightest.
+        alb *= 0.84;
+        // PEOPLE-9: skin is not one colour - blood shows where it is thin and in every hollow (redder,
+        // a little darker), and no two patches are the same; its pores and lines turn the light.
+        {
+            float mt = people_vnoise(suv * kAtlas / 46.0) * 0.6 + people_vnoise(suv * kAtlas / 11.0) * 0.4;
+            alb *= mix(vec3(0.985, 1.0, 1.005), vec3(1.05, 0.965, 0.94), mt);
+            alb *= mix(vec3(1.0), vec3(1.04, 0.93, 0.90), clamp((1.0 - cav) * 1.6, 0.0, 1.0) * (1.0 - dense));
+            if (g_people_mat == 4) N = people_bump(atlas, suv, N, pgu, pgv, pdu1, pdu2, 4.5);
+        }
         if (g_people_mat == 9) {                 // (painted hair: the strands taken to run down the head)
             vec3 T = vec3(0.0, -1.0, 0.0) - N * (-N.y);
             g_people_T = dot(T, T) > 1e-6 ? normalize(T) : normalize(cross(N, vec3(1.0, 0.0, 0.0)));
@@ -295,6 +332,8 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
         return alb;
     }
     // garments: cloth (material 11 - the sheen in deferred_lighting.frag), a weave close by
+    // (PEOPLE-10: the folds and seams painted into a garment's picture, as relief - then the weave)
+    if (region >= 2 && region <= 4) N = people_bump(atlas, uv, N, pgu, pgv, pdu1, pdu2, 7.0);
     if (region == 2) { g_people_rough = 0.88; g_people_mat = 11; N = people_weave(uv, N, pgu, pgv, pdu1, pdu2); return t.rgb * L2.rgb; }
     if (region == 3) { g_people_rough = 0.86; g_people_mat = 11; N = people_weave(uv, N, pgu, pgv, pdu1, pdu2); return t.r * 2.0 * L3.rgb; }
     if (region == 4) { g_people_rough = 0.80; g_people_mat = 11; N = people_weave(uv, N, pgu, pgv, pdu1, pdu2); return t.r * 2.0 * L4.rgb; }
@@ -305,7 +344,11 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
         g_people_mat = region == 5 ? 9 : 1;
         g_people_rough = region == 5 ? kPeopleHairRough : 0.7;
         if (region == 5) g_people_T = people_hair_tangent(atlas, uv, N, pTu, pTv, pdu1, pdu2);
-        return t.r * 2.0 * L1.rgb * (region == 6 ? 0.75 : 1.0);
+        // PEOPLE-11: a head of hair is locks of slightly different shades, and darker where the strands
+        // are packed (the dark of the card's picture) - it was one flat colour
+        float lock = people_vnoise(vec2(uv.x * kAtlas.x / 9.0, uv.y * kAtlas.y / 140.0));
+        float deep = smoothstep(0.55, 0.15, t.r);
+        return t.r * 2.0 * L1.rgb * (region == 6 ? 0.75 : mix(0.80, 1.16, lock) * mix(1.0, 0.72, deep));
     }
     if (region == 7) return people_eye(atlas, uv, N, pgu, pgv, pdu1, pdu2, L5.rgb);   // THE EYE: wet; the iris the person's colour, seen through the cornea
     if (region == 8) { g_people_rough = 0.72; return t.rgb * L2.rgb; }

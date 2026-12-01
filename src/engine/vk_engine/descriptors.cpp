@@ -1290,6 +1290,21 @@ void VulkanEngine::update_scene_ubo() {
     data.weather   = glm::vec4(env_->ws.film, env_->ws.dry_air, env_->ws.puddle, env_->ws.runoff);
     data.weather_b = glm::vec4(env_->ws.dry_sun, env_->ws.glass, env_->temp_c, env_->rain);
     data.weather_c = env_->shelter.valid ? glm::vec4(env_->shelter.corner, 128.0f, env_->shelter.base_y) : glm::vec4(0.0f);
+    {   // Where people stand (deferred_lighting.frag PEOPLE-2): the 32 nearest the camera within 70 m.
+        struct B { float d; glm::vec4 b; };
+        std::vector<B> spots;
+        const glm::vec3 eye = current_frame_view_.eye_pos;
+        for (const npc::View& v : npc_views_) {
+            if (v.hidden || v.kind != npc::Kind::Person) continue;
+            const float d = glm::distance(eye, v.pos);
+            if (d < 70.0f) spots.push_back({ d, glm::vec4(v.pos, v.pose == npc::Pose::Sit ? 0.75f : 0.55f) });
+        }
+        spots.push_back({ 0.0f, glm::vec4(player_.position.x, player_.position.y - game::Player::kHalfExtents.y, player_.position.z, 0.55f) });
+        std::sort(spots.begin(), spots.end(), [](const B& a, const B& b) { return a.d < b.d; });
+        const size_t n = std::min<size_t>(spots.size(), 32);
+        for (size_t i = 0; i < 32; ++i) data.people_blob[i] = i < n ? spots[i].b : glm::vec4(0.0f);
+        data.people_info = glm::vec4(float(n), 0.0f, 0.0f, 0.0f);
+    }
     {   // The level's ground shapes (engine/world_places.h): the shader's copy - the nearest to the
         // camera, in home coordinates, when a level has more than the shader's list holds.
         const globe::Ring rg = globe::ring_now();

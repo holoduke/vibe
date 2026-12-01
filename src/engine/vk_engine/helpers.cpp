@@ -71,7 +71,8 @@ static_assert(sizeof(PushConstants) == 256, "push constant layout");
 //     → 13728 (river_piers_u[12]: the current at each stone - its standing waves did not change at the stream's joints).
 //     → 14048 (river_piers[48] -> [64], river_piers_u[12] -> [16]: every stone near the eye parts the water).
 //     → 14208 (fall_mist[8], fall_mist_s[2]: the waterfalls' mist in the fog volume).
-static_assert(sizeof(SceneUBO) == 14256 + sizeof(places::GpuStamps), "scene ubo layout");      // (+ the level's ground shapes, 2026-12-01)
+static_assert(sizeof(SceneUBO) == 14256 + sizeof(places::GpuStamps) + 33 * 16, "scene ubo layout");      // (+ where people stand: people_info, people_blob)
+// was:      // (+ the level's ground shapes, 2026-12-01)
 static_assert(sizeof(places::GpuStamps) == 16 * (1 + 4 * places::kGpuStamps + 2 * places::kGpuShapes), "the stamps: vec4s only");
 // was: 14256      // (+16: car_flex, 2026-11-27; +48: weather, weather_b, weather_c, 2026-12-01)
 

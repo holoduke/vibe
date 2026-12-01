@@ -1410,7 +1410,7 @@ private:
     void destroy_skin_blur();
     // The soldiers in the ray-traced scene (vk_engine/body_rt.cpp): the nearest few get a copy,
     // skinned by a compute pass and rebuilt into a BLAS every frame, one set per frame in flight.
-    static constexpr uint32_t kRtBodies = 6;
+    static constexpr uint32_t kRtBodies = 10;      // (6 until 2026-12-01: in a room of twenty most cast no shade and had none - deferred_lighting.frag PEOPLE-4)
     struct RtBody { VkAccelerationStructureKHR as = VK_NULL_HANDLE; VkBuffer buf = VK_NULL_HANDLE, scratch = VK_NULL_HANDLE;
                     VmaAllocation alloc = nullptr, scratch_alloc = nullptr; VkDeviceAddress addr = 0, scratch_addr = 0; };
     struct RtBodyInstance { glm::mat4 model, prev_model; VkDeviceAddress blas; };

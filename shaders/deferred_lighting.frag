@@ -603,6 +603,19 @@ void dl_main() {
     vec4 g1 = texture(u_gbuffer1, uv);
     vec3 albedo = g0.rgb;
     int  material_id = int(g0.a * 255.0 + 0.5);
+    // PEOPLE LOOKED FLAT (2026-12-01, the owner: "is lighting on the NPCs and our character nice? I find them
+    // a bit flat" - and then "find at least 10 points to improve on ... all of them"). What was found, and
+    // what each became (marked PEOPLE-1 .. 8 below; the surface's own detail: people.glsl):
+    //   1 under a roof or in shade the ambient light had no direction: a body was one shade all over
+    //   2 nothing where a foot meets the floor: figures stood pasted on
+    //   3 the occlusion rays reach 10 cm: a crease, not an armpit or the neck under a chin
+    //   4 only the six nearest bodies are in the ray-traced scene (now ten: vk_engine.h kRtBodies)
+    //   5 skin in shade far brighter than what stands round it (people.glsl: its albedo)
+    //   6 no light along a figure's edge to lift it off what is behind
+    //   7 blotches with hard edges on faces: the sun's ray started 1.5 cm off the DRAWN face and hit
+    //     the coarser copy of the body that is traced
+    //   8 no light in the eyes out of the sun
+    bool person = material_id == 4 || material_id == 9 || material_id == 10 || material_id == 11;
     vec3 N = octa_decode(g1.xy);
     // gbuffer1.b: terrain = POM relief sun visibility, else roughness.
     // gbuffer1.a (2 bits): 1 = foliage, 2/3 = metal, 0 = dielectric.
@@ -873,6 +886,9 @@ void dl_main() {
             bias = 0.05 + 0.10 * (1.0 - ndl_raw) + far_bias;
         } else {
             bias = 0.005 + 0.02 * (1.0 - ndl_raw);
+            // PEOPLE-7: clear of the traced copy (the body's coarsest level of detail: up to 3 cm inside or
+            // outside the drawn skin at a cheek, a brow, a nose)
+            if (person) bias = 0.035 + 0.03 * (1.0 - ndl_raw);
         }
         // Foliage: start the shadow ray well outside the swaying canopy,
         // toward the sun, so it can't hit its own (static) RT copy.
@@ -1176,13 +1192,16 @@ void dl_main() {
         // Ray Reconstruction: per-frame taps are averaged over time - 2
         // give the same mean as 4.
         float ao_radius = max(0.05, scene.rt_params.y);
+        // PEOPLE-3: a body shades itself over a hand's breadth and more - under the chin, in the armpit,
+        // between an arm and the chest, between the legs
+        if (person) ao_radius = max(ao_radius, 0.35);
         float hits = 0.0;
         vec3 t_u = abs(Ng.y) < 0.999 ? normalize(cross(vec3(0,1,0), Ng))
                                       : vec3(1,0,0);
         vec3 t_v = cross(Ng, t_u);
         // Terrain: lift the origin over the BLAS-vs-raster height gap.
         float lift = (material_id == 3) ? mix(0.02, 0.25, clamp(cam_dist / 45.0, 0.0, 1.0))
-                                        : 0.01;
+                                        : (person ? 0.04 : 0.01);      // (PEOPLE-7: clear of the traced copy)
         vec3 origin = wp_safe + Ng * (bark && cam_dist < 60.0 ? 0.07 + cam_dist * 0.004 : foliage ? 0.35 : lift);
         // Azimuths stratified around the circle with ONE random rotation
         // per pixel (was independent random phi per tap: 4 taps could all
@@ -1209,6 +1228,21 @@ void dl_main() {
         ao_n_open += (float(n_taps) - hits) * ao_w;
         ao_n_all  += float(n_taps) * ao_w;
         ao = mix(1.0, 1.0 - (hits / float(n_taps)), ao_w);
+    }
+    // PEOPLE-2: WHERE SOMEBODY STANDS. A soft shade on the floor under everybody near (scene.people_blob:
+    // feet, and how wide) - every figure, not only the few that are in the traced scene; under a roof
+    // and in shade it is all that ties a figure to the ground. Floors only, within reach of the feet.
+    if (!person && cam_dist < 70.0 && N.y > 0.35) {
+        int nb = int(scene.people_info.x + 0.5);
+        float shade = 1.0;
+        for (int i = 0; i < nb; ++i) {
+            vec4 pb = scene.people_blob[i];
+            vec3 d = world_pos - pb.xyz;
+            if (abs(d.y) > 0.45 || abs(d.x) > pb.w || abs(d.z) > pb.w) continue;
+            float k = 1.0 - smoothstep(0.08, pb.w, length(d.xz));
+            shade *= 1.0 - 0.55 * k * k * (1.0 - smoothstep(0.15, 0.45, abs(d.y)));
+        }
+        ao *= mix(1.0, shade, 1.0 - smoothstep(45.0, 70.0, cam_dist));
     }
     // Far ambient occlusion (scene.lp_flags bit 2; the reference game's screen-space AO, whose
     // radius grows with distance: 2 x (0.1 + d / 32) m). The rays above stop at 45 m; past
@@ -1921,8 +1955,27 @@ void dl_main() {
     // a wood, lit by the sky alone, came out teal - blue light on green leaves. What reaches a leaf in shade has
     // mostly come through and off other leaves, which take the blue out of it and put green in: the same
     // brightness, two thirds of the way to the hue of leaf-filtered light.
+    // PEOPLE-1: THE AMBIENT LIGHT HAS A DIRECTION. Indoors and in shade the sky's share is gone and what is
+    // left is one tone from every side - a shirt was a flat patch of its colour. Light in a room comes
+    // from above (the ceiling, the lamps, the upper windows) and what faces the floor gets the floor's
+    // bounce only: 1.25 for what faces up, 0.55 for what faces down, most where the sky is hidden
+    // (out in the open the sky / ground mix above does this already).
+    // ... and from ONE SIDE: a standing body is mostly upright faces, which a top-to-bottom change
+    // leaves alone (measured: 2 % on a shirt). The light of a place is strongest from where the sun is
+    // - the brighter half of the sky, the sunlit ground and walls on that side, the windows that let it
+    // in - so the side of a figure turned that way is the lit one and the other falls off: a direction
+    // fixed in the world (it does not swim with the camera), half-wrapped so that the far side is
+    // darker, not black.
+    if (person) {
+        float upk = smoothstep(-1.0, 1.0, N.y);
+        vec3  key = normalize(vec3(L.x, 0.0, L.z) * 0.85 + vec3(0.0, 0.55, 0.0));
+        float side = pow(clamp(dot(N, key) * 0.5 + 0.5, 0.0, 1.0), 1.35);
+        float form = mix(0.62, 1.18, upk) * mix(0.50, 1.50, side);
+        ambient_combined *= mix(1.0, form, 1.0 - 0.45 * sky_factor);
+    }
     if (leafy) {
         float al = dot(ambient_combined, vec3(0.2126, 0.7152, 0.0722));
+
         ambient_combined = mix(ambient_combined, al * vec3(0.95, 1.06, 0.60), 0.66);
     }
     // AO multiplies the combined term. 0.08 floor matches the residual
@@ -2452,6 +2505,27 @@ void dl_main() {
     }
     vec3 lit = sun_term + ambient_term + spec_ambient + sky_fill + point_term +
                diff_albedo * gi_indirect;
+    if (person) {
+        const vec3 kYp = vec3(0.2126, 0.7152, 0.0722);
+        float amb_l = dot(ambient_combined, kYp);
+        if (material_id == 10) {
+            // PEOPLE-8: A LIGHT IN THE EYE. Out of the sun the cornea had nothing to mirror (the ambient
+            // light has no bright spot): a dead eye. The brightest thing a wet eye shows is the sky or the
+            // lamps above and in front of the face - one soft spot there, as bright as the light around.
+            vec3  key = normalize(vec3(0.0, 0.85, 0.0) + Vv * 0.55);
+            float c = pow(max(dot(reflect(-Vv, N), key), 0.0), 220.0);
+            lit += vec3(c) * (3.0 * amb_l + 0.02) * eye_ao;
+        } else {
+            // PEOPLE-6: THE EDGE. Skin, cloth and hair are lit along their outline by what is behind and
+            // above them (the fine hairs and fibres there scatter it forward): the light of the place, and
+            // the sun's when it stands behind the figure. It lifts a figure off what is behind it.
+            float rim = pow(1.0 - NoV, 3.0) * smoothstep(-0.35, 0.45, N.y + 0.25);
+            float back = clamp(dot(-Vv, L), 0.0, 1.0);
+            vec3  sun_e = scene.sun_color.rgb * scene.sun_color.a * sun_gate * sun_tint * (1.0 - shadow);
+            vec3  tint = mix(vec3(1.0), diff_albedo * 1.6, material_id == 4 ? 0.35 : 0.6);
+            lit += tint * rim * (ambient_combined * 2.4 + sun_e * 0.30 * back * back) * mix(0.6, 1.0, ao);
+        }
+    }
     // VIBE_RM_SKIP bit 1073741824: this pass's light terms - r the sun's visibility (1 - shadow),
     // g the sky visibility, b the AO; with 536870912 as well: r sun term, g ambient term,
     // b bounce + sky fill + specular ambient (luminance x 8).

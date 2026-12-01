@@ -252,6 +252,9 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     vec4   stamp_box[24];
     vec4   stamp_shape[48];
     vec4   stamp_round[48];
+    // Where people stand (deferred_lighting.frag PEOPLE-2): people_info.x = how many; xyz the feet, w the shade's reach (m).
+    vec4   people_info;
+    vec4   people_blob[32];
 } scene;
 
 #define SW_ON(bit) ((int(scene.water_wet.x + 0.5) & (bit)) != 0)

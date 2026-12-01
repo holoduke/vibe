@@ -475,6 +475,8 @@ struct SceneUBO {
     glm::vec4  weather_b;        // sun drying, drops on glass, temperature (C), rain now
     glm::vec4  weather_c;        // the shelter map: corner x z, size (m; 0 = none), base y (weather_shelter.cpp)
     places::GpuStamps stamps;    // the level's ground shapes (engine/world_places.h; scene_ubo.glsl stamp_*)
+    glm::vec4  people_info;      // x: how many of people_blob are set
+    glm::vec4  people_blob[32];  // where people stand, nearest the camera first: feet xyz, the shade's reach (deferred_lighting.frag PEOPLE-2)
 };
 // Materials at the water and the sea's surface switches (water_wet.cpp): fills water_wet / water_grid.
 void water_wet_fill(SceneUBO& d);
