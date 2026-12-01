@@ -321,6 +321,9 @@ void VulkanEngine::quarry_tick(float dt, float fast) {
             L.closed = li == 0;
             const float w = highway::line_width(li);
             L.lane = highway::line_is_ramp(li) ? 0.0f : w < 0.45f ? 1.5f : (w < 0.9f ? 1.4f : 1.9f);
+            L.half_w = 5.5f * w;                                 // (the asphalt: 5.5 in a road's own measure - highway.h)
+            // (2026-12-01: a ramp is ONE-WAY, in its driving order - R4 and R3 are stored against it: highway.h ramp_line)
+            for (int r = 0; r < 4; ++r) if (highway::ramp_line(r) == li) { L.oneway = true; if (r >= 2) std::reverse(L.pts.begin(), L.pts.end()); }
             // (a ONE-LANE road - the castle lane: the lorries keep 1.5 m right of its middle, on its shoulder, and
             //  where two meet the empty one waits: npc/quarry.h QuarrySite::narrow)
             if (!highway::line_is_ramp(li) && w < 0.45f) { S.narrow.push_back(L.pts); lane_li = li; }
@@ -365,6 +368,7 @@ void VulkanEngine::quarry_tick(float dt, float fast) {
     // (VIBE_QUARRY_CAM=tip: the lorries stand still once the eye has been put by one tipping - a still to look at)
     static const bool cam = std::getenv("VIBE_QUARRY_CAM") != nullptr;
     M.update(cam && Q.cam_done ? 0.0f : dt * fast);
+    { std::istringstream rs(M.roads().take_route_log()); for (std::string ln; std::getline(rs, ln);) log::warnf("[quarry] %s", ln.c_str()); }      // (npc/road_graph.h: a drive with no legal way)
     if (role == net::Role::Host && (Q.send -= dt) <= 0.0f) {
         Q.send = 0.25f;
         std::vector<uint8_t> m;
@@ -372,6 +376,7 @@ void VulkanEngine::quarry_tick(float dt, float fast) {
         if (!m.empty()) net_->send_quarry(m.data(), m.size());
     }
     M.units(Q.units);
+    for (float& g : Q.gone) g = std::max(0.0f, g - dt);
     if (cam && !Q.cam_done)
         for (const npc::Quarry::Unit& u : Q.units) {
             if (u.phase != npc::Quarry::Phase::Tip || u.tip < 0.9f || u.load > 0.75f || u.load < 0.3f) continue;
@@ -392,6 +397,7 @@ void VulkanEngine::quarry_tick(float dt, float fast) {
     if (q_log() && (Q.log_t -= dt) <= 0.0f) {
         Q.log_t = 5.0f;
         log::infof("[quarry] %d loads tipped so far", M.loads_out());
+        log::infof("[quarry] road graph: %d routes planned, %d with no legal way, %d steps against a one-way road", M.roads().routes(), M.roads().no_routes(), M.roads().backwards_steps());
         std::istringstream ds(M.describe());
         for (std::string ln; std::getline(ds, ln);) log::infof("[quarry]   %s", ln.c_str());
     }
@@ -482,6 +488,8 @@ void VulkanEngine::quarry_views(std::vector<npc::View>& views) {
         car.style = 0;
         car.pos = u.pos; car.yaw = u.yaw; car.speed = u.speed;
         car.car = npc::kNoCar;
+        // (taken by a player - npc::Quarry::take puts it far under the world; a copy hides it at once: Q.gone)
+        if (u.pos.y < -5000.0f || Q.gone[k % size_t(npc::Quarry::kFleet)] > 0.0f) { car.hidden = true; car.pos = kAway; car.speed = 0.0f; }
         views.push_back(car);
     }
 }
@@ -594,7 +602,7 @@ void VulkanEngine::quarry_place_loads() {
         Q.n_body = body.size(); Q.n_gate = gate.size(); Q.per = Q.n_body + Q.n_gate + 3;
         int players = 0;
         for (const JeepState* J : jeep_all_) if (is_tipper(J)) ++players;
-        Q.carriers = npc::Quarry::kFleet + players;
+        Q.carriers = npc::Quarry::kFleet + players + npc::Quarry::kFleet;      // (room for every lorry of the fleet to become a players' tipper: jeep.cpp npc_car_make)
         Q.first = jeep_draw_.size();
         for (int c = 0; c < Q.carriers; ++c)
             for (size_t p = 0; p < Q.per; ++p) { CastleMeshGpu g = made[p]; g.xf = g.xf_prev = away; g.bmin = g.bmax = kAway; jeep_draw_.push_back(g); }
@@ -632,6 +640,7 @@ void VulkanEngine::quarry_place_loads() {
             int seen = 0;
             for (const JeepState* P : jeep_all_) if (is_tipper(P)) { if (seen == player_i) { J = P->posed && home ? P : nullptr; break; } ++seen; }
             ++player_i;
+            if (J) { tip = J->tip; load = J->load; }       // (the players' tipper: its body on the T key, the load it was taken with - jeep.cpp car_work_tick)
         }
         CastleMeshGpu* g = &jeep_draw_[Q.first + size_t(c) * Q.per];
         if (!J) { for (size_t p = 0; p < Q.per; ++p) set(g[p], away, glm::vec3(0.0f), glm::vec3(0.0f)); continue; }

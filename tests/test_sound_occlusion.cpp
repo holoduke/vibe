@@ -99,6 +99,41 @@ TEST_CASE("materials and enclosures: a car's open windows let the outside in", "
     REQUIRE(db(so::cabin(1.0f / 6.0f).hi) < so::kCabinClosed.hi_db - 10.0f);
 }
 
+TEST_CASE("own vehicle sources are never enclosure-muffled; the world outside is, by the cabin's openings", "[sound][occl]") {
+    // whatever enclosure the listener is in, a source on the listener's own vehicle loses nothing to it
+    for (float open : { 0.0f, 0.15f, 0.5f, 0.85f, 1.0f })
+        for (int room = 0; room < 2; ++room)
+            for (int cab = 0; cab < 2; ++cab)
+                for (int src_room = 0; src_room < 2; ++src_room) {
+                    so::Enclosures e;
+                    e.cabin = cab != 0; e.cabin_open = open; e.room = room != 0; e.source_room = src_room != 0; e.own_vehicle = true;
+                    uint16_t what = 0xffff;
+                    const so::Band b = so::enclosures(e, &what);
+                    REQUIRE(b.lo == 1.0f);
+                    REQUIRE(b.hi == 1.0f);
+                    REQUIRE(what == 0);
+                    const so::Result r = so::to_result(b);
+                    REQUIRE(r.gain == 1.0f);
+                    REQUIRE(r.cutoff_hz == 20000.0f);
+                }
+    // the same place, not the own vehicle: a closed cabin takes kCabinClosed, an open one less, never more
+    so::Enclosures shut; shut.cabin = true; shut.cabin_open = 0.0f;
+    uint16_t what = 0;
+    const so::Band bs = so::enclosures(shut, &what);
+    REQUIRE(db(bs.lo) == Approx(so::kCabinClosed.lo_db).margin(0.01f));
+    REQUIRE(db(bs.hi) == Approx(so::kCabinClosed.hi_db).margin(0.01f));
+    REQUIRE((what & so::kInCabin) != 0);
+    float prev = 0.0f;
+    for (float open = 0.0f; open <= 1.0f; open += 0.05f) {
+        so::Enclosures e; e.cabin = true; e.cabin_open = open;
+        const so::Result r = so::to_result(so::enclosures(e));
+        REQUIRE(r.gain >= prev - 0.01f);
+        prev = r.gain;
+        // a sound of the outside at the ear (wind, rain) has the same rule
+        REQUIRE(so::outside_at_ear_in_cabin(open).gain == Approx(r.gain).margin(1.0e-6f));
+    }
+}
+
 TEST_CASE("two bands become a gain and a low-pass that give each band its loss", "[sound][occl]") {
     // nothing between
     so::Result r = so::to_result({});

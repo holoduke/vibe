@@ -43,6 +43,8 @@ inline constexpr CarHandling kCarHandling[] = {
     { "ambulance",   true,  1.0e7f,   35.0f,       1.60f, 0.55f, 0.32f, 0.30f, false, 4500.0f, 0.88f, 0.50f, 0.10f, 0.30f, 1.5f, false, false },      // (the van with the kit: tools/ambulance)
     { "roadster",    true,  3.0e7f,   50.0f,       2.40f, 0.55f, 0.28f, 0.28f, false, 4000.0f, 0.45f, 0.50f, 0.15f, 0.10f, 1.0f, false, false },
     { "truck",       true,  4.0e6f,   25.0f,       1.15f, 0.42f,  0.55f, 0.20f, true,  5000.0f, 1.05f, 0.55f, 0.00f, 0.60f, 2.0f, true,  true  },
+    { "tipper",      true,  4.0e6f,   25.0f,       1.10f, 0.42f,  0.55f, 0.20f, true,  6500.0f, 1.15f, 0.50f, 0.00f, 0.60f, 2.0f, true,  true  },      // (2026-12-01: the quarry's lorry when a player drives it - the truck's ladder frame, heavier and higher)
+    { "bus",         true,  2.0e7f,   40.0f,       1.20f, 0.50f, 0.35f, 0.30f, false, 9000.0f, 1.00f, 0.50f, 0.08f, 0.40f, 1.0f, false, false },      // (2026-12-01: the shuttle bus when a player drives it - a stiff low-floor shell, 12.5 t)
 };
 
 inline const CarHandling* car_handling(const char* leaf) {
@@ -83,6 +85,8 @@ inline constexpr CarEntryKind kCarEntry[] = {
     { "ambulance",   3,     70.0f, 0.55f,  1.45f, 34.0f, 0.25f },
     { "roadster",    1,     60.0f, 0.65f,  1.45f, 24.0f, 0.15f },
     { "truck",       4,     72.0f, 0.50f,  1.80f, 34.0f, 0.28f },
+    { "tipper",      4,     72.0f, 0.50f,  1.90f, 34.0f, 0.28f },      // (the climb up into the lorry's cab)
+    { "bus",         3,      0.0f, 0.55f,  1.60f, 30.0f, 0.20f },      // (no door of its own beside the driver: up the step into the seat)
 };
 inline const CarEntryKind* car_entry_kind(const char* leaf) {
     for (const CarEntryKind& h : kCarEntry) {

@@ -12,6 +12,7 @@ std::unique_ptr<LiveEngine> LiveEngine::create(const std::string&) { return null
 bool LiveEngine::ready() const { return false; }
 bool LiveEngine::failed() const { return true; }
 void LiveEngine::drive(float, float) {}
+void LiveEngine::set_priority(bool) {}
 size_t LiveEngine::read(float*, size_t) { return 0; }
 float LiveEngine::cost() const { return 0.0f; }
 float LiveEngine::rpm() const { return 0.0f; }
@@ -43,6 +44,16 @@ const std::string& LiveEngine::info() const { static const std::string s; return
 #include <mutex>
 #include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace vibe {
 
@@ -78,6 +89,32 @@ bool read_wav16(const std::string& path, std::vector<int16_t>& out) {
 // The ring between the engine's thread (writes) and the audio thread (reads): one of each, no lock.
 constexpr size_t kRing = 16384;                 // samples (a power of two): 0.37 s
 constexpr size_t kAhead = 2200;                 // the engine keeps this much made ahead of the playing: 50 ms
+constexpr size_t kAheadOwn = 4400;              // ... the player's own car: 100 ms (a late frame of the game or a busy core does not starve it)
+
+// A short wait that is as short as asked. (std::this_thread::sleep_for on Windows waits for the
+// system timer's tick - 15.6 ms unless the process asked for finer: a 0.6 ms nap between steps was
+// 15 ms, and an engine that makes 12 ms of sound a step fell behind the playing.) A high-resolution
+// waitable timer, one a thread.
+void nap_us(int us) {
+#ifdef _WIN32
+    thread_local HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /*CREATE_WAITABLE_TIMER_HIGH_RESOLUTION*/, TIMER_ALL_ACCESS);
+    if (timer) {
+        LARGE_INTEGER due; due.QuadPart = -10LL * us;        // (relative, in 100 ns)
+        if (SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0)) { WaitForSingleObject(timer, INFINITE); return; }
+    }
+#endif
+    std::this_thread::sleep_for(std::chrono::microseconds(us));
+}
+
+// A thread's priority (Windows; elsewhere nothing): the player's own engine above the game's
+// workers, so that a busy frame takes the time from them and not from what is heard.
+void thread_priority(void* native, bool high) {
+#ifdef _WIN32
+    if (native) SetThreadPriority(static_cast<HANDLE>(native), high ? THREAD_PRIORITY_HIGHEST : THREAD_PRIORITY_NORMAL);
+#else
+    (void)native; (void)high;
+#endif
+}
 
 }  // namespace
 
@@ -88,6 +125,8 @@ struct LiveEngine::Impl {
     std::atomic<float> want_rpm{ 800.0f }, want_throttle{ 0.0f };
     std::atomic<float> cost{ 0.0f }, rpm{ 0.0f };
     std::atomic<unsigned> underruns{ 0 };
+    std::atomic<bool> prio{ false };            // the player's own car (set_priority)
+    std::atomic<size_t> ahead{ kAhead };
     float ring[kRing] = {};
     std::atomic<size_t> wr{ 0 }, rd{ 0 };       // (counted on and on; the place is & (kRing - 1))
     float last = 0.0f;                          // (the audio thread's: the last sample it gave, to fade from when the ring is empty)
@@ -122,6 +161,11 @@ float LiveEngine::cost() const { return impl_->cost.load(std::memory_order_relax
 float LiveEngine::rpm() const { return impl_->rpm.load(std::memory_order_relaxed); }
 unsigned LiveEngine::underruns() const { return impl_->underruns.load(std::memory_order_relaxed); }
 const std::string& LiveEngine::info() const { return impl_->info; }
+
+void LiveEngine::set_priority(bool own) {
+    impl_->prio.store(own, std::memory_order_relaxed);
+    impl_->ahead.store(own ? kAheadOwn : kAhead, std::memory_order_relaxed);
+}
 
 void LiveEngine::drive(float rpm, float throttle) {
     impl_->want_rpm.store(rpm, std::memory_order_relaxed);
@@ -233,13 +277,23 @@ void LiveEngine::Impl::work() {
         }
     };
     double warm_left = 0.6;             // (the first half second - the crank spun up from rest - is not heard)
+    int prio_now = -1;
     while (run.load(std::memory_order_relaxed)) {
+        // (the player's own car: this thread and the synthesiser's above the others - set_priority)
+        if (const int p = prio.load(std::memory_order_relaxed) ? 1 : 0; p != prio_now) {
+            prio_now = p;
+#ifdef _WIN32
+            thread_priority(GetCurrentThread(), p != 0);
+            if (sim->synthesizer().m_thread) thread_priority(sim->synthesizer().m_thread->native_handle(), p != 0);
+#endif
+        }
+        const size_t want_ahead = ahead.load(std::memory_order_relaxed);
         const size_t fill = wr.load(std::memory_order_relaxed) - rd.load(std::memory_order_acquire);
-        if (warm && fill + 256 > kAhead) {       // enough is made: nobody reads, or the playing has not caught up
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (warm && fill + 256 > want_ahead) {       // enough is made: nobody reads, or the playing has not caught up
+            nap_us(1000);
             continue;
         }
-        const double dt = warm ? (std::min)(double(kAhead - fill) / double(LiveEngine::kRate), 0.012) : 0.01;
+        const double dt = warm ? (std::min)(double(want_ahead - fill) / double(LiveEngine::kRate), 0.012) : 0.01;
         sim->m_dyno.m_rotationSpeed = units::rpm(std::clamp(double(want_rpm.load(std::memory_order_relaxed)), 300.0, red * 1.05));
         engine->setSpeedControl(std::clamp(double(want_throttle.load(std::memory_order_relaxed)), 0.0, 1.0));
         const auto t0 = std::chrono::steady_clock::now();
@@ -248,7 +302,7 @@ void LiveEngine::Impl::work() {
         sim->endFrame();
         const auto t1 = std::chrono::steady_clock::now();
         // (the synthesiser renders on its own thread: a moment for it, then take what it has)
-        std::this_thread::sleep_for(std::chrono::microseconds(600));
+        nap_us(600);
         pull(warm);
         rpm.store(float(engine->getRpm()), std::memory_order_relaxed);
         if (!warm) {

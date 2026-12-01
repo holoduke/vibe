@@ -126,7 +126,7 @@ TEST_CASE("npc: a state goes over the wire and a replica follows it", "[npc]") {
     run(host, 30.0f);
     std::vector<uint8_t> msg;
     host.serialize(msg);
-    REQUIRE(msg.size() <= 7 + size_t(host.agent_count()) * 30);      // (wire format 7: the views not in the world are not sent)
+    REQUIRE(msg.size() <= 7 + size_t(host.agent_count()) * 31);      // (wire format 8, 31 bytes a view; since 7 the views not in the world are not sent)
     REQUIRE(peer.apply(msg.data(), msg.size()));
     REQUIRE(peer.replica());
     REQUIRE(peer.agent_count() == host.agent_count());
@@ -994,7 +994,7 @@ TEST_CASE("npc: commuters drive to work, park, go in, come out and drive home", 
     REQUIRE(w.commute_count().total == 24);
     run(w, 2400.0f);
     const npc::World::CommuteCount n = w.commute_count();
-    INFO(w.commute_census());
+    INFO(w.commute_census());     
     INFO(w.commute_log());
     REQUIRE(w.sane());
     REQUIRE(n.trips >= 4);                              // (cars came home: they got there, parked, and back)
@@ -1005,4 +1005,154 @@ TEST_CASE("npc: commuters drive to work, park, go in, come out and drive home", 
     REQUIRE(copy.apply(m.data(), m.size()));
     REQUIRE(copy.agent_count() == w.agent_count());
     REQUIRE(w.agent_count() == npc::kMaxAgents + 2 * 24);
+}
+
+// THE CROWD (npc/crowd.h): the rules by themselves.
+TEST_CASE("crowd rules: fear by distance and by what is between, the moods it asks for, decay, spread", "[npc][crowd]") {
+    using namespace npc::crowd;
+    using npc::Mood; using npc::ThreatKind;
+    // nearer is worse; a hill or a building between (dB lost) makes it less
+    const float f50 = fear_of(ThreatKind::Shot, kShotDb, 50.0f, 0.0f), f300 = fear_of(ThreatKind::Shot, kShotDb, 300.0f, 0.0f), f1000 = fear_of(ThreatKind::Shot, kShotDb, 1000.0f, 0.0f);
+    REQUIRE(f50 >= kFlee);
+    REQUIRE(f300 < f50);
+    REQUIRE(f1000 < f300);
+    REQUIRE(f1000 >= kAlert);                                      // (a shot a kilometre off: people look up)
+    REQUIRE(fear_of(ThreatKind::Shot, kShotDb, 300.0f, 25.0f) < f300 - 0.3f);       // (behind a hill: muffled)
+    REQUIRE(fear_of(ThreatKind::Shot, kShotDb, 5.0f, 40.0f) == 1.0f);                // (point blank: whatever is between)
+    REQUIRE(fear_of(ThreatKind::Crash, kCrashDb, 10.0f, 0.0f) < kHide);              // (a crash: they look, they do not run)
+    REQUIRE(fear_of(ThreatKind::Fall, kFallDb, 8.0f, 0.0f) >= kFlee);                // (somebody falls dead beside you)
+    REQUIRE(fear_of(ThreatKind::Fall, kFallDb, 8.0f, 30.0f) < kAlert);               // (... behind a wall: unseen)
+    // the moods: worse with fear, never better from a threat
+    REQUIRE(react(0.9f, Mood::Calm) == Mood::Flee);
+    REQUIRE(react(0.5f, Mood::Calm) == Mood::Hide);
+    REQUIRE(react(0.2f, Mood::Calm) == Mood::Alert);
+    REQUIRE(react(0.05f, Mood::Calm) == Mood::Calm);
+    REQUIRE(react(0.2f, Mood::Flee) == Mood::Flee);
+    REQUIRE(add_fear(0.5f, 0.5f) > 0.5f);                          // (heard again: more)
+    // decay: held a while, then falling; the moods step down to calm
+    REQUIRE(decay(0.8f, 0.1f, 1.0f) == 0.8f);
+    float f = 1.0f, t = 0.0f; Mood m = Mood::Hide; float since = 0.0f, in_mood = 0.0f;
+    bool saw_alert = false;
+    while (m != Mood::Calm && t < 600.0f) {
+        f = decay(f, 0.1f, since); since += 0.1f; t += 0.1f; in_mood += 0.1f;
+        const Mood n = next_mood(m, f, in_mood, false);
+        if (n != m) { m = n; in_mood = 0.0f; saw_alert |= m == Mood::Alert; }
+    }
+    REQUIRE(m == Mood::Calm);
+    REQUIRE(saw_alert);
+    REQUIRE(t > 30.0f);                                            // (not at once ...)
+    REQUIRE(t < 150.0f);                                           // (... and not for ever)
+    REQUIRE(next_mood(Mood::Flee, 1.0f, 1.0f, true) == Mood::Hide);        // (there: down)
+    REQUIRE(next_mood(Mood::Flee, 1.0f, kFleeMax + 1.0f, false) == Mood::Hide);
+    // panic spreads to who sees it, less with distance, not beyond its range
+    REQUIRE(spread(1.0f, 2.0f) >= kFlee);
+    REQUIRE(spread(1.0f, 10.0f) < spread(1.0f, 2.0f));
+    REQUIRE(spread(1.0f, kSpreadRange + 1.0f) == 0.0f);
+    REQUIRE(spread(spread(spread(1.0f, 4.0f), 4.0f), 4.0f) < kHide);      // (it dies out down a chain)
+}
+
+TEST_CASE("crowd rules: the ring round a body - who comes when, where they stand, room for the paramedics", "[npc][crowd]") {
+    using namespace npc::crowd;
+    REQUIRE(gather_limit(10.0f, 40.0f, 100.0f) == 0);              // (too soon)
+    REQUIRE(gather_limit(100.0f, 40.0f, 5.0f) == 0);               // (shots still)
+    REQUIRE(gather_limit(41.0f, 40.0f, 100.0f) == 1);
+    REQUIRE(gather_limit(1000.0f, 40.0f, 100.0f) == kGatherMax);
+    for (uint32_t id : { 1u, 77u, 4242u }) {
+        const float dl = gather_delay(id);
+        REQUIRE(dl >= kGatherDelayMin); REQUIRE(dl <= kGatherDelayMax);
+        const glm::vec3 body(10.0f, 2.0f, -5.0f);
+        std::vector<glm::vec3> s;
+        for (int k = 0; k < kGatherMax; ++k) {
+            const glm::vec3 p = ring_slot(body, k, id);
+            const float r = glm::distance(glm::vec2(p.x, p.z), glm::vec2(body.x, body.z));
+            REQUIRE(r >= kRingMin - 1e-3f); REQUIRE(r <= kRingMax + 1e-3f);
+            for (const glm::vec3& q : s) REQUIRE(glm::distance(p, q) > 0.7f);      // (nobody on top of another)
+            s.push_back(p);
+        }
+        // the paramedics come from +x: the ring is wider and that side is clear
+        const glm::vec2 room(1.0f, 0.0f);
+        for (int k = 0; k < kGatherMax; ++k) {
+            const glm::vec3 p = ring_slot(body, k, id, room);
+            const glm::vec2 d(p.x - body.x, p.z - body.z);
+            REQUIRE(glm::length(d) >= kRingMin + kRoomExtra - 1e-3f);
+            REQUIRE(std::acos(std::clamp(glm::dot(glm::normalize(d), room), -1.0f, 1.0f)) >= kRoomSector - 1e-3f);
+            REQUIRE(ring_manner(k, id, glm::length(d), true) != npc::kRingKneel);      // (nobody kneels in their way)
+        }
+    }
+}
+
+// THE CROWD in a world: a shot on the site - they run from it and hide, and later go back to their day;
+// a body - after a while the curious stand round it; taken away - they go.
+TEST_CASE("npc crowd: a shot scatters the site's people, they calm down; a body draws a ring, which goes with it", "[npc][crowd]") {
+    npc::World w;
+    REQUIRE(w.load_site_text(kSite, glm::vec3(0.0f)));
+    w.set_road(ring_road());
+    w.populate(7);
+    run(w, 90.0f);
+    std::vector<npc::View> before; w.views(before);
+    const glm::vec3 gun(-6.0f, 0.0f, 4.0f);
+    npc::Threat t; t.pos = gun; t.kind = npc::ThreatKind::Shot; t.loud = npc::crowd::kShotDb;
+    w.threat(t);
+    run(w, 0.2f);
+    npc::World::CrowdCount c = w.crowd_count();
+    INFO(w.crowd_log());
+    REQUIRE(c.fleeing + c.hiding >= 3);
+    REQUIRE(c.threats == 1);
+    // the runners get further from the gun
+    run(w, 3.0f);
+    std::vector<npc::View> v; w.views(v);
+    int ran = 0, nearer = 0;
+    for (const npc::View& p : v) {
+        if (p.kind != npc::Kind::Person || p.hidden || npc::mood_of(p.mood) != npc::Mood::Flee || p.speed < 1.0f) continue;
+        ++ran;
+        const npc::View& b = before[p.id];
+        if (glm::distance(p.pos, gun) < glm::distance(b.pos, gun) - 0.5f) ++nearer;
+        REQUIRE(p.pose == npc::Pose::Run);
+    }
+    c = w.crowd_count();
+    INFO(w.crowd_log());
+    REQUIRE(c.fleeing + c.hiding >= 3);
+    REQUIRE(nearer == 0);
+    (void)ran;
+    // the replica sees the moods
+    { std::vector<uint8_t> m; w.serialize(m); npc::World copy; REQUIRE(copy.apply(m.data(), m.size())); const npc::World::CrowdCount cc = copy.crowd_count(); REQUIRE(cc.fleeing + cc.hiding == c.fleeing + c.hiding); }
+    // calm again within a few minutes, and the world is whole
+    run(w, 240.0f);
+    c = w.crowd_count();
+    REQUIRE(c.fleeing == 0); REQUIRE(c.hiding == 0); REQUIRE(c.alert == 0);
+    REQUIRE(w.sane());
+    // a body on the forecourt: nobody comes at once; after the delay a ring forms 2 - 5 m round it
+    const glm::vec3 body(0.0f, 0.0f, 3.0f);
+    w.set_bodies({ { 77u, body } });
+    run(w, 1.0f);
+    REQUIRE(w.crowd_count().gathering == 0);
+    w.crowd_log();
+    run(w, 170.0f);
+    c = w.crowd_count();
+    INFO(w.crowd_log());
+    REQUIRE(c.bodies == 1);
+    REQUIRE(c.gathering >= 2);
+    w.views(v);
+    int standing = 0;
+    for (const npc::View& p : v) {
+        if (p.kind != npc::Kind::Person || p.hidden || npc::mood_of(p.mood) != npc::Mood::Gather || p.speed > 0.05f) continue;
+        const float r = glm::distance(glm::vec2(p.pos.x, p.pos.z), glm::vec2(body.x, body.z));
+        if (r < 1.9f || r > 6.0f) continue;                       // (one still on his way, held up)
+        ++standing;
+        const glm::vec2 f(std::sin(p.yaw), -std::cos(p.yaw)), to = glm::normalize(glm::vec2(body.x - p.pos.x, body.z - p.pos.z));
+        REQUIRE(glm::dot(f, to) > 0.7f);                           // (facing it)
+    }
+    REQUIRE(standing >= 1);
+    REQUIRE(w.sane());
+    // a shot near scatters them
+    w.threat(t);
+    run(w, 0.2f);
+    REQUIRE(w.crowd_count().gathering == 0);
+    run(w, 240.0f);
+    // the body taken away: nobody stands round it any more
+    w.set_bodies({});
+    run(w, 0.5f);
+    REQUIRE(w.crowd_count().gathering == 0);
+    REQUIRE(w.crowd_count().bodies == 0);
+    REQUIRE(w.sane());
 }

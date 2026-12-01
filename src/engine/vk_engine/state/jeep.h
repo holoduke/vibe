@@ -64,6 +64,10 @@ struct VulkanEngine::JeepState {
     // Lights: head lights on / off (L), brake lights by the pedal. Where they are (the car's
     // frame), and which drawn parts are lamps (1 head, 2 tail).
     bool      lights_on = false, prev_l = false, prev_mm = false;
+    // A VEHICLE'S OWN WORK (2026-12-01, "drive every car": jeep.cpp car_work_tick): an ambulance's siren and
+    // light bar, a tipper's body up / down - both on the vehicle function key G (Action::Vehicle) - and the load in it - replicated in net::CarState::extra.
+    bool      siren = false, prev_g = false, prev_t = false;
+    float     tip = 0.0f, tip_want = 0.0f, load = 0.0f;
     // Its sound (car_audio_tick): the sample set, and what the engine does.
     int       snd_set = -2;            // -2: not asked for yet; -1: none
     bool      snd_running = false, snd_has_last = false;

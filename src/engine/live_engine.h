@@ -40,6 +40,10 @@ public:
     bool  ready() const;
     bool  failed() const;
     void  drive(float rpm, float throttle);     // game thread, every frame it sounds
+    // The player's own car: its thread and its synthesiser's above the others' and the game's
+    // workers, and 100 ms made ahead instead of 50 (it never starves; world_sound.cpp's budget
+    // takes live engines from the other cars first).
+    void  set_priority(bool own);
     size_t read(float* out, size_t frames);     // audio thread
     // What it costs: the share of one core its simulation takes while it sounds, the speed the
     // simulated crank turns at, and how often the audio thread found the ring empty.

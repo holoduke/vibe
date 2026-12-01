@@ -33,6 +33,11 @@ struct VulkanEngine::SoundEnvState {
     // WHAT IS BETWEEN (sound_occlusion.h; sound_env.cpp sound_occlusion): the listener's enclosure ...
     glm::vec2 room_lo{0.0f}, room_hi{0.0f};   // the room's roof in plan (room: true)
     float     cabin_open = 0.0f;              // the cabin's openings: 0 shut .. 1 every door and window open (or gone)
+    // ... and the listener's own vehicle (the car driven, in any view): its sources are in the cabin with
+    // the listener (never enclosure-muffled), its body never between. Its bounds in its own frame (+0.15 m).
+    bool      own_car = false;
+    glm::mat4 own_inv{1.0f};
+    glm::vec3 own_lo{0.0f}, own_hi{0.0f};
     // ... boxes the game adds itself (sound_occluder_add: a prop, a wall that has no collision box),
     // each with its material
     struct Occluder { uint32_t id; collision::AABB box; sound_occl::Mat mat; };

@@ -1,6 +1,7 @@
 // THE COMMUTERS: see commute.h.
 #include "npc/commute.h"
 #include "npc/car_kinds.h"
+#include "npc/vehicle_space.h"
 
 #include <algorithm>
 #include <chrono>
@@ -176,12 +177,14 @@ struct Car {
     glm::vec3 pos{0.0f}; float yaw = 0.0f; glm::vec3 rear{0.0f}; float steer = 0.0f; bool near_ = false;
     size_t ev = 0; bool committed = false; bool waiting = false;
     float stand = 0.0f, ghost = 0.0f, gone_t = 0.0f;
+    float yl = 0.0f;                     // metres right of its path: making way for a siren (step_drive)
     bool off_logged = false, wrong_logged = false; float wrong_t = 0.0f;
     // the driver on foot
     bool p_hidden = true, p_in_car = false;
     glm::vec3 p_pos{0.0f}; float p_yaw = 0.0f, p_v = 0.0f;
     Act act = Act::None; float act_t = 0.0f;
     std::vector<glm::vec3> walk; float walk_s = 0.0f, walk_len = 0.0f;
+    float scared = 0.0f;                 // THE CROWD: seconds more it runs the walk (Commute::scare)
 };
 
 // The stretch of a lane a route takes: from a to b (on a closed lane b may be less than a: over its seam).
@@ -208,6 +211,15 @@ struct Commute::Impl {
     Rng rng;
     std::vector<glm::vec3> eyes;
     std::vector<glm::vec2> eye_dirs;      // where each of `eyes` looks (x, z; zero: not known - it sees all round): set_eye_dirs
+    VehicleSpace* space = nullptr;        // (npc/vehicle_space.h: every vehicle's outline - the guard, sirens; null: none)
+    bool settled = false;                 // (the first step in a space: what populate put on top of something goes home)
+    uint32_t key_of(const Car& c) const { return vs_key(VSys::Commute, uint32_t(&c - cars.data())); }
+    VBox box_of(const Car& c) const {
+        const bool rev = c.path && c.path->rev;
+        return vs_box(key_of(c), c.pos, c.yaw, kCarKind[car_kind(c.look)].half_l * kVsBodyL, kCarKind[car_kind(c.look)].half_w * kVsBodyW, rev ? -c.v : c.v,
+                      (c.phase == ToWork || c.phase == ToHome || c.phase == BackOut) && !c.dead ? uint8_t(0) : kVsParked);
+    }
+    void publish(const Car& c) { if (!space) return; if (c.present && c.pos.y > -1000.0f) space->put(box_of(c)); else space->drop(key_of(c)); }
     std::ostringstream log;
     int plans_logged = 0, n_plans = 0, n_stuck = 0, n_off = 0, n_wrong = 0, n_trips = 0, n_fail = 0;
     double cost_ms = 0.0; int cost_n = 0;
@@ -602,12 +614,27 @@ struct Commute::Impl {
     bool night() const { return !ignore_tod && (hours < 5.5f || hours > 21.0f); }
     float home_stay() { float t = rng.range(240.0f, 900.0f); if (night()) t *= 4.0f; if (!ignore_tod && hours > 6.0f && hours < 10.0f) t *= 0.5f; return t; }
     float work_stay() { float t = rng.range(360.0f, 1200.0f); if (!ignore_tod && hours > 15.0f && hours < 19.0f) t *= 0.5f; if (night()) t *= 0.5f; return t; }
-    int pick_bay() {
+    // A car of look `look` in bay b: does it stay clear of the cars in the bays about it (parked there, or on their
+    // way to them)? (2026-12-01: the bays nose to nose are 5 m apart - a pickup and a saloon facing each other
+    // stood 0.15 m into each other: npc/vehicle_space.h counts that as an overlap.)
+    bool bay_fits(int b, uint8_t look) const {
+        const CommuteSetup::Bay& B = setup.bays[size_t(b)];
+        const VBox me = vs_box(0, B.p, B.yaw, kCarKind[car_kind(look)].half_l * kVsBodyL, kCarKind[car_kind(look)].half_w * kVsBodyW);
+        for (size_t o = 0; o < bay_user.size(); ++o) {
+            if (int(o) == b || bay_user[o] < 0 || size_t(bay_user[o]) >= cars.size()) continue;
+            const CommuteSetup::Bay& O = setup.bays[o];
+            if (glm::distance(xz(O.p), xz(B.p)) > 9.0f) continue;
+            const uint8_t ol = cars[size_t(bay_user[o])].look;
+            if (vs_gap(me, vs_box(1, O.p, O.yaw, kCarKind[car_kind(ol)].half_l * kVsBodyL, kCarKind[car_kind(ol)].half_w * kVsBodyW)) < 0.05f) return false;
+        }
+        return true;
+    }
+    int pick_bay(int look = -1) {
         // (of three free bays, the one nearest the lobby: most park near the door)
         int best = -1; float bd = 1e30f;
         const glm::vec3 lobby = setup.walk.empty() ? glm::vec3(0.0f) : setup.walk.back();
         std::vector<int> free_b;
-        for (size_t b = 0; b < bay_user.size(); ++b) if (bay_user[b] == -1) free_b.push_back(int(b));
+        for (size_t b = 0; b < bay_user.size(); ++b) if (bay_user[b] == -1 && (look < 0 || bay_fits(int(b), uint8_t(look)))) free_b.push_back(int(b));
         if (free_b.empty()) return -1;
         for (int k = 0; k < 3; ++k) {
             const int b = free_b[size_t(rng.pick(int(free_b.size())))];
@@ -633,7 +660,9 @@ struct Commute::Impl {
         c.p_pos = c.walk.front(); c.p_hidden = false; c.p_in_car = false;
     }
     bool walk_on(Car& c, float dt) {
-        c.walk_s += 1.35f * dt; c.p_v = 1.35f;
+        const float v = c.scared > 0.0f ? 4.2f : 1.35f;      // (frightened: it runs the rest of the way)
+        c.scared = std::max(0.0f, c.scared - dt);
+        c.walk_s += v * dt; c.p_v = v;
         float d = c.walk_s;
         for (size_t i = 1; i < c.walk.size(); ++i) {
             const float l = glm::distance(c.walk[i - 1], c.walk[i]);
@@ -647,6 +676,28 @@ struct Commute::Impl {
         }
         c.p_pos = c.walk.back(); c.p_v = 0.0f;
         return true;
+    }
+    // (on foot he walks into no vehicle - one in his way, he waits on the spot until it has gone: npc/vehicle_space.h.
+    //  His own car - at whose door the walk begins and ends - excepted.)
+    bool walk_on_clear(Car& c, float dt) {
+        if (!space) return walk_on(c, dt);
+        const float s0 = c.walk_s, sc0 = c.scared; const glm::vec3 p0 = c.p_pos; const float y0 = c.p_yaw;
+        const bool done = walk_on(c, dt);
+        const VBox me = vs_box(person_key(c), c.p_pos, c.p_yaw, 0.22f, 0.22f, 0.0f, kVsPerson);
+        std::vector<const VBox*> nb;
+        space->around(me.c, 9.0f, nb);
+        for (const VBox* o : nb) {
+            if ((o->flags & kVsPerson) || o->key == key_of(c) || vs_gap(me, *o) >= ((o->flags & kVsParked) ? -0.04f : 0.05f)) continue;      // (a parked one he may brush past)
+            if (vs_gap(me, *o) < vs_gap(vs_box(0, p0, y0, 0.22f, 0.22f), *o) - 1e-4f) { c.walk_s = s0; c.scared = sc0; c.p_pos = p0; c.p_yaw = y0; c.p_v = 0.0f; return false; }      // (only deeper into it: out of one is no harm)
+        }
+        return done;
+    }
+    uint32_t person_key(const Car& c) const { return vs_key(VSys::People, 100000u + uint32_t(&c - cars.data())); }
+    void publish_person(const Car& c) {
+        if (!space) return;
+        const bool on_foot = c.present ? (c.phase == WalkIn || c.phase == WalkOut) : (c.phase == WalkIn);
+        if (on_foot && !c.p_hidden && !c.pdead) { VBox b = vs_box(person_key(c), c.p_pos, c.p_yaw, 0.22f, 0.22f, c.p_v, kVsPerson); b.owner = key_of(c); space->put(b); }
+        else space->drop(person_key(c));
     }
     void park_at_bay(Car& c) {
         const CommuteSetup::Bay& B = setup.bays[size_t(c.bay)];
@@ -662,13 +713,17 @@ struct Commute::Impl {
     void start_path(Car& c, std::shared_ptr<Path> P, float s = 0.0f) {
         c.path = std::move(P); c.s = s; c.ev = 0; c.committed = false; c.stand = 0.0f; c.off_logged = c.wrong_logged = false; c.wrong_t = 0.0f;
         while (c.ev < c.path->ev.size() && c.path->ev[c.ev].s_conf < s) ++c.ev;
+        const glm::vec3 p0 = c.pos, r0 = c.rear; const float y0 = c.yaw;
         glm::vec2 d; c.pos = path_at(*c.path, s, &d);
         c.yaw = yaw_of(c.path->rev ? -d : d);
         const glm::vec2 f = fwd_of(c.yaw); c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f); c.steer = 0.0f;
+        // (a car already in the world is not put onto its new path's start if that is in another vehicle - it stood a
+        //  little off its bay, squared up would be in the next one: it drives off from where it is - npc/vehicle_space.h)
+        if (space && c.present && space->get(key_of(c)) && glm::distance(p0, c.pos) < 3.0f && !space->may_move(box_of(c))) { c.pos = p0; c.rear = r0; c.yaw = y0; }
     }
     void populate(uint32_t seed, int count) {
         rng.s = seed ? seed : 1u;
-        cars.clear();
+        cars.clear(); settled = false;
         for (int& u : bay_user) if (u >= 0) u = -1;
         if (!ok) return;
         count = std::clamp(count, 0, kMaxCommuters);
@@ -687,7 +742,7 @@ struct Commute::Impl {
             c.factor = rng.range(0.86f, 1.06f); c.gap_t = rng.range(1.2f, 1.8f);
             const float roll = rng.uni();
             if (roll < 0.38f) {                                   // at work, the car in its bay
-                c.bay = pick_bay();
+                c.bay = pick_bay(c.look);
                 if (c.bay < 0) { go_home(c, false); continue; }
                 bay_user[size_t(c.bay)] = k;
                 c.present = true; park_at_bay(c);
@@ -695,7 +750,7 @@ struct Commute::Impl {
             } else if (roll < 0.62f) {
                 go_home(c, false); c.timer = rng.range(0.0f, c.timer * 0.6f);
             } else {                                              // on the way, somewhere along its route
-                c.bay = pick_bay();
+                c.bay = pick_bay(c.look);
                 if (c.bay < 0) { go_home(c, false); continue; }
                 bay_user[size_t(c.bay)] = k;
                 const bool to_work = roll < 0.81f;
@@ -755,6 +810,8 @@ struct Commute::Impl {
     }
     // May c go past the place to give way e? (nothing on the lane it meets near, or coming within the gap)
     bool clear(const Car& c, const Event& e, float* why_v = nullptr) const {
+        // (a siren near the place: it holds at the line until the emergency vehicle is through - npc/vehicle_space.h)
+        if (space && c.path && !space->in_way(key_of(c)) && space->siren_near(xz(path_at(*c.path, e.s_conf)), 90.0f, key_of(c))) return false;
         const Lane& O = lanes[size_t(e.lane)];
         const float d_me = std::max(e.s_conf - c.s, 0.0f);
         const float t_me = d_me / std::max(c.v, 3.0f) + 0.5f;
@@ -874,27 +931,53 @@ struct Commute::Impl {
                 }
             }
         }
-        // (stood where it should drive: nothing may stand for good)
-        if (c.v < 0.2f && vt < 0.3f && v_path > 0.5f && !c.dead) {
-            c.stand += dt;
-            const bool seen = watched(c.pos, 250.0f);
-            if (c.stand > (seen ? 90.0f : 40.0f)) {
-                c.ghost = 6.0f; c.stand = 0.0f; ++n_stuck;
-                char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d stuck %s at (%.0f, %.0f) on %s, held by %d (gap %.1f)%s: drives on through", k, kPhaseName[c.phase], double(c.pos.x), double(c.pos.z),
-                                           P.pts[path_idx(P, c.s)].lane >= 0 ? lanes[size_t(P.pts[path_idx(P, c.s)].lane)].name.c_str() : "a bay", held_by, double(held_gap), c.waiting ? " (giving way)" : "");
-                log << b << '\n';
+        // A SIREN (npc/vehicle_space.h): an emergency vehicle behind it on its way, or coming toward it - over to
+        // the right (c.yl) and slowly, stopped once it is close and the car is over; then on again. (Not backing
+        // out of a bay, nor where the path is slow: the car park.) It does not STOP while it is still in the siren's
+        // way (the ambulance's look met it: in_way) - it rolls on, moving over - nor for a siren that stands itself
+        // (held up somewhere): everybody stopped round a stopped ambulance was a jam nobody could leave.
+        float yl_to = 0.0f;
+        if (space && !c.dead && !P.rev && v_path > 4.0f) {
+            float ss = 0.0f;
+            const float sd = space->siren_for(box_of(c), 120.0f, 6.0f, nullptr, &ss);
+            if (sd > 0.0f) {
+                yl_to = 1.2f;
+                const bool stop = sd < 45.0f && ss > 1.0f && !space->in_way(key_of(c)) && std::abs(c.yl - yl_to) < 0.15f;
+                vt = std::min(vt, stop ? 0.0f : 5.0f);
             }
-        } else c.stand = std::max(0.0f, c.stand - dt);
-        c.ghost = std::max(0.0f, c.ghost - dt);
+        }
+        // (stood where it should drive: nothing may stand for good - but nothing drives THROUGH anything either.
+        //  Until 2026-12-01 a car that stood 40 s (90 s in sight) "drove on through" whatever held it, for 6 s:
+        //  the owner, "no ghosting. Never." Now a car that has stood 40 s is taken off the road when no player
+        //  can see it (step: back home), and in sight it waits - the guard keeps everything apart.)
+        if (c.v < 0.2f && v_path > 0.5f && !c.dead) c.stand += dt;
+        else c.stand = std::max(0.0f, c.stand - dt);
+        if (c.stand > 40.0f && c.stand - dt <= 40.0f) {
+            ++n_stuck;
+            char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d stuck %s at (%.0f, %.0f) on %s, held by %d (gap %.1f)%s: waits, off the road once nobody sees it", k, kPhaseName[c.phase], double(c.pos.x), double(c.pos.z),
+                                       P.pts[path_idx(P, c.s)].lane >= 0 ? lanes[size_t(P.pts[path_idx(P, c.s)].lane)].name.c_str() : "a bay", held_by, double(held_gap), c.waiting ? " (giving way)" : "");
+            log << b << '\n';
+        }
         const bool hard = vt < c.v - 3.0f;
-        // move
+        // move (THE GUARD after it: npc/vehicle_space.h - a move into anything is undone, the car stands)
+        const glm::vec3 g_pos = c.pos, g_rear = c.rear; const float g_yaw = c.yaw, g_s = c.s, g_steer = c.steer, g_yl = c.yl;
+        if (c.v > 0.2f || yl_to < c.yl) c.yl += std::clamp(yl_to - c.yl, -0.6f * dt, 0.6f * dt);
         const bool near_now = watched(c.pos, kNear);
         if (near_now && !c.near_) { const glm::vec2 f = fwd_of(c.yaw); c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f); c.steer = 0.0f; }
         c.near_ = near_now;
         if (c.near_) {
-            const float look = P.rev ? 2.2f : std::clamp(c.v * 0.75f, 3.0f, 25.0f);
+            float look = P.rev ? 2.2f : std::clamp(c.v * 0.75f, 3.0f, 25.0f);
+            // (2026-12-01: shorter in a turn - a far target across a T's corner pulls the car over the verge: the look
+            //  is cut so the path turns no more than ~17 degrees between here and the target)
+            if (!P.rev && look > 3.0f) {
+                glm::vec2 d0, d1;
+                path_at(P, c.s, &d0); path_at(P, std::min(c.s + look, P.len), &d1);
+                const float turn = std::acos(std::clamp(glm::dot(d0, d1), -1.0f, 1.0f));
+                if (turn > 0.3f) look = std::max(3.0f, look * 0.3f / turn);
+            }
             glm::vec3 tgt = path_at(P, std::min(c.s + look, P.len));
             if (c.s + look > P.len) { glm::vec2 d; path_at(P, P.len, &d); tgt += glm::vec3(d.x, 0.0f, d.y) * (c.s + look - P.len); }
+            if (c.yl > 0.01f) { glm::vec2 d; path_at(P, std::min(c.s + look, P.len), &d); tgt += glm::vec3(-d.y, 0.0f, d.x) * c.yl; }      // (making way: right of its path)
             drive(c, tgt, vt, dt, P.rev, hard);
             // (how far along: the nearest point ahead, never back)
             for (int it = 0; it < 120 && c.s < P.len; ++it) {
@@ -937,7 +1020,16 @@ struct Commute::Impl {
             c.v = sp;
             c.s = std::min(c.s + sp * dt, P.len);
             glm::vec2 d; c.pos = path_at(P, c.s, &d);
+            c.pos += glm::vec3(-d.y, 0.0f, d.x) * c.yl;          // (making way: right of its path)
             c.yaw = yaw_of(P.rev ? -d : d);
+        }
+        // THE GUARD (npc/vehicle_space.h): into something it was not in already - undone, it stands
+        if (space) {
+            const VBox to = box_of(c);
+            const bool ok = space->may_move(to);
+            space->note_blocked(key_of(c), !ok, dt);
+            if (!ok) { c.pos = g_pos; c.rear = g_rear; c.yaw = g_yaw; c.s = g_s; c.steer = g_steer; c.yl = g_yl; c.v = 0.0f; }
+            publish(c);
         }
         // (at the end; or, driven as a car, stopped within a metre of it - pure pursuit need not put it on the last centimetre)
         return c.v < 0.35f && (c.s >= P.len - 0.35f || (P.len - c.s < 1.5f && glm::distance(xz(c.pos), xz(P.pts.back().p)) < 1.2f));
@@ -958,7 +1050,18 @@ struct Commute::Impl {
         }
         for (const Commute::Other& o : oth) bodies.push_back({ o.pos, fwd_of(o.yaw) * o.speed, o.hl, o.hw, -1, false });
         for (const glm::vec3& w : walkers) bodies.push_back({ w, glm::vec2(0.0f), 0.3f, 0.3f, -1, true });
+        if (space)                                     // (and their own people on foot - the car park's walks cross its aisles: braked for, not met by the guard)
+            for (const Car& c : cars) if ((c.phase == WalkIn || c.phase == WalkOut) && !c.p_hidden && !c.pdead) bodies.push_back({ c.p_pos, glm::vec2(0.0f), 0.3f, 0.3f, -1, true });
         for (size_t i = 0; i < bodies.size(); ++i) grid[gkey(int(std::floor(bodies[i].p.x / kCell)), int(std::floor(bodies[i].p.z / kCell)))].push_back(int(i));
+        for (const Car& c : cars) { publish(c); publish_person(c); }          // (where each stands now - parked, garaged, taken: npc/vehicle_space.h)
+        // (the first step in a space: a car that populate put on or in another vehicle - of any system - is not there
+        //  after all, it is at home; nobody has seen the world yet)
+        if (space && !settled) {
+            settled = true;
+            int n = 0;
+            for (Car& c : cars) if (c.present && !space->free(box_of(c), 0.0f)) { go_home(c, false); publish(c); ++n; }
+            if (n) log << "[commute] " << n << " cars put on top of another vehicle when the world was made are at home instead\n";
+        }
 
         for (size_t ki = 0; ki < cars.size(); ++ki) {
             Car& c = cars[ki];
@@ -973,8 +1076,13 @@ struct Commute::Impl {
                 const glm::vec3 at = O.p.front();
                 bool free = !seen(at, kWatch);
                 for (const Body& b : bodies) if (free && glm::distance(xz(b.p), xz(at)) < 11.0f) free = false;
+                if (free && space && O.p.size() > 1) {         // (and nothing of any other system there: npc/vehicle_space.h)
+                    const glm::vec2 od = xz(O.p[1]) - xz(O.p[0]);
+                    free = space->free(vs_box(key_of(c), at, yaw_of(glm::length(od) > 1e-3f ? glm::normalize(od) : glm::vec2(0.0f, -1.0f)),
+                                              kCarKind[car_kind(c.look)].half_l, kCarKind[car_kind(c.look)].half_w), 1.0f);
+                }
                 if (!free) { c.timer = 5.0f; break; }
-                const int bay = pick_bay();
+                const int bay = pick_bay(c.look);
                 if (bay < 0) { c.timer = 30.0f; break; }
                 c.bay = bay;
                 auto P = path_to_bay(c, bay);
@@ -982,11 +1090,13 @@ struct Commute::Impl {
                 bay_user[size_t(bay)] = k;
                 c.present = true; c.p_hidden = true; c.p_in_car = true; c.v = 0.0f;
                 start_path(c, P); c.phase = ToWork;
+                publish(c);                    // (at once: another leaving the same home in this step sees it there)
                 log_plan(k, c, *P, "home -> tower");
                 break; }
             case ToWork: case ToHome: case BackOut: {
                 if (!c.path) { go_home(c, false); break; }
                 const bool end = step_drive(c, k, dt);
+                if (c.stand > 40.0f && !c.dead && !seen(c.pos, 300.0f)) { go_home(c, false); break; }      // (stood 40 s, nobody sees it: off the road - never through what holds it)
                 if (c.dead) {
                     c.gone_t += dt;
                     if (c.v < 0.1f && c.gone_t > 60.0f && !watched(c.pos, 250.0f)) go_home(c, false);
@@ -994,7 +1104,12 @@ struct Commute::Impl {
                 }
                 if (!end) break;
                 if (c.phase == ToWork) {
-                    park_at_bay(c);
+                    {   // (squared up in its bay - unless that would put it into a neighbour: then it stays as it came to rest)
+                        const glm::vec3 p0 = c.pos, r0 = c.rear; const float y0 = c.yaw;
+                        park_at_bay(c);
+                        if (space && !space->may_move(box_of(c))) { c.pos = p0; c.rear = r0; c.yaw = y0; }
+                        publish(c);
+                    }
                     c.phase = Alight; c.act = Act::CarExit; c.act_t = 0.0f;
                     c.p_hidden = false; c.p_in_car = true; c.p_pos = bay_geo[size_t(c.bay)].door; c.p_yaw = c.yaw;
                 } else if (c.phase == BackOut) {
@@ -1022,9 +1137,10 @@ struct Commute::Impl {
                 break;
             case WalkIn:
                 if (c.pdead) { c.phase = Inside; c.timer = 1e9f; break; }
-                if (walk_on(c, dt)) { c.phase = Inside; c.timer = work_stay(); c.p_hidden = true; }
+                if (walk_on_clear(c, dt)) { c.phase = Inside; c.timer = work_stay(); c.p_hidden = true; }
                 break;
             case Inside: {
+                if (!c.present) { go_home(c, false); break; }      // (its car was taken by a player - Commute::take: the day goes on from home)
                 if (c.pdead) {                   // (its driver was shot: the car is left; later, unseen, it is gone)
                     c.gone_t += dt;
                     if (c.gone_t > 120.0f && !watched(c.pos, 250.0f)) go_home(c, false);
@@ -1041,7 +1157,7 @@ struct Commute::Impl {
                 break; }
             case WalkOut:
                 if (c.pdead) { c.phase = Inside; c.timer = 1e9f; break; }
-                if (walk_on(c, dt)) {
+                if (walk_on_clear(c, dt)) {
                     c.phase = Board; c.act = Act::CarEnter; c.act_t = 0.0f; c.p_in_car = true;
                     c.p_pos = bay_geo[size_t(c.bay)].door; c.p_yaw = c.yaw;
                 }
@@ -1070,12 +1186,17 @@ void Commute::populate(uint32_t seed, int count) { d_->populate(seed, count); }
 int Commute::count() const { return int(d_->cars.size()); }
 
 void Commute::set_eye_dirs(const std::vector<glm::vec2>& fwd) { d_->eye_dirs = fwd; }
+void Commute::set_space(VehicleSpace* space) {
+    if (d_->space && d_->space != space) d_->space->drop_system(VSys::Commute);
+    d_->space = space;
+}
 void Commute::step(float dt, const std::vector<Other>& others, const std::vector<glm::vec3>& eyes, const std::vector<glm::vec3>& walkers, float hours) {
     if (!d_->ok) return;
     const auto t0 = std::chrono::steady_clock::now();
     d_->eyes = eyes; d_->hours = hours;
     if (d_->eye_dirs.size() != eyes.size()) d_->eye_dirs.assign(eyes.size(), glm::vec2(0.0f));      // (none given for these eyes: they see all round)
     d_->step(dt, others, walkers);
+    for (const Car& c : d_->cars) d_->publish_person(c);      // (where its people on foot are now: npc/vehicle_space.h)
     d_->cost_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); ++d_->cost_n;
 }
 
@@ -1098,8 +1219,9 @@ void Commute::views(std::vector<View>& out, int base) const {
         if (p.hidden && !in_car) p.car = kNoCar;
         p.pos = p.hidden ? (in_car ? c.pos : glm::vec3(c.pos.x, -20000.0f, c.pos.z)) : c.p_pos;
         p.yaw = c.p_hidden ? c.yaw : c.p_yaw;
-        p.pose = (c.phase == WalkIn || c.phase == WalkOut) ? Pose::Walk : Pose::Stand;
-        p.speed = p.pose == Pose::Walk ? c.p_v : 0.0f;
+        p.pose = (c.phase == WalkIn || c.phase == WalkOut) ? (c.scared > 0.0f ? Pose::Run : Pose::Walk) : Pose::Stand;
+        p.speed = p.pose != Pose::Stand ? c.p_v : 0.0f;
+        if (p.pose == Pose::Run) p.mood = mood_byte(Mood::Flee, 0);
         p.act = c.act; p.act_t = c.act_t;
         if (c.act != Act::None) p.aim = c.pos;
         out.push_back(p);
@@ -1132,6 +1254,59 @@ bool Commute::kill(int k) {
     if (person && !c.p_hidden && !c.pdead) { c.pdead = true; c.p_hidden = true; c.act = Act::None; c.gone_t = 0.0f; if (c.phase == Board) { c.phase = Inside; c.timer = 1e9f; } return true; }
     if ((person && c.p_hidden && driving) || (!person && driving && !c.dead)) { c.dead = true; c.pdead = true; c.gone_t = 0.0f; return true; }
     return false;
+}
+
+// TAKEN BY A PLAYER (2026-12-01, the owner: "make sure we can drive every car, also from NPCs"). Car view k
+// (even) that stands or barely rolls (kTakeSpeed: parked in its bay, or stopped on the road for somebody on
+// foot) leaves the commuters' world - the game makes it a players' car. Its driver, at the wheel or beside
+// it, runs (the crowd's run: `scared`): from the road 25 m off to the left and is gone; at the car park back
+// into the tower. One at work finds no car and goes home another way (Inside). The day goes on from home.
+bool Commute::can_take(int k) const {
+    if (k < 0 || (k & 1) || size_t(k / 2) >= d_->cars.size()) return false;
+    const Car& c = d_->cars[size_t(k / 2)];
+    return c.present && !c.dead && c.phase != Home && std::abs(c.v) <= kTakeSpeed;
+}
+bool Commute::take(int k) {
+    if (!can_take(k)) return false;
+    Impl& w = *d_;
+    Car& c = w.cars[size_t(k / 2)];
+    const int me = k / 2;
+    const bool at_bay = c.bay >= 0 && size_t(c.bay) < w.bay_geo.size() && (c.phase == Alight || c.phase == WalkIn || c.phase == Inside || c.phase == WalkOut || c.phase == Board);
+    glm::vec3 lobby = c.pos;
+    if (at_bay && !w.bay_geo[size_t(c.bay)].walk.empty()) lobby = w.bay_geo[size_t(c.bay)].walk.back();
+    if (c.phase == Inside) {
+        // (he is at work: nothing to see - he goes home when he would come out)
+    } else if (at_bay) {
+        const glm::vec3 from = c.p_hidden ? w.bay_geo[size_t(c.bay)].door : c.p_pos;
+        c.walk = { from, lobby };
+        c.phase = WalkIn; c.act = Act::None; c.act_t = 0.0f;
+        c.walk_s = 0.0f; c.walk_len = glm::distance(from, lobby);
+        c.p_pos = from; c.p_hidden = false; c.p_in_car = false; c.scared = 30.0f;
+    } else if (!c.pdead) {
+        // (out on the road: out of the driver's door and off to the left, running)
+        const glm::vec2 f = fwd_of(c.yaw);
+        const glm::vec3 left(f.y, 0.0f, -f.x);
+        const glm::vec3 from = c.pos + left * 1.8f;
+        c.walk = { from, from + left * 25.0f + glm::vec3(f.x, 0.0f, f.y) * 4.0f };
+        c.phase = WalkIn; c.act = Act::None; c.act_t = 0.0f;
+        c.walk_s = 0.0f; c.walk_len = glm::distance(c.walk[0], c.walk[1]);
+        c.p_pos = from; c.p_yaw = c.yaw; c.p_hidden = false; c.p_in_car = false; c.scared = 30.0f;
+    }
+    if (c.bay >= 0 && size_t(c.bay) < w.bay_user.size() && w.bay_user[size_t(c.bay)] == me) w.bay_user[size_t(c.bay)] = -1;
+    c.bay = -1; c.path.reset(); c.next.reset(); c.v = 0.0f;
+    c.present = false;                   // (the car is the players' now: views hide it - npc_car_make shows the players' car in its place)
+    w.log << "[commute] car " << me << " was taken by a player at (" << c.pos.x << ", " << c.pos.z << ")\n";
+    return true;
+}
+
+void Commute::scare(glm::vec3 at, float r, float secs) {
+    for (Car& c : d_->cars)
+        if ((c.phase == WalkIn || c.phase == WalkOut) && !c.p_hidden && glm::distance(c.p_pos, at) < r) c.scared = std::max(c.scared, secs);
+}
+int Commute::running() const {
+    int n = 0;
+    for (const Car& c : d_->cars) n += (c.phase == WalkIn || c.phase == WalkOut) && !c.p_hidden && c.scared > 0.0f ? 1 : 0;
+    return n;
 }
 
 std::string Commute::take_log() { std::string s = d_->log.str(); d_->log.str(""); d_->log.clear(); return s; }

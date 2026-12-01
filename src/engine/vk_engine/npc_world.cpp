@@ -18,6 +18,12 @@
 #include "engine/log.h"
 #include "anim/anim_lod.h"
 #include "engine/vk_engine/state/people.h"
+#include "engine/vk_engine/state/car_damage.h"     // (THE CROWD: a crash heard - CarDamageState::crash_seq)
+#include "engine/audio.h"
+#include "engine/world_sound.h"
+#include "engine/glass_synth.h"
+#include "engine/scream_synth.h"
+#include <filesystem>
 #include <glm/gtc/matrix_transform.hpp>
 #include "npc/npc.h"
 
@@ -29,6 +35,8 @@
 #include <string>
 
 namespace vibe {
+
+void road_fit_log(const std::vector<npc::View>& views);      // (medic_world.cpp: VIBE_LOG_ROADFIT)
 
 // THE FACES (2026-11-29, the owner: "fix faces as well. we need at least 20 emotions"). A face had
 // a blink, eyes that look and a jaw that drops when hit. Now it has an expression: one of the
@@ -81,6 +89,14 @@ int npc_emotion(const npc::View& v, uint32_t id, double now, bool player_close) 
     auto pick = [&](std::initializer_list<int> l) { return *(l.begin() + (h >> 8) % uint32_t(l.size())); };
     const npc::Dress dress = npc::Dress((v.look >> 4) & 7u);
     if (v.act == npc::Act::CarExit || v.act == npc::Act::CarEnter) return kEFocused;
+    // (THE CROWD: frightened faces - running, hiding, startled; round a body, shocked)
+    switch (npc::mood_of(v.mood)) {
+    case npc::Mood::Flee: return pick({ kEShouting, kEWorried, kEPain, kESurprised });
+    case npc::Mood::Hide: return pick({ kEWorried, kEPain, kEWorried });
+    case npc::Mood::Alert: return pick({ kESurprised, kEWorried, kESuspicious });
+    case npc::Mood::Gather: return pick({ kEWorried, kESurprised, kEPensive, kEDisgusted, kEWorried });
+    default: break;
+    }
     if (v.pose == npc::Pose::Run) return pick({ kEFocused, kETired, kEFocused, kEPain });
     if (v.pose == npc::Pose::Drive) return pick({ kENeutral, kEFocused, kEBored, kEContent });
     if (v.pose == npc::Pose::Sit && (v.style == 1 || v.style == 2 || v.style == 3)) return pick({ kEContent, kEHappy, kELaughing, kEAmused, kENeutral, kESurprised, kEPensive, kEHappy });
@@ -172,6 +188,44 @@ std::vector<glm::vec3> cm_join(const std::vector<glm::vec3>& A, float ua, const 
     }
     return out;
 }
+// A TURN at a T (2026-12-01, "cars go through the terrain at the intersection": the Hermite connector above, from
+// 16 m before the T to 9 m into the side road, cut the inner corner by ~3 m over the verge). The two lanes' lines meet
+// at C; the turn is a quadratic Bezier cornered at C from `l_in` metres before it on lane A to `l_out` after it on lane
+// B - it stays inside the triangle of the two lanes and the chord, so short legs keep it on the paving (a right turn,
+// whose inner corner is near, ~7 m; a left turn ~12 m). C: where lane B's first piece (`b_first`) or else lane A's
+// last piece, carried on as a line, crosses the other lane.
+std::vector<glm::vec3> cm_corner(const std::vector<glm::vec3>& A, const std::vector<glm::vec3>& B, bool b_first, float l_in, float l_out) {
+    auto xz2 = [](glm::vec3 p) { return glm::vec2(p.x, p.z); };
+    const std::vector<glm::vec3>& L = b_first ? A : B;                       // (the lane crossed)
+    const glm::vec2 p = b_first ? xz2(B[0]) : xz2(A.back());
+    const glm::vec2 d = glm::normalize(b_first ? xz2(B[1]) - xz2(B[0]) : xz2(A.back()) - xz2(A[A.size() - 2]));
+    float u = 0.0f, uc = -1.0f, best = 1e30f;
+    for (size_t i = 1; i < L.size(); ++i) {
+        const glm::vec2 a = xz2(L[i - 1]), e = xz2(L[i]) - a;
+        const float l = glm::length(e), den = e.x * d.y - e.y * d.x;
+        if (std::abs(den) > 1e-6f) {
+            const float t = ((p.x - a.x) * d.y - (p.y - a.y) * d.x) / den;      // (a + e t on the line p + d s)
+            if (t >= 0.0f && t <= 1.0f) {
+                const float s = glm::dot(a + e * t - p, d);
+                if (std::abs(s) < best) { best = std::abs(s); uc = u + t * l; }
+            }
+        }
+        u += l;
+    }
+    if (uc < 0.0f) return {};
+    glm::vec2 tc; const glm::vec3 C = cm_at(L, uc, tc);
+    glm::vec3 a, b; glm::vec2 t;
+    float la = 0.0f; for (size_t i = 1; i < A.size(); ++i) la += glm::distance(xz2(A[i]), xz2(A[i - 1]));
+    if (b_first) { a = cm_at(A, std::max(uc - l_in, 0.0f), t); b = cm_at(B, std::max(l_out - glm::distance(xz2(C), xz2(B[0])), 0.0f), t); }
+    else { a = cm_at(A, std::max(la - (l_in - glm::distance(xz2(C), xz2(A.back()))), 0.0f), t); b = cm_at(B, uc + l_out, t); }
+    std::vector<glm::vec3> out;
+    const int n = std::max(6, int((glm::distance(a, C) + glm::distance(C, b)) / 1.5f));
+    for (int i = 0; i <= n; ++i) {
+        const float x = float(i) / float(n);
+        out.push_back((1.0f - x) * (1.0f - x) * a + 2.0f * x * (1.0f - x) * C + x * x * b);
+    }
+    return out;
+}
 npc::CommuteSetup commute_setup(float wl, bool with_station) {
     npc::CommuteSetup S;
     auto add = [&](const char* name, std::vector<glm::vec3> pts, float v, bool minor, bool attach) {
@@ -203,8 +257,11 @@ npc::CommuteSetup commute_setup(float wl, bool with_station) {
         const glm::vec2 j(T.front().x, T.front().z);
         const float us = cm_u_near(sb, j), un = cm_u_near(nb, j);
         float tl = 0.0f; for (size_t i = 1; i < tout.size(); ++i) tl += glm::distance(tout[i], tout[i - 1]);
-        add("turn-in", cm_join(sb, std::max(us - 16.0f, 0.0f), tin, 9.0f), 7.0f, false, true);
-        add("turn-out", cm_join(tout, std::max(tl - 5.0f, 0.0f), nb, un + 16.0f), 7.0f, true, true);
+        std::vector<glm::vec3> t_in = cm_corner(sb, tin, true, 7.0f, 7.0f), t_out = cm_corner(tout, nb, false, 12.0f, 12.0f);
+        if (t_in.empty()) t_in = cm_join(sb, std::max(us - 16.0f, 0.0f), tin, 9.0f);
+        if (t_out.empty()) t_out = cm_join(tout, std::max(tl - 5.0f, 0.0f), nb, un + 16.0f);
+        add("turn-in", std::move(t_in), 7.0f, false, true);
+        add("turn-out", std::move(t_out), 7.0f, true, true);
     }
     // THE CAR PARK (make_tower.py: Blender X east, Y north, from the plot's middle; game x = kTowerX + X, z = kTowerZ - Y)
     {
@@ -620,6 +677,16 @@ void VulkanEngine::npc_tick(float dt) {
         static const bool no_npc = std::getenv("VIBE_NO_NPC") != nullptr;
         if (!highway::ready() || station_pos_ == glm::vec3(0.0f) || no_npc) return;
         npc_ = std::make_unique<npc::World>();
+        // THE CROWD (npc/crowd.h): what is between a threat and somebody's ear - the sound environment's
+        // probe (sound_env.cpp: the land, buildings, solids, trees), less what belongs to the listener's own
+        // place (the player's car cabin or room is not the NPC's). The mean of its two bands, dB.
+        npc_->set_hearing([this](glm::vec3 from, glm::vec3 ear) {
+            const sound_occl::Result r = sound_occlusion(ear, from);
+            float lo = r.lo_db, hi = r.hi_db;
+            if (r.what & sound_occl::kInCabin) { lo -= sound_occl::kCabinClosed.lo_db; hi -= sound_occl::kCabinClosed.hi_db; }
+            if (r.what & sound_occl::kInRoom) { lo -= sound_occl::kRoom.lo_db; hi -= sound_occl::kRoom.hi_db; }
+            return std::max(0.0f, 0.5f * (lo + hi));
+        });
         if (!npc_->load_site("assets/gasstation/gasstation.nav", station_pos_))
             log::warnf("[npc] assets/gasstation/gasstation.nav missing - no people at the station (blender -b --python tools/gasstation/make_gasstation.py)");
         npc::Road road;
@@ -751,6 +818,28 @@ void VulkanEngine::npc_tick(float dt) {
         npc_->set_eyes(eyes);
         npc_->set_eye_dirs(eye_dirs);
         npc_feed_obstacles();                  // (and the players' cars: the traffic keeps behind them and goes round them - jeep.cpp)
+        vspace_tick(feet, eyes, eye_dirs);     // (one space for every vehicle: the players' cars and feet in it, every system given it - vehicle_space_world.cpp)
+        // THE CROWD (npc/crowd.h): the bodies that lie (every ragdoll - the NPC world's dead, the players',
+        // the soldiers'; the same body keeps its number) and the paramedics there, twice a second; a crash heard.
+        static float crowd_feed = 0.0f;
+        if ((crowd_feed -= dt) <= 0.0f) {
+            crowd_feed = 0.5f;
+            std::vector<npc::World::Body> bodies;
+            for (const Corpse& c : corpses_) {
+                if (!c.rag) continue;
+                glm::vec3 p = c.p0[0]; glm::quat q = c.q0[0];
+                if (physics_) physics_->ragdoll_part(c.rag, 0, p, q);
+                bodies.push_back({ c.rag, p });
+            }
+            npc_->set_bodies(bodies);
+            std::vector<glm::vec3> room;
+            for (const npc::View& v : npc_views_) if (v.kind == npc::Kind::Person && !v.hidden && npc::dress_of(v.look) == npc::Dress::Medic) room.push_back(v.pos);
+            npc_->set_make_room(room);
+        }
+        if (static uint32_t crash_seen = 0; cdmg_ && cdmg_->crash_seq != crash_seen) {
+            crash_seen = cdmg_->crash_seq;
+            npc_->threat(npc::Threat{ cdmg_->crash_p, npc::crowd::kCrashDb, npc::ThreatKind::Crash });
+        }
     }
     // (VIBE_LOG_NPC: what the world's steps and the bodies' poses cost, as a mean over 300 frames)
     static double cost_step = 0.0, cost_pose = 0.0;
@@ -783,6 +872,7 @@ void VulkanEngine::npc_tick(float dt) {
         npc::View& v = npc_views_[i];
         v.hidden = true; v.car = npc::kNoCar; v.pos.y -= 20000.0f;
     }
+    npc_crowd_show(dt);
     // THE AMBULANCES (medic_world.cpp, npc/medic.h): stepped as fast as the NPC world, their cars and
     // paramedics after its views (from npc::kMaxViews on), their stretchers
     medic_tick(dt, kFast);
@@ -790,8 +880,10 @@ void VulkanEngine::npc_tick(float dt) {
     medic_place_stretchers();
     // THE QUARRY'S LORRIES (quarry.cpp, npc/quarry.h): the same way, after the ambulances' views
     quarry_tick(dt, kFast);
+    vspace_check();                        // (VIBE_LOG_OVERLAP: vehicles whose outlines overlap - vehicle_space_world.cpp)
     quarry_views(npc_views_);
     quarry_place_loads();
+    road_fit_log(npc_views_);      // (VIBE_LOG_ROADFIT: medic_world.cpp)
     npc_cars_place(npc_views_, dt);
     // VIBE_LOG_NPC_SMOOTH=1: how evenly the NPC cars' drawn bodies move (2026-12-01, "the ambulances and the
     // lorries move in steps"): per shown car that drives, the drawn speed (the body's ground-plan move over the
@@ -1171,6 +1263,22 @@ void VulkanEngine::npc_pose(float dt) {
                     }
                     if (have(extra)) loop_nm = extra;
                 }
+                // THE CROWD (npc/crowd.h): startled (st_scared) then looking toward the sound; hiding: crouched
+                // (below), the scared clip over the upper body - the hands to the head; round a body: looking,
+                // at a phone, down on a knee (wk_plant: one knee to the ground), shaken (st_upset).
+                switch (npc::mood_of(v.mood)) {
+                case npc::Mood::Alert: loop_nm = npc::manner_of(v.mood) == 1 && have("st_scared") ? "st_scared" : "look_far"; break;
+                case npc::Mood::Hide: loop_nm = nullptr; break;
+                case npc::Mood::Gather: {
+                    const uint8_t mn = npc::manner_of(v.mood);
+                    if (mn == npc::kRingKneel) loop_nm = have("wk_plant") ? "wk_plant" : "look_far";
+                    else if (mn == npc::kRingUpset) loop_nm = have("st_upset") ? "st_upset" : have("st_sad") ? "st_sad" : nullptr;
+                    else if (mn == npc::kRingPhone) loop_nm = have("st_phone_dial") ? "st_phone_dial" : "look_phone";
+                    else if (mn == npc::kRingWatch) loop_nm = have("look_far") ? "look_far" : nullptr;
+                    else loop_nm = nullptr;          // (pointing: the arm is the life layers', at View::aim)
+                    break; }
+                default: break;
+                }
             } else if (v.pose == npc::Pose::Walk && std::abs(v.speed) > 0.5f * 1.35f * npc::kPace[v.look % 8]) {
                 // (a way of walking of its own once it is under way: its first and last steps are
                 //  the plain walk's, which has starts and stops - a walking clip slowed to a
@@ -1217,6 +1325,8 @@ void VulkanEngine::npc_pose(float dt) {
                 if (v.style < 5 && (!loop_nm || is("look_hips") || is("look_far")) && turn2 == 0) { layer_nm = have("look_around") ? "look_around" : "look_crossed"; layer_mask = anim::LayerMask::Head; }
                 if (v.style == 6) fidgets = 0.5f;
                 if (v.style == 5 || v.style == 7) fidgets = 0.3f;
+                if (npc::mood_of(v.mood) != npc::Mood::Calm) { fidgets = 0.0f; layer_nm = nullptr; }
+                if (npc::mood_of(v.mood) == npc::Mood::Hide) { layer_nm = "st_scared"; layer_mask = anim::LayerMask::UpperBody; free_hands = 0; }
             } else if (v.pose == npc::Pose::Walk && std::abs(v.speed) > 0.3f) {
                 // (walking, the head is the walk's own, and glances about by the look layer. Until
                 //  2026-11-26 a third of the time the head of "look_around" was laid over the walk: a
@@ -1236,10 +1346,16 @@ void VulkanEngine::npc_pose(float dt) {
         if (run) s.move |= net::kMoveSprint;
         anim::CharacterAnimationInput in;
         net::RemoteFrame rf = net::remote_animation_input(s, in);
-        a.unarmed = !run;                               // (the soldiers on the run carry their rifles)
-        if (!run) in.held = anim::HeldItem::None;       // (nothing in the hands)
+        // (the soldiers on the run carry their rifles - only they: running is not being armed. A paramedic
+        //  running to somebody wounded - npc/medic.h - had a rifle in his hands, 2026-12-01: the rifle went
+        //  with the pose, not with who it is)
+        // (and nobody who runs from a shot - THE CROWD, npc/crowd.h; crouched while hiding)
+        const bool armed = run && npc::dress_of(v.look) == npc::Dress::Soldier && npc::mood_of(v.mood) != npc::Mood::Flee;
+        if (npc::mood_of(v.mood) == npc::Mood::Hide && v.pose == npc::Pose::Stand && v.act == npc::Act::None) in.crouch = 1.0f;
+        a.unarmed = !armed;
+        if (!armed) in.held = anim::HeldItem::None;     // (nothing in the hands)
         in.aiming = false;
-        if (run) in.carry = 1.0f;                       // (and carry them low across the body, not at the ready: anim WeaponDef carry_*)
+        if (armed) in.carry = 1.0f;                     // (and carry them low across the body, not at the ready: anim WeaponDef carry_*)
         in.desired_velocity = in.velocity;              // (a stroll, not a soldier's pace)
         // Upright. The soldier's walk is a patrol walk: hunched, the head down over a rifle. Somebody
         // strolling to a shop door carries the head up - the spine, neck and head are raised by what
@@ -1945,4 +2061,139 @@ VkCommandBuffer cmd, const glm::mat4& vp) {
     }
 }
 
+}  // namespace vibe
+
+namespace vibe {
+
+// THE CROWD (npc/crowd.h; npc.cpp "THE CROWD") as heard, logged and tested here.
+//   SCREAMS   where somebody starts to run (every machine: from the moods in the views - a replica too),
+//             three in five of them, at most two a second and three at once, within 160 m: a woman one of
+//             two screams, a man a shout (engine/scream_synth.h, written to assets/sounds/scream_<n>.wav
+//             the first time).
+//   VIBE_LOG_CROWD=1          the crowd's events (threats heard, moods changed, the curious sent) and, every
+//                             60 frames, how many are calm, alert, fleeing, hiding, gathering.
+//   VIBE_CROWD_CAM=station|stop[,<metres>[,<height>]]   the eye is put that far from the station's forecourt
+//                             (the middle of its people) or the bus stop with the most people waiting, looking
+//                             at it, and held there (with VIBE_TEST_HOLD). VIBE_TEST_FIRE=<frame> then fires
+//                             the player's gun from there.
+//   VIBE_TEST_CROWD_KILL=<frame>   the person nearest the eye (with a body drawn) is shot dead from the eye.
+void VulkanEngine::npc_crowd_show(float dt) {
+    if (!npc_) return;
+    static std::vector<uint8_t> was;
+    static int scream_state = 0;                   // 0 not tried, 1 ready, -1 none
+    static float budget = 3.0f;
+    budget = std::min(3.0f, budget + dt * 2.0f);
+    const bool fresh = was.size() != npc_views_.size();
+    if (fresh) was.assign(npc_views_.size(), 0);
+    const glm::vec3 ear = player_.eye_position();
+    for (size_t i = 0; i < npc_views_.size(); ++i) {
+        const npc::View& v = npc_views_[i];
+        const uint8_t m = (v.kind == npc::Kind::Person && !v.hidden) ? v.mood : uint8_t(0);
+        const npc::Mood now = npc::mood_of(m), before = npc::mood_of(was[i]);
+        was[i] = m;
+        if (fresh || now != npc::Mood::Flee || before == npc::Mood::Flee || before == npc::Mood::Hide) continue;
+        const uint32_t h = (uint32_t(v.id) * 2654435761u) >> 16;
+        if (h % 5u >= 3u || budget < 1.0f || !audio_ || !world_sound_ || glm::distance(v.pos, ear) > 160.0f) continue;
+        if (scream_state == 0) {
+            scream_state = 1;
+            for (int k = 0; k < 3; ++k) {
+                char path[64]; std::snprintf(path, sizeof(path), "assets/sounds/scream_%d.wav", k + 1);
+                std::error_code ec;
+                bool there = std::filesystem::exists(path, ec);
+                if (!there) {
+                    there = glass_synth::write_wav(path, scream_synth::make(k));
+                    log::infof("[crowd] sound %s: %s (engine/scream_synth.h)", path, there ? "made now" : "could not be written");
+                }
+                if (there) audio_->load_clip(ClipID(int(ClipID::Scream1) + k), path); else scream_state = -1;
+            }
+        }
+        if (scream_state < 0) continue;
+        const bool female = people_look(((uint32_t(v.id)) << 8 | uint32_t(v.look)) + 1u, uint8_t(npc::dress_of(v.look))).female;
+        const int variant = female ? int((h >> 3) % 2u) : 2;
+        world_sound_->play_at(ClipID(int(ClipID::Scream1) + variant), v.pos + glm::vec3(0.0f, 1.6f, 0.0f), female ? 0.9f : 0.8f, 0.12f, 0.15f);
+        budget -= 1.0f;
+    }
+    // VIBE_LOG_CROWD
+    static const bool lg = std::getenv("VIBE_LOG_CROWD") != nullptr;
+    if (!npc_->replica()) {
+        const std::string cl = npc_->crowd_log();      // (taken every frame, logged or not)
+        if (lg) { std::istringstream ls(cl); for (std::string line; std::getline(ls, line);) log::infof("[crowd] %s", line.c_str()); }
+    }
+    if (lg && frame_number_ % 60 == 0) {
+        const npc::World::CrowdCount c = npc_->crowd_count();
+        log::infof("[crowd] calm %d, alert %d, fleeing %d, hiding %d, gathering %d | bodies %d, threats %d, drivers spooked %d, commuters running %d (frame %llu)",
+                   c.calm, c.alert, c.fleeing, c.hiding, c.gathering, c.bodies, c.threats, c.cars_spooked, c.commuters_running, static_cast<unsigned long long>(frame_number_));
+    }
+    // VIBE_CROWD_CAM
+    if (static const char* cc = std::getenv("VIBE_CROWD_CAM"); cc) {
+        static bool placed = false;
+        static glm::vec3 eye{0.0f}, look{0.0f};
+        if (!placed) {
+            char where[16] = { 0 }; float dist = 16.0f, up = 5.0f;
+            std::sscanf(cc, "%15[^,],%f,%f", where, &dist, &up);
+            glm::vec3 c(0.0f); bool ok = false;
+            if (std::string(where) == "stop") {
+                int best = 0;
+                for (int i = 0; i < 64; ++i) {
+                    glm::vec3 kerb; float yaw;
+                    if (!npc_->bus_stop(i, kerb, yaw)) break;
+                    int n = 0;
+                    for (const npc::View& v : npc_views_) n += (v.kind == npc::Kind::Person && !v.hidden && glm::distance(v.pos, kerb) < 8.0f) ? 1 : 0;
+                    if (n > best) { best = n; c = kerb; ok = true; }
+                }
+            } else {
+                glm::vec3 s(0.0f); int n = 0;
+                for (const npc::View& v : npc_views_) if (v.kind == npc::Kind::Person && !v.hidden && glm::distance(v.pos, station_pos_) < 60.0f) { s += v.pos; ++n; }
+                if (n >= 3) { c = s / float(n); ok = true; }
+            }
+            if (ok) {
+                glm::vec2 d(player_.position.x - c.x, player_.position.z - c.z);
+                d = glm::dot(d, d) > 1.0f ? glm::normalize(d) : glm::vec2(0.0f, 1.0f);
+                eye = c + glm::vec3(d.x * dist, up, d.y * dist); look = c + glm::vec3(0.0f, 1.0f, 0.0f);
+                placed = true;
+                log::infof("[crowd] the eye is put %.0f m from the %s at (%.1f, %.1f, %.1f), looking at (%.1f, %.1f, %.1f)", double(dist), where, eye.x, eye.y, eye.z, c.x, c.y, c.z);
+            }
+        }
+        // (once a body lies there - VIBE_TEST_CROWD_KILL - the eye turns to it, from the same side: to watch the ring form)
+        static bool on_body = false;
+        if (placed && !on_body)
+            for (const Corpse& c : corpses_) {
+                if (!c.rag || c.age < 1.5f) continue;
+                glm::vec3 p = c.p0[0]; glm::quat q = c.q0[0];
+                if (physics_) physics_->ragdoll_part(c.rag, 0, p, q);
+                glm::vec2 d(eye.x - p.x, eye.z - p.z);
+                d = glm::dot(d, d) > 1.0f ? glm::normalize(d) : glm::vec2(0.0f, -1.0f);
+                eye = p + glm::vec3(d.x * 11.0f, 6.0f, d.y * 11.0f); look = p;
+                on_body = true;
+                log::infof("[crowd] the eye turns to the body at (%.1f, %.1f, %.1f)", p.x, p.y, p.z);
+                break;
+            }
+        if (placed) {
+            const glm::vec3 d = glm::normalize(look - eye);
+            player_.position = eye - (player_.eye_position() - player_.position);
+            player_.velocity = glm::vec3(0.0f);
+            player_.yaw = std::atan2(d.x, -d.z);
+            player_.pitch = std::asin(glm::clamp(d.y, -1.0f, 1.0f));
+            prev_player_position_ = player_.position;
+            globe_moved_player_ = true;
+        }
+    }
+    // VIBE_TEST_CROWD_KILL
+    if (static const int kk = std::getenv("VIBE_TEST_CROWD_KILL") ? std::atoi(std::getenv("VIBE_TEST_CROWD_KILL")) : -1; kk >= 0 && int(frame_number_) == kk) {
+        int best = -1; float bd = 1e9f;
+        for (const MpAvatar& a : npc_bodies_) {
+            if (!a.present || a.id < 1 || a.id > uint32_t(npc::kMaxViews) || a.id > npc_views_.size()) continue;
+            const npc::View& v = npc_views_[a.id - 1];
+            if (v.hidden || v.kind != npc::Kind::Person || v.pose == npc::Pose::Sit) continue;
+            const float d = glm::distance(a.eye, current_frame_view_.eye_pos);
+            if (d < bd) { bd = d; best = int(a.id) - 1; }
+        }
+        if (best >= 0) {
+            const npc::View& v = npc_views_[size_t(best)];
+            const glm::vec3 chest = v.pos + glm::vec3(0.0f, 1.25f, 0.0f);
+            log::infof("[crowd] test: person %d shot dead at (%.1f, %.1f, %.1f), %.1f m from the eye", best, v.pos.x, v.pos.y, v.pos.z, double(bd));
+            npc_hit(best, chest, glm::normalize(chest - current_frame_view_.eye_pos));
+        } else log::infof("[crowd] test: nobody to shoot near the eye");
+    }
+}
 }  // namespace vibe

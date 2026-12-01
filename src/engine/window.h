@@ -21,6 +21,8 @@ struct WindowConfig {
 enum class Action : int {
     Fwd, Back, Left, Right, Jump, Sprint, Crouch, Fire, Aim, Use, Reload, Flashlight,
     Weapon1, Weapon2, Weapon3, Fly, Camera, Home, Screenshot, BrushPrev, BrushSmaller, BrushLarger, Wireframe,
+    ThirdPerson, Shoulder,
+    Vehicle,
     Count
 };
 inline constexpr int kActionCount = static_cast<int>(Action::Count);
@@ -78,7 +80,10 @@ struct InputFrame {
     bool cam_key = false;         // C; engine edge-detects: the rocket camera
     bool fly_key = false;         // V; engine edge-detects to toggle fly mode
     bool weapon1 = false, weapon2 = false, weapon3 = false;   // 1 / 2 / 3: laser gun / airstrike tablet / rifle
-    bool fire = false;      // left mouse, edge-triggered (one click = one)
+    bool tps_key = false;         // T; engine edge-detects: third person on / off (tps.cpp)
+    bool vehicle_key = false;     // G: the vehicle's own function (an ambulance's siren, a tipper's body; jeep.cpp car_work_tick)
+    bool shoulder_key = false;    // middle mouse; engine edge-detects: the third-person camera's other shoulder
+    bool fire = false;     // left mouse, edge-triggered (one click = one)
     bool fire_held = false; // left mouse, level (true while button is down)
     bool alt_fire_held = false; // right mouse, level (true while button is down)
                                 // — used by sculpt brush as "lower" alt

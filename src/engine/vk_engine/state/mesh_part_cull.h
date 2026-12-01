@@ -47,7 +47,7 @@ struct VulkanEngine::PartCullState {
         VkDescriptorSet set = VK_NULL_HANDLE, sset = VK_NULL_HANDLE;     // the camera's, the sun map's
         VkImageView hiz_bound = VK_NULL_HANDLE, shiz_bound = VK_NULL_HANDLE;
     };
-    static constexpr uint32_t kCap = 16384;      // parts per frame (more: drawn from the CPU as before)
+    static constexpr uint32_t kCap = 65536;      // parts per frame (more: drawn from the CPU as before; 16384 until the object fields, 2026-12-01 - the slot is 18 bits: part_batch.glsl kPartSlotMask)
     // The command buffer: [0..15] counters, then the slot commands, the colour pass's list, the pre-pass's list.
     static constexpr VkDeviceSize kCmdStride = sizeof(VkDrawIndexedIndirectCommand);
     static constexpr VkDeviceSize kListC = 64 + VkDeviceSize(kCap) * kCmdStride;

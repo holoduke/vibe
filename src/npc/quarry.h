@@ -72,9 +72,18 @@ public:
     bool set_site(const QuarrySite& site);                       // false: not a usable site
     void set_roads(const std::vector<RoadGraph::LineIn>& lines);
     void set_ground(std::function<float(float, float)> height);  // (the three-point turn off the road)
+    // THE SHARED SPACE (npc/vehicle_space.h; null: none): the lorries are in it, follow whatever is on their
+    // way, make way for a siren, and are never moved into anything (the guard).
+    void set_space(class VehicleSpace* space);
     // The fleet, spread over the loop (the same for the same seed): a lorry loading, two queued,
     // one on the weighbridge, the rest on their drives. `n`: how many (at most kFleet).
     void populate(uint32_t seed, int n = kFleet);
+
+    // THE AUTHORITY'S. Lorry k taken by a player (it stands or barely rolls): out of the fleet kTakenFor s -
+    // then a new one comes in by the yard's in-lane.
+    static constexpr float kTakenFor = 300.0f;
+    bool can_take(int k) const;
+    bool take(int k);
 
     void update(float dt);                                      // authority: fixed steps; replica: its clock
     void units(std::vector<Unit>& out) const;

@@ -51,6 +51,8 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
     fv.view = player_.view_matrix();
     // The seat view rolls with the car (jeep.cpp jeep_after_sim): a turn about the line of sight.
     if (const float vr = jeep_view_roll() + pilot_view_roll(); vr != 0.0f) fv.view = glm::rotate(glm::mat4(1.0f), vr, glm::vec3(0.0f, 0.0f, 1.0f)) * fv.view;
+    // Third person: the camera over the shoulder, behind the body (tps.cpp; on foot and swimming only)
+    const bool tps_view = tps_camera(fv.view);
     // Explosion camera shake: small, fast, decaying rotational jitter
     // (sum of incommensurate sines = smooth noise, no RNG state).
     if (cam_shake_ > 1e-4f) {
@@ -69,6 +71,8 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
     // view matrix. Without this the raw physics-tick eye is ahead of
     // the lerped camera and grass/terrain visibly lag rasterised geo.
     fv.eye_pos = player_.eye_position();
+    player_eye_drawn_ = fv.eye_pos;               // (the player's own eye, wherever the camera is)
+    if (tps_view) fv.eye_pos = tps_camera_pos();
     player_.position = saved;
     // From the air the far plane moves out (the near plane stays: the weapon in the hand).
     // Depth this far out is coarse (metres), which is fine for objects a few pixels tall;
@@ -88,12 +92,15 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
     // under the camera inside 1.5 km and the full one (raymarch_far) beyond, the border between the
     // two sweeping over the land while climbing. Airborne, the LOD distances move out of range.
     rm_air_lod_k_ = 1.0f + 40.0f * glm::smoothstep(80.0f, 350.0f, fv.eye_pos.y - rt_.water_level);
-    // Aiming narrows the view a little (VIBE_AIM_FOV=<degrees>, default 62; 80 = no zoom).
+    // Aiming narrows the view a little: 0.72 of the view's height (VIBE_AIM_FOV=<vertical degrees>
+    // instead; it was a fixed 62 against the old vertical 80).
     {
-        static const float kAimFov = glm::clamp(std::getenv("VIBE_AIM_FOV") ? float(std::atof(std::getenv("VIBE_AIM_FOV"))) : 62.0f, 20.0f, 80.0f);
+        static const float kAimFovEnv = std::getenv("VIBE_AIM_FOV") ? glm::clamp(float(std::atof(std::getenv("VIBE_AIM_FOV"))), 20.0f, 100.0f) : -1.0f;
+        const float base_fov = rt_.fov_vertical_deg();
+        const float aim_fov = kAimFovEnv > 0.0f ? kAimFovEnv : glm::degrees(2.0f * std::atan(0.72f * std::tan(glm::radians(base_fov) * 0.5f)));
         const float dtz = glm::clamp(last_frame_dt_, 0.0f, 0.1f);
         aim_zoom_ += ((body_aim_ ? 1.0f : 0.0f) - aim_zoom_) * (1.0f - std::exp(-dtz / 0.07f));
-        view_fov_deg_ = glm::mix(glm::clamp(rt_.fov_deg, 55.0f, 100.0f), kAimFov, glm::smoothstep(0.0f, 1.0f, aim_zoom_));
+        view_fov_deg_ = glm::mix(base_fov, aim_fov, glm::smoothstep(0.0f, 1.0f, aim_zoom_));
         view_fov_deg_ = std::min(view_fov_deg_ + jeep_fov_extra(), 115.0f);       // (driving: a little wider with speed and the boost - jeep.cpp)
     }
 #ifdef VIBE_REVZ
@@ -1404,7 +1411,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     draw_npc_bodies(cmd, vp);              // the station's people (npc_world.cpp)
     draw_corpses(cmd, vp);
     prims::prim_switch(cmd, prims::kViewmodel);
-    if (!pilot_flying()) draw_viewmodel(cmd, vp, fv.inv_view);      // (in an aircraft: no body, no gun - pilot.cpp draws the cockpit)
+    if (!pilot_flying() && !tps_draw_body(cmd, vp)) draw_viewmodel(cmd, vp, fv.inv_view);      // (in an aircraft: no body, no gun - pilot.cpp draws the cockpit; third person: the whole body, tps.cpp)
     prof_mark(cmd, "w_viewmodel");
     prims::prim_stop(cmd);
 

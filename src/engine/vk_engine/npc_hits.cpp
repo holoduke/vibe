@@ -149,7 +149,7 @@ void VulkanEngine::npc_event(const net::Event& e) {
         npc_hit(int(e.to), hit, dir);
     } else if (e.kind == net::Event::NpcCarTake) {
         // (the host's to answer; refused without a word when the car drove off meanwhile)
-        if (net_->role() == net::Role::Host && e.to < uint32_t(npc::kMaxAgents)) npc_host_take(int(e.to), e.from);
+        if (net_->role() == net::Role::Host && e.to < uint32_t(net::kMaxTakeView)) npc_host_take(int(e.to), e.from);
     } else if (e.kind == net::Event::NpcCarPush) {
         npc_car_push(e);
     } else if (e.kind == net::Event::NpcCarTaken) {

@@ -508,7 +508,16 @@
             float sg = max(dot(normalize(rr), sunDir), 0.0);
             float sg2 = sg * sg; float sg8 = sg2 * sg2 * sg2 * sg2;
             float sg64 = sg8 * sg8 * sg8 * sg8 * sg8 * sg8 * sg8 * sg8;
-            col += scene.sun_color.rgb * scene.sun_color.a * sg64 * sg64 * sha * cl_sh * max(puddle, 0.12 * film) * 1.5;
+            // (2026-12-01, the owner's "flashing where the waves hit the beach, like an LED strip": the sea's swash
+            //  raises the band - and with it the puddles - over the whole beach at once as each wave runs up and
+            //  drains, and every puddle took the rain puddle's pin-sharp sun glint (sg^128 x 1.5): the beach lit up
+            //  in sun-coloured blots along its full length and went dark again, the sharp lobe crawling with the
+            //  camera's jitter. The share of the water that is the swash's (moving, rippled, gritty) takes a wide
+            //  lobe of the same energy - a sheen that comes and goes with the water instead of a flash.)
+            float sw_sh = wx_pw > 1e-3 ? clamp((shore - wx_pl) / wx_pw, 0.0, 1.0) : 0.0;
+            float sg_n = mix(128.0, 20.0, sw_sh);
+            float sg_lobe = mix(sg64 * sg64, pow(sg, sg_n) * (sg_n + 2.0) / 130.0, sw_sh);
+            col += scene.sun_color.rgb * scene.sun_color.a * sg_lobe * sha * cl_sh * max(puddle, 0.12 * film) * 1.5;
             // A thin line of foam where the water runs out.
             if (shore_foam > 0.01) {
                 float fb = tile_noise2(pos.xz, 9.0, vec2(scene.water_params.w * 0.4, 0.0)) * 0.6 + tile_noise2(pos.xz, 23.0, vec2(0.0)) * 0.4;

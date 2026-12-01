@@ -379,7 +379,7 @@ void VulkanEngine::draw_viewmodel(VkCommandBuffer cmd, const glm::mat4& vp_world
     float kick = recoil_kick(recoil_timer_, kRecoilDuration, kRecoilStroke);
     glm::mat4 recoil_offset = glm::translate(glm::mat4(1.0f),
                                              glm::vec3(0.0f, 0.0f, kick));
-    if (mp_->draw) { if (mp_->draw->animator) recoil_offset = mp_->draw->weapon_offset; }
+    if (mp_->draw) { if (mp_->draw->animator || mp_->draw->own) recoil_offset = mp_->draw->weapon_offset; }
     else if (body_animator_ && game_.player_body) recoil_offset = body_weapon_offset_;
     glm::mat4 view_inv_recoil = view_inv * recoil_offset;
     if (mp_->draw && rel) {
@@ -610,6 +610,7 @@ void VulkanEngine::rebuild_tick_aabbs() {
             take(wv_cols_);                     // trees beyond the home tile (veg_stream.cpp)
             take(airfield_colliders());          // the airfield's, while its model is in (airfield.cpp)
             take(quarry_colliders());            // the quarry's, while its works are in (quarry.cpp)
+            take(obj_cols_);                    // the solid objects of the object fields near the player (objects.cpp)
             // Voxel-tower solid boxes count as STATIC geometry (auto step-up
             // onto carved ledges works): they stay in the static prefix.
             take(voxel_->collision_aabbs);

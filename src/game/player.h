@@ -73,7 +73,11 @@ struct Player {
     // 0.6 m wide, 1.8 m tall — narrower than the previous 0.8 m so the player
     // can fit between closer obstacles (settled boxes, lantern posts, etc.).
     static constexpr glm::vec3 kHalfExtents{ 0.3f, 0.9f, 0.3f };
-    static constexpr float kEyeOffsetStand = 0.7f;    // from AABB center, standing
+    // From AABB center, standing: the eye 1.66 m above the feet, as a man of 1.77 m has it. The
+    // soldier and everybody of the NPC world are scaled from this (player_body.cpp body_scale_,
+    // and the animation asset: re-cook soldier.qanim after a change - docs/animation/actions.md).
+    // (2026-12-01: was 0.7 - an eye at 1.60 m, which made every body 1.71 m tall.)
+    static constexpr float kEyeOffsetStand = 0.76f;
     static constexpr float kEyeOffsetCrawl = -0.5f;   // crawling: eye near floor
     static constexpr float kMouseSensitivity = 0.0035f;
 

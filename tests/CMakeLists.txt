@@ -11,6 +11,7 @@ add_executable(vibe_tests
     test_terrain_keep.cpp
     test_npc.cpp
     test_medic.cpp
+    test_vehicle_space.cpp
     test_sound_space.cpp
     test_sound_occlusion.cpp
     test_glass.cpp
@@ -24,6 +25,7 @@ add_executable(vibe_tests
     test_flight.cpp
     test_static_cells.cpp
     test_mesh_lod.cpp
+    test_object_field.cpp
     test_asset_pack.cpp
     test_gpu_particles.cpp
     test_weather_surface.cpp

@@ -553,6 +553,54 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
     }
     }
 
+    // ---- Object fields (objects.cpp): thousands of objects of a few kinds. Batched only: each is a record and a
+    // command over its kind's ONE copy in the shared buffers (no slot of its own to draw from, no cross-fade state).
+    if (batch_on) {
+        const CastleMeshGpu* last = nullptr;
+        const PartCullState::ArenaEntry* le = nullptr;
+        uint32_t last_cap = 0;
+        for (const ObjDraw& od : objects_visible(lod_scale, half_h, lod_px)) {
+            if (n + nfade + 2 >= PartCullState::kCap) break;
+            const CastleMeshGpu& g = *od.proto;
+            if (od.proto != last) {
+                last = od.proto; le = nullptr;
+                last_cap = mesh_index_capacity(g.mesh);
+                const PartCullState::ArenaKey key{ g.mesh.vertex_buffer, g.mesh.index_buffer };
+                auto it = S.arena.find(key);
+                if (it == S.arena.end() && g.mesh.vertex_count > 0 && !gpu_async_as_pending((uint64_t)g.mesh.vertex_buffer) && !gpu_async_as_pending((uint64_t)g.mesh.index_buffer)) {
+                    uint32_t vf = S.vtx.alloc(g.mesh.vertex_count);
+                    if (vf == RangeAlloc::kFail && arena_grow(S, allocator_, frame_number_, true, g.mesh.vertex_count)) vf = S.vtx.alloc(g.mesh.vertex_count);
+                    uint32_t ifs = vf == RangeAlloc::kFail ? RangeAlloc::kFail : S.idx.alloc(last_cap);
+                    if (vf != RangeAlloc::kFail && ifs == RangeAlloc::kFail && arena_grow(S, allocator_, frame_number_, false, last_cap)) ifs = S.idx.alloc(last_cap);
+                    if (vf != RangeAlloc::kFail && ifs != RangeAlloc::kFail) {
+                        it = S.arena.emplace(key, PartCullState::ArenaEntry{ vf, g.mesh.vertex_count, ifs, last_cap, frame_number_ }).first;
+                        copies.push_back({ g.mesh.vertex_buffer, g.mesh.index_buffer,
+                                           VkBufferCopy{ 0, VkDeviceSize(vf) * sizeof(Vertex), VkDeviceSize(g.mesh.vertex_count) * sizeof(Vertex) },
+                                           VkBufferCopy{ 0, VkDeviceSize(ifs) * sizeof(uint32_t), VkDeviceSize(last_cap) * sizeof(uint32_t) } });
+                    } else if (vf != RangeAlloc::kFail) S.vtx.release(vf, g.mesh.vertex_count);
+                }
+                if (it != S.arena.end()) { it->second.used = frame_number_; le = &it->second; }
+            }
+            if (!le) continue;
+            uint32_t lf = od.lod >= 0 ? g.lod_first[od.lod] : 0u, lc = od.lod >= 0 ? g.lod_count[od.lod] : g.mesh.index_count;
+            if (lf >= last_cap || lc > last_cap - lf) { lf = 0u; lc = std::min(g.mesh.index_count, last_cap); }
+            PartCullState::PartIn& P = in[n];
+            P.lo = glm::vec4(od.lo, 0.0f);
+            P.hi = glm::vec4(od.hi, 0.0f);
+            P.a = glm::uvec4(g.mesh.index_count, lf, lc, 0u);
+            P.b = glm::uvec4(0u, 0u, 0u, 1u | (g.lod_levels > 0 ? 2u : 0u) | 8u);
+            P.err = glm::vec4(float(od.lod), 0.0f, 0.0f, 0.0f);
+            P.c = glm::uvec4(le->ifirst, le->vfirst, 0u, 0u);
+            PartCullState::PartInst& I = inst[n];
+            I.model = od.xf;
+            I.prev_model = od.xf;
+            I.color = od.consts[0]; I.emissive = od.consts[1]; I.tex_params = od.consts[2]; I.grass_params = od.consts[3];
+            I.lod_fade = glm::vec4(0.0f);
+            if (lg) ++lod_hist[od.lod + 1];
+            ++n; ++nb;
+        }
+    }
+
     // ---- The sun map's casters (on the frames it is drawn: record_shadow_passes) ----
     uint32_t ns = 0;
     const bool shadow_frame = (frame_number_ & 1) == 0;

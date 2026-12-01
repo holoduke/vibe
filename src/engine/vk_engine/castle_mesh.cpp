@@ -295,6 +295,7 @@ void VulkanEngine::destroy_castle_meshes() {
     shop_destroy();
     airfield_destroy();
     quarry_destroy();
+    objects_destroy();
     scree_destroy();
     river_stream::destroy(allocator_);
     destroy_jeep();

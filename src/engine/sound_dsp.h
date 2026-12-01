@@ -45,6 +45,8 @@ public:
     float sample_rate() const { return sr_; }
     // (game thread) DelayL / DelayR in samples; Lowpass as onepole(hz).
     void set(Param p, float v) { tgt_[p].store(v, std::memory_order_relaxed); }
+    // (game thread) what the voice puts out now, RMS per ear (the meter below; the log, F9).
+    float out_rms() const { return std::sqrt((std::max)(out_ms_.load(std::memory_order_relaxed), 0.0f)); }
 
     // (audio thread) in: `in_ch` interleaved channels (the first two are averaged). dry, send:
     // interleaved; left and right go to their first two channels, the rest are silent.
@@ -84,6 +86,14 @@ public:
             }
             for (int i = 0; i < ParamCount; ++i) cur_[i] = c[i];
             lp1_ = lp1; lp2_ = lp2; shl_ = shl; shr_ = shr; w_ = w;
+            {   // THE METER: what this voice puts into the two ears (mean square of both, followed over
+                // about 0.3 s a block at a time) - how loud it is in the mix, not how loud it was told to be
+                float e = 0.0f;
+                for (int f = 0; f < n; ++f) e += L[f] * L[f] + R[f] * R[f];
+                const float ms = e / float(2 * n), a = 1.0f - std::exp(-float(n) / (0.3f * sr_));
+                ms_ += (ms - ms_) * a;
+                out_ms_.store(ms_, std::memory_order_relaxed);
+            }
             write(dry + size_t(done) * size_t(dry_ch), dry_ch, L, R, n);
             write(send + size_t(done) * size_t(send_ch), send_ch, S, S, n);
             done += n;
@@ -104,6 +114,8 @@ private:
     float cur_[ParamCount]{};
     float sr_ = 48000.0f, follow_ = 0.001f, shadow_a_ = 0.2f;
     float lp1_ = 0.0f, lp2_ = 0.0f, shl_ = 0.0f, shr_ = 0.0f;
+    float ms_ = 0.0f;
+    std::atomic<float> out_ms_{ 0.0f };
     float ring_[kRing]{};
     uint32_t w_ = 0;
 };

@@ -1,5 +1,6 @@
 // The quarry's lorries (npc/quarry.h): their loop, their drives, the queue at the loader.
 #include "npc/quarry.h"
+#include "npc/vehicle_space.h"
 
 #include <algorithm>
 #include <cmath>
@@ -71,7 +72,7 @@ Drive make_drive(const std::vector<glm::vec3>& raw, float cap, const glm::vec4& 
     for (int pass = 0; pass < 3; ++pass) {
         std::vector<glm::vec3> r = q;
         for (size_t i = 1; i + 1 < q.size(); ++i) {
-            const int w = int(std::min<size_t>({ size_t(3), i, q.size() - 1 - i }));
+            const int w = int(std::min<size_t>({ size_t(1), i, q.size() - 1 - i }));      // (2026-12-01: was 3 - see npc/medic.cpp make_drive)
             glm::vec3 sum(0.0f);
             for (int k = -w; k <= w; ++k) sum += q[size_t(int(i) + k)];
             r[i] = sum / float(2 * w + 1);
@@ -110,6 +111,10 @@ struct Lorry {
     int       drop = 0;
     std::vector<Drive> next;                     // (a three-point turn: the drives after this one)
     bool      waiting = false;                   // (pulled over on a one-lane road, letting one go by)
+    bool      stranded = false;                  // (2026-12-01: no legal way to where it goes - it drove to the nearest road point it could reach and waits there; out of sight it is put back in the yard)
+    float     taken = 0.0f;                      // taken by a player (Quarry::take): out of the fleet this long yet
+    float     lat = 0.0f, lat_to = 0.0f;         // metres right of its way: making way for a siren (drive_step)
+    float     held = 0.0f;                       // seconds it has stood where it would drive
 };
 
 struct Rng {
@@ -127,17 +132,23 @@ struct Quarry::Impl {
     float      acc = 0.0f;
     std::vector<Unit> before;                  // (the lorries as they were before the last step: what is drawn is blended from them - units())
     int        tipped = 0;
+    VehicleSpace* space = nullptr;             // (npc/vehicle_space.h: every vehicle's outline; null: none)
+    bool       settled = false;                // (the first step in a space: lorries populate put on top of something are put on)
     // replica
     bool       replica = false;
     std::vector<Unit> snap_a, snap_b;
     float      since = 0.0f, gap = 0.25f;
 
-    std::vector<glm::vec3> by_road(glm::vec3 from, glm::vec3 to) const {
+    // (`partial`: no legal way to the goal - the way ends at the reachable road point nearest it: npc/medic.cpp by_road)
+    std::vector<glm::vec3> by_road(glm::vec3 from, glm::vec3 to, bool* partial = nullptr) const {
         std::vector<glm::vec3> out;
+        if (partial) *partial = false;
         if (roads.empty()) return out;
         const int a = roads.nearest(from), b = roads.nearest(to);
         std::vector<int> path;
-        if (a < 0 || b < 0 || !roads.route(a, b, path)) return out;
+        bool part = false;
+        if (a < 0 || b < 0 || !roads.route_toward(a, b, path, part)) return out;
+        if (partial) *partial = part;
         return roads.lane_points(path);
     }
     // (road points whose first few lie behind where the way already is are left out: no going back and forth)
@@ -179,9 +190,11 @@ struct Quarry::Impl {
     float gnd(glm::vec2 p, float fallback) const { return ground ? ground(p.x, p.y) : fallback; }
     // In: from the polyline `w` (where it is, and maybe its first metres), by road to the gate, then the yard's way.
     void plan_in_from(Lorry& L, std::vector<glm::vec3> w) {
-        const std::vector<glm::vec3> r = by_road(w.back(), site.in.front());
+        bool partial = false;
+        const std::vector<glm::vec3> r = by_road(w.back(), site.in.front(), &partial);
         if (!r.empty()) append_road(w, r);
-        for (const glm::vec3& p : site.in) w.push_back(p);
+        L.stranded = partial;
+        if (!partial) for (const glm::vec3& p : site.in) w.push_back(p);       // (stranded: it stops where the road it can reach ends)
         L.drv = drive(w, kRoadEmpty);
         L.next.clear();
     }
@@ -215,6 +228,7 @@ struct Quarry::Impl {
         Lorry tmp = L;
         plan_in_from(tmp, c);
         L.next.clear();
+        L.stranded = tmp.stranded;
         L.next.push_back(drive(b, 1.6f, true));
         L.next.push_back(tmp.drv);
     }
@@ -230,8 +244,10 @@ struct Quarry::Impl {
         std::vector<glm::vec3> w{ L.pos };
         for (const glm::vec3& p : site.exit) w.push_back(p);
         const glm::vec3 to = site.drops.empty() ? site.exit.back() : site.drops[size_t(L.drop) % site.drops.size()];
-        const std::vector<glm::vec3> r = by_road(w.back(), to);
+        bool partial = false;
+        const std::vector<glm::vec3> r = by_road(w.back(), to, &partial);
         if (!r.empty()) append_road(w, r);
+        L.stranded = partial;
         // (pulled over: on along the way 6 m and 2.4 m to the right - on a one-lane road, whose lane is its shoulder
         //  already, only 0.4 m: its edge has a wall in places)
         const glm::vec3 e = w.back(), e0 = w.size() > 1 ? w[w.size() - 2] : w.back() - glm::vec3(0.0f, 0.0f, 1.0f);
@@ -244,6 +260,13 @@ struct Quarry::Impl {
         L.next.clear();
     }
     void set_phase(Lorry& L, Phase p) { L.phase = p; L.t = 0.0f; }
+    // At the end of a way that could not reach its goal: it stands; once nobody sees it, it is out of the fleet a moment and
+    // comes back at the yard's way in (the `taken` path: never on top of anything), empty.
+    void strand_wait(Lorry& L) {
+        L.speed = 0.0f;
+        if (space && space->seen(L.pos, 350.0f)) return;
+        L.stranded = false; L.load = 0.0f; L.tip = 0.0f; L.next.clear(); L.taken = 1.0f;
+    }
 
     // The speed the lorry ahead allows: the nearest other lorry in front of it, on its way (within
     // 2.3 m of its line) and going the same way or standing - kept kGap behind.
@@ -285,31 +308,104 @@ struct Quarry::Impl {
         }
         return lim;
     }
+    // AMONG THE OTHERS (2026-12-01, "no ghosting. Never."; npc/vehicle_space.h, when a space is given): a lorry
+    // follows whatever is on its way ahead - the traffic, the commuters, the ambulances, the players' cars and
+    // the other lorries - never closer than it can stop; makes way for a siren (to the right-hand shoulder and
+    // slowly, stopped when it is close, then on again; not on a one-lane road or in the yard: there it only
+    // stops); is never moved into anything (the guard); and, stood for a minute where nobody can see it, is put
+    // on along its way where there is room (never in view).
+    static constexpr float kHalfL = 3.20f, kHalfW = 1.02f;      // (car_kinds.h kTipper)
+    uint32_t key_of(const Lorry& L) const { return vs_key(VSys::Quarry, uint32_t(&L - fleet.data())); }
+    VBox box_of(const Lorry& L) const { return vs_box(key_of(L), L.pos, L.yaw, kHalfL, kHalfW, L.speed); }
+    void publish(const Lorry& L) {
+        if (!space) return;
+        if (L.taken > 0.0f || L.pos.y < -1000.0f) space->drop(key_of(L));
+        else space->put(box_of(L));
+    }
+    bool in_yard(glm::vec3 P) const { return P.x > site.yard.x - 25.0f && P.x < site.yard.z + 25.0f && P.z > site.yard.y - 25.0f && P.z < site.yard.w + 25.0f; }
+    static bool way_at(const Drive& D, float x, float lat, glm::vec2& c, float& yaw) {
+        if (x > D.length() + 0.5f) return false;
+        const glm::vec3 a = D.point(x - 2.0f), b = D.point(x + 2.0f);
+        glm::vec2 f = xz(b) - xz(a);
+        f = glm::length(f) > 1e-3f ? glm::normalize(f) : glm::vec2(0.0f, -1.0f);
+        c = xz(D.point(x)) + glm::vec2(-f.y, f.x) * lat;
+        yaw = D.reverse ? yaw_of(-f) : yaw_of(f);
+        return true;
+    }
     void drive_step(Lorry& L) {
         Drive& D = L.drv;
         if (D.p.size() < 2) { L.speed = 0.0f; return; }
-        const float vmax = std::min({ D.limit(D.at + std::abs(L.speed) * 0.5f), D.reverse ? 1e9f : follow_limit(L), meet_limit(L) });
-        float v = std::abs(L.speed);
+        float vmax = std::min({ D.limit(D.at + std::abs(L.speed) * 0.5f), D.reverse ? 1e9f : follow_limit(L), meet_limit(L) });
+        const float v0 = std::abs(L.speed);
+        bool follows = false;
+        if (space) {
+            const VBox me = box_of(L);
+            auto skip_now = [&](const VBox& o) { return vs_gap(me, o) < 0.0f; };
+            const float range = std::min(14.0f + v0 * 2.0f + v0 * v0 / (2.0f * kBrake), 120.0f);
+            const VehicleSpace::Hit h = space->sweep(me, [&](float d, glm::vec2& c, float& y) { return way_at(D, D.at + d, L.lat, c, y); },
+                                                     range, 1.0f, 0.0f, skip_now, 0.5f);
+            if (h.hit) { const float vf = follow_speed(h.d, h.v_along, 1.4f, kBrake, 1.5f); if (vf < vmax) { vmax = vf; follows = true; } }
+            // (a siren behind on its way, or coming toward it: to the shoulder, slowly; stopped when it is close)
+            //  (not stopped while still in its way, nor for a siren that itself stands: npc/commute.cpp A SIREN)
+            bool behind = false; float ss = 0.0f;
+            const float sd = D.reverse ? -1.0f : space->siren_for(me, 120.0f, 6.0f, &behind, &ss);
+            const bool narrow = D.narrow_at(D.at) || in_yard(L.pos);
+            L.lat_to = sd > 0.0f && !narrow ? 1.1f : 0.0f;
+            const bool stop = ss > 1.0f && !space->in_way(key_of(L)) && (narrow || std::abs(L.lat - L.lat_to) < 0.15f);
+            if (sd > 0.0f) vmax = std::min(vmax, sd < 45.0f && stop ? 0.0f : 4.0f);
+        } else L.lat_to = 0.0f;
+        const float at0 = D.at, lat0 = L.lat, yaw0 = L.yaw;
+        const glm::vec3 pos0 = L.pos;
+        float v = v0;
         const float acc = L.load > 0.5f ? kAccelFull : kAccel;
-        v = v < vmax ? std::min(vmax, v + acc * kDt) : std::max(vmax, v - kBrake * 1.5f * kDt);
+        v = v < vmax ? std::min(vmax, v + acc * kDt) : std::max(vmax, v - kBrake * (follows ? 2.0f : 1.5f) * kDt);
         if (D.length() - D.at < 0.6f && vmax > 0.0f) v = std::max(std::min(v, 1.0f), 0.25f);
         D.at = std::min(D.at + v * kDt, D.length());
-        L.pos = D.point(D.at);
-        const glm::vec3 a = D.point(D.at - 2.0f), b = D.point(D.at + 2.0f);
-        glm::vec2 f = xz(b) - xz(a);
-        if (glm::length(f) > 1e-3f) {
-            const float want = yaw_of(glm::normalize(D.reverse ? -f : f));
+        // (across the road no faster than it rolls along: at a standstill it stays where it is)
+        const float rate = v > 0.2f ? std::min(0.3f + 0.08f * v, 1.2f) : 0.0f;
+        L.lat += std::clamp(L.lat_to - L.lat, -rate * kDt, rate * kDt);
+        glm::vec2 c; float want = L.yaw;
+        way_at(D, D.at, L.lat, c, want);
+        L.pos = glm::vec3(c.x, D.point(D.at).y, c.y);
+        {
             const float dy = std::remainder(want - L.yaw, 6.2831853f);
             L.yaw = std::remainder(L.yaw + dy * std::min(1.0f, kDt * 5.0f), 6.2831853f);
         }
         L.speed = D.done() ? 0.0f : (D.reverse ? -v : v);
+        if (space) {
+            const VBox to = box_of(L);
+            const bool ok = space->may_move(to);
+            space->note_blocked(key_of(L), !ok, kDt);
+            if (!ok) { D.at = at0; L.pos = pos0; L.yaw = yaw0; L.lat = lat0; L.speed = 0.0f; }
+            publish(L);
+            L.held = std::abs(L.speed) < 0.2f && !D.done() && !L.waiting ? L.held + kDt : 0.0f;
+            if (L.held > 60.0f && !space->seen(L.pos, 350.0f)) {
+                for (float x = D.at + 14.0f; x < D.length() - 2.0f; x += 4.0f) {
+                    glm::vec2 q; float y = 0.0f;
+                    way_at(D, x, 0.0f, q, y);
+                    const glm::vec3 p(q.x, D.point(x).y, q.y);
+                    if (space->seen(p, 350.0f) || !space->free(vs_box(key_of(L), p, y, kHalfL, kHalfW), 0.6f)) continue;
+                    D.at = x; L.pos = p; L.yaw = y; L.lat = L.lat_to = 0.0f; L.held = 0.0f;
+                    publish(L);
+                    break;
+                }
+            }
+        }
     }
     void step(Lorry& L) {
+        if (L.taken > 0.0f) {           // (a players' tipper now: away, until a new one comes in by the yard)
+            L.taken -= kDt; L.speed = 0.0f; L.pos = glm::vec3(9.0e5f, -20000.0f, 9.0e5f);
+            if (L.taken <= 0.0f && space && !space->free(vs_box(key_of(L), site.in.front(), yaw_of(glm::normalize(xz(site.in[1]) - xz(site.in[0]) + glm::vec2(1e-6f, 0.0f))), kHalfL, kHalfW), 0.5f))
+                L.taken = 2.0f;                 // (the yard's way in is not free: a little later - never on top of anything)
+            if (L.taken <= 0.0f) { L.load = 0.0f; L.tip = 0.0f; L.pos = site.in.front(); L.yaw = yaw_of(glm::normalize(xz(site.in[1]) - xz(site.in[0]) + glm::vec2(1e-6f, 0.0f))); plan_in(L, false); set_phase(L, Phase::In); }
+            return;
+        }
         L.t += kDt;
         switch (L.phase) {
         case Phase::In:
             drive_step(L);
             if (L.drv.done()) {
+                if (L.next.empty() && L.stranded) { strand_wait(L); break; }
                 if (!L.next.empty()) { if (L.t > 1.0f) { L.drv = L.next.front(); L.next.erase(L.next.begin()); L.t = 0.0f; } }      // (a second's pause at each leg's end)
                 else set_phase(L, Phase::Load);
             } else L.t = 0.0f;
@@ -329,7 +425,7 @@ struct Quarry::Impl {
             break;
         case Phase::Haul:
             drive_step(L);
-            if (L.drv.done()) set_phase(L, Phase::Tip);
+            if (L.drv.done()) { if (L.stranded) { strand_wait(L); break; } set_phase(L, Phase::Tip); }
             break;
         case Phase::Tip:
             L.speed = 0.0f;
@@ -406,6 +502,10 @@ bool Quarry::set_site(const QuarrySite& s) {
 }
 void Quarry::set_roads(const std::vector<RoadGraph::LineIn>& lines) { d_->roads.build(lines); }
 void Quarry::set_ground(std::function<float(float, float)> h) { d_->ground = std::move(h); }
+void Quarry::set_space(VehicleSpace* space) {
+    if (d_->space && d_->space != space) d_->space->drop_system(VSys::Quarry);
+    d_->space = space;
+}
 void Quarry::test_near_drop(int k, float metres) {
     if (k < 0 || size_t(k) >= d_->fleet.size()) return;
     Lorry& L = d_->fleet[size_t(k)];
@@ -419,7 +519,7 @@ void Quarry::test_near_drop(int k, float metres) {
 void Quarry::populate(uint32_t seed, int n) {
     Impl& w = *d_;
     w.fleet.clear();
-    w.replica = false;
+    w.replica = false; w.settled = false;
     if (!w.site_ok) return;
     n = std::clamp(n, 0, kFleet);
     Rng r; r.s = seed ? seed : 1u;
@@ -472,7 +572,21 @@ void Quarry::update(float dt) {
         d_->acc -= kDt; ++steps;
         d_->before.clear();
         for (const Lorry& L : d_->fleet) d_->before.push_back(d_->unit_of(L));
+        for (const Lorry& L : d_->fleet) d_->publish(L);       // (where each stands now: npc/vehicle_space.h)
+        if (d_->space && !d_->settled) {                       // (the first step in a space: one put on top of something is put on along its drive)
+            d_->settled = true;
+            for (Lorry& L : d_->fleet) {
+                for (int t = 0; t < 60 && L.taken <= 0.0f && L.drv.p.size() > 1 && !d_->space->free(d_->box_of(L), 0.0f) && L.drv.at < L.drv.length() - 1.0f; ++t) {
+                    L.drv.at = std::min(L.drv.at + 10.0f, L.drv.length() - 1.0f);
+                    glm::vec2 c; float y = L.yaw;
+                    Impl::way_at(L.drv, L.drv.at, 0.0f, c, y);
+                    L.pos = glm::vec3(c.x, L.drv.point(L.drv.at).y, c.y); L.yaw = y;
+                    d_->publish(L);
+                }
+            }
+        }
         for (Lorry& L : d_->fleet) d_->step(L);
+        for (const Lorry& L : d_->fleet) d_->publish(L);
     }
     if (steps >= 50) d_->acc = 0.0f;
 }
@@ -507,6 +621,21 @@ void Quarry::units(std::vector<Unit>& out) const {
     }
 }
 
+// TAKEN BY A PLAYER (2026-12-01, "drive every car"): lorry k that stands or barely rolls (loading, on the
+// weighbridge, tipping, queued) is a players' tipper now - with its load. Out of the fleet kTakenFor seconds,
+// far under the world (its view hidden on every machine); then a new one comes in by the yard's in-lane.
+bool Quarry::can_take(int k) const {
+    if (d_->replica || k < 0 || size_t(k) >= d_->fleet.size()) return false;
+    const Lorry& L = d_->fleet[size_t(k)];
+    return L.taken <= 0.0f && std::abs(L.speed) <= 1.5f;
+}
+bool Quarry::take(int k) {
+    if (!can_take(k)) return false;
+    Lorry& L = d_->fleet[size_t(k)];
+    L.taken = kTakenFor; L.speed = 0.0f; L.next.clear(); L.waiting = false;
+    L.pos = glm::vec3(9.0e5f, -20000.0f, 9.0e5f);
+    return true;
+}
 bool Quarry::replica() const { return d_->replica; }
 const RoadGraph& Quarry::roads() const { return d_->roads; }
 int Quarry::loads_out() const { return d_->tipped; }

@@ -254,6 +254,7 @@ void VulkanEngine::apply_anim_tuning(anim::AnimTuning& t) const {
 }
 
 void VulkanEngine::destroy_player_body() {
+    tps_destroy();                          // (tps.cpp)
     destroy_body_rt();
     destroy_people();
     destroy_skin_blur();
@@ -355,13 +356,16 @@ void VulkanEngine::update_player_body(float dt) {
     // The cosmetic reload runs out by itself; firing ends it at once (combat.cpp).
     if (body_reload_left_ > 0.0f) body_reload_left_ = std::max(0.0f, body_reload_left_ - glm::clamp(dt, 0.0f, 0.1f));
     if (!gun_in_hand()) body_reload_left_ = 0.0f;
-    if (body_bones_.empty() || !body_animator_ || !game_.player_body) return;
+    if (body_bones_.empty() || !body_animator_ || (!game_.player_body && !tps_active())) return;
     CPU_SCOPE("player body");
     dt = glm::clamp(dt, 0.0f, 0.05f);
 
     // ---- where the body stands ----
-    const float yaw = player_.yaw, pitch = player_.pitch;
+    float yaw = player_.yaw, pitch = player_.pitch;
+    const bool tps = tps_body_frame(yaw, pitch);       // third person: the body faces and aims its own way (tps.cpp)
     const glm::vec3 fwd(std::sin(yaw), 0.0f, -std::cos(yaw)), right(std::cos(yaw), 0.0f, std::sin(yaw));
+    // (the keys move the player along the VIEW, whichever way the body faces)
+    const glm::vec3 view_fwd(std::sin(player_.yaw), 0.0f, -std::cos(player_.yaw)), view_right(std::cos(player_.yaw), 0.0f, std::sin(player_.yaw));
     const float eye_h = game::Player::kHalfExtents.y + player_.eye_offset_y();
     const float crouch = glm::clamp(player_.crouch_factor, 0.0f, 1.0f);
     const float look_down = glm::smoothstep(0.15f, 1.25f, -pitch);
@@ -370,7 +374,7 @@ void VulkanEngine::update_player_body(float dt) {
     // (looking down, the bottom of the view looks back past straight down: the body stays behind that)
     static const float kBackDown = env_float("VIBE_BODY_BACK_DOWN", 0.30f);
     const float back = kBack0 + kBackDown * look_down + 0.25f * crouch;
-    const glm::vec3 eye = current_frame_view_.eye_pos;
+    const glm::vec3 eye = player_eye_drawn_;              // (the camera's eye in first person; in third person the camera is behind)
     const glm::vec3 feet = eye - glm::vec3(0.0f, eye_h, 0.0f) - fwd * back;
     // Model space: +X right, +Y up, -Z forward; the eye is at (0, eye_h, -back).
     body_model_ = glm::mat4(glm::vec4(right, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fwd, 0.0f), glm::vec4(feet, 1.0f));
@@ -402,13 +406,13 @@ void VulkanEngine::update_player_body(float dt) {
     in.wants_jump = last_pin_.jump;
     in.crouch = crouch;
     in.eye_local = glm::vec3(0.0f, eye_h, -back);
-    in.first_person = std::getenv("VIBE_BODY_FRONT") == nullptr;      // (looked at from outside by the test hook: as others see it)
+    in.first_person = std::getenv("VIBE_BODY_FRONT") == nullptr && !tps;      // (looked at from outside by the test hook or in third person: as others see it)
     {
         glm::vec3 wish(0.0f);
-        if (last_pin_.fwd) wish += fwd;
-        if (last_pin_.back) wish -= fwd;
-        if (last_pin_.right) wish += right;
-        if (last_pin_.left) wish -= right;
+        if (last_pin_.fwd) wish += view_fwd;
+        if (last_pin_.back) wish -= view_fwd;
+        if (last_pin_.right) wish += view_right;
+        if (last_pin_.left) wish -= view_right;
         if (glm::dot(wish, wish) > 1e-6f && state_ == State::Playing && !fly_mode_) {
             const float mult = (last_pin_.sprint ? 1.5f : last_pin_.crawl ? 0.4f : 1.0f) * (1.0f - 0.55f * glm::clamp(last_pin_.wade, 0.0f, 1.0f));
             in.desired_velocity = glm::normalize(wish) * game::kPlayerMove.max_walk_speed * mult;
@@ -496,6 +500,7 @@ void VulkanEngine::update_player_body(float dt) {
     body_weapon_offset_ = body_animator_->weapon_offset();
 
     body_fire_offset_ = body_animator_->weapon_fire_offset();
+    tps_after_pose(eye, yaw, pitch);        // (third person: the body is drawn whole, as another player's - tps.cpp)
 
     // Test hooks: VIBE_BODY_FRONT=<m> stands the body that far in front of the camera (turned
     // by VIBE_BODY_TURN degrees) to look at the pose from outside; VIBE_BODY_REST=1 shows the

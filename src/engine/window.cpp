@@ -115,6 +115,9 @@ const ActionInfo kActionInfo[kActionCount] = {
     { "Edit: smaller brush",      "brush_smaller", GLFW_KEY_LEFT_BRACKET,  -1 },
     { "Edit: larger brush",       "brush_larger",  GLFW_KEY_RIGHT_BRACKET, -1 },
     { "Terrain wireframe",        "wireframe",  GLFW_KEY_9,             -1 },
+    { "Third person",             "third_person", GLFW_KEY_T,           -1 },
+    { "Third person: shoulder",   "shoulder",   InputBindings::kMouseBase + GLFW_MOUSE_BUTTON_MIDDLE, -1 },
+    { "Vehicle function (siren, tipper body)", "vehicle", GLFW_KEY_G, -1 },
 };
 
 // Dead zone on the whole stick (not per axis: that would pull diagonals to the axes), then
@@ -284,6 +287,9 @@ InputFrame Window::consume_input(const InputBindings& b) {
     f.weapon2         = act(Action::Weapon2);
     f.weapon3         = act(Action::Weapon3);
     f.flashlight      = act(Action::Flashlight);
+    f.tps_key         = act(Action::ThirdPerson);
+    f.shoulder_key    = act(Action::Shoulder);
+    f.vehicle_key     = act(Action::Vehicle);
     // The menu: Esc, and the controller's Start (neither can be rebound).
     {
         const bool k = glfwGetKey(window_, GLFW_KEY_ESCAPE) == GLFW_PRESS;

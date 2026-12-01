@@ -185,7 +185,10 @@ sound_occl::Result VulkanEngine::sound_occlusion(glm::vec3 ear, glm::vec3 source
     const glm::vec3 b = source + glm::vec3(0.0f, 0.4f, 0.0f);
     const glm::vec3 dv = b - ear;
     const float d = glm::length(dv);
-    if (d < 0.75f) return res;          // (at the ear: the wind, the crickets - their callers make them indoors themselves)
+    // (at the ear: the wind, the crickets, the rain - their callers make them indoors themselves. Measured from
+    // the source itself: such a voice is placed where the ear was a frame ago, 0.5 m behind it at 100 km/h -
+    // with the 0.4 m lift that took the rain over 0.75 m, and it was given the cabin a second time)
+    if (d < 0.75f || glm::distance(source, ear) < 1.5f) return res;
     const float dh = glm::length(glm::vec2(dv.x, dv.z));
     so::Band total{};
     uint16_t what = 0;
@@ -203,10 +206,22 @@ sound_occl::Result VulkanEngine::sound_occlusion(glm::vec3 ear, glm::vec3 source
     auto in_plan = [](glm::vec3 p, glm::vec2 lo, glm::vec2 hi, float m) { return p.x > lo.x - m && p.x < hi.x + m && p.z > lo.y - m && p.z < hi.y + m; };
     const bool with_ear = E.room && in_plan(b, E.room_lo, E.room_hi, 0.0f);       // the source is in the listener's own room
     glm::vec2 src_lo(0.0f), src_hi(0.0f);
-    const bool src_room = !with_ear && room_at(b, src_lo, src_hi);
-    if (E.cabin) { total = total * so::cabin(E.cabin_open); what |= so::kInCabin; }
-    else if (E.room && !with_ear) { total = total * so::band(so::kRoom); what |= so::kInRoom; }
-    if (src_room) { total = total * so::band(so::kRoom); what |= so::kSourceInRoom; }
+    // (a source on the listener's own vehicle - its engine, tyres, a blow to its body: in the cabin with
+    // the listener, never muffled by it, and its body is not between - sound_occlusion.h "ENCLOSURES")
+    auto on_own = [&](glm::vec3 p) {
+        if (!E.own_car) return false;
+        const glm::vec3 l = glm::vec3(E.own_inv * glm::vec4(p, 1.0f));
+        return glm::all(glm::greaterThan(l, E.own_lo)) && glm::all(glm::lessThan(l, E.own_hi));
+    };
+    const bool own = on_own(source);
+    const bool src_room = !own && !with_ear && room_at(b, src_lo, src_hi);
+    {
+        so::Enclosures en;
+        en.cabin = E.cabin; en.cabin_open = E.cabin_open; en.room = E.room; en.with_ear = with_ear; en.source_room = src_room; en.own_vehicle = own;
+        uint16_t w = 0;
+        total = total * so::enclosures(en, &w);
+        what |= w;
+    }
     // (an enclosure's own walls are what it does: not counted again as boxes)
     auto box_of_room = [&](const collision::AABB& w) {
         auto touches = [&](glm::vec2 lo, glm::vec2 hi) { return w.max.x > lo.x - 1.0f && w.min.x < hi.x + 1.0f && w.max.z > lo.y - 1.0f && w.min.z < hi.y + 1.0f; };
@@ -313,7 +328,7 @@ sound_occl::Result VulkanEngine::sound_occlusion(glm::vec3 ear, glm::vec3 source
                 const float s = t + h.distance;
                 if (s > len - kSourceClearM) break;
                 float exit_t;
-                if (s < kEarClearM || terrain_like(h)) { t = s + 0.3f; continue; }
+                if (s < kEarClearM || terrain_like(h) || on_own(h.position)) { t = s + 0.3f; continue; }      // (the listener's own car is never between)
                 if (in_a_box(h.position, ear, to, exit_t)) { t = (std::max)(exit_t * len + 0.05f, s + 0.3f); continue; }
                 s_in = s; moving = h.dynamic; p_in = h.position;
                 break;
@@ -397,7 +412,7 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
     }
     // the cabin's openings (the driven car's doors, wound-down and broken windows): every frame, cheap
     E.cabin_open = 0.0f;
-    if (cabin && jeep_) {
+    if (jeep_ && jeep_->driving) {      // (any view: the weather at the ear is the driver's - below, and the rain)
         const JeepState& J = *jeep_;
         float open = 0.5f * ((std::max)(J.door[0], J.door[1])) + 0.12f * (J.win_down[0] + J.win_down[1]);
         // (no glass in the doors - the open jeep, a windscreen and nothing else: open sides, no roof - hardly a cabin at all)
@@ -407,6 +422,15 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
                 for (int w = 0; w < car_damage::kWindows; ++w)
                     if (C->st.windows & (1u << w)) open += w == car_damage::kWinFront ? 0.22f : 0.12f;
         E.cabin_open = std::clamp(open, 0.0f, 1.0f);
+    }
+    // the listener's own vehicle (driven, any view): every frame, it moves
+    E.own_car = jeep_ && jeep_->driving && jeep_->posed && !jeep_->boxes.empty();
+    if (E.own_car) {
+        const JeepState& J = *jeep_;
+        E.own_inv = glm::inverse(J.st.body);
+        E.own_lo = glm::vec3(1.0e9f); E.own_hi = glm::vec3(-1.0e9f);
+        for (const auto& bx : J.boxes) { E.own_lo = glm::min(E.own_lo, bx.center - bx.half_extents); E.own_hi = glm::max(E.own_hi, bx.center + bx.half_extents); }
+        E.own_lo -= glm::vec3(0.15f); E.own_hi += glm::vec3(0.15f);
     }
     if (static const bool lg = std::getenv("VIBE_LOG_SOUND_OCCL") != nullptr; lg && (E.cost_log_wait -= dt) <= 0.0f) {
         E.cost_log_wait = 2.0f;
@@ -468,8 +492,16 @@ void VulkanEngine::sound_env_tick(float dt, bool cabin) {
         const float high = sound_space::smooth01((A.agl - 30.0f) / 170.0f);
         const float rain = std::clamp(env_->rain, 0.0f, 1.0f), snow = std::clamp(env_->snow, 0.0f, 1.0f);
         const float elev = env_->sun_elev > -500.0f ? env_->sun_elev : rt_.sun_pitch_deg;       // (no clock: the sun stands where it was set)
-        const bool inside_now = cabin || E.room;
-        const float in_gain = inside_now ? 0.25f : 1.0f, in_hz = inside_now ? 1200.0f : 14000.0f;
+        // (the driver, in any view: what is placed at the ear - the wind, the leaves, the crickets - is the weather
+        // round the driver, heard through the cabin also when the camera is behind the car; what has a place in
+        // the world is heard from the camera)
+        const bool driver = jeep_ && jeep_->driving;
+        const bool inside_now = cabin || driver || E.room;
+        float in_gain = inside_now ? 0.25f : 1.0f, in_hz = inside_now ? 1200.0f : 14000.0f;
+        if ((cabin || driver) && !E.occl_off) {         // (in a car: the cabin's own rule, as for every other source outside - the open jeep lets most of it in)
+            const sound_occl::Result r = sound_occl::outside_at_ear_in_cabin(E.cabin_open);
+            in_gain = r.gain; in_hz = (std::min)(r.cutoff_hz, 14000.0f);
+        }
         const float on = here && !under ? 1.0f : 0.0f;
 
         // the wind, the leaves, the grass

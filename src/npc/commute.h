@@ -56,6 +56,9 @@ public:
     struct Other { glm::vec3 pos{0.0f}; float yaw = 0.0f, speed = 0.0f, hl = 2.35f, hw = 1.02f; bool course = false; float s = 0.0f, goff = 0.0f, v_s = 0.0f; };
     // Where each of the eyes given to `step` looks (x, z, unit; zero = not known, it sees all round). Call before step.
     void set_eye_dirs(const std::vector<glm::vec2>& fwd);
+    // THE SHARED SPACE (npc/vehicle_space.h; null: none): its cars are in it, never moved into anything (the
+    // guard), make way for a siren and hold at a junction while one is near.
+    void set_space(class VehicleSpace* space);
     void step(float dt, const std::vector<Other>& others, const std::vector<glm::vec3>& eyes, const std::vector<glm::vec3>& walkers, float hours);
 
     // Its cars and people as views (2 a commuter, numbers base + 2k and base + 2k + 1).
@@ -69,6 +72,14 @@ public:
 
     // Shot: k is a view number from base (even: a car - its driver; odd: the person).
     bool kill(int k);
+    // Taken by a player (k: the car's view number from base, even): one that stands or barely rolls
+    // (kTakeSpeed) leaves the commuters' world, its driver runs off (commute.cpp "TAKEN BY A PLAYER").
+    bool can_take(int k) const;
+    bool take(int k);
+    // THE CROWD (npc/crowd.h): a shot or a blast at `at`: those on foot within `r` run the rest of their
+    // walk (into the tower, or to the car and in) for `secs`; they show as Mood::Flee. How many run now.
+    void scare(glm::vec3 at, float r, float secs);
+    int  running() const;
 
     std::string take_log();
     std::string census() const;

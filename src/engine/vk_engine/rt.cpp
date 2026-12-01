@@ -1412,6 +1412,13 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         write_instance(g.xf, g.xf_prev, glm::vec4(hit_col, 1.0f),
                        glm::vec3(0.0f), false, g.blas_addr, tex, parked_of(gp) == 1 ? 0x03u : far_mask(mesh_part_moves(gp) ? 0xBFu : 0xFFu, g.bmin, g.bmax));      // (a parked car's body: shadow rays only - above; 0x40 only on what stands still)
     }
+    // Object fields (objects.cpp): the ones that look biggest from the eye, each an instance of its kind's ONE structure.
+    for (const ObjDraw& od : objects_near_rt()) {
+        const CastleMeshGpu& g = *od.proto;
+        if (!g.blas_addr || gpu_async_as_pending((uint64_t)g.blas) || g.tex_albedo == -3 || g.emissive.a > 0.5f) continue;
+        const glm::vec4 otex = tex_on ? glm::vec4(float(g.tex_albedo), float(g.tex_normal), g.triplanar ? g.uv_scale : 0.55f, 0.0f) : kNoTex;
+        write_instance(od.xf, od.xf, glm::vec4(tex_on ? g.tint : g.fallback, 1.0f), glm::vec3(0.0f), false, g.blas_addr, otex, far_mask(0xFFu, od.lo, od.hi));
+    }
     { static const bool lg = std::getenv("VIBE_LOG_TLAS") != nullptr;
       if (lg && frame_number_ % 120 == 0)
           log::infof("[rt] far mask%s: %u instances out of the GI / reflection masks (beyond %.0f m, diagonal under %.1f m)",

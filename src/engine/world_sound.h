@@ -60,7 +60,8 @@ public:
         float       lowpass_hz = 0.0f;      // its tone (0: not filtered)
         float       doppler = 1.0f;         // pitch ratio
         float       reverb = 0.0f;          // its share of the surroundings' echo
-        bool        ridden = false;         // the listener rides in or with it: no distance law
+        float       out_rms = 0.0f;         // what its voice puts into each ear now (RMS, measured on the audio thread)
+        bool        ridden = false;        // the listener rides in or with it: no distance law
         bool        live = false;           // an engine simulated as it sounds
         float       rpm = 0.0f, load = 0.0f;// an engine's
         float       age_s = 0.0f;           // how long it has sounded
@@ -131,6 +132,7 @@ private:
     Entry&   add(Kind kind, std::string name);
     Live*    live_for(int set, uint32_t id, bool make, bool own);
     void     live_release(uint32_t id);
+    void     live_budget();                             // (twice a second: gaps and cost -> how many others may be live)
     void     place(Entry& e, glm::vec3 pos, glm::vec3 vel, float level);
     void     heard(Entry& e, const AudioEngine::Heard& h);
     void     drop(uint32_t id);
@@ -141,6 +143,12 @@ private:
     std::vector<std::string> set_names_;                // an engine set's name (its list file's)
     std::vector<std::unique_ptr<Live>> live_;           // the live engines made so far: each of one kind, had by one sound or resting
     int      max_live_ = 4;                             // how many may sound at once (VIBE_LIVE_ENGINES): the player's own and the nearest others
+    // THE BUDGET (live_budget): the player's own engine first. When it misses samples, or the live
+    // engines together cost more than budget_cores_ (VIBE_LIVE_BUDGET, cores), one other car fewer
+    // may be live (it goes back to its loops, cross-faded); an other car that misses samples
+    // itself goes back too. After 8 s without a gap one more is let in again, up to max_live_ - 1.
+    int      others_allowed_ = 3;
+    float    budget_cores_ = 2.0f, budget_wait_ = 0.5f, calm_s_ = 0.0f;
     glm::vec3 ear_{0.0f}, front_{0.0f, 0.0f, -1.0f}, right_{1.0f, 0.0f, 0.0f};
     float    dt_ = 0.016f, log_wait_ = 0.0f, log_every_ = 0.0f;
     uint32_t next_id_ = 1;

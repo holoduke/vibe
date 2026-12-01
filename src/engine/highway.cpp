@@ -480,6 +480,7 @@ LineNear line_near(const Line& L, glm::vec2 q) {
 float g_ix_len[4] = {};        // the four ramps' lengths (the log)
 int g_ix_line[4] = { -1, -1, -1, -1 };  // ... and their lines (ramp_line)
 int g_tower_road = -1;               // the side road to the tower's car park (tower_road_line)
+int g_hospital_road = -1;            // the side road to the hospital (hospital_road_line)
 void build_interchange(size_t ji, glm::vec2 w, float wl);
 void build_quarry_road(float wl);
 
@@ -661,6 +662,7 @@ void build_south_highway(float wl) {
             }
             S.p.push_back(glm::vec3(g3.x, kTowerH + 0.06f, g3.y));
             finish_line(S, kSouthS0 + 25000.0f);
+            g_hospital_road = int(g_lines.size());
             g_lines.push_back(std::move(S));
         }
     }
@@ -1660,6 +1662,7 @@ bool south_highway(float& length, float& lowest, float& highest, float& steepest
 }
 int ramp_line(int r) { return (ready() && r >= 0 && r < 4) ? g_ix_line[r] : -1; }
 int tower_road_line() { return ready() ? g_tower_road : -1; }
+int hospital_road_line() { return ready() ? g_hospital_road : -1; }
 int quarry_road_line() { return ready() ? g_quarry_road : -1; }
 bool interchange(float len[4]) {
     if (!ready() || g_ix_len[0] <= 0.0f) return false;

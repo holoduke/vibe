@@ -54,6 +54,17 @@ constexpr float kOccCutoff    = 0.28f;      // ... and cut-off x this
 // --- space ---
 constexpr float kSendLevel    = 0.50f;      // how loud the reverb is beside the source, against the source itself (in a place that is all walls)
 constexpr float kSendPower    = 0.80f;      // 1 = the reverb falls as the direct sound does; less = a far source is more echo than itself
+// --- the driver's own car (2026-12-01: "car sound way too low when driving myself") ---
+// Set by the meter (VIBE_LOG_WORLD_SOUND's OUT column, dBFS RMS an ear), in the Rain preset on the coast
+// highway: the own engine was -37 dBFS at 50 km/h and -28 at 100 under the rain's -17 (x 0.42 / x 0.9
+// had been taken off it when the road noise was first measured). Now, from the seat of a closed car:
+// engine about -23 at 50 and -15 at 100 km/h, road noise a few dB under it, the rain on the roof
+// about -24, the outside through the cabin's kCabinClosed. Chase view: the same engine and road.
+constexpr float kOwnEngine     = 1.6f;      // the driven car's engine x this (its level beside it; the near field of the driver)
+constexpr float kOwnRoadSeat   = 0.60f;     // the driven car's road and wind stream (road_synth.h) from the seat ...
+constexpr float kOwnRoadChase  = 0.45f;     // ... and in the chase views
+constexpr float kRainRoofDrum  = 1.25f;     // rain in a cabin: what the cabin lets through of the lows x this (the roof drums), at most 1
+constexpr float kRainRoofHz    = 2400.0f;   // ... and never duller than this (the drumming on the roof and the glass)
 
 // What kind of source: how far it carries and how bright it is from beside it.
 // The last three are for a source that is made to carry (a siren, a horn): it is heard further

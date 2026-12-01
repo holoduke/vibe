@@ -595,7 +595,7 @@ void VulkanEngine::run(const RunOptions& opts) {
 
         InputFrame in = window_->consume_input(input_);
         {   // zoomed in (aiming), the same hand movement turns the view less: the picture moves as much as ever
-            const double zoom_k = double(std::tan(glm::radians(view_fov_deg_) * 0.5f) / std::tan(glm::radians(glm::clamp(rt_.fov_deg, 55.0f, 100.0f)) * 0.5f));
+            const double zoom_k = double(std::tan(glm::radians(view_fov_deg_) * 0.5f) / std::tan(glm::radians(rt_.fov_vertical_deg()) * 0.5f));
             in.mouse_dx *= zoom_k;
             in.mouse_dy *= zoom_k;
             in.look_x *= float(zoom_k);

@@ -123,6 +123,7 @@ its local variables and are not self-contained.
 | A car's engine breaking down (power, smoke, dying) | `vk_engine/car_damage.cpp` `car_engine_health` / `car_engine_power` (from the crush of the cage's front third), `jeep.cpp` (the throttle, the bonnet's smoke) |
 | A car's damage (dents, scratches, pieces that come off), off-road springs, grip by the ground | `engine/car_damage.h` (the maths), `vk_engine/car_damage.cpp` (blows, meshes, network), `jeep.cpp` "OFF-ROAD" / "THE GROUND UNDER EACH WHEEL"; section "Cars: off-road springs, grip by the ground; damage" |
 | Cars striking cars; the NPC traffic's following and overtaking; the police cars and their siren | `jeep.cpp` `cars_collide`, `police_place`, `siren_audio_tick`; `npc/npc.cpp` "THE TRAFFIC"; `engine/siren_synth.h`; state `vk_engine/state/car_traffic.h` |
+| People running from shots, hiding, gathering round a body (fear, its spread and decay, the ring) | rules: `npc/crowd.h` (tests `tests/test_npc.cpp` "crowd"); applied: `npc/npc.cpp` "THE CROWD", `npc/commute.cpp` `scare`; game: `vk_engine/npc_world.cpp` `npc_crowd_show`, threats from `combat.cpp` `fire_projectile`, `fx.cpp` `spawn_explosion`, `car_damage.cpp` (crash) - section "The crowd" |
 | The hospital, the ambulances (dispatch, drives, paramedics, stretchers), the road graph they plan on | model: `tools/hospital/make_hospital.py`, `tools/ambulance/make_ambulance.py`; service: `npc/medic.h`, `npc/road_graph.h`; game: `vk_engine/medic_world.cpp` (state `vk_engine/state/medic.h`) - section "The hospital and the ambulances" |
 | The colour far things fade into | `shaders/ground_haze.glsl` |
 | Stored ground anywhere on the planet (height tiles), the address of a piece of the planet | `engine/sector.h`, `engine/region_tile.h`, `vk_engine/regions.cpp`, `shaders/region_tiles.glsl` - section "Regions" |
@@ -382,6 +383,32 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   assets/character/soldier_fp.qchar assets/character/soldier.qanim` (raw BVH not in the repo).
 - Hooks: `VIBE_ANIM_DEBUG=1` (overlay), `VIBE_BODY_FRONT` / `_TURN` / `_WALK` / `_STRAFE` / `_AIR` /
   `_FIRE` / `_RELOAD`, `VIBE_ANIM_TUNE="name=value,..."`. R reloads (cosmetic; firing ends it).
+- **How tall everybody is** (2026-12-01): one number sets it, the standing eye `game::Player::kEyeOffsetStand`
+  (0.76 above the capsule's centre = 1.66 m above the feet). The soldier's mesh, every NPC build
+  (`body_scale_`, player_body.cpp) and the cooked animation (`vibe_animcook`, same rule) are scaled
+  so the model's eye (its Head joint + 3.5 cm, 1.771 model units; crown 1.891) is there: the soldier
+  is 1.77 m, men 1.71 - 1.83 (`people_look` height x0.965 - 1.035), women about 1.65. It was 0.7 (an
+  eye at 1.60, everybody 1.71 m). **Changing it means cooking `soldier.qanim` again** (the full line
+  in `docs/animation/actions.md`) or the body is not drawn ("its skeleton is not the character
+  mesh's"). The view is `fov_horizontal_deg` (setting; degrees across 16:9, default 90 = 58.7
+  vertical) - it was a vertical 80, 112 across at 16:9 and 128 on the owner's 3440 x 1400: people
+  beside you were stretched at the screen's edge, which read as "we are much smaller". Aiming
+  narrows the view to 0.72 of its height (world_render.cpp). `VIBE_LOG_HEIGHTS=1` logs the
+  player's eye and the nearest drawn person's head joint, eye and crown every 4 s (tps.cpp).
+- **Third person** (2026-12-01; `vk_engine/tps.cpp`, state `state/tps.h`; setting `third_person`,
+  `third_person_left`; keys T and the middle mouse, bindable as "Third person" / "Third person:
+  shoulder"): an over-the-shoulder camera 2.7 m back, 0.6 m to the side, 0.22 m over the eye (aiming:
+  1.25 / 0.5 / 0.1 and the narrower view). On foot and swimming only (`hud_mode() == OnFoot`, not
+  in fly mode); vehicles keep their cameras. Pulled in at once by the physics' bodies, the static
+  colliders and the ground (five rays), eased back out over 0.3 s; nearer than 0.45 m the body is
+  not drawn. The crosshair stays in the middle: `shot_aim` sends a shot from the body's eye toward
+  the first thing the camera's ray meets beyond the body (game_loop.cpp). The body is the local
+  animator posed as others see it (`first_person` off) and drawn through the other-player path
+  (`draw_viewmodel` with `mp_->draw` = `TpsState::av`, `MpAvatar::own`: the gun in its hands, its
+  own motion vectors); it faces the aim when aiming and for 1.5 s after a shot, else the way it
+  moves (`tps_body_frame`); the keys move along the view. `player_eye_drawn_` is the player's own
+  eye of the frame (`current_frame_view_.eye_pos` is the camera's). Nothing new on the network:
+  others see the view's yaw. Hooks: `VIBE_TEST_TPS=1|0`, `VIBE_TEST_TPS_LEFT=1`, `VIBE_LOG_TPS=1`.
 
 ## Ragdolls (`vk_engine/ragdoll.cpp`, `PhysicsWorld::add_ragdoll`)
 
@@ -1463,6 +1490,7 @@ The scene's depth buffer is 32-bit float with the near plane at 5 cm: with near 
 - `engine/jet_synth.h` - **a jet engine synthesised as it sounds** (the published procedural model: five turbine sines x engine speed + a filtered-noise burn; added: 1.6 s spool, loudness by speed, an afterburner rumble). Runs in the audio callback (`WorldSound::stream_start`). `pilot.cpp pilot_audio_tick`: every flyable aircraft somebody sits in has one (the player's own ridden, duller in the cockpit view); flyable aircraft no longer get a recorded fly-by (`spacejets.cpp`). The AI jets keep their recorded passes. `VIBE_LOG_PILOT=1`.
 
 - **Live for the others too** (same day): `WorldSound` keeps a pool of live engines (each of one kind, had by one sound or resting; at most `VIBE_LIVE_ENGINES`, default 4, sound at once besides the player's own, at most three a kind). `car_audio_tick` asks for the nearest three other cars within 150 m (kept to 200 m), `bus_place` for the bus within 140 m; who gets none plays its loops, cross-faded. Every aircraft the game flies has the synthesised jet too (nearest three within 3 km; `VIBE_JET_RECORDED=1` brings the recorded passes back). Shots (`play_at`, `play_effect`) behind a hill or a building are quieter and duller. Measured beside the highway: two engines sounding 76 % of a core, no gaps.
+- **The own engine first (2026-12-01)**: gaps (`LiveEngine::underruns`: an audio block the ring could not fill) were found at 119 - 3182 a drive. Causes: the engine thread's naps were `sleep_for` (0.6 ms and 2 ms asked; Windows waits for the 15.6 ms timer tick unless the process asks for finer), and nothing put the player's own engine before the others. Now: naps on a high-resolution waitable timer (`nap_us`); `LiveEngine::set_priority(own)` - the player's own engine's thread and its synthesiser's at THREAD_PRIORITY_HIGHEST and 100 ms made ahead (others 50 ms); `WorldSound::live_budget` twice a second: own engine missed a block, or the live engines together cost more than `VIBE_LIVE_BUDGET` cores (default 2.0) -> one other car fewer may be live (the newest goes back to its loops, cross-faded); an other car missing more than 2 blocks in 0.5 s goes back to its loops; after 8 s without a gap one more is let in again, up to `VIBE_LIVE_ENGINES` - 1. `VIBE_LOG_WORLD_SOUND=1` lists every live engine (`live <kind> OWN|other|rests cost .. gaps n (+since)`) and the budget's decisions (`budget:`). One drive each (jeep, chase view, Rain preset, idle / 50 / 100 km/h, 80 s): before - own 9 gaps (all within 3 s of taking the wheel), the estate 107, the rest 3, 119 in all; after - own 1 (at the moment it was taken), the estate 23 (then sent to its loops), the rest 0, 24 in all. Why the estate's engine alone misses blocks is not known (it costs the least, 25 - 31 %).
 
 - **The world's own sounds** (2026-11-30): `engine/ambient_synth.h` (how each sounds: `WindSynth` wind + leaves + grass, `SurfSynth`, `CricketSynth`, nine bird calls `bird::make`) and `vk_engine/sound_env.cpp` "THE WORLD'S OWN SOUNDS" (when: the weather's wind, the forest rule round the ear, the nearest shore within 600 m as a placed source, the sun's height, the season, rain, snow, height above ground, indoors). Birds sing from perches in trees, most at dawn and dusk; crickets on warm nights; an owl in the woods at night. `VIBE_NO_AMBIENT`, `VIBE_LOG_AMBIENT`. Set by numbers, not heard.
 - **Passing cars' tyres, the air past an aircraft** (2026-11-30): `tyre_synth.h make_roll` (a loop, `assets/sounds/tyre_roll.wav`), one source a heard car in `car_audio_tick` (`g_roll`), level by speed^1.7; `pilot_audio_tick` gives the flown aircraft `road_synth.h`'s wind by its airspeed (`g_air`). The woods for the ear are the trunks that stand (`g_amb.trunks`: the level's boxes + `wv_cols_`), not the forest rule.
@@ -1504,6 +1532,8 @@ The scene's depth buffer is 32-bit float with the near plane at 5 cm: with near 
 - when: `audio.cpp spatial_update` looks again every 0.12 s (heard at -10 dB or louder) .. 0.5 s (-50 dB), at most 12 looks a frame (`kOccPerFrame`; a source over the budget waits a frame, a first look never does); gain and log-corner followed over 0.3 s. The reverb send keeps half the dB of what is between (a blocked source is heard by its echo).
 - `Heard::between` / `WorldSound::Sound::between`: bits of what was found (`sound_occl::kLand ...`); F9 shows them after the blocked % as letters L W B S C T F (land, wall, building, solid, car, trees, forest), c r s (in a cabin, in a room, source in a room).
 - `VIBE_LOG_SOUND_OCCL=1`: each source's classification once a second (`[sound-occl] source at ... : land+trees: land z .. m (n edges), boxes, solids %, trees, woods -> low -x dB, high -y dB = gain, low-pass, us`) and every 2 s the listener's enclosure and the cost. `VIBE_NO_SOUND_OCCL=1`: nothing is between; the cabin and the room muffle everything alike (the old way).
+- **The driver's own car (2026-12-01, "car sound way too low when driving myself; I hear the environment way louder")**. RULE (`sound_occlusion.h` `Enclosures` / `enclosures()`, test "own vehicle sources are never enclosure-muffled"): a source on the listener's own vehicle - inside the driven car's collision boxes (+0.15 m, `SoundEnvState::own_*`, set every frame in any view) - is never muffled by the cabin, and the own car's body is never "between" (the probe's rays pass it). The engine and the road stream ride with the listener (`ridden_hz`) and skip what is between anyway. What was wrong, by the meter (below): the own engine had been cut to x 0.42 (x 0.38 in the seat) and sat at -37 dBFS at 50 km/h, -28 at 100, while the rain at the ear was x 0.85 in a closed cabin (-17 dBFS in the Rain preset) and nearby traffic -32: 11 - 20 dB over the engine. Now (`sound_space.h` "the driver's own car"): engine x `kOwnEngine` 1.6 in every view, road stream `kOwnRoadSeat` 0.60 / `kOwnRoadChase` 0.45, the rain in a cabin through the cabin's own rule (`outside_at_ear_in_cabin`) x `kRainRoofDrum` 1.25, not under 2.4 kHz; the wind, leaves and crickets at the ear in a cabin by the same rule (the open jeep lets most in). The weather placed at the ear (rain, wind, leaves, crickets) is the driver's in EVERY view - through the driven car's cabin also when the camera is behind it; sources with a place in the world are heard from the camera. A voice placed at the ear a frame late (0.5 m at 100 km/h) is no longer taken for a source outside (the rain got the cabin twice, at random).
+- **The meter**: every spatialised voice measures what it puts into the ears (`SpatialVoice::out_rms`, RMS over ~0.3 s on the audio thread; `Heard::out_rms`, `WorldSound::Sound::out_rms`); `VIBE_LOG_WORLD_SOUND=1` prints it as `OUT .. dBFS` with the between-letters. `VIBE_TEST_JEEP_STEPS="0:10,50:14,100:20"` (with `VIBE_TEST_JEEP=3,9`) holds the driven car at those km/h for those seconds (`[sound-mix] step n`). Measured, Rain preset, coast highway, dBFS RMS an ear: closed saloon from the seat - engine -31 / -27 / -23 (idle / 50 / 100 km/h), road - / -38 / -29, rain -32 / -30 / -30, wind -37 / -36 / -35, traffic -47 / -39 / -48; open jeep from the seat - engine -24 / -24, rain -23 / -22, wind -31 / -27, traffic -45 / -35 (idle / 50); closed saloon, chase view - engine -32 / -28 / -22, rain -32 / -29 / -30, wind -37 / -34 / -41 (before: the jeep in the chase view had its engine at -36 / -36 / -32 under rain at -18 / -17 / -19).
 - far walls: beyond 250 m the level's big boxes merged per 32 m cell (one coarse block a cell, `SoundEnvState::grid`, made again at most every 5 s when the level's boxes change), out to 1.5 km, for sources further than 250 m.
 - the room test (listener and source): a roof (`shelters_near`: the office, the station, the tower's lobby, the airfield's, a site's) and 5 of 8 directions shut within 15 m - by any level box at least 1.8 m high within 60 m (glass panes too: `room_boxes`) or by a physics ray that meets more than the ground (a mesh building's walls).
 - TRACKED VOICES (`play_tracked`: a jet's fly-by, the rocket's roar, the rain): through a node of their own (`Spatial::own_law`) - the caller's loudness as before (no distance law, no air, no Doppler, no reverb), plus the direction (equal-power panning, the far ear) and what is between. `set_voice_tone(h, gain, hz)`: the caller's own filter on top. The rain sits at the ear (nothing between) and takes its roof from the enclosure: a closed cabin x 0.85 through 2.4 kHz (the drumming on the roof stays; open doors/windows or the open jeep bring the open air back), a room x 0.40 through 1.5 kHz (`environment.cpp tick_rain_audio`).
@@ -1921,7 +1951,7 @@ After the reference game's deferred wetness pass and its sea (survey notes outsi
 - **Light inside the water from the fog volume** (`terrain_raymarch.frag wfx_light`, bindings 57 / 58 as `fx_fog.glsl` reads them): in the near 3/4 of the volume's slices, four taps along the refracted path to the bed: the sun's visibility there against the surface's, and the lamps' light - ADDED to the analytic in-scatter (never in place of it: that turned the castle lake grey), with the water's albedo and grey extinction.
 - **Lamps glinting on water** (`terrain_rm_main_water.glsl`): every lamp of `scene.lamp_lights` (the deferred pass's lamp list, binding 26, is not in the terrain pass's set) weighed by its mirror-GGX glint (the sun's lobe widened by the lamp's 0.17 m glass), one picked by weight, a ray of at most 10 m toward it, the sum kept where it is free.
 - **Foam lift**: where the cascades fold (`saturate(fold)^4`), the open sea stands up to 0.24 m higher - in the grid and in the search's `WT_SEA_H` (`wt_foam_lift`, the two long cascades). Not in the CPU twin.
-- **The choppy sea seen right** (2026-12-01, the owner's "spiky patterns close by"; `VIBE_OLD_SEA=1` restores the previous, `scene.water_fft.y` 1 instead of 2, `wt_sea_new` in the shaders). Found at the test beach (`1722 22.8 552`, yaw 1.571, `VIBE_TEST_WATER_WIND=10`): saw-toothed shards along the surf's fronts and the cascades' crests - the grid's 8 px triangles were the drawn surface (its hit was taken as it is), and the shading sampled the cascades at the DISPLACED place while the grid had moved each point sideways (choppy x 2), so light and shape disagreed; the long cascades' slopes stayed at full strength on the last 150 m where their height is faded out. Now: (1) `water_waves.glsl ww_fft_undisplace` - the undisplaced point u with u + k D(u) = x (two fixed-point steps; `ww_fft_height_at` the height there); the hit's `WT_SEA_H` uses it, and (2) within 150 m the grid's hit is only the start - three secant steps on `WT_SEA_H` along the ray (kept where |f| < 5 cm; at a fold the grid's hit stays); (3) the water pass (`terrain_rm_main_water.glsl`) samples slope and fold at u, the two long cascades weighted by the hit's coast fade (`wt_fft_k`, handed over in the hit record's y: 1 + 0.4 k); (4) slope variance (LEAN / Toksvig, which the reference does not have): `water_sim.comp` mode 3 writes the slope's square into the gradient picture's w (was the height, unread), its mips give E[s^2]; `ww_fft_slope_var` sums E[s^2] - E[s]^2 per cascade and the glint's alpha^2 takes it (the screen-space normal spread less that), so waves smaller than a pixel widen the lobe instead of sparkling. The grid's foam lift uses the two long cascades as the hit does. The spectrum, cascades, gains and the far sea are unchanged. Where the refine does not converge (a bore's near-vertical face, a fold) the pixel goes to the bracketing 6 + 4 step search instead of the grid's triangle (those were the remaining vertical teeth on a surf front). Same day: **the sea's foam** (`terrain_rm_main_water.glsl`, the shore band) was the lake's Voronoi cell lace - round holes of one size, polka dots on the swash; at the sea (x `wt_seak`) it is now `wt_foam_tex` (noise streaks, veins, clumps) carried in two phases by the solver's to-and-fro (else a drift down the wind) and stretched along it, soft-thresholded by the amount and broken into rafts by a slow noise; lakes and the river keep the cell lace. **The cross-hatch round rocks in the water**: the stochastic cut-out over an object in the water (`wt_ob_t`, IGN threshold) was not averaged away because water pixels (gbuffer1.b 0.66) keep little history in `taa.frag` / `taau.frag`; the cut-out's water pixels now write 0.63 (full history) - not enough in other views, so the cut-out is gone: **the water over an object, blended** - where an object stands in the water the water pass stores its light (rgb) and what of the object comes through (1 - a) into the terrain hit record (binding 64, not read again that frame) with a frame stamp and the water's distance (w = -1 - n, n = (frame & 15) + 16 T8 + 4096 dm; whole numbers) and draws nothing; the deferred pass (`deferred_lighting.frag`, new `main` round `dl_main`; binding 32 = that picture, `deferred_lighting.cpp`, `terrain_water_pass.cpp terrain_hit_view`) lays it over the lit object (`lit T + water`) where that pixel lies behind the water's surface (not the gun drawn over it). `VIBE_OLD_SEA=1`: the stochastic cut-out. Not handled: the low-resolution terrain path (its pixels are not the deferred pass's - the stamp does not guard that). Checked with `VIBE_TEST_ANIM_TIME=100` at the test beach: one shot, no teeth, foam in streaky patches, the hatch resolved to a faint grain.
+- **The choppy sea seen right** (2026-12-01, the owner's "spiky patterns close by"; `VIBE_OLD_SEA=1` restores the previous, `scene.water_fft.y` 1 instead of 2, `wt_sea_new` in the shaders). Found at the test beach (`1722 22.8 552`, yaw 1.571, `VIBE_TEST_WATER_WIND=10`): saw-toothed shards along the surf's fronts and the cascades' crests - the grid's 8 px triangles were the drawn surface (its hit was taken as it is), and the shading sampled the cascades at the DISPLACED place while the grid had moved each point sideways (choppy x 2), so light and shape disagreed; the long cascades' slopes stayed at full strength on the last 150 m where their height is faded out. Now: (1) `water_waves.glsl ww_fft_undisplace` - the undisplaced point u with u + k D(u) = x (two fixed-point steps; `ww_fft_height_at` the height there); the hit's `WT_SEA_H` uses it, and (2) within 150 m the grid's hit is only the start - three secant steps on `WT_SEA_H` along the ray (kept where |f| < 5 cm; at a fold the grid's hit stays); (3) the water pass (`terrain_rm_main_water.glsl`) samples slope and fold at u, the two long cascades weighted by the hit's coast fade (`wt_fft_k`, handed over in the hit record's y: 1 + 0.4 k); (4) slope variance (LEAN / Toksvig, which the reference does not have): `water_sim.comp` mode 3 writes the slope's square into the gradient picture's w (was the height, unread), its mips give E[s^2]; `ww_fft_slope_var` sums E[s^2] - E[s]^2 per cascade and the glint's alpha^2 takes it (the screen-space normal spread less that), so waves smaller than a pixel widen the lobe instead of sparkling. The grid's foam lift uses the two long cascades as the hit does. The spectrum, cascades, gains and the far sea are unchanged. Where the refine does not converge (a bore's near-vertical face, a fold) the pixel goes to the bracketing 6 + 4 step search instead of the grid's triangle (those were the remaining vertical teeth on a surf front). Same day: **the sea's foam** (`terrain_rm_main_water.glsl`, the shore band) was the lake's Voronoi cell lace - round holes of one size, polka dots on the swash; at the sea (x `wt_seak`) it is now `wt_foam_tex` (noise streaks, veins, clumps) carried in two phases by the solver's to-and-fro (else a drift down the wind) and stretched along it, soft-thresholded by the amount and broken into rafts by a slow noise; lakes and the river keep the cell lace. **The cross-hatch round rocks in the water**: the stochastic cut-out over an object in the water (`wt_ob_t`, IGN threshold) was not averaged away because water pixels (gbuffer1.b 0.66) keep little history in `taa.frag` / `taau.frag`; the cut-out's water pixels now write 0.63 (full history) - not enough in other views, so the cut-out is gone: **the water over an object, blended** - where an object stands in the water the water pass stores its light (rgb) and what of the object comes through (1 - a) into the terrain hit record (binding 64, not read again that frame) with a frame stamp and the water's distance (y = -1 - n, n = (frame & 15) + 16 T8 + 4096 dm, whole numbers; the light in x z w - y is the marker because no other record has y < 0, while w holds a water pixel's coast distance, negative on the swash's sheet: with the marker in w those pixels were read as overlays whenever their number matched the frame, a different set every frame - the owner's flashing strip along the swash; `VIBE_DEBUG_WATER_OVER=1` paints the overlay magenta) and draws nothing; the deferred pass (`deferred_lighting.frag`, new `main` round `dl_main`; binding 32 = that picture, `deferred_lighting.cpp`, `terrain_water_pass.cpp terrain_hit_view`) lays it over the lit object (`lit T + water`) where that pixel lies behind the water's surface (not the gun drawn over it). `VIBE_OLD_SEA=1`: the stochastic cut-out. The owner's "flashing where the waves hit the beach, like an LED strip" (owner's pose `1732.11 24 562.05`, yaw -1.235, pitch -0.636, time 13.954). An object point must also stand 0.3 m over the ground's own height there (`terrainM_lod(Po.xz)`), else it is the bed. The flashing itself was the overlay's marker (see the record above: y now, was w) - checked with two consecutive frames, clock held: 36,500 pixels changed by > 40 / 255 before, 230 after, and `VIBE_DEBUG_WATER_OVER=1` paints nothing on the beach. Changed on the way, no effect on this flash: the sea's water under 0.4 m widens the glint (`a2 += 0.08 (1 - smoothstep(0.03, 0.4, depth)) wt_seak`); the lamps' glint tests the strongest lamp instead of a random pick each frame; the swash's share of a beach puddle takes a wide lobe of the same energy for the sun (`terrain_rm_main_gi.glsl`); a pre-pass point at or behind the patch terrain's ground along the ray is the ground, not an object. The swash ended at the river mouth in a straight line (the surf's weight `wt_surf_k` faded along x = const over 40 m, and the sheet's hit was on above a weight of 0.5): the fade is now 100 m along and 60 m across with both edges wobbled by sines (CPU twin `water_fx.cpp surf_weight` the same), and the sheet's height is multiplied by the weight (`terrain_raymarch.frag` THE SWASH OVER THE SAND), so it reaches less far up the sand as it fades. Not handled: the low-resolution terrain path (its pixels are not the deferred pass's - the stamp does not guard that). Checked with `VIBE_TEST_ANIM_TIME=100` at the test beach: one shot, no teeth, foam in streaky patches, the hatch resolved to a faint grain.
 - **Checked** (one look each, 1280 x 720 test window, render scale 0.5): the river bank by the stone bridge (`33 22 312`); rain on the cobbles at the castle lake (`-31 22.7 33.5`, `VIBE_TEST_WET=1`: wet dark cobbles, a puddle in a hollow mirroring the sky; the joints' pattern needs the displacement's height byte, which is off until the screen-space displacement rewrite lands); the castle lake from the owner's spot and two steeper looks at its bank (lilies, reeds and a tree's shade there: the bed in the shallows NOT verified in a picture); the rapid (`800 46 406`: the stream wider, pebbles under clear water, the stripes fewer and broken - some banding remains far up the stream); the confluence (`850 30 505`); the sea at 18 m/s from 9 m (`2200 30 616`: choppy surface from the grid, no gaps at the frame's edges). Costs (`gpu-passes`; other sessions' test copies may have shared the GPU): `water_grid` under 0.05 ms (not listed), the terrain pass at sea 0.58 ms, lake 1.48, rapid 2.14 (earlier figures 0.54 / 1.42 / 2.08). NOT checked: the lamps' glint (the night look at the station faced the road, no water in view); the light inside the water from the fog volume (no view with shafts); growth under water and the bed's relief in a close look; the low eye at 18 m/s (`2200 22.6 616`: the eye 1.7 m above the mean level lies under the swell's crest there, and the shader's rule then skips both the grid and the search - a flat sea is drawn; a trough-level eye in a gale is left as it was); motion vectors under a pan on the grid sea (the pan run was that low-eye view); the beach's swash; snow at the waterline; the mesh rocks' growth reaching the displacement (the mesh height feed is in the `ssdm*` files, not touched).
 
 ## White water as lace, the stream's banks, the bed from scanned sets (2026-11-26, late)
@@ -2408,8 +2438,32 @@ called in the frame before `jeep_tick`).
 - **The road graph** (`npc/road_graph.h|.cpp`): every highway line (the course closed, the castle lane, the south highway, the
   ramps, the side roads) as nodes ~8 m apart, joined where a line's open end lies within 25 m of another (160 m when nothing is
   nearer); Dijkstra; `lane_points` puts a route on the right-hand lane (1.9 m on the highways, 1.4 on the side roads, the middle
-  of a ramp or the one-lane castle lane). Ramps are taken both ways (their point order is not known to be their way). For
+  of a ramp or the one-lane castle lane). Ramps are ONE-WAY (2026-12-01; `medic_world.cpp` / `quarry.cpp` give them in their
+  driving order from `highway::ramp_line`, R4 and R3 reversed): no route takes one against the traffic. For
   anything else that must drive somewhere by road.
+- **Routes stay on the asphalt** (2026-12-01, the owner: "ambulances coming from the skyscraper go through the terrain at
+  the intersection"). Causes: (1) every open line end was joined to the nearest NODE of any other line within 25 m, else
+  160 m - so the tower's and the hospital's side roads' far ends, at their car parks' gates, were joined across the land to
+  the highway 70 m east, a shortcut Dijkstra took; (2) a T was a square corner between nodes up to 4 m along the highway,
+  and the drives' smoothing (`make_drive`, three passes of a +-7.5 m mean) cut it over the verge. Now (`road_graph.cpp`):
+  an end joins only a road it TOUCHES (within the two asphalt half widths + 1.5 m of the other's centre line, `LineIn::half_w`
+  = 5.5 x the line's width, and within 3.5 m in height); there it gets a TURN for each way along the other road that is not
+  a U-turn - a curve every ~3 m along a quadratic Bezier from the end, cornered at the end's foot on the other's centre line,
+  to a node put on it 10 m (a square T) .. 30 m (a merge) from the foot; the lane offset goes over along it. An end at the
+  other's end is joined straight; an end that touches nothing stays open. A one-way line only gets the turns its way allows.
+  `make_drive` (medic, quarry) smooths with +-2.5 m now. The commuters' pure-pursuit look-ahead (`commute.cpp step_drive`)
+  is cut so the path turns no more than ~17 degrees up to the target. Check: `RoadGraph::off_road` (every edge sampled
+  every metre against every line's asphalt; logged at start with each end's join under `VIBE_LOG_MEDIC` /
+  `VIBE_LOG_ROADFIT`); test `tests/test_medic.cpp` "every edge lies on a road". Hook `VIBE_LOG_ROADFIT=1`
+  (`medic_world.cpp road_fit_log`): every NPC car passing within 45 m of the tower's or hospital's T - how far its middle
+  comes beyond the asphalt (`highway::nearest`), worst per pass. `highway::hospital_road_line()` is new.
+  Route log: `RoadGraph::routes / no_routes / backwards_steps` (every 2 s under `VIBE_LOG_MEDIC` / `VIBE_LOG_QUARRY`), and a
+  warning `[medic] / [quarry] no legal route from .. to ..` whenever a drive finds no legal way. NOTHING THEN DRIVES ACROSS
+  THE LAND (`RoadGraph::route_toward`: the way to the reachable road point nearest the goal instead): an ambulance with no
+  legal way to a case hands it to the next free one (the dispatcher tries them nearest first; none: the case is given up);
+  an ambulance or a lorry with no legal way home / to its drop drives to that nearest point and stands there (`stranded`)
+  until no player sees it (`VehicleSpace::seen`, 350 m), then is put back in its bay / comes in again at the yard, empty.
+  Test: `test_medic.cpp` "a goal with no legal way".
 - **In the game** (`vk_engine/medic_world.cpp`, state `vk_engine/state/medic.h`): every body that falls (`corpse_spawn`:
   players, NPC people, soldiers) is reported (`medic_corpse_fell`; `Corpse::medic_case`); a body with an open case is not
   cleared after 25 s (`medic_keeps_corpse`, at most 15 min; on a client 10 min); the bodies' places follow the ragdoll. The
@@ -2428,12 +2482,67 @@ called in the frame before `jeep_tick`).
   balconies (slab, glass balustrade, rail) on the south and north faces, a stone plinth, two brick stair cores on the north
   face, cooling towers, a louvred plant screen and a mast on the roof, solar panels on the wing, the canopy's beams, capitals,
   rooflight, gutter and downpipes (`detail()`).
+- **Nobody but a soldier holds a rifle** (2026-12-01, "the medical personnel running towards the dead have guns"): `npc_pose`
+  armed whoever ran (`Pose::Run`) - meant for the soldiers on their run, it also armed a paramedic running to somebody wounded
+  and a commuter running away scared. Now the rifle goes with the dress: running and `Dress::Soldier`. The paramedics carry a
+  defibrillator case and a medical bag (`Item::Toolbox`, `Item::Bag`).
 - **Uniforms**: the paramedics are `npc::Dress::Medic` (npc.h): `people_look` gives a high-vis yellow-green jacket and dark green
   trousers and sets the look's row 3 a to -1, which `shaders/people.glsl people_medic_bands` reads: two silver reflective
   bands round the jacket, two round the legs, at fixed heights in the body's own space.
 - **Not done / not checked**: a wounded person lies still as the dead do (no hurt clip, no sitting up); the paramedics do not avoid things and walk straight; the ambulance
-  does not avoid the traffic (the traffic avoids it); ramps both ways; seen in two stills only.
-- Hooks: `VIBE_LOG_MEDIC=1`, `VIBE_TEST_MEDIC=<frame>[,<0 dead|1 wounded>[,<m ahead>]]`, `VIBE_MEDIC_CAM=1|hold` (the eye by the work  when the paramedics reach a body), `VIBE_NO_MEDIC=1`, speed `VIBE_NPC_FAST`. A body: `VIBE_TEST_RAGDOLL=<frame>` (the player's own).
+  does not avoid the traffic (the traffic avoids it); seen in two stills only.
+- Hooks: `VIBE_LOG_MEDIC=1`, `VIBE_TEST_MEDIC=<frame>[,<0 dead|1 wounded>[,<m ahead>]]`, `VIBE_MEDIC_CAM=1|hold|walk` (the eye by the work - walk: by the stretcher being carried to it -  when the paramedics reach a body), `VIBE_NO_MEDIC=1`, speed `VIBE_NPC_FAST`. A body: `VIBE_TEST_RAGDOLL=<frame>` (the player's own).
+
+## One space for every vehicle: no vehicle passes through another (2026-12-01)
+
+- **Why** (the owner: "Ambulances can drive through cars. Let other cars move out of the way. And no ghosting. Never."):
+  five systems moved vehicles each for itself - the world's traffic, station cars and buses (`npc.cpp`), the commuters
+  (`commute.cpp`), the ambulances (`medic.cpp`: they slid along their drive through everything), the quarry's lorries
+  (`quarry.cpp`: they saw only each other), the players' physical cars - and several rules let a vehicle drive on THROUGH
+  what held it (the commuters' "stuck 40 s / 90 s: drives on through for 6 s", the bus's "stood 40 s: on through it,
+  slowly"), so overlaps were by design.
+- **`npc/vehicle_space.h|.cpp`** (vibe_core; tests `tests/test_vehicle_space.cpp`): outlines on the ground (middle, yaw, half
+  length / width from `car_kinds.h`, height, velocity, flags siren / physical / parked / person) under a key `vs_key(VSys,
+  index)`, in a 16 m hash grid. Every system puts its own vehicles in it each step (`World::set_space` - also the commuters -,
+  `Medic::set_space`, `Quarry::set_space`; null, the default and the tests', changes nothing). Queries: **the guard**
+  `may_move` (a move into anything the vehicle is not in already, or deeper into what it is in, is refused: every
+  system's integrator undoes it and the vehicle stands - World `drive()`, commuters `step_drive` near and far, ambulances
+  and lorries `drive_step`); **the look** `sweep` along a vehicle's own way (first touch, the other's speed along it;
+  moving others swept over a horizon - gap acceptance for passing) with `follow_speed`; **sirens** `siren_for` (a siren
+  behind on its way within 120 m and 6 m of its line, or coming toward it) and `siren_near`; `free` (spawn / put-on
+  places); `seen` (the players' eyes and view directions); `overlaps` (the check).
+- **Rules now**: ambulances follow whatever is on their way and, siren on, pass down the middle (1.25 m left) when that
+  strip is free or in the other lane (3.8 m) when nothing comes within the passing time, else wait behind; back in once
+  their lane is clear beside and ahead. Everything else makes way for a siren: the traffic as for the police (to its
+  shoulder; within 45 m behind it stops there), commuters 1.2 m right and slow / stopped (not in the car park) and hold
+  at a give-way line while a siren is within 90 m, lorries 1.1 m right (on a one-lane road or in the yard they only
+  stop). Nobody stops while still in the siren's way (the ambulance marks what its look meets: `mark_in_way` /
+  `in_way` - it rolls on moving over, and does not hold at a junction) nor for a siren that itself stands (a first run
+  had everything round a held-up ambulance stopped for it: a jam nobody could leave). Lorries follow everything. Deadlocks: a commuter stood 40 s leaves the road (home) when no player can see it,
+  in sight it waits; a bus stood 40 s with nobody within 250 m is put on along its lane past the hold-up where there is
+  room; a world car blocked by the guard 60 s, unseen, leaves the road (as A JAM); ambulances (30 s) and lorries
+  (60 s) unseen are put on along their drive where there is room and nobody sees. Spawns ask `free` (world respawn,
+  also unseen; commuters leaving home; a taken lorry's replacement).
+- **In the game** (`vk_engine/vehicle_space_world.cpp`, its state file-local): on the stepping machine, every frame
+  (`npc_tick`) the players' cars (all of `jeep_all_` that stand somewhere, flag physical) and players on foot are put in
+  it, the eyes set, the systems given it (`vspace_tick`); after the systems stepped `vspace_check`. A client's systems
+  are replicas: nothing is given to them. Physical crashes with the player's car stay as they were (`cars_collide`).
+  Hooks: `VIBE_NO_VSPACE=1` (off, as before), `VIBE_LOG_OVERLAP=1` (each new overlapping pair deeper than 5 cm, and every
+  600 frames a census: NPC with NPC, with a player's car), `VIBE_LOG_SIREN=1` (once a second each siren and what is
+  ahead of it on its way: distance, side offset, speed), `VIBE_SIREN_CAM=1` (the eye goes 16 m behind the first
+  ambulance with its siren on), `VIBE_TEST_YIELD=1` (once that ambulance is on the course, three 9 m/s cars are
+  put 80 / 110 / 140 m ahead of it in its lane; with `VIBE_SIREN_CAM` the `--screenshot` is taken the moment one of them
+  stands 2 m or more right of the ambulance's line within 40 m ahead).
+- **People on foot are in the space too** (`VSys::People`: this world's people - not those getting into or out of their car
+  at its door, nor those inside a bus -, the commuters walking to and from the tower, the paramedics): the guard keeps
+  every vehicle out of them and the check counts a vehicle in one. This world's walkers are also put outside the other
+  systems' vehicles after each step (`keep_out_of_vehicles`), a commuter on foot waits rather than walk into a vehicle
+  (`walk_on_clear`; a parked one he may brush, 4 cm), and the commuters' cars brake for him. A station car that has
+  waited 3 s for somebody standing in its way makes him STEP ASIDE (`Agent::aside`: off its way to the nearer side, then
+  on with what he did); after 20 s its rough look ahead (a straight box, which also met people beside a curving way)
+  gives way to the guard - it rolls only where it touches nobody (before, it drove on through them).
+- **Not done**: no horn sound; a station car does not reverse to get round somebody; the ambulance does not reverse to
+  get round a blockage; a jam in a player's sight waits rather than resolves.
 
 ## A release ships packed assets (2026-12-01)
 
@@ -2665,3 +2774,88 @@ submerged bed and no algae above the line, no beach debris rule. The rules here 
   (keep that share of the shoals' candidates, default 0.008: shoals all round a test camera), `VIBE_TEST_KELP=1` (kelp on
   any bed of its depth). Test views: under water `1750 16.5 552` yaw 1.571; the skerry's tidal bands from `1757 21.5 586`
   yaw 1.97 pitch -0.08 (sea rocks' places: `VIBE_LOG_SEA_ROCKS=1`).
+
+## The crowd: running from shots, hiding, gathering round a body (2026-12-01)
+
+Behaviour rules of the NPC simulation for every person of `npc::World` (station staff, locals, travellers,
+the pavilion's, the airfield's and the quarry's people, bus riders, hikers) - not the soldiers at their duty
+(runners, guards, drill), who keep their own. Host-authoritative; the rules are plain functions in
+`npc/crowd.h`, applied in `npc/npc.cpp` "THE CROWD".
+
+- **Threats** (`World::threat`: place, dB at 1 m, kind): every shot fired (`combat.cpp fire_projectile` - the
+  player's and, through it, every remote player's), every blast (`fx.cpp spawn_explosion`), a car crash
+  (`car_damage.cpp` sets `CarDamageState::crash_seq`, `npc_world.cpp` passes it on), somebody falling dead
+  (`World::kill`, and every new ragdoll from `set_bodies`). AA guns are not threats (the airfield's background).
+- **Hearing**: spreading + 0.01 dB/m + what is between - `set_hearing` is the sound environment's probe
+  (`sound_occlusion`, the listener's own cabin/room taken off): the nearest 48 people per threat are probed,
+  the rest count as half hidden. A burst's next rounds from the same place (within 10 m, 0.8 s) only keep the
+  fear up (no probes). Seen (line loses < 8 dB): a shooter within 60 m, a body falling within 60 m.
+- **Fear -> mood**: Alert (>= 0.15: stops, turns to the sound - `st_scared` then `look_far`; a seated or busy
+  person only looks), Hide (>= 0.45: crouched, `st_scared` over the upper body, back to the threat), Flee
+  (>= 0.70: runs to a node of its site further from the threat, never past it, preferring nodes out of the
+  threat's line (probe); off a site over the land, steering round roads/water; then hides there). Panic
+  spreads to who sees somebody run (18 m). Fear holds 4 s, then decays (tau 25 s); Hide -> Alert < 0.30,
+  Alert -> calm < 0.06; calm people get their day back (`crowd_resume`: think afresh, bus riders back to the stop).
+- **Cars**: on the road within 150 m (blast 400) the driver puts his foot down (v_want x1.3 for 20 s); on the
+  station's ways it stops for 15 s. Commuters walking to/from the tower run the rest of their walk (`Commute::scare`).
+- **Gathering**: per body (`set_bodies`, the game's ragdolls every 0.5 s; ids = ragdoll handles) after 30 - 90 s
+  and 20 s without a shot within 200 m, one curious person (calm, within 70 m) every 2 - 6 s, up to 1 + 1 per 10 s,
+  at most 9: a golden-angle ring 2.2 - 4.8 m out, facing the body - looking, a phone (`st_phone_dial`), pointing,
+  a knee down (`wk_plant`), shaken (`st_upset`). Paramedics within 14 m (`set_make_room`: Medic-dressed views):
+  the ring is 2.2 m wider and leaves 60 degrees each side of their way clear, nobody kneels. Body gone or 2.5 - 5
+  minutes stood: back to their day. A new shot scatters them.
+- **Network**: `View::mood` (Mood in 3 bits + manner in 3), NPC wire format 8 (31 bytes a view), protocol 23.
+  Screams (`engine/scream_synth.h`, `assets/sounds/scream_1..3.wav` written on first use) are played on every
+  machine where a view turns to Flee (3 in 5, budgeted).
+- **Hooks**: `VIBE_LOG_CROWD=1` (events + counts every 60 frames), `VIBE_CROWD_CAM=station|stop[,m[,h]]` (eye
+  held at the forecourt / busiest bus stop), `VIBE_TEST_FIRE=<frame>` (a shot from there),
+  `VIBE_TEST_CROWD_KILL=<frame>` (the nearest person shot dead), `VIBE_NPC_FAST=<n>` to reach the gathering.
+
+## Every road vehicle can be driven (2026-12-01)
+
+The owner: "make sure we can drive every car, also from NPCs". Getting in is the same Use key and the same
+three steps as before (jeep.cpp "EVERY CAR CAN BE DRIVEN": ask - `npc_take_car`, decide - `npc_host_take`,
+make - `npc_car_make`), now for every vehicle that is shown as an NPC car and stands or barely rolls
+(`npc::kTakeSpeed`, 1.5 m/s - a car on the road stops for somebody on foot in its lane):
+- **The NPC world's cars** (traffic, the station's, parked ones): as before. Their people are put out and the
+  car taken from them is a threat to the crowd (`npc::Threat`, kind Crash, 120 dB at the car: they run).
+- **Commuters' cars** (`npc::Commute::can_take / take`, through `npc::World::take_car` for view numbers
+  `kMaxAgents .. kMaxViews`): parked at the tower or stopped on the road. The driver runs (the crowd's
+  `scared` run): from the road 25 m off to the left, at the car park back into the tower; one at work goes home
+  another way when he would come out. The day goes on from home.
+- **Ambulances** (`npc::Medic::can_take / take`): its case goes back to the dispatcher (the nearest free one
+  takes it), it is out of the service `Medic::kTakenFor` (300 s) far under the world, then a new one stands in
+  its bay. Its siren and light bar: **G**, the rebindable "Vehicle function" key (`Action::Vehicle`, in Controls; `car_work_tick`; `police_place` and `siren_audio_tick` show / sound
+  them for every players' ambulance with `JeepState::siren` on). Its engine sound is the van's
+  (`assets/sounds/engines/ambulance.txt`).
+- **Quarry lorries** (`npc::Quarry::can_take / take`): taken with their load; out of the fleet 300 s, then a
+  new one comes in by the yard's in-lane. The body: the same **G** raises / lowers it (up in 6 s while it stands, down in
+  8 s), the load pours out of the tail past half-way with grit. `quarry_place_loads` draws every players'
+  tipper's body from `JeepState::tip / load` (room for every lorry of the fleet to become one). Handling and
+  entry rows `tipper` in `npc/car_handling.h` (the truck's ladder frame, cage-driven; the climb into the cab).
+- **The shuttle bus** (a twelfth car kind `npc::kBus`, protocol 24; `car_look` now % 21): `tools/bus/make_bus.py`
+  also writes its car folder - `body.mesh` (the shuttle with its door shut and, where the front lounge bench was, a
+  driver's place: two forward seats, a dashboard over a leg well, pedals, a column), `steering.mesh`, `car.json`
+  (seat, hip, pedals, hub, lamps, one collision box, the exits by the driver and at the door); its materials are
+  renamed to the cars' (`CAR_MAT`). `bus.mesh` for the NPC bus is unchanged. In the game it is loaded with the
+  other kinds (12.5 t, rear-driven, six slow gears, 2800 rpm, the bus's engine sounds; handling row `bus`, a stiff
+  shell; entry variant 3, no hinged doors and no bonnet / wing pieces - its damage is the cage's dents) and then
+  kept out of `jeep_all_` as `bus_model_`: a taken bus is a new copy of it (`npc_car_make`). It has no lent model,
+  so `npc_take_car` reaches the NPC bus's view directly (along its side). `npc::World::take_car` -> `bus_taken`:
+  everybody on it gets off by the door at once (at a stop on to his work, elsewhere back on foot to his stop), the
+  bus is gone `kBusTakenFor` (300 s) - the service runs one fewer - and `respawn` brings a new bus.
+A view that is an ambulance or a lorry: `npc_service_of` (from `medic_->view0` / `quarry_->view0`). A copy of
+the host's world hides a taken one at once (`MedicState::gone`, `QuarryState::gone`, `npc_gone_` for the
+commuters) until the host's state has it away. A long vehicle is reached anywhere along its side (the nearest
+point of its middle line). Paint: an ambulance white, a lorry orange, the military police olive.
+When the player gets out the vehicle stays where it is, a players' car (`jeep_all_`) - nothing takes it back.
+- **Network: protocol 22**. `NpcCarTaken::agent` is two bytes (the high byte in `Event::b[1]`, at most
+  `net::kMaxTakeView`); `CarState::extra` / `PackedCar` (48 bytes): bit 0 the siren, bits 1..4 the body up,
+  5..7 the load.
+- **Network: protocol 24** adds the bus kind (above).
+- Hooks: `VIBE_TEST_ENTER=<car|commuter|ambulance|tipper|bus>[,<frame>[,<throttle>[,<frames>]]]` - the player is
+  put beside the nearest one that stands, at its door 70 frames later, presses Use, drives (an ambulance with its
+  siren, a tipper then raises its body); `[enter] OK <kind>` / `[enter] FAIL <kind>: why`. Not with
+  `VIBE_TEST_HOLD`. `VIBE_TEST_CAR_WORK=<frame>`: the driven car's siren on / body up at that frame.
+- Tests: `tests/test_medic.cpp` (an ambulance taken: another takes the case, a new one later), `tests/anim/test_net.cpp`
+  (a taken view number over one byte crosses the wire).

@@ -104,10 +104,12 @@ float sea_weight(float x, float z) {
 // (the surf's weight: 0 on the river mouth's banks - terrain_rm_water.glsl wt_surf_k, keep in step)
 float surf_weight(float x, float z) {
     if (!globe::current().home || x < 1450.0f || x > 2300.0f || std::abs(z - 610.0f) > 200.0f) return 1.0f;
-    const float w = 1.0f - glm::smoothstep(35.0f, 70.0f, std::abs(z - mouth_y(x)));
+    const float wa = 9.0f * std::sin(x * 0.071f + 0.7f) + 5.0f * std::sin(x * 0.19f + z * 0.05f);
+    const float w = 1.0f - glm::smoothstep(30.0f, 90.0f, std::abs(z - mouth_y(x)) + wa);
     if (w <= 0.0f) return 1.0f;
     static const float xc = coast_x();
-    return 1.0f - w * (1.0f - glm::smoothstep(xc + 105.0f, xc + 145.0f, x));
+    const float wb = 18.0f * std::sin(z * 0.043f + 1.3f) + 9.0f * std::sin(z * 0.11f + x * 0.05f);
+    return 1.0f - w * (1.0f - glm::smoothstep(xc + 75.0f, xc + 175.0f, x + wb));
 }
 constexpr float kSwK[5]    = { 0.015708f, 0.034907f, 0.041888f, 0.048332f, 0.052360f };
 constexpr float kSwF[5]    = { 0.0937143f, 0.2142082f, 0.3162719f, 0.3835667f, 0.4790747f };

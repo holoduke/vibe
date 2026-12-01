@@ -393,7 +393,8 @@ def seat(x, y):
     for xo in (-0.12, 0.12): cyl(CHROME, (x + xo, y - 0.385, FL + 1.04), (x + xo, y - 0.35, FL + 0.97), 0.010, 6, caps=False)
 
 
-def bus():
+def bus(driver=False):
+    """driver: the drivable car's body (body.mesh) - a driver's place in front instead of the lounge bench and console."""
     # ---- the skin
     emit_grid(SP, SN, body_cell)
     caps()
@@ -462,6 +463,7 @@ def bus():
                 rbox(METAL, (sx * (HXI - 0.06), y - 0.10, FL + 0.10), (sx * HXI, y + 0.08, FL + 0.40), 0.015, 2)   # its wall plate
     # the lounge benches: rear-facing at the front (where a driver once sat), forward-facing at the back
     for sy in (1, -1):
+        if driver and sy > 0: driver_place(); continue
         yb, yf = (3.40, 3.90) if sy > 0 else (-3.90, -3.40)
         rbox(WHITE, (-0.83, yb, FL), (0.83, yf, FL + 0.37), 0.04, 3)
         rbox(FABRIC, (-0.80, yb + 0.02, FL + 0.37), (0.80, yf - 0.02, FL + 0.45), 0.035, 2)
@@ -559,6 +561,99 @@ def door(open_):
             cyl(CHROME, (HW - SKIN - 0.06, ye, FL + 0.55), (HW - SKIN - 0.06, ye, FL + 1.35), 0.014, 8)
 
 
+# ============================================================ the drivable bus (2026-12-01)
+# The owner: "make sure we can drive every car". When a player takes the shuttle it becomes one of the
+# players' cars (vk_engine/jeep.cpp, car kind "bus" in npc/car_kinds.h): assets/bus/car.json, body.mesh,
+# wheel.mesh, steering.mesh like every car folder. Its body is the same shuttle with the door shut and,
+# where the front lounge bench was, a driver's place: a forward-facing driver's seat on the left and one
+# beside it, a dashboard under the windscreen with a screen and a leg well, two pedals, a steering column
+# (the wheel itself is steering.mesh, placed by the game at "steering_hub"). The materials are renamed to
+# the cars' (jeep.cpp kSMats: s_paint takes the paint, s_glass breaks, s_light / s_light_red are the
+# lamps).
+DRV_X, DRV_Y = -0.45, 3.45                 # the driver's seat (Blender), its cushion's top at FL + 0.44
+HUB = (DRV_X, 3.86, 1.50)                  # the steering wheel's middle (Blender)
+
+
+def driver_place():
+    seat(DRV_X, DRV_Y)
+    seat(-DRV_X, DRV_Y)
+    rbox(METAL, (DRV_X - 0.20, DRV_Y - 0.25, FL), (DRV_X + 0.20, DRV_Y + 0.15, FL + 0.31), 0.02, 2)        # their pedestals
+    rbox(METAL, (-DRV_X - 0.20, DRV_Y - 0.25, FL), (-DRV_X + 0.20, DRV_Y + 0.15, FL + 0.31), 0.02, 2)
+    # the dashboard: high over a leg well, a screen on its top, a lit edge; a toe board under it
+    rbox(WHITE, (-0.84, 3.98, FL + 0.55), (0.84, 4.36, FL + 0.98), 0.05, 3)
+    box(LCD, (-0.70, 4.04, FL + 0.98), (0.70, 4.30, FL + 0.984))
+    box(CYAN, (-0.80, 3.976, FL + 0.90), (0.80, 3.98, FL + 0.915))
+    rbox(DARK, (-0.84, 4.16, FL), (0.84, 4.36, FL + 0.55), 0.02, 2)
+    for x, w in ((DRV_X + 0.11, 0.05), (DRV_X - 0.08, 0.07)):                                               # accelerator, brake
+        rbox(BLACK, (x - w, 4.06, FL + 0.06), (x + w, 4.12, FL + 0.24), 0.01, 1)
+    # the steering column from the dash to the wheel
+    cyl(BLACK, (DRV_X, 4.10, FL + 0.70), (HUB[0], HUB[1] + 0.06, HUB[2] - 0.03), 0.035, 12)
+
+
+def steering():
+    """The steering wheel at the origin, in its own plane (Blender XZ), its axis along Blender Y (the
+    game's z): a rim, three spokes, a hub - the game spins it and tilts it to the column."""
+    R, N = 0.20, 32
+    for i in range(N):
+        a0, a1 = TAU * i / N, TAU * (i + 1) / N
+        cyl(BLACK, (R * math.cos(a0), 0.0, R * math.sin(a0)), (R * math.cos(a1), 0.0, R * math.sin(a1)), 0.017, 8, caps=False)
+    for a in (math.radians(-90), math.radians(30), math.radians(150)):
+        cyl(METAL, (0.0, 0.0, 0.0), (R * math.cos(a), 0.0, R * math.sin(a)), 0.012, 6, caps=False)
+    cyl(BLACK, (0.0, -0.02, 0.0), (0.0, 0.03, 0.0), 0.055, 16)
+    box(CYAN, (-0.03, -0.022, -0.01), (0.03, -0.020, 0.01))
+
+
+CAR_MAT = {WHITE: 's_paint', BLACK: 's_paint_dark', DARK: 's_paint_dark', GLASS: 's_glass', TGLASS: 's_glass',
+           CHROME: 's_metal', STEEL: 's_metal', METAL: 's_metal', RED: 's_red', YELLOW: 's_yellow',
+           SEAT: 's_seat', FABRIC: 's_seat', LIGHT: 's_light', LED_W: 's_light', LAMP_R: 's_light_red',
+           CYAN: 's_blue', BLUE: 's_blue', LCD: 's_gauge', LIGHT_C: 's_gauge', FLOORM: 's_dash', FLOOR2: 's_dash'}
+
+
+def write_car(name):
+    """As write(), with the cars' material names (several of ours to one of theirs: merged)."""
+    merged = {}
+    for g, v in G.items(): merged.setdefault(CAR_MAT.get(g, 's_paint_dark'), []).extend(v)
+    with open(os.path.join(OUT, name), 'w') as f:
+        for g, v in merged.items():
+            f.write('mesh %s %d\n' % (g, len(v) // 3))
+            for p, n, uv in v:
+                f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
+    return sum(len(v) for v in merged.values()) // 3
+
+
+def car_json():
+    import json
+    g = lambda x, y, z: [round(x, 4), round(z, 4), round(-y, 4)]        # Blender -> game
+    hip = g(DRV_X, DRV_Y + 0.02, FL + 0.49)
+    j = {
+        "comment": "the shuttle bus as a players' car (tools/bus/make_bus.py). engine frame: +y up, front = -z, +x = right; metres. body.mesh origin = on the ground under the middle of the wheelbase",
+        "wheel_radius": WR, "wheel_width": 0.29, "wheelbase": 2 * AXLE, "track": 2 * 1.04,
+        "wheel_mesh_axle_axis": [1, 0, 0],
+        "wheels": {"front_left": g(-1.04, AXLE, WR), "front_right": g(1.04, AXLE, WR), "rear_left": g(-1.04, -AXLE, WR), "rear_right": g(1.04, -AXLE, WR)},
+        "seat_driver": [hip[0], round(hip[1] + 0.52, 4), hip[2]],
+        "seat_passenger": [-hip[0], round(hip[1] + 0.52, 4), hip[2]],
+        "hip_driver": hip,
+        "legs": 0.0,
+        "pedal_gas": g(DRV_X + 0.11, 4.09, FL + 0.16),
+        "floor_y": FL,
+        "foot_rest": [round(DRV_X - 0.20, 4), round(-4.02, 4)],
+        "seat_back_deg": 9.0,
+        "steering_hub": g(*HUB),
+        "steering_axis": [0.0, 0.34202, 0.93969],
+        "steering_tilt_deg": 20.0,
+        "steering_mesh_axis": [0, 0, 1],
+        "headlights": [g(-0.90, Y1 - 0.05, 0.99), g(0.90, Y1 - 0.05, 0.99)],
+        "tail_lights": [g(-0.90, Y0 + 0.05, 0.99), g(0.90, Y0 + 0.05, 0.99)],
+        "exit_left": g(-2.05, DRV_Y, 0.0),
+        "exit_right": g(2.05, 0.5 * (DOOR0 + DOOR1), 0.0),
+        "bounds_min": [-HW - 0.06, 0.30, -Y1], "bounds_max": [HW + 0.06, 3.26, -Y0],
+        "collision_boxes": [
+            {"name": "body", "center": [0.0, 1.68, 0.0], "half_extents": [HW - 0.02, 1.30, Y1 - 0.05]},
+        ],
+    }
+    with open(os.path.join(OUT, 'car.json'), 'w') as f: json.dump(j, f, indent=2)
+
+
 def stats(name, n): print('%-16s %6d triangles' % (name, n))
 
 
@@ -619,3 +714,9 @@ bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'bus.blend'))
 G.clear()
 stop()
 stats('stop.mesh', write('stop.mesh'))
+# the drivable bus (above, "the drivable bus"): its body, steering wheel and car.json
+G.clear()
+bus(driver=True); door(False)
+stats('body.mesh', write_car('body.mesh')); G.clear()
+steering(); stats('steering.mesh', write_car('steering.mesh')); G.clear()
+car_json()

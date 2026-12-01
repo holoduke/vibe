@@ -31,6 +31,8 @@
 
 namespace vibe::npc {
 
+class VehicleSpace;
+
 // The hospital's ways, in world coordinates (hospital.col's `bay`, `out`, `in`, `stop`, `door`, `apron`).
 struct MedicSite {
     std::vector<glm::vec4> bays;       // where each ambulance stands (the middle of its wheelbase, on the ground) and its yaw (facing out)
@@ -89,12 +91,21 @@ public:
     void set_ground(std::function<float(float, float)> height);
     // The fleet in its bays, all ready.
     void populate();
+    // THE SHARED SPACE (npc/vehicle_space.h; null: none - the ambulances see nothing, as tests may want):
+    // the ambulances are in it, follow whatever is on their way, go past it down the middle or in the other
+    // lane when that is free (siren on), and are never moved into anything (the guard).
+    void set_space(VehicleSpace* space);
 
     // THE AUTHORITY'S. A new case at `pos`; its number (> 0), or 0 when there is no service.
     uint32_t report(glm::vec3 pos, CaseKind kind);
     void     move_case(uint32_t id, glm::vec3 pos);     // the body slid: where it lies now
     void     cancel(uint32_t id);                       // the body is gone: nothing to fetch
     bool     open_case(uint32_t id) const;              // still to be dealt with
+    // THE AUTHORITY'S. Ambulance k taken by a player (it stands or barely rolls: kTakeSpeed): its case goes
+    // back to the dispatcher, it is out of the service for kTakenFor s - then a new one stands in its bay.
+    static constexpr float kTakenFor = 300.0f;
+    bool     can_take(int k) const;
+    bool     take(int k);
 
     // Authority: steps in fixed steps. Replica: moves its clock (views blend).
     void update(float dt);

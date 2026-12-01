@@ -293,6 +293,7 @@ add_library(vibe_core STATIC
     src/npc/road_graph.cpp
     src/npc/medic.cpp
     src/npc/quarry.cpp
+    src/npc/vehicle_space.cpp
     src/engine/car_damage.cpp
     src/engine/cage_car.cpp
     src/engine/car_entry.cpp
@@ -447,6 +448,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/weather_shelter.cpp
     src/engine/vk_engine/glass.cpp
     src/engine/vk_engine/skin_blur.cpp
+    src/engine/vk_engine/tps.cpp
     src/engine/vk_engine/vegetation.cpp
     src/engine/vk_engine/veg_impostor.cpp
     src/engine/vk_engine/clutter_shadow.cpp
@@ -485,11 +487,13 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/gpu_decals.cpp
     src/engine/vk_engine/prim_stats.cpp
     src/engine/vk_engine/part_impostor.cpp
+    src/engine/vk_engine/objects.cpp
     src/engine/vk_engine/chr_occl.cpp
     src/engine/vk_engine/plant_gpu.cpp
     src/engine/vk_engine/multiplayer.cpp
     src/engine/vk_engine/npc_world.cpp
     src/engine/vk_engine/medic_world.cpp
+    src/engine/vk_engine/vehicle_space_world.cpp
     src/engine/vk_engine/quarry.cpp
     src/engine/vk_engine/npc_hits.cpp
     src/engine/vk_engine/ui_gamehud.cpp

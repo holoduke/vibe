@@ -717,7 +717,15 @@ void VulkanEngine::tick_rain_audio(float rain) {
     // the open jeep) let the open air back in. In a room it is the roof and the windows: quieter, duller.
     float tone_g = 1.0f, tone_hz = 20000.0f;
     if (sound_env_ && !sound_env_->occl_off) {
-        if (sound_env_->cabin) { const float o = sound_env_->cabin_open; tone_g = 0.85f + 0.15f * o; tone_hz = std::exp(glm::mix(std::log(2400.0f), std::log(20000.0f), o)); }
+        // (a cabin: the cabin's own rule, as for everything outside - sound_occlusion.h - with the roof's
+        // drumming on top, never duller than the drumming. 2026-12-01: it was x 0.85, -17 dBFS in the Rain
+        // preset, 11 - 20 dB over the driver's own engine; now about -24 in a closed car, under the engine at speed)
+        // (the driver in any view: the rain round the camera behind the car is the rain on the driver's roof)
+        if (sound_env_->cabin || sound_env_->own_car) {
+            const sound_occl::Result r = sound_occl::outside_at_ear_in_cabin(sound_env_->cabin_open);
+            tone_g = (std::min)(r.gain * sound_space::kRainRoofDrum, 1.0f);
+            tone_hz = (std::max)(r.cutoff_hz, sound_space::kRainRoofHz);
+        }
         else if (sound_env_->room) { tone_g = 0.40f; tone_hz = 1500.0f; }
     }
     for (int i = 0; i < 2; ++i) {

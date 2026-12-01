@@ -400,10 +400,15 @@ float wt_sea_k(vec2 xz) {
 // water_fx.cpp surf_weight (keep in step).
 float wt_surf_k(vec2 xz) {
     if (rm_far_chart() || xz.x < 1450.0 || xz.x > 2300.0 || abs(xz.y - 610.0) > 200.0) return 1.0;
-    float w = 1.0 - smoothstep(35.0, 70.0, abs(xz.y - wt_mouth_y(xz.x)));
+    // (2026-12-01, the owner's pose by the mouth: the swash ended in a straight line - the fade ran along x = const
+    //  over 40 m. Now over 100 m and 60 m across, both edges wobbled (sines, so the CPU twin water_fx.cpp
+    //  surf_weight is the same): the sheet thins out along the beach instead of stopping in a line)
+    float wa = 9.0 * sin(xz.x * 0.071 + 0.7) + 5.0 * sin(xz.x * 0.19 + xz.y * 0.05);
+    float w = 1.0 - smoothstep(30.0, 90.0, abs(xz.y - wt_mouth_y(xz.x)) + wa);
     if (w <= 0.0) return 1.0;
     float xc = wt_coast_x();
-    return 1.0 - w * (1.0 - smoothstep(xc + 105.0, xc + 145.0, xz.x));
+    float wb = 18.0 * sin(xz.y * 0.043 + 1.3) + 9.0 * sin(xz.y * 0.11 + xz.x * 0.05);
+    return 1.0 - w * (1.0 - smoothstep(xc + 75.0, xc + 175.0, xz.x + wb));
 }
 // The swell fades out toward the coast by the depth under the water level, always faster than
 // the water gets shallow: a trough never drops below the bed and a crest never floods the beach

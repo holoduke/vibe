@@ -43,7 +43,7 @@ bool VulkanEngine::skin_blur_wanted() const {
         if (a.id && a.drawn && glm::distance(a.eye, eye) < 25.0f) return true;
     if (mp_) for (const MpAvatar& a : mp_->avatars)
         if (a.id && a.drawn && glm::distance(a.eye, eye) < 25.0f) return true;
-    return body_front_;
+    return body_front_ || tps_active();      // (third person: the own face and hands seen from outside - tps.cpp)
 }
 
 void VulkanEngine::render_skin_blur(VkCommandBuffer cmd) {

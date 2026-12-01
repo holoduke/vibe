@@ -385,6 +385,7 @@ AudioEngine::Heard AudioEngine::Impl::spatial_update(Spatial& s, glm::vec3 pos, 
     s.node.dsp.set(P::Send, s.send);
 
     h.gain = s.heard; h.distance = d; h.cutoff_hz = hz; h.doppler = s.doppler; h.pan = e.pan; h.send = s.send; h.occlusion = s.occ; h.between = s.between;
+    h.out_rms = s.node.dsp.out_rms();
     return h;
 }
 
@@ -822,6 +823,7 @@ bool AudioEngine::voice_heard(uint32_t h, Heard& out) const {
     const Impl::Spatial& s = *sp->second;
     out.gain = s.heard; out.distance = glm::distance(s.at, impl_->ear); out.cutoff_hz = std::exp(s.occ_lhz);
     out.occlusion = s.occ; out.between = s.between; out.doppler = 1.0f;
+    out.out_rms = s.node.dsp.out_rms();
     return true;
 }
 

@@ -15,7 +15,7 @@
 //            parking bay - wait for their people and leave again; a few stand parked.
 //
 // MULTIPLAYER. One machine is the AUTHORITY: it calls update(). It serialises the state a few
-// times a second (serialize(): 30 bytes a view, wire format 7 - no bones or clips: place, heading, speed, pose, act, style); the others apply() what they receive and
+// times a second (serialize(): 31 bytes a view, wire format 8 - no bones or clips: place, heading, speed, pose, act, style, mood); the others apply() what they receive and
 // call update() too, which for them only moves the clock that views() blends two states with.
 // Nothing here depends on frame rate or on who is watching: the same seed and the same number
 // of steps give the same world (tests/test_npc.cpp).
@@ -27,9 +27,11 @@
 
 #include <glm/glm.hpp>
 
+#include "npc/crowd.h"
+
 namespace vibe::npc {
 
-constexpr int   kMaxAgents = 230;              // (100 until 2026-11-26: the pavilion and the launch pad got people of their own; 160 until 2026-11-27: the airfield's)
+constexpr int   kMaxAgents = 230;             // (100 until 2026-11-26: the pavilion and the launch pad got people of their own; 160 until 2026-11-27: the airfield's)
 // THE COMMUTERS (2026-12-01, npc/commute.h): up to kMaxCommuters cars with their drivers, between the
 // airfield / the service station and the tower. Their views come after the agents': a commuter k has the
 // car view kMaxAgents + 2k and the person view kMaxAgents + 2k + 1 (fixed numbers, so a renderer's
@@ -105,6 +107,7 @@ struct View {
     float     yaw = 0.0f;        // radians; 0 looks toward -z, as the player's
     float     speed = 0.0f;      // m/s (negative: a car reversing)
     uint8_t   item = 0;          // a person: what it carries (low four bits) and has set down (high four): Item
+    uint8_t   mood = 0;          // a person: THE CROWD (npc/crowd.h) - Mood in the low three bits, its manner in the next three (mood_of, manner_of)
 };
 
 // The road: a closed course of `length` metres. at(s) gives the centre line's point and its
@@ -254,6 +257,11 @@ public:
     void set_walkers(const std::vector<glm::vec3>& feet);
     // The players' cars near the road (the authority's, given every frame): see Obstacle.
     void set_obstacles(const std::vector<Obstacle>& obs);
+    // THE SHARED SPACE (npc/vehicle_space.h; null - the default, and the tests' - none): this world's cars and the
+    // commuters' are registered in it every step, are never moved into anything in it (the guard: whatever the
+    // rules of the road say, nothing passes through another vehicle, a player's car or a player on foot), make
+    // way for any siren in it, and are put somewhere only where it is free.
+    void set_space(class VehicleSpace* space);
     // STRUCK (the authority's): something hit that car - its velocity changes by `dv` (world,
     // m/s) and it turns by `spin` (rad/s). What goes along the car changes its speed, the rest
     // slides it sideways and dies away; after a hard knock its driver stands a few seconds
@@ -261,6 +269,25 @@ public:
     bool push_car(int id, glm::vec3 dv, float spin);
     // Tests: every police car's siren on (and it stays on), or off.
     void set_sirens(bool on);
+
+    // THE CROWD (npc/crowd.h; npc.cpp "THE CROWD"). The authority's; a replica ignores them.
+    // A shot, a blast, a crash: everybody near hears it (and sees it) and is frightened by it - taken in
+    // at the next step. (kill() makes a Fall of its own where the person stood.)
+    void threat(const Threat& t);
+    // What is between a threat and somebody's ear: the dB it takes (the game: the sound environment's
+    // probe, engine/sound_occlusion.h). Without it every line is clear.
+    void set_hearing(std::function<float(glm::vec3 from, glm::vec3 ear)> loss_db);
+    // The bodies lying in the world now (the game's ragdolls; the same id for the same body): a new one
+    // is somebody fallen - after a while the curious gather round it; one no longer there is taken away
+    // - they go back to their day.
+    struct Body { uint32_t id = 0; glm::vec3 pos{0.0f}; };
+    void set_bodies(const std::vector<Body>& bodies);
+    // Where paramedics are (and their stretchers): those round a body make room for them.
+    void set_make_room(const std::vector<glm::vec3>& pts);
+    struct CrowdCount { int calm = 0, alert = 0, fleeing = 0, hiding = 0, gathering = 0, bodies = 0, threats = 0, cars_spooked = 0, commuters_running = 0; };
+    CrowdCount crowd_count() const;
+    // The crowd's events since the last call (threats heard, moods changed, gatherings): a line each.
+    std::string crowd_log();
 
     // Authority: steps the world in fixed steps for the time passed. Replica: moves its clock.
     void update(float frame_dt);

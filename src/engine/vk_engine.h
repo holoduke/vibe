@@ -49,6 +49,8 @@
 
 struct ImFont;      // Dear ImGui (HUD fonts)
 
+#include "engine/object_field.h"
+#include <functional>
 namespace vibe {
 namespace tricol { struct Mesh; }   // (game/tri_collision.h)
 enum class HudMode : int;          // (vk_engine/hud_mode.h)
@@ -1480,6 +1482,7 @@ private:
         bool          corpse = false;                  // drawn as a body on the ground: head, no weapon
         float         npc_phase = 0.0f;                // seconds into the loop it plays (npc_world.cpp)
         bool          unarmed = false;                 // nothing in the hands (the station's people: npc_world.cpp)
+        bool          own = false;                     // the local player's own body seen in third person (tps.cpp): weapon_offset is its animator's
         float         face[8] = {};                    // the face's expression now (npc_world.cpp kEmotions: smile, wide, furrow, cheek, nose, jaw, brow, lid), eased
         float         face_pack = 0.0f;                // ... the mouth's part of it for the shader (player_body.cpp -> cube_skin.vert)
         uint32_t      person = 0;                      // who this is (0: a player's soldier) and how dressed (npc::Dress): the face, outfit, colours - player_body.cpp people_look
@@ -1509,6 +1512,9 @@ private:
     void medic_views(std::vector<npc::View>& views);                 // (npc_tick) its ambulances and paramedics after the NPC world's views
     void medic_place_stretchers();                                   // (npc_tick) the stretchers' drawn parts
     void medic_obstacles(std::vector<npc::Obstacle>& obs) const;     // (jeep.cpp npc_feed_obstacles) the traffic keeps clear of them
+    // ---- One space for every vehicle (vehicle_space_world.cpp; npc/vehicle_space.h; its state is that file's). ----
+    void vspace_tick(const std::vector<glm::vec3>& feet, const std::vector<glm::vec3>& eyes, const std::vector<glm::vec2>& eye_dirs);   // (npc_tick) the players in it, the systems given it
+    void vspace_check();                                             // (npc_tick, after the systems stepped) VIBE_LOG_OVERLAP
     // ---- Ragdolls (ragdoll.cpp): a killed player's body, handed to the physics. ----
     static constexpr int kCorpseParts = 11;
     struct Corpse {
@@ -1594,6 +1600,19 @@ private:
     int  body_bone(const char* name) const;
     void update_player_body(float dt);
     void draw_player_body(VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam);
+    // ---- Third person (tps.cpp; state: vk_engine/state/tps.h). T toggles, middle mouse swaps the shoulder. ----
+    glm::vec3 player_eye_drawn_{0.0f};                 // the player's own eye this frame (interpolated), also when the camera is elsewhere
+    bool tps_active() const;                           // the setting is on and the player is on foot / swimming
+    void tps_keys(const InputFrame& in);               // (loop_handle_keys) T, the shoulder; VIBE_TEST_TPS
+    bool tps_camera(glm::mat4& view);                  // (compute_frame_view) the camera behind the body; false: first person
+    glm::vec3 tps_camera_pos() const;
+    bool tps_body_frame(float& yaw, float& pitch);     // (update_player_body) which way the body faces and aims; false: first person
+    void tps_after_pose(glm::vec3 eye, float yaw, float pitch);      // (update_player_body) what draws the body this frame
+    struct TpsState;
+    TpsState* tps_ = nullptr;                          // made on first use (tps.cpp), freed by destroy_player_body
+    void tps_destroy();
+    bool tps_draw_body(VkCommandBuffer cmd, const glm::mat4& vp);      // (world_render) the body + what it holds; false: first person
+    glm::vec3 shot_aim(glm::vec3& origin);             // where a shot leaves and its direction: the eye along the view, or (third person) toward what the crosshair is on
 
     bool prev_weapon_key_[3]{};
     bool airstrike_click_ = false;
@@ -2500,6 +2519,7 @@ private:
     bool      body_seated_ = false;              // the player's body is in a car's seat this frame
     JeepState* jeep_ = nullptr;                  // the car that is simulated (the one last got into)
     std::vector<JeepState*> jeep_all_;           // all of them; the others stand where they were left
+    JeepState* bus_model_ = nullptr;             // the shuttle bus's car (assets/bus): not one of jeep_all_ - the model a taken bus is copied from (jeep.cpp npc_car_make)
     void jeep_positions(std::vector<glm::vec3>& out) const;    // where the posed cars stand (grass_trail.cpp)
     JeepState* jeep_load(const std::string& dir, const std::string& json, const glm::vec3* paint = nullptr);
     void      jeep_park(JeepState& J, glm::vec3 pos, float yaw);
@@ -2560,6 +2580,7 @@ private:
     // taken are events; the host's NPC world decides, every machine shows it.
     float     npc_gone_[npc::kMaxViews] = {};
     void      npc_set_ground();                   // (npc_world.cpp: the open land, for the hikers)
+    void      npc_crowd_show(float dt);           // (npc_world.cpp THE CROWD: screams, VIBE_LOG_CROWD, VIBE_CROWD_CAM, VIBE_TEST_CROWD_KILL)
     //                // seconds an agent is not shown here although the copy of the host's world still has it (a replica: shot or taken a moment ago)
     std::vector<net::NpcCarTaken> npc_taken_;     // the NPC cars that became players' cars, in the order of their numbers
     std::vector<net::NpcCarTaken> npc_taken_wait_; // ... told of before the ones in front of them
@@ -2576,6 +2597,9 @@ private:
     void      rocket_net_send();                       // (rocket.cpp) ours, to the others: on the button, then every 2 s while it counts or flies
     bool      npc_host_take(int agent, uint32_t taker);              // (jeep.cpp) the authority lets the car go and tells everybody
     bool      npc_car_make(const net::NpcCarTaken& t);               // (jeep.cpp) ... and every machine makes it one of the players' cars
+    int       npc_service_of(int agent, int& k) const;              // (jeep.cpp) a view that is an ambulance (1) or a quarry lorry (2), its number k; 0 neither
+    void      car_work_tick(JeepState& J, float dt, bool driven, bool key = false);   // (jeep.cpp) the vehicle function key (G, Action::Vehicle): an ambulance's siren, a tipper's body; its load
+    void      npc_enter_test(InputFrame& in);                       // (jeep.cpp) VIBE_TEST_ENTER=<kind>: to the nearest vehicle of that kind, in, and away
     void      npc_taken_tick(float dt);
     void      car_audio_tick(float dt);          // (jeep.cpp) the engines' sound: the player's car and the nearest others
     // The surroundings for the ear: how much echo where the listener stands, and whether a hill
@@ -2725,6 +2749,20 @@ private:
     // GPU visibility of the mesh parts (mesh_part_cull.cpp; state: vk_engine/state/mesh_part_cull.h).
     struct PartCullState;
     PartCullState* pcull_ = nullptr;
+    // Object fields (vk_engine/objects.cpp, engine/object_field.h): many objects of a few shared kinds, streamed by map cell.
+    struct ObjectsState;
+    ObjectsState* objects_ = nullptr;
+    struct ObjInst;
+    using ObjFill = std::function<void(glm::ivec2 cell, float cell_m, std::vector<objf::Inst>& out)>;
+    struct ObjDraw { const CastleMeshGpu* proto = nullptr; const glm::vec4* consts = nullptr; glm::mat4 xf{1.0f}; glm::vec3 lo{0.0f}, hi{0.0f}; int lod = -1; };
+    std::vector<collision::AABB> obj_cols_;      // the solid ones near the player
+    int  objects_add_kind(const char* name, std::vector<game::LevelMesh>& meshes, bool collide);
+    int  objects_add_layer(float cell_m, float load_r, ObjFill fill);
+    void objects_test_setup();
+    void objects_poll();
+    const std::vector<ObjDraw>& objects_visible(float lod_scale, float half_h, float lod_px);
+    const std::vector<ObjDraw>& objects_near_rt() const;
+    void objects_destroy();
     void cull_mesh_parts(VkCommandBuffer cmd);
     bool part_cull_draw(VkCommandBuffer cmd, const CastleMeshGpu* gp, bool shadow);
     void destroy_part_cull();

@@ -17,7 +17,7 @@ uint64_t fnv1a(const void* data, size_t n, uint64_t h) {
     for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; }
     return h;
 }
-constexpr uint32_t kCacheVersion = 5;      // bump when the levels are made another way (4: the halving chain, eight levels; 5: loose pieces pruned from the first level)
+constexpr uint32_t kCacheVersion = 6;      // bump when the levels are made another way (4: the halving chain, eight levels; 5: loose pieces pruned from the first level; 6: a step that will not go is tried with a later step's error)
 constexpr size_t   kMinTris = 64;           // a mesh under this keeps its one list
 constexpr size_t   kFloorTris = 24;         // no level under this many triangles
 // The error each step may make at most, as a share of the mesh's size (meshopt_simplifyScale):
@@ -51,21 +51,32 @@ MeshLods build_mesh_lods(const Vertex* verts, size_t vertex_count, const uint32_
         const size_t target = std::max<size_t>(3 * kFloorTris, (prev / 2) / 3 * 3);
         if (target >= prev) break;
         const unsigned opts = meshopt_SimplifyPermissive | (k >= kPruneFrom ? meshopt_SimplifyPrune : 0u);
+        // A STEP THAT WILL NOT GO (2026-12-01): a rough surface (a boulder whose every vertex stands off the mean
+        // shape) cannot lose half its triangles within the first steps' small errors, and the chain ended there -
+        // with NO level at all for a 7 680-triangle stone. The step is tried again with the error of the step two
+        // further on, then four: the level it gives is coarse for its place in the chain, but its error is recorded
+        // and it is only picked where that error is under the pixel limit (pick_mesh_lod).
         float e = 0.0f;
-        size_t n = meshopt_simplifyWithAttributes(out.data(), src.data(), src.size(), &verts[0].position.x, vertex_count, sizeof(Vertex),
-                                                  &verts[0].normal.x, sizeof(Vertex), w, 5, nullptr, target, kStepMaxErr[k], opts, &e);
+        size_t n = 0;
         bool use_welded = false;
+        for (int lk = k; ; lk += 2) {
+        const float lim = kStepMaxErr[lk < kMeshLods ? lk : kMeshLods - 1];
+        e = 0.0f; use_welded = false;
+        n = meshopt_simplifyWithAttributes(out.data(), src.data(), src.size(), &verts[0].position.x, vertex_count, sizeof(Vertex),
+                                                  &verts[0].normal.x, sizeof(Vertex), w, 5, nullptr, target, lim, opts, &e);
         if (n > target + target / 2) {                     // (it would not go: try the welded mesh)
             float e2 = 0.0f;
             const size_t n2 = meshopt_simplify(out_w.data(), src_w.data(), src_w.size(), &verts[0].position.x, vertex_count, sizeof(Vertex),
-                                               target, kStepMaxErr[k], k >= kPruneFrom ? meshopt_SimplifyPrune : 0u, &e2);
+                                               target, lim, k >= kPruneFrom ? meshopt_SimplifyPrune : 0u, &e2);
             if (n2 >= 3 && n2 < n - n / 5) { n = n2; e = e2; use_welded = true; }
         }
         if (n > prev - prev / 5 && k < kPruneFrom) {        // (made of many loose pieces - road paint, kerbs, slats: let the ones under the error go)
             float e3 = 0.0f;
             const size_t n3 = meshopt_simplify(out_w.data(), src_w.data(), src_w.size(), &verts[0].position.x, vertex_count, sizeof(Vertex),
-                                               target, kStepMaxErr[k], meshopt_SimplifyPrune, &e3);
+                                               target, lim, meshopt_SimplifyPrune, &e3);
             if (n3 >= 3 && n3 < n) { n = n3; e = e3; use_welded = true; }
+        }
+        if ((n >= 3 && n <= prev - prev / 5) || lk >= kMeshLods - 1 || lk >= k + 4) break;
         }
         // (not worth a level of its own unless it is a fifth fewer than the one before; nothing
         //  further will go either)

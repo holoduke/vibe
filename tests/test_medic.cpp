@@ -1,7 +1,10 @@
 // The ambulance service (src/npc/medic.h) and the road graph it plans on (src/npc/road_graph.h).
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "npc/medic.h"
@@ -26,9 +29,40 @@ npc::MedicSite site() {
 }
 std::vector<npc::RoadGraph::LineIn> roads() {
     npc::RoadGraph::LineIn a, b;
+    a.half_w = 5.5f; a.lane = 1.9f;
+    b.half_w = 3.0f; b.lane = 1.4f;
     for (int i = 0; i <= 200; ++i) a.pts.push_back(glm::vec3(25.0f + 10.0f * float(i), 0.0f, 0.0f));
-    for (int i = 1; i <= 30; ++i) b.pts.push_back(glm::vec3(1000.0f, 0.0f, -6.0f - 10.0f * float(i)));
+    // (a side road as highway.cpp makes them: its first point 7 m from the highway's middle)
+    for (int i = 0; i < 30; ++i) b.pts.push_back(glm::vec3(1000.0f, 0.0f, -7.0f - 10.0f * float(i)));
     return { a, b };
+}
+
+float L0x(float z) { return 0.002f * z * z * 0.05f; }      // (t_roads: the highway's x at z)
+
+// The game's T (highway.cpp build_south_highway): a highway bending through it, a side road leaving it square
+// from 7 m out to a car park's gate 70 m away, a second one 136 m along whose gate end lies 70 m from the
+// highway too, and a one-way ramp merging onto it.
+std::vector<npc::RoadGraph::LineIn> t_roads() {
+    std::vector<npc::RoadGraph::LineIn> L(4);
+    L[0].half_w = 5.5f; L[0].lane = 1.9f;
+    for (int i = 0; i <= 100; ++i) {                    // (south from z = -200 to 600, a gentle bend east)
+        const float z = -200.0f + 8.0f * float(i);
+        L[0].pts.push_back(glm::vec3(0.002f * z * z * 0.05f, 0.0f, z));
+    }
+    auto side = [&](npc::RoadGraph::LineIn& S, float z0) {
+        S.half_w = 3.0f; S.lane = 1.4f;
+        const float x0 = 0.002f * z0 * z0 * 0.05f;
+        for (float d = 7.0f; d <= 70.0f; d += 4.0f) S.pts.push_back(glm::vec3(x0 - d, 0.0f, z0));
+    };
+    side(L[1], 100.0f);
+    side(L[2], 236.0f);
+    L[3].half_w = 2.5f; L[3].lane = 0.0f; L[3].oneway = true;      // (a ramp coming in from the east onto the highway, heading south)
+    for (int i = 0; i <= 20; ++i) {
+        const float u = float(i) / 20.0f;
+        const float z = 300.0f + 80.0f * u;
+        L[3].pts.push_back(glm::vec3(0.002f * z * z * 0.05f + 9.0f * (1.0f - u) + 7.0f * (1.0f - u) * (1.0f - u), 0.0f, z));
+    }
+    return L;
 }
 
 }  // namespace
@@ -47,6 +81,131 @@ TEST_CASE("road graph: lines joined at their ends, routes along them", "[medic]"
     const std::vector<glm::vec3> lp = g.lane_points(path);
     REQUIRE(lp.size() == path.size());
     CHECK(lp[2].z > 1.0f);
+}
+
+TEST_CASE("road graph: every edge lies on a road, side roads join only where they touch", "[medic]") {
+    npc::RoadGraph g;
+    g.build(t_roads());
+    INFO(g.describe_joins());
+    // every edge, sampled every metre, within some road's asphalt
+    glm::vec3 w(0.0f);
+    CHECK(g.off_road(&w, 1.0f) < 0.05f);
+    // the side roads' first ends and the ramp's last end join; their gate ends (70 m from the highway) do not
+    CHECK(g.joins() == 3);
+    CHECK(g.components() == 1);
+    // into the first side road from the north and from the south, and out of it both ways: each drive's lane
+    // points stay on the asphalt (a car's middle at least 0.5 m inside its edge: where the side road's rounded end meets the
+    // highway's edge, 5.5 .. 7 m from its middle, there is no more room for a lane 1.4 m off the middle)
+    glm::vec3 worst_at(0.0f);
+    auto inside = [&](const std::vector<glm::vec3>& lp) {
+        float worst = -1e9f;
+        const auto L = t_roads();
+        for (const glm::vec3& p : lp) {
+            float best = 1e9f;
+            for (const auto& l : L)
+                for (size_t i = 0; i + 1 < l.pts.size(); ++i) {
+                    const glm::vec2 a(l.pts[i].x, l.pts[i].z), b(l.pts[i + 1].x, l.pts[i + 1].z), q(p.x, p.z), ab = b - a;
+                    const float t = std::clamp(glm::dot(q - a, ab) / glm::dot(ab, ab), 0.0f, 1.0f);
+                    best = std::min(best, glm::length(q - (a + ab * t)) - l.half_w);
+                }
+            if (best > worst) { worst = best; worst_at = p; }
+        }
+        return worst;
+    };
+    const glm::vec3 gate(L0x(100.0f) - 70.0f, 0.0f, 100.0f), north(L0x(-150.0f), 0.0f, -150.0f), south(L0x(500.0f), 0.0f, 500.0f);
+    for (const auto& [from, to] : { std::pair{ north, gate }, std::pair{ south, gate }, std::pair{ gate, north }, std::pair{ gate, south } }) {
+        std::vector<int> path; float len = 0.0f;
+        REQUIRE(g.route(g.nearest(from), g.nearest(to), path, &len));
+        // (no shortcut: at least the way along the roads)
+        CHECK(len > glm::distance(glm::vec2(from.x, from.z), glm::vec2(L0x(100.0f), 100.0f)) + 60.0f);
+        const float in_by = inside(g.lane_points(path));
+        INFO("from " << from.z << " to " << to.z << ": worst lane point at " << worst_at.x << ", " << worst_at.z << " (" << in_by << ")");
+        CHECK(in_by < -0.5f);
+    }
+    // the gate of the first side road to the gate of the second: by the highway, never across the land between
+    {
+        const glm::vec3 gate2(L0x(236.0f) - 70.0f, 0.0f, 236.0f);
+        std::vector<int> path; float len = 0.0f;
+        REQUIRE(g.route(g.nearest(gate), g.nearest(gate2), path, &len));
+        CHECK(len > 136.0f + 2.0f * 60.0f);
+    }
+    // the one-way ramp: from it onto the highway southward, but no way from the highway up it
+    {
+        const glm::vec3 ramp0 = t_roads()[3].pts.front();
+        std::vector<int> path;
+        REQUIRE(g.route(g.nearest(ramp0), g.nearest(south), path));
+        CHECK(inside(g.lane_points(path)) < 0.0f);
+        CHECK_FALSE(g.route(g.nearest(north), g.nearest(ramp0), path));
+        CHECK(g.take_route_log().find("no legal route") != std::string::npos);
+        // (every node to every other where a way exists: none of them takes a one-way line backwards)
+        for (int a = 0; a < int(g.size()); a += 7)
+            for (int b = 0; b < int(g.size()); b += 11)
+                if (g.route(a, b, path)) CHECK(g.backwards(path) == 0);
+        CHECK(g.backwards_steps() == 0);
+    }
+}
+
+TEST_CASE("road graph: a goal with no legal way - the path still keeps to the roads", "[medic]") {
+    // the T layout, and a road 400 m off that touches nothing (a goal there cannot be reached)
+    std::vector<npc::RoadGraph::LineIn> L = t_roads();
+    npc::RoadGraph::LineIn far;
+    far.half_w = 3.0f; far.lane = 1.4f;
+    for (int i = 0; i <= 20; ++i) far.pts.push_back(glm::vec3(400.0f + 8.0f * float(i), 0.0f, 100.0f));
+    L.push_back(far);
+    npc::RoadGraph g;
+    g.build(L);
+    CHECK(g.components() == 2);
+    const int from = g.nearest(glm::vec3(L0x(-150.0f), 0.0f, -150.0f)), to = g.nearest(glm::vec3(480.0f, 0.0f, 100.0f));
+    std::vector<int> path;
+    CHECK_FALSE(g.route(from, to, path));
+    bool partial = false;
+    REQUIRE(g.route_toward(from, to, path, partial));
+    CHECK(partial);
+    REQUIRE(path.size() > 1);
+    // every step an edge of the roads (neighbours along a line: under two node spacings apart) and every metre of it on the asphalt
+    for (size_t i = 1; i < path.size(); ++i) {
+        const glm::vec3 a = g.node(path[i - 1]).p, b = g.node(path[i]).p;
+        CHECK(glm::distance(a, b) < 16.1f);
+        for (int k = 0; k <= 8; ++k) CHECK(g.off_road_at(glm::mix(a, b, float(k) / 8.0f)) < 0.05f);
+    }
+    CHECK(g.backwards(path) == 0);
+    // it ends at the road point it can reach nearest the goal: on the highway abreast of it, not on the far road
+    CHECK(g.node(path.back()).line == 0);
+    CHECK(std::abs(g.node(path.back()).p.z - 100.0f) < 10.0f);
+    CHECK(g.take_route_log().find("nearest road point it can reach") != std::string::npos);
+    // an ambulance sent there: no way for any of them - the case is given up, nothing drives across the land
+    npc::Medic m;
+    REQUIRE(m.set_site(site()));
+    std::vector<npc::RoadGraph::LineIn> R = roads();
+    npc::RoadGraph::LineIn far2 = far;
+    for (glm::vec3& p : far2.pts) p.z = -900.0f;
+    R.push_back(far2);
+    m.set_roads(R);
+    m.set_ground([](float, float) { return 0.0f; });
+    m.populate();
+    REQUIRE(m.report(glm::vec3(480.0f, 0.0f, -903.0f), npc::Medic::CaseKind::Dead) > 0);
+    m.update(0.1f);
+    CHECK(m.ready() == 3);
+    CHECK(m.waiting() == 0);
+}
+
+TEST_CASE("an ambulance stops on the asphalt, also at a road's dead end", "[medic]") {
+    // (a body in the grass beyond the side road's far end, x = 1000 z = -297: the way ends at that end; 6 m on
+    //  from there was grass)
+    for (const glm::vec3 body : { glm::vec3(1003.0f, 0.0f, -310.0f), glm::vec3(600.0f, 0.0f, 25.0f) }) {
+        npc::Medic m;
+        REQUIRE(m.set_site(site()));
+        m.set_roads(roads());
+        m.set_ground([](float, float) { return 0.0f; });
+        m.populate();
+        REQUIRE(m.report(body, npc::Medic::CaseKind::Dead) > 0);
+        m.update(0.1f);
+        REQUIRE(!m.last_way().empty());
+        npc::RoadGraph g;
+        g.build(roads());
+        INFO("body at " << body.x << ", " << body.z << ": stops at " << m.last_way().back().x << ", " << m.last_way().back().z);
+        CHECK(g.off_road_at(m.last_way().back()) < -0.9f);
+    }
 }
 
 TEST_CASE("an ambulance fetches a body and is ready again", "[medic]") {
@@ -79,6 +238,35 @@ TEST_CASE("an ambulance fetches a body and is ready again", "[medic]") {
     CHECK(t_fetch < 200.0f);
     REQUIRE(t_ready > t_fetch);
     CHECK_FALSE(m.open_case(id));
+}
+
+TEST_CASE("an ambulance taken by a player: another takes its case, a new one comes later", "[medic]") {
+    npc::Medic m;
+    REQUIRE(m.set_site(site()));
+    m.set_roads(roads());
+    m.set_ground([](float, float) { return 0.0f; });
+    m.populate();
+    REQUIRE(m.can_take(0));
+    REQUIRE(m.take(0));
+    CHECK_FALSE(m.can_take(0));
+    CHECK(m.ready() == 2);
+    std::vector<npc::Medic::Unit> us;
+    m.update(0.1f); m.units(us);
+    REQUIRE(us.size() == 3);
+    CHECK(us[0].pos.y < -5000.0f);               // (out of the world: the game hides its view)
+    const uint32_t id = m.report(glm::vec3(800.0f, 0.0f, 14.0f), npc::Medic::CaseKind::Dead);
+    bool fetched = false;
+    for (int i = 0; i < 4000 && !fetched; ++i) {
+        m.update(0.1f);
+        for (const auto& d : m.take_done()) if (d.id == id) fetched = true;
+        m.units(us);
+        CHECK(us[0].pos.y < -5000.0f);           // (the taken one never went)
+    }
+    CHECK(fetched);
+    for (int i = 0; i < int(npc::Medic::kTakenFor * 10.0f) + 20; ++i) m.update(0.1f);
+    m.units(us);
+    CHECK(us[0].pos.y > -100.0f);                // (a new one stands in its bay)
+    CHECK(m.can_take(0));
 }
 
 TEST_CASE("the others follow the authority's ambulances", "[medic]") {

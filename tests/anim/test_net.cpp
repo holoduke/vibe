@@ -674,10 +674,11 @@ TEST_CASE("net: shots at NPCs and their cars taken are events that pass at once"
     CHECK_FALSE(taken_is_sane(bad, kMaxCars));
     bad = u; bad.p[1] = std::numeric_limits<float>::quiet_NaN();
     CHECK_FALSE(taken_is_sane(bad, kMaxCars));
-    // every agent the NPC world may have; one past the last is not
-    bad = u; bad.agent = uint8_t(vibe::npc::kMaxAgents - 1);
+    // every view that may be a car (protocol 22: commuters, ambulances, lorries - two bytes); one past the last is not
+    bad = u; bad.agent = uint16_t(vibe::npc::kMaxViews + 37);
     CHECK(taken_is_sane(bad, kMaxCars));
-    bad = u; bad.agent = uint8_t(vibe::npc::kMaxAgents);
+    CHECK(unpack_taken(pack_taken(bad)).agent == bad.agent);
+    bad = u; bad.agent = uint16_t(kMaxTakeView);
     CHECK_FALSE(taken_is_sane(bad, kMaxCars));
     // They are gameplay, as hits are: none waits for the picture, none is taken for a repeat
     // (two cars taken by one player carry the same sender).

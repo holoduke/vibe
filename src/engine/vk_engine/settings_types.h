@@ -803,15 +803,22 @@ struct RtSettings {
         // a reasonable default that recovers most lost detail without
         // ringing on edges. >1 looks deliberately punchy / over-sharpened.
         float compose_sharpen_strength = 0.916f;
-        // The view: vertical field of view (degrees; 80 = the value it always had, about 112
-        // across on a 16:9 screen) and the mouse's speed as a multiple of the built-in one.
+        // The view: field of view (fov_horizontal_deg, below) and the mouse's speed as a multiple
+        // of the built-in one.
         // Trees: below this size on screen (bounding radius, pixels) a tree is drawn as its
         // baked card instead of its mesh (veg_impostor.cpp). 7 = the old hand-over point.
         float tree_impostor_px = 24.0f;
         // How far trees and bushes are drawn (m). The view distance still caps it; 3800 = as far as that goes.
         float tree_draw_distance = 3800.0f;
         bool  site_labels = true;        // the sites' names on screen when seen from high up (sites.cpp)
-        float fov_deg    = 80.0f;
+        // The field of view as the angle ACROSS a 16:9 picture (degrees). The camera keeps the
+        // matching vertical angle on any screen, so a wider screen sees more at the sides.
+        // (2026-12-01: was `fov_deg`, a VERTICAL 80 - 112 across at 16:9, 128 on a 3440 x 1400
+        // screen: people beside you were stretched at the edges and the world looked far away.)
+        float fov_horizontal_deg = 90.0f;
+        float fov_vertical_deg() const {
+            return glm::degrees(2.0f * std::atan(std::tan(glm::radians(fov_horizontal_deg) * 0.5f) * (9.0f / 16.0f)));
+        }
         float mouse_sens = 1.0f;
         // FSR path only (AMD / no DLSS): the least the scene is rendered at, as a share of the
         // output size, whatever 'render_scale' says. FSR needs more pixels than DLSS to give a
@@ -936,6 +943,8 @@ struct GameSettings {
         bool  aircraft_bombs   = false;    // ... and drop bombs (off: fly-overs only)
         bool  aa_enabled       = false;    // anti-aircraft guns and missile launchers fire
         bool  player_body      = true;    // you see your own body, arms and legs
+        bool  third_person     = false;   // T: the camera over the shoulder, behind the body (tps.cpp)
+        bool  third_person_left = false;  // ... over the left shoulder (middle mouse swaps)
         bool  weapons_enabled  = true;    // the player can shoot / call airstrikes
 
         bool operator==(const GameSettings&) const = default;

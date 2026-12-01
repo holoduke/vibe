@@ -189,6 +189,8 @@ void VulkanEngine::spawn_explosion(glm::vec3 pos, float size, bool ground) {
     // burst: no crater, scorch decal or dust ring hanging in the air.
     if (ground && pos.y > std::max(sample_terrain_height(pos.x, pos.z), rt_.water_level) + 4.0f)
         ground = false;
+    // THE CROWD (npc/crowd.h): a blast frightens everybody far round (the host's world decides)
+    if (npc_) npc_->threat(npc::Threat{ pos, npc::crowd::kBlastDb + 10.0f * std::log10(std::max(size, 0.1f)), npc::ThreatKind::Blast });
     Explosion e{};
     e.pos = pos;
     e.size = size;

@@ -187,6 +187,7 @@ void VulkanEngine::CarDamageState::sound(WorldSound& world, AudioEngine& audio, 
         const float vol = crash ? glm::clamp(0.35f + 0.65f * (hard.closing - 4.0f) / 12.0f, 0.35f, 1.0f) : glm::clamp(0.25f + 0.15f * hard.closing, 0.25f, 0.85f);
         world.play_at(id, hard.p, vol, 0.10f, 0.05f);
         bang_wait = crash ? 0.15f : 0.4f;       // (a car held against a wall knocks, it does not rattle)
+        if (crash) { ++crash_seq; crash_p = hard.p; }      // (THE CROWD: people near look - npc_world.cpp)
         if (g_log()) log::infof("[car damage] sound: a %s at %.1f m/s, volume %.2f", crash ? "crash" : "knock", double(hard.closing), double(vol));
     }
     if (slid.slide > 1.2f && scrape_wait <= 0.0f) {

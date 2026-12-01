@@ -97,6 +97,7 @@ void VulkanEngine::loop_handle_keys(InputFrame& in, float frame_dt) {
     static const bool kTestAim = std::getenv("VIBE_TEST_AIM") != nullptr;
     body_aim_ = state_ == State::Playing && !terrain_edit_mode_ && gun_in_hand() && (in.alt_fire_held || kTestAim);
     if (state_ != State::Playing) last_pin_ = game::PlayerInput{};
+    tps_keys(in);                      // T: third person; middle mouse: the other shoulder (tps.cpp)
     if (in.fly_key && !prev_fly_key_ && state_ == State::Playing) {
         fly_mode_ = !fly_mode_;
         player_.velocity = glm::vec3(0.0f);
@@ -311,7 +312,8 @@ void VulkanEngine::loop_weapons_and_edit(InputFrame& in, float frame_dt) {
             float rps = rifle ? kRifleRps : std::max(0.0f, game_.fire_rate_rps);
             if (rps <= 0.0f) {
                 if (in.fire) {
-                    fire_projectile(player_.eye_position(), spread_shot_dir(player_.forward(), rifle), rifle);
+                    glm::vec3 o; const glm::vec3 d = shot_aim(o);      // (third person: toward what the crosshair is on - tps.cpp)
+                    fire_projectile(o, spread_shot_dir(d, rifle), rifle);
                 }
             } else if (in.fire_held) {
                 float interval = 1.0f / rps;
@@ -320,7 +322,8 @@ void VulkanEngine::loop_weapons_and_edit(InputFrame& in, float frame_dt) {
                 fire_cooldown_ = std::max(fire_cooldown_, -interval);
                 if (fire_cooldown_ <= 0.0f) {
                     // (the direction: inside the cone of the weapon's spread, game/aim_spread.h)
-                    fire_projectile(player_.eye_position(), spread_shot_dir(player_.forward(), rifle), rifle);
+                    glm::vec3 o; const glm::vec3 d = shot_aim(o);      // (third person: toward what the crosshair is on - tps.cpp)
+                    fire_projectile(o, spread_shot_dir(d, rifle), rifle);
                     fire_cooldown_ += interval;
                 }
             } else {
@@ -816,6 +819,7 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     { CPU_SCOPE("hw"); hw_poll(); }
     { CPU_SCOPE("hw-objects"); hw_objects_poll(); }
     { CPU_SCOPE("rockf"); rockf_poll(); }                            // (rock formations near the player: rock_formations_gpu.cpp)
+    { CPU_SCOPE("objects"); objects_poll(); }                        // (object fields: cells in and out round the eye - objects.cpp)
     { CPU_SCOPE("shop"); shop_poll(); }                             // (the mart's goods near the station: shop_goods.cpp)
     { CPU_SCOPE("airfield"); airfield_poll(); }                         // (the airfield's model streamed in near it: airfield.cpp)
     { CPU_SCOPE("quarry"); quarry_poll(); }                             // (the quarry's works streamed in near it: quarry.cpp)

@@ -1,5 +1,6 @@
 // The ambulance service (npc/medic.h): dispatcher, the ambulances' drives, the paramedics.
 #include "npc/medic.h"
+#include "npc/vehicle_space.h"
 
 #include <algorithm>
 #include <cmath>
@@ -66,7 +67,7 @@ Drive make_drive(const std::vector<glm::vec3>& raw, float cap, bool reverse, con
     if (q.size() < 2) q.push_back(raw.back() + glm::vec3(0.01f, 0.0f, 0.0f));
     for (int pass = 0; pass < 3; ++pass) {
         std::vector<glm::vec3> r = q;
-        const int W = 3;
+        const int W = 1;              // (2026-12-01: was 3 - three passes of +-7.5 m cut a T's corner over the verge; the road graph's turns are curves now)
         for (size_t i = 1; i + 1 < q.size(); ++i) {
             const int w = int(std::min<size_t>({ size_t(W), i, q.size() - 1 - i }));
             glm::vec3 sum(0.0f);
@@ -113,6 +114,10 @@ struct Amb {
     glm::vec3 c{0.0f}, c_from{0.0f}, c_to{0.0f};   // the stretcher's middle while carried, and its walk
     Medic::Person crew[2];
     Medic::Stretcher st;
+    float     taken = 0.0f;                    // taken by a player (Medic::take): out of the service this long yet, then a new one stands in its bay
+    bool      stranded = false;                // (no legal way home: it drove to the nearest road point it could reach - when nobody sees it, it is put back in its bay)
+    float     lat = 0.0f, lat_to = 0.0f;       // metres right of its way (< 0: out to pass - drive_step), and where it steers to
+    float     held = 0.0f;                     // seconds it has stood where it would drive (something on its way)
 };
 
 struct Case {
@@ -137,6 +142,7 @@ struct Medic::Impl {
     std::vector<Unit> before;                  // (the units as they were before the last step: what is drawn is blended from them - units())
     std::vector<Done> done, recent;            // (recent: the last few, sent to the others every time)
     std::vector<glm::vec3> last_way;
+    VehicleSpace* space = nullptr;             // (npc/vehicle_space.h: every vehicle's outline; null: none)
     // replica
     bool      replica = false;
     std::vector<Unit> snap_a, snap_b;          // the state before the last and the last
@@ -146,13 +152,18 @@ struct Medic::Impl {
     float gnd(glm::vec3 p) const { return ground ? ground(p.x, p.z) : p.y; }
 
     // ---------------------------------------------------------------- planning
-    // Road points from where we are to where we go; empty when there is no way.
-    std::vector<glm::vec3> by_road(glm::vec3 from, glm::vec3 to) {
+    // Road points from where we are to where we go; empty when there are no roads. `partial` (2026-12-01): the goal's
+    // road point cannot be reached by legal roads (one-way ramps) - the way ends at the reachable road point nearest
+    // to it instead (RoadGraph::route_toward): never a drive across the land.
+    std::vector<glm::vec3> by_road(glm::vec3 from, glm::vec3 to, bool* partial = nullptr) {
         std::vector<glm::vec3> out;
+        if (partial) *partial = false;
         if (roads.empty()) return out;
         const int a = roads.nearest(from), b = roads.nearest(to);
         std::vector<int> path;
-        if (a < 0 || b < 0 || !roads.route(a, b, path)) return out;
+        bool part = false;
+        if (a < 0 || b < 0 || !roads.route_toward(a, b, path, part)) return out;
+        if (partial) *partial = part;
         return roads.lane_points(path);
     }
     // The way out of bay `k` (or from where the car is) to the case: ends pulled over on the verge.
@@ -180,8 +191,9 @@ struct Medic::Impl {
             w.push_back(A.pos);
             w.push_back(A.pos + glm::vec3(f.x, 0.0f, f.y) * 6.0f);
         }
-        const std::vector<glm::vec3> r = by_road(w.back(), target);
-        if (r.empty()) return false;
+        bool partial = false;
+        const std::vector<glm::vec3> r = by_road(w.back(), target, &partial);
+        if (r.empty() || partial) return false;          // (no legal way there from here: the dispatcher hands the case on)
         // (the first road points behind where the out way ends are left out: no going back and forth)
         size_t k0 = 0;
         for (size_t i = 0; i + 1 < r.size() && i < 4; ++i)
@@ -193,7 +205,15 @@ struct Medic::Impl {
         if (glm::length(f) < 1e-3f) f = glm::vec2(0.0f, -1.0f);
         f = glm::normalize(f);
         const glm::vec2 rt(-f.y, f.x);
-        glm::vec3 stop = e + glm::vec3(f.x * 6.0f + rt.x * 1.6f, 0.0f, f.y * 6.0f + rt.y * 1.6f);
+        // (2026-12-01: only where the road is - the route may end at a road's open end, a gate, and 6 m on from there
+        //  was grass. The stop must keep the van's middle 1 m inside the asphalt's edge: else less far on, less far
+        //  over, else where the route ends. A further place for a second ambulance likewise.)
+        auto fits = [&](glm::vec3 p) { return roads.empty() || roads.off_road_at(p) < -1.0f; };
+        glm::vec3 stop = e;
+        for (const glm::vec2 fo : { glm::vec2(6.0f, 1.6f), glm::vec2(6.0f, 0.8f), glm::vec2(0.0f, 1.6f), glm::vec2(0.0f, 0.8f) }) {
+            const glm::vec3 c = e + glm::vec3(f.x * fo.x + rt.x * fo.y, 0.0f, f.y * fo.x + rt.y * fo.y);
+            if (fits(c)) { stop = c; break; }
+        }
         // (another ambulance stands there already, or is on its way there: one length further on)
         for (int tries = 0; tries < 6; ++tries) {
             bool clash = false;
@@ -203,8 +223,10 @@ struct Medic::Impl {
                 if (there && glm::distance(xz(B.drv.p.back()), xz(stop)) < 7.0f) clash = true;
             }
             if (!clash) break;
+            const glm::vec3 next = stop + glm::vec3(f.x, 0.0f, f.y) * 8.0f;
+            if (!fits(next)) break;                       // (the road ends: it stands behind the other)
             w.push_back(stop);
-            stop += glm::vec3(f.x, 0.0f, f.y) * 8.0f;
+            stop = next;
         }
         w.push_back(stop);
         A.drv = make_drive(w, kSirenV, false, site.plot);
@@ -218,11 +240,19 @@ struct Medic::Impl {
         w.push_back(A.pos);
         const glm::vec2 f = fwd_of(A.yaw);
         w.push_back(A.pos + glm::vec3(f.x, 0.0f, f.y) * 5.0f);
-        std::vector<glm::vec3> r = by_road(w.back(), site.in.front());
+        bool partial = false;
+        std::vector<glm::vec3> r = by_road(w.back(), site.in.front(), &partial);
         size_t k0 = 0;
         for (size_t i = 0; i + 1 < r.size() && i < 4; ++i)
             if (glm::distance(xz(r[i + 1]), xz(w.back())) < glm::distance(xz(r[i]), xz(w.back()))) k0 = i + 1;
         if (!r.empty()) w.insert(w.end(), r.begin() + long(k0), r.end());
+        A.stranded = partial;
+        if (partial) {                                   // (no legal way home: it stops at the end of the road it can reach and waits - step_amb)
+            A.drv = make_drive(w, kHomeV, false, site.plot);
+            A.next.clear();
+            last_way = A.drv.p;
+            return true;
+        }
         for (const glm::vec3& p : site.in) w.push_back(p);
         w.push_back(glm::vec3(site.stop));
         A.drv = make_drive(w, A.loaded && A.kind == CaseKind::Wounded ? kSirenV : kHomeV, false, site.plot);      // (a patient on board: fast)
@@ -310,30 +340,127 @@ struct Medic::Impl {
     }
 
     // ---------------------------------------------------------------- a step
+    // THE AMBULANCE AMONG THE OTHERS (2026-12-01, the owner: "Ambulances can drive through cars. Let other
+    // cars move out of the way. And no ghosting. Never."). Until then it slid along its way through
+    // everything. Now (npc/vehicle_space.h, when a space is given):
+    //   * it FOLLOWS whatever is on its way ahead - the traffic, commuters, lorries, the players' cars, a
+    //     player on foot - never closer than it can stop (the look along its way: sweep);
+    //   * with the siren on, held up by something slower or standing, it GOES PAST: down the middle when
+    //     that strip is free for as long as passing takes (the cars ahead make way to their shoulder for the
+    //     siren: npc.cpp, commute.cpp, quarry.cpp), else in the other lane when nothing comes within that
+    //     time - and back in once its own lane is clear beside and ahead of it. Neither free: it waits
+    //     behind, siren on, until the others have made way;
+    //   * it is NEVER MOVED INTO ANYTHING (the guard: may_move) - blocked, it stands;
+    //   * stood for half a minute where nobody can see it, it is put on along its way where there is room
+    //     (also out of sight) - never in view.
+    static constexpr float kHalfL = 2.70f, kHalfW = 1.02f;      // (car_kinds.h kAmbulance)
+    uint32_t key_of(const Amb& A) const { return vs_key(VSys::Medic, uint32_t(&A - amb.data())); }
+    VBox box_of(const Amb& A) const { return vs_box(key_of(A), A.pos, A.yaw, kHalfL, kHalfW, A.speed, unit_of(A).siren ? kVsSiren : uint8_t(0)); }
+    void publish(const Amb& A) {
+        if (!space) return;
+        if (A.taken > 0.0f || A.pos.y < -1000.0f) space->drop(key_of(A));
+        else space->put(box_of(A));
+        for (int j = 0; j < 2; ++j) {                // (the paramedics on foot: counted by the check, kept out of by the vehicles)
+            const uint32_t pk = vs_key(VSys::People, 200000u + uint32_t(&A - amb.data()) * 2u + uint32_t(j));
+            if (A.crew[j].shown && A.taken <= 0.0f) { VBox b = vs_box(pk, A.crew[j].pos, A.crew[j].yaw, 0.22f, 0.22f, A.crew[j].speed, kVsPerson); b.owner = key_of(A); space->put(b); }
+            else space->drop(pk);
+        }
+    }
+    bool in_plot(glm::vec3 p) const { return p.x > site.plot.x - 15.0f && p.x < site.plot.z + 15.0f && p.z > site.plot.y - 15.0f && p.z < site.plot.w + 15.0f; }
+    // Where its middle is `x` metres along its drive and `lat` right of it, and the way it faces.
+    static bool way_at(const Drive& D, float x, float lat, glm::vec2& c, float& yaw) {
+        if (x > D.length() + 0.5f) return false;
+        const glm::vec3 a = D.point(x - 2.0f), b = D.point(x + 2.0f);
+        glm::vec2 f = xz(b) - xz(a);
+        f = glm::length(f) > 1e-3f ? glm::normalize(f) : glm::vec2(0.0f, -1.0f);
+        c = xz(D.point(x)) + glm::vec2(-f.y, f.x) * lat;
+        yaw = D.reverse ? yaw_of(-f) : yaw_of(f);
+        return true;
+    }
     void drive_step(Amb& A) {
         Drive& D = A.drv;
         if (D.p.size() < 2) { A.speed = 0.0f; return; }
-        const float vmax = D.limit(D.at + std::max(A.speed, 0.0f) * 0.5f);
-        float v = std::abs(A.speed);
-        v = v < vmax ? std::min(vmax, v + kAccel * kDt) : std::max(vmax, v - kBrake * 1.4f * kDt);
+        float vmax = D.limit(D.at + std::max(A.speed, 0.0f) * 0.5f);
+        const float v0 = std::abs(A.speed);
+        bool follows = false;
+        if (space) {
+            const VBox me = box_of(A);
+            auto skip_now = [&](const VBox& o) { return vs_gap(me, o) < 0.0f; };      // (what it is in already: the guard lets it out of that)
+            const float range = std::min(14.0f + v0 * 2.0f + v0 * v0 / (2.0f * kBrake), 150.0f);
+            const VehicleSpace::Hit h = space->sweep(me, [&](float d, glm::vec2& c, float& y) {
+                return way_at(D, D.at + d, A.lat + (A.lat_to - A.lat) * std::clamp(d / 12.0f, 0.0f, 1.0f), c, y); }, range, 1.0f, 0.0f, skip_now, 0.5f);
+            if (h.hit) {
+                if (unit_of(A).siren) space->mark_in_way(h.key);      // (it clears out instead of holding for the siren)
+                const float vf = follow_speed(h.d, h.v_along, 0.9f, kBrake, 1.2f);
+                if (vf < vmax) { vmax = vf; follows = true; }
+            }
+            const bool may_pass = unit_of(A).siren && !D.reverse && !in_plot(A.pos) && D.length() - D.at > 50.0f;
+            if (may_pass && A.lat_to == 0.0f && h.hit && h.d < 70.0f && h.v_along < 0.6f * std::max(D.limit(D.at), 8.0f)) {
+                const float pass_len = h.d + 2.0f * kHalfL + 25.0f;
+                const float secs = pass_len / std::max(v0 + 4.0f, 9.0f) + 2.0f;          // (what comes the other way, swept over the time passing takes)
+                for (float lat : { -1.25f, -3.8f }) {
+                    const VehicleSpace::Hit hp = space->sweep(me, [&](float d, glm::vec2& c, float& y) {
+                        return way_at(D, D.at + d, lat * std::clamp(d / 10.0f, 0.3f, 1.0f), c, y); }, pass_len, 1.0f, secs, skip_now, 0.0f);
+                    if (!hp.hit) { A.lat_to = lat; break; }
+                }
+            } else if (A.lat_to != 0.0f) {
+                // (back in once its own lane is clear from beside it to well ahead)
+                const VehicleSpace::Hit hb = space->sweep(me, [&](float d, glm::vec2& c, float& y) { return way_at(D, D.at + d, 0.0f, c, y); },
+                                                          10.0f + v0 * 1.2f, 1.0f, 0.0f, nullptr, -kHalfL);
+                if (!hb.hit || !may_pass) A.lat_to = 0.0f;
+            }
+        } else A.lat_to = 0.0f;
+        const float at0 = D.at, lat0 = A.lat, yaw0 = A.yaw;
+        const glm::vec3 pos0 = A.pos;
+        float v = v0;
+        v = v < vmax ? std::min(vmax, v + kAccel * kDt) : std::max(vmax, v - kBrake * (follows ? 2.0f : 1.4f) * kDt);
         if (D.length() - D.at < 0.6f) v = std::min(v, 1.0f);
-        D.at = std::min(D.at + std::max(v, 0.25f) * kDt, D.length());
-        A.pos = D.point(D.at);
-        const glm::vec3 a = D.point(D.at - 2.0f), b = D.point(D.at + 2.0f);
-        glm::vec2 f = xz(b) - xz(a);
-        if (glm::length(f) > 1e-3f) {
-            f = glm::normalize(f);
-            float want = D.reverse ? yaw_of(-f) : yaw_of(f);
-            float dy = std::remainder(want - A.yaw, 6.2831853f);
+        D.at = std::min(D.at + std::max(v, follows ? 0.0f : 0.25f) * kDt, D.length());
+        const float rate = std::min(0.4f + 0.08f * v, 2.0f);
+        A.lat += std::clamp(A.lat_to - A.lat, -rate * kDt, rate * kDt);
+        glm::vec2 c; float want = A.yaw;
+        way_at(D, D.at, A.lat, c, want);
+        A.pos = glm::vec3(c.x, D.point(D.at).y, c.y);
+        {
+            // (turned a little toward where it moves across: out to pass, back in)
+            const float skew = std::atan2(A.lat - lat0, std::max(v * kDt, 0.05f)) * (D.reverse ? -1.0f : 1.0f);
+            want += std::clamp(skew, -0.25f, 0.25f);
+            const float dy = std::remainder(want - A.yaw, 6.2831853f);
             A.yaw = std::remainder(A.yaw + dy * std::min(1.0f, kDt * 6.0f), 6.2831853f);
         }
         A.speed = D.reverse ? -v : v;
         if (D.done()) A.speed = 0.0f;
+        if (space) {
+            const VBox to = box_of(A);
+            const bool ok = space->may_move(to);
+            space->note_blocked(key_of(A), !ok, kDt);
+            if (!ok) { D.at = at0; A.pos = pos0; A.yaw = yaw0; A.lat = lat0; A.speed = 0.0f; }
+            publish(A);
+            // (stood for long where it would drive, and nobody can see it: on along its way where there is room)
+            A.held = std::abs(A.speed) < 0.2f && !D.done() ? A.held + kDt : 0.0f;
+            if (A.held > 30.0f && !space->seen(A.pos, 350.0f)) {
+                for (float x = D.at + 12.0f; x < D.length() - 2.0f; x += 4.0f) {
+                    glm::vec2 q; float y = 0.0f;
+                    way_at(D, x, 0.0f, q, y);
+                    const glm::vec3 p(q.x, D.point(x).y, q.y);
+                    if (space->seen(p, 350.0f) || !space->free(vs_box(key_of(A), p, y, kHalfL, kHalfW), 0.6f)) continue;
+                    D.at = x; A.pos = p; A.yaw = y; A.lat = A.lat_to = 0.0f; A.held = 0.0f;
+                    publish(A);
+                    break;
+                }
+            }
+        }
     }
 
     void set_phase(Amb& A, Phase p) { A.phase = p; A.t = 0.0f; }
 
     void step_amb(Amb& A) {
+        if (A.taken > 0.0f) {           // (a players' car now - Medic::take: out of the world until a new one stands in the bay)
+            A.taken -= kDt; A.speed = 0.0f; hide_crew(A);
+            A.pos = glm::vec3(9.0e5f, -20000.0f, 9.0e5f);
+            if (A.taken <= 0.0f) { const glm::vec4 b = site.bays[size_t(A.bay)]; A.pos = glm::vec3(b); A.yaw = b.w; A.case_id = 0; A.loaded = false; A.next.clear(); set_phase(A, Phase::Ready); }
+            return;
+        }
         A.t += kDt;
         Case* C = A.case_id ? case_of(A.case_id) : nullptr;
         switch (A.phase) {
@@ -392,6 +519,15 @@ struct Medic::Impl {
         case Phase::Home:
             drive_step(A);
             if (A.drv.done()) {
+                if (A.stranded) {                    // (no legal way home: it stands at the end of the road it could reach until nobody sees it, then is back in its bay)
+                    A.speed = 0.0f;
+                    if (!space || !space->seen(A.pos, 350.0f)) {
+                        const glm::vec4 b = site.bays[size_t(A.bay)];
+                        A.pos = glm::vec3(b); A.yaw = b.w; A.loaded = false; A.case_id = 0; A.stranded = false; A.next.clear();
+                        hide_crew(A); set_phase(A, Phase::Ready);
+                    }
+                    break;
+                }
                 if (A.loaded) { set_phase(A, Phase::Unload); A.c = rear_of(A); carry(A, A.c, fwd_of(A.yaw + 3.14159265f), 0.0f, true); }
                 else { plan_park(A); set_phase(A, Phase::Apron); }
             }
@@ -431,21 +567,23 @@ struct Medic::Impl {
     }
 
     bool free_for_case(const Amb& A) const {
-        return A.phase == Phase::Ready || (A.phase == Phase::Home && !A.loaded && A.case_id == 0);
+        return A.taken <= 0.0f && (A.phase == Phase::Ready || (A.phase == Phase::Home && !A.loaded && A.case_id == 0));
     }
 
     void dispatch() {
         for (Case& c : cases) {
             if (!c.open || c.amb >= 0) continue;
-            int best = -1; float bd = 1e30f;
-            for (size_t k = 0; k < amb.size(); ++k) {
-                if (!free_for_case(amb[k])) continue;
-                const float d = glm::distance(xz(amb[k].pos), xz(c.pos));
-                if (d < bd) { bd = d; best = int(k); }
-            }
-            if (best < 0) return;                           // (nobody free: it waits)
+            // (the free ones nearest first; one with no legal way there hands the case on to the next - 2026-12-01)
+            std::vector<std::pair<float, int>> cand;
+            for (size_t k = 0; k < amb.size(); ++k)
+                if (free_for_case(amb[k])) cand.push_back({ glm::distance(xz(amb[k].pos), xz(c.pos)), int(k) });
+            if (cand.empty()) return;                       // (nobody free: it waits)
+            std::sort(cand.begin(), cand.end());
+            int best = -1;
+            for (const auto& [d, k] : cand) if (plan_out(amb[size_t(k)], c.pos)) { best = k; break; }
+            if (best < 0) { c.open = false; continue; }     // (no legal way there for any of them: given up - the road graph logged it)
             Amb& A = amb[size_t(best)];
-            if (!plan_out(A, c.pos)) { c.open = false; continue; }      // (no way there: given up)
+            A.stranded = false;
             c.amb = best;
             A.case_id = c.id; A.kind = c.kind; A.loaded = false;
             set_phase(A, Phase::Out);
@@ -559,6 +697,10 @@ bool Medic::set_site(const MedicSite& s) {
 }
 void Medic::set_roads(const std::vector<RoadGraph::LineIn>& lines) { d_->roads.build(lines); }
 void Medic::set_ground(std::function<float(float, float)> h) { d_->ground = std::move(h); }
+void Medic::set_space(VehicleSpace* space) {
+    if (d_->space && d_->space != space) d_->space->drop_system(VSys::Medic);
+    d_->space = space;
+}
 
 void Medic::populate() {
     d_->amb.clear();
@@ -581,6 +723,27 @@ void Medic::move_case(uint32_t id, glm::vec3 pos) { if (Case* c = d_->case_of(id
 void Medic::cancel(uint32_t id) { if (Case* c = d_->case_of(id)) c->open = false; }
 bool Medic::open_case(uint32_t id) const { for (const Case& c : d_->cases) if (c.id == id) return c.open; return false; }
 
+// TAKEN BY A PLAYER (2026-12-01, "drive every car"): ambulance k that stands or barely rolls (in its bay, at
+// a case, under the canopy) is a players' car now. Its case, if it had one, goes back to the dispatcher (the
+// nearest free ambulance takes it); the crew is gone with it. Out of the service kTakenFor seconds, then a
+// new one stands ready in its bay. While out it is far under the world (its view hidden on every machine).
+bool Medic::can_take(int k) const {
+    if (d_->replica || k < 0 || size_t(k) >= d_->amb.size()) return false;
+    const Amb& A = d_->amb[size_t(k)];
+    return A.taken <= 0.0f && std::abs(A.speed) <= kTakeSpeed;
+}
+bool Medic::take(int k) {
+    if (!can_take(k)) return false;
+    Amb& A = d_->amb[size_t(k)];
+    if (A.case_id) if (Case* c = d_->case_of(A.case_id)) { if (c->open) c->amb = -1; }
+    A.case_id = 0; A.loaded = false; A.next.clear(); A.drv = Drive();
+    d_->hide_crew(A);
+    d_->set_phase(A, Phase::Ready);
+    A.taken = kTakenFor; A.speed = 0.0f;
+    A.pos = glm::vec3(9.0e5f, -20000.0f, 9.0e5f);
+    return true;
+}
+
 void Medic::update(float dt) {
     if (d_->replica) { d_->since += dt; return; }
     d_->acc += dt;
@@ -589,7 +752,10 @@ void Medic::update(float dt) {
         d_->before.clear();
         for (const Amb& A : d_->amb) d_->before.push_back(d_->unit_of(A));
         d_->dispatch();
+        for (const Amb& A : d_->amb) d_->publish(A);          // (where each stands now: npc/vehicle_space.h)
+        if (d_->space) d_->space->clear_marks();             // (what is in a siren's way: marked anew this step - drive_step)
         for (Amb& A : d_->amb) d_->step_amb(A);
+        for (const Amb& A : d_->amb) d_->publish(A);
     }
 }
 
@@ -628,7 +794,7 @@ void Medic::units(std::vector<Unit>& out) const {
 
 std::vector<Medic::Done> Medic::take_done() { std::vector<Done> o; o.swap(d_->done); return o; }
 bool Medic::replica() const { return d_->replica; }
-int  Medic::ready() const { int n = 0; for (const Amb& A : d_->amb) n += A.phase == Phase::Ready; return n; }
+int  Medic::ready() const { int n = 0; for (const Amb& A : d_->amb) n += A.phase == Phase::Ready && A.taken <= 0.0f; return n; }
 int  Medic::waiting() const { int n = 0; for (const Case& c : d_->cases) n += c.open && c.amb < 0; return n; }
 const RoadGraph& Medic::roads() const { return d_->roads; }
 const std::vector<glm::vec3>& Medic::last_way() const { return d_->last_way; }

@@ -1547,6 +1547,12 @@
             //  carries what is not the cascades', so it is cut by the share the cascades explain)
             if (wt_sea_new) var_px = max(var_px - wt_sea_var, 0.0);
             float a2 = 1.6e-7 + 2.0 * var_px + 0.15 * (0.003 + 0.00512 * wt_W) + 2.0 * wt_fine_var + wt_sea_var;
+            // (2026-12-01, the owner's "flashing where the waves hit the beach, like an LED strip": the swash's sheet
+            //  over the sand is a film of centimetres, nearly level - drawn as a perfect mirror (alpha 4e-4) the
+            //  whole sheet caught the sun at once whenever its slope passed the mirror angle and went dark again,
+            //  and the pixel-sharp lobe crawled with the camera's jitter. Water that thin over sand is not a
+            //  mirror: the grains and the film's own ripples make it glossy - a wide lobe, the same energy.)
+            a2 += 0.08 * (1.0 - smoothstep(0.03, 0.40, wt_depth)) * wt_seak;      // (the sea's swash only: the stream's shallow sheets keep their glints)
             float NH = max(dot(wnor, H), 0.0), NL = max(dot(wnor, sunDirW), 0.0), NV = max(cosV, 1e-3);
             float dd = 1.0 + (a2 - 1.0) * NH * NH;
             float D = a2 / (3.14159265 * dd * dd);
@@ -1683,7 +1689,23 @@
                 float to = distance(Po, ro);
                 // (not the player's own body and gun, within a couple of metres of the eye: swimming, the cut-out
                 //  drew a grid of dots over them - the water over them is drawn as it is)
-                if (to > t_water + 0.01 && to > 2.5 && Po.y > terrain_y - 0.1) { wt_ob_t = to - t_water; wt_ob_d = max(wpos.y - Po.y, 0.0); }
+                // (2026-12-01, the owner's "flashing where the waves hit the beach, like an LED strip": the patch
+                //  terrain's mesh is in the pre-pass depth too, and its sand stands a little over the formula's -
+                //  so the shallow swash over the beach, out to the patch tiles' straight edges, was taken for "an
+                //  object in the water" and cut out / blended as one. A point within 0.3 m of the ground's own
+                //  height THERE is the ground (the bed), not an object.)
+                if (to > t_water + 0.01 && to > 2.5 && Po.y > terrain_y - 0.1 &&
+                    Po.y > (water_only ? meshHeight(Po.xz) : terrainM_lod(Po.xz, to)) + 0.3) { wt_ob_t = to - t_water; wt_ob_d = max(wpos.y - Po.y, 0.0); }
+#ifndef VIBE_WATER
+                // (... and where the patch terrain draws the ground: a pre-pass point at or behind the patches' own
+                //  ground along this ray is the ground. VIBE_DEBUG_WATER_OVER=1 showed the swash over the beach
+                //  laid over "objects" there in sun-coloured blots, changing from frame to frame - the owner's flash)
+                if (wt_ob_t > 0.0 && patch_mode) {
+                    float zg = texelFetch(u_patch_depth, ivec2(gl_FragCoord.xy), 0).r;
+                    float tp = zg > 0.0 ? (kPatchNear / zg) / max(dot(vec3(pc.mvp[0][3], pc.mvp[1][3], pc.mvp[2][3]), rd), 1e-4) : 1e9;
+                    if (to > tp - 0.4) { wt_ob_t = -1.0; wt_ob_d = 0.0; }
+                }
+#endif
             }
         }
 #endif
@@ -2299,7 +2321,11 @@
             vec3  lsum = vec3(0.0);
             float wsum = 0.0, pick_d = 0.0;
             vec3  pick_l = vec3(0.0);
-            float rnd = fract(sin(dot(gl_FragCoord.xy + float(scene.rt_flags.w & 63) * vec2(7.13, 3.71), vec2(12.9898, 78.233))) * 43758.5453);
+            // (2026-12-01, the owner's "flashing where the waves hit the beach, like an LED strip": the lamp was
+            //  picked AT RANDOM each frame and the whole sum kept or dropped on that one ray - a row of street lamps
+            //  in the swash flashed on and off with the frame, and water keeps little history to average it. Now
+            //  the strongest lamp is tested, the same every frame: the sum follows its visibility.)
+            float best_w = 0.0;
             for (int li = 0, li_n = int(scene.lamp_info.y + 0.5); li < li_n; ++li) {
                 float lI = scene.lamp_lights[li].w;
                 if (lI < 1e-3) continue;
@@ -2325,7 +2351,7 @@
                 if (w <= 0.0) continue;
                 lsum += c;
                 wsum += w;
-                if (rnd * wsum < w) { pick_l = L; pick_d = d; }      // (a running pick: chance w / sum)
+                if (w > best_w) { best_w = w; pick_l = L; pick_d = d; }      // (the strongest: no per-frame pick)
             }
             if (wsum > 1e-6 && pick_d > 0.0) {
                 bool blocked = any_hit_no_terrain(wpos + vec3(0.0, 0.05, 0.0), pick_l, min(max(pick_d - 0.45, 0.05), 10.0));
@@ -2572,7 +2598,7 @@
                 // (w = -1 - n, n = stamp (frame & 15) + 16 x T (8 bits) + 4096 x the water's distance (dm, to 400 m): whole
                 //  numbers, exact in a float - the deferred pass skips what stands IN FRONT of the water, the gun)
                 uint n = (uint(scene.rt_flags.w) & 15u) + 16u * uint(round(clamp(1.0 - a, 0.0, 1.0) * 255.0)) + 4096u * uint(clamp(t_water * 10.0, 0.0, 4000.0));
-                imageStore(u_water_hit, ivec2(gl_FragCoord.xy), vec4(col_w, -1.0 - float(n)));
+                imageStore(u_water_hit, ivec2(gl_FragCoord.xy), vec4(col_w.r, -1.0 - float(n), col_w.g, col_w.b));      // (the marker in y: no other record has y < 0 - w holds a water pixel's coast distance, which is negative on the swash's sheet)
                 discard;
             }
             float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(scene.rt_flags.w & 63), vec2(0.06711056, 0.00583715))));

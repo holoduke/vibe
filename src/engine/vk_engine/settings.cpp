@@ -613,7 +613,7 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("tree_impostor_px", s.rt_.tree_impostor_px);
     f("tree_draw_distance", s.rt_.tree_draw_distance);
     f("site_labels", s.rt_.site_labels);
-    f("fov_deg", s.rt_.fov_deg);
+    f("fov_horizontal_deg", s.rt_.fov_horizontal_deg);      // (the old vertical `fov_deg` is not read: 80 of it was 112 across)
     f("mouse_sens", s.rt_.mouse_sens);
     f("invert_mouse_y", s.input_.invert_mouse_y);
     f("pad_enabled", s.input_.pad_enabled);
@@ -663,6 +663,8 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("aa_enabled", s.game_.aa_enabled);
     f("weapons_enabled", s.game_.weapons_enabled);
     f("player_body", s.game_.player_body);
+    f("third_person", s.game_.third_person);
+    f("third_person_left", s.game_.third_person_left);
     f("player_pos_x", s.player_.position.x);
     f("player_pos_y", s.player_.position.y);
     f("player_pos_z", s.player_.position.z);
@@ -867,7 +869,7 @@ void VulkanEngine::load_settings() {
     clampf(rt_.tree_impostor_px, 7.0f, 64.0f);
     clampf(rt_.veg_lod_bias, 0.4f, 1.5f);          // (was up to 4: above ~1 the picture no longer changed, the cost did)
     clampf(rt_.tree_draw_distance, 200.0f, 3800.0f);
-    clampf(rt_.fov_deg, 55.0f, 100.0f);
+    clampf(rt_.fov_horizontal_deg, 70.0f, 120.0f);
     clampf(rt_.mouse_sens, 0.2f, 4.0f);
     clampf(input_.pad_look_speed, 40.0f, 500.0f);
     clampf(input_.pad_look_ratio_y, 0.3f, 1.2f);

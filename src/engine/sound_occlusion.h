@@ -109,6 +109,22 @@ inline Band cabin(float open) {
     return band(kCabinClosed) * (1.0f - open) + band(kCabinOpen) * open;
 }
 
+// THE ENCLOSURES OF ONE LINE (2026-12-01, "car sound way too low when driving myself"): what the
+// listener's enclosure and the source's do to it. RULE: a source ON THE LISTENER'S OWN VEHICLE (its
+// engine and gearbox, its tyres and the road under them, a blow to its body, its horn) is inside that
+// cabin with the listener - or, in a chase view, is the car the listener rides with: the cabin never
+// muffles it, and the car's own body is never "between" (sound_env.cpp skips it). Everything else
+// outside a closed cabin loses kCabinClosed (open doors, windows, the open jeep: less).
+struct Enclosures {
+    bool  cabin = false;          // the listener sits in a car's cabin (the driver's seat view)
+    float cabin_open = 0.0f;      // its openings: 0 shut .. 1 open
+    bool  room = false;           // the listener is in a room ...
+    bool  with_ear = false;       // ... and the source is in that same room
+    bool  source_room = false;    // the source is in a room the listener is not in
+    bool  own_vehicle = false;    // the source is on the listener's own vehicle
+};
+inline Band enclosures(const Enclosures& e, uint16_t* what = nullptr);
+
 // DIFFRACTION (dB lost) at `hz` for path difference z (m) and e (m) between the first and last edge.
 inline float barrier_db(float z, float e, float hz, float cap_single, float cap_double) {
     const float lambda = kC / hz;
@@ -242,6 +258,17 @@ enum : uint16_t {
     kLand = 1, kWall = 2, kBuilding = 4, kSolid = 8, kCar = 16, kTrees = 32, kWoods = 64,
     kInCabin = 128, kInRoom = 256, kSourceInRoom = 512,
 };
+inline Band enclosures(const Enclosures& e, uint16_t* what) {
+    uint16_t w = 0;
+    Band b{};
+    if (e.own_vehicle) { if (what) *what = 0; return b; }        // (in the cabin with the listener, or the car ridden with)
+    if (e.cabin) { b = b * cabin(e.cabin_open); w |= kInCabin; }
+    else if (e.room && !e.with_ear) { b = b * band(kRoom); w |= kInRoom; }
+    if (e.source_room) { b = b * band(kRoom); w |= kSourceInRoom; }
+    if (what) *what = w;
+    return b;
+}
+
 // The answer for one source.
 struct Result {
     float gain = 1.0f;          // amplitude (1: nothing between)
@@ -284,6 +311,20 @@ inline Result to_result(Band b) {
     }
     r.blocked = std::clamp(1.0f - g_hi, 0.0f, 1.0f);
     return r;
+}
+// The outside's sound AT THE EAR (the wind and the leaves, the crickets, the rain's hiss - placed at the
+// listener, so no line is looked at) heard from a car's cabin: the cabin's own rule, nothing else.
+inline Result outside_at_ear_in_cabin(float cabin_open) {
+    Enclosures e; e.cabin = true; e.cabin_open = cabin_open;
+    return to_result(enclosures(e));
+}
+
+// The bits as the F9 view's letters: L W B S C T F (land, wall, building, solid, car, trees, forest), c r s.
+inline std::string letters(uint16_t what) {
+    static const char kL[] = "LWBSCTFcrs";
+    std::string s;
+    for (int i = 0; i < 10; ++i) if (what & (1u << i)) s += kL[i];
+    return s.empty() ? "-" : s;
 }
 
 inline std::string describe(const Result& r) {

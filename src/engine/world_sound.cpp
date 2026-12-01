@@ -39,12 +39,19 @@ struct WorldSound::Live {
     std::unique_ptr<LiveEngine> eng;
     int set = -1;
     uint32_t user = 0;          // the engine sound that has it
+    bool own = false;           // ... and that is the player's own car
     bool tried = false, told = false;
+    unsigned under_seen = 0;    // its underruns at the last look (the budget)
+    unsigned under_log = 0;     // ... at the last log line
+    bool demoted = false;       // the budget sends its car back to the loops (cleared when it rests)
+    uint64_t since = 0;         // when it was taken (the newest other goes first)
 };
 
 WorldSound::WorldSound(AudioEngine& audio) : audio_(audio) {
     no_live_ = std::getenv("VIBE_NO_LIVE_ENGINE") != nullptr;
     if (const char* e = std::getenv("VIBE_LIVE_ENGINES")) max_live_ = std::clamp(std::atoi(e), 1, 12);
+    if (const char* e = std::getenv("VIBE_LIVE_BUDGET")) budget_cores_ = std::clamp(float(std::atof(e)), 0.3f, 16.0f);
+    others_allowed_ = max_live_ - 1;
     if (const char* e = std::getenv("VIBE_LOG_WORLD_SOUND")) { log_every_ = float(std::atof(e)); if (log_every_ < 0.1f) log_every_ = 2.0f; }
     log::infof("[world-sound] the world's sounds in one list; live engines %s", !LiveEngine::available() ? "not built in (loops play)" : no_live_ ? "switched off (VIBE_NO_LIVE_ENGINE)" : "for the driven car");
 }
@@ -93,7 +100,7 @@ void WorldSound::place(Entry& e, glm::vec3 pos, glm::vec3 vel, float level) {
     s.pan = sound_space::ears(glm::dot(dir, right_), glm::dot(dir, front_), s.distance).pan;
     e.block_wait -= dt_;
     // (a tracked voice has its node, which looked already: taken from there, not asked again)
-    if (AudioEngine::Heard hv; s.kind == Kind::Voice && audio_.voice_heard(e.h, hv)) { s.blocked = hv.occlusion; s.between = hv.between; s.lowpass_hz = hv.cutoff_hz < 19000.0f ? hv.cutoff_hz : 0.0f; }
+    if (AudioEngine::Heard hv; s.kind == Kind::Voice && audio_.voice_heard(e.h, hv)) { s.blocked = hv.occlusion; s.between = hv.between; s.lowpass_hz = hv.cutoff_hz < 19000.0f ? hv.cutoff_hz : 0.0f; s.out_rms = hv.out_rms; }
     else if (e.block_wait <= 0.0f) { e.block_wait = kBlockEveryS; const sound_occl::Result r = audio_.occlusion_at(pos); s.blocked = r.blocked; s.between = r.what; }
     s.gain = e.natural ? level / (std::max)(s.distance, 1.0f) : level;
 }
@@ -101,6 +108,7 @@ void WorldSound::place(Entry& e, glm::vec3 pos, glm::vec3 vel, float level) {
 void WorldSound::heard(Entry& e, const AudioEngine::Heard& h) {
     Sound& s = e.s;
     s.gain = h.gain; s.lowpass_hz = h.cutoff_hz; s.doppler = h.doppler; s.pan = h.pan; s.reverb = h.send; s.blocked = h.occlusion; s.between = h.between;
+    s.out_rms = h.out_rms;
 }
 
 void WorldSound::set_listener(glm::vec3 pos, glm::vec3 forward) {
@@ -124,6 +132,7 @@ void WorldSound::set_listener(glm::vec3 pos, glm::vec3 forward) {
         if (!e.spatial) place(e, e.s.pos, e.s.vel, e.s.level);
         ++i;
     }
+    live_budget();
     list_.clear();
     for (const auto& e : entries_) list_.push_back(e->s);
     std::sort(list_.begin(), list_.end(), [](const Sound& a, const Sound& b) { return a.distance < b.distance; });
@@ -133,10 +142,16 @@ void WorldSound::set_listener(glm::vec3 pos, glm::vec3 forward) {
         static const char* kKind[] = { "engine", "source", "voice", "shot" };
         const LiveCost lc = live_cost();
         log::infof("[world-sound] %zu active; live engines %d (%d sounding, %.0f%% of a core, %u gaps)", list_.size(), lc.engines, lc.sounding, double(lc.core_share) * 100.0, lc.underruns);
+        for (const auto& l : live_) {       // (each live engine: whose, what it costs, its gaps since the last line)
+            const unsigned u = l->eng->underruns();
+            log::infof("[world-sound]   live %-10s %-6s cost %3.0f%%  gaps %u (+%u)", size_t(l->set) < set_names_.size() ? set_names_[size_t(l->set)].c_str() : "?",
+                       !l->user ? "rests" : l->own ? "OWN" : "other", double(l->eng->cost()) * 100.0, u, u - l->under_log);
+            l->under_log = u;
+        }
         for (const Sound& s : list_)
-            log::infof("[world-sound]   #%u %-6s %-18s %6.1f m  bearing %+4.0f  up %+3.0f  pan %+.2f  between %.2f  gain %.4f  low-pass %5.0f Hz  doppler %.3f  echo %.4f  level %.2f%s%s%s",
+            log::infof("[world-sound]   #%u %-6s %-18s %6.1f m  bearing %+4.0f  up %+3.0f  pan %+.2f  between %.2f (%s)  gain %.4f  OUT %6.1f dBFS  low-pass %5.0f Hz  doppler %.3f  echo %.4f  level %.2f%s%s%s",
                        s.id, kKind[size_t(s.kind)], s.name.c_str(), double(s.distance), double(s.bearing_deg), double(s.elevation_deg), double(s.pan), double(s.blocked),
-                       double(s.gain), double(s.lowpass_hz), double(s.doppler), double(s.reverb), double(s.level), s.ridden ? "  ridden" : "", s.live ? "  LIVE" : "",
+                       sound_occl::letters(s.between).c_str(), double(s.gain), s.out_rms > 1.0e-6f ? 20.0 * std::log10(double(s.out_rms)) : -120.0,double(s.lowpass_hz), double(s.doppler), double(s.reverb), double(s.level), s.ridden ? "  ridden" : "", s.live ? "  LIVE" : "",
                        s.kind == Kind::Engine ? ("  " + std::to_string(int(s.rpm)) + " rpm, load " + std::to_string(int(s.load * 100.0f)) + "%").c_str() : "");
     }
 }
@@ -161,16 +176,16 @@ int WorldSound::engine_set_load(std::string_view list_file) {
 WorldSound::Live* WorldSound::live_for(int set, uint32_t id, bool make, bool own) {
     if (set < 0 || no_live_ || !LiveEngine::available()) return nullptr;
     Live* rest = nullptr;
-    int sounding = 0, of_kind = 0;
+    int others = 0, of_kind = 0;
     for (auto& l : live_) {
-        if (l->user) ++sounding;
+        if (l->user && !l->own) ++others;
         if (l->set != set) continue;
         ++of_kind;
         if (id && l->user == id) return l.get();
         if (!l->user && !rest) rest = l.get();
     }
     if (!make) return nullptr;
-    if (!own && id && sounding >= max_live_) return nullptr;
+    if (!own && id && others >= others_allowed_) return nullptr;       // (the budget: live_budget)
     if (!rest) {
         if (!own && of_kind >= (id ? 3 : 1)) return nullptr;
         const std::string script = "assets/engine_sim/" + (size_t(set) < set_names_.size() ? set_names_[size_t(set)] : std::string()) + ".mr";
@@ -185,11 +200,56 @@ WorldSound::Live* WorldSound::live_for(int set, uint32_t id, bool make, bool own
         live_.push_back(std::move(l));
         rest = live_.back().get();
     }
+    static uint64_t taken = 0;
     rest->user = id;
+    rest->own = own;
+    rest->demoted = false;
+    rest->since = ++taken;
+    rest->under_seen = rest->eng->underruns();
+    rest->eng->set_priority(own);
     return rest;
 }
 
-void WorldSound::live_release(uint32_t id) { for (auto& l : live_) if (l->user == id) l->user = 0; }
+void WorldSound::live_release(uint32_t id) { for (auto& l : live_) if (l->user == id) { l->user = 0; if (l->own) l->eng->set_priority(false); l->own = false; l->demoted = false; } }
+
+// THE BUDGET of the live engines (world_sound.h): the player's own engine first. Twice a second:
+// the gaps each sounding engine had since the last look and what they cost together.
+void WorldSound::live_budget() {
+    if ((budget_wait_ -= dt_) > 0.0f) return;
+    const float step = 0.5f - budget_wait_;
+    budget_wait_ = 0.5f;
+    unsigned own_gaps = 0;
+    float cost = 0.0f;
+    int others = 0;
+    Live* newest = nullptr;
+    for (auto& l : live_) {
+        const unsigned u = l->eng->underruns();
+        const unsigned d = u - l->under_seen;
+        l->under_seen = u;
+        if (!l->user) continue;
+        cost += l->eng->cost();
+        if (l->own) { own_gaps += d; continue; }
+        if (l->demoted) continue;
+        ++others;
+        if (!newest || l->since > newest->since) newest = l.get();
+        if (d > 2) {        // (an other car that misses samples itself: back to its loops - it would sound broken)
+            l->demoted = true; --others;
+            log::infof("[world-sound] budget: live %s missed %u blocks in 0.5 s - back to its loops", size_t(l->set) < set_names_.size() ? set_names_[size_t(l->set)].c_str() : "?", d);
+        }
+    }
+    if (own_gaps > 0 || cost > budget_cores_) {
+        calm_s_ = 0.0f;
+        const int before = others_allowed_;
+        others_allowed_ = (std::max)(0, (std::min)(others_allowed_, others) - 1);
+        if (newest && !newest->demoted && others > others_allowed_) newest->demoted = true;
+        if (before != others_allowed_)
+            log::infof("[world-sound] budget: own engine missed %u blocks, live engines cost %.0f%% of a core (budget %.0f%%) - other cars live: at most %d", own_gaps, double(cost) * 100.0, double(budget_cores_) * 100.0, others_allowed_);
+    } else if ((calm_s_ += step) >= 8.0f && others_allowed_ < max_live_ - 1 && cost < 0.7f * budget_cores_) {
+        calm_s_ = 0.0f;
+        ++others_allowed_;
+        log::infof("[world-sound] budget: 8 s without a gap, live engines cost %.0f%% - other cars live: at most %d", double(cost) * 100.0, others_allowed_);
+    }
+}
 
 void WorldSound::engine_prewarm(int set) { live_for(set, 0, true, false); }
 
@@ -211,6 +271,8 @@ AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::ve
 
     // Its live engine, if it asks for one and one is to be had.
     const bool own = live && ridden_hz > 0.0f;
+    // (an other car the budget sent back: its loops, the live engine fading out - live_budget)
+    if (!own && live) for (const auto& l : live_) if (l->user == id && l->demoted) { live = false; break; }
     if (!live && !e.stream) live_release(id);
     Live* L = (live || e.stream) ? live_for(e.set, id, live, own) : nullptr;
     bool on = false;
@@ -239,6 +301,7 @@ AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::ve
     AudioEngine::Heard h = audio_.engine_update(e.h, pos, vel, rpm, load, own_wait ? 0.0f : level * g_loops, ridden_hz, simple);
     if (e.stream) {
         const AudioEngine::Heard hl = audio_.stream_update(e.stream, pos, vel, level * g_live * kLiveGain, ridden_hz);
+        const float out = std::sqrt(h.out_rms * h.out_rms + hl.out_rms * hl.out_rms);      // (the loops' voice and the live one's, as energy)
         if (e.live_mix <= 0.0f && hl.gain < sound_space::kFloor) {       // back on its loops, and silent: the engine rests
             audio_.stream_stop(e.stream); e.stream = 0;
             live_release(id);
@@ -246,6 +309,7 @@ AudioEngine::Heard WorldSound::engine_update(uint32_t id, glm::vec3 pos, glm::ve
             const float loops = h.gain;
             h = hl; h.gain = (std::max)(hl.gain, loops);
         }
+        h.out_rms = out;
     }
     heard(e, h);
     return h;

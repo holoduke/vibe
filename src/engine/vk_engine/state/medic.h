@@ -27,6 +27,7 @@ struct VulkanEngine::MedicState {
     size_t    first = 0;
     // views: where the service's first view is in npc_views_ (the ambulance k: first + 3k; its crew +1, +2)
     size_t    view0 = 0;
+    float     gone[npc::Medic::kFleet] = {};   // (an ambulance just taken by a player: hidden while the host's state has not said so yet - jeep.cpp npc_car_make)
     bool      cam_done = false;            // VIBE_MEDIC_CAM: the eye has been put by the work
     int       reported = 0, fetched = 0;
 };

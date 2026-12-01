@@ -168,7 +168,10 @@ void VulkanEngine::build_menu_ui() {
     if (test_controls_tab > 0) --test_controls_tab;
     if (ImGui::BeginTabItem("Controls", nullptr, controls_flags)) {
         ImGui::SeparatorText("View and mouse");
-        ImGui::SliderFloat("Field of view", &rt_.fov_deg, 55.0f, 100.0f, "%.0f");
+        ImGui::SliderFloat("Field of view", &rt_.fov_horizontal_deg, 70.0f, 120.0f, "%.0f");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Degrees across a 16:9 picture (90 is usual). A wider screen keeps the same height of view and sees more at the sides.");
+        ImGui::Checkbox("Third person (T)", &game_.third_person);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The camera over the shoulder, behind your soldier. Middle mouse swaps the shoulder. In a vehicle its own cameras stay.");
         ImGui::SliderFloat("Mouse sensitivity", &rt_.mouse_sens, 0.2f, 4.0f, "%.2f");
         ImGui::Checkbox("Invert mouse up / down", &input_.invert_mouse_y);
 

@@ -45,6 +45,7 @@ struct VulkanEngine::QuarryState {
     float  send = 0.0f, log_t = 0.0f;
     std::vector<npc::Quarry::Unit> units;
     size_t view0 = 0;                           // the first lorry's view in npc_views_ (lorry k: view0 + k)
+    float  gone[npc::Quarry::kFleet] = {};      // (a lorry just taken by a player: hidden while the host's state has not said so yet - jeep.cpp npc_car_make)
     // WHAT TIPS, drawn by the game (quarry_place_loads), from `first` in jeep_draw_: for each carrier (the ten
     // lorries, then every players' tipper of jeep_all_) `per` parts - the tipper body's groups
     // (assets/tipper/tipbody.mesh: `n_body`), the tailgate's (`n_gate`), the load's heap, the ram's barrel and rod;

@@ -91,6 +91,7 @@ bool interchange(float len[4]);
 // their points AGAINST the traffic's way) and of the side road to the tower's car park; -1: none.
 int ramp_line(int r);
 int tower_road_line();
+int hospital_road_line();         // (the side road to the hospital; -1 none)
 int quarry_road_line();            // (the haul road from the castle lane to the quarry's yard: highway.cpp build_quarry_road; -1 none)
 // FLYOVERS (a ramp carried over another road). The searches above do not see them - the road beneath is
 // the road there. What drives on one asks by name:

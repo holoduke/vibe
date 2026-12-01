@@ -48,6 +48,7 @@ enum class ClipID : uint8_t {
     StepCrunch1, StepCrunch2, StepCrunch3, // ... on sand, snow, scree
     Bird1, Bird2, Bird3, Bird4, Bird5, Bird6, Bird7, Bird8, Bird9,   // birds' calls (assets/sounds/bird_*.wav, synthesised: engine/ambient_synth.h bird::make - the last is the owl)
     TyreRoll,                   // tyres rolling on a road at speed, 4 s that loop (assets/sounds/tyre_roll.wav, synthesised: engine/tyre_synth.h make_roll)
+    Scream1, Scream2, Scream3,  // somebody frightened: two screams and a shout (assets/sounds/scream_*.wav, synthesised: engine/scream_synth.h) - the crowd, npc_world.cpp
     Count
 };
 
@@ -154,6 +155,7 @@ public:
         float send = 0.0f;          // what goes to the reverb
         float occlusion = 0.0f;     // 0 clear .. 1 behind a hill or a building (none of the highs come through)
         uint16_t between = 0;       // what is between (sound_occl::kLand, kWall, ... bits)
+        float out_rms = 0.0f;       // what its voice puts into each ear now (RMS, measured on the audio thread: the mix's real share)
     };
     // A SOURCE: any clip, looping or not, at a place in the world (a siren, a generator, a
     // radio). The whole interface:

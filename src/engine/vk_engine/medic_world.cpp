@@ -15,7 +15,7 @@
 // Hooks: VIBE_NO_MEDIC=1 (no service), VIBE_LOG_MEDIC=1 (cases, what every ambulance that is out is
 // doing, every 2 s), VIBE_TEST_MEDIC=<frame>[,<kind 0 dead / 1 wounded>[,<metres ahead>]] (a case at the
 // ground that far before the eye, without a body), VIBE_MEDIC_CAM=1 (when the paramedics reach a body
-// the eye is put 9 m from it, looking at it - with VIBE_TEST_HOLD it stays; =hold: and the service stands still there). The speed: VIBE_NPC_FAST.
+// the eye is put 9 m from it, looking at it - with VIBE_TEST_HOLD it stays; =hold: and the service stands still there; =walk: the same while they carry the stretcher to the body). The speed: VIBE_NPC_FAST.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/medic.h"
@@ -164,8 +164,12 @@ void VulkanEngine::medic_tick(float dt, float fast) {
             L.closed = li == 0;                                   // (the course)
             const float w = highway::line_width(li);
             // (a ramp and the one-lane castle lane are driven on their middle; the side roads' two
-            //  narrow lanes 1.4 m out; the highways' 1.9 m. Ramps both ways: their order is not their way.)
+            //  narrow lanes 1.4 m out; the highways' 1.9 m.)
             L.lane = highway::line_is_ramp(li) || w < 0.45f ? 0.0f : (w < 0.9f ? 1.4f : 1.9f);
+            L.half_w = 5.5f * w;                                 // (the asphalt: 5.5 in a road's own measure - highway.h)
+            // (2026-12-01: a ramp is ONE-WAY, in its driving order - R4 and R3 are stored against it: highway.h ramp_line.
+            //  The ambulances drove them both ways.)
+            for (int r = 0; r < 4; ++r) if (highway::ramp_line(r) == li) { L.oneway = true; if (r >= 2) std::reverse(L.pts.begin(), L.pts.end()); }
             lines.push_back(std::move(L));
         }
         const auto t0 = std::chrono::steady_clock::now();
@@ -177,6 +181,14 @@ void VulkanEngine::medic_tick(float dt, float fast) {
         log::infof("[medic] %d ambulances at the hospital (%.0f, %.0f); the road graph: %zu points, %d joins, %d piece(s), made in %.1f ms; the gate is %.1f m from road point %d",
                    int(S.site.bays.size()), S.base.x, S.base.z, sim->roads().size(), sim->roads().joins(), sim->roads().components(),
                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), double(gd), gate);
+        // (VIBE_LOG_MEDIC / VIBE_LOG_ROADFIT: every line end and what it joins, and the check that every edge lies on asphalt)
+        if (std::getenv("VIBE_LOG_MEDIC") || std::getenv("VIBE_LOG_ROADFIT")) {
+            std::istringstream js(sim->roads().describe_joins());
+            for (std::string ln; std::getline(js, ln);) log::infof("[medic] road graph: %s", ln.c_str());
+            glm::vec3 w(0.0f);
+            const float off = sim->roads().off_road(&w);
+            log::infof("[medic] road graph: %d turns; the furthest any edge comes off the asphalt: %.2f m at (%.1f, %.1f)", sim->roads().turns(), double(off), double(w.x), double(w.z));
+        }
         S.sim = std::move(sim);
     }
     if (!S.sim) return;
@@ -214,8 +226,9 @@ void VulkanEngine::medic_tick(float dt, float fast) {
     }
     // ---- step it
     // (VIBE_MEDIC_CAM=hold: the service stands still once the eye has been put by the work - a still to look at)
-    static const bool cam_hold = std::getenv("VIBE_MEDIC_CAM") && std::string(std::getenv("VIBE_MEDIC_CAM")) == "hold";
+    static const bool cam_hold = std::getenv("VIBE_MEDIC_CAM") && (std::string(std::getenv("VIBE_MEDIC_CAM")) == "hold" || std::string(std::getenv("VIBE_MEDIC_CAM")) == "walk");
     M.update(cam_hold && S.cam_done ? 0.0f : dt * fast);
+    { std::istringstream rs(M.roads().take_route_log()); for (std::string ln; std::getline(rs, ln);) log::warnf("[medic] %s", ln.c_str()); }      // (npc/road_graph.h: a drive with no legal way)
     if (role == net::Role::Host && (S.send -= dt) <= 0.0f) {
         S.send = 0.25f;
         std::vector<uint8_t> m;
@@ -243,9 +256,11 @@ void VulkanEngine::medic_tick(float dt, float fast) {
                            d.kind == npc::Medic::CaseKind::Dead ? "the body is in the ambulance" : "treated, on the stretcher, in the ambulance", hit ? "" : " (no body found here)");
     }
     M.units(S.units);
+    for (float& g : S.gone) g = std::max(0.0f, g - dt);
     if (lg && (S.log_t -= dt) <= 0.0f) {
         S.log_t = 2.0f;
         log::infof("[medic] %d of %zu ambulances ready, %d cases waiting, %d reported, %d closed", M.ready(), S.units.size(), M.waiting(), S.reported, S.fetched);
+        log::infof("[medic] road graph: %d routes planned, %d with no legal way, %d steps against a one-way road", M.roads().routes(), M.roads().no_routes(), M.roads().backwards_steps());
         std::istringstream ds(M.describe());
         for (std::string ln; std::getline(ds, ln);) log::infof("[medic]   %s", ln.c_str());
     }
@@ -274,6 +289,8 @@ void VulkanEngine::medic_views(std::vector<npc::View>& views) {
         car.style = uint8_t(npc::kCarAmbulance | (u.lights ? npc::kCarSiren : 0));
         car.pos = u.pos; car.yaw = u.yaw; car.speed = u.speed;
         car.car = npc::kNoCar;
+        // (taken by a player - npc::Medic::take puts it far under the world; a copy hides it at once: S.gone)
+        if (u.pos.y < -5000.0f || S.gone[k % size_t(npc::Medic::kFleet)] > 0.0f) { car.hidden = true; car.pos = kAway; car.speed = 0.0f; car.style = 0; }
         views.push_back(car);
         for (int c = 0; c < 2; ++c) {
             const npc::Medic::Person& P = u.crew[c];
@@ -286,6 +303,7 @@ void VulkanEngine::medic_views(std::vector<npc::View>& views) {
             p.look = uint8_t((uint8_t(npc::Dress::Medic) << 4) | (c == 0 ? 1 : 6));      // (in uniform: player_body.cpp people_look; one brisk, one plain)
             p.pos = P.shown ? P.pos : kAway; p.yaw = P.yaw; p.speed = P.speed;
             p.style = P.pose == npc::Pose::Work ? 0 : (P.pose == npc::Pose::Stand ? 6 : 0);      // (at work: at a machine - the hands busy; waiting: talking)
+            p.item = uint8_t(c == 0 ? npc::Item::Toolbox : npc::Item::Bag);      // (the defibrillator's case, the medical bag: never a weapon - npc_world.cpp arms only soldiers)
             views.push_back(p);
         }
     }
@@ -352,7 +370,8 @@ void VulkanEngine::medic_place_stretchers() {
     // VIBE_MEDIC_CAM=1: when the paramedics are at a body, the eye 9 m from it, looking at it
     if (static const bool cam = std::getenv("VIBE_MEDIC_CAM") != nullptr; cam && !S.cam_done) {
         for (const npc::Medic::Unit& u : S.units) {
-            if (u.phase != npc::Medic::Phase::Work) continue;
+            static const bool walk = std::string(std::getenv("VIBE_MEDIC_CAM")) == "walk";      // (=walk: while they carry the stretcher to the body)
+            if (walk ? !(u.phase == npc::Medic::Phase::CrewOut && u.crew[0].shown && u.crew[0].speed > 0.5f) : u.phase != npc::Medic::Phase::Work) continue;
             const glm::vec3 at = u.stretcher.pos;
             const glm::vec3 from = at + glm::normalize(glm::vec3(std::cos(u.yaw), 0.0f, std::sin(u.yaw)) * 0.8f + glm::vec3(-std::sin(u.yaw), 0.0f, std::cos(u.yaw)) * 0.6f) * 9.0f;
             player_.position = glm::vec3(from.x, people_ground(from.x, from.z) + 1.7f, from.z);
@@ -368,6 +387,62 @@ void VulkanEngine::medic_place_stretchers() {
             break;
         }
     }
+}
+
+}  // namespace vibe
+
+namespace vibe {
+
+// VIBE_LOG_ROADFIT=1 (2026-12-01, the owner: "ambulances and maybe other cars coming from the skyscraper go through
+// the terrain at the intersection"): every NPC car that moves within 45 m of the tower's or the hospital's T with the
+// south highway (traffic, commuters, ambulances, lorries): how far its middle comes beyond the asphalt there
+// (highway::nearest, metres; 0 on it) - the worst of each pass logged when the car leaves. Called by npc_world.cpp
+// before the cars are placed.
+void road_fit_log(const std::vector<npc::View>& views) {
+    static const bool on = std::getenv("VIBE_LOG_ROADFIT") != nullptr;
+    if (!on || !highway::ready()) return;
+    static std::vector<glm::vec2> J;
+    static bool init = false;
+    if (!init) {
+        init = true;
+        for (int li : { highway::tower_road_line(), highway::hospital_road_line() }) {
+            if (li < 0) continue;
+            const glm::vec3 p = highway::line_points(li).front();
+            J.push_back(glm::vec2(p.x, p.z));
+            log::infof("[roadfit] the T of line %d at (%.1f, %.1f, %.1f)", li, p.x, p.y, p.z);
+        }
+    }
+    struct Pass { bool in = false; float worst = 0.0f, sum = 0.0f; int n = 0; glm::vec2 at{0.0f}; uint8_t look = 0; };
+    static std::vector<Pass> passes;
+    static int frames = 0, cars_in = 0;
+    static float worst_all = 0.0f;
+    if (passes.size() < views.size()) passes.resize(views.size());
+    ++frames;
+    for (size_t i = 0; i < views.size(); ++i) {
+        const npc::View& v = views[i];
+        Pass& P = passes[i];
+        bool near_j = false;
+        if (v.kind == npc::Kind::Car && !v.hidden)
+            for (const glm::vec2& j : J) if (glm::distance(j, glm::vec2(v.pos.x, v.pos.z)) < 45.0f) near_j = true;
+        if (near_j) {
+            if (!P.in) { P = Pass{}; P.in = true; P.look = v.look; ++cars_in; }
+            if (std::abs(v.speed) < 0.3f) continue;
+            float d = 0.0f, h = 0.0f, s = 0.0f; int line = -1;
+            float off = 99.0f;
+            if (highway::nearest(v.pos.x, v.pos.z, 64.0f, d, h, s, line) && line >= 0) {
+                const float w = highway::line_width(line);
+                off = std::max(0.0f, (std::abs(d) - 5.5f) * w);
+            }
+            P.sum += off; ++P.n;
+            if (off >= P.worst) { P.worst = off; P.at = glm::vec2(v.pos.x, v.pos.z); }
+        } else if (P.in) {
+            P.in = false;
+            worst_all = std::max(worst_all, P.worst);
+            log::infof("[roadfit] view %zu (look %d) passed the T: beyond the asphalt at most %.2f m at (%.1f, %.1f), mean %.2f m over %d frames",
+                       i, int(P.look), double(P.worst), double(P.at.x), double(P.at.y), double(P.n ? P.sum / float(P.n) : 0.0f), P.n);
+        }
+    }
+    if (frames % 600 == 0) log::infof("[roadfit] %d car passes so far, the worst %.2f m beyond the asphalt", cars_in, double(worst_all));
 }
 
 }  // namespace vibe

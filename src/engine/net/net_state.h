@@ -17,7 +17,7 @@
 
 namespace vibe::net {
 
-constexpr uint8_t  kProtocolVersion = 21;      // 21: the quarry's lorries (kMsgQuarry: npc/quarry.h serialize) and an eleventh kind of car (npc/car_kinds.h kTipper: a car's look is kind + 11 x paint; the players' cars at the start are 16). 20: the commuters (npc/commute.h): the NPC world sends up to kMaxViews (830) views, wire format 7 - two-byte ids and cars (kNoCar), 30 bytes a view, those not in the world left out. 19: the ambulances (kMsgMedic: npc/medic.h serialize) and a tenth kind of car (npc/car_kinds.h kAmbulance: a car's look is kind + 10 x paint; the players' cars at the start are 15). 18: up to 230 agents in the NPC world (the hikers). 17: the aircraft players fly (kMsgPlane, PackedPlane). 16: getting in and out of a car (Event::CarEntry: the others play the same sequence) and a passenger leaning out of the window to shoot (PackedState::lean). 15: a car's damage (kMsgCarDamage: engine/car_damage.h encode, a few hundred bytes when it changes). 14: the NPC world may have 200 agents (the airfield's people). 13: nine kinds of car (npc/car_kinds.h: an NPC car's look is kind + 9 x paint, NpcCarTaken::kind up to 8; the players' cars at the start are 14). 12: the NPC world's wire format 6 (what people carry: 28 bytes an agent, acts PutDown / PickUp). 11: the rocket's launch and flight (Event::Rocket). 2: packed state with weapon / input / shot counter, stamped events. 3: cars. 4: the weapon byte also says which car a player rides in. 5: the NPC world (kMsgNpc). 6: its wire format 4 (styles, runners). 7: shots at NPCs and their cars taken, as events. 8: NpcHit may name somebody who sits in a car, or a car (its driver); a car with people in it can be taken. 9: the NPC world's wire format 5 (a car's speed in thirds of a m/s, its kind and siren in the style bits), NpcCarPush. 10: the NPC world may have 160 agents (the same 27 bytes each), and people have styles 4 (sitting) and 5..7 (standing)
+constexpr uint8_t  kProtocolVersion = 24;      // 24: a twelfth kind of car, the shuttle bus as a players' car (npc/car_kinds.h kBus: a car's look is kind + 12 x paint) - every bus can be taken. 23: the crowd (npc/crowd.h) - the NPC world's wire format 8: a person's mood and its manner in one more byte (31 bytes a view). 22:every road vehicle can be taken (NpcCarTaken::agent is a view number in two bytes - a commuter, an ambulance, a lorry - the high byte in Event::b[1]) and a car carries its own work (CarState::extra: an ambulance's siren, a tipper's body and load; PackedCar 48 bytes). 21: the quarry's lorries (kMsgQuarry: npc/quarry.h serialize) and an eleventh kind of car (npc/car_kinds.h kTipper: a car's look is kind + 11 x paint; the players' cars at the start are 16). 20: the commuters (npc/commute.h): the NPC world sends up to kMaxViews (830) views, wire format 7 - two-byte ids and cars (kNoCar), 30 bytes a view, those not in the world left out. 19: the ambulances (kMsgMedic: npc/medic.h serialize) and a tenth kind of car (npc/car_kinds.h kAmbulance: a car's look is kind + 10 x paint; the players' cars at the start are 15). 18: up to 230 agents in the NPC world (the hikers). 17: the aircraft players fly (kMsgPlane, PackedPlane). 16: getting in and out of a car (Event::CarEntry: the others play the same sequence) and a passenger leaning out of the window to shoot (PackedState::lean). 15: a car's damage (kMsgCarDamage: engine/car_damage.h encode, a few hundred bytes when it changes). 14: the NPC world may have 200 agents (the airfield's people). 13: nine kinds of car (npc/car_kinds.h: an NPC car's look is kind + 9 x paint, NpcCarTaken::kind up to 8; the players' cars at the start are 14). 12: the NPC world's wire format 6 (what people carry: 28 bytes an agent, acts PutDown / PickUp). 11: the rocket's launch and flight (Event::Rocket). 2: packed state with weapon / input / shot counter, stamped events. 3: cars. 4: the weapon byte also says which car a player rides in. 5: the NPC world (kMsgNpc). 6: its wire format 4 (styles, runners). 7: shots at NPCs and their cars taken, as events. 8: NpcHit may name somebody who sits in a car, or a car (its driver); a car with people in it can be taken. 9: the NPC world's wire format 5 (a car's speed in thirds of a m/s, its kind and siren in the style bits), NpcCarPush. 10: the NPC world may have 160 agents (the same 27 bytes each), and people have styles 4 (sitting) and 5..7 (standing)
 constexpr uint32_t kInterpDelayMs = 100;       // remote players are shown at least this far in the past
 constexpr uint32_t kMaxInterpDelayMs = 500;    // ... and at most this far, however slow the link
 constexpr uint32_t kMaxExtrapolateMs = 250;    // nothing newer: carry on along the last velocity this long at most
@@ -91,8 +91,12 @@ inline bool event_is_sane(const Event& e) {
 
 // An NPC car that became a players' car (Event::NpcCarTaken): which agent it was, the number it
 // has from now on in every machine's list of cars, its kind and paint, and where it stands.
+// (protocol 22: `agent` is any view number that is a car - the NPC world's agents, the commuters' cars
+//  from npc::kMaxAgents, the ambulances' and the lorries' from npc::kMaxViews: under kMaxTakeView)
+constexpr int kMaxTakeView = 2048;
 struct NpcCarTaken {
-    uint8_t  agent = 0, car = 0, kind = 0, look = 0;
+    uint16_t agent = 0;
+    uint8_t  car = 0, kind = 0, look = 0;
     float    p[3]{ 0, 0, 0 };
     float    yaw = 0;
     uint32_t taker = 0;                        // the player who gets in (0: nobody - told again for somebody who joined)
@@ -100,19 +104,20 @@ struct NpcCarTaken {
 inline Event pack_taken(const NpcCarTaken& t) {
     Event e{};
     e.kind = Event::NpcCarTaken; e.from = t.taker;
-    e.to = uint32_t(t.agent) | (uint32_t(t.car) << 8) | (uint32_t(t.kind) << 16) | (uint32_t(t.look) << 24);
-    e.a[0] = t.p[0]; e.a[1] = t.p[1]; e.a[2] = t.p[2]; e.b[0] = t.yaw;
+    e.to = uint32_t(t.agent & 0xFFu) | (uint32_t(t.car) << 8) | (uint32_t(t.kind) << 16) | (uint32_t(t.look) << 24);
+    e.a[0] = t.p[0]; e.a[1] = t.p[1]; e.a[2] = t.p[2]; e.b[0] = t.yaw; e.b[1] = float(t.agent >> 8);
     return e;
 }
 inline NpcCarTaken unpack_taken(const Event& e) {
     NpcCarTaken t;
-    t.agent = uint8_t(e.to); t.car = uint8_t(e.to >> 8); t.kind = uint8_t(e.to >> 16); t.look = uint8_t(e.to >> 24);
+    const float hi = std::clamp(e.b[1], 0.0f, 255.0f);
+    t.agent = uint16_t(uint32_t(e.to & 0xFFu) | (uint32_t(hi) << 8)); t.car = uint8_t(e.to >> 8); t.kind = uint8_t(e.to >> 16); t.look = uint8_t(e.to >> 24);
     t.p[0] = e.a[0]; t.p[1] = e.a[1]; t.p[2] = e.a[2]; t.yaw = e.b[0]; t.taker = e.from;
     return t;
 }
 inline bool taken_is_sane(const NpcCarTaken& t, int max_cars) {
     for (float f : { t.p[0], t.p[1], t.p[2], t.yaw }) if (!std::isfinite(f) || std::abs(f) > 2.0e6f) return false;
-    return int(t.car) < max_cars && t.kind < npc::kCarKinds && int(t.agent) < npc::kMaxAgents;      // (every kind of car on the road; npc/car_kinds.h)
+    return int(t.car) < max_cars && t.kind < npc::kCarKinds && int(t.agent) < kMaxTakeView;      // (every kind of car on the road; npc/car_kinds.h)
 }
 
 inline PackedState pack_state(const PlayerState& s) {
@@ -302,6 +307,7 @@ struct CarState {
     float steer = 0;                           // the front wheels' angle (rad)
     float susp[4]{ 0, 0, 0, 0 };               // each wheel: how far above its place at rest (m)
     float spin[4]{ 0, 0, 0, 0 };               // each wheel: how fast it turns (rad/s)
+    uint8_t extra = 0;                         // (protocol 22) the vehicle's own work: bit 0 an ambulance's siren and light bar, bits 1..4 a tipper's body up (0..15), 5..7 its load (0..7)
 };
 // kCarDriven: the sender sits at its wheel (otherwise it stands, or rolls on, where it was left).
 // Bits 4..7: wheel 0..3 touches the ground.
@@ -317,9 +323,10 @@ struct PackedCar {
     int8_t   steer;            // 1/100 rad
     int8_t   susp[4];          // 4 mm
     int16_t  spin[4];          // 1/100 rad/s (+-327: a 0.35 m wheel at 400 km/h)
+    uint8_t  extra;            // CarState::extra
 };
 #pragma pack(pop)
-static_assert(sizeof(PackedCar) == 47, "wire size of a car state");
+static_assert(sizeof(PackedCar) == 48, "wire size of a car state");
 
 inline PackedCar pack_car(const CarState& s) {
     auto i16 = [](float f, float k) { return int16_t(std::lround(std::clamp(f * k, -32767.0f, 32767.0f))); };
@@ -329,6 +336,7 @@ inline PackedCar pack_car(const CarState& s) {
     for (int i = 0; i < 3; ++i) { o.p[i] = s.p[i]; o.v[i] = i16(s.v[i], 100.0f); o.w[i] = i16(s.w[i], 1000.0f); }
     for (int i = 0; i < 4; ++i) { o.q[i] = i16(s.q[i], 32767.0f); o.susp[i] = i8(s.susp[i], 250.0f); o.spin[i] = i16(s.spin[i], 100.0f); }
     o.steer = i8(s.steer, 100.0f);
+    o.extra = s.extra;
     return o;
 }
 
@@ -341,6 +349,7 @@ inline CarState unpack_car(const PackedCar& p) {
     n = std::sqrt(n);
     if (n > 0.5f) { for (float& f : s.q) f /= n; } else { s.q[0] = s.q[1] = s.q[2] = 0.0f; s.q[3] = 1.0f; }
     s.steer = float(p.steer) / 100.0f;
+    s.extra = p.extra;
     return s;
 }
 

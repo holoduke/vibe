@@ -1414,20 +1414,23 @@ void main() {
         float lv = SW_ON(8192) ? wl_at(Pg.xz) : scene.water_params.y;
         float W  = su_wind();
         float z0 = Pg.y - lv;
-        if (z0 > -0.05 && z0 < 1.4 * su_h0(W) + 0.05 && wt_sea_k(Pg.xz) * wt_surf_k(Pg.xz) > 0.5) {      // (wt_surf_k: not on the river mouth's banks)
+        // (2026-12-01: the sheet's height x the surf's weight - it was on above a weight of 0.5 and off below, a
+        //  hard edge along the weight's contour; now it reaches less far up the sand as the weight fades)
+        float swk = wt_sea_k(Pg.xz) * wt_surf_k(Pg.xz);
+        if (z0 > -0.05 && z0 < 1.4 * su_h0(W) * swk + 0.05 && swk > 0.02) {      // (wt_surf_k: not on the river mouth's banks)
             float b0 = terrainM_lod(Pg.xz, t);
             vec2  g  = vec2(terrainM_lod(Pg.xz + vec2(1.0, 0.0), t) - b0, terrainM_lod(Pg.xz + vec2(0.0, 1.0), t) - b0);
             float be = length(g);
             vec2  pl = su_place(Pg.xz);
             float tw_t = scene.water_params.w;
             SuAt  S  = su_at(z0, be, tw_t, pl, W);
-            if (S.eta > z0 + 0.004) {
-                float ta = max(0.0, t - (S.eta - z0 + 0.3) / -rd.y), tb = t;
+            if (swk * S.eta > z0 + 0.004) {
+                float ta = max(0.0, t - (swk * S.eta - z0 + 0.3) / -rd.y), tb = t;
                 for (int i = 0; i < 9; ++i) {
                     float tm = 0.5 * (ta + tb);
                     vec3  Pm = ro + rd * tm;
                     float zm = z0 + dot(g, Pm.xz - Pg.xz);
-                    if (Pm.y - lv > su_at(zm, be, tw_t, pl, W).eta) ta = tm; else tb = tm;
+                    if (Pm.y - lv > swk * su_at(zm, be, tw_t, pl, W).eta) ta = tm; else tb = tm;
                 }
                 t_water = tb;
                 wt_swash_hit = true;
