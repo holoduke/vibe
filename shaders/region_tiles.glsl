@@ -15,9 +15,16 @@
 //   4. the fraction within the cell is the place in the tile: four texel fetches, bilinear,
 //      times the edge mask (a tile fades toward every edge where it does not continue).
 // A second window serves another face of the planet's cube when one is within reach.
+//
+// LEVELS OF DETAIL (region_tile.h): a tile has coarser copies over sectors 4 x and 16 x as wide,
+// each level with its own 16 x 16 window of ITS sectors (a level's cell coordinates are the
+// series' divided by its width, plus an offset). They are read coarsest first and a finer tile
+// is laid over the coarser by its edge mask - so where the fine tiles end (1.8 km out) the same
+// ground carries on from the copy, 4.8 m and then 19 m a sample, out to 28 km.
 
 const int   kRegionSlots = 32;          // = region::kSlots
 const int   kRegionWin   = 16;          // = region::kWin
+const int   kRegionLevels = 3;          // = region::kLevels
 const float kRegionSteps = 512.0;       // = region::kTileN - 1
 const float kRegionFade  = 0.0625;      // = region::kFade
 
@@ -26,13 +33,15 @@ struct RegionWin {
     vec4 A;             // di/dx, di/dz, dj/dx, dj/dz
     vec4 Hi;            // second derivatives of the cell's i: xx, xz, zz
     vec4 Hj;            // ... of its j
-    vec4 lim;           // the part of the window that is on the face: lo.ij, hi.ij (hi < lo: off)
+    vec4 lim;           // the face in the series' cells: lo.ij, hi.ij (hi < lo: off)
+    vec4 off[kRegionLevels];        // per level: xy the offset, z = 1 / (cells a sector of it is wide)
+    vec4 llim[kRegionLevels];       // per level: its window's part on the face, lo.ij, hi.ij
 };
 layout(std140, set = 0, binding = 49) uniform RegionTiles {
     vec4      head;                     // x: tiles loaded; yz: the bounding circle's centre; w: its radius
     RegionWin win[2];
     vec4      slot[kRegionSlots];       // x: metres per unit, y: the fade bits
-    uvec4     map[2 * 16];              // per window: a byte a cell (0 none, else slot + 1)
+    uvec4     map[2 * kRegionLevels * 16];      // per window and level: a byte a cell (0 none, else slot + 1)
 } u_region;
 layout(set = 0, binding = 50) uniform sampler2DArray u_region_h;        // R16_SNORM, 513 x 513 a layer
 
@@ -55,6 +64,19 @@ float region_mask(vec2 ab, uint fade) {
     return m;
 }
 
+// A tile's ground at (a, b) of its sector, before its edge mask.
+float region_raw(int layer, float unit_m, vec2 ab) {
+    vec2 x = clamp(ab, 0.0, 1.0) * kRegionSteps;
+    ivec2 i0 = min(ivec2(x), ivec2(int(kRegionSteps) - 1));
+    vec2 f = x - vec2(i0);
+    float h00 = texelFetch(u_region_h, ivec3(i0, layer), 0).r;
+    float h10 = texelFetch(u_region_h, ivec3(i0 + ivec2(1, 0), layer), 0).r;
+    float h01 = texelFetch(u_region_h, ivec3(i0 + ivec2(0, 1), layer), 0).r;
+    float h11 = texelFetch(u_region_h, ivec3(i0 + ivec2(1, 1), layer), 0).r;
+    float h0 = h00 + (h10 - h00) * f.x, h1 = h01 + (h11 - h01) * f.x;
+    return (h0 + (h1 - h0) * f.y) * 32767.0 * unit_m;
+}
+
 float region_delta(vec2 wp) {
     if (u_region.head.x < 0.5) return 0.0;
     vec2 bd = wp - u_region.head.yz;
@@ -67,22 +89,22 @@ float region_delta(vec2 wp) {
                   0.5 * vec2(Hi.x * d.x * d.x + 2.0 * Hi.y * d.x * d.y + Hi.z * d.y * d.y,
                              Hj.x * d.x * d.x + 2.0 * Hj.y * d.x * d.y + Hj.z * d.y * d.y);
         if (any(lessThan(cc, lim.xy)) || any(greaterThanEqual(cc, lim.zw))) continue;
-        ivec2 ci = ivec2(cc);
-        int c = ci.y * kRegionWin + ci.x;
-        uint s = (u_region.map[k * 16 + (c >> 4)][(c >> 2) & 3] >> uint((c & 3) * 8)) & 255u;
-        if (s == 0u) return 0.0;
-        vec2 ab = cc - vec2(ci);
-        vec4 sl = u_region.slot[s - 1u];
-        vec2 x = clamp(ab, 0.0, 1.0) * kRegionSteps;
-        ivec2 i0 = min(ivec2(x), ivec2(int(kRegionSteps) - 1));
-        vec2 f = x - vec2(i0);
-        int layer = int(s) - 1;
-        float h00 = texelFetch(u_region_h, ivec3(i0, layer), 0).r;
-        float h10 = texelFetch(u_region_h, ivec3(i0 + ivec2(1, 0), layer), 0).r;
-        float h01 = texelFetch(u_region_h, ivec3(i0 + ivec2(0, 1), layer), 0).r;
-        float h11 = texelFetch(u_region_h, ivec3(i0 + ivec2(1, 1), layer), 0).r;
-        float h0 = h00 + (h10 - h00) * f.x, h1 = h01 + (h11 - h01) * f.x;
-        return (h0 + (h1 - h0) * f.y) * 32767.0 * sl.x * region_mask(ab, uint(sl.y + 0.5));
+        // the coarsest copy first; each finer tile over it by its edge mask (ActiveSet::delta_series)
+        float h = 0.0;
+        for (int l = kRegionLevels - 1; l >= 0; --l) {
+            vec4 off = u_region.win[k].off[l], ll = u_region.win[k].llim[l];
+            vec2 lc = cc * off.z + off.xy;
+            if (any(lessThan(lc, ll.xy)) || any(greaterThanEqual(lc, ll.zw))) continue;
+            ivec2 ci = ivec2(lc);
+            int c = ci.y * kRegionWin + ci.x;
+            uint s = (u_region.map[(k * kRegionLevels + l) * 16 + (c >> 4)][(c >> 2) & 3] >> uint((c & 3) * 8)) & 255u;
+            if (s == 0u) continue;
+            vec2 ab = lc - vec2(ci);
+            vec4 sl = u_region.slot[s - 1u];
+            float v = region_raw(int(s) - 1, sl.x, ab);
+            h += (v - h) * region_mask(ab, uint(sl.y + 0.5));
+        }
+        return h;
     }
     return 0.0;
 }

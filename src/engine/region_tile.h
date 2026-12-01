@@ -55,6 +55,28 @@
 namespace vibe::region {
 
 constexpr int   kTileLevel  = 14;       // a height tile is a sector of this level (610 m at most)
+// LEVELS OF DETAIL (2026-12-01, "we need to see large areas from a big distance ... simpler custom
+// terrain; close, higher detail; nothing for what is out of sight"). A tile was loaded within
+// 1.8 km and the stored ground simply was not there from further off: a sculpted hill appeared
+// when one came near. A tile now has COARSER COPIES: the same 513 x 513 samples over a sector
+// two levels up (4 x as wide: 2.4 km, 4.8 m a sample) and four levels up (9.8 km, 19 m a
+// sample). They are made from the fine tiles whenever one is saved (Store::save_tile ->
+// update_coarse), listed in the same index, streamed the same way - each level within its own
+// reach (kLoadM) - and read coarsest first: a finer tile lies OVER the coarser one, and its edge
+// mask is how it gives way to it (mix(coarse, fine, mask): where a fine tile fades out at the
+// rim of what is loaded, the coarse copy of the same ground shows through - no step, no pop).
+// What is out of every level's reach is not loaded, not uploaded and not read.
+constexpr int   kLevels     = 3;
+constexpr int   kLevelStep  = 2;        // a level's sectors are this many sector levels coarser than the one before
+inline int level_of(int k) { return kTileLevel - kLevelStep * k; }          // 14, 12, 10
+// Which level a tile's sector is (-1: none of ours).
+inline int level_index(int sector_level) {
+    const int d = kTileLevel - sector_level;
+    return d >= 0 && d % kLevelStep == 0 && d / kLevelStep < kLevels ? d / kLevelStep : -1;
+}
+// A level's tiles are loaded when the camera is this near their bounding circle, and freed beyond kFreeM.
+constexpr double kLoadM[kLevels] = { 1800.0, 7000.0, 28000.0 };
+constexpr double kFreeM[kLevels] = { 2400.0, 9000.0, 34000.0 };
 constexpr int   kIndexLevel = 8;        // an index file lists what lies in a sector of this level (39 km)
 constexpr int   kTileN      = 513;      // samples a side
 constexpr int   kSlots      = 32;       // tiles loaded at once (shaders/region_tiles.glsl kRegionSlots)
@@ -82,6 +104,12 @@ struct Tile {
 float edge_mask(float a, float b, uint32_t fade);
 // Metres to add to the formula at (a, b) of the tile.
 float sample(const Tile& t, uint32_t fade, float a, float b);
+// ... the same before the edge mask (the levels are mixed by it: ActiveSet::delta_series).
+float sample_raw(const Tile& t, float a, float b);
+// The edges (kW .. kS) whose samples are all nothing, and the corners (kNW ..) whose sample is:
+// there the tile needs no fade - there is nothing to step from. (A crater in the middle of a
+// tile used to dim everything within 38 m of the tile's border all the same.)
+uint32_t level_edges(const Tile& t);
 // Quantise metres to a stored sample.
 int16_t to_sample(float metres, float unit_m);
 
@@ -108,14 +136,25 @@ public:
     bool save_tile(const Tile& t, bool local = false) const;
 
     static bool parse_index(const std::string& text, std::vector<sector::Id>& tiles);
+    // The coarser copies of a fine tile's ground (kLevels): its part of each is made again from
+    // it and saved. Called by save_tile for a tile of kTileLevel. Returns the copies written.
+    std::vector<sector::Id> update_coarse(const Tile& fine, bool local = false) const;
 };
 
 // ---- The loaded tiles ----
 struct Window {
     bool on = false;
     sector::ChartMap map;               // chart position -> cell coordinates relative to the window's first cell
-    glm::dvec2 lo{0.0}, hi{0.0};        // the part of the window that is on the face (cell coordinates)
-    uint8_t slot[kWin * kWin] = {};     // 0: no tile; else slot + 1
+    glm::dvec2 lo{0.0}, hi{0.0};        // the part of the FACE in the map's cell coordinates (level kTileLevel)
+    // Per level of detail: its own kWin x kWin window of ITS sectors round the camera. A level's
+    // cell coordinates are the map's divided by the cells a sector of it is wide, plus `off`.
+    struct Level {
+        int64_t    base_i = 0, base_j = 0;      // the window's first sector (of this level)
+        double     inv = 1.0;                   // 1 / (fine cells a sector of this level is wide)
+        glm::dvec2 off{0.0};
+        glm::dvec2 lo{0.0}, hi{0.0};            // the part of the window that is on the face
+        uint8_t    slot[kWin * kWin] = {};      // 0: no tile; else slot + 1
+    } lvl[kLevels];
 };
 struct ActiveSet {
     uint32_t chart_serial = ~0u;        // the chart the windows' mappings were made for
@@ -157,10 +196,12 @@ struct GpuTable {
         float c_anchor[4];              // c.i, c.j, anchor.x, anchor.z
         float A[4];                     // di/dx, di/dz, dj/dx, dj/dz
         float Hi[4], Hj[4];             // xx, xz, zz of cell.i / cell.j
-        float lim[4];                   // lo.i, lo.j, hi.i, hi.j (hi < lo: the window is off)
+        float lim[4];                   // the face in the map's cells: lo.i, lo.j, hi.i, hi.j (hi < lo: the window is off)
+        float off[kLevels][4];          // per level: off.i, off.j, 1 / cells, -
+        float llim[kLevels][4];         // per level: its window's part on the face, lo.i, lo.j, hi.i, hi.j
     } win[2];
     float    slot[kSlots][4];           // unit_m, fade bits, -, -
-    uint32_t map[2][kWin * kWin / 16][4];       // a byte a cell: 0 none, else slot + 1
+    uint32_t map[2][kLevels][kWin * kWin / 16][4];      // a byte a cell: 0 none, else slot + 1
 };
 void fill_gpu(const ActiveSet& s, GpuTable& out);
 

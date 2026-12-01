@@ -229,6 +229,10 @@ void VulkanEngine::regions_update() {
     const glm::vec3 eye = player_.eye_position();
     const glm::dvec3 G = globe::to_planet(chart, double(eye.x), double(eye.z));
     const auto dist_to = [&](const glm::dvec3& c, double r) { return std::max(0.0, globe::ground_distance(G, c) - r); };
+    // (levels of detail: a tile's distance as a share of its level's reach - what is compared
+    //  when a slot is wanted, so a coarse copy 5 km off does not give way to a fine tile 2 km off)
+    const auto lvl = [](sector::Id id) { return std::max(0, region::level_index(id.level())); };
+    const auto rank_of = [&](sector::Id id, double d) { return d / region::kLoadM[lvl(id)]; };
 
     if (!S.started) {
         S.started = true;
@@ -291,10 +295,10 @@ void VulkanEngine::regions_update() {
             for (int k = 0; k < region::kSlots && s < 0; ++k) if (S.slot[k].state == RegionState::kEmpty) s = k;
             if (s < 0) {
                 // No slot: the farthest loaded tile makes room, if it is farther than this one.
-                int far_s = -1; double far_d = d;
+                int far_s = -1; double far_d = d, far_rank = rank_of(rd.tile->id, d);
                 for (int k = 0; k < region::kSlots; ++k) {
-                    const double dk = dist_to(S.slot[k].c, S.slot[k].r);
-                    if (dk > far_d) { far_d = dk; far_s = k; }
+                    const double dk = dist_to(S.slot[k].c, S.slot[k].r), rk = rank_of(S.slot[k].tile->id, dk);
+                    if (rk > far_rank) { far_rank = rk; far_d = dk; far_s = k; }
                 }
                 if (far_s >= 0) {
                     log::infof("[regions] budget: all %d slots in use - tile %s (%.0f m) is put out for %s (%.0f m)", region::kSlots,
@@ -370,7 +374,7 @@ void VulkanEngine::regions_update() {
     if (now >= S.next_scan) {
         S.next_scan = now + 0.25;
         std::vector<sector::Id> secs;
-        sector::cover(G, RegionState::kLoadM, region::kIndexLevel, secs);
+        sector::cover(G, region::kLoadM[region::kLevels - 1], region::kIndexLevel, secs);
         for (sector::Id sec : secs) {
             RegionState::Index& I = S.index[sec.v];
             if (now < I.next_look) continue;
@@ -387,28 +391,28 @@ void VulkanEngine::regions_update() {
             if (!I.have && S.store.request && !I.asked) { I.asked = true; S.store.request(region::Store::index_file(sec)); }
         }
         for (int k = 0; k < region::kSlots; ++k)
-            if (S.slot[k].state != RegionState::kEmpty && dist_to(S.slot[k].c, S.slot[k].r) > RegionState::kFreeM) free_slot(k, "out of reach");
+            if (S.slot[k].state != RegionState::kEmpty && dist_to(S.slot[k].c, S.slot[k].r) > region::kFreeM[lvl(S.slot[k].tile->id)]) free_slot(k, "out of reach");
         if (!S.job_active) {
             const RegionState::Known* best = nullptr;
-            double best_d = 1e30;
+            double best_d = 1e30, best_rank = 1e30;
             for (sector::Id sec : secs) {
                 const auto it = S.index.find(sec.v);
                 if (it == S.index.end()) continue;
                 for (const RegionState::Known& K : it->second.tiles) {
                     const double d = dist_to(K.c, K.r);
-                    if (d > RegionState::kLoadM || d >= best_d) continue;
+                    if (d > region::kLoadM[lvl(K.id)] || rank_of(K.id, d) >= best_rank) continue;
                     bool held = false;
                     for (int k = 0; k < region::kSlots; ++k) held = held || (S.slot[k].tile && S.slot[k].tile->id == K.id);
                     if (held) continue;
                     const auto m = S.missing.find(K.id.v);
                     if (m != S.missing.end() && now < m->second) continue;
-                    best = &K; best_d = d;
+                    best = &K; best_d = d; best_rank = rank_of(K.id, d);
                 }
             }
             if (best) {
                 bool room = false;
                 for (int k = 0; k < region::kSlots; ++k)
-                    room = room || S.slot[k].state == RegionState::kEmpty || dist_to(S.slot[k].c, S.slot[k].r) > best_d + 50.0;
+                    room = room || S.slot[k].state == RegionState::kEmpty || rank_of(S.slot[k].tile->id, dist_to(S.slot[k].c, S.slot[k].r)) > best_rank + 0.02;
                 if (room) {
                     S.budget_logged = false;
                     S.job_id = best->id;
@@ -469,8 +473,33 @@ void VulkanEngine::regions_update() {
 void VulkanEngine::regions_ground_changed(uint64_t tile) {
     const sector::Id id{ tile };
     const globe::Chart& chart = globe::current();
-    const glm::dvec2 c = globe::to_chart(chart, sector::centre(id));
-    const float r = float(sector::radius_m(id)) + 2.0f;
+    glm::dvec2 c = globe::to_chart(chart, sector::centre(id));
+    float r = float(sector::radius_m(id)) + 2.0f;
+    // WHERE THE TILE HAS GROUND AT ALL (2026-12-01). A coarser copy is 2.4 or 9.8 km wide: told
+    // as a whole it had home's height texture, physics ground and ray-tracing mesh built again
+    // (a second) and every wood within 7 km reseated - for a crater's worth of ground somewhere
+    // in it. What is told is the box round its samples that are not nothing (a tile that left
+    // the set is no longer here to look at: all of it, as before).
+    for (int k = 0; k < region::kSlots; ++k) {
+        const RegionState::Slot& sl = rg_->slot[k];
+        if (!sl.tile || sl.tile->id != id) continue;
+        int a0 = region::kTileN, a1 = -1, b0 = region::kTileN, b1 = -1;
+        for (int ib = 0; ib < region::kTileN; ++ib) {
+            const int16_t* row = sl.tile->h.data() + size_t(ib) * region::kTileN;
+            for (int ia = 0; ia < region::kTileN; ++ia)
+                if (row[ia] != 0) { a0 = std::min(a0, ia); a1 = std::max(a1, ia); b0 = std::min(b0, ib); b1 = std::max(b1, ib); }
+        }
+        if (a1 < 0) return;                                 // (nothing in it: nothing changed)
+        const double st = double(region::kTileN - 1);
+        glm::dvec2 lo(1e30), hi(-1e30);
+        for (int q = 0; q < 4; ++q) {
+            const glm::dvec2 p = sector::to_chart(chart, id, double((q & 1) ? a1 + 1 : a0 - 1) / st, double((q & 2) ? b1 + 1 : b0 - 1) / st);
+            lo = glm::min(lo, p); hi = glm::max(hi, p);
+        }
+        c = 0.5 * (lo + hi);
+        r = float(0.5 * glm::length(hi - lo)) + 2.0f;
+        break;
+    }
     regions_box_changed(float(c.x) - r, float(c.y) - r, float(c.x) + r, float(c.y) + r);
     wv_nf_invalidate();                                     // the ground the grass stands on (veg_stream.cpp)
     wv_ground_changed(glm::vec2(c), r);                     // the streamed woods' cells there
@@ -609,7 +638,7 @@ bool VulkanEngine::regions_brush(float dt) {
     std::vector<int> touched;
     for (int s = 0; s < region::kSlots; ++s) {
         RegionState::Slot& sl = S.slot[s];
-        if (sl.state != RegionState::kActive) continue;
+        if (sl.state != RegionState::kActive || sl.tile->id.level() != region::kTileLevel) continue;      // (the fine tiles are what is sculpted: the coarser copies are made from them)
         region::Tile& t = *sl.tile;
         if (glm::distance(P, globe::to_chart(chart, sl.c)) > double(r) + sl.r) continue;
         // The tile's corners in the chart; a sample's place is taken between them (to a few
@@ -697,6 +726,15 @@ void VulkanEngine::regions_stroke_end() {
         if (!sl.unsaved || !sl.tile) continue;
         if (S.store.save_tile(*sl.tile)) ++saved;
         sl.unsaved = false;
+        // (its coarser copies were made again with it: the loaded ones are read again)
+        for (int k = 0; k < region::kSlots; ++k) {
+            RegionState::Slot& cs = S.slot[k];
+            if (!cs.tile || cs.tile->id.level() == region::kTileLevel || !sector::contains(cs.tile->id, sl.tile->id)) continue;
+            if (cs.state == RegionState::kActive) { S.changed.push_back(cs.tile->id); S.rebuild = true; }
+            cs = RegionState::Slot{};
+        }
+        for (auto& kv : S.index) kv.second.next_look = 0.0;
+        S.next_scan = 0.0;
         regions_ground_changed(sl.tile->id.v);
     }
     if (S.home_dirty) regions_refresh_home();

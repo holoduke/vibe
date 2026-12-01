@@ -69,7 +69,9 @@ float edge_mask(float a, float b, uint32_t fade) {
     return m;
 }
 
-float sample(const Tile& t, uint32_t fade, float a, float b) {
+float sample(const Tile& t, uint32_t fade, float a, float b) { return sample_raw(t, a, b) * edge_mask(a, b, fade); }
+
+float sample_raw(const Tile& t, float a, float b) {
     const float x = std::clamp(a, 0.0f, 1.0f) * float(kSteps), y = std::clamp(b, 0.0f, 1.0f) * float(kSteps);
     const int ix = std::min(int(x), kSteps - 1), iy = std::min(int(y), kSteps - 1);
     const float fx = x - float(ix), fy = y - float(iy);
@@ -77,7 +79,23 @@ float sample(const Tile& t, uint32_t fade, float a, float b) {
     const int16_t* r1 = r0 + kTileN;
     const float h0 = float(r0[0]) + (float(r0[1]) - float(r0[0])) * fx;
     const float h1 = float(r1[0]) + (float(r1[1]) - float(r1[0])) * fx;
-    return (h0 + (h1 - h0) * fy) * t.unit_m * edge_mask(a, b, fade);
+    return (h0 + (h1 - h0) * fy) * t.unit_m;
+}
+
+uint32_t level_edges(const Tile& t) {
+    if (t.h.size() != size_t(kTileN) * kTileN) return 0;
+    uint32_t bits = kW | kE | kN | kS;
+    for (int k = 0; k < kTileN; ++k) {
+        if (t.at(0, k) != 0) bits &= ~uint32_t(kW);
+        if (t.at(kSteps, k) != 0) bits &= ~uint32_t(kE);
+        if (t.at(k, 0) != 0) bits &= ~uint32_t(kN);
+        if (t.at(k, kSteps) != 0) bits &= ~uint32_t(kS);
+    }
+    if (t.at(0, 0) == 0) bits |= kNW;
+    if (t.at(kSteps, 0) == 0) bits |= kNE;
+    if (t.at(0, kSteps) == 0) bits |= kSW;
+    if (t.at(kSteps, kSteps) == 0) bits |= kSE;
+    return bits;
 }
 
 int16_t to_sample(float metres, float unit_m) {
@@ -113,7 +131,7 @@ bool decode(const uint8_t* d, size_t size, Tile& out) {
     t.id.v = get<uint64_t>(d, 8);
     t.unit_m = get<float>(d, 16);
     t.joined = d[20];
-    if (!t.id.valid() || t.id.level() != kTileLevel || !(t.unit_m > 0.0f) || t.unit_m > 4.0f) return false;
+    if (!t.id.valid() || level_index(t.id.level()) < 0 || !(t.unit_m > 0.0f) || t.unit_m > 4.0f) return false;
     t.h.resize(n);
     std::memcpy(t.h.data(), d + 32, n * 2);
     for (int16_t& v : t.h) if (v == INT16_MIN) v = -32767;  // (a signed-normalised texture has no -32768)
@@ -134,7 +152,7 @@ bool Store::parse_index(const std::string& text, std::vector<sector::Id>& tiles)
         std::string kind, what;
         if (!(ls >> kind >> what) || kind != "tile") continue;
         sector::Id id;
-        if (!sector::parse(what, id) || id.level() != kTileLevel) continue;
+        if (!sector::parse(what, id) || level_index(id.level()) < 0) continue;
         if (std::find(tiles.begin(), tiles.end(), id) == tiles.end()) tiles.push_back(id);
     }
     return true;
@@ -195,7 +213,56 @@ bool Store::save_tile(const Tile& t, bool local) const {
         if (!f) return false;
         f << "tile " << sector::name(t.id) << "\n";
     }
+    if (t.id.level() == kTileLevel) update_coarse(t, local);
     return true;
+}
+
+// The coarser copies. A sample of a copy is the mean of the fine samples it stands for, taken
+// AFTER the fine tile's own edge mask as its file states it (it fades where it is not joined):
+// the copy holds what the fine tile shows when all its neighbours are loaded.
+std::vector<sector::Id> Store::update_coarse(const Tile& fine, bool local) const {
+    std::vector<sector::Id> written;
+    if (fine.id.level() != kTileLevel || fine.h.size() != size_t(kTileN) * kTileN) return written;
+    const uint32_t fade = (~uint32_t(fine.joined)) & 0xFFu & ~level_edges(fine);
+    for (int k = 1; k < kLevels; ++k) {
+        const sector::Id cid = sector::ancestor(fine.id, level_of(k));
+        if (!cid.valid()) continue;
+        Tile c;
+        if (!load_tile(cid, c)) c = Tile(cid);
+        const int n = 1 << (kLevelStep * k);                // fine tiles a side of the copy's sector
+        const int block = kSteps / n;                       // the copy's steps this tile covers
+        const int oi = int(fine.id.i() - (cid.i() << (kLevelStep * k))), oj = int(fine.id.j() - (cid.j() << (kLevelStep * k)));
+        for (int bj = 0; bj <= block; ++bj)
+            for (int bi = 0; bi <= block; ++bi) {
+                double sum = 0.0;
+                int cnt = 0;
+                for (int dj = -n / 2; dj <= n / 2; ++dj)
+                    for (int di = -n / 2; di <= n / 2; ++di) {
+                        const int ia = bi * n + di, ib = bj * n + dj;
+                        if (ia < 0 || ib < 0 || ia > kSteps || ib > kSteps) continue;
+                        sum += double(fine.at(ia, ib)) * double(fine.unit_m) * double(edge_mask(float(ia) / float(kSteps), float(ib) / float(kSteps), fade));
+                        ++cnt;
+                    }
+                c.at(oi * block + bi, oj * block + bj) = to_sample(float(sum / double(std::max(cnt, 1))), c.unit_m);
+            }
+        // joined to the copies round it whose edges agree (and theirs to it)
+        c.joined = 0;
+        sector::Id nb[8];
+        const int nn = sector::neighbours(cid, nb);
+        std::vector<Tile> round;
+        for (int q = 0; q < nn; ++q) {
+            Tile o;
+            if (edge_toward(cid, nb[q]) < 0 || !load_tile(nb[q], o)) continue;
+            const uint8_t was = o.joined;
+            join_tiles(c, o);
+            if (o.joined != was) round.push_back(std::move(o));
+        }
+        const auto has = [&](sector::Id q) { return q == cid || has_tile(q); };
+        join_corners(c, has);
+        for (Tile& o : round) { join_corners(o, has); save_tile(o, local); }
+        if (save_tile(c, local)) written.push_back(cid);
+    }
+    return written;
 }
 
 // ---- The loaded tiles ----
@@ -224,10 +291,11 @@ void ActiveSet::update_fades() {
         ++count;
         const Tile& t = *slot[s].tile;
         uint32_t fade = 0;
+        const uint32_t level = level_edges(t);              // (an edge with nothing on it has nothing to fade)
         sector::Id nb[4];
         for (int e = 0; e < 4; ++e) {
             nb[e] = sector::neighbour(t.id, kEdgeDir[e][0], kEdgeDir[e][1]);
-            if (!nb[e].valid() || !edge_ok(t.id, nb[e])) fade |= 1u << e;
+            if (!(level & (1u << e)) && (!nb[e].valid() || !edge_ok(t.id, nb[e]))) fade |= 1u << e;
         }
         // A corner where both edges continue: it continues too only when all four tiles round
         // the point are loaded, joined edge to edge all the way round, and say so. Otherwise
@@ -235,11 +303,25 @@ void ActiveSet::update_fades() {
         for (int c = 0; c < 4; ++c) {
             const int e0 = kCornerEdge[c][0], e1 = kCornerEdge[c][1];
             if (fade & ((1u << e0) | (1u << e1))) continue;
+            if (level & (16u << c)) continue;
             const sector::Id dg = sector::neighbour(t.id, kCornerDir[c][0], kCornerDir[c][1]);
             const bool ok = (t.joined & (16u << c)) && dg.valid() && edge_ok(nb[e0], dg) && edge_ok(nb[e1], dg);
             if (!ok) fade |= 16u << c;
         }
         slot[s].fade = fade;
+    }
+}
+
+// (per level: its window's first sector, from the fine window's)
+static void place_levels(Window& w) {
+    for (int k = 0; k < kLevels; ++k) {
+        Window::Level& L = w.lvl[k];
+        const int sh = kLevelStep * k;
+        const int64_t mid = w.map.base_i + kWin / 2, mjd = w.map.base_j + kWin / 2;      // the camera's fine sector
+        L.base_i = (mid >> sh) - kWin / 2;
+        L.base_j = (mjd >> sh) - kWin / 2;
+        L.inv = 1.0 / double(int64_t(1) << sh);
+        L.off = glm::dvec2(double(w.map.base_i) * L.inv - double(L.base_i), double(w.map.base_j) * L.inv - double(L.base_j));
     }
 }
 
@@ -251,6 +333,7 @@ void ActiveSet::place_windows(const globe::Chart& chart, uint32_t serial, const 
     const sector::Id c0 = sector::cell_at(G, kTileLevel);
     win[0].on = true;
     win[0].map = sector::chart_map(chart, anchor, c0.face(), kTileLevel, int64_t(c0.i()) - kWin / 2, int64_t(c0.j()) - kWin / 2);
+    place_levels(win[0]);
     win[1].on = false;
     for (int s = 0; s < kSlots; ++s) {
         if (!slot[s].tile || slot[s].tile->id.face() == c0.face()) continue;
@@ -260,6 +343,7 @@ void ActiveSet::place_windows(const globe::Chart& chart, uint32_t serial, const 
         const glm::dvec2 ab = sector::face_ab(f, G) * double(uint64_t(1) << kTileLevel);
         win[1].on = true;
         win[1].map = sector::chart_map(chart, anchor, f, kTileLevel, int64_t(std::floor(ab.x)) - kWin / 2, int64_t(std::floor(ab.y)) - kWin / 2);
+        place_levels(win[1]);
         break;
     }
     update_windows(chart);
@@ -272,10 +356,11 @@ bool ActiveSet::windows_fit(uint32_t serial, const glm::dvec2& cam) const {
     if (cc.x < 5.0 || cc.y < 5.0 || cc.x >= 11.0 || cc.y >= 11.0) return false;
     for (int s = 0; s < kSlots; ++s) {
         if (!slot[s].tile) continue;
+        const int k = level_index(slot[s].tile->id.level());
         bool in = false;
         for (const Window& w : win) {
-            if (!w.on || w.map.face != slot[s].tile->id.face()) continue;
-            const int64_t ri = int64_t(slot[s].tile->id.i()) - w.map.base_i, rj = int64_t(slot[s].tile->id.j()) - w.map.base_j;
+            if (!w.on || k < 0 || w.map.face != slot[s].tile->id.face()) continue;
+            const int64_t ri = int64_t(slot[s].tile->id.i()) - w.lvl[k].base_i, rj = int64_t(slot[s].tile->id.j()) - w.lvl[k].base_j;
             in = in || (ri >= 0 && rj >= 0 && ri < kWin && rj < kWin);
         }
         if (!in) return false;
@@ -287,16 +372,25 @@ void ActiveSet::update_windows(const globe::Chart& chart) {
     glm::dvec2 sum(0.0);
     int n = 0;
     for (Window& w : win) {
-        std::memset(w.slot, 0, sizeof(w.slot));
+        for (Window::Level& L : w.lvl) std::memset(L.slot, 0, sizeof(L.slot));
         if (!w.on) continue;
         const double cells = double(uint64_t(1) << w.map.level);
-        w.lo = glm::dvec2(std::max(0.0, -double(w.map.base_i)), std::max(0.0, -double(w.map.base_j)));
-        w.hi = glm::dvec2(std::min(double(kWin), cells - double(w.map.base_i)), std::min(double(kWin), cells - double(w.map.base_j)));
+        // (the face, in the map's cells: a point outside it belongs to another face's window)
+        w.lo = glm::dvec2(-double(w.map.base_i), -double(w.map.base_j));
+        w.hi = glm::dvec2(cells - double(w.map.base_i), cells - double(w.map.base_j));
+        for (int k = 0; k < kLevels; ++k) {
+            Window::Level& L = w.lvl[k];
+            const double lc = double(uint64_t(1) << level_of(k));
+            L.lo = glm::dvec2(std::max(0.0, -double(L.base_i)), std::max(0.0, -double(L.base_j)));
+            L.hi = glm::dvec2(std::min(double(kWin), lc - double(L.base_i)), std::min(double(kWin), lc - double(L.base_j)));
+        }
         for (int s = 0; s < kSlots; ++s) {
             if (!slot[s].tile || slot[s].tile->id.face() != w.map.face) continue;
-            const int64_t ri = int64_t(slot[s].tile->id.i()) - w.map.base_i, rj = int64_t(slot[s].tile->id.j()) - w.map.base_j;
+            const int k = level_index(slot[s].tile->id.level());
+            if (k < 0) continue;
+            const int64_t ri = int64_t(slot[s].tile->id.i()) - w.lvl[k].base_i, rj = int64_t(slot[s].tile->id.j()) - w.lvl[k].base_j;
             if (ri < 0 || rj < 0 || ri >= kWin || rj >= kWin) continue;
-            w.slot[rj * kWin + ri] = uint8_t(s + 1);
+            w.lvl[k].slot[rj * kWin + ri] = uint8_t(s + 1);
         }
     }
     std::vector<std::pair<glm::dvec2, double>> discs;
@@ -311,6 +405,7 @@ void ActiveSet::update_windows(const globe::Chart& chart) {
     for (const auto& d : discs) bound_r = std::max(bound_r, glm::length(d.first - bound_c) + d.second);
 }
 
+// (shaders/region_tiles.glsl region_delta: the same steps in the same order - keep in step)
 float ActiveSet::delta_series(double x, double z) const {
     const glm::dvec2 p(x, z);
     const glm::dvec2 bd = p - bound_c;
@@ -319,19 +414,34 @@ float ActiveSet::delta_series(double x, double z) const {
         if (!w.on) continue;
         const glm::dvec2 cc = w.map.eval(p);
         if (cc.x < w.lo.x || cc.y < w.lo.y || cc.x >= w.hi.x || cc.y >= w.hi.y) continue;
-        const int ci = int(cc.x), cj = int(cc.y);
-        const int s = w.slot[cj * kWin + ci];
-        if (s == 0) return 0.0f;
-        return sample(*slot[s - 1].tile, slot[s - 1].fade, float(cc.x - double(ci)), float(cc.y - double(cj)));
+        // the coarsest copy first; each finer tile over it by its edge mask
+        float d = 0.0f;
+        for (int k = kLevels - 1; k >= 0; --k) {
+            const Window::Level& L = w.lvl[k];
+            const glm::dvec2 lc = cc * L.inv + L.off;
+            if (lc.x < L.lo.x || lc.y < L.lo.y || lc.x >= L.hi.x || lc.y >= L.hi.y) continue;
+            const int ci = int(lc.x), cj = int(lc.y);
+            const int s = L.slot[cj * kWin + ci];
+            if (s == 0) continue;
+            const float a = float(lc.x - double(ci)), b = float(lc.y - double(cj));
+            const float v = sample_raw(*slot[s - 1].tile, a, b);
+            d += (v - d) * edge_mask(a, b, slot[s - 1].fade);
+        }
+        return d;
     }
     return 0.0f;
 }
 
 float ActiveSet::delta_exact(const globe::Chart& chart, double x, double z) const {
-    glm::dvec2 fr;
-    const sector::Id id = sector::from_chart(chart, x, z, kTileLevel, &fr);
-    const int s = find(id);
-    return s < 0 ? 0.0f : sample(*slot[s].tile, slot[s].fade, float(fr.x), float(fr.y));
+    float d = 0.0f;
+    for (int k = kLevels - 1; k >= 0; --k) {
+        glm::dvec2 fr;
+        const sector::Id id = sector::from_chart(chart, x, z, level_of(k), &fr);
+        const int s = find(id);
+        if (s < 0) continue;
+        d += (sample_raw(*slot[s].tile, float(fr.x), float(fr.y)) - d) * edge_mask(float(fr.x), float(fr.y), slot[s].fade);
+    }
+    return d;
 }
 
 std::shared_ptr<const ActiveSet> active() { return g_active.load(std::memory_order_acquire); }
@@ -364,8 +474,13 @@ void fill_gpu(const ActiveSet& s, GpuTable& o) {
         g.Hi[0] = float(w.map.Hi.x); g.Hi[1] = float(w.map.Hi.y); g.Hi[2] = float(w.map.Hi.z);
         g.Hj[0] = float(w.map.Hj.x); g.Hj[1] = float(w.map.Hj.y); g.Hj[2] = float(w.map.Hj.z);
         g.lim[0] = float(w.lo.x); g.lim[1] = float(w.lo.y); g.lim[2] = float(w.hi.x); g.lim[3] = float(w.hi.y);
-        for (int c = 0; c < kWin * kWin; ++c)
-            o.map[k][c >> 4][(c >> 2) & 3] |= uint32_t(w.slot[c]) << ((c & 3) * 8);
+        for (int l = 0; l < kLevels; ++l) {
+            const Window::Level& L = w.lvl[l];
+            g.off[l][0] = float(L.off.x); g.off[l][1] = float(L.off.y); g.off[l][2] = float(L.inv);
+            g.llim[l][0] = float(L.lo.x); g.llim[l][1] = float(L.lo.y); g.llim[l][2] = float(L.hi.x); g.llim[l][3] = float(L.hi.y);
+            for (int c = 0; c < kWin * kWin; ++c)
+                o.map[k][l][c >> 4][(c >> 2) & 3] |= uint32_t(L.slot[c]) << ((c & 3) * 8);
+        }
     }
     for (int i = 0; i < kSlots; ++i) {
         if (!s.slot[i].tile) continue;
@@ -373,8 +488,6 @@ void fill_gpu(const ActiveSet& s, GpuTable& o) {
         o.slot[i][1] = float(s.slot[i].fade);
     }
 }
-
-// ---- Making tiles ----
 
 float shape_profile(Shape s, double dist, double radius, double height) {
     if (dist >= radius) return 0.0f;

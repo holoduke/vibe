@@ -53,15 +53,21 @@ float shader_delta(const region::GpuTable& T, const region::ActiveSet& S, glm::v
                              0.5f * glm::vec2(W.Hi[0] * d.x * d.x + 2.0f * W.Hi[1] * d.x * d.y + W.Hi[2] * d.y * d.y,
                                               W.Hj[0] * d.x * d.x + 2.0f * W.Hj[1] * d.x * d.y + W.Hj[2] * d.y * d.y);
         if (cc.x < W.lim[0] || cc.y < W.lim[1] || cc.x >= W.lim[2] || cc.y >= W.lim[3]) continue;
-        const glm::ivec2 ci(int(cc.x), int(cc.y));
-        const int c = ci.y * region::kWin + ci.x;
-        const uint32_t s = (T.map[k][c >> 4][(c >> 2) & 3] >> ((c & 3) * 8)) & 255u;
-        if (s == 0u) return 0.0f;
-        const glm::vec2 ab = cc - glm::vec2(ci);
-        // (the texture holds the tile's samples; the CPU's tile is that texture)
-        region::Tile unit = *S.slot[s - 1].tile;
-        unit.unit_m = T.slot[s - 1][0];
-        return region::sample(unit, uint32_t(T.slot[s - 1][1] + 0.5f), ab.x, ab.y);
+        float h = 0.0f;
+        for (int l = region::kLevels - 1; l >= 0; --l) {
+            const glm::vec2 lc = cc * W.off[l][2] + glm::vec2(W.off[l][0], W.off[l][1]);
+            if (lc.x < W.llim[l][0] || lc.y < W.llim[l][1] || lc.x >= W.llim[l][2] || lc.y >= W.llim[l][3]) continue;
+            const glm::ivec2 ci(int(lc.x), int(lc.y));
+            const int c = ci.y * region::kWin + ci.x;
+            const uint32_t s = (T.map[k][l][c >> 4][(c >> 2) & 3] >> ((c & 3) * 8)) & 255u;
+            if (s == 0u) continue;
+            const glm::vec2 ab = lc - glm::vec2(ci);
+            // (the texture holds the tile's samples; the CPU's tile is that texture)
+            region::Tile unit = *S.slot[s - 1].tile;
+            unit.unit_m = T.slot[s - 1][0];
+            h += (region::sample_raw(unit, ab.x, ab.y) - h) * region::edge_mask(ab.x, ab.y, uint32_t(T.slot[s - 1][1] + 0.5f));
+        }
+        return h;
     }
     return 0.0f;
 }
@@ -170,8 +176,14 @@ TEST_CASE("region store: an index lists tiles; saving a tile lists it") {
     REQUIRE(st.save_tile(t));                                 // again: listed once
     CHECK(st.has_tile(ids[0]));
     REQUIRE(st.load_index(sec, listed));
-    REQUIRE(listed.size() == 1);
+    // (the tile, and its coarser copies - made with it: region_tile.h LEVELS OF DETAIL)
+    REQUIRE(listed.size() == size_t(region::kLevels));
     CHECK(listed[0] == ids[0]);
+    for (int k = 1; k < region::kLevels; ++k) {
+        const sector::Id cp = sector::ancestor(ids[0], region::level_of(k));
+        CHECK(std::find(listed.begin(), listed.end(), cp) != listed.end());
+        CHECK(st.has_tile(cp));
+    }
     region::Tile r;
     REQUIRE(st.load_tile(ids[0], r));
     CHECK(r.at(10, 20) == 640);
@@ -181,7 +193,8 @@ TEST_CASE("region store: an index lists tiles; saving a tile lists it") {
     REQUIRE(st.save_tile(t2, true));
     listed.clear();
     REQUIRE(st.load_index(sec, listed));
-    CHECK(listed.size() == 2);
+    CHECK(listed.size() == size_t(region::kLevels) + 1);        // (the two tiles, and the coarser copies they share)
+    CHECK(std::find(listed.begin(), listed.end(), t2.id) != listed.end());
 }
 
 TEST_CASE("height tiles: a shape over four tiles is whole, and fades where a tile is missing") {
@@ -235,9 +248,11 @@ TEST_CASE("height tiles: a shape over four tiles is whole, and fades where a til
         CHECK(walk(*s3, c + glm::dvec2(0.01, -150.0), c + glm::dvec2(0.01, 150.0)) < 0.07f);
         CHECK(walk(*s3, c + glm::dvec2(-0.01, -150.0), c + glm::dvec2(-0.01, 150.0)) < 0.07f);
     }
-    // A lone tile fades on every side.
+    // A lone tile fades on every side where there is ground on its edge (an edge with nothing
+    // on it has nothing to fade: the mesa reaches two of this tile's edges).
     auto s1 = set_of(st, { ids[0] }, home, 7, c);
-    CHECK(s1->slot[0].fade == 0x0Fu);
+    CHECK(s1->slot[0].fade == (0x0Fu & ~region::level_edges(*s1->slot[0].tile)));
+    CHECK(s1->slot[0].fade != 0u);
     CHECK(walk(*s1, c + glm::dvec2(-170.0, -13.0), c + glm::dvec2(170.0, 21.0)) < 0.07f);
 }
 
@@ -302,7 +317,91 @@ TEST_CASE("height tiles: the CPU's ground, the shader's series and the exact map
 }
 
 TEST_CASE("height tiles: the table the shader reads is the size its block declares") {
-    // shaders/region_tiles.glsl: head (1 vec4) + 2 windows of 5 vec4 + 32 slots + 2 x 16 uvec4.
-    CHECK(sizeof(region::GpuTable) == 16u * (1 + 2 * 5 + region::kSlots + 2 * 16));
+    // shaders/region_tiles.glsl: head (1 vec4) + 2 windows of 5 + 2 x levels vec4 + 32 slots + 2 x levels x 16 uvec4.
+    CHECK(sizeof(region::GpuTable) == 16u * (1 + 2 * (5 + 2 * region::kLevels) + region::kSlots + 2 * region::kLevels * 16));
     CHECK(region::kWin * region::kWin / 16 == 16);
+}
+
+// LEVELS OF DETAIL (region_tile.h): the coarser copies made with a tile, and how a finer tile
+// lies over them.
+TEST_CASE("height tiles: a tile's coarser copies hold the same ground, and take over where the fine tiles end") {
+    const region::Store st = temp_store("levels");
+    const sector::Id a = sector::make(2, region::kTileLevel, 8210, 8186);
+    const glm::dvec3 G = sector::point(a, 1.0, 1.0);
+    const std::vector<sector::Id> fine = region::stamp(st, G, region::Shape::Mesa, 150.0, 20.0);
+    REQUIRE(fine.size() == 4);
+    const globe::Chart home;
+    const glm::dvec2 c = globe::to_chart(home, G);
+    std::vector<sector::Id> mid, far;
+    for (sector::Id id : fine) {
+        const sector::Id m = sector::ancestor(id, region::level_of(1)), f = sector::ancestor(id, region::level_of(2));
+        REQUIRE(st.has_tile(m));
+        REQUIRE(st.has_tile(f));
+        if (std::find(mid.begin(), mid.end(), m) == mid.end()) mid.push_back(m);
+        if (std::find(far.begin(), far.end(), f) == far.end()) far.push_back(f);
+    }
+    const auto walk = [&](const region::ActiveSet& s, glm::dvec2 from, glm::dvec2 to) {
+        float worst = 0.0f, prev = s.delta_exact(home, from.x, from.y);
+        const int n = int(glm::distance(from, to) / 0.05);
+        for (int k = 1; k <= n; ++k) {
+            const glm::dvec2 p = glm::mix(from, to, double(k) / n);
+            const float v = s.delta_exact(home, p.x, p.y);
+            worst = std::max(worst, std::abs(v - prev));
+            prev = v;
+        }
+        return worst;
+    };
+    // The copies alone: the mesa is there - its top exactly, its side to within their coarser steps.
+    auto s_mid = set_of(st, mid, home, 7, c);
+    CHECK(s_mid->delta_exact(home, c.x, c.y) == Approx(20.0f).margin(0.05));
+    CHECK(s_mid->delta_exact(home, c.x + 40.0, c.y - 30.0) == Approx(20.0f).margin(0.05));
+    CHECK(s_mid->delta_exact(home, c.x + 400.0, c.y) == Approx(0.0f).margin(0.01));
+    auto s_far = set_of(st, far, home, 7, c);
+    CHECK(s_far->delta_exact(home, c.x, c.y) == Approx(20.0f).margin(0.6));
+    CHECK(s_far->delta_exact(home, c.x + 400.0, c.y) == Approx(0.0f).margin(0.05));
+    // (how far a copy is from the fine ground: within what a sample of it can hold of a 0.45 slope)
+    auto s_fine = set_of(st, fine, home, 7, c);
+    float worst_mid = 0.0f, worst_far = 0.0f;
+    for (double t = -200.0; t <= 200.0; t += 3.7) {
+        const float f0 = s_fine->delta_exact(home, c.x + t, c.y + 0.31 * t);
+        worst_mid = std::max(worst_mid, std::abs(s_mid->delta_exact(home, c.x + t, c.y + 0.31 * t) - f0));
+        worst_far = std::max(worst_far, std::abs(s_far->delta_exact(home, c.x + t, c.y + 0.31 * t) - f0));
+    }
+    CHECK(worst_mid < 1.5f);
+    CHECK(worst_far < 6.0f);
+    // Everything loaded: the fine tiles' ground, to the sample.
+    std::vector<sector::Id> all = fine;
+    all.insert(all.end(), mid.begin(), mid.end());
+    all.insert(all.end(), far.begin(), far.end());
+    auto s_all = set_of(st, all, home, 7, c);
+    for (double t = -200.0; t <= 200.0; t += 7.3)
+        CHECK(s_all->delta_exact(home, c.x + t, c.y - 0.4 * t) == Approx(s_fine->delta_exact(home, c.x + t, c.y - 0.4 * t)).margin(0.02));
+    // One fine tile not loaded (out of its reach): its part of the mesa is the copy's - not a
+    // hole - and there is no step where the loaded fine tiles give way to it.
+    for (size_t gone = 0; gone < 4; ++gone) {
+        std::vector<sector::Id> part;
+        for (size_t k = 0; k < 4; ++k) if (k != gone) part.push_back(fine[k]);
+        part.insert(part.end(), mid.begin(), mid.end());
+        auto s3 = set_of(st, part, home, 7, c);
+        CHECK(s3->delta_exact(home, c.x, c.y) == Approx(20.0f).margin(0.1));
+        // (20 cm samples of a walk in 5 cm steps: a fade between two grounds a metre apart at most)
+        CHECK(walk(*s3, c + glm::dvec2(-170.0, -13.0), c + glm::dvec2(170.0, 21.0)) < 0.08f);
+        CHECK(walk(*s3, c + glm::dvec2(9.0, -170.0), c + glm::dvec2(-17.0, 170.0)) < 0.08f);
+        CHECK(walk(*s3, c + glm::dvec2(-120.0, -120.0), c + glm::dvec2(120.0, 120.0)) < 0.08f);
+        CHECK(walk(*s3, c + glm::dvec2(-120.0, 120.0), c + glm::dvec2(120.0, -120.0)) < 0.08f);
+    }
+    // The series, the exact mapping and the shader's lines agree with every level in the set.
+    region::GpuTable T;
+    region::fill_gpu(*s_all, T);
+    for (double t = -260.0; t <= 260.0; t += 11.3) {
+        const glm::dvec2 p = c + glm::dvec2(t, 0.57 * t);
+        const float ex = s_all->delta_exact(home, p.x, p.y);
+        CHECK(s_all->delta_series(p.x, p.y) == Approx(ex).margin(0.02));
+        CHECK(shader_delta(T, *s_all, glm::vec2(p)) == Approx(ex).margin(0.05));
+    }
+    // ... and far from the camera, where only the coarsest copy would be loaded.
+    auto s_away = set_of(st, far, home, 7, c + glm::dvec2(9000.0, -6000.0));
+    region::fill_gpu(*s_away, T);
+    CHECK(s_away->delta_series(c.x, c.y) == Approx(s_far->delta_exact(home, c.x, c.y)).margin(0.3));
+    CHECK(shader_delta(T, *s_away, glm::vec2(c)) == Approx(s_far->delta_exact(home, c.x, c.y)).margin(0.5));
 }

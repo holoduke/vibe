@@ -19,9 +19,7 @@
 namespace vibe {
 
 struct VulkanEngine::RegionState {
-    // A tile is loaded when the camera is this near its bounding circle (m over the ground),
-    // and freed beyond kFreeM.
-    static constexpr double kLoadM = 1800.0, kFreeM = 2400.0;
+    // (how near a tile is loaded and how far it is freed: per level of detail - region::kLoadM, kFreeM)
 
     region::Store store;
     bool off = false, log = false, started = false;
