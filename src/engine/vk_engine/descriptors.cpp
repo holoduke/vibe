@@ -618,6 +618,7 @@ void VulkanEngine::update_scene_ubo() {
         std::vector<glm::vec3> all_lamps = lamp_lights_;
         if (night > 0.01f) hw_lamps_near(player_.eye_position(), kLampPick, all_lamps);
         if (night > 0.01f) airfield_lamps_near(player_.eye_position(), kLampPick, all_lamps);       // (the airfield's floodlights and rooms, while its model is in: airfield.cpp)
+        if (night > 0.01f) quarry_lamps_near(player_.eye_position(), kLampPick, all_lamps);         // (the quarry's floodlights, while its works are in: quarry.cpp)
         if (night > 0.01f && !all_lamps.empty()) {
             const glm::vec3 eye = player_.eye_position();
             std::vector<std::pair<float, size_t>> order;
@@ -630,6 +631,20 @@ void VulkanEngine::update_scene_ubo() {
                 const bool behind = !kLampsOld && d > 60.0f && glm::dot(all_lamps[i] - eye, look) < 0.0f;
                 order.push_back({ behind ? d * 2.0f : d, i });
             }
+            // A lamp's strength: a street lamp hangs at 8 m (three times a lantern's light); a CEILING lamp
+            // of the office / the station's rooms / the tower's lobby is in the list as well, and at a
+            // lantern's 5 a room was bleached white at night once all its lamps shone (until 2026-12-01
+            // the room lights of a neighbouring building pushed most of them out of their slots).
+            static std::vector<char> indoor;
+            if (indoor.size() != lamp_lights_.size()) {
+                indoor.assign(lamp_lights_.size(), 0);
+                for (size_t i = 0; i < lamp_lights_.size(); ++i) {
+                    for (const glm::vec3& o : office_lights_)  if (glm::distance(o, lamp_lights_[i]) < 0.05f) indoor[i] = 1;
+                    for (const glm::vec3& o : station_lights_) if (glm::distance(o, lamp_lights_[i]) < 0.05f) indoor[i] = 1;
+                }
+            }
+            static const float kIndoorLamp = std::getenv("VIBE_INDOOR_LAMP") ? float(std::atof(std::getenv("VIBE_INDOOR_LAMP"))) : 1.6f;
+            auto lamp_power = [&](size_t i) { return i >= lamp_lights_.size() ? 16.0f : indoor[i] ? kIndoorLamp : 5.0f; };
             std::sort(order.begin(), order.end());
             lamp_map_slot_ = -1;
             if (all_lamps.size() <= 8) {
@@ -651,11 +666,11 @@ void VulkanEngine::update_scene_ubo() {
                 data.lamp_info = glm::vec4(kNoLampMap ? 0.0f : float(lamp_map_valid_), 0.0f, 0.0f, 0.0f);
             } else {
                 for (size_t k = 0; k < order.size() && k < kLampSlots; ++k)
-                    data.lamp_lights[k] = glm::vec4(all_lamps[order[k].second], (order[k].second >= lamp_lights_.size() ? 16.0f : 5.0f) * night);      // (a street lamp hangs at 8 m: three times a lantern's light)
+                    data.lamp_lights[k] = glm::vec4(all_lamps[order[k].second], lamp_power(order[k].second) * night);      // (a street lamp hangs at 8 m: three times a lantern's light)
                 // (the rest go into the lighting ports' lamp list: light_port.cpp)
                 std::vector<glm::vec4> extra;
                 for (size_t k = kLampSlots; k < order.size(); ++k)
-                    extra.push_back(glm::vec4(all_lamps[order[k].second], (order[k].second >= lamp_lights_.size() ? 16.0f : 5.0f) * night));
+                    extra.push_back(glm::vec4(all_lamps[order[k].second], lamp_power(order[k].second) * night));
                 light_port_extra_lamps(extra.data(), extra.size());
             }
         } else {

@@ -253,6 +253,8 @@ void light_static_from_mesh(const game::LevelMesh& m, const std::string& name) {
             s.p += p * w; s.n += n * w; s.c += tone * w; s.w += w;
         }
     }
+    glm::vec3 glass_mid(0.0f);
+    { float tw = 0.0f; for (const auto& [key, s] : cells) { glass_mid += s.p; tw += s.w; } if (tw > 0.0f) glass_mid /= tw; }
     for (const auto& [key, s] : cells) {
         if (s.w <= 0.0f) continue;
         LightIn L;
@@ -273,9 +275,18 @@ void light_static_from_mesh(const game::LevelMesh& m, const std::string& name) {
             L.reach = 20.0f; L.falloff = -2.0f; L.size = 0.4f;
         } else {
             // (the hall's light through its glass: 0.15 an m^2, warm)
-            L.pos = s.p / s.w;
+            // It shines OUTWARD only (a half-space spot 1.2 m outside the glass, as the windows above):
+            // as a light all round, unshadowed, it lit the hall itself - at night the office was
+            // bleached white (2026-12-01). Outward: away from the middle of all the glass, where that
+            // tells (a pane more than 1 m from it along its normal), else the pane's own normal.
+            glm::vec3 o(n.x, 0.0f, n.z);
+            o = glm::length(o) > 1e-3f ? glm::normalize(o) : n;
+            const float side = glm::dot(s.p / s.w - glass_mid, o);
+            if (side < -1.0f) o = -o;
+            L.pos = s.p / s.w + o * 1.2f;
             L.col = glm::vec3(1.0f, 0.88f, 0.72f) * (s.w * 0.15f);
             L.reach = 24.0f; L.falloff = -4.0f; L.size = 1.5f;
+            L.dir = o; L.cos_outer = -0.15f; L.cos_inner = 0.35f;
         }
         if (luma(L.col) < 1e-4f) continue;
         g_static.push_back(L);
