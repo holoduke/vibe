@@ -94,4 +94,11 @@ struct VulkanEngine::RegionState {
     double    update_ms = 0.0;
 };
 
+// A CRATER ANYWHERE (vk_engine/regions.cpp). Home's own grid takes a bomb's hole itself
+// (craters.cpp); everywhere else the hole goes into the stored ground: asked for here (the game
+// thread; a planet point, the bowl's radius and depth in metres), written on a long-job thread,
+// and part of the ground a moment later. It is saved with the region's tiles: the world keeps it.
+void region_crater_request(const glm::dvec3& G, double bowl_radius, double depth);
+
 } // namespace vibe
+

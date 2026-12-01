@@ -16,6 +16,8 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/regions.h"
+#include "engine/globe.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/log.h"
 #include "engine/physics_world.h"
@@ -32,6 +34,25 @@ namespace vibe {
 void VulkanEngine::make_crater(glm::vec3 pos, float size) {
     TerrainData& td = terrain_data_;
     if (td.heights.empty() || size < 0.6f) return;
+    // OUTSIDE HOME'S OWN GRID (2026-12-01: a bomb made a hole round the castle and nowhere else -
+    // only there is the ground a grid that can be written). Everywhere else the hole goes into
+    // the stored ground laid over the formula (the region's height tiles: regions.cpp
+    // region_crater_request), and the mud mark with it. Not at or under the water.
+    {
+        const float gx0 = td.origin_x, gz0 = td.origin_z, gx1 = td.origin_x + float(td.dim) * td.cell, gz1 = td.origin_z + float(td.dim) * td.cell;
+        const bool in_home_grid = globe::current().home && pos.x > gx0 && pos.x < gx1 && pos.z > gz0 && pos.z < gz1;
+        if (!in_home_grid) {
+            static const bool off = std::getenv("VIBE_NO_FAR_CRATERS") != nullptr;
+            const float Rc = 2.4f + 2.4f * size, D = 1.0f + 1.5f * size;       // (the bowl and its depth: as below)
+            const float g = world_ground_height(pos.x, pos.z, rt_.water_level, 9);
+            if (off || pos.y > g + 4.0f || g < rt_.water_level + D + 0.3f) return;
+            region_crater_request(globe::to_planet(globe::current(), double(pos.x), double(pos.z)), double(Rc), double(D));
+            craters_.push_back(glm::vec4(pos.x, g, pos.z, Rc));
+            if (int(craters_.size()) > kMaxCraters) craters_.erase(craters_.begin());
+            log::infof("[crater] r %.1f m depth %.1f m at (%.0f, %.0f, %.0f): beyond home's grid - into the stored ground", double(Rc), double(D), double(pos.x), double(pos.y), double(pos.z));
+            return;
+        }
+    }
     // (Raymarched terrain too: its FBM adds the sculpt-delta height texture
     // this updates, and the baked height the grass / air-skip read.)
     // Only at the surface (callers pass ground blasts, but stay defensive).

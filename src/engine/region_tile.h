@@ -171,7 +171,9 @@ float shape_profile(Shape s, double dist, double radius, double height);
 // Adds the shape, centred on the planet point G, to every height tile it reaches - made if not
 // there - joins the tiles it wrote where their shared edges agree, and saves them (cache
 // folder, or the local one). Returns the tiles written.
-std::vector<sector::Id> stamp(const Store& store, const glm::dvec3& G, Shape shape, double radius, double height, bool local = false);
+// `made`: the tiles as written, for a caller that holds some of them loaded (a crater in play:
+// vk_engine/regions.cpp swaps them in without reading the files again).
+std::vector<sector::Id> stamp(const Store& store, const glm::dvec3& G, Shape shape, double radius, double height, bool local = false, std::vector<Tile>* made = nullptr);
 // Sets `joined` between two tiles wherever they share an edge whose samples agree (and makes
 // them the same to the last unit on the same face). True if anything changed.
 bool join_tiles(Tile& a, Tile& b);

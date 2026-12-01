@@ -418,7 +418,7 @@ void join_corners(Tile& t, const std::function<bool(sector::Id)>& has) {
     }
 }
 
-std::vector<sector::Id> stamp(const Store& store, const glm::dvec3& G, Shape shape, double radius, double height, bool local) {
+std::vector<sector::Id> stamp(const Store& store, const glm::dvec3& G, Shape shape, double radius, double height, bool local, std::vector<Tile>* made) {
     std::vector<sector::Id> cells, written;
     sector::cover(G, radius, kTileLevel, cells);
     std::vector<Tile> tiles;
@@ -447,6 +447,7 @@ std::vector<sector::Id> stamp(const Store& store, const glm::dvec3& G, Shape sha
         join_corners(t, has);
         if (store.save_tile(t, local)) written.push_back(t.id);
     }
+    if (made) for (Tile& t : tiles) if (std::find(written.begin(), written.end(), t.id) != written.end()) made->push_back(std::move(t));
     return written;
 }
 

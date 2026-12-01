@@ -130,7 +130,9 @@ void VulkanEngine::init_regions() {
                double(kTileBytes) * region::kSlots / (1024.0 * 1024.0), S.store.local_dir.c_str(), S.store.cache_dir.c_str(), S.off ? " - OFF" : "");
 }
 
+static void crater_job_wait();
 void VulkanEngine::destroy_regions() {
+    crater_job_wait();                  // (a crater still being written)
     if (!rg_) return;
     RegionState& S = *rg_;
     if (S.job_active && S.job.valid()) S.job.wait();
@@ -182,6 +184,25 @@ void VulkanEngine::record_region_uploads(VkCommandBuffer cmd, uint32_t fslot) {
         sl.ready_frame = frame_number_ + kFrameOverlap;
         S.ev_upload = frame_number_;
     }
+}
+
+// ---- Craters anywhere (state/regions.h region_crater_request) ----
+namespace {
+struct CraterReq { glm::dvec3 G; double radius, depth; };
+std::vector<CraterReq> g_crater_wait;           // asked for, not yet begun
+struct CraterJob {
+    jobs::Group job;
+    bool busy = false;
+    int  count = 0;
+    std::vector<region::Tile> made;             // the tiles as written (the job's, until it is done)
+    double ms = 0.0;
+};
+CraterJob g_crater_job;
+}  // namespace
+static void crater_job_wait() { jobs::wait(g_crater_job.job); }
+
+void region_crater_request(const glm::dvec3& G, double bowl_radius, double depth) {
+    if (g_crater_wait.size() < 64) g_crater_wait.push_back({ G, bowl_radius, depth });
 }
 
 void VulkanEngine::regions_update() {
@@ -236,6 +257,12 @@ void VulkanEngine::regions_update() {
         if (std::getenv("VIBE_REGION_NEW")) regions_new_tile_here();
     }
 
+    // VIBE_TEST_CRATER=<frame>,<x>,<z>[,<size>]: a bomb's hole at that place of the chart at that frame (tests).
+    if (static const char* tc = std::getenv("VIBE_TEST_CRATER"); tc) {
+        int fr = 0; float cx = 0.0f, cz = 0.0f, size = 1.0f;
+        if (std::sscanf(tc, "%d,%f,%f,%f", &fr, &cx, &cz, &size) >= 3 && frame_number_ == uint64_t(fr))
+            make_crater(glm::vec3(cx, world_ground_height(cx, cz, rt_.water_level, 9), cz), size);
+    }
     bool changed = false;
     const auto free_slot = [&](int s, const char* why) {
         RegionState::Slot& sl = S.slot[s];
@@ -282,6 +309,52 @@ void VulkanEngine::regions_update() {
                 if (S.log) log::infof("[regions] tile %s read in %.2f ms (worker) -> slot %d, %.0f m away", sector::name(rd.tile->id).c_str(), rd.ms, s, d);
             }
         }
+    }
+    // 1b. Craters (region_crater_request): the tiles a finished job wrote take the place of the
+    //     loaded ones - no moment without them - and the others are found by the scan below.
+    if (g_crater_job.busy && !g_crater_job.job.busy()) {
+        g_crater_job.busy = false;
+        int swapped = 0;
+        for (region::Tile& t : g_crater_job.made) {
+            for (int k = 0; k < region::kSlots; ++k) {
+                RegionState::Slot& sl = S.slot[k];
+                if (!sl.tile || sl.tile->id != t.id) continue;
+                sl.tile = std::make_shared<region::Tile>(std::move(t));
+                sl.edit.clear();
+                sl.unsaved = false;
+                sl.dirty = true;                             // (its layer is copied again: record_region_uploads)
+                if (sl.state == RegionState::kActive) { changed = true; S.changed.push_back(sl.tile->id); }
+                ++swapped;
+                break;
+            }
+        }
+        for (auto& kv : S.index) kv.second.next_look = 0.0;
+        S.next_scan = 0.0;
+        log::infof("[regions] %d crater(s) written into %zu tile(s) in %.0f ms on a worker; %d of them were loaded", g_crater_job.count, g_crater_job.made.size(), g_crater_job.ms, swapped);
+        g_crater_job.made.clear();
+    }
+    if (!g_crater_job.busy && !g_crater_wait.empty()) {
+        // (what the brush has not saved yet goes to the files first: the job reads them)
+        for (int k = 0; k < region::kSlots; ++k)
+            if (S.slot[k].unsaved && S.slot[k].tile) { S.store.save_tile(*S.slot[k].tile); S.slot[k].unsaved = false; }
+        g_crater_job.busy = true;
+        g_crater_job.count = int(g_crater_wait.size());
+        jobs::run_long(g_crater_job.job, [store = S.store, reqs = std::move(g_crater_wait)] {
+            const auto ts = std::chrono::steady_clock::now();
+            std::vector<region::Tile> made;
+            for (const CraterReq& r : reqs) {
+                // (region::Shape::Crater: the bowl out to 0.6 of its radius, the rim beyond)
+                std::vector<region::Tile> one;
+                region::stamp(store, r.G, region::Shape::Crater, r.radius / 0.6, r.depth, false, &one);
+                for (region::Tile& t : one) {
+                    auto it = std::find_if(made.begin(), made.end(), [&](const region::Tile& m) { return m.id == t.id; });
+                    if (it != made.end()) *it = std::move(t); else made.push_back(std::move(t));
+                }
+            }
+            g_crater_job.made = std::move(made);
+            g_crater_job.ms = ms_since(ts);
+        });
+        g_crater_wait.clear();
     }
     // 2. Uploaded two frames ago: part of the loaded set from now.
     for (int k = 0; k < region::kSlots; ++k) {
