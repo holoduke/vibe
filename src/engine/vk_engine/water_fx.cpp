@@ -101,6 +101,14 @@ float sea_weight(float x, float z) {
     }
     return k;
 }
+// (the surf's weight: 0 on the river mouth's banks - terrain_rm_water.glsl wt_surf_k, keep in step)
+float surf_weight(float x, float z) {
+    if (!globe::current().home || x < 1450.0f || x > 2300.0f || std::abs(z - 610.0f) > 200.0f) return 1.0f;
+    const float w = 1.0f - glm::smoothstep(50.0f, 130.0f, std::abs(z - mouth_y(x)));
+    if (w <= 0.0f) return 1.0f;
+    static const float xc = coast_x();
+    return 1.0f - w * (1.0f - glm::smoothstep(xc + 130.0f, xc + 200.0f, x));
+}
 constexpr float kSwK[5]    = { 0.015708f, 0.034907f, 0.041888f, 0.048332f, 0.052360f };
 constexpr float kSwF[5]    = { 0.0937143f, 0.2142082f, 0.3162719f, 0.3835667f, 0.4790747f };
 constexpr float kSwA[5]    = { 13.0f, 8.0f, 7.0f, 2.5f, 2.0f };
@@ -271,7 +279,7 @@ float VulkanEngine::water_swell_height(float x, float z) const {
         const float dist = std::max(depth, 0.0f) / std::max(glm::length(glm::vec2(gx - g0, gz - g0) * 0.5f), 0.004f);
         dk = glm::smoothstep(0.0f, 1.0f, dist / 150.0f);
         // (the surf: water_surf.glsl, its height over the sea's level - on the sea's side of the waterline)
-        if (depth > 0.0f) su = sea_k * surf_eta(x, z, -depth, glm::length(glm::vec2(gx - g0, gz - g0) * 0.5f), anim_time_, std::max(W.z, env_->sea_wind), env_->water_drift, nullptr);
+        if (depth > 0.0f) su = sea_k * surf_weight(x, z) * surf_eta(x, z, -depth, glm::length(glm::vec2(gx - g0, gz - g0) * 0.5f), anim_time_, std::max(W.z, env_->sea_wind), env_->water_drift, nullptr);
     }
     const float k = W.w * sea_k * std::min(dk, glm::smoothstep(0.0f, 1.0f, depth / (2.0f + 39.0f * W.w)));
     const float kf = fft_b > 0.0f ? sea_k * std::min(dk, glm::smoothstep(0.0f, 1.0f, depth / (0.5f + 3.0f * fft_b))) : 0.0f;

@@ -140,4 +140,45 @@ void build_debris(std::vector<Vertex>& v, std::vector<uint32_t>& ix, int kind) {
         float r = 0.045f + 0.06f * u01(rng);
         debris_blob(v, ix, glm::vec3(u01(rng) * 0.3f - 0.15f, r * 0.35f, u01(rng) * 0.3f - 0.15f), glm::vec3(r, r * 0.7f, r * (0.8f + 0.3f * u01(rng))), 27.0f, 400u + uint32_t(i));
     }
+    // THE STRAND LINE (2026-12-01; tuft_place.comp places them along the sea's high-water mark):
+    // 8 wrack: a heap of washed-up seaweed ~0.6 m across - strap fronds crossing at all angles,
+    //   heaped in the middle, with a few air bladders (uv.y 0..0.7 the fronds, 0.95 the bladders)
+    if (kind == 8) {
+        const float P = 28.0f;
+        for (int i = 0; i < 26; ++i) {
+            float ang = u01(rng) * 6.2831853f, l = 0.07f + 0.12f * u01(rng), w = 0.010f + 0.016f * u01(rng);
+            float rx = u01(rng) * 2.0f - 1.0f, rz = u01(rng) * 2.0f - 1.0f;
+            float heap = std::max(0.0f, 1.0f - 0.8f * (rx * rx + rz * rz));
+            glm::vec3 c(rx * 0.24f, 0.004f + 0.05f * heap * u01(rng), rz * 0.24f);
+            glm::vec3 ax(std::cos(ang) * l, (u01(rng) - 0.5f) * 0.3f * l, std::sin(ang) * l), az(-std::sin(ang) * w, 0.0f, std::cos(ang) * w);
+            size_t v0 = v.size();
+            debris_quad(v, ix, c, ax, az, 0.004f + 0.01f * u01(rng), P);
+            float tone = 0.7f * u01(rng);
+            for (size_t q = v0; q < v.size(); ++q) v[q].uv.y = tone + 0.1f * v[q].uv.y;
+        }
+        for (int i = 0; i < 9; ++i) {
+            float r = 0.006f + 0.005f * u01(rng);
+            size_t v0 = v.size();
+            debris_blob(v, ix, glm::vec3(u01(rng) * 0.36f - 0.18f, 0.02f + 0.03f * u01(rng), u01(rng) * 0.36f - 0.18f), glm::vec3(r * 1.4f, r, r), P, 500u + uint32_t(i));
+            for (size_t q = v0; q < v.size(); ++q) v[q].uv.y = 0.95f;
+        }
+    }
+    // 9 shells: four cockles / limpets (pale cups, ribbed by the shader) and a mussel (uv.y 0.9: blue-black)
+    if (kind == 9) for (int i = 0; i < 5; ++i) {
+        const bool mussel = i == 4;
+        float r = mussel ? 0.022f : 0.012f + 0.012f * u01(rng);
+        size_t v0 = v.size();
+        debris_blob(v, ix, glm::vec3(u01(rng) * 0.22f - 0.11f, r * 0.12f, u01(rng) * 0.22f - 0.11f),
+                    mussel ? glm::vec3(r, r * 0.35f, r * 0.45f) : glm::vec3(r, r * 0.45f, r * 0.9f), 29.0f, 600u + uint32_t(i));
+        for (size_t q = v0; q < v.size(); ++q) v[q].uv.y = mussel ? 0.9f : 0.15f * float(i) + 0.1f * v[q].uv.y;
+    }
+    // 10 driftwood: a bleached branch ~1.2 m with a fork and a stub
+    if (kind == 10) {
+        const float P = 30.0f;
+        glm::vec3 a(-0.62f, 0.035f, 0.02f), m(-0.05f, 0.04f, -0.04f), b(0.58f, 0.03f, 0.05f);
+        debris_box(v, ix, a, m, 0.045f, P);
+        debris_box(v, ix, m, b, 0.034f, P);
+        debris_box(v, ix, m * 0.5f + b * 0.5f, glm::vec3(0.45f, 0.025f, 0.33f), 0.02f, P);
+        debris_box(v, ix, a * 0.6f + m * 0.4f, glm::vec3(-0.30f, 0.03f, -0.16f), 0.016f, P);
+    }
 }

@@ -45,6 +45,11 @@ struct TerrainPasses {
     bool lr_asked = false;
 };
 TerrainPasses g_tp;
+}  // namespace
+// The hit record (binding 64) for the deferred pass: the water pass leaves its light and transmittance
+// there where an object stands in the water (deferred_lighting.frag THE WATER OVER AN OBJECT).
+VkImageView terrain_hit_view() { return g_tp.view; }
+namespace {
 
 void tp_make_image(VkDevice dev, VmaAllocator al, VkExtent2D ext, VkQueue q, uint32_t qf, VkDescriptorSet set) {
     TerrainPasses& W = g_tp;

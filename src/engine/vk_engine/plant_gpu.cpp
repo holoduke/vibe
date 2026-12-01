@@ -29,11 +29,23 @@ namespace {
 constexpr int kLevels = 3;
 // The kinds of grass tuft_place.comp places (the game: the objects of a placement group), and
 // how many vec4 each has after the species table in the buffer at binding 3.
-constexpr int kGrassKinds = 4;           // 0 = long tufts (species 15), 1 = turf (species 17), 2 = flowering meadow (species 18, in fields only), 3 = small debris (species 19..26 by rule)
+constexpr int kGrassKinds = 9;           // 0 = long tufts (species 15), 1 = turf (species 17), 2 = flowering meadow (species 18, in fields only), 3 = small debris (species 19..29 by rule),
+                                         // 4..8 = the sea's life (species 30..34: sea grass, kelp, fish shoals, gulls, kelp rafts - tuft_place.comp "THE SEA")
 constexpr int kGrassParams = 15;      // (= tuft_place.comp P_* rows; 14: the projected-size cut)
 constexpr uint32_t kTuftRoom = 60000u, kTurfRoom = 150000u, kMeadowRoom = 120000u, kDebrisRoom = 16000u;      // room in each list of the species
+constexpr uint32_t kSeaRoom[5] = { 40000u, 12000u, 2000u, 256u, 512u };      // sea grass, kelp, fish shoals, gulls, kelp rafts
 // (the debris' "mesh": 5 cm high at size 1, 0.5 m across - the culling sphere; tuft_place.comp P_SHAPE)
 const float kDebrisShape[4] = { 0.05f, 0.0f, 0.25f, 0.0f };
+// (the sea's: the height at size 1 and the reach the motion takes it to - the culling sphere: the
+//  sway of the weed, the shoal's wander, the gull's circle)
+const float kSeaShape[5][4] = { { 0.9f, 0.0f, 0.5f, 0.0f }, { 1.6f, 0.0f, 0.8f, 0.0f }, { 1.0f, 0.0f, 4.2f, 0.0f },
+                                { 4.0f, 0.0f, 28.0f, 0.0f }, { 0.3f, 0.0f, 1.0f, 0.0f } };
+// THE SEA GRID: the sea's weight and the water's level round the camera, from the CPU's twins
+// (water_fx.cpp water_sea_weight, water_level_off) - kSeaN x kSeaN nodes kSeaStep apart, two a
+// vec4 after the kinds' numbers (tuft_place.comp sea_at). Nodes are worked out once and kept.
+constexpr int kSeaN = 20;
+constexpr float kSeaStep = 24.0f;
+constexpr int kSeaRows = 1 + kSeaN * kSeaN / 2;
 VkBuffer pg_buffer(VmaAllocator a, VkDeviceSize size, VkBufferUsageFlags usage, bool host, VmaAllocation& alloc, void** mapped) {
     VkBufferCreateInfo bci{};
     bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -62,7 +74,12 @@ void VulkanEngine::init_plant_gpu() {
     pg_->tuft_room = tufts_gpu ? kTuftRoom : 0u;
     pg_->turf_room = tufts_gpu && !std::getenv("VIBE_LAWN_RM") ? kTurfRoom : 0u;
     pg_->meadow_room = tufts_gpu && !std::getenv("VIBE_NO_MEADOW") ? kMeadowRoom : 0u;
-    pg_->debris_room = tufts_gpu ? kDebrisRoom : 0u;        // (the small debris, species 19..26: ground_fx; dispatched while rt_.ground_debris)
+    pg_->debris_room = tufts_gpu ? kDebrisRoom : 0u;        // (the small debris, species 19..29: ground_fx; dispatched while rt_.ground_debris)
+    {   // (the sea's life: VIBE_NO_SEAWEED - sea grass, kelp, kelp rafts; VIBE_NO_SEA_LIFE - fish, gulls)
+        const bool no_weed = std::getenv("VIBE_NO_SEAWEED") != nullptr, no_life = std::getenv("VIBE_NO_SEA_LIFE") != nullptr;
+        for (int k = 0; k < 5; ++k)
+            pg_->sea_room[k] = tufts_gpu && !((k == 0 || k == 1 || k == 4) ? no_weed : no_life) ? kSeaRoom[k] : 0u;
+    }
     if (total == 0 && !tufts_gpu) return;
     pg_->total = total;
     log::infof("[plants] GPU culling: %u plants", total);
@@ -83,7 +100,8 @@ void VulkanEngine::init_plant_gpu() {
             c.firstIndex = 0;
             c.vertexOffset = 0;
             c.firstInstance = base;
-            base += scatter_.plant_count[sp] + (sp == 15 ? pg_->tuft_room : sp == 17 ? pg_->turf_room : sp == 18 ? pg_->meadow_room : sp >= 19 ? pg_->debris_room : 0u);
+            base += scatter_.plant_count[sp] + (sp == 15 ? pg_->tuft_room : sp == 17 ? pg_->turf_room : sp == 18 ? pg_->meadow_room :
+                                                sp >= 30 ? pg_->sea_room[sp - 30] : sp >= 19 ? pg_->debris_room : 0u);
         }
     }
     pg_->packed_cap = std::max(base, 1u);
@@ -99,7 +117,7 @@ void VulkanEngine::init_plant_gpu() {
     if (mp) std::memcpy(mp, tmpl.data(), size_t(cmd_bytes));
     vmaFlushAllocation(allocator_, pg_->tmpl_alloc, 0, VK_WHOLE_SIZE);
     // (in GPU memory, refreshed each frame with vkCmdUpdateBuffer: the shader reads it per plant)
-    pg_->spec_buf = pg_buffer(allocator_, sizeof(glm::vec4) * (ScatterSet::kPlantSpecies + kGrassKinds * kGrassParams), ssbo | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, pg_->spec_alloc, nullptr);
+    pg_->spec_buf = pg_buffer(allocator_, sizeof(glm::vec4) * (ScatterSet::kPlantSpecies + kGrassKinds * kGrassParams + kSeaRows), ssbo | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, pg_->spec_alloc, nullptr);
     pg_->spec_mapped = this;       // (only says: the path is up)
     pg_->inst_buf = pg_buffer(allocator_, VkDeviceSize(total) * sizeof(ScatterInstance), ssbo | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, pg_->inst_alloc, nullptr);
     pg_->inst_gen = 0;
@@ -297,6 +315,10 @@ void VulkanEngine::destroy_plant_gpu() {
     if (pg_->tmpl_buf) vmaDestroyBuffer(allocator_, pg_->tmpl_buf, pg_->tmpl_alloc);
     if (pg_->spec_buf) vmaDestroyBuffer(allocator_, pg_->spec_buf, pg_->spec_alloc);
     if (pg_->inst_buf) vmaDestroyBuffer(allocator_, pg_->inst_buf, pg_->inst_alloc);
+    if (pg_->sea_depth_pipeline) vkDestroyPipeline(device_, pg_->sea_depth_pipeline, nullptr);
+    if (pg_->sea_depth_frag) vkDestroyShaderModule(device_, pg_->sea_depth_frag, nullptr);
+    pg_->sea_depth_pipeline = VK_NULL_HANDLE; pg_->sea_depth_frag = VK_NULL_HANDLE; pg_->sea_depth_failed = false;
+    for (uint32_t& r : pg_->sea_room) r = 0;
     if (pg_->tuft_pipeline) vkDestroyPipeline(device_, pg_->tuft_pipeline, nullptr);
     if (pg_->tuft_module) vkDestroyShaderModule(device_, pg_->tuft_module, nullptr);
     if (pg_->tuft_sampler) vkDestroySampler(device_, pg_->tuft_sampler, nullptr);
@@ -326,7 +348,7 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
     // numbers of each kind of grass tuft_place.comp places.
     uint32_t grass_pts[kGrassKinds] = {};
     {
-        glm::vec4 spec[ScatterSet::kPlantSpecies + kGrassKinds * kGrassParams] = {};
+        glm::vec4 spec[ScatterSet::kPlantSpecies + kGrassKinds * kGrassParams + kSeaRows] = {};
         for (int sp = 0; sp < ScatterSet::kPlantSpecies; ++sp)
             spec[sp] = glm::vec4(float(scatter_.plant_first[sp]), float(scatter_.plant_count[sp]), plant_max_d(sp), 0.0f);
         // The numbers the game keeps per kind of plant and per quality setting (they are not in
@@ -363,11 +385,68 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
               12.0f, 0.0f, 0.0f, 42.0f,
               0.75f, 1.30f, 0.0f, 0.0f, 0.0f, 0.6f, 1.0f, kDebrisShape, 3,
               glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f) },
+            // THE SEA (tuft_place.comp "THE SEA"; for these `density` is the share of candidates kept,
+            // `noise` the size of the patches (1/m)). Sea grass: meadows on sand 0.5 - 6 m down.
+            { 30, float(pg_->sea_room[0]), 55.0f, 1.6f,
+              1.0f, 0.045f, 0.0f, 17.0f,
+              0.6f, 1.15f, 0.0f, 0.0f, 0.0f, 0.6f, 1.0f, kSeaShape[0], 4,
+              glm::vec3(0.045f, 0.12f, 0.035f), glm::vec3(0.10f, 0.17f, 0.05f), glm::vec3(0.22f, 0.18f, 0.08f) },
+            // kelp: on rock (the rock formations' tops, steep bed, stony patches) 1.5 - 16 m down
+            { 31, float(pg_->sea_room[1]), 85.0f, 0.2f,
+              1.0f, 0.03f, 0.0f, 60.0f,
+              0.8f, 1.2f, 0.0f, 0.0f, 0.0f, 0.6f, 1.0f, kSeaShape[1], 5,
+              glm::vec3(0.055f, 0.045f, 0.018f), glm::vec3(0.085f, 0.068f, 0.026f), glm::vec3(0.11f, 0.09f, 0.035f) },
+            // fish shoals: in water over 1.4 m deep (the sea, the river, the lakes)
+            { 32, float(pg_->sea_room[2]), 60.0f, 0.02f,
+              0.008f, 0.0f, 0.0f, 90.0f,
+              0.8f, 1.2f, 0.0f, 0.0f, 0.0f, 0.75f, 1.0f, kSeaShape[2], 6,
+              glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f) },
+            // gulls: circling over the beach and the shallows
+            { 33, float(pg_->sea_room[3]), 240.0f, 0.0005f,
+              0.06f, 0.0f, 0.0f, 90.0f,
+              0.9f, 1.1f, 0.0f, 0.0f, 0.0f, 0.9f, 1.0f, kSeaShape[3], 7,
+              glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f) },
+            // kelp rafts: torn-off weed afloat beyond the surf
+            { 34, float(pg_->sea_room[4]), 120.0f, 0.01f,
+              0.012f, 0.0f, 0.0f, 90.0f,
+              0.8f, 1.4f, 0.0f, 0.0f, 0.0f, 0.75f, 1.0f, kSeaShape[4], 8,
+              glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f) },
         };
+        // The sea grid round the camera (tuft_place.comp sea_at): nodes kept in a toroidal cache, a
+        // node worked out only when it first comes into the window (each costs the CPU's continent
+        // field: a frame's whole grid at once would be ~a millisecond).
+        const int SB = ScatterSet::kPlantSpecies + kGrassKinds * kGrassParams;
+        const float tide = water_tide();
+        const glm::vec2 sea_org = glm::vec2(std::floor(fv.eye_pos.x / kSeaStep) - float(kSeaN / 2 - 1), std::floor(fv.eye_pos.z / kSeaStep) - float(kSeaN / 2 - 1)) * kSeaStep;
+        pg_->sea_near = false;
+        if (place) {
+            if (pg_->sea_cache.size() != 32u * 32u) pg_->sea_cache.assign(32u * 32u, glm::vec4(1e9f, 1e9f, 0.0f, 0.0f));
+            int fresh = 0;
+            for (int j = 0; j < kSeaN; ++j)
+                for (int i = 0; i < kSeaN; ++i) {
+                    const float x = sea_org.x + float(i) * kSeaStep, z = sea_org.y + float(j) * kSeaStep;
+                    const int ix = int(std::floor(x / kSeaStep + 0.5f)), iz = int(std::floor(z / kSeaStep + 0.5f));
+                    glm::vec4& C = pg_->sea_cache[size_t(((iz % 32) + 32) % 32) * 32u + size_t(((ix % 32) + 32) % 32)];
+                    if (C.x != x || C.y != z) {
+                        const float sk = water_sea_weight(x, z);
+                        C = glm::vec4(x, z, sk, water_level_off(x, z) - sk * tide);      // (the tide added back each frame)
+                        ++fresh;
+                    }
+                    const int n = j * kSeaN + i;
+                    spec[SB + 1 + n / 2][(n & 1) * 2 + 0] = C.z;
+                    spec[SB + 1 + n / 2][(n & 1) * 2 + 1] = C.w + C.z * tide;
+                    pg_->sea_near |= C.z > 0.3f;
+                }
+            spec[SB] = glm::vec4(sea_org, kSeaStep, float(kSeaN));
+            static const bool log_sea = std::getenv("VIBE_LOG_SEA_LIFE") != nullptr;
+            if (log_sea && (frame_number_ % 120) == 0)
+                log::infof("[sea] grid at (%.0f, %.0f): sea near %d, %d new nodes, tide %.2f m", sea_org.x, sea_org.y, pg_->sea_near ? 1 : 0, fresh, tide);
+        }
         for (int k = 0; k < kGrassKinds; ++k) {
             const Kind& K = kinds[k];
             if (!place || K.room <= 0.0f) continue;
             if (K.lawn == 3 && !rt_.ground_debris) continue;        // (the debris: ground_fx's switch)
+            if (K.lawn >= 4 && K.lawn != 6 && !pg_->sea_near) continue;      // (the sea's: none away from the sea - the fish swim in any deep water)
             if (K.lawn == 2) {          // (a kind of the fields: not dispatched at all away from them)
                 bool near_field = false;
                 for (const glm::vec4& F : flower_fields_) near_field |= glm::distance(glm::vec2(fv.eye_pos.x, fv.eye_pos.z), glm::vec2(F.x, F.y)) < F.z + F.w + K.range;
@@ -379,6 +458,11 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             P[0] = glm::vec4(cs, std::floor(fv.eye_pos.x / (2.0f * cs) + 0.5f), std::floor(fv.eye_pos.z / (2.0f * cs) + 0.5f), float(grass_pts[k]));
             P[1] = glm::vec4(K.fade0 * K.range, K.fade1 * K.range, K.share, float(k) * 977.0f);
             P[2] = glm::vec4(K.density, K.noise, K.cluster, K.slope);
+            // VIBE_TEST_FISH=<share>: keep that share of the fish shoals' candidates (default 0.008) - shoals
+            // all round a test camera in the water
+            if (K.lawn == 6) { static const char* tf = std::getenv("VIBE_TEST_FISH"); if (tf) P[2].x = std::clamp(float(std::atof(tf)), 0.0f, 1.0f); }
+            // VIBE_TEST_KELP=1: kelp on any bed of its depth (not only rock) - a kelp forest to look at
+            if (K.lawn == 5 && std::getenv("VIBE_TEST_KELP")) P[2].z = 1.0f;
             P[3] = glm::vec4(K.size0, K.size1, K.grow, 1.0f);
             P[4] = glm::vec4(scatter_.tuft_cap_ext, float(K.species), K.room, float(K.lawn));
             P[5] = glm::vec4(K.shape[0], 2.0f * K.shape[2] + 0.5f * K.shape[0], K.range, K.band);
@@ -421,6 +505,8 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
                     }
                 }
             }
+            // (the sea's kinds and the debris' strand line: where the sea grid starts in `par`, the tide)
+            if (K.lawn >= 3) P[12] = glm::vec4(float(SB), tide, pg_->sea_near ? 1.0f : 0.0f, std::getenv("VIBE_NO_SHORE_DETAIL") ? 0.0f : 1.0f);
             // (.z: winter's snow cover - short grass is under it; .w: autumn, how much of the leaves are down - the debris)
             P[13] = glm::vec4(K.fade0, K.fade1, glm::clamp(env_->snow, 0.0f, 1.0f), season_w_[2]);
             // PROJECTED-SIZE CUT (2026-12-01, tuft_place.comp P_PIX): pixels a metre covers at 1 m (of the output), and
@@ -501,7 +587,7 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
 bool VulkanEngine::draw_plants_gpu(VkCommandBuffer cmd, int sp) {
     if (!pg_->drawn) return false;
     // VIBE_SKIP_SP=<bit mask>: leave species out (to see which plant is which).
-    { static const char* sk = std::getenv("VIBE_SKIP_SP"); if (sk && ((std::atoi(sk) >> sp) & 1)) return true; }
+    { static const char* sk = std::getenv("VIBE_SKIP_SP"); if (sk && ((std::atoll(sk) >> sp) & 1)) return true; }
     const Mesh* lods[kLevels] = { &scatter_.plant_mesh[sp], &scatter_.plant_mesh_far[sp], &scatter_.plant_mesh_far2[sp] };
     if (!lods[1]->vertex_buffer) lods[1] = lods[0];
     if (!lods[2]->vertex_buffer) lods[2] = lods[1];
@@ -514,6 +600,63 @@ bool VulkanEngine::draw_plants_gpu(VkCommandBuffer cmd, int sp) {
                                  sizeof(VkDrawIndexedIndirectCommand));
     }
     return true;
+}
+
+// THE SEA'S LIFE IN THE DEPTH PRE-PASS (render_world_depth_pass, after the vegetation). What lives under
+// the water - sea grass, kelp, fish, the rafts' sunk part - is drawn in the world pass AFTER the water,
+// as the rocks are; the water shows an object in it by a stochastic cut-out, and it finds the object
+// in the pre-pass depth (terrain_rm_main_water.glsl wt_ob_t). So these species go into the pre-pass
+// too: the same vertex shader (scatter.vert, the same push constants as the colour pass - the colour
+// pass's LESS_OR_EQUAL then meets the same depth), a fragment shader that only drops what scatter.vert
+// culled (sea_life_depth.frag), no colour attachments.
+void VulkanEngine::draw_sea_life_depth(VkCommandBuffer cmd) {
+    if (!pg_->drawn || !scatter_.plant_buffer || !scatter_vert_module_) return;
+    const bool any = pg_->sea_room[2] > 0 || (pg_->sea_near && (pg_->sea_room[0] + pg_->sea_room[1] + pg_->sea_room[4]) > 0);
+    if (!any) return;
+    if (!pg_->sea_depth_pipeline) {
+        if (pg_->sea_depth_failed) return;
+        pg_->sea_depth_failed = true;        // (until it is built: not tried again every frame)
+        pg_->sea_depth_frag = vkpipe::load_shader_module(device_, std::string(VIBE_SHADER_DIR) + "/sea_life_depth.frag.spv");
+        if (!pg_->sea_depth_frag) { log::warnf("[sea] sea_life_depth.frag missing - the sea's life is not in the depth pre-pass"); return; }
+        vkpipe::GraphicsPipelineConfig cfg{};
+        cfg.vert = scatter_vert_module_;
+        cfg.frag = pg_->sea_depth_frag;
+        cfg.layout = pipeline_layout_;
+        cfg.color_formats.clear();
+        cfg.color_attachment_count = 0;
+        cfg.depth_format = depth_format_;
+        cfg.cull = VK_CULL_MODE_NONE;
+        cfg.depth_test = true; cfg.depth_write = true;
+        cfg.depth_compare = VK_COMPARE_OP_LESS;
+        VkVertexInputBindingDescription b0{ 0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX };
+        VkVertexInputBindingDescription b1{ 1, sizeof(ScatterInstance), VK_VERTEX_INPUT_RATE_INSTANCE };
+        cfg.vbindings = { b0, b1 };
+        cfg.vattrs = {
+            { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, uint32_t(offsetof(Vertex, position)) },
+            { 1, 0, VK_FORMAT_R32G32B32_SFLOAT, uint32_t(offsetof(Vertex, normal)) },
+            { 2, 0, VK_FORMAT_R32G32_SFLOAT,    uint32_t(offsetof(Vertex, uv)) },
+            { 3, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0 },
+            { 4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16 },
+        };
+        pg_->sea_depth_pipeline = vkpipe::build_graphics_pipeline(device_, cfg);
+        if (!pg_->sea_depth_pipeline) return;
+        pg_->sea_depth_failed = false;
+    }
+    const FrameView& fv = current_frame_view_;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pg_->sea_depth_pipeline);
+    PushConstants ppc{};
+    ppc.mvp = fv.vp;
+    ppc.model = glm::mat4(1.0f);
+    ppc.prev_mvp = prev_view_proj_;
+    ppc.grass_params = glm::vec4(0.0f, 1.0f, anim_time_, rt_.terrain_raymarch_enabled ? 1.0f : 0.0f);      // (as world_render.cpp's plant loop)
+    ppc.emissive = grass_trail_window();
+    ppc.color = glm::vec4(0.871f, 0.490f, glm::clamp(rt_.grass_wind * 12.5f, 0.0f, 1.0f), 0.0f);
+    for (int sp : { 30, 31, 32, 34 }) {
+        if (pg_->sea_room[sp - 30] == 0) continue;
+        ppc.grass_params.x = plant_max_d(sp);
+        vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &ppc);
+        draw_plants_gpu(cmd, sp);
+    }
 }
 
 }  // namespace vibe

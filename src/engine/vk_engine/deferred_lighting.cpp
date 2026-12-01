@@ -22,6 +22,8 @@
 
 namespace vibe {
 
+VkImageView terrain_hit_view();      // (terrain_water_pass.cpp)
+
 // Mirrors the layout of the shader's PC block (std430 packed under push
 // constant rules). Total 192 B — under the 256 B threshold all desktop
 // GPUs expose.
@@ -53,7 +55,7 @@ void VulkanEngine::init_deferred_lighting() {
         // SAD gap on indoor / shadow-side surfaces. Image is in GENERAL
         // layout when cube.frag writes via imageStore — sampler2D reads
         // are allowed from GENERAL.
-        VkDescriptorSetLayoutBinding b[32]{};
+        VkDescriptorSetLayoutBinding b[33]{};
         b[0].binding = 0;
         b[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         b[0].descriptorCount = 1;
@@ -131,10 +133,11 @@ void VulkanEngine::init_deferred_lighting() {
         b[29] = b[15]; b[29].binding = 29;     // the wind sea's FFT cascades (water_sim.cpp): the reflected caustics
         b[30] = b[16]; b[30].binding = 30;     // the ground effects' block: the decals (ground_fx.cpp, shaders/ground_decals.glsl)
         b[31] = b[16]; b[31].binding = 31;     // the light list's neighbour reuse: last frame's picks (lights.cpp light_reuse_buffer)
+        b[32] = b[9]; b[32].binding = 32;      // the terrain hit record: the water over an object in it (terrain_water_pass.cpp, 2026-12-01)
         VkDescriptorSetLayoutCreateInfo dlci{
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .pNext = nullptr, .flags = 0,
-            .bindingCount = 32, .pBindings = b,
+            .bindingCount = 33, .pBindings = b,
         };
         vk_check(vkCreateDescriptorSetLayout(device_, &dlci, nullptr,
                                               &deferred_lighting_desc_layout_),
@@ -168,7 +171,7 @@ void VulkanEngine::init_deferred_lighting() {
             { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,             1 },
             { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1 },
             { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     23 + uint32_t(kTextureCount) },
-            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              4 },
+            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              5 },
             { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             7 },
         };
         VkDescriptorPoolCreateInfo pci{
@@ -307,7 +310,7 @@ void VulkanEngine::render_deferred_lighting(VkCommandBuffer cmd) {
         VkDescriptorImageInfo gif1_ii{ VK_NULL_HANDLE,
                                        deferred_gi_fast_view_[1],
                                        VK_IMAGE_LAYOUT_GENERAL };
-        VkWriteDescriptorSet w[31]{};
+        VkWriteDescriptorSet w[32]{};
         w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w[0].dstSet = deferred_lighting_desc_set_; w[0].dstBinding = 0;
         w[0].descriptorCount = 1;
@@ -417,6 +420,11 @@ void VulkanEngine::render_deferred_lighting(VkCommandBuffer cmd) {
         water_sim_grad_view(wv, ws);      // (the reflected caustics: water_sim.cpp)
         VkDescriptorImageInfo wgrad_ii{ ws ? ws : linear_sampler_, wv ? wv : cs_ii.imageView, wv ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         w[29] = w[14]; w[29].dstBinding = 29; w[29].pImageInfo = &wgrad_ii;
+        // (32: the terrain hit record - the water pass leaves its light over an object in the water there; any
+        //  storage image until the terrain passes exist: the shader checks a frame stamp before using it)
+        VkImageView hitv = terrain_hit_view();
+        VkDescriptorImageInfo hit_ii{ VK_NULL_HANDLE, hitv ? hitv : deferred_gi_hist_view_[0], VK_IMAGE_LAYOUT_GENERAL };
+        w[31] = w[9]; w[31].dstBinding = 32; w[31].pImageInfo = &hit_ii;
         VkDescriptorBufferInfo rc_bi[3];
         for (int i = 0; i < 3; ++i) {
             rc_bi[i] = { rc_buf_[i], 0, VK_WHOLE_SIZE };
@@ -430,7 +438,7 @@ void VulkanEngine::render_deferred_lighting(VkCommandBuffer cmd) {
         // Only when a bound handle changed (resize, TLAS rebuild, aux re-bake):
         // 19 descriptor writes every frame were pure CPU overhead.
         uint64_t sig = 1469598103934665603ull;
-        for (int i = 0; i < 31; ++i) {
+        for (int i = 0; i < 32; ++i) {
             uint64_t h = w[i].pImageInfo ? uint64_t(reinterpret_cast<uintptr_t>(w[i].pImageInfo->imageView)) ^
                                            (uint64_t(reinterpret_cast<uintptr_t>(w[i].pImageInfo->sampler)) << 1)
                        : w[i].pBufferInfo ? uint64_t(reinterpret_cast<uintptr_t>(w[i].pBufferInfo->buffer))
@@ -441,11 +449,19 @@ void VulkanEngine::render_deferred_lighting(VkCommandBuffer cmd) {
             sig = (sig ^ uint64_t(reinterpret_cast<uintptr_t>(alb_ii[t].imageView))) * 1099511628211ull;
         if (sig != deferred_desc_sig_) {
             wait_gpu_frames_idle();   // the in-flight frame may still use the set
-            vkUpdateDescriptorSets(device_, 31, w, 0, nullptr);
+            vkUpdateDescriptorSets(device_, 32, w, 0, nullptr);
             deferred_desc_sig_ = sig;
         }
     }
 
+    // (the water pass's stores into the terrain hit record - binding 32 here - are read below)
+    {
+        VkMemoryBarrier hb{};
+        hb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        hb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        hb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &hb, 0, nullptr, 0, nullptr);
+    }
     // Transition staging_color into COLOR_ATTACHMENT layout.
     vkinit::transition_image(cmd, staging_color_image_,
                               VK_IMAGE_LAYOUT_UNDEFINED,

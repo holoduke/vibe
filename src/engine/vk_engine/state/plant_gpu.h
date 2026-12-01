@@ -41,8 +41,20 @@ struct VulkanEngine::PlantGpuState {
     VkImageView    near_view = VK_NULL_HANDLE;      // the ground beyond the home tile, last bound at 8
     VkImageView    shade_view = VK_NULL_HANDLE;     // how much vegetation stands over the ground (albedo slot 22), last bound at 9 (the debris)
     VkImageView    tops_view = VK_NULL_HANDLE;      // the rock formations' tops from above, last bound at 10 (rock_formations_gpu.cpp)
-    uint32_t       debris_room = 0;                 // room in each list of the debris species 19..26 (ground_fx: VIBE_NO_GROUND_DEBRIS)
+    uint32_t       debris_room = 0;                 // room in each list of the debris species 19..29 (ground_fx: VIBE_NO_GROUND_DEBRIS; 27..29 the sea's strand line)
     uint32_t       tuft_gen = 0;
+    // THE SEA'S LIFE (2026-12-01; tuft_place.comp "THE SEA", sea_life.glsl): room in the lists of
+    // species 30..34 (sea grass, kelp, fish shoals, gulls, kelp rafts); the sea grid the placement reads
+    // (the CPU's sea weight and water level round the camera - water_fx.cpp - kept per node as the
+    // camera moves: x, z of the node, sea weight, the level under the datum without the tide); the
+    // depth pre-pass pipeline that puts what lives under water into the pre-pass depth, so the water's
+    // cut-out over objects in it shows them (terrain_rm_main_water.glsl wt_ob_t).
+    uint32_t       sea_room[5] = {};
+    std::vector<glm::vec4> sea_cache;               // 32 x 32 nodes, toroidal
+    bool           sea_near = false;                // some sea within the grid this frame
+    VkPipeline     sea_depth_pipeline = VK_NULL_HANDLE;
+    VkShaderModule sea_depth_frag = VK_NULL_HANDLE;
+    bool           sea_depth_failed = false;
 };
 
 } // namespace vibe

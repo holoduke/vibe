@@ -52,6 +52,8 @@ layout(set = 0, binding = 32) uniform sampler2D u_cloud_shadow;   // sunlight th
 #include "ground_fx.glsl"      // (VIBE_TEST_DEBRIS: gfx.lsd_fade.z)
 #include "water_course.glsl"   // the stream's surface (wc_stream_surface)
 #include "shore_wet.glsl"      // materials at the water: a stone at the waterline is wet, weed on its top under water
+#include "shore_tidal.glsl"    // the tidal zone on stones by the sea (sw_tidal)
+#include "sea_life.glsl"       // the sea's life (parts 31..35): sl_sea_level
 
 // The baked ground texture (terrain_bake.cpp; ground_paste.glsl gp_bake reads it the same way): streamed
 // scree takes its tone from the ground it lies on.
@@ -201,12 +203,89 @@ void main() {
             bool from_below = scene.camera_pos.y < wpos.y;
             albedo = from_below ? under : top;
         }
-        if (part >= 20) {
+        if (part >= 20 && part <= 30) {
             // Small debris (scatter_debris_meshes.inl): the colour the placement gave it, a little
             // variation along the piece; the litter's scrap of paper (uv.x .25 over the can) white-grey.
             albedo = vColor * (0.85 + 0.3 * fract(vUv.y * 3.7 + vRotSeed.y));
             if (part == 25 && fract(vUv.x) > 0.1) albedo = vec3(0.62, 0.61, 0.57);
+            // The strand line (tuft_place.comp THE STRAND LINE): wrack - each frond its own shade, the
+            // air bladders a paler yellow-brown; shells - fine growth rings, the mussel blue-black;
+            // driftwood - the grain running along it, cracks darker.
+            if (part == 28) albedo = vUv.y > 0.9 ? vColor * vec3(1.9, 1.7, 1.2) : vColor * (0.7 + 0.6 * fract(vUv.y * 1.43));
+            if (part == 29) {
+                float rings = 0.88 + 0.12 * sin(length(vObj.xz) * 900.0);
+                albedo = vUv.y > 0.85 ? vec3(0.035, 0.040, 0.060) : vColor * rings * (0.85 + 0.3 * fract(vUv.y * 5.3));
+            }
+            if (part == 30) {
+                float grain = 0.82 + 0.18 * sin(dot(vObj, vec3(9.0, 40.0, 63.0)) + 3.0 * sin(dot(vObj, vec3(31.0, 0.0, 17.0))));
+                albedo = vColor * grain;
+            }
             if (gfx.lsd_fade.z > 0.5) albedo = vec3(1.0, 0.0, 1.0);       // (VIBE_TEST_DEBRIS=1: where it lies)
+        }
+        if (part >= 31) {
+            // THE SEA'S LIFE (sea_life.glsl; meshes scatter_sea_meshes.inl). t: along the blade / frond.
+            float t = clamp(vUv.y, 0.0, 1.0);
+            float u = clamp((vUv.x - float(part)) / 0.4, -1.0, 1.0);
+            vec3  Vv = normalize(scene.camera_pos.xyz - vWorldPos);
+            if (part == 31) {
+                // sea grass: deep green, paler toward the tips, a few tips browned and frayed
+                albedo = vColor * mix(0.55, 1.15, smoothstep(0.0, 0.8, t));
+                float dead = step(0.8, fract(vInst.x * 0.37 + vInst.z * 0.61 + floor(vObj.x * 40.0) * 0.13));
+                albedo = mix(albedo, vec3(0.20, 0.16, 0.07), dead * smoothstep(0.65, 0.95, t));
+            } else if (part == 32) {
+                // kelp: the stipe dark, the fronds olive-brown, lighter and yellower toward their edges and tips
+                // kelp (scatter_sea_meshes.inl: stipes t < 0.185, bladders t = 0.19, blades 0.2 .. 1):
+                // olive-brown, darker toward the base; faint streaks along the blade; the edges rippled
+                // (a normal pattern across the blade's width); seen AGAINST the light the blade lets it
+                // through tinted green-gold (lit as a leaf - material 2 - the back-light takes this hue),
+                // seen with the light it stays brown
+                vec3  Ls = normalize(scene.sun_direction.xyz);
+                float back = smoothstep(0.0, 0.7, dot(-Vv, Ls));
+                if (t < 0.185) albedo = vColor * 0.45;
+                else if (t < 0.195) albedo = vColor * vec3(1.35, 1.25, 0.8);
+                else {
+                    float streak = 0.88 + 0.12 * sin(u * 7.0 + t * 23.0 + vObj.x * 37.0);
+                    albedo = vColor * mix(0.55, 1.05, smoothstep(0.2, 0.75, t)) * streak;
+                    albedo *= mix(0.6, 1.0, smoothstep(0.0, 1.3, vObj.y));          // (darker toward the stand's base)
+                    albedo = mix(albedo, albedo * vec3(1.15, 1.45, 0.55), back);
+                    // the rippled edge: the normal tilted across the blade, a wave along its length, strongest at the edges
+                    vec3  dp1 = dFdx(vWorldPos), dp2 = dFdy(vWorldPos);
+                    vec2  du1 = dFdx(vec2(u, t)), du2 = dFdy(vec2(u, t));
+                    vec3  Tu = dp1 * du2.y - dp2 * du1.y;
+                    if (dot(Tu, Tu) > 1e-12) {
+                        Tu = normalize(Tu - N * dot(N, Tu));
+                        float rip = sin(t * 95.0 + vObj.y * 13.0) * smoothstep(0.35, 1.0, abs(u)) * sign(u);
+                        N = normalize(N + Tu * (0.45 * rip));
+                    }
+                }
+            } else if (part == 33) {
+                // a fish: countershaded - a dark back, silver flanks, a white belly; a dark line along its side
+                float ny = normalize(vNormal).y;
+                albedo = mix(vec3(0.50, 0.53, 0.56), vec3(0.045, 0.065, 0.075), smoothstep(0.15, 0.6, ny));
+                albedo = mix(albedo, vec3(0.78, 0.79, 0.78), 1.0 - smoothstep(-0.7, -0.3, ny));
+                albedo *= 1.0 - 0.45 * (1.0 - smoothstep(0.03, 0.12, abs(ny - 0.08)));
+                albedo *= 0.85 + 0.3 * vColor.g;
+            } else if (part == 34) {
+                // a gull: a white body and underwings, grey above, black wing tips with a white spot
+                bool under = dot(normalize(vNormal), Vv) < 0.0;
+                float span = vUv.y;
+                albedo = span < 0.01 ? (normalize(vNormal).y > 0.55 ? vec3(0.55, 0.57, 0.60) : vec3(0.85, 0.85, 0.83))
+                                     : (under ? vec3(0.82, 0.82, 0.80) : vec3(0.52, 0.54, 0.58));
+                float tip = smoothstep(0.80, 0.84, span);
+                albedo = mix(albedo, vec3(0.035), tip);
+                float spot = (1.0 - smoothstep(0.015, 0.03, abs(span - 0.93))) * step(0.0, u) * tip;
+                albedo = mix(albedo, vec3(0.85), 0.9 * spot);
+            } else {
+                // a kelp raft: wet olive-brown fronds and a pale stick
+                albedo = vUv.y > 0.9 ? vec3(0.46, 0.44, 0.40) : vec3(0.10, 0.075, 0.032) * (0.7 + 0.6 * fract(vUv.y * 1.43));
+            }
+            // under the water: the bed's tint by depth (shore_wet.glsl) and the light lost on its way down
+            float below = sl_sea_level() - vWorldPos.y;
+            if (below > 0.0 && part != 34) {
+                float rk;
+                vec3 tb = sw_bed_tint(albedo, below, clamp(scene.water_color.rgb * 2.5, vec3(0.01), vec3(0.9)), rk);
+                albedo = mix(albedo, tb, part == 32 ? 0.45 : 1.0) * exp(-0.06 * below);      // (kelp keeps more of its own brown)
+            }
         }
         if ((part == 1 || part == 2) && vColor.r < 0.05 && vColor.g < 0.05 && vColor.b < 0.05) discard;   // lily raft without a flower
         if (part == 1 && vColor.r > 0.85 && vColor.b > 0.5) {
@@ -350,6 +429,7 @@ void main() {
         // washed out by the bright sun after tone mapping.
         vec3 outw = normalize(vec3(rel.x, 0.55 * rl + 0.02 * sc, rel.y));
         N = normalize(mix(N, outw, 0.88 * k));
+        if (part >= 31) h01 = 1.0;                                     // (the sea's life: its own shading above)
         albedo *= mix(1.0, mix(0.55, 1.05, smoothstep(-0.8, 0.7, side)), k) * mix(0.62, 1.0, h01);
     }
     // Plants grow OUT of the ground (2026-11-27; the reference game's foliage takes the ground's
@@ -388,20 +468,39 @@ void main() {
     // GI like the rest of the world (was pre-lit material 5 with only
     // the coarse shadow map).
     // (material 2 = a grass tuft: lit as a leaf, with the game's back-light - deferred_lighting.frag)
-    outGBuffer0 = vec4(clamp(albedo, vec3(0.0), vec3(1.0)), (part == 8 ? 2.0 : 1.0) / 255.0);
+    // (the sea's weed - sea grass, kelp, a raft's fronds - is lit as a leaf too: thin, the light comes through)
+    bool sea_leaf = part == 31 || part == 32 || part == 35;
+    outGBuffer0 = vec4(clamp(albedo, vec3(0.0), vec3(1.0)), (part == 8 || sea_leaf ? 2.0 : 1.0) / 255.0);
     // Plants: flagged as leaves so the deferred pass lights them with the
     // foliage scattering model (wrap + transmission).
     // Mushrooms (parts 6 / 7) are solid vegetation: no leaf transmission.
     // Grass blades: glossier close by, matt with distance (the game's rule - a field of small
     // highlights far off turns to noise).
     float rough = part == 8 ? min(vDistToCam * 0.005 + 0.45, 0.99) : (part >= 20 ? 0.8 : 0.6);
+    // (the strand line and the sea's life: wet wrack and weed glossy, shells half, driftwood dry and
+    //  matt, fish sleek, a gull's feathers matt)
+    if (part == 28 || sea_leaf) rough = 0.38;
+    else if (part == 29) rough = 0.45;
+    else if (part == 30) rough = 0.9;
+    else if (part == 33) rough = 0.22;
+    else if (part == 34) rough = 0.75;
     if (!plant) rough = mix(clamp(rough * stone_rough, 0.05, 1.0), 1.0, stone_acc);
     // At the water (shore_wet.glsl, as the ground and the meshes): the stones' wet band, weed on
     // their submerged tops, the tint by depth. (Stones only; the light above is the forward fallback.)
+    // First THE TIDAL ZONE on a stone by the sea (shore_tidal.glsl sw_tidal: wrack, green weed,
+    // barnacles, lichen by height over the sea; VIBE_NO_SHORE_DETAIL) - under the water's rules, as
+    // cube.frag; and at the open sea the line is the sea's own level (as cube.frag).
     if (!plant && scene.water_params.x > 0.5 && SW_ON(1)) {
+        if (SW_ON(131072)) {
+            float tk;
+            vec3 ta = sw_tidal(albedo, N, rough, vWorldPos, 0.5, tk);
+            if (tk > 0.0) { albedo = ta; outGBuffer0 = vec4(clamp(albedo, vec3(0.0), vec3(1.0)), 1.0 / 255.0); }
+        }
         float st = wc_stream_surface(vWorldPos.xz);
-        float wl = max(scene.water_params.y, st);
-        float W  = st > scene.water_params.y ? scene.water_wet.w : scene.water_wet.z;
+        float wl0 = scene.water_params.y;
+        if (SW_ON(131072) && SW_ON(8192)) wl0 = mix(wl0, wl0 - 1.0 + scene.water_sw2.z, sw_sea_k_cheap(vWorldPos.xz));
+        float wl = max(wl0, st);
+        float W  = st > wl0 ? scene.water_wet.w : scene.water_wet.z;
         if (vWorldPos.y < wl + W) {
             float v = sw_band(vWorldPos.y, wl, W, vWorldPos.xz), m = sw_wet_m(v);
             albedo = sw_wet_albedo(albedo, m);
@@ -416,7 +515,7 @@ void main() {
             outGBuffer0 = vec4(clamp(albedo, vec3(0.0), vec3(1.0)), (part == 8 ? 2.0 : 1.0) / 255.0);
         }
     }
-    outGBuffer1 = vec4(_octa_encode(N), rough, plant ? ((part == 6 || part == 7 || part >= 20) ? 1.0 / 3.0 : 1.0) : 0.0);
+    outGBuffer1 = vec4(_octa_encode(N), rough, plant ? ((part == 6 || part == 7 || (part >= 20 && !sea_leaf)) ? 1.0 / 3.0 : 1.0) : 0.0);
     {
         vec2 current_uv = gl_FragCoord.xy * scene.viewport.zw;
         if (vPrevClip.w > 0.0) {

@@ -554,7 +554,7 @@ float hash12(vec2 p) {
     return rand(uvec3(uint(p.x), uint(p.y), 0u));
 }
 
-void main() {
+void dl_main() {
     vec2 uv = vUv;
     // seed_base — matches cube.frag exactly (FragCoord int + frame & 7
     // in z slot). All shadow + GI + AO ray jitters derive from this
@@ -2497,3 +2497,26 @@ void main() {
     outColor = vec4(lit, 0.0);   // alpha 0 = geometry (sky coverage, see above)
 }
 
+
+// THE WATER OVER AN OBJECT (2026-12-01; terrain_rm_main_water.glsl): where an object stands in the water
+// the water pass draws nothing and leaves its own light (rgb) and what of the object comes through it
+// in the terrain hit record, stamped with the frame: w = -1 - n, n = (frame & 15) + 16 x T (8 bits) + 4096 x the water's distance (dm). Here the lit object
+// is seen through it - a blend, not the old per-pixel random cut-out the upscalers could not average.
+layout(set = 0, binding = 32, rgba32f) uniform readonly image2D u_terrain_hit;
+void main() {
+    dl_main();
+    ivec2 px = ivec2(gl_FragCoord.xy);
+    ivec2 hs = imageSize(u_terrain_hit);
+    if (px.x >= hs.x || px.y >= hs.y) return;
+    vec4 h = imageLoad(u_terrain_hit, px);
+    if (!(h.w < -0.5)) return;
+    uint n = uint(-h.w - 1.0 + 0.5);
+    if ((n & 15u) != (uint(scene.rt_flags.w) & 15u)) return;      // (another frame's - or no water pass ran)
+    float T = float((n >> 4) & 255u) / 255.0;
+    float t_w = float(n >> 12) * 0.1;
+    // (only what lies behind the water's surface: the gun or anything drawn in front of it keeps its own colour)
+    float zd = dz_std(texture(u_depth, vUv).r);
+    vec4  wp = pc.inv_vp * vec4(vUv * 2.0 - 1.0, dz_buf(zd), 1.0);
+    if (distance(wp.xyz / wp.w, scene.camera_pos.xyz) < t_w - 0.3) return;
+    outColor.rgb = outColor.rgb * T + h.rgb;
+}

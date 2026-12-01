@@ -293,6 +293,7 @@ layout(push_constant) uniform PC {
 #include "rock_form.glsl"   // Rock formations (rf_*): the landscape's rock scan on a mesh, its colour; used in cube_main_surfaces.glsl
 #include "water_course.glsl"   // the stream's surface (wc_stream_surface): a rock standing in water is wet below its waterline
 #include "shore_wet.glsl"     // materials at the water (sw_*): the wet band, growth and tint on every mesh at the water - before the G-buffer write
+#include "shore_tidal.glsl"   // the tidal zone on rock at the sea (sw_tidal: wrack, green weed, barnacles, lichen, rock pools)
 #include "ground_fx.glsl"      // the ground's object effects block (scene binding 60: ground_fx.cpp)
 #include "ground_paste.glsl"   // meshes pasted into the ground at their contact line (gp_*): used after cube_main_surfaces.glsl
 #include "rock_breaker.glsl"   // the rock kit's bake, the breaker pattern, the colour strip by altitude (rk_*): the rock branch of cube_main_surfaces.glsl
@@ -1160,15 +1161,30 @@ void main() {
         // deferred_lighting.frag; their roughness the game's too: glossier close by, matt with
         // distance; a far card 0.9)
         bool cd_leaf = is_foliage_px && !g_veg_solid;
+        // THE TIDAL ZONE (shore_tidal.glsl, 2026-12-01): rock, piers, walls at the open sea - wrack, green
+        // weed, barnacles, lichen by height over the sea's mean level, rock pools in the splash zone. Not
+        // people, not cars (tex_params.w <= -2). BEFORE the water's own rules below, so what lies under
+        // the surface gets the tint by depth like the rest (laid on after it, the bright bands under
+        // the water stood out against it through the water's cut-out). Its roughness goes in below.
+        float sw_tk = 0.0, sw_tr = 0.6;
+        if (!is_terrain_pre && !cd_leaf && g_people_mat <= 0 && vTexParams.w > -1.5 && SW_ON(131072)) {
+            vec3 ta = sw_tidal(albedo, N, sw_tr, vWorldPos, g_gp_h >= 0.0 ? g_gp_h : 0.5, sw_tk);
+            if (sw_tk > 0.0) albedo = ta;
+        }
         // AT THE WATER, every mesh (rocks, piers, walls, boulders, ...) the same as the ground
         // (shore_wet.glsl, the reference's rule): the wet band over W above the waterline (the
         // water level or the stream's surface), forced wet below it, growth on the up-facing
         // submerged faces, the tint by depth. (The mesh terrain has its own water plane.)
+        // At the open sea the line is the sea's own level (1 m under the datum, plus the tide -
+        // water_level.glsl; with the shore's detail on: it was the datum, so sea rocks were wet and
+        // tinted a metre above the water).
         float sw_v = 0.0, sw_m = 0.0, sw_g = 0.0;
         if (!is_terrain_pre && !cd_leaf && scene.water_params.x > 0.5 && SW_ON(1)) {
             float st = wc_stream_surface(vWorldPos.xz);
-            float wl = max(scene.water_params.y, st);
-            float W  = st > scene.water_params.y ? scene.water_wet.w : scene.water_wet.z;
+            float wl0 = scene.water_params.y;
+            if (SW_ON(131072) && SW_ON(8192)) wl0 = mix(wl0, wl0 - 1.0 + scene.water_sw2.z, sw_sea_k_cheap(vWorldPos.xz));
+            float wl = max(wl0, st);
+            float W  = st > wl0 ? scene.water_wet.w : scene.water_wet.z;
             if (vWorldPos.y < wl + W) {
                 sw_v = sw_band(vWorldPos.y, wl, W, vWorldPos.xz);
                 sw_m = sw_wet_m(sw_v);
@@ -1212,6 +1228,7 @@ void main() {
         rmf.x = clamp(rmf.x * g_rf_rough, 0.05, 1.0);
         rmf.x = mix(rmf.x, 0.92, g_gp_share);          // (the ground pasted on: soil's roughness)
         rmf.x = mix(sw_wet_rough(rmf.x, sw_v, sw_m), 0.6, sw_g);     // (the wet band: a mirror at the waterline; the weed matt)
+        if (sw_tk > 0.0) rmf.x = mix(rmf.x, sw_tr, sw_tk);          // (the tidal zone: wet wrack glossy, barnacles matt, a rock pool a mirror)
         if (cd_leaf) rmf.x = veg_imp ? 0.902 : min(length(vWorldPos - scene.camera_pos.xyz) * 0.005 + 0.45, 0.99);
         if (g_people_mat > 0) {             // (a person: skin 4, hair 9 - people.glsl; lit by deferred_lighting.frag their own way)
             outGBuffer0.a = float(g_people_mat) / 255.0;

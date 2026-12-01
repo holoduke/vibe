@@ -49,6 +49,21 @@ layout(set = 0, binding = 45) uniform sampler3D u_wind;                // the wi
 
 // Grass tufts: their own model (the reference game's foliage vertex shader).
 #include "tuft_cd.glsl"
+// The sea's life (parts 31..35): weed in the waves, fish, gulls, rafts (sea_life.glsl).
+layout(set = 0, binding = 52) uniform sampler2DArray u_ww_disp;        // the wind sea's four FFT cascades' displacement (water_sim.cpp; xyz, y = height)
+#include "sea_life.glsl"
+// A KELP RAFT (part 35) rides the water: the sea's level, the wind sea's cascades at the vertex (the
+// same pictures the drawn sea is made of - water_grid.vert) and the swell at the eye (water_swell.x;
+// its waves are 120 - 400 m long, so within a raft's reach of the eye it is nearly the same).
+vec3 sl_raft(vec3 lp, vec3 base, float scale, float rot) {
+    float c = cos(rot), s = sin(rot);
+    vec3  w = vec3(c * lp.x - s * lp.z, lp.y, s * lp.x + c * lp.z) * scale + base;
+    float h = 0.0;
+    if (scene.water_fft.x > 0.5 && scene.water_fft.y > 0.5)
+        for (int i = 0; i < 4; ++i) h += textureLod(u_ww_disp, vec3(w.xz / scene.water_fft_L[i], float(i)), 0.0).y;
+    w.y = sl_sea_level() + h + scene.water_swell.x + lp.y * scale - 0.04;
+    return w;
+}
 
 void main() {
     // Leaf blades (part 3) pack sway base + along-leaf coordinate in uv.y.
@@ -65,8 +80,12 @@ void main() {
     bool  placed = tuft && scale < 0.0;
     // Small debris (species 19..26, parts 20..27: scatter_debris_meshes.inl, placed by tuft_place.comp):
     // always GPU-placed (no fade of its own), its colour plain, laid flat on the ground below.
-    bool  debris = pc.grass_params.y > 0.5 && int(inUv.x + 0.5) >= 20;
+    bool  debris = pc.grass_params.y > 0.5 && int(inUv.x + 0.5) >= 20 && int(inUv.x + 0.5) <= 30;      // (28..30: the strand line's wrack, shells, driftwood)
     if (debris) { placed = true; scale = abs(scale); tint.r = tint.r / 0.99; }
+    // The sea's life (parts 31..35, sea_life.glsl): always GPU-placed, no fade of its own.
+    int   sea_part = int(inUv.x + 0.5);
+    bool  sea = pc.grass_params.y > 0.5 && sea_part >= 31 && sea_part <= 35;
+    if (sea) { placed = true; scale = abs(scale); }
     float dissolve = 1.0;
     if (tuft) {
         scale = abs(scale);
@@ -184,6 +203,15 @@ void main() {
         world = G * (R * (lpos * scale)) + base + gn * 0.012;          // (a little over the ground's close relief)
         wnormal = G * (R * inNormal);
     }
+    if (sea) {
+        // (pc.grass_params.z: the animation clock - VIBE_TEST_ANIM_TIME holds it)
+        float tt = pc.grass_params.z;
+        wnormal = inNormal;
+        if (sea_part == 31 || sea_part == 32) world = sl_weed(lpos, wnormal, base, scale, rot, sea_part == 32, tt);
+        else if (sea_part == 33) world = sl_fish(lpos, wnormal, clamp((inUv.x - 33.0) / 0.4, -1.0, 1.0), inUv.y, base, scale, rot, tint, tt);
+        else if (sea_part == 34) world = sl_gull(lpos, wnormal, inUv.y, base, scale, rot, tint, tt);
+        else { world = sl_raft(lpos, base, scale, rot); wnormal = normalize(R * inNormal); }
+    }
     if (tuft) {
         wnormal = inNormal;
         bool gone;
@@ -200,7 +228,7 @@ void main() {
         }
     }
     // Other plants: wind sway weighted by uv.y (0 at the root, 1 at the tips).
-    if (!tuft && !debris && pc.grass_params.y > 0.5 && plant_sway > 0.0) {
+    if (!tuft && !debris && !sea && pc.grass_params.y > 0.5 && plant_sway > 0.0) {
         float t = pc.grass_params.z;
         float ph = dot(base.xz, vec2(0.37, 0.23));
         vec2 wd = normalize(vec2(0.8, 0.45));

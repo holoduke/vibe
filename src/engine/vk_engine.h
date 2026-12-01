@@ -2694,6 +2694,7 @@ private:
     void write_tuft_ground_bindings();              // ... and the height map and lawn mask it reads
     bool turf_on() const;                           // the short grass is drawn as turf clumps (not the raymarched lawn)
     bool draw_plants_gpu(VkCommandBuffer cmd, int species);
+    void draw_sea_life_depth(VkCommandBuffer cmd);  // (plant_gpu.cpp) what lives under water, into the depth pre-pass
     // Cluster LOD of the static world meshes (castle, chapel, gravestones).
     // (the state of this is private to its own files: vk_engine/state/static_clusters.h)
     struct StaticClusterState;

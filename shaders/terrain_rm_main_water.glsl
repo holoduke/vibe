@@ -70,6 +70,7 @@
         float wt_bed_y = water_only ? meshHeight(wpos.xz) : terrainM_lod(wpos.xz, t_water);
         float wt_depth = max(0.0, water_y - wt_bed_y);
         float wt_seak  = wt_sea_k(wpos.xz);
+        float wt_surfk = wt_seak * wt_surf_k(wpos.xz);      // (the surf's weight: the sea's, less the river mouth's banks - terrain_rm_water.glsl)
         wt_W = mix(wt_W, max(wt_W, scene.water_sun.z), wt_seak);     // (the open sea: its own wind, a sea breeze at least - environment.cpp sea_wind)
         float wave_str = scene.water_params.z * wt_lake();      // (calm in still air, rough in a gale: environment.cpp)
         float wave_t   = scene.water_params.w;
@@ -981,7 +982,7 @@
         float wt_surf_foam = 0.0, wt_surf_crest = 0.0, wt_surf_face = 0.0;
         bool  wt_surf_sdf = scene.water_flags.z > 0.5 && wt_shore_d < 1e3;
 #ifndef VIBE_WATER
-        if (su_on() && wt_seak > 0.01 && wt_shore_d < 1e3) {      // (2026-11-27: was > 0.5 - a hard switch in the estuary; its slope and white are weighted by wt_seak below)
+        if (su_on() && wt_surfk > 0.01 && wt_shore_d < 1e3) {      // (2026-11-27: was > 0.5 - a hard switch in the estuary; its slope and white are weighted by wt_seak below)
             // THE SURF (2026-11-27, water_surf.glsl su_at - the same function the hit and the sea's grid
             // moved the surface with): fronts that rise and steepen as the water gets shallow, break
             // into a bore of white water and throw a sheet of foamy water up the sand that drains back.
@@ -1001,10 +1002,10 @@
             }
             vec2 sl = vec2(E1 - E0, E2 - E0) / e;
             sl *= 1.0 / max(1.0, length(sl) / 1.2);
-            sl *= wt_seak;
+            sl *= wt_surfk;
             wnor = normalize(vec3(wnor.x - sl.x, wnor.y, wnor.z - sl.y));
-            wt_surf_foam = clamp(F0, 0.0, 1.0) * wt_seak;
-            wt_surf_crest = C0 * wt_seak; wt_surf_face = A0 * wt_seak;
+            wt_surf_foam = clamp(F0, 0.0, 1.0) * wt_surfk;
+            wt_surf_crest = C0 * wt_surfk; wt_surf_face = A0 * wt_surfk;
             // VIBE_DEBUG_SURF=1 (water_wet bit 32768): the surf painted - red its height (1 = 0.5 m), green its white water, blue the sheet over the sand
             if (SW_ON(32768)) { lite_out(wpos, vec3(2.0 * E0, F0, z0 > 0.0 ? 1.0 : 0.0)); return; }
         } else
@@ -2162,7 +2163,7 @@
             float foam_w = max(0.05, scene.water_foam_params.x) * (1.0 + 5.0 * smoothstep(1350.0, 1750.0, rm_home_dist(wpos.xz)));
             float band   = wt_in_stream ? 0.0 : clamp(1.0 - 2.0 * wt_sk, 0.0, 1.0) * exp(-depth_clean * (4.0 / foam_w));      // (the lapping shore band is a lake's and the sea's: a stream is all shallow - its own foam is above)
 #ifndef VIBE_WATER
-            if (su_on()) band *= 1.0 - wt_seak;      // (the sea's shore: the surf's own white water instead of the analytic lapping lines - water_surf.glsl)
+            if (su_on()) band *= 1.0 - wt_surfk;      // (the sea's shore: the surf's own white water instead of the analytic lapping lines - water_surf.glsl)
 #endif
             // Lapping wavelets instead of a solid stripe: thin foam lines
             // that run in toward the waterline (phase = depth), wobbling
@@ -2562,6 +2563,18 @@
         if (wt_ob_t > 0.0 && wt_ob_T > 0.0 && !cam_under) {
             wt_cut = true;
             float a = 1.0 - wt_ob_T * (1.0 - clamp(wt_dbg_white, 0.0, 1.0));
+            // THE WATER OVER AN OBJECT, BLENDED (2026-12-01; the cut-out below left a cross-hatch round the sea's rocks
+            // that no history mark resolved): the water's light and what of the object comes through (1 - a) go into
+            // the hit record at this pixel (binding 64: it is not read again this frame), stamped with the frame;
+            // the water is not drawn here, the object is, and the deferred pass lays the water over the lit object
+            // - deterministic, nothing to average. (VIBE_OLD_SEA=1: the stochastic cut-out.)
+            if (abs(scene.water_fft.y - 1.0) > 0.5) {      // (y 1: VIBE_OLD_SEA)
+                // (w = -1 - n, n = stamp (frame & 15) + 16 x T (8 bits) + 4096 x the water's distance (dm, to 400 m): whole
+                //  numbers, exact in a float - the deferred pass skips what stands IN FRONT of the water, the gun)
+                uint n = (uint(scene.rt_flags.w) & 15u) + 16u * uint(round(clamp(1.0 - a, 0.0, 1.0) * 255.0)) + 4096u * uint(clamp(t_water * 10.0, 0.0, 4000.0));
+                imageStore(u_water_hit, ivec2(gl_FragCoord.xy), vec4(col_w, -1.0 - float(n)));
+                discard;
+            }
             float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(scene.rt_flags.w & 63), vec2(0.06711056, 0.00583715))));
             if (ign > a) discard;
             col_w /= max(a, 0.2);

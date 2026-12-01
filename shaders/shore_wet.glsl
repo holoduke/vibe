@@ -112,6 +112,7 @@ float sw_terrain_band(vec3 p, out float line, out float swash_edge) {
                 float b0 = terrainM_lod(p.xz, tl);
                 vec2  g  = vec2(terrainM_lod(p.xz + vec2(1.0, 0.0), tl) - b0, terrainM_lod(p.xz + vec2(0.0, 1.0), tl) - b0);
                 SuAt  S  = su_at(p.y - wl, length(g), scene.water_params.w, su_place(p.xz), Ws);
+                sk *= wt_surf_k(p.xz);      // (no surf, so no swash, on the river mouth's banks)
                 float dry = wl + 0.4 * su_h0(Ws) * sk;
                 line = max(line, max(wl + sk * max(S.edge, S.peak), dry));
                 float z = p.y - wl;

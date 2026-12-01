@@ -1590,6 +1590,42 @@ void main() {
         }
         vec3 T = exp(-sig * dw);
         hdr = hdr * T + veil * (1.0 - T);
+        // SUSPENDED SEDIMENT (2026-12-01, "marine snow"; brush_indicator.w -2 = off: VIBE_NO_SEA_LIFE):
+        // motes fixed in the water, drifting with it and sinking slowly. The view ray crosses slabs
+        // 0.45 m apart across the axis it runs most along (world-fixed planes, so the motes keep their
+        // place as the eye moves); in each slab a cell of 0.32 m holds a mote by a hash - a speck of
+        // 1 - 4 mm lit by the water's light (forward-scattered sun), soft at its pixel's footprint,
+        // fogged by the water in front of it. The first 12 slabs (to ~5 m).
+        if (pc.brush_indicator.w > -1.5) {
+            vec3  drift = vec3(0.25 * sin(0.21 * ut), -0.012 * ut, 0.25 * cos(0.17 * ut + 1.0)) + vec3(0.06 * sin(0.9 * ut), 0.03 * sin(0.7 * ut + 2.0), 0.06 * cos(1.1 * ut));
+            vec3  ad = abs(dir);
+            int   ax = ad.x > ad.y ? (ad.x > ad.z ? 0 : 2) : (ad.y > ad.z ? 1 : 2);
+            float dax = dir[ax];
+            vec3  e0 = eye - drift;
+            const float S = 0.45, C = 0.32;
+            float first = dax > 0.0 ? (floor(e0[ax] / S) + 1.0) * S : (ceil(e0[ax] / S) - 1.0) * S;
+            float pix = max(length(fwidth(dir)), 1e-5);                       // (the angle a pixel spans)
+            float mote = 0.0;
+            float hg = 1.0 + 1.6 * max(dot(dir, sun), 0.0);                    // (forward scattering: brighter looking toward the sun)
+            for (int i = 0; i < 12; ++i) {
+                float plane = first + sign(dax) * S * float(i);
+                float tt = (plane - e0[ax]) / dax;
+                if (tt > dw || tt <= 0.05) { if (tt > dw) break; continue; }
+                vec3  q = e0 + dir * tt;
+                vec2  uv2 = ax == 0 ? q.yz : (ax == 1 ? q.xz : q.xy);
+                vec2  cid = floor(uv2 / C);
+                vec3  hsh = fract(sin(vec3(dot(cid, vec2(127.1, 311.7)), dot(cid, vec2(269.5, 183.3)), dot(cid, vec2(419.2, 371.9))) + plane * 17.13) * 43758.5453);
+                if (hsh.z > 0.38) continue;
+                vec2  mp = (cid + 0.15 + 0.7 * hsh.xy) * C;
+                float r  = 0.001 + 0.002 * hsh.z / 0.38;
+                float d  = length(uv2 - mp);
+                float fp = pix * tt * 0.7;
+                float cov = (1.0 - smoothstep(r, r + fp, d)) * min(1.0, (r * r) / max(fp * fp, 1e-12));
+                mote += cov * exp(-0.12 * tt);
+            }
+            vec3 mlight = (sunc * 0.25 * sun_up * hg + pc.sky_color.rgb * 0.25) * exp(-sig * cam_d * 0.5) * vec3(0.75, 0.95, 0.9);
+            hdr += mlight * clamp(mote, 0.0, 1.0);
+        }
         vec2 vq = uvp - 0.5;
         hdr *= 1.0 - 0.9 * dot(vq, vq);                            // mask-like vignette
     }

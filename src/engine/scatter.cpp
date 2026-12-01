@@ -25,7 +25,8 @@ float water_level_off(float x, float z);     // (vk_engine/water_fx.cpp: the wat
 void river_pier_add(glm::vec2 p, float half_width, float top = 1e5f);    // (vk_engine/water_fx.cpp: the obstacles the current parts round)
 void water_boulder_add(glm::vec2 p, float ground, float r);     // (vk_engine/water_fx.cpp: their colliders)
 #include "engine/scatter_plant_meshes.inl"   // mesh builders for the small plants: ferns, flowers, reeds, clover, mushrooms, grass tufts, water lilies, the rock
-#include "engine/scatter_debris_meshes.inl"  // ... and the small debris placed on the GPU (twigs, leaves, pebbles, needles, cones, litter, gravel, stones)
+#include "engine/scatter_debris_meshes.inl"  // ... and the small debris placed on the GPU (twigs, leaves, pebbles, needles, cones, litter, gravel, stones; the strand line's wrack, shells, driftwood)
+#include "engine/scatter_sea_meshes.inl"     // ... and the sea's life placed on the GPU (sea grass, kelp, fish shoals, gulls, kelp rafts)
 
 // ---- Scree and boulder fields (2026-11-26; the reference game's placement rule for its loose
 // rocks): candidates on a 5 m grid, five a cell; where the ground is steep rocky ground or lies
@@ -450,7 +451,9 @@ ScatterSet build_scatter(VkDevice device, VmaAllocator alloc, VkQueue queue,
             case 17: build_grass_turf(pv, pi); break;
             case 18: build_meadow(pv, pi); break;
             case 16: build_water_lily(pv, pi); break;
-            case 19: case 20: case 21: case 22: case 23: case 24: case 25: case 26: build_debris(pv, pi, sp - 19); break;
+            case 19: case 20: case 21: case 22: case 23: case 24: case 25: case 26:
+            case 27: case 28: case 29: build_debris(pv, pi, sp - 19); break;      // (27..29: the strand line - wrack, shells, driftwood)
+            case 30: case 31: case 32: case 33: case 34: build_sea_life(pv, pi, sp - 30, 0); break;     // (scatter_sea_meshes.inl)
             case 6: build_herb(pv, pi, { 0.66f, 4, 4, 0.20f, 0.040f, true, 0, 0.10f, 5, 0.030f, 0.45f, 0.95f, 12, 0.48f, 137.5f, 58.0f, 0.0f, 13u }); break;  // lupin: palmate leaves, dense spike
             }
             s.plant_mesh[sp] = create_mesh_from_data(device, alloc, queue, queue_family,
@@ -498,6 +501,15 @@ ScatterSet build_scatter(VkDevice device, VmaAllocator alloc, VkQueue queue,
                 for (int lv = 1; lv <= 2; ++lv) {
                     std::vector<Vertex> fv; std::vector<uint32_t> fi;
                     if (sp == 17) build_grass_turf(fv, fi, lv); else build_meadow(fv, fi, lv);
+                    (lv == 1 ? s.plant_mesh_far[sp] : s.plant_mesh_far2[sp]) = create_mesh_from_data(device, alloc, queue, queue_family,
+                                                             fv.data(), uint32_t(fv.size()), fi.data(), uint32_t(fi.size()));
+                    (lv == 1 ? t1 : t2) = uint32_t(fi.size() / 3);
+                }
+            } else if (sp >= 30) {
+                // (sea life: its own lighter builds - the simplifier merges the thin blades and small fish)
+                for (int lv = 1; lv <= 2; ++lv) {
+                    std::vector<Vertex> fv; std::vector<uint32_t> fi;
+                    build_sea_life(fv, fi, sp - 30, lv);
                     (lv == 1 ? s.plant_mesh_far[sp] : s.plant_mesh_far2[sp]) = create_mesh_from_data(device, alloc, queue, queue_family,
                                                              fv.data(), uint32_t(fv.size()), fi.data(), uint32_t(fi.size()));
                     (lv == 1 ? t1 : t2) = uint32_t(fi.size() / 3);

@@ -93,7 +93,7 @@ void main() {
                 float W = su_wind();
                 float be = length(vec2(bx2 - bed0, bz2 - bed0)) / e;
                 if (ww_shore_dist(max(dep, 0.0), vec2(be, 0.0)) < su_reach(W) + 12.0)
-                    su_h = sk * su_at(-dep, be, tw_t, su_place(xz), W).eta;      // (x sk: the estuary fades it in)
+                    su_h = sk * wt_surf_k(xz) * su_at(-dep, be, tw_t, su_place(xz), W).eta;      // (x sk: the estuary fades it in)
             }
         }
         float sw_k = scene.water_wind.w * sk * min(dk, wt_swell_shore(dep, scene.water_wind.w));

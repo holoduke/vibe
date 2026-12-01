@@ -1414,7 +1414,7 @@ void main() {
         float lv = SW_ON(8192) ? wl_at(Pg.xz) : scene.water_params.y;
         float W  = su_wind();
         float z0 = Pg.y - lv;
-        if (z0 > -0.05 && z0 < 1.4 * su_h0(W) + 0.05 && wt_sea_k(Pg.xz) > 0.5) {
+        if (z0 > -0.05 && z0 < 1.4 * su_h0(W) + 0.05 && wt_sea_k(Pg.xz) * wt_surf_k(Pg.xz) > 0.5) {      // (wt_surf_k: not on the river mouth's banks)
             float b0 = terrainM_lod(Pg.xz, t);
             vec2  g  = vec2(terrainM_lod(Pg.xz + vec2(1.0, 0.0), t) - b0, terrainM_lod(Pg.xz + vec2(0.0, 1.0), t) - b0);
             float be = length(g);
@@ -1549,7 +1549,7 @@ void main() {
             if (su_on() && scene.water_flags.z > 0.5 && dep < 60.0) {
                 wt_su_W = su_wind();
                 if (wt_shore_d < su_reach(wt_su_W) + 12.0) {
-                    wt_su = true; wt_su_k = sk; wt_su_z0 = bed0 - water_y; wt_su_g = vec2(bx - bed0, bz - bed0) / e;
+                    wt_su = true; wt_su_k = sk * wt_surf_k(pw.xz); wt_su_z0 = bed0 - water_y; wt_su_g = vec2(bx - bed0, bz - bed0) / e;
                     wt_su_b = length(wt_su_g); wt_su_pl = su_place(pw.xz); wt_su_p0 = pw.xz;
                 }
             }

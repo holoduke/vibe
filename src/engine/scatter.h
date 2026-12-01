@@ -54,7 +54,8 @@ struct ScatterSet {
     // fern, daisy, poppy, bluebell, cornflower, buttercup, lupin, reed,
     // clover, plantain, dandelion, nettle, foxglove, thistle, mushrooms,
     // grass tuft (a clump of long blades; uv.x = 8 +- 0.4 across the blade)
-    static constexpr int kPlantSpecies = 27;   // 16 = water lilies, 17 = turf (short grass, placed on the GPU only) 18 = flowering meadow (in fields, placed on the GPU only), 19..26 = small debris (placed on the GPU only: scatter_debris_meshes.inl)
+    static constexpr int kPlantSpecies = 35;   // 16 = water lilies, 17 = turf (short grass, placed on the GPU only) 18 = flowering meadow (in fields, placed on the GPU only), 19..26 = small debris (placed on the GPU only: scatter_debris_meshes.inl),
+                                               // 27..29 = the sea's strand line (wrack, shells, driftwood: debris kinds 8..10), 30..34 = sea life (sea grass, kelp, a fish shoal, a gull, a floating kelp raft: scatter_sea_meshes.inl) - all GPU-placed (tuft_place.comp)
     Mesh          plant_mesh[kPlantSpecies]{};
     // Levels of detail for distant cells, made automatically (meshoptimizer
     // simplification; the water lily's first one is hand-built): about a

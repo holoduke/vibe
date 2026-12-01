@@ -70,6 +70,7 @@ layout(push_constant) uniform PC {
 #define P_FIELD(i) par[PB + 9u + uint(i)]   // a field of this kind: .xy its middle (world x, z), .z radius (0 = none), .w how frayed its edge is (m)
 #define P_FADE2 par[PB + 13]  // .x where the shrinking starts (share of the range), .y where it ends, .z winter's snow cover 0..1
 #define P_PIX   par[PB + 14]  // .x pixels a metre covers at 1 m (the output), .y the height (px) under which clumps thin out (0: none)
+#define P_SEA   par[PB + 12]  // (the debris and the sea's kinds, P_CAP.w >= 3) .x where the sea grid starts in `par`, .y the tide (m), .z 1 = sea within the grid, .w 1 = the shore's detail (VIBE_NO_SHORE_DETAIL: 0)
 
 const float kLod1 = 22.0, kLod2 = 48.0;       // = ScatterSet::kPlantFarLod / kPlantFarLod2
 const float kSide = 2048.0;                   // the home tile
@@ -195,6 +196,132 @@ bool occluded(vec3 c, float r) {
     return znear > z + 1e-5;
 }
 
+// ==== THE SEA (2026-12-01; vk_engine/plant_gpu.cpp kinds 4..8, the strand line in the debris) ====
+// Our own rules (the reference game paints its coast - notes outside the repo, dev/cd-shaders/seashore/REPORT.md).
+// The sea grid: the CPU's sea weight and the water's level under the datum (water_fx.cpp
+// water_sea_weight / water_level_off, the tide in) at nodes round the camera; par[SG] = origin x z,
+// step, nodes a side; then two nodes a vec4 (weight, level).
+vec2 sea_node(uint SG, ivec2 i, int n) {
+    int k = i.y * n + i.x;
+    vec4 r = par[SG + 1u + uint(k >> 1)];
+    return (k & 1) == 0 ? r.xy : r.zw;
+}
+vec2 sea_at(uint PB, vec2 xz) {           // x the sea's weight 0..1, y the water's level under the datum (m)
+    uint SG = uint(P_SEA.x + 0.5);
+    if (SG == 0u) return vec2(0.0);
+    vec4 H = par[SG];
+    int  n = int(H.w + 0.5);
+    vec2 g = (xz - H.xy) / max(H.z, 1.0);
+    if (n < 2 || any(lessThan(g, vec2(0.0))) || any(greaterThan(g, vec2(float(n) - 1.001)))) return vec2(0.0);
+    ivec2 i = ivec2(floor(g));
+    vec2 fr = g - vec2(i);
+    vec2 a = sea_node(SG, i, n), b = sea_node(SG, i + ivec2(1, 0), n), c = sea_node(SG, i + ivec2(0, 1), n), d = sea_node(SG, i + ivec2(1, 1), n);
+    return mix(mix(a, b, fr.x), mix(c, d, fr.x), fr.y);
+}
+
+// The sea's kinds (P_CAP.w): 4 sea grass, 5 kelp, 6 a fish shoal, 7 a gull, 8 a kelp raft. One
+// candidate -> at most one record. The weed and the rafts are turned to face the shore (scatter.vert
+// sways them along it, the waves' way: sea_life.glsl); the animals get a phase in the turn. Colours:
+// the weed's from the kind's numbers; the animals' tint is three hashes (their own variety).
+void sea_place(uint PB, float f, float seed, vec2 xz, float range, float fade) {
+    int kind = int(P_CAP.w + 0.5);
+    if (P_SEA.z < 0.5 && kind != 6) return;                        // (no sea in the grid: only fish, in any deep water)
+    if (h_sqrt(seed + f + 31.0) > P_OBJ.x) return;                // the share of candidates kept (the sparse kinds)
+    const bool home = on_tile(xz);
+    nf_setup();
+    if (!home && !nf_inside(xz)) return;                          // no ground known there
+    vec2  so = sea_at(PB, xz);
+    float sk = so.x, sea_y = pc.misc.z + so.y;
+    float h = ground_h(xz);
+    vec2  gr = vec2(ground_h(xz + vec2(1.0, 0.0)) - ground_h(xz - vec2(1.0, 0.0)), ground_h(xz + vec2(0.0, 1.0)) - ground_h(xz - vec2(0.0, 1.0))) * 0.5;
+    float slope = length(gr);
+    // (on a rock formation: its top from above, as the grass reads it - bare rock is where kelp holds)
+    bool on_rock = false;
+    {
+        vec2 th = texelFetch(u_tops, ivec2(1, 0), 0).rg;
+        if (th.g == 77.0) {
+            ivec2 tn = textureSize(u_tops, 0);
+            ivec2 tt = ivec2(floor((xz - texelFetch(u_tops, ivec2(0, 0), 0).rg) / th.r));
+            if (tt.x >= 0 && tt.y >= 1 && tt.x < tn.x && tt.y < tn.y) {
+                vec2 tv = texelFetch(u_tops, tt, 0).rg;
+                if (tv.g > 0.25 && tv.r > h + 0.25) { on_rock = true; if (tv.r < pc.misc.z + so.y - 1.5) h = tv.r; }      // (a rock standing out of the water: kelp round its foot)
+            }
+        }
+    }
+    float dep = sea_y - h;
+    float size = mix(P_OBJ2.x, P_OBJ2.y, h_sqrt(f)) * fade;
+    vec3  pos;
+    if (kind == 4) {
+        // SEA GRASS: meadows on sand and silt 0.5 - 6 m down, gently sloping bed, in patches with bare sand between
+        if (sk < 0.5 || on_rock || slope > 0.3) return;
+        float k = smoothstep(0.5, 1.0, dep) * (1.0 - smoothstep(4.5, 6.5, dep));
+        k *= smoothstep(-0.25, 0.15, crowd_noise(xz * P_OBJ.y));
+        if (h_sqrt(seed + f + 3.0) > k) return;
+        size *= mix(0.7, 1.0, k);
+        size = min(size, (dep + 0.1) / P_SHAPE.x);                 // (the blades reach the surface at most)
+        pos = vec3(xz.x, h - 0.02, xz.y);
+    } else if (kind == 5) {
+        // KELP: holds on rock - the rock formations, steep bed, stony patches - 1.5 - 16 m down
+        if (sk < 0.5) return;
+        float k = smoothstep(1.5, 2.5, dep) * (1.0 - smoothstep(13.0, 16.0, dep));
+        float rock = on_rock ? 1.0 : smoothstep(0.18, 0.45, slope);
+        rock = max(rock, 0.6 * smoothstep(0.05, 0.45, crowd_noise(xz * P_OBJ.y + 11.0)));
+        rock = max(rock, P_OBJ.z);                                  // (VIBE_TEST_KELP: kelp on any bed)
+        k *= rock;
+        if (h_sqrt(seed + f + 3.0) > k) return;
+        size *= clamp(0.45 * dep / P_SHAPE.x, 0.7, 3.0);           // (taller stands in deeper water, reaching toward the surface)
+        size = min(size, max(dep - 0.3, 0.35) / P_SHAPE.x);         // (under the surface: it floats up to it at most)
+        pos = vec3(xz.x, h - 0.03, xz.y);
+    } else if (kind == 6) {
+        // A FISH SHOAL: in water over 1.4 m deep, at about half its depth
+        if (dep < 1.4 || dep > 40.0) return;
+        pos = vec3(xz.x, min(h + clamp(0.45 * dep, 0.6, 4.0), sea_y - 0.6), xz.y);
+    } else if (kind == 7) {
+        // A GULL: circling 7 - 21 m over the beach and the shallows
+        if (sk < 0.3) return;
+        float z = h - sea_y;
+        if (z < -10.0 || z > 3.0) return;
+        pos = vec3(xz.x, sea_y + 7.0 + 14.0 * h_sqrt(seed + f + 41.0), xz.y);
+    } else {
+        // A KELP RAFT: afloat beyond the surf (over 7 m of water)
+        if (sk < 0.6 || dep < 7.0) return;
+        pos = vec3(xz.x, sea_y, xz.y);
+    }
+    float d3 = distance(pos, pc.cam.xyz);
+    if (d3 >= range || d3 >= 300.0) return;
+    float yaw;
+    if (kind == 4 || kind == 5 || kind == 8) {
+        vec2 sh = slope > 1e-3 ? gr / slope : vec2(1.0, 0.0);      // (uphill: toward the shore)
+        yaw = atan(sh.y, sh.x);
+        if (yaw < 0.0) yaw += 6.2831853;
+    } else yaw = 6.2831853 * h_sin(f + 1.0) * 0.999;
+    // culling: a sphere round all the motion takes it through (the frustum; the depth pyramid only
+    // for what flies - under water the pyramid has the water's surface in it)
+    vec3  c = pos + vec3(0.0, 0.5 * P_SHAPE.x * size, 0.0);
+    float r = 0.5 * length(vec3(P_SHAPE.y, P_SHAPE.x, P_SHAPE.y)) * max(size, 0.3);
+    if (distance(c, pc.cam.xyz) >= r) {
+        for (int p = 0; p < 6; ++p)
+            if (dot(pc.planes[p].xyz, c) + pc.planes[p].w < -r) return;
+        int omode = int(pc.cam.w + 0.5);
+        if (kind == 7 && omode == 1 && occluded(c, r)) return;
+        if (kind == 7 && omode >= 2 && hiz_sphere_hidden(u_hiz, omode, c, r, pc.prev_vp, pc.planes, pc.cam.xyz)) return;
+    }
+    uint lod = d3 < kLod1 ? 0u : (d3 < kLod2 ? 1u : 2u);
+    uint b = (uint(P_CAP.y + 0.5) * 3u + lod) * 5u;
+    uint slot = atomicAdd(cmd[b + 1u], 1u);
+    if (slot >= uint(P_CAP.z)) { atomicAdd(cmd[b + 1u], 0xFFFFFFFFu); return; }
+    float c0 = h_sin(f + 5.0), c1 = h_sin(f + 6.0), c2 = h_sin(f + 7.0);
+    vec3 col;
+    if (kind == 4 || kind == 5) {
+        col = mix(P_COL0.rgb, P_COL1.rgb, c0) * (0.85 + 0.3 * c2);
+        col = mix(col, P_COL2.rgb, step(0.88, c1) * 0.7);           // (a few dying, browner clumps)
+    } else col = vec3(c0, c1, c2) * 0.98;
+    Inst I;
+    I.pos_scale = vec4(pos, -max(size, 0.05));
+    I.rot_tint  = vec4(yaw, col);
+    packed[cmd[b + 4u] + slot] = I;
+}
+
 void main() {
     const uint PB = uint(pc.misc.x);
     // ---- 1. Which candidate: cell (0..15), point of the cell, child (0..4) ----
@@ -225,6 +352,7 @@ void main() {
     float fade = tri < P_FADE.z ? 1.0
                : 1.0 - clamp(max(d2 - P_FADE2.x * range, 0.0) / max((P_FADE2.y - P_FADE2.x) * range, 0.01), 0.0, 1.0);
     if (d2 >= 300.0 || d2 >= range || fade <= 0.2) return;
+    if (P_CAP.w > 3.5) { sea_place(PB, f, seed, xz, range, fade); return; }       // (the sea's kinds: THE SEA above; their motion reaches beyond the column test below)
     // (the game drops what lies outside the view's footprint on the ground here, before it
     // looks at the ground at all: most candidates end at this line)
     {
@@ -317,7 +445,28 @@ void main() {
         float foot = smoothstep(0.7, 1.2, above) * (1.0 - smoothstep(0.35, 0.6, length(gr)));
         bool conifer = shade.y > 0.35 * max(trees, 0.05);
         flat_under = clear < 0.5 || litter > 0.5 || paved;
-        if (litter > 0.0 && r < 0.09 * litter)                 dkind = 5;
+        // THE STRAND LINE (2026-12-01; P_SEA.w: VIBE_NO_SHORE_DETAIL): on a sea beach, along the high-water
+        // mark - the tide's 0.3 m and the swash's run-up of ~0.9 m over the sea's mean level, wandering a
+        // little along the beach - a line of washed-up wrack in clumps with driftwood in it; shells below
+        // it down to the low water. (The reference game has no such rule: its beaches are painted.)
+        int strand = -1;
+        if (P_SEA.w > 0.5 && P_SEA.z > 0.5 && clear >= 0.5 && !paved && !kinked_ground && litter <= 0.0) {
+            vec2 so = sea_at(PB, xz);
+            if (so.x > 0.5) {
+                float z = h0 - (pc.misc.z + so.y - so.x * P_SEA.y);                 // (over the sea's mean level, the tide taken out)
+                float mark = 1.15 + 0.3 * crowd_noise(xz * 0.03);
+                float band = exp(-((z - mark) * (z - mark)) / (0.2 * 0.2));
+                float lower = smoothstep(-0.25, 0.2, z) * (1.0 - smoothstep(mark - 0.1, mark + 0.3, z));
+                float gentle = 1.0 - smoothstep(0.3, 0.6, length(gr));
+                float clump = smoothstep(-0.35, 0.35, crowd_noise(xz * 0.35 + 3.0));
+                float p_wr = 0.8 * band * gentle * clump, p_dw = 0.035 * band * gentle, p_sh = (0.05 * lower + 0.04 * band) * gentle;
+                if (r < p_wr) strand = 8;
+                else if (r < p_wr + p_dw) strand = 10;
+                else if (r < p_wr + p_dw + p_sh) strand = 9;
+            }
+        }
+        if (strand >= 0)                                        dkind = strand;
+        else if (litter > 0.0 && r < 0.09 * litter)            dkind = 5;
         else if (paved || kinked_ground)                        return;
         else if (clear < 0.5) { if (open3 > 0.5 && r < 0.45) dkind = 6; else return; }       // (a cut verge: grit spilt from the road)
         else if (near_clear < 0.5 && r < 0.55)                  dkind = 6;
@@ -397,7 +546,8 @@ void main() {
 
     // ---- 4. Rejections ----
     if (90.0 - Nn.y * 90.0 > P_OBJ.w) return;                                  // too steep
-    if (h < pc.misc.z + 0.15) return;                                          // under water
+    // under water (the debris: the water's own level there - the sea stands under the datum, THE SEA)
+    if (h < (P_CAP.w > 2.5 ? pc.misc.z + sea_at(PB, xz).y : pc.misc.z) + 0.15) return;
     // No grass in the snow. The ground's own rule (terrain_rm_shading_helpers.glsl getMaterial:
     // keep in step): the snow line lies at 60 - 80 m by a slow noise, up to 16 m lower on a
     // face turned north and as much higher on one turned south. Toward it the grass thins out
@@ -487,12 +637,15 @@ void main() {
         else if (dkind == 3) col = vec3(0.30, 0.20, 0.11) * (0.8 + 0.3 * c0);
         else if (dkind == 4) col = vec3(0.27, 0.17, 0.09) * (0.85 + 0.3 * c0);
         else if (dkind == 5) col = c0 < 0.33 ? vec3(0.55, 0.06, 0.05) : (c0 < 0.66 ? vec3(0.08, 0.20, 0.50) : vec3(0.62, 0.62, 0.60));
+        else if (dkind == 8) col = mix(vec3(0.075, 0.060, 0.030), vec3(0.11, 0.085, 0.035), c0) * (0.8 + 0.4 * c1);      // wrack: dark olive-brown, near black
+        else if (dkind == 9) col = mix(vec3(0.78, 0.74, 0.66), vec3(0.80, 0.66, 0.60), c0) * (0.85 + 0.2 * c1);          // shells: chalk white, a pinkish one
+        else if (dkind == 10) col = mix(vec3(0.52, 0.49, 0.44), vec3(0.62, 0.60, 0.56), c0) * (0.9 + 0.2 * c1);          // driftwood: bleached silver-grey
         else                 col = vec3(0.36, 0.34, 0.31) * (0.75 + 0.45 * c0) * (dkind == 6 ? 1.08 : 1.0);
         // (the white sandstone country - sandstone_region.glsl: its pebbles, gravel and stones are
         //  bits of the sandstone - cream, buff, pink, ochre; no litter out there)
         float tp_sw = sand_ground(xz);
         if (tp_sw > 0.3) {
-            if (dkind == 2 || dkind >= 6)
+            if (dkind == 2 || dkind == 6 || dkind == 7)
                 col = mix(mix(vec3(0.60, 0.52, 0.40), vec3(0.58, 0.42, 0.32), c0), vec3(0.56, 0.38, 0.21), step(0.8, c1)) * (0.85 + 0.25 * c1);
         }
         fbyte = 255.0;
