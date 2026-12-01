@@ -220,6 +220,7 @@ def podium():
 
     # ---- inside: the floor, the ceiling, the core
     box('g_t_marble', (LX0 + 0.3, LY0 + 0.3, DEEP), (LX1 - 0.3, LY1 - 0.3, FL))
+    PADS.append((LX0 + 0.3, LY0 + 0.3, LX1 - 0.3, LY1 - 0.3, FL, FL))      # (the game makes it solid: rocket.cpp paved_colliders - else one stood on the plaza's 0.20 under it)
     for (a, b) in (((CORE + 2.0, LY0 + 3.0), (LX1 - 3.0, LY0 + 3.5)), ((CORE + 2.0, LY1 - 3.5), (LX1 - 3.0, LY1 - 3.0)),
                    ((CORE + 2.0, LY0 + 3.0), (CORE + 2.5, LY1 - 3.0)), ((LX1 - 3.5, LY0 + 3.0), (LX1 - 3.0, LY1 - 3.0)),
                    ((CORE + 2.0, -0.25), (LX1 - 3.0, 0.25)), ((TX + 6.0, LY0 + 3.0), (TX + 6.5, LY1 - 3.0))):

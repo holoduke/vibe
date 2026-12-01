@@ -1135,6 +1135,30 @@ void VulkanEngine::phys_stream_tick() {
     pl.pos = player_.position;
     pl.want = 512.0f;
     pl.urgent = std::min(64.0f + glm::length(player_.velocity) * 0.25f, 512.0f);
+    // THE SLOPING PAVED PADS (2026-12-01; a level pad is collider boxes: rocket.cpp paved_colliders): a ramp to a road, a
+    // drive's end, the airfield road - their tops as triangles in the static cells (group kStaticPaving), in pieces of at
+    // most 8 m (a triangle goes to the cell of its middle). Sent again whenever the pads change (the airfield's come later).
+    if (static size_t sent = 0; drive_pads_.size() != sent) {
+        sent = drive_pads_.size();
+        std::vector<glm::vec3> tri;
+        for (const DrivePad& p : drive_pads_) {
+            if (std::abs(p.h1 - p.h0) <= 1e-3f) continue;
+            const int nx = std::max(1, int(std::ceil((p.x1 - p.x0) / 8.0f))), nz = std::max(1, int(std::ceil((p.z1 - p.z0) / 8.0f)));
+            auto at = [&](int i, int j) {
+                const float t = float(i) / float(nx);
+                return glm::vec3(p.x0 + (p.x1 - p.x0) * t, p.h0 + (p.h1 - p.h0) * t, p.z0 + (p.z1 - p.z0) * float(j) / float(nz));
+            };
+            auto push = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c) {      // (wound so the face looks up)
+                if (glm::cross(b - a, c - a).y < 0.0f) std::swap(b, c);
+                tri.push_back(a); tri.push_back(b); tri.push_back(c);
+            };
+            for (int j = 0; j < nz; ++j)
+                for (int i = 0; i < nx; ++i) { push(at(i, j), at(i + 1, j), at(i + 1, j + 1)); push(at(i, j), at(i + 1, j + 1), at(i, j + 1)); }
+        }
+        physics_->static_set_triangles(PhysicsWorld::kStaticPaving, tri.data(), tri.size());
+        static const bool lp = std::getenv("VIBE_LOG_FEET") != nullptr;
+        if (lp) log::infof("[feet] the sloping pads: %zu triangles in the static cells (of %zu pads)", tri.size() / 3, drive_pads_.size());
+    }
     physics_->static_stream(&pl, 1);
     // VIBE_LOG_PHYS: the simulated car twice a second - where, its wheels' contact, its origin (the ground line under
     // mid-wheelbase) over car_ground (what it should stand on: the land, a pad, a deck).

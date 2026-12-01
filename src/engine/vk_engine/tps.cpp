@@ -102,13 +102,13 @@ void VulkanEngine::tps_keys(InputFrame& in) {
     // the game started, aiming (right mouse held); the hips stay on the starting yaw (up to kTurnAt).
     if (static const char* ta = std::getenv("VIBE_TEST_TPS_AIM"); ta) {
         if (!S.test_aim) {
-            float p = 0.0f, y = 0.0f;
-            std::sscanf(ta, "%f,%f", &p, &y);
-            S.test_aim = true; S.test_pitch = glm::radians(p); S.test_yaw = glm::radians(y); S.test_base = player_.yaw;
+            float p = 0.0f, y = 0.0f; int up = 1;
+            std::sscanf(ta, "%f,%f,%d", &p, &y, &up);
+            S.test_aim = true; S.test_pitch = glm::radians(p); S.test_yaw = glm::radians(y); S.test_base = player_.yaw; S.test_up = up != 0;
         }
         player_.yaw = S.test_base + S.test_yaw;
         player_.pitch = S.test_pitch;
-        body_aim_ = true;
+        body_aim_ = S.test_up;              // (a third number 0: the same view at the hip, not aimed)
     }
     // VIBE_TEST_TPS_WALK=<keys>[,<frame>]: from that frame on (default 120) the movement keys held -
     // any of f b l r (forward, back, left, right) - the view not turned (run without VIBE_TEST_HOLD).
@@ -255,9 +255,18 @@ bool VulkanEngine::tps_camera(glm::mat4& view) {
         spring(S.depth_log, S.depth_v, raw, 0.09f, dt);
         S.aim_smooth = cam + fwd * std::exp(S.depth_log);
     }
+    // VIBE_TEST_TPS_ORBIT=<degrees>: the picture only is taken from the camera turned that far round
+    // the head (the aim, the body and the shots are the unturned camera's) - to see a pose from the side.
+    glm::vec3 vcam = cam, vfwd = fwd;
+    if (static const char* orb = std::getenv("VIBE_TEST_TPS_ORBIT"); orb) {
+        const glm::quat q = glm::angleAxis(glm::radians(-float(std::atof(orb))), glm::vec3(0.0f, 1.0f, 0.0f));
+        vcam = pivot + q * (cam - pivot);
+        vfwd = q * fwd;
+        S.cam = vcam;
+    }
     // (in double precision, as Player::view_matrix: far from the origin a float turns the view in steps)
-    const glm::dvec3 c(cam);
-    view = glm::mat4(glm::lookAt(c, c + glm::dvec3(fwd), glm::dvec3(0.0, 1.0, 0.0)));
+    const glm::dvec3 c(vcam);
+    view = glm::mat4(glm::lookAt(c, c + glm::dvec3(vfwd), glm::dvec3(0.0, 1.0, 0.0)));
     static const bool lg = std::getenv("VIBE_LOG_TPS") != nullptr;
     if (lg && frame_number_ % 60 == 0)
         log::infof("[tps] camera (%.2f %.2f %.2f) %.2f m behind the shoulder (wanted %.2f), side %+.2f, aim %.2f; eye (%.2f %.2f %.2f); crosshair on (%.1f %.1f %.1f), %.1f m",
@@ -338,6 +347,25 @@ bool VulkanEngine::tps_aim_target(glm::vec3& p) const {
     return true;
 }
 
+// The rear sight of the gun in the hand, in the weapon frame (the frame draw_viewmodel draws it in):
+// the rearmost lens's centre (glTF material "Lens"); without one, where the first-person aim puts
+// the crosshair (ads_shift_fp), 15 cm in front of the butt.
+glm::vec3 VulkanEngine::held_sight(bool rifle) const {
+    const bool r = rifle && !rifle_gltf_.empty();
+    const std::vector<ViewmodelMesh>& list = r ? rifle_gltf_ : viewmodel_gltf_;
+    const glm::mat4& root = r ? rifle_root_offset_ : viewmodel_root_offset_;
+    bool found = false;
+    glm::vec3 best(0.0f);
+    for (const ViewmodelMesh& vm : list) {
+        if (!vm.lens) continue;
+        const glm::vec3 p(root * glm::vec4(vm.lens_centre, 1.0f));
+        if (!found || p.z > best.z) { best = p; found = true; }
+    }
+    if (found) return best;
+    const anim::WeaponDef& w = body_animator_ ? body_animator_->weapon : anim::default_rifle();
+    return glm::vec3(-w.ads_shift_fp.x, -w.ads_shift_fp.y, w.butt.z - 0.15f);
+}
+
 bool VulkanEngine::tps_net_aim(float& yaw, float& pitch) const {
     if (!tps_ || !tps_->on) return false;
     yaw = tps_->out_yaw;
@@ -386,6 +414,9 @@ void VulkanEngine::tps_after_pose(glm::vec3 eye, float yaw, float pitch) {
                    double(glm::degrees(wrap_pi(yaw - S.body_yaw))), double(glm::degrees(pitch)), double(S.aim_w), S.turning ? ", turning" : "", body_aim_ ? ", raised" : ", at the hip",
                    double(glm::length(v)), glm::length(v) > 0.1f ? double(glm::degrees(std::atan2(v.x, -v.y))) : 0.0,
                    double(m.x), double(m.y), double(m.z), double(err(S.aim_smooth)), double(glm::distance(m, S.aim_smooth)), double(err(S.aim_point)), double(glm::distance(m, S.aim_point)));
+        log::infof("[tps] sight: shouldered %.2f; eye to the rear sight %.3f m (%.3f m off its line); butt to the shoulder pocket %.3f m (to the shoulder joint %.3f m); weapon %d",
+                   double(body_animator_->sight_weight()), double(body_animator_->eye_to_sight()), double(body_animator_->eye_off_sight_line()),
+                   double(body_animator_->butt_to_shoulder()), double(body_animator_->butt_to_shoulder_joint()), weapon_);
     }
 }
 

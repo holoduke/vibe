@@ -36,6 +36,7 @@ struct VulkanEngine::TpsState {
     // VIBE_TEST_TPS_AIM=<pitch>,<yaw> (degrees): the view held there, the hips on the starting yaw, aiming
     bool      test_aim = false;
     float     test_pitch = 0.0f, test_yaw = 0.0f, test_base = 0.0f;
+    bool      test_up = true;             // ... aiming (right mouse); false: the same view at the hip
     uint32_t  shot_seq = 0;               // body_shot_seq_ last seen
     double    shot_t = -1e9;              // when the last shot was fired (s)
     // the body as it is drawn: another player's draw path (draw_viewmodel with mp_->draw), our own palette

@@ -1548,6 +1548,118 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
             }
         }
     }
+    // THE SHOULDERED POSE (in.sight_aim and aiming, seen from outside), a small chain:
+    //   a  the chest turns a little toward the gun (the right shoulder forward);
+    //   b  the rifle: its butt in the shoulder's pocket (weapon.shoulder_pocket from the right
+    //      shoulder joint), turned about it until the line of sight (along -z through weapon.sight)
+    //      passes through the aim point - three fixed-point steps;
+    //   c  the head down and forward onto the stock: neck, then head (each limited) turned so the
+    //      right eye comes eye_relief behind the rear sight;
+    //   d  the arms fitted to the rifle (below), the elbows up.
+    // A critically damped spring blends it with the hip pose (sight_halflife): no pop either way.
+    glm::mat4 W_sight0(1.0f);
+    float sw = 0.0f;
+    auto blend_frames = [](const glm::mat4& a, const glm::mat4& b, float k) {     // (rigid frames: turn and place)
+        const glm::quat q = glm::slerp(glm::quat_cast(glm::mat3(a)), glm::quat_cast(glm::mat3(b)), k);
+        glm::mat4 m = glm::mat4_cast(q);
+        m[3] = glm::vec4(glm::mix(glm::vec3(a[3]), glm::vec3(b[3]), k), 1.0f);
+        return m;
+    };
+    {
+        const float dts = std::clamp(in.dt, 0.0f, 0.1f);
+        const bool can = in.sight_aim && !in.first_person && held_ == HeldItem::Rifle;
+        spring_to(sight_w_, sight_w_v_, can && in.aiming ? 1.0f : 0.0f, tuning.sight_halflife, dts);
+        sight_w_ = std::clamp(sight_w_, 0.0f, 1.0f);
+        if (!can) { sight_w_ = 0.0f; sight_w_v_ = 0.0f; }
+        sw = smooth01(sight_w_) * (1.0f - lowered) * (1.0f - reload_w_) * (1.0f - carry);
+        eye_sight_ = butt_shoulder_ = eye_line_ = butt_joint_ = 0.0f;
+        if (sw > 1e-3f) {
+            const int ej = set_.face.eye[1], shj = rig[Role::RightArm], neck = rig[Role::Neck], head = rig[Role::Head];
+            auto eye_now = [&]() {
+                return ej >= 0 ? glm::vec3(model_[size_t(ej)][3])
+                               : glm::vec3(model_[size_t(head)][3]) + glm::mat3(V) * glm::vec3(0.03f, 0.07f, -0.08f);
+            };
+            // a: the chest a little toward the gun
+            rotate_in_model(rig[Role::Spine2], quat_yaw(0.14f * sw));
+            rt.local_to_model(*ctx_, pose_, model_, rig[Role::Spine2]);
+            // the aim point (other players' copies: 60 m along their aim)
+            const glm::vec3 eye0 = eye_now();
+            const glm::vec3 T = in.has_aim_point && glm::length(in.aim_point - eye0) > 1.0f ? in.aim_point
+                                                                                           : eye0 + glm::mat3(V) * glm::vec3(0.0f, 0.0f, -60.0f);
+            // b: butt in the pocket, line of sight through T
+            const glm::vec3 shoulder(model_[size_t(shj)][3]);
+            glm::vec3 d = glm::normalize(T - shoulder);
+            glm::mat4 A(1.0f);
+            glm::vec3 pocket(0.0f), s(0.0f), shift(0.0f), shoulder_now = shoulder;
+            auto place_gun = [&]() {
+                for (int it = 0; it < 4; ++it) {
+                    glm::vec3 r = glm::cross(d, glm::vec3(0.0f, 1.0f, 0.0f));
+                    r = glm::length(r) > 1e-4f ? glm::normalize(r) : glm::vec3(1.0f, 0.0f, 0.0f);
+                    const glm::vec3 u = glm::cross(r, d);
+                    A = glm::mat4(glm::vec4(r, 0.0f), glm::vec4(u, 0.0f), glm::vec4(-d, 0.0f), glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+                    pocket = shoulder + glm::mat3(A) * weapon.shoulder_pocket + shift;
+                    A[3] = glm::vec4(pocket - glm::mat3(A) * weapon.butt, 1.0f);
+                    s = glm::vec3(A * glm::vec4(weapon.sight, 1.0f));
+                    const glm::vec3 to = T - s;
+                    if (glm::dot(to, to) < 1e-4f) break;
+                    d = glm::normalize(to);
+                }
+            };
+            place_gun();
+            // c: the head onto the stock - the eye eye_relief behind the sight, on its line
+            glm::vec3 want_eye = s - d * weapon.eye_relief;
+            auto turn_to = [&](int j, float share, float limit) {
+                const glm::vec3 pj(model_[size_t(j)][3]), e = eye_now();
+                const glm::vec3 a = e - pj, b = want_eye - pj;
+                if (glm::dot(a, a) < 1e-6f || glm::dot(b, b) < 1e-6f) return;
+                glm::quat q = quat_from_to(glm::normalize(a), glm::normalize(b));
+                const float ang = 2.0f * std::acos(std::clamp(std::abs(q.w), 0.0f, 1.0f));
+                const float k = std::min(share, ang > 1e-5f ? limit / ang : share) * sw;
+                rotate_in_model(j, glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), q, k));
+                rt.local_to_model(*ctx_, pose_, model_, j);
+            };
+            if (neck >= 0) turn_to(neck, 0.5f, 0.45f);
+            if (head >= 0) turn_to(head, 1.0f, 0.65f);
+            // What the neck cannot reach the stock gives: the rifle (its butt with it - the shoulder
+            // rises and rolls in to it) slides up and in toward the cheek by what is left, at most
+            // 12 cm off the pocket, and along its line to the eye's relief; then the head settles again.
+            {
+                const glm::vec3 e = eye_now(), rel = e - want_eye;
+                // the shoulder first: the collarbone turns (up to 0.6 rad) to carry the shoulder joint
+                // and with it the pocket toward the cheek
+                const int clav = rig[Role::RightShoulder];
+                if (clav >= 0) {
+                    const glm::vec3 pc(model_[size_t(clav)][3]), a = shoulder - pc, b = shoulder + rel - pc;
+                    if (glm::dot(a, a) > 1e-6f && glm::dot(b, b) > 1e-6f) {
+                        const glm::quat q = quat_from_to(glm::normalize(a), glm::normalize(b));
+                        const float ang = 2.0f * std::acos(std::clamp(std::abs(q.w), 0.0f, 1.0f));
+                        rotate_in_model(clav, glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), q, std::min(1.0f, ang > 1e-5f ? 0.6f / ang : 1.0f) * sw));
+                        rt.local_to_model(*ctx_, pose_, model_, clav);
+                    }
+                }
+                const glm::vec3 moved = glm::vec3(model_[size_t(shj)][3]) - shoulder;
+                shoulder_now = glm::vec3(model_[size_t(shj)][3]);
+                // ... then what is left, the rifle itself off the pocket (at most 2.5 cm)
+                glm::vec3 m = rel - moved;
+                const float ml = glm::length(m);
+                if (ml > 0.025f) m *= 0.025f / ml;
+                shift = moved + m;
+                place_gun();
+                want_eye = s - d * weapon.eye_relief;
+                if (neck >= 0) turn_to(neck, 0.6f, 0.35f);
+                if (head >= 0) turn_to(head, 1.0f, 0.45f);
+            }
+            W = blend_frames(W, A * offset_for(kick), sw);
+            off = glm::inverse(V) * W;
+            W_sight0 = A * offset_for(0.0f);             // (no recoil: where a shot leaves)
+            const glm::vec3 e = eye_now(), sw_pt(W * glm::vec4(weapon.sight, 1.0f)), dl = glm::normalize(glm::mat3(W) * glm::vec3(0.0f, 0.0f, -1.0f));
+            eye_sight_ = glm::distance(e, sw_pt);
+            eye_line_ = glm::length((e - sw_pt) - dl * glm::dot(e - sw_pt, dl));
+            // (the pocket of the shoulder where it is now - the collarbone may have raised it)
+            butt_shoulder_ = glm::distance(glm::vec3(W * glm::vec4(weapon.butt, 1.0f)), shoulder_now + glm::mat3(A) * weapon.shoulder_pocket);
+            butt_joint_ = glm::distance(glm::vec3(W * glm::vec4(weapon.butt, 1.0f)), shoulder_now);
+        }
+    }
     weapon_offset_ = off;
     // Where a shot leaves from: this stance, level, before the recoil. (A weapon at the ready is
     // level by the time the shot shows: the shot itself brings it up.)
@@ -1563,6 +1675,7 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
             Wf[3] += glm::vec4(anchor - glm::vec3(V * offset_for(0.0f) * glm::vec4(weapon.butt, 1.0f)), 0.0f);
         }
         Wf = corr * Wf;                     // (on the aim point too)
+        if (sw > 1e-3f) Wf = blend_frames(Wf, W_sight0, sw);      // (and through the sight)
         weapon_fire_offset_ = glm::inverse(V) * Wf;
     }
     mag_visible_ = false;
@@ -1580,6 +1693,8 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
         const float sx = side == 0 ? -1.0f : 1.0f;
         glm::vec3 grip(0.0f), a1(0.0f, 0.0f, -1.0f), n1(0.0f, -1.0f, 0.0f);
         glm::vec3 pole(sx * 0.9f, -1.0f, 0.5f);
+        // (through the sight: the elbows come up and out - the right one high, the left under the fore-end)
+        if (sw > 1e-3f && held_ == HeldItem::Rifle) pole = glm::mix(pole, side == 1 ? glm::vec3(1.0f, -0.2f, 0.35f) : glm::vec3(-0.75f, -0.6f, 0.35f), sw);
         float curl[3] = { 0.9f, 1.15f, 0.8f };
         float index_curl = 1.0f;
         bool free_arm = false, grip_thumb = false;
@@ -1638,6 +1753,7 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
             const float reach = (glm::length(glm::vec3(model_[size_t(fa)][3]) - glm::vec3(model_[size_t(ua)][3])) +
                                  glm::length(glm::vec3(model_[size_t(hd)][3]) - glm::vec3(model_[size_t(fa)][3]))) * 0.985f;
             float budget = 0.55f;
+            if (side == 1 && held_ == HeldItem::Rifle) budget *= 1.0f - sw;      // (shouldered: the butt is in this shoulder - it stays where it is)
             for (int it = 0; it < 3 && budget > 1e-3f; ++it) {
                 const glm::vec3 ps(model_[size_t(sh)][3]), pa(model_[size_t(ua)][3]);
                 const glm::vec3 d0 = pa - ps, d1 = wrist - ps;

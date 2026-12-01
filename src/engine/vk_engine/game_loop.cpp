@@ -520,6 +520,9 @@ void VulkanEngine::loop_simulate(InputFrame& in, float frame_dt) {
                         const float dk = game::stone_bridge_deck_height(bridge_a_, bridge_b_, 2.0f * castle_road_.half_width, x, z);
                         if (dk > g && feet_now > dk - 0.7f) { g = dk; deck_hit = true; }
                     }
+                    // (a sloping paved pad - a ramp to a road, a drive's end: a level one is a collider box -
+                    //  is a floor the same way: internal.h sloped_pad_top, 2026-12-01)
+                    if (const float sp = sloped_pad_top(drive_pads_, x, z); sp > g && feet_now > sp - 0.7f) g = sp;
                     return g;
                 };
                 float h0  = ground_at(gx, gz);

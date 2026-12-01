@@ -197,6 +197,56 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
             if (frame_number_ % 60 == 0)
                 log::infof("[walk] pos (%.2f, %.2f, %.2f)", double(player_.position.x), double(player_.position.y), double(player_.position.z));
         }
+        // VIBE_LOG_FEET=1 (2026-12-01, "in the hospital's car park I walk inside the concrete"): every 60 frames
+        // from frame 120 the player's feet against what is under them - the terrain, the paved pads' top (the
+        // drawn slab: the pads are written from the same boxes as the mesh), the top of the highest collider
+        // there, people_ground / car_ground; and the same for the points of VIBE_FEET_AT="x,z;x,z;..." once.
+        if (static const bool lf = std::getenv("VIBE_LOG_FEET") != nullptr; lf && frame_number_ >= 120 && frame_number_ % 60 == 0) {
+            auto probe = [&](const char* what, float x, float z, float feet) {
+                float pad = -1e9f;
+                for (const DrivePad& p : drive_pads_)
+                    if (x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1) pad = std::max(pad, glm::mix(p.h0, p.h1, glm::clamp((x - p.x0) / std::max(p.x1 - p.x0, 0.01f), 0.0f, 1.0f)));
+                const float ter = sample_terrain_height(x, z);
+                float box = -1e9f;
+                for (const collision::AABB& a : world_.aabbs)
+                    if (x >= a.min.x && x <= a.max.x && z >= a.min.z && z <= a.max.z && a.max.y < ter + 1.5f) box = std::max(box, a.max.y);
+                log::infof("[feet] %s (%.1f, %.1f): feet %.3f  terrain %.3f  pad %.3f  collider top %.3f  people_ground %.3f  car_ground %.3f",
+                           what, double(x), double(z), double(feet), double(ter), double(pad), double(box), double(people_ground(x, z)), double(car_ground(x, z)));
+            };
+            probe("player", player_.position.x, player_.position.z, player_.position.y - game::Player::kHalfExtents.y);
+            // VIBE_FEET_PADS=1: once, every paved pad of the world at five points (its middle and 1 m in from its
+            // corners): how far its top lies over what the player stands on there (the terrain or a collider's top)
+            static bool pads_once = false;
+            if (std::getenv("VIBE_FEET_PADS") && !pads_once) {
+                pads_once = true;
+                for (size_t k = 0; k < drive_pads_.size(); ++k) {
+                    const DrivePad& p = drive_pads_[k];
+                    float worst = 0.0f;
+                    const float ix = std::min(1.0f, 0.5f * (p.x1 - p.x0)), iz = std::min(1.0f, 0.5f * (p.z1 - p.z0));
+                    const glm::vec2 pts[5] = { { 0.5f * (p.x0 + p.x1), 0.5f * (p.z0 + p.z1) }, { p.x0 + ix, p.z0 + iz }, { p.x1 - ix, p.z0 + iz }, { p.x0 + ix, p.z1 - iz }, { p.x1 - ix, p.z1 - iz } };
+                    for (const glm::vec2& q : pts) {
+                        const float top = glm::mix(p.h0, p.h1, glm::clamp((q.x - p.x0) / std::max(p.x1 - p.x0, 0.01f), 0.0f, 1.0f));
+                        float stand = std::max(sample_terrain_height(q.x, q.y), sloped_pad_top(drive_pads_, q.x, q.y));      // (the player's floor: game_loop.cpp ground_at)
+                        const std::vector<collision::AABB>* sets[3] = { &world_.aabbs, &airfield_colliders(), &quarry_colliders() };
+                        for (const std::vector<collision::AABB>* set : sets)
+                            for (const collision::AABB& a : *set)
+                                if (q.x >= a.min.x && q.x <= a.max.x && q.y >= a.min.z && q.y <= a.max.z && a.max.y < top + 0.3f) stand = std::max(stand, a.max.y);
+                        if (std::abs(top - stand) > std::abs(worst)) worst = top - stand;
+                    }
+                    log::infof("[feet] pad %zu (%.1f, %.1f)-(%.1f, %.1f) top %.3f..%.3f: top over what the player stands on, worst of 5 points %+.3f m",
+                               k, double(p.x0), double(p.z0), double(p.x1), double(p.z1), double(p.h0), double(p.h1), double(worst));
+                }
+            }
+            static bool once = false;
+            if (const char* at = std::getenv("VIBE_FEET_AT"); at && !once) {
+                once = true;
+                for (const char* s = at; s && *s; ) {
+                    float x = 0.0f, z = 0.0f;
+                    if (std::sscanf(s, "%f,%f", &x, &z) == 2) probe("point", x, z, -1.0f);
+                    s = std::strchr(s, ';'); if (s) ++s;
+                }
+            }
+        }
         // VIBE_TEST_HOLD=1: pin the camera at the restored settings
         // pose (no gravity) for aerial / overview captures.
         static const bool test_hold = std::getenv("VIBE_TEST_HOLD") != nullptr;

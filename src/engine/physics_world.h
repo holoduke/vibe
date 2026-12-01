@@ -51,7 +51,7 @@ public:
     // something needs it: the places given to static_stream() and every body of this world that
     // moves (crates, bolts, sparks, ragdolls, the vehicle). Out of reach it is freed. Raycasts,
     // the vehicle's wheels and everything else query these bodies as any other.
-    enum StaticGroup : int { kStaticWorld = 0, kStaticVegetation = 1, kStaticSite = 2, kStaticGroups = 3 };
+    enum StaticGroup : int { kStaticWorld = 0, kStaticVegetation = 1, kStaticSite = 2, kStaticPaving = 3, kStaticGroups = 4 };      // (kStaticPaving: the sloping paved pads' triangles - world.cpp phys_stream_tick)
     // Replaces everything group `group` had (count 0: empties it). Live cells are rebuilt on the worker; the old body stays until then.
     void static_set_group(int group, const StaticBox* boxes, size_t count);
     // Removes the group's boxes whose centre lies within `tol` (XZ) of any point (trees blown down); live cells rebuilt at once.

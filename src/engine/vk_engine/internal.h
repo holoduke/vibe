@@ -20,10 +20,28 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <algorithm>
 
 #include "engine/world_places.h"      // (the level's ground shapes in the scene constants; after the headers above: included first, min / max end up as macros in what follows)
 
 namespace vibe {
+
+// A level paved pad (a .col file's `pad` line, place-local) as solid boxes in `out`: from `deep` under
+// `base` to its top, tiles of at most 32 m; a sloping pad gives none. Returns how many (rocket.cpp).
+int paved_colliders(std::vector<collision::AABB>& out, glm::vec3 base, float x0, float z0, float x1, float z1, float h0, float h1, float deep);
+// The top of the highest SLOPING pad (h0 != h1: a ramp; a level one is a box) over (x, z), -1e30 if none. The
+// player's floor as the stone bridge's deck is (game_loop.cpp ground_at); the physics has it as triangles
+// (world.cpp phys_stream_tick, PhysicsWorld::kStaticPaving).
+template <class Pads>          // (drive_pads_: a vector of VulkanEngine::DrivePad)
+inline float sloped_pad_top(const Pads& pads, float x, float z) {
+    float top = -1e30f;
+    for (const auto& p : pads) {
+        if (std::abs(p.h1 - p.h0) <= 1e-3f || x < p.x0 || x > p.x1 || z < p.z0 || z > p.z1) continue;
+        const float t = (std::clamp)((x - p.x0) / (std::max)(p.x1 - p.x0, 0.01f), 0.0f, 1.0f);
+        top = (std::max)(top, p.h0 + (p.h1 - p.h0) * t);
+    }
+    return top;
+}
 
 // The shuttle bus's two places on the coast road (npc_world.cpp npc_set_ground gives them to the
 // NPC world, which lays a stop either side of the road 12 m before and after the nearest point;

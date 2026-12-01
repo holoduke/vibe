@@ -363,7 +363,10 @@ void VulkanEngine::airfield_init() {
         else if (std::sscanf(line, "light %f %f %f", &p.x, &p.y, &p.z) == 3) A.lamps.push_back(b + p);
         else if (std::sscanf(line, "shelter %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &t) == 5) { shelters_.push_back({ glm::vec2(b.x + p.x, b.z + p.z), glm::vec2(b.x + q.x, b.z + q.z), b.y + t, 10.0f }); ++shelters; }
         else if (std::sscanf(line, "nograss %f %f %f %f", &p.x, &p.z, &q.x, &q.z) == 4) { home_grass_cuts_.push_back(glm::vec4(b.x + p.x, b.z + p.z, b.x + q.x, b.z + q.z)); ++cuts; }
-        else if (std::sscanf(line, "pad %f %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0, &h1) == 6) { drive_pads_.push_back({ b.x + p.x, b.z + p.z, b.x + q.x, b.z + q.z, b.y + h0, b.y + h1 }); ++pads; }
+        else if (std::sscanf(line, "pad %f %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0, &h1) == 6) {
+            drive_pads_.push_back({ b.x + p.x, b.z + p.z, b.x + q.x, b.z + q.z, b.y + h0, b.y + h1 }); ++pads;
+            paved_colliders(A.cols, b, p.x, p.z, q.x, q.z, h0, h1, -0.7f);      // (the paving is solid: the player stood on the dip 0.44 m under it - rocket.cpp paved_colliders)
+        }
         else if (std::sscanf(line, "jet %f %f %f %f", &p.x, &p.y, &p.z, &t) == 4) A.stands.push_back(glm::vec4(b + p, t));
     }
     std::fclose(fp);

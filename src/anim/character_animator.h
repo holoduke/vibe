@@ -115,6 +115,12 @@ struct WeaponDef {
     // sights under the crosshair. Nobody else sees this: for them it is in the shoulder.
     // (LR-9: brings its holo sight, at (0.162, -0.119) in the weapon frame, onto the crosshair.)
     glm::vec3 ads_shift_fp{-0.162f, 0.119f, -0.120f};
+    // THROUGH THE SIGHT, seen from outside (third person, aiming at a known point: CharacterAnimator
+    // ::arms): the rear sight's place in the weapon frame (the line of sight runs along -z through
+    // it) and how far behind it the eye is held. The engine sets it from the drawn gun's lens.
+    glm::vec3 sight{0.162f, -0.119f, -0.15f};
+    float     eye_relief = 0.07f;
+    glm::vec3 shoulder_pocket{-0.04f, -0.01f, -0.05f};    // where the butt sits from the right shoulder joint, aimed (aim frame: just inside it, in front)
     float     hip_fire_hold = 0.7f;     // seconds a weapon fired from the hip stays level before it sinks again
     // CARRIED (CharacterAnimationInput::carry; seen from outside): not aimed at all - the rifle
     // held across the body at the low ready, as a soldier runs with it. About the butt: the muzzle
@@ -161,6 +167,7 @@ struct AnimTuning {
     float spine_aim_weights[3] = { 0.20f, 0.35f, 0.45f };   // how the aim's pitch (that share) and yaw are spread: lower spine, chest, upper chest
     float aim_pitch_down = 1.22f, aim_pitch_up = 1.40f;     // radians the body follows the aim (-70 .. +80 degrees)
     float aim_yaw_max = 1.6f;            // radians the chest twists from the hips at most
+    float sight_halflife = 0.07f;        // seconds: the rifle comes up to the eye (and goes down to the hip) - a critically damped spring, settled in about 0.2 s
     float foot_ik_weight = 1.0f;
     float foot_lock_max_speed = 20.0f;   // m/s: above it feet are never held (was 4: at a walk and a sprint a planted foot slid 9 - 11 % of the speed; held, 0 %)
     float foot_lock_break_fast = 0.10f;  // metres a held foot may lag at 5.5 m/s and more (foot_lock_break below 2.5; between: in proportion) - a long hold at speed snapped the knee on release
@@ -219,6 +226,11 @@ struct CharacterAnimationInput {
     bool      has_aim_point = false;
     glm::vec3 aim_point{0.0f, 1.5f, -10.0f};
     bool      aim_point_always = false;  // ... also at the ready (hip fire): the rifle held low but pointed at it
+    // Seen from outside, AIMING (`aiming`) a rifle is the shouldered pose: the butt in the shoulder's
+    // pocket, the line of sight through the aim point (or 60 m along the aim without one), the head
+    // down onto the stock, the eye eye_relief behind the sight (CharacterAnimator::arms). Players
+    // (the own third-person body and other players' copies); off for the NPC world's people.
+    bool      sight_aim = false;
 
     bool      grounded = true;
     bool      swimming = false;
@@ -442,6 +454,13 @@ public:
     bool      magazine_in_hand() const { return mag_visible_; }
     glm::vec3 magazine_position() const { return mag_pos_; }
     glm::vec3 muzzle_direction() const { return muzzle_dir_; }
+    // Third person, aimed through the sight: how far up (0 at the hip .. 1 at the eye), the eye to
+    // the rear sight and the butt to the shoulder joint (metres; tests and logs).
+    float sight_weight() const { return sight_w_; }
+    float eye_to_sight() const { return eye_sight_; }
+    float butt_to_shoulder() const { return butt_shoulder_; }
+    float eye_off_sight_line() const { return eye_line_; }
+    float butt_to_shoulder_joint() const { return butt_joint_; }
     const AnimDebug& debug() const { return dbg_; }
     const AnimationSet& set() const { return set_; }
 
@@ -499,6 +518,9 @@ private:
     float  pelvis_drop_ = 0.0f;         // metres the hips were lowered for a crouch or a landing this frame (feet() keeps the feet on the ground)
     float  warp_rate_ = 0.0f;           // radians a second the legs are being turned by the orientation warp (a held foot lets go while they swing)
     float  aim_w_ = 1.0f;                // 1 = aiming, 0 = at the ready
+    float  sight_w_ = 0.0f, sight_w_v_ = 0.0f;   // third person, aimed at a known point: 1 = the eye behind the sight (spring)
+    float  eye_sight_ = 0.0f, butt_shoulder_ = 0.0f;   // ... the eye to the rear sight, the butt to the shoulder pocket (metres, this frame)
+    float  eye_line_ = 0.0f, butt_joint_ = 0.0f;       // ... the eye off the line of sight, the butt to the shoulder joint itself
     float  since_shot_ = 1e9f;           // seconds: a weapon fired from the hip stays level for a moment
     float  carry_w_ = 0.0f;              // the low carry, as it is now (eased)
     float  snap_axis_ = 0.0f;            // the captured direction (a multiple of 90 degrees) a diagonal request is turned onto

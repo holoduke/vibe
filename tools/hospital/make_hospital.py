@@ -468,11 +468,10 @@ def ground():
     # the plaza and the walks round the buildings: pavers
     box('g_paver', (PX0, -8.0, DEEP), (EX1 + 4.4, WY0, WALK)); PADS.append((PX0, -8.0, EX1 + 4.4, WY0, WALK, WALK))
     box('g_paver', (WX1, WY0, DEEP), (EX1 + 4.4, EY0, WALK)); PADS.append((WX1, WY0, EX1 + 4.4, EY0, WALK, WALK))
-    box('g_paver', (PX0, WY0, DEEP), (WX0, WY1 + 3.0, WALK))
-    box('g_paver', (WX0, WY1, DEEP), (EX1 + 4.4, WY1 + 3.0, WALK))
-    box('g_paver', (WX1, EY1, DEEP), (EX1 + 4.4, WY1, WALK))
-    box('g_paver', (EX1 + 4.4, SHY0, DEEP), (SHX0, PY1, WALK))
-    box('g_paver', (SHX1 + 6.5, SHY0, DEEP), (PX1, PY1, WALK))
+    # (every walk is a pad too: the game makes the pads solid - rocket.cpp paved_colliders - and stands people on them)
+    for (a, b) in (((PX0, WY0), (WX0, WY1 + 3.0)), ((WX0, WY1), (EX1 + 4.4, WY1 + 3.0)), ((WX1, EY1), (EX1 + 4.4, WY1)),
+                   ((EX1 + 4.4, SHY0), (SHX0, PY1)), ((SHX1 + 6.5, SHY0), (PX1, PY1))):
+        box('g_paver', (a[0], a[1], DEEP), (b[0], b[1], WALK)); PADS.append((a[0], a[1], b[0], b[1], WALK, WALK))
     NOGRASS.extend([(PX0, -8.0, EX1 + 4.4, WY1 + 3.0)])
     # (north of the paving: a lawn with trees - the terrace's own ground, with a kerb at the paving's edge)
     box('g_kerb', (PX0, WY1 + 3.0, DEEP), (EX1 + 4.4, WY1 + 3.25, WALK + 0.02))

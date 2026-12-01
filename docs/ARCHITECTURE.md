@@ -546,6 +546,22 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   it to the shoulder and brings the camera in. Hook `VIBE_TEST_TPS_WALK=<f|b|l|r...>[,<frame>]`
   holds movement keys from that frame (run without `VIBE_TEST_HOLD`); the "[tps] aim:" line then
   has the camera's yaw, the hips' yaw from it and the way the body moves.
+  **Shouldered** (right mouse, third person; `CharacterAnimationInput::sight_aim`, set for the own
+  body and for other players' copies - `aiming` is replicated - not for the NPC world): a chain in
+  `CharacterAnimator::arms` - the chest a little toward the gun; the rifle's butt in the shoulder
+  pocket (`WeaponDef::shoulder_pocket` from the right shoulder joint) and turned about it until the
+  line of sight (along -z through `WeaponDef::sight`, the drawn gun's rearmost lens: `held_sight`)
+  passes through the aim point (other players' copies: 60 m along their aim); neck and head (limited)
+  turned to bring the right eye `eye_relief` (7 cm) behind the sight; what they cannot reach the
+  collarbone (up to 0.6 rad) and at most 2.5 cm of the stock off the pocket give, and the head
+  settles again; the arms fitted last (the right collarbone left where it is), the elbows up.
+  Measured (one pose each): rifle - butt 2.5 cm off the pocket, eye 10.8 cm from the rear sight and
+  3.8 cm off its line; laser - butt 2.5 cm, eye 7.9 cm, 1.1 cm off the line. Blended from the hip
+  pose by a critically damped spring (`AnimTuning::sight_halflife` 0.07 s, settled in about 0.2 s).
+  `VIBE_TEST_TPS_ORBIT=<degrees>` turns the picture's camera round the head (to see a pose from the side). Not aiming, the third-person
+  hip pose is lower (`weapon.ready_shift` 0.04 / -0.26 / 0.06, set in player_body.cpp only for the
+  own body). `VIBE_TEST_TPS_AIM=<pitch>,<yaw>,0` gives the same view at the hip; the log's
+  "[tps] sight:" line has the weight, the eye-to-sight and the butt-to-shoulder distances.
 
 ## Ragdolls (`vk_engine/ragdoll.cpp`, `PhysicsWorld::add_ragdoll`)
 
@@ -2559,6 +2575,31 @@ called in the frame before `jeep_tick`).
   tower's. `VIBE_NO_HOSPITAL=1`: no hospital, no road, no ambulances.
 - **The medics' ways** are lines of `hospital.col` (`bay x y z yaw` x 10, `out`, `in`, `stop x y z yaw`, `apron`, `door`; read
   by `medic_hospital_line`).
+- **The paving is solid** (2026-12-01, the owner: "in the parking lot of the hospital I am walking inside the concrete"). The
+  plots lie at `kTowerGround` (66 - 0.45 = 65.55), the drawn slabs reach from -0.7 to +0.06 (asphalt) / +0.08 (the station's
+  floor) / +0.16 (the hospital's pavers) / +0.20 (the tower's plaza). Cars, people and ragdolls stood on the `pad` lines
+  (`car_ground` / `people_ground`), but the player and the physics world stand only on the terrain and the colliders, and
+  the slabs had none: the player walked 51 - 65 cm under the drawn top. Now `rocket.cpp paved_colliders` makes every level
+  pad of `tower.col` / `hospital.col` a box from -0.7 to its top as well (tiles of at most 32 m, for the physics cells), in
+  `world_.aabbs`; the car's obstacle set leaves such floors out as before. The hospital's walks round the ward block and beside
+  the ambulance station had no pads at all: `make_hospital.py` writes them now (five lines, added to `hospital.col` by hand -
+  the mesh is unchanged). Measured (`VIBE_LOG_FEET`): the player's feet 66.060 on the car park's 66.060; the road at the gate
+  66.054 against the slab's 66.060. The same for every other loader of `pad` lines: the service station (forecourt 6 - 10 cm,
+  feet now 41.885 on 41.885), the officers' houses' drives (10 - 35 cm, now 0), the airfield (its paving on the 0.4 m dip,
+  `airfield.h kDip`: 44 cm, now 0 - into `A.cols`, the airfield's streamed colliders), the castle car park's gate apron (48 cm;
+  a box at T - 0.06 as its slab's). The tower's lobby floor (+0.22 on the plaza's +0.20) is a pad of its own now
+  (`make_tower.py`, added to `tower.col` by hand). The launch site's slab already had its box. The SLOPING pads (the
+  station's ramp to the road, a house's drive end, the airfield's road and its end strips: 15 - 44 cm over the land) cannot be
+  boxes: for the physics they are triangles in the static cells (`world.cpp phys_stream_tick`, group
+  `PhysicsWorld::kStaticPaving`, pieces of at most 8 m, sent again whenever `drive_pads_` changes - the airfield's come later),
+  for the player a floor as the stone bridge's deck (`internal.h sloped_pad_top`, in `game_loop.cpp ground_at` and
+  `anim_ground_height`). Checked: `VIBE_FEET_PADS` - every pad of the world within 2 cm of what the player stands on or
+  under something higher drawn there (a kerb, the land where a ramp meets it), except the castle car park's +0.06 (its slab's
+  box is 6 cm under on purpose); the jeep (`VIBE_TEST_JEEP_AT=1660,550,1.5708 VIBE_TEST_JEEP=0.4 VIBE_LOG_PHYS=1`) drives
+  from the coast road up the station's ramp at 6.5 m/s, four wheels down, within 4 cm of `car_ground`.
+  Hooks: `VIBE_LOG_FEET=1` (game_loop_test.cpp: every 60 frames the player's feet against the terrain, the pad's top, the
+  highest collider's top, `people_ground`, `car_ground`; `VIBE_FEET_AT="x,z;x,z"`: the same once at those points;
+  `VIBE_FEET_PADS=1`: once, every pad of the world - how far its top lies over what the player stands on, worst of 5 points).
 - **The service** (`npc/medic.h|.cpp`, vibe_core, no renderer / physics / network; fixed 0.1 s steps): ten ambulances
   ready in their bays; `report(pos, Dead|Wounded)` makes a case, the dispatcher gives it to the nearest free ambulance (one in
   its bay, or one driving home empty, which turns round). The ambulance plans its whole drive at once (bay -> apron -> gate ->

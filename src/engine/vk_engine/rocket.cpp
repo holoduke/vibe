@@ -50,6 +50,35 @@ constexpr float kMountTop = 20.0f;                       // the mount's table ab
 constexpr float kHouseFloor = 0.30f;                     // (make_rocket.py F)
 const glm::vec3 kButton(2.55f, kHouseFloor + 1.09f, 0.0f);   // the button's top, house-local (make_rocket.py BUTTON)
 constexpr float kRocketLen = 76.0f;
+}  // namespace
+
+// A PAVED PLACE IS SOLID (2026-12-01, the owner: "in the parking lot of the hospital I am walking inside
+// the concrete"). The tower's and the hospital's plots are levelled 45 cm under their paving
+// (terrain.h kTowerGround) and the paving is a drawn slab from 0.7 m down to its top (asphalt +0.06,
+// pavers +0.16 / +0.20: make_tower.py / make_hospital.py DEEP, ASPH, WALK). Its `pad` lines told the
+// cars (car_ground), the people and the ragdolls (people_ground) where it lies - but the player and
+// the physics world stand only on the terrain and the colliders, and the slabs had none: the player
+// walked on the terrain 51 - 65 cm under the drawn top, a crate or a bolt fell through to it. So
+// every level pad is a solid box as well: from kPaveDeep under the place's origin up to its top, cut
+// into tiles of at most 32 m (a box goes to the physics cell of its middle - static_cells.h - and a
+// body on it asks for the cells within 24 m of it), into world_.aabbs: the player's colliders and the
+// static cells. A sloping pad (h0 != h1) is a ramp, not a box: left as it was. The car's obstacle set
+// leaves such floors out (jeep.cpp jeep_feed_world), its wheels have the pad in the ground patch.
+// The same for the service station, the officers' houses and the airfield (its slabs lie on a dip of
+// 0.4 m: airfield.h kDip; into its own streamed colliders, airfield_colliders). `deep`: the box's
+// foot under `base` (the drawn slabs reach 0.7 m down; the station's terrain is at its level).
+int paved_colliders(std::vector<collision::AABB>& out, glm::vec3 base, float x0, float z0, float x1, float z1, float h0, float h1, float deep) {
+    if (std::abs(h1 - h0) > 1e-3f || x1 - x0 < 0.5f || z1 - z0 < 0.5f) return 0;
+    const int nx = int(std::ceil((x1 - x0) / 32.0f)), nz = int(std::ceil((z1 - z0) / 32.0f));
+    for (int j = 0; j < nz; ++j)
+        for (int i = 0; i < nx; ++i) {
+            const float ax = x0 + (x1 - x0) * float(i) / float(nx), bx = x0 + (x1 - x0) * float(i + 1) / float(nx);
+            const float az = z0 + (z1 - z0) * float(j) / float(nz), bz = z0 + (z1 - z0) * float(j + 1) / float(nz);
+            out.push_back({ base + glm::vec3(ax, deep, az), base + glm::vec3(bx, h0, bz) });
+        }
+    return nx * nz;
+}
+namespace {
 
 struct Mat {
     const char* name;
@@ -605,6 +634,7 @@ void VulkanEngine::place_castle_parking() {
     box(asphalt, { X0, T - 3.0f, Z0 }, { X1, T, Z1 }, 3.0f);
     box(asphalt, { X1, T - 3.0f, gz0 }, { X1 + 3.0f, T, gz1 }, 3.0f);
     world_.aabbs.push_back({ glm::vec3(X0, T - 3.0f, Z0), glm::vec3(X1, T - 0.06f, Z1) });       // (its top under the ground's: nothing to walk into at its edge)
+    world_.aabbs.push_back({ glm::vec3(X1, T - 3.0f, gz0), glm::vec3(X1 + 3.0f, T - 0.06f, gz1) });      // (the gate's apron too: the player stood 0.48 m under it - paved_colliders)
     home_grass_cuts_.push_back(glm::vec4(X0 - 0.8f, Z0 - 0.8f, X1 + 3.5f, Z1 + 0.8f));
     drive_pads_.push_back({ X0, Z0, X1, Z1, T, T });
     drive_pads_.push_back({ X1, gz0, X1 + 3.0f, gz1, T, T });
@@ -721,6 +751,7 @@ void VulkanEngine::place_houses() {
                 home_grass_cuts_.push_back(glm::vec4(base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z));
             } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
                 drive_pads_.push_back({ base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z, base.y + h0, base.y + h1 });
+                boxes += paved_colliders(world_.aabbs, base, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (the drives are solid: paved_colliders)
             }
         }
         std::fclose(fp);
@@ -908,6 +939,7 @@ void VulkanEngine::place_gasstation() {
                 home_grass_cuts_.push_back(glm::vec4(base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z));
             } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
                 drive_pads_.push_back({ base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z, base.y + h0, base.y + h1 });       // (paved ground a car drives on)
+                boxes += paved_colliders(world_.aabbs, base, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (and the player stands on: paved_colliders)
             }
         }
         std::fclose(fp);
@@ -942,6 +974,7 @@ void VulkanEngine::place_gasstation() {
                         home_grass_cuts_.push_back(glm::vec4(tb.x + a.x, tb.z + a.z, tb.x + b.x, tb.z + b.z));
                     } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
                         drive_pads_.push_back({ tb.x + a.x, tb.z + a.z, tb.x + b.x, tb.z + b.z, tb.y + h0, tb.y + h1 });
+                        tboxes += paved_colliders(world_.aabbs, tb, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (the slab is solid)
                     }
                 }
                 std::fclose(fp);
@@ -976,6 +1009,7 @@ void VulkanEngine::place_gasstation() {
                         home_grass_cuts_.push_back(glm::vec4(hb.x + a.x, hb.z + a.z, hb.x + b.x, hb.z + b.z));
                     } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
                         drive_pads_.push_back({ hb.x + a.x, hb.z + a.z, hb.x + b.x, hb.z + b.z, hb.y + h0, hb.y + h1 });
+                        hboxes += paved_colliders(world_.aabbs, hb, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (the slab is solid)
                     } else if (medic_hospital_line(line, hb)) ++hways;
                 }
                 std::fclose(fp);

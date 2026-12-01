@@ -244,6 +244,7 @@ void VulkanEngine::mp_pose_avatars(float dt) {
         const net::PlayerState& s = dying ? a.dying_st : a.st;
         anim::CharacterAnimationInput in;
         net::RemoteFrame rf = net::remote_animation_input(s, in);
+        in.sight_aim = true;                // (aiming - the replicated flag - is the shouldered pose, as on their own screen in third person: character_animator.cpp arms)
         if (dying) in.dying = glm::clamp(a.dying_t / std::max(kDying, 1e-3f), 0.0f, 1.0f);
         // At the wheel of a car: in its seat, hands on the wheel, as the local driver is posed
         // (player_body.cpp). The car is where its own states put it (jeep_net_receive), so the
