@@ -89,6 +89,10 @@ public:
     void set_roads(const std::vector<RoadGraph::LineIn>& lines);
     // The ground's height (where the paramedics walk).
     void set_ground(std::function<float(float, float)> height);
+    // What stands in the way OFF the road (a tree, a rock, a rail, a wall) within r of a place: an
+    // ambulance that goes round a standing queue over the verge keeps out of it (drive_step, THE
+    // VERGE). Unset: only the ground's level is looked at.
+    void set_solid(std::function<bool(glm::vec3 p, float r)> solid);
     // The fleet in its bays, all ready.
     void populate();
     // THE SHARED SPACE (npc/vehicle_space.h; null: none - the ambulances see nothing, as tests may want):

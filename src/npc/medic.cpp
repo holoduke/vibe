@@ -118,6 +118,9 @@ struct Amb {
     bool      stranded = false;                // (no legal way home: it drove to the nearest road point it could reach - when nobody sees it, it is put back in its bay)
     float     lat = 0.0f, lat_to = 0.0f;       // metres right of its way (< 0: out to pass - drive_step), and where it steers to
     float     held = 0.0f;                     // seconds it has stood where it would drive (something on its way)
+    float     verge_t = 0.0f;                  // seconds until the verge is looked at again (drive_step, THE VERGE)
+    float     jam_t = 0.0f;                    // seconds something has STOOD on its way with no room to pass on the road
+    bool      verge_end = false;               // on the verge, and it does not go on: it stands until its lane is free
 };
 
 struct Case {
@@ -135,6 +138,7 @@ struct Medic::Impl {
     bool      site_ok = false;
     RoadGraph roads;
     std::function<float(float, float)> ground;
+    std::function<bool(glm::vec3, float)> solid;
     std::vector<Amb> amb;
     std::vector<Case> cases;
     uint32_t  next_id = 1;
@@ -377,6 +381,38 @@ struct Medic::Impl {
         yaw = D.reverse ? yaw_of(-f) : yaw_of(f);
         return true;
     }
+    // THE VERGE (2026-12-01, the owner: "when an ambulance is driving to an exploded car and there is a
+    // queue of cars already waiting, the ambulance waits forever. It should drive around the cars -
+    // through the terrain or the other side of the road"). A queue that STANDS cannot make way: a car
+    // does not move sideways without moving on, and the cars the other way stand at the wreck too - so
+    // neither the middle nor the other lane ever came free, and it waited behind for good. Held up for
+    // a second and a half with both of those taken, it goes OFF THE ROAD: along the verge on its own side
+    // (kVergeR), else along the far one (kVergeL) - where the ground is level with the road (within
+    // kVergeStep: not off a bridge, down a bank or up a cutting), nothing stands (`solid`: trees,
+    // rocks, rails, walls) and no vehicle or person is. It stays out there while its own lane is
+    // taken beside it - to the end of its way if need be: it stops on the verge beside the wreck - and
+    // comes back in where the lane is free. Where the verge does not go on it stands (verge_end) and
+    // looks again twice a second. It is still never moved into anything (the guard).
+    static constexpr float kVergeR = 4.85f, kVergeL = -8.65f;      // (a road 5.5 m to its edge, its lane 1.9 m right of the middle: the 2.5 m of shelf beyond the asphalt)
+    static constexpr float kVergeStep = 0.6f, kVergeOut = 3.0f;
+    // The strip `lat` right of its way, from x0 on for len metres: level with the road, nothing standing.
+    bool verge_open(const Drive& D, float x0, float len, float lat, bool ramp) const {
+        for (float d = ramp ? 4.0f : 0.0f; d <= len; d += 3.0f) {
+            glm::vec2 c; float y = 0.0f;
+            const float l = ramp ? lat * std::clamp(d / 10.0f, 0.3f, 1.0f) : lat;
+            if (!way_at(D, x0 + d, l, c, y)) break;                 // (the end of its way: as far as it goes)
+            if (std::abs(l) < kVergeOut) continue;                  // (still on the asphalt)
+            const float road_y = D.point(x0 + d).y;
+            const glm::vec2 r(std::cos(y), std::sin(y));
+            for (float s : { -1.0f, 0.0f, 1.0f }) {
+                const glm::vec2 q = c + r * (s * kHalfW);
+                if (std::abs(gnd(glm::vec3(q.x, road_y, q.y)) - road_y) > kVergeStep) return false;
+            }
+            if (solid && solid(glm::vec3(c.x, road_y, c.y), kHalfW + 0.5f)) return false;
+        }
+        return true;
+    }
+
     void drive_step(Amb& A) {
         Drive& D = A.drv;
         if (D.p.size() < 2) { A.speed = 0.0f; return; }
@@ -403,12 +439,35 @@ struct Medic::Impl {
                         return way_at(D, D.at + d, lat * std::clamp(d / 10.0f, 0.3f, 1.0f), c, y); }, pass_len, 1.0f, secs, skip_now, 0.0f);
                     if (!hp.hit) { A.lat_to = lat; break; }
                 }
-            } else if (A.lat_to != 0.0f) {
+            }
+            // THE VERGE: held up by something that stands, the middle and the other lane taken.
+            A.verge_t -= kDt;
+            const bool may_verge = unit_of(A).siren && !D.reverse && !in_plot(A.pos);
+            // (decided while it still rolls up to the queue - a second and a half of "it stands, and there is no
+            //  room on the road" - so that it swings out with way on, not from a standstill a metre behind the last car)
+            const bool jam = may_verge && A.lat_to == 0.0f && h.hit && h.d < 70.0f && std::abs(h.v_along) < 0.5f;
+            A.jam_t = jam ? A.jam_t + kDt : 0.0f;
+            if (jam && A.jam_t > 1.5f && A.verge_t <= 0.0f) {
+                A.verge_t = 0.5f;
+                const float len = h.d + 2.0f * kHalfL + 25.0f;
+                for (float lat : { kVergeR, kVergeL }) {
+                    if (!verge_open(D, D.at, 160.0f, lat, true)) continue;      // (well past a long queue: it does not start along a verge that ends in a wall)
+                    const VehicleSpace::Hit hp = space->sweep(me, [&](float d, glm::vec2& c, float& y) {
+                        return way_at(D, D.at + d, lat * std::clamp(d / 10.0f, 0.3f, 1.0f), c, y); }, len, 1.0f, 0.0f, skip_now, 0.0f);
+                    if (!hp.hit) { A.lat_to = lat; A.verge_end = false; break; }
+                }
+            }
+            if (A.lat_to != 0.0f) {
                 // (back in once its own lane is clear from beside it to well ahead)
                 const VehicleSpace::Hit hb = space->sweep(me, [&](float d, glm::vec2& c, float& y) { return way_at(D, D.at + d, 0.0f, c, y); },
                                                           10.0f + v0 * 1.2f, 1.0f, 0.0f, nullptr, -kHalfL);
-                if (!hb.hit || !may_pass) A.lat_to = 0.0f;
+                if (std::abs(A.lat_to) > kVergeOut) {
+                    // on the verge: out there while its lane is taken beside it, siren or not - and only where the verge goes on
+                    if (!hb.hit) { A.lat_to = 0.0f; A.verge_end = false; }
+                    else if (A.verge_t <= 0.0f) { A.verge_t = 0.5f; A.verge_end = !verge_open(D, D.at + kHalfL, 14.0f + v0 * 1.5f, A.lat_to, false); }
+                } else if (!hb.hit || !may_pass) A.lat_to = 0.0f;
             }
+            if (A.verge_end && std::abs(A.lat_to) > kVergeOut) { vmax = 0.0f; follows = true; }
         } else A.lat_to = 0.0f;
         const float at0 = D.at, lat0 = A.lat, yaw0 = A.yaw;
         const glm::vec3 pos0 = A.pos;
@@ -421,6 +480,10 @@ struct Medic::Impl {
         glm::vec2 c; float want = A.yaw;
         way_at(D, D.at, A.lat, c, want);
         A.pos = glm::vec3(c.x, D.point(D.at).y, c.y);
+        if (std::abs(A.lat) > 2.6f) {            // (off the asphalt: on the ground there is)
+            const float k = std::clamp((std::abs(A.lat) - 2.6f) / 1.5f, 0.0f, 1.0f);
+            A.pos.y += (gnd(A.pos) - A.pos.y) * k;
+        }
         {
             // (turned a little toward where it moves across: out to pass, back in)
             const float skew = std::atan2(A.lat - lat0, std::max(v * kDt, 0.05f)) * (D.reverse ? -1.0f : 1.0f);
@@ -698,6 +761,7 @@ bool Medic::set_site(const MedicSite& s) {
 }
 void Medic::set_roads(const std::vector<RoadGraph::LineIn>& lines) { d_->roads.build(lines); }
 void Medic::set_ground(std::function<float(float, float)> h) { d_->ground = std::move(h); }
+void Medic::set_solid(std::function<bool(glm::vec3, float)> s) { d_->solid = std::move(s); }
 void Medic::set_space(VehicleSpace* space) {
     if (d_->space && d_->space != space) d_->space->drop_system(VSys::Medic);
     d_->space = space;

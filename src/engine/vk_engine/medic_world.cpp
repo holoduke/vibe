@@ -18,6 +18,7 @@
 // the eye is put 9 m from it, looking at it - with VIBE_TEST_HOLD it stays; =hold: and the service stands still there; =walk: the same while they carry the stretcher to the body). The speed: VIBE_NPC_FAST.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/rock_formations.h"      // (rockf::instances: what stands beside a road)
 #include "engine/vk_engine/state/medic.h"
 #include "engine/highway.h"
 #include "engine/terrain.h"
@@ -175,6 +176,51 @@ void VulkanEngine::medic_tick(float dt, float fast) {
         const auto t0 = std::chrono::steady_clock::now();
         sim->set_roads(lines);
         sim->set_ground([this](float x, float z) { return people_ground(x, z); });
+        // What stands off the road (npc/medic.h set_solid: an ambulance going round a standing queue
+        // over the verge): the level's boxes, the streamed trees' trunks, the airfield's and the
+        // quarry's, the object fields', the guard rails, the rock formations. Asked a few times a
+        // second by an ambulance that is held up, not every step.
+        sim->set_solid([this](glm::vec3 p, float r) {
+            const auto hit = [&](const collision::AABB& a) {
+                if (a.max.x - a.min.x > 800.0f || a.max.z - a.min.z > 800.0f) return false;
+                if (a.max.y < p.y + 0.45f || a.min.y > p.y + 3.0f) return false;          // (a floor under the wheels, or something overhead)
+                const float dx = std::max(std::max(a.min.x - p.x, p.x - a.max.x), 0.0f), dz = std::max(std::max(a.min.z - p.z, p.z - a.max.z), 0.0f);
+                return dx * dx + dz * dz < r * r;
+            };
+            // (the boxes within 260 m of where it last asked, kept: it asks for fifty places along a
+            //  verge at a time, and the level has a hundred thousand boxes)
+            static std::vector<collision::AABB> near_boxes;
+            static glm::vec3 near_at(1e9f);
+            static size_t near_sig = 0;
+            const size_t sig = world_.aabbs.size() + wv_cols_.size() * 31u + airfield_colliders().size() * 13u + quarry_colliders().size() * 17u + obj_cols_.size() * 19u;
+            if (sig != near_sig || glm::distance(glm::vec2(p.x, p.z), glm::vec2(near_at.x, near_at.z)) > 80.0f) {
+                near_sig = sig; near_at = p;
+                near_boxes.clear();
+                const auto take = [&](const collision::AABB& a) {
+                    if (a.max.x > p.x - 260.0f && a.min.x < p.x + 260.0f && a.max.z > p.z - 260.0f && a.min.z < p.z + 260.0f) near_boxes.push_back(a);
+                };
+                for (const auto& a : world_.aabbs) take(a);
+                for (const auto& a : wv_cols_) take(a);
+                for (const auto& a : airfield_colliders()) take(a);
+                for (const auto& a : quarry_colliders()) take(a);
+                for (const auto& a : obj_cols_) take(a);
+            }
+            for (const auto& a : near_boxes) if (hit(a)) return true;
+            std::vector<PhysicsWorld::OrientedBox> rails;
+            hw_rail_boxes(p, r + 3.0f, rails);
+            for (const auto& b : rails) {
+                const glm::vec2 d(p.x - b.center.x, p.z - b.center.z);
+                const float cs = std::cos(b.yaw), sn = std::sin(b.yaw);
+                const glm::vec2 l(d.x * cs + d.y * sn, -d.x * sn + d.y * cs);
+                const float ex = std::max(std::abs(l.x) - b.half_extents.x, 0.0f), ez = std::max(std::abs(l.y) - b.half_extents.z, 0.0f);
+                // (either way round the yaw: the larger half-extent decides - a rail is long and thin)
+                const float fx = std::max(std::abs(l.y) - b.half_extents.x, 0.0f), fz = std::max(std::abs(l.x) - b.half_extents.z, 0.0f);
+                if (std::min(ex * ex + ez * ez, fx * fx + fz * fz) < r * r) return true;
+            }
+            for (const rockf::Inst& in : rockf::instances())
+                if (in.piece >= 0 && in.hi.y > p.y + 0.3f && p.x > in.lo.x - r && p.x < in.hi.x + r && p.z > in.lo.z - r && p.z < in.hi.z + r) return true;
+            return false;
+        });
         sim->populate();
         float gd = 0.0f;
         const int gate = sim->roads().nearest(S.site.out.back(), &gd);

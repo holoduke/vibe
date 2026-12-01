@@ -9,6 +9,7 @@
 
 #include "npc/medic.h"
 #include "npc/road_graph.h"
+#include "npc/vehicle_space.h"
 
 using namespace vibe;
 
@@ -292,4 +293,66 @@ TEST_CASE("the others follow the authority's ambulances", "[medic]") {
     // (a damaged state is refused)
     wire.resize(wire.size() / 2);
     CHECK_FALSE(client.apply(wire.data(), wire.size()));
+}
+
+// THE VERGE (medic.cpp drive_step): a queue that stands cannot make way, and the cars the other way
+// stand at the wreck too.
+TEST_CASE("an ambulance held up by a standing queue goes round it over the verge", "[medic]") {
+    using npc::VBox;
+    auto run = [](bool bank_right, bool solid_right, float* worst_gap, float* max_out, float* min_out) {
+        npc::Medic m;
+        npc::VehicleSpace space;
+        REQUIRE(m.set_site(site()));
+        m.set_roads(roads());
+        // (level ground - or a bank dropping away right of the road: south of its edge)
+        m.set_ground([bank_right](float, float z) { return bank_right && z > 5.6f ? -4.0f : 0.0f; });
+        if (solid_right) m.set_solid([](glm::vec3 p, float r) { return std::abs(p.x - 700.0f) < 2.0f + r && p.z > 5.0f; });      // (a wall across the right verge at x = 700)
+        m.set_space(&space);
+        m.populate();
+        // The wreck's place, 800 m east; a queue of ten standing in the eastbound lane (z = +1.9) from x = 690
+        // back, and another of ten in the westbound lane beside it: no room in the middle, none in the other lane.
+        std::vector<VBox> jam;
+        for (int k = 0; k < 10; ++k) {
+            jam.push_back(npc::vs_box(npc::vs_key(npc::VSys::Traffic, uint32_t(k)), glm::vec3(690.0f - 7.0f * float(k), 0.0f, 1.9f), 1.5707963f, 2.3f, 0.95f, 0.0f));
+            jam.push_back(npc::vs_box(npc::vs_key(npc::VSys::Traffic, uint32_t(100 + k)), glm::vec3(640.0f + 7.0f * float(k), 0.0f, -1.9f), -1.5707963f, 2.3f, 0.95f, 0.0f));
+        }
+        for (const VBox& b : jam) space.put(b);
+        const uint32_t id = m.report(glm::vec3(760.0f, 0.0f, 6.0f), npc::Medic::CaseKind::Dead);
+        REQUIRE(id > 0);
+        bool fetched = false;
+        std::vector<npc::Medic::Unit> us;
+        *worst_gap = 1e9f; *max_out = -1e9f; *min_out = 1e9f;
+        float t = 0.0f;
+        for (int i = 0; i < 4000 && !fetched; ++i) {
+            m.update(0.1f);
+            t += 0.1f;
+            m.units(us);
+            for (const auto& u : us) {
+                if (!u.siren || u.pos.x < 600.0f) continue;
+                const VBox me = npc::vs_box(1u, u.pos, u.yaw, 2.70f, 1.02f);
+                for (const VBox& b : jam) *worst_gap = std::min(*worst_gap, npc::vs_gap(me, b));
+                *max_out = std::max(*max_out, u.pos.z);
+                *min_out = std::min(*min_out, u.pos.z);
+            }
+            for (const auto& d : m.take_done()) if (d.id == id) fetched = true;
+        }
+        return fetched ? t : -1.0f;
+    };
+    float gap = 0.0f, zmax = 0.0f, zmin = 0.0f;
+    // Level verges: round the queue on its own side, and the body is fetched.
+    const float t0 = run(false, false, &gap, &zmax, &zmin);
+    CHECK(t0 > 0.0f);
+    CHECK(t0 < 260.0f);
+    CHECK(gap > 0.0f);                       // never into anybody
+    CHECK(zmax > 5.5f);                      // it was off the asphalt (the road's edge: 5.5 m), on the right
+    // A bank on its own side: the far verge.
+    const float t1 = run(true, false, &gap, &zmax, &zmin);
+    CHECK(t1 > 0.0f);
+    CHECK(gap > 0.0f);
+    CHECK(zmax < 5.5f);                      // never over the bank
+    CHECK(zmin < -5.5f);                     // ... but out on the other side
+    // Something standing across its own verge: not through it.
+    const float t2 = run(false, true, &gap, &zmax, &zmin);
+    CHECK(gap > 0.0f);
+    CHECK(t2 > 0.0f);
 }
