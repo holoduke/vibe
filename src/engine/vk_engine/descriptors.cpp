@@ -601,9 +601,16 @@ void VulkanEngine::update_scene_ubo() {
         // A light with a slot of its own (a room's, the rocket's flame) does not put out the
         // lantern that had the slot: that one moves to a free slot further up.
         auto put = [&](size_t slot, glm::vec4 v) {
-            if (data.lamp_lights[slot].w != 0.0f && !kLampsOld)
-                for (size_t k = 8; k < std::size(data.lamp_lights); ++k)
-                    if (data.lamp_lights[k].w == 0.0f) { data.lamp_lights[k] = data.lamp_lights[slot]; break; }
+            // (NO slot free - every one holds a lamp wherever there are street lamps: the lantern goes into
+            //  the lamp list, lights.cpp. It was dropped: slots 0..5 hold the lamps NEAREST the eye, so
+            //  beside any building with rooms the lamp one stood under was dark, and which lamp went
+            //  changed with a step or a turn of the head - 2026-12-01.)
+            if (data.lamp_lights[slot].w != 0.0f && !kLampsOld) {
+                bool moved = false;
+                for (size_t k = 8; k < std::size(data.lamp_lights) && !moved; ++k)
+                    if (data.lamp_lights[k].w == 0.0f) { data.lamp_lights[k] = data.lamp_lights[slot]; moved = true; }
+                if (!moved) light_port_add_lamps(&data.lamp_lights[slot], 1, false);
+            }
             data.lamp_lights[slot] = v;
         };
         // (with the road's street lamps near the eye: highway_furniture.cpp - they come and go with
