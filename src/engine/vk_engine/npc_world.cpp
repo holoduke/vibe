@@ -234,7 +234,10 @@ npc::CommuteSetup commute_setup(float wl, bool with_station) {
             add(an[k], a, 4.0f, true, true);
         }
         // out: east along the south end, north up the east aisle, out at the gate (on to the lane out)
-        std::vector<glm::vec3> pout; pout.push_back(G(AX[0] + 5.0f, -67.0f)); pout.push_back(G(AX[0] + 8.0f, -67.0f));
+        // (it BEGINS where aisle-1 ends, AX[0] + 6 - it began a metre behind that: a car's place along its route can
+        //  only go forward, so at that step back every car out of aisle-1 lost its route, stood, and the car park
+        //  filled up behind it - 2026-12-01, the owner's "huge traffic jams")
+        std::vector<glm::vec3> pout; pout.push_back(G(AX[0] + 6.0f, -67.0f)); pout.push_back(G(AX[0] + 8.0f, -67.0f));
         for (float X = AX[0] + 11.0f; X < 93.0f; X += 3.0f) pout.push_back(G(X, -67.0f));
         pout.push_back(G(93.0f, -67.0f));
         cm_curve(pout, G2(100.0f, -58.0f), kN, yv);
@@ -742,8 +745,11 @@ void VulkanEngine::npc_tick(float dt) {
         //  there while one of them is near)
         std::vector<glm::vec3> eyes;
         eyes.push_back(player_.position);
-        if (mp_) for (const MpAvatar& a : mp_->avatars) if (a.id && a.present) eyes.push_back(glm::vec3(a.st.px, a.st.py, a.st.pz));
+        std::vector<glm::vec2> eye_dirs;
+        eye_dirs.push_back(glm::vec2(std::sin(player_.yaw), -std::cos(player_.yaw)));
+        if (mp_) for (const MpAvatar& a : mp_->avatars) if (a.id && a.present) { eyes.push_back(glm::vec3(a.st.px, a.st.py, a.st.pz)); eye_dirs.push_back(glm::vec2(std::sin(a.st.yaw), -std::cos(a.st.yaw))); }
         npc_->set_eyes(eyes);
+        npc_->set_eye_dirs(eye_dirs);
         npc_feed_obstacles();                  // (and the players' cars: the traffic keeps behind them and goes round them - jeep.cpp)
     }
     // (VIBE_LOG_NPC: what the world's steps and the bodies' poses cost, as a mean over 300 frames)

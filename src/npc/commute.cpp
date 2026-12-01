@@ -207,6 +207,7 @@ struct Commute::Impl {
     std::vector<BayGeo> bay_geo;
     Rng rng;
     std::vector<glm::vec3> eyes;
+    std::vector<glm::vec2> eye_dirs;      // where each of `eyes` looks (x, z; zero: not known - it sees all round): set_eye_dirs
     std::ostringstream log;
     int plans_logged = 0, n_plans = 0, n_stuck = 0, n_off = 0, n_wrong = 0, n_trips = 0, n_fail = 0;
     double cost_ms = 0.0; int cost_n = 0;
@@ -583,6 +584,21 @@ struct Commute::Impl {
         for (const glm::vec3& e : eyes) if (glm::distance(xz(e), xz(p)) < r) return true;
         return false;
     }
+    // A player who could SEE p (2026-12-01): within r and either right beside it (14 m) or looking its way
+    // (within 75 degrees of his view). The garages asked `watched` - anybody within 160 m - so with a player
+    // anywhere at the service station no car that came home there ever left the world: it stood at the end
+    // of the way in, the next ones queued behind it and, "stuck", drove on THROUGH each other (the owner:
+    // "huge traffic jams ... a van driving through cars"). A car may come and go behind a player's back.
+    bool seen(glm::vec3 p, float r) const {
+        for (size_t i = 0; i < eyes.size(); ++i) {
+            const glm::vec2 d = xz(p) - xz(eyes[i]);
+            const float L = glm::length(d);
+            if (L >= r) continue;
+            if (L < 14.0f || i >= eye_dirs.size() || glm::dot(eye_dirs[i], eye_dirs[i]) < 0.25f) return true;
+            if (glm::dot(d / L, eye_dirs[i]) > 0.26f) return true;
+        }
+        return false;
+    }
     bool night() const { return !ignore_tod && (hours < 5.5f || hours > 21.0f); }
     float home_stay() { float t = rng.range(240.0f, 900.0f); if (night()) t *= 4.0f; if (!ignore_tod && hours > 6.0f && hours < 10.0f) t *= 0.5f; return t; }
     float work_stay() { float t = rng.range(360.0f, 1200.0f); if (!ignore_tod && hours > 15.0f && hours < 19.0f) t *= 0.5f; if (night()) t *= 0.5f; return t; }
@@ -886,6 +902,18 @@ struct Commute::Impl {
                 if (glm::dot(xz(b - c.pos), xz(b - c.pos)) >= glm::dot(xz(a - c.pos), xz(a - c.pos))) break;
                 c.s = std::min(c.s + 0.25f, P.len);
             }
+            // (a route may step back a little where one lane hands over to the next - the walk above stops there for
+            //  good, the car drives on off its route and stands. So: the nearest point within the next 5 m, if nearer.)
+            {
+                const glm::vec3 a = path_at(P, c.s);
+                float best = glm::dot(xz(a - c.pos), xz(a - c.pos)), bs = c.s;
+                for (float ds = 0.5f; ds <= 5.0f && c.s + ds <= P.len; ds += 0.5f) {
+                    const glm::vec3 q = path_at(P, c.s + ds);
+                    const float d2 = glm::dot(xz(q - c.pos), xz(q - c.pos));
+                    if (d2 < best - 0.01f) { best = d2; bs = c.s + ds; }
+                }
+                c.s = bs;
+            }
             glm::vec2 d; const glm::vec3 on = path_at(P, c.s, &d);
             c.pos.y = on.y;
             const float off = glm::distance(xz(on), xz(c.pos));
@@ -943,7 +971,7 @@ struct Commute::Impl {
                 const CommuteSetup::Home& h = setup.homes[size_t(c.home)];
                 const Lane& O = lanes[size_t(h.out_lane + 2)];
                 const glm::vec3 at = O.p.front();
-                bool free = !watched(at, kWatch);
+                bool free = !seen(at, kWatch);
                 for (const Body& b : bodies) if (free && glm::distance(xz(b.p), xz(at)) < 11.0f) free = false;
                 if (!free) { c.timer = 5.0f; break; }
                 const int bay = pick_bay();
@@ -974,12 +1002,19 @@ struct Commute::Impl {
                     if (!c.next) { go_home(c, false); break; }
                     start_path(c, c.next, 0.0f); c.next.reset(); c.phase = ToHome;
                 } else {
-                    c.phase = AtGarage; c.v = 0.0f;
+                    c.phase = AtGarage; c.v = 0.0f; c.gone_t = 0.0f;
                 }
                 break; }
             case AtGarage:
                 c.v = 0.0f;
-                if (!watched(c.pos, kWatch)) go_home(c, true);
+                c.gone_t += dt;
+                if (!seen(c.pos, kWatch)) { go_home(c, true); break; }
+                // (looked at: it stands as a car that has just come home - but not in the next one's way.
+                //  After 25 s, with another car come up behind it, it is taken off: nothing queues at a garage.)
+                if (c.gone_t > 25.0f)
+                    for (const Car& o : cars)
+                        if (&o != &c && o.present && o.home == c.home && (o.phase == ToHome || o.phase == AtGarage) && o.gone_t <= c.gone_t &&
+                            glm::distance(xz(o.pos), xz(c.pos)) < 14.0f) { go_home(c, true); break; }
                 break;
             case Alight:
                 if (c.pdead) { c.phase = Inside; c.timer = 1e9f; break; }
@@ -1034,10 +1069,12 @@ bool Commute::ready() const { return d_->ok; }
 void Commute::populate(uint32_t seed, int count) { d_->populate(seed, count); }
 int Commute::count() const { return int(d_->cars.size()); }
 
+void Commute::set_eye_dirs(const std::vector<glm::vec2>& fwd) { d_->eye_dirs = fwd; }
 void Commute::step(float dt, const std::vector<Other>& others, const std::vector<glm::vec3>& eyes, const std::vector<glm::vec3>& walkers, float hours) {
     if (!d_->ok) return;
     const auto t0 = std::chrono::steady_clock::now();
     d_->eyes = eyes; d_->hours = hours;
+    if (d_->eye_dirs.size() != eyes.size()) d_->eye_dirs.assign(eyes.size(), glm::vec2(0.0f));      // (none given for these eyes: they see all round)
     d_->step(dt, others, walkers);
     d_->cost_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); ++d_->cost_n;
 }

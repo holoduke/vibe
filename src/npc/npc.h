@@ -188,6 +188,9 @@ public:
     // Where the players are, on foot or not (the authority's, given every frame): what decides
     // whether an added site's people are there.
     void set_eyes(const std::vector<glm::vec3>& at);
+    // Where each of them looks (x, z, unit; zero = not known): the commuters' garages let a car come and go behind
+    // a player's back (npc/commute.cpp seen). After set_eyes, the same count.
+    void set_eye_dirs(const std::vector<glm::vec2>& fwd);
     void set_road(Road road);
     // Makes the people and the cars. Call after the site and the road are set.
     // The way the soldiers run, there and back (before populate; empty: none).

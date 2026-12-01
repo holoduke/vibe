@@ -187,6 +187,7 @@ struct World::Impl {
     std::vector<Zone> zones;
     std::vector<uint8_t> worker_zones;       // (added sites whose people all wear Dress::Worker: "dress worker")
     std::vector<glm::vec3> eyes;             // where the players are (set_eyes)
+    std::vector<glm::vec2> eye_dirs;         // where they look (set_eye_dirs)
     Rng zrng;                                // the added sites' own chances (the first site's life does not change with them)
     Rng hrng;                                // the hikers' own (likewise)
     std::function<float(float, float)> ground_h;     // the open land (set_ground)
@@ -2050,6 +2051,7 @@ struct World::Impl {
             Commute::Other o; o.pos = ob.pos; o.yaw = ob.yaw; o.speed = glm::length(glm::vec2(ob.vel.x, ob.vel.z)); o.hl = ob.half_l; o.hw = ob.half_w;
             c_others.push_back(o);
         }
+        commute->set_eye_dirs(eye_dirs);
         commute->step(kStep, c_others, eyes, walkers, hours);
     }
     // ---------------------------------------------------------------- the step
@@ -2123,7 +2125,8 @@ bool World::add_site_text(const std::string& text, glm::vec3 origin) {
     d_->origin = keep;
     return ok;
 }
-void World::set_eyes(const std::vector<glm::vec3>& at) { d_->eyes = at; }
+void World::set_eyes(const std::vector<glm::vec3>& at) { d_->eyes = at; d_->eye_dirs.clear(); }
+void World::set_eye_dirs(const std::vector<glm::vec2>& fwd) { d_->eye_dirs = fwd; }
 void World::set_road(Road road) { d_->road = std::move(road); d_->link_road(); }
 
 void World::populate(uint32_t seed, int traffic) {
