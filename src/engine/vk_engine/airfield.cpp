@@ -24,6 +24,7 @@
 // departure after 3 s), VIBE_AIRFIELD_SEARCH=1 (where the field could go: below).
 #include "engine/vk_engine/internal.h"
 #include "engine/jobs.h"
+#include "engine/world_places.h"
 #include "engine/vk_engine/state/airfield.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/airfield.h"
@@ -349,7 +350,7 @@ void VulkanEngine::airfield_init() {
     if (af_off() || airfield_) return;
     airfield_ = new AirfieldState();
     AirfieldState& A = *airfield_;
-    A.base = glm::vec3(airfield::kOriginX, airfield::kLevel, airfield::kOriginZ);
+    A.base = places::home().origin("airfield", glm::vec3(airfield::kOriginX, airfield::kLevel, airfield::kOriginZ));      // (assets/world/home.places)
     FILE* fp = std::fopen("assets/airfield/airfield.col", "r");
     if (!fp) { log::warnf("[airfield] assets/airfield/airfield.col missing - no airfield (blender -b --python tools/airfield/make_airfield.py)"); return; }
     char line[200];

@@ -132,4 +132,33 @@ TEST_CASE("places: home's file keeps the rocks and props where the code's lists 
     }
     REQUIRE(in_rocks > 1000);
     REQUIRE(in_props > 100);
+
+    // the streamed woods (veg_stream.cpp in_home, as it was typed)
+    const int trees = R.layer("trees");
+    REQUIRE(trees >= 0);
+    int in_trees = 0, differ = 0;
+    for (int i = 0; i < 200000; ++i) {
+        const float x = rnd() * 6000.0f - 2000.0f, z = rnd() * 6000.0f - 3000.0f;
+        const float dx = x - kLaunchSiteX, dz = z - kLaunchSiteZ;
+        const bool a = (std::abs(x) < 1000.0f && std::abs(z) < 1000.0f) || dx * dx + dz * dz < 150.0f * 150.0f || airfield::clear_of(x, z, 12.0f);
+        differ += a != R.blocked(trees, x, z, 0.0f) ? 1 : 0;
+        in_trees += a ? 1 : 0;
+    }
+    REQUIRE(differ == 0);
+    REQUIRE(in_trees > 10000);
+
+    // where the models stand: the file says what the code's constants said
+    auto same = [&](const char* id, glm::vec3 was) {
+        const Place* p = R.find(id);
+        return p && p->has_at && p->at == was && R.origin(id, glm::vec3(-1.0f)) == was;
+    };
+    REQUIRE(same("office", glm::vec3(kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 86.0f)));
+    REQUIRE(same("houses", glm::vec3(kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 132.0f)));
+    REQUIRE(same("service_station", glm::vec3(kStationX, kStationH, kStationZ)));
+    REQUIRE(same("tower", glm::vec3(kTowerX, kTowerH, kTowerZ)));
+    REQUIRE(same("hospital", glm::vec3(kHospitalX, kTowerH, kHospitalZ)));
+    REQUIRE(same("airfield", glm::vec3(airfield::kOriginX, airfield::kLevel, airfield::kOriginZ)));
+    REQUIRE(same("quarry", glm::vec3(quarry::kOriginX, quarry::kF, quarry::kOriginZ)));
+    REQUIRE(R.origin("nowhere", glm::vec3(1.0f, 2.0f, 3.0f)) == glm::vec3(1.0f, 2.0f, 3.0f));      // (not in the file: the caller's own)
+    REQUIRE(R.origin("castle", glm::vec3(7.0f)) == glm::vec3(7.0f));                                // (a place without an `at`)
 }

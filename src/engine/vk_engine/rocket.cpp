@@ -19,6 +19,7 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/world_places.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <fstream>
 #include <string>
@@ -657,7 +658,7 @@ void VulkanEngine::place_office() {
     if (groups.empty()) { log::warnf("[office] assets/office/office.mesh missing - no office (blender -b --python tools/office/make_office.py)"); return; }
     // On the launch terrace (level within 100 m of the pad): 86 m north of the pad's centre,
     // clear of the apron (70 m) and of the tower.
-    const glm::vec3 base(kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 86.0f);
+    const glm::vec3 base = places::home().origin("office", glm::vec3(kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 86.0f));       // (assets/world/home.places)
     size_t tris = 0;
     for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its glazing's light at night: lights.cpp)
     int boxes = 0, lights = 0;
@@ -696,7 +697,7 @@ void VulkanEngine::place_office() {
 void VulkanEngine::place_houses() {
     auto groups = game::load_mesh_groups("assets/houses/houses.mesh");
     if (groups.empty()) { log::warnf("[houses] assets/houses/houses.mesh missing - no officers' houses (blender -b --python tools/houses/make_houses.py)"); return; }
-    const glm::vec3 base(kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 132.0f);
+    const glm::vec3 base = places::home().origin("houses", glm::vec3(kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 132.0f));      // (assets/world/home.places)
     size_t tris = 0;
     for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); world_.meshes.push_back(std::move(g.mesh)); }
     int boxes = 0, lights = 0, roofs = 0;
@@ -885,7 +886,7 @@ void VulkanEngine::place_gasstation() {
 
     auto groups = game::load_mesh_groups("assets/gasstation/gasstation.mesh");
     if (groups.empty()) { log::warnf("[station] assets/gasstation/gasstation.mesh missing - no service station (blender -b --python tools/gasstation/make_gasstation.py)"); return; }
-    const glm::vec3 base(kStationX, kStationH, kStationZ);
+    const glm::vec3 base = places::home().origin("service_station", glm::vec3(kStationX, kStationH, kStationZ));      // (assets/world/home.places)
     size_t tris = 0;
     for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its neon signs light round them at night: lights.cpp)
     int boxes = 0, lights = 0, roofs = 0;
@@ -921,7 +922,7 @@ void VulkanEngine::place_gasstation() {
         auto tg = game::load_mesh_groups("assets/tower/tower.mesh");
         if (tg.empty()) log::warnf("[tower] assets/tower/tower.mesh missing - no tower (blender -b --python tools/tower/make_tower.py)");
         else {
-            const glm::vec3 tb(kTowerX, kTowerH, kTowerZ);
+            const glm::vec3 tb = places::home().origin("tower", glm::vec3(kTowerX, kTowerH, kTowerZ));      // (assets/world/home.places)
             size_t ttris = 0;
             for (auto& g : tg) { ttris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, tb); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its lit rooms light the plaza at night: lights.cpp)
             int tboxes = 0, tlights = 0;
@@ -957,7 +958,7 @@ void VulkanEngine::place_gasstation() {
         auto hg = game::load_mesh_groups("assets/hospital/hospital.mesh");
         if (hg.empty()) log::warnf("[hospital] assets/hospital/hospital.mesh missing - no hospital (blender -b --python tools/hospital/make_hospital.py)");
         else {
-            const glm::vec3 hb(kHospitalX, kTowerH, kHospitalZ);
+            const glm::vec3 hb = places::home().origin("hospital", glm::vec3(kHospitalX, kTowerH, kHospitalZ));      // (assets/world/home.places)
             size_t htris = 0;
             for (auto& g : hg) { htris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, hb); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its lit wards and signs: lights.cpp)
             int hboxes = 0, hlights = 0, hways = 0;

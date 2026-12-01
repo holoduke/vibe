@@ -4,8 +4,17 @@
 #
 #   shape disc <x> <z> <radius>     shape rect <x0> <z0> <x1> <z1>     shape code <name>
 #   clear <layer> <margin>          the layer's rule keeps <margin> m clear of the outline
+#   at <x> <y> <z>                  where its model stands (its origin; y up)
 #
-# Layers in use: rocks (rock formations, cliff walls, sandstone), props (ground clutter).
+# Layers in use: rocks (rock formations, cliff walls, sandstone), props (ground clutter),
+# trees (the streamed woods beyond the home tile).
+#
+# UNTIL THE GROUND IS DATA TOO (docs: stage 4) a place's terrace is still a formula in terrain.cpp
+# and shaders/world_map.glsl: moving a place here moves its model and its claims, not its ground.
+
+place home_tile               # the 2 km round the castle: it has its own planting
+  shape rect -1000 -1000 1000 1000
+  clear trees 0
 
 place castle                  # the castle on its rock, at the origin
   shape disc 0 0 95
@@ -18,17 +27,38 @@ place castle_car_park         # at the castle lane's end, east of the stone brid
 place service_station         # the station, mart and diner on the coast highway
   shape rect 1586 507 1643 583
   clear rocks 12
+  at 1616 41.825 545
 
 place launch_site             # the pad, its office and houses
   shape disc 1600 830 0
   clear rocks 230
+  clear trees 150
+
+place office                  # by the launch pad
+  shape rect 1580 736 1621 761
+  at 1600 36 744
+
+place houses                  # the row north of the office
+  shape rect 1560 680 1640 716
+  at 1600 36 698
+
+place tower                   # the tower's plot, 3.3 km south of the pad
+  shape rect 1684 4020 1878 4172
+  at 1768 66 4096
+
+place hospital                # north of the tower's plot, touching it
+  shape rect 1720 3900 1878 4020
+  at 1799 66 3960
 
 place airfield                # runway, apron, hangars (its plan: engine/airfield.h)
   shape code airfield
   clear rocks 20
   clear props 25
+  clear trees 12
+  at 1200 66 -450
 
 place quarry                  # pit and yard (its plan: engine/quarry.h); its rim keeps its boulders
   shape code quarry
   clear rocks 0
   clear props 6
+  at -420 92 390

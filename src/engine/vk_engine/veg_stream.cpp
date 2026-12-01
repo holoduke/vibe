@@ -24,6 +24,7 @@
 // thread per slot per frame in veg_cull.comp (an empty slot returns at once).
 #include "engine/vk_engine/internal.h"
 #include "engine/jobs.h"
+#include "engine/world_places.h"
 #include "engine/vk_initializers.h"
 #include "engine/highway.h"
 #include "engine/airfield.h"
@@ -328,10 +329,11 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
         return 2.0f * e / std::sqrt(dx * dx + dz * dz + 4.0f * e * e);
     };
     // (nothing is planted at home - it has its own vegetation - nor on the launch site)
-    auto in_home = [](float x, float z) {
-        const float dx = x - kLaunchSiteX, dz = z - kLaunchSiteZ;
-        return (std::abs(x) < kHomeHalf && std::abs(z) < kHomeHalf) || dx * dx + dz * dz < 150.0f * 150.0f || airfield::clear_of(x, z, 12.0f);      // (nor on the airfield: engine/airfield.h)
-    };
+    // (assets/world/home.places, layer "trees": the home tile, the launch site, the airfield -
+    //  they were named here; engine/world_places.h)
+    static const places::Registry& PL = places::home();
+    static const int trees_layer = PL.layer("trees");
+    auto in_home = [](float x, float z) { return PL.blocked(trees_layer, x, z, 0.0f); };
 
     struct Ranked { float rank; VegInstance vi; collision::AABB col; };
     std::vector<Ranked> trees;

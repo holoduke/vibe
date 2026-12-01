@@ -23,6 +23,7 @@
 // VIBE_QUARRY_LORRIES=<n> (how many, at most npc::Quarry::kFleet).
 #include "engine/vk_engine/internal.h"
 #include "engine/jobs.h"
+#include "engine/world_places.h"
 #include "engine/vk_engine/state/quarry.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/quarry.h"
@@ -160,7 +161,7 @@ void VulkanEngine::quarry_init() {
     if (q_off() || quarry_) return;
     quarry_ = new QuarryState();
     QuarryState& Q = *quarry_;
-    Q.base = glm::vec3(quarry::kOriginX, quarry::kF, quarry::kOriginZ);
+    Q.base = places::home().origin("quarry", glm::vec3(quarry::kOriginX, quarry::kF, quarry::kOriginZ));      // (assets/world/home.places)
     FILE* fp = std::fopen("assets/quarry/quarry.col", "r");
     if (!fp) { log::warnf("[quarry] assets/quarry/quarry.col missing - no works at the quarry (blender -b --python tools/quarry/make_quarry.py)"); return; }
     char line[200];

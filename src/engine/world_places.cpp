@@ -74,6 +74,10 @@ bool Registry::parse(std::string_view text, std::string* error) {
             if (!(ls >> layer >> c.margin)) return fail(error, ln, "clear <layer> <margin>");
             c.layer = layer_id(layer);
             p.claims.push_back(c);
+        } else if (word == "at") {
+            if (p.has_at) return fail(error, ln, "place " + p.id + ": a second 'at'");
+            if (!(ls >> p.at.x >> p.at.y >> p.at.z)) return fail(error, ln, "at <x> <y> <z>");
+            p.has_at = true;
         } else return fail(error, ln, "'" + word + "' is not understood");
         if (std::string rest; ls >> rest) return fail(error, ln, "'" + rest + "' after the end of the statement");
     }
@@ -125,6 +129,11 @@ int Registry::layer(std::string_view name) const {
 const Place* Registry::find(std::string_view id) const {
     for (const Place& p : places_) if (p.id == id) return &p;
     return nullptr;
+}
+
+glm::vec3 Registry::origin(std::string_view id, glm::vec3 fallback) const {
+    const Place* p = find(id);
+    return p && p->has_at ? p->at : fallback;
 }
 
 // (the comparisons are written as the rules wrote them when the places were constants in code:

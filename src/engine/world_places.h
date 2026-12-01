@@ -21,6 +21,7 @@
 //     shape rect <x0> <z0> <x1> <z1>
 //     shape code <name>            an outline still given by a function in code (code_shape)
 //     clear <layer> <margin>       the rule <layer> keeps <margin> m clear of the outline
+//     at <x> <y> <z>               where its content stands: its model's origin (x east, y up, z south)
 // No engine types here: the logic is unit-tested (tests/test_world_places.cpp).
 
 #include <glm/glm.hpp>
@@ -43,6 +44,8 @@ struct Place {
     glm::vec4   a{0.0f};            // disc: x, z, radius; rect: x0, z0, x1, z1
     std::string code;               // Shape::Code: the outline's name
     std::vector<Claim> claims;
+    bool        has_at = false;     // `at`: where its model stands
+    glm::vec3   at{0.0f};
 };
 
 // "Is (x, z) within `reach` of the outline?" - for outlines not yet described in the file.
@@ -68,6 +71,8 @@ public:
 
     const std::vector<Place>& all() const { return places_; }
     const Place* find(std::string_view id) const;
+    // Where a place's content stands (`at`); `fallback` when the level has no such place or it has no `at`.
+    glm::vec3 origin(std::string_view id, glm::vec3 fallback) const;
     bool loaded() const { return loaded_; }
 
 private:
