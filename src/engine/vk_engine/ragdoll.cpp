@@ -12,6 +12,7 @@
 #include "engine/vk_engine/state/people.h"
 #include "engine/cpu_prof.h"
 #include "engine/log.h"
+#include "engine/ragdoll_joints.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -50,6 +51,16 @@ const PartDef kParts[11] = {
     { "LeftLeg",      "LeftLeg",      "LeftFoot",     0.055f,  5.0f,  7, 0.0f,  true  },
     { "RightLeg",     "RightLeg",     "RightFoot",    0.055f,  5.0f,  8, 0.0f,  true  },
 };
+
+// WHAT EACH BODY'S JOINTS DID AND WHERE IT CAME TO LIE (said once, with "fell within"): per joint its
+// axes in the parent part's own frame (a capsule's axis is its local y), how far into its range it
+// started and the most it reached - a cone: 1 = on the limit; a hinge: the flexion's least and most -
+// and the lowest part's bottom against the ground drawn under it. One per corpse slot.
+struct RagWatch {
+    float start[11]{}, worst[11]{}, flex_lo[11]{}, flex_hi[11]{};
+    glm::vec3 c_loc[11]{}, pl_loc[11]{}, ax_loc[11]{};
+};
+RagWatch rag_watch_[6];
 
 float seg_dist(glm::vec3 p, glm::vec3 a, glm::vec3 b) {
     const glm::vec3 ab = b - a;
@@ -110,6 +121,65 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     c->eye0 = view_inv;
     c->eye0[3] = glm::vec4(glm::vec3(view_inv[3]) - c->origin, 1.0f);
 
+    // THE SHAPES FITTED TO THE DRAWN FLESH (2026-12-01; a body at rest lay 1 cm into the ground by its
+    // capsules but its drawn mesh 10 cm: the capsules were thinner than the flesh and ended at the ankle,
+    // the wrist and the hips' joints - the foot, the hand, the buttocks were held by nothing). Once,
+    // from the soldier's mesh the CPU keeps (level 2, body and head) in the rest pose: per part, its
+    // radius is the 90th percentile of its flesh's distance from the capsule's line; the flesh it carries
+    // beyond its joint (the foot, the hand, the skull) and the pelvis's own get a box (rest axes).
+    struct Fit { bool tried = false; float radius[kCorpseParts]{}; bool box[kCorpseParts]{}; int box_bone[kCorpseParts]{}; glm::vec3 box_c[kCorpseParts]{}, box_he[kCorpseParts]{}; };
+    static Fit fit;
+    if (!fit.tried) {
+        fit.tried = true;
+        const size_t nbn = body_bones_.size();
+        int pb[kCorpseParts];
+        for (int k = 0; k < kCorpseParts; ++k) pb[k] = body_bone(kParts[k].bone);
+        std::vector<int> part_of_bone(nbn, 0);
+        for (size_t b = 0; b < nbn; ++b) {
+            int x = int(b), found = -1;
+            while (x >= 0 && found < 0) { for (int k = 0; k < kCorpseParts; ++k) if (pb[k] == x) found = k; if (found < 0) x = body_bones_[size_t(x)].parent; }
+            part_of_bone[b] = found < 0 ? 0 : found;
+        }
+        const char* box_bone_name[kCorpseParts] = { "Hips", "Spine", "Head", "", "", "LeftHand", "RightHand", "", "", "LeftFoot", "RightFoot" };
+        std::vector<float> dist[kCorpseParts];
+        glm::vec3 lo[kCorpseParts], hi[kCorpseParts];
+        for (int k = 0; k < kCorpseParts; ++k) { lo[k] = glm::vec3(1e9f); hi[k] = glm::vec3(-1e9f); fit.box_bone[k] = box_bone_name[k][0] ? body_bone(box_bone_name[k]) : -1; }
+        for (size_t i = 0; i < body_rt_rest_.size() && i < body_rt_skin_.size(); ++i) {
+            const Vertex& s = body_rt_skin_[i];
+            const float bi[4] = { s.position.x, s.position.y, s.position.z, s.normal.x }, bw[4] = { s.normal.y, s.normal.z, s.uv.x, s.uv.y };
+            int best = 0; for (int q = 1; q < 4; ++q) if (bw[q] > bw[best]) best = q;
+            const size_t db = size_t(bi[best]);
+            if (db >= nbn) continue;
+            const int k = part_of_bone[db];
+            const glm::vec3 v = body_rt_rest_[i].position;
+            // (the pelvis and the trunk: all their flesh is the box's - a trunk is flat, wider than deep, and its flesh reaches below the spine's joint; the others: the flesh of the bones it carries past its end)
+            if (fit.box_bone[k] >= 0 && (k <= 1 || int(db) != pb[k])) { lo[k] = glm::min(lo[k], v); hi[k] = glm::max(hi[k], v); continue; }
+            const PartDef& d = kParts[k];
+            const int bf = body_bone(d.from), bt = d.to[0] ? body_bone(d.to) : -1;
+            if (bf < 0) continue;
+            const glm::vec3 a = body_bones_[size_t(bf)].head;
+            const glm::vec3 b = bt >= 0 ? body_bones_[size_t(bt)].head : a + (body_bones_[size_t(bf)].tail - body_bones_[size_t(bf)].head) * 2.2f;
+            dist[k].push_back(seg_dist(v, a, b));
+        }
+        for (int k = 0; k < kCorpseParts; ++k) {
+            fit.radius[k] = kParts[k].radius * body_scale_;
+            if (dist[k].size() >= 20) {
+                std::sort(dist[k].begin(), dist[k].end());
+                fit.radius[k] = glm::clamp(dist[k][dist[k].size() * 4 / 5], 0.03f, 0.16f);
+            }
+            if (fit.box_bone[k] >= 0 && hi[k].x > lo[k].x) {
+                fit.box[k] = true;
+                fit.box_c[k] = (lo[k] + hi[k]) * 0.5f;
+                fit.box_he[k] = glm::max((hi[k] - lo[k]) * 0.5f - glm::vec3(0.008f), glm::vec3(0.015f));      // (just inside the flesh)
+                // (the pelvis's and the trunk's capsules inside their box: the box is the flesh)
+                if (k <= 1) fit.radius[k] = std::min(fit.radius[k], std::min(fit.box_he[k].x, fit.box_he[k].z));
+            }
+        }
+        log::infof("[ragdoll] shapes fitted to the flesh: radii (cm) pelvis %.1f torso %.1f head %.1f arm %.1f forearm %.1f thigh %.1f shin %.1f; boxes (cm) hips %.0fx%.0fx%.0f foot %.0fx%.0fx%.0f hand %.0fx%.0fx%.0f",
+                   fit.radius[0] * 100.0, fit.radius[1] * 100.0, fit.radius[2] * 100.0, fit.radius[3] * 100.0, fit.radius[5] * 100.0, fit.radius[7] * 100.0, fit.radius[9] * 100.0,
+                   fit.box_he[0].x * 200.0, fit.box_he[0].y * 200.0, fit.box_he[0].z * 200.0, fit.box_he[9].x * 200.0, fit.box_he[9].y * 200.0, fit.box_he[9].z * 200.0,
+                   fit.box_he[5].x * 200.0, fit.box_he[5].y * 200.0, fit.box_he[5].z * 200.0);
+    }
     PhysicsWorld::RagdollPart parts[kCorpseParts];
     for (int k = 0; k < kCorpseParts; ++k) {
         const PartDef& d = kParts[k];
@@ -119,7 +189,19 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
         p.a = c->origin + c->P0[bf];
         p.b = bt >= 0 ? c->origin + c->P0[bt]
                       : p.a + c->R0[bf] * (body_bones_[bf].tail - body_bones_[bf].head) * 2.2f;      // (the head: neck to crown)
-        p.radius = d.radius * body_scale_ * look.width;
+        p.radius = fit.radius[k] * look.width;
+        if (fit.box[k] && fit.box_bone[k] >= 0) {
+            const int fb = fit.box_bone[k];
+            const glm::mat3& R = c->R0[size_t(fb)];
+            p.box = true;
+            p.box_center = c->origin + c->P0[size_t(fb)] + R * (fit.box_c[k] - body_bones_[size_t(fb)].head);
+            p.box_half = fit.box_he[k] * glm::vec3(look.width, look.height, look.width);
+            glm::mat3 Q;            // (R carries the build's scale: its turn alone)
+            Q[0] = glm::normalize(R[0]);
+            Q[1] = glm::normalize(R[1] - Q[0] * glm::dot(R[1], Q[0]));
+            Q[2] = glm::cross(Q[0], Q[1]);
+            p.box_rot = glm::quat_cast(Q);
+        }
         p.mass = d.mass;
         p.parent = d.parent;
         p.cone = d.cone;
@@ -127,16 +209,81 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     }
     // The pelvis hangs on nothing; what hangs on it is joined where it starts. The torso starts
     // at the spine's base, between the hips.
-    // Knees: a hinge about the thigh's sideways axis, from straight to folded - the limits are
-    // given from the angle the knee has now.
-    for (int k = 9; k <= 10; ++k) {
-        const int th = body_bone(kParts[k - 2].bone);
-        const glm::vec3 ax = glm::normalize(c->R0[th] * glm::vec3(1.0f, 0.0f, 0.0f));
-        const glm::vec3 t = glm::normalize(parts[k - 2].b - parts[k - 2].a), s = glm::normalize(parts[k].b - parts[k].a);
-        const float now = std::atan2(glm::dot(glm::cross(t, s), ax), glm::dot(t, s));
-        parts[k].axis = ax;
-        parts[k].lim_min = -2.4f - now;
-        parts[k].lim_max = 0.05f - now;
+    // THE JOINTS' RANGES (2026-12-01, the owner: "the limbs move to impossible positions"): from the
+    // anatomical table (engine/ragdoll_joints.h) in the frame of the body - right, up, forward of the
+    // rest pose, turned by the parent's bone as it is now (body_R_ is each bone's turn from rest). Was:
+    // a round cone about each limb as it happened to be (an elbow bent 69 degrees backwards, a thigh 51
+    // behind the body) and knee hinges about the thigh bone's own x axis (not the same way on both legs).
+    {
+        const int lh = body_bone("LeftUpLeg"), rh = body_bone("RightUpLeg");
+        if (lh < 0 || rh < 0) return;
+        const ragdoll::Frame Fr = ragdoll::frame_from(body_bones_[size_t(lh)].head, body_bones_[size_t(rh)].head, glm::vec3(0.0f, 1.0f, 0.0f));
+        // a bone's frame now: the rest frame turned with it (R0 carries the build's scale: re-squared)
+        auto frame_now = [&](int bone) {
+            ragdoll::Frame F;
+            F.r = glm::normalize(c->R0[size_t(bone)] * Fr.r);
+            F.u = ragdoll::perp_to(c->R0[size_t(bone)] * Fr.u, F.r, glm::vec3(0.0f, 1.0f, 0.0f));
+            F.f = glm::normalize(glm::cross(F.u, F.r));
+            return F;
+        };
+        // a part's capsule direction in the rest pose
+        auto rest_dir = [&](int k) {
+            const int bf = body_bone(kParts[k].from), bt = kParts[k].to[0] ? body_bone(kParts[k].to) : -1;
+            const glm::vec3 v = bt >= 0 ? body_bones_[size_t(bt)].head - body_bones_[size_t(bf)].head
+                                        : body_bones_[size_t(bf)].tail - body_bones_[size_t(bf)].head;
+            return glm::normalize(v);
+        };
+        int widened = 0;
+        for (int k = 1; k < kCorpseParts; ++k) {
+            const ragdoll::Joint& j = ragdoll::kJoints[k];
+            PhysicsWorld::RagdollPart& p = parts[k];
+            const int bf = body_bone(kParts[k].from);
+            const glm::vec3 child = glm::normalize(p.b - p.a);
+            p.friction = j.friction;
+            if (j.hinge) {
+                const int par = kParts[k].parent;
+                const int pb = body_bone(kParts[par].bone);
+                const glm::vec3 pdir = glm::normalize(parts[par].b - parts[par].a);
+                const glm::vec3 want = c->R0[size_t(pb)] * ragdoll::rest_hinge_axis(rest_dir(par), ragdoll::dir_in(j.bend, j.side, Fr));
+                const glm::vec3 ax = ragdoll::hinge_axis(pdir, child, want);
+                const float now = ragdoll::flexion(pdir, child, ax);
+                p.hinge = true;
+                p.axis = ax;
+                p.lim_min = j.flex_min - now;          // (0 = as it is now: add_ragdoll keeps 0 inside the range)
+                p.lim_max = j.flex_max - now;
+                rag_watch_[size_t(c - corpses_.data())].start[k] = now;
+                continue;
+            }
+            // the cone: round a direction fixed in the parent (the skeleton parent of this part's bone - the
+            // clavicle for an arm, the chest for the neck, the hips for the spine and the thighs)
+            int fb = body_bones_[size_t(bf)].parent;
+            if (fb < 0) fb = body_bone(kParts[kParts[k].parent].bone);
+            const ragdoll::ConeAxes ca = ragdoll::cone_axes(j, frame_now(fb));
+            // the child's twist reference: the cone's plane axis carried (shortest arc) from the centre to the
+            // limb's rest direction, in the rest pose - then turned with the limb's bone
+            const ragdoll::ConeAxes cr = ragdoll::cone_axes(j, Fr);
+            const glm::vec3 ref_rest = ragdoll::arc_apply(cr.twist, rest_dir(k), cr.plane);
+            p.twist1 = ca.twist; p.plane1 = ca.plane;
+            p.twist2 = child;
+            p.plane2 = ragdoll::perp_to(c->R0[size_t(bf)] * ref_rest, child, ca.plane);
+            p.cone = j.fore_half; p.cone_side = j.side_half;
+            p.twist_min = j.twist_min; p.twist_max = j.twist_max;
+            // (a pose at death past a limit - the animation's own reach - widens that joint just to hold it, rather than snap it back)
+            const float m = ragdoll::cone_measure(j, ca, child);
+            if (m > 0.97f) {
+                const float s = m / 0.97f;
+                p.cone = std::min(p.cone * s, 2.9f); p.cone_side = std::min(p.cone_side * s, 2.9f);
+                ++widened;
+            }
+            const float tw = ragdoll::twist_of(ca, child, p.plane2);
+            if (tw < p.twist_min + 0.03f || tw > p.twist_max - 0.03f) {
+                p.twist_min = std::max(std::min(p.twist_min, tw - 0.05f), -3.0f);
+                p.twist_max = std::min(std::max(p.twist_max, tw + 0.05f), 3.0f);
+                ++widened;
+            }
+            rag_watch_[size_t(c - corpses_.data())].start[k] = m;
+        }
+        if (widened) log::infof("[ragdoll] %d joint limit(s) widened to hold the pose at death", widened);
     }
     // The ground it falls on: the ground the player walks on, which is not everywhere the
     // physics' own (the paved road lies higher; beyond the home terrain there is none).
@@ -173,6 +320,14 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
         c->half0[k] = (parts[k].b - parts[k].a) * 0.5f; c->rad[k] = parts[k].radius; c->mass[k] = parts[k].mass;
         // (it was in the middle of a movement: each part goes on as it went)
         if (part_velocity) physics_->ragdoll_set_velocity(c->rag, size_t(k), part_velocity[k]);
+    }
+    {
+        RagWatch& w = rag_watch_[size_t(c - corpses_.data())];
+        for (int k = 1; k < kCorpseParts; ++k) {
+            const glm::quat qi = glm::inverse(c->q0[kParts[k].parent]);
+            w.c_loc[k] = qi * parts[k].twist1; w.pl_loc[k] = qi * parts[k].plane1; w.ax_loc[k] = qi * parts[k].axis;
+            w.worst[k] = w.start[k]; w.flex_lo[k] = w.flex_hi[k] = w.start[k];
+        }
     }
     // The shot: a hard knock on the part it hit, a shove for the whole body.
     if (power > 0.0f && glm::dot(hit_dir, hit_dir) > 0.25f) {
@@ -331,6 +486,33 @@ void VulkanEngine::corpse_obstacles(float dt) {
         read("assets/office/office.nav", office_pos_);
         if (!props.empty()) physics_->corpse_props_add(props.data(), props.size());
     }
+    // THE BUS STOPS' SHELTERS (2026-12-01): the bench, the glass back and ends and the bin
+    // (tools/bus/make_bus.py stop(): x along the kerb, y back from it, z up; the strip itself is
+    // ground: people_ground). Nothing else had them: a body fell through the bench and the glass.
+    // Once per stop, when the NPC world has laid them out (four stops: twenty boxes).
+    if (static int stops_done = 0; npc_) {
+        glm::vec3 kerb; float yaw = 0.0f;
+        std::vector<PhysicsWorld::CorpseProp> props;
+        int i = stops_done;
+        for (; npc_->bus_stop(i, kerb, yaw); ++i) {
+            const glm::vec3 fwd(std::sin(yaw), 0.0f, -std::cos(yaw)), right(std::cos(yaw), 0.0f, std::sin(yaw));
+            auto box = [&](float x0, float y0, float z0, float x1, float y1, float z1) {
+                const glm::vec3 m = kerb - fwd * (0.5f * (x0 + x1)) + right * (0.5f * (y0 + y1)) + glm::vec3(0.0f, 0.5f * (z0 + z1), 0.0f);
+                // (a box turned by -yaw: its x along `right` - the stop's depth - its z along the kerb)
+                props.push_back({ m, glm::vec3(0.5f * (y1 - y0), 0.5f * (z1 - z0), 0.5f * (x1 - x0)), -yaw });
+            };
+            box(-1.5f, 2.30f, 0.14f, 1.5f, 2.70f, 0.57f);         // the bench (slats, legs; 4 cm under its top: one shot sitting on it is not inside it)
+            box(-2.0f, 2.86f, 0.14f, 2.0f, 2.94f, 2.45f);         // the glass back and its posts
+            box(-2.04f, 1.85f, 0.34f, -1.96f, 2.90f, 2.35f);      // the glass ends
+            box(1.96f, 1.85f, 0.34f, 2.04f, 2.90f, 2.35f);
+            box(-3.1f, 2.0f, 0.14f, -2.7f, 2.4f, 1.0f);           // the bin
+        }
+        if (i > stops_done) {
+            physics_->corpse_props_add(props.data(), props.size());
+            log::infof("[ragdoll] %d bus stop shelter(s) are something a fallen body lies on", i - stops_done);
+            stops_done = i;
+        }
+    }
     // The cars near any body that lies or falls.
     static std::vector<PhysicsWorld::CorpseCar> cars;
     cars.clear();
@@ -398,6 +580,83 @@ void VulkanEngine::corpses_update(float dt) {
             if (c.car_pin) log::infof("[ragdoll] a body in a car went %.1f m with it from (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
             else if (c.went > 8.0f) log::warnf("[ragdoll] a body flew %.1f m from (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
             else log::infof("[ragdoll] fell within %.1f m of (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
+            // where it lies: the lowest part's bottom against the ground drawn under it (people_ground: land, pads,
+            // a bus stop's strip, a deck) and against what the physics has there (a ray at the static world)
+            {
+                int lk = 0; float low_gap = 1e9f, low_y = 0.0f, low_g = 0.0f;
+                for (int k = 0; k < kCorpseParts; ++k) {
+                    glm::vec3 p = c.p0[k]; glm::quat q = c.q0[k];
+                    if (!physics_->ragdoll_part(c.rag, size_t(k), p, q)) continue;
+                    // (the capsule as the physics has it: its radius at most 0.49 of its length - add_ragdoll - and the
+                    //  half-length from the middle to a cap's tip, so the cylinder's end is that less the radius)
+                    const glm::vec3 h = (q * glm::inverse(c.q0[k])) * c.half0[k];
+                    const float hl = std::max(glm::length(h), 1e-4f), r = std::min(c.rad[k], 2.0f * hl * 0.49f);
+                    const glm::vec3 hc = h * (std::max(hl - r, 0.0f) / hl);
+                    const glm::vec3 lowest = p - glm::vec3(0.0f, r, 0.0f) + (hc.y > 0.0f ? -hc : hc);
+                    const float g = people_ground(lowest.x, lowest.z);
+                    if (lowest.y - g < low_gap) { low_gap = lowest.y - g; lk = k; low_y = lowest.y; low_g = g; }
+                }
+                glm::vec3 lp = c.p0[lk]; glm::quat lq;
+                physics_->ragdoll_part(c.rag, size_t(lk), lp, lq);
+                const PhysicsWorld::RayHit rh = physics_->raycast_static(glm::vec3(lp.x, lp.y + 1.0f, lp.z), glm::vec3(0.0f, -1.0f, 0.0f), 4.0f);
+                (low_gap < -0.03f ? log::warnf : log::infof)("[ragdoll] lies with its %s %.1f cm %s the ground drawn there (part bottom %.3f, ground %.3f, the physics' ground %s%.3f)",
+                    kParts[lk].bone, double(std::abs(low_gap) * 100.0f), low_gap < 0.0f ? "INTO" : "over", double(low_y), double(low_g), rh.hit ? "" : "none ", double(rh.position.y));
+                // THE DRAWN BODY: its mesh (the level-2 body and head kept on the CPU for the ray tracer, skinned here
+                // with the body's last palette) - its lowest vertex against the ground drawn under it, and how far
+                // the flesh reaches below the capsules there (the flesh the shapes do not hold up)
+                if (!c.av.pose_rows.empty() && body_rt_rest_.size() == body_rt_skin_.size()) {
+                    const std::vector<glm::vec4>& R = c.av.pose_rows;
+                    const size_t nbr = std::min(R.size() / 3, body_bones_.size());
+                    const int bld = int(c.av.build);
+                    const std::vector<glm::vec3>* bj = bld > 0 && bld < kPeopleBuilds && people_ && people_->build_joints[bld].size() >= nbr ? &people_->build_joints[bld] : nullptr;
+                    float m_gap = 1e9f, m_y = 0.0f, m_g = 0.0f; int n_in = 0, m_bone = -1;
+                    std::vector<int> in_by_bone(body_bones_.size(), 0);
+                    for (size_t i = 0; i < body_rt_rest_.size(); ++i) {
+                        const glm::vec3 v = body_rt_rest_[i].position;
+                        const Vertex& s = body_rt_skin_[i];
+                        const float bi[4] = { s.position.x, s.position.y, s.position.z, s.normal.x }, bw[4] = { s.normal.y, s.normal.z, s.uv.x, s.uv.y };
+                        glm::vec3 o(0.0f);
+                        for (int k = 0; k < 4; ++k) {
+                            const size_t b = size_t(bi[k]);
+                            if (bw[k] <= 0.0f || b >= nbr) continue;
+                            // (the palette is on the person's build's joints: the soldier's vertex goes with its bone,
+                            //  from the bone's own joint - R (v - head) + the build's joint)
+                            const glm::vec3 jb = bj ? (*bj)[b] : body_bones_[b].head;
+                            const glm::vec4 x(v - body_bones_[b].head + jb, 1.0f);
+                            o += bw[k] * glm::vec3(glm::dot(R[b * 3 + 0], x), glm::dot(R[b * 3 + 1], x), glm::dot(R[b * 3 + 2], x));
+                        }
+                        const glm::vec3 w = glm::vec3(c.av.model * glm::vec4(o, 1.0f));
+                        const float g = people_ground(w.x, w.z), d = w.y - g;
+                        int dom = 0; for (int q = 1; q < 4; ++q) if (bw[q] > bw[dom]) dom = q;
+                        const int db = size_t(bi[dom]) < body_bones_.size() ? int(bi[dom]) : 0;
+                        if (d < -0.01f) { ++n_in; ++in_by_bone[size_t(db)]; }
+                        if (d < m_gap) { m_gap = d; m_y = w.y; m_g = g; m_bone = db; }
+                    }
+                    (m_gap < -0.02f ? log::warnf : log::infof)("[ragdoll] its drawn body's lowest point is %.1f cm %s the ground drawn there (%.3f vs %.3f); %d of %zu vertices more than 1 cm into it",
+                        double(std::abs(m_gap) * 100.0f), m_gap < 0.0f ? "INTO" : "over", double(m_y), double(m_g), n_in, body_rt_rest_.size());
+                    std::string who;
+                    for (int t = 0; t < 4; ++t) {
+                        const auto it = std::max_element(in_by_bone.begin(), in_by_bone.end());
+                        if (*it <= 0) break;
+                        who += (who.empty() ? "" : ", ") + body_bones_[size_t(it - in_by_bone.begin())].name + " " + std::to_string(*it);
+                        *it = 0;
+                    }
+                    log::infof("[ragdoll]   the lowest on %s; the vertices into it by bone: %s", m_bone >= 0 ? body_bones_[size_t(m_bone)].name.c_str() : "-", who.empty() ? "none" : who.c_str());
+                }
+            }
+            // its joints over the fall: a cone's worst (1 = on its anatomical limit), a hinge's flexion range (deg)
+            {
+                const RagWatch& w = rag_watch_[size_t(&c - corpses_.data())];
+                std::string s;
+                char buf[96];
+                for (int k = 1; k < kCorpseParts; ++k) {
+                    const ragdoll::Joint& j = ragdoll::kJoints[k];
+                    if (j.hinge) std::snprintf(buf, sizeof(buf), "%s%s %.0f..%.0f", s.empty() ? "" : ", ", j.name, double(w.flex_lo[k] / ragdoll::kDeg), double(w.flex_hi[k] / ragdoll::kDeg));
+                    else std::snprintf(buf, sizeof(buf), "%s%s %.2f (start %.2f)", s.empty() ? "" : ", ", j.name, double(w.worst[k]), double(w.start[k]));
+                    s += buf;
+                }
+                log::infof("[ragdoll] joints over the fall: %s", s.c_str());
+            }
         }
         // A BODY IN THE WATER (2026-11-29, after the reference game, whose solver's read-back moves what lies in
         // the water): it sank and lay on the bed like on land. Per part, its share under the surface as drawn
@@ -457,6 +716,23 @@ void VulkanEngine::corpses_update(float dt) {
             physics_->ragdoll_part(c.rag, size_t(k), p, q);
             dq[k] = q * glm::inverse(c.q0[k]);
             pp[k] = p;
+        }
+        {
+            RagWatch& w = rag_watch_[size_t(&c - corpses_.data())];
+            glm::quat qk[kCorpseParts];
+            for (int k = 0; k < kCorpseParts; ++k) qk[k] = dq[k] * c.q0[k];
+            for (int k = 1; k < kCorpseParts; ++k) {
+                const ragdoll::Joint& j = ragdoll::kJoints[k];
+                const glm::quat& qp = qk[kParts[k].parent];
+                const glm::vec3 child = qk[k] * glm::vec3(0.0f, 1.0f, 0.0f);
+                if (j.hinge) {
+                    const float f = ragdoll::flexion(qp * glm::vec3(0.0f, 1.0f, 0.0f), child, qp * w.ax_loc[k]);
+                    w.flex_lo[k] = std::min(w.flex_lo[k], f); w.flex_hi[k] = std::max(w.flex_hi[k], f);
+                } else {
+                    const ragdoll::ConeAxes a{ qp * w.c_loc[k], qp * w.pl_loc[k] };
+                    w.worst[k] = std::max(w.worst[k], ragdoll::cone_measure(j, a, child));
+                }
+            }
         }
         // How far it went and how fast: said once, three seconds on. A body shot dead falls where
         // it stood - a few metres at most; one that flew is a fault to be found (WARN).

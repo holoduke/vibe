@@ -251,7 +251,7 @@ void VulkanEngine::tick_sun_horizon() {
     sun_->horizon_age = 0;
     sun_->horizon_bake_dir = L;
     sun_->horizon_baking = true;
-    jobs::run(sun_->horizon_job, [this, L] { bake_sun_horizon(L); });
+    jobs::run_long(sun_->horizon_job, [this, L] { bake_sun_horizon(L); });      // (26 ms: a long job, never a frame job - jobs.h)
 }
 
 // Frame command buffer, before any pass samples the map.

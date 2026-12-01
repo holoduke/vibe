@@ -28,6 +28,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_initializers.h"
+#include "engine/cpu_prof.h"
 #include "engine/vk_pipelines.h"
 #include "engine/globe.h"
 #include "engine/water_course.h"
@@ -373,6 +374,7 @@ void VulkanEngine::water_sim_update(VkCommandBuffer cmd) {
 
     // ---- the CPU twin: the read-back two frames old is complete (its frame's fence was waited on)
     {
+        CPU_SCOPE("+ws-twin");
         const uint32_t rs = uint32_t((frame_number_ + kSlots - 2) % kSlots);
         if (W.rb_valid[rs] && frame_number_ >= W.rb_frame[rs] + 2) {
             vmaInvalidateAllocation(allocator_, W.rb_alloc[rs], 0, VK_WHOLE_SIZE);
@@ -451,18 +453,24 @@ void VulkanEngine::water_sim_update(VkCommandBuffer cmd) {
     };
     // a body moving through the water heaps it up in front and draws it down behind
     auto mover = [&](glm::vec3 p, glm::vec3 vel, float radius, float bottom) {
+        // (the cheap tests first: what stands still, or is outside the ripple window, never asks the
+        //  water where it is - with a hundred people and cars that was 0.9 ms a frame)
+        const glm::vec2 v(vel.x, vel.z);
+        const float sp = std::min(glm::length(v), 8.0f);
+        if (sp < 0.15f) return;
+        const float m = 2.0f * radius;
+        if (p.x < W.org.x - m || p.z < W.org.y - m || p.x > W.org.x + 2.0f * half + m || p.z > W.org.y + 2.0f * half + m) return;
         if (!water_at(p.x, p.z)) return;
         const float surf = water_surface_y(p.x, p.z);
         const float sub = glm::clamp((surf - bottom) / std::max(radius * 1.2f, 0.3f), 0.0f, 1.0f);
-        const glm::vec2 v(vel.x, vel.z);
-        const float sp = std::min(glm::length(v), 8.0f);
-        if (sub <= 0.0f || sp < 0.15f) return;
+        if (sub <= 0.0f) return;
         const glm::vec2 dir = v / std::max(glm::length(v), 1e-4f);
         const float a = 0.12f * sub * sp * dt;
         add_imp(glm::vec2(p.x, p.z) + dir * radius, radius, a);
         add_imp(glm::vec2(p.x, p.z) - dir * (0.6f * radius), radius * 0.9f, -0.7f * a);
     };
     if (!no_rip && dt > 0.0f && globe::current().home) {
+        CPU_SCOPE("+ws-movers");
         if (!body_seated_) mover(player_.position, player_.velocity, 0.35f, player_.position.y - 0.9f);
         std::vector<glm::vec3> cars;
         jeep_positions(cars);
@@ -502,6 +510,7 @@ void VulkanEngine::water_sim_update(VkCommandBuffer cmd) {
     const float fcell = 2.0f * half / float(kFlowN);
     if (W.flow.size() != size_t(kFlowN * kFlowN)) W.flow.assign(size_t(kFlowN * kFlowN), glm::vec4(0.0f));
     if (++W.flow_age > 10 || glm::distance(W.flow_org, W.org) > fcell) {
+        CPU_SCOPE("+ws-flow");
         W.flow_age = 0; W.flow_org = W.org;
         for (int j = 0; j < kFlowN; ++j)
             for (int i = 0; i < kFlowN; ++i) {
@@ -524,6 +533,7 @@ void VulkanEngine::water_sim_update(VkCommandBuffer cmd) {
     }
 
     // ---- the passes
+    CPU_SCOPE("+ws-rec");
     barrier_all(cmd);       // (last frame's readers of the pictures and the parameters are done)
     vkCmdUpdateBuffer(cmd, W.params, 0, sizeof(P), &P);
     // the home tile's ground for the banks (its view changes when the ground is baked again)

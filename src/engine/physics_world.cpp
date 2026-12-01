@@ -1392,9 +1392,21 @@ uint32_t PhysicsWorld::add_ragdoll(const RagdollPart* parts, size_t n, glm::vec3
         const float rad = std::min(p.radius, len * 0.49f);
         JPH::CapsuleShapeSettings ss(std::max(len * 0.5f - rad, 0.005f), rad);
         ss.SetEmbedded();
-        JPH::ShapeSettings::ShapeResult sr = ss.Create();
-        if (sr.HasError()) { log::errorf("[jolt] ragdoll shape: %s", sr.GetError().c_str()); rg.bodies.push_back(JPH::BodyID()); continue; }
         const glm::vec3 c = (p.a + p.b) * 0.5f;
+        JPH::ShapeSettings::ShapeResult sr;
+        if (p.box && glm::dot(p.box_half, p.box_half) > 1e-6f) {
+            // the capsule and the flesh it does not hold, one rigid shape (in the part's frame: y along the capsule)
+            const glm::quat qi = glm::inverse(q);
+            const glm::vec3 lc = qi * (p.box_center - c);
+            const glm::quat lq = glm::normalize(qi * p.box_rot);
+            const glm::vec3 he = glm::max(p.box_half, glm::vec3(0.012f));
+            JPH::StaticCompoundShapeSettings cs;
+            cs.AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), &ss);
+            JPH::Ref<JPH::BoxShapeSettings> bs = new JPH::BoxShapeSettings(JPH::Vec3(he.x, he.y, he.z), std::min({ he.x, he.y, he.z, 0.01f }));
+            cs.AddShape(JPH::Vec3(lc.x, lc.y, lc.z), JPH::Quat(lq.x, lq.y, lq.z, lq.w), bs);
+            sr = cs.Create();
+        } else sr = ss.Create();
+        if (sr.HasError()) { log::errorf("[jolt] ragdoll shape: %s", sr.GetError().c_str()); rg.bodies.push_back(JPH::BodyID()); continue; }
         JPH::BodyCreationSettings bcs(sr.Get(), JPH::RVec3(c.x, c.y, c.z), JPH::Quat(q.x, q.y, q.z, q.w),
                                       JPH::EMotionType::Dynamic, Layers::CORPSE);
         // (VIBE_TEST_BOLTS_HIT_BODIES=1: as it was - a bolt's own body strikes the parts. To show the fault.)
@@ -1432,20 +1444,38 @@ uint32_t PhysicsWorld::add_ragdoll(const RagdollPart* parts, size_t n, glm::vec3
             hs.mNormalAxis1 = hs.mNormalAxis2 = JPH::Vec3(nr.x, nr.y, nr.z);
             hs.mLimitsMin = std::min(p.lim_min, 0.0f);
             hs.mLimitsMax = std::max(p.lim_max, 0.0f);
-            hs.mMaxFrictionTorque = 4.0f;
+            hs.mMaxFrictionTorque = p.friction;
+            // (a heavy trunk on light limbs: more solver passes, so a limit holds under a shot's knock)
+            hs.mNumVelocityStepsOverride = 16; hs.mNumPositionStepsOverride = 4;
             JPH::Body* b1 = impl_->system.GetBodyLockInterfaceNoLock().TryGetBody(rg.bodies[p.parent]);
             JPH::Body* b2 = impl_->system.GetBodyLockInterfaceNoLock().TryGetBody(rg.bodies[i]);
             if (b1 && b2) c = hs.Create(*b1, *b2);
         } else {
-            const glm::vec3 pl = perp(d);
             JPH::SwingTwistConstraintSettings st;
             st.mPosition1 = st.mPosition2 = at;
-            st.mTwistAxis1 = st.mTwistAxis2 = JPH::Vec3(d.x, d.y, d.z);
-            st.mPlaneAxis1 = st.mPlaneAxis2 = JPH::Vec3(pl.x, pl.y, pl.z);
-            st.mNormalHalfConeAngle = st.mPlaneHalfConeAngle = p.cone;
-            st.mTwistMinAngle = -0.5f;
-            st.mTwistMaxAngle = 0.5f;
-            st.mMaxFrictionTorque = 4.0f;
+            if (glm::dot(p.twist1, p.twist1) > 0.5f && glm::dot(p.twist2, p.twist2) > 0.5f) {
+                // anatomical: the cone round a direction fixed in the parent, the twist from the child's own reference
+                st.mTwistAxis1 = JPH::Vec3(p.twist1.x, p.twist1.y, p.twist1.z);
+                st.mPlaneAxis1 = JPH::Vec3(p.plane1.x, p.plane1.y, p.plane1.z);
+                st.mTwistAxis2 = JPH::Vec3(p.twist2.x, p.twist2.y, p.twist2.z);
+                st.mPlaneAxis2 = JPH::Vec3(p.plane2.x, p.plane2.y, p.plane2.z);
+                // (Jolt's constraint space is x twist, y normal, z plane: the swing about y - TOWARD the plane
+                //  axis, fore/aft - is bounded by mPlaneHalfConeAngle, the swing about the plane axis by the normal's.
+                //  Measured: with them the other way round a neck went to 1.43 of its sideways limit = 43/30.)
+                st.mPlaneHalfConeAngle = p.cone;           // fore/aft
+                st.mNormalHalfConeAngle = p.cone_side;     // sideways
+                st.mTwistMinAngle = p.twist_min;
+                st.mTwistMaxAngle = p.twist_max;
+            } else {
+                const glm::vec3 pl = perp(d);
+                st.mTwistAxis1 = st.mTwistAxis2 = JPH::Vec3(d.x, d.y, d.z);
+                st.mPlaneAxis1 = st.mPlaneAxis2 = JPH::Vec3(pl.x, pl.y, pl.z);
+                st.mNormalHalfConeAngle = st.mPlaneHalfConeAngle = p.cone;
+                st.mTwistMinAngle = -0.5f;
+                st.mTwistMaxAngle = 0.5f;
+            }
+            st.mMaxFrictionTorque = p.friction;
+            st.mNumVelocityStepsOverride = 16; st.mNumPositionStepsOverride = 4;
             JPH::Body* b1 = impl_->system.GetBodyLockInterfaceNoLock().TryGetBody(rg.bodies[p.parent]);
             JPH::Body* b2 = impl_->system.GetBodyLockInterfaceNoLock().TryGetBody(rg.bodies[i]);
             if (b1 && b2) c = st.Create(*b1, *b2);

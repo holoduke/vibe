@@ -8,6 +8,7 @@
 // the vegetation pipelines and veg.vert (the instance is found through a
 // slot in the vegetation "visible" list reserved for each clustered rock).
 #include "engine/vk_engine.h"
+#include "engine/jobs.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/sun_shadow.h"
 #include "engine/vk_engine/state/cluster_draw.h"
@@ -459,7 +460,7 @@ void VulkanEngine::stream_static_clusters(glm::vec3 eye, float ppr) {
             P.state = 1;
             const std::string file = P.stream_file;
             const uint32_t count = P.fine_count;
-            std::thread([job, file, count]() {
+            std::thread([job, file, count]() { jobs::LowPriority lp;
                 std::vector<uint32_t> buf(count);
                 bool ok = false;
                 if (FILE* fp = std::fopen(file.c_str(), "rb")) {

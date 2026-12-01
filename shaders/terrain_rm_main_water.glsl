@@ -216,7 +216,10 @@
                         // (wt_fft_k: the slope of a wave the surface no longer has read as spikes on flat
                         // water), and the slope variance the footprint hides kept for the glint's width.
                         vec2  up = ww_fft_undisplace(wpos.xz, foot, wt_fft_k);
-                        float lk = clamp(wt_fft_k / max(sea_k, 1e-3), 0.0, 1.0);
+                        // (the long cascades' slopes are NOT faded toward the coast: v0.9.4 faded them with the height
+                        //  and the owner found "the waves are almost gone" by the beach - the reference fades only
+                        //  the displacement; its normals keep every cascade)
+                        float lk = 1.0;
                         vec4  sv = ww_fft_slope_var(up, wt_gx, wt_gy, vec4(lk, lk, 1.0, 1.0));
                         g_sea = sv.xy * sea_amp;
                         wt_fold = sv.z * sea_k;
@@ -1085,7 +1088,10 @@
             if (F > 0.002) {
                 // (T: froth cells drawn out along the solver's current, carried by it - terrain_rm_water.glsl
                 //  wt_foam_tex; F now holds the foam particles too, splatted - water_solver.comp modes 6, 7)
-                float T = wt_foam_tex(wpos.xz, wt_sw.vel, wave_t, max(t_water, 0.05) * 2.0 * scene.viewport.w);
+                // (at the sea, at most 0.5 m/s: the solver's shore current there is the surf's stand-in push, not water
+                //  that carries foam along the beach - 2026-12-01, the owner's "fast movement of foam along the coast")
+                vec2  swv = wt_sw.vel * (1.0 / max(1.0, length(wt_sw.vel) / mix(1e3, 0.5, wt_seak)));
+                float T = wt_foam_tex(wpos.xz, swv, wave_t, max(t_water, 0.05) * 2.0 * scene.viewport.w);
                 wt_sw_F = F;
                 wt_sw_T = T;
                 wt_sw_white = clamp(1.5 * smoothstep(0.0, 1.0, clamp(T * F - 0.015 * (1.0 - F) + 0.1 * F * F * F, 0.0, 1.0)), 0.0, 1.0) * wt_edge;      // (was x 1.6 more: with the lace's own x 1.4 the stones' white was a solid sheet)
@@ -2230,8 +2236,12 @@
                     // the shore, else a drift down the wind) and stretched along it, thresholded softly by the
                     // amount, and broken into rafts and open patches by a slow noise.
                     if (wt_seak > 0.01) {
-                        vec2  sfl = wt_sw.k > 0.05 && dot(wt_sw.vel, wt_sw.vel) > 0.0025 ? wt_sw.vel : scene.water_wind.xy * 0.3;
-                        float T   = wt_foam_tex(wpos.xz, sfl * 1.6, wave_t, max(t_water, 0.05) * 2.0 * scene.viewport.w);
+                        // (carried at the water's own pace: the solver's current by the shore, at most 0.35 m/s - v0.9.4
+                        //  carried it at 1.6 x the solver's speed and the owner saw "fast movement of foam along the
+                        //  coast"; else a drift of 0.15 m/s down the wind)
+                        vec2  sfl = wt_sw.k > 0.05 && dot(wt_sw.vel, wt_sw.vel) > 0.0025 ? wt_sw.vel * wt_sw.k : scene.water_wind.xy * 0.15;
+                        sfl *= 1.0 / max(1.0, length(sfl) / 0.35);
+                        float T   = wt_foam_tex(wpos.xz, sfl, wave_t, max(t_water, 0.05) * 2.0 * scene.viewport.w);
                         float sl  = smoothstep(0.66 - 0.42 * thick, 0.86 - 0.30 * thick, T);
                         float bn  = noise2(wpos.xz * 0.32 + vec2(wave_t * 0.03, -wave_t * 0.02) + 13.0) * 0.7 + noise2(wpos.xz * 0.9 + 5.0) * 0.3;
                         sl *= mix(smoothstep(0.28, 0.66, bn), smoothstep(0.10, 0.42, bn), thick);

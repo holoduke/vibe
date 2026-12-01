@@ -103,7 +103,7 @@ const VBox* VehicleSpace::get(uint32_t key) const {
     return it == slot_.end() ? nullptr : &box_[size_t(it->second)];
 }
 void VehicleSpace::clear() {
-    box_.clear(); cell_.clear(); live_.clear(); free_.clear(); slot_.clear(); grid_.clear(); blocked_.clear(); in_way_.clear(); live_n_ = 0;
+    box_.clear(); cell_.clear(); live_.clear(); free_.clear(); slot_.clear(); grid_.clear(); blocked_.clear(); in_way_.clear(); asides_.clear(); live_n_ = 0;
 }
 
 void VehicleSpace::around(glm::vec2 p, float r, std::vector<const VBox*>& out) const {
@@ -144,7 +144,9 @@ bool VehicleSpace::may_move(const VBox& to, uint32_t* blocker) const {
         if (o->key == to.key) continue;
         if (o->owner && o->owner == to.key) continue;          // (its own people at its door)
         const float g = vs_gap(to, *o);
-        if (g >= 0.0f) continue;
+        // (past a PARKED car it may brush - 4 cm, under what the check counts: pulling into a bay between two, the
+        //  car's corner swings across the line, and a stop there for good was the car park's jam - the stuck log)
+        if (g >= ((o->flags & kVsParked) && !(o->flags & kVsPerson) && !(to.flags & kVsPerson) ? -0.04f : 0.0f)) continue;
         if (cur) {
             // (in it already - put there, or it came into this one: it may stand, or move OUT of it; not stay in it
             //  on the move - two cars in each other driving on together would be a ghost for good)
@@ -156,6 +158,7 @@ bool VehicleSpace::may_move(const VBox& to, uint32_t* blocker) const {
             if (g0 < 0.0f && (still || (g >= g0 - 1e-4f && glm::distance(to.c, o->c) > glm::distance(cur->c, o->c) + 1e-4f))) continue;
         }
         if (blocker) *blocker = o->key;
+        if ((o->flags & kVsPerson) && vs_sys(o->key) == VSys::People && !(to.flags & kVsPerson)) asides_[o->key] = to.key;      // (he is asked to step aside)
         return false;
     }
     return true;
@@ -169,6 +172,14 @@ bool VehicleSpace::free(const VBox& b, float margin) const {
 void VehicleSpace::note_blocked(uint32_t key, bool blocked, float dt) {
     if (blocked) blocked_[key] += dt;
     else if (!blocked_.empty()) blocked_.erase(key);
+}
+void VehicleSpace::take_asides(uint32_t lo, uint32_t hi, std::vector<std::pair<uint32_t, uint32_t>>& out) {
+    out.clear();
+    for (auto it = asides_.begin(); it != asides_.end();) {
+        const uint32_t i = vs_index(it->first);
+        if (i >= lo && i < hi) { out.push_back(*it); it = asides_.erase(it); }
+        else ++it;
+    }
 }
 float VehicleSpace::blocked_for(uint32_t key) const {
     auto it = blocked_.find(key);

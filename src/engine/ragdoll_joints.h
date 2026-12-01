@@ -1,0 +1,168 @@
+// How a fallen body's joints may bend (2026-12-01; the owner: "the limbs move to impossible positions").
+//
+// The ragdoll (vk_engine/ragdoll.cpp, PhysicsWorld::add_ragdoll) is eleven capsules. Each joint's
+// range is given here ANATOMICALLY - in the frame of the body (right, up, forward) of the parent's
+// bone as it stands in the skeleton's rest pose - and not, as it was, as a symmetric cone round
+// whatever direction the limb had at the moment of death (an elbow could bend 69 degrees the wrong
+// way, a thigh 51 degrees behind the body, a knee hinge about the thigh bone's own x axis, which is
+// not the same side on the left and the right leg).
+//   - Cones (spine, neck, shoulders, hips): the centre of the range and two half-angles - fore/aft
+//     (toward / away from forward) and sideways - plus a twist range about the limb. The centre is
+//     tilted where the range is lopsided (a hip flexes 100 degrees forward, extends 20 back).
+//   - Hinges (elbows, knees): one axis, flexion only, 0 = straight; `bend` says where the limb goes
+//     when it flexes (a forearm forward, a shin back), so the axis' sign cannot come out reversed.
+// Pure arithmetic on glm: tests/test_ragdoll_joints.cpp.
+#pragma once
+
+#include <glm/glm.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace vibe::ragdoll {
+
+constexpr float kDeg = 3.14159265f / 180.0f;
+constexpr int kParts = 11;
+// (the parts: 0 pelvis, 1 torso, 2 head, 3/4 upper arm L/R, 5/6 forearm L/R, 7/8 thigh L/R, 9/10 shin L/R)
+
+struct V3 { float out, up, fwd; };      // a direction in the body's frame; `out` toward the limb's own side
+
+struct Joint {
+    const char* name;
+    int   side;               // -1 left, +1 right, 0 the middle
+    bool  hinge;
+    V3    centre;             // cone: the middle of the range (in the parent's frame)
+    float fore_half;          //   half the range fore and aft (rad)
+    float side_half;          //   half the range sideways (rad)
+    float twist_min, twist_max;   // about the limb (rad)
+    float flex_min, flex_max; // hinge: 0 straight, + flexed (rad)
+    V3    bend;               // hinge: where the child goes as it flexes
+    float friction;           // joint friction, N m (a little: a limb does not flop, nor freeze)
+};
+
+// The table (index = part; part 0 hangs on nothing).
+inline const Joint kJoints[kParts] = {
+    { "pelvis",      0, false, {0, 0, 0},              0, 0, 0, 0, 0, 0, {0, 0, 0}, 0 },
+    // spine: flexes ~48 forward, extends ~28, bends 28 to a side, turns 26 each way
+    { "spine",       0, false, {0.0f, 0.985f, 0.17f},  38 * kDeg, 28 * kDeg, -26 * kDeg, 26 * kDeg, 0, 0, {0, 0, 0}, 20.0f },
+    // neck: ~49 forward, ~37 back, 30 to a side, 34 each way
+    { "neck",        0, false, {0.0f, 0.995f, 0.1f},   43 * kDeg, 30 * kDeg, -34 * kDeg, 34 * kDeg, 0, 0, {0, 0, 0}, 4.0f },
+    // shoulders: a cone of 83 degrees round down-out-forward: the arm hangs, reaches forward, out to
+    // the side, across the chest - not straight back, not far behind the back
+    { "shoulder L", -1, false, {0.6f, -0.55f, 0.55f},  83 * kDeg, 83 * kDeg, -46 * kDeg, 46 * kDeg, 0, 0, {0, 0, 0}, 3.0f },
+    { "shoulder R", +1, false, {0.6f, -0.55f, 0.55f},  83 * kDeg, 83 * kDeg, -46 * kDeg, 46 * kDeg, 0, 0, {0, 0, 0}, 3.0f },
+    // elbows: 0..145, the forearm toward the front
+    { "elbow L",    -1, true,  {0, 0, 0}, 0, 0, 0, 0, -3 * kDeg, 145 * kDeg, {0.0f, 0.0f, 1.0f}, 2.0f },
+    { "elbow R",    +1, true,  {0, 0, 0}, 0, 0, 0, 0, -3 * kDeg, 145 * kDeg, {0.0f, 0.0f, 1.0f}, 2.0f },
+    // hips: centre 40 forward of straight down and 10 out; +-62 fore/aft (flexes to ~102, extends ~22),
+    // +-45 sideways (out to ~55, across ~35), turns 29 each way
+    { "hip L",      -1, false, {0.17f, -0.75f, 0.63f}, 62 * kDeg, 45 * kDeg, -29 * kDeg, 29 * kDeg, 0, 0, {0, 0, 0}, 8.0f },
+    { "hip R",      +1, false, {0.17f, -0.75f, 0.63f}, 62 * kDeg, 45 * kDeg, -29 * kDeg, 29 * kDeg, 0, 0, {0, 0, 0}, 8.0f },
+    // knees: 0..150, the shin toward the back
+    { "knee L",     -1, true,  {0, 0, 0}, 0, 0, 0, 0, -3 * kDeg, 150 * kDeg, {0.0f, 0.0f, -1.0f}, 5.0f },
+    { "knee R",     +1, true,  {0, 0, 0}, 0, 0, 0, 0, -3 * kDeg, 150 * kDeg, {0.0f, 0.0f, -1.0f}, 5.0f },
+};
+
+// The body's frame: right, up, forward (orthonormal; f = cross(u, r)).
+struct Frame { glm::vec3 r{1, 0, 0}, u{0, 1, 0}, f{0, 0, -1}; };
+
+// A frame from the hips (left hip joint -> right hip joint) and up: the rest pose's (model space), or
+// one turned by a bone's rotation.
+inline Frame frame_from(glm::vec3 left_hip, glm::vec3 right_hip, glm::vec3 up) {
+    Frame F;
+    F.u = glm::normalize(up);
+    glm::vec3 r = right_hip - left_hip;
+    r -= F.u * glm::dot(r, F.u);
+    F.r = glm::dot(r, r) > 1e-10f ? glm::normalize(r) : glm::vec3(1, 0, 0);
+    F.f = glm::normalize(glm::cross(F.u, F.r));
+    return F;
+}
+
+inline glm::vec3 dir_in(V3 v, int side, const Frame& F) {
+    const float s = side < 0 ? -1.0f : 1.0f;
+    return glm::normalize(v.out * s * F.r + v.up * F.u + v.fwd * F.f);
+}
+
+inline glm::vec3 perp_to(glm::vec3 v, glm::vec3 axis, glm::vec3 fallback) {
+    glm::vec3 p = v - axis * glm::dot(v, axis);
+    if (glm::dot(p, p) < 1e-8f) p = fallback - axis * glm::dot(fallback, axis);
+    return glm::normalize(p);
+}
+
+inline float signed_angle(glm::vec3 a, glm::vec3 b, glm::vec3 axis) {
+    return std::atan2(glm::dot(glm::cross(a, b), axis), glm::dot(a, b));
+}
+
+// The rotation taking unit a onto unit b by the shortest arc, applied to v.
+inline glm::vec3 arc_apply(glm::vec3 a, glm::vec3 b, glm::vec3 v) {
+    const glm::vec3 c = glm::cross(a, b);
+    const float s = glm::length(c), co = glm::dot(a, b);
+    if (s < 1e-6f) {
+        if (co > 0.0f) return v;
+        const glm::vec3 ax = perp_to(glm::vec3(0, 1, 0), a, glm::vec3(1, 0, 0));      // (half a turn about any perpendicular)
+        return 2.0f * ax * glm::dot(ax, v) - v;
+    }
+    const glm::vec3 k = c / s;
+    return v * co + glm::cross(k, v) * s + k * glm::dot(k, v) * (1.0f - co);
+}
+
+// A cone's frame in the parent: the centre (twist axis) and the plane axis (fore/aft swings toward it).
+struct ConeAxes { glm::vec3 twist, plane; };
+inline ConeAxes cone_axes(const Joint& j, const Frame& parent) {
+    ConeAxes a;
+    a.twist = dir_in(j.centre, j.side, parent);
+    a.plane = perp_to(parent.f, a.twist, parent.u);
+    return a;
+}
+
+// Where a direction lies in a cone: 0 at the centre, 1 on its edge (an ellipse of the two half-angles).
+inline float cone_measure(const Joint& j, const ConeAxes& c, glm::vec3 dir) {
+    dir = glm::normalize(dir);
+    const float th = std::acos(std::clamp(glm::dot(dir, c.twist), -1.0f, 1.0f));
+    if (th < 1e-5f) return 0.0f;
+    const glm::vec3 n = glm::cross(c.twist, c.plane);
+    const float a = glm::dot(dir, c.plane), b = glm::dot(dir, n), l = std::max(std::sqrt(a * a + b * b), 1e-9f);
+    const float ea = th * a / l / std::max(j.fore_half, 1e-3f), eb = th * b / l / std::max(j.side_half, 1e-3f);
+    return std::sqrt(ea * ea + eb * eb);
+}
+
+// The twist of a child whose reference (perpendicular to its axis) is `ref2`, against the parent's
+// reference `ref1` carried along the swing from the cone's centre to the child's axis.
+inline float twist_of(const ConeAxes& c, glm::vec3 child_axis, glm::vec3 ref2) {
+    const glm::vec3 carried = arc_apply(c.twist, glm::normalize(child_axis), c.plane);
+    return signed_angle(perp_to(carried, child_axis, ref2), perp_to(ref2, child_axis, carried), glm::normalize(child_axis));
+}
+
+// A hinge's axis in the REST pose, oriented so that flexion is positive: the parent bone's rest
+// direction crossed with where the child goes as it flexes (`bend`: forward for an elbow, back for a
+// knee). A thigh hangs (-r: a knee's axis), an arm in a T-pose reaches out (up: the elbow's).
+inline glm::vec3 rest_hinge_axis(glm::vec3 rest_parent_dir, glm::vec3 bend_dir) {
+    glm::vec3 a = glm::cross(glm::normalize(rest_parent_dir), glm::normalize(bend_dir));
+    if (glm::dot(a, a) < 1e-8f) a = glm::cross(glm::normalize(rest_parent_dir), glm::vec3(0, 1, 0));      // (a bone along `bend` at rest: none in a skeleton)
+    return glm::normalize(a);
+}
+
+// The hinge's axis now: `want` is the rest axis turned with the parent bone (anatomical, it never
+// comes out reversed); the bend the limb has wins when it is one worth trusting and a flexion (then
+// the joint starts exactly in its plane: no snap at the hand-over).
+inline glm::vec3 hinge_axis(glm::vec3 parent_dir, glm::vec3 child_dir, glm::vec3 want) {
+    parent_dir = glm::normalize(parent_dir); child_dir = glm::normalize(child_dir);
+    want = perp_to(want, parent_dir, glm::vec3(0, 1, 0));
+    const glm::vec3 c = glm::cross(parent_dir, child_dir);
+    const float lc = glm::length(c);
+    const float bend = std::atan2(lc, glm::dot(parent_dir, child_dir));
+    if (lc > 1e-4f && bend > 12.0f * kDeg) {
+        const glm::vec3 have = c / lc;
+        // (a bend the other way is a hyperextension - the pose's own error: the anatomical axis wins
+        //  unless the bend is large, which no living joint does backwards)
+        if (glm::dot(have, want) > -0.2f || bend > 40.0f * kDeg) return have;
+    }
+    return want;
+}
+
+// The flexion of a hinge: the angle from the parent's direction to the child's about the axis.
+inline float flexion(glm::vec3 parent_dir, glm::vec3 child_dir, glm::vec3 axis) {
+    return signed_angle(glm::normalize(parent_dir), glm::normalize(child_dir), axis);
+}
+
+}  // namespace vibe::ragdoll

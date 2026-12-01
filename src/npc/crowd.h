@@ -69,7 +69,9 @@ constexpr float kSeenShooter = 60.0f;      // a shooter seen within this frighte
 constexpr float kSeenFear = 0.3f;
 constexpr float kPointBlank = 15.0f;       // a shot this near: everybody runs
 constexpr float kSeenFall = 60.0f;         // somebody falling dead is seen to this far
-constexpr float kCrashMax = 0.44f;         // a crash makes people look, not run
+constexpr float kCrashMax = 0.44f;         // a crash makes people look, not run (and a blast high in the sky - kAirBurst over the ground)
+constexpr float kAirBurst = 40.0f;
+constexpr float kBlastFar = 600.0f;        // a blast further than this: alert at most (the game's far bombardment kept everybody hiding)
 // The moods by fear.
 constexpr float kAlert = 0.15f, kHide = 0.45f, kFlee = 0.70f;
 constexpr float kHideEnd = 0.30f;          // hiding: up again (alert) below this
@@ -111,7 +113,8 @@ inline float fear_of(ThreatKind kind, float src_db, float dist, float loss_db) {
         if (in_view && dist < kSeenShooter) f += kSeenFear;
         if (dist < kPointBlank) f = 1.0f;
         break;
-    case ThreatKind::Blast:
+    case ThreatKind::Blast:          // (far off - the battle beyond the hills: people look, they do not hide)
+        if (dist > kBlastFar) f = std::min(f, kCrashMax);
         break;
     case ThreatKind::Crash:
         f = std::min(f, kCrashMax);
@@ -123,10 +126,25 @@ inline float fear_of(ThreatKind kind, float src_db, float dist, float loss_db) {
     return std::clamp(f, 0.0f, 1.0f);
 }
 
-// Fear after one more threat: the larger of the two, and a little more for each one heard again.
+// NOBODY IS AFRAID FOR EVER (2026-12-01, the owner: "don't let people be afraid forever"). Three rules:
+//   * a threat weaker than the fear one has (rearms) neither adds to it nor holds it up:
+//     far gunfire, a flak burst in the sky, a crash on the road heard again and again - people get used to
+//     it (until then each one added 12 % and reset the hold: a far steady noise climbed to panic and held it);
+//   * a burst from one place keeps the fear up for kBurstHold s at most;
+//   * WORN OUT: kFearMax s afraid with no close threat (kClose) for kCloseQuiet s - calm again, whatever.
+// Running ends at the safe point, after kFleeMax, or kFleeStuck s without getting anywhere.
+constexpr float kBurstHold = 20.0f;
+constexpr float kFearMax = 100.0f, kCloseQuiet = 30.0f;
+constexpr float kFleeStuck = 3.0f;
+constexpr float kNumb = 1.0e9f;            // worn out: from then on only a close threat (kFlee) frightens it again (and that ends it)
+inline bool rearms(float now, float f) { return f >= kFlee || f >= now; }
+inline bool worn_out(float afraid_for, float since_close) { return afraid_for > kFearMax && since_close > kCloseQuiet; }
+
+// Fear after one more threat: the larger of the two, and a little more for one heard again - if it is not
+// much weaker than the fear there is (rearms).
 inline float add_fear(float now, float f) {
-    if (f <= 0.0f) return now;
-    return std::clamp(std::max(now, f) + (now > 0.2f ? 0.12f * f : 0.0f), 0.0f, 1.0f);
+    if (f <= 0.0f || !rearms(now, f)) return now;
+    return std::clamp(std::max(now, f) + (now > 0.2f && f >= now ? 0.12f * f : 0.0f), 0.0f, 1.0f);      // (more only for one at least as strong)
 }
 
 // The mood fear asks for. A threat only makes things worse: a calmer mood than the present one is

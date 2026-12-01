@@ -23,6 +23,7 @@
 // Budget: kWvPool instances at 32 bytes, plus the visible lists. One compute
 // thread per slot per frame in veg_cull.comp (an empty slot returns at once).
 #include "engine/vk_engine/internal.h"
+#include "engine/jobs.h"
 #include "engine/vk_initializers.h"
 #include "engine/highway.h"
 #include "engine/airfield.h"
@@ -565,13 +566,14 @@ void VulkanEngine::wv_nf_poll() {
     const globe::Ring hw_rg = globe::ring_now();
     const bool hw_cut = (globe::current().home || hw_rg.on) && highway::ready();
     const bool af_cut = globe::current().home;          // (the airfield: no grass on its paving nor under its floors - engine/airfield.h grass_free)
-    S.nf_job = std::async(std::launch::async, [c, wl, cut_boxes, cut_road, hw_cut, hw_rg, af_cut]() {
+    S.nf_job = std::async(std::launch::async, [c, wl, cut_boxes, cut_road, hw_cut, hw_rg, af_cut]() { jobs::Background bg;
         std::vector<unsigned char> px(size_t(N) * N * 4, 255);
         const float ox = c.x - 256.0f, oz = c.y - 256.0f;
         const unsigned nt = std::clamp(std::thread::hardware_concurrency() / 3u, 1u, 6u);
         std::vector<std::thread> th;
         for (unsigned t = 0; t < nt; ++t)
             th.emplace_back([&, t]() {
+                jobs::LowPriority lp;
                 for (int j = 1 + int(t); j < N; j += int(nt))
                     for (int i = 0; i < N; ++i) {
                         // (9 octaves: what the grass stands on at home too - the bake there is 9 octaves)
@@ -631,6 +633,7 @@ void VulkanEngine::wv_update(glm::vec3 eye) {
         const unsigned nt = std::clamp(std::thread::hardware_concurrency() / 3u, 1u, 4u);
         for (unsigned t = 0; t < nt; ++t)
             S.workers.emplace_back([this]() {
+                jobs::LowPriority lp;
                 WvState& W = *wv_;
                 for (;;) {
                     WvState::Job k;

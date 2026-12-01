@@ -22,6 +22,7 @@
 // VIBE_LOG_QUARRY=1 (streaming; every 5 s every lorry's phase, place, load, drive left),
 // VIBE_QUARRY_LORRIES=<n> (how many, at most npc::Quarry::kFleet).
 #include "engine/vk_engine/internal.h"
+#include "engine/jobs.h"
 #include "engine/vk_engine/state/quarry.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/quarry.h"
@@ -193,7 +194,7 @@ void VulkanEngine::quarry_poll() {
     case QuarryState::Out:
         if (d < kIn) {
             const glm::vec3 base = Q.base;
-            Q.job = std::async(std::launch::async, [base]() {
+            Q.job = std::async(std::launch::async, [base]() { jobs::Background bg;
                 std::vector<game::MeshGroup> g = game::load_mesh_groups("assets/quarry/quarry.mesh");
                 for (auto& m : g) q_dress(m.mesh, m.name, base);
                 return g;

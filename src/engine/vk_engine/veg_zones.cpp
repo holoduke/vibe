@@ -14,6 +14,7 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/jobs.h"
 #include "engine/vk_engine/state/cluster_draw.h"
 #include "engine/log.h"
 #include "engine/veg_paint.h"
@@ -218,7 +219,7 @@ void VulkanEngine::start_veg_replant() {
     if (wp.paint) wp.paint = &veg_job_paint_;
     paint_dirty_veg_ = false;
     veg_job_active_ = true;
-    veg_job_ = std::async(std::launch::async, [this, wp]() {
+    veg_job_ = std::async(std::launch::async, [this, wp]() { jobs::Background bg;
         const auto t0 = std::chrono::steady_clock::now();
         VegJobResult r;
         r.inst = place_vegetation(veg_job_hm_, &castle_road_, wp, veg_arch_, r.cols, r.st);

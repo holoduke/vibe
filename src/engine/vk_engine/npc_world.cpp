@@ -16,6 +16,7 @@
 #include "engine/net/net_anim.h"
 #include "engine/terrain.h"
 #include "engine/log.h"
+#include "engine/cpu_prof.h"
 #include "anim/anim_lod.h"
 #include "engine/vk_engine/state/people.h"
 #include "engine/vk_engine/state/car_damage.h"     // (THE CROWD: a crash heard - CarDamageState::crash_seq)
@@ -845,7 +846,7 @@ void VulkanEngine::npc_tick(float dt) {
     static double cost_step = 0.0, cost_pose = 0.0;
     const auto t_step = std::chrono::steady_clock::now();
     npc_->set_time_of_day(rt_.time_of_day);      // (the commuters' day: npc/commute.h)
-    for (float left = dt * kFast; left > 1e-5f; left -= 0.1f) npc_->update(std::min(left, 0.1f));
+    { CPU_SCOPE("+npc-sim"); for (float left = dt * kFast; left > 1e-5f; left -= 0.1f) npc_->update(std::min(left, 0.1f)); }
     // VIBE_LOG_COMMUTE=1: the commuters' routes as they are planned, cars stuck, and every 600 frames a census
     if (static const bool lc = std::getenv("VIBE_LOG_COMMUTE") != nullptr; !npc_->replica()) {
         const std::string cl = npc_->commute_log();       // (taken every frame, logged or not)
@@ -872,19 +873,19 @@ void VulkanEngine::npc_tick(float dt) {
         npc::View& v = npc_views_[i];
         v.hidden = true; v.car = npc::kNoCar; v.pos.y -= 20000.0f;
     }
-    npc_crowd_show(dt);
+    { CPU_SCOPE("+npc-crowd"); npc_crowd_show(dt); }
     // THE AMBULANCES (medic_world.cpp, npc/medic.h): stepped as fast as the NPC world, their cars and
     // paramedics after its views (from npc::kMaxViews on), their stretchers
-    medic_tick(dt, kFast);
+    { CPU_SCOPE("+npc-medic"); medic_tick(dt, kFast); }
     medic_views(npc_views_);
     medic_place_stretchers();
     // THE QUARRY'S LORRIES (quarry.cpp, npc/quarry.h): the same way, after the ambulances' views
-    quarry_tick(dt, kFast);
+    { CPU_SCOPE("+npc-quarry"); quarry_tick(dt, kFast); }
     vspace_check();                        // (VIBE_LOG_OVERLAP: vehicles whose outlines overlap - vehicle_space_world.cpp)
     quarry_views(npc_views_);
     quarry_place_loads();
     road_fit_log(npc_views_);      // (VIBE_LOG_ROADFIT: medic_world.cpp)
-    npc_cars_place(npc_views_, dt);
+    { CPU_SCOPE("+npc-cars"); npc_cars_place(npc_views_, dt); }
     // VIBE_LOG_NPC_SMOOTH=1: how evenly the NPC cars' drawn bodies move (2026-12-01, "the ambulances and the
     // lorries move in steps"): per shown car that drives, the drawn speed (the body's ground-plan move over the
     // frame's dt) over 120 frames - its mean, spread (std / mean) and least and most; a car in steps has a

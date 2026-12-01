@@ -158,13 +158,33 @@ struct AnimTuning {
     float chest_keep = 0.35f;            // share of the torso's lean away from its rest place that is kept (1 = all of it)
     float spine_pitch_share = 0.30f;     // share of the aim pitch taken by the spine (third person)
     float spine_pitch_share_fp = 0.10f;  // ... when seen from the character's own eyes
+    float spine_aim_weights[3] = { 0.20f, 0.35f, 0.45f };   // how the aim's pitch (that share) and yaw are spread: lower spine, chest, upper chest
+    float aim_pitch_down = 1.22f, aim_pitch_up = 1.40f;     // radians the body follows the aim (-70 .. +80 degrees)
+    float aim_yaw_max = 1.6f;            // radians the chest twists from the hips at most
     float foot_ik_weight = 1.0f;
-    float foot_lock_max_speed = 4.0f;    // m/s: above it feet are never held
+    float foot_lock_max_speed = 20.0f;   // m/s: above it feet are never held (was 4: at a walk and a sprint a planted foot slid 9 - 11 % of the speed; held, 0 %)
+    float foot_lock_break_fast = 0.10f;  // metres a held foot may lag at 5.5 m/s and more (foot_lock_break below 2.5; between: in proportion) - a long hold at speed snapped the knee on release
     float foot_lock_max_accel = 30.0f;   // m/s^2: a hard start or stop lets go at once
     float foot_lock_break = 0.22f;       // metres a held foot may lag before it is let go
+    float foot_release_halflife = 0.09f; // seconds: a foot let go eases back to where the pose has it
     float foot_ground_range = 0.40f;     // metres up / down a foot follows the ground
     float land_dip = 0.022f;             // metres of pelvis dip per m/s of impact
     float max_land_dip = 0.28f;
+    // TURN IN PLACE (2026-12-01): standing, the hips and legs stay where they face in the world while
+    // the facing turns (the spine takes the twist); past turn_start - or a smaller twist held still
+    // for a moment - they turn after it at turn_rate, and the feet STEP round (each held foot that
+    // has fallen step_trigger behind its place is lifted over step_time, one foot at a time).
+    bool  turn_in_place = true;
+    float turn_start = 0.70f;            // radians the hips are left behind before they turn
+    float turn_max = 1.40f;              // radians they are left behind at most (beyond, they are dragged round)
+    float turn_rate = 4.5f;              // radians a second the hips turn in place
+    float step_trigger = 0.10f;          // metres a held foot may be off its place, standing, before it steps
+    float step_time = 0.26f;             // seconds a step takes
+    float step_height = 0.07f;           // metres a stepping foot is lifted at most
+    // FIRST-PERSON WEAPON MOTION (2026-12-01): what the player's own weapon (and the hands on it) does
+    // with the body - lag behind a turn of the view and behind a change of speed, a bob in step with
+    // the hips of the gait (so with the footfalls), the sprint pose, the jump and the landing. 0 = none.
+    float fp_motion = 1.0f;
     float airborne_pose_strength = 1.0f; // 0 = keep standing pose in the air (comparison)
     float air_sway = 1.0f;               // movement of the limbs through a long fall
     bool  shoulder_weapon = true;        // seen from outside, the rifle's butt is in the shoulder (off: where the player's own view has it)
@@ -179,6 +199,17 @@ struct CharacterAnimationInput {
     glm::vec3 ground_velocity{0.0f};     // world: what the character stands on moves like this
     float     facing_yaw = 0.0f;         // the body's and the aim's yaw (0 looks down -Z, + turns right)
     float     aim_pitch = 0.0f;          // + up
+    // AIM OFFSET (2026-12-01, third person): the aim's yaw from facing_yaw (radians, + right). The
+    // chest twists to it over the three spine joints (AnimTuning::spine_aim_weights), the weapon
+    // frame turns with it; the hips and legs stay on facing_yaw (the caller turns facing_yaw when
+    // the twist grows too far: a turn in place). 0 for everybody who faces the aim.
+    float     aim_yaw = 0.0f;
+    // What the rifle's line must pass through (model space), when the caller knows it: the weapon
+    // is turned about its butt so the bore goes through it exactly (the eye's aim is a few cm off
+    // the shoulder's - at 10 m about a degree). Weighted by how far the rifle is up (aiming, a
+    // fresh shot); a point within 0.5 m of the muzzle or behind it is ignored.
+    bool      has_aim_point = false;
+    glm::vec3 aim_point{0.0f, 1.5f, -10.0f};
     bool      grounded = true;
     bool      swimming = false;
     bool      wants_jump = false;
@@ -462,7 +493,25 @@ private:
     float  lean_roll_ = 0.0f, lean_roll_v_ = 0.0f, lean_pitch_ = 0.0f, lean_pitch_v_ = 0.0f;
     float  dip_ = 0.0f, dip_v_ = 0.0f, pelvis_ik_ = 0.0f, pelvis_ik_v_ = 0.0f;
     float  air_blend_ = 0.0f, time_ = 0.0f, stand_hips_ = 0.0f;
-    struct Lock { bool on = false, broken = false; glm::vec3 world{0.0f}, off{0.0f}, off_v{0.0f}; float ground = 0.0f, ground_v = 0.0f; } lock_[2];
+    // (step >= 0: the foot is stepping to its place, 0 .. 1 of the step; step_from: its offset when it began)
+    struct Lock { bool on = false, broken = false; glm::vec3 world{0.0f}, off{0.0f}, off_v{0.0f}; float ground = 0.0f, ground_v = 0.0f;
+                  float step = -1.0f; glm::vec3 step_from{0.0f};
+                  float pitch = 0.0f, pitch_v = 0.0f, roll = 0.0f, roll_v = 0.0f; } lock_[2];     // (the sole's tilt to the ground, eased)
+    // turn in place: the legs' yaw from the facing (+ right), whether they are turning, seconds the body has been still
+    float  legs_yaw_ = 0.0f, dyaw_ = 0.0f, still_t_ = 0.0f;
+    bool   legs_turning_ = false;
+    void   turn_in_place(const CharacterAnimationInput& in, float speed);
+    // first-person weapon motion (fp_weapon_motion): look sway, inertia, bob, sprint, landing
+    glm::mat4 fp_weapon_motion(const CharacterAnimationInput& in);
+    float  prev_pitch_ = 0.0f, pitch_rate_ = 0.0f;
+    glm::vec2 fp_sway_{0.0f}, fp_sway_v_{0.0f};
+    glm::vec3 fp_lag_{0.0f}, fp_lag_v_{0.0f}, fp_hips_mean_{0.0f};
+    float  fp_sprint_ = 0.0f, fp_sprint_v_ = 0.0f, fp_air_ = 0.0f, fp_air_v_ = 0.0f, fp_land_ = 0.0f, fp_land_v_ = 0.0f;
+    bool   fp_init_ = false;
+  public:
+    float  legs_yaw() const { return legs_yaw_; }          // (tests, debug)
+    bool   stepping(int side) const { return lock_[side & 1].step >= 0.0f; }
+  private:
     uint32_t shot_seq_ = 0, reload_seq_ = 0;
     float  recoil_t_ = 0.0f, reload_t_ = -1.0f, reload_u_ = 0.0f, reload_w_ = 0.0f, equip_t_ = 1.0f;
     HeldItem held_ = HeldItem::Rifle;

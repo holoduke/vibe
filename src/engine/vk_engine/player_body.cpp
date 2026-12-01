@@ -362,7 +362,8 @@ void VulkanEngine::update_player_body(float dt) {
 
     // ---- where the body stands ----
     float yaw = player_.yaw, pitch = player_.pitch;
-    const bool tps = tps_body_frame(yaw, pitch);       // third person: the body faces and aims its own way (tps.cpp)
+    float tps_aim_yaw = 0.0f;                          // (third person: the aim's yaw from the hips - the chest twists to it)
+    const bool tps = tps_body_frame(yaw, pitch, tps_aim_yaw);       // third person: the body faces and aims its own way (tps.cpp)
     const glm::vec3 fwd(std::sin(yaw), 0.0f, -std::cos(yaw)), right(std::cos(yaw), 0.0f, std::sin(yaw));
     // (the keys move the player along the VIEW, whichever way the body faces)
     const glm::vec3 view_fwd(std::sin(player_.yaw), 0.0f, -std::cos(player_.yaw)), view_right(std::cos(player_.yaw), 0.0f, std::sin(player_.yaw));
@@ -401,6 +402,8 @@ void VulkanEngine::update_player_body(float dt) {
     in.velocity = player_.velocity;
     in.facing_yaw = yaw;
     in.aim_pitch = pitch;
+    in.aim_yaw = tps_aim_yaw;
+    if (glm::vec3 ap; tps && tps_aim_target(ap)) { in.has_aim_point = true; in.aim_point = to_model(ap); }   // (the rifle's line through what the crosshair is on)
     in.grounded = player_.on_ground && !player_swimming_;
     in.swimming = player_swimming_;
     in.wants_jump = last_pin_.jump;
@@ -461,6 +464,8 @@ void VulkanEngine::update_player_body(float dt) {
     {
         const glm::vec4 fore = gun_fore_[weapon_ == 2 && !rifle_gltf_.empty() ? 1 : 0];
         body_animator_->weapon.grip_l = fore.w > 0.5f ? glm::vec3(fore) : anim::default_rifle().grip_l;
+        // (the bore of the gun in the hand: where its line is aimed through the crosshair's point in third person)
+        body_animator_->weapon.muzzle = held_muzzle(weapon_ == 2);
     }
     // (VIBE_READY="x,y,z": where the weapon is held when NOT aiming, in the player's own view - right, up, towards the eye)
     if (static const char* e = std::getenv("VIBE_READY"); e) {
@@ -500,7 +505,7 @@ void VulkanEngine::update_player_body(float dt) {
     body_weapon_offset_ = body_animator_->weapon_offset();
 
     body_fire_offset_ = body_animator_->weapon_fire_offset();
-    tps_after_pose(eye, yaw, pitch);        // (third person: the body is drawn whole, as another player's - tps.cpp)
+    tps_after_pose(eye, yaw + tps_aim_yaw, pitch);        // (third person: the body is drawn whole, as another player's; its view frame turned with the aim - tps.cpp)
 
     // Test hooks: VIBE_BODY_FRONT=<m> stands the body that far in front of the camera (turned
     // by VIBE_BODY_TURN degrees) to look at the pose from outside; VIBE_BODY_REST=1 shows the

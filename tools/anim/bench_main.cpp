@@ -69,10 +69,45 @@ void drive(Actor& a, float t, float dt, const std::vector<collision::AABB>& worl
 // SLIDE_NPC=<m/s>: the slide table at a pace of the NPC engine's (a stroll 1.35, a run 3.4) - the
 // character is carried at that speed and asks for no more, as npc_world.cpp does.
 float g_npc_speed = 0.0f;
+// BENCH_TUNE="name=value,...": tuning for a comparison (slide and moves tables). Names:
+// lockmax (foot_lock_max_speed), lockbreak, turn (turn_in_place 0/1), turnstart, turnrate,
+// steptrig, steptime, halflife (inertial_halflife).
+void bench_tune(anim::CharacterAnimator& an) {
+    const char* e = std::getenv("BENCH_TUNE");
+    if (!e) return;
+    std::string s(e);
+    size_t p = 0;
+    while (p < s.size()) {
+        size_t q = s.find(',', p); if (q == std::string::npos) q = s.size();
+        const std::string kv = s.substr(p, q - p);
+        const size_t eq = kv.find('=');
+        if (eq != std::string::npos) {
+            const std::string k = kv.substr(0, eq);
+            const float v = float(std::atof(kv.c_str() + eq + 1));
+            anim::AnimTuning& t = an.tuning;
+            if (k == "lockmax") t.foot_lock_max_speed = v;
+            else if (k == "lockbreak") t.foot_lock_break = v;
+            else if (k == "turn") t.turn_in_place = v != 0.0f;
+            else if (k == "turnstart") t.turn_start = v;
+            else if (k == "turnrate") t.turn_rate = v;
+            else if (k == "steptrig") t.step_trigger = v;
+            else if (k == "steptime") t.step_time = v;
+            else if (k == "halflife") t.inertial_halflife = v;
+            else if (k == "release") t.foot_release_halflife = v;
+            else if (k == "lockfast") t.foot_lock_break_fast = v;
+        }
+        p = q + 1;
+    }
+}
+
+// moves table: a ramp under the character (rise per metre forward, toward -z), 0 = flat
+float g_ramp = 0.0f;
+float ramp(void*, float, float z) { return -g_ramp * z; }
 void animate(Actor& a, float dt) {
     anim::CharacterAnimationInput in;
     in.dt = dt;
     in.position = a.p.position - glm::vec3(0.0f, 0.9f, 0.0f);
+    if (g_ramp != 0.0f) in.position.y += ramp(nullptr, in.position.x, in.position.z);
     in.velocity = a.p.velocity;
     const glm::vec3 f(std::sin(a.p.yaw), 0.0f, -std::cos(a.p.yaw)), r(std::cos(a.p.yaw), 0.0f, std::sin(a.p.yaw));
     glm::vec3 wish(0.0f);
@@ -87,8 +122,9 @@ void animate(Actor& a, float dt) {
     in.wants_jump = a.pin.jump;
     in.crouch = a.p.crouch_factor;
     in.eye_local = glm::vec3(0.0f, 0.9f + a.p.eye_offset_y(), -0.11f);
+    in.stand_eye_height = game::Player::kHalfExtents.y + game::Player::kEyeOffsetStand;
     in.shot_seq = a.shots;
-    in.ground_height = flat;
+    in.ground_height = g_ramp != 0.0f ? ramp : flat;
     in.lod = a.lod;
     a.anim->update(in);
 }
@@ -171,6 +207,7 @@ void slide_table(const anim::AnimationSet& set) {
             a.p.position = glm::vec3(0.0f, 0.9f, 0.0f);
             a.p.on_ground = true;
             a.anim = std::make_unique<anim::CharacterAnimator>(set);
+            bench_tune(*a.anim);
             if (const char* off = std::getenv("SLIDE_OFF")) {            // comparison: switch layers off
                 const std::string o(off);
                 if (o.find("stride") != std::string::npos) a.anim->tuning.stride_warp = false;
@@ -286,6 +323,123 @@ void slide_table(const anim::AnimationSet& set) {
     }
 }
 
+// TRANSITIONS (vibe_animbench <asset> moves): the real controller through one change of input each
+// - a start, a stop, a reversal, a turn at a sprint, turns in place, a jump, a slope - and what the
+// pose does in the 1.2 s after it, against the second before it:
+//   peak joint rate (rad/s, hands and fingers left out): a pop is a spike over the steady gait's;
+//   planted slide (m/s): a foot the capture has on the ground, not lifted, moving over the ground;
+//   foot error (cm): on the ramp, how far a planted foot is above or under the ground under it;
+//   response (s): a start / stop - until the played clip's own speed is past half of the way.
+void moves_table(const anim::AnimationSet& set) {
+    const anim::Rig& rig = set.runtime->rig();
+    const int foot[2] = { rig[anim::Role::LeftFoot], rig[anim::Role::RightFoot] };
+    const auto& names = set.runtime->skeleton().names;
+    std::vector<char> skip(names.size(), 0);
+    for (size_t j = 0; j < names.size(); ++j)       // (hands and fingers: fitted to the weapon; the face: a blink is fast by nature)
+        for (const char* s : { "Hand", "Lid", "Eye", "Brow", "Jaw" })
+            if (names[j].find(s) != std::string::npos) skip[j] = 1;
+    struct Move {
+        const char* name;
+        float ramp;
+        // the input at time t (event at 2.0 s)
+        void (*input)(float t, game::PlayerInput& pin, float& yaw_rate);
+        int  response;      // 0 none, 1 a start (speed up past half), 2 a stop (down past half)
+    };
+    const Move moves[] = {
+        { "start (stand -> walk)", 0.0f, [](float t, game::PlayerInput& p, float&) { p.fwd = t >= 2.0f; }, 1 },
+        { "stop (walk -> stand)", 0.0f, [](float t, game::PlayerInput& p, float&) { p.fwd = t < 2.0f; }, 2 },
+        { "reverse (walk fwd -> back)", 0.0f, [](float t, game::PlayerInput& p, float&) { p.fwd = t < 2.0f; p.back = t >= 2.0f; }, 0 },
+        { "strafe flip (left -> right)", 0.0f, [](float t, game::PlayerInput& p, float&) { p.left = t < 2.0f; p.right = t >= 2.0f; }, 0 },
+        { "sprint 180 (pi in 0.35 s)", 0.0f, [](float t, game::PlayerInput& p, float& yr) { p.fwd = true; p.sprint = true; yr = (t >= 2.0f && t < 2.35f) ? 8.976f : 0.0f; }, 0 },
+        { "turn in place 90 (fast)", 0.0f, [](float t, game::PlayerInput&, float& yr) { yr = (t >= 2.0f && t < 2.25f) ? 6.283f : 0.0f; }, 0 },
+        { "turn in place 180 (slow)", 0.0f, [](float t, game::PlayerInput&, float& yr) { yr = (t >= 2.0f && t < 3.0f) ? 3.1416f : 0.0f; }, 0 },
+        { "turn in place 30 (small)", 0.0f, [](float t, game::PlayerInput&, float& yr) { yr = (t >= 2.0f && t < 2.2f) ? 2.618f : 0.0f; }, 0 },
+        { "jump from a walk", 0.0f, [](float t, game::PlayerInput& p, float&) { p.fwd = true; p.jump = t >= 2.0f && t < 2.05f; }, 0 },
+        { "walk up a 20 deg ramp", 0.364f, [](float, game::PlayerInput& p, float&) { p.fwd = true; }, 0 },
+        { "stand on a 20 deg ramp", 0.364f, [](float, game::PlayerInput&, float&) {}, 0 },
+        { "walk across a 20 deg ramp", 0.364f, [](float, game::PlayerInput& p, float&) { p.right = true; }, 0 },
+    };
+    std::printf("| move | peak joint rate before | peak after (rad/s) | joint | planted slide before | after (m/s) | worst planted slide (m/s) | foot error on ramp (cm, mean / worst) | response (s) | stance twist at the end (deg) |\n");
+    std::printf("|---|---:|---:|---|---:|---:|---:|---|---:|---:|\n");
+    const float dt = 1.0f / 60.0f;
+    std::vector<collision::AABB> world{ { glm::vec3(-1e5f, -1.0f, -1e5f), glm::vec3(1e5f, 0.0f, 1e5f) } };
+    const float foot_h = set.runtime->skeleton().rest_pos[size_t(foot[0])].y;    // the ankle over the sole at rest
+    for (const Move& mv : moves) {
+        g_ramp = mv.ramp;
+        Actor a;
+        a.p.position = glm::vec3(0.0f, 0.9f, 0.0f);
+        a.p.on_ground = true;
+        a.anim = std::make_unique<anim::CharacterAnimator>(set);
+        bench_tune(*a.anim);
+        std::vector<anim::Transform> prev;
+        float rate_b = 0.0f, rate_a = 0.0f; std::string rate_j;
+        double sl_b = 0.0, sl_a = 0.0, sl_worst = 0.0; int n_b = 0, n_a = 0;
+        double ferr = 0.0, ferr_worst = 0.0; int n_f = 0;
+        glm::vec3 last[2]{}; bool have_last = false;
+        float response = -1.0f;
+        float twist = 0.0f;
+        float rest_y[2] = { 1e9f, 1e9f };
+        for (float t = 0.0f; t < 4.0f; t += dt) {
+            a.pin = game::PlayerInput{};
+            float yr = 0.0f;
+            mv.input(t, a.pin, yr);
+            a.p.yaw += yr * dt;
+            game::update_player(a.p, a.pin, world, dt * 0.5f);
+            game::update_player(a.p, a.pin, world, dt * 0.5f);
+            animate(a, dt);
+            const auto loc = a.anim->local();
+            const anim::AnimDebug& g = a.anim->debug();
+            const bool after = t >= 2.0f;
+            if (t >= 1.0f && !prev.empty()) {
+                for (size_t j = 1; j < loc.size(); ++j) {
+                    if (skip[j]) continue;
+                    const glm::quat dq = glm::inverse(prev[j].r) * loc[j].r;
+                    const float ang = 2.0f * std::asin(std::min(glm::length(glm::vec3(dq.x, dq.y, dq.z)), 1.0f)) / dt;
+                    if (after) { if (ang > rate_a) { rate_a = ang; rate_j = names[j]; } }
+                    else rate_b = std::max(rate_b, ang);
+                }
+            }
+            prev.assign(loc.begin(), loc.end());
+            glm::vec3 w[2];
+            const glm::vec3 origin = a.p.position - glm::vec3(0.0f, 0.9f, 0.0f) + glm::vec3(0.0f, ramp(nullptr, a.p.position.x, a.p.position.z) * (g_ramp != 0.0f ? 1.0f : 0.0f), 0.0f);
+            const float s = std::sin(a.p.yaw), c = std::cos(a.p.yaw);
+            for (int k = 0; k < 2; ++k) {
+                const glm::vec3 m(a.anim->model()[size_t(foot[k])][3]);
+                w[k] = origin + glm::vec3(c * m.x - s * m.z, m.y, s * m.x + c * m.z);
+                const float above = w[k].y - (g_ramp != 0.0f ? ramp(nullptr, w[k].x, w[k].z) : 0.0f);
+                if (t > 0.5f) rest_y[k] = std::min(rest_y[k], above);
+                if (t < 1.0f || !have_last) continue;
+                const bool planted = g.contact[k] && above < rest_y[k] + 0.03f && a.p.on_ground;
+                if (!planted) continue;
+                const glm::vec3 dv = w[k] - last[k];
+                const double sp = double(std::sqrt(dv.x * dv.x + dv.z * dv.z)) / double(dt);
+                if (after && t < 3.2f) { sl_a += sp; ++n_a; sl_worst = std::max(sl_worst, sp); } else if (!after) { sl_b += sp; ++n_b; }
+                if (std::getenv("MOVES_TRACE") && g_ramp != 0.0f && std::fmod(t, 0.5f) < dt)
+                    std::printf("  t %.2f foot %d world %.3f %.3f %.3f above %.3f origin %.3f %.3f %.3f\n", double(t), k, double(w[k].x), double(w[k].y), double(w[k].z), double(above), double(origin.x), double(origin.y), double(origin.z));
+                if (g_ramp != 0.0f && t >= 1.0f) { const double e = std::abs(double(above - foot_h)) * 100.0; ferr += e; ferr_worst = std::max(ferr_worst, e); ++n_f; }
+            }
+            last[0] = w[0]; last[1] = w[1]; have_last = true;
+            if (after && response < 0.0f) {
+                if (mv.response == 1 && g.anim_speed > 1.6f) response = t - 2.0f;
+                if (mv.response == 2 && g.anim_speed < 1.6f) response = t - 2.0f;
+            }
+        }
+        {   // the stance at the end: the line from the left foot to the right against the hips' right (0 = square)
+            const auto m = a.anim->model();
+            const glm::vec3 st = glm::vec3(m[size_t(foot[1])][3]) - glm::vec3(m[size_t(foot[0])][3]);
+            const glm::vec3 hr = glm::mat3(m[size_t(rig[anim::Role::Hips])]) * glm::vec3(1.0f, 0.0f, 0.0f);
+            twist = std::abs(std::atan2(st.z * hr.x - st.x * hr.z, st.x * hr.x + st.z * hr.z)) * 57.29578f;
+        }
+        char resp[32] = "-";
+        if (mv.response) std::snprintf(resp, sizeof resp, "%.2f", double(response));
+        char fe[48] = "-";
+        if (mv.ramp != 0.0f) std::snprintf(fe, sizeof fe, "%.1f / %.1f", n_f ? ferr / n_f : 0.0, ferr_worst);
+        std::printf("| %s | %.0f | %.0f | %s | %.2f | %.2f | %.2f | %s | %s | %.0f |\n", mv.name, double(rate_b), double(rate_a), rate_j.c_str(),
+                    n_b ? sl_b / n_b : 0.0, n_a ? sl_a / n_a : 0.0, sl_worst, fe, resp, double(twist));
+    }
+    g_ramp = 0.0f;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -295,6 +449,13 @@ int main(int argc, char** argv) {
         std::string swhy;
         if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
         slide_table(sset);
+        return 0;
+    }
+    if (argc > 2 && std::string(argv[2]) == "moves") {
+        anim::AnimationSet sset;
+        std::string swhy;
+        if (!sset.load(argv[1], &swhy)) { std::fprintf(stderr, "%s: %s\n", argv[1], swhy.c_str()); return 1; }
+        moves_table(sset);
         return 0;
     }
     const float seconds = argc > 2 ? float(std::atof(argv[2])) : 4.0f;

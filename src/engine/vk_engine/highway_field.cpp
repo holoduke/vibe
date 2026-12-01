@@ -7,6 +7,7 @@
 // uploads, through one staging buffer per frame in flight. The scene block tells the shader
 // where the window is (scene.hw_info) and where in it there is road (scene.hw_bbox).
 #include "engine/vk_engine/internal.h"
+#include "engine/jobs.h"
 #include "engine/vk_initializers.h"
 #include "engine/highway.h"
 #include "engine/globe.h"
@@ -84,7 +85,7 @@ void VulkanEngine::hw_poll() {
         // (a few million distance tests: on a worker - it was tens of ms on the main thread every 600 m;
         //  the old field stays in use meanwhile, 600 m from the edge of its 4 km window)
         F.jcenter = c; F.moved = glm::vec2(0.0f); F.jserial = globe::chart_serial();
-        F.job = std::async(std::launch::async, [&F, c, rg]() { return highway::bake(c, F.jpx[0], F.jpx[1], F.jbbox, rg, F.jjn); });
+        F.job = std::async(std::launch::async, [&F, c, rg]() { jobs::Background bg; return highway::bake(c, F.jpx[0], F.jpx[1], F.jbbox, rg, F.jjn); });
         return;
     }
     glm::vec4 bbox(0.0f);

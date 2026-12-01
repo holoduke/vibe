@@ -38,6 +38,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 
 namespace vibe {
@@ -50,8 +51,25 @@ constexpr float kMargin = 0.22f;          // kept between the camera and what it
 constexpr float kAimRange = 1500.0f;      // the crosshair's ray (beyond: a point that far out)
 constexpr float kShotHold = 1.5f;         // seconds the body keeps facing the aim after a shot
 
+constexpr float kTurnAt = 1.13f;          // radians (65 degrees) the chest may twist from the hips before they turn in place
+constexpr float kTurnDone = 0.07f;        // ... and the turn ends within this of the aim
+
 float ease(float dt, float tau) { return 1.0f - std::exp(-dt / std::max(tau, 1e-4f)); }
 float wrap_pi(float a) { while (a > 3.14159265f) a -= 6.2831853f; while (a < -3.14159265f) a += 6.2831853f; return a; }
+// A critically damped spring (no overshoot, no jitter): x and its velocity v toward `target`,
+// half of the way in `halflife` seconds.
+void spring(float& x, float& v, float target, float halflife, float dt) {
+    const float y = 2.0f * 0.69314718f / std::max(halflife, 1e-4f);
+    const float j0 = x - target, j1 = v + j0 * y;
+    const float e = std::exp(-y * dt);
+    x = e * (j0 + j1 * dt) + target;
+    v = e * (v - j1 * y * dt);
+}
+// The same for an angle: the shorter way round.
+void spring_angle(float& x, float& v, float target, float halflife, float dt) {
+    spring(x, v, x + wrap_pi(target - x), halflife, dt);
+    x = wrap_pi(x);
+}
 }  // namespace
 
 void VulkanEngine::tps_destroy() { delete tps_; tps_ = nullptr; }
@@ -79,6 +97,18 @@ void VulkanEngine::tps_keys(const InputFrame& in) {
     }
     S.prev_key = in.tps_key;
     S.prev_shoulder = in.shoulder_key;
+    // VIBE_TEST_TPS_AIM=<pitch>,<yaw> (degrees): the view held at that pitch and that yaw from where
+    // the game started, aiming (right mouse held); the hips stay on the starting yaw (up to kTurnAt).
+    if (static const char* ta = std::getenv("VIBE_TEST_TPS_AIM"); ta) {
+        if (!S.test_aim) {
+            float p = 0.0f, y = 0.0f;
+            std::sscanf(ta, "%f,%f", &p, &y);
+            S.test_aim = true; S.test_pitch = glm::radians(p); S.test_yaw = glm::radians(y); S.test_base = player_.yaw;
+        }
+        player_.yaw = S.test_base + S.test_yaw;
+        player_.pitch = S.test_pitch;
+        body_aim_ = true;
+    }
 
     // VIBE_LOG_HEIGHTS=1: how tall the player stands against the people drawn near (by numbers).
     static const bool log_h = std::getenv("VIBE_LOG_HEIGHTS") != nullptr;
@@ -173,7 +203,7 @@ bool VulkanEngine::tps_camera(glm::mat4& view) {
     TpsState& S = *tps_;
     S.body_ok = false;
     S.on = tps_active();
-    if (!S.on) { S.dist = -1.0f; S.body_yaw_set = false; S.have_prev = false; return false; }
+    if (!S.on) { S.dist = -1.0f; S.body_yaw_set = false; S.have_prev = false; S.depth_set = false; S.aim_set = false; return false; }
     const float dt = glm::clamp(last_frame_dt_, 0.0f, 0.1f);
     const glm::vec3 eye = player_.eye_position();          // (the caller has the interpolated position in place)
     const glm::vec3 fwd = player_.forward();
@@ -206,6 +236,12 @@ bool VulkanEngine::tps_camera(glm::mat4& view) {
     S.cam = cam;
     S.eye = eye;
     S.aim_point = tps_aim_point(this, ph, cam, fwd, eye, ground);
+    {   // the depth the body aims at, eased (on the camera's ray: the crosshair stays on it)
+        const float raw = std::log(std::max(glm::dot(S.aim_point - cam, fwd), 0.5f));
+        if (!S.depth_set) { S.depth_log = raw; S.depth_v = 0.0f; S.depth_set = true; }
+        spring(S.depth_log, S.depth_v, raw, 0.09f, dt);
+        S.aim_smooth = cam + fwd * std::exp(S.depth_log);
+    }
     // (in double precision, as Player::view_matrix: far from the origin a float turns the view in steps)
     const glm::dvec3 c(cam);
     view = glm::mat4(glm::lookAt(c, c + glm::dvec3(fwd), glm::dvec3(0.0, 1.0, 0.0)));
@@ -234,27 +270,63 @@ glm::vec3 VulkanEngine::shot_aim(glm::vec3& origin) {
     return glm::dot(dir, fwd) > 0.2f ? dir : fwd;      // (what the crosshair is on lies behind the eye: along the view)
 }
 
-bool VulkanEngine::tps_body_frame(float& yaw, float& pitch) {
+// THE AIM OFFSET. The aim (eye -> the eased crosshair point) goes through critically damped
+// springs; the chest twists to its yaw from the hips (the animator spreads it over the spine,
+// CharacterAnimationInput::aim_yaw) and the body bends to its pitch. The hips stay where they are
+// until the twist passes kTurnAt, then turn in place to the aim (the motion matcher steps the feet
+// round: it is told the facing turns); moving while aiming, they follow the aim at once (a strafe).
+// Not aiming, the twist and the pitch ease out and the hips go the way the body goes.
+bool VulkanEngine::tps_body_frame(float& yaw, float& pitch, float& aim_yaw) {
     if (!tps_ || !tps_->on) return false;
     TpsState& S = *tps_;
     const float dt = glm::clamp(last_frame_dt_, 0.0f, 0.1f);
     const double now = glfwGetTime();
     if (body_shot_seq_ != S.shot_seq) { S.shot_seq = body_shot_seq_; S.shot_t = now; }
     const bool aim = body_aim_ || now - S.shot_t < double(kShotHold) || std::getenv("VIBE_TEST_FIRE") != nullptr;
-    const glm::vec3 d = S.aim_point - S.eye;
+    const glm::vec3 d = S.aim_smooth - S.eye;
     const float dl = glm::length(d);
-    const float aim_yaw = dl > 0.3f ? std::atan2(d.x, -d.z) : player_.yaw;
-    const float aim_pitch = dl > 0.3f ? std::asin(glm::clamp(d.y / dl, -1.0f, 1.0f)) : player_.pitch;
-    if (!S.body_yaw_set) { S.body_yaw = player_.yaw; S.body_yaw_set = true; }
-    float target = S.body_yaw;
+    const float want_yaw = dl > 0.3f ? std::atan2(d.x, -d.z) : player_.yaw;
+    const float want_pitch = dl > 0.3f ? std::asin(glm::clamp(d.y / dl, -1.0f, 1.0f)) : player_.pitch;
+    if (!S.aim_set) { S.aim_yaw = want_yaw; S.aim_pitch = want_pitch; S.aim_yaw_v = S.aim_pitch_v = 0.0f; S.aim_set = true; }
+    spring_angle(S.aim_yaw, S.aim_yaw_v, want_yaw, 0.035f, dt);
+    spring(S.aim_pitch, S.aim_pitch_v, want_pitch, 0.035f, dt);
+    if (!S.body_yaw_set) { S.body_yaw = S.test_aim ? S.test_base : player_.yaw; S.body_yaw_v = 0.0f; S.body_yaw_set = true; S.turning = false; }
     const glm::vec2 v(player_.velocity.x, player_.velocity.z);
     const bool keys = last_pin_.fwd || last_pin_.back || last_pin_.left || last_pin_.right;
-    if (aim) target = aim_yaw;
-    else if (keys && glm::dot(v, v) > 0.36f) target = std::atan2(v.x, -v.y);
-    S.body_yaw = wrap_pi(S.body_yaw + wrap_pi(target - S.body_yaw) * ease(dt, aim ? 0.05f : 0.12f));
-    S.aim_w += ((aim ? 1.0f : 0.0f) - S.aim_w) * ease(dt, 0.1f);
+    const bool moving = keys && glm::dot(v, v) > 0.36f;
+    const float twist = wrap_pi(S.aim_yaw - S.body_yaw);
+    float target = S.body_yaw, half = 0.12f;
+    if (aim) {
+        if (moving) { target = S.aim_yaw; half = 0.08f; S.turning = false; }
+        else {
+            if (std::abs(twist) > kTurnAt) S.turning = true;
+            if (S.turning) { target = S.aim_yaw; half = 0.10f; if (std::abs(twist) < kTurnDone) S.turning = false; }
+        }
+    } else {
+        S.turning = false;
+        if (moving) target = std::atan2(v.x, -v.y);
+    }
+    spring_angle(S.body_yaw, S.body_yaw_v, target, half, dt);
+    spring(S.aim_w, S.aim_w_v, aim ? 1.0f : 0.0f, aim ? 0.05f : 0.12f, dt);
+    S.aim_w = glm::clamp(S.aim_w, 0.0f, 1.0f);
     yaw = S.body_yaw;
-    pitch = aim_pitch * S.aim_w;
+    aim_yaw = glm::clamp(wrap_pi(S.aim_yaw - S.body_yaw), -1.55f, 1.55f) * S.aim_w;
+    pitch = S.aim_pitch * S.aim_w;
+    S.out_yaw = wrap_pi(yaw + aim_yaw);
+    S.out_pitch = pitch;
+    return true;
+}
+
+bool VulkanEngine::tps_aim_target(glm::vec3& p) const {
+    if (!tps_ || !tps_->on || tps_->aim_w < 0.02f) return false;
+    p = tps_->aim_smooth;
+    return true;
+}
+
+bool VulkanEngine::tps_net_aim(float& yaw, float& pitch) const {
+    if (!tps_ || !tps_->on) return false;
+    yaw = tps_->out_yaw;
+    pitch = tps_->out_pitch;
     return true;
 }
 
@@ -285,6 +357,18 @@ void VulkanEngine::tps_after_pose(glm::vec3 eye, float yaw, float pitch) {
     a.drawn = body_palette_ >= 0;
     a.present = true;
     S.body_ok = a.drawn;
+    // The aim error: the angle at the muzzle between the rifle's line and the way to the crosshair's
+    // point (eased, as the body aims; and the camera ray's own point this frame). VIBE_LOG_TPS=1 or
+    // VIBE_TEST_TPS_AIM: twice a second.
+    static const bool lg = std::getenv("VIBE_LOG_TPS") != nullptr || std::getenv("VIBE_TEST_TPS_AIM") != nullptr;
+    if (lg && body_animator_ && frame_number_ % 30 == 0) {
+        const glm::vec3 m(body_model_ * glm::vec4(body_animator_->muzzle_position(), 1.0f));
+        const glm::vec3 d = glm::normalize(glm::mat3(body_model_) * body_animator_->muzzle_direction());
+        auto err = [&](glm::vec3 p) { const glm::vec3 t = p - m; const float l = glm::length(t); return l > 1e-3f ? glm::degrees(std::acos(glm::clamp(glm::dot(d, t / l), -1.0f, 1.0f))) : 0.0f; };
+        log::infof("[tps] aim: hips yaw %.1f deg, chest twist %+.1f deg, pitch %+.1f deg, on the aim %.2f%s; muzzle (%.2f %.2f %.2f); aim error %.2f deg (eased point, %.1f m), %.2f deg (this frame's point, %.1f m)",
+                   double(glm::degrees(S.body_yaw)), double(glm::degrees(wrap_pi(yaw - S.body_yaw))), double(glm::degrees(pitch)), double(S.aim_w), S.turning ? ", turning" : "",
+                   double(m.x), double(m.y), double(m.z), double(err(S.aim_smooth)), double(glm::distance(m, S.aim_smooth)), double(err(S.aim_point)), double(glm::distance(m, S.aim_point)));
+    }
 }
 
 bool VulkanEngine::tps_draw_body(VkCommandBuffer cmd, const glm::mat4& vp) {

@@ -6,6 +6,7 @@
 // + fog-wisp procedural textures. Split out of world.cpp (maintainability).
 
 #include "engine/vk_engine/internal.h"
+#include "engine/jobs.h"
 #include "engine/gltf_loader.h"
 #include "engine/region_tile.h"
 #include "engine/grass.h"
@@ -283,10 +284,10 @@ void VulkanEngine::start_terrain_shadow_worker() {
     terrain_shadow_baker_hm_.origin_z  = terrain_data_.origin_z;
     terrain_shadow_baker_hm_.heights   = terrain_data_.heights;
     terrain_shadow_stop_.store(false);
-    terrain_shadow_worker_ = std::thread([this]() { terrain_shadow_worker_loop(); });
+    terrain_shadow_worker_ = std::thread([this]() { jobs::LowPriority lp; terrain_shadow_worker_loop(); });
     const unsigned hc = (std::max)(2u, std::thread::hardware_concurrency());
     for (unsigned i = 0; i + 2 < hc / 2; ++i)
-        terrain_shadow_helpers_.emplace_back([this]() { terrain_shadow_worker_loop(); });
+        terrain_shadow_helpers_.emplace_back([this]() { jobs::LowPriority lp; terrain_shadow_worker_loop(); });
 }
 
 void VulkanEngine::stop_terrain_shadow_worker() {

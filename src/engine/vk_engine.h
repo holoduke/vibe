@@ -1515,6 +1515,7 @@ private:
     // ---- One space for every vehicle (vehicle_space_world.cpp; npc/vehicle_space.h; its state is that file's). ----
     void vspace_tick(const std::vector<glm::vec3>& feet, const std::vector<glm::vec3>& eyes, const std::vector<glm::vec2>& eye_dirs);   // (npc_tick) the players in it, the systems given it
     void vspace_check();                                             // (npc_tick, after the systems stepped) VIBE_LOG_OVERLAP
+    bool vspace_free(glm::vec3 pos, float yaw, float half_l, float half_w) const;   // a car put there would touch no vehicle and nobody on foot (spawns, parked cars)
     // ---- Ragdolls (ragdoll.cpp): a killed player's body, handed to the physics. ----
     static constexpr int kCorpseParts = 11;
     struct Corpse {
@@ -1606,7 +1607,9 @@ private:
     void tps_keys(const InputFrame& in);               // (loop_handle_keys) T, the shoulder; VIBE_TEST_TPS
     bool tps_camera(glm::mat4& view);                  // (compute_frame_view) the camera behind the body; false: first person
     glm::vec3 tps_camera_pos() const;
-    bool tps_body_frame(float& yaw, float& pitch);     // (update_player_body) which way the body faces and aims; false: first person
+    bool tps_body_frame(float& yaw, float& pitch, float& aim_yaw);   // (update_player_body) which way the hips face, the aim's pitch, the aim's yaw from the hips; false: first person
+    bool tps_aim_target(glm::vec3& p) const;           // (update_player_body) the crosshair's point the rifle's line goes through, smoothed (world)
+    bool tps_net_aim(float& yaw, float& pitch) const;  // (mp_update) third person: the body's aim as sent to the others
     void tps_after_pose(glm::vec3 eye, float yaw, float pitch);      // (update_player_body) what draws the body this frame
     struct TpsState;
     TpsState* tps_ = nullptr;                          // made on first use (tps.cpp), freed by destroy_player_body

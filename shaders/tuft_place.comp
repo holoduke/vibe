@@ -502,12 +502,15 @@ void main() {
     } else if (P_CAP.w > 0.5) {
         // The wider world: grass by rule (grass_raymarch.frag: keep in step) - from just above
         // the shore up to where the turf ends, thinning out toward the edge of the baked
-        // window, not on the launch site's apron, nor where the bake's alpha cuts it out.
+        // window, nor where the bake's alpha cuts it out - the hard ground: the launch site's
+        // apron, its car park, the buildings, the paths, the roads (veg_stream.cpp, from their
+        // footprints: home_grass_cuts_, the highway's verge). (2026-12-01: a round cut of 88 m
+        // round the pad stood here as well - a bare ring in the yellow field beyond the square
+        // apron's edges, the owner's "circle". The footprints alone now.)
         float h0 = nf_height(xz);
         vec2  lc = abs(xz - g_nf_org - 256.0);
         grows = smoothstep(pc.misc.z + 1.2, pc.misc.z + 2.6, h0) * (1.0 - smoothstep(52.0, 70.0, h0)) *
                 (1.0 - smoothstep(200.0, 245.0, max(lc.x, lc.y))) *
-                smoothstep(84.0, 92.0, distance(xz, vec2(1600.0, 830.0))) *
                 smoothstep(0.25, 0.75, textureLod(u_near, (xz - g_nf_org + 0.5) / 512.0, 0.0).a) * fieldw;
     } else {
         if (!home) return;

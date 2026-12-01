@@ -183,6 +183,11 @@ public:
     // joint only bends about `axis` between lim_min and lim_max (rad, 0 = as it is now);
     // otherwise it may swing `cone` radians any way from how it is now, and twist a little.
     // Parts that are joined do not collide with each other.
+    // ANATOMICAL CONES (2026-12-01, engine/ragdoll_joints.h): with `twist1` set (non-zero) the cone
+    // is not round the limb as it is now but round `twist1` (world, fixed in the parent), fore/aft
+    // half-angle `cone` toward `plane1`, sideways `cone_side`; `twist2`/`plane2` are the child's own
+    // axis and twist reference (world, fixed in the child); twist between twist_min and twist_max.
+    // `friction`: the joint's friction torque (N m).
     struct RagdollPart {
         glm::vec3 a{0.0f}, b{0.0f};
         float radius = 0.05f, mass = 5.0f;
@@ -190,6 +195,13 @@ public:
         bool  hinge = false;
         glm::vec3 axis{1.0f, 0.0f, 0.0f};
         float lim_min = 0.0f, lim_max = 0.0f, cone = 0.6f;
+        glm::vec3 twist1{0.0f}, plane1{0.0f}, twist2{0.0f}, plane2{0.0f};
+        float cone_side = 0.6f, twist_min = -0.5f, twist_max = 0.5f, friction = 4.0f;
+        // Flesh the capsule does not hold (2026-12-01): a box with it in the same body (world, at creation) -
+        // the foot on the shin, the hand on the forearm, the skull on the neck, the buttocks on the pelvis.
+        bool box = false;
+        glm::vec3 box_center{0.0f}, box_half{0.0f};
+        glm::quat box_rot{1.0f, 0.0f, 0.0f, 0.0f};
     };
     // `floor_point` / `floor_normal`: a floor of its own under it (a slab 16 m across through
     // that point), for where the ground the game stands on is not the physics' ground - the

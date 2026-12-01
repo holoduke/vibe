@@ -102,14 +102,30 @@ float sea_weight(float x, float z) {
     return k;
 }
 // (the surf's weight: 0 on the river mouth's banks - terrain_rm_water.glsl wt_surf_k, keep in step)
+float surf_weight(float x, float z);
+// VIBE_LOG_SURF_WEIGHT=1: once, the surf's weight on a grid over the river mouth's beaches (x 1650 .. 1850,
+// z 450 .. 775), with the mouth's line and the coast's crossing - where the surf is faded and where it is full.
+static void surf_weight_log() {
+    static bool done = false;
+    if (done || !std::getenv("VIBE_LOG_SURF_WEIGHT")) return;
+    done = true;
+    log::infof("[surf-weight] coast crossing x %.1f; mouth line z at x 1722: %.1f", double(coast_x()), double(mouth_y(1722.0f)));
+    for (float z = 450.0f; z <= 775.0f; z += 25.0f) {
+        char line[256]; int o = std::snprintf(line, sizeof(line), "[surf-weight] z %4.0f:", double(z));
+        for (float x = 1650.0f; x <= 1850.0f; x += 25.0f)
+            o += std::snprintf(line + o, sizeof(line) - size_t(o), " %4.2f", double(surf_weight(x, z)));
+        log::infof("%s   (x 1650 .. 1850 step 25)", line);
+    }
+}
 float surf_weight(float x, float z) {
+    surf_weight_log();
     if (!globe::current().home || x < 1450.0f || x > 2300.0f || std::abs(z - 610.0f) > 200.0f) return 1.0f;
-    const float wa = 9.0f * std::sin(x * 0.071f + 0.7f) + 5.0f * std::sin(x * 0.19f + z * 0.05f);
-    const float w = 1.0f - glm::smoothstep(30.0f, 90.0f, std::abs(z - mouth_y(x)) + wa);
+    const float wa = 5.0f * std::sin(x * 0.071f + 0.7f) + 3.0f * std::sin(x * 0.19f + z * 0.05f);
+    const float w = 1.0f - glm::smoothstep(35.0f, 70.0f, std::abs(z - mouth_y(x)) + wa);
     if (w <= 0.0f) return 1.0f;
     static const float xc = coast_x();
-    const float wb = 18.0f * std::sin(z * 0.043f + 1.3f) + 9.0f * std::sin(z * 0.11f + x * 0.05f);
-    return 1.0f - w * (1.0f - glm::smoothstep(xc + 75.0f, xc + 175.0f, x + wb));
+    const float wb = 10.0f * std::sin(z * 0.043f + 1.3f) + 5.0f * std::sin(z * 0.11f + x * 0.05f);
+    return 1.0f - w * (1.0f - glm::smoothstep(xc + 105.0f, xc + 145.0f, x + wb));
 }
 constexpr float kSwK[5]    = { 0.015708f, 0.034907f, 0.041888f, 0.048332f, 0.052360f };
 constexpr float kSwF[5]    = { 0.0937143f, 0.2142082f, 0.3162719f, 0.3835667f, 0.4790747f };

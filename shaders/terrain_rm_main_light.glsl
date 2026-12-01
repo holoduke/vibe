@@ -465,8 +465,7 @@
             vec2  fq = abs(pos.xz);
             float grow = max(fq.x, fq.y) < kHeightmapSide * 0.5
                        ? grassEligibility(pos.xz, pos.y)
-                       : smoothstep(wl + 1.2, wl + 2.6, pos.y) * (1.0 - smoothstep(52.0, 70.0, pos.y)) *
-                         smoothstep(84.0, 92.0, distance(pos.xz, vec2(1600.0, 830.0)));        // (the launch site's apron: world_map.glsl wm_pad_c)
+                       : smoothstep(wl + 1.2, wl + 2.6, pos.y) * (1.0 - smoothstep(52.0, 70.0, pos.y));      // (the paving lies over the ground and hides it: no round cut round the pad - tuft_place.comp)
             grow *= 1.0 - smoothstep(0.25, 0.60, 1.0 - nor.y);
             // (patches: more flower here, more leaf there, a few metres to tens of metres across)
             float pn = tile_noise2(pos.xz, 0.031, vec2(5.0)) * 0.6 + tile_noise2(pos.xz, 0.13, vec2(0.0)) * 0.4;

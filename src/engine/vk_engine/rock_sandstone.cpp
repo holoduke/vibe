@@ -25,6 +25,7 @@
 // Hooks: VIBE_NO_SANDSTONE=1 (no kit, no formations - the ground keeps its sandy colour),
 // VIBE_LOG_SANDSTONE=1 (per cell: candidates, formations, why not, ms; each formation's place).
 #include "engine/vk_engine/rock_sandstone.h"
+#include "engine/jobs.h"
 #include "engine/water_course.h"
 #include "engine/log.h"
 
@@ -319,7 +320,7 @@ bool sand_stream(const CliffEnvFor& env_for, glm::vec3 eye) {
         Env env = env_for(glm::vec2(float(bx) * kCell - pad, float(bz) * kCell - pad), glm::vec2(float(bx + 1) * kCell + pad, float(bz + 1) * kCell + pad));
         if (!env.ground) return changed;
         g_job.live = true; g_job.cx = bx; g_job.cz = bz;
-        g_job.fut = std::async(std::launch::async, [env = std::move(env), bx, bz] { return make_cell(env, bx, bz); });
+        g_job.fut = std::async(std::launch::async, [env = std::move(env), bx, bz] { jobs::Background bg; return make_cell(env, bx, bz); });
         return changed;
     }
     return changed;

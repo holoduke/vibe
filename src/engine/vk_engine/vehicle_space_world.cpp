@@ -69,6 +69,14 @@ void VulkanEngine::vspace_tick(const std::vector<glm::vec3>& feet, const std::ve
         S->put(npc::vs_box(npc::vs_key(npc::VSys::Walker, uint32_t(i)), feet[i], 0.0f, 0.35f, 0.35f, 0.0f, npc::kVsPerson));
 }
 
+// A car put at `pos` facing `yaw` (as a View's): would it touch any vehicle or anybody on foot of the space? (The
+// players' parked cars are put in their bays a few seconds into the game, when the NPC world is already alive: one
+// stood on a man walking across the car park - npc/vehicle_space.h. Without a space: free.)
+bool VulkanEngine::vspace_free(glm::vec3 pos, float yaw, float half_l, float half_w) const {
+    if (vspace_off()) return true;
+    return the_space().free(npc::vs_box(npc::vs_key(npc::VSys::None, 0xFFFFFFu), pos, yaw, half_l, half_w), 0.3f);
+}
+
 // (npc_tick, after every system has stepped) VIBE_LOG_OVERLAP, VIBE_LOG_SIREN, VIBE_SIREN_CAM
 void VulkanEngine::vspace_check() {
     static const bool lg = std::getenv("VIBE_LOG_OVERLAP") != nullptr;
@@ -164,10 +172,15 @@ void VulkanEngine::vspace_check() {
         const npc::VBox* a = S.get(p.first); const npc::VBox* b = S.get(p.second);
         const bool player = npc::vs_sys(p.first) == npc::VSys::Player || npc::vs_sys(p.second) == npc::VSys::Player;
         ++L.pairs_begun; if (!player) ++L.npc_pairs_begun;
+        std::string who;           // (somebody of the NPC world: what he is doing - its view)
+        if (npc_ && npc::vs_sys(p.second) == npc::VSys::People && npc::vs_index(p.second) < npc_->state().size()) {
+            const npc::View& v = npc_->state()[npc::vs_index(p.second)];
+            char wb[96]; std::snprintf(wb, sizeof(wb), " (pose %d, act %d, car %d)", int(v.pose), int(v.act), int(v.car == npc::kNoCar ? -1 : int(v.car))); who = wb;
+        }
         if (L.pairs_begun <= 200 && a && b)
-            log::infof("[overlap] %s at (%.1f, %.1f) %.1f m/s and %s at (%.1f, %.1f) %.1f m/s overlap by %.2f m%s",
+            log::infof("[overlap] %s at (%.1f, %.1f) %.1f m/s and %s at (%.1f, %.1f) %.1f m/s overlap by %.2f m%s%s",
                        npc::VehicleSpace::name(p.first).c_str(), a->c.x, a->c.y, glm::length(a->vel), npc::VehicleSpace::name(p.second).c_str(), b->c.x, b->c.y, glm::length(b->vel),
-                       -npc::vs_gap(*a, *b), player ? " (a player's car)" : "");
+                       -npc::vs_gap(*a, *b), player ? " (a player's car)" : "", who.c_str());
     }
     L.now.swap(now);
     if (L.frames % 600 == 0) {

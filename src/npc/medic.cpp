@@ -458,6 +458,7 @@ struct Medic::Impl {
         if (A.taken > 0.0f) {           // (a players' car now - Medic::take: out of the world until a new one stands in the bay)
             A.taken -= kDt; A.speed = 0.0f; hide_crew(A);
             A.pos = glm::vec3(9.0e5f, -20000.0f, 9.0e5f);
+            if (A.taken <= 0.0f && space && !space->free(vs_box(key_of(A), glm::vec3(site.bays[size_t(A.bay)]), site.bays[size_t(A.bay)].w, kHalfL, kHalfW), 0.3f)) A.taken = 2.0f;      // (its bay not free just now: a little later)
             if (A.taken <= 0.0f) { const glm::vec4 b = site.bays[size_t(A.bay)]; A.pos = glm::vec3(b); A.yaw = b.w; A.case_id = 0; A.loaded = false; A.next.clear(); set_phase(A, Phase::Ready); }
             return;
         }
@@ -753,7 +754,7 @@ void Medic::update(float dt) {
         for (const Amb& A : d_->amb) d_->before.push_back(d_->unit_of(A));
         d_->dispatch();
         for (const Amb& A : d_->amb) d_->publish(A);          // (where each stands now: npc/vehicle_space.h)
-        if (d_->space) d_->space->clear_marks();             // (what is in a siren's way: marked anew this step - drive_step)
+        if (d_->space) { d_->space->clear_marks(); std::vector<std::pair<uint32_t, uint32_t>> as; d_->space->take_asides(200000u, 300000u, as); }      // (the paramedics are not asked to step aside: they work)             // (what is in a siren's way: marked anew this step - drive_step)
         for (Amb& A : d_->amb) d_->step_amb(A);
         for (const Amb& A : d_->amb) d_->publish(A);
     }

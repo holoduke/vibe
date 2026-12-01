@@ -10,6 +10,7 @@
 // VIBE_NO_RIVER_PLANTS=1: none (also not the home tile's: scatter.cpp). VIBE_LOG_RIVER=1: logs
 // every stretch made and freed.
 #include "engine/vk_engine/river_stream.h"
+#include "engine/jobs.h"
 #include "engine/river_plants.h"
 #include "engine/terrain.h"
 #include "engine/globe.h"
@@ -182,7 +183,7 @@ void poll(VmaAllocator alloc, glm::vec3 eye, bool here, float water_level, int o
     if (!room) return;
     const uint32_t serial = globe::chart_serial();
     g_busy = true;
-    g_job = std::async(std::launch::async, [want, water_level, octaves, serial]() { return make(want, water_level, octaves, serial); });
+    g_job = std::async(std::launch::async, [want, water_level, octaves, serial]() { jobs::Background bg; return make(want, water_level, octaves, serial); });
 }
 
 void draw(VkCommandBuffer cmd, const ScatterSet& set, glm::vec3 eye,

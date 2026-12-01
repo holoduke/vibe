@@ -12,6 +12,7 @@
 // the screen-space displacement pass moves their pixels (LevelMesh::ssdm).
 // Home's chart only.
 #include "engine/vk_engine/internal.h"
+#include "engine/jobs.h"
 #include <chrono>
 #include <future>
 #include "engine/vk_engine/state/rock_formations.h"
@@ -495,7 +496,7 @@ void VulkanEngine::rockf_tops_poll() {
     std::vector<Item> items;
     items.reserve(in_win.size());
     for (size_t idx : in_win) items.push_back({ &rockf::kit()[size_t(I[idx].piece)].lod[1], rockf::transform(I[idx]), I[idx].why == 8 || I[idx].look >= 2 });      // (the sandstone's slickrock and cliff walls: bare, no grass on them)
-    job = std::async(std::launch::async, [items = std::move(items), N, T, org, n_in = in_win.size()]() {
+    job = std::async(std::launch::async, [items = std::move(items), N, T, org, n_in = in_win.size()]() { jobs::Background bg;
     std::vector<float> P(size_t(N) * N * 2, 0.0f);
     for (const Item& it : items) {
         const game::LevelMesh& m = *it.m;

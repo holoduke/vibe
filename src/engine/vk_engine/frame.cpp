@@ -285,9 +285,9 @@ void VulkanEngine::draw(uint32_t img_index) {
 void VulkanEngine::pose_characters_for_frame() {
     current_frame_view_ = compute_frame_view();
     if (flashlight_on_) flash_pos_ = player_eye_drawn_ + flash_off_;   // ride on the interpolated eye (the camera's, except in third person: tps.cpp)
-    update_player_body(last_frame_dt_);
+    { CPU_SCOPE("+pose-player"); update_player_body(last_frame_dt_); }
     mp_pose_avatars(last_frame_dt_);       // the other players (multiplayer)
-    npc_tick(last_frame_dt_);              // the station's people and the traffic (npc_world.cpp)
+    { CPU_SCOPE("+pose-npc"); npc_tick(last_frame_dt_); }            // the station's people and the traffic (npc_world.cpp)
     corpses_update(last_frame_dt_);        // the fallen (ragdoll.cpp)
     blood_update(last_frame_dt_);          // drops, splats, pools, bleeding wounds (npc_hits.cpp; was in npc_tick, which can return early)
     water_bodies_tick(last_frame_dt_);     // loose things in the water (water_fx.cpp)
@@ -447,7 +447,7 @@ void VulkanEngine::record_shadow_passes(FrameData& frame) {
         scatter_.instance_count > 0;   // scatter.vert samples it every frame
     if (sun_shadow_needed && (frame_number_ & 1) == 0) {       // (every other frame: see update_sun_shadow_light_vp's call)
         prims::prim_switch(frame.command_buffer, prims::kSunMap);
-        render_sun_shadow_pass(frame.command_buffer);
+        { CPU_SCOPE("+rec-sunmap"); render_sun_shadow_pass(frame.command_buffer); }
         prims::prim_stop(frame.command_buffer);
     }
     prof_mark(frame.command_buffer, "sun_shadow_map");
@@ -455,16 +455,18 @@ void VulkanEngine::record_shadow_passes(FrameData& frame) {
     // plants' shadow maps and the colour pass must all move a leaf by the same wind (the colour
     // pass tests depth EQUAL - when these ran after the pre-pass, leaves near a moving car
     // dropped out in grey specks).
-    grass_trail_update(frame.command_buffer);   // where people and cars have just been, for the plants (grass_trail.cpp)
-    wind_fluid_update(frame.command_buffer);    // the air people and cars stir up, for the plants (wind_fluid.cpp)
+    { CPU_SCOPE("+rec-sims");
+    { CPU_SCOPE("+sim-trail"); grass_trail_update(frame.command_buffer); }   // where people and cars have just been, for the plants (grass_trail.cpp)
+    { CPU_SCOPE("+sim-wind"); wind_fluid_update(frame.command_buffer); }    // the air people and cars stir up, for the plants (wind_fluid.cpp)
     prof_mark(frame.command_buffer, "trail_wind");
-    water_sim_update(frame.command_buffer);     // the wind sea's cascades, the ripple field (water_sim.cpp)
+    { CPU_SCOPE("+sim-water"); water_sim_update(frame.command_buffer); }     // the wind sea's cascades, the ripple field (water_sim.cpp)
     prof_mark(frame.command_buffer, "water_sim");
-    water_solver_update(frame.command_buffer);  // the local shallow-water solver round the camera (water_solver.cpp)
+    { CPU_SCOPE("+sim-solver"); water_solver_update(frame.command_buffer); }  // the local shallow-water solver round the camera (water_solver.cpp)
     prof_mark(frame.command_buffer, "water_solver");
-    render_water_grid(frame.command_buffer);    // the open sea's projected grid, its depth picture - before any terrain pass reads it (water_grid.cpp)
+    { CPU_SCOPE("+sim-grid"); render_water_grid(frame.command_buffer); }    // the open sea's projected grid, its depth picture - before any terrain pass reads it (water_grid.cpp)
     prof_mark(frame.command_buffer, "water_grid");
-    render_clutter_shadow(frame.command_buffer);
+    { CPU_SCOPE("+sim-clutter"); render_clutter_shadow(frame.command_buffer); }
+    }
     prof_mark(frame.command_buffer, "clutter_shadow");
 
     // Batch the world-pass attachment transitions into a single
@@ -526,7 +528,7 @@ void VulkanEngine::record_shadow_passes(FrameData& frame) {
             .pDepthAttachment = &prepass_depth, .pStencilAttachment = nullptr,
         };
         vkCmdBeginRendering(frame.command_buffer, &prepass_ri);
-        render_world_depth_pass(frame.command_buffer);
+        { CPU_SCOPE("+rec-depth"); render_world_depth_pass(frame.command_buffer); }
         vkCmdEndRendering(frame.command_buffer);
     }
     prof_mark(frame.command_buffer, "depth_prepass");
@@ -958,7 +960,7 @@ void VulkanEngine::record_terrain_and_world(FrameData& frame) {
         vkCmdSetScissor(frame.command_buffer, 0, 1, &sc);
         render_terrain_raymarch_compose(frame.command_buffer);
     }
-    render_world(frame.command_buffer);
+    { CPU_SCOPE("+rec-colour"); render_world(frame.command_buffer); }
     vkCmdEndRendering(frame.command_buffer);
     // The pre-pass depth copy has done its job for this frame (ground and
     // grass marches). Overwrite it with the FINISHED depth - ground, castle

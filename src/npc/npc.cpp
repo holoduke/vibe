@@ -134,7 +134,8 @@ struct Agent {
     float leave = 0.0f;
     // ---- THE CROWD (npc/crowd.h): what it is afraid of and how it shows it
     Mood mood = Mood::Calm; uint8_t manner = 0;
-    float fear = 0.0f, since = 1e9f, mood_t = 0.0f;    // fear 0..1, seconds since the last threat it heard, seconds in this mood
+    float fear = 0.0f, since = 1e9f, mood_t = 0.0f;    // fear 0..1, seconds since the last threat that held it up, seconds in this mood
+    float afraid_t = 0.0f, close_t = 1e9f, stuck_t = 0.0f, numb = 0.0f;      // seconds not calm, since a close threat (crowd::worn_out), running without getting anywhere, used to it (only a close threat counts)
     glm::vec3 threat{0.0f};                            // where that was
     glm::vec3 safe{0.0f}; bool free_run = false;       // fleeing: where to (along `route` first, or straight over the land)
     uint32_t body = 0; int ring = -1; float stay = 0.0f;      // gathering: round which body, at which place of its ring, how long yet
@@ -216,6 +217,7 @@ struct World::Impl {
     std::vector<Obstacle> obstacles;         // the players' cars (set_obstacles)
     // ONE SPACE FOR EVERY VEHICLE (npc/vehicle_space.h; set_space): this world's cars in it, the guard in drive()
     VehicleSpace* space = nullptr;
+    std::vector<glm::vec3> vs_prev;          // (people's places before the step: keep_out_of_vehicles)
     uint32_t vs_key_of(const Agent& c) const { return vs_key(VSys::Traffic, uint32_t(&c - agents.data())); }
     VBox vs_box_of(const Agent& c) const {
         return vs_box(vs_key_of(c), c.pos, c.yaw, kCarKind[car_kind(c.look)].half_l * kVsBodyL, kCarKind[car_kind(c.look)].half_w * kVsBodyW, c.speed,
@@ -247,16 +249,23 @@ struct World::Impl {
         if (!space) return;
         std::vector<const VBox*> nb;
         space->around(glm::vec2(a.pos.x, a.pos.z), 10.0f, nb);
-        for (int pass = 0; pass < 3; ++pass)      // (out of one can be into the next: two cars a metre apart)
+        // (out of one can be into the next: two cars a metre apart, or nose to tail with a hand's breadth between - out of
+        //  one by its end is into the other: after three rounds he is put out by their SIDES, past the row)
+        for (int pass = 0; pass < 6; ++pass)
         for (const VBox* o : nb) {
             if ((o->flags & kVsPerson) || (vs_sys(o->key) == VSys::Traffic && a.pose == Pose::Walk) || (o->key == vs_key(VSys::Traffic, uint32_t(a.car < 0 ? 0xFFFFFF : a.car))) || (a.cm_bus >= 0 && o->key == vs_key(VSys::Traffic, uint32_t(a.cm_bus))) || std::abs(o->y - a.pos.y) > kVsHeight) continue;      // (this world's cars: keep_apart does that for walkers - not for runners; his own car and the bus he boards excepted)
             const glm::vec2 f = o->fwd(), r = o->right(), d = glm::vec2(a.pos.x, a.pos.z) - o->c;
             const float lx = glm::dot(d, r), lz = glm::dot(d, f), hw = o->hw + 0.30f, hl = o->hl + 0.30f;      // (his half width 0.22 and a little: between two cars parked 2.8 m apart there is room for him)
             if (std::abs(lx) >= hw || std::abs(lz) >= hl) continue;
-            const glm::vec2 out = (hw - std::abs(lx) < hl - std::abs(lz)) ? r * ((lx < 0.0f ? -1.0f : 1.0f) * (hw - std::abs(lx)))
+            const glm::vec2 out = (pass >= 3 || hw - std::abs(lx) < hl - std::abs(lz)) ? r * ((lx < 0.0f ? -1.0f : 1.0f) * (hw - std::abs(lx)))
                                                                          : f * ((lz < 0.0f ? -1.0f : 1.0f) * (hl - std::abs(lz)));
             a.pos.x += out.x; a.pos.z += out.y;
         }
+        // (no room there - a gap between cars too narrow for him: he does not go in, he stays where he was before this step;
+        //  his own ways round - the stall rule - take him on another way)
+        auto in_any = [&](glm::vec3 p) { for (const VBox* o : nb) if (!(o->flags & kVsPerson) && o->key != vs_key(VSys::Traffic, uint32_t(a.car < 0 ? 0xFFFFFF : a.car)) && !(a.cm_bus >= 0 && o->key == vs_key(VSys::Traffic, uint32_t(a.cm_bus))) && vs_gap(vs_box(0, p, a.yaw, 0.22f, 0.22f), *o) < -0.04f) return true; return false; };
+        const size_t i = size_t(&a - agents.data());
+        if (in_any(a.pos) && i < vs_prev.size() && !in_any(vs_prev[i])) { a.pos.x = vs_prev[i].x; a.pos.z = vs_prev[i].z; a.speed = 0.0f; a.walk_v = 0.0f; }
     }
     struct ObsAt { glm::vec3 pos{0.0f}; float s = 0.0f, goff = 0.0f; bool near_road = false; };
     std::map<uint32_t, ObsAt> obs_at;        // ... and where along the road each was found last
@@ -281,7 +290,8 @@ struct World::Impl {
     std::vector<BodyAt> bodies;
     std::vector<glm::vec3> make_room;
     float clock = 0.0f;                      // seconds of steps
-    glm::vec3 eval_pos{0.0f}; float eval_t = -1e9f;          // the last threat heard in full (a burst's next rounds only add to it)
+    struct Src { glm::vec3 p; float t0, full, last; };      // where threats came from lately (crowd_threats: a burst, a gun that goes on)
+    std::vector<Src> srcs;
     int n_threats = 0, n_probes = 0;
     std::vector<std::pair<glm::vec3, float>> falls;      // where kill() made a Fall lately, and when (a body found there then is not one more)
     Rng crng;                                // the crowd's own chances (a world nobody shoots in is step for step what it was)
@@ -2372,7 +2382,10 @@ struct World::Impl {
                 if (arrived) { a.at_node = a.route.back(); a.route.pop_back(); there = a.route.empty(); }
             } else if (a.free_run) there = crowd_run_free(a, a.safe, dt, v);
             else there = true;
-            if (there) { a.speed = a.walk_v = 0.0f; a.pose = Pose::Stand; crowd_set(a, Mood::Hide); }
+            // (held up - a car, a wall, a crowd in a doorway - for kFleeStuck s: it hides where it is)
+            a.stuck_t = a.speed < 0.4f ? a.stuck_t + dt : 0.0f;
+            if (a.stuck_t > crowd::kFleeStuck) { there = true; clog << "person " << int(&a - agents.data()) << " cannot run on: hides where it is\n"; }
+            if (there) { a.speed = a.walk_v = 0.0f; a.pose = Pose::Stand; a.route.clear(); a.free_run = false; a.stuck_t = 0.0f; crowd_set(a, Mood::Hide); }
             break; }
         case Mood::Gather: {
             const BodyAt* b = body_of(a.body);
@@ -2409,12 +2422,22 @@ struct World::Impl {
             ++n_threats;
             const bool gun = t.kind == ThreatKind::Shot || t.kind == ThreatKind::Blast;
             if (gun) for (BodyAt& b : bodies) if (glm::distance(b.pos, t.pos) < 200.0f) b.last_shot = clock;
-            // (a burst: the next rounds from the same place only keep the fear up - no new hearing for each)
-            if (t.kind == ThreatKind::Shot && clock - eval_t < 0.8f && glm::distance(t.pos, eval_pos) < 10.0f) {
-                for (Agent& a : agents) if (a.kind == Kind::Person && a.fear > 0.05f && glm::distance(a.threat, t.pos) < 12.0f) { a.since = 0.0f; a.fear = std::min(1.0f, a.fear + 0.02f); }
+            // WHERE IT COMES FROM (one source: the same place within 10 m, heard again within 3 s). A burst's next
+            // rounds within 0.8 s of the last full hearing only keep the fear up - no new hearing for each - and a
+            // source that has gone on for kBurstHold s frightens only those it is close to (kFlee): got used to.
+            Src* src = nullptr;
+            for (Src& s : srcs) if (glm::distance(s.p, t.pos) < 10.0f && clock - s.last < 3.0f) { src = &s; break; }
+            if (!src) { srcs.push_back({ t.pos, clock, -1e9f, clock }); src = &srcs.back(); }
+            src->last = clock;
+            const bool old_burst = clock - src->t0 > crowd::kBurstHold;
+            if (t.kind == ThreatKind::Shot && clock - src->full < 0.8f) {
+                if (!old_burst)
+                    for (Agent& a : agents) if (a.kind == Kind::Person && a.fear > 0.05f && glm::distance(a.threat, t.pos) < 12.0f) { a.since = 0.0f; a.fear = std::min(1.0f, a.fear + 0.02f); }
                 continue;
             }
-            eval_t = clock; eval_pos = t.pos;
+            src->full = clock;
+            // (a blast high in the sky - flak, a rocket's stage - makes people look up, not run)
+            const bool air = t.kind == ThreatKind::Blast && ground_h && t.pos.y - ground_h(t.pos.x, t.pos.z) > crowd::kAirBurst;
             const float reach = t.kind == ThreatKind::Blast ? 2500.0f : t.kind == ThreatKind::Shot ? 1200.0f : t.kind == ThreatKind::Crash ? 300.0f : 80.0f;
             std::vector<std::pair<float, int>> near;
             for (size_t i = 0; i < agents.size(); ++i) {
@@ -2430,11 +2453,14 @@ struct World::Impl {
                 const glm::vec3 ear = a.pos + glm::vec3(0.0f, 1.6f, 0.0f);
                 // (the nearest 48 are asked what is between; further ones are taken as half hidden)
                 const float loss = !hearing ? 0.0f : k < 48 ? (++probes, hearing(t.pos, ear)) : 10.0f;
-                const float f = crowd::fear_of(t.kind, t.loud, glm::distance(ear, t.pos), loss);
-                if (f < 0.01f) continue;
+                float f = crowd::fear_of(t.kind, t.loud, glm::distance(ear, t.pos), loss);
+                if (air) f = std::min(f, crowd::kCrashMax);
+                if (old_burst && f < crowd::kFlee) continue;          // (a gun that has gone on for long: only who it is close to is frightened anew)
+                if (f < 0.01f || !crowd::rearms(a.fear, f) || (a.numb > 0.0f && f < crowd::kFlee)) continue;      // (much weaker than the fear it has, or worn out lately: got used to)
                 ++heard;
                 const glm::vec3 was = a.threat;
                 a.fear = crowd::add_fear(a.fear, f); a.since = 0.0f; a.threat = t.pos;
+                if (f >= crowd::kFlee) { a.close_t = 0.0f; a.numb = 0.0f; }      // (close: it counts, used to it or not)
                 const Mood m = crowd::react(a.fear, a.mood == Mood::Gather ? Mood::Calm : a.mood);
                 if (m != a.mood && !(a.mood == Mood::Gather && m == Mood::Calm)) crowd_set(a, m);
                 else if (a.mood == Mood::Flee && a.taken && glm::distance(was, t.pos) > 15.0f) crowd_flee(a);      // (from somewhere else now)
@@ -2455,6 +2481,7 @@ struct World::Impl {
             clog << "threat " << kKind[int(t.kind) & 3] << " at (" << int(t.pos.x) << ", " << int(t.pos.z) << "): " << near.size() << " within " << int(reach) << " m, " << heard << " frightened, " << probes << " probes, " << spooked << " drivers spooked\n";
         }
         threats_in.clear();
+        srcs.erase(std::remove_if(srcs.begin(), srcs.end(), [&](const Src& s) { return clock - s.last > 3.0f; }), srcs.end());
     }
     // Fear spreads, falls; moods follow.
     void crowd_tick(float dt) {
@@ -2465,7 +2492,7 @@ struct World::Impl {
             for (size_t i = 0; i < agents.size(); ++i) if (agents[i].mood == Mood::Flee && agents[i].taken && agents[i].fear > 0.3f && agents[i].speed > 1.5f) run.push_back(int(i));
             for (int r : run)
                 for (Agent& o : agents) {
-                    if (&o == &agents[size_t(r)] || o.mood == Mood::Flee || o.mood == Mood::Hide || !crowd_can(o)) continue;
+                    if (&o == &agents[size_t(r)] || o.mood == Mood::Flee || o.mood == Mood::Hide || !crowd_can(o) || o.numb > 0.0f) continue;
                     const float d = glm::distance(o.pos, agents[size_t(r)].pos);
                     const float f = crowd::spread(agents[size_t(r)].fear, d);
                     if (f <= o.fear + 0.05f) continue;
@@ -2476,12 +2503,18 @@ struct World::Impl {
         }
         for (Agent& a : agents) {
             if (a.kind != Kind::Person) continue;
-            if (a.mood == Mood::Calm && a.fear <= 0.0f) continue;
+            if (a.mood == Mood::Calm && a.fear <= 0.0f) { a.numb = std::max(0.0f, a.numb - dt); a.afraid_t = 0.0f; continue; }
             if (!crowd_can(a)) { a.mood = Mood::Calm; a.fear = 0.0f; a.taken = false; a.body = 0; a.ring = -1; continue; }
-            a.since += dt; a.mood_t += dt;
+            a.since += dt; a.mood_t += dt; a.close_t += dt; a.numb = std::max(0.0f, a.numb - dt);
+            a.afraid_t = (a.mood == Mood::Calm || a.mood == Mood::Gather) ? 0.0f : a.afraid_t + dt;
             a.fear = crowd::decay(a.fear, dt, a.since);
             if (a.fear < 0.01f) a.fear = 0.0f;
             Mood n = crowd::next_mood(a.mood, a.fear, a.mood_t, false);
+            // (WORN OUT: afraid long enough with nothing close - calm, whatever else it still hears)
+            if (crowd::worn_out(a.afraid_t, a.close_t)) {
+                clog << "person " << int(&a - agents.data()) << " (" << role_name(a.role) << ") worn out after " << int(a.afraid_t) << " s " << mood_name(a.mood) << ": calm\n";
+                a.fear = 0.0f; n = Mood::Calm; a.numb = crowd::kNumb;
+            }
             if (a.mood == Mood::Gather) { a.stay -= dt; if (a.stay <= 0.0f || !body_of(a.body)) { n = Mood::Calm; a.looked = a.body; } }      // (looked: it does not come back to the same body)
             if (n != a.mood) {
                 crowd_set(a, n);
@@ -2541,9 +2574,23 @@ struct World::Impl {
         build_things();
         peds.swap(peds_next); peds_next.clear(); all_w = walkers; all_w.insert(all_w.end(), peds.begin(), peds.end());
         for (const Agent& a : agents) vs_publish(a);              // (where each car stands now: npc/vehicle_space.h)
+        if (space) {                                              // (somebody the guard kept a vehicle - any system's - from touching steps off its way)
+            std::vector<std::pair<uint32_t, uint32_t>> as;
+            space->take_asides(0u, uint32_t(agents.size()), as);
+            for (const auto& [pk, vk] : as) {
+                Agent& o = agents[vs_index(pk)];
+                const VBox* v = space->get(vk);
+                if (!v || o.kind != Kind::Person || o.hidden || o.aside > 0.0f || o.pose == Pose::Sit || o.act != 0) continue;
+                const float lat = glm::dot(glm::vec2(o.pos.x, o.pos.z) - v->c, v->right());
+                o.aside_dir = lat >= 0.0f ? v->right() : -v->right();
+                o.aside_go = std::max(0.0f, v->hw + 0.7f - std::abs(lat));
+                o.aside = 5.0f;
+            }
+        }
         for (Agent& a : agents) if (a.kind == Kind::Car) { step_car(a, kStep); vs_publish(a); }
         step_commute();
         wake_zones();
+        if (space) { vs_prev.resize(agents.size()); for (size_t i = 0; i < agents.size(); ++i) vs_prev[i] = agents[i].pos; }      // (where everybody stood before this step: keep_out_of_vehicles)
         crowd_threats(); crowd_tick(kStep); crowd_gather();      // (THE CROWD)
         for (Agent& a : agents) if (a.kind == Kind::Person) step_person(a, kStep);
         // (and once more when everybody has moved: somebody who got up from a seat, or out of a

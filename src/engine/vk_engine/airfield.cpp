@@ -23,6 +23,7 @@
 // VIBE_LOG_AIRFIELD=1 (streaming, aircraft phases), VIBE_AIRFIELD_JET_SOON=1 (the first
 // departure after 3 s), VIBE_AIRFIELD_SEARCH=1 (where the field could go: below).
 #include "engine/vk_engine/internal.h"
+#include "engine/jobs.h"
 #include "engine/vk_engine/state/airfield.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/airfield.h"
@@ -457,7 +458,7 @@ void VulkanEngine::airfield_poll() {
             std::vector<glm::vec4> stands(A.stands.begin() + std::min<ptrdiff_t>(airfield_flyable_count(), ptrdiff_t(A.stands.size())), A.stands.end());
             const float lift = A.jet_lift;
             std::vector<game::MeshGroup> mouth = A.mouth;
-            A.job = std::async(std::launch::async, [base, stands, lift, mouth]() mutable {
+            A.job = std::async(std::launch::async, [base, stands, lift, mouth]() mutable { jobs::Background bg;
                 std::vector<game::MeshGroup> g = game::load_mesh_groups("assets/airfield/airfield.mesh");
                 for (auto& m : g) af_dress(m.mesh, m.name, base);
                 for (auto& m : mouth) { af_dress(m.mesh, m.name, glm::vec3(0.0f)); g.push_back(std::move(m)); }      // (the road's last stretch: world positions already)

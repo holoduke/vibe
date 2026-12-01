@@ -123,6 +123,10 @@ public:
     void mark_in_way(uint32_t key) { in_way_.insert(key); }
     bool in_way(uint32_t key) const { return in_way_.count(key) != 0; }
     void clear_marks() { in_way_.clear(); }
+    // STEP ASIDE: somebody on foot the guard kept a vehicle from touching is asked to step off its way (the guard
+    // notes it: may_move). Each system takes the asks for its own people (keys from vs_key(People, lo) to below hi):
+    // (the person's key, the vehicle's key).
+    void take_asides(uint32_t lo, uint32_t hi, std::vector<std::pair<uint32_t, uint32_t>>& out);
 
     // ---- checks: every pair of vehicles (not people) whose outlines overlap deeper than `depth`.
     int overlaps(std::vector<std::pair<uint32_t, uint32_t>>* out = nullptr, float depth = 0.05f) const;
@@ -144,6 +148,7 @@ private:
     std::unordered_map<int64_t, std::vector<int>> grid_;
     std::unordered_map<uint32_t, float> blocked_;
     std::unordered_set<uint32_t> in_way_;
+    mutable std::unordered_map<uint32_t, uint32_t> asides_;      // (person -> the vehicle he is in the way of)
     std::vector<glm::vec3> eyes_;
     std::vector<glm::vec2> eye_dirs_;
 };

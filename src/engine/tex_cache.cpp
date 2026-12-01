@@ -1,5 +1,6 @@
 // Run-time texture cache: BC7 copies of the RGBA8 textures the game makes (see tex_cache.h).
 #include "engine/tex_cache.h"
+#include "engine/jobs.h"
 
 #include "engine/log.h"
 #include "engine/tex_pack.h"
@@ -181,6 +182,7 @@ void run_job(Job& j) {
 }
 
 void worker() {
+    jobs::LowPriority lp;      // (writing the cache never takes a core from the frame - jobs.h)
 #ifdef _WIN32
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 #endif

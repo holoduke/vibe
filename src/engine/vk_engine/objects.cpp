@@ -32,6 +32,7 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/jobs.h"
 #include "engine/vk_engine/part_lod.h"
 #include "engine/object_field.h"
 #include "engine/frustum.h"
@@ -305,7 +306,7 @@ void VulkanEngine::objects_poll() {
             L.pending = L.field.missing(e2, 48);
             if (!L.pending.empty()) {
                 // (the worker: fill is a pure function of the cell; the kinds' table by value)
-                L.job = std::async(std::launch::async, [cells = L.pending, fill = L.fill, kinds = O.kinfo, cm = L.field.cell_m]() {
+                L.job = std::async(std::launch::async, [cells = L.pending, fill = L.fill, kinds = O.kinfo, cm = L.field.cell_m]() { jobs::Background bg;
                     std::vector<objf::Cell> out(cells.size());
                     for (size_t i = 0; i < cells.size(); ++i) {
                         out[i].c = cells[i];

@@ -65,6 +65,7 @@ void VulkanEngine::mp_update(float dt) {
     ls.px = player_.position.x; ls.py = player_.position.y; ls.pz = player_.position.z;
     ls.vx = player_.velocity.x; ls.vy = player_.velocity.y; ls.vz = player_.velocity.z;
     ls.yaw = player_.yaw; ls.pitch = player_.pitch; ls.crouch = player_.crouch_factor;
+    tps_net_aim(ls.yaw, ls.pitch);          // (third person: the body's own aim - toward what the crosshair is on - not the camera's; tps.cpp)
     // A respawn is told as such (one state long), so nobody slides the body across the map.
     // (held for a moment: states go out 30 times a second, this runs every frame)
     if (glm::length(player_.position - mp_->last_sent_pos) > net::kTeleportDistance + 0.1f * glm::length(player_.velocity)) mp_->teleport_hold = 0.12f;

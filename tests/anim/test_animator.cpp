@@ -501,6 +501,39 @@ TEST_CASE("animator: planted feet do not slide; locks let go in the air and at s
     CHECK(any == 0);
 }
 
+TEST_CASE("animator: standing, a turn of the facing is followed by the hips and the feet step round", "[anim][animator]") {
+    fx::SetFixture f;
+    const Rig& rig = f.set.runtime->rig();
+    auto stance_twist = [&](const CharacterAnimator& a) {      // degrees: the line between the feet against the hips' right
+        const glm::vec3 st = glm::vec3(a.model()[size_t(rig[Role::RightFoot])][3]) - glm::vec3(a.model()[size_t(rig[Role::LeftFoot])][3]);
+        const glm::vec3 hr = glm::mat3(a.model()[size_t(rig[Role::Hips])]) * glm::vec3(1.0f, 0.0f, 0.0f);
+        return std::abs(std::atan2(st.z * hr.x - st.x * hr.z, st.x * hr.x + st.z * hr.z)) * 57.29578f;
+    };
+    auto turn = [](float t, game::PlayerInput&, Sim& s, CharacterAnimationInput&) {
+        if (t >= 1.0f && t < 1.25f) s.p.yaw += 6.0f / 60.0f;              // 90 degrees in a quarter second
+    };
+    for (int on = 0; on < 2; ++on) {
+        CharacterAnimator a(f.set);
+        a.tuning.turn_in_place = on == 1;
+        Sim sim;
+        Watch w(f.set);
+        float most_legs = 0.0f;
+        bool stepped = false;
+        run(sim, a, w, 3.0f, turn, k60, [&](const CharacterAnimationInput&) {
+            most_legs = std::max(most_legs, std::abs(a.legs_yaw()));
+            stepped = stepped || a.stepping(0) || a.stepping(1);
+        });
+        INFO("turn in place " << on << ": stance twist " << stance_twist(a) << " deg, legs left behind at most " << most_legs << " rad");
+        if (on) {
+            CHECK(most_legs > 0.5f);                          // the hips were left behind at first ...
+            CHECK(std::abs(a.legs_yaw()) < 0.05f);            // ... and caught up
+            CHECK(stepped);
+            CHECK(stance_twist(a) < 20.0f);                   // the feet are square under the hips again
+        }
+        CHECK(w.max_ang_rate < 40.0f);
+    }
+}
+
 TEST_CASE("animator: feet follow a slope and a moving platform", "[anim][animator]") {
     fx::SetFixture f;
     const Rig& rig = f.set.runtime->rig();
@@ -855,6 +888,7 @@ TEST_CASE("animator: a hit makes the torso give and come back; the aim is not th
         in.first_person = own;
         in.hit_seq = 0;
         CharacterAnimator a(f.set);
+        if (std::getenv("TEST_NO_FP_MOTION")) a.tuning.fp_motion = 0.0f;
         for (int i = 0; i < 60; ++i) a.update(in);
         const glm::vec3 head0(a.model()[size_t(rig[Role::Head])][3]);
         const glm::vec3 aim0 = a.muzzle_direction();

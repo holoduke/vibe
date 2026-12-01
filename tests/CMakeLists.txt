@@ -26,12 +26,15 @@ add_executable(vibe_tests
     test_static_cells.cpp
     test_mesh_lod.cpp
     test_object_field.cpp
+    test_jobs.cpp
     test_asset_pack.cpp
     test_gpu_particles.cpp
     test_weather_surface.cpp
+    test_ragdoll_joints.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/mesh_lod.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/water_course.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/log.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/jobs.cpp
 )
 
 target_link_libraries(vibe_tests PRIVATE

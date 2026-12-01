@@ -15,6 +15,7 @@
 // VIBE_REGION_NEW=1.
 
 #include "engine/vk_engine/internal.h"
+#include "engine/jobs.h"
 #include "engine/vk_engine/state/regions.h"
 #include "engine/vk_engine/state/terrain_patches.h"
 #include "engine/globe.h"
@@ -341,7 +342,7 @@ void VulkanEngine::regions_update() {
                     S.job_active = true;
                     const region::Store store = S.store;
                     const sector::Id id = best->id;
-                    S.job = std::async(std::launch::async, [store, id]() {
+                    S.job = std::async(std::launch::async, [store, id]() { jobs::Background bg;
                         const auto ts = std::chrono::steady_clock::now();
                         RegionState::Read out;
                         auto t = std::make_shared<region::Tile>();

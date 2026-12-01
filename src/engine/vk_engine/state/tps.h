@@ -18,10 +18,24 @@ struct VulkanEngine::TpsState {
     float     ads = 0.0f;                 // aiming down the sights, 0..1 eased: the camera comes in closer
     // where the crosshair is: the first thing the ray from the camera meets beyond the body
     glm::vec3 aim_point{0.0f};
-    // which way the body faces (it turns to the aim when aiming or shooting, else to where it goes)
-    float     body_yaw = 0.0f;
+    // ... and as the body aims at it: the same ray, its depth eased (log of the distance, a
+    // critically damped spring) so a jump of the distance - past a wall's edge - is no pop
+    glm::vec3 aim_smooth{0.0f};
+    float     depth_log = 0.0f, depth_v = 0.0f;
+    bool      depth_set = false;
+    // the aim's angles from the eye to aim_smooth (world), critically damped springs
+    float     aim_yaw = 0.0f, aim_yaw_v = 0.0f, aim_pitch = 0.0f, aim_pitch_v = 0.0f;
+    bool      aim_set = false;
+    // which way the hips face: they stay while the chest twists to the aim (up to kTurnAt), then
+    // turn in place to it; when moving they go to the aim (aiming) or the way the body goes
+    float     body_yaw = 0.0f, body_yaw_v = 0.0f;
     bool      body_yaw_set = false;
-    float     aim_w = 0.0f;               // 0..1: how far the body is turned to the aim (its pitch follows)
+    bool      turning = false;            // a turn in place is under way
+    float     aim_w = 0.0f, aim_w_v = 0.0f;   // 0..1: how far the body is on the aim (a spring)
+    float     out_yaw = 0.0f, out_pitch = 0.0f;   // the aim the body was given this frame (world yaw = hips + twist): sent to the others
+    // VIBE_TEST_TPS_AIM=<pitch>,<yaw> (degrees): the view held there, the hips on the starting yaw, aiming
+    bool      test_aim = false;
+    float     test_pitch = 0.0f, test_yaw = 0.0f, test_base = 0.0f;
     uint32_t  shot_seq = 0;               // body_shot_seq_ last seen
     double    shot_t = -1e9;              // when the last shot was fired (s)
     // the body as it is drawn: another player's draw path (draw_viewmodel with mp_->draw), our own palette

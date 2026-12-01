@@ -948,6 +948,21 @@ float VulkanEngine::people_ground(float x, float z) const {
         gh = std::max(gh, glm::mix(p.h0, p.h1, t));
     }
     if (float dh = 0.0f; highway::deck(x, z, dh) && dh < land + 1.2f) gh = std::max(gh, dh);
+    // A BUS STOP'S PAVED STRIP (2026-12-01, the owner: "when I shoot people they sometimes fall half
+    // into the ground, for example at the bus stop"). The strip is drawn (tools/bus/make_bus.py stop():
+    // 9 m along the kerb, 3.4 m back from it, its top 0.14 m over the kerb point, the kerb stone 0.16)
+    // and the NPC world stands its people on it (npc.cpp stop_floor) - but it was in no ground the
+    // physics knew: a body shot there lay on the land 0.14 m under the paving, half in it.
+    if (npc_) {
+        glm::vec3 kerb; float yaw = 0.0f;
+        for (int i = 0; npc_->bus_stop(i, kerb, yaw); ++i) {
+            const float dx = x - kerb.x, dz = z - kerb.z;
+            if (dx * dx + dz * dz > 36.0f) continue;
+            const float along = dx * std::sin(yaw) - dz * std::cos(yaw);       // (along the kerb: the stop's forward)
+            const float back = dx * std::cos(yaw) + dz * std::sin(yaw);        // (away from the road: its right)
+            if (std::abs(along) < 4.5f && back > -0.16f && back < 3.4f) gh = std::max(gh, kerb.y + (back < 0.0f ? 0.16f : 0.14f));
+        }
+    }
     return gh;
 }
 
@@ -1232,6 +1247,9 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                     for (size_t j = 0; j < i && !taken; ++j)
                         taken = glm::distance(glm::vec3(jeep_all_[j]->st.body[3]) * glm::vec3(1.0f, 0.0f, 1.0f),
                                               glm::vec3(parking_bays_[bay].x, 0.0f, parking_bays_[bay].z)) < 1.0f;
+                    // (nor where an NPC car stands or somebody walks just now - one stood on a man crossing the car
+                    //  park: the shared space, vehicle_space_world.cpp. The bay's yaw turns the body, a View's the other way.)
+                    if (!taken) { const glm::vec4 b = parking_bays_[bay]; taken = !vspace_free(glm::vec3(b.x, world_ground_height(b.x, b.z, rt_.water_level, 9), b.z), -b.w, 2.6f, 1.1f); }
                     if (!taken) break;
                     bay = (bay + 1) % parking_bays_.size();
                 }
@@ -1259,6 +1277,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             for (const auto& a : world_.aabbs)                    // (a slab it stands on: the apron)
                 if (p.x > a.min.x && p.x < a.max.x && p.z > a.min.z && p.z < a.max.z && a.max.y > p.y && a.max.y < p.y + 1.0f) p.y = a.max.y;
             car_settle(*jeep_all_[i], p, yaw);        // (on its four wheels: the bay may slope)
+            if (static const bool lo = std::getenv("VIBE_LOG_OVERLAP") != nullptr; lo) log::infof("[overlap] player car %zu put in its bay at (%.1f, %.1f) at frame %d%s", i, p.x, p.z, int(frame_number_), vspace_free(p, -yaw, 2.6f, 1.1f) ? "" : " - NOT FREE");
         }
     }
     cars_collide(dt);                       // (the other cars are solid to this one, and what is struck moves: CARS STRIKE CARS, below)

@@ -994,7 +994,7 @@ TEST_CASE("npc: commuters drive to work, park, go in, come out and drive home", 
     REQUIRE(w.commute_count().total == 24);
     run(w, 2400.0f);
     const npc::World::CommuteCount n = w.commute_count();
-    INFO(w.commute_census());     
+    INFO(w.commute_census());
     INFO(w.commute_log());
     REQUIRE(w.sane());
     REQUIRE(n.trips >= 4);                              // (cars came home: they got there, parked, and back)
@@ -1154,5 +1154,48 @@ TEST_CASE("npc crowd: a shot scatters the site's people, they calm down; a body 
     run(w, 0.5f);
     REQUIRE(w.crowd_count().gathering == 0);
     REQUIRE(w.crowd_count().bodies == 0);
+    REQUIRE(w.sane());
+}
+
+// NOBODY IS AFRAID FOR EVER (the owner, 2026-12-01): a weak noise heard again and again does not climb to
+// panic or hold the fear up; a burst holds it for a while only; afraid long with nothing close: worn out.
+TEST_CASE("crowd rules: far noise again and again is got used to; nobody is afraid for ever", "[npc][crowd]") {
+    using namespace npc::crowd;
+    float f = 0.0f;
+    for (int k = 0; k < 500; ++k) f = add_fear(f, 0.3f);           // (a far gun, a crash on the road, over and over)
+    REQUIRE(f < kHide);
+    REQUIRE_FALSE(rearms(0.9f, 0.3f));
+    REQUIRE(rearms(0.9f, 0.95f));
+    REQUIRE(rearms(1.0f, kFlee));                                  // (close shots hold it while they go on)
+    REQUIRE_FALSE(rearms(0.6f, 0.44f));                            // (flak in the sky over somebody already afraid)
+    REQUIRE(worn_out(kFearMax + 1.0f, kCloseQuiet + 1.0f));
+    REQUIRE_FALSE(worn_out(kFearMax + 1.0f, 5.0f));                 // (still being shot at, near)
+    REQUIRE_FALSE(worn_out(30.0f, 1e9f));
+    REQUIRE(fear_of(npc::ThreatKind::Blast, kBlastDb, 1500.0f, 0.0f) < kHide);          // (a bomb 1.5 km off: look up)
+    REQUIRE(fear_of(npc::ThreatKind::Blast, kBlastDb, 200.0f, 0.0f) >= kFlee);         // (200 m: run)
+}
+
+TEST_CASE("npc crowd: ten minutes - shots early, then far shots, a gun that keeps firing far off and flak in the sky: all calm 3 min after the last close shot", "[npc][crowd]") {
+    npc::World w;
+    REQUIRE(w.load_site_text(kSite, glm::vec3(0.0f)));
+    w.set_road(ring_road());
+    w.set_ground([](float, float) { return 0.0f; }, [](float, float) { return true; });
+    w.populate(7);
+    run(w, 60.0f);
+    auto shoot = [&](glm::vec3 p, npc::ThreatKind k, float db) { npc::Threat t; t.pos = p; t.kind = k; t.loud = db; w.threat(t); };
+    for (int k = 0; k < 5; ++k) { shoot(glm::vec3(-6.0f, 0.0f, 4.0f), npc::ThreatKind::Shot, npc::crowd::kShotDb); run(w, 3.0f); }      // (close shots, a few seconds apart)
+    REQUIRE(w.crowd_count().fleeing + w.crowd_count().hiding >= 3);
+    // then ten minutes of noise that is not close: a gun 400 m off firing in bursts all the time, flak 300 m up,
+    // a crash on the road now and then
+    int worst_after = 0;
+    for (int s = 0; s < 600; ++s) {
+        if (s % 2 == 0) shoot(glm::vec3(400.0f, 0.0f, -50.0f), npc::ThreatKind::Shot, npc::crowd::kShotDb);
+        if (s % 7 == 0) shoot(glm::vec3(100.0f, 300.0f, 200.0f), npc::ThreatKind::Blast, npc::crowd::kBlastDb);
+        if (s % 23 == 0) shoot(glm::vec3(60.0f, 0.0f, 0.0f), npc::ThreatKind::Crash, npc::crowd::kCrashDb);
+        run(w, 1.0f);
+        if (s >= 180) { const npc::World::CrowdCount c = w.crowd_count(); worst_after = std::max(worst_after, c.fleeing + c.hiding + c.alert); }
+    }
+    INFO(w.crowd_log());
+    REQUIRE(worst_after == 0);
     REQUIRE(w.sane());
 }
