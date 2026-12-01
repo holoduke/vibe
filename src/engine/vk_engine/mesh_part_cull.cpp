@@ -399,8 +399,19 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
     static const bool no_part_lod = std::getenv("VIBE_NO_PART_LOD") != nullptr;
     const bool fade_on = !no_fade && !no_part_lod && S.bfrag_depth != VK_NULL_HANDLE;
     const auto& parts = mesh_parts_now();
-    for (const CastleMeshGpu* gp : parts) {
+    const auto& groups = mesh_part_groups();
+    // (group by group - castle_mesh.cpp mesh_part_groups: a group out of view, or all of it too small to draw, is
+    //  not walked. A part lies inside its group's box, so it is no bigger and no nearer than the box.)
+    for (const MeshPartGroup& G : groups) {
+      if (n >= PartCullState::kCap) break;
+      if (!aabb_visible(fv.frustum, G.bmin, G.bmax)) continue;
+      if (!mesh_lod_off && !G.keep) {
+          const float gd = std::max(glm::distance(fv.eye_pos, glm::clamp(fv.eye_pos, G.bmin, G.bmax)), 0.5f);
+          if (0.5f * glm::length(G.bmax - G.bmin) * (lod_scale / gd) < 1.5f * lod_px) continue;
+      }
+      for (uint32_t gi = G.first; gi < G.first + G.count; ++gi) {
         if (n >= PartCullState::kCap) break;
+        const CastleMeshGpu* gp = parts[gi];
         const CastleMeshGpu& g = *gp;
         if (g.tex_albedo == -3) continue;                                                     // (glass: the glass pass)
         if (g.imp_frame == frame_number_) continue;                                           // (its group's far card: part_impostor.cpp)
@@ -540,14 +551,19 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
         g.cull_frame = frame_number_;
         ++n;
     }
+    }
 
     // ---- The sun map's casters (on the frames it is drawn: record_shadow_passes) ----
     uint32_t ns = 0;
     const bool shadow_frame = (frame_number_ & 1) == 0;
     if (shadow_frame) {
         const Frustum lf = extract_frustum(sun_->shadow_light_vp);
-        for (const CastleMeshGpu* gp : parts) {
+        for (const MeshPartGroup& G : groups) {
+          if (ns >= PartCullState::kCap) break;
+          if (!aabb_visible(lf, G.bmin, G.bmax)) continue;
+          for (uint32_t gi = G.first; gi < G.first + G.count; ++gi) {
             if (ns >= PartCullState::kCap) break;
+            const CastleMeshGpu* gp = parts[gi];
             const CastleMeshGpu& g = *gp;
             if (g.tex_albedo == -3) continue;
             if (scl_->ready && g.cl_part >= 0 && size_t(g.cl_part) < scl_->parts.size()) continue;
@@ -568,6 +584,7 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
             g.shadow_slot = ns;
             g.shadow_frame = frame_number_;
             ++ns;
+        }
         }
     }
     if (lg && frame_number_ % 120 == 0) {

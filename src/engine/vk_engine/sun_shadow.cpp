@@ -464,7 +464,11 @@ void VulkanEngine::render_sun_shadow_pass(VkCommandBuffer cmd) {
                 // draw_castle_meshes' depth-only shadow branch - glass skipped, the sun's cluster
                 // selection for clustered parts - minus the parts too small to show in the map).
                 VkDeviceSize off = 0;
-                for (const CastleMeshGpu* gp : mesh_parts_now()) {
+                const auto& parts_list = mesh_parts_now();
+                for (const MeshPartGroup& G : mesh_part_groups()) {
+                  if (!aabb_visible(light_frustum, G.bmin, G.bmax)) continue;      // (group by group: castle_mesh.cpp mesh_part_groups)
+                  for (uint32_t gi = G.first; gi < G.first + G.count; ++gi) {
+                    const CastleMeshGpu* gp = parts_list[gi];
                     const CastleMeshGpu& g = *gp;
                     if (which != 3 && !(which & (mesh_part_moves(gp) ? 2 : 1))) continue;
                     if (!aabb_visible(light_frustum, g.bmin, g.bmax)) continue;
@@ -486,6 +490,7 @@ void VulkanEngine::render_sun_shadow_pass(VkCommandBuffer cmd) {
                     else if (!cached && part_cull_draw(cmd, gp, true)) {}
                     else
                         vkCmdDrawIndexed(cmd, g.mesh.index_count, 1, 0, 0, 0);
+                }
                 }
             }
             if (which & 2) {

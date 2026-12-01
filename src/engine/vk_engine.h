@@ -2155,6 +2155,12 @@ private:
     std::vector<std::pair<int, std::vector<CastleMeshGpu>>> site_retired_;
     std::vector<const CastleMeshGpu*> mesh_parts_now_;
     const std::vector<const CastleMeshGpu*>& mesh_parts_now();
+    // The list is made once a frame (mesh_parts_frame_), in groups of neighbours that stand together, each with
+    // the box round its parts (castle_mesh.cpp): a pass tests a group's box before it walks its parts.
+    struct MeshPartGroup { uint32_t first = 0, count = 0; glm::vec3 bmin{0.0f}, bmax{0.0f}; bool keep = false; };      // (keep: a lamp among them - never "too small")
+    std::vector<MeshPartGroup> mesh_part_groups_;
+    uint64_t mesh_parts_frame_ = ~0ull;
+    const std::vector<MeshPartGroup>& mesh_part_groups();
     // Of mesh_parts_now: the parts that can move (aircraft, cars, cockpit, bus), sorted - kept out of
     // the cached sun shadows (sun_shadow.cpp, ground_sun.cpp) and of the TLAS's still-caster bit 0x40.
     std::vector<const CastleMeshGpu*> mesh_parts_moving_;
