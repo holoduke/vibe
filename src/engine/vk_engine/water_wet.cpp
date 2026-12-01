@@ -50,7 +50,7 @@ void water_wet_fill(SceneUBO& d) {
     d.water_wet = glm::vec4(float(bits), growth, 0.25f, 0.15f);
     static const bool no_lift = wet_env_on("VIBE_NO_FOAM_LIFT"), no_glint = wet_env_on("VIBE_NO_LAMP_GLINT"),
                       no_frox = wet_env_on("VIBE_NO_WATER_FROXEL");
-    d.water_grid = glm::vec4(s_grid_active ? 1.0f : 0.0f, no_lift ? 0.0f : 0.24f, no_glint ? 0.0f : 1.0f, no_frox ? 0.0f : 1.0f);
+    d.water_grid = glm::vec4(s_grid_active ? 1.0f : 0.0f, no_lift ? 0.0f : 0.09f, no_glint ? 0.0f : 1.0f, no_frox ? 0.0f : 1.0f);
 }
 
 } // namespace vibe

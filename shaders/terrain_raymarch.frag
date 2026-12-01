@@ -730,6 +730,22 @@ float wg_hit(vec3 ro, vec3 rd) {
     ivec2 sz = textureSize(u_sea_grid, 0);
     float zg = texelFetch(u_sea_grid, clamp(ivec2(uv * vec2(sz)), ivec2(0), sz - 1), 0).r;
     if (zg <= 0.0) return -1.0;
+    // BETWEEN the picture's texels (2026-12-01): the nearest texel alone gave every pixel that fell in it
+    // one distance - a wave's face seen from the front, where the distance changes fast from texel to
+    // texel, stood in flat patches with hard edges ("banding"). The stored value (near / distance) is
+    // linear on the screen for a flat piece of surface, so the four texels round the place are blended -
+    // where all four are sea and of about one distance (not across a crest's outline against far water).
+    {
+        vec2 f = uv * vec2(sz) - 0.5;
+        ivec2 i0 = ivec2(floor(f));
+        vec2 w = f - vec2(i0);
+        float a = texelFetch(u_sea_grid, clamp(i0, ivec2(0), sz - 1), 0).r;
+        float b = texelFetch(u_sea_grid, clamp(i0 + ivec2(1, 0), ivec2(0), sz - 1), 0).r;
+        float c2 = texelFetch(u_sea_grid, clamp(i0 + ivec2(0, 1), ivec2(0), sz - 1), 0).r;
+        float d = texelFetch(u_sea_grid, clamp(i0 + ivec2(1, 1), ivec2(0), sz - 1), 0).r;
+        float lo = min(min(a, b), min(c2, d)), hi = max(max(a, b), max(c2, d));
+        if (lo > 0.0 && hi < lo * 1.12) zg = mix(mix(a, b, w.x), mix(c2, d, w.x), w.y);
+    }
     return (kWgNear / zg) / max(dot(vec3(pc.mvp[0][3], pc.mvp[1][3], pc.mvp[2][3]), rd), 1e-4);
 }
 // The foam's lift on the open sea (m, for the cascades' weight 1): up to water_grid.y where the
@@ -743,8 +759,7 @@ float wt_foam_lift(vec2 p, float foot) {
         if (k > 0.001) fold += k * textureLod(u_ww_grad, vec3(p / L, float(i)), 0.0).z;
     }
     float f = clamp(fold, 0.0, 1.0);
-    f *= f;
-    return scene.water_grid.y * f * f;
+    return scene.water_grid.y * f * f * (3.0 - 2.0 * f);      // (a rounded swelling, as water_grid.vert: the fourth power stood in points)
 }
 #include "terrain_rm_bake.glsl"   // The baked ground texture: its pictures and the read of them
 #include "ground_sun_cache.glsl"  // the ground's cached sun visibility: still objects' shadows on far ground (ground_sun.cpp)

@@ -38,7 +38,7 @@ void water_grid_set_active(bool on);     // (water_wet.cpp: the scene block's wa
 
 namespace {
 constexpr float kNear = 0.05f;           // (terrain_raymarch.frag wg_hit: keep the two the same)
-constexpr int   kCellPx = 4;             // grid cell, pixels (2026-11-28: was 8 - the crests were flat facets between vertices 8 px apart, "blocky waves")
+static const int kCellPx = std::getenv("VIBE_SEA_GRID_PX") ? std::max(1, std::atoi(std::getenv("VIBE_SEA_GRID_PX"))) : 2;      // grid cell, pixels (2026-11-28: 8 -> 4, the crests were flat facets, "blocky waves"; 2026-12-01: 4 -> 2 - a steep wave's face seen from the front was still facets; VIBE_SEA_GRID_PX=n to compare)
 constexpr int   kBorder = 2;             // stretched cells beyond the sides and the bottom
 struct Grid {
     VkImage        image = VK_NULL_HANDLE;

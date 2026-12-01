@@ -110,13 +110,22 @@ void main() {
                 float k = 1.0 - smoothstep(0.03, 0.12, foot / L);
                 if (k <= 0.001) continue;
                 d += k * textureLod(u_ww_disp, vec3(xz / L, float(i)), 0.0).xyz;
-                fold += k * textureLod(u_ww_grad, vec3(xz / L, float(i)), 0.0).z;
+                if (i < 2 || scene.water_fft.y < 1.5)      // (the lift from the two long cascades, as the hit's wt_foam_lift - VIBE_OLD_SEA=1: all four)
+                    fold += k * textureLod(u_ww_grad, vec3(xz / L, float(i)), 0.0).z;
             }
             h += fft_k * d.y;
             dxz = fft_k * d.xz;
             // THE FOAM'S LIFT: where the cascades fold over (whitecaps) the surface stands up to
             // water_grid.y m higher - the foam is a body, not only a colour.
-            h += fft_k * scene.water_grid.y * pow(clamp(fold, 0.0, 1.0), 4.0);
+            // (2026-12-01: a ROUNDED swelling - smoothstep of the fold - and 9 cm, not the fold's fourth
+            //  power at 24 cm: that stood every whitecap up as a POINT, the sea near a beach was a field
+            //  of spikes.)
+            float fo = clamp(fold, 0.0, 1.0);
+            h += fft_k * scene.water_grid.y * fo * fo * (3.0 - 2.0 * fo);
+            // IN SHALLOW WATER THE CRESTS ARE NOT PINCHED: the sideways (choppy) displacement is what
+            // sharpens a crest, and over a bed 1 - 2 m down the short waves stood as teeth. A third of it
+            // at the beach, all of it from 10 m of water.
+            dxz *= mix(0.3, 1.0, smoothstep(1.5, 10.0, dep));
         }
         P = vec3(xz.x + dxz.x, wl + h + su_h, xz.y + dxz.y);
     }
