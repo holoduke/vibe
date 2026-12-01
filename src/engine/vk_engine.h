@@ -2425,6 +2425,13 @@ private:
     void      shop_parts(std::vector<const CastleMeshGpu*>& out) const;
     bool      shop_owns(const CastleMeshGpu* g) const;
     void      shop_destroy();
+    // Garden and house plants (vk_engine/garden_world.cpp, state/garden.h, engine/garden.h): the
+    // buildings' planters and pots (.col lines) planted with the foliage generator's garden archetypes.
+    struct GardenState;
+    GardenState* garden_ = nullptr;
+    bool      garden_line(const char* line, glm::vec3 base);           // a .col line: true if it was a planter / pot / plant
+    void      garden_instances(std::vector<VegInstance>& out) const;   // appends them as vegetation instances
+    void      garden_destroy();
     // The airfield north of the river (vk_engine/airfield.cpp, state/airfield.h; its ground: engine/
     // airfield.h): the model streamed in near it, its colliders and lights, the aircraft based there.
     struct AirfieldState;

@@ -32,6 +32,7 @@ TAU = 2.0 * math.pi
 RNG = random.Random(11)
 
 G = {}; COL = []; LIGHTS = []; LIGHTS_IN = []; SHELTERS = []; NOGRASS = []; PADS = []      # (LIGHTS_IN: the rooms' ceiling lamps - they light the rooms by day too)
+PLANTERS = []; POTS = []     # beds and pots the game plants (src/engine/garden.h): (x0, y0, x1, y1, soil z, inside, style), (kind, x, y, soil z, radius, inside)
 
 CONC, WOOD, GLASS, ROOF, STEEL, WALL, FLOOR = 'o_concrete', 'o_wood', 'o_glass', 'o_roof', 'o_steel', 'o_wall', 'o_floor'
 ASPH, PAVER, BLACK, WHITE, LIGHT, SEAT, FABRIC, PLANT, SOIL, DOOR, CHROME = 'g_asphalt', 'g_paver', 'o_black', 'o_white', 'o_light', 'g_seat', 'o_fabric', 'o_plant', 'o_soil', 'g_door', 'g_chrome'
@@ -113,11 +114,11 @@ def glass_y(y, x0, x1, z0, z1, n):
     COL.append(((min(x0, x1), y - 0.06, z0), (max(x0, x1), y + 0.06, z1)))
 
 
-def plant(x, y, z, h=1.3):
+def plant(x, y, z, h=1.3, inside=True):
+    """A black pot. Its plant is the game's (src/engine/garden.h): written to houses.col as a pot line."""
     cyl(BLACK, (x, y, z), (x, y, z + 0.42), 0.22, 10); cyl(SOIL, (x, y, z + 0.40), (x, y, z + 0.43), 0.2, 10)
-    for k in range(7):
-        a = TAU * k / 7 + RNG.uniform(-0.3, 0.3); r = RNG.uniform(0.08, 0.3)
-        ball(PLANT, (x + r * math.cos(a), y + r * math.sin(a), z + 0.5 + h * RNG.uniform(0.3, 0.9)), RNG.uniform(0.16, 0.26), sz=1.5)
+    POTS.append(('any', x, y, z + 0.43, 0.2, inside))
+    for k in range(7 * 4): RNG.random()      # (the draws the old green balls took: what follows stays where it was)
 
 
 def sofa(x, y, z, along_y=True, n=3):
@@ -221,7 +222,7 @@ def villa(X, Y, k):
         quad2(WOOD, (x1 + 1.9, ly, F0 + 0.30), (x1 + 1.9, ly + 0.7, F0 + 0.30), (x1 + 1.45, ly + 0.7, F0 + 0.85), (x1 + 1.45, ly, F0 + 0.85))
         for lx in (x1 + 2.0, x1 + 3.6): box(BLACK, (lx, ly + 0.05, F0), (lx + 0.05, ly + 0.65, F0 + 0.22))
         COL.append(((x1 + 1.45, ly, F0), (x1 + 3.7, ly + 0.7, F0 + 0.5)))
-    plant(x1 + 4.1, y0 + 0.8, F0, 1.1); plant(x1 + 4.1, y1 - 0.8, F0, 1.1)
+    plant(x1 + 4.1, y0 + 0.8, F0, 1.1, inside=False); plant(x1 + 4.1, y1 - 0.8, F0, 1.1, inside=False)
     # ---- THE PRIVATE PARKING: a paved pad south of the house under a timber-and-steel carport, a number on a post
     px0, px1, py0, py1 = x0 + 1.6, x0 + 5.4, y0 - 6.4, y0 - 0.4
     box(PAVER, (px0, py0, -0.3), (px1, py1, 0.10)); PADS.append((px0, py0, px1, py1, 0.10, 0.10)); NOGRASS.append((px0 - 0.3, py0 - 0.3, px1 + 0.3, py1 + 0.3))
@@ -236,9 +237,7 @@ def villa(X, Y, k):
     # the drive: from the pad south to the lane
     box(ASPH, (px0 + 0.3, LANE_Y1, -0.3), (px1 - 0.3, py0, 0.10)); PADS.append((px0 + 0.3, LANE_Y1, px1 - 0.3, py0, 0.10, 0.10)); NOGRASS.append((px0, LANE_Y1, px1, py0))
     # a hedge along the north and west sides of the plot
-    for i in range(int((W + 6.0) / 0.9)):
-        hx = x0 - 1.4 + 0.9 * i
-        ball(PLANT, (hx, y1 + 1.6, 0.55), 0.62, sz=1.0, seg=7, rings=4)
+    PLANTERS.append((x0 - 1.8, y1 + 1.1, x0 + W + 4.6, y1 + 2.1, 0.0, False, 'hedge'))      # (clipped by the game: garden.h)
     COL.append(((x0 - 1.8, y1 + 1.1, 0.0), (x0 + W + 4.6, y1 + 2.1, 1.1)))
 
 
@@ -280,6 +279,8 @@ with open(os.path.join(OUT, 'houses.col'), 'w') as f:
     for (a0, b0, a1, b1, top) in SHELTERS: f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (min(a0, a1), -max(b0, b1), max(a0, a1), -min(b0, b1), top))
     for (a0, b0, a1, b1) in NOGRASS: f.write('nograss %.3f %.3f %.3f %.3f\n' % (min(a0, a1), -max(b0, b1), max(a0, a1), -min(b0, b1)))
     for (a0, b0, a1, b1, h0, h1) in PADS: f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (min(a0, a1), -max(b0, b1), max(a0, a1), -min(b0, b1), h0, h1))
+    for (a0, b0, a1, b1, z, inside, style) in PLANTERS: f.write('planter %.3f %.3f %.3f %.3f %.3f %s %s\n' % (min(a0, a1), -max(b0, b1), max(a0, a1), -min(b0, b1), z, 'in' if inside else 'out', style))
+    for (kind, x, y, z, r, inside) in POTS: f.write('pot %s %.3f %.3f %.3f %.3f %s\n' % (kind, x, z, -y, r, 'in' if inside else 'out'))
 
 col = bpy.data.collections.new('houses'); bpy.context.scene.collection.children.link(col)
 for g, v in G.items():

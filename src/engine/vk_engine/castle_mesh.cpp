@@ -293,6 +293,7 @@ void VulkanEngine::destroy_castle_meshes() {
     hw_objects_destroy();
     rockf_destroy();
     shop_destroy();
+    garden_destroy();
     airfield_destroy();
     quarry_destroy();
     objects_destroy();

@@ -627,10 +627,82 @@ struct Gen {
         }
     }
 
+    // ---- Clumps (5 rosette, 6 stems): garden and house plants (eztree.h PlantClump) ----
+    // Where a stalk leaves the soil: round the clump's foot, the outer ones further out.
+    glm::vec3 foot_at(float az, float f) {
+        const float r = o.clump.foot * std::sqrt(glm::clamp(f, 0.0f, 1.0f)) * rr(0.6f, 1.0f);
+        return glm::vec3(std::cos(az) * r, 0.0f, std::sin(az) * r);
+    }
+    void grow_rosette() {
+        const PlantClump& c = o.clump;
+        const glm::vec3 Y(0.0f, 1.0f, 0.0f);
+        glm::vec3 crown(0.0f);
+        float foot = 1.0f;
+        if (c.stem > 0.0f) {                         // a palm's stem: the crown sits on its top
+            Axis a = mk(glm::vec3(0.0f), Y, c.stem, c.stem_r, 0, 4, 8, 0.0f);
+            a.wander = 0.05f; a.tip = 0.8f; a.cap = true;
+            crown = grow_axis(a).back().origin;
+            foot = 0.25f;
+        }
+        const int n = std::max(c.stalks, 1);
+        float gold = rng.u() * 6.2832f;
+        for (int k = 0; k < n; ++k) {
+            const float f = (float(k) + rng.u()) / float(n);          // young (middle, upright) .. old (outside, leaning)
+            gold += 2.39996f;
+            const float tilt = glm::mix(c.tilt0, c.tilt1, f) + rr(-0.10f, 0.10f);
+            glm::vec3 d = side_dir(Y, gold, std::max(tilt, 0.0f));
+            glm::vec3 p = crown + foot_at(gold, f) * foot;
+            const float len = c.stalk * rr(0.80f, 1.12f) * glm::mix(0.85f, 1.1f, f);
+            const float prio = pr(0.0f, 0.0f, 0.5f);
+            if (len > 0.02f) {
+                Axis a = mk(p, d, len, c.stalk_r * rr(0.8f, 1.2f), 1, 5, 4, prio);
+                a.sag = c.sag * f; a.lift = c.lift; a.wander = 0.06f; a.tip = 0.6f;
+                const auto s = grow_axis(a);
+                float r;
+                point_at(s, 1.0f, p, d, r);
+            }
+            // The blade: on from the stalk, turned out and a little down by blade_tilt.
+            glm::vec3 out(d.x, 0.0f, d.z);
+            out = glm::dot(out, out) < 1e-6f ? glm::vec3(std::cos(gold), 0.0f, std::sin(gold)) : glm::normalize(out);
+            glm::vec3 t = out - Y * 0.35f - d * glm::dot(out - Y * 0.35f, d);
+            if (glm::dot(t, t) > 1e-6f) d = glm::normalize(d * std::cos(c.blade_tilt) + glm::normalize(t) * std::sin(c.blade_tilt));
+            add_leaf(p, d, rr(-0.25f, 0.25f));
+        }
+    }
+    void grow_stems(float H) {
+        const PlantClump& c = o.clump;
+        const glm::vec3 Y(0.0f, 1.0f, 0.0f);
+        const int n = std::max(c.stalks, 1), leaves = std::max(o.leaf_count, 1);
+        float az = rng.u() * 6.2832f;
+        for (int j = 0; j < n; ++j) {
+            az += 6.2832f / float(n) + rr(-0.4f, 0.4f);
+            const float L = H * (j == 0 ? 0.97f : rr(0.62f, 0.9f));
+            Axis a = mk(foot_at(az, n > 1 ? 1.0f : 0.0f), side_dir(Y, az, rr(c.tilt0, c.tilt1)), L,
+                        c.stalk_r * (j == 0 ? 1.0f : 0.8f), 0, 8, 6, j == 0 ? 0.0f : pr(0.0f, 0.0f, 0.2f));
+            a.wander = 0.07f; a.lift = 0.12f; a.tip = 0.45f;
+            const auto s = grow_axis(a);
+            float gold = rng.u() * 6.2832f;
+            glm::vec3 p, d; float r;
+            const int nl = j == 0 ? leaves : std::max(leaves * 2 / 3, 2);
+            for (int k = 0; k < nl; ++k) {
+                const float f = glm::mix(c.leafy_from, 0.97f, (float(k) + rng.u()) / float(nl));
+                point_at(s, f, p, d, r);
+                gold += 2.39996f;
+                glm::vec3 ld = side_dir(d, gold, rr(0.75f, 1.15f) * glm::mix(1.0f, 0.6f, f));
+                ld.y -= c.sag * (1.0f - f);
+                add_leaf(p, ld, rr(-0.3f, 0.3f));
+            }
+            point_at(s, 1.0f, p, d, r);
+            add_leaf(p, d, rr(-0.3f, 0.3f));
+        }
+    }
+
     void run_habit(float H) {
         switch (o.habit.kind) {
             case 3:  grow_spruce(H); break;
             case 4:  grow_pine(H); break;
+            case 5:  grow_rosette(); break;
+            case 6:  grow_stems(H); break;
             default: grow_broadleaf(H); break;
         }
     }
@@ -736,7 +808,28 @@ game::LevelMesh& m, const EzTreeOptions& o, float max_detail, float target_heigh
     float top = 1e-3f;
     for (const auto& b : g.branches) for (const auto& s : b.sections) top = std::max(top, s.origin.y);
     for (const auto& l : g.leaves) top = std::max(top, l.origin.y);
-    const float sc = target_height / top;
+    if (o.leaf_blade != 0)          // (a blade is the plant's outline: a snake plant is all leaf)
+        for (const auto& l : g.leaves) top = std::max(top, (l.origin + l.q * glm::vec3(0.0f, l.size * 0.9f, 0.0f)).y);
+    // (a rosette is grown in metres and keeps its own size: garden.cpp sizes it by its measured height)
+    const float sc = o.habit.kind == 5 ? 1.0f : target_height / top;
+    // Topiary: the outline in metres (eztree.h clip) - negative inside.
+    const glm::vec3 ch = glm::vec3(o.clip_shape.x, 1.0f, o.clip_shape.z) * (0.5f * target_height);
+    const glm::vec3 cc(0.0f, 0.5f * target_height, 0.0f);
+    const float crnd = 0.28f * std::min(ch.x, std::min(ch.y, ch.z));
+    auto clip_d = [&](glm::vec3 p) {
+        if (o.clip == 1) {
+            const glm::vec3 q = glm::abs(p - cc) - (ch - glm::vec3(crnd));
+            return glm::length(glm::max(q, glm::vec3(0.0f))) + std::min(std::max(q.x, std::max(q.y, q.z)), 0.0f) - crnd;
+        }
+        return (glm::length((p - cc) / ch) - 1.0f) * std::min(ch.x, std::min(ch.y, ch.z));
+    };
+    auto clip_n = [&](glm::vec3 p) {
+        const float e = 0.01f;
+        const glm::vec3 n(clip_d(p + glm::vec3(e, 0, 0)) - clip_d(p - glm::vec3(e, 0, 0)),
+                          clip_d(p + glm::vec3(0, e, 0)) - clip_d(p - glm::vec3(0, e, 0)),
+                          clip_d(p + glm::vec3(0, 0, e)) - clip_d(p - glm::vec3(0, 0, e)));
+        return glm::dot(n, n) > 1e-12f ? glm::normalize(n) : glm::vec3(0.0f, 1.0f, 0.0f);
+    };
     // Priorities are compressed to 0..0.78: veg.vert grows an element over
     // detail - prio in (0.03 + 0.25 prio), so anything above ~0.78 never
     // reached full size even at full detail.
@@ -757,6 +850,9 @@ game::LevelMesh& m, const EzTreeOptions& o, float max_detail, float target_heigh
         std::vector<Section> ring;
         for (size_t i = 0; i < b.sections.size(); i += size_t(stride)) ring.push_back(b.sections[i]);
         if ((b.sections.size() - 1) % size_t(stride) != 0) ring.push_back(b.sections.back());
+        if (o.clip != 0)            // (topiary: a shoot ends where the shears met it)
+            for (size_t i = 1; i < ring.size(); ++i)
+                if (clip_d(ring[i].origin * sc) > -0.03f) { ring.resize(i + 1); ring[i].radius *= 0.5f; break; }
         if (ring.size() < 2) continue;
         const uint32_t base = uint32_t(m.verts.size());
         const float qp = qprio(sp(b.prio));
@@ -894,12 +990,189 @@ game::LevelMesh& m, const EzTreeOptions& o, float max_detail, float target_heigh
 
     // ---- Leaves: cards. A second, crossed card per leaf joins in at the
     // upper half of the detail range. ----
+    // The leaves in metres.
+    std::vector<Leaf> leaves;
+    leaves.reserve(g.leaves.size());
+    for (const Leaf& l : g.leaves) leaves.push_back({ l.origin * sc, l.q, l.size * sc, l.prio });
+    if (o.clip != 0) {
+        // TOPIARY: what grew past the outline is cut back onto it, what lies deep inside sees no
+        // light and is mostly bare; then the outline is covered with new growth facing out.
+        Rng cr{ o.seed * 2246822519u + 0x70C1u };
+        auto face_out = [&](glm::vec3 n) {
+            glm::vec3 t = glm::cross(n, glm::vec3(cr.random(1.0f, -1.0f), cr.random(1.0f, -1.0f), cr.random(1.0f, -1.0f)));
+            t = glm::dot(t, t) < 1e-6f ? glm::normalize(glm::cross(n, glm::vec3(1, 0, 0)) + glm::vec3(0, 1e-3f, 0)) : glm::normalize(t);
+            const glm::vec3 d = glm::normalize(t + n * cr.random(0.9f, 0.3f));         // the spray leans out of the surface
+            glm::vec3 x = glm::normalize(glm::cross(d, n) + glm::vec3(1e-5f, 0, 0));
+            return glm::normalize(glm::quat_cast(glm::mat3(x, d, glm::cross(x, d))));
+        };
+        const float inner = 0.30f * std::min(ch.x, std::min(ch.y, ch.z));
+        std::vector<Leaf> kept;
+        for (Leaf l : leaves) {
+            float d = clip_d(l.origin);
+            if (d < -inner) { if (cr.u() < 0.8f) continue; kept.push_back(l); continue; }
+            for (int it = 0; it < 3 && d > -0.04f; ++it) { l.origin -= clip_n(l.origin) * (d + 0.05f); d = clip_d(l.origin); }
+            if (l.origin.y < 0.04f) continue;
+            l.q = face_out(clip_n(l.origin));
+            l.size = o.clip_leaf * cr.random(1.15f, 0.85f);
+            kept.push_back(l);
+        }
+        // New growth over the outline (not its underside: it stands on the soil).
+        const float area = o.clip == 1 ? 4.0f * (ch.x * ch.y + ch.z * ch.y) * 2.0f + 4.0f * ch.x * ch.z
+                                       : 3.0f * 4.0f * 3.14159f * std::pow(ch.x * ch.y * ch.z, 2.0f / 3.0f);
+        const int shell = std::clamp(int(area / (o.clip_leaf * o.clip_leaf * 0.40f)), 24, 1400);
+        for (int k = 0; k < shell; ++k) {
+            glm::vec3 p;
+            if (o.clip == 1) {                       // a point on a face (top, or one of the four sides), by area
+                const float wt = 4.0f * ch.x * ch.z, wx = 4.0f * ch.z * ch.y, wz = 4.0f * ch.x * ch.y;
+                const float pick = cr.u() * (wt + 2.0f * wx + 2.0f * wz);
+                const float a = cr.random(1.0f, -1.0f), b = cr.random(1.0f, -1.0f);
+                if (pick < wt) p = cc + glm::vec3(a * ch.x, ch.y + 0.05f, b * ch.z);
+                else if (pick < wt + 2.0f * wx) p = cc + glm::vec3((pick < wt + wx ? 1.0f : -1.0f) * (ch.x + 0.05f), a * ch.y, b * ch.z);
+                else p = cc + glm::vec3(a * ch.x, b * ch.y, (pick < wt + 2.0f * wx + wz ? 1.0f : -1.0f) * (ch.z + 0.05f));
+            } else {
+                const float z = cr.random(1.0f, -0.85f), ph = cr.u() * 6.2832f, s = std::sqrt(std::max(0.0f, 1.0f - z * z));
+                p = cc + glm::vec3(std::cos(ph) * s, z, std::sin(ph) * s) * ch * 1.08f;
+            }
+            for (int it = 0; it < 4; ++it) p -= clip_n(p) * (clip_d(p) + 0.03f);
+            if (p.y < 0.05f) continue;
+            kept.push_back({ p, face_out(clip_n(p)), o.clip_leaf * cr.random(1.2f, 0.8f), cr.u() });
+        }
+        leaves.swap(kept);
+    }
+
+    // ---- Leaf blades: real geometry (material 6), both faces. Opaque, so before the cards' range. ----
+    if (o.leaf_blade != 0) {
+        Rng br{ o.seed * 3266489917u + 0xB1ADEu };
+        const glm::vec3 down(0.0f, -1.0f, 0.0f);
+        const int  rows_full = o.leaf_blade == 4 ? 7 : (o.leaf_blade == 2 ? 12 : 8);
+        const int  rows = max_detail > 0.6f ? rows_full : max_detail > 0.3f ? std::max(rows_full * 3 / 5, 3)
+                                                                            : (max_detail > 0.15f ? 3 : 2);
+        const bool fine = max_detail > 0.3f;
+        const float wexp = std::log(0.5f) / std::log(glm::clamp(o.blade_widest, 0.15f, 0.85f));
+        // Half width at t (0 base .. 1 tip), a share of the length.
+        auto half_w = [&](float t) {
+            const float a = 0.5f * o.blade_aspect;
+            switch (o.leaf_blade) {
+                case 2:  return a * std::pow(std::max(std::sin(kPi * std::pow(t, wexp)), 0.0f), 0.55f);                // a broad heart
+                case 3:  return a * std::sqrt(std::max(1.0f - std::pow(t, 5.0f), 0.0f)) * glm::mix(0.55f, 1.0f, glm::smoothstep(0.0f, 0.2f, t));
+                case 4:  return 0.012f;                                                                                  // (the rib; the leaflets below)
+                case 5:  return a * std::sqrt(std::max(1.0f - t * t, 0.0f));
+                default: return a * std::pow(std::max(std::sin(kPi * std::pow(t, wexp)), 0.0f), 0.8f);
+            }
+        };
+        auto vtx = [&](glm::vec3 p, glm::vec3 n, float w) { push(m, p, n, glm::clamp(w, 0.0f, 1.0f), 6.0f); };
+        // A strip of quads, both faces: rows of `cols` points across.
+        auto sheet = [&](const std::vector<glm::vec3>& P, const std::vector<glm::vec3>& N, const std::vector<float>& W,
+                         int nr, int nc, const std::vector<uint8_t>* gap) {
+            for (int side = 0; side < 2; ++side) {
+                const uint32_t base = uint32_t(m.verts.size());
+                for (size_t i = 0; i < P.size(); ++i) vtx(P[i], side ? -N[i] : N[i], W[i]);
+                for (int i = 0; i + 1 < nr; ++i)
+                    for (int j = 0; j + 1 < nc; ++j) {
+                        if (gap && (*gap)[size_t(i * (nc - 1) + j)]) continue;
+                        const uint32_t a = base + uint32_t(i * nc + j), b = a + 1, c = a + uint32_t(nc), d = c + 1;
+                        if (!side) m.idx.insert(m.idx.end(), { a, b, c, b, d, c });
+                        else       m.idx.insert(m.idx.end(), { a, c, b, b, c, d });
+                    }
+            }
+        };
+        for (const Leaf& l : leaves) {
+            if (sp(l.prio) * 0.3f > max_detail) continue;      // (blades stay longer than cards: a house plant is its leaves)
+            const float L = l.size;
+            glm::vec3 d = glm::normalize(l.q * glm::vec3(0, 1, 0));
+            glm::vec3 x = l.q * glm::vec3(1, 0, 0);
+            // (its face toward the sky: across stays level)
+            {
+                glm::vec3 lx = glm::cross(d, glm::vec3(0, 1, 0));
+                if (glm::dot(lx, lx) > 1e-4f) x = glm::normalize(glm::mix(glm::normalize(lx) * (glm::dot(lx, x) < 0.0f ? -1.0f : 1.0f), x, 0.25f));
+                x = glm::normalize(x - d * glm::dot(x, d));
+            }
+            if (glm::cross(x, d).y < 0.0f) x = -x;
+            const float w0 = glm::clamp(l.origin.y / std::max(target_height, 0.1f), 0.0f, 1.0f) * 0.5f + 0.08f;
+            const float twist = o.leaf_blade == 3 ? br.random(0.5f, -0.5f) : 0.0f;
+            // The midrib, bending down toward its tip.
+            std::vector<glm::vec3> rib(size_t(rows) + 1), rx(size_t(rows) + 1), rz(size_t(rows) + 1);
+            {
+                glm::vec3 p = l.origin, dd = d, xx = x;
+                const float step = L / float(rows);
+                const float bend = o.blade_droop * br.random(1.25f, 0.75f) / float(rows);
+                for (int i = 0; i <= rows; ++i) {
+                    rib[size_t(i)] = p; rx[size_t(i)] = xx; rz[size_t(i)] = glm::normalize(glm::cross(xx, dd));
+                    p += dd * step;
+                    glm::vec3 ax = glm::cross(dd, down);
+                    glm::quat rq = glm::angleAxis(twist / float(rows), dd);
+                    if (glm::dot(ax, ax) > 1e-6f) rq = glm::angleAxis(bend, glm::normalize(ax)) * rq;
+                    dd = glm::normalize(rq * dd); xx = glm::normalize(rq * xx);
+                }
+            }
+            const float cup = o.blade_cup * (o.leaf_blade == 3 ? 1.6f : 1.0f);
+            if (o.leaf_blade == 4) {
+                // A palm frond: the rib, and leaflets to both sides of it, drooping from it.
+                std::vector<glm::vec3> P, N; std::vector<float> W;
+                for (int i = 0; i <= rows; ++i)
+                    for (int j = -1; j <= 1; j += 2) {
+                        P.push_back(rib[size_t(i)] + rx[size_t(i)] * (float(j) * 0.012f * L)); N.push_back(rz[size_t(i)]);
+                        W.push_back(w0 + 0.6f * float(i) / float(rows));
+                    }
+                sheet(P, N, W, rows + 1, 2, nullptr);
+                const int pairs = fine ? 16 : 8;
+                for (int k = 0; k < pairs; ++k) {
+                    const float t = 0.10f + 0.88f * (float(k) + 0.5f) / float(pairs);
+                    const float fi = t * float(rows);
+                    const int i0 = std::min(int(fi), rows - 1);
+                    const float a = fi - float(i0);
+                    const glm::vec3 p0 = glm::mix(rib[size_t(i0)], rib[size_t(i0 + 1)], a);
+                    const glm::vec3 dd = glm::normalize(rib[size_t(i0 + 1)] - rib[size_t(i0)]);
+                    const glm::vec3 xx = glm::normalize(glm::mix(rx[size_t(i0)], rx[size_t(i0 + 1)], a));
+                    const float ll = L * 0.36f * std::pow(std::sin(kPi * glm::mix(0.12f, 0.92f, t)), 0.7f);
+                    const float lw = L * 0.022f;
+                    for (int s = -1; s <= 1; s += 2) {
+                        glm::vec3 ld = glm::normalize(xx * float(s) + dd * 0.55f + down * 0.35f);
+                        glm::vec3 lx = glm::normalize(glm::cross(glm::vec3(0, 1, 0), ld) + glm::vec3(1e-5f, 0, 0));
+                        glm::vec3 nz = glm::normalize(glm::cross(lx, ld)); if (nz.y < 0.0f) { nz = -nz; lx = -lx; }
+                        const glm::vec3 mid = p0 + ld * (ll * 0.45f) + down * (ll * 0.08f);
+                        const glm::vec3 tip = p0 + ld * ll + down * (ll * 0.3f);
+                        std::vector<glm::vec3> Pq = { p0, p0, mid - lx * lw, mid + lx * lw, tip, tip };
+                        std::vector<glm::vec3> Nq(6, nz);
+                        std::vector<float> Wq = { w0 + 0.6f * t, w0 + 0.6f * t, w0 + 0.7f * t, w0 + 0.7f * t, w0 + 0.8f * t, w0 + 0.8f * t };
+                        sheet(Pq, Nq, Wq, 3, 2, nullptr);
+                    }
+                }
+                continue;
+            }
+            // Across: the midrib, the middle of each half, the edges.
+            const int nc = fine ? 5 : 3;
+            const bool slits = o.leaf_blade == 2 && fine;
+            std::vector<glm::vec3> P, N; std::vector<float> W;
+            std::vector<uint8_t> gap(size_t(rows) * size_t(nc - 1), 0);
+            for (int i = 0; i <= rows; ++i) {
+                const float t = float(i) / float(rows);
+                const float hw = half_w(t) * L;
+                for (int j = 0; j < nc; ++j) {
+                    const float u = -1.0f + 2.0f * float(j) / float(nc - 1);
+                    const glm::vec3 xx = rx[size_t(i)], zz = rz[size_t(i)];
+                    P.push_back(rib[size_t(i)] + xx * (u * hw) + zz * (cup * u * u * hw));
+                    N.push_back(glm::normalize(zz - xx * (2.0f * cup * u)));
+                    W.push_back(w0 + 0.55f * t + 0.1f * std::abs(u));
+                }
+                // Monstera: slits from the edge in toward the rib, every third row of the middle.
+                if (slits && i < rows && i % 3 == 1 && t > 0.15f && t < 0.8f)
+                    for (int j = 0; j < nc - 1; ++j)
+                        if (j == 0 || j == nc - 2) gap[size_t(i * (nc - 1) + j)] = 1;
+            }
+            sheet(P, N, W, rows + 1, nc, slits ? &gap : nullptr);
+        }
+        leaves.clear();
+    }
+
+    // ---- Leaves: cards. A second, crossed card per leaf joins in at the
+    // upper half of the detail range. ----
     m.card_index_start = uint32_t(m.idx.size());
     m.card_cell = int(o.leaf_kind + 0.5f);
     const float mat = o.leaf_kind < 0.5f ? 7.0f : 8.0f + std::floor(o.leaf_kind + 0.5f);
-    for (const Leaf& l : g.leaves) {
-        const float size = l.size * sc;
-        const glm::vec3 origin = l.origin * sc;
+    for (const Leaf& l : leaves) {
+        const float size = l.size;
+        const glm::vec3 origin = l.origin;
         const int cards = o.leaf_double ? 2 : 1;
         for (int cIdx = 0; cIdx < cards; ++cIdx) {
             const float prio = cIdx == 0 ? l.prio : 0.5f + 0.5f * l.prio;

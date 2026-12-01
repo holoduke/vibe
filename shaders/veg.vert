@@ -219,7 +219,8 @@ void main() {
     // swaying crowns reproject correctly in TAA.
     float w = windW;
     vec3 wp_prev = wp;
-    if (w > 0.001 || (mat0 != 4 && mat0 != 5 && pc.emissive.w > 0.5)) {
+    // (a house plant indoors stands still: its phase is under -2.5 - garden_world.cpp)
+    if ((w > 0.001 || (mat0 != 4 && mat0 != 5 && pc.emissive.w > 0.5)) && !(I.rot_arch_phase.z < -2.5 && rock_tag > -0.5)) {
         // The game's foliage motion (veg_wind.glsl): branches, leaves, the wind field, and low
         // plants leaning away from who walks through them.
         float Hw = max(arch[uint(I.rot_arch_phase.y + 0.5)].y * 2.0 * s * ysq, 0.3);
@@ -286,7 +287,8 @@ void main() {
     // tree's own number in .a (0.05 .. 0.45; 0 = no seasonal colour: conifers, bark, rocks).
     {
         float species = arch[uint(I.rot_arch_phase.y + 0.5)].w;
-        if (species > 0.5 && species < 2.5 && (matRaw == 2 || matRaw == 3 || matRaw == 5 || matRaw == 7 || matRaw >= 9))
+        // (garden plants - phase under -0.5, garden_world.cpp - are evergreen: no seasonal colour)
+        if (species > 0.5 && species < 2.5 && I.rot_arch_phase.z > -0.5 && (matRaw == 2 || matRaw == 3 || matRaw == 5 || matRaw == 7 || matRaw >= 9))
             vEmissive.a = 0.05 + 0.40 * fract(sin(dot(I.pos_scale.xz, vec2(12.9898, 78.233))) * 43758.5453);
     }
     vUv         = vec2(windW, float(mat0));

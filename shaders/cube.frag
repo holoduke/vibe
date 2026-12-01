@@ -480,7 +480,7 @@ void main() {
         int vm = int(vUv.y + 0.5);
         if ((vm == 2 || vm == 3) && veg_leaf_cut(vObjectPos, vWorldPos, vNormal, scene.camera_pos.xyz)) discard;
         if (vm == 7) {
-            if (veg_crown_void(vObjectPos)) discard;      // (air between the boughs: veg_leaf.glsl; the same in veg_depth.frag)
+            if (vVegInfo.w > -0.5 && veg_crown_void(vObjectPos)) discard;      // (air between the boughs: veg_leaf.glsl; the same in veg_depth.frag. Not in a clipped garden shrub: phase < 0, garden_world.cpp)
             g_card_tex = texture(u_albedo[15], veg_card_uv(vObjectNormal.xy, vObjectNormal.z, 0.5 * max(fwidth(vObjectNormal.x), fwidth(vObjectNormal.y))), -0.7);
             if (g_card_tex.a < 0.33) discard;      // (the same cut as the depth pre-pass, veg_depth.frag: a pixel that one keeps and the other drops has depth but no surface - a bright speck)
         }
@@ -933,7 +933,7 @@ void main() {
         // undersides and the side away from the sun darker still.
         float crown = 1.0;
         vec3  crown_tint = vec3(1.0);
-        if (pc.grass_params.x > 0.5 && !g_veg_solid) {
+        if (pc.grass_params.x > 0.5 && !g_veg_solid && vVegInfo.w > -0.5) {      // (not a garden plant: no crown, its leaves are its shape - garden_world.cpp)
             float cd = distance(vWorldPos, scene.camera_pos.xyz);
             float n1 = br_noise(vObjectPos * 0.62 + 11.0);
             float n2 = br_noise(vObjectPos * 2.0 + 3.0);
@@ -963,7 +963,7 @@ void main() {
         } else if (pc.grass_params.x > 0.5) {
             albedo *= crown * crown_tint;
             float lk = 1.0 - smoothstep(70.0, 150.0, distance(vWorldPos, scene.camera_pos.xyz));
-            if (lk > 0.01) {
+            if (lk > 0.01 && vVegInfo.w > -0.5) {      // (a garden plant's blades are leaves already)
                 vec3 lh;
                 float ld = veg_leaf_cell(vObjectPos, lh);
                 N = normalize(N + (lh - 0.5) * (0.9 * lk));

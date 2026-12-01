@@ -368,6 +368,7 @@ void VulkanEngine::airfield_init() {
             paved_colliders(A.cols, b, p.x, p.z, q.x, q.z, h0, h1, -0.7f);      // (the paving is solid: the player stood on the dip 0.44 m under it - rocket.cpp paved_colliders)
         }
         else if (std::sscanf(line, "jet %f %f %f %f", &p.x, &p.y, &p.z, &t) == 4) A.stands.push_back(glm::vec4(b + p, t));
+        else garden_line(line, b);      // (the rooms' pot plants: garden_world.cpp)
     }
     std::fclose(fp);
     // The vehicles and the parked aircraft's gear (tools/airfield/make_vehicles.py): their colliders,
@@ -458,11 +459,10 @@ void VulkanEngine::airfield_poll() {
         if (d < kIn) {
             // (read and dressed on a worker: 160k triangles of text, about a second)
             const glm::vec3 base = A.base;
-            // (the first stands hold the flyable aircraft - pilot.cpp: live flights, not part of the parked model)
-            std::vector<glm::vec4> stands(A.stands.begin() + std::min<ptrdiff_t>(airfield_flyable_count(), ptrdiff_t(A.stands.size())), A.stands.end());
-            const float lift = A.jet_lift;
+            if (A.stands.size() > size_t(airfield_flyable_count()))
+                log::warnf("[airfield] %zu aircraft stands, %d flyable (net::kMaxPlanes): the rest stay empty", A.stands.size(), airfield_flyable_count());
             std::vector<game::MeshGroup> mouth = A.mouth;
-            A.job = std::async(std::launch::async, [base, stands, lift, mouth]() mutable { jobs::Background bg;
+            A.job = std::async(std::launch::async, [base, mouth]() mutable { jobs::Background bg;
                 std::vector<game::MeshGroup> g = game::load_mesh_groups("assets/airfield/airfield.mesh");
                 for (auto& m : g) af_dress(m.mesh, m.name, base);
                 for (auto& m : mouth) { af_dress(m.mesh, m.name, glm::vec3(0.0f)); g.push_back(std::move(m)); }      // (the road's last stretch: world positions already)
@@ -498,32 +498,8 @@ void VulkanEngine::airfield_poll() {
                         }
                     for (auto& t : trucks) { af_dress(t.mesh, t.name, base); g.push_back(std::move(t)); }
                 }
-                // the aircraft that stand here: pieces of the patrol aircraft's own model
-                GltfModel jet = load_gltf("assets/spacejet/scene.gltf");
-                if (!jet.primitives.empty()) {
-                    const glm::vec3 c = (jet.aabb_min + jet.aabb_max) * 0.5f, ext = jet.aabb_max - jet.aabb_min;
-                    const float s = 6.0f / std::max({ ext.x, ext.y, ext.z, 1e-3f }) * kJetScale;
-                    for (size_t pi = 0; pi < jet.primitives.size(); ++pi) {
-                        const GltfPrimitive& pr = jet.primitives[pi];
-                        game::MeshGroup mg; mg.name = "jet";
-                        game::LevelMesh& m = mg.mesh;
-                        for (const glm::vec4& st : stands) {
-                            const glm::mat4 M = glm::translate(glm::mat4(1.0f), glm::vec3(st) + glm::vec3(0.0f, (c.y - jet.aabb_min.y) * s + 0.02f + lift, 0.0f)) *     /* (on its landing gear: make_vehicles.py jet_gear) */
-                                                glm::rotate(glm::mat4(1.0f), -st.w, glm::vec3(0.0f, 1.0f, 0.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(s)) *
-                                                glm::translate(glm::mat4(1.0f), -c);
-                            const glm::mat3 N = glm::mat3(glm::rotate(glm::mat4(1.0f), -st.w, glm::vec3(0.0f, 1.0f, 0.0f)));
-                            const uint32_t i0 = uint32_t(m.verts.size());
-                            for (const Vertex& v : pr.vertices) m.verts.push_back({ glm::vec3(M * glm::vec4(v.position, 1.0f)), glm::normalize(N * v.normal), v.uv.x, v.uv.y });
-                            for (uint32_t ix : pr.indices) m.idx.push_back(i0 + ix);
-                        }
-                        m.tex_albedo = m.tex_normal = -1;
-                        m.tint = glm::vec3(pr.base_color); m.fallback = m.tint;
-                        m.relief = 0.0f;
-                        m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
-                        for (const auto& v : m.verts) { m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p); }
-                        if (!m.idx.empty()) g.push_back(std::move(mg));
-                    }
-                }
+                // (the aircraft that stand here are NOT in the model: every stand holds a flyable aircraft, a
+                //  live flight drawn painted in the model's own space - airfield_flyable_count, pilot.cpp)
                 // DETAIL BY DISTANCE: what is drawn only near (af_draw_dist) is cut into 128 m tiles, so that
                 // a tile far off can be left out and one off screen is culled (a material's group spans the field)
                 std::vector<game::MeshGroup> out;
@@ -787,11 +763,14 @@ void VulkanEngine::airfield_jets_tick(float dt) {
     log::infof("[airfield] aircraft %u lined up on runway 09", f.id);
 }
 
-// THE FLYABLE AIRCRAFT's stands (pilot.cpp): the first two of the field's (one if it has fewer than three).
+// THE FLYABLE AIRCRAFT's stands (pilot.cpp): EVERY stand of the field (up to net::kMaxPlanes, the
+// network's numbering). (2026-12-01, the owner: "jets outside the hangar are white and untextured. and
+// we cannot fly them" - only the first two were flyable; the rest were baked into the static model
+// in world space with no paint, as the paint (jet_livery, -9) is laid on in the model's own space.
+// Now every parked aircraft is a live flight: painted, shadowed, boardable, flown, replicated.)
 int VulkanEngine::airfield_flyable_count() const {
     if (!airfield_) return 0;
-    const size_t n = airfield_->stands.size();
-    return n >= 3 ? 2 : (n >= 1 ? 1 : 0);
+    return int(std::min<size_t>(airfield_->stands.size(), size_t(net::kMaxPlanes)));
 }
 // Where flyable aircraft `stand` stands: its middle (the model's, as a flight's pos), its nose, and how high
 // that middle is over the ground on its gear (the flight model's gear_h). False: no such stand.

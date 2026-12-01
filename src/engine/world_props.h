@@ -75,6 +75,9 @@ struct VegArchetype {
     bool riverside = false;          // river-bank scrub: planted along the river only (species 2)
     bool dead = false;               // a standing dead tree (a snag): one tree in forty is one, in place of a living one of its kind
     int  baked = -1;                 // rock sculpted + baked in Blender (tools/rocks): its number, else -1
+    int  garden = -1;                // a garden / house plant (garden.h Kind; species 2): placed only by the buildings' planters and pots
+    int  garden_variant = 0;
+    float garden_h = 0.0f, garden_w = 0.0f;      // (garden) the height it was grown to, and its clipped width (0: not clipped)
     game::LevelMesh lods[kVegLods];
     float radius = 1.0f;             // bounding-sphere radius (scale 1)
     float height = 1.0f;

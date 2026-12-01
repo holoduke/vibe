@@ -277,6 +277,7 @@ void VulkanEngine::finish_veg_replant(VegJobResult&& r) {
 
     // GPU side: the visible lists are laid out per archetype x LOD.
     veg_inst_cpu_ = std::move(inst);
+    garden_instances(veg_inst_cpu_);            // the buildings' planters and pots, as at start-up (garden_world.cpp)
     // Clustered rocks go to the end of the list, as at start-up (init_vegetation_data).
     if (cl_->pipeline) {
         const auto mid = std::stable_partition(veg_inst_cpu_.begin(), veg_inst_cpu_.end(), [&](const VegInstance& vi) {

@@ -74,6 +74,7 @@ void VulkanEngine::init_vegetation_data(const Heightmap& hm) {
     std::vector<collision::AABB> cols;
     WorldPropStats st{};
     veg_inst_cpu_ = place_vegetation(hm, &castle_road_, wp, veg_arch_, cols, st);
+    garden_instances(veg_inst_cpu_);                 // the buildings' planters and pots (garden_world.cpp)
     log::infof("[init] veg archetypes %.0f ms, placement %.0f ms",
                std::chrono::duration<double, std::milli>(tv1 - tv0).count(),
                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tv1).count());

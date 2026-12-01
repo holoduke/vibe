@@ -10,6 +10,7 @@
 #include "engine/gltf_loader.h"
 #include "engine/terrain.h"
 #include "engine/airfield.h"
+#include "engine/jet_roar.h"
 #include "engine/log.h"
 
 #include <algorithm>
@@ -177,6 +178,31 @@ void VulkanEngine::tick_spacejet(float dt) {
     if (spacejet_->meshes.empty()) { tick_jet_debris(dt); return; }
 
     airfield_jets_tick(dt);                  // (the airfield's own aircraft: lined up on its runway in turn - airfield.cpp)
+    // Test hook: VIBE_TEST_JET_PASS=<agl>[,<side m>[,<start m>]] - at frame 20 one patrol aircraft starts
+    // <start> m (default 3000) west of the player and flies due east past it at <agl> m over the ground,
+    // <side> m to the north of it: no AI turns, never shot down, not withdrawn with 'Aircraft' off. For the
+    // layers of a jet's sound by height and distance (engine/jet_roar.h; VIBE_LOG_JET_MIX=1).
+    static uint32_t test_pass_id = 0;
+    {
+        static float tp[3] = { -1.0f, 0.0f, 3000.0f };
+        static bool tp_read = false;
+        if (!tp_read) { tp_read = true; if (const char* e = std::getenv("VIBE_TEST_JET_PASS")) std::sscanf(e, "%f,%f,%f", &tp[0], &tp[1], &tp[2]); }
+        if (tp[0] >= 0.0f && test_pass_id == 0 && frame_number_ >= 20) {
+            const glm::vec3 eye = player_.eye_position(), dir(1.0f, 0.0f, 0.0f);
+            SpacejetFlight t{};
+            t.pos = eye - dir * tp[2] - glm::vec3(0.0f, 0.0f, tp[1]);
+            t.cruise_alt = tp[0];
+            t.pos.y = std::max(sample_terrain_height(t.pos.x, t.pos.z), rt_.water_level) + tp[0];
+            t.fwd = dir; t.up = glm::vec3(0.0f, 1.0f, 0.0f); t.speed = 115.0f;
+            t.mode = JetMode::Egress; t.target = t.pos + dir * 60000.0f;
+            t.hp = 1000000; t.sortie_max = 0;
+            t.id = test_pass_id = ++spacejet_->next_id;
+            t.prev_pos = t.pos; t.prev_fwd = t.fwd; t.prev_up = t.up;
+            spacejet_->flights.push_back(t);
+            log::infof("[jets] VIBE_TEST_JET_PASS: id %u from (%.0f, %.0f, %.0f), %.0f m over the ground, passes %.0f m to the side in %.0f s",
+                       t.id, double(t.pos.x), double(t.pos.y), double(t.pos.z), double(tp[0]), double(tp[1]), double(tp[2] / t.speed));
+        }
+    }
     auto& R = spacejet_->rng_state;
     auto ground_h = [&](float x, float z) {
         return std::max(sample_terrain_height(x, z), rt_.water_level);
@@ -274,7 +300,7 @@ void VulkanEngine::tick_spacejet(float dt) {
     // withdrawn (the player's own airstrike aircraft is exempt).
     if (!game_.aircraft_enabled)
         for (auto& f : spacejet_->flights)
-            if (!f.strike && !f.flyable && !f.dead && !f.destroying) { f.dead = true; f.trail.clear(); }
+            if (!f.strike && !f.flyable && !f.dead && !f.destroying && f.id != test_pass_id) { f.dead = true; f.trail.clear(); }
     spacejet_->spawn_timer -= dt;
     if (game_.aircraft_enabled && spacejet_->spawn_timer <= 0.0f && alive < 14) {
         spacejet_->spawn_timer = frand_range(R, 3.5f, 8.0f);
@@ -634,7 +660,7 @@ void VulkanEngine::tick_spacejet(float dt) {
                     glm::vec3 to = f.target - f.pos; to.y = 0.0f;
                     desired = glm::normalize(to + glm::vec3(1e-3f, 0, 0));
                     glm::vec2 hp(f.pos.x, f.pos.z);
-                    if (glm::length(hp - Z.zone_mid) > Z.zone_reach + 400.0f) { f.dead = true; f.trail.clear(); }
+                    if (glm::length(hp - Z.zone_mid) > Z.zone_reach + 400.0f && f.id != test_pass_id) { f.dead = true; f.trail.clear(); }
                     break;
                 }
                 default: break;
@@ -845,6 +871,7 @@ void VulkanEngine::tick_jet_audio(float dt) {
         { ClipID::JetFlyby3, 3.50f, 2.60f, 15.0f, 1.70f },   // recorded ~5 dB quieter
     };
     const glm::vec3 eye = player_.eye_position();
+    static const bool rec_pass = std::getenv("VIBE_JET_RECORDED") != nullptr;
     int active = 0;
     for (const auto& f : spacejet_->flights) if (f.snd_voice && world_sound_->voice_playing(f.snd_voice)) ++active;
 
@@ -859,7 +886,8 @@ void VulkanEngine::tick_jet_audio(float dt) {
                 f.snd_voice = 0;
                 f.snd_cool = 1e9f;          // never again for this jet
             } else {
-                world_sound_->set_voice(f.snd_voice, f.pos, f.snd_vol);
+                // (heard from where the jet was when the sound left: engine/jet_roar.h)
+                { const glm::vec3 vj = f.fwd * std::max(f.speed, 1.0f); world_sound_->set_voice(f.snd_voice, f.pos - vj * jet_roar::delay_straight(f.pos, vj, eye), f.snd_vol * (rec_pass ? 1.0f : jet_roar::live.knee * jet_roar::live.undo_duck)); }      // (the jets' knee, x 1/duck: they keep their loudness over the ducked mix - jet_roar.h)
                 // Re-predict while approaching (jets turn, loop, orbit):
                 // steer the rate within +-15 % of the pass's base rate so
                 // the clip's peak keeps landing on the real closest
@@ -871,12 +899,13 @@ void VulkanEngine::tick_jet_audio(float dt) {
                     const glm::vec3 v = f.fwd * std::max(f.speed, 1.0f);
                     const float t_ca = -glm::dot(r, v) / glm::dot(v, v);
                     const float d_min = glm::length(r + v * std::max(t_ca, 0.0f));
-                    if (t_ca < -0.5f || d_min > 900.0f) {
+                    const float t_heard = t_ca + d_min / sound_space::kSpeedOfSound;      // (the closest approach is heard this much later)
+                    if (t_heard < -0.5f || d_min > 900.0f) {
                         world_sound_->stop_voice(f.snd_voice, 2.0f);   // no pass coming after all
                         f.snd_voice = 0;
                         f.snd_cool = 2.5f;
-                    } else if (t_ca > 0.2f) {
-                        float want = (c.peak_s - pos_s) / t_ca;
+                    } else if (t_heard > 0.2f) {
+                        float want = (c.peak_s - pos_s) / t_heard;
                         want = glm::clamp(want, f.snd_rate * 0.85f, f.snd_rate * 1.15f);
                         world_sound_->set_voice_rate(f.snd_voice, glm::clamp(want, 0.6f, 1.6f));
                     }
@@ -894,9 +923,12 @@ void VulkanEngine::tick_jet_audio(float dt) {
             continue;
         }
         if (f.dead || f.destroying || f.snd_cool > 0.0f || active >= 4) continue;
-        // (every aircraft's engine is synthesised as it sounds - pilot.cpp pilot_audio_tick; the
-        //  recorded passes only with VIBE_JET_RECORDED=1, and never on one a player can fly)
-        if (static const bool rec = std::getenv("VIBE_JET_RECORDED") != nullptr; f.flyable || !rec) continue;
+        // (every aircraft's engine is synthesised as it sounds - pilot.cpp pilot_audio_tick. A recorded pass
+        //  plays for a jet passing at a medium height (engine/jet_roar.h pass_wanted: 150 - 1500 m over the
+        //  ground, within 700 m, the listener on the ground), and for every pass with VIBE_JET_RECORDED=1;
+        //  never for the aircraft the player flies. VIBE_NO_JET_ROAR=1: none.)
+        static const bool rec = std::getenv("VIBE_JET_RECORDED") != nullptr, no_roar = std::getenv("VIBE_NO_JET_ROAR") != nullptr;
+        if (f.flyable && (f.pilot != 2 || rec)) continue;
 
         const glm::vec3 r = f.pos - eye;
         const glm::vec3 v = f.fwd * std::max(f.speed, 1.0f);
@@ -904,22 +936,32 @@ void VulkanEngine::tick_jet_audio(float dt) {
         const float t_ca = -glm::dot(r, v) / v2;              // s until closest approach
         const float d_min = glm::length(r + v * std::max(t_ca, 0.0f));
         if (d_min > 700.0f || t_ca < -1.5f) continue;          // too far / long gone
+        if (!rec) {
+            if (no_roar) continue;
+            const float gh = std::max(sample_terrain_height(f.pos.x, f.pos.z), rt_.water_level);
+            const float ear_gh = std::max(sample_terrain_height(eye.x, eye.z), rt_.water_level);
+            if (!jet_roar::pass_wanted(f.pos.y - gh, d_min, eye.y - ear_gh)) continue;
+        }
+        const float t_heard = t_ca + d_min / sound_space::kSpeedOfSound;      // (the closest approach is heard this much later)
 
         const ClipInfo& c = kClips[f.id % 3];
         const float sweep = 3.46f * std::max(d_min, 20.0f) / std::sqrt(v2);
         const float rate = glm::clamp(c.w_ref_s / sweep, 0.75f, 1.4f);
         const float lead = c.peak_s / rate;                    // real seconds before the peak
-        if (t_ca > lead) continue;                             // not yet: start later
-        // Seek so the clip peak coincides with t_ca (already-near jets).
-        const float start_s = std::max(0.0f, c.peak_s - t_ca * rate);
+        if (t_heard > lead) continue;                          // not yet: start later
+        // Seek so the clip peak coincides with the heard closest approach (already-near jets).
+        const float start_s = std::max(0.0f, c.peak_s - t_heard * rate);
         if (start_s > c.peak_s - 1.5f) continue;   // need an audible approach, never start at the peak
-        float vol = glm::clamp(160.0f / std::max(d_min, 25.0f), 0.10f, 1.0f) * c.gain;
+        // (its loudest moment on the jets' physical curve at the closest approach - jet_roar.h pass_volume;
+        //  VIBE_JET_RECORDED=1: the old rule)
+        float vol = (rec ? glm::clamp(160.0f / std::max(d_min, 25.0f), 0.10f, 1.0f) : jet_roar::pass_volume(d_min)) * c.gain;
         if (f.leader_id != 0) vol *= 0.6f;                     // wingmen under the lead
         f.snd_vol = vol;
         f.snd_rate = rate;
         f.snd_clip = int(f.id % 3);
         f.snd_peaked = false;
-        f.snd_voice = world_sound_->play_tracked(c.id, f.pos, vol, rate, start_s);
+        f.snd_voice = world_sound_->play_tracked(c.id, f.pos - v * jet_roar::delay_straight(f.pos, v, eye),
+                                                 vol * (rec ? 1.0f : jet_roar::live.knee * jet_roar::live.undo_duck), rate, start_s);
         if (f.snd_voice) {
             ++active;
             log::infof("[jet-audio] id %u pass in %.1f s at %.0f m (speed %.0f): clip %d rate %.2f start %.1f s vol %.2f",

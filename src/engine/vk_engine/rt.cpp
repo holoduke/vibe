@@ -1168,7 +1168,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
                 glm::vec4 col = sp == 3 ? glm::vec4(0.40f, 0.38f, 0.35f, 1.0f)
                               : sp == 0 ? glm::vec4(0.08f, 0.17f, 0.08f, 1.0f)
                                         : glm::vec4(0.15f, 0.27f, 0.07f, 1.0f);
-                if (sp == 1 || sp == 2) {
+                if ((sp == 1 || sp == 2) && I.rot_arch_phase.z > -0.5f) {      // (not the garden plants: evergreen - garden_world.cpp)
                     // The same colours as the leaves themselves (scene_ubo.glsl season_leaf, veg.vert's per-tree number).
                     const float spw = season_w_[0], auw = season_w_[2];
                     const float hs = std::sin(I.pos_scale.x * 12.9898f + I.pos_scale.z * 78.233f) * 43758.5453f;

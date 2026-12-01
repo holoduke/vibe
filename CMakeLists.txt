@@ -420,6 +420,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/rock_formations.cpp
     src/engine/vk_engine/rock_formations_gpu.cpp
     src/engine/vk_engine/shop_goods.cpp
+    src/engine/vk_engine/garden_world.cpp
     src/engine/vk_engine/airfield.cpp
     src/engine/vk_engine/rock_cliffs.cpp
     src/engine/vk_engine/rock_sandstone.cpp
@@ -549,6 +550,7 @@ add_library(vibe_engine STATIC
     src/engine/road.cpp
     src/engine/highway.cpp
     src/engine/eztree.cpp
+    src/engine/garden.cpp
     src/engine/world_props.cpp
     src/engine/aa_vehicle.cpp
     src/engine/rocket_sim.cpp

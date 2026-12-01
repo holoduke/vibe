@@ -10,6 +10,7 @@
 #include "engine/lsystem.h"
 #include "engine/log.h"
 #include "engine/eztree.h"
+#include "engine/garden.h"
 #include "engine/vk_engine/rock_formations.h"     // (rockf::structure_at: the region's bedding, for the boulders' beds)
 #include "engine/vk_engine/rock_sandstone.h"      // (rockf::sand_ground: no trees in the sandstone country)
 
@@ -258,6 +259,20 @@ std::vector<VegArchetype> build_veg_archetypes(int seed) {
         for (int l = 0; l < kVegLods; ++l) build_oak(b.lods[l], q, l, lo, hi, tiny, ultra);
         finish(b); out.push_back(std::move(b));
     }
+    // GARDEN AND HOUSE PLANTS (2026-12-01; garden.h): clipped boxwood, grasses, small trees, house plants -
+    // after everything else (nothing before them changes its number). Planted only where the buildings'
+    // planters and pots are (VulkanEngine::garden_instances), never by the woods' rules.
+    for (int k = 0; k < garden::kKinds; ++k)
+        for (int v = 0; v < garden::kVariants; ++v) {
+            VegArchetype a; a.species = 2; a.garden = k; a.garden_variant = v;
+            float H = 1.0f;
+            const EzTreeOptions o = garden::options(k, v, H);
+            for (int l = 0; l < kVegLods; ++l) build_ez_tree(a.lods[l], o, kVegDetail[l], H);
+            finish(a);
+            a.garden_h = o.habit.kind == 5 ? std::max(a.height, 0.1f) : H;      // (a rosette keeps the size it grew to: eztree.cpp)
+            a.garden_w = o.clip != 0 ? o.clip_shape.x * H : 0.0f;
+            out.push_back(std::move(a));
+        }
     if (std::getenv("VIBE_LOG_VEG")) {      // triangles of every tree / bush type, per detail bucket
         for (size_t i = 0; i < out.size(); ++i) {
             const VegArchetype& a = out[i];
@@ -311,6 +326,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
     std::vector<int> old_trees[2];                     // old-growth pines / broadleaf
     int dead_tree[2] = { -1, -1 };                     // the snag of each kind
     for (size_t i = 0; i < arch.size(); ++i) {
+        if (arch[i].garden >= 0) continue;               // (garden plants: only in the buildings' planters)
         if (arch[i].dead && arch[i].species < 2) { dead_tree[arch[i].species] = int(i); continue; }
         if (arch[i].riverside) { river_pool.push_back(int(i)); continue; }
         if (arch[i].old && arch[i].species < 2) old_trees[arch[i].species].push_back(int(i));

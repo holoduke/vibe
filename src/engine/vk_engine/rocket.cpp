@@ -703,7 +703,7 @@ void VulkanEngine::place_office() {
                 lamp_lights_.push_back(base + a);
                 office_lights_.push_back(base + a);
                 ++lights;
-            }
+            } else garden_line(line, base);      // (planters, pots: garden_world.cpp)
         }
         std::fclose(fp);
     }
@@ -752,7 +752,7 @@ void VulkanEngine::place_houses() {
             } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
                 drive_pads_.push_back({ base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z, base.y + h0, base.y + h1 });
                 boxes += paved_colliders(world_.aabbs, base, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (the drives are solid: paved_colliders)
-            }
+            } else garden_line(line, base);      // (planters, pots, hedges: garden_world.cpp)
         }
         std::fclose(fp);
     }
@@ -940,7 +940,7 @@ void VulkanEngine::place_gasstation() {
             } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
                 drive_pads_.push_back({ base.x + a.x, base.z + a.z, base.x + b.x, base.z + b.z, base.y + h0, base.y + h1 });       // (paved ground a car drives on)
                 boxes += paved_colliders(world_.aabbs, base, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (and the player stands on: paved_colliders)
-            }
+            } else garden_line(line, base);      // (planters, pots: garden_world.cpp)
         }
         std::fclose(fp);
     }
@@ -975,7 +975,7 @@ void VulkanEngine::place_gasstation() {
                     } else if (float h0 = 0.0f, h1 = 0.0f; std::sscanf(line, "pad %f %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &h0, &h1) == 6) {
                         drive_pads_.push_back({ tb.x + a.x, tb.z + a.z, tb.x + b.x, tb.z + b.z, tb.y + h0, tb.y + h1 });
                         tboxes += paved_colliders(world_.aabbs, tb, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (the slab is solid)
-                    }
+                    } else garden_line(line, tb);      // (planters, pots: garden_world.cpp)
                 }
                 std::fclose(fp);
             }
@@ -1011,6 +1011,7 @@ void VulkanEngine::place_gasstation() {
                         drive_pads_.push_back({ hb.x + a.x, hb.z + a.z, hb.x + b.x, hb.z + b.z, hb.y + h0, hb.y + h1 });
                         hboxes += paved_colliders(world_.aabbs, hb, a.x, a.z, b.x, b.z, h0, h1, -0.7f);      // (the slab is solid)
                     } else if (medic_hospital_line(line, hb)) ++hways;
+                    else garden_line(line, hb);      // (planters, beds, trees: garden_world.cpp)
                 }
                 std::fclose(fp);
             }

@@ -46,6 +46,25 @@ struct TreeHabit {
                              // everywhere); 1 = a dead tree, standing bare
 };
 
+// Garden and house plants (eztree.cpp "Clumps"; this engine's own). Two more habits, in metres:
+//   5 rosette - leaves on stalks from one crown at the soil: `stalks` of them, the young ones in
+//               the middle standing up (tilt0, radians from the vertical), the old ones round the
+//               outside leaning out (tilt1); a stalk `stalk` m long ends in its blade, turned out
+//               from it by `blade_tilt`. With `stem` > 0 the crown sits on a short stem (a palm).
+//               Monstera, snake plant, ornamental grass, palm.
+//   6 stems   - `stalks` upright stems from the soil (lean tilt0 .. tilt1), leaves all round their
+//               upper part from `leafy_from` (o.leaf_count a stem, spiralling). Fiddle-leaf fig.
+struct PlantClump {
+    int   stalks = 8;
+    float tilt0 = 0.15f, tilt1 = 0.9f;
+    float foot = 0.06f;      // the clump's radius at the soil
+    float stalk = 0.3f, stalk_r = 0.006f;
+    float sag = 0.2f, lift = 0.0f;       // a stalk's curve: down under its weight / up to the light
+    float blade_tilt = 0.4f;
+    float stem = 0.0f, stem_r = 0.02f;
+    float leafy_from = 0.35f;
+};
+
 struct EzTreeOptions {
     uint32_t seed = 0;
     TreeHabit habit;         // kind != 0: lengths below are not used, leaf_size is in metres
@@ -74,6 +93,26 @@ struct EzTreeOptions {
     // Roots at the foot of the trunk (eztree.cpp, Roots): 0 = none, 1 = a well rooted tree,
     // more for old giants. The flared foot and the roots that run out of it.
     float roots = 0.0f;
+    // LEAF BLADES (this engine's own): with leaf_blade != 0 every leaf is a blade of real geometry
+    // (vertex material 6: both faces, no picture, lit as a leaf) instead of a card:
+    //   1 oval  - fig, rubber plant, fiddle-leaf (widest at `blade_widest` of its length)
+    //   2 split - monstera: a broad heart with slits from the edge toward the midrib
+    //   3 sword - snake plant: long, stiff, keeled
+    //   4 frond - palm: a midrib carrying narrow leaflets to both sides
+    //   5 strap - grass: long and narrow, arching over
+    // Length = the leaf's size; width = blade_aspect x length; it bends down by blade_droop
+    // (radians, base to tip) and its edges rise by blade_cup (share of the half width).
+    int   leaf_blade = 0;
+    float blade_aspect = 0.5f, blade_widest = 0.5f, blade_droop = 0.3f, blade_cup = 0.15f;
+    PlantClump clump;        // habit kinds 5 and 6
+    // TOPIARY (this engine's own): the plant clipped to a shape after it has grown - 1 a box with
+    // rounded edges, 2 a ball - `clip_shape.x / .z` wide and deep as a share of its height, standing
+    // on its foot. Branches end at the outline, leaves that grew past it are cut back onto it, and
+    // the outline is covered with new growth: cards of `clip_leaf` metres facing out (a clipped
+    // shrub is a shell of leaves round bare twigs).
+    int   clip = 0;
+    glm::vec3 clip_shape{1.0f};
+    float clip_leaf = 0.16f;
 };
 
 EzTreeOptions ez_preset_oak();

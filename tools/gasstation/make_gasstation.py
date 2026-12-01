@@ -34,6 +34,7 @@ LIGHTS = []     # points
 SHELTERS = []   # (x0, y0, x1, y1, top) in Blender space
 NOGRASS = []    # (x0, y0, x1, y1)
 PADS = []       # (x0, y0, x1, y1, h at x0, h at x1): paved ground a car drives on
+PLANTERS = []   # (x0, y0, x1, y1, soil z, inside, style): beds the game plants (src/engine/garden.h)
 # What the people and cars that live here go by (gasstation.nav; the NPC engine, src/npc):
 SEATS = []      # (kind, x, y, z of the seat's top, facing x, facing y)
 NODES = []      # (name, x, y, z): where a walker can stand
@@ -363,16 +364,17 @@ def stool(x, y, z=FL, rest=None):
     collide((x - 0.19, y - 0.19, z), (x + 0.19, y + 0.19, z + 0.78))
 
 
-def planter_box(x0, y0, x1, y1, z, h=0.55):
+def planter_box(x0, y0, x1, y1, z, h=0.55, inside=False):
+    """A concrete planter with a mulched top. Its plants are the game's (garden.h): the box is written to
+    gasstation.col as a planter line and planted by the foliage generator's garden plants."""
     box('g_conc', (x0, y0, z), (x1, y1, z + h), col=True)
     box('g_soil', (x0 + 0.08, y0 + 0.08, z + h - 0.04), (x1 - 0.08, y1 - 0.08, z + h + 0.01))
+    PLANTERS.append((x0 + 0.08, y0 + 0.08, x1 - 0.08, y1 - 0.08, z + h + 0.01, inside, 'mixed'))
     n = max(2, int((x1 - x0 + y1 - y0) / 0.5))
-    for i in range(n):
-        t = (i + 0.5) / n
-        cx = x0 + 0.25 + (x1 - x0 - 0.5) * (t if (x1 - x0) > (y1 - y0) else RNG.random())
-        cy = y0 + 0.25 + (y1 - y0 - 0.5) * (t if (y1 - y0) >= (x1 - x0) else RNG.random())
-        r = RNG.uniform(0.26, 0.4)
-        ball('g_plant' if i % 2 else 'g_plant_d', (cx, cy, z + h + r * 0.75), r, sz=0.9, seg=8, rings=5)
+    for i in range(n):             # (the random numbers the old green balls took: everything after stays where it was)
+        if (x1 - x0) <= (y1 - y0): RNG.random()
+        if (y1 - y0) < (x1 - x0): RNG.random()
+        RNG.uniform(0.26, 0.4)
 
 
 def table_setting(x, y, z):
@@ -943,7 +945,7 @@ def diner():
     cyl(RED, (gx, gy, FL), (gx, gy, FL + 0.05), 0.16, 10); cyl('g_chrome', (gx, gy, FL + 0.05), (gx, gy, FL + 0.8), 0.025, 6); box(RED, (gx - 0.1, gy - 0.1, FL + 0.8), (gx + 0.1, gy + 0.1, FL + 0.95))
     ball(GLASS, (gx, gy, FL + 1.1), 0.16, seg=10, rings=6)
     for k in range(16): ball(PRODUCTS[k % 5], (gx + RNG.uniform(-0.09, 0.09), gy + RNG.uniform(-0.09, 0.09), FL + 1.02 + RNG.uniform(0.0, 0.1)), 0.025, seg=5, rings=3)
-    planter_box(-19.0, 3.4, -17.2, 4.0, FL, 0.5); planter_box(-11.6, PARTY + 0.2, -9.6, PARTY + 0.7, FL, 0.5)
+    planter_box(-19.0, 3.4, -17.2, 4.0, FL, 0.5, inside=True); planter_box(-11.6, PARTY + 0.2, -9.6, PARTY + 0.7, FL, 0.5, inside=True)
     # ---- on the walls: frames, a clock, a neon in the window, the specials
     # THE BASE'S POSTERS. The diner is where the launch site's people eat: its walls carry what
     # the base pins up - recruiting, the anniversary, a party, the rules, its history, the
@@ -1594,6 +1596,8 @@ with open(os.path.join(OUT, 'gasstation.col'), 'w') as f:
         f.write('nograss %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0))
     for (x0, y0, x1, y1, h0, h1) in PADS:
         f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, h0, h1))
+    for (x0, y0, x1, y1, z, inside, style) in PLANTERS:      # (src/engine/garden.h plants them)
+        f.write('planter %.3f %.3f %.3f %.3f %.3f %s %s\n' % (x0, -y1, x1, -y0, z, 'in' if inside else 'out', style))
 with open(os.path.join(OUT, 'gasstation.shelf'), 'w') as f:
     f.write('# gasstation: where the mart\'s goods stand (src/engine/vk_engine/shop_goods.cpp fills them from assets/shop/goods.kit) - game space (x east, y up, z south), from its origin\n')
     f.write('# shelf <kind> <front edge a: x y z> <front edge b: x y z> <facing: x z> <depth> <clear height>\n')

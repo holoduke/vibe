@@ -9,6 +9,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace vibe {
 
@@ -181,6 +182,9 @@ public:
     // is between the listener and a place (the occlusion probe's answer, 0 clear .. 1 blocked).
     std::string clip_name(ClipID id) const;
     float    clip_seconds(ClipID id) const;
+    // A clip's samples, decoded again from its file as mono floats at `rate` (game thread, slow: for
+    // building something from a recording once - jet_far.h's roar loop). Empty when it is not there.
+    std::vector<float> clip_pcm(ClipID id, int rate) const;
     glm::vec3 ear() const;
     float    blocked(glm::vec3 source) const;
     sound_occl::Result occlusion_at(glm::vec3 source) const;      // ... all of it: the gain and the low-pass it gives
@@ -205,6 +209,13 @@ public:
 
     // Master volume (0..1). Persisted via settings.cpp.
     void set_master_volume(float v);
+    // LOUDNESS MASKING: the whole mix x g (0.05..1) while something very loud is heard (a jet
+    // overhead - jet_roar.h duck_db); that loud sound's caller gives its own level x 1/g so it alone
+    // keeps its loudness. The output's peak limiter (audio.cpp, -1 dBFS) is the last guard:
+    // limiter_take() = the lowest gain it used since the last call (1 = it did nothing).
+    void  set_duck(float g);
+    float duck() const;
+    float limiter_take();
 
     // Freeze / resume every voice (pause menu). Scheduled starts keep their
     // remaining delay because the engine clock stops with the device.

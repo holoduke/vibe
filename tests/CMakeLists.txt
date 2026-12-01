@@ -14,6 +14,7 @@ add_executable(vibe_tests
     test_vehicle_space.cpp
     test_sound_space.cpp
     test_sound_occlusion.cpp
+    test_jet_roar.cpp
     test_glass.cpp
     test_car_damage.cpp
     test_car_damage_where.cpp
@@ -32,10 +33,13 @@ add_executable(vibe_tests
     test_gpu_particles.cpp
     test_weather_surface.cpp
     test_ragdoll_joints.cpp
+    test_garden.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/mesh_lod.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/water_course.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/log.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/jobs.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/garden.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/eztree.cpp
 )
 
 target_link_libraries(vibe_tests PRIVATE

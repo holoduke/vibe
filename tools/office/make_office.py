@@ -32,6 +32,7 @@ G = {}          # material -> [(p, n, uv)] three per triangle
 COL = []        # (lo, hi) boxes the player collides with
 LIGHTS = []     # points
 RNG = random.Random(7)         # the small disorder of a used room: the same every run
+POTS = []       # (kind, x, y, soil z, radius, inside): pots the game plants (src/engine/garden.h)
 CHAIRS = []     # (x, y, floor z, face) of every task chair: nav() makes the seats from them
 KEYBOARDS = []  # the middle of every keyboard's top
 
@@ -264,22 +265,13 @@ def leaf(g, base, yaw, pitch, length, width):
         tri(g, a, b, c); tri(g, c, b, a)
 
 
-def planter(x, y, z, r=0.42, h=0.7, big=1.0):
-    """A plant in a round concrete pot: a slim stem with broad leaves up its length and a crown."""
+def planter(x, y, z, r=0.42, h=0.7, big=1.0, inside=True):
+    """A round concrete pot. Its plant is the game's (src/engine/garden.h): written to office.col as a pot line."""
     cyl(CONC, (x, y, z), (x, y, z + h), r, 18)
     cyl(CONC, (x, y, z + h - 0.03), (x, y, z + h), r + 0.02, 18)                       # the rim
     cyl('o_soil', (x, y, z + h - 0.05), (x, y, z + h - 0.02 + 0.03), r * 0.88, 14)
-    top = z + h + 1.25 * big
-    cyl('o_bark', (x, y, z + h - 0.02), (x + 0.03 * big, y - 0.02 * big, top), 0.022 * max(big, 0.8), 6, False)
-    n = int(26 * max(big, 0.8))
-    for k in range(n):
-        t = (k + 0.6) / n
-        a = k * 2.39996 + RNG.uniform(-0.25, 0.25)
-        zz = z + h + (0.20 + 1.05 * t) * big
-        size = (0.56 - 0.16 * t) * big * RNG.uniform(0.85, 1.12)
-        leaf('o_plant' if k % 3 else 'o_plant_d', (x + 0.03 * big * t, y - 0.02 * big * t, zz), a, 0.50 - 0.25 * t + RNG.uniform(-0.15, 0.15), size, size * 0.52)
-    for k in range(7):
-        leaf('o_plant', (x + 0.03 * big, y - 0.02 * big, top), k * TAU / 7 + 0.4, 0.75 + 0.25 * (k % 2), 0.40 * big, 0.20 * big)
+    POTS.append(('any', x, y, z + h + 0.01, r * 0.88, inside))
+    for k in range(int(26 * max(big, 0.8)) * 3): RNG.random()      # (the draws the old leaves took: what follows stays where it was)
     collide((x - r, y - r, z), (x + r, y + r, z + h + 0.9))
 
 
@@ -625,7 +617,7 @@ def build():
         box(WOOD, (x - 1.2, YS - 3.15, F + 0.42), (x + 1.2, YS - 2.45, F + 0.48))
         collide((x - 1.2, YS - 3.15, F), (x + 1.2, YS - 2.45, F + 0.48))
     for x in (-17.6, -11.6, 5.0, 16.5):
-        planter(x, YS - 4.9, F, 0.55, 0.6, 1.25)
+        planter(x, YS - 4.9, F, 0.55, 0.6, 1.25, inside=False)
     # bollard lights along the terrace's edge
     for x in (-14.6, -8.6, 8.2, 13.6):
         cyl(STEEL, (x, YS - 5.2, F), (x, YS - 5.2, F + 0.8), 0.07, 10); cyl('o_light', (x, YS - 5.2, F + 0.8), (x, YS - 5.2, F + 0.86), 0.075, 10)
@@ -762,6 +754,8 @@ with open(os.path.join(OUT, 'office.col'), 'w') as f:
         f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1]))
     for p in LIGHTS:
         f.write('light %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
+    for (kind, x, y, z, r, inside) in POTS:      # (src/engine/garden.h plants them)
+        f.write('pot %s %.3f %.3f %.3f %.3f %s\n' % (kind, x, z, -y, r, 'in' if inside else 'out'))
 
 col = bpy.data.collections.new('office'); bpy.context.scene.collection.children.link(col)
 for g, v in G.items():

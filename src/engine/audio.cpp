@@ -50,9 +50,31 @@ float frand_pm(std::default_random_engine& rng, float amt) {
 // AudioEngine::mixer_cost_take. Runs on the audio thread: two clock reads and three atomic adds
 // a block, nothing else.
 std::atomic<uint64_t> g_mix_ns{ 0 }, g_mix_frames{ 0 }, g_mix_blocks{ 0 };
+// THE LAST GUARD (2026-12-01, jets set by their physical level - jet_roar.h): a peak limiter on what
+// goes to the device - no sample over kLimitPeak (-1 dBFS); taken down at once, given back over
+// kLimitReleaseS. It does nothing in a normal mix; the lowest gain it used is AudioEngine::limiter_take.
+constexpr float kLimitPeak = 0.891f, kLimitReleaseS = 0.15f;
+float g_limit_gain = 1.0f;                                   // (audio thread only)
+std::atomic<float> g_limit_min{ 1.0f };
 void timed_data_callback(ma_device* dev, void* out, const void*, ma_uint32 frames) {
     const auto t0 = std::chrono::steady_clock::now();
     ma_engine_read_pcm_frames(static_cast<ma_engine*>(dev->pUserData), out, frames, nullptr);
+    if (dev->playback.format == ma_format_f32 && out) {
+        float* o = static_cast<float*>(out);
+        const ma_uint32 ch = (std::max)(dev->playback.channels, ma_uint32(1));
+        const float rel = 1.0f - std::exp(-1.0f / (kLimitReleaseS * float((std::max)(dev->sampleRate, ma_uint32(8000)))));
+        float g = g_limit_gain, lo = 1.0f;
+        for (ma_uint32 i = 0; i < frames; ++i, o += ch) {
+            float peak = 0.0f;
+            for (ma_uint32 c = 0; c < ch; ++c) peak = (std::max)(peak, std::fabs(o[c]));
+            const float want = peak > kLimitPeak ? kLimitPeak / peak : 1.0f;
+            g = want < g ? want : g + (want - g) * rel;
+            if (g < 0.9999f) for (ma_uint32 c = 0; c < ch; ++c) o[c] *= g;
+            lo = (std::min)(lo, g);
+        }
+        g_limit_gain = g;
+        if (lo < g_limit_min.load(std::memory_order_relaxed)) g_limit_min.store(lo, std::memory_order_relaxed);
+    }
     const auto t1 = std::chrono::steady_clock::now();
     g_mix_ns.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count()), std::memory_order_relaxed);
     g_mix_frames.fetch_add(frames, std::memory_order_relaxed);
@@ -118,6 +140,7 @@ struct AudioEngine::Impl {
     ma_engine engine{};
     bool paused = false;
     float master = 1.0f;           // (the volume asked for: a pause holds it at 0 without stopping the device)
+    float duck = 1.0f;             // (set_duck: the whole mix x this under a very loud sound)
     bool ok = false;
 
     // Clips indexed by ClipID — was unordered_map<string,Clip>, but
@@ -608,6 +631,18 @@ float AudioEngine::clip_seconds(ClipID id) const {
     return ma_sound_get_length_in_seconds(impl_->resident[idx], &len) == MA_SUCCESS && len > 0.0f ? len : 1.0f;
 }
 
+std::vector<float> AudioEngine::clip_pcm(ClipID id, int rate) const {
+    std::vector<float> out;
+    const auto idx = static_cast<size_t>(id);
+    if (!impl_ || idx >= static_cast<size_t>(ClipID::Count) || impl_->clip_paths[idx].empty()) return out;
+    ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 1, ma_uint32(rate));
+    ma_uint64 n = 0; void* pcm = nullptr;
+    if (ma_decode_file(impl_->clip_paths[idx].c_str(), &cfg, &n, &pcm) != MA_SUCCESS || !pcm) return out;
+    out.assign(static_cast<const float*>(pcm), static_cast<const float*>(pcm) + n);
+    ma_free(pcm, nullptr);
+    return out;
+}
+
 glm::vec3 AudioEngine::ear() const { return impl_ ? impl_->ear : glm::vec3(0.0f); }
 float AudioEngine::blocked(glm::vec3 source) const { return occlusion_at(source).blocked; }
 sound_occl::Result AudioEngine::occlusion_at(glm::vec3 source) const {
@@ -943,8 +978,18 @@ bool AudioEngine::voice_playing(uint32_t h) const {
 void AudioEngine::set_master_volume(float v) {
     if (!impl_->ok) return;
     impl_->master = v;
-    ma_engine_set_volume(&impl_->engine, impl_->paused ? 0.0f : v);
+    ma_engine_set_volume(&impl_->engine, impl_->paused ? 0.0f : v * impl_->duck);
 }
+
+void AudioEngine::set_duck(float g) {
+    if (!impl_ || !impl_->ok) return;
+    g = std::clamp(g, 0.05f, 1.0f);
+    if (std::fabs(g - impl_->duck) < 1.0e-4f) return;
+    impl_->duck = g;
+    if (!impl_->paused) ma_engine_set_volume(&impl_->engine, impl_->master * g);
+}
+float AudioEngine::duck() const { return impl_ ? impl_->duck : 1.0f; }
+float AudioEngine::limiter_take() { return g_limit_min.exchange(1.0f, std::memory_order_relaxed); }
 
 } // namespace vibe
 
@@ -955,7 +1000,7 @@ void AudioEngine::set_paused(bool paused) {
     impl_->paused = paused;
     // Silenced, not stopped: ma_engine_stop waits for the device thread to wind down, which held
     // the frame that opened the pause menu for 14-17 ms.
-    ma_engine_set_volume(&impl_->engine, paused ? 0.0f : impl_->master);
+    ma_engine_set_volume(&impl_->engine, paused ? 0.0f : impl_->master * impl_->duck);
 }
 
 } // namespace vibe

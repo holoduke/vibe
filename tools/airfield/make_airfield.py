@@ -46,6 +46,7 @@ PADS = []       # (x0, y0, x1, y1, h at x0, h at x1)
 JETS = []       # (x, y, z, heading x, heading y): where an aircraft stands
 SEATS = []; NODES = []; LINKS = []; SPOTS = []
 RNG = random.Random(7)
+POTS = []       # (kind, x, y, soil z, radius, inside): pots the game plants (src/engine/garden.h)
 
 
 # ------------------------------------------------------------------ geometry helpers (as tools/gasstation)
@@ -1376,13 +1377,11 @@ def corridor():
 
 # ------------------------------------------------------------------ what a lived-in building has (2026-11-29)
 def plant(x, y, z, h=1.5):
-    """A pot plant: a terracotta pot, soil, a bush of leaf clumps on a stem."""
+    """A terracotta pot and its soil. The plant is the game's (src/engine/garden.h): written to airfield.col as a pot line."""
     cyl('a_pot', (x, y, z), (x, y, z + 0.42), 0.20, 14, r1=0.26)
     cyl('a_black', (x, y, z + 0.40), (x, y, z + 0.425), 0.24, 14)
-    cyl('a_bench', (x, y, z + 0.42), (x, y, z + h * 0.6), 0.025, 6)
-    for k in range(9):
-        a = RNG.uniform(0.0, TAU); r = RNG.uniform(0.05, 0.30); zz = z + h * RNG.uniform(0.45, 1.0)
-        ball('a_plant', (x + r * math.cos(a), y + r * math.sin(a), zz), RNG.uniform(0.16, 0.26), RNG.uniform(0.8, 1.3), RNG.uniform(0.8, 1.3), 8, 5)
+    POTS.append(('any', x, y, z + 0.425, 0.24, True))
+    for k in range(9 * 6): RNG.random()      # (the draws the old leaf clumps took: what follows stays where it was)
 
 
 def door_set(d0, d1, y, s, z):
@@ -1709,6 +1708,7 @@ with open(os.path.join(OUT, 'airfield.col'), 'w') as f:
     for (x0, y0, x1, y1) in NOGRASS: f.write('nograss %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0))
     for (x0, y0, x1, y1, h0, h1) in PADS: f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, h0, h1))
     for (x, y, z, fx, fy) in JETS: f.write('jet %.3f %.3f %.3f %.4f\n' % (x, z, -y, yaw(fx, fy)))
+    for (kind, x, y, z, r, inside) in POTS: f.write('pot %s %.3f %.3f %.3f %.3f %s\n' % (kind, x, z, -y, r, 'in' if inside else 'out'))      # (src/engine/garden.h plants them)
     f.write('runway %.3f %.3f %.3f %.3f\n' % (RWY_X0, RWY_X1, -RWY_Y, RWY_HW))
 with open(os.path.join(OUT, 'airfield.nav'), 'w') as f:
     f.write('# airfield: where its people sit, stand and walk - game space (x east, y up, z south), from its origin (engine/airfield.h kOriginX/Z)\n')

@@ -937,7 +937,10 @@ place(tow_tractor, -100.0, 76.0, math.pi * 0.5)
 AXLES = []                  # the flying gear's legs: axle centre (airfield frame), wheel radius, leg
 JET_SCALE, JET_LIFT = 1.6, 1.05
 HY0 = 123.0
-jet_gear([(-70.0, 60.0, PAVE, 0.0, -1.0), (35.0, 60.0, PAVE, 0.0, -1.0), (-42.0, HY0 + 20.0, 0.15, 0.0, -1.0), (-2.0, HY0 + 20.0, 0.15, 0.0, -1.0)], JET_SCALE, JET_LIFT)
+# (2026-12-01: no gear is built under the stands any more - every stand's aircraft is a flyable live
+#  flight (vk_engine/airfield.cpp airfield_flyable_count) that draws its own gear below (jetgear.mesh);
+#  gear, chocks and a ladder baked here stayed behind on the stand when it taxied away. The stands:)
+# jet_gear([(-70.0, 60.0, PAVE, 0.0, -1.0), (35.0, 60.0, PAVE, 0.0, -1.0), (-42.0, HY0 + 20.0, 0.15, 0.0, -1.0), (-2.0, HY0 + 20.0, 0.15, 0.0, -1.0)], JET_SCALE, JET_LIFT)
 
 groups = take()
 # The same gear for the aircraft that fly (vk_engine/airfield.cpp draws it with the aircraft's own

@@ -48,6 +48,8 @@ NOGRASS = []    # (x0, y0, x1, y1)
 PADS = []       # (x0, y0, x1, y1, h at x0, h at x1)
 NAV = []        # lines of the medics' ways (game space, written as they are)
 RNG = random.Random(41)
+PLANTERS = []   # (x0, y0, x1, y1, soil z, inside, style): beds the game plants (src/engine/garden.h)
+PLANTS = []     # (kind, x, y, z, height): single plants the game grows there
 
 _src = open(os.path.join(ROOT, 'tools', 'gasstation', 'make_gasstation.py'), encoding='utf-8').read()
 _a = _src.index('# ------------------------------------------------------------------ geometry helpers')
@@ -450,13 +452,10 @@ def mast(x, y, h=8.0):
 
 
 def tree(x, y, z):
+    """A young tree: grown by the game (src/engine/garden.h, kind 'tree'); here its place and its trunk's collider."""
     h = 4.0 + 1.5 * RNG.random()
-    cyl('g_p_brown', (x, y, z), (x, y, z + h * 0.55), 0.13, 8, r1=0.09)
-    for k in range(7):
-        a = TAU * k / 7 + RNG.random()
-        r = 1.1 + 0.6 * RNG.random()
-        ball(('g_plant', 'g_plant_d', 'g_p_green')[k % 3], (x + 0.9 * math.cos(a), y + 0.9 * math.sin(a), z + h * (0.62 + 0.25 * RNG.random())), r, seg=8, rings=5)
-    ball('g_plant_d', (x, y, z + h * 0.92), 1.4, seg=8, rings=5)
+    PLANTS.append(('tree', x, y, z, h))
+    for k in range(7 * 3): RNG.random()      # (the draws the old green balls took: what follows stays where it was)
     collide((x - 0.2, y - 0.2, 0.0), (x + 0.2, y + 0.2, 2.0))
 
 
@@ -513,7 +512,9 @@ def ground():
     for k in range(40):
         bx, by = ix0 + 1.0 + (ix1 - ix0 - 2.0) * RNG.random(), iy0 + 1.0 + (iy1 - iy0 - 2.0) * RNG.random()
         if abs(bx - 60.0) < 2.0 and abs(by - 12.0) < 3.0: continue
-        ball(('g_plant', 'g_plant_d', 'g_p_green')[k % 3], (bx, by, ASPH + 0.45), 0.4 + 0.3 * RNG.random(), seg=7, rings=4)
+        RNG.random()      # (the island is planted by the game: the planter lines below)
+    for (a0, b0, a1, b1) in ((ix0 + 0.2, iy0 + 0.2, 57.6, iy1 - 0.2), (62.4, iy0 + 0.2, ix1 - 0.2, iy1 - 0.2), (57.6, 15.4, 62.4, iy1 - 0.2)):      # (round the sign)
+        PLANTERS.append((a0, b0, a1, b1, ASPH + 0.19, False, 'mixed'))
     for (tx, ty) in ((46.0, 22.0), (54.0, 21.0), (62.0, 23.0)):
         tree(tx, ty, ASPH + 0.19)
     sign_pylon(60.0, 12.0)
@@ -521,8 +522,8 @@ def ground():
     for x in (-66.0, -56.0, -30.0, -20.0, -6.0, 6.0):
         box('g_t_stone', (x - 2.5, -4.0, WALK), (x + 2.5, -1.2, WALK + 0.55), col=True)
         box('g_soil', (x - 2.3, -3.8, WALK + 0.53), (x + 2.3, -1.4, WALK + 0.56))
-        for k in range(14):
-            ball(('g_plant', 'g_plant_d', 'g_p_green')[k % 3], (x - 2.0 + 4.0 * RNG.random(), -3.6 + 2.0 * RNG.random(), WALK + 0.75), 0.3 + 0.15 * RNG.random(), seg=6, rings=3)
+        PLANTERS.append((x - 2.3, -3.8, x + 2.3, -1.4, WALK + 0.56, False, 'mixed'))      # (planted by the game: garden.h)
+        for k in range(14 * 3): RNG.random()
         box('g_wood', (x - 1.1, 0.4, WALK + 0.42), (x + 1.1, 0.9, WALK + 0.48))
         for e in (-0.9, 0.9): box('g_steel', (x + e - 0.04, 0.45, WALK), (x + e + 0.04, 0.85, WALK + 0.42))
     for k in range(30):
@@ -659,6 +660,10 @@ with open(os.path.join(OUT, 'hospital.col'), 'w') as f:
         f.write('nograss %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0))
     for (x0, y0, x1, y1, h0, h1) in PADS:
         f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, h0, h1))
+    for (x0, y0, x1, y1, z, inside, style) in PLANTERS:      # (src/engine/garden.h plants them)
+        f.write('planter %.3f %.3f %.3f %.3f %.3f %s %s\n' % (x0, -y1, x1, -y0, z, 'in' if inside else 'out', style))
+    for (kind, x, y, z, h) in PLANTS:
+        f.write('plant %s %.3f %.3f %.3f %.3f out\n' % (kind, x, z, -y, h))
     for line in NAV:
         f.write(line + '\n')
 

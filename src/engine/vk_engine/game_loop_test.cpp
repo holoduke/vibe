@@ -370,7 +370,15 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                 (void)dolly;
                 hold_pos += dv * frame_dt;
             }
-            player_.position = hold_pos;
+            // (not while the player flies an aircraft: the view - and the ear - is the aircraft's camera
+            //  then (pilot.cpp pilot_after); pinned here it heard the flown aircraft from where it was
+            //  boarded, kilometres off. On leaving it the hold takes the place the player was set down.)
+            static bool held_pilot = false;
+            if (pilot_plane()) held_pilot = true;
+            else {
+                if (held_pilot) { hold_pos = player_.position; held_pilot = false; }
+                player_.position = hold_pos;
+            }
             // VIBE_TEST_FLIGHT=<y0>,<y1>,<frames>[,<yaw per frame>]: from frame 60 on the
             // held camera flies from altitude y0 to y1 (evenly in the logarithm, so every
             // part of a castle-to-space flight gets its share of frames) while turning.

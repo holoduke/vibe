@@ -40,6 +40,8 @@ SHELTERS = []   # (x0, y0, x1, y1, top)
 NOGRASS = []    # (x0, y0, x1, y1)
 PADS = []       # (x0, y0, x1, y1, h at x0, h at x1)
 RNG = random.Random(29)
+PLANTERS = []   # (x0, y0, x1, y1, soil z, inside, style): beds the game plants (src/engine/garden.h)
+POTS = []       # (kind, x, y, soil z, radius, inside): pots the game plants
 
 # ---- the service station's geometry helpers
 _src = open(os.path.join(ROOT, 'tools', 'gasstation', 'make_gasstation.py'), encoding='utf-8').read()
@@ -295,9 +297,8 @@ def podium():
         for px in (cx - 5.4, cx + 5.4):
             box('g_t_stone', (px - 0.45, cy - 0.45, FL), (px + 0.45, cy + 0.45, FL + 0.80), col=True)
             box('g_soil', (px - 0.40, cy - 0.40, FL + 0.78), (px + 0.40, cy + 0.40, FL + 0.81))
-            for k in range(9):
-                a = TAU * k / 9 + 0.3 * sy; h = 1.1 + 0.5 * RNG.random()
-                cyl('g_plant' if k % 2 else 'g_plant_d', (px, cy, FL + 0.8), (px + 0.55 * math.cos(a), cy + 0.55 * math.sin(a), FL + 0.8 + h), 0.035, 5, r1=0.004)
+            POTS.append(('palm' if px > cx else 'any', px, cy, FL + 0.81, 0.40, True))      # (planted by the game: garden.h)
+            for k in range(9): RNG.random()      # (the draws the old stalks took: what follows stays where it was)
         LIGHTS.append((cx, cy, 4.5))
 
 
@@ -330,9 +331,8 @@ def site():
         for x in (-24.0, -14.0, -4.0):
             box('g_t_stone', (x - 3.5, y - 1.5, WALK), (x + 3.5, y + 1.5, WALK + 0.55), col=True)
             box('g_soil', (x - 3.3, y - 1.3, WALK + 0.53), (x + 3.3, y + 1.3, WALK + 0.56))
-            for k in range(26):
-                bx, by = x - 3.0 + 6.0 * RNG.random(), y - 1.1 + 2.2 * RNG.random()
-                ball(('g_plant', 'g_plant_d', 'g_p_green')[k % 3], (bx, by, WALK + 0.75 + 0.2 * RNG.random()), 0.32 + 0.2 * RNG.random(), seg=6, rings=3)
+            PLANTERS.append((x - 3.3, y - 1.3, x + 3.3, y + 1.3, WALK + 0.56, False, 'mixed'))      # (planted by the game: garden.h)
+            for k in range(26 * 4): RNG.random()
             s = 1.0 if y < 0 else -1.0
             box('g_wood', (x - 1.2, y + s * 2.0, WALK + 0.42), (x + 1.2, y + s * 2.5, WALK + 0.48))
             for e in (-1.0, 1.0): box('g_t_frame', (x + e * 1.0 - 0.04, y + s * 2.05, WALK), (x + e * 1.0 + 0.04, y + s * 2.45, WALK + 0.42))
@@ -386,6 +386,10 @@ with open(os.path.join(OUT, 'tower.col'), 'w') as f:
         f.write('nograss %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0))
     for (x0, y0, x1, y1, h0, h1) in PADS:
         f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, h0, h1))
+    for (x0, y0, x1, y1, z, inside, style) in PLANTERS:      # (src/engine/garden.h plants them)
+        f.write('planter %.3f %.3f %.3f %.3f %.3f %s %s\n' % (x0, -y1, x1, -y0, z, 'in' if inside else 'out', style))
+    for (kind, x, y, z, r, inside) in POTS:
+        f.write('pot %s %.3f %.3f %.3f %.3f %s\n' % (kind, x, z, -y, r, 'in' if inside else 'out'))
 
 col = bpy.data.collections.new('tower'); bpy.context.scene.collection.children.link(col)
 for g, v in G.items():
