@@ -77,3 +77,25 @@ TEST_CASE("mesh_lod: the pick - whole when near, coarser with distance, error bo
     REQUIRE(pick_mesh_lod(L.error, L.count, L.levels, uint32_t(idx.size()), diag, 1.0f, px_m, half_h, 1.0f, 1.0f) == -1);
     REQUIRE(pick_mesh_lod(L.error, L.count, L.levels, uint32_t(idx.size()), diag, 5000.0f, px_m, half_h, 1.0f, 1.0f) == L.levels - 1);
 }
+
+TEST_CASE("mesh_lod: a rough surface still gets levels (a step that will not go is tried with a larger error)", "[mesh_lod]") {
+    // a boulder: every vertex stands off the sphere by up to a tenth of the radius - half the
+    // triangles cannot go within the first steps' small errors (it got NO level before 2026-12-01)
+    std::vector<Vertex> v; std::vector<uint32_t> idx;
+    sphere(48, false, v, idx);
+    uint32_t s = 12345u;
+    for (Vertex& q : v) {
+        s = s * 1664525u + 1013904223u;
+        q.position *= 1.0f + 0.2f * (float((s >> 8) & 0xFFFFu) / 65535.0f - 0.5f);
+    }
+    const MeshLods L = build_mesh_lods(v.data(), v.size(), idx.data(), idx.size());
+    REQUIRE(L.levels >= 3);
+    uint32_t prev = uint32_t(idx.size());
+    float perr = 0.0f;
+    for (int k = 0; k < L.levels; ++k) {
+        REQUIRE(L.count[k] < prev);                     // fewer triangles each level
+        REQUIRE(L.error[k] >= perr);                    // and the error it makes is told, growing
+        prev = L.count[k]; perr = L.error[k];
+    }
+    REQUIRE(L.count[L.levels - 1] <= idx.size() / 8);
+}
