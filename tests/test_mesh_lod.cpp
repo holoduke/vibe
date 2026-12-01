@@ -99,3 +99,23 @@ TEST_CASE("mesh_lod: a rough surface still gets levels (a step that will not go 
     }
     REQUIRE(L.count[L.levels - 1] <= idx.size() / 8);
 }
+
+TEST_CASE("mesh_lod: levels prepared beforehand are taken once, by the same arrays only", "[mesh_lod]") {
+    std::vector<Vertex> v; std::vector<uint32_t> idx;
+    sphere(32, false, v, idx);
+    const MeshLods made = build_mesh_lods(v.data(), v.size(), idx.data(), idx.size());
+    REQUIRE(made.levels >= 1);
+    prepare_mesh_lods(v.data(), v.size(), idx.data(), idx.size());          // (a worker's part)
+    // a copy of the same mesh is other arrays: it does not take what waits for the first
+    std::vector<Vertex> v2 = v; std::vector<uint32_t> idx2 = idx;
+    const MeshLods other = build_mesh_lods_cached(v2.data(), v2.size(), idx2.data(), idx2.size());
+    REQUIRE(other.levels == made.levels);
+    // the one it was prepared for gets the same levels ...
+    const MeshLods got = build_mesh_lods_cached(v.data(), v.size(), idx.data(), idx.size());
+    REQUIRE(got.levels == made.levels);
+    REQUIRE(got.indices == made.indices);
+    // ... and many prepared, never taken, do not pile up without end (the next call still answers)
+    for (int k = 0; k < 20; ++k) prepare_mesh_lods(v.data(), v.size() - size_t(k), idx.data(), idx.size());
+    const MeshLods again = build_mesh_lods_cached(v.data(), v.size(), idx.data(), idx.size());
+    REQUIRE(again.levels == made.levels);
+}

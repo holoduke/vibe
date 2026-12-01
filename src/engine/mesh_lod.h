@@ -52,6 +52,14 @@ struct MeshLods {
 // triangles, or one the simplifier cannot take down by a fifth.
 MeshLods build_mesh_lods_cached(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count);
 
+// MADE BEFOREHAND, ON ANOTHER THREAD. build_mesh_lods_cached hashes the whole mesh and reads (or
+// makes) its levels: 25 ms for a big rock, 100 ms the first time ever - a stall when the game
+// thread does it for a mesh that streams in. A worker calls prepare_mesh_lods for the mesh
+// first; the next build_mesh_lods_cached for the SAME arrays (the same pointers and counts: the
+// caller keeps them alive and unchanged in between) takes the result without hashing or reading.
+// A few are kept (the oldest is dropped). Any thread.
+void prepare_mesh_lods(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count);
+
 // The same, not cached (unit tests).
 MeshLods build_mesh_lods(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count);
 

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 
 namespace vibe {
 
@@ -102,7 +103,39 @@ MeshLods build_mesh_lods(const Vertex* verts, size_t vertex_count, const uint32_
     return L;
 }
 
+namespace {
+// (prepare_mesh_lods: results waiting for the build_mesh_lods_cached that asked for them)
+struct Stashed { const Vertex* v; size_t nv; const uint32_t* i; size_t ni; MeshLods lods; };
+std::mutex g_stash_mutex;
+std::vector<Stashed> g_stash;
+constexpr size_t kStashMax = 8;
+MeshLods lods_from_cache_or_made(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count);
+}  // namespace
+
+void prepare_mesh_lods(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count) {
+    MeshLods L = lods_from_cache_or_made(verts, vertex_count, indices, index_count);
+    std::lock_guard<std::mutex> lk(g_stash_mutex);
+    for (auto it = g_stash.begin(); it != g_stash.end();)
+        it = (it->v == verts && it->i == indices) ? g_stash.erase(it) : it + 1;
+    if (g_stash.size() >= kStashMax) g_stash.erase(g_stash.begin());
+    g_stash.push_back({ verts, vertex_count, indices, index_count, std::move(L) });
+}
+
 MeshLods build_mesh_lods_cached(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count) {
+    {
+        std::lock_guard<std::mutex> lk(g_stash_mutex);
+        for (auto it = g_stash.begin(); it != g_stash.end(); ++it)
+            if (it->v == verts && it->nv == vertex_count && it->i == indices && it->ni == index_count) {
+                MeshLods L = std::move(it->lods);
+                g_stash.erase(it);
+                return L;
+            }
+    }
+    return lods_from_cache_or_made(verts, vertex_count, indices, index_count);
+}
+
+namespace {
+MeshLods lods_from_cache_or_made(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count) {
     MeshLods L;
     if (!verts || !indices || index_count < 3 * kMinTris || vertex_count < 16) return L;
     uint64_t h = 1469598103934665603ull;
@@ -139,6 +172,7 @@ MeshLods build_mesh_lods_cached(const Vertex* verts, size_t vertex_count, const 
     }
     return L;
 }
+}  // namespace
 
 int pick_mesh_lod(const float* err, const uint32_t* count, int levels, uint32_t whole, float diag, float dist,
                   float px_m, float half_h, float lod_px, float quality) {

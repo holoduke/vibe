@@ -13,6 +13,8 @@
 // Home's chart only.
 #include "engine/vk_engine/internal.h"
 #include "engine/jobs.h"
+#include "engine/mesh_lod.h"
+#include "engine/cpu_prof.h"
 #include <chrono>
 #include <future>
 #include "engine/vk_engine/state/rock_formations.h"
@@ -39,6 +41,19 @@ constexpr float kOut[3] = { 66.0f, 195.0f, 1000.0f };    // ... and kept to this
 constexpr uint32_t kIdleFrames = 900;                    // an unused level is given back after this
 constexpr float kBodyReach = 70.0f;                      // formations this near the player stand in the physics world
 constexpr float kWalkReach = 14.0f;                      // ... and this near, the walker's triangles
+
+// A LEVEL'S COARSER FORMS ARE MADE BEFORE IT IS (2026-12-01). make_mesh_part hashes the level's
+// mesh and reads - the first time ever: makes - its levels of detail: 25 ms for a big rock, up
+// to 110 ms new, on the game thread, for every level that came into range: the stalls of a drive
+// along the river. A long job (jobs.h) does that part first (mesh_lod.h prepare_mesh_lods); the
+// game thread makes the level when the job is done, a frame or a few later. One at a time.
+struct LodPrep {
+    jobs::Group job;
+    bool busy = false;
+    int  piece = -1, level = -1;
+    int  idle = 0;                 // frames since it was done and nobody took it (then it is let go)
+};
+LodPrep g_prep;
 
 // (k: the formation's reach - tall pieces hold their levels further out; never past the far plane)
 // (far2: how far this formation's coarsest level is drawn - by its size, to the trees' range: rockf_poll)
@@ -243,11 +258,12 @@ void VulkanEngine::rockf_poll() {
             e.blocked = [ko = R.keep_out, boxes](float x, float z, float r) { return ko(x, z, r, *boxes); };
             return e;
         };
-        if (rockf::cliff_stream(env_for, player_.eye_position())) R.all_dirty = true;
-        if (rockf::sand_stream(env_for, player_.eye_position())) R.all_dirty = true;      // (the white sandstone: rock_sandstone.cpp)
+        { CPU_SCOPE("+rockf-cliff"); if (rockf::cliff_stream(env_for, player_.eye_position())) R.all_dirty = true; }
+        { CPU_SCOPE("+rockf-sand"); if (rockf::sand_stream(env_for, player_.eye_position())) R.all_dirty = true; }      // (the white sandstone: rock_sandstone.cpp)
     }
     if (R.all_dirty) {
         R.all_dirty = false;
+        CPU_SCOPE("+rockf-relist");
         const std::vector<rockf::Inst>& F = rockf::instances();
         const std::vector<rockf::Inst>& S = rockf::cliff_slots();
         // (ALL = the fixed list, the sandstone's slots - a fixed block, rock_sandstone.h - then the
@@ -304,10 +320,11 @@ void VulkanEngine::rockf_poll() {
     }
     const std::vector<rockf::Inst>& I = R.all;
     if (I.empty()) return;
-    rockf_tops_poll();
+    { CPU_SCOPE("+rockf-tops"); rockf_tops_poll(); }
     const glm::vec3 eye = player_.eye_position();
     const uint32_t now = uint32_t(frame_number_);
     bool changed = R.force_draw, made_one = false;
+    if (g_prep.busy && !g_prep.job.busy() && ++g_prep.idle > 30) g_prep.busy = false;      // (asked for and no longer wanted)
     R.force_draw = false;
     for (size_t i = 0; i < I.size(); ++i) {
         const rockf::Inst& in = I[i];
@@ -328,8 +345,21 @@ void VulkanEngine::rockf_poll() {
             if (!L.made) {
                 // (not while a level that was given back still waits: its buffers may be the ones in flight)
                 if (made_one || !R.retired.empty()) want = cur;
-                else {
+                else if (!(g_prep.busy && !g_prep.job.busy() && g_prep.piece == in.piece && g_prep.level == want)) {
+                    if (!g_prep.busy) {         // (its levels of detail first, on a long-job thread: g_prep)
+                        g_prep.busy = true; g_prep.piece = in.piece; g_prep.level = want; g_prep.idle = 0;
+                        const game::LevelMesh* pm = &rockf::kit()[size_t(in.piece)].lod[want];      // (the kit lives to the end of the program, unchanged)
+                        jobs::run_long(g_prep.job, [pm] {
+                            static const bool no_lod = std::getenv("VIBE_NO_MESH_LOD") != nullptr;
+                            if (!no_lod && !pm->sway && pm->tex_albedo != -3)
+                                prepare_mesh_lods(reinterpret_cast<const Vertex*>(pm->verts.data()), pm->verts.size(), pm->idx.data(), pm->idx.size());
+                        });
+                    }
+                    want = cur;
+                } else {
+                    g_prep.busy = false;
                     const game::LevelMesh& lm = rockf::kit()[size_t(in.piece)].lod[want];
+                    CPU_SCOPE("+rockf-make");
                     std::vector<CastleMeshGpu> one;
                     one.push_back(make_mesh_part(lm));
                     build_mesh_part_blas(one);
@@ -355,6 +385,7 @@ void VulkanEngine::rockf_poll() {
             }
     if (changed) {
         R.draw.clear(); R.tris = 0;
+        CPU_SCOPE("+rockf-draw");
         uint64_t traced_sig = 1469598103934665603ull;         // (what the ray-tracing structure holds of them: the traced ones and their levels)
         for (size_t i = 0; i < I.size(); ++i) {
             if (R.level[i] < 0) continue;
@@ -414,6 +445,7 @@ void VulkanEngine::rockf_poll() {
     constexpr uint32_t kNoBody = UINT32_MAX;     // (a piece whose physics shape failed for good: not asked again every frame)
     for (const auto& kv : R.bodies) if (kv.second == 0) { pending = true; break; }
     if (pending || glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(R.cols_at.x, R.cols_at.z)) > 4.0f) {
+        CPU_SCOPE("+rockf-cols");
         R.cols_at = pp;
         R.walk_near.clear();
         for (size_t i = 0; i < I.size(); ++i) {
@@ -566,6 +598,7 @@ const std::vector<const tricol::Mesh*>& VulkanEngine::rockf_walk_meshes() const 
 }
 
 void VulkanEngine::rockf_destroy() {
+    jobs::wait(g_prep.job);
     rockf::cliff_wait();                                     // (a cell still being made on the worker reads the engine's ground)
     rockf::sand_wait();
     if (!rockf_) return;
