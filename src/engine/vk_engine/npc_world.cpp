@@ -263,7 +263,9 @@ npc::CommuteSetup commute_setup(float wl, bool with_station) {
         if (t_in.empty()) t_in = cm_join(sb, std::max(us - 16.0f, 0.0f), tin, 9.0f);
         if (t_out.empty()) t_out = cm_join(tout, std::max(tl - 5.0f, 0.0f), nb, un + 16.0f);
         add("turn-in", std::move(t_in), 7.0f, false, true);
-        add("turn-out", std::move(t_out), 7.0f, true, true);
+        // (2026-12-02: traffic lights stand here - signals.cpp - and decide who goes: the way out gives way to
+        //  nobody. Without the lights, VIBE_NO_SIGNALS, it gives way as before.)
+        add("turn-out", std::move(t_out), 7.0f, std::getenv("VIBE_NO_SIGNALS") != nullptr, true);
     }
     // THE CAR PARK (make_tower.py: Blender X east, Y north, from the plot's middle; game x = kTowerX + X, z = kTowerZ - Y)
     {
@@ -819,6 +821,7 @@ void VulkanEngine::npc_tick(float dt) {
         if (mp_) for (const MpAvatar& a : mp_->avatars) if (a.id && a.present) { eyes.push_back(glm::vec3(a.st.px, a.st.py, a.st.pz)); eye_dirs.push_back(glm::vec2(std::sin(a.st.yaw), -std::cos(a.st.yaw))); }
         npc_->set_eyes(eyes);
         npc_->set_eye_dirs(eye_dirs);
+        signals_tick(dt);                      // (traffic lights: signals.cpp)
         npc_feed_obstacles();                  // (and the players' cars: the traffic keeps behind them and goes round them - jeep.cpp)
         vspace_tick(feet, eyes, eye_dirs);     // (one space for every vehicle: the players' cars and feet in it, every system given it - vehicle_space_world.cpp)
         // THE CROWD (npc/crowd.h): the bodies that lie (every ragdoll - the NPC world's dead, the players',

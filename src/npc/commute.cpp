@@ -513,6 +513,17 @@ struct Commute::Impl {
         P->rev = rev;
         auto add = [&](glm::vec3 p, int lane, float lu, float cs) {
             if (!P->pts.empty() && glm::distance(P->pts.back().p, p) < 0.25f) return;
+            // THE WAY NEVER GOES BACK (2026-12-02): a lane that begins beside the one before it, short of its end (the
+            // left turn out of the tower's road begins 3 m before that road's lane ends), put its first point BEHIND
+            // the last: a fold. A car ran over it, found its target behind it, swung round on full lock and stood
+            // across the junction, off its way for good - the jam at the tower. The points past the new lane's
+            // beginning are taken off.
+            if (!rev && lane >= 0 && !P->pts.empty() && lane != P->pts.back().lane)
+                while (P->pts.size() >= 2) {
+                    const glm::vec2 a = xz(P->pts.back().p) - xz(P->pts[P->pts.size() - 2].p), b = xz(p) - xz(P->pts.back().p);
+                    if (glm::dot(a, b) >= 0.0f) break;
+                    P->pts.pop_back();
+                }
             P->pts.push_back({ p, 0.0f, 0.0f, lane, lu, cs });
         };
         std::ostringstream r;
@@ -849,12 +860,16 @@ struct Commute::Impl {
         return v1;
     }
     // May c go past the place to give way e? (nothing on the lane it meets near, or coming within the gap)
+    static inline const bool kOldGive = std::getenv("VIBE_OLD_GIVEWAY") != nullptr;
+    static constexpr float kOneGo = 14.0f;
     bool clear(const Car& c, const Event& e, float* why_v = nullptr) const {
         // (a siren near the place: it holds at the line until the emergency vehicle is through - npc/vehicle_space.h)
         if (space && c.path && !space->in_way(key_of(c)) && space->siren_near(xz(path_at(*c.path, e.s_conf)), 90.0f, key_of(c))) return false;
         const Lane& O = lanes[size_t(e.lane)];
         const float d_me = std::max(e.s_conf - c.s, 0.0f);
-        const float t_me = d_me / std::max(c.v, 3.0f) + 0.5f;
+        // (until its TAIL is across, 2026-12-02: its own length on top - at "until its nose is there" a car crawling
+        //  out of a turn took a gap that closed on it while it stood across the lane)
+        const float t_me = (d_me + (kOldGive ? 0.0f : 4.5f)) / std::max(c.v, 3.0f) + 0.5f;
         auto test = [&](float d, float v) {
             if (d < -8.0f || d > 300.0f) return true;
             if (d < 4.0f) return false;                     // (on the place itself, or just past it)
@@ -875,6 +890,33 @@ struct Commute::Impl {
                 float d = (cs - o.s) * float(O.cdir);
                 d = std::fmod(d, road_len); if (d > 0.5f * road_len) d -= road_len; if (d < -0.5f * road_len) d += road_len;
                 if (!test(d, o.v_s * float(O.cdir))) return false;
+            }
+        }
+        // WHATEVER ELSE DRIVES THAT LANE (2026-12-02, the owner: "huge traffic jam at the entrance of the
+        // skyscraper"): the look above knows the commuters and the world's traffic on the course - not a quarry
+        // lorry, an ambulance or a player's car on the south highway. A car turning left out of the tower's road
+        // pulled out in front of a loaded lorry; the guard stopped both, nose to nose, for good, and the highway
+        // and the car park filled up behind them. Now every vehicle in the shared space that is on the lane it
+        // meets, going its way, within 120 m before the place, is given way to as well. VIBE_OLD_GIVEWAY=1: as before.
+        if (space && !kOldGive) {
+            glm::vec2 dir0;
+            const glm::vec2 pc = xz(lane_at(O, e.u_other, &dir0));
+            static thread_local std::vector<const VBox*> near_v;
+            space->around(pc, 126.0f, near_v);
+            for (const VBox* b : near_v) {
+                const VSys sy = vs_sys(b->key);
+                if (sy == VSys::Commute || sy == VSys::Walker || sy == VSys::People || (b->flags & (kVsParked | kVsPerson))) continue;
+                if (sy == VSys::Traffic && O.cdir != 0) continue;            // (the course's own traffic: counted above)
+                for (float d = -6.0f; d <= 120.0f; d += 3.0f) {
+                    const float u = e.u_other - d;
+                    if (!O.ring && (u < 0.0f || u > O.len)) continue;
+                    glm::vec2 dl;
+                    const glm::vec2 q = xz(lane_at(O, u, &dl));
+                    if (glm::distance(q, b->c) > 2.4f) continue;
+                    if (glm::dot(b->fwd(), dl) < 0.3f) break;                // (crossing it or coming the other way: not this lane's)
+                    if (!test(d, glm::dot(b->vel, dl))) return false;
+                    break;
+                }
             }
         }
         return true;
@@ -957,18 +999,28 @@ struct Commute::Impl {
                 }
             }
             // where it gives way
-            while (c.ev < P.ev.size() && c.s > P.ev[c.ev].s_conf + 3.0f) { ++c.ev; c.committed = false; }
+            // TWO PLACES CLOSE TOGETHER ARE ONE DECISION (2026-12-02): a left turn out of a side road crosses the
+            // near lane and joins the far one 3 m on. Taken one after the other, a car crossed the near lane when
+            // THAT was free and stopped for the far lane - standing across the near one, where the next vehicle down
+            // the highway met it nose to side: the jam at the tower's junction. Places within kOneGo metres of each
+            // other along the way are gone through in one go - all of them clear, or it waits before the first.
+            while (c.ev < P.ev.size() && c.s > P.ev[c.ev].s_conf + 3.0f) {
+                const bool same_go = !kOldGive && c.ev + 1 < P.ev.size() && P.ev[c.ev + 1].s_conf - P.ev[c.ev].s_conf < kOneGo;
+                ++c.ev; if (!same_go) c.committed = false;
+            }
             c.waiting = false;
             if (c.ev < P.ev.size()) {
                 const Event& e = P.ev[c.ev];
                 if (!c.committed && e.s_conf - c.s < 140.0f) {
-                    if (!clear(c, e)) {
+                    bool all_clear = clear(c, e);
+                    if (!kOldGive) for (size_t j = c.ev + 1; all_clear && j < P.ev.size() && P.ev[j].s_conf - P.ev[j - 1].s_conf < kOneGo; ++j) all_clear = clear(c, P.ev[j]);
+                    if (!all_clear) {
                         const float to_stop = e.s_stop - c.s;
                         if (to_stop > -1.0f) {
                             const float vs = to_stop > 0.3f ? std::sqrt(2.0f * 2.5f * to_stop) : 0.0f;
                             if (vs < vt) { vt = vs; c.waiting = vs < 3.0f; }
-                        } else c.committed = true;            // (past the line already: on)
-                    } else if (c.s > e.s_stop - 1.0f) c.committed = true;
+                        } else { c.committed = true; }
+                    } else if (c.s > e.s_stop - 1.0f) { c.committed = true; }
                 }
             }
         }

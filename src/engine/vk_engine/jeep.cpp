@@ -4439,6 +4439,7 @@ void VulkanEngine::npc_feed_obstacles() {
     }
     if (!off) medic_obstacles(obs);        // (and the ambulances: the traffic keeps behind them, goes round one that stands - medic_world.cpp)
     if (!off) quarry_obstacles(obs);       // (and the quarry's lorries: quarry.cpp)
+    signals_obstacles(obs);                // (and the bars of the red traffic lights: signals.cpp)
     npc_->set_obstacles(obs);
 }
 

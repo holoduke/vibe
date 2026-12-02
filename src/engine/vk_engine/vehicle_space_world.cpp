@@ -64,6 +64,7 @@ void VulkanEngine::vspace_tick(const std::vector<glm::vec3>& feet, const std::ve
         if (std::isfinite(J.st.velocity.x + J.st.velocity.z)) b.vel = glm::vec2(J.st.velocity.x, J.st.velocity.z);
         S->put(b);
     }
+    signals_space(*S);                     // (the red traffic lights' bars: signals.cpp)
     S->drop_system(npc::VSys::Walker);
     for (size_t i = 0; i < feet.size(); ++i)
         S->put(npc::vs_box(npc::vs_key(npc::VSys::Walker, uint32_t(i)), feet[i], 0.0f, 0.35f, 0.35f, 0.0f, npc::kVsPerson));

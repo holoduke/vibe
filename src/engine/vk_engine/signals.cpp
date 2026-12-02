@@ -1,0 +1,207 @@
+// TRAFFIC LIGHTS (2026-12-02, the owner: "huge traffic jam at the entrance of the skyscraper ... what about
+// traffic lights. Real working ones").
+//
+// The T junction of the tower's side road with the south highway was run on give-way rules alone: a left
+// turn out across one lane into the other, among commuters, lorries and ambulances that each drive by their
+// own system. One car caught half across was enough to lock the junction for good. Lights take the
+// decision away from the cars: only one stream moves at a time.
+//
+//   THE MODEL    tools/signal/make_signal.py (Blender) -> assets/signal: a pole with a mast arm over the
+//                lane and two heads; the three lit lenses are parts of their own - the one that is on is drawn.
+//   WHO DECIDES  the traffic centre (npc/traffic_centre.h): it measures the queues from the one space of all
+//                vehicles and gives each stream the green it needs; it clears the middle before the next green
+//                and gives a siren its way. Here: where the lights stand, their models, and the bars.
+//   WHO STOPS    every system looks for what stands on its way. A red light is a low bar across the lane at
+//                the stop line: given to the traffic and the commuters with the players' cars (npc::Obstacle)
+//                and put in the one space of all vehicles (npc/vehicle_space.h) for the lorries and the
+//                ambulances - they brake for it and queue behind it as behind a car that stands. It is put
+//                down only where nothing stands on the line (a car over it when the light changes drives on).
+//                Players are not held by it.
+// VIBE_NO_SIGNALS=1: none. VIBE_LOG_SIGNALS=1: every change of the lights. VIBE_LOG_TRAFFIC=1: the centre's
+// report, every 30 s.
+#include "engine/vk_engine.h"
+#include "engine/vk_engine/internal.h"
+#include "engine/highway.h"
+#include "engine/log.h"
+#include "npc/npc.h"
+#include "npc/traffic_centre.h"
+#include "npc/vehicle_space.h"
+
+#include <cmath>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+namespace vibe {
+
+void dress_group(game::LevelMesh& m, const std::string& name);       // rocket.cpp: a model part's material
+
+namespace {
+struct Sig {
+    glm::vec3 foot{0.0f};     // the pole's foot
+    float     yaw = 0.0f;     // the way the traffic it faces drives (as a View's)
+    glm::vec3 bar{0.0f};      // the bar's middle (2 m past the stop line, in the lane)
+    int       junction = 0, approach = 0;      // the centre's
+    bool      barred = false;
+};
+struct Signals {
+    bool tried = false;
+    std::vector<Sig> sigs;
+    npc::TrafficCentre centre;
+    float dt = 0.0f, t_report = 0.0f;
+    int   last = -1;
+    int light(const Sig& s) const { return centre.light(s.junction, s.approach); }      // 0 green, 1 amber, 2 red
+};
+Signals& S() { static Signals s; return s; }
+bool sig_off() { static const bool off = std::getenv("VIBE_NO_SIGNALS") != nullptr; return off; }
+// The bar is narrow and in the outer half of its lane: whoever drives in that lane meets it, and the lane beside it
+// stays free (a commuter brakes for what lies within its half width + the thing's + 0.3 m of its path: a bar as
+// wide as the lane stopped the cars turning in past it, in the other lane - the junction locked again).
+constexpr float kBarW = 0.5f;
+uint32_t bar_key(size_t k) { return npc::vs_key(npc::VSys::None, 0xFFF000u + uint32_t(k)); }
+}  // namespace
+
+// Once the roads are there: where the lights stand, and their models.
+void VulkanEngine::signals_setup() {
+    Signals& G = S();
+    if (G.tried || sig_off()) return;
+    float len = 0.0f, lo = 0.0f, hi = 0.0f, steep = 0.0f; int bl = -1;
+    if (!highway::south_highway(len, lo, hi, steep, bl) || highway::tower_road_line() < 0) return;
+    G.tried = true;
+    const std::vector<glm::vec3>& B = highway::line_points(bl);
+    const std::vector<glm::vec3>& T = highway::line_points(highway::tower_road_line());
+    if (B.size() < 8 || T.size() < 8) return;
+    auto xz = [](glm::vec3 p) { return glm::vec2(p.x, p.z); };
+    // the junction: the highway's point nearest the side road's end at it
+    float df = 1e30f, db = 1e30f;
+    for (const glm::vec3& p : B) { df = std::min(df, glm::distance(xz(p), xz(T.front()))); db = std::min(db, glm::distance(xz(p), xz(T.back()))); }
+    const bool t_front = df <= db;
+    const glm::vec3 t_end = t_front ? T.front() : T.back();
+    size_t bi = 0; float bd = 1e30f;
+    for (size_t i = 0; i < B.size(); ++i) { const float d = glm::distance(xz(B[i]), xz(t_end)); if (d < bd) { bd = d; bi = i; } }
+    bi = std::clamp<size_t>(bi, 1, B.size() - 2);
+    const glm::vec2 jc = xz(B[bi]);
+    glm::vec2 d_sb = glm::normalize(xz(B[bi + 1]) - xz(B[bi - 1]));
+    if (d_sb.y < 0.0f) d_sb = -d_sb;                                   // (southbound: toward +z)
+    auto right_of = [](glm::vec2 f) { return glm::vec2(-f.y, f.x); };
+    // the side road: its point 11 m from the highway's middle, and the way out along it
+    glm::vec2 t_at = xz(t_end), t_dir(1.0f, 0.0f);
+    for (size_t k = 0; k < T.size(); ++k) {
+        const glm::vec3& p = t_front ? T[k] : T[T.size() - 1 - k];
+        if (glm::distance(xz(p), jc) >= 11.0f) { t_at = xz(p); t_dir = glm::normalize(jc - xz(p)); break; }
+    }
+    struct In { glm::vec2 stop, f; float lane, verge; int group; };
+    const In ins[3] = {
+        // (18 m back: the turns in and out sweep through both lanes within ~14 m of the middle - a bar nearer
+        //  than that stood in the way of the cars that had green)
+        { jc - d_sb * 18.0f, d_sb, 1.9f, 3.1f, 0 },                    // southbound, north of the junction
+        { jc + d_sb * 18.0f, -d_sb, 1.9f, 3.1f, 0 },                   // northbound, south of it
+        { t_at, t_dir, 1.5f, 2.7f, 1 },                                // out of the side road
+    };
+    std::vector<CastleMeshGpu> proto, lamp[3];
+    auto load = [&](const char* file, std::vector<CastleMeshGpu>& out) {
+        for (auto& g : game::load_mesh_groups(file)) {
+            dress_group(g.mesh, g.name);
+            std::vector<CastleMeshGpu> one{ make_mesh_part(g.mesh) };
+            build_mesh_part_blas(one);
+            out.push_back(one[0]);
+        }
+    };
+    load("assets/signal/signal.mesh", proto);
+    load("assets/signal/lamp_r.mesh", lamp[0]);
+    load("assets/signal/lamp_y.mesh", lamp[1]);
+    load("assets/signal/lamp_g.mesh", lamp[2]);
+    if (proto.empty() || lamp[0].empty() || lamp[1].empty() || lamp[2].empty()) { log::warnf("[signals] assets/signal is incomplete - no traffic lights"); return; }
+    npc::TcJunction J; J.name = "tower"; J.centre = jc; J.box_r = 10.0f; J.n_phase = 2;
+    static const char* an[3] = { "southbound", "northbound", "side road" };
+    for (int a = 0; a < 3; ++a) {
+        npc::TcApproach A; A.name = an[a]; A.dir = ins[a].f; A.phase = ins[a].group;
+        A.stop = ins[a].stop + right_of(ins[a].f) * ins[a].lane;
+        J.app.push_back(A);
+    }
+    const int ji = G.centre.add(J);
+    int ai = 0;
+    for (const In& in : ins) {
+        Sig s;
+        s.junction = ji; s.approach = ai++;
+        const glm::vec2 r = right_of(in.f);
+        const glm::vec2 lane_c = in.stop + r * in.lane;
+        const glm::vec2 foot = lane_c + r * in.verge + in.f * 1.0f, bar = lane_c + r * 0.5f + in.f * 2.0f;      // (the bar: 1 m wide, in the lane's outer half - see kBarW)
+        s.foot = glm::vec3(foot.x, people_ground(foot.x, foot.y), foot.y);
+        s.bar = glm::vec3(bar.x, people_ground(bar.x, bar.y), bar.y);
+        s.yaw = std::atan2(in.f.x, -in.f.y);
+        // (the model: the traffic toward its -z, the arm toward -x - the lane lies left of the pole)
+        const glm::vec3 fw(in.f.x, 0.0f, in.f.y), rt(r.x, 0.0f, r.y);
+        const glm::mat4 M(glm::vec4(rt, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fw, 0.0f), glm::vec4(s.foot, 1.0f));
+        auto place = [&](std::vector<CastleMeshGpu> parts) {
+            for (CastleMeshGpu& g : parts) { g.xf = g.xf_prev = M; g.bmin = s.foot - glm::vec3(5.0f, 0.5f, 5.0f); g.bmax = s.foot + glm::vec3(5.0f, 7.0f, 5.0f); }
+            return parts;
+        };
+        sig_pole_.push_back(place(proto));
+        for (int k = 0; k < 3; ++k) sig_lamp_.push_back(place(lamp[k]));      // (per light: red, amber, green)
+        world_.aabbs.push_back({ s.foot - glm::vec3(0.16f, 0.0f, 0.16f), s.foot + glm::vec3(0.16f, 6.2f, 0.16f) });      // (the pole is solid)
+        log::infof("[signals] a light at (%.0f, %.1f, %.0f) for the %s, its stop line at (%.0f, %.0f)", s.foot.x, s.foot.y, s.foot.z,
+                   in.group == 0 ? "highway" : "side road", lane_c.x, lane_c.y);
+        G.sigs.push_back(std::move(s));
+    }
+}
+
+// (npc_tick, before the space is filled) the step the centre runs by. VIBE_NPC_FAST (tests): the world runs
+// that much faster, so do the lights.
+void VulkanEngine::signals_tick(float dt) {
+    signals_setup();
+    static const float fast = std::getenv("VIBE_NPC_FAST") ? float(std::atof(std::getenv("VIBE_NPC_FAST"))) : 1.0f;
+    S().dt = dt * fast;
+}
+
+// (vspace_tick) the bars of the red lights in the one space of all vehicles
+void VulkanEngine::signals_space(npc::VehicleSpace& V) {
+    Signals& G = S();
+    if (G.sigs.empty()) return;
+    // THE CENTRE: it sees the space as the last step left it (every system's vehicles; the bars are no vehicles)
+    G.centre.tick(G.dt, V);
+    static const bool lg = std::getenv("VIBE_LOG_SIGNALS") != nullptr, lt = lg || std::getenv("VIBE_LOG_TRAFFIC") != nullptr;
+    if (lg) {
+        const npc::TcJunction& J = G.centre.junctions()[0];
+        const int now = J.phase * 4 + J.stage;
+        if (now != G.last) { static const char* nm[3] = { "green", "amber", "all red" }; log::infof("[signals] %s: phase %d %s (%s; queues %d %d %d, %d in the middle, longest green %.0f s)", J.name.c_str(), J.phase, nm[J.stage], J.why, J.app[0].queued, J.app[1].queued, J.app[2].queued, J.box, double(J.max_green)); }
+        G.last = now;
+    }
+    G.t_report += G.dt;
+    if (G.t_report >= 30.0f) { const std::string r = G.centre.report(G.t_report); G.t_report = 0.0f; if (lt) log::infof("[traffic] %s", r.c_str()); }
+    for (size_t k = 0; k < G.sigs.size(); ++k) {
+        Sig& s = G.sigs[k];
+        const npc::VBox b = npc::vs_box(bar_key(k), s.bar, s.yaw, 0.35f, kBarW, 0.0f, npc::kVsParked);
+        const bool red = G.light(s) == 2;
+        if (!red) s.barred = false;
+        else if (!s.barred) s.barred = V.free(b, 0.4f);        // (down only when nothing is on the line)
+        if (s.barred) V.put(b); else V.drop(bar_key(k));
+    }
+}
+
+// (npc_feed_obstacles) ... and as things that stand on the road, for the traffic and the commuters
+void VulkanEngine::signals_obstacles(std::vector<npc::Obstacle>& obs) const {
+    const Signals& G = S();
+    for (size_t k = 0; k < G.sigs.size(); ++k) {
+        const Sig& s = G.sigs[k];
+        if (!s.barred) continue;
+        npc::Obstacle o;
+        o.id = 62000u + uint32_t(k); o.pos = s.bar; o.yaw = s.yaw; o.half_w = kBarW; o.half_l = 0.35f;
+        obs.push_back(o);
+    }
+}
+
+void VulkanEngine::signals_parts(std::vector<const CastleMeshGpu*>& out) const {
+    if (!globe::current().home) return;
+    const Signals& G = S();
+    const glm::vec3 eye = player_.eye_position();
+    for (size_t k = 0; k < G.sigs.size() && k < sig_pole_.size(); ++k) {
+        const Sig& s = G.sigs[k];
+        if (glm::distance(s.foot, eye) > 900.0f) continue;
+        for (const CastleMeshGpu& g : sig_pole_[k]) out.push_back(&g);
+        const int st = std::clamp(G.light(s), 0, 2);
+        for (const CastleMeshGpu& g : sig_lamp_[k * 3 + size_t(2 - st)]) out.push_back(&g);      // (state 0 green -> lamp 2, 2 red -> lamp 0)
+    }
+}
+
+}  // namespace vibe

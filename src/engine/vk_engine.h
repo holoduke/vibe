@@ -2523,6 +2523,13 @@ private:
     void      bus_lights(std::vector<glm::vec4>& out) const;
     void      bus_place(const std::vector<npc::View>& views, float dt);
     void      bus_parts(std::vector<const CastleMeshGpu*>& out) const;
+    // traffic lights (signals.cpp): the model, the junction's clock, the red lights' bars for every vehicle system
+    void      signals_setup();
+    void      signals_tick(float dt);
+    void      signals_space(npc::VehicleSpace& V);
+    void      signals_obstacles(std::vector<npc::Obstacle>& obs) const;
+    void      signals_parts(std::vector<const CastleMeshGpu*>& out) const;
+    std::vector<std::vector<CastleMeshGpu>> sig_pole_, sig_lamp_;      // (per light; the lamps three per light)
     bool      pilot_cockpit_tried_ = false;
     // Scree streamed round the camera (vk_engine/scree_stream.cpp, state/scree.h; the rule is
     // scatter.cpp scree_place): generated in cells near the eye, freed out of sight.

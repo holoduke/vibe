@@ -295,6 +295,7 @@ add_library(vibe_core STATIC
     src/npc/medic.cpp
     src/npc/quarry.cpp
     src/npc/vehicle_space.cpp
+    src/npc/traffic_centre.cpp
     src/engine/car_damage.cpp
     src/engine/cage_car.cpp
     src/engine/car_entry.cpp
@@ -458,6 +459,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/clutter_shadow.cpp
     src/engine/vk_engine/aa.cpp
     src/engine/vk_engine/rocket.cpp
+    src/engine/vk_engine/signals.cpp
     src/engine/vk_engine/post.cpp
     src/engine/vk_engine/post_fx.cpp
     src/engine/vk_engine/atmosphere.cpp

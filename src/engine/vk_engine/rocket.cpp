@@ -204,6 +204,11 @@ const Mat kMats[] = {
     { "g_neon_b",    -1, { 0.2f, 0.5f, 1.0f }, 1.0f, { 0.25f, 0.9f, 3.0f }, true },
     { "g_neon_g",    -1, { 0.2f, 1.0f, 0.3f }, 1.0f, { 0.2f, 2.6f, 0.4f }, true },
     { "g_neon_y",    -1, { 1.0f, 0.85f, 0.2f }, 1.0f, { 2.8f, 2.1f, 0.2f }, true },
+    // traffic lights (tools/signal/make_signal.py): the dark lens, and the three lit ones
+    { "g_sig_off",   -1, { 0.035f, 0.035f, 0.04f }, 1.0f, {}, false },
+    { "g_sig_r",     -1, { 1.0f, 0.10f, 0.06f }, 1.0f, { 5.0f, 0.22f, 0.10f }, true },
+    { "g_sig_y",     -1, { 1.0f, 0.70f, 0.10f }, 1.0f, { 4.6f, 2.9f, 0.20f }, true },
+    { "g_sig_g",     -1, { 0.10f, 1.0f, 0.55f }, 1.0f, { 0.25f, 4.6f, 2.2f }, true },
 };
 const Mat* find_mat(const std::string& n) {
     for (const auto& m : kMats) if (n == m.name) return &m;
@@ -226,6 +231,10 @@ void dress(game::LevelMesh& m, const std::string& name, glm::vec3 base) {
         m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p);
     }
 }
+}  // namespace
+// (signals.cpp: a part of a model that is not loaded here)
+void dress_group(game::LevelMesh& m, const std::string& name) { dress(m, name, glm::vec3(0.0f)); }
+namespace {
 const char* phase_name(int p) {
     switch (p) {
         case RocketSim::Ascent:  return "ASCENT";
