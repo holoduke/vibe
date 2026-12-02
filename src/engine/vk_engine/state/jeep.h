@@ -78,6 +78,7 @@ struct VulkanEngine::JeepState {
     glm::vec3 snd_last{0.0f}, snd_vel{0.0f};
     bool      dusk_lit = false;        // its lights were put on by the dusk (once: L still switches them)
     float     brake_in = 0.0f;
+    int8_t    dir_brake = 0;       // braking to a stop before going the other way: +1 to go forward, -1 to reverse (jeep_tick)
     glm::vec3 head[2]{ { -0.4f, 0.85f, -1.8f }, { 0.4f, 0.85f, -1.8f } }, tail[2]{ { -0.6f, 0.6f, 1.8f }, { 0.6f, 0.6f, 1.8f } };
     std::vector<uint8_t> kind;
     std::vector<uint8_t> painted;      // which drawn parts carry the body's paint

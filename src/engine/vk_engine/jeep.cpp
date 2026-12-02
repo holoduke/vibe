@@ -1528,9 +1528,41 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
         if (!want) J.burnout = false;
         else if (!J.burnout && std::abs(v_fwd) < 3.0f) J.burnout = true;
     }
+    // VIBE_TEST_REVERSE=1 (with VIBE_TEST_JEEP): five seconds in reverse (from 12 s: the driver is in his seat by then), then full ahead; the log
+    // says every tenth of a second how fast it goes, whether it brakes, and the gear.
+    if (static const bool tr = std::getenv("VIBE_TEST_REVERSE") != nullptr; tr) {
+        static float tt = 0.0f, lt = -1.0f;
+        tt += dt;
+        throttle = tt < 12.0f ? 0.0f : tt < 17.0f ? -1.0f : 1.0f; steer_in = 0.0f;
+        if (tt > 12.0f && tt < 21.0f && tt - lt >= (tt > 16.9f && tt < 18.2f ? 0.0f : 0.25f)) {
+            lt = tt;
+            log::infof("[jeep] reverse test %.1f s: %+.2f m/s, brake %d, gear %d, %.0f rpm", double(tt), double(v_fwd), J.brake_in > 0.05f ? 1 : 0, J.st.gear, double(J.st.rpm));
+        }
+    }
     float forward = throttle, brake = 0.0f;
-    if (throttle < -0.05f && v_fwd > 1.2f) { brake = -throttle; forward = 0.0f; }             // braking, then reverse
-    else if (throttle > 0.05f && v_fwd < -1.2f) { brake = throttle; forward = 0.0f; }
+    // THE OTHER WAY: BRAKE TO A STOP, THEN GO (2026-12-02, the owner: "when reversing and then
+    // accelerating I see brake lights flashing and accelerating is difficult. Only after a while").
+    // Rolling back with the pedal down the car braked - but only down to 1.2 m/s, where the brake
+    // was let go with the car still rolling back and the drive cut for the change of gear: its
+    // speed then hung about that very 1.2 m/s, the brake coming on and off with every frame that
+    // crossed it. Now it is one decision, held: the brake stays on until the car all but stands
+    // (0.3 m/s), and under 2 m/s the box is already told which way it will go (a breath of
+    // throttle that way: the automatic changes R <-> 1 on the sign), so the gear is in and the
+    // clutch home by the time it stands. VIBE_OLD_REVERSE=1: as before.
+    static const bool old_rev = std::getenv("VIBE_OLD_REVERSE") != nullptr;
+    if (old_rev) {
+        if (throttle < -0.05f && v_fwd > 1.2f) { brake = -throttle; forward = 0.0f; }
+        else if (throttle > 0.05f && v_fwd < -1.2f) { brake = throttle; forward = 0.0f; }
+    } else {
+        if (throttle < -0.05f && v_fwd > 1.2f) J.dir_brake = -1;
+        else if (throttle > 0.05f && v_fwd < -1.2f) J.dir_brake = 1;
+        if (J.dir_brake > 0 && (throttle <= 0.05f || v_fwd > -0.3f)) J.dir_brake = 0;
+        if (J.dir_brake < 0 && (throttle >= -0.05f || v_fwd < 0.3f)) J.dir_brake = 0;
+        if (J.dir_brake != 0) {
+            brake = std::abs(throttle);
+            forward = std::abs(v_fwd) < 2.0f ? 0.02f * float(J.dir_brake) : 0.0f;
+        }
+    }
     // Steering: the wheel takes time to turn, and turns less the faster the jeep goes.
     // How far the wheels turn at full lock on the key: as far as the tyres can use at this
     // speed, no further. The lock for the tightest circle the grip allows (wheelbase x the
