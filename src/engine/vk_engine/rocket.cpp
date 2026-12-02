@@ -593,6 +593,13 @@ void VulkanEngine::place_parking() {
             auto up = [&](game::LevelMesh& m, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, float tile) {
                 if (glm::cross(b - a, d - a).y < 0.0f) quad(m, a, d, c, b, tile); else quad(m, a, b, c, d, tile);
             };
+            // (0.9 m ON the coast road's asphalt: its drawn edge is ragged, and verge showed between the two)
+            const float lap = 0.9f;
+            for (int i = 0; i < 12; ++i) {
+                const float za = glm::mix(az0, az1, float(i) / 12.0f), zb = glm::mix(az0, az1, float(i + 1) / 12.0f);
+                const float ea = edge_x(za) + lap, eb = edge_x(zb) + lap;
+                up(asphalt, { road_x - 0.05f, top(road_x, za), za }, { road_x - 0.05f, top(road_x, zb), zb }, { eb, top(eb, zb), zb }, { ea, top(ea, za), za }, 3.0f);
+            }
             for (float sd : { -1.0f, 1.0f }) {                      // north, south
                 const float ze = sd < 0.0f ? az0 : az1;             // the access road's edge
                 const float xe = edge_x(ze + sd * R);
@@ -602,7 +609,7 @@ void VulkanEngine::place_parking() {
                 for (int i = 0; i < n; ++i) {
                     const float a0 = 1.5708f * float(i) / float(n), a1 = 1.5708f * float(i + 1) / float(n);
                     const glm::vec2 p0 = arc(a0, R), p1 = arc(a1, R);
-                    const float e0 = std::max(edge_x(p0.y), p0.x), e1 = std::max(edge_x(p1.y), p1.x);
+                    const float e0 = std::max(edge_x(p0.y), p0.x) + lap, e1 = std::max(edge_x(p1.y), p1.x) + lap;
                     up(asphalt, { p0.x, top(p0.x, p0.y), p0.y }, { p1.x, top(p1.x, p1.y), p1.y }, { e1, top(e1, p1.y), p1.y }, { e0, top(e0, p0.y), p0.y }, 3.0f);
                     // (its rim down into the ground)
                     quad(asphalt, { p0.x, top(p0.x, p0.y) - 0.6f, p0.y }, { p1.x, top(p1.x, p1.y) - 0.6f, p1.y }, { p1.x, top(p1.x, p1.y), p1.y }, { p0.x, top(p0.x, p0.y), p0.y }, 3.0f);

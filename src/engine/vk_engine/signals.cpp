@@ -130,6 +130,41 @@ void VulkanEngine::signals_setup() {
                 solid(3.68f, s * 3.63f, 4.12f, s * 4.07f, 1.1f);     // the barrier's housing
             }
             log::infof("[signals] the car park's gate at (%.0f, %.1f, %.0f), the road back along (%.2f, %.2f)", o.x, o.y, o.z, e.x, e.y);
+            // THE APRON (2026-12-02, the owner: "I saw ground material through the concrete at some entrances"):
+            // the drawn road ends rounded some metres short of the car park's slab (make_tower.py: its east edge
+            // 104 m from the tower) - grass lay between the two, under the gate. Asphalt from the slab's edge to
+            // 6 m back along the road, on the ground as people stand on it, widening to the gap in the kerb.
+            {
+                game::LevelMesh ap;
+                const float Xa = (kTowerX + 104.0f - 0.15f - o.x) / std::max(e.x, 0.2f), Xb = 6.0f;
+                const int nx = 16, nw = 8;
+                for (int i = 0; i <= nx; ++i) {
+                    const float X = glm::mix(Xa, Xb, float(i) / float(nx));
+                    const float half = glm::mix(4.6f, 3.6f, glm::clamp((X - Xa) / std::max(2.0f - Xa, 0.5f), 0.0f, 1.0f));
+                    for (int j = 0; j <= nw; ++j) {
+                        const glm::vec3 p = o + ex * X + ny * glm::mix(-half, half, float(j) / float(nw));
+                        const float lift = 0.008f + 0.03f * glm::clamp((Xb - X) / 1.5f, 0.0f, 1.0f);      // (down to the road at its far end)
+                        // (never under the ground as it is drawn there, and never much below the slab's top:
+                        //  what people stand on is the sunk ground beside the slab, not what is seen)
+                        const float g = std::max(people_ground(p.x, p.z), world_ground_height(p.x, p.z, rt_.water_level, 9));
+                        const float y = std::max(g + lift, kTowerH + 0.065f + 0.04f * glm::clamp((X - Xa) / 1.5f, 0.0f, 1.0f) - 0.005f * (X - Xa));      // (over the drawn road's rounded tip as well)
+                        ap.verts.push_back({ glm::vec3(p.x, y, p.z), glm::vec3(0.0f, 1.0f, 0.0f), p.x / 3.0f, p.z / 3.0f });
+                    }
+                }
+                for (int i = 0; i < nx; ++i) for (int j = 0; j < nw; ++j) {
+                    const uint32_t a = uint32_t(i * (nw + 1) + j), b = a + 1, d = a + uint32_t(nw + 1), c = d + 1;
+                    const bool up = glm::cross(ap.verts[b].p - ap.verts[a].p, ap.verts[d].p - ap.verts[a].p).y > 0.0f;
+                    if (up) ap.idx.insert(ap.idx.end(), { a, b, c, a, c, d }); else ap.idx.insert(ap.idx.end(), { a, c, b, a, d, c });
+                }
+                ap.bmin = glm::vec3(1e9f); ap.bmax = glm::vec3(-1e9f);
+                for (const auto& v : ap.verts) { ap.bmin = glm::min(ap.bmin, v.p); ap.bmax = glm::max(ap.bmax, v.p); }
+                dress_group(ap, "g_asphalt");
+                std::vector<CastleMeshGpu> one{ make_mesh_part(ap) };
+                build_mesh_part_blas(one);
+                one[0].xf = one[0].xf_prev = glm::mat4(1.0f);
+                one[0].bmin = o - glm::vec3(18.0f, 1.0f, 18.0f); one[0].bmax = o + glm::vec3(18.0f, 8.0f, 18.0f);
+                sig_dress_.push_back(one[0]);
+            }
         }
     }
     // THE CORNERS (2026-12-02, the owner: "the exit to the main road nicer"): marker posts round both corners of the
