@@ -1303,7 +1303,8 @@ void VulkanEngine::update_scene_ubo() {
         std::sort(spots.begin(), spots.end(), [](const B& a, const B& b) { return a.d < b.d; });
         const size_t n = std::min<size_t>(spots.size(), 32);
         for (size_t i = 0; i < 32; ++i) data.people_blob[i] = i < n ? spots[i].b : glm::vec4(0.0f);
-        data.people_info = glm::vec4(float(n), 0.0f, 0.0f, 0.0f);
+        static const bool flat = std::getenv("VIBE_PEOPLE_FLAT") != nullptr;      // (people lit as before 2026-12-01: to compare, to measure)
+        data.people_info = glm::vec4(float(n), flat ? 1.0f : 0.0f, 0.0f, 0.0f);
     }
     {   // The level's ground shapes (engine/world_places.h): the shader's copy - the nearest to the
         // camera, in home coordinates, when a level has more than the shader's list holds.

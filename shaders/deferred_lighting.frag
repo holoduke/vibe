@@ -616,6 +616,9 @@ void dl_main() {
     //     the coarser copy of the body that is traced
     //   8 no light in the eyes out of the sun
     bool person = material_id == 4 || material_id == 9 || material_id == 10 || material_id == 11;
+    float people_shade = 1.0;      // (PEOPLE-2: the shade of who stands here, on the floor)
+    // (VIBE_PEOPLE_FLAT=1 - scene.people_info.y - people lit as before all of this, to compare and to measure)
+    bool pfx = person && scene.people_info.y < 0.5;
     vec3 N = octa_decode(g1.xy);
     // gbuffer1.b: terrain = POM relief sun visibility, else roughness.
     // gbuffer1.a (2 bits): 1 = foliage, 2/3 = metal, 0 = dielectric.
@@ -888,7 +891,7 @@ void dl_main() {
             bias = 0.005 + 0.02 * (1.0 - ndl_raw);
             // PEOPLE-7: clear of the traced copy (the body's coarsest level of detail: up to 3 cm inside or
             // outside the drawn skin at a cheek, a brow, a nose)
-            if (person) bias = 0.035 + 0.03 * (1.0 - ndl_raw);
+            if (pfx) bias = 0.035 + 0.03 * (1.0 - ndl_raw);
         }
         // Foliage: start the shadow ray well outside the swaying canopy,
         // toward the sun, so it can't hit its own (static) RT copy.
@@ -1194,14 +1197,14 @@ void dl_main() {
         float ao_radius = max(0.05, scene.rt_params.y);
         // PEOPLE-3: a body shades itself over a hand's breadth and more - under the chin, in the armpit,
         // between an arm and the chest, between the legs
-        if (person) ao_radius = max(ao_radius, 0.35);
+        if (pfx) ao_radius = max(ao_radius, 0.35);
         float hits = 0.0;
         vec3 t_u = abs(Ng.y) < 0.999 ? normalize(cross(vec3(0,1,0), Ng))
                                       : vec3(1,0,0);
         vec3 t_v = cross(Ng, t_u);
         // Terrain: lift the origin over the BLAS-vs-raster height gap.
         float lift = (material_id == 3) ? mix(0.02, 0.25, clamp(cam_dist / 45.0, 0.0, 1.0))
-                                        : (person ? 0.04 : 0.01);      // (PEOPLE-7: clear of the traced copy)
+                                        : (pfx ? 0.04 : 0.01);      // (PEOPLE-7: clear of the traced copy)
         vec3 origin = wp_safe + Ng * (bark && cam_dist < 60.0 ? 0.07 + cam_dist * 0.004 : foliage ? 0.35 : lift);
         // Azimuths stratified around the circle with ONE random rotation
         // per pixel (was independent random phi per tap: 4 taps could all
@@ -1232,7 +1235,7 @@ void dl_main() {
     // PEOPLE-2: WHERE SOMEBODY STANDS. A soft shade on the floor under everybody near (scene.people_blob:
     // feet, and how wide) - every figure, not only the few that are in the traced scene; under a roof
     // and in shade it is all that ties a figure to the ground. Floors only, within reach of the feet.
-    if (!person && cam_dist < 70.0 && N.y > 0.35) {
+    if (!person && scene.people_info.y < 0.5 && cam_dist < 70.0 && N.y > 0.35) {
         int nb = int(scene.people_info.x + 0.5);
         float shade = 1.0;
         for (int i = 0; i < nb; ++i) {
@@ -1242,7 +1245,9 @@ void dl_main() {
             float k = 1.0 - smoothstep(0.08, pb.w, length(d.xz));
             shade *= 1.0 - 0.55 * k * k * (1.0 - smoothstep(0.15, 0.45, abs(d.y)));
         }
-        ao *= mix(1.0, shade, 1.0 - smoothstep(45.0, 70.0, cam_dist));
+        // (kept apart from the occlusion: a floor indoors is lit by bounce light and by what it mirrors, which the
+        //  occlusion does not touch - as part of it the shade did not show at all)
+        people_shade = mix(1.0, shade, 1.0 - smoothstep(45.0, 70.0, cam_dist));
     }
     // Far ambient occlusion (scene.lp_flags bit 2; the reference game's screen-space AO, whose
     // radius grows with distance: 2 x (0.1 + d / 32) m). The rays above stop at 45 m; past
@@ -1966,7 +1971,7 @@ void dl_main() {
     // in - so the side of a figure turned that way is the lit one and the other falls off: a direction
     // fixed in the world (it does not swim with the camera), half-wrapped so that the far side is
     // darker, not black.
-    if (person) {
+    if (pfx) {
         float upk = smoothstep(-1.0, 1.0, N.y);
         vec3  key = normalize(vec3(L.x, 0.0, L.z) * 0.85 + vec3(0.0, 0.55, 0.0));
         float side = pow(clamp(dot(N, key) * 0.5 + 0.5, 0.0, 1.0), 1.35);
@@ -2503,9 +2508,9 @@ void dl_main() {
             point_term += diff_albedo * scene.fx_light_col[i].rgb * (fall * w);
         }
     }
-    vec3 lit = sun_term + ambient_term + spec_ambient + sky_fill + point_term +
-               diff_albedo * gi_indirect;
-    if (person) {
+    vec3 lit = sun_term * mix(1.0, people_shade, 0.2) +
+               (ambient_term + spec_ambient + sky_fill + point_term + diff_albedo * gi_indirect) * people_shade;
+    if (pfx) {
         const vec3 kYp = vec3(0.2126, 0.7152, 0.0722);
         float amb_l = dot(ambient_combined, kYp);
         if (material_id == 10) {

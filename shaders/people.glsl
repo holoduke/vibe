@@ -316,14 +316,15 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
         g_people_mat = dense > 0.6 ? 9 : 4;
         // PEOPLE-5: skin was as bright as paper (its tone x the detail x 2: an albedo of 0.7 and more) - in
         // shade a face glowed beside a wall. Skin reflects 30 - 55 % at its lightest.
-        alb *= 0.84;
+        bool pfx = scene.people_info.y < 0.5;        // (VIBE_PEOPLE_FLAT=1: as before)
+        if (pfx) alb *= 0.84;
         // PEOPLE-9: skin is not one colour - blood shows where it is thin and in every hollow (redder,
         // a little darker), and no two patches are the same; its pores and lines turn the light.
-        {
+        if (pfx) {
             float mt = people_vnoise(suv * kAtlas / 46.0) * 0.6 + people_vnoise(suv * kAtlas / 11.0) * 0.4;
             alb *= mix(vec3(0.985, 1.0, 1.005), vec3(1.05, 0.965, 0.94), mt);
             alb *= mix(vec3(1.0), vec3(1.04, 0.93, 0.90), clamp((1.0 - cav) * 1.6, 0.0, 1.0) * (1.0 - dense));
-            if (g_people_mat == 4) N = people_bump(atlas, suv, N, pgu, pgv, pdu1, pdu2, 4.5);
+            if (g_people_mat == 4) N = people_bump(atlas, suv, N, pgu, pgv, pdu1, pdu2, 3.0);
         }
         if (g_people_mat == 9) {                 // (painted hair: the strands taken to run down the head)
             vec3 T = vec3(0.0, -1.0, 0.0) - N * (-N.y);
@@ -333,7 +334,8 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
     }
     // garments: cloth (material 11 - the sheen in deferred_lighting.frag), a weave close by
     // (PEOPLE-10: the folds and seams painted into a garment's picture, as relief - then the weave)
-    if (region >= 2 && region <= 4) N = people_bump(atlas, uv, N, pgu, pgv, pdu1, pdu2, 7.0);
+    // (3: at 7 a T-shirt looked like rough plaster)
+    if (region >= 2 && region <= 4 && scene.people_info.y < 0.5) N = people_bump(atlas, uv, N, pgu, pgv, pdu1, pdu2, 3.0);
     if (region == 2) { g_people_rough = 0.88; g_people_mat = 11; N = people_weave(uv, N, pgu, pgv, pdu1, pdu2); return t.rgb * L2.rgb; }
     if (region == 3) { g_people_rough = 0.86; g_people_mat = 11; N = people_weave(uv, N, pgu, pgv, pdu1, pdu2); return t.r * 2.0 * L3.rgb; }
     if (region == 4) { g_people_rough = 0.80; g_people_mat = 11; N = people_weave(uv, N, pgu, pgv, pdu1, pdu2); return t.r * 2.0 * L4.rgb; }
@@ -348,6 +350,7 @@ vec3 people_surface_base(sampler2D atlas, vec2 vuv, int base, inout vec3 N) {
         // are packed (the dark of the card's picture) - it was one flat colour
         float lock = people_vnoise(vec2(uv.x * kAtlas.x / 9.0, uv.y * kAtlas.y / 140.0));
         float deep = smoothstep(0.55, 0.15, t.r);
+        if (scene.people_info.y > 0.5) { lock = 0.556; deep = 0.0; }
         return t.r * 2.0 * L1.rgb * (region == 6 ? 0.75 : mix(0.80, 1.16, lock) * mix(1.0, 0.72, deep));
     }
     if (region == 7) return people_eye(atlas, uv, N, pgu, pgv, pdu1, pdu2, L5.rgb);   // THE EYE: wet; the iris the person's colour, seen through the cornea
