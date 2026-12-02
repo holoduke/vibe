@@ -104,6 +104,7 @@ struct Agent {
     float aside = 0.0f; glm::vec2 aside_dir{0.0f}; float aside_go = 0.0f;   // STEPPING ASIDE for a car that waits for him (step_aside): seconds yet, which way, metres still to go
     uint8_t act = 0; float act_t = 0.0f; glm::vec3 aim{0.0f};      // an Act in progress (npc.h)
     glm::vec3 from{0.0f}; float settle = 1.0f;   // sitting down: where it stood, and how far down it is (0..1)
+    int left_seat = -1; float left_at = -1e9f;   // the seat it last got up from, and when (World clock): not sat on again for kResitGap - ONE COMMITTED STAY
     // ---- a car
     CarState cs = Cruise;
     float s = 0.0f; int dir = 1; float v_want = kCruise;
@@ -141,6 +142,7 @@ struct Agent {
     uint32_t body = 0; int ring = -1; float stay = 0.0f;      // gathering: round which body, at which place of its ring, how long yet
     uint32_t looked = 0;                               // the body it last stood round (it does not come back to it)
     bool taken = false;                                // the crowd's rules move it now (its tasks were dropped; it takes them up again when calm)
+    bool rising = false;                               // ... and first it gets up from its seat in a hurry (the StandUp act at twice its pace)
     // ---- a car: frightened (a shot near) - its driver puts his foot down on the road, stops on the site
     float spook = 0.0f, v_base = 0.0f;
 };
@@ -643,10 +645,40 @@ struct World::Impl {
         else if ((k == "pay" || k == "browse") && a.role == Traveller) { const float r = R.uni(); a.item = uint8_t(r < 0.55f ? Item::Bag : r < 0.75f ? Item::Cup : r < 0.85f ? Item::Box : Item::None); }
         else if (k == "browse" && a.role == Local && R.chance(0.35f)) a.item = uint8_t(Item::Cup);
     }
+    // ONE COMMITTED STAY (step_person, Sit): at the end of a stay on `seat`, would this person's next
+    // plan be to sit on it again? Then it stays (`more`: for how much longer) instead of getting up and
+    // sitting straight down. The same chances think() / think_zone() give that choice - drawn from a hash of the
+    // person and the step, not the world's generators, so the rest of the world's chances stay as they were.
+    static constexpr float kResitGap = 30.0f;      // seconds: a seat got up from is not sat on again before
+    bool stays_on(Agent& a, int seat, float& more) {
+        if (seat != a.home_seat) return false;
+        const uint32_t me = uint32_t(&a - agents.data()), at = uint32_t(steps);
+        const float r = crowd::hash01(me * 7919u + 1u, at), r2 = crowd::hash01(me * 7919u + 2u, at);
+        if (a.zone && (a.role == Desk || a.role == Pilot)) {
+            const bool meeting = seats[size_t(seat)].kind == "meet" || seats[size_t(seat)].kind == "brief";
+            if (r >= (meeting ? 0.86f : 0.66f)) return false;
+            more = 50.0f + 140.0f * r2;
+            return true;
+        }
+        if (!a.zone && a.role == Local) {
+            if (r >= 0.45f) return false;
+            more = 60.0f + 180.0f * r2;
+            return true;
+        }
+        return false;
+    }
     // What a person does next, once it has nothing to do.
     void think(Agent& a) {
-        std::vector<Task> plan;
+        // (the seat it got up from a moment ago is not chosen again: held for the planning by itself)
+        const int me = int(&a - agents.data());
         release(a);
+        const int resit = (a.left_seat >= 0 && size_t(a.left_seat) < seats.size() && clock - a.left_at < kResitGap && seats[size_t(a.left_seat)].user < 0) ? a.left_seat : -1;
+        if (resit >= 0) seats[size_t(resit)].user = me;
+        think_plan(a);
+        if (resit >= 0 && seats[size_t(resit)].user == me && a.seat != resit) seats[size_t(resit)].user = -1;
+    }
+    void think_plan(Agent& a) {
+        std::vector<Task> plan;
         if (a.zone) { think_zone(a, plan); set_plan(a, plan); return; }      // (the pavilion's and the pad's people: THE ADDED SITES)
         switch (a.role) {
         default: break;
@@ -941,6 +973,8 @@ struct World::Impl {
         static const float kX[4] = { -0.85f, -0.40f, 0.40f, 0.85f };
         return bus_point(b, kX[k % 4], 2.2f - 0.8f * float(k / 4), 1.06f);
     }
+    // where a rider stands in the aisle to sit down on seat k and gets up to: beside its row, on its side
+    glm::vec3 bus_aisle(const Agent& b, int k) const { return bus_point(b, k % 4 < 2 ? -0.2f : 0.2f, 2.2f - 0.8f * float(k / 4), 0.62f); }
     glm::vec3 bus_door_out(const Agent& b) const { return bus_point(b, 1.85f, 2.65f, 0.0f); }
     glm::vec3 bus_door_in(const Agent& b) const { return bus_point(b, 0.55f, 2.65f, 0.62f); }
     int bus_stop_of(int place, int dir) const { return place * 2 + (dir > 0 ? 0 : 1); }
@@ -1151,25 +1185,35 @@ struct World::Impl {
             break; }
         case 7: {       // up the step and in, along the aisle to his row, then down on the seat
             Agent& bus = agents[size_t(a.cm_bus)];
-            const glm::vec3 row = bus_point(bus, 0.0f, 2.2f - 0.8f * float(a.cm_seat / 4), 0.62f);
+            const glm::vec3 row = bus_aisle(bus, a.cm_seat);
             if (a.cm_leg == 0) { if (walk_in_bus(a, bus_door_in(bus), dt)) a.cm_leg = 1; }
-            else if (a.cm_leg == 1) { if (walk_in_bus(a, row, dt)) { a.cm_leg = 0; a.cm_state = 2; a.cm_t = 0.0f; a.act = uint8_t(Act::SitDown); a.act_t = 0.0f; a.pos = bus_seat(bus, a.cm_seat); a.yaw = bus.yaw; a.pose = Pose::Sit; } }
+            else if (a.cm_leg == 1) { if (walk_in_bus(a, row, dt)) { a.cm_leg = 0; a.cm_state = 2; a.cm_t = 0.0f; a.act = uint8_t(Act::SitDown); a.act_t = 0.0f; a.pos = bus_aisle(bus, a.cm_seat); a.aim = bus_seat(bus, a.cm_seat); a.yaw = bus.yaw; a.pose = Pose::Stand; } }
             break; }
         case 2: {       // riding: in his seat, carried
             Agent& bus = agents[size_t(a.cm_bus)];
-            a.pos = bus_seat(bus, a.cm_seat); a.yaw = bus.yaw; a.pose = Pose::Sit; a.style = 0; a.speed = 0.0f; a.walk_v = 0.0f;
-            if (a.act == uint8_t(Act::SitDown)) { a.act_t += dt; if (a.act_t >= kActTime[int(Act::SitDown)]) { a.act = uint8_t(Act::None); a.act_t = 0.0f; } break; }
+            a.yaw = bus.yaw; a.style = 0; a.speed = 0.0f; a.walk_v = 0.0f;
+            // (sitting down as at the station - 2026-12-02: the act was played with the body already ON the seat in the
+            //  seat pose and View::aim stale, so the renderer showed the seat pose at once - the body put 0.4 - 0.85 m
+            //  sideways into the seat in one frame - and warped the clip to wherever aim pointed: standing in the aisle
+            //  beside the row, the seat aimed at, then on it)
+            if (a.act == uint8_t(Act::SitDown)) {
+                a.pos = bus_aisle(bus, a.cm_seat); a.aim = bus_seat(bus, a.cm_seat); a.pose = Pose::Stand;
+                a.act_t += dt;
+                if (a.act_t >= kActTime[int(Act::SitDown)]) { a.act = uint8_t(Act::None); a.act_t = 0.0f; a.pose = Pose::Sit; a.pos = a.aim; }
+                break;
+            }
+            a.pos = bus_seat(bus, a.cm_seat); a.pose = Pose::Sit;
             if (bus.bus_at >= 0 && bus_stops[size_t(bus.bus_at)].place != a.cm_place) {
                 a.cm_t += dt;
-                if (a.cm_t > 0.6f + 1.1f * float(a.cm_seat / 4)) { a.cm_state = 6; a.cm_leg = 0; a.act = uint8_t(Act::StandUp); a.act_t = 0.0f; }       // (the front rows first)
+                if (a.cm_t > 0.6f + 1.1f * float(a.cm_seat / 4)) { a.cm_state = 6; a.cm_leg = 0; a.act = uint8_t(Act::StandUp); a.act_t = 0.0f; a.aim = a.pos; a.pos = bus_aisle(bus, a.cm_seat); a.pose = Pose::Stand; }       // (the front rows first)
             } else a.cm_t = 0.0f;
             break; }
         case 6: {       // up from the seat, along the aisle, down the step and out
             Agent& bus = agents[size_t(a.cm_bus)];
             if (a.act == uint8_t(Act::StandUp)) {
-                a.pos = bus_seat(bus, a.cm_seat); a.yaw = bus.yaw;
+                a.pos = bus_aisle(bus, a.cm_seat); a.aim = bus_seat(bus, a.cm_seat); a.yaw = bus.yaw; a.pose = Pose::Stand;
                 a.act_t += dt;
-                if (a.act_t >= kActTime[int(Act::StandUp)]) { a.act = uint8_t(Act::None); a.act_t = 0.0f; a.pose = Pose::Stand; a.pos = bus_point(bus, 0.0f, 2.2f - 0.8f * float(a.cm_seat / 4), 0.62f); }
+                if (a.act_t >= kActTime[int(Act::StandUp)]) { a.act = uint8_t(Act::None); a.act_t = 0.0f; }
                 break;
             }
             if (a.cm_leg == 0) { if (walk_in_bus(a, bus_door_in(bus), dt)) a.cm_leg = 1; }
@@ -1357,7 +1401,17 @@ struct World::Impl {
             }
             a.pos = t.p; a.yaw = t.yaw; a.speed = 0.0f;
             t.time -= dt;
+            // ONE COMMITTED STAY (2026-12-02, the owner: "somebody sitting down twice"). What comes next is
+            // decided BEFORE getting up: somebody whose next choice would be this same seat again (a local's
+            // own seat, a desk worker's desk) stays on it - before, half of all sit-downs at the station and
+            // the pavilion were somebody who had just got up sitting straight down again on the same seat
+            // (tests/test_npc.cpp "[transitions]"). Who does get up does not sit on it again for kResitGap.
+            if (t.time <= 0.0f && a.tasks.size() == 1 && t.a >= 0) {
+                float more = 0.0f;
+                if (stays_on(a, t.a, more)) t.time = more;
+            }
             if (t.time <= 0.0f) {
+                a.left_seat = t.a; a.left_at = clock;
                 // (where it gets up to: where it sat down from - or, if it began the world seated, in front of the seat)
                 if (t.a >= 0 && glm::distance(a.from, t.p) > 1.6f) {
                     const glm::vec3 np = nodes[size_t(std::max(seats[size_t(t.a)].node, 0))].p;
@@ -1365,6 +1419,10 @@ struct World::Impl {
                 }
                 if (t.a >= 0) a.at_node = seats[size_t(t.a)].node;
                 a.act = uint8_t(Act::StandUp); a.act_t = 0.0f; a.aim = t.p;
+                // (on its feet at the place it gets up to in the SAME step, as every act has it - 2026-12-02: for one step
+                //  the view said "seated, getting up", which the renderer showed as the bare seat pose between the seat's
+                //  clip and the getting-up clip: the body dropped into the seat and back, hips at 13 - 32 m/s)
+                a.pose = Pose::Stand; a.pos = a.from; a.yaw = t.yaw;
             }
             break; }
         case DoAct: {
@@ -2353,12 +2411,33 @@ struct World::Impl {
     }
     // The person's step while the crowd has it. False: not the crowd's (step_person goes on as ever).
     bool crowd_step(Agent& a, float dt) {
-        if (a.mood == Mood::Calm || !crowd_can(a)) return false;
+        if (a.mood == Mood::Calm || !crowd_can(a)) { a.rising = false; return false; }
         if (!a.taken) {
             // (somebody who only looks up from a seat or a job stays at it; getting into or out of a car or
             //  a seat is finished first)
             if (a.mood == Mood::Alert && (a.pose == Pose::Sit || a.pose == Pose::Work || a.act != 0)) return false;
             if (a.act == uint8_t(Act::CarEnter) || a.act == uint8_t(Act::CarExit)) return false;
+            // UP FROM THE SEAT FIRST (2026-12-02): somebody sitting, or sitting down, who runs, hides or goes to
+            // look was put on his feet beside the seat in one step - the seat pose to a standing run in a frame.
+            // Now he gets up: the StandUp act at twice its pace (a sit-down under way turns round where it is),
+            // then the crowd has him.
+            if (!a.rising && ((a.pose == Pose::Sit && a.act == 0) || a.act == uint8_t(Act::SitDown))) {
+                const glm::vec3 seat = a.act == uint8_t(Act::SitDown) ? a.aim : a.pos;
+                if (a.seat >= 0 && (glm::dot(a.from, a.from) < 1.0f || glm::distance(a.from, seat) > 1.6f)) {
+                    a.from = seat_stand_point(a.seat); a.from.y = nodes[size_t(std::max(seats[size_t(a.seat)].node, 0))].p.y;
+                }
+                const float u = a.act == uint8_t(Act::SitDown) ? std::clamp(a.act_t / kActTime[int(Act::SitDown)], 0.0f, 1.0f) : 1.0f;
+                if (glm::dot(a.from, a.from) > 1.0f && glm::distance(a.from, seat) < 1.6f) {
+                    a.act = uint8_t(Act::StandUp); a.act_t = (1.0f - u) * kActTime[int(Act::StandUp)];
+                    a.aim = seat; a.pos = a.from; a.pose = Pose::Stand; a.speed = a.walk_v = 0.0f; a.rising = true;
+                }
+            }
+            if (a.rising && a.act != uint8_t(Act::StandUp)) a.rising = false;
+            if (a.rising) {
+                a.act_t += 2.0f * dt;
+                if (a.act_t < kActTime[int(Act::StandUp)]) return true;
+                a.rising = false;
+            }
             crowd_take(a);
             if (a.mood == Mood::Flee) crowd_flee(a);
         }
@@ -2962,7 +3041,7 @@ bool World::kill(int id) {
     const bool runner = a.role == Runner;
     // (THE CROWD: who sees him fall is frightened - a Fall where he stood)
     if (!a.hidden) { Threat t; t.pos = a.pos; t.loud = crowd::kFallDb; t.kind = ThreatKind::Fall; w.threats_in.push_back(t); w.falls.push_back({ a.pos, w.clock }); }
-    a.mood = Mood::Calm; a.fear = 0.0f; a.taken = false; a.body = 0; a.ring = -1;
+    a.mood = Mood::Calm; a.fear = 0.0f; a.taken = false; a.body = 0; a.ring = -1; a.rising = false;
     a.tasks.clear(); a.route.clear(); a.act = 0; a.car = -1; a.hidden = true; a.speed = 0.0f;
     a.gone = runner ? 1e9f : 75.0f;                // (a soldier who fell is not replaced)
     a.pos.y -= 20000.0f;                           // (out of everybody's way)
@@ -3077,6 +3156,11 @@ void World::views(std::vector<View>& out) const {
         //  replica's gap is a quarter second, and a speeder at 47 m/s drives 12 m in it: it went in steps)
         const float jump = std::max(8.0f, std::abs(b.speed) * gap * 1.5f + 2.0f);
         if (a.kind != b.kind || a.hidden != b.hidden || glm::distance(a.pos, b.pos) > jump) continue;
+        // (a person who begins or ends an act, or sits down or gets up, is not blended between the two: the place a
+        //  view gives means something else on each side - where it stands, the seat - and the renderer's clip and
+        //  warp follow the act. Blended, a body that had just sat down slid from where it stood on to the seat with
+        //  the seat's clip on it, hips at 10 - 28 m/s - 2026-12-02, VIBE_LOG_NPC_ANIM)
+        if (b.kind == Kind::Person && (a.act != b.act || (a.pose == Pose::Sit) != (b.pose == Pose::Sit))) continue;
         b.pos = glm::mix(a.pos, b.pos, t);
         b.yaw = wrap_pi(a.yaw + wrap_pi(b.yaw - a.yaw) * t);
         b.speed = a.speed + (b.speed - a.speed) * t;

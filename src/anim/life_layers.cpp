@@ -114,17 +114,24 @@ void CharacterAnimator::life_layers(const CharacterAnimationInput& in, int base)
     const float still = gaze_w_ * (moving ? 0.0f : 1.0f) * tuning.idle_sway;
     const float own = std::clamp(in.individuality, 0.0f, 1.0f);
     spring_to(shift_, shift_v_, shift_t_ * still, 0.40f, dt);
+    // (seated or standing, eased over a quarter of a second: the standing shift moves the hips 2 cm to a
+    //  side, and switched on in one frame at the change from the seat's clip to getting up it was a step;
+    //  2026-12-02)
+    if (sit_w_ < 0.0f || in.teleported) sit_w_ = sitting ? 1.0f : 0.0f;
+    sit_w_ += ((sitting ? 1.0f : 0.0f) - sit_w_) * (1.0f - std::exp(-dt / 0.25f));
     if (std::abs(shift_) > 1e-4f) {
-        if (sitting) {
+        const float sw = sit_w_, st = 1.0f - sit_w_;
+        if (sw > 1e-3f) {
             // (on a seat the hips stay: the trunk goes over to one side, the head stays up)
-            rotate_in_model(rig[Role::Spine], rot_z(-0.030f * shift_));
-            rotate_in_model(rig[Role::Spine2], rot_z(-0.015f * shift_));
-            rotate_in_model(rig[Role::Neck], rot_z(0.030f * shift_));
-        } else {
-            pose_[size_t(rig[Role::Hips])].t.x += 0.022f * shift_;      // (the feet stay: they are held, or solved again)
-            hips_shift_ += 0.022f * shift_;
-            rotate_in_model(rig[Role::Hips], rot_z(-0.035f * shift_));
-            rotate_in_model(rig[Role::Spine1], rot_z(0.045f * shift_));
+            rotate_in_model(rig[Role::Spine], rot_z(-0.030f * shift_ * sw));
+            rotate_in_model(rig[Role::Spine2], rot_z(-0.015f * shift_ * sw));
+            rotate_in_model(rig[Role::Neck], rot_z(0.030f * shift_ * sw));
+        }
+        if (st > 1e-3f) {
+            pose_[size_t(rig[Role::Hips])].t.x += 0.022f * shift_ * st;      // (the feet stay: they are held, or solved again)
+            hips_shift_ += 0.022f * shift_ * st;
+            rotate_in_model(rig[Role::Hips], rot_z(-0.035f * shift_ * st));
+            rotate_in_model(rig[Role::Spine1], rot_z(0.045f * shift_ * st));
         }
     }
     {

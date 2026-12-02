@@ -39,18 +39,44 @@ void Inertializer::reset(int joints) {
     energy_ = 0.0f;
 }
 
+bool Inertializer::folds(size_t j) const {
+    for (int f : fold_) if (size_t(f) == j) return true;
+    return false;
+}
+
+Transform Inertializer::shown(const std::vector<Transform>& p, size_t j, const Transform& root) const {
+    if (!folds(j)) return p[j];
+    // (root_old * p[j], taken into the new root's frame)
+    const glm::quat ir = glm::inverse(root.r);
+    Transform m;
+    m.r = glm::normalize(ir * p[0].r * p[j].r);
+    m.t = ir * (p[0].t + p[0].r * p[j].t - root.t);
+    return m;
+}
+
+void Inertializer::rebase(const Transform& s) {
+    if (have_ == 0) return;
+    for (std::vector<Transform>* v : { &last_, &prev_ }) {
+        if (v->empty()) continue;
+        Transform& r = (*v)[0];
+        r.t = s.t + s.r * r.t;
+        r.r = glm::normalize(s.r * r.r);
+    }
+}
+
 void Inertializer::transition(std::span<const Transform> dst, std::span<const Transform> dst_next, float dst_dt) {
     if (have_ == 0) return;                               // nothing was shown yet: start on the new motion as it is
     const size_t n = std::min(rx_.size(), dst.size());
     const bool vel_ok = have_ >= 2 && last_dt_ > 1e-4f;
     const bool dvel_ok = dst_dt > 1e-4f && dst_next.size() >= n;
     for (size_t j = 1; j < n; ++j) {                      // joint 0 is the root
-        // what is on screen, and how it was moving
-        const glm::quat cur = last_[j].r;
+        // what is on screen, and how it was moving (a child of the root: as seen from the new root)
+        const Transform L = shown(last_, j, dst[0]), P = shown(prev_, j, dst[0]);
+        const glm::quat cur = L.r;
         glm::vec3 cur_w(0.0f), cur_v(0.0f);
         if (vel_ok) {
-            cur_w = clamp_len(quat_to_scaled_axis(cur * glm::inverse(prev_[j].r)) / last_dt_, kMaxAngVel);
-            cur_v = clamp_len((last_[j].t - prev_[j].t) / last_dt_, kMaxLinVel);
+            cur_w = clamp_len(quat_to_scaled_axis(cur * glm::inverse(P.r)) / last_dt_, kMaxAngVel);
+            cur_v = clamp_len((L.t - P.t) / last_dt_, kMaxLinVel);
         }
         glm::vec3 dst_w(0.0f), dst_v(0.0f);
         if (dvel_ok) {
@@ -59,8 +85,20 @@ void Inertializer::transition(std::span<const Transform> dst, std::span<const Tr
         }
         rx_[j] = quat_to_scaled_axis(cur * glm::inverse(dst[j].r));
         rv_[j] = rotvec_rate(rx_[j], cur_w - dst_w);
-        tx_[j] = last_[j].t - dst[j].t;
+        tx_[j] = L.t - dst[j].t;
         tv_[j] = cur_v - dst_v;
+    }
+}
+
+void Inertializer::transition_still(std::span<const Transform> dst) {
+    if (have_ == 0) return;
+    const size_t n = std::min(rx_.size(), dst.size());
+    for (size_t j = 1; j < n; ++j) {
+        const Transform L = shown(last_, j, dst[0]);
+        rx_[j] = quat_to_scaled_axis(L.r * glm::inverse(dst[j].r));
+        rv_[j] = glm::vec3(0.0f);
+        tx_[j] = L.t - dst[j].t;
+        tv_[j] = glm::vec3(0.0f);
     }
 }
 

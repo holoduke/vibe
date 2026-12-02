@@ -998,7 +998,7 @@ TEST_CASE("npc: commuters drive to work, park, go in, come out and drive home", 
     INFO(w.commute_log());
     REQUIRE(w.sane());
     REQUIRE(n.trips >= 4);                              // (cars came home: they got there, parked, and back)
-    REQUIRE(n.stuck <= 4);                             // (the station's own cars share its aisle and do not see a commuter that waits behind them: now and then one drives through after 40 s)
+    REQUIRE(n.stuck <= 5);                             // (5, was 4 until 2026-12-02: the count moves with when the station's people do what - one more with the seated people's one committed stay; the station's own cars share its aisle and do not see a commuter that waits behind them: now and then one drives through after 40 s)
     // the wire carries them: a replica has every view, the commuters' cars among them
     std::vector<uint8_t> m; w.serialize(m);
     npc::World copy;
@@ -1132,10 +1132,13 @@ TEST_CASE("npc crowd: a shot scatters the site's people, they calm down; a body 
     INFO(w.crowd_log());
     REQUIRE(c.bodies == 1);
     REQUIRE(c.gathering >= 2);
+    std::vector<npc::View> v0; w.views(v0);
+    run(w, 2.0f);                                                 // (who stood still over those two seconds has stopped and turned)
     w.views(v);
     int standing = 0;
     for (const npc::View& p : v) {
         if (p.kind != npc::Kind::Person || p.hidden || npc::mood_of(p.mood) != npc::Mood::Gather || p.speed > 0.05f) continue;
+        if (glm::distance(p.pos, v0[p.id].pos) > 0.05f || npc::mood_of(v0[p.id].mood) != npc::Mood::Gather || v0[p.id].act != npc::Act::None) continue;      // (one still arriving, or getting up from his seat: npc.cpp crowd_step, UP FROM THE SEAT FIRST)
         const float r = glm::distance(glm::vec2(p.pos.x, p.pos.z), glm::vec2(body.x, body.z));
         if (r < 1.9f || r > 6.0f) continue;                       // (one still on his way, held up)
         ++standing;
@@ -1220,4 +1223,72 @@ TEST_CASE("npc: a car's paint finish comes from its look, a third of the sports 
     REQUIRE(matte_other * 7 == n_other);                     // 3 of 21
     REQUIRE(metallic > 0);
     for (bool c : colours) REQUIRE(c);                        // (every matte colour on the sports cars)
+}
+
+// HOW PEOPLE CHANGE WHAT THEY DO (2026-12-02, the owner: "sometimes somebody sits down twice, or moves
+// erratically"). The real station and the pavilion for 40 minutes: every change of pose and act each
+// person makes, counted. A RE-SIT is getting up from a seat and sitting down on the same seat again
+// within 20 s (up only to go straight back down: the "sat down twice"); a RESTART is an act begun again
+// before it was finished; a FLICKER is a pose left again within half a second of taking it (a walk of a
+// step between two stands, a stand of a step in a walk).
+namespace {
+struct ChangeCount {
+    int people_minutes = 0, changes = 0, sit_downs = 0, stand_ups = 0, resits = 0, restarts = 0, flickers = 0, seat_switch = 0;
+};
+ChangeCount count_changes(npc::World& w, float seconds) {
+    ChangeCount c;
+    const size_t n = w.state().size();
+    std::vector<npc::View> prev = w.state();
+    std::vector<float> pose_since(n, 0.0f), up_at(n, -1e9f);
+    std::vector<glm::vec3> up_aim(n, glm::vec3(0.0f));
+    float person_s = 0.0f;
+    const int steps = int(seconds / npc::kStep);
+    for (int s = 1; s <= steps; ++s) {
+        w.update(npc::kStep);
+        const float t = float(s) * npc::kStep;
+        const std::vector<npc::View>& now = w.state();
+        for (size_t i = 0; i < std::min(n, now.size()); ++i) {
+            const npc::View& p = prev[i]; const npc::View& v = now[i];
+            if (v.kind != npc::Kind::Person || v.hidden || p.hidden) { pose_since[i] = t; continue; }
+            person_s += npc::kStep;
+            if (v.pose != p.pose) {
+                ++c.changes;
+                const bool still = (p.pose == npc::Pose::Stand || p.pose == npc::Pose::Walk) && (v.pose == npc::Pose::Stand || v.pose == npc::Pose::Walk);
+                if (still && t - pose_since[i] < 0.5f) ++c.flickers;
+                pose_since[i] = t;
+            }
+            if (v.act != p.act) {
+                ++c.changes;
+                if (v.act == npc::Act::SitDown) {
+                    ++c.sit_downs;
+                    if (t - up_at[i] < 20.0f && glm::distance(v.aim, up_aim[i]) < 0.5f) ++c.resits;
+                }
+                if (v.act == npc::Act::StandUp) { ++c.stand_ups; up_at[i] = t; up_aim[i] = v.aim; }
+            } else if (v.act != npc::Act::None && v.act_t + 1e-4f < p.act_t) ++c.restarts;
+            if (v.pose == npc::Pose::Sit && p.pose == npc::Pose::Sit && v.act == npc::Act::None && p.act == npc::Act::None && glm::distance(v.pos, p.pos) > 0.3f) ++c.seat_switch;
+        }
+        prev = now;
+    }
+    c.people_minutes = int(person_s / 60.0f);
+    return c;
+}
+}  // namespace
+
+TEST_CASE("npc: the station's and the pavilion's people change what they do as one committed step - nobody gets up to sit straight down again", "[npc][transitions]") {
+    npc::World w;
+    REQUIRE(w.load_site(VIBE_SOURCE_DIR "/assets/gasstation/gasstation.nav", glm::vec3(0.0f)));
+    const glm::vec3 office(600.0f, 0.0f, 0.0f);
+    REQUIRE(w.add_site(VIBE_SOURCE_DIR "/assets/office/office.nav", office));
+    w.set_road(ring_road());
+    w.populate(20261124u);
+    w.set_eyes({ office, glm::vec3(0.0f) });
+    const ChangeCount c = count_changes(w, 40.0f * 60.0f);
+    const float pm = float(std::max(c.people_minutes, 1));
+    std::printf("[transitions] %d person-minutes: %.2f changes a person-minute, %d sit-downs, %d stand-ups, %d re-sits, %d acts restarted, %d stand/walk flickers, %d seat jumps\n",
+                c.people_minutes, double(float(c.changes) / pm), c.sit_downs, c.stand_ups, c.resits, c.restarts, c.flickers, c.seat_switch);
+    REQUIRE(c.sit_downs > 20);
+    REQUIRE(c.resits == 0);
+    REQUIRE(c.restarts == 0);
+    REQUIRE(c.seat_switch == 0);
+    REQUIRE(w.sane());
 }

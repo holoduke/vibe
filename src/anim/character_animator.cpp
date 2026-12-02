@@ -108,6 +108,10 @@ CharacterAnimator::CharacterAnimator(const AnimationSet& set) : set_(set) {
     tuning.move = game::kPlayerMove;
     const size_t n = size_t(set_.runtime->skeleton().size());
     ctx_ = set_.runtime->create_context(3);       // (0: what plays, 1: where it goes next, 2: the clip layer)
+    {   // (the root's children carry a jump of the root in their blends: Inertializer::set_fold)
+        const SkeletonDef& sk = set_.runtime->skeleton();
+        for (int j = 1; j < sk.size(); ++j) if (sk.parents[size_t(j)] == 0) root_children_.push_back(j);
+    }
     pose_.resize(n); src_.resize(n); next_.resize(n); scratch_.resize(n); good_.resize(n);
     model_.resize(n); good_model_.resize(n);
     reset();
@@ -118,6 +122,8 @@ void CharacterAnimator::reset() {
     rt.rest_pose(pose_);
     rt.local_to_model(*ctx_, pose_, model_);
     inert_.reset(rt.skeleton().size());
+    post_.reset(rt.skeleton().size()); post_lod_ = -1; warp_had_ = false; warp_carry_ = glm::vec3(0.0f);
+    inert_.set_fold(root_children_); post_.set_fold(root_children_);
     match_ = MatcherState{};
     air_ = AirborneState{};
     cur_ = MatcherOutput{};
@@ -155,7 +161,7 @@ void CharacterAnimator::reset() {
     style_ = PersonStyle{}; style_of_ = 0; action_mirror_ = false;
     layer_clip_ = kNoClip; layer_mask_ = LayerMask::UpperBody; layer_t_ = layer_w_ = layer_wv_ = layer_eff_ = 0.0f;
     gest_ = Gesture::None; gest_side_ = 1; gest_t_ = gest_dur_ = gest_w_ = 0.0f; fidget_left_ = 6.0f;
-    gesture_seq_ = look_id_ = 0; gest_look_yaw_ = gest_look_pitch_ = hips_shift_ = 0.0f;
+    gesture_seq_ = look_id_ = 0; gest_look_yaw_ = gest_look_pitch_ = hips_shift_ = 0.0f; sit_w_ = -1.0f;
     layer_prev_eff_ = gest_prev_w_ = 0.0f;
     layer_pa_.assign(pose_.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)); layer_pb_ = layer_pa_;
     weapon_fire_offset_ = glm::mat4(1.0f);
@@ -237,6 +243,18 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
     time_ += dt;
     dbg_.lod = in.lod;
     dbg_.search_ms = 0.0f;
+    // THE FRAME MOVED under the character (CharacterAnimationInput::frame_shift): what was shown is taken into
+    // the new frame, and whatever makes this pose blends from there.
+    frame_jump_ = false;
+    if (in.frame_shift_on && started_ && !in.teleported) {
+        glm::mat3 R(in.frame_shift);
+        for (int k = 0; k < 3; ++k) R[k] = glm::normalize(R[k]);
+        Transform s; s.r = glm::normalize(glm::quat_cast(R)); s.t = glm::vec3(in.frame_shift[3]);
+        inert_.rebase(s); post_.rebase(s);
+        warp_last_ = s.r * warp_last_;
+        for (int k = 0; k < 2; ++k) { hold_grip_[k] = s.r * hold_grip_[k] + s.t; hold_fingers_[k] = s.r * hold_fingers_[k]; hold_palm_[k] = s.r * hold_palm_[k]; }      // (the kept grips, in the new frame)
+        frame_jump_ = true;
+    }
 
     // ---- how the controller moves ----
     if (!started_ || in.teleported) {
@@ -250,7 +268,7 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
         // (2026-12-01: a body handed to somebody else - the NPC bodies are lent to whoever is nearest -
         //  kept the blend still running from the one before: the new person's arms swung from the old
         //  one's pose at 4 - 9 m/s for a tenth of a second. A new place is a new start.)
-        if (started_ && in.teleported) { inert_.reset(set_.runtime->skeleton().size()); calm_blend_ = 0.0f; }
+        if (started_ && in.teleported) { inert_.reset(set_.runtime->skeleton().size()); post_.reset(set_.runtime->skeleton().size()); post_lod_ = -1; warp_had_ = false; warp_carry_ = glm::vec3(0.0f); calm_blend_ = 0.0f; for (int s = 0; s < 2; ++s) { rest_blend_[s].on = false; for (auto& b : hold_blend_[s]) b.on = false; } }
         if (!started_) { shot_seq_ = in.shot_seq; reload_seq_ = in.reload_seq; hit_seq_ = in.hit_seq; impact_seq_ = in.impact_seq; held_ = in.held; gesture_seq_ = in.gesture_seq; look_id_ = in.look_id; }
     }
     dyaw_ = wrap_angle(in.facing_yaw - prev_yaw_);
@@ -312,6 +330,7 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
         }
         air_.phase = (!in.grounded && !in.swimming) ? air_.phase : AirPhase::Ground;
         dbg_.mode = "culled";
+        post_lod_ = 3;
         dbg_.update_ms = float(now_ms() - t0);
         return;
     }
@@ -335,6 +354,12 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
     rest_layer(in);                       // (forearms on a counter in front: hold_layer.cpp)
     hold_layer(in, dt);                   // (hands on what is carried: hold_layer.cpp)
     impact_layer(in, dt);                 // (a bullet's push: below)
+    // A CHANGE OF THE LEVEL OF DETAIL (post_): carried over, not popped. (From level 3 there is nothing
+    // shown to carry over from.)
+    if (started_ && post_lod_ >= 0 && post_lod_ < 3 && post_lod_ != in.lod && !in.teleported) post_.transition_still(pose_);
+    post_.apply(pose_, dt, tuning.lod_halflife, pose_);
+    if (post_.active()) rt.local_to_model(*ctx_, pose_, model_);
+    post_lod_ = in.lod;
 
     // A pose that is not finite is never handed on: the last good one stands in, and it is counted.
     if (!pose_is_valid(pose_) || !pose_is_valid(model_)) {
@@ -342,6 +367,7 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
         if (have_good_) { pose_ = good_; model_ = good_model_; }
         else { rt.rest_pose(pose_); rt.local_to_model(*ctx_, pose_, model_); }
         inert_.reset(rt.skeleton().size());
+        post_.reset(rt.skeleton().size());
     } else {
         good_ = pose_;
         good_model_ = model_;
@@ -559,7 +585,13 @@ void CharacterAnimator::seated(const CharacterAnimationInput& in) {
     if (alive && in.lod <= 1) gesture_layer(in, std::clamp(in.dt, 0.0f, 0.1f), in.dying <= 0.0f, true, false);
     // (through the inertialiser: no pop from the end of "sitting down" into this, or out of it)
     src_ = pose_;
-    if (last_mode_ != 1 && started_ && !in.teleported) inert_.transition(src_, src_, 0.0f);
+    if ((last_mode_ != 1 || frame_jump_) && started_ && !in.teleported) {
+        inert_.transition(src_, src_, 0.0f);
+        // (the hips' warp of the clip before - sitting down - was over the pose that was shown: carried too)
+        const int hp = set_.runtime->rig()[Role::Hips];
+        if (last_mode_ == 2 && warp_had_ && hp >= 0) inert_.add_offset(size_t(hp), glm::inverse(src_[0].r) * warp_last_);
+        warp_had_ = false; warp_carry_ = glm::vec3(0.0f);
+    }
     last_mode_ = 1;
     inert_.apply(src_, std::clamp(in.dt, 0.0f, 0.1f), tuning.inertial_halflife, pose_);
     started_ = true;
@@ -606,7 +638,9 @@ void CharacterAnimator::action(const CharacterAnimationInput& in) {
     //  a 0.3 s half-life for 1.5 s - the hands at under 2 m/s.)
     const bool calm = in.life_on_clip;
     if (looped && started_) { inert_.transition(src_, src_, 0.0f); if (calm) calm_blend_ = 1.5f; }
-    if (last_mode_ != 2 || action_clip_ != in.action_clip || action_mirror_ != in.action_mirror) {
+    const bool from_action = last_mode_ == 2;
+    const bool new_clip = last_mode_ != 2 || action_clip_ != in.action_clip || action_mirror_ != in.action_mirror;
+    if (new_clip || frame_jump_) {
         action_mirror_ = in.action_mirror;
         const float h = 1.0f / 30.0f;
         sample_at(1, std::min(t + h, last), next_);
@@ -633,7 +667,7 @@ void CharacterAnimator::action(const CharacterAnimationInput& in) {
         const int f = rig[leg[s][2]];
         if (f < 0) continue;
         foot[s] = glm::vec3(model_[size_t(f)][3]);
-        stands[s] = foot[s].y < 0.24f;
+        stands[s] = foot[s].y < 0.30f;
     }
     // THE HANDS. The action clips come from a body without fingers (22 joints): as sampled,
     // every hand is the rest pose's - flat, the fingers straight and spread, a doll's hand on a
@@ -664,11 +698,33 @@ void CharacterAnimator::action(const CharacterAnimationInput& in) {
         if (in.action_warp_from_start) w = 1.0f - w;
         if (in.action_warp_full) w = 1.0f;
         delta = (in.action_hips - action_ref_hips_) * w;
+        // ON A SEAT FOR GOOD (action_warp_full, 2026-12-02): the hips are held on it where they are now, not
+        // where the clip has them at its end - a seated clip that wanders (its travel and its hips drift by
+        // decimetres over a loop) slid the body about the seat and back at every wrap, and getting up began
+        // half a metre off the seat. The clip's own up and down is kept.
+        if (in.action_warp_full) {
+            const glm::vec3 now(model_[size_t(hips)][3]);
+            delta = glm::vec3(in.action_hips.x - now.x, in.action_hips.y - action_ref_hips_.y, in.action_hips.z - now.z);
+        }
+        // (2026-12-02) The warp of the clip before is carried into this one and let go: two clips' hips stand
+        // apart at their reference frames, and at every change of a seated person's clip (every 15 s) the hips
+        // jumped by that difference (2.5 - 2.9 m/s for a frame; VIBE_LOG_NPC_ANIM).
+        // It is let go as a critically damped spring from rest, x0 (1 + w t) e^(-w t) (half at the halflife):
+        // let go at once (x0 e^(-t/T)) the hips set off at their fastest in the first frame - 1.3 m/s from
+        // standing still on the seat as getting up began (2026-12-02).
+        if ((new_clip || frame_jump_) && from_action && warp_had_ && started_) { warp_carry_ = warp_last_ - delta; warp_carry_t_ = 0.0f; }
+        else warp_carry_t_ += dt;
+        {
+            const float x = warp_carry_t_ * 1.6783f / std::max(calm ? 0.3f : tuning.inertial_halflife, 1e-3f);
+            delta += warp_carry_ * ((1.0f + x) * std::exp(-x));
+        }
+        warp_last_ = delta; warp_had_ = true;
         const int par = sk.parents[size_t(hips)];
         const glm::mat3 P = par >= 0 ? glm::mat3(model_[size_t(par)]) : glm::mat3(1.0f);
         pose_[size_t(hips)].t += glm::transpose(P) * delta;
         rt.local_to_model(*ctx_, pose_, model_);
     }
+    if (!warp) { warp_had_ = false; warp_carry_ = glm::vec3(0.0f); }
     if (warp || (std::abs(hips_shift_) > 1e-4f && !in.action_in_place)) {
         // (on a seat for good: how this person places the feet)
         const float own = in.action_warp_full ? std::clamp(in.individuality, 0.0f, 1.0f) : 0.0f;
@@ -681,7 +737,17 @@ void CharacterAnimator::action(const CharacterAnimationInput& in) {
             //  through the door.)
             const float go = glm::smoothstep(0.18f, 0.55f, glm::length(glm::vec2(delta.x, delta.z)));
             const glm::vec3 place((s == 0 ? -1.0f : 1.0f) * style_.feet_apart * own, 0.0f, -style_.feet_fwd * own);
-            fit_limb(a, b, c, foot[s] + delta * go + place, nullptr);
+            // (how much it stands: eased from 0.18 to 0.30 m up - a foot counted as standing or not by one
+            //  height switched the leg's fitting on and off as the clip's ankle passed it: the knee jumped
+            //  25 - 29 rad/s while getting up, 2026-12-02)
+            const float pin = 1.0f - glm::smoothstep(0.18f, 0.30f, foot[s].y);
+            // (the knee: the way the clip bends it, and a little forward - getting up, the foot held while the
+            //  hips rise straightens the leg, and a straight leg's own bend is a few millimetres that change
+            //  sides: the leg rolled half a turn in a frame, 111 rad/s at 1.9 s of stand_up; 2026-12-02. Forward
+            //  is the body's, not the toes': a foot lifted points its toes down and their way flat swings.)
+            const glm::vec3 pa(model_[size_t(a)][3]), pb(model_[size_t(b)][3]);
+            const glm::vec3 knee_pole = (pb - pa) + glm::vec3(0.0f, 0.0f, -0.06f);
+            fit_limb(a, b, c, glm::mix(foot[s] + delta, foot[s] + delta * go + place, pin), &knee_pole);
             rt.local_to_model(*ctx_, pose_, model_);
         }
     }
@@ -827,6 +893,8 @@ const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rat
     };
     rt.sample(*ctx_, 0, cur_.clip, cur_.time, src_);
     prepare(src_);
+    const bool from_warp = last_mode_ == 2 && warp_had_;
+    if (frame_jump_) switched = true;
     if (last_mode_ != 0) { switched = true; if (last_mode_ == 2 && in.life_on_clip) calm_blend_ = 1.5f; last_mode_ = 0; action_clip_ = kNoClip; }      // (back from a seat or an action; somebody who stays: slowly - action())
     if (switched && started_) {
         const float h = 1.0f / db.sample_rate();
@@ -836,7 +904,10 @@ const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rat
             prepare(next_);
             inert_.transition(src_, next_, h / std::max(rate_, 0.1f));
         }
+        // (the hips' warp of the action before was over the pose that was shown: carried too)
+        if (from_warp && hips >= 0) inert_.add_offset(size_t(hips), glm::inverse(src_[0].r) * warp_last_);
     }
+    if (from_warp) { warp_had_ = false; warp_carry_ = glm::vec3(0.0f); }
     inert_.apply(src_, dt, calm_blend_ > 0.0f ? std::max(tuning.inertial_halflife, 0.3f) : tuning.inertial_halflife, pose_);
     calm_blend_ = std::max(0.0f, calm_blend_ - dt);
     started_ = true;

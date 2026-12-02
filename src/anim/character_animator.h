@@ -160,6 +160,7 @@ struct AnimTuning {
     // rest), what is added by the look included to what the clip already has.
     float look_yaw_max = 1.05f, look_pitch_up = 0.45f, look_pitch_down = 0.60f;
     float layer_halflife = 0.16f;        // seconds: a clip over part of the body comes and goes this fast
+    float lod_halflife = 0.12f;          // seconds: a change of the level of detail (feet, fingers, life layers on or off) is carried over this fast
     float head_to_sights = 1.0f;         // seen from outside: the head leans to the stock (0 = stays upright)
     float chest_keep = 0.35f;            // share of the torso's lean away from its rest place that is kept (1 = all of it)
     float spine_pitch_share = 0.30f;     // share of the aim pitch taken by the spine (third person)
@@ -390,6 +391,12 @@ struct CharacterAnimationInput {
     float     rest_top = 1.0f, rest_edge = 0.45f, rest_reach = 0.16f, rest_wrist_up = 0.035f;
     bool      first_person = false;
     bool      teleported = false;        // position jumped: drop every world-space memory
+    // THE FRAME MOVED (2026-12-02): the caller placed the model somewhere else than it would have by the motion
+    // alone - sitting down ended and the model is now the seat's, getting up began and it is where the feet
+    // are. `frame_shift` is last frame's model frame seen from this one's (inverse(model) * model_before):
+    // what was shown is kept where it was in the world and blended out from there.
+    bool      frame_shift_on = false;
+    glm::mat4 frame_shift{1.0f};
     int       lod = 0;                   // 0 full .. 3 no pose (see anim_lod.h)
     // Height of the ground at a world (x, z); nullptr = flat at position.y.
     float   (*ground_height)(void* user, float x, float z) = nullptr;
@@ -487,6 +494,13 @@ private:
     void impact_layer(const CharacterAnimationInput& in, float dt);     // a bullet's push on the bones it reaches (character_animator.cpp)
     glm::vec3 rest_from_[2]{};                                          // (the wrists as the layers below had them; model space)
     float rest_k_[2] = { 0.0f, 0.0f };                                  // (how much each was put on the surface)
+    // A blend of two rotations that goes on the way it went last frame (steady_mix, hold_layer.cpp).
+  public:
+    struct SteadyBlend { glm::quat a{1.0f, 0.0f, 0.0f, 0.0f}, b{1.0f, 0.0f, 0.0f, 0.0f}; bool on = false; };
+  private:
+    SteadyBlend rest_blend_[2], hold_blend_[2][3];
+    glm::vec3 hold_grip_[2]{}, hold_fingers_[2]{}, hold_palm_[2]{};    // (the last grip each hand was given: it lets go from there)
+    float hold_curl_[2] = { 1.0f, 1.0f };
   public:
     glm::vec3 rest_wrist_before(int side) const { return rest_from_[side & 1]; }
     float rest_weight(int side) const { return rest_k_[side & 1]; }
@@ -506,6 +520,15 @@ private:
     std::vector<Transform> pose_, src_, next_, scratch_, good_;
     std::vector<glm::mat4> model_, good_model_;
     Inertializer inert_;
+    // (2026-12-02) Over the FINISHED pose: a change of the level of detail turns whole stages on or off - the
+    // feet's fitting, the fingers, the life layers, the gestures - and each such change was a pop (people
+    // round 12 m from the eye went from one level to the other and back). It is carried over here.
+    Inertializer post_;
+    int       post_lod_ = -1;                  // the level the last pose was made at (3: none was made)
+    glm::vec3 warp_carry_{0.0f}, warp_last_{0.0f};   // action(): the hips' warp of the clip before, carried into the next clip's and let go
+    bool      warp_had_ = false;
+    bool      frame_jump_ = false;             // this update: the caller's frame moved (CharacterAnimationInput::frame_shift)
+    std::vector<int> root_children_;
     int       last_mode_ = 0;                  // what made the last pose: 0 locomotion, 1 the seat, 2 an action
     ClipId    action_clip_ = kNoClip;          // the action playing
     float     action_last_t_ = 0.0f;           // its time last frame (a jump back = it loops: blended)
@@ -607,6 +630,8 @@ private:
     float     layer_prev_eff_ = 0.0f, gest_prev_w_ = 0.0f;
     float     layer_eff_ = 0.0f;                       // the weight of the clip layer this frame (0: not there)
     float     hips_shift_ = 0.0f;                      // metres the layers moved the hips sideways this frame
+    float     warp_carry_t_ = 0.0f;                    // seconds since the warp's carry began to be let go
+    float     sit_w_ = -1.0f;                          // how much the weight's shift is a seated one (eased; -1: not yet)
     uint32_t  hit_seq_ = 0;
     uint32_t  impact_seq_ = 0;
     std::vector<glm::vec3> imp_th_, imp_w_;     // per bone: the turn a bullet gave it (model space, axis x angle) and its rate

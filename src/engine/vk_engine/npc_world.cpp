@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <glm/gtc/matrix_transform.hpp>
 #include "npc/npc.h"
+#include "engine/vk_engine/npc_anim_log.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1101,7 +1102,7 @@ void VulkanEngine::npc_pose(float dt) {
     }
 
     // ---- the animators' inputs
-    struct Posed { MpAvatar* a; anim::CharacterAnimationInput in; net::RemoteFrame rf; bool skip; };
+    struct Posed { MpAvatar* a; anim::CharacterAnimationInput in; net::RemoteFrame rf; bool skip; int view = -1; bool person = false; };
     std::vector<Posed> posed;
     posed.reserve(near_.size());
     const anim::IAnimationRuntime& art = *anim_set_.runtime;
@@ -1142,6 +1143,33 @@ void VulkanEngine::npc_pose(float dt) {
         // A second clip over part of the body (the animator's clip layer), and which hands are
         // free for a fidget (1 left, 2 right).
         const char* layer_nm = nullptr;
+        // HOLD WHAT IS SHOWN (2026-12-02, the owner: "erratic movements"; VIBE_LOG_NPC_ANIM). Two choices of clip
+        // here were made afresh every frame from a number that wanders across a line: a way of walking of one's
+        // own against the plain walk by the speed - which dips through every turn and at every start, so the
+        // clip went off and on again within a twentieth of a second; and a standing idle clip that began the
+        // moment somebody stood, for the one step between getting up and walking off. Now the walking clip has
+        // two lines (on over half the pace; off once it has been under 0.38 of it for 0.8 s - somebody held up in
+        // a crowd walks in starts and stops) and stays what it is for 0.6 s at least, and
+        // a standing clip begins after 0.8 s of standing.
+        static float stand_for[kNpcBodies], walk_dwell[kNpcBodies], walk_low[kNpcBodies];
+        static uint8_t walk_own[kNpcBodies];
+        static uint32_t hold_of[kNpcBodies] = {};
+        bool walk_clip_on = false, stood_a_while = true;
+        {
+            const size_t hb = size_t(body_of[k]);
+            if (a.fresh_pose || hold_of[hb] != a.id) { hold_of[hb] = a.id; stand_for[hb] = 10.0f; walk_dwell[hb] = 10.0f; walk_low[hb] = 0.0f; walk_own[hb] = 0; }
+            stand_for[hb] = (v.pose == npc::Pose::Stand && v.act == npc::Act::None) ? stand_for[hb] + dt : 0.0f;
+            stood_a_while = stand_for[hb] > 0.8f;
+            const float pace = 1.35f * npc::kPace[v.look % 8], sp = std::abs(v.speed);
+            walk_dwell[hb] += dt;
+            if (v.pose != npc::Pose::Walk || v.act != npc::Act::None) { walk_own[hb] = 0; }
+            else {
+                walk_low[hb] = sp < 0.38f * pace ? walk_low[hb] + dt : 0.0f;
+                const bool want = walk_own[hb] ? walk_low[hb] < 0.8f : sp > 0.5f * pace;
+                if (want != (walk_own[hb] != 0) && walk_dwell[hb] > 0.6f) { walk_own[hb] = want ? 1 : 0; walk_dwell[hb] = 0.0f; }
+            }
+            walk_clip_on = walk_own[hb] != 0;
+        }
         anim::LayerMask layer_mask = anim::LayerMask::UpperBody;
         float fidgets = 0.0f;
         uint8_t free_hands = 3;
@@ -1280,7 +1308,7 @@ void VulkanEngine::npc_pose(float dt) {
                     break; }
                 default: break;
                 }
-            } else if (v.pose == npc::Pose::Walk && std::abs(v.speed) > 0.5f * 1.35f * npc::kPace[v.look % 8]) {
+            } else if (v.pose == npc::Pose::Walk && walk_clip_on) {
                 // (a way of walking of its own once it is under way: its first and last steps are
                 //  the plain walk's, which has starts and stops - a walking clip slowed to a
                 //  third of its pace is a body wading)
@@ -1289,6 +1317,8 @@ void VulkanEngine::npc_pose(float dt) {
             if (kShow && v.pose != npc::Pose::Walk && v.pose != npc::Pose::Run && !loop_seat) loop_nm = kShow;
             if (loop_nm && rtm0.find_clip(loop_nm) < 0) { loop_nm = nullptr; loop_seat = loop_walk = false; }
             // COMBINED. On top of that clip, part of the time, another one over part of the body
+            // (just stood still - see HOLD WHAT IS SHOWN: the plain stand until it has stood a while; not when frightened)
+            if (v.pose == npc::Pose::Stand && !stood_a_while && npc::mood_of(v.mood) == npc::Mood::Calm) loop_nm = nullptr;
             // (a second turn with a period of its own, so the two do not change together):
             // talking hands on somebody who leans back, a head that talks to the neighbour at
             // the bar, a head that looks about on a body that walks or stands, and on a plain
@@ -1323,7 +1353,7 @@ void VulkanEngine::npc_pose(float dt) {
                 fidgets = 1.0f;
                 if (is("look_phone")) free_hands = 0;
                 else if (is("look_far")) free_hands = 1;
-                if (v.style < 5 && (!loop_nm || is("look_hips") || is("look_far")) && turn2 == 0) { layer_nm = have("look_around") ? "look_around" : "look_crossed"; layer_mask = anim::LayerMask::Head; }
+                if (v.style < 5 && stood_a_while && (!loop_nm || is("look_hips") || is("look_far")) && turn2 == 0) { layer_nm = have("look_around") ? "look_around" : "look_crossed"; layer_mask = anim::LayerMask::Head; }
                 if (v.style == 6) fidgets = 0.5f;
                 if (v.style == 5 || v.style == 7) fidgets = 0.3f;
                 if (npc::mood_of(v.mood) != npc::Mood::Calm) { fidgets = 0.0f; layer_nm = nullptr; }
@@ -1550,7 +1580,10 @@ void VulkanEngine::npc_pose(float dt) {
                 if (item == uint8_t(npc::Item::Cup) && !act_item) {
                     // a sip now and then: every 9 - 15 s, for 2.6 s (not while walking fast)
                     const float per = 9.0f + float(a.id % 7u), ph = std::fmod(tl, per);
-                    if (ph < 2.6f && std::abs(v.speed) < 1.0f) drink = glm::clamp(std::sin(ph / 2.6f * 3.14159f) * 1.7f, 0.0f, 1.0f);
+                    // (walking faster the sip is let go of gradually - 2026-12-02: cut at 1.0 m/s, and a person
+                    //  speeding up through it had the cup at the mouth and at the waist on alternate frames, the
+                    //  forearm 62 rad/s; VIBE_LOG_NPC_ANIM)
+                    if (ph < 2.6f) drink = glm::clamp(std::sin(ph / 2.6f * 3.14159f) * 1.7f, 0.0f, 1.0f) * (1.0f - glm::smoothstep(0.7f, 1.2f, std::abs(v.speed)));
                 }
                 if ((item == uint8_t(npc::Item::Clipboard) || item == uint8_t(npc::Item::Tablet) || item == uint8_t(npc::Item::Phone)) && !act_item) {
                     // read for a while, lowered for a while; a glance at it while walking
@@ -1608,7 +1641,7 @@ void VulkanEngine::npc_pose(float dt) {
         }
         li.combat = false;
         li.previous = a.lod;
-        a.lod = std::max(anim::select_lod(li), near_[k].d < 12.0f ? 0 : 1);      // (full detail only close by: there are many of them)
+        a.lod = std::max(anim::select_lod(li), near_[k].d < (li.previous == 0 ? 13.0f : 11.0f) ? 0 : 1);      // (full detail only close by: there are many of them; two lines, not one - 2026-12-02)
         // (behind a wall or a hill for the last two occlusion results - chr_occl.cpp: posed twice a
         //  second only; still posed, so its shadows stay, and its draw is this frame's GPU test)
         if (a.lod < 2 && chr_occl_hidden(a.id)) a.lod = 2;
@@ -1751,7 +1784,27 @@ void VulkanEngine::npc_pose(float dt) {
         const bool skip = a.lod == 2 && !a.fresh_pose && !a.die && a.skipped == 0 && (frame_number_ & 1u) && !a.pose_rows.empty();
         if (skip) { a.skipped = 1; a.skip_dt = dt; }
         else { in.dt = dt + a.skip_dt; a.skipped = 0; a.skip_dt = 0.0f; if (a.lod >= 3) a.pose_rows.clear(); }
-        posed.push_back({ &a, in, rf, skip });
+        // THE FRAME MOVED (2026-12-02; anim CharacterAnimationInput::frame_shift). The model is placed by what the
+        // person does: where the feet are while sitting down or getting up, the seat (lowered by its height for a
+        // seat's clip) once seated, the car's seat. When that changes, the animator is told how the frame moved, so
+        // the body shown stays where it was and blends from there - the hips had jumped 0.4 - 1.3 m in a frame as
+        // somebody sat down or began to get up (VIBE_LOG_NPC_ANIM). Measured from the last frame it was posed in.
+        {
+            static glm::mat4 posed_model[kNpcBodies];
+            static uint32_t fkey[kNpcBodies], fkey_of[kNpcBodies] = {};
+            static bool fpending[kNpcBodies];
+            const size_t fb = size_t(body_of[k]);
+            const uint32_t key = uint32_t(v.act) | (v.pose == npc::Pose::Sit ? 16u : 0u) | (loop_seat ? 32u : 0u) | (a.seated ? 64u : 0u) | (at_desk ? 128u : 0u) | (near_[k].car >= 0 ? 256u : 0u);
+            if (a.fresh_pose || fkey_of[fb] != a.id) { fkey_of[fb] = a.id; fkey[fb] = key; fpending[fb] = false; }
+            else if (key != fkey[fb]) { fkey[fb] = key; fpending[fb] = true; }
+            static const bool kNoShift = std::getenv("VIBE_NPC_NO_FRAME_SHIFT") != nullptr;      // (to compare)
+            if (!skip) {
+                if (fpending[fb] && !a.fresh_pose && !kNoShift) { in.frame_shift_on = true; in.frame_shift = glm::inverse(rf.model) * posed_model[fb]; }
+                fpending[fb] = false;
+                posed_model[fb] = rf.model;
+            }
+        }
+        posed.push_back({ &a, in, rf, skip, near_[k].view, near_[k].car < 0 });
     }
     // ---- posed on the job threads, eight at a time (pose_update_all's probes are that many)
     for (size_t i0 = 0; i0 < posed.size(); i0 += 8) {
@@ -1811,6 +1864,9 @@ void VulkanEngine::npc_pose(float dt) {
             // VIBE_LOG_NPC_ARMS=<metres>: somebody standing within that distance whose hands move fast
             // against the chest (over 0.6 m/s - an arm swung, a wave) says so, with what plays then: the
             // clip, the second clip, the gesture. To find what makes the arms of people who wait wave.
+            // (VIBE_LOG_NPC_ANIM: the transition log - npc_anim_log.h)
+            if (npc_anim_log::on() && r.person && r.view >= 0 && size_t(r.view) < npc_views_.size())
+                npc_anim_log::get().body(a.id, npc_views_[size_t(r.view)], r.in, r.rf.model, *a.animator, life_now, r.in.dt);
             if (static const float arms_r = std::getenv("VIBE_LOG_NPC_ARMS") ? float(std::atof(std::getenv("VIBE_LOG_NPC_ARMS"))) : 0.0f;
                 arms_r > 0.0f && r.in.dt > 1e-4f && !r.in.seated && glm::length(r.in.velocity) < 0.2f && glm::distance(glm::vec3(r.rf.model[3]), player_.position) < arms_r) {
                 static std::unordered_map<uint32_t, std::pair<glm::vec3, glm::vec3>> last;

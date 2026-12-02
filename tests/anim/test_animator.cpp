@@ -5,9 +5,12 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "anim/anim_lod.h"
+#include "anim/inertializer.h"
+#include <glm/gtc/matrix_transform.hpp>
 #include "fixtures.h"
 #include "game/player.h"
 
+#include <array>
 #include <functional>
 #include <random>
 
@@ -1622,4 +1625,246 @@ TEST_CASE("real asset: a gesture and a clip over part of the body come and go wi
         CHECK(a.layer_weight() < 0.02f);
         CHECK(w_step < 0.08f);
     }
+}
+
+// TRANSITIONS OF THE NPC PEOPLE (2026-12-02, the owner: "erratic movements"; npc_world.cpp VIBE_LOG_NPC_ANIM).
+TEST_CASE("real asset: a seated person's change of clip and a change of the level of detail are carried over - the hips do not jump, no joint whips round", "[anim][animator][asset][life]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    const Rig& rig = set.runtime->rig();
+    const float dt = 1.0f / 60.0f;
+    const int hj = rig[Role::Hips];
+    // ---- on a seat: one table clip, then the next (the warp's reference hips of the two differ) ----
+    const ClipId c1 = first_clip(set, { "table_eat" }), c2 = first_clip(set, { "table_drink", "table_talk" });
+    if (c1 >= 0 && c2 >= 0) {
+        CharacterAnimator a(set);
+        const glm::vec3 seat_hips = set.runtime->skeleton().rest_pos[size_t(hj)] + glm::vec3(0.0f, -0.45f, 0.0f);
+        float fastest_hips = 0.0f, at_change = 0.0f;
+        glm::vec3 prev(0.0f);
+        for (int i = 0; i < 240; ++i) {
+            const ClipId c = i < 120 ? c1 : c2;
+            CharacterAnimationInput in = somebody(4, c, std::fmod(float(i) * dt, set.runtime->clip(c).duration - 0.1f));
+            in.action_warp = true; in.action_warp_full = true; in.action_hips = seat_hips;
+            a.update(in);
+            const glm::vec3 h(a.model()[size_t(hj)][3]);
+            if (i > 10) { const float v = glm::length(h - prev) / dt; fastest_hips = std::max(fastest_hips, v); if (i == 120) at_change = v; }
+            prev = h;
+        }
+        INFO("hips at most " << fastest_hips << " m/s, " << at_change << " m/s in the frame the clip changed");
+        CHECK(at_change < 1.2f);               // (was the difference of the two clips' reference hips in one frame)
+        CHECK(fastest_hips < 1.5f);
+    }
+    // ---- standing on an idle clip, the level of detail going 0 - 1 - 2 - 1 - 0 every few frames ----
+    const ClipId stand = first_clip(set, { "look_hips", "stand_idle" });
+    REQUIRE(stand >= 0);
+    {
+        const float dur = set.runtime->clip(stand).duration;
+        auto play = [&](bool switching) {
+            CharacterAnimator a(set);
+            Watch w(set);
+            static const int kLods[8] = { 0, 1, 2, 1, 0, 2, 0, 1 };
+            for (int i = 0; i < 300; ++i) {
+                CharacterAnimationInput in = somebody(7, stand, std::min(float(i) * dt, dur - 0.1f));
+                in.lod = switching ? kLods[(i / 9) % 8] : 0;
+                a.update(in);
+                if (i > 30) w.see(a, dt);
+            }
+            return w;
+        };
+        const Watch steady = play(false), switching = play(true);
+        INFO("fastest joint: steady " << steady.max_ang_rate << " rad/s, switching levels " << switching.max_ang_rate << " rad/s (" << switching.worst_joint << ")");
+        CHECK(switching.max_ang_rate < std::max(12.0f, steady.max_ang_rate * 1.6f));
+    }
+}
+
+TEST_CASE("inertialisation: carried over with no rate of its own - the offset only dies away", "[anim][inertial]") {
+    Inertializer in;
+    in.reset(3);
+    std::vector<Transform> a(3), b(3), out(3);
+    for (int i = 0; i < 3; ++i) { a[size_t(i)].t = glm::vec3(0.0f); b[size_t(i)].t = glm::vec3(0.2f, 0.0f, 0.0f); }
+    // moving at 1 m/s, then the same motion drawn 0.2 m further on
+    for (int f = 0; f < 4; ++f) { for (Transform& x : a) x.t.z = 0.016f * float(f); in.apply(a, 0.016f, 0.1f, out); }
+    in.transition_still(b);
+    in.apply(b, 0.0f, 0.1f, out);
+    CHECK(std::abs(out[1].t.x) < 1e-4f);                                  // what was shown, exactly
+    float prev = out[1].t.x - b[1].t.x;
+    for (int f = 0; f < 60; ++f) {
+        in.apply(b, 0.016f, 0.1f, out);
+        const float off = out[1].t.x - b[1].t.x;
+        CHECK(off >= prev - 1e-6f);                                       // only ever toward the new motion (no overshoot)
+        CHECK(off <= 1e-6f);
+        prev = off;
+    }
+    CHECK(std::abs(prev) < 0.01f);
+}
+
+TEST_CASE("real asset: sitting down ends and the model is put on the seat - the body shown stays where it was (the frame's move is carried)", "[anim][animator][asset][life]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    const Rig& rig = set.runtime->rig();
+    const ClipId down = first_clip(set, { "sit_down" }), seat = first_clip(set, { "table_eat", "bar_sit" }), up = first_clip(set, { "stand_up" });
+    if (down < 0 || seat < 0 || up < 0) return;
+    const int hj = rig[Role::Hips];
+    const float dt = 1.0f / 60.0f, dur = set.runtime->clip(down).duration;
+    const glm::vec3 W(0.0f, 0.55f, 0.45f);                                      // the seat's hips, in the world
+    const glm::mat4 M_old(1.0f);                                                // standing in front of it
+    const glm::mat4 M_new = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.45f, 0.45f));      // the seat's clip: on the seat, lowered by its height
+    // (sitting down 120 frames, on the seat 120, getting up 120: the model moves at 120 and at 240)
+    const float dur_up = set.runtime->clip(up).duration;
+    auto run_it = [&](bool tell) {
+        CharacterAnimator a(set);
+        float at_sit = 0.0f, at_up = 0.0f, after_up = 0.0f, off_seat = 0.0f;
+        glm::vec3 prev(0.0f);
+        for (int i = 0; i < 300; ++i) {
+            const int ph = i < 120 ? 0 : i < 240 ? 1 : 2;
+            CharacterAnimationInput in = somebody(3, ph == 0 ? down : ph == 1 ? seat : up, ph == 0 ? float(i) / 120.0f * dur : ph == 1 ? float(i - 120) * dt : float(i - 240) / 120.0f * dur_up);
+            const glm::mat4& M = ph == 1 ? M_new : M_old;
+            in.action_warp = true; in.action_warp_full = ph == 1;
+            in.action_warp_from_start = in.action_end_at_origin = ph == 2;
+            in.action_hips = glm::vec3(glm::inverse(M) * glm::vec4(W, 1.0f));
+            if (i == 120 && tell) { in.frame_shift_on = true; in.frame_shift = glm::inverse(M_new) * M_old; }
+            if (i == 240 && tell) { in.frame_shift_on = true; in.frame_shift = glm::inverse(M_old) * M_new; }
+            a.update(in);
+            const glm::vec3 h = glm::vec3(M * a.model()[size_t(hj)][3]);
+            if (i > 10) {
+                const float v = glm::length(h - prev) / dt;
+                if (i == 120) at_sit = v;
+                if (i == 240) at_up = v;
+                if (i > 240 && i < 260) after_up = std::max(after_up, v);
+                if (i > 150 && i < 240) off_seat = std::max(off_seat, glm::length(glm::vec2(h.x - W.x, h.z - W.z)));
+            }
+            prev = h;
+        }
+        return std::array<float, 4>{ at_sit, at_up, after_up, off_seat };
+    };
+    const auto told = run_it(true), untold = run_it(false);
+    INFO("the hips as the model moves on to the seat: " << told[0] << " m/s told, " << untold[0] << " not told; off it: " << told[1] << " / " << untold[1] << ", the next third of a second at most " << told[2] << " / " << untold[2] << "; on the seat the hips at most " << told[3] << " m off it");
+    CHECK(told[0] < 1.5f);
+    CHECK(told[0] < untold[0]);
+    CHECK(told[1] < 0.5f);                     // (0.12: the weight's shift eased between seated and standing, the warp's carry let go from rest)
+    CHECK(told[2] < 2.5f);
+    CHECK(told[3] < 0.03f);                    // (held on the seat: the clip's own drift taken out)
+}
+
+namespace {
+// The fastest a joint of the body turns (model space, rad/s) over `frames` frames of `make(i)` at `dt`; which joint, which frame.
+template <class F>
+float fastest_turn(const AnimationSet& set, F make, int frames, float dt, int lod, int& joint, int& at) {
+    const Rig& rig = set.runtime->rig();
+    CharacterAnimator a(set);
+    std::vector<glm::quat> prev;
+    float worst = 0.0f; joint = -1; at = -1;
+    for (int i = 0; i < frames; ++i) {
+        CharacterAnimationInput in = make(i);
+        in.dt = dt; in.lod = lod;
+        a.update(in);
+        std::vector<glm::quat> q(size_t(Role::Count), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        for (int r = 1; r < int(Role::Count); ++r) {
+            const int j = rig[Role(r)];
+            if (j < 0) continue;
+            glm::mat3 W(a.model()[size_t(j)]);
+            for (int k = 0; k < 3; ++k) W[k] = glm::normalize(W[k]);
+            q[size_t(r)] = glm::quat_cast(W);
+            if (i > 30 && !prev.empty()) {
+                const glm::quat d = q[size_t(r)] * glm::inverse(prev[size_t(r)]);
+                const float w = 2.0f * std::acos(std::min(std::abs(d.w), 1.0f)) / dt;
+                if (w > worst) { worst = w; joint = r; at = i; }
+            }
+        }
+        prev = q;
+    }
+    return worst;
+}
+}  // namespace
+
+// (2026-12-02, VIBE_LOG_NPC_ANIM in the game: a hand at the bar 45 - 83 rad/s, a forearm at a phone 62, a
+//  knee getting up 35 - with nothing changed. Each was a layer that solves a limb: the hand on the counter
+//  blended the short way round half a turn (steady_mix), the elbow put out the counter's way at no weight
+//  and let go 16 cm (the pole blended now), a phone put away let go toward the model's origin (the last
+//  grip kept), a straight leg's knee with no way to bend (a pole forward). Each is held to what the clip
+//  does by itself: the clips' own hands and legs turn at most ~8 - 10 rad/s.)
+TEST_CASE("real asset: a hand on a counter or on a phone, a knee getting up - no flick", "[anim][animator][asset][hold]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    const ClipId bar = first_clip(set, { "bar_talk" }), walk = first_clip(set, { "walk_phone" }), up = first_clip(set, { "stand_up" });
+    if (bar < 0 || walk < 0 || up < 0) return;
+    for (int lod = 0; lod <= 2; lod += 2) {
+        const float dt = lod == 2 ? 1.0f / 30.0f : 1.0f / 60.0f;
+        float plain = 0.0f;
+        for (int rest = 0; rest < 2; ++rest) {
+            const float dur = set.runtime->clip(bar).duration;
+            int j, at;
+            const float w = fastest_turn(set, [&](int i) {
+                CharacterAnimationInput in = somebody(5, bar, std::fmod(float(i) * dt, dur));
+                in.action_warp = true; in.action_warp_full = true; in.action_hips = glm::vec3(0.0f, 0.55f, 0.08f);
+                if (rest) { in.rest_hands = 3; in.rest_top = 0.62f; in.rest_edge = 0.42f; }
+                return in; }, int(dur / dt) * 2, dt, lod, j, at);
+            INFO("at the bar, level " << lod << (rest ? ", the hands on the counter: " : ", as the clip has them: ") << w << " rad/s, " << (j > 0 ? role_name(Role(j)) : "-") << " at frame " << at);
+            if (rest == 0) plain = w; else CHECK(w < plain + 3.0f);
+        }
+        {   // a phone taken up and put away every 1.5 s, walking
+            const float dw = set.runtime->clip(walk).duration;
+            int j, at;
+            const float w = fastest_turn(set, [&](int i) {
+                CharacterAnimationInput in = somebody(6, walk, std::fmod(float(i) * dt, dw));
+                in.action_in_place = true;
+                if ((i / int(1.5f / dt + 0.5f)) % 2 == 1) {
+                    const glm::vec3 C = set.runtime->skeleton().rest_pos[size_t(set.runtime->rig()[Role::Spine2])];
+                    const glm::mat4 M = glm::rotate(glm::translate(glm::mat4(1.0f), C + glm::vec3(0.07f, -0.02f, -0.30f)), -0.75f, glm::vec3(1.0f, 0.0f, 0.0f));
+                    in.hold_hands = 2;
+                    in.hold_grip[1] = glm::vec3(M * glm::vec4(0.0f, -0.035f, -0.02f, 1.0f));
+                    in.hold_fingers[1] = glm::normalize(glm::mat3(M) * glm::vec3(0.0f, 1.0f, 0.0f));
+                    in.hold_palm[1] = glm::normalize(glm::mat3(M) * glm::vec3(0.0f, 0.0f, 1.0f));
+                    in.hold_curl[1] = 0.75f;
+                    in.has_look_at = true; in.look_at = glm::vec3(M[3]); in.look_weight = 3.0f; in.look_id = 8;
+                }
+                return in; }, int(dw / dt) * 2, dt, lod, j, at);
+            INFO("walking at a phone, level " << lod << ": " << w << " rad/s, " << (j > 0 ? role_name(Role(j)) : "-") << " at frame " << at);
+            CHECK(w < 12.0f);
+        }
+        {   // getting up, the feet held while the hips rise
+            const float du = set.runtime->clip(up).duration;
+            int j, at;
+            const float w = fastest_turn(set, [&](int i) {
+                CharacterAnimationInput in = somebody(7, up, std::min(float(i) * dt, du));
+                in.action_warp = true; in.action_hips = glm::vec3(0.0f, 0.55f, 0.45f);
+                in.action_warp_from_start = in.action_end_at_origin = true;
+                return in; }, int(du / dt) + 20, dt, lod, j, at);
+            INFO("getting up, level " << lod << ": " << w << " rad/s, " << (j > 0 ? role_name(Role(j)) : "-") << " at " << float(at) * dt << " s");
+            CHECK(w < 14.0f);
+        }
+    }
+}
+
+// (2026-12-02: a cup that went from the mouth to the waist and back on alternate frames - the caller's sip
+//  was cut at a walking speed - had the forearm 62 rad/s. The caller is fixed; the animator also takes no
+//  grip in one frame: it follows through a short spring.)
+TEST_CASE("real asset: a grip moved in a jump is followed quickly, not in one frame", "[anim][animator][asset][hold]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    const ClipId walk = first_clip(set, { "walk_phone" });
+    if (walk < 0) return;
+    const int hd = set.runtime->rig()[Role::RightHand];
+    const glm::vec3 C = set.runtime->skeleton().rest_pos[size_t(set.runtime->rig()[Role::Spine2])];
+    const glm::vec3 low = C + glm::vec3(0.17f, -0.30f, -0.23f), mouth = C + glm::vec3(0.035f, 0.30f, -0.135f);
+    CharacterAnimator a(set);
+    const float dt = 1.0f / 60.0f, dw = set.runtime->clip(walk).duration;
+    glm::vec3 prev(0.0f), at_end(0.0f);
+    float step = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        CharacterAnimationInput in = somebody(6, walk, std::fmod(float(i) * dt, dw));
+        in.action_in_place = true;
+        in.hold_hands = 2;
+        in.hold_grip[1] = i < 60 ? low : mouth;                     // (one jump of 0.6 m at frame 60)
+        in.hold_fingers[1] = glm::normalize(glm::vec3(-0.25f, 0.0f, -1.0f));
+        in.hold_palm[1] = glm::vec3(-1.0f, 0.0f, 0.0f);
+        a.update(in);
+        const glm::vec3 h(a.model()[size_t(hd)][3]);
+        if (i >= 60) step = std::max(step, glm::length(h - prev));
+        prev = h; at_end = h;
+    }
+    const float jump = glm::length(mouth - low);
+    INFO("the grip jumped " << jump << " m; the hand at most " << step << " m in a frame; at the end " << glm::length(at_end - mouth) << " m from it");
+    CHECK(step < 0.3f * jump);
+    CHECK(glm::length(at_end - mouth) < 0.12f);       // (and it got there: the grip is a palm's length from the wrist)
 }
