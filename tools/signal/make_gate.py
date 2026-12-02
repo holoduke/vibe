@@ -94,9 +94,40 @@ def stopline():
     quad('g_line', (-0.5, 0.0, 0.0), (0.5, 0.0, 0.0), (0.5, 0.45, 0.0), (-0.5, 0.45, 0.0))
 
 
+def post():
+    """A marker post on the verge: white, a black band, a red reflector to the traffic (-Y)."""
+    rbox('g_white', (-0.06, -0.045, -D), (0.06, 0.045, 1.0), 0.02)
+    box('g_black', (-0.065, -0.05, 0.62), (0.065, 0.05, 0.86))
+    box('lamp_red', (-0.035, -0.056, 0.67), (0.035, -0.05, 0.81))
+
+
+def psign(side):
+    """The parking sign before the junction: a blue board on two posts, a white P and an arrow to the side
+    the road leaves (side: +1 right, -1 left). Origin: on the right-hand verge; it faces the traffic (-Y)."""
+    for x in (-0.55, 0.55):
+        cyl('g_metal', (x, 0.0, -D), (x, 0.0, 3.1), 0.045, 10)
+    box('g_metal', (-0.95, 0.02, 1.75), (0.95, 0.06, 3.15))
+    box('g_sign_b', (-0.9, 0.005, 1.8), (0.9, 0.02, 3.1))
+    W = lambda x0, z0, x1, z1: box('g_sign_w', (x0, -0.008, 1.8 + z0), (x1, 0.005, 1.8 + z1))
+    px = -0.62 if side > 0 else 0.1                     # (the P on the far side from the arrow)
+    W(px, 0.25, px + 0.14, 1.05); W(px + 0.14, 0.91, px + 0.42, 1.05); W(px + 0.14, 0.62, px + 0.42, 0.76); W(px + 0.38, 0.62, px + 0.52, 1.05)
+    # the arrow: a shaft and a head (stepped bars)
+    ax = 0.05 if side > 0 else -0.05
+    d = 1.0 if side > 0 else -1.0
+    lo, hi = sorted((ax, ax + d * 0.45))
+    W(lo, 0.58, hi, 0.72)
+    for i in range(5):
+        x0 = ax + d * (0.45 + 0.06 * i); h = 0.26 - 0.055 * i
+        lo, hi = sorted((x0, x0 + d * 0.06))
+        W(lo, 0.65 - h, hi, 0.65 + h)
+
+
 def stats(name, n): print('%-16s %6d triangles' % (name, n))
 
 
 gate(); stats('gate.mesh', write('gate.mesh')); to_blend('gate'); G.clear()
 stopline(); stats('stopline.mesh', write('stopline.mesh')); to_blend('stopline'); G.clear()
+post(); stats('post.mesh', write('post.mesh')); to_blend('post'); G.clear()
+for nm, sd in (('psign_r', 1.0), ('psign_l', -1.0)):
+    psign(sd); stats(nm + '.mesh', write(nm + '.mesh')); to_blend(nm); G.clear()
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'gate.blend'))

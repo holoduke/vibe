@@ -132,6 +132,41 @@ void VulkanEngine::signals_setup() {
             log::infof("[signals] the car park's gate at (%.0f, %.1f, %.0f), the road back along (%.2f, %.2f)", o.x, o.y, o.z, e.x, e.y);
         }
     }
+    // THE CORNERS (2026-12-02, the owner: "the exit to the main road nicer"): marker posts round both corners of the
+    // mouth, and a parking sign with an arrow before the junction on each side of the highway. (Tried and
+    // dropped: a sheet of asphalt over the mouth with rounded corners, as the ramps have - lying on the road the
+    // field draws it read as a patch: matt beside the road's sheen, a lip along its edge. The road's own drawing
+    // stays.)
+    {
+        std::vector<CastleMeshGpu> post, sign_r, sign_l;
+        load("assets/signal/post.mesh", post);
+        load("assets/signal/psign_r.mesh", sign_r);
+        load("assets/signal/psign_l.mesh", sign_l);
+        auto put = [&](const std::vector<CastleMeshGpu>& parts, glm::vec2 at, glm::vec2 f, float solid_r) {      // (f: the way its traffic drives)
+            const glm::vec3 o(at.x, people_ground(at.x, at.y), at.y), fw3(f.x, 0.0f, f.y), rt3(-f.y, 0.0f, f.x);
+            const glm::mat4 M(glm::vec4(rt3, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fw3, 0.0f), glm::vec4(o, 1.0f));
+            for (CastleMeshGpu g : parts) { g.xf = g.xf_prev = M; g.bmin = o - glm::vec3(2.5f, 0.5f, 2.5f); g.bmax = o + glm::vec3(2.5f, 5.0f, 2.5f); sig_dress_.push_back(g); }
+            if (solid_r > 0.0f && !parts.empty()) world_.aabbs.push_back({ o - glm::vec3(solid_r, 0.0f, solid_r), o + glm::vec3(solid_r, 3.2f, solid_r) });
+        };
+        const glm::vec2 u = t_dir, pu(-u.y, u.x);                       // the side road: toward the highway, and across it
+        glm::vec2 n = right_of(d_sb); if (glm::dot(n, -u) < 0.0f) n = -n;      // the highway's side the road comes from
+        const float un = glm::dot(u, n);
+        if (std::abs(un) > 0.3f) {
+            for (float s : { -1.0f, 1.0f }) {
+                // the corner of the two verges (2.4 m off each road's asphalt: the asphalt flares in the corners), and five posts round it
+                const glm::vec2 q = t_at + pu * ((3.0f + 2.4f) * s);
+                const glm::vec2 C = q + u * ((highway::kPaved + 2.4f - glm::dot(q - jc, n)) / un);
+                const glm::vec2 a = d_sb * (glm::dot(d_sb, pu * s) > 0.0f ? 1.0f : -1.0f), b = -u;
+                for (int i = -2; i <= 2; ++i) {
+                    const glm::vec2 p = i < 0 ? C + a * (2.6f * float(-i)) : C + b * (2.6f * float(i));
+                    put(post, p, i < 0 ? -a : u, 0.0f);
+                }
+            }
+            // the signs: 45 m before the junction, on the right-hand verge of each way
+            put(sign_r, jc - d_sb * 45.0f + right_of(d_sb) * (highway::kPaved + 2.2f), d_sb, 0.12f);
+            put(sign_l, jc + d_sb * 45.0f - right_of(d_sb) * (highway::kPaved + 2.2f), -d_sb, 0.12f);
+        }
+    }
     if (sig_off()) return;
     struct In { glm::vec2 stop, f; float lane, verge; int group; };
     const In ins[3] = {
@@ -177,7 +212,7 @@ void VulkanEngine::signals_setup() {
         // the stop line: painted across the lane (the model is 1 m wide)
         {
             const float w = in.lane * 2.0f - 0.3f;
-            const glm::vec3 lp(lane_c.x, people_ground(lane_c.x, lane_c.y) + 0.04f, lane_c.y);
+            const glm::vec3 lp(lane_c.x, people_ground(lane_c.x, lane_c.y) + 0.03f, lane_c.y);
             const glm::mat4 L(glm::vec4(rt * w, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fw, 0.0f), glm::vec4(lp, 1.0f));
             for (CastleMeshGpu g : line) { g.xf = g.xf_prev = L; g.bmin = lp - glm::vec3(3.0f, 0.5f, 3.0f); g.bmax = lp + glm::vec3(3.0f, 0.5f, 3.0f); sig_dress_.push_back(g); }
         }
