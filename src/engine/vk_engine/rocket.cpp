@@ -676,8 +676,15 @@ void VulkanEngine::place_parking() {
             const float hx0 = kLaunchSiteX + 25.0f, hx1 = kLaunchSiteX + 33.0f;      // the houses' lane into the car park (make_houses.py: x 27 .. 31)
             run({ fx1, azc - 14.6f }, { fx1, fz0 });                               // east, north of the gate
             run({ fx1, azc + 14.6f }, { fx1, fz1 });                               //       south of it
-            run({ fx1, fz0 }, { hx1, fz0 });                                       // north, east of the lane
-            run({ hx0, fz0 }, { fx0, fz0 });                                       //        west of it
+            // (the owner, 2026-12-02: "the fence should also go around the 4 buildings" - the north side steps out
+            //  round the houses' plot, assets/world/home.places `houses` and 5 m; their lane is inside now)
+            (void)hx0; (void)hx1;
+            const float nx0 = kLaunchSiteX - 45.0f, nx1 = kLaunchSiteX + 58.0f, nz = kLaunchSiteZ - 162.0f;      // (the row stands askew: its east house reaches x +50)
+            run({ fx1, fz0 }, { nx1, fz0 });                                       // north, east of the houses
+            run({ nx1, fz0 }, { nx1, nz });                                        // round them: east,
+            run({ nx1, nz }, { nx0, nz });                                         //   north,
+            run({ nx0, nz }, { nx0, fz0 });                                        //   west
+            run({ nx0, fz0 }, { fx0, fz0 });                                       // north, west of the houses
             run({ fx0, fz0 }, { fx0, fz1 });                                       // west
             run({ fx0, fz1 }, { fx1, fz1 });                                       // south
         }
