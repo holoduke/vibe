@@ -379,6 +379,14 @@ void VulkanEngine::apply_environment(float dt) {
     bool  sky_model_night = false; // the night branch ran this frame (it steers env_->sky_ease)
     float sky_e = 0.0f, sky_yaw = 0.0f;
     env_->sun_elev = -1000.0f;
+    static const bool kOldDusk = std::getenv("VIBE_OLD_DUSK") != nullptr;
+    // THE SKY KEEPS ITS LIGHT THROUGH DUSK (2026-12-02): it was near black with the stars out a few
+    // minutes after sunset (the sun 1.4 degrees down) - the sky's table is a hundred times darker
+    // there than at noon and the lift was x 4 x 0.35. A real sky is bright for the whole of civil
+    // twilight (to 6 degrees down) and the eye follows it. More lift from the horizon down, most at
+    // 2 - 5 degrees under, gone at 9 (where the night's own sky takes over). VIBE_DUSK_SKY=<x>.
+    static const float kDuskSky = std::getenv("VIBE_DUSK_SKY") ? float(std::atof(std::getenv("VIBE_DUSK_SKY"))) : 4.0f;
+    auto dusk_sky = [&](float e) { return kOldDusk ? 1.0f : 1.0f + (kDuskSky - 1.0f) * glm::smoothstep(2.5f, -1.5f, e) * glm::smoothstep(-9.0f, -5.0f, e); };
     if (rt_.day_night_enabled) {
         // (VIBE_SHOT_WAIT_FULL: a test copy's clock stands while it waits for the full terrain
         //  shader - the wait is 30 s .. minutes, at a 60 min day that moved the sun by up to an hour
@@ -450,9 +458,15 @@ void VulkanEngine::apply_environment(float dt) {
             // The LUT sky is physically ~100x darker at sunset than at noon;
             // the eye (and a camera) adapts, so lift it toward dusk.
             sky_k = glm::mix(0.35f, 1.0f, glm::smoothstep(0.6f, 3.0f, e)) *
-                    glm::mix(4.0f, 1.0f, glm::smoothstep(-6.0f, 12.0f, e));
+                    glm::mix(4.0f, 1.0f, glm::smoothstep(-6.0f, 12.0f, e)) * dusk_sky(e);
             cloud_direct = glm::smoothstep(-6.0f, 1.0f, e);     // cloud tops stay lit after sunset
             env_->night = 1.0f - glm::smoothstep(0.6f, 5.0f, e);
+            // THE LAND'S FILL LIGHT GOES DOWN WITH THE SUN (2026-12-02, the lighting review): it stayed at
+            // noon's level until the sun had set and was still half of it 5 degrees under the horizon -
+            // under a sky already near black with stars out, a meadow and the snow stood day-bright
+            // (the yellow flower field glowed). Now 0.4 of noon's at the horizon, from 10 degrees up,
+            // and on down through twilight below. VIBE_OLD_DUSK=1: as before.
+            if (!kOldDusk) amb_k = glm::mix(0.40f, 1.0f, glm::smoothstep(0.0f, 10.0f, e));
         } else {
             // Night. What lights the land, as outdoors: the last twilight glow,
             // then the moon if it is up (by its phase), and starlight. Clouds
@@ -515,10 +529,10 @@ void VulkanEngine::apply_environment(float dt) {
                     glm::mix(1.0f, 0.05f, overcast * (1.0f - twi));
             // (with the real sun in the sky: the same curve as by day)
             if (sky_real) sky_k = glm::mix(0.35f, 1.0f, glm::smoothstep(0.6f, 3.0f, e)) *
-                                  glm::mix(4.0f, 1.0f, glm::smoothstep(-6.0f, 12.0f, e));
+                                  glm::mix(4.0f, 1.0f, glm::smoothstep(-6.0f, 12.0f, e)) * dusk_sky(e);
             // Fill light on the land (1 = a clear full-moon night).
             const float night_amb = std::max(0.90f * moon_gnd + star_gnd, 0.003f);
-            amb_k = glm::mix(night_amb, 1.0f, twi);
+            amb_k = kOldDusk ? glm::mix(night_amb, 1.0f, twi) : glm::mix(night_amb, 0.40f, twi * twi);
             light_col = glm::mix(glm::vec3(0.60f, 0.73f, 1.0f), base.sun_color, twi * twi);
             golden_k = twi;                    // the warm tint leaves with the twilight, not at the horizon
             env_->night = 1.0f;

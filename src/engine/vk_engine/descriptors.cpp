@@ -812,7 +812,13 @@ void VulkanEngine::update_scene_ubo() {
         glm::vec3 warm     = glm::vec3(1.00f, 0.55f, 0.25f);
         glm::vec3 sky_warm = glm::vec3(0.95f, 0.50f, 0.40f);
         sun_rgb = glm::mix(sun_rgb, sun_rgb * warm, t);
-        sky_rgb = glm::mix(sky_rgb, sky_warm,       t * 0.85f);
+        // (the HUE only, 2026-12-02: mixed in as it stood it REPLACED the fill light by a colour of noon's
+        //  brightness - 85 % of it at sunset and through twilight, whatever the night's dimming had made
+        //  of it: the meadow and the snow stood day-bright under a black sky. VIBE_OLD_DUSK=1: as before.)
+        static const bool old_dusk = std::getenv("VIBE_OLD_DUSK") != nullptr;
+        const glm::vec3 kLumW(0.2126f, 0.7152f, 0.0722f);
+        const float warm_k = old_dusk ? 1.0f : glm::dot(sky_rgb, kLumW) / glm::dot(sky_warm, kLumW);
+        sky_rgb = glm::mix(sky_rgb, sky_warm * warm_k, t * 0.85f);
     }
     data.sun_color     = glm::vec4(sun_rgb, rt_.sun_intensity);
     last_sun_rgb_ = sun_rgb;   // volumetric fog uses the same (golden-hour) light
