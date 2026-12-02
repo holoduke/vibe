@@ -2108,6 +2108,7 @@ private:
     std::vector<Shelter> shelters_, site_shelters_;
     void      shelters_near(glm::vec3 eye, float reach, std::vector<Shelter>& out, size_t max_n) const;
     glm::vec3 office_pos_{0.0f};
+    glm::vec3 launch_gate_{0.0f};        // the launch site's gate on its access road (rocket.cpp place_parking): its guards' site
     std::vector<glm::vec3> office_lights_;       // its room lights (also in lamp_lights_): on by day too
     glm::vec3 station_pos_{0.0f};
     std::vector<glm::vec3> station_lights_;      // the service station's room lights: on by day too, like the pavilion's

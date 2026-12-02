@@ -119,7 +119,11 @@ float world_highway_distance(float x, float z);
 // Whether a place in the current chart lies on a site's own ground (nothing is planted there by rule).
 bool world_site_clearing(float x, float z);
 // The launch site: the centre and level of its terrace (shaders/world_map.glsl wm_pad_c / wm_pad_h).
-constexpr float kLaunchSiteX = 1600.0f, kLaunchSiteZ = 830.0f, kLaunchSiteH = 36.0f;
+constexpr float kLaunchSiteX = 1500.0f, kLaunchSiteZ = 830.0f, kLaunchSiteH = 36.0f;
+// (2026-12-02: the site was moved 100 m inland - room for an access road with a guarded gate. THE COAST ROAD
+//  STAYS: it was planned round a pad at x = 1600, and that is still what highway.cpp plans it round; the old
+//  terrace stays in assets/world/home.places as well - the road's ground is part of its plan.)
+constexpr float kLaunchRoadX = 1600.0f;
 // The service station on the coast highway (tools/gasstation; vk_engine/gasstation.cpp): the
 // middle of its plot and the level of its terrace, and the terrace's rectangle (x0, z0, x1,
 // z1) - shaders/world_map.glsl wm_st_rect / wm_st_h: keep in step.

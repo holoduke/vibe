@@ -11,6 +11,12 @@
 using namespace vibe;
 using namespace vibe::places;
 
+// The launch site's outline is two discs since 2026-12-02: the pad's, 100 m inland, and the one where the pad stood
+// (kLaunchRoadX: the coast road was planned on that ground). How far a point is from the nearer one's middle.
+static float pad_dist(glm::vec2 p) {
+    return std::min(glm::distance(p, glm::vec2(kLaunchSiteX, kLaunchSiteZ)), glm::distance(p, glm::vec2(kLaunchRoadX, kLaunchSiteZ)));
+}
+
 TEST_CASE("places: a level file is read, its mistakes named with their line", "[places]") {
     Registry R;
     std::string err;
@@ -111,7 +117,7 @@ TEST_CASE("places: home's file keeps the rocks and props where the code's lists 
         if (airfield::clear_of(x, z, 20.0f + r)) return true;
         if (quarry::clear_of(x, z, r)) return true;
         if (glm::length(glm::vec2(x, z)) < 95.0f + r) return true;
-        if (glm::distance(glm::vec2(x, z), glm::vec2(kLaunchSiteX, kLaunchSiteZ)) < 230.0f + r) return true;
+        if (pad_dist(glm::vec2(x, z)) < 230.0f + r) return true;
         return false;
     };
     auto old_props = [](float x, float z) { return airfield::clear_of(x, z, 25.0f) || quarry::clear_of(x, z, 6.0f); };
@@ -139,8 +145,7 @@ TEST_CASE("places: home's file keeps the rocks and props where the code's lists 
     int in_trees = 0, differ = 0;
     for (int i = 0; i < 200000; ++i) {
         const float x = rnd() * 6000.0f - 2000.0f, z = rnd() * 6000.0f - 3000.0f;
-        const float dx = x - kLaunchSiteX, dz = z - kLaunchSiteZ;
-        const bool a = (std::abs(x) < 1000.0f && std::abs(z) < 1000.0f) || dx * dx + dz * dz < 150.0f * 150.0f || airfield::clear_of(x, z, 12.0f);
+        const bool a = (std::abs(x) < 1000.0f && std::abs(z) < 1000.0f) || pad_dist(glm::vec2(x, z)) < 150.0f || airfield::clear_of(x, z, 12.0f);
         differ += a != R.blocked(trees, x, z, 0.0f) ? 1 : 0;
         in_trees += a ? 1 : 0;
     }
@@ -231,10 +236,9 @@ TEST_CASE("places: home's ground shapes are the launch site's and the tower's te
     REQUIRE(R.parse(ss.str(), &err));
     auto sstep = [](float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
     auto pad = [&](float h, glm::vec2 wp) {
-        const glm::vec2 d = wp - glm::vec2(kLaunchSiteX, kLaunchSiteZ);
-        const float r2 = glm::dot(d, d);
-        if (r2 > 270.0f * 270.0f) return h;
-        return glm::mix(kLaunchSiteH, h, sstep(150.0f, 270.0f, std::sqrt(r2)));
+        const float r = pad_dist(wp);
+        if (r > 270.0f) return h;
+        return glm::mix(kLaunchSiteH, h, sstep(150.0f, 270.0f, r));
     };
     auto tower = [&](float h, glm::vec2 wp) {
         auto out = [&](const float* r) {
@@ -351,7 +355,7 @@ TEST_CASE("places: home's file gives the station its ground and every place its 
         if (std::abs(wp.x - 1614.5f) < 51.0f && std::abs(wp.y - 545.0f) < 61.0f) w *= sstep(0.3f, 1.0f, station_out(wp));
         if (std::abs(wp.x - 1781.0f) < 143.0f && std::abs(wp.y - 4036.0f) < 182.0f) w *= sstep(0.25f, 0.9f, tower_out(wp));
         w *= airfield::woods(wp.x, wp.y);
-        return w * sstep(150.0f, 230.0f, glm::distance(wp, glm::vec2(kLaunchSiteX, kLaunchSiteZ)));
+        return w * sstep(150.0f, 230.0f, pad_dist(wp));
     };
     const uint32_t af = R.tag("airfield");
     uint32_t s = 31337u;

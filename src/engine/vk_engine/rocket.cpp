@@ -535,26 +535,112 @@ void VulkanEngine::place_parking() {
     drive_pads_.push_back({ kLaunchSiteX - 70.0f, kLaunchSiteZ - 70.0f, kLaunchSiteX + 70.0f, kLaunchSiteZ + 70.0f, T, T });
     home_grass_cuts_.push_back(glm::vec4(kLaunchSiteX - 70.8f, kLaunchSiteZ - 70.8f, kLaunchSiteX + 70.8f, kLaunchSiteZ + 70.8f));
 
-    // -- the way to the road: from the east aisle, down to the highway's edge --
+    // -- THE ACCESS ROAD (2026-12-02, the owner: "move it 100 m into the land, so we can have a proper entrance with
+    //    guarding"): from the east aisle to the coast road's edge, 120 m of asphalt on the level ground - a slab
+    //    as the car park is, falling the 30 cm to the road over its whole length. On it the gate
+    //    (tools/signal/make_gate.py: a portal, two booths, raised barriers, flank walls) with its guards
+    //    (assets/rocket/gate.nav, npc_world.cpp), and a fence round the pad, the office and the car park. --
     const float az0 = Z0 + 6.4f, az1 = Z0 + 13.6f;               // the north aisle
+    const float azc = 0.5f * (az0 + az1);
+    game::LevelMesh fence = start(-5, glm::vec3(0.20f, 0.22f, 0.24f));
     {
         float d = 0.0f, h = kLaunchSiteH, s = 0.0f;
         float road_x = X1 + 14.0f;
         // (the road's nearer edge at the aisle's latitude: walk east until the centre line is 5.4 m off)
-        for (float x = X1; x < X1 + 60.0f; x += 0.5f)
-            if (highway::nearest(x, 0.5f * (az0 + az1), 40.0f, d, h, s) && d < 5.4f) { road_x = x; break; }
-        const float rh = highway::ground(world_ground_height(road_x, 0.5f * (az0 + az1), rt_.water_level, 9), road_x, 0.5f * (az0 + az1)) + 0.03f;
-        quad(asphalt, { X1, T, az0 }, { X1, T, az1 }, { road_x, rh, az1 }, { road_x, rh, az0 }, 3.0f);
-        quad(asphalt, { X1, T - 2.8f, az1 }, { road_x, rh - 2.8f, az1 }, { road_x, rh, az1 }, { X1, T, az1 }, 3.0f);
-        quad(asphalt, { road_x, rh - 2.8f, az0 }, { X1, T - 2.8f, az0 }, { X1, T, az0 }, { road_x, rh, az0 }, 3.0f);
-        drive_pads_.push_back({ X1, az0, road_x, az1, T, rh });
-        home_grass_cuts_.push_back(glm::vec4(X1 - 0.5f, az0 - 0.6f, road_x + 0.5f, az1 + 0.6f));
-        // (a walker's floor on the ramp: steps of half a metre)
-        for (float x = X1; x < road_x; x += 0.5f) {
-            const float t = (x + 0.25f - X1) / std::max(road_x - X1, 0.5f);
-            world_.aabbs.push_back({ glm::vec3(x, T - 2.8f, az0), glm::vec3(std::min(x + 0.5f, road_x), glm::mix(T, rh, t), az1) });
+        for (float x = X1; x < X1 + 220.0f; x += 0.5f)
+            if (highway::nearest(x, azc, 40.0f, d, h, s) && d < 5.4f) { road_x = x; break; }
+        const float rh = highway::ground(world_ground_height(road_x, azc, rt_.water_level, 9), road_x, azc) + 0.03f;
+        // (it lies ON the ground all the way: 2 m pieces, each end at least 12 cm over the ground round it - a straight
+        //  fall from the car park to the road went under the road's verge, which is not level)
+        std::vector<glm::vec2> prof;                               // (x, top)
+        for (float x = X1; x < road_x - 1.0f; x += 2.0f) {
+            const float lin = glm::mix(T, rh, (x - X1) / std::max(road_x - X1, 0.5f));
+            float g = -1e9f;
+            for (float dx : { -1.0f, 0.0f, 1.0f }) for (float z : { az0, 0.5f * (az0 + azc), azc, 0.5f * (azc + az1), az1 }) g = std::max(g, world_ground_height(x + dx, z, rt_.water_level, 9));
+            prof.push_back({ x, x == X1 ? T : std::max(lin, g + 0.12f) });
         }
-        log::infof("[parking] the car park at (%.0f..%.0f, %.0f..%.0f), its ramp meets the road at x %.1f (%.2f m)", X0, X1, Z0, Z1, road_x, rh);
+        prof.push_back({ road_x, rh });
+        auto top_at = [&](float x) {
+            for (size_t i = 1; i < prof.size(); ++i)
+                if (x <= prof[i].x) return glm::mix(prof[i - 1].y, prof[i].y, std::clamp((x - prof[i - 1].x) / std::max(prof[i].x - prof[i - 1].x, 1e-3f), 0.0f, 1.0f));
+            return prof.back().y;
+        };
+        for (size_t i = 1; i < prof.size(); ++i) {
+            const float xa = prof[i - 1].x, xb = prof[i].x, ya = prof[i - 1].y, yb = prof[i].y;
+            quad(asphalt, { xa, ya, az0 }, { xa, ya, az1 }, { xb, yb, az1 }, { xb, yb, az0 }, 3.0f);
+            quad(asphalt, { xa, ya - 2.8f, az1 }, { xb, yb - 2.8f, az1 }, { xb, yb, az1 }, { xa, ya, az1 }, 3.0f);
+            quad(asphalt, { xb, yb - 2.8f, az0 }, { xa, ya - 2.8f, az0 }, { xa, ya, az0 }, { xb, yb, az0 }, 3.0f);
+            drive_pads_.push_back({ xa, az0, xb, az1, ya, yb });
+            // (a walker's floor on it)
+            world_.aabbs.push_back({ glm::vec3(xa, std::min(ya, yb) - 2.8f, az0), glm::vec3(xb, 0.5f * (ya + yb), az1) });
+        }
+        home_grass_cuts_.push_back(glm::vec4(X1 - 0.5f, az0 - 0.6f, road_x + 0.5f, az1 + 0.6f));
+        // its middle line (dashes), an edge line each side
+        for (float x = X1 + 2.0f; x + 3.0f < road_x - 2.0f; x += 9.0f)
+            quad(paint, { x, top_at(x) + 0.012f, azc - 0.06f }, { x, top_at(x) + 0.012f, azc + 0.06f }, { x + 3.0f, top_at(x + 3.0f) + 0.012f, azc + 0.06f }, { x + 3.0f, top_at(x + 3.0f) + 0.012f, azc - 0.06f }, 1.0f);
+        for (float z : { az0 + 0.25f, az1 - 0.37f })
+            quad(paint, { X1, T + 0.012f, z }, { X1, T + 0.012f, z + 0.12f }, { road_x - 1.0f, top_at(road_x - 1.0f) + 0.012f, z + 0.12f }, { road_x - 1.0f, top_at(road_x - 1.0f) + 0.012f, z }, 1.0f);
+        // THE GATE: 50 m from the car park (70 m and more of road before it: a queue never reaches the coast road)
+        const float gx = X1 + 50.0f;
+        launch_gate_ = glm::vec3(gx, top_at(gx), azc);
+        {
+            auto gate = game::load_mesh_groups("assets/signal/gate_site.mesh");
+            if (gate.empty()) log::warnf("[parking] assets/signal/gate_site.mesh missing - no gate (blender -b --python tools/signal/make_gate.py)");
+            for (auto& g : gate) { dress(g.mesh, g.name, launch_gate_); world_.meshes.push_back(std::move(g.mesh)); }
+            // (solid: the flank walls, the portal's columns, the booths, the barriers' housings - make_gate.py's numbers;
+            //  the model's +Y is north: game z = gate z - Y)
+            auto solid = [&](float x0, float y0, float x1, float y1, float hh) {
+                world_.aabbs.push_back({ glm::vec3(gx + x0, launch_gate_.y - 0.6f, azc - std::max(y0, y1)), glm::vec3(gx + x1, launch_gate_.y + hh, azc - std::min(y0, y1)) });
+            };
+            if (!gate.empty()) for (float sd : { 1.0f, -1.0f }) {
+                solid(0.3f, sd * 4.3f, 0.85f, sd * 14.6f, 1.1f);
+                solid(8.7f, sd * 4.35f, 9.3f, sd * 4.95f, 5.0f);
+                solid(4.9f, sd * 3.95f, 7.3f, sd * 5.65f, 2.5f);
+                solid(3.68f, sd * 3.63f, 4.12f, sd * 4.07f, 1.1f);
+            }
+            home_grass_cuts_.push_back(glm::vec4(gx - 0.5f, azc - 15.0f, gx + 9.8f, azc + 15.0f));
+        }
+        // THE FENCE: from the gate's walls round the pad, the office and the car park (the houses stand outside
+        // it: their lane has a gap in the north side). Posts 3 m apart on the ground as it lies, three rails,
+        // bars between. One solid box a side.
+        {
+            const float fx0 = kLaunchSiteX - 108.0f, fx1 = gx + 0.55f, fz0 = Z0 - 3.0f, fz1 = kLaunchSiteZ + 100.0f, fh = 2.3f;
+            auto gy = [&](float x, float z) { return world_ground_height(x, z, rt_.water_level, 9); };
+            auto run = [&](glm::vec2 a, glm::vec2 b) {
+                const float len = glm::distance(a, b);
+                if (len < 0.5f) return;
+                const int n = std::max(1, int(std::round(len / 3.0f)));
+                const bool along_x = std::abs(b.x - a.x) > std::abs(b.y - a.y);
+                float lo = 1e9f, hi = -1e9f;
+                for (int i = 0; i <= n; ++i) {
+                    const glm::vec2 p = glm::mix(a, b, float(i) / float(n));
+                    const float y = gy(p.x, p.y);
+                    lo = std::min(lo, y); hi = std::max(hi, y);
+                    box(fence, { p.x - 0.05f, y - 0.4f, p.y - 0.05f }, { p.x + 0.05f, y + fh + 0.12f, p.y + 0.05f }, 1.0f);
+                    if (i == n) break;
+                    const glm::vec2 q = glm::mix(a, b, float(i + 1) / float(n));
+                    const float y1 = 0.5f * (y + gy(q.x, q.y));
+                    const glm::vec2 mn = glm::min(p, q), mx = glm::max(p, q);
+                    for (float rz : { 0.25f, 1.25f, fh })
+                        box(fence, along_x ? glm::vec3(mn.x, y1 + rz - 0.03f, mn.y - 0.02f) : glm::vec3(mn.x - 0.02f, y1 + rz - 0.03f, mn.y),
+                                   along_x ? glm::vec3(mx.x, y1 + rz + 0.03f, mx.y + 0.02f) : glm::vec3(mx.x + 0.02f, y1 + rz + 0.03f, mx.y), 1.0f, true);
+                    for (int k = 1; k < 6; ++k) {
+                        const glm::vec2 c = glm::mix(p, q, float(k) / 6.0f);
+                        box(fence, { c.x - 0.012f, y1 + 0.25f, c.y - 0.012f }, { c.x + 0.012f, y1 + fh + 0.1f, c.y + 0.012f }, 1.0f);
+                    }
+                }
+                const glm::vec2 mn = glm::min(a, b), mx = glm::max(a, b);
+                world_.aabbs.push_back({ glm::vec3(mn.x - 0.05f, lo - 0.4f, mn.y - 0.05f), glm::vec3(mx.x + 0.05f, hi + fh, mx.y + 0.05f) });
+            };
+            const float hx0 = kLaunchSiteX + 25.0f, hx1 = kLaunchSiteX + 33.0f;      // the houses' lane into the car park (make_houses.py: x 27 .. 31)
+            run({ fx1, azc - 14.6f }, { fx1, fz0 });                               // east, north of the gate
+            run({ fx1, azc + 14.6f }, { fx1, fz1 });                               //       south of it
+            run({ fx1, fz0 }, { hx1, fz0 });                                       // north, east of the lane
+            run({ hx0, fz0 }, { fx0, fz0 });                                       //        west of it
+            run({ fx0, fz0 }, { fx0, fz1 });                                       // west
+            run({ fx0, fz1 }, { fx1, fz1 });                                       // south
+        }
+        log::infof("[parking] the car park at (%.0f..%.0f, %.0f..%.0f), its road meets the coast road at x %.1f (%.2f m), the gate at x %.0f", X0, X1, Z0, Z1, road_x, rh, gx);
     }
 
     // -- bays: a row along the north edge, a double row in the middle; aisles between --
@@ -590,7 +676,7 @@ void VulkanEngine::place_parking() {
         lamp_lights_.push_back(glm::vec3(lp.x, T + 6.2f, lp.y));
         world_.aabbs.push_back({ glm::vec3(lp.x - 0.1f, T, lp.y - 0.1f), glm::vec3(lp.x + 0.1f, T + 6.6f, lp.y + 0.1f) });
     }
-    finish(asphalt); finish(paint); finish(kerb); finish(steel); finish(lamp);
+    finish(asphalt); finish(paint); finish(kerb); finish(steel); finish(lamp); finish(fence);
 }
 
 // The car park at the castle lane's end (terrain.h kCastlePark; its terrace: world.cpp): 26 x
@@ -733,7 +819,7 @@ void VulkanEngine::place_office() {
 // THE SENIOR OFFICERS' HOUSES (2026-11-29; tools/houses/make_houses.py): four villas in echelon on
 // the launch terrace, north of the pavilion and of the car park, each looking east to the sea,
 // each with its carport and drive; a lane along their south side joins the car park. The model's
-// origin is (kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 132) = (1600, 36, 698). Its materials
+// origin is (kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 132) = (1500, 36, 698). Its materials
 // are the pavilion's and the station's (kMats o_* / g_*): no new ones.
 void VulkanEngine::place_houses() {
     auto groups = game::load_mesh_groups("assets/houses/houses.mesh");

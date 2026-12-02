@@ -1002,8 +1002,8 @@ void build(float water_level) {
     //                   that falls away sideways, great height; and it earns for running by
     //                   the shore
     //   a step costs:   its length, the height it gains or loses, the swerve
-    const glm::vec2 pad(kLaunchSiteX, kLaunchSiteZ);
-    const glm::vec2 gate(kLaunchSiteX + 96.0f, kLaunchSiteZ - 13.0f);      // it passes the pad's seaward edge
+    const glm::vec2 pad(kLaunchRoadX, kLaunchSiteZ);       // (terrain.h: where the pad stood when the road was planned - the road stays)
+    const glm::vec2 gate(kLaunchRoadX + 96.0f, kLaunchSiteZ - 13.0f);      // it passes the pad's seaward edge
     constexpr int   kA = 720;
     constexpr float kR0 = 1220.0f, kR1 = 2700.0f, kDr = 40.0f;
     constexpr int   kNr = int((kR1 - 1150.0f) / kDr) + 1;

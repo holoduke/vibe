@@ -670,7 +670,7 @@ void VulkanEngine::npc_set_ground() {
     // one by the launch pad's car park; who gets out goes to the airfield's gate, or to the car
     // park and the pavilion. Three buses round the 12 km course: one at a stop every five minutes.
     npc_->set_bus({ glm::vec3(kBusStopHints[0].x, 66.0f, kBusStopHints[0].y), glm::vec3(kBusStopHints[1].x, 36.0f, kBusStopHints[1].y) },      /* (internal.h; clear of the car park ramp at z 730 .. 738) */
-                  { glm::vec3(1462.0f, 66.1f, -430.0f), glm::vec3(1652.0f, 36.35f, 742.0f) }, 3);       // (three each way)
+                  { glm::vec3(1462.0f, 66.1f, -430.0f), glm::vec3(launch_gate_.x - 4.0f, launch_gate_.y, launch_gate_.z + 5.5f) }, 3);       /* (the launch site's: in at the gate, past the south booth) */       // (three each way)
 }
 
 void VulkanEngine::npc_tick(float dt) {
@@ -713,6 +713,8 @@ void VulkanEngine::npc_tick(float dt) {
             const bool pad = npc_->add_site("assets/rocket/site.nav", launch_pad_);
             if (!office) log::warnf("[npc] assets/office/office.nav missing - nobody in the pavilion (blender -b --python tools/office/make_office.py)");
             if (!pad) log::warnf("[npc] assets/rocket/site.nav missing - nobody on the launch pad");
+            // the launch site's gate (rocket.cpp place_parking): its guards
+            if (launch_gate_ != glm::vec3(0.0f) && !npc_->add_site("assets/rocket/gate.nav", launch_gate_)) log::warnf("[npc] assets/rocket/gate.nav missing - nobody at the launch site's gate");
             // The airfield's people (tools/airfield/make_airfield.py writes its nav): guards at the gate,
             // ground crew, pilots in the briefing room. VIBE_NO_AIRFIELD=1: none.
             if (!std::getenv("VIBE_NO_AIRFIELD") && !npc_->add_site("assets/airfield/airfield.nav", glm::vec3(airfield::kOriginX, airfield::kLevel, airfield::kOriginZ)))

@@ -17,7 +17,7 @@ CONC, CAP, KERB, HEDGE, DARK, METAL = 'o_concrete', 'g_steel', 'g_kerb', 'o_plan
 D = 0.35      # how deep everything is set into the ground (the ground is not quite level)
 
 
-def gate():
+def gate(sign=True):
     for s in (1.0, -1.0):
         Y = lambda y: s * y
         # the kerb along the road's edge, and a rounded end at the car park's kerb
@@ -76,6 +76,11 @@ def gate():
     for y in (-1.6, 1.6):
         box('o_light', (8.75, y - 1.0, 4.975), (9.25, y + 1.0, 5.0))
     # the sign on the beam, both faces: a blue square, a white P
+    if not sign:
+        # (the launch site's: no parking sign - a hazard band along the beam instead)
+        for i in range(20):
+            box('g_yellow' if i % 2 == 0 else 'g_black', (8.58, -5.0 + 0.5 * i, 5.08), (9.42, -4.5 + 0.5 * i, 5.24))
+        return
     box(DARK, (8.92, -0.7, 5.75), (9.08, 0.7, 7.15))                                    # the sign's board
     for face in (1.0, -1.0):
         x0 = 9.0 + face * 0.08
@@ -127,6 +132,7 @@ def stats(name, n): print('%-16s %6d triangles' % (name, n))
 
 gate(); stats('gate.mesh', write('gate.mesh')); to_blend('gate'); G.clear()
 stopline(); stats('stopline.mesh', write('stopline.mesh')); to_blend('stopline'); G.clear()
+gate(False); stats('gate_site.mesh', write('gate_site.mesh')); to_blend('gate_site'); G.clear()
 post(); stats('post.mesh', write('post.mesh')); to_blend('post'); G.clear()
 for nm, sd in (('psign_r', 1.0), ('psign_l', -1.0)):
     psign(sd); stats(nm + '.mesh', write(nm + '.mesh')); to_blend(nm); G.clear()
