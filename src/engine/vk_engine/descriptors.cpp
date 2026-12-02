@@ -641,10 +641,19 @@ void VulkanEngine::update_scene_ubo() {
                 for (size_t i = 0; i < lamp_lights_.size(); ++i) {
                     for (const glm::vec3& o : office_lights_)  if (glm::distance(o, lamp_lights_[i]) < 0.05f) indoor[i] = 1;
                     for (const glm::vec3& o : station_lights_) if (glm::distance(o, lamp_lights_[i]) < 0.05f) indoor[i] = 1;
+                    // (a lamp under a roof that stands in the open - the station's canopy: six of them 4 m over the
+                    //  forecourt and under a white ceiling, each as strong as a lantern on a road, burned the pumps,
+                    //  the columns and the ceiling out to plain white at night - the owner, 2026-12-02)
+                    if (!indoor[i]) for (const Shelter& s : shelters_) {
+                        const glm::vec3& p = lamp_lights_[i];
+                        if (p.x > s.lo.x && p.x < s.hi.x && p.z > s.lo.y && p.z < s.hi.y && p.y < s.top + 0.3f && p.y > s.top - 2.5f) indoor[i] = 2;
+                    }
                 }
             }
             static const float kIndoorLamp = std::getenv("VIBE_INDOOR_LAMP") ? float(std::atof(std::getenv("VIBE_INDOOR_LAMP"))) : 1.6f;
-            auto lamp_power = [&](size_t i) { return i >= lamp_lights_.size() ? 16.0f : indoor[i] ? kIndoorLamp : 5.0f; };
+            static const float kCanopyLamp = std::getenv("VIBE_CANOPY_LAMP") ? float(std::atof(std::getenv("VIBE_CANOPY_LAMP"))) : 1.2f;
+            if (static int once = 0; !once++) { int nc = 0, ni = 0; for (char c : indoor) { nc += c == 2; ni += c == 1; } log::infof("[lamps] %zu lamps: %d under a canopy (%.2f), %d in rooms, night %.2f, lamp pick %d", lamp_lights_.size(), nc, double(kCanopyLamp), ni, double(night), light_port_pick_on(rt_.lp_lamp_pick) ? 1 : 0); }
+            auto lamp_power = [&](size_t i) { return i >= lamp_lights_.size() ? 16.0f : indoor[i] == 2 ? kCanopyLamp : indoor[i] ? kIndoorLamp : 5.0f; };
             std::sort(order.begin(), order.end());
             lamp_map_slot_ = -1;
             if (all_lamps.size() <= 8) {
