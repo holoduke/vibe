@@ -205,6 +205,8 @@ const Mat kMats[] = {
     { "g_neon_g",    -1, { 0.2f, 1.0f, 0.3f }, 1.0f, { 0.2f, 2.6f, 0.4f }, true },
     { "g_neon_y",    -1, { 1.0f, 0.85f, 0.2f }, 1.0f, { 2.8f, 2.1f, 0.2f }, true },
     // traffic lights (tools/signal/make_signal.py): the dark lens, and the three lit ones
+    { "g_sign_b",    -1, { 0.03f, 0.16f, 0.62f }, 1.0f, { 0.03f, 0.14f, 0.55f }, true },      // (a lit sign: the parking sign's blue, its white letter)
+    { "g_sign_w",    -1, { 0.95f, 0.95f, 0.95f }, 1.0f, { 0.85f, 0.85f, 0.85f }, true },
     { "g_sig_off",   -1, { 0.035f, 0.035f, 0.04f }, 1.0f, {}, false },
     { "g_sig_r",     -1, { 1.0f, 0.10f, 0.06f }, 1.0f, { 5.0f, 0.22f, 0.10f }, true },
     { "g_sig_y",     -1, { 1.0f, 0.70f, 0.10f }, 1.0f, { 4.6f, 2.9f, 0.20f }, true },

@@ -64,7 +64,7 @@ uint32_t bar_key(size_t k) { return npc::vs_key(npc::VSys::None, 0xFFF000u + uin
 // Once the roads are there: where the lights stand, and their models.
 void VulkanEngine::signals_setup() {
     Signals& G = S();
-    if (G.tried || sig_off()) return;
+    if (G.tried) return;
     float len = 0.0f, lo = 0.0f, hi = 0.0f, steep = 0.0f; int bl = -1;
     if (!highway::south_highway(len, lo, hi, steep, bl) || highway::tower_road_line() < 0) return;
     G.tried = true;
@@ -90,15 +90,6 @@ void VulkanEngine::signals_setup() {
         const glm::vec3& p = t_front ? T[k] : T[T.size() - 1 - k];
         if (glm::distance(xz(p), jc) >= 11.0f) { t_at = xz(p); t_dir = glm::normalize(jc - xz(p)); break; }
     }
-    struct In { glm::vec2 stop, f; float lane, verge; int group; };
-    const In ins[3] = {
-        // (18 m back: the turns in and out sweep through both lanes within ~14 m of the middle - a bar nearer
-        //  than that stood in the way of the cars that had green)
-        { jc - d_sb * 18.0f, d_sb, 1.9f, 3.1f, 0 },                    // southbound, north of the junction
-        { jc + d_sb * 18.0f, -d_sb, 1.9f, 3.1f, 0 },                   // northbound, south of it
-        { t_at, t_dir, 1.5f, 2.7f, 1 },                                // out of the side road
-    };
-    std::vector<CastleMeshGpu> proto, lamp[3];
     auto load = [&](const char* file, std::vector<CastleMeshGpu>& out) {
         for (auto& g : game::load_mesh_groups(file)) {
             dress_group(g.mesh, g.name);
@@ -107,6 +98,51 @@ void VulkanEngine::signals_setup() {
             out.push_back(one[0]);
         }
     };
+    // THE CAR PARK'S GATE (tools/signal/make_gate.py): at the other end of the side road, turned to it. Its
+    // +X runs back along the road, +Y to the left of that; walls, booths and columns are solid.
+    {
+        const glm::vec3 g_end = t_front ? T.back() : T.front();
+        glm::vec2 e(1.0f, 0.0f);
+        for (size_t k = 0; k < T.size(); ++k) {
+            const glm::vec3& p = t_front ? T[T.size() - 1 - k] : T[k];
+            if (glm::distance(xz(p), xz(g_end)) >= 12.0f) { e = glm::normalize(xz(p) - xz(g_end)); break; }
+        }
+        const glm::vec3 o(g_end.x, people_ground(g_end.x, g_end.z), g_end.z);
+        const glm::vec3 ex(e.x, 0.0f, e.y), ny(e.y, 0.0f, -e.x);
+        const glm::mat4 M(glm::vec4(ex, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-ny, 0.0f), glm::vec4(o, 1.0f));
+        std::vector<CastleMeshGpu> gate;
+        load("assets/signal/gate.mesh", gate);
+        for (CastleMeshGpu& g : gate) { g.xf = g.xf_prev = M; g.bmin = o - glm::vec3(18.0f, 1.0f, 18.0f); g.bmax = o + glm::vec3(18.0f, 8.0f, 18.0f); sig_dress_.push_back(g); }
+        if (!gate.empty()) {
+            auto solid = [&](float x0, float y0, float x1, float y1, float h) {
+                glm::vec3 lo(1e30f), hi(-1e30f);
+                for (int c = 0; c < 4; ++c) {
+                    const glm::vec3 p = o + ex * ((c & 1) ? x1 : x0) + ny * ((c & 2) ? y1 : y0);
+                    lo = glm::min(lo, p); hi = glm::max(hi, p);
+                }
+                lo.y = o.y - 0.5f; hi.y = o.y + h;
+                world_.aabbs.push_back({ lo, hi });
+            };
+            for (float s : { 1.0f, -1.0f }) {
+                solid(0.3f, s * 4.3f, 0.85f, s * 14.6f, 1.1f);       // the flank wall
+                solid(8.7f, s * 4.35f, 9.3f, s * 4.95f, 5.0f);       // the portal's column
+                solid(4.9f, s * 3.95f, 7.3f, s * 5.65f, 2.5f);       // the booth
+                solid(3.68f, s * 3.63f, 4.12f, s * 4.07f, 1.1f);     // the barrier's housing
+            }
+            log::infof("[signals] the car park's gate at (%.0f, %.1f, %.0f), the road back along (%.2f, %.2f)", o.x, o.y, o.z, e.x, e.y);
+        }
+    }
+    if (sig_off()) return;
+    struct In { glm::vec2 stop, f; float lane, verge; int group; };
+    const In ins[3] = {
+        // (18 m back: the turns in and out sweep through both lanes within ~14 m of the middle - a bar nearer
+        //  than that stood in the way of the cars that had green)
+        { jc - d_sb * 18.0f, d_sb, 1.9f, 3.1f, 0 },                    // southbound, north of the junction
+        { jc + d_sb * 18.0f, -d_sb, 1.9f, 3.1f, 0 },                   // northbound, south of it
+        { t_at, t_dir, 1.5f, 2.7f, 1 },                                // out of the side road
+    };
+    std::vector<CastleMeshGpu> proto, lamp[3], line;
+    load("assets/signal/stopline.mesh", line);
     load("assets/signal/signal.mesh", proto);
     load("assets/signal/lamp_r.mesh", lamp[0]);
     load("assets/signal/lamp_y.mesh", lamp[1]);
@@ -138,6 +174,13 @@ void VulkanEngine::signals_setup() {
             return parts;
         };
         sig_pole_.push_back(place(proto));
+        // the stop line: painted across the lane (the model is 1 m wide)
+        {
+            const float w = in.lane * 2.0f - 0.3f;
+            const glm::vec3 lp(lane_c.x, people_ground(lane_c.x, lane_c.y) + 0.04f, lane_c.y);
+            const glm::mat4 L(glm::vec4(rt * w, 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f), glm::vec4(-fw, 0.0f), glm::vec4(lp, 1.0f));
+            for (CastleMeshGpu g : line) { g.xf = g.xf_prev = L; g.bmin = lp - glm::vec3(3.0f, 0.5f, 3.0f); g.bmax = lp + glm::vec3(3.0f, 0.5f, 3.0f); sig_dress_.push_back(g); }
+        }
         for (int k = 0; k < 3; ++k) sig_lamp_.push_back(place(lamp[k]));      // (per light: red, amber, green)
         world_.aabbs.push_back({ s.foot - glm::vec3(0.16f, 0.0f, 0.16f), s.foot + glm::vec3(0.16f, 6.2f, 0.16f) });      // (the pole is solid)
         log::infof("[signals] a light at (%.0f, %.1f, %.0f) for the %s, its stop line at (%.0f, %.0f)", s.foot.x, s.foot.y, s.foot.z,
@@ -195,6 +238,7 @@ void VulkanEngine::signals_parts(std::vector<const CastleMeshGpu*>& out) const {
     if (!globe::current().home) return;
     const Signals& G = S();
     const glm::vec3 eye = player_.eye_position();
+    for (const CastleMeshGpu& g : sig_dress_) if (glm::distance(0.5f * (g.bmin + g.bmax), eye) < 1200.0f) out.push_back(&g);      // (the gate, the stop lines)
     for (size_t k = 0; k < G.sigs.size() && k < sig_pole_.size(); ++k) {
         const Sig& s = G.sigs[k];
         if (glm::distance(s.foot, eye) > 900.0f) continue;

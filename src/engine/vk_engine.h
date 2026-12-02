@@ -2529,6 +2529,7 @@ private:
     void      signals_space(npc::VehicleSpace& V);
     void      signals_obstacles(std::vector<npc::Obstacle>& obs) const;
     void      signals_parts(std::vector<const CastleMeshGpu*>& out) const;
+    std::vector<CastleMeshGpu> sig_dress_;                              // (what stands with them: the car park's gate, the stop lines)
     std::vector<std::vector<CastleMeshGpu>> sig_pole_, sig_lamp_;      // (per light; the lamps three per light)
     bool      pilot_cockpit_tried_ = false;
     // Scree streamed round the camera (vk_engine/scree_stream.cpp, state/scree.h; the rule is
