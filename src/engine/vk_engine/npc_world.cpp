@@ -958,6 +958,18 @@ void VulkanEngine::npc_tick(float dt) {
             }
         }
     }
+    // VIBE_TEST_CAR_KILL=<frame>: at that frame the car being driven nearest the eye is wrecked where it
+    // is - tests of how the others get past it (npc/commute.cpp PASSING WHAT STANDS FOR GOOD).
+    if (static const int ck = std::getenv("VIBE_TEST_CAR_KILL") ? std::atoi(std::getenv("VIBE_TEST_CAR_KILL")) : -1; ck >= 0 && int(frame_number_) == ck && npc_ && !npc_->replica()) {
+        int best = -1; float bd = 1e9f;
+        for (size_t i = 0; i < npc_views_.size(); ++i) {
+            const npc::View& v = npc_views_[i];
+            if (v.kind != npc::Kind::Car || v.hidden || v.pose != npc::Pose::Drive) continue;
+            const float d = glm::distance(v.pos, current_frame_view_.eye_pos);
+            if (d < bd) { bd = d; best = int(i); }
+        }
+        if (best >= 0) { const bool ok = npc_->kill(best); log::infof("[npc] test: car %d at (%.0f, %.0f), %.0f m off, wrecked: %s", best, npc_views_[size_t(best)].pos.x, npc_views_[size_t(best)].pos.z, double(bd), ok ? "yes" : "no"); }
+    }
     // VIBE_NPC_CAM=<who>[,<metres>[,<degrees>[,<height>]]]: the eye is put beside somebody and
     // stays with them (tests and captures; use it with VIBE_TEST_HOLD). <who>: bar, table (eat,
     // talk), counter, look, walk or walk<0..7> (the way of walking), run, driver (a car that

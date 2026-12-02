@@ -177,7 +177,11 @@ struct Car {
     glm::vec3 pos{0.0f}; float yaw = 0.0f; glm::vec3 rear{0.0f}; float steer = 0.0f; bool near_ = false;
     size_t ev = 0; bool committed = false; bool waiting = false;
     float stand = 0.0f, ghost = 0.0f, gone_t = 0.0f, yield_t = 0.0f;
-    float yl = 0.0f;                     // metres right of its path: making way for a siren (step_drive)
+    float yl = 0.0f;                     // metres right of its path: making way for a siren (step_drive); left (< 0): passing a wreck
+    // PASSING WHAT STANDS FOR GOOD (step_drive): whether it is going round a wreck, how far over, where on its
+    // path it is past it, and when it looks again
+    float pass_yl = 0.0f, pass_end = 0.0f, pass_look = 0.0f;
+    bool  passing = false;
     uint32_t gblock = 0;                 // what the guard last kept it from touching (the stuck log)
     float p_side = 0.0f;                 // on foot: metres right of his walk, going round a vehicle in his way (walk_on_clear)
     float backed = 0.0f;                 // metres it has backed up to let somebody on foot by (reset once it drives on)
@@ -861,6 +865,56 @@ struct Commute::Impl {
         if (lat) *lat = best_d;
         return best_d < thr ? best_along : -1.0f;
     }
+    // Where bp lies by car c's path ahead (within `range`): metres along (centre to centre) and metres to the RIGHT
+    // of it. False when it is not beside the path's next `range` metres.
+    bool by_path(const Car& c, glm::vec3 bp, float range, float& along, float& lat) const {
+        const Path& P = *c.path;
+        float best_d = 1e9f; bool got = false;
+        for (size_t i = path_idx(P, c.s); i + 1 < P.pts.size(); ++i) {
+            const PathPt& a = P.pts[i]; const PathPt& b = P.pts[i + 1];
+            if (a.s - c.s > range) break;
+            if (std::abs(a.p.y - bp.y) > 3.0f && std::abs(b.p.y - bp.y) > 3.0f) continue;
+            const glm::vec2 qa = xz(a.p), ab = xz(b.p) - qa;
+            const float l2 = glm::dot(ab, ab);
+            if (l2 < 1e-6f) continue;
+            const float t = std::clamp(glm::dot(xz(bp) - qa, ab) / l2, 0.0f, 1.0f);
+            const glm::vec2 off = xz(bp) - (qa + ab * t);
+            const float d = glm::length(off);
+            if (d < best_d) { best_d = d; along = a.s + t * (b.s - a.s) - c.s; lat = glm::dot(off, glm::vec2(-ab.y, ab.x)) / std::sqrt(l2); got = true; }
+        }
+        return got;
+    }
+    // Does this body stand for good - a wreck, a car nobody sits in? (A commuter's: it is dead. Anything else: it
+    // stands, and the one space of all vehicles has it as parked - not a bar of a red light or a gate: those are no vehicles.)
+    bool stands_for_good(const Body& b) const {
+        if (b.walker) return false;
+        if (b.car >= 0) return cars[size_t(b.car)].dead;
+        if (glm::length(b.vel) > 0.3f || !space) return false;
+        std::vector<const VBox*> at;
+        space->around(xz(b.p), 1.5f, at);
+        for (const VBox* v : at) if ((v->flags & kVsParked) && !(v->flags & kVsPerson) && vs_sys(v->key) != VSys::None) return true;
+        return false;
+    }
+    // May car c go round what stands ahead in the strip `off` metres right of its path (left: < 0), over the next
+    // `len` metres? Nothing in that strip, and nothing coming toward it down the strip within 110 m more.
+    bool strip_free(const Car& c, float off, float len, float hw) const {
+        if (!space) return false;
+        glm::vec2 pd; const glm::vec3 mid = path_at(*c.path, std::min(c.s + len * 0.5f, c.path->len), &pd);
+        std::vector<const VBox*> at;
+        space->around(xz(mid), len * 0.5f + 125.0f, at);
+        for (const VBox* v : at) {
+            if (v->key == key_of(c) || (v->flags & kVsPerson) || vs_sys(v->key) == VSys::None) continue;
+            float a = 0.0f, l = 0.0f;
+            if (!by_path(c, glm::vec3(v->c.x, v->y, v->c.y), len + 115.0f, a, l)) continue;
+            if (std::abs(l - off) > hw + v->hw + 0.5f) continue;
+            if (a > -3.0f && a < len + 6.0f) return false;                                   // (in the strip)
+            if (a >= len + 6.0f && a < len + 110.0f) {                                       // (coming down it)
+                glm::vec2 d; path_at(*c.path, std::min(c.s + a, c.path->len), &d);
+                if (glm::dot(v->vel, d) < -1.0f) return false;
+            }
+        }
+        return true;
+    }
     float follow(const Car& c, float gap, float vl) const {
         const float room = gap - (vl < 1.0f ? 3.0f : 2.0f);
         float v1 = room > 0.0f ? std::sqrt(vl * vl + 2.0f * 2.4f * room) : 0.0f;
@@ -974,6 +1028,7 @@ struct Commute::Impl {
         if (c.dead) vt = 0.0f;
         if (P.rev && c.yield_t > 0.0f) vt = 0.0f;      // (back into its bay for a moment: see BACKING OUT MAKES WAY)
         // what is on the path ahead
+        bool held_wreck = false; float held_hl = 0.0f, held_hw = 0.0f, held_along = 0.0f;
         int held_by = -1; float held_gap = 0.0f; int held_kind = 0; glm::vec3 held_at(0.0f);      // (held_kind: 1 a commuter, 2 another vehicle - the world's, a player's -, 3 somebody on foot)
         if (c.ghost <= 0.0f) {
             const float range = std::min(14.0f + c.v * 2.5f + c.v * c.v / (2.0f * 2.4f), 140.0f);
@@ -989,7 +1044,15 @@ struct Commute::Impl {
                     if (glm::distance(xz(b.p), xz(c.pos)) > range + 6.0f) continue;
                     if (b.walker && space && c.stand > 5.0f) continue;      // (waited 5 s for somebody on foot - who may be waiting for it: it creeps on, the guard stops it at him and he goes round)
                     const float thr = b.walker ? 1.6f : (slow_pt ? 1.45f : hw + b.hw + 0.3f);
-                    const float along = on_path(c, b.p, thr, range);
+                    float along = on_path(c, b.p, thr, range);
+                    if (c.passing) {
+                        // (going round a wreck: what counts is what lies in the strip it drives in, not on its line)
+                        float a2 = 0.0f, l2 = 0.0f;
+                        const bool beside = by_path(c, b.p, range, a2, l2);
+                        // (another wreck on its line just past this one: round both)
+                        if (along > 0.0f && c.s + along < c.pass_end + 16.0f && stands_for_good(b)) c.pass_end = std::max(c.pass_end, c.s + along + b.hl + hl + 4.0f);
+                        along = beside && a2 > 0.0f && std::abs(l2 - c.pass_yl) < thr ? a2 : -1.0f;
+                    }
                     if (along <= 0.0f) continue;
                     // (two cars each on the other's path: the one nearer the place goes first)
                     if (b.car >= 0) {
@@ -1000,11 +1063,14 @@ struct Commute::Impl {
                             else if (back > 0.0f) continue;                                                                       // (I go first)
                         }
                     }
-                    const float gap = along - hl - b.hl - (b.walker ? 2.5f : 0.0f);
+                    float gap = along - hl - b.hl - (b.walker ? 2.5f : 0.0f);
+                    // (a wreck: it stops 9 m further back than behind a car that waits - room to pull out round it)
+                    const bool wreck = !c.passing && !slow_pt && gap < 45.0f && stands_for_good(b);
+                    if (wreck) gap -= 9.0f;
                     glm::vec2 pd; path_at(P, c.s + along, &pd);
                     const float vl = std::max(0.0f, glm::dot(b.vel, P.rev ? -pd : pd));
                     const float v1 = follow(c, gap, vl);
-                    if (v1 < vt) { vt = v1; held_by = b.car; held_gap = gap; held_kind = b.walker ? 3 : b.car >= 0 ? 1 : 2; held_at = b.p; }
+                    if (v1 < vt) { vt = v1; held_by = b.car; held_gap = gap; held_kind = b.walker ? 3 : b.car >= 0 ? 1 : 2; held_at = b.p; held_wreck = wreck; held_hl = b.hl; held_hw = b.hw; held_along = along; }
                 }
             }
             // where it gives way
@@ -1048,6 +1114,34 @@ struct Commute::Impl {
                 vt = std::min(vt, stop ? 0.0f : 5.0f);
             }
         }
+        // PASSING WHAT STANDS FOR GOOD (2026-12-02, the owner: "when a car explodes, let other cars move around it or
+        // turn around. Make it part of the behavioural system"). A wreck on its line - a dead commuter, a car left
+        // standing - is not followed for ever: once it is what limits the car (within 45 m), the car looks whether the
+        // strip beside it is free - left first (the other lane), then right (the verge): nothing in it past the wreck,
+        // nothing coming down it within 110 m - and if so moves over (c.yl, as it does for a siren, the other way) and
+        // drives round at 5 m/s; past it (4 m clear) it comes back to its line. Not free: it waits 12 m short of
+        // the wreck and looks again, twice a second. The guard stays what it is: it touches nothing on the way.
+        if (c.passing) {
+            if (c.s > c.pass_end || P.rev) c.passing = false;
+            else { yl_to = c.pass_yl; vt = std::min(vt, std::abs(c.yl - c.pass_yl) > 0.5f ? 3.0f : 5.0f); }
+        } else if (space && !c.dead && !P.rev && held_wreck && v_path > 2.5f) {
+            c.pass_look -= dt;
+            if (c.pass_look <= 0.0f) {
+                c.pass_look = 0.5f;
+                float a = 0.0f, l = 0.0f;
+                if (by_path(c, held_at, 60.0f, a, l)) {
+                    const float len = held_along + held_hl + hl + 4.0f;
+                    for (float side : { -1.0f, 1.0f }) {
+                        const float off = l + side * (held_hw + hw + 0.8f);
+                        if (std::abs(off) > 5.0f || !strip_free(c, off, len, hw)) continue;
+                        c.passing = true; c.pass_yl = off; c.pass_end = c.s + len;
+                        char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d goes round a wreck at (%.0f, %.0f): %.1f m %s of its line", k, double(held_at.x), double(held_at.z), double(std::abs(off)), off < 0.0f ? "left" : "right");
+                        log << b << '\n';
+                        break;
+                    }
+                }
+            }
+        }
         // (stood where it should drive: nothing may stand for good - but nothing drives THROUGH anything either.
         //  Until 2026-12-01 a car that stood 40 s (90 s in sight) "drove on through" whatever held it, for 6 s:
         //  the owner, "no ghosting. Never." Now a car that has stood 40 s is taken off the road when no player
@@ -1067,7 +1161,7 @@ struct Commute::Impl {
         const bool hard = vt < c.v - 3.0f;
         // move (THE GUARD after it: npc/vehicle_space.h - a move into anything is undone, the car stands)
         const glm::vec3 g_pos = c.pos, g_rear = c.rear; const float g_yaw = c.yaw, g_s = c.s, g_steer = c.steer, g_yl = c.yl;
-        if (c.v > 0.2f || yl_to < c.yl) c.yl += std::clamp(yl_to - c.yl, -0.6f * dt, 0.6f * dt);
+        { const float yr = (c.passing || c.yl < 0.0f ? 1.3f : 0.6f) * dt; if (c.v > 0.2f || yl_to < c.yl) c.yl += std::clamp(yl_to - c.yl, -yr, yr); }
         const bool near_now = watched(c.pos, kNear);
         if (near_now && !c.near_) { const glm::vec2 f = fwd_of(c.yaw); c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f); c.steer = 0.0f; }
         c.near_ = near_now;
@@ -1083,7 +1177,7 @@ struct Commute::Impl {
             }
             glm::vec3 tgt = path_at(P, std::min(c.s + look, P.len));
             if (c.s + look > P.len) { glm::vec2 d; path_at(P, P.len, &d); tgt += glm::vec3(d.x, 0.0f, d.y) * (c.s + look - P.len); }
-            if (c.yl > 0.01f) { glm::vec2 d; path_at(P, std::min(c.s + look, P.len), &d); tgt += glm::vec3(-d.y, 0.0f, d.x) * c.yl; }      // (making way: right of its path)
+            if (std::abs(c.yl) > 0.01f) { glm::vec2 d; path_at(P, std::min(c.s + look, P.len), &d); tgt += glm::vec3(-d.y, 0.0f, d.x) * c.yl; }      // (making way: right of its path; round a wreck: left of it)
             drive(c, tgt, vt, dt, P.rev, hard);
             // (how far along: the nearest point ahead, never back)
             for (int it = 0; it < 120 && c.s < P.len; ++it) {
@@ -1105,7 +1199,7 @@ struct Commute::Impl {
             }
             glm::vec2 d; const glm::vec3 on = path_at(P, c.s, &d);
             c.pos.y = on.y;
-            const float off = glm::distance(xz(on), xz(c.pos));
+            const float off = glm::distance(xz(on) + glm::vec2(-d.y, d.x) * c.yl, xz(c.pos));      // (from where it means to be)
             if (off > 2.5f && !c.off_logged) {
                 c.off_logged = true; ++n_off;
                 char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d is %.1f m off its path at (%.0f, %.0f) on %s, %.1f m/s", k, double(off), double(c.pos.x), double(c.pos.z),
