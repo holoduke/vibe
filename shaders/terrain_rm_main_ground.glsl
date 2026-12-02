@@ -505,8 +505,12 @@
     float beach_w = 0.0, beach_rip = 0.5;
     // (2026-12-01: and the white sandstone country's sand - sandstone_region.glsl - has the same ripples)
     float rm_sandw = (t < 24.0 && !water_only && nor.y > 0.5 && g_snow < 0.3) ? sand_ground(pos.xz) : 0.0;
-    if (t < 24.0 && !water_only && nor.y > 0.5 && (pos.y < 2.5 || rm_sandw > 0.05) && g_snow < 0.3) {
-        beach_w = max(smoothstep(2.5, 1.0, pos.y), smoothstep(0.25, 0.65, rm_sandw)) * smoothstep(0.5, 0.9, nor.y) * (1.0 - clamp(rm_road.x + rm_road.y, 0.0, 1.0));
+    // (2026-12-02: THE SHORE. The rule was "below 2.5 m" from when the sea lay at 0 - at the sea's real level no
+    //  shore was a beach: no ripples, no prints. Now: the band up to 1.2 m over the sea's level, where the
+    //  palette's sand lies. environment.cpp update_footprints has the same band - keep in step.)
+    float beach_up = scene.water_params.x > 0.5 ? pos.y - scene.water_params.y : 1e3;
+    if (t < 24.0 && !water_only && nor.y > 0.5 && (pos.y < 2.5 || beach_up < 1.2 || rm_sandw > 0.05) && g_snow < 0.3) {
+        beach_w = max(max(smoothstep(2.5, 1.0, pos.y), smoothstep(1.2, 0.7, beach_up)), smoothstep(0.25, 0.65, rm_sandw)) * smoothstep(0.5, 0.9, nor.y) * (1.0 - clamp(rm_road.x + rm_road.y, 0.0, 1.0));
         float rip_f = (1.0 - smoothstep(6.0, 18.0, t)) * beach_w * smoothstep(0.30, 0.55, tile_noise2(pos.xz, 0.9, vec2(31.0)));
         if (rip_f > 0.01) {
             float wn = tile_noise2(pos.xz, 0.6, vec2(3.0));
@@ -578,7 +582,8 @@
             float lump = 0.012 * tile_noise2(pos.xz, 4.3, vec2(11.0)) + 0.006 * tile_noise2(pos.xz, 17.0, vec2(3.0));
             float fd = foot_depth(pos.xz);
             if (sand_cov > 0.001) h = mix(h, max(0.034 + 0.006 * (sand_rip - 0.5) + lump - 0.45 * fd, 0.0), sand_cov);
-            if (beach_w > 0.01)   h = mix(h, max(0.030 + 0.006 * (beach_rip - 0.5) + lump - 0.45 * fd, 0.0), rm_height_blend(clamp(h / 0.08, 0.0, 1.0), 0.40, beach_w));
+            // (the beach: wet sand near the water takes a deeper, cleaner print than the dry drifts - 0.45 .. 0.8 of the foot's depth)
+            if (beach_w > 0.01)   h = mix(h, max(0.030 + 0.006 * (beach_rip - 0.5) + lump - mix(0.45, 0.8, smoothstep(1.0, 0.15, pos.y - scene.water_params.y)) * fd, 0.0), rm_height_blend(clamp(h / 0.08, 0.0, 1.0), 0.40, beach_w));
         }
         if (hw_pave + hw_verge > 0.001) h = mix(h, mix(0.03 * hw_hgt, 0.034 + 0.004 * hw_hgt, hw_pave), max(hw_pave, hw_verge));   // roadside gravel 3 cm; the asphalt a sheet whose top is 3.4 cm up, with its grain - so its edge is a step over the gravel (its cracks, ruts and patches: rm_hw_asphalt's `lvl`, terrain_rm_main_light.glsl)
         if (scene.water_params.x > 0.5 && pos.y < scene.water_params.y + 0.03) h = 0.0;

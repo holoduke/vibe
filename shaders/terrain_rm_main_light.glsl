@@ -648,6 +648,33 @@
             }
             mate = mix(mate, sand, sand_cov);
         }
+        // PRINTS ON THE BEACH (2026-12-02): pressed sand is wet sand - water is squeezed up into the print, so
+        // its floor is darker and cooler than the beach round it, the more the nearer the sea; a pale rim of
+        // dry crumbs stands round it higher up the beach; and the low sun shades its far wall.
+        if (beach_w > 0.01 && t < 30.0) {
+            float dB = foot_depth(pos.xz);
+            if (dB > 0.002) {
+                float wetk = smoothstep(1.0, 0.15, pos.y - scene.water_params.y);
+                float inside = smoothstep(0.0, 0.035, dB) * beach_w;
+                float shade = 0.0;
+                vec3 sd3 = scene.sun_direction.xyz;
+                if (sd3.y > 0.02) {
+                    vec2 sdir = normalize(sd3.xz + vec2(1e-5));
+                    float rise = sd3.y / max(length(sd3.xz), 1e-3);
+                    for (int k = 1; k <= 4; ++k) {
+                        float x = 0.02 * float(k);
+                        shade = max(shade, smoothstep(0.0, 0.008, (dB - foot_depth(pos.xz + sdir * x)) * 0.6 - x * rise));
+                    }
+                }
+                mate = mix(mate, mate * mix(vec3(0.74, 0.72, 0.68), vec3(0.46, 0.47, 0.50), wetk), inside);
+                mate *= mix(1.0, 0.6, shade * beach_w);
+            } else {
+                // (the rim: just outside a print, dry beach only)
+                float near = max(max(foot_depth(pos.xz + vec2(0.035, 0.0)), foot_depth(pos.xz - vec2(0.035, 0.0))), max(foot_depth(pos.xz + vec2(0.0, 0.035)), foot_depth(pos.xz - vec2(0.0, 0.035))));
+                float dry = 1.0 - smoothstep(1.0, 0.15, pos.y - scene.water_params.y);
+                mate = mix(mate, mate * 1.18 + 0.015, smoothstep(0.0, 0.03, near) * dry * beach_w * 0.7);
+            }
+        }
     }
 
     // A highway's surface (hw_* from terrain_rm_main_ground.glsl; rm_hw_asphalt).

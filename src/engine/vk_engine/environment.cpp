@@ -679,8 +679,25 @@ void VulkanEngine::update_footprints(float dt) {
     if (env_->snowfall > 0.05f)
         for (auto& f : footprints_) f.w = std::max(0.0f, f.w - dt * env_->snowfall / 240.0f);
     const bool snowy = env_->snow >= 0.3f;
+    // THE BEACH (2026-12-02, the owner: "footprints at the beachside near the ocean, a bit different than in
+    // the other sand"): the shader's beach is the band up to 1.2 m over the sea's level
+    // (terrain_rm_main_ground.glsl beach_w - keep in step); a print is left there too. Wet sand takes a
+    // sharper, darker print (the shaders), and the sea takes it back: within 25 cm of the water's level a
+    // print is gone in 20 s, higher up the beach it stays.
+    const bool sea = rt_.water_enabled && globe::current().home;
+    auto beach_at = [&](const glm::vec3& p) {
+        if (!sea || p.y > rt_.water_level + 4.5f) return false;        // (the eye is never more than 2 m over the feet)
+        const float g = sample_terrain_height(p.x, p.z);
+        return g < rt_.water_level + 1.2f && g > rt_.water_level - 0.05f;
+    };
+    if (sea)
+        for (auto& f : footprints_) {
+            if (f.w <= 0.0f) continue;
+            const float g = sample_terrain_height(f.x, f.y);
+            if (g < rt_.water_level + 0.25f) f.w = std::max(0.0f, f.w - dt / 20.0f);
+        }
     auto prints_at = [&](const glm::vec3& p) {
-        return snowy || (!castle_road_.empty() && castle_road_.distance(p.x, p.z) < castle_road_.half_width + 0.9f);
+        return snowy || (!castle_road_.empty() && castle_road_.distance(p.x, p.z) < castle_road_.half_width + 0.9f) || beach_at(p);
     };
     // VIBE_TEST_FOOTPRINTS=1: a trail of prints straight ahead of the player (captures).
     if (static bool done = false; !done && std::getenv("VIBE_TEST_FOOTPRINTS")) {
