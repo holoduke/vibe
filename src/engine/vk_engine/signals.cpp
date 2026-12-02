@@ -114,6 +114,7 @@ void VulkanEngine::signals_setup() {
         load("assets/signal/gate.mesh", gate);
         for (CastleMeshGpu& g : gate) { g.xf = g.xf_prev = M; g.bmin = o - glm::vec3(18.0f, 1.0f, 18.0f); g.bmax = o + glm::vec3(18.0f, 8.0f, 18.0f); sig_dress_.push_back(g); }
         if (!gate.empty()) {
+            tower_gate_ = o; tower_gate_dir_ = e;      // (its booms: gates.cpp)
             auto solid = [&](float x0, float y0, float x1, float y1, float h) {
                 glm::vec3 lo(1e30f), hi(-1e30f);
                 for (int c = 0; c < 4; ++c) {
@@ -146,7 +147,8 @@ void VulkanEngine::signals_setup() {
                         const float lift = 0.008f + 0.03f * glm::clamp((Xb - X) / 1.5f, 0.0f, 1.0f);      // (down to the road at its far end)
                         // (never under the ground as it is drawn there, and never much below the slab's top:
                         //  what people stand on is the sunk ground beside the slab, not what is seen)
-                        const float g = std::max(people_ground(p.x, p.z), world_ground_height(p.x, p.z, rt_.water_level, 9));
+                        const float gh = world_ground_height(p.x, p.z, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24));      // (as it is drawn from close by)
+                        const float g = std::max(people_ground(p.x, p.z), gh + std::max(0.0f, raymarch_ground_relief(p.x, p.z, gh, rt_.water_level)));
                         const float y = std::max(g + lift, kTowerH + 0.065f + 0.04f * glm::clamp((X - Xa) / 1.5f, 0.0f, 1.0f) - 0.005f * (X - Xa));      // (over the drawn road's rounded tip as well)
                         ap.verts.push_back({ glm::vec3(p.x, y, p.z), glm::vec3(0.0f, 1.0f, 0.0f), p.x / 3.0f, p.z / 3.0f });
                     }
@@ -270,6 +272,7 @@ void VulkanEngine::signals_tick(float dt) {
 // (vspace_tick) the bars of the red lights in the one space of all vehicles
 void VulkanEngine::signals_space(npc::VehicleSpace& V) {
     Signals& G = S();
+    gates_space(V, G.dt);                  // (the gates' booms: gates.cpp)
     if (G.sigs.empty()) return;
     // THE CENTRE: it sees the space as the last step left it (every system's vehicles; the bars are no vehicles)
     G.centre.tick(G.dt, V);
@@ -295,6 +298,7 @@ void VulkanEngine::signals_space(npc::VehicleSpace& V) {
 // (npc_feed_obstacles) ... and as things that stand on the road, for the traffic and the commuters
 void VulkanEngine::signals_obstacles(std::vector<npc::Obstacle>& obs) const {
     const Signals& G = S();
+    gates_obstacles(obs);
     for (size_t k = 0; k < G.sigs.size(); ++k) {
         const Sig& s = G.sigs[k];
         if (!s.barred) continue;
@@ -308,6 +312,7 @@ void VulkanEngine::signals_parts(std::vector<const CastleMeshGpu*>& out) const {
     if (!globe::current().home) return;
     const Signals& G = S();
     const glm::vec3 eye = player_.eye_position();
+    gates_parts(out);
     for (const CastleMeshGpu& g : sig_dress_) if (glm::distance(0.5f * (g.bmin + g.bmax), eye) < 1200.0f) out.push_back(&g);      // (the gate, the stop lines)
     for (size_t k = 0; k < G.sigs.size() && k < sig_pole_.size(); ++k) {
         const Sig& s = G.sigs[k];

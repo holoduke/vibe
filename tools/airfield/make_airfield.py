@@ -489,13 +489,9 @@ def gate():
         bx = 248.0 if s < 0 else 247.0
         box(WHITE, (bx - 0.25, py - 0.25, 0.2), (bx + 0.25, py + 0.25, 1.2), col=True)
         box(RED, (bx - 0.26, py - 0.26, 0.9), (bx + 0.26, py + 0.26, 1.0))
-        # the arm, down, across its lane
+        # (the arm is a part of its own, hinged on the post 1.05 m up, and it moves: assets/signal/boom_mid.mesh,
+        #  vk_engine/gates.cpp - it is 5.4 m long, to where it rests)
         y_end = ROAD_Y0 + 0.4 if s < 0 else ROAD_Y1 - 0.4
-        L = abs(y_end - py)
-        nseg = 8
-        for k in range(nseg):
-            ya = py + s * (0.25 + (L - 0.25) * k / nseg); yb = py + s * (0.25 + (L - 0.25) * (k + 1) / nseg)
-            box(RED if k % 2 == 0 else WHITE, (bx - 0.05, min(ya, yb), 1.0), (bx + 0.05, max(ya, yb), 1.1))
         box(BLACK, (bx - 0.07, y_end - 0.3 * s - 0.05, 0.2), (bx + 0.07, y_end - 0.3 * s + 0.05, 1.0))
     # the sliding gates, open, along the fence south and north of the opening
     for (ya, yb) in ((-30.0 - 9.0, -30.0), (-10.0, -10.0 + 9.0)):

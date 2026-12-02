@@ -2532,6 +2532,14 @@ private:
     void      signals_parts(std::vector<const CastleMeshGpu*>& out) const;
     std::vector<CastleMeshGpu> sig_dress_;                              // (what stands with them: the car park's gate, the stop lines)
     std::vector<std::vector<CastleMeshGpu>> sig_pole_, sig_lamp_;      // (per light; the lamps three per light)
+    // The gates' barriers (vk_engine/gates.cpp; the rules: npc/gate.h): booms that rise for a car and fall behind it.
+    void      gates_setup();
+    void      gates_space(npc::VehicleSpace& V, float dt);
+    void      gates_obstacles(std::vector<npc::Obstacle>& obs) const;
+    void      gates_parts(std::vector<const CastleMeshGpu*>& out) const;
+    std::vector<std::vector<CastleMeshGpu>> gate_parts_;               // (per barrier: boom, red lamp, green lamp; then a scanner's ring, red, green)
+    glm::vec3 tower_gate_{0.0f};                                        // the tower's car park gate (signals.cpp), and the way back along its road
+    glm::vec2 tower_gate_dir_{1.0f, 0.0f};
     bool      pilot_cockpit_tried_ = false;
     // Scree streamed round the camera (vk_engine/scree_stream.cpp, state/scree.h; the rule is
     // scatter.cpp scree_place): generated in cells near the eye, freed out of sight.

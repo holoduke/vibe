@@ -50,15 +50,11 @@ def gate(sign=True):
         rbox('g_roof', (bx0 - 0.4, Y(by0 - 0.4), 2.3), (bx1 + 0.4, Y(by1 + 0.4), 2.5), 0.04)
         box('o_light', (bx0 - 0.3, Y(by0 - 0.34), 2.27), (bx1 + 0.3, Y(by0 - 0.24), 2.3))  # (the lit edge, road side)
         box('console', (bx0 + 0.3, Y(by0 + 0.25), 0.2), (bx1 - 0.3, Y(by0 + 0.75), 1.0))   # a desk inside
-        # the barrier: its housing on the verge, the boom raised (open: nobody is kept waiting here)
+        # the barrier: its housing on the verge. The boom is a part of its own (boom(), below): the engine
+        # hinges it at (hx, hy - 0.3, 0.95) and moves it (vk_engine/gates.cpp) - and a lamp on the housing.
         hx, hy = 3.9, 3.85
         rbox('g_yellow', (hx - 0.22, Y(hy - 0.22), -D), (hx + 0.22, Y(hy + 0.22), 1.1), 0.03)
         box(DARK, (hx - 0.24, Y(hy - 0.24), 1.1), (hx + 0.24, Y(hy + 0.24), 1.14))
-        tilt = math.radians(12.0)
-        dy, dz = -math.sin(tilt), math.cos(tilt)
-        for k in range(8):                                                             # white and red, 0.4 m each
-            a, b = 0.1 + 0.4 * k, 0.1 + 0.4 * (k + 1)
-            cyl('g_white' if k % 2 == 0 else 'g_red', (hx, Y(hy - 0.3 + dy * a), 0.95 + dz * a), (hx, Y(hy - 0.3 + dy * b), 0.95 + dz * b), 0.045, 8)
         cyl(DARK, (hx, Y(hy - 0.3), 0.95), (hx, Y(hy), 0.95), 0.06, 8)
         # bollards down the verge
         for x in (10.8, 12.4, 14.0, 15.6):
@@ -127,7 +123,99 @@ def psign(side):
         W(lo, 0.65 - h, hi, 0.65 + h)
 
 
+def boom(L):
+    """A barrier's boom, L metres: from its hinge (the origin) along -Y, white and red; a counterweight
+    behind the hinge, a red reflector at its tip. The engine turns it about X (gates.cpp)."""
+    n = max(2, int(round(L / 0.45)))
+    for k in range(n):
+        a, b = 0.12 + (L - 0.12) * k / n, 0.12 + (L - 0.12) * (k + 1) / n
+        box('g_white' if k % 2 == 0 else 'g_red', (-0.05, -b, -0.05), (0.05, -a, 0.05))
+    box(DARK, (-0.07, -0.12, -0.09), (0.07, 0.42, 0.09))
+    box('lamp_red', (-0.056, -L + 0.02, -0.03), (0.056, -L + 0.1, 0.03))
+
+
+def gate_lamp(mat):
+    """The lamp on a barrier's housing (red: wait; green: drive). Origin: its foot."""
+    cyl(DARK, (0.0, 0.0, 0.0), (0.0, 0.0, 0.05), 0.085, 10)
+    cyl(mat, (0.0, 0.0, 0.05), (0.0, 0.0, 0.17), 0.07, 10)
+
+
+SCAN = 'g_scan'       # (rocket.cpp kMats: a lit cyan)
+
+
+def scanner():
+    """The airbase's scanner: an arch over the road, sensor masts along the bay of the lane that goes in, the
+    bay's outline lit on the road, the first boom's housing. Origin: the road's middle, the bay's middle.
+    +X: back along the road (out of the base), +Y: the side of the lane that goes in (it is 6 m wide).
+    The bay: X -8 (the second boom, on the base's island) .. +7.5 (the first boom, here)."""
+    W = 6.9
+    for s in (1.0, -1.0):
+        y0, y1 = sorted((s * (W - 0.4), s * (W + 0.4)))
+        rbox(DARK, (-0.5, y0, -D), (0.5, y1, 5.6), 0.06)                       # the arch's leg
+        rbox(METAL, (-0.62, y0 - 0.08, -D), (0.62, y1 + 0.08, 0.5), 0.05)      # its foot
+        yi = s * (W - 0.4)
+        ya, yb = sorted((yi - s * 0.02, yi))
+        box(SCAN, (-0.14, ya, 0.7), (0.14, yb, 5.3))                           # a lit strip down its inner face
+        for z in (1.4, 2.4, 3.4, 4.4):                                         # the sensors: dark lenses on it
+            lo, hi = sorted((yi - s * 0.03, yi))
+            box('g_black', (-0.2, lo, z - 0.09), (0.2, hi, z + 0.09))
+    rbox(DARK, (-0.55, -W - 0.4, 5.6), (0.55, W + 0.4, 6.25), 0.06)            # the beam
+    box(METAL, (-0.6, -W - 0.45, 5.9), (0.6, W + 0.45, 5.96))
+    box(SCAN, (-0.16, 0.5, 5.575), (0.16, 6.0, 5.6))                           # lit under it, over the bay
+    box('o_light', (-0.3, -5.6, 5.575), (0.3, -0.6, 5.6))                      # a plain light over the lane out
+    # the sensor masts along the bay's outer side, leaning in at the top
+    for x in (-5.6, -2.8, 2.8, 5.6):
+        rbox(DARK, (x - 0.14, 6.25, -D), (x + 0.14, 6.55, 3.5), 0.04)
+        box(SCAN, (x - 0.05, 6.23, 0.5), (x + 0.05, 6.25, 3.3))
+        rbox(DARK, (x - 0.2, 5.75, 3.5), (x + 0.2, 6.6, 3.66), 0.03)
+        box(SCAN, (x - 0.12, 5.8, 3.48), (x + 0.12, 6.2, 3.5))
+    # ... and low ones on the middle of the road (between the lanes)
+    for x in (-4.2, 0.0, 4.2):
+        rbox(DARK, (x - 0.12, -0.15, -D), (x + 0.12, 0.15, 1.1), 0.04)
+        box(SCAN, (x - 0.05, 0.15, 0.25), (x + 0.05, 0.17, 1.0))
+    # the bay on the road: its outline lit, bars across it
+    for y in (0.55, 5.95):
+        box(SCAN, (-7.6, y - 0.04, 0.012), (7.1, y + 0.04, 0.03))
+    for x in (-7.6, 7.1):
+        box(SCAN, (x - 0.04, 0.55, 0.012), (x + 0.04, 5.95, 0.03))
+    for i in range(9):
+        x = -6.0 + 1.5 * i
+        box('g_line', (x - 0.06, 0.9, 0.012), (x + 0.06, 5.6, 0.022))
+    # the first boom's housing, on the bay's outer side (the boom: boom(5.8), hinged at (7.5, 6.3, 0.95))
+    hx, hy = 7.5, 6.6
+    rbox('g_yellow', (hx - 0.22, hy - 0.22, -D), (hx + 0.22, hy + 0.22, 1.1), 0.03)
+    box(DARK, (hx - 0.24, hy - 0.24, 1.1), (hx + 0.24, hy + 0.24, 1.14))
+    cyl(DARK, (hx, hy - 0.3, 0.95), (hx, hy, 0.95), 0.06, 8)
+    cyl(DARK, (hx, 0.35, -D), (hx, 0.35, 0.86), 0.05, 8)                       # where its tip rests
+
+
+def scan_ring():
+    """The plane of light that runs along the car in the bay: a lit frame across the lane. The engine moves it."""
+    y0, y1, z0, z1, t = 0.6, 5.9, 0.12, 3.9, 0.035
+    box(SCAN, (-t, y0, z0), (t, y0 + 0.07, z1)); box(SCAN, (-t, y1 - 0.07, z0), (t, y1, z1))
+    box(SCAN, (-t, y0, z1 - 0.07), (t, y1, z1)); box(SCAN, (-t, y0, z0), (t, y1, z0 + 0.07))
+    for z in (1.0, 1.9, 2.8):
+        box(SCAN, (-0.01, y0, z - 0.012), (0.01, y1, z + 0.012))
+
+
+def scan_light(mat):
+    """The arch's sign to whoever waits in the bay and before it: a lit bar on both faces of the beam."""
+    for x0, x1 in ((0.55, 0.58), (-0.58, -0.55)):
+        box(mat, (x0, 1.0, 5.72), (x1, 5.5, 5.82))
+        box(mat, (x0, 1.0, 6.02), (x1, 5.5, 6.12))
+
+
 def stats(name, n): print('%-16s %6d triangles' % (name, n))
+
+
+for nm, L in (('boom', 3.3), ('boom_long', 5.8), ('boom_mid', 5.4)):
+    boom(L); stats(nm + '.mesh', write(nm + '.mesh')); to_blend(nm); G.clear()
+for nm, m in (('gate_lamp_r', 'g_sig_r'), ('gate_lamp_g', 'g_sig_g')):
+    gate_lamp(m); stats(nm + '.mesh', write(nm + '.mesh')); to_blend(nm); G.clear()
+scanner(); stats('scanner.mesh', write('scanner.mesh')); to_blend('scanner'); G.clear()
+scan_ring(); stats('scan_ring.mesh', write('scan_ring.mesh')); to_blend('scan_ring'); G.clear()
+for nm, m in (('scan_red', 'g_sig_r'), ('scan_green', 'g_sig_g')):
+    scan_light(m); stats(nm + '.mesh', write(nm + '.mesh')); to_blend(nm); G.clear()
 
 
 gate(); stats('gate.mesh', write('gate.mesh')); to_blend('gate'); G.clear()

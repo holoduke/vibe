@@ -207,6 +207,7 @@ const Mat kMats[] = {
     // traffic lights (tools/signal/make_signal.py): the dark lens, and the three lit ones
     { "g_sign_b",    -1, { 0.03f, 0.16f, 0.62f }, 1.0f, { 0.03f, 0.14f, 0.55f }, true },      // (a lit sign: the parking sign's blue, its white letter)
     { "g_sign_w",    -1, { 0.95f, 0.95f, 0.95f }, 1.0f, { 0.85f, 0.85f, 0.85f }, true },
+    { "g_scan",      -1, { 0.10f, 0.85f, 1.0f }, 1.0f, { 0.25f, 3.2f, 4.4f }, true },       // (the airbase's scanner: its light)
     { "g_sig_off",   -1, { 0.035f, 0.035f, 0.04f }, 1.0f, {}, false },
     { "g_sig_r",     -1, { 1.0f, 0.10f, 0.06f }, 1.0f, { 5.0f, 0.22f, 0.10f }, true },
     { "g_sig_y",     -1, { 1.0f, 0.70f, 0.10f }, 1.0f, { 4.6f, 2.9f, 0.20f }, true },
@@ -552,11 +553,17 @@ void VulkanEngine::place_parking() {
         const float rh = highway::ground(world_ground_height(road_x, azc, rt_.water_level, 9), road_x, azc) + 0.03f;
         // (it lies ON the ground all the way: 2 m pieces, each end at least 12 cm over the ground round it - a straight
         //  fall from the car park to the road went under the road's verge, which is not level)
+        // (the ground AS IT IS DRAWN from close by: all its octaves and the close relief on top - with 9 octaves
+        //  alone the field's lumps came up through the asphalt before the gate, seen from within 20 m)
+        auto drawn = [&](float x, float z) {
+            const float gh = world_ground_height(x, z, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24));
+            return gh + std::max(0.0f, raymarch_ground_relief(x, z, gh, rt_.water_level));
+        };
         std::vector<glm::vec2> prof;                               // (x, top)
         for (float x = X1; x < road_x - 1.0f; x += 2.0f) {
             const float lin = glm::mix(T, rh, (x - X1) / std::max(road_x - X1, 0.5f));
             float g = -1e9f;
-            for (float dx : { -1.0f, 0.0f, 1.0f }) for (float z : { az0, 0.5f * (az0 + azc), azc, 0.5f * (azc + az1), az1 }) g = std::max(g, world_ground_height(x + dx, z, rt_.water_level, 9));
+            for (float dx : { -1.0f, -0.5f, 0.0f, 0.5f, 1.0f }) for (float z = az0; z <= az1 + 0.01f; z += 0.6f) g = std::max(g, drawn(x + dx, z));
             prof.push_back({ x, x == X1 ? T : std::max(lin, g + 0.12f) });
         }
         prof.push_back({ road_x, rh });
@@ -589,7 +596,7 @@ void VulkanEngine::place_parking() {
                     if (highway::nearest(x, z, 40.0f, dd, hh, ss) && dd < 5.4f) return x;
                 return road_x;
             };
-            auto top = [&](float x, float z) { return std::max(top_at(std::min(x, road_x)), world_ground_height(x, z, rt_.water_level, 9) + 0.05f); };
+            auto top = [&](float x, float z) { return std::max(top_at(std::min(x, road_x)), drawn(x, z) + 0.05f); };
             auto up = [&](game::LevelMesh& m, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, float tile) {
                 if (glm::cross(b - a, d - a).y < 0.0f) quad(m, a, d, c, b, tile); else quad(m, a, b, c, d, tile);
             };

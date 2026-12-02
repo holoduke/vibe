@@ -460,6 +460,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/aa.cpp
     src/engine/vk_engine/rocket.cpp
     src/engine/vk_engine/signals.cpp
+    src/engine/vk_engine/gates.cpp
     src/engine/vk_engine/post.cpp
     src/engine/vk_engine/post_fx.cpp
     src/engine/vk_engine/atmosphere.cpp
