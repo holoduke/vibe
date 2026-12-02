@@ -109,6 +109,11 @@ void bench_tune(anim::CharacterAnimator& an) {
             else if (k == "lockreach") t.lock_reach = v;
             else if (k == "pivotmin") t.pivot_step_min = v;
             else if (k == "pivotwarp") t.pivot_warp_rate = v;
+            else if (k == "touchdown") t.touchdown = v != 0.0f;
+            else if (k == "tdshare") t.touchdown_share = v;
+            else if (k == "rspeed") t.recover_step_speed = v;
+            else if (k == "reachkeep") t.reach_keep = v != 0.0f;
+            else if (k == "counter") t.counter_rotation = v;
             else if (k == "steadykeep") t.matcher.steady_keep_ratio = v;
             else if (k == "steadytime") t.matcher.steady_time = v;
             else if (k == "mwalk") t.matcher.walk_speed = v;

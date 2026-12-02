@@ -192,6 +192,11 @@ The player's own sequence (docs/ARCHITECTURE.md "Getting in and out of a car") p
   stance, so the cook pins each stance's foot and re-solves the leg (`clean_foot_skate`, raw_clip.h);
   every clip's contacts are then recomputed by the strict rule (`relabel_contacts_strict`) -
   docs/ARCHITECTURE.md "Foot contacts and foot skate, in the cook".
+  (2026-12-02, round 3) More loco prompts tried, none cooked in: `loco2.txt` (`side_*`, `run_counter`),
+  `loco3.txt` (`sidewalk_*` 1.2 - 1.4 m/s, `jog_counter` ~2 m/s), `loco4.txt` (`sidefast_*`, `sidehurry_*`),
+  `loco5.txt` (`sidebrisk_*`, seeds 11 / 23 / 37 / 51 / 67), outputs `vibe_out_loco2..5`. The sidesteps
+  either come out at 1.2 - 1.4 m/s (good feet, but they move the strafe flip onto a sprint start) or faster with
+  flight phases / a gallop; why each was dropped: docs/ARCHITECTURE.md, posture entry, "ROUND 3".
 - Which take is which clip: `C:/Users/gillis/dev/mocap/cmu_actions_src/list.txt` (name, CMU subject_trial; fetched from raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/NNN/NN_MM.bvh). The database's own index of 18 subjects, parsed: `C:/Users/gillis/dev/mocap/cmu_idx/all.tsv`.
 - `st_*` standing (drinking, a phone, laughing, waving, shrugging, stretching, waiting, hand signals, a camera, headphones, a jacket ...), `wk_*` work (washing a window, sweeping, mopping, digging, raking, a heavy box, planting, hanging a picture ...), `ex_*` exercise.
 - Played by `npc_world.cpp` "MORE TO DO": somebody who stands does one of a list for their dress every other 13 s (only takes that stay in place and last 4 s or more). The `wk_*` with a tool in the hands, the `ex_*` and the long takes are cooked but nobody plays them yet - they need places (somebody sweeping the hangar, soldiers at exercise on the apron).

@@ -1124,6 +1124,33 @@ void CharacterAnimator::posture_steady(const CharacterAnimationInput& in) {
         rotate_in_model(s1, q);
         rotate_in_model(s2, q);
     }
+    // COUNTER-ROTATION (round 3, 2026-12-02): in a run the shoulders turn AGAINST the hips' swing. The CMU run the player
+    // plays turns them together (pelvis-chest correlation +0.90, vibe_animbench posture), the generated sprint already
+    // against. So the take is MEASURED as it plays: beta = how much of the hips' fast swing (high-passed yaw) the chest
+    // follows (running regression over ~0.6 s), and only (beta + counter_rotation) of that swing is taken out of the chest,
+    // which leaves the chest at -counter_rotation of the hips' swing; a take that already counters is left alone.
+    if (const int hips = rig[Role::Hips]; hips >= 0) {
+        const auto wrap = [](float a) { return std::remainder(a, 2.0f * kPi); };
+        const float py = yaw_of_turn(model_rotation(hips) * glm::inverse(rest_model_q_[size_t(hips)]));
+        const float cy = yaw_of_turn(model_rotation(s2) * glm::inverse(rest_model_q_[size_t(s2)]));
+        if (!posture_init_) { pelvis_yaw_lp_ = py; chest_yaw_lp_ = cy; swing_hh_ = 0.0f; swing_ch_ = 0.0f; }
+        const float a = 1.0f - std::exp(-dt / std::max(tuning.chest_swing_tau, 1e-3f));
+        pelvis_yaw_lp_ = wrap(pelvis_yaw_lp_ + wrap(py - pelvis_yaw_lp_) * a);
+        chest_yaw_lp_ = wrap(chest_yaw_lp_ + wrap(cy - chest_yaw_lp_) * a);
+        const float hh = wrap(py - pelvis_yaw_lp_), ch = wrap(cy - chest_yaw_lp_);
+        const float b = 1.0f - std::exp(-dt / 0.6f);
+        swing_hh_ += (hh * hh - swing_hh_) * b;
+        swing_ch_ += (ch * hh - swing_ch_) * b;
+        const float beta = swing_ch_ / std::max(swing_hh_, 1e-4f);
+        const float run = smooth01((dbg_.speed - 1.5f) / 1.5f);
+        const float w = tp && tuning.counter_rotation > 0.0f ? run * (1.0f - smooth01(std::clamp(in.dying, 0.0f, 1.0f))) : 0.0f;
+        const float take = w * std::clamp(beta + std::clamp(tuning.counter_rotation, 0.0f, 1.0f), 0.0f, 1.5f);
+        if (take > 1e-3f) {   // half on each of Spine1 / Spine2 (Spine2 gets both); quat_yaw turns the other way to yaw_of_turn
+            const glm::quat q = quat_yaw(0.5f * take * hh);
+            rotate_in_model(s1, q);
+            rotate_in_model(s2, q);
+        }
+    }
     const glm::quat cd = glm::normalize(model_rotation(s2) * glm::inverse(rest_model_q_[size_t(s2)]));
     const glm::quat hq = glm::normalize(model_rotation(head));
     if (!posture_init_) { chest_lp_ = cd; head_lp_ = hq; }
@@ -1423,7 +1450,7 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
         const bool standing = full && on_ground && tuning.foot_lock && speed < 1.0f && air_.phase == AirPhase::Ground && in.dying <= 0.0f;
         float lift = 0.0f;
         if (lk.step >= 0.0f) {
-            lk.step += dt / std::max(lk.quick ? tuning.recover_step_time : tuning.step_time, 0.05f);
+            lk.step += dt / std::max(lk.quick ? std::max(tuning.recover_step_time, glm::length(lk.step_from) / std::max(tuning.recover_step_speed, 0.1f)) : tuning.step_time, 0.05f);   // (a long way back takes longer: round 3)
             const float s = std::min(lk.step, 1.0f);
             // (the foot holds its place in the world until it lifts, then travels: measured from the held
             //  point each frame - a fixed offset carried it along with the pose for the first frames)
@@ -1438,7 +1465,21 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
         // foot now stands, once the body is at rest)
         if (!want || (speed < 0.2f && std::abs(yaw_rate_) < 0.3f && glm::length(lk.off) < 0.02f)) lk.broken = false;
         if (lk.on) lk.world += in.ground_velocity * dt;
-        if (want && !lk.on && !lk.broken) { lk.on = true; lk.world = tw + lk.off; lk.off_v = glm::vec3(0.0f); }
+        if (want && !lk.on && !lk.broken) {
+            lk.on = true; lk.world = tw + lk.off; lk.off_v = glm::vec3(0.0f);
+            // TOUCHDOWN (round 3, 2026-12-02): held where it was drawn the frame before - the pose's foot often still moves on the
+            // frame the capture sets it down (after a clip change, a warp), and that frame was the worst planted slide of a
+            // strafe flip, 2.6 m/s. The difference (a few cm) is the offset, eased away when the foot lifts.
+            // (at most touchdown_share of what the lock may lag at this pace: a whole frame at a sprint is 11 cm, past the
+            //  lock's own limit there - it let go, and the steady sprint slid 0.55 m/s)
+            if (tuning.touchdown && lk.have_drawn) {
+                glm::vec3 d = lk.drawn - lk.world;
+                d.y = 0.0f;
+                const float dl = glm::length(d);
+                const float most = tuning.touchdown_share * glm::mix(tuning.foot_lock_break, tuning.foot_lock_break_fast, std::clamp((speed - 2.5f) / 3.0f, 0.0f, 1.0f));
+                if (dl > 1e-5f) lk.world += d * (std::min(dl, most) / dl);
+            }
+        }
         if (lk.on) {
             lk.off = lk.world - tw;
             lk.off.y = 0.0f;
@@ -1477,6 +1518,26 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
         }
         if (!lk.on && lk.step < 0.0f) decay_spring(lk.off, lk.off_v, tuning.foot_release_halflife, dt);
         }
+        // (round 3) A FOOT NOT HELD STAYS WITHIN REACH: stepping back from a lag, or easing back after a let-go, the offset keeps
+        // the foot within lock_reach of its hip (or no further than the pose has it). Held in the world through the first of a
+        // recovery step while the body ran on, the leg was stretched to 1.26 times its length and the knee snapped as the foot
+        // came back, 44 - 49 rad/s through a start (vibe_animbench moves, real-asset test).
+        // (not the let-go feet of a sprint, from 5 m/s: their stride is longer than that - pulled in, a steady sprint slid
+        //  0.18 m/s; only in the air - the swing - or only in a recovery step, the sideways sprint's knee went 52 - 78 rad/s)
+        if (tuning.reach_keep && !lk.on && (speed < 5.0f || lk.step >= 0.0f) && tuning.lock_reach > 0.0f && glm::dot(lk.off, lk.off) > 1e-8f) {
+            const int up = rig[side == 0 ? Role::LeftUpLeg : Role::RightUpLeg], lo = rig[side == 0 ? Role::LeftLeg : Role::RightLeg];
+            const glm::vec3 pu = glm::vec3(model_[size_t(up)][3]);
+            const float leg = glm::length(glm::vec3(model_[size_t(lo)][3]) - pu) + glm::length(base - glm::vec3(model_[size_t(lo)][3]));
+            const glm::vec3 held = t + world_to_model_vec(lk.off, in.facing_yaw);
+            const glm::vec2 h(held.x - pu.x, held.z - pu.z), a(t.x - pu.x, t.z - pu.z);
+            const float most = std::max(tuning.lock_reach * leg, glm::length(a)), hl = glm::length(h);
+            if (hl > most) {
+                const glm::vec2 e = h * (1.0f - most / hl);      // (at once: eased in over 1/15 s the knee went 78 rad/s)
+                lk.off -= model_to_world_vec(glm::vec3(e.x, 0.0f, e.y), in.facing_yaw);
+            }
+        }
+        lk.drawn = tw + lk.off;            // (TOUCHDOWN above: where it was drawn)
+        lk.have_drawn = true;
         t += world_to_model_vec(lk.off, in.facing_yaw) * w;
         t.y += lift * w;
         // The ground under the foot: up a step or a slope, down into a dip, within reach.

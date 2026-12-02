@@ -559,6 +559,41 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   a new take is the fix); the strafe flip at 0.50 m/s (worst frame 2.6, at a lock taken up again) is not
   yet under 0.2; distance-matched starts and stops not done; the run (CMU 35_21) has no shoulder
   counter-rotation (correlation +0.90).
+  ROUND 3 (2026-12-02/03): (10) TOUCHDOWN: a foot taken hold of is held where it was DRAWN the frame before
+  (`Lock::drawn`), not where the pose has it now - the capture's foot often still moves on the frame it is
+  set down (after a clip change, under the warp); at most `touchdown_share` (0.15) of what a held foot may lag
+  at that pace (a whole frame at a sprint let the lock go: steady sprint 0.55 m/s; 0.3 bent a starting knee
+  at 49 rad/s). (11) A FOOT NOT HELD STAYS WITHIN REACH (`reach_keep`): stepping back from a lag or easing
+  back after a let-go, its offset keeps it within `lock_reach` of its hip, or no further than the pose has
+  it - held in the world through the start of a recovery step while the body ran on, the leg was stretched to
+  1.26 times its length and the knee snapped as the foot came back (44 - 49 rad/s through a start). Not for
+  the let-go feet of a sprint (from 5 m/s; their stride is longer: a steady sprint slid 0.18 m/s). A long
+  recovery step also takes longer (`recover_step_speed`, 3 m/s at most on average). (12) COUNTER-ROTATION
+  (`counter_rotation`, 0.4, `posture_steady`): at a run (from 1.5 m/s, fully at 3) the chest is measured as
+  it plays - beta, the share of the hips' fast yaw swing (high-passed over `chest_swing_tau`) it follows, a
+  running regression over 0.6 s - and (beta + 0.4) of that swing is taken out of Spine1 / Spine2, which leaves
+  the chest at -0.4 of the hips'; a take that already counters (the generated sprint) is barely touched.
+  Run pelvis-chest correlation +0.90 -> -0.50 (chest yaw 9.7 -> 5.3 degrees), sprint -0.14 -> -0.61.
+  Before / after round 3 (`vibe_animbench moves`, planted slide m/s and peak joint rad/s): strafe flip
+  0.50 / 22 -> 0.08 / 23; start 0.12 / 26 -> 0.00 / 20; stop 0.07 / 18 -> 0.03 / 23; jump 0.27 / 28 ->
+  0.14 / 27; sprint start 0.66 / 40 -> 0.52 / 33; sprint stop 0.15 / 31 -> 0.07 / 31; sprint 180 0.24 / 37
+  -> 0.36 / 42 (WORSE: the one regression kept); posture bench steady sprint 0.00 -> 0.01. Bench keys
+  `touchdown`, `tdshare`, `reachkeep`, `rspeed`, `counter`.
+  Tried and NOT kept (measured worse): new generated sidesteps (HY-Motion, prompts
+  `vibe_prompts/loco3.txt` / `loco4.txt` / `loco5.txt`, outputs `vibe_out_loco3..5`): `sidewalk_*` (1.2 - 1.4
+  m/s, no flight) made the aimed strafe better (Neutral_SW -> hy_sidewalk_left_s11: slide 0.04 -> 0.00, head
+  turn 0.69 -> 0.19 rad/s, 1.17 -> 0.50 clip changes a second; still played at 1.45 - 1.5x) but the strafe flip
+  then picked a sprint start mid-flip and skated 3.07 m/s; `sidefast_*` / `sidehurry_*` / `sidebrisk_*` (1.6 -
+  3.9 m/s) have flight phases (contacts under 50 %) or a 12 cm hips bob and 36 degree pelvis swing (a gallop);
+  `side_*` (loco2, 2 - 4 m/s) gallop; `run_counter` / `jog_counter` were never picked (the run stays CMU 35_21)
+  - hence the procedural counter-rotation. Also not kept: the warp waiting for a planted foot (at most 5.5
+  rad/s while a foot is held: strafe flip fixed with the sidewalk takes but a sideways run's knee went 61 rad/s
+  and the reverse slid 0.44 m/s), an eased lift for recovery steps (sin^2: slides up), a limit on how fast the
+  knee pole turns and on how fast the hip-to-foot distance changes (no effect on the peaks).
+  Left: the aimed strafe still plays Neutral_SW at 1.5x (a usable 1.6 - 2.0 m/s sidestep without flight did not
+  come out of the generator); sprint 180 0.36 m/s; distance-matched starts and stops not built (the planted
+  slide through a start / stop is 0.00 / 0.03 m/s already - the matcher's trajectory includes the deceleration
+  and the rate fit plays by speed); turn in place is the existing step turn (90 degrees fast: 0.03 m/s, 12 rad/s).
 
 - **How tall everybody is** (2026-12-01): one number sets it, the standing eye `game::Player::kEyeOffsetStand`
   (0.76 above the capsule's centre = 1.66 m above the feet). The soldier's mesh, every NPC build

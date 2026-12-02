@@ -173,6 +173,7 @@ struct AnimTuning {
     bool  posture_tp = true;
     TrunkLean trunk_lean{};
     float head_steady = 0.65f, head_steady_tau = 0.25f;
+    float counter_rotation = 0.4f;       // at a run (from 1.5 m/s, fully at 3) the chest turns against the hips' swing by this share of it (0 = off; a take that already counters is left)
     float carry_twist_damp = 0.55f;
     float rifle_follow = 0.8f, chest_swing_tau = 0.35f;
     float spine_pitch_share = 0.30f;     // share of the aim pitch taken by the spine (third person)
@@ -190,9 +191,13 @@ struct AnimTuning {
     float pivot_step_min = 0.06f;        // metres: recover_step_min through such a pivot
     float pivot_warp_rate = 9.0f;
     float pivot_break = 0.45f, pivot_accel = 8.0f;    // metres a planted foot is held while the body accelerates harder than pivot_accel m/s^2 (fully at twice it): the plant of a change of direction
+    bool  touchdown = true;              // a foot taken hold of is held where it was drawn the frame before, not where the pose has it now (round 3, 2026-12-02)
+    float touchdown_share = 0.15f;        // ... by at most this share of what a held foot may lag at that pace (foot_lock_break .. _fast)
+    bool  reach_keep = true;             // a foot not held is kept within lock_reach of its hip (below 5 m/s; and in a recovery step)
     float foot_release_halflife = 0.09f; // seconds: a foot let go eases back to where the pose has it
     float recover_step_min = 0.20f;      // metres: a held foot let go further than this from its place steps there (lifted), not slides
-    float recover_step_time = 0.16f;     // seconds such a step takes
+    float recover_step_time = 0.16f;     // seconds such a step takes (at least; and no faster than recover_step_speed)
+    float recover_step_speed = 3.0f;     // m/s a recovery step covers its way at most on average (a 0.5 m step in 0.16 s bent the knee at 44 rad/s)
     float lock_max_warp_rate = 6.0f;     // rad/s (through a pivot - pivot_accel - up to pivot_warp_rate: at 6 a strafe flip at a run let both feet go and skated 1.1 m/s; 9 everywhere snapped a steady diagonal sprint's knee, 46 rad/s): the orientation warp swinging the legs faster than this lets a held foot go (2 until the recovery step)
     float foot_ground_range = 0.40f;     // metres up / down a foot follows the ground
     float land_dip = 0.022f;             // metres of pelvis dip per m/s of impact
@@ -560,6 +565,8 @@ private:
     float  hips_warp_ = 0.0f, foot_warp_ = 0.0f;   // the orientation warp split: the hips' share (<= max_hips_warp) and the feet's rest
     float  pelvis_ik_target_ = 0.0f;    // the hips' ground offset last asked for by a standing foot
     float  pelvis_drop_ = 0.0f;         // metres the hips were lowered for a crouch or a landing this frame (feet() keeps the feet on the ground)
+    float  pelvis_yaw_lp_ = 0.0f;       // (counter_rotation: the hips' slow yaw)
+    float  chest_yaw_lp_ = 0.0f, swing_hh_ = 0.0f, swing_ch_ = 0.0f;   // (counter_rotation: chest slow yaw, running hips-hips / chest-hips swing moments)
     float  warp_rate_ = 0.0f;           // radians a second the legs are being turned by the orientation warp (a held foot lets go while they swing)
     float  aim_w_ = 1.0f;                // 1 = aiming, 0 = at the ready
     float  sight_w_ = 0.0f, sight_w_v_ = 0.0f;   // third person, aimed at a known point: 1 = the eye behind the sight (spring)
@@ -590,7 +597,8 @@ private:
     // (step >= 0: the foot is stepping to its place, 0 .. 1 of the step; step_from: its offset when it began)
     struct Lock { bool on = false, broken = false; glm::vec3 world{0.0f}, off{0.0f}, off_v{0.0f}; float ground = 0.0f, ground_v = 0.0f;
                   float step = -1.0f; glm::vec3 step_from{0.0f}; bool quick = false;     // (quick: a recovery step while moving)
-                  float pitch = 0.0f, pitch_v = 0.0f, roll = 0.0f, roll_v = 0.0f; } lock_[2];     // (the sole's tilt to the ground, eased)
+                  float pitch = 0.0f, pitch_v = 0.0f, roll = 0.0f, roll_v = 0.0f;
+                  glm::vec3 drawn{0.0f}; bool have_drawn = false; } lock_[2];     // (where the foot was drawn last frame: touchdown)     // (the sole's tilt to the ground, eased)
     // turn in place: the legs' yaw from the facing (+ right), whether they are turning, seconds the body has been still
     float  legs_yaw_ = 0.0f, dyaw_ = 0.0f, still_t_ = 0.0f;
     bool   legs_turning_ = false;
