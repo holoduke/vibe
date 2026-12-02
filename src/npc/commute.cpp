@@ -176,7 +176,7 @@ struct Car {
     float s = 0.0f, v = 0.0f;
     glm::vec3 pos{0.0f}; float yaw = 0.0f; glm::vec3 rear{0.0f}; float steer = 0.0f; bool near_ = false;
     size_t ev = 0; bool committed = false; bool waiting = false;
-    float stand = 0.0f, ghost = 0.0f, gone_t = 0.0f;
+    float stand = 0.0f, ghost = 0.0f, gone_t = 0.0f, yield_t = 0.0f;
     float yl = 0.0f;                     // metres right of its path: making way for a siren (step_drive)
     uint32_t gblock = 0;                 // what the guard last kept it from touching (the stuck log)
     float p_side = 0.0f;                 // on foot: metres right of his walk, going round a vehicle in his way (walk_on_clear)
@@ -737,7 +737,15 @@ struct Commute::Impl {
                 c.walk_s = s0; c.scared = sc0; c.p_yaw = y0; c.p_v = 0.0f;
                 c.p_side = side0 + std::clamp(want - side0, -1.5f * dt, 1.5f * dt);      // (stood on his line: a step to the side at least)
                 c.p_pos = raw0 + glm::vec3(-fwd_of(y0).y, 0.0f, fwd_of(y0).x) * c.p_side;
-                if (!clear_at(c.p_pos)) { c.p_side = side0; c.p_pos = p0; }
+                // (2026-12-02: the step to the side is taken unless it goes DEEPER into a vehicle. It used to need a
+                //  place clear of everything - and a car that had crept up to him, nose at his knees, left none along
+                //  its bumper: he stood, the car stood, the aisle behind it filled up.)
+                bool deeper = false;
+                for (const VBox* q : nb) {
+                    if ((q->flags & kVsPerson) || q->key == key_of(c) || !in_one(c.p_pos, q)) continue;
+                    if (vs_gap(vs_box(0, c.p_pos, c.p_yaw, 0.22f, 0.22f), *q) < vs_gap(vs_box(0, p0, y0, 0.22f, 0.22f), *q) - 1e-4f) { deeper = true; break; }
+                }
+                if (deeper) { c.p_side = side0; c.p_pos = p0; }
                 return false;
             }
         }
@@ -964,6 +972,7 @@ struct Commute::Impl {
         }
         const float v_path = vt;
         if (c.dead) vt = 0.0f;
+        if (P.rev && c.yield_t > 0.0f) vt = 0.0f;      // (back into its bay for a moment: see BACKING OUT MAKES WAY)
         // what is on the path ahead
         int held_by = -1; float held_gap = 0.0f; int held_kind = 0; glm::vec3 held_at(0.0f);      // (held_kind: 1 a commuter, 2 another vehicle - the world's, a player's -, 3 somebody on foot)
         if (c.ghost <= 0.0f) {
@@ -1120,11 +1129,27 @@ struct Commute::Impl {
             c.pos += glm::vec3(-d.y, 0.0f, d.x) * c.yl;          // (making way: right of its path)
             c.yaw = yaw_of(P.rev ? -d : d);
         }
+        // BACKING OUT MAKES WAY (2026-12-02): a car backing out of its bay and a car coming down the aisle met tail
+        // to flank - the guard held both, each in the other's way, and the aisle filled up behind them (the stuck
+        // log: the car park's jam). The one backing out gives way: held 1.5 s by a vehicle, it drives back into its
+        // bay for 3 s (as far as it had come), the other passes, and it backs out again.
+        if (space && P.rev && c.yield_t > 0.0f) {
+            c.yield_t -= dt;
+            const float ds = std::min(c.s, 1.2f * dt);
+            if (ds > 1e-4f) {
+                glm::vec2 d; const glm::vec3 bp = path_at(P, c.s - ds, &d);
+                const float by = yaw_of(-d);
+                if (space->may_move(vs_box(key_of(c), bp, by, kCarKind[car_kind(c.look)].half_l * kVsBodyL, kCarKind[car_kind(c.look)].half_w * kVsBodyW, 0.0f))) {
+                    c.pos = bp; c.yaw = by; c.s -= ds; const glm::vec2 f = fwd_of(c.yaw); c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f); c.steer = 0.0f; c.v = 0.0f;
+                }
+            }
+        }
         // THE GUARD (npc/vehicle_space.h): into something it was not in already - undone, it stands
         if (space) {
             const VBox to = box_of(c);
             const bool ok = space->may_move(to, &c.gblock);
             space->note_blocked(key_of(c), !ok, dt);
+            if (P.rev && !ok && c.yield_t <= 0.0f && vs_sys(c.gblock) != VSys::People && vs_sys(c.gblock) != VSys::Walker && space->blocked_for(key_of(c)) > 1.5f) c.yield_t = 3.0f;
             if (!ok) {
                 c.pos = g_pos; c.rear = g_rear; c.yaw = g_yaw; c.s = g_s; c.steer = g_steer; c.yl = g_yl; c.v = 0.0f;
                 // (into a bay, out of it, in the aisles - slowly: a car that has swung off its line and would brush the next one
