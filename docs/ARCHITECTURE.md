@@ -498,6 +498,68 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
       `BENCH_TUNE` keys `rmin`, `rtime`, `warpgate`, `lockaccel`; `MOVES_TRACE_MOVE=<move>` prints every
       planted frame (clip, speeds, locked / stepping / broken). Cook diagnosis:
       `VIBE_COOK_CONTACT_TRACE=1`.
+- **Posture seen from outside (2026-12-02; the owner: "our posture while walking - it must really be AAA")**.
+  Measured with the new `vibe_animbench <asset> posture` (the player's body as others see it - third person, rifle
+  at the low ready, `sight_aim` - held 9 s on one input: trunk lean, hips / head bob, head turn rate, pelvis and
+  chest yaw and their correlation, the rifle's yaw / bob, stride, cadence, planted slide, peak joint, clip
+  switches; `POSTURE_TRACE=<gait>` + `POSTURE_TRACE_T=<s>` print frames; `BENCH_TUNE` keys `posture`,
+  `handik`, `chestkeep`, `strafespeed`). Found and fixed (`anim/posture.h`, `CharacterAnimator::posture_steady`,
+  the lean in `pelvis_and_warp`, the rifle in `arms`; `AnimTuning::posture_tp` .. `chest_swing_tau`; all of it
+  off in first person): (1) the trunk's lean came from whichever take played (raw 9 - 48 degrees at the same
+  pace) and 65 % of it was taken out, the speed lean with it - the run leaned 5.7, the sprint 18, the stick
+  walk 7; now the slow part of the take's lean is moved onto `trunk_lean_target` (4 / 8.6 / 13 degrees at
+  1.5 / 4 / 6.8 m/s, half of it sideways or backward) and the step-to-step rocking kept: 4.5 / 8.7 / 14.4. The
+  acceleration lean is put on after that correction (it was mostly removed by it). (2) The head swung with
+  the gait at 1.25 rad/s rms (run), 1.45 (sprint): its fast part (0.25 s high-pass) is 65 % taken out while
+  moving - 0.45 / 0.72. (3) With a rifle in both hands the chest kept the free-armed capture's twist, 19 - 40
+  degrees: 55 % of its yaw from the facing is taken out (Spine1 / Spine2) - 9.7 / 17.6. (4) The rifle at the
+  ready hung fixed in the view's direction (0.0 degrees of yaw while the chest swung): it now takes 80 % of the
+  chest's fast swing about its butt while it hangs at the ready or is carried low (none aimed, fired, through
+  the sight) - 5.6 degrees at the run. (5) The aimed strafe (1.8 m/s) played 100STYLE's sideways run, which is
+  a GALLOP (both feet off the ground each stride, hips 13.4 cm up and down): the cook drops the SR takes and
+  cuts sideways flights out of the others (`raw_clip.h gallop_free_spans` / `sub_clip`; pieces `<take>_p<k>`;
+  the transition takes and the rushed sidestep had them too) - now a sidestep, hips 6.7 cm, no flight;
+  `strafe_run_speed` 3.2 -> 2.0 (the sidestep now tops out at 1.2 m/s), the strafe flip's planted slide
+  1.95 -> 1.05 m/s with that. `soldier.qanim` re-cooked (225 -> 248 clips, 36.4 MB). Game hook:
+  `VIBE_ANIM_TUNE=posture=0|1,head_steady=..,twist_damp=..,rifle_follow=..,strafe_run=..`. Tests:
+  `tests/anim/test_posture.cpp`. Left: the aimed strafe at 1.8 m/s is a sidestep at rate 1.5 (a knee at
+  40 - 42 rad/s once a few seconds, 0.09 m/s planted slide; `strafe_run=1.6` plays the forward walk on
+  turned legs instead: 4.1 cm, 15 rad/s, but the hips 83 degrees off the chest); the strafe flip (1.05 m/s
+  after, the old asset 0.57) and sprint 180 (1.51) slide; the run (CMU 35_21) turns its shoulders WITH the
+  pelvis (correlation +0.90; the sprint -0.14) - no counter-rotation in that take; the stick walk at 1.6 m/s
+  plays a jog start (StartStop_FR, 3.5 clip changes a second).
+  ROUND 2 (2026-12-02, same day): (6) the strafe flip at a run let both feet go - the orientation warp swung
+  the legs faster than `lock_max_warp_rate` (6 rad/s) and the locks were dropped and retaken frame after frame
+  (1.13 m/s planted slide). Now: the hips take the warp up to `max_hips_warp` (60 degrees) and the FEET the
+  rest (`foot_warp_`, their offsets turned in `feet()`); a held foot is let go when it is further from its hip
+  than `lock_reach` (0.65 of the leg, across the ground - held past it the knee snapped round, 86 rad/s) rather
+  than by the warp's rate alone; and through a PIVOT (the body accelerating
+  harder than `pivot_accel`, 8 m/s2) the planted foot is held to `pivot_break` (0.45 m) and a lag of more than
+  `pivot_step_min` (6 cm) is stepped out, not slid; the warp may swing the legs at `pivot_warp_rate` (9 rad/s, 6
+  otherwise) before a held foot lets go - 9 everywhere snapped a steady diagonal sprint's knee (46 rad/s). Strafe flip 1.13 -> 0.50 m/s, sprint 180 1.51 -> 0.24 m/s,
+  their peak joint rates 25 -> 22 and 33 -> 37 rad/s; nothing else in `vibe_animbench moves` changed.
+  (7) The stick walk at 1.6 m/s played a jog start, 3.5 clip changes a second: start / stop / pivot / turn
+  takes are tagged `kTagTransition` in the cook (100STYLE StartStop, CMU 16_08 / 16_57, hy_* takes named
+  start / stop / pivot / turn), and the matcher (`MatcherParams::steady_time` / `steady_keep_ratio` /
+  `steady_max_speed`) leaves them out of the search and keeps what plays more firmly once the request has
+  held within `change_speed` of where it settled for 0.35 s in the walking band (under 2.5 m/s) - it now plays
+  Neutral_FW, 1.17 changes a second (only below 2.5 m/s: applied to runs it put the sprint 180 at 3.75 m/s).
+  (8) The controller: friction under `stop_speed` takes stop_speed x friction while the push is accel x
+  wishspeed, so a wish under 1.5 m/s (a stick pushed a little, aiming at a slower pace) never got going -
+  the body stood at 0.1 m/s. `update_player` pushes a slow pace as hard as stop_speed would; 2.5 m/s and up
+  unchanged. (9) The aimed strafe's 40 - 42 rad/s knee is gone with (6) - (7): 16 rad/s, 0.04 m/s, 1.17 changes
+  a second. Bench: `MOVES_PEAK=1` prints where a move's fastest joint is; `BENCH_TUNE` keys `hipswarp`,
+  `pivotbreak`, `pivotaccel`, `pivotmin`, `lockreach`, `warpgate`, `steadykeep`, `steadytime`, `maxrate`.
+  Tests: `tests/anim/test_posture.cpp` (a slow pace gets going; a steady walk plays a walk, no clip hopping).
+  Tried and NOT kept (measured worse): aiming at 1.1 / 1.28 / 1.44 m/s instead of 1.8 - the captured sidestep
+  (Neutral_SW, 0.5 m/s mean, 0.95 at most) still played at 1.5x and the forward aimed walk went from Rushed_FW
+  at 0.83x to Neutral_FW at 1.5x hopping 6 times a second; a cap of the playback rate at 1.15 for steady
+  walking paces - the planted slide went 0.04 -> 0.25 m/s (stride warping sideways cannot cover it).
+  Left: the aimed strafe plays its sidestep at 1.5x (there is no captured sidestep faster than ~1.2 m/s -
+  a new take is the fix); the strafe flip at 0.50 m/s (worst frame 2.6, at a lock taken up again) is not
+  yet under 0.2; distance-matched starts and stops not done; the run (CMU 35_21) has no shoulder
+  counter-rotation (correlation +0.90).
+
 - **How tall everybody is** (2026-12-01): one number sets it, the standing eye `game::Player::kEyeOffsetStand`
   (0.76 above the capsule's centre = 1.66 m above the feet). The soldier's mesh, every NPC build
   (`body_scale_`, player_body.cpp) and the cooked animation (`vibe_animcook`, same rule) are scaled

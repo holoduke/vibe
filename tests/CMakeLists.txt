@@ -63,6 +63,7 @@ add_executable(vibe_anim_tests
     anim/test_motion.cpp
     anim/test_animator.cpp
     anim/test_net.cpp
+    anim/test_posture.cpp
 )
 target_link_libraries(vibe_anim_tests PRIVATE
     vibe_anim_offline

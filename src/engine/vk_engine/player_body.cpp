@@ -252,6 +252,11 @@ void VulkanEngine::apply_anim_tuning(anim::AnimTuning& t) const {
         else if (k == "turn_in_place") t.turn_in_place = v != 0.0f;     // (2026-12-01: hips lag, then follow; feet step)
         else if (k == "fp_motion") t.fp_motion = v;                     // (the own weapon's sway / bob / sprint; 0 = none)
         else if (k == "cam_bob") t.fp_camera_bob = v;                  // (the first-person camera bob from the foot plants; 0 = none)
+        else if (k == "posture") t.posture_tp = v != 0.0f;              // (2026-12-02, seen from outside: lean of the pace, steady head, rifle with the chest - anim/posture.h)
+        else if (k == "head_steady") t.head_steady = v;
+        else if (k == "twist_damp") t.carry_twist_damp = v;
+        else if (k == "rifle_follow") t.rifle_follow = v;
+        else if (k == "strafe_run") t.strafe_run_speed = v;             // (m/s sideways from which the legs run turned to the side)
         else log::warnf("[body] VIBE_ANIM_TUNE: unknown name '%s'", k.c_str());
     }
 }

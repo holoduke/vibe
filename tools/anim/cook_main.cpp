@@ -93,7 +93,10 @@ int main(int argc, char** argv) {
         std::error_code ec;
         for (const auto& e : std::filesystem::directory_iterator(loco_dir, ec)) {
             if (!e.is_regular_file() || e.path().extension() != ".bvh") continue;
-            takes.push_back({ e.path().filename().string(), "hy_" + e.path().stem().string(), anim::kTagLocomotion | anim::kTagShortTake, false, true });   // (clean_skate: the generated feet slide)
+            const std::string stem = e.path().stem().string();
+            const bool transition = stem.find("start") != std::string::npos || stem.find("stop") != std::string::npos ||
+                                    stem.find("pivot") != std::string::npos || stem.find("turn") != std::string::npos;
+            takes.push_back({ e.path().filename().string(), "hy_" + e.path().stem().string(), anim::kTagLocomotion | anim::kTagShortTake | (transition ? uint32_t(anim::kTagTransition) : 0u), false, true });   // (clean_skate: the generated feet slide)
         }
         std::sort(takes.begin(), takes.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
         anim::offline::RetargetParams lrp = anim::offline::smplh_params();

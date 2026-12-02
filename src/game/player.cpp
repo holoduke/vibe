@@ -147,8 +147,12 @@ void update_player(Player& p, const PlayerInput& in,
         // 0.05 m/s snap threshold (matches Quake's "1 unit/s" for our meters world).
         p.velocity = physics::apply_friction(p.velocity,
             kPlayerMove.ground_friction, kPlayerMove.stop_speed, dt, 0.05f);
+        // (2026-12-02) A slow pace accelerates as hard as stop_speed would: the push is accel x wishspeed and
+        // friction below stop_speed takes stop_speed x friction, so any wish under 1.5 m/s (aiming at 1.28, a
+        // stick pushed a little) never got going - the body stood at 0.1 m/s. Paces of 2.5 m/s and up are as before.
+        const float push = wishspeed > 1e-4f ? std::max(wishspeed, kPlayerMove.stop_speed) / wishspeed : 1.0f;
         p.velocity = physics::accelerate(p.velocity, wishdir, wishspeed,
-            kPlayerMove.ground_accel, dt);
+            kPlayerMove.ground_accel * push, dt);
     } else {
         p.velocity = physics::air_accelerate(p.velocity, wishdir, wishspeed,
             kPlayerMove.air_accel, kPlayerMove.air_wish_cap, dt);

@@ -20,6 +20,12 @@ struct MatcherParams {
     float keep_ratio = 0.90f;           // stay unless the best cost is below this share of the current one ...
     float keep_margin = 0.02f;          // ... by at least this much
     int   min_hop_frames = 8;           // a jump of fewer frames within the same clip is not worth a transition
+    // HYSTERESIS (2026-12-02): a request that has held still for steady_time keeps what plays unless the best is
+    // below steady_keep_ratio of it - a steady 1.6 m/s walk hopped between start clips 3.5 times a second
+    // (vibe_animbench posture), each hop a small restart of the gait.
+    float steady_time = 0.35f;
+    float steady_keep_ratio = 0.65f;
+    float steady_max_speed = 2.5f;      // game m/s: only the walking band (a run or sprint switching on is the start of a cut or a stop)
     // Speed mapping game -> capture: 1:1 up to walk_speed, then easing toward run_speed.
     float walk_speed = 1.0f;
     float run_speed = 2.1f;
@@ -48,6 +54,8 @@ struct MatcherState {
     bool      mirrored = false;
     float     since_search = 1e9f, since_switch = 1e9f;
     glm::vec2 last_request{0.0f};
+    float     steady = 0.0f;            // seconds the request has stayed within change_speed of steady_ref
+    glm::vec2 steady_ref{0.0f};
     uint32_t  last_tags = 0;
     // debug / statistics
     MotionMatch last_match;             // the candidate the last search found

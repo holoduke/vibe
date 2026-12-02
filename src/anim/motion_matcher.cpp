@@ -68,6 +68,10 @@ MatcherOutput update_matcher(const MotionDatabase& db, MatcherState& st, const M
     const glm::vec2 request = in.traj.vel_end * k;
 
     const bool changed = glm::length(request - st.last_request) > p.change_speed || in.require_tags != st.last_tags;
+    // (measured from where the request settled, not from the last search: a slow stop or a turn creeping
+    //  under change_speed a search at a time is no steady request)
+    if (changed || glm::length(request - st.steady_ref) > p.change_speed) { st.steady = 0.0f; st.steady_ref = request; }
+    else st.steady += dt;
     const bool due = st.frame < 0 || at_end || in.force_search || st.since_search >= p.search_interval ||
                      (changed && st.since_search >= p.change_interval);
     bool switched = false, searched = false;
@@ -80,6 +84,10 @@ MatcherOutput update_matcher(const MotionDatabase& db, MatcherState& st, const M
         MotionQuery q;
         q.require_tags = in.require_tags;
         q.exclude_tags = in.exclude_tags;
+        // (a request held steady in the walking band: no start, stop or turn take - they were what a steady
+        //  1.28 m/s sidestep and a 1.6 m/s walk played, stopping and going again every second)
+        const bool steady_band = st.steady >= p.steady_time && ref > 0.3f && ref < p.steady_max_speed;
+        if (steady_band) q.exclude_tags |= kTagTransition;
         if (st.frame >= 0) db.raw_features(uint32_t(st.frame), st.mirrored, q.raw);
         for (int h = 0; h < MotionSchema::kHorizons; ++h) {
             q.raw[15 + 2 * h] = in.traj.pos[h].x * k;
@@ -91,6 +99,7 @@ MatcherOutput update_matcher(const MotionDatabase& db, MatcherState& st, const M
         if (speed > p.fast_speed) pose_w *= p.fast_pose_weight;
         q.group_weight[kFootPos] = q.group_weight[kFootVel] = q.group_weight[kHipVel] = pose_w;
         MotionMatch best = db.search(q);
+        if (best.frame < 0 && steady_band) { q.exclude_tags = in.exclude_tags; best = db.search(q); }
         st.last_fallback = false;
         if (best.frame >= 0 && best.group_cost[kTrajPos] + best.group_cost[kTrajDir] > p.fallback_traj_cost && pose_w > 0.0f) {
             // Nothing captured continues this pose toward that path: choose by the path alone.
@@ -102,6 +111,7 @@ MatcherOutput update_matcher(const MotionDatabase& db, MatcherState& st, const M
         float cur_cost = 1e30f;
         const bool keepable = st.frame >= 0 && !at_end;
         if (keepable) cur_cost = db.cost(q, uint32_t(st.frame), st.mirrored).cost;
+        if (keepable && (q.exclude_tags & kTagTransition) && (db.range_of(uint32_t(st.frame)).tags & kTagTransition)) cur_cost = 1e30f;   // (leave it)
         st.last_current_cost = keepable ? cur_cost : 0.0f;
         if (best.frame >= 0) {
             const bool same_place = st.frame >= 0 && best.mirrored == st.mirrored &&
@@ -110,7 +120,8 @@ MatcherOutput update_matcher(const MotionDatabase& db, MatcherState& st, const M
             // Standing still stays in the idle it is in: turning the view on the spot is not a reason to
             // restart it somewhere else.
             const bool idling = keepable && (in.require_tags & kTagIdle) && (db.range_of(uint32_t(st.frame)).tags & kTagIdle);
-            const bool better = !idling && best.cost < cur_cost * p.keep_ratio - p.keep_margin;
+            const float keep = steady_band ? std::min(p.keep_ratio, p.steady_keep_ratio) : p.keep_ratio;
+            const bool better = !idling && best.cost < cur_cost * keep - p.keep_margin;
             const bool allowed = st.since_switch >= p.min_switch_interval;
             if (!keepable || (better && !same_place && allowed)) {
                 if (!(same_place && !keepable && best.frame == st.frame)) {

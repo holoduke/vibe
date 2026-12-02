@@ -37,6 +37,8 @@ enum ClipTag : uint32_t {
                                 // is continued at its last pace, and all but its last frames can be jumped to
     kTagAction     = 1u << 5,   // something done once, played by name (sitting down, getting into a car): never
                                 // found by the locomotion search (CharacterAnimationInput::action_clip)
+    kTagTransition = 1u << 6,   // a start, a stop, a pivot or a turn: a request that has held steady for a while is not
+                                // matched to one (MatcherParams::steady_time) - a steady walk is played by a walk
 };
 
 struct ClipInfo {

@@ -228,6 +228,63 @@ int clean_foot_skate(const SkeletonDef& s, RawClip& c, const SkateCleanupParams&
     return pinned;
 }
 
+std::vector<std::pair<int, int>> gallop_free_spans(const SkeletonDef& s, const RawClip& c, const GallopParams& p) {
+    const int n = c.frames;
+    std::vector<std::pair<int, int>> keep;
+    if (n <= 0) return keep;
+    if (c.contact.size() != size_t(n) * 2 || n < 3) { keep.emplace_back(0, n); return keep; }
+    std::vector<glm::quat> rot;
+    std::vector<glm::vec3> pos;
+    std::vector<glm::vec3> rp(static_cast<size_t>(n));
+    std::vector<glm::quat> rr(static_cast<size_t>(n));
+    for (int f = 0; f < n; ++f) { clip_fk(s, c, f, rot, pos); rp[size_t(f)] = pos[0]; rr[size_t(f)] = rot[0]; }
+    // frames inside a sideways flight
+    std::vector<char> cut(static_cast<size_t>(n), 0);
+    const int margin = int(std::lround(p.margin * c.info.sample_rate));
+    int f = 0;
+    while (f < n) {
+        if (c.contact[size_t(f) * 2] || c.contact[size_t(f) * 2 + 1]) { ++f; continue; }
+        int e = f;
+        while (e < n && !c.contact[size_t(e) * 2] && !c.contact[size_t(e) * 2 + 1]) ++e;
+        if (e - f >= p.min_flight) {
+            const int a = std::max(f - 1, 0), b = std::min(e, n - 1);
+            const glm::vec3 v = (rp[size_t(b)] - rp[size_t(a)]) * (c.info.sample_rate / float(std::max(b - a, 1)));
+            const glm::quat q = rr[size_t((a + b) / 2)];
+            const float side = std::abs(glm::dot(v, q * glm::vec3(1.0f, 0.0f, 0.0f)));
+            const float fwd = std::abs(glm::dot(v, q * glm::vec3(0.0f, 0.0f, -1.0f)));
+            if (side > p.min_side_speed && side > fwd)
+                for (int k = std::max(f - margin, 0); k < std::min(e + margin, n); ++k) cut[size_t(k)] = 1;
+        }
+        f = e;
+    }
+    const int min_keep = std::max(2, int(std::lround(p.min_keep * c.info.sample_rate)));
+    for (int a = 0; a < n;) {
+        if (cut[size_t(a)]) { ++a; continue; }
+        int b = a;
+        while (b < n && !cut[size_t(b)]) ++b;
+        if (b - a >= min_keep || (a == 0 && b == n)) keep.emplace_back(a, b);
+        a = b;
+    }
+    return keep;
+}
+
+RawClip sub_clip(const RawClip& c, int first, int end) {
+    RawClip o;
+    first = std::clamp(first, 0, c.frames);
+    end = std::clamp(end, first, c.frames);
+    o.info = c.info;
+    o.joints = c.joints;
+    o.frames = end - first;
+    o.info.duration = o.frames > 1 ? float(o.frames - 1) / c.info.sample_rate : 0.0f;
+    o.local.assign(c.local.begin() + ptrdiff_t(size_t(first) * size_t(c.joints)), c.local.begin() + ptrdiff_t(size_t(end) * size_t(c.joints)));
+    if (c.contact.size() == size_t(c.frames) * 2) o.contact.assign(c.contact.begin() + ptrdiff_t(first) * 2, c.contact.begin() + ptrdiff_t(end) * 2);
+    if (o.frames > 0 && o.joints > 0) {          // (the travel from the piece's first frame, on the ground plane)
+        const glm::vec3 r0 = o.local[0].t;
+        for (int k = 0; k < o.frames; ++k) { Transform& t = o.at(k, 0); t.t.x -= r0.x; t.t.z -= r0.z; }
+    }
+    return o;
+}
+
 ClipReport validate_clip(const SkeletonDef& s, const RawClip& c, float max_root_speed) {
     ClipReport r;
     auto err = [&](const std::string& m) { r.ok = false; r.errors += m + "; "; };

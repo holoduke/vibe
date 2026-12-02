@@ -58,6 +58,23 @@ struct SkateCleanupParams {
 };
 int clean_foot_skate(const SkeletonDef& s, RawClip& c, const SkateCleanupParams& p = {});
 
+// SIDEWAYS GALLOPS (2026-12-02). 100STYLE's sideways runs - and the sideways stretches of its transition
+// takes - are a gallop: the feet brought together and both off the ground each stride, the hips 12 - 13 cm
+// up and down. Nothing a soldier strafing with a rifle does; the motion matcher found them for an aimed
+// strafe. gallop_free_spans: the parts of a clip to keep - every flight (both feet off the ground for
+// `min_flight` frames or more, contacts as labelled) made while the root goes mostly sideways (its
+// sideways speed in its own frame over `min_side_speed` and over its forward speed) is cut out with
+// `margin` seconds round it; the pieces left shorter than `min_keep` seconds are dropped. One span
+// [0, frames) = no gallop. sub_clip: frames [first, end) of a clip, its travel starting at the origin.
+struct GallopParams {
+    float min_side_speed = 0.6f;    // m/s
+    int   min_flight = 2;           // frames
+    float margin = 0.35f;           // seconds
+    float min_keep = 1.0f;          // seconds
+};
+std::vector<std::pair<int, int>> gallop_free_spans(const SkeletonDef& s, const RawClip& c, const GallopParams& p = {});
+RawClip sub_clip(const RawClip& c, int first, int end);
+
 struct ClipReport {
     bool        ok = true;
     std::string errors;           // what makes the clip unusable

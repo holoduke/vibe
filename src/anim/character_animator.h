@@ -28,6 +28,7 @@
 #include "anim/inertializer.h"
 #include "anim/motion_matcher.h"
 #include "anim/person_style.h"
+#include "anim/posture.h"
 #include "anim/runtime.h"
 #include "game/physics.h"
 
@@ -144,7 +145,8 @@ struct AnimTuning {
     float stride_leg = 0.90f;                          // ... and is lifted off the ground where the leg would be longer than this share
     float stride_drop = 0.04f, max_stride_drop = 0.10f;// metres the hips come down per unit of extra stride, and at most
     float max_orient_warp = 1.45f;       // radians the legs may turn away from the capture's travel direction
-    float strafe_run_speed = 3.2f;       // (was 5.5 with the old 8 m/s run) m/s: faster than this sideways, the legs run forward turned to the side (no sidestep)
+    float max_hips_warp = 1.05f;         // radians of it the hips and legs take (60 degrees: a human twist under the chest); the feet step the rest (2026-12-02)
+    float strafe_run_speed = 2.0f;       // (3.2 until 2026-12-02, when the sideways gallops left the capture: its sidestep tops out at 1.2; was 5.5 with the old 8 m/s run) m/s: faster than this sideways, the legs run forward turned to the side (no sidestep)
     float lean_strength = 1.0f;          // 0 = none
     float accel_lean = 0.012f;           // radians per m/s^2 (turning at speed is an acceleration too)
     float speed_lean = 0.010f;           // radians per m/s, into the direction of travel
@@ -163,6 +165,16 @@ struct AnimTuning {
     float lod_halflife = 0.12f;          // seconds: a change of the level of detail (feet, fingers, life layers on or off) is carried over this fast
     float head_to_sights = 1.0f;         // seen from outside: the head leans to the stock (0 = stays upright)
     float chest_keep = 0.35f;            // share of the torso's lean away from its rest place that is kept (1 = all of it)
+    // POSTURE SEEN FROM OUTSIDE (2026-12-02, posture.h; everybody but the player's own first-person body):
+    //   the trunk's lean follows the pace (trunk_lean), not the take - the clip's slow lean is moved onto it,
+    //   its step-to-step rocking kept; the head is steadied (head_steady of its fast swing taken out while
+    //   moving); with a rifle in both hands the chest's twist from the facing is damped (carry_twist_damp) and
+    //   the rifle hanging at the ready or carried low takes the chest's swing (rifle_follow; aimed or fired: none).
+    bool  posture_tp = true;
+    TrunkLean trunk_lean{};
+    float head_steady = 0.65f, head_steady_tau = 0.25f;
+    float carry_twist_damp = 0.55f;
+    float rifle_follow = 0.8f, chest_swing_tau = 0.35f;
     float spine_pitch_share = 0.30f;     // share of the aim pitch taken by the spine (third person)
     float spine_pitch_share_fp = 0.10f;  // ... when seen from the character's own eyes
     float spine_aim_weights[3] = { 0.20f, 0.35f, 0.45f };   // how the aim's pitch (that share) and yaw are spread: lower spine, chest, upper chest
@@ -174,10 +186,14 @@ struct AnimTuning {
     float foot_lock_break_fast = 0.10f;  // metres a held foot may lag at 5.5 m/s and more (foot_lock_break below 2.5; between: in proportion) - a long hold at speed snapped the knee on release
     float foot_lock_max_accel = 1000.0f; // m/s^2: a hard start or stop lets go at once (2026-12-01: was 30 - the planted foot slid 2 - 3.6 m/s through a reversal; now held, and a recovery step when it falls too far behind)
     float foot_lock_break = 0.22f;       // metres a held foot may lag before it is let go
+    float lock_reach = 0.65f;            // share of the leg's length a held foot may be from its hip (across the ground) before it is let go (0 = no limit)
+    float pivot_step_min = 0.06f;        // metres: recover_step_min through such a pivot
+    float pivot_warp_rate = 9.0f;
+    float pivot_break = 0.45f, pivot_accel = 8.0f;    // metres a planted foot is held while the body accelerates harder than pivot_accel m/s^2 (fully at twice it): the plant of a change of direction
     float foot_release_halflife = 0.09f; // seconds: a foot let go eases back to where the pose has it
     float recover_step_min = 0.20f;      // metres: a held foot let go further than this from its place steps there (lifted), not slides
     float recover_step_time = 0.16f;     // seconds such a step takes
-    float lock_max_warp_rate = 6.0f;     // rad/s: the orientation warp swinging the legs faster than this lets a held foot go (2 until the recovery step)
+    float lock_max_warp_rate = 6.0f;     // rad/s (through a pivot - pivot_accel - up to pivot_warp_rate: at 6 a strafe flip at a run let both feet go and skated 1.1 m/s; 9 everywhere snapped a steady diagonal sprint's knee, 46 rad/s): the orientation warp swinging the legs faster than this lets a held foot go (2 until the recovery step)
     float foot_ground_range = 0.40f;     // metres up / down a foot follows the ground
     float land_dip = 0.022f;             // metres of pelvis dip per m/s of impact
     float max_land_dip = 0.14f;          // (0.28 while the feet went down with the hips - into the ground; the knees take it now)
@@ -541,6 +557,7 @@ private:
     float  prev_yaw_ = 0.0f, yaw_rate_ = 0.0f;
     glm::vec3 prev_vel_{0.0f}, accel_{0.0f};
     float  rate_ = 1.0f, stride_ = 1.0f, warp_ = 0.0f;
+    float  hips_warp_ = 0.0f, foot_warp_ = 0.0f;   // the orientation warp split: the hips' share (<= max_hips_warp) and the feet's rest
     float  pelvis_ik_target_ = 0.0f;    // the hips' ground offset last asked for by a standing foot
     float  pelvis_drop_ = 0.0f;         // metres the hips were lowered for a crouch or a landing this frame (feet() keeps the feet on the ground)
     float  warp_rate_ = 0.0f;           // radians a second the legs are being turned by the orientation warp (a held foot lets go while they swing)
@@ -552,6 +569,16 @@ private:
     float  head_pitch_ = 0.0f, line_pitch_ = 0.0f;     // ... where the head looks (radians, + up; from its rest frame) and the line of sight's pitch
     glm::quat rest_head_q_{1.0f, 0.0f, 0.0f, 0.0f};    // the head's model rotation in the rest pose (for head_pitch_)
     bool   rest_head_ok_ = false;
+    // posture seen from outside (posture.h): the joints' rest rotations in the model, the slow parts of the
+    // head's and the chest's turns, the chest's swing this frame (the rifle at the ready takes it), the clip's slow lean
+    std::vector<glm::quat> rest_model_q_;
+    glm::quat head_lp_{1.0f, 0.0f, 0.0f, 0.0f}, chest_lp_{1.0f, 0.0f, 0.0f, 0.0f}, chest_swing_{1.0f, 0.0f, 0.0f, 0.0f};
+    float  lean_lp_ = 0.0f;
+    bool   posture_init_ = false;
+    void   posture_steady(const CharacterAnimationInput& in);
+  public:
+    glm::quat chest_swing() const { return chest_swing_; }     // (tests)
+  private:
     float  level_s_ = 0.0f, level_v_ = 0.0f;           // the weapon brought level by a shot from the hip: a quick spring, no snap
     float  since_shot_ = 1e9f;           // seconds: a weapon fired from the hip stays level for a moment
     float  carry_w_ = 0.0f;              // the low carry, as it is now (eased)

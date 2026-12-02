@@ -123,11 +123,14 @@ bool build_runtime_clip(const SkeletonDef& s, const RawClip& c, const CompressPa
 }
 
 std::vector<Style100Source> default_style100_sources() {
+    // (2026-12-02: no SR takes. 100STYLE's "sideways run" is a GALLOP - the feet together and both off the
+    //  ground for a tenth of a second each stride, the hips 13 cm up and down: what an aimed strafe at 1.8 m/s
+    //  played. Sideways is the sidestep walk (SW) now, and faster than strafe_run_speed the run on legs turned.)
     return {
-        { "Neutral",     "FW,FR,BW,BR,SW,SR,ID,TR1,TR2,TR3", kTagLocomotion },
-        { "StartStop",   "FW,FR,BW,BR,SW,SR",                kTagLocomotion },
-        { "Rushed",      "FW,FR,BW,BR,SW,SR",                kTagLocomotion },      // the fastest takes of the set (to 2.6 m/s)
-        { "Crouched",    "FW,FR,BW,BR,SW,SR,ID,TR1,TR2,TR3", kTagCrouch },
+        { "Neutral",     "FW,FR,BW,BR,SW,ID,TR1,TR2,TR3", kTagLocomotion },
+        { "StartStop",   "FW,FR,BW,BR,SW",                kTagLocomotion | kTagTransition },
+        { "Rushed",      "FW,FR,BW,BR,SW",                kTagLocomotion },      // the fastest takes of the set (to 2.6 m/s)
+        { "Crouched",    "FW,FR,BW,BR,SW,ID,TR1,TR2,TR3", kTagCrouch },
         { "TwoFootJump", "FW,FR,BW,SW,ID",                   kTagJump },
     };
 }
@@ -186,6 +189,23 @@ bool cook_style100(const std::string& dir, const SkeletonDef& skel, const std::v
             clip.info.provenance = "100STYLE " + file + " frames " + c0 + ".." + c1;
             clip.info.licence = "CC BY 4.0 - 100STYLE dataset, Ian Mason, Sebastian Starke, Taku Komura";
             relabel_contacts_strict(skel, clip);          // (2026-12-01: feet that really stand - raw_clip.h)
+            // (2026-12-02: the sideways gallops cut out of the standing and crouched locomotion - raw_clip.h
+            //  gallop_free_spans; what is left of a take goes in as pieces <name>_p<k>)
+            std::vector<RawClip> pieces;
+            if ((src.tags & (kTagLocomotion | kTagCrouch)) != 0) {
+                const auto spans = gallop_free_spans(skel, clip);
+                if (spans.size() == 1 && spans[0].first == 0 && spans[0].second == clip.frames) pieces.push_back(std::move(clip));
+                else {
+                    if (log) log(clip.info.name + ": sideways gallops cut out, " + std::to_string(spans.size()) + " piece(s) kept");
+                    for (size_t k = 0; k < spans.size(); ++k) {
+                        RawClip pc = sub_clip(clip, spans[k].first, spans[k].second);
+                        pc.info.name = clip.info.name + "_p" + std::to_string(k);
+                        pc.info.provenance = "100STYLE " + file + " frames " + std::to_string(first + spans[k].first) + ".." + std::to_string(first + spans[k].second - 1) + " (of " + c0 + ".." + c1 + ")";
+                        pieces.push_back(std::move(pc));
+                    }
+                }
+            } else pieces.push_back(std::move(clip));
+            for (RawClip& clip : pieces) {
             const ClipReport rep = validate_clip(skel, clip);
             if (!rep.ok) return fail(clip.info.name + ": " + rep.errors);
             std::vector<uint8_t> blob;
@@ -202,6 +222,7 @@ bool cook_style100(const std::string& dir, const SkeletonDef& skel, const std::v
             asset.clip_blobs.push_back(std::move(blob));
             cooked.raw.push_back(std::move(clip));
             cooked.reports.push_back(rep);
+            }
         }
     }
     if (asset.clips.empty()) return fail("no clips were imported");
@@ -215,7 +236,7 @@ std::vector<TakeSource> default_cmu_sources(bool with_reversed) {
     for (const char* id : { "09_01", "09_02", "09_03", "09_04", "09_05", "09_06", "09_07", "09_08", "09_09", "09_10", "09_11" }) add(id);   // run, 3.2 - 3.4 m/s
     for (const char* id : { "16_35", "16_36", "16_45", "16_46", "16_55", "16_56" }) add(id);                                                // jog 2.6, run 3.4 - 4.0
     for (const char* id : { "16_37", "16_39", "16_48", "16_49" }) add(id);                                                                    // veering left / right
-    for (const char* id : { "16_08", "16_57" }) add(id);                                                                                      // run to a sudden stop
+    for (const char* id : { "16_08", "16_57" }) v.push_back({ std::string(id) + ".bvh", std::string("cmu_") + id, run | kTagTransition });  // run to a sudden stop
     for (const char* id : { "35_17", "35_18", "35_19", "35_20", "35_21", "35_22", "35_23", "35_24", "35_25", "35_26" }) add(id);            // run / jog, 3.0 - 3.4
     // Nobody captured a fast back-pedal. The steady runs played backward stand in for one: the
     // same steps, the body travelling the other way (a stretched 1.5 m/s back-pedal is the alternative).

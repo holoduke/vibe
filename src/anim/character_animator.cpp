@@ -137,7 +137,7 @@ void CharacterAnimator::reset() {
     muzzle_dir_ = glm::vec3(0.0f, 0.0f, -1.0f);
     accel_ = glm::vec3(0.0f);
     rate_ = stride_ = 1.0f;
-    warp_ = lean_roll_ = lean_roll_v_ = lean_pitch_ = lean_pitch_v_ = 0.0f;
+    warp_ = hips_warp_ = foot_warp_ = lean_roll_ = lean_roll_v_ = lean_pitch_ = lean_pitch_v_ = 0.0f;
     snap_axis_ = 0.0f;
     snap_on_ = strafe_run_ = false;
     flinch_pitch_ = flinch_pitch_v_ = flinch_roll_ = flinch_roll_v_ = 0.0f;
@@ -145,6 +145,7 @@ void CharacterAnimator::reset() {
     dip_ = dip_v_ = pelvis_ik_ = pelvis_ik_v_ = 0.0f;
     for (Lock& l : lock_) l = Lock{};
     legs_yaw_ = dyaw_ = still_t_ = 0.0f; legs_turning_ = false;
+    posture_init_ = false; chest_swing_ = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
     prev_pitch_ = pitch_rate_ = 0.0f;
     fp_sway_ = fp_sway_v_ = glm::vec2(0.0f); fp_lag_ = fp_lag_v_ = fp_hips_mean_ = glm::vec3(0.0f);
     fp_sprint_ = fp_sprint_v_ = fp_air_ = fp_air_v_ = 0.0f; fp_land_ = fp_land_v_ = 0.0f; fp_init_ = false; cam_bob_ = cam_bob_v_ = glm::vec4(0.0f); cam_contact_[0] = cam_contact_[1] = false;
@@ -263,6 +264,7 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
         yaw_rate_ = 0.0f;
         accel_ = glm::vec3(0.0f);
         for (Lock& l : lock_) l = Lock{};
+        posture_init_ = false;
         legs_yaw_ = 0.0f; legs_turning_ = false;
         prev_pitch_ = in.aim_pitch; pitch_rate_ = 0.0f; fp_init_ = false;
         // (2026-12-01: a body handed to somebody else - the NPC bodies are lent to whoever is nearest -
@@ -331,11 +333,12 @@ void CharacterAnimator::update(const CharacterAnimationInput& in) {
         air_.phase = (!in.grounded && !in.swimming) ? air_.phase : AirPhase::Ground;
         dbg_.mode = "culled";
         post_lod_ = 3;
+        posture_init_ = false;
         dbg_.update_ms = float(now_ms() - t0);
         return;
     }
 
-    if (in.seated || (in.action_clip >= 0 && in.action_clip < rt.num_clips())) { legs_yaw_ = 0.0f; legs_turning_ = false; }
+    if (in.seated || (in.action_clip >= 0 && in.action_clip < rt.num_clips())) { legs_yaw_ = 0.0f; legs_turning_ = false; posture_init_ = false; }
     if (in.seated) seated(in);
     else if (in.action_clip >= 0 && in.action_clip < rt.num_clips()) action(in);
     else {
@@ -926,9 +929,15 @@ const CharacterAnimationInput& in, glm::vec2 v_local, float speed, float yaw_rat
     const float e = 1.0f - std::exp(-dt * (speed < 0.5f && glm::length(wish) < 0.1f ? 30.0f : 10.0f));      // (stopping only: a start is as it was)
     rate_ += (rate_t - rate_) * e;
     stride_ += ((tuning.stride_warp ? stride_t : 1.0f) - stride_) * e;
-    const float warp_was = warp_;
+    const float warp_was = hips_warp_;
     warp_ += ((tuning.orient_warp ? warp_t : 0.0f) - warp_) * (1.0f - std::exp(-dt * 10.0f));
-    warp_rate_ = dt > 1e-4f ? (warp_ - warp_was) / dt : 0.0f;
+    // (2026-12-02) The hips and legs take the warp up to max_hips_warp; what is beyond it the FEET take
+    // (feet(): their offsets from the hips turned by foot_warp_, so they step along the way the body really
+    // goes - a crossover - while the hips stay within a human twist of the chest; was: the legs turned 83
+    // degrees under a chest kept on the aim)
+    hips_warp_ = std::clamp(warp_, -tuning.max_hips_warp, tuning.max_hips_warp);
+    foot_warp_ = warp_ - hips_warp_;
+    warp_rate_ = dt > 1e-4f ? (hips_warp_ - warp_was) / dt : 0.0f;
     dbg_.rate = rate_;
     dbg_.stride = stride_;
     dbg_.warp = warp_;
@@ -961,30 +970,36 @@ void CharacterAnimator::pelvis_and_warp(const CharacterAnimationInput& in, glm::
 
     // Orientation warp: hips and legs turn to the way the character really goes; the spine
     // turns back in three steps so the chest stays on the aim.
-    if (std::abs(warp_) > 1e-4f) {
-        const glm::quat w = quat_yaw(warp_);
+    if (std::abs(hips_warp_) > 1e-4f) {
+        const glm::quat w = quat_yaw(hips_warp_);
         pose_[size_t(hips)].t = glm::vec3((w * glm::vec3(pose_[size_t(hips)].t.x, 0.0f, pose_[size_t(hips)].t.z)).x, pose_[size_t(hips)].t.y,
                                           (w * glm::vec3(pose_[size_t(hips)].t.x, 0.0f, pose_[size_t(hips)].t.z)).z);
         rotate_in_model(hips, w);
-        const glm::quat back = quat_yaw(-warp_ / 3.0f);
+        const glm::quat back = quat_yaw(-hips_warp_ / 3.0f);
         for (Role r : { Role::Spine, Role::Spine1, Role::Spine2 }) rotate_in_model(rig[r], back);
     }
 
     // Lean: into acceleration (turning at speed included) and a little into the direction of
     // travel. Visual only; from the base of the spine up, so the feet stay where they are.
+    // (seen from outside the trunk's lean with the pace comes from trunk_lean below, and the lean spring is put on
+    //  AFTER the chest is brought over the feet - before, that step took 65 % of it straight out again)
+    const bool tp = tuning.posture_tp && !in.first_person && !in.swimming;
     float roll_t = 0.0f, pitch_t = 0.0f;
     if (tuning.lean_strength > 0.0f && !in.swimming) {
         const float g = airborne ? 0.4f : 1.0f;
         roll_t = -(a_local.x * tuning.accel_lean + v_local.x * tuning.speed_lean) * g;
-        pitch_t = (a_local.y * tuning.accel_lean + v_local.y * tuning.speed_lean) * g;
+        pitch_t = (a_local.y * tuning.accel_lean + (tp ? 0.0f : v_local.y * tuning.speed_lean)) * g;
         roll_t = std::clamp(roll_t * tuning.lean_strength, -tuning.max_lean, tuning.max_lean);
         pitch_t = std::clamp(pitch_t * tuning.lean_strength, -tuning.max_lean, tuning.max_lean);
     }
     if (in.swimming) pitch_t = -std::min(0.12f * speed, 0.7f);              // stretched out along the stroke
     spring_to(lean_roll_, lean_roll_v_, roll_t, 0.12f, dt);
     spring_to(lean_pitch_, lean_pitch_v_, pitch_t, 0.12f, dt);
-    if (std::abs(lean_roll_) + std::abs(lean_pitch_) > 1e-4f)
-        rotate_in_model(rig[Role::Spine], glm::angleAxis(lean_roll_, glm::vec3(0.0f, 0.0f, 1.0f)) * rot_x(lean_pitch_));
+    auto put_lean = [&] {
+        if (std::abs(lean_roll_) + std::abs(lean_pitch_) > 1e-4f)
+            rotate_in_model(rig[Role::Spine], glm::angleAxis(lean_roll_, glm::vec3(0.0f, 0.0f, 1.0f)) * rot_x(lean_pitch_));
+    };
+    if (!tp) put_lean();
     // The chest stays near its place over the feet. What is carried hangs in the view, which
     // does not lean: a captured run leans the torso far enough forward to put the shoulder on
     // the weapon's grip, and an arm with no room folds to nothing and flips. Most of the lean
@@ -999,8 +1014,25 @@ void CharacterAnimator::pelvis_and_warp(const CharacterAnimationInput& in, glm::
         const float ex = pn.x - sk.rest_pos[size_t(neck)].x;
         const float ez = pn.z - (sk.rest_pos[size_t(neck)].z + 0.10f * std::clamp(in.crouch, 0.0f, 1.0f));
         const float k = (1.0f - std::clamp(tuning.chest_keep, 0.0f, 1.0f)) / h;
-        rotate_in_model(base, glm::angleAxis(std::clamp(ex * k, -0.6f, 0.6f), glm::vec3(0.0f, 0.0f, 1.0f)) * rot_x(std::clamp(-ez * k, -0.6f, 0.6f)));
+        float fwd_turn = std::clamp(-ez * k, -0.6f, 0.6f);
+        if (tp) {
+            // THE LEAN OF THE PACE (posture.h): the clip's trunk lean (base of the spine -> neck, + forward) eased
+            // over 0.3 s, and that slow part moved onto trunk_lean_target - the takes lean 9 - 48 degrees at the
+            // same pace; the step-to-step rocking on top of it stays the capture's. Moving, on the ground, not crouched.
+            // (the trunk as seen: hips -> neck; turned at the base of the spine, which is above the hips - the
+            //  turn is scaled up by how much longer the whole line is than the part above that joint)
+            const glm::vec3 ph(model_[size_t(hips)][3]);
+            const float L = std::atan2(-(pn.z - ph.z), std::max(pn.y - ph.y, 0.05f));
+            const float gain = std::clamp(glm::length(pn - ph) / std::max(glm::length(pn - pb), 0.05f), 1.0f, 1.6f);
+            if (!posture_init_) lean_lp_ = L;
+            lean_lp_ += (L - lean_lp_) * (1.0f - std::exp(-dt / 0.3f));
+            const float w = airborne ? 0.0f : smooth01((speed - 0.3f) / 0.9f) * (1.0f - smooth01((in.crouch - 0.1f) / 0.4f));
+            const float want = (trunk_lean_target(tuning.trunk_lean, speed, -v_local.y) - lean_lp_) * gain;
+            fwd_turn = glm::mix(fwd_turn, std::clamp(-want, -0.8f, 0.8f), w);         // (rot_x(-a) leans forward by a)
+        }
+        rotate_in_model(base, glm::angleAxis(std::clamp(ex * k, -0.6f, 0.6f), glm::vec3(0.0f, 0.0f, 1.0f)) * rot_x(fwd_turn));
     }
+    if (tp) put_lean();
     dbg_.lean_roll = lean_roll_;
 
     dbg_.lean_pitch = lean_pitch_;
@@ -1062,8 +1094,49 @@ float CharacterAnimator::rnd() {
     return float(rng_ & 0xFFFFFFu) / float(0x1000000);
 }
 
+// POSTURE SEEN FROM OUTSIDE (posture.h), on the locomotion pose before the aim is put on it:
+//   the chest's twist under a rifle held in both hands - a captured run swings the shoulders 19 - 40
+//   degrees with free arms; holding a rifle a soldier keeps the chest on the way he faces: carry_twist_damp
+//   of its yaw from the facing is taken out (over the two upper spine joints);
+//   the chest's swing that is left (its fast part) is kept for arms(): the rifle at the ready moves with it;
+//   the head steadied: head_steady of its fast swing taken out while moving (the gaze stays level, as a
+//   runner's does - it was 1.2 - 1.5 rad/s rms at a run).
+void CharacterAnimator::posture_steady(const CharacterAnimationInput& in) {
+    const IAnimationRuntime& rt = *set_.runtime;
+    const Rig& rig = rt.rig();
+    const int s1 = rig[Role::Spine1], s2 = rig[Role::Spine2], head = rig[Role::Head];
+    if (s1 < 0 || s2 < 0 || head < 0) return;
+    if (rest_model_q_.size() != pose_.size()) {
+        std::vector<Transform> rp(pose_.size());
+        std::vector<glm::mat4> rm(model_.size());
+        rt.rest_pose(rp);
+        rt.local_to_model(*ctx_, rp, rm);
+        rest_model_q_.resize(rm.size());
+        for (size_t j = 0; j < rm.size(); ++j) rest_model_q_[j] = glm::normalize(glm::quat_cast(glm::mat3(rm[j])));
+    }
+    const float dt = std::clamp(in.dt, 0.0f, 0.1f);
+    const bool tp = tuning.posture_tp && !in.first_person && !in.swimming;
+    const float moving = smooth01((dbg_.speed - 0.3f) / 0.9f);
+    if (tp && held_ == HeldItem::Rifle && tuning.carry_twist_damp > 0.0f) {
+        const float yaw = yaw_of_turn(model_rotation(s2) * glm::inverse(rest_model_q_[size_t(s2)]));
+        const float k = std::clamp(tuning.carry_twist_damp, 0.0f, 1.0f) * smooth01(equip_t_) * (1.0f - smooth01(std::clamp(in.dying, 0.0f, 1.0f)));
+        const glm::quat q = quat_yaw(0.5f * k * yaw);            // (+ turns left: back toward the facing)
+        rotate_in_model(s1, q);
+        rotate_in_model(s2, q);
+    }
+    const glm::quat cd = glm::normalize(model_rotation(s2) * glm::inverse(rest_model_q_[size_t(s2)]));
+    const glm::quat hq = glm::normalize(model_rotation(head));
+    if (!posture_init_) { chest_lp_ = cd; head_lp_ = hq; }
+    chest_swing_ = high_pass(chest_lp_, cd, dt, tuning.chest_swing_tau);
+    const glm::quat hs = high_pass(head_lp_, hq, dt, tuning.head_steady_tau);
+    const float w = tp ? std::clamp(tuning.head_steady, 0.0f, 1.0f) * moving : 0.0f;
+    if (w > 1e-3f) rotate_in_model(head, turn_share(glm::inverse(hs), w));
+    posture_init_ = true;
+}
+
 void CharacterAnimator::upper_body(const CharacterAnimationInput& in) {
     const Rig& rig = set_.runtime->rig();
+    posture_steady(in);
     const bool crouch_clip = match_.frame >= 0 && (set_.db.range_of(uint32_t(match_.frame)).tags & kTagCrouch) != 0;
     const float pitch = std::clamp(in.aim_pitch, -tuning.aim_pitch_down, tuning.aim_pitch_up);
     const float share = in.first_person ? tuning.spine_pitch_share_fp : tuning.spine_pitch_share;
@@ -1307,6 +1380,10 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
         // leg can reach) instead of being dragged over it. Contact gets shorter and the step gets a
         // flight, which is what running faster is. The hips come down a little to lengthen it.
         glm::vec2 rel(t.x - hipP.x, t.z - hipP.z);
+        if (std::abs(foot_warp_) > 1e-4f) {           // (the warp beyond the hips': the feet step along the real way - lower_body)
+            const glm::vec3 r3 = quat_yaw(foot_warp_) * glm::vec3(rel.x, 0.0f, rel.y);
+            rel = glm::vec2(r3.x, r3.z);
+        }
         if (stride_ > 1.0f) {
             const int up = rig[side == 0 ? Role::LeftUpLeg : Role::RightUpLeg], lo = rig[side == 0 ? Role::LeftLeg : Role::RightLeg];
             const glm::vec3 pu = glm::vec3(model_[size_t(up)][3]) + glm::vec3(0.0f, pelvis_ik_, 0.0f);
@@ -1334,9 +1411,11 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
         // (on what it stands on, if that moves); let go, the difference eases away. Never in
         // the air, at speed, or through a hard start or stop: that would pull like rubber.
         Lock& lk = lock_[side];
+        // (a pivot: the body accelerating hard - see pivot_break below)
+        const float pivot = smooth01((accel - tuning.pivot_accel) / std::max(tuning.pivot_accel, 1e-3f));
         const bool want = full && tuning.foot_lock && cur_.contact[side] && on_ground && air_.phase == AirPhase::Ground &&
                           speed < tuning.foot_lock_max_speed && accel < tuning.foot_lock_max_accel &&
-                          std::abs(warp_rate_) < tuning.lock_max_warp_rate;
+                          std::abs(warp_rate_) < glm::mix(tuning.lock_max_warp_rate, std::max(tuning.pivot_warp_rate, tuning.lock_max_warp_rate), pivot);
         const glm::vec3 tw = in.position + model_to_world_vec(t, in.facing_yaw);
         // STEPS (standing: a turn in place, a shift of the stance): a held foot that has fallen
         // behind its place is not dragged there - it is lifted and set down at it, one foot at a
@@ -1364,14 +1443,30 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
             lk.off = lk.world - tw;
             lk.off.y = 0.0f;
             // (standing, a foot steps long before it would be let go: the far limit is for a push)
-            const float brk = standing && tuning.turn_in_place ? std::max(tuning.foot_lock_break, 0.40f)
-                            : glm::mix(tuning.foot_lock_break, tuning.foot_lock_break_fast, std::clamp((speed - 2.5f) / 3.0f, 0.0f, 1.0f));
-            if (!want || glm::length(lk.off) > brk) {
+            const float brk0 = standing && tuning.turn_in_place ? std::max(tuning.foot_lock_break, 0.40f)
+                             : glm::mix(tuning.foot_lock_break, tuning.foot_lock_break_fast, std::clamp((speed - 2.5f) / 3.0f, 0.0f, 1.0f));
+            // (2026-12-02) THE PLANT OF A CHANGE OF DIRECTION: while the body is turned round hard (a strafe flip,
+            // a reversal, a cut at a run) the foot on the ground is the one it pushes off from - held up to
+            // pivot_break instead of the short break of a steady gait, then a recovery step if still far behind.
+            const float brk = std::max(brk0, tuning.pivot_break * pivot);
+            // (and a held foot goes no further from its hip than a leg reaches: held past it the knee snapped
+            //  straight and round - 86 rad/s through a sprint reversal, vibe_animbench moves)
+            bool overreach = false;
+            if (tuning.lock_reach > 0.0f) {
+                const int up = rig[side == 0 ? Role::LeftUpLeg : Role::RightUpLeg], lo = rig[side == 0 ? Role::LeftLeg : Role::RightLeg];
+                const glm::vec3 pu = glm::vec3(model_[size_t(up)][3]);
+                const float leg = glm::length(glm::vec3(model_[size_t(lo)][3]) - pu) + glm::length(base - glm::vec3(model_[size_t(lo)][3]));
+                const glm::vec3 held = t + world_to_model_vec(lk.off, in.facing_yaw);
+                overreach = glm::length(glm::vec2(held.x - pu.x, held.z - pu.z)) > tuning.lock_reach * leg;
+            }
+            if (!want || glm::length(lk.off) > brk || overreach) {
                 lk.on = false; lk.broken = want && speed < 0.2f;     // (moving: taken up again at once - or the recovery step below)
                 // RECOVERY STEP (2026-12-01): a held foot let go far from where the pose has it (a clip
                 // switch, a hard stop or reversal) is lifted and set down there, not slid over the ground
                 // (the release spring dragged it at up to 6 m/s through a stop).
-                if (full && on_ground && cur_.contact[side] && glm::length(lk.off) > tuning.recover_step_min) {
+                // (through a pivot even a short lag is stepped out: let slide back, it showed as 2 m/s skates)
+                const float rmin = glm::mix(tuning.recover_step_min, tuning.pivot_step_min, pivot);
+                if (full && on_ground && cur_.contact[side] && glm::length(lk.off) > rmin) {
                     lk.step = 0.0f; lk.step_from = lk.off; lk.quick = true; lk.broken = false;
                 }
             }
@@ -1587,6 +1682,16 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
         // (where the butt is without the recoil: the kick still drives the weapon back from there)
         const glm::vec3 butt(V * offset_for(0.0f) * glm::vec4(weapon.butt, 1.0f));
         W[3] += glm::vec4(anchor - butt, 0.0f);
+        // (2026-12-02) ... and it moves with the chest: the chest's swing of the gait (posture_steady) turns
+        // it about its butt - rifle_follow of it while it hangs at the ready or is carried low; none aimed or
+        // fired from the hip (on the aim, as before). It hung fixed in the view's
+        // direction while the chest swung 19 - 40 degrees under it: a rifle floating, the arms absorbing all.
+        if (tuning.posture_tp && tuning.rifle_follow > 0.0f && posture_init_) {
+            const float f = tuning.rifle_follow * std::max(sunk, carry) * (1.0f - lowered);
+            if (f > 1e-3f) {
+                W = about(glm::vec3(W * glm::vec4(weapon.butt, 1.0f)), turn_share(chest_swing_, f)) * W;
+            }
+        }
         off = glm::inverse(V) * W;
     }
     // The tablet likewise: seen from outside it is held in front of the chest, not at the eye.
