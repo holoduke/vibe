@@ -108,12 +108,13 @@ inline thread_local bool t_off = false;        // (and without the airfield at a
 //  file with the claims - tests/test_world_places.cpp holds the two to each other meanwhile.)
 // Where the floors of the buildings, the guard house and the road's mouth on the coast road
 // stand (x0, z0, x1, z1; tools/airfield/make_airfield.py's "nograss" rectangles - keep in step).
-constexpr int kFloorsN = 4;
+constexpr int kFloorsN = 5;
 constexpr float kFloors[kFloorsN][4] = {
     { 1137.0f, -618.0f, 1219.0f, -572.0f },    // the hangar
     { 1349.0f, -515.0f, 1431.0f, -486.0f },    // the operations building, its steps
     { 1432.0f, -422.0f, 1449.0f, -409.0f },    // the guard house and the sandbag post
     { 1503.0f, -441.0f, 1530.0f, -419.0f },    // the road's last stretch and its mouth on the coast road
+    { 1519.0f, -444.5f, 1528.5f, -436.0f },    // the mouth's north corner (airfield.cpp: rounded, 6 m; the south one lies in the rectangle above)
 };
 // NO GRASS: on the paving and 1.2 m round it, and under the floors. THE one rule every kind of
 // grass and small plant reads at the airfield: the home tile's lawn mask (terrain_textures.cpp),

@@ -397,7 +397,7 @@ void VulkanEngine::airfield_init() {
         game::MeshGroup asph{ "a_asph", {} }, paint{ "a_paint_w", {} };
         const int n = std::max(2, int((x1 - x0) / 0.5f));
         const float zs[5] = { -436.0f, -433.0f, -430.0f, -427.0f, -424.0f };
-        auto off = [&](float x) { return 0.005f + 0.035f * glm::clamp((x1 - x) / 0.8f, 0.0f, 1.0f); };
+        auto off = [&](float) { return 0.04f; };       // (it goes down to the coast road at the mouth's end, below)
         auto V = [](game::LevelMesh& m, glm::vec3 p) { m.verts.push_back({ p, glm::vec3(0.0f, 1.0f, 0.0f), p.x, p.z }); return uint32_t(m.verts.size() - 1); };
         std::vector<uint32_t> prev;
         for (int i = 0; i <= n; ++i) {
@@ -414,7 +414,10 @@ void VulkanEngine::airfield_init() {
             prev = row;
             // the edge lines, 15 cm wide, 30 cm in
             for (float ze : { -435.7f, -424.45f }) {
-                const uint32_t a = V(paint.mesh, glm::vec3(x, gy(x, ze) + off(x) + 0.008f, ze)), b = V(paint.mesh, glm::vec3(x, gy(x, ze + 0.15f) + off(x) + 0.008f, ze + 0.15f));
+                // (on the asphalt as it is meshed - a column every 3 m across - not on the ground under it)
+                const int kz = ze < -430.0f ? 0 : 3;
+                auto on = [&](float z) { return glm::mix(gy(x, zs[kz]), gy(x, zs[kz + 1]), (z - zs[kz]) / 3.0f) + off(x) + 0.008f; };
+                const uint32_t a = V(paint.mesh, glm::vec3(x, on(ze), ze)), b = V(paint.mesh, glm::vec3(x, on(ze + 0.15f), ze + 0.15f));
                 if (i > 0) paint.mesh.idx.insert(paint.mesh.idx.end(), { a - 4, a - 3, b, a - 4, b, a });
                 (void)b;
             }
@@ -422,6 +425,78 @@ void VulkanEngine::airfield_init() {
         for (int i = 0; i < n; i += 4) {
             const float xa = x0 + (x1 - x0) * float(i) / float(n), xb = x0 + (x1 - x0) * float(std::min(i + 4, n)) / float(n);
             drive_pads_.push_back({ xa, -436.0f, xb, -424.0f, gy(xa, -430.0f) + off(xa), gy(xb, -430.0f) + off(xb) });
+        }
+        // THE MOUTH (2026-12-02, the owner: "make sure all exits are nice"): the same asphalt on over the
+        // junction's paving to the coast road's edge, its corners rounded (6 m), the edge lines round
+        // them, give-way dashes across the lane that leaves. The coast road's edge is found row by row.
+        {
+            const float R = 6.0f, zn = zs[0], zsd = zs[4];
+            auto edge_x = [&](float z) {
+                float dd = 0.0f, hh = 0.0f, ss = 0.0f;
+                for (float x = J.j.x - 12.0f; x < J.j.x; x += 0.1f)
+                    if (highway::nearest(x, z, 40.0f, dd, hh, ss) && dd < 5.4f) return x;
+                return J.j.x - 5.4f;
+            };
+            // (a corner's circle touches the access road's edge and the coast road's edge AS IT RUNS - it
+            //  crosses the mouth 14 degrees off square: c the centre, n the way to the coast road's edge,
+            //  tz where the circle touches it)
+            struct Corner { glm::vec2 c, n; float tz; };
+            auto corner = [&](float sd) {
+                Corner K;
+                const float cz = (sd < 0.0f ? zn : zsd) + sd * R;
+                const float k = 0.5f * (edge_x(cz + 1.0f) - edge_x(cz - 1.0f)), nm = std::sqrt(1.0f + k * k);
+                K.c = glm::vec2(edge_x(cz) - R * nm, cz);
+                K.n = glm::vec2(1.0f, -k) / nm;
+                K.tz = cz + R * K.n.y;
+                return K;
+            };
+            const Corner KN = corner(-1.0f), KS = corner(1.0f);
+            auto start_x = [&](float z) {
+                if (z < zn)  return KN.c.x + std::sqrt(std::max(0.0f, R * R - (z - KN.c.y) * (z - KN.c.y)));
+                if (z > zsd) return KS.c.x + std::sqrt(std::max(0.0f, R * R - (z - KS.c.y) * (z - KS.c.y)));
+                return x1;
+            };
+            auto lift = [&](float x, float xe) { return 0.005f + 0.035f * glm::clamp((xe - x) / 0.8f, 0.0f, 1.0f); };
+            const int M = 12;
+            std::vector<uint32_t> pr; bool pr_out = false;
+            const int rows = std::max(8, int((KS.tz - KN.tz) / 0.25f));
+            for (int ri = 0; ri <= rows; ++ri) {
+                const float z = glm::mix(KN.tz, KS.tz, float(ri) / float(rows));
+                const float xe = edge_x(z), xa = std::min(start_x(z), xe);
+                const bool out = z < zn - 0.01f || z > zsd + 0.01f;
+                std::vector<uint32_t> row;
+                for (int j = 0; j <= M; ++j) { const float x = glm::mix(xa, xe, float(j) / float(M)); row.push_back(V(asph.mesh, glm::vec3(x, gy(x, z) + lift(x, xe), z))); }
+                row.push_back(V(asph.mesh, glm::vec3(xa, gy(xa, z) - 0.35f, z)));      // (the rim down into the ground)
+                if (!pr.empty()) {
+                    for (int j = 0; j < M; ++j) asph.mesh.idx.insert(asph.mesh.idx.end(), { pr[size_t(j)], pr[size_t(j) + 1], row[size_t(j) + 1], pr[size_t(j)], row[size_t(j) + 1], row[size_t(j)] });
+                    if (out || pr_out) {
+                        const uint32_t a = pr[0], b = row[0], c = row[size_t(M) + 1], d = pr[size_t(M) + 1];
+                        asph.mesh.idx.insert(asph.mesh.idx.end(), { a, b, c, a, c, d, a, c, b, a, d, c });      // (seen from either side)
+                    }
+                }
+                pr = row; pr_out = out;
+            }
+            for (float sd : { -1.0f, 1.0f }) {
+                const Corner& K = sd < 0.0f ? KN : KS;
+                const float b0 = -sd * 1.5708f, b1 = std::atan2(K.n.y, K.n.x);      // (from the access road's edge round to the coast road's)
+                auto arc = [&](float t, float r) { const float a = glm::mix(b0, b1, t); return glm::vec2(K.c.x + r * std::cos(a), K.c.y + r * std::sin(a)); };
+                const int na = 16;
+                for (int i = 0; i + 1 < na; ++i) {
+                    const float a0 = float(i) / float(na), a1 = float(i + 1) / float(na);
+                    const glm::vec2 q[4] = { arc(a0, R + 0.30f), arc(a1, R + 0.30f), arc(a1, R + 0.45f), arc(a0, R + 0.45f) };
+                    uint32_t id[4];
+                    for (int k = 0; k < 4; ++k) id[k] = V(paint.mesh, glm::vec3(q[k].x, gy(q[k].x, q[k].y) + lift(q[k].x, edge_x(q[k].y)) + 0.008f, q[k].y));
+                    paint.mesh.idx.insert(paint.mesh.idx.end(), { id[0], id[1], id[2], id[0], id[2], id[3] });
+                }
+            }
+            const float xg = edge_x(-427.0f);
+            for (float z = -429.65f; z + 0.6f < zsd - 0.3f; z += 0.9f) {
+                uint32_t id[4]; int k = 0;
+                for (glm::vec2 q : { glm::vec2(xg - 1.7f, z), glm::vec2(xg - 1.7f, z + 0.6f), glm::vec2(xg - 1.2f, z + 0.6f), glm::vec2(xg - 1.2f, z) })
+                    id[k++] = V(paint.mesh, glm::vec3(q.x, gy(q.x, q.y) + lift(q.x, xg) + 0.008f, q.y));
+                paint.mesh.idx.insert(paint.mesh.idx.end(), { id[0], id[1], id[2], id[0], id[2], id[3] });
+            }
+            drive_pads_.push_back({ x1, zn, xg, zsd, gy(x1, -430.0f) + 0.04f, gy(xg, -430.0f) + 0.005f });
         }
         airfield::t_no_dip = false;
         // (the triangles face up: cross(b - a, c - a) along +y)
