@@ -13,8 +13,13 @@ Important: This engine was written by AI for humans. No code was (and never will
 
 ![A river valley from the air: the road along the river, a stream falling into it over two waterfalls, snow mountains behind](docs/screenshots/valley_waterfalls.jpg)
 
+![A road junction with traffic lights at dusk: queues of cars, the tower, its car park and the hospital behind](docs/screenshots/junction_dusk.jpg)
+
 | | |
 |---|---|
+| ![Dusk on the coast highway under lit clouds, a car coming with its headlights on](docs/screenshots/highway_dusk_clouds.jpg) | ![Traffic with headlights on the forest road at dusk, the tower above the trees](docs/screenshots/forest_road_traffic.jpg) |
+| ![A soldier in a car park at night, the lit tower and the hospital behind](docs/screenshots/car_park_night_soldier.jpg) | ![The car park at night from above: lamps, parked cars and one car's headlights](docs/screenshots/car_park_night_above.jpg) |
+| ![Cars at night on a country road, their headlights lighting the grass](docs/screenshots/headlights_night.jpg) | ![Sunset over the sea, roads and a lit bridge in the foreground](docs/screenshots/sunset_sea_roads.jpg) |
 | ![A waterfall in the hills, foam spreading over the pool below it](docs/screenshots/waterfall.jpg) | ![The river's mouth: surf on the beach, the bridge, the launch tower and the service station behind](docs/screenshots/river_mouth_surf.jpg) |
 | ![The river in its gorge from above, sand banks and stones, the road on the cliff](docs/screenshots/river_gorge.jpg) | ![The airfield in its valley between snow mountains, the runway and the hangars](docs/screenshots/airfield_mountains.jpg) |
 | ![The service station: pumps, parked cars and the diner](docs/screenshots/station_diner.jpg) | ![Inside a hangar: aircraft on their stands, the snow mountain outside](docs/screenshots/hangar.jpg) |
