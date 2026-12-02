@@ -274,7 +274,7 @@ void light_static_from_mesh(const game::LevelMesh& m, const std::string& name) {
             // (x 8 until 2026-12-02: the line of white tube round the station's canopy - 28 sprites - bleached
             //  the forecourt, the pumps and the columns to plain white at night and filled the air with glow.
             //  A sign colours what is near it; it is the lamps that light the place. VIBE_NEON_LIGHT=<x>.)
-            static const float kNeon = std::getenv("VIBE_NEON_LIGHT") ? float(std::atof(std::getenv("VIBE_NEON_LIGHT"))) : 0.35f;      // (at 1 the diner's red tube still turned its whole room red at night)
+            static const float kNeon = std::getenv("VIBE_NEON_LIGHT") ? float(std::atof(std::getenv("VIBE_NEON_LIGHT"))) : 0.22f;      // (at 1 the diner's red tube still turned its whole room red at night)
             L.col = m.emissive * (s.w * kNeon);
             L.reach = 20.0f; L.falloff = -2.0f; L.size = 0.4f;
         } else {

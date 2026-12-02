@@ -577,6 +577,11 @@ void VulkanEngine::destroy_descriptors() {
     scene_ubo_alloc_ = nullptr;
 }
 
+namespace {
+std::vector<glm::vec3> g_ceiling_lamps;      // the lamps of rooms and canopies (white light)
+const bool kWarmRooms = std::getenv("VIBE_WARM_ROOMS") != nullptr;      // =1: orange as before 2026-12-02
+}
+
 void VulkanEngine::update_scene_ubo() {
     // Per-frame: only update the UBO contents (memcpy to mapped buffer).
     // Descriptor set bindings are written once after init_rt().
@@ -636,6 +641,8 @@ void VulkanEngine::update_scene_ubo() {
             // lantern's 5 a room was bleached white at night once all its lamps shone (until 2026-12-01
             // the room lights of a neighbouring building pushed most of them out of their slots).
             static std::vector<char> indoor;
+            // (ROOM AND CANOPY LAMPS ARE WHITE, 2026-12-02: they shone a road lantern's sodium orange - a
+            //  diner and a forecourt at night were brown. g_ceiling_lamps: their places, for the mask below.)
             if (indoor.size() != lamp_lights_.size()) {
                 indoor.assign(lamp_lights_.size(), 0);
                 for (size_t i = 0; i < lamp_lights_.size(); ++i) {
@@ -649,9 +656,11 @@ void VulkanEngine::update_scene_ubo() {
                         if (p.x > s.lo.x && p.x < s.hi.x && p.z > s.lo.y && p.z < s.hi.y && p.y < s.top + 0.3f && p.y > s.top - 2.5f) indoor[i] = 2;
                     }
                 }
+                g_ceiling_lamps.clear();
+                for (size_t i = 0; i < lamp_lights_.size(); ++i) if (indoor[i]) g_ceiling_lamps.push_back(lamp_lights_[i]);
             }
-            static const float kIndoorLamp = std::getenv("VIBE_INDOOR_LAMP") ? float(std::atof(std::getenv("VIBE_INDOOR_LAMP"))) : 1.6f;
-            static const float kCanopyLamp = std::getenv("VIBE_CANOPY_LAMP") ? float(std::atof(std::getenv("VIBE_CANOPY_LAMP"))) : 1.2f;
+            static const float kIndoorLamp = std::getenv("VIBE_INDOOR_LAMP") ? float(std::atof(std::getenv("VIBE_INDOOR_LAMP"))) : (kWarmRooms ? 1.6f : 1.15f);
+            static const float kCanopyLamp = std::getenv("VIBE_CANOPY_LAMP") ? float(std::atof(std::getenv("VIBE_CANOPY_LAMP"))) : (kWarmRooms ? 1.2f : 0.9f);
             if (static int once = 0; !once++) { int nc = 0, ni = 0; for (char c : indoor) { nc += c == 2; ni += c == 1; } log::infof("[lamps] %zu lamps: %d under a canopy (%.2f), %d in rooms, night %.2f, lamp pick %d", lamp_lights_.size(), nc, double(kCanopyLamp), ni, double(night), light_port_pick_on(rt_.lp_lamp_pick) ? 1 : 0); }
             auto lamp_power = [&](size_t i) { return i >= lamp_lights_.size() ? 16.0f : indoor[i] == 2 ? kCanopyLamp : indoor[i] ? kIndoorLamp : 5.0f; };
             std::sort(order.begin(), order.end());
@@ -677,10 +686,13 @@ void VulkanEngine::update_scene_ubo() {
                 for (size_t k = 0; k < order.size() && k < kLampSlots; ++k)
                     data.lamp_lights[k] = glm::vec4(all_lamps[order[k].second], lamp_power(order[k].second) * night);      // (a street lamp hangs at 8 m: three times a lantern's light)
                 // (the rest go into the lighting ports' lamp list: light_port.cpp)
-                std::vector<glm::vec4> extra;
-                for (size_t k = kLampSlots; k < order.size(); ++k)
-                    extra.push_back(glm::vec4(all_lamps[order[k].second], lamp_power(order[k].second) * night));
+                std::vector<glm::vec4> extra, extra_w;
+                for (size_t k = kLampSlots; k < order.size(); ++k) {
+                    const size_t i = order[k].second;
+                    ((!kWarmRooms && i < indoor.size() && indoor[i]) ? extra_w : extra).push_back(glm::vec4(all_lamps[i], lamp_power(i) * night));
+                }
                 light_port_extra_lamps(extra.data(), extra.size());
+                if (!extra_w.empty()) light_port_add_lamps(extra_w.data(), extra_w.size(), true);
             }
         } else {
             lamp_map_slot_ = -1;
@@ -731,6 +743,11 @@ void VulkanEngine::update_scene_ubo() {
                     if (w > 0.0f) { put(k, glm::vec4(glm::vec3(af[k]), kRoom * af[k].w * w)); white |= 1u << k; }
                 }
             }
+            if (!kWarmRooms)
+                for (size_t k = 0; k < std::size(data.lamp_lights) && k < 32; ++k)
+                    if (data.lamp_lights[k].w > 0.0f)
+                        for (const glm::vec3& c : g_ceiling_lamps)
+                            if (glm::distance(c, glm::vec3(data.lamp_lights[k])) < 0.05f) { white |= 1u << k; break; }
             light_port_white_slots(white);
         }
         // The launch site's own lights, day and night: the lamp in the control house, and the
