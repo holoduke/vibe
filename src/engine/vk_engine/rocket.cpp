@@ -578,8 +578,49 @@ void VulkanEngine::place_parking() {
         // its middle line (dashes), an edge line each side
         for (float x = X1 + 2.0f; x + 3.0f < road_x - 2.0f; x += 9.0f)
             quad(paint, { x, top_at(x) + 0.012f, azc - 0.06f }, { x, top_at(x) + 0.012f, azc + 0.06f }, { x + 3.0f, top_at(x + 3.0f) + 0.012f, azc + 0.06f }, { x + 3.0f, top_at(x + 3.0f) + 0.012f, azc - 0.06f }, 1.0f);
-        for (float z : { az0 + 0.25f, az1 - 0.37f })
-            quad(paint, { X1, T + 0.012f, z }, { X1, T + 0.012f, z + 0.12f }, { road_x - 1.0f, top_at(road_x - 1.0f) + 0.012f, z + 0.12f }, { road_x - 1.0f, top_at(road_x - 1.0f) + 0.012f, z }, 1.0f);
+        // THE MOUTH on the coast road (the owner: "make sure all exits are nice"): the corners rounded (6 m), the
+        // edge lines round them, give-way dashes across the lane that leaves. The coast road's edge is found row
+        // by row - it does not cross the access road square.
+        {
+            const float R = 6.0f;
+            auto edge_x = [&](float z) {
+                float dd = 0.0f, hh = 0.0f, ss = 0.0f;
+                for (float x = road_x - 4.0f; x < road_x + 6.0f; x += 0.1f)
+                    if (highway::nearest(x, z, 40.0f, dd, hh, ss) && dd < 5.4f) return x;
+                return road_x;
+            };
+            auto top = [&](float x, float z) { return std::max(top_at(std::min(x, road_x)), world_ground_height(x, z, rt_.water_level, 9) + 0.05f); };
+            auto up = [&](game::LevelMesh& m, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, float tile) {
+                if (glm::cross(b - a, d - a).y < 0.0f) quad(m, a, d, c, b, tile); else quad(m, a, b, c, d, tile);
+            };
+            for (float sd : { -1.0f, 1.0f }) {                      // north, south
+                const float ze = sd < 0.0f ? az0 : az1;             // the access road's edge
+                const float xe = edge_x(ze + sd * R);
+                const glm::vec2 C(xe - R, ze + sd * R);
+                auto arc = [&](float a, float r) { return glm::vec2(C.x + r * std::sin(a), C.y - sd * r * std::cos(a)); };
+                const int n = 12;
+                for (int i = 0; i < n; ++i) {
+                    const float a0 = 1.5708f * float(i) / float(n), a1 = 1.5708f * float(i + 1) / float(n);
+                    const glm::vec2 p0 = arc(a0, R), p1 = arc(a1, R);
+                    const float e0 = std::max(edge_x(p0.y), p0.x), e1 = std::max(edge_x(p1.y), p1.x);
+                    up(asphalt, { p0.x, top(p0.x, p0.y), p0.y }, { p1.x, top(p1.x, p1.y), p1.y }, { e1, top(e1, p1.y), p1.y }, { e0, top(e0, p0.y), p0.y }, 3.0f);
+                    // (its rim down into the ground)
+                    quad(asphalt, { p0.x, top(p0.x, p0.y) - 0.6f, p0.y }, { p1.x, top(p1.x, p1.y) - 0.6f, p1.y }, { p1.x, top(p1.x, p1.y), p1.y }, { p0.x, top(p0.x, p0.y), p0.y }, 3.0f);
+                    quad(asphalt, { p1.x, top(p1.x, p1.y) - 0.6f, p1.y }, { p0.x, top(p0.x, p0.y) - 0.6f, p0.y }, { p0.x, top(p0.x, p0.y), p0.y }, { p1.x, top(p1.x, p1.y), p1.y }, 3.0f);
+                    // the edge line round the corner
+                    const glm::vec2 q0 = arc(a0, R + 0.25f), q1 = arc(a1, R + 0.25f), r0 = arc(a0, R + 0.37f), r1 = arc(a1, R + 0.37f);
+                    if (i < n - 1)
+                        up(paint, { q0.x, top(q0.x, q0.y) + 0.012f, q0.y }, { q1.x, top(q1.x, q1.y) + 0.012f, q1.y }, { r1.x, top(r1.x, r1.y) + 0.012f, r1.y }, { r0.x, top(r0.x, r0.y) + 0.012f, r0.y }, 1.0f);
+                }
+                home_grass_cuts_.push_back(glm::vec4(C.x - 0.4f, std::min(ze, C.y) - 0.4f, xe + 1.0f, std::max(ze, C.y) + 0.4f));
+                // the straight edge line, as far as the corner begins
+                const float z = sd < 0.0f ? az0 + 0.25f : az1 - 0.37f;
+                quad(paint, { X1, T + 0.012f, z }, { X1, T + 0.012f, z + 0.12f }, { C.x, top_at(C.x) + 0.012f, z + 0.12f }, { C.x, top_at(C.x) + 0.012f, z }, 1.0f);
+            }
+            // give way: broad dashes across the lane that leaves (the south one), 1.2 m short of the coast road
+            for (float z = azc + 0.35f; z + 0.6f < az1 - 0.3f; z += 0.9f)
+                quad(paint, { road_x - 1.7f, top_at(road_x - 1.7f) + 0.012f, z }, { road_x - 1.7f, top_at(road_x - 1.7f) + 0.012f, z + 0.6f }, { road_x - 1.2f, top_at(road_x - 1.2f) + 0.012f, z + 0.6f }, { road_x - 1.2f, top_at(road_x - 1.2f) + 0.012f, z }, 1.0f);
+        }
         // THE GATE: 50 m from the car park (70 m and more of road before it: a queue never reaches the coast road)
         const float gx = X1 + 50.0f;
         launch_gate_ = glm::vec3(gx, top_at(gx), azc);
