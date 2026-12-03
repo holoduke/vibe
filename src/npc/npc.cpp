@@ -2193,7 +2193,8 @@ struct World::Impl {
                 c.route_pass_t = 0.5f;
                 if (c.route_lat_to == 0.0f) {
                     if (h.hit && h.d < 60.0f && h.v_along < 3.0f && left > 30.0f) {
-                        const float cand[4] = { -lane, -2.0f * lane, verge, lane > 0.5f ? 0.0f : -verge };
+                        // (the verge first: past a long queue it keeps off the road, and it ends on the verge at the scene)
+                        const float cand[4] = { verge, -lane, -2.0f * lane, lane > 0.5f ? 0.0f : -verge };
                         for (float lat : cand) {
                             if (std::abs(lat) < 0.5f || !ground_ok(lat)) continue;
                             if (look_along(lat, 45.0f).hit) continue;
@@ -2202,7 +2203,8 @@ struct World::Impl {
                             break;
                         }
                     } else if (left < 45.0f && ground_ok(verge) && !look_along(verge, std::max(left, 8.0f)).hit) c.route_lat_to = verge;      // (at the scene it stands on the verge, clear of the lane)
-                } else if (left >= 45.0f && !look_along(0.0f, 28.0f).hit) c.route_lat_to = 0.0f;      // (its lane is free again)
+                } else if (left < 45.0f && c.route_lat_to != verge && ground_ok(verge) && !look_along(verge, std::max(left, 8.0f)).hit) c.route_lat_to = verge;      // (... also when it came up the middle past a queue: not left standing in the road)
+                else if (left >= 45.0f && !look_along(0.0f, 28.0f).hit) c.route_lat_to = 0.0f;      // (its lane is free again)
                 else if (h.hit && h.d < 12.0f && h.v_along < 0.5f && left > 30.0f) {
                     // (the strip it took has closed before it: another one, if there is)
                     const float cand[3] = { verge, -lane, -2.0f * lane };

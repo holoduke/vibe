@@ -194,6 +194,13 @@ struct Car {
     // whether its turn has been told.
     float back_left = 0.0f, q_look = 0.0f, last_t = 0.0f; int pass_fail = 0; bool back_fail = false, turn_said = false, fail_said = false;
     uint8_t hole_why = 0; glm::vec3 hole_first{0.0f};      // (the stuck log: what its last look at a hole said, and who was before it)
+    // BOXED IN AT A HOLE (step_drive): too near the hole to swing out and the queue behind it leaves no room to back -
+    // the cars behind go round the hole from where THEY stand (it is no car to wait for), and it backs when they have gone
+    bool boxed = false, round_said = false; glm::vec3 box_at{0.0f}; float box_hl = 0.0f, box_hw = 0.0f;
+    // (THE QUEUE MAKES ROOM: asked by the car before it to back up - back_left - it then stays put a moment; how long the
+    //  asker has been asking)
+    bool back_asked = false; float back_hold = 0.0f, back_wait = 0.0f;
+    bool at_hole = false;      // it stands at a hole, the head of its queue (the car behind keeps further back: room for it to back up)
     float block_t = 0.0f; bool turning = false, turn_rev = false, turn_blocked = false; float turn_adv = 0.0f;
     TurnRound turn; glm::vec2 turn_p{0.0f}, turn_d{0.0f, -1.0f}; float turn_half = 4.0f;
     std::shared_ptr<Path> turn_path; Phase turn_phase = Home; int turn_bay = -1;
@@ -815,6 +822,7 @@ struct Commute::Impl {
     }
     void start_path(Car& c, std::shared_ptr<Path> P, float s = 0.0f) {
         c.path = std::move(P); c.s = s; c.ev = 0; c.committed = false; c.stand = 0.0f; c.off_logged = c.wrong_logged = false; c.wrong_t = 0.0f;
+        c.boxed = false; c.round_said = false; c.back_left = 0.0f; c.back_fail = false; c.pass_fail = 0;
         while (c.ev < c.path->ev.size() && c.path->ev[c.ev].s_conf < s) ++c.ev;
         const glm::vec3 p0 = c.pos, r0 = c.rear; const float y0 = c.yaw;
         glm::vec2 d; c.pos = path_at(*c.path, s, &d);
@@ -1235,7 +1243,8 @@ struct Commute::Impl {
             if (left < 0.3f) vt = 0.0f;
         }
         const float v_path = vt;
-        if (c.dead || c.back_left > 0.0f) vt = 0.0f;
+        if (c.back_hold > 0.0f) c.back_hold -= dt;
+        if (c.dead || c.back_left > 0.0f || c.back_hold > 0.0f) vt = 0.0f;
         float first_along = 1e9f;      // (the nearest vehicle on its way that will move again: with one before it, it is not its turn at a hole)
         glm::vec3 first_at(0.0f);
         if (P.rev && c.yield_t > 0.0f) vt = 0.0f;      // (back into its bay for a moment: see BACKING OUT MAKES WAY)
@@ -1280,6 +1289,9 @@ struct Commute::Impl {
                     // (a wreck: it stops 9 m further back than behind a car that waits - room to pull out round it)
                     const bool wreck = !c.passing && !slow_pt && gap < 45.0f && stands_for_good(b);
                     if (wreck) gap -= b.hole ? 12.0f : 9.0f;      // (a hole: further still - the way round it is further out)
+                    // (ROOM BEHIND THE HEAD OF A QUEUE AT A HOLE: the car behind the one that stands at the hole keeps 7 m
+                    //  more - the head may have to back up before it can swing out)
+                    if (b.car >= 0 && cars[size_t(b.car)].at_hole && !c.passing) gap -= 7.0f;
                     glm::vec2 pd; path_at(P, c.s + along, &pd);
                     const float vl = std::max(0.0f, glm::dot(b.vel, P.rev ? -pd : pd));
                     const float v1 = follow(c, gap, vl);
@@ -1312,6 +1324,14 @@ struct Commute::Impl {
                 }
             }
         }
+        // BEHIND A CAR THAT IS BOXED IN AT A HOLE (2026-12-03, round 2 - the second look at ONE stuck car: it had been
+        // by the hole when the bomb fell, 2.5 m from where a car stops for a hole; the queue closed up behind it; it
+        // could not back for room nor swing out from there, and - being no wreck - nobody went round it: 30 cars stood).
+        // ROOM FOR THE HEAD TO BACK UP: the car behind the head of a queue at a hole keeps 7 m more (at_hole, above).
+        // (Tried in the game and thrown out, both worse than the fault: letting the cars behind go round the boxed car
+        //  from where they stood - seven at once on the grass, each in the other's way; and asking the queue to back up
+        //  car by car - the whole queue stood holding for one another.)
+        c.at_hole = held_hole && held_wreck && !c.passing && !P.rev;
         // A SIREN (npc/vehicle_space.h): an emergency vehicle behind it on its way, or coming toward it - over to
         // the right (c.yl) and slowly, stopped once it is close and the car is over; then on again. (Not backing
         // out of a bay, nor where the path is slow: the car park.) It does not STOP while it is still in the siren's
@@ -1338,7 +1358,10 @@ struct Commute::Impl {
         // drives round at 5 m/s; past it (4 m clear) it comes back to its line. Not free: it waits 12 m short of
         // the wreck and looks again, twice a second. The guard stays what it is: it touches nothing on the way.
         if (c.passing) {
-            if (c.s > c.pass_end || P.rev) c.passing = false;
+            if (c.s > c.pass_end || P.rev) {
+                c.passing = false;
+                if (c.pass_hole && !P.rev) { c.boxed = false; c.round_said = false; c.pass_fail = 0; for (HoleGate& G : gates) if (glm::distance(xz(G.p), xz(c.pos)) < 80.0f) { ++G.passed; break; } }      // (round it)
+            }
             else { yl_to = c.pass_yl; vt = std::min(vt, std::abs(c.yl - c.pass_yl) > 0.5f ? (c.pass_hole ? 1.5f : 3.0f) : (c.pass_hole ? kHoleSpeed : 5.0f)); }
         } else if (space && !c.dead && !P.rev && held_wreck && v_path > 2.5f && (c.stand > 3.0f || !fallen_at(held_at))) {
             c.pass_look -= dt;
@@ -1357,9 +1380,15 @@ struct Commute::Impl {
                         const int gi = glm::dot(gd, G.dir) >= 0.0f ? 0 : 1;
                         bool busy = false;
                         PassRound pr;
-                        if (first_along > held_along - 1.0f && G.hold[gi] <= 0.0f) pr = pass_round(0.0f, hw, l, held_hw, 3.6f, kOffRoad - 1.9f, kHoleClear, [&](float off) {
+                        // (2026-12-03, later the same day - measured in the game and taken back: "only the car with nobody
+                        //  before it goes round, a file follows it in the strip". With ONE car boxed in at the hole's edge
+                        //  everybody behind it was "not first" and stood: 11 cars round in four minutes where 107 had gone
+                        //  before. So: whoever is held by the hole and finds the strip free goes, as before; what is new
+                        //  stays - the directions take turns at a shared strip, a car too near backs up for room, the car
+                        //  behind the head keeps 7 m more, a way round that makes no way is begun again, not turned from.)
+                        if (G.hold[gi] <= 0.0f) pr = pass_round(0.0f, hw, l, held_hw, 3.6f, kOffRoad - 1.9f, kHoleClear, [&](float off) {
                             bool mv = false;
-                            if (!strip_free(c, off, len, hw, true, &mv)) { if (mv) busy = true; return false; }
+                            if (!strip_free(c, off, len, hw, false, &mv)) { if (mv) busy = true; return false; }
                             if (solid)
                                 for (float a2 = 0.0f; a2 <= len; a2 += 4.0f) {
                                     glm::vec2 d; const glm::vec3 q = path_at(P, std::min(c.s + a2, P.len), &d) + glm::vec3(-d.y, 0.0f, d.x) * off;
@@ -1369,8 +1398,9 @@ struct Commute::Impl {
                         }, true);
                         // (room to swing out: from its nose to the hole's edge. Too near - it came up behind one that
                         //  went round - it backs up first, as far as the car behind lets it)
-                        const float room = held_along - held_hl - hl, room_need = 0.8f * std::abs(pr.lat) + 2.0f;
-                        c.hole_why = !(first_along > held_along - 1.0f) ? 1 : G.hold[gi] > 0.0f ? 2 : !pr.ok ? (busy ? 3 : 4) : (room < room_need && !c.back_fail) ? 5 : 6;
+                        const float room = held_along - held_hl - hl, room_need = 0.7f * std::abs(pr.lat) + 2.0f;
+                        c.box_at = held_at; c.box_hl = held_hl; c.box_hw = held_hw;
+                        c.hole_why = G.hold[gi] > 0.0f ? 2 : !pr.ok ? (busy ? 3 : 4) : (room < room_need && !c.back_fail) ? 5 : 6;
                         c.hole_first = first_at;
                         if (!pr.ok && busy) G.want[gi] = 3.0f;
                         // (no strip at all - not one that is merely taken: time toward "the road is closed here")
@@ -1379,13 +1409,27 @@ struct Commute::Impl {
                         else if (pr.ok && std::abs(pr.lat) > 0.05f) {
                             c.block_t = 0.0f; c.back_fail = false;
                             if (G.last == gi) ++G.run; else { G.last = gi; G.run = 1; }
-                            ++G.passed;
                             if (G.run >= kHoleRun && G.want[1 - gi] > 0.0f) { G.hold[gi] = 8.0f; G.run = 0; }
                             c.passing = true; c.pass_hole = true; c.pass_yl = pr.lat; c.pass_end = c.s + len;
-                            char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d goes round a hole at (%.0f, %.0f): %.1f m %s of its line%s", k, double(held_at.x), double(held_at.z), double(std::abs(pr.lat)), pr.lat < 0.0f ? "left" : "right", pr.off_road ? ", off the asphalt" : "");
-                            log << b << '\n';
+                            if (!c.round_said) {      // (told once: begun again after it made no way, it is the same way round)
+                                c.round_said = true;
+                                char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d goes round a hole at (%.0f, %.0f): %.1f m %s of its line%s", k, double(held_at.x), double(held_at.z), double(std::abs(pr.lat)), pr.lat < 0.0f ? "left" : "right", pr.off_road ? ", off the asphalt" : "");
+                                log << b << '\n';
+                            }
                         }
                     } else
+                    {
+                    // (a wreck with no side to pass on - none that is merely taken by something that moves: time toward
+                    //  "the road is closed here", as at a hole)
+                    bool any = false, mover = false;
+                    for (float side : { -1.0f, 1.0f }) {
+                        const float off = l + side * (held_hw + hw + 0.8f);
+                        bool mv = false;
+                        if (std::abs(off) <= 5.0f && strip_free(c, off, len, hw, false, &mv)) any = true;
+                        mover = mover || mv;
+                    }
+                    if (!any && !mover && first_along > held_along - 1.0f && c.block_t >= 0.0f) c.block_t += 0.5f;
+                    }
                     for (float side : { -1.0f, 1.0f }) {
                         const float off = l + side * (held_hw + hw + 0.8f);
                         if (std::abs(off) > 5.0f || !strip_free(c, off, len, hw)) continue;
@@ -1418,7 +1462,11 @@ struct Commute::Impl {
         if (space && !c.dead && !P.rev && c.v < 0.2f && v_path > 2.5f && held_wreck && !c.passing) {
             // (at a hole the time counts only while no strip exists at all - see the look above; a strip that is taken
             //  by those who go round the other way is a wait, not a closed road)
-            if (c.block_t >= 0.0f) { if (!held_hole) c.block_t += dt; } else c.block_t = std::min(0.0f, c.block_t + dt);
+            // (the same for a wreck: only the looks that found no side at all count)
+            if (c.block_t < 0.0f) c.block_t = std::min(0.0f, c.block_t + dt);
+            // (... or its way round has failed three times: for ITS way there is none. Seen at the crater by the tower's
+            //  junction: the cars that turn in there go round "11 m right of their line", a line that bends across the
+            //  hole - the guard refuses them every time, and without this the one car held everybody for good.)
             if (c.block_t > kTurnAfter || c.pass_fail >= 3) note_block(c, held_at);
         } else if (!held_wreck && c.block_t > 0.0f) c.block_t = std::max(0.0f, c.block_t - 2.0f * dt);
         else if (c.block_t < 0.0f) c.block_t = std::min(0.0f, c.block_t + dt);
@@ -1540,12 +1588,14 @@ struct Commute::Impl {
             if (ds > 1e-4f && c.v < 0.3f) {
                 glm::vec2 d; const glm::vec3 bp = path_at(P, c.s - ds, &d);
                 const float by = yaw_of(d);
-                if (space->may_move(vs_box(key_of(c), bp, by, kCarKind[car_kind(c.look)].half_l * kVsBodyL, kCarKind[car_kind(c.look)].half_w * kVsBodyW, 0.0f))) {
+                uint32_t blk = 0;
+                if (space->may_move(vs_box(key_of(c), bp, by, kCarKind[car_kind(c.look)].half_l * kVsBodyL, kCarKind[car_kind(c.look)].half_w * kVsBodyW, 0.0f), &blk)) {
                     c.pos = bp; c.yaw = by; c.s -= ds; const glm::vec2 f = fwd_of(c.yaw); c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f); c.steer = 0.0f; c.v = 0.0f; c.yl = 0.0f;
-                    c.back_left -= ds; moved = true;
+                    c.back_left -= ds; moved = true; c.back_wait = 0.0f;
                 }
             } else if (c.v >= 0.3f) moved = true;      // (still rolling: it stops first)
-            if (!moved) { c.back_left = 0.0f; c.back_fail = true; }      // (no room behind: it goes round from where it is)
+            if (!moved) { c.back_left = 0.0f; c.back_wait = 0.0f; if (!c.back_asked) c.back_fail = true; c.back_asked = false; }      // (no room behind: it tries from where it is)
+            else if (c.back_left <= 0.0f) c.back_asked = false;
         }
         if (space && P.rev && c.yield_t > 0.0f) {
             c.yield_t -= dt;
