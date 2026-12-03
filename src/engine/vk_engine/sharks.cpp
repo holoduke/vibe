@@ -29,7 +29,7 @@
 // speed and the step's cost. VIBE_TEST_SHARK="dist[,turn,phase,jaw,kind,up]": one HELD in front of the
 // camera - dist metres ahead, heading turned by `turn` rad from the view (1.571: broadside, swimming to
 // the right), the tail beat's phase held at `phase` rad (negative: it beats on the spot), jaw 0..1,
-// kind 0 great white / 1 reef shark, `up` metres above the eye. VIBE_TEST_SHARK_PREY=1: the camera is
+// kind 0 great white / 1 reef shark, `up` metres above the eye (-100: at the surface, its fin out). VIBE_TEST_SHARK_PREY=1: the camera is
 // somebody in the water (also while flying). VIBE_TEST_SHARK_NEAR=<m>: they are made m .. 2 m metres
 // off instead of 110 .. 190. VIBE_TEST_SHARK_MOOD=surface: all of them swim with the fin out.
 #include "engine/vk_engine.h"
@@ -293,6 +293,11 @@ void VulkanEngine::sharks_tick(float dt) {
         const glm::vec3 f(std::sin(yaw) * std::cos(pt), std::sin(pt), -std::cos(yaw) * std::cos(pt));
         sk::Shark s = sk::make(S.world, int(v[4]), eye + f * v[0] + glm::vec3(0.0f, v[5], 0.0f), yaw + v[1]);
         s.mood = sk::Mood::Held;
+        if (v[5] <= -100.0f) {                      // (`up` -100: at the depth where the dorsal fin stands out of the water)
+            const float top = sea.top(sea.user, s.pos.x, s.pos.z);
+            if (top > -1e8f) s.pos.y = top - (sk::kFinTop - 0.35f) * sk::scale_of(s);
+        }
+        s.top = sea.top(sea.user, s.pos.x, s.pos.z);
         s.jaw = glm::clamp(v[3], 0.0f, 1.0f);
         s.beat = 0.6f;
         S.test_phase = v[2];
@@ -367,7 +372,7 @@ void VulkanEngine::sharks_tick(float dt) {
         sh.palette = body_push_rows(S.rows);
         // the fin through the surface: a ripple now and then where it cuts
         const float fin_y = s.pos.y + sk::kFinTop * sc * std::cos(s.roll);
-        if (sk::alive(s) && fin_y > s.top + 0.03f && s.mood != sk::Mood::Held) {
+        if (sk::alive(s) && fin_y > s.top + 0.03f) {
             sh.wake_t -= dt * (0.5f + s.speed);
             if (sh.wake_t <= 0.0f) {
                 sh.wake_t = 1.1f;

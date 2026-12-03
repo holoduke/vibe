@@ -22,7 +22,7 @@ vec3 shark_skin(vec2 uv, vec3 tint) {
     float part = floor(uv.y * 0.5 + 1e-4);
     float v = clamp(uv.y - 2.0 * part, 0.0, 1.0);
     float z = uv.x * 4.6;
-    const vec3 back = vec3(0.205, 0.222, 0.250), ridge = vec3(0.125, 0.136, 0.158), belly = vec3(0.74, 0.74, 0.72);
+    const vec3 back = vec3(0.150, 0.164, 0.188), ridge = vec3(0.090, 0.099, 0.116), belly = vec3(0.74, 0.74, 0.72);
     vec3 col;
     float rough = 0.4;
     if (part < 0.5) {
@@ -59,7 +59,7 @@ vec3 shark_skin(vec2 uv, vec3 tint) {
         rough = mix(0.44, 0.36, dark);
     } else if (part < 1.5) {
         // A FIN: the back's grey or the belly's white as the model says, darker toward its edge
-        col = mix(belly * 0.92, back * 0.82, smoothstep(0.25, 0.75, v)) * (0.88 + 0.24 * sk_fbm(vec2(z * 6.0, v * 3.0 + 5.0)));
+        col = mix(belly * 0.92, back * 0.66, smoothstep(0.25, 0.75, v)) * (0.88 + 0.24 * sk_fbm(vec2(z * 6.0, v * 3.0 + 5.0)));
         rough = 0.40;
     } else if (part < 2.5) {
         col = vec3(0.010, 0.011, 0.013);            // the eye: black, wet
