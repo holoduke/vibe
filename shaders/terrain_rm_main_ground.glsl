@@ -459,6 +459,18 @@
     // its edge and out to 8 m. The surface's relief comes from the scans' normal maps.
     float hw_verge = 0.0, hw_d = 0.0, hw_s = 0.0, hw_lod = 0.0, hw_hgt = 0.5, hw_wk = 1.0, hw_ad = 64.0;
     float hw_dirt = 0.0;                // a DIRT road (highway.h kDirtK, the quarry's haul road): no asphalt - gravel and earth from edge to edge
+    // [road 2026-12-03] THE ROADSIDE and THE DIRT ROAD (the owner: "improve roadside dirt", "the road from highway
+    // to mining is not a dirt road. make it"). What the lines below work out, and terrain_rm_main_light.glsl colours:
+    //   hw_vout   the verge's outer edge here, in the road's measure - it wanders (road_surface.h verge_edge is
+    //             the CPU's twin: the grass is cut by it - KEEP IN STEP)
+    //   hw_wear   where wheels have run off the asphalt's edge: a strip pressed dark and low, in stretches
+    //   hw_stone  single stones a few centimetres across lying on the shoulder (close by)
+    //   hw_tuft   the land's cover coming back through the gravel in tufts toward the outer edge
+    //   hw_dbody  a dirt road's body (the share of the pixel inside its loose edge)
+    //   hw_rut    its two wheel ruts, hw_hole the hollows in them (dark, low - the rain's puddles lie there:
+    //             the weather reads the height), hw_crg the grass on the crown between the ruts
+    float hw_vout = 8.0, hw_wear = 0.0, hw_stone = 0.0, hw_tuft = 0.0, hw_dbody = 0.0, hw_rut = 0.0, hw_hole = 0.0, hw_crg = 0.0, hw_spill = 0.0;
+    float hw_fringe = 0.0;              // just beyond the verge: the grass's blades are cut by a 1 m mask and begin thin - the ground under them is trodden and dull, not lawn
     vec2  hw_mk = vec2(1.0, 0.0);       // a junction's paint (rm_hw_jn_surface)
     RmAt  hw_at, gv_at;                 // the asphalt's and the gravel's layouts here (rm_at: anti-tiling)
     hw_at.n = 0; gv_at.n = 0;
@@ -466,21 +478,29 @@
     if (rm_hw_in(pos.xz) && !RMDBG(4194304)) {
         hw_d = rm_hw_dh(pos.xz).x;
         hw_ad = rm_hw_ad(pos.xz, hw_d);         // (at a junction: the two roads' paving and the corners between them)
+        if (hw_ad < 11.0) {     // [road 2026-12-03] (no road within reach: none of its noise for the open land)
         float ad = hw_ad, aa = max(t * 0.002, 0.015);
         // The asphalt's edge is not a ruled line: it wanders a hand's width and has broken away in places.
         float edge = 5.5 + (tile_noise2(pos.xz, 0.45, vec2(0.0)) - 0.5) * 0.30 + (tile_noise2(pos.xz, 3.1, vec2(0.0)) - 0.5) * 0.12 * (1.0 - smoothstep(30.0, 80.0, t))
                          - 0.35 * smoothstep(0.72, 0.9, tile_noise2(pos.xz, 0.17, vec2(5.0)));
         hw_pave = 1.0 - smoothstep(edge - aa, edge + aa, ad);
-        hw_verge = 1.0 - smoothstep(6.8, 8.6, ad + (tile_noise2(pos.xz, 0.9, vec2(0.0)) - 0.5) * 1.6);
+        // [road 2026-12-03] the verge: no ruled line 8 m out - broad here, the grass up to the asphalt there
+        {
+            float va = tile_noise2(pos.xz, 0.11, vec2(13.0)), vb = tile_noise2(pos.xz, 0.37, vec2(29.0));
+            hw_vout = 6.2 + 3.0 * clamp(0.72 * va * va * (3.0 - 2.0 * va) + 0.28 * vb, 0.0, 1.0);
+        }
+        hw_verge = 1.0 - smoothstep(hw_vout - 1.1, hw_vout + 0.5, ad + (tile_noise2(pos.xz, 0.9, vec2(0.0)) - 0.5) * 1.2);
         // [bomb 2026-12-03] a bomb's crater in the road: the asphalt is gone in it and broken into slabs round it
         // (crater_road_left, terrain_rm_shading_helpers.glsl) - the paint with it, it lies on the paving.
         if (scene.crater_info.x > 0.5) { float cl = crater_road_left(pos.xz); hw_pave *= cl; hw_verge *= min(1.0, cl + (1.0 - crater_cover(pos.xz))) * (1.0 - crater_cover(pos.xz)); }
+        if (ad < hw_vout + 3.3 && hw_verge < 0.999) hw_fringe = 1.0 - smoothstep(hw_vout + 0.2, hw_vout + 0.5 + 1.3 / rm_hw_width(pos.xz), ad + (tile_noise2(pos.xz, 0.9, vec2(0.0)) - 0.5) * 1.2);
         if (hw_pave + hw_verge > 0.001) {
             hw_s = rm_hw_s(pos.xz);
             hw_wk = rm_hw_width(pos.xz);
-            hw_dirt = 1.0 - smoothstep(0.012, 0.024, abs(hw_wk - 0.47));
-            hw_pave *= 1.0 - hw_dirt;
             rm_hw_jn_surface(pos.xz, t, hw_d, hw_s, hw_wk, hw_mk);      // (at a junction: whose asphalt this is)
+            // (a dirt road: by its width class - or, at its mouth on a highway, by the junction's apron)
+            hw_dirt = g_hw_apron >= 0.0 ? 1.0 - g_hw_apron : 1.0 - smoothstep(0.012, 0.024, abs(hw_wk - 0.47));
+            hw_spill = g_hw_spill;
             float fp = t * 2.0 / max(scene.viewport.y, 1.0);
             hw_uv = pos.xz / TILE_CELL(2.6);
             hw_lod = log2(max(fp / TILE_CELL(2.6) * float(textureSize(u_albedo[kRmMatAsphalt], 0).x), 1.0));
@@ -496,11 +516,51 @@
                 float soft = 1.0 - smoothstep(edge - 0.07, edge + 0.07, ad);
                 hw_pave = mix(rm_height_blend(ng.a, 0.55 + 0.35 * na.a, soft), hw_pave, smoothstep(20.0, 45.0, t));
             }
+            // [road 2026-12-03] Gravel kicked up onto the asphalt's last hand's width, in patches - and at a dirt
+            // road's mouth the earth the lorries carry out (hw_spill): single stones, by the gravel's height.
+            if (t < 45.0) {
+                float sp = (1.0 - smoothstep(0.05, 0.50, edge - ad)) * smoothstep(0.50, 0.78, tile_noise2(pos.xz, 2.1, vec2(63.0)));
+                sp = max(sp, hw_spill * smoothstep(0.30, 0.72, tile_noise2(pos.xz, 1.3, vec2(27.0))));
+                hw_pave = min(hw_pave, 1.0 - sp * smoothstep(0.52, 0.70, ng.a) * (1.0 - smoothstep(20.0, 45.0, t)));
+            }
+            // A DIRT ROAD. (The asphalt was only taken away BEFORE the broken-edge blend above, which then put it
+            // back within 45 m of the eye: the haul road was asphalt with edge lines wherever one stood on it, and
+            // dirt only from afar - the owner's "is not a dirt road".) Its body ends in a loose edge, wider and
+            // rougher than a sheet of asphalt's; where it meets asphalt (the apron of its mouth) the earth lies ON
+            // the sheet, stones first.
+            if (hw_dirt > 0.001) {
+                if (t < 45.0 && hw_dirt < 0.999) hw_dirt = mix(rm_height_blend(0.30 + 0.45 * na.a, ng.a, hw_dirt), hw_dirt, smoothstep(20.0, 45.0, t));
+                float dedge = 5.5 + (tile_noise2(pos.xz, 0.45, vec2(0.0)) - 0.5) * 1.5 + (tile_noise2(pos.xz, 2.3, vec2(41.0)) - 0.5) * 0.6 * (1.0 - smoothstep(30.0, 80.0, t));
+                hw_dbody = hw_dirt * (1.0 - smoothstep(dedge - 0.8, dedge + 0.8, ad));
+                hw_pave *= 1.0 - hw_dirt;
+                if (hw_dbody > 0.001) {
+                    // (metres across, the ruts wandering together over some 14 m; nothing here is laid out along
+                    //  the road's metres - the mouth and the field count them differently)
+                    float x = hw_d * hw_wk + (tile_noise2(pos.xz, 0.07, vec2(9.0)) - 0.5) * 0.55;
+                    float rj = (tile_noise2(pos.xz, 0.9, vec2(3.0)) - 0.5) * 0.14;
+                    hw_rut = (1.0 - smoothstep(0.17, 0.52, abs(abs(x) - 0.95) + rj)) * mix(0.70, 1.0, tile_noise2(pos.xz, 0.05, vec2(71.0)));
+                    // (hollows: where a rut has worn through - half a metre to a metre long, wider than the rut)
+                    float hn = tile_noise2(pos.xz, 0.17, vec2(51.0)) * 0.70 + tile_noise2(pos.xz, 0.9, vec2(7.0)) * 0.30;
+                    hw_hole = (1.0 - smoothstep(0.30, 0.75, abs(abs(x) - 0.95))) * smoothstep(0.62, 0.69, hn);
+                    // (the crown's growth: tufts, not a band - a few hands across, in stretches)
+                    float cg = mix(tile_noise2(pos.xz, 2.6, vec2(8.0)) * 0.6 + tile_noise2(pos.xz, 7.0, vec2(21.0)) * 0.4, 0.5, smoothstep(25.0, 70.0, t));
+                    hw_crg = (1.0 - smoothstep(0.12, 0.50, abs(x))) * smoothstep(0.50, 0.72, tile_noise2(pos.xz, 0.09, vec2(33.0))) * smoothstep(0.44, 0.60, cg);
+                }
+            }
+            // The shoulder: a strip the wheels have pressed beside the asphalt, in stretches; single stones; and
+            // the land's cover back through the gravel in tufts, the more the nearer its outer edge.
+            if (hw_verge > 0.001) {
+                hw_wear = smoothstep(0.52, 0.70, tile_noise2(pos.xz, 0.055, vec2(87.0))) * (1.0 - smoothstep(edge + 0.25, edge + 1.15, ad)) * (1.0 - hw_dbody);
+                if (t < 22.0) hw_stone = smoothstep(0.80, 0.86, tile_noise2(pos.xz, 7.0, vec2(55.0))) * smoothstep(0.45, 0.65, tile_noise2(pos.xz, 0.8, vec2(15.0))) * (1.0 - smoothstep(14.0, 22.0, t)) * (1.0 - 0.7 * hw_wear);
+                float tn = mix(tile_noise2(pos.xz, 1.6, vec2(19.0)) * 0.7 + tile_noise2(pos.xz, 5.0, vec2(3.0)) * 0.3, 0.5, smoothstep(30.0, 90.0, t));
+                hw_tuft = smoothstep(0.50, 0.62, tn + 0.30 * (smoothstep(hw_vout - 2.6, hw_vout - 0.2, ad) - 0.5)) * smoothstep(edge + 0.15, edge + 0.9, ad);
+            }
             hw_hgt = mix(ng.a, na.a, hw_pave);
             // (the ground plan is the texture's plane: x east, y north)
-            float k = mix(1.5, 1.0, hw_pave);
+            float k = mix(1.5, 1.0, hw_pave) * (1.0 - 0.55 * hw_rut * hw_dbody) * (1.0 - 0.4 * hw_wear);      // (pressed earth is smooth)
             vec3 base = normalize(mix(nor, vec3(0.0, 1.0, 0.0), 0.85 * hw_pave));
-            nor = normalize(mix(nor, normalize(base + vec3(rn.x, 0.0, -rn.y) * k), max(hw_pave, hw_verge)));
+            nor = normalize(mix(nor, normalize(base + vec3(rn.x, 0.0, -rn.y) * k), max(max(hw_pave, hw_verge * (1.0 - 0.8 * hw_tuft)), hw_dbody)));
+        }
         }
     }
     // Beaches (the palette's sand by the water): the wind's fine ripples, as on the sand that
@@ -588,7 +648,14 @@
             // (the beach: wet sand near the water takes a deeper, cleaner print than the dry drifts - 0.45 .. 0.8 of the foot's depth)
             if (beach_w > 0.01)   h = mix(h, max(0.030 + 0.006 * (beach_rip - 0.5) + lump - mix(0.45, 0.8, smoothstep(1.0, 0.15, pos.y - scene.water_params.y)) * fd, 0.0), rm_height_blend(clamp(h / 0.08, 0.0, 1.0), 0.40, beach_w));
         }
-        if (hw_pave + hw_verge > 0.001) h = mix(h, mix(0.03 * hw_hgt, 0.034 + 0.004 * hw_hgt, hw_pave), max(hw_pave, hw_verge));   // roadside gravel 3 cm; the asphalt a sheet whose top is 3.4 cm up, with its grain - so its edge is a step over the gravel (its cracks, ruts and patches: rm_hw_asphalt's `lvl`, terrain_rm_main_light.glsl)
+        // [road 2026-12-03] the shoulder's pressed strip lies under the asphalt's top, its stones stand out of it;
+        // a dirt road: loose stony shoulders and crown 5 - 8 cm, the ruts pressed 4 cm into them, hollows to the bottom
+        if (hw_pave + hw_verge + hw_dbody > 0.001) {
+            float hv = max(mix(0.03 * hw_hgt, 0.006 + 0.010 * hw_hgt, hw_wear), 0.055 * hw_stone);
+            if (hw_dbody > 0.001) hv = mix(hv, mix(0.050 + 0.035 * hw_hgt, 0.014 + 0.012 * hw_hgt, hw_rut) * (1.0 - 0.95 * hw_hole) + 0.02 * hw_crg, hw_dbody);
+            float hk = max(max(hw_pave, hw_verge * (1.0 - hw_tuft)), hw_dbody);
+            h = mix(h, mix(hv, 0.034 + 0.004 * hw_hgt, hw_pave), hk);
+        }   // roadside gravel 3 cm; the asphalt a sheet whose top is 3.4 cm up, with its grain - so its edge is a step over the gravel (its cracks, ruts and patches: rm_hw_asphalt's `lvl`, terrain_rm_main_light.glsl)
         if (scene.water_params.x > 0.5 && pos.y < scene.water_params.y + 0.03) h = 0.0;
         gnd_h = h;
     }

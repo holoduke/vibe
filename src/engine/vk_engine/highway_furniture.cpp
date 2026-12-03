@@ -389,6 +389,7 @@ void make_stations(glm::vec3 base, float wl) {
             if (std::abs(glm::dot(r, jn.w)) < 12.0f && std::abs(glm::dot(r, side)) < highway::kPaved * jn.k + highway::kJnFlare + 2.5f)
                 g_mouth[i] |= glm::dot(glm::vec2(g_st[i].sea.x, g_st[i].sea.z), jn.w) > 0.0f ? 2 : 1;
         }
+        if (jn.kind == highway::Junction::kDirtMouth) continue;  // (a dirt road's mouth: no post or rail across it, as above - and no stop sign of its own)
         const glm::vec2 right(jn.w.y, -jn.w.x);                  // (of a driver coming up the lane to the highway)
         // (beside the side road's paving: a lane's 4 m, the airfield's 12 m; a wide road's mouth
         //  corners flare further, so its sign stands further back, where they have ended)

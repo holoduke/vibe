@@ -93,6 +93,9 @@ int ramp_line(int r);
 int tower_road_line();
 int hospital_road_line();         // (the side road to the hospital; -1 none)
 int shoreside_road_line();        // (the side road from the south highway down to Shoreside, the residential quarter: engine/residential.h; -1 none)
+// Is (x, z) on a DIRT road's earth (kDirtK; not on the asphalt apron of its mouth)? What rolls there throws
+// dust and leaves ruts, not rubber (jeep.cpp).
+bool on_dirt(float x, float z);
 int quarry_road_line();            // (the haul road from the castle lane to the quarry's yard: highway.cpp build_quarry_road; -1 none)
 // FLYOVERS (a ramp carried over another road). The searches above do not see them - the road beneath is
 // the road there. What drives on one asks by name:
@@ -164,10 +167,18 @@ constexpr float kJnStopA = 4.80f, kJnStopB = 5.25f;   // the stop line: a bar fr
 // the stop line (only on `stop_side`: the half of a two-lane road that drives up to the highway),
 // and the furniture (a stop sign; no lamp, reflector post or rail in the mouth). Its ground is left
 // to the model's terrace. The shaders get kJnMax records (scene.hw_jn[4 * kJnMax]).
-constexpr int   kJnMax = 2;
+// A THIRD KIND (2026-12-03). `kDirtMouth`: a DIRT road (kDirtK: the quarry's haul road) leaves. It is a road
+// line of this system, square off the highway and straight for its first 30 m (build_quarry_road), but it needs
+// none of a lane's ground work (its line starts beside the asphalt at the shelf's height). Round J (u -8 .. 22 m,
+// |v| < 16 m) the shaders work the two roads out from the record alone - the field's texels there mix a highway's
+// distance with a dirt road's of the other sign (the "ragged" mouth: streaks of asphalt across the dirt) -: the
+// paving's union with the corners rounded (kJnFlare), the highway's edge line broken across the mouth, NO stop
+// line and no paint, and an APRON: the highway's asphalt runs on into the mouth and the earth begins on it,
+// ragged, with gravel spilt over it (road_surface.h dirt_apron). No stop sign of its own (highway_furniture.cpp).
+constexpr int   kJnMax = 3;
 constexpr float kJnMouthU = 12.0f;                    // a mouth's paving from J out to here (the model's beyond)
 struct Junction {
-    enum Kind { kLane = 1, kMouth = 2 };
+    enum Kind { kLane = 1, kMouth = 2, kDirtMouth = 3 };
     bool      on = false;
     int       kind = kLane;
     float     stop_side = 0.0f;    // the stop line across the whole road (0), or only where v has this sign

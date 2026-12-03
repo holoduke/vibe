@@ -310,6 +310,19 @@
         } else {
             li_n = int(scene.lamp_info.y + 0.5);
         }
+        // [road 2026-12-03] LIGHT THAT GRAZES THE GROUND (the owner, at night in a car: "much displacement at
+        // 40 meters. i dont think thats realistic"). A car's lamps stand 0.7 m over the road: 40 m ahead their
+        // light meets it at 1 degree, cosine 0.017. The fine normal (the asphalt's scan, the gravel, the bake's
+        // texel-scale normal) turns by 0.1 and more from texel to texel - so the cosine went from 0 to seven
+        // times its mean and the road looked like a sea in a storm. On a real road the grains shade each other
+        // at that angle and what the eye gets is the mean over many of them: the cosine of the surface WITHOUT
+        // its fine relief. So, as for a low sun (terrain_rm_main_ground.glsl, part 3): a lamp's cosine is taken
+        // from the landscape's own normal as its light gets low, the fine relief left as a soft modulation
+        // (at most +-30 % close by, gone by 70 m - no step anywhere); a lamp high over the ground (a street
+        // lamp's pool, a floodlight) keeps the fine normal. n_lamp: n_macro where part 3 has one, else - a
+        // baked pixel beyond home - the bake three levels coarser (rm_bake_macro_n), looked up once and only
+        // for a pixel a lamp reaches.
+        vec3 n_lamp = n_macro; bool n_lamp_set = false;
         for (int li = 0; li < li_n; ++li) {
             VlLight Lr;
             float wmul = 1.0;
@@ -328,7 +341,19 @@
             if (dot(lc, lc) <= 1e-12) continue;
             int   lfl = vl_flags(Lr);
             float lrad = Lr.col_size.w;
-            float ndl = (lfl & VL_FLAG_GLOW) != 0 ? max(0.3 + 0.7 * dot(nor, ld), 0.0) : max(dot(nor, ld), 0.0);
+            if (!n_lamp_set) {
+                n_lamp_set = true;
+#if !defined(VIBE_WATER) && !defined(VIBE_BAKE) && !defined(VIBE_MARCH_ONLY) && !defined(VIBE_LITE)
+                if (rm_baked && !g_nb_ok && !all(lessThan(abs(pos.xz), vec2(kHeightmapSide * 0.5 - 2.0)))) { vec3 nb; if (rm_bake_macro_n(pos, t, nb)) n_lamp = nb; }
+#endif
+            }
+            float ndl_f = dot(nor, ld), ndl_m = dot(n_lamp, ld);
+            {
+                float w_fine = smoothstep(0.08, 0.45, ndl_m) * (1.0 - smoothstep(40.0, 160.0, t));
+                float rel = clamp((ndl_f - ndl_m) / (max(ndl_m, 0.0) + 0.06), -1.0, 1.0);
+                ndl_f = mix(ndl_m > 0.0 ? ndl_m * (1.0 + 0.30 * (1.0 - smoothstep(25.0, 70.0, t)) * rel) : ndl_m, ndl_f, w_fine);
+            }
+            float ndl = (lfl & VL_FLAG_GLOW) != 0 ? max(0.3 + 0.7 * ndl_f, 0.0) : max(ndl_f, 0.0);
             if (ndl <= 0.0) continue;
             if ((lfl & VL_FLAG_SHADOW) != 0) {
                 float tsh;      // (a point on the lamp's disc, the ray ending clear of its fixture: light_list.glsl vl_shadow_ray)

@@ -1251,7 +1251,7 @@ void VulkanEngine::update_scene_ubo() {
     data.site_ground = site_uniform(&data.site_shape);       // (sites.cpp)
     data.hw_info = hw_info_;
     data.hw_bbox = hw_bbox_;
-    for (int i = 0; i < 8; ++i) data.hw_jn[i] = hw_info_.z > 0.5f ? hw_junction_scene()[i] : glm::vec4(0.0f);
+    for (int i = 0; i < int(sizeof(data.hw_jn) / sizeof(data.hw_jn[0])); ++i) data.hw_jn[i] = hw_info_.z > 0.5f ? hw_junction_scene()[i] : glm::vec4(0.0f);
     light_port_fill(data);                                   // (light_port.cpp: scene_ubo.glsl lp_*)
     // The wind on the water and the swell at the eye (environment.cpp, water_fx.cpp).
     data.water_wind = env_->water_wind;

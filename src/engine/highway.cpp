@@ -2,6 +2,7 @@
 
 #include "engine/terrain.h"
 #include "engine/airfield.h"      // (the airfield's mouth on the coast road: kGateX, kGateZ)
+#include "engine/road_surface.h"   // (a dirt road's apron: on_dirt)
 #include "engine/quarry.h"        // (the quarry's yard: its gate and level - build_quarry_road)
 #include "engine/residential.h"   // (Shoreside's road: where it leaves, its way down, its gate)
 #include "engine/log.h"
@@ -723,6 +724,8 @@ void build_south_highway(float wl) {
 // (npc/quarry.h) plan on it with the rest of the road graph. VIBE_NO_QUARRY_ROAD=1: none.
 constexpr float kQuarryS0 = 90000.0f;
 int g_quarry_road = -1;
+glm::vec3 g_quarry_T(0.0f);        // where the haul road leaves the highway: the point on the highway's centre line (x, its height, z)
+glm::vec2 g_quarry_out(0.0f);      // ... and the way it leaves (unit, square off the highway)
 void build_quarry_road(float wl) {
     g_quarry_road = -1;
     if (std::getenv("VIBE_NO_QUARRY_ROAD") || g_lines.size() < 2) return;
@@ -845,6 +848,7 @@ void build_quarry_road(float wl) {
                S.p.front().x, S.p.front().y, S.p.front().z, S.p.back().x, S.p.back().y, S.p.back().z, double(S.s.back() - kQuarryS0), double(steep * 100.0f));
     g_quarry_road = int(g_lines.size());
     g_lines.push_back(std::move(S));
+    g_quarry_T = glm::vec3(la.p.x, la.h, la.p.y); g_quarry_out = out;
 }
 
 // (ji: the course's point J; w: the unit vector to the south of it; `handed`: unused, kept for the caller)
@@ -1245,6 +1249,16 @@ void build(float water_level) {
             break;
         }
     }
+    // ... and the mouth of the quarry's dirt road (highway.h Junction kDirtMouth; VIBE_NO_DIRT_MOUTH=1: none -
+    // the mouth as the field alone gives it).
+    if (g_quarry_road >= 0 && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_DIRT_MOUTH") && int(g_jns.size()) < kJnMax) {
+        Junction J;
+        J.on = true; J.kind = Junction::kDirtMouth; J.line = g_quarry_road;
+        J.j = glm::vec2(g_quarry_T.x, g_quarry_T.z); J.w = g_quarry_out;
+        J.k = kDirtK; J.s0 = kQuarryS0 - 7.0f;                           // (its line starts 7 m from J)
+        for (float& h : J.hs) h = g_quarry_T.y;
+        g_jns.push_back(J);
+    }
     for (uint32_t li = 0; li < g_lines.size(); ++li) index_line(li);
     // Bridges: where the line runs well above the natural ground AND that ground is under
     // water somewhere in the run - a river's mouth, a cove. (A dry dip stays an embankment.)
@@ -1314,7 +1328,7 @@ bool nearest_but(float x, float z, float reach, float& d, float& h, float& s, in
 // Metres from the nearest centre line that is not the junction's side road (64 when none is near).
 float jn_main_dist(float x, float z, const Junction& J) {
     float d, h, s; int li = 0;
-    return nearest_but(x, z, kFieldMaxD, d, h, s, li, J.kind == Junction::kLane ? J.line : -1) ? std::abs(d) * g_lines[size_t(li)].k : kFieldMaxD;
+    return nearest_but(x, z, kFieldMaxD, d, h, s, li, J.kind != Junction::kMouth ? J.line : -1) ? std::abs(d) * g_lines[size_t(li)].k : kFieldMaxD;
 }
 glm::vec2 jn_uv(float x, float z, const Junction& J) {
     const glm::vec2 r = glm::vec2(x, z) - J.j;
@@ -1332,7 +1346,7 @@ const std::vector<Junction>& junctions() { return g_jns; }
 // curve through its 8 m points, cut into four straight pieces a span (build_castle_lane): the
 // same pieces here, so this is the line's own height to the last digit.
 float junction_lane_h(const Junction& J, float u) {
-    if (J.kind == Junction::kMouth) return J.hs[0];
+    if (J.kind != Junction::kLane) return J.hs[0];
     u = std::clamp(u, 0.0f, 47.999f);
     const int i = int(u / 8.0f);
     auto cr = [](float p0, float p1, float p2, float p3, float t) {
@@ -1396,7 +1410,7 @@ float distance(float x, float z) {
     // (the junction's mouth is paved between the two roads' own asphalt)
     for (const Junction& J : g_jns) {
         const glm::vec2 uv = jn_uv(x, z, J);
-        const float ue = J.kind == Junction::kMouth ? kJnMouthU : 16.0f;
+        const float ue = J.kind != Junction::kLane ? kJnMouthU : 16.0f;
         if (uv.x > 0.0f && uv.x < ue && std::abs(uv.y) < 12.0f) r = std::min(r, junction_ad(J, uv.x, uv.y, jn_main_dist(x, z, J)));
     }
     return r;
@@ -1566,6 +1580,20 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
         o[1] = glm::vec4(float(J.kind), J.k, J.kind == Junction::kLane ? J.s0 - s_ref : 0.0f, J.stop_side);
         o[2] = glm::vec4(J.hs[0], J.hs[1], J.hs[2], J.hs[3]);
         o[3] = glm::vec4(J.hs[4], J.hs[5], J.hs[6], J.hs[7]);
+        if (J.kind == Junction::kDirtMouth) {
+            // A dirt road's mouth: the shader works the HIGHWAY out from the record too (the field's texels in
+            // the mouth are the dirt road's). [1].w: the sign of the field's distance on the side road's side;
+            // [2].x: the highway's metres at J as the field counts them, [2].y: +-1 - which way they grow along v.
+            // (asked of the lines as the field's texels are: nearest_but + Line::flip, the side road left out)
+            const glm::vec2 side(-J.w.y, J.w.x);
+            float d = 0.0f, h = 0.0f, s = 0.0f, sj = 0.0f, sv = 0.0f; int li = 0;
+            float sg = 1.0f, dir = 1.0f;
+            if (nearest_but(J.j.x + J.w.x * 3.0f, J.j.y + J.w.y * 3.0f, kFieldMaxD, d, h, s, li, J.line)) sg = (d < 0.0f) != g_lines[size_t(li)].flip ? -1.0f : 1.0f;
+            if (nearest_but(J.j.x, J.j.y, kFieldMaxD, d, h, sj, li, J.line) && nearest_but(J.j.x + side.x * 4.0f, J.j.y + side.y * 4.0f, kFieldMaxD, d, h, sv, li, J.line)) dir = sv < sj ? -1.0f : 1.0f;
+            o[1].w = sg;
+            o[2] = glm::vec4(sj - s_ref, dir, 0.0f, 0.0f);
+            o[3] = glm::vec4(0.0f);
+        }
     }
     for (int j = 0; j < N; ++j)
         for (int i = 0; i < N; ++i) {
@@ -1710,6 +1738,14 @@ int tower_road_line() { return ready() ? g_tower_road : -1; }
 int hospital_road_line() { return ready() ? g_hospital_road : -1; }
 int shoreside_road_line() { return ready() ? g_shoreside_road : -1; }
 int quarry_road_line() { return ready() ? g_quarry_road : -1; }
+bool on_dirt(float x, float z) {
+    float d = 0.0f, h = 0.0f, s = 0.0f; int li = 0;
+    if (!nearest_but(x, z, kFieldMaxD, d, h, s, li, -1)) return false;
+    if (std::abs(g_lines[size_t(li)].k - kDirtK) > 0.005f || std::abs(d) > kPaved + 0.4f) return false;
+    for (const Junction& J : g_jns)
+        if (J.kind == Junction::kDirtMouth && J.line == li && jn_uv(x, z, J).x < kPaved + road_surface::kDirtApron) return false;      // (its mouth's asphalt apron)
+    return true;
+}
 bool interchange(float len[4]) {
     if (!ready() || g_ix_len[0] <= 0.0f) return false;
     for (int r = 0; r < 4; ++r) len[r] = g_ix_len[r];

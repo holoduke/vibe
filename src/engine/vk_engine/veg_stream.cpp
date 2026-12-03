@@ -27,6 +27,7 @@
 #include "engine/world_places.h"
 #include "engine/vk_initializers.h"
 #include "engine/highway.h"
+#include "engine/road_surface.h"
 #include "engine/airfield.h"
 #include <cstring>
 
@@ -594,7 +595,9 @@ void VulkanEngine::wv_nf_poll() {
                         }
                         if (!cut_road.empty() || !cut_boxes.empty() || hwd < 12.0f) {
                             const float x = ox + float(i), z = oz + float(j);
-                            float keep = glm::clamp((hwd - highway::kVerge + 0.6f) / 1.4f, 0.0f, 1.0f);       // (a highway: none on it or its verge)
+                            // (a highway: none on it or its verge - and the verge's outer edge wanders, road_surface.h verge_edge:
+                            //  the blades begin where the ground shader ends the gravel, 2026-12-03)
+                            float keep = glm::clamp((hwd - road_surface::verge_edge(x, z) + 0.5f) / 1.0f, 0.0f, 1.0f);
                             for (const glm::vec4& b : cut_boxes)
                                 if (x >= b.x && x <= b.z && z >= b.y && z <= b.w) { keep = 0.0f; break; }
                             if (keep > 0.0f && !cut_road.empty() && x > cut_road.bb_min.x && x < cut_road.bb_max.x &&

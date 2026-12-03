@@ -678,22 +678,37 @@
     }
 
     // A highway's surface (hw_* from terrain_rm_main_ground.glsl; rm_hw_asphalt).
-    if (hw_pave + hw_verge > 0.001) {
+    // [road 2026-12-03] (the fringe beyond the verge: dull trodden ground and litter where the blades begin thin)
+    if (hw_fringe > 0.001) mate = mix(mate, mix(vec3(0.075, 0.078, 0.042), mate * 0.6, 0.4) * mix(0.8, 1.2, tile_noise2(pos.xz, 1.3, vec2(61.0))), 0.7 * hw_fringe);
+    if (hw_pave + hw_verge + hw_dbody > 0.001) {
         vec3 grav = rm_at_albedo(kRmMatGravel, gv_at, hw_lod + 0.6) * 0.50;
         grav *= mix(0.78, 1.12, tile_noise2(pos.xz, 0.6, vec2(2.0))) * vec3(1.0, 0.97, 0.92);
-        // A DIRT ROAD (hw_dirt): earth with the gravel through it, two wheel tracks pressed dark and smooth
-        // 1.9 m apart, the strip between them and the edges paler and stonier.
-        if (hw_dirt > 0.001) {
-            float dm = abs(hw_d) * hw_wk;       // (metres from the middle)
-            float tr = 1.0 - smoothstep(0.22, 0.62, abs(dm - 0.95) + (tile_noise2(pos.xz, 0.35, vec2(9.0)) - 0.5) * 0.25);
-            vec3 earth = vec3(0.34, 0.27, 0.19) * mix(0.82, 1.15, tile_noise2(pos.xz, 0.22, vec2(41.0)));
-            grav = mix(grav, mix(mix(earth, grav, 0.35), earth * 0.70, tr), hw_dirt);
-        }
+        // [road 2026-12-03] THE SHOULDER: gravel with earth through it in patches (no two metres alike), the
+        // strip the wheels have pressed dark and fine, single pale stones, and the land's own cover back in
+        // tufts (hw_* from terrain_rm_main_ground.glsl).
+        vec3 earth = vec3(0.150, 0.118, 0.084) * mix(0.80, 1.18, tile_noise2(pos.xz, 0.22, vec2(41.0)));
+        vec3 shoulder = mix(grav, earth * (0.75 + 0.5 * hw_hgt), 0.50 * smoothstep(0.36, 0.62, tile_noise2(pos.xz, 0.31, vec2(77.0))));
+        shoulder = mix(shoulder, earth * (0.55 + 0.25 * hw_hgt), hw_wear);
+        shoulder = mix(shoulder, vec3(0.30, 0.29, 0.27) * mix(0.65, 1.25, tile_noise2(pos.xz, 3.0, vec2(5.0))), hw_stone);
         // (the land's own cover comes back through it toward its outer edge)
-        float grav_w = hw_verge * (1.0 - 0.55 * smoothstep(7.0, 8.6, hw_ad) * tile_noise2(pos.xz, 1.9, vec2(0.0)));
+        float grav_w = hw_verge * (1.0 - 0.55 * smoothstep(hw_vout - 1.0, hw_vout + 0.6, hw_ad) * tile_noise2(pos.xz, 1.9, vec2(0.0)));
         // (close by the gravel thins out stone by stone: the land comes up between the stones first)
         if (GND_SSDM && t < 45.0 && hw_pave < 0.5) grav_w = mix(rm_height_blend(0.45, hw_hgt, grav_w), grav_w, smoothstep(20.0, 45.0, t));
-        mate = mix(mate, grav, grav_w);
+        // (a tuft: low growth and its litter over the gravel - dull, not the lawn's green: no blades stand here)
+        shoulder = mix(shoulder, mix(vec3(0.060, 0.072, 0.034), mate * 0.55, 0.35) * (0.8 + 0.5 * hw_hgt), 0.85 * hw_tuft * (1.0 - 0.6 * hw_stone));
+        mate = mix(mate, shoulder, grav_w);
+        // A DIRT ROAD (hw_dbody): compacted earth with the gravel through it; two wheel ruts pressed fine and
+        // dark, hollows in them darker still (damp), the crown between them stony and in places grown over,
+        // the edges paler and loose.
+        if (hw_dbody > 0.001) {
+            float dm = abs(hw_d) * hw_wk;       // (metres from the middle)
+            vec3 body = mix(earth * (1.05 + 0.7 * hw_hgt), grav * 1.05, 0.40);
+            body = mix(body, grav * 1.15, 0.5 * smoothstep(1.5, 2.5, dm));
+            body = mix(body, earth * (0.78 + 0.25 * hw_hgt), hw_rut);
+            body = mix(body, earth * 0.50, hw_hole);
+            body = mix(body, vec3(0.060, 0.074, 0.034) * (0.8 + 0.5 * tile_noise2(pos.xz, 3.0, vec2(9.0))), 0.8 * hw_crg * smoothstep(0.80, 0.40, hw_hgt));     // (between the stones)
+            mate = mix(mate, body, hw_dbody);
+        }
         if (hw_pave > 0.001) {
             vec3 tex = rm_at_albedo(kRmMatAsphalt, hw_at, hw_lod) * 0.50;
             float gl = 0.0, lvl = 1.0;
@@ -701,6 +716,8 @@
             // (cracks, tarred joints and ruts sink, a patch stands proud: the height written for the
             //  screen-space displacement, by a factor - within its reach only)
             if (GND_SSDM && g_gnd_ssdm_h > 0.0) g_gnd_ssdm_h = max(g_gnd_ssdm_h * mix(1.0, lvl, hw_pave), 0.006 * kGndSsdmMax);
+            // [road 2026-12-03] a dirt road's mouth: the dust the lorries carry out lies in the asphalt's pores
+            if (hw_spill > 0.001) { float du = hw_spill * mix(0.35, 0.75, tile_noise2(pos.xz, 0.4, vec2(23.0))); asph = mix(asph, earth * (1.15 - 0.5 * hw_hgt), 0.55 * du); gl *= 1.0 - 0.7 * du; }
             mate = mix(mate, asph, hw_pave);
             hw_gloss = gl * hw_pave;
             // (winter: the ploughed asphalt is wet with melt and salt - darker, glossy - where no slush lies)

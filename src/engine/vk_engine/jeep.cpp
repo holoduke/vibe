@@ -1652,8 +1652,12 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                 const glm::vec3 c(J.st.wheel[w][3]);
                 const glm::vec3 g = c - glm::normalize(glm::vec3(J.st.body[1])) * J.wheel_radius;
                 const float nat = world_ground_height(g.x, g.z, rt_.water_level, 9);
-                const bool hard = highway::distance(g.x, g.z) < 5.7f || g.y > nat + 0.15f;
-                if (!hard) {
+                // (a DIRT road - highway::on_dirt, the quarry's haul road - is compacted earth: it grips and rolls as
+                //  rock does, kind 4, and is not "road": dust, no squeal, ruts for skid marks - below)
+                const bool dirt = highway::on_dirt(g.x, g.z);
+                const bool hard = !dirt && (highway::distance(g.x, g.z) < 5.7f || g.y > nat + 0.15f);
+                if (dirt) kind = 4;
+                else if (!hard) {
                     const float hx = world_ground_height(g.x + 1.0f, g.z, rt_.water_level, 9) - nat;
                     const float hz = world_ground_height(g.x, g.z + 1.0f, rt_.water_level, 9) - nat;
                     const float ny = 1.0f / std::sqrt(1.0f + hx * hx + hz * hz);
@@ -2278,7 +2282,7 @@ void VulkanEngine::jeep_marks(JeepState& J, float dt) {
         const float ang = std::atan2(v_lat, std::max(v_long, 2.5f));
         if (J.st.wheel_contact[w]) k = std::max(glm::smoothstep(0.19f, 0.34f, ang) * glm::smoothstep(1.2f, 2.5f, v_lat), glm::smoothstep(2.2f, 7.0f, slip));
         const glm::vec3 g = c - up * (J.wheel_radius - 0.035f);
-        const bool hard = highway::distance(g.x, g.z) < 5.7f || g.y > world_ground_height(g.x, g.z, rt_.water_level, 9) + 0.15f;
+        const bool hard = !highway::on_dirt(g.x, g.z) && (highway::distance(g.x, g.z) < 5.7f || g.y > world_ground_height(g.x, g.z, rt_.water_level, 9) + 0.15f);      // (a dirt road is not hard: dust)
         if (hard) J.squeal = std::max(J.squeal, glm::smoothstep(0.12f, 0.7f, k));
         // (the GPU decal store's tyre marks - gpu_decals.cpp: rubber on a hard surface, a rut off it;
         //  while it draws them the strips below are not drawn - jeep_fx)

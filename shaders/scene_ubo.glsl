@@ -161,8 +161,9 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     // side road leaves (unit). [1]: x = its kind (0 none, 1 a road line, 2 a mouth: highway.h
     // Junction), y = the side road's width class, z = its metres at J as the field counts them,
     // w = the stop line's side (0 = across). [2], [3]: its centre line heights at 0, 8 .. 56 m.
-    // Record r at [4 r] (highway.h kJnMax = 2).
-    vec4   hw_jn[8];
+    // Record r at [4 r] (highway.h kJnMax = 3). Kind 3, a dirt road's mouth: [1].w = the sign of the field's
+    // distance on the side road's side, [2].x = the highway's metres at J, [2].y = +-1, the way they grow along v.
+    vec4   hw_jn[12];
     // The lighting ports (light_port.cpp; deferred_lighting.frag, contact_shadow.glsl).
     // lp_flags.x = bits: 1 contact shadows, 2 far AO + bent cone, 4 leaf-tinted sun shadows,
     // 8 true colour at bounce hits, 16 one picked lamp per pixel, 32 screen march before the

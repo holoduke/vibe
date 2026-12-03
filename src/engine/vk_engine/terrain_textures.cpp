@@ -7,6 +7,7 @@
 
 #include "engine/vk_engine/internal.h"
 #include "engine/highway.h"
+#include "engine/road_surface.h"
 #include "engine/airfield.h"
 #include "engine/vk_engine/state/fog.h"
 #include "engine/vk_engine/state/sun_shadow.h"
@@ -710,10 +711,13 @@ void VulkanEngine::init_grass_mask_texture() {
             const int z0 = std::clamp(int((lo.y - 6.0f + 0.5f * kWorldSide) / cell), 0, dim - 1), z1 = std::clamp(int((hi.y + 6.0f + 0.5f * kWorldSide) / cell), 0, dim - 1);
             for (int mz = z0; mz <= z1; ++mz)
                 for (int mx = x0; mx <= x1; ++mx) {
-                    const float d = highway::distance((float(mx) + 0.5f) * cell - 0.5f * kWorldSide, (float(mz) + 0.5f) * cell - 0.5f * kWorldSide);
-                    if (d > highway::kVerge + 1.0f) continue;
+                    const float wx = (float(mx) + 0.5f) * cell - 0.5f * kWorldSide, wz = (float(mz) + 0.5f) * cell - 0.5f * kWorldSide;
+                    const float d = highway::distance(wx, wz);
+                    if (d > road_surface::kVergeMax + 1.0f) continue;
+                    // (the verge's outer edge wanders: road_surface.h verge_edge, as the ground shader draws it)
+                    const float ve = road_surface::verge_edge(wx, wz);
                     uint8_t& r = grass_mask_data_[(size_t(mz) * dim + mx) * 2];
-                    r = uint8_t(float(r) * glm::smoothstep(highway::kVerge - 1.2f, highway::kVerge + 0.6f, d));
+                    r = uint8_t(float(r) * glm::smoothstep(ve - 0.9f, ve + 0.5f, d));
                 }
         }
     }
