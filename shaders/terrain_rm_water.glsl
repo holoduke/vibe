@@ -879,7 +879,9 @@ float wt_windrows(vec2 q, float pxa) {
         //  The distance is the noise's own: |n - 0.5| over its slope across the wind - where the noise lies
         //  flat near 0.5 (every lattice row of a value noise) there is NO line, instead of a blob metres wide.
         float gy = abs(nd.z);
-        float d = abs(nd.x - 0.5) * S / max(gy, 0.2), e = max(0.15 * w, 0.5 * pxa);
+        // (second round: the rim is the whole half width - with the foam in the reconstruction's guide a line
+        //  with a 15 % rim came out as a ruled chalk line on the sea; old foam has no edge, it thins out)
+        float d = abs(nd.x - 0.5) * S / max(gy, 0.2), e = max(0.5 * w, 0.5 * pxa);
         float line = (1.0 - smoothstep(0.5 * w - e, 0.5 * w + e, d)) * smoothstep(0.15, 0.45, gy);
         float along = noise2(vec2(q.x * 0.5 / S, q.y * 0.35 / S) + fi * 5.1 + 9.0);
         r = max(r, line * (kW[i] / w) * smoothstep(0.30, 0.52, along));

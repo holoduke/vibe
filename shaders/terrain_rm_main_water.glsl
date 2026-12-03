@@ -2492,7 +2492,9 @@
                     float pxa = sqrt(pxl * (abs(dot(wt_gx, wc)) + abs(dot(wt_gy, wc))));
                     float rows = wt_windrows(q, pxa);
                     // (stronger with the wind; dissolving through the lace; more in some patches of sea than others)
-                    float rk = smoothstep(2.5, 10.0, wt_W) * mix(0.62, 0.9, smoothstep(9.0, 20.0, wt_W));
+                    // (second round: 0.62 - 0.9 was near solid white - seen from a few metres over the sea the lines
+                    //  were the brightest thing on it; old foam is a thin film of bubbles the water shows through)
+                    float rk = smoothstep(2.5, 10.0, wt_W) * mix(0.36, 0.62, smoothstep(9.0, 20.0, wt_W));
                     rows *= rk * smoothstep(0.26, 0.58, lace) * (0.55 + 0.45 * smoothstep(0.35, 0.65, tex));
                     fold_foam = max(fold_foam, rows);
                 } else {
