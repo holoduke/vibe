@@ -1,6 +1,6 @@
 # Vibe - an open-world Vulkan game engine with ray tracing, written by AI
 
-Vibe is a 3D game engine and first-person game in C++20 and Vulkan 1.3, written
+Vibe is a 3D game engine and first- and third-person game in C++20 and Vulkan 1.4 (1.3 at the least), written
 entirely by AI (vibe coding with Claude Code): hardware ray tracing, a ray-marched procedural
 planet, motion-matched characters, cars to drive, a world with its own people and traffic, and
 LAN multiplayer.
@@ -38,8 +38,8 @@ Important: This engine was written by AI for humans. No code was (and never will
 
 ## The technology
 
-A native C++20 application on Vulkan 1.3, with no game engine underneath: about 85,000 lines of
-C++ and 26,000 lines of GLSL in 101 shader files, with 160 unit tests. Windowing, math, physics, audio and networking
+A native C++20 application on Vulkan 1.4 (it also runs on 1.3), with no game engine underneath: about 160,000 lines of
+C++ and 44,000 lines of GLSL in 196 shader files, with about 370 unit tests. Windowing, math, physics, audio and networking
 come from small libraries; the renderer, the world and the tools are written here.
 
 The lists below name each technique and, where it follows published work, its source. Most are
