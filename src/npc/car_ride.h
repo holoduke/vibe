@@ -28,6 +28,8 @@ struct AxleRide {
     float y = 0.0f;         // the body's height at this axle (world, where the wheels' contact would be at rest)
     float vy = 0.0f;
     float g_last = 0.0f;    // the ground under it last step
+    float vg_s = 0.0f;      // the least the ground rose under the moving car in the two steps before this one, m/s (THE THROW)
+    float vg_1 = 0.0f;      // ... the step before this one
     bool  init = false;
     bool  air = false;      // the wheels are off the ground
     float air_t = 0.0f;     // for how long now
@@ -53,7 +55,7 @@ struct RideTune {
 // (> 0 hanging, < 0 pressed in), so that the wheel is on the ground when it can reach it.
 inline float ride_step(AxleRide& a, float g, float dt, const RideTune& T = RideTune(), bool teleport = false) {
     a.landed = false;
-    if (!a.init || teleport || dt <= 0.0f) { a.y = g; a.vy = 0.0f; a.g_last = g; a.init = true; a.air = false; a.air_t = 0.0f; a.air_h = 0.0f; return 0.0f; }
+    if (!a.init || teleport || dt <= 0.0f) { a.y = g; a.vy = 0.0f; a.vg_s = 0.0f; a.vg_1 = 0.0f; a.g_last = g; a.init = true; a.air = false; a.air_t = 0.0f; a.air_h = 0.0f; return 0.0f; }
     // The ground itself changed under the car (a stored tile came in, a crater was dug under it, the chart moved):
     // more in one step than any slope a car drives gives. That is no bump - the car goes with it.
     if (std::abs(g - a.g_last) > 0.5f + 25.0f * dt) { a.y += g - a.g_last; a.g_last = g; return std::clamp(a.y - g, -T.bump, T.droop); }
@@ -62,6 +64,18 @@ inline float ride_step(AxleRide& a, float g, float dt, const RideTune& T = RideT
     const float h = dt / float(n);
     const float vg_raw = (g - a.g_last) / dt;
     const float vg = std::clamp(vg_raw, -40.0f, 40.0f);       // the ground's own vertical speed under the moving car
+    // THE THROW (2026-12-03, the second look): what throws a body off the ground is a SLOPE taken fast - a rise that goes on
+    // under the car for metres (a crater's rim, a ramp). A step met in ONE frame - a kerb, a paved pad's edge, the lip where
+    // a bridge's deck begins, 12 cm or more - is no slope: its "speed" over that one frame is 7 m/s and more, and thrown
+    // up with that a commuter flew 1.5 m high off every bridge's end. So the body is thrown with the LEAST the ground
+    // rose in this step and the two before it: a rise that lasts three steps (a metre and more at a road's speed) is
+    // a slope and throws; a step met in one frame or two lifts the body by its height only. (An average over 0.15 s
+    // was tried first: one frame of 27 m/s still left 3 m/s in it, and the body flew 40 cm.)
+    const float vg_min = std::min(vg, a.vg_s);
+    a.vg_s = std::min(vg, a.vg_1); a.vg_1 = vg;
+    const float v_throw = std::clamp(vg_min, 0.0f, T.throw_max);
+    // (the damper too feels the averaged rise, not one frame's step: against a step's 27 m/s it shot the body up by itself)
+    const float vg_d = vg > 0.0f ? std::max(vg_min, 0.0f) : vg;
     const bool  was_air = a.air;
     const float vy_in = a.vy;
     float worst_v = 0.0f;
@@ -71,14 +85,14 @@ inline float ride_step(AxleRide& a, float g, float dt, const RideTune& T = RideT
         float acc = -kG;
         if (x < T.droop) {
             // the spring (with the weight it carries at rest) and the damper; together they never pull
-            acc = std::max(kG - w * w * x - 2.0f * T.zeta * w * (a.vy - vg), 0.0f) - kG;
+            acc = std::max(kG - w * w * x - 2.0f * T.zeta * w * (a.vy - vg_d), 0.0f) - kG;
         }
         a.vy += acc * h;
         a.y += a.vy * h;
         if (a.y < gi - T.bump) {                                // on the stop: it goes with the ground
             worst_v = std::max(worst_v, vg - a.vy);
             a.y = gi - T.bump;
-            a.vy = std::max(a.vy, std::min(vg, T.throw_max));
+            a.vy = std::max(a.vy, v_throw);
         }
     }
     a.g_last = g;

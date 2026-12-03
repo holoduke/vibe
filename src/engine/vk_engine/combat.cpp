@@ -288,6 +288,7 @@ void VulkanEngine::fire_projectile(glm::vec3 origin, glm::vec3 direction, bool r
     }
     // THE CROWD (npc/crowd.h): a shot is heard by the people round - the host's world decides (a replica ignores it)
     if (npc_) npc_->threat(npc::Threat{ origin, rifle ? npc::crowd::kShotDb : npc::crowd::kShotDb - 12.0f, npc::ThreatKind::Shot });
+    security_report(2, origin, rifle ? 0.45f : 0.35f, 0.0f);      // (shots fired: the security centre - security_world.cpp)
 
     mp_on_local_fire(origin, direction, rifle);   // multiplayer: tell the others (no-op for a replayed remote shot)
     if (!mp_->remote_shot) {                // (a remote shot: their avatar kicks, the sound comes from there)

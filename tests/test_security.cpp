@@ -316,6 +316,28 @@ TEST_CASE("a car's ride: slowly it follows the ground, fast over a rim it leaves
     }
 }
 
+// A step met in one frame is not a slope (2026-12-03): commuters flew 1.5 m high off the lip of every bridge's deck.
+TEST_CASE("a car's ride: a step in the ground met at speed lifts the body by its height, it does not throw it", "[security][ride]") {
+    using npc::AxleRide;
+    using npc::ride_step;
+    const float dt = 1.0f / 60.0f;
+    for (float step : { 0.15f, 0.3f, 0.45f }) {
+        for (float v : { 13.0f, 25.0f }) {
+            AxleRide a; float high = 0.0f, air_t = 0.0f;
+            npc::RideTune T; T.throw_max = std::min(6.0f, 0.35f * v);
+            for (float x = 0.0f; x < 60.0f; x += v * dt) {
+                const float g = x < 20.0f ? 0.0f : step;
+                ride_step(a, g, dt, T);
+                REQUIRE(a.y >= g - 0.1101f);
+                if (a.air) { air_t += dt; high = std::max(high, a.y - g); }
+            }
+            REQUIRE(high < 0.30f);                 // (it was 1.1 m and more)
+            REQUIRE(air_t < 0.35f);
+            REQUIRE(std::abs(a.y - step) < 0.03f);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------- a crater
 TEST_CASE("a crater's shape: a floor, a wall, a raised rim, nothing beyond its reach", "[security][crater]") {
     const CraterDims c = crater_dims(2.3f);                       // an aircraft's bomb
@@ -369,4 +391,111 @@ TEST_CASE("the shaders' crater list: the nearest ones, each keeping its slot", "
     REQUIRE(back[1].pos.x == 700.0f);
     REQUIRE(back[1].stored);
     std::remove(path.c_str());
+}
+
+// ---------------------------------------------------------------------------------- the police off the course, turning round
+namespace {
+const float kRingR = 2000.0f / 6.2831853f;
+float off_ring(glm::vec3 p) { return std::abs(glm::distance(glm::vec2(p.x, p.z), glm::vec2(40.0f + kRingR, 0.0f)) - kRingR); }
+// The ring as the course, and a side road 300 m long that leaves it at s = 400 straight outward.
+std::vector<npc::RoadGraph::LineIn> ring_and_side(glm::vec3& side_end) {
+    std::vector<npc::RoadGraph::LineIn> lines(2);
+    glm::vec3 p; glm::vec2 d;
+    for (float s = 0.0f; s < 2000.0f; s += 10.0f) { ring_road().at(s, p, d); lines[0].pts.push_back(p); }
+    lines[0].closed = true; lines[0].lane = 1.9f; lines[0].half_w = 5.5f;
+    ring_road().at(400.0f, p, d);
+    const glm::vec3 out(-d.y, 0.0f, d.x);          // right of the driving direction: away from the ring's middle... or toward it
+    const glm::vec3 mid(40.0f + kRingR, 0.0f, 0.0f);
+    const glm::vec3 o = glm::dot(out, p - mid) > 0.0f ? out : -out;
+    for (float t = 0.0f; t <= 300.0f; t += 10.0f) lines[1].pts.push_back(p + o * t);
+    lines[1].lane = 1.4f; lines[1].half_w = 3.6f;
+    side_end = lines[1].pts.back();
+    return lines;
+}
+}  // namespace
+
+TEST_CASE("a police car answers a call on a side road: it leaves the course, stands there, and drives back to its beat", "[security][police][route]") {
+    npc::World w;
+    w.set_road(ring_road());
+    glm::vec3 end;
+    w.set_road_lines(ring_and_side(end));
+    w.populate(3, 0);
+    const int car = w.add_car(100.0f, 1, 19.0f, npc::kCarPolice);
+    REQUIRE(car >= 0);
+    const glm::vec3 place = end - glm::normalize(end - glm::vec3(40.0f + kRingR, 0.0f, 0.0f)) * 40.0f;       // on the side road, 260 m out
+    REQUIRE(w.police_send(car, place, 15.0f, 20.0f));
+    std::vector<npc::World::PoliceUnit> u;
+    bool on_scene = false; float t = 0.0f;
+    for (; t < 240.0f && !on_scene; t += 0.05f) { w.update(0.05f); w.police_units(u); on_scene = u[0].state == 2; }
+    const npc::View v = w.state()[size_t(car)];
+    INFO("after " << t << " s at (" << v.pos.x << ", " << v.pos.z << "), " << off_ring(v.pos) << " m off the ring, " << glm::distance(v.pos, place) << " m from the place");
+    REQUIRE(on_scene);
+    REQUIRE(off_ring(v.pos) > 150.0f);                       // far up the side road
+    REQUIRE(glm::distance(v.pos, place) < 60.0f);
+    REQUIRE((v.style & npc::kCarLights) != 0);
+    // ... and afterwards back on the course, on patrol
+    bool back = false; float tb = 0.0f;
+    for (; tb < 300.0f && !back; tb += 0.05f) {
+        w.update(0.05f); w.police_units(u);
+        const npc::View& b = w.state()[size_t(car)];
+        back = u[0].state == 0 && off_ring(b.pos) < 4.0f && std::abs(b.speed) > 5.0f;
+    }
+    const npc::View b = w.state()[size_t(car)];
+    INFO("back after " << tb << " s: (" << b.pos.x << ", " << b.pos.z << "), " << off_ring(b.pos) << " m off the ring, state " << int(u[0].state));
+    REQUIRE(back);
+    REQUIRE(w.sane());
+}
+
+TEST_CASE("a police car called to a place off every road parks at the nearest road point", "[security][police][route]") {
+    npc::World w;
+    w.set_road(ring_road());
+    glm::vec3 end;
+    w.set_road_lines(ring_and_side(end));
+    w.populate(3, 0);
+    const int car = w.add_car(100.0f, 1, 19.0f, npc::kCarPolice);
+    // 45 m beside the side road's far end: no road goes there
+    const glm::vec3 along = glm::normalize(end - glm::vec3(40.0f + kRingR, 0.0f, 0.0f));
+    const glm::vec3 place = end - along * 60.0f + glm::vec3(-along.z, 0.0f, along.x) * 45.0f;
+    REQUIRE(w.police_send(car, place, 15.0f, 20.0f));
+    std::vector<npc::World::PoliceUnit> u;
+    bool on_scene = false;
+    for (float t = 0.0f; t < 240.0f && !on_scene; t += 0.05f) { w.update(0.05f); w.police_units(u); on_scene = u[0].state == 2; }
+    const npc::View v = w.state()[size_t(car)];
+    INFO("at (" << v.pos.x << ", " << v.pos.z << "), " << glm::distance(v.pos, place) << " m from the place");
+    REQUIRE(on_scene);
+    REQUIRE(off_ring(v.pos) > 150.0f);
+    REQUIRE(glm::distance(v.pos, place) < 90.0f);            // on the road beside it
+    REQUIRE(glm::distance(v.pos, place) > 30.0f);            // ... not driven over the grass to it
+}
+
+TEST_CASE("the traffic turns round in three moves at a hole with no way round, within the road's width", "[security][hole][turn]") {
+    npc::World w;
+    w.set_road(ring_road());
+    w.set_solid([](glm::vec3, float) { return true; });      // (walls along both sides: nothing off the asphalt)
+    w.populate(3, 0);
+    const int car = w.add_car(100.0f, 1, 18.0f);
+    REQUIRE(car >= 0);
+    glm::vec3 hp; glm::vec2 hd;
+    REQUIRE(ring_road().at(350.0f, hp, hd));
+    npc::Obstacle hole; hole.id = 80001u; hole.pos = hp; hole.half_w = hole.half_l = 9.0f; hole.hole = true;
+    float nearest = 1e9f, furthest_off = 0.0f, turned_at = -1.0f, stood_at = -1.0f;
+    for (float t = 0.0f; t < 110.0f; t += 0.05f) {
+        w.set_obstacles({ hole });
+        w.update(0.05f);
+        const npc::View& v = w.state()[size_t(car)];
+        if (v.hidden) continue;
+        nearest = std::min(nearest, glm::distance(glm::vec2(v.pos.x, v.pos.z), glm::vec2(hp.x, hp.z)));
+        furthest_off = std::max(furthest_off, off_ring(v.pos));
+        if (stood_at < 0.0f && t > 5.0f && std::abs(v.speed) < 0.2f) stood_at = t;
+        glm::vec3 q; glm::vec2 qd; ring_road().at(std::max(0.0f, 350.0f - glm::distance(v.pos, hp)), q, qd);
+        const float heading = glm::dot(glm::vec2(std::sin(v.yaw), -std::cos(v.yaw)), qd);
+        if (turned_at < 0.0f && heading < -0.9f && std::abs(v.speed) > 4.0f) turned_at = t;
+    }
+    INFO("stood at " << stood_at << " s, drove back at " << turned_at << " s; nearest the hole's middle " << nearest << " m, furthest off the centre line " << furthest_off << " m");
+    REQUIRE(stood_at > 0.0f);
+    REQUIRE(turned_at > stood_at + 15.0f);                    // it waited first
+    REQUIRE(turned_at < stood_at + 75.0f);                    // ... and not for ever
+    REQUIRE(nearest > 9.0f + 0.9f);
+    REQUIRE(furthest_off < 5.5f);                             // its middle never off the asphalt
+    REQUIRE(w.sane());
 }

@@ -118,6 +118,8 @@ bool VulkanEngine::npc_struck(int agent, glm::vec3 car_vel, float closing, float
             break;
         }
     if (!body) { if (npc_->replica()) npc_gone_[agent] = 3.0f; else npc_->kill(agent); }
+    // (the security centre: somebody run over - the police come as the ambulance does; security_world.cpp)
+    security_report(4, v.pos, glm::clamp(0.45f + closing / 40.0f, 0.45f, 0.85f), 0.0f);
     if (tell && net_) {
         net::Event e{};
         e.kind = net::Event::NpcHit; e.from = net_->id(); e.to = uint32_t(agent);

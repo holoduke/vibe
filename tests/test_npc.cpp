@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "npc/npc.h"
+#include "npc/vehicle_space.h"
 #include "npc/car_kinds.h"
 
 using namespace vibe;
@@ -1005,6 +1006,97 @@ TEST_CASE("npc: commuters drive to work, park, go in, come out and drive home", 
     REQUIRE(copy.apply(m.data(), m.size()));
     REQUIRE(copy.agent_count() == w.agent_count());
     REQUIRE(w.agent_count() == npc::kMaxAgents + 2 * 24);
+}
+
+namespace {
+// The commuters' test world again (the case above), for what stands in their way.
+void commute_world(npc::World& w, int n) {
+    REQUIRE(w.load_site_text(kSite, glm::vec3(0.0f)));
+    w.set_road(ring_road());
+    const npc::Road r = ring_road();
+    auto lane_pt = [&](float s, float off, glm::vec2& d) { glm::vec3 p; r.at(s, p, d); return p + glm::vec3(-d.y, 0.0f, d.x) * off; };
+    auto sst = [](float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
+    npc::CommuteSetup S;
+    npc::CommuteLane in; in.name = "site:inpark+aisle"; in.v_max = 4.2f;
+    npc::CommuteLane out; out.name = "site:outpark"; out.v_max = 4.2f; out.minor = true;
+    npc::CommuteLane aisle; aisle.name = "aisle"; aisle.v_max = 5.0f; aisle.minor = true;
+    glm::vec2 d;
+    for (float s = 500.0f; s <= 700.0f; s += 2.0f) aisle.pts.push_back(lane_pt(s, 1.9f - 25.0f * sst(500.0f, 545.0f, s) * (1.0f - sst(655.0f, 700.0f, s)), d));
+    npc::CommuteLane turn; turn.name = "site-turn:inpark"; turn.v_max = 6.0f; turn.minor = true;
+    S.lanes = { in, out, aisle, turn };
+    S.homes.push_back({ "station", 1, 0, 1.0f });
+    for (float s = 560.0f; s <= 640.0f; s += 2.6f) {
+        const glm::vec3 p = lane_pt(s, 1.9f - 25.0f - 5.25f, d);
+        const glm::vec2 left(d.y, -d.x);
+        S.bays.push_back({ p, std::atan2(left.x, -left.y), 2 });
+    }
+    for (int k = 0; k < 6; ++k) S.walk.push_back(lane_pt(600.0f, 1.9f - 25.0f - 4.0f * float(k), d));
+    REQUIRE(w.set_commute(S, n));
+    w.populate(3);
+}
+// Nearest any commuter's car (the views after the first kMaxAgents) came to a place, and how many stand within 70 m of it.
+float commuters_near(const npc::World& w, glm::vec3 at, int* standing = nullptr) {
+    const std::vector<npc::View>& v = w.state();
+    float best = 1e9f;
+    if (standing) *standing = 0;
+    for (size_t i = size_t(npc::kMaxAgents); i < v.size(); ++i) {
+        if (v[i].kind != npc::Kind::Car || v[i].hidden) continue;
+        const float dd = glm::distance(glm::vec2(v[i].pos.x, v[i].pos.z), glm::vec2(at.x, at.z));
+        best = std::min(best, dd);
+        if (standing && dd < 70.0f && std::abs(v[i].speed) < 0.2f) ++*standing;
+    }
+    return best;
+}
+}  // namespace
+
+TEST_CASE("npc: commuters go round a hole in their lane, and still get to work and home", "[npc][commute][hole]") {
+    npc::VehicleSpace space;                                // (going round asks the one space of all vehicles what is beside)
+    npc::World w;
+    w.set_space(&space);
+    commute_world(w, 12);
+    glm::vec3 hp; glm::vec2 hd;
+    ring_road().at(250.0f, hp, hd);
+    hp += glm::vec3(-hd.y, 0.0f, hd.x) * 1.9f;              // in the lane they drive to work in
+    npc::Obstacle hole; hole.id = 80001u; hole.pos = hp; hole.half_w = hole.half_l = 2.2f; hole.hole = true;
+    float nearest = 1e9f;
+    for (float t = 0.0f; t < 2400.0f; t += 0.05f) { w.set_obstacles({ hole }); w.update(0.05f); nearest = std::min(nearest, commuters_near(w, hp)); }
+    const npc::World::CommuteCount n = w.commute_count();
+    INFO(w.commute_census());
+    INFO("nearest the hole's middle " << nearest << " m; trips " << n.trips << ", stuck " << n.stuck);
+    REQUIRE(nearest > 2.2f + 0.8f);                         // nobody through it
+    REQUIRE(nearest < 12.0f);                               // (they did come by)
+    REQUIRE(n.trips >= 2);                                  // past it to work, and home again
+    REQUIRE(w.sane());
+}
+
+TEST_CASE("npc: commuters at a hole with no way round turn round in the road and go another way or home - nobody stands there for good", "[npc][commute][hole][turn]") {
+    npc::VehicleSpace space;
+    npc::World w;
+    w.set_space(&space);
+    commute_world(w, 12);
+    w.set_solid([](glm::vec3, float) { return true; });    // (nothing off the asphalt)
+    glm::vec3 hp; glm::vec2 hd;
+    ring_road().at(250.0f, hp, hd);
+    npc::Obstacle hole; hole.id = 80001u; hole.pos = hp; hole.half_w = hole.half_l = 9.0f; hole.hole = true;      // (the whole road)
+    float nearest = 1e9f; int most_standing = 0; float longest = 0.0f, since = 0.0f;
+    for (float t = 0.0f; t < 1500.0f; t += 0.05f) {
+        w.set_obstacles({ hole });
+        w.update(0.05f);
+        int st = 0;
+        nearest = std::min(nearest, commuters_near(w, hp, &st));
+        most_standing = std::max(most_standing, st);
+        since = st > 0 ? since + 0.05f : 0.0f;             // (how long somebody has stood at it without a break)
+        longest = std::max(longest, since);
+    }
+    const std::string log = w.commute_log();
+    INFO(w.commute_census());
+    INFO(log);
+    INFO("nearest the hole's middle " << nearest << " m; most standing at it " << most_standing << ", longest it was stood at " << longest << " s");
+    REQUIRE(nearest > 9.0f + 0.9f);                         // nobody through
+    REQUIRE(nearest < 40.0f);                               // (they came up to it)
+    REQUIRE(log.find("turns round") != std::string::npos);
+    REQUIRE(longest < 400.0f);                              // the queue at it does not stand for good
+    REQUIRE(w.sane());
 }
 
 // THE CROWD (npc/crowd.h): the rules by themselves.

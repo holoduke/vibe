@@ -83,7 +83,7 @@ struct SecState {
     float acc = 0.0f, t_log = 0.0f;
     std::vector<RoadFlare> flares; uint32_t flares_for = 0;
     bool cam_done = false;
-    bool solid_given = false;
+    bool solid_given = false, roads_given = false;
 };
 SecState& ss() { static SecState s; return s; }
 
@@ -237,6 +237,20 @@ void VulkanEngine::security_report(int kind, glm::vec3 pos, float severity, floa
     if (off || !npc_ || npc_->replica()) return;
     if (kind < 0 || kind >= int(npc::IncidentKind::kCount) || !std::isfinite(pos.x + pos.y + pos.z)) return;
     SecState& G = ss();
+    // SHOTS FIRED (2026-12-03): every shot comes here (combat.cpp, car_shot.cpp). It is an incident when somebody of
+    // the NPC world is within 150 m to hear it and call it in - not out in the empty land - and a burst is one call.
+    if (kind == int(npc::IncidentKind::ShotsFired)) {
+        static double last_t = -1e9; static glm::vec3 last_at(1e9f);
+        const double now = G.centre.clock();
+        if (now - last_t < 2.0 && glm::distance(last_at, pos) < 60.0f) return;
+        bool heard = false;
+        for (size_t i = 0; i < npc_views_.size() && !heard; ++i) {
+            const npc::View& v = npc_views_[i];
+            heard = v.kind == npc::Kind::Person && !v.hidden && std::abs(v.pos.x - pos.x) < 150.0f && std::abs(v.pos.z - pos.z) < 150.0f;
+        }
+        if (!heard) return;
+        last_t = now; last_at = pos;
+    }
     G.centre.report(npc::IncidentKind(kind), pos, severity, radius);
     std::istringstream ls(G.centre.take_log());
     for (std::string line; std::getline(ls, line);) log::infof("%s", line.c_str());
@@ -256,6 +270,25 @@ void VulkanEngine::security_tick(float dt) {
         if (!same) { G.flares.clear(); for (const glm::vec3& p : wf) { RoadFlare f; f.pos = p; G.flares.push_back(f); } }
     }
     if (!G.solid_given) { G.solid_given = true; npc_->set_solid([this](glm::vec3 p, float r) { return offroad_solid(p, r); }); }
+    // THE POLICE OFF THE COURSE (2026-12-03): every road the game has, as one network, for the police cars - the same
+    // lines the ambulances and the lorries plan on (medic_world.cpp): the course closed, the ramps one-way in their
+    // driving order, each road's own lane offset and asphalt width.
+    if (!G.roads_given && !shown && highway::ready()) {
+        G.roads_given = true;
+        std::vector<npc::RoadGraph::LineIn> lines;
+        for (int li = 0; li < highway::line_count(); ++li) {
+            npc::RoadGraph::LineIn L;
+            L.pts = highway::line_points(li);
+            L.closed = li == 0;
+            const float w = highway::line_width(li);
+            L.lane = highway::line_is_ramp(li) || w < 0.45f ? 0.0f : (w < 0.9f ? 1.4f : 1.9f);
+            L.half_w = 5.5f * w;
+            for (int r = 0; r < 4; ++r) if (highway::ramp_line(r) == li) { L.oneway = true; if (r >= 2) std::reverse(L.pts.begin(), L.pts.end()); }
+            lines.push_back(std::move(L));
+        }
+        npc_->set_road_lines(lines);
+        log::infof("[security] the police drive every road: %d lines given to the NPC world", int(lines.size()));
+    }
     // VIBE_TEST_INCIDENT=<frame>,<kind>,<x>,<z>[,<severity>]
     if (static const char* ti = std::getenv("VIBE_TEST_INCIDENT"); ti) {
         static bool done = false;

@@ -28,6 +28,7 @@
 #include <glm/glm.hpp>
 
 #include "npc/crowd.h"
+#include "npc/road_graph.h"
 
 namespace vibe::npc {
 
@@ -278,6 +279,12 @@ public:
     // again; at the scene: the officer gets back in).
     struct PoliceUnit { int id = -1; glm::vec3 pos{0.0f}; uint8_t state = 0; bool able = false; };
     void police_units(std::vector<PoliceUnit>& out) const;
+    // THE POLICE OFF THE COURSE (2026-12-03): every road as one network (npc/road_graph.h - the lines the ambulances
+    // and the lorries plan on; the closed one is the course). With it police_send takes a place on ANY road: the car
+    // leaves the course where its way does, drives there by the roads, stops at the road point nearest the place (its
+    // officer walks the rest when it is near and the way is clear), and drives back afterwards. Without it: the
+    // course only, as before.
+    void set_road_lines(const std::vector<RoadGraph::LineIn>& lines);
     bool police_send(int id, glm::vec3 pos, float hold_s, float stand_off);
     void police_release(int id);
     // What stands off the road within r of a place (a tree, a rock, a wall): a car that goes round a hole in the

@@ -96,6 +96,11 @@ TEST_CASE("places: the grid answers as going through every place does", "[places
     REQUIRE(R.blocked(L, 50000.0f, 9200.0f));
 }
 
+// Shoreside (2026-12-03) is a place the file got AFTER the code's lists were retired: the old rules know nothing
+// of it, so the comparisons below leave out its box and the reach of its rules (rocks 10 + 12, ground blend 28,
+// woods 30).
+static bool in_shoreside(float x, float z) { return x > 1862.0f - 45.0f && x < 1970.0f + 45.0f && z > 2655.0f - 45.0f && z < 2775.0f + 45.0f; }
+
 // Home's own file against the rules as they were typed into the code before it (rock_formations_gpu.cpp
 // keep_out, world_props.cpp excluded): the same answer everywhere, so no rock and no tuft has moved.
 TEST_CASE("places: home's file keeps the rocks and props where the code's lists kept them", "[places]") {
@@ -131,6 +136,7 @@ TEST_CASE("places: home's file keeps the rocks and props where the code's lists 
         if (i % 2) { x = rnd() * 12000.0f - 6000.0f; z = rnd() * 12000.0f - 6000.0f; }
         else { const glm::vec2 c = near_[size_t(i / 2) % 5]; x = c.x + rnd() * 700.0f - 350.0f; z = c.y + rnd() * 700.0f - 350.0f; }
         const float r = rnd() < 0.5f ? 0.0f : rnd() * 12.0f;
+        if (in_shoreside(x, z)) continue;          // (a place made after the code's lists: not in them)
         const bool a = old_rocks(x, z, r), b = R.blocked(rocks, x, z, r);
         REQUIRE(a == b);
         REQUIRE(old_props(x, z) == R.blocked(props, x, z, 0.0f));
@@ -145,6 +151,7 @@ TEST_CASE("places: home's file keeps the rocks and props where the code's lists 
     int in_trees = 0, differ = 0;
     for (int i = 0; i < 200000; ++i) {
         const float x = rnd() * 6000.0f - 2000.0f, z = rnd() * 6000.0f - 3000.0f;
+        if (in_shoreside(x, z)) continue;
         const bool a = (std::abs(x) < 1000.0f && std::abs(z) < 1000.0f) || pad_dist(glm::vec2(x, z)) < 150.0f || airfield::clear_of(x, z, 12.0f);
         differ += a != R.blocked(trees, x, z, 0.0f) ? 1 : 0;
         in_trees += a ? 1 : 0;
@@ -367,6 +374,7 @@ TEST_CASE("places: home's file gives the station its ground and every place its 
         glm::vec2 wp = near_[size_t(i) % 4] + glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * (i % 4 == 2 ? 1900.0f : 700.0f);
         if (i % 9 == 0) wp = glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * 12000.0f;
         const float h = 20.0f + rnd() * 60.0f;
+        if (in_shoreside(wp.x, wp.y)) continue;    // (a place made after the code's rules: not in them)
         // (the station's ground alone: the launch site's reaches into its box, as it always did - both orders are the same there)
         const float g_was = station(h, wp);
         const float g_is = R.ground(h, wp.x, wp.y, af, R.tag("roadside"));

@@ -1,5 +1,6 @@
 // THE COMMUTERS: see commute.h.
 #include "npc/commute.h"
+#include "npc/turn_round.h"
 #include "npc/hazard.h"
 #include "npc/car_kinds.h"
 #include "npc/vehicle_space.h"
@@ -184,6 +185,11 @@ struct Car {
     float pass_yl = 0.0f, pass_end = 0.0f, pass_look = 0.0f; bool pass_hole = false;      // (pass_hole: round a hole, off the asphalt - npc/hazard.h)
     bool  passing = false;
     uint32_t gblock = 0;                 // what the guard last kept it from touching (the stuck log)
+    // TURNING ROUND (step_drive, npc/turn_round.h): how long it has stood at something that stands for good with no way
+    // round; the turn it is making, the strip it turns in, and the way it drives afterwards (planned before it turns)
+    float block_t = 0.0f; bool turning = false, turn_rev = false, turn_blocked = false; float turn_adv = 0.0f;
+    TurnRound turn; glm::vec2 turn_p{0.0f}, turn_d{0.0f, -1.0f}; float turn_half = 4.0f;
+    std::shared_ptr<Path> turn_path; Phase turn_phase = Home; int turn_bay = -1;
     float p_side = 0.0f;                 // on foot: metres right of his walk, going round a vehicle in his way (walk_on_clear)
     float backed = 0.0f;                 // metres it has backed up to let somebody on foot by (reset once it drives on)
     bool off_logged = false, wrong_logged = false; float wrong_t = 0.0f;
@@ -229,7 +235,7 @@ struct Commute::Impl {
     }
     void publish(const Car& c) { if (!space) return; if (c.present && c.pos.y > -1000.0f) space->put(box_of(c)); else space->drop(key_of(c)); }
     std::ostringstream log;
-    int plans_logged = 0, n_plans = 0, n_stuck = 0, n_off = 0, n_wrong = 0, n_trips = 0, n_fail = 0;
+    int plans_logged = 0, n_plans = 0, n_stuck = 0, n_off = 0, n_wrong = 0, n_trips = 0, n_fail = 0, n_turned = 0;
     double cost_ms = 0.0; int cost_n = 0;
     float hours = 12.0f;
     bool ignore_tod = false;
@@ -460,19 +466,26 @@ struct Commute::Impl {
     }
 
     // ------------------------------------------------------------ NAVIGATION: Dijkstra over the junctions
+    // (ban_lane, ban_u: a place on a lane no route may pass - what a car that turns round is turning away from)
+    mutable int ban_lane = -1; mutable float ban_u = 0.0f;
     bool plan(int la, float ua, int lb, float ub, std::vector<Seg>& out) const {
         out.clear();
         if (la < 0 || lb < 0) return false;
         const Lane& A = lanes[size_t(la)]; const Lane& B = lanes[size_t(lb)];
         auto fwd_dist = [](const Lane& L, float a, float b) { return L.ring ? (b >= a ? b - a : L.len - a + b) : (b >= a ? b - a : 1e9f); };
+        auto banned = [&](int lane, float a, float b) {
+            if (lane != ban_lane) return false;
+            if (b >= a) return ban_u > a - 0.5f && ban_u < b + 0.5f;
+            return lanes[size_t(lane)].ring && (ban_u > a - 0.5f || ban_u < b + 0.5f);
+        };
         float best = 1e30f; int best_node = -2;
-        if (la == lb && fwd_dist(A, ua, ub) < 1e8f) { best = fwd_dist(A, ua, ub) / A.v_max; best_node = -1; }
+        if (la == lb && fwd_dist(A, ua, ub) < 1e8f && !banned(la, ua, ub)) { best = fwd_dist(A, ua, ub) / A.v_max; best_node = -1; }
         std::vector<float> dist(nodes.size(), 1e30f); std::vector<int> from(nodes.size(), -1);
         typedef std::pair<float, int> QE;
         std::priority_queue<QE, std::vector<QE>, std::greater<QE>> q;
         for (int n : lane_nodes[size_t(la)]) {
             const float d = fwd_dist(A, ua, nodes[size_t(n)].u);
-            if (d > 1e8f) continue;
+            if (d > 1e8f || banned(la, ua, nodes[size_t(n)].u)) continue;
             const float c = d / A.v_max;
             if (c < dist[size_t(n)]) { dist[size_t(n)] = c; from[size_t(n)] = -1; q.push({ c, n }); }
             if (!A.ring) break;                       // (the next node along suffices)
@@ -482,7 +495,7 @@ struct Commute::Impl {
             for (int n : lane_nodes[size_t(la)]) { const float d = fwd_dist(A, ua, nodes[size_t(n)].u); if (d < bd) { bd = d; bn = n; } }
             while (!q.empty()) q.pop();
             std::fill(dist.begin(), dist.end(), 1e30f);
-            if (bn >= 0) { dist[size_t(bn)] = bd / A.v_max; q.push({ dist[size_t(bn)], bn }); }
+            if (bn >= 0 && !banned(la, ua, nodes[size_t(bn)].u)) { dist[size_t(bn)] = bd / A.v_max; q.push({ dist[size_t(bn)], bn }); }
         }
         while (!q.empty()) {
             const QE e = q.top(); q.pop();
@@ -490,9 +503,10 @@ struct Commute::Impl {
             const Node& nd = nodes[size_t(e.second)];
             if (nd.lane == lb) {
                 const float d = fwd_dist(B, nd.u, ub);
-                if (d < 1e8f && e.first + d / B.v_max < best) { best = e.first + d / B.v_max; best_node = e.second; }
+                if (d < 1e8f && !banned(lb, nd.u, ub) && e.first + d / B.v_max < best) { best = e.first + d / B.v_max; best_node = e.second; }
             }
             for (const auto& [m, c] : adj[size_t(e.second)]) {
+                if (nodes[size_t(m)].lane == nd.lane && banned(nd.lane, nd.u, nodes[size_t(m)].u)) continue;
                 const float nc = e.first + c;
                 if (nc < dist[size_t(m)]) { dist[size_t(m)] = nc; from[size_t(m)] = e.second; q.push({ nc, m }); }
             }
@@ -896,6 +910,16 @@ struct Commute::Impl {
         std::vector<const VBox*> at;
         space->around(xz(b.p), 1.5f, at);
         for (const VBox* v : at) if ((v->flags & kVsParked) && !(v->flags & kVsPerson) && vs_sys(v->key) != VSys::None) return true;
+        return fallen_at(b.p);
+    }
+    // Somebody LYING on the road (2026-12-03; the engine puts the fallen in the space as people with keys from 300000:
+    // car_hits.cpp): he will not step aside. A car stops for him and - having stood three seconds - goes round him as
+    // round a wreck (it waited behind him until the ambulance had been: a queue the length of the highway).
+    bool fallen_at(glm::vec3 p) const {
+        if (!space) return false;
+        std::vector<const VBox*> at;
+        space->around(xz(p), 1.5f, at);
+        for (const VBox* v : at) if (vs_sys(v->key) == VSys::People && vs_index(v->key) >= 300000u) return true;
         return false;
     }
     // May car c go round what stands ahead in the strip `off` metres right of its path (left: < 0), over the next
@@ -917,6 +941,117 @@ struct Commute::Impl {
             }
         }
         return true;
+    }
+    // TURNING ROUND WHEN NO SIDE EVER CLEARS (2026-12-03; npc/turn_round.h; the item left open on 2026-12-02). A car
+    // that has stood kTurnAfter seconds at something that stands for good - a wreck, a hole, a body - and found no strip
+    // beside it free does what a driver does:
+    //   1. it looks for the lane that runs the other way beside it (opposite_lane; none - a ramp, a one-way lane - or the
+    //      two together narrower than a turn needs: it waits, and is taken off the road once nobody sees it, as before);
+    //   2. it plans its NEW way from that lane before it moves: to where it was going, by a route that does not pass the
+    //      place it is turning away from (plan's ban) - else back to where it came from (on its way to work: home; on its
+    //      way home: a bay at work). No way either: it waits;
+    //   3. it turns in three moves within the two lanes' width (turn_step; the guard refuses any move into anything) -
+    //      or, where no player is near to see it, is simply on its new way;
+    //   4. it drives the new way.
+    static constexpr float kTurnAfter = 24.0f;
+    bool opposite_lane(glm::vec3 p, glm::vec2 dir, float reach, int& lane, float& u) const {
+        float best = reach; bool got = false;
+        for (size_t j = 0; j < lanes.size(); ++j) {
+            const Lane& L = lanes[j];
+            for (size_t i = 0; i + 1 < L.p.size(); ++i) {
+                if (std::abs(L.p[i].x - p.x) > 80.0f || std::abs(L.p[i].z - p.z) > 80.0f || std::abs(L.p[i].y - p.y) > 3.0f) continue;
+                const glm::vec2 a = xz(L.p[i]), ab = xz(L.p[i + 1]) - a;
+                const float l2 = glm::dot(ab, ab);
+                if (l2 < 1e-6f || glm::dot(ab, dir) > -0.7f * std::sqrt(l2)) continue;
+                const float t = std::clamp(glm::dot(xz(p) - a, ab) / l2, 0.0f, 1.0f);
+                const float d = glm::distance(xz(p), a + ab * t);
+                if (d < best) { best = d; lane = int(j); u = L.u[i] + t * std::sqrt(l2); got = true; }
+            }
+        }
+        return got;
+    }
+    bool begin_turn(Car& c, int k, glm::vec3 held_at) {
+        const Path& P = *c.path;
+        if (c.phase != ToWork && c.phase != ToHome) return false;
+        glm::vec2 d; const glm::vec3 on = path_at(P, c.s, &d);
+        int ol = -1; float ou = 0.0f;
+        if (!opposite_lane(on, d, 9.0f, ol, ou)) return false;
+        glm::vec2 od; const glm::vec3 op = lane_at(lanes[size_t(ol)], ou, &od);
+        const float half = 0.5f * glm::distance(xz(op), xz(on)) + 2.3f;
+        if (!turn_fits(2.0f * half, 2.0f * kCarKind[car_kind(c.look)].half_l)) return false;
+        // (the place it turns away from, on its own lane)
+        float a2 = 0.0f, l2 = 0.0f;
+        if (!by_path(c, held_at, 90.0f, a2, l2)) a2 = 10.0f;
+        const PathPt& hp = P.pts[path_idx(P, std::min(c.s + std::max(a2, 0.0f), P.len))];
+        ban_lane = hp.lane; ban_u = hp.lu;
+        std::shared_ptr<Path> np; Phase ph = c.phase; int bay = c.bay; const char* what = "";
+        const int il = setup.homes[size_t(c.home)].in_lane + 2;
+        auto home_way = [&]() { std::vector<Seg> segs; return plan(ol, ou, il, lanes[size_t(il)].len, segs) ? make_path(segs, {}, c.factor) : nullptr; };
+        if (c.phase == ToWork) {
+            if (c.bay >= 0) np = path_to_bay(c, c.bay, ou, ol);
+            what = "another way to work";
+            if (!np) { np = home_way(); ph = ToHome; bay = -1; what = "back home"; }
+        } else {
+            np = home_way(); what = "another way home";
+            if (!np) {
+                const int b = pick_bay(c.look);
+                if (b >= 0) { np = path_to_bay(c, b, ou, ol); ph = ToWork; bay = b; what = "back to work"; }
+            }
+        }
+        ban_lane = -1;
+        if (!np || np->pts.size() < 2) return false;
+        c.turn_path = np; c.turn_phase = ph; c.turn_bay = bay;
+        c.turn_p = 0.5f * (xz(op) + xz(on)); c.turn_d = d; c.turn_half = half;
+        c.turning = true; c.turn_rev = false; c.turn_blocked = false; c.turn_adv = 0.0f; c.passing = false; c.v = 0.0f;
+        c.turn.begin(yaw_of(-d), -1);
+        ++n_turned;
+        char b[220]; std::snprintf(b, sizeof(b), "[commute] car %d turns round at (%.0f, %.0f): no way round what stands at (%.0f, %.0f) - %s (%.0f m)", k, double(c.pos.x), double(c.pos.z), double(held_at.x), double(held_at.z), what, double(np->len));
+        log << b << '\n';
+        if (!c.near_) end_turn(c, k, true);          // (nobody near: it is on its new way)
+        return true;
+    }
+    void end_turn(Car& c, int k, bool put) {
+        c.turning = false; c.turn.on = false; c.block_t = 0.0f; c.v = 0.0f;
+        std::shared_ptr<Path> np = std::move(c.turn_path); c.turn_path.reset();
+        if (!np) return;
+        if (c.turn_bay != c.bay) {
+            if (c.bay >= 0 && bay_user[size_t(c.bay)] == k) bay_user[size_t(c.bay)] = -1;
+            c.bay = c.turn_bay;
+            if (c.bay >= 0) bay_user[size_t(c.bay)] = k;
+        }
+        c.phase = c.turn_phase;
+        const glm::vec3 p0 = c.pos, r0 = c.rear; const float y0 = c.yaw, st = c.steer;
+        start_path(c, np);
+        c.yl = 0.0f; c.passing = false; c.ghost = 0.0f;
+        // (seen: it drives on to its new way from where its turn left it - not put on the way's first point)
+        if (!put) { c.pos = p0; c.rear = r0; c.yaw = y0; c.steer = st; }
+    }
+    // One step of the turn (true never: it is not at its way's end).
+    void step_turn(Car& c, int k, float dt) {
+        const float hl = kCarKind[car_kind(c.look)].half_l, hw = kCarKind[car_kind(c.look)].half_w;
+        const TurnCmd t = turn_step(c.turn, xz(c.pos), c.yaw, c.turn_p, c.turn_d, -c.turn_half, c.turn_half, hl, hw, kMaxSteer, c.turn_blocked, c.turn_adv, dt);
+        if (t.done || t.failed) {
+            if (t.failed) { c.turning = false; c.turn.on = false; c.turn_path.reset(); c.block_t = -40.0f; c.v = 0.0f; log << "[commute] car " << k << " could not turn round where it stands: waits\n"; }
+            else end_turn(c, k, false);
+            return;
+        }
+        if (t.reverse != c.turn_rev) { c.v = 0.0f; c.turn_rev = t.reverse; }
+        const glm::vec3 g_pos = c.pos, g_rear = c.rear; const float g_yaw = c.yaw;
+        float sp = c.v;
+        sp = std::max(0.0f, sp + std::clamp(t.v - sp, -kBrake * dt, kAccel * dt));
+        c.steer += std::clamp(t.steer - c.steer, -kSteerRate * dt, kSteerRate * dt);
+        const float v = t.reverse ? -sp : sp;
+        c.yaw = wrap_pi(c.yaw + v / kWheelbase * std::tan(c.steer) * dt);
+        const glm::vec2 f = fwd_of(c.yaw);
+        c.rear.x += f.x * v * dt; c.rear.z += f.y * v * dt; c.v = sp;
+        c.pos.x = c.rear.x + f.x * kWheelbase * 0.5f; c.pos.z = c.rear.z + f.y * kWheelbase * 0.5f;
+        bool ok = true;
+        if (space) {
+            ok = space->may_move(box_of(c), &c.gblock);
+            space->note_blocked(key_of(c), !ok, dt);
+            if (!ok) { c.pos = g_pos; c.rear = g_rear; c.yaw = g_yaw; c.v = 0.0f; }
+        }
+        c.turn_blocked = !ok; c.turn_adv = glm::distance(xz(c.pos), xz(g_pos));
     }
     float follow(const Car& c, float gap, float vl) const {
         const float room = gap - (vl < 1.0f ? 3.0f : 2.0f);
@@ -1011,6 +1146,7 @@ struct Commute::Impl {
     // A car on its path: how fast it may go (the path, what is on it, where it gives way), then it moves.
     // True when it has come to the end of its path.
     bool step_drive(Car& c, int k, float dt) {
+        if (c.turning) { step_turn(c, k, dt); return false; }      // (TURNING ROUND WHEN NO SIDE EVER CLEARS)
         const Path& P = *c.path;
         const float hl = kCarKind[car_kind(c.look)].half_l, hw = kCarKind[car_kind(c.look)].half_w;
         // the path's speeds, braking in good time
@@ -1127,7 +1263,7 @@ struct Commute::Impl {
         if (c.passing) {
             if (c.s > c.pass_end || P.rev) c.passing = false;
             else { yl_to = c.pass_yl; vt = std::min(vt, std::abs(c.yl - c.pass_yl) > 0.5f ? (c.pass_hole ? 1.5f : 3.0f) : (c.pass_hole ? kHoleSpeed : 5.0f)); }
-        } else if (space && !c.dead && !P.rev && held_wreck && v_path > 2.5f) {
+        } else if (space && !c.dead && !P.rev && held_wreck && v_path > 2.5f && (c.stand > 3.0f || !fallen_at(held_at))) {
             c.pass_look -= dt;
             if (c.pass_look <= 0.0f) {
                 c.pass_look = 0.5f;
@@ -1163,6 +1299,16 @@ struct Commute::Impl {
                 }
             }
         }
+        // (TURNING ROUND WHEN NO SIDE EVER CLEARS: stood kTurnAfter seconds at what stands for good, no strip free)
+        if (space && !c.dead && !P.rev && held_wreck && !c.passing && c.v < 0.2f && v_path > 2.5f) {
+            c.block_t += dt;
+            if (c.block_t > kTurnAfter + float(k % 7)) {
+                c.near_ = watched(c.pos, kNear);
+                if (begin_turn(c, k, held_at)) return false;
+                c.block_t = -30.0f;                  // (no way to turn or nowhere to go: it looks again in a while)
+            }
+        } else if (!held_wreck && c.block_t > 0.0f) c.block_t = std::max(0.0f, c.block_t - 2.0f * dt);
+        else if (c.block_t < 0.0f) c.block_t = std::min(0.0f, c.block_t + dt);
         // (stood where it should drive: nothing may stand for good - but nothing drives THROUGH anything either.
         //  Until 2026-12-01 a car that stood 40 s (90 s in sight) "drove on through" whatever held it, for 6 s:
         //  the owner, "no ghosting. Never." Now a car that has stood 40 s is taken off the road when no player

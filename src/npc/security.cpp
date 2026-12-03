@@ -46,10 +46,12 @@ uint32_t SecurityCentre::report(IncidentKind kind, glm::vec3 pos, float severity
     // (the same place as something being dealt with: one incident)
     for (Incident& i : inc_) {
         if (i.state == Incident::Closed || glm::distance(i.pos, pos) > kMerge + i.radius) continue;
+        // (a report that changes nothing - the tenth shot of a burst, the same body seen again - is not logged)
+        const bool news = severity > i.severity || (kind == IncidentKind::RoadCrater && i.kind == IncidentKind::Explosion) || radius > i.radius;
         if (severity > i.severity) { i.severity = severity; i.kind = kind; }
         else if (kind == IncidentKind::RoadCrater && i.kind == IncidentKind::Explosion) i.kind = kind;       // (the blast left a hole: that is what stays)
         if (radius > i.radius) { i.radius = radius; if (i.state != Incident::OnScene) i.pos = pos; }
-        say("[security] incident %u: also reported as %s (severity %.2f) - one incident", i.id, incident_name(kind), double(severity));
+        if (news) say("[security] incident %u: also reported as %s (severity %.2f) - one incident", i.id, incident_name(kind), double(severity));
         return i.id;
     }
     if (int(inc_.size()) >= kMax) {
