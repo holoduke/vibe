@@ -233,6 +233,12 @@ bool VulkanEngine::shark_bolt_hits(glm::vec3 a, glm::vec3 b, glm::vec3& hit) {
     const glm::vec3 dir = glm::normalize(b - a + glm::vec3(1e-6f, 0.0f, 0.0f));
     const float damage = 22.0f;
     const bool was_alive = sk::alive(S.world.s[size_t(i)]);
+    // (a client's sharks are the host's, shown: the hit is the host's to apply - protocol 27)
+    if (net_ && net_->role() == net::Role::Client) {
+        net::Event e{}; e.kind = net::Event::SharkHit; e.from = net_->id(); e.to = S.world.s[size_t(i)].id;
+        e.a[0] = a.x; e.a[1] = a.y; e.a[2] = a.z; e.v = damage;
+        net_->send_event(e);
+    }
     sk::hurt(S.world, i, damage, a);
     const sk::Shark& s = S.world.s[size_t(i)];
     spawn_blood(hit, dir, was_alive && s.hp <= 0.0f);
@@ -241,6 +247,17 @@ bool VulkanEngine::shark_bolt_hits(glm::vec3 a, glm::vec3 b, glm::vec3& hit) {
     log::infof("[sharks] %u (%s) shot at (%.1f, %.1f, %.1f): health %.0f%s", s.id, s.kind == 1 ? "reef" : "great white", hit.x, hit.y, hit.z, std::max(s.hp, 0.0f),
                was_alive && s.hp <= 0.0f ? " - dead" : "");
     return true;
+}
+
+void sharks_hit_told(uint32_t id, glm::vec3 from, float damage) {
+    Sharks& S = SH();
+    for (size_t i = 0; i < S.world.s.size(); ++i) {
+        if (S.world.s[i].id != id) continue;
+        sk::hurt(S.world, int(i), damage, from);
+        sk::scare(S.world, S.world.s[i].pos, 40.0f);
+        log::infof("[sharks] %u shot by a client: health %.0f", id, std::max(S.world.s[i].hp, 0.0f));
+        return;
+    }
 }
 
 // Once a frame (pose_characters_for_frame, after the people's poses): the animals' step, then

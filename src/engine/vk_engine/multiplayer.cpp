@@ -127,6 +127,8 @@ void VulkanEngine::mp_update(float dt) {
             mp_->remote_shot = false;
             if (audio_) { if (rifle) play_rifle_shot(o, false); else world_sound_->play_at(ClipID::Laser, o, 0.8f); }      // (the rifle: a machine gun, combat.cpp)
             for (auto& a : mp_->avatars) if (a.id == e.from) { a.recoil_t = kRecoilDuration; a.muzzle_t = kMuzzleFlashDuration; a.combat_t = 0.0f; }
+        } else if (e.kind == net::Event::SharkHit) {
+            if (net_->role() == net::Role::Host && e.v > 0.0f && e.v <= 60.0f) sharks_hit_told(e.to, glm::vec3(e.a[0], e.a[1], e.a[2]), e.v);
         } else if (e.kind == net::Event::Crater) {
             // (another machine dug a hole: it is dug here when this eye comes near - server_world.cpp)
             if (e.from != net_->id()) srv_crater_told(glm::vec3(e.a[0], e.a[1], e.a[2]), e.v);

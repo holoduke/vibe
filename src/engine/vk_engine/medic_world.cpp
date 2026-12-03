@@ -18,6 +18,7 @@
 // the eye is put 9 m from it, looking at it - with VIBE_TEST_HOLD it stays; =hold: and the service stands still there; =walk: the same while they carry the stretcher to the body). The speed: VIBE_NPC_FAST.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/server_world.h"
 #include "engine/vk_engine/rock_formations.h"      // (rockf::instances: what stands beside a road)
 #include "engine/vk_engine/state/medic.h"
 #include "engine/highway.h"
@@ -274,13 +275,15 @@ void VulkanEngine::medic_tick(float dt, float fast) {
     // ---- step it
     // (VIBE_MEDIC_CAM=hold: the service stands still once the eye has been put by the work - a still to look at)
     static const bool cam_hold = std::getenv("VIBE_MEDIC_CAM") && (std::string(std::getenv("VIBE_MEDIC_CAM")) == "hold" || std::string(std::getenv("VIBE_MEDIC_CAM")) == "walk");
-    M.update(cam_hold && S.cam_done ? 0.0f : dt * fast);
+    srv().attach(&M);                             // (the server module steps them - server::Server::step_medic)
+    srv().step_medic(cam_hold && S.cam_done ? 0.0f : dt * fast);
     { std::istringstream rs(M.roads().take_route_log()); for (std::string ln; std::getline(rs, ln);) log::warnf("[medic] %s", ln.c_str()); }      // (npc/road_graph.h: a drive with no legal way)
     if (role == net::Role::Host && (S.send -= dt) <= 0.0f) {
         S.send = 0.25f;
         std::vector<uint8_t> m;
         M.serialize(m);
-        if (!m.empty()) net_->send_medic(m.data(), m.size());
+        // (four a second to a client within 1.5 km of an ambulance, once a second to the others - server_world.cpp)
+        if (!m.empty()) { std::vector<npc::Medic::Unit> us; M.units(us); std::vector<glm::vec3> where; for (const auto& u : us) where.push_back(u.pos); srv_send_fleet(*net_, 0, m, where, 1500.0f); }
     }
     // ---- what was fetched: the body goes (into the ambulance)
     for (const npc::Medic::Done& d : M.take_done()) {

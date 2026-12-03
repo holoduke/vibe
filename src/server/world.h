@@ -17,6 +17,14 @@
 
 namespace vibe::server {
 
+// A light's junction and a boom are known on the wire by their NAME (12 bits of its hash): the order the
+// level's loader happened to make them in differs between machines and must not matter.
+inline uint16_t name_id(const std::string& name) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : name) { h ^= c; h *= 16777619u; }
+    return uint16_t((h ^ (h >> 12) ^ (h >> 24)) & 0xFFFu);
+}
+
 // One traffic light: the head a stream looks at, and the bar that holds vehicles at its stop line.
 struct LightHead {
     glm::vec3 foot{0.0f};     // the pole's foot

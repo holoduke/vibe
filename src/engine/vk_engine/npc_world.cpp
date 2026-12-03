@@ -875,7 +875,8 @@ void VulkanEngine::npc_tick(float dt) {
     static double cost_step = 0.0, cost_pose = 0.0;
     const auto t_step = std::chrono::steady_clock::now();
     npc_->set_time_of_day(rt_.time_of_day);      // (the commuters' day: npc/commute.h)
-    { CPU_SCOPE("+npc-sim"); for (float left = dt * kFast; left > 1e-5f; left -= 0.1f) npc_->update(std::min(left, 0.1f)); }
+    // (the server module steps it - server::Server::step_npc; a client's only moves its clock)
+    { CPU_SCOPE("+npc-sim"); srv().attach(npc_.get()); srv().set_time_of_day(rt_.time_of_day); srv().step_npc(dt * kFast); }
     // VIBE_LOG_COMMUTE=1: the commuters' routes as they are planned, cars stuck, and every 600 frames a census
     if (static const bool lc = std::getenv("VIBE_LOG_COMMUTE") != nullptr; !npc_->replica()) {
         const std::string cl = npc_->commute_log();       // (taken every frame, logged or not)

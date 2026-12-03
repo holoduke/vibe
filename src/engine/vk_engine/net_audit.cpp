@@ -45,6 +45,19 @@ std::string srv_audit();           // server_world.cpp
 bool net_audit_on() { static const bool on = std::getenv("VIBE_LOG_NET") != nullptr; return on; }
 
 void VulkanEngine::net_audit(float dt) {
+    // VIBE_SHOT_AT_MS=<ms>: the picture at that moment of the SESSION's clock (the host's, as every machine
+    // knows it), once this machine hosts somebody or has joined - a host and a client photograph the same
+    // moment (build/trshot/lan_pair.sh). The run ends right after.
+    if (static const double shot_at = std::getenv("VIBE_SHOT_AT_MS") ? std::atof(std::getenv("VIBE_SHOT_AT_MS")) : -1.0; shot_at > 0.0 && net_) {
+        static bool done = false;
+        const net::Role r = net_->role();
+        if (!done && (r == net::Role::Host || r == net::Role::Client) && net_->clock_known() && net_->session_ms() >= shot_at) {
+            done = true;
+            opts_.screenshot_after_frames = int(frame_number_) + 2;
+            opts_.max_frames = int(frame_number_) + 40;
+            log::infof("[netaudit] the picture at session time %.0f ms", net_->session_ms());
+        }
+    }
     if (!net_audit_on()) return;
     static float acc = 0.0f;
     static net::Session::Stats last{};

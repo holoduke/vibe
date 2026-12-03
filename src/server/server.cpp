@@ -117,10 +117,13 @@ void Server::step_roads(float dt, float fast) {
         for (size_t i = 0; i < feet.size(); ++i)
             S->put(npc::vs_box(npc::vs_key(npc::VSys::Walker, uint32_t(i)), feet[i], 0.0f, 0.35f, 0.35f, 0.0f, npc::kVsPerson));
     }
-    if (npc_) {
-        npc_->set_time_of_day(hour_);
-        for (float left = dt * fast; left > 1e-5f; left -= 0.1f) npc_->update(std::min(left, 0.1f));
-    }
+    step_npc(dt * fast);
+}
+
+void Server::step_npc(float dt) {
+    if (!npc_) return;
+    npc_->set_time_of_day(hour_);
+    for (float left = dt; left > 1e-5f; left -= 0.1f) npc_->update(std::min(left, 0.1f));
 }
 
 void Server::step_medic(float dt) { if (medic_) medic_->update(dt); }

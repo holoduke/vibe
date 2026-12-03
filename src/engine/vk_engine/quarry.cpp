@@ -22,6 +22,7 @@
 // VIBE_LOG_QUARRY=1 (streaming; every 5 s every lorry's phase, place, load, drive left),
 // VIBE_QUARRY_LORRIES=<n> (how many, at most npc::Quarry::kFleet).
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/server_world.h"
 #include "engine/jobs.h"
 #include "engine/world_places.h"
 #include "engine/vk_engine/state/quarry.h"
@@ -369,13 +370,15 @@ void VulkanEngine::quarry_tick(float dt, float fast) {
     }
     // (VIBE_QUARRY_CAM=tip: the lorries stand still once the eye has been put by one tipping - a still to look at)
     static const bool cam = std::getenv("VIBE_QUARRY_CAM") != nullptr;
-    M.update(cam && Q.cam_done ? 0.0f : dt * fast);
+    srv().attach(&M);                             // (the server module steps them - server::Server::step_quarry)
+    srv().step_quarry(cam && Q.cam_done ? 0.0f : dt * fast);
     { std::istringstream rs(M.roads().take_route_log()); for (std::string ln; std::getline(rs, ln);) log::warnf("[quarry] %s", ln.c_str()); }      // (npc/road_graph.h: a drive with no legal way)
     if (role == net::Role::Host && (Q.send -= dt) <= 0.0f) {
         Q.send = 0.25f;
         std::vector<uint8_t> m;
         M.serialize(m);
-        if (!m.empty()) net_->send_quarry(m.data(), m.size());
+        // (four a second to a client within 1.5 km of a lorry, once a second to the others - server_world.cpp)
+        if (!m.empty()) { std::vector<npc::Quarry::Unit> us; M.units(us); std::vector<glm::vec3> where; for (const auto& u : us) where.push_back(u.pos); srv_send_fleet(*net_, 1, m, where, 1500.0f); }
     }
     M.units(Q.units);
     for (float& g : Q.gone) g = std::max(0.0f, g - dt);

@@ -92,7 +92,7 @@ void world_to_ents(const World& w, std::vector<Ent>& out) {
     const auto& J = w.centre.junctions();
     for (size_t j = 0; j < J.size(); ++j) {
         Ent e;
-        e.cls = Cls::Light; e.id = uint16_t(j); e.has_dyn = false;
+        e.cls = Cls::Light; e.id = name_id(J[j].name); e.has_dyn = false;
         e.at = glm::vec3(J[j].centre.x, 0.0f, J[j].centre.y);
         for (const LightHead& h : w.lights) if (h.junction == int(j)) { e.at.y = h.foot.y; break; }
         e.slow_n = 2; e.slow[0] = uint8_t(J[j].phase); e.slow[1] = uint8_t(J[j].stage);
@@ -101,7 +101,7 @@ void world_to_ents(const World& w, std::vector<Ent>& out) {
     for (size_t k = 0; k < w.gates.size(); ++k) {
         const GateBar& b = w.gates[k];
         Ent e;
-        e.cls = Cls::Gate; e.id = uint16_t(k); e.has_dyn = false; e.at = b.bar;
+        e.cls = Cls::Gate; e.id = name_id(b.name); e.has_dyn = false; e.at = b.bar;
         e.slow_n = 1; e.slow[0] = uint8_t(b.g.st);
         // (the check's time so far, in tenths: the scanner's light runs by it. No change of the slow part.)
         e.slow_tick = b.g.st == npc::GateBarrier::Check ? uint8_t(std::clamp(std::lround(b.g.t * 10.0f), 0L, 255L)) : 0;
@@ -127,16 +127,23 @@ void world_to_ents(const World& w, std::vector<Ent>& out) {
 void show(World& w, const Replica& rep, double now_ms, float dt) {
     std::vector<Shown> sh;
     rep.sample(now_ms, Cls::Light, sh);
-    for (const Shown& s : sh) if (s.slow_n == 2) w.centre.set(int(s.id), int(s.slow[0]), int(s.slow[1]));
+    for (const Shown& s : sh) {
+        if (s.slow_n != 2) continue;
+        const auto& J = w.centre.junctions();
+        for (size_t j = 0; j < J.size(); ++j) if (name_id(J[j].name) == s.id) w.centre.set(int(j), int(s.slow[0]), int(s.slow[1]));
+    }
     // the booms: the state is told, the boom moves here as it does there
     std::vector<uint8_t> told(w.gates.size(), 0);
     rep.sample(now_ms, Cls::Gate, sh);
     for (const Shown& s : sh) {
-        if (s.slow_n != 1 || s.id >= w.gates.size() || s.slow[0] > uint8_t(npc::GateBarrier::Falling)) continue;
-        npc::GateBarrier& g = w.gates[s.id].g;
-        g.st = npc::GateBarrier::St(s.slow[0]);
-        if (g.st == npc::GateBarrier::Check) g.t = float(s.slow_tick) * 0.1f + s.slow_age;
-        told[s.id] = 1;
+        if (s.slow_n != 1 || s.slow[0] > uint8_t(npc::GateBarrier::Falling)) continue;
+        for (size_t k = 0; k < w.gates.size(); ++k) {
+            if (name_id(w.gates[k].name) != s.id) continue;
+            npc::GateBarrier& g = w.gates[k].g;
+            g.st = npc::GateBarrier::St(s.slow[0]);
+            if (g.st == npc::GateBarrier::Check) g.t = float(s.slow_tick) * 0.1f + s.slow_age;
+            told[k] = 1;
+        }
     }
     for (size_t k = 0; k < w.gates.size(); ++k) {
         npc::GateBarrier& g = w.gates[k].g;

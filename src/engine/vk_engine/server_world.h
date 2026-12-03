@@ -29,6 +29,9 @@ void srv_host_gone();              // a client no more (the host left)
 // within `near_r` of one of `where` - and once a second to the others.
 void srv_send_fleet(net::Session& net, int fleet, const std::vector<uint8_t>& bytes, const std::vector<glm::vec3>& where, float near_r);
 
+// (sharks.cpp) HOST: a client's shot struck shark `id` - hurt here, where the sharks are decided.
+void sharks_hit_told(uint32_t id, glm::vec3 from, float damage);
+
 // THE CRATERS (home's): every machine digs a hole only near its own eye, so the list is the session's.
 bool srv_crater_made(glm::vec3 pos, float size);       // (make_crater) dug here. True: nobody has heard of it yet - tell the others
 void srv_crater_told(glm::vec3 pos, float size);       // another machine dug one: to be dug here when the eye comes near

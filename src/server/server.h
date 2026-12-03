@@ -97,6 +97,7 @@ class Server {
     // The same in parts, for a host process that has work of its own between them (the game: its ambulances'
     // and lorries' set-up and test hooks sit between the NPC world's step and theirs).
     void step_roads(float dt, float fast);        // players into the space, the booms, the lights, the bars, the NPC world
+    void step_npc(float dt);                      // the NPC world alone, in its steps of a tenth (step_roads does this last)
     void step_medic(float dt);                    // the ambulances (dt: theirs - 0 holds them)
     void step_quarry(float dt);                   // the lorries
     void step_services(float dt);                 // the security centre, the sharks
