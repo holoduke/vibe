@@ -114,6 +114,11 @@ VulkanEngine::CarDamageState::Car* VulkanEngine::CarDamageState::car(const JeepS
     auto C = std::make_unique<VulkanEngine::CarDamageState::Car>();
     C->model = mit->second;
     C->st.reset(M.cage);
+    {   // (the cabin's cell, from this car's own numbers: car_deform.h - what the crumple leaves alone)
+        float roof = 0.0f;
+        for (const auto& b : J.boxes) roof = std::max(roof, b.center.y + b.half_extents.y);
+        C->st.cell = car_deform::cell_from(J.hip, M.shape.hull_x, roof, M.shape.hi.z);
+    }
     for (glm::mat4& m : C->debris_xf) m = kHidden;
     for (glm::mat4& m : C->wdebris_xf) m = kHidden;
     auto* raw = C.get();
@@ -411,6 +416,30 @@ void VulkanEngine::car_damage_tick(float dt) {
                 else if (c.slide > 1.2f && (!scrape || c.slide > scrape->slide)) scrape = &c;
             }
             if (auto* C = X.car(J, false)) C->scrape_t -= dt;
+            // A HARD LANDING (2026-12-03, car_damage::landing): after a quarter second in the air, the speed the car
+            // meets the ground at - across the ground: a landing down a slope is a soft one - bends the arms of the
+            // wheels that take it (they lean in, the car pulls). From 7 m/s: a drop of two metres.
+            {
+                unsigned mask = 0;
+                for (int w = 0; w < 4; ++w) if (vs.wheel_contact[w]) mask |= 1u << w;
+                if (!mask) { X.air_t += dt; X.air_v = vs.velocity; }
+                else {
+                    if (X.air_t > 0.25f) {
+                        const glm::vec3 o(vs.body[3]);
+                        const float g0 = car_ground(o.x, o.z);
+                        const glm::vec3 gn = glm::normalize(glm::vec3(g0 - car_ground(o.x + 1.5f, o.z), 1.5f, g0 - car_ground(o.x, o.z + 1.5f)));
+                        const float vn = -glm::dot(X.air_v, gn);
+                        if (vn > car_deform::kLandingKnock)
+                            if (auto* C = X.car(J, true); C && car_damage::landing(C->st, vn, mask, C->model->toughness)) {
+                                ++C->changes;
+                                if (X.bangs.size() < 32) X.bangs.push_back({ o, vn, 0.0f });
+                                if (g_log()) log::infof("[car damage] %s: a hard landing at %.1f m/s after %.2f s in the air: camber %+.1f %+.1f %+.1f %+.1f deg", J.dir.c_str(), double(vn), double(X.air_t),
+                                                        double(glm::degrees(C->st.align[0].camber)), double(glm::degrees(C->st.align[1].camber)), double(glm::degrees(C->st.align[2].camber)), double(glm::degrees(C->st.align[3].camber)));
+                            }
+                    }
+                    X.air_t = 0.0f;
+                }
+            }
             if (scrape) {
                 auto* C = X.car(J, true);
                 if (C && C->scrape_t <= 0.0f) { X.hit(J, scrape->point, scrape->normal, 0.0f, scrape->slide, "scraped"); C->scrape_t = 0.1f; }
@@ -503,6 +532,7 @@ void VulkanEngine::car_damage_tick(float dt) {
                 log::infof("[car damage] test: a blow at wheel %d of %s", w, J->dir.c_str());
             }
     }
+    car_deform_tests();                    // (VIBE_TEST_CAR_WALL / _NPC_HIT / _BLAST: the crumple field, below)
     // ---- 2. the network: what other machines say of their cars
     if (net_) {
         std::vector<uint8_t> buf;
@@ -785,7 +815,10 @@ float VulkanEngine::car_steer_bias(const JeepState& J) const {
     if (it == cdmg_->cars.end()) return 0.0f;
     const auto& cage = it->second->st.cage;
     const float t = 0.5f * (car_damage::toe(cage, J.wheel_pos[0]) + car_damage::toe(cage, J.wheel_pos[1]));
-    return std::clamp(t / std::max(J.tune.max_steer, 0.1f), -0.06f, 0.06f);
+    // (2026-12-03: and the front wheels' own alignment, knocked by blows at them and hard landings - car_deform.h:
+    //  up to 30 % of the lock, where the cage's bend alone gave 6 %)
+    const auto& st = it->second->st;
+    return std::clamp(t / std::max(J.tune.max_steer, 0.1f), -0.06f, 0.06f) + car_deform::steer_pull(st.align[0], st.align[1], J.tune.max_steer);
 }
 
 // THE ENGINE (2026-11-28, a player: "cars do not break down when crashing - no damage"). The body bent and
@@ -943,6 +976,20 @@ glm::mat4 VulkanEngine::car_wheel_m(const JeepState& J, int w, const glm::mat4& 
     const CarDamageState::Car& C = *it->second;
     const uint16_t bit = uint16_t(1u << (car_damage::kWheelBit + w));
     if (!(C.st.lost & bit) || !(C.lost_seen & bit)) {
+        // KNOCKED OUT OF LINE (2026-12-03, car_deform.h Align): turned about the car's up (toe) and its length
+        // (camber) round the wheel's own middle - on top of its steering and its spin
+        const car_deform::Align al = C.st.align[w];
+        if (std::abs(al.toe) > 0.003f || std::abs(al.camber) > 0.003f) {
+            const glm::vec3 up = glm::normalize(glm::vec3(J.st.body[1])), fw = glm::normalize(-glm::vec3(J.st.body[2]));
+            const glm::vec3 c(attached[3]);
+            // (toe +: the front to the car's right - a turn about up by -toe; camber +: the top to the right - about forward by -camber... the car's right is up x forward's opposite: checked by the test picture)
+            const glm::mat4 R = glm::rotate(glm::mat4(1.0f), -al.toe, up) * glm::rotate(glm::mat4(1.0f), al.camber, fw);
+            const glm::mat4 bent = glm::translate(glm::mat4(1.0f), c) * R * glm::translate(glm::mat4(1.0f), -c) * attached;
+            if (!(C.st.flat & (1u << w))) return bent;
+            const glm::vec3 g0 = c - up * J.wheel_radius;
+            const glm::mat3 S0 = glm::mat3(1.0f) - 0.28f * glm::outerProduct(up, up);
+            return glm::translate(glm::mat4(1.0f), g0) * glm::mat4(S0) * glm::translate(glm::mat4(1.0f), -g0) * bent;
+        }
         if (!(C.st.flat & (1u << w))) return attached;
         // A FLAT TYRE (a laser shot: car_shot.cpp): squashed to 72 % of its height onto the ground under it - in the
         // car's frame, not the wheel's (it does not turn with the wheel)
@@ -1053,6 +1100,7 @@ bool VulkanEngine::car_glass_ray(glm::vec3 a, glm::vec3 b, glm::vec3 dir) {
 
 void VulkanEngine::car_glass_blast(glm::vec3 pos, float radius) {
     if (!cdmg_ || g_off()) return;
+    car_blast(pos, radius / 6.0f);          // (2026-12-03: and dents them - the crumple field, below; spawn_explosion gives 6 x its size)
     static std::vector<JeepState*> all; all = jeep_all_;          // (and the NPC world's cars: they can be shot too, car_shot.cpp)
     for (const NpcCar& nc : npc_cars_) if (nc.agent >= 0) all.push_back(nc.car);
     for (JeepState* c : all) {
@@ -1066,6 +1114,161 @@ void VulkanEngine::car_glass_blast(glm::vec3 pos, float radius) {
             C->st.win_hp[w] = 0.0f; C->st.windows |= uint8_t(1u << w); ++C->st.gen; ++C->changes;
         }
     }
+}
+
+}  // namespace vibe
+
+// ---------------------------------------------------------------------------------------------
+// THE CRUMPLE FIELD, the engine's side (2026-12-03; the maths: engine/car_deform.h and car_damage.h's marks;
+// docs/ARCHITECTURE.md "Cars crumple"). Every car that is shown can be dented now - the players', and the NPC
+// world's (traffic, commuters, parked): by another car (jeep.cpp cars_collide -> car_npc_impact), by a blast
+// (car_blast, from spawn_explosion through car_glass_blast), by a hard landing (car_damage_tick). A blow to an
+// NPC car is told to the other machines as the blow itself (Event::CarImpact: the car, the point and the way in
+// the car's own frame, the speed - 29 bytes), not as vertices; each machine bends its own copy.
+// Hooks: VIBE_TEST_CAR_WALL=<frame>,<km/h>[,<way>] - the simulated car thrown at that speed against a block stood
+// in its way (way 0: a wall across its nose; 1: a post, half a metre left of its middle; 2: sideways into a post
+// at its left door; 3: backwards into a wall). The block is not drawn and stays. VIBE_TEST_CAR_NPC_HIT=<frame>,
+// <km/h>: the nearest NPC car that is shown is struck on its nose and its left side at that speed (the blows
+// only: nothing drives into it) and the player is stood beside it, looking at it. VIBE_TEST_CAR_BLAST=<frame>
+// [,<m>]: a bomb's blast that far (4 m) to the left of the simulated car.
+namespace vibe {
+
+float VulkanEngine::car_wheel_grip(const JeepState& J, int w) const {
+    if (!cdmg_ || w < 0 || w > 3) return 1.0f;
+    auto it = cdmg_->cars.find(&J);
+    return it == cdmg_->cars.end() ? 1.0f : car_deform::grip_left(it->second->st.align[w]);
+}
+
+void VulkanEngine::car_npc_impact(int agent, glm::vec3 p, glm::vec3 n_out, float closing, bool tell) {
+    if (!cdmg_ || g_off() || closing < 1.0f) return;
+    for (const NpcCar& nc : npc_cars_) {
+        if (nc.agent != agent || !nc.car || !nc.car->posed) continue;
+        JeepState& J = *nc.car;
+        const glm::mat4 inv = glm::inverse(J.st.body);
+        const glm::vec3 lp(inv * glm::vec4(p, 1.0f)), ln(inv * glm::vec4(-n_out, 0.0f));
+        cdmg_->hit(J, p, n_out, closing, 0.0f, "an NPC car was struck");
+        if (tell && net_) {
+            net::Event e{};
+            e.kind = net::Event::CarImpact; e.from = net_->id(); e.to = uint32_t(agent);
+            e.a[0] = lp.x; e.a[1] = lp.y; e.a[2] = lp.z; e.b[0] = ln.x; e.b[1] = ln.y; e.b[2] = ln.z; e.v = closing;
+            net_->send_event(e);
+        }
+        return;
+    }
+}
+
+// Another machine's car struck an NPC car: the blow, in that car's own frame.
+void VulkanEngine::car_impact_event(const net::Event& e) {
+    if (!cdmg_ || g_off() || e.kind != net::Event::CarImpact) return;
+    const glm::vec3 lp(e.a[0], e.a[1], e.a[2]), ln(e.b[0], e.b[1], e.b[2]);
+    if (glm::length(lp) > 12.0f || glm::length(ln) < 0.5f || glm::length(ln) > 1.5f || !(e.v >= 1.0f)) return;      // (not a blow on a car)
+    for (const NpcCar& nc : npc_cars_) {
+        if (nc.agent != int(e.to) || !nc.car || !nc.car->posed) continue;
+        const glm::mat4& B = nc.car->st.body;
+        cdmg_->hit(*nc.car, glm::vec3(B * glm::vec4(lp, 1.0f)), -glm::normalize(glm::vec3(B * glm::vec4(ln, 0.0f))), std::min(e.v, 60.0f), 0.0f, "an NPC car was struck (told)");
+        return;
+    }
+}
+
+// A BLAST DENTS THE CARS ROUND IT (2026-12-03; until now it broke their glass only): each car within 8.4 m x size
+// is struck on the point of its body nearest the blast, from the blast's side - 34 m/s right at it (a wreck's
+// worth), falling off as the square to nothing at the reach. A car that has itself blown up is past denting.
+void VulkanEngine::car_blast(glm::vec3 pos, float size) {
+    if (!cdmg_ || g_off() || size < 0.3f) return;
+    const float reach = 8.4f * std::min(size, 2.0f);
+    static std::vector<JeepState*> all; all = jeep_all_;
+    for (const NpcCar& nc : npc_cars_) if (nc.agent >= 0) all.push_back(nc.car);
+    for (JeepState* c : all) {
+        if (!c || !c->posed || glm::distance(glm::vec3(c->st.body[3]), pos) > reach + 4.0f) continue;
+        if (auto* C = cdmg_->car(*c, false); C && C->st.exploded) continue;
+        float hx, z0, z1; c->body_box(hx, z0, z1);
+        const glm::vec3 l(glm::inverse(c->st.body) * glm::vec4(pos, 1.0f));
+        const glm::vec3 q(glm::clamp(l.x, -hx, hx), glm::clamp(l.y, 0.25f, 1.2f), glm::clamp(l.z, z0, z1));
+        const glm::vec3 pw(c->st.body * glm::vec4(q, 1.0f));
+        const float d = glm::distance(pw, pos);
+        const float k = 1.0f - d / reach;
+        if (k <= 0.0f) continue;
+        const glm::vec3 out = d > 0.05f ? (pos - pw) / d : glm::vec3(0.0f, 1.0f, 0.0f);
+        cdmg_->hit(*c, pw, out, 34.0f * k * k * std::min(size, 1.5f), 0.0f, "a blast");
+        if (auto* C = cdmg_->car(*c, false)) C->placed_dirty = true;
+    }
+}
+
+void VulkanEngine::car_deform_tests() {
+    CarDamageState& X = *cdmg_;
+    if (static const char* tw = std::getenv("VIBE_TEST_CAR_WALL"); tw && jeep_ && jeep_->spawned && jeep_->posed) {
+        int at = 200, way = 0; float kmh = 60.0f;
+        std::sscanf(tw, "%d,%f,%d", &at, &kmh, &way);
+        if (static bool done = false; !done && int(frame_number_) >= at) {
+            done = true;
+            JeepState& J = *jeep_;
+            const glm::mat4& B = J.st.body;
+            const glm::vec3 f = glm::normalize(-glm::vec3(B[2].x, 0.0f, B[2].z)), r = glm::normalize(glm::vec3(B[0].x, 0.0f, B[0].z));
+            float hx, z0, z1; J.body_box(hx, z0, z1);
+            const glm::vec3 o(B[3]);
+            const float v = kmh / 3.6f, gap = 1.2f + 0.10f * v;      // (room to be at speed and settled on its springs: a tenth of a second)
+            glm::vec3 to = f, c, half;
+            if (way == 1) { to = f; c = o + f * (-z0 + gap + 0.2f) - r * 0.5f; half = { 0.2f, 1.6f, 0.2f }; }
+            else if (way == 2) { to = -r; c = o - r * (hx + gap + 0.2f) + f * (-J.hip.z); half = { 0.2f, 1.6f, 0.2f }; }
+            else if (way == 3) { to = -f; c = o - f * (z1 + gap + 0.5f); half = { 0.5f, 1.6f, 0.5f }; }
+            else { c = o + f * (-z0 + gap + 0.5f); half = { 0.5f, 1.6f, 0.5f }; }
+            // (a wall across: a row of blocks along the car's right - boxes are world-aligned, the car is not)
+            const int n = (way == 0 || way == 3) ? 9 : 1;
+            for (int k = 0; k < n; ++k) {
+                glm::vec3 b = c + r * (0.8f * float(k - n / 2));
+                b.y = car_ground(b.x, b.z) + 1.5f;
+                physics_->add_static_box(b, half);
+            }
+            const glm::vec3 com(B * glm::vec4(0.0f, J.tune.com_height, 0.0f, 1.0f));
+            physics_->vehicle_impulse(to * (J.tune.mass * v), com);
+            log::infof("[car damage] test: %s thrown at %.0f km/h %s", J.dir.c_str(), double(kmh), way == 1 ? "into a post, left of its middle" : way == 2 ? "sideways into a post at its left door" : way == 3 ? "backwards into a wall" : "into a wall");
+        }
+    }
+    if (static const char* tn = std::getenv("VIBE_TEST_CAR_NPC_HIT"); tn) {
+        int at = 300; float kmh = 60.0f;
+        std::sscanf(tn, "%d,%f", &at, &kmh);
+        static int agent = -1;
+        if (int(frame_number_) == at) {
+            float best = 1e9f;
+            for (const NpcCar& nc : npc_cars_) {
+                if (nc.agent < 0 || !nc.car || !nc.car->posed) continue;
+                const float d = glm::distance(glm::vec3(nc.car->st.body[3]), player_.position);
+                if (d < best) { best = d; agent = nc.agent; }
+            }
+            for (const NpcCar& nc : npc_cars_) {
+                if (nc.agent != agent || agent < 0) continue;
+                const JeepState& J = *nc.car;
+                const glm::mat4& B = J.st.body;
+                float hx, z0, z1; J.body_box(hx, z0, z1);
+                const float v = kmh / 3.6f;
+                car_npc_impact(agent, glm::vec3(B * glm::vec4(-0.3f * hx, 0.6f, z0, 1.0f)), glm::normalize(glm::vec3(B * glm::vec4(-0.2f, 0.0f, -1.0f, 0.0f))), v, true);
+                car_npc_impact(agent, glm::vec3(B * glm::vec4(-hx, 0.65f, 0.5f * (z0 + z1) + 0.9f, 1.0f)), glm::normalize(glm::vec3(B * glm::vec4(-1.0f, 0.0f, 0.0f, 0.0f))), 0.7f * v, true);
+                log::infof("[car damage] test: NPC car %d (%s), %.0f m away, struck on its nose at %.0f km/h and on its left side", agent, J.dir.c_str(), double(best), double(kmh));
+            }
+        }
+        if (int(frame_number_) >= at && agent >= 0)
+            for (const NpcCar& nc : npc_cars_) {
+                if (nc.agent != agent) continue;
+                const glm::mat4& B = nc.car->st.body;
+                const glm::vec3 eye(B * glm::vec4(-3.4f, 1.7f, -4.6f, 1.0f)), look(B * glm::vec4(0.0f, 0.6f, -0.6f, 1.0f));
+                const glm::vec3 d = glm::normalize(look - eye);
+                player_.yaw = std::atan2(d.x, -d.z); player_.pitch = std::asin(glm::clamp(d.y, -1.0f, 1.0f));
+                player_.position = eye - (player_.eye_position() - player_.position);
+                player_.velocity = glm::vec3(0.0f);
+                prev_player_position_ = player_.position;
+            }
+    }
+    if (static const char* tb = std::getenv("VIBE_TEST_CAR_BLAST"); tb && jeep_ && jeep_->posed) {
+        int at = 300; float m = 4.0f;
+        std::sscanf(tb, "%d,%f", &at, &m);
+        if (int(frame_number_) == at) {
+            const glm::mat4& B = jeep_->st.body;
+            glm::vec3 p(B * glm::vec4(-m, 0.3f, 0.0f, 1.0f));
+            spawn_explosion(p, 1.0f, true);
+            log::infof("[car damage] test: a blast %.1f m to the left of %s", double(m), jeep_->dir.c_str());
+        }
+    }
+    (void)X;
 }
 
 }  // namespace vibe

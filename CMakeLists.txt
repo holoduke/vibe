@@ -298,6 +298,7 @@ add_library(vibe_core STATIC
     src/npc/traffic_centre.cpp
     src/npc/security.cpp
     src/engine/car_damage.cpp
+    src/engine/car_deform.cpp
     src/engine/cage_car.cpp
     src/engine/car_entry.cpp
     src/engine/flight_model.cpp

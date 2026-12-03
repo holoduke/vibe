@@ -79,6 +79,7 @@ Front front_of_kind(int kind) {
 Front front_of_dir(const std::string& dir, float mass) {
     const std::string name = dir.rfind('/') == std::string::npos ? dir : dir.substr(dir.rfind('/') + 1);      // ("assets/saloon")
     for (int k = 0; k < npc::kCarKinds; ++k) if (name == npc::kCarKind[k].dir) return { mass > 100.0f ? mass : front_of_kind(k).mass, front_of_kind(k).edge };
+    if (name == npc::kMuscleDir) return { mass > 100.0f ? mass : 1620.0f, hit::kBonnetEdge };
     return { mass > 100.0f ? mass : 1600.0f, 1.0f };      // (the jeep: a high, upright front)
 }
 bool log_hits() { static const bool on = std::getenv("VIBE_LOG_HITS") != nullptr; return on; }

@@ -96,6 +96,7 @@ struct VulkanEngine::JeepState {
     // (0 an upright seat .. 1), and the steering wheel's rim radius.
     glm::vec3 hip{-0.4f, 0.76f, 0.42f};
     float     legs = 0.0f, rim_r = 0.18f;
+    float     rear_lift = 0.0f;      // (2026-12-03: rear wheels larger than the front ones - car.json wheel_radius_rear, wheel_rear.mesh - are drawn this much higher; the physics has one radius, the front's)
     // THE DRIVER'S EYE (the seat view, and where getting in ends), the car's frame: over this car's own seat,
     // 0.78 m above the hips (2026-12-03, "when stepping in a car the camera position is too low": it was
     // 0.70 for every car - the dashboard filled a third of the picture), held 7 cm under this car's roof and

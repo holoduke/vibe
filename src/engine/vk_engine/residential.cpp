@@ -69,8 +69,8 @@ struct ResiNumber { glm::vec3 at; int turns; int number; };       // a house num
 // drive or in a bay of the car park - a copy of its kind's parts, as a house is of its design.
 struct ResiCar { glm::vec3 pos; float yaw; int kind; glm::vec3 paint; glm::vec3 lo, hi; bool on; uint32_t first, count; };
 constexpr int kCarDesign = 1000;          // (a car kind's parts: Item::design = kCarDesign + kind)
-const char* const kCarDirs[] = { "saloon", "hatchback", "estate", "suv", "pickup" };
-constexpr float kCarHalfL[] = { 2.40f, 2.10f, 2.40f, 2.35f, 2.65f };
+const char* const kCarDirs[] = { "saloon", "hatchback", "estate", "suv", "pickup", "muscle" };      // (2026-12-03: the muscle car, one bay in eight)
+constexpr float kCarHalfL[] = { 2.40f, 2.10f, 2.40f, 2.35f, 2.65f, 2.50f };
 constexpr float kCarsIn = 70.0f, kCarsOut = 82.0f;
 struct Item {
     game::LevelMesh mesh;
@@ -313,6 +313,7 @@ void r_read_car(int kind, std::vector<Item>& out) {
     const std::string dir = std::string("assets/") + kCarDirs[kind];
     const std::vector<game::MeshGroup> body = game::load_mesh_groups((dir + "/body.mesh").c_str()), whl = game::load_mesh_groups((dir + "/wheel.mesh").c_str());
     if (body.empty()) return;
+    const std::vector<game::MeshGroup> whl_rear = game::load_mesh_groups((dir + "/wheel_rear.mesh").c_str());      // (a kind with larger rear wheels: the muscle car)
     std::string json;
     if (FILE* jf = std::fopen((dir + "/car.json").c_str(), "rb")) { char buf[4096]; size_t n; while ((n = std::fread(buf, 1, sizeof(buf), jf)) > 0) json.append(buf, n); std::fclose(jf); }
     std::map<std::string, game::LevelMesh> by;
@@ -320,7 +321,7 @@ void r_read_car(int kind, std::vector<Item>& out) {
     for (const char* w : { "front_left", "front_right", "rear_left", "rear_right" }) {
         glm::vec3 at;
         if (!r_wheel(json, w, at)) continue;
-        for (const auto& g : whl) {
+        for (const auto& g : (at.z > 0.0f && !whl_rear.empty() ? whl_rear : whl)) {
             game::LevelMesh m = g.mesh;          // (the wheel's outer side is +x: as it is on the right, turned half round on the left)
             for (auto& v : m.verts) { if (at.x < 0.0f) { v.p.x = -v.p.x; v.p.z = -v.p.z; v.n.x = -v.n.x; v.n.z = -v.n.z; } v.p += at; }
             r_append(by[g.name], m);
@@ -546,7 +547,7 @@ void VulkanEngine::resi_init() {
             if (((hsh >> 9) & 255u) > (drive ? 190u : 120u)) continue;
             ResiCar c{};
             c.pos = glm::vec3(R.bays[i]); c.yaw = R.bays[i].w;
-            c.kind = int((hsh >> 17) % uint32_t(std::size(kCarDirs)));
+            c.kind = ((hsh >> 5) & 7u) == 3u ? 5 : int((hsh >> 17) % 5u);      // (5: the muscle car; the others as they stood before it came)
             c.paint = paints[(hsh >> 22) % uint32_t(std::size(paints))];
             const glm::vec3 f(std::sin(c.yaw), 0.0f, -std::cos(c.yaw));
             const glm::vec3 half = glm::abs(f) * kCarHalfL[c.kind] + glm::abs(glm::vec3(f.z, 0.0f, -f.x)) * 0.92f;

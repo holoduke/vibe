@@ -44,7 +44,16 @@ inline constexpr CarKindInfo kCarKind[kCarKinds] = {
     { "bus",       0,  0.70f, 1.1f,  4.45f, 1.02f, false },      // (the shuttle: npc.cpp "THE BUS" drives it; this row only names its model, assets/bus)
 };
 
+// THE MUSCLE CAR (2026-12-03; assets/muscle, tools/muscle/make_muscle.py): a kind for the EYE only. To the NPC
+// engine and on the wire it is a saloon - a thirteenth kind would not fit a look (21 paints x 12 kinds is 252 of
+// 256) and would change what every look means. Every machine shows the saloons whose paint slot is 1, 5, 9, 13
+// or 17 (a quarter of them: 4 in a hundred of the traffic) with the muscle car's model: car_show_kind. A taken
+// one goes over the wire as a saloon with such a look (car_look_muscle).
+constexpr int kMuscle = kCarKinds;
+inline constexpr const char* kMuscleDir = "muscle";
 inline int car_kind(uint8_t look) { return int(look % kCarKinds); }
+inline int car_show_kind(uint8_t look) { return (int(look % kCarKinds) == kSaloon && (int(look / kCarKinds) % 21) % 4 == 1) ? kMuscle : int(look % kCarKinds); }
+inline uint8_t car_look_muscle(uint8_t look) { return car_show_kind(look) == kMuscle ? look : uint8_t(((int(look / kCarKinds) % 5) * 4 + 1) * kCarKinds + kSaloon); }
 inline int car_paint(uint8_t look) { return int(look / kCarKinds) % 10; }
 // A look of that kind keeping (as far as it can) the paint of `look`.
 inline uint8_t car_look(int kind, uint8_t look) { return uint8_t((int(look) / kCarKinds % 21) * kCarKinds + kind); }      // (21 x 12 kinds: under 256)

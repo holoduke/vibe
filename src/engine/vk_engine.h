@@ -2757,6 +2757,12 @@ private:
     glm::mat4 car_wheel_m(const JeepState& J, int wheel, const glm::mat4& attached) const;  // a wheel: on its car, or come off (on its own tumbling body)
     bool      car_glass_ray(glm::vec3 a, glm::vec3 b, glm::vec3 dir);                     // a bolt's way against the cars' windows (combat.cpp)
     void      car_glass_blast(glm::vec3 pos, float radius);                                // a blast bursts the cars' windows near it
+    // The crumple field (car_damage.cpp, at its end; engine/car_deform.h): every car shown can be dented
+    void      car_blast(glm::vec3 pos, float size);                                        // a blast dents the cars round it
+    void      car_npc_impact(int agent, glm::vec3 p, glm::vec3 n_out, float closing, bool tell);   // a blow to a car of the NPC world (p, the way out of it: world); tell: the other machines too
+    void      car_impact_event(const net::Event& e);                                       // ... as another machine tells it (Event::CarImpact)
+    float     car_wheel_grip(const JeepState& J, int wheel) const;                         // what a wheel knocked out of line keeps of its grip
+    void      car_deform_tests();                                                          // VIBE_TEST_CAR_WALL / _NPC_HIT / _BLAST
     // LASER SHOTS AT CARS (car_shot.cpp, 2026-12-01): the first car on the segment a..b (every car shown: the
     // players', the NPC world's; its body as two boxes - below the windows and the cabin - and its wheels; a
     // ray through a window goes on), and what the shot does to it (car_damage::shot: scorch, tyre, engine, fire,

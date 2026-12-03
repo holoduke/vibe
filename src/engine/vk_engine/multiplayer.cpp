@@ -162,6 +162,8 @@ void VulkanEngine::mp_update(float dt) {
             mp_feed(net_->name_of(e.to) + " killed " + net_->name_of(e.from));
         } else if (e.kind == net::Event::CarEntry) {
             car_entry_event(e);                            // another player begins to get into or out of a car (car_entry.cpp)
+        } else if (e.kind == net::Event::CarImpact) {
+            car_impact_event(e);                           // another machine's car struck an NPC car (car_damage.cpp)
         } else if (e.kind == net::Event::Rocket) {
             rocket_net_event(e);                           // another player's launch (rocket.cpp)
         } else if (e.kind == net::Event::NpcHit || e.kind == net::Event::NpcCarTake || e.kind == net::Event::NpcCarTaken || e.kind == net::Event::NpcCarPush) {

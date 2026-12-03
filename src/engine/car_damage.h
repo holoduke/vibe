@@ -15,6 +15,8 @@
 //   pieces       bumpers, bonnet, mirrors, doors: each has hit points; blows near it take them
 //                away; under half it hangs loose, at none it comes off.
 //   the wire     the whole of it in a few hundred bytes (encode / decode).
+#include "engine/car_deform.h"
+
 #include <glm/mat3x3.hpp>
 #include <glm/vec3.hpp>
 
@@ -111,8 +113,12 @@ struct Mark {
     glm::vec3 dir{0.0f, 0.0f, 1.0f};   // into the car
     float r = 0.2f;                    // reach
     float scratch = 0.0f;              // 0 .. 1: to the primer
-    float dent = 0.0f;                 // metres
+    float dent = 0.0f;                // metres (2026-12-03: up to kMaxDent, with folds - car_deform.h displace; it was 9 cm at most)
+    uint8_t seed = 0;                  // which folds
 };
+constexpr float kMaxDent = 0.36f;      // a mark's own dent at most (on top of the cage's bend)
+constexpr float kDentShare = 0.75f;    // ... of car_deform::crush_depth for one blow
+constexpr float kCabinCage = 0.22f;    // the cage's points round the cabin move at most this far level (the roof may still come down)
 constexpr int kMaxMarks = 24;
 
 // ---- a car's damage
@@ -130,6 +136,10 @@ struct State {
     uint8_t  flat = 0;
     float    burn = 0.0f;
     bool     exploded = false;
+    // THE CRUMPLE FIELD (2026-12-03, car_deform.h): the cabin's cell - set once from the car's numbers, kept by
+    // reset() - and each wheel's alignment (0 / 1 front left / right), knocked by the blows near it
+    car_deform::Cell  cell;
+    car_deform::Align align[4]{};
     void reset(const Cage& built);     // as new: the cage as built, full hit points, no marks
     bool loose(int p) const { return hp[p] < 0.5f * piece_hp(p); }
 };
@@ -172,7 +182,12 @@ void deform(const State& s, const std::vector<Frame>& rest_f, const std::vector<
 // crash bends the alignment mildly (at most 2 degrees).
 float toe(const Cage& c, glm::vec3 wheel);
 
-// ---- the wire (one car's damage; protocol 15, Session::send_car_damage; format 4 adds flat, burn, exploded)
+// A HARD LANDING (2026-12-03): the car's fall was stopped by `dv` m/s within a step with wheels `mask` (bit w) on
+// the ground - over car_deform::kLandingKnock those wheels' arms bend (camber, a little toe). True: it changed.
+bool landing(State& s, float dv, unsigned mask, float toughness = 1.0f);
+
+// ---- the wire (one car's damage; protocol 15, Session::send_car_damage; format 4 adds flat, burn, exploded;
+//      format 5, 2026-12-03: a mark's dent in 2 mm steps and its seed, the wheels' alignment - 8 bytes more)
 std::vector<uint8_t> encode(const State& s, uint8_t car);
 // Reads what encode wrote into `s` (whose cage must be the same car's, as built). False: not one.
 bool decode(const uint8_t* d, size_t n, uint8_t& car, State& s);

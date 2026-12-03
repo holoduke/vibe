@@ -225,6 +225,7 @@ void split_by_plane(game::LevelMesh& m, int axis, float at, glm::vec3 lo = glm::
 int dir_kind(const std::string& dir) {
     const std::string leaf = dir.substr(dir.find_last_of("/\\") + 1);
     for (int k = 0; k < npc::kCarKinds; ++k) if (leaf == npc::kCarKind[k].dir) return k;
+    if (leaf == npc::kMuscleDir) return npc::kMuscle;      // (shown only: a saloon to the NPC engine and the wire - npc/car_kinds.h)
     return -1;
 }
 template <class C> C* kind_model(const std::vector<C*>& all, int k) {
@@ -431,6 +432,25 @@ void VulkanEngine::init_jeep() {
     add("assets/van",       { 0.80f, 0.80f, 0.78f }, van, -1.0f);
     add("assets/roadster",  { 0.085f, 0.10f, 0.055f }, roadster, -1.0f, -14);      // (matte army green)
     add("assets/truck",     { 0.10f, 0.12f, 0.06f }, truck, -1.0f, -15);
+    // THE MUSCLE CAR (2026-12-03, the owner: "make american muscle car"; tools/muscle/make_muscle.py). A big
+    // pushrod V8 over the front wheels, a four-speed box, all of it to a live rear axle on narrow-for-the-power
+    // tyres: 640 Nm from low down, done by 6000. Nose-heavy and soft, so it leans, squats and - with the
+    // throttle down in a bend - steps its tail out; the traction control lets its wheels spin further than the
+    // others' (jeep_tick, "Traction control"). Brakes of its time. After the tipper: the cars before it keep their numbers.
+    auto muscle = [](PhysicsWorld::VehicleDesc& t) {
+        t.mass = 1620.0f; t.com_height = 0.50f; t.front_weight = 0.56f;
+        t.front_drive = 0.0f;
+        t.gears = { 2.52f, 1.88f, 1.46f, 1.00f };
+        t.engine_torque = 640.0f; t.engine_max_rpm = 6000.0f; t.final_drive = 3.55f;
+        t.engine_idle_rpm = 750.0f; t.engine_inertia = 0.34f; t.torque_peak = 0.50f;
+        t.shift_up_full = 0.93f; t.shift_up_easy = 0.42f; t.shift_down_easy = 0.20f; t.shift_down_full = 0.42f;
+        t.shift_time = 0.30f; t.engine_loudness = 1.0f;
+        t.suspension_rest = 0.24f; t.suspension_travel_up = 0.09f; t.suspension_travel_down = 0.10f;
+        t.suspension_hz = 1.55f; t.suspension_damping = 0.50f; t.antiroll = 3800.0f;
+        t.max_steer = 0.56f; t.brake_torque = 3000.0f; t.handbrake_torque = 6000.0f;
+        t.grip = 1.00f; t.wheel_mass = 24.0f;
+        t.downforce = 0.10f; t.drag = 0.50f;
+    };
     add("assets/ambulance", { 0.86f, 0.86f, 0.84f }, van, -1.0f);       // (2026-12-01: the hospital's - npc/medic.h; the van with its kit, it drives like one)
     // (2026-12-01: the quarry's tipper - npc/quarry.h; the truck's cab and chassis with a tipper body, a slow-revving
     //  straight-six diesel - its sound the bus's, 600 - 2800 rpm - and a long box, heavier than the truck)
@@ -441,6 +461,8 @@ void VulkanEngine::init_jeep() {
         t.engine_torque = 1600.0f; t.engine_max_rpm = 2800.0f; t.engine_idle_rpm = 600.0f; t.final_drive = 5.6f;
         t.torque_peak = 0.45f; t.shift_time = 0.75f;
     }, -1.0f, -15);
+    add("assets/muscle", { 0.78f, 0.20f, 0.02f }, muscle, -1.0f);            // (orange, its two stripes off-white)
+    add("assets/muscle", { 0.030f, 0.032f, 0.036f }, muscle, -1.0f);         // (black)
     // (2026-12-01: the shuttle bus as a players' car - tools/bus/make_bus.py writes its car folder. 12.5 t on four
     //  wheels, rear-driven, a slow long box; it sounds as the bus's engine set. Loaded here so it is tuned with the
     //  others below, then taken out of jeep_all_: it is only the model a taken bus is copied from - bus_model_)
@@ -576,6 +598,12 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
         for (int i = 0; i < 4; ++i) J.wheel_pos[i] = v3(json_nums(js, names[i], w == std::string::npos ? 0 : w), 0, def[i]);
         if (auto v = json_nums(js, "wheel_radius"); !v.empty()) J.wheel_radius = v[0];
         if (auto v = json_nums(js, "wheel_width"); !v.empty()) J.wheel_width = v[0];
+        // (rear wheels of their own size: the springs and tyres work with the front's radius, the rear axle is
+        //  put that much lower so the car stands level, and the wheels are drawn that much higher - jeep_place)
+        if (auto v = json_nums(js, "wheel_radius_rear"); !v.empty() && v[0] > J.wheel_radius) {
+            J.rear_lift = v[0] - J.wheel_radius;
+            J.wheel_pos[2].y -= J.rear_lift; J.wheel_pos[3].y -= J.rear_lift;
+        }
         J.seat = v3(json_nums(js, "seat_driver"), 0, J.seat);
         J.exit_left = v3(json_nums(js, "exit_left"), 0, J.exit_left);
         J.exit_right = v3(json_nums(js, "exit_right"), 0, J.exit_right);
@@ -620,7 +648,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
         shape.bonnet_y = pts.empty() ? -1.0f : car_damage::bonnet_top(shape, pts.data(), pts.size());
         {   // (the boot: a lid on a deck - saloon, sports car, roadster -, a tailgate - the others -, none on the jeep)
             const std::string leaf = dir.substr(dir.find_last_of("/\\") + 1);
-            shape.boot = leaf == "jeep" ? 0 : (leaf == "saloon" || leaf == "sportscar" || leaf == "roadster") ? 1 : 2;
+            shape.boot = leaf == "jeep" ? 0 : (leaf == "saloon" || leaf == "sportscar" || leaf == "roadster" || leaf == "muscle") ? 1 : 2;
             shape.boot_y = pts.empty() ? -1.0f : car_damage::boot_top(shape, pts.data(), pts.size());
             if (shape.boot == 1 && !(shape.boot_y > 0.0f && shape.boot_y < shape.seat.y - 0.15f)) shape.boot = 2;      // (no low deck: its back is a tailgate)
         }
@@ -784,6 +812,18 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             lm.idx.swap(keep);
         }
     J.n_body = add_groups(body_groups, 1, 0, true);
+    if (J.rear_lift > 0.0f) {
+        // (wheel_rear.mesh: the same groups in the same order - the two rear wheels are its copies)
+        const size_t mark = jeep_draw_.size(), marks = J.local.size();
+        J.n_wheel = add_file(dir + "/wheel.mesh", 2);
+        const size_t nr = add_file(dir + "/wheel_rear.mesh", 2);
+        if (nr != J.n_wheel) {
+            log::warnf("[jeep] %s/wheel_rear.mesh has %zu parts, wheel.mesh %zu: the front wheel all round", dir.c_str(), nr, J.n_wheel);
+            jeep_draw_.resize(mark); J.local.resize(marks); J.painted.resize(marks);
+            J.wheel_pos[2].y += J.rear_lift; J.wheel_pos[3].y += J.rear_lift; J.rear_lift = 0.0f;
+            J.n_wheel = add_file(dir + "/wheel.mesh", 4);
+        }
+    } else
     J.n_wheel = add_file(dir + "/wheel.mesh", 4);
     J.n_steer = add_file(dir + "/steering.mesh", 1);
     if (!J.n_body || !J.n_wheel) {
@@ -1609,7 +1649,9 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
         float slip = 0.0f;
         for (int w = 0; w < 4; ++w)
             if (J.st.wheel_contact[w] && (w >= 2 || J.tune.front_drive > 0.05f)) slip = std::max(slip, J.st.wheel_slip[w]);
-        const float cut = (hand > 0.5f || speed < 4.0f) ? 1.0f : glm::clamp(1.0f - (slip - 0.22f) * 2.2f, 0.40f, 1.0f);      // (from a standstill the wheels may spin: that is how it gets away)
+        // (2026-12-03: the muscle car has none worth the name - its wheels may spin twice as far before it eases, and it eases less)
+        const bool loose = J.rear_lift > 0.0f && J.tune.front_drive < 0.05f;
+        const float cut = (hand > 0.5f || speed < 4.0f) ? 1.0f : glm::clamp(1.0f - (slip - (loose ? 0.50f : 0.22f)) * (loose ? 1.2f : 2.2f), loose ? 0.65f : 0.40f, 1.0f);      // (from a standstill the wheels may spin: that is how it gets away)
         J.tc += (cut - J.tc) * std::min(1.0f, dt * (cut < J.tc ? 30.0f : 6.0f));
         if (forward > 0.0f) forward *= J.tc;
     }
@@ -1670,6 +1712,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             J.surf_drag[w] += (kDrag[kind] - J.surf_drag[w]) * k;
             grip[w] = J.surf_grip[w]; drag[w] = J.surf_drag[w];
             if (car_tyre_flat(J, w)) { grip[w] *= 0.45f; drag[w] += 0.18f; }      // (a tyre shot flat: car_shot.cpp - the car pulls to that side)
+            grip[w] *= car_wheel_grip(J, w);         // (a wheel knocked out of line scrubs: car_deform.h grip_left)
         }
         physics_->vehicle_set_surface(grip, drag);
         // THE CAR IN WATER (2026-11-29, after the reference game, whose solver's read-back moves what is in
@@ -1789,8 +1832,12 @@ void VulkanEngine::jeep_place(JeepState& J, const PhysicsWorld::VehicleState& pr
     const glm::mat4 flip = glm::rotate(glm::mat4(1.0f), 3.14159265f, glm::vec3(0.0f, 1.0f, 0.0f));
     for (int w = 0; w < 4; ++w) {
         const bool left = (w % 2) == 0;                      // (the mesh's outer face looks to +x)
-        const glm::mat4 m = car_wheel_m(J, w, left ? J.st.wheel[w] * flip : J.st.wheel[w]);      // (or come off: car_damage.cpp)
-        const glm::mat4 mp = car_wheel_m(J, w, left ? prev.wheel[w] * flip : prev.wheel[w]);
+        glm::mat4 m = car_wheel_m(J, w, left ? J.st.wheel[w] * flip : J.st.wheel[w]);      // (or come off: car_damage.cpp)
+        glm::mat4 mp = car_wheel_m(J, w, left ? prev.wheel[w] * flip : prev.wheel[w]);
+        if (w >= 2 && J.rear_lift > 0.0f) {      // (larger rear wheels: state/jeep.h rear_lift)
+            m[3] += glm::vec4(glm::normalize(glm::vec3(B[1])) * J.rear_lift, 0.0f);
+            mp[3] += glm::vec4(glm::normalize(glm::vec3(J.body_prev[1])) * J.rear_lift, 0.0f);
+        }
         for (size_t i = 0; i < J.n_wheel; ++i) place(at++, m, mp);
     }
     J.steer_wheel += (J.st.steer - J.steer_wheel) * std::min(1.0f, dt * 12.0f);
@@ -3509,7 +3556,8 @@ bool VulkanEngine::npc_host_take(int agent, uint32_t taker) {
     // (the model it is shown with here says what kind it is: the look only asks for one)
     for (const NpcCar& c : npc_cars_)
         if (c.agent == agent) {
-            if (const int k = dir_kind(c.car->dir); k >= 0) t.kind = uint8_t(k);
+            if (const int k = dir_kind(c.car->dir); k == npc::kMuscle) { t.kind = uint8_t(npc::kSaloon); t.look = npc::car_look_muscle(t.look); }      // (a saloon on the wire, its look says which model)
+            else if (k >= 0) { t.kind = uint8_t(k); if (k == npc::kSaloon && npc::car_show_kind(t.look) == npc::kMuscle) t.look = uint8_t(t.look % npc::kCarKinds); }
             // (where its body stands now - on its wheels, on the ground - rather than its lane's centre line)
             const glm::vec3 p(c.car->st.body[3]); t.p[0] = p.x; t.p[1] = p.y; t.p[2] = p.z;
         }
@@ -3533,6 +3581,8 @@ bool VulkanEngine::npc_car_make(const net::NpcCarTaken& t) {
     if (npc_cars_.empty()) return false;
     const bool bus = int(t.kind) == npc::kBus;            // (the shuttle: a new copy of bus_model_ - no pool lends one)
     JeepState* model = bus ? bus_model_ : kind_model(jeep_all_, int(t.kind));
+    if (int(t.kind) == npc::kSaloon && npc::car_show_kind(t.look) == npc::kMuscle)      // (the muscle car: npc/car_kinds.h)
+        for (JeepState* c : jeep_all_) if (dir_kind(c->dir) == npc::kMuscle) { model = c; break; }
     if (!model) return false;
     const std::string& kind = model->dir;
     if (bus) npc_car_add(*model);
@@ -3885,6 +3935,10 @@ void VulkanEngine::npc_cars_init() {
         if (k == npc::kTipper) n = dir_kind(m->dir) == npc::kTipper ? npc::Quarry::kFleet : 0;           // (the quarry's lorries, all of them may be in sight: npc/quarry.h)
         for (int i = 0; i < n; ++i) npc_car_add(*m);
     }
+    // (the muscle car: the model of a quarter of the saloons - npc/car_kinds.h car_show_kind)
+    JeepState* mm = nullptr;
+    for (JeepState* c : jeep_all_) if (dir_kind(c->dir) == npc::kMuscle) { mm = c; break; }
+    for (int i = 0; mm && i < 3; ++i) npc_car_add(*mm);
     // THE CARS THAT STAND (2026-12-01: the commuters fill the tower's car park - npc/commute.h): a pool of its own,
     // lent only to NPC cars that are parked. Such a car is posed once when it is lent (on its four wheels) and then
     // left alone: its parts keep their matrices (this frame's = last frame's: no motion), go through the mesh-part
@@ -3898,6 +3952,7 @@ void VulkanEngine::npc_cars_init() {
             const int n = std::max(2, (int(npc::kCarKind[k].share) * parked + 50) / 100);
             for (int i = 0; i < n; ++i) { npc_car_add(*m); npc_cars_.back().still = true; }
         }
+        for (int i = 0; mm && i < 6; ++i) { npc_car_add(*mm); npc_cars_.back().still = true; }
     }
     police_init();                          // (the light bars of the police cars among them)
 }
@@ -3918,7 +3973,7 @@ void VulkanEngine::npc_car_add(const JeepState& T) {
         for (int p = 0; p < car_damage::kPieces; ++p) { c->n_piece[p] = T.n_piece[p]; c->n_cap[p] = T.n_cap[p]; c->piece_lo[p] = T.piece_lo[p]; c->piece_hi[p] = T.piece_hi[p]; }
         for (int w = 0; w < 6; ++w) { c->n_win[w] = T.n_win[w]; c->win_host[w] = T.win_host[w]; c->win_lo[w] = T.win_lo[w]; c->win_hi[w] = T.win_hi[w]; }
         for (int w = 0; w < 4; ++w) c->wheel_pos[w] = T.wheel_pos[w];
-        c->wheel_radius = T.wheel_radius; c->wheel_width = T.wheel_width;
+        c->wheel_radius = T.wheel_radius; c->wheel_width = T.wheel_width; c->rear_lift = T.rear_lift;
         c->seat = T.seat; c->steering_hub = T.steering_hub; c->steering_tilt = T.steering_tilt;
         c->boxes = T.boxes;
         c->net_owner = ~0u;                                   // (so that its brake lights work: braking())
@@ -3976,7 +4031,8 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
             if ((dir_kind(npc_cars_[k].car->dir) == npc::kAmbulance) != (npc::car_kind(v.look) == npc::kAmbulance)) continue;      // (an ambulance's model only for an ambulance, and an ambulance only as one)
             if ((dir_kind(npc_cars_[k].car->dir) == npc::kTipper) != (npc::car_kind(v.look) == npc::kTipper)) continue;          // (and a tipper's only for the quarry's lorries: npc/quarry.h)
             if (pick < 0) pick = int(k);
-            if (dir_kind(npc_cars_[k].car->dir) == npc::car_kind(v.look) && npc_cars_[k].still == standing(v)) { pick = int(k); break; }
+            if ((dir_kind(npc_cars_[k].car->dir) == npc::kMuscle) != (npc::car_show_kind(v.look) == npc::kMuscle)) continue;    // (and the muscle car's only for the saloons that are one: every machine shows the same car)
+            if (dir_kind(npc_cars_[k].car->dir) == npc::car_show_kind(v.look) && npc_cars_[k].still == standing(v)) { pick = int(k); break; }
             if (pick >= 0 && !npc_cars_[size_t(pick)].still && npc_cars_[k].still && standing(v)) pick = int(k);      // (one that stands: rather of its own pool)
         }
         if (pick < 0) continue;                                // (all of its sort lent: the far ones are not shown)
@@ -4382,14 +4438,19 @@ void VulkanEngine::cars_collide(float dt) {
                 // (THE DAMAGE of the blow, car_damage.cpp: both cars, at the point struck, by this closing
                 //  speed - the physics' own contact sees only what is left of it after the push above.
                 //  The striker if it is this machine's; NPC cars are not damaged)
-                if (cdmg_ && !t_npc) {
+                // (2026-12-03, the crumple field: NPC cars are dented too - car_npc_impact tells the other machines the
+                //  blow - and each car by what the OTHER's mass makes of the speed: car_deform.h shared_closing)
+                if (cdmg_) {
                     const glm::vec3 p3(T.box.c.x + hit.x, T.J->st.body[3].y + 0.6f, T.box.c.y + hit.y), n3(n.x, 0.0f, n.y);
-                    if (cdmg_->hit(*T.J, p3, -n3, closing, 0.0f, "was struck")) if (auto* tc = cdmg_->car(*T.J, false)) tc->placed_dirty = true;
+                    const float closing_t = car_deform::shared_closing(T.mass, A.mass, closing), closing_a = car_deform::shared_closing(A.mass, T.mass, closing);
+                    if (t_npc) car_npc_impact(T.agent, p3, -n3, closing_t, true);
+                    else if (cdmg_->hit(*T.J, p3, -n3, closing_t, 0.0f, "was struck")) if (auto* tc = cdmg_->car(*T.J, false)) tc->placed_dirty = true;
                     // (the striker at the point of its own outline nearest the other)
                     const glm::vec2 ra = T.box.c - A.box.c;
                     const glm::vec2 ha = A.box.ax * std::clamp(glm::dot(ra, A.box.ax), -A.box.hx, A.box.hx) + A.box.az * std::clamp(glm::dot(ra, A.box.az), -A.box.hz, A.box.hz);
                     const glm::vec3 pa(A.box.c.x + ha.x, A.J->st.body[3].y + 0.6f, A.box.c.y + ha.y);
-                    if (a_ours && A.agent < 0) cdmg_->hit(*A.J, pa, n3, closing, 0.0f, "struck a car");
+                    if (a_ours && A.agent < 0) cdmg_->hit(*A.J, pa, n3, closing_a, 0.0f, "struck a car");
+                    else if (A.agent >= 0) car_npc_impact(A.agent, pa, n3, closing_a, true);      // (an NPC car that ran into a standing one: the host's to say)
                     // (the striker, simulated here as a cage, gives up what the struck car took - at the place it
                     //  struck, so its cage is crushed there and dents by itself; the struck car is moved away by
                     //  this blow at once, and the physics' own contact then only saw what was left of it)
