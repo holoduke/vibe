@@ -1,5 +1,7 @@
 build/
 build_rz/
+build_ship/
+build_debug/
 out/
 .cache/
 .vs/

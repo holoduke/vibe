@@ -80,10 +80,16 @@ void VulkanEngine::init_vulkan() {
     // With Streamline, vk-bootstrap goes through SL's vkGetInstanceProcAddr
     // proxy: SL adds its extensions / features / queues itself and sees the
     // swapchain.
+    // Vulkan 1.4 when the loader and the GPU's driver have it; 1.3 is the least the game runs on, and it
+    // runs the same on it: nothing of 1.4 is required (the owner's second machine and older drivers).
+    // VIBE_VK_13=1: ask for 1.3, as a machine without 1.4 does.
+    uint32_t loader_ver = VK_API_VERSION_1_0;
+    vkEnumerateInstanceVersion(&loader_ver);
+    const bool want14 = std::getenv("VIBE_VK_13") == nullptr && loader_ver >= VK_API_VERSION_1_4;
     vkb::InstanceBuilder builder = sl_->gipa ? vkb::InstanceBuilder(sl_->gipa) : vkb::InstanceBuilder();
     auto& b = builder.set_app_name("Vibe")
                   .request_validation_layers(vk_validation_enabled())
-                  .require_api_version(1, 3, 0)
+                  .require_api_version(1, want14 ? 4 : 3, 0)
                   .enable_extension("VK_EXT_swapchain_colorspace")
                   .set_debug_callback(&debug_callback)
                   .set_debug_messenger_severity(
@@ -223,6 +229,31 @@ void VulkanEngine::init_vulkan() {
     auto vkb_phys = phys_ret.value();
     physical_device_ = vkb_phys.physical_device;
     log::infof("vk physical device: %s", vkb_phys.properties.deviceName);
+    {
+        // Which Vulkan this run uses, and whose driver: the first thing to read in a log from another machine.
+        const uint32_t dv = vkb_phys.properties.apiVersion;
+        const bool use14 = want14 && dv >= VK_API_VERSION_1_4;
+        VkPhysicalDeviceDriverProperties drv{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+        VkPhysicalDeviceProperties2 p2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+        p2.pNext = &drv;
+        vkGetPhysicalDeviceProperties2(physical_device_, &p2);
+        log::infof("[gpu] Vulkan %s in use (GPU's driver offers %u.%u.%u, loader %u.%u.%u%s) - driver: %s %s",
+                   use14 ? "1.4" : "1.3", VK_API_VERSION_MAJOR(dv), VK_API_VERSION_MINOR(dv), VK_API_VERSION_PATCH(dv),
+                   VK_API_VERSION_MAJOR(loader_ver), VK_API_VERSION_MINOR(loader_ver), VK_API_VERSION_PATCH(loader_ver),
+                   std::getenv("VIBE_VK_13") ? ", 1.3 asked for by VIBE_VK_13" : "", drv.driverName, drv.driverInfo);
+        if (use14) {
+            // What 1.4 made part of every driver. The game uses none of it yet (nothing it draws needed
+            // one of these as an extension either); the line says what a later change may count on.
+            VkPhysicalDeviceVulkan14Features f14{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES };
+            VkPhysicalDeviceFeatures2 f2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+            f2.pNext = &f14;
+            vkGetPhysicalDeviceFeatures2(physical_device_, &f2);
+            log::infof("[gpu] 1.4 features here: push descriptors %d, maintenance5 %d, maintenance6 %d, host image copy %d, "
+                       "local read %d, 8-bit indices %d, line modes %d",
+                       int(f14.pushDescriptor), int(f14.maintenance5), int(f14.maintenance6), int(f14.hostImageCopy),
+                       int(f14.dynamicRenderingLocalRead), int(f14.indexTypeUint8), int(f14.rectangularLines));
+        }
+    }
 
     // Attachment-based Variable Rate Shading is optional — enabled only
     // when the device exposes both the extension and the

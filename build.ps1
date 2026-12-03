@@ -1,7 +1,22 @@
+# Build the game. Works from a plain PowerShell: it loads the MSVC environment itself.
+#
+#   ./build.ps1                       dev build -> build\          (daily work; also `-Config Release`)
+#   ./build.ps1 -Ship                 ship build -> build_ship\    (whole-program optimisation; a release)
+#   ./build.ps1 -Ship -Pgo instrument / -Pgo use   the two steps of tools/perf/pgo.sh
+#   ./build.ps1 -Config Debug         debug build -> build_debug\
+#   -Clean   wipe that build folder first        -Test   run the unit tests after the build
+#   -Target a,b   build only these targets (default: everything, tests and tools included)
+#
+# Each kind has its own folder, so switching kind never rebuilds or deletes another one.
+# The same configurations are in CMakePresets.json (dev / ship / ship-pgo-instrument / ship-pgo / debug);
+# what the flags are and why: the top of CMakeLists.txt and docs/ARCHITECTURE.md "Build setup".
 param(
-    [string]$Config = "Debug",
+    [string]$Config = "Release",
+    [switch]$Ship,
+    [ValidateSet("off", "instrument", "use")][string]$Pgo = "off",
     [switch]$Clean,
-    [switch]$Test
+    [switch]$Test,
+    [string[]]$Target
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,43 +46,82 @@ Write-Host "Loading MSVC environment..." -ForegroundColor Cyan
 
 $root = $PSScriptRoot
 if (-not $root) { $root = (Get-Location).Path }
-$build = Join-Path $root "build"
+
+# Which build: its folder and its CMake settings.
+if ($Ship) { $Config = "Release" }
+if ($Pgo -ne "off" -and -not $Ship) { throw "-Pgo needs -Ship" }
+$kind = "dev"; $dir = "build"
+if ($Ship) { $kind = "ship"; $dir = "build_ship" }
+elseif ($Config -eq "Debug") { $kind = "debug"; $dir = "build_debug" }
+elseif ($Config -ne "Release") { throw "-Config is Release or Debug" }
+$build = Join-Path $root $dir
+$shipFlag = "OFF"; if ($Ship) { $shipFlag = "ON" }
 
 if ($Clean -and (Test-Path $build)) {
     Write-Host "Cleaning $build" -ForegroundColor Yellow
     Remove-Item -Recurse -Force $build
 }
 
-# Reconfigure if the build dir is missing OR has no CMake cache (a previous
-# aborted configure can leave an empty build dir behind and cmake --build
-# will fail with "not a CMake build directory").
-$needConfigure = -not (Test-Path (Join-Path $build "CMakeCache.txt"))
-if (-not $needConfigure) {
-    # Reconfigure when the requested -Config does not match the cache.
-    # Ninja single-config does not carry build type in build files, so the
-    # cached CMAKE_BUILD_TYPE is the source of truth -- forgetting to
-    # re-run configure when switching meant Release builds silently used
-    # the previous Debug cache (no /O2, validation layer on).
+# Configure when the folder has no CMake cache (a new folder, or a configure that was aborted), or when
+# the cache was made for another setting (the profile step of a ship build; a folder from before
+# 2026-12-03, when Debug and Release shared build\).
+function Get-Cached([string]$name) {
     $cache = Join-Path $build "CMakeCache.txt"
-    if (Test-Path $cache) {
-        $cachedLine = Select-String -Path $cache -Pattern "CMAKE_BUILD_TYPE:STRING=" -SimpleMatch | Select-Object -First 1
-        if ($cachedLine) {
-            $parts = $cachedLine.Line -split "="
-            $cached = $parts[1]
-            if ($cached -ne $Config) {
-                Write-Host "Build type changed ($cached to $Config) -- reconfiguring" -ForegroundColor Yellow
-                Remove-Item -Recurse -Force $build
-                $needConfigure = $true
-            }
-        }
-    }
+    if (-not (Test-Path $cache)) { return $null }
+    $line = Select-String -Path $cache -Pattern "^${name}:[A-Z]+=(.*)$" | Select-Object -First 1
+    if ($line) { return $line.Matches[0].Groups[1].Value }
+    return ""
+}
+$cachedType = Get-Cached "CMAKE_BUILD_TYPE"
+$needConfigure = ($null -eq $cachedType)
+if (-not $needConfigure) {
+    if ($cachedType -ne $Config) { $needConfigure = $true }
+    $cachedShip = Get-Cached "VIBE_SHIP"
+    if ($Ship -and $cachedShip -ne "ON") { $needConfigure = $true }
+    if (-not $Ship -and $cachedShip -eq "ON") { $needConfigure = $true }
+    if ($Ship -and (Get-Cached "VIBE_PGO") -ne $Pgo) { $needConfigure = $true }
 }
 
+# The shared build folder is built by ONE process at a time (several sessions work in this tree; two
+# ninjas in one folder clash on vibe.exe, the logs and the precompiled header). The lock is the folder
+# build\trshot\.buildlock - the same one build/trshot/bld.sh takes (it sets VIBE_BUILD_LOCK_HELD and
+# calls this script). mkdir = take it, a lock older than 25 minutes is a dead builder's.
+# build_ship\ and build_debug\ have no lock.
+$lockDir = $null
+$heldByCaller = [bool]$env:VIBE_BUILD_LOCK_HELD
+if ($dir -eq "build" -and -not $heldByCaller) {
+    # (called by a bld.sh that does not set the variable: it holds the lock all the same)
+    try {
+        $id = $PID
+        for ($k = 0; $k -lt 6 -and $id; $k++) {
+            $pr = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction Stop
+            if (-not $pr) { break }
+            if ($pr.CommandLine -match 'bld\.sh') { $heldByCaller = $true; break }
+            $id = $pr.ParentProcessId
+        }
+    } catch { }
+}
+if ($dir -eq "build" -and -not $heldByCaller) {
+    $lockDir = Join-Path $build "trshot\.buildlock"
+    New-Item -ItemType Directory -Force (Join-Path $build "trshot") | Out-Null
+    $waited = 0
+    while ($true) {
+        try { New-Item -ItemType Directory -Path $lockDir -ErrorAction Stop | Out-Null; break } catch { }
+        $it = Get-Item $lockDir -ErrorAction SilentlyContinue
+        if ($it -and ((Get-Date) - $it.LastWriteTime).TotalMinutes -gt 25) {
+            Remove-Item $lockDir -Force -ErrorAction SilentlyContinue; continue
+        }
+        if ($waited -eq 0) { Write-Host "Waiting for another build of build\ to finish..." -ForegroundColor Yellow }
+        Start-Sleep -Seconds 5; $waited += 5
+    }
+}
+try {
+
 if ($needConfigure) {
-    Write-Host "Configuring (CMake -> Ninja, $Config)" -ForegroundColor Cyan
+    Write-Host "Configuring (${kind}: CMake -> Ninja, $Config, in $dir)" -ForegroundColor Cyan
     # NOTE: splat the CMake args. Inline `-DCMAKE_BUILD_TYPE=$Config` is
     # parsed unreliably by PowerShell when other inline flags are present
-    # (the `=` sign confuses argument-mode parsing) — `$Config` ends up
+    # (the `=` sign confuses argument-mode parsing) - `$Config` ends up
     # passed literally as the string "$Config", and CMake stores that in
     # the cache, which later trips a "$<CONFIG:$Config>" generator-expression
     # error during Generate. Splatting forces each element to be a discrete
@@ -75,7 +129,9 @@ if ($needConfigure) {
     $cmakeArgs = @("-S", $root, "-B", $build, "-G", "Ninja",
                    "-DCMAKE_BUILD_TYPE=$Config",
                    "-DCMAKE_C_COMPILER=cl",
-                   "-DCMAKE_CXX_COMPILER=cl")
+                   "-DCMAKE_CXX_COMPILER=cl",
+                   "-DVIBE_SHIP=$shipFlag",
+                   "-DVIBE_PGO=$Pgo")
     # cmake's git-clone progress goes to stderr, which $ErrorActionPreference
     # = Stop treats as fatal even when cmake exits 0. Drop to Continue for
     # the native call, then restore.
@@ -86,10 +142,12 @@ if ($needConfigure) {
     if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
 }
 
-Write-Host "Building" -ForegroundColor Cyan
+Write-Host "Building ($kind, in $dir)" -ForegroundColor Cyan
+$buildArgs = @("--build", $build)
+if ($Target) { $buildArgs += "--target"; $buildArgs += $Target }
 $prev = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
-& cmake --build $build
+& cmake @buildArgs
 $ErrorActionPreference = $prev
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
@@ -97,4 +155,8 @@ if ($Test) {
     Write-Host "Running tests" -ForegroundColor Cyan
     ctest --test-dir $build --output-on-failure
     if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+}
+
+} finally {
+    if ($lockDir) { Remove-Item $lockDir -Force -ErrorAction SilentlyContinue }
 }

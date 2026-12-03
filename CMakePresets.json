@@ -1,0 +1,59 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "cl",
+        "CMAKE_CXX_COMPILER": "cl"
+      }
+    },
+    {
+      "name": "dev",
+      "displayName": "Dev - daily work (build/)",
+      "description": "Full optimisation per file, AVX2, precompiled headers, no whole-program pass: a changed .cpp is compiled and linked in seconds. What build.ps1 and build/trshot/bld.sh make.",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": { "VIBE_SHIP": "OFF", "VIBE_PGO": "off" }
+    },
+    {
+      "name": "ship",
+      "displayName": "Ship - a release (build_ship/)",
+      "description": "Dev plus whole-program optimisation (/GL + /LTCG). The link takes minutes. What a release is staged from (build.ps1 -Ship).",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build_ship",
+      "cacheVariables": { "VIBE_SHIP": "ON", "VIBE_PGO": "off" }
+    },
+    {
+      "name": "ship-pgo-instrument",
+      "displayName": "Ship, step 1 of profile-guided optimisation (build_ship/)",
+      "description": "An instrumented exe that records what it runs (build_ship/*.pgc). Slow; only for tools/build/pgo.sh.",
+      "inherits": "ship",
+      "cacheVariables": { "VIBE_PGO": "instrument" }
+    },
+    {
+      "name": "ship-pgo",
+      "displayName": "Ship, step 2: optimised by the recorded profile (build_ship/)",
+      "description": "Links build_ship/vibe.exe with the profile the instrumented run left there.",
+      "inherits": "ship",
+      "cacheVariables": { "VIBE_PGO": "use" }
+    },
+    {
+      "name": "debug",
+      "displayName": "Debug (build_debug/)",
+      "description": "No optimisation, asserts, validation layers on by default.",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build_debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "dev", "configurePreset": "dev" },
+    { "name": "ship", "configurePreset": "ship" },
+    { "name": "debug", "configurePreset": "debug" }
+  ]
+}

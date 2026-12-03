@@ -2,19 +2,39 @@
 
 **Start with `docs/ARCHITECTURE.md`**: the code map (which file does what, and which file to open for a given change). Keep it up to date when files are split or renamed.
 
-## Build (recommended: build.ps1 wrapper)
+## Build (build.ps1)
 
 `build.ps1` sources `vcvars64.bat` itself, configures CMake (Ninja) on first
 run, and builds — works from a vanilla PowerShell with no dev env set up:
 
 ```powershell
 cd C:\Users\gillis\dev\quake-like
-./build.ps1 -Config Release       # add -Clean to wipe build/, -Test to run tests
+./build.ps1                       # dev build -> build\   (same as -Config Release; add -Test to run tests)
+./build.ps1 -Ship                 # ship build -> build_ship\  (whole-program optimisation; for a release)
+./build.ps1 -Config Debug         # debug build -> build_debug\
 ```
 
-It auto-reconfigures when the cached `CMAKE_BUILD_TYPE` differs from `-Config`,
-so switching Debug<->Release is safe. New shader files under `shaders/` and new
-sources added to `CMakeLists.txt` are picked up on the next run.
+Which build for what (the same list is in `CMakePresets.json`; flags and reasons at the top of
+`CMakeLists.txt`; measurements in `docs/ARCHITECTURE.md` "Build setup"):
+
+| build | folder | for | what it is |
+|---|---|---|---|
+| **dev** (default) | `build\` | daily work, test pictures, `build/trshot/bld.sh` | `/O2 /Ob3 /arch:AVX2`, precompiled headers, no whole-program pass: a changed `.cpp` is compiled and linked in seconds |
+| **ship** | `build_ship\` | a release (`tools/release/stage.sh` takes the exe from here when it exists) | dev + `/GL /LTCG`; the link takes minutes |
+| ship + PGO | `build_ship\` | a release, when the last per cent matter | `tools/perf/pgo.sh`: instrumented build, three scripted scenes, optimised build |
+| debug | `build_debug\` | stepping through code | no optimisation |
+
+Each build has its own folder: switching never deletes or rebuilds another one. `-Clean` wipes
+that build's folder; `-Target a,b` builds only those targets. New shader files under `shaders/`
+and new sources added to `CMakeLists.txt` are picked up on the next run.
+
+Rules that keep the build fast (details in `docs/ARCHITECTURE.md` "Build setup"):
+- `src/engine/pch.h` (the engine's precompiled header) holds only the standard library and glm.
+  Never add one of the game's own headers to it, and nothing that brings `<windows.h>`.
+- A change of compiler flags or CMake options rebuilds everything for everyone who shares the
+  tree: try it in a build folder of your own first (`cmake -S . -B build_<name> ...`).
+- The game needs a CPU with AVX2 + FMA (every CPU that sits next to a ray-tracing GPU);
+  `src/cpu_check.cpp` says so in words on an older one.
 
 If the final link fails with `LNK1104: cannot open file 'vibe.exe'`, a
 previous instance is still running — kill it first:
@@ -27,13 +47,14 @@ From "Developer PowerShell for VS 2022" (env pre-loaded), or after sourcing
 
 ```powershell
 cd C:\Users\gillis\dev\quake-like
-cmake -S . -B build              # only needed on fresh checkout or after adding files
-cmake --build build --config Release --target vibe
+cmake --preset dev               # or: ship, debug   (only needed on a fresh checkout or after adding files)
+cmake --build build --target vibe
 ```
 
 Build artifacts: `build\vibe.exe`, `build\shaders\*.spv` (auto-compiled
 from `shaders/*.{vert,frag,tesc,tese,comp}` via CMake glob — new shader files
-get picked up next `cmake -S . -B build`).
+get picked up next `cmake -S . -B build`; a shader is rebuilt when a file it
+really includes changes).
 
 ## Run
 

@@ -5,49 +5,55 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-if(MSVC)
-    add_compile_options(/W4 /permissive- /Zc:preprocessor)
-    # /Zi + /DEBUG so the StackWalk-based crash dumper can resolve symbols
-    # to file:line in Release. Without these we still get module+offset, but
-    # not function names — useless for "where did this throw come from".
-    add_compile_options(/Zi)
-    add_link_options(/DEBUG)
+# --- How the game is compiled (docs/ARCHITECTURE.md "Build setup"; the configs are in CMakePresets.json) ---
+#   dev  (the default; `build/`, what build.ps1 and build/trshot/bld.sh make): every optimisation of
+#        one translation unit, no whole-program pass - a changed .cpp is compiled and linked in seconds.
+#   ship (-DVIBE_SHIP=ON; `build_ship/`, what a release is made from): the same, plus whole-program
+#        optimisation (/GL + /LTCG) and, with VIBE_PGO, profile-guided optimisation (tools/perf/pgo.sh).
+option(VIBE_SHIP "A build for players: whole-program optimisation (slow to link)" OFF)
+set(VIBE_PGO "off" CACHE STRING "Ship builds: off | instrument (records a profile while it runs) | use (optimises by that profile)")
+set_property(CACHE VIBE_PGO PROPERTY STRINGS off instrument use)
+option(VIBE_PCH "Precompiled headers for the engine and the tests" ON)
 
-    # Release-only: aggressive optimisation. /O2 is the default but we
-    # explicitly opt into the additional flags below.
-    #   /Ob3       max inlining (above /Ob2 default)
-    #   /Oi        intrinsic functions (memcpy, sin, etc → inline asm)
-    #   /Ot        favour speed over size
-    #   /GL        whole-program optimisation (paired with /LTCG link)
-    #   /Gy        function-level linking (lets /OPT:REF strip unused)
-    #   /Gw        same for global data
-    #   /arch:AVX2 enable AVX2 instructions (every x64 CPU since ~2013)
-    #   /Qpar      auto-parallelise simple loops
-    #
-    # /fp:fast removed — bisected to be the cause of a sky-coloured
-    # cyan-wash flicker on the user's GPU. /fp:fast lets MSVC reorder
-    # FP ops + treat denormals as zero + assume operands are not NaN;
-    # somewhere in the per-frame uniform / scene UBO compute, that
-    # assumption produces a wrong value that scales the lit term
-    # screen-wide. Keep IEEE-conformant FP for now; the perf delta vs
-    # /fp:precise is marginal in this codebase.
+if(MSVC)
+    # /Zc:inline  an inline function nobody calls leaves nothing in the object file (smaller objects, faster link)
+    add_compile_options(/W4 /permissive- /Zc:preprocessor /Zc:inline)
+    # Debug information in every configuration, so the StackWalk-based crash dumper names file:line.
+    # /Z7 (in the object file) instead of /Zi (one .pdb the compilers queue up for): parallel
+    # compiles do not wait for each other and a precompiled header needs no shared .pdb.
+    add_compile_options(/Z7)
+    add_link_options(/DEBUG /INCREMENTAL:NO)
+
+    #   /O2        (CMake's Release default) speed: includes /Oi (intrinsics) /Ot /Gy /GF
+    #   /Ob3       more inlining than /O2's /Ob2
+    #   /Gy /Gw    each function / each global its own section, so /OPT:REF,ICF can drop and fold them
+    #   /arch:AVX2 AVX2 + FMA + BMI: the baseline of every CPU that can sit next to a ray-tracing GPU
+    #              (src/cpu_check.cpp says so in words on an older CPU instead of an illegal-instruction crash)
+    # Left out on purpose:
+    #   /fp:fast   bisected to a sky-coloured wash over the picture on the owner's GPU (a per-frame
+    #              uniform went wrong), and the server module must give the same numbers on every machine
+    #   /Qpar      (was on until 2026-12-03) loops handed to a hidden thread pool that competes with jobs.h
+    #   /GS-       the stack cookies stay: the game parses packets from the network; the cost is in the noise
+    #   /guard:cf  off (the default): indirect calls are not checked - it costs 1-2 % in call-heavy code
     add_compile_options(
         $<$<CONFIG:Release>:/Ob3>
-        $<$<CONFIG:Release>:/Oi>
-        $<$<CONFIG:Release>:/Ot>
-        $<$<CONFIG:Release>:/GL>
         $<$<CONFIG:Release>:/Gy>
         $<$<CONFIG:Release>:/Gw>
         $<$<CONFIG:Release>:/arch:AVX2>
-        $<$<CONFIG:Release>:/Qpar>
     )
     # /DEBUG turns OPT:REF/ICF off by default; re-enable both so unused
     # functions + identical COMDATs get folded out.
     add_link_options(
-        $<$<CONFIG:Release>:/LTCG>
         $<$<CONFIG:Release>:/OPT:REF>
         $<$<CONFIG:Release>:/OPT:ICF>
     )
+    if(VIBE_SHIP)
+        add_compile_options($<$<CONFIG:Release>:/GL>)
+        add_link_options($<$<CONFIG:Release>:/LTCG>)     # (the profile switches of VIBE_PGO: on the game's exe alone, at the end of this file)
+        # (static libraries of /GL objects)
+        set(CMAKE_STATIC_LINKER_FLAGS_RELEASE "${CMAKE_STATIC_LINKER_FLAGS_RELEASE} /LTCG")
+    endif()
+    message(STATUS "Vibe build: ${CMAKE_BUILD_TYPE}, ship=${VIBE_SHIP}, pgo=${VIBE_PGO}, pch=${VIBE_PCH}")
 else()
     add_compile_options(-Wall -Wextra -Wpedantic)
     # -ffast-math symmetrically dropped (matches MSVC /fp:fast removal).
@@ -106,6 +112,14 @@ set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
 set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
 set(CROSS_PLATFORM_DETERMINISTIC OFF CACHE BOOL "" FORCE)
 set(DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
+# What a game ships of the physics library: no debug renderer, no profiler hooks in every scope, no
+# floating-point traps, no serialisation classes (none of them is used by the game; they were on because
+# the library only drops them in its own "Distribution" configuration), and its warnings are not errors.
+set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(FLOATING_POINT_EXCEPTIONS_ENABLED OFF CACHE BOOL "" FORCE)
+set(ENABLE_OBJECT_STREAM OFF CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
 # Skip Jolt's install/export plumbing — it tries to write JoltConfig-$config.cmake
 # with a literal $config when its export() runs from inside FetchContent, which
 # trips a "$<CONFIG:$Config>" generator-expression error during Generate.
@@ -668,7 +682,11 @@ elseif(UNIX)
     target_compile_definitions(vibe_engine PUBLIC VK_USE_PLATFORM_XLIB_KHR)
 endif()
 
-add_executable(vibe src/main.cpp)
+add_executable(vibe src/main.cpp src/cpu_check.cpp)
+# cpu_check.cpp runs before anything else and must itself run on any x64 CPU: no AVX2, no whole-program pass.
+if(MSVC)
+    set_source_files_properties(src/cpu_check.cpp PROPERTIES COMPILE_OPTIONS "/arch:SSE2;/GL-" SKIP_PRECOMPILE_HEADERS ON)
+endif()
 target_link_libraries(vibe PRIVATE vibe_engine)
 
 # Stage the FSR3 DLL next to vibe.exe so it loads at process start.
@@ -723,6 +741,15 @@ file(GLOB SHADER_INCLUDES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/shaders/*.glsl"
 set(SHADER_OUTPUT_DIR "${CMAKE_BINARY_DIR}/shaders")
 file(MAKE_DIRECTORY ${SHADER_OUTPUT_DIR})
 
+# How every shader is compiled (glslc = glslang + spirv-opt, from the Vulkan SDK):
+#   --target-env=vulkan1.3  SPIR-V 1.6. The game asks for Vulkan 1.4 and runs on 1.3 too (setup.cpp), so the
+#                           shaders stay valid for 1.3; `vulkan1.4` gives the same bytes (checked 2026-12-03).
+#   -O                      spirv-opt's performance passes (inlining, dead code, scalar replacement, CSE ...).
+#                           Not optional: without it the driver needs far more memory and time for the terrain.
+#   -MD -MF <out>.d         the files a shader really includes, for Ninja: editing one .glsl rebuilds its
+#                           users only (until 2026-12-03 every shader depended on every .glsl).
+set(VIBE_GLSLC_FLAGS --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF})
+
 # (terrain_raymarch.frag and its builds: since the terrain was split into passes - hit, ground,
 #  water; vk_engine/terrain_water_pass.cpp - each build is small enough for plain glslc -O again.
 #  The spirv-opt route with --compact-ids that kept the one large shader under SPIR-V's id limit
@@ -741,9 +768,10 @@ foreach(SHADER ${SHADER_SOURCES})
         # -O = SPIR-V optimisation (perf preset). Enables dead-code
         # elimination, common-subexpression elim, loop unrolling.
         # Equivalent to running spirv-opt -O on the output.
-        COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF} ${_vibe_def} ${SHADER} -o ${SPV_OUT}
-        DEPENDS ${SHADER} ${SHADER_INCLUDES}
+        COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${SPV_OUT}.d ${_vibe_def} ${SHADER} -o ${SPV_OUT}
+        DEPENDS ${SHADER}
         COMMENT "Compiling shader ${SHADER_NAME}"
+        DEPFILE ${SPV_OUT}.d
         VERBATIM)
     list(APPEND COMPILED_SHADERS ${SPV_OUT})
 endforeach()
@@ -755,11 +783,12 @@ endforeach()
 set(CUBE_GBUF_SPV "${SHADER_OUTPUT_DIR}/cube_gbuf.frag.spv")
 add_custom_command(
     OUTPUT ${CUBE_GBUF_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${CUBE_GBUF_SPV}.d
             -DVIBE_GBUFFER_ONLY=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/cube.frag -o ${CUBE_GBUF_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/cube.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/cube.frag
     COMMENT "Compiling shader cube_gbuf.frag (G-buffer-only variant)"
+        DEPFILE ${CUBE_GBUF_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${CUBE_GBUF_SPV})
 
@@ -769,11 +798,12 @@ list(APPEND COMPILED_SHADERS ${CUBE_GBUF_SPV})
 set(CUBE_GBUF_TERRAIN_SPV "${SHADER_OUTPUT_DIR}/cube_gbuf_terrain.frag.spv")
 add_custom_command(
     OUTPUT ${CUBE_GBUF_TERRAIN_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${CUBE_GBUF_TERRAIN_SPV}.d
             -DVIBE_GBUFFER_ONLY=1 -DVIBE_TERRAIN_ONLY=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/cube.frag -o ${CUBE_GBUF_TERRAIN_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/cube.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/cube.frag
     COMMENT "Compiling shader cube_gbuf_terrain.frag (terrain-only G-buffer variant)"
+        DEPFILE ${CUBE_GBUF_TERRAIN_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${CUBE_GBUF_TERRAIN_SPV})
 
@@ -791,11 +821,12 @@ foreach(_pb "cube_batch.vert|cube.vert|vert|" "cube_batch.frag|cube.frag|frag|" 
     endif()
     add_custom_command(
         OUTPUT ${SHADER_OUTPUT_DIR}/${_pb_out}.spv
-        COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+        COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${SHADER_OUTPUT_DIR}/${_pb_out}.spv.d
                 -DVIBE_PART_BATCH=1 ${_pb_def} -fshader-stage=${_pb_stage}
                 ${CMAKE_SOURCE_DIR}/shaders/${_pb_src} -o ${SHADER_OUTPUT_DIR}/${_pb_out}.spv
-        DEPENDS ${CMAKE_SOURCE_DIR}/shaders/${_pb_src} ${SHADER_INCLUDES}
+        DEPENDS ${CMAKE_SOURCE_DIR}/shaders/${_pb_src}
         COMMENT "Compiling shader ${_pb_out} (batched mesh parts)"
+        DEPFILE ${SHADER_OUTPUT_DIR}/${_pb_out}.spv.d
         VERBATIM)
     list(APPEND COMPILED_SHADERS ${SHADER_OUTPUT_DIR}/${_pb_out}.spv)
 endforeach()
@@ -805,11 +836,12 @@ endforeach()
 set(DEFERRED_PF_SPV "${SHADER_OUTPUT_DIR}/deferred_lighting_pf.frag.spv")
 add_custom_command(
     OUTPUT ${DEFERRED_PF_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${DEFERRED_PF_SPV}.d
             -DVIBE_LP_POSFETCH=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/deferred_lighting.frag -o ${DEFERRED_PF_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/deferred_lighting.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/deferred_lighting.frag
     COMMENT "Compiling shader deferred_lighting_pf.frag (position-fetch variant)"
+        DEPFILE ${DEFERRED_PF_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${DEFERRED_PF_SPV})
 
@@ -820,11 +852,12 @@ list(APPEND COMPILED_SHADERS ${DEFERRED_PF_SPV})
 set(SUN_SHAFTS_SPV "${SHADER_OUTPUT_DIR}/sun_shafts.frag.spv")
 add_custom_command(
     OUTPUT ${SUN_SHAFTS_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${SUN_SHAFTS_SPV}.d
             -DSUN_SHAFTS=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/compose.frag -o ${SUN_SHAFTS_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/compose.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/compose.frag
     COMMENT "Compiling shader sun_shafts.frag (compose sun-shaft variant)"
+        DEPFILE ${SUN_SHAFTS_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${SUN_SHAFTS_SPV})
 
@@ -833,11 +866,12 @@ list(APPEND COMPILED_SHADERS ${SUN_SHAFTS_SPV})
 set(CLOUDS_OVER_SPV "${SHADER_OUTPUT_DIR}/clouds_over.frag.spv")
 add_custom_command(
     OUTPUT ${CLOUDS_OVER_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${CLOUDS_OVER_SPV}.d
             -DCLOUDS_OVER=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/compose.frag -o ${CLOUDS_OVER_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/compose.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/compose.frag
     COMMENT "Compiling shader clouds_over.frag (compose clouds-over-land variant)"
+        DEPFILE ${CLOUDS_OVER_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${CLOUDS_OVER_SPV})
 
@@ -846,11 +880,12 @@ list(APPEND COMPILED_SHADERS ${CLOUDS_OVER_SPV})
 set(GLASS_LENS_HR_SPV "${SHADER_OUTPUT_DIR}/glass_lens_hr.frag.spv")
 add_custom_command(
     OUTPUT ${GLASS_LENS_HR_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${GLASS_LENS_HR_SPV}.d
             -DLENS_HR=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/glass.frag -o ${GLASS_LENS_HR_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/glass.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/glass.frag
     COMMENT "Compiling shader glass_lens_hr.frag (lenses after the upscaler)"
+        DEPFILE ${GLASS_LENS_HR_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${GLASS_LENS_HR_SPV})
 
@@ -861,11 +896,12 @@ list(APPEND COMPILED_SHADERS ${GLASS_LENS_HR_SPV})
 set(SKY_FILL_SPV "${SHADER_OUTPUT_DIR}/sky_fill.frag.spv")
 add_custom_command(
     OUTPUT ${SKY_FILL_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${SKY_FILL_SPV}.d
             -DSKY_FILL=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/compose.frag -o ${SKY_FILL_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/compose.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/compose.frag
     COMMENT "Compiling shader sky_fill.frag (compose sky-fill variant)"
+        DEPFILE ${SKY_FILL_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${SKY_FILL_SPV})
 
@@ -874,11 +910,12 @@ list(APPEND COMPILED_SHADERS ${SKY_FILL_SPV})
 set(TR_SUMMER_SPV "${SHADER_OUTPUT_DIR}/terrain_raymarch_summer.frag.spv")
 add_custom_command(
     OUTPUT ${TR_SUMMER_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_SUMMER_SPV}.d
             -DVIBE_SUMMER=1 -DVIBE_GROUND=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_SUMMER_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
     COMMENT "Compiling shader terrain_raymarch_summer.frag (no winter code)"
+        DEPFILE ${TR_SUMMER_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${TR_SUMMER_SPV})
 
@@ -888,11 +925,12 @@ list(APPEND COMPILED_SHADERS ${TR_SUMMER_SPV})
 set(TR_LITE_SPV "${SHADER_OUTPUT_DIR}/terrain_raymarch_lite.frag.spv")
 add_custom_command(
     OUTPUT ${TR_LITE_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_LITE_SPV}.d
             -DVIBE_LITE=1 -DVIBE_LITE_MASK=65023 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_LITE_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
     COMMENT "Compiling shader terrain_raymarch_lite.frag (first-start variant)"
+        DEPFILE ${TR_LITE_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${TR_LITE_SPV})
 
@@ -901,11 +939,12 @@ list(APPEND COMPILED_SHADERS ${TR_LITE_SPV})
 set(TR_BAKE_SPV "${SHADER_OUTPUT_DIR}/terrain_bake.frag.spv")
 add_custom_command(
     OUTPUT ${TR_BAKE_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_BAKE_SPV}.d
             -DVIBE_BAKE=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_BAKE_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
     COMMENT "Compiling shader terrain_bake.frag (baked ground texture variant)"
+        DEPFILE ${TR_BAKE_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${TR_BAKE_SPV})
 
@@ -914,11 +953,12 @@ list(APPEND COMPILED_SHADERS ${TR_BAKE_SPV})
 set(TR_SUNC_SPV "${SHADER_OUTPUT_DIR}/ground_sun_cache.frag.spv")
 add_custom_command(
     OUTPUT ${TR_SUNC_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_SUNC_SPV}.d
             -DVIBE_BAKE=1 -DVIBE_SUN_CACHE=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_SUNC_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
     COMMENT "Compiling shader ground_sun_cache.frag (the ground's cached sun visibility)"
+        DEPFILE ${TR_SUNC_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${TR_SUNC_SPV})
 
@@ -927,22 +967,24 @@ list(APPEND COMPILED_SHADERS ${TR_SUNC_SPV})
 set(TR_MARCH_SPV "${SHADER_OUTPUT_DIR}/terrain_march_lo.frag.spv")
 add_custom_command(
     OUTPUT ${TR_MARCH_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_MARCH_SPV}.d
             -DVIBE_MARCH_ONLY=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_MARCH_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
     COMMENT "Compiling shader terrain_march_lo.frag (low-resolution march variant)"
+        DEPFILE ${TR_MARCH_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${TR_MARCH_SPV})
 
 set(WATER_SPV "${SHADER_OUTPUT_DIR}/water.frag.spv")
 add_custom_command(
     OUTPUT ${WATER_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${WATER_SPV}.d
             -DVIBE_WATER=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${WATER_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
     COMMENT "Compiling shader water.frag (terrain_raymarch water variant)"
+        DEPFILE ${WATER_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${WATER_SPV})
 
@@ -951,11 +993,12 @@ list(APPEND COMPILED_SHADERS ${WATER_SPV})
 set(TR_WATER_PASS_SPV "${SHADER_OUTPUT_DIR}/terrain_water_pass.frag.spv")
 add_custom_command(
     OUTPUT ${TR_WATER_PASS_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_WATER_PASS_SPV}.d
             -DVIBE_WATER_PASS=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_WATER_PASS_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
     COMMENT "Compiling shader terrain_water_pass.frag (the terrain's water pass)"
+        DEPFILE ${TR_WATER_PASS_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${TR_WATER_PASS_SPV})
 
@@ -964,11 +1007,12 @@ list(APPEND COMPILED_SHADERS ${TR_WATER_PASS_SPV})
 set(TR_HIT_SPV "${SHADER_OUTPUT_DIR}/terrain_hit.frag.spv")
 add_custom_command(
     OUTPUT ${TR_HIT_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF}
+    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_HIT_SPV}.d
             -DVIBE_HIT=1 -fshader-stage=frag
             ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_HIT_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag ${SHADER_INCLUDES}
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
     COMMENT "Compiling shader terrain_hit.frag (the terrain's hit pass)"
+        DEPFILE ${TR_HIT_SPV}.d
     VERBATIM)
 list(APPEND COMPILED_SHADERS ${TR_HIT_SPV})
 
@@ -979,3 +1023,42 @@ endif()
 
 enable_testing()
 add_subdirectory(tests)
+
+# --- Precompiled headers (option VIBE_PCH; the rules are in src/engine/pch.h) ---
+# The engine's .cpp files nearly all start with glm and the same standard headers; read once instead
+# of ~170 times. (Not the Vulkan SDK: it brings <windows.h> and its macros - see pch.h.)
+if(VIBE_PCH AND MSVC)
+    target_precompile_headers(vibe_engine PRIVATE src/engine/pch.h)
+    # No precompiled header for a file compiled with other switches than the rest (fsr3: /EHa).
+    set(VIBE_NO_PCH src/engine/vk_engine/fsr3.cpp)
+    set_source_files_properties(${VIBE_NO_PCH} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    # The tests: the test framework and the maths, in every one of their files.
+    target_precompile_headers(vibe_tests PRIVATE
+        <catch2/catch_test_macros.hpp> <catch2/catch_approx.hpp>
+        <glm/glm.hpp> <glm/geometric.hpp> <algorithm> <cmath> <cstdio> <string> <vector>)
+    target_precompile_headers(vibe_anim_tests PRIVATE
+        <catch2/catch_test_macros.hpp> <catch2/catch_approx.hpp>
+        <glm/glm.hpp> <glm/geometric.hpp> <algorithm> <cmath> <cstdio> <string> <vector>)
+endif()
+
+# --- Profile-guided optimisation of the game's exe (ship builds; the recipe is tools/perf/pgo.sh) ---
+#   instrument: the exe counts what it runs and writes build_ship/vibe!<n>.pgc when it exits
+#   use:        the whole-program pass reads those counts (vibe.pgd) - hot code laid out together and
+#               inlined harder, cold code small and out of the way
+if(MSVC AND VIBE_SHIP)
+    if(VIBE_PGO STREQUAL "instrument")
+        target_link_options(vibe PRIVATE /GENPROFILE:PGD=${CMAKE_BINARY_DIR}/vibe.pgd)
+    elseif(VIBE_PGO STREQUAL "use")
+        target_link_options(vibe PRIVATE /USEPROFILE:PGD=${CMAKE_BINARY_DIR}/vibe.pgd)
+    endif()
+endif()
+
+# --- Unity ("jumbo") batches for the engine: OFF. Measured 2026-12-03 (docs/ARCHITECTURE.md "Build setup"). ---
+# Kept as a switch for a build machine that only ever builds from scratch.
+option(VIBE_UNITY "Compile the engine's .cpp files in batches (clean builds only: one changed file rebuilds its batch)" OFF)
+if(VIBE_UNITY)
+    set_target_properties(vibe_engine PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 6)
+    if(VIBE_NO_PCH)
+        set_source_files_properties(${VIBE_NO_PCH} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+    endif()
+endif()

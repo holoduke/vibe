@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <stdexcept>
 #include <utility>
 
@@ -46,9 +47,19 @@ Window::~Window() {
     if (--g_glfw_refcount == 0) glfwTerminate();
 }
 
-bool Window::should_close() const { return glfwWindowShouldClose(window_); }
+// VIBE_TEST_NO_CLOSE=1: a close asked for from outside (the window's X, another session's build script
+// closing every running copy) is ignored; the game's own ways out (--frames, the menu) still work.
+// For a measuring run on a machine where others build and close games all the time.
+static bool g_own_close = false;
+bool Window::should_close() const {
+    if (!glfwWindowShouldClose(window_)) return false;
+    static const bool no_close = std::getenv("VIBE_TEST_NO_CLOSE") != nullptr;
+    if (no_close && !g_own_close) { glfwSetWindowShouldClose(window_, GLFW_FALSE); return false; }
+    return true;
+}
+
 void Window::poll_events() { glfwPollEvents(); }
-void Window::request_close() { glfwSetWindowShouldClose(window_, GLFW_TRUE); }
+void Window::request_close() { g_own_close = true; glfwSetWindowShouldClose(window_, GLFW_TRUE); }
 bool Window::has_focus() const {
     return glfwGetWindowAttrib(window_, GLFW_FOCUSED) == GLFW_TRUE;
 }

@@ -11,7 +11,7 @@
 #   - every .mesh as its packed copy only (.pmesh - game/mesh_pack.h, build/vibe_meshpack.exe,
 #     which reads it back and compares it with the text before it is kept); every .qchar and
 #     .rockf as its losslessly packed .vpk only (engine/seg_pack.h, checked byte for byte);
-#   - build/vibe.exe, build/shaders/*.spv, the upscaler / latency DLLs and Vibe.cmd from the
+#   - the exe and build/shaders/*.spv (from build_ship/ when it exists, else build/), the upscaler / latency DLLs and Vibe.cmd from the
 #     previous staging folder; docs/screenshots, LICENSE, README.md.
 # --zip: one zip beside the folder (Windows tar), Vibe-<version>-windows-x64.zip.
 # Build first (vibe, vibe_texpack, vibe_meshpack). Run from anywhere; nothing in the tree changes.
@@ -28,8 +28,15 @@ done
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 ROOT=${VIBE_RELEASE_DIR:-/c/Users/gillis/dev/vibe_release}
 OUT="$ROOT/v$VER"; DEST="$OUT/Vibe"
-TEXPACK="$REPO/build/vibe_texpack.exe"; MESHPACK="$REPO/build/vibe_meshpack.exe"
-for t in "$TEXPACK" "$MESHPACK" "$REPO/build/vibe.exe"; do [ -x "$t" ] || { echo "missing $t - build first"; exit 1; }; done
+# The game's exe comes from the ship build (build_ship: whole-program optimisation, `./build.ps1 -Ship`
+# or tools/perf/pgo.sh) when there is one, else from the daily build. VIBE_BUILD_DIR=<folder> picks one.
+BLD=${VIBE_BUILD_DIR:-build}
+[ -z "${VIBE_BUILD_DIR:-}" ] && [ -x "$REPO/build_ship/vibe.exe" ] && BLD=build_ship
+echo "the exe and shaders come from $BLD/"
+TEXPACK="$REPO/$BLD/vibe_texpack.exe"; MESHPACK="$REPO/$BLD/vibe_meshpack.exe"
+[ -x "$TEXPACK" ] || TEXPACK="$REPO/build/vibe_texpack.exe"
+[ -x "$MESHPACK" ] || MESHPACK="$REPO/build/vibe_meshpack.exe"
+for t in "$TEXPACK" "$MESHPACK" "$REPO/$BLD/vibe.exe"; do [ -x "$t" ] || { echo "missing $t - build first"; exit 1; }; done
 [ -e "$DEST" ] && { echo "$DEST exists - remove it first"; exit 1; }
 if [ -z "$PREV" ]; then   # the newest other staging folder that has a Vibe/build
   PREV=$(ls -d "$ROOT"/v*/Vibe 2>/dev/null | grep -v "/v$VER/" | sort -V | tail -1)
@@ -107,8 +114,8 @@ for f in $PACK_TEX; do
 done
 
 mkdir -p "$DEST/build/shaders"
-cp -p build/vibe.exe "$DEST/build/"
-cp -p build/shaders/*.spv "$DEST/build/shaders/"
+cp -p $BLD/vibe.exe "$DEST/build/"
+cp -p $BLD/shaders/*.spv "$DEST/build/shaders/"
 cp -p "$PREV"/build/*.dll "$DEST/build/"
 cp -p "$PREV/Vibe.cmd" "$DEST/"
 echo "copied $n_copy, packed $n_mesh models / characters / rock kits and $n_tex textures, left out $n_drop"
