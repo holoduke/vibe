@@ -37,6 +37,7 @@
 #include "engine/vk_pipelines.h"
 
 #include <glm/gtc/matrix_transform.hpp>
+#include "engine/fn_part.h"      // (render_fx is compiled in parts)
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
@@ -716,6 +717,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
     };
 
     // Contrails + afterburner glow.
+    fn_part([&] {
     for (const auto& f : spacejet_->flights) {
         if (f.trail.size() >= 2) {
             // Contrail (white vapour) up to the moment of the hit, then a
@@ -902,7 +904,9 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
                        { 0.0f, 0.30f * near_k(mid), near_k(head) }, glm::vec3(1.0f, 0.25f, 0.75f));
         }
     }
+    });
     // Anti-aircraft tracers: red glowing streaks (~15 m) + muzzle flashes.
+    fn_part([&] {
     for (const auto& r : aa_rounds_) {
         // (the tracer burns out over its last half second, aa.cpp kTracerBurn; the round flies on unseen)
         const float burn = 1.0f - glm::smoothstep(1.9f, 2.4f, r.t);
@@ -1113,10 +1117,12 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             if (tk * start > 0.001f) glow.segment(p0, p1, w, 0.8f * fade * fade * tk * start, glm::vec3(1.0f, 0.25f, 0.75f));
         });
     }
+    });
     // Flags: cloth triangles (kind 3, lit two-sided in fx_ribbon.frag).
     // Normal slot carries the design index, uv = cloth uv.
     static RibbonBuilder cloth; cloth.v.clear(); cloth.eye = eye;
     jobs::wait(flags_jobs_);   // cloth sim started in tick_flags
+    fn_part([&] {
     for (const auto& f : flags_) {
         for (int j = 0; j + 1 < f.ny; ++j)
             for (int i = 0; i + 1 < f.nx; ++i) {
@@ -1187,6 +1193,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
                             glm::vec3(1.0f, 0.75f, 0.45f) * (k * k * 12.0f));
         }
     }
+    });
 
     // Water splashes: droplets as short motion-blurred streaks (kind 4),
     // mist puffs as soft billboards (kind 5; tint = alpha, brightness, seed).
@@ -1203,6 +1210,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
     water_fall_curtains(curtain.v, eye);
     // Blood (npc_world.cpp): mist and drops face the eye, stains lie on what they landed on.
     static RibbonBuilder blood; blood.v.clear();
+    fn_part([&] {
     for (const Blood& d : blood_) {
         if (glm::distance(d.pos, eye) > 120.0f) continue;
         if (d.stain) {
@@ -1385,11 +1393,13 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         for (const auto& st : rstrips) (st.kind == 0 ? smoke : glow).strip(st.p, st.w, st.a, st.tint);
         for (const auto& fl : rflashes) flash.billboard(fl.pos, fl.r, cam_right, cam_up, fl.tint);
     }
+    });
 
     // ---- Volumes (fireball / smoke / dust), sorted far to near ----
     struct Vol { glm::vec3 c; float r, squash, age, kind, seed, dens, heat, fade, scroll, dist; };
     static std::vector<Vol> vols;
     vols.clear();
+    fn_part([&] {
     for (const auto& e : explosions_) {
         const float s = e.size, t = e.t;
         if (t < 3.4f) {   // fireball
@@ -1452,6 +1462,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             vols.push_back(v);
         }
     }
+    });
     for (auto& v : vols) v.dist = glm::distance(v.c, eye);
     std::sort(vols.begin(), vols.end(), [](const Vol& a, const Vol& b) { return a.dist > b.dist; });
 
