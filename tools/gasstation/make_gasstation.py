@@ -47,7 +47,11 @@ RNG = random.Random(11)
 
 
 # ------------------------------------------------------------------ geometry helpers
+UVC = [None]      # a centre the uv is measured from (g_brushed_c: turned metal - the brush circles round it)
+
+
 def planar_uv(p, n):
+    if UVC[0] is not None: p = p - UVC[0]
     if abs(n.z) > 0.95: t, b = Vector((1, 0, 0)), Vector((0, 1, 0))
     else:
         t = Vector((0, 0, 1)).cross(n).normalized()
@@ -197,6 +201,7 @@ def collide(lo, hi):
 def cyl(g, p0, p1, r, seg=12, caps=True, r1=None):
     p0, p1 = Vector(p0), Vector(p1)
     if r1 is None: r1 = r
+    UVC[0] = p0.copy() if g == 'g_brushed_c' else None
     ax = (p1 - p0).normalized()
     u = ax.cross(Vector((0, 0, 1)))
     if u.length < 1e-4: u = ax.cross(Vector((1, 0, 0)))
@@ -207,6 +212,7 @@ def cyl(g, p0, p1, r, seg=12, caps=True, r1=None):
         tri(g, p0 + a * r, p0 + b * r, p1 + b * r1, (a, b, b)); tri(g, p0 + a * r, p1 + b * r1, p1 + a * r1, (a, b, a))
         if caps:
             tri(g, p0, p0 + b * r, p0 + a * r); tri(g, p1, p1 + a * r1, p1 + b * r1)
+    UVC[0] = None
 
 
 def ball(g, c, r, sx=1.0, sz=1.0, seg=10, rings=6):
@@ -318,7 +324,9 @@ def bin_(x, y, z=ASPH):
     sculpt(STEEL, [(z, circ(0.23)), (z + 0.015, circ(0.25)), (z + 0.06, circ(0.262)), (z + 0.45, circ(0.278)), (z + 0.80, circ(0.268)),
                    (z + 0.84, circ(0.272)), (z + 0.86, circ(0.262))], at=(x, y))
     sculpt('g_p_green', [(z + 0.30, circ(0.276)), (z + 0.31, circ(0.281)), (z + 0.49, circ(0.282)), (z + 0.50, circ(0.277))], at=(x, y), cap=False)
-    sculpt(BLACK, [(z + 0.86, circ(0.285)), (z + 0.875, circ(0.292)), (z + 0.90, circ(0.288)), (z + 0.95, circ(0.22)), (z + 0.975, circ(0.12)), (z + 0.98, circ(0.05))], at=(x, y))
+    UVC[0] = Vector((x, y, 0.0))
+    sculpt('g_brushed_c', [(z + 0.86, circ(0.285)), (z + 0.875, circ(0.292)), (z + 0.90, circ(0.288)), (z + 0.95, circ(0.22)), (z + 0.975, circ(0.12)), (z + 0.98, circ(0.05))], at=(x, y))
+    UVC[0] = None
     box(BLACK, (x - 0.12, y - 0.295, z + 0.885), (x + 0.12, y - 0.27, z + 0.945))
     collide((x - 0.28, y - 0.28, z), (x + 0.28, y + 0.28, z + 0.95))
 
@@ -588,7 +596,7 @@ def dispenser(x, y, number):
     P = (x, y)
     SC_LEVEL[0] = 2
     sculpt('g_steel', [(z, rrect(0.33, 0.56, 0.06)), (z + 0.012, rrect(0.335, 0.565, 0.06)), (z + 0.085, rrect(0.335, 0.565, 0.06)), (z + 0.10, rrect(0.32, 0.55, 0.06))], at=P)
-    sculpt('g_chrome', [(z + 0.095, rrect(0.300, 0.530, 0.06)), (z + 0.105, rrect(0.306, 0.536, 0.06)), (z + 0.155, rrect(0.306, 0.536, 0.06)), (z + 0.165, rrect(0.30, 0.53, 0.06))], at=P, cap=False)
+    sculpt('g_brushed_u', [(z + 0.095, rrect(0.300, 0.530, 0.06)), (z + 0.105, rrect(0.306, 0.536, 0.06)), (z + 0.155, rrect(0.306, 0.536, 0.06)), (z + 0.165, rrect(0.30, 0.53, 0.06))], at=P, cap=False)
     sculpt(WHITE, [(z + 0.16, rrect(0.279, 0.50, 0.055)), (z + 0.18, rrect(0.279, 0.50, 0.055)), (z + 0.95, rrect(0.279, 0.50, 0.055)), (z + 0.975, rrect(0.279, 0.50, 0.055)),
                    (z + 0.985, rrect(0.262, 0.483, 0.05))], at=P)
     sculpt(RED, [(z + 0.158, rrect(0.292, 0.513, 0.058)), (z + 0.17, rrect(0.296, 0.517, 0.058)), (z + 0.43, rrect(0.294, 0.515, 0.058)), (z + 0.455, rrect(0.290, 0.511, 0.058)),
@@ -738,11 +746,11 @@ def shell():
     # (its two door leaves, slid open behind the glass on either side)
     for (a, b) in ((-14.35, -13.25), (-10.75, -9.65)):
         quad2(GLASS, (E - 0.2, a, WALK + 0.05), (E - 0.2, b, WALK + 0.05), (E - 0.2, b, 2.42), (E - 0.2, a, 2.42))
-        box('g_chrome', (E - 0.215, a, 1.1), (E - 0.185, b, 1.16))
+        box('g_chrome', (E - 0.215, a, 1.1), (E - 0.185, b, 1.16)); box('g_brushed', (E - 0.215, a, WALK + 0.05), (E - 0.185, b, WALK + 0.32))      # (and a kick plate)
     # the diner: a doorway, then four windows over a brick sill between piers
     box('g_steel', (E - 0.2, -1.0, 2.45), (E - 0.04, 1.2, 2.55)); quad2(GLASS, (E - 0.12, -1.0, 2.55), (E - 0.12, 1.2, 2.55), (E - 0.12, 1.2, HEAD), (E - 0.12, -1.0, HEAD))
     obox('g_steel', E - 0.1, -0.98, 1.05, (0.0, -0.03, WALK + 0.02), (1.05, 0.03, 2.43))                 # the door, standing open
-    obox(GLASS, E - 0.1, -0.98, 1.05, (0.1, -0.035, WALK + 0.9), (0.95, 0.035, 2.3)); obox('g_chrome', E - 0.1, -0.98, 1.05, (0.75, -0.07, 1.1), (0.95, 0.07, 1.16))
+    obox(GLASS, E - 0.1, -0.98, 1.05, (0.1, -0.035, WALK + 0.9), (0.95, 0.035, 2.3)); obox('g_chrome', E - 0.1, -0.98, 1.05, (0.75, -0.07, 1.1), (0.95, 0.07, 1.16)); obox('g_brushed', E - 0.1, -0.98, 1.05, (0.03, -0.036, WALK + 0.04), (1.02, 0.036, WALK + 0.32))
     bays = [(2.0, 6.3), (6.7, 11.0), (11.4, 15.7), (16.1, 20.5)]
     for i, (a, b) in enumerate(bays):
         wall((E - t, a, WALK), (E, b, 0.95), BRICK, 'W')
@@ -886,10 +894,10 @@ def diner():
     cyl('g_bun', (cx0 + 0.35, 12.0, FL + 1.22), (cx0 + 0.35, 12.0, FL + 1.28), 0.16, 12); ball(GLASS, (cx0 + 0.35, 12.0, FL + 1.26), 0.21, sz=0.75, seg=12, rings=5)
     # back bar
     bx0, bx1 = KX + 0.12, KX + 0.75
-    box('g_steel', (bx0, 5.5, FL), (bx1, 18.5, FL + 0.9), col=True); box('g_chrome', (bx0, 5.5, FL + 0.9), (bx1 + 0.03, 18.5, FL + 0.94))
+    box('g_steel', (bx0, 5.5, FL), (bx1, 18.5, FL + 0.9), col=True); box('g_brushed', (bx0, 5.5, FL + 0.9), (bx1 + 0.03, 18.5, FL + 0.94))
     for k, y in enumerate((6.4, 9.0, 15.2, 17.6)):
         if k % 2 == 0:                               # coffee machines
-            box('g_chrome', (bx0 + 0.08, y - 0.3, FL + 0.94), (bx1 - 0.08, y + 0.3, FL + 1.4)); box(BLACK, (bx1 - 0.08, y - 0.22, FL + 1.0), (bx1 - 0.06, y + 0.22, FL + 1.2))
+            box('g_brushed', (bx0 + 0.08, y - 0.3, FL + 0.94), (bx1 - 0.08, y + 0.3, FL + 1.4)); box(BLACK, (bx1 - 0.08, y - 0.22, FL + 1.0), (bx1 - 0.06, y + 0.22, FL + 1.2))
             for dy in (-0.14, 0.14): cyl(GLASS, (bx1 + 0.02, y + dy, FL + 0.94), (bx1 + 0.02, y + dy, FL + 1.1), 0.07, 8); cyl('g_p_brown', (bx1 + 0.02, y + dy, FL + 0.95), (bx1 + 0.02, y + dy, FL + 1.04), 0.065, 8)
         else:                                        # a milkshake mixer and stacked cups
             box('g_p_green', (bx0 + 0.15, y - 0.12, FL + 0.94), (bx1 - 0.2, y + 0.12, FL + 1.45)); cyl('g_chrome', (bx1 - 0.15, y, FL + 0.98), (bx1 - 0.15, y, FL + 1.18), 0.045, 8)
@@ -899,23 +907,23 @@ def diner():
     wall((KX - 0.1, 5.2, FL), (KX + 0.1, N, 1.15), 'g_subway'); wall((KX - 0.1, 5.2, 2.05), (KX + 0.1, N, CEIL), WALL)
     wall((KX - 0.1, 5.2, 1.15), (KX + 0.1, 7.6, 2.05), WALL); wall((KX - 0.1, 16.4, 1.15), (KX + 0.1, N, 2.05), WALL)
     wall((KX - 0.1, 2.9, FL), (KX + 0.1, 4.0, CEIL), WALL)
-    box('g_chrome', (KX - 0.2, 7.6, 1.13), (KX + 0.3, 16.4, 1.17))                                       # the pass shelf
+    box('g_brushed', (KX - 0.2, 7.6, 1.13), (KX + 0.3, 16.4, 1.17))                                       # the pass shelf
     for y in (9.0, 11.5, 14.0): plate(KX + 0.1, y, 1.17); box(WHITE, (KX + 0.12, y + 0.4, 1.17), (KX + 0.13, y + 0.55, 1.3))
     for y in (8.5, 12.0, 15.5): box('g_neon_r', (KX + 0.02, y - 0.3, 1.96), (KX + 0.06, y + 0.3, 2.0))   # heat lamps over the pass
     # (the menu over the pass: three boards in the fine-detail layer, make_station_detail.py)
     box('g_subway', (W + 0.012, 5.2, FL), (W + 0.026, N - 0.012, CEIL)); box('g_subway', (W + 0.012, N - 0.026, FL), (KX - 0.1, N - 0.012, CEIL))
-    box('g_chrome', (W + 0.05, 7.0, FL), (W + 0.85, 16.5, FL + 0.9), col=True)                             # the cook line
+    box('g_brushed', (W + 0.05, 7.0, FL), (W + 0.85, 16.5, FL + 0.9), col=True); box('g_brushed', (W + 0.026, 6.8, FL + 0.9), (W + 0.04, 16.7, 2.05))      # (and its splashback: brushed steel - shaders/metal_finish.glsl)                             # the cook line
     for y in (8.0, 9.2):
         box(BLACK, (W + 0.1, y - 0.5, FL + 0.9), (W + 0.8, y + 0.5, FL + 0.93))
         for (dx, dy) in ((0.28, -0.25), (0.28, 0.25), (0.62, -0.25), (0.62, 0.25)): cyl('g_steel', (W + dx, y + dy, FL + 0.93), (W + dx, y + dy, FL + 0.95), 0.1, 10)
     box('g_steel', (W + 0.1, 10.4, FL + 0.9), (W + 0.8, 12.6, FL + 0.94))                                  # the griddle
     for k in range(5): cyl('g_p_brown', (W + 0.3 + 0.1 * (k % 2), 10.7 + 0.4 * k, FL + 0.94), (W + 0.3 + 0.1 * (k % 2), 10.7 + 0.4 * k, FL + 0.96), 0.055, 8)
-    for y in (13.4, 14.4): box('g_chrome', (W + 0.15, y - 0.3, FL + 0.9), (W + 0.75, y + 0.3, FL + 1.12)); cyl(BLACK, (W + 0.45, y, FL + 1.12), (W + 0.78, y, FL + 1.2), 0.012, 5)      # fryers
-    box('g_chrome', (W + 0.02, 6.8, 2.05), (W + 1.1, 16.7, 2.5)); box('g_steel', (W + 0.02, 6.8, 2.5), (W + 0.7, 16.7, CEIL))                               # the hood
-    cyl('g_p_brown', (W + 0.45, 8.0, FL + 0.95), (W + 0.45, 8.0, FL + 1.1), 0.12, 10); cyl('g_steel', (W + 0.45, 9.45, FL + 0.95), (W + 0.45, 9.45, FL + 1.02), 0.14, 10)
-    box('g_chrome', (KX - 0.9, 17.0, FL), (KX - 0.15, 21.3, FL + 2.0), col=True)                             # fridges
+    for y in (13.4, 14.4): box('g_brushed', (W + 0.15, y - 0.3, FL + 0.9), (W + 0.75, y + 0.3, FL + 1.12)); cyl(BLACK, (W + 0.45, y, FL + 1.12), (W + 0.78, y, FL + 1.2), 0.012, 5)      # fryers
+    box('g_brushed', (W + 0.02, 6.8, 2.05), (W + 1.1, 16.7, 2.5)); box('g_steel', (W + 0.02, 6.8, 2.5), (W + 0.7, 16.7, CEIL))                               # the hood
+    cyl('g_p_brown', (W + 0.45, 8.0, FL + 0.95), (W + 0.45, 8.0, FL + 1.1), 0.12, 10); cyl('g_brushed_c', (W + 0.45, 9.45, FL + 0.95), (W + 0.45, 9.45, FL + 1.02), 0.14, 16); cyl('g_brushed_c', (W + 0.45, 11.9, FL + 0.94), (W + 0.45, 11.9, FL + 1.06), 0.17, 18); cyl(BLACK, (W + 0.45, 11.9, FL + 1.06), (W + 0.45, 11.9, FL + 1.085), 0.02, 6)
+    box('g_brushed', (KX - 0.9, 17.0, FL), (KX - 0.15, 21.3, FL + 2.0), col=True)                             # fridges
     for y in (18.0, 20.2): box('g_steel', (KX - 0.92, y - 0.02, FL + 0.1), (KX - 0.9, y + 0.02, FL + 1.9))
-    box('g_chrome', (W + 1.6, 19.2, FL), (KX - 1.2, 21.4, FL + 0.9), col=True); box('g_steel', (W + 1.9, 19.6, FL + 0.9), (W + 2.7, 21.0, FL + 0.92))            # a sink
+    box('g_brushed_u', (W + 1.6, 19.2, FL), (KX - 1.2, 21.4, FL + 0.9), col=True); box('g_steel', (W + 1.9, 19.6, FL + 0.9), (W + 2.7, 21.0, FL + 0.92))            # a sink
     cyl('g_chrome', (W + 2.3, 21.2, FL + 0.9), (W + 2.3, 21.2, FL + 1.25), 0.02, 6)
     LIGHTS.append((W + 2.0, 12.0, 3.0))
     # ---- the wet rooms in the south-west corner: two doors, signs
@@ -923,7 +931,7 @@ def diner():
     wall((KX - 0.1, PARTY + 0.12, FL), (KX + 0.1, -0.9, CEIL), WALL); wall((KX - 0.1, 0.1, FL), (KX + 0.1, 0.6, CEIL), WALL); wall((KX - 0.1, 1.6, FL), (KX + 0.1, 2.9, CEIL), WALL)
     for (a, b, lab) in ((-0.9, 0.1, 'W'), (0.6, 1.6, 'M')):
         wall((KX - 0.1, a, 2.15), (KX + 0.1, b, CEIL), WALL)
-        box('g_door', (KX - 0.03, a, FL), (KX + 0.03, b, 2.15), col=True); box('g_chrome', (KX + 0.03, b - 0.2, 1.1), (KX + 0.08, b - 0.08, 1.16))
+        box('g_door', (KX - 0.03, a, FL), (KX + 0.03, b, 2.15), col=True); box('g_brushed', (KX + 0.03, a + 0.04, FL + 0.02), (KX + 0.036, b - 0.04, FL + 0.28)); box('g_chrome', (KX + 0.03, b - 0.2, 1.1), (KX + 0.08, b - 0.08, 1.16))
         box('g_p_blue', (KX + 0.03, 0.5 * (a + b) - 0.12, 1.6), (KX + 0.04, 0.5 * (a + b) + 0.12, 1.84)); text(WHITE, lab, 0.16, (KX + 0.04, 0.5 * (a + b), 1.64), 'E', depth=0.006)
     # ---- the floor of the room: round tables, a jukebox, a gumball machine, plants
     for (x, y) in ((-14.4, 5.8), (-14.9, 10.6), (-14.4, 15.4), (-15.2, 19.6)):
@@ -1018,7 +1026,9 @@ def fridge(y0, y1):
     for yy in (y0 + 0.05, y1 - 0.07): box('g_fridge', (W + 0.12, yy, FL + 0.12), (W + 0.7, yy + 0.02, FL + 2.08))
     box('g_light_c', (W + 0.62, y0 + 0.05, FL + 2.02), (W + 0.7, y1 - 0.05, FL + 2.08))
     quad2(GLASS, (W + 0.73, y0 + 0.04, FL + 0.14), (W + 0.73, y1 - 0.04, FL + 0.14), (W + 0.73, y1 - 0.04, FL + 2.06), (W + 0.73, y0 + 0.04, FL + 2.06))
-    box('g_chrome', (W + 0.73, y1 - 0.12, FL + 0.9), (W + 0.77, y1 - 0.08, FL + 1.4)); box(BLACK, (W + 0.72, y0, FL + 0.1), (W + 0.745, y1, FL + 0.14))
+    box('g_chrome', (W + 0.73, y1 - 0.12, FL + 0.9), (W + 0.77, y1 - 0.08, FL + 1.4)); box('g_brushed', (W + 0.72, y0, FL + 0.02), (W + 0.745, y1, FL + 0.14))
+    box('g_brushed', (W + 0.722, y0, FL + 2.06), (W + 0.745, y1, FL + 2.2))                              # the frame round the glass door: brushed steel
+    for yy in (y0, y1 - 0.04): box('g_brushed', (W + 0.722, yy, FL + 0.14), (W + 0.745, yy + 0.04, FL + 2.06))
     for lvl in range(5):
         z = FL + 0.16 + 0.37 * lvl
         box('g_chrome', (W + 0.08, y0 + 0.05, z - 0.012), (W + 0.68, y1 - 0.05, z))
@@ -1070,13 +1080,13 @@ def mart():
     box('g_subway', (-21.6, S + 0.012, FL + 0.96), (-12.4, S + 0.026, FL + 2.4))
     for k, x in enumerate((-20.6, -19.2)):          # bean-to-cup machines
         box(BLACK, (x - 0.3, S + 0.08, FL + 0.96), (x + 0.3, S + 0.6, FL + 1.7)); box('g_lcd', (x - 0.2, S + 0.6, FL + 1.4), (x + 0.2, S + 0.605, FL + 1.62))
-        box('g_chrome', (x - 0.24, S + 0.6, FL + 0.98), (x + 0.24, S + 0.68, FL + 1.0)); cup(x, S + 0.63, FL + 1.0)
+        box('g_brushed_u', (x - 0.24, S + 0.6, FL + 0.98), (x + 0.24, S + 0.68, FL + 1.0)); box('g_brushed_u', (x - 0.31, S + 0.07, FL + 0.96), (x + 0.31, S + 0.6, FL + 0.98)); box('g_brushed_u', (x - 0.3, S + 0.595, FL + 1.0), (x + 0.3, S + 0.602, FL + 1.38)); cup(x, S + 0.63, FL + 1.0)
     for j in range(4):                              # stacked cups and lids
         for k in range(6): cyl(WHITE, (-18.3 + 0.13 * j, S + 0.3, FL + 0.96 + 0.035 * k), (-18.3 + 0.13 * j, S + 0.3, FL + 1.0 + 0.035 * k), 0.045, 8, r1=0.05)
     for k, g in enumerate(('g_p_red', 'g_p_blue', 'g_p_green')):     # slush machine
         x = -17.0 + 0.36 * k
         box(BLACK, (x - 0.16, S + 0.12, FL + 0.96), (x + 0.16, S + 0.55, FL + 1.15)); cyl(g, (x, S + 0.34, FL + 1.15), (x, S + 0.34, FL + 1.5), 0.14, 10); cyl(BLACK, (x, S + 0.34, FL + 1.5), (x, S + 0.34, FL + 1.54), 0.15, 10)
-    box('g_chrome', (-15.6, S + 0.1, FL + 0.96), (-14.6, S + 0.6, FL + 1.12))                           # hot dog roller
+    box('g_brushed_u', (-15.6, S + 0.1, FL + 0.96), (-14.6, S + 0.6, FL + 1.12))                           # hot dog roller
     for k in range(6): cyl('g_p_brown', (-15.55, S + 0.16 + 0.075 * k, FL + 1.14), (-14.65, S + 0.16 + 0.075 * k, FL + 1.14), 0.022, 6)
     quad2(GLASS, (-15.65, S + 0.62, FL + 0.96), (-14.55, S + 0.62, FL + 0.96), (-14.55, S + 0.4, FL + 1.4), (-15.65, S + 0.4, FL + 1.4))
     box(WHITE, (-14.2, S + 0.1, FL + 0.96), (-13.5, S + 0.55, FL + 1.3)); box(BLACK, (-14.15, S + 0.55, FL + 1.0), (-13.75, S + 0.555, FL + 1.26))     # microwave
@@ -1435,6 +1445,7 @@ def equipment_detail():
     def till(x, y, z, sx):
         """A point of sale at (x, y) on a counter top at z; sx: +1 the customer stands toward +x."""
         box(BLACK, (x - 0.20, y - 0.24, z), (x + 0.20, y + 0.24, z + 0.11))                       # the cash drawer
+        box('g_brushed', (x - 0.27, y - 0.31, z), (x + 0.27, y + 0.31, z + 0.006))                   # on a brushed steel plate
         box('g_chrome', (x + sx * 0.20 - 0.004, y - 0.06, z + 0.045), (x + sx * 0.20 + 0.004, y + 0.06, z + 0.065))
         cyl('g_steel', (x, y, z + 0.11), (x - sx * 0.04, y, z + 0.36), 0.022, 10)                 # the arm
         a = x - sx * 0.07
