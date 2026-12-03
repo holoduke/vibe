@@ -427,6 +427,7 @@ void VulkanEngine::car_damage_tick(float dt) {
                 bool told = false;
                 for (const auto& c : X.contacts) if (c.fresh && (c.closing > 2.0f || c.other_car)) told = true;
                 X.struck_t = told ? 0.3f : X.struck_t - dt;
+                if (X.blow_skip > 0) { --X.blow_skip; X.blow_car = nullptr; }      // (a test threw the car: that is no blow)
                 if (X.blow_car == &J && X.struck_t <= 0.0f && dt > 0.0f) {
                     const glm::vec3 dv = vs.velocity - X.blow_v;
                     const float lost = glm::length(dv);
@@ -1275,6 +1276,7 @@ void VulkanEngine::car_deform_tests() {
             }
             const glm::vec3 com(B * glm::vec4(0.0f, J.tune.com_height, 0.0f, 1.0f));
             physics_->vehicle_impulse(to * (J.tune.mass * v), com);
+            X.blow_skip = 3;      // (the throw is no blow)
             log::infof("[car damage] test: %s thrown at %.0f km/h %s", J.dir.c_str(), double(kmh), way == 1 ? "into a post, left of its middle" : way == 2 ? "sideways into a post at its left door" : way == 3 ? "backwards into a wall" : "into a wall");
         }
     }

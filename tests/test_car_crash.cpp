@@ -179,3 +179,23 @@ TEST_CASE("where two outlines touch, and no tunnelling at 250 km/h", "[crash]") 
     CHECK(q.y == Catch::Approx(0.93f).margin(0.08f));
     CHECK(std::abs(q.x - 1.0f) < 1.0f);
 }
+
+TEST_CASE("a square shunt from behind, a hand's breadth off the middle: the contact is the middle of the shared faces, the struck car is shoved, not spun", "[crash]") {
+    // b stands, nose north; a comes from behind (south of it) at 70 km/h, 0.1 m to the right, a hair off straight;
+    // the outlines a hand apart (the blow falls at the moment they meet, not when they overlap)
+    Body b = saloon({ 0.0f, 0.0f }, { 0.0f, -1.0f }, 0.0f);
+    Body a = saloon({ 0.1f, 2.4f + 2.4f + 0.1f }, { 0.01f, -1.0f }, 70.0f * kmh);
+    Box ba, bb;
+    ba.c = a.pos; ba.az = -a.fwd; ba.ax = { -ba.az.y, ba.az.x }; ba.hx = a.half_w; ba.hz = a.half_l;
+    bb.c = b.pos; bb.az = -b.fwd; bb.ax = { -bb.az.y, bb.az.x }; bb.hx = b.half_w; bb.hz = b.half_l;
+    glm::vec2 n(0.0f);
+    gap(ba, bb, n);
+    const glm::vec2 q = contact(ba, bb);
+    CHECK(std::abs(q.x - 0.05f) < 0.08f);                      // the middle of the stretch they share, not a corner (0.93 off)
+    CHECK(q.y == Catch::Approx(2.45f).margin(0.1f));
+    const Result r = solve(a, b, q, n);
+    CHECK(r.hit);
+    CHECK(r.kind == RearEnd);
+    CHECK(std::abs(r.dw_b) < 0.25f);                           // (it was 2.5 rad/s and more with the corner)
+    CHECK(glm::length(r.dv_b) > 7.0f);
+}

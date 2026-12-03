@@ -62,20 +62,7 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
     if (const float vr = jeep_view_roll() + pilot_view_roll(); vr != 0.0f) fv.view = glm::rotate(glm::mat4(1.0f), vr, glm::vec3(0.0f, 0.0f, 1.0f)) * fv.view;
     // Third person: the camera over the shoulder, behind the body (tps.cpp; on foot and swimming only)
     const bool tps_view = tps_camera(fv.view);
-    // Explosion camera shake: small, fast, decaying rotational jitter
-    // (sum of incommensurate sines = smooth noise, no RNG state).
-    if (cam_shake_ > 1e-4f) {
-        float tt = static_cast<float>(glfwGetTime());
-        float a = cam_shake_ * std::min(1.0f, rt_.camera_shake / 55.0f);       // (the setting scales this too; at its default as it was)
-        float rx = a * 0.020f * (std::sin(tt * 37.0f) + 0.6f * std::sin(tt * 71.0f + 1.3f));
-        float ry = a * 0.016f * (std::sin(tt * 43.0f + 2.1f) + 0.5f * std::sin(tt * 89.0f));
-        float rz = a * 0.010f * std::sin(tt * 29.0f + 0.7f);
-        glm::mat4 shake = glm::rotate(glm::mat4(1.0f), rx, glm::vec3(1, 0, 0)) *
-                          glm::rotate(glm::mat4(1.0f), ry, glm::vec3(0, 1, 0)) *
-                          glm::rotate(glm::mat4(1.0f), rz, glm::vec3(0, 0, 1));
-        fv.view = shake * fv.view;
-    }
-    // A CRASH, a hard landing, a jolt (2026-12-03; engine/cam_shake.h): the view turns by smooth noise, is pushed the way
+    // A CRASH, a hard landing, a jolt, a blast, a rocket's rumble (2026-12-03; engine/cam_shake.h): the view turns by smooth noise, is pushed the way
     // the blow went and swings back; the eye moves with it (below). Once a frame; the HUD is not part of this.
     {
         const glm::mat4 inv = glm::inverse(fv.view);

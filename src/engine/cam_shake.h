@@ -49,8 +49,16 @@ inline float trauma_of(float dv) {
 inline float trauma_of_landing(float dv) { return 0.6f * std::clamp((dv - 2.5f) / 6.5f, 0.0f, 1.0f); }
 // A kerb, a pothole, a rock under a wheel: the jolt up through the body, m/s in one step. Small.
 inline float trauma_of_jolt(float dv) { return 0.30f * std::clamp((dv - 0.9f) / 1.6f, 0.0f, 1.0f); }
-// A blast `d` metres off whose fireball is `size` metres.
-inline float trauma_of_blast(float size, float d) { return std::clamp(size * 0.06f, 0.0f, 0.8f) / (1.0f + (d / (4.0f * std::max(size, 1.0f))) * (d / (4.0f * std::max(size, 1.0f)))); }
+// A blast `d` metres off, `size` as the effects have it (fx.cpp spawn_explosion: a grenade 0.5, a bomb 1, a fuel
+// tank 2 and more). The SHAKE (trauma squared) is most of everything beside it, half of that at 45 m x size, a twentieth from 200 m
+// (2026-12-03, measured: with the trauma itself falling so a bomb 20 m off turned the view by a quarter of a degree).
+inline float trauma_of_blast(float size, float d) {
+    const float r = d / (45.0f * std::max(size, 0.3f));
+    return std::sqrt(std::clamp(0.85f * size, 0.0f, 1.0f) / (1.0f + r * r));
+}
+// What RUMBLES on (a rocket's engines overhead): the amplitude 0..1 it should shake at, as trauma.
+inline float trauma_of_rumble(float amplitude) { return std::sqrt(std::clamp(amplitude, 0.0f, 1.0f)); }
+
 
 // A blow: `trauma` more (the sum never over 1), thrown along `dir` (world; zero: no direction).
 inline void add(State& s, float trauma, glm::vec3 dir) {
@@ -65,6 +73,14 @@ inline void add(State& s, float trauma, glm::vec3 dir) {
     // (a new blow on a quiet view starts the noise anew, its own way; one on top of another carries on)
     if (before < 0.05f) { s.t = 0.0f; s.seed = std::fmod(s.seed * 1.618f + 7.31f + trauma * 13.7f, 97.0f); }
     s.fov = std::min(1.0f, s.fov + trauma);
+}
+
+// A rumble that lasts: trauma held at no less than this while it is called every frame (no push, no kick of the
+// field of view - nothing struck the view); it runs out as a blow does once the calls stop.
+inline void hold(State& s, float trauma) {
+    if (!(trauma > 0.0f)) return;
+    if (s.trauma < 0.05f) { s.t = 0.0f; s.seed = std::fmod(s.seed * 1.618f + 3.17f, 97.0f); }
+    s.trauma = std::max(s.trauma, std::min(1.0f, trauma));
 }
 
 struct Out {

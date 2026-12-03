@@ -46,7 +46,18 @@ TEST_CASE("how hard a blow is: nothing for a nudge, everything for a hard crash"
     CHECK(trauma_of_landing(9.0f) == Catch::Approx(0.6f));
     CHECK(trauma_of_jolt(0.5f) == 0.0f);
     CHECK(trauma_of_jolt(5.0f) <= 0.30f);
-    CHECK(trauma_of_blast(4.0f, 5.0f) > trauma_of_blast(4.0f, 60.0f) * 5.0f);
+    CHECK(trauma_of_blast(1.0f, 0.0f) == Catch::Approx(std::sqrt(0.85f)));     // a bomb beside one
+    CHECK(trauma_of_blast(1.0f, 45.0f) == Catch::Approx(std::sqrt(0.425f)));
+    CHECK(trauma_of_blast(1.0f, 200.0f) < 0.25f);                  // (the shake - its square - a twentieth)
+    CHECK(trauma_of_blast(0.5f, 10.0f) < trauma_of_blast(2.0f, 10.0f));
+    {   // a rumble holds the trauma while it is called, adds no push, and runs out afterwards
+        State s;
+        for (int i = 0; i < 120; ++i) { hold(s, trauma_of_rumble(0.36f)); step(s, 1.0f / 60.0f, 1.0f, false, glm::vec3(1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, 0, -1)); }
+        CHECK(s.trauma > 0.55f);
+        CHECK(glm::length(s.lunge) == 0.0f);
+        for (int i = 0; i < 60; ++i) step(s, 1.0f / 60.0f, 1.0f, false, glm::vec3(1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, 0, -1));
+        CHECK(s.trauma == 0.0f);
+    }
 }
 
 TEST_CASE("a hard crash: a degree or two for two thirds of a second, pushed forward, never past the caps", "[shake]") {

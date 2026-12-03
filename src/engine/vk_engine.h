@@ -1727,7 +1727,6 @@ private:
     float     wind_t_ = 0.0f;
     void init_flags();
     void tick_flags(float dt);
-    float     cam_shake_ = 0.0f;    // decaying shake amplitude
     // THE VIEW SHAKES ON A BLOW (2026-12-03; engine/cam_shake.h - trauma, noise, the push, the field-of-view kick; the
     // setting rt_.camera_shake). view_shake_add: a crash, a hard landing, a jolt, being struck on foot - `dir` the way
     // the view is thrown (world). Stepped once a frame in compute_frame_view (world_render.cpp). VIBE_LOG_SHAKE=1: every

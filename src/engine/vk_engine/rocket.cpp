@@ -1624,7 +1624,7 @@ void VulkanEngine::tick_rocket(float dt) {
                 }
             }
         }
-        cam_shake_ = std::max(cam_shake_, R.thr_vis * air * 0.55f / (1.0f + std::pow(dist / 180.0f, 2.0f)));
+        cam_shake::hold(view_shake_, cam_shake::trauma_of_rumble(R.thr_vis * air * 0.55f / (1.0f + std::pow(dist / 180.0f, 2.0f))));      // (engine/cam_shake.h: the one shake of the view)
     }
 }
 

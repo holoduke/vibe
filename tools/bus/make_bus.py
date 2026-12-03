@@ -71,6 +71,8 @@ def tri(g, a, b, c, n=None):
     if fn.length < 1e-10: return
     fn.normalize()
     N = [fn, fn, fn] if n is None else [Vector(x).normalized() for x in n]
+    if n is not None and fn.dot(N[0] + N[1] + N[2]) < 0.0:      # wound against its normals (a grid's cells are wound by the grid's
+        b, c = c, b; N[1], N[2] = N[2], N[1]; fn.negate()       # row order, not by its outside): the game culls back faces - turn it
     G.setdefault(g, []).extend([(a, N[0], planar_uv(a, fn)), (b, N[1], planar_uv(b, fn)), (c, N[2], planar_uv(c, fn))])
 
 
@@ -663,12 +665,29 @@ SHUTTLE_MAT = {X_DRL: LED_W, X_LOW: LED_W, X_LENS: CHROME, X_AMB_F: LED_W, X_AMB
 LAMP_SECTIONS = ('s_light', 's_light_lens', 's_light_drl', 's_light_red', 's_light_brake', 's_light_amber', 's_light_rev')
 
 
+def lamps_face_out(merged):
+    """Every lamp triangle is wound to its normals (the game culls back faces and takes a lamp cluster's axis
+    from them), and each section's outermost face at an end looks out of that end."""
+    for g in LAMP_SECTIONS:
+        v = merged[g]
+        far = {}
+        for i in range(0, len(v), 3):
+            (a, na, _), (b, nb, _), (c, nc, _) = v[i:i + 3]
+            fn = (b - a).cross(c - a).normalized()
+            assert fn.dot(na + nb + nc) > 0.0, 'body.mesh: a %s triangle is wound inside out' % g
+            sy = 1 if a.y + b.y + c.y > 0 else -1
+            d = sy * (a.y + b.y + c.y) / 3.0
+            if sy not in far or d > far[sy][0]: far[sy] = (d, sy * fn.y)
+        for sy, (d, out) in far.items(): assert out > 0.5, 'body.mesh: the %s face at the %s end looks inward' % (g, 'front' if sy > 0 else 'rear')
+
+
 def write_car(name):
     """As write(), with the cars' material names (several of ours to one of theirs: merged)."""
     merged = {}
     for g, v in G.items(): merged.setdefault(CAR_MAT.get(g, 's_paint_dark'), []).extend(v)
     if name == 'body.mesh':
         for g in LAMP_SECTIONS: assert len(merged.get(g, [])) >= 3, 'body.mesh: lamp section %s is empty' % g
+        lamps_face_out(merged)
     with open(os.path.join(OUT, name), 'w') as f:
         for g, v in merged.items():
             f.write('mesh %s %d\n' % (g, len(v) // 3))
@@ -806,7 +825,7 @@ def preview():
     sc.render.resolution_x, sc.render.resolution_y = 1280, 720
     sc.render.image_settings.file_format = 'PNG'
     sh = sc.display.shading
-    sh.light = 'STUDIO'; sh.color_type = 'MATERIAL'; sh.show_backface_culling = False; sh.show_cavity = True; sh.show_shadows = False     # (the skin grids' winding is not one-sided: the game draws by the normals)
+    sh.light = 'STUDIO'; sh.color_type = 'MATERIAL'; sh.show_backface_culling = True; sh.show_cavity = True; sh.show_shadows = False     # (back faces culled, as the game draws: a face wound inside out shows as a hole)
     sc.world = bpy.data.worlds.new('w'); sc.world.color = (0.75, 0.80, 0.86)
     cam = bpy.data.cameras.new('cam'); cob = bpy.data.objects.new('cam', cam)
     sc.collection.objects.link(cob); sc.camera = cob

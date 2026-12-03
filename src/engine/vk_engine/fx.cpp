@@ -247,7 +247,10 @@ void VulkanEngine::spawn_explosion(glm::vec3 pos, float size, bool ground) {
     if (ground && size >= 0.9f && glm::distance(pos, player_.eye_position()) < 380.0f) make_crater(pos, size);
 
     const float dist = glm::distance(pos, player_.eye_position());
-    cam_shake_ = std::max(cam_shake_, size * glm::clamp(1.0f - dist / 700.0f, 0.0f, 1.0f) * 1.6f);
+    // (the view shakes: engine/cam_shake.h - trauma by the blast's size and how far, thrown away from it; 2026-12-03:
+    //  the old shake of its own - a jitter of 37 .. 89 Hz - is gone: one shake for everything, one slider)
+    view_shake_add(cam_shake::trauma_of_blast(size, dist), player_.eye_position() - pos, "a blast");
+
     if (dist < 400.0f) {
         kill_flash_t_ = std::max(kill_flash_t_, kKillFlashDuration *
                                  glm::clamp(1.0f - dist / 400.0f, 0.1f, 0.8f));
@@ -434,7 +437,6 @@ void VulkanEngine::tick_fx(float dt) {
     explosions_.erase(std::remove_if(explosions_.begin(), explosions_.end(),
                                      [](const Explosion& e) { return e.t > 10.0f; }),
                       explosions_.end());
-    cam_shake_ *= std::exp(-dt * 3.2f);
     craters_frame();              // (security_world.cpp: the craters the shaders see, the holes in the road)
     security_tick(dt);            // (the security centre: incidents, the police sent, the flares)
     blast_dirt_tick(dt);          // (blast_dirt.cpp: what follows a blast)

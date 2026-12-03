@@ -176,6 +176,24 @@ inline glm::vec2 nearest(const Box& b, glm::vec2 p) {
 // the other's edge - a nose into a door gives a point on the door at the nose's corner or its middle,
 // not "the point of the door nearest the striker's middle" (which for a long car was a metre off).
 inline glm::vec2 contact(const Box& a, const Box& b) {
+    // (FACE TO FACE - the two outlines square to each other within ten degrees, a nose on a tail, a nose on a
+    //  door: the middle of the stretch they share along the faces. 2026-12-03: it was the one corner nearest the
+    //  other outline, and a square shunt from behind spun the struck car like a top - seen in the game.)
+    {
+        glm::vec2 n(0.0f);
+        gap(a, b, n);
+        const float al = std::abs(glm::dot(a.ax, b.ax));
+        if (glm::dot(n, n) > 0.5f && (al > 0.985f || al < 0.174f)) {
+            const glm::vec2 t(-n.y, n.x);
+            auto reach = [](const Box& k, glm::vec2 d) { return k.hx * std::abs(glm::dot(k.ax, d)) + k.hz * std::abs(glm::dot(k.az, d)); };
+            const float ca = glm::dot(a.c, t), cb = glm::dot(b.c, t), ra = reach(a, t), rb = reach(b, t);
+            const float lo = std::max(ca - ra, cb - rb), hi = std::min(ca + ra, cb + rb);
+            if (hi > lo) {
+                const float fa = glm::dot(a.c, n) + reach(a, n), fb = glm::dot(b.c, n) - reach(b, n);
+                return t * (0.5f * (lo + hi)) + n * (0.5f * (fa + fb));
+            }
+        }
+    }
     glm::vec2 best(0.0f), sum(0.0f); float bd = 1e9f; int cnt = 0;
     auto corners = [&](const Box& of, const Box& other) {
         for (int k = 0; k < 4; ++k) {

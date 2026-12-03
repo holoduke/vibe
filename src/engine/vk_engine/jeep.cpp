@@ -4353,6 +4353,7 @@ void VulkanEngine::cars_collide(float dt) {
             car_settle(*t, p, way == 0 ? yaw_me + 1.5708f : yaw_me);      // (beside: end on, its nose to the door - a T-bone; ahead / behind: in line)
             const glm::vec3 com(me.st.body * glm::vec4(0.0f, me.tune.com_height, 0.0f, 1.0f));
             physics_->vehicle_impulse(to * (me.tune.mass * sp), com);
+            if (cdmg_) cdmg_->blow_skip = 3;      // (the throw is no blow: no dent, no shake from it)
             log::infof("[cars] test: %s stood %s the simulated car; it is thrown into it at %.0f m/s", t->dir.c_str(), way == 1 ? "behind" : way == 2 ? "ahead of" : "beside", double(sp));
         }
     }
@@ -4381,14 +4382,35 @@ void VulkanEngine::cars_collide(float dt) {
         }
     }
 
-    // VIBE_TEST_CRASH=<frame>,<kind>,<km/h>: at that frame the simulated car is thrown at the nearest car of the
-    // traffic that drives (4 m/s and more, within 400 m), to meet it a second later - kind 0 head-on, 1 into its
-    // left side (a T-bone), 2 from behind (a rear-end shunt) - at that speed. Every blow is logged ([cars]).
-    // With VIBE_NPC_NO_OBSTACLES=1 the traffic does not see it coming. (Into a standing car: VIBE_TEST_CAR_SLAM.)
+    // VIBE_TEST_CRASH=<frame>,<kind>,<km/h>: a staged crash at that frame; every blow is logged ([cars]).
+    //   0  head-on, 1 into its left side (a T-bone): the simulated car is thrown at the nearest car of the traffic
+    //      that drives (4 m/s and more, within 400 m), to meet it a second later (a third of a second from the side);
+    //   2  a rear-end shunt: another of the players' cars is stood 16 m ahead of the simulated one, in line, and the
+    //      simulated one is thrown at it (2026-12-03: thrown after a car of the traffic it never met it - the road
+    //      curves, the thrown car coasts; run it with VIBE_NO_NPC=1 on a straight stretch);
+    //   3  the traffic rams the player: the simulated car is stood still in the way of the nearest driving car of
+    //      the traffic, a second ahead of it, facing the same way (struck from behind);
+    //   4  as 3, but across its way (struck in the side).
+    // With VIBE_NPC_NO_OBSTACLES=1 the traffic does not see it coming. The throw itself is no blow (blow_skip).
     if (static const char* tk = std::getenv("VIBE_TEST_CRASH"); tk && sim) {
         static int at = 0, kind = 0; static float kmh = 60.0f; static bool read = false, done = false;
         if (!read) { read = true; std::sscanf(tk, "%d,%d,%f", &at, &kind, &kmh); }
-        if (!done && int(frame_number_) >= at) {
+        const float sp = kmh / 3.6f;
+        auto thrown = [&](glm::vec3 p, glm::vec3 dir) {
+            dir = glm::normalize(glm::vec3(dir.x, (surface(p.x + dir.x * 5.0f, p.z + dir.z * 5.0f) - surface(p.x, p.z)) / 5.0f, dir.z));      // (along the road as it climbs: thrown level at speed, the nose went into the rise)
+            physics_->vehicle_impulse(dir * (me.tune.mass * sp), p + glm::vec3(0.0f, me.tune.com_height, 0.0f));
+            if (cdmg_) cdmg_->blow_skip = 3;
+        };
+        if (!done && int(frame_number_) >= at && kind == 2 && jeep_all_.size() > 1) {
+            done = true;
+            JeepState* t = jeep_all_[jeep_all_[0] == jeep_ ? 1 : 0];
+            const glm::vec3 f = glm::normalize(-glm::vec3(me.st.body[2].x, 0.0f, me.st.body[2].z));
+            glm::vec3 p = glm::vec3(me.st.body[3]) + f * 16.0f;
+            p.y = surface(p.x, p.z);
+            car_settle(*t, p, std::atan2(-f.x, -f.z));
+            thrown(glm::vec3(me.st.body[3]), f);
+            log::infof("[cars] test: frame %d, %s (%.0f kg) stood 16 m ahead of the simulated car (%s, %.0f kg), which is thrown at it at %.0f km/h: from behind", int(frame_number_), t->dir.c_str(), double(t->tune.mass), me.dir.c_str(), double(me.tune.mass), double(kmh));
+        } else if (!done && int(frame_number_) >= at && kind != 2) {
             const NpcCar* best = nullptr; float bd = 400.0f;
             const glm::vec3 mp(me.st.body[3]);
             for (const NpcCar& nc : npc_cars_) {
@@ -4401,18 +4423,47 @@ void VulkanEngine::cars_collide(float dt) {
                 done = true;
                 const npc::View& v = npc_views_[size_t(best->agent)];
                 const glm::vec3 nf(std::sin(v.yaw), 0.0f, -std::cos(v.yaw)), right(-nf.z, 0.0f, nf.x);
-                const float sp = kmh / 3.6f, T1 = kind == 1 ? 0.35f : 1.0f;      // (from the side: a short run - the verge may be a bank or a rail)
+                const float T1 = kind == 1 ? 0.35f : 1.0f;      // (from the side: a short run - the verge may be a bank or a rail)
                 glm::vec3 dir, p;
                 if (kind == 0) { dir = -nf; p = v.pos + nf * ((sp + v.speed) * T1 + 5.0f); }
-                else if (kind == 2) { dir = nf; p = v.pos - nf * (std::max(sp - v.speed, 3.0f) * T1 + 5.0f); }
-                else { dir = right; p = v.pos + nf * (v.speed * T1) - right * (sp * T1 + 3.4f); }
+                else if (kind == 1) { dir = right; p = v.pos + nf * (v.speed * T1) - right * (sp * T1 + 3.4f); }
+                else { dir = kind == 4 ? right : nf; p = v.pos + nf * (v.speed * 1.0f + 5.0f); }
                 p.y = surface(p.x, p.z) + 0.30f;       // (set down from a hand above: on a slope the nose must not start in the road)
                 physics_->vehicle_teleport(p, std::atan2(-dir.x, -dir.z), 0.0f);
-                dir = glm::normalize(glm::vec3(dir.x, (surface(p.x + dir.x * 5.0f, p.z + dir.z * 5.0f) - surface(p.x, p.z)) / 5.0f, dir.z));      // (along the road as it climbs: thrown level at speed, the nose went into the rise)
-                physics_->vehicle_impulse(dir * (me.tune.mass * sp), p + glm::vec3(0.0f, me.tune.com_height, 0.0f));
-                log::infof("[cars] test: frame %d, the simulated car (%s, %.0f kg) thrown at %.0f km/h at NPC car %d (%s, %.0f kg, %.0f km/h, %.0f m off): %s", int(frame_number_), me.dir.c_str(), double(me.tune.mass), double(kmh),
-                           best->agent, best->car->dir.c_str(), double(best->car->tune.mass), double(v.speed * 3.6f), double(bd), kind == 0 ? "head-on" : kind == 2 ? "from behind" : "into its left side");
+                if (kind <= 1) thrown(p, dir);
+                else if (cdmg_) cdmg_->blow_skip = 3;
+                log::infof("[cars] test: frame %d, the simulated car (%s, %.0f kg) %s NPC car %d (%s, %.0f kg, %.0f km/h, %.0f m off): %s", int(frame_number_), me.dir.c_str(), double(me.tune.mass),
+                           kind <= 1 ? "thrown at" : "stood in the way of", best->agent, best->car->dir.c_str(), double(best->car->tune.mass), double(v.speed * 3.6f), double(bd),
+                           kind == 0 ? "head-on" : kind == 1 ? "into its left side" : kind == 4 ? "across its way" : "facing the same way");
             } else if (frame_number_ % 120 == 0) log::infof("[cars] test: no car of the traffic drives within 400 m yet");
+        }
+    }
+
+    //   5  two of the traffic: of the two cars of the traffic nearest each other (within 60 m, within reach of
+    //      here) one is knocked at the other at that speed (npc::World::push_car - the host's).
+    if (static const char* t5 = std::getenv("VIBE_TEST_CRASH"); t5 && npc_ && !npc_->replica()) {
+        int at5 = 0, kind5 = 0; float kmh5 = 40.0f;
+        std::sscanf(t5, "%d,%d,%f", &at5, &kind5, &kmh5);
+        if (static bool done5 = false; !done5 && kind5 == 5 && int(frame_number_) >= at5) {
+            const glm::vec3 here = sim ? glm::vec3(me.st.body[3]) : player_.position;
+            int a = -1, b = -1; float bd = 60.0f;
+            for (const NpcCar& x : npc_cars_) for (const NpcCar& y : npc_cars_) {
+                if (&x == &y || x.agent < 0 || y.agent < 0 || !x.car->posed || !y.car->posed) continue;
+                if (size_t(x.agent) >= npc_views_.size() || size_t(y.agent) >= npc_views_.size()) continue;
+                const glm::vec3 px = npc_views_[size_t(x.agent)].pos, py = npc_views_[size_t(y.agent)].pos;
+                if (std::abs(px.x - here.x) > 240.0f || std::abs(px.z - here.z) > 240.0f || std::abs(px.y - py.y) > 2.0f) continue;
+                if (const float d = glm::distance(px, py); d < bd && d > 3.0f) { bd = d; a = x.agent; b = y.agent; }
+            }
+            if (a >= 0) {
+                done5 = true;
+                const glm::vec3 pa = npc_views_[size_t(a)].pos, pb = npc_views_[size_t(b)].pos;
+                const glm::vec3 d = glm::normalize(glm::vec3(pb.x - pa.x, 0.0f, pb.z - pa.z));
+                // (to ARRIVE at that speed: a knocked car slows at 5 m/s2 - npc.cpp -, and the other drives on meanwhile)
+                const npc::View& vb = npc_views_[size_t(b)];
+                const float v0 = std::sqrt((kmh5 / 3.6f) * (kmh5 / 3.6f) + 10.0f * bd);
+                npc_->push_car(a, d * v0 + glm::vec3(std::sin(vb.yaw), 0.0f, -std::cos(vb.yaw)) * vb.speed, 0.0f);
+                log::infof("[cars] test: frame %d, NPC car %d at (%.1f, %.1f) knocked at %.0f km/h at NPC car %d, %.1f m off", int(frame_number_), a, pa.x, pa.z, double(kmh5), b, double(bd));
+            } else if (frame_number_ % 120 == 0) log::infof("[cars] test: no two cars of the traffic within 60 m of each other here yet");
         }
     }
 
@@ -4449,7 +4500,7 @@ void VulkanEngine::cars_collide(float dt) {
     };
 
     // ---- everything that has an outline here: the players' cars, and the NPC cars that are shown
-    struct Car { JeepState* J = nullptr; int agent = -1; uint32_t key = 0; glm::vec2 v{0.0f}; Box2 box; bool mover = false, target = false; float mass = 1500.0f; };
+    struct Car { JeepState* J = nullptr; int agent = -1; uint32_t key = 0; glm::vec2 v{0.0f}; Box2 box; bool mover = false, target = false; bool reversing = false; float mass = 1500.0f; };
     std::vector<Car> cars;
     const glm::vec3 at = sim ? glm::vec3(me.st.body[3]) : player_.position;
     for (size_t i = 0; i < jeep_all_.size(); ++i) {
@@ -4468,11 +4519,25 @@ void VulkanEngine::cars_collide(float dt) {
     for (const NpcCar& nc : npc_cars_) {
         if (nc.agent < 0 || !nc.car->posed || size_t(nc.agent) >= npc_views_.size()) continue;
         const glm::vec3 p(nc.car->st.body[3]);
-        if (std::abs(p.x - at.x) > 90.0f || std::abs(p.z - at.z) > 90.0f) continue;
+        if (std::abs(p.x - at.x) > (crash_log ? 250.0f : 90.0f) || std::abs(p.z - at.z) > (crash_log ? 250.0f : 90.0f)) continue;      // (a staged crash may be further off)
         const npc::View& v = npc_views_[size_t(nc.agent)];
         Car k; k.J = nc.car; k.agent = nc.agent; k.key = 1000u + uint32_t(nc.agent); k.box = box_of(*nc.car); k.mass = nc.car->tune.mass;
         k.v = glm::vec2(std::sin(v.yaw), -std::cos(v.yaw)) * v.speed;
         k.mover = std::abs(v.speed) > 0.5f;
+        k.reversing = v.speed < 0.0f;
+        // (2026-12-03: a car of the traffic that SLIDES after a blow - npc.cpp `knock` - moves otherwise than its
+        //  view says, which knows the driver's speed only: then it goes as it was seen to move since the last frame.
+        //  So a struck car that slides into a third strikes it.)
+        {
+            static std::vector<glm::vec3> was(size_t(npc::kMaxAgents), glm::vec3(0.0f));
+            static std::vector<uint64_t> was_f(size_t(npc::kMaxAgents), ~0ull);
+            const size_t ai = size_t(nc.agent) % size_t(npc::kMaxAgents);
+            if (was_f[ai] + 1 == uint64_t(frame_number_)) {
+                const glm::vec2 m((v.pos.x - was[ai].x) / dt, (v.pos.z - was[ai].z) / dt);
+                if (glm::length(m - k.v) > 1.0f && glm::length(m) < 60.0f) { k.v = m; k.mover = glm::length(m) > 0.5f; k.reversing = false; }
+            }
+            was[ai] = v.pos; was_f[ai] = uint64_t(frame_number_);
+        }
         cars.push_back(k);
     }
 
@@ -4541,7 +4606,25 @@ void VulkanEngine::cars_collide(float dt) {
             car_crash::Box ba, bt;
             ba.c = A.box.c; ba.ax = A.box.ax; ba.az = A.box.az; ba.hx = A.box.hx; ba.hz = A.box.hz;
             bt.c = T.box.c; bt.ax = T.box.ax; bt.az = T.box.az; bt.hx = T.box.hx; bt.hz = T.box.hz;
-            if (gap > 0.14f && car_crash::time_of_impact(ba, A.v, bt, T.v, dt * 2.0f, 0.14f) < 0.0f) continue;
+            // WHEN: in the step in which they meet, not before (2026-12-03: it was "this step or the next" and at
+            // 35 m/s of closing the blow fell with 1.2 m of air between the cars). `time_of_impact` over two steps
+            // (nothing passes through); the blow falls once the contact is within this step - within HALF a step
+            // for cars that only this code moves (next step they are within the skin, or a hand's breadth in) -,
+            // and it is worked out WHERE THEY MEET: both outlines moved on to the moment of contact.
+            float toi = 0.0f;
+            if (gap > 0.14f) {
+                toi = car_crash::time_of_impact(ba, A.v, bt, T.v, dt * 2.0f, 0.14f);      // (the share of the two steps)
+                if (toi >= 0.0f) toi *= dt * 2.0f;
+                if (toi < 0.0f || toi > ((a_mine || t_mine) ? dt : dt * 0.5f)) continue;
+            }
+            Car A2 = A, T2 = T;
+            if (toi > 0.0f) {
+                A2.box.c += A.v * toi; T2.box.c += T.v * toi;
+                ba.c = A2.box.c; bt.c = T2.box.c;
+                glm::vec2 n2(0.0f);
+                box_gap(A2.box, T2.box, n2);
+                if (glm::dot(n2, n2) > 0.5f) n = n2;
+            }
             auto body_of = [&](const Car& k) {
                 car_crash::Body b;
                 b.mass = k.mass; b.pos = k.box.c; b.vel = k.v; b.fwd = -k.box.az; b.half_w = k.box.hx; b.half_l = k.box.hz;
@@ -4551,12 +4634,15 @@ void VulkanEngine::cars_collide(float dt) {
                 return b;
             };
             const glm::vec2 hit_p = car_crash::contact(ba, bt);
-            const car_crash::Result R = car_crash::solve(body_of(A), body_of(T), hit_p, n);
+            const car_crash::Result R = car_crash::solve(body_of(A2), body_of(T2), hit_p, n);
             // (two of the traffic: only a real blow - they brush past each other at junctions and in the bays, and that is
             //  the NPC engine's business, not a crash)
             const bool npc_pair = t_npc && A.agent >= 0;
-            const bool scrape = !npc_pair && !(R.hit && R.closing > 0.6f) && gap < 0.06f && std::abs(R.slide) > 2.5f;
-            if ((R.hit && R.closing > (npc_pair ? 2.5f : 0.6f)) || scrape) {
+            // (a car of the traffic that backs - a manoeuvre, npc/manoeuvre.h - and touches something has not rammed it:
+            //  as between two of the traffic, only a real blow counts; the physics' body still holds the cars apart)
+            const float least = (npc_pair || (A.agent >= 0 && A.reversing)) ? 2.5f : 0.6f;
+            const bool scrape = !npc_pair && !(A.agent >= 0 && A.reversing) && !(R.hit && R.closing > 0.6f) && gap < 0.06f && std::abs(R.slide) > 2.5f;
+            if ((R.hit && R.closing > least) || scrape) {
                 const size_t ta = t_npc ? size_t(T.agent) % size_t(npc::kMaxAgents) : 0, aa = A.agent >= 0 ? size_t(A.agent) % size_t(npc::kMaxAgents) : 0;
                 if (t_npc ? X.npc_cool[ta] > 0.0f : (t_mine ? (A.agent >= 0 && X.npc_cool[aa] > 0.0f) : X.shove[T.J].cool > 0.0f)) continue;
                 const float cool = scrape ? 0.12f : 0.3f;
@@ -4604,12 +4690,19 @@ void VulkanEngine::cars_collide(float dt) {
                     if (physics_->vehicle_is_cage()) physics_->vehicle_local_impulse(imp, p3, 1.4f);
                     else physics_->vehicle_impulse(imp * 0.6f, glm::vec3(p3.x, A.J->st.body[3].y + A.J->tune.com_height, p3.z));      // (the rigid car: its contact with the body takes the rest)
                 }
+                // (2026-12-03: and the simulated car STRUCK by a car of the traffic takes its share the same way - it
+                //  was dented and stood where it was until the physics' body shouldered it aside)
+                if (t_mine && !scrape) {
+                    const glm::vec3 imp = n3 * R.jn + glm::vec3(R.tangent.x, 0.0f, R.tangent.y) * R.jt;
+                    if (physics_->vehicle_is_cage()) physics_->vehicle_local_impulse(imp, p3, 1.4f);
+                    else physics_->vehicle_impulse(imp * 0.6f, glm::vec3(p3.x, T.J->st.body[3].y + T.J->tune.com_height, p3.z));
+                }
                 // (a real crash: hazard lights on both, and the security centre is told - npc/security.h)
                 const float worst = std::max(R.ebs_a, R.ebs_b);
                 if (!scrape && worst > 3.0f) { car_lamps_hazard(*A.J, 12.0f); car_lamps_hazard(*T.J, 12.0f); }
                 if (!scrape && worst > 5.0f && authority) security_report(3 /* CarWreck */, p3, std::clamp(worst / 16.0f, 0.2f, 1.0f), 6.0f);
-                if (lg || crash_log) log::infof("[cars] %s%s struck %s%s: %s, closing %.1f m/s, sliding %.1f (gap %.2f m); impulse %.0f + %.0f N s; it goes off at %.1f m/s turning %.2f rad/s, the striker loses %.1f m/s; %.0f kJ gone: as into a wall at %.0f km/h and %.0f km/h",
-                                   A.J->dir.c_str(), a_mine ? " (simulated here)" : A.agent >= 0 ? " (NPC)" : "", T.J->dir.c_str(), t_npc ? " (NPC)" : t_mine ? " (simulated here)" : "", scrape ? "a scrape" : car_crash::kind_name(R.kind),
+                if (lg || crash_log) log::infof("[cars] %s%s %s %s%s: %s, closing %.1f m/s, sliding %.1f (gap %.2f m); impulse %.0f + %.0f N s; it goes off at %.1f m/s turning %.2f rad/s, the striker loses %.1f m/s; %.0f kJ gone: as into a wall at %.0f km/h and %.0f km/h",
+                                   A.J->dir.c_str(), a_mine ? " (simulated here)" : A.agent >= 0 ? " (NPC)" : "", glm::dot(A.v, A.v) < glm::dot(T.v, T.v) * 0.25f ? "was struck by" : "struck", T.J->dir.c_str(), t_npc ? " (NPC)" : t_mine ? " (simulated here)" : "", scrape ? "a scrape" : car_crash::kind_name(R.kind),
                                    double(R.closing), double(R.slide), double(gap), double(R.jn), double(R.jt), double(glm::length(dv)), double(spin), double(glm::length(dva)), double(R.energy * 0.001f), double(R.ebs_a * 3.6f), double(R.ebs_b * 3.6f));
             }
             else if (a_mine && !t_npc && gap < 0.10f && me.driving && me.throttle_in > 0.2f) {

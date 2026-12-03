@@ -104,6 +104,7 @@ struct VulkanEngine::CarDamageState {
     uint32_t sound_rng = 0x3C6EF372u;
     // (the simulated car's own blows: its velocity a frame ago and whose it was; no second deal within struck_t seconds of a blow dealt - car_damage_tick, cars_collide)
     glm::vec3 blow_v{0.0f}; const void* blow_car = nullptr; float struck_t = 0.0f;
+    int blow_skip = 0;      // (tests that throw the car: for so many ticks its change of speed is no blow - no dent, no shake)
     float air_t = 0.0f; glm::vec3 air_v{0.0f};         // the simulated car: seconds with no wheel down, its velocity then (a hard landing: car_damage_tick)
     uint32_t crash_seq = 0; glm::vec3 crash_p{0.0f};   // a crash was heard (sound()): counts up, and where - THE CROWD takes it as a threat (npc_world.cpp)
     void sound(class WorldSound& world, class AudioEngine& audio, float dt);
