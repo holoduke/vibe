@@ -109,6 +109,16 @@ TEST_CASE("a view of the NPC world comes back as it went", "[net]") {
     // somebody who sits in a car has no place of his own
     v.hidden = true; pack_view(v, e);
     CHECK_FALSE(e.has_dyn);
+    // a car's style is flags up to 64: an ambulance with its siren, a police car whose light bar flashes at a scene
+    for (uint8_t style : { uint8_t(npc::kCarAmbulance | npc::kCarSiren), uint8_t(npc::kCarPolice | npc::kCarLights), uint8_t(npc::kCarBus | npc::kCarBusDoors) }) {
+        npc::View c; c.id = 34; c.kind = npc::Kind::Car; c.pose = npc::Pose::Drive; c.pos = glm::vec3(10.0f, 0.0f, 5.0f); c.style = style; c.look = 7;
+        Ent ce; pack_view(c, ce);
+        Shown cs; cs.cls = Cls::View; cs.id = ce.id; cs.has_dyn = true; cs.pos = ce.pos; cs.yaw = ce.yaw; cs.speed = ce.speed;
+        cs.slow_n = ce.slow_n; std::memcpy(cs.slow, ce.slow, kSlowMax);
+        npc::View co;
+        REQUIRE(unpack_view(cs, co));
+        CHECK(co.style == style); CHECK(co.kind == npc::Kind::Car); CHECK(co.act == npc::Act::None); CHECK(co.look == 7);
+    }
     // a car that is not out is nothing at all
     npc::View c; c.kind = npc::Kind::Car; c.hidden = true;
     CHECK(view_absent(c));

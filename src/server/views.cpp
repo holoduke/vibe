@@ -19,7 +19,10 @@ void pack_view(const npc::View& v, Ent& e) {
     e.slow[0] = uint8_t(uint8_t(v.kind) | (uint8_t(v.pose) << 1) | ((v.seat & 3) << 4) | (v.hidden ? 0x80 : 0));
     e.slow[1] = v.look;
     e.slow[2] = uint8_t(v.car); e.slow[3] = uint8_t(v.car >> 8);
-    e.slow[4] = uint8_t(uint8_t(v.act) | (v.style << 3));
+    // (a car has no act and its style is flags up to 64 - kCarAmbulance 32, kCarLights 64: the whole byte.
+    //  Until protocol 29 they were cut off with a person's five bits: a police car at a scene did not flash
+    //  on a client, an ambulance of the NPC world was a plain car)
+    e.slow[4] = v.kind == npc::Kind::Car ? v.style : uint8_t(uint8_t(v.act) | (v.style << 3));
     e.slow[5] = v.item; e.slow[6] = v.mood;
     for (int k = 0; k < 3; ++k) { const int32_t c = q_cm(v.aim[k]); e.slow[7 + k * 3] = uint8_t(c); e.slow[8 + k * 3] = uint8_t(c >> 8); e.slow[9 + k * 3] = uint8_t(c >> 16); }
     e.slow_tick = uint8_t(std::clamp(std::lround(v.act_t * 20.0f), 0L, 255L));
@@ -40,6 +43,7 @@ bool unpack_view(const Shown& s, npc::View& v) {
     const uint8_t act = s.slow[4] & 7;
     v.act = npc::Act(act <= uint8_t(npc::Act::PickUp) ? act : 0);
     v.style = uint8_t(s.slow[4] >> 3);
+    if (v.kind == npc::Kind::Car) { v.act = npc::Act::None; v.style = s.slow[4]; }
     v.item = s.slow[5]; v.mood = s.slow[6];
     for (int k = 0; k < 3; ++k) {
         const uint32_t c = uint32_t(s.slow[7 + k * 3]) | (uint32_t(s.slow[8 + k * 3]) << 8) | (uint32_t(s.slow[9 + k * 3]) << 16);
