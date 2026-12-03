@@ -7,6 +7,8 @@
 
 #include "engine/terrain.h"
 #include "engine/vk_engine/internal.h"
+#include "npc/npc.h"
+#include "engine/vk_engine/scene_ubo.h"
 #include "engine/veg_lod.h"
 #include "engine/vk_engine/state/atmosphere.h"
 #include "engine/vk_engine/state/voxel.h"

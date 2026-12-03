@@ -8,6 +8,7 @@
 // capsules' positions are read back into the skeleton and the mesh is skinned from them.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "npc/npc.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/people.h"
 #include "engine/vk_engine/state/jeep.h"

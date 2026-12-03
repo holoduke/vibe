@@ -18,6 +18,7 @@
 // the eye is put 9 m from it, looking at it - with VIBE_TEST_HOLD it stays; =hold: and the service stands still there; =walk: the same while they carry the stretcher to the body). The speed: VIBE_NPC_FAST.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/npc_dying.h"
 #include "engine/vk_engine/server_world.h"
 #include "engine/vk_engine/rock_formations.h"      // (rockf::instances: what stands beside a road)
 #include "engine/vk_engine/state/medic.h"

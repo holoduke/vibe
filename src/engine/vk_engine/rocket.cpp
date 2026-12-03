@@ -19,6 +19,7 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "npc/npc.h"
 #include "engine/world_places.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <fstream>

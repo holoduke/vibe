@@ -43,6 +43,22 @@
       "cacheVariables": { "VIBE_PGO": "use" }
     },
     {
+      "name": "dev-clang",
+      "displayName": "Dev with clang-cl + lld-link (build_clang/)",
+      "description": "The dev build through LLVM's MSVC-compatible driver and linker (clang-cl and lld-link on the PATH; build.ps1 -Clang finds them). For timing analysis (-ftime-trace) and a second compiler's warnings; not the default - see docs/ARCHITECTURE.md 'Build speed'.",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build_clang",
+      "cacheVariables": { "CMAKE_C_COMPILER": "clang-cl", "CMAKE_CXX_COMPILER": "clang-cl", "CMAKE_LINKER": "lld-link", "VIBE_SHIP": "OFF", "VIBE_PGO": "off" }
+    },
+    {
+      "name": "dev-unity",
+      "displayName": "Dev in unity batches (build_unity/)",
+      "description": "The engine's .cpp files compiled in batches: for a build from nothing (a build machine, a new checkout). Files changed in the working tree are left out of the batches when it is configured. build.ps1 -Unity.",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build_unity",
+      "cacheVariables": { "VIBE_UNITY": "ON", "VIBE_SHIP": "OFF", "VIBE_PGO": "off" }
+    },
+    {
       "name": "debug",
       "displayName": "Debug (build_debug/)",
       "description": "No optimisation, asserts, validation layers on by default.",
@@ -54,6 +70,8 @@
   "buildPresets": [
     { "name": "dev", "configurePreset": "dev" },
     { "name": "ship", "configurePreset": "ship" },
+    { "name": "dev-clang", "configurePreset": "dev-clang" },
+    { "name": "dev-unity", "configurePreset": "dev-unity" },
     { "name": "debug", "configurePreset": "debug" }
   ]
 }

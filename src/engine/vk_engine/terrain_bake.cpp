@@ -25,6 +25,7 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/scene_ubo.h"
 #include "engine/vk_engine/state/terrain_bake.h"
 
 #include "engine/globe.h"

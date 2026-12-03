@@ -3,6 +3,7 @@
 // horizontal-impulse loop. All depend on `physics_` (Jolt) being live.
 
 #include "engine/vk_engine/internal.h"
+#include "npc/npc.h"
 #include "engine/vk_engine/beam_pieces.h"
 #include "engine/vk_engine/state/voxel.h"
 #include "engine/vk_engine/state/fx.h"

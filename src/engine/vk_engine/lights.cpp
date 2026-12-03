@@ -14,6 +14,7 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/scene_ubo.h"
 #include "engine/vk_engine/state/lights.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/vk_engine/state/environment.h"

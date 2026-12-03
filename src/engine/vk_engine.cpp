@@ -28,6 +28,10 @@
 #include <filesystem>
 #include <system_error>
 #include "engine/vk_engine/internal.h"
+#include "npc/npc.h"
+#include "anim/character_animator.h"
+#include "engine/vk_engine/state/npc_dying.h"
+#include "engine/vk_engine/scene_ubo.h"
 #include "engine/vk_engine/state/bloom.h"
 #include "engine/vk_engine/state/fog.h"
 #include "engine/vk_engine/state/terrain_raymarch.h"
@@ -107,8 +111,8 @@ static std::atomic<const char*> g_exit_stage{ "running" };
 
 // Frustum + extract_frustum + aabb_visible live in engine/frustum.h.
 
-VulkanEngine::VulkanEngine() { alloc_private_state(); }
-VulkanEngine::~VulkanEngine() { shutdown(); free_private_state(); }
+VulkanEngine::VulkanEngine() : anim_set_(*new anim::AnimationSet) { alloc_private_state(); }
+VulkanEngine::~VulkanEngine() { shutdown(); free_private_state(); delete &anim_set_; }
 
 void VulkanEngine::init() {
     // VIBE_LOG_INIT=1: how long each start-up step took ("[init-step] ...", those over 15 ms).
@@ -720,6 +724,7 @@ void VulkanEngine::run(const RunOptions& opts) {
             // First start after a shader or driver change: what is compiling, how far, how long
             // (loader_screen.cpp; from the background build queue, vk_pipelines.cpp).
             draw_compile_notice();
+            hot::draw_notice();          // (engine/shader_hot.h: VIBE_HOT=1 - what was reloaded, or the compile error)
             loader_fade_draw_();               // (the loading screen fading away over the first frames: loader_screen.cpp)
             build_menu_ui();
             // VIBE_TEST_SCALE_UI="300:0.72,600:0.5": the render scale changed at those frames from
@@ -1011,6 +1016,7 @@ void VulkanEngine::run(const RunOptions& opts) {
 void VulkanEngine::shutdown() {
     if (!initialized_) return;
     vkpipe::cancel_queued_builds();   // (large shader builds still waiting their turn: not started)
+    hot::quiesce();                   // (shader hot reload: its watcher stops, a rebuild under way is finished)
     g_exit_stage.store("destroy_terrain: waiting for the running shader builds");      // (the exit watchdog lets a stage named destroy_terrain take its time)
     vkpipe::wait_running_builds();
     // If run() flagged the device as lost, skip vkDeviceWaitIdle — waiting on

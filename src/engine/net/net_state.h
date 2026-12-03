@@ -7,7 +7,8 @@
 #pragma once
 
 #include "npc/car_kinds.h"
-#include "npc/npc.h"           // (npc::kMaxAgents)
+#include "npc/limits.h"        // (npc::kMaxAgents, kMaxViews; NOT npc/npc.h: 130 files read this header)
+#include "npc/car_kinds.h"     // (npc::kCarKinds)
 
 #include <algorithm>
 #include <cmath>

@@ -1831,18 +1831,27 @@ constexpr const char* kCacheStampPath = "vibe_pipeline.cache.stamp";
 constexpr uintmax_t   kPipelineCacheCap = 400ull * 1024 * 1024;
 size_t   g_cache_loaded_size = 0;     // what the driver reported right after loading
 uint64_t g_cache_shader_stamp = 0;    // this build's shaders (see shader_set_stamp)
+VkDevice g_cache_device = VK_NULL_HANDLE;
 
-// A number that changes when any compiled shader does: names, sizes and write times of
-// the .spv files (not their contents - this runs at every start).
+// A number that changes when any compiled shader does: names, sizes and CONTENTS of the .spv
+// files (40 MB, some tens of milliseconds). Not their write times (until 2026-12-03): each build
+// folder (build/, build_<name>/) compiles the same sources at another moment, and the exes of two
+// folders run in turn would each have called the other's cache "not for these shaders".
 uint64_t shader_set_stamp() {
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](uint64_t v) { for (int i = 0; i < 8; ++i) { h ^= (v >> (i * 8)) & 0xFFu; h *= 1099511628211ull; } };
     std::error_code ec;
     std::vector<std::pair<std::string, std::pair<uint64_t, uint64_t>>> files;
-    for (const auto& e : std::filesystem::directory_iterator(VIBE_SHADER_DIR, ec)) {
+    for (const auto& e : std::filesystem::directory_iterator(vkpipe::shader_dir(), ec)) {
         if (!e.is_regular_file(ec) || e.path().extension() != ".spv") continue;
         const uint64_t sz = static_cast<uint64_t>(e.file_size(ec));
-        const uint64_t wt = static_cast<uint64_t>(e.last_write_time(ec).time_since_epoch().count());
+        uint64_t wt = 1469598103934665603ull;         // (the contents' hash, 8 bytes a step)
+        if (std::ifstream sf(e.path(), std::ios::binary); sf) {
+            std::vector<char> bytes(static_cast<size_t>(sz));
+            sf.read(bytes.data(), static_cast<std::streamsize>(sz));
+            const size_t got = static_cast<size_t>(sf.gcount());
+            for (size_t i = 0; i + 8 <= got; i += 8) { uint64_t w; std::memcpy(&w, bytes.data() + i, 8); wt = (wt ^ w) * 1099511628211ull; wt ^= wt >> 29; }
+        }
         files.push_back({ e.path().filename().string(), { sz, wt } });
     }
     std::sort(files.begin(), files.end());       // (the directory's order is not fixed)
@@ -1857,6 +1866,7 @@ uint64_t shader_set_stamp() {
 void VulkanEngine::init_pipeline_cache() {
     // VIBE_NO_PIPELINE_CACHE=1: no cache read or written (with the driver's own disk cache off,
     // __GL_SHADER_DISK_CACHE=0 on NVIDIA, a test copy compiles every shader as a first start does).
+    hot::start(device_);              // (engine/shader_hot.h: only with VIBE_HOT=1)
     if (std::getenv("VIBE_NO_PIPELINE_CACHE")) { log::info("pipeline cache: off (VIBE_NO_PIPELINE_CACHE)"); return; }
     g_cache_shader_stamp = shader_set_stamp();
     // (the stamp file: the shaders the cache was saved for, and the size it had then - a
@@ -1886,18 +1896,22 @@ void VulkanEngine::init_pipeline_cache() {
         vkpipe::set_pipeline_cache(pipeline_cache_);
         g_cache_loaded_size = 0;
         vkGetPipelineCacheData(device_, pipeline_cache_, &g_cache_loaded_size, nullptr);
+        g_cache_device = device_;
     } else {
         log::warnf("pipeline cache create failed; pipelines won't be cached");
         pipeline_cache_ = VK_NULL_HANDLE;
     }
 }
 
-void VulkanEngine::destroy_pipeline_cache() {
-    if (!pipeline_cache_) return;
+// Writes the cache and its stamp when the driver holds more than the file does. Called at exit and -
+// pipeline_cache_checkpoint() - whenever a batch of background shader builds has finished: the minutes
+// the driver spent on the landscape's shaders are on disk from then on, also when the run is killed or
+// crashes later (a test run closed by somebody's build lost them, and the next run compiled again).
+static void write_pipeline_cache(VkDevice device_, VkPipelineCache pipeline_cache_, bool quiet_when_same) {
     size_t sz = 0;
     vkGetPipelineCacheData(device_, pipeline_cache_, &sz, nullptr);
     if (sz > 0 && sz == g_cache_loaded_size) {
-        log::infof("pipeline cache unchanged (%.1f MB): not written", double(sz) / 1048576.0);
+        if (!quiet_when_same) log::infof("pipeline cache unchanged (%.1f MB): not written", double(sz) / 1048576.0);
     } else if (sz > 0) {
         std::vector<char> blob(sz);
         if (vkGetPipelineCacheData(device_, pipeline_cache_, &sz, blob.data()) == VK_SUCCESS) {
@@ -1913,6 +1927,7 @@ void VulkanEngine::destroy_pipeline_cache() {
             if (ok) std::filesystem::rename(tmp, kCachePath, ec);
             if (ok && !ec) {
                 log::infof("pipeline cache saved: %s (%.1f MB)", kCachePath, double(sz) / 1048576.0);
+                g_cache_loaded_size = sz;
             } else {
                 log::warnf("pipeline cache: could not write %s", kCachePath);
                 std::filesystem::remove(tmp, ec);
@@ -1926,6 +1941,22 @@ void VulkanEngine::destroy_pipeline_cache() {
         const uintmax_t now_size = std::filesystem::file_size(kCachePath, ec);
         if (std::ofstream sf(kCacheStampPath); sf) sf << g_cache_shader_stamp << " " << (ec ? 0 : now_size) << "\n";
     }
+}
+
+void pipeline_cache_checkpoint() {
+    const VkPipelineCache cache = vkpipe::pipeline_cache();
+    if (!cache || !g_cache_device) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    write_pipeline_cache(g_cache_device, cache, true);
+    log::infof("pipeline cache: checkpoint after the background shader builds (%.0f ms)",
+               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+}
+
+void VulkanEngine::destroy_pipeline_cache() {
+    hot::stop(device_);               // (shader hot reload: the pipelines it built are destroyed with the rest)
+    if (!pipeline_cache_) return;
+    write_pipeline_cache(device_, pipeline_cache_, false);
+    g_cache_device = VK_NULL_HANDLE;
     vkpipe::set_pipeline_cache(VK_NULL_HANDLE);
     vkDestroyPipelineCache(device_, pipeline_cache_, nullptr);
     pipeline_cache_ = VK_NULL_HANDLE;

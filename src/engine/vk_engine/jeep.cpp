@@ -22,6 +22,7 @@
 // Drawn through the static-mesh path (CastleMeshGpu with a transform), so it is lit, shadowed
 // and ray traced like everything else. Home's chart only (the course lies within it).
 #include "engine/vk_engine/internal.h"
+#include "anim/character_animator.h"
 #include "engine/loader.h"
 #include "engine/cpu_prof.h"
 #include "engine/vk_engine/hud_mode.h"

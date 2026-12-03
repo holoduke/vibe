@@ -25,6 +25,7 @@
 // VIBE_LOG_HEIGHTS=1 (the player's eye and the nearest drawn person's head, every 2 s).
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "anim/character_animator.h"
 #include "engine/vk_engine/hud_mode.h"
 #include "engine/vk_engine/state/tps.h"
 #include "engine/vk_engine/state/multiplayer.h"

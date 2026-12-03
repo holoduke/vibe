@@ -159,6 +159,19 @@ CompileStatus compile_status();
 // is expected to load the cache from disk at startup, set it here, and write
 // the data back at shutdown.
 void set_pipeline_cache(VkPipelineCache cache);
+VkPipelineCache pipeline_cache();
+// True ONCE after a batch of background builds has finished: the moment to write the pipeline cache to
+// disk (a run that is killed, or ends before it exits cleanly, then keeps what the driver compiled).
+bool take_batch_done();
+
+// WHERE THE COMPILED SHADERS ARE: the folder `shaders` next to the exe that runs (every build folder has
+// its own: build/, build_ship/, build_<name>/ - an exe always reads the shaders that were built with it);
+// when there is none, `build/shaders` under the folder the game is started from, then the folder compiled in.
+// load_shader_module looks a shader up by its file NAME in this folder, whatever folder the caller gave
+// (VIBE_SHADER_OVERRIDE_DIR=<dir> first: a shader of the same name there is taken instead).
+const std::string& shader_dir();
+// The file name (no folder, no ".spv") a module made by load_shader_module came from; "" when unknown.
+std::string module_name(VkShaderModule m);
 
 // Shader modules read so far (the loading screen's "Preparing shaders 83 / 133").
 int shaders_loaded();

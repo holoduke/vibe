@@ -36,7 +36,8 @@
 #include "engine/rocket_sim.h"
 #include "engine/globe.h"
 #include "engine/site_store.h"
-#include "anim/character_animator.h"
+// (anim/character_animator.h is NOT included here since 2026-12-03: the animator's header changes daily, and 130
+//  files include this one. The few files that pose characters include it themselves - forward declarations below.)
 #include "engine/texture.h"   // for BackgroundDecodeHandle
 #include "engine/vk_engine/settings_types.h"  // RtSettings / GameSettings
 #include "game/level.h"
@@ -46,9 +47,11 @@
 #include "engine/cluster_lod.h"
 #include "engine/flight_model.h" // the aircraft a player flies (vk_engine/pilot.cpp)
 #include "engine/sound_occlusion.h" // what is between a sound and the ear (vk_engine/sound_env.cpp)
-#include "npc/npc.h"            // the people and cars that live their own life (src/npc)
+#include "npc/limits.h"         // (npc::kMaxViews. NOT npc/npc.h since 2026-12-03 - forward declarations below; the files that use the NPC world include it)
 
 struct ImFont;      // Dear ImGui (HUD fonts)
+namespace vibe::npc { class World; struct View; struct Obstacle; class VehicleSpace; }
+namespace vibe::anim { struct AnimationSet; class CharacterAnimator; struct CharacterAnimationInput; struct AnimTuning; struct WeaponDef; struct SeatExtras; }
 
 #include "engine/object_field.h"
 #include <functional>
@@ -1361,7 +1364,7 @@ private:
     // Animation (src/anim): one shared set (skeleton, clips, motion database) and one animator per
     // character. The animator turns controller state - or, for another player, the interpolated
     // network state - into joint matrices; pose_character sends them to the GPU, which skins (cube_skin.vert). See docs/animation.
-    anim::AnimationSet anim_set_;
+    anim::AnimationSet& anim_set_;                                 // (made in the constructor: its type is not known here)
     std::unique_ptr<anim::CharacterAnimator> body_animator_;      // the local player's
     void pose_character(anim::CharacterAnimator& a, anim::CharacterAnimationInput& in, int* palette, std::vector<glm::vec4>* keep = nullptr);
     // The same in two steps, for several characters at once: every animator updated (on the job
@@ -1591,21 +1594,7 @@ private:
     // Somebody of the NPC world who was shot standing or walking: the body plays the reaction made
     // for where it was hit (a death clip: docs/animation/actions.md) and, as it loses its balance,
     // becomes the physics' (npc_world.cpp npc_dying_pose).
-    struct NpcDying {
-        MpAvatar  av;
-        anim::CharacterAnimationInput in;
-        glm::mat4 model{1.0f}, view_inv{1.0f};
-        int       clip = -1;
-        float     t = 0.0f, hand = 1.0f;               // seconds into the clip; when the physics takes over
-        glm::vec3 hit_pos{0.0f}, hit_dir{0.0f};
-        glm::vec3 parts_prev[kCorpseParts]{};
-        bool      mirror = false;                      // the clip played left for right (the side the shot came from)
-        float     turn = 0.0f;                         // radians the body is turned over the first moments, so it goes down the way the shot pushed
-        glm::mat4 model0{1.0f};                        // where it stood when hit
-        float     knock = 0.0f;                        // how hard the shot pushes the part it hit when the physics takes over
-        int       hit_part = -1;                       // which of the ragdoll's parts the shot struck (found in the first pose)
-        bool      fresh = true, have_prev = false;
-    };
+    struct NpcDying;                                   // (vk_engine/state/npc_dying.h)
     std::vector<NpcDying> npc_dying_;
     void npc_dying_pose(float dt);
     void corpses_update(float dt);
@@ -2678,7 +2667,7 @@ private:
     JeepState* jeep_load(const std::string& dir, const std::string& json, const glm::vec3* paint = nullptr);
     void      jeep_park(JeepState& J, glm::vec3 pos, float yaw);
     void      jeep_marks(JeepState& J, float dt);
-    bool      jeep_driver(glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::CharacterAnimationInput::SeatExtras* more = nullptr) const;     // the driver's seat and the wheel's rim, world (player_body.cpp)
+    bool      jeep_driver(glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::SeatExtras* more = nullptr) const;     // the driver's seat and the wheel's rim, world (player_body.cpp)
     void      jeep_place(JeepState& J, const PhysicsWorld::VehicleState& prev, float dt);
     void      jeep_fx(std::vector<Vertex>& marks, std::vector<Vertex>& puffs, std::vector<Vertex>& glow, glm::vec3 eye, glm::vec3 cam_right, glm::vec3 cam_up);
     bool      jeep_headlights(glm::vec4& pos, glm::vec4& dir, glm::vec4& col) const;     // a car's beam, as the torch's uniforms (descriptors.cpp)   // tyre marks and smoke (fx.cpp)
@@ -2697,7 +2686,7 @@ private:
     float     ride_aim_yaw_ = 0.0f, ride_aim_pitch_ = 0.0f;      // where the passenger aims (the view, or a test's)
     void      ride_test_view();                          // (jeep_ride_place) VIBE_TEST_RIDE_AIM / VIBE_TEST_RIDE_CAM
     glm::mat4 ride_hip(int car, float lean) const;
-    bool      ride_seat_pose(int car, float lean, float yaw, float pitch, glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::CharacterAnimationInput::SeatExtras* more) const;
+    bool      ride_seat_pose(int car, float lean, float yaw, float pitch, glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::SeatExtras* more) const;
     void      ride_tick(InputFrame& in, float dt);       // (jeep_tick, a passenger) the lean, the arc
     void      ride_check_bump();                         // (jeep_ride_place) the head out of the window strikes something
     // the lean's clip over the upper body (car_lean_out going out, car_lean_in coming back; `rising`: going out) - car_entry.cpp
@@ -2848,9 +2837,9 @@ private:
     void      police_init();                     // the light bars' meshes
     void      police_place(float dt);            // ... where they are and whether they flash; the traffic's log
     void      siren_audio_tick(float dt);        // the sirens' sound: one voice a police car whose siren is on
-    bool      npc_car_seat(int agent, int seat, glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::CharacterAnimationInput::SeatExtras* more = nullptr) const;
+    bool      npc_car_seat(int agent, int seat, glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::SeatExtras* more = nullptr) const;
     void      jeep_ride_place();
-    bool      jeep_passenger_seat(int car, glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::CharacterAnimationInput::SeatExtras* more = nullptr) const;
+    bool      jeep_passenger_seat(int car, glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::SeatExtras* more = nullptr) const;
     void      hw_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;      // the road's street lamps (highway_furniture.cpp)
     void      hw_pole_boxes(glm::vec3 at, float reach, std::vector<PhysicsWorld::OrientedBox>& out) const;
     void      jeep_grass_press(glm::vec4 out[4]) const;     // the cars the grass lies down under (scene UBO car_press)
@@ -2868,9 +2857,9 @@ private:
     // Multiplayer: the cars this machine simulates are told to the others; theirs are drawn from what they tell (jeep.cpp).
     void      jeep_net_send(float dt);
     void      jeep_net_receive(float dt);
-    bool      jeep_seat_of(uint32_t player, glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::CharacterAnimationInput::SeatExtras* more = nullptr) const;     // the seat of the car that player drives
-    static void      jeep_seat(const JeepState& J, glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::CharacterAnimationInput::SeatExtras* more = nullptr);
-    static void      jeep_seat_feet(const JeepState& J, bool passenger, anim::CharacterAnimationInput::SeatExtras& e);       // where that car has its occupant's feet and back
+    bool      jeep_seat_of(uint32_t player, glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::SeatExtras* more = nullptr) const;     // the seat of the car that player drives
+    static void      jeep_seat(const JeepState& J, glm::mat4& hip, glm::vec3& hand_l, glm::vec3& hand_r, float& legs, anim::SeatExtras* more = nullptr);
+    static void      jeep_seat_feet(const JeepState& J, bool passenger, anim::SeatExtras& e);       // where that car has its occupant's feet and back
     static glm::mat4 jeep_wheel_from(const JeepState& J, const glm::mat4& body, int w, float steer, float susp, float roll);
     void      jeep_tick(InputFrame& in, float dt);
     void      jeep_after_sim(float dt);

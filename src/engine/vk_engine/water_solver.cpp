@@ -22,6 +22,7 @@
 // VIBE_SW_STEPS=<n> (exactly n steps every frame: pictures that do not depend on the frame rate),
 // VIBE_LOG_SOLVER=1 (once a second: steps, particles, the read-back at the player).
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/scene_ubo.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"

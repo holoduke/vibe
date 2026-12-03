@@ -9,6 +9,8 @@
 //   * cars as cars without physics (jeep.cpp npc_cars_place: a body matrix and rolling wheels,
 //     as another machine's car is shown).
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/npc_dying.h"
+#include "anim/character_animator.h"
 #include "engine/vk_engine/server_world.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/highway.h"

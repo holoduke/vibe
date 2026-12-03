@@ -4,6 +4,11 @@
 #   ./build.ps1 -Ship                 ship build -> build_ship\    (whole-program optimisation; a release)
 #   ./build.ps1 -Ship -Pgo instrument / -Pgo use   the two steps of tools/perf/pgo.sh
 #   ./build.ps1 -Config Debug         debug build -> build_debug\
+#   ./build.ps1 -Name <agent>         a dev build of your own -> build_<agent>\   (what `build/trshot/bld.sh <agent>` calls:
+#                                     no queue behind the shared build\; the fetched dependencies, the compiler cache
+#                                     and the shader cache are shared with every other folder)
+#   ./build.ps1 -Clang                dev build with clang-cl + lld-link -> build_clang\   (timing analysis; see docs)
+#   ./build.ps1 -Unity                dev build in unity ("jumbo") batches -> build_unity\  (builds from nothing)
 #   -Clean   wipe that build folder first        -Test   run the unit tests after the build
 #   -Target a,b   build only these targets (default: everything, tests and tools included)
 #
@@ -13,6 +18,9 @@
 param(
     [string]$Config = "Release",
     [switch]$Ship,
+    [string]$Name = "",
+    [switch]$Clang,
+    [switch]$Unity,
     [ValidateSet("off", "instrument", "use")][string]$Pgo = "off",
     [switch]$Clean,
     [switch]$Test,
@@ -54,6 +62,23 @@ $kind = "dev"; $dir = "build"
 if ($Ship) { $kind = "ship"; $dir = "build_ship" }
 elseif ($Config -eq "Debug") { $kind = "debug"; $dir = "build_debug" }
 elseif ($Config -ne "Release") { throw "-Config is Release or Debug" }
+if ($Name -and ($Ship -or $Config -eq "Debug")) { throw "-Name is a dev build (no -Ship, no Debug)" }
+if ($Name -notmatch '^[A-Za-z0-9_]*$') { throw "-Name: letters, digits, _" }
+if ($Clang -and $kind -eq "dev") { $dir = "build_clang" }
+if ($Unity -and $kind -eq "dev") { $dir = "build_unity" }
+if ($Name) { $dir = "build_$Name" }
+# clang-cl + lld-link: from the PATH, or the folder VIBE_LLVM names, or the place this machine keeps it.
+$llvmBin = $null
+if ($Clang) {
+    $cands = @()
+    if ($env:VIBE_LLVM) { $cands += (Join-Path $env:VIBE_LLVM "bin") }
+    $cands += @("C:\Users\gillis\dev\tools\llvm\bin", "C:\Program Files\LLVM\bin")
+    $onPath = Get-Command clang-cl -ErrorAction SilentlyContinue
+    if ($onPath) { $llvmBin = Split-Path $onPath.Source }
+    else { foreach ($c in $cands) { if (Test-Path (Join-Path $c "clang-cl.exe")) { $llvmBin = $c; break } } }
+    if (-not $llvmBin) { throw "clang-cl not found (PATH, VIBE_LLVM, C:\Program Files\LLVM): https://github.com/llvm/llvm-project/releases" }
+    $env:Path = "$llvmBin;$env:Path"
+}
 $build = Join-Path $root $dir
 $shipFlag = "OFF"; if ($Ship) { $shipFlag = "ON" }
 
@@ -89,7 +114,11 @@ if (-not $needConfigure) {
 # build_ship\ and build_debug\ have no lock.
 $lockDir = $null
 $heldByCaller = [bool]$env:VIBE_BUILD_LOCK_HELD
-if ($dir -eq "build" -and -not $heldByCaller) {
+# A folder of one's own (build_<name>\) has a lock of its own: build\trshot\.buildlock_<name>.
+$lockName = ".buildlock"
+if ($dir -ne "build") { $lockName = ".buildlock_" + $dir.Substring(6) }
+$locked = ($dir -eq "build" -or $Name -or $Clang -or $Unity)
+if ($locked -and -not $heldByCaller) {
     # (called by a bld.sh that does not set the variable: it holds the lock all the same)
     try {
         $id = $PID
@@ -101,9 +130,9 @@ if ($dir -eq "build" -and -not $heldByCaller) {
         }
     } catch { }
 }
-if ($dir -eq "build" -and -not $heldByCaller) {
-    $lockDir = Join-Path $build "trshot\.buildlock"
-    New-Item -ItemType Directory -Force (Join-Path $build "trshot") | Out-Null
+if ($locked -and -not $heldByCaller) {
+    $lockDir = Join-Path $root ("build\trshot\" + $lockName)
+    New-Item -ItemType Directory -Force (Join-Path $root "build\trshot") | Out-Null
     $waited = 0
     while ($true) {
         try { New-Item -ItemType Directory -Path $lockDir -ErrorAction Stop | Out-Null; break } catch { }
@@ -111,7 +140,7 @@ if ($dir -eq "build" -and -not $heldByCaller) {
         if ($it -and ((Get-Date) - $it.LastWriteTime).TotalMinutes -gt 25) {
             Remove-Item $lockDir -Force -ErrorAction SilentlyContinue; continue
         }
-        if ($waited -eq 0) { Write-Host "Waiting for another build of build\ to finish..." -ForegroundColor Yellow }
+        if ($waited -eq 0) { Write-Host "Waiting for another build of $dir\ to finish..." -ForegroundColor Yellow }
         Start-Sleep -Seconds 5; $waited += 5
     }
 }
@@ -128,10 +157,14 @@ if ($needConfigure) {
     # string argument with `$Config` already expanded.
     $cmakeArgs = @("-S", $root, "-B", $build, "-G", "Ninja",
                    "-DCMAKE_BUILD_TYPE=$Config",
-                   "-DCMAKE_C_COMPILER=cl",
-                   "-DCMAKE_CXX_COMPILER=cl",
                    "-DVIBE_SHIP=$shipFlag",
                    "-DVIBE_PGO=$Pgo")
+    if ($Clang) {
+        $cmakeArgs += @("-DCMAKE_C_COMPILER=clang-cl", "-DCMAKE_CXX_COMPILER=clang-cl", "-DCMAKE_LINKER=lld-link")
+    } else {
+        $cmakeArgs += @("-DCMAKE_C_COMPILER=cl", "-DCMAKE_CXX_COMPILER=cl")
+    }
+    if ($Unity) { $cmakeArgs += "-DVIBE_UNITY=ON" }
     # cmake's git-clone progress goes to stderr, which $ErrorActionPreference
     # = Stop treats as fatal even when cmake exits 0. Drop to Continue for
     # the native call, then restore.
@@ -145,6 +178,9 @@ if ($needConfigure) {
 Write-Host "Building ($kind, in $dir)" -ForegroundColor Cyan
 $buildArgs = @("--build", $build)
 if ($Target) { $buildArgs += "--target"; $buildArgs += $Target }
+# Several folders may be built at once (one per agent): Ninja starts no new compile while the machine is
+# already as busy as it has threads, so two builds side by side do not make it crawl.
+$buildArgs += @("--", "-l", [string][Environment]::ProcessorCount)
 $prev = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 & cmake @buildArgs

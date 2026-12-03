@@ -1,0 +1,17 @@
+#pragma once
+// How many there can be in the NPC world - the numbers other modules size their tables by (the network's
+// packets, the renderer's per-number state). A header of its own (2026-12-03) so that those modules need not
+// read npc/npc.h, which changes daily (docs/ARCHITECTURE.md "Build speed").
+#include <cstdint>
+
+namespace vibe::npc {
+
+constexpr int   kMaxAgents = 230;             // (100 until 2026-11-26: the pavilion and the launch pad got people of their own; 160 until 2026-11-27: the airfield's)
+// THE COMMUTERS (2026-12-01, npc/commute.h): up to kMaxCommuters cars with their drivers, between the
+// airfield / the service station and the tower. Their views come after the agents': a commuter k has the
+// car view kMaxAgents + 2k and the person view kMaxAgents + 2k + 1 (fixed numbers, so a renderer's
+// per-number state stays with the same car). kMaxViews: every number there can be (View::id < kMaxViews).
+constexpr int   kMaxCommuters = 300;
+constexpr int   kMaxViews = kMaxAgents + 2 * kMaxCommuters;
+
+} // namespace vibe::npc

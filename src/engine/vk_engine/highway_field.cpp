@@ -7,6 +7,7 @@
 // uploads, through one staging buffer per frame in flight. The scene block tells the shader
 // where the window is (scene.hw_info) and where in it there is road (scene.hw_bbox).
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/scene_ubo.h"
 #include "engine/jobs.h"
 #include "engine/vk_initializers.h"
 #include "engine/highway.h"

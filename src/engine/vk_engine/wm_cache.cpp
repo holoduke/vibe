@@ -18,6 +18,7 @@
 // A picture is drawn again when the camera has moved on from its middle (1 km / 1.9 km), or
 // the chart's mapping has changed. VIBE_LOG_WM_CACHE=1 logs each drawing.
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/scene_ubo.h"
 #include "engine/vk_engine/state/taa.h"
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"

@@ -2,6 +2,7 @@
 
 #include "engine/log.h"
 #include "engine/loader.h"
+#include "engine/shader_hot.h"
 
 #include <algorithm>
 #include <atomic>
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <set>
@@ -55,11 +57,12 @@ VkShaderModule load_shader_module(VkDevice device, const std::string& path_in) {
     // The directory compiled in is the build tree of the machine that built the game. A copy
     // somewhere else (a release) has its shaders next to it: build/shaders under the folder the
     // game is started from - looked for first, so a copy never reads another tree's shaders.
+    // (since 2026-12-03 "next to it" is: the folder `shaders` beside the exe that runs - shader_dir() - so
+    // an exe of any build folder reads the shaders built with it.)
     std::string path = path_in;
     {
         const size_t slash = path_in.find_last_of("/\\");
-        const std::string local_dir = "build/shaders/";
-        const std::string local = local_dir + (slash == std::string::npos ? path_in : path_in.substr(slash + 1));
+        const std::string local = shader_dir() + "/" + (slash == std::string::npos ? path_in : path_in.substr(slash + 1));
         if (std::ifstream t(local, std::ios::binary); t.good()) path = local;
         // VIBE_SHADER_OVERRIDE_DIR=<dir>: a shader of the same name in that folder is taken
         // instead (a test copy tries other builds of a shader without touching the shared tree).
@@ -329,6 +332,11 @@ VkPipeline build_graphics_pipeline(VkDevice device, const GraphicsPipelineConfig
         throw std::runtime_error("vkCreateGraphicsPipelines failed");
     }
     loader::pump();
+    if (hot::enabled()) {
+        const std::string names[4] = { module_name(cfg.vert), use_tess ? module_name(cfg.tesc) : std::string(),
+                                       use_tess ? module_name(cfg.tese) : std::string(), module_name(cfg.frag) };
+        hot::note_graphics(pipeline, cfg, names);
+    }
     return pipeline;
 }
 
@@ -336,6 +344,34 @@ int shaders_loaded() { return g_shaders_loaded.load(std::memory_order_relaxed); 
 
 void set_pipeline_cache(VkPipelineCache cache) {
     g_pipeline_cache = cache;
+}
+VkPipelineCache pipeline_cache() { return g_pipeline_cache; }
+
+static std::atomic<bool> g_batch_done_flag{false};
+bool take_batch_done() { return g_batch_done_flag.exchange(false); }
+
+std::string module_name(VkShaderModule m) { return m ? module_info(m).name : std::string(); }
+
+const std::string& shader_dir() {
+    static const std::string dir = [] {
+        std::error_code ec;
+        std::string d;
+#ifdef _WIN32
+        wchar_t buf[1024];
+        const DWORD n = GetModuleFileNameW(nullptr, buf, 1024);
+        if (n > 0 && n < 1024) {
+            const std::filesystem::path p = std::filesystem::path(buf).parent_path() / "shaders";
+            if (std::filesystem::is_directory(p, ec)) d = p.generic_string();
+        }
+#endif
+        if (d.empty() && std::filesystem::is_directory("build/shaders", ec)) d = "build/shaders";
+#ifdef VIBE_SHADER_DIR
+        if (d.empty()) d = VIBE_SHADER_DIR;
+#endif
+        if (d.empty()) d = "shaders";
+        return d;
+    }();
+    return dir;
 }
 
 int compile_jobs() {
@@ -538,6 +574,7 @@ std::future<VkPipeline> build_graphics_pipeline_async(VkDevice device, const Gra
             for (const auto& [t, b] : g_batch) if (b.state != 2) all = false;
             if (all) log::infof("[pipeline] all %d background builds done after %.1f s", int(g_batch.size()),
                                 std::chrono::duration<double>(Clock::now() - g_batch_start).count());
+            if (all) g_batch_done_flag.store(true);
         }
         return p;
     });

@@ -24,6 +24,7 @@
 // that moment - for a picture), VIBE_TEST_ENTRY_CAM=<x>,<y>,<z> (the camera held there in the car's
 // frame, looking at the body - a picture from outside), VIBE_TEST_ENTRY_SIDE=1 (the passenger's door).
 #include "engine/vk_engine/internal.h"
+#include "anim/character_animator.h"
 #include "engine/vk_engine/state/car_entry.h"
 #include "engine/vk_engine/state/car_damage.h"
 #include "engine/vk_engine/state/multiplayer.h"

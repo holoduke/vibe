@@ -11,6 +11,7 @@
 // storage targets here and sampled textures in compose.frag.
 
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/scene_ubo.h"
 #include "engine/vk_engine/state/atmosphere.h"
 #include "engine/vk_engine/state/fog.h"
 #include "engine/vk_engine/state/clouds.h"

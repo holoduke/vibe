@@ -580,6 +580,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/ui_hud.cpp
     src/engine/vk_engine/ui_menu.cpp
     src/engine/vk_pipelines.cpp
+    src/engine/shader_hot.cpp
     src/engine/mesh.cpp
     src/engine/gltf_loader.cpp
     src/engine/skybox.cpp

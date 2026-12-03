@@ -96,3 +96,6 @@ vibe_load_times.txt
 
 # older logs kept by the game
 vibe.log.prev*
+
+# a build folder per agent / toolchain (build.ps1 -Name <agent>, -Clang, -Unity)
+build_*/

@@ -11,6 +11,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_pipelines.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/scene_ubo.h"
 #include "engine/vk_engine/state/lights.h"
 #include "engine/log.h"
 

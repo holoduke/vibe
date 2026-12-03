@@ -8,6 +8,7 @@
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/dlss.h"
 #include "engine/globe.h"
+#include "engine/vk_pipelines.h"
 
 #include <algorithm>
 #include <array>
@@ -253,8 +254,42 @@ std::string trim(std::string s) {
 }
 } // namespace
 
+// The write time of the settings file as this game last wrote it (save_settings): a change of the
+// file that is NOT this one was made by somebody else - an editor, a script - and is read in.
+static uint64_t g_settings_own_stamp = 0;
+
 void VulkanEngine::maybe_autosave_settings(float frame_dt) {
     constexpr float kDebounceSec = 0.5f;
+    // (the driver's compiled shaders go to disk as soon as a batch of background builds is done)
+    if (vkpipe::take_batch_done()) pipeline_cache_checkpoint();
+    // SETTINGS HOT RELOAD: the settings file edited while the game runs (by hand, by a script: a test
+    // run's `sed` on its cfg) is read again - no restart for a tuning value. Looked at twice a second;
+    // taken when its write time has stood still for one look (the editor has finished). The player
+    // stays where he is: the file's pose is for the next start. VIBE_NO_SETTINGS_RELOAD=1: off.
+    {
+        static const bool off = std::getenv("VIBE_NO_SETTINGS_RELOAD") != nullptr;
+        static uint64_t seen = hot::file_stamp(kSettingsPath), pending = 0;
+        static float look_t = 0.0f;
+        look_t += frame_dt;
+        if (!off && look_t >= 0.5f) {
+            look_t = 0.0f;
+            const uint64_t now = hot::file_stamp(kSettingsPath);
+            if (now == 0 || now == seen) pending = 0;
+            else if (now == g_settings_own_stamp) { seen = now; pending = 0; }
+            else if (pending != now) pending = now;
+            else {
+                seen = now; pending = 0;
+                const auto keep = player_;
+                const bool swap = env_->applied;       // (the clock / weather driver holds the live values: load into the player's own, as save writes them)
+                if (swap) env_swap_base();
+                load_settings();
+                if (swap) env_swap_base();
+                player_ = keep;
+                rt_last_saved_ = rt_; game_last_saved_ = game_;
+                log::infof("[hot] settings read again from %s (changed outside the game)", kSettingsPath);
+            }
+        }
+    }
     bool changed_this_frame = !(rt_ == rt_prev_frame_) ||
                               !(game_ == game_prev_frame_);
     // The terrain brush settings live outside rt_/game_; without this a
@@ -786,6 +821,7 @@ void VulkanEngine::save_settings() const {
         return;
     }
     log::infof("settings saved to %s", kSettingsPath);
+    g_settings_own_stamp = hot::file_stamp(kSettingsPath);
 }
 
 void VulkanEngine::load_settings() {

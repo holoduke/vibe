@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <system_error>
 #include "engine/vk_engine/internal.h"
+#include "anim/character_animator.h"
 #include "engine/vk_engine/state/taau.h"
 #include "engine/vk_engine/state/voxel.h"
 #include "engine/vk_engine/state/sun_shadow.h"

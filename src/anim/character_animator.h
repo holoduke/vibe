@@ -30,6 +30,7 @@
 #include "anim/person_style.h"
 #include "anim/posture.h"
 #include "anim/runtime.h"
+#include "anim/seat_extras.h"
 #include "game/physics.h"
 
 #include <memory>
@@ -307,12 +308,7 @@ struct CharacterAnimationInput {
     glm::vec3 seat_heel_l{0.0f}, seat_ball_l{0.0f}, seat_heel_r{0.0f}, seat_ball_r{0.0f};
     float     seat_back = -1.0f, seat_steer = 0.0f;
     // (the same in the caller's space - the world - brought into the model's)
-    struct SeatExtras {
-        bool      wheel = false, feet = false;
-        glm::vec3 hub{0.0f}, axis{0.0f, 0.0f, 1.0f};
-        glm::vec3 heel_l{0.0f}, ball_l{0.0f}, heel_r{0.0f}, ball_r{0.0f};
-        float     back = -1.0f, steer = 0.0f;
-    };
+    using SeatExtras = ::vibe::anim::SeatExtras;      // (anim/seat_extras.h)
     void take_seat(const SeatExtras& e, const glm::mat4& to_model) {
         auto pt = [&](glm::vec3 p) { return glm::vec3(to_model * glm::vec4(p, 1.0f)); };
         seat_wheel = e.wheel; seat_feet = e.feet;

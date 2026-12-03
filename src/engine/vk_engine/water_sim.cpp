@@ -26,6 +26,7 @@
 // rings alone). Hooks: VIBE_TEST_RIPPLE=<k> (a made-up wader circling 6 m in front of the camera,
 // k = its strength), VIBE_LOG_WATER_SIM=1 (the spectrum's figures, the field's window, once a second).
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/scene_ubo.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_initializers.h"
 #include "engine/cpu_prof.h"

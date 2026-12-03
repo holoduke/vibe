@@ -13,6 +13,7 @@
 // VIBE_WATER_GROWTH=<rate> (default 1). The sea's surface: VIBE_NO_SEA_GRID, VIBE_NO_FOAM_LIFT,
 // VIBE_NO_LAMP_GLINT, VIBE_NO_WATER_FROXEL (see water_grid.cpp / the water shading).
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/scene_ubo.h"
 
 #include <cstdlib>
 

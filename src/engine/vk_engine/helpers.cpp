@@ -5,6 +5,7 @@
 // small math / RNG helpers reached for by multiple sections of the engine.
 
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/scene_ubo.h"
 
 #include <cmath>
 #include <mutex>

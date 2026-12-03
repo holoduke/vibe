@@ -3,6 +3,7 @@
 // that knows them all, to create and free them.
 
 #include "engine/vk_engine.h"
+#include "anim/character_animator.h"      // (VulkanEngine::MpAvatar holds an animator: whoever makes or destroys one needs its type)
 #include "engine/vk_engine/state/aim_spread.h"
 #include "engine/vk_engine/state/atmosphere.h"
 #include "engine/vk_engine/state/bloom.h"
