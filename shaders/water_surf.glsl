@@ -16,7 +16,8 @@
 
 struct SuAt {
     float eta;    // the water's surface over the sea's level (m); the place is under water where eta > z0
-    float foam;   // white water 0..1
+    float foam;   // the foam LEFT BEHIND 0..1 (an amount: thick just behind a front, lace and streaks a few metres on)
+    float roll;   // 0..1: the white water itself - the breaking crest's line, the bore's tumbling face, the swash's leading edge
     float edge;   // how high up the beach the swash's edge stands now (m over the sea's level; 0 = none)
     float peak;   // the high-water mark of this swash (m): the sand below it is soaked
     float film;   // 0..1: sand the backwash has just left (a film of water draining away over ~4 s)
@@ -49,7 +50,7 @@ vec2 su_place(vec2 xz) {
 // pl = su_place(xz), W = su_wind().
 SuAt su_at(float z0, float beta, float t, vec2 pl, float W) {
     SuAt s;
-    s.eta = 0.0; s.foam = 0.0; s.edge = 0.0; s.peak = 0.0; s.film = 0.0; s.crest = 0.0; s.face = 0.0;
+    s.eta = 0.0; s.foam = 0.0; s.roll = 0.0; s.edge = 0.0; s.peak = 0.0; s.film = 0.0; s.crest = 0.0; s.face = 0.0;
     float H0 = su_h0(W), R = su_reach(W);
     float b = max(beta, 0.004);
     float D = -z0 / b;                 // the distance to the coast (m; < 0 up the beach)
@@ -93,11 +94,16 @@ SuAt su_at(float z0, float beta, float t, vec2 pl, float W) {
             float big = k_in * smoothstep(0.1, 0.5, Hc);
             s.crest = max(s.crest, big * (1.0 - bk) * (d >= 0.0 ? yu : 0.4 * yu));
             s.face  = max(s.face,  big * (1.0 - bk) * sp * (d < 0.0 ? yu : 0.0));
-            // white water: the crest's top as it is about to break (spilling), the bore's white band
-            // (1 - 3 m wide: thick at its face) and the foam it leaves behind (~8 m)
-            float fw = 1.0 + 1.5 * min(h, 1.3);
-            float f = smoothstep(0.7, 1.0, hb / max(h, 0.01)) * (1.0 - bk) * smoothstep(0.4, 0.9, yu)
-                    + bk * (d >= 0.0 ? max(1.0 - smoothstep(0.5 * fw, fw, d), 0.5 * exp(-d / 8.0)) * smoothstep(0.0, 0.08, d) : 0.0);
+            // WHITE WATER (2026-12-03, sea round 3; it was one amount: a band of 1 held for 1.5 - 3 m behind the
+            // front and a tail of 0.5 over 8 m - with four fronts in the zone a broad white belt, the bore one
+            // plate). Two things now. The ROLL: the crest's thin line as it spills (0.7 m), and once broken the
+            // tumbling face and top of the bore, 0.45 - 0.95 m. The FOAM it leaves: thick right behind the roll,
+            // a third of that 3 m on, a trace at 8 m - an amount the shading turns into lace and streaks.
+            float fw = 0.45 + 0.5 * min(h, 1.0);
+            float rl = smoothstep(0.7, 1.0, hb / max(h, 0.01)) * (1.0 - bk) * (1.0 - smoothstep(0.15, 0.55, abs(d)))
+                     + bk * (d >= 0.0 ? (1.0 - smoothstep(0.4 * fw, fw, d)) * smoothstep(0.0, 0.06, d) : 0.0);
+            float f = bk * (d >= 0.0 ? smoothstep(0.0, 0.3, d) * (0.62 * exp(-d / 2.2) + 0.20 * exp(-d / 7.0)) : 0.0);
+            s.roll = max(s.roll, k_in * min(rl, 1.0));
             s.foam = max(s.foam, k_in * min(f, 1.0));
         } else {
             // THE SWASH: the bore, reaching the shoreline, throws a sheet up the beach - up fast and
@@ -114,10 +120,13 @@ SuAt su_at(float z0, float beta, float t, vec2 pl, float W) {
                 float y = z0 >= 0.0 ? z0 + th : th * clamp(1.0 + z0 / 0.5, 0.0, 1.0);
                 s.eta = max(s.eta, y);
                 float xe = (ze - z0) / b;                          // metres behind its edge
-                // a white roll of foam at its edge (~1 m), the sheet itself foamy going up, thinning coming back
-                // (2026-12-03: the sheet behind the roll was 0.8 going up - with the white water's thresholds a flat
-                //  white plate metres wide, the brightest thing on the coast. 0.55: it breaks into lace and clots.)
-                float f = max((v < 0.3 ? 1.0 : 0.75) * (1.0 - smoothstep(0.5, 1.2, xe)), mix(0.55, 0.18, smoothstep(0.1, 0.9, v)));
+                // (2026-12-03, sea round 3: the sheet is thin water the sand shows through. A roll of foam at its
+                //  edge, 0.3 m - going up; coming back the edge carries little. Behind it foam that thins within
+                //  metres - 0.36 at the roll, 0.15 three metres back - and thins again as the sheet drains: lace,
+                //  then streaks, then wet sand. It was a 1 m roll and 0.55 over the whole sheet.)
+                float rl = (v < 0.3 ? 1.0 : 0.55 * (1.0 - smoothstep(0.3, 0.8, v))) * (1.0 - smoothstep(0.10, 0.38, xe));
+                float f = mix(0.36, 0.08, smoothstep(0.05, 0.8, v)) * (0.30 + 0.70 * exp(-xe / 2.5));
+                s.roll = max(s.roll, rl * clamp(1.0 + z0 / 0.5, 0.0, 1.0));
                 s.foam = max(s.foam, f * clamp(1.0 + z0 / 0.5, 0.0, 1.0));
             }
             // sand the backwash has just left: soaked, with a film draining away over ~4 s
