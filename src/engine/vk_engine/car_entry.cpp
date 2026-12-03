@@ -268,7 +268,7 @@ void VulkanEngine::car_entry_tick(float dt) {
         glm::vec3 eye = X.eye;
         float yaw = X.yaw, pitch = X.pitch;
         // (VIBE_TEST_ENTRY_CAM: from outside, at a place in the car's frame, at the body's middle)
-        if (static const char* tc = std::getenv("VIBE_TEST_ENTRY_CAM")) {
+        if (static const char* tc = std::getenv("VIBE_TEST_ENTRY_CAM"); tc) {
             glm::vec3 o(-3.0f, 1.6f, 1.5f); std::sscanf(tc, "%f,%f,%f", &o.x, &o.y, &o.z);
             eye = glm::vec3(B * glm::vec4(o, 1.0f));
             const glm::vec3 at = X.head_ok ? X.head - glm::vec3(0.0f, 0.5f, 0.0f) : glm::vec3(B[3]);

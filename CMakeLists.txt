@@ -40,7 +40,10 @@ endif()
 
 if(MSVC)
     # /Zc:inline  an inline function nobody calls leaves nothing in the object file (smaller objects, faster link)
-    add_compile_options(/W4 /permissive- /Zc:preprocessor /Zc:inline)
+    add_compile_options(/W4 /permissive- /Zc:inline)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+        add_compile_options(/Zc:preprocessor)      # (clang-cl has the conforming preprocessor always, and no such switch)
+    endif()
     # Debug information in every configuration, so the StackWalk-based crash dumper names file:line.
     # /Z7 (in the object file) instead of /Zi (one .pdb the compilers queue up for): parallel
     # compiles do not wait for each other and a precompiled header needs no shared .pdb.
@@ -246,6 +249,14 @@ FetchContent_MakeAvailable(glfw glm vk_bootstrap vma Catch2 JoltPhysics imgui ti
 # that a __forceinline operator delete was not inlined (C4714) - harmless, but it failed the link.
 if(TARGET Jolt AND CMAKE_CXX_COMPILER_LAUNCHER)
     set_target_properties(Jolt PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
+endif()
+# clang-cl (./build.ps1 -Clang): the animation library asks for every warning there is, as errors.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    foreach(_t ozz_base ozz_animation ozz_animation_offline ozz_geometry ozz_options)
+        if(TARGET ${_t})
+            target_compile_options(${_t} PRIVATE -Wno-everything -Wno-error)
+        endif()
+    endforeach()
 endif()
 if(MSVC AND TARGET Jolt)
     target_compile_options(Jolt PRIVATE /wd4714)
@@ -1011,11 +1022,25 @@ endif()
 option(VIBE_UNITY "Compile the engine's .cpp files in batches (clean builds only: one changed file rebuilds its batch)" OFF)
 set(VIBE_UNITY_BATCH 8 CACHE STRING "Files per unity batch")
 if(VIBE_UNITY)
-    set(_vibe_unity_targets vibe_engine vibe_core vibe_server_core vibe_anim)
+    # (not vibe_core / vibe_server_core: the server links a few of their objects only, and a batch drags in
+    #  the rest - the engine's log - which the server does not have)
+    set(_vibe_unity_targets vibe_engine vibe_anim)
     if(TARGET vibe_engine_cold)
         list(APPEND _vibe_unity_targets vibe_engine_cold)
     endif()
     set_target_properties(${_vibe_unity_targets} PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE ${VIBE_UNITY_BATCH})
+    # tools/cmake/unity_alone.txt: the files that do not compile inside a batch (two files with a static
+    # function of the same name, ...). tools/cmake/unity_fix.sh builds, reads the errors and adds to it.
+    set(VIBE_UNITY_ALONE "")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/tools/cmake/unity_alone.txt")
+        file(STRINGS "${CMAKE_SOURCE_DIR}/tools/cmake/unity_alone.txt" _alone REGEX "^[^#]")
+        foreach(_f ${_alone})
+            if(EXISTS "${CMAKE_SOURCE_DIR}/${_f}")
+                list(APPEND VIBE_UNITY_ALONE "${_f}")
+            endif()
+        endforeach()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tools/cmake/unity_alone.txt")
+    endif()
     set_source_files_properties(${VIBE_NO_PCH} ${VIBE_UNITY_ALONE} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
     # "Adaptive": a file changed in the working tree (git status) is being worked on - it is compiled on
     # its own, so editing it again rebuilds one file, not its batch. Looked at when CMake configures.

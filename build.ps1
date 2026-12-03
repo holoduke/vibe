@@ -160,7 +160,8 @@ if ($needConfigure) {
                    "-DVIBE_SHIP=$shipFlag",
                    "-DVIBE_PGO=$Pgo")
     if ($Clang) {
-        $cmakeArgs += @("-DCMAKE_C_COMPILER=clang-cl", "-DCMAKE_CXX_COMPILER=clang-cl", "-DCMAKE_LINKER=lld-link")
+        $cmakeArgs += @("-DCMAKE_C_COMPILER=clang-cl", "-DCMAKE_CXX_COMPILER=clang-cl", "-DCMAKE_LINKER=lld-link",
+                       "-DVIBE_ENGINE_SIM_DIR=none")      # (the engine simulator's headers are not standard C++: recorded loops in this build)
     } else {
         $cmakeArgs += @("-DCMAKE_C_COMPILER=cl", "-DCMAKE_CXX_COMPILER=cl")
     }
@@ -187,6 +188,7 @@ if ($Target) { $buildArgs += "--target"; $buildArgs += $Target }
 # Several folders may be built at once (one per agent): Ninja starts no new compile while the machine is
 # already as busy as it has threads, so two builds side by side do not make it crawl.
 $buildArgs += @("--", "-l", [string][Environment]::ProcessorCount)
+if ($env:VIBE_NINJA_KEEP_GOING) { $buildArgs += @("-k", "0") }     # (tools/cmake/unity_fix.sh: all the errors of one round)
 $prev = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 & cmake @buildArgs

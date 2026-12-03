@@ -109,7 +109,7 @@ void VulkanEngine::init_sites() {
 void VulkanEngine::update_sites() {
     // Test hook: VIBE_TEST_SITE_HOP=<frame>,<site> travels to that site at that frame (to see
     // one site's content leave the slot and another's come in, in one run).
-    if (static const char* hop = std::getenv("VIBE_TEST_SITE_HOP")) {
+    if (static const char* hop = std::getenv("VIBE_TEST_SITE_HOP"); hop) {
         static int hop_frame = -1, hop_site = 0;
         if (hop_frame < 0) { hop_frame = 0; std::sscanf(hop, "%d,%d", &hop_frame, &hop_site); }
         if (int(frame_number_) == hop_frame) travel_to_site(hop_site);

@@ -85,7 +85,7 @@ void VulkanEngine::loop_handle_keys(InputFrame& in, float frame_dt) {
         if (in.weapon2 && !prev_weapon_key_[1]) { weapon_ = 1; flashlight_on_ = false; }
         if (in.weapon3 && !prev_weapon_key_[2]) { weapon_ = 2; flashlight_on_ = false; }
     }
-    if (static const char* tw = std::getenv("VIBE_TEST_WEAPON")) weapon_ = std::clamp(std::atoi(tw), 0, 2);   // (tests: which weapon is in the hand)
+    if (static const char* tw = std::getenv("VIBE_TEST_WEAPON"); tw) weapon_ = std::clamp(std::atoi(tw), 0, 2);   // (tests: which weapon is in the hand)
     prev_weapon_key_[0] = in.weapon1; prev_weapon_key_[1] = in.weapon2; prev_weapon_key_[2] = in.weapon3;
     // R: reload. Cosmetic (no ammunition is counted): it is shown and replicated, and firing ends it.
     if (state_ == State::Playing && !terrain_edit_mode_ && in.brush_mode_next && !prev_reload_key_ && gun_in_hand() &&

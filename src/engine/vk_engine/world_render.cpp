@@ -68,7 +68,7 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
         const glm::mat4 inv = glm::inverse(fv.view);
         if (view_shake_frame_ != uint64_t(frame_number_)) {
             view_shake_frame_ = uint64_t(frame_number_);
-            if (static const char* ts = std::getenv("VIBE_TEST_SHAKE")) { int at = 0; float tr = 0.6f; std::sscanf(ts, "%d,%f", &at, &tr); if (int(frame_number_) == at) view_shake_add(tr, -glm::vec3(inv[2]), "test"); }
+            if (static const char* ts = std::getenv("VIBE_TEST_SHAKE"); ts) { int at = 0; float tr = 0.6f; std::sscanf(ts, "%d,%f", &at, &tr); if (int(frame_number_) == at) view_shake_add(tr, -glm::vec3(inv[2]), "test"); }
             view_shake_out_ = cam_shake::step(view_shake_, last_frame_dt_, rt_.camera_shake * 0.01f, jeep_cockpit(), glm::vec3(inv[0]), glm::vec3(inv[1]), -glm::vec3(inv[2]));
             if (static const bool lg = std::getenv("VIBE_LOG_SHAKE") != nullptr; lg && (view_shake_.trauma > 0.0f || glm::length(view_shake_out_.offset) > 1e-4f))
                 log::infof("[shake] frame %d: trauma %.3f, turn pitch %+.2f yaw %+.2f roll %+.2f deg, push %.1f cm, fov %+.2f deg", int(frame_number_), double(view_shake_.trauma),
@@ -382,7 +382,7 @@ void VulkanEngine::render_terrain_march_prepass(VkCommandBuffer cmd) {
 //   2  the same, and 8 m around the camera whatever the speed (for the slowest machines).
 // Far ground and outlines never: terrain_vrs.frag.
 float VulkanEngine::tr_vrs_near_m() const {
-    if (static const char* e = std::getenv("VIBE_TEST_VRS_NEAR")) return float(std::atof(e));      // (tests: the distance itself)
+    if (static const char* e = std::getenv("VIBE_TEST_VRS_NEAR"); e) return float(std::atof(e));      // (tests: the distance itself)
     const float speed = glm::length(player_.velocity);
     if (rt_.terrain_vrs >= 2) return std::min(8.0f + 1.6f * speed, 110.0f);
     if (rt_.terrain_vrs == 1) return glm::clamp(1.2f * (speed - 6.0f), 0.0f, 60.0f);

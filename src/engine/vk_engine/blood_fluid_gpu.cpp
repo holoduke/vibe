@@ -264,7 +264,7 @@ void VulkanEngine::blood_fluid_tick(float dt) {
     blood_fluid_set_quality(rt_.blood_fluid);
     if (!g_bg.tried || dt <= 0.0f) return;
     // VIBE_TEST_BLOOD=<frame>[,<ml>[,<metres ahead>]]
-    if (static const char* tb = std::getenv("VIBE_TEST_BLOOD")) {
+    if (static const char* tb = std::getenv("VIBE_TEST_BLOOD"); tb) {
         static int at_frame = -1; static float ml = 600.0f, ahead = 4.0f;
         if (at_frame < 0) { at_frame = 0; std::sscanf(tb, "%d,%f,%f", &at_frame, &ml, &ahead); }
         if (int(frame_number_) == at_frame) {

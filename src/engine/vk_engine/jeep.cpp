@@ -1344,7 +1344,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                 float rx = 0.0f, rz = 0.0f, ry = 0.0f, step = 4.5f; int first = 8;
                 // (VIBE_TEST_CAR_PICK=<i>,<j>,...: only these cars, in this order, make the row - three kinds side by side for a picture)
                 int slot = int(i) - first;
-                if (static const char* pk = std::getenv("VIBE_TEST_CAR_PICK")) {
+                if (static const char* pk = std::getenv("VIBE_TEST_CAR_PICK"); pk) {
                     slot = -1; int n = 0;
                     for (const char* c = pk; *c; ++n) { if (std::atoi(c) == int(i)) { slot = n; break; } while (*c && *c != ',') ++c; if (*c == ',') ++c; }
                     first = 0;
@@ -1391,7 +1391,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
         else { if (J.dusk_lit) J.lights_on = false; J.dusk_lit = false; }      // (and off again by itself at dawn: 2026-11-27, lights put on in the dusk burned all day)
         const bool mm = glfwGetMouseButton(w, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
         if (mm && !J.prev_mm) J.cam_mode = (J.cam_mode + 1) % 4;      // (near, medium, far, from the driver's seat)
-        if (static const char* tv = std::getenv("VIBE_TEST_JEEP_VIEW")) J.cam_mode = std::clamp(std::atoi(tv), 0, 3);       // (tests: which view)
+        if (static const char* tv = std::getenv("VIBE_TEST_JEEP_VIEW"); tv) J.cam_mode = std::clamp(std::atoi(tv), 0, 3);       // (tests: which view)
         J.prev_mm = mm;
     }
     float throttle = (in.fwd ? 1.0f : 0.0f) - (in.back ? 1.0f : 0.0f);
@@ -1399,7 +1399,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
     if (std::abs(in.move_y) > 0.05f) throttle = glm::clamp(in.move_y, -1.0f, 1.0f);
     if (std::abs(in.move_x) > 0.05f) steer_in = glm::clamp(in.move_x, -1.0f, 1.0f);
     float hand = in.jump ? 1.0f : 0.0f;
-    if (static const char* test = std::getenv("VIBE_TEST_JEEP")) {
+    if (static const char* test = std::getenv("VIBE_TEST_JEEP"); test) {
         hand = 0.0f;
         std::sscanf(test, "%f,%f,%f", &throttle, &steer_in, &hand);      // (a third number: the hand brake - 1 holds a car parked on a slope)
         // (steer 9: it follows the course by itself, in the right-hand lane, at up to <throttle> x 30 m/s)
@@ -1494,17 +1494,17 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
     }
 
     // VIBE_TEST_JEEP_LIFT=<s>: after <s> seconds at the wheel, the foot off the throttle (tests: the change up on lifting off).
-    if (static const char* lf = std::getenv("VIBE_TEST_JEEP_LIFT")) {
+    if (static const char* lf = std::getenv("VIBE_TEST_JEEP_LIFT"); lf) {
         if (!std::getenv("VIBE_TEST_JEEP_SKID") && !std::getenv("VIBE_TEST_JEEP_TURN")) J.test_t += dt;
         if (J.test_t > float(std::atof(lf))) throttle = 0.0f;
     }
     // VIBE_TEST_JEEP_SKID=<s>: after <s> seconds at the wheel, full lock and the handbrake (tests).
-    if (static const char* sk = std::getenv("VIBE_TEST_JEEP_SKID")) {
+    if (static const char* sk = std::getenv("VIBE_TEST_JEEP_SKID"); sk) {
         J.test_t += dt;
         if (J.test_t > float(std::atof(sk))) { hand = 1.0f; steer_in = 1.0f; throttle = 0.0f; }
     }
     // VIBE_TEST_JEEP_TURN=<s>: after <s> seconds at the wheel, full lock, the throttle held (tests: how hard it corners).
-    if (static const char* tn = std::getenv("VIBE_TEST_JEEP_TURN")) {
+    if (static const char* tn = std::getenv("VIBE_TEST_JEEP_TURN"); tn) {
         if (!std::getenv("VIBE_TEST_JEEP_SKID")) J.test_t += dt;
         if (J.test_t > float(std::atof(tn))) {
             steer_in = 1.0f; throttle = 0.6f;
@@ -2160,7 +2160,7 @@ void VulkanEngine::jeep_after_sim(float dt) {
     // (it swings round after the car more slowly while the car tumbles)
     J.cam_yaw += std::remainder(car_yaw - J.cam_yaw, 6.2831853f) * std::min(1.0f, dt * glm::mix(4.5f, 1.2f, J.cam_tumble));
     // (VIBE_TEST_JEEP_ORBIT=<yaw>[,<pitch>][,<distance>]: the view held round the car - tests)
-    if (static const char* ob = std::getenv("VIBE_TEST_JEEP_ORBIT")) { float d = J.cam_dist; std::sscanf(ob, "%f,%f,%f", &J.orbit_yaw, &J.orbit_pitch, &d); J.cam_dist = d; }
+    if (static const char* ob = std::getenv("VIBE_TEST_JEEP_ORBIT"); ob) { float d = J.cam_dist; std::sscanf(ob, "%f,%f,%f", &J.orbit_yaw, &J.orbit_pitch, &d); J.cam_dist = d; }
     player_.yaw = J.cam_yaw + J.orbit_yaw;
     player_.pitch = kPitch + J.orbit_pitch;
     last_yaw = player_.yaw; last_pitch = player_.pitch;
