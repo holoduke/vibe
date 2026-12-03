@@ -1372,6 +1372,7 @@ INFO = {
     'wheel_mesh_note': 'wheel.mesh = a front wheel, wheel_rear.mesh = a rear wheel (wider, larger): the same groups in the same order',
     'wheels': {'front_left': E((-WXF, AXF, WRF)), 'front_right': E((WXF, AXF, WRF)), 'rear_left': E((-WXR, AXR, WRR)), 'rear_right': E((WXR, AXR, WRR))},
     'seat_driver': E(EYE_L), 'seat_passenger': E(EYE_R),
+    'eye_up': 0.62,      # the seat view's eye above the hips (the engine's rule put it at the headliner: state/jeep.h seat_eye)
     'hip_driver': E(HIP),
     'pedal_gas': E((-0.2775, PEDAL_Y - 0.03, 0.27 + 0.09)),
     'floor_y': round(FLOOR + 0.005, 3),

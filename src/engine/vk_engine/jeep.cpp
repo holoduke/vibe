@@ -605,6 +605,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             J.wheel_pos[2].y -= J.rear_lift; J.wheel_pos[3].y -= J.rear_lift;
         }
         J.seat = v3(json_nums(js, "seat_driver"), 0, J.seat);
+        if (auto v = json_nums(js, "eye_up"); !v.empty()) J.eye_up = glm::clamp(v[0], 0.4f, 1.0f);      // (state/jeep.h seat_eye)
         J.exit_left = v3(json_nums(js, "exit_left"), 0, J.exit_left);
         J.exit_right = v3(json_nums(js, "exit_right"), 0, J.exit_right);
         J.steering_hub = v3(json_nums(js, "steering_hub"), 0, J.steering_hub);
@@ -3973,7 +3974,7 @@ void VulkanEngine::npc_car_add(const JeepState& T) {
         for (int p = 0; p < car_damage::kPieces; ++p) { c->n_piece[p] = T.n_piece[p]; c->n_cap[p] = T.n_cap[p]; c->piece_lo[p] = T.piece_lo[p]; c->piece_hi[p] = T.piece_hi[p]; }
         for (int w = 0; w < 6; ++w) { c->n_win[w] = T.n_win[w]; c->win_host[w] = T.win_host[w]; c->win_lo[w] = T.win_lo[w]; c->win_hi[w] = T.win_hi[w]; }
         for (int w = 0; w < 4; ++w) c->wheel_pos[w] = T.wheel_pos[w];
-        c->wheel_radius = T.wheel_radius; c->wheel_width = T.wheel_width; c->rear_lift = T.rear_lift;
+        c->wheel_radius = T.wheel_radius; c->wheel_width = T.wheel_width; c->rear_lift = T.rear_lift; c->eye_up = T.eye_up;
         c->seat = T.seat; c->steering_hub = T.steering_hub; c->steering_tilt = T.steering_tilt;
         c->boxes = T.boxes;
         c->net_owner = ~0u;                                   // (so that its brake lights work: braking())
