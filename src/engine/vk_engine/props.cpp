@@ -609,6 +609,7 @@ void VulkanEngine::rebuild_tick_aabbs() {
             if (site_here()) take(site_cols_);  // the site's, where the engine is at one (sites.cpp)
             take(wv_cols_);                     // trees beyond the home tile (veg_stream.cpp)
             take(airfield_colliders());          // the airfield's, while its model is in (airfield.cpp)
+            take(resi_colliders());              // Shoreside's houses, fences and paving, while its models are in (residential.cpp)
             take(quarry_colliders());            // the quarry's, while its works are in (quarry.cpp)
             take(obj_cols_);                    // the solid objects of the object fields near the player (objects.cpp)
             // Voxel-tower solid boxes count as STATIC geometry (auto step-up

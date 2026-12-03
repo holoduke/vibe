@@ -13,6 +13,7 @@
 #include "engine/highway.h"
 #include "engine/airfield.h"
 #include "engine/quarry.h"
+#include "engine/residential.h"
 #include "engine/net/net_anim.h"
 #include "engine/terrain.h"
 #include "engine/log.h"
@@ -732,6 +733,10 @@ void VulkanEngine::npc_tick(float dt) {
             // The quarry's workers (tools/quarry/make_quarry.py writes its nav; "dress worker": high-vis and hard hats).
             if (!std::getenv("VIBE_NO_QUARRY") && !npc_->add_site("assets/quarry/quarry.nav", glm::vec3(quarry::kOriginX, quarry::kF, quarry::kOriginZ)))
                 log::warnf("[npc] assets/quarry/quarry.nav missing - nobody at the quarry");
+            // Shoreside's residents (tools/residential/make_shoreside.py writes its nav): on the green's benches, standing
+            // talking, walking the pavements - there only while a player is near, as every added site's. VIBE_NO_SHORESIDE=1: none.
+            if (!std::getenv("VIBE_NO_SHORESIDE") && !npc_->add_site("assets/residential/shoreside.nav", places::home().origin("shoreside", glm::vec3(resi::kOriginX, resi::kOriginY, resi::kOriginZ))))
+                log::warnf("[npc] assets/residential/shoreside.nav missing - nobody in the residential quarter");
         }
         // The soldiers' run: from the launch pad along the coast road (on its edge, the side the
         // castle lane leaves it) and up the lane to the castle's car park - and back.

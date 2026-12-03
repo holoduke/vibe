@@ -506,6 +506,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/medic_world.cpp
     src/engine/vk_engine/vehicle_space_world.cpp
     src/engine/vk_engine/quarry.cpp
+    src/engine/vk_engine/residential.cpp
     src/engine/vk_engine/npc_hits.cpp
     src/engine/vk_engine/ui_gamehud.cpp
     src/engine/cpu_prof.cpp

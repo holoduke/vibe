@@ -449,6 +449,7 @@ void VulkanEngine::place_launch_site() {
     place_bridges();
     place_castle_parking();
     airfield_init();                     // (the airfield north of the river: its roofs, pads, colliders - its model is streamed: airfield.cpp)
+    resi_init();                         // (Shoreside, the residential quarter: its colliders, pads, gardens - its models are streamed: residential.cpp)
     quarry_init();                       // (the sandstone quarry west of the castle: its colliders, floodlights, roofs - its model is streamed: quarry.cpp)
 
     launch_pad_ = pad;

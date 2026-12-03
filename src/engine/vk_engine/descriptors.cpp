@@ -624,6 +624,7 @@ void VulkanEngine::update_scene_ubo() {
         if (night > 0.01f) hw_lamps_near(player_.eye_position(), kLampPick, all_lamps);
         if (night > 0.01f) airfield_lamps_near(player_.eye_position(), kLampPick, all_lamps);       // (the airfield's floodlights and rooms, while its model is in: airfield.cpp)
         if (night > 0.01f) quarry_lamps_near(player_.eye_position(), kLampPick, all_lamps);         // (the quarry's floodlights, while its works are in: quarry.cpp)
+        if (night > 0.01f) resi_lamps_near(player_.eye_position(), kLampPick, all_lamps);           // (Shoreside's street lamps and porch lamps: residential.cpp)
         if (night > 0.01f && !all_lamps.empty()) {
             const glm::vec3 eye = player_.eye_position();
             std::vector<std::pair<float, size_t>> order;
@@ -718,6 +719,11 @@ void VulkanEngine::update_scene_ubo() {
         {
             std::vector<glm::vec4> af;
             airfield_room_lights(player_.eye_position(), af, 400);
+            // (and Shoreside's rooms - residential.cpp - each lamp out by 75 m)
+            if (resi_room_lights(player_.eye_position(), af)) {
+                const glm::vec3 e = player_.eye_position();
+                std::sort(af.begin(), af.end(), [&e](const glm::vec4& x, const glm::vec4& y) { return glm::distance(e, glm::vec3(x)) < glm::distance(e, glm::vec3(y)); });
+            }
             // (and the other buildings' rooms - the officers' houses: rocket.cpp place_houses - the same way)
             if (!room_lights_.empty() && globe::current().home) {
                 const glm::vec3 e = player_.eye_position();

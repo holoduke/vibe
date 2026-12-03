@@ -1315,7 +1315,7 @@ def _plots():
     for y in (19, 1, -17, -35): put(-32, y, 1)           # the west row, facing east
     for x in (-45, -27, -9, 9): put(x, 38, 0)            # the north row, facing south
     for y in (19, 1, -17, -35): put(32, y, 3)            # the east row, facing west
-    for x in (-27, -9, 9, 27): put(x, -38, 2)            # the south row, facing north
+    for x in (-18, 0, 18): put(x, -38, 2)                # the south row, facing north (three: the rows' end plots reach round the corners - tests/test_residential.cpp)
     for x in (-11, 11): put(x, 28, 2)                    # the two on the green, facing north
 _plots()
 
@@ -1445,9 +1445,9 @@ def site():
         if not LOD: M.TXT.append('house %s %d %d %d %.3f %.3f %.3f %d' % (d, 1 if mir else 0, col, 2 * (PLOTS.index((px, py, r, d, mir, col)) + 1) + (1 if r in (0, 1) else 0), px, 0.0, -py, r))
     with part('p'):
         # the rows' open ends
-        fence(-54, 28, -38.5, 28); fence(38.5, -44, 54, -44); fence(18, 44.5, 18, 60); fence(-36, -60, -36, -44.5); fence(-20, 6, -20, 21.5)
+        fence(-54, 28, -38.5, 28); fence(38.5, -44, 54, -44); fence(18, 44.5, 18, 60); fence(-27, -60, -27, -44.5); fence(-20, 6, -20, 21.5)
     # ---- lamps
-    for (x, y, r) in ((-31, 10, 3), (-31, -26, 3), (31, 10, 1), (31, -26, 1), (-14, 37, 0), (10, 37, 0), (-40, 37, 0), (-14, -37, 2), (14, -37, 2),
+    for (x, y, r) in ((-31, 10, 3), (-31, -26, 3), (31, 10, 1), (31, -26, 1), (-14, 37, 0), (10, 37, 0), (-40, 37, 0), (-9, -37, 2), (9, -37, 2),
                       (-23, -8, 1), (23, -8, 3), (0, 29, 0), (23, 50, 3), (36, 44, 1)):
         with part('p'): street_lamp(x, y, r)
     # ---- the green: a playground, benches, a path across, bins

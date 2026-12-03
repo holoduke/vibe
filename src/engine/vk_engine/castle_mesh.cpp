@@ -227,6 +227,7 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     shop_parts(mesh_parts_now_);                                                                             // (the mart's goods: shop_goods.cpp)
     const size_t n_before_af = mesh_parts_now_.size();
     airfield_parts(mesh_parts_now_);                                                                         // (the airfield's model, while it is in: airfield.cpp)
+    resi_parts(mesh_parts_now_);                                                                             // (Shoreside's houses and streets, what is drawn of them now: residential.cpp)
     quarry_parts(mesh_parts_now_);                                                                           // (the quarry's works, while they are in: quarry.cpp)
     const size_t n_af = mesh_parts_now_.size() - n_before_af;
     const size_t n_before_cars = mesh_parts_now_.size();
@@ -296,6 +297,7 @@ void VulkanEngine::destroy_castle_meshes() {
     shop_destroy();
     garden_destroy();
     airfield_destroy();
+    resi_destroy();
     quarry_destroy();
     objects_destroy();
     scree_destroy();

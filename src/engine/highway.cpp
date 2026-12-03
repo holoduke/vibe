@@ -3,6 +3,7 @@
 #include "engine/terrain.h"
 #include "engine/airfield.h"      // (the airfield's mouth on the coast road: kGateX, kGateZ)
 #include "engine/quarry.h"        // (the quarry's yard: its gate and level - build_quarry_road)
+#include "engine/residential.h"   // (Shoreside's road: where it leaves, its way down, its gate)
 #include "engine/log.h"
 
 #include <glm/glm.hpp>
@@ -481,6 +482,7 @@ float g_ix_len[4] = {};        // the four ramps' lengths (the log)
 int g_ix_line[4] = { -1, -1, -1, -1 };  // ... and their lines (ramp_line)
 int g_tower_road = -1;               // the side road to the tower's car park (tower_road_line)
 int g_hospital_road = -1;            // the side road to the hospital (hospital_road_line)
+int g_shoreside_road = -1;           // the side road down to Shoreside, the residential quarter (shoreside_road_line)
 void build_interchange(size_t ji, glm::vec2 w, float wl);
 void build_quarry_road(float wl);
 
@@ -663,6 +665,49 @@ void build_south_highway(float wl) {
             S.p.push_back(glm::vec3(g3.x, kTowerH + 0.06f, g3.y));
             finish_line(S, kSouthS0 + 25000.0f);
             g_hospital_road = int(g_lines.size());
+            g_lines.push_back(std::move(S));
+        }
+    }
+    // SHORESIDE's road (2026-12-03; engine/residential.h): the same two narrow lanes, from the highway's point
+    // nearest resi::kRoadFrom east off it and down the slope in a long S to the gate of the residential
+    // quarter on the coastal bench (the west end of its north street, entered heading east). Its plan is the
+    // curve through resi::kRoadVia; its surface falls evenly from the highway's edge to the street's asphalt
+    // (some 18 m over 215 m: ~8 %, eased at both ends). VIBE_NO_SHORESIDE=1: none.
+    if (!std::getenv("VIBE_NO_SHORESIDE")) {
+        const glm::vec2 from(resi::kRoadFrom[0], resi::kRoadFrom[1]), gate(resi::kGateX, resi::kGateZ);
+        size_t si = 0; float sd = 1e18f;
+        for (size_t i = 0; i < m; ++i) { const float d = glm::distance(pts[i], from); if (d < sd) { sd = d; si = i; } }
+        if (sd < 80.0f && si > 0 && si + 1 < m) {
+            const glm::vec2 q = pts[si], tg = glm::normalize(pts[si + 1] - pts[si - 1]);
+            glm::vec2 out(-tg.y, tg.x);
+            if (glm::dot(out, gate - q) < 0.0f) out = -out;
+            std::vector<glm::vec2> c;
+            c.push_back(q + out * 7.0f); c.push_back(q + out * 22.0f); c.push_back(q + out * 40.0f);
+            for (const auto& v : resi::kRoadVia) c.push_back(glm::vec2(v[0], v[1]));
+            c.push_back(gate);
+            std::vector<glm::vec2> pl;
+            auto C = [&](long i) { return c[size_t(std::clamp(i, 0L, long(c.size()) - 1))]; };
+            for (long i = 0; i + 1 < long(c.size()); ++i) {
+                const glm::vec2 p0 = C(i - 1), p1 = C(i), p2 = C(i + 1), p3 = C(i + 2);
+                const int n = std::max(1, int(std::ceil(glm::distance(p1, p2) / 4.0f)));
+                for (int k = 0; k < n; ++k) {
+                    const float tt = float(k) / float(n), t2 = tt * tt, t3 = t2 * tt;
+                    pl.push_back(0.5f * ((2.0f * p1) + (-p0 + p2) * tt + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3));
+                }
+            }
+            pl.push_back(gate);
+            std::vector<float> run(pl.size(), 0.0f);
+            for (size_t i = 1; i < pl.size(); ++i) run[i] = run[i - 1] + glm::distance(pl[i], pl[i - 1]);
+            const float total = run.back(), y0 = hs[si] - cross_fall(std::min(7.0f, kVerge)), y1 = resi::kOriginY + resi::kStreetTop;
+            Line S;
+            S.k = 3.0f / kPaved;                         // 6 m of asphalt: two narrow lanes
+            for (size_t i = 0; i < pl.size(); ++i) {
+                const float u = std::clamp((run[i] - 3.0f) / std::max(total - 9.0f, 1.0f), 0.0f, 1.0f);
+                const float f = glm::mix(u, u * u * (3.0f - 2.0f * u), 0.5f);          // (half an even fall, half eased: 1.25 x the mean at its steepest)
+                S.p.push_back(glm::vec3(pl[i].x, glm::mix(y0, y1, f), pl[i].y));
+            }
+            finish_line(S, kSouthS0 + 30000.0f);
+            g_shoreside_road = int(g_lines.size());
             g_lines.push_back(std::move(S));
         }
     }
@@ -1663,6 +1708,7 @@ bool south_highway(float& length, float& lowest, float& highest, float& steepest
 int ramp_line(int r) { return (ready() && r >= 0 && r < 4) ? g_ix_line[r] : -1; }
 int tower_road_line() { return ready() ? g_tower_road : -1; }
 int hospital_road_line() { return ready() ? g_hospital_road : -1; }
+int shoreside_road_line() { return ready() ? g_shoreside_road : -1; }
 int quarry_road_line() { return ready() ? g_quarry_road : -1; }
 bool interchange(float len[4]) {
     if (!ready() || g_ix_len[0] <= 0.0f) return false;

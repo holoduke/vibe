@@ -2471,6 +2471,18 @@ private:
     const std::vector<collision::AABB>& airfield_colliders() const;
     void      airfield_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
     void      airfield_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out, size_t max_n) const;
+    // Shoreside, the residential quarter between the south highway and the coast (vk_engine/residential.cpp;
+    // its place and layout rules: engine/residential.h): houses as instances of five designs, streamed, three levels.
+    struct ResiState;
+    ResiState* resi_ = nullptr;
+    void      resi_init();
+    void      resi_poll();
+    void      resi_parts(std::vector<const CastleMeshGpu*>& out) const;
+    void      resi_destroy();
+    const std::vector<collision::AABB>& resi_colliders() const;
+    void      resi_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
+    bool      resi_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out) const;      // (appends; true if it added any)
+    const std::vector<glm::vec4>& resi_bays(int* drives) const;                         // (where cars stand: the drives first, then the car park)
     // The sandstone quarry west of the castle (vk_engine/quarry.cpp, state/quarry.h; its ground: engine/quarry.h;
     // its lorries: npc/quarry.h): the works streamed in near it, colliders, floodlights, the lorries.
     struct QuarryState;
