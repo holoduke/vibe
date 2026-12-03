@@ -28,10 +28,15 @@
 #include "npc/medic.h"
 #include "npc/npc.h"
 #include "npc/quarry.h"
+#include "server/level.h"
+#include "engine/vk_engine/server_world.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace vibe {
 
@@ -45,6 +50,20 @@ std::string srv_audit();           // server_world.cpp
 bool net_audit_on() { static const bool on = std::getenv("VIBE_LOG_NET") != nullptr; return on; }
 
 void VulkanEngine::net_audit(float dt) {
+    // VIBE_DUMP_LEVEL=<path>: THE LEVEL AS THE SERVER MODULE NEEDS IT, written once the world stands (the road,
+    // the sites, the lights, the booms - server/level.h). `vibe_server <path>` then runs the real station, road,
+    // lights and booms with no window. The file in the repository: assets/world/home.server.level - write it
+    // again when a road, a site, a light or a gate moved.
+    if (static const char* dump = std::getenv("VIBE_DUMP_LEVEL"); dump && npc_ && !npc_->replica()) {
+        static bool done = false;
+        if (!done && frame_number_ > 300 && !srv_world().lights.empty() && !srv_world().gates.empty()) {
+            done = true;
+            const server::Level l = server::level_of(*npc_, srv_world(), rt_.water_level);
+            const bool ok = server::save_level(l, dump);
+            log::infof("[server] the level for the server module %s %s: the course %zu points (%.0f m), %zu sites, %zu junctions, %zu lights, %zu booms",
+                       ok ? "written to" : "COULD NOT BE WRITTEN to", dump, l.road.size(), double(l.road_step) * double(l.road.size()), l.sites.size(), l.junctions.size(), l.lights.size(), l.gates.size());
+        }
+    }
     // VIBE_SHOT_AT_MS=<ms>: the picture at that moment of the SESSION's clock (the host's, as every machine
     // knows it), once this machine hosts somebody or has joined - a host and a client photograph the same
     // moment (build/trshot/lan_pair.sh). The run ends right after.
@@ -59,6 +78,37 @@ void VulkanEngine::net_audit(float dt) {
         }
     }
     if (!net_audit_on()) return;
+    // THE PICTURE'S OWN CHECK, every frame, on a host as on a client (the host's numbers are what a client's
+    // are held against): a car that is somewhere else than its speed allows since the last frame (a JUMP:
+    // more than 3 x speed x dt + 1.5 m), and two cars of which one drives whose middles are within 1.5 m (ONE
+    // IN THE OTHER). Counted per second, said in the "picture" line.
+    static int jumps = 0, inside = 0;
+    static float worst_jump = 0.0f;
+    {
+        struct Was { glm::vec3 pos; uint32_t frame; };
+        static std::vector<Was> was;
+        if (was.size() < npc_views_.size()) was.resize(npc_views_.size(), Was{ glm::vec3(0.0f), 0u });
+        static std::vector<const npc::View*> near_cars;
+        near_cars.clear();
+        const glm::vec3 eye = player_.eye_position();
+        for (size_t i = 0; i < npc_views_.size(); ++i) {
+            const npc::View& v = npc_views_[i];
+            if (v.hidden || v.kind != npc::Kind::Car) continue;
+            Was& w = was[i];
+            if (w.frame + 1 == uint32_t(frame_number_) && dt > 0.0f) {
+                const float d = glm::distance(v.pos, w.pos);
+                if (d > 3.0f * std::abs(v.speed) * dt + 1.5f) { ++jumps; worst_jump = std::max(worst_jump, d); }
+            }
+            w.pos = v.pos; w.frame = uint32_t(frame_number_);
+            if (glm::distance(v.pos, eye) < 400.0f) near_cars.push_back(&v);
+        }
+        for (size_t a = 0; a < near_cars.size(); ++a)
+            for (size_t b = a + 1; b < near_cars.size(); ++b) {
+                const npc::View& x = *near_cars[a]; const npc::View& y = *near_cars[b];
+                if (x.pose != npc::Pose::Drive && y.pose != npc::Pose::Drive) continue;
+                if (glm::distance(x.pos, y.pos) < 1.5f) ++inside;
+            }
+    }
     static float acc = 0.0f;
     static net::Session::Stats last{};
     acc += dt;
@@ -71,6 +121,11 @@ void VulkanEngine::net_audit(float dt) {
                    t, net_->role_name(), net_->players().size() + 1,
                    double(s.tx_bytes - last.tx_bytes) / secs, double(s.tx_packets - last.tx_packets) / secs,
                    double(s.rx_bytes - last.rx_bytes) / secs, double(s.rx_packets - last.rx_packets) / secs, s.dropped_states, s.dropped_events);
+        // (what the sent bytes are: by kind of message, bytes a second)
+        static const char* kKind[16] = { "?", "player", "players", "events", "hello", "world", "cars", "-", "dents", "planes", "ambulances", "lorries", "taxiing", "snapshots", "acks", "join" };
+        std::string by;
+        for (int k = 0; k < 16; ++k) if (s.tx_kind[k] != last.tx_kind[k]) { char b[48]; std::snprintf(b, sizeof(b), " %s %.0f", kKind[k], double(s.tx_kind[k] - last.tx_kind[k]) / secs); by += b; }
+        log::infof("[netaudit] t=%u sent B/s by kind:%s", t, by.c_str());
         last = s;
     }
     if (const std::string r = srv_audit(); !r.empty()) log::infof("[netaudit] t=%u repl %s", t, r.c_str());
@@ -87,6 +142,8 @@ void VulkanEngine::net_audit(float dt) {
             if (listed < 4) { char b[96]; std::snprintf(b, sizeof(b), " #%d (%.1f, %.1f) %.1f m/s", int(v.id), double(v.pos.x), double(v.pos.z), double(v.speed)); first += b; ++listed; }
         }
         log::infof("[netaudit] t=%u views %zu: people %d cars %d driving %d;%s", t, npc_views_.size(), people, cars, driving, first.c_str());
+        log::infof("[netaudit] t=%u picture: %d jumps of a car this second (the worst %.1f m), %d frames x pairs of cars one in the other (within 400 m)", t, jumps, double(worst_jump), inside);
+        jumps = 0; inside = 0; worst_jump = 0.0f;
         int amb = 0, lor = 0;
         if (medic_) amb = int(medic_->units.size());
         if (quarry_) lor = int(quarry_->units.size());

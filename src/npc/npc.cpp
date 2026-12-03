@@ -3225,6 +3225,7 @@ bool World::load_site(const std::string& nav_file, glm::vec3 origin) {
     d_->origin = origin;
     const bool ok = d_->parse(f);
     d_->link_road();
+    if (ok) { source_.sites.clear(); source_.sites.push_back({ nav_file, origin }); }
     return ok;
 }
 bool World::load_site_text(const std::string& text, glm::vec3 origin) {
@@ -3241,6 +3242,7 @@ bool World::add_site(const std::string& nav_file, glm::vec3 origin) {
     d_->origin = origin;
     const bool ok = d_->parse(f, uint8_t(d_->zones.size() + 1));
     d_->origin = keep;
+    if (ok) source_.sites.push_back({ nav_file, origin });
     return ok;
 }
 bool World::add_site_text(const std::string& text, glm::vec3 origin) {
@@ -3255,6 +3257,7 @@ bool World::add_site_text(const std::string& text, glm::vec3 origin) {
 void World::set_eyes(const std::vector<glm::vec3>& at) { d_->eyes = at; d_->eye_dirs.clear(); }
 void World::set_eye_dirs(const std::vector<glm::vec2>& fwd) { d_->eye_dirs = fwd; }
 void World::set_road(Road road) { d_->road = std::move(road); d_->link_road(); }
+const Road& World::road() const { return d_->road; }
 
 void World::populate(uint32_t seed, int traffic) {
     Impl& w = *d_;
@@ -3552,7 +3555,7 @@ std::string World::bus_census() const {
 void World::set_ground(std::function<float(float, float)> height, std::function<bool(float, float)> walkable) { d_->ground_h = std::move(height); d_->ground_ok = std::move(walkable); }
 
 void World::set_run_path(
-std::vector<glm::vec3> pts) { d_->run_path = std::move(pts); d_->run_len = poly_len(d_->run_path); }
+std::vector<glm::vec3> pts) { source_.run = pts; d_->run_path = std::move(pts); d_->run_len = poly_len(d_->run_path); }
 
 bool World::kill(int id) {
     Impl& w = *d_;

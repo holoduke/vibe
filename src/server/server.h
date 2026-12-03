@@ -27,6 +27,7 @@
 #include "npc/quarry.h"
 #include "npc/security.h"
 #include "npc/shark.h"
+#include "npc/taxi.h"
 #include "npc/vehicle_space.h"
 #include "server/replication.h"
 #include "server/views.h"
@@ -68,6 +69,7 @@ class Server {
     void attach(npc::World* w) { npc_ = w; }
     void attach(npc::Medic* m) { medic_ = m; }
     void attach(npc::Quarry* q) { quarry_ = q; }
+    void attach(npc::TaxiSim* t) { taxi_ = t; }
     // The height a car stands on at (x, z) (the flares are laid on it). Without: the incident's own height.
     void set_ground(std::function<float(float, float)> car_ground) { ground_ = std::move(car_ground); }
     // The sea the sharks swim in (none: no sharks).
@@ -100,6 +102,7 @@ class Server {
     void step_npc(float dt);                      // the NPC world alone, in its steps of a tenth (step_roads does this last)
     void step_medic(float dt);                    // the ambulances (dt: theirs - 0 holds them)
     void step_quarry(float dt);                   // the lorries
+    void step_taxi(float dt);                     // the aircraft that taxi on the airfield
     void step_services(float dt);                 // the security centre, the sharks
 
     // ---- OUT ----
@@ -125,6 +128,7 @@ class Server {
     World& w_;
     npc::World*  npc_ = nullptr;
     npc::Medic*  medic_ = nullptr;
+    npc::TaxiSim* taxi_ = nullptr;
     npc::Quarry* quarry_ = nullptr;
     npc::VehicleSpace   space_;
     npc::SecurityCentre security_;

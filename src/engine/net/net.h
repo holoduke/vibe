@@ -113,7 +113,9 @@ public:
     void send_event(Event e);                 // reliable, to everybody else; stamped with the session clock and a sequence number
     std::vector<Event> take_events();         // events whose moment the (delayed) picture has reached
     // Traffic since start(): payload bytes and packets, for bandwidth figures.
-    struct Stats { uint64_t tx_bytes = 0, rx_bytes = 0, tx_packets = 0, rx_packets = 0; uint32_t duplicate_events = 0, dropped_states = 0, dropped_events = 0; };
+    struct Stats { uint64_t tx_bytes = 0, rx_bytes = 0, tx_packets = 0, rx_packets = 0; uint32_t duplicate_events = 0, dropped_states = 0, dropped_events = 0;
+                   uint64_t tx_kind[16]{};      // (bytes sent by kind of message - net.cpp kMsg...: what the traffic is made of, VIBE_LOG_NET)
+    };
     const Stats& stats() const { return stats_; }
     uint32_t render_time_ms() const { return render_t_; }   // the session time remote players are shown at
     // A car this machine simulates, as it is at `now` (the same clock update() is given): sent

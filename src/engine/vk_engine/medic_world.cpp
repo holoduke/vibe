@@ -282,8 +282,8 @@ void VulkanEngine::medic_tick(float dt, float fast) {
         S.send = 0.25f;
         std::vector<uint8_t> m;
         M.serialize(m);
-        // (four a second to a client within 1.5 km of an ambulance, once a second to the others - server_world.cpp)
-        if (!m.empty()) { std::vector<npc::Medic::Unit> us; M.units(us); std::vector<glm::vec3> where; for (const auto& u : us) where.push_back(u.pos); srv_send_fleet(*net_, 0, m, where, 1500.0f); }
+        // (four a second to a client within 600 m of an ambulance, once a second within 2.1 km, every four seconds beyond - server_world.cpp)
+        if (!m.empty()) { std::vector<npc::Medic::Unit> us; M.units(us); std::vector<glm::vec3> where; for (const auto& u : us) where.push_back(u.pos); srv_send_fleet(*net_, 0, m, where, 600.0f); }
     }
     // ---- what was fetched: the body goes (into the ambulance)
     for (const npc::Medic::Done& d : M.take_done()) {

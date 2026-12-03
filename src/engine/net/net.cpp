@@ -105,7 +105,7 @@ struct Session::Impl {
     }
     void send(ENetPeer* p, const void* data, size_t len, bool reliable) {
         if (!p) return;
-        if (stats) { stats->tx_bytes += len; ++stats->tx_packets; }
+        if (stats) { stats->tx_bytes += len; ++stats->tx_packets; if (len) stats->tx_kind[static_cast<const uint8_t*>(data)[0] & 15u] += len; }
         if (!reliable && loss_pct > 0) {
             loss_rng ^= loss_rng << 13; loss_rng ^= loss_rng >> 17; loss_rng ^= loss_rng << 5;
             if (int(loss_rng % 100u) < loss_pct) return;
@@ -754,19 +754,24 @@ void Session::update(double now, const PlayerState& local) {
     }
     car_queue_.clear();
     if (role_ == Role::Host && now >= d_->next_snap) {
-        d_->next_snap = std::max(d_->next_snap + 1.0 / 60.0, now - 1.0 / 60.0);
-        uint8_t buf[sizeof(MsgSnapHdr) + (kMaxPlayers + 1) * sizeof(SnapEntry)];
-        MsgSnapHdr h{ kMsgSnap, uint32_t(local_ms), 0 };
-        size_t off = sizeof(h);
-        auto put = [&](uint32_t pid, uint32_t t, const PlayerState& s) {
-            if (h.n > kMaxPlayers) return;
-            SnapEntry e{ pid, t, pack_state(s) };
-            std::memcpy(buf + off, &e, sizeof(e)); off += sizeof(e); ++h.n;
-        };
-        put(id_, uint32_t(local_ms), local);
-        for (const auto& p : players_) if (!p.buf.snaps.empty()) put(p.id, p.buf.snaps.back().t, p.buf.snaps.back().s);
-        std::memcpy(buf, &h, sizeof(h));
-        d_->send_all(buf, off, false);
+        // (2026-12-03: thirty a second - the rate the clients' own states arrive at; it was sixty, every
+        //  second one a repeat - and to each client WITHOUT its own state, which it threw away: with two
+        //  players 5.7 kB/s became 1.5)
+        d_->next_snap = std::max(d_->next_snap + kSendInterval, now - kSendInterval);
+        for (auto& pi : d_->peers) {
+            uint8_t buf[sizeof(MsgSnapHdr) + (kMaxPlayers + 1) * sizeof(SnapEntry)];
+            MsgSnapHdr h{ kMsgSnap, uint32_t(local_ms), 0 };
+            size_t off = sizeof(h);
+            auto put = [&](uint32_t pid, uint32_t t, const PlayerState& s) {
+                if (h.n > kMaxPlayers) return;
+                SnapEntry e{ pid, t, pack_state(s) };
+                std::memcpy(buf + off, &e, sizeof(e)); off += sizeof(e); ++h.n;
+            };
+            put(id_, uint32_t(local_ms), local);
+            for (const auto& p : players_) if (p.id != pi.id && !p.buf.snaps.empty()) put(p.id, p.buf.snaps.back().t, p.buf.snaps.back().s);
+            std::memcpy(buf, &h, sizeof(h));
+            d_->send(pi.peer, buf, off, false);
+        }
     }
     enet_host_flush(d_->host);
 

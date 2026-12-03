@@ -346,6 +346,7 @@ add_library(vibe_server_core STATIC
     src/server/replication.cpp
     src/server/views.cpp
     src/server/server.cpp
+    src/server/level.cpp
 )
 target_link_libraries(vibe_server_core PUBLIC vibe_core)
 # The server module without a game round it (tools/server/server_main.cpp): no window, no Vulkan, no socket.

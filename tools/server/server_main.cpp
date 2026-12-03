@@ -2,16 +2,21 @@
 // sound, no socket: it links vibe_server_core alone - the proof that the world can be decided in a process
 // of its own, and the place where a backend's transport is to be put in.
 //
-//   vibe_server [seconds=60] [clients=2] [realtime]
+//   vibe_server [level file] [seconds=60] [clients=2] [realtime]
 //
+// WITH A LEVEL FILE (assets/world/home.server.level, written by the game with VIBE_DUMP_LEVEL - server/level.h;
+// run from the game's folder, the nav files are read from assets/): THE GAME'S OWN coast road, service
+// station, pavilion, launch pad, gates' guards, airfield, quarry and quarter with their people, the junction's
+// lights and the seven booms, populated with the game's seed. Each pretended client stands at one of the places.
+// WITHOUT:
 // It builds a SMALL WORLD OF ITS OWN (a ring road, a service station's people and cars, one junction with
 // lights, one gate), steps it twenty times a second and makes every pretended client - each walks its own
 // circle - its packets exactly as the game's host does (ClientRep), takes them in on a Replica and prints
 // once a simulated second what each was told and the bytes. `realtime`: a second takes a second.
-// NOT YET: the game's own level. Where the road runs, the station's nodes, the commuters' routes, the
-// lights and the booms are still put together by the engine at start-up (vk_engine/npc_world.cpp,
-// signals.cpp, gates.cpp from engine/highway.h and the places); until that set-up reads from files that
-// vibe_core can load alone, this program cannot run the real world (docs/ARCHITECTURE.md "The server module").
+// NOT YET IN THE LEVEL FILE (docs/ARCHITECTURE.md "The server module" says what each needs): the commuters'
+// lanes, the open land for the hikers, the ambulances', the lorries' and the aircraft's ways, the security
+// centre's roads, what people hear. They are still put together by the engine at start-up.
+#include "server/level.h"
 #include "server/server.h"
 
 #include <chrono>
@@ -62,17 +67,32 @@ struct Client {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const double seconds = argc > 1 ? std::atof(argv[1]) : 60.0;
-    const int n_clients = argc > 2 ? std::max(1, std::min(std::atoi(argv[2]), 64)) : 2;
-    const bool realtime = argc > 3 && std::strcmp(argv[3], "realtime") == 0;
+    // (a first argument that names a level file: the game's own level - server/level.h)
+    const char* level_path = argc > 1 && std::strstr(argv[1], ".level") ? argv[1] : nullptr;
+    const int a0 = level_path ? 2 : 1;
+    const double seconds = argc > a0 ? std::atof(argv[a0]) : 60.0;
+    const int n_clients = argc > a0 + 1 ? std::max(1, std::min(std::atoi(argv[a0 + 1]), 64)) : 2;
+    const bool realtime = argc > a0 + 2 && std::strcmp(argv[a0 + 2], "realtime") == 0;
 
     npc::World npcw;
+    World w;
+    Server srv(w);
+    std::vector<glm::vec3> spots;          // where the pretended clients are: the station, a junction, a gate ...
+    if (level_path) {
+        Level l; std::string why;
+        if (!load_level(l, level_path)) { std::printf("%s is not a level of this version (write it again: VIBE_DUMP_LEVEL=%s with the game)\n", level_path, level_path); return 1; }
+        if (!build_level(l, npcw, w, &why)) { std::printf("the level could not be built: %s (run from the game's folder)\n", why.c_str()); return 1; }
+        npcw.populate(20261124u);          // (the game's own seed)
+        for (const auto& s : l.sites) spots.push_back(s.second);
+        for (const LightHead& h : l.lights) spots.push_back(h.foot);
+        for (const GateBar& g : l.gates) spots.push_back(g.bar);
+        std::printf("vibe_server: the level %s - the course %.0f m, %zu sites, %zu junctions, %zu lights, %zu booms\n", level_path,
+                    double(l.road_step) * double(l.road.size()), l.sites.size(), l.junctions.size(), l.lights.size(), l.gates.size());
+        if (spots.empty() || w.lights.size() < 2 || w.gates.empty()) { std::printf("the level has no site, lights or gate\n"); return 1; }
+    } else {
     if (!npcw.load_site_text(kSite, glm::vec3(0.0f))) { std::printf("the built-in site did not load\n"); return 1; }
     npcw.set_road(ring_road());
     npcw.populate(7);
-    World w;
-    Server srv(w);
-    srv.attach(&npcw);
     npc::TcJunction J; J.name = "junction"; J.centre = glm::vec2(500.0f, 500.0f); J.n_phase = 2;
     { npc::TcApproach a; a.name = "main"; a.stop = glm::vec2(502.0f, 482.0f); a.dir = glm::vec2(0.0f, 1.0f); a.phase = 0; J.app.push_back(a); }
     { npc::TcApproach a; a.name = "side"; a.stop = glm::vec2(482.0f, 498.0f); a.dir = glm::vec2(1.0f, 0.0f); a.phase = 1; J.app.push_back(a); }
@@ -84,6 +104,8 @@ int main(int argc, char** argv) {
         w.lights.push_back(h);
     }
     { GateBar g; g.name = "gate"; g.g.at = glm::vec2(700.0f, 700.0f); g.g.dir = glm::vec2(0.0f, 1.0f); g.g.check_s = 1.0f; g.bar = glm::vec3(700.0f, 0.0f, 700.0f); g.yaw = 3.14159265f; w.gates.push_back(g); }
+    }
+    srv.attach(&npcw);
 
     std::vector<Client> clients(static_cast<size_t>(n_clients));
     for (int i = 0; i < n_clients; ++i) clients[size_t(i)].id = uint32_t(i + 1);
@@ -102,6 +124,8 @@ int main(int argc, char** argv) {
             Client& c = clients[size_t(i)];
             const float r = 30.0f + 150.0f * float(i), a = float(t) * 0.05f + float(i);
             c.eye = glm::vec3(r * std::cos(a), 1.7f, r * std::sin(a));
+            // (the game's level: each client walks a 30 m circle round its own spot - the station, the pavilion, ...)
+            if (!spots.empty()) c.eye = spots[size_t(i) % spots.size()] + glm::vec3(30.0f * std::cos(a), 1.7f, 30.0f * std::sin(a));
             PlayerIn p; p.id = c.id; p.eye = c.eye; p.on_foot = true; p.feet = c.eye - glm::vec3(0.0f, 1.7f, 0.0f);
             p.look = glm::vec2(-std::sin(a), std::cos(a));
             players.push_back(p);

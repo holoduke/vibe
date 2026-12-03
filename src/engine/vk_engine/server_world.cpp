@@ -108,10 +108,14 @@ void srv_send_fleet(net::Session& net, int fleet, const std::vector<uint8_t>& by
     if (bytes.empty()) return;
     const double now = net.session_ms();
     for (const auto& c : g.clients) {
-        bool near = where.empty();
-        for (const glm::vec3& p : where) near = near || glm::distance(glm::vec2(p.x, p.z), glm::vec2(c.second.x, c.second.z)) < near_r;
+        // (how often: every call to a client who can see one of them - within near_r; once a second within
+        //  3.5 x that, where they are a dot; every four seconds beyond, only so that it knows what they do
+        //  when it comes nearer)
+        float d = where.empty() ? 0.0f : 1e9f;
+        for (const glm::vec3& p : where) d = std::min(d, glm::distance(glm::vec2(p.x, p.z), glm::vec2(c.second.x, c.second.z)));
+        const double every = d < near_r ? 0.0 : d < near_r * 3.5f ? 1000.0 : 4000.0;
         double& last = g.fleet_last[(uint64_t(fleet) << 32) | c.first];
-        if (!near && now - last < 1000.0 && now >= last) continue;
+        if (now - last < every && now >= last) continue;
         last = now;
         if (fleet == 0) net.send_medic(bytes.data(), bytes.size(), c.first);
         else if (fleet == 1) net.send_quarry(bytes.data(), bytes.size(), c.first);

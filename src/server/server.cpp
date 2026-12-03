@@ -24,6 +24,7 @@ void Server::step(float dt, float fast) {
     step_roads(dt, fast);
     step_medic(dt * fast);
     step_quarry(dt * fast);
+    step_taxi(std::min(dt, 0.05f));
     step_services(dt);
 }
 
@@ -127,6 +128,7 @@ void Server::step_npc(float dt) {
 }
 
 void Server::step_medic(float dt) { if (medic_) medic_->update(dt); }
+void Server::step_taxi(float dt) { if (taxi_) taxi_->step(dt); }
 void Server::step_quarry(float dt) { if (quarry_) quarry_->update(dt); }
 
 void Server::step_services(float dt) {

@@ -210,13 +210,14 @@ void VulkanEngine::taxi_tick(float dt) {
     }
 
     // ---- the step (a picture's moment: it stands still)
-    M.step(T.shot_state == 1 ? 0.0f : std::min(dt, 0.05f));
+    srv().attach(&M);                              // (the server module steps them - server::Server::step_taxi)
+    srv().step_taxi(T.shot_state == 1 ? 0.0f : std::min(dt, 0.05f));
     if (authority && role == net::Role::Host && (T.send -= dt) <= 0.0f) {
         T.send = 0.1f;
         std::vector<uint8_t> m;
         M.serialize(m);
-        // (2026-12-03: ten times a second to a client within 2.5 km of one of them, once a second to the others)
-        if (!m.empty()) { std::vector<glm::vec3> where; for (const npc::TaxiPlane& p : M.planes()) where.push_back(p.pos); srv_send_fleet(*net_, 2, m, where, 2500.0f); }
+        // (2026-12-03: ten times a second to a client within 800 m of one of them, once a second within 2.8 km, every four seconds beyond)
+        if (!m.empty()) { std::vector<glm::vec3> where; for (const npc::TaxiPlane& p : M.planes()) where.push_back(p.pos); srv_send_fleet(*net_, 2, m, where, 800.0f); }
     }
     {
         std::istringstream ls(M.take_log());

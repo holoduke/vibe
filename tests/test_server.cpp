@@ -1,6 +1,7 @@
 // The server module (src/server): what goes on the wire and comes back ([net]), who is told what by
 // distance and under a budget ([net]), and the module stepped alone, without a game round it ([server]).
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <vector>
 
+#include "server/level.h"
 #include "server/replication.h"
 #include "server/server.h"
 #include "server/views.h"
@@ -414,4 +416,62 @@ TEST_CASE("a light is told by its junction's name: the order they were set up in
     REQUIRE(J[1].name == "tower");
     CHECK(J[1].phase == 1); CHECK(J[1].stage == 2);
     CHECK(J[0].phase == 0); CHECK(J[0].stage == 1);
+}
+
+// The level's file for the headless server (server/level.h): what the engine wrote is what the server reads.
+TEST_CASE("a level written to its file comes back the same, and its road is the road that was asked", "[server]") {
+    npc::World npcw;
+    REQUIRE(npcw.load_site_text(kSite, glm::vec3(0.0f)));
+    npcw.set_road(ring_road());
+    npcw.set_run_path({ glm::vec3(1.0f, 0.0f, 2.0f), glm::vec3(30.0f, 0.5f, 2.0f) });
+    World w;
+    npc::TcJunction J; J.name = "the tower's"; J.centre = glm::vec2(20.0f, 60.0f); J.n_phase = 2; J.box_r = 9.0f;
+    { npc::TcApproach a; a.name = "side road"; a.stop = glm::vec2(22.0f, 42.0f); a.dir = glm::vec2(0.0f, 1.0f); a.phase = 1; J.app.push_back(a); }
+    w.centre.add(J);
+    { LightHead h; h.junction = 0; h.approach = 0; h.foot = glm::vec3(24.0f, 1.0f, 43.0f); h.bar = glm::vec3(22.5f, 1.0f, 44.0f); h.yaw = 3.14159265f; w.lights.push_back(h); }
+    { GateBar g; g.name = "the car park, in"; g.g.at = glm::vec2(-40.0f, 40.0f); g.g.dir = glm::vec2(0.6f, 0.8f); g.g.check_s = 1.5f; g.g.tailgate = true; g.g.after = 3; g.bar = glm::vec3(-40.0f, 2.0f, 40.0f); g.yaw = 1.0f; w.gates.push_back(g); }
+
+    Level l = level_of(npcw, w, 20.9f);
+    l.sites.push_back({ "assets/some place/site.nav", glm::vec3(5.0f, 6.0f, 7.0f) });       // (a path with a blank in it)
+    REQUIRE(l.road.size() > 100);
+    const char* path = "test_server_level.tmp";
+    REQUIRE(save_level(l, path));
+    Level b;
+    REQUIRE(load_level(b, path));
+    std::remove(path);
+    CHECK(b.water_level == Catch::Approx(20.9f));
+    REQUIRE(b.road.size() == l.road.size());
+    REQUIRE(b.sites.size() == 1);
+    CHECK(b.sites[0].first == "assets/some place/site.nav");
+    CHECK(b.sites[0].second.z == Catch::Approx(7.0f));
+    REQUIRE(b.run.size() == 2);
+    REQUIRE(b.junctions.size() == 1);
+    CHECK(b.junctions[0].name == "the tower's");
+    CHECK(b.junctions[0].box_r == Catch::Approx(9.0f));
+    REQUIRE(b.junctions[0].app.size() == 1);
+    CHECK(b.junctions[0].app[0].name == "side road");
+    CHECK(b.junctions[0].app[0].phase == 1);
+    REQUIRE(b.lights.size() == 1);
+    CHECK(b.lights[0].bar.x == Catch::Approx(22.5f));
+    REQUIRE(b.gates.size() == 1);
+    CHECK(b.gates[0].name == "the car park, in");
+    CHECK(b.gates[0].g.tailgate);
+    CHECK(b.gates[0].g.after == 3);
+    CHECK(b.gates[0].g.dir.y == Catch::Approx(0.8f));
+    // the road from the file: where the ring is, the way it is driven
+    const npc::Road ring = ring_road(), got = level_road(b);
+    CHECK(got.length == Catch::Approx(ring.length).margin(0.5));
+    float worst = 0.0f, worst_dir = 0.0f;
+    for (float s = 0.0f; s < 2000.0f; s += 13.7f) {
+        glm::vec3 p0, p1; glm::vec2 d0, d1;
+        REQUIRE(ring.at(s, p0, d0)); REQUIRE(got.at(s, p1, d1));
+        worst = std::max(worst, glm::distance(p0, p1));
+        worst_dir = std::max(worst_dir, glm::distance(d0, d1));
+    }
+    CHECK(worst < 0.05f);
+    CHECK(worst_dir < 0.03f);
+    // a file cut short is refused
+    { std::FILE* f = std::fopen(path, "wb"); REQUIRE(f); std::fputs("vibe-server-level 1\nwater 20\nroad 3 2.5\n1 2 3\n", f); std::fclose(f); }
+    CHECK_FALSE(load_level(b, path));
+    std::remove(path);
 }

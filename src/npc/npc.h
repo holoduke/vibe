@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -198,6 +199,11 @@ public:
     // a player's back (npc/commute.cpp seen). After set_eyes, the same count.
     void set_eye_dirs(const std::vector<glm::vec2>& fwd);
     void set_road(Road road);
+    // WHAT THIS WORLD WAS PUT TOGETHER FROM: every nav file with its origin in the order given (the first:
+    // load_site) and the soldiers' run - for the level's file the headless server reads (server/level.h).
+    struct Source { std::vector<std::pair<std::string, glm::vec3>> sites; std::vector<glm::vec3> run; };
+    const Source& source() const { return source_; }
+    const Road& road() const;                      // (as set_road gave it)
     // Makes the people and the cars. Call after the site and the road are set.
     // The way the soldiers run, there and back (before populate; empty: none).
     void set_run_path(std::vector<glm::vec3> pts);
@@ -356,6 +362,7 @@ public:
 private:
     struct Impl;
     Impl* d_;
+    Source source_;
 };
 
 }  // namespace vibe::npc
