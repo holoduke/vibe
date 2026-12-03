@@ -187,6 +187,7 @@ struct Car {
     uint32_t gblock = 0;                 // what the guard last kept it from touching (the stuck log)
     // TURNING ROUND (step_drive, npc/turn_round.h): how long it has stood at something that stands for good with no way
     // round; the turn it is making, the strip it turns in, and the way it drives afterwards (planned before it turns)
+    glm::vec3 prog_p{0.0f}; float prog_t = 0.0f;      // (out round a hole: where it last made way, and for how long it has made none)
     float block_t = 0.0f; bool turning = false, turn_rev = false, turn_blocked = false; float turn_adv = 0.0f;
     TurnRound turn; glm::vec2 turn_p{0.0f}, turn_d{0.0f, -1.0f}; float turn_half = 4.0f;
     std::shared_ptr<Path> turn_path; Phase turn_phase = Home; int turn_bay = -1;
@@ -1302,6 +1303,17 @@ struct Commute::Impl {
         // (TURNING ROUND WHEN NO SIDE EVER CLEARS: stood kTurnAfter seconds at what stands for good, no strip free)
         // (... or half way out round a hole and held there: what comes the other way round the same hole is a stream
         //  with no gap - the head of a queue stood nose out for minutes, 25 cars behind it. That is "no side clears" too.)
+        // (Out round a hole it may WANT to move all the while and be refused by the guard - its speed is not nought, it
+        //  makes no way: so there the measure is the way made, a metre and a half in the time.)
+        if (c.passing && c.pass_hole) {
+            if (glm::distance(c.pos, c.prog_p) > 1.5f) { c.prog_p = c.pos; c.prog_t = 0.0f; } else c.prog_t += dt;
+        } else { c.prog_p = c.pos; c.prog_t = 0.0f; }
+        if (space && !c.dead && !P.rev && c.passing && c.pass_hole && c.prog_t > kTurnAfter + float(k % 7)) {
+            c.prog_t = 0.0f; c.prog_p = c.pos;
+            c.near_ = watched(c.pos, kNear);
+            if (begin_turn(c, k, held_at)) return false;
+            { char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d at (%.0f, %.0f), out round a hole and held, cannot turn round here: waits", k, double(c.pos.x), double(c.pos.z)); log << b << '\n'; }
+        }
         if (space && !c.dead && !P.rev && c.v < 0.2f && v_path > 2.5f && (c.passing ? c.pass_hole : held_wreck)) {
             c.block_t += dt;
             if (c.block_t > kTurnAfter + float(k % 7)) {
