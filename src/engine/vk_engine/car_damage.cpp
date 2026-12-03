@@ -416,6 +416,45 @@ void VulkanEngine::car_damage_tick(float dt) {
                 else if (c.slide > 1.2f && (!scrape || c.slide > scrape->slide)) scrape = &c;
             }
             if (auto* C = X.car(J, false)) C->scrape_t -= dt;
+            // THE DRIVEN CAR'S OWN BLOWS (2026-12-03). A car driven by its cage is stopped by the cage's own contacts,
+            // and those tell of no speed: a wall struck at 100 km/h left the body as it was but for the few
+            // centimetres the cage's beams gave. So a blow is also known by what it does - speed lost at more than
+            // 3 g (brakes and tyres give 1), as the sound of it is (jeep.cpp car_tyre_audio): it is dealt where the
+            // body's outline faces what stopped it, at the speed the car went toward it. Not when a contact told
+            // of it, not within 0.3 s of a blow dealt (one crash is several frames; a blow between two cars is
+            // cars_collide's, which sets struck_t), not from below (a landing on the wheels: below).
+            {
+                bool told = false;
+                for (const auto& c : X.contacts) if (c.fresh && (c.closing > 2.0f || c.other_car)) told = true;
+                X.struck_t = told ? 0.3f : X.struck_t - dt;
+                if (X.blow_car == &J && X.struck_t <= 0.0f && dt > 0.0f) {
+                    const glm::vec3 dv = vs.velocity - X.blow_v;
+                    const float lost = glm::length(dv);
+                    if (lost > 1.0f && lost > 30.0f * dt) {
+                        const glm::vec3 from = -dv / lost;                            // (toward what it struck)
+                        const float closing = glm::dot(X.blow_v, from);
+                        const glm::vec3 lf = glm::transpose(glm::mat3(vs.body)) * from;
+                        if (closing > 2.5f && lf.y > -0.6f) {
+                            float hx, z0, z1; J.body_box(hx, z0, z1);
+                            glm::vec3 lp;
+                            if (lf.y > 0.6f) {                                        // (on its roof)
+                                float roof = 1.2f;
+                                for (const auto& b : J.boxes) roof = std::max(roof, b.center.y + b.half_extents.y);
+                                lp = glm::vec3(0.0f, roof, J.hip.z);
+                            } else {
+                                const glm::vec2 d2 = glm::normalize(glm::vec2(lf.x, lf.z));
+                                const float tx = std::abs(d2.x) > 1e-3f ? hx / std::abs(d2.x) : 1e9f;
+                                const float tz = std::abs(d2.y) > 1e-3f ? (d2.y < 0.0f ? -z0 : z1) / std::abs(d2.y) : 1e9f;
+                                const float t = std::min(tx, tz);
+                                lp = glm::vec3(d2.x * t, 0.6f, d2.y * t);
+                            }
+                            X.hit(J, glm::vec3(vs.body * glm::vec4(lp, 1.0f)), from, closing, 0.0f, "struck (known by the speed it lost)");
+                            X.struck_t = 0.3f;
+                        }
+                    }
+                }
+                X.blow_v = vs.velocity; X.blow_car = &J;
+            }
             // A HARD LANDING (2026-12-03, car_damage::landing): after a quarter second in the air, the speed the car
             // meets the ground at - across the ground: a landing down a slope is a soft one - bends the arms of the
             // wheels that take it (they lean in, the car pulls). From 7 m/s: a drop of two metres.
@@ -546,7 +585,7 @@ void VulkanEngine::car_damage_tick(float dt) {
         const auto& M = *C.model;
         C.since_upload += dt;
         const glm::vec3 at(J.st.body[3]);
-        const bool close_by = J.posed && glm::distance(at, eye) < 400.0f;
+        const bool close_by = J.posed && (glm::distance(at, eye) < 400.0f || (&J == jeep_ && J.driving));      // (the driven car always: a test drive may leave the player's body behind - 2026-12-03)
         // (a bonnet whose latch has gone stands up into the wind: past 90 km/h the wind tears it off its
         //  hinges in a second or two - the car simulated here decides, the others are told)
         if (&J == jeep_ && J.posed && !(C.st.lost & (1u << car_damage::kBonnet)) && C.st.loose(car_damage::kBonnet)) {
@@ -748,6 +787,8 @@ void VulkanEngine::car_damage_tick(float dt) {
     if (g_log() && frame_number_ % 300 == 0 && !X.cars.empty()) {
         log::infof("[car damage] cost over 300 frames: %.3f ms a frame in all (meshes %.2f ms over %d writes, %.2f ms each), %d contacts taken as damage, %zu damaged cars",
                    X.ms_tick / 300.0, X.ms_upload, X.n_upload, X.n_upload ? X.ms_upload / X.n_upload : 0.0, X.n_hits, X.cars.size());
+        for (auto& kv : X.cars) { const auto& C = *kv.second; const JeepState& J = *static_cast<const JeepState*>(kv.first);
+            log::infof("[car damage] %s: changes %u, drawn %u, bending %u (%s), pending set %d, shown set %d, %.1f s since a write, %s, posed %d, %.0f m off, %zu marks", J.dir.c_str(), C.changes, C.drawn, C.bending_changes, C.bending.valid() ? "under way" : "none", C.pending_set, C.cur, double(C.since_upload), C.model->bound ? "bound" : "NOT bound", int(J.posed), double(glm::distance(glm::vec3(J.st.body[3]), eye)), C.st.marks.size()); }
         X.ms_tick = X.ms_upload = 0.0; X.n_upload = 0; X.n_hits = 0;
     }
 }

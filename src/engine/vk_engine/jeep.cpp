@@ -4443,6 +4443,7 @@ void VulkanEngine::cars_collide(float dt) {
                 if (cdmg_) {
                     const glm::vec3 p3(T.box.c.x + hit.x, T.J->st.body[3].y + 0.6f, T.box.c.y + hit.y), n3(n.x, 0.0f, n.y);
                     const float closing_t = car_deform::shared_closing(T.mass, A.mass, closing), closing_a = car_deform::shared_closing(A.mass, T.mass, closing);
+                    cdmg_->struck_t = 0.3f;      // (this blow is dealt here: car_damage_tick does not deal the driven car's loss of speed again)
                     if (t_npc) car_npc_impact(T.agent, p3, -n3, closing_t, true);
                     else if (cdmg_->hit(*T.J, p3, -n3, closing_t, 0.0f, "was struck")) if (auto* tc = cdmg_->car(*T.J, false)) tc->placed_dirty = true;
                     // (the striker at the point of its own outline nearest the other)
