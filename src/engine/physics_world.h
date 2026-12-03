@@ -388,6 +388,7 @@ public:
     void     vehicle_teleport(glm::vec3 position, float yaw, float roll = 0.0f);      // (roll: about its own length - tests: dropped on its roof)
     void     vehicle_shift(glm::vec3 delta);
     void     vehicle_impulse(glm::vec3 impulse, glm::vec3 at);
+    void     vehicle_push(glm::vec3 impulse);                                         // ... through its centre of mass: it does not turn or pitch (tests: a car set rolling)
     void     vehicle_angular_impulse(glm::vec3 impulse);              // world (air control)
     void     vehicle_local_impulse(glm::vec3 impulse, glm::vec3 at, float radius);    // the cage-driven car: a blow spread over the points near `at` (else as vehicle_impulse)
     void     vehicle_cage_morph(const std::vector<glm::vec3>& local, float seconds);       // the cage-driven car takes that shape (the car's frame) over `seconds`, given no speed (a blow's dent)

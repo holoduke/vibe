@@ -2461,6 +2461,12 @@ void PhysicsWorld::vehicle_burnout(bool on) {
     }
 }
 
+void PhysicsWorld::vehicle_push(glm::vec3 impulse) {
+    if (!vehicle_exists()) return;
+    if (vehicle_->cage) { vehicle_->cage->impulse(impulse, vehicle_->cage->com()); return; }
+    impl_->system.GetBodyInterface().AddImpulse(vehicle_->body, JPH::Vec3(impulse.x, impulse.y, impulse.z));
+}
+
 void PhysicsWorld::vehicle_impulse(glm::vec3 impulse, glm::vec3 at) {
     if (!vehicle_exists()) return;
     if (vehicle_->cage) { vehicle_->cage->impulse(impulse, at); return; }

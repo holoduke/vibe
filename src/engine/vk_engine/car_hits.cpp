@@ -398,6 +398,7 @@ void VulkanEngine::car_hits_tick(float dt) {
     if (static const char* tr = std::getenv("VIBE_TEST_CAR_RUN"); tr && jeep_ && physics_ && physics_->vehicle_exists()) {
         int at = 0; float kmh = 40.0f;
         std::sscanf(tr, "%d,%f", &at, &kmh);
+        static glm::vec3 run_dir(0.0f), run_from(0.0f); static bool run_keep = false;
         if (int(frame_number_) == at) {
             const auto who = on_foot_nearest();
             bool done = false;
@@ -443,12 +444,22 @@ void VulkanEngine::car_hits_tick(float dt) {
                     from.y += ride + 0.05f;
                     physics_->vehicle_teleport(from, -ang);
                     jeep_->driving = true; jeep_->net_mine = true; jeep_->cam_init = false;      // (at its wheel, feet off the pedals: it rolls on)
-                    physics_->vehicle_impulse(dir * (jeep_->tune.mass * kmh / 3.6f), from);      // (it stood after the teleport)
+                    // (through its centre of mass: given at the ground under it, a third of the push went into pitching it nose down)
+                    physics_->vehicle_push(dir * (jeep_->tune.mass * kmh / 3.6f));      // (it stood after the teleport)
+                    run_dir = dir; run_from = from; run_keep = true;
                     log::infof("[hit] test: the car (%s, %.0f kg) put 12 m from person %d at (%.1f, %.1f, %.1f), driven at him at %.0f km/h", jeep_->dir.c_str(), double(jeep_->tune.mass), who[w].second, v.pos.x, v.pos.y, v.pos.z, double(kmh));
                     done = true;
                 }
             }
             if (!done) log::warnf("[hit] test: nobody on foot with a clear run of 12 m at him (%d on foot; of their runs %d begin too high or low, %d meet something solid, %d cross a step)", int(who.size()), n_far, n_solid, n_step);
+        }
+        // (2026-12-03: it KEEPS that speed up to a metre before him. Without a foot on the pedal the car's own drag and
+        //  its brake took 75 km/h down to 19 within the 12 m, nose down: every run struck at a walking pace.)
+        if (run_keep && jeep_->posed) {
+            const glm::vec3 p(jeep_->st.body[3]);
+            const float gone = glm::dot(p - run_from, run_dir), v = glm::dot(jeep_->st.velocity, run_dir);
+            if (gone > 12.0f - 3.3f || int(frame_number_) - at > 600) run_keep = false;      // (its bumper is a metre from him)
+            else if (v < kmh / 3.6f) physics_->vehicle_push(run_dir * (jeep_->tune.mass * std::min(kmh / 3.6f - v, 2.0f)));
         }
         if (const int f = int(frame_number_) - at; f > 0 && f <= 120 && f % 10 == 0 && jeep_->posed)
             log::infof("[hit] test: the car at (%.1f, %.1f, %.1f), %.1f m/s", jeep_->st.body[3].x, jeep_->st.body[3].y, jeep_->st.body[3].z, double(glm::length(jeep_->st.velocity)));
