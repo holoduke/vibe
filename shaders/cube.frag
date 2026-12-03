@@ -391,6 +391,19 @@ void main() {
             on.y += on.y >= 0.0 ? -ot : ot;
             no = normalize(on);
             bk_ao = bk.b; bk_curv = bk.a;
+            // BLACK BLOTCHES ON A BOULDER SEEN FROM 1 - 3 m (2026-12-03, the owner: "some have artifacts when we
+            // are close by"). The bake's occlusion is 0 in every crack its short rays could not leave, and the
+            // atlas between the charts is (0.33, 0.33, AO 0, curvature 0): both came out as cavity 1 - albedo
+            // x 0.62, then dirt, with the atlas's own normal - near black on a shaded face, in blocks the size
+            // of a bake texel (1 - 2 cm), ragged where the bilinear filter met the empty atlas. A crack out of
+            // doors is dark, not black: the occlusion has a floor, and a texel with neither occlusion nor
+            // curvature (nothing baked there) falls back to the mesh's normal and plain rock.
+            {
+                float bk_ok = smoothstep(0.03, 0.16, bk.b + bk.a);
+                no = normalize(mix(ngo, no, bk_ok));
+                bk_ao = mix(0.75, mix(0.42, 1.0, bk.b), bk_ok);
+                bk_curv = mix(0.5, bk.a, bk_ok);
+            }
             // Grain finer than the bake resolves, close up.
             float gc;
             vec3 fine_n = rock_detail_normal(po, no, seed, fine, 0.0, max(fp * 0.7, 0.0025), gc);
@@ -405,6 +418,11 @@ void main() {
         vec3 nl = no / rscl;
         nl = vec3(nl.x, rtc * nl.y - rts * nl.z, rts * nl.y + rtc * nl.z);
         vec3 Nr = normalize(vec3(rc * nl.x - rsn * nl.z, nl.y, rsn * nl.x + rc * nl.z));
+        // (2026-12-03, black blots on a boulder's shaded face from 1 - 3 m: in a crack the sculpt's baked normal points
+        //  along the crack's wall - up to a right angle off the mesh's face, and past it. The light that reaches a
+        //  shaded face is traced FROM the mesh along that normal (occlusion, bounce): into the stone, so nothing came
+        //  back and the texel was black. The shading normal is kept within ~70 degrees of the mesh's.)
+        { float rnd = dot(Nr, Ng); if (rnd < 0.34) Nr = normalize(Nr + Ng * (0.34 - rnd) * 1.4); }
         // Albedo: the rock set, triplanar by the MESH normal (weights from the
         // detail normal flickered per pixel into streaky static), around a
         // natural grey with large patches of warmer / cooler stone, darker

@@ -441,6 +441,20 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
     //  rock asked for there is not stood (`drop_steep`). Neither changes the random sequence: the
     //  same u() calls are made, so the trees after the rocks stand where they did.)
     bool drop_steep = false;
+    // ROCKS THAT LIE IN THE GROUND (2026-12-03, the owner: "some rocks are really sticking out with many next to
+    // each other. can it be sticking out a little less"). A cluster was 3 - 6 boulders 2.5 - 7 m across within
+    // a rock's width of each other, every one sunk 12 % of its height and tipped by the SAME regional dip (up to
+    // 50 degrees): a row of teeth. Now each rock has its own numbers from a hash of its place (rk_hash - not
+    // from u(): the random sequence, and so every tree after the rocks, stays as it was): 30 - 62 % of it lies
+    // under the ground, a share of the region's tilt between 15 and 70 % (never over 26 degrees), and the
+    // cluster's rule below thins and spreads its members. VIBE_OLD_ROCKS=1: as before.
+    static const bool kOldRocks = std::getenv("VIBE_OLD_ROCKS") != nullptr;
+    bool drop_thin = false;             // (a cluster's member left out: set by the cluster's rule)
+    float rock_sink_k = 1.0f;           // (the cluster's rule: its small members lie deeper)
+    auto rk_hash = [](float x, float z, float k) {
+        const float v = std::sin(x * 12.9898f + z * 78.233f + k * 37.719f) * 43758.5453f;
+        return v - std::floor(v);
+    };
     // (the walls' own threshold - VIBE_CLIFF_SLOPE moves both - and none dropped when the walls are off)
     static const bool kCliffWalls = std::getenv("VIBE_NO_CLIFF_WALLS") == nullptr;
     const float kCliffNy = 1.0f / std::sqrt(1.0f + rockf::cliff_steep_tan() * rockf::cliff_steep_tan());
@@ -452,8 +466,9 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
         int ai = pool[pi];
         float gy = h_at(x, z);
         const float rot = u() * 6.2831853f;
+        if (!kOldRocks && variant < 0) sink = std::min(0.72f, (0.30f + 0.32f * rk_hash(x, z, 1.0f)) * rock_sink_k);
         const float y0 = gy - s * ysq * sink;
-        if (drop_steep) return;
+        if (drop_steep || drop_thin) return;
         VegInstance vi{};
         vi.pos_scale = glm::vec4(x, y0, z, s);
         vi.rot_arch_phase = glm::vec4(rot, float(ai), 0.0f, ysq);
@@ -464,7 +479,8 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
         // Sunk by what the tilt lifts. The limestone pavements' slabs stay level.
         if (pi % 3 != 1) {
             const glm::vec3 F = rockf::structure_at(x, z);
-            const float tilt = std::min(F.y, glm::radians(50.0f));
+            const float tilt = kOldRocks ? std::min(F.y, glm::radians(50.0f))
+                                         : std::min(F.y * (0.15f + 0.55f * rk_hash(x, z, 2.0f)), glm::radians(26.0f));
             vi.rot_arch_phase.x = std::atan2(-std::cos(F.x), std::sin(F.x)) + 0.12f * (rot - 3.1415927f);
             vi.rot_arch_phase.z = tilt;
             vi.pos_scale.y -= 0.35f * s * std::sin(tilt);
@@ -505,7 +521,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
               log::infof("[rock] baked %d at (%.1f, %.1f, %.1f) scale %.2f", arch[size_t(ai)].baked, x, gy, z, s); }
         float he = s * 0.72f;
         cols.push_back({ glm::vec3(x - he, gy - 1.0f, z - he),
-                         glm::vec3(x + he, gy + s * ysq * 1.1f, z + he), 1 });      // (round: the walker meets the stone, not the box)
+                         glm::vec3(x + he, gy + s * ysq * 1.1f * (kOldRocks ? 1.0f : 1.0f - sink), z + he), 1 });      // (round: the walker meets the stone, not the box)
     };
     auto add_rock = [&](float x, float z, float s, float ysq) { add_rock_ex(x, z, s, ysq, -1, 0.12f); };
 
@@ -529,7 +545,24 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
             float ang = rot0 + float(k) * 2.4f + u() * 0.6f;
             float d = (k == 0) ? 0.0f : size * (0.6f + 0.6f * u());
             float s = size * ((k == 0) ? 1.0f : 0.45f + 0.45f * u());
-            add_rock(x + std::cos(ang) * d, z + std::sin(ang) * d, s, 0.6f + 0.5f * u());
+            float ysq = 0.6f + 0.5f * u();
+            if (!kOldRocks) {
+                // (fewer, further apart, more unlike: the main rock and at most three others - every other
+                //  member is left out by its place's hash; the rest stand 0.9 - 1.7 widths of the main rock
+                //  away instead of 0.6 - 1.2, are 0.42 - 1 of what they were, lower, and the small ones lie
+                //  deepest. The same u() calls as before.)
+                const float px = x + std::cos(ang) * d, pz = z + std::sin(ang) * d;
+                drop_thin = k > 0 && (k > 4 || rk_hash(px, pz, 3.0f) < 0.45f);
+                if (k > 0) {
+                    const float m = 0.42f + 0.58f * rk_hash(px, pz, 4.0f);
+                    d *= 1.45f;
+                    s *= m;
+                    rock_sink_k = 1.0f + 0.35f * (1.0f - m);
+                }
+                ysq *= 0.72f + 0.2f * rk_hash(px, pz, 5.0f);
+            }
+            add_rock_ex(x + std::cos(ang) * d, z + std::sin(ang) * d, s, ysq, -1, 0.12f);
+            drop_thin = false; rock_sink_k = 1.0f;
         }
         drop_steep = false;
         ++st.formations;

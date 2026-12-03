@@ -835,3 +835,54 @@ float wt_foam_lace(vec2 p, vec2 flow, float amt, float t, float px) {
     float brk = mix(smoothstep(0.30, 0.70, bn), smoothstep(0.14, 0.44, bn), thick);
     return clamp(min(amt * 1.4, 1.0) * mix(lace, 1.0, 0.12 * thick * thick) * brk, 0.0, 1.0);
 }
+
+// THE OPEN SEA'S FOAM (2026-12-03, the owner: "the waves of the sea are super bright and white ... more
+// like reality, more streaks"). Two patterns for terrain_rm_main_water.glsl's whitecap block:
+//
+// wt_sea_lace: broken foam - veins, holes, clots - whose cell size follows the pixel (two neighbouring
+// octaves cross-faded, never under 0.35 m), so foam reads as LACE at 10 m and at 400 m. (wt_foam_tex
+// goes to its flat mean where a pixel passes 9 cm - about 35 m off at the test window's size - and every
+// whitecap beyond that was a smooth milky smear.)
+float wt_sea_lace_at(vec2 q) {
+    vec2 wp = vec2(noise2(q * 0.7 + 3.1), noise2(q * 0.7 + 11.7)) - 0.5;
+    vec2 g = q + wp * 0.9;
+    float v1 = 1.0 - abs(2.0 * noise2(g * 1.9 + 19.0) - 1.0);
+    float v2 = 1.0 - abs(2.0 * noise2(mat2(0.36, -0.93, 0.93, 0.36) * g * 4.3 + 41.0) - 1.0);
+    float cl = noise2(q * 0.45 + 17.0);
+    return clamp(0.55 * v1 * v1 + 0.30 * v2 * v2 + 0.6 * (cl - 0.5) + 0.08, 0.0, 1.0);
+}
+float wt_sea_lace(vec2 p, float px) {
+    float l = log2(max(px * 14.0, 0.35) / 0.35);
+    float l0 = floor(l), f = l - l0;
+    float s0 = 0.35 * exp2(l0);
+    return mix(wt_sea_lace_at(p / s0), wt_sea_lace_at(p / (2.0 * s0) + 31.7), f);
+}
+// wt_windrows: the foam the wind draws out into long thin lines down the wind (windrows: what breaking
+// crests leave behind is gathered into lanes by the wind's rolls, stretches and dissolves). q = (metres
+// down the wind, metres across it); pxa = the pixel's footprint ACROSS the wind (m). Four sets of lines
+// 2.2, 6, 16 and 44 m apart and 10 - 50 cm wide, each the level line of a noise stretched 40 : 1 along the
+// wind (so a line is thin, long and wanders - not a thresholded band, which gave ribbons metres wide with
+// hard rims), broken along its length. A line thinner than a pixel is drawn a pixel wide and as much
+// fainter (its coverage), so the far sea keeps its streaks instead of losing them or going milky.
+float wt_windrows(vec2 q, float pxa) {
+    q.y += 7.0 * (noise2(q * vec2(0.004, 0.02)) - 0.5) + 1.3 * (noise2(q * vec2(0.03, 0.11) + 4.0) - 0.5);
+    const float kS[4] = float[4](2.2, 6.0, 16.0, 44.0);
+    const float kW[4] = float[4](0.10, 0.18, 0.30, 0.50);
+    float r = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        float S = kS[i], fi = float(i);
+        float w = max(kW[i], pxa * 1.5);                    // the drawn width (m)
+        if (w > 0.25 * S) continue;                         // (lines that would merge: this set is the sea's mean there)
+        vec3  nd = noised(vec2(q.x * 0.11 / S, q.y / S) + fi * 17.3);
+        // (metres from the level line n = 0.5, with a soft rim of half a pixel at least: a band with an edge -
+        //  a peaked profile's long tails lay over the sea as a veil of mist)
+        //  The distance is the noise's own: |n - 0.5| over its slope across the wind - where the noise lies
+        //  flat near 0.5 (every lattice row of a value noise) there is NO line, instead of a blob metres wide.
+        float gy = abs(nd.z);
+        float d = abs(nd.x - 0.5) * S / max(gy, 0.2), e = max(0.15 * w, 0.5 * pxa);
+        float line = (1.0 - smoothstep(0.5 * w - e, 0.5 * w + e, d)) * smoothstep(0.15, 0.45, gy);
+        float along = noise2(vec2(q.x * 0.5 / S, q.y * 0.35 / S) + fi * 5.1 + 9.0);
+        r = max(r, line * (kW[i] / w) * smoothstep(0.30, 0.52, along));
+    }
+    return r;
+}

@@ -1162,12 +1162,32 @@
         // (the reference game: Schlick with F0 = 0.04 through its env BRDF, no cap - the colour of
         //  the water is its in-scatter, added below, not a share of a mix)
         float fres = 0.04 + 0.96 * fv5;
+        // THE ROUGH SEA'S MIRROR (2026-12-03, the owner: "the waves of the sea are super bright and white"). The
+        // sea was shaded as ONE mirror per pixel: Schlick at the pixel's mean normal - near 1 at a grazing view -
+        // times the sky where that one mirrored ray points, which for most of a sea seen from the shore is the
+        // pale haze on the horizon. So every wave back facing away was a sheet of white. A pixel of sea holds
+        // many facets (the cascades' slope variance the mips hide, wt_sea_var, + what lies under the finest
+        // cascade): seen low, the ones in view are those tilted TOWARD the eye, at a far steeper angle than the
+        // mean plane - their Fresnel is much lower and they mirror sky from higher up. The mean Fresnel of a
+        // Gaussian slope field (Bruneton et al. 2010's fit: (1 - cos)^(5 e^(-2.69 s)) / (1 + 22.7 s^1.5), s the
+        // slope's standard deviation), and below the mirrored ray lifted by twice the visible facets' mean
+        // tilt, s^2 / (elevation + 0.8 s). The sun's glint already takes the same variance. VIBE_OLD_SEA_LOOK=1.
+        float wt_sig2 = 0.0;
+        if (wt_seak > 0.01 && SW_ON(262144)) {
+            wt_sig2 = wt_seak * (wt_sea_var + 0.2 * (0.003 + 0.00512 * wt_W));
+            float sg = sqrt(wt_sig2);
+            float fr = 0.02 + 0.98 * pow(oneMinusV, 5.0 * exp(-2.69 * sg)) / (1.0 + 22.7 * sg * sqrt(sg));
+            fres = mix(fres, fr, wt_seak);
+        }
 #else
         float fres = min(0.88, F0 + (1.0 - F0) * fv5);
 #endif
         fres *= 1.0 - 0.85 * clamp(wt_fall_k, 0.0, 1.0);      // (froth is rough: a fall's body mirrors nothing)
 
         vec3 refl = reflect(rd, wnor);
+#ifndef VIBE_WATER
+        if (wt_sig2 > 0.0) refl = normalize(refl + vec3(0.0, 2.0 * wt_sig2 / (clamp(-rd.y, 0.0, 1.0) + 0.8 * sqrt(wt_sig2)), 0.0));      // (THE ROUGH SEA'S MIRROR, above)
+#endif
         // A facet turned away from the eye mirrors a ray that goes DOWN: it meets the water again a
         // little further on (or the near bank), not the sky. It used to be lifted to the horizon
         // (refl.y >= 0.004 below) and so showed the brightest haze of the sky - with the Fresnel
@@ -2162,6 +2182,9 @@
         // Foam is an albedo, lit (the reference: GI + the light in the air at the surface) - the
         // sun on it and the sky.
         vec3 wt_white = scene.sun_color.rgb * scene.sun_color.a * max(sunDirW.y, 0.0) * (0.25 + 0.75 * water_lit) * 0.8 + scene.sky_color.rgb * 0.45;
+        // (2026-12-03: sea foam is not a perfect white sheet - aerated water reflects 55 - 70 % of the light on
+        //  it, old foam less; at albedo 1 it stood twice as bright as the sunlit sand beside it)
+        if (SW_ON(262144)) wt_white *= mix(1.0, 0.60, wt_seak);
 #else
         float fres_eff = fres * mix(0.5, 1.0, water_blend) * wt_edge;      // (wt_edge: the soft water edge)
         vec3 wt_white = vec3(1.0);
@@ -2276,6 +2299,8 @@
                 // the fine lace above is for the thin foam left behind)
                 float brk = 0.6 * tile_noise2(wpos.xz, 0.85, vec2(5.0, 1.0)) + 0.4 * tile_noise2(wpos.xz, 2.6, vec2(9.0, 4.0));
                 float wsolid = smoothstep(0.30, 0.62, wt_surf_foam * (0.45 + 1.1 * brk));
+                // (2026-12-03: frayed and holed by the sea's lace at the pixel's scale - beyond 35 m it was a smooth white blob)
+                if (SW_ON(262144)) wsolid *= smoothstep(0.24, 0.62, wt_sea_lace(wpos.xz, max(t_water, 0.05) * 2.0 * scene.viewport.w) + 0.38 * wsolid * wt_surf_foam);
                 foam_cover = max(foam_cover, 0.95 * max(wsolid, min(band, 1.0) * smoothstep(0.0, 0.45, wt_surf_foam)));
             }
 #else /* VIBE_WATER */
@@ -2291,6 +2316,16 @@
             // (the surf's rising waves: the light comes through the thin back and top of a crest - lighter, greener;
             //  the steep face before it breaks is darker - so a crest reads as a line from the beach)
             if (su_on()) baseTint = baseTint * (1.0 + 1.4 * wt_surf_crest) * (1.0 - 0.5 * wt_surf_face) + vec3(0.010, 0.035, 0.030) * wt_white * wt_surf_crest;
+#endif
+#ifndef VIBE_WATER
+            // (2026-12-03, the open sea: light through the thin top of a wave - a crest standing over the mean
+            //  level, most when seen toward the sun, shows the water's own blue-green a little lighter; the
+            //  troughs stay deep. Subtle: a tenth of the sunlight at most.)
+            if (wt_seak > 0.01 && SW_ON(262144) && ww_fft_on()) {
+                float up_k = smoothstep(0.2, 1.0, (wpos.y - scene.water_params.y) / max(0.3 * scene.water_fft.z + 2.0 * wt_sw_k, 0.12));
+                float thru = 0.35 + 0.65 * pow(clamp(dot(normalize(rd.xz + vec2(1e-5)), normalize(sunDirW.xz + vec2(1e-5))), 0.0, 1.0), 2.0);
+                baseTint += vec3(0.009, 0.052, 0.044) * scene.sun_color.rgb * (scene.sun_color.a * clamp(sunDirW.y * 3.0, 0.0, 1.0) * up_k * thru * wt_seak * (0.4 + 0.6 * water_lit));
+            }
 #endif
             baseTint = mix(baseTint, scene.water_foam_color.rgb * wt_white, foam_cover);
         }
@@ -2422,10 +2457,35 @@
                 float thr = 0.5 + 0.12 * sqrt(-2.0 * log(max(cov * 2.5, 1e-4)));       // (the texture is about normal, mean 0.5, sd 0.12)
                 float far_foam = cov > 1e-4 ? smoothstep(thr, thr + 0.08, tex) * 0.8 : 0.0;
                 fold_foam = max(fold_foam * (1.0 - far_k), far_foam * far_k);
-                // Streaks of foam drawn out along the wind (a gale, Beaufort 7 and up: the foam the
-                // breaking crests leave is pulled into lanes down the wind): a noise stretched 25:1
-                // along the wind, drifting with it, thresholded, from about 12 m/s.
-                {
+                // THE SEA'S WHITE, AS ON A REAL SEA (2026-12-03, the owner: "super bright and white ... more like
+                // reality, more streaks"). What was wrong: (1) the lace was a 2 m noise, so a whitecap was a
+                // smooth pale blob, and any foam pattern finer than that went to its flat mean 35 m off; (2) the
+                // wind's streaks were a noise thresholded into ribbons 1 - 2 m wide with hard rims at 70 % white,
+                // and only from 11 m/s; (3) all of it at albedo 1. Now: whitecaps only where the cascades FOLD
+                // (the steep breaking crests), broken into lace whose cells follow the pixel (wt_sea_lace); far
+                // out the same law of coverage as before, laced; and WINDROWS (wt_windrows): thin lines of old
+                // foam down the wind, several spacings, wandering, broken along their length, from a 3 m/s
+                // breeze up - faint then, plain in a gale. VIBE_OLD_SEA_LOOK=1: as before.
+                if (SW_ON(262144)) {
+                    float pxl  = max(t_water, 0.05) * 2.0 * scene.viewport.w;
+                    float lace = wt_sea_lace(wpos.xz - dr * 0.3, pxl);
+                    float A    = clamp(f4 * (0.6 + 0.8 * tex) * 1.6 * mix(0.55, 1.0, smoothstep(5.0, 10.0, wt_W)), 0.0, 1.0);      // (a breeze breaks few crests)
+                    // (a froth of small bubbles at the rim - a few pixels - so a cap's edge is frayed, not cut out)
+                    float fizz = noise2((wpos.xz - dr * 0.3) / max(pxl * 3.0, 0.05) + 3.7) - 0.5;
+                    fold_foam  = smoothstep(0.70 - 0.55 * A, 1.02 - 0.50 * A, lace + 0.22 * fizz) * smoothstep(0.08, 0.32, A) * 0.92;
+                    far_foam   = cov > 1e-4 ? smoothstep(thr, thr + 0.08, tex) * smoothstep(0.35, 0.65, lace) * 0.7 : 0.0;
+                    fold_foam  = max(fold_foam * (1.0 - far_k), far_foam * far_k);
+                    vec2  wa = scene.water_wind.xy, wc = vec2(-wa.y, wa.x);
+                    vec2  q = vec2(dot(wpos.xz, wa), dot(wpos.xz, wc)) - vec2(dot(dr, wa), dot(dr, wc)) * 0.3;
+                    // (the pixel across the wind: the mean of its size and its grazing stretch - the full stretch
+                    //  widened every line seen across the wind into a veil)
+                    float pxa = sqrt(pxl * (abs(dot(wt_gx, wc)) + abs(dot(wt_gy, wc))));
+                    float rows = wt_windrows(q, pxa);
+                    // (stronger with the wind; dissolving through the lace; more in some patches of sea than others)
+                    float rk = smoothstep(2.5, 10.0, wt_W) * mix(0.62, 0.9, smoothstep(9.0, 20.0, wt_W));
+                    rows *= rk * smoothstep(0.26, 0.58, lace) * (0.55 + 0.45 * smoothstep(0.35, 0.65, tex));
+                    fold_foam = max(fold_foam, rows);
+                } else {
                     vec2  wa = scene.water_wind.xy, wc = vec2(-wa.y, wa.x);
                     vec2  q = vec2(dot(wpos.xz, wa), dot(wpos.xz, wc)) - vec2(dot(dr, wa) * 0.3, 0.0);
                     q.y += 9.0 * (noise2(q * vec2(0.004, 0.02)) - 0.5);      // (lanes wander: seen down the wind, straight ones were ruled vertical lines on the screen)
