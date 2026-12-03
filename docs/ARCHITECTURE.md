@@ -3293,3 +3293,62 @@ Owner: "shooting people sometimes result in people flying 5 meters. unrealistic.
 - Two machines: the `NpcHit` car and blast forms were not run over a network.
 - The fallen being in the space could hold traffic behind a body until the ambulance has been: not watched for jams.
 - The 5 m flight itself was never caught in a run, so no before/after number for it.
+
+## Texture streaming and the optimisation round (2026-12-03)
+
+### Texture streaming
+- **What**: a streamed texture keeps in video memory only the mip levels somebody needs. The rule is `src/engine/tex_stream.h/.cpp`
+  (no Vulkan; tests `tests/test_tex_stream.cpp`, tag `[texstream]`): NEED (a texture is raised to the level its nearest user asks
+  for - `lod_for`: distance, a pixel's angle, the surface's texture repeats per metre `uv_per_m`, the sampler's bias and
+  anisotropy), BUDGET (the resident sum never passes the budget; when everything asked for does not fit EVERY texture gives up
+  the same number of levels - `pressure`), HYSTERESIS (a level is let go only after 6 s of not being needed by a clear margin, or
+  at once to make room; pressure comes down only when the sharper state fits in 85 % of the budget), NO HITCH (two loads at a
+  time; nothing waits).
+- **The GPU side** (`vk_engine/tex_stream_gpu.cpp`, `tex_stream_tick` once a frame after the culls; file reading and uploading
+  `engine/texture.cpp texture_stream_*`): a worker reads the wanted levels out of the packed file (`.vtex`, `engine/tex_pack.h`)
+  into a staging buffer and creates the new image; the upload goes through `gpu_async_submit`; when the GPU is done the slot's
+  descriptor is rewritten (bindings 3 / 4 / 12 are UPDATE_AFTER_BIND, so no wait) and the old image is freed some frames
+  later. The sampler's lowest level is then eased in (a small pool of samplers with a clamped `minLod`, 5 levels a second):
+  no pop. At start-up a streamed texture loads only its tail (levels of 256 texels a side and smaller), so nothing of the big
+  levels is read before somebody needs it.
+- **Which textures**: the fixed slots listed in `by_need_slot` (buildings, rooms, shop, station, vehicles' and people's sets,
+  the wall relief heights) - what a mesh part, a brush or a moving object uses, so a need can be worked out. Pinned whole
+  (not streamed): the ground's material arrays, leaf / bark / plant atlases, the baked pictures, anything nobody tracks.
+  **Rule for a new slot**: add it to `by_need_slot` only when every user of it is a mesh part, a brush or a dynamic prop;
+  a texture sampled by a shader on its own (a full-screen pass, the ground) must stay pinned.
+- **Packed copies**: a texture streams only from a packed file with all its levels. The run-time cache (`engine/tex_cache`)
+  now also keeps plain RGBA8 level files for the maps BC7 is refused for (normal maps under the quality bar, 1024 a side
+  and more), in `cache/tex/` (the folder grew from about 0.7 to 1.3 GB; it is made on the player's machine, a release
+  ships nothing of it). A texture seen for the first time loads whole and streams from the next start.
+- **Settings**: `tex_stream` (on), `tex_stream_budget_mb` (1536; the engine also keeps to what the driver says is free),
+  `tex_stream_bias` (levels coarser everywhere), in the graphics menu.
+- **Hooks**: `VIBE_NO_TEX_STREAM=1` (everything whole, as before), `VIBE_LOG_TEX_STREAM=1` (every load and drop, a summary
+  every few seconds, slow ticks), `VIBE_TEX_STREAM_BUDGET=<MB>`, `VIBE_TEX_STREAM_NO_FADE=1`, `VIBE_TEX_STREAM_TAIL=<px>`,
+  `VIBE_TEST_DOLLY_GROUND=<m>` (the test dolly follows the ground at that height: a drive without a car).
+- **Measured** (RTX-class card, 1280 x 720, coast highway drive past the station to Shoreside, on / off back to back, twice):
+  sampled textures at start 1455 MB against 1975 MB; the 96 streamed textures 469 - 606 MB resident of 976 MB whole
+  (most at Shoreside, inside the houses); the tick 0.1 - 0.25 ms; first frame 21 - 22 s either way (start-up is not the
+  textures' reading). No slow frame of the drive had the streamer in it; the slow frames there are (water sim stalls of
+  about 40 ms, spray, NPC steps) come in both runs and do not fall together with loads.
+
+### The optimisation round: what the reference game does and what we do
+Read from the reference game's shaders (`dev/cd-shaders` notes). Already here before this round: depth pre-pass, the
+occlusion pyramid, GPU culling with indirect draws, the light grid, dynamic resolution, shadow maps drawn in turns, a
+compact G-buffer, the block-compressed ground cache, tree impostors, the radiance cache (one pixel in sixteen traces).
+
+| technique of the reference game | here | state |
+|---|---|---|
+| textures by need under a budget | was: everything whole | **done** (above): about 0.5 GB of video memory |
+| clouds marched at a fraction of the picture | was: every sky pixel | **done**: `cloud_res` 0.5 (a quarter of the rays), sky fill 0.51 -> 0.28 ms with clouds in half the view, 0.34 -> 0.20 ms on a fair day; hook `VIBE_CLOUD_RES=<0.25..1>` |
+| lighting rays at half or quarter rate, joined up by depth | full rate (sun shadow rays have a half-rate path) | not done: the largest gain left (lighting is 3 - 4 ms of a 10 - 16 ms frame at 1280 x 720) but it changes every temporal filter of that pass and conflicts with the denoiser's inputs; a round of its own |
+| shading rate from motion and contrast on the lighting pass | only the ground, by distance and speed (`terrain_vrs`) | not done: the lighting pass stores its histories, light reuse and cache feeds per pixel; at a coarse rate three pixels in four would get none. Every store must first be widened to the block |
+| lighting by tile classes (sky / simple / full) | one shader, early outs | not done: needs the pass split in permutations; gain unknown |
+| async compute for the sims | one queue | not done: the sims are 1 ms together; ordering risk |
+| fog volume cut at the depth behind it | whole volume | not done: the whole fog costs under 0.2 ms |
+| particles in screen tiles | per-particle draws | not done: no measured cost in these views |
+| smaller scene colour copies (R11G11B10) | RGBA16F | not done: alpha carries the sky's coverage; no bandwidth problem measured |
+
+**The frame today** (1280 x 720 rendered 1:1, GPU pass sum): spawn 28 ms (one run, plants 9 ms of it), station 10.0,
+Shoreside street 11.1, forest 16.3; at the default half render scale 5.8 - 8.6 ms. No single pass stands out besides
+the plants (another round's work) and the lighting pass; the station sweep (`VIBE_PROF_SWEEP`) gives bounce light 1.0 ms,
+water 1.1 ms, everything else under 0.4 ms.

@@ -120,6 +120,7 @@ struct RtSettings {
         float cloud_scale    = 1.27f;   // size of the cloud shapes (1 = default)
         float cloud_base_m   = 1397.0f; // altitude of the cloud base
         float cloud_tower_m  = 6984.0f; // how tall the tallest clouds grow above the base
+        float cloud_res      = 0.5f;   // the cloud layer's size against the rendered picture, per side (1 = every pixel marched; 0.5 = a quarter of the rays - clouds are soft, the sky fill filters them up)
         float cloud_softness = 0.07f;  // edge softness (0 = hard, crisp .. 0.6 = smoky)
         float cloud_erosion  = 0.54f;  // how much the fine detail eats into the edges
         // Froxel volumetric fog (RT-shadowed sun shafts).

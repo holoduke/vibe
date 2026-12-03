@@ -332,6 +332,7 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("cloud_base_m", s.rt_.cloud_base_m);
     f("cloud_tower_m", s.rt_.cloud_tower_m);
     f("cloud_softness", s.rt_.cloud_softness);
+    f("cloud_res", s.rt_.cloud_res);
     f("cloud_erosion", s.rt_.cloud_erosion);
     f("day_night_enabled", s.rt_.day_night_enabled);
     f("time_of_day", s.rt_.time_of_day);

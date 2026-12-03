@@ -411,6 +411,7 @@ void VulkanEngine::build_menu_ui() {
             ImGui::SliderFloat("tallest clouds (m)", &rt_.cloud_tower_m, 500.0f, 10000.0f, "%.0f");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("How far the tallest clouds tower above their base. Low = flat sheets, high = thunderheads.");
             ImGui::SliderFloat("edge softness", &rt_.cloud_softness, 0.02f, 0.6f, "%.2f");
+            ImGui::SliderFloat("cloud detail (1 = every pixel)", &rt_.cloud_res, 0.25f, 1.0f, "%.2f");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Low = crisp, hard-edged cumulus. High = soft, smoky edges.");
             ImGui::SliderFloat("edge detail", &rt_.cloud_erosion, 0.0f, 0.8f, "%.2f");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("How much the fine cauliflower detail eats into the cloud edges.");
