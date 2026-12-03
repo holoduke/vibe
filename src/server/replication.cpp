@@ -81,6 +81,9 @@ bool ClientRep::build(const std::vector<Ent>& ents, glm::vec3 eye, uint32_t t_ms
             r = Rec(); r.gen = gen;
             removes_.erase(std::remove(removes_.begin(), removes_.end(), key), removes_.end());
         }
+        // (into a band that is told less often: its state NOW, so that the client knows the band - it shows the
+        //  car further in the past from then on and lets it carry on until the next telling, a second later)
+        const bool slower = r.band < 3 && b > int(r.band);
         r.band = uint8_t(b); r.epoch = epoch_;
         now_active.push_back(key);
         ++stats_.relevant; ++stats_.band[b];
@@ -91,6 +94,7 @@ bool ClientRep::build(const std::vector<Ent>& ents, glm::vec3 eye, uint32_t t_ms
         const double iv = double(interval_ms(R, b));
         bool due_dyn = false, due_slow = false;
         if (need_dyn) { const double age = now_ms - r.dyn_ms; due_dyn = dh != r.dyn_sent ? age >= iv - 30.0 : age >= std::max(iv, double(kResendMs)); }
+        if (need_dyn && slower) due_dyn = true;
         if (need_slow) due_slow = sh != r.slow_sent || now_ms - r.slow_ms >= double(kResendMs);
         if (!due_dyn && !due_slow) continue;
         uint8_t what = uint8_t((due_dyn ? 1 : 0) | (due_slow ? 2 : 0));
@@ -225,7 +229,7 @@ bool Replica::receive(const uint8_t* data, size_t n, std::vector<uint8_t>& ack_o
             if (u.flags & 1) {
                 if (e.n > 0 && e.s[e.n - 1].t >= u.s.t) e.s[e.n - 1] = u.s;       // (the clock began again: a new host)
                 else {
-                    if (e.n == 4) { e.s[0] = e.s[1]; e.s[1] = e.s[2]; e.s[2] = e.s[3]; e.n = 3; }
+                    if (e.n == kSnaps) { for (int k = 1; k < kSnaps; ++k) e.s[k - 1] = e.s[k]; e.n = kSnaps - 1; }
                     e.s[e.n++] = u.s;
                 }
             }
@@ -251,6 +255,10 @@ void Replica::advance(double now_ms) {
         const double want = double(interval_ms(rule(cls_of(key), e.sub), e.band)) + double(kDelayMs - 100);
         if (e.delay <= 0.0) e.delay = want;
         else e.delay += std::clamp(want - e.delay, -0.1 * dt, 0.1 * dt);
+        // (the moment it is shown at is older than the oldest state kept - it came from a band with a long
+        //  delay into one told often, straight: shown from the oldest kept on, once, instead of held and put on
+        //  with every state that arrives)
+        if (e.n == kSnaps && now_ms - e.delay < e.s[0].t) e.delay = std::max(want, now_ms - e.s[0].t);
     }
 }
 
@@ -276,7 +284,11 @@ void Replica::sample(double now_ms, Cls cls, std::vector<Shown>& out) const {
                 // nothing newer (a packet lost): what rolls carries on along its heading for a moment, then it stands
                 put(L);
                 if (L.rolls) {
-                    const float dt = float(std::min(t - L.t, 300.0) * 0.001);
+                    // (2026-12-03: longer while its delay has not yet grown to what its band needs - a car that
+                    //  went from four tellings a second to one is shown 0.4 s in the past for a while and 1.15 s
+                    //  only seconds later; until then every telling came "late", it stood and then was put on)
+                    const double want = double(interval_ms(rule(cls, e.sub), e.band)) + double(kDelayMs - 100);
+                    const float dt = float(std::min(t - L.t, 300.0 + std::max(0.0, want - (e.delay > 0.0 ? e.delay : want))) * 0.001);
                     o.pos += glm::vec3(std::sin(L.yaw), 0.0f, -std::cos(L.yaw)) * (L.speed * dt);
                 }
             } else {
@@ -285,7 +297,10 @@ void Replica::sample(double now_ms, Cls cls, std::vector<Shown>& out) const {
                 const Snap& a = e.s[i - 1];
                 const Snap& b = e.s[i];
                 // (it stood, and this is where it began to move: the way from a to b took one interval, not the time it stood)
-                const double expect = double(interval_ms(rule(cls, e.sub), b.band)) * 1.5 + 50.0;
+                // (2026-12-03: the interval of the band it was told in BEFORE, when that was the longer one - a car
+                //  that came from the far band into the middle one has a second between its two states, not a
+                //  quarter: taken for "it stood" it was held and then put 20 m on in one frame)
+                const double expect = double(std::max(interval_ms(rule(cls, e.sub), a.band), interval_ms(rule(cls, e.sub), b.band))) * 1.5 + 50.0;
                 const double ta = std::max(a.t, b.t - expect);
                 const float gap = float((b.t - ta) * 0.001);
                 const float jump = std::max(8.0f, std::abs(b.speed) * gap * 1.5f + 2.0f);

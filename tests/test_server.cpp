@@ -475,3 +475,34 @@ TEST_CASE("a level written to its file comes back the same, and its road is the 
     CHECK_FALSE(load_level(b, path));
     std::remove(path);
 }
+
+// Round 2, seen with two instances: a car that changed band was held and then put 20 m on in one frame
+// (far -> middle: a second between its two states was taken for "it stood"), and stood between its tellings
+// for seconds after middle -> far (shown 0.4 s in the past while told once a second).
+TEST_CASE("a car that drives past through every band never jumps on the client and never stands", "[net]") {
+    const float v = 22.0f;
+    std::vector<Ent> ents{ car_ent(1, glm::vec3(-800.0f, 0.0f, 30.0f), 1.5707963f, v) };       // east, 30 m off the eye at its nearest
+    Link L;
+    Replica& R = L.rx;
+    float last_x = 0.0f, worst_step = 0.0f, least_step = 1e9f;
+    bool have = false;
+    int stood = 0;
+    for (int ms = 0; ms <= 72000; ms += 10) {
+        const uint32_t t = 1000u + uint32_t(ms);
+        if (ms % 100 == 0) { ents[0].pos.x = -800.0f + v * float(ms) * 0.001f; ents[0].at = ents[0].pos; L.tick(ents, glm::vec3(0.0f), t); }
+        R.advance(double(t));
+        std::vector<Shown> sh; R.sample(double(t), Cls::View, sh);
+        if (sh.empty()) { have = false; continue; }
+        if (have) {
+            const float step = sh[0].pos.x - last_x;
+            INFO("at " << ms << " ms, x " << sh[0].pos.x << ", band " << int(sh[0].band));
+            CHECK(step < 3.0f * v * 0.01f + 1.5f);                // (the picture's own check, net_audit.cpp)
+            worst_step = std::max(worst_step, step); least_step = std::min(least_step, step);
+            if (step < 0.02f) ++stood;
+        }
+        last_x = sh[0].pos.x; have = true;
+    }
+    CHECK(worst_step < 0.6f);                // 22 m/s x 10 ms = 0.22 m a sample; catching up after a change of band may double it
+    CHECK(least_step > -0.05f);              // never backwards
+    CHECK(stood < 130);                      // (only when it first appears, 900 m off: shown at its first state until the moment shown reaches it - 1.15 s)
+}

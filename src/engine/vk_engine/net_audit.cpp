@@ -84,6 +84,7 @@ void VulkanEngine::net_audit(float dt) {
     // IN THE OTHER). Counted per second, said in the "picture" line.
     static int jumps = 0, inside = 0;
     static float worst_jump = 0.0f;
+    static char worst_who[96] = "";
     {
         struct Was { glm::vec3 pos; uint32_t frame; };
         static std::vector<Was> was;
@@ -97,7 +98,10 @@ void VulkanEngine::net_audit(float dt) {
             Was& w = was[i];
             if (w.frame + 1 == uint32_t(frame_number_) && dt > 0.0f) {
                 const float d = glm::distance(v.pos, w.pos);
-                if (d > 3.0f * std::abs(v.speed) * dt + 1.5f) { ++jumps; worst_jump = std::max(worst_jump, d); }
+                if (d > 3.0f * std::abs(v.speed) * dt + 1.5f) {
+                    ++jumps;
+                    if (d > worst_jump) { worst_jump = d; std::snprintf(worst_who, sizeof(worst_who), "car %d, %.0f m from the eye, %.1f m/s, pose %d", int(v.id), double(glm::distance(v.pos, eye)), double(v.speed), int(v.pose)); }
+                }
             }
             w.pos = v.pos; w.frame = uint32_t(frame_number_);
             if (glm::distance(v.pos, eye) < 400.0f) near_cars.push_back(&v);
@@ -142,7 +146,7 @@ void VulkanEngine::net_audit(float dt) {
             if (listed < 4) { char b[96]; std::snprintf(b, sizeof(b), " #%d (%.1f, %.1f) %.1f m/s", int(v.id), double(v.pos.x), double(v.pos.z), double(v.speed)); first += b; ++listed; }
         }
         log::infof("[netaudit] t=%u views %zu: people %d cars %d driving %d;%s", t, npc_views_.size(), people, cars, driving, first.c_str());
-        log::infof("[netaudit] t=%u picture: %d jumps of a car this second (the worst %.1f m), %d frames x pairs of cars one in the other (within 400 m)", t, jumps, double(worst_jump), inside);
+        log::infof("[netaudit] t=%u picture: %d jumps of a car this second (the worst %.1f m: %s), %d frames x pairs of cars one in the other (within 400 m)", t, jumps, double(worst_jump), jumps ? worst_who : "-", inside);
         jumps = 0; inside = 0; worst_jump = 0.0f;
         int amb = 0, lor = 0;
         if (medic_) amb = int(medic_->units.size());

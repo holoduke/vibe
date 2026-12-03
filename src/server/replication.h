@@ -151,11 +151,15 @@ class Replica {
     double newest_ms() const { return newest_; }      // the stamp of the newest packet taken in
 
    private:
+    // (states kept per entity: a car that came from the far band - shown 1.15 s in the past - into the middle
+    //  one is told every 0.3 s while its delay shrinks: five states lie between what is shown and the newest;
+    //  with four kept it stood at the oldest and jumped with every arrival - seen with two instances, round 2)
+    static constexpr int kSnaps = 8;
     struct Snap { double t = 0.0; glm::vec3 pos{0.0f}; float yaw = 0.0f, speed = 0.0f; uint8_t dyn[2] = { 0, 0 }; uint8_t band = 0; bool cut = false, rolls = false; };
     struct Slow { uint8_t b[kSlowMax] = {}; uint8_t n = 0, tick = 0; double t = 0.0; bool have = false; };
     struct E {
         bool live = false;
-        Snap s[4]; int n = 0;             // oldest first
+        Snap s[kSnaps]; int n = 0;        // oldest first
         Slow cur, prev;
         uint8_t band = 0, sub = 0;
         double delay = 0.0;               // ms in the past it is shown at
