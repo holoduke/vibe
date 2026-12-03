@@ -8,6 +8,7 @@
 #include "engine/vk_engine/rock_formations.h"
 
 #include <array>
+#include <future>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -35,6 +36,11 @@ struct VulkanEngine::RockfState {
     std::unordered_map<int, uint32_t> bodies;                             // formation -> PhysicsWorld::add_mesh_instance
     std::unordered_map<int, std::unique_ptr<tricol::Mesh>> walk;          // formation -> its triangles in the world
     std::vector<const tricol::Mesh*> walk_near;                           // those near the player now
+    // The walker's triangles of the formations coming near, made on a worker (rockf_poll); a result of an
+    // older epoch (a slot replaced, the colliders dropped meanwhile) is not taken.
+    struct WalkBatch { uint32_t epoch = 0; std::vector<std::pair<int, std::unique_ptr<tricol::Mesh>>> meshes; };
+    std::future<WalkBatch> walk_job;
+    uint32_t walk_epoch = 0;
     glm::vec3 cols_at{1e9f};
     // The tops picture (rockf_tops_poll): where its window stands, what was in it.
     glm::ivec2 tops_c{INT32_MAX, INT32_MAX};

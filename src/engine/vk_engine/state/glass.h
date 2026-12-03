@@ -6,7 +6,9 @@
 
 #include "engine/vk_engine.h"
 
+#include <future>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace vibe {
@@ -69,6 +71,36 @@ struct VulkanEngine::GlassState {
     std::vector<int> part_of_mesh;              // per Level::meshes entry: -1 not looked at, else index into `parts`
     std::vector<int> glass_meshes;              // the level's glass parts (indices into Level::meshes)
     size_t meshes_seen = 0;
+
+    // LOOKING AT A PART, AHEAD OF TIME (2026-12-03). Finding a part's sheets and the bars on them
+    // is the slow half of glass_adopt (the station's glass: 107 000 triangles of the building tried
+    // against 32 sheets, 30 ms in one frame of the drive past it). It needs nothing but positions:
+    // `gather` copies them on the main thread (the level's lists may grow while a job runs), `prep`
+    // works on the copy - on a worker for a part coming within kPrepReach, on the spot for a part
+    // that is struck before its job is done. glass_adopt then only makes the mesh and takes the
+    // colliders over.
+    static constexpr float kPrepReach = 170.0f;     // a part this near is prepared on a worker ...
+    static constexpr float kNowReach = 45.0f;       // ... and one this near that is still not there, on the spot
+    struct PrepIn {
+        int lmi = -1;
+        std::vector<game::LevelVertex> verts;
+        std::vector<uint32_t> idx;
+        std::vector<glm::vec3> near_tris;       // the building's other triangles inside the part's box, 3 corners each
+    };
+    struct PrepOut {
+        int lmi = -1;
+        size_t n_idx = 0;                       // of the part as it was gathered (the check that it is still that part)
+        std::unique_ptr<Part> part;             // sheets, panes, loose range; null: nothing to draw
+        std::vector<Vertex> verts;
+        std::vector<uint32_t> idx;
+        size_t sheets = 0, rects = 0, tris_seen = 0;
+        double ms = 0.0;
+        bool worker = false;
+    };
+    static PrepIn  gather(const game::Level& world, int lmi);
+    static PrepOut prep(const PrepIn& in);
+    std::future<PrepOut>   prep_job;
+    std::optional<PrepOut> prep_ready;          // a finished job's result, for the glass_adopt that follows at once
 
     // A piece of a broken pane: a flat triangle, thrown, tumbling, falling, then lying still.
     struct Shard {

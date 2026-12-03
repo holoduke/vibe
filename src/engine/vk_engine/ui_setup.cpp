@@ -170,6 +170,10 @@ void VulkanEngine::init_imgui() {
     ii.ImageCount = static_cast<uint32_t>(swapchain_images_.size());
     ii.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;        // (imgui 1.92.4+: the pipeline's fields moved into PipelineInfoMain)
     ii.UseDynamicRendering = true;
+    // (2026-12-03: the backend's vertex and index buffers start at 1 MB each - 52 000 vertices - not at the size
+    //  of the first frame's HUD. Grown in play, a buffer and its memory are freed and allocated again in the
+    //  middle of recording a frame: 8 ms in one frame of the coast drive, the frame a wider HUD first showed.)
+    ii.MinAllocationSize = 1024 * 1024;
     ii.PipelineInfoMain.PipelineRenderingCreateInfo = prci;
     ImGui_ImplVulkan_Init(&ii);
 

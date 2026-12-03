@@ -1,10 +1,12 @@
 #include "engine/cpu_prof.h"
 
+#include "engine/frame_stats.h"
 #include "engine/log.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -20,7 +22,39 @@ std::mutex  g_reg_mutex;
 int         g_frames = 0;
 uint64_t    g_total_frames = 0;
 std::chrono::steady_clock::time_point g_last_end{};
+// VIBE_LOG_FRAME_TIMES=1: the run's slow frames counted (frame_stats.h; the first 600 frames - the
+// world streaming in round the spawn point - are not), every counted frame over 16.7 ms listed with
+// its sections like a hitch, the totals logged every 600 frames and at the end of the run.
+// VIBE_LOG_FRAME_TIMES=<n>, n >= 2: skip the first n frames instead of 600.
+framestats::Stats g_stats;
+std::atomic<bool> g_ignore_frame{false};
+bool frame_times_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("VIBE_LOG_FRAME_TIMES");
+        if (e && std::atoi(e) >= 2) g_stats.skip = uint64_t(std::atoi(e));
+        return e != nullptr;
+    }();
+    return on;
+}
 }  // namespace
+
+void ignore_frame_time() { g_ignore_frame.store(true); }
+
+void report_frame_times() {
+    if (!frame_times_on()) return;
+    std::string w;
+    char b[64];
+    for (int i = 0; i < framestats::Stats::kWorst && g_stats.worst_ms[i] > 0.0; ++i) {
+        std::snprintf(b, sizeof(b), "%s%.1f ms (frame %llu)", i ? ", " : "", g_stats.worst_ms[i],
+                      static_cast<unsigned long long>(g_stats.worst_frame[i]));
+        w += b;
+    }
+    vibe::log::infof("[frame-times] frames %llu..%llu: over 16.7 ms %llu, over 25 ms %llu, over 50 ms %llu, worst %s",
+                      static_cast<unsigned long long>(g_stats.skip + 1), static_cast<unsigned long long>(g_total_frames),
+                      static_cast<unsigned long long>(g_stats.over17), static_cast<unsigned long long>(g_stats.over25),
+                      static_cast<unsigned long long>(g_stats.over50),
+                      w.empty() ? "-" : w.c_str());
+}
 
 Section* section(const char* name) {
     std::lock_guard<std::mutex> lk(g_reg_mutex);
@@ -51,8 +85,16 @@ void end_frame() {
         const double frame_ms = std::chrono::duration<double, std::milli>(now - g_last_end).count();
         // (as in vk_engine.cpp: much longer than the frames around it, not merely over 28 ms)
         static double avg_ms = 16.0;
-        const bool hitch = ++g_total_frames > 30 && frame_ms > std::max(28.0, 1.8 * avg_ms) && frame_ms < 5000.0;
+        bool hitch = ++g_total_frames > 30 && frame_ms > std::max(28.0, 1.8 * avg_ms) && frame_ms < 5000.0;
         avg_ms += (std::min(frame_ms, 200.0) - avg_ms) * 0.03;
+        if (frame_times_on()) {
+            // (a frame that wrote a screenshot to disk is the test's own, not the game's)
+            const bool own = g_ignore_frame.exchange(false);
+            if (!own) g_stats.add(g_total_frames, frame_ms);
+            static int explained = 0;                 // (a scene that runs under 60 fps would list every frame: 300 lines at most)
+            if (!own && g_total_frames > g_stats.skip && frame_ms > 16.7 && explained < 300) { ++explained; hitch = true; }       // (every counted frame that missed 60 Hz is explained)
+            if (g_total_frames % 600 == 0) report_frame_times();
+        }
         g_last_end = now;
         std::string line;
         char hb[96];
@@ -65,7 +107,8 @@ void end_frame() {
             line += hb;
         }
         if (hitch)
-            vibe::log::warnf("[hitch] frame %.1f ms: %s (unaccounted %.1f)", frame_ms,
+            vibe::log::warnf("[hitch] #%llu frame %.1f ms: %s (unaccounted %.1f)",
+                              static_cast<unsigned long long>(g_total_frames), frame_ms,
                               line.empty() ? "no section over 0.5 ms" : line.c_str(),
                               std::max(0.0, frame_ms - covered));
     }

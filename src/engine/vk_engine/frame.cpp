@@ -96,7 +96,7 @@ struct ComposePC {
 
 void VulkanEngine::draw(uint32_t img_index) {
     auto& frame = current_frame();
-    gpu_async_reap(device_, false);     // (uploads and BLAS builds the GPU has finished: their staging freed, their BLAS traceable - mesh.h)
+    { CPU_SCOPE("async-reap"); gpu_async_reap(device_, false); }     // (uploads and BLAS builds the GPU has finished: their staging freed, their BLAS traceable - mesh.h)
     auto dz_t = std::chrono::steady_clock::now();
     auto dz_mark = [&]() {
         auto n = std::chrono::steady_clock::now();
@@ -120,10 +120,11 @@ void VulkanEngine::draw(uint32_t img_index) {
     // - A/B switch for the frames-in-flight path.
     static const bool serial_frames = std::getenv("VIBE_SERIAL_FRAMES") != nullptr;
     if (serial_frames) wait_gpu_frames_idle();
+    { CPU_SCOPE("frame-prep");
     begin_frame_uploads();
     post_fx_prepare();   // (post_fx.cpp: resize, enclosure rays - before anything binds its sets)
     terrain_water_pass_prepare();   // (terrain_water_pass.cpp: the water hit picture's size)
-    water_grid_prepare();   // (water_grid.cpp: the sea grid's depth picture size, this frame's on / off - before anything binds the scene set)
+    water_grid_prepare(); }   // (water_grid.cpp: the sea grid's depth picture size, this frame's on / off - before anything binds the scene set)
     hitch_draw_[0] = dz_mark();
 
     // The frame's camera and every soldier's pose: the TLAS build skins their ray-tracing copies.
@@ -188,7 +189,7 @@ void VulkanEngine::draw(uint32_t img_index) {
                             base + static_cast<uint32_t>(kStageScene) * 2u + 1u);
         gpu_query_recorded_mask_ |= uint64_t{1} << gpu_query_slot;
     }
-    vk_check(vkEndCommandBuffer(frame.command_buffer), "vkEndCommandBuffer");
+    { CPU_SCOPE("rec-end"); vk_check(vkEndCommandBuffer(frame.command_buffer), "vkEndCommandBuffer"); }
 
     // Snapshot for next frame's reprojection.
     prev_view_proj_ = last_view_proj_;
@@ -247,6 +248,8 @@ void VulkanEngine::draw(uint32_t img_index) {
     upload_ring_.in_frame = false;
 
     if (want_screenshot) {
+        CPU_SCOPE("screenshot");
+        cpuprof::ignore_frame_time();
         vk_check(vkWaitForFences(device_, 1, &frame.render_fence, VK_TRUE, UINT64_MAX),
                  "screenshot vkWaitForFences");
         write_ppm(screenshot_path_this_frame, swapchain_extent_.width, swapchain_extent_.height);
@@ -257,7 +260,7 @@ void VulkanEngine::draw(uint32_t img_index) {
     // Session 5 — push the latest HUDLessColor into the FG context's
     // pacer state right before present. The SDK uses this for the next
     // pair of (real, generated) frames.
-    update_fsr3_fg_per_frame_config();
+    { CPU_SCOPE("fg-config"); update_fsr3_fg_per_frame_config(); }
 
     // Route through FSR3 SwapChain proxy fn when active — that path
     // internally paces real + generated frames into the present chain.
@@ -286,12 +289,12 @@ void VulkanEngine::pose_characters_for_frame() {
     current_frame_view_ = compute_frame_view();
     if (flashlight_on_) flash_pos_ = player_eye_drawn_ + flash_off_;   // ride on the interpolated eye (the camera's, except in third person: tps.cpp)
     { CPU_SCOPE("+pose-player"); update_player_body(last_frame_dt_); }
-    mp_pose_avatars(last_frame_dt_);       // the other players (multiplayer)
+    { CPU_SCOPE("+pose-mp"); mp_pose_avatars(last_frame_dt_); }       // the other players (multiplayer)
     { CPU_SCOPE("+pose-npc"); npc_tick(last_frame_dt_); }            // the station's people and the traffic (npc_world.cpp)
-    corpses_update(last_frame_dt_);        // the fallen (ragdoll.cpp)
-    sharks_tick(last_frame_dt_);           // the sharks in the sea (sharks.cpp; after the people: they share the bone palette)
-    blood_update(last_frame_dt_);          // drops, splats, pools, bleeding wounds (npc_hits.cpp; was in npc_tick, which can return early)
-    water_bodies_tick(last_frame_dt_);     // loose things in the water (water_fx.cpp)
+    { CPU_SCOPE("+pose-corpses"); corpses_update(last_frame_dt_); }        // the fallen (ragdoll.cpp)
+    { CPU_SCOPE("+pose-sharks"); sharks_tick(last_frame_dt_); }           // the sharks in the sea (sharks.cpp; after the people: they share the bone palette)
+    { CPU_SCOPE("+pose-blood"); blood_update(last_frame_dt_); }          // drops, splats, pools, bleeding wounds (npc_hits.cpp; was in npc_tick, which can return early)
+    { CPU_SCOPE("+pose-water-bodies"); water_bodies_tick(last_frame_dt_); }     // loose things in the water (water_fx.cpp)
 }
 
 void VulkanEngine::submit_tlas_build(FrameData& frame) {
@@ -1523,6 +1526,7 @@ void VulkanEngine::record_compose_and_ui(FrameData& frame, uint32_t img_index) {
     // samples the texture — the previous frame's bloom mip 0 stays bound,
     // which is fine because compose multiplies by bloom_params.x and the
     // strength slider is the user-facing toggle.
+    { CPU_SCOPE("+cmp-post");       // (bloom, sky, fog, exposure, the post effects: recorded)
     run_bloom_chain(frame.command_buffer);
     prof_mark(frame.command_buffer, "bloom");
     // src stage = COLOR_ATTACHMENT_OUTPUT (NOT the default TOP_OF_PIPE
@@ -1541,6 +1545,7 @@ void VulkanEngine::record_compose_and_ui(FrameData& frame, uint32_t img_index) {
     post_fx_upload(frame.command_buffer);    // the post-effects parameter block exposure.comp writes into
     dispatch_exposure(frame.command_buffer);
     post_fx_run(frame.command_buffer);       // local tone mapping, depth of field, motion blur, glare (post_fx.cpp)
+    }
     vkinit::transition_image_src_stage(
         frame.command_buffer, swapchain_images_[img_index],
         VK_IMAGE_LAYOUT_UNDEFINED,
@@ -1602,7 +1607,9 @@ void VulkanEngine::record_compose_and_ui(FrameData& frame, uint32_t img_index) {
         // shafts and no lens flare from it.
         // ... or behind a cloud: glare, shafts and flare dim with it.
         // (compose.frag looks at the cloud layer in front of the sun itself)
-        const float sun_eye_vis = sun_horizon_visibility(current_frame_view_.eye_pos);
+        float sun_eye_vis_now = 1.0f;
+        { CPU_SCOPE("+cmp-sunvis"); sun_eye_vis_now = sun_horizon_visibility(current_frame_view_.eye_pos); }
+        const float sun_eye_vis = sun_eye_vis_now;
         // (0 when the shafts were already added before the upscaler)
         pc_data.sun_dir   = glm::vec4(sun, sun_->shafts_prepass_ran ? 0.0f : rt_.sun_shaft_intensity * sun_eye_vis);
         // .a scaled by sun_glare_strength so the user can dial down
@@ -1765,7 +1772,7 @@ void VulkanEngine::record_compose_and_ui(FrameData& frame, uint32_t img_index) {
                 }
             }
         }
-        if (dd && !hide_ui_this_frame_) ImGui_ImplVulkan_RenderDrawData(dd, frame.command_buffer);
+        if (dd && !hide_ui_this_frame_) { CPU_SCOPE("+cmp-imgui"); ImGui_ImplVulkan_RenderDrawData(dd, frame.command_buffer); }
         vkCmdEndRendering(frame.command_buffer);
     }
 

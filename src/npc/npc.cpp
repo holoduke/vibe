@@ -293,7 +293,7 @@ struct World::Impl {
         const size_t i = size_t(&a - agents.data());
         if (in_any(a.pos) && i < vs_prev.size() && !in_any(vs_prev[i])) { a.pos.x = vs_prev[i].x; a.pos.z = vs_prev[i].z; a.speed = 0.0f; a.walk_v = 0.0f; }
     }
-    struct ObsAt { glm::vec3 pos{0.0f}; float s = 0.0f, goff = 0.0f; bool near_road = false; };
+    struct ObsAt { glm::vec3 pos{0.0f}; float s = 0.0f, goff = 0.0f; bool near_road = false; float dist = 0.0f; };      // (dist: metres from the road when it was found)
     std::map<uint32_t, ObsAt> obs_at;        // ... and where along the road each was found last
     // Everything on the road, as the traffic sees it (build_things, once a step): metres along
     // the road, metres right of the centre line and speed along it FOR INCREASING s, half its
@@ -1649,10 +1649,16 @@ struct World::Impl {
             ObsAt at; bool have = false;
             if (auto it = obs_at.find(o.id); it != obs_at.end()) { at = it->second; have = true; }
             const float moved = have ? glm::distance(at.pos, o.pos) : 1e9f;
-            if (!have || moved > 60.0f || (at.near_road ? moved > 0.02f : moved > 3.0f)) {
+            // (2026-12-03: one that is AWAY from the road was looked for along all of it again whenever it had moved
+            //  3 m - a lorry in the quarry, an ambulance on another road, an aircraft taxiing: a look along the whole
+            //  course every third step, 5 - 10 ms each, the drive's frames over 16.7 ms. It cannot be within 30 m of
+            //  the road before it has moved its distance less those 30 m (and 10 m for the coarse look): until then
+            //  nothing is looked for. tests/test_npc_obstacles.cpp)
+            const float far_free = std::max(3.0f, at.dist - 40.0f);
+            if (!have || (at.near_road ? moved > 0.02f : moved > far_free)) {
                 float s = 0.0f, g = 0.0f, d = 1e9f;
                 if (!locate(o.pos, have && at.near_road && moved <= 60.0f ? at.s : -1.0f, s, g, d)) continue;
-                at.pos = o.pos; at.s = s; at.goff = g; at.near_road = d < 30.0f;
+                at.pos = o.pos; at.s = s; at.goff = g; at.near_road = d < 30.0f; at.dist = d;
             }
             seen[o.id] = at;
             if (!at.near_road || std::abs(at.goff) > 7.5f + (o.hole ? o.half_w : 0.0f)) continue;

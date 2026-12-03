@@ -58,6 +58,7 @@
 #include "engine/world_sound.h"
 #include "engine/glass_synth.h"
 #include "engine/globe.h"
+#include "engine/jobs.h"
 #include "engine/log.h"
 #include "engine/physics_world.h"
 #include "game/glass_panes.h"
@@ -67,6 +68,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -155,13 +157,88 @@ int VulkanEngine::glass_adopt(int lmi) {
     if (size_t(lmi) >= castle_of_level_mesh_.size() || castle_of_level_mesh_[size_t(lmi)] < 0 || lm.idx.empty()) return -1;
     const double t_begin = glfwGetTime();
 
-    auto P = std::make_unique<GlassState::Part>();
-    P->level_mesh = lmi;
+    // The sheets, the panes and the mesh's data: a worker's result for this part when there is
+    // one (glass_tick), else worked out here and now.
+    GlassState::PrepOut O;
+    if (G.prep_ready && G.prep_ready->lmi == lmi && G.prep_ready->n_idx == lm.idx.size()) O = std::move(*G.prep_ready);
+    else O = GlassState::prep(GlassState::gather(world_, lmi));
+    if (G.prep_ready && G.prep_ready->lmi == lmi) G.prep_ready.reset();
+    if (!O.part) return -1;
+    std::unique_ptr<GlassState::Part> P = std::move(O.part);
     P->gpu = &castle_meshes_[size_t(castle_of_level_mesh_[size_t(lmi)])];
     P->bmin = lm.bmin; P->bmax = lm.bmax; P->tint = lm.tint;
+    const std::vector<Vertex>& verts = O.verts;
+    const std::vector<uint32_t>& idx = O.idx;
+    P->mesh = create_mesh_from_data(device_, allocator_, graphics_queue_, graphics_queue_family_,
+                                    verts.data(), uint32_t(verts.size()), idx.data(), uint32_t(idx.size()));
 
-    const auto pos = [&](uint32_t i) { return lm.verts[i].p; };
-    const std::vector<game::glass::Sheet> found = game::glass::find_sheets(pos, lm.idx.data(), lm.idx.size());
+    // The colliders: a thin box of the level that lies on a sheet and within it is that
+    // sheet's. The physics' copy of it goes (bolts fly through glass); the walker's stays
+    // until a pane is out.
+    int cols = 0, bodies = 0;
+    for (GlassState::Sheet& S : P->sheets) {
+        const glm::vec3 an = glm::abs(S.n);
+        const int k = an.x > 0.98f ? 0 : an.y > 0.98f ? 1 : an.z > 0.98f ? 2 : -1;
+        if (k < 0) continue;
+        const glm::vec3 far_corner = S.origin + S.u * S.size.x + S.v * S.size.y;
+        const glm::vec3 smin = glm::min(S.origin, far_corner), smax = glm::max(S.origin, far_corner);
+        const int k1 = (k + 1) % 3, k2 = (k + 2) % 3;
+        const float sheet_area = S.size.x * S.size.y;
+        for (size_t ai = world_.brushes.size(); ai < world_.aabbs.size(); ++ai) {
+            const collision::AABB& a = world_.aabbs[ai];
+            if (a.max[k] - a.min[k] > 0.5f) continue;
+            if (S.origin[k] < a.min[k] - 0.05f || S.origin[k] > a.max[k] + 0.05f) continue;
+            if (a.min[k1] < smin[k1] - 0.45f || a.max[k1] > smax[k1] + 0.45f || a.min[k2] < smin[k2] - 0.45f || a.max[k2] > smax[k2] + 0.45f) continue;
+            if ((a.max[k1] - a.min[k1]) * (a.max[k2] - a.min[k2]) < 0.5f * sheet_area) continue;
+            S.col = int(ai); S.col_box = a;
+            ++cols;
+            if (physics_ && physics_->remove_static_box(0.5f * (a.min + a.max), 0.5f * (a.max - a.min))) ++bodies;
+            break;
+        }
+    }
+
+    const int index = int(G.parts.size());
+    log::infof("[glass] part %d of the level looked at%s: %zu sheets (%zu rectangles), %zu panes, %u triangles kept whole, %d colliders taken over (%d physics boxes removed), %zu triangles searched for bars, %.1f ms to find them, %.1f ms here",
+               lmi, O.worker ? " (found on a worker)" : "", O.sheets, O.rects, P->panes.size(), P->loose_count / 3, cols, bodies, O.tris_seen, O.ms, (glfwGetTime() - t_begin) * 1000.0);
+    G.parts.push_back(std::move(P));
+    G.part_of_mesh[size_t(lmi)] = index;
+    return index;
+}
+
+// The positions a part's sheets and bars are found from, copied (main thread).
+VulkanEngine::GlassState::PrepIn VulkanEngine::GlassState::gather(const game::Level& world, int lmi) {
+    PrepIn in;
+    in.lmi = lmi;
+    const game::LevelMesh& lm = world.meshes[size_t(lmi)];
+    in.verts = lm.verts;
+    in.idx = lm.idx;
+    const glm::vec3 lo = lm.bmin - glm::vec3(0.3f), hi = lm.bmax + glm::vec3(0.3f);
+    for (size_t mi = 0; mi < world.meshes.size(); ++mi) {
+        const game::LevelMesh& o = world.meshes[mi];
+        if (o.tex_albedo == -3 || o.idx.empty()) continue;
+        if (o.bmax.x < lo.x || o.bmin.x > hi.x || o.bmax.y < lo.y || o.bmin.y > hi.y || o.bmax.z < lo.z || o.bmin.z > hi.z) continue;
+        for (size_t t = 0; t + 2 < o.idx.size(); t += 3) {
+            const glm::vec3 a = o.verts[o.idx[t]].p, b = o.verts[o.idx[t + 1]].p, c = o.verts[o.idx[t + 2]].p;
+            if (std::max({ a.x, b.x, c.x }) < lo.x || std::min({ a.x, b.x, c.x }) > hi.x ||
+                std::max({ a.z, b.z, c.z }) < lo.z || std::min({ a.z, b.z, c.z }) > hi.z ||
+                std::max({ a.y, b.y, c.y }) < lo.y || std::min({ a.y, b.y, c.y }) > hi.y) continue;
+            in.near_tris.insert(in.near_tris.end(), { a, b, c });
+        }
+    }
+    return in;
+}
+
+// The sheets, the bars on them, the panes and the mesh's data, from the copy (any thread).
+VulkanEngine::GlassState::PrepOut VulkanEngine::GlassState::prep(const PrepIn& in) {
+    const auto t0 = std::chrono::steady_clock::now();
+    PrepOut O;
+    O.lmi = in.lmi;
+    O.n_idx = in.idx.size();
+    auto P = std::make_unique<Part>();
+    P->level_mesh = in.lmi;
+
+    const auto pos = [&](uint32_t i) { return in.verts[i].p; };
+    const std::vector<game::glass::Sheet> found = game::glass::find_sheets(pos, in.idx.data(), in.idx.size());
 
     // The bars on the sheets: the flat, narrow faces of the building's other parts.
     std::vector<size_t> rects;
@@ -169,26 +246,18 @@ int VulkanEngine::glass_adopt(int lmi) {
     std::vector<game::glass::Bars> bars(found.size());
     size_t tris_seen = 0;
     if (!rects.empty()) {
-        const glm::vec3 lo = lm.bmin - glm::vec3(0.3f), hi = lm.bmax + glm::vec3(0.3f);
-        for (size_t mi = 0; mi < world_.meshes.size(); ++mi) {
-            const game::LevelMesh& o = world_.meshes[mi];
-            if (o.tex_albedo == -3 || o.idx.empty()) continue;
-            if (o.bmax.x < lo.x || o.bmin.x > hi.x || o.bmax.y < lo.y || o.bmin.y > hi.y || o.bmax.z < lo.z || o.bmin.z > hi.z) continue;
-            for (size_t t = 0; t + 2 < o.idx.size(); t += 3) {
-                const glm::vec3 a = o.verts[o.idx[t]].p, b = o.verts[o.idx[t + 1]].p, c = o.verts[o.idx[t + 2]].p;
-                if (std::max({ a.x, b.x, c.x }) < lo.x || std::min({ a.x, b.x, c.x }) > hi.x ||
-                    std::max({ a.z, b.z, c.z }) < lo.z || std::min({ a.z, b.z, c.z }) > hi.z ||
-                    std::max({ a.y, b.y, c.y }) < lo.y || std::min({ a.y, b.y, c.y }) > hi.y) continue;
-                ++tris_seen;
-                for (size_t ri : rects) bars[ri].add(found[ri], a, b, c);
-            }
+        for (size_t t = 0; t + 2 < in.near_tris.size(); t += 3) {
+            ++tris_seen;
+            for (size_t ri : rects) bars[ri].add(found[ri], in.near_tris[t], in.near_tris[t + 1], in.near_tris[t + 2]);
         }
     }
+    O.sheets = found.size(); O.rects = rects.size(); O.tris_seen = tris_seen;
 
     // The panes, and the mesh: a rectangle a pane (uv = metres from its lower left corner),
     // then what cannot break as it was.
-    std::vector<Vertex> verts;
-    std::vector<uint32_t> idx;
+    std::vector<Vertex>& verts = O.verts;
+    std::vector<uint32_t>& idx = O.idx;
+    const PrepIn& lm = in;
     for (size_t ri : rects) {
         const game::glass::Sheet& f = found[ri];
         GlassState::Sheet S;
@@ -225,41 +294,9 @@ int VulkanEngine::glass_adopt(int lmi) {
             }
     }
     P->loose_count = uint32_t(idx.size()) - P->loose_first;
-    if (verts.empty()) return -1;
-    P->mesh = create_mesh_from_data(device_, allocator_, graphics_queue_, graphics_queue_family_,
-                                    verts.data(), uint32_t(verts.size()), idx.data(), uint32_t(idx.size()));
-
-    // The colliders: a thin box of the level that lies on a sheet and within it is that
-    // sheet's. The physics' copy of it goes (bolts fly through glass); the walker's stays
-    // until a pane is out.
-    int cols = 0, bodies = 0;
-    for (GlassState::Sheet& S : P->sheets) {
-        const glm::vec3 an = glm::abs(S.n);
-        const int k = an.x > 0.98f ? 0 : an.y > 0.98f ? 1 : an.z > 0.98f ? 2 : -1;
-        if (k < 0) continue;
-        const glm::vec3 far_corner = S.origin + S.u * S.size.x + S.v * S.size.y;
-        const glm::vec3 smin = glm::min(S.origin, far_corner), smax = glm::max(S.origin, far_corner);
-        const int k1 = (k + 1) % 3, k2 = (k + 2) % 3;
-        const float sheet_area = S.size.x * S.size.y;
-        for (size_t ai = world_.brushes.size(); ai < world_.aabbs.size(); ++ai) {
-            const collision::AABB& a = world_.aabbs[ai];
-            if (a.max[k] - a.min[k] > 0.5f) continue;
-            if (S.origin[k] < a.min[k] - 0.05f || S.origin[k] > a.max[k] + 0.05f) continue;
-            if (a.min[k1] < smin[k1] - 0.45f || a.max[k1] > smax[k1] + 0.45f || a.min[k2] < smin[k2] - 0.45f || a.max[k2] > smax[k2] + 0.45f) continue;
-            if ((a.max[k1] - a.min[k1]) * (a.max[k2] - a.min[k2]) < 0.5f * sheet_area) continue;
-            S.col = int(ai); S.col_box = a;
-            ++cols;
-            if (physics_ && physics_->remove_static_box(0.5f * (a.min + a.max), 0.5f * (a.max - a.min))) ++bodies;
-            break;
-        }
-    }
-
-    const int index = int(G.parts.size());
-    log::infof("[glass] part %d of the level looked at: %zu sheets (%zu rectangles), %zu panes, %u triangles kept whole, %d colliders taken over (%d physics boxes removed), %zu triangles searched for bars, %.1f ms",
-               lmi, found.size(), rects.size(), P->panes.size(), P->loose_count / 3, cols, bodies, tris_seen, (glfwGetTime() - t_begin) * 1000.0);
-    G.parts.push_back(std::move(P));
-    G.part_of_mesh[size_t(lmi)] = index;
-    return index;
+    O.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (!verts.empty()) O.part = std::move(P);
+    return O;
 }
 
 // ------------------------------------------------------------------ hits
@@ -516,10 +553,36 @@ void VulkanEngine::glass_tick(float dt) {
         G.scan_in = 0.5f;
         const glm::vec3 eye = player_.eye_position();
         glass_adopt(-1);
+        // (a part coming near is prepared on a worker, the nearest first, one at a time - found
+        //  170 m out it is there seconds before anything of the player's can touch it; a part that
+        //  is this near and still not there - the player was put down beside it - is done here)
+        if (G.part_of_mesh.size() < world_.meshes.size()) G.part_of_mesh.resize(world_.meshes.size(), -1);
+        static const bool kNoJob = std::getenv("VIBE_GLASS_PREP_OLD") != nullptr;     // (the old way: looked at on the main thread, 90 m out)
+        int next = -1; float next_d = kNoJob ? 0.0f : GlassState::kPrepReach;
         for (int lmi : G.glass_meshes) {
+            if (G.part_of_mesh[size_t(lmi)] != -1) continue;
             const game::LevelMesh& lm = world_.meshes[size_t(lmi)];
-            if (glm::distance(glm::clamp(eye, lm.bmin, lm.bmax), eye) < 90.0f) glass_adopt(lmi);
+            const float d = glm::distance(glm::clamp(eye, lm.bmin, lm.bmax), eye);
+            if (d < (kNoJob ? 90.0f : GlassState::kNowReach)) glass_adopt(lmi);
+            else if (d < next_d) { next_d = d; next = lmi; }
         }
+        if (next >= 0 && !G.prep_job.valid()) {
+            G.prep_job = std::async(std::launch::async, [in = GlassState::gather(world_, next)]() {
+                jobs::Background bg;
+                GlassState::PrepOut o = GlassState::prep(in);
+                o.worker = true;
+                return o;
+            });
+        }
+    }
+    if (G.prep_job.valid() && G.prep_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        G.prep_ready = G.prep_job.get();
+        const int lmi = G.prep_ready->lmi;
+        if (size_t(lmi) < world_.meshes.size() && size_t(lmi) < G.part_of_mesh.size() && G.part_of_mesh[size_t(lmi)] == -1 &&
+            world_.meshes[size_t(lmi)].tex_albedo == -3)
+            glass_adopt(lmi);
+        G.prep_ready.reset();
+        G.scan_in = 0.0f;                   // (the next part waiting, at once)
     }
 
     for (auto& P : G.parts) {

@@ -22,6 +22,8 @@ struct Section {
 
 Section* section(const char* name);          // find or register (thread-safe)
 void     end_frame();                        // main thread, once per frame
+void     ignore_frame_time();                 // this frame is not counted by VIBE_LOG_FRAME_TIMES (it wrote a screenshot)
+void     report_frame_times();                // VIBE_LOG_FRAME_TIMES=1: the slow-frame counts so far (cpu_prof.cpp)
 // Averages of the last completed window, for the HUD / log. ms per frame.
 float    last_ms(const char* name);
 

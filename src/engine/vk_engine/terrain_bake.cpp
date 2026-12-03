@@ -595,6 +595,12 @@ void VulkanEngine::update_terrain_bake(VkCommandBuffer cmd) {
 
     static const bool kLog = std::getenv("VIBE_LOG_TERRAIN_BAKE") != nullptr;
     if (kLog && crater_texels > 0) log::infof("[terrain-bake] crater: %u texels drawn again round it", crater_texels);
+    if (kLog && S.texels_frame > 150000u) {          // (a heavy frame for the GPU: what was drawn)
+        uint32_t per[TerrainBakeState::kLevels] = {};
+        for (const auto& r : rects) per[r.level] += r.sc.extent.width * r.sc.extent.height;
+        log::infof("[terrain-bake] frame %llu: %u texels in %zu rectangles (by level: %u %u %u %u %u %u %u %u %u %u), levels read from %d",
+                   static_cast<unsigned long long>(frame_number_), S.texels_frame, rects.size(), per[0], per[1], per[2], per[3], per[4], per[5], per[6], per[7], per[8], per[9], S.lmin);
+    }
     if (kLog && (S.ready != was_ready || (frame_number_ % 60) == 0))
         log::infof("[terrain-bake] %u texels drawn this frame in %zu rectangles; %s (level 0 for ground nearer than %.2f m)",
                    S.texels_frame, rects.size(), S.ready ? "all levels whole" : "filling", double(S.t0));

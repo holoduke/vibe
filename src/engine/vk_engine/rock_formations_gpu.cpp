@@ -42,6 +42,7 @@ constexpr float kOut[3] = { 66.0f, 195.0f, 1000.0f };    // ... and kept to this
 constexpr uint32_t kIdleFrames = 900;                    // an unused level is given back after this
 constexpr float kBodyReach = 70.0f;                      // formations this near the player stand in the physics world
 constexpr float kWalkReach = 14.0f;                      // ... and this near, the walker's triangles
+constexpr float kWalkAhead = 48.0f;                      // ... which are made on a worker from this far out
 
 // A LEVEL'S COARSER FORMS ARE MADE BEFORE IT IS (2026-12-01). make_mesh_part hashes the level's
 // mesh and reads - the first time ever: makes - its levels of detail: 25 ms for a big rock, up
@@ -306,6 +307,7 @@ void VulkanEngine::rockf_poll() {
             R.level[size_t(key)] = -1;
             if (auto b = R.bodies.find(key); b != R.bodies.end()) { if (b->second && physics_) physics_->remove_mesh_instance(b->second); R.bodies.erase(b); }
             R.walk.erase(key);
+            ++R.walk_epoch;                                    // (a job under way may hold this slot's old rock: its result is not taken)
             R.cols_at = glm::vec3(1e9f);                       // (the walker's list is made again below, this frame)
             R.force_draw = true;
         }
@@ -445,10 +447,23 @@ void VulkanEngine::rockf_poll() {
     bool pending = false;
     constexpr uint32_t kNoBody = UINT32_MAX;     // (a piece whose physics shape failed for good: not asked again every frame)
     for (const auto& kv : R.bodies) if (kv.second == 0) { pending = true; break; }
+    // (the walker's triangles made ahead on a worker have come in: taken, and the near list made again)
+    if (R.walk_job.valid() && R.walk_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        RockfState::WalkBatch wb = R.walk_job.get();
+        if (wb.epoch == R.walk_epoch)
+            for (auto& km : wb.meshes) if (R.walk.find(km.first) == R.walk.end()) R.walk.emplace(km.first, std::move(km.second));
+        pending = true;
+    }
     if (pending || glm::distance(glm::vec2(pp.x, pp.z), glm::vec2(R.cols_at.x, R.cols_at.z)) > 4.0f) {
         CPU_SCOPE("+rockf-cols");
         R.cols_at = pp;
         R.walk_near.clear();
+        // (2026-12-03: a formation's triangles were made when the player came within kWalkReach of it - every
+        //  one of a group in the same frame, 12 ms on the drive. Now those within kWalkAhead are made on a
+        //  worker, long before the walker can touch them; one that is within kWalkReach and still not there
+        //  - the player was put down among the rocks - is made on the spot as before.)
+        static const bool walk_old = std::getenv("VIBE_ROCK_WALK_OLD") != nullptr;
+        std::vector<std::pair<int, rockf::Inst>> ahead;
         for (size_t i = 0; i < I.size(); ++i) {
             const rockf::Inst& in = I[i];
             const float dx = std::max(std::max(in.lo.x - pp.x, pp.x - in.hi.x), 0.0f), dz = std::max(std::max(in.lo.z - pp.z, pp.z - in.hi.z), 0.0f);
@@ -477,9 +492,24 @@ void VulkanEngine::rockf_poll() {
                     rockf::collision_mesh(in, *w->second);
                 }
                 R.walk_near.push_back(w->second.get());
-            } else if (w != R.walk.end() && d > 2.0f * kWalkReach) {
+            } else if (w == R.walk.end() && d < kWalkAhead && !walk_old) {
+                ahead.push_back({ key, in });
+            } else if (w != R.walk.end() && d > (walk_old ? 2.0f * kWalkReach : kWalkAhead + 16.0f)) {
                 R.walk.erase(w);
             }
+        }
+        if (!ahead.empty() && !R.walk_job.valid()) {
+            R.walk_job = std::async(std::launch::async, [ahead = std::move(ahead), epoch = R.walk_epoch]() {
+                jobs::Background bg;
+                RockfState::WalkBatch wb;
+                wb.epoch = epoch;
+                for (const auto& ki : ahead) {
+                    auto m = std::make_unique<tricol::Mesh>();
+                    rockf::collision_mesh(ki.second, *m);
+                    wb.meshes.push_back({ ki.first, std::move(m) });
+                }
+                return wb;
+            });
         }
     }
 }
@@ -619,6 +649,7 @@ void VulkanEngine::rockf_drop_colliders() {
     if (physics_) for (const auto& kv : R.bodies) if (kv.second) physics_->remove_mesh_instance(kv.second);
     R.bodies.clear();
     R.walk.clear();
+    ++R.walk_epoch;
     R.walk_near.clear();
     R.cols_at = glm::vec3(1e9f);
 }

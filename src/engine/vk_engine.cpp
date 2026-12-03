@@ -665,7 +665,7 @@ void VulkanEngine::run(const RunOptions& opts) {
         { CPU_SCOPE("up-simulate"); loop_simulate(in, frame_dt); }
         { CPU_SCOPE("up-jeep-after"); jeep_after_sim(frame_dt); }
         { CPU_SCOPE("up-net"); jeep_net_send(frame_dt); }           // (multiplayer: the cars simulated here, as they are now)
-        pilot_net_send(frame_dt);          // (... and the aircraft flown here: pilot.cpp)
+        { CPU_SCOPE("up-pilot-net"); pilot_net_send(frame_dt); }          // (... and the aircraft flown here: pilot.cpp)
 
         { CPU_SCOPE("up-upkeep"); loop_upkeep(in, frame_dt); }
         hz_ms[0] = hz_mark(hz_t);
@@ -676,7 +676,7 @@ void VulkanEngine::run(const RunOptions& opts) {
         // (In a multiplayer session with others the world is shared and does not stop for one player's menu.)
         const bool world_runs = state_ == State::Playing || (net_ && !net_->players().empty());
         const float sim_dt = world_runs ? frame_dt : 0.0f;
-        if (audio_) audio_->set_paused(!world_runs);
+        { CPU_SCOPE("audio-pause"); if (audio_) audio_->set_paused(!world_runs); }
         // Aircraft and bombs keep real time at any frame rate (several small
         // steps on a slow frame instead of slowing down): in multiplayer the
         // same airstrike must land at the same moment for everybody.
@@ -690,12 +690,12 @@ void VulkanEngine::run(const RunOptions& opts) {
                 if (rem <= 1e-5f) break;
             }
         }
-        pilot_after(frame_dt);             // (pilot.cpp: the view from the aircraft as it is after this frame's steps, the cockpit placed)
+        { CPU_SCOPE("pilot-after"); pilot_after(frame_dt); }             // (pilot.cpp: the view from the aircraft as it is after this frame's steps, the cockpit placed)
         { CPU_SCOPE("water-fx"); tick_water_fx(sim_dt); }
         { CPU_SCOPE("aa"); tick_aa(sim_dt); }
-        globe_update();
+        { CPU_SCOPE("globe"); globe_update(); }
         { CPU_SCOPE("rocket"); tick_rocket(sim_dt); }
-        maybe_autosave_settings(frame_dt);
+        { CPU_SCOPE("autosave"); maybe_autosave_settings(frame_dt); }
         hz_ms[1] = hz_mark(hz_t);
 
         // ImGui frame begins regardless; we just don't fill it when playing.
@@ -760,6 +760,7 @@ void VulkanEngine::run(const RunOptions& opts) {
             // here, then `continue` the loop without touching the
             // half-prepared frame state.
             {
+                CPU_SCOPE("swapchain-gate");
                 // VIBE_TEST_FG_TEARDOWN="<off_frame>[:<on_frame>]": the frame-generation switch
                 // turned off at that frame as the menu does (full proxy teardown to a plain
                 // swapchain), and on again at on_frame (proxy created again).
@@ -835,21 +836,28 @@ void VulkanEngine::run(const RunOptions& opts) {
             hz_ms[2] = hz_mark(hz_t);
             sl_marker(1);   // PCL simulation end
             auto& frame = current_frame();
-            VIBE_VK_CHECK(vkWaitForFences(device_, 1, &frame.render_fence,
-                                           VK_TRUE, UINT64_MAX),
-                           "vkWaitForFences");
+            {   // (the wait for the GPU to finish the frame that used this slot two frames ago: long
+                //  when the GPU was handed more than a frame's work - uploads, BLAS builds, a compile)
+                CPU_SCOPE("fence-wait");
+                VIBE_VK_CHECK(vkWaitForFences(device_, 1, &frame.render_fence,
+                                               VK_TRUE, UINT64_MAX),
+                               "vkWaitForFences");
+            }
             hz_ms[3] = hz_mark(hz_t);
             // GPU watchdog: this slot's previous-iteration GPU work is
             // now finished (we just waited on its fence) so its
             // timestamps are safe to read non-blocking. Internally
             // logs a WARN at >1500 ms (Windows TDR is ~2 s).
+            { CPU_SCOPE("gpu-times");
             read_gpu_timestamps_for_slot(frame_number_ % kFrameOverlap);
-            prof_read_slot(frame_number_ % kFrameOverlap);
+            prof_read_slot(frame_number_ % kFrameOverlap); }
 
             uint32_t img_index = 0;
-            VkResult acq = acquire_next_image(UINT64_MAX,
+            VkResult acq;
+            { CPU_SCOPE("acquire");
+            acq = acquire_next_image(UINT64_MAX,
                                               frame.swapchain_semaphore,
-                                              VK_NULL_HANDLE, &img_index);
+                                              VK_NULL_HANDLE, &img_index); }
             if (acq == VK_ERROR_OUT_OF_DATE_KHR) { resize_requested_ = true; continue; }
             if (acq != VK_SUCCESS && acq != VK_SUBOPTIMAL_KHR) {
                 VIBE_VK_CHECK(acq, "vkAcquireNextImageKHR");
@@ -867,6 +875,7 @@ void VulkanEngine::run(const RunOptions& opts) {
 
             ++frame_number_;
             cpuprof::end_frame();
+            CPU_SCOPE("loop-tail");       // (what follows belongs to the next frame's time: logs, the quality steps)
             anim_time_ = static_cast<float>(std::fmod(glfwGetTime(), 3600.0));
             // VIBE_TEST_ANIM_TIME=<seconds>: the animation clock stands still at that time (water,
             // wind, clouds the same in every capture: pictures of two builds can be compared).
@@ -993,6 +1002,7 @@ void VulkanEngine::run(const RunOptions& opts) {
         TerminateProcess(GetCurrentProcess(), 3);
     }).detach();
     if (device_ && !device_lost_) vkDeviceWaitIdle(device_);
+    cpuprof::report_frame_times();      // (VIBE_LOG_FRAME_TIMES=1: the run's slow-frame counts)
     g_exit_stage.store("mp_shutdown");
     mp_shutdown();
     g_exit_stage.store("after run (main)");
