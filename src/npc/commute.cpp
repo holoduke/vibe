@@ -2,6 +2,7 @@
 #include "npc/commute.h"
 #include "npc/turn_round.h"
 #include "npc/hazard.h"
+#include "npc/manoeuvre.h"
 #include "npc/traffic_centre.h"
 #include "npc/car_kinds.h"
 #include "npc/vehicle_space.h"
@@ -204,6 +205,13 @@ struct Car {
     float block_t = 0.0f; bool turning = false, turn_rev = false, turn_blocked = false; float turn_adv = 0.0f;
     TurnRound turn; glm::vec2 turn_p{0.0f}, turn_d{0.0f, -1.0f}; float turn_half = 4.0f;
     std::shared_ptr<Path> turn_path; Phase turn_phase = Home; int turn_bay = -1;
+    // A PLANNED MANOEUVRE (npc/manoeuvre.h; step_man): the plan it drives, the plan it waits for, what it is for (round
+    // what stands, a turn in the road, back onto its way), where on its way (or on the way after the turn) it ends,
+    // the proven way's key, when it asks next, how often it found no way
+    ManFollow man; int man_ticket = 0; uint8_t man_kind = 0, man_again = 0; float man_goal_s = 0.0f; uint64_t man_key = 0;
+    float man_look = 0.0f, man_held = 0.0f; int man_fail = 0; bool man_rev = false, man_blocked = false, man_brake = false, man_said = false;
+    float stuck_look = 0.0f; uint8_t stuck_said = 0;
+    glm::vec3 still_p{0.0f}; float still_t = 0.0f;      // (where it last made two metres, and how long ago)
     float p_side = 0.0f;                 // on foot: metres right of his walk, going round a vehicle in his way (walk_on_clear)
     float backed = 0.0f;                 // metres it has backed up to let somebody on foot by (reset once it drives on)
     bool off_logged = false, wrong_logged = false; float wrong_t = 0.0f;
@@ -243,7 +251,7 @@ struct Commute::Impl {
     bool settled = false;                 // (the first step in a space: what populate put on top of something goes home)
     uint32_t key_of(const Car& c) const { return vs_key(VSys::Commute, uint32_t(&c - cars.data())); }
     VBox box_of(const Car& c) const {
-        const bool rev = c.path && c.path->rev;
+        const bool rev = (c.path && c.path->rev && !c.man.on && !c.turning) || (c.man.on && c.man_rev) || (c.turning && c.turn_rev);
         return vs_box(key_of(c), c.pos, c.yaw, kCarKind[car_kind(c.look)].half_l * kVsBodyL, kCarKind[car_kind(c.look)].half_w * kVsBodyW, rev ? -c.v : c.v,
                       (c.phase == ToWork || c.phase == ToHome || c.phase == BackOut) && !c.dead ? uint8_t(0) : kVsParked);
     }
@@ -821,6 +829,8 @@ struct Commute::Impl {
         if (count_trip) ++n_trips;
     }
     void start_path(Car& c, std::shared_ptr<Path> P, float s = 0.0f) {
+        if (man) { if (c.man_ticket) man->cancel(c.man_ticket); if (c.man.on) man->show(key_of(c), nullptr); }
+        c.man_ticket = 0; c.man.end(); c.man_again = 0; c.man_rev = false; c.man_fail = 0; c.still_t = 0.0f;
         c.path = std::move(P); c.s = s; c.ev = 0; c.committed = false; c.stand = 0.0f; c.off_logged = c.wrong_logged = false; c.wrong_t = 0.0f;
         c.boxed = false; c.round_said = false; c.back_left = 0.0f; c.back_fail = false; c.pass_fail = 0;
         while (c.ev < c.path->ev.size() && c.path->ev[c.ev].s_conf < s) ++c.ev;
@@ -1049,6 +1059,19 @@ struct Commute::Impl {
         ban_lane = -1;
         if (!np || np->pts.size() < 2) return false;
         c.turn_path = np; c.turn_phase = ph; c.turn_bay = bay;
+        // (2026-12-03, the planner: seen, the turn is a PLAN - from where it stands, round the cars before and behind
+        //  it, onto the lane that leads back; several moves by its own turning circle. No room: no turn, it waits.)
+        if (plans() && c.near_) {
+            bool no_goal = false;
+            if (!ask_plan(c, k, *np, 5.0f, kManTurn, 0, &no_goal)) { c.turn_path.reset(); return false; }
+            c.passing = false; c.v = 0.0f;
+            if (!c.turn_said) {
+                c.turn_said = true; ++n_turned;
+                char b[240]; std::snprintf(b, sizeof(b), "[commute] car %d turns round at (%.0f, %.0f): no way past what stands at (%.0f, %.0f) - %s (%.0f m); it plans its turn", k, double(c.pos.x), double(c.pos.z), double(held_at.x), double(held_at.z), what, double(np->len));
+                log << b << '\n';
+            }
+            return true;
+        }
         c.turn_p = 0.5f * (xz(op) + xz(on)); c.turn_d = d; c.turn_half = half;
         c.turning = true; c.turn_rev = false; c.turn_blocked = false; c.turn_adv = 0.0f; c.passing = false; c.v = 0.0f;
         c.turn.begin(yaw_of(-d), -1);
@@ -1132,6 +1155,290 @@ struct Commute::Impl {
         }
         c.turn_blocked = !ok; c.turn_adv = glm::distance(xz(c.pos), xz(g_pos));
     }
+    // ------------------------------------------------------------ A PLANNED MANOEUVRE (2026-12-03; npc/manoeuvre.h)
+    // The way round what stands, the turn in the road and the way back onto its route are PLANS: a path the car can
+    // really drive - by its own turning circle, forward and backward, clear of everything that stands - from where it
+    // is to a pose on its route beyond the thing (a car that turns off at a junction: on the road it turns into), or
+    // onto the lane that leads back. The planner is the one all vehicle systems share (World's); a plan is asked for
+    // (ask_plan), comes a few ticks later (the budget), is driven by step_man with the car's own bicycle model, and
+    // THE GUARD keeps the last word at every step. No plan: the old rule (the sideways distance) is not used any
+    // more - the place counts toward "the road is closed here", and the queue turns round.
+    // VIBE_NO_PLAN=1: as before the planner. VIBE_LOG_PLAN=1: every plan asked, found, driven, given up.
+    Manoeuvre* man = nullptr; PlanLand land;
+    static inline const bool kNoPlan = std::getenv("VIBE_NO_PLAN") != nullptr;
+    enum : uint8_t { kManRound = 1, kManTurn = 2, kManFree = 3 };
+    bool plans() const { return man && space && !kNoPlan; }
+    CarGeom geom_of(const Car& c) const {
+        CarGeom g; g.wheelbase = kWheelbase; g.max_steer = kMaxSteer;
+        g.hl = kCarKind[car_kind(c.look)].half_l * kVsBodyL; g.hw = kCarKind[car_kind(c.look)].half_w * kVsBodyW;
+        return g;
+    }
+    // The square of ground a plan is made on: every lane near as asphalt (3.7 m each side of its line: its own
+    // width and the lane beside it), 1.6 m of verge, the grass out to where a car may go to get round a hole
+    // (npc/hazard.h kOffRoad) - nothing beyond; then the land (what stands, slopes, water) and everything that
+    // stands in the one space of all vehicles.
+    static constexpr uint64_t kWideKey = 0x8000000000000000ull;      // (a place's name with this bit: the WIDE square was tried there - look_round)
+    std::shared_ptr<PlanGrid> paint(const Car& c, glm::vec2 a, glm::vec2 b, bool wide) const {
+        auto G = std::make_shared<PlanGrid>();
+        const glm::vec2 mid = 0.5f * (a + b);
+        const float half = std::clamp(0.5f * glm::distance(a, b) + 20.0f, 26.0f, 46.0f);
+        G->reset(mid, half, 0.4f, kSurfNoGo);
+        const float reach = half + kOffRoad + 11.0f;
+        for (const Lane& L : lanes) {
+            glm::vec2 wide_at(1e9f);
+            for (size_t i = 0; i + 1 < L.p.size(); ++i) {
+                const glm::vec3& p = L.p[i];
+                if (std::abs(p.x - mid.x) > reach || std::abs(p.z - mid.y) > reach || std::abs(p.y - c.pos.y) > 3.0f) continue;
+                G->lay_disc(xz(p), kOffRoad - 1.9f, kSurfGrass);
+                // (and rough ground as far again: a crater that takes the whole road and both verges is passed over the
+                //  field beside it, where the land lets a car drive at all - paint_land: no steep bank, no water, nothing that stands)
+                if (wide && glm::distance(xz(p), wide_at) > 6.0f) { wide_at = xz(p); G->lay_disc(wide_at, kOffRoad + 11.0f, kSurfRough); }
+                const glm::vec2 q0 = xz(p), q1 = xz(L.p[i + 1]);
+                const int n = std::max(1, int(std::ceil(glm::distance(q0, q1) / 1.2f)));
+                for (int j = 0; j < n; ++j) {
+                    const glm::vec2 q = glm::mix(q0, q1, float(j) / float(n));
+                    G->lay_disc(q, 5.3f, kSurfVerge);
+                    G->lay_disc(q, 3.7f, kSurfRoad);
+                }
+            }
+        }
+        PlanLand L = land;
+        if (!L.boxes && !L.solid && solid) L.solid = solid;
+        paint_land(*G, L, c.pos.y);
+        G->block_space(*space, key_of(c), c.pos.y);
+        // (the holes as the commuters are told them - out to the foot of the rim; the same ones the space has, where it has them)
+        for (const Body& b : bodies) {
+            if (!b.hole || std::abs(b.p.x - mid.x) > half + 8.0f || std::abs(b.p.z - mid.y) > half + 8.0f || std::abs(b.p.y - c.pos.y) > 3.0f) continue;
+            G->cost_disc(xz(b.p), std::max(b.hl, b.hw) * 1.5f, kSurfRough);
+            G->block_box(xz(b.p), 0.0f, b.hl, b.hw);
+        }
+        const CarGeom g = geom_of(c);
+        G->free_box(xz(c.pos), c.yaw, g.hl + 0.2f, g.hw + 0.1f);
+        G->finish();
+        return G;
+    }
+    // Asks for a way from where the car stands to a pose on `to` - its own path, or the path it drives after a turn -
+    // at least `from_s` along it (the first place there that is free). False: no square may be painted this tick
+    // (ask again), or there is no free place to come out at (`no_goal`).
+    bool ask_plan(Car& c, int k, const Path& to, float from_s, uint8_t kind, uint64_t key, bool* no_goal = nullptr) {
+        if (no_goal) *no_goal = false;
+        if (!plans() || !man->may_build()) return false;
+        const CarGeom g = geom_of(c);
+        const glm::vec3 far_p = path_at(to, std::min(from_s + 14.0f, to.len));
+        const auto t0 = std::chrono::steady_clock::now();
+        auto G = paint(c, xz(c.pos), xz(far_p), (key & kWideKey) != 0);
+        const double paint_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        man->painted(paint_ms);
+        // VIBE_DUMP_PLAN=1: the first squares painted for a way round, as letters in the log (# no-go, . asphalt, : verge, , grass, ~ rough)
+        static const bool kDump = std::getenv("VIBE_DUMP_PLAN") != nullptr; static int dumped = 0;
+        if (kDump && kind == kManRound && dumped < 3) {
+            ++dumped;
+            char b[160]; std::snprintf(b, sizeof(b), "[plan] the square of commuter %d round (%.1f, %.1f), half %.1f m, 0.8 m a letter (x to the right, z down):", k, double(G->centre().x), double(G->centre().y), double(G->half())); log << b << '\n';
+            for (int z = 0; z < G->n(); z += 2) {
+                std::string row;
+                for (int x = 0; x < G->n(); x += 2) {
+                    const uint8_t s = G->cell(x, z);
+                    const glm::vec2 q = G->cell_at(x, z);
+                    row += glm::distance(q, xz(c.pos)) < 0.9f ? 'C' : s == kSurfNoGo ? '#' : s <= kSurfRoad ? '.' : s <= kSurfVerge ? ':' : s <= kSurfGrass ? ',' : '~';
+                }
+                log << "[plan] " << row << '\n';
+            }
+        }
+        for (float more : { 0.0f, 4.0f, 9.0f, 15.0f, 23.0f, 33.0f }) {
+            const float s = from_s + more;
+            if (s > to.len - 1.0f) break;
+            glm::vec2 d; const glm::vec3 p = path_at(to, s, &d);
+            if (std::abs(p.y - c.pos.y) > 3.0f) continue;
+            const CarPose goal{ xz(p), yaw_of(d) };
+            if (!G->free(goal, g, 0.25f)) continue;
+            PlanRequest rq; rq.car = g; rq.start = CarPose{ xz(c.pos), c.yaw }; rq.goal = goal; rq.max_nodes = 16000;
+            c.man_ticket = man->ask(G, rq); c.man_kind = kind; c.man_goal_s = s; c.man_key = key;
+            if (man->logging()) {
+                char b[240]; std::snprintf(b, sizeof(b), "[plan] commuter %d at (%.1f, %.1f) asks a way %s to (%.1f, %.1f), %.0f m on: ticket %d (the square painted in %.2f ms)", k, double(c.pos.x), double(c.pos.z),
+                                           kind == kManTurn ? "round in the road" : kind == kManFree ? "back onto its route" : "round what stands", double(p.x), double(p.z), double(glm::distance(xz(p), xz(c.pos))), c.man_ticket, paint_ms);
+                man->say(b);
+            }
+            return true;
+        }
+        if (no_goal) *no_goal = true;
+        return false;
+    }
+    int n_planned = 0, n_plan_fail = 0, n_plan_end = 0;
+    // Does something come along the way that ends at `p` heading `dir` - within `range` behind p, in that lane?
+    bool coming(glm::vec2 p, glm::vec2 dir, float range, uint32_t self) const {
+        std::vector<const VBox*> at;
+        space->around(p - dir * (range * 0.5f), range * 0.5f + 4.0f, at);
+        for (const VBox* v : at) {
+            if (v->key == self || (v->flags & (kVsPerson | kVsParked)) || vs_sys(v->key) == VSys::None) continue;
+            const glm::vec2 r = p - v->c;
+            const float a = glm::dot(r, dir), l = std::abs(glm::dot(r, glm::vec2(-dir.y, dir.x)));
+            if (a > -2.0f && a < range && l < 2.6f && glm::dot(v->vel, dir) > 1.5f && a < glm::dot(v->vel, dir) * 6.0f + 12.0f) return true;
+        }
+        return false;
+    }
+    // A plan has come (or a proven one is taken from `join`): the car drives it from now. False: it is not where
+    // the plan begins any more (it was moved up meanwhile) - asked again.
+    bool begin_man(Car& c, int k, std::shared_ptr<const Plan> pl, int join, bool proven) {
+        const PlanPt& q = pl->pts[size_t(join)];
+        if (glm::distance(q.mid, xz(c.pos)) > 1.0f || std::abs(wrap_pi(q.yaw - c.yaw)) > 0.35f) { c.man_look = 0.5f; return false; }
+        const glm::vec2 f = fwd_of(c.yaw); c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f);
+        if (!c.near_) c.steer = 0.0f;
+        c.man.begin(pl, join); c.man_rev = q.rev; c.man_blocked = false; c.man_held = 0.0f; c.man_again = 0; c.man_brake = false;
+        c.passing = false; c.back_left = 0.0f; c.back_hold = 0.0f; c.yl = 0.0f; c.stand = 0.0f;
+        man->show(key_of(c), pl);
+        if (c.man_kind == kManRound && c.man_key) man->prove(c.man_key & ~kWideKey, pl);      // (the queue behind takes the same way; forgotten again if it cannot be driven)
+        ++n_planned;
+        if (!c.man_said || man->logging()) {
+            c.man_said = true;
+            static const char* kWhat[] = { "", "round what stands", "round in the road", "back onto its route" };
+            char b[260]; std::snprintf(b, sizeof(b), "[commute] car %d at (%.0f, %.0f) drives a planned way %s: %.1f m, %.1f m of it backing, %d changes of gear%s", k, double(c.pos.x), double(c.pos.z),
+                                       kWhat[std::min<int>(c.man_kind, 3)], double(pl->length - q.s), double(pl->backed), pl->cusps, proven ? " (the way the car before it proved)" : "");
+            log << b << '\n';
+        }
+        return true;
+    }
+    // The plan is over: driven to its end (ok), or given up where the car stands.
+    void end_man(Car& c, int k, bool ok, const char* why = "") {
+        man->show(key_of(c), nullptr);
+        const uint8_t kind = c.man_kind;
+        c.man.end(); c.man_rev = false; c.man_blocked = false; c.man_held = 0.0f; c.man_brake = false;
+        if (!ok) {
+            // (given up half way - out on the grass, or across the road: it asks again from where it stands, to the same end)
+            ++n_plan_fail; ++c.man_fail; c.v = 0.0f; c.man_again = kind; c.man_look = 1.0f;
+            if (kind == kManRound && c.man_key) man->forget(c.man_key & ~kWideKey);
+            if (man->logging()) { char b[200]; std::snprintf(b, sizeof(b), "[plan] commuter %d gives its plan up at (%.1f, %.1f): %s", k, double(c.pos.x), double(c.pos.z), why); man->say(b); }
+            return;
+        }
+        ++n_plan_end;
+        const float gs = c.man_goal_s;
+        if (kind == kManTurn) end_turn(c, k, false);
+        else if (kind == kManRound) { for (HoleGate& G : gates) if (glm::distance(xz(G.p), xz(c.pos)) < 80.0f) { ++G.passed; break; } }
+        const Path& P = *c.path;
+        c.s = std::min(gs, P.len);
+        while (c.ev < P.ev.size() && P.ev[c.ev].s_conf < c.s) ++c.ev;
+        c.committed = false; c.pass_fail = 0; c.man_fail = 0; c.man_again = 0; c.block_t = 0.0f; c.stand = 0.0f; c.man_said = false;
+        c.boxed = false; c.round_said = false; c.back_fail = false; c.yl = 0.0f; c.passing = false; c.stuck_said = 0;
+    }
+    // One step of a planned manoeuvre.
+    void step_man(Car& c, int k, float dt) {
+        const CarGeom g = geom_of(c);
+        // what stands or moves on the plan ahead (of any system): followed, stopped for
+        float v_cap = 1e9f; bool held_still = false;
+        {
+            const VBox me = box_of(c);
+            const float range = std::min(5.0f + c.v * 2.0f + c.v * c.v / (2.0f * 2.4f), 30.0f);
+            const VehicleSpace::Hit h = space->sweep(me, [&](float d, glm::vec2& q, float& yaw) { return man_ahead(c.man, d, q, yaw); }, range, 0.9f, 1.5f,
+                                                     [&](const VBox& o) { return vs_gap(me, o) < 0.0f; }, 0.6f);
+            if (h.hit) {
+                v_cap = follow_speed(std::max(h.d - 0.6f, 0.0f), std::max(h.v_along, 0.0f), 1.0f, 2.4f, 1.0f);
+                const VBox* o = space->get(h.key);
+                held_still = h.d < 6.0f && o && vs_sys(o->key) != VSys::None && glm::length(o->vel) < 0.3f;
+            }
+        }
+        // (something has come to stand on its plan: after 4 s the plan is given up and made again round it)
+        c.man_held = (held_still && c.v < 0.2f) ? c.man_held + dt : std::max(0.0f, c.man_held - dt);
+        if (c.man_held > 4.0f) { end_man(c, k, false, "something stands on it now"); publish(c); return; }
+        const ManCmd m = man_step(c.man, xz(c.pos), c.yaw, c.v, g, c.man_blocked, dt);
+        if (m.done) { end_man(c, k, true); publish(c); return; }
+        if (m.failed) { end_man(c, k, false, "the guard refused it, or it came off it"); publish(c); return; }
+        if (m.reverse != c.man_rev) { c.v = 0.0f; c.man_rev = m.reverse; }
+        c.man_brake = m.braking || v_cap < c.v - 0.2f;
+        const glm::vec3 g_pos = c.pos, g_rear = c.rear; const float g_yaw = c.yaw, g_steer = c.steer;
+        const float vw = std::min(m.v, v_cap);
+        float sp = c.v;
+        sp = std::max(0.0f, sp + std::clamp(vw - sp, -(vw < sp - 3.0f ? 7.0f : kBrake) * dt, kAccel * dt));
+        c.steer += std::clamp(m.steer - c.steer, -kSteerRate * dt, kSteerRate * dt);
+        const float v = m.reverse ? -sp : sp;
+        c.yaw = wrap_pi(c.yaw + v / kWheelbase * std::tan(c.steer) * dt);
+        const glm::vec2 f = fwd_of(c.yaw);
+        c.rear.x += f.x * v * dt; c.rear.z += f.y * v * dt; c.v = sp;
+        c.pos.x = c.rear.x + f.x * kWheelbase * 0.5f; c.pos.z = c.rear.z + f.y * kWheelbase * 0.5f;
+        if (land.ground) c.pos.y = land.ground(c.pos.x, c.pos.z);
+        const bool ok = space->may_move(box_of(c), &c.gblock);
+        space->note_blocked(key_of(c), !ok, dt);
+        if (!ok) { c.pos = g_pos; c.rear = g_rear; c.yaw = g_yaw; c.steer = g_steer; c.v = 0.0f; }
+        c.man_blocked = !ok;
+        publish(c);
+    }
+    // No way was found for the plan it asked.
+    void plan_none(Car& c, int k) {
+        ++n_plan_fail; ++c.man_fail;
+        if (c.man_again) { c.man_look = 3.0f; return; }             // (half way through a manoeuvre: asked again in a while - step_drive)
+        if (c.man_kind == kManTurn) {
+            c.turn_path.reset(); c.block_t = -25.0f; c.turn_said = false;
+            if (!c.fail_said) { c.fail_said = true; char b[160]; std::snprintf(b, sizeof(b), "[commute] car %d at (%.0f, %.0f) finds no room to turn round where it stands: waits", k, double(c.pos.x), double(c.pos.z)); log << b << '\n'; }
+        } else if (c.man_kind == kManRound) { man->no_way(c.man_key); ++c.pass_fail; c.pass_look = 3.0f + float(k % 3); c.hole_why = 4; }
+        else c.stuck_look = 12.0f;
+    }
+    // A red light's bar or a boom at that place (the one space has them under no system)?
+    bool bar_at(glm::vec3 p) const {
+        if (!space) return false;
+        std::vector<const VBox*> at;
+        space->around(xz(p), 2.5f, at);
+        for (const VBox* v : at) if (vs_sys(v->key) == VSys::None) return true;
+        return false;
+    }
+    // Does it stand in a hole (a bomb fell beside it)?
+    bool in_hole(const Car& c) const {
+        std::vector<const VBox*> at;
+        space->around(xz(c.pos), kVsMaxHalf + 3.0f, at);
+        const VBox me = box_of(c);
+        for (const VBox* v : at) if (vs_sys(v->key) == VSys::Hazard && vs_index(v->key) < 0x800000u && vs_gap(me, *v) < -0.3f) return true;
+        return false;
+    }
+    // THE WAY ROUND WHAT STANDS FOR GOOD, as a plan. Called twice a second by the car that stands at it.
+    //  - only the HEAD of the queue asks (nothing that will move again between it and the thing): the others move up;
+    //  - at a hole both directions take turns (HoleGate), and it sets out only into a gap where its way gives way;
+    //  - a way the car before it has driven from here is taken as it is (the planner's proven ways), when nothing
+    //    has come to stand on it; else a plan is asked: from its pose to the first free pose on its OWN route beyond
+    //    the thing - for a car that turns off there, on the road it turns into;
+    //  - no free place beyond it: the look counts toward "the road is closed here".
+    void look_round(Car& c, int k, glm::vec3 held_at, float held_along, float held_hl, bool held_hole, float first_along, glm::vec3 first_at) {
+        const Path& P = *c.path;
+        const float hl = kCarKind[car_kind(c.look)].half_l;
+        c.hole_first = first_at;
+        if (first_along < held_along - 1.0f) { c.hole_why = 1; return; }
+        glm::vec2 gd; path_at(P, c.s, &gd);
+        int gi = 0; HoleGate* G = nullptr;
+        if (held_hole) {
+            G = &gate_at(held_at, gd); gi = glm::dot(gd, G->dir) >= 0.0f ? 0 : 1;
+            G->want[gi] = 3.0f;
+            if (G->hold[gi] > 0.0f) { c.hole_why = 2; return; }
+        }
+        const float from_s = c.s + held_along + held_hl + hl + 5.0f;
+        for (size_t j = c.ev; j < P.ev.size() && P.ev[j].s_conf < from_s + 33.0f; ++j) if (!clear(c, P.ev[j])) { c.hole_why = 3; return; }
+        const auto took = [&]() {
+            c.hole_why = 6; c.block_t = std::min(c.block_t, 0.0f);
+            if (!G) return;
+            if (G->last == gi) ++G->run; else { G->last = gi; G->run = 1; }
+            if (G->run >= kHoleRun && G->want[1 - gi] > 0.0f) { G->hold[gi] = 8.0f; G->run = 0; }
+        };
+        // (the proven way's name: the place, the lane it stands on, the lane the way leads onto)
+        const int l0 = P.pts[path_idx(P, c.s)].lane + 2, l1 = P.pts[path_idx(P, std::min(from_s, P.len))].lane + 2;
+        const uint64_t key = (uint64_t(uint32_t(int(std::floor(held_at.x / 4.0f)) & 0xFFFFF)) << 44) ^ (uint64_t(uint32_t(int(std::floor(held_at.z / 4.0f)) & 0xFFFFF)) << 24) ^ (uint64_t(uint32_t(l0) & 0xFFFu) << 12) ^ uint64_t(uint32_t(l1) & 0xFFFu);
+        int join = 0;
+        if (std::shared_ptr<const Plan> pl = man->proven(key, CarPose{ xz(c.pos), c.yaw }, geom_of(c), &join)) {
+            ManFollow tmp; tmp.begin(pl, join);
+            const VBox me = box_of(c);
+            const VehicleSpace::Hit h = space->sweep(me, [&](float d, glm::vec2& q, float& yaw) { return man_ahead(tmp, d, q, yaw); }, pl->length, 1.2f, 0.0f,
+                [&](const VBox& o) { return vs_gap(me, o) < 0.0f || vs_sys(o.key) == VSys::None || (!(o.flags & kVsParked) && glm::length(o.vel) > 0.5f); }, 0.6f);
+            float a = 0.0f, l = 0.0f;
+            if (!h.hit && by_path(c, glm::vec3(pl->goal.p.x, c.pos.y, pl->goal.p.y), 140.0f, a, l) && a > 0.0f && std::abs(l) < 1.0f) {
+                c.man_kind = kManRound; c.man_key = key; c.man_goal_s = c.s + a;
+                if (begin_man(c, k, pl, join, true)) { took(); return; }
+            }
+        }
+        // (no way was found round this place a moment ago, by this car or the one before it: not searched again yet)
+        //  FIRST the road, its verges and the grass beside it (npc/hazard.h kOffRoad); no way there: the WIDE square, with
+        //  the field beyond as far again - the land painted on it costs twice the time, so it is the second try)
+        const bool narrow_none = man->known_none(key);
+        if (narrow_none && man->known_none(key | kWideKey)) { c.hole_why = 4; if (c.block_t >= 0.0f) c.block_t += 0.5f; return; }
+        const uint64_t ask_key = narrow_none ? (key | kWideKey) : key;
+        bool no_goal = false;
+        if (ask_plan(c, k, P, from_s, kManRound, ask_key, &no_goal)) { took(); return; }
+        if (no_goal) { man->no_way(ask_key, 300); c.hole_why = 4; if (c.block_t >= 0.0f) c.block_t += 0.5f; }
+    }
+
     float follow(const Car& c, float gap, float vl) const {
         const float room = gap - (vl < 1.0f ? 3.0f : 2.0f);
         float v1 = room > 0.0f ? std::sqrt(vl * vl + 2.0f * 2.4f * room) : 0.0f;
@@ -1226,6 +1533,41 @@ struct Commute::Impl {
     // True when it has come to the end of its path.
     bool step_drive(Car& c, int k, float dt) {
         if (c.turning) { step_turn(c, k, dt); return false; }      // (TURNING ROUND WHEN NO SIDE EVER CLEARS)
+        // A PLANNED MANOEUVRE (npc/manoeuvre.h): the plan it asked for has come; the plan it drives; the plan it gave up
+        // half way and asks again
+        if (plans()) {
+            if (c.man_ticket) {
+                std::shared_ptr<const Plan> pl;
+                const Manoeuvre::St st = man->poll(c.man_ticket, pl);
+                if (st != Manoeuvre::St::Wait) {
+                    c.man_ticket = 0;
+                    if (st == Manoeuvre::St::Done && pl) {
+                        // (a turn begins in a gap: nothing coming down the lane it turns into)
+                        if (c.man_kind == kManTurn && coming(pl->pts.back().mid, fwd_of(pl->pts.back().yaw), 55.0f, key_of(c))) { c.man_again = kManTurn; c.man_look = 2.0f; }
+                        else if (!begin_man(c, k, pl, 0, false)) c.man_again = c.man_kind;
+                    } else plan_none(c, k);
+                }
+            }
+            if (c.man.on) { step_man(c, k, dt); return false; }
+            if (c.man_again && !c.man_ticket) {
+                c.man_look -= dt;
+                if (c.man_look <= 0.0f) {
+                    c.man_look = 0.5f;
+                    const uint8_t kind = c.man_again;
+                    const Path* to = kind == kManTurn ? c.turn_path.get() : c.path.get();
+                    bool no_goal = false;
+                    if (!to) c.man_again = 0;
+                    else if (c.man_fail > 6) {
+                        // (no way from here, again and again: it waits where it is - and is taken off the road once unseen)
+                        c.man_again = 0; c.man_fail = 0; c.block_t = -40.0f;
+                        if (kind == kManTurn) c.turn_path.reset();
+                        char b[160]; std::snprintf(b, sizeof(b), "[commute] car %d at (%.0f, %.0f) finds no way on from where its manoeuvre left it: waits", k, double(c.pos.x), double(c.pos.z)); log << b << '\n';
+                    }
+                    else if (ask_plan(c, k, *to, kind == kManTurn ? 5.0f : std::max(c.man_goal_s, c.s + 6.0f), kind, c.man_key, &no_goal)) {}
+                    else if (no_goal) { ++c.man_fail; c.man_look = 3.0f; }
+                }
+            }
+        }
         const Path& P = *c.path;
         const float hl = kCarKind[car_kind(c.look)].half_l, hw = kCarKind[car_kind(c.look)].half_w;
         // the path's speeds, braking in good time
@@ -1244,7 +1586,10 @@ struct Commute::Impl {
         }
         const float v_path = vt;
         if (c.back_hold > 0.0f) c.back_hold -= dt;
-        if (c.dead || c.back_left > 0.0f || c.back_hold > 0.0f) vt = 0.0f;
+        if (c.dead || c.back_left > 0.0f || c.back_hold > 0.0f || c.man_ticket || c.man_again) vt = 0.0f;      // (... or it waits for its plan)
+        // (how long since it last made two metres: what "a long while in a queue" is measured by - c.stand runs down
+        //  only slowly while a queue creeps)
+        if (glm::distance(xz(c.pos), xz(c.still_p)) > 2.0f) { c.still_p = c.pos; c.still_t = 0.0f; } else c.still_t += dt;
         float first_along = 1e9f;      // (the nearest vehicle on its way that will move again: with one before it, it is not its turn at a hole)
         glm::vec3 first_at(0.0f);
         if (P.rev && c.yield_t > 0.0f) vt = 0.0f;      // (back into its bay for a moment: see BACKING OUT MAKES WAY)
@@ -1292,6 +1637,9 @@ struct Commute::Impl {
                     // (ROOM BEHIND THE HEAD OF A QUEUE AT A HOLE: the car behind the one that stands at the hole keeps 7 m
                     //  more - the head may have to back up before it can swing out)
                     if (b.car >= 0 && cars[size_t(b.car)].at_hole && !c.passing) gap -= 7.0f;
+                    // (HEADWAY IN A QUEUE THAT STANDS, 2026-12-03: behind a car that has not moved for 6 s on the open
+                    //  road it stops a metre and a half further back - room for either to pull out and turn round)
+                    else if (plans() && b.car >= 0 && !slow_pt && cars[size_t(b.car)].still_t > 6.0f && !cars[size_t(b.car)].waiting) gap -= 1.5f;
                     glm::vec2 pd; path_at(P, c.s + along, &pd);
                     const float vl = std::max(0.0f, glm::dot(b.vel, P.rev ? -pd : pd));
                     const float v1 = follow(c, gap, vl);
@@ -1368,7 +1716,9 @@ struct Commute::Impl {
             if (c.pass_look <= 0.0f) {
                 c.pass_look = 0.5f;
                 float a = 0.0f, l = 0.0f;
-                if (by_path(c, held_at, 60.0f, a, l)) {
+                // (2026-12-03, the planner: the way round is a PLAN from where it stands to its own route beyond the thing)
+                if (plans()) { if (c.v < 0.5f && !c.man_ticket && !c.man_again) look_round(c, k, held_at, held_along, held_hl, held_hole, first_along, first_at); }
+                else if (by_path(c, held_at, 60.0f, a, l)) {
                     const float len = held_along + held_hl + hl + 4.0f;
                     // A HOLE IN THE ROAD (npc/hazard.h): round it on the side that takes the car least far over, the right
                     // first, and off the asphalt - over the verge and the grass - where nothing stands (set_solid).
@@ -1472,18 +1822,26 @@ struct Commute::Impl {
         else if (c.block_t < 0.0f) c.block_t = std::min(0.0f, c.block_t + dt);
         // THE LAST CAR OF THE QUEUE TURNS ROUND: stood 6 s before a closed place on its way, nothing behind it within
         // 16 m - for a few seconds, so that the one that is just turning behind it is gone. Then the next is the last.
-        if (space && !blocks.empty() && !c.dead && !P.rev && !c.passing && c.v < 0.2f && v_path > 2.5f && c.stand > 6.0f && c.block_t >= 0.0f && c.back_left <= 0.0f) {
+        // (2026-12-03, the planner - the owner: "when car is in a long queue for a long while, let them make a u turn":
+        //  with a plan ANY car of the queue may turn, from wherever there is room - the plan is made round the cars
+        //  before and behind it, and begun only when nothing comes down the other lane. The last still goes first;
+        //  the others after 30 s without two metres made with the road known closed ahead, or two minutes behind a
+        //  queue of which nothing is known - stuck_decide's numbers. Not at a red light, a boom, a place where it gives way.)
+        const bool long_queue = plans() && !c.man_ticket && !c.man_again && (held_kind == 1 || held_kind == 2) && !c.waiting && !held_wreck && c.still_t > 120.0f + 9.0f * float(k % 7) && !bar_at(held_at);
+        if (space && (!blocks.empty() || long_queue) && !c.dead && !P.rev && !c.passing && c.v < 0.2f && v_path > 2.5f && c.stand > 6.0f && c.block_t >= 0.0f && c.back_left <= 0.0f && !c.man_ticket && !c.man_again) {
             c.q_look -= dt;
             if (c.q_look <= 0.0f) {
                 c.q_look = 1.0f;
                 const Block* B = nullptr;
                 for (const Block& b : blocks) { float a = 0.0f, l = 0.0f; if (by_path(c, b.pos, 700.0f, a, l) && a > 0.0f && std::abs(l) < 4.0f) { B = &b; break; } }
-                if (B && last_in_queue(c)) {
+                const bool may = B ? (last_in_queue(c) || (plans() && c.still_t > 30.0f + 5.0f * float(k % 7))) : long_queue;
+                if (may && plans() && !man->can_build()) c.q_look = 0.2f;      // (no square to be painted this tick: in a moment)
+                else if (may) {
                     c.last_t += 1.0f;
                     if (c.last_t >= 3.0f + float(k % 3)) {
                         c.last_t = 0.0f;
                         c.near_ = watched(c.pos, kNear);
-                        const glm::vec3 bp = B->pos;
+                        const glm::vec3 bp = B ? B->pos : held_at;
                         if (begin_turn(c, k, bp)) return false;
                         c.block_t = -30.0f;                  // (no way to turn or nowhere to go: it looks again in a while)
                         if (!c.fail_said) { c.fail_said = true; char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d at (%.0f, %.0f) cannot turn round here (no lane back beside it, the road too narrow, or no way planned): waits", k, double(c.pos.x), double(c.pos.z)); log << b << '\n'; }
@@ -1503,6 +1861,11 @@ struct Commute::Impl {
             static const char* kHeld[] = { "nothing it follows", "a commuter", "another vehicle", "somebody on foot" };
             std::string what = c.waiting ? std::string("giving way") : std::string(kHeld[held_kind]);
             if (space && space->blocked_for(key_of(c)) > 1.0f) what = "the guard (" + VehicleSpace::name(c.gblock) + ")";
+            // (WHAT the other vehicle is: the one space's name for what stands there - a lorry, an ambulance, a bar, a player's car)
+            if (space && held_kind == 2) {
+                std::vector<const VBox*> at; space->around(xz(held_at), 2.5f, at);
+                for (const VBox* v : at) { char w3[120]; std::snprintf(w3, sizeof(w3), " = %s%s, %.1f m/s", VehicleSpace::name(v->key).c_str(), (v->flags & kVsParked) ? " (parked)" : "", double(glm::length(v->vel))); what += w3; break; }
+            }
             if (held_hole) {
                 static const char* kWhy[] = { "not looked", "not its turn - a vehicle before it", "the other direction's turn", "the strip beside it is taken", "no strip to drive", "backing for room", "going round" };
                 char w2[160]; std::snprintf(w2, sizeof(w2), " [at a hole: %s; before it (%.0f, %.0f); way round failed %d times]", kWhy[std::min<int>(c.hole_why, 6)], double(c.hole_first.x), double(c.hole_first.z), c.pass_fail);
@@ -1512,6 +1875,41 @@ struct Commute::Impl {
                                        P.pts[path_idx(P, c.s)].lane >= 0 ? lanes[size_t(P.pts[path_idx(P, c.s)].lane)].name.c_str() : "a bay", what.c_str(), held_by, double(held_at.x), double(held_at.z), double(held_gap));
             log << b << '\n';
         }
+        // GETTING UNSTUCK (2026-12-03, the planner; npc/manoeuvre.h stuck_decide - one decision for every system): stood
+        // eight seconds where it should drive, it works out WHY - waiting by the rules (a light, a boom, giving way,
+        // somebody on foot), a queue that moves, a queue that does not, something that stands for good, the guard holding
+        // it against something (wedged), off its way, in a hole - and acts: waits, or asks the planner for a way back
+        // onto its route from where it stands (which backs and corrects as far as it must). Round what stands for good
+        // and the turn in a long queue are taken above (look_round, the queue's turn) - by the same numbers.
+        if (plans() && !c.dead && !P.rev && !c.man_ticket && !c.man_again && c.stand > 8.0f && v_path > 0.5f) {
+            c.stuck_look -= dt;
+            if (c.stuck_look <= 0.0f) {
+                c.stuck_look = 2.0f;
+                StuckIn in;
+                in.stood = c.still_t;
+                in.waits_by_rule = c.waiting || held_kind == 3 || (held_kind == 2 && bar_at(held_at)) || (space->blocked_for(key_of(c)) > 1.0f && (vs_sys(c.gblock) == VSys::None || vs_sys(c.gblock) == VSys::People || vs_sys(c.gblock) == VSys::Walker));
+                in.ahead = held_kind == 1 || held_kind == 2;
+                in.ahead_for_good = held_wreck;
+                in.ahead_moved = held_by >= 0 && cars[size_t(held_by)].still_t < 12.0f;
+                in.behind = !last_in_queue(c);
+                in.guard_s = space->blocked_for(key_of(c));
+                { const glm::vec3 on = path_at(P, c.s); in.off_path = glm::distance(xz(on), xz(c.pos)) - std::abs(c.yl); }
+                in.in_hole = in_hole(c);
+                for (const Block& b : blocks) { float a = 0.0f, l = 0.0f; if (by_path(c, b.pos, 700.0f, a, l) && a > 0.0f && std::abs(l) < 4.0f) { in.closed_ahead = true; break; } }
+                const StuckOut o = stuck_decide(in);
+                if (o.why != StuckWhy::Moving && c.stuck_said != uint8_t(o.why) + 1 && (man->logging() || (o.act == StuckDo::BackAndCorrect && P.pts[path_idx(P, c.s)].v > kParkV + 1.5f))) {
+                    c.stuck_said = uint8_t(o.why) + 1;
+                    static const char* kDo[] = { "nothing", "waits", "plans a way round", "backs and corrects: plans a way back onto its route", "turns round when it can" };
+                    char b[240]; std::snprintf(b, sizeof(b), "[commute] car %d stands at (%.0f, %.0f) for %.0f s: %s - %s", k, double(c.pos.x), double(c.pos.z), double(c.still_t), stuck_name(o.why), kDo[std::min<int>(int(o.act), 4)]);
+                    log << b << '\n';
+                }
+                // (not in the car park's aisles and bays: there it eases back onto its line by itself, below)
+                if (o.act == StuckDo::BackAndCorrect && man->can_build() && P.pts[path_idx(P, c.s)].v > kParkV + 1.5f) {
+                    bool no_goal = false;
+                    if (!ask_plan(c, k, P, c.s + 7.0f, kManFree, 0, &no_goal)) c.stuck_look = no_goal ? 10.0f : 0.3f;
+                }
+            }
+        } else if (c.stand < 1.0f) c.stuck_said = 0;
         const bool hard = vt < c.v - 3.0f;
         // move (THE GUARD after it: npc/vehicle_space.h - a move into anything is undone, the car stands)
         const glm::vec3 g_pos = c.pos, g_rear = c.rear; const float g_yaw = c.yaw, g_s = c.s, g_steer = c.steer, g_yl = c.yl;
@@ -1560,6 +1958,10 @@ struct Commute::Impl {
                                            P.pts[path_idx(P, c.s)].lane >= 0 ? lanes[size_t(P.pts[path_idx(P, c.s)].lane)].name.c_str() : "a bay", double(c.v));
                 log << b << '\n';
             }
+            // (2026-12-03: in sight nothing is PUT anywhere - a car that has lost its path plans its way back onto it)
+            if (off > 6.0f && plans() && seen(c.pos, 300.0f)) {
+                if (!c.man_ticket && !c.man_again) { c.man_again = kManFree; c.man_goal_s = c.s + 8.0f; c.man_look = 0.0f; c.man_key = 0; }
+            } else
             if (off > 6.0f) {          // (lost it altogether: back on its path, where it is)
                 c.pos = on; c.yaw = yaw_of(P.rev ? -d : d); const glm::vec2 f = fwd_of(c.yaw);
                 c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f); c.steer = 0.0f;
@@ -1836,6 +2238,8 @@ int Commute::count() const { return int(d_->cars.size()); }
 void Commute::set_eye_dirs(const std::vector<glm::vec2>& fwd) { d_->eye_dirs = fwd; }
 void Commute::set_solid(std::function<bool(glm::vec3 p, float r)> solid) { d_->solid = std::move(solid); }
 void Commute::set_centre(TrafficCentre* centre) { d_->centre = centre; }
+void Commute::set_planner(Manoeuvre* planner) { d_->man = planner; }
+void Commute::set_land(const PlanLand& land) { d_->land = land; }
 int  Commute::roads_closed() const { return int(d_->blocks.size()); }
 void Commute::set_space(VehicleSpace* space) {
     if (d_->space && d_->space != space) d_->space->drop_system(VSys::Commute);
@@ -1860,7 +2264,7 @@ void Commute::views(std::vector<View>& out, int base) const {
         const bool moving = c.phase == ToWork || c.phase == ToHome || c.phase == BackOut;
         v.pose = moving && !c.dead ? Pose::Drive : Pose::Park;
         v.pos = c.present ? c.pos : glm::vec3(c.pos.x, -20000.0f, c.pos.z); v.yaw = c.yaw;
-        v.speed = moving ? (c.path && c.path->rev ? -c.v : c.v) : 0.0f;
+        v.speed = moving ? (c.man.on ? (c.man_rev ? -c.v : c.v) : c.turning ? (c.turn_rev ? -c.v : c.v) : (c.path && c.path->rev ? -c.v : c.v)) : 0.0f;
         out.push_back(v);
         View p;
         p.id = uint16_t(base + 2 * int(k) + 1); p.kind = Kind::Person; p.look = c.plook;

@@ -1,0 +1,340 @@
+// THE MANOEUVRE PLANNER (npc/manoeuvre.h): the plans by themselves, and driven by a bicycle model as the
+// traffic's and the commuters' (wheelbase 2.7 m, lock 0.6 rad, the wheel turned at 1.5 rad/s).
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "npc/manoeuvre.h"
+#include "npc/vehicle_space.h"
+
+using namespace vibe;
+
+namespace {
+constexpr float kPi = 3.14159265f;
+float wrapa(float a) { while (a > kPi) a -= 2.0f * kPi; while (a < -kPi) a += 2.0f * kPi; return a; }
+
+struct Box { glm::vec2 c; float yaw, hl, hw; };
+struct Disc { glm::vec2 c; float r; };
+struct Scene {
+    std::vector<Box> boxes; std::vector<Disc> discs;
+    void paint(npc::PlanGrid& G) const {
+        for (const Box& b : boxes) G.block_box(b.c, b.yaw, b.hl, b.hw);
+        for (const Disc& d : discs) G.block_disc(d.c, d.r);
+    }
+    // the car's real outline against the real shapes (not the grid's cells)
+    bool touches(glm::vec2 mid, float yaw, const npc::CarGeom& car) const {
+        const npc::VBox me = npc::vs_box(1, glm::vec3(mid.x, 0.0f, mid.y), yaw, car.hl, car.hw);
+        for (const Box& b : boxes) if (npc::vs_overlap(me, npc::vs_box(2, glm::vec3(b.c.x, 0.0f, b.c.y), b.yaw, b.hl, b.hw))) return true;
+        const glm::vec2 fw(std::sin(yaw), -std::cos(yaw)), rt(std::cos(yaw), std::sin(yaw));
+        for (const Disc& d : discs) {
+            const glm::vec2 q = d.c - mid;
+            const float ex = std::max(std::abs(glm::dot(q, fw)) - car.hl, 0.0f), ez = std::max(std::abs(glm::dot(q, rt)) - car.hw, 0.0f);
+            if (ex * ex + ez * ez < d.r * d.r) return true;
+        }
+        return false;
+    }
+};
+
+// Every point of a plan: no curve tighter than the car's circle, no jump, the outline clear of the scene.
+void check_plan(const npc::Plan& P, const npc::CarGeom& car, const Scene& S, const npc::PlanGrid* G = nullptr) {
+    REQUIRE(P.ok);
+    REQUIRE(P.pts.size() >= 2);
+    const float kmax = 1.0f / car.min_radius();
+    for (size_t i = 0; i < P.pts.size(); ++i) {
+        const npc::PlanPt& p = P.pts[i];
+        REQUIRE(std::abs(p.kappa) <= kmax + 1e-4f);
+        REQUIRE_FALSE(S.touches(p.mid, p.yaw, car));
+        if (G) REQUIRE(G->surface(p.mid) != npc::kSurfNoGo);
+        if (i == 0) continue;
+        const npc::PlanPt& a = P.pts[i - 1];
+        const float d = glm::distance(a.rear, p.rear);
+        REQUIRE(d <= 0.31f);
+        // (the heading turns no faster than the tightest circle lets it)
+        REQUIRE(std::abs(wrapa(p.yaw - a.yaw)) <= d * kmax + 2e-3f);
+        // (and it moves the way it faces - forward or backward, never sideways)
+        if (d > 0.05f) {
+            const glm::vec2 fw(std::sin(a.yaw), -std::cos(a.yaw));
+            const float along = glm::dot(p.rear - a.rear, fw) / d;
+            REQUIRE(std::abs(along) > 0.99f);
+            REQUIRE((along < 0.0f) == p.rev);
+        }
+    }
+}
+
+struct Drive { bool done = false, failed = false, touched = false; float worst_off = 0.0f, t = 0.0f; glm::vec2 mid{0.0f}; float yaw = 0.0f; int gear_changes = 0; float most_turn_standing = 0.0f; };
+// A bicycle model drives the plan with man_step, the wheel turned at 1.5 rad/s.
+Drive drive(const std::shared_ptr<const npc::Plan>& P, const npc::CarGeom& car, const Scene& S, npc::CarPose start) {
+    const float dt = 0.05f, kSteerRate = 1.5f;
+    Drive o;
+    npc::ManFollow F; F.begin(P);
+    glm::vec2 mid = start.p; float yaw = start.yaw, steer = 0.0f, v = 0.0f; bool was_rev = false;
+    for (; o.t < 240.0f; o.t += dt) {
+        const npc::ManCmd c = npc::man_step(F, mid, yaw, v, car, false, dt);
+        if (c.done) { o.done = true; break; }
+        if (c.failed) { o.failed = true; break; }
+        if (c.reverse != was_rev) { REQUIRE(v < 0.2f); ++o.gear_changes; was_rev = c.reverse; }      // (a gear is changed standing)
+        v = std::max(0.0f, v + std::clamp(c.v - v, -3.2f * dt, 1.8f * dt));
+        steer += std::clamp(c.steer - steer, -kSteerRate * dt, kSteerRate * dt);
+        const float sv = c.reverse ? -v : v;
+        const float y0 = yaw;
+        glm::vec2 fw(std::sin(yaw), -std::cos(yaw));
+        glm::vec2 rear = mid - fw * (car.wheelbase * 0.5f);
+        yaw = wrapa(yaw + sv / car.wheelbase * std::tan(steer) * dt);
+        fw = glm::vec2(std::sin(yaw), -std::cos(yaw));
+        rear += fw * (sv * dt);
+        mid = rear + fw * (car.wheelbase * 0.5f);
+        if (v < 0.01f) o.most_turn_standing = std::max(o.most_turn_standing, std::abs(wrapa(yaw - y0)));
+        if (S.touches(mid, yaw, car)) o.touched = true;
+        float off = 1e9f;
+        for (const npc::PlanPt& q : P->pts) off = std::min(off, glm::distance(q.mid, mid));
+        o.worst_off = std::max(o.worst_off, off);
+    }
+    o.mid = mid; o.yaw = yaw;
+    return o;
+}
+}  // namespace
+
+TEST_CASE("plan: round a hole in the lane - a real path by the car's own circle, clear of the hole", "[plan]") {
+    // a road along -z; the car in the right-hand lane (x = 1.9), a hole of 4.5 m in that lane 25 m ahead
+    npc::CarGeom car;
+    Scene S; S.discs.push_back({ glm::vec2(1.9f, -25.0f), 4.5f });
+    npc::PlanGrid G; G.reset(glm::vec2(1.9f, -25.0f), 34.0f);
+    G.fill([](glm::vec2 p) { return std::abs(p.x) < 3.8f ? npc::kSurfRoad : std::abs(p.x) < 5.5f ? npc::kSurfVerge : std::abs(p.x) < 16.0f ? npc::kSurfGrass : npc::kSurfNoGo; });
+    S.paint(G); G.finish();
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, 0.0f), 0.0f }; rq.goal = { glm::vec2(1.9f, -50.0f), 0.0f };
+    const npc::Plan P = npc::plan_now(G, rq);
+    INFO("length " << P.length << " m, " << P.expanded << " nodes, " << P.ms << " ms, backed " << P.backed);
+    check_plan(P, car, S, &G);
+    REQUIRE(P.cusps == 0);                 // (room enough: nobody backs)
+    REQUIRE(P.length < 62.0f);
+    REQUIRE(P.expanded < 6000);
+    // driven: it gets there, never more than half a metre off the plan, never in the hole
+    const Drive d = drive(std::make_shared<npc::Plan>(P), car, S, rq.start);
+    INFO("worst off the plan " << d.worst_off << " m, " << d.t << " s");
+    REQUIRE(d.done);
+    REQUIRE_FALSE(d.touched);
+    REQUIRE(d.worst_off < 0.5f);
+    REQUIRE(glm::distance(d.mid, rq.goal.p) < 1.0f);
+}
+
+TEST_CASE("plan: a car that TURNS at a junction with the hole in its turn joins the side road beyond it", "[plan]") {
+    // the highway along -z, a side road leaving to the left (-x) at z = -30; the car comes up the right-hand lane and
+    // turns left; the hole lies where its turn crosses the junction's middle
+    npc::CarGeom car;
+    Scene S; S.discs.push_back({ glm::vec2(-0.5f, -29.0f), 4.6f });
+    npc::PlanGrid G; G.reset(glm::vec2(-8.0f, -24.0f), 38.0f);
+    G.fill([](glm::vec2 p) {
+        const bool hwy = std::abs(p.x) < 3.8f, side = p.x < 0.0f && std::abs(p.y + 30.0f) < 3.8f;
+        if (hwy || side) return npc::kSurfRoad;
+        const float d = std::min(std::abs(p.x) - 3.8f, p.x < 0.0f ? std::abs(p.y + 30.0f) - 3.8f : 1e9f);
+        return d < 1.7f ? npc::kSurfVerge : d < 14.0f ? npc::kSurfGrass : npc::kSurfNoGo;
+    });
+    S.paint(G); G.finish();
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, -6.0f), 0.0f };
+    rq.goal = { glm::vec2(-22.0f, -31.9f), -0.5f * kPi };          // on the side road, in its right-hand lane, heading -x
+    const npc::Plan P = npc::plan_now(G, rq);
+    INFO("length " << P.length << " m, " << P.expanded << " nodes, " << P.ms << " ms, cusps " << P.cusps);
+    check_plan(P, car, S, &G);
+    REQUIRE(P.length < 75.0f);
+    const Drive d = drive(std::make_shared<npc::Plan>(P), car, S, rq.start);
+    REQUIRE(d.done);
+    REQUIRE_FALSE(d.touched);
+    REQUIRE(glm::distance(d.mid, rq.goal.p) < 1.0f);
+    REQUIRE(std::abs(wrapa(d.yaw - rq.goal.yaw)) < 0.3f);
+}
+
+TEST_CASE("plan: too near what stands to swing out - it backs up first, then goes round", "[plan]") {
+    npc::CarGeom car;
+    Scene S;
+    S.boxes.push_back({ glm::vec2(1.9f, -5.6f), 0.0f, 2.3f, 1.0f });       // a wreck a metre before its nose
+    S.boxes.push_back({ glm::vec2(8.0f, -4.0f), 0.0f, 12.0f, 2.0f });      // a wall along the right-hand side
+    npc::PlanGrid G; G.reset(glm::vec2(1.9f, -10.0f), 26.0f);
+    G.fill([](glm::vec2 p) { return std::abs(p.x) < 3.8f ? npc::kSurfRoad : npc::kSurfGrass; });
+    S.paint(G); G.finish();
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, 0.0f), 0.0f }; rq.goal = { glm::vec2(1.9f, -22.0f), 0.0f };
+    const npc::Plan P = npc::plan_now(G, rq);
+    INFO("length " << P.length << " m, backed " << P.backed << " m, cusps " << P.cusps << ", " << P.expanded << " nodes, " << P.ms << " ms");
+    check_plan(P, car, S, &G);
+    REQUIRE(P.cusps >= 1);
+    REQUIRE(P.backed > 0.5f);
+    REQUIRE(P.pts.front().rev);            // the first move is backward
+    const Drive d = drive(std::make_shared<npc::Plan>(P), car, S, rq.start);
+    INFO("gear changes " << d.gear_changes << ", worst off " << d.worst_off);
+    REQUIRE(d.done);
+    REQUIRE_FALSE(d.touched);
+    REQUIRE(d.most_turn_standing < 1e-4f);  // (it never turns on the spot)
+    // forward only: there is no way (and the search says so within its budget)
+    rq.reverse_ok = false; rq.max_nodes = 6000;
+    const npc::Plan Q = npc::plan_now(G, rq);
+    INFO("forward only: " << Q.expanded << " nodes");
+    REQUIRE((!Q.ok || Q.cusps == 0));
+}
+
+TEST_CASE("plan: a turn in the road - three moves within the asphalt, into the lane that goes back", "[plan]") {
+    npc::CarGeom car;
+    Scene S;
+    npc::PlanGrid G; G.reset(glm::vec2(0.0f, 0.0f), 22.0f);
+    G.fill([](glm::vec2 p) { return std::abs(p.x) < 4.6f ? npc::kSurfRoad : npc::kSurfNoGo; });      // (9.2 m between two walls)
+    G.finish();
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, 0.0f), 0.0f }; rq.goal = { glm::vec2(-1.9f, 6.0f), kPi };
+    const npc::Plan P = npc::plan_now(G, rq);
+    INFO("length " << P.length << " m, backed " << P.backed << " m, cusps " << P.cusps << ", " << P.expanded << " nodes, " << P.ms << " ms");
+    check_plan(P, car, S, &G);
+    REQUIRE(P.cusps >= 2);                 // (its circle is 7.9 m across at the axle, the car longer: not in one move)
+    REQUIRE(P.cusps <= 6);
+    for (const npc::PlanPt& p : P.pts) REQUIRE(std::abs(p.mid.x) < 4.6f);
+    const Drive d = drive(std::make_shared<npc::Plan>(P), car, S, rq.start);
+    REQUIRE(d.done);
+    REQUIRE(std::abs(wrapa(d.yaw - kPi)) < 0.3f);
+    REQUIRE(d.most_turn_standing < 1e-4f);
+    // a wide road: one sweep, no backing
+    npc::PlanGrid W; W.reset(glm::vec2(0.0f, 0.0f), 26.0f);
+    W.fill([](glm::vec2 p) { return std::abs(p.x) < 9.0f ? npc::kSurfRoad : npc::kSurfNoGo; });
+    W.finish();
+    rq.start = { glm::vec2(5.5f, 0.0f), 0.0f }; rq.goal = { glm::vec2(-5.5f, 4.0f), kPi };
+    const npc::Plan U = npc::plan_now(W, rq);
+    check_plan(U, car, S, &W);
+    REQUIRE(U.cusps == 0);
+}
+
+TEST_CASE("plan: a one-lane road - no turn there; a lorry backs along it to the junction", "[plan]") {
+    npc::CarGeom lorry; lorry.wheelbase = 4.2f; lorry.max_steer = 0.55f; lorry.hl = 3.1f; lorry.hw = 1.15f;
+    Scene S;
+    npc::PlanGrid G; G.reset(glm::vec2(0.0f, 14.0f), 30.0f);
+    // a lane 4.4 m wide along z; at z = 30 it opens into a junction 16 m square
+    G.fill([](glm::vec2 p) { return (std::abs(p.x) < 2.2f || (std::abs(p.y - 34.0f) < 8.0f && std::abs(p.x) < 8.0f)) ? npc::kSurfRoad : npc::kSurfNoGo; });
+    G.finish();
+    npc::PlanRequest rq; rq.car = lorry; rq.start = { glm::vec2(0.0f, 0.0f), 0.0f };
+    // turning round where it stands: there is no way, and the search knows within its budget
+    rq.goal = { glm::vec2(0.0f, 2.0f), kPi }; rq.max_nodes = 8000;
+    const npc::Plan T = npc::plan_now(G, rq);
+    INFO("turn: " << T.expanded << " nodes, " << T.ms << " ms, ok " << T.ok << " cusps " << T.cusps << " length " << T.length);
+    // (the only way to face back is to back to the junction and turn there: a long way with much backing - or none)
+    if (T.ok) { check_plan(T, lorry, S, &G); REQUIRE(T.backed > 20.0f); }
+    // backing to the junction: a plan that ARRIVES backing
+    rq.goal = { glm::vec2(0.0f, 28.0f), 0.0f }; rq.end_any_gear = true; rq.max_nodes = 24000;
+    const npc::Plan B = npc::plan_now(G, rq);
+    INFO("back: " << B.length << " m, backed " << B.backed << ", " << B.expanded << " nodes");
+    check_plan(B, lorry, S, &G);
+    REQUIRE(B.cusps == 0);
+    REQUIRE(B.backed > 27.0f);
+    for (const npc::PlanPt& p : B.pts) REQUIRE(p.rev);
+    const Drive d = drive(std::make_shared<npc::Plan>(B), lorry, S, rq.start);
+    REQUIRE(d.done);
+    REQUIRE(glm::distance(d.mid, rq.goal.p) < 0.8f);
+}
+
+TEST_CASE("plan: boxed in between two cars - out in several moves when the lane beside is free; no way when it is not", "[plan]") {
+    npc::CarGeom car;
+    Scene S;
+    S.boxes.push_back({ glm::vec2(1.9f, -6.4f), 0.0f, 2.28f, 0.94f });     // the car ahead: 1.8 m between the bumpers
+    S.boxes.push_back({ glm::vec2(1.9f, 6.4f), 0.0f, 2.28f, 0.94f });      // the car behind
+    npc::PlanGrid G; G.reset(glm::vec2(0.0f, 0.0f), 24.0f);
+    G.fill([](glm::vec2 p) { return std::abs(p.x) < 4.6f ? npc::kSurfRoad : npc::kSurfNoGo; });
+    S.paint(G); G.finish();
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, 0.0f), 0.0f }; rq.goal = { glm::vec2(-1.9f, 8.0f), kPi };
+    const npc::Plan P = npc::plan_now(G, rq);
+    INFO("length " << P.length << " m, backed " << P.backed << " m, cusps " << P.cusps << ", " << P.expanded << " nodes, " << P.ms << " ms");
+    check_plan(P, car, S, &G);
+    REQUIRE(P.cusps >= 2);
+    const Drive d = drive(std::make_shared<npc::Plan>(P), car, S, rq.start);
+    INFO("driven: worst off " << d.worst_off << ", gear changes " << d.gear_changes);
+    REQUIRE(d.done);
+    REQUIRE_FALSE(d.touched);
+    // the other lane full too (a wall of cars beside it): no way - said, not driven through
+    Scene S2 = S;
+    S2.boxes.push_back({ glm::vec2(-1.9f, 0.0f), 0.0f, 14.0f, 0.94f });
+    npc::PlanGrid G2; G2.reset(glm::vec2(0.0f, 0.0f), 24.0f);
+    G2.fill([](glm::vec2 p) { return std::abs(p.x) < 4.6f ? npc::kSurfRoad : npc::kSurfNoGo; });
+    S2.paint(G2); G2.finish();
+    rq.max_nodes = 12000;
+    const npc::Plan Q = npc::plan_now(G2, rq);
+    INFO("boxed: " << Q.expanded << " nodes, " << Q.ms << " ms");
+    REQUIRE_FALSE(Q.ok);
+}
+
+TEST_CASE("plan: grass costs more than asphalt - the way round keeps to the road where the road is free", "[plan]") {
+    npc::CarGeom car;
+    Scene S; S.boxes.push_back({ glm::vec2(1.9f, -20.0f), 0.0f, 2.3f, 1.0f });        // a wreck in its lane: the other lane is free
+    npc::PlanGrid G; G.reset(glm::vec2(0.0f, -20.0f), 30.0f);
+    G.fill([](glm::vec2 p) { return std::abs(p.x) < 3.8f ? npc::kSurfRoad : npc::kSurfGrass; });
+    S.paint(G); G.finish();
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, 0.0f), 0.0f }; rq.goal = { glm::vec2(1.9f, -40.0f), 0.0f };
+    const npc::Plan P = npc::plan_now(G, rq);
+    check_plan(P, car, S, &G);
+    float most_left = 0.0f, most_right = 0.0f;
+    for (const npc::PlanPt& p : P.pts) { most_left = std::min(most_left, p.mid.x); most_right = std::max(most_right, p.mid.x); }
+    INFO("x from " << most_left << " to " << most_right);
+    REQUIRE(most_left < -0.5f);            // (round it on the left, over the other lane)
+    REQUIRE(most_right < 3.0f);            // (not over the grass on the right)
+}
+
+TEST_CASE("plan: the budget - plans that wait are searched in turn, so many nodes a tick; a driven way is proven for the next", "[plan]") {
+    npc::CarGeom car;
+    auto G = std::make_shared<npc::PlanGrid>();
+    G->reset(glm::vec2(1.9f, -25.0f), 34.0f);
+    G->fill([](glm::vec2 p) { return std::abs(p.x) < 3.8f ? npc::kSurfRoad : std::abs(p.x) < 16.0f ? npc::kSurfGrass : npc::kSurfNoGo; });
+    G->block_disc(glm::vec2(1.9f, -25.0f), 4.5f); G->finish();
+    npc::Manoeuvre M; M.set_budget(100, 1);
+    REQUIRE(M.may_build());
+    REQUIRE_FALSE(M.may_build());          // (one square a tick)
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, 0.0f), 0.0f }; rq.goal = { glm::vec2(1.9f, -50.0f), 0.0f };
+    const int a = M.ask(G, rq);
+    rq.start.p.y = 4.0f;
+    const int b = M.ask(G, rq);
+    std::shared_ptr<const npc::Plan> pa, pb;
+    REQUIRE(M.poll(a, pa) == npc::Manoeuvre::St::Wait);
+    int ticks = 0; npc::Manoeuvre::St sa = npc::Manoeuvre::St::Wait, sb = npc::Manoeuvre::St::Wait;
+    for (; ticks < 400 && (sa == npc::Manoeuvre::St::Wait || sb == npc::Manoeuvre::St::Wait); ++ticks) {
+        M.tick();
+        if (sa == npc::Manoeuvre::St::Wait) sa = M.poll(a, pa);
+        if (sb == npc::Manoeuvre::St::Wait) sb = M.poll(b, pb);
+    }
+    INFO(M.report());
+    REQUIRE(sa == npc::Manoeuvre::St::Done);
+    REQUIRE(sb == npc::Manoeuvre::St::Done);
+    REQUIRE(pa->ok);
+    REQUIRE(ticks >= 2);                   // (it took more than a tick: the budget held)
+    REQUIRE(M.stats().nodes <= (long long)(ticks) * 100 + 2);
+    REQUIRE(M.poll(a, pa) == npc::Manoeuvre::St::Unknown);
+    // the same plan twice from the same question (the server's rule: nothing depends on the clock)
+    const npc::Plan again = npc::plan_now(*G, [&] { npc::PlanRequest r = rq; r.start.p.y = 0.0f; return r; }());
+    REQUIRE(again.pts.size() == pa->pts.size());
+    REQUIRE(glm::distance(again.pts.back().mid, pa->pts.back().mid) < 1e-4f);
+    // proven: the next car, standing on the first stretch of it, takes it without a search
+    M.prove(77u, pa);
+    int join = -1;
+    npc::CarPose me{ pa->pts[10].mid + glm::vec2(0.2f, 0.0f), pa->pts[10].yaw };
+    REQUIRE(M.proven(77u, me, car, &join) == pa);
+    REQUIRE(join >= 8);
+    npc::CarGeom bus; bus.hl = 4.3f; bus.wheelbase = 6.0f;
+    REQUIRE(M.proven(77u, me, bus) == nullptr);        // (not a way a bus can take for granted)
+    REQUIRE(M.proven(77u, npc::CarPose{ glm::vec2(-1.9f, 0.0f), kPi }, car) == nullptr);
+}
+
+TEST_CASE("plan: why a vehicle stands, and what it does about it", "[plan][stuck]") {
+    npc::StuckIn in;
+    in.stood = 2.0f;
+    REQUIRE(npc::stuck_decide(in).act == npc::StuckDo::Nothing);
+    in.stood = 20.0f; in.waits_by_rule = true; in.ahead = true;
+    REQUIRE(npc::stuck_decide(in).act == npc::StuckDo::Wait);                  // a red light
+    in.waits_by_rule = false; in.ahead_for_good = true;
+    REQUIRE(npc::stuck_decide(in).act == npc::StuckDo::PlanRound);             // a wreck, a hole
+    in.ahead_for_good = false; in.ahead_moved = true;
+    REQUIRE(npc::stuck_decide(in).act == npc::StuckDo::Wait);                  // a queue that moves
+    in.ahead_moved = false; in.stood = 45.0f;
+    REQUIRE(npc::stuck_decide(in).act == npc::StuckDo::Wait);                  // a queue that stands, nothing known: patience
+    in.closed_ahead = true;
+    REQUIRE(npc::stuck_decide(in).act == npc::StuckDo::TurnRound);             // the road is known closed ahead: tens of seconds
+    in.closed_ahead = false; in.stood = 130.0f;
+    REQUIRE(npc::stuck_decide(in).act == npc::StuckDo::TurnRound);             // a couple of minutes without knowing
+    npc::StuckIn w; w.stood = 8.0f; w.guard_s = 5.0f;
+    REQUIRE(npc::stuck_decide(w).why == npc::StuckWhy::Wedged);
+    REQUIRE(npc::stuck_decide(w).act == npc::StuckDo::BackAndCorrect);
+    w.off_path = 3.0f;
+    REQUIRE(npc::stuck_decide(w).why == npc::StuckWhy::OffPath);
+    w.in_hole = true;
+    REQUIRE(npc::stuck_decide(w).why == npc::StuckWhy::InHole);
+}

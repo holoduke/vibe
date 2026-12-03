@@ -64,6 +64,10 @@ public:
     // The traffic centre (npc/traffic_centre.h): told where a road is closed - nothing gets round what stands there -
     // and when it is open again. How many such places the commuters know now.
     void set_centre(class TrafficCentre* centre);
+    // THE MANOEUVRE PLANNER (npc/manoeuvre.h; null: none - the ways round and the turns as before it): the one all
+    // vehicle systems ask, and the land it plans on (what stands off the road, the ground's height, the water).
+    void set_planner(class Manoeuvre* planner);
+    void set_land(const struct PlanLand& land);
     int  roads_closed() const;
     void step(float dt, const std::vector<Other>& others, const std::vector<glm::vec3>& eyes, const std::vector<glm::vec3>& walkers, float hours);
 

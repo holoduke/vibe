@@ -136,6 +136,7 @@ struct Quarry::Impl {
     float      acc = 0.0f;
     std::vector<Unit> before;                  // (the lorries as they were before the last step: what is drawn is blended from them - units())
     int        tipped = 0;
+    int        backed_out = 0;               // ... of them, those that first backed off a one-lane road to turn (step)
     int        turned_away = 0;              // lorries that turned round at a hole with no way round (step)
     static constexpr float kHoleWait = 30.0f;
     VehicleSpace* space = nullptr;             // (npc/vehicle_space.h: every vehicle's outline; null: none)
@@ -488,9 +489,41 @@ struct Quarry::Impl {
             if (L.phase == Phase::Haul) { plan_turn_home(L); set_phase(L, Phase::In); }
             else { plan_turn_haul(L); set_phase(L, Phase::Haul); }
         }
+        // ... AND ON A ONE-LANE ROAD (2026-12-03; the owner: "make sure cars can reverse and correct"): there is no room
+        // to turn where it stands, so it BACKS along the way it came - the guard as ever: it waits for whoever stands
+        // behind it - to the first stretch of two-lane road with 14 m of it to spare, makes its three-point turn
+        // there and drives the other way. No such stretch within 600 m behind it on this drive: it waits, as before.
+        if ((L.phase == Phase::In || L.phase == Phase::Haul) && L.hole_t > kHoleWait && L.next.empty() && !L.drv.reverse && L.drv.narrow_at(L.drv.at) && !in_yard(L.pos)) {
+            L.hole_t = 0.0f;
+            const Drive& D = L.drv;
+            float xb = -1.0f;
+            for (float x = D.at - 4.0f; x > std::max(22.0f, D.at - 600.0f); x -= 2.0f)
+                if (!D.narrow_at(x) && !D.narrow_at(x - 14.0f) && !in_yard(D.point(x - 8.0f))) { xb = x - 8.0f; break; }
+            if (xb > 0.0f) {
+                std::vector<glm::vec3> back;
+                for (float x = D.at; x > xb; x -= 2.0f) back.push_back(D.point(x));
+                back.push_back(D.point(xb));
+                glm::vec2 q; float yw = L.yaw;
+                way_at(D, xb, 0.0f, q, yw);
+                Lorry at = L; at.pos = D.point(xb); at.yaw = yw;
+                std::vector<glm::vec3> a, b, c;
+                turn_legs(at, a, b, c);
+                Lorry tmp = at;
+                if (L.phase == Phase::Haul) plan_in_from(tmp, c); else plan_haul_from(tmp, c);
+                L.pass_until = -1.0f; L.lat_to = 0.0f; ++turned_away; ++backed_out;
+                L.stranded = tmp.stranded;
+                L.drv = drive(back, 2.2f, true);
+                L.next.clear();
+                L.next.push_back(drive(a, 2.5f));
+                L.next.push_back(drive(b, 1.6f, true));
+                L.next.push_back(tmp.drv);
+                set_phase(L, L.phase == Phase::Haul ? Phase::In : Phase::Haul);
+            }
+        }
         switch (L.phase) {
         case Phase::In:
             drive_step(L);
+
             if (L.drv.done()) {
                 if (L.next.empty() && L.stranded) { strand_wait(L); break; }
                 if (!L.next.empty()) { if (L.t > 1.0f) { L.drv = L.next.front(); L.next.erase(L.next.begin()); L.t = 0.0f; } }      // (a second's pause at each leg's end)

@@ -48,6 +48,7 @@
 #include "engine/log.h"
 #include "engine/terrain.h"
 #include "npc/hazard.h"
+#include "npc/manoeuvre.h"
 #include "npc/npc.h"
 #include "npc/security.h"
 #include "npc/vehicle_space.h"
@@ -83,7 +84,8 @@ struct SecState {
     float acc = 0.0f, t_log = 0.0f;
     std::vector<RoadFlare> flares; uint32_t flares_for = 0;
     bool cam_done = false;
-    bool solid_given = false, roads_given = false;
+    bool solid_given = false, roads_given = false, land_given = false;
+    float plan_said = 0.0f, plan_draw = 0.0f; int plan_asked = 0;
 };
 SecState& ss() { static SecState s; return s; }
 
@@ -270,6 +272,78 @@ void VulkanEngine::security_tick(float dt) {
         if (!same) { G.flares.clear(); for (const glm::vec3& p : wf) { RoadFlare f; f.pos = p; G.flares.push_back(f); } }
     }
     if (!G.solid_given) { G.solid_given = true; npc_->set_solid([this](glm::vec3 p, float r) { return offroad_solid(p, r); }); }
+    // THE LAND FOR THE MANOEUVRE PLANNER (2026-12-03; npc/manoeuvre.h PlanLand): what stands off the roads in a square
+    // of ground - the same things offroad_solid knows (walls, trunks, colliders of every kind, guard rails, the rock
+    // formations), handed over ONCE per square as boxes instead of being asked cell by cell -, the ground a car
+    // stands on (car_ground: craters and all) and the water's level. A plan made on it keeps out of all of them.
+    if (!G.land_given && !shown) {
+        G.land_given = true;
+        npc::PlanLand L;
+        L.ground = [this](float x, float z) { return car_ground(x, z); };
+        L.water_y = rt_.water_level;
+        L.boxes = [this](glm::vec3 c, float half, std::vector<npc::LandBox>& out) {
+            const float x0 = c.x - half, x1 = c.x + half, z0 = c.z - half, z1 = c.z + half;
+            const auto take = [&](const collision::AABB& a) {
+                if (a.max.x < x0 || a.min.x > x1 || a.max.z < z0 || a.min.z > z1) return;
+                if (a.max.x - a.min.x > 800.0f || a.max.z - a.min.z > 800.0f) return;
+                const float mx = std::clamp(c.x, a.min.x, a.max.x), mz = std::clamp(c.z, a.min.z, a.max.z);
+                const float gy = car_ground(mx, mz);
+                if (a.max.y < gy + 0.45f || a.min.y > gy + 3.0f) return;          // (a floor under the wheels, or something overhead)
+                npc::LandBox b; b.c = glm::vec2(0.5f * (a.min.x + a.max.x), 0.5f * (a.min.z + a.max.z)); b.yaw = 0.0f;
+                b.hw = 0.5f * (a.max.x - a.min.x); b.hl = 0.5f * (a.max.z - a.min.z);      // (yaw 0: forward is -z, so the length is along z)
+                out.push_back(b);
+            };
+            for (const auto& a : world_.aabbs) take(a);
+            for (const auto& a : wv_cols_) take(a);
+            for (const auto& a : airfield_colliders()) take(a);
+            for (const auto& a : quarry_colliders()) take(a);
+            for (const auto& a : obj_cols_) take(a);
+            std::vector<PhysicsWorld::OrientedBox> rails;
+            hw_rail_boxes(c, half * 1.42f + 3.0f, rails);
+            for (const auto& r : rails) {
+                // (offroad_solid tries a rail both ways round its yaw; so does this: the longer side along, and across)
+                npc::LandBox b; b.c = glm::vec2(r.center.x, r.center.z);
+                const float lo = std::min(r.half_extents.x, r.half_extents.z), hi = std::max(r.half_extents.x, r.half_extents.z);
+                b.yaw = r.yaw; b.hl = hi; b.hw = lo; out.push_back(b);
+                b.yaw = r.yaw + 1.5707963f; out.push_back(b);
+            }
+            for (const rockf::Inst& in : rockf::instances()) {
+                if (in.piece < 0 || in.hi.x < x0 || in.lo.x > x1 || in.hi.z < z0 || in.lo.z > z1) continue;
+                if (in.hi.y < car_ground(0.5f * (in.lo.x + in.hi.x), 0.5f * (in.lo.z + in.hi.z)) + 0.3f) continue;
+                npc::LandBox b; b.c = glm::vec2(0.5f * (in.lo.x + in.hi.x), 0.5f * (in.lo.z + in.hi.z)); b.yaw = 0.0f;
+                b.hw = 0.5f * (in.hi.x - in.lo.x); b.hl = 0.5f * (in.hi.z - in.lo.z);
+                out.push_back(b);
+            }
+        };
+        npc_->set_land(L);
+        npc_->planner().set_log(std::getenv("VIBE_LOG_PLAN") != nullptr);
+    }
+    // VIBE_LOG_PLAN=1: every plan asked, found, driven, given up ([plan] lines), and every 30 s what the planner cost.
+    // VIBE_SHOW_PLAN=1: the plans vehicles drive now are drawn as rows of sparks (green forward, red backing).
+    if (!shown) {
+        static const bool log_plan = std::getenv("VIBE_LOG_PLAN") != nullptr, show_plan = std::getenv("VIBE_SHOW_PLAN") != nullptr;
+        npc::Manoeuvre& M = npc_->planner();
+        if (log_plan) {
+            std::istringstream ls(M.take_log());
+            for (std::string line; std::getline(ls, line);) log::infof("%s", line.c_str());
+            G.plan_said += dt;
+            if (G.plan_said >= 30.0f && M.stats().asked != G.plan_asked) { G.plan_said = 0.0f; G.plan_asked = M.stats().asked; log::infof("%s", M.report().c_str()); }
+        }
+        if (show_plan && gpup::on() && (G.plan_draw -= dt) <= 0.0f) {
+            G.plan_draw = 0.2f;
+            const glm::vec3 eye = player_.eye_position();
+            for (const auto& [key, pl] : M.shown()) {
+                if (!pl || pl->pts.empty() || glm::distance(pl->pts[0].mid, glm::vec2(eye.x, eye.z)) > 250.0f) continue;
+                for (size_t i = 0; i < pl->pts.size(); i += 2) {
+                    const npc::PlanPt& q = pl->pts[i];
+                    gpup::Burst s; s.kind = gpup::Flame; s.count = 1; s.pos = glm::vec3(q.mid.x, car_ground(q.mid.x, q.mid.y) + 0.25f, q.mid.y);
+                    s.vel = glm::vec3(0.0f, 0.15f, 0.0f); s.vel_jit = 0.02f; s.size = 0.16f; s.life = 0.3f;
+                    s.color = q.rev ? glm::vec3(1.0f, 0.08f, 0.05f) : glm::vec3(0.1f, 1.0f, 0.2f); s.opacity = 4.0f; s.floor_y = s.pos.y - 0.3f;
+                    gpup::emit(s);
+                }
+            }
+        }
+    }
     // THE POLICE OFF THE COURSE (2026-12-03): every road the game has, as one network, for the police cars - the same
     // lines the ambulances and the lorries plan on (medic_world.cpp): the course closed, the ramps one-way in their
     // driving order, each road's own lane offset and asphalt width.

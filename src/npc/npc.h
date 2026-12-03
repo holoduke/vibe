@@ -298,6 +298,12 @@ public:
     // What stands off the road within r of a place (a tree, a rock, a wall): a car that goes round a hole in the
     // road over the verge and the grass (npc/hazard.h) keeps out of it. Unset: only the ground's level is looked at.
     void set_solid(std::function<bool(glm::vec3 p, float r)> solid);
+    // THE MANOEUVRE PLANNER (npc/manoeuvre.h): the one every vehicle system of the world asks for a way round what
+    // stands, a turn in the road, a way back onto its route; stepped with this world (so many nodes a step). Other
+    // systems (the ambulances, the lorries) are given it by the host. set_land: what the planner needs to know of
+    // the land off the roads - what stands there, the ground's height, the water (the game: security_world.cpp).
+    class Manoeuvre& planner();
+    void set_land(const struct PlanLand& land);
     // The traffic centre that is told of closed roads (Commute::set_centre), and how many are closed now.
     void set_traffic_centre(class TrafficCentre* centre);
     int  roads_closed() const;

@@ -10,6 +10,9 @@
 
 #include "npc/npc.h"
 #include "npc/vehicle_space.h"
+#include <sstream>
+#include "npc/manoeuvre.h"
+#include "server/server.h"
 #include "npc/car_kinds.h"
 
 using namespace vibe;
@@ -1059,8 +1062,12 @@ TEST_CASE("npc: commuters go round a hole in their lane, and still get to work a
     hp += glm::vec3(-hd.y, 0.0f, hd.x) * 1.9f;              // in the lane they drive to work in
     npc::Obstacle hole; hole.id = 80001u; hole.pos = hp; hole.half_w = hole.half_l = 2.2f; hole.hole = true;
     float nearest = 1e9f;
-    for (float t = 0.0f; t < 2400.0f; t += 0.05f) { w.set_obstacles({ hole }); w.update(0.05f); nearest = std::min(nearest, commuters_near(w, hp)); }
+    w.planner().set_log(true);
+    std::string clg;
+    for (float t = 0.0f; t < 2400.0f; t += 0.05f) { w.set_obstacles({ hole }); w.update(0.05f); nearest = std::min(nearest, commuters_near(w, hp)); const std::string l = w.commute_log(); if (clg.size() < 600 && l.find("plans home") == std::string::npos && l.find("lane ") == std::string::npos) clg += l; }
     const npc::World::CommuteCount n = w.commute_count();
+    { std::string pl = w.planner().take_log(), cm; std::istringstream is(pl); for (std::string ln; std::getline(is, ln);) if (cm.size() < 9000) cm += ln.substr(0, 110) + "\n"; clg = cm; }
+    INFO(clg);
     INFO(w.commute_census());
     INFO("nearest the hole's middle " << nearest << " m; trips " << n.trips << ", stuck " << n.stuck);
     REQUIRE(nearest > 2.2f + 0.8f);                         // nobody through it
@@ -1133,13 +1140,66 @@ TEST_CASE("npc: a queue of commuters at a hole goes round it in turn and is gone
     INFO(log);
     INFO("nearest " << nearest << " m; most standing at it " << most << ", longest it was stood at " << longest << " s, standing in the last minute " << late << "; trips " << n.trips);
     REQUIRE(nearest > 4.5f + 0.8f);                         // nobody through it
-    REQUIRE(log.find("goes round a hole") != std::string::npos);
+    REQUIRE((log.find("goes round a hole") != std::string::npos || log.find("drives a planned way round what stands") != std::string::npos));      // (2026-12-03: the way round is a plan - npc/manoeuvre.h)
     REQUIRE(log.find("turns round") == std::string::npos);  // there is a way round: nobody turns
     REQUIRE(log.find("road closed") == std::string::npos);
     REQUIRE(w.roads_closed() == 0);
     REQUIRE(longest < 150.0f);                              // the queue falls to nothing again and again
     REQUIRE(late <= 2);
     REQUIRE(n.trips >= 8);
+    REQUIRE(w.sane());
+}
+
+// THE HOLE WHERE THEY TURN OFF (2026-12-03; npc/manoeuvre.h). The crater that kept a queue for good lay exactly where
+// the commuters leave the highway: their way BENDS there, and "so many metres beside its line" was no way round. Now
+// the way round is a plan from where a car stands to its own route beyond the hole. Stepped by the server module
+// (src/server), the hole in the one space of all vehicles as the game puts it there.
+TEST_CASE("server: a crater exactly where the commuters turn off the highway - each plans its way round onto the road it turns into, the queue drains", "[npc][commute][hole][plan][server]") {
+    npc::World w;
+    commute_world(w, 20, 0);
+    server::World sw;
+    server::Server srv(sw);
+    srv.attach(&w);
+    w.planner().set_log(true);
+    // where the lane to the car park swings off the highway's lane (commute_world's "aisle": from s = 500)
+    const npc::Road r = ring_road();
+    glm::vec3 hp; glm::vec2 hd;
+    r.at(516.0f, hp, hd);
+    { const float t = (516.0f - 500.0f) / 45.0f; hp += glm::vec3(-hd.y, 0.0f, hd.x) * (1.9f - 25.0f * t * t * (3.0f - 2.0f * t)); }
+    npc::Obstacle hole; hole.id = 80001u; hole.pos = hp; hole.half_w = hole.half_l = 4.0f; hole.hole = true;
+    const npc::VBox hbox = npc::vs_box(npc::vs_key(npc::VSys::Hazard, 1u), hp, 0.0f, 3.5f, 3.5f, 0.0f, npc::kVsParked);
+    float nearest = 1e9f, since = 0.0f, longest = 0.0f; int most = 0, late = 0, in_each_other = 0;
+    for (float t = 0.0f; t < 2400.0f; t += 0.05f) {
+        srv.space().put(hbox);
+        srv.set_obstacles({ hole });
+        srv.step(0.05f);
+        int st = 0;
+        nearest = std::min(nearest, commuters_near(w, hp));
+        // (who stands within 32 m of the hole - the car park's bays are further off)
+        { const std::vector<npc::View>& v = w.state(); for (size_t i = size_t(npc::kMaxAgents); i < v.size(); ++i) if (v[i].kind == npc::Kind::Car && !v[i].hidden && std::abs(v[i].speed) < 0.2f && glm::distance(glm::vec2(v[i].pos.x, v[i].pos.z), glm::vec2(hp.x, hp.z)) < 32.0f) ++st; }
+        most = std::max(most, st);
+        since = st > 0 ? since + 0.05f : 0.0f;
+        longest = std::max(longest, since);
+        if (t > 2340.0f) late = std::max(late, st);
+        if (int(t * 20.0f) % 40 == 0) in_each_other = std::max(in_each_other, srv.space().overlaps(nullptr, 0.12f));
+    }
+    const std::string log = w.commute_log();
+    const npc::World::CommuteCount n = w.commute_count();
+    const npc::Manoeuvre::Stats ps = w.planner().stats();
+    INFO(w.commute_census());
+    INFO(log);
+    INFO(w.planner().report());
+    INFO("nearest " << nearest << " m; most standing at it " << most << ", longest it was stood at " << longest << " s, standing in the last minute " << late << "; trips " << n.trips);
+    REQUIRE(nearest > 3.5f + 0.8f);                                  // nobody through it
+    REQUIRE(log.find("drives a planned way round what stands") != std::string::npos);
+    REQUIRE(ps.found >= 4);                                          // plans were made ...
+    REQUIRE(ps.found + ps.reused >= 10);                             // ... and the cars behind took them
+    REQUIRE(log.find("road closed") == std::string::npos);           // there is a way round: the road is not closed
+    REQUIRE(longest < 150.0f);                                       // the queue falls to nothing again and again
+    REQUIRE(late <= 2);
+    REQUIRE(n.trips >= 8);                                           // to work past it, and home again
+    REQUIRE(in_each_other == 0);                                     // nothing in anything, ever
+    REQUIRE(ps.worst_tick_ms < 25.0);                                // (the budget: a tick's search stays a few ms even in a debug-slow run)
     REQUIRE(w.sane());
 }
 

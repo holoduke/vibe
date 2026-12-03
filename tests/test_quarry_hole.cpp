@@ -81,3 +81,50 @@ TEST_CASE("a lorry at a hole with no way round turns round in the road and drive
     REQUIRE(r.home_again);                   // back in the yard after its turn
     REQUIRE(q.loads_out() == 0);
 }
+
+TEST_CASE("a lorry at a hole on a one-lane road backs out to the two-lane road, turns there and drives back", "[quarry][hole][turn][plan]") {
+    npc::VehicleSpace space;
+    npc::Quarry q;
+    {
+        npc::QuarrySite s;
+        s.in = { glm::vec3(101.9f, 0.0f, 40.0f), glm::vec3(60.0f, 0.0f, 40.0f), glm::vec3(20.0f, 0.0f, 40.0f) };
+        s.out = { glm::vec3(20.0f, 0.0f, 40.0f), glm::vec3(20.0f, 0.0f, 20.0f) };
+        s.exit = { glm::vec3(20.0f, 0.0f, 20.0f), glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(98.1f, 0.0f, 30.0f) };
+        s.yard = glm::vec4(0.0f, 0.0f, 60.0f, 60.0f);
+        s.drops = { glm::vec3(100.0f, 0.0f, 1000.0f) };
+        // (one lane from z = 380 on, to beyond the hole)
+        s.narrow.emplace_back();
+        for (float z = 380.0f; z <= 700.0f; z += 4.0f) s.narrow.back().push_back(glm::vec3(100.0f, 0.0f, z));
+        REQUIRE(q.set_site(s));
+        std::vector<npc::RoadGraph::LineIn> lines(1);
+        for (float z = -100.0f; z <= 1200.0f; z += 25.0f) lines[0].pts.push_back(glm::vec3(100.0f, 0.0f, z));
+        lines[0].lane = 1.9f; lines[0].half_w = 5.5f;
+        q.set_roads(lines);
+        q.set_space(&space);
+        q.populate(7, 1);
+    }
+    const glm::vec3 hole(100.0f, 0.0f, 500.0f);
+    space.put(npc::vs_box(npc::vs_key(npc::VSys::Hazard, 1u), hole, 0.0f, 9.0f, 9.0f, 0.0f, npc::kVsParked));
+    // (it must really BACK: never facing north while still on the one-lane stretch)
+    std::vector<npc::Quarry::Unit> u;
+    bool turned_on_narrow = false, home = false; float nearest = 1e9f, far_back = 1e9f;
+    for (float t = 0.0f; t < 1200.0f && !home; t += 0.1f) {
+        q.update(0.1f);
+        q.units(u);
+        if (u.empty()) break;
+        const glm::vec3 p = u[0].pos;
+        if (std::abs(p.y) > 1000.0f) continue;
+        nearest = std::min(nearest, std::max(std::abs(p.x - hole.x), std::abs(p.z - hole.z)));
+        if (q.turned_away() > 0) {
+            far_back = std::min(far_back, p.z);
+            if (p.z > 392.0f && std::cos(u[0].yaw) > 0.3f) turned_on_narrow = true;      // (forward (sin, -cos): cos > 0 faces -z, north)
+            if (p.x < 60.0f) home = true;
+        }
+    }
+    INFO(q.describe());
+    INFO("nearest the hole's middle " << nearest << " m, turned away " << q.turned_away());
+    REQUIRE(nearest > 9.0f + 0.9f);
+    REQUIRE(q.turned_away() >= 1);
+    REQUIRE_FALSE(turned_on_narrow);
+    REQUIRE(home);
+}
