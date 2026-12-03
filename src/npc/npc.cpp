@@ -3398,6 +3398,12 @@ bool World::apply(const uint8_t* data, size_t size) {
     return true;
 }
 
+void World::show(const std::vector<View>& now) {
+    Impl& w = *d_;
+    if (!w.is_replica) { w.is_replica = true; w.agents.clear(); }
+    w.cur = now; w.prev = now; w.acc = 0.0f;
+}
+
 const std::vector<View>& World::state() const { return d_->cur; }
 bool World::replica() const { return d_->is_replica; }
 int World::agent_count() const { return int(d_->cur.size()); }

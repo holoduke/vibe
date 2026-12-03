@@ -67,6 +67,8 @@ class TrafficCentre {
     // 0 green, 1 amber, 2 red
     int  light(int j, int approach) const;
     const std::vector<TcJunction>& junctions() const { return j_; }
+    // A copy of another machine's centre (server/views.h show): that junction's lights as they were told.
+    void set(int j, int phase, int stage) { if (j >= 0 && j < int(j_.size()) && stage >= 0 && stage <= 2) { j_[size_t(j)].phase = phase; j_[size_t(j)].stage = stage; } }
     std::string report(float seconds);      // (and starts the counts again)
 
    private:

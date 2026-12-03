@@ -7,6 +7,7 @@
 // swapped in, writing into their own vertex buffer.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/server_world.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/net/net.h"
@@ -59,8 +60,17 @@ void VulkanEngine::mp_feed(const std::string& line) {
 
 // Once per frame, after the local body was posed (frame.cpp).
 void VulkanEngine::mp_update(float dt) {
+    net_audit(dt);                     // (VIBE_LOG_NET: net_audit.cpp)
     if (!net_) return;
     dt = glm::clamp(dt, 0.0f, 0.1f);
+    // (the session's craters - server_world.cpp: what a late joiner is told; one that another machine dug is
+    //  dug here when this eye comes near, one a frame)
+    {
+        std::vector<uint8_t> j;
+        while (net_->take_join_state(j)) srv_join_take(j.data(), j.size());
+        glm::vec3 cp; float cs = 0.0f;
+        if (globe::current().home && srv_crater_due(player_.eye_position(), cp, cs)) make_crater(cp, cs);
+    }
     net::PlayerState ls{};
     ls.px = player_.position.x; ls.py = player_.position.y; ls.pz = player_.position.z;
     ls.vx = player_.velocity.x; ls.vy = player_.velocity.y; ls.vz = player_.velocity.z;
@@ -117,6 +127,9 @@ void VulkanEngine::mp_update(float dt) {
             mp_->remote_shot = false;
             if (audio_) { if (rifle) play_rifle_shot(o, false); else world_sound_->play_at(ClipID::Laser, o, 0.8f); }      // (the rifle: a machine gun, combat.cpp)
             for (auto& a : mp_->avatars) if (a.id == e.from) { a.recoil_t = kRecoilDuration; a.muzzle_t = kMuzzleFlashDuration; a.combat_t = 0.0f; }
+        } else if (e.kind == net::Event::Crater) {
+            // (another machine dug a hole: it is dug here when this eye comes near - server_world.cpp)
+            if (e.from != net_->id()) srv_crater_told(glm::vec3(e.a[0], e.a[1], e.a[2]), e.v);
         } else if (e.kind == net::Event::Hit) {
             // (where and from where they were hit: the push their body gets if this kills them)
             for (auto& a : mp_->avatars)
@@ -193,6 +206,8 @@ void VulkanEngine::mp_update(float dt) {
             av->id = p.id;
             av->fresh_pose = true;
             mp_feed(net_->name_of(p.id) + " joined");
+            // (what he has missed: the session's craters - server_world.cpp)
+            if (net_->role() == net::Role::Host) { std::vector<uint8_t> j; srv_join_bytes(j); net_->send_join_state(p.id, j.data(), j.size()); }
         }
         av->st = p.state;
         av->ride = av->st.weapon >> 2;

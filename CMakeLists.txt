@@ -325,6 +325,18 @@ target_include_directories(vibe_core PUBLIC src)
 target_compile_definitions(vibe_core PRIVATE VIBE_ASSET_ROOT="${CMAKE_SOURCE_DIR}")      # (a last place to look for a level's file: tests and tools run from the build folder)
 target_include_directories(vibe_core PUBLIC tools/third_party/bc7enc)   # (BC7 encoder: engine/tex_cache.cpp, vibe_texpack)
 target_link_libraries(vibe_core PUBLIC glm::glm meshoptimizer)
+
+# vibe_server_core: THE SERVER MODULE (src/server): the world's simulation and its replication. It links
+# vibe_core alone - nothing of the engine. The game links it; so does `vibe_server`, a world with no window.
+add_library(vibe_server_core STATIC
+    src/server/replication.cpp
+    src/server/views.cpp
+    src/server/server.cpp
+)
+target_link_libraries(vibe_server_core PUBLIC vibe_core)
+# The server module without a game round it (tools/server/server_main.cpp): no window, no Vulkan, no socket.
+add_executable(vibe_server tools/server/server_main.cpp)
+target_link_libraries(vibe_server PRIVATE vibe_server_core)
 target_compile_definitions(vibe_core PUBLIC
     GLM_FORCE_RADIANS
     GLM_FORCE_DEPTH_ZERO_TO_ONE
@@ -508,6 +520,8 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/chr_occl.cpp
     src/engine/vk_engine/plant_gpu.cpp
     src/engine/vk_engine/multiplayer.cpp
+    src/engine/vk_engine/net_audit.cpp
+    src/engine/vk_engine/server_world.cpp
     src/engine/vk_engine/npc_world.cpp
     src/engine/vk_engine/medic_world.cpp
     src/engine/vk_engine/vehicle_space_world.cpp
@@ -578,6 +592,7 @@ target_include_directories(vibe_engine PRIVATE
     ${fastnoiselite_SOURCE_DIR}/Cpp)
 target_link_libraries(vibe_engine PUBLIC
     vibe_core
+    vibe_server_core
     vibe_live_engine
     vibe_anim
     Vulkan::Vulkan

@@ -1,0 +1,56 @@
+// THE SHARED WORLD STATE: the part of the world the presentation READS and never decides - which light is
+// green, how far up a boom is, where the flares burn, where the sharks swim. On the machine that runs the
+// server module (the host, or a machine alone) server::Server writes it each step; on a client
+// server::show() fills it from what the host sent (views.h). The game draws from it either way.
+// The level's set-up (where the lights and the booms stand) is the same on every machine and is put in by
+// whoever loads the level (the game: vk_engine/signals.cpp, gates.cpp).
+#pragma once
+
+#include "npc/gate.h"
+#include "npc/shark.h"
+#include "npc/traffic_centre.h"
+
+#include <glm/glm.hpp>
+
+#include <string>
+#include <vector>
+
+namespace vibe::server {
+
+// One traffic light: the head a stream looks at, and the bar that holds vehicles at its stop line.
+struct LightHead {
+    glm::vec3 foot{0.0f};     // the pole's foot
+    glm::vec3 bar{0.0f};      // the bar's middle (2 m past the stop line, in the lane)
+    float     yaw = 0.0f;     // the way the traffic it faces drives (as a View's)
+    int       junction = 0, approach = 0;      // the traffic centre's
+    bool      barred = false; // (the server's: the bar is down)
+};
+// One gate's boom (npc/gate.h) and the bar on its lane while it is down.
+struct GateBar {
+    npc::GateBarrier g;
+    std::string name;
+    glm::vec3 bar{0.0f};
+    float     yaw = 0.0f;
+    bool      barred = false; // (the server's)
+};
+
+struct World {
+    npc::TrafficCentre     centre;       // the junctions and their phases (a client: only the phases, as told)
+    std::vector<LightHead> lights;
+    std::vector<GateBar>   gates;
+    std::vector<glm::vec3> flares;       // on the road before a scene the police hold
+    npc::shark::World      sharks;
+
+    // 0 green, 1 amber, 2 red
+    int light(const LightHead& h) const { return centre.light(h.junction, h.approach); }
+};
+
+// The bars' numbers as things that stand on the road (npc::Obstacle::id) and in the one space of all vehicles.
+constexpr uint32_t kLightBarObstacle = 62000u, kGateBarObstacle = 63000u;
+constexpr uint32_t kLightBarKey = 0xFFF000u, kGateBarKey = 0xFFE000u;
+// The bar is narrow and in the outer half of its lane: whoever drives in that lane meets it, and the lane beside it
+// stays free (a commuter brakes for what lies within its half width + the thing's + 0.3 m of its path: a bar as
+// wide as the lane stopped the cars turning in past it, in the other lane - the junction locked again).
+constexpr float kLightBarW = 0.5f;
+
+}  // namespace vibe::server

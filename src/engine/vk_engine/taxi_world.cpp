@@ -28,6 +28,7 @@
 // VIBE_TAXI_TIPS=<out>,<up>,<back> (where the wing tips' lamps are, model units: to try others).
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/server_world.h"
 #include "engine/vk_engine/state/airfield.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/jeep.h"
@@ -214,7 +215,8 @@ void VulkanEngine::taxi_tick(float dt) {
         T.send = 0.1f;
         std::vector<uint8_t> m;
         M.serialize(m);
-        if (!m.empty()) net_->send_taxi(m.data(), m.size());
+        // (2026-12-03: ten times a second to a client within 2.5 km of one of them, once a second to the others)
+        if (!m.empty()) { std::vector<glm::vec3> where; for (const npc::TaxiPlane& p : M.planes()) where.push_back(p.pos); srv_send_fleet(*net_, 2, m, where, 2500.0f); }
     }
     {
         std::istringstream ls(M.take_log());
@@ -428,6 +430,16 @@ bool VulkanEngine::taxi_spot_light(glm::vec4& pos, glm::vec4& dir, glm::vec4& co
     dir = glm::vec4(glm::normalize(fw - up * (landing ? 0.07f : 0.10f)), std::cos(glm::radians(landing ? 16.0f : 24.0f)));
     col = glm::vec4(glm::vec3(1.0f, 0.97f, 0.92f) * ((landing ? 140.0f : 55.0f) * k), std::cos(glm::radians(landing ? 7.0f : 11.0f)));
     return true;
+}
+
+
+// (net_audit.cpp, VIBE_LOG_NET) the aircraft that taxi: phase and place
+std::string taxi_audit() {
+    const TaxiWorld& T = TW();
+    if (!T.sim) return "none";
+    std::string o = std::to_string(T.sim->planes().size()) + ":";
+    for (const npc::TaxiPlane& p : T.sim->planes()) { char t[64]; std::snprintf(t, sizeof(t), " %d (%.1f, %.1f)", int(p.phase), double(p.pos.x), double(p.pos.z)); o += t; }
+    return o;
 }
 
 }  // namespace vibe

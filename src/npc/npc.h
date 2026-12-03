@@ -315,6 +315,9 @@ public:
     // this world only follows).
     void serialize(std::vector<uint8_t>& out) const;
     bool apply(const uint8_t* data, size_t size);
+    // A replica shown as told (protocol 26: src/server - the client's Replica has already put every view where it
+    // is at this moment; nothing is blended here). From then on a replica, as after apply().
+    void show(const std::vector<View>& now);
     bool replica() const;
 
     int    agent_count() const;

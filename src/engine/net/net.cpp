@@ -33,7 +33,7 @@ struct MsgCar     { uint8_t type; uint32_t id; uint32_t t; uint8_t t_frac; Packe
 struct MsgPlane   { uint8_t type; uint32_t id; PackedPlane p; };                                // (id: its flyer)
 #pragma pack(pop)
 
-enum : uint8_t { kMsgState = 1, kMsgSnap = 2, kMsgEvent = 3, kMsgHello = 4, kMsgWorld = 5, kMsgCar = 6, kMsgNpc = 7, kMsgCarDamage = 8, kMsgPlane = 9, kMsgMedic = 10, kMsgQuarry = 11, kMsgTaxi = 12 };
+enum : uint8_t { kMsgState = 1, kMsgSnap = 2, kMsgEvent = 3, kMsgHello = 4, kMsgWorld = 5, kMsgCar = 6, kMsgNpc = 7, kMsgCarDamage = 8, kMsgPlane = 9, kMsgMedic = 10, kMsgQuarry = 11, kMsgTaxi = 12, kMsgSnapshot = 13, kMsgSnapshotAck = 14, kMsgJoin = 15 };      // (7 was the whole NPC world as one block: gone with protocol 26)
 constexpr uint8_t kVersion = kProtocolVersion;
 
 // VIBE_NET_PORT=<n>: another discovery port (game ports follow it), so test instances on a
@@ -87,11 +87,49 @@ struct Session::Impl {
     double    server_now_ms = 0.0;
     Session::Stats* stats = nullptr;
 
-    void send(ENetPeer* p, const void* data, size_t len, bool reliable) {
-        if (!p) return;
+    // A BAD LINK, FOR TESTS: VIBE_NET_LAG=<ms> - everything this machine sends leaves that much later;
+    // VIBE_NET_LOSS=<percent> - that share of what it sends unreliably never leaves.
+    struct Held { ENetPeer* peer; std::vector<uint8_t> data; bool reliable; double due; };
+    std::deque<Held> held;
+    double lag_s = 0.0, now_s = 0.0;
+    int    loss_pct = 0;
+    uint32_t loss_rng = 0x1234567u;
+    bool peer_alive(ENetPeer* p) const {
+        if (p == server) return true;
+        for (const auto& pi : peers) if (pi.peer == p) return true;
+        return false;
+    }
+    void send_now(ENetPeer* p, const void* data, size_t len, bool reliable) {
         ENetPacket* pk = enet_packet_create(data, len, reliable ? ENET_PACKET_FLAG_RELIABLE : 0);
         if (pk && enet_peer_send(p, reliable ? 1 : 0, pk) < 0) { enet_packet_destroy(pk); return; }
-        if (pk && stats) { stats->tx_bytes += len; ++stats->tx_packets; }
+    }
+    void send(ENetPeer* p, const void* data, size_t len, bool reliable) {
+        if (!p) return;
+        if (stats) { stats->tx_bytes += len; ++stats->tx_packets; }
+        if (!reliable && loss_pct > 0) {
+            loss_rng ^= loss_rng << 13; loss_rng ^= loss_rng >> 17; loss_rng ^= loss_rng << 5;
+            if (int(loss_rng % 100u) < loss_pct) return;
+        }
+        if (lag_s > 0.0) { held.push_back({ p, std::vector<uint8_t>(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + len), reliable, now_s + lag_s }); return; }
+        send_now(p, data, len, reliable);
+    }
+    void flush_held() {
+        while (!held.empty() && held.front().due <= now_s) {
+            if (peer_alive(held.front().peer)) send_now(held.front().peer, held.front().data.data(), held.front().data.size(), held.front().reliable);
+            held.pop_front();
+        }
+    }
+    ENetPeer* peer_of(uint32_t id) const {
+        for (const auto& pi : peers) if (pi.id == id && id) return pi.peer;
+        return nullptr;
+    }
+    // (a block of the host's own bytes behind a type byte: to one client, or to all)
+    void send_block(uint8_t type, const uint8_t* data, size_t size, uint32_t to, bool reliable) {
+        std::vector<uint8_t> buf(1 + size);
+        buf[0] = type;
+        std::memcpy(buf.data() + 1, data, size);
+        if (to) send(peer_of(to), buf.data(), buf.size(), reliable);
+        else send_all(buf.data(), buf.size(), reliable);
     }
     void send_all(const void* data, size_t len, bool reliable, ENetPeer* except = nullptr) {
         for (auto& pi : peers) if (pi.peer != except) send(pi.peer, data, len, reliable);
@@ -162,8 +200,8 @@ bool Session::start(const std::string& player_name) {
         if (d_->host) d_->port = a.port;
         if (d_->host) {
             // (enet allows 32 MB packets and 32 MB queued per peer by default: one peer could make us
-            //  allocate that much. The largest message is the NPC world.)
-            d_->host->maximumPacketSize  = kMaxNpcBytes + 64;
+            //  allocate that much. The largest message is what a late joiner is told.)
+            d_->host->maximumPacketSize  = kMaxJoinBytes + 64;
             d_->host->maximumWaitingData = 256 * 1024;
         }
     }
@@ -184,6 +222,9 @@ bool Session::start(const std::string& player_name) {
     }
     role_ = Role::Solo;
     d_->t0 = -1.0;
+    if (const char* e = std::getenv("VIBE_NET_LAG")) d_->lag_s = std::clamp(std::atof(e), 0.0, 2000.0) * 0.001;
+    if (const char* e = std::getenv("VIBE_NET_LOSS")) d_->loss_pct = std::clamp(std::atoi(e), 0, 90);
+    if (d_->lag_s > 0.0 || d_->loss_pct > 0) log::infof("[net] a bad link for tests: what this machine sends leaves %.0f ms late, %d %% of the unreliable is lost", d_->lag_s * 1000.0, d_->loss_pct);
     log::infof("[net] started: id %08X, game port %u, discovery %s", id_, unsigned(d_->port),
                d_->disc != INVALID_SOCKET ? "on" : "OFF");
     return true;
@@ -199,9 +240,9 @@ void Session::stop() {
     }
     if (d_->disc != INVALID_SOCKET) { closesocket(d_->disc); d_->disc = INVALID_SOCKET; }
     if (d_->enet_ok) { enet_deinitialize(); d_->enet_ok = false; }
-    d_->server = nullptr; d_->peers.clear(); d_->seen.clear();
+    d_->server = nullptr; d_->peers.clear(); d_->seen.clear(); d_->held.clear();
     players_.clear(); gate_.clear(); cars_.clear(); car_queue_.clear();
-    car_dmg_in_.clear(); planes_in_.clear(); npc_new_ = false; world_new_ = false;      // (nothing of this session is handed on after it)
+    car_dmg_in_.clear(); planes_in_.clear(); snaps_in_.clear(); acks_in_.clear(); joins_in_.clear(); world_new_ = false;      // (nothing of this session is handed on after it)
     role_ = Role::Off;
 }
 
@@ -278,7 +319,7 @@ void Session::to_solo(const char* why) {
     d_->have_offset = false;
     players_.clear();
     gate_.clear();
-    car_dmg_in_.clear(); planes_in_.clear(); npc_new_ = false; world_new_ = false;      // (the old host's damage, people and world are not applied after a rejoin)
+    car_dmg_in_.clear(); planes_in_.clear(); snaps_in_.clear(); acks_in_.clear(); joins_in_.clear(); world_new_ = false;      // (the old host's damage, people and world are not applied after a rejoin)
     role_ = Role::Solo;
 }
 
@@ -305,20 +346,51 @@ void Session::send_world(const WorldState& w) {
     else if (role_ == Role::Client) { m.w.request = 1; d_->send(d_->server, &m, sizeof(m), true); }
 }
 
-void Session::send_npc(const uint8_t* data, size_t size) {
-    if (!d_->host || role_ != Role::Host || !data || size == 0 || size > kMaxNpcBytes) return;
-    uint8_t buf[1 + kMaxNpcBytes];
-    buf[0] = kMsgNpc;
-    std::memcpy(buf + 1, data, size);
-    d_->send_all(buf, 1 + size, false);
+void Session::send_snapshot(uint32_t to, const uint8_t* data, size_t size) {
+    if (!d_->host || role_ != Role::Host || !to || !data || size == 0 || size > kMaxSnapshotBytes) return;
+    d_->send_block(kMsgSnapshot, data, size, to, false);
 }
 
-void Session::send_medic(const uint8_t* data, size_t size) {
-    if (!d_->host || role_ != Role::Host || !data || size == 0 || size > kMaxMedicBytes) return;
-    uint8_t buf[1 + kMaxMedicBytes];
-    buf[0] = kMsgMedic;
+bool Session::take_snapshot(std::vector<uint8_t>& out) {
+    if (snaps_in_.empty()) return false;
+    out = std::move(snaps_in_.front());
+    snaps_in_.pop_front();
+    return true;
+}
+
+void Session::send_snapshot_ack(const uint8_t* data, size_t size) {
+    if (!d_->host || role_ != Role::Client || !data || size == 0 || size > 64) return;
+    uint8_t buf[65];
+    buf[0] = kMsgSnapshotAck;
     std::memcpy(buf + 1, data, size);
-    d_->send_all(buf, 1 + size, false);
+    d_->send(d_->server, buf, 1 + size, false);
+}
+
+bool Session::take_snapshot_ack(uint32_t& from, std::vector<uint8_t>& out) {
+    if (acks_in_.empty()) return false;
+    from = acks_in_.front().from; out = std::move(acks_in_.front().data);
+    acks_in_.pop_front();
+    return true;
+}
+
+void Session::send_join_state(uint32_t to, const uint8_t* data, size_t size) {
+    if (!d_->host || role_ != Role::Host || !to || !data || size == 0 || size > kMaxJoinBytes) return;
+    d_->send_block(kMsgJoin, data, size, to, true);
+}
+
+bool Session::take_join_state(std::vector<uint8_t>& out) {
+    if (joins_in_.empty()) return false;
+    out = std::move(joins_in_.front());
+    joins_in_.pop_front();
+    return true;
+}
+
+double Session::session_ms() const { return std::max(0.0, d_->server_now_ms); }
+bool Session::clock_known() const { return role_ != Role::Client || d_->have_offset; }
+
+void Session::send_medic(const uint8_t* data, size_t size, uint32_t to) {
+    if (!d_->host || role_ != Role::Host || !data || size == 0 || size > kMaxMedicBytes) return;
+    d_->send_block(kMsgMedic, data, size, to, false);
 }
 
 bool Session::take_medic(std::vector<uint8_t>& out) {
@@ -328,12 +400,9 @@ bool Session::take_medic(std::vector<uint8_t>& out) {
     return true;
 }
 
-void Session::send_quarry(const uint8_t* data, size_t size) {
+void Session::send_quarry(const uint8_t* data, size_t size, uint32_t to) {
     if (!d_->host || role_ != Role::Host || !data || size == 0 || size > kMaxMedicBytes) return;
-    uint8_t buf[1 + kMaxMedicBytes];
-    buf[0] = kMsgQuarry;
-    std::memcpy(buf + 1, data, size);
-    d_->send_all(buf, 1 + size, false);
+    d_->send_block(kMsgQuarry, data, size, to, false);
 }
 
 bool Session::take_quarry(std::vector<uint8_t>& out) {
@@ -343,12 +412,9 @@ bool Session::take_quarry(std::vector<uint8_t>& out) {
     return true;
 }
 
-void Session::send_taxi(const uint8_t* data, size_t size) {
+void Session::send_taxi(const uint8_t* data, size_t size, uint32_t to) {
     if (!d_->host || role_ != Role::Host || !data || size == 0 || size > kMaxMedicBytes) return;
-    uint8_t buf[1 + kMaxMedicBytes];
-    buf[0] = kMsgTaxi;
-    std::memcpy(buf + 1, data, size);
-    d_->send_all(buf, 1 + size, false);
+    d_->send_block(kMsgTaxi, data, size, to, false);
 }
 
 bool Session::take_taxi(std::vector<uint8_t>& out) {
@@ -388,13 +454,6 @@ bool Session::take_car_damage(std::vector<uint8_t>& out) {
     return true;
 }
 
-bool Session::take_npc(std::vector<uint8_t>& out) {
-    if (!npc_new_) return false;
-    npc_new_ = false;
-    out = npc_;
-    return true;
-}
-
 bool Session::take_world(WorldState& out) {
     if (!world_new_) return false;
     world_new_ = false;
@@ -417,6 +476,8 @@ void Session::update(double now, const PlayerState& local) {
     if (!d_->host) return;
     if (d_->t0 < 0.0) d_->t0 = now;
     d_->local = local;
+    d_->now_s = now;
+    d_->flush_held();
     const double local_ms = (now - d_->t0) * 1000.0;
     d_->server_now_ms = role_ == Role::Client ? local_ms + d_->offset_ms : local_ms;
 
@@ -534,9 +595,15 @@ void Session::update(double now, const PlayerState& local) {
                     if (ok) d_->send_all(&m, sizeof(m), false, ev.peer);
                 } else ok = ok && ev.peer == d_->server;
                 if (ok && m.id != id_ && planes_in_.size() < 256) planes_in_.push_back({ ps, m.id });
-            } else if (type == kMsgNpc && len > 1 && len <= 1 + kMaxNpcBytes) {
-                // (only the host's word counts; what is in it is npc::World::apply's to check)
-                if (ev.peer == d_->server) { npc_.assign(data + 1, data + len); npc_new_ = true; }
+            } else if (type == kMsgSnapshot && len > 1 && len <= 1 + kMaxSnapshotBytes) {
+                // (only the host's word counts; what is in it is server::Replica::receive's to check)
+                if (ev.peer == d_->server && snaps_in_.size() < 64) snaps_in_.emplace_back(data + 1, data + len);
+            } else if (type == kMsgSnapshotAck && len > 1 && len <= 65 && role_ == Role::Host) {
+                uint32_t who = 0;
+                for (auto& pi : d_->peers) if (pi.peer == ev.peer) who = pi.id;
+                if (who && acks_in_.size() < 256) acks_in_.push_back({ who, std::vector<uint8_t>(data + 1, data + len) });
+            } else if (type == kMsgJoin && len > 1 && len <= 1 + kMaxJoinBytes) {
+                if (ev.peer == d_->server && joins_in_.size() < 8) joins_in_.emplace_back(data + 1, data + len);
             } else if (type == kMsgMedic && len > 1 && len <= 1 + kMaxMedicBytes) {
                 if (ev.peer == d_->server) { medic_.assign(data + 1, data + len); medic_new_ = true; }      // (only the host's; npc::Medic::apply checks it)
             } else if (type == kMsgQuarry && len > 1 && len <= 1 + kMaxMedicBytes) {
@@ -556,11 +623,24 @@ void Session::update(double now, const PlayerState& local) {
                 bool ok = m.id && m.id != id_ && (players_.size() < kMaxPlayers || std::any_of(players_.begin(), players_.end(), [&](const RemotePlayer& p) { return p.id == m.id; }));
                 Impl::PeerInfo* src = nullptr;
                 if (role_ == Role::Host) {
+                    // (2026-12-03: the SAME machine back on a new connection while its old one has not timed out
+                    //  yet - a client that lost the host for a moment while both loaded: the hello was refused,
+                    //  then the old connection timed out and "the player left", and the live one stayed nameless
+                    //  for ever: the client saw the host, the host no client. The old connection is let go.)
+                    ENetPeer* stale = nullptr;
                     for (auto& pi : d_->peers) {
                         if (pi.peer == ev.peer) src = &pi;
-                        else if (pi.id == m.id) ok = false;
+                        else if (pi.id == m.id) { if (pi.peer && pi.peer->address.host == ev.peer->address.host) stale = pi.peer; else ok = false; }
                     }
                     if (!src || src->id != 0) ok = false;
+                    if (ok && stale) {
+                        enet_peer_disconnect_now(stale, 0);
+                        d_->peers.erase(std::remove_if(d_->peers.begin(), d_->peers.end(), [&](const Impl::PeerInfo& pi) { return pi.peer == stale; }), d_->peers.end());
+                        src = nullptr;
+                        for (auto& pi : d_->peers) if (pi.peer == ev.peer) src = &pi;
+                        log::infof("[net] %08X is back on a new connection: the old one is let go", m.id);
+                        if (!src) ok = false;
+                    }
                 } else if (ev.peer != d_->server) ok = false;
                 if (ok) {
                     RemotePlayer& rp = player(m.id);

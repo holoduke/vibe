@@ -48,6 +48,7 @@ add_executable(vibe_tests
     test_weather_surface.cpp
     test_ragdoll_joints.cpp
     test_garden.cpp
+    test_server.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/mesh_lod.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/water_course.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/log.cpp
@@ -58,6 +59,7 @@ add_executable(vibe_tests
 
 target_link_libraries(vibe_tests PRIVATE
     vibe_core
+    vibe_server_core
     meshoptimizer
     Vulkan::Vulkan
     GPUOpen::VulkanMemoryAllocator

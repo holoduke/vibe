@@ -21,6 +21,7 @@
 // report, every 30 s.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/server_world.h"
 #include "engine/highway.h"
 #include "engine/log.h"
 #include "npc/npc.h"
@@ -47,7 +48,7 @@ struct Sig {
 struct Signals {
     bool tried = false;
     std::vector<Sig> sigs;
-    npc::TrafficCentre centre;
+    npc::TrafficCentre& centre = srv_world().centre;      // (the server module's world: its Server steps it on the host, a client is told its phases - src/server)
     float dt = 0.0f, t_report = 0.0f;
     int   last = -1;
     int light(const Sig& s) const { return centre.light(s.junction, s.approach); }      // 0 green, 1 amber, 2 red
@@ -257,6 +258,7 @@ void VulkanEngine::signals_setup() {
         world_.aabbs.push_back({ s.foot - glm::vec3(0.16f, 0.0f, 0.16f), s.foot + glm::vec3(0.16f, 6.2f, 0.16f) });      // (the pole is solid)
         log::infof("[signals] a light at (%.0f, %.1f, %.0f) for the %s, its stop line at (%.0f, %.0f)", s.foot.x, s.foot.y, s.foot.z,
                    in.group == 0 ? "highway" : "side road", lane_c.x, lane_c.y);
+        srv_world().lights.push_back({ s.foot, s.bar, s.yaw, s.junction, s.approach, false });      // (the same list, for the server module: light k is light k)
         G.sigs.push_back(std::move(s));
     }
 }
@@ -275,7 +277,8 @@ void VulkanEngine::signals_space(npc::VehicleSpace& V) {
     gates_space(V, G.dt);                  // (the gates' booms: gates.cpp)
     if (G.sigs.empty()) return;
     // THE CENTRE: it sees the space as the last step left it (every system's vehicles; the bars are no vehicles)
-    G.centre.tick(G.dt, V);
+    // (2026-12-03: the server module steps the centre and the bars - server::Server::step_lights)
+    srv().step_lights(G.dt);
     static const bool lg = std::getenv("VIBE_LOG_SIGNALS") != nullptr, lt = lg || std::getenv("VIBE_LOG_TRAFFIC") != nullptr;
     if (lg) {
         const npc::TcJunction& J = G.centre.junctions()[0];
@@ -286,12 +289,7 @@ void VulkanEngine::signals_space(npc::VehicleSpace& V) {
     G.t_report += G.dt;
     if (G.t_report >= 30.0f) { const std::string r = G.centre.report(G.t_report); G.t_report = 0.0f; if (lt) log::infof("[traffic] %s", r.c_str()); }
     for (size_t k = 0; k < G.sigs.size(); ++k) {
-        Sig& s = G.sigs[k];
-        const npc::VBox b = npc::vs_box(bar_key(k), s.bar, s.yaw, 0.35f, kBarW, 0.0f, npc::kVsParked);
-        const bool red = G.light(s) == 2;
-        if (!red) s.barred = false;
-        else if (!s.barred) s.barred = V.free(b, 0.4f);        // (down only when nothing is on the line)
-        if (s.barred) V.put(b); else V.drop(bar_key(k));
+        if (k < srv_world().lights.size()) G.sigs[k].barred = srv_world().lights[k].barred;
     }
 }
 
@@ -321,6 +319,15 @@ void VulkanEngine::signals_parts(std::vector<const CastleMeshGpu*>& out) const {
         const int st = std::clamp(G.light(s), 0, 2);
         for (const CastleMeshGpu& g : sig_lamp_[k * 3 + size_t(2 - st)]) out.push_back(&g);      // (state 0 green -> lamp 2, 2 red -> lamp 0)
     }
+}
+
+
+// (net_audit.cpp, VIBE_LOG_NET) each light: 0 green, 1 amber, 2 red
+std::string signals_audit() {
+    const Signals& G = S();
+    std::string o = std::to_string(G.sigs.size()) + ":";
+    for (const Sig& s : G.sigs) o += " " + std::to_string(G.light(s));
+    return o;
 }
 
 }  // namespace vibe

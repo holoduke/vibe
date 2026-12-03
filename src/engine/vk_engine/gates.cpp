@@ -18,6 +18,7 @@
 // VIBE_NO_GATES=1: no booms (the gates stand open, as before). VIBE_LOG_GATES=1: every change.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/server_world.h"
 #include "engine/highway.h"
 #include "engine/log.h"
 #include "npc/gate.h"
@@ -27,7 +28,9 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -83,6 +86,7 @@ void VulkanEngine::gates_setup() {
         b.bar = glm::vec3(bp.x, people_ground(bp.x, bp.y), bp.y);
         b.yaw = std::atan2(g.dir.x, -g.dir.y);
         G.bars.push_back(b);
+        srv_world().gates.push_back({ g, name, b.bar, b.yaw, false });      // (the same list, for the server module: boom k is boom k)
         gate_parts_.push_back(placed(load(boom), hinge, 8.0f));
         const glm::mat4 L = glm::translate(glm::mat4(1.0f), lamp);
         gate_parts_.push_back(placed(load("assets/signal/gate_lamp_r.mesh"), L, 2.0f));
@@ -130,6 +134,7 @@ void VulkanEngine::gates_setup() {
         const int ib = add("the airbase's scanner, second boom", b, glm::rotate(glm::translate(I, glm::vec3(1447.0f, y + 1.05f, -430.0f)), kPi, glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(1447.0f, y + 1.2f, -430.0f), "assets/signal/boom_mid.mesh");
         add("the airbase, out", o, glm::translate(I, glm::vec3(1448.0f, y + 1.05f, -430.0f)), glm::vec3(1448.0f, y + 1.2f, -430.0f), "assets/signal/boom_mid.mesh");
         G.bars[size_t(ia)].g.after = ib; G.bars[size_t(ib)].g.after = ia;
+        srv_world().gates[size_t(ia)].g.after = ib; srv_world().gates[size_t(ib)].g.after = ia;
         Scan sc; sc.first = ia; sc.second = ib;
         const glm::vec3 so(1455.5f, y, -430.0f);
         sc.at = glm::translate(I, so);
@@ -155,27 +160,24 @@ void VulkanEngine::gates_space(npc::VehicleSpace& V, float dt) {
     gates_setup();
     Gates& G = GS();
     static const bool lg = std::getenv("VIBE_LOG_GATES") != nullptr;
-    // (what each one sees, and the locks, as the step began)
-    std::vector<bool> down(G.bars.size());
-    for (size_t k = 0; k < G.bars.size(); ++k) down[k] = G.bars[k].g.st == npc::GateBarrier::Down;
+    // (2026-12-03) THE SERVER MODULE decides the booms (server::Server::step_gates: what each one sees, the
+    // locks, its bar on the lane); here they are shown. dt < 0: a client's call - nothing is stepped, the
+    // booms are as the host told (server::show).
+    (void)V;
+    server::World& W = srv_world();
+    if (dt >= 0.0f) srv().step_gates(dt);
+    {
+        std::istringstream ls(srv().take_log());
+        for (std::string line; std::getline(ls, line);) if (lg) log::infof("%s", line.c_str());
+    }
     for (size_t k = 0; k < G.bars.size(); ++k) {
         Bar& b = G.bars[k];
-        const npc::GateSeen s = npc::gate_look(b.g, V);
-        npc::gate_step(b.g, s, b.g.after < 0 || down[size_t(b.g.after)], dt);
-        if (lg && int(b.g.st) != b.last) {
-            static const char* nm[5] = { "down", "checking", "rising", "up", "falling" };
-            log::infof("[gates] %s: %s", b.name, nm[int(b.g.st)]);
-        }
+        if (k < W.gates.size()) { b.g = W.gates[k].g; b.barred = W.gates[k].barred; }
         b.last = int(b.g.st);
         // the boom: 84 degrees up, eased at both ends
         const float u = b.g.up * b.g.up * (3.0f - 2.0f * b.g.up);
         const glm::mat4 M = b.hinge * glm::rotate(glm::mat4(1.0f), -glm::radians(84.0f) * u, glm::vec3(1.0f, 0.0f, 0.0f));
         if (3 * k < gate_parts_.size()) for (CastleMeshGpu& p : gate_parts_[3 * k]) { p.xf_prev = p.xf; p.xf = M; }
-        // the bar
-        const npc::VBox box = npc::vs_box(gbar_key(k), b.bar, b.yaw, 0.3f, 0.6f, 0.0f, npc::kVsParked);
-        if (!b.g.blocks()) b.barred = false;
-        else if (!b.barred) b.barred = V.free(box, 0.3f);      // (down only where nothing stands)
-        if (b.barred) V.put(box); else V.drop(gbar_key(k));
     }
     // the scanner's plane of light: along the car and back, twice, while the second boom checks it
     for (const Scan& sc : G.scans) {
@@ -214,6 +216,15 @@ void VulkanEngine::gates_parts(std::vector<const CastleMeshGpu*>& out) const {
         if (g.st == npc::GateBarrier::Check) for (const CastleMeshGpu& p : gate_parts_[sc.parts]) out.push_back(&p);
         for (const CastleMeshGpu& p : gate_parts_[sc.parts + (g.green() ? 2 : 1)]) out.push_back(&p);
     }
+}
+
+
+// (net_audit.cpp, VIBE_LOG_NET) each boom: its state (0 down, 1 checking, 2 rising, 3 up, 4 falling) and how far up
+std::string gates_audit() {
+    const Gates& G = GS();
+    std::string o = std::to_string(G.bars.size()) + ":";
+    for (const Bar& b : G.bars) { char t[32]; std::snprintf(t, sizeof(t), " %d/%.2f", int(b.g.st), double(b.g.up)); o += t; }
+    return o;
 }
 
 }  // namespace vibe

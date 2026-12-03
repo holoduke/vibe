@@ -9,6 +9,7 @@
 //   * cars as cars without physics (jeep.cpp npc_cars_place: a body matrix and rolling wheels,
 //     as another machine's car is shown).
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/server_world.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/highway.h"
 #include "engine/airfield.h"
@@ -797,22 +798,24 @@ void VulkanEngine::npc_tick(float dt) {
     // plays alone - steps its own and tells the clients four times a second. A client that
     // has to take over (the host left) starts its world anew: a replica has only the picture.
     const net::Role role = net_ ? net_->role() : net::Role::Off;
+    // (2026-12-03, protocol 26: THE SERVER MODULE - src/server, server_world.cpp. The host no longer sends the
+    //  whole world as one block: each client gets its own packets of what is near it, with the lights, the
+    //  booms and the sharks; a client shows them a little in the past, between two states, and steps nothing.)
     if (role == net::Role::Client) {
-        std::vector<uint8_t> m;
-        if (net_->take_npc(m) && !npc_->apply(m.data(), m.size())) log::warnf("[npc] a damaged state from the host (%zu bytes)", m.size());
+        static std::vector<npc::View> shown;
+        signals_setup();                               // (the lights and the booms stand on a client too; the host says how)
+        srv_client_take(*net_, dt, shown);
+        npc_->show(shown);
+        gates_space(srv().space(), -1.0f);
     } else if (npc_->replica()) {
         npc_set_ground();          // (the open land, for the hikers: before populate)
         npc_commute_set(*npc_, rt_.water_level);   // (the commuters: before populate - npc/commute.h)
         npc_->populate(20261124u);
         log::infof("[npc] the host is gone: this machine runs the world now");
     } else if (role == net::Role::Host) {
-        npc_send_ -= dt;
-        if (npc_send_ <= 0.0f) {
-            npc_send_ = 0.25f;
-            std::vector<uint8_t> m;
-            npc_->serialize(m);
-            net_->send_npc(m.data(), m.size());
-        }
+        std::vector<std::pair<uint32_t, glm::vec3>> cl;
+        if (mp_) for (const MpAvatar& a : mp_->avatars) if (a.id && a.present) cl.push_back({ a.id, glm::vec3(a.st.px, a.st.py, a.st.pz) });
+        srv_host_send(*net_, cl, npc_.get(), dt);
     }
     // (VIBE_NPC_FAST=<n>: n times as fast - to watch an hour of their life in minutes)
     static const float kFast = std::getenv("VIBE_NPC_FAST") ? float(std::atof(std::getenv("VIBE_NPC_FAST"))) : 1.0f;

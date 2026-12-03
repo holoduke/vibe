@@ -1,0 +1,213 @@
+// THE SERVER MODULE - see server.h.
+#include "server/server.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <sstream>
+
+namespace vibe::server {
+
+namespace sk = npc::shark;
+
+Server::Server(World& w) : w_(w) {}
+
+uint32_t Server::report(npc::IncidentKind kind, glm::vec3 pos, float severity, float radius) {
+    if (!security_on_ || !npc_ || npc_->replica()) return 0;
+    if (int(kind) < 0 || int(kind) >= int(npc::IncidentKind::kCount) || !std::isfinite(pos.x + pos.y + pos.z)) return 0;
+    const uint32_t id = security_.report(kind, pos, severity, radius);
+    log_ += security_.take_log();
+    return id;
+}
+
+void Server::step(float dt, float fast) {
+    step_roads(dt, fast);
+    step_medic(dt * fast);
+    step_quarry(dt * fast);
+    step_services(dt);
+}
+
+// ---- the gates' booms (npc/gate.h): every barrier's step, its bar on the lane ----
+void Server::step_gates(float dt) {
+    npc::VehicleSpace& V = space_;
+    // (what each one sees, and the locks, as the step began)
+    std::vector<bool> down(w_.gates.size());
+    for (size_t k = 0; k < w_.gates.size(); ++k) down[k] = w_.gates[k].g.st == npc::GateBarrier::Down;
+    for (size_t k = 0; k < w_.gates.size(); ++k) {
+        GateBar& b = w_.gates[k];
+        const int was = int(b.g.st);
+        const npc::GateSeen s = npc::gate_look(b.g, V);
+        npc::gate_step(b.g, s, b.g.after < 0 || size_t(b.g.after) >= down.size() || down[size_t(b.g.after)], dt);
+        if (int(b.g.st) != was) {
+            static const char* nm[5] = { "down", "checking", "rising", "up", "falling" };
+            say("[gates] " + b.name + ": " + nm[int(b.g.st)]);
+        }
+        const uint32_t key = npc::vs_key(npc::VSys::None, kGateBarKey + uint32_t(k));
+        const npc::VBox box = npc::vs_box(key, b.bar, b.yaw, 0.3f, 0.6f, 0.0f, npc::kVsParked);
+        if (!b.g.blocks()) b.barred = false;
+        else if (!b.barred) b.barred = V.free(box, 0.3f);      // (down only where nothing stands)
+        if (b.barred) V.put(box); else V.drop(key);
+    }
+}
+
+// ---- the traffic centre and the bars of its red lights ----
+void Server::step_lights(float dt) {
+    if (w_.lights.empty()) return;
+    npc::VehicleSpace& V = space_;
+    // THE CENTRE: it sees the space as the last step left it (every system's vehicles; the bars are no vehicles)
+    w_.centre.tick(dt, V);
+    for (size_t k = 0; k < w_.lights.size(); ++k) {
+        LightHead& s = w_.lights[k];
+        const uint32_t key = npc::vs_key(npc::VSys::None, kLightBarKey + uint32_t(k));
+        const npc::VBox b = npc::vs_box(key, s.bar, s.yaw, 0.35f, kLightBarW, 0.0f, npc::kVsParked);
+        const bool red = w_.light(s) == 2;
+        if (!red) s.barred = false;
+        else if (!s.barred) s.barred = V.free(b, 0.4f);        // (down only when nothing is on the line)
+        if (s.barred) V.put(b); else V.drop(key);
+    }
+}
+
+void Server::step_roads(float dt, float fast) {
+    ++steps_;
+    npc::VehicleSpace* S = space_ptr();
+    std::vector<glm::vec3> feet, eyes;
+    std::vector<glm::vec2> dirs;
+    for (const PlayerIn& p : players_) {
+        eyes.push_back(p.eye); dirs.push_back(p.look);
+        if (p.on_foot) feet.push_back(p.feet);
+    }
+    const bool mine = npc_ && !npc_->replica();
+    if (mine) {
+        npc_->set_walkers(feet);
+        npc_->set_eyes(eyes);
+        npc_->set_eye_dirs(dirs);
+        npc_->set_space(S);
+        // what stands on the roads: the host process's list, and the bars as the last step left them
+        std::vector<npc::Obstacle> obs = obstacles_;
+        for (size_t k = 0; k < w_.gates.size(); ++k) {
+            const GateBar& b = w_.gates[k];
+            if (!b.barred) continue;
+            npc::Obstacle o;
+            o.id = kGateBarObstacle + uint32_t(k); o.pos = b.bar; o.yaw = b.yaw; o.half_w = 0.6f; o.half_l = 0.3f;
+            obs.push_back(o);
+        }
+        for (size_t k = 0; k < w_.lights.size(); ++k) {
+            const LightHead& s = w_.lights[k];
+            if (!s.barred) continue;
+            npc::Obstacle o;
+            o.id = kLightBarObstacle + uint32_t(k); o.pos = s.bar; o.yaw = s.yaw; o.half_w = kLightBarW; o.half_l = 0.35f;
+            obs.push_back(o);
+        }
+        npc_->set_obstacles(obs);
+    }
+    if (medic_ && !medic_->replica()) medic_->set_space(S);
+    if (quarry_ && !quarry_->replica()) quarry_->set_space(S);
+    if (S) {
+        S->set_eyes(eyes, dirs);
+        S->drop_system(npc::VSys::Player);
+        for (const CarIn& c : cars_) {
+            if (!std::isfinite(c.c.x + c.c.z) || c.c.y < -1000.0f) continue;
+            npc::VBox b = npc::vs_box(npc::vs_key(npc::VSys::Player, c.index), c.c, c.yaw, c.half_l, c.half_w, 0.0f, npc::kVsPhysical);
+            if (std::isfinite(c.vel.x + c.vel.y)) b.vel = c.vel;
+            S->put(b);
+        }
+        step_gates(dt * fast);
+        step_lights(dt * fast);
+        S->drop_system(npc::VSys::Walker);
+        for (size_t i = 0; i < feet.size(); ++i)
+            S->put(npc::vs_box(npc::vs_key(npc::VSys::Walker, uint32_t(i)), feet[i], 0.0f, 0.35f, 0.35f, 0.0f, npc::kVsPerson));
+    }
+    if (npc_) {
+        npc_->set_time_of_day(hour_);
+        for (float left = dt * fast; left > 1e-5f; left -= 0.1f) npc_->update(std::min(left, 0.1f));
+    }
+}
+
+void Server::step_medic(float dt) { if (medic_) medic_->update(dt); }
+void Server::step_quarry(float dt) { if (quarry_) quarry_->update(dt); }
+
+void Server::step_services(float dt) {
+    step_security(dt);
+    step_sharks(dt);
+}
+
+// ---- the security centre (npc/security.h): dispatch, and the flares before a scene that is held ----
+void Server::step_security(float dt) {
+    if (!security_on_ || !npc_ || npc_->replica() || dt <= 0.0f) return;
+    sec_acc_ += dt;
+    if (sec_acc_ < 0.2f) return;
+    const float step = sec_acc_; sec_acc_ = 0.0f;
+    police_.clear();
+    npc_->police_units(police_);
+    std::vector<npc::SecUnit> units;
+    for (const auto& u : police_) { npc::SecUnit s; s.id = u.id; s.pos = u.pos; s.state = u.state; s.able = u.able; units.push_back(s); }
+    std::vector<npc::SecOrder> orders;
+    security_.tick(step, units, orders);
+    for (const npc::SecOrder& o : orders) {
+        if (o.what == npc::SecOrder::Release) { npc_->police_release(o.unit); continue; }
+        if (!npc_->police_send(o.unit, o.pos, o.hold_s, o.stand_off)) security_.cannot(o.incident);
+    }
+    log_ += security_.take_log();
+    // a line of flares across the unit's side of the hole
+    const npc::Incident* held = nullptr;
+    for (const npc::Incident& i : security_.incidents()) if (i.state == npc::Incident::OnScene && (!held || i.severity > held->severity)) held = &i;
+    if (!held) { w_.flares.clear(); flares_for_ = 0; }
+    else if (flares_for_ != held->id) {
+        flares_for_ = held->id; w_.flares.clear();
+        glm::vec3 up(0.0f);
+        for (const auto& u : police_) if (u.id == held->unit) up = u.pos;
+        glm::vec2 to(held->pos.x - up.x, held->pos.z - up.z);
+        const float l = glm::length(to);
+        if (l > 1.0f) {
+            to /= l;
+            const glm::vec2 side(-to.y, to.x);
+            auto lay = [&](glm::vec2 q) { w_.flares.push_back(glm::vec3(q.x, (ground_ ? ground_(q.x, q.y) : held->pos.y) + 0.05f, q.y)); };
+            // (a row across the lane the car came up, two thirds of the way to the hole, and one by the car)
+            const float along = std::max(l - held->radius - 7.0f, 6.0f);
+            for (float s : { -2.6f, -0.4f, 1.8f }) lay(glm::vec2(up.x, up.z) + to * (along + 1.2f * std::abs(s)) + side * (s + 2.5f));
+            lay(glm::vec2(up.x, up.z) - to * 9.0f + side * 1.5f);
+            char b[96]; std::snprintf(b, sizeof(b), "[security] incident %u: %zu flares set out on the road", held->id, w_.flares.size());
+            say(b);
+        }
+    }
+}
+
+// ---- the sharks (npc/shark.h): streamed round every player, every player in the water is prey ----
+void Server::step_sharks(float dt) {
+    if (!sea_on_ || !sea_.top || !sea_.bed) return;
+    std::vector<glm::vec3> eyes;
+    std::vector<sk::Prey> prey;
+    for (const PlayerIn& p : players_) {
+        eyes.push_back(p.eye);
+        sk::Prey q; q.pos = p.eye; q.vel = p.vel; q.in_water = p.in_water;
+        prey.push_back(q);
+    }
+    if (eyes.empty()) return;
+    sk::stream(w_.sharks, sea_, eyes.data(), int(eyes.size()), dt, shark_rule_);
+    sk::Events ev;
+    sk::step(w_.sharks, sea_, prey.data(), int(prey.size()), dt, ev);
+    for (const sk::Bite& b : ev.bites)
+        if (b.prey >= 0 && size_t(b.prey) < players_.size()) bites_.push_back({ players_[size_t(b.prey)].id, b.shark, b.damage, b.at });
+}
+
+uint32_t Server::stamp_ms(uint32_t now_ms) {
+    const int s = npc_ ? npc_->step_count() : 0;
+    const double ideal = double(s) * double(npc::kStep) * 1000.0;
+    if (!anchored_ || s < npc_steps_ || std::abs(anchor_ms_ + ideal - double(now_ms)) > 400.0) { anchor_ms_ = double(now_ms) - ideal; anchored_ = true; }
+    else if (s != npc_steps_) {
+        // (the step ran in this frame: its moment is now, give or take a frame. The anchor follows slowly, so a
+        //  world that runs a little faster or slower than the clock does not walk away from it.)
+        const double err = double(now_ms) - (anchor_ms_ + ideal);
+        anchor_ms_ += std::clamp(err - 8.0, -2.0, 2.0);
+    }
+    npc_steps_ = s;
+    return uint32_t(std::max(anchor_ms_ + ideal, 1.0));
+}
+
+void Server::entities(std::vector<Ent>& out, uint32_t now_ms) {
+    const uint32_t stamp = stamp_ms(now_ms);
+    if (npc_ && !npc_->replica()) views_to_ents(npc_->state(), stamp, cut_, out);
+    world_to_ents(w_, out);
+}
+
+}  // namespace vibe::server

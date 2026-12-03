@@ -123,22 +123,34 @@ public:
     const std::vector<RemoteCar>& cars() const { return cars_; }
     void send_world(const WorldState& w);     // host: to all clients; client: request to the host
     bool take_world(WorldState& out);         // the newest world state received since the last call
-    // The people and cars that live their own life (src/npc): the host's world, as its own
-    // bytes (npc::World::serialize) - the session only carries them. Host: to all clients, a few
-    // times a second, unreliable (the next one replaces a lost one). Client: the newest received.
-    static constexpr size_t kMaxNpcBytes = 4 + size_t(npc::kMaxAgents) * 28;      // (npc::kMaxAgents agents of 28 bytes: wire format 6 - npc.cpp Wire)
-    void send_npc(const uint8_t* data, size_t size);
-    bool take_npc(std::vector<uint8_t>& out);
-    // THE AMBULANCES (npc/medic.h): the host's service, as its own bytes (npc::Medic::serialize), the same way.
+    // THE SERVER MODULE'S PACKETS (src/server/replication.h; protocol 26): the people and cars that live their
+    // own life, the traffic lights, the booms, the sharks. The host tells EACH client its own packet - what is
+    // near that client, under a budget - unreliable; the client acknowledges what it received. The session only
+    // carries the bytes. (Until protocol 25 the whole NPC world went to everybody as one block four times a
+    // second - and since the commuters made that block larger than this session's largest packet it was never
+    // sent at all: every machine showed a world of its own.)
+    static constexpr size_t kMaxSnapshotBytes = 1400;
+    void send_snapshot(uint32_t to, const uint8_t* data, size_t size);       // host: to that client
+    bool take_snapshot(std::vector<uint8_t>& out);                           // client: one at a time, oldest first
+    void send_snapshot_ack(const uint8_t* data, size_t size);                // client: to the host
+    bool take_snapshot_ack(uint32_t& from, std::vector<uint8_t>& out);       // host: one at a time
+    // THE AMBULANCES (npc/medic.h), THE QUARRY'S LORRIES (npc/quarry.h), THE AIRCRAFT THAT TAXI (npc/taxi.h): the
+    // host's, each as its own bytes (serialize), unreliable (the next one replaces a lost one). `to`: that
+    // client only (0: every client) - the game tells a client that is far from them less often.
     static constexpr size_t kMaxMedicBytes = 2048;
-    void send_medic(const uint8_t* data, size_t size);
+    void send_medic(const uint8_t* data, size_t size, uint32_t to = 0);
     bool take_medic(std::vector<uint8_t>& out);
-    // THE QUARRY'S LORRIES (npc/quarry.h): the host's, as their own bytes (npc::Quarry::serialize), the same way.
-    void send_quarry(const uint8_t* data, size_t size);
+    void send_quarry(const uint8_t* data, size_t size, uint32_t to = 0);
     bool take_quarry(std::vector<uint8_t>& out);
-    // THE AIRCRAFT THAT TAXI (npc/taxi.h): the host's, as their own bytes (npc::TaxiSim::serialize), the same way.
-    void send_taxi(const uint8_t* data, size_t size);
+    void send_taxi(const uint8_t* data, size_t size, uint32_t to = 0);
     bool take_taxi(std::vector<uint8_t>& out);
+    // WHAT SOMEBODY WHO JOINS LATE HAS MISSED (the craters): the host's bytes to that client, reliable.
+    static constexpr size_t kMaxJoinBytes = 8192;
+    void send_join_state(uint32_t to, const uint8_t* data, size_t size);
+    bool take_join_state(std::vector<uint8_t>& out);
+    // The session's clock now, in milliseconds (a client: the host's, as it knows it - false until it does).
+    double session_ms() const;
+    bool   clock_known() const;
     // A CAR'S DAMAGE (engine/car_damage.h encode): told by the machine that simulates the car, when it
     // changes and now and then (late joiners); reliable. The host passes a client's on to the others.
     static constexpr size_t kMaxCarDamageBytes = 512;
@@ -174,8 +186,9 @@ private:
     uint16_t event_seq_ = 0;
     WorldState world_{};
     bool world_new_ = false;
-    std::vector<uint8_t> npc_;
-    bool npc_new_ = false;
+    std::deque<std::vector<uint8_t>> snaps_in_, joins_in_;
+    struct InAck { uint32_t from; std::vector<uint8_t> data; };
+    std::deque<InAck> acks_in_;
     std::vector<uint8_t> medic_;
     bool medic_new_ = false;
     std::vector<uint8_t> quarry_;

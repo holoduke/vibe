@@ -14,6 +14,7 @@
 // overlapping pairs now, frames with any, the most at once - split into NPC with NPC and NPC with a player's car).
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/server_world.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/vk_engine/state/medic.h"
 #include "engine/vk_engine/state/quarry.h"
@@ -34,7 +35,7 @@
 namespace vibe {
 
 namespace {
-npc::VehicleSpace& the_space() { static npc::VehicleSpace s; return s; }
+npc::VehicleSpace& the_space() { return srv().space(); }      // (the server module's: src/server/server.h)
 struct OverlapLog {
     std::set<std::pair<uint32_t, uint32_t>> now;
     long frames = 0, frames_with = 0, pairs_begun = 0, npc_pairs_begun = 0;

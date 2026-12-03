@@ -38,6 +38,7 @@
 // with --screenshot the picture is taken a few seconds after its officer is out).
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/server_world.h"
 #include "engine/vk_engine/rock_formations.h"
 #include "engine/vk_engine/state/regions.h"
 #include "engine/crater_shape.h"
@@ -243,8 +244,17 @@ void VulkanEngine::security_report(int kind, glm::vec3 pos, float severity, floa
 
 void VulkanEngine::security_tick(float dt) {
     static const bool off = std::getenv("VIBE_NO_SECURITY") != nullptr;
-    if (off || !npc_ || npc_->replica() || dt <= 0.0f) return;
+    if (off || !npc_ || dt <= 0.0f) return;
     SecState& G = ss();
+    // (2026-12-03) A CLIENT decides nothing here: the flares the host's centre set out are told (src/server:
+    // class Flare) and burn here as they do there.
+    const bool shown = npc_->replica();
+    if (shown) {
+        const std::vector<glm::vec3>& wf = srv_world().flares;
+        bool same = wf.size() == G.flares.size();
+        for (size_t i = 0; same && i < wf.size(); ++i) same = glm::distance(wf[i], G.flares[i].pos) < 0.1f;
+        if (!same) { G.flares.clear(); for (const glm::vec3& p : wf) { RoadFlare f; f.pos = p; G.flares.push_back(f); } }
+    }
     if (!G.solid_given) { G.solid_given = true; npc_->set_solid([this](glm::vec3 p, float r) { return offroad_solid(p, r); }); }
     // VIBE_TEST_INCIDENT=<frame>,<kind>,<x>,<z>[,<severity>]
     if (static const char* ti = std::getenv("VIBE_TEST_INCIDENT"); ti) {
@@ -255,8 +265,8 @@ void VulkanEngine::security_tick(float dt) {
             security_report(kind, glm::vec3(x, car_ground(x, z), z), sev, 0.0f);
         }
     }
-    G.acc += dt;
-    if (G.acc >= 0.2f) {
+    if (!shown) G.acc += dt;
+    if (!shown && G.acc >= 0.2f) {
         const float step = G.acc; G.acc = 0.0f;
         std::vector<npc::World::PoliceUnit> pu;
         npc_->police_units(pu);
@@ -322,6 +332,7 @@ void VulkanEngine::security_tick(float dt) {
             }
         }
     }
+    if (!shown) { std::vector<glm::vec3>& wf = srv_world().flares; wf.clear(); for (const RoadFlare& f : G.flares) wf.push_back(f.pos); }      // (for the clients)
     // ---- the flares burn: a red flame, sparks, a little smoke (GPU particles; a few a frame)
     if (!G.flares.empty() && gpup::on()) {
         const glm::vec3 eye = player_.eye_position();
@@ -344,6 +355,14 @@ void VulkanEngine::security_tick(float dt) {
             }
         }
     }
+}
+
+
+// (net_audit.cpp, VIBE_LOG_NET) the incidents and the flares on the road
+std::string security_audit() {
+    const SecState& G = ss();
+    std::string o = G.centre.report_line() + "; flares " + std::to_string(G.flares.size());
+    return o;
 }
 
 }  // namespace vibe

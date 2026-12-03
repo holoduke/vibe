@@ -34,6 +34,7 @@
 // off instead of 110 .. 190. VIBE_TEST_SHARK_MOOD=surface: all of them swim with the fin out.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/server_world.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/audio.h"
 #include "engine/globe.h"
@@ -46,6 +47,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -73,7 +75,7 @@ struct Sharks {
     Level lod[kLods];
     std::vector<Bone> bones;
     int n_spine = 0, jaw = -1, ujaw = -1, pec_l = -1, pec_r = -1;
-    sk::World world;
+    sk::World& world = srv_world().sharks;      // (the server module's world: the host's sharks are everybody's - a client is told them, src/server)
     std::vector<Shown> shown;       // kept from frame to frame (the pose of the frame before)
     std::vector<const Shown*> draw; // this frame's
     VkPipeline depth_pipeline = VK_NULL_HANDLE;
@@ -316,16 +318,39 @@ void VulkanEngine::sharks_tick(float dt) {
         prey[0].vel = t_prey ? glm::vec3(0.0f) : player_.velocity;
         prey[0].in_water = t_prey ? top > -1e8f : (on_foot && top > -1e8f && (player_swimming_ || pp.y < top - 0.4f));
     }
+    // (2026-12-03) THE HOST'S SHARKS ARE EVERYBODY'S: every player is somebody they are streamed round and may
+    // hunt; a client steps none - its world is filled from what the host tells (server::show).
+    const bool shown = net_ && net_->role() == net::Role::Client;
+    std::vector<sk::Prey> preys(prey, prey + 1);
+    std::vector<glm::vec3> eyes(1, eye);
+    std::vector<uint32_t> prey_id(1, 0u);
+    if (net_ && net_->role() == net::Role::Host && mp_)
+        for (const MpAvatar& a : mp_->avatars) {
+            if (!a.id || !a.present) continue;
+            const glm::vec3 p(a.st.px, a.st.py, a.st.pz);
+            const float top = sea.top(sea.user, p.x, p.z);
+            sk::Prey q; q.pos = p; q.vel = glm::vec3(0.0f);
+            q.in_water = !a.seated && a.ride == 0 && !a.corpse && top > -1e8f && p.y < top - 0.4f;
+            eyes.push_back(p); preys.push_back(q); prey_id.push_back(a.id);
+        }
     sk::StreamRule rule;
     if (t_near > 0.0f) { rule.r_in = t_near; rule.r_out = t_near * 2.0f; }
-    sk::stream(S.world, sea, &eye, 1, dt, rule);
+    if (!shown) sk::stream(S.world, sea, eyes.data(), int(eyes.size()), dt, rule);
     if (t_surface) for (sk::Shark& s : S.world.s) if (s.mood == sk::Mood::Cruise || s.mood == sk::Mood::Circle) { s.mood = sk::Mood::Surface; }
     sk::Events ev;
-    sk::step(S.world, sea, prey, 1, dt, ev);
+    if (!shown) sk::step(S.world, sea, preys.data(), int(preys.size()), dt, ev);
     for (sk::Shark& s : S.world.s) if (s.mood == sk::Mood::Held && S.test_phase < 0.0f) { s.phase += 6.2831853f * 0.55f * dt; if (s.phase > 6.2831853f) s.phase -= 6.2831853f; }
 
     // a bite: hurt like any other hurt; with no health left, back where the session began
     for (const sk::Bite& b : ev.bites) {
+        // (another player was bitten: he is told, as a hit - his own machine hurts him)
+        if (b.prey > 0 && size_t(b.prey) < prey_id.size() && net_) {
+            net::Event h{}; h.kind = net::Event::Hit; h.from = prey_id[size_t(b.prey)]; h.to = h.from;
+            h.a[0] = b.at.x; h.a[1] = b.at.y; h.a[2] = b.at.z; h.b[1] = 1.0f;
+            h.v = glm::clamp(b.damage, 1.0f, net::kMaxHitDamage);
+            net_->send_event(h);
+            continue;
+        }
         if (b.prey != 0 || !mp_) continue;
         const glm::vec3 dir = glm::normalize(player_.position - b.at + glm::vec3(1e-4f, 0.0f, 0.0f));
         spawn_blood(b.at, dir, false);
@@ -466,6 +491,15 @@ void VulkanEngine::draw_sharks_depth(VkCommandBuffer cmd) {
     }
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, S.depth_pipeline);
     draw_all(cmd, pipeline_layout_, kPushConstantStages, S, current_frame_view_.vp, prev_view_proj_, prev_view_proj_valid_);
+}
+
+
+// (net_audit.cpp, VIBE_LOG_NET) how many, and the first one's place
+std::string sharks_audit() {
+    const Sharks& S = SH();
+    std::string o = std::to_string(S.world.s.size());
+    if (!S.world.s.empty()) { const sk::Shark& s = S.world.s[0]; char t[96]; std::snprintf(t, sizeof(t), ": #%u mood %d (%.1f, %.1f, %.1f)", s.id, int(s.mood), double(s.pos.x), double(s.pos.y), double(s.pos.z)); o += t; }
+    return o;
 }
 
 }  // namespace vibe

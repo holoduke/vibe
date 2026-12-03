@@ -16,6 +16,8 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/server_world.h"
+#include "engine/net/net.h"
 #include "engine/vk_engine/state/regions.h"
 #include "engine/crater_shape.h"
 #include "engine/globe.h"
@@ -35,6 +37,13 @@ namespace vibe {
 void VulkanEngine::make_crater(glm::vec3 pos, float size) {
     TerrainData& td = terrain_data_;
     if (td.heights.empty() || size < 0.6f) return;
+    // (2026-12-03: a hole is the session's - every machine digs only near its own eye, so the others are told
+    //  and dig it when they come near; a late joiner gets the list. Home's only. server_world.cpp)
+    if (globe::current().home && srv_crater_made(pos, size) && net_ && net_->role() != net::Role::Off && net_->role() != net::Role::Solo) {
+        net::Event e{}; e.kind = net::Event::Crater; e.from = net_->id();
+        e.a[0] = pos.x; e.a[1] = pos.y; e.a[2] = pos.z; e.v = size;
+        net_->send_event(e);
+    }
     // OUTSIDE HOME'S OWN GRID (2026-12-01: a bomb made a hole round the castle and nowhere else -
     // only there is the ground a grid that can be written). Everywhere else the hole goes into
     // the stored ground laid over the formula (the region's height tiles: regions.cpp

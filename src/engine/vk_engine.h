@@ -1620,6 +1620,7 @@ private:
     void mp_init();
     void mp_shutdown();
     void mp_update(float dt);                          // network + events (main loop)
+    void net_audit(float dt);                          // (mp_update) VIBE_LOG_NET: what this machine shows of every shared system, once a second (net_audit.cpp)
     void mp_pose_avatars(float dt);                    // after the local body was posed (frame.cpp)
     void mp_on_local_fire(glm::vec3 origin, glm::vec3 dir, bool rifle);
     bool mp_bolt_hits(glm::vec3 a, glm::vec3 b, glm::vec3& hit);
