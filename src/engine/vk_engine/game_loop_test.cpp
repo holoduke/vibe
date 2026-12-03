@@ -369,6 +369,9 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                 static glm::vec3 dv = [] { glm::vec3 v(0.0f); std::sscanf(std::getenv("VIBE_TEST_DOLLY"), "%f,%f,%f", &v.x, &v.y, &v.z); return v; }();
                 (void)dolly;
                 hold_pos += dv * frame_dt;
+                // VIBE_TEST_DOLLY_GROUND=<m>: ... with the eye kept that high over the ground the CPU knows (a drive along a line)
+                if (static const char* dg = std::getenv("VIBE_TEST_DOLLY_GROUND"))
+                    hold_pos.y = std::max(sample_terrain_height(hold_pos.x, hold_pos.z), rt_.water_level) + float(std::atof(dg)) - 0.75f;
             }
             // (not while the player flies an aircraft: the view - and the ear - is the aircraft's camera
             //  then (pilot.cpp pilot_after); pinned here it heard the flown aircraft from where it was

@@ -3,6 +3,7 @@
 #include "engine/log.h"
 #include "engine/tex_pack.h"
 #include "engine/tex_cache.h"
+#include "engine/mesh.h"
 #include "engine/vk_initializers.h"
 
 // stb_image declarations — the implementation is owned by skybox.cpp's TU.
@@ -18,6 +19,9 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -181,6 +185,174 @@ static uint64_t mip_chain_bytes(int w, int h, uint64_t bytes_per_texel_x16, bool
     return t;
 }
 
+// ---- STREAMED TEXTURES (2026-12-03; the rule: engine/tex_stream.h, the engine's part: vk_engine/tex_stream_gpu.cpp) ----
+// Every image uploaded from a packed file (.vtex next to its source, or the run-time cache's) is
+// remembered with that file: its levels can be read again at any time, so the image can be made
+// anew with more or fewer of them. texture_stream_opt_in names the textures (by the start of their
+// label / path) that are uploaded with only their small levels at start-up.
+namespace {
+std::mutex g_stream_mu;
+std::unordered_map<VkImage, TextureStreamSource> g_stream_src;
+std::vector<std::pair<std::string, uint32_t>> g_stream_opt;
+uint32_t stream_tail_for(const char* label) {
+    if (!label) return 0;
+    std::lock_guard<std::mutex> lk(g_stream_mu);
+    for (const auto& o : g_stream_opt)
+        if (std::strncmp(label, o.first.c_str(), o.first.size()) == 0) return o.second;
+    return 0;
+}
+void stream_register(Texture2D& r, const std::string& path, uint32_t pformat, VkFormat format, const char* label) {
+    texpack::Header h{};
+    if (!texpack::read_header(path, h) || h.format != pformat) return;
+    uint32_t top = 0;
+    while (top + 1 < h.mips && ((std::max)(1u, h.width >> top) != uint32_t(r.width) || (std::max)(1u, h.height >> top) != uint32_t(r.height))) ++top;
+    if ((std::max)(1u, h.width >> top) != uint32_t(r.width)) return;
+    TextureStreamSource s;
+    s.path = path; s.label = label ? label : "";
+    s.width = h.width; s.height = h.height; s.mips = h.mips; s.pformat = pformat; s.format = format; s.top = top;
+    std::lock_guard<std::mutex> lk(g_stream_mu);
+    g_stream_src[r.image] = std::move(s);
+}
+VkFormat stream_vk_format(const TextureStreamSource& s) {
+    if (s.pformat == texpack::kFormatRGBA8) return s.format;
+    return s.format == VK_FORMAT_R8G8B8A8_SRGB ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
+}
+} // namespace
+
+void texture_stream_opt_in(const std::string& prefix, uint32_t tail_dim) {
+    std::lock_guard<std::mutex> lk(g_stream_mu);
+    for (auto& o : g_stream_opt) if (o.first == prefix) { o.second = tail_dim; return; }
+    g_stream_opt.emplace_back(prefix, tail_dim);
+}
+void texture_stream_opt_clear() {
+    std::lock_guard<std::mutex> lk(g_stream_mu);
+    g_stream_opt.clear();
+}
+bool texture_stream_source(VkImage image, TextureStreamSource& out) {
+    std::lock_guard<std::mutex> lk(g_stream_mu);
+    const auto it = g_stream_src.find(image);
+    if (it == g_stream_src.end()) return false;
+    out = it->second;
+    return true;
+}
+void texture_stream_forget(VkImage image) {
+    std::lock_guard<std::mutex> lk(g_stream_mu);
+    g_stream_src.erase(image);
+}
+
+// The levels from `top` down, read from the file straight into a staging buffer. Any thread
+// (the allocator is thread-safe; nothing here touches a queue).
+TextureStreamStaged texture_stream_read(VkDevice device, VmaAllocator alloc, const TextureStreamSource& s, uint32_t top) {
+    TextureStreamStaged st{};
+    if (top >= s.mips) return st;
+    const size_t at = texpack::mip_offset(s.width, s.height, top, s.pformat);
+    const size_t total = texpack::mip_offset(s.width, s.height, s.mips, s.pformat);
+    VkBufferCreateInfo bci{};
+    bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bci.size = total - at; bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VmaAllocationCreateInfo aci{};
+    aci.usage = VMA_MEMORY_USAGE_CPU_ONLY;
+    aci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocationInfo info{};
+    if (vmaCreateBuffer(alloc, &bci, &aci, &st.buf, &st.alloc, &info) != VK_SUCCESS) return TextureStreamStaged{};
+    bool ok = false;
+    if (FILE* fp = std::fopen(s.path.c_str(), "rb")) {
+        texpack::Header h{};
+        ok = std::fread(&h, sizeof(h), 1, fp) == 1 && h.width == s.width && h.height == s.height && h.mips == s.mips && h.format == s.pformat &&
+             _fseeki64(fp, static_cast<long long>(sizeof(h) + at), SEEK_SET) == 0 &&
+             std::fread(info.pMappedData, 1, total - at, fp) == total - at;
+        std::fclose(fp);
+    }
+    if (!ok) { vmaDestroyBuffer(alloc, st.buf, st.alloc); return TextureStreamStaged{}; }
+    st.bytes = total - at; st.top = top;
+    {
+        const uint32_t w = (std::max)(1u, s.width >> top), h = (std::max)(1u, s.height >> top), mips = s.mips - top;
+        const VkFormat vf = stream_vk_format(s);
+        VkImageCreateInfo ici{};
+        ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        ici.imageType = VK_IMAGE_TYPE_2D;
+        ici.format = vf;
+        ici.extent = { w, h, 1 };
+        ici.mipLevels = mips; ici.arrayLayers = 1;
+        ici.samples = VK_SAMPLE_COUNT_1_BIT;
+        ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ici.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        VmaAllocationCreateInfo iaci{};
+        iaci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        if (vmaCreateImage(alloc, &ici, &iaci, &st.image, &st.image_alloc, nullptr) != VK_SUCCESS) { vmaDestroyBuffer(alloc, st.buf, st.alloc); return TextureStreamStaged{}; }
+        vmaSetAllocationName(alloc, st.image_alloc, s.label.c_str());
+        VkImageViewCreateInfo vci{};
+        vci.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        vci.image = st.image;
+        vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vci.format = vf;
+        vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        vci.subresourceRange.levelCount = mips;
+        vci.subresourceRange.layerCount = 1;
+        if (vkCreateImageView(device, &vci, nullptr, &st.view) != VK_SUCCESS) {
+            vmaDestroyImage(alloc, st.image, st.image_alloc); vmaDestroyBuffer(alloc, st.buf, st.alloc); return TextureStreamStaged{};
+        }
+    }
+    st.ok = true;
+    return st;
+}
+void texture_stream_discard(VkDevice device, VmaAllocator alloc, TextureStreamStaged& st) {
+    if (st.view) vkDestroyImageView(device, st.view, nullptr);
+    if (st.image) vmaDestroyImage(alloc, st.image, st.image_alloc);
+    if (st.buf) vmaDestroyBuffer(alloc, st.buf, st.alloc);
+    st = TextureStreamStaged{};
+}
+
+// The image for those levels: made here, filled by a copy that is not waited for (gpu_async_submit,
+// mesh.h); *done is set once the GPU has written it - only then may it be sampled. Main thread.
+Texture2D texture_stream_upload(VkDevice device, VmaAllocator alloc, VkQueue queue, uint32_t qf,
+                                const TextureStreamSource& s, TextureStreamStaged st, std::shared_ptr<std::atomic<bool>> done) {
+    Texture2D r{};
+    if (!st.ok) return r;
+    const uint32_t w = (std::max)(1u, s.width >> st.top), h = (std::max)(1u, s.height >> st.top), mips = s.mips - st.top;
+    r.image = st.image; r.alloc = st.image_alloc; r.view = st.view;
+    const VkImage image = r.image;
+    const VkBuffer sbuf = st.buf;
+    const uint32_t sw = s.width, sh = s.height, pf = s.pformat, top = st.top;
+    gpu_async_submit(device, queue, qf,
+        [&](VkCommandBuffer cb) {
+            layout_transition(cb, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                              VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                              VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, 0, mips);
+            std::vector<VkBufferImageCopy> regions(mips);
+            const size_t base = texpack::mip_offset(sw, sh, top, pf);
+            for (uint32_t m = 0; m < mips; ++m) {
+                VkBufferImageCopy& rg = regions[m];
+                rg = {};
+                rg.bufferOffset = texpack::mip_offset(sw, sh, top + m, pf) - base;
+                rg.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                rg.imageSubresource.mipLevel = m;
+                rg.imageSubresource.layerCount = 1;
+                rg.imageExtent = { (std::max)(1u, w >> m), (std::max)(1u, h >> m), 1 };
+            }
+            vkCmdCopyBufferToImage(cb, sbuf, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uint32_t(regions.size()), regions.data());
+            layout_transition(cb, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                              VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                              VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT, 0, mips);
+        },
+        [alloc, st, done]() mutable {
+            vmaDestroyBuffer(alloc, st.buf, st.alloc);
+            if (done) done->store(true);
+        });
+    r.width = int(w); r.height = int(h);
+    r.ok = true;
+    TextureStreamSource reg = s;
+    reg.top = st.top;
+    {
+        std::lock_guard<std::mutex> lk(g_stream_mu);
+        g_stream_src[r.image] = std::move(reg);
+    }
+    return r;
+}
+
 void texture_upload_batch_begin() { g_upload_batch = true; }
 void texture_upload_batch_sync(VkDevice device, VmaAllocator alloc, VkQueue queue) {
     flush_pending(device, alloc, queue);   // batch stays open
@@ -200,7 +372,7 @@ void texture_upload_batch_flush(VkDevice device, VmaAllocator alloc, VkQueue que
 
 static Texture2D upload_packed_core(VkDevice device, VmaAllocator alloc, VkQueue queue, uint32_t qf,
                                     const std::vector<uint8_t>& data, int w, int h, int mips, uint32_t pformat,
-                                    VkFormat format, const char* label);
+                                    VkFormat format, const char* label, const std::string* stream_path = nullptr);
 
 // The VRAM budget guard for a texture about to be made (VK_EXT_memory_budget through VMA): the
 // largest side it may keep, 0 = all of it. Past 85 % of the budget a big texture drops its largest
@@ -249,9 +421,12 @@ static Texture2D upload_rgba8_core(VkDevice device, VmaAllocator alloc,
         uint32_t pf = 0;
         std::vector<uint8_t> data;
         const bool srgb = format == VK_FORMAT_R8G8B8A8_SRGB;
-        if (texcache::find(label, pixels, cw, ch, srgb, data, mips, pf, cap)) {
-            if (from_file && cap == 0) texcache::keep_next_to(label, data, cw, ch, mips, srgb);
-            r = upload_packed_core(device, alloc, queue, qf, data, cw, ch, mips, pf, format, label);
+        std::string found;
+        const uint32_t tail = stream_tail_for(label);       // (a streamed texture: only its small levels now - tex_stream_gpu.cpp loads the rest by need)
+        const uint32_t lim = cap && tail ? (std::min)(cap, tail) : (cap ? cap : tail);
+        if (texcache::find(label, pixels, cw, ch, srgb, data, mips, pf, lim, &found)) {
+            if (from_file && cap == 0) { if (tail) texcache::keep_file_next_to(label, found); else texcache::keep_next_to(label, data, cw, ch, mips, srgb, pf); }
+            r = upload_packed_core(device, alloc, queue, qf, data, cw, ch, mips, pf, format, label, &found);
             if (r.ok) return r;
         } else {
             texcache::schedule(label, pixels, w, h, srgb, from_file ? label : nullptr);   // (a file: its copy goes next to it, <file>.vtex)
@@ -311,6 +486,7 @@ static Texture2D upload_rgba8_core(VkDevice device, VmaAllocator alloc,
         vk_check(vmaCreateImage(alloc, &ici, &aci, &r.image, &r.alloc, nullptr),
                  "tex image");
         vmaSetAllocationName(alloc, r.alloc, label);   // (VIBE_LOG_VRAM report)
+        texture_stream_forget(r.image);                 // (a handle used again: not the packed image it was)
     }
     {
         VkImageViewCreateInfo vci{};
@@ -469,7 +645,7 @@ static Texture2D upload_rgba8_core(VkDevice device, VmaAllocator alloc,
 // `format` is what the caller would have sampled the RGBA8 image as; the block format follows it.
 static Texture2D upload_packed_core(VkDevice device, VmaAllocator alloc, VkQueue queue, uint32_t qf,
                                     const std::vector<uint8_t>& data, int w, int h, int mips, uint32_t pformat,
-                                    VkFormat format, const char* label) {
+                                    VkFormat format, const char* label, const std::string* stream_path) {
     Texture2D r{};
     VkFormat bc;
     const bool rgba = pformat == texpack::kFormatRGBA8;
@@ -579,6 +755,7 @@ static Texture2D upload_packed_core(VkDevice device, VmaAllocator alloc, VkQueue
     if (!rgba) g_tex_packed_bytes += bytes;
     r.width = w; r.height = h;
     r.ok = true;
+    if (stream_path) stream_register(r, *stream_path, pformat, format, label);
     return r;
 }
 
@@ -588,12 +765,14 @@ bool texture_file_exists(const std::string& path) { return texpack::source_or_pa
 static bool load_packed(const std::string& path, uint32_t max_dim, TextureCpuPixels& out) {
     const std::string pp = texpack::usable_packed(path);
     if (pp.empty()) return false;
+    if (const uint32_t tail = stream_tail_for(path.c_str())) max_dim = max_dim ? (std::min)(max_dim, tail) : tail;
     texpack::Image img;
     if (!texpack::read(pp, img, max_dim)) { log::warnf("[texture] %s is not understood - the source is read", pp.c_str()); return false; }
     out.width = int(img.width); out.height = int(img.height);
     out.packed_mips = int(img.mips);
     out.packed_format = img.format;
     out.packed = std::move(img.data);
+    out.packed_path = pp;
     return true;
 }
 
@@ -604,7 +783,7 @@ Texture2D upload_texture_from_file(VkDevice device, VmaAllocator alloc,
         TextureCpuPixels pk;
         if (load_packed(path, 0, pk)) {
             Texture2D r = upload_packed_core(device, alloc, queue, qf, pk.packed, pk.width, pk.height,
-                                             pk.packed_mips, pk.packed_format, format, path.c_str());
+                                             pk.packed_mips, pk.packed_format, format, path.c_str(), &pk.packed_path);
             if (r.ok) return r;
         }
     }
@@ -650,6 +829,7 @@ Texture2D upload_texture_from_pixels(VkDevice device, VmaAllocator alloc,
 }
 
 void destroy_texture_2d(VkDevice device, VmaAllocator alloc, Texture2D& t) {
+    if (t.image) texture_stream_forget(t.image);
     if (t.view)  vkDestroyImageView(device, t.view, nullptr);
     if (t.image) vmaDestroyImage(alloc, t.image, t.alloc);
     t = {};
@@ -751,7 +931,7 @@ Texture2D upload_decoded_pixels(VkDevice device, VmaAllocator alloc,
                                  TextureCpuPixels&& cpu, VkFormat format) {
     if (!cpu.packed.empty()) {
         Texture2D r = upload_packed_core(device, alloc, queue, queue_family, cpu.packed, cpu.width, cpu.height,
-                                         cpu.packed_mips, cpu.packed_format, format, cpu.debug_path.c_str());
+                                         cpu.packed_mips, cpu.packed_format, format, cpu.debug_path.c_str(), &cpu.packed_path);
         cpu.packed.clear();
         cpu.packed.shrink_to_fit();
         return r;

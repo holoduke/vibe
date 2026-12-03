@@ -1023,6 +1023,10 @@ void VulkanEngine::build_menu_ui() {
             const char* vrs_labels[] = { "Every pixel", "Near ground 2x2 while moving fast", "Near ground 2x2: 8 m always, further at speed" };
             if (ImGui::Combo("Ground shading rate", &rt_.terrain_vrs, vrs_labels, 3)) recreate_vrs_attachment();
         }
+        ImGui::Checkbox("Texture streaming (levels by distance)", &rt_.tex_stream);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Textures keep only the mip levels the nearest thing drawn with them needs;\nsharper levels are read in the background as you come closer.\nOff: every texture whole, all the time.");
+        ImGui::SliderInt("Texture memory budget (MB)", &rt_.tex_stream_budget_mb, 128, 4096);
+        ImGui::SliderInt("Texture detail bias (levels)", &rt_.tex_stream_bias, -1, 2);
         ImGui::TextDisabled("%s",
             "March first: one ray per block of pixels walks to the ground,\n"
             "every pixel then starts its own march there.\n"

@@ -83,7 +83,7 @@ void VulkanEngine::init_descriptors() {
     };
     VkDescriptorPoolCreateInfo pci{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .pNext = nullptr, .flags = 0,
+        .pNext = nullptr, .flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,      // (the texture arrays: tex_stream_gpu.cpp)
         .maxSets = 1,
         .poolSizeCount = 5,
         .pPoolSizes = sizes,
@@ -500,9 +500,21 @@ void VulkanEngine::init_descriptors() {
         x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
         all_bindings.push_back(x);
     }
+    // The texture arrays (3 albedo, 4 normal, 12 relief heights) may be rewritten while frames are in
+    // flight: texture streaming swaps a slot's image for one with more or fewer levels and fades the
+    // sampler's lowest level (tex_stream_gpu.cpp). Both the old and the new image are alive and whole
+    // across the swap, so a frame in flight may sample either.
+    std::vector<VkDescriptorBindingFlags> all_flags(all_bindings.size(), 0);
+    for (size_t i = 0; i < all_bindings.size(); ++i)
+        if (all_bindings[i].binding == 3 || all_bindings[i].binding == 4 || all_bindings[i].binding == 12)
+            all_flags[i] = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+    VkDescriptorSetLayoutBindingFlagsCreateInfo lfi{};
+    lfi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+    lfi.bindingCount = uint32_t(all_flags.size());
+    lfi.pBindingFlags = all_flags.data();
     VkDescriptorSetLayoutCreateInfo lci{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .pNext = nullptr, .flags = 0,
+        .pNext = &lfi, .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT,
         .bindingCount = uint32_t(all_bindings.size()), .pBindings = all_bindings.data(),
     };
     vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr,

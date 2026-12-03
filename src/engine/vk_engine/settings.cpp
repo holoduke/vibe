@@ -601,6 +601,9 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("terrain_rm_temporal", s.rt_.terrain_rm_temporal);
     f("terrain_rm_lr_full_jitter", s.rt_.terrain_rm_lr_full_jitter);
     f("terrain_vrs", s.rt_.terrain_vrs);
+    f("tex_stream", s.rt_.tex_stream);
+    f("tex_stream_budget_mb", s.rt_.tex_stream_budget_mb);
+    f("tex_stream_bias", s.rt_.tex_stream_bias);
     f("foliage_ray_mode", s.rt_.foliage_ray_mode);
     f("gi_leaf_lite", s.rt_.gi_leaf_lite);
     f("lp_contact_shadows", s.rt_.lp_contact_shadows);
@@ -850,6 +853,8 @@ void VulkanEngine::load_settings() {
     clampf(rt_.terrain_rm_contrast, 0.5f, 2.5f);
     clampi(rt_.terrain_rm_prepass_div, 2, 4);
     clampi(rt_.terrain_vrs, 0, 2);
+    clampi(rt_.tex_stream_budget_mb, 128, 8192);
+    clampi(rt_.tex_stream_bias, -2, 4);
     clampf(rt_.terrain_rm_converge, 0.0f, 1.0f);
     clampf(rt_.terrain_rm_normal_px, 0.0f, 4.0f);
     clampi(rt_.foliage_ray_mode, 0, 2);

@@ -65,6 +65,25 @@ VulkanEngine::CastleMeshGpu VulkanEngine::make_mesh_part(const game::LevelMesh& 
             lm.idx.data(), static_cast<uint32_t>(lm.idx.size()));
         g.tex_albedo = lm.tex_albedo;
         g.tex_normal = lm.tex_normal;
+        // How densely its texture lies on it (repeats per metre: the 90th percentile over a sample of its
+        // triangles) - what texture streaming asks its texture's levels by (tex_stream_gpu.cpp).
+        if ((lm.tex_albedo >= 0 || lm.tex_normal >= 0) && !lm.triplanar && lm.idx.size() >= 3) {
+            std::vector<float> dens;
+            const size_t tris = lm.idx.size() / 3, step = std::max<size_t>(1, tris / 512);
+            for (size_t t = 0; t < tris; t += step) {
+                const Vertex* vv = reinterpret_cast<const Vertex*>(lm.verts.data());
+                const Vertex& a = vv[lm.idx[t * 3]]; const Vertex& b = vv[lm.idx[t * 3 + 1]]; const Vertex& c = vv[lm.idx[t * 3 + 2]];
+                const float wa = glm::length(glm::cross(b.position - a.position, c.position - a.position));
+                const glm::vec2 e1 = b.uv - a.uv, e2 = c.uv - a.uv;
+                const float ua = std::abs(e1.x * e2.y - e1.y * e2.x);
+                if (wa > 1e-8f && ua > 1e-12f) dens.push_back(std::sqrt(ua / wa));
+            }
+            if (!dens.empty()) {
+                const size_t k = std::min(dens.size() - 1, dens.size() * 9 / 10);
+                std::nth_element(dens.begin(), dens.begin() + std::ptrdiff_t(k), dens.end());
+                g.uv_per_m = std::clamp(dens[k], 0.01f, 64.0f);
+            }
+        }
         g.tint = lm.tint;
         g.fallback = lm.fallback;
         g.bmin = lm.bmin;

@@ -402,7 +402,8 @@ void VulkanEngine::render_deferred_lighting(VkCommandBuffer cmd) {
         VkDescriptorBufferInfo lamp_bi{ lamp_b ? lamp_b : rc_buf_[0], 0, VK_WHOLE_SIZE };
         VkDescriptorImageInfo alb_ii[kTextureCount];
         for (int t = 0; t < kTextureCount; ++t)
-            alb_ii[t] = { texture_sampler_, albedo_textures_[t].view ? albedo_textures_[t].view : leaf_ii.imageView,
+            alb_ii[t] = { texture_sampler_, tex_stream_tail_view(t) ? tex_stream_tail_view(t)      // (a streamed slot: the view that stays - tex_stream_gpu.cpp)
+                          : albedo_textures_[t].view ? albedo_textures_[t].view : leaf_ii.imageView,
                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         w[25].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w[25].dstSet = deferred_lighting_desc_set_; w[25].dstBinding = 25;

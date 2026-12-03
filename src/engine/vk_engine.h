@@ -811,6 +811,13 @@ private:
     };
     TextureSlot albedo_textures_[kTextureCount]{};
     TextureSlot normal_textures_[kTextureCount]{};
+    // Texture streaming (vk_engine/tex_stream_gpu.cpp; the rule: engine/tex_stream.h): the packed textures in
+    // these arrays keep only the mip levels somebody needs, under a budget of video memory.
+    void tex_stream_opt_in();                       // before any texture is decoded: which start with their small levels only
+    void tex_stream_register();                     // after the slots are filled, before the scene set is written
+    void tex_stream_tick();                         // once a frame, in the frame's draw
+    void tex_stream_shutdown();                     // before destroy_textures
+    VkImageView tex_stream_tail_view(int albedo_slot) const;   // a view that stays while the slot's image is swapped (null: not streamed)
     // Async-decode handle owned for the brief window between
     // start_world_texture_decodes() (kicked off before init_world) and
     // init_textures() (which finishes the futures + uploads). Null at
@@ -2184,6 +2191,7 @@ private:
         bool triplanar = false, sway = false;
         float uv_scale = 1.0f;
         float relief = 1.0f;
+        float uv_per_m = 0.0f;        // texture repeats per metre of its surface, from its own uvs (make_mesh_part; 0 = not measured): texture streaming's need
         float ssdm = 0.0f;            // screen-space displacement: how far its stones stand out (m), 0 = none (ssdm.cpp)
         int   rock_piece = -1;        // a rock formation: its piece of the kit (the bake's layers: rock_bake.cpp), -1 = not one
         glm::vec4 emissive{0.0f};     // rgb, a = 1 full-emissive

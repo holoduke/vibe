@@ -314,6 +314,7 @@ add_library(vibe_core STATIC
     src/game/player.cpp
     src/game/mesh_pack.cpp
     src/engine/tex_pack.cpp
+    src/engine/tex_stream.cpp
     tools/third_party/bc7enc/bc7enc.cpp
     tools/third_party/bc7enc/bc7decomp.cpp
     src/engine/seg_pack.cpp
@@ -438,6 +439,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/car_hits.cpp
     src/engine/vk_engine/sound_env.cpp
     src/engine/vk_engine/gfx_quality.cpp
+    src/engine/vk_engine/tex_stream_gpu.cpp
     src/engine/vk_engine/bridges.cpp
     src/engine/vk_engine/mem_log.cpp
     src/engine/vk_engine/frame.cpp

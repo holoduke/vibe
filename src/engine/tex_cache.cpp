@@ -146,7 +146,24 @@ std::string cache_path(const char* label, uint64_t h, const char* ext) {
 }
 
 // ---- the background encoder ----
-struct Job { std::string label, source; std::vector<uint8_t> px; int w = 0, h = 0; bool srgb = false; uint64_t hash = 0; };
+struct Job { std::string label, source; std::vector<uint8_t> px; int w = 0, h = 0; bool srgb = false; uint64_t hash = 0; bool rgba_only = false; };
+
+// Every level as plain RGBA8 (what the GPU's blits made): the copy of a map BC7 keeps badly. It takes
+// the same video memory as before, but its levels are on disk - no mip making at load, and it can be
+// streamed by level (engine/tex_stream.h). Only for maps of 1024 or more a side.
+constexpr int kRgbaCopyMinSide = 1024;
+std::vector<uint8_t> rgba_mips(const unsigned char* rgba, int w, int h, bool srgb, uint32_t& mips) {
+    init_once();
+    mips = texpack::full_mip_count(uint32_t(w), uint32_t(h));
+    std::vector<uint8_t> out(texpack::mip_offset(uint32_t(w), uint32_t(h), mips, texpack::kFormatRGBA8));
+    std::vector<uint8_t> lvl(rgba, rgba + size_t(w) * h * 4), nxt;
+    int lw = w, lh = h;
+    for (uint32_t m = 0; m < mips; ++m) {
+        if (m > 0) { int nw, nh; half(lvl, lw, lh, nxt, nw, nh, srgb); lvl.swap(nxt); lw = nw; lh = nh; }
+        std::memcpy(out.data() + texpack::mip_offset(uint32_t(w), uint32_t(h), m, texpack::kFormatRGBA8), lvl.data(), lvl.size());
+    }
+    return out;
+}
 std::mutex g_mx;
 std::condition_variable g_cv;
 std::deque<Job> g_jobs;
@@ -158,26 +175,30 @@ void run_job(Job& j) {
     const auto t0 = std::chrono::steady_clock::now();
     const int threads = std::max(1, int(std::thread::hardware_concurrency()) / 2);
     uint32_t mips = 0; double worst = 0.0;
-    std::vector<uint8_t> data = encode_bc7_mips(j.px.data(), j.w, j.h, j.srgb, mips, worst, threads);
+    std::vector<uint8_t> data;
+    if (!j.rgba_only) data = encode_bc7_mips(j.px.data(), j.w, j.h, j.srgb, mips, worst, threads);
     std::error_code ec;
     std::filesystem::create_directories(kDir, ec);
     const double lim = min_psnr_for(j.label.c_str(), j.srgb);
-    if (worst < lim) {
+    bool rgba = j.rgba_only;
+    if (!j.rgba_only && worst < lim) {
         std::FILE* f = std::fopen(cache_path(j.label.c_str(), j.hash, ".keep").c_str(), "wb");
         if (f) { std::fprintf(f, "%.2f\n", worst); std::fclose(f); }   // (its PSNR: a lower limit later tries again)
         log::infof("[tex-cache] %s %dx%d stays RGBA8 (BC7 %.1f dB < %.0f dB)", j.label.c_str(), j.w, j.h, worst, lim);
-        return;
+        if ((std::max)(j.w, j.h) < kRgbaCopyMinSide) return;
+        rgba = true;
     }
+    if (rgba) data = rgba_mips(j.px.data(), j.w, j.h, j.srgb, mips);
     texpack::Image img;
     img.width = uint32_t(j.w); img.height = uint32_t(j.h); img.mips = mips;
-    img.format = texpack::kFormatBC7; img.flags = j.srgb ? texpack::kFlagSrgbMips : 0;
+    img.format = rgba ? texpack::kFormatRGBA8 : texpack::kFormatBC7; img.flags = j.srgb ? texpack::kFlagSrgbMips : 0;
     img.data = std::move(data);
     // a file's copy goes next to it, keyed by its size and time (read before any decode)
     const bool by_file = !j.source.empty() && texpack::source_key(j.source, img.src_size, img.src_time);
     const std::string out = by_file ? texpack::packed_path(j.source) : cache_path(j.label.c_str(), j.hash, ".vtex"), tmp = out + ".tmp";
     if (!texpack::write(tmp, img)) return;
     std::filesystem::rename(tmp, out, ec);
-    log::infof("[tex-cache] made %s %dx%d BC7 (%.1f dB) in %.1f s", j.label.c_str(), j.w, j.h, worst,
+    log::infof("[tex-cache] made %s %dx%d %s (%.1f dB) in %.1f s", j.label.c_str(), j.w, j.h, rgba ? "RGBA8 levels" : "BC7", worst,
                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 }
 
@@ -245,17 +266,18 @@ std::vector<uint8_t> encode_bc7_mips(const unsigned char* rgba, int w, int h, bo
 }
 
 bool find(const char* label, const unsigned char* rgba, int& w, int& h, bool srgb,
-          std::vector<uint8_t>& data, int& mips, uint32_t& format, uint32_t max_dim) {
+          std::vector<uint8_t>& data, int& mips, uint32_t& format, uint32_t max_dim, std::string* path_out) {
     if (!enabled() || w < 16 || h < 16) return false;
     static const bool log_it = std::getenv("VIBE_LOG_TEX_CACHE") != nullptr;
     const uint64_t hh = pixel_hash(rgba, size_t(w) * h * 4, w, h, srgb);
     texpack::Image img;
-    if (!texpack::read(cache_path(label, hh, ".vtex"), img, max_dim) || img.format != texpack::kFormatBC7) {
+    if (!texpack::read(cache_path(label, hh, ".vtex"), img, max_dim)) {
         if (log_it) log::infof("[tex-cache] miss %s %dx%d", label, w, h);
         return false;
     }
     w = int(img.width); h = int(img.height);
     mips = int(img.mips); format = img.format;
+    if (path_out) *path_out = cache_path(label, hh, ".vtex");
     data = std::move(img.data);
     {   // used: the 30-day clean-up keeps it
         std::error_code ec;
@@ -269,6 +291,7 @@ void schedule(const char* label, const unsigned char* rgba, int w, int h, bool s
     if (!enabled() || w < 16 || h < 16) return;
     const size_t bytes = size_t(w) * h * 4;
     const uint64_t hh = pixel_hash(rgba, bytes, w, h, srgb);
+    bool rgba_only = false;
     std::error_code ec;
     {   // keeps badly (the PSNR it had is in the marker): stays RGBA8 - unless the limit is lower now
         const std::string kp = cache_path(label, hh, ".keep");
@@ -276,8 +299,12 @@ void schedule(const char* label, const unsigned char* rgba, int w, int h, bool s
             double was = 0.0;
             const bool known = std::fscanf(f, "%lf", &was) == 1;
             std::fclose(f);
-            if (known && was < min_psnr_for(label, srgb)) return;   // (an empty marker - an older build - is tried again)
-            std::filesystem::remove(kp, ec);
+            if (known && was < min_psnr_for(label, srgb)) {
+                // (its plain levels, when they are not there yet: made once, without the encoder)
+                if ((std::max)(w, h) < kRgbaCopyMinSide || std::filesystem::exists(cache_path(label, hh, ".vtex"), ec) ||
+                    (source && !texpack::usable_packed(source).empty())) return;
+                rgba_only = true;
+            } else std::filesystem::remove(kp, ec);   // (an empty marker - an older build - is tried again)
         }
     }
     static const bool sync = std::getenv("VIBE_TEX_CACHE_SYNC") != nullptr;
@@ -287,6 +314,7 @@ void schedule(const char* label, const unsigned char* rgba, int w, int h, bool s
         if (source) j.source = source;
         j.px.assign(rgba, rgba + bytes);
         j.w = w; j.h = h; j.srgb = srgb; j.hash = hh;
+        j.rgba_only = rgba_only;
         run_job(j);
         return;
     }
@@ -298,6 +326,7 @@ void schedule(const char* label, const unsigned char* rgba, int w, int h, bool s
     if (source) j.source = source;
     j.px.assign(rgba, rgba + bytes);
     j.w = w; j.h = h; j.srgb = srgb; j.hash = hh;
+    j.rgba_only = rgba_only;
     g_queued_bytes += bytes;
     g_jobs.push_back(std::move(j));
     if (!g_worker_started) { g_worker_started = true; std::thread(worker).detach(); }
@@ -307,12 +336,18 @@ void schedule(const char* label, const unsigned char* rgba, int w, int h, bool s
 }  // namespace vibe::texcache
 
 namespace vibe::texcache {
-void keep_next_to(const char* source, const std::vector<uint8_t>& data, int w, int h, int mips, bool srgb) {
+void keep_file_next_to(const char* source, const std::string& cache_file) {
+    if (!source || !enabled() || !texpack::usable_packed(source).empty()) return;
+    texpack::Image img;
+    if (!texpack::read(cache_file, img)) return;
+    keep_next_to(source, img.data, int(img.width), int(img.height), int(img.mips), (img.flags & texpack::kFlagSrgbMips) != 0, img.format);
+}
+void keep_next_to(const char* source, const std::vector<uint8_t>& data, int w, int h, int mips, bool srgb, uint32_t format) {
     if (!source || !enabled() || !texpack::usable_packed(source).empty()) return;
     texpack::Image img;
     if (!texpack::source_key(source, img.src_size, img.src_time)) return;
     img.width = uint32_t(w); img.height = uint32_t(h); img.mips = uint32_t(mips);
-    img.format = texpack::kFormatBC7; img.flags = srgb ? texpack::kFlagSrgbMips : 0;
+    img.format = format; img.flags = srgb ? texpack::kFlagSrgbMips : 0;
     img.data = data;
     const std::string out = texpack::packed_path(source), tmp = out + ".tmp";
     std::error_code ec;

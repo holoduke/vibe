@@ -679,6 +679,10 @@ struct RtSettings {
         // that keeps it with shader depth writes): 0 = every pixel everywhere, 1 = one shade
         // per 2x2 pixels in the outer part of the picture, 2 = that and 4x4 in the corners.
         int   terrain_vrs                = 0;
+        // Texture streaming (tex_stream_gpu.cpp): textures keep only the mip levels somebody needs.
+        bool  tex_stream                 = true;
+        int   tex_stream_budget_mb       = 1536;  // video memory the streamed textures may take (never more than a third of what the driver gives the game)
+        int   tex_stream_bias            = 0;     // +1: every texture a level coarser than its need (less memory), -1: a level finer (sharper while moving)
         // Specular reflection on flagged surfaces (the pedestal).
         bool  reflections_enabled = true;
         float reflection_strength = 0.6f;

@@ -24,7 +24,7 @@ namespace vibe::texcache {
 // `mips` how many, `format` texpack::kFormatBC7. `max_dim` > 0: mips larger than that skipped
 // (w / h then come back smaller).
 bool find(const char* label, const unsigned char* rgba, int& w, int& h, bool srgb,
-          std::vector<uint8_t>& data, int& mips, uint32_t& format, uint32_t max_dim = 0);
+          std::vector<uint8_t>& data, int& mips, uint32_t& format, uint32_t max_dim = 0, std::string* path_out = nullptr);
 
 // Queues the BC7 encoding of these pixels (copied) for the next start. Skipped when the queue holds
 // too much already (it is then made on a later start) or the texture was found to keep badly.
@@ -47,5 +47,7 @@ double min_psnr_for(const char* label, bool srgb);
 namespace vibe::texcache {
 // A cached copy found for a file's unchanged pixels: written next to the file as <source>.vtex
 // too (once), so later starts read it without decoding the file.
-void keep_next_to(const char* source, const std::vector<uint8_t>& data, int w, int h, int mips, bool srgb);
+void keep_next_to(const char* source, const std::vector<uint8_t>& data, int w, int h, int mips, bool srgb, uint32_t format = 1);
+// The same from the cache's file (when only some of its levels were read).
+void keep_file_next_to(const char* source, const std::string& cache_file);
 }  // namespace vibe::texcache

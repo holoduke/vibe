@@ -145,6 +145,8 @@ void VulkanEngine::init_vulkan() {
     f12.drawIndirectCount = VK_TRUE;   // cluster LOD: one indirect draw with a GPU-written count
     f12.descriptorIndexing = VK_TRUE;
     f12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;   // deferred_lighting.frag: nonuniformEXT into a sampler array
+    f12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;   // texture streaming: a slot's image is swapped while frames are in flight (tex_stream_gpu.cpp)
+    f12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
     f12.shaderFloat16 = VK_TRUE;   // some shaders declare Float16
     f12.timelineSemaphore = VK_TRUE;   // frames in flight: gfx -> next TLAS build
     f12.shaderBufferInt64Atomics = VK_TRUE;   // screen-space displacement: 64-bit atomic max (ssdm_raster.comp)

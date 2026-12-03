@@ -3,7 +3,9 @@
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
 
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -61,6 +63,7 @@ struct TextureCpuPixels {
     std::vector<uint8_t> packed;
     int            packed_mips = 0;
     uint32_t       packed_format = 1;  // texpack::kFormatBC7 or kFormatRGBA8
+    std::string    packed_path;        // the file `packed` was read from (texture_stream_source)
     bool loaded() const { return pixels != nullptr || !packed.empty(); }
 };
 
@@ -88,6 +91,36 @@ void texture_upload_batch_sync(VkDevice device, VmaAllocator alloc, VkQueue queu
 Texture2D upload_decoded_pixels(VkDevice device, VmaAllocator alloc,
                                  VkQueue queue, uint32_t queue_family,
                                  TextureCpuPixels&& pixels, VkFormat format);
+
+// ---- Streamed textures (the rule: engine/tex_stream.h; the engine's part: vk_engine/tex_stream_gpu.cpp) ----
+// An image uploaded from a packed file (.vtex) can be made again with more or fewer of its levels.
+struct TextureStreamSource {
+    std::string path;                           // the packed file its levels are read from
+    std::string label;
+    uint32_t width = 0, height = 0, mips = 0;   // the whole chain in the file
+    uint32_t pformat = 1;                       // texpack::kFormatBC7 / kFormatRGBA8
+    VkFormat format = VK_FORMAT_UNDEFINED;      // what the caller samples it as (R8G8B8A8 _SRGB / _UNORM)
+    uint32_t top = 0;                           // the level the image starts at (0 = whole)
+};
+// Textures whose label / path starts with `prefix` are uploaded with only their levels of at most
+// `tail_dim` texels a side when their packed copy is there (the rest comes by need).
+void texture_stream_opt_in(const std::string& prefix, uint32_t tail_dim);
+void texture_stream_opt_clear();
+// The packed source of an image uploaded by this file's functions; false: none (plain RGBA8).
+bool texture_stream_source(VkImage image, TextureStreamSource& out);
+void texture_stream_forget(VkImage image);
+struct TextureStreamStaged {
+    VkBuffer buf = VK_NULL_HANDLE; VmaAllocation alloc = nullptr; VkDeviceSize bytes = 0; uint32_t top = 0; bool ok = false;
+    VkImage image = VK_NULL_HANDLE; VmaAllocation image_alloc = nullptr; VkImageView view = VK_NULL_HANDLE;
+};
+// Reads the levels from `top` down into a staging buffer and makes the (still empty) image for them.
+// Any thread: the file, the allocations and the image are all made off the frame's thread.
+TextureStreamStaged texture_stream_read(VkDevice device, VmaAllocator alloc, const TextureStreamSource& s, uint32_t top);
+void texture_stream_discard(VkDevice device, VmaAllocator alloc, TextureStreamStaged& st);
+// Starts the copy into the image without waiting (mesh.h gpu_async_submit); *done turns true when the
+// GPU has written it - only then may it be sampled. Main thread. Takes the staging buffer.
+Texture2D texture_stream_upload(VkDevice device, VmaAllocator alloc, VkQueue queue, uint32_t queue_family,
+                                const TextureStreamSource& s, TextureStreamStaged st, std::shared_ptr<std::atomic<bool>> done);
 
 // Background decode pool. Lets the engine kick off JPG decodes BEFORE
 // the texture init step actually runs — the decodes overlap with the

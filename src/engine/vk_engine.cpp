@@ -238,6 +238,7 @@ void VulkanEngine::init() {
     init_ground_fx(); tm("init_ground_fx");            // (scene set bindings 60, 61 - written here, with the layout; the deferred set's 30 when that set is made: ground_fx.cpp)
     present_loader_frame("Building ray tracing",  0.50f);
     init_rt(); tm("init_rt");
+    tex_stream_register();      // (the packed textures in the slots: streamed by need from here on - tex_stream_gpu.cpp)
     {
         VkImageView alb[kTextureCount]{}, nrm[kTextureCount]{};
         for (int i = 0; i < kTextureCount; ++i) {
@@ -1073,7 +1074,7 @@ void VulkanEngine::shutdown() {
     guarded("destroy_sun_horizon", [&]{ destroy_sun_horizon(); });
     guarded("destroy_cloud_shadow_map", [&]{ destroy_cloud_shadow_map(); });
     guarded("destroy_fog_wisp_texture",   [&]{ destroy_fog_wisp_texture(); });
-    guarded("destroy_textures", [&]{ destroy_textures(); });
+    guarded("destroy_textures", [&]{ tex_stream_shutdown(); destroy_textures(); });
     guarded("destroy_grass_raymarch_pipeline", [&]{ destroy_grass_raymarch_pipeline(); });
     guarded("destroy_wm_cache", [&]{ destroy_wm_cache(); });
     guarded("destroy_grass_trail", [&]{ destroy_grass_trail(); });

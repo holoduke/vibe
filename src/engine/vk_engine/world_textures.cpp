@@ -168,6 +168,7 @@ const char* kWorldSpomPaths[] = {
 }  // namespace
 
 void VulkanEngine::start_world_texture_decodes() {
+    tex_stream_opt_in();        // (which textures start with their small levels only: tex_stream_gpu.cpp)
     // The 4K HDR sky decode (~0.4 s) overlaps world generation too.
     skybox_prefetch("assets/sky/MorningSkyHDRI002B_4K_HDR.exr");
     // Resolve paths NOW on the main thread (filesystem access is fast)
@@ -1673,6 +1674,7 @@ void VulkanEngine::destroy_textures() {
 // Live toggling rt_.fsr2_enabled mid-game does NOT update the bias
 // (would require waiting on the device + rewriting every descriptor
 // set that captures the sampler — a follow-up).
+extern VkSamplerCreateInfo g_texture_sampler_ci;
 void VulkanEngine::update_texture_sampler_for_fsr2() {
     if (!device_) return;
     float bias = 0.0f;
@@ -1711,6 +1713,7 @@ void VulkanEngine::update_texture_sampler_for_fsr2() {
     si.mipLodBias = bias;
     vk_check(vkCreateSampler(device_, &si, nullptr, &texture_sampler_),
              "texture sampler (fsr2 update)");
+    g_texture_sampler_ci = si;      // (texture streaming's fade makes samplers like it: tex_stream_gpu.cpp)
     if (bias != 0.0f) {
         log::infof("[fsr2] texture sampler bias = %.2f", bias);
     }
