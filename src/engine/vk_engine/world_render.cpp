@@ -572,6 +572,7 @@ void VulkanEngine::render_world_depth_pass(VkCommandBuffer cmd) {
     }
     // What lives under the water (sea grass, kelp, fish): the water's cut-out finds it here (plant_gpu.cpp).
     draw_sea_life_depth(cmd);
+    draw_sharks_depth(cmd);                // (sharks.cpp)
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depth_pipeline_);
     vkCmdBindVertexBuffers(cmd, 0, 1, &cube_mesh_.vertex_buffer, &offset);
     vkCmdBindIndexBuffer(cmd, cube_mesh_.index_buffer, 0, VK_INDEX_TYPE_UINT32);
@@ -1418,6 +1419,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     draw_remote_players(cmd, vp);          // multiplayer: the other players, with their guns
     draw_npc_bodies(cmd, vp);              // the station's people (npc_world.cpp)
     draw_corpses(cmd, vp);
+    draw_sharks(cmd);                      // the sharks in the sea (sharks.cpp)
     prims::prim_switch(cmd, prims::kViewmodel);
     if (!pilot_flying() && !tps_draw_body(cmd, vp)) draw_viewmodel(cmd, vp, fv.inv_view);      // (in an aircraft: no body, no gun - pilot.cpp draws the cockpit; third person: the whole body, tps.cpp)
     prof_mark(cmd, "w_viewmodel");

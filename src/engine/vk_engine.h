@@ -1630,6 +1630,13 @@ private:
     int  body_bone(const char* name) const;
     void update_player_body(float dt);
     void draw_player_body(VkCommandBuffer cmd, const glm::mat4& vp, const glm::vec3& cam);
+    // ---- Sharks in the sea (vk_engine/sharks.cpp; the animals: npc/shark.h) ----
+    void sharks_tick(float dt);                      // (pose_characters_for_frame) their step, their poses into the bone palette
+    void draw_sharks(VkCommandBuffer cmd);           // (the world pass, after the people)
+    void draw_sharks_depth(VkCommandBuffer cmd);     // (the depth pre-pass: the water's cut-out finds them there)
+    bool shark_bolt_hits(glm::vec3 a, glm::vec3 b, glm::vec3& hit);      // (combat.cpp, beside npc_bolt_hits)
+    void sharks_noise(glm::vec3 at, float reach);    // (a blast: they bolt)
+    void destroy_sharks();
     // ---- Third person (tps.cpp; state: vk_engine/state/tps.h). T toggles, middle mouse swaps the shoulder. ----
     glm::vec3 player_eye_drawn_{0.0f};                 // the player's own eye this frame (interpolated), also when the camera is elsewhere
     bool tps_active() const;                           // the setting is on and the player is on foot / swimming

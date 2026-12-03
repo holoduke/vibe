@@ -299,6 +299,7 @@ layout(push_constant) uniform PC {
 #include "rock_breaker.glsl"   // the rock kit's bake, the breaker pattern, the colour strip by altitude (rk_*): the rock branch of cube_main_surfaces.glsl
 #include "interior_window.glsl"   // the room behind a window, by arithmetic (the tower's panes)
 #include "people.glsl"         // skinned characters: regions, the look block, skin / hair materials (people_surface; the skinned branch of cube_main_surfaces.glsl)
+#include "shark_skin.glsl"     // the shark's skin (normal index -17; vk_engine/sharks.cpp)
 // (set by the surface branches for the paste below: the material's own height 0..1 where it
 //  knows one (-1: taken from the colour), a rock (its ground line, metres))
 float g_gp_h = -1.0;
@@ -805,6 +806,7 @@ void main() {
     // hoisting the optimiser might do.
     vec3 albedo = vColor;
     if (int(vTexParams.y - 0.5) == -7) albedo = army_paint(vObjectPos, normalize(vObjectNormal), albedo);
+    else if (int(vTexParams.y - 0.5) == -17) albedo = shark_skin(vUv, albedo);
     else if (int(vTexParams.y - 0.5) == -9) albedo = jet_livery(vObjectPos, normalize(vObjectNormal), albedo);      // (the aircraft's paint: cube_surface_helpers.glsl)
     // Baked sky visibility for terrain pixels (set in the is_terrain
     // block, multiplied into the ambient terms downstream — Phase 5).
@@ -1209,7 +1211,7 @@ void main() {
                 albedo = sw_wet_albedo(albedo, sw_m);
                 float below = wl - vWorldPos.y;
                 if (below > 0.0) {
-                    sw_g = sw_growth(vWorldPos.xz, g_gp_h >= 0.0 ? g_gp_h : 0.5, N.y, below);
+                    sw_g = g_people_mat > 0 ? 0.0 : sw_growth(vWorldPos.xz, g_gp_h >= 0.0 ? g_gp_h : 0.5, N.y, below);      // (nothing grows on what lives: people, sharks)
                     if (sw_g > 0.0) {
                         float gh;
                         albedo = mix(albedo, sw_growth_col(vWorldPos.xz, gh), sw_g);

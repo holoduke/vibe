@@ -289,6 +289,7 @@ void VulkanEngine::pose_characters_for_frame() {
     mp_pose_avatars(last_frame_dt_);       // the other players (multiplayer)
     { CPU_SCOPE("+pose-npc"); npc_tick(last_frame_dt_); }            // the station's people and the traffic (npc_world.cpp)
     corpses_update(last_frame_dt_);        // the fallen (ragdoll.cpp)
+    sharks_tick(last_frame_dt_);           // the sharks in the sea (sharks.cpp; after the people: they share the bone palette)
     blood_update(last_frame_dt_);          // drops, splats, pools, bleeding wounds (npc_hits.cpp; was in npc_tick, which can return early)
     water_bodies_tick(last_frame_dt_);     // loose things in the water (water_fx.cpp)
 }

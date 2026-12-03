@@ -473,6 +473,11 @@ void VulkanEngine::update_projectiles(float dt) {
                     glm::vec3 np_hit;
                     if (npc_bolt_hits(std::isnan(it->prev_pos.x) ? it->spawn_origin : it->prev_pos, bp, np_hit)) drop = true;
                 }
+                // A shark in the sea (sharks.cpp).
+                if (!drop && !it->remote) {
+                    glm::vec3 sh_hit;
+                    if (shark_bolt_hits(std::isnan(it->prev_pos.x) ? it->spawn_origin : it->prev_pos, bp, sh_hit)) drop = true;
+                }
                 // Somebody who fell already (ragdoll.cpp): a knock, not the bolt's own weight.
                 if (!drop) {
                     glm::vec3 c_hit;

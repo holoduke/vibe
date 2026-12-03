@@ -1054,6 +1054,7 @@ void VulkanEngine::shutdown() {
     guarded("destroy_aa",     [&]{ destroy_aa(); });
     guarded("destroy_rocket", [&]{ destroy_rocket(); });
     guarded("destroy_clutter_shadow", [&]{ destroy_clutter_shadow(); });
+    guarded("destroy_sharks", [&]{ destroy_sharks(); });
     guarded("destroy_castle", [&]{ destroy_castle_meshes(); });
     guarded("destroy_rt",     [&]{ destroy_rt(); });
     guarded("physics_.reset", [&]{ physics_.reset(); });
