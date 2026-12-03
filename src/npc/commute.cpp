@@ -1300,12 +1300,15 @@ struct Commute::Impl {
             }
         }
         // (TURNING ROUND WHEN NO SIDE EVER CLEARS: stood kTurnAfter seconds at what stands for good, no strip free)
-        if (space && !c.dead && !P.rev && held_wreck && !c.passing && c.v < 0.2f && v_path > 2.5f) {
+        // (... or half way out round a hole and held there: what comes the other way round the same hole is a stream
+        //  with no gap - the head of a queue stood nose out for minutes, 25 cars behind it. That is "no side clears" too.)
+        if (space && !c.dead && !P.rev && c.v < 0.2f && v_path > 2.5f && (c.passing ? c.pass_hole : held_wreck)) {
             c.block_t += dt;
             if (c.block_t > kTurnAfter + float(k % 7)) {
                 c.near_ = watched(c.pos, kNear);
                 if (begin_turn(c, k, held_at)) return false;
                 c.block_t = -30.0f;                  // (no way to turn or nowhere to go: it looks again in a while)
+                { char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d at (%.0f, %.0f) cannot turn round here (no lane back beside it, the road too narrow, or no way planned): waits", k, double(c.pos.x), double(c.pos.z)); log << b << '\n'; }
             }
         } else if (!held_wreck && c.block_t > 0.0f) c.block_t = std::max(0.0f, c.block_t - 2.0f * dt);
         else if (c.block_t < 0.0f) c.block_t = std::min(0.0f, c.block_t + dt);
