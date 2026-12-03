@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <vector>
 
 namespace vibe::veglod {
 
@@ -62,8 +63,17 @@ inline int detail_bucket(float detail) {
 // seven: the four built meshes (the even ones - also the shapes of the ray-tracing scene) and,
 // between them, three more index lists over the SAME vertices (vegetation.cpp filters the finer
 // mesh's triangles by their element's priority): no new vertices, at most 36 % left out.
-constexpr int   kDrawBuckets = 7;
-constexpr float kDrawDetail[kDrawBuckets] = { 1.0f, 0.7f, 0.5f, 0.33f, 0.22f, 0.14f, 0.09f };
+// (Second round, same day: two more UNDER the coarsest built mesh - 0.055 and 0.03. Measured at
+// the spawn view: 5262 of 6100 bushes in sight stood on the coarsest mesh, most of them at the
+// smallest detail there is (0.03), where two thirds of the submitted triangles were collapsed:
+// 3.3 of the 5.7 million tree triangles. Nothing drawn changes - only what is not drawn is left out.)
+constexpr int   kDrawBuckets = 9;
+constexpr float kDrawDetail[kDrawBuckets] = { 1.0f, 0.7f, 0.5f, 0.33f, 0.22f, 0.14f, 0.09f, 0.055f, 0.03f };
+constexpr float kDetailMin = 0.03f;                      // the least a standing tree shows (tree_detail)
+constexpr int   kLastBuilt = 6;                          // the coarsest built mesh's bucket
+// Is bucket `b` a filtered index list (over the vertices of built mesh bucket_mesh(b)), or a built mesh?
+constexpr bool  bucket_filtered(int b) { return b > kLastBuilt || (b & 1) != 0; }
+constexpr int   bucket_mesh(int b) { return b > kLastBuilt ? kLastBuilt / 2 : b / 2; }
 inline int draw_bucket(float detail) {
     for (int k = 1; k < kDrawBuckets; ++k) if (detail > kDrawDetail[k]) return k - 1;
     return kDrawBuckets - 1;
@@ -201,20 +211,52 @@ inline float wood_share(float d) {
     return 0.05f;
 }
 
+// The home tile's trees (placed once, in no cell): the same thinning by a number 0..1 of the
+// tree's own - it stands while wood_share(distance) is over its number, so the home tile's woods
+// and the streamed ones thin alike and the ground's far colour makes up for both. 0: no limit.
+inline float home_number(float phase, float x, float z) { return fract(phase * 3.7717f + x * 0.137f + z * 0.291f); }
+inline float home_reach(float u) {
+    const float d[6] = { kFullTo, kCellReach[1] - kCellMargin, kCellReach[2] - kCellMargin, kCellReach[3] - kCellMargin,
+                         kCellReach[4] - kCellMargin, kCellReach[5] - kCellMargin };
+    const float s[6] = { 1.0f, 0.5f, 0.25f, 0.14f, 0.085f, 0.05f };
+    if (u < s[5]) return 0.0f;
+    for (int k = 1; k < 6; ++k)
+        if (u >= s[k]) return lerp(d[k], d[k - 1], (u - s[k]) / (s[k - 1] - s[k]));
+    return d[0];
+}
+inline bool hook_no_home_reach() { static const bool b = std::getenv("VIBE_VEG_NO_HOME_REACH") != nullptr; return b; }
+// (species 0, 1: trees. `Inst`: pos_scale, rot_arch_phase as the instance record has them.)
+template <class Inst, class Archs> void give_home_reaches(std::vector<Inst>& v, const Archs& arch) {
+    if (hook_no_home_reach()) return;
+    for (auto& vi : v) {
+        const int a = decode_arch(vi.rot_arch_phase.y);
+        if (a < 0 || size_t(a) >= arch.size() || arch[size_t(a)].species > 1) continue;
+        vi.rot_arch_phase.y = encode_reach(a, home_reach(home_number(vi.rot_arch_phase.z, vi.pos_scale.x, vi.pos_scale.z)));
+    }
+}
+
 // ---- hooks (vegetation.cpp reads the environment once) ------------------------------------------
 //   VIBE_VEG_FORCE_LOD=<0..4>  every tree / bush at that level (4: the card, where it has one)
 //   VIBE_VEG_LOD_COLOURS=1     tint by level: red whole, orange, yellow, green, blue card;
 //                              white where two levels blend, magenta while a plant fades in or out
 //   VIBE_VEG_NO_FADE=1         the old way: no presence fades, cells of trees come and go at once
-//   VIBE_VEG_OLD_BUCKETS=1     only the four built index ranges (to measure what the three between save)
+//   VIBE_VEG_OLD_BUCKETS=1     only the four built index ranges (to measure what the others save);
+//                              =7: the seven of the first round
+//   VIBE_VEG_NO_HOME_REACH=1   the home tile's trees all stand to the draw distance (as before 2026-12-03)
 //   VIBE_LOG_VEGLOD=1          once a second: plants per level, level changes, and how many
 //                              plants came or went while in sight ("pops")
 inline int  hook_force_lod() { static const int v = std::getenv("VIBE_VEG_FORCE_LOD") ? std::clamp(std::atoi(std::getenv("VIBE_VEG_FORCE_LOD")), 0, 4) : -1; return v; }
 inline bool hook_colours()   { static const bool v = std::getenv("VIBE_VEG_LOD_COLOURS") != nullptr; return v; }
 inline bool hook_no_fade()   { static const bool v = std::getenv("VIBE_VEG_NO_FADE") != nullptr; return v; }
-inline bool hook_old_buckets() { static const bool v = std::getenv("VIBE_VEG_OLD_BUCKETS") != nullptr; return v; }
+inline bool hook_old_buckets() { static const bool v = [] { const char* e = std::getenv("VIBE_VEG_OLD_BUCKETS"); return e && std::atoi(e) != 7; }(); return v; }
+// (VIBE_VEG_OLD_BUCKETS=7: the seven ranges of the first round - without the two under the coarsest mesh)
+inline bool hook_seven_buckets() { static const bool v = [] { const char* e = std::getenv("VIBE_VEG_OLD_BUCKETS"); return e && std::atoi(e) == 7; }(); return v; }
 inline bool hook_log()       { static const bool v = std::getenv("VIBE_LOG_VEGLOD") != nullptr; return v; }
 // Plants of the streamed woods that came or went while they could be seen (veg_stream.cpp counts, the log line resets).
+// VIBE_PLANT_SKIP=<mask>: leave plant kinds out of the picture, to measure what each costs by
+// difference. 1 tall tufts, 2 turf, 4 meadow, 8 flowers / ferns / debris, 16 tree meshes,
+// 32 tree cards, 64 the trees' depth pre-pass, 128 rocks and scree.
+inline uint32_t hook_skip() { static const uint32_t m = [] { const char* v = std::getenv("VIBE_PLANT_SKIP"); return v ? uint32_t(std::atoi(v)) : 0u; }(); return m; }
 inline std::atomic<uint32_t> g_pops{ 0 };
 
 }  // namespace vibe::veglod

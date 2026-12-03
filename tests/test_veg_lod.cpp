@@ -59,14 +59,15 @@ TEST_CASE("veglod: the levels are ordered and cover every detail", "[veglod]") {
     }
 }
 
-TEST_CASE("veglod: seven draw buckets - each holds the detail, the built meshes are the even ones", "[veglod]") {
+TEST_CASE("veglod: nine draw buckets - each holds the detail, the built meshes are the even ones", "[veglod]") {
     for (float d = 0.03f; d <= 1.0f; d += 0.001f) {
         const int b = veglod::draw_bucket(d);
         REQUIRE(b >= 0);
         REQUIRE(b < veglod::kDrawBuckets);
         CHECK(veglod::kDrawDetail[b] >= d);                              // every element the tree shows is in the bucket
         if (b + 1 < veglod::kDrawBuckets) CHECK(veglod::kDrawDetail[b + 1] < d);      // ... and the next one would be too small
-        CHECK(b / 2 == veglod::detail_bucket(d));                        // the ray-tracing shape is the built mesh of the pair
+        CHECK(veglod::bucket_mesh(b) == veglod::detail_bucket(d));                        // the ray-tracing shape is the built mesh of the pair
+        if (d >= veglod::kDetailMin) CHECK(d / veglod::kDrawDetail[b] > 0.54f);      // (second round: also under the coarsest built mesh - it was 33 % there)
         if (d > 0.09f) CHECK(d / veglod::kDrawDetail[b] > 0.63f);        // at most 37 % of a submitted tree is left out (it was 56 %)
     }
     for (int l = 0; l < veglod::kMeshLevels; ++l) CHECK(veglod::kDrawDetail[veglod::bucket_of_level(l)] == (l == 0 ? 1.0f : veglod::kBucketDetail[l - 1]));
@@ -229,6 +230,29 @@ TEST_CASE("veglod: the wood thins evenly - no ring where a share of the trees go
     for (float d : { 700.0f, 1000.0f, 1500.0f, 2000.0f, 2800.0f })
         CHECK(share(d) == Approx(veglod::wood_share(d * 1.07f)).margin(0.05f));      // (the fade band: a tree is half gone 7 % before its reach)
     CHECK(share(3500.0f) == Approx(0.05f).margin(0.002f));
+}
+
+TEST_CASE("veglod: the home tile's trees thin as the streamed woods do", "[veglod]") {
+    // By a number of the tree's own: the share present follows wood_share, nothing goes at once.
+    const int n = 4000;
+    auto share = [&](float d) {
+        double s = 0.0;
+        for (int i = 0; i < n; ++i) s += veglod::presence_reach(veglod::home_reach((float(i) + 0.5f) / float(n)), d);
+        return float(s / double(n));
+    };
+    CHECK(share(veglod::kFullTo * veglod::kReachBand) == Approx(1.0f));
+    float last = 1.0f;
+    for (float d = 400.0f; d < 3600.0f; d += 1.0f) {
+        const float s = share(d);
+        CHECK(s <= last + 1e-5f);
+        CHECK(last - s < 0.006f);
+        last = s;
+    }
+    for (float d : { 700.0f, 1000.0f, 1500.0f, 2000.0f, 2800.0f })
+        CHECK(share(d) == Approx(veglod::wood_share(d * 1.07f)).margin(0.05f));
+    CHECK(share(3500.0f) == Approx(0.05f).margin(0.002f));
+    CHECK(veglod::home_reach(0.01f) == 0.0f);                       // one in twenty stands to the draw distance
+    CHECK(veglod::home_reach(0.999f) == Approx(veglod::kFullTo).margin(2.0f));
 }
 
 TEST_CASE("veglod: the reach rides in the archetype number without changing it", "[veglod]") {

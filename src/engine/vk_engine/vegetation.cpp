@@ -75,6 +75,7 @@ void VulkanEngine::init_vegetation_data(const Heightmap& hm) {
     std::vector<collision::AABB> cols;
     WorldPropStats st{};
     veg_inst_cpu_ = place_vegetation(hm, &castle_road_, wp, veg_arch_, cols, st);
+    veglod::give_home_reaches(veg_inst_cpu_, veg_arch_);      // (the home tile's woods thin with distance as the streamed ones do)
     garden_instances(veg_inst_cpu_);                 // the buildings' planters and pots (garden_world.cpp)
     log::infof("[init] veg archetypes %.0f ms, placement %.0f ms",
                std::chrono::duration<double, std::milli>(tv1 - tv0).count(),
@@ -125,14 +126,14 @@ void VulkanEngine::init_vegetation_data(const Heightmap& hm) {
                 log::infof("[cluster] rock archetype %zu: %u tris -> %zu clusters in %d levels (coarsest %u tris)",
                            a, cm.base_tris, cm.clusters.size(), cm.levels, cm.coarsest_tris);
         }
-        static_assert(kVegDrawLods == veglod::kDrawBuckets + 1 && veglod::kDrawBuckets == 2 * kVegLods - 1, "draw buckets: the built meshes are the even ones");
+        static_assert(kVegDrawLods == veglod::kDrawBuckets + 1 && veglod::kLastBuilt == 2 * (kVegLods - 1), "draw buckets: the built meshes are the even ones up to kLastBuilt");
         size_t par_vb = 0, par_ib = 0, par_split = 0;      // the built mesh before an in-between bucket: where its vertices and indices lie
         for (int l = 0; l < kVegDrawLods; ++l) {
-            // AN IN-BETWEEN BUCKET (odd; engine/veg_lod.h kDrawBuckets): the triangles of the finer
+            // A FILTERED BUCKET (the odd ones, and those past the coarsest built mesh; engine/veg_lod.h kDrawBuckets): the triangles of the finer
             // built mesh whose element has a priority up to this bucket's detail - a second index
             // list over that mesh's vertices. Trees and bushes only (a rock has no elements).
-            if (l < veglod::kDrawBuckets && (l & 1)) {
-                const auto& pm = veg_arch_[a].lods[l / 2];
+            if (l < veglod::kDrawBuckets && veglod::bucket_filtered(l)) {
+                const auto& pm = veg_arch_[a].lods[veglod::bucket_mesh(l)];
                 VkDrawIndexedIndirectCommand c{};
                 c.firstIndex = uint32_t(idx.size());
                 c.vertexOffset = int32_t(par_vb);
@@ -401,7 +402,7 @@ void VulkanEngine::cull_vegetation(VkCommandBuffer cmd) {
     // (veg_cull.comp: the trees' triangle budget; the hooks of engine/veg_lod.h; the camera's height
     //  as the streamed woods count it - veg_stream.cpp eye_h - for the trees' reach)
     pc.lod2 = glm::vec4(veg_tri_budget(), float(veglod::hook_force_lod() + 1),
-                        float((veglod::hook_colours() ? 1 : 0) | (veglod::hook_no_fade() ? 2 : 0) | (veglod::hook_old_buckets() ? 4 : 0)),
+                        float((veglod::hook_colours() ? 1 : 0) | (veglod::hook_no_fade() ? 2 : 0) | (veglod::hook_old_buckets() ? 4 : 0) | 8 | (veglod::hook_seven_buckets() ? 16 : 0)),      // (8: this program has veglod::kDrawBuckets = 9 ranges + the card - veg_cull.comp kLods)
                         std::max(current_frame_view_.eye_pos.y - rt_.water_level - 60.0f, 0.0f));
     for (int i = 0; i < 6; ++i) pc.planes[i] = fv.frustum.planes[i];
     // Detail is chosen for the OUTPUT resolution (the upscaler reconstructs
@@ -425,7 +426,8 @@ void VulkanEngine::cull_vegetation(VkCommandBuffer cmd) {
             t_last = t_now;
             if (was.size() != veg_count_) was.assign(veg_count_, 0xFF);
             uint32_t n_lvl[5]{}, n_blend = 0, n_fade = 0, n_change = 0;
-            double tris = 0.0;
+            double tris = 0.0, tris_sp[3] = {};
+            uint32_t n_sp[3][5] = {};
             const float scale = ppr * pc.params.z, far_m = pc.params.y;
             for (uint32_t i = 0; i < regular; ++i) {
                 const VegInstance& v = veg_inst_cpu_[i];
@@ -453,8 +455,11 @@ void VulkanEngine::cull_vegetation(VkCommandBuffer cmd) {
                             ++n_lvl[code];
                             if (b.card && b.mesh) ++n_blend;
                             if (pres < 1.0f) ++n_fade;
-                            const int db = veglod::hook_old_buckets() ? veglod::bucket_of_level(lvl) : veglod::draw_bucket(veglod::tree_detail(px, veg_arch_[a].species == 2, veg_tri_budget(), full));
+                            int db = veglod::hook_old_buckets() ? veglod::bucket_of_level(lvl) : veglod::draw_bucket(veglod::tree_detail(px, veg_arch_[a].species == 2, veg_tri_budget(), full));
+                            if (veglod::hook_seven_buckets()) db = std::min(db, veglod::kLastBuilt);
                             tris += code == veglod::kCardLevel ? 2.0 : double(veg_cmd_template_[a * kVegDrawLods + size_t(db)].indexCount) / 3.0;
+                            ++n_sp[veg_arch_[a].species][code];
+                            tris_sp[veg_arch_[a].species] += code == veglod::kCardLevel ? 2.0 : double(veg_cmd_template_[a * kVegDrawLods + size_t(db)].indexCount) / 3.0;
                             if (b.card && b.mesh) tris += 2.0;
                         }
                     }
@@ -465,6 +470,10 @@ void VulkanEngine::cull_vegetation(VkCommandBuffer cmd) {
             log::infof("[veglod] in the view: %u whole, %u / %u / %u thinned, %u cards (%u blending mesh + card, %u fading in or out); %u changed level; %u pops; at most %.2f M triangles submitted; eye (%.0f, %.0f, %.0f)",
                        n_lvl[0], n_lvl[1], n_lvl[2], n_lvl[3], n_lvl[4], n_blend, n_fade, n_change, veglod::g_pops.exchange(0), tris * 1e-6,
                        double(fv.eye_pos.x), double(fv.eye_pos.y), double(fv.eye_pos.z));
+            static const char* kSp[3] = { "conifers", "leaf trees", "bushes" };
+            for (int sp = 0; sp < 3; ++sp)
+                log::infof("[veglod]   %s: %u whole, %u / %u / %u thinned, %u cards, at most %.2f M triangles", kSp[sp],
+                           n_sp[sp][0], n_sp[sp][1], n_sp[sp][2], n_sp[sp][3], n_sp[sp][4], tris_sp[sp] * 1e-6);
         }
     }
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, veg_cull_pipeline_);
@@ -520,6 +529,7 @@ void VulkanEngine::draw_vegetation(VkCommandBuffer cmd, bool depth_only) {
         const bool by_level = !std::getenv("VIBE_VEG_NO_ORDER");
         if (by_level || depth_only) {
             for (int l = 0; l < kVegDrawLods; ++l) {
+                if (veglod::hook_skip() & (depth_only ? 64u : l == kVegDrawLods - 1 ? 32u : 16u)) continue;
                 if (depth_only && l == kVegDrawLods - 1 && veg_imp_depth_pipeline_) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, veg_imp_depth_pipeline_);
                 vkCmdDrawIndexedIndirect(cmd, veg_ind_buf_, VkDeviceSize(l) * sizeof(VkDrawIndexedIndirectCommand), n_arch,
                                          uint32_t(kVegDrawLods) * sizeof(VkDrawIndexedIndirectCommand));
