@@ -24,7 +24,8 @@
 // (the first movement of aircraft 0, 1, ..: 1 to another stand, 2 hangar and fuel, 3 to the runway and
 // back, 4 all of those, 5 a circuit; 0 as the schedule has it). VIBE_TAXI_SHOT=<turn|giveway|hold|stand|
 // lineup|climb|final> (a test's picture: the screenshot waits for that moment, the sim stands still and the
-// eye is put beside the aircraft).
+// eye is put beside the aircraft). VIBE_TAXI_SHOT_EYE=<ahead>,<right>,<up> (that picture's eye, from the aircraft).
+// VIBE_TAXI_TIPS=<out>,<up>,<back> (where the wing tips' lamps are, model units: to try others).
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/airfield.h"
@@ -269,9 +270,9 @@ void VulkanEngine::taxi_tick(float dt) {
             const bool on_rwy = std::abs(w.pos.z - T.net.rwy_z) < T.net.rwy_hw + 20.0f;
             if (what == "turn") { if (w.phase == npc::TaxiPlane::Taxi && std::abs(w.steer) > 0.30f && w.speed > 3.0f && !on_rwy) who = int(k); }
             else if (what == "giveway") {
-                if (w.phase != npc::TaxiPlane::Taxi || w.wait == npc::TaxiPlane::Go || w.wait == npc::TaxiPlane::Runway || w.speed > 0.05f) continue;
+                if (w.phase != npc::TaxiPlane::Taxi || w.wait == npc::TaxiPlane::Go || w.wait == npc::TaxiPlane::Runway || w.speed > 1.5f) continue;
                 for (size_t j = 0; j < P.size(); ++j)
-                    if (j != k && P[j].phase == npc::TaxiPlane::Taxi && P[j].speed > 2.0f && glm::distance(P[j].pos, w.pos) < 45.0f) { who = int(k); other = int(j); }
+                    if (j != k && P[j].phase == npc::TaxiPlane::Taxi && P[j].speed > 2.0f && glm::distance(P[j].pos, w.pos) < 75.0f) { who = int(k); other = int(j); }
             }
             else if (what == "hold") { if ((w.wait == npc::TaxiPlane::Runway && M.waited(int(k)) > 1.0f) || (w.phase == npc::TaxiPlane::Dwell && at_kind == npc::TaxiKind::Hold && w.speed < 0.05f)) who = int(k); }
             else if (what == "stand") { if (w.phase == npc::TaxiPlane::Shutdown) who = int(k); }
@@ -310,9 +311,9 @@ void VulkanEngine::taxi_tick(float dt) {
             if (opts_.max_frames >= 0) opts_.max_frames = opts_.screenshot_after_frames + 20;
             log::infof("[taxi] the picture (%s): %s", shot, M.describe(who).c_str());
             if (other >= 0) log::infof("[taxi] the picture (%s): %s", shot, M.describe(other).c_str());
-        } else if (frame_number_ > 15000) {
+        } else if (frame_number_ > 30000) {
             T.shot_state = 2;
-            log::warnf("[taxi] VIBE_TAXI_SHOT=%s: it did not happen in 15000 frames", shot);
+            log::warnf("[taxi] VIBE_TAXI_SHOT=%s: it did not happen in 30000 frames", shot);
         }
     }
 }
@@ -344,22 +345,24 @@ void taxi_lamps(const Flight& f, float S, float now, std::vector<TaxiLamp>& out)
     if (!f.taxi_lights) return;
     const glm::vec3 fw = glm::normalize(f.fwd), up = glm::normalize(f.up), rt = glm::normalize(glm::cross(fw, up));
     const float ph = float(f.taxi) * 0.37f;
+    // (the wing tips, model units from the middle: out, up, back. VIBE_TAXI_TIPS=<out>,<up>,<back>: to try others)
+    static const glm::vec3 tip = [] { glm::vec3 t(6.9f, -0.15f, 5.6f); if (const char* e = std::getenv("VIBE_TAXI_TIPS")) std::sscanf(e, "%f,%f,%f", &t.x, &t.y, &t.z); return t; }();
     if (f.taxi_lights & npc::TaxiPlane::Beacon) {
         // (the red beacon on its back: a flash a second)
         const float t = std::fmod(now + ph, 1.1f);
         if (t < 0.16f) out.push_back({ f.pos + up * (0.95f * S) - fw * (1.0f * S), glm::vec3(1.0f, 0.06f, 0.03f) * 5.0f, 0.22f, 10.0f });
     }
     if (f.taxi_lights & npc::TaxiPlane::Nav) {
-        out.push_back({ f.pos - rt * (6.3f * S) - fw * (4.6f * S) - up * (0.1f * S), glm::vec3(1.0f, 0.06f, 0.04f) * 2.2f, 0.13f, 5.0f });
-        out.push_back({ f.pos + rt * (6.3f * S) - fw * (4.6f * S) - up * (0.1f * S), glm::vec3(0.05f, 1.0f, 0.20f) * 2.2f, 0.13f, 5.0f });
+        out.push_back({ f.pos - rt * (tip.x * S) - fw * (tip.z * S) + up * (tip.y * S), glm::vec3(1.0f, 0.06f, 0.04f) * 2.2f, 0.13f, 5.0f });
+        out.push_back({ f.pos + rt * (tip.x * S) - fw * (tip.z * S) + up * (tip.y * S), glm::vec3(0.05f, 1.0f, 0.20f) * 2.2f, 0.13f, 5.0f });
         out.push_back({ f.pos - fw * (7.3f * S) + up * (0.5f * S), glm::vec3(1.0f) * 1.6f, 0.11f, 4.0f });
     }
     if (f.taxi_lights & npc::TaxiPlane::Strobe) {
         // (white strobes at the wing tips: a double flash)
         const float t = std::fmod(now + ph * 2.0f, 1.3f);
         if (t < 0.05f || (t > 0.14f && t < 0.19f)) {
-            out.push_back({ f.pos - rt * (6.3f * S) - fw * (4.6f * S) - up * (0.1f * S), glm::vec3(1.0f) * 9.0f, 0.24f, 12.0f });
-            out.push_back({ f.pos + rt * (6.3f * S) - fw * (4.6f * S) - up * (0.1f * S), glm::vec3(1.0f) * 9.0f, 0.24f, 12.0f });
+            out.push_back({ f.pos - rt * (tip.x * S) - fw * (tip.z * S) + up * (tip.y * S), glm::vec3(1.0f) * 9.0f, 0.24f, 12.0f });
+            out.push_back({ f.pos + rt * (tip.x * S) - fw * (tip.z * S) + up * (tip.y * S), glm::vec3(1.0f) * 9.0f, 0.24f, 12.0f });
         }
     }
     if (f.taxi_lights & (npc::TaxiPlane::TaxiLight | npc::TaxiPlane::Landing)) {
