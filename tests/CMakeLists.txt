@@ -10,6 +10,7 @@ add_executable(vibe_tests
     test_globe.cpp
     test_sector.cpp
     test_region_tile.cpp
+    test_spirv_layout.cpp
     test_terrain_keep.cpp
     test_npc.cpp
     test_medic.cpp

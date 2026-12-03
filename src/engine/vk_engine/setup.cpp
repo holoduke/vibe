@@ -337,6 +337,21 @@ void VulkanEngine::init_vulkan() {
             g_rt.pos_fetch = true;
     }
     log::infof("[gpu] ray-traced position fetch %s", g_rt.pos_fetch ? "available (true normals at bounce hits)" : "not available");
+    // VK_KHR_compute_shader_derivatives (optional; 2026-12-04, found with the validation layer on the FSR path):
+    // the FidelityFX SDK's newer upscaler has compute shaders that take derivatives (its ML prepass) - the SDK's
+    // own sample asks the device for this when it is there (Cauldron device_vk.cpp); without it those shaders
+    // are outside the specification, which one driver forgives and another need not.
+    VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR csd_feat{};
+    csd_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR;
+    bool csd_on = false;
+    if (vkb_phys.is_extension_present(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 f2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+        f2.pNext = &csd_feat;
+        vkGetPhysicalDeviceFeatures2(physical_device_, &f2);
+        csd_on = (csd_feat.computeDerivativeGroupLinear == VK_TRUE || csd_feat.computeDerivativeGroupQuads == VK_TRUE) &&
+                 vkb_phys.enable_extension_if_present(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+    }
+    log::infof("[gpu] compute shader derivatives %s", csd_on ? "on (the upscaler's compute passes)" : "not available");
     // VK_EXT_memory_budget (optional): the allocator reads the budget the OS gives this process (it
     // shrinks when other programs hold video memory) and its real use, instead of guessing 80 % of the
     // heap - the VRAM budget guard (vram_budget.cpp) acts on it.
@@ -351,6 +366,7 @@ void VulkanEngine::init_vulkan() {
     if (device_fault_supported_) dev_builder.add_pNext(&fault_feat);
     if (anti_lag_supported_) dev_builder.add_pNext(&anti_lag_feat);
     if (g_rt.pos_fetch) dev_builder.add_pNext(&pf_feat);
+    if (csd_on) dev_builder.add_pNext(&csd_feat);
     // FSR3 SwapChain proxy needs FOUR distinct VkQueue handles
     // (game/asyncCompute/present/imageAcquire). Request 4 queues from
     // the graphics family so we can hand 3 distinct handles plus the

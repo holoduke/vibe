@@ -21,17 +21,58 @@
 #include "engine/globe.h"
 #include "engine/water_course.h"
 #include "engine/voxel/voxel_world.h"
+#include "engine/spirv_layout.h"
+#include "engine/vk_pipelines.h"
+#include "engine/log.h"
 
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iterator>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace vibe {
 
+#if defined(_WIN32) && !defined(_WINUSER_)      // (a build without the precompiled header has windows.h here already: its own declaration then)
+extern "C" __declspec(dllimport) int __stdcall MessageBoxA(void* wnd, const char* text, const char* caption, unsigned type);      // (user32; windows.h stays out of this file)
+#endif
+// Exe and shaders folder of the same moment? (engine/spirv_layout.h - the why and the how.)
+// VIBE_NO_LAYOUT_CHECK=1: goes on all the same (the log line stays).
+static void scene_layout_check() {
+    const std::string path = vkpipe::shader_dir() + "/layout_probe.comp.spv";
+    std::vector<uint32_t> words;
+    if (std::ifstream f(path, std::ios::binary | std::ios::ate); f) {
+        const std::streamsize sz = f.tellg();
+        f.seekg(0);
+        words.resize(size_t(sz) / 4);
+        f.read(reinterpret_cast<char*>(words.data()), std::streamsize(words.size() * 4));
+    }
+    const int in_shaders = words.empty() ? -1 : spirv_block_last_offset(words.data(), words.size(), 0, 0);
+    const int in_exe = int(offsetof(SceneUBO, layout_end));
+    if (in_shaders == in_exe) { log::infof("[shaders] %s belongs to this exe (scene block %d bytes)", vkpipe::shader_dir().c_str(), in_exe + 16); return; }
+    char msg[512];
+    if (in_shaders < 0)
+        std::snprintf(msg, sizeof(msg), "The shaders folder (%s) does not belong to this vibe.exe: it has no layout_probe.comp.spv (it is older than the exe). Copy vibe.exe and its shaders folder together, from one finished build.", vkpipe::shader_dir().c_str());
+    else
+        std::snprintf(msg, sizeof(msg), "The shaders folder (%s) does not belong to this vibe.exe: its scene block is %d bytes, the exe's %d. Copy vibe.exe and its shaders folder together, from one finished build.", vkpipe::shader_dir().c_str(), in_shaders + 16, in_exe + 16);
+    log::errorf("[shaders] %s", msg);
+    if (std::getenv("VIBE_NO_LAYOUT_CHECK")) return;
+#ifdef _WIN32
+    // (said on screen to somebody who plays; not in a test run, where nobody would close the box)
+    if (!std::getenv("VIBE_TEST_SIZE") && !std::getenv("VIBE_TEST_HOLD")) MessageBoxA(nullptr, msg, "Vibe", 0x10u);
+#endif
+    throw std::runtime_error(msg);
+}
+
 void VulkanEngine::init_descriptors() {
+    scene_layout_check();
     // Scene UBO buffer.
     {
         VkBufferCreateInfo bci{
@@ -1358,6 +1399,7 @@ void VulkanEngine::update_scene_ubo() {
         for (size_t i = 0; i < 32; ++i) data.people_blob[i] = i < n ? spots[i].b : glm::vec4(0.0f);
         static const bool flat = std::getenv("VIBE_PEOPLE_FLAT") != nullptr;      // (people lit as before 2026-12-01: to compare, to measure)
         data.people_info = glm::vec4(float(n), flat ? 1.0f : 0.0f, 0.0f, 0.0f);
+        data.layout_end = glm::vec4(float(sizeof(SceneUBO)), 0.0f, 0.0f, 0.0f);
     }
     {   // The level's ground shapes (engine/world_places.h): the shader's copy - the nearest to the
         // camera, in home coordinates, when a level has more than the shader's list holds.

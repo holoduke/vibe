@@ -45,12 +45,17 @@ layout(std140, set = GPUP_SET, binding = 1) uniform GpuParams {
 
 layout(set = GPUP_SET, binding = 15) uniform sampler3D u_sair;          // the air grid: xyz m/s against the day's wind, w heat
 layout(set = GPUP_SET, binding = 16) uniform sampler2DArray u_book;     // the tyre smoke's flipbook (tools/smoke/make_flipbook.py)
-layout(std430, set = GPUP_SET, binding = 2) buffer Parts   { Particle parts[]; };
+// (GPUP_RO: `readonly` in the vertex shader - a storage buffer a vertex stage could write needs a device
+//  feature, vertexPipelineStoresAndAtomics, that is not asked for; the validation layer, 2026-12-04)
+#ifndef GPUP_RO
+#define GPUP_RO
+#endif
+layout(std430, set = GPUP_SET, binding = 2) GPUP_RO buffer Parts   { Particle parts[]; };
 layout(std430, set = GPUP_SET, binding = 3) buffer Dead    { uint dead[]; };
 layout(std430, set = GPUP_SET, binding = 4) buffer Alive0  { uint alive0[]; };
 layout(std430, set = GPUP_SET, binding = 5) buffer Alive1  { uint alive1[]; };
 layout(std430, set = GPUP_SET, binding = 6) buffer Vis     { uvec2 vis[]; };       // (particle, sort bin) of those in view
-layout(std430, set = GPUP_SET, binding = 7) buffer Sorted  { uint sorted[]; };     // the drawn ones, far to near
+layout(std430, set = GPUP_SET, binding = 7) GPUP_RO buffer Sorted  { uint sorted[]; };     // the drawn ones, far to near
 // counters: 0 dead count, 1 / 2 alive in list 0 / 1, 3 in view, 4..6 the simulation's dispatch,
 // 8..10 the sort's dispatch, 12..15 the full-resolution draw's arguments, 16 emitted this frame, 17 emits
 // that found the pool empty, 18 collisions this frame, 19 died this frame, 20..23 the half-resolution draw's

@@ -1,0 +1,10 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+// layout_probe.comp - never run. Its compiled file tells the exe where the scene block's last member
+// lies in THIS shaders folder (engine/spirv_layout.h; vk_engine/descriptors.cpp scene_layout_check):
+// an exe and a shaders folder of two different moments are told apart at start-up, in words.
+#include "depth_conv.glsl"      // (scene_ubo.glsl's scene_ray wants dz_buf)
+#include "scene_ubo.glsl"
+layout(local_size_x = 1) in;
+layout(std430, set = 1, binding = 0) buffer Out { vec4 v; } o;
+void main() { o.v = scene.layout_end + scene.sun_direction; }

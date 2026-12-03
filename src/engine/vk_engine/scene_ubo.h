@@ -368,6 +368,7 @@ struct SceneUBO {
     places::GpuStamps stamps;    // the level's ground shapes (engine/world_places.h; scene_ubo.glsl stamp_*)
     glm::vec4  people_info;      // x: how many of people_blob are set
     glm::vec4  people_blob[32];  // where people stand, nearest the camera first: feet xyz, the shade's reach (deferred_lighting.frag PEOPLE-2)
+    glm::vec4  layout_end;       // ALWAYS LAST (new members go before it): x = sizeof(SceneUBO); the start-up check of exe against shaders folder (engine/spirv_layout.h, layout_probe.comp)
 };
 
 } // namespace vibe

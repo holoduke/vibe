@@ -5,7 +5,7 @@
 // (std140; every member is a vec4 / ivec4 / mat4 / vec4[N], so C++ and
 // GLSL offsets agree without manual padding). Field meanings are
 // documented on the C++ side. When adding a field: append it to BOTH
-// (at the end), and update the sizeof static_assert in helpers.cpp.
+// (at the end, BEFORE `layout_end`, which stays last), and update the sizeof static_assert in helpers.cpp.
 //
 // Include after #version with GL_GOOGLE_include_directive enabled.
 #ifndef VIBE_SCENE_UBO_GLSL
@@ -258,6 +258,10 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     // Where people stand (deferred_lighting.frag PEOPLE-2): people_info.x = how many; xyz the feet, w the shade's reach (m).
     vec4   people_info;
     vec4   people_blob[32];
+    // ALWAYS THE LAST MEMBER (2026-12-04): new members go BEFORE it. x = the block's size in bytes as the exe
+    // has it. layout_probe.comp reads it; the exe finds its offset in that shader's compiled file and refuses
+    // a shaders folder that does not belong to it (engine/spirv_layout.h).
+    vec4   layout_end;
 } scene;
 
 #define SW_ON(bit) ((int(scene.water_wet.x + 0.5) & (bit)) != 0)

@@ -11,6 +11,7 @@
 #define GPUP_SET 1
 #include "depth_conv.glsl"
 #include "scene_ubo.glsl"
+#define GPUP_RO readonly
 #include "gpu_particles.glsl"
 
 layout(location = 0) out vec3 vWorld;
