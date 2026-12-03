@@ -581,10 +581,17 @@ void VulkanEngine::wv_nf_poll() {
     if (globe::current().home)
         for (const glm::vec4& b : home_grass_cuts_)
             if (b.z > c.x - 300.0f && b.x < c.x + 300.0f && b.w > c.y - 300.0f && b.y < c.y + 300.0f) cut_boxes.push_back(b);
+    // ... and where the grass is MOWN (home_grass_mown_: Shoreside's gardens and green). The alpha is 222 there
+    // instead of 255: still "may grow" to everything that reads it (the threshold is at 64 - 191), and the turf
+    // (tuft_place.comp `mown`) stands a third as high in it.
+    std::vector<glm::vec4> mown_boxes;
+    if (globe::current().home)
+        for (const glm::vec4& b : home_grass_mown_)
+            if (b.z > c.x - 300.0f && b.x < c.x + 300.0f && b.w > c.y - 300.0f && b.y < c.y + 300.0f) mown_boxes.push_back(b);
     const globe::Ring hw_rg = globe::ring_now();
     const bool hw_cut = (globe::current().home || hw_rg.on) && highway::ready();
     const bool af_cut = globe::current().home;          // (the airfield: no grass on its paving nor under its floors - engine/airfield.h grass_free)
-    S.nf_job = std::async(std::launch::async, [c, wl, cut_boxes, cut_road, hw_cut, hw_rg, af_cut]() { jobs::Background bg;
+    S.nf_job = std::async(std::launch::async, [c, wl, cut_boxes, mown_boxes, cut_road, hw_cut, hw_rg, af_cut]() { jobs::Background bg;
         std::vector<unsigned char> px(size_t(N) * N * 4, 255);
         const float ox = c.x - 256.0f, oz = c.y - 256.0f;
         const unsigned nt = std::clamp(std::thread::hardware_concurrency() / 3u, 1u, 6u);
@@ -617,6 +624,11 @@ void VulkanEngine::wv_nf_poll() {
                                 keep = glm::clamp((d - cut_road.half_width - 0.2f) / 1.4f, 0.0f, 1.0f);
                             }
                             p[3] = (unsigned char)(keep * 255.0f + 0.5f);
+                        }
+                        if (p[3] == 255 && !mown_boxes.empty()) {
+                            const float x = ox + float(i), z = oz + float(j);
+                            for (const glm::vec4& b : mown_boxes)
+                                if (x >= b.x && x <= b.z && z >= b.y && z <= b.w) { p[3] = 222; break; }
                         }
                         if (af_cut && airfield::grass_free(ox + float(i), oz + float(j))) p[3] = 0;
                     }

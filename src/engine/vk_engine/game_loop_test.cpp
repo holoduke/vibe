@@ -103,6 +103,7 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
             in.fire = true;
             in.fire_held = true;
         }
+        resi_test_walk(in);                // (residential.cpp: VIBE_TEST_RESI_WALK walks the player through Shoreside's houses)
         npc_test_input(in);                // (npc_world.cpp: VIBE_TEST_NPC_SHOOT aims at somebody of the NPC world and fires)
         // VIBE_TEST_MOVE=1: real movement keys on a 9 s loop (forward with a jump, sprint,
         // strafe, back, a turning arc) - an unattended player for watching animation and

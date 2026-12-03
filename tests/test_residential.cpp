@@ -5,6 +5,11 @@
 #include "engine/world_places.h"
 #include "engine/airfield.h"
 #include "engine/quarry.h"
+#include "game/player.h"
+#include "game/collision.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -98,14 +103,26 @@ TEST_CASE("resi: the level of a house goes by distance and does not flicker at a
     REQUIRE(resi::kRead > resi::kMergedIn);
     REQUIRE(resi::kRoomsRead > resi::kRoomsOut);
     // some windows of every house are lit at night, and not the same ones everywhere
-    int both = 0, one = 0;
+    int count[5] = {}, patterns = 0; bool seen[16] = {};
     for (int p = 0; p < 18; ++p) {
-        const int n = int(resi::window_lit(p, 0)) + int(resi::window_lit(p, 1));
+        int n = 0, pat = 0;
+        for (int g = 0; g < resi::kWindowGroups; ++g) if (resi::window_lit(p, g)) { ++n; pat |= 1 << g; }
         REQUIRE(n >= 1);
-        both += n == 2; one += n == 1;
+        REQUIRE(n <= 3);
+        REQUIRE((n == 1) == !resi::house_home(p));           // (the house with one lit group is the one nobody is home in)
+        ++count[n];
+        if (!seen[pat]) { seen[pat] = true; ++patterns; }
+        for (int g = 0; g < resi::kWindowGroups; ++g) {       // a lit window is warm or a screen's blue - never grey, never dark
+            const int tone = resi::window_tone(p, g);
+            REQUIRE(tone >= 0);
+            REQUIRE(tone < resi::kWindowTones);
+            const glm::vec3 c = resi::window_colour(tone);
+            REQUIRE(std::max({ c.r, c.g, c.b }) > 0.6f);
+            REQUIRE(std::abs(c.r - c.b) > 0.25f);
+        }
     }
-    REQUIRE(both > 0);
-    REQUIRE(one > 0);
+    REQUIRE(count[2] + count[3] >= 12);
+    REQUIRE(patterns >= 6);
 }
 
 TEST_CASE("resi: the quarter's plots as the model has them - on the terrace, apart, off the streets", "[resi]") {
@@ -175,4 +192,65 @@ TEST_CASE("resi: home's level file has the quarter where the code has it", "[res
     REQUIRE(resi::kGateX == resi::kBox[0]);
     REQUIRE(resi::kGateZ > resi::kBox[1]); REQUIRE(resi::kGateZ < resi::kBox[3]);
     REQUIRE(resi::kRoadVia[4][0] < resi::kGateX);
+}
+
+// A PLAYER WALKS EVERY HOUSE (2026-12-03, round 2). Each design's .col file has a tour (`walk x y z`, written by
+// make_shoreside.py beside the walls it passes): from the pavement in at the front door, through every room, up
+// the stairs where there are any, the rooms upstairs, down again and out. Here the game's own player - his box,
+// his step height, his slide move (game/player.h update_player) - walks it against the design's colliders, as it
+// is and mirrored: every point must be reached, and indoors with his feet on that floor (a fall through a floor,
+// stairs that do not carry or a table behind a door fail here, with the place). The game's hook for the same
+// walk in the running game: VIBE_TEST_RESI_WALK (residential.cpp).
+namespace {
+struct ResiTour { std::vector<collision::AABB> cols; std::vector<glm::vec4> pts; };
+ResiTour resi_tour(char design, bool mirror) {
+    ResiTour T;
+    std::ifstream in(std::string(VIBE_SOURCE_DIR "/assets/residential/house_") + design + ".col");
+    std::string line;
+    auto box = [&](glm::vec3 a, glm::vec3 b) {
+        if (mirror) { a.x = -a.x; b.x = -b.x; }
+        T.cols.push_back({ glm::min(a, b), glm::max(a, b) });
+    };
+    while (std::getline(in, line)) {
+        glm::vec3 p, q; float h0 = 0.0f, h1 = 0.0f;
+        if (std::sscanf(line.c_str(), "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) box(p, q);
+        else if (std::sscanf(line.c_str(), "pad %f %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0, &h1) == 6) box(glm::vec3(p.x, -0.7f, p.z), glm::vec3(q.x, std::max(h0, h1), q.z));      // (the paving is solid: paved_colliders)
+        else if (std::sscanf(line.c_str(), "walk %f %f %f", &p.x, &p.y, &p.z) == 3) T.pts.push_back(glm::vec4(mirror ? -p.x : p.x, std::max(p.y, 0.0f), p.z, p.y > -0.5f ? 1.0f : 0.0f));
+    }
+    T.cols.push_back({ glm::vec3(-60.0f, -4.0f, -60.0f), glm::vec3(60.0f, 0.0f, 60.0f) });      // the terrace
+    return T;
+}
+}  // namespace
+
+TEST_CASE("resi: a player walks every design - in at the front door, every room, up the stairs, down and out", "[resi][walk]") {
+    for (char d = 'a'; d <= 'e'; ++d)
+        for (int mirror = 0; mirror < 2; ++mirror) {
+            const ResiTour T = resi_tour(d, mirror != 0);
+            INFO("house_" << d << (mirror ? " mirrored" : ""));
+            REQUIRE(T.pts.size() >= 20);
+            REQUIRE(T.cols.size() > 40);
+            bool upstairs = false;
+            for (const glm::vec4& p : T.pts) upstairs = upstairs || p.y > 2.5f;
+            REQUIRE(upstairs == (d == 'b' || d == 'c' || d == 'e'));       // (the two-storey designs' tours go up)
+            game::Player P;
+            const float half = game::Player::kHalfExtents.y, dt = 1.0f / 60.0f;
+            P.position = glm::vec3(T.pts[0]) + glm::vec3(0.0f, half + 0.3f, 0.0f);
+            for (int i = 0; i < 60; ++i) game::update_player(P, game::PlayerInput{}, T.cols, dt);
+            for (size_t k = 0; k < T.pts.size(); ++k) {
+                const glm::vec4 tg = T.pts[k];
+                float best = 1e9f; int since = 0; bool reached = false;
+                for (int step = 0; step < 60 * 40 && !reached; ++step) {
+                    const float dx = tg.x - P.position.x, dz = tg.z - P.position.z, dist = std::sqrt(dx * dx + dz * dz);
+                    if (dist < 0.25f && (tg.w < 0.5f || P.on_ground)) { reached = true; break; }      // (there, and landed: he comes off the stairs in a hop)
+                    if (dist < best - 0.04f) { best = dist; since = 0; } else if (++since > 300) break;
+                    game::PlayerInput in;
+                    P.yaw = std::atan2(dx, -dz); P.pitch = 0.0f;
+                    in.ay = std::clamp(dist * 1.6f, 0.35f, 1.0f);
+                    game::update_player(P, in, T.cols, dt);
+                }
+                INFO("point " << k << " of " << T.pts.size() << " (" << tg.x << ", " << tg.y << ", " << tg.z << "): he stands at (" << P.position.x << ", " << P.position.y - half << ", " << P.position.z << ")");
+                REQUIRE(reached);
+                if (tg.w > 0.5f) REQUIRE(std::abs((P.position.y - half) - tg.y) < 0.30f);
+            }
+        }
 }

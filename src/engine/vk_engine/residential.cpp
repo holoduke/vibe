@@ -31,7 +31,9 @@
 // Hooks: VIBE_NO_SHORESIDE=1 (no quarter and no road to it; the terrace stays), VIBE_LOG_SHORESIDE=1
 // (streaming and every change of what is drawn, with triangle counts), VIBE_SHORESIDE_LOD=0|1|2|3 (every
 // house at that level whatever the distance: 0 shell + props, 1 plain walls, 2 boxes, 3 the merged far
-// model), VIBE_SHORESIDE_NO_ROOMS=1 (the rooms are never read), VIBE_SHORESIDE_NO_CARS=1 (no parked cars).
+// model), VIBE_SHORESIDE_NO_ROOMS=1 (the rooms are never read), VIBE_SHORESIDE_NO_CARS=1 (no parked cars),
+// VIBE_TEST_RESI_WALK=<designs> (resi_test_walk below: the player WALKS a design's tour - in at the front
+// door, every room, up the stairs and down, out - and the log says what blocked him).
 #include "engine/vk_engine/internal.h"
 #include "engine/jobs.h"
 #include "engine/world_places.h"
@@ -77,6 +79,7 @@ struct Item {
     int kind = kProto, design = 0, mirror = 0, set = kShell;
     std::string mat;
     bool lit = false;          // a window that glows at night
+    int tone = 0;              // ... in this tone (residential.h window_colour)
     float dist = 0.0f;         // kTile: drawn within this of the eye
 };
 }  // namespace
@@ -91,6 +94,8 @@ struct VulkanEngine::ResiState {
     std::vector<collision::AABB> cols;
     std::vector<glm::vec3> lamps;                   // street lamps, porch lamps: night
     std::vector<glm::vec4> room_lights;             // the rooms' ceiling lamps (position, strength)
+    std::vector<int> room_light_plot;               // ... and whose they are
+    std::vector<std::vector<glm::vec4>> tours;      // per plot: the walk through its house (world; w 1 = the feet's height is checked) - VIBE_TEST_RESI_WALK
     std::vector<glm::vec4> bays;                    // where a car stands: x, y, z, yaw (drives first, then the car park)
     std::vector<ResiNumber> numbers;                    // the house numbers' places (world)
     int drives = 0;
@@ -103,9 +108,9 @@ struct VulkanEngine::ResiState {
     std::future<std::vector<Item>> job;
     std::vector<Item> items;
     size_t next = 0;
-    struct Part { CastleMeshGpu g; int kind, design, mirror, set; std::string mat; bool lit; float dist; bool on; };
+    struct Part { CastleMeshGpu g; int kind, design, mirror, set; std::string mat; bool lit; float dist; bool on; glm::vec3 glow{0.0f}; };
     std::vector<Part> parts, building;              // what owns GPU buffers
-    struct Inst { CastleMeshGpu g; bool lit; bool wall; glm::vec3 glow; };
+    struct Inst { CastleMeshGpu g; bool lit; bool wall; glm::vec3 glow; float home = 1.0f; };      // (glow: a lit window's colour / a wall's own light; home: 1 = somebody is home at night)
     std::vector<Inst> insts;                        // the plots' copies of their design's parts (own nothing)
     std::vector<Inst> car_insts;                    // the parked cars' copies of their kind's parts
     std::vector<std::array<std::pair<uint32_t, uint32_t>, kSets>> range;     // per plot, per set: first, count in insts (kRooms: in room_insts)
@@ -170,6 +175,8 @@ const RMat kRMats[] = {
     { "glass_f",   -3, { 0.10f, 0.13f, 0.14f }, 1.0f, {}, false, false },
     { "win_a",     -1, { 0.050f, 0.070f, 0.090f }, 1.0f, {}, false, false },       // (the mid and far levels' windows: dark by day; lit ones glow at night - resi_poll)
     { "win_b",     -1, { 0.045f, 0.065f, 0.085f }, 1.0f, {}, false, false },
+    { "win_c",     -1, { 0.052f, 0.068f, 0.088f }, 1.0f, {}, false, false },
+    { "win_d",     -1, { 0.046f, 0.070f, 0.086f }, 1.0f, {}, false, false },
     { "wood",      26, { 0.92f, 0.82f, 0.66f }, 1.2f, {}, false, false },
     { "wood_d",    26, { 0.50f, 0.38f, 0.27f }, 1.2f, {}, false, false },
     { "metal_d",   51, { 0.13f, 0.135f, 0.14f }, 1.0f, {}, false, false },
@@ -255,7 +262,8 @@ bool r_scheme(const std::string& mat, int s, glm::vec3& tint, int& tex) {
     else return false;
     return true;
 }
-const glm::vec3 kWindowGlow(1.55f, 1.05f, 0.52f);
+constexpr float kWindowGlow = 2.2f;                   // (a lit window's strength x its tone: residential.h window_colour)
+int r_win_group(const std::string& mat) { return mat.size() > 4 ? std::clamp(int(mat[4] - 'a'), 0, resi::kWindowGroups - 1) : 0; }
 const glm::vec3 kRoomGlow(0.95f, 0.66f, 0.32f);       // (a house's walls and ceilings at night, seen through its glass)
 
 void r_bounds(game::LevelMesh& m) {
@@ -360,12 +368,13 @@ std::vector<Item> r_read(glm::vec3 base, std::vector<resi::Plot> plots, std::vec
                         const resi::Plot& P = plots[pi];
                         if (P.design != d || (P.mirror ? 1 : 0) != mi) continue;
                         const bool win = it.mat.rfind("win_", 0) == 0;
-                        const bool lit = win && resi::window_lit(int(pi), it.mat == "win_b" ? 1 : 0);
+                        const bool lit = win && resi::window_lit(int(pi), r_win_group(it.mat));
+                        const int tone = lit ? resi::window_tone(int(pi), r_win_group(it.mat)) : 0;
                         glm::vec3 tint = it.mesh.tint; int tex = it.mesh.tex_albedo;
                         const bool own = r_scheme(it.mat, P.colours, tint, tex);
-                        const std::string key = it.mat + (own ? std::string(1, char('0' + P.colours)) : std::string()) + (lit ? "*" : "");
+                        const std::string key = it.mat + (own ? std::string(1, char('0' + P.colours)) : std::string()) + (lit ? std::string("*") + char('a' + tone) : std::string());
                         Item& F = far_model[key];
-                        if (F.mat.empty()) { F.kind = kMerged; F.mat = it.mat; F.lit = lit; r_copy_look(F.mesh, it.mesh); F.mesh.tint = tint; F.mesh.tex_albedo = F.mesh.tex_normal = tex; F.mesh.fallback = tex >= 0 ? tint * 0.5f : tint; }
+                        if (F.mat.empty()) { F.kind = kMerged; F.mat = lit ? std::string("win_a") : it.mat; F.lit = lit; F.tone = tone; r_copy_look(F.mesh, it.mesh); F.mesh.tint = tint; F.mesh.tex_albedo = F.mesh.tex_normal = tex; F.mesh.fallback = tex >= 0 ? tint * 0.5f : tint; }
                         game::LevelMesh w = it.mesh;
                         for (auto& v : w.verts) { v.p = base + P.at + resi::turned(v.p, P.turns); v.n = resi::turned(v.n, P.turns); }
                         r_append(F.mesh, w);
@@ -463,6 +472,7 @@ void VulkanEngine::resi_init() {
         if (std::sscanf(line, "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) R.cols.push_back({ b + glm::min(p, q), b + glm::max(p, q) });
         else if (std::sscanf(line, "light %f %f %f", &p.x, &p.y, &p.z) == 3) R.lamps.push_back(b + p);
         else if (std::sscanf(line, "nograss %f %f %f %f", &p.x, &p.z, &q.x, &q.z) == 4) { home_grass_cuts_.push_back(glm::vec4(b.x + p.x, b.z + p.z, b.x + q.x, b.z + q.z)); ++cuts; }
+        else if (std::sscanf(line, "mown %f %f %f %f", &p.x, &p.z, &q.x, &q.z) == 4) home_grass_mown_.push_back(glm::vec4(b.x + p.x, b.z + p.z, b.x + q.x, b.z + q.z));      // (the plots' lawns and the green: short grass - veg_stream.cpp)
         else if (std::sscanf(line, "pad %f %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0, &h1) == 6) {
             drive_pads_.push_back({ b.x + p.x, b.z + p.z, b.x + q.x, b.z + q.z, b.y + h0, b.y + h1 }); ++pads;
             paved_colliders(R.cols, b, p.x, p.z, q.x, q.z, h0, h1, -0.7f);      // (the paving is solid: rocket.cpp paved_colliders)
@@ -489,7 +499,11 @@ void VulkanEngine::resi_init() {
                 R.cols.push_back({ b + a, b + c }); ++house_cols;
                 lo = glm::min(lo, b + a); hi = glm::max(hi, b + c);
             }
-            else if (std::sscanf(line, "lightin %f %f %f %f", &p.x, &p.y, &p.z, &k) >= 3) R.room_lights.push_back(glm::vec4(b + resi::to_site(P, p), k > 0.0f ? k : 0.5f));
+            else if (std::sscanf(line, "lightin %f %f %f %f", &p.x, &p.y, &p.z, &k) >= 3) { R.room_lights.push_back(glm::vec4(b + resi::to_site(P, p), k > 0.0f ? k : 0.5f)); R.room_light_plot.push_back(int(pi)); }
+            else if (std::sscanf(line, "walk %f %f %f", &p.x, &p.y, &p.z) == 3) {
+                if (R.tours.size() <= pi) R.tours.resize(pi + 1);
+                R.tours[pi].push_back(glm::vec4(b + resi::to_site(P, glm::vec3(p.x, std::max(p.y, 0.0f), p.z)), p.y > -0.5f ? 1.0f : 0.0f));
+            }
             else if (std::sscanf(line, "light %f %f %f", &p.x, &p.y, &p.z) == 3) R.lamps.push_back(b + resi::to_site(P, p));
             else if (std::sscanf(line, "shelter %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0) == 5) {
                 p.y = q.y = 0.0f; resi::box_to_site(P, p, q, a, c);
@@ -601,8 +615,8 @@ void VulkanEngine::resi_poll() {
                     in.g.bmin = glm::min(a, c); in.g.bmax = glm::max(a, c);
                     glm::vec3 tint = in.g.tint; int tex = in.g.tex_albedo;
                     if (r_scheme(pr.mat, P.colours, tint, tex)) { in.g.tint = tint; in.g.tex_albedo = in.g.tex_normal = tex; in.g.fallback = tex >= 0 ? tint * 0.5f : tint; }
-                    if (pr.mat.rfind("win_", 0) == 0) in.lit = resi::window_lit(int(pi), pr.mat == "win_b" ? 1 : 0);
-                    if (set == kShell && (pr.mat == "wall_in" || pr.mat == "ceil")) { in.wall = true; in.glow = glm::vec3(in.g.emissive); }
+                    if (pr.mat.rfind("win_", 0) == 0 && resi::window_lit(int(pi), r_win_group(pr.mat))) { in.lit = true; in.glow = resi::window_colour(resi::window_tone(int(pi), r_win_group(pr.mat))); }
+                    if (set == kShell && (pr.mat == "wall_in" || pr.mat == "ceil")) { in.wall = true; in.glow = glm::vec3(in.g.emissive); in.home = resi::house_home(int(pi)) ? 1.0f : 0.1f; }
                     to.push_back(in);
                 }
                 R.range[pi][size_t(set)] = { first, uint32_t(to.size()) - first };
@@ -641,10 +655,10 @@ void VulkanEngine::resi_poll() {
             if (it.mesh.idx.empty()) continue;
             std::vector<CastleMeshGpu> one;
             one.push_back(make_mesh_part(it.mesh));
-            // (the street lamps' heads: four times as bright, and still dimmed by day - castle_mesh.cpp reads .a 1.25 so)
-            if (it.kind == kLamp) one[0].emissive = glm::vec4(glm::vec3(one[0].emissive) * 4.0f, 1.25f);
             build_mesh_part_blas(one);
             R.building.push_back({ one[0], it.kind, it.design, it.mirror, it.set, it.mat, it.lit, it.dist, false });
+            // (a lit window's tone; a street lamp's head: its own emissive, made four times as bright AT NIGHT below)
+            R.building.back().glow = it.lit ? resi::window_colour(it.tone) : glm::vec3(one[0].emissive);
         }
         if (R.next < R.items.size()) break;
         R.parts = std::move(R.building); R.building.clear(); R.items.clear(); R.items.shrink_to_fit();
@@ -798,12 +812,19 @@ R.parts.size(), R.insts.size(), R.plots.size(), R.tris[kShell], R.tris[kProps], 
     const float night = glm::clamp(env_->night >= 0.0f ? env_->night : 1.0f - glm::smoothstep(4.0f, 16.0f, rt_.sun_pitch_deg), 0.0f, 1.0f);
     if (std::abs(night - R.night) > 0.01f || (night != R.night && (night == 0.0f || night == 1.0f))) {
         R.night = night;
-        const glm::vec4 win = night > 0.01f ? glm::vec4(kWindowGlow * night, 2.0f) : glm::vec4(0.0f);
+        auto win = [&](glm::vec3 tone) { return night > 0.01f ? glm::vec4(tone * (kWindowGlow * night), 2.0f) : glm::vec4(0.0f); };
         for (auto& i : R.insts) {
-            if (i.lit) i.g.emissive = win;
-            else if (i.wall) i.g.emissive = glm::vec4(i.glow + kRoomGlow * night, 0.0f);
+            if (i.lit) i.g.emissive = win(i.glow);
+            else if (i.wall) i.g.emissive = glm::vec4(i.glow + kRoomGlow * (night * i.home), 0.0f);
         }
-        for (auto& p : R.parts) if (p.lit) p.g.emissive = win;
+        for (auto& p : R.parts) {
+            if (p.lit) p.g.emissive = win(p.glow);
+            // THE STREET LAMPS' HEADS (2026-12-03, round 2): a lamp that is off is a pale lens, not a light. By day the
+            // head has the strength every other lamp's glass has (castle_mesh.cpp dims .a 1 emissives of that
+            // strength to 0.12 by the same night value); only as night comes does it grow to four times that.
+            // (It was four times as strong all day: 1.6 after the dimming - a lit lamp at noon.)
+            else if (p.kind == kLamp) p.g.emissive = glm::vec4(p.glow * glm::mix(0.5f, 4.0f, night), 1.25f);
+        }
     }
 }
 
@@ -845,11 +866,88 @@ void VulkanEngine::resi_lamps_near(glm::vec3 eye, float reach, std::vector<glm::
 bool VulkanEngine::resi_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out) const {
     if (!resi_ || resi_->stage != ResiState::In || resi_->parts.empty() || !globe::current().home) return false;
     bool any = false;
-    for (const glm::vec4& l : resi_->room_lights) {
+    const ResiState& R = *resi_;
+    for (size_t li = 0; li < R.room_lights.size(); ++li) {
+        const glm::vec4& l = R.room_lights[li];
         const float dd = glm::distance(eye, glm::vec3(l));
+        // (a house nobody is home in - residential.h house_home - is dark at night, until somebody walks into it)
+        if (R.night > 0.5f && li < R.room_light_plot.size()) {
+            const size_t pi = size_t(R.room_light_plot[li]);
+            if (pi < R.house_lo.size() && !resi::house_home(int(pi)) && resi::box_distance(eye, R.house_lo[pi], R.house_hi[pi]) > 2.0f) continue;
+        }
         if (dd < 75.0f) { out.push_back(glm::vec4(glm::vec3(l), l.w * (1.0f - glm::smoothstep(50.0f, 75.0f, dd)))); any = true; }
     }
     return any;
+}
+
+// VIBE_TEST_RESI_WALK=<designs>: THE PLAYER WALKS THE HOUSES (2026-12-03, round 2). Each design's .col file has a tour
+// (`walk x y z`, written by make_shoreside.py beside the walls it passes): from the pavement in at the front door,
+// through every room, up the stairs, the rooms upstairs, down again and out. A letter of <designs> is the first plot
+// of that design (a capital: the first MIRRORED one), e.g. `abcde` or `aAbBcCdDeE`. The player is set down at the
+// tour's first point and then walks it with his own movement and collision - the hook only turns him toward the next
+// point and pushes the stick. A point is reached within 0.25 m (and, indoors, with his feet at its floor's height:
+// that is what catches a fall through a floor or stairs that do not carry). No progress for five seconds = BLOCKED:
+// the log says where, he is put on that point, and the walk goes on, so that one run lists every blocker.
+// Called from loop_test_input (game_loop_test.cpp). Log lines: `[resiwalk]`.
+void VulkanEngine::resi_test_walk(InputFrame& in) {
+    static const char* spec = std::getenv("VIBE_TEST_RESI_WALK");
+    if (!spec || !resi_) return;
+    ResiState& R = *resi_;
+    if (R.stage != ResiState::In || R.parts.empty() || frame_number_ < 300) return;
+    struct Walk { std::vector<int> plots; size_t at = 0, k = 0; bool begun = false, placed = false, done = false; float best = 1e9f; int since = 0, ok = 0, bad = 0, settle = 0; };
+    static Walk W;
+    if (W.done) return;
+    if (!W.begun) {
+        W.begun = true;
+        for (const char* c = spec; *c; ++c) {
+            const char d = char(*c | 0x20); const bool mir = *c >= 'A' && *c <= 'Z';
+            for (size_t pi = 0; pi < R.plots.size(); ++pi)
+                if (R.plots[pi].design == d && R.plots[pi].mirror == mir && pi < R.tours.size() && !R.tours[pi].empty()) { W.plots.push_back(int(pi)); break; }
+        }
+        log::infof("[resiwalk] %zu houses to walk (%s)", W.plots.size(), spec);
+    }
+    if (W.at >= W.plots.size()) { W.done = true; log::infof("[resiwalk] ALL DONE"); return; }
+    const size_t pi = size_t(W.plots[W.at]);
+    const std::vector<glm::vec4>& T = R.tours[pi];
+    const float half = game::Player::kHalfExtents.y;
+    if (!W.placed) {
+        player_.position = glm::vec3(T[0]) + glm::vec3(0.0f, half + 0.35f, 0.0f); player_.velocity = glm::vec3(0.0f);
+        W.placed = true; W.k = 0; W.best = 1e9f; W.since = 0; W.ok = W.bad = 0; W.settle = 90;
+        log::infof("[resiwalk] plot %zu (no. %d), design %c%s: %zu points", pi, R.plots[pi].number, R.plots[pi].design, R.plots[pi].mirror ? " mirrored" : "", T.size());
+        return;
+    }
+    if (W.settle > 0) { --W.settle; return; }           // (the colliders near him are gathered again; he lands)
+    if (W.k >= T.size()) {
+        log::infof("[resiwalk] plot %zu design %c%s: %d of %zu points reached, %d BLOCKED", pi, R.plots[pi].design, R.plots[pi].mirror ? " mirrored" : "", W.ok, T.size(), W.bad);
+        ++W.at; W.placed = false;
+        return;
+    }
+    const glm::vec4 tg = T[W.k];
+    const glm::vec3 pos = player_.position;
+    const float dx = tg.x - pos.x, dz = tg.z - pos.z, d = std::sqrt(dx * dx + dz * dz), feet = pos.y - half;
+    auto next = [&]() { ++W.k; W.best = 1e9f; W.since = 0; };
+    if (d < 0.25f) {
+        const bool level = tg.w < 0.5f || std::abs(feet - tg.y) < 0.30f;
+        if (level) { ++W.ok; if (r_log()) log::infof("[resiwalk]   point %zu reached (feet %.2f)", W.k, double(feet - R.base.y)); }
+        else { ++W.bad; log::warnf("[resiwalk]   point %zu reached but his feet are at %.2f, the floor there at %.2f - BLOCKED (fell through, or did not get up)", W.k, double(feet - R.base.y), double(tg.y - R.base.y)); }
+        next();
+        return;
+    }
+    player_.yaw = std::atan2(dx, -dz); player_.pitch = -0.15f;
+    in.fwd = in.back = in.left = in.right = false;
+    in.move_x = 0.0f; in.move_y = glm::clamp(d * 1.6f, 0.35f, 1.0f);
+    if (d < W.best - 0.04f) { W.best = d; W.since = 0; }
+    else if (++W.since > 300) {
+        const resi::Plot& P = R.plots[pi];
+        const glm::vec3 rel = pos - R.base - P.at;
+        const glm::vec3 loc = resi::turned(rel, 4 - P.turns);
+        ++W.bad;
+        log::warnf("[resiwalk]   BLOCKED on the way to point %zu: stands %.2f m from it at (%.2f, %.2f, %.2f), in the plot's frame x %.2f y %.2f feet %.2f", W.k, double(d),
+                   double(pos.x), double(pos.y), double(pos.z), double(P.mirror ? -loc.x : loc.x), double(-loc.z), double(feet - R.base.y));
+        player_.position = glm::vec3(tg) + glm::vec3(0.0f, half + 0.3f, 0.0f); player_.velocity = glm::vec3(0.0f);
+        W.settle = 30;
+        next();
+    }
 }
 
 // Where cars stand: the drives' spots first (`drives` of them), then the car park's bays. x, y, z, yaw.

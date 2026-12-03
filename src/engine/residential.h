@@ -113,8 +113,37 @@ inline int pick_level(int now, float d) {
 // Shown within `in`, gone beyond `out` (out > in), as it was between.
 inline bool shown(bool now, float d, float in, float out) { return d < in ? true : d > out ? false : now; }
 
-// How a window's light is at night: two of three window groups of a house are lit, and which
-// ones differs from house to house (a street of identical glowing fronts reads as a backdrop).
-inline bool window_lit(int plot, int group) { return ((unsigned(plot) * 2654435761u >> 7) + unsigned(group)) % 3u != 0u; }
+// THE WINDOWS AT NIGHT (2026-12-03, round 2). Every window of a design is in one of four groups
+// (make_shoreside.py window(): win_a .. win_d, the same window in the same group at every level). A
+// house lights two or three of its groups, which ones differs from house to house, and one house in
+// six is dark but for one group (somebody is still up) - a street of identical glowing fronts reads
+// as a backdrop. Each lit group has a colour of its own: lamps behind shades and curtains are warm
+// and not all the same, and now and then a room is lit by a screen.
+constexpr int kWindowGroups = 4;
+inline unsigned window_hash(int plot) { unsigned h = unsigned(plot) * 2654435761u + 0x9e3779b9u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; return h; }
+inline bool window_lit(int plot, int group) {
+    static constexpr unsigned kTwoThree[10] = { 0x3u, 0x5u, 0x6u, 0x9u, 0xAu, 0xCu, 0x7u, 0xBu, 0xDu, 0xEu };     // every pick of two and of three groups
+    const unsigned h = window_hash(plot);
+    const unsigned pat = h % 6u == 0u ? 1u << ((h >> 8) & 3u) : kTwoThree[(h >> 8) % 10u];
+    return ((pat >> unsigned(group & 3)) & 1u) != 0u;
+}
+// The TONE of a lit group - one of eleven (so that the one far model of the whole quarter stays a handful
+// of parts): five warm colours, each dim (one lamp on) or bright, and a screen's blue.
+constexpr int kWindowTones = 11;
+inline int window_tone(int plot, int group) {
+    const unsigned h = window_hash(plot * 4 + (group & 3) + 101);
+    if (h % 11u == 0u) return 10;
+    return int((h >> 6) % 5u) * 2 + int((h >> 12) & 1u);
+}
+// ... and its colour (linear, 1 = the strength the game gives a lit window).
+inline glm::vec3 window_colour(int tone) {
+    static constexpr float kWarm[5][3] = { { 1.00f, 0.66f, 0.30f }, { 1.00f, 0.74f, 0.42f }, { 1.00f, 0.58f, 0.22f }, { 0.95f, 0.80f, 0.55f }, { 1.00f, 0.50f, 0.20f } };
+    if (tone >= 10) return glm::vec3(0.42f, 0.55f, 0.80f);
+    const float* c = kWarm[(tone / 2) % 5];
+    return glm::vec3(c[0], c[1], c[2]) * ((tone & 1) ? 1.15f : 0.8f);
+}
+// Is anybody home at night (a house's rooms lit as seen through its real glass, near by)? As window_lit: the
+// house that shows one lit group far off is the one whose rooms are dim near by.
+inline bool house_home(int plot) { return window_hash(plot) % 6u != 0u; }
 
 }  // namespace vibe::resi

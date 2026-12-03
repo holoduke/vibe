@@ -51,7 +51,7 @@ ZA, ZP = 0.06, 0.20                             # asphalt's top, pavement's (and
 
 class Model:
     def __init__(s, name):
-        s.name = name; s.G = {}; s.COL = []; s.L = []; s.LIN = []; s.SH = []; s.NG = []; s.PAD = []; s.TXT = []
+        s.name = name; s.G = {}; s.COL = []; s.L = []; s.LIN = []; s.SH = []; s.NG = []; s.PAD = []; s.TXT = []; s.MOW = []
 
 
 M = None; SET = 's'; LOD = 0; SKIP = False; XFS = []; FR = 'frame'; WINN = [0]
@@ -220,6 +220,12 @@ def txt(kind, x, y, z, *more):
     M.TXT.append('%s %.3f %.3f %.3f %s' % (kind, p.x, p.z, -p.y, ' '.join(str(m) for m in more)))
 
 
+def tour(pts):
+    """A walk a player must be able to make (the game's test hook VIBE_TEST_RESI_WALK walks it): points
+    (x, y, feet's height; -1 = wherever the ground is) joined by straight lines, in the plot's frame."""
+    for (x, y, z) in pts: txt('walk', x, y, z)
+
+
 def turn_now():
     """How many quarter turns the frame has (for records that carry a direction)."""
     d = xn((0, -1, 0))
@@ -250,10 +256,17 @@ def fface(F, g, u0, u1, z0, z1, w, sgn):
 
 def window(F, o, t):
     u0, u1, v0, v1 = o['u0'], o['u1'], o['v0'], o['v1']
+    # Every window of a design has its number, the same at every level, and by it one of four GROUPS
+    # (win_a .. win_d): at night the game lights some groups of a house and not others, each in a warm
+    # colour of its own (residential.h window_lit / window_colour).
+    WINN[0] += 1
+    grp = 'abcd'[(WINN[0] * 7 + WINN[0] // 3) % 4]
     if LOD:
         if LOD == 2 and (u1 - u0) * (v1 - v0) < 1.0: return
-        WINN[0] += 1
-        fface(F, 'win_a' if WINN[0] % 3 else 'win_b', u0, u1, v0, v1, t / 2 + 0.015, 1)
+        fface(F, 'win_' + grp, u0, u1, v0, v1, t / 2 + 0.015, 1)
+        if LOD == 1 and not o.get('bare') and u1 - u0 >= 1.2:          # curtains drawn to the sides: two strips before the pane
+            cw = min(0.45, (u1 - u0) * 0.22)
+            fface(F, 'curtain', u0, u0 + cw, v0, v1, t / 2 + 0.022, 1); fface(F, 'curtain', u1 - cw, u1, v0, v1, t / 2 + 0.022, 1)
         return
     wf = t / 2 - 0.10                       # the frame's inner face (it is 7 cm deep, 3 cm behind the wall's face)
     # the reveals, lined
@@ -431,7 +444,13 @@ def slab_with_hole(R, z, hole=None, g='floor_wood'):
     for (a0, b0, a1, b1) in pcs:
         if a1 - a0 < 0.02 or b1 - b0 < 0.02: continue
         floor((a0, b0, a1, b1), z, g); ceiling((a0, b0, a1, b1), z - SLAB)
-        addcol((a0, b0, z - SLAB), (a1, b1, z))
+        if hole and b1 == hole[1]:
+            # (the edge the stairs start under: a man on the second tread still has his back under it, and the
+            #  step up lifts him 45 cm - the last 15 cm of the edge is 22 cm thin over the flight, or he stands)
+            addcol((a0, b0, z - SLAB), (a1, b1 - 0.15, z)); hl, hr = max(a0, hole[0] - 0.35), min(a1, hole[2] + 0.35)      # (and 35 cm to either side: he may hug the open side of the flight)
+            addcol((a0, b1 - 0.15, z - SLAB), (hl, b1, z)); addcol((hr, b1 - 0.15, z - SLAB), (a1, b1, z))
+            addcol((hl, b1 - 0.15, z - 0.22), (hr, b1, z))
+        else: addcol((a0, b0, z - SLAB), (a1, b1, z))
     if hole:
         with detail(0):
             for (p, q, nn) in (((hx0, hy0), (hx1, hy0), (0, 1, 0)), ((hx0, hy1), (hx1, hy1), (0, -1, 0)), ((hx0, hy0), (hx0, hy1), (1, 0, 0)), ((hx1, hy0), (hx1, hy1), (-1, 0, 0))):
@@ -571,7 +590,7 @@ def steps(x0, x1, y_wall, n=2, z_top=F0, g='conc'):
     for k in range(n):
         ya, yb, zt = y_wall - 0.32 * (k + 1), y_wall - 0.32 * k, z_top - (k + 1) * h
         with detail(0): box(g, (x0, ya, -0.3), (x1, yb, zt))
-        addcol((x0, ya, -0.3), (x1, yb, zt))
+        addcol((x0, ya, -0.3), (x1, yb, z_top if k == 0 else zt))      # (the tread at the door stands level with the floor to the feet: a step up UNDER a lintel lifts the head into it)
     rect_rec(M.NG, x0 - 0.2, y_wall - 0.32 * n - 0.2, x1 + 0.2, y_wall)
 
 
@@ -932,6 +951,15 @@ def rooms_bungalow(B, hx0, hx1, z, open_plan, ceil_z):
     if not open_plan: PX(ym, x0, hx0 - TI, z, top, [(x0 + 2.9, x0 + 5.0, 0, 2.15, 'open')])
     PX(yq, hx1 + TI, x1, z, top)
     PX(yb, hx0, hx1, z, top, [(hx0 + 0.35, hx0 + 1.3, 0, 2.05, 'door', dict(sw=1.0))])
+    # THE WALK (the front door at B's front wall is the caller's: it comes in at the hall's middle)
+    hc = 0.5 * (hx0 + hx1)
+    T2 = [(hc, y0 + 1.95, z), (hx0 - 1.6, y0 + 1.95, z), (hc, y0 + 1.95, z),                     # the living room
+          (hc, ym + 0.78, z), (hx0 - 1.4, ym + 0.78, z)]                                          # the kitchen
+    T2 += [(x0 + 3.95, ym + 0.78, z), (x0 + 3.95, ym - 0.9, z), (x0 + 3.95, ym + 0.78, z)]         # ... and through to the living room and back
+    T2 += [(hc, ym + 0.78, z), (hc, yq - 0.72, z), (hx1 + 0.55, yq - 0.72, z), (hx1 + 0.55, y0 + 0.8, z), (hx1 + 0.55, yq - 0.72, z), (hc, yq - 0.72, z),      # bedroom 1
+           (hc, yq + 0.82, z), (hx1 + 0.75, yq + 0.82, z), (hx1 + 0.75, yq + 2.2, z), (hx1 + 0.75, yq + 0.82, z), (hc, yq + 0.82, z),                        # bedroom 2
+           (hx0 + 0.825, yb - 0.6, z), (hx0 + 0.825, yb + 0.7, z), (hx0 + 0.825, yb - 0.6, z), (hc, y0 + 0.6, z)]                                          # the bathroom, and back to the door
+    tour(T2)
     # floors and ceilings
     floor((x0, y0, hx0, y1), z + 0.004); floor((hx0, y0, hx1, yb), z + 0.004)
     floor((hx1, y0, x1, y1), z + 0.004, 'carpet'); floor((hx0, yb, hx1, y1), z + 0.004, 'floor_tile')
@@ -1008,9 +1036,19 @@ def rooms_two_storey(B, hw, z, ys):
         with at(lx + 0.1, ym + 1.5, 0): dining(z, 4, 1.4, 0.8)
         pendant(lx + 0.1, ym + 1.5, top0, 0.6, 0.75)
         with at(x0 + 0.02, ym + 1.3, 1): radiator(z, 0.9)
-        with at(hx + TI / 2 + 0.01, y0 + 1.7, 1): coat_rack(z)
+        if ys - y0 > 3.0:                            # (not in a short hall - design e: its bench stood where one comes off the stairs)
+            with at(x1 - 0.0, y0 + 0.9, 3): coat_rack(z)        # (on the outer wall: it hung across the living room's opening)
         ceiling_lamp(hx + 0.6, y0 + 1.5, top0, 0.45); ceiling_lamp(hx + 0.6, ye + 0.9, top0, 0.4)
         with at(x1 - 0.02, y1 - 0.75, 3): washer(z)
+    # THE WALK: hall, living room, through to the kitchen, back into the hall by the kitchen's door, up the
+    # stairs, the bathroom and both bedrooms, down again
+    hp = hx + 0.57; sxm = sx0 + 0.5; ybu = min(ys - 0.15, y0 + 3.0)
+    tour([(hp, y0 + 1.8, z), (hx - 1.5, y0 + 1.8, z), (x0 + 2.75, y0 + 1.8, z), (x0 + 2.75, ym + 0.5, z), (hx - 0.6, ym + 0.5, z), (hx - 0.6, ym + 0.975, z), (hp, ym + 0.975, z),
+          (hp, ys - 0.55, z), (sxm, ys - 0.55, z), (sxm, ye + 0.5, F1), (hp, ye + 0.5, F1),
+          (hp, ybu + 0.5, F1), (hp, ybu - 0.7, F1), (hp, ybu + 0.5, F1),
+          (hp, ym - 0.825, F1), (hx - 1.2, ym - 0.825, F1), (hp, ym - 0.825, F1),
+          (hp, ym + 0.825, F1), (hx - 1.2, ym + 0.825, F1), (hp, ym + 0.825, F1),
+          (hp, ye + 0.5, F1), (sxm, ye + 0.5, F1), (sxm, ys - 0.55, z), (hp, ys - 0.55, z)])
     # ---- the upper floor
     top1 = F1 + 2.5
     slab_with_hole((x0 - 0.02, y0 - 0.02, x1 + 0.02, y1 + 0.02), F1, (sx0 - 0.02, ys - 0.02, x1 + 0.02, ye), 'carpet')
@@ -1034,10 +1072,16 @@ def rooms_two_storey(B, hw, z, ys):
         with at(hx - TI - 0.02, ym + 2.4, 3): wardrobe(F1, 1.2)
         with at(bx, ym + 1.6, 0): rug(F1, 1.4, 1.8, 'rug_b')
         ceiling_lamp(bx, 0.5 * (ym + y1), top1, 0.5)
-        with at(hx + TI / 2 + 0.01, y0 + 0.05, 1):
-            with xf(sx=-1.0, tx=1.7): bathtub(F1, 1.7)
+        if yb - y0 < 2.6:
+            # (a short bathroom - design e's: the bath along its side wall ended 40 cm behind the door and nobody
+            #  got in; it stands across the front wall, under the window)
+            with at(hx + 0.07 + 1.7, y0 + 0.02, 2): bathtub(F1, 1.7)
+            with at(x1 - 0.01, y0 + 1.15, 3): basin(F1, 0.6)
+        else:
+            with at(hx + TI / 2 + 0.01, y0 + 0.05, 1):
+                with xf(sx=-1.0, tx=1.7): bathtub(F1, 1.7)
+            with at(x1 - 0.01, y0 + 0.7, 3): basin(F1, 0.6)
         with at(x1 - 0.01, y0 + 1.75, 3): toilet(F1)
-        with at(x1 - 0.01, y0 + 0.7, 3): basin(F1, 0.6)
         ceiling_lamp(hx + 0.5 * hw, 0.5 * (y0 + yb), top1, 0.45)
         ceiling_lamp(hx + 0.55, ye + 0.8, top1, 0.4)
         with at(hx + 0.5, y1 - 0.02, 0): bookshelf(F1, 0.8, 0.8)
@@ -1055,7 +1099,9 @@ def house_a():
     W('b', B, F0, ze, [(-6.9, -5.3, 1.05, 2.15, 'win', lt), (-4.4, -2.3, 0.02, 2.15, 'win', dict(patio=True)), (-0.95, -0.15, 1.5, 2.1, 'win', dict(bare=True)), (1.4, 3.1, 0.9, 2.15, 'win', lt)])
     W('l', B, F0, ze, [(7.4, 8.9, 0.9, 2.15, 'win', lt), (12.0, 13.2, 1.05, 2.15, 'win', lt)])
     W('r', B, F0, ze, [(13.3, 14.1, 0.9, 2.15, 'win', lt)])
+    tour([(-0.55, 0.6, -1), (-0.55, 5.2, F0 - 0.02), (-0.55, 6.9, F0)])
     rooms_bungalow(B, hx0, hx1, F0, False, F0 + 2.6)
+    tour([(-0.55, 6.9, F0), (-0.55, 5.2, F0 - 0.02), (-0.55, 0.6, -1)])
     gable(B, ze, 30, 'x', 0.5, 0.4, 'roof', 'clad')
     chimney(-5.6, 10.3, 0.6, 0.9, ze + 1.2, ze + 3.5)
     # the garage: brick, its gable to the street
@@ -1067,7 +1113,7 @@ def house_a():
     # the porch: a little gable on two posts
     pr = (-1.9, 4.5, 0.8, 6.0)
     with detail(1): box('conc', (pr[0], pr[1], -0.3), (pr[2], pr[3], F0 - 0.02))
-    addcol((pr[0], pr[1], -0.3), (pr[2], pr[3], F0 - 0.02)); rect_rec(M.NG, pr[0] - 0.3, pr[1] - 0.8, pr[2] + 0.3, pr[3])
+    addcol((pr[0], pr[1], -0.3), (pr[2], pr[3], F0)); rect_rec(M.NG, pr[0] - 0.3, pr[1] - 0.8, pr[2] + 0.3, pr[3])
     steps(-1.3, 0.2, pr[1], 1, F0 - 0.02)
     porch_posts((pr[0] + 0.1, pr[2] - 0.1), pr[1] + 0.1, F0 - 0.02, F0 + 2.4)
     with detail(1): gable((pr[0], pr[1], pr[2], pr[3] + 0.6), F0 + 2.4, 30, 'y', 0.2, 0.25, 'roof', 'clad', False, False)
@@ -1093,14 +1139,16 @@ def house_b():
     W('b', B, F1, ze, [(-3.4, -1.6, 0.85, 2.1, 'win', sr), (1.3, 2.5, 0.85, 2.1, 'win', sr)], 'clad')
     W('l', B, F1, ze, [(7.8, 9.2, 0.85, 2.1, 'win', sr), (12.4, 13.8, 0.85, 2.1, 'win', sr)], 'clad')
     W('r', B, F1, ze, [], 'clad')
+    tour([(1.95, 0.6, -1), (1.95, 5.3, F0 - 0.02), (1.95, 6.9, F0)])
     rooms_two_storey(B, 2.2, F0, 9.6)
+    tour([(1.75, 14.8, F0), (1.95, 14.8, F0), (1.95, 16.6, -1), (1.95, 14.8, F0), (1.75, 14.8, F0), (1.75, 7.2, F0), (1.95, 6.9, F0), (1.95, 5.3, F0 - 0.02), (1.95, 0.6, -1)])
     gable(B, ze, 40, 'y', 0.45, 0.45, 'roof', 'clad')
     chimney(-2.9, 11.4, 0.55, 0.8, ze + 1.0, ze + 4.3)
     # the veranda
     vr = (-4.6, 4.5, 3.4, 6.2)
     with detail(1): box('wood', (vr[0], vr[1], F0 - 0.14), (vr[2], vr[3], F0 - 0.02))
     with detail(0): box('conc', (vr[0] + 0.1, vr[1] + 0.1, -0.3), (vr[2] - 0.1, vr[3], F0 - 0.14))
-    addcol((vr[0], vr[1], -0.3), (vr[2], vr[3], F0 - 0.02)); rect_rec(M.NG, vr[0] - 0.3, vr[1] - 0.9, vr[2] + 0.3, vr[3])
+    addcol((vr[0], vr[1], -0.3), (vr[2], vr[3], F0)); rect_rec(M.NG, vr[0] - 0.3, vr[1] - 0.9, vr[2] + 0.3, vr[3])
     steps(1.2, 2.7, vr[1], 1, F0 - 0.02, 'wood')
     xs = (-4.5, -1.9, 0.9, 3.3)
     porch_posts(xs, vr[1] + 0.08, F0 - 0.02, F0 + 2.5)
@@ -1139,7 +1187,9 @@ def house_c():
     W('b', B, F1, ze, [(-4.4, -2.4, 0.85, 2.1, 'win'), (0.2, 1.0, 1.3, 2.1, 'win', dict(bare=True)), (2.4, 3.8, 1.2, 2.1, 'win', dict(bare=True))], 'render')
     W('l', B, F1, ze, [(8.0, 9.4, 0.85, 2.1, 'win'), (12.0, 13.4, 0.85, 2.1, 'win')], 'render')
     W('r', B, F1, ze, [(8.0, 9.4, 0.85, 2.1, 'win')], 'render')
-    with detail(0): box('sill', (B[0] - 0.02, B[1] - 0.02, F1 - 0.08), (B[2] + 0.02, B[3] + 0.02, F1 + 0.04))        # the band between brick and render
+    with detail(0):                              # the band between brick and render: four strips on the faces (one box lay as a lid over the whole upper floor and the stairwell)
+        for (a0, b0, a1, b1) in ((B[0] - 0.02, B[1] - 0.02, B[2] + 0.02, B[1] + 0.01), (B[0] - 0.02, B[3] - 0.01, B[2] + 0.02, B[3] + 0.02), (B[0] - 0.02, B[1], B[0] + 0.01, B[3]), (B[2] - 0.01, B[1], B[2] + 0.02, B[3])):
+            box('sill', (a0, b0, F1 - 0.08), (a1, b1, F1 + 0.04))
     z = F0; top0 = F1 - SLAB
     hxa, hxb = -0.6, 1.5; sx0 = 0.5; ys = 8.0; ye = ys + 3.5; ym = 10.95
     # ---- the ground floor
@@ -1165,10 +1215,10 @@ def house_c():
         with at(x0 + 0.002, y0 + 2.2, 1): picture(z + 1.35, 1.0, 0.6, 'pic_a')
         with at(x0 + 0.02, y1 - 0.02, 0): kitchen_run(z, 2.7, wallcab=False)
         with at(x0 + 0.02, ym + 0.75, 1): bookshelf(z, 1.0, 2.0)
-        with at(hxa + 0.6, y1 - 1.0, 0): dining(z, 6, 1.7, 0.85)
-        pendant(hxa + 0.6, y1 - 1.0, top0, 0.6, 0.75); ceiling_lamp(x0 + 1.8, y1 - 1.6, top0, 0.5)
+        with at(hxa - 0.8, gy + 0.25, 1): dining(z, 4, 1.4, 0.8)        # (in the kitchen's end: the table stood 55 cm behind the hall's door and nobody got through it)
+        pendant(hxa - 0.8, gy + 0.25, top0, 0.6, 0.75); ceiling_lamp(x0 + 1.8, y1 - 1.6, top0, 0.5); ceiling_lamp(hxa + 2.6, y1 - 1.0, top0, 0.45)
         with at(x1 - 0.02, y1 - 0.5, 3): washer(z)
-        with at(hxa + TI / 2 + 0.01, y0 + 1.4, 1): coat_rack(z)
+        with at(hxa, 9.75, 1): coat_rack(z)                    # (on the hall's wall across from the stairs: it hung across the living room's opening, and at the stairs' foot one came down onto its bench)
         ceiling_lamp(hxa + 0.5, y0 + 1.4, top0, 0.45); ceiling_lamp(hxa + 0.5, gy - 0.6, top0, 0.4)
         # in the garage: shelves and a workbench at its back
         with at(0.5 * (gx + x1), gy - TI / 2 - 0.35, 0): table(z, 2.2, 0.6, 0.9, 'wood', 'wood')
@@ -1208,6 +1258,15 @@ def house_c():
         ceiling_lamp(ex, 0.5 * (yq + y1), top1, 0.45)
         ceiling_lamp(hxa + 0.5, y0 + 0.7, top1, 0.35); ceiling_lamp(hxa + 0.9, ye + 0.9, top1, 0.4)
         with at(hxa + 1.0, y1 - 0.02, 0): bookshelf(F1, 0.9, 1.2)
+    # THE WALK: in, the living room, through to the kitchen, round by the back room into the hall, out at the
+    # back door and in, up the stairs, the bathroom, three bedrooms, down and out
+    hm = -0.05; sm = 0.9
+    tour([(0.4, 0.6, -1), (0.4, 5.6, -1), (0.4, 7.1, F0), (hm, 7.55, F0), (hm, 8.3, F0), (-1.6, 8.3, F0), (-2.0, 9.1, F0), (-2.4, 11.5, F0), (-2.2, 12.0, F0), (-2.2, 13.85, F0), (hm, 13.85, F0), (hm, 13.1, F0),
+          (3.65, 13.1, F0), (3.65, 13.9, F0), (3.65, 15.6, -1), (3.65, 13.9, F0), (3.65, 13.1, F0), (hm, 12.95, F0),
+          (hm, 11.9, F0), (hm, 7.5, F0), (sm, 7.5, F0), (sm, 12.0, F1),
+          (sm, 12.475, F1), (2.4, 12.475, F1), (sm, 12.475, F1), (hm, 12.175, F1), (-1.6, 12.175, F1), (hm, 12.175, F1),
+          (hm, 8.675, F1), (-1.6, 8.675, F1), (hm, 8.675, F1), (hm, 7.225, F1), (2.2, 7.225, F1), (hm, 7.225, F1),
+          (hm, 12.0, F1), (sm, 12.0, F1), (sm, 7.5, F0), (hm, 7.5, F0), (0.4, 7.1, F0), (0.4, 5.6, -1), (0.4, 0.6, -1)])
     hip(B, ze, 28, 0.55, 'roof')
     chimney(-3.6, 10.5, 0.6, 0.9, ze + 0.9, ze + 3.0, 'brick')
     # the canopy over the door, the steps
@@ -1233,7 +1292,9 @@ def house_d():
     W('b', B, F0, ze, [(-7.0, -5.2, 1.05, 2.3, 'win'), (-4.6, -2.0, 0.02, 2.3, 'win', dict(patio=True)), (-0.85, -0.05, 1.6, 2.2, 'win', dict(bare=True)), (1.5, 3.3, 0.5, 2.3, 'win', dict(bar=True))], 'render')
     W('l', B, F0, ze, [(6.8, 9.6, 0.3, 2.3, 'win'), (12.0, 13.4, 1.05, 2.3, 'win')], 'render')
     W('r', B, F0, ze, [(12.6, 13.8, 0.5, 2.3, 'win', dict(bar=True))], 'render')
+    tour([(-0.45, 0.6, -1), (-0.45, 5.4, F0 - 0.02), (-0.45, 6.9, F0)])
     rooms_bungalow(B, hx0, hx1, F0, True, F0 + 2.6)
+    tour([(-0.45, 6.9, F0), (-0.45, 5.4, F0 - 0.02), (-0.45, 0.6, -1)])
     flat_roof(B, ze, 0.75, 0.32)
     with detail(1):                      # timber panels on the front, between the openings, and a fin wall by the door
         box('wood', (-2.8, 5.965, F0 + 0.02), (-1.2, 6.0, ze)); box('wood', (0.3, 5.965, F0 + 0.02), (1.3, 6.0, ze))
@@ -1242,7 +1303,7 @@ def house_d():
     with detail(0):
         for k in range(8): box('wood_d', (-2.8 + 0.2 * k + 0.19, 5.96, F0 + 0.02), (-2.8 + 0.2 * k + 0.2, 5.966, ze))
     with detail(1): box('conc', (-1.6, 4.9, -0.3), (0.5, 6.0, F0 - 0.02))
-    addcol((-1.6, 4.9, -0.3), (0.5, 6.0, F0 - 0.02)); steps(-1.3, 0.3, 4.9, 1, F0 - 0.02)
+    addcol((-1.6, 4.9, -0.3), (0.5, 6.0, F0)); steps(-1.3, 0.3, 4.9, 1, F0 - 0.02)
     rect_rec(M.NG, -1.9, 4.2, 0.9, 6.0)
     wall_lamp(-1.2, 6.0, F0 + 2.0); number_plate(0.9, 5.965, F0 + 1.6)
     carport((4.2, 5.6, 7.8, 11.6))
@@ -1269,7 +1330,9 @@ def house_e():
     W('b', B, F1, ze, [(-6.3, -4.5, 0.85, 2.1, 'win'), (-2.0, -0.8, 0.85, 2.1, 'win')], 'render')
     W('l', B, F1, ze, [(7.6, 9.0, 0.85, 2.1, 'win'), (12.2, 13.6, 0.85, 2.1, 'win')], 'render')
     W('r', B, F1, ze, [(13.5, 14.3, 1.0, 2.1, 'win', dict(bare=True))], 'render')
+    tour([(-1.45, 0.6, -1), (-1.45, 5.0, -1), (-1.45, 6.8, F0)])
     rooms_two_storey(B, 2.2, F0, 8.6)
+    tour([(-1.87, 12.65, F0), (1.15, 12.65, ZP + 0.1), (1.15, 14.4, -1), (1.15, 12.65, ZP + 0.1), (-1.87, 12.65, F0), (-1.87, 7.0, F0), (-1.45, 6.8, F0), (-1.45, 5.0, -1), (-1.45, 0.6, -1)])
     gable(B, ze, 38, 'y', 0.45, 0.4, 'roof', 'render')
     chimney(-5.6, 11.0, 0.55, 0.8, ze + 1.0, ze + 3.9)
     # the wing: a utility room next to the house, then the garage
@@ -1280,7 +1343,7 @@ def house_e():
     gable(Wg, wz, 30, 'x', 0.45, 0.35, 'roof', 'brick')
     PY(ux, Wg[1] + T, Wg[3] - T, ZP, wz - 0.12)
     floor((0, Wg[1] + T, ux, Wg[3] - T), ZP + 0.1, 'floor_tile'); floor((ux, Wg[1] + T, Wg[2] - T, Wg[3] - T), ZP + 0.004, 'conc')
-    addcol((0, Wg[1] + T, -0.3), (ux, Wg[3] - T, ZP + 0.1))
+    addcol((0.6, Wg[1] + T, -0.3), (ux, Wg[3] - T, ZP + 0.1)); addcol((0, Wg[1] + T, -0.3), (0.6, Wg[3] - T, F0))      # (the strip at the house's door level with the house's floor to the feet: 2 cm up UNDER the door's lintel stopped a man coming back in)
     ceiling((0, Wg[1] + T, Wg[2] - T, Wg[3] - T), wz - 0.12)
     with part('i'):
         with at(0.02, 9.6, 1): washer(ZP + 0.1)
@@ -1442,6 +1505,7 @@ def site():
                     for sx in (-1, 1): opoly('kerb', [(xm + sx * dw / 2, -2.52, ZA), (xm + sx * dw / 2, -1.98, ZA), (xm + sx * dw / 2, -1.98, ZP + 0.008)], (sx, 0, 0))
             with part('p'):
                 fence(-9, 6.5, -9, 22); fence(-9, 22, 9, 22)
+            rect_rec(M.MOW, -9, 0, 9, 22)             # the plot's lawn is mown: front garden and back, to its fences
         if not LOD: M.TXT.append('house %s %d %d %d %.3f %.3f %.3f %d' % (d, 1 if mir else 0, col, 2 * (PLOTS.index((px, py, r, d, mir, col)) + 1) + (1 if r in (0, 1) else 0), px, 0.0, -py, r))
     with part('p'):
         # the rows' open ends
@@ -1452,6 +1516,7 @@ def site():
         with part('p'): street_lamp(x, y, r)
     # ---- the green: a playground, benches, a path across, bins
     with part('p'):
+        rect_rec(M.MOW, GREEN[0], GREEN[1], GREEN[2], GREEN[3])          # the green is mown too
         playground(-9, -11)
         bench(-17, -20, 2); bench(-1, -20, 2); bench(-17, 1, 0); bench(8, -27, 2); bench(14, -3, 3)
         bench(46, -52, 3)                   # ... and one at the south-east corner, looking over the sea
@@ -1513,6 +1578,7 @@ def write_col(m, head):
         for p in m.LIN: f.write('lightin %.3f %.3f %.3f %.2f\n' % (p[0], p[2], -p[1], p[3]))
         for (a0, b0, a1, b1, top) in m.SH: f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (a0, -b1, a1, -b0, top))
         for (a0, b0, a1, b1) in m.NG: f.write('nograss %.3f %.3f %.3f %.3f\n' % (a0, -b1, a1, -b0))
+        for (a0, b0, a1, b1) in m.MOW: f.write('mown %.3f %.3f %.3f %.3f\n' % (a0, -b1, a1, -b0))
         for (a0, b0, a1, b1, h0, h1) in m.PAD: f.write('pad %.3f %.3f %.3f %.3f %.3f %.3f\n' % (a0, -b1, a1, -b0, h0, h1))
         for t in m.TXT:
             if t: f.write(t + '\n')

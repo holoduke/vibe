@@ -2171,6 +2171,7 @@ private:
     void      place_parking();
     void      place_bridges();                   // (bridges.cpp)
     void      place_castle_parking();            // (rocket.cpp) the car park at the castle lane's end
+    std::vector<glm::vec4> home_grass_mown_;     // ... and where it is MOWN: a garden's lawn, a green (the same rectangles; short turf - veg_stream.cpp, tuft_place.comp)
     std::vector<glm::vec4> home_grass_cuts_;     // home's chart: where no grass may grow beyond the home tile (min x, min z, max x, max z)
     // Fields of the flowering meadow (plant_gpu.cpp, tuft_place.comp; at most four): x, z of the
     // middle, radius, how frayed the edge is (m). It grows there wherever the short grass does.
@@ -2506,6 +2507,7 @@ private:
     const std::vector<collision::AABB>& resi_colliders() const;
     void      resi_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
     bool      resi_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out) const;      // (appends; true if it added any)
+    void      resi_test_walk(InputFrame& in);                                           // VIBE_TEST_RESI_WALK: the player walks a house's tour (residential.cpp)
     const std::vector<glm::vec4>& resi_bays(int* drives) const;                         // (where cars stand: the drives first, then the car park)
     // The service station's fine detail (a second model layer shown by zone and distance) and its music - the
     // diner's jukebox, the shop's radio (vk_engine/station_detail.cpp; engine/station_music.h).
