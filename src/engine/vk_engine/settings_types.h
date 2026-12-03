@@ -746,15 +746,18 @@ struct RtSettings {
         bool  lp_lamp_pick = true;         // all lamps in one list, one picked per pixel (+ the nearest few looped)
         bool  lp_screen_march = false;     // a short depth-buffer march before the reflection / bounce ray
         // The bounce-light cache's round of 2026-12-03 (irradiance_cache.glsl; light_port.cpp gi_cache_bits;
-        // VIBE_GI_OPT=<bits 1 2 4 8 16 in this order> overrides all five, VIBE_GI_DEBUG=1 shows who traces).
-        bool  gi_cache_blocks = false;      // the pixels that feed a settled cell: 8 x 8 blocks in turn, not one in sixteen at random
-        bool  gi_cache_feed1 = false;       // such a pixel takes one ray
-        bool  gi_cache_coarse = false;      // a cell without a value takes a 4x / 16x cell's; one such pixel in five traces
-        bool  gi_cache_early = false;       // a cell whose samples agree is used from 8 samples on (not 32)
-        bool  gi_cache_leaf_coarse = false; // a leaf's cell is one level coarser
-        bool  gi_cache_calm = false;        // only a cell whose samples have agreed for a while is fed at gi_cache_feed_period; the others one frame in 17
-        int   gi_cache_block = 0;           // the feeding block's side: 8 << n pixels (0..3)
-        int   gi_cache_feed_period = 17;    // with gi_cache_blocks: a block feeds its settled cells one frame in this many (odd, 5..127)
+        // docs/ARCHITECTURE.md "The bounce-light cache: who traces"). VIBE_GI_OPT=<bits 1 2 4 8 16 32 64 in this
+        // order> overrides the seven switches (0 = the pass as it was before the round), VIBE_GI_BLOCK=<0..3>,
+        // VIBE_GI_FEED=<period>, VIBE_GI_DEBUG=1 shows who traces.
+        bool  gi_cache_blocks = true;       // the pixels that feed a settled cell: blocks in turn, not one pixel in sixteen at random
+        bool  gi_cache_feed1 = true;        // such a pixel takes one ray
+        bool  gi_cache_coarse = true;       // a cell without a value takes a 4x / 16x cell's; one such pixel in five traces
+        bool  gi_cache_early = true;        // a cell whose samples agree is used from 8 samples on (not 32)
+        bool  gi_cache_leaf_coarse = false; // a leaf's cell is one level coarser (no gain measured: off)
+        bool  gi_cache_calm = true;         // only a cell whose samples have agreed for a while is fed at gi_cache_feed_period; the others one frame in 17
+        bool  gi_cache_far = true;          // the cache is asked to 1600 m (was 400 m: a far wood's pixels all traced, every frame)
+        int   gi_cache_block = 2;           // the feeding block's side: 8 << n pixels (0..3)
+        int   gi_cache_feed_period = 65;    // with gi_cache_blocks: a block feeds its (calm) cells one frame in this many (odd, 5..127)
         // FSR3 Frame Generation. Only meaningful when fsr_backend == 1.
         // Session 3 dispatches FG to a private output image without
         // presenting it — sessions 4-6 wire it into the swapchain

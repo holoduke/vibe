@@ -620,6 +620,7 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("gi_cache_feed_period", s.rt_.gi_cache_feed_period);
     f("gi_cache_block", s.rt_.gi_cache_block);
     f("gi_cache_calm", s.rt_.gi_cache_calm);
+    f("gi_cache_far", s.rt_.gi_cache_far);
     f("gi_cache_early", s.rt_.gi_cache_early);
     f("gi_cache_leaf_coarse", s.rt_.gi_cache_leaf_coarse);
     f("tree_impostor_px", s.rt_.tree_impostor_px);

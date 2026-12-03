@@ -3413,7 +3413,9 @@ compact G-buffer, the block-compressed ground cache, tree impostors, the radianc
 |---|---|---|
 | textures by need under a budget | was: everything whole | **done** (above): about 0.5 GB of video memory |
 | clouds marched at a fraction of the picture | was: every sky pixel | **done**: `cloud_res` 0.5 (a quarter of the rays), sky fill 0.51 -> 0.28 ms with clouds in half the view, 0.34 -> 0.20 ms on a fair day; hook `VIBE_CLOUD_RES=<0.25..1>` |
-| lighting rays at half or quarter rate, joined up by depth | full rate (sun shadow rays have a half-rate path) | not done: the largest gain left (lighting is 3 - 4 ms of a 10 - 16 ms frame at 1280 x 720) but it changes every temporal filter of that pass and conflicts with the denoiser's inputs; a round of its own |
+| lighting rays at half or quarter rate, joined up by depth | full rate (sun shadow rays have a half-rate path) | not done for shadows, occlusion and lamps (it changes every temporal filter of that pass; a round of its own). The BOUNCE light is bounded another way since the third look below: a fixed share of pixels feeds the cache in turn, 1.3 - 2.3 ms -> 0.1 - 0.4 ms |
+| bounce light: a fixed share of pixels traces a frame, in a regular turn; stored light carries the rest | done 2026-12-03 (`gi_cache_blocks`, `gi_cache_feed1`, `gi_cache_calm`; default on) | lighting pass -25 to -38 % standing still, -25 % walking at night |
+| local lights: a tree, one weighted pick, neighbours' picks, one shadow ray | already here (2026-11-30, `light_list.glsl`), at full resolution | 1.7 ms of the station's night; half resolution not done |
 | shading rate from motion and contrast on the lighting pass | only the ground, by distance and speed (`terrain_vrs`) | not done: the lighting pass stores its histories, light reuse and cache feeds per pixel; at a coarse rate three pixels in four would get none. Every store must first be widened to the block |
 | lighting by tile classes (sky / simple / full) | one shader, early outs | not done: needs the pass split in permutations; gain unknown |
 | async compute for the sims | one queue | not done: the sims are 1 ms together; ordering risk |
@@ -3514,6 +3516,83 @@ and the GPU while two to four other copies of the game ran (the old script start
   session's copy starting) - not the game's.
 - Not looked at again, because one copy does not show them: the physics step (`up-simulate`), `present`. If they come
   back in a single-copy run, the `[hitch] #` line names the section.
+
+### The bounce-light cache: who traces, and why (2026-12-03, third look)
+The lead of the second look was wrong, and the picture said so in one run. `VIBE_GI_DEBUG=1` colours every pixel of the
+lighting pass by what its bounce light does (`deferred_lighting.frag` `g_gi_dbg`; count the colours of a picture with
+`build/trshot/light_count.ps1`): green = takes its cell's value, no ray; blue = takes it and traces to keep the cell fed;
+cyan / violet = a coarse cell's value (no ray / traces); red = traces, no entry; yellow = traces, too few samples;
+magenta = traces, the entry is this frame's or was not fed for 4 s; orange = traces, the cache is not asked; grey = no
+bounce rays (ground, sky, self-lit). `=2` leaves only, `=3` all but leaves.
+
+- **What it showed.** Standing still, in all five views (forest, station by day and by night, Shoreside street at night,
+  spawn) 99 - 100 % of the pixels that take bounce light FOUND a settled cell - leaves and night lamps included. Walking
+  (0.8 m/s across the station forecourt) the same. There was no crowd of pixels without a cell. The misses that exist:
+  (1) everything beyond 400 m - the cache was not asked there, so every pixel of a far wood traced every frame (3 % of the
+  bounce pixels on the coast drive); (2) what moves through the world at speed - the gun in the hand at 30 m/s enters new
+  half-metre cells every frame, so all of it traced, every frame of a drive (10 %); slowly (walking) it settles like a wall.
+- **Where the time really went: the pixels that only FEED.** One pixel in sixteen of a settled cell traced "as before":
+  two rays, each with a second bounce, lamp pick and shadow rays - and such a pixel scattered among fifteen idle ones
+  costs about 3.5 times a ray of a pixel whose neighbours trace too (forest, 1280 x 720 at 1:1: all pixels tracing
+  6.9 ms, one in sixteen 1.8 ms - not 0.43). The GPU shades pixels in groups; a group waits for its one tracing pixel.
+- **What changed** (each a setting `gi_cache_*`, a menu row under the bounce-light rows, a bit of `VIBE_GI_OPT`, a step of
+  `VIBE_PROF_SWEEP` with `VIBE_PROF_SWEEP_ONLY=cache`; the bits travel in `scene.lp_flags.x`, `light_port.cpp gi_cache_bits`):
+
+| switch (`VIBE_GI_OPT` bit) | what | default |
+|---|---|---|
+| `gi_cache_blocks` (1), `gi_cache_block` = 2, `VIBE_GI_BLOCK` | the feeding pixels are whole blocks (32 x 32 pixels) taking turns - each block one frame in N, N odd so that a pixel meets all 32 ray-direction sets - not one pixel in sixteen at random. The share of a frame is fixed: the cost of feeding is bounded and steady | ON |
+| `gi_cache_feed1` (2) | a pixel that traces only to feed a settled cell takes ONE ray: the cell counts samples, not rays, and the picture does not wait for it | ON |
+| `gi_cache_calm` (32), `gi_cache_feed_period` = 65, `VIBE_GI_FEED` | `rc_resolve.comp` keeps the spread of a cell's samples (mean square in `res2.z`) and counts the fed frames in a row whose mean agreed with the cell (within 4 standard errors + 10 %; `res2.w` = firm + 2 x calm). A cell calm for 24 of them on 256 samples is fed one frame in 65; any other cell one in 17; the first frame that disagrees (a lamp switched on, a door, a cloud) puts it back | ON |
+| `gi_cache_coarse` (4) | every sample also feeds the cell 4x and 16x the size; a pixel whose own cell has no value takes the coarse one and one such pixel in five traces - instead of all. This is what a fast-moving object (the gun, a car body) is lit by: a coarse world cell, as a probe | ON |
+| `gi_cache_early` (8) | a cell whose samples agree (standard error under 12 % of the mean, from 8 samples) is used before the 32 samples every cell waited for | ON |
+| `gi_cache_far` (64) | the cache is asked to 1600 m (cells there are 32 - 128 m a side) | ON (the walk's frame with and without it: 0.97 / 0.07 apart, as two runs are; its gain was not measured - only the 3 % of far-wood pixels on a drive) |
+| `gi_cache_leaf_coarse` (16) | a leaf's cell one level coarser | off: nothing gained in the forest or at spawn (their cells are settled anyway) |
+
+  `VIBE_GI_OPT=0` is the pass as it was. The rules that can be tested are written once more in C++
+  (`src/engine/gi_cache_rule.h`: the block turn, the firm / calm rules; `tests/test_gi_cache_rule.cpp`, tag `[gicache]`) -
+  **keep the two in step**.
+- **Measured** (`build/trshot/light_sweep.sh`: `VIBE_PROF_SWEEP` steps in one run, so before and after share the run;
+  1280 x 720; no other game copy inside the run lock in any of these runs; the lighting pass `deferred_lighting`, ms):
+
+| view | 1:1 before | 1:1 after | | half scale before | after | | bounce light off (1:1) |
+|---|---|---|---|---|---|---|---|
+| forest | 3.98 | 2.62 | -34 % | 1.24 | 0.86 | -31 % | 2.18 |
+| station, night | 5.80 | 3.84 | -34 % | 1.73 | 1.14 | -34 % | 3.55 |
+| station, day | 3.15 | 1.95 | -38 % | 0.90 | 0.59 | -34 % | 1.83 |
+| Shoreside street, night | 1.05 | 0.93 | -11 % | 0.37 | 0.31 | -16 % | 0.87 |
+| spawn | 2.11 | 1.59 | -25 % | 0.76 | 0.58 | -24 % | 1.34 |
+
+  ("after" = blocks + one ray + calm cells; the coarse cells, early use and the far range add nothing when standing
+  still.) Bounce light itself went from 1.3 - 2.3 ms to 0.1 - 0.4 ms; what is left of the pass is not bounce light.
+  By part, forest: one feeding ray -0.74 ms, blocks of 32 instead of scattered pixels -0.19, one frame in 65 instead of
+  17 -0.43 (only -0.31 with the calm rule: swaying leaves are never calm). Station by night: blocks -0.87, one ray -1.16.
+  Moving: a walk across the station forecourt (`light_move.sh`, the mean of the pass over the walk) by day 2.32 -> 1.72,
+  by night 4.24 -> 3.18; the coast drive at 30 m/s 1.44 -> 1.23 (its worst second 5.45 -> 4.32; the "before" drive
+  started with one other copy still up).
+- **Pictures** (`build/trshot/light_<view>_off.png` against `light_<view>_on.png`; `light_diff.ps1` = mean difference of a
+  channel of 255, and of 16-pixel blocks): station by day 0.91 / 0.38, Shoreside at night 0.08 / 0.05, station by night
+  2.65 / 2.15 (two runs with the round on differ by 0.81 / 0.08, so about 2 of 255 of even brightness is the round's or the run's - the off picture is from a sweep run; by eye the two are the same), forest and spawn the same by eye (plants sway between two
+  runs). A frame taken WHILE walking, off against on: day 1.02 / 0.12, night 0.54 / 0.07 - no smear, no ghost
+  (`light_station_woff/won.png`, `light_nstation_woff/won.png`). Who traces with the round on: 0.7 - 1.8 % of the bounce
+  pixels a frame, 0 - 0.5 % on a coarse cell, no red / yellow (`light_<view>_who.png`, `light_station_wwhoon.png`).
+- **From the reference game** (notes in the shader survey, "Diffuse bounce light"): it bounds its bounce light by tracing
+  a FIXED share of pixels in turn (a quarter of the half-resolution pixels a frame) and letting stored light carry the
+  rest, and its probes blend faster toward darker samples. Taken: the fixed share in a regular turn (the blocks), cost
+  that follows a budget and not the picture, a stored value standing in at once for a pixel without one (the coarse
+  cells are our probes); the darker-faster blend was already here. Not taken: half-resolution tracing with reservoir
+  reuse - with the feed bounded the bounce rays are 0.1 - 0.4 ms, there is nothing left there to halve.
+- **Night against day.** Not the bounce light any more, and not a per-pixel loop over all lamps: the lamps have been one
+  list with a tree since 2026-11-30 (one picked by weight, the nearest shaded exactly, one shadow ray each, 32 of last
+  frame's picks tried - the reference game's method, at full resolution). At the station the pass without bounce light is
+  3.55 ms by night against 1.83 by day: 1.7 ms is the lamps' direct light. Of the night pass (3.74 ms in that run): trying 32 of last frame's picks costs 0.53 ms (`VIBE_NO_LIGHT_REUSE=1`: 3.21 ms; what the picture loses without it was not looked at), shading the nearest lamps exactly costs nothing that can be measured (`VIBE_LIGHTS_EXACT=0`: 3.72 ms). The rest is the pick's shadow ray on every pixel a lamp reaches - the reference game pays it on half the pixels.
+- **Sky and self-lit pixels** were already skipped before any ray (the first early-out of `dl_main`); the bounce rays were
+  already short (`gi_radius` 24 m), leaf cards already solid for them (`foliage_ray_mode`), far small instances already out
+  of their mask. Nothing to take there.
+- **Not done / left**: the 1.3 - 3.5 ms of the pass that is not bounce light (sun shadows, occlusion, lamps, the
+  material itself) - the next thing to measure with the `light:` steps; lamps at half resolution; the feed as a compute
+  pass over a list (exactly N rays a frame, wholly coherent - blocks get most of it); the drive's moving frame was only
+  looked at over the sea (the walk's frames are the ones compared); light that changes at once (a lamp switched on)
+  was not filmed - the calm rule's answer to it is only unit-tested.
 
 ## The server module: one world for every player (2026-12-03)
 

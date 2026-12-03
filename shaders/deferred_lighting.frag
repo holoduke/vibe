@@ -337,6 +337,7 @@ const int kGiCoarse = 524288;      // coarse cells stand in for a cell without a
 const int kGiEarly = 1048576;      // a cell whose samples agree is used from 8 samples on
 const int kGiLeafCoarse = 2097152; // a leaf's cell is one level coarser
 const int kGiDbgLeaf = 4194304, kGiDbgSolid = 8388608;
+const int kGiFar = 256;            // the cache is asked to 1600 m, not 400
 const int kGiCalm = 8192;          // only a calm cell is fed at the long period (bits 24..30), the others one frame in 17
 // Who traces bounce rays, and why (VIBE_GI_DEBUG): green = the cell's value, no ray; blue = the
 // cell's value, and this pixel traces to feed it; cyan = a coarse cell's value, no ray; violet =
@@ -1404,7 +1405,9 @@ void dl_main() {
         // this pixel lies in has a settled value, that value is the pixel's bounce light and no
         // ray is traced - but for one pixel in sixteen, which traces as before and feeds the cell.
         // A cell without a value (just come into view) has every pixel trace: as it was.
-        bool ic_on = (scene.rt_flags.x & 32) != 0 && cam_dist < 400.0;
+        // (kGiFar: to 1600 m. Beyond 400 m every pixel of a far wood traced its own rays each frame - the cells
+        //  there are 32 to 128 m a side, a handful of entries)
+        bool ic_on = (scene.rt_flags.x & 32) != 0 && cam_dist < ((scene.lp_flags.x & kGiFar) != 0 ? 1600.0 : 400.0);
         bool ic_hit = false, ic_trace = true, ic_coarse = false;
         int  ic_why = 1;
         int  gopt = scene.lp_flags.x;
