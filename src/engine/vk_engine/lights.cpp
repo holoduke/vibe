@@ -19,6 +19,7 @@
 #include "engine/vk_engine/state/environment.h"
 #include "engine/globe.h"
 #include "engine/log.h"
+#include "engine/residential.h"
 #include "game/level.h"
 
 #include <algorithm>
@@ -59,6 +60,18 @@ LightIn lamp_light(const glm::vec4& a, bool white, int slot) {
     L.col = (white ? glm::vec3(1.0f, 0.90f, 0.76f) : glm::vec3(1.0f, 0.62f, 0.28f)) * li;
     L.slot = slot;
     L.flags = kVlShadow;
+    // IN A HOUSE OF TWO STOREYS A CEILING LAMP DOES NOT SHINE UP THROUGH ITS CEILING (2026-12-03; Shoreside). All
+    // round, the lamp of the room BELOW was the strongest light by weight for the lower metre of an upstairs wall
+    // (it hangs 70 cm under that floor, nearer than the room's own lamp): it took the one or two places of the
+    // lights shaded exactly, its shadow ray found the floor, and the room's own lamp was left to the one pick
+    // among sixty with its weight capped - a dark band along the foot of every upstairs wall, sharp on a wardrobe.
+    // Here: full up to level, nothing from 14 degrees above it (the ceiling is lit by what comes back from the
+    // room). Only inside Shoreside's box - the other buildings' rooms are as they were.
+    // VIBE_ROOM_LAMPS_ROUND=1: all round, as before.
+    static const bool round_rooms = env_on("VIBE_ROOM_LAMPS_ROUND");
+    if (white && !candle && !round_rooms && a.x > resi::kBox[0] && a.x < resi::kBox[2] && a.z > resi::kBox[1] && a.z < resi::kBox[3]) {
+        L.dir = glm::vec3(0.0f, -1.0f, 0.0f); L.cos_outer = -0.25f; L.cos_inner = 0.0f;
+    }
     return L;
 }
 
