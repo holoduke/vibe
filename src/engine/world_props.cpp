@@ -11,6 +11,7 @@
 #include "engine/log.h"
 #include "engine/eztree.h"
 #include "engine/garden.h"
+#include "engine/rock_rule.h"       // (the rule for rocks in groups: few, apart, low)
 #include "engine/vk_engine/rock_formations.h"     // (rockf::structure_at: the region's bedding, for the boulders' beds)
 #include "engine/vk_engine/rock_sandstone.h"      // (rockf::sand_ground: no trees in the sandstone country)
 
@@ -30,6 +31,7 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace vibe {
@@ -451,13 +453,33 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
     static const bool kOldRocks = std::getenv("VIBE_OLD_ROCKS") != nullptr;
     bool drop_thin = false;             // (a cluster's member left out: set by the cluster's rule)
     float rock_sink_k = 1.0f;           // (the cluster's rule: its small members lie deeper)
-    auto rk_hash = [](float x, float z, float k) {
-        const float v = std::sin(x * 12.9898f + z * 78.233f + k * 37.719f) * 43758.5453f;
-        return v - std::floor(v);
-    };
+    auto rk_hash = [](float x, float z, float k) { return rockrule::hash(x, z, k); };      // (the rule itself: engine/rock_rule.h)
     // (the walls' own threshold - VIBE_CLIFF_SLOPE moves both - and none dropped when the walls are off)
     static const bool kCliffWalls = std::getenv("VIBE_NO_CLIFF_WALLS") == nullptr;
     const float kCliffNy = 1.0f / std::sqrt(1.0f + rockf::cliff_steep_tan() * rockf::cliff_steep_tan());
+    // NO BUSH THROUGH A ROCK (2026-12-03, seen 3 m from a boulder: a shrub growing out of the middle of the stone).
+    // The bushes never asked where the rocks are. Every rock stood leaves its footprint here (x, z, radius; found
+    // through 8 m cells) and a bush whose stem would be inside one is not planted. A bush has its own random
+    // numbers per try, so leaving one out moves nothing else.
+    std::vector<glm::vec3> rock_fp;
+    std::unordered_map<int64_t, std::vector<uint32_t>> rock_fp_cells;
+    auto rock_fp_add = [&](float x, float z, float r) {
+        const uint32_t id = uint32_t(rock_fp.size());
+        rock_fp.push_back(glm::vec3(x, z, r));
+        const int x0 = int(std::floor((x - r) / 8.0f)), x1 = int(std::floor((x + r) / 8.0f)), z0 = int(std::floor((z - r) / 8.0f)), z1 = int(std::floor((z + r) / 8.0f));
+        for (int cz = z0; cz <= z1; ++cz) for (int cx = x0; cx <= x1; ++cx) rock_fp_cells[(int64_t(cx) << 32) ^ int64_t(uint32_t(cz))].push_back(id);
+    };
+    auto in_rock = [&](float x, float z, float pad) {
+        if (kOldRocks) return false;
+        const auto it = rock_fp_cells.find((int64_t(int(std::floor(x / 8.0f))) << 32) ^ int64_t(uint32_t(int(std::floor(z / 8.0f)))));
+        if (it == rock_fp_cells.end()) return false;
+        for (uint32_t id : it->second) {
+            const glm::vec3& f = rock_fp[id];
+            const float dx = x - f.x, dz = z - f.y, r = f.z + pad;
+            if (dx * dx + dz * dz < r * r) return true;
+        }
+        return false;
+    };
     auto add_rock_ex =[&](float x, float z, float s, float ysq, int variant, float sink) {
         const auto& pool = by_species[3];
         size_t pi = variant >= 0 ? size_t(variant) % pool.size()
@@ -466,7 +488,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
         int ai = pool[pi];
         float gy = h_at(x, z);
         const float rot = u() * 6.2831853f;
-        if (!kOldRocks && variant < 0) sink = std::min(0.72f, (0.30f + 0.32f * rk_hash(x, z, 1.0f)) * rock_sink_k);
+        if (!kOldRocks && variant < 0) sink = rockrule::sink_share(rk_hash(x, z, 1.0f), rock_sink_k);
         const float y0 = gy - s * ysq * sink;
         if (drop_steep || drop_thin) return;
         VegInstance vi{};
@@ -480,12 +502,13 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
         if (pi % 3 != 1) {
             const glm::vec3 F = rockf::structure_at(x, z);
             const float tilt = kOldRocks ? std::min(F.y, glm::radians(50.0f))
-                                         : std::min(F.y * (0.15f + 0.55f * rk_hash(x, z, 2.0f)), glm::radians(26.0f));
+                                         : rockrule::tilt(F.y, rk_hash(x, z, 2.0f));
             vi.rot_arch_phase.x = std::atan2(-std::cos(F.x), std::sin(F.x)) + 0.12f * (rot - 3.1415927f);
             vi.rot_arch_phase.z = tilt;
             vi.pos_scale.y -= 0.35f * s * std::sin(tilt);
         }
         out.push_back(vi);
+        rock_fp_add(x, z, (pi % 3 == 1 ? 1.25f : 0.85f) * s);
         if (pi % 3 == 1) {
             // Slab formation: one collider per bed, so the steps are steps.
             const float c = std::cos(rot), sn = std::sin(rot);
@@ -552,14 +575,14 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
                 //  away instead of 0.6 - 1.2, are 0.42 - 1 of what they were, lower, and the small ones lie
                 //  deepest. The same u() calls as before.)
                 const float px = x + std::cos(ang) * d, pz = z + std::sin(ang) * d;
-                drop_thin = k > 0 && (k > 4 || rk_hash(px, pz, 3.0f) < 0.45f);
+                drop_thin = !rockrule::member_kept(k, rk_hash(px, pz, 3.0f));
                 if (k > 0) {
-                    const float m = 0.42f + 0.58f * rk_hash(px, pz, 4.0f);
-                    d *= 1.45f;
+                    const float m = rockrule::member_size(rk_hash(px, pz, 4.0f));
+                    d = rockrule::member_apart(d);
                     s *= m;
-                    rock_sink_k = 1.0f + 0.35f * (1.0f - m);
+                    rock_sink_k = rockrule::member_sink_k(m);
                 }
-                ysq *= 0.72f + 0.2f * rk_hash(px, pz, 5.0f);
+                ysq *= rockrule::member_squash(rk_hash(px, pz, 5.0f));
             }
             add_rock_ex(x + std::cos(ang) * d, z + std::sin(ang) * d, s, ysq, -1, 0.12f);
             drop_thin = false; rock_sink_k = 1.0f;
@@ -708,6 +731,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
         float scale = 0.6f + 0.9f * u();
         const auto& pool = by_species[2];
         int ai = pool[size_t(u() * float(pool.size())) % pool.size()];
+        if (in_rock(x, z, 0.35f)) continue;           // (its stem would stand inside a boulder)
         VegInstance vi{};
         vi.pos_scale = glm::vec4(x, h, z, scale);
         vi.rot_arch_phase = glm::vec4(u() * 6.2831853f, float(ai), u() * 6.2831853f, 0.0f);
@@ -732,6 +756,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
             const float h = h_at(x, z);
             const float dens = river_shrub_density(x, z, h, ny_at(x, z), P.water_level);
             if (pick > dens * P.bush_density) continue;
+            if (in_rock(x, z, 0.35f)) continue;
             const int ai = river_pool[size_t(which * float(river_pool.size())) % river_pool.size()];
             VegInstance vi{};
             vi.pos_scale = glm::vec4(x, h - 0.06f, z, 0.75f + 0.55f * size);

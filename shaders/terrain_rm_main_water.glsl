@@ -2272,7 +2272,7 @@
                     }
                     band = min(band * 1.5, 1.0) * mix(lace, 1.0, 0.10 * thick);
                     // (the surf's bore and the swash's leading edge: white water, solid - the lace is for the foam left behind)
-                    if (su_on()) band = max(band, smoothstep(0.55, 0.95, wt_surf_foam));
+                    if (su_on()) { float bfw = SW_ON(262144) ? min(fwidth(wt_surf_foam), 0.4) : 0.0; band = max(band, smoothstep(0.55 - bfw, 0.95 + bfw, wt_surf_foam)); }
                 }
                 // The river's foam streaks and lines through a lace CARRIED by the current (two phases,
                 // wt_foam_lace) - laced with the shore's slowly drifting lace above, the bubbles stood
@@ -2298,9 +2298,19 @@
                 // broken into clots and streaks 0.4 - 1.2 m across (coarse enough to stay white at 50 m;
                 // the fine lace above is for the thin foam left behind)
                 float brk = 0.6 * tile_noise2(wpos.xz, 0.85, vec2(5.0, 1.0)) + 0.4 * tile_noise2(wpos.xz, 2.6, vec2(9.0, 4.0));
-                float wsolid = smoothstep(0.30, 0.62, wt_surf_foam * (0.45 + 1.1 * brk));
-                // (2026-12-03: frayed and holed by the sea's lace at the pixel's scale - beyond 35 m it was a smooth white blob)
-                if (SW_ON(262144)) wsolid *= smoothstep(0.24, 0.62, wt_sea_lace(wpos.xz, max(t_water, 0.05) * 2.0 * scene.viewport.w) + 0.38 * wsolid * wt_surf_foam);
+                // (2026-12-03, "can it be more smooth": the white water's amount jumps at a front and at the sheet's
+                //  edge, and a threshold on a jump is a stair of whole pixels - twice as coarse at half render size,
+                //  and the upscaler has no history for a thing that moves over the surface. The threshold is widened
+                //  by what the amount changes over this pixel: the edge fades over one pixel instead of cutting it.)
+                float sx  = wt_surf_foam * (0.45 + 1.1 * brk);
+                float sfw = SW_ON(262144) ? min(fwidth(sx), 0.5) : 0.0;
+                float wsolid = smoothstep(0.30 - sfw, 0.62 + sfw, sx);
+                // (2026-12-03: frayed and holed by the sea's lace at the pixel's scale - beyond 35 m it was a smooth
+                //  white blob; and its white not one flat value: thinner where the lace is thin)
+                if (SW_ON(262144)) {
+                    float lc = wt_sea_lace(wpos.xz, max(t_water, 0.05) * 2.0 * scene.viewport.w);
+                    wsolid *= smoothstep(0.24, 0.70, lc + 0.30 * wsolid * wt_surf_foam) * (0.74 + 0.26 * smoothstep(0.2, 0.8, lc));
+                }
                 foam_cover = max(foam_cover, 0.95 * max(wsolid, min(band, 1.0) * smoothstep(0.0, 0.45, wt_surf_foam)));
             }
 #else /* VIBE_WATER */
@@ -2682,6 +2692,16 @@
         // lit colour on from the scene colour and does not read this), its world normal in xy
         // (octahedral), and 0.66 in b marks water for rr_guides.comp and the upscalers (below the
         // ground's 0.7 + relief that ssdm_ground.frag reads, apart from the 0.6 of the enlarged ground).
+        // THE SEA'S FOAM IS IN THE GUIDE (2026-12-03, the owner: "the resolution or mesh seems to be very low. can it
+        // be more smooth"). Measured on the beach at half render size: the foam's edges stood as blocks of 2 x 2
+        // window pixels, at full render size they were sharp, and with the plain guides (VIBE_NO_WATER_TAA=1) they
+        // were fine again at half size. The guide's albedo was the BED's alone, so to the reconstruction the white
+        // on the surface was light on a rough floor - a signal to smooth and to rebuild from a history that a
+        // water pixel is told to keep little of - and nothing in the guides said where its edge is. Foam is the
+        // surface's own texture: its white goes into the guide's albedo by its cover, and the reconstruction
+        // places the edge at the window's resolution as it does for any texture.
+        if (SW_ON(262144) && wt_seak > 0.01)
+            wt_guide_alb = mix(wt_guide_alb, vec3(0.88), clamp(max(foam_cover, dbg_wcap) * wt_seak, 0.0, 1.0));
         {
             vec3  gn = wt_guide_n / (abs(wt_guide_n.x) + abs(wt_guide_n.y) + abs(wt_guide_n.z));
             vec2  oe = gn.z >= 0.0 ? gn.xy : (1.0 - abs(gn.yx)) * vec2(gn.x >= 0.0 ? 1.0 : -1.0, gn.y >= 0.0 ? 1.0 : -1.0);

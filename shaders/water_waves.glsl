@@ -27,12 +27,42 @@ vec4 ww_fetch_w(float fetch) {
 // anisotropic filter along a grazing view) average the slopes, so far water flattens; that is the
 // reference's only distance filter. `rot`: the frame the waves are laid in (unit; (1, 0) = the
 // world's: the wind sea; a river passes its course's frame so the waves run with the current).
+// A CASCADE SEEN FROM CLOSER THAN ITS TEXELS (2026-12-03, the owner: "the resolution or mesh seems to be very
+// low. can it be more smooth"). A cascade is 64 x 64: the 41 m one has texels of 64 cm, the 13.7 m one of
+// 21 cm. Near the eye a pixel is far smaller than that, and the slope between texels was the sampler's
+// bilinear blend - continuous but with a crease along every texel edge, so the sea's mirror was cut into
+// flat facets with hard rims (measured: the same at full render size - not the upscaler, not the grid).
+// Where a cascade is magnified its slope is taken through a cubic B-spline (four bilinear taps): smooth
+// in its first and second derivative, so the mirror bends instead of breaking.
+vec4 ww_cubic(vec3 uvl) {
+    vec2 sz = vec2(textureSize(WW_GRAD, 0).xy);
+    vec2 st = uvl.xy * sz - 0.5, f = fract(st), i = floor(st);
+    vec2 f2 = f * f, f3 = f2 * f;
+    vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0, w1 = (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0;
+    vec2 w3 = f3 / 6.0, w2 = 1.0 - w0 - w1 - w3;
+    vec2 g0 = w0 + w1, g1 = w2 + w3;
+    vec2 t0 = (i + 0.5 + (w1 / g0 - 1.0)) / sz, t1 = (i + 0.5 + (w3 / g1 + 1.0)) / sz;
+    return g0.y * (g0.x * textureLod(WW_GRAD, vec3(t0.x, t0.y, uvl.z), 0.0) + g1.x * textureLod(WW_GRAD, vec3(t1.x, t0.y, uvl.z), 0.0))
+         + g1.y * (g0.x * textureLod(WW_GRAD, vec3(t0.x, t1.y, uvl.z), 0.0) + g1.x * textureLod(WW_GRAD, vec3(t1.x, t1.y, uvl.z), 0.0));
+}
+// One cascade's slope / fold / slope-square at p over the footprint gx, gy: the mips where a pixel covers
+// texels, the cubic where texels cover pixels (scene.water_fft.y >= 2: with the choppy sea seen right).
+vec4 ww_tap(vec2 p, vec2 gx, vec2 gy, int i) {
+    float L = scene.water_fft_L[i];
+    vec4 g = textureGrad(WW_GRAD, vec3(p / L, float(i)), gx / L, gy / L);
+    if (scene.water_fft.y > 1.5) {
+        float tx = L / float(textureSize(WW_GRAD, 0).x);
+        float la = length(gx), lb = length(gy);
+        float k = smoothstep(0.8, 1.8, tx / max(min(la, lb), 1e-5)) * (1.0 - smoothstep(1.5, 3.0, max(la, lb) / tx));
+        if (k > 0.0) g = mix(g, ww_cubic(vec3(p / L, float(i))), k);
+    }
+    return g;
+}
 vec3 ww_fft_slope(vec2 p, vec2 gx, vec2 gy, vec4 w) {
     vec3 s = vec3(0.0);
     for (int i = 0; i < 4; ++i) {
         if (w[i] <= 0.001) continue;
-        float L = scene.water_fft_L[i];
-        vec4 g = textureGrad(WW_GRAD, vec3(p / L, float(i)), gx / L, gy / L);
+        vec4 g = ww_tap(p, gx, gy, i);
         s += w[i] * g.xyz;
     }
     return s;
@@ -44,8 +74,7 @@ vec4 ww_fft_slope_var(vec2 p, vec2 gx, vec2 gy, vec4 w) {
     vec4 s = vec4(0.0);
     for (int i = 0; i < 4; ++i) {
         if (w[i] <= 0.001) continue;
-        float L = scene.water_fft_L[i];
-        vec4 g = textureGrad(WW_GRAD, vec3(p / L, float(i)), gx / L, gy / L);
+        vec4 g = ww_tap(p, gx, gy, i);
         s.xyz += w[i] * g.xyz;
         s.w += w[i] * w[i] * max(g.w - dot(g.xy, g.xy), 0.0);
     }

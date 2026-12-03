@@ -28,6 +28,7 @@
 // caller says no (buildings, the car park, the castle), or through another formation.
 #include "engine/vk_engine/rock_formations.h"
 #include "engine/highway.h"
+#include "engine/rock_rule.h"       // (the rule for rocks in groups: few, apart, low)
 #include "engine/airfield.h"
 #include "engine/water_course.h"
 #include "engine/log.h"
@@ -84,6 +85,15 @@ float radius_of(const Piece& P, float s) { return 0.5f * s * std::max(P.bmax.x -
 
 // One formation, if it may stand there. c: its origin on the plan; `sink`: how far its ground
 // line goes under the lowest ground beneath it (a share of its size, plus a hand's width).
+// ROCKS BESIDE A ROAD LIE LOWER AND FURTHER APART (2026-12-03, the owner: "some rocks are really sticking out
+// with many next to each other"). At a road's cuttings a formation stood every 0.85 of its width + 3 - 14 m:
+// buttresses 15 m high and pillars 8 - 10 m, piece on piece, each with its ground line a hand's width under
+// the LOWEST ground beneath it - the whole of it over the verge. The rule (engine/rock_rule.h): at least its
+// own width of bare bank after each, a fifth to a third of its height let into the bank, the sizes of the
+// tall kinds down by 15 %, no layered piece tipped past 26 degrees, and where the beds stand upright a
+// stack becomes a boulder, not the upright pillars. VIBE_OLD_ROCKS=1: as before.
+const bool kOldRocks = std::getenv("VIBE_OLD_ROCKS") != nullptr;
+
 bool try_add(const Env& env, int piece, glm::vec2 c, float yaw, float scale, int why, float sink, bool checks = true, float wade = 0.0f) {
     if (piece < 0) return false;
     // GEOLOGY (2026-11-27): a formation on land follows the region's bedding (structure_at, the
@@ -101,15 +111,16 @@ bool try_add(const Env& env, int piece, glm::vec2 c, float yaw, float scale, int
             const glm::vec3 F = structure_at(c.x, c.y);
             const uint32_t h = hash_u(uint32_t(int(c.x * 4.0f) + 65536), uint32_t(int(c.y * 4.0f) + 65536), 0x6E0Du);
             if (F.z > 0.5f || F.y > glm::radians(70.0f)) {
-                if (nm == "stack") { const int p = find("pillars"); if (p >= 0) { piece = p; scale *= 0.75f; } }
+                if (nm == "stack" && kOldRocks) { const int p = find("pillars"); if (p >= 0) { piece = p; scale *= 0.75f; } }
                 else {
                     static const char* kB[4] = { "boulder_l1", "boulder_l2", "boulder_l3", "boulder_l4" };
                     const int p = find(kB[h % 4u]);
-                    if (p >= 0) { piece = p; scale = 0.9f + 0.5f * float((h >> 8) & 255u) / 255.0f; }
+                    if (p >= 0) { piece = p; scale = 0.9f + 0.5f * float((h >> 8) & 255u) / 255.0f; if (!kOldRocks && why <= 2) sink += 0.25f; }
                 }
             } else {
                 yaw = std::atan2(std::cos(F.x), std::sin(F.x)) + (float((h >> 4) & 255u) / 255.0f - 0.5f) * 0.3f;   // (its front down the dip)
-                tilt = std::min(F.y, glm::radians(45.0f)) * (0.85f + 0.15f * float((h >> 12) & 255u) / 255.0f);
+                tilt = kOldRocks ? std::min(F.y, glm::radians(45.0f)) * (0.85f + 0.15f * float((h >> 12) & 255u) / 255.0f)
+                                 : rockrule::formation_tilt(F.y, float((h >> 12) & 255u) / 255.0f);
             }
         }
     }
@@ -147,6 +158,8 @@ bool try_add(const Env& env, int piece, glm::vec2 c, float yaw, float scale, int
     in.piece = piece; in.yaw = yaw; in.scale = scale; in.why = why; in.tilt = tilt;
     // (the test row stands on the ground under each piece's middle: there it is the piece that is looked at)
     in.pos = why == 5 ? glm::vec3(c.x, env.ground(c.x, c.y) - 0.25f, c.y) : glm::vec3(c.x, low - sink * scale - 0.10f, c.y);
+    // (a road's formation: a share of its HEIGHT into the ground - a tall piece more, each its own share)
+    if (!kOldRocks && why <= 2) in.pos.y -= rockrule::lane_bury(scale * (P.bmax.y - P.bmin.y), rockrule::hash(c.x, c.y, 6.0f));
     const glm::mat4 M = transform(in);
     in.lo = glm::vec3(1e9f); in.hi = glm::vec3(-1e9f);
     for (int k = 0; k < 8; ++k) {
@@ -236,10 +249,13 @@ void place_lanes(const Env& env) {
                     else if (pick < 0.85f) { piece = stack;    sc = r.in(0.70f, 1.05f); }
                     else                   { piece = outcrop;  sc = r.in(1.3f, 2.3f); }
                     if (piece < 0) continue;
+                    if (!kOldRocks) sc = rockrule::lane_size(sc);
                     const Piece& K = g_kit[size_t(piece)];
                     const glm::vec2 at = c + nrm * (verge + 1.6f + sc * K.bmax.z);
-                    if (try_add(env, piece, at, yaw_of(-nrm) + r.in(-0.18f, 0.18f), sc, 0, 0.12f))
-                        next_cut = s.run + sc * (K.bmax.x - K.bmin.x) * 0.85f + r.in(3.0f, 14.0f);
+                    const float turn = r.in(-0.18f, 0.18f), gap_u = r.in(0.0f, 1.0f);
+                    if (try_add(env, piece, at, yaw_of(-nrm) + turn, sc, 0, 0.12f))
+                        next_cut = s.run + (kOldRocks ? sc * (K.bmax.x - K.bmin.x) * 0.85f + 3.0f + 11.0f * gap_u
+                                                      : rockrule::lane_gap(sc * (K.bmax.x - K.bmin.x), gap_u));
                 } else if (r8 < -2.2f) {
                     if (s.run < next_foot) continue;
                     float o = 12.0f;

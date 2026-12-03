@@ -115,7 +115,9 @@ SuAt su_at(float z0, float beta, float t, vec2 pl, float W) {
                 s.eta = max(s.eta, y);
                 float xe = (ze - z0) / b;                          // metres behind its edge
                 // a white roll of foam at its edge (~1 m), the sheet itself foamy going up, thinning coming back
-                float f = max((v < 0.3 ? 1.0 : 0.75) * (1.0 - smoothstep(0.5, 1.2, xe)), mix(0.8, 0.25, smoothstep(0.1, 0.9, v)));
+                // (2026-12-03: the sheet behind the roll was 0.8 going up - with the white water's thresholds a flat
+                //  white plate metres wide, the brightest thing on the coast. 0.55: it breaks into lace and clots.)
+                float f = max((v < 0.3 ? 1.0 : 0.75) * (1.0 - smoothstep(0.5, 1.2, xe)), mix(0.55, 0.18, smoothstep(0.1, 0.9, v)));
                 s.foam = max(s.foam, f * clamp(1.0 + z0 / 0.5, 0.0, 1.0));
             }
             // sand the backwash has just left: soaked, with a film draining away over ~4 s
