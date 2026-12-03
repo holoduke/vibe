@@ -1053,8 +1053,9 @@ if(MSVC AND VIBE_SHIP)
     endif()
 endif()
 
-# --- Unity ("jumbo") batches for the engine: OFF. Measured 2026-12-03 (docs/ARCHITECTURE.md "Build setup"). ---
-# Kept as a switch for a build machine that only ever builds from scratch.
+# --- Unity ("jumbo") batches for the engine: OFF, and NOT tried yet (2026-12-03): with several sessions
+# adding files every hour, a batch that stops compiling because two files share a static name is
+# everybody's broken build. Kept as a switch for a build machine that only ever builds from scratch.
 option(VIBE_UNITY "Compile the engine's .cpp files in batches (clean builds only: one changed file rebuilds its batch)" OFF)
 if(VIBE_UNITY)
     set_target_properties(vibe_engine PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 6)

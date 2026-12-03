@@ -35,6 +35,16 @@ export PATH="$PGORT:$PATH"
 
 echo "[2/3] recording three scenes"
 O=$B/pgo; mkdir -p $O
+# One test copy of the game on the machine: the same lock build/trshot/run.sh queues on (when that
+# folder exists), and no game while somebody builds the shared folder.
+R=build/trshot/.runlock
+if [ -d build/trshot ]; then
+    until mkdir "$R" 2>/dev/null; do
+        if [ -n "$(find "$R" -maxdepth 0 -mmin +12 2>/dev/null)" ]; then rmdir "$R" 2>/dev/null; continue; fi
+        ping -n 6 127.0.0.1 > /dev/null
+    done
+    trap 'rmdir "$R" 2>/dev/null' EXIT
+fi
 scene() {   # name frames "key=value ..." [VAR=val ...]
     local name=$1 frames=$2 kv=$3; shift 3
     cp vibe_settings.cfg "$O/$name.cfg"
@@ -42,6 +52,8 @@ scene() {   # name frames "key=value ..." [VAR=val ...]
         local k="${s%%=*}" v="${s#*=}"
         grep -v "^$k = " "$O/$name.cfg" > "$O/$name.tmp"; echo "$k = $v" >> "$O/$name.tmp"; mv "$O/$name.tmp" "$O/$name.cfg"
     done
+    while [ -d build/trshot/.buildlock ]; do ping -n 6 127.0.0.1 > /dev/null; done
+    touch -c "$R"
     env "$@" VIBE_CFG="$(cygpath -w "$O/$name.cfg")" VIBE_NO_NET=1 VIBE_TEST_SIZE=1280x720 VIBE_TEST_HOLD=1 \
         $B/vibe.exe --frames "$frames" --log "$(cygpath -w "$O/$name.log")" > /dev/null 2>&1
     echo "   $name: $(grep -c 'gpu-passes' "$O/$name.log" 2>/dev/null) s of play recorded"
@@ -49,6 +61,7 @@ scene() {   # name frames "key=value ..." [VAR=val ...]
 scene junction 1500 "player_pos_x=1962 player_pos_y=84 player_pos_z=4122 player_yaw=-0.72 player_pitch=-0.55"
 scene drive    2400 "player_pos_x=26.6 player_pos_y=24 player_pos_z=123.8 player_yaw=1.2 player_pitch=-0.1" VIBE_TEST_DOLLY=14,0,6 VIBE_TEST_DOLLY_GROUND=1.7
 scene forest   1200 "player_pos_x=139.4 player_pos_z=-3.2 player_yaw=0 player_pitch=-0.05" VIBE_TEST_GROUND=1
+rmdir "$R" 2>/dev/null; trap - EXIT
 ls $B/*.pgc > /dev/null 2>&1 || { echo "no profile was written ($B/*.pgc) - did the game start?"; exit 1; }
 
 echo "[3/3] optimised ship build"
