@@ -1720,6 +1720,12 @@ struct World::Impl {
         // (the commuters' cars on the course: followed and passed as this world's own)
         if (commute) { std::vector<Commute::OnCourse> oc; commute->on_course(oc); for (const auto& t : oc) things.push_back({ t.s, t.goff, t.v, t.hl, t.hw, t.key, false }); }
     }
+    // THE PASSAGE round what stands at `s` on the course: may this car set out now (npc/traffic_centre.h TcPassages)?
+    bool pass_ask(const Agent& c, const Thing& t) {
+        glm::vec3 q; glm::vec2 d;
+        if (!road.at(wrap_s(t.s), q, d)) return true;
+        return planner.passages().ask(glm::vec2(q.x, q.z), d * float(c.dir), vs_key_of(c), tc_both(t.goff * float(c.dir), std::max(t.hw, t.hl)));
+    }
     // What one of the things is to this car: metres ahead of it (centre to centre; behind: < 0),
     // metres right of the centre line and speed, both the way this car drives.
     struct Rel { float gc, lat, v, gap; };
@@ -2589,7 +2595,7 @@ struct World::Impl {
             c.round_cool = std::max(0.0f, c.round_cool - dt);
             const bool at_forgood = may && me_v < 0.3f && lead && lead->forgood && lead_r.gap < 25.0f;
             c.round_t = at_forgood ? c.round_t + dt : 0.0f;
-            if (space && !kNoPlan && at_forgood && c.round_t > 3.0f && c.round_cool <= 0.0f) {
+            if (space && !kNoPlan && at_forgood && c.round_t > 3.0f && c.round_cool <= 0.0f && pass_ask(c, *lead)) {
                 c.round_on = true; c.round_st = 0; c.round_fail = 0; c.man_look = 0.0f; c.ov = 0;
                 c.round_key = lead->key; c.round_at_s = lead->s;
                 c.round_s = wrap_s(c.s + (lead_r.gc + lead->hl + kCarHalfL + 6.0f) * float(c.dir));
@@ -2893,9 +2899,11 @@ struct World::Impl {
             // (turning round in the road: three moves within the asphalt - TURNING ROUND IN THE ROAD)
             if (c.round_on) {                                      // (THE WAY ROUND WHAT STANDS FOR GOOD, AS A PLAN)
                 const int r = c.turning ? 0 : round_planned(c, dt);
+                if (r == 1) planner.passages().hold(vs_key_of(c));
                 if (r == 1) { c.pos.y = lp.y; c.pose = Pose::Drive; break; }
                 if (c.man.on) { planner.show(vs_key_of(c), nullptr); c.man.end(); }
                 if (c.man_ticket) { planner.cancel(c.man_ticket); c.man_ticket = 0; }
+                if (r == 0) planner.passages().yield(vs_key_of(c));
                 if (r == 0 && !c.turning && c.round_key >= 0) {
                     bool have = false;
                     const int me_i = int(&c - agents.data());
@@ -3925,7 +3933,9 @@ void World::set_space(VehicleSpace* space) {
 
 bool World::push_car(int id, glm::vec3 dv, float spin) {
     Impl& w = *d_;
-    if (w.is_replica || id < 0 || size_t(id) >= w.agents.size()) return false;
+    if (w.is_replica || id < 0) return false;
+    if (id >= kMaxAgents) return w.commute ? w.commute->push(id - kMaxAgents, dv, spin) : false;      // (a commuter's car: views from kMaxAgents on)
+    if (size_t(id) >= w.agents.size()) return false;
     Agent& c = w.agents[size_t(id)];
     if (c.kind != Kind::Car || c.gone > 0.0f || !std::isfinite(dv.x + dv.z + spin)) return false;
     glm::vec2 d(dv.x, dv.z);

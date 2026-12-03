@@ -82,6 +82,12 @@ public:
 
     // Shot: k is a view number from base (even: a car - its driver; odd: the person).
     bool kill(int k);
+    // STRUCK (round 6; World::push_car for a commuter's car): a blow from the crash solver - `dv` the speed it gives
+    // the car (m/s, world), `spin` rad/s. A car on the road slides and turns with it (never into anything: the
+    // guard), its driver stands on the brake and stays a few seconds, then drives on - through the planner, back
+    // onto its route from wherever it was left. A blow of 16 m/s or more: it is a wreck where it stops.
+    bool push(int k, glm::vec3 dv, float spin);
+    int  pushed() const;
     // Taken by a player (k: the car's view number from base, even): one that stands or barely rolls
     // (kTakeSpeed) leaves the commuters' world, its driver runs off (commute.cpp "TAKEN BY A PLAYER").
     bool can_take(int k) const;

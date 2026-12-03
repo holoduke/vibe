@@ -104,6 +104,7 @@ Drive make_drive(const std::vector<glm::vec3>& raw, float cap, bool reverse, con
 }
 
 struct Amb {
+    float cl_look = 0.0f; bool cl_ahead = false;     // (a closed lane further on its drive, not on a call: drive_step)
     Medic::Phase phase = Medic::Phase::Ready;
     int       bay = 0;
     glm::vec3 pos{0.0f};
@@ -518,6 +519,21 @@ struct Medic::Impl {
         if (plan_step(A)) return;
         float vmax = D.limit(D.at + std::max(A.speed, 0.0f) * 0.5f);
         const float v0 = std::abs(A.speed);
+        // (round 6: NOT ON A CALL it reads the one list of closed lanes - VehicleSpace::closures - as everybody: a lane
+        //  closed 40-250 m on its drive, it stops there in good time and waits for the road to open, instead of driving
+        //  up to the queue. With its siren on it drives up to whatever it is.)
+        if (space && !D.reverse && !unit_of(A).siren) {
+            if ((A.cl_look -= kDt) <= 0.0f) {
+                A.cl_look = 0.5f; A.cl_ahead = false;
+                if (!space->closures().empty() && !in_plot(A.pos))
+                    for (float x = D.at + 40.0f; x < std::min(D.at + 250.0f, D.length() - 2.0f); x += 4.0f) {
+                        const glm::vec3 p = D.point(x), q = D.point(x + 2.0f);
+                        const glm::vec2 d = xz(q) - xz(p);
+                        if (glm::dot(d, d) > 1e-4f && space->closed_at(xz(p), glm::normalize(d))) { A.cl_ahead = true; break; }
+                    }
+            }
+            if (A.cl_ahead) vmax = 0.0f;
+        } else A.cl_ahead = false;
         bool follows = false;
         if (space) {
             const VBox me = box_of(A);

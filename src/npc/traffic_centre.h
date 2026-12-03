@@ -23,6 +23,7 @@
 #pragma once
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -57,6 +58,89 @@ struct TcJunction {
     int   box = 0;             // vehicles in the middle
     int   n_green = 0, n_siren = 0, n_box = 0, n_long = 0;      // since the last report: greens given, measures taken
     const char* why = "start";
+};
+
+// THE PASSAGE AT A BLOCKAGE (2026-12-03, round 6; traced with VIBE_DUMP_PLAN: at a crater the one strip beside the
+// hole was entered from both ends at once - two cars nose to nose in it, both gave their plans up, and every search
+// of the queues behind them ran out of nodes against the car that stood in the strip. 42 of 74 searches failed.)
+// A small contraflow controller per place where something stands for good and vehicles drive round it over the
+// other side's ground. ONE direction holds the passage: its vehicles are let in one after the other (ask), each
+// keeps its place in it while it drives its way round (hold, every step); the other direction waits where it
+// stands. The turn ends when kRun vehicles went in or kTurn seconds passed AND the other side waits - then nobody
+// new is let in, and when the last one is out (its hold not renewed for kOut seconds; one that was let in and has not set out yet - its way is being searched - keeps its place kAsked seconds) the other direction has it.
+// Nobody waits on the other side: the direction keeps it. Any system: the vehicle's key and the way it drives.
+// It only decides who may set out; the ways are the planner's (npc/manoeuvre.h), which carries the one instance.
+// Does a thing whose middle lies `off` metres right of the road's centre line (as the asker drives) and is `hw` wide
+// each way take more than 1.5 m of the asker's lane AND of the other one (lanes 3.8 m)?
+inline bool tc_both(float off, float hw) {
+    const float lo = off - hw, hi = off + hw;
+    const float mine = std::min(hi, 3.8f) - std::max(lo, 0.0f), other = std::min(hi, 0.0f) - std::max(lo, -3.8f);
+    return mine > 1.5f && other > 1.5f;
+}
+
+class TcPassages {
+   public:
+    static constexpr int   kRun = 5;
+    static constexpr float kTurn = 40.0f, kOut = 2.5f, kAsked = 6.0f, kWaits = 3.0f, kMoveUp = 12.0f, kNear = 30.0f;
+    // May this vehicle set out round what stands at `p` now? Asked by the head of each queue as long as it stands
+    // there (that is how the other side is known to wait).
+    // `both`: what stands there takes ground of BOTH directions' lanes (tc_both). A thing in one lane only is no
+    // passage: the other direction drives by in its own lane, and whoever goes round it over that lane sets out in
+    // a gap as ever - nobody is held (traced in a test: a hole 0.3 m into the other lane made a contraflow of a
+    // ring road, and the ring stood).
+    bool ask(glm::vec2 p, glm::vec2 dir, uint32_t key, bool both = true) {
+        Place& P = at(p, dir);
+        const int d = glm::dot(dir, P.ax) >= 0.0f ? 0 : 1;
+        P.wait[d] = 0.0f; P.idle = 0.0f;
+        if (both) P.both = true;
+        if (!P.both) return true;
+        if (P.holder < 0) { P.holder = d; P.held = 0.0f; P.run = 0; ++switches_; }
+        const bool closing = P.wait[1 - d] < kWaits && (P.run >= kRun || P.held > kTurn);
+        In* mine = nullptr;
+        for (In& i : P.in) if (i.key == key) mine = &i;
+        if (P.holder != d || (closing && !(mine && mine->driving))) {
+            if (mine && !mine->driving) P.in.erase(P.in.begin() + (mine - P.in.data()));
+            ++refused_;
+            return false;
+        }
+        if (mine) mine->age = 0.0f; else { P.in.push_back({ key, 0.0f, false }); ++P.run; ++granted_; }
+        return true;
+    }
+    // (the direction that holds it is given kMoveUp seconds without anybody asking before the other side gets it: the
+    //  next car of the queue has to move up to the hole first - seen in the game: one car a turn, a car every 100 s)
+    // It was let in and found NO way: its direction gives the turn up at once (the other side may have one) -
+    // instead of holding the passage for the rest of its turn.
+    void yield(uint32_t key) {
+        for (Place& P : places_) for (size_t i = P.in.size(); i-- > 0;) if (P.in[i].key == key && !P.in[i].driving) { P.in.erase(P.in.begin() + long(i)); P.run = kRun; P.held = kTurn + 1.0f; }
+    }
+    // It drives its way round now: every step, until it is back in its lane.
+    void hold(uint32_t key) { for (Place& P : places_) for (In& i : P.in) if (i.key == key) { i.age = 0.0f; i.driving = true; } }
+    void tick(float dt) {
+        for (size_t k = places_.size(); k-- > 0;) {
+            Place& P = places_[k];
+            P.held += dt; P.idle += dt; P.wait[0] += dt; P.wait[1] += dt;
+            for (size_t i = P.in.size(); i-- > 0;) { P.in[i].age += dt; if (P.in[i].age > (P.in[i].driving ? kOut : kAsked)) P.in.erase(P.in.begin() + long(i)); }
+            if (P.in.empty() && P.holder >= 0 && P.wait[1 - P.holder] < kWaits && (P.wait[P.holder] >= kMoveUp || P.run >= kRun || P.held > kTurn)) { P.holder = 1 - P.holder; P.held = 0.0f; P.run = 0; ++switches_; }
+            if (P.idle > 120.0f) places_.erase(places_.begin() + long(k));
+        }
+    }
+    int places() const { return int(places_.size()); }
+    int inside(glm::vec2 p) const { for (const Place& P : places_) if (glm::distance(P.p, p) < kNear) return int(P.in.size()); return 0; }
+    int holder(glm::vec2 p) const { for (const Place& P : places_) if (glm::distance(P.p, p) < kNear) return P.holder; return -1; }
+    int granted() const { return granted_; }
+    int refused() const { return refused_; }
+    int switches() const { return switches_; }
+
+   private:
+    struct In { uint32_t key; float age; bool driving; };
+    struct Place { bool both = false; glm::vec2 p{0.0f}, ax{0.0f, 1.0f}; int holder = -1, run = 0; float held = 0.0f, idle = 0.0f, wait[2] = { 1e9f, 1e9f }; std::vector<In> in; };
+    Place& at(glm::vec2 p, glm::vec2 dir) {
+        for (Place& P : places_) if (glm::distance(P.p, p) < kNear) return P;
+        Place P; P.p = p; P.ax = dir; places_.push_back(P);
+        return places_.back();
+    }
+    std::vector<Place> places_;
+    int granted_ = 0, refused_ = 0, switches_ = 0;
 };
 
 class TrafficCentre {

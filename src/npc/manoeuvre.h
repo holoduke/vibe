@@ -47,6 +47,8 @@
 
 #include <glm/glm.hpp>
 
+#include "npc/traffic_centre.h"
+
 namespace vibe::npc {
 
 class VehicleSpace;
@@ -230,6 +232,10 @@ public:
     void set_land(const PlanLand& land) { land_ = land; }
     const PlanLand& land() const { return land_; }
     bool driving(uint32_t vehicle) const { return shown_.count(vehicle) != 0; }
+    // THE PASSAGES AT BLOCKAGES (npc/traffic_centre.h TcPassages): who may set out round what stands, in turn - the one
+    // instance every system asks (the planner is the one thing they all have). Ticked with the planner.
+    TcPassages& passages() { return pass_; }
+    const TcPassages& passages() const { return pass_; }
     // SOMEBODY GOT ROUND HERE (round 5): every system that drives a way round something to its end says so; a road
     // is not closed - by anybody - where somebody got round in the last minute (ticks since: 1<<30 when nobody did).
     void note_round(glm::vec2 at) { rounds_.push_back({ at, now_ }); if (rounds_.size() > 64) rounds_.erase(rounds_.begin()); }
@@ -246,6 +252,7 @@ private:
     std::unordered_map<uint32_t, std::shared_ptr<const Plan>> shown_;
     VehicleSpace* space_ = nullptr;
     PlanLand land_;
+    TcPassages pass_;
     struct Round { glm::vec2 p; int tick; };
     std::vector<Round> rounds_; int now_ = 0;
     std::unordered_map<uint32_t, int> claims_;      // (vehicle -> ticks its bar has stood)

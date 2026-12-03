@@ -1543,3 +1543,53 @@ TEST_CASE("server: a crater that takes the whole road - the road is closed in ev
     REQUIRE(nearest < 6.0f);                                         // somebody drove over the place again
     REQUIRE(w.sane());
 }
+
+TEST_CASE("npc: a commuter's car struck by a crash is pushed aside and turned, its driver stops, then it finds its way on", "[npc][commute][push]") {
+    npc::VehicleSpace space;
+    npc::World w;
+    w.set_space(&space);
+    commute_world(w, 12);
+    // one that drives on the course
+    int id = -1;
+    for (float t = 0.0f; t < 600.0f && id < 0; t += 0.05f) {
+        w.update(0.05f);
+        const std::vector<npc::View>& v = w.state();
+        for (size_t i = size_t(npc::kMaxAgents); i < v.size(); i += 2) if (v[i].kind == npc::Kind::Car && !v[i].hidden && v[i].speed > 12.0f) { id = int(i); break; }
+    }
+    REQUIRE(id >= npc::kMaxAgents);
+    const npc::View before = w.state()[size_t(id)];
+    const glm::vec2 f(std::sin(before.yaw), -std::cos(before.yaw)), side(-f.y, f.x);
+    REQUIRE_FALSE(w.push_car(id + 1, glm::vec3(side.x, 0.0f, side.y) * 4.0f, 0.5f));      // (the person's number: not a car)
+    REQUIRE(w.push_car(id, glm::vec3(-side.x, 0.0f, -side.y) * 4.0f, 1.2f));                // (a blow from its right: 4 m/s to the left, and a turn)
+    float most_side = 0.0f, most_turn = 0.0f, least_v = 1e9f; bool stood = false;
+    for (float t = 0.0f; t < 4.0f; t += 0.05f) {
+        w.update(0.05f);
+        const npc::View& n = w.state()[size_t(id)];
+        most_side = std::max(most_side, std::abs(glm::dot(glm::vec2(n.pos.x - before.pos.x, n.pos.z - before.pos.z), side)));
+        most_turn = std::max(most_turn, std::abs(std::remainder(n.yaw - before.yaw, 6.2831853f)));
+        least_v = std::min(least_v, std::abs(n.speed));
+        if (std::abs(n.speed) < 0.05f) stood = true;
+    }
+    INFO("pushed " << most_side << " m aside, turned " << most_turn << " rad, slowest " << least_v << " m/s");
+    REQUIRE(most_side > 0.5f);
+    REQUIRE(most_turn > 0.1f);
+    REQUIRE(stood);                                          // its driver stood on the brake
+    // ... and later it drives again
+    const glm::vec3 where = w.state()[size_t(id)].pos;
+    float went = 0.0f;
+    std::string log;
+    for (float t = 0.0f; t < 120.0f; t += 0.05f) { w.update(0.05f); log += w.commute_log(); const npc::View& n = w.state()[size_t(id)]; if (!n.hidden) went = std::max(went, glm::distance(n.pos, where)); }
+    INFO(log.substr(0, 3000));
+    REQUIRE(log.find("was struck") != std::string::npos);
+    REQUIRE(went > 30.0f);
+    REQUIRE(w.sane());
+    // a blow of 20 m/s: a wreck where it stops
+    int id2 = -1;
+    { const std::vector<npc::View>& v = w.state(); for (size_t i = size_t(npc::kMaxAgents); i < v.size(); i += 2) if (int(i) != id && v[i].kind == npc::Kind::Car && !v[i].hidden && v[i].speed > 8.0f) { id2 = int(i); break; } }
+    if (id2 >= 0) {
+        const npc::View b2 = w.state()[size_t(id2)];
+        REQUIRE(w.push_car(id2, glm::vec3(std::cos(b2.yaw), 0.0f, std::sin(b2.yaw)) * 20.0f, 0.0f));
+        for (float t = 0.0f; t < 30.0f; t += 0.05f) w.update(0.05f);
+        REQUIRE(std::abs(w.state()[size_t(id2)].speed) < 0.05f);
+    }
+}

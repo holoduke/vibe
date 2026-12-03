@@ -4007,6 +4007,28 @@ Closes what the bomb / security / hit-physics rounds of the same day left open. 
   0 strikes. Open: the small crater's queue (both directions need the one strip beside the hole and nothing makes
   them take turns - not proven); reopening seen in tests only (no hook removes a crater in the game); ambulances
   not on a call do not read the list; three cars were left on the verge beside the big crater.
+- **The passage at a blockage, commuters struck as bodies (2026-12-03, round 6; `npc/traffic_centre.h` `TcPassages`
+  + `tc_both`, carried by the planner: `Manoeuvre::passages()`; `Commute::push`).** PROVEN FIRST (`VIBE_DUMP_PLAN=<n>`
+  now dumps twelve squares after the first n with the ticket, the car C, the goal G and what stands in the space -
+  t traffic, c commuter, q lorry, B bar, p on foot, H hole): at the small crater the hole and its rim take the whole
+  road, the only strip is the east verge, and a northbound and a southbound commuter stood nose to nose IN it
+  (both "gives its plan up: something stands on it now" in the same tick); every search of the queue behind ran out
+  of its 16000 nodes against the car standing in the strip. So: ONE direction holds the passage (`ask`: let in one
+  after the other; `hold` every step while it drives its way round; the other side waits where it stands); the turn
+  ends after 5 vehicles or 40 s when the other side waits, the other direction has it when the last one is out;
+  the holder is given 12 s for its next car to move up; one that finds no way gives the turn up at once (`yield`).
+  Only where the thing takes more than 1.5 m of BOTH directions' lanes (`tc_both`) - a hole in one lane is no
+  contraflow (a ring road stood still in a test). Commuters and highway traffic ask; lorries do not yet.
+  A BUSY PASSAGE: more than 8 commuters standing at it - its lanes are closed to NEW trips only (`Block::soft`: they
+  route another way or wait at their bay; nobody turns round for it), free again at 3. STRUCK: `World::push_car`
+  with a commuter's view number goes to `Commute::push` - the car slides and turns (the guard as ever), its driver
+  stays on the brake 2-7 s, then asks the planner for a way back onto its route; 16 m/s or more: a wreck. No hazard
+  lights (the view has no such flag). Ambulances not on a call stop 40-250 m before a closed lane. Measured in the
+  game (own build folder, 4x, 9000 frames, `build/trshot/ai_t1.log`, `ai_t2.log`): small crater - 36 went round,
+  6 turned back, 3 plans given up, 0 strikes, queue 13-31 (18 at the end; the target of under 10 is NOT reached -
+  about two cars a minute get through, why so few is not traced yet); big crater - queue 13 falling to 0-6, 18 went
+  round over the field, 38 turned back, 2 strikes (one highway car at 19 m/s at (1683, 768), not on a plan - the
+  people rule did not slow it, cause not found).
 
 ## The launch site's ground equipment, the apron's rim, brushed metal (2026-12-03)
 

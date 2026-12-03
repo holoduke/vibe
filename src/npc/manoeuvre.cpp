@@ -514,6 +514,7 @@ void Manoeuvre::cancel(int ticket) {
 void Manoeuvre::tick() {
     grids_left_ = grids_tick_;
     ++now_;
+    pass_.tick(0.1f);                                 // (a tick is a step of the world: npc.h kStep)
     for (auto it = proven_.begin(); it != proven_.end();) { if (++it->second.age > 1200) it = proven_.erase(it); else ++it; }
     for (auto it = none_.begin(); it != none_.end();) { if (--it->second <= 0) it = none_.erase(it); else ++it; }
     for (auto it = claims_.begin(); it != claims_.end();) {

@@ -516,3 +516,55 @@ TEST_CASE("closed lanes are one list for every system, by place and by the way t
     REQUIRE(m.since_round(glm::vec2(0.0f), 50.0f) == 10);
     REQUIRE(m.since_round(glm::vec2(500.0f, 0.0f), 50.0f) > 100000);
 }
+
+TEST_CASE("the passage at a blockage: one direction at a time, the other waits until the last one is out, turns change when both wait", "[plan][passage]") {
+    npc::TcPassages ps;
+    const glm::vec2 hole(100.0f, 50.0f), north(0.0f, -1.0f), south(0.0f, 1.0f);
+    // the first to ask has it; one from the other side is refused while the first is in
+    REQUIRE(ps.ask(hole, south, 1u));
+    REQUIRE_FALSE(ps.ask(hole + glm::vec2(2.0f, 3.0f), north, 101u));       // (the same place, told a little differently)
+    REQUIRE(ps.places() == 1);
+    // it drives: its place is kept as long as it holds; the other side keeps asking, and keeps being refused
+    for (int i = 0; i < 100; ++i) { ps.hold(1u); ps.tick(0.1f); if (i % 5 == 0) REQUIRE_FALSE(ps.ask(hole, north, 101u)); }
+    REQUIRE(ps.inside(hole) == 1);
+    // more of the first direction go in behind it - five in a turn, then nobody new while the other side waits
+    int let_in = 1;
+    for (uint32_t k = 2; k <= 9; ++k) { ps.ask(hole, north, 101u); if (ps.ask(hole, south, k)) { ++let_in; ps.hold(k); } }
+    REQUIRE(let_in == npc::TcPassages::kRun);
+    // nobody from the other side yet: those inside are still driving
+    for (int i = 0; i < 30; ++i) { for (uint32_t k = 1; k <= 9; ++k) ps.hold(k); ps.tick(0.1f); REQUIRE_FALSE(ps.ask(hole, north, 101u)); }
+    // they are out (no hold any more): after a moment the other direction has the passage, and the first waits
+    bool turned = false;
+    for (int i = 0; i < 60 && !turned; ++i) { ps.tick(0.1f); ps.ask(hole, south, 10u); turned = ps.ask(hole, north, 101u); }
+    REQUIRE(turned);
+    REQUIRE_FALSE(ps.ask(hole, south, 10u));
+    // one that was let in but whose way was never found does not hold the passage for good
+    for (int i = 0; i < 160; ++i) { ps.tick(0.1f); ps.ask(hole, south, 10u); }
+    REQUIRE(ps.ask(hole, south, 10u));
+    // one that found no way gives the turn up at once
+    REQUIRE_FALSE(ps.ask(hole, north, 101u));
+    ps.yield(10u);
+    bool back = false;
+    for (int i = 0; i < 10 && !back; ++i) { ps.tick(0.1f); back = ps.ask(hole, north, 101u); }
+    REQUIRE(back);
+    // nobody waits on the other side: the direction keeps it, as many as come
+    npc::TcPassages one;
+    for (uint32_t k = 1; k <= 20; ++k) { REQUIRE(one.ask(hole, south, k)); for (int i = 0; i < 40; ++i) { one.hold(k); one.tick(0.1f); } for (int i = 0; i < 40; ++i) one.tick(0.1f); }
+    // forgotten when nobody has asked for two minutes
+    for (int i = 0; i < 1300; ++i) one.tick(0.1f);
+    REQUIRE(one.places() == 0);
+}
+
+TEST_CASE("the passage: a thing in one lane only holds nobody; one over both lanes does", "[plan][passage]") {
+    REQUIRE_FALSE(npc::tc_both(1.9f, 2.2f));     // a hole in my lane, 0.3 m over the line
+    REQUIRE_FALSE(npc::tc_both(-1.9f, 2.2f));    // ... seen from the other side
+    REQUIRE(npc::tc_both(0.0f, 2.3f));           // a crater on the centre line
+    REQUIRE(npc::tc_both(1.0f, 5.0f));           // the whole road
+    npc::TcPassages ps;
+    const glm::vec2 hole(0.0f), a(0.0f, 1.0f), b(0.0f, -1.0f);
+    REQUIRE(ps.ask(hole, a, 1u, false));
+    REQUIRE(ps.ask(hole, b, 2u, false));         // both go: no contraflow
+    REQUIRE(ps.ask(hole, a, 3u, true));          // somebody finds it takes both lanes: from now on it is one
+    ps.hold(3u);
+    REQUIRE_FALSE(ps.ask(hole, b, 2u, false));
+}
