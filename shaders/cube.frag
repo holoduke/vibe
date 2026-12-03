@@ -300,6 +300,7 @@ layout(push_constant) uniform PC {
 #include "interior_window.glsl"   // the room behind a window, by arithmetic (the tower's panes)
 #include "people.glsl"         // skinned characters: regions, the look block, skin / hair materials (people_surface; the skinned branch of cube_main_surfaces.glsl)
 #include "shark_skin.glsl"     // the shark's skin (normal index -17; vk_engine/sharks.cpp)
+#include "metal_finish.glsl"   // brushed steel, a vessel's jacket and paint (texture index -21 .. -25), the launch apron's soot
 // (set by the surface branches for the paste below: the material's own height 0..1 where it
 //  knows one (-1: taken from the colour), a rock (its ground line, metres))
 float g_gp_h = -1.0;
@@ -1162,7 +1163,10 @@ void main() {
             float crack = (1.0 - smoothstep(0.0, 0.0035, abs(cn - 0.5))) * tired;
             m *= 1.0 - 0.4 * crack;
             albedo *= m * mix(vec3(1.0, 0.99, 0.96), vec3(1.0), big);
+            albedo = mf_pad_marks(albedo, vWorldPos);      // (soot round the launch mount, tyre marks: metal_finish.glsl)
         }
+        // (brushed steel, a vessel's jacket and paint - texture index -21 .. -25: metal_finish.glsl)
+        if (is_mesh_draw && mf_any(albedo_idx_raw) && g_people_mat <= 0) mf_surface(albedo_idx_raw, vWorldPos, vUv, N, albedo);
         float rain_pool = 0.0, rain_wet = 0.0;
         if (!is_terrain_pre && !is_mesh_draw && albedo_idx_raw == 5 && N.y > 0.85 && max(scene_wet(), scene.weather.z) > 0.02) {
             rain_wet = scene_wet();
@@ -1278,6 +1282,11 @@ void main() {
             rmf.x = float(cc_code * 32 + fl_code) / 1023.0;
         }
         outGBuffer1 = vec4(octa_encode(N), is_terrain_pre ? terrain_pom_vis : rmf.x, gbuf_flags(is_foliage_px, rmf.y));
+        // (BRUSHED METAL: material 15, the brush's direction in .b - metal_finish.glsl)
+        if (is_mesh_draw && mf_brushed(albedo_idx_raw) && g_people_mat <= 0 && vEmissive.a < 0.5 && dot(g_mf_T, g_mf_T) > 0.5) {
+            outGBuffer0.a = 15.0 / 255.0;
+            outGBuffer1 = mf_gbuf1(outGBuffer1.xy, outGBuffer1.a);
+        }
         if (g_people_mat > 0) outGBuffer1 = people_gbuf1(N, outGBuffer1);     // (hair's direction / the eye's occlusion in .b: people_gbuf.glsl)
         return;
     }

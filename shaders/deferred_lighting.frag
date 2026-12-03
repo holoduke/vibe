@@ -555,6 +555,7 @@ float spec_occlusion(float NoV, float ao, float r) {
     return clamp(pow(NoV + ao, exp2(-16.0 * r - 1.0)) - 1.0 + ao, 0.0, 1.0);
 }
 #include "people_light.glsl"   // people close up: hair strands, cloth sheen (and people_gbuf.glsl: what gbuffer1.b holds for them)
+#include "metal_finish_light.glsl"   // brushed metal (material 15): the anisotropic lobe about the brush's direction
 
 // Distance-LOD sample reducer — same as cube.frag's lod_samples. Close
 // pixels get the full requested count; far pixels collapse toward 1.
@@ -662,6 +663,7 @@ void dl_main() {
     float eye_ao = 1.0;
     if (material_id == 9)  { hair_T = people_tangent_decode(N, g1.b); roughness = kPeopleHairRough; }
     if (material_id == 10) { eye_ao = g1.b; roughness = kPeopleCorneaRough; }
+    if (material_id == 15) roughness = bm_setup(N, g1.b);      // (brushed metal: metal_finish_light.glsl)
     // CAR PAINT (2026-12-01; cube.frag writes it, jeep.cpp picks the finish): two layers. On top a clear coat
     // (F0 0.04, roughness cc_r - 0.06 clean, lower wet, higher dusty or scratched; its strength cc_k falls as it
     // roughens), which takes the single reflection ray below (sharp mirror of the sky, the buildings, the other
@@ -769,7 +771,7 @@ void dl_main() {
     // alpha=1/255 for some interpolated cases), and the lighting block
     // multiplies by zero albedo and emits true black. Treat near-zero
     // albedo as "no real gbuffer write here" and pass scene_color.
-    if ((material_id >= 5 && material_id != 9 && material_id != 10 && material_id != 11 && material_id != 12 && material_id != 13 && material_id != 14) || material_id == 0 ||          // (9 hair, 10 an eye, 11 cloth: lit here - people.glsl; 12, 13 car paint; 14 a road sign's face)
+    if ((material_id >= 5 && material_id != 9 && material_id != 10 && material_id != 11 && material_id != 12 && material_id != 13 && material_id != 14 && material_id != 15) || material_id == 0 ||          // (9 hair, 10 an eye, 11 cloth: lit here - people.glsl; 12, 13 car paint; 14 a road sign's face)
         dot(g0.rgb, vec3(1.0)) < 1e-4) {
         // alpha 0 = geometry: carries exact sky COVERAGE through DLSS
         // (sky pixels keep 1, FX multiply it down to transmittance).
@@ -2081,6 +2083,7 @@ void dl_main() {
             vec3 tup = abs(N.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0);
             vec3 tx  = normalize(cross(tup, N)), ty = cross(N, tx);
             vec3 Hs  = normalize(tx * (sth * cos(ph)) + ty * (sth * sin(ph)) + N * cth);
+            if (material_id == 15) Hs = bm_sample_h(N, u1, ph);      // (brushed metal: its own lobe)
             vec3 rd  = reflect(-Vv, Hs);
             if (dot(rd, N) > 0.01) {
                 vec3 ro = wp_safe + N * 0.03;
@@ -2118,6 +2121,7 @@ void dl_main() {
                     }
                 }
                 float so_rt = spec_occlusion(NoV, ao_floored, rr_r);
+                if (material_id == 15) refl *= mix(sky_factor, 1.0, 0.2);      // (brushed metal under a roof: what it mirrors there is lit by the room's lamps, not by the sky - the lamp loop adds that)
                 env = mix(env, refl, rt_w);
                 so  = mix(so, so_rt, rt_w);
                 spec_ambient = env * F_env * ms_comp * so;
@@ -2203,6 +2207,7 @@ void dl_main() {
         // Engine convention: diffuse = albedo * E * N.L (the 1/pi folded
         // into E), so the specular BRDF is scaled by pi to match.
         vec3 spec = d_ggx(NoH, a_r) * v_smith_ggx_correlated(NoV, max(ndl, 1e-4), a_r) * F * ms_comp * kPI;
+        if (material_id == 15) spec = bm_d(N, H, NoH, a_r) * v_smith_ggx_correlated(NoV, max(ndl, 1e-4), a_r) * F * ms_comp * kPI;
         sun_term = (diff_albedo * (1.0 - F) + spec) * sun_rad;
         // (car paint: the coat's tight highlight - its lobe no narrower than the sun's disc, 0.27 degrees - over
         //  the paint, which gets what the coat lets through; metallic flakes that face the sun's mirror glint)
@@ -2482,6 +2487,10 @@ void dl_main() {
             // (people: cloth's sheen and the hair's strand lobes under lamps too - people_light.glsl)
             if (material_id == 11) sl = people_cloth_spec(N, Vv, lsp, diff_albedo, roughness) * kPI;
             if (material_id == 9)  sl = people_hair_spec(hair_T, Vv, lsp, diff_albedo, roughness) * kPI / max(pndl, 0.05);
+            // (brushed metal: the lamp's highlight drawn out across the brush; and a share of the lamp's light as what the
+            //  room round it throws back - a reflection ray's hit is lit by the sun and the sky alone, so steel in a lit
+            //  room mirrored a dark one)
+            if (material_id == 15) sl = bm_d(N, Hl, clamp(dot(N, Hl), 0.0, 1.0), a_r) * lnorm * v_smith_ggx_correlated(NoV, pndl, a_r) * Fl * ms_comp * kPI + F0 * 0.50;
             float lamp_pv = 1.0;
             int slot = int(floor(Lr.info.y + 0.5));
             if (slot >= 0 && slot < 24) LAMP_PLANT_VIS(u_clutter_shadow, world_pos + N * 0.03, slot, lamp_pv)

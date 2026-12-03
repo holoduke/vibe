@@ -119,3 +119,26 @@ TEST_CASE("mesh_lod: levels prepared beforehand are taken once, by the same arra
     const MeshLods again = build_mesh_lods_cached(v.data(), v.size(), idx.data(), idx.size());
     REQUIRE(again.levels == made.levels);
 }
+
+// Fine detail (LevelMesh::show_m - e.g. the launch site's bolts, labels and gratings,
+// tools/rocket/pad_kit.py zones d<metres>_*): not drawn beyond its distance, whatever its size.
+#include "engine/vk_engine/part_lod.h"
+namespace {
+struct ShowPart { glm::vec3 bmin{0.0f}, bmax{1.0f}; glm::vec4 emissive{0.0f}; float show_m = 0.0f; };
+}
+TEST_CASE("a part marked as fine detail is cut beyond its distance", "[mesh_lod][show]") {
+    ShowPart p;
+    p.bmin = glm::vec3(-4.0f, 0.0f, -4.0f); p.bmax = glm::vec3(4.0f, 2.0f, 4.0f);
+    // no mark: only the far small-object rule (beyond 1024 m)
+    CHECK_FALSE(vibe::part_far_cut(p, glm::vec3(300.0f, 1.0f, 0.0f)));
+    p.show_m = 70.0f;
+    CHECK_FALSE(vibe::part_far_cut(p, glm::vec3(0.0f, 1.0f, 0.0f)));        // inside its box
+    CHECK_FALSE(vibe::part_far_cut(p, glm::vec3(60.0f, 1.0f, 0.0f)));       // 56 m from the box
+    CHECK(vibe::part_far_cut(p, glm::vec3(80.0f, 1.0f, 0.0f)));             // 76 m from the box
+    // the distance is to the box, not to its middle: a long part seen from its end stays
+    p.bmax.x = 200.0f;
+    CHECK_FALSE(vibe::part_far_cut(p, glm::vec3(260.0f, 1.0f, 0.0f)));
+    // a lamp is never cut
+    p.bmax.x = 4.0f; p.emissive.a = 1.0f;
+    CHECK_FALSE(vibe::part_far_cut(p, glm::vec3(500.0f, 1.0f, 0.0f)));
+}

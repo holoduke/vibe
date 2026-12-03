@@ -540,6 +540,8 @@ vec2 surface_rough_metal(int tex_idx, bool foliage, bool mesh_draw) {
     if (tex_idx == -15) return vec2(0.34, 0.0);
     if (tex_idx == -14) return vec2(0.58, 0.0);
     if (tex_idx == -5) return vec2(0.66, 1.0);               // galvanised steel (the road's guard rail): dull, no mirror of the sun
+    if (tex_idx <= -21 && tex_idx >= -24) return vec2(0.28, 1.0);      // brushed steel, a vessel's jacket (metal_finish.glsl: material 15 where deferred lighting draws them)
+    if (tex_idx == -25) return vec2(0.24, 0.0);              // a vessel's glossy paint
     if (mesh_draw && tex_idx < 0) return vec2(0.62, 0.0);    // painted vehicles / jets
     switch (tex_idx) {
         case 0:  return vec2(0.88, 0.0);   // Ground054

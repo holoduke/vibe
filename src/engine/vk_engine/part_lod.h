@@ -67,11 +67,13 @@ int part_lod_pick(const Part& g, const glm::vec3& eye, float px_m, float half_h)
 
 // The far small-object cut (the reference game's mass placement): beyond 1024 m a part whose
 // half-extent sum is under saturate((d - 1024) / 1024) x 2 m is not drawn; lamps kept. (The GPU cull
-// has the same test: mesh_part_cull.comp.)
+// has the same test: mesh_part_cull.comp.) And a part marked as fine detail (show_m, e.g. the launch
+// site's bolts, labels, gratings: tools/rocket/pad_kit.py) is not drawn beyond its distance.
 template <class Part>
 bool part_far_cut(const Part& g, const glm::vec3& eye) {
     if (g.emissive.a > 0.0f) return false;
     const float d = glm::distance(eye, glm::clamp(eye, g.bmin, g.bmax));
+    if (g.show_m > 0.0f && d > g.show_m) return true;      // (fine detail: LevelMesh::show_m)
     if (d <= 1024.0f) return false;
     const glm::vec3 e = 0.5f * (g.bmax - g.bmin);
     return e.x + e.y + e.z < (std::clamp)((d - 1024.0f) / 1024.0f, 0.0f, 1.0f) * 2.0f;

@@ -109,6 +109,7 @@ VulkanEngine::CastleMeshGpu VulkanEngine::make_mesh_part(const game::LevelMesh& 
         }
         g.emissive = glm::vec4(lm.emissive, lm.full_emissive ? (lm.lit_by_day ? 2.0f : 1.0f) : 0.0f);      // (.a 2: as bright by day)
         g.point_lamp = lm.point_lamp;
+        g.show_m = lm.show_m;
         return g;
     }
 }

@@ -119,6 +119,17 @@ const Mat kMats[] = {
     { "console_top", -1, { 0.06f, 0.06f, 0.07f }, 1.0f, {}, false },
     { "screen",      -1, { 0.10f, 0.60f, 0.35f }, 1.0f, { 0.5f, 2.6f, 1.5f }, true },
     { "button",      -1, { 0.85f, 0.04f, 0.03f }, 1.0f, { 3.6f, 0.10f, 0.06f }, true },
+    // The launch site's ground equipment (tools/rocket/pad_kit.py). -24 / -25: a storage vessel's metal jacket and
+    // its glossy paint, -21 .. -23 brushed steel (shaders/metal_finish.glsl).
+    { "tank_clad",  -24, { 0.74f, 0.75f, 0.76f }, 1.0f, {}, false },
+    { "tank_white", -25, { 0.84f, 0.85f, 0.85f }, 1.0f, {}, false },
+    { "gse_steel",   -5, { 0.40f, 0.42f, 0.44f }, 1.0f, {}, false },
+    { "gse_blue",    -1, { 0.04f, 0.17f, 0.50f }, 1.0f, {}, false },
+    { "gse_cab",     -1, { 0.58f, 0.60f, 0.58f }, 1.0f, {}, false },
+    { "frost",       -1, { 0.90f, 0.93f, 0.96f }, 1.0f, {}, false },
+    { "gravel",       0, { 1.05f, 1.02f, 0.98f }, 1.6f, {}, false },
+    { "grate",       -5, { 0.16f, 0.17f, 0.18f }, 1.0f, {}, false },
+    { "copper",      -2, { 0.78f, 0.42f, 0.24f }, 1.0f, {}, false },
     // The launch operations pavilion (assets/office/office.mesh, tools/office/make_office.py).
     // -3 = glass: see-through (cube.frag), casts no shadow, lets the sun in (rt.cpp).
     { "o_concrete",  28, { 1.12f, 1.10f, 1.07f }, 3.6f, {}, false },
@@ -159,6 +170,9 @@ const Mat kMats[] = {
     { "g_steel",     -1, { 0.050f, 0.052f, 0.058f }, 1.0f, {}, false },
     { "g_metal",     -2, { 0.52f, 0.54f, 0.56f }, 1.0f, {}, false },
     { "g_chrome",    -2, { 0.82f, 0.83f, 0.85f }, 1.0f, {}, false },
+    { "g_brushed",  -21, { 0.60f, 0.61f, 0.62f }, 1.0f, {}, false },       // brushed stainless steel: the brush along the piece on level faces (uv v), level on upright ones
+    { "g_brushed_u", -22, { 0.60f, 0.61f, 0.62f }, 1.0f, {}, false },      // ... along uv u everywhere
+    { "g_brushed_c", -23, { 0.62f, 0.63f, 0.64f }, 1.0f, {}, false },      // ... turned: circles on level faces (uv from the centre)
     { "g_roof",      -2, { 0.22f, 0.23f, 0.25f }, 1.0f, {}, false },
     { "g_white",     -1, { 0.86f, 0.86f, 0.84f }, 1.0f, {}, false },
     { "g_black",     -1, { 0.018f, 0.018f, 0.020f }, 1.0f, {}, false },
@@ -227,8 +241,12 @@ const Mat* find_mat(const std::string& n) {
     return nullptr;
 }
 // Dresses a loaded group: material, uv tile, and its place in the world.
-void dress(game::LevelMesh& m, const std::string& name, glm::vec3 base) {
+void dress(game::LevelMesh& m, const std::string& group, glm::vec3 base) {
+    // (a group is a material, or `<zone>.<material>`; a zone d<metres>_<name> is fine detail, drawn within that distance)
+    const size_t dot = group.find('.');
+    const std::string name = dot == std::string::npos ? group : group.substr(dot + 1);
     const Mat* mt = find_mat(name);
+    if (dot != std::string::npos && group.size() > 2 && group[0] == 'd' && group[1] >= '0' && group[1] <= '9') m.show_m = float(std::atof(group.c_str() + 1));
     static const Mat kDefault{ "", -1, { 0.5f, 0.5f, 0.5f }, 1.0f, {}, false };
     if (!mt) mt = &kDefault;
     m.tex_albedo = m.tex_normal = mt->tex;
@@ -426,9 +444,15 @@ void VulkanEngine::place_launch_site() {
         col(pad, c + glm::vec3(-2.1f, kMountTop - 3.6f, -2.1f), c + glm::vec3(2.1f, kMountTop, 2.1f));
     }
     col(pad, { -5.0f, 0.0f, -19.5f }, { 5.0f, 108.6f, -9.5f });                          // tower
-    for (int i = 0; i < 5; ++i) col(pad, { -61.2f + 8.2f * float(i), 0.0f, 48.8f }, { -54.8f + 8.2f * float(i), 19.0f, 55.2f });
-    for (int i = 0; i < 2; ++i) col(pad, { -60.6f + 20.0f * float(i), 0.0f, 35.8f }, { -43.4f + 20.0f * float(i), 5.4f, 40.2f });
-    col(pad, { -66.0f, 0.0f, 40.0f }, { -62.0f, 3.6f, 48.0f });                          // pump house
+    // (the tank farm, the pipe rack, the deflector, cabinets, hydrants: written by tools/rocket/pad_kit.py)
+    if (std::ifstream cf("assets/rocket/site.col"); cf) {
+        std::string line; int boxes = 0;
+        while (std::getline(cf, line)) {
+            glm::vec3 a, b;
+            if (std::sscanf(line.c_str(), "box %f %f %f %f %f %f", &a.x, &a.y, &a.z, &b.x, &b.y, &b.z) == 6) { col(pad, a, b); ++boxes; }
+        }
+        log::infof("[rocket] site.col: %d colliders", boxes);
+    } else log::warnf("[rocket] assets/rocket/site.col missing - the ground equipment is not solid (blender -b --python tools/rocket/make_rocket.py)");
     for (float sx : { -1.0f, 1.0f }) for (float sz : { -1.0f, 1.0f })
         col(pad, { sx * 63.0f - 1.0f, 0.0f, sz * 63.0f - 1.0f }, { sx * 63.0f + 1.0f, 34.0f, sz * 63.0f + 1.0f });
 
@@ -545,7 +569,7 @@ void VulkanEngine::place_parking() {
     drive_pads_.push_back({ X0, Z0, X1, Z1, T, T });
     // (the apron itself, and no grass on any of it - its corners stood outside the round cut)
     drive_pads_.push_back({ kLaunchSiteX - 70.0f, kLaunchSiteZ - 70.0f, kLaunchSiteX + 70.0f, kLaunchSiteZ + 70.0f, T, T });
-    home_grass_cuts_.push_back(glm::vec4(kLaunchSiteX - 70.8f, kLaunchSiteZ - 70.8f, kLaunchSiteX + 70.8f, kLaunchSiteZ + 70.8f));
+    home_grass_cuts_.push_back(glm::vec4(kLaunchSiteX - 71.5f, kLaunchSiteZ - 71.5f, kLaunchSiteX + 71.5f, kLaunchSiteZ + 71.5f));      // (and its gravel skirt, 1.7 m wide: pad_kit.py)
 
     // -- THE ACCESS ROAD (2026-12-02, the owner: "move it 100 m into the land, so we can have a proper entrance with
     //    guarding"): from the east aisle to the coast road's edge, 120 m of asphalt on the level ground - a slab

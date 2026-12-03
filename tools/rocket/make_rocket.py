@@ -2,8 +2,10 @@
 #   blender -b --python tools/rocket/make_rocket.py
 # Output (assets/rocket/):
 #   rocket.mesh  the vehicle (origin: centre of its base; drawn with a model matrix)
-#   site.mesh    apron, launch mount, tower with its arms, tank farm, light masts (origin: pad
-#                centre at ground level)
+#   site.mesh    apron, launch mount, tower with its arms, light masts, and the ground equipment of
+#                pad_kit.py (the apron's rim, flame deflector, tank farm, pipe rack, deluge ring,
+#                cabinets, hydrants) (origin: pad centre at ground level)
+#   site.col     the ground equipment's colliders
 #   house.mesh   the control house with the launch button (origin: floor centre at ground level)
 #   hull.png / hull_h.png, concrete.png / concrete_h.png   colour + height (the game derives the
 #                normal maps from the heights)
@@ -22,7 +24,8 @@ os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 
 # ------------------------------------------------------------------ triangle soup
-G = {}                                   # material name -> [(p, n, uv) * 3 per triangle]
+G = {}                                   # group name -> [(p, n, uv) * 3 per triangle]; a group is a material, or `<zone>.<material>`
+ZONE = ['']                              # the zone being built (pad_kit.py zn): its groups are drawn, and culled, on their own
 XF = [Matrix.Identity(4)]
 
 
@@ -57,7 +60,7 @@ def tri(g, pts, nrms=None, uvs=None):
         N = [(m3 @ Vector(n)).normalized() for n in nrms]
         if fn.dot(N[0] + N[1] + N[2]) < 0.0: fn = -fn
     if uvs is None: uvs = [planar_uv(p, fn) for p in P]
-    G.setdefault(g, []).extend(zip(P, N, uvs))
+    G.setdefault(ZONE[0] + '.' + g if ZONE[0] else g, []).extend(zip(P, N, uvs))
 
 
 def quad(g, a, b, c, d, nrms=None, uvs=None):
@@ -313,10 +316,7 @@ LIGHTS = []      # (kind, position, direction) in the script's frame: written to
 
 
 def build_site():
-    # Apron.
-    box('concrete', (-70, -70, -2.5), (70, 70, 0.35), skip='-z')       # (its top clears the terrain's own relief)
-    # Flame diverter under the mount: a low steel cone on a plate.
-    lathe('steel_plate', [(0.0, 2.6), (2.0, 2.1), (6.0, 0.9), (11.0, 0.3), (12.5, 0.15)], 48)
+    # (the apron, its rim and the flame deflector under the mount: pad_kit.py)
     # Launch mount: six legs carrying a ring table; the rocket stands over the hole.
     for k in range(6):
         with xf(RZ(TAU * (k + 0.5) / 6)):
@@ -390,20 +390,7 @@ def build_site():
     # Quick-disconnect arm to the rocket's side.
     truss((0.0, TY - hx - 0.7, MZ + 31.0), (0.0, R + 1.6, MZ + 31.0), 1.6, 1.8, 3, 0.26, 0.14, 'steel_grey')
     box('steel_dark', (-1.1, R + 0.5, MZ + 29.8), (1.1, R + 1.6, MZ + 32.2))
-    # Tank farm, with a pipe rack to the mount.
-    for i in range(5): tank_v((-58.0 + 8.2 * i, -52.0), 3.2, 17.0)
-    for i in range(2):
-        with xf(T(-52.0 + 20.0 * i, -38.0, 3.2) @ RY(math.pi / 2)):
-            prof = [(0.0, -8.6), (1.4, -8.2), (2.2, -7.0), (2.2, 7.0), (1.4, 8.2), (0.0, 8.6)]
-            lathe('white', prof, 24)
-        for sx in (-5.0, 5.0): box('concrete_w', (-52.0 + 20.0 * i + sx - 0.5, -40.0, 0.0), (-52.0 + 20.0 * i + sx + 0.5, -36.0, 1.6))
-    for j, y in enumerate((-33.0, -32.4, -31.8)):
-        pts = [(-56.0, y, 1.1), (-9.0 - 0.6 * j, y, 1.1), (-9.0 - 0.6 * j, -6.0 + 0.6 * j, 1.1)]
-        for a, b in zip(pts, pts[1:]): obox('pipe' if j else 'white', a, b, 0.42, 0.42)
-        obox('pipe' if j else 'white', pts[-1], (pts[-1][0], pts[-1][1], MZ - 3.0), 0.42, 0.42, up=(1, 0, 0))
-    for x in range(-54, -8, 6): box('steel_grey', (x - 0.15, -33.6, 0.0), (x + 0.15, -31.2, 0.9))
-    box('white', (-66.0, -48.0, 0.0), (-62.0, -40.0, 3.4))                            # pump house
-    box('steel_dark', (-66.2, -48.2, 3.4), (-61.8, -39.8, 3.6))
+    # (the tank farm, the pipe rack, the pump house: pad_kit.py)
     # Light masts at the apron's corners, their heads turned to the pad.
     for sx in (-1, 1):
         for sy in (-1, 1):
@@ -430,14 +417,9 @@ def build_site():
                 box('steel_dark', (x - 0.06, y - 0.06, 0.35), (x + 0.06, y + 0.06, 0.75))
                 box('lamp_red', (x - 0.11, y - 0.11, 0.75), (x + 0.11, y + 0.11, 0.95))
                 LIGHTS.append(('red', (x, y, 0.86), (0, 0, 0)))
-    for i in range(5):
-        box('lamp_red', (-58.0 + 8.2 * i - 0.15, -52.0 - 0.15, 19.3), (-58.0 + 8.2 * i + 0.15, -52.0 + 0.15, 19.7))
-        LIGHTS.append(('red', (-58.0 + 8.2 * i, -52.0, 19.5), (0, 0, 0)))
     # Painted markings on the apron: a ring round the mount and the edge lines.
     disc('hazard', (0, 0), 0.365, 17.0, 17.6, 64)
-    for s in (-1, 1):
-        box('paint', (-69.0, s * 68.6 - 0.15, 0.35), (69.0, s * 68.6 + 0.15, 0.365), skip='-z')
-        box('paint', (s * 68.6 - 0.15, -69.0, 0.35), (s * 68.6 + 0.15, 69.0, 0.365), skip='-z')
+    build_pad_kit()
 
 
 # ================================================================== the control house
@@ -598,8 +580,9 @@ def make_concrete():
 
 
 # ================================================================== run
+exec(compile(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pad_kit.py')).read(), 'pad_kit.py', 'exec'))
 build_rocket(); write_mesh('rocket')
-build_site(); write_mesh('site')
+build_site(); write_mesh('site'); write_site_col(os.path.join(OUT, 'site.col'))
 build_house(); write_mesh('house')
 make_hull(); make_concrete()
 with open(os.path.join(OUT, 'site.lights'), 'w') as f:      # (the engine's frame: x, z, -y)

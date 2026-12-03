@@ -2195,6 +2195,7 @@ private:
         float ssdm = 0.0f;            // screen-space displacement: how far its stones stand out (m), 0 = none (ssdm.cpp)
         int   rock_piece = -1;        // a rock formation: its piece of the kit (the bake's layers: rock_bake.cpp), -1 = not one
         glm::vec4 emissive{0.0f};     // rgb, a = 1 full-emissive
+        float show_m = 0.0f;          // LevelMesh::show_m: fine detail, drawn only within this many metres (part_lod.h)
         float point_lamp = 0.0f;      // LevelMesh::point_lamp: lamps of this size (m) with their own glow sprite
         VkAccelerationStructureKHR blas = VK_NULL_HANDLE;
         VkBuffer blas_buf = VK_NULL_HANDLE;
