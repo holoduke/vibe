@@ -1250,6 +1250,8 @@ void main() {
             outGBuffer0.a = float(g_people_mat) / 255.0;
             rmf = vec2(clamp(g_people_rough, 0.04, 1.0), 0.0);
         }
+        // (a road sign's retroreflective face: material 14 - highway_furniture.cpp; deferred_lighting.frag "retro")
+        if (is_mesh_draw && albedo_idx_raw == -19 && g_people_mat <= 0 && vEmissive.a < 0.5) outGBuffer0.a = 14.0 / 255.0;
         // CAR PAINT (2026-12-01; jeep.cpp THE PAINT'S FINISH): a clear coat over the paint - material 12 over solid
         // paint, 13 over metallic flakes (deferred_lighting.frag lights the two layers). gbuffer1.b carries the coat's
         // roughness in its top 5 bits (code / 31: 0.06 clean, a work vehicle's dusty coat 0.24, scratched or burnt
@@ -1285,6 +1287,7 @@ void main() {
     int mat_id = is_terrain_pre ? 3 : (cd_leaf2 ? 2 : 1);
     if (vEmissive.a > 0.5) mat_id = 5;     // emissive — handled above too
     if (g_people_mat > 0 && mat_id == 1) mat_id = g_people_mat;
+    if (is_mesh_draw && mat_id == 1 && albedo_idx_raw == -19) mat_id = 14;     // a road sign's retroreflective face (highway_furniture.cpp; deferred_lighting.frag "retro")
     outGBuffer0 = vec4(clamp(albedo * terrain_grass_occ, vec3(0.0), vec3(1.0)),
                        float(mat_id) / 255.0);
     vec2 rmf = surface_rough_metal(albedo_idx_raw, is_foliage_px, is_mesh_draw);

@@ -724,6 +724,7 @@ void build_south_highway(float wl) {
 // (npc/quarry.h) plan on it with the rest of the road graph. VIBE_NO_QUARRY_ROAD=1: none.
 constexpr float kQuarryS0 = 90000.0f;
 int g_quarry_road = -1;
+glm::vec2 g_mine_stop(0.0f); bool g_mine_stop_on = false, g_mine_stop_bay = false;      // the bus's place by the haul road (mine_stop)
 glm::vec3 g_quarry_T(0.0f);        // where the haul road leaves the highway: the point on the highway's centre line (x, its height, z)
 glm::vec2 g_quarry_out(0.0f);      // ... and the way it leaves (unit, square off the highway)
 void build_quarry_road(float wl) {
@@ -1259,6 +1260,46 @@ void build(float water_level) {
         for (float& h : J.hs) h = g_quarry_T.y;
         g_jns.push_back(J);
     }
+    // THE BUS'S PLACE BY THE MINE ROAD, and its bay (highway.h Junction kBay). 75 m along the coast road from where
+    // the haul road leaves it - the bay's taper ends 39 m short of that T -, on the side of the T where the ground
+    // beside the road lies flatter (a stop either side of the road needs both verges).
+    g_mine_stop_on = false; g_mine_stop_bay = false;
+    if (g_quarry_road >= 0 && !g_lines.empty() && g_lines[0].p.size() > 8 && !std::getenv("VIBE_NO_MINE_STOP")) {
+        const std::vector<glm::vec3>& C = g_lines[0].p;
+        auto xz = [](glm::vec3 p) { return glm::vec2(p.x, p.z); };
+        const glm::vec2 T(g_quarry_T.x, g_quarry_T.z);
+        size_t t0 = 0; float bd = 1e30f;
+        for (size_t i = 0; i < C.size(); ++i) { const float d = glm::distance(xz(C[i]), T); if (d < bd) { bd = d; t0 = i; } }
+        float best = 1e30f; size_t at = 0;
+        for (int dir : { 1, -1 }) {
+            long i = long(t0); float gone = 0.0f;
+            while (gone < 75.0f && i + dir > 0 && i + dir < long(C.size()) - 1) { gone += glm::distance(xz(C[size_t(i)]), xz(C[size_t(i + dir)])); i += dir; }
+            if (gone < 75.0f) continue;
+            float rough = 0.0f;
+            for (long k = -6; k <= 6; ++k) {
+                const size_t j = size_t(std::clamp(i + k, 1L, long(C.size()) - 2));
+                const glm::vec2 d = glm::normalize(xz(C[j + 1]) - xz(C[j - 1])), n(-d.y, d.x);
+                for (float sd : { -1.0f, 1.0f }) { const glm::vec2 p = xz(C[j]) + n * (sd * 12.0f); rough += std::abs(world_ground_height_natural(p.x, p.y, water_level, 9) - C[j].y); }
+            }
+            if (rough < best) { best = rough; at = size_t(i); }
+        }
+        if (best < 1e29f && bd < 40.0f) {
+            g_mine_stop_on = true; g_mine_stop = xz(C[at]);
+            if (!std::getenv("VIBE_NO_BUS_BAY") && int(g_jns.size()) < kJnMax) {
+                const glm::vec2 f = glm::normalize(xz(C[at + 1]) - xz(C[at - 1]));
+                Junction J;
+                J.on = true; J.kind = Junction::kBay; J.line = -1;
+                J.j = g_mine_stop; J.w = glm::vec2(-f.y, f.x);           // (the right of the way the points run; v then runs AGAINST the points)
+                J.k = kBayDepth;
+                for (float& h : J.hs) h = 0.0f;
+                J.hs[0] = kBayStopOff; J.hs[1] = -kBayStopOff; J.hs[2] = kBayHalf; J.hs[3] = kBayTaper;
+                g_jns.push_back(J);
+                g_mine_stop_bay = true;
+            }
+            log::infof("[bus] the mine's stop: on the coast road at (%.0f, %.0f), %.0f m from where the haul road leaves it%s", double(g_mine_stop.x), double(g_mine_stop.y), double(glm::distance(g_mine_stop, T)),
+                       g_mine_stop_bay ? "; a bay either side (3 m deep, 20 m and two 14 m tapers)" : "; no bay");
+        }
+    }
     for (uint32_t li = 0; li < g_lines.size(); ++li) index_line(li);
     // Bridges: where the line runs well above the natural ground AND that ground is under
     // water somewhere in the run - a river's mouth, a cove. (A dry dip stays an embankment.)
@@ -1376,6 +1417,23 @@ float junction_ad(const Junction& J, float u, float v, float xh) {
     return kPaved + sd / glm::mix(1.0f, J.k, lw);
 }
 
+// (terrain_rm_noise_road.glsl rm_bay_w - keep in step.)
+float bay_widen(float x, float z) {
+    float w = 0.0f;
+    for (const Junction& J : g_jns) {
+        if (J.kind != Junction::kBay) continue;
+        const glm::vec2 uv = jn_uv(x, z, J);
+        const float av = std::abs(uv.y - (uv.x > 0.0f ? J.hs[0] : J.hs[1]));
+        if (std::abs(uv.x) < 48.0f && av < J.hs[2] + J.hs[3]) w = std::max(w, J.k * (1.0f - sstep(J.hs[2], J.hs[2] + J.hs[3], av)));
+    }
+    return w;
+}
+bool mine_stop(glm::vec2& at, bool* bay) {
+    if (bay) *bay = g_mine_stop_bay;
+    at = g_mine_stop;
+    return g_mine_stop_on;
+}
+
 // WHAT IS PUT IN THE WORLD MUST KEEP OFF A RAMP TOO (trees, rocks, walls). `nearest` does not tell of one: a
 // flyover is not a road in the ground, and a ramp beside a road yields to it - a rock formation stood in the
 // ramp where it came down beside the south highway, trees in others. ramp_dist: metres from the nearest ramp's
@@ -1409,11 +1467,12 @@ float distance(float x, float z) {
     { float rk = 1.0f, rh = 0.0f; const float rd = ramp_dist(x, z, rk, rh); if (rd < 1e8f) r = std::min(r, rd / rk); }      // (a ramp: in its own measure)
     // (the junction's mouth is paved between the two roads' own asphalt)
     for (const Junction& J : g_jns) {
+        if (J.kind == Junction::kBay) continue;
         const glm::vec2 uv = jn_uv(x, z, J);
         const float ue = J.kind != Junction::kLane ? kJnMouthU : 16.0f;
         if (uv.x > 0.0f && uv.x < ue && std::abs(uv.y) < 12.0f) r = std::min(r, junction_ad(J, uv.x, uv.y, jn_main_dist(x, z, J)));
     }
-    return r;
+    return bay_ad(r, bay_widen(x, z));                 // (a bus bay: the paving reaches further out)
 }
 
 // The road is not flat across: the asphalt falls 2 % from the crown to its edge (the rain
@@ -1477,9 +1536,12 @@ float ground_but(float h_nat, float x, float z, int skip) {
         d = glm::mix(glm::mix(dd[0], dd[1], tx), glm::mix(dd[2], dd[3], tx), tz);
         h = glm::mix(glm::mix(hh[0], hh[1], tx), glm::mix(hh[2], hh[3], tx), tz);
     }
-    const float ad = std::abs(d);
+    const float ad_line = std::abs(d);
+    // (a bus bay: the shelf moves out with the paving, the 2 % fall runs on over the bay - rm_highway, keep in step)
+    const float bay_e = ad_line - bay_ad(ad_line, bay_widen(x, z));
+    const float ad = ad_line - bay_e;
     if (ad >= kBlend) return h_nat;
-    float hr = glm::mix(h_nat, h - cross_fall(ad), 1.0f - sstep(kVerge, kBlend, ad));
+    float hr = glm::mix(h_nat, h - cross_fall(ad) - 0.02f * bay_e, 1.0f - sstep(kVerge, kBlend, ad));
     // Beside the service station (terrain.h kStationEdge; terrain_rm_noise_road.glsl rm_highway -
     // keep in step): the terrace up to the plot's edge, then a straight ramp to the road's verge.
     // (it ends before the bridge south of the station begins: z 565..573 - as the shader)
@@ -1580,8 +1642,8 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
         o[1] = glm::vec4(float(J.kind), J.k, J.kind == Junction::kLane ? J.s0 - s_ref : 0.0f, J.stop_side);
         o[2] = glm::vec4(J.hs[0], J.hs[1], J.hs[2], J.hs[3]);
         o[3] = glm::vec4(J.hs[4], J.hs[5], J.hs[6], J.hs[7]);
-        if (J.kind == Junction::kDirtMouth) {
-            // A dirt road's mouth: the shader works the HIGHWAY out from the record too (the field's texels in
+        if (J.kind == Junction::kDirtMouth || J.kind == Junction::kSideMouth) {
+            // A dirt road's mouth (and a paved side road's, kSideMouth - which also gets [2].z: its own metres at J as the field counts them): the shader works the HIGHWAY out from the record too (the field's texels in
             // the mouth are the dirt road's). [1].w: the sign of the field's distance on the side road's side;
             // [2].x: the highway's metres at J as the field counts them, [2].y: +-1 - which way they grow along v.
             // (asked of the lines as the field's texels are: nearest_but + Line::flip, the side road left out)
@@ -1591,7 +1653,7 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
             if (nearest_but(J.j.x + J.w.x * 3.0f, J.j.y + J.w.y * 3.0f, kFieldMaxD, d, h, s, li, J.line)) sg = (d < 0.0f) != g_lines[size_t(li)].flip ? -1.0f : 1.0f;
             if (nearest_but(J.j.x, J.j.y, kFieldMaxD, d, h, sj, li, J.line) && nearest_but(J.j.x + side.x * 4.0f, J.j.y + side.y * 4.0f, kFieldMaxD, d, h, sv, li, J.line)) dir = sv < sj ? -1.0f : 1.0f;
             o[1].w = sg;
-            o[2] = glm::vec4(sj - s_ref, dir, 0.0f, 0.0f);
+            o[2] = glm::vec4(sj - s_ref, dir, J.s0 - s_ref, 0.0f);
             o[3] = glm::vec4(0.0f);
         }
     }

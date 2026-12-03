@@ -228,10 +228,11 @@ struct World::Impl {
     std::function<bool(glm::vec3, float)> solid;     // what stands off the road (set_solid): going round a hole over the verge
     RoadGraph graph; int graph_course = -1;          // every road as one network (set_road_lines; THE POLICE OFF THE COURSE), and which of its lines is the course
     std::function<bool(float, float)>  ground_ok;
-    struct BusStop { float s = 0.0f; glm::vec3 kerb{0.0f}, dest{0.0f}; glm::vec2 fwd{0.0f, -1.0f}; int dir = 1, place = 0; };
+    struct BusStop { float s = 0.0f; glm::vec3 kerb{0.0f}, dest{0.0f}; glm::vec2 fwd{0.0f, -1.0f}; int dir = 1, place = 0; float bay = 0.0f; };      // bay: its kerb this much further from the lane (a bus bay)
     std::vector<glm::vec3> peds, peds_next, all_w;      // the commuters on foot near the road: the traffic brakes for them as for a player
     std::vector<BusStop> bus_stops;
     std::vector<glm::vec3> bus_hint, bus_dest; int bus_n = 0;
+    std::vector<float> bus_bay;                        // per place: the depth of its bus bay (0: the bus stops at the lane's edge)
 
     std::vector<Agent> agents;
     Rng rng;
@@ -1071,8 +1072,17 @@ struct World::Impl {
             c.bus_wait -= dt; c.bus_dwell += dt;
             if (c.bus_wait <= 0.0f && c.bus_dwell < kBusDwellMax)
                 for (const Agent& o : agents) if (bus_holder(o, me)) { c.bus_wait = 1.0f; break; }
+            // (in a BAY it stands out of the lane: before it pulls out it lets by whoever comes up the lane behind it -
+            //  within three seconds' drive - or is alongside; not for ever: twenty seconds over its longest stay)
+            const float bay = c.bus_at >= 0 ? bus_stops[size_t(c.bus_at)].bay : 0.0f;
+            if (c.bus_wait <= 0.0f && bay > 0.0f && c.bus_dwell < kBusDwellMax + 20.0f)
+                for (const Agent& o : agents) {
+                    if (&o == &c || o.kind != Kind::Car || o.gone > 0.0f || o.dir != c.dir || (o.cs != Cruise && o.cs != Approach) || o.lat > c.lat - 1.5f) continue;
+                    const float back = wrap_s((c.s - o.s) * float(c.dir));
+                    if (back < 14.0f + 3.0f * std::max(o.speed, 0.0f) || back > road.length - 14.0f) { c.bus_wait = 0.5f; break; }
+                }
             if (c.bus_wait <= 0.0f) bus_depart(c);
-            lat_want = kLane + 1.0f;
+            lat_want = kLane + 1.0f + bay;
             c.bus_held = 0.0f;
             return 0.0f;
         }
@@ -1087,7 +1097,7 @@ struct World::Impl {
         c.bus_held = std::abs(c.speed) < 0.3f && v < 0.5f ? c.bus_held + dt : 0.0f;
         if (next >= 0 && (to < 1.5f || (to < 40.0f && c.bus_held > kBusHeldStop)) && std::abs(c.speed) < 0.8f) {
             c.bus_wait = kBusDwell; c.bus_dwell = 0.0f; c.bus_at = next; c.bus_held = 0.0f;
-            lat_want = kLane + 1.0f;
+            lat_want = kLane + 1.0f + bus_stops[size_t(next)].bay;
             return 0.0f;
         }
         // (2026-12-01, "no ghosting. Never.": it no longer drives on THROUGH what holds it. Stood kBusStuck s with
@@ -1110,6 +1120,9 @@ struct World::Impl {
         }
         if (next < 0) return v;
         lat_want = kLane + 1.0f * (1.0f - std::clamp((to - 15.0f) / 50.0f, 0.0f, 1.0f));      // (in to the kerb)
+        // (a bay: across into it as its taper begins - 24 m before the stop, the bus's nose 6 m ahead of its middle -,
+        //  asked all the way in 12 m out: it steers at a point ahead of it and is slow by then, the last metres add little)
+        if (const float bay = bus_stops[size_t(next)].bay; bay > 0.0f) lat_want = kLane + (1.0f + bay) * (1.0f - std::clamp((to - 12.0f) / 26.0f, 0.0f, 1.0f));
         return std::min(v, std::sqrt(2.0f * 1.1f * std::max(to - 0.6f, 0.0f)) + 0.35f);
     }
     // on foot over the open ground, straight to `to` (x, z)
@@ -2580,7 +2593,9 @@ struct World::Impl {
             // (where it steers to moves across the road no faster than a driver changes lanes)
             {
                 const float rate = (c.ov == 1 && c.ov_hole) ? 2.2f : c.ov ? std::clamp(0.6f + 0.07f * std::abs(c.speed), 1.0f, 1.7f) : std::clamp(0.3f + 0.06f * std::abs(c.speed), 0.4f, 1.3f);
-                c.lat_cmd += std::clamp(lat_want - c.lat_cmd, -rate * dt, rate * dt);
+                // (a bus into or out of its bay steers across as briskly as a bus does: the bay is only so long)
+                const float rate_b = (c.bus && std::abs(lat_want - c.lat_cmd) > 1.2f) ? std::max(rate, 1.2f) : rate;
+                c.lat_cmd += std::clamp(lat_want - c.lat_cmd, -rate_b * dt, rate_b * dt);
             }
             // (it looks further ahead the faster it goes: at 40 m/s seventeen metres is under half a second)
             const float look = std::clamp(std::abs(c.speed) * 0.75f, 5.0f, 30.0f);
@@ -3344,7 +3359,8 @@ void World::populate(uint32_t seed, int traffic) {
                 glm::vec3 p = bp; glm::vec2 d = bd;
                 w.road.at(st.s, p, d);
                 st.fwd = d * float(dir);
-                st.kerb = p + glm::vec3(-st.fwd.y, 0.0f, st.fwd.x) * (kLane + 1.0f + 2.4f);
+                st.bay = i < w.bus_bay.size() ? std::max(w.bus_bay[i], 0.0f) : 0.0f;
+                st.kerb = p + glm::vec3(-st.fwd.y, 0.0f, st.fwd.x) * (kLane + 1.0f + 2.4f + st.bay);
                 if (w.ground_h) st.kerb.y = w.ground_h(st.kerb.x, st.kerb.z);
                 st.dest = i < w.bus_dest.size() ? w.bus_dest[i] : st.kerb;
                 w.bus_stops.push_back(st);
@@ -3438,7 +3454,7 @@ std::string World::commute_census() const { return d_->commute ? d_->commute->ce
 World::CommuteCount World::commute_count() const { return d_->commute ? d_->commute->counts() : CommuteCount{}; }
 bool World::commute_route(const std::string& through, std::vector<glm::vec4>& pts) const { return d_->commute && d_->commute->route(through, pts); }
 
-void World::set_bus(std::vector<glm::vec3> stops, std::vector<glm::vec3> dests, int buses) { d_->bus_hint = std::move(stops); d_->bus_dest = std::move(dests); d_->bus_n = buses; }
+void World::set_bus(std::vector<glm::vec3> stops, std::vector<glm::vec3> dests, int buses, std::vector<float> bays) { d_->bus_hint = std::move(stops); d_->bus_dest = std::move(dests); d_->bus_n = buses; d_->bus_bay = std::move(bays); }
 bool World::bus_stop(int i, glm::vec3& kerb, float& yaw) const {
     if (i < 0 || size_t(i) >= d_->bus_stops.size()) return false;
     kerb = d_->bus_stops[size_t(i)].kerb; yaw = yaw_of(d_->bus_stops[size_t(i)].fwd);

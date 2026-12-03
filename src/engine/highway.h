@@ -34,6 +34,7 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -175,10 +176,32 @@ constexpr float kJnStopA = 4.80f, kJnStopB = 5.25f;   // the stop line: a bar fr
 // paving's union with the corners rounded (kJnFlare), the highway's edge line broken across the mouth, NO stop
 // line and no paint, and an APRON: the highway's asphalt runs on into the mouth and the earth begins on it,
 // ragged, with gravel spilt over it (road_surface.h dirt_apron). No stop sign of its own (highway_furniture.cpp).
-constexpr int   kJnMax = 3;
+// A FOURTH KIND (signs round 2, 2026-12-03). `kBay`: a BUS BAY - no side road at all, the highway's own paving
+// widened beside a bus stop so that the bus stands out of the lane. The record: J on the centre line at the
+// middle of the bus's PLACE (its two stops stand kBayStopOff before it, one each side), w = the right of the
+// way the line's points run, k = how deep the bay is (kBayDepth), hs[0] / hs[1] = where along v the bay of the
+// +u / -u side has its middle, hs[2] = half its full-depth length, hs[3] = the length of each taper.
+// The rule (ground_but, distance and the shaders' rm_bay_* - keep in step): beside the bay the distance from
+// the centre line is taken `bay_widen` SHORTER beyond kBayIn (bay_ad) - so the asphalt, the verge, the shelf
+// and everything that goes by that distance moves out with it, and the cross fall runs on over the bay. The
+// edge line is broken into dashes along the bay and a line is painted along its kerb (rm_hw_jn_surface); the
+// kerb itself is a mesh (highway_furniture.cpp). VIBE_NO_BUS_BAY=1: the stop without a bay.
+// A FIFTH KIND (2026-12-03). `kSideMouth`: a PAVED side road of this system that leaves square and straight and whose
+// line begins beside the highway's asphalt (Shoreside's road on the south highway) - the dirt mouth's rule with
+// asphalt: both roads worked out from the record round J, the paving's union with rounded corners, the highway's
+// edge line broken across the mouth, the side road's own lines up to the highway's edge, give-way dashes across
+// the half that drives up to the highway. No apron. Any highway (the record's own metres), not the coast road only.
+constexpr float kBayDepth = 3.0f, kBayHalf = 10.0f, kBayTaper = 14.0f, kBayStopOff = 12.0f, kBayIn = 4.0f;
+// And the verge beside a bay is half the bay's depth wider (the stop's platform stands on it: no grass through it).
+inline float bay_ad(float ad, float widen) {
+    if (ad <= kBayIn) return ad;
+    const float a = std::max(kBayIn, ad - widen), t = std::clamp((a - 5.5f) / 3.0f, 0.0f, 1.0f);
+    return a - 0.5f * widen * t * t * (3.0f - 2.0f * t);
+}
+constexpr int   kJnMax = 5;
 constexpr float kJnMouthU = 12.0f;                    // a mouth's paving from J out to here (the model's beyond)
 struct Junction {
-    enum Kind { kLane = 1, kMouth = 2, kDirtMouth = 3 };
+    enum Kind { kLane = 1, kMouth = 2, kDirtMouth = 3, kBay = 4, kSideMouth = 5 };
     bool      on = false;
     int       kind = kLane;
     float     stop_side = 0.0f;    // the stop line across the whole road (0), or only where v has this sign
@@ -196,6 +219,11 @@ float junction_lane_h(const Junction& J, float u);
 // measure (5.5 = the edge of the paving): the two roads and the rounded corners between them.
 // xh: metres from the highway's centre line.
 float junction_ad(const Junction& J, float u, float v, float xh);
+// How much wider the highway's paving is at (x, z) for a bus bay (0: none there).
+float bay_widen(float x, float z);
+// The bus's place by the mine's haul road: the point of the coast road's centre line its two stops are laid out
+// about (false: none - no haul road, or VIBE_NO_MINE_STOP=1). `bay`: it has a bay (a kBay junction).
+bool  mine_stop(glm::vec2& at, bool* bay = nullptr);
 
 // The lines themselves (for what is built along them: vk_engine/highway_furniture.cpp).
 int line_count();

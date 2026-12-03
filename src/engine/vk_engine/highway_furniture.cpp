@@ -43,34 +43,18 @@ std::vector<glm::vec2> bus_stop_hints(float wl, glm::vec3* mine_work) {
     static glm::vec3 work(0.0f);
     if (hints.empty()) {
         hints.assign(kBusStopHints, kBusStopHints + 2);
+        // (signs round 2: WHERE it is - and its bay - is the road's own business now: highway.cpp mine_stop, Junction kBay)
         const int ql = highway::quarry_road_line();
-        if (ql >= 0 && !std::getenv("VIBE_NO_MINE_STOP")) {
+        glm::vec2 at(0.0f);
+        if (ql >= 0 && highway::mine_stop(at)) {
             const std::vector<glm::vec3>& Q = highway::line_points(ql);
-            const std::vector<glm::vec3>& C = highway::line_points(0);
             auto xz = [](glm::vec3 p) { return glm::vec2(p.x, p.z); };
-            size_t t = 0; float bd = 1e30f;
-            for (size_t i = 0; i < C.size(); ++i) { const float d = glm::distance(xz(C[i]), xz(Q.front())); if (d < bd) { bd = d; t = i; } }
-            float best = 1e30f; glm::vec2 at(0.0f);
-            for (int dir : { 1, -1 }) {
-                long i = long(t); float gone = 0.0f;
-                while (gone < 60.0f && i + dir > 0 && i + dir < long(C.size()) - 1) { gone += glm::distance(xz(C[size_t(i)]), xz(C[size_t(i + dir)])); i += dir; }
-                if (gone < 60.0f) continue;
-                float rough = 0.0f;
-                for (long k = -4; k <= 4; ++k) {
-                    const size_t j = size_t(std::clamp(i + k, 1L, long(C.size()) - 2));
-                    const glm::vec2 d = glm::normalize(xz(C[j + 1]) - xz(C[j - 1])), n(-d.y, d.x);
-                    for (float sd : { -1.0f, 1.0f }) { const glm::vec2 p = xz(C[j]) + n * (sd * 10.0f); rough += std::abs(world_ground_height_natural(p.x, p.y, wl, 9) - C[j].y); }
-                }
-                if (rough < best) { best = rough; at = xz(C[size_t(i)]); }
-            }
-            if (best < 1e29f && bd < 40.0f) {
-                hints.push_back(at);
-                size_t k = 0; float up = 0.0f;
-                while (k + 1 < Q.size() && up < 30.0f) { up += glm::distance(xz(Q[k]), xz(Q[k + 1])); ++k; }
-                const glm::vec2 d = glm::normalize(xz(Q[k]) - xz(Q[k > 0 ? k - 1 : 0])), n(-d.y, d.x);
-                work = Q[k] + glm::vec3(n.x, 0.0f, n.y) * 7.5f;
-                log::infof("[bus] a stop for the mine: on the coast road at (%.0f, %.0f), %.0f m from where the haul road leaves it; who gets out walks to (%.0f, %.0f)", double(at.x), double(at.y), double(glm::distance(at, xz(C[t]))), double(work.x), double(work.z));
-            }
+            hints.push_back(at);
+            size_t k = 0; float up = 0.0f;
+            while (k + 1 < Q.size() && up < 30.0f) { up += glm::distance(xz(Q[k]), xz(Q[k + 1])); ++k; }
+            const glm::vec2 d = glm::normalize(xz(Q[k]) - xz(Q[k > 0 ? k - 1 : 0])), n(-d.y, d.x);
+            work = Q[k] + glm::vec3(n.x, 0.0f, n.y) * 7.5f;
+            (void)wl;
         }
     }
     if (mine_work) *mine_work = work;
@@ -136,6 +120,9 @@ const float kLampSide = 7.5f, kLampHigh = 8.0f, kLampArm = 2.4f;
 std::vector<uint8_t> g_mouth;
 struct StopSign { int station = -1; glm::vec3 base{0.0f}; glm::vec2 w{0.0f}; };     // the station nearest its junction (its stretch makes it), the foot of its post (home coordinates), the way its side road leaves
 std::vector<StopSign> g_signs;               // one a junction (highway::junctions())
+// A bus bay (highway.h Junction kBay): the station nearest its middle (its stretch makes the kerb), and its record.
+struct Bay { int station = -1; highway::Junction J; };
+std::vector<Bay> g_bays;
 const float kSignU = 7.5f, kSignSide = 3.3f, kSignHigh = 2.2f;      // metres from J along the lane; from the lane's axis; the sign's middle above the road
 
 // A flat polygon (a fan about its first point), seen from the side n points to.
@@ -236,6 +223,7 @@ void signs_make(float wl, const std::function<float(float, float)>& drawn) {
         return true;
     };
     in.points["bus_stop"] = bus_stop_hints(wl);
+    for (const highway::Junction& jn : highway::junctions()) if (jn.on && jn.kind == highway::Junction::kBay) in.points["bus_bay"].push_back(jn.j);      // (its paving reaches further: no sign's foot along it)
     // (a bridge: at the point, or within two points of it either way - the foot stands 7 m to the side)
     in.on_span = [&in](int r, int i) {
         const std::vector<glm::vec3>& P = in.roads[size_t(r)].p;
@@ -319,6 +307,11 @@ void build_sign_cell(size_t c, std::vector<game::LevelMesh>& out, const globe::R
     for (int k = 0; k < sign_kit::kCols; ++k) {
         if (m[k].idx.empty()) continue;
         finish(m[k], k == sign_kit::Steel ? -5 : -1, sign_kit::kTint[k]);
+        // (a sign's face is RETROREFLECTIVE sheeting: albedo code -19 - cube.frag gives it material 14, and the lighting
+        //  pass throws a lamp's light back toward the lamp: deferred_lighting.frag "retro". VIBE_NO_RETRO=1: plain paint.
+        //  Black is ink, not sheeting.)
+        static const bool no_retro = std::getenv("VIBE_NO_RETRO") != nullptr;
+        if (k != sign_kit::Steel && k != sign_kit::Black && !no_retro) m[k].tex_albedo = -19;
         if (k != sign_kit::Steel) m[k].emissive = sign_kit::kTint[k] * sign_kit::kGlow;
         out.push_back(std::move(m[k]));
     }
@@ -376,9 +369,19 @@ void make_stations(glm::vec3 base, float wl) {
     // The junction: the stations across the lane's mouth (the lane and its two rounded corners,
     // and a little more), and the stop sign.
     g_mouth.assign(g_st.size(), 0);
-    g_signs.clear();
+    g_signs.clear(); g_bays.clear();
     for (const highway::Junction& jn : highway::junctions()) {
         if (!jn.on) continue;
+        if (jn.kind == highway::Junction::kBay) {
+            // (no rail, lamp or reflector post along the bay, taper to taper: 40 m either way of its middle)
+            Bay b; b.J = jn; float bd = 1e30f;
+            for (size_t i = 0; i < g_st.size(); ++i) { const glm::vec2 r = glm::vec2(g_st[i].p.x, g_st[i].p.z) - jn.j; if (glm::dot(r, r) < bd) { bd = glm::dot(r, r); b.station = int(i); } }
+            if (b.station >= 0 && bd < 40.0f * 40.0f) {
+                for (size_t i = size_t(std::max(b.station - 10, 0)); i <= size_t(b.station) + 10 && i < g_st.size(); ++i) g_mouth[i] |= 3;
+                g_bays.push_back(b);
+            }
+            continue;
+        }
         int jn_station = -1;
         const glm::vec2 side(-jn.w.y, jn.w.x);
         float bd = 1e30f;
@@ -389,7 +392,7 @@ void make_stations(glm::vec3 base, float wl) {
             if (std::abs(glm::dot(r, jn.w)) < 12.0f && std::abs(glm::dot(r, side)) < highway::kPaved * jn.k + highway::kJnFlare + 2.5f)
                 g_mouth[i] |= glm::dot(glm::vec2(g_st[i].sea.x, g_st[i].sea.z), jn.w) > 0.0f ? 2 : 1;
         }
-        if (jn.kind == highway::Junction::kDirtMouth) continue;  // (a dirt road's mouth: no post or rail across it, as above - and no stop sign of its own)
+        if (jn.kind == highway::Junction::kDirtMouth || jn.kind == highway::Junction::kSideMouth) continue;  // (a dirt road's mouth: no post or rail across it, as above - and no stop sign of its own; a side road's on another highway: its sign is the road signs')
         const glm::vec2 right(jn.w.y, -jn.w.x);                  // (of a driver coming up the lane to the highway)
         // (beside the side road's paving: a lane's 4 m, the airfield's 12 m; a wide road's mouth
         //  corners flare further, so its sign stands further back, where they have ended)
@@ -486,8 +489,43 @@ void build_stretch(size_t c, std::vector<game::LevelMesh>& out, const globe::Rin
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
     // The beam in section (toward the road, up): a W.
     const float prof[5][2] = { { 0.0f, 0.40f }, { 0.045f, 0.47f }, { 0.0f, 0.555f }, { 0.045f, 0.64f }, { 0.0f, 0.71f } };
-    game::LevelMesh steel, white, black, amber, pole, lamp, red;
+    game::LevelMesh steel, white, black, amber, pole, lamp, red, kerb, pave;
     auto mouth = [&](size_t i) { return i < g_mouth.size() ? g_mouth[i] : uint8_t(0); };
+    // -- a bus bay's kerb and the footway behind it (highway.h Junction kBay; the paving and its paint are the ground's:
+    //    terrain_rm_noise_road.glsl rm_bay_*). Along the bay's back edge on both sides of the road, from taper to taper,
+    //    left open where the stop's own platform stands (assets/bus/stop.mesh, 9 m of kerb). --
+    for (const Bay& bay : g_bays) {
+        if (size_t(bay.station) < c0 || size_t(bay.station) >= c1) continue;
+        const highway::Junction& J = bay.J;
+        const glm::vec2 side(-J.w.y, J.w.x);
+        const long i0 = std::max(1L, long(bay.station) - 12), i1 = std::min(long(st.size()) - 2, long(bay.station) + 12);
+        for (float sgn : { 1.0f, -1.0f }) {
+            const float vc = sgn > 0.0f ? J.hs[0] : J.hs[1];
+            bool have = false; glm::vec3 pk{0.0f}, pd{0.0f}; float ph = 0.0f;
+            for (long i = i0; i < i1; ++i)
+                for (int q = 0; q < 4; ++q) {
+                    const float t = 0.25f * float(q);
+                    const glm::vec3 hp = glm::mix(g_st[size_t(i)].p, g_st[size_t(i + 1)].p, t);                     // (home coordinates: where along the bay)
+                    const float av = std::abs(glm::dot(glm::vec2(hp.x, hp.z) - J.j, side) - vc);
+                    const float e = J.hs[2] + J.hs[3] > av ? J.k * (1.0f - glm::smoothstep(J.hs[2], J.hs[2] + J.hs[3], av)) : 0.0f;
+                    if (e < 0.06f || av < 4.62f) { have = false; continue; }
+                    const glm::vec3 p = glm::mix(st[size_t(i)].p, st[size_t(i + 1)].p, t), d = glm::normalize(glm::mix(st[size_t(i)].dir, st[size_t(i + 1)].dir, t));
+                    const glm::vec3 out_v = glm::vec3(-d.z, 0.0f, d.x) * sgn;                                       // (away from the road, on this side)
+                    const float lat = highway::kPaved + e;
+                    const glm::vec3 k = p + out_v * lat - up * (0.02f * lat);                                       // (the asphalt's edge, at the road's height there)
+                    const float h = 0.15f * glm::smoothstep(0.06f, 0.5f, e);                                       // (it rises out of the ground where the taper begins)
+                    if (have) {
+                        const glm::vec3 a0 = pk - pd * 0.16f, b0 = k - out_v * 0.16f;                               // (the kerb's face toward the road)
+                        quad(kerb, a0 - up * 0.3f, b0 - up * 0.3f, b0 + up * h, a0 + up * ph, -out_v);
+                        quad(kerb, a0 + up * ph, b0 + up * h, k + up * h, pk + up * ph, up);
+                        const float fw = 1.7f;                                                                      // (the footway: pavers behind the kerb, a hand lower)
+                        quad(pave, pk + up * (ph - 0.01f), k + up * (h - 0.01f), k + out_v * fw + up * (h - 0.01f), pk + pd * fw + up * (ph - 0.01f), up);
+                        quad(pave, pk + pd * fw + up * (ph - 0.01f), k + out_v * fw + up * (h - 0.01f), k + out_v * fw - up * 0.9f, pk + pd * fw - up * 0.9f, out_v);
+                    }
+                    have = true; pk = k; pd = out_v; ph = h;
+                }
+        }
+    }
     // -- the stop sign at the castle lane's mouth (made with the stretch its junction lies in) --
     for (const StopSign& sg : g_signs) {
         if (size_t(sg.station) < c0 || size_t(sg.station) >= c1) continue;
@@ -554,6 +592,8 @@ void build_stretch(size_t c, std::vector<game::LevelMesh>& out, const globe::Rin
     if (!amber.idx.empty()) { finish(amber, -1, glm::vec3(0.95f, 0.50f, 0.06f)); out.push_back(std::move(amber)); }
     if (!pole.idx.empty()) { finish(pole, -5, glm::vec3(0.34f, 0.36f, 0.38f)); out.push_back(std::move(pole)); }
     if (!red.idx.empty()) { finish(red, -1, glm::vec3(0.62f, 0.035f, 0.03f)); out.push_back(std::move(red)); }
+    if (!kerb.idx.empty()) { finish(kerb, -1, glm::vec3(0.60f, 0.59f, 0.56f)); out.push_back(std::move(kerb)); }
+    if (!pave.idx.empty()) { finish(pave, -1, glm::vec3(0.40f, 0.39f, 0.37f)); out.push_back(std::move(pave)); }
     if (!lamp.idx.empty()) {
         finish(lamp, -1, glm::vec3(1.0f, 0.96f, 0.86f));
         lamp.emissive = glm::vec3(3.4f, 3.2f, 2.7f); lamp.full_emissive = true;
@@ -698,6 +738,9 @@ void VulkanEngine::hw_objects_poll() {
         for (auto& v : lm.verts) v.p -= org;
         lm.bmin -= org; lm.bmax -= org;
         CastleMeshGpu g = make_mesh_part(lm);
+        // (signs round 2: a sign is drawn whole at any distance - its lettering is geometry, and the coarser index
+        //  levels of mesh_lod.h took triangles out of the letters from 18 m: boards could not be read)
+        if (want >= kSignId) g.lod_levels = 0;
         g.xf = glm::translate(glm::mat4(1.0f), org);
         g.xf_prev = g.xf;
         g.bmin += org; g.bmax += org;

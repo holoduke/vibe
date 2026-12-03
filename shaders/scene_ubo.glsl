@@ -163,7 +163,7 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     // w = the stop line's side (0 = across). [2], [3]: its centre line heights at 0, 8 .. 56 m.
     // Record r at [4 r] (highway.h kJnMax = 3). Kind 3, a dirt road's mouth: [1].w = the sign of the field's
     // distance on the side road's side, [2].x = the highway's metres at J, [2].y = +-1, the way they grow along v.
-    vec4   hw_jn[12];
+    vec4   hw_jn[20];        // (kJnMax = 5 since 2026-12-03: kind 4, a bus bay - [1].y its depth, [2] = v of its middle on the +u / -u side, half its length, its taper)
     // The lighting ports (light_port.cpp; deferred_lighting.frag, contact_shadow.glsl).
     // lp_flags.x = bits: 1 contact shadows, 2 far AO + bent cone, 4 leaf-tinted sun shadows,
     // 8 true colour at bounce hits, 16 one picked lamp per pixel, 32 screen march before the

@@ -752,7 +752,7 @@ void dl_main() {
     // alpha=1/255 for some interpolated cases), and the lighting block
     // multiplies by zero albedo and emits true black. Treat near-zero
     // albedo as "no real gbuffer write here" and pass scene_color.
-    if ((material_id >= 5 && material_id != 9 && material_id != 10 && material_id != 11 && material_id != 12 && material_id != 13) || material_id == 0 ||          // (9 hair, 10 an eye, 11 cloth: lit here - people.glsl; 12, 13 car paint)
+    if ((material_id >= 5 && material_id != 9 && material_id != 10 && material_id != 11 && material_id != 12 && material_id != 13 && material_id != 14) || material_id == 0 ||          // (9 hair, 10 an eye, 11 cloth: lit here - people.glsl; 12, 13 car paint; 14 a road sign's face)
         dot(g0.rgb, vec3(1.0)) < 1e-4) {
         // alpha 0 = geometry: carries exact sky COVERAGE through DLSS
         // (sky pixels keep 1, FX multiply it down to transmittance).
@@ -2460,6 +2460,10 @@ void dl_main() {
                 sl = sl * (1.0 - Flc) + slc;
                 Fl = 1.0 - (1.0 - Fl) * (1.0 - Flc);
             }
+            // [retro] A road sign's face (material 14) is retroreflective sheeting: it throws a lamp's light back TOWARD THE
+            // LAMP - seen from near the lamp (a driver over his own head lamps) many times what paint gives, from the side
+            // nothing more. The lobe: 14 x the diffuse at 0 degrees between lamp and eye, half by 5.
+            if (material_id == 14) sl += diff_albedo * (14.0 * pow(max(dot(ld, Vv), 0.0), 180.0));
             point_term += (diff_albedo * (1.0 - Fl) + sl) * lc * (pndl * lamp_pv * wmul);
         }
         // (this pixel's pick for the next frame's neighbours: its weight, 0 when its shadow ray was blocked)
@@ -2485,6 +2489,7 @@ void dl_main() {
             // (plants themselves: only a gentle self-shadow, they are thin)
             if (foliage) plant_vis = mix(1.0, plant_vis, 0.35);
             if (lawn_rx) plant_vis *= mix(1.0, grass_blade_vis(lawn_p, lawn_gy, fl_dir, 0.02), 0.7);
+            if (material_id == 14) sf += diff_albedo * (14.0 * pow(max(dot(fl_dir, Vv), 0.0), 180.0));      // ([retro], as above: the hand lamp is at the eye)
             point_term += (diff_albedo * (1.0 - Ff) + sf) * fl * (fl_ndl * plant_vis);
         }
     }

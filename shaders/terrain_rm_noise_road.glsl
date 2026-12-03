@@ -246,17 +246,41 @@ float rm_hw_s(vec2 wp) {             // metres along the road (from a reference 
 // (u -8 .. 22, |v| < 16) BOTH roads are worked out from the record: the highway's distance is |u| (the side road
 // leaves square), its sign and metres come with the record, the dirt road's are v and u - the field's texels there
 // mix the two roads' distances (of opposite signs on one side: a streak of asphalt across the dirt).
-#define RM_JN_MAX 3
+// [signs round 2, 2026-12-03] Kind 4: a BUS BAY (highway.h Junction kBay) - no side road: the highway's own paving
+// widened beside a bus stop. u: metres to the right of the centre line, v: along it. [1].y: its depth; [2]: v of
+// its middle on the +u side, on the -u side, half its full-depth length, the length of each taper. rm_bay_w: how
+// much wider the paving is at a point; rm_bay_ad: the distance from the centre line taken that much shorter
+// beyond 4 m - asphalt, verge and shelf move out with it (highway.cpp bay_widen, highway.h bay_ad: keep in step).
+#define RM_JN_MAX 5
 int   rm_jn_kind(int r) { return int(scene.hw_jn[4 * r + 1].x + 0.5); }
 // u: metres from J along the side road, v: metres to the side of its axis.
 vec2  rm_jn_uv(int r, vec2 wp) { vec2 q = wp - scene.hw_jn[4 * r].xy, w = scene.hw_jn[4 * r].zw; return vec2(dot(q, w), dot(q, vec2(-w.y, w.x))); }
+float rm_bay_w(vec2 wp) {
+    float w = 0.0;
+    for (int r = 0; r < RM_JN_MAX; ++r) {
+        if (rm_jn_kind(r) != 4) continue;
+        vec2 uv = rm_jn_uv(r, wp);
+        vec4 b = scene.hw_jn[4 * r + 2];
+        float av = abs(uv.y - (uv.x > 0.0 ? b.x : b.y));
+        if (abs(uv.x) < 48.0 && av < b.z + b.w) w = max(w, scene.hw_jn[4 * r + 1].y * (1.0 - smoothstep(b.z, b.z + b.w, av)));
+    }
+    return w;
+}
+float rm_bay_ad(float ad, float w) {
+    if (ad <= 4.0) return ad;
+    float a = max(4.0, ad - w), t = clamp((a - 5.5) / 3.0, 0.0, 1.0);
+    return a - 0.5 * w * t * t * (3.0 - 2.0 * t);          // (the verge half the depth wider: the platform stands on it)
+}
 // (where the surface is the junction's: a road line's hands back to the field at 43.5 m, where the
 //  field's side road is whole again; a mouth's ends at 12 m, where its model's paving has taken over)
-bool  rm_jn_surf_in(int r, vec2 uv) { int kd = rm_jn_kind(r); return uv.x > -8.0 && uv.x < (kd == 2 ? 12.0 : kd == 3 ? 22.0 : 43.5) && abs(uv.y) < (kd == 3 ? 16.0 : 24.0); }
+// [2026-12-03] Kind 5: a PAVED side road leaving square, its line beginning beside the asphalt (highway.h kSideMouth -
+// Shoreside's road): kind 3's rule with asphalt - no apron; the side road's own lines, give-way dashes. [2].z: its metres at J.
+bool  rm_jn_sq(int kd) { return kd == 3 || kd == 5; }
+bool  rm_jn_surf_in(int r, vec2 uv) { int kd = rm_jn_kind(r); return uv.x > -8.0 && uv.x < (kd == 2 ? 12.0 : rm_jn_sq(kd) ? 22.0 : 43.5) && abs(uv.y) < (rm_jn_sq(kd) ? 16.0 : 24.0); }
 
 // Metres from the highway's centre line: the field's distance - not in the side road's corridor
 // beyond 29 m, where the field's texels turn into the side road's (the highway has ended by there).
-float rm_jn_xh(int r, vec2 uv, float d) { int kd = rm_jn_kind(r); return kd == 3 ? mix(abs(uv.x), abs(d), smoothstep(9.0, 15.0, abs(uv.y))) : (kd == 1 && uv.x > 29.0 && abs(uv.y) < 18.0) ? 64.0 : abs(d); }
+float rm_jn_xh(int r, vec2 uv, float d) { int kd = rm_jn_kind(r); return rm_jn_sq(kd) ? mix(abs(uv.x), abs(d), smoothstep(9.0, 15.0, abs(uv.y))) : (kd == 1 && uv.x > 29.0 && abs(uv.y) < 18.0) ? 64.0 : abs(d); }
 float rm_jn_cr(float p0, float p1, float p2, float p3, float t) {
     float t2 = t * t, t3 = t2 * t;
     return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
@@ -306,10 +330,12 @@ float rm_jn_ground(int r, float h, float hr, float xh, vec2 uv) {
 float rm_highway(float h, vec2 wp) {
     if (!rm_hw_in(wp)) return h;
     vec2 dh = rm_hw_dh(wp);
-    float w = 1.0 - smoothstep(8.0, 30.0, abs(dh.x));
-    // (the crown: 2 % from the centre line to the asphalt's edge, 5 % over the verge - highway.cpp cross_fall)
+    // (a bus bay: the shelf moves out with the paving, the 2 % fall runs on over the bay - highway.cpp ground_but)
     float ad = abs(dh.x);
-    float fall = 0.02 * min(ad, 5.5) + 0.05 * clamp(ad - 5.5, 0.0, 2.5);
+    float bay_e = ad - rm_bay_ad(ad, rm_bay_w(wp)), adb = ad - bay_e;
+    float w = 1.0 - smoothstep(8.0, 30.0, adb);
+    // (the crown: 2 % from the centre line to the asphalt's edge, 5 % over the verge - highway.cpp cross_fall)
+    float fall = 0.02 * min(adb, 5.5) + 0.02 * bay_e + 0.05 * clamp(adb - 5.5, 0.0, 2.5);
     float hr = w <= 0.0 ? h : mix(h, dh.y - fall, w);
     // Beside the service station (terrain.h kStationEdge; highway.cpp ground() - keep in step) the
     // shelf's 22 m of cut and fill would run through the forecourt. There the ground is the
@@ -335,15 +361,15 @@ float rm_highway(float h, vec2 wp) {
 // paving's edge, 8 = the verge's): the field's distance, and at a junction the two roads
 // and the rounded corners between them. d: rm_hw_dh's distance here.
 float rm_hw_ad(vec2 wp, float d) {
-    float ad = abs(d);
+    float ad = rm_bay_ad(abs(d), rm_bay_w(wp));
     for (int r = 0; r < RM_JN_MAX; ++r) {
-        if (rm_jn_kind(r) == 0) continue;
+        if (rm_jn_kind(r) == 0 || rm_jn_kind(r) == 4) continue;
         vec2 uv = rm_jn_uv(r, wp);
         if (!rm_jn_surf_in(r, uv)) continue;
         // (a dirt road's mouth: all from the record - handed back to the field's highway over the box's outer 6 m,
         //  where the field is the highway's alone again: a highway is not quite straight, and |u| against the
         //  field's distance was a jog of a hand or two in its edge lines at the box's edge)
-        if (rm_jn_kind(r) == 3) { ad = rm_jn_ad(r, uv, rm_jn_xh(r, uv, d)); continue; }
+        if (rm_jn_sq(rm_jn_kind(r))) { ad = rm_jn_ad(r, uv, rm_jn_xh(r, uv, d)); continue; }
         ad = min(ad, rm_jn_ad(r, uv, rm_jn_xh(r, uv, d)));
     }
     return ad;
@@ -363,14 +389,33 @@ float g_hw_apron = -1.0, g_hw_spill = 0.0;
 void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout float wk, out vec2 mk) {
     mk = vec2(1.0, 0.0);
     g_hw_apron = -1.0; g_hw_spill = 0.0;
+    {   // a bus bay (kind 4): the paving runs on outward; the edge line in dashes along it, a line along its kerb
+        float bw = rm_bay_w(wp);
+        if (bw > 0.0 && wk > 0.9) {
+            float adp = rm_bay_ad(abs(d), bw), pw = max(t * 0.0022, 0.01);
+            float dash = clamp((0.25 - abs(fract(s * 0.5) - 0.5)) * 2.0 / pw + 0.5, 0.0, 1.0);        // (1 m of every 2)
+            mk.x = mix(1.0, dash, smoothstep(0.05, 0.25, bw));
+            mk.y = clamp((0.06 - abs(adp - 5.28)) / pw + 0.5, 0.0, 1.0) * min(1.0, 0.12 / pw) * smoothstep(0.25, 0.6, bw) * step(5.6, abs(d));
+            d = sign(d) * adp;
+        }
+    }
     for (int r = 0; r < RM_JN_MAX; ++r) {
     int kind = rm_jn_kind(r);
-    if (kind == 0) continue;
+    if (kind == 0 || kind == 4) continue;
     vec2 uv = rm_jn_uv(r, wp);
     if (!rm_jn_surf_in(r, uv)) continue;
     float u = uv.x, av = abs(uv.y), k = scene.hw_jn[4 * r + 1].y, side = scene.hw_jn[4 * r + 1].w;
     float xh = rm_jn_xh(r, uv, d);
     float pw = max(t * 0.0022, 0.01);
+    if (kind == 5) {
+        // (whose surface: the side road's where it is the nearer in its own measure; its own lines from the highway's
+        //  edge on, and GIVE-WAY dashes - 50 cm of every metre, 40 cm deep - across the half that drives up to the highway)
+        if (u > 5.5 && av < k * u) {
+            float gw = clamp((0.2 - abs(u - 6.1)) / pw + 0.5, 0.0, 1.0) * clamp((0.25 - abs(fract(uv.y) - 0.5)) * 2.0 / pw + 0.5, 0.0, 1.0)
+                     * step(uv.y, -0.12) * step(-5.5 * k + 0.25, uv.y) * min(1.0, 0.4 / pw);
+            d = uv.y / k; s = scene.hw_jn[4 * r + 2].z + u; wk = k; mk = vec2(1.0, gw); return;
+        }
+    }
     if (kind == 3) {
         float e = u - 5.5;                                   // metres beyond the highway's asphalt
         float nz = (tile_noise2(wp, 0.35, vec2(17.0)) - 0.5) * 2.6 + (tile_noise2(wp, 2.3, vec2(5.0)) - 0.5) * 0.7;
@@ -378,6 +423,8 @@ void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout floa
         g_hw_spill = (1.0 - smoothstep(1.2, 4.8, -e)) * (1.0 - smoothstep(3.5, 10.0, av));
         // (whose surface: the dirt road's where it is the nearer in its own measure, as the field has it further out)
         if (u > 5.5 && av < k * u) { d = uv.y / k; s = u; wk = k; mk = vec2(0.0); return; }
+    }
+    if (rm_jn_sq(kind)) {
         float wf = smoothstep(9.0, 15.0, av);                  // (the field's own highway again toward the box's edge)
         d = mix(scene.hw_jn[4 * r + 1].w * u, d, wf); s = mix(scene.hw_jn[4 * r + 2].x + scene.hw_jn[4 * r + 2].y * uv.y, s, wf); wk = 1.0;
         if (u > 0.0 && u < 5.5) {                              // (the highway's edge line: broken across the mouth; no stop line)

@@ -145,7 +145,7 @@ inline Layout layout(const road_signs::Sign& s) {
     Layout L;
     const bool major = s.k > 0.8f;
     const float S = major ? 1.0f : 0.72f;
-    L.cap = major ? 0.30f : 0.20f;
+    L.cap = major ? 0.34f : 0.24f;       // (0.30 / 0.20 until signs round 2: a fingerpost's name broke up at 30 m)
     if (road_signs::is_board(s.kind) && s.kind != K::Services) {
         if (s.kind == K::Place) L.cap *= 1.25f;
         bool arrows = false;
@@ -168,7 +168,7 @@ inline Layout layout(const road_signs::Sign& s) {
         L.w = d; L.h = is_triangle(s.kind) ? d * 0.866f : d;
         L.y0 = (major ? 2.0f : 1.75f);
         if (!s.plate.empty()) {
-            L.cap = 0.15f * S;
+            L.cap = 0.21f * S;           // (0.15 until signs round 2: "60 km/h" under a bend sign could not be read from the lane)
             L.plate_w = text_width(s.plate) * L.cap + 0.24f * S; L.plate_h = L.cap + 0.20f * S;
             L.y0 += 0.15f;
         }

@@ -681,7 +681,11 @@ void VulkanEngine::npc_set_ground() {
         std::vector<glm::vec3> stops{ glm::vec3(hints[0].x, 66.0f, hints[0].y), glm::vec3(hints[1].x, 36.0f, hints[1].y) };      /* (internal.h; clear of the car park ramp at z 730 .. 738) */
         std::vector<glm::vec3> dests{ glm::vec3(1462.0f, 66.1f, -430.0f), glm::vec3(launch_gate_.x - 4.0f, launch_gate_.y, launch_gate_.z + 5.5f) };
         if (hints.size() > 2) { stops.push_back(glm::vec3(hints[2].x, mine_work.y, hints[2].y)); dests.push_back(mine_work); }
-        npc_->set_bus(std::move(stops), std::move(dests), 3);
+        // (signs round 2: the mine's stop has a bus bay - highway.h Junction kBay; its kerb stands at the bay's back edge,
+        //  3.2 m further out than a stop at the lane's edge, whose platform laps 0.2 m onto the shoulder)
+        std::vector<float> bays(stops.size(), 0.0f);
+        { glm::vec2 ms; bool bay = false; if (hints.size() > 2 && highway::mine_stop(ms, &bay) && bay) bays[2] = highway::kBayDepth + 0.2f; }
+        npc_->set_bus(std::move(stops), std::move(dests), 3, std::move(bays));
     }       /* (the launch site's: in at the gate, past the south booth) */       // (three each way)
 }
 

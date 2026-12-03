@@ -4,9 +4,11 @@
 # places registry (home.places) - move a road or a place and the signs follow.
 # A line a statement; # starts a comment; text with spaces in "quotes". Metres, home coordinates.
 #
-#   road <name|default> [speed <km/h>] [mouth stop|giveway|none] [bends <radius>]
+#   road <name|default> [speed <km/h>] [mouth stop|giveway|none] [bends auto | <radius>]
 #         the limit shown where the road is entered and past every junction; the sign where it
-#         meets its main road; a bend warning where its line turns tighter than <radius>.
+#         meets its main road; bend warnings - `auto`: wherever a bend cannot be taken comfortably
+#         at the limit, with the advised speed under the sign (road_signs.h find_bends); a number:
+#         where the line turns tighter than that radius.
 #         Names: course (the coast road), castle_lane, south (the south highway), tower_road,
 #         hospital_road, quarry_road; default: every other.
 #   dest <id> place <name of a place> | at <x> <z>  "<what a sign calls it>"
@@ -31,10 +33,10 @@
 #        unpaved checkpoint restricted deadend parking bus services hospital warning
 
 road default        speed 50   mouth giveway
-road course         speed 80   bends 350
-road south          speed 100  bends 450
-road castle_lane    speed 40   mouth none   bends 45       # (its stop sign is the junction's own: highway_furniture.cpp)
-road quarry_road    speed 30   mouth stop   bends 40
+road course         speed 80   bends auto
+road south          speed 100  bends auto
+road castle_lane    speed 40   mouth none   bends auto      # (its stop sign is the junction's own: highway_furniture.cpp)
+road quarry_road    speed 30   mouth stop   bends auto
 road tower_road     speed 30   mouth none                  # (traffic lights: signals.cpp)
 road hospital_road  speed 30   mouth giveway
 

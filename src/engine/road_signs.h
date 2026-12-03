@@ -75,11 +75,12 @@ struct Sign {
     float     k = 1.0f;               // the road's width class (the lettering's size follows it)
     int       value = 0;              // Speed: km/h
     std::vector<Row> rows;            // a board's lines
-    std::string plate;                // a plate under a warning ("300 m", "Unpaved road")
+    std::string plate;                // a plate under a warning ("300 m", "Unpaved road", a bend's advised speed "60 km/h")
+    int       side = 1;               // +1 on the right of its traffic; -1 across the road from it (a fingerpost for a left turn at the mouth's far corner)
 };
 
 // ---------------------------------------------------------------- the level's rules (a file)
-struct RoadRule  { std::string name; int speed = 0; int mouth = 2; float bends = 0.0f; };      // mouth: 0 nothing, 1 stop, 2 give way
+struct RoadRule  { std::string name; int speed = 0; int mouth = 2; float bends = 0.0f; };      // mouth: 0 nothing, 1 stop, 2 give way; bends: > 0 a radius, < 0 `auto` (by the limit: find_bends), 0 none
 struct DestRule  { std::string id, label, place; bool has_at = false; glm::vec2 at{0.0f}; bool has_turn = false; glm::vec2 turn{0.0f}; float advance = 0.0f; bool name = false; };
 struct AheadRule { Kind kind = Kind::Warning; int src = 0; std::string name; glm::vec2 at{0.0f}; float metres = 150.0f; std::string plate; };     // src: 0 a place, 1 a point, 2 a set of points
 struct EdgeRule  { Kind kind = Kind::Warning; std::string road; float metres = 40.0f; std::string plate; bool free_end = false; };
@@ -116,7 +117,7 @@ inline std::vector<std::string> tokens(std::string_view line) {
 }
 
 // The file. A line a statement; # starts a comment; text with spaces in "quotes".
-//   road <name|default> [speed <km/h>] [mouth stop|giveway|none] [bends <radius m>]
+//   road <name|default> [speed <km/h>] [mouth stop|giveway|none] [bends <radius m> | auto]
 //   dest <id> place <name> | at <x> <z>  "<what a sign calls it>" [turn <x> <z>] [advance <m>] [name]
 //   ahead <kind> place <name> | at <x> <z> | points <set>  <metres> ["plate"]
 //   enter <kind> <road> <metres> ["plate"]       from each end of the road that joins another, for who drives in
@@ -142,7 +143,7 @@ inline bool parse(std::string_view text, Rules& R, std::string* error = nullptr)
             RoadRule r; r.name = t[i++];
             while (i < t.size()) {
                 if (t[i] == "speed" && have(2)) { r.speed = int(num(t[i + 1])); i += 2; }
-                else if (t[i] == "bends" && have(2)) { r.bends = num(t[i + 1]); i += 2; }
+                else if (t[i] == "bends" && have(2)) { r.bends = t[i + 1] == "auto" ? -1.0f : num(t[i + 1]); i += 2; }
                 else if (t[i] == "mouth" && have(2)) {
                     if (t[i + 1] == "stop") r.mouth = 1; else if (t[i + 1] == "giveway") r.mouth = 2; else if (t[i + 1] == "none") r.mouth = 0; else return fail("mouth: stop, giveway or none");
                     i += 2;
@@ -203,6 +204,57 @@ inline std::string fmt_dist(float m) {
     const float km = m / 1000.0f;
     if (km < 9.95f) { const int t = int(std::lround(km * 10.0f)); return t % 10 == 0 ? std::to_string(t / 10) + " km" : std::to_string(t / 10) + "." + std::to_string(t % 10) + " km"; }
     return std::to_string(int(std::lround(km))) + " km";
+}
+
+// ---------------------------------------------------------------- BENDS (signs round 2, 2026-12-03)
+// A bend is warned of when it cannot be driven comfortably at the road's limit - not when it is tighter
+// than some fixed radius: 300 m is a bend at 100 km/h and a straight at 40.
+//   * What is comfortable: the sideways pull v^2 / R a driver accepts falls with speed (a share of g: 0.21 at
+//     20 km/h, 0.12 at 100 and beyond - the side friction road design allows for). comfortable_kmh(R) is the
+//     speed at which the bend's pull is just that.
+//   * A point of the line is IN A BEND when its comfortable speed is more than 5 km/h under the limit; a bend
+//     is a run of such points turning one way (gaps under 30 m belong to it) that turns 15 degrees or more.
+//   * Its ADVISED SPEED is the comfortable speed of its tightest part, rounded DOWN to 10 km/h; the bend is
+//     signed when that is 10 km/h or more under the limit, and the plate under the sign says it.
+//   * The sign stands where a driver at the limit still has the room to come down to the advised speed
+//     gently (1.5 m/s2) after two seconds: bend_warn_metres, 40 .. 250 m.
+inline float comfortable_pull(float kmh) { return 9.81f * std::clamp(0.21f - (kmh - 20.0f) * (0.09f / 80.0f), 0.12f, 0.21f); }      // m/s2
+inline float comfortable_kmh(float radius_m) {
+    float v = 60.0f;
+    for (int i = 0; i < 8; ++i) v = 3.6f * std::sqrt(comfortable_pull(v) * std::max(radius_m, 1.0f));
+    return v;
+}
+inline int advised_kmh(float radius_m) { return std::max(10, int(comfortable_kmh(radius_m) / 10.0f) * 10); }
+inline float bend_warn_metres(float limit_kmh, float advised) {
+    const float v = limit_kmh / 3.6f, a = std::min(advised, limit_kmh) / 3.6f;
+    return std::clamp(2.0f * v + (v * v - a * a) / (2.0f * 1.5f), 40.0f, 250.0f);
+}
+struct Bend { int i0 = 0, i1 = 0; float turn = 0.0f; float radius = 0.0f; int advised = 0; };      // points i0 .. i1; turn: radians, > 0 with positive curvature; radius: its tightest
+// `s`: metres along at each point, `curv`: the turn per metre there (signed).
+inline std::vector<Bend> find_bends(const std::vector<float>& s, const std::vector<float>& curv, float limit_kmh) {
+    std::vector<Bend> out;
+    const int m = int(std::min(s.size(), curv.size()));
+    auto in_bend = [&](int i) { const float c = std::abs(curv[size_t(i)]); return c > 1e-5f && comfortable_kmh(1.0f / c) < limit_kmh - 5.0f; };
+    for (int i = 0; i < m;) {
+        if (!in_bend(i)) { ++i; continue; }
+        const bool pos = curv[size_t(i)] > 0.0f;
+        Bend b; b.i0 = b.i1 = i;
+        float tight = 0.0f;
+        int j = i;
+        for (; j < m; ++j) {
+            const bool same = (curv[size_t(j)] > 0.0f) == pos;
+            if (in_bend(j) && same) {
+                b.i1 = j; tight = std::max(tight, std::abs(curv[size_t(j)]));
+            } else if (!same && in_bend(j)) break;                                  // (it turns the other way: another bend)
+            else if (s[size_t(j)] - s[size_t(b.i1)] > 30.0f) break;                 // (straightened out)
+        }
+        for (int q = b.i0; q <= b.i1 && q + 1 < m; ++q) b.turn += curv[size_t(q)] * (s[size_t(q + 1)] - s[size_t(q)]);
+        b.radius = 1.0f / tight;
+        b.advised = advised_kmh(b.radius);
+        if (std::abs(b.turn) >= glm::radians(15.0f) && float(b.advised) <= limit_kmh - 10.0f) out.push_back(b);
+        i = std::max(b.i1 + 1, i + 1);
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------- what the generator is given
@@ -370,29 +422,33 @@ inline std::vector<Sign> generate(const Rules& R, const Input& in, std::string* 
         say("join: " + roads[size_t(j.r)].name + (j.end ? " (its last point)" : " (its first point)") + " meets " + roads[size_t(j.m)].name + " at " + std::to_string(int(N.s[size_t(j.m)][size_t(j.im)])) + " m (" +
             std::to_string(int(N.pt(j.m, j.im).x)) + ", " + std::to_string(int(N.pt(j.m, j.im).y)) + ")" + (j.grade_separated ? ", grade-separated" : ""));
     // ---- where no sign stands: junctions (on both roads), the bus's bays, what the caller names
-    struct Zone { int r; float s, half; };
+    struct Zone { int r; float s, half; bool junction; };       // junction: roads meet there (a fingerpost is not moved back through one); else a model's way in, a bus bay
     std::vector<Zone> zones;
     for (const Net::Join& j : N.joins) {
         const float km = roads[size_t(j.m)].k, kr = roads[size_t(j.r)].k;
-        zones.push_back({ j.m, N.s[size_t(j.m)][size_t(j.im)], 5.5f * kr + 10.0f });
-        if (roads[size_t(j.r)].oneway == 0) zones.push_back({ j.r, j.end ? N.len(j.r) : 0.0f, std::max(5.5f * km + 2.0f - j.gap, 2.0f) });
+        zones.push_back({ j.m, N.s[size_t(j.m)][size_t(j.im)], 5.5f * kr + 10.0f, true });
+        if (roads[size_t(j.r)].oneway == 0) zones.push_back({ j.r, j.end ? N.len(j.r) : 0.0f, std::max(5.5f * km + 2.0f - j.gap, 2.0f), true });
     }
-    for (const Dest& d : dests) if (!d.at_end && d.extra > 0.0f) zones.push_back({ d.r, N.s[size_t(d.r)][size_t(d.i)], 20.0f });
+    for (const Dest& d : dests) if (!d.at_end && d.extra > 0.0f) zones.push_back({ d.r, N.s[size_t(d.r)][size_t(d.i)], 20.0f, false });
     if (auto it = in.points.find("bus_stop"); it != in.points.end())
-        for (const glm::vec2& q : it->second) { int r, i; if (N.snap(q, 80.0f, r, i)) zones.push_back({ r, N.s[size_t(r)][size_t(i)], 26.0f }); }
-    auto in_zone = [&](int r, int i) {
+        for (const glm::vec2& q : it->second) { int r, i; if (N.snap(q, 80.0f, r, i)) zones.push_back({ r, N.s[size_t(r)][size_t(i)], 26.0f, false }); }
+    // (a place with a bus BAY: the paving is wider from taper to taper - 12 m to each stop, 10 m of bay, 14 m of taper, and room)
+    if (auto it = in.points.find("bus_bay"); it != in.points.end())
+        for (const glm::vec2& q : it->second) { int r, i; if (N.snap(q, 80.0f, r, i)) zones.push_back({ r, N.s[size_t(r)][size_t(i)], 40.0f, false }); }
+    // (but_s: not the way in at these metres - a fingerpost for a LEFT turn into it stands across the road from that way in)
+    auto in_zone = [&](int r, int i, bool junctions_only = false, float but_s = -1e9f) {
         const float s = N.s[size_t(r)][size_t(i)];
         for (const Zone& z : zones) {
-            if (z.r != r) continue;
+            if (z.r != r || (junctions_only && !z.junction) || (!z.junction && std::abs(z.s - but_s) < 1.0f && z.half < 21.0f)) continue;
             float d = std::abs(s - z.s);
             if (N.ring[size_t(r)]) d = std::min(d, N.len(r) - d);
             if (d < z.half) return true;
         }
         return false;
     };
-    auto foot_of = [&](Kind kind, int r, int i, int dir) {
+    auto foot_of = [&](Kind kind, int r, int i, int dir, int side = 1) {
         const glm::vec2 t = N.tangent(r, i) * float(dir);
-        return N.pt(r, i) + right_of(t) * lateral(kind, roads[size_t(r)].k);
+        return N.pt(r, i) + right_of(t) * (lateral(kind, roads[size_t(r)].k) * float(side));
     };
     auto foot_clear = [&](glm::vec2 f, int r) {
         for (const glm::vec3& c : in.keep_clear) if (glm::distance(f, glm::vec2(c.x, c.y)) < c.z) return false;
@@ -405,7 +461,10 @@ inline std::vector<Sign> generate(const Rules& R, const Input& in, std::string* 
     };
 
     // ---- candidates, then their places
-    struct Cand { Sign sg; int pri; bool fixed_place; };
+    // redo: a board's lines again for the place it got (its distances are from its own foot); toward: how many 10 m
+    // steps it may also be tried NEARER what it speaks of (a direction board: up to where it is still an advance
+    // board); turn_i / turn_half: a fingerpost's turn and the half-width of that turn's zone.
+    struct Cand { Sign sg; int pri; bool fixed_place; std::function<void(Sign&, int)> redo; int toward = 0; int turn_i = -1; float turn_half = 0.0f; };
     std::vector<Cand> cands;
     auto add = [&](Kind kind, int r, int i, int dir, int pri, bool fixed_place = false) -> Sign& {
         Cand c; c.sg.kind = kind; c.sg.road = r; c.sg.at = i; c.sg.dir = dir; c.sg.k = roads[size_t(r)].k; c.pri = pri; c.fixed_place = fixed_place;
@@ -432,6 +491,9 @@ inline std::vector<Sign> generate(const Rules& R, const Input& in, std::string* 
             const bool right = glm::dot(w, right_of(f)) > 0.0f;
             // (a ramp leaves ahead and to the right only)
             t.arrow[a] = o != 0 ? ((right && glm::dot(w, f) > -0.2f) ? 3 : 0) : (right ? 3 : 2);
+            // (where the road itself ends and goes on as the ramp: straight on - a line on the board, no turn and no fingerpost)
+            const float left_m = a ? N.s[size_t(j.m)][size_t(j.im)] : N.len(j.m) - N.s[size_t(j.m)][size_t(j.im)];
+            if (o != 0 && !N.ring[size_t(j.m)] && left_m < 40.0f && glm::dot(w, f) > 0.5f) t.arrow[a] = 1;
         }
         for (size_t k = 0; k < dests.size(); ++k) {
             // (the shortest way from here goes up the side road: through its point 25 m in - its first point may lie ON this road)
@@ -479,46 +541,121 @@ inline std::vector<Sign> generate(const Rules& R, const Input& in, std::string* 
                 size_t g1 = g0 + 1;
                 while (g1 < ts.size() && std::abs(N.s[size_t(r)][size_t(ts[g1]->i)] - N.s[size_t(r)][size_t(ts[g0]->i)]) < 250.0f) ++g1;
                 std::vector<int> all;
+                std::vector<std::pair<int, int>> trn;          // arrow, destination
                 float adv = major ? 300.0f : 120.0f;
-                for (size_t g = g0; g < g1; ++g) for (int k : ts[g]->dests) { all.push_back(k); if (dests[size_t(k)].rule->advance > 0.0f) adv = std::max(adv, dests[size_t(k)].rule->advance); }
-                // the board before the first of them
-                int at = N.step(r, ts[g0]->i, -dir, adv);
-                if (at < 0 && N.s[size_t(r)][size_t(ts[g0]->i)] * float(dir) > 0.0f) at = N.step(r, ts[g0]->i, -dir, 0.5f * N.ahead(r, dir > 0 ? 0 : N.n(r) - 1, ts[g0]->i, dir));
-                if (at >= 0 && N.ahead(r, at, ts[g0]->i, dir) > 70.0f) {
-                    Sign& sg = add(Kind::Direction, r, at, dir, 2);
-                    for (const auto& [dd, k] : straight_on(r, ts[g1 - 1]->i, dir, all, 2)) if (dd > 0.0f) sg.rows.push_back({ 1, dests[size_t(k)].rule->label, fmt_dist(dist_to(dests[size_t(k)], r, at)) });
-                    // (the turns: the nearest first, four lines at most)
+                for (size_t g = g0; g < g1; ++g) for (int k : ts[g]->dests) { all.push_back(k); trn.push_back({ ts[g]->arrow[a], k }); if (dests[size_t(k)].rule->advance > 0.0f) adv = std::max(adv, dests[size_t(k)].rule->advance); }
+                const int first_i = ts[g0]->i, last_i = ts[g1 - 1]->i;
+                // The board's lines for where it stands (its distances are from its own foot). Part 0: what lies straight
+                // on (two places, and what the road itself goes on to), then the four nearest turns. Part 1: the turns
+                // that found no room on it - a second board, further back.
+                auto fill = [&, r, dir, all, trn, last_i](Sign& sg, int at, int part) {
+                    std::vector<Row> on, turn;
+                    auto have = [&](const std::string& label) { for (const Row& w : on) if (w.text == label) return true; for (const Row& w : turn) if (w.text == label) return true; return false; };
+                    for (const auto& [dd, k] : straight_on(r, last_i, dir, all, 2)) if (dd > 0.0f) on.push_back({ 1, dests[size_t(k)].rule->label, fmt_dist(dist_to(dests[size_t(k)], r, at)) });
                     std::vector<std::pair<float, std::pair<int, int>>> tr;
-                    for (size_t g = g0; g < g1; ++g) for (int k : ts[g]->dests) tr.push_back({ dist_to(dests[size_t(k)], r, at), { ts[g]->arrow[a], k } });
+                    for (const auto& q : trn) tr.push_back({ dist_to(dests[size_t(q.second)], r, at), q });
                     std::sort(tr.begin(), tr.end());
-                    size_t turns_on = 0;
-                    for (const auto& q : tr) {
-                        bool dup = false;
-                        for (const Row& w : sg.rows) dup = dup || w.text == dests[size_t(q.second.second)].rule->label;
-                        if (!dup && turns_on < 4) { sg.rows.push_back({ q.second.first, dests[size_t(q.second.second)].rule->label, fmt_dist(q.first) }); ++turns_on; }
+                    for (const auto& q : tr) if (q.second.first == 1 && on.size() < 3 && !have(dests[size_t(q.second.second)].rule->label)) on.push_back({ 1, dests[size_t(q.second.second)].rule->label, fmt_dist(q.first) });
+                    for (const auto& q : tr) if (q.second.first != 1 && !have(dests[size_t(q.second.second)].rule->label)) turn.push_back({ q.second.first, dests[size_t(q.second.second)].rule->label, fmt_dist(q.first) });
+                    sg.rows.clear();
+                    if (part == 0) { sg.rows = on; for (size_t i = 0; i < turn.size() && i < 4; ++i) sg.rows.push_back(turn[i]); }
+                    else for (size_t i = 4; i < turn.size() && i < 8; ++i) sg.rows.push_back(turn[i]);
+                };
+                // the board before the first of them
+                int at = N.step(r, first_i, -dir, adv);
+                if (at < 0 && N.s[size_t(r)][size_t(first_i)] * float(dir) > 0.0f) at = N.step(r, first_i, -dir, 0.5f * N.ahead(r, dir > 0 ? 0 : N.n(r) - 1, first_i, dir));
+                if (at >= 0 && N.ahead(r, at, first_i, dir) > 70.0f) {
+                    Sign probe; fill(probe, at, 1);
+                    {
+                        Sign& sg = add(Kind::Direction, r, at, dir, 2);
+                        fill(sg, at, 0);
+                        cands.back().redo = [fill](Sign& s, int where) { fill(s, where, 0); };
+                        // (no clear place back up the road: nearer the turn, while it is still a board IN ADVANCE of it)
+                        cands.back().toward = int(std::max(0.0f, N.ahead(r, at, first_i, dir) - (major ? 110.0f : 45.0f)) / 10.0f);
+                    }
+                    if (!probe.rows.empty()) {
+                        const int at2 = N.step(r, at, -dir, major ? 90.0f : 40.0f);
+                        if (at2 >= 0) { Sign& s2 = add(Kind::Direction, r, at2, dir, 2); fill(s2, at2, 1); cands.back().redo = [fill](Sign& s, int where) { fill(s, where, 1); }; }
                     }
                 }
                 // a fingerpost at each turn
                 for (size_t g = g0; g < g1; ++g) {
-                    const int tp = N.step(r, ts[g]->i, -dir, major ? 30.0f : 16.0f);
+                    const int arrow = ts[g]->arrow[a], ti = ts[g]->i;
+                    if (arrow == 1) continue;
+                    const int tp = N.step(r, ti, -dir, major ? 30.0f : 16.0f);
                     if (tp < 0) continue;
+                    const std::vector<int> ds = ts[g]->dests;
+                    auto fill_t = [&, r, arrow, ds](Sign& sg, int where) {
+                        sg.rows.clear();
+                        for (int k : ds) {
+                            const float dd = dist_to(dests[size_t(k)], r, where);
+                            sg.rows.push_back({ arrow, dests[size_t(k)].rule->label, dd > 120.0f ? fmt_dist(dd) : std::string() });
+                        }
+                    };
                     Sign& sg = add(Kind::Turn, r, tp, dir, 1);
-                    for (int k : ts[g]->dests) {
-                        const float dd = dist_to(dests[size_t(k)], r, tp);
-                        sg.rows.push_back({ ts[g]->arrow[a], dests[size_t(k)].rule->label, dd > 120.0f ? fmt_dist(dd) : std::string() });
+                    fill_t(sg, tp);
+                    cands.back().redo = fill_t;
+                    if (arrow == 2) {
+                        cands.back().turn_i = ti; cands.back().turn_half = 20.0f;
+                        for (const Zone& z : zones) if (z.r == r && std::abs(z.s - N.s[size_t(r)][size_t(ti)]) < 1.0f) cands.back().turn_half = std::max(cands.back().turn_half, z.half);
                     }
                 }
                 // past the last of them: what comes next, and how far
                 if (major && R.confirm > 0.0f) {
-                    const int cp = N.step(r, ts[g1 - 1]->i, dir, R.confirm);
+                    const int cp = N.step(r, last_i, dir, R.confirm);
                     if (cp >= 0) {
-                        const auto next = straight_on(r, cp, dir, {}, 3);
-                        if (!next.empty()) { Sign& sg = add(Kind::Confirm, r, cp, dir, 6); for (const auto& [dd, k] : next) if (dd > 0.0f) sg.rows.push_back({ 0, dests[size_t(k)].rule->label, fmt_dist(dist_to(dests[size_t(k)], r, cp)) }); }
+                        auto fill_c = [&, r, dir](Sign& sg, int where) {
+                            sg.rows.clear();
+                            for (const auto& [dd, k] : straight_on(r, where, dir, {}, 3)) if (dd > 0.0f) sg.rows.push_back({ 0, dests[size_t(k)].rule->label, fmt_dist(dist_to(dests[size_t(k)], r, where)) });
+                        };
+                        Sign probe; fill_c(probe, cp);
+                        if (!probe.rows.empty()) { Sign& sg = add(Kind::Confirm, r, cp, dir, 6); sg.rows = probe.rows; cands.back().redo = fill_c; cands.back().toward = 20; }      // (no place back toward the junction: up to 200 m further on)
                     }
                 }
                 g0 = g1;
             }
         }
+    }
+    // ---- at the END of a side road, for who drives up to the road it meets: which way along that road each place
+    //      lies (a board before the mouth; the nearest places each way). Signs round 2: a T had its boards on the
+    //      main road only - who came down the lane had a stop sign and no word of where left and right lead.
+    for (const Net::Join& j : N.joins) {
+        if (j.grade_separated || !two_way(j.r) || !two_way(j.m)) continue;
+        const int r = j.r, ie = j.end ? N.n(r) - 1 : 0, inward = j.end ? -1 : 1;
+        const int in25 = N.step(r, ie, inward, 25.0f);
+        const int mp = N.step(j.m, j.im, 1, 40.0f), mm = N.step(j.m, j.im, -1, 40.0f);
+        if (in25 < 0) continue;
+        const glm::vec2 arrive = glm::normalize(N.pt(j.m, j.im) - N.pt(r, in25));
+        std::vector<std::pair<int, int>> trn;          // arrow, destination
+        for (size_t k = 0; k < dests.size(); ++k) {
+            const std::vector<float>& d = dests[k].d;
+            const float here = d[size_t(N.vid(r, ie))];
+            if (here > 1e29f || d[size_t(N.vid(r, in25))] < here) continue;       // (no way there, or it lies back up this road)
+            const float dp = mp >= 0 ? d[size_t(N.vid(j.m, mp))] : 1e30f, dm = mm >= 0 ? d[size_t(N.vid(j.m, mm))] : 1e30f;
+            if (std::min(dp, dm) > 1e29f) continue;
+            const glm::vec2 f = N.tangent(j.m, j.im) * (dp <= dm ? 1.0f : -1.0f);
+            trn.push_back({ glm::dot(f, right_of(arrive)) > 0.0f ? 3 : 2, int(k) });
+        }
+        if (trn.empty()) continue;
+        const bool major = roads[size_t(r)].k > 0.8f;
+        const float back = std::min(major ? 150.0f : 70.0f, 0.4f * N.len(r));
+        const int at = N.step(r, ie, inward, back);
+        if (at < 0) continue;
+        const size_t most = major ? 3 : 2;
+        auto fill = [&, r, trn, most](Sign& sg, int where) {
+            sg.rows.clear();
+            std::vector<std::pair<float, std::pair<int, int>>> tr;
+            for (const auto& q : trn) tr.push_back({ dist_to(dests[size_t(q.second)], r, where), q });
+            std::sort(tr.begin(), tr.end());
+            for (int arrow : { 2, 3 }) {                                           // (left first, then right; each the nearest first)
+                size_t n = 0;
+                for (const auto& q : tr) if (q.second.first == arrow && n < most) { sg.rows.push_back({ arrow, dests[size_t(q.second.second)].rule->label, fmt_dist(q.first) }); ++n; }
+            }
+        };
+        Sign& sg = add(Kind::Direction, r, at, -inward, 2);
+        fill(sg, at);
+        cands.back().redo = fill;
+        cands.back().toward = int(std::max(0.0f, back - (major ? 60.0f : 30.0f)) / 10.0f);
     }
     // ---- a place's name where one arrives: before the end of the road that leads to it, or at its entrance beside the road
     for (const Dest& d : dests) {
@@ -590,11 +727,13 @@ inline std::vector<Sign> generate(const Rules& R, const Input& in, std::string* 
             }
         }
     }
-    // ---- bends: where the line turns harder than the road's rule says, for at least 25 degrees
+    // ---- bends. `bends auto`: by what the limit lets a driver take (find_bends, above); `bends <radius>`: where the
+    //      line turns tighter than that for 25 degrees or more.
     for (int r = 0; r < int(roads.size()); ++r) {
         const RoadRule& rr = rule_of(r);
         const int m = N.n(r);
-        if (!two_way(r) || rr.bends <= 0.0f || m < 12) continue;
+        const bool by_speed = rr.bends < 0.0f;
+        if (!two_way(r) || rr.bends == 0.0f || m < 12 || (by_speed && rr.speed <= 0)) continue;
         // the turn per metre at each point, from the points some 20 m either side
         std::vector<float> curv(size_t(m), 0.0f);
         for (int i = 0; i < m; ++i) {
@@ -605,29 +744,42 @@ inline std::vector<Sign> generate(const Rules& R, const Input& in, std::string* 
             if (lu < 1.0f || lv < 1.0f) continue;
             curv[size_t(i)] = std::atan2(u.x * v.y - u.y * v.x, glm::dot(u, v)) / (0.5f * (lu + lv));       // (> 0: turning right along the points)
         }
-        struct Run { int i0, i1; float turn; };
+        struct Run { int i0, i1; float turn; int advised; };
         std::vector<Run> runs;
-        for (int i = 0; i < m;) {
-            if (std::abs(curv[size_t(i)]) < 1.0f / rr.bends) { ++i; continue; }
-            int j = i; float turn = 0.0f;
-            while (j < m && std::abs(curv[size_t(j)]) >= 1.0f / rr.bends && (curv[size_t(j)] > 0.0f) == (curv[size_t(i)] > 0.0f)) {
-                if (j + 1 < m) turn += curv[size_t(j)] * (N.s[size_t(r)][size_t(j + 1)] - N.s[size_t(r)][size_t(j)]);
-                ++j;
+        if (by_speed) {
+            for (const Bend& b : find_bends(N.s[size_t(r)], curv, float(rr.speed))) {
+                runs.push_back({ b.i0, b.i1, b.turn, b.advised });
+                say("bend: " + roads[size_t(r)].name + " at " + std::to_string(int(N.s[size_t(r)][size_t(b.i0)])) + " m, radius " + std::to_string(int(b.radius)) + " m, " + std::to_string(int(glm::degrees(std::abs(b.turn)))) + " degrees: advised " + std::to_string(b.advised) + " km/h");
             }
-            if (std::abs(turn) > glm::radians(25.0f)) runs.push_back({ i, j - 1, turn });
-            i = j;
+        } else {
+            for (int i = 0; i < m;) {
+                if (std::abs(curv[size_t(i)]) < 1.0f / rr.bends) { ++i; continue; }
+                int j = i; float turn = 0.0f;
+                while (j < m && std::abs(curv[size_t(j)]) >= 1.0f / rr.bends && (curv[size_t(j)] > 0.0f) == (curv[size_t(i)] > 0.0f)) {
+                    if (j + 1 < m) turn += curv[size_t(j)] * (N.s[size_t(r)][size_t(j + 1)] - N.s[size_t(r)][size_t(j)]);
+                    ++j;
+                }
+                if (std::abs(turn) > glm::radians(25.0f)) runs.push_back({ i, j - 1, turn, 0 });
+                i = j;
+            }
         }
-        const float before = roads[size_t(r)].k > 0.8f ? 130.0f : 50.0f;
+        const float fixed_before = roads[size_t(r)].k > 0.8f ? 130.0f : 50.0f;
+        // (a second bend right after the first: one sign - within 350 m, or by the limit within twelve seconds' drive)
+        const float again = by_speed ? std::max(120.0f, 12.0f * float(rr.speed) / 3.6f) : 350.0f;
         for (int dir : { 1, -1 }) {
             float last = -1e9f;
             for (size_t q = 0; q < runs.size(); ++q) {
                 const Run& b = runs[dir > 0 ? q : runs.size() - 1 - q];
                 const int first = dir > 0 ? b.i0 : b.i1;
                 const float along = N.s[size_t(r)][size_t(first)] * float(dir);
-                if (along - last < 350.0f) { last = along; continue; }       // (a second bend right after the first: one sign)
+                if (along - last < again) { last = along; continue; }
                 last = along;
+                const float before = by_speed ? bend_warn_metres(float(rr.speed), float(b.advised)) : fixed_before;
                 const int at = N.step(r, first, -dir, before);
-                if (at >= 0) add((b.turn * float(dir) > 0.0f) ? Kind::BendRight : Kind::BendLeft, r, at, dir, 4);
+                if (at < 0) continue;
+                Sign& sg = add((b.turn * float(dir) > 0.0f) ? Kind::BendRight : Kind::BendLeft, r, at, dir, 4);
+                cands.back().toward = int(0.75f * before / 10.0f);              // (no place that far back: nearer the bend, a quarter of the way at least)
+                if (b.advised > 0) sg.plate = std::to_string(b.advised) + " km/h";
             }
         }
     }
@@ -666,50 +818,71 @@ inline std::vector<Sign> generate(const Rules& R, const Input& in, std::string* 
 
     // ---- every candidate's place: clear, and not on top of another sign
     std::stable_sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.pri < b.pri; });
-    struct Placed { int r, dir; float s; Kind kind; std::string what; };
+    struct Placed { int r, dir, verge; float s; Kind kind; std::string what; };      // dir: the traffic it speaks to; verge: the traffic whose right-hand verge it stands on
     std::vector<Placed> placed;
-    int moved = 0, dropped = 0;
+    int moved = 0, dropped = 0, said = 0, again = 0;
     for (Cand& c : cands) {
         Sign& sg = c.sg;
         const int r = sg.road;
         // Where it may be tried, in order. A fingerpost belongs AT its turn: where it was put, then up to 18 m nearer
-        // the turn, then back up the road - 60 m at most, and never past another junction (it would point into
-        // that one). Any other sign: back up the road, toward who is coming, up to 170 m.
+        // the turn, then back up the road - 60 m at most, and never through another junction (it would point into
+        // that one; a bus bay or a model's way in it is moved back past) - and, for a LEFT turn, across the road at
+        // the mouth's far corner. Any other sign: back up the road, toward who is coming, up to 170 m; a direction
+        // board then nearer its turn too, as long as it is still a board in advance of it.
         const bool finger = sg.kind == Kind::Turn;
         const float gap = finger ? 20.0f : std::max(18.0f, R.spacing * std::min(roads[size_t(r)].k, 1.0f));
         const std::string what = sg.rows.empty() ? sg.plate + std::to_string(sg.value) : sg.rows[0].text;
-        std::vector<int> tries{ sg.at };
-        if (finger) for (float f : { 6.0f, 12.0f, 18.0f }) tries.push_back(N.step(r, sg.at, sg.dir, f));
-        if (!c.fixed_place)
+        struct Try { int at, side; };
+        std::vector<Try> tries{ { sg.at, 1 } };
+        if (finger) for (float f : { 6.0f, 12.0f, 18.0f }) tries.push_back({ N.step(r, sg.at, sg.dir, f), 1 });
+        if (!c.fixed_place) {
             for (int k = 1, at = sg.at; k <= (finger ? 6 : 17) && at >= 0; ++k) {
                 at = N.step(r, at, -sg.dir, 10.0f);
-                if (finger && at >= 0 && in_zone(r, at)) break;
-                tries.push_back(at);
+                if (finger && at >= 0 && in_zone(r, at, true)) break;
+                tries.push_back({ at, 1 });
             }
-        int at = -1; bool ok = false, dup = false;
-        for (int t : tries) {
-            if (t < 0) continue;
-            at = t;
+            for (int k = 1, at = sg.at; k <= c.toward && at >= 0; ++k) { at = N.step(r, at, sg.dir, 10.0f); tries.push_back({ at, 1 }); }
+            if (finger && c.turn_i >= 0) for (float f : { 2.0f, 8.0f, 14.0f }) tries.push_back({ N.step(r, c.turn_i, sg.dir, c.turn_half + f), -1 });
+        }
+        int at = -1, side = 1; bool ok = false, dup = false;
+        for (const Try& t : tries) {
+            if (t.at < 0) continue;
+            at = t.at; side = t.side;
             const float s = N.s[size_t(r)][size_t(at)];
-            bool free_here = c.fixed_place || (!(in.on_span && in.on_span(r, at)) && !in_zone(r, at));
-            free_here = free_here && foot_clear(foot_of(sg.kind, r, at, sg.dir), r);
+            bool free_here = c.fixed_place || (!(in.on_span && in.on_span(r, at)) && !in_zone(r, at, false, (finger && c.turn_i >= 0 && side > 0) ? N.s[size_t(r)][size_t(c.turn_i)] : -1e9f));
+            free_here = free_here && foot_clear(foot_of(sg.kind, r, at, sg.dir, side), r);
             for (const Placed& p : placed) {
-                if (p.r != r || p.dir != sg.dir) continue;
+                if (p.r != r) continue;
                 float d = std::abs(p.s - s);
                 if (N.ring[size_t(r)]) d = std::min(d, N.len(r) - d);
-                if (p.kind == sg.kind && p.what == what && d < (sg.kind == Kind::Speed ? 700.0f : 300.0f)) dup = true;       // (the same sign again so soon)
-                if (d < (p.kind == Kind::Turn ? 20.0f : gap)) free_here = false;
+                if (p.dir == sg.dir && p.kind == sg.kind && p.what == what && d < (sg.kind == Kind::Speed ? 700.0f : 300.0f)) dup = true;       // (the same sign again so soon)
+                if (p.verge != sg.dir * side) continue;                             // (across the road from it)
+                // (the same traffic's: the spacing; back to back with the other traffic's: only room to stand)
+                if (d < (p.dir != sg.dir ? 8.0f : p.kind == Kind::Turn ? 20.0f : gap)) free_here = false;
             }
             if (dup) break;
             if (free_here) { ok = true; break; }
         }
-        if (!ok) { ++dropped; if (!dup) say(std::string("left out: ") + kind_name(sg.kind) + " '" + what + "' on " + roads[size_t(r)].name + " at " + std::to_string(int(N.s[size_t(r)][size_t(sg.at)])) + " m"); continue; }
-        if (at != sg.at) ++moved;
-        sg.at = at;
-        const glm::vec2 f = foot_of(sg.kind, r, at, sg.dir);
+        if (!ok && !dup && sg.kind == Kind::Confirm) {
+            // COMBINED: a board of distances with no place of its own is not missed where the next direction board
+            // for the same traffic, within 450 m, gives the same places straight on.
+            bool by_next = false;
+            for (const Sign& o : out) {
+                if (o.kind != Kind::Direction || o.road != r || o.dir != sg.dir || sg.rows.empty()) continue;
+                const float ah = N.ahead(r, sg.at, o.at, sg.dir);
+                if (ah < 0.0f || ah > 450.0f) continue;
+                for (const Row& w : o.rows) by_next = by_next || (w.arrow == 1 && w.text == sg.rows[0].text);
+            }
+            if (by_next) { ++said; say(std::string("combined: confirm '") + what + "' on " + roads[size_t(r)].name + " at " + std::to_string(int(N.s[size_t(r)][size_t(sg.at)])) + " m is said by the direction board ahead"); continue; }
+        }
+        if (!ok && dup) { ++again; continue; }
+        if (!ok) { ++dropped; say(std::string("left out: ") + kind_name(sg.kind) + " '" + what + "' on " + roads[size_t(r)].name + " at " + std::to_string(int(N.s[size_t(r)][size_t(sg.at)])) + " m"); continue; }
+        if (at != sg.at) { ++moved; if (c.redo) c.redo(sg, at); }
+        sg.at = at; sg.side = side;
+        const glm::vec2 f = foot_of(sg.kind, r, at, sg.dir, side);
         sg.foot = glm::vec3(f.x, roads[size_t(r)].p[size_t(at)].y, f.y);
         sg.face = -N.tangent(r, at) * float(sg.dir);
-        placed.push_back({ r, sg.dir, N.s[size_t(r)][size_t(at)], sg.kind, what });
+        placed.push_back({ r, sg.dir, sg.dir * side, N.s[size_t(r)][size_t(at)], sg.kind, what });
         out.push_back(sg);
     }
     // ---- the fixed ones (beside a model's paving: no line to go by)
@@ -721,7 +894,7 @@ inline std::vector<Sign> generate(const Rules& R, const Input& in, std::string* 
         if (is_board(f.kind)) lines(f.text, sg.rows); else sg.plate = f.text;
         out.push_back(std::move(sg));
     }
-    say(std::to_string(out.size()) + " signs (" + std::to_string(moved) + " moved back to a clear place, " + std::to_string(dropped) + " left out), " +
+    say(std::to_string(out.size()) + " signs (" + std::to_string(moved) + " moved back to a clear place, " + std::to_string(dropped) + " left out for want of a legal place, " + std::to_string(said) + " said by the next board instead, " + std::to_string(again) + " not repeated so soon), " +
         std::to_string(N.joins.size()) + " joins, " + std::to_string(dests.size()) + " destinations");
     return out;
 }

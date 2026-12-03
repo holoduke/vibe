@@ -209,7 +209,9 @@ public:
     // are places near the road where it halts (it drives the course one way, round and round),
     // `dests` where the people who get out at each go to do their work before they come back
     // for the next bus; `buses` of them, spread round the course.
-    void set_bus(std::vector<glm::vec3> stops, std::vector<glm::vec3> dests, int buses);
+    // `bays`: per place, how far its kerb stands back from where it would at the lane's edge - a bus bay that deep
+    // (0 or missing: none): the bus pulls into it, stands out of the lane, and lets the lane's traffic by before it leaves.
+    void set_bus(std::vector<glm::vec3> stops, std::vector<glm::vec3> dests, int buses, std::vector<float> bays = {});
     // A stop as it was laid out (after populate): the middle of its kerb edge on the verge and
     // the yaw of the road's direction there. False: no such stop.
     bool bus_stop(int i, glm::vec3& kerb, float& yaw) const;
