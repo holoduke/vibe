@@ -2483,6 +2483,17 @@ private:
     void      resi_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
     bool      resi_room_lights(glm::vec3 eye, std::vector<glm::vec4>& out) const;      // (appends; true if it added any)
     const std::vector<glm::vec4>& resi_bays(int* drives) const;                         // (where cars stand: the drives first, then the car park)
+    // The service station's fine detail (a second model layer shown by zone and distance) and its music - the
+    // diner's jukebox, the shop's radio (vk_engine/station_detail.cpp; engine/station_music.h).
+    struct StationDetailState;
+    StationDetailState* stdet_ = nullptr;
+    void      stdet_init();
+    void      stdet_poll();
+    void      stdet_parts(std::vector<const CastleMeshGpu*>& out) const;
+    void      stdet_destroy();
+    bool      stdet_juke_in_reach() const;
+    bool      stdet_use();                          // E at the jukebox: the next record
+    void      stdet_hud();
     // The sandstone quarry west of the castle (vk_engine/quarry.cpp, state/quarry.h; its ground: engine/quarry.h;
     // its lorries: npc/quarry.h): the works streamed in near it, colliders, floodlights, the lorries.
     struct QuarryState;

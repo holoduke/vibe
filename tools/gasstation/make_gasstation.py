@@ -902,8 +902,7 @@ def diner():
     box('g_chrome', (KX - 0.2, 7.6, 1.13), (KX + 0.3, 16.4, 1.17))                                       # the pass shelf
     for y in (9.0, 11.5, 14.0): plate(KX + 0.1, y, 1.17); box(WHITE, (KX + 0.12, y + 0.4, 1.17), (KX + 0.13, y + 0.55, 1.3))
     for y in (8.5, 12.0, 15.5): box('g_neon_r', (KX + 0.02, y - 0.3, 1.96), (KX + 0.06, y + 0.3, 2.0))   # heat lamps over the pass
-    text(BLACK, 'BURGERS   FRIES   SHAKES   PIE   COFFEE', 0.2, (KX + 0.115, 12.0, 2.75), 'E', depth=0.012)
-    text(RED, 'ALL DAY BREAKFAST', 0.26, (KX + 0.115, 12.0, 2.35), 'E', depth=0.012)
+    # (the menu over the pass: three boards in the fine-detail layer, make_station_detail.py)
     box('g_subway', (W + 0.012, 5.2, FL), (W + 0.026, N - 0.012, CEIL)); box('g_subway', (W + 0.012, N - 0.026, FL), (KX - 0.1, N - 0.012, CEIL))
     box('g_chrome', (W + 0.05, 7.0, FL), (W + 0.85, 16.5, FL + 0.9), col=True)                             # the cook line
     for y in (8.0, 9.2):
@@ -937,9 +936,7 @@ def diner():
             chair(x + 0.78 * math.sin(a), y - 0.78 * math.cos(a), a + RNG.uniform(-0.15, 0.15))       # (its back - local -y - away from the table: whoever sits on it faces the table)
             if RNG.random() < 0.5: plate(x + 0.3 * math.sin(a), y - 0.3 * math.cos(a), FL + 0.77)
     jx, jy = -16.5, PARTY + 0.5                                                                        # the jukebox, against the party wall
-    box('g_p_brown', (jx - 0.42, jy - 0.3, FL), (jx + 0.42, jy + 0.3, FL + 1.0)); cyl('g_p_brown', (jx, jy - 0.3, FL + 1.0), (jx, jy + 0.3, FL + 1.0), 0.42, 16)
-    cyl('g_neon_r', (jx, jy + 0.3, FL + 1.0), (jx, jy + 0.33, FL + 1.0), 0.36, 16); cyl('g_neon_w', (jx, jy + 0.33, FL + 1.0), (jx, jy + 0.34, FL + 1.0), 0.24, 16)
-    box('g_chrome', (jx - 0.34, jy + 0.3, FL + 0.25), (jx + 0.34, jy + 0.32, FL + 0.6)); box('g_p_yellow', (jx - 0.3, jy + 0.32, FL + 0.66), (jx + 0.3, jy + 0.33, FL + 0.8))
+    # (the jukebox itself: tools/gasstation/make_station_detail.py jukebox() - the fine-detail layer; its collider stays here)
     collide((jx - 0.42, jy - 0.3, FL), (jx + 0.42, jy + 0.34, FL + 1.42))
     gx, gy = -9.3, 1.7                                                                                 # gumballs by the door
     cyl(RED, (gx, gy, FL), (gx, gy, FL + 0.05), 0.16, 10); cyl('g_chrome', (gx, gy, FL + 0.05), (gx, gy, FL + 0.8), 0.025, 6); box(RED, (gx - 0.1, gy - 0.1, FL + 0.8), (gx + 0.1, gy + 0.1, FL + 0.95))

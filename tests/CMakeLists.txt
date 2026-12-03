@@ -35,6 +35,7 @@ add_executable(vibe_tests
     test_jobs.cpp
     test_world_places.cpp
     test_residential.cpp
+    test_station_music.cpp
     test_road_signs.cpp
     test_asset_pack.cpp
     test_gpu_particles.cpp

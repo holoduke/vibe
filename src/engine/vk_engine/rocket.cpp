@@ -204,6 +204,15 @@ const Mat kMats[] = {
     { "g_neon_b",    -1, { 0.2f, 0.5f, 1.0f }, 1.0f, { 0.25f, 0.9f, 3.0f }, true },
     { "g_neon_g",    -1, { 0.2f, 1.0f, 0.3f }, 1.0f, { 0.2f, 2.6f, 0.4f }, true },
     { "g_neon_y",    -1, { 1.0f, 0.85f, 0.2f }, 1.0f, { 2.8f, 2.1f, 0.2f }, true },
+    // (the station's fine detail, tools/gasstation/make_station_detail.py: a diner's colours, printed paper, a pink tube)
+    { "g_c_cream",   -1, { 0.88f, 0.80f, 0.62f }, 1.0f, {}, false },
+    { "g_c_teal",    -1, { 0.07f, 0.36f, 0.37f }, 1.0f, {}, false },
+    { "g_c_mint",    -1, { 0.46f, 0.74f, 0.64f }, 1.0f, {}, false },
+    { "g_c_pink",    -1, { 0.84f, 0.33f, 0.44f }, 1.0f, {}, false },
+    { "g_c_navy",    -1, { 0.025f, 0.05f, 0.17f }, 1.0f, {}, false },
+    { "g_c_grey",    -1, { 0.28f, 0.29f, 0.31f }, 1.0f, {}, false },
+    { "g_c_paper",   -1, { 0.90f, 0.89f, 0.84f }, 1.0f, { 0.03f, 0.03f, 0.028f }, false },
+    { "g_neon_p",    -1, { 1.0f, 0.25f, 0.65f }, 1.0f, { 3.0f, 0.30f, 1.5f }, true },
     // traffic lights (tools/signal/make_signal.py): the dark lens, and the three lit ones
     { "g_sign_b",    -1, { 0.03f, 0.16f, 0.62f }, 1.0f, { 0.03f, 0.14f, 0.55f }, true },      // (a lit sign: the parking sign's blue, its white letter)
     { "g_sign_w",    -1, { 0.95f, 0.95f, 0.95f }, 1.0f, { 0.85f, 0.85f, 0.85f }, true },
@@ -445,6 +454,7 @@ void VulkanEngine::place_launch_site() {
     place_office();
     place_houses();
     place_gasstation();
+    stdet_init();                        // (the station's fine detail and music: its zones, colliders, where the jukebox stands - station_detail.cpp)
     place_parking();
     place_bridges();
     place_castle_parking();
