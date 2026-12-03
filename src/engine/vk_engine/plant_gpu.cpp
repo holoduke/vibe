@@ -12,6 +12,7 @@
 // is drawn from the light, which this camera-side selection knows nothing of.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/veg_lod.h"
 #include "engine/vk_engine/state/plant_gpu.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_pipelines.h"
@@ -525,7 +526,8 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             P[13] = glm::vec4(K.fade0, K.fade1, glm::clamp(env_->snow, 0.0f, 1.0f), season_w_[2]);
             // PROJECTED-SIZE CUT (2026-12-01, tuft_place.comp P_PIX): pixels a metre covers at 1 m (of the output), and
             // the height (px) under which clumps thin out (the ones left grown to keep the cover). VIBE_GRASS_MIN_PX=<px> (0: none).
-            static const float min_px = std::getenv("VIBE_GRASS_MIN_PX") ? std::max(0.0f, float(std::atof(std::getenv("VIBE_GRASS_MIN_PX")))) : 6.0f;
+            // (third round: the meadow takes its own, larger limit - veg_lod.h hook_meadow_min_px; the ground under a field makes up for it)
+            const float min_px = K.lawn == 2 ? veglod::hook_meadow_min_px() : veglod::hook_grass_min_px();
             P[14] = glm::vec4(0.5f * float(std::max(swapchain_extent_.height, 1u)) * std::abs(fv.proj[1][1]), min_px, float(SB + kSeaRows), float(n_craters));
         }
         vkCmdUpdateBuffer(cmd, pg_->spec_buf, 0, sizeof(spec), spec);

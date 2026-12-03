@@ -235,6 +235,37 @@ template <class Inst, class Archs> void give_home_reaches(std::vector<Inst>& v, 
     }
 }
 
+// ---- grass by its size on the screen (tuft_place.comp P_PIX; third round, 2026-12-03) --------------
+// A clump under `min_px` pixels high is kept with the share (height / min_px)^2 and the ones kept
+// are grown so the ground they cover stays the same. The meadow of the flower fields takes twice
+// the limit of the other kinds: the ground under a field takes the field's colour as its clumps
+// go (terrain_rm_main_light.glsl, by meadow_gone below - the same numbers), so a gap between two
+// far clumps shows the field, not the earth.
+//   VIBE_GRASS_MIN_PX=<px>    tufts, turf, debris (default 9 - it was 6 until the third round; 0: no cut)
+//   VIBE_MEADOW_MIN_PX=<px>   the flowering meadow (default 12; 0: no cut)
+inline float hook_grass_min_px() { static const float v = [] { const char* e = std::getenv("VIBE_GRASS_MIN_PX"); return e ? std::max(0.0f, float(std::atof(e))) : 9.0f; }(); return v; }
+inline float hook_meadow_min_px() { static const float v = [] { const char* e = std::getenv("VIBE_MEADOW_MIN_PX"); return e ? std::max(0.0f, float(std::atof(e))) : 12.0f; }(); return v; }
+// The meadow's numbers (plant_gpu.cpp's kinds table and scatter.h kMeadowShape hold the same; a
+// test compares what can be compared): clump height at size 1, its range, where the thinning by
+// distance starts and ends (shares of the range), the share that keeps its size.
+constexpr float kMeadowHeight = 0.66f, kMeadowRange = 230.0f, kMeadowFade0 = 0.12f, kMeadowFade1 = 0.50f, kMeadowShare = 0.20f;
+// How much the clumps still standing at distance `d` have been grown by the thinning by distance.
+inline float meadow_growth(float d) {
+    const float f = 1.0f - saturate((d - kMeadowFade0 * kMeadowRange) / ((kMeadowFade1 - kMeadowFade0) * kMeadowRange));
+    return 1.0f / std::sqrt(std::max(kMeadowShare + (1.0f - kMeadowShare) * f * f, 0.05f));
+}
+// The share of the meadow's clumps the size cut has taken at distance `d`. `lim`: the limit as
+// height over distance (min_px / pixels a metre covers at 1 m); 0: no cut. 0 up to where the cut
+// starts and rising without a step from there - what the ground blends toward the field's colour by.
+inline float meadow_gone(float d, float lim) {
+    if (lim <= 0.0f) return 0.0f;
+    const float r = saturate(kMeadowHeight * meadow_growth(d) / std::max(d, 0.1f) / lim);
+    return 1.0f - r * r;
+}
+// The limit rides in the field's fourth number in the scene block (its frayed edge, whole half
+// metres) as the fraction: under 0.24.
+inline float pack_field_w(float fray_m, float lim) { return std::floor(fray_m * 2.0f + 0.5f) * 0.5f + std::clamp(lim, 0.0f, 0.24f); }
+
 // ---- hooks (vegetation.cpp reads the environment once) ------------------------------------------
 //   VIBE_VEG_FORCE_LOD=<0..4>  every tree / bush at that level (4: the card, where it has one)
 //   VIBE_VEG_LOD_COLOURS=1     tint by level: red whole, orange, yellow, green, blue card;

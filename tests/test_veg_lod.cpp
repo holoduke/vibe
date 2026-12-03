@@ -255,6 +255,33 @@ TEST_CASE("veglod: the home tile's trees thin as the streamed woods do", "[veglo
     CHECK(veglod::home_reach(0.999f) == Approx(veglod::kFullTo).margin(2.0f));
 }
 
+TEST_CASE("veglod: the ground takes the field's colour as the meadow's clumps go", "[veglod]") {
+    // 12 px at 720 lines and an 80 degree view: the limit as height over distance.
+    const float lim = 12.0f / veglod::pixels_per_radian(720.0f);
+    CHECK(veglod::meadow_gone(5.0f, lim) == 0.0f);                  // close by every clump stands
+    CHECK(veglod::meadow_gone(100.0f, 0.0f) == 0.0f);               // no cut, nothing gone
+    float last = 0.0f, first = -1.0f;
+    for (float d = 1.0f; d < 230.0f; d += 0.25f) {
+        const float g = veglod::meadow_gone(d, lim);
+        CHECK(g >= 0.0f); CHECK(g <= 1.0f);
+        CHECK(g - last < 0.03f);                                    // no step: no ring where the blend starts
+        CHECK(g >= last - 0.03f);                                   // (the clumps left grow with distance: it may give a little back)
+        if (g > 0.0f && first < 0.0f) first = d;
+        last = g;
+    }
+    CHECK(first > 20.0f); CHECK(first < 80.0f);                     // the cut starts some 45 m out at this size
+    CHECK(veglod::meadow_gone(220.0f, lim) > 0.8f);                 // far off the ground is the field
+    // A finer picture pushes the cut out.
+    CHECK(veglod::meadow_gone(60.0f, 12.0f / veglod::pixels_per_radian(2160.0f)) == 0.0f);
+    // The limit rides in the field's frayed edge without changing it.
+    for (float fray : { 0.0f, 12.5f, 30.0f })
+        for (float l : { 0.0f, 0.004f, 0.028f, 0.1f }) {
+            const float w = veglod::pack_field_w(fray, l);
+            CHECK(std::floor(w * 2.0f) * 0.5f == fray);
+            CHECK((w * 2.0f - std::floor(w * 2.0f)) * 0.5f == Approx(l).margin(1e-4f));
+        }
+}
+
 TEST_CASE("veglod: the reach rides in the archetype number without changing it", "[veglod]") {
     for (int arch = 0; arch < 96; ++arch)
         for (float r : { 0.0f, 150.0f, 559.0f, 809.0f, 1309.0f, 2509.0f, 3209.0f, 4096.0f }) {

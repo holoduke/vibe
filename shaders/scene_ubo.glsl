@@ -155,6 +155,8 @@ layout(set = 0, binding = 0) uniform SceneUBO {
     // The fields of the flowering meadow (the engine's flower_fields_, as tuft_place.comp gets
     // them): xy = the middle (world x, z), z = radius (0 = none), w = how frayed the edge is (m).
     // The ground inside one takes the field's colour with distance (terrain_rm_main_light.glsl).
+    // (.w's fraction, under 0.24: the meadow's size-cut limit as clump height over distance -
+    //  terrain_rm_shading_helpers.glsl rm_flower_field / rm_meadow_gone, engine/veg_lod.h pack_field_w)
     vec4   flower_field[4];
     // Where a side road leaves a highway (engine/highway.h Junction; terrain_rm_noise_road.glsl
     // rm_jn_*). [0]: xy = the point J on the highway's centre line (chart x, z), zw = the way the

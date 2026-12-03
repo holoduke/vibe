@@ -375,16 +375,32 @@ float rm_field_noise(vec2 p) {
     n += 0.015625 * sin(q.x * 3.015) * sin(q.y * 3.015);
     return n;
 }
+// (the limit of the meadow's cut by size on the screen rides in F.w's fraction - scene_ubo.glsl)
+float g_meadow_lim = 0.0;
 float rm_flower_field(vec2 xz) {
     float w = 0.0;
     for (int i = 0; i < 4; ++i) {
         vec4 F = scene.flower_field[i];
         if (F.z <= 0.0) continue;
+        g_meadow_lim = fract(F.w * 2.0) * 0.5;
+        F.w = floor(F.w * 2.0) * 0.5;
         float d = distance(xz, F.xy);
         if (d > F.z + F.w) continue;
         w = max(w, 1.0 - smoothstep(F.z - F.w, F.z, d + rm_field_noise(xz * 0.07) * F.w));
     }
     return w;
+}
+
+// The share of the meadow's clumps that the cut by size on the screen has taken at distance d
+// (engine/veg_lod.h meadow_gone, tuft_place.comp steps 5: keep in step - the numbers are the
+// meadow's in plant_gpu.cpp: height 0.66 m, range 230 m, thinning from 0.12 to 0.50 of it, a
+// fifth keeps its size). Call rm_flower_field first.
+float rm_meadow_gone(float d) {
+    if (g_meadow_lim <= 0.0) return 0.0;
+    float f = 1.0 - clamp((d - 0.12 * 230.0) / ((0.50 - 0.12) * 230.0), 0.0, 1.0);
+    float grown = inversesqrt(max(0.20 + 0.80 * f * f, 0.05));
+    float r = clamp(0.66 * grown / max(d, 0.1) / g_meadow_lim, 0.0, 1.0);
+    return 1.0 - r * r;
 }
 
 // Castle road, as on the mesh terrain (cube.frag "Castle road"): exact XZ

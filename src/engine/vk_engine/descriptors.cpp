@@ -7,6 +7,7 @@
 
 #include "engine/terrain.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/veg_lod.h"
 #include "engine/vk_engine/state/atmosphere.h"
 #include "engine/vk_engine/state/voxel.h"
 #include "engine/vk_engine/state/clutter_shadow.h"
@@ -1566,6 +1567,11 @@ void VulkanEngine::update_scene_ubo() {
         static const bool no_tint = std::getenv("VIBE_NO_MEADOW") != nullptr || std::getenv("VIBE_NO_FIELD_TINT") != nullptr;
         for (size_t i = 0; i < 4; ++i)
             data.flower_field[i] = !no_tint && globe::current().home && i < flower_fields_.size() ? flower_fields_[i] : glm::vec4(0.0f);
+        // (.w also carries the meadow's size-cut limit as height over distance, in its fraction: the
+        //  ground takes the field's colour as the clumps go - veg_lod.h meadow_gone, pack_field_w)
+        const float ppm = 0.5f * float(std::max(swapchain_extent_.height, 1u)) * std::abs(current_frame_view_.proj[1][1]);
+        for (size_t i = 0; i < 4; ++i)
+            if (data.flower_field[i].z > 0.0f) data.flower_field[i].w = veglod::pack_field_w(data.flower_field[i].w, veglod::hook_meadow_min_px() / std::max(ppm, 1.0f));
     }
     terrain_bake_signature(data);       // (what the baked ground texture depends on: terrain_bake.cpp)
     upload(scene_ubo_buffer_, 0, &data, sizeof(data), ai.pMappedData);   // staged while a frame is in flight

@@ -472,7 +472,12 @@
             // (patches: more flower here, more leaf there, a few metres to tens of metres across)
             float pn = tile_noise2(pos.xz, 0.031, vec2(5.0)) * 0.6 + tile_noise2(pos.xz, 0.13, vec2(0.0)) * 0.4;
             vec3  fieldc = mix(vec3(0.115, 0.150, 0.030), vec3(0.330, 0.250, 0.022), 0.42 + 0.40 * pn) * (0.90 + 0.20 * tile_noise2(pos.xz, 0.47, vec2(2.0)));
-            mate = mix(mate, fieldc, fw * grow * 0.94 * smoothstep(20.0, 185.0, t) * (1.0 - smoothstep(0.1, 0.5, g_snow)));
+            // (third round, 2026-12-03: ... and as the cut by size on the screen takes clumps - from some
+            //  45 m at 720 lines, further at more - the ground has the field's colour by the share that
+            //  is gone, so the gap between two far clumps shows the field: rm_meadow_gone. It rises from
+            //  nothing where the cut starts: no ring.)
+            float far_k = 1.0 - (1.0 - smoothstep(20.0, 185.0, t)) * (1.0 - rm_meadow_gone(t));
+            mate = mix(mate, fieldc, fw * grow * 0.94 * far_k * (1.0 - smoothstep(0.1, 0.5, g_snow)));
         }
     }
     // The lake bed seen directly (camera under water): the same stones as
