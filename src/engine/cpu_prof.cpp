@@ -12,7 +12,7 @@
 namespace cpuprof {
 
 namespace {
-constexpr int kMax = 96;
+constexpr int kMax = 320;     // (96 was passed on 2026-12-03: every section after it was added into the last one, which then showed as a stall of its own)
 Section     g_sections[kMax];
 float       g_last_ms[kMax] = {};
 std::atomic<int> g_count{0};
