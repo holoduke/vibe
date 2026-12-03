@@ -7,6 +7,7 @@
 //   - world_render.cpp       (compute_frame_view + the raster render passes)
 
 #include "engine/vk_engine/internal.h"
+#include "engine/loader.h"
 #include "engine/world_props.h"
 #include "engine/grass.h"
 #include "engine/terrain.h"
@@ -41,6 +42,7 @@ void VulkanEngine::init_world() {
         const double ms = std::chrono::duration<double, std::milli>(now - t_prev).count();
         t_prev = now;
         if (li && ms > 30.0) log::infof("[world-step] up to line %d: %.0f ms", line, ms);
+        loader::pump();          // (the loading screen keeps moving between the blocks: engine/loader.h)
         // VIBE_LOG_MEM=1: the steps that commit 40 MB or more of RAM
         static const bool lm = std::getenv("VIBE_LOG_MEM") != nullptr;
         static double prev_pv = -1.0;
@@ -747,6 +749,7 @@ void VulkanEngine::init_world() {
             log::info("[terrain] raymarch enabled — deferring mesh/CLOD "
                       "build (will lazy-build if raymarch is toggled off)");
         } WTM();
+        loader::stage(loader::kPlaces);
         // Lift every level brush by plateau_height so the castle's y=0
         // baseline lands on the plateau surface. Cheaper than rewriting
         // level.cpp — the brush AABBs / world matrices update through the
@@ -884,7 +887,9 @@ void VulkanEngine::init_world() {
         place_aa_vehicles(hm); WTM();           // before vegetation (keep-out)
         init_aa_meshes(); WTM();
         init_rocket_meshes(); WTM();
+        loader::note("Loading vehicles");
         init_jeep(); WTM();                     // (jeep.cpp)
+        loader::stage(loader::kForests);
         {
             auto t0 = std::chrono::steady_clock::now();
             init_vegetation_data(hm);

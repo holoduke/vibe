@@ -92,6 +92,7 @@ cache/
 vibe_pipeline.cache.stamp
 vibe_pipeline.cache.tmp
 vibe_pipeline_times.txt
+vibe_load_times.txt
 
 # older logs kept by the game
 vibe.log.prev*

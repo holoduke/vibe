@@ -1423,7 +1423,8 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     draw_corpses(cmd, vp);
     draw_sharks(cmd);                      // the sharks in the sea (sharks.cpp)
     prims::prim_switch(cmd, prims::kViewmodel);
-    if (!pilot_flying() && !tps_draw_body(cmd, vp)) draw_viewmodel(cmd, vp, fv.inv_view);      // (in an aircraft: no body, no gun - pilot.cpp draws the cockpit; third person: the whole body, tps.cpp)
+    static const bool kShotNoBody = std::getenv("VIBE_SHOT_NO_BODY") != nullptr;      // (clean pictures on foot: no arms, no weapon - player_body.cpp)
+    if (!pilot_flying() && !(kShotNoBody && !body_seated_) && !tps_draw_body(cmd, vp)) draw_viewmodel(cmd, vp, fv.inv_view);      // (in an aircraft: no body, no gun - pilot.cpp draws the cockpit; third person: the whole body, tps.cpp)
     prof_mark(cmd, "w_viewmodel");
     prims::prim_stop(cmd);
 

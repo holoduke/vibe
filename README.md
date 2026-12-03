@@ -9,6 +9,8 @@ The goal is see how far you can get with AI. Feel free to let your agent work on
 
 Important: This engine was written by AI for humans. No code was (and never will be) seen by humans in development. Same for object, sounds, animations and level design. Everything is done by prompts only
 
+![Vibe: the loading screen - the rocket on its launch pad, the forest by the river, a waterfall and the coast highway as drawn panels](docs/screenshots/splash.jpg)
+
 ![Vibe game engine: soldiers running beside a jeep on the lane along the river (Vulkan, C++)](docs/screenshots/lane_soldiers_jeep.jpg)
 
 ![A river valley from the air: the road along the river, a stream falling into it over two waterfalls, snow mountains behind](docs/screenshots/valley_waterfalls.jpg)

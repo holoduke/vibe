@@ -1,6 +1,7 @@
 #include "engine/texture.h"
 
 #include "engine/log.h"
+#include "engine/loader.h"
 #include "engine/tex_pack.h"
 #include "engine/tex_cache.h"
 #include "engine/mesh.h"
@@ -636,6 +637,7 @@ static Texture2D upload_rgba8_core(VkDevice device, VmaAllocator alloc,
     log::infof("[texture] uploaded %s: %dx%d (%.1f ms cpu, %.1f ms gpu wait)", label, w, h,
                std::chrono::duration<double, std::milli>(t_sub - t_start).count(),
                std::chrono::duration<double, std::milli>(t_end - t_sub).count());
+    loader::pump();          // (start-up only, main thread only: the loading screen keeps moving)
     g_tex_bytes += mip_chain_bytes(w, h, 64, false);
     r.ok = true;
     return r;
@@ -751,6 +753,7 @@ static Texture2D upload_packed_core(VkDevice device, VmaAllocator alloc, VkQueue
     }
     log::infof("[texture] uploaded %s: %dx%d packed %s, %d mips (%.1f ms)", label, w, h, rgba ? "RGBA8" : "BC7", mips,
                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_start).count());
+    loader::pump();
     g_tex_bytes += bytes;
     if (!rgba) g_tex_packed_bytes += bytes;
     r.width = w; r.height = h;

@@ -566,6 +566,10 @@ void VulkanEngine::update_player_body(float dt) {
         }
     }
     body_drawn_ = body_palette_ >= 0;
+    // VIBE_SHOT_NO_BODY=1 (with VIBE_SHOT_NO_HUD): clean pictures taken on foot - the player's own
+    // arms and weapon are not drawn, nor their shadow (tools/splash/capture.sh). At a car's wheel
+    // the driver stays: there the hands belong to the picture.
+    if (static const bool kNoBody = std::getenv("VIBE_SHOT_NO_BODY") != nullptr; kNoBody && !body_seated_) body_drawn_ = false;
 }
 
 // What the animation is doing, drawn over the game: the chosen clip and frame, the match's cost

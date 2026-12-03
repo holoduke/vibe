@@ -25,10 +25,11 @@ add_executable(vibe_tests
     test_sound_space.cpp
     test_sound_occlusion.cpp
     test_jet_roar.cpp
+    test_load_progress.cpp
     test_glass.cpp
     test_car_damage.cpp
-    test_car_deform.cpp
     test_car_damage_where.cpp
+    test_car_deform.cpp
     test_car_entry.cpp
     test_cage_car.cpp
     test_cage_crash.cpp

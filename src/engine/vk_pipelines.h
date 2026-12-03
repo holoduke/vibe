@@ -160,4 +160,7 @@ CompileStatus compile_status();
 // the data back at shutdown.
 void set_pipeline_cache(VkPipelineCache cache);
 
+// Shader modules read so far (the loading screen's "Preparing shaders 83 / 133").
+int shaders_loaded();
+
 } // namespace vibe::vkpipe

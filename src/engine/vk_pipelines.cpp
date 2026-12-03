@@ -1,8 +1,10 @@
 #include "engine/vk_pipelines.h"
 
 #include "engine/log.h"
+#include "engine/loader.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -26,6 +28,7 @@ namespace vibe::vkpipe {
 // just doesn't cache, which is the correct fallback if the cache file is
 // missing or corrupt.
 static VkPipelineCache g_pipeline_cache = VK_NULL_HANDLE;
+static std::atomic<int> g_shaders_loaded{0};
 
 // The shader modules made by load_shader_module: their file name (without the folder and
 // ".spv") and SPIR-V size, so a background build can say what it is compiling and guess how long
@@ -93,6 +96,8 @@ VkShaderModule load_shader_module(VkDevice device, const std::string& path_in) {
     }
     note_module(mod, path, static_cast<size_t>(sz));
     log::infof("loaded shader: %s (%lld bytes)", path.c_str(), static_cast<long long>(sz));
+    g_shaders_loaded.fetch_add(1, std::memory_order_relaxed);
+    loader::pump();          // (start-up: the loading screen keeps moving; nothing after it or on another thread)
     return mod;
 }
 
@@ -323,8 +328,11 @@ VkPipeline build_graphics_pipeline(VkDevice device, const GraphicsPipelineConfig
     if (vkCreateGraphicsPipelines(device, g_pipeline_cache, 1, &pci, nullptr, &pipeline) != VK_SUCCESS) {
         throw std::runtime_error("vkCreateGraphicsPipelines failed");
     }
+    loader::pump();
     return pipeline;
 }
+
+int shaders_loaded() { return g_shaders_loaded.load(std::memory_order_relaxed); }
 
 void set_pipeline_cache(VkPipelineCache cache) {
     g_pipeline_cache = cache;

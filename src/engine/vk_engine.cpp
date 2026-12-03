@@ -47,6 +47,7 @@
 
 #include "engine/frustum.h"
 #include "engine/gltf_loader.h"
+#include "engine/loader.h"
 #include "engine/cpu_prof.h"
 #include "engine/log.h"
 #include "engine/texture.h"
@@ -117,6 +118,7 @@ void VulkanEngine::init() {
         const double ms = std::chrono::duration<double, std::milli>(now - t_prev).count();
         t_prev = now;
         if (li && ms > 15.0) log::infof("[init-step] %-40s %7.0f ms", step, ms);
+        loader::pump();          // (the loading screen keeps moving between the steps)
     };
     log::info("VulkanEngine::init()");
     install_big_alloc_log();
@@ -138,6 +140,10 @@ void VulkanEngine::init() {
     }
     window_ = std::make_unique<Window>(WindowConfig{ .width = win_w, .height = win_h,
                                                      .title = "Vibe" });
+    // The loading screen's pictures are read on a thread of their own from here, and painted in
+    // the window (GDI) until the swapchain exists: the device takes seconds to come up (loader_early.cpp).
+    loader::early_begin(window_->native_handle());
+    loader_begin_();                      // (the bar runs from here: its first stage is the graphics device coming up)
     // Audio engine starts before Vulkan so a missing audio device just
     // means silence; the renderer keeps working. Clip files are loaded
     // by name from assets/sounds/; missing files are ignored.
@@ -173,6 +179,7 @@ void VulkanEngine::init() {
     early_texture_prep();                 // (world_textures.cpp: disk + processor work, while the device comes up)
     init_vulkan(); tm("init_vulkan");
     init_pipeline_cache(); tm("init_pipeline_cache");
+    if (!loader::paints()) loader::early_end();      // (the thread only read the pictures: the Vulkan loader draws)
     init_swapchain(); tm("init_swapchain");
     init_depth_image(); tm("init_depth_image");
     init_commands(); tm("init_commands");
@@ -184,6 +191,9 @@ void VulkanEngine::init() {
     // rt_.fsr2_enabled, so the toggle remains the sole runtime switch.
     init_fsr2(); tm("init_fsr2");
     init_dlss(); tm("init_dlss");   // Streamline DLSS output (no-op without SDK / unsupported GPU)
+    // ImGui before everything else that is long: the loading screen is drawn with it (loader_screen.cpp).
+    init_imgui(); tm("init_imgui");
+    loader_upload_art_();                 // (the two pictures as textures: for the fade over the game's first frames)
     // FSR3 init is lazy (only fires when the user picks fsr_backend=1
     // in the UI). The ffx-api SDK's session-2 status was crash-on-
     // create at startup; deferring keeps the engine launchable even
@@ -191,7 +201,7 @@ void VulkanEngine::init() {
     // Loader is presentable from here on. Each subsequent step is the
     // long-running ones (init_world / init_rt / shadow bake) that the
     // user used to stare at a blank window for.
-    present_loader_frame("Building world",        0.05f);
+    loader_frame_();
     init_readback_buffer(); tm("init_readback_buffer");
     // load_settings() runs AFTER init_world (it restores player pose
     // that init_world otherwise overwrites). But init_world needs to
@@ -206,16 +216,17 @@ void VulkanEngine::init() {
     // available and only the serial graphics-queue uploads remain.
     start_world_texture_decodes();
     mem_mark("vulkan + cache");
+    loader::stage(loader::kLandscape);      // (init_world moves on to kPlaces and kForests itself)
     init_world(); tm("init_world");
     mem_mark("world");
-    present_loader_frame("Loading skybox",        0.30f);
+    loader::stage(loader::kTextures);
     texture_upload_batch_begin(); tm("texture_upload_batch_begin");
     init_skybox(); tm("init_skybox");
     init_textures(); tm("init_textures");
     texture_upload_batch_flush(device_, allocator_, graphics_queue_); tm("texture_upload_batch_flush");
     if (physics_) physics_->finish_async();     // the terrain's collision shape, built during the texture loading
     mem_mark("textures");
-    present_loader_frame("Loading settings",      0.40f);
+    loader::note("Reading your settings");
     load_settings(); tm("load_settings");
     apply_vendor_upscaler_defaults();
     // load_settings reads rt_.render_scale from disk, but init_swapchain
@@ -227,7 +238,16 @@ void VulkanEngine::init() {
     // DEFAULT before the cfg was read.
     const bool hdr_mismatch = (rt_.hdr_output != 0) != hdr_active_;
     if (std::abs(rt_.render_scale - 1.0f) > 1e-3f || hdr_mismatch) {
+        const VkFormat fmt_before = swapchain_format_;
         apply_render_scale();
+        // ImGui's pipeline was made for the swapchain's first format (the loading screen needs it
+        // early): made again when the saved settings chose another (HDR on or off).
+        if (imgui_initialized_ && swapchain_format_ != fmt_before) {
+            vkDeviceWaitIdle(device_);
+            destroy_loader_bg_();          // (its textures are registered with ImGui: uploaded again at the next loading frame)
+            destroy_imgui();
+            init_imgui();
+        }
     }
     // FSR2 mip-bias depends on the loaded fsr2_enabled flag + the actual
     // render_extent_, both of which are only known after the two calls
@@ -236,7 +256,7 @@ void VulkanEngine::init() {
     update_texture_sampler_for_fsr2();
     init_descriptors(); tm("init_descriptors");
     init_ground_fx(); tm("init_ground_fx");            // (scene set bindings 60, 61 - written here, with the layout; the deferred set's 30 when that set is made: ground_fx.cpp)
-    present_loader_frame("Building ray tracing",  0.50f);
+    loader::stage(loader::kLight);
     init_rt(); tm("init_rt");
     tex_stream_register();      // (the packed textures in the slots: streamed by need from here on - tex_stream_gpu.cpp)
     {
@@ -274,7 +294,7 @@ void VulkanEngine::init() {
         write_depth_copy_binding();   // binding 27 (prepass depth copy)
     }
     mem_mark("rt + descriptors");
-    present_loader_frame("Compiling pipelines",   0.70f);
+    loader::stage(loader::kShaders);
     init_pipeline(); tm("init_pipeline");
     init_voxel(); tm("init_voxel");
     init_doors(); tm("init_doors");
@@ -306,7 +326,7 @@ void VulkanEngine::init() {
     init_sun_shadow_pipeline(); tm("init_sun_shadow_pipeline");
     init_grass_pipeline(); tm("init_grass_pipeline");
     init_scatter_pipeline(); tm("init_scatter_pipeline");
-    present_loader_frame("Baking shadows",        0.85f);
+    loader::stage(loader::kShadows);
     // Heightmap raw-heights texture (binding 8) for the procedural
     // raymarched terrain shader. Uploaded once, after descriptors and
     // init_world have populated terrain_data_. Cheap (~16 MB at 2048²
@@ -327,7 +347,7 @@ void VulkanEngine::init() {
     // one-shot binding-7 write at the end of init_sun_shadow_resources
     // lands on the live scene set.
     init_sun_shadow_resources(); tm("init_sun_shadow_resources");
-    present_loader_frame("Initialising UI",       0.95f);
+    loader::stage(loader::kEffects);
     // Order: TAA owns linear_sampler_ + history images that compose samples;
     // bloom must run before compose so binding 3's bloom_->mip_views[0] is
     // live when compose's descriptor set is written.
@@ -356,19 +376,19 @@ void VulkanEngine::init() {
     init_gpu_particles(); tm("init_gpu_particles");        // (copies scene bindings 17, 29, 45 each frame)
     init_water_grid(); tm("init_water_grid");            // (scene binding 62: the sea's projected grid)
     mem_mark("water");
+    loader::stage(loader::kModels);
     init_viewmodel(); tm("init_viewmodel");
     init_spacejet(); tm("init_spacejet");
     init_fx(); tm("init_fx");
     init_flags(); tm("init_flags");
     init_vegetation_pipelines(); tm("init_vegetation_pipelines");
     init_clutter_shadow(); tm("init_clutter_shadow");
-    init_imgui(); tm("init_imgui");
     mem_mark("veg + ui (init done)");
     // (The terrain shaders go on compiling in the background; the game starts on the lite build:
     // finish_terrain_raymarch_pipeline(0) in the frame takes them over when they are ready.)
-    if (!terrain_raymarch_lite_pipeline_) finish_terrain_raymarch_pipeline(1);
+    if (!terrain_raymarch_lite_pipeline_) { loader::stage(loader::kShaderWait); finish_terrain_raymarch_pipeline(1); }
     update_scene_ubo();
-    present_loader_frame("Ready",                 1.00f);
+    loader_finish_();                     // (the last loading frame; the screen then fades over the game's first frames)
     // Loader frames advanced frame_number_ — reset so --frames N and
     // screenshot-after counters in run() count from the first real
     // gameplay frame, not from "real frames + N loader frames".
@@ -700,6 +720,7 @@ void VulkanEngine::run(const RunOptions& opts) {
             // First start after a shader or driver change: what is compiling, how far, how long
             // (loader_screen.cpp; from the background build queue, vk_pipelines.cpp).
             draw_compile_notice();
+            loader_fade_draw_();               // (the loading screen fading away over the first frames: loader_screen.cpp)
             build_menu_ui();
             // VIBE_TEST_SCALE_UI="300:0.72,600:0.5": the render scale changed at those frames from
             // here, where the menu changes it (in the middle of a frame). With

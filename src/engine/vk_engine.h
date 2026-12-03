@@ -184,23 +184,21 @@ private:
     // timestamps are now safe to read non-blocking.
     void read_gpu_timestamps_for_slot(uint32_t slot);
 
-    // Show a blocking loader frame on the swapchain. Cheap progress bar
-    // drawn via vkCmdClearAttachments rectangles — no pipelines, no
-    // ImGui. Safe to call as soon as init_sync() has run; uses the same
-    // FrameData ring as the main render loop so it consumes one frame
-    // index per call. `progress` is clamped to [0,1].
+    // The loading screen (vk_engine/loader_screen.cpp; engine/loader.h is what the rest of the
+    // engine calls; docs/ARCHITECTURE.md "The loading screen"). Drawn with ImGui - which is why
+    // init_imgui() runs before the first loading frame - on the same FrameData ring as the game.
+    // present_loader_frame: a frame now, `label` as the stage line's detail (nullptr: unchanged);
+    // `progress` is no longer read (the bar is load_progress::Tracker's).
     void present_loader_frame(const char* label, float progress);
-    // Loader background image (assets/loader/loading_bg.jpg). Loaded
-    // on demand at the first present_loader_frame call and reused
-    // for every subsequent loader frame. Blit'd to the swapchain with
-    // vkCmdBlitImage (no pipeline needed -- the loader runs BEFORE
-    // any graphics pipeline exists). Torn down at engine shutdown.
-    VkImage         loader_bg_image_  = VK_NULL_HANDLE;
-    VmaAllocation   loader_bg_alloc_  = nullptr;
-    VkExtent2D      loader_bg_extent_ = {0, 0};
-    bool            loader_bg_tried_  = false;
+    void loader_frame_();              // one frame of the loading screen, now
+    void loader_pump_();               // ... only when 1/60 s has passed since the last one
+    void loader_begin_();              // the first frame can be drawn from here on
+    void loader_finish_();             // start-up is over: the times are written, the fade into the game starts
+    void loader_fade_draw_();          // in the game's ImGui frame: the screen fading away over the first frames
+    void loader_upload_art_();         // the two pictures as textures (again when the swapchain's format changed)
     void ensure_loader_bg_loaded_();
     void destroy_loader_bg_();
+    friend struct LoaderAccess;
     void init_readback_buffer();
     void destroy_readback_buffer();
     void init_pipeline();
@@ -2716,6 +2714,13 @@ private:
     void      npc_car_test(InputFrame& in);       // (jeep.cpp) VIBE_TEST_NPC_CAR: into an NPC car, and away
     void      npc_car_add(const JeepState& kind); // (jeep.cpp) one more car without physics of that kind in the pool lent to the NPC cars
     void      npc_hit(int agent, glm::vec3 hit, glm::vec3 dir);      // (npc_world.cpp) somebody was shot, by whoever
+    // ---- Cars that strike people, blasts that throw them (car_hits.cpp; the maths: npc/hit_physics.h) ----
+    void      car_hits_tick(float dt);                                    // (npc_tick, after the systems stepped) the NPC cars' strikes, the driven car against people
+    bool      npc_struck(int agent, glm::vec3 car_vel, float closing, float car_mass, float edge, bool tell);   // somebody of the NPC world struck by a car: down, hurt or dead
+    void      npc_bumped(int agent, glm::vec3 dir);                       // ... touched by one that creeps: a stagger
+    void      npc_blast(glm::vec3 centre, float reach, float at_centre);  // a blast: whoever is within reach is thrown (the fallen too)
+    void      npc_blasted(int agent, glm::vec3 vel);                      // ... one of them (also told by the network)
+    void      player_struck(glm::vec3 car_vel, float closing, float car_mass);   // this machine's player on foot struck by a car
     void      npc_event(const net::Event& e);     // (npc_world.cpp) from the network
     void      rocket_net_event(const net::Event& e);   // (rocket.cpp) another player's launch: the count, the flight's time
     void      rocket_net_send();                       // (rocket.cpp) ours, to the others: on the button, then every 2 s while it counts or flies
@@ -2738,13 +2743,6 @@ public:
     // material. Anything with a collider is heard without this (the physics rays find it).
     uint32_t  sound_occluder_add(glm::vec3 lo, glm::vec3 hi, sound_occl::Mat mat);
     void      sound_occluder_remove(uint32_t id);
-    // ---- Cars that strike people, blasts that throw them (car_hits.cpp; the maths: npc/hit_physics.h) ----
-    void      car_hits_tick(float dt);                                    // (npc_tick, after the systems stepped) the NPC cars' strikes, the driven car against people
-    bool      npc_struck(int agent, glm::vec3 car_vel, float closing, float car_mass, float edge, bool tell);   // somebody of the NPC world struck by a car: down, hurt or dead
-    void      npc_bumped(int agent, glm::vec3 dir);                       // ... touched by one that creeps: a stagger
-    void      npc_blast(glm::vec3 centre, float reach, float at_centre);  // a blast: whoever is within reach is thrown (the fallen too)
-    void      npc_blasted(int agent, glm::vec3 vel);                      // ... one of them (also told by the network)
-    void      player_struck(glm::vec3 car_vel, float closing, float car_mass);   // this machine's player on foot struck by a car
 private:
     std::unordered_map<JeepState*, uint32_t> car_voices_;
     glm::vec3 car_ear_last_{0.0f}, car_ear_vel_{0.0f};

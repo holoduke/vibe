@@ -461,8 +461,8 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/jeep.cpp
     src/engine/vk_engine/car_damage.cpp
     src/engine/vk_engine/car_shot.cpp
-    src/engine/vk_engine/car_entry.cpp
     src/engine/vk_engine/car_hits.cpp
+    src/engine/vk_engine/car_entry.cpp
     src/engine/vk_engine/sound_env.cpp
     src/engine/vk_engine/gfx_quality.cpp
     src/engine/vk_engine/tex_stream_gpu.cpp
@@ -473,6 +473,7 @@ add_library(vibe_engine STATIC
     src/engine/frame_pacer.cpp
     src/engine/vk_engine/rr_guides.cpp
     src/engine/vk_engine/loader_screen.cpp
+    src/engine/vk_engine/loader_early.cpp
     src/engine/vk_engine/pipelines_setup.cpp
     src/engine/vk_engine/helpers.cpp
     src/engine/vk_engine/settings.cpp
