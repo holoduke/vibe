@@ -62,7 +62,7 @@ Everything is in `namespace vibe`. Runtime files live in the project root:
 | Player body (soldier, hands on the gun) | `player_body.cpp`, `flashlight.cpp` |
 | Character animation: skeleton + clips (ozz), motion matching, jumps, inertialisation, warps, foot / hand IK, weapon layers, levels of detail | `src/anim/` (library, tested by `tests/anim/`); asset `assets/character/soldier.qanim` cooked by `vibe_animcook` (`tools/anim/cook_main.cpp`); docs in `docs/animation/` |
 | LAN multiplayer: discovery, host election, snapshots, interpolation | `src/engine/net/net.h`, `net.cpp` (ENet; no engine types); what is replicated, its wire form, buffering, events: `net_state.h`; state -> a remote player's animator input: `net_anim.h` |
-| The server module: the world decided in one place (lights, booms, sharks, the vehicle space; steps the NPC systems), replication by distance to each client, the client's replica | `src/server/` (no engine types; `server.h` says what it is), the game's side `server_world.cpp`; `VIBE_LOG_NET`: `net_audit.cpp`; alone: `tools/server/server_main.cpp` (`vibe_server`) |
+| The server module: the world decided in one place (lights, booms, sharks, the vehicle space; steps the NPC systems), replication by distance to each client, the client's replica | `src/server/` (no engine types; `server.h` says what it is), the game's side `server_world.cpp`; `VIBE_LOG_NET`: `net_audit.cpp`; alone: `tools/server/server_main.cpp` (`vibe_server`); the level in a file for it: `server/level.h`, `assets/world/home.server.level` |
 | Multiplayer game side: other players (avatars), their shots, hits, health, HUD | `multiplayer.cpp` |
 | A killed player falls as a physics ragdoll | `ragdoll.cpp`, `physics_world.cpp` (`add_ragdoll`) |
 | What a blow does to a body: a bullet's momentum, a car that strikes somebody, a blast that throws | maths: `src/npc/hit_physics.h` (tests `[hit]`); who struck whom: `car_hits.cpp`; the guard's strike: `npc/vehicle_space.h` STRUCK; the body: `ragdoll.cpp` `corpse_spawn` ("Hit physics" below) |
@@ -3623,7 +3623,7 @@ weather and the clock (`environment.cpp`, sent by `mp_sync_world`). `Server::ste
 first three in one call (tests, `vibe_server`); the game calls `step_gates` / `step_lights` at their
 place in its frame.
 
-**What is left per machine** (and why): the field jets and the air defence (their own engine-side
+**What is left per machine** (and why; round 2 below took the shark shot, the fleets' rates and the jukebox out of this list): the field jets and the air defence (their own engine-side
 simulation with drawing in it - they need the same cut as the taxiing aircraft got); broken glass, bullet
 holes, blood, ragdolls (made on each machine from the same shots - a late joiner misses them); a shark
 shot by a client is hurt only in that client's picture (no event to the host yet); a client's own
@@ -3639,6 +3639,114 @@ replication's counts (`repl`), and what this machine shows of every shared syste
 session's clock: lay a host's and a client's log side by side. `VIBE_NET_LAG=<ms>` /
 `VIBE_NET_LOSS=<percent>`: a bad link (what this machine sends leaves late / is lost when unreliable).
 `build/trshot/lan_pair.sh <name> <frames>`: a host and a client on this machine, a picture and a log each.
+
+### Round 2 (2026-12-03, protocols 27 to 29): seen with two instances, more in the server module, the level in a file
+
+The first round could not run a host and a client side by side (the machine was full). This round did, with
+`build/trshot/lan_pair.sh` (it holds the run lock; both take their picture at the same moment of the
+session's clock - `VIBE_SHOT_AT_MS`). Pictures and logs are in `build/trshot/` under the names given.
+
+| System | Whose | Verified with two instances | How (names in `build/trshot/`) |
+|---|---|---|---|
+| NPC cars at a junction, the car park's queue | the host's | **yes** | `lan_jn_h.png` / `lan_jn_c.png`: the same six cars at the same places, the same walker |
+| Traffic lights | the host's | **yes** | `lan_jn_?.log`: `lights 3: 0 0 2` on both at the same second |
+| Gates' booms | the host's | **yes** (state by log; the car park's boom in the picture) | `lan_jn_?.log` `gates 7:` - a boom the client is 1.4 km from is not told, as meant |
+| Station people, parked cars | the host's | **yes** | `lan_st_h.png` / `lan_st_c.png`, `views` lines (#31 parked at (1585.3, 1236.4) on both) |
+| Highway traffic, commuters | the host's | **yes** | `lan_st_?.log` `views`: car 26 at 22.0 m/s on both, the client's about a second behind (a car far off is shown 1.15 s in the past) |
+| Aircraft that taxi | the host's | **yes** | `lan_af_h.png` / `lan_af_c.png`: the same jet on the taxiway; logs `taxi 3: 2 (1190.1, -449.9)` and `(1194.2, -450.0)` 0.6 s later; the scanner's boom falling on both (`4/0.99`, `4/0.76`) |
+| Sharks | the host's | **yes** (by log) | `lan_jn_?.log`: `sharks 5: #1 mood 2 (2137.7, 14.5, 3931.1)` on both |
+| Weather, season, time of day | the host's | **yes** (by log) | `sky hour 8.301` / `8.296`, the same nine weather numbers; a client corrects its clock only beyond 0.01 h |
+| The diner's jukebox (new) | everybody's | **yes** (by log) | `lan_st_?.log`: the host's skips arrive (`set to the session's: record 2 at 0.0 s`), both say "Coast Highway Twist at 6 s" in the same second |
+| A bomb's crater, late join | the digger's + the list | **yes** | `lan_bm_h.png` / `lan_bm_c.png`: the client joined 22 s after the bomb (`joined late: 1 craters of this session told`) and shows the hole in the road, the bus at it and the queue behind it as the host does |
+| Flares, police at a scene | the host's | **yes** | `lan_f2_h.png` / `lan_f2_c.png` (170 s in; the client joined after the bomb): the hole, the queue, the lorry turning back, the police car's light bar flashing beyond the hole on both; logs: host `2 held; flares 4`, client `flares 4` |
+| 100 ms lag + 5 % loss | | **yes** | the `lan_bm` pair ran with `VIBE_NET_LAG=100 VIBE_NET_LOSS=5` on both: the same picture; cars one in the other: 0 on both; a car that jumps on the client: 6 in 54 s, 3 - 6 m, all 700 - 900 m from the eye (before this round's fixes: 138 in 115 s, up to 60 m) |
+| Reconnect with the same id | | **partly** | `lan_rc_h.log`, `lan_rc_c1.log`, `lan_rc_c.log`: a client killed without goodbye is dropped by the host after 8 s; it comes back with the same id 20 s later, joins, and knows the 119 entities the host tells it. Coming back BEFORE the host noticed (the case the fix in `net.cpp` is for) could not be made: a restart takes 20 s |
+| Ambulances, lorries | the host's (own blocks) | by log only | `fleets` lines: ambulance 0 at (1831.1, 3908.5) on both |
+| A shark shot by a client (new) | the host applies it | no | coded (`Event::SharkHit`), no run |
+| Ragdolls | the start is shared (`NpcHit`: where, which way, how fast), the fall is each machine's physics | no | |
+| Broken glass, bullet holes, blood | per machine | - | |
+| Field jets, air defence | per machine | - | |
+
+**What changed.**
+- **Protocol 27.** A light and a boom are numbered from their NAME (`server/world.h name_id`: 12 bits of a
+  hash of "tower", "the car park, in" ...), not from the order they were set up in. `Server::step_npc`
+  steps the NPC world (the engine calls it instead of `npc::World::update`), `step_medic` / `step_quarry` /
+  `step_taxi` the ambulances, the lorries and the aircraft that taxi - the engine's ticks keep only their
+  test hooks, their drawing and the sending. `Event::SharkHit`: a client's shot at a shark goes to the host.
+- **Protocol 28.** The diner's jukebox is one for everybody: what plays is "record r began at moment T of
+  the session's clock" (`Event::Juke`; the one who presses Use tells, the host repeats it every 8 s). Every
+  machine finds the place in the record from the records' lengths (`station_music.h spot_at`,
+  `RecordPlayer::seek`), looks once a second and sets its player when it is off by more than 0.75 s.
+- **Protocol 29.** A car's style flags go whole on the wire. They were sent in the five bits a person's
+  style has beside its act, and a car's flags go up to 64: the ambulance flag (32) and a police car's
+  flashing light bar at a scene (64) never reached a client.
+- **Bytes.** The host's players packet was sixty a second with every player in it, the receiver included:
+  5.7 kB/s to the one client of a two-player game - more than everything else together. Now thirty a
+  second (the rate the clients' own states arrive at) and without the receiver's own state: 1.5 kB/s.
+  Ambulances, lorries, taxiing aircraft: every block (4/s, 10/s) only to a client who can see one of them
+  (600 m; aircraft 800 m), once a second within 3.5 x that, every four seconds beyond.
+  Host to ONE client, bytes a second, steady (`net` and `sent B/s by kind` lines):
+
+  | where the client stands | before this round | now | of which |
+  |---|---|---|---|
+  | the junction by the tower (`lan_jn`, `lan_rc`) | 10 900 | 6 400 before the last step (parked ambulances beside it: 2 500 of the same bytes - now told three times, then every 2 s) | players 1 500, snapshots 1 500, lorries 770 |
+  | the service station (`lan_st`) | 8 500 | 3 300 | players 1 500, snapshots 1 400, lorries 190, aircraft 100, weather 100 |
+  | the airfield (`lan_af`) | - | 3 800 | players 1 500, aircraft that taxi 1 000, snapshots 1 000, lorries 190 |
+
+  A client sends 1 400 B/s (its own state thirty times a second, the acknowledgements).
+- **`VIBE_LOG_NET` says more:** `sent B/s by kind:` (players, cars, snapshots, ambulances ...) and
+  `picture:` - cars that jumped (further in a frame than 3 x speed x dt + 1.5 m) and pairs of cars of which
+  one drives with their middles within 1.5 m, counted on a host and a client alike.
+- **Cars that jumped on a client** (found by that `picture:` line: a client had one to three jumps a second,
+  2 - 60 m, the host none). Three causes in `replication.cpp`, all at a change of band: (1) a car that came
+  from the far band into the middle one has a second between its two states - taken for "it stood", it was
+  held and then put 20 m on (now the longer of the two bands' intervals counts); (2) four states kept per
+  entity were too few while its delay shrank from 1.15 s to 0.4 s (now eight, and the delay gives way at
+  once if the moment shown is older than the oldest state); (3) a car that went into a band told LESS often
+  was shown as before until the next telling a second later - it stood, then was put on (now the server
+  tells its state at once when its band gets slower, and the client lets it carry on until its delay has
+  grown). A far car whose telling was lost carries on for 0.8 s instead of 0.3 s. Test: "a car that drives
+  past through every band never jumps on the client and never stands". After: no jump in 50 s at the
+  station; with 100 ms lag and 5 % loss 6 small ones in 54 s, all beyond 700 m.
+- **Hooks of this round.** `VIBE_SHOT_AT_MS=<ms>` (the picture at that moment of the session's clock, the
+  run ends after it), `VIBE_DUMP_LEVEL=<path>` (below), `build/trshot/lan_pair.sh <name> <shot ms> [VAR=val |
+  H:VAR=val | C:VAR=val | C+<s> | R<s>]` (a host and a client; `C+`: the client that much later; `R`: the
+  client is killed that long after it joined and comes again). A test bomb away from home's grid writes its
+  hole into `cache/regions`: give both `VIBE_REGION_DIR=<a scratch folder>`. Other sessions' build scripts
+  close every running copy: the pair runs with `VIBE_TEST_NO_CLOSE=1`.
+
+**The level in a file (`server/level.h`, `assets/world/home.server.level`).** The engine cannot be linked
+into a server; so it writes down what its set-up made - `VIBE_DUMP_LEVEL=<path>`: the coast road's course
+(a point every 2.5 m), every site's nav file with its origin (the station, the pavilion, the pad, the
+gate's guards, the airfield, the quarry, the quarter), the soldiers' run, the junction with its approaches,
+the lights' heads, the seven booms. `build/vibe_server.exe assets/world/home.server.level 60 3` runs THAT
+world with no window: 222 agents (the
+station's, the sites', the highway's traffic), 3 lights, 7 booms, four pretended clients at the station, the
+pavilion, the pad and the gate, each told 85 - 100 entities in 0.7 - 2 kB/s; the world is sane after 400 steps.
+Write the file again when a road, a site, a light or a gate moved (it is a picture of the set-up, not its
+source). What still blocks the real world in the server, each with what it needs:
+- the commuters' lanes and homes (`npc_world.cpp commute_setup`, 230 lines over `engine/highway.h` lines)
+  - into the file as lanes, or `highway.cpp` + `terrain.cpp` moved to `vibe_core` (they include no engine
+  header but are fed by the engine's start-up: sites, the water level, the height map's parameters);
+- the open land for the hikers (`npc_set_ground`: the terrain's height function);
+- the ambulances', the lorries' and the taxiing aircraft's ways (`medic_world.cpp`, `quarry.cpp`,
+  `taxi_world.cpp` build them from the hospital's file, the quarry's constants, the airfield's net);
+- the security centre's road graph and its flares' ground (`security_world.cpp`);
+- what people hear (`set_hearing`: the sound environment's probe) and the bodies and wrecks the host's
+  physics reports;
+- the transport: `net::Session` is the game's; `vibe_server` has no socket yet.
+
+**Seen and not this module's.** In `lan_f2` one vehicle in the junction is a box lorry on the host and a
+white car on the client, at the same place. What a car looks like goes over as one byte (`look`); which
+MODEL is lent to it is each machine's own pool (`jeep.cpp npc_cars_place`: "a free car, of the kind its
+look asks for if there is one" - else the first free one). A pool that has none of that kind free shows
+another kind; two machines whose pools are filled differently then differ. Not looked into further.
+
+**Still per machine, and why.** Broken glass, bullet holes, blood (made from the same shots on every
+machine; a late joiner misses them - glass needs a list in the join state, `glass.cpp` was another
+agent's this round); a ragdoll's fall; the field jets and the air defence (their simulation and drawing
+are one piece of engine code); ambulances and lorries are still their own blocks, not entities of the
+per-client packets (their replicas take a whole fleet's block; now by distance).
 
 ## Build setup: a daily build and a ship build; Vulkan 1.4 (2026-12-03)
 
