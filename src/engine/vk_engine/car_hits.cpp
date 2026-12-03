@@ -401,20 +401,42 @@ void VulkanEngine::car_hits_tick(float dt) {
         if (int(frame_number_) == at) {
             const auto who = on_foot_nearest();
             bool done = false;
+            // (2026-12-03: two passes. The strict one asked for 20 m of ground level to 12 cm and no ray touched at
+            //  22 cm - a forecourt that drains, a kerb, a slope of one in a hundred failed it, and the hook never found
+            //  anybody at the station. The second pass takes a run whose ground rises or falls gently - no step of more
+            //  than 12 cm in half a metre - and looks for what is solid at bumper and chest height only.)
+            int n_far = 0, n_solid = 0, n_step = 0;
+            for (int pass = 0; pass < 2 && !done; ++pass)
             for (size_t w = 0; w < who.size() && !done; ++w) {
                 const npc::View& v = npc_views_[size_t(who[w].second)];
-                for (int a = 0; a < 8 && !done; ++a) {
-                    const float ang = float(a) * 0.7853982f;
+                for (int a = 0; a < 16 && !done; ++a) {
+                    const float ang = float(a) * 0.3926991f;
                     const glm::vec3 dir(std::sin(ang), 0.0f, -std::cos(ang));
                     glm::vec3 from = v.pos - dir * 12.0f;
                     from.y = people_ground(from.x, from.z);
-                    if (std::abs(from.y - v.pos.y) > 0.4f) continue;
-                    // (a clear, level run: nothing solid on the way at knee and at chest height, the ground no step)
+                    if (std::abs(from.y - v.pos.y) > (pass ? 1.2f : 0.4f)) { n_far += pass; continue; }
+                    // (a clear run: nothing solid on the way, the ground no step)
                     bool clear = true;
                     const glm::vec3 side(-dir.z, 0.0f, dir.x);
-                    for (float h : { 0.22f, 0.6f, 1.2f })
-                        for (float o : { -1.15f, 0.0f, 1.15f }) { const auto r = physics_->raycast_static(from + glm::vec3(0.0f, h, 0.0f) - dir * 3.0f + side * o, dir, o == 0.0f ? 14.5f : 20.0f); if (r.hit) clear = false; }
-                    for (float s = -3.0f; s < 17.0f && clear; s += 0.5f) if (std::abs(people_ground(from.x + dir.x * s, from.z + dir.z * s) - v.pos.y) > 0.12f) clear = false;
+                    if (!pass) {
+                        for (float h : { 0.22f, 0.6f, 1.2f })
+                            for (float o : { -1.15f, 0.0f, 1.15f }) { const auto r = physics_->raycast_static(from + glm::vec3(0.0f, h, 0.0f) - dir * 3.0f + side * o, dir, o == 0.0f ? 14.5f : 20.0f); if (r.hit) clear = false; }
+                        for (float s = -3.0f; s < 17.0f && clear; s += 0.5f) if (std::abs(people_ground(from.x + dir.x * s, from.z + dir.z * s) - v.pos.y) > 0.12f) clear = false;
+                    } else {
+                        // (rays from the car's start to the person, along the ground's own line, at bumper and chest height)
+                        const glm::vec3 to(v.pos.x, v.pos.y, v.pos.z);
+                        for (float h : { 0.55f, 1.2f })
+                            for (float o : { -1.0f, 0.0f, 1.0f }) {
+                                const glm::vec3 p0 = from + glm::vec3(0.0f, h, 0.0f) - dir * 2.5f + side * o;
+                                const glm::vec3 p1 = to + glm::vec3(0.0f, h, 0.0f) - dir * 0.6f + side * o;
+                                const glm::vec3 d = p1 - p0; const float l = glm::length(d);
+                                const auto r = physics_->raycast_static(p0, d / l, l);
+                                if (r.hit) clear = false;
+                            }
+                        if (!clear) ++n_solid;
+                        float g0 = people_ground(from.x - dir.x * 3.0f, from.z - dir.z * 3.0f);
+                        for (float s = -2.5f; s < 14.0f && clear; s += 0.5f) { const float g = people_ground(from.x + dir.x * s, from.z + dir.z * s); if (std::abs(g - g0) > 0.12f) { clear = false; ++n_step; } g0 = g; }
+                    }
                     if (!clear) continue;
                     // (at the height it rides at over its ground now; the physics' yaw turns the other way than a view's)
                     const float ride = jeep_->posed ? glm::clamp(jeep_->st.body[3].y - people_ground(jeep_->st.body[3].x, jeep_->st.body[3].z), 0.2f, 1.5f) : 0.7f;
@@ -426,7 +448,7 @@ void VulkanEngine::car_hits_tick(float dt) {
                     done = true;
                 }
             }
-            if (!done) log::warnf("[hit] test: nobody on foot with a clear run of 12 m at him");
+            if (!done) log::warnf("[hit] test: nobody on foot with a clear run of 12 m at him (%d on foot; of their runs %d begin too high or low, %d meet something solid, %d cross a step)", int(who.size()), n_far, n_solid, n_step);
         }
         if (const int f = int(frame_number_) - at; f > 0 && f <= 120 && f % 10 == 0 && jeep_->posed)
             log::infof("[hit] test: the car at (%.1f, %.1f, %.1f), %.1f m/s", jeep_->st.body[3].x, jeep_->st.body[3].y, jeep_->st.body[3].z, double(glm::length(jeep_->st.velocity)));

@@ -250,7 +250,8 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
         }
         // VIBE_TEST_HOLD=1: pin the camera at the restored settings
         // pose (no gravity) for aerial / overview captures.
-        static const bool test_hold = std::getenv("VIBE_TEST_HOLD") != nullptr;
+        // (not with VIBE_TEST_STEP_OUT: that hook puts the player on the road, and the hold put him back the same frame)
+        static const bool test_hold = std::getenv("VIBE_TEST_HOLD") != nullptr && std::getenv("VIBE_TEST_STEP_OUT") == nullptr;
         static bool hold_init = false;
         static glm::vec3 hold_pos{0.0f};
         // VIBE_TEST_BOOM=<metres>: ground explosion that far ahead of

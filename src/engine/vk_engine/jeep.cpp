@@ -3293,8 +3293,53 @@ void VulkanEngine::car_tyre_audio(float dt) {
 // wider than the car, instead of one bound of the whole car (which at 45 degrees is a square
 // of its length). Not the car this player sits in. Until 2026-11-24 a car was nothing to a
 // walker: one walked through it.
+// AN AIRCRAFT ON THE GROUND IS SOLID (2026-12-03): the aircraft that taxi (taxi_world.cpp: the flights with
+// `taxi >= 0`, also while they stand at their stand or hold short) as bodies - a fuselage and a wing, two boxes in
+// the aircraft's own frame (z along its nose), 9.6 m long and wide as npc::TaxiParams says. For the driven car
+// they go in with the other cars' bodies (cars_collide -> PhysicsWorld::vehicle_set_cars, keys 5000+), for a
+// player on foot as cut-up axis-aligned boxes like a car's (jeep_player_colliders). Until now one drove and
+// walked straight through them.
+namespace {
+const std::vector<PhysicsWorld::StaticBox>& aircraft_boxes() {
+    static const std::vector<PhysicsWorld::StaticBox> B = [] {
+        std::vector<PhysicsWorld::StaticBox> b(2);
+        b[0].center = glm::vec3(0.0f, 0.1f, 0.0f);   b[0].half_extents = glm::vec3(0.85f, 1.0f, 4.7f);     // the fuselage
+        b[1].center = glm::vec3(0.0f, -0.1f, -0.6f); b[1].half_extents = glm::vec3(4.7f, 0.35f, 1.3f);     // the wing
+        return b;
+    }();
+    return B;
+}
+glm::mat4 aircraft_body(glm::vec3 pos, glm::vec3 fwd) {
+    glm::vec3 f(fwd.x, 0.0f, fwd.z);
+    f = glm::dot(f, f) > 1e-6f ? glm::normalize(f) : glm::vec3(0.0f, 0.0f, -1.0f);
+    glm::mat4 M(1.0f);
+    M[0] = glm::vec4(f.z, 0.0f, -f.x, 0.0f); M[2] = glm::vec4(f, 0.0f); M[3] = glm::vec4(pos, 1.0f);
+    return M;
+}
+}  // namespace
+
 void VulkanEngine::jeep_player_colliders(std::vector<collision::AABB>& out) const {
     constexpr float kReach = 24.0f;
+    if (spacejet_) for (const SpacejetFlight& f : spacejet_->flights) {
+        if (f.taxi < 0) continue;
+        if (std::abs(f.pos.x - player_.position.x) > kReach || std::abs(f.pos.z - player_.position.z) > kReach) continue;
+        const glm::mat4 M = aircraft_body(f.pos, f.fwd);
+        for (const auto& b : aircraft_boxes()) {
+            const glm::vec3 h = b.half_extents;
+            const bool along_z = h.z >= h.x;
+            const float len = along_z ? h.z : h.x, wid = along_z ? h.x : h.z;
+            const int n = glm::clamp(int(std::ceil(len / std::max(wid, 0.2f))), 1, 8);
+            const float seg = len / float(n);
+            for (int k = 0; k < n; ++k) {
+                const float off = -len + seg * (2.0f * float(k) + 1.0f);
+                glm::vec3 lc = b.center, lh = h;
+                if (along_z) { lc.z += off; lh.z = seg; } else { lc.x += off; lh.x = seg; }
+                glm::vec3 mn, mx;
+                world_aabb_of_box(M * glm::translate(glm::mat4(1.0f), lc), lh, mn, mx);
+                out.push_back({ mn, mx });
+            }
+        }
+    }
     // (the cars of the NPC engine too: the ones shown)
     std::vector<const JeepState*> cars;
     for (size_t i = 0; i < jeep_all_.size(); ++i) {
@@ -4119,10 +4164,23 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
                 if (g_npc_ride.size() != npc_cars_.size()) g_npc_ride.assign(npc_cars_.size(), NpcRide{});
                 NpcRide& Rd = g_npc_ride[size_t(&c - npc_cars_.data())];
                 const glm::mat4 Ry = glm::rotate(glm::mat4(1.0f), -v.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+                // WHICH GROUND (2026-12-03): car_ground knows no height - under a bridge it answers the deck, on a flyover
+                // the land beneath. A car that passed such a place had its ground leap by the bridge's height and fall
+                // away again: "[ride] ... left the ground ... 5.73 m high", and where it came down the guard held it,
+                // sideways across the lane (the pickup in the night picture). The car's own height (the lane's: right
+                // to a metre) says which level it is on: where car_ground is more than 2.5 m from it, the deck of the
+                // line it is on if that fits, else its lane's own height.
+                auto ground_for = [&](float x, float z) {
+                    const float g = car_ground(x, z);
+                    if (std::abs(g - v.pos.y) <= 2.5f) return g;
+                    float dk = 0.0f;
+                    if (const int li = highway::on_line(x, z, v.pos.y); li >= 0 && highway::deck_of(li, x, z, dk) && std::abs(dk - v.pos.y) <= 2.5f) return dk;
+                    return v.pos.y;
+                };
                 float h[4];
                 for (int w = 0; w < 4; ++w) {
                     const glm::vec3 p = glm::vec3(Ry * glm::vec4(J.wheel_pos[w].x, 0.0f, J.wheel_pos[w].z, 0.0f));
-                    h[w] = car_ground(v.pos.x + p.x, v.pos.z + p.z);
+                    h[w] = ground_for(v.pos.x + p.x, v.pos.z + p.z);
                 }
                 const bool tele = jump || Rd.agent != c.agent || dh > 5.0f || Rd.frame + 1 != frame_number_;      // (not stepped last frame: it was out of reach - what it remembers is somewhere else)
                 Rd.frame = frame_number_;
@@ -4382,6 +4440,20 @@ void VulkanEngine::cars_collide(float dt) {
             if (std::abs(p.x - at.x) > 70.0f || std::abs(p.z - at.z) > 70.0f || std::abs(p.y - at.y) > 30.0f) continue;
             PhysicsWorld::CarBody b;
             b.key = k.key; b.body = k.J->st.body; b.boxes = k.J->boxes.data(); b.n_boxes = k.J->boxes.size();
+            bodies.push_back(b);
+        }
+        // (the aircraft on the ground: solid for the driven car as the cars are)
+        if (spacejet_) for (size_t i = 0; i < spacejet_->flights.size(); ++i) {
+            const SpacejetFlight& f = spacejet_->flights[i];
+            if (f.taxi < 0) continue;
+            if (std::abs(f.pos.x - at.x) > 70.0f || std::abs(f.pos.z - at.z) > 70.0f || std::abs(f.pos.y - at.y) > 30.0f) continue;
+            PhysicsWorld::CarBody b;
+            if (static uint32_t told = 0; !(told & (1u << (uint32_t(f.taxi) & 31u)))) {
+                told |= 1u << (uint32_t(f.taxi) & 31u);
+                log::infof("[taxi] aircraft %d at (%.1f, %.1f, %.1f) is a solid body for the driven car at (%.1f, %.1f, %.1f)", f.taxi, f.pos.x, f.pos.y, f.pos.z, at.x, at.y, at.z);
+            }
+            b.key = 5000u + uint32_t(f.taxi); b.body = aircraft_body(f.pos, f.fwd);
+            b.boxes = aircraft_boxes().data(); b.n_boxes = aircraft_boxes().size();
             bodies.push_back(b);
         }
         physics_->vehicle_set_cars(bodies.data(), bodies.size(), dt);
