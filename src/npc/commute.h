@@ -53,12 +53,14 @@ public:
     // What is not the commuters' (the world's cars, the players' cars): where it is, how it moves.
     // `course`: it drives the course (s: metres along it, goff: metres right of the centre line, both
     // for increasing s; v_s: its speed along increasing s).
-    struct Other { glm::vec3 pos{0.0f}; float yaw = 0.0f, speed = 0.0f, hl = 2.35f, hw = 1.02f; bool course = false; float s = 0.0f, goff = 0.0f, v_s = 0.0f; };
+    struct Other { glm::vec3 pos{0.0f}; float yaw = 0.0f, speed = 0.0f, hl = 2.35f, hw = 1.02f; bool course = false; float s = 0.0f, goff = 0.0f, v_s = 0.0f; bool hole = false; };      // (hole: a hole in the road, npc/hazard.h - gone round off the asphalt too)
     // Where each of the eyes given to `step` looks (x, z, unit; zero = not known, it sees all round). Call before step.
     void set_eye_dirs(const std::vector<glm::vec2>& fwd);
     // THE SHARED SPACE (npc/vehicle_space.h; null: none): its cars are in it, never moved into anything (the
     // guard), make way for a siren and hold at a junction while one is near.
     void set_space(class VehicleSpace* space);
+    // What stands off the road within r of a place (World::set_solid): going round a hole over the verge keeps out of it.
+    void set_solid(std::function<bool(glm::vec3 p, float r)> solid);
     void step(float dt, const std::vector<Other>& others, const std::vector<glm::vec3>& eyes, const std::vector<glm::vec3>& walkers, float hours);
 
     // Its cars and people as views (2 a commuter, numbers base + 2k and base + 2k + 1).

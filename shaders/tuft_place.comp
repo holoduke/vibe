@@ -69,7 +69,7 @@ layout(push_constant) uniform PC {
 #define P_COL2  par[PB + 8]   // dry
 #define P_FIELD(i) par[PB + 9u + uint(i)]   // a field of this kind: .xy its middle (world x, z), .z radius (0 = none), .w how frayed its edge is (m)
 #define P_FADE2 par[PB + 13]  // .x where the shrinking starts (share of the range), .y where it ends, .z winter's snow cover 0..1
-#define P_PIX   par[PB + 14]  // .x pixels a metre covers at 1 m (the output), .y the height (px) under which clumps thin out (0: none)
+#define P_PIX   par[PB + 14]  // .x pixels a metre covers at 1 m (the output), .y the height (px) under which clumps thin out (0: none), .z where the craters near the eye start in `par` (.xy middle, .z bowl radius), .w how many
 #define P_SEA   par[PB + 12]  // (the debris and the sea's kinds, P_CAP.w >= 3) .x where the sea grid starts in `par`, .y the tide (m), .z 1 = sea within the grid, .w 1 = the shore's detail (VIBE_NO_SHORE_DETAIL: 0)
 
 const float kLod1 = 22.0, kLod2 = 48.0;       // = ScatterSet::kPlantFarLod / kPlantFarLod2
@@ -353,6 +353,21 @@ void main() {
                : 1.0 - clamp(max(d2 - P_FADE2.x * range, 0.0) / max((P_FADE2.y - P_FADE2.x) * range, 0.01), 0.0, 1.0);
     if (d2 >= 300.0 || d2 >= range || fade <= 0.2) return;
     if (P_CAP.w > 3.5) { sea_place(PB, f, seed, xz, range, fade); return; }       // (the sea's kinds: THE SEA above; their motion reaches beyond the column test below)
+    // A BOMB'S CRATER (2026-12-03, "bomb craters should [not] have grass remaining. show only dirt"; plant_gpu.cpp sends
+    // the craters near the eye: P_PIX.zw). Nothing grows or lies in the bowl, on its rim or on the earth thrown round it:
+    // out to 1.5 bowl radii, the edge frayed by a metre. Every kind of this pass - tufts, turf, the fields' flowers,
+    // the debris. (The rules picture and the lawn's mask were cleared in the bowl only, at their own 0.5 - 2 m texels,
+    // and only on the home tile.)
+    {
+        int  cn = int(P_PIX.w + 0.5);
+        uint c0 = uint(P_PIX.z + 0.5);
+        for (int i = 0; i < cn; ++i) {
+            vec4  C = par[c0 + uint(i)];
+            vec2  dv = xz - C.xy;
+            float lim = C.z * 1.5 + (hsh - 0.5);
+            if (dot(dv, dv) < lim * lim) return;
+        }
+    }
     // (the game drops what lies outside the view's footprint on the ground here, before it
     // looks at the ground at all: most candidates end at this line)
     {

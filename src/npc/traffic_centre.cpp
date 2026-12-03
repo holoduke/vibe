@@ -15,7 +15,7 @@ constexpr float kSirenZone = 160.0f;
 constexpr float kClose = 40.0f;     // "somebody is coming"
 bool is_vehicle(const VBox& b) {
     const VSys s = vs_sys(b.key);
-    return s != VSys::None && s != VSys::Walker && s != VSys::People && !(b.flags & kVsPerson);
+    return s != VSys::None && s != VSys::Walker && s != VSys::People && s != VSys::Hazard && !(b.flags & kVsPerson);
 }
 }  // namespace
 

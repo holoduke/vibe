@@ -43,6 +43,9 @@ const float kSeaShape[5][4] = { { 0.9f, 0.0f, 0.5f, 0.0f }, { 1.6f, 0.0f, 0.8f, 
 // THE SEA GRID: the sea's weight and the water's level round the camera, from the CPU's twins
 // (water_fx.cpp water_sea_weight, water_level_off) - kSeaN x kSeaN nodes kSeaStep apart, two a
 // vec4 after the kinds' numbers (tuft_place.comp sea_at). Nodes are worked out once and kept.
+// A BOMB'S CRATERS near the eye, after the sea's rows (tuft_place.comp P_PIX.zw: nothing grows or lies in one or on
+// the earth thrown round it): xy its middle, z its bowl radius.
+constexpr int kCraterRows = 16;
 constexpr int kSeaN = 20;
 constexpr float kSeaStep = 24.0f;
 constexpr int kSeaRows = 1 + kSeaN * kSeaN / 2;
@@ -117,7 +120,7 @@ void VulkanEngine::init_plant_gpu() {
     if (mp) std::memcpy(mp, tmpl.data(), size_t(cmd_bytes));
     vmaFlushAllocation(allocator_, pg_->tmpl_alloc, 0, VK_WHOLE_SIZE);
     // (in GPU memory, refreshed each frame with vkCmdUpdateBuffer: the shader reads it per plant)
-    pg_->spec_buf = pg_buffer(allocator_, sizeof(glm::vec4) * (ScatterSet::kPlantSpecies + kGrassKinds * kGrassParams + kSeaRows), ssbo | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, pg_->spec_alloc, nullptr);
+    pg_->spec_buf = pg_buffer(allocator_, sizeof(glm::vec4) * (ScatterSet::kPlantSpecies + kGrassKinds * kGrassParams + kSeaRows + kCraterRows), ssbo | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, pg_->spec_alloc, nullptr);
     pg_->spec_mapped = this;       // (only says: the path is up)
     pg_->inst_buf = pg_buffer(allocator_, VkDeviceSize(total) * sizeof(ScatterInstance), ssbo | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, pg_->inst_alloc, nullptr);
     pg_->inst_gen = 0;
@@ -348,7 +351,7 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
     // numbers of each kind of grass tuft_place.comp places.
     uint32_t grass_pts[kGrassKinds] = {};
     {
-        glm::vec4 spec[ScatterSet::kPlantSpecies + kGrassKinds * kGrassParams + kSeaRows] = {};
+        glm::vec4 spec[ScatterSet::kPlantSpecies + kGrassKinds * kGrassParams + kSeaRows + kCraterRows] = {};
         for (int sp = 0; sp < ScatterSet::kPlantSpecies; ++sp)
             spec[sp] = glm::vec4(float(scatter_.plant_first[sp]), float(scatter_.plant_count[sp]), plant_max_d(sp), 0.0f);
         // The numbers the game keeps per kind of plant and per quality setting (they are not in
@@ -442,6 +445,17 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             if (log_sea && (frame_number_ % 120) == 0)
                 log::infof("[sea] grid at (%.0f, %.0f): sea near %d, %d new nodes, tide %.2f m", sea_org.x, sea_org.y, pg_->sea_near ? 1 : 0, fresh, tide);
         }
+        // (the craters near the eye - the scene's list, security_world.cpp craters_frame: the 16 nearest within 330 m)
+        int n_craters = 0;
+        {
+            std::vector<std::pair<float, glm::vec4>> near_c;
+            for (const glm::vec4& c : craters_) {
+                const float d = glm::distance(glm::vec2(c.x, c.z), glm::vec2(fv.eye_pos.x, fv.eye_pos.z));
+                if (d < 330.0f + 2.0f * c.w) near_c.push_back({ d, c });
+            }
+            std::sort(near_c.begin(), near_c.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            for (const auto& c : near_c) { if (n_craters >= kCraterRows) break; spec[SB + kSeaRows + n_craters++] = glm::vec4(c.second.x, c.second.z, c.second.w, 0.0f); }
+        }
         for (int k = 0; k < kGrassKinds; ++k) {
             const Kind& K = kinds[k];
             if (!place || K.room <= 0.0f) continue;
@@ -512,7 +526,7 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             // PROJECTED-SIZE CUT (2026-12-01, tuft_place.comp P_PIX): pixels a metre covers at 1 m (of the output), and
             // the height (px) under which clumps thin out (the ones left grown to keep the cover). VIBE_GRASS_MIN_PX=<px> (0: none).
             static const float min_px = std::getenv("VIBE_GRASS_MIN_PX") ? std::max(0.0f, float(std::atof(std::getenv("VIBE_GRASS_MIN_PX")))) : 6.0f;
-            P[14] = glm::vec4(0.5f * float(std::max(swapchain_extent_.height, 1u)) * std::abs(fv.proj[1][1]), min_px, 0.0f, 0.0f);
+            P[14] = glm::vec4(0.5f * float(std::max(swapchain_extent_.height, 1u)) * std::abs(fv.proj[1][1]), min_px, float(SB + kSeaRows), float(n_craters));
         }
         vkCmdUpdateBuffer(cmd, pg_->spec_buf, 0, sizeof(spec), spec);
     }

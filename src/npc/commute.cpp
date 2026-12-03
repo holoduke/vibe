@@ -1,5 +1,6 @@
 // THE COMMUTERS: see commute.h.
 #include "npc/commute.h"
+#include "npc/hazard.h"
 #include "npc/car_kinds.h"
 #include "npc/vehicle_space.h"
 
@@ -180,7 +181,7 @@ struct Car {
     float yl = 0.0f;                     // metres right of its path: making way for a siren (step_drive); left (< 0): passing a wreck
     // PASSING WHAT STANDS FOR GOOD (step_drive): whether it is going round a wreck, how far over, where on its
     // path it is past it, and when it looks again
-    float pass_yl = 0.0f, pass_end = 0.0f, pass_look = 0.0f;
+    float pass_yl = 0.0f, pass_end = 0.0f, pass_look = 0.0f; bool pass_hole = false;      // (pass_hole: round a hole, off the asphalt - npc/hazard.h)
     bool  passing = false;
     uint32_t gblock = 0;                 // what the guard last kept it from touching (the stuck log)
     float p_side = 0.0f;                 // on foot: metres right of his walk, going round a vehicle in his way (walk_on_clear)
@@ -840,7 +841,8 @@ struct Commute::Impl {
     }
 
     // ------------------------------------------------------------ DRIVING
-    struct Body { glm::vec3 p; glm::vec2 vel; float hl, hw; int car; bool walker; };
+    struct Body { glm::vec3 p; glm::vec2 vel; float hl, hw; int car; bool walker; bool hole = false; };
+    std::function<bool(glm::vec3, float)> solid;      // (set_solid)
     std::vector<Body> bodies;
     std::unordered_map<int64_t, std::vector<int>> grid;
     static int64_t gkey(int x, int z) { return (int64_t(x) << 32) ^ int64_t(uint32_t(z)); }
@@ -888,6 +890,7 @@ struct Commute::Impl {
     // stands, and the one space of all vehicles has it as parked - not a bar of a red light or a gate: those are no vehicles.)
     bool stands_for_good(const Body& b) const {
         if (b.walker) return false;
+        if (b.hole) return true;
         if (b.car >= 0) return cars[size_t(b.car)].dead;
         if (glm::length(b.vel) > 0.3f || !space) return false;
         std::vector<const VBox*> at;
@@ -1028,7 +1031,7 @@ struct Commute::Impl {
         if (c.dead) vt = 0.0f;
         if (P.rev && c.yield_t > 0.0f) vt = 0.0f;      // (back into its bay for a moment: see BACKING OUT MAKES WAY)
         // what is on the path ahead
-        bool held_wreck = false; float held_hl = 0.0f, held_hw = 0.0f, held_along = 0.0f;
+        bool held_wreck = false, held_hole = false; float held_hl = 0.0f, held_hw = 0.0f, held_along = 0.0f;
         int held_by = -1; float held_gap = 0.0f; int held_kind = 0; glm::vec3 held_at(0.0f);      // (held_kind: 1 a commuter, 2 another vehicle - the world's, a player's -, 3 somebody on foot)
         if (c.ghost <= 0.0f) {
             const float range = std::min(14.0f + c.v * 2.5f + c.v * c.v / (2.0f * 2.4f), 140.0f);
@@ -1070,7 +1073,7 @@ struct Commute::Impl {
                     glm::vec2 pd; path_at(P, c.s + along, &pd);
                     const float vl = std::max(0.0f, glm::dot(b.vel, P.rev ? -pd : pd));
                     const float v1 = follow(c, gap, vl);
-                    if (v1 < vt) { vt = v1; held_by = b.car; held_gap = gap; held_kind = b.walker ? 3 : b.car >= 0 ? 1 : 2; held_at = b.p; held_wreck = wreck; held_hl = b.hl; held_hw = b.hw; held_along = along; }
+                    if (v1 < vt) { vt = v1; held_by = b.car; held_gap = gap; held_kind = b.walker ? 3 : b.car >= 0 ? 1 : 2; held_at = b.p; held_wreck = wreck; held_hl = b.hl; held_hw = b.hw; held_along = along; held_hole = b.hole; }
                 }
             }
             // where it gives way
@@ -1123,7 +1126,7 @@ struct Commute::Impl {
         // the wreck and looks again, twice a second. The guard stays what it is: it touches nothing on the way.
         if (c.passing) {
             if (c.s > c.pass_end || P.rev) c.passing = false;
-            else { yl_to = c.pass_yl; vt = std::min(vt, std::abs(c.yl - c.pass_yl) > 0.5f ? 3.0f : 5.0f); }
+            else { yl_to = c.pass_yl; vt = std::min(vt, std::abs(c.yl - c.pass_yl) > 0.5f ? (c.pass_hole ? 1.5f : 3.0f) : (c.pass_hole ? kHoleSpeed : 5.0f)); }
         } else if (space && !c.dead && !P.rev && held_wreck && v_path > 2.5f) {
             c.pass_look -= dt;
             if (c.pass_look <= 0.0f) {
@@ -1131,10 +1134,28 @@ struct Commute::Impl {
                 float a = 0.0f, l = 0.0f;
                 if (by_path(c, held_at, 60.0f, a, l)) {
                     const float len = held_along + held_hl + hl + 4.0f;
+                    // A HOLE IN THE ROAD (npc/hazard.h): round it on the side that takes the car least far over, the right
+                    // first, and off the asphalt - over the verge and the grass - where nothing stands (set_solid).
+                    if (held_hole) {
+                        const PassRound pr = pass_round(0.0f, hw, l, held_hw, 3.6f, kOffRoad - 1.9f, kHoleClear, [&](float off) {
+                            if (!strip_free(c, off, len, hw)) return false;
+                            if (solid)
+                                for (float a2 = 0.0f; a2 <= len; a2 += 4.0f) {
+                                    glm::vec2 d; const glm::vec3 q = path_at(P, std::min(c.s + a2, P.len), &d) + glm::vec3(-d.y, 0.0f, d.x) * off;
+                                    if (solid(q, hw + 0.5f)) return false;
+                                }
+                            return true;
+                        }, true);
+                        if (pr.ok && std::abs(pr.lat) > 0.05f) {
+                            c.passing = true; c.pass_hole = true; c.pass_yl = pr.lat; c.pass_end = c.s + len;
+                            char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d goes round a hole at (%.0f, %.0f): %.1f m %s of its line%s", k, double(held_at.x), double(held_at.z), double(std::abs(pr.lat)), pr.lat < 0.0f ? "left" : "right", pr.off_road ? ", off the asphalt" : "");
+                            log << b << '\n';
+                        }
+                    } else
                     for (float side : { -1.0f, 1.0f }) {
                         const float off = l + side * (held_hw + hw + 0.8f);
                         if (std::abs(off) > 5.0f || !strip_free(c, off, len, hw)) continue;
-                        c.passing = true; c.pass_yl = off; c.pass_end = c.s + len;
+                        c.passing = true; c.pass_hole = false; c.pass_yl = off; c.pass_end = c.s + len;
                         char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d goes round a wreck at (%.0f, %.0f): %.1f m %s of its line", k, double(held_at.x), double(held_at.z), double(std::abs(off)), off < 0.0f ? "left" : "right");
                         log << b << '\n';
                         break;
@@ -1161,7 +1182,7 @@ struct Commute::Impl {
         const bool hard = vt < c.v - 3.0f;
         // move (THE GUARD after it: npc/vehicle_space.h - a move into anything is undone, the car stands)
         const glm::vec3 g_pos = c.pos, g_rear = c.rear; const float g_yaw = c.yaw, g_s = c.s, g_steer = c.steer, g_yl = c.yl;
-        { const float yr = (c.passing || c.yl < 0.0f ? 1.3f : 0.6f) * dt; if (c.v > 0.2f || yl_to < c.yl) c.yl += std::clamp(yl_to - c.yl, -yr, yr); }
+        { const float yr = (c.passing && c.pass_hole ? 2.2f : c.passing || c.yl < 0.0f ? 1.3f : 0.6f) * dt; if (c.v > 0.2f || yl_to < c.yl) c.yl += std::clamp(yl_to - c.yl, -yr, yr); }
         const bool near_now = watched(c.pos, kNear);
         if (near_now && !c.near_) { const glm::vec2 f = fwd_of(c.yaw); c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f); c.steer = 0.0f; }
         c.near_ = near_now;
@@ -1288,7 +1309,7 @@ struct Commute::Impl {
             bodies.push_back({ c.pos, moving ? f * c.v : glm::vec2(0.0f), kCarKind[car_kind(c.look)].half_l, kCarKind[car_kind(c.look)].half_w, int(k), false });
             if (moving) { const PathPt& q = c.path->pts[path_idx(*c.path, c.s)]; if (q.lane >= 0) occ[size_t(q.lane)].push_back({ q.lu + (c.s - q.s), c.v }); }
         }
-        for (const Commute::Other& o : oth) bodies.push_back({ o.pos, fwd_of(o.yaw) * o.speed, o.hl, o.hw, -1, false });
+        for (const Commute::Other& o : oth) bodies.push_back({ o.pos, fwd_of(o.yaw) * o.speed, o.hl, o.hw, -1, false, o.hole });
         for (const glm::vec3& w : walkers) bodies.push_back({ w, glm::vec2(0.0f), 0.3f, 0.3f, -1, true });
         if (space)                                     // (and their own people on foot - the car park's walks cross its aisles: braked for, not met by the guard)
             for (const Car& c : cars) if ((c.phase == WalkIn || c.phase == WalkOut) && !c.p_hidden && !c.pdead) bodies.push_back({ c.p_pos, glm::vec2(0.0f), 0.3f, 0.3f, -1, true });
@@ -1429,6 +1450,7 @@ void Commute::populate(uint32_t seed, int count) { d_->populate(seed, count); }
 int Commute::count() const { return int(d_->cars.size()); }
 
 void Commute::set_eye_dirs(const std::vector<glm::vec2>& fwd) { d_->eye_dirs = fwd; }
+void Commute::set_solid(std::function<bool(glm::vec3 p, float r)> solid) { d_->solid = std::move(solid); }
 void Commute::set_space(VehicleSpace* space) {
     if (d_->space && d_->space != space) d_->space->drop_system(VSys::Commute);
     d_->space = space;

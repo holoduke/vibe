@@ -225,7 +225,10 @@ void VulkanEngine::spawn_explosion(glm::vec3 pos, float size, bool ground) {
         d.size = ground && !on_water ? 0.06f : 0.02f; d.size_jit = 0.6f; d.life = ground ? 5.0f : 2.0f; d.life_jit = 0.4f;
         d.color = ground && !on_water ? glm::vec3(0.26f, 0.22f, 0.17f) : glm::vec3(1.0f, 0.55f, 0.2f);
         d.floor_y = gy - 0.05f;
-        if (!(ground && on_water)) gpup::emit(d);
+        // (a big burst on land throws its crater out: blast_dirt.cpp - then not this handful of chips)
+        const bool on_road = ground && !on_water && world_highway_distance(pos.x, pos.z) < 5.5f + 1.5f * size;
+        const bool thrown = ground && !on_water && blast_dirt(glm::vec3(pos.x, gy, pos.z), size, on_road);
+        if (!(ground && on_water) && !thrown) gpup::emit(d);
         if (ground && !on_water && size >= 0.7f && glm::distance(pos, player_.eye_position()) < 1500.0f)
             gpup::add_fire(glm::vec3(pos.x, gy, pos.z), 0.6f + 0.5f * size, 30.0f + 15.0f * size, gy);
     }
@@ -431,6 +434,9 @@ void VulkanEngine::tick_fx(float dt) {
                                      [](const Explosion& e) { return e.t > 10.0f; }),
                       explosions_.end());
     cam_shake_ *= std::exp(-dt * 3.2f);
+    craters_frame();              // (security_world.cpp: the craters the shaders see, the holes in the road)
+    security_tick(dt);            // (the security centre: incidents, the police sent, the flares)
+    blast_dirt_tick(dt);          // (blast_dirt.cpp: what follows a blast)
 
     // Test hook: VIBE_TEST_CHUTE=1 hangs an opened parachute bomb in front of the camera.
     static const bool kTestChute = std::getenv("VIBE_TEST_CHUTE") != nullptr;
@@ -439,6 +445,31 @@ void VulkanEngine::tick_fx(float dt) {
         b.pos = player_.position + glm::vec3(std::sin(player_.yaw), 0.0f, -std::cos(player_.yaw)) * 24.0f + glm::vec3(0.0f, 26.0f, 0.0f);
         b.prev_pos = b.pos; b.vel = glm::vec3(3.0f, -8.5f, 0.0f); b.chute = true; b.t = 0.5f; b.open = 1.0f;
         bombs_.push_back(b);
+    }
+    // Test hook: VIBE_TEST_BOMB=<frame>,<x>,<z>[,<size>] - at that frame a bomb goes off on the ground
+    // at (x, z) (size 2.3: an aircraft's bomb). VIBE_TEST_BOMB=<frame>,<metres> - that far ahead of the eye.
+    // Several, separated by ';'. (Away from home a crater is written into the stored ground: run such
+    // tests with VIBE_REGION_DIR=<a scratch folder>, or the hole stays in cache/regions.)
+    if (static const char* tb = std::getenv("VIBE_TEST_BOMB"); tb) {
+        static std::vector<glm::vec4> todo = [] {
+            std::vector<glm::vec4> v;
+            for (const char* p = std::getenv("VIBE_TEST_BOMB"); p && *p;) {
+                float a[4] = { 0.0f, 0.0f, 1.0e9f, 2.3f };
+                const int n = std::sscanf(p, "%f,%f,%f,%f", &a[0], &a[1], &a[2], &a[3]);
+                if (n >= 2) v.push_back(glm::vec4(a[0], a[1], a[2], a[3]));
+                p = std::strchr(p, ';'); if (p) ++p;
+            }
+            return v;
+        }();
+        for (glm::vec4& t : todo) {
+            if (t.x < 0.0f || float(frame_number_) < t.x) continue;
+            glm::vec3 at(t.y, 0.0f, t.z);
+            if (t.z > 1.0e8f) at = player_.position + glm::vec3(std::sin(player_.yaw), 0.0f, -std::cos(player_.yaw)) * t.y;
+            at.y = car_ground(at.x, at.z);
+            log::infof("[bomb] test: a bomb of size %.1f at (%.1f, %.1f, %.1f), frame %llu", double(t.w), double(at.x), double(at.y), double(at.z), (unsigned long long)frame_number_);
+            spawn_explosion(at, t.w, true);
+            t.x = -1.0f;
+        }
     }
     // Bombs: ballistic with light quadratic drag; detonate on terrain,
     // water or anything the physics raycast hits (castle, crates).

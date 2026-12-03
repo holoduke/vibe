@@ -79,6 +79,7 @@ inline glm::vec3 item_place(glm::vec3 pos, float yaw, int kind, glm::vec3 desk_k
 // What a renderer needs of one agent, blended to the present moment.
 // View::style of a CAR: what kind it is and what it is doing (bits).
 constexpr uint8_t kCarPolice = 1, kCarSiren = 2, kCarOvertaking = 4, kCarBus = 8, kCarBusDoors = 16;      // (kCarBus: the shuttle bus - drawn as one, bus.cpp)
+constexpr uint8_t kCarLights = 64;             // a police car at a scene: its light bar flashes, the siren is silent (npc.cpp THE POLICE ON A CALL)
 constexpr uint8_t kCarAmbulance = 32;          // an ambulance of npc/medic.h (its light bar flashes blue while kCarSiren is set: vk_engine/medic_world.cpp)
 
 // Something on or by the road that is not this world's: a player's car, driven or left standing.
@@ -89,6 +90,7 @@ struct Obstacle {
     float     yaw = 0.0f;             // as a View's
     glm::vec3 vel{0.0f};
     float     half_w = 1.02f, half_l = 2.35f;
+    bool      hole = false;       // a hole in the road (npc/hazard.h): it stands for good, and is gone round over the verge and the grass when the asphalt beside it is not enough
 };
 
 struct View {
@@ -267,6 +269,20 @@ public:
     // slides it sideways and dies away; after a hard knock its driver stands a few seconds
     // before he drives on. A parked car is shoved and stays where it comes to rest.
     bool push_car(int id, glm::vec3 dv, float spin);
+    // THE POLICE ON A CALL (2026-12-03; the authority's; the security centre orders it: npc/security.h). The police
+    // cars of the traffic: where each is, what it does (0 patrol, 1 on its way to a call, 2 at the scene, 3 leaving
+    // it) and whether it can be sent now. police_send: that car drives to `pos` with its siren - round in the road
+    // if the place is behind it - stops `stand_off` metres short of it on the edge of the road with its lights on,
+    // its officer gets out and holds the scene for `hold_s`, then they drive on. False: not a police car that can
+    // go, or the place is nowhere near its road. police_release: the call is over now (on its way: it patrols
+    // again; at the scene: the officer gets back in).
+    struct PoliceUnit { int id = -1; glm::vec3 pos{0.0f}; uint8_t state = 0; bool able = false; };
+    void police_units(std::vector<PoliceUnit>& out) const;
+    bool police_send(int id, glm::vec3 pos, float hold_s, float stand_off);
+    void police_release(int id);
+    // What stands off the road within r of a place (a tree, a rock, a wall): a car that goes round a hole in the
+    // road over the verge and the grass (npc/hazard.h) keeps out of it. Unset: only the ground's level is looked at.
+    void set_solid(std::function<bool(glm::vec3 p, float r)> solid);
     // Tests: every police car's siren on (and it stays on), or off.
     void set_sirens(bool on);
 

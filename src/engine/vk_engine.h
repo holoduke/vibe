@@ -1860,6 +1860,16 @@ private:
     // heightmap, propagated by REGION to the height textures, terrain mesh
     // vertices + BLAS refit, Jolt heightfield and scatter instances.
     void make_crater(glm::vec3 pos, float size);
+    // Craters that last, holes in the road, the security centre (security_world.cpp; its state is that file's),
+    // and the earth a bomb throws up (blast_dirt.cpp).
+    void crater_note(glm::vec3 pos, float rc, float depth, bool stored);   // (make_crater) a new crater: the list, the hazard, the incident
+    void craters_frame();                                                  // (tick_fx) the scene UBO's slots - the nearest to the eye - and the hazards
+    void hazard_obstacles(std::vector<npc::Obstacle>& obs) const;          // (jeep.cpp npc_feed_obstacles) the holes near a road
+    bool offroad_solid(glm::vec3 p, float r) const;                        // what stands off the road there (going round a hole)
+    void security_report(int kind, glm::vec3 pos, float severity, float radius = 0.0f);   // THE ONE WAY IN for an incident (npc/security.h IncidentKind)
+    void security_tick(float dt);                                          // (tick_fx) dispatch, the flares
+    bool blast_dirt(glm::vec3 pos, float size, bool on_road);              // (spawn_explosion) false: not done (too small, or off)
+    void blast_dirt_tick(float dt);                                        // (tick_fx)
     void record_terrain_blas_refit(VkCommandBuffer cb, VkBuffer* scratch, VmaAllocation* scratch_alloc);
     void* veg_inst_mapped_ = nullptr;
     size_t veg_col_count_ = 0;

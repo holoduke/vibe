@@ -97,6 +97,9 @@ struct VulkanEngine::RegionState {
 // thread; a planet point, the bowl's radius and depth in metres), written on a long-job thread,
 // and part of the ground a moment later. It is saved with the region's tiles: the world keeps it.
 void region_crater_request(const glm::dvec3& G, double bowl_radius, double depth);
+// Counts every change of the stored ground that is in use (a crater written, a tile joining or leaving the set):
+// whoever keeps a copy of the ground's height (the driven car's patch: jeep.cpp jeep_feed_world) makes it again.
+uint32_t region_ground_rev();
 
 } // namespace vibe
 

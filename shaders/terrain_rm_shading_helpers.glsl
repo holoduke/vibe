@@ -403,6 +403,29 @@ float crater_cover(vec2 q) {
     }
     return c;
 }
+// [bomb 2026-12-03] WHAT A BOMB LEAVES OF A ROAD at q (1: the paving as it was, 0: gone). In the bowl and on its rim
+// nothing; round it the asphalt has broken into slabs (1.3 m pieces: the nearer the hole the more of them are gone,
+// thrown out with the earth) and what stays is cracked along the pieces' edges out to two radii. The main ground
+// multiplies the highway's paving and verge by it (terrain_rm_main_ground.glsl): the crater's earth shows through.
+float crater_road_left(vec2 q) {
+    float left = 1.0;
+    int nc = int(scene.crater_info.x + 0.5);
+    for (int i = 0; i < nc && i < 24; ++i) {
+        vec4  c = scene.craters[i];
+        vec2  dv = q - c.xz;
+        float rc = max(c.w, 0.5);
+        if (dot(dv, dv) > rc * rc * 4.4) continue;
+        vec2  cell = floor(q / 1.3), f = fract(q / 1.3);
+        float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+        float rcell = length((cell + 0.5) * 1.3 - c.xz) / rc;
+        float keep = step(h, smoothstep(1.12, 1.62, rcell));                // (this slab is still there)
+        float e = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) * 1.3;      // (metres to the slab's edge)
+        float crack = (1.0 - smoothstep(0.012, 0.05, e + (noise2(q * 5.0) - 0.5) * 0.03)) * (1.0 - smoothstep(1.5, 2.05, rcell));
+        float r = length(dv) / rc;
+        left = min(left, keep * (1.0 - 0.9 * crack) * smoothstep(1.06, 1.16, r));
+    }
+    return left;
+}
 vec2 roadWeights(vec2 q, out vec2 road_uv, out vec2 r_dir) {
     road_uv = vec2(0.0);
     r_dir = vec2(0.0, 1.0);
@@ -669,11 +692,17 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
             float n1 = tile_noise2(pos.xz, 1.7, vec2(3.0)), n2 = tile_noise2(pos.xz, 6.3, vec2(0.0));
             float bowl   = 1.0 - smoothstep(0.82, 1.06 + 0.12 * (n1 - 0.5), r);
             float ejecta = (1.0 - smoothstep(1.0, 1.15 + 0.9 * ray, r)) * (1.0 - bowl);
-            vec3  soil = vec3(0.115, 0.085, 0.055) * mix(0.78, 1.22, n1);
-            vec3  mud  = vec3(0.062, 0.044, 0.029) * mix(0.75, 1.25, n2);
-            mud = mix(mud * 0.5, mud, smoothstep(0.0, 0.5, r));
-            col = mix(col, soil, ejecta * 0.85);
+            // [bomb 2026-12-03] only earth: the thrown earth round the hole is dry and lighter (and covers all of what was
+            // there out to 1.5 radii - no grass is placed on it either, tuft_place.comp), the bowl dark and churned, its
+            // middle scorched black, the rim's crest pale where the dry subsoil came up.
+            vec3  soil = vec3(0.20, 0.155, 0.105) * mix(0.72, 1.20, n1) * mix(0.85, 1.1, n2);
+            vec3  mud  = vec3(0.070, 0.050, 0.033) * mix(0.70, 1.30, n2) * mix(0.85, 1.15, n1);
+            mud = mix(vec3(0.012, 0.011, 0.010), mud, smoothstep(0.10, 0.62 + 0.25 * (ray - 0.5), r));
+            float crest = (1.0 - smoothstep(0.0, 0.14, abs(r - 1.04))) * 0.5;
+            float apron = max(ejecta, (1.0 - smoothstep(1.35, 1.6 + 0.2 * (n1 - 0.5), r)) * (1.0 - bowl));
+            col = mix(col, soil, apron * 0.96);
             col = mix(col, mud, bowl);
+            col = mix(col, vec3(0.27, 0.22, 0.16) * mix(0.8, 1.15, n2), crest);
         }
     }
     // Winter: snow on everything that faces up (not on the lake bed).

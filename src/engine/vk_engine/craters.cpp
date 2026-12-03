@@ -17,6 +17,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/regions.h"
+#include "engine/crater_shape.h"
 #include "engine/globe.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/log.h"
@@ -43,13 +44,12 @@ void VulkanEngine::make_crater(glm::vec3 pos, float size) {
         const bool in_home_grid = globe::current().home && pos.x > gx0 && pos.x < gx1 && pos.z > gz0 && pos.z < gz1;
         if (!in_home_grid) {
             static const bool off = std::getenv("VIBE_NO_FAR_CRATERS") != nullptr;
-            const float Rc = 2.4f + 2.4f * size, D = 1.0f + 1.5f * size;       // (the bowl and its depth: as below)
+            const float Rc = crater_dims(size).rc, D = crater_dims(size).depth;       // (the bowl and its depth: as below)
             const float g = world_ground_height(pos.x, pos.z, rt_.water_level, 9);
             if (off || pos.y > g + 4.0f || g < rt_.water_level + D + 0.3f) return;
             region_crater_request(globe::to_planet(globe::current(), double(pos.x), double(pos.z)), double(Rc), double(D));
-            craters_.push_back(glm::vec4(pos.x, g, pos.z, Rc));
-            if (int(craters_.size()) > kMaxCraters) craters_.erase(craters_.begin());
             log::infof("[crater] r %.1f m depth %.1f m at (%.0f, %.0f, %.0f): beyond home's grid - into the stored ground", double(Rc), double(D), double(pos.x), double(pos.y), double(pos.z));
+            crater_note(glm::vec3(pos.x, g, pos.z), Rc, D, true);       // (the list, the hole in the road, the incident: security_world.cpp)
             return;
         }
     }
@@ -75,34 +75,17 @@ void VulkanEngine::make_crater(glm::vec3 pos, float size) {
     lap();
 
     auto& R = spacejet_->rng_state;
-    const float Rc   = 2.4f + 2.4f * size;          // bowl radius (m): bomb ~4.8, crash ~7.9
+    const CraterDims cd = crater_dims(size);        // (engine/crater_shape.h: the numbers and the shape, tested there)
+    const float Rc   = cd.rc;                       // bowl radius (m): bomb ~4.8, crash ~7.9
     // A real crater: a hole with a floor, a steep wall and a raised rim (it was a shallow dish,
     // a metre deep over five metres - a dent, not a crater).
-    const float D    = 1.0f + 1.5f * size;          // depth of the floor: bomb ~2.5 m, crash ~4.4 m
-    const float rimh = 0.30f * D;                   // raised ejecta rim
-    const float Rmax = Rc * 1.7f;
+    const float D    = cd.depth;                    // depth of the floor: bomb ~2.5 m, crash ~4.4 m
+    const float rimh = cd.rim;                      // raised ejecta rim
+    const float Rmax = cd.rmax;
     const float phase = frand_range(R, 0.0f, 6.28f);
     // Height change at a point: paraboloid bowl + Gaussian rim, both with
     // a little angular irregularity so it doesn't look stamped.
-    auto delta = [&](float x, float z) {
-        const float dx = x - pos.x, dz = z - pos.z;
-        const float r = std::sqrt(dx * dx + dz * dz);
-        if (r >= Rmax) return 0.0f;
-        const float ang = std::atan2(dz, dx);
-        const float wob = 1.0f + 0.12f * std::sin(ang * 3.0f + phase) + 0.07f * std::sin(ang * 7.0f + phase * 2.1f);
-        const float rr = r / (Rc * wob);
-        // Floor out to ~45 % of the radius (slightly dished), then the wall up to the rim.
-        float d = 0.0f;
-        if (rr < 1.0f) {
-            const float t = std::clamp((rr - 0.45f) / 0.55f, 0.0f, 1.0f);
-            const float wall = t * t * (3.0f - 2.0f * t);
-            d = -D * (1.0f - wall) * (1.0f - 0.12f * rr * rr / 0.2f * 0.2f);
-        }
-        // The rim: sharp on the inside (the wall's lip), falling away gently outside.
-        const float k = (rr - 1.02f) / (rr < 1.02f ? 0.10f : 0.34f);
-        d += rimh * std::exp(-k * k);
-        return d;
-    };
+    auto delta = [&](float x, float z) { return crater_delta(x - pos.x, z - pos.z, cd, phase); };
 
     const int W = td.dim + 1;
     auto to_ix = [&](float w, float o) { return int(std::floor((w - o) / td.cell)); };
@@ -196,7 +179,7 @@ void VulkanEngine::make_crater(glm::vec3 pos, float size) {
             const float dx = s.pos_scale.x - pos.x, dz = s.pos_scale.z - pos.z;
             const float r2 = dx * dx + dz * dz;
             if (r2 >= Rmax * Rmax) continue;
-            if (r2 < (0.85f * Rc) * (0.85f * Rc)) s.pos_scale.w = 0.0f;   // blasted away
+            if (r2 < (1.45f * Rc) * (1.45f * Rc)) s.pos_scale.w = 0.0f;   // blasted away, or buried under the thrown earth (2026-12-03: was the bowl only)
             else s.pos_scale.y += delta(s.pos_scale.x, s.pos_scale.z);
             ScatterInstance g = s;
             if (scatter_.rm_surface && i < dy.size()) g.pos_scale.y += dy[i];
@@ -218,15 +201,14 @@ void VulkanEngine::make_crater(glm::vec3 pos, float size) {
                 const float dx = wx - pos.x, dz = wz - pos.z, r2 = dx * dx + dz * dz;
                 if (r2 >= Rmax * Rmax) continue;
                 const size_t k = (size_t(j) * size_t(N) + size_t(i)) * 4;
-                if (r2 < (0.85f * Rc + texel) * (0.85f * Rc + texel)) scatter_.tuft_rules[k] = 0;      // blasted away
+                if (r2 < (1.5f * Rc + texel) * (1.5f * Rc + texel)) scatter_.tuft_rules[k] = 0;      // blasted away, and buried under what was thrown out (2026-12-03: was the bowl only - tufts stood on the rim and the apron)
             }
         ++scatter_.tuft_cap_gen;
     }
 
     tp[4] = lap();   // plant / stone reseat
     // Mud: remember the crater for the terrain shader (newest kMaxCraters).
-    craters_.push_back(glm::vec4(pos.x, h0, pos.z, Rc));
-    if (int(craters_.size()) > kMaxCraters) craters_.erase(craters_.begin());
+    crater_note(glm::vec3(pos.x, h0, pos.z), Rc, D, false);      // (the list, the hole in the road, the incident: security_world.cpp)
     // No grass in the bowl or on the ejecta ring (R channel of the RG8
     // presence mask, 2 m texels; the raymarched blades and the green ground
     // tint both read it).
@@ -234,12 +216,12 @@ void VulkanEngine::make_crater(glm::vec3 pos, float size) {
         const int dim = int(std::lround(std::sqrt(double(grass_mask_data_.size() / 2))));
         const float cpm = float(dim) / 2048.0f;
         const float cxm = (pos.x + 1024.0f) * cpm, czm = (pos.z + 1024.0f) * cpm;
-        const float rr = Rc * 1.35f * cpm;
+        const float rr = Rc * 1.6f * cpm;
         for (int mz = std::max(0, int(czm - rr) - 1); mz <= std::min(dim - 1, int(czm + rr) + 1); ++mz)
             for (int mx = std::max(0, int(cxm - rr) - 1); mx <= std::min(dim - 1, int(cxm + rr) + 1); ++mx) {
                 const float d = std::sqrt((float(mx) + 0.5f - cxm) * (float(mx) + 0.5f - cxm) +
                                           (float(mz) + 0.5f - czm) * (float(mz) + 0.5f - czm));
-                const float keep = glm::smoothstep(rr * 0.75f, rr + 0.5f, d);
+                const float keep = glm::smoothstep(rr * 0.92f, rr + 0.5f, d);
                 uint8_t& m = grass_mask_data_[(size_t(mz) * size_t(dim) + size_t(mx)) * 2];
                 m = uint8_t(float(m) * keep);
             }

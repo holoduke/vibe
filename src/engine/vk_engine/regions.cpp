@@ -201,6 +201,9 @@ CraterJob g_crater_job;
 }  // namespace
 static void crater_job_wait() { jobs::wait(g_crater_job.job); }
 
+static uint32_t g_ground_rev = 0;
+uint32_t region_ground_rev() { return g_ground_rev; }
+
 void region_crater_request(const glm::dvec3& G, double bowl_radius, double depth) {
     if (g_crater_wait.size() < 64) g_crater_wait.push_back({ G, bowl_radius, depth });
 }
@@ -334,6 +337,7 @@ void VulkanEngine::regions_update() {
         }
         for (auto& kv : S.index) kv.second.next_look = 0.0;
         S.next_scan = 0.0;
+        g_ground_rev += 1;                                   // (the height under a car has changed: jeep.cpp makes its ground patch again)
         log::infof("[regions] %d crater(s) written into %zu tile(s) in %.0f ms on a worker; %d of them were loaded", g_crater_job.count, g_crater_job.made.size(), g_crater_job.ms, swapped);
         g_crater_job.made.clear();
     }
@@ -459,6 +463,7 @@ void VulkanEngine::regions_update() {
     }
     // 5. Tell what stands on the ground.
     if (!S.changed.empty()) {
+        g_ground_rev += 1;                                   // (region_ground_rev: the height under a car may have changed)
         for (sector::Id id : S.changed) regions_ground_changed(id.v);
         S.changed.clear();
         if (S.home_dirty) regions_refresh_home();

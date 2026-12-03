@@ -40,9 +40,11 @@
 #include "engine/vk_engine/state/car_damage.h"
 #include "engine/vk_engine/state/medic.h"
 #include "engine/vk_engine/state/quarry.h"
+#include "engine/vk_engine/state/regions.h"      // (region_ground_rev: the driven car's ground patch)
 #include "engine/car_damage.h"
 #include "npc/car_kinds.h"
 #include "npc/car_handling.h"
+#include "npc/car_ride.h"
 #include "npc/medic.h"
 #include "npc/quarry.h"
 
@@ -70,6 +72,11 @@ namespace vibe {
 namespace {
 // The tyres of the cars that are heard (car_audio_tick): each one's source, by the car; the clip (0 not asked for, 1 there, -1 none).
 std::unordered_map<const void*, uint32_t> g_roll;
+// HOW A PLACED CAR RIDES (npc/car_ride.h): each lent NPC car's two axles as masses on springs over the ground
+// (the same index as npc_cars_), and whose they are - another agent's car starts at rest.
+struct NpcRide { npc::AxleRide f, r; uint64_t frame = 0; int agent = -1; float cool = 0.0f; };
+std::vector<NpcRide> g_npc_ride;
+uint32_t g_patch_ground_rev = 0;      // the stored ground's revision the driven car's patch was made from (jeep_feed_world)
 int g_patch_line = -2;      // the road the driven car was on when its ground patch was made (jeep_feed_world)
 int g_roll_clip = 0;
 // (the cars' mesh files parsed once while the car list is made - init_jeep: several cars share a
@@ -1044,7 +1051,12 @@ void VulkanEngine::jeep_feed_world() {
         J.patch_centre = P.centre; J.patch_valid = true;
     }
     // (made again too when the car has come onto another road: a ramp that becomes a flyover further on)
+    // (2026-12-03: and when the stored ground under it has changed - a bomb's crater away from the home tile is
+    //  written into the regions' height tiles a moment after the blast. The patch was only made again 48 m on:
+    //  the driven car rolled over the hole as over the road that was.)
+    if (!J.patch_busy && J.patch_valid && region_ground_rev() != g_patch_ground_rev) J.patch_centre = glm::vec2(1e9f);
     if (!J.patch_busy && (!J.patch_valid || glm::distance(p2, J.patch_centre) > 48.0f || highway::on_line(pos.x, pos.z, pos.y) != g_patch_line)) {
+        g_patch_ground_rev = region_ground_rev();
         const glm::vec2 c = glm::round(p2 / 16.0f) * 16.0f;
         const float wl = rt_.water_level;
         const std::vector<DrivePad> pads = drive_pads_;
@@ -4024,10 +4036,61 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
         static const bool kLaneY = std::getenv("VIBE_NPC_CAR_LANE_Y") != nullptr;
         constexpr float kFitReach = 320.0f;
         glm::mat4 G;
+        float ride_susp[2] = { 0.0f, 0.0f };      // (THE RIDE: the wheels' travel, front and rear)
         if (!kLaneY && glm::distance(v.pos, eye) < kFitReach) {
             static double fit_us = 0.0; static int fit_n = 0;
             const auto t0 = std::chrono::steady_clock::now();
             G = car_on_ground(J, v.pos, -v.yaw);
+            // THE RIDE (2026-12-03, npc/car_ride.h; "its now sticky to the road ... it should take off a bit"): the
+            // body is not laid on the ground under its wheels - each axle is a mass on a spring over it. Slowly that
+            // is the same thing; over a crater's rim at speed the body is thrown up, the wheels hang, and it comes
+            // down on to its springs further on. Height and pitch from the two axles; the roll stays the ground's.
+            // VIBE_NPC_NO_RIDE=1: laid on the ground as before. Every flight of 0.12 s or more is logged ("[ride]").
+            static const bool kNoRide = std::getenv("VIBE_NPC_NO_RIDE") != nullptr;
+            if (!kNoRide) {
+                if (g_npc_ride.size() != npc_cars_.size()) g_npc_ride.assign(npc_cars_.size(), NpcRide{});
+                NpcRide& Rd = g_npc_ride[size_t(&c - npc_cars_.data())];
+                const glm::mat4 Ry = glm::rotate(glm::mat4(1.0f), -v.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+                float h[4];
+                for (int w = 0; w < 4; ++w) {
+                    const glm::vec3 p = glm::vec3(Ry * glm::vec4(J.wheel_pos[w].x, 0.0f, J.wheel_pos[w].z, 0.0f));
+                    h[w] = car_ground(v.pos.x + p.x, v.pos.z + p.z);
+                }
+                const bool tele = jump || Rd.agent != c.agent || dh > 5.0f || Rd.frame + 1 != frame_number_;      // (not stepped last frame: it was out of reach - what it remembers is somewhere else)
+                Rd.frame = frame_number_;
+                Rd.agent = c.agent; Rd.cool = std::max(0.0f, Rd.cool - dt);
+                npc::RideTune rt; rt.throw_max = std::min(6.0f, 0.35f * std::abs(v.speed));      // (a rim at 20 m/s throws it; a kerb at a walk does not)
+                ride_susp[0] = -npc::ride_step(Rd.f, 0.5f * (h[0] + h[1]), dt, rt, tele);
+                ride_susp[1] = -npc::ride_step(Rd.r, 0.5f * (h[2] + h[3]), dt, rt, tele);
+                const float zf = 0.5f * (J.wheel_pos[0].z + J.wheel_pos[1].z), zr = 0.5f * (J.wheel_pos[2].z + J.wheel_pos[3].z);
+                const float xl = 0.5f * (J.wheel_pos[0].x + J.wheel_pos[2].x), xr = 0.5f * (J.wheel_pos[1].x + J.wheel_pos[3].x);
+                const float hl = 0.5f * (h[0] + h[2]), hri = 0.5f * (h[1] + h[3]);
+                const float base = std::max(std::abs(zr - zf), 0.5f), track = std::max(std::abs(xr - xl), 0.5f);
+                const float pitch = std::atan2(Rd.f.y - Rd.r.y, base), rollg = std::atan2(hri - hl, track);
+                const float y = Rd.r.y + (Rd.f.y - Rd.r.y) * (0.0f - zr) / (zf - zr != 0.0f ? zf - zr : 1.0f) + (hri - hl) * (0.0f - 0.5f * (xl + xr)) / track;
+                G = glm::translate(glm::mat4(1.0f), glm::vec3(v.pos.x, y, v.pos.z)) * Ry *
+                    glm::rotate(glm::mat4(1.0f), pitch, glm::vec3(1.0f, 0.0f, 0.0f)) * glm::rotate(glm::mat4(1.0f), rollg, glm::vec3(0.0f, 0.0f, 1.0f));
+                for (int ax = 0; ax < 2; ++ax) {
+                    const npc::AxleRide& A = ax == 0 ? Rd.f : Rd.r;
+                    if (!A.landed || A.flew_t < 0.12f) continue;
+                    log::infof("[ride] car %d at (%.0f, %.0f) doing %.1f m/s: its %s wheels left the ground for %.2f s, %.2f m high, and came down at %.1f m/s",
+                               c.agent, double(v.pos.x), double(v.pos.z), double(std::abs(v.speed)), ax == 0 ? "front" : "rear", double(A.flew_t), double(A.flew_h), double(A.land_v));
+                    // (a hard landing: dust from under the wheels; and its driver is shaken - it loses speed, he stands a moment)
+                    if (A.land_v > 2.5f && gpup::on()) {
+                        const glm::vec3 fw(std::sin(v.yaw), 0.0f, -std::cos(v.yaw));
+                        gpup::Burst d; d.kind = gpup::Dust; d.count = uint32_t(std::min(6.0f + 2.0f * A.land_v, 30.0f));
+                        d.pos = glm::vec3(v.pos.x, y + 0.2f, v.pos.z) + fw * (ax == 0 ? 1.3f : -1.3f); d.pos_jit = glm::vec3(0.9f, 0.1f, 0.9f);
+                        d.vel = fw * (0.3f * std::abs(v.speed)) + glm::vec3(0.0f, 0.8f, 0.0f); d.vel_jit = 1.0f + 0.3f * A.land_v;
+                        d.size = 0.35f; d.size_jit = 0.4f; d.life = 2.2f; d.color = glm::vec3(0.46f, 0.40f, 0.32f); d.opacity = 0.30f; d.floor_y = y - 0.3f;
+                        gpup::emit(d);
+                    }
+                    if (A.land_v > 5.0f && Rd.cool <= 0.0f && npc_ && !npc_->replica()) {
+                        const glm::vec3 fw(std::sin(v.yaw), 0.0f, -std::cos(v.yaw));
+                        npc_->push_car(c.agent, -fw * std::min(0.45f * std::abs(v.speed), 8.0f), 0.0f);
+                        Rd.cool = 2.0f;
+                    }
+                }
+            }
             fit_us += double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()) * 1e-3; ++fit_n;
             if (static const bool lg = std::getenv("VIBE_LOG_NPC_GROUND") != nullptr; lg && frame_number_ % 300 == 0 && fit_n > 0) {
                 log::infof("[npc-cars] on the ground: %d cars laid in 300 frames, %.1f us each, %.3f ms a frame; car %d at (%.1f, %.2f, %.1f): the lane said y %.2f, the wheels' ground %.2f",
@@ -4047,7 +4110,7 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
                             glm::rotate(glm::mat4(1.0f), c.dip, glm::vec3(1.0f, 0.0f, 0.0f)) * glm::translate(glm::mat4(1.0f), -pivot);
         J.st.body = B;
         J.st.steer = c.steer;
-        for (int w = 0; w < 4; ++w) J.st.wheel[w] = jeep_wheel_from(J, G, w, c.steer, 0.0f, c.roll);
+        for (int w = 0; w < 4; ++w) J.st.wheel[w] = jeep_wheel_from(J, G, w, c.steer, ride_susp[w < 2 ? 0 : 1], c.roll);      // (the wheels at the end of their travel when the body is thrown up: THE RIDE)
         J.lights_on = dark && v.pose == npc::Pose::Drive;
         J.snd_running = v.pose == npc::Pose::Drive;
         // (its doors: open while somebody of its people gets in or out by them - shut again for the last half second)
@@ -4439,6 +4502,7 @@ void VulkanEngine::npc_feed_obstacles() {
     }
     if (!off) medic_obstacles(obs);        // (and the ambulances: the traffic keeps behind them, goes round one that stands - medic_world.cpp)
     if (!off) quarry_obstacles(obs);       // (and the quarry's lorries: quarry.cpp)
+    if (!off) hazard_obstacles(obs);       // (and the holes bombs left in the road: security_world.cpp, npc/hazard.h)
     signals_obstacles(obs);                // (and the bars of the red traffic lights: signals.cpp)
     npc_->set_obstacles(obs);
 }
@@ -4541,7 +4605,7 @@ void VulkanEngine::police_place(float dt) {
         if (v.kind != npc::Kind::Car || v.hidden || !(v.style & (npc::kCarPolice | npc::kCarAmbulance))) continue;      // (and the ambulances': npc/medic.h)
         const JeepState& J = *nc.car;
         CarTrafficState::Bar& b = X.bars[k];
-        b.agent = nc.agent; b.siren = (v.style & npc::kCarSiren) != 0; b.blue = (v.style & npc::kCarAmbulance) != 0;
+        b.agent = nc.agent; b.siren = (v.style & (npc::kCarSiren | npc::kCarLights)) != 0;      /* (kCarLights: at a scene, the bar flashes and the siren is silent) */ b.blue = (v.style & npc::kCarAmbulance) != 0;
         float top = 0.0f;
         for (size_t i = 0; i < J.n_body && i < J.local.size(); ++i) top = std::max(top, J.local[i].second.y);
         const glm::mat4 on_roof = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, top - 0.012f, J.seat.z + 0.12f));

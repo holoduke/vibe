@@ -61,7 +61,7 @@ inline GateSeen gate_look(const GateBarrier& b, const VehicleSpace& V) {
     V.around(b.at, b.approach + b.beyond + 8.0f, found);
     const glm::vec2 r(-b.dir.y, b.dir.x);
     for (const VBox* v : found) {
-        if (vs_sys(v->key) == VSys::None || (v->flags & kVsPerson)) continue;       // (the bars; people on foot)
+        if (vs_sys(v->key) == VSys::None || vs_sys(v->key) == VSys::Hazard || (v->flags & kVsPerson)) continue;       // (the bars; people on foot)
         const glm::vec2 d = v->c - b.at;
         const float u = glm::dot(d, b.dir), w = glm::dot(d, r);
         if (std::abs(w) > b.half_w) continue;                                       // (its middle is in another lane)

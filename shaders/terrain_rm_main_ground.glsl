@@ -472,6 +472,9 @@
                          - 0.35 * smoothstep(0.72, 0.9, tile_noise2(pos.xz, 0.17, vec2(5.0)));
         hw_pave = 1.0 - smoothstep(edge - aa, edge + aa, ad);
         hw_verge = 1.0 - smoothstep(6.8, 8.6, ad + (tile_noise2(pos.xz, 0.9, vec2(0.0)) - 0.5) * 1.6);
+        // [bomb 2026-12-03] a bomb's crater in the road: the asphalt is gone in it and broken into slabs round it
+        // (crater_road_left, terrain_rm_shading_helpers.glsl) - the paint with it, it lies on the paving.
+        if (scene.crater_info.x > 0.5) { float cl = crater_road_left(pos.xz); hw_pave *= cl; hw_verge *= min(1.0, cl + (1.0 - crater_cover(pos.xz))) * (1.0 - crater_cover(pos.xz)); }
         if (hw_pave + hw_verge > 0.001) {
             hw_s = rm_hw_s(pos.xz);
             hw_wk = rm_hw_width(pos.xz);
