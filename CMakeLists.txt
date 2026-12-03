@@ -15,6 +15,29 @@ set(VIBE_PGO "off" CACHE STRING "Ship builds: off | instrument (records a profil
 set_property(CACHE VIBE_PGO PROPERTY STRINGS off instrument use)
 option(VIBE_PCH "Precompiled headers for the engine and the tests" ON)
 
+# --- Build speed (docs/ARCHITECTURE.md "Build speed") ---
+# The compiler cache: sccache in front of every compile when it is installed (`winget install Mozilla.sccache`).
+# A compile whose preprocessed text and switches were seen before - in ANY build folder of this tree - is a
+# file copy. Its store is outside the tree (SCCACHE_DIR, default %LOCALAPPDATA%\Mozilla\sccache).
+set(VIBE_CCACHE "auto" CACHE STRING "Compiler cache: auto (sccache when installed) | off")
+if(NOT VIBE_CCACHE STREQUAL "off" AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+    find_program(VIBE_SCCACHE_EXE sccache)
+    if(VIBE_SCCACHE_EXE)
+        set(CMAKE_C_COMPILER_LAUNCHER "${VIBE_SCCACHE_EXE}")
+        set(CMAKE_CXX_COMPILER_LAUNCHER "${VIBE_SCCACHE_EXE}")
+    endif()
+endif()
+# The dependencies' SOURCES are fetched once, into build/_deps, and every other build folder of this tree
+# reads them from there (their objects are each folder's own).
+if(NOT FETCHCONTENT_BASE_DIR AND NOT VIBE_OWN_DEPS AND NOT CMAKE_BINARY_DIR STREQUAL "${CMAKE_SOURCE_DIR}/build")
+    foreach(_dep glfw glm vk_bootstrap vma catch2 joltphysics imgui tinygltf tinyexr miniaudio fastnoiselite enet meshoptimizer ozz)
+        string(TOUPPER ${_dep} _DEP)
+        if(NOT FETCHCONTENT_SOURCE_DIR_${_DEP} AND EXISTS "${CMAKE_SOURCE_DIR}/build/_deps/${_dep}-src/.git")
+            set(FETCHCONTENT_SOURCE_DIR_${_DEP} "${CMAKE_SOURCE_DIR}/build/_deps/${_dep}-src" CACHE PATH "shared with build/")
+        endif()
+    endforeach()
+endif()
+
 if(MSVC)
     # /Zc:inline  an inline function nobody calls leaves nothing in the object file (smaller objects, faster link)
     add_compile_options(/W4 /permissive- /Zc:preprocessor /Zc:inline)
@@ -718,7 +741,7 @@ if(VIBE_HAVE_SL)
     endforeach()
 endif()
 target_compile_definitions(vibe_engine PRIVATE
-    VIBE_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders"
+    VIBE_SHADER_DIR="shaders"
 )
 
 # --- Reversed depth (shaders/depth_conv.glsl; docs/ARCHITECTURE.md "Reversed depth") ---
@@ -741,10 +764,6 @@ file(GLOB SHADER_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/shaders/*.tesc"
     "${CMAKE_SOURCE_DIR}/shaders/*.tese"
     "${CMAKE_SOURCE_DIR}/shaders/*.comp")
-# (grass_raymarch.frag picked up by the glob above)
-# Shared GLSL headers (#include "xxx.glsl"): every shader depends on all of
-# them so editing a header rebuilds its users.
-file(GLOB SHADER_INCLUDES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/shaders/*.glsl")
 
 set(SHADER_OUTPUT_DIR "${CMAKE_BINARY_DIR}/shaders")
 file(MAKE_DIRECTORY ${SHADER_OUTPUT_DIR})
@@ -758,271 +777,127 @@ file(MAKE_DIRECTORY ${SHADER_OUTPUT_DIR})
 #                           users only (until 2026-12-03 every shader depended on every .glsl).
 set(VIBE_GLSLC_FLAGS --target-env=vulkan1.3 -O ${VIBE_REVZ_DEF})
 
-# (terrain_raymarch.frag and its builds: since the terrain was split into passes - hit, ground,
-#  water; vk_engine/terrain_water_pass.cpp - each build is small enough for plain glslc -O again.
-#  The spirv-opt route with --compact-ids that kept the one large shader under SPIR-V's id limit
-#  is gone; the largest id bound is now ~0.93 M of the 4.19 M allowed, 2026-11-27.)
+# THE SHADER CACHE (tools/cmake/shader_cache.cmake; option VIBE_SHADER_CACHE, on): the nine builds of the
+# terrain shader are 30 - 60 s of spirv-opt each, and every build folder (build/, build_ship/, build_<name>/)
+# made them again from the same text. A shader is now preprocessed first (glslc -E, a second at most); the
+# text + the switches + the compiler's version are the key of the finished .spv in a folder OUTSIDE the
+# tree (VIBE_CACHE_DIR, default %LOCALAPPDATA%/vibe_build_cache). A text seen before is a file copy.
+option(VIBE_SHADER_CACHE "Keep compiled shaders in a cache outside the tree, shared by all build folders" ON)
+if(NOT VIBE_CACHE_DIR)
+    if(DEFINED ENV{VIBE_CACHE_DIR})
+        file(TO_CMAKE_PATH "$ENV{VIBE_CACHE_DIR}" VIBE_CACHE_DIR)
+    elseif(DEFINED ENV{LOCALAPPDATA})
+        file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}/vibe_build_cache" VIBE_CACHE_DIR)
+    else()
+        set(VIBE_CACHE_DIR "${CMAKE_SOURCE_DIR}/../vibe_build_cache")
+    endif()
+endif()
+set(VIBE_CACHE_DIR "${VIBE_CACHE_DIR}" CACHE PATH "Build caches outside the tree (compiled shaders; sccache has its own setting)")
+execute_process(COMMAND ${Vulkan_GLSLC_EXECUTABLE} --version OUTPUT_VARIABLE _vibe_glslc_ver ERROR_QUIET)
+string(SHA256 VIBE_GLSLC_ID "${_vibe_glslc_ver}")
+string(SUBSTRING "${VIBE_GLSLC_ID}" 0 12 VIBE_GLSLC_ID)
+
+# vibe_shader(<output name> <source in shaders/> [STAGE <stage>] [DEFS -DA=1 ...] [NOTE <words>])
+# One compiled shader: build/shaders/<output name>.spv from shaders/<source>. A second BUILD of a source
+# (other DEFS, e.g. cube_gbuf.frag from cube.frag) needs STAGE, as its name no longer says what it is.
+# Every shader made here is also written to <shaders>/hot_manifest.txt with its plain glslc command:
+# the running game compiles a changed shader with exactly that (engine/shader_hot.h, VIBE_HOT=1).
 set(COMPILED_SHADERS)
+set(VIBE_HOT_MANIFEST "")
+function(vibe_shader OUT_NAME SRC_NAME)
+    cmake_parse_arguments(S "" "STAGE;NOTE" "DEFS" ${ARGN})
+    set(_src "${CMAKE_SOURCE_DIR}/shaders/${SRC_NAME}")
+    set(_out "${SHADER_OUTPUT_DIR}/${OUT_NAME}.spv")
+    set(_args ${VIBE_GLSLC_FLAGS} ${S_DEFS})
+    if(S_STAGE)
+        list(APPEND _args -fshader-stage=${S_STAGE})
+    endif()
+    set(_note "Compiling shader ${OUT_NAME}")
+    if(S_NOTE)
+        set(_note "Compiling shader ${OUT_NAME} (${S_NOTE})")
+    endif()
+    if(VIBE_SHADER_CACHE)
+        string(REPLACE ";" " " _args_text "${_args}")
+        add_custom_command(
+            OUTPUT ${_out}
+            COMMAND ${CMAKE_COMMAND} "-DGLSLC=${Vulkan_GLSLC_EXECUTABLE}" "-DARGS=${_args_text}" "-DSRC=${_src}" "-DOUT=${_out}"
+                    "-DCACHE=${VIBE_CACHE_DIR}/shaders" "-DGLSLC_ID=${VIBE_GLSLC_ID}"
+                    -P "${CMAKE_SOURCE_DIR}/tools/cmake/shader_cache.cmake"
+            DEPENDS ${_src} "${CMAKE_SOURCE_DIR}/tools/cmake/shader_cache.cmake"
+            COMMENT "${_note}"
+            DEPFILE ${_out}.d
+            VERBATIM)
+    else()
+        add_custom_command(
+            OUTPUT ${_out}
+            COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${_args} -MD -MF ${_out}.d ${_src} -o ${_out}
+            DEPENDS ${_src}
+            COMMENT "${_note}"
+            DEPFILE ${_out}.d
+            VERBATIM)
+    endif()
+    list(APPEND COMPILED_SHADERS ${_out})
+    set(COMPILED_SHADERS "${COMPILED_SHADERS}" PARENT_SCOPE)
+    string(REPLACE ";" " " _plain "\"${Vulkan_GLSLC_EXECUTABLE}\" ${_args} -MD -MF \"${_out}.d\" \"${_src}\" -o \"${_out}\"")
+    set(VIBE_HOT_MANIFEST "${VIBE_HOT_MANIFEST}${OUT_NAME}\t${_src}\t${_plain}\n" PARENT_SCOPE)
+endfunction()
+
+# Every shader file as it is ...
+# (terrain_raymarch.frag.spv is the terrain's ground pass: no water shading - terrain_water_pass.frag below.
+#  Since the terrain was split into passes - hit, ground, water; vk_engine/terrain_water_pass.cpp - each
+#  build is small enough for plain glslc -O: the largest id bound is ~0.93 M of the 4.19 M allowed, 2026-11-27.)
 foreach(SHADER ${SHADER_SOURCES})
     get_filename_component(SHADER_NAME ${SHADER} NAME)
-    set(SPV_OUT "${SHADER_OUTPUT_DIR}/${SHADER_NAME}.spv")
-    # (terrain_raymarch.frag.spv is the terrain's ground pass: no water shading - terrain_water_pass.frag below)
-    set(_vibe_def)
     if(SHADER_NAME STREQUAL "terrain_raymarch.frag")
-        set(_vibe_def -DVIBE_GROUND=1)
+        vibe_shader(${SHADER_NAME} ${SHADER_NAME} DEFS -DVIBE_GROUND=1)
+    else()
+        vibe_shader(${SHADER_NAME} ${SHADER_NAME})
     endif()
-    add_custom_command(
-        OUTPUT ${SPV_OUT}
-        # -O = SPIR-V optimisation (perf preset). Enables dead-code
-        # elimination, common-subexpression elim, loop unrolling.
-        # Equivalent to running spirv-opt -O on the output.
-        COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${SPV_OUT}.d ${_vibe_def} ${SHADER} -o ${SPV_OUT}
-        DEPENDS ${SHADER}
-        COMMENT "Compiling shader ${SHADER_NAME}"
-        DEPFILE ${SPV_OUT}.d
-        VERBATIM)
-    list(APPEND COMPILED_SHADERS ${SPV_OUT})
 endforeach()
 
-# G-buffer-only variant of cube.frag: all forward lighting (RT shadows,
-# path-traced GI, AO, fog) compiled out. Used for brushes / props / mesh
-# terrain whenever the deferred lighting pass owns their shading — lower
-# register pressure, no side-effect stores, far cheaper per fragment.
-set(CUBE_GBUF_SPV "${SHADER_OUTPUT_DIR}/cube_gbuf.frag.spv")
-add_custom_command(
-    OUTPUT ${CUBE_GBUF_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${CUBE_GBUF_SPV}.d
-            -DVIBE_GBUFFER_ONLY=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/cube.frag -o ${CUBE_GBUF_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/cube.frag
-    COMMENT "Compiling shader cube_gbuf.frag (G-buffer-only variant)"
-        DEPFILE ${CUBE_GBUF_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${CUBE_GBUF_SPV})
-
-# Terrain-only G-buffer variant of cube.frag: is_terrain is a compile-time
-# constant, so the brush / prop / castle-mesh paths are compiled out of the
+# ... and the other builds of some of them (the same source, other switches):
+# G-buffer-only cube.frag: all forward lighting (RT shadows, path-traced GI, AO, fog) compiled out. For
+# brushes / props / mesh terrain whenever the deferred lighting pass owns their shading.
+vibe_shader(cube_gbuf.frag cube.frag STAGE frag DEFS -DVIBE_GBUFFER_ONLY=1 NOTE "G-buffer-only variant")
+# ... with is_terrain a compile-time constant: the brush / prop / castle-mesh paths are compiled out of the
 # mesh-terrain pipeline (lower register pressure on the biggest raster pass).
-set(CUBE_GBUF_TERRAIN_SPV "${SHADER_OUTPUT_DIR}/cube_gbuf_terrain.frag.spv")
-add_custom_command(
-    OUTPUT ${CUBE_GBUF_TERRAIN_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${CUBE_GBUF_TERRAIN_SPV}.d
-            -DVIBE_GBUFFER_ONLY=1 -DVIBE_TERRAIN_ONLY=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/cube.frag -o ${CUBE_GBUF_TERRAIN_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/cube.frag
-    COMMENT "Compiling shader cube_gbuf_terrain.frag (terrain-only G-buffer variant)"
-        DEPFILE ${CUBE_GBUF_TERRAIN_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${CUBE_GBUF_TERRAIN_SPV})
-
+vibe_shader(cube_gbuf_terrain.frag cube.frag STAGE frag DEFS -DVIBE_GBUFFER_ONLY=1 -DVIBE_TERRAIN_ONLY=1 NOTE "terrain-only G-buffer variant")
 # The batched mesh-part draws (vk_engine/mesh_part_cull.cpp, shaders/part_batch.glsl): cube.vert and
 # cube.frag reading each part's constants from a record by gl_InstanceIndex instead of push constants.
-foreach(_pb "cube_batch.vert|cube.vert|vert|" "cube_batch.frag|cube.frag|frag|" "cube_gbuf_batch.frag|cube.frag|frag|-DVIBE_GBUFFER_ONLY=1" "cube_depth_batch.frag|cube_depth.frag|frag|")
-    string(REPLACE "|" ";" _pbl "${_pb}")
-    list(GET _pbl 0 _pb_out)
-    list(GET _pbl 1 _pb_src)
-    list(GET _pbl 2 _pb_stage)
-    list(LENGTH _pbl _pb_n)
-    set(_pb_def)
-    if(_pb_n GREATER 3)
-        list(GET _pbl 3 _pb_def)
-    endif()
-    add_custom_command(
-        OUTPUT ${SHADER_OUTPUT_DIR}/${_pb_out}.spv
-        COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${SHADER_OUTPUT_DIR}/${_pb_out}.spv.d
-                -DVIBE_PART_BATCH=1 ${_pb_def} -fshader-stage=${_pb_stage}
-                ${CMAKE_SOURCE_DIR}/shaders/${_pb_src} -o ${SHADER_OUTPUT_DIR}/${_pb_out}.spv
-        DEPENDS ${CMAKE_SOURCE_DIR}/shaders/${_pb_src}
-        COMMENT "Compiling shader ${_pb_out} (batched mesh parts)"
-        DEPFILE ${SHADER_OUTPUT_DIR}/${_pb_out}.spv.d
-        VERBATIM)
-    list(APPEND COMPILED_SHADERS ${SHADER_OUTPUT_DIR}/${_pb_out}.spv)
-endforeach()
+vibe_shader(cube_batch.vert cube.vert STAGE vert DEFS -DVIBE_PART_BATCH=1 NOTE "batched mesh parts")
+vibe_shader(cube_batch.frag cube.frag STAGE frag DEFS -DVIBE_PART_BATCH=1 NOTE "batched mesh parts")
+vibe_shader(cube_gbuf_batch.frag cube.frag STAGE frag DEFS -DVIBE_PART_BATCH=1 -DVIBE_GBUFFER_ONLY=1 NOTE "batched mesh parts")
+vibe_shader(cube_depth_batch.frag cube_depth.frag STAGE frag DEFS -DVIBE_PART_BATCH=1 NOTE "batched mesh parts")
+# Deferred lighting that reads a hit triangle's corners (VK_KHR_ray_tracing_position_fetch): the true
+# normal at a bounce / reflection hit (light_port.cpp). Bound when the GPU has it.
+vibe_shader(deferred_lighting_pf.frag deferred_lighting.frag STAGE frag DEFS -DVIBE_LP_POSFETCH=1 NOTE "position-fetch variant")
+# compose.frag's sun shafts, added to the render-resolution scene colour BEFORE the upscaler, so their
+# edges are resolved over time with everything else.
+vibe_shader(sun_shafts.frag compose.frag STAGE frag DEFS -DSUN_SHAFTS=1 NOTE "compose sun-shaft variant")
+# Clouds in front of the land (camera inside or above the cloud layer), also before the upscaler.
+vibe_shader(clouds_over.frag compose.frag STAGE frag DEFS -DCLOUDS_OVER=1 NOTE "compose clouds-over-land variant")
+# The sights' lenses drawn after the upscaler, at the output's resolution (glass.cpp glass_draw_lenses_hr).
+vibe_shader(glass_lens_hr.frag glass.frag STAGE frag DEFS -DLENS_HR=1 NOTE "lenses after the upscaler")
+# compose.frag's sky written into the render-res scene colour BEFORE DLSS, so DLSS upscales a finished sky.
+vibe_shader(sky_fill.frag compose.frag STAGE frag DEFS -DSKY_FILL=1 NOTE "compose sky-fill variant")
+# The ray-marched terrain's builds (one source, shaders/terrain_raymarch.frag):
+#   summer   no winter code (snow layer, footprints, ice): bound whenever there is no snow
+#   lite     the "first start" build: small, compiled by the driver in a moment; the game runs on it while
+#            the full shader compiles in the background (VIBE_LITE in the shader)
+#   bake     the baked ground texture (VIBE_BAKE; shaders/terrain_rm_bake.glsl): the material code alone
+#   sun cache  the ground's cached sun visibility (vk_engine/ground_sun.cpp): one shadow ray a texel
+#   march lo the low-resolution march: "how far can a ray go before the ground comes near"
+#   water    the mesh terrain's water; water pass / hit: the passes of vk_engine/terrain_water_pass.cpp
+vibe_shader(terrain_raymarch_summer.frag terrain_raymarch.frag STAGE frag DEFS -DVIBE_SUMMER=1 -DVIBE_GROUND=1 NOTE "no winter code")
+vibe_shader(terrain_raymarch_lite.frag terrain_raymarch.frag STAGE frag DEFS -DVIBE_LITE=1 -DVIBE_LITE_MASK=65023 NOTE "first-start variant")
+vibe_shader(terrain_bake.frag terrain_raymarch.frag STAGE frag DEFS -DVIBE_BAKE=1 NOTE "baked ground texture variant")
+vibe_shader(ground_sun_cache.frag terrain_raymarch.frag STAGE frag DEFS -DVIBE_BAKE=1 -DVIBE_SUN_CACHE=1 NOTE "the ground's cached sun visibility")
+vibe_shader(terrain_march_lo.frag terrain_raymarch.frag STAGE frag DEFS -DVIBE_MARCH_ONLY=1 NOTE "low-resolution march variant")
+vibe_shader(water.frag terrain_raymarch.frag STAGE frag DEFS -DVIBE_WATER=1 NOTE "terrain_raymarch water variant")
+vibe_shader(terrain_water_pass.frag terrain_raymarch.frag STAGE frag DEFS -DVIBE_WATER_PASS=1 NOTE "the terrain's water pass")
+vibe_shader(terrain_hit.frag terrain_raymarch.frag STAGE frag DEFS -DVIBE_HIT=1 NOTE "the terrain's hit pass")
 
-# Deferred lighting that reads a hit triangle's corners (VK_KHR_ray_tracing_position_fetch): the
-# true normal at a bounce / reflection hit (light_port.cpp). Bound when the GPU has it.
-set(DEFERRED_PF_SPV "${SHADER_OUTPUT_DIR}/deferred_lighting_pf.frag.spv")
-add_custom_command(
-    OUTPUT ${DEFERRED_PF_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${DEFERRED_PF_SPV}.d
-            -DVIBE_LP_POSFETCH=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/deferred_lighting.frag -o ${DEFERRED_PF_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/deferred_lighting.frag
-    COMMENT "Compiling shader deferred_lighting_pf.frag (position-fetch variant)"
-        DEPFILE ${DEFERRED_PF_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${DEFERRED_PF_SPV})
-
-# Sun-shaft variant of compose.frag: the light shafts through silhouettes are
-# added to the render-resolution scene colour BEFORE the upscaler, so their
-# edges are resolved over time with everything else (after the upscaler they
-# followed the jittered low-resolution depth: shaking, blocky outlines).
-set(SUN_SHAFTS_SPV "${SHADER_OUTPUT_DIR}/sun_shafts.frag.spv")
-add_custom_command(
-    OUTPUT ${SUN_SHAFTS_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${SUN_SHAFTS_SPV}.d
-            -DSUN_SHAFTS=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/compose.frag -o ${SUN_SHAFTS_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/compose.frag
-    COMMENT "Compiling shader sun_shafts.frag (compose sun-shaft variant)"
-        DEPFILE ${SUN_SHAFTS_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${SUN_SHAFTS_SPV})
-
-# Clouds in front of the land (camera inside or above the cloud layer), also
-# before the upscaler: the same clouds, as sharp and steady as against the sky.
-set(CLOUDS_OVER_SPV "${SHADER_OUTPUT_DIR}/clouds_over.frag.spv")
-add_custom_command(
-    OUTPUT ${CLOUDS_OVER_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${CLOUDS_OVER_SPV}.d
-            -DCLOUDS_OVER=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/compose.frag -o ${CLOUDS_OVER_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/compose.frag
-    COMMENT "Compiling shader clouds_over.frag (compose clouds-over-land variant)"
-        DEPFILE ${CLOUDS_OVER_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${CLOUDS_OVER_SPV})
-
-# The sights' lenses drawn after the upscaler, at the output's resolution (glass.cpp
-# glass_draw_lenses_hr): glass.frag with the upscaled picture's copy in set 1.
-set(GLASS_LENS_HR_SPV "${SHADER_OUTPUT_DIR}/glass_lens_hr.frag.spv")
-add_custom_command(
-    OUTPUT ${GLASS_LENS_HR_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${GLASS_LENS_HR_SPV}.d
-            -DLENS_HR=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/glass.frag -o ${GLASS_LENS_HR_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/glass.frag
-    COMMENT "Compiling shader glass_lens_hr.frag (lenses after the upscaler)"
-        DEPFILE ${GLASS_LENS_HR_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${GLASS_LENS_HR_SPV})
-
-
-# Sky-fill variant of compose.frag: writes the real sky into the render-res
-# scene colour BEFORE DLSS (exact colour/alpha alignment), so DLSS upscales
-# a finished sky instead of compose rebuilding it at silhouettes afterwards.
-set(SKY_FILL_SPV "${SHADER_OUTPUT_DIR}/sky_fill.frag.spv")
-add_custom_command(
-    OUTPUT ${SKY_FILL_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${SKY_FILL_SPV}.d
-            -DSKY_FILL=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/compose.frag -o ${SKY_FILL_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/compose.frag
-    COMMENT "Compiling shader sky_fill.frag (compose sky-fill variant)"
-        DEPFILE ${SKY_FILL_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${SKY_FILL_SPV})
-
-# Ray-marched terrain without the winter code (snow layer, footprints, ice):
-# what is bound whenever there is no snow. The same source with VIBE_SUMMER.
-set(TR_SUMMER_SPV "${SHADER_OUTPUT_DIR}/terrain_raymarch_summer.frag.spv")
-add_custom_command(
-    OUTPUT ${TR_SUMMER_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_SUMMER_SPV}.d
-            -DVIBE_SUMMER=1 -DVIBE_GROUND=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_SUMMER_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
-    COMMENT "Compiling shader terrain_raymarch_summer.frag (no winter code)"
-        DEPFILE ${TR_SUMMER_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${TR_SUMMER_SPV})
-
-# Water surface pass: same source as the ray-marched terrain, water branch.
-# The "first start" build of the terrain shader: small, compiled by the driver in a moment; the
-# game runs on it while the full shader compiles in the background (see VIBE_LITE in the shader).
-set(TR_LITE_SPV "${SHADER_OUTPUT_DIR}/terrain_raymarch_lite.frag.spv")
-add_custom_command(
-    OUTPUT ${TR_LITE_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_LITE_SPV}.d
-            -DVIBE_LITE=1 -DVIBE_LITE_MASK=65023 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_LITE_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
-    COMMENT "Compiling shader terrain_raymarch_lite.frag (first-start variant)"
-        DEPFILE ${TR_LITE_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${TR_LITE_SPV})
-
-# The baked ground texture's build of the terrain shader (VIBE_BAKE; shaders/terrain_rm_bake.glsl):
-# the material code alone, run over the texels of a picture instead of the pixels of the view.
-set(TR_BAKE_SPV "${SHADER_OUTPUT_DIR}/terrain_bake.frag.spv")
-add_custom_command(
-    OUTPUT ${TR_BAKE_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_BAKE_SPV}.d
-            -DVIBE_BAKE=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_BAKE_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
-    COMMENT "Compiling shader terrain_bake.frag (baked ground texture variant)"
-        DEPFILE ${TR_BAKE_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${TR_BAKE_SPV})
-
-# The ground's cached sun visibility (VIBE_BAKE + VIBE_SUN_CACHE; shaders/ground_sun_cache.glsl,
-# vk_engine/ground_sun.cpp): the bake's texel walk, one shadow ray a texel - nothing of the material.
-set(TR_SUNC_SPV "${SHADER_OUTPUT_DIR}/ground_sun_cache.frag.spv")
-add_custom_command(
-    OUTPUT ${TR_SUNC_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_SUNC_SPV}.d
-            -DVIBE_BAKE=1 -DVIBE_SUN_CACHE=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_SUNC_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
-    COMMENT "Compiling shader ground_sun_cache.frag (the ground's cached sun visibility)"
-        DEPFILE ${TR_SUNC_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${TR_SUNC_SPV})
-
-# The low-resolution march of the terrain (VIBE_MARCH_ONLY in the shader): the same source,
-# cut down to "how far can a ray go before the ground comes near" - one value per block of pixels.
-set(TR_MARCH_SPV "${SHADER_OUTPUT_DIR}/terrain_march_lo.frag.spv")
-add_custom_command(
-    OUTPUT ${TR_MARCH_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_MARCH_SPV}.d
-            -DVIBE_MARCH_ONLY=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_MARCH_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
-    COMMENT "Compiling shader terrain_march_lo.frag (low-resolution march variant)"
-        DEPFILE ${TR_MARCH_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${TR_MARCH_SPV})
-
-set(WATER_SPV "${SHADER_OUTPUT_DIR}/water.frag.spv")
-add_custom_command(
-    OUTPUT ${WATER_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${WATER_SPV}.d
-            -DVIBE_WATER=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${WATER_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
-    COMMENT "Compiling shader water.frag (terrain_raymarch water variant)"
-        DEPFILE ${WATER_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${WATER_SPV})
-
-# The water pass of the ray-marched terrain (VIBE_WATER_PASS; vk_engine/terrain_water_pass.cpp):
-# the water's shading alone, over the pixels the ground pass (VIBE_GROUND) marked as water.
-set(TR_WATER_PASS_SPV "${SHADER_OUTPUT_DIR}/terrain_water_pass.frag.spv")
-add_custom_command(
-    OUTPUT ${TR_WATER_PASS_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_WATER_PASS_SPV}.d
-            -DVIBE_WATER_PASS=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_WATER_PASS_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
-    COMMENT "Compiling shader terrain_water_pass.frag (the terrain's water pass)"
-        DEPFILE ${TR_WATER_PASS_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${TR_WATER_PASS_SPV})
-
-# The hit pass of the ray-marched terrain (VIBE_HIT): the march and the water's surface, nothing shaded;
-# each pixel's surface into scene binding 64 for the ground and water passes.
-set(TR_HIT_SPV "${SHADER_OUTPUT_DIR}/terrain_hit.frag.spv")
-add_custom_command(
-    OUTPUT ${TR_HIT_SPV}
-    COMMAND ${Vulkan_GLSLC_EXECUTABLE} ${VIBE_GLSLC_FLAGS} -MD -MF ${TR_HIT_SPV}.d
-            -DVIBE_HIT=1 -fshader-stage=frag
-            ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag -o ${TR_HIT_SPV}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/terrain_raymarch.frag
-    COMMENT "Compiling shader terrain_hit.frag (the terrain's hit pass)"
-        DEPFILE ${TR_HIT_SPV}.d
-    VERBATIM)
-list(APPEND COMPILED_SHADERS ${TR_HIT_SPV})
+file(GENERATE OUTPUT "${SHADER_OUTPUT_DIR}/hot_manifest.txt" CONTENT "${VIBE_HOT_MANIFEST}")
 
 if(COMPILED_SHADERS)
     add_custom_target(shaders ALL DEPENDS ${COMPILED_SHADERS})
@@ -1032,13 +907,73 @@ endif()
 enable_testing()
 add_subdirectory(tests)
 
+# --- Optimise per module in the dev build (docs/ARCHITECTURE.md "Build speed") ---
+# The optimiser is most of what a compile costs (vk_engine/settings.cpp: 25 s with it, 3 s without). The
+# files of VIBE_ENGINE_COLD run once at start-up or a few times a frame on a handful of items - set-up,
+# pipelines, menus, settings, logs - and are compiled WITHOUT the optimiser in the DEV build (VIBE_COLD_FLAGS;
+# inlining of `inline` functions stays on, so the maths library's one-liners do not become calls).
+# Everything else - and every file not named here - keeps /O2 /Ob3. The SHIP build optimises every file.
+#   The list is short on purpose. Measured 2026-12-03: the WHOLE engine cold is a 2.5 times cheaper build
+#   (483 against 1186 CPU-seconds) and a ten times slower game (50 ms a frame against 5.3 at the station).
+#   A file goes on the list only when it holds no code that runs per vertex / instance / agent / texel or
+#   in a per-frame job, and `[cpu] avg frame` (a run with VIBE_PROF_ALWAYS=1) is the same with it there.
+option(VIBE_DEV_COLD "Dev build: the engine's set-up files without the optimiser (ship: never)" ON)
+set(VIBE_COLD_FLAGS /Od /Ob1 CACHE STRING "How a cold file is compiled in the dev build")
+set(VIBE_ENGINE_COLD
+    src/engine/vk_engine/settings.cpp
+    src/engine/vk_engine/pipelines_setup.cpp
+    src/engine/vk_engine/setup.cpp
+    src/engine/vk_engine/gfx_quality.cpp
+    src/engine/vk_engine/private_state.cpp
+    src/engine/vk_engine/ui_menu.cpp
+    src/engine/vk_engine/ui_setup.cpp
+    src/engine/vk_engine/loader_screen.cpp
+    src/engine/vk_engine/loader_early.cpp
+    src/engine/vk_engine/screenshot.cpp
+    src/engine/vk_engine/mem_log.cpp
+    src/engine/vk_engine/game_loop_test.cpp
+    src/engine/shader_hot.cpp
+    src/engine/vk_pipelines.cpp
+    src/engine/crash_handler.cpp
+    src/engine/big_alloc_log.cpp
+    src/engine/window.cpp
+)
+set(VIBE_NO_PCH src/engine/vk_engine/fsr3.cpp)      # (compiled with other switches than the rest: /EHa)
+if(MSVC AND VIBE_DEV_COLD AND NOT VIBE_SHIP AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    get_target_property(_vibe_engine_all vibe_engine SOURCES)
+    foreach(_f ${VIBE_ENGINE_COLD})
+        if(NOT _f IN_LIST _vibe_engine_all)
+            message(FATAL_ERROR "VIBE_ENGINE_COLD names ${_f}, which is not a source of vibe_engine")
+        endif()
+    endforeach()
+    set(_vibe_engine_hot ${_vibe_engine_all})
+    list(REMOVE_ITEM _vibe_engine_hot ${VIBE_ENGINE_COLD})
+    # The cold files are an object library of their own (a precompiled header is only good for files
+    # compiled with ITS optimisation switches: MSVC ignores a file's own - warning C4653), with everything
+    # vibe_engine was given; their objects go into vibe_engine's library like the rest.
+    add_library(vibe_engine_cold OBJECT ${VIBE_ENGINE_COLD})
+    set_property(TARGET vibe_engine PROPERTY SOURCES ${_vibe_engine_hot} $<TARGET_OBJECTS:vibe_engine_cold>)
+    foreach(_p INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS LINK_LIBRARIES)
+        get_target_property(_v vibe_engine ${_p})
+        if(_v)
+            set_property(TARGET vibe_engine_cold PROPERTY ${_p} ${_v})
+        endif()
+    endforeach()
+    target_compile_options(vibe_engine_cold PRIVATE ${VIBE_COLD_FLAGS})
+    list(LENGTH VIBE_ENGINE_COLD _n_cold)
+    list(LENGTH _vibe_engine_hot _n_hot)
+    message(STATUS "Vibe dev build: ${_n_hot} engine files fully optimised, ${_n_cold} cold (${VIBE_COLD_FLAGS})")
+endif()
+
 # --- Precompiled headers (option VIBE_PCH; the rules are in src/engine/pch.h) ---
 # The engine's .cpp files nearly all start with glm and the same standard headers; read once instead
 # of ~170 times. (Not the Vulkan SDK: it brings <windows.h> and its macros - see pch.h.)
 if(VIBE_PCH AND MSVC)
     target_precompile_headers(vibe_engine PRIVATE src/engine/pch.h)
+    if(TARGET vibe_engine_cold)
+        target_precompile_headers(vibe_engine_cold PRIVATE src/engine/pch.h)
+    endif()
     # No precompiled header for a file compiled with other switches than the rest (fsr3: /EHa).
-    set(VIBE_NO_PCH src/engine/vk_engine/fsr3.cpp)
     set_source_files_properties(${VIBE_NO_PCH} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     # The tests: the test framework and the maths, in every one of their files.
     target_precompile_headers(vibe_tests PRIVATE
@@ -1065,9 +1000,29 @@ endif()
 # adding files every hour, a batch that stops compiling because two files share a static name is
 # everybody's broken build. Kept as a switch for a build machine that only ever builds from scratch.
 option(VIBE_UNITY "Compile the engine's .cpp files in batches (clean builds only: one changed file rebuilds its batch)" OFF)
+set(VIBE_UNITY_BATCH 8 CACHE STRING "Files per unity batch")
 if(VIBE_UNITY)
-    set_target_properties(vibe_engine PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 6)
-    if(VIBE_NO_PCH)
-        set_source_files_properties(${VIBE_NO_PCH} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+    set(_vibe_unity_targets vibe_engine vibe_core vibe_server_core vibe_anim)
+    if(TARGET vibe_engine_cold)
+        list(APPEND _vibe_unity_targets vibe_engine_cold)
+    endif()
+    set_target_properties(${_vibe_unity_targets} PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE ${VIBE_UNITY_BATCH})
+    set_source_files_properties(${VIBE_NO_PCH} ${VIBE_UNITY_ALONE} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+    # "Adaptive": a file changed in the working tree (git status) is being worked on - it is compiled on
+    # its own, so editing it again rebuilds one file, not its batch. Looked at when CMake configures.
+    find_package(Git QUIET)
+    if(Git_FOUND)
+        execute_process(COMMAND ${GIT_EXECUTABLE} -C ${CMAKE_SOURCE_DIR} status --porcelain --untracked-files=all -- src tools
+                        OUTPUT_VARIABLE _vibe_changed ERROR_QUIET)
+        string(REPLACE "\n" ";" _vibe_changed "${_vibe_changed}")
+        set(_n_alone 0)
+        foreach(_line ${_vibe_changed})
+            string(SUBSTRING "${_line}" 3 -1 _path)
+            if(_path MATCHES "\\.cpp$" AND EXISTS "${CMAKE_SOURCE_DIR}/${_path}")
+                set_source_files_properties("${_path}" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+                math(EXPR _n_alone "${_n_alone} + 1")
+            endif()
+        endforeach()
+        message(STATUS "Vibe unity build: batches of ${VIBE_UNITY_BATCH}; ${_n_alone} file(s) changed in the working tree compiled on their own")
     endif()
 endif()
