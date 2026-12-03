@@ -218,6 +218,10 @@ public:
     void ragdoll_impulse(uint32_t id, size_t part, glm::vec3 impulse, glm::vec3 at);
     void ragdoll_set_velocity(uint32_t id, size_t part, glm::vec3 v);      // (a body that was moving when it became the physics')
     bool ragdoll_active(uint32_t id) const;
+    // (2026-12-03, npc/hit_physics.h) No part of it faster than `max_speed` (a body that was shot falls - whatever
+    // pushed it); the fastest part's speed before that. And one part's velocity.
+    float ragdoll_limit_speed(uint32_t id, float max_speed);
+    glm::vec3 ragdoll_part_velocity(uint32_t id, size_t part) const;
     float gravity() const;      // the world's fall (m/s2; 25, for the feel of a jump - ragdolls and props fall at it)
     // A body in water (2026-11-29): Jolt's own buoyancy - the shape's volume under the plane y = surface_y lifts
     // it by `buoyancy` x its weight when all under (1 neutral, < 1 sinks, > 1 floats) at its centre of buoyancy

@@ -85,7 +85,7 @@ void VulkanEngine::npc_hit(int agent, glm::vec3 hit, glm::vec3 dir) {
     for (MpAvatar& av : npc_bodies_)
         if (av.id == id && av.present) {
             avatar_wound(av, hit, dir);
-            av.die = true; av.hit_pos = hit; av.hit_dir = dir; av.hit_power = 1.0f; av.hit_age = 0.0f;
+            av.die = true; av.hit_kind = 0; av.hit_pos = hit; av.hit_dir = dir; av.hit_power = 1.0f; av.hit_age = 0.0f;
             av.dying_st.yaw = v.yaw;
             av.dying_st.vx = car ? std::sin(car->yaw) * car->speed : 0.0f;       // (in a car: the body goes on as the car went)
             av.dying_st.vz = car ? -std::cos(car->yaw) * car->speed : 0.0f;
@@ -146,7 +146,11 @@ void VulkanEngine::npc_event(const net::Event& e) {
     if (e.kind == net::Event::NpcHit) {
         const glm::vec3 hit(e.a[0], e.a[1], e.a[2]), dir(e.b[0], e.b[1], e.b[2]);
         if (!std::isfinite(hit.x + hit.y + hit.z + dir.x + dir.y + dir.z)) return;
-        npc_hit(int(e.to), hit, dir);
+        // (2026-12-03, car_hits.cpp: v >= 1 - struck by a car: b its velocity, a[0] the closing speed, a[1] its mass,
+        //  v - 1 its front edge's height; v <= -1 - thrown by a blast: b the velocity it gives)
+        if (e.v >= 1.0f) npc_struck(int(e.to), dir, glm::clamp(hit.x, 0.0f, 80.0f), glm::clamp(hit.y, 300.0f, 40000.0f), glm::clamp(e.v - 1.0f, 0.3f, 3.0f), false);
+        else if (e.v <= -1.0f) npc_blasted(int(e.to), dir);
+        else npc_hit(int(e.to), hit, dir);
     } else if (e.kind == net::Event::NpcCarTake) {
         // (the host's to answer; refused without a word when the car drove off meanwhile)
         if (net_->role() == net::Role::Host && e.to < uint32_t(net::kMaxTakeView)) npc_host_take(int(e.to), e.from);

@@ -1508,6 +1508,13 @@ private:
         net::PlayerState dying_st{};                   // where and how they were then (they themselves respawn elsewhere at once)
         glm::vec3     hit_pos{0.0f}, hit_dir{0.0f};    // the last shot that hit them
         float         hit_power = 0.0f, hit_age = 1e9f;
+        // (2026-12-03, car_hits.cpp) what struck them when it was not a shot: 1 a car (hit_vel: the velocity the blow gives
+        // the body's middle; hit_edge: the height of the car's front edge), 2 a blast (hit_vel: what it throws them with);
+        // hit_lives: struck down but alive (the ambulance's case is somebody hurt)
+        uint8_t       hit_kind = 0;
+        bool          hit_lives = false;
+        glm::vec3     hit_vel{0.0f};
+        float         hit_edge = 0.0f;
         bool          foot_left = false;
         net::PlayerState st{};                         // interpolated state this frame
     };
@@ -1550,11 +1557,21 @@ private:
         uint32_t  medic_case = 0;                      // the ambulances' case for this body (npc/medic.h; 0 none): kept while it is open (medic_world.cpp)
         uint32_t  car_pin = 0;                         // the car it died in, its pelvis held there (corpse_obstacles; 0: none)
         bool      pin_tried = false;
+        // (2026-12-03, npc/hit_physics.h) what made it a body: 0 a shot (it falls: held to a fall's speeds the first
+        // second, unless a car is at it), 1 a car, 2 a blast; fate: -1 by where the shot struck, 0 dead, 1 hurt
+        uint8_t   blow = 0;
+        int8_t    fate = -1;
+        float     walk = 0.0f, held = 0.0f;            // the speed it had on its feet; the fastest it was pushed beyond a fall's speed (logged)
+        float     expect = 0.0f;                       // how far the blow's speed should take it (logged against how far it went)
     };
     std::array<Corpse, 6> corpses_{};
+    // What struck, when it was not a shot (car_hits.cpp; npc/hit_physics.h): kind 1 a car, 2 a blast; `vel` what it gives
+    // the body's middle; `edge` the car's front edge above the road; `fate` 0 dead, 1 hurt, -1 by where a shot struck;
+    // `walk` the speed it had on its feet (a shot body's limit along the ground).
+    struct CorpseBlow { int kind = 0; glm::vec3 vel{0.0f}; float edge = 0.8f; int fate = -1; float walk = 0.0f; };
     void corpse_spawn(const glm::mat4& model, const glm::mat4& view_inv, glm::vec3 velocity,
                       glm::vec3 hit_pos, glm::vec3 hit_dir, float power, const glm::vec3* part_velocity = nullptr,
-                      const MpAvatar* from = nullptr);     // from the pose in body_R_/body_P_; `from`: the body that was drawn (its look, its last frame)
+                      const MpAvatar* from = nullptr, const CorpseBlow* blow = nullptr);     // from the pose in body_R_/body_P_; `from`: the body that was drawn (its look, its last frame)
     bool corpse_part_centres(const glm::mat4& model, glm::vec3* out) const;      // where the ragdoll's parts are in the pose in body_P_ (kCorpseParts of them)
     bool corpse_bolt_hits(glm::vec3 a, glm::vec3 b, glm::vec3& hit);              // a bolt through a body that fell: a knock, blood
     // Somebody of the NPC world who was shot standing or walking: the body plays the reaction made
@@ -2655,6 +2672,13 @@ public:
     // material. Anything with a collider is heard without this (the physics rays find it).
     uint32_t  sound_occluder_add(glm::vec3 lo, glm::vec3 hi, sound_occl::Mat mat);
     void      sound_occluder_remove(uint32_t id);
+    // ---- Cars that strike people, blasts that throw them (car_hits.cpp; the maths: npc/hit_physics.h) ----
+    void      car_hits_tick(float dt);                                    // (npc_tick, after the systems stepped) the NPC cars' strikes, the driven car against people
+    bool      npc_struck(int agent, glm::vec3 car_vel, float closing, float car_mass, float edge, bool tell);   // somebody of the NPC world struck by a car: down, hurt or dead
+    void      npc_bumped(int agent, glm::vec3 dir);                       // ... touched by one that creeps: a stagger
+    void      npc_blast(glm::vec3 centre, float reach, float at_centre);  // a blast: whoever is within reach is thrown (the fallen too)
+    void      npc_blasted(int agent, glm::vec3 vel);                      // ... one of them (also told by the network)
+    void      player_struck(glm::vec3 car_vel, float closing, float car_mass);   // this machine's player on foot struck by a car
 private:
     std::unordered_map<JeepState*, uint32_t> car_voices_;
     glm::vec3 car_ear_last_{0.0f}, car_ear_vel_{0.0f};

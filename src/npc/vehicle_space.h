@@ -128,6 +128,20 @@ public:
     // (the person's key, the vehicle's key).
     void take_asides(uint32_t lo, uint32_t hi, std::vector<std::pair<uint32_t, uint32_t>>& out);
 
+    // STRUCK (2026-12-03, the owner: "make it possible to hit people with a car. use proper physics"; npc/hit_physics.h).
+    // The guard stops a vehicle dead in front of somebody on foot - right for a car that creeps, wrong for one that
+    // could not have stopped: with its driver on the brake over the gap that is left (8 m/s2), is it still faster than
+    // a knock (2.5 m/s) when it reaches him? Then it STRIKES him: may_move notes it (who, by what, how fast, where)
+    // and - somebody of the NPC systems - no longer counts him: he is a body now (the game makes the ragdoll and takes
+    // him out of his world; until then he is not put in the space again). A player on foot is struck once and still
+    // stops the vehicle. Off until set_strikes(true) (the game's; tests of the guard alone keep the old rule).
+    // Who can be struck: the players and the people with keys under `people_limit` (the paramedics above it are not).
+    struct Strike { uint32_t person = 0, vehicle = 0; glm::vec2 at{0.0f}; float y = 0.0f; glm::vec2 vel{0.0f}; float closing = 0.0f; };
+    void set_strikes(bool on, uint32_t people_limit = 200000u) { strikes_on_ = on; strike_limit_ = people_limit; }
+    void take_strikes(std::vector<Strike>& out) { out.swap(strikes_); strikes_.clear(); }
+    void unstrike(uint32_t person);             // he stands again (he could not be made a body), or enough time has passed (a player)
+    bool struck(uint32_t person) const { return struck_.count(person) != 0; }
+
     // ---- checks: every pair of vehicles (not people) whose outlines overlap deeper than `depth`.
     int overlaps(std::vector<std::pair<uint32_t, uint32_t>>* out = nullptr, float depth = 0.05f) const;
     static std::string name(uint32_t key);      // "traffic 12", "ambulance 3", ...
@@ -149,6 +163,9 @@ private:
     std::unordered_map<uint32_t, float> blocked_;
     std::unordered_set<uint32_t> in_way_;
     mutable std::unordered_map<uint32_t, uint32_t> asides_;      // (person -> the vehicle he is in the way of)
+    mutable std::vector<Strike> strikes_;
+    mutable std::unordered_set<uint32_t> struck_;
+    bool strikes_on_ = false; uint32_t strike_limit_ = 200000u;
     std::vector<glm::vec3> eyes_;
     std::vector<glm::vec2> eye_dirs_;
 };

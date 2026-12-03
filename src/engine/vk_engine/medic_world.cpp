@@ -118,7 +118,8 @@ void VulkanEngine::medic_corpse_fell(Corpse& c, glm::vec3 hit_pos, const MpAvata
     for (int k = 0; k < kCorpseParts; ++k) { const float d = glm::distance(c.p0[k], hit_pos); if (d < pd) { pd = d; part = k; } }
     static const bool all = std::getenv("VIBE_MEDIC_WOUND_ALL") != nullptr;
     const bool npc_body = from && (from->id >= 5000u || (!npc_bodies_.empty() && from >= &npc_bodies_.front() && from <= &npc_bodies_.back()));      // (dying with a clip: npc_dying_, id 5000 + ...; without: one of npc_bodies_)
-    const bool wounded = npc_body && (all || (part >= 3 && pd < 0.6f));
+    // (struck by a car - car_hits.cpp: hurt or dead by the speed of the blow, decided there: Corpse::fate)
+    const bool wounded = npc_body && (all || (c.fate >= 0 ? c.fate == 1 : (part >= 3 && pd < 0.6f)));
     c.medic_case = M.report(c.origin, wounded ? npc::Medic::CaseKind::Wounded : npc::Medic::CaseKind::Dead);
     ++medic_->reported;
     if (std::getenv("VIBE_LOG_MEDIC"))

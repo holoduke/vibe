@@ -1534,6 +1534,28 @@ void PhysicsWorld::ragdoll_set_velocity(uint32_t id, size_t part, glm::vec3 v) {
     impl_->system.GetBodyInterface().SetLinearVelocity(it->second.bodies[part], JPH::Vec3(v.x, v.y, v.z));
 }
 
+float PhysicsWorld::ragdoll_limit_speed(uint32_t id, float max_speed) {
+    auto it = impl_->ragdolls.find(id);
+    if (it == impl_->ragdolls.end()) return 0.0f;
+    JPH::BodyInterface& bi = impl_->system.GetBodyInterface();
+    float top = 0.0f;
+    for (const JPH::BodyID& b : it->second.bodies) {
+        if (b.IsInvalid()) continue;
+        const JPH::Vec3 v = bi.GetLinearVelocity(b);
+        const float sp = v.Length();
+        top = (std::max)(top, sp);
+        if (sp > max_speed && sp > 1e-4f) bi.SetLinearVelocity(b, v * (max_speed / sp));
+    }
+    return top;
+}
+
+glm::vec3 PhysicsWorld::ragdoll_part_velocity(uint32_t id, size_t part) const {
+    auto it = impl_->ragdolls.find(id);
+    if (it == impl_->ragdolls.end() || part >= it->second.bodies.size() || it->second.bodies[part].IsInvalid()) return glm::vec3(0.0f);
+    const JPH::Vec3 v = impl_->system.GetBodyInterface().GetLinearVelocity(it->second.bodies[part]);
+    return glm::vec3(v.GetX(), v.GetY(), v.GetZ());
+}
+
 bool PhysicsWorld::ragdoll_active(uint32_t id) const {
     auto it = impl_->ragdolls.find(id);
     if (it == impl_->ragdolls.end()) return false;
@@ -1612,7 +1634,9 @@ void PhysicsWorld::corpse_cars_set(const CorpseCar* cars, size_t n, float dt) {
             continue;
         }
         const JPH::RVec3 was = bi.GetPosition(it->second);
-        if ((p - was).Length() > 4.0f || dt <= 1e-4f) {
+        // (2026-12-03: a drawn car that JUMPS - its view corrected, its model's level changed - is put there, not driven
+        //  there: moved 2 m in a frame it struck a body lying beside it at 120 m/s. No car drives 45 m/s.)
+        if ((p - was).Length() > 4.0f || dt <= 1e-4f || (p - was).Length() > 45.0f * (std::max)(dt, 1.0f / 240.0f)) {
             bi.SetPositionAndRotation(it->second, p, q, JPH::EActivation::Activate);
             bi.SetLinearAndAngularVelocity(it->second, JPH::Vec3::sZero(), JPH::Vec3::sZero());
         } else bi.MoveKinematic(it->second, p, q, (std::max)(dt, 1.0f / 240.0f));

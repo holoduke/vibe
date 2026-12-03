@@ -12,6 +12,7 @@ add_executable(vibe_tests
     test_npc.cpp
     test_medic.cpp
     test_vehicle_space.cpp
+    test_hit_physics.cpp
     test_traffic_centre.cpp
     test_gate.cpp
     test_sound_space.cpp

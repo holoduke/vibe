@@ -44,6 +44,9 @@ OverlapLog& olog() { static OverlapLog o; return o; }
 bool vspace_off() { static const bool off = std::getenv("VIBE_NO_VSPACE") != nullptr; return off; }
 }  // namespace
 
+// (car_hits.cpp: the strikes the guard noted, somebody asked aside) the space, or none
+npc::VehicleSpace* vspace_ptr() { return vspace_off() ? nullptr : &the_space(); }
+
 // (npc_tick, the stepping machine's, before the systems step) the players in the space, the systems given it
 void VulkanEngine::vspace_tick(const std::vector<glm::vec3>& feet, const std::vector<glm::vec3>& eyes, const std::vector<glm::vec2>& eye_dirs) {
     npc::VehicleSpace* S = vspace_off() ? nullptr : &the_space();

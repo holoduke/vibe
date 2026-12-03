@@ -10,6 +10,8 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/people.h"
+#include "engine/vk_engine/state/jeep.h"
+#include "npc/hit_physics.h"
 #include "engine/cpu_prof.h"
 #include "engine/log.h"
 #include "engine/ragdoll_joints.h"
@@ -88,7 +90,7 @@ bool VulkanEngine::corpse_part_centres(const glm::mat4& model, glm::vec3* out) c
 
 void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_inv, glm::vec3 velocity,
                                 glm::vec3 hit_pos, glm::vec3 hit_dir, float power, const glm::vec3* part_velocity,
-                                const MpAvatar* from) {
+                                const MpAvatar* from, const CorpseBlow* blow) {
     if (!physics_ || body_bones_.empty()) return;
     // WHO FELL. The body keeps the look it had alive (people_look: outfit, face, skin, hair,
     // headgear, height and breadth): the person and dress go over to the body drawn. A player's
@@ -313,13 +315,36 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     }
     c->rag = physics_->add_ragdoll(parts, kCorpseParts, velocity, slab ? &fp : nullptr, glm::vec3(0.0f, 1.0f, 0.0f), gh.data(), kGN, g_org, kGCell);
     if (!c->rag) return;
+    const int blow_kind = blow ? blow->kind : 0;
+    c->blow = uint8_t(blow_kind); c->fate = blow ? int8_t(blow->fate) : int8_t(-1);
+    c->walk = blow && blow_kind == 0 ? blow->walk : glm::length(glm::vec2(velocity.x, velocity.z));
+    c->held = 0.0f; c->expect = 0.0f;
+    // (it was in the middle of a movement: each part goes on as it went - a SHOT body no faster than a body
+    //  falls, its middle no faster along the ground than it walked and a toppling body's own: npc/hit_physics.h.
+    //  The reactions' clips move a body at up to 7 m/s along the ground at the moment the physics takes over.)
+    glm::vec3 pv[kCorpseParts];
+    {
+        glm::vec3 mom(0.0f); float msum = 0.0f;
+        const float lim = hit::shot_part_speed_limit(physics_->gravity());
+        for (int k = 0; k < kCorpseParts; ++k) {
+            pv[k] = part_velocity ? part_velocity[k] : velocity;
+            if (blow_kind == 0 && part_velocity) pv[k] = hit::limit_speed(pv[k], lim);
+            mom += pv[k] * parts[k].mass; msum += parts[k].mass;
+        }
+        if (blow_kind == 0 && part_velocity && msum > 0.0f) {
+            const glm::vec3 com = mom / msum, held = hit::limit_ground_speed(com, hit::shot_ground_speed_limit(c->walk));
+            if (held != com) {
+                log::infof("[ragdoll] the reaction handed the body over at %.1f m/s along the ground: held to %.1f", double(glm::length(glm::vec2(com.x, com.z))), double(glm::length(glm::vec2(held.x, held.z))));
+                for (int k = 0; k < kCorpseParts; ++k) pv[k] += held - com;
+            }
+        }
+    }
     for (int k = 0; k < kCorpseParts; ++k) {
         c->q0[k] = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
         c->p0[k] = (parts[k].a + parts[k].b) * 0.5f;
         physics_->ragdoll_part(c->rag, size_t(k), c->p0[k], c->q0[k]);
         c->half0[k] = (parts[k].b - parts[k].a) * 0.5f; c->rad[k] = parts[k].radius; c->mass[k] = parts[k].mass;
-        // (it was in the middle of a movement: each part goes on as it went)
-        if (part_velocity) physics_->ragdoll_set_velocity(c->rag, size_t(k), part_velocity[k]);
+        if (part_velocity) physics_->ragdoll_set_velocity(c->rag, size_t(k), pv[k]);
     }
     {
         RagWatch& w = rag_watch_[size_t(c - corpses_.data())];
@@ -329,54 +354,53 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
             w.worst[k] = w.start[k]; w.flex_lo[k] = w.flex_hi[k] = w.start[k];
         }
     }
-    // The shot: a hard knock on the part it hit, a shove for the whole body.
-    if (power > 0.0f && glm::dot(hit_dir, hit_dir) > 0.25f) {
-        const glm::vec3 dir = glm::normalize(glm::normalize(hit_dir) + glm::vec3(0.0f, 0.18f, 0.0f));
+    // WHAT STRUCK IT (2026-12-03, npc/hit_physics.h; the owner: "shooting people sometimes result in people
+    // flying 5 meters. unrealistic ... proper hit physics. right direction"). Was: speeds picked by hand - a
+    // shove of 0.9 m/s for the whole body and 60 kg m/s on the trunk for a chest shot, the legs kicked out at
+    // 1.6 m/s for a leg shot - and 22 kg m/s more for every further bolt through the body (corpse_bolt_hits):
+    // six bullets' worth each, so a burst pushed a body along the ground and off it. Now the momentum of what
+    // struck, where it struck, the way it went:
+    //   a shot   one bullet's 3.6 kg m/s at the point it went in, on that part, along the shot: the limb jerks,
+    //            the body (80 kg: 0.045 m/s) falls under its own weight;
+    //   a car    every part gets the blow's speed by its height against the car's front edge - the legs go
+    //            with the car, the trunk and head lag and come down on the bonnet (the car's own body in the
+    //            physics); from a throw's speed on the bonnet's slope lifts it;
+    //   a blast  every part the blast's speed, away from it and up: the only thing that throws.
+    if (blow_kind == 1 || blow_kind == 2) {
+        const float gain = glm::length(glm::vec2(blow->vel.x, blow->vel.z));
+        const float up = blow_kind == 1 ? hit::scoop_up(gain, blow->edge) : 0.0f;
+        float share = 0.0f, msum = 0.0f;
+        for (int k = 0; k < kCorpseParts; ++k) {
+            const float sh = blow_kind == 1 ? hit::part_share(c->p0[k].y - c->origin.y, blow->edge) : 1.0f;
+            physics_->ragdoll_set_velocity(c->rag, size_t(k), pv[k] + blow->vel * sh + glm::vec3(0.0f, up * sh, 0.0f));
+            share += sh * parts[k].mass; msum += parts[k].mass;
+        }
+        // (how far its middle's speed should take it: the parts' shares by their weight)
+        c->expect = hit::throw_distance(glm::length(blow->vel) * (msum > 0.0f ? share / msum : 1.0f), physics_->gravity());
+        log::infof("[ragdoll] %s: the body leaves at %.1f m/s (%.0f km/h)%s, toward (%.2f, %.2f); it should come to lie about %.1f m on", blow_kind == 1 ? "struck by a car" : "thrown by a blast",
+                   double(gain), double(gain * 3.6f), up > 0.0f ? ", lifted by the bonnet" : "", gain > 1e-3f ? blow->vel.x / gain : 0.0f, gain > 1e-3f ? blow->vel.z / gain : 0.0f, double(c->expect));
+    } else if (power > 0.0f && glm::dot(hit_dir, hit_dir) > 0.25f) {
+        const glm::vec3 dir = glm::normalize(hit_dir);
         int near_k = 1;
         float near_d = 1e9f;
         for (int k = 0; k < kCorpseParts; ++k) {
             const float dd = seg_dist(hit_pos, parts[k].a, parts[k].b) - parts[k].radius;
             if (dd < near_d) { near_d = dd; near_k = k; }
         }
-        // WHERE IT STRUCK (2026-11-28, the owner: "more realistic animation when you shoot them at
-        // various places of the body"): how the body goes down depends on what was hit -
-        //   head:  the body goes limp and drops where it stands - hardly a shove, the head snaps back;
-        //   chest: knocked back, the trunk taking most of it;
-        //   pelvis or legs: the legs are knocked out from under it (forward along the shot) and the
-        //          trunk pitches the other way - it folds and falls toward the shooter;
-        //   arm:   the arm is flung, the trunk twisted round by a push on the shoulder's side.
-        enum Region { Head, Chest, Legs, Arm } region =
-            near_k == 2 ? Head : (near_k >= 3 && near_k <= 6) ? Arm : (near_k == 0 || near_k >= 7) ? Legs : Chest;
-        const float shove = region == Head ? 0.2f : region == Chest ? 0.9f : region == Arm ? 0.45f : 0.35f;
-        for (int k = 0; k < kCorpseParts; ++k)
-            physics_->ragdoll_impulse(c->rag, size_t(k), dir * (parts[k].mass * shove * power), c->p0[k]);
-        // (a jolt, not a throw: 3.5 m/s for a limb, 2 m/s for the trunk - it was 7 and 5, and a body slid off)
-        const float knock = std::min(parts[near_k].mass * (region == Head ? 2.5f : region == Arm ? 5.0f : 3.5f), 60.0f) * power;
+        const float J = hit::bullet_impulse(power);
         // (at the point the shot struck, brought onto the part: off its centre it spins it)
         const glm::vec3 ab = parts[near_k].b - parts[near_k].a;
         const float tt = glm::clamp(glm::dot(hit_pos - parts[near_k].a, ab) / std::max(glm::dot(ab, ab), 1e-8f), 0.0f, 1.0f);
-        physics_->ragdoll_impulse(c->rag, size_t(near_k), dir * knock, parts[near_k].a + ab * tt);
+        const glm::vec3 on = parts[near_k].a + ab * tt;
+        physics_->ragdoll_impulse(c->rag, size_t(near_k), dir * J, on);
         // (the wound bleeds: npc_hits.cpp blood_wound - on the capsule's surface where the shot went in)
         {
-            const glm::vec3 on = parts[near_k].a + ab * tt;
             glm::vec3 out = hit_pos - on;
             out = glm::dot(out, out) > 1e-6f ? glm::normalize(out) : -dir;
             blood_wound(int(c - corpses_.data()), near_k, glm::inverse(c->q0[near_k]) * (on + out * parts[near_k].radius - c->p0[near_k]));
         }
-        const glm::vec3 flat = glm::length(glm::vec3(dir.x, 0.0f, dir.z)) > 1e-3f ? glm::normalize(glm::vec3(dir.x, 0.0f, dir.z)) : glm::vec3(0.0f, 0.0f, 1.0f);
-        if (region == Legs) {
-            // the feet go on the way the shot went, the trunk tips back toward the shooter and down
-            for (int k : { 7, 8, 9, 10 }) physics_->ragdoll_impulse(c->rag, size_t(k), flat * (parts[k].mass * 1.6f * power), c->p0[k]);
-            physics_->ragdoll_impulse(c->rag, 1, (-flat * 0.9f - glm::vec3(0.0f, 0.6f, 0.0f)) * (parts[1].mass * power), c->p0[1] + glm::vec3(0.0f, 0.25f, 0.0f));
-        } else if (region == Arm) {
-            // the shoulder on the side that was hit goes with the shot: the trunk turns
-            const glm::vec3 side = (parts[near_k].a - (parts[1].a + parts[1].b) * 0.5f);
-            physics_->ragdoll_impulse(c->rag, 1, flat * (parts[1].mass * 0.9f * power), c->p0[1] + glm::vec3(side.x, 0.2f, side.z));
-        } else if (region == Head) {
-            // the knees give: a little downward on the trunk, so it sinks rather than topples
-            physics_->ragdoll_impulse(c->rag, 1, glm::vec3(0.0f, -0.8f, 0.0f) * (parts[1].mass * power), c->p0[1]);
-        }
-        log::infof("[ragdoll] hit on %s (%s), power %.2f", kParts[near_k].bone, region == Head ? "head" : region == Chest ? "chest" : region == Legs ? "legs" : "arm", power);
+        log::infof("[ragdoll] shot in the %s: %.1f kg m/s along (%.2f, %.2f, %.2f) - that part +%.2f m/s, the whole body +%.3f m/s", kParts[near_k].bone, double(J), dir.x, dir.y, dir.z,
+                   double(hit::delta_v(J, parts[near_k].mass)), double(hit::delta_v(J, hit::kBodyMass)));
     }
     c->age = 0.0f;
     c->went = c->fastest = 0.0f; c->told = false; c->pelvis_last = c->p0[0];
@@ -431,7 +455,10 @@ bool VulkanEngine::corpse_bolt_hits(glm::vec3 a, glm::vec3 b, glm::vec3& hit) {
     if (!best_c) return false;
     hit = a + d * best_t;
     const glm::vec3 dir = glm::normalize(d);
-    physics_->ragdoll_impulse(best_c->rag, size_t(best_k), dir * std::min(best_c->mass[best_k] * 2.5f, 22.0f), hit);
+    // (one bullet's momentum, 3.6 kg m/s - npc/hit_physics.h. Was mass x 2.5, up to 22 kg m/s a bolt: a burst pushed the
+    //  body along. VIBE_TEST_OLD_KNOCK=1: as it was, to show the fault.)
+    static const bool old_knock = std::getenv("VIBE_TEST_OLD_KNOCK") != nullptr;
+    physics_->ragdoll_impulse(best_c->rag, size_t(best_k), dir * (old_knock ? std::min(best_c->mass[best_k] * 2.5f, 22.0f) : hit::bullet_impulse()), hit);
     avatar_wound(best_c->av, hit, dir);
     spawn_blood(hit, dir);
     return true;
@@ -575,10 +602,27 @@ void VulkanEngine::corpses_update(float dt) {
             c.av.drawn = false;
             continue;
         }
+        // A SHOT BODY FALLS (npc/hit_physics.h): the first second no part of it moves faster than a body falls,
+        // whatever pushes it - a seat it was shot on, a wall it stood in. Not while a car that moves is at it:
+        // that is a blow of its own. What had to be held is said with the rest ("pushed to").
+        if (c.blow == 0 && c.age < 1.0f) {
+            glm::vec3 pel = c.p0[0]; glm::quat pq;
+            physics_->ragdoll_part(c.rag, 0, pel, pq);
+            bool car = false;
+            for (const JeepState* J : jeep_all_) if (J && J->posed && glm::length(J->st.velocity) > 1.0f && glm::distance(glm::vec3(J->st.body[3]), pel) < 7.0f) car = true;
+            for (const npc::View& v : npc_views_) if (v.kind == npc::Kind::Car && !v.hidden && std::abs(v.speed) > 1.0f && glm::distance(v.pos, pel) < 8.0f) car = true;
+            if (!car) {
+                const float lim = std::max(hit::shot_part_speed_limit(physics_->gravity()), c.walk + 6.0f);
+                const float top = physics_->ragdoll_limit_speed(c.rag, lim);
+                if (top > lim) c.held = std::max(c.held, top);
+            }
+        }
         if (!c.told && c.age >= 3.0f) {
             c.told = true;
+            if (c.held > 0.0f) log::warnf("[ragdoll] a shot body was pushed to %.1f m/s by what it stood or sat in: held to a fall's speed", double(c.held));
             if (c.car_pin) log::infof("[ragdoll] a body in a car went %.1f m with it from (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
-            else if (c.went > 8.0f) log::warnf("[ragdoll] a body flew %.1f m from (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
+            else if (c.blow != 0) log::infof("[ragdoll] %s: it went %.1f m from (%.1f, %.1f, %.1f) (about %.1f m expected), top speed %.1f m/s", c.blow == 1 ? "struck by a car" : "thrown by a blast", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.expect), double(c.fastest));
+            else if (c.went > 3.0f) log::warnf("[ragdoll] a body flew %.1f m from (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
             else log::infof("[ragdoll] fell within %.1f m of (%.1f, %.1f, %.1f), top speed %.1f m/s", double(c.went), c.p0[0].x, c.p0[0].y, c.p0[0].z, double(c.fastest));
             // where it lies: the lowest part's bottom against the ground drawn under it (people_ground: land, pads,
             // a bus stop's strip, a deck) and against what the physics has there (a ray at the static world)

@@ -245,13 +245,9 @@ void VulkanEngine::car_explode_fx(JeepState& J) {
         if (!someone && npc_views_[size_t(agent)].pose == npc::Pose::Drive) npc_hit(agent, centre, up);
     }
     // people near it (6 m), the cars near it (8 m: struck from the blast's side, and heated - a burning car may follow)
-    if (npc_)
-        for (size_t i = 0; i < npc_views_.size(); ++i) {
-            const npc::View& v = npc_views_[i];
-            if (v.kind != npc::Kind::Person || v.hidden) continue;
-            const float d = glm::distance(v.pos + glm::vec3(0.0f, 1.0f, 0.0f), centre);
-            if (d < 6.0f) npc_hit(int(i), v.pos + glm::vec3(0.0f, 1.0f, 0.0f), glm::normalize(v.pos - centre + glm::vec3(0.0f, 1.0f, 0.0f)));
-        }
+    // (2026-12-03: THROWN by it - car_hits.cpp npc_blast, npc/hit_physics.h: away from the blast and up, 11 m/s right
+    //  at it falling to nothing at 7 m; within 6 m it kills. Was a shot's reaction: they sank where they stood.)
+    npc_blast(centre, 7.0f, 11.0f);
     auto near_car = [&](JeepState* c) {
         if (!c || c == &J || !c->posed) return;
         const glm::vec3 cc(c->st.body[3]);

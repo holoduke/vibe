@@ -1,5 +1,6 @@
 // One space for every vehicle (npc/vehicle_space.h): the outlines, the guard, the look ahead, sirens.
 #include "npc/vehicle_space.h"
+#include "npc/hit_physics.h"
 
 #include <algorithm>
 #include <cmath>
@@ -67,6 +68,12 @@ void VehicleSpace::link(int slot) {
 
 void VehicleSpace::put(const VBox& b) {
     if (!std::isfinite(b.c.x) || !std::isfinite(b.c.y) || !std::isfinite(b.yaw)) return;
+    // (struck by a vehicle - STRUCK in the header: a body now, no longer in anybody's way)
+    if (!struck_.empty() && vs_sys(b.key) == VSys::People && struck_.count(b.key)) {
+        auto st = slot_.find(b.key);
+        if (st != slot_.end()) { const int s = st->second; unlink(s); live_[size_t(s)] = 0; free_.push_back(s); slot_.erase(st); blocked_.erase(b.key); --live_n_; }
+        return;
+    }
     auto it = slot_.find(b.key);
     if (it != slot_.end()) {
         const int s = it->second;
@@ -83,6 +90,7 @@ void VehicleSpace::put(const VBox& b) {
     ++live_n_;
 }
 void VehicleSpace::drop(uint32_t key) {
+    if (!struck_.empty()) struck_.erase(key);
     auto it = slot_.find(key);
     if (it == slot_.end()) return;
     const int s = it->second;
@@ -103,7 +111,7 @@ const VBox* VehicleSpace::get(uint32_t key) const {
     return it == slot_.end() ? nullptr : &box_[size_t(it->second)];
 }
 void VehicleSpace::clear() {
-    box_.clear(); cell_.clear(); live_.clear(); free_.clear(); slot_.clear(); grid_.clear(); blocked_.clear(); in_way_.clear(); asides_.clear(); live_n_ = 0;
+    box_.clear(); cell_.clear(); live_.clear(); free_.clear(); slot_.clear(); grid_.clear(); blocked_.clear(); in_way_.clear(); asides_.clear(); strikes_.clear(); struck_.clear(); live_n_ = 0;
 }
 
 void VehicleSpace::around(glm::vec2 p, float r, std::vector<const VBox*>& out) const {
@@ -157,12 +165,31 @@ bool VehicleSpace::may_move(const VBox& to, uint32_t* blocker) const {
             //  - and no deeper: a car backing out swung its nose further into the next one while its middle went away)
             if (g0 < 0.0f && (still || (g >= g0 - 1e-4f && glm::distance(to.c, o->c) > glm::distance(cur->c, o->c) + 1e-4f))) continue;
         }
+        // STRUCK (the header): a vehicle that could not have stopped for him
+        if (strikes_on_ && (o->flags & kVsPerson) && !(to.flags & (kVsPerson | kVsPhysical)) &&
+            (vs_sys(o->key) == VSys::Walker || (vs_sys(o->key) == VSys::People && vs_index(o->key) < strike_limit_))) {
+            const bool npc_person = vs_sys(o->key) == VSys::People;
+            if (struck_.count(o->key)) { if (npc_person) continue; }
+            else {
+                const glm::vec2 from = cur ? cur->c : to.c;
+                glm::vec2 n = o->c - from;
+                const float L = glm::length(n);
+                n = L > 1e-4f ? n / L : to.fwd();
+                const float closing = hit::speed_at_contact(glm::dot(to.vel - o->vel, n), cur ? vs_gap(*cur, *o) : 0.0f);
+                if (closing >= hit::kKnockSpeed) {
+                    strikes_.push_back({ o->key, to.key, o->c, o->y, to.vel, closing });
+                    struck_.insert(o->key);
+                    if (npc_person) continue;
+                }
+            }
+        }
         if (blocker) *blocker = o->key;
         if ((o->flags & kVsPerson) && vs_sys(o->key) == VSys::People && !(to.flags & kVsPerson)) asides_[o->key] = to.key;      // (he is asked to step aside)
         return false;
     }
     return true;
 }
+void VehicleSpace::unstrike(uint32_t person) { struck_.erase(person); }
 bool VehicleSpace::free(const VBox& b, float margin) const {
     std::vector<const VBox*> nb;
     around(b.c, std::max(b.hl, b.hw) + kVsMaxHalf * 1.42f + margin + 0.5f, nb);

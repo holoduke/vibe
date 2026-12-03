@@ -631,7 +631,9 @@ void VulkanEngine::npc_dying_pose(float dt) {
             // (and the shot's own push, on the part it struck as that part is now: the fall goes on the way it was driven)
             const glm::vec3 at = have && d.hit_part >= 0 ? now[d.hit_part] : d.hit_pos;
             d.av.prev_model = d.av.model;      // (what was drawn last frame, with d.av.palette_prev: the body keeps its look and motion)
-            corpse_spawn(d.model, vi, glm::vec3(0.0f), at, d.hit_dir, d.knock, vel, &d.av);
+            // (2026-12-03: the bullet's own momentum, one bullet's - npc/hit_physics.h; d.knock was a share of a hand-picked shove)
+            CorpseBlow bl; bl.walk = glm::length(glm::vec2(d.in.velocity.x, d.in.velocity.z));
+            corpse_spawn(d.model, vi, glm::vec3(0.0f), at, d.hit_dir, 1.0f, vel, &d.av, &bl);
             npc_dying_.erase(npc_dying_.begin() + ptrdiff_t(i));
             continue;
         }
@@ -900,6 +902,7 @@ void VulkanEngine::npc_tick(float dt) {
     quarry_place_loads();
     road_fit_log(npc_views_);      // (VIBE_LOG_ROADFIT: medic_world.cpp)
     { CPU_SCOPE("+npc-cars"); npc_cars_place(npc_views_, dt); }
+    car_hits_tick(dt);                     // (cars that strike people: car_hits.cpp)
     // VIBE_LOG_NPC_SMOOTH=1: how evenly the NPC cars' drawn bodies move (2026-12-01, "the ambulances and the
     // lorries move in steps"): per shown car that drives, the drawn speed (the body's ground-plan move over the
     // frame's dt) over 120 frames - its mean, spread (std / mean) and least and most; a car in steps has a
@@ -1701,6 +1704,17 @@ void VulkanEngine::npc_pose(float dt) {
         if (!kNoLife && !run) {
             in.individuality = 1.0f;
             in.life_on_clip = stays;
+        // (2026-12-03, car_hits.cpp npc_bumped: touched by a car that creeps - a flinch, and the push where it touched)
+        a.hit_age += dt;
+        {
+            const float sy = std::sin(v.yaw), cy = std::cos(v.yaw);
+            auto to_model = [&](glm::vec3 w) { return glm::vec3(w.x * cy + w.z * sy, w.y, -(w.x * sy - w.z * cy)); };
+            in.hit_seq = a.hit_seq; in.impact_seq = a.hit_seq;
+            if (a.hit_seq && a.hit_age < 0.6f) {
+                in.hit_power = a.hit_power; in.hit_dir = to_model(a.hit_dir);
+                in.impact_point = to_model(a.hit_pos - v.pos); in.impact_dir = in.hit_dir; in.impact_power = a.hit_power;
+            }
+        }
             in.fidgets = (stays && !in_car) ? fidgets : 0.0f;
             in.fidget_arms = in.action_mirror ? uint8_t(((free_hands & 1) << 1) | ((free_hands & 2) >> 1)) : free_hands;
             if (layer_nm && stays && !in_car) {
@@ -1973,11 +1987,15 @@ void VulkanEngine::npc_pose(float dt) {
             const ShotPick pick = pick_shot_clip(a.hit_pos.y - origin.y, lateral, glm::dot(a.hit_dir, fwd) < 0.0f, glm::length(r.in.velocity), a.id);
             const ShotClip& sc = *pick.clip;
             static const bool no_death_clips = std::getenv("VIBE_NO_DEATH_CLIPS") != nullptr;
-            const int clip = (r.in.seated || r.in.action_warp || no_death_clips) ? -1 : anim_set_.runtime->find_clip(sc.name);
+            // (struck by a car or thrown by a blast - car_hits.cpp: no reaction of its own, the physics' at once)
+            const int clip = (r.in.seated || r.in.action_warp || no_death_clips || a.hit_kind != 0) ? -1 : anim_set_.runtime->find_clip(sc.name);
             if (clip < 0) {
                 // (shot in a car that drives: the body goes on at the car's speed - npc_hit put it in dying_st)
                 const glm::vec3 vel = r.in.seated ? glm::vec3(a.dying_st.vx, 0.0f, a.dying_st.vz) : r.in.velocity;
-                corpse_spawn(r.rf.model, vi, vel, a.hit_pos, a.hit_dir, std::max(a.hit_power, 0.6f), nullptr, &a);
+                CorpseBlow bl; bl.kind = a.hit_kind; bl.vel = a.hit_vel; bl.edge = a.hit_edge; bl.walk = glm::length(glm::vec2(vel.x, vel.z));
+                bl.fate = a.hit_kind == 1 ? (a.hit_lives ? 1 : 0) : a.hit_kind == 2 ? 0 : -1;
+                corpse_spawn(r.rf.model, vi, vel, a.hit_pos, a.hit_dir, std::max(a.hit_power, 0.6f), nullptr, &a, &bl);
+                a.hit_kind = 0; a.hit_lives = false;
                 a.id = 0; a.present = false; a.drawn = false; a.palette = -1;
                 continue;
             }
