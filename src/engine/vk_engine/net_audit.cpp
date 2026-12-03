@@ -96,7 +96,7 @@ void VulkanEngine::net_audit(float dt) {
             const npc::View& v = npc_views_[i];
             if (v.hidden || v.kind != npc::Kind::Car) continue;
             Was& w = was[i];
-            if (w.frame + 1 == uint32_t(frame_number_) && dt > 0.0f) {
+            if (w.frame + 1 == uint32_t(frame_number_) && dt > 0.0f && glm::distance(v.pos, eye) < 1000.0f) {      // (within sight: the fleets' cars far off are told every four seconds)
                 const float d = glm::distance(v.pos, w.pos);
                 if (d > 3.0f * std::abs(v.speed) * dt + 1.5f) {
                     ++jumps;

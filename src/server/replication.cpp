@@ -288,7 +288,10 @@ void Replica::sample(double now_ms, Cls cls, std::vector<Shown>& out) const {
                     //  went from four tellings a second to one is shown 0.4 s in the past for a while and 1.15 s
                     //  only seconds later; until then every telling came "late", it stood and then was put on)
                     const double want = double(interval_ms(rule(cls, e.sub), e.band)) + double(kDelayMs - 100);
-                    const float dt = float(std::min(t - L.t, 300.0 + std::max(0.0, want - (e.delay > 0.0 ? e.delay : want))) * 0.001);
+                    // (and half its band's interval more: a far car's lost telling comes again 0.4 - 0.5 s late on a bad
+                    //  link - with 300 ms it stood a moment and was put 3 m on; seen with 100 ms lag and 5 % loss)
+                    const double carry = 300.0 + 0.5 * double(interval_ms(rule(cls, e.sub), e.band));
+                    const float dt = float(std::min(t - L.t, carry + std::max(0.0, want - (e.delay > 0.0 ? e.delay : want))) * 0.001);
                     o.pos += glm::vec3(std::sin(L.yaw), 0.0f, -std::cos(L.yaw)) * (L.speed * dt);
                 }
             } else {
