@@ -691,7 +691,7 @@
         vec3 earth = vec3(0.150, 0.118, 0.084) * mix(0.80, 1.18, tile_noise2(pos.xz, 0.22, vec2(41.0)));
         vec3 shoulder = mix(grav, earth * (0.75 + 0.5 * hw_hgt), 0.50 * smoothstep(0.36, 0.62, tile_noise2(pos.xz, 0.31, vec2(77.0))));
         shoulder = mix(shoulder, earth * (0.55 + 0.25 * hw_hgt), hw_wear);
-        shoulder = mix(shoulder, vec3(0.30, 0.29, 0.27) * mix(0.65, 1.25, tile_noise2(pos.xz, 3.0, vec2(5.0))), hw_stone);
+        shoulder = mix(shoulder, vec3(0.185, 0.178, 0.165) * mix(0.60, 1.25, tile_noise2(pos.xz, 5.0, vec2(5.0))), hw_stone);
         // (the land's own cover comes back through it toward its outer edge)
         float grav_w = hw_verge * (1.0 - 0.55 * smoothstep(hw_vout - 1.0, hw_vout + 0.6, hw_ad) * tile_noise2(pos.xz, 1.9, vec2(0.0)));
         // (close by the gravel thins out stone by stone: the land comes up between the stones first)
@@ -706,7 +706,9 @@
             float dm = abs(hw_d) * hw_wk;       // (metres from the middle)
             vec3 body = mix(earth * (1.05 + 0.7 * hw_hgt), grav * 1.05, 0.40);
             body = mix(body, grav * 1.15, 0.5 * smoothstep(1.5, 2.5, dm));
-            body = mix(body, earth * (0.78 + 0.25 * hw_hgt), hw_rut);
+            // (the ruts: fine earth pressed dark - and what the wheels push out lies pale and stony beside them)
+            body *= 1.0 + 0.16 * smoothstep(0.05, 0.5, hw_rut) * (1.0 - smoothstep(0.5, 0.95, hw_rut));
+            body = mix(body, earth * (0.60 + 0.20 * hw_hgt), smoothstep(0.35, 0.95, hw_rut));
             body = mix(body, earth * 0.50, hw_hole);
             body = mix(body, vec3(0.060, 0.074, 0.034) * (0.8 + 0.5 * tile_noise2(pos.xz, 3.0, vec2(9.0))), 0.8 * hw_crg * smoothstep(0.80, 0.40, hw_hgt));     // (between the stones)
             mate = mix(mate, body, hw_dbody);

@@ -541,7 +541,7 @@
                     hw_rut = (1.0 - smoothstep(0.17, 0.52, abs(abs(x) - 0.95) + rj)) * mix(0.70, 1.0, tile_noise2(pos.xz, 0.05, vec2(71.0)));
                     // (hollows: where a rut has worn through - half a metre to a metre long, wider than the rut)
                     float hn = tile_noise2(pos.xz, 0.17, vec2(51.0)) * 0.70 + tile_noise2(pos.xz, 0.9, vec2(7.0)) * 0.30;
-                    hw_hole = (1.0 - smoothstep(0.30, 0.75, abs(abs(x) - 0.95))) * smoothstep(0.62, 0.69, hn);
+                    hw_hole = smoothstep(0.60, 0.70, hn - 0.22 * smoothstep(0.25, 0.80, abs(abs(x) - 0.95) + (tile_noise2(pos.xz, 2.3, vec2(13.0)) - 0.5) * 0.3));      // (its rim is not a ruled line)
                     // (the crown's growth: tufts, not a band - a few hands across, in stretches)
                     float cg = mix(tile_noise2(pos.xz, 2.6, vec2(8.0)) * 0.6 + tile_noise2(pos.xz, 7.0, vec2(21.0)) * 0.4, 0.5, smoothstep(25.0, 70.0, t));
                     hw_crg = (1.0 - smoothstep(0.12, 0.50, abs(x))) * smoothstep(0.50, 0.72, tile_noise2(pos.xz, 0.09, vec2(33.0))) * smoothstep(0.44, 0.60, cg);
@@ -551,7 +551,8 @@
             // the land's cover back through the gravel in tufts, the more the nearer its outer edge.
             if (hw_verge > 0.001) {
                 hw_wear = smoothstep(0.52, 0.70, tile_noise2(pos.xz, 0.055, vec2(87.0))) * (1.0 - smoothstep(edge + 0.25, edge + 1.15, ad)) * (1.0 - hw_dbody);
-                if (t < 22.0) hw_stone = smoothstep(0.80, 0.86, tile_noise2(pos.xz, 7.0, vec2(55.0))) * smoothstep(0.45, 0.65, tile_noise2(pos.xz, 0.8, vec2(15.0))) * (1.0 - smoothstep(14.0, 22.0, t)) * (1.0 - 0.7 * hw_wear);
+                // (a stone is 4 - 8 cm: at 7 cells a metre they were pale blots a foot across)
+                if (t < 16.0) hw_stone = smoothstep(0.84, 0.88, tile_noise2(pos.xz, 16.0, vec2(55.0))) * smoothstep(0.40, 0.62, tile_noise2(pos.xz, 0.8, vec2(15.0))) * (1.0 - smoothstep(9.0, 16.0, t)) * (1.0 - 0.7 * hw_wear);
                 float tn = mix(tile_noise2(pos.xz, 1.6, vec2(19.0)) * 0.7 + tile_noise2(pos.xz, 5.0, vec2(3.0)) * 0.3, 0.5, smoothstep(30.0, 90.0, t));
                 hw_tuft = smoothstep(0.50, 0.62, tn + 0.30 * (smoothstep(hw_vout - 2.6, hw_vout - 0.2, ad) - 0.5)) * smoothstep(edge + 0.15, edge + 0.9, ad);
             }

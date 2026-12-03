@@ -256,7 +256,7 @@ bool  rm_jn_surf_in(int r, vec2 uv) { int kd = rm_jn_kind(r); return uv.x > -8.0
 
 // Metres from the highway's centre line: the field's distance - not in the side road's corridor
 // beyond 29 m, where the field's texels turn into the side road's (the highway has ended by there).
-float rm_jn_xh(int r, vec2 uv, float d) { int kd = rm_jn_kind(r); return kd == 3 ? abs(uv.x) : (kd == 1 && uv.x > 29.0 && abs(uv.y) < 18.0) ? 64.0 : abs(d); }
+float rm_jn_xh(int r, vec2 uv, float d) { int kd = rm_jn_kind(r); return kd == 3 ? mix(abs(uv.x), abs(d), smoothstep(9.0, 15.0, abs(uv.y))) : (kd == 1 && uv.x > 29.0 && abs(uv.y) < 18.0) ? 64.0 : abs(d); }
 float rm_jn_cr(float p0, float p1, float p2, float p3, float t) {
     float t2 = t * t, t3 = t2 * t;
     return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
@@ -340,7 +340,10 @@ float rm_hw_ad(vec2 wp, float d) {
         if (rm_jn_kind(r) == 0) continue;
         vec2 uv = rm_jn_uv(r, wp);
         if (!rm_jn_surf_in(r, uv)) continue;
-        if (rm_jn_kind(r) == 3) { ad = rm_jn_ad(r, uv, abs(uv.x)); continue; }      // (a dirt road's mouth: all from the record)
+        // (a dirt road's mouth: all from the record - handed back to the field's highway over the box's outer 6 m,
+        //  where the field is the highway's alone again: a highway is not quite straight, and |u| against the
+        //  field's distance was a jog of a hand or two in its edge lines at the box's edge)
+        if (rm_jn_kind(r) == 3) { ad = rm_jn_ad(r, uv, rm_jn_xh(r, uv, d)); continue; }
         ad = min(ad, rm_jn_ad(r, uv, rm_jn_xh(r, uv, d)));
     }
     return ad;
@@ -375,7 +378,8 @@ void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout floa
         g_hw_spill = (1.0 - smoothstep(1.2, 4.8, -e)) * (1.0 - smoothstep(3.5, 10.0, av));
         // (whose surface: the dirt road's where it is the nearer in its own measure, as the field has it further out)
         if (u > 5.5 && av < k * u) { d = uv.y / k; s = u; wk = k; mk = vec2(0.0); return; }
-        d = scene.hw_jn[4 * r + 1].w * u; s = scene.hw_jn[4 * r + 2].x + scene.hw_jn[4 * r + 2].y * uv.y; wk = 1.0;
+        float wf = smoothstep(9.0, 15.0, av);                  // (the field's own highway again toward the box's edge)
+        d = mix(scene.hw_jn[4 * r + 1].w * u, d, wf); s = mix(scene.hw_jn[4 * r + 2].x + scene.hw_jn[4 * r + 2].y * uv.y, s, wf); wk = 1.0;
         if (u > 0.0 && u < 5.5) {                              // (the highway's edge line: broken across the mouth; no stop line)
             float in_m = clamp((5.5 * k + 4.0 - av) / pw + 0.5, 0.0, 1.0);
             float dash = clamp((0.25 - abs(fract(uv.y * 0.5) - 0.5)) * 2.0 / pw + 0.5, 0.0, 1.0);
