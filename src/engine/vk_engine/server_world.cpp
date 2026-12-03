@@ -38,6 +38,7 @@ struct Glue {
     uint64_t a_tx = 0, a_txp = 0, a_rx = 0, a_rxp = 0, a_fleet = 0;      // (as the audit last saw them)
     std::vector<Hole> holes;
     std::map<uint64_t, double> fleet_last;
+    std::map<uint64_t, uint64_t> fleet_same;
 };
 Glue& G() { static Glue g; return g; }
 Hole* hole_at(Glue& g, glm::vec3 pos) {
@@ -107,6 +108,8 @@ void srv_send_fleet(net::Session& net, int fleet, const std::vector<uint8_t>& by
     Glue& g = G();
     if (bytes.empty()) return;
     const double now = net.session_ms();
+    uint64_t hash = 1469598103934665603ull;
+    for (uint8_t b : bytes) { hash ^= b; hash *= 1099511628211ull; }
     for (const auto& c : g.clients) {
         // (how often: every call to a client who can see one of them - within near_r; once a second within
         //  3.5 x that, where they are a dot; every four seconds beyond, only so that it knows what they do
@@ -116,6 +119,14 @@ void srv_send_fleet(net::Session& net, int fleet, const std::vector<uint8_t>& by
         const double every = d < near_r ? 0.0 : d < near_r * 3.5f ? 1000.0 : 4000.0;
         double& last = g.fleet_last[(uint64_t(fleet) << 32) | c.first];
         if (now - last < every && now >= last) continue;
+        // (nothing changed - they all stand: told three times, for a lost one, then only every two seconds.
+        //  Ten parked ambulances beside a client were 3.3 kB/s of the same bytes.)
+        uint64_t& same = g.fleet_same[(uint64_t(fleet) << 32) | c.first];      // (hash << 2 | times sent, up to 3)
+        const uint64_t tag = hash << 2;
+        if ((same & ~uint64_t(3)) == tag) {
+            if ((same & 3u) >= 3u && now - last < 2000.0 && now >= last) continue;
+            if ((same & 3u) < 3u) ++same;
+        } else same = tag | 1u;
         last = now;
         if (fleet == 0) net.send_medic(bytes.data(), bytes.size(), c.first);
         else if (fleet == 1) net.send_quarry(bytes.data(), bytes.size(), c.first);
