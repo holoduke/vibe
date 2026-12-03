@@ -1260,6 +1260,20 @@ void build(float water_level) {
         for (float& h : J.hs) h = g_quarry_T.y;
         g_jns.push_back(J);
     }
+    // ... and Shoreside's road on the south highway (highway.h Junction kSideMouth; VIBE_NO_SIDE_MOUTH=1: the field's raw union).
+    if (g_shoreside_road >= 0 && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_SIDE_MOUTH") && int(g_jns.size()) < kJnMax) {
+        const Line& S = g_lines[size_t(g_shoreside_road)];
+        if (S.p.size() > 3) {
+            const glm::vec2 p0(S.p[0].x, S.p[0].z), p1(S.p[1].x, S.p[1].z);
+            Junction J;
+            J.on = true; J.kind = Junction::kSideMouth; J.line = g_shoreside_road;
+            J.w = glm::normalize(p1 - p0); J.j = p0 - J.w * 7.0f;       // (its line starts 7 m from the highway's centre line, square to it)
+            J.k = S.k; J.s0 = S.s[0] - 7.0f;
+            for (float& h : J.hs) h = S.p[0].y;
+            g_jns.push_back(J);
+            log::infof("[highway] Shoreside's road meets the south highway at (%.0f, %.1f, %.0f), leaving it toward (%.2f, %.2f)", double(J.j.x), double(S.p[0].y), double(J.j.y), double(J.w.x), double(J.w.y));
+        }
+    }
     // THE BUS'S PLACE BY THE MINE ROAD, and its bay (highway.h Junction kBay). 75 m along the coast road from where
     // the haul road leaves it - the bay's taper ends 39 m short of that T -, on the side of the T where the ground
     // beside the road lies flatter (a stop either side of the road needs both verges).
