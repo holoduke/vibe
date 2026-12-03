@@ -297,7 +297,7 @@ void VulkanEngine::gpu_particles_update(VkCommandBuffer cmd) {
         vmaFlushAllocation(allocator_, G.req[slot].alloc, 0, G.reqs.size() * sizeof(GpuRequest));
     }
     for (const GpuRequest& r : G.reqs)
-        if (r.meta.z == Smoke || r.meta.z == Dust || r.meta.z == Exhaust) { G.puff_t = anim_time_; break; }
+        if (r.meta.z == Smoke || r.meta.z == Dust || r.meta.z == Exhaust || r.meta.z == TyreSmoke) { G.puff_t = anim_time_; break; }
     // ---- big puffs at half resolution (VIBE_NO_PARTICLE_HALF=1: all at full): while any puff may live -
     //      45 s after the last smoke, dust or exhaust burst. Its picture follows the render size.
     static const bool no_half = env_on("VIBE_NO_PARTICLE_HALF");
@@ -366,6 +366,14 @@ void VulkanEngine::gpu_particles_update(VkCommandBuffer cmd) {
     P.screen = glm::vec4(float(render_extent_.width), float(render_extent_.height), 1.0f / float(std::max(render_extent_.width, 1u)), 1.0f / float(std::max(render_extent_.height, 1u)));
     P.lp = glm::vec4(fv.proj[3][2], fv.proj[2][2], no_coll ? 0.0f : 1.0f, float(frame_number_ & 0xFFFF));
     P.opt = glm::vec4(want_half ? 1.0f : 0.0f, 20.0f, 0.0f, 0.0f);       // (half resolution from 20 render pixels of radius)
+
+    {   // the air round the smoke: vortons and small lamps (engine/gpu_particles.h; car_smoke.cpp sets them)
+        const auto& vs = gpup::vortons();
+        const auto& ls = gpup::smoke_lamps();
+        for (size_t i = 0; i < vs.size() && i < 64; ++i) P.vort[i] = vs[i];
+        for (size_t i = 0; i < ls.size() && i < 8; ++i) P.lamp[i] = ls[i];
+        P.field = glm::vec4(float(std::min(vs.size() / 2, size_t(32))), float(std::min(ls.size() / 2, size_t(4))), float(gpup::smoke_quality()), 0.0f);
+    }
 
     // ---- the passes
     barrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | kComp);

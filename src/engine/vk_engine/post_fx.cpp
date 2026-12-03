@@ -547,7 +547,8 @@ void VulkanEngine::post_fx_upload(VkCommandBuffer cmd) {
                              1.0f / float(swapchain_extent_.width), 1.0f / float(swapchain_extent_.height));
         // Motion blur: x strength (shutter share of a frame's motion), y longest blur (px),
         // z camera-turn blur, w the reference's 4-pixel dead zone (at 1080 lines).
-        g.mb = glm::vec4(rt_.motion_blur, 48.0f * hk, rt_.motion_blur_camera ? 1.0f : 0.0f, 4.0f * hk);
+        // (the car's boost: the motion blur of what streams past - the road's edge, the verges - is 80 % longer while it pushes: car_smoke.cpp)
+        g.mb = glm::vec4(rt_.motion_blur * (1.0f + 0.8f * car_boost_view()), 48.0f * hk, rt_.motion_blur_camera ? 1.0f : 0.0f, 4.0f * hk);
         // Depth of field, while aiming down the sights: x amount, y largest radius (half-size
         // pixels; 3.5 at 1080 lines - subtle: 6 blurred the castle away), w the aperture term A of the reference's coc.
         const float aim = pfx_aim();

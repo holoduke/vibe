@@ -22,6 +22,7 @@ enum Kind : uint32_t {
     Exhaust = 4,    // a rocket's or motor's exhaust smoke: thrown hard, slowed fast, grows fast
     Spray   = 5,    // water droplets: fall, die where they hit
     Flame   = 6,    // a tongue of fire: rises fast, shrinks, light
+    TyreSmoke = 7,  // burnt rubber off a sliding tyre: dense, white-blue, rolls with the vortons, hangs 5 - 10 s (engine/car_smoke.h)
 };
 
 // A burst of particles. The position is a box of half extents pos_jit round pos; the velocity a ball
@@ -78,6 +79,21 @@ uint32_t pack(std::vector<GpuRequest>& out, uint32_t max_particles, uint32_t max
 void add_fire(glm::vec3 pos, float size, float life_s, float floor_y);
 void tick_fires(float dt);
 size_t fire_count();
+
+// THE AIR ROUND THE SMOKE, set once a frame by whoever makes it (vk_engine/car_smoke.cpp), read by the
+// renderer for the simulation and the draw:
+//   vortons: pairs of (place, core radius) and (axis x strength now, -): engine/car_smoke.h vorton_velocity;
+//   lamps:   pairs of (place, reach) and (colour x strength, -): small lights that light smoke near them
+//            (a braking car's tail lamps), on top of what the fog volume carries.
+constexpr size_t kMaxVortons = 32, kMaxSmokeLamps = 4;
+void set_vortons(const std::vector<glm::vec4>& pairs);
+void set_smoke_lamps(const std::vector<glm::vec4>& pairs);
+const std::vector<glm::vec4>& vortons();
+const std::vector<glm::vec4>& smoke_lamps();
+// Smoke quality (the setting `smoke_quality`; VIBE_SMOKE_QUALITY=0|1|2 wins): 0 no tyre smoke or exhaust
+// puffs, 1 fewer particles and the plain shading, 2 everything.
+void set_smoke_quality(int q);
+int  smoke_quality();
 
 struct Stats {
     uint64_t bursts = 0, particles = 0;     // queued since the start

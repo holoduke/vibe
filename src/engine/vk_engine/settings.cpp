@@ -594,6 +594,7 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("ground_lsd", s.rt_.ground_lsd);
     f("ground_decals", s.rt_.ground_decals);
     f("ground_debris", s.rt_.ground_debris);
+    f("smoke_quality", s.rt_.smoke_quality);
     f("terrain_rm_prepass", s.rt_.terrain_rm_prepass);
     f("terrain_rm_prepass_div", s.rt_.terrain_rm_prepass_div);
     f("terrain_rm_converge", s.rt_.terrain_rm_converge);

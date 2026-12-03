@@ -517,6 +517,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/water_sim.cpp
     src/engine/vk_engine/water_solver.cpp
     src/engine/vk_engine/gpu_particles_gpu.cpp
+    src/engine/vk_engine/car_smoke.cpp
     src/engine/vk_engine/water_spray.cpp
     src/engine/vk_engine/water_wet.cpp
     src/engine/vk_engine/water_grid.cpp

@@ -127,6 +127,58 @@ void main() {
         outColor = vec4(gp_fog(c * a, 0.0, dist), a * 0.12);
         return;
     }
+    if (kind == K_TYRE) {
+        // TYRE SMOKE (2026-12-03): a billow, not a disc. The density is a 3-D noise field fixed to the
+        // particle (its uv turns with it - gpu_particles.vert - and the third coordinate creeps with its
+        // age, so the lumps evolve instead of sliding), warped by a second field so the lumps curl; it is
+        // eaten away from the thin end as the particle ages (what a baked flipbook's later frames do).
+        // Lit as a volume would be, without one: the sun through the density that lies towards it (one
+        // more density tap along the sun's direction in the quad: the lit side bright, the far side and
+        // the hollows dark - the job of a six-way light map), a forward-scattering lobe against the sun,
+        // the sky from above, the fog volume's lamps and shadow (car beams, street lamps, the car's own
+        // shadow as far as the froxels resolve it) and the listed small lamps (tail and brake lights).
+        float q2 = P.field.z;                                   // (quality: 1 low - no warp, one density tap)
+        float zc = seed * 31.0 + k * 2.2;
+        vec2 uvw = vUv;
+        if (q2 > 1.5) uvw += (vec2(vnoise(vec3(vUv * 1.1 + seed * 9.0, zc * 1.3)), vnoise(vec3(vUv * 1.1 + 17.0 + seed * 5.0, zc * 1.3))) - 0.5) * 0.55;
+        float erode = mix(0.30, 0.66, k * k);
+        #define TY_DENS(p_) (pow(max(1.0 - dot(p_, p_), 0.0), 1.3) * smoothstep(erode, erode + 0.26, vnoise(vec3((p_) * 1.9 + seed * 23.0, zc)) * 0.55 + vnoise(vec3((p_) * 4.6 - seed * 11.0, zc * 1.7)) * 0.30 + vnoise(vec3((p_) * 10.5 + seed * 3.0, zc * 2.3)) * 0.15 + 0.5 * (1.0 - dot(p_, p_))))
+        float dens = TY_DENS(uvw);
+        if (dens <= 0.002) discard;
+        vec2 l2 = vec2(dot(L, vRight), dot(L, vUp));
+        float toward = q2 > 1.5 ? TY_DENS(uvw + l2 * 0.28) : dens * (0.6 + 0.4 * max(1.0 - r2, 0.0));
+        #undef TY_DENS
+        // in fast, a long tail out; thinner as it has spread
+        float la = smoothstep(0.0, 0.035, k) * pow(1.0 - k, 1.6);
+        float a = clamp(dens * la * soft * near * vColor.a * 1.5, 0.0, 0.96);
+        // the sun: what is left after the smoke that lies towards it, and after this particle's own depth
+        float along = dot(V, L);                                // (> 0: the sun is behind the viewer - the near side is lit)
+        float thick = sqrt(max(1.0 - r2, 0.0)) * dens;
+        float shadow = exp(-2.4 * toward * vColor.a * 2.0) * mix(exp(-1.5 * thick * vColor.a * 2.0), 1.0, clamp(along * 0.5 + 0.5, 0.0, 1.0));
+        float lump = clamp((dens - toward) * 1.6 + 0.5, 0.0, 1.0);           // (the density's slope towards the sun: a lump's lit flank)
+        vec3 Np = normalize(vRight * vUv.x + vUp * vUv.y + V * sqrt(max(1.0 - r2, 0.0)));
+        float fvis; vec3 flocal;
+        fxf_light(vWorld, -V, fvis, flocal);
+        float mu = dot(-V, L);
+        const float g = 0.55;
+        float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) * 0.25;
+        float wrap = clamp(dot(Np, L) * 0.5 + 0.5, 0.0, 1.0);
+        vec3 lamps = vec3(0.0);
+        for (int i = 0; i < int(P.field.y + 0.5); ++i) {
+            vec3 d = P.lamp[2 * i].xyz - vWorld;
+            float dd = dot(d, d), R = P.lamp[2 * i].w;
+            float att = max(1.0 - dd / (R * R), 0.0);
+            lamps += P.lamp[2 * i + 1].rgb * (att * att / (1.0 + 4.0 * dd));
+        }
+        // (the sky's light reaches the lumps' outsides, less their hollows and the middle of a thick puff)
+        // (white smoke scatters the light many times: its shaded side is never black - under 0.45 of the lit side it does not go)
+        float open = 1.0 - 0.35 * dens * (1.0 - 0.5 * lump);
+        vec3 lit = vColor.rgb * (sun * fvis * (0.45 + 0.55 * shadow) * (0.26 * wrap + 0.44 * lump + 0.75 * hg)
+                                 + scene.sky_color.rgb * (0.30 + 0.20 * Np.y) * open
+                                 + flocal * (0.85 / (1.0 + 0.5 * max(flocal.r, max(flocal.g, flocal.b)))) + lamps + 0.015);   // (a knee: a puff in a head lamp's beam at arm's length is bright, not a white screen)
+        outColor = vec4(gp_fog(lit * a, a, dist), a);
+        return;
+    }
     // lit: a rounded puff (a normal from the quad's corner and the eye), the sun through the fog
     // volume's visibility with a forward-scattering lobe, the sky from above more than below
     vec3 Np = normalize(vRight * vUv.x + vUp * vUv.y + V * sqrt(max(1.0 - r2, 0.0)));

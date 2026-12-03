@@ -2652,6 +2652,12 @@ private:
     JeepState* jeep_ = nullptr;                  // the car that is simulated (the one last got into)
     std::vector<JeepState*> jeep_all_;           // all of them; the others stand where they were left
     JeepState* bus_model_ = nullptr;             // the shuttle bus's car (assets/bus): not one of jeep_all_ - the model a taken bus is copied from (jeep.cpp npc_car_make)
+    // Car smoke (vk_engine/car_smoke.cpp; the rules: engine/car_smoke.h): exhaust puffs, tyre smoke, the boost's afterfire.
+    void  car_smoke_tick(float dt);
+    float car_tyre_smoke(JeepState& J, int w, glm::vec3 g, glm::vec3 axle, glm::vec3 up, glm::vec3 v, float dt, bool hard);
+    float car_exhaust_shimmer(const JeepState* c) const;
+    float car_boost_view() const;     // 0..1: how far the driven car's boost is in (the view's motion blur: post_fx.cpp)
+    static bool car_smoke_old();      // VIBE_SMOKE_OLD=1: exhaust shimmer, tyre puffs and the boost's glow as before 2026-12-03 (to compare)
     void jeep_positions(std::vector<glm::vec3>& out) const;    // where the posed cars stand (grass_trail.cpp)
     JeepState* jeep_load(const std::string& dir, const std::string& json, const glm::vec3* paint = nullptr);
     void      jeep_park(JeepState& J, glm::vec3 pos, float yaw);

@@ -116,6 +116,19 @@ void tick_fires(float dt) {
     g_fires.erase(std::remove_if(g_fires.begin(), g_fires.end(), [](const Fire& f) { return f.t >= f.life; }), g_fires.end());
 }
 
+namespace { std::vector<glm::vec4> g_vortons, g_lamps; }
+void set_vortons(const std::vector<glm::vec4>& pairs) { g_vortons = pairs; if (g_vortons.size() > 2 * kMaxVortons) g_vortons.resize(2 * kMaxVortons); }
+void set_smoke_lamps(const std::vector<glm::vec4>& pairs) { g_lamps = pairs; if (g_lamps.size() > 2 * kMaxSmokeLamps) g_lamps.resize(2 * kMaxSmokeLamps); }
+const std::vector<glm::vec4>& vortons() { return g_vortons; }
+const std::vector<glm::vec4>& smoke_lamps() { return g_lamps; }
+
+namespace { int g_smoke_q = 2; }
+void set_smoke_quality(int q) { g_smoke_q = std::clamp(q, 0, 2); }
+int smoke_quality() {
+    static const int env = [] { const char* v = std::getenv("VIBE_SMOKE_QUALITY"); return v && *v ? std::clamp(std::atoi(v), 0, 2) : -1; }();
+    return env >= 0 ? env : g_smoke_q;
+}
+
 size_t fire_count() { return g_fires.size(); }
 const Stats& stats() { return g_stats; }
 void clear_queue() { g_queue.clear(); }

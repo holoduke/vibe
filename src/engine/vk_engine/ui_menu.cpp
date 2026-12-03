@@ -969,6 +969,7 @@ void VulkanEngine::build_menu_ui() {
         ImGui::Checkbox("Far ground shows placed objects", &rt_.ground_lsd);
         ImGui::Checkbox("Ground decals (moss, damp, dirt)", &rt_.ground_decals);
         ImGui::Checkbox("Small debris on the ground", &rt_.ground_debris);
+        ImGui::SliderInt("Tyre smoke and exhaust (0 off, 1 low, 2 high)", &rt_.smoke_quality, 0, 2);
 
         if (rt_.terrain_raymarch_enabled) {
         ImGui::SeparatorText("FBM raymarch");

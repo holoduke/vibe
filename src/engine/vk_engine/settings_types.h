@@ -666,6 +666,9 @@ struct RtSettings {
         bool  ground_lsd                 = true;   // VIBE_NO_GROUND_LSD=1
         bool  ground_decals              = true;   // VIBE_NO_GROUND_DECALS=1
         bool  ground_debris              = true;   // VIBE_NO_GROUND_DEBRIS=1
+        // Car smoke (car_smoke.cpp: tyre smoke, exhaust puffs) and blood as a fluid on the ground
+        // (blood_fluid_gpu.cpp): 0 off, 1 low, 2 high. VIBE_SMOKE_QUALITY / VIBE_BLOOD_FLUID win.
+        int   smoke_quality              = 2;
         bool  terrain_rm_prepass         = true;  // march at low resolution first; the full pass starts from it
         int   terrain_rm_prepass_div     = 2;     // that march's pixel: 2, 3 or 4 full pixels wide
         float terrain_rm_converge        = 1.0f;  // fast final approach to the ground (0 = off, the old small steps)

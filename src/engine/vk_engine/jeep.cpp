@@ -1902,6 +1902,7 @@ void VulkanEngine::jeep_after_sim(float dt) {
     cars_snow_tick(dt);
     car_damage_tick(dt);                    // (blows and scrapes of this step, fallen pieces, bent meshes: car_damage.cpp)
     car_entry_tick(dt);                     // (getting in or out: the body's plan, the door, the camera - car_entry.cpp)
+    car_smoke_tick(dt);                     // (exhaust puffs, NPC cars' locked wheels, the vortons smoke rolls with: car_smoke.cpp)
     // A DAMAGED ENGINE SMOKES (car_damage.cpp car_engine_health): from the bonnet, below 75 % - thin and pale
     // at first, thick and black when it is nearly gone, a dark column from a dead one. For every car near
     // the eye (a crashed car left standing goes on smoking); the puffs rise from it and are not kept out of
@@ -2173,7 +2174,7 @@ void VulkanEngine::jeep_after_sim(float dt) {
     for (const auto& b : J.boxes) { half_len = std::max(half_len, std::abs(b.center.z) + b.half_extents.z); top = std::max(top, b.center.y + b.half_extents.y); }
     const float big = glm::clamp(1.0f + std::max(0.0f, half_len - 2.4f) * 0.9f, 1.0f, 3.0f);      // (cars to 2.4 m half length as before; the truck, 3.3 m, 1.8 x: 8.3 m back)
     const float lift = std::max(0.0f, top - 1.9f) * 0.9f;
-    if (!std::getenv("VIBE_TEST_JEEP_ORBIT")) J.cam_dist += (kDist[vm] * big - J.cam_dist) * std::min(1.0f, dt * 6.0f);
+    if (!std::getenv("VIBE_TEST_JEEP_ORBIT")) J.cam_dist += (kDist[vm] * big + (car_smoke_old() ? 0.0f : 0.7f * J.boost_k) - J.cam_dist) * std::min(1.0f, dt * 6.0f);      // (the boost: the view falls back 0.7 m as it comes in - 2026-12-03)
     J.cam_h += (kHigh[vm] + lift - J.cam_h) * std::min(1.0f, dt * 6.0f);
     const float dist = J.cam_dist + std::min(speed * 0.03f, 1.2f) + 0.9f * J.cam_tumble;      // (it drops back a little at speed, and while it tumbles)
     // (the pivot is the car's centre of mass, not its origin on the ground line: rolling over,
@@ -2383,7 +2384,8 @@ void VulkanEngine::jeep_marks(JeepState& J, float dt) {
                 gpup::emit(b);
             }
         }
-        if (k > 0.22f && !(!hard && gpup::on())) {
+        car_tyre_smoke(J, w, g, axle, up, v, dt, hard);       // (burnt rubber by the tyre's heat, as GPU particles: car_smoke.cpp; the puffs below only without them)
+        if (k > 0.22f && (!gpup::on() || car_smoke_old())) {
             J.puff_acc += dt * k * (hard ? 22.0f : 16.0f) * (burn && w >= 2 ? 3.0f : 1.0f);
             while (J.puff_acc >= 1.0f) {
                 J.puff_acc -= 1.0f;
@@ -2500,7 +2502,11 @@ bool VulkanEngine::jeep_heat_sources(std::vector<glm::vec4>& out, glm::vec3 eye)
         const glm::vec3 p = glm::vec3(B * glm::vec4(c->tail[1].x * 0.55f, 0.42f, tail.z + 0.35f, 1.0f));
         if (glm::distance(p, eye) > 70.0f) return;
         const float rpm = glm::clamp(c->snd_rpm / std::max(c->tune.engine_max_rpm, 1000.0f), 0.0f, 1.0f);
-        const float k = 0.55f + 0.9f * rpm + 0.5f * glm::clamp(c->snd_load, 0.0f, 1.0f);
+        // (2026-12-03, "the exhaust is a bit too much, specially when driving and behind it": it was 0.55 + 0.9 rpm + 0.5 load at any
+        //  speed. Now faint at idle, by the load, and torn away by the car's own wake as it moves - engine/car_smoke.h exhaust_step)
+        (void)rpm;
+        const float k = car_smoke_old() ? 0.55f + 0.9f * rpm + 0.5f * glm::clamp(c->snd_load, 0.0f, 1.0f) : car_exhaust_shimmer(c);
+        if (k < 0.04f) return;
         out.push_back(glm::vec4(p + glm::vec3(0.0f, 0.25f, 0.0f), 0.55f));
         out.push_back(glm::vec4(k, 1.6f, 2.0f, 9.0f));
     };
@@ -2769,7 +2775,8 @@ void VulkanEngine::jeep_fx(std::vector<Vertex>& marks, std::vector<Vertex>& puff
             const glm::mat4& B = c->st.body;
             const glm::vec3 f = -glm::normalize(glm::vec3(B[2]));
             for (int s = 0; s < 2; ++s) {
-                if (c->boosting) flare(glm::vec3(B * glm::vec4(c->tail[s], 1.0f)) - f * 0.08f, -f, 0.36f, glm::vec3(0.35f, 0.65f, 1.0f) * 3.2f, 40.0f);
+                // (2026-12-03: the boost's blue glow at the tail is gone - an afterfire and a flame at the pipes instead, car_smoke.cpp; VIBE_SMOKE_OLD=1 shows it)
+                if (c->boosting && car_smoke_old()) flare(glm::vec3(B * glm::vec4(c->tail[s], 1.0f)) - f * 0.08f, -f, 0.36f, glm::vec3(0.35f, 0.65f, 1.0f) * 3.2f, 40.0f);
             }
         }
         for (int w = 0; w < 4 && !gpu_decals_on(); ++w) {          // (the GPU decal store lays them instead: gpu_decal_tyre)

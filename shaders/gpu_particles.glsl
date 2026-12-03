@@ -36,6 +36,9 @@ layout(std140, set = GPUP_SET, binding = 1) uniform GpuParams {
     vec4 screen;        // render width, height, 1/width, 1/height
     vec4 lp;            // xy the projection's [3][2], [2][2] (view depth = x / (depth + y)), z collisions on, w the frame's seed
     vec4 opt;           // x 1 = big puffs are drawn at half resolution, y from this radius on screen (render pixels)
+    vec4 field;         // x vortons, y smoke lamps, z smoke quality (0 off, 1 low, 2 high)
+    vec4 vort[64];      // pairs: (place, core radius), (axis x strength now, -) - engine/car_smoke.h vorton_velocity
+    vec4 lamp[8];       // pairs: (place, reach), (colour x strength, -): small lights on smoke (tail lamps)
 } P;
 
 layout(std430, set = GPUP_SET, binding = 2) buffer Parts   { Particle parts[]; };
@@ -54,7 +57,7 @@ layout(std430, set = GPUP_SET, binding = 10) readonly buffer Requests { Request 
 const uint kBins = 1024u;
 
 // The kinds (engine/gpu_particles.h Kind).
-const int K_SMOKE = 0, K_DUST = 1, K_SPARK = 2, K_DEBRIS = 3, K_EXHAUST = 4, K_SPRAY = 5, K_FLAME = 6;
+const int K_SMOKE = 0, K_DUST = 1, K_SPARK = 2, K_DEBRIS = 3, K_EXHAUST = 4, K_SPRAY = 5, K_FLAME = 6, K_TYRE = 7;
 
 int   gp_kind(Particle q)  { return int(q.info.y + 0.5) & 15; }
 int   gp_flags(Particle q) { return int(q.info.y + 0.5) >> 4; }

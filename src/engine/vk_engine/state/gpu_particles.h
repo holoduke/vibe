@@ -19,6 +19,9 @@ struct GpuParams {
     glm::mat4 vp;
     glm::vec4 planes[5];
     glm::vec4 cam, fwd, right, up, wind, misc, screen, lp, opt;
+    glm::vec4 field;                // x vortons, y smoke lamps, z smoke quality (0 off, 1 low, 2 high), -
+    glm::vec4 vort[64];             // engine/gpu_particles.h set_vortons
+    glm::vec4 lamp[8];              // ... set_smoke_lamps
 };
 
 struct GpuState {

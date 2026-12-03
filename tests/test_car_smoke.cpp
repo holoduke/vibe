@@ -1,0 +1,231 @@
+// Car smoke, the rules (engine/car_smoke.h): a tyre's heat from how it slides and the smoke that
+// comes of it, the exhaust by what the engine does, the vortons the smoke rolls with.
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+#include "engine/car_smoke.h"
+
+using namespace vibe;
+using Catch::Approx;
+
+namespace {
+car_smoke::WheelIn rolling(float speed) {
+    car_smoke::WheelIn w; w.contact = true; w.wheel_speed = speed; w.v_long = speed; return w;
+}
+float run(car_smoke::Tyre& t, const car_smoke::WheelIn& w, float seconds, float* particles = nullptr, int quality = 2) {
+    float smoke = 0.0f, n = 0.0f;
+    for (int i = 0; i < int(seconds * 120.0f); ++i) { const auto o = car_smoke::tyre_step(t, w, 1.0f / 120.0f, quality); smoke = o.smoke; n += o.rate / 120.0f; }
+    if (particles) *particles = n;
+    return smoke;
+}
+}  // namespace
+
+TEST_CASE("tyre smoke: a tyre that rolls and grips makes none, at any speed", "[smoke]") {
+    for (float v : { 0.0f, 8.0f, 30.0f, 55.0f }) {
+        car_smoke::Tyre t;
+        float n = 0.0f;
+        CHECK(run(t, rolling(v), 20.0f, &n) == 0.0f);
+        CHECK(n == 0.0f);
+        // cornering inside its grip: 5 degrees of slip angle at that speed
+        car_smoke::WheelIn w = rolling(v); w.v_lat = 0.087f * v;
+        car_smoke::Tyre t2;
+        CHECK(run(t2, w, 20.0f, &n) == 0.0f);
+        CHECK(n == 0.0f);
+    }
+}
+
+TEST_CASE("tyre smoke: a burnout smokes after a moment, more the longer and the harder", "[smoke]") {
+    car_smoke::WheelIn w; w.contact = true; w.wheel_speed = 22.0f; w.v_long = 0.0f;
+    car_smoke::Tyre t;
+    float n = 0.0f;
+    CHECK(run(t, w, 0.08f, &n) == 0.0f);                 // (a chirp: nothing yet)
+    const float s1 = run(t, w, 0.6f, &n);
+    CHECK(s1 > 0.3f);
+    const float s2 = run(t, w, 2.0f, &n);
+    CHECK(s2 >= s1);
+    CHECK(s2 > 0.95f);
+    CHECK(n > 100.0f);
+    // half the wheel speed: less smoke
+    car_smoke::Tyre h; car_smoke::WheelIn wh = w; wh.wheel_speed = 7.0f;
+    CHECK(run(h, wh, 3.0f) < s2);
+    // let go: the heat goes, the smoke stops at once (it comes off while it slides)
+    CHECK(run(t, rolling(10.0f), 0.1f) == 0.0f);
+    run(t, rolling(10.0f), 8.0f);
+    CHECK(t.heat < 0.1f);
+}
+
+TEST_CASE("tyre smoke: a locked wheel from speed and a long slide smoke; a short one does not", "[smoke]") {
+    car_smoke::WheelIn lock; lock.contact = true; lock.wheel_speed = 0.0f; lock.v_long = 25.0f;
+    car_smoke::Tyre t;
+    CHECK(run(t, lock, 1.0f) > 0.5f);
+    car_smoke::WheelIn slide = rolling(20.0f); slide.v_lat = 9.0f;      // 24 degrees
+    car_smoke::Tyre s;
+    CHECK(run(s, slide, 0.1f) == 0.0f);
+    CHECK(run(s, slide, 1.5f) > 0.3f);
+}
+
+TEST_CASE("tyre smoke: the surface - less on a wet road with spray, none on earth, in the air or switched off", "[smoke]") {
+    car_smoke::WheelIn w; w.contact = true; w.wheel_speed = 22.0f; w.v_long = 0.0f;
+    car_smoke::Tyre dry, wet, earth, air, off;
+    float nd = 0.0f, nw = 0.0f, ne = 0.0f, na = 0.0f, no = 0.0f;
+    run(dry, w, 3.0f, &nd);
+    car_smoke::WheelIn ww = w; ww.wet = 1.0f;
+    run(wet, ww, 3.0f, &nw);
+    CHECK(nw < 0.45f * nd);
+    CHECK(car_smoke::tyre_step(wet, ww, 0.01f).spray > 0.0f);
+    CHECK(car_smoke::tyre_step(dry, w, 0.01f).spray == 0.0f);
+    car_smoke::WheelIn we = w; we.surface = car_smoke::Earth;
+    run(earth, we, 3.0f, &ne);
+    CHECK(ne == 0.0f);
+    car_smoke::WheelIn wa = w; wa.contact = false;
+    run(air, wa, 3.0f, &na);
+    CHECK(na == 0.0f);
+    run(off, w, 3.0f, &no, 0);
+    CHECK(no == 0.0f);
+    float nl = 0.0f; car_smoke::Tyre low;
+    run(low, w, 3.0f, &nl, 1);
+    CHECK(nl < 0.6f * nd);
+    CHECK(nl > 0.0f);
+}
+
+TEST_CASE("tyre smoke: the heat is the same whatever the frame rate", "[smoke]") {
+    car_smoke::WheelIn w; w.contact = true; w.wheel_speed = 15.0f; w.v_long = 2.0f;
+    car_smoke::Tyre a, b;
+    for (int i = 0; i < 240; ++i) car_smoke::tyre_step(a, w, 1.0f / 240.0f);
+    for (int i = 0; i < 20; ++i) car_smoke::tyre_step(b, w, 1.0f / 20.0f);
+    CHECK(a.heat == Approx(b.heat).epsilon(0.01));
+    // never beyond what that slide can heat it to
+    for (int i = 0; i < 2000; ++i) car_smoke::tyre_step(a, w, 0.05f);
+    CHECK(a.heat <= car_smoke::slide_power(w) * car_smoke::kHeatGain / car_smoke::kHeatLoss + 1e-3f);
+}
+
+TEST_CASE("tyre smoke: thrown backwards by a spinning wheel, forwards by a locked one", "[smoke]") {
+    const glm::vec3 fw(0, 0, -1), up(0, 1, 0), out(1, 0, 0);
+    glm::vec3 pos, vel;
+    car_smoke::tyre_throw(fw, up, out, glm::vec3(0.0f), 20.0f, 0.4f, glm::vec3(0.0f), pos, vel);
+    CHECK(glm::dot(vel, fw) < -2.0f);
+    CHECK(vel.y > 0.0f);
+    CHECK(glm::dot(vel, out) > 0.0f);
+    CHECK(glm::dot(pos, fw) < 0.0f);
+    car_smoke::tyre_throw(fw, up, out, fw * 25.0f, 0.0f, 0.4f, glm::vec3(0.0f), pos, vel);
+    CHECK(glm::dot(vel, fw) > 6.0f);              // (dragged along by the road under a locked tyre, less than the car's speed)
+    CHECK(glm::dot(vel, fw) < 25.0f);
+}
+
+namespace {
+uint32_t puffs_over(car_smoke::Exhaust& e, car_smoke::ExhaustIn in, float seconds, float* shimmer = nullptr, bool* pop = nullptr) {
+    uint32_t n = 0;
+    for (int i = 0; i < int(seconds * 60.0f); ++i) {
+        const auto o = car_smoke::exhaust_step(e, in, 1.0f / 60.0f);
+        n += o.puffs;
+        if (shimmer) *shimmer = o.shimmer;
+        if (pop && o.pop) *pop = true;
+    }
+    return n;
+}
+}  // namespace
+
+TEST_CASE("exhaust: a warm modern engine at a steady speed shows nothing, and no hot air at speed", "[smoke]") {
+    car_smoke::Exhaust e;
+    car_smoke::ExhaustIn in; in.running = true; in.rpm = 0.2f; in.load = 0.0f; in.gear = 1;
+    float sh = 0.0f;
+    puffs_over(e, in, 2.0f, &sh);                       // (the start's puff)
+    CHECK(puffs_over(e, in, 30.0f, &sh) == 0);          // idling
+    CHECK(sh > 0.1f); CHECK(sh < 0.5f);                 // a faint shimmer at the pipe
+    for (float kmh : { 30.0f, 80.0f, 130.0f }) {
+        in.speed = kmh / 3.6f; in.rpm = 0.45f; in.load = 0.35f; in.gear = 4;
+        puffs_over(e, in, 1.0f, &sh);
+        CHECK(puffs_over(e, in, 60.0f, &sh) == 0);      // a minute at that speed: nothing gathers behind it
+        CHECK(sh < (kmh < 50.0f ? 0.20f : 0.04f));
+    }
+    // (before 2026-12-03 the shimmer was 0.55 + 0.9 rpm + 0.5 load at any speed: 1.13 here)
+}
+
+TEST_CASE("exhaust: a stab of the throttle puffs once - little from a modern engine, more from an old one, dark from a diesel", "[smoke]") {
+    uint32_t n[3] = {};
+    for (int k = 0; k < 3; ++k) {
+        car_smoke::Exhaust e;
+        car_smoke::ExhaustIn in; in.running = true; in.rpm = 0.3f; in.load = 0.05f; in.gear = 2; in.speed = 8.0f; in.engine = car_smoke::Engine(k == 2 ? 0 : k);
+        if (k == 2) in.engine = car_smoke::Old;
+        puffs_over(e, in, 3.0f);
+        in.load = 1.0f;
+        n[k] = puffs_over(e, in, 1.0f);
+        if (in.engine != car_smoke::Diesel) CHECK(puffs_over(e, in, 20.0f) == 0);      // held down: no more comes (emission by what it does, not by time)
+    }
+    car_smoke::Exhaust d;
+    car_smoke::ExhaustIn in; in.running = true; in.rpm = 0.5f; in.load = 0.05f; in.gear = 2; in.speed = 8.0f; in.engine = car_smoke::Diesel;
+    puffs_over(d, in, 3.0f);
+    in.load = 1.0f;
+    const uint32_t nd = puffs_over(d, in, 1.0f);
+    const auto o = car_smoke::exhaust_step(d, in, 1.0f / 60.0f);
+    CHECK(n[0] <= 2);
+    CHECK(n[1] > n[0]);
+    CHECK(nd > n[1]);
+    CHECK(o.color.r < 0.2f);                            // dark
+    CHECK(puffs_over(d, in, 5.0f) > 20);                // a diesel pulling hard trails smoke
+    in.load = 0.1f;
+    puffs_over(d, in, 1.0f);
+    CHECK(puffs_over(d, in, 10.0f) <= 2);               // ... and not when it does not
+}
+
+TEST_CASE("exhaust: thinner and shorter-lived the faster the car goes; steam only from a cold engine in cold air", "[smoke]") {
+    car_smoke::Exhaust a, b;
+    car_smoke::ExhaustIn in; in.running = true; in.rpm = 0.5f; in.load = 1.0f; in.gear = 3; in.engine = car_smoke::Diesel;
+    in.speed = 0.0f;  const auto slow = car_smoke::exhaust_step(a, in, 1.0f / 60.0f);
+    in.speed = 30.0f; const auto fast = car_smoke::exhaust_step(b, in, 1.0f / 60.0f);
+    CHECK(fast.opacity < 0.5f * slow.opacity);
+    CHECK(fast.life < 0.6f * slow.life);
+    CHECK(car_smoke::wake_keep(0.0f) == 1.0f);
+    CHECK(car_smoke::wake_keep(22.0f) < 0.07f);
+    car_smoke::Exhaust c;
+    car_smoke::ExhaustIn idle; idle.running = true; idle.rpm = 0.15f; idle.cold = true;
+    CHECK(puffs_over(c, idle, 10.0f) > 20);             // steam for the first half minute
+    puffs_over(c, idle, 30.0f);
+    CHECK(puffs_over(c, idle, 30.0f) == 0);             // warm: none
+}
+
+TEST_CASE("exhaust: the boost pops at a change of gear and where the foot comes off", "[smoke]") {
+    car_smoke::Exhaust e;
+    car_smoke::ExhaustIn in; in.running = true; in.rpm = 0.8f; in.load = 1.0f; in.gear = 2; in.boost = true; in.speed = 20.0f;
+    bool pop = false;
+    puffs_over(e, in, 1.0f, nullptr, &pop);
+    CHECK_FALSE(pop);
+    in.gear = 3;
+    puffs_over(e, in, 0.1f, nullptr, &pop);
+    CHECK(pop);
+    pop = false; in.load = 0.0f;
+    puffs_over(e, in, 0.1f, nullptr, &pop);
+    CHECK(pop);
+    // a modern engine without the boost never does
+    car_smoke::Exhaust m; in.boost = false; in.load = 1.0f; pop = false;
+    puffs_over(m, in, 1.0f, nullptr, &pop); in.gear = 4; puffs_over(m, in, 0.2f, nullptr, &pop); in.load = 0.0f; puffs_over(m, in, 0.2f, nullptr, &pop);
+    CHECK_FALSE(pop);
+}
+
+TEST_CASE("vortons: the air turns about the axis, hardest at the core's edge, not at all far off; they fade and go", "[smoke]") {
+    car_smoke::Vorton q; q.axis = glm::vec3(0, 1, 0); q.gamma = 2.0f; q.core = 0.5f; q.life = 4.0f;
+    const glm::vec3 v = car_smoke::vorton_velocity(q, glm::vec3(0.5f, 0.0f, 0.0f));
+    CHECK(std::abs(glm::dot(v, glm::vec3(1, 0, 0))) < 1e-5f);          // round, not out
+    CHECK(v.y == 0.0f);
+    CHECK(glm::length(v) == Approx(2.0f * (1.0f - 1.0f / 16.0f) * (1.0f - 1.0f / 16.0f)).epsilon(0.01));
+    CHECK(glm::length(car_smoke::vorton_velocity(q, glm::vec3(0.1f, 0, 0))) < glm::length(v));
+    CHECK(glm::length(car_smoke::vorton_velocity(q, glm::vec3(1.5f, 0, 0))) < glm::length(v));
+    CHECK(glm::length(car_smoke::vorton_velocity(q, glm::vec3(2.1f, 0, 0))) == 0.0f);
+    CHECK(glm::length(car_smoke::vorton_velocity(q, glm::vec3(0, 1.0f, 0))) == 0.0f);     // on the axis: none
+    std::vector<car_smoke::Vorton> vs{ q };
+    for (int i = 0; i < 60; ++i) car_smoke::vortons_step(vs, glm::vec3(1.0f, 0.0f, 0.0f), 1.0f / 60.0f);
+    REQUIRE(vs.size() == 1);
+    CHECK(vs[0].p.x > 0.2f);                            // carried by the wind
+    CHECK(vs[0].core > 0.5f);
+    CHECK(vs[0].gamma < 2.0f);
+    CHECK(glm::length(car_smoke::vorton_velocity(vs[0], vs[0].p + glm::vec3(0.5f, 0, 0))) < glm::length(v));
+    for (int i = 0; i < 240; ++i) car_smoke::vortons_step(vs, glm::vec3(0.0f), 1.0f / 60.0f);
+    CHECK(vs.empty());
+    // a full list: the weakest goes
+    std::vector<car_smoke::Vorton> full;
+    for (int i = 0; i < 4; ++i) { car_smoke::Vorton a; a.gamma = float(i + 1); car_smoke::vorton_add(full, a, 4); }
+    car_smoke::Vorton strong; strong.gamma = 9.0f;
+    car_smoke::vorton_add(full, strong, 4);
+    REQUIRE(full.size() == 4);
+    float least = 1e9f; for (const auto& a : full) least = std::min(least, a.gamma);
+    CHECK(least == 2.0f);
+}

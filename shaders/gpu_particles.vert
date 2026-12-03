@@ -53,6 +53,8 @@ void main() {
         if (kind == K_DEBRIS) { w = max(r, px * 0.6); strength *= clamp(r / w, 0.3, 1.0); }
         float spin = (fl & 1) != 0 ? 0.0 : (kind == K_DEBRIS ? 9.0 : 0.25) * (q.info.z - 0.5);
         float ang = q.info.z * 6.2831853 + spin * q.vel_age.w;
+        // (tyre smoke turns as it rolls: up to 1.3 rad/s at birth either way, dying away over a few seconds)
+        if (kind == K_TYRE) ang = q.info.z * 6.2831853 + (fract(q.info.z * 7.31) - 0.5) * 2.6 * (1.0 - exp(-q.vel_age.w * 0.45)) / 0.45;
         float ca = cos(ang), sa = sin(ang);
         ax = (P.right.xyz * ca + P.up.xyz * sa) * w;
         ay = (-P.right.xyz * sa + P.up.xyz * ca) * w;

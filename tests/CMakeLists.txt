@@ -53,6 +53,7 @@ add_executable(vibe_tests
     test_road_signs.cpp
     test_asset_pack.cpp
     test_gpu_particles.cpp
+    test_car_smoke.cpp
     test_weather_surface.cpp
     test_ragdoll_joints.cpp
     test_garden.cpp
