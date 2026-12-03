@@ -1,0 +1,208 @@
+{
+  "comment": "engine frame: +y up, front = -z, +x = right; metres. body.mesh origin = on the ground under the middle of the wheelbase",
+  "wheel_radius": 0.335,
+  "wheel_width": 0.215,
+  "wheel_radius_rear": 0.355,
+  "wheel_width_rear": 0.295,
+  "wheelbase": 2.85,
+  "track": 1.6,
+  "track_rear": 1.58,
+  "wheel_mesh_axle_axis": [
+    1,
+    0,
+    0
+  ],
+  "wheel_mesh_outer_side": "+x (draw as is on the right, rotated 180 deg about y on the left)",
+  "wheel_mesh_note": "wheel.mesh = a front wheel, wheel_rear.mesh = a rear wheel (wider, larger): the same groups in the same order",
+  "wheels": {
+    "front_left": [
+      -0.8,
+      0.335,
+      -1.425
+    ],
+    "front_right": [
+      0.8,
+      0.335,
+      -1.425
+    ],
+    "rear_left": [
+      -0.79,
+      0.355,
+      1.425
+    ],
+    "rear_right": [
+      0.79,
+      0.355,
+      1.425
+    ]
+  },
+  "seat_driver": [
+    -0.36,
+    0.97,
+    0.42
+  ],
+  "seat_passenger": [
+    0.36,
+    0.97,
+    0.42
+  ],
+  "hip_driver": [
+    -0.36,
+    0.45,
+    0.42
+  ],
+  "pedal_gas": [
+    -0.2775,
+    0.36,
+    -0.38
+  ],
+  "floor_y": 0.22,
+  "foot_rest": [
+    -0.53,
+    -0.13
+  ],
+  "seat_back_deg": 13.0,
+  "legs": 0.85,
+  "steering_hub": [
+    -0.36,
+    0.775,
+    -0.02
+  ],
+  "steering_axis": [
+    0.0,
+    0.34202,
+    0.93969
+  ],
+  "steering_tilt_deg": 20.0,
+  "steering_mesh_axis": [
+    0,
+    0,
+    1
+  ],
+  "steering_placement": "spin about mesh +z, then rotate about +x by -steering_tilt_deg, then translate to steering_hub",
+  "headlights": [
+    [
+      -0.6025,
+      0.66,
+      -2.2955
+    ],
+    [
+      0.6025,
+      0.66,
+      -2.2955
+    ]
+  ],
+  "tail_lights": [
+    [
+      -0.47,
+      0.75,
+      2.529
+    ],
+    [
+      0.47,
+      0.75,
+      2.529
+    ]
+  ],
+  "exit_left": [
+    -1.96,
+    0.0,
+    0.54
+  ],
+  "exit_right": [
+    1.96,
+    0.0,
+    0.54
+  ],
+  "bounds_min": [
+    -1.1,
+    0.17,
+    -2.33
+  ],
+  "bounds_max": [
+    1.1,
+    1.33,
+    2.5335
+  ],
+  "bounds_note": "bounds are of the whole body.mesh, door mirrors and bumpers included; the hull alone is 1.913 wide",
+  "collision_boxes": [
+    {
+      "name": "nose",
+      "center": [
+        0.0,
+        0.565,
+        -2.115
+      ],
+      "half_extents": [
+        0.88,
+        0.305,
+        0.185
+      ]
+    },
+    {
+      "name": "bonnet",
+      "center": [
+        0.0,
+        0.5785,
+        -1.19
+      ],
+      "half_extents": [
+        0.93,
+        0.3185,
+        0.74
+      ]
+    },
+    {
+      "name": "cabin",
+      "center": [
+        0.0,
+        0.555,
+        0.7
+      ],
+      "half_extents": [
+        0.96,
+        0.295,
+        1.15
+      ]
+    },
+    {
+      "name": "roof",
+      "center": [
+        0.0,
+        1.085,
+        0.435
+      ],
+      "half_extents": [
+        0.66,
+        0.235,
+        0.415
+      ]
+    },
+    {
+      "name": "rear_screen",
+      "center": [
+        0.0,
+        1.0145,
+        1.35
+      ],
+      "half_extents": [
+        0.66,
+        0.1645,
+        0.5
+      ]
+    },
+    {
+      "name": "boot",
+      "center": [
+        0.0,
+        0.6575,
+        2.17
+      ],
+      "half_extents": [
+        0.94,
+        0.3375,
+        0.32
+      ]
+    }
+  ]
+}
