@@ -118,6 +118,7 @@ void bench_tune(anim::CharacterAnimator& an) {
             else if (k == "steadytime") t.matcher.steady_time = v;
             else if (k == "mwalk") t.matcher.walk_speed = v;
             else if (k == "mrun") t.matcher.run_speed = v;
+            else if (k == "maxstride") t.max_stride = v;
             else if (k == "maxrate") t.max_rate = v;
         }
         p = q + 1;

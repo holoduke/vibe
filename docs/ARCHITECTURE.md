@@ -617,6 +617,30 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   come out of the generator); sprint 180 0.36 m/s; distance-matched starts and stops not built (the planted
   slide through a start / stop is 0.00 / 0.03 m/s already - the matcher's trajectory includes the deceleration
   and the rate fit plays by speed); turn in place is the existing step turn (90 degrees fast: 0.03 m/s, 12 rad/s).
+  ROUND 4 (2026-12-03): (13) THE AIMED SIDESTEP, made from data we have: `stretch_stride` (raw_clip.h) takes the
+  generated `sidewalk_*` takes (1.2 - 1.4 m/s, no flight, good feet) and makes each step longer at the take's own
+  cadence - the root's travel scaled about the start, each ankle's path shifted with it from stance to stance (a
+  planted foot stays planted; the stance is not widened), the hips lowered by one height for the whole take
+  (3 - 8 cm: a foot within 0.97 of the leg in 90 % of the frames, never lower than the take had to be) and the legs
+  re-solved by the two-bone fit of the skate cleanup. Cooked from `<loco dir>/stretch.txt` (lines "<file> <scale>",
+  files under `stretch/` so they are not also cooked as they are), named `hy_<stem>_x<scale x 100>`; the four takes
+  at 1.24 - 1.42 come out at 1.68 m/s. Aimed strafe at 1.8 m/s: Neutral_SW at 1.5x -> hy_sidewalk_left_s23_x142 at
+  1.0 - 1.12x, stride 1.00, planted slide 0.04 -> 0.01 m/s, knee 16 -> 14 rad/s, hips bob 5.2 -> 4.7 cm, head turn
+  0.69 -> lower, both feet down more than half the time (no flight). Tried first: scaling the ankles' paths as a
+  whole (the stance widened 1.5x, the hips had to come down 12 - 15 cm) and lowering the hips frame by frame as each
+  step needed (9.4 cm of bob). (14) The SPRINT 180 (0.36 -> 0.14 m/s): its worst frame was a recovery step's foot
+  pulled in by the reach rule (11) while still on the ground - at a sprint the rule now acts on a stepping foot only
+  once it is off the ground. Its peak joint rate went 42 -> 53 rad/s (a recovery step in the pivot take, which
+  plays at rate 1.4 and stride 2.4 - 2.75 there); capping the stride at 1.5 - 2.2 made the slide 1.1 - 1.3 m/s.
+  A proper plant-and-turn pivot is not built. (15) The NPC log (`VIBE_LOG_NPC_ANIM`) SPIKE lines now say how much of
+  a joint's turn is its own (in the model's frame) and how fast the frame itself turns: in a walk-by run every
+  spike was the joint's own (the frame 0.0) - the toe spikes (16.6 / 17 rad/s, two a minute, level 2 only) come from
+  the animator, not the body's heading; the stand-up knee and hips were not caught (the test games were closed
+  from outside after 10 s and 0.2 s). Bench key `maxstride`.
+  (16) With the stretched sidesteps in the set the aimed stick walk (1.6 m/s, test "a steady walk plays a walk")
+  settled on Neutral_TR1 and jumped inside it 2.3 times a second: the standing style's TR takes (changes of pace
+  and way) are now tagged kTagTransition in the cook like StartStop (not Crouched_TR*: the crouch walk is one) -
+  back to Neutral_FW at 1.17 a second, the aimed sidestep unchanged. The test prints the clips it played.
 
 - **How tall everybody is** (2026-12-01): one number sets it, the standing eye `game::Player::kEyeOffsetStand`
   (0.76 above the capsule's centre = 1.66 m above the feet). The soldier's mesh, every NPC build

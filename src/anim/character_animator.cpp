@@ -1524,7 +1524,7 @@ void CharacterAnimator::feet(const CharacterAnimationInput& in, glm::vec2 v_loca
         // came back, 44 - 49 rad/s through a start (vibe_animbench moves, real-asset test).
         // (not the let-go feet of a sprint, from 5 m/s: their stride is longer than that - pulled in, a steady sprint slid
         //  0.18 m/s; only in the air - the swing - or only in a recovery step, the sideways sprint's knee went 52 - 78 rad/s)
-        if (tuning.reach_keep && !lk.on && (speed < 5.0f || lk.step >= 0.0f) && tuning.lock_reach > 0.0f && glm::dot(lk.off, lk.off) > 1e-8f) {
+        if (tuning.reach_keep && !lk.on && (speed < 5.0f || (lk.step >= 0.0f && !cur_.contact[side])) && tuning.lock_reach > 0.0f && glm::dot(lk.off, lk.off) > 1e-8f) {
             const int up = rig[side == 0 ? Role::LeftUpLeg : Role::RightUpLeg], lo = rig[side == 0 ? Role::LeftLeg : Role::RightLeg];
             const glm::vec3 pu = glm::vec3(model_[size_t(up)][3]);
             const float leg = glm::length(glm::vec3(model_[size_t(lo)][3]) - pu) + glm::length(base - glm::vec3(model_[size_t(lo)][3]));

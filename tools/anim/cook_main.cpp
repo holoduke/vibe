@@ -15,6 +15,7 @@
 #include <cstring>
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <vector>
 
 using namespace vibe;
@@ -97,6 +98,22 @@ int main(int argc, char** argv) {
             const bool transition = stem.find("start") != std::string::npos || stem.find("stop") != std::string::npos ||
                                     stem.find("pivot") != std::string::npos || stem.find("turn") != std::string::npos;
             takes.push_back({ e.path().filename().string(), "hy_" + e.path().stem().string(), anim::kTagLocomotion | anim::kTagShortTake | (transition ? uint32_t(anim::kTagTransition) : 0u), false, true });   // (clean_skate: the generated feet slide)
+        }
+        // (2026-12-03) STRETCHED TAKES: <loco dir>/stretch.txt, lines "<file under the loco dir> <scale>" - the
+        // take cooked with its steps `scale` times as long at its own cadence (stretch_stride, raw_clip.h), named
+        // hy_<stem>_x<scale x 100>. The files sit in a sub-directory (stretch/) so they are not also cooked as
+        // they are: the aimed sidestep (generated at 1.2 - 1.4 m/s, needed at 1.8).
+        {
+            std::ifstream sf(loco_dir + "/stretch.txt");
+            std::string file;
+            float scale = 1.0f;
+            while (sf >> file >> scale) {
+                if (file.empty() || file[0] == '#' || scale <= 0.0f) continue;
+                const std::string stem = std::filesystem::path(file).stem().string();
+                anim::offline::TakeSource t{ file, "hy_" + stem + "_x" + std::to_string(int(std::lround(scale * 100.0f))), anim::kTagLocomotion | anim::kTagShortTake, false, true };
+                t.stride_scale = scale;
+                takes.push_back(t);
+            }
         }
         std::sort(takes.begin(), takes.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
         anim::offline::RetargetParams lrp = anim::offline::smplh_params();

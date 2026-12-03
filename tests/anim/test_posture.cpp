@@ -209,6 +209,8 @@ TEST_CASE("real asset: a steady walk plays a walk - no start or stop take, no cl
     const float dt = 1.0f / 60.0f;
     uint32_t sw0 = 0;
     int transition_frames = 0, frames = 0;
+    std::string seq;                                    // (the clips it played, in order: said when it fails)
+    int last_clip = -2;
     for (float t = 0.0f; t < 9.0f; t += dt) {
         game::update_player(p, pin, world, dt);
         CharacterAnimationInput in;
@@ -226,7 +228,9 @@ TEST_CASE("real asset: a steady walk plays a walk - no start or stop take, no cl
         if (t < 3.0f) { sw0 = a.debug().switches; continue; }
         ++frames;
         if (a.debug().clip >= 0 && (set.runtime->clip(a.debug().clip).tags & kTagTransition)) ++transition_frames;
+        if (a.debug().clip != last_clip) { last_clip = a.debug().clip; seq += std::string(" ") + (last_clip >= 0 ? set.runtime->clip(last_clip).name : std::string("-")); }
     }
+    INFO("clips played:" << seq);
     CHECK(float(a.debug().switches - sw0) / 6.0f < 2.0f);
     // (an asset cooked before kTagTransition has none tagged: this part then says nothing)
     CHECK(transition_frames < frames / 10);

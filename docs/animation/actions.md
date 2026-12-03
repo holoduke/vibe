@@ -197,6 +197,9 @@ The player's own sequence (docs/ARCHITECTURE.md "Getting in and out of a car") p
   `loco5.txt` (`sidebrisk_*`, seeds 11 / 23 / 37 / 51 / 67), outputs `vibe_out_loco2..5`. The sidesteps
   either come out at 1.2 - 1.4 m/s (good feet, but they move the strafe flip onto a sprint start) or faster with
   flight phases / a gallop; why each was dropped: docs/ARCHITECTURE.md, posture entry, "ROUND 3".
+  (2026-12-03, round 4) `C:/Users/gillis/dev/mocap/hy_loco/stretch.txt` + `stretch/`: four `sidewalk_*` takes
+  (from `vibe_out_loco3`) cooked with their steps 1.24 - 1.42 times as long (`stretch_stride`, raw_clip.h) as
+  `hy_sidewalk_*_x<scale>` - the aimed sidestep at 1.68 m/s. The cook line is unchanged.
 - Which take is which clip: `C:/Users/gillis/dev/mocap/cmu_actions_src/list.txt` (name, CMU subject_trial; fetched from raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/NNN/NN_MM.bvh). The database's own index of 18 subjects, parsed: `C:/Users/gillis/dev/mocap/cmu_idx/all.tsv`.
 - `st_*` standing (drinking, a phone, laughing, waving, shrugging, stretching, waiting, hand signals, a camera, headphones, a jacket ...), `wk_*` work (washing a window, sweeping, mopping, digging, raking, a heavy box, planting, hanging a picture ...), `ex_*` exercise.
 - Played by `npc_world.cpp` "MORE TO DO": somebody who stands does one of a list for their dress every other 13 s (only takes that stay in place and last 4 s or more). The `wk_*` with a tool in the hands, the `ex_*` and the long takes are cooked but nobody plays them yet - they need places (somebody sweeping the hangar, soldiers at exercise on the apron).

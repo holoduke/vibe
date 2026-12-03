@@ -33,6 +33,8 @@ struct Track {
     int pose = -1, act = -1, style = -1, mood = -1, clip = -2, layer = -2, lod = -1, seated = -1;
     glm::vec3 hips{0.0f};
     std::vector<glm::quat> rot;
+    std::vector<glm::quat> mrot;         // (the same in the model's own frame: what the animator did, the body's turn left out)
+    float yaw = 0.0f;                    // the model frame's heading
     double last_change = -1e9, up_at = -1e9, seen = -1e9;
     uint32_t mm_switches = 0;            // the animator's motion-matching switches so far
     glm::vec3 up_aim{0.0f};
@@ -101,12 +103,16 @@ struct Log {
         const glm::vec3 hips = hj >= 0 && size_t(hj) < M.size() ? glm::vec3(model * M[size_t(hj)][3]) : glm::vec3(model[3]);
         float spin = 0.0f; int spin_j = -1;
         std::vector<glm::quat> rot(static_cast<size_t>(roles), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        std::vector<glm::quat> mrot(static_cast<size_t>(roles), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        if (t.mrot.size() != size_t(roles)) t.mrot.assign(size_t(roles), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        const float yaw = std::atan2(model[2][0], model[2][2]);
         for (int r = 1; r < roles; ++r) {
             const int j = rig[anim::Role(r)];
             if (j < 0 || size_t(j) >= M.size()) continue;
             glm::mat3 W = R0 * glm::mat3(M[size_t(j)]);
             for (int k = 0; k < 3; ++k) W[k] = glm::normalize(W[k]);
             rot[size_t(r)] = glm::quat_cast(W);
+            { glm::mat3 Mj(M[size_t(j)]); for (int k = 0; k < 3; ++k) Mj[k] = glm::normalize(Mj[k]); mrot[size_t(r)] = glm::quat_cast(Mj); }
             if (!fresh && t.lod >= 0 && t.lod < 3 && in.lod < 3 && dt > 1e-4f) {
                 const glm::quat d = rot[size_t(r)] * glm::inverse(t.rot[size_t(r)]);
                 const float ang = 2.0f * std::acos(std::min(std::abs(d.w), 1.0f));
@@ -118,8 +124,17 @@ struct Log {
         const bool running = v.pose == npc::Pose::Run;
         if (!running && (spin > kSpinMax || hv > std::abs(v.speed) + kHipsSlack)) {
             ++c.spikes;
-            std::snprintf(line, sizeof line, "[npc-anim] %.2f person %u SPIKE: %s %.1f rad/s, hips %.2f m/s (walks %.2f); pose %d act %d (%.2f s) clip %s lod %d seated %d; hands held %u (%.2f / %.2f), on a counter %.2f / %.2f, right grip (%.2f %.2f %.2f); changed:%s",
-                          now, id, spin_j > 0 ? anim::role_name(anim::Role(spin_j)) : "-", double(spin), double(hv), double(v.speed), pose, act, double(v.act_t),
+            // (round 4, 2026-12-03: how much of it is the joint in the model's own frame, and how fast the frame itself turns)
+            float own = 0.0f, turn = 0.0f;
+            if (spin_j > 0 && dt > 1e-4f) {
+                const glm::quat d = mrot[size_t(spin_j)] * glm::inverse(t.mrot[size_t(spin_j)]);
+                own = 2.0f * std::acos(std::min(std::abs(d.w), 1.0f)) / dt;
+                turn = std::abs(std::remainder(yaw - t.yaw, 6.2831853f)) / dt;
+            }
+            char extra[96];
+            std::snprintf(extra, sizeof extra, " (own %.1f, the frame turns %.1f rad/s)", double(own), double(turn));
+            std::snprintf(line, sizeof line, "[npc-anim] %.2f person %u SPIKE: %s %.1f rad/s%s, hips %.2f m/s (walks %.2f); pose %d act %d (%.2f s) clip %s lod %d seated %d; hands held %u (%.2f / %.2f), on a counter %.2f / %.2f, right grip (%.2f %.2f %.2f); changed:%s",
+                          now, id, spin_j > 0 ? anim::role_name(anim::Role(spin_j)) : "-", double(spin), extra, double(hv), double(v.speed), pose, act, double(v.act_t),
                           clip_name(clip), in.lod, seated, unsigned(in.hold_hands), double(an.hold_weight(0)), double(an.hold_weight(1)), double(an.rest_weight(0)), double(an.rest_weight(1)),
                           double(in.hold_grip[1].x), double(in.hold_grip[1].y), double(in.hold_grip[1].z), t.recent.empty() ? " nothing" : t.recent.c_str());
             log::infof("%s", line);
@@ -135,6 +150,7 @@ struct Log {
             t.mm_switches = sw;
         }
         t.rot.swap(rot); t.hips = hips;
+        t.mrot.swap(mrot); t.yaw = yaw;
         t.pose = pose; t.act = act; t.style = style; t.mood = mood; t.clip = clip; t.layer = layer; t.seated = seated; t.lod = in.lod;
         c.person_s += double(dt);
         if (now >= next_census) {

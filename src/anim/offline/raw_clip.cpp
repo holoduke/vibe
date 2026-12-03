@@ -148,6 +148,37 @@ void relabel_contacts_strict(const SkeletonDef& s, RawClip& c, const StrictConta
     }
 }
 
+namespace {
+// The two-bone fit of one leg of frame f to a target for its ankle: the knee's bend plane and the foot's
+// orientation kept, bone lengths unchanged (rot / pos: that frame's clip_fk, before the change).
+void solve_leg(const SkeletonDef& s, RawClip& c, int f, int A, int B, int C, const glm::vec3& target,
+               const std::vector<glm::quat>& rot, const std::vector<glm::vec3>& pos) {
+    const glm::vec3 pa = pos[size_t(A)], pb0 = pos[size_t(B)], pc0 = pos[size_t(C)];
+    const float l1 = glm::length(pb0 - pa), l2 = glm::length(pc0 - pb0);
+    glm::vec3 d = target - pa;
+    float dist = glm::length(d);
+    if (l1 < 1e-5f || l2 < 1e-5f || dist < 1e-4f) return;
+    const glm::vec3 dir = d / dist;
+    dist = std::clamp(dist, std::abs(l1 - l2) + 0.01f, (l1 + l2) * 0.999f);
+    const float ca = std::clamp((l1 * l1 + dist * dist - l2 * l2) / (2.0f * l1 * dist), -1.0f, 1.0f);
+    glm::vec3 pole = pb0 - pa;
+    pole -= dir * glm::dot(pole, dir);
+    if (glm::dot(pole, pole) < 1e-8f) return;
+    pole = glm::normalize(pole);
+    const glm::vec3 pb = pa + dir * (l1 * ca) + pole * (l1 * std::sqrt(std::max(0.0f, 1.0f - ca * ca)));
+    const glm::vec3 pc = pa + dir * dist;
+    const int par = s.parents[size_t(A)];
+    const glm::quat P = par >= 0 ? rot[size_t(par)] : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    const glm::quat Ra = rot[size_t(A)], Rb = rot[size_t(B)], Rc = rot[size_t(C)];
+    const glm::quat Ra2 = glm::normalize(quat_from_to(glm::normalize(pb0 - pa), glm::normalize(pb - pa)) * Ra);
+    const glm::quat turned = Ra2 * glm::inverse(Ra);
+    const glm::quat Rb2 = glm::normalize(quat_from_to(glm::normalize(turned * (pc0 - pb0)), glm::normalize(pc - pb)) * turned * Rb);
+    c.at(f, A).r = glm::normalize(glm::inverse(P) * Ra2);
+    c.at(f, B).r = glm::normalize(glm::inverse(Ra2) * Rb2);
+    c.at(f, C).r = glm::normalize(glm::inverse(Rb2) * Rc);     // (the foot keeps its orientation)
+}
+}  // namespace
+
 int clean_foot_skate(const SkeletonDef& s, RawClip& c, const SkateCleanupParams& p) {
     const int feet[2] = { s.find("LeftFoot"), s.find("RightFoot") };
     const int legs[2][2] = { { s.find("LeftUpLeg"), s.find("LeftLeg") }, { s.find("RightUpLeg"), s.find("RightLeg") } };
@@ -198,34 +229,115 @@ int clean_foot_skate(const SkeletonDef& s, RawClip& c, const SkateCleanupParams&
             const float wk = w[k][size_t(f)];
             if (wk <= 0.0f) continue;
             clip_fk(s, c, f, rot, pos);
-            const int A = legs[k][0], B = legs[k][1], C = feet[k];
-            const glm::vec3 pa = pos[size_t(A)], pb0 = pos[size_t(B)], pc0 = pos[size_t(C)];
-            const glm::vec3 target = glm::mix(pc0, want[k][size_t(f)], wk);
-            const float l1 = glm::length(pb0 - pa), l2 = glm::length(pc0 - pb0);
-            glm::vec3 d = target - pa;
-            float dist = glm::length(d);
-            if (l1 < 1e-5f || l2 < 1e-5f || dist < 1e-4f) continue;
-            const glm::vec3 dir = d / dist;
-            dist = std::clamp(dist, std::abs(l1 - l2) + 0.01f, (l1 + l2) * 0.999f);
-            const float ca = std::clamp((l1 * l1 + dist * dist - l2 * l2) / (2.0f * l1 * dist), -1.0f, 1.0f);
-            glm::vec3 pole = pb0 - pa;
-            pole -= dir * glm::dot(pole, dir);
-            if (glm::dot(pole, pole) < 1e-8f) continue;
-            pole = glm::normalize(pole);
-            const glm::vec3 pb = pa + dir * (l1 * ca) + pole * (l1 * std::sqrt(std::max(0.0f, 1.0f - ca * ca)));
-            const glm::vec3 pc = pa + dir * dist;
-            const int par = s.parents[size_t(A)];
-            const glm::quat P = par >= 0 ? rot[size_t(par)] : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-            const glm::quat Ra = rot[size_t(A)], Rb = rot[size_t(B)], Rc = rot[size_t(C)];
-            const glm::quat Ra2 = glm::normalize(quat_from_to(glm::normalize(pb0 - pa), glm::normalize(pb - pa)) * Ra);
-            const glm::quat turned = Ra2 * glm::inverse(Ra);
-            const glm::quat Rb2 = glm::normalize(quat_from_to(glm::normalize(turned * (pc0 - pb0)), glm::normalize(pc - pb)) * turned * Rb);
-            c.at(f, A).r = glm::normalize(glm::inverse(P) * Ra2);
-            c.at(f, B).r = glm::normalize(glm::inverse(Ra2) * Rb2);
-            c.at(f, C).r = glm::normalize(glm::inverse(Rb2) * Rc);     // (the foot keeps its orientation)
+            solve_leg(s, c, f, legs[k][0], legs[k][1], feet[k], glm::mix(pos[size_t(feet[k])], want[k][size_t(f)], wk), rot, pos);
         }
     }
     return pinned;
+}
+
+int stretch_stride(const SkeletonDef& s, RawClip& c, float scale, const StrideStretchParams& p) {
+    const int feet[2] = { s.find("LeftFoot"), s.find("RightFoot") };
+    const int legs[2][2] = { { s.find("LeftUpLeg"), s.find("LeftLeg") }, { s.find("RightUpLeg"), s.find("RightLeg") } };
+    if (feet[0] < 0 || feet[1] < 0 || legs[0][0] < 0 || legs[0][1] < 0 || legs[1][0] < 0 || legs[1][1] < 0 || c.frames < 2) return 0;
+    const int n = c.frames;
+    std::vector<glm::quat> rot;
+    std::vector<glm::vec3> pos;
+    // what is scaled: the root's travel and both ankles' paths over the ground, about where the clip starts
+    std::vector<glm::vec3> foot[2];
+    std::vector<float> leg_len[2];
+    std::vector<float> was_reach[2];
+    clip_fk(s, c, 0, rot, pos);
+    const glm::vec3 o = pos[0];
+    // Each foot's path moves by (scale - 1) x the root's travel up to the middle of the stance it is in - so a
+    // planted foot stays planted, the step between two plants is `scale` times as long, and at the middle of a
+    // stance the foot is where it was against the hips (the stance is not widened: scaled as a whole about the
+    // start, the sidestep's feet went 1.5 times as far apart and the hips had to come down 15 cm). Between two
+    // stances (the swing) the shift is eased from one to the next.
+    const FootTrack tr = track_feet(s, c, feet);
+    std::vector<glm::vec3> root(static_cast<size_t>(n));
+    for (int f = 0; f < n; ++f) { clip_fk(s, c, f, rot, pos); root[size_t(f)] = pos[0]; }
+    for (int k = 0; k < 2; ++k) {
+        std::vector<char> st(static_cast<size_t>(n), 0);
+        for (int f = 0; f < n; ++f)
+            st[size_t(f)] = tr.p[k][size_t(f)].y - tr.ground[k] < 0.07f && tr.speed[k][size_t(f)] < std::max(0.6f, 0.35f * tr.root_speed[size_t(f)]) ? 1 : 0;
+        std::vector<glm::vec2> shift(static_cast<size_t>(n), glm::vec2(0.0f));
+        std::vector<char> have(static_cast<size_t>(n), 0);
+        std::vector<std::pair<int, int>> stances;
+        for (int a = 0; a < n;) {
+            if (!st[size_t(a)]) { ++a; continue; }
+            int b = a;
+            while (b + 1 < n && st[size_t(b + 1)]) ++b;
+            stances.emplace_back(a, b);
+            const glm::vec3 m = root[size_t((a + b) / 2)];
+            for (int g = a; g <= b; ++g) { shift[size_t(g)] = glm::vec2(m.x - o.x, m.z - o.z) * (scale - 1.0f); have[size_t(g)] = 1; }
+            a = b + 1;
+        }
+        if (stances.empty()) {      // (no stance found: the whole path scaled)
+            for (int f = 0; f < n; ++f) shift[size_t(f)] = glm::vec2(tr.p[k][size_t(f)].x - o.x, tr.p[k][size_t(f)].z - o.z) * (scale - 1.0f);
+        } else {
+            for (int f = 0; f < stances.front().first; ++f) shift[size_t(f)] = shift[size_t(stances.front().first)];
+            for (int f = stances.back().second + 1; f < n; ++f) shift[size_t(f)] = shift[size_t(stances.back().second)];
+            for (size_t i = 0; i + 1 < stances.size(); ++i) {
+                const int a = stances[i].second, b = stances[i + 1].first;
+                for (int g = a + 1; g < b; ++g) {
+                    const float u = float(g - a) / float(b - a), e = u * u * (3.0f - 2.0f * u);
+                    shift[size_t(g)] = glm::mix(shift[size_t(a)], shift[size_t(b)], e);
+                }
+            }
+        }
+        for (int f = 0; f < n; ++f) {
+            glm::vec3 q = tr.p[k][size_t(f)];
+            q.x += shift[size_t(f)].x;
+            q.z += shift[size_t(f)].y;
+            foot[k].push_back(q);
+        }
+    }
+    for (int f = 0; f < n; ++f) {
+        clip_fk(s, c, f, rot, pos);
+        for (int k = 0; k < 2; ++k) {
+            const float L = glm::length(pos[size_t(legs[k][1])] - pos[size_t(legs[k][0])]) + glm::length(pos[size_t(feet[k])] - pos[size_t(legs[k][1])]);
+            leg_len[k].push_back(L);
+            was_reach[k].push_back(glm::length(pos[size_t(feet[k])] - pos[size_t(legs[k][0])]) / std::max(L, 1e-4f));   // (as the take has it)
+        }
+    }
+    for (int f = 0; f < n; ++f) {
+        Transform& r = c.at(f, 0);
+        r.t.x = o.x + (r.t.x - o.x) * scale;
+        r.t.z = o.z + (r.t.z - o.z) * scale;
+    }
+    // the hips lowered where a foot would be out of reach (a longer step is taken lower), eased over time
+    std::vector<float> drop(size_t(n), 0.0f);
+    int lowered = 0;
+    for (int f = 0; f < n; ++f) {
+        clip_fk(s, c, f, rot, pos);
+        for (int k = 0; k < 2; ++k) {
+            const glm::vec3 h = pos[size_t(legs[k][0])], q = foot[k][size_t(f)];
+            const float reach = std::max(p.max_reach, was_reach[k][size_t(f)]) * leg_len[k][size_t(f)];   // (never lower than the take had to be)
+            const float dh = glm::length(glm::vec2(q.x - h.x, q.z - h.z));
+            const float most_dy = std::sqrt(std::max(0.0f, reach * reach - dh * dh));
+            drop[size_t(f)] = std::max(drop[size_t(f)], (h.y - q.y) - most_dy);
+        }
+    }
+    {
+        // (ONE height for the whole take - the drop_share-th of what the frames need: lowered frame by frame, as
+        //  each step needed, the hips bobbed 9.4 cm in the sidestep against the take's 5.8)
+        std::vector<float> sorted = drop;
+        std::sort(sorted.begin(), sorted.end());
+        const float one = sorted[size_t(std::clamp(int(p.drop_share * float(n - 1)), 0, n - 1))];
+        std::fill(drop.begin(), drop.end(), one);
+    }
+    const int hips = s.find("Hips");      // (the hips, not the root: the root stays on the ground plane)
+    for (int f = 0; f < n; ++f) {
+        const float d = std::clamp(drop[size_t(f)], 0.0f, p.max_drop);
+        if (d > 1e-4f && hips > 0) { c.at(f, hips).t.y -= d; lowered = std::max(lowered, int(std::lround(d * 1000.0f))); }
+    }
+    // both legs solved to the scaled ankle paths
+    for (int f = 0; f < n; ++f)
+        for (int k = 0; k < 2; ++k) {
+            clip_fk(s, c, f, rot, pos);
+            solve_leg(s, c, f, legs[k][0], legs[k][1], feet[k], foot[k][size_t(f)], rot, pos);
+        }
+    return lowered;
 }
 
 std::vector<std::pair<int, int>> gallop_free_spans(const SkeletonDef& s, const RawClip& c, const GallopParams& p) {

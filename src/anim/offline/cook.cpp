@@ -186,6 +186,10 @@ bool cook_style100(const std::string& dir, const SkeletonDef& skel, const std::v
             clip.info.name = src.style + "_" + kind;
             clip.info.loop = false;
             clip.info.tags = src.tags | (kind == "ID" && (src.tags & kTagJump) == 0 ? uint32_t(kTagIdle) : 0u);
+            // (2026-12-03) the standing style's TR takes (changes of pace and way, start to stop) are transitions too: with
+            // the stretched sidesteps in the set the stick walk (1.6 m/s, aimed) settled on Neutral_TR1 and hopped inside it
+            // 2.3 times a second (test "a steady walk plays a walk"). Not the crouched ones: the crouch walk is Crouched_TR1.
+            if (kind.rfind("TR", 0) == 0 && (src.tags & kTagLocomotion)) clip.info.tags |= kTagTransition;
             clip.info.provenance = "100STYLE " + file + " frames " + c0 + ".." + c1;
             clip.info.licence = "CC BY 4.0 - 100STYLE dataset, Ian Mason, Sebastian Starke, Taku Komura";
             relabel_contacts_strict(skel, clip);          // (2026-12-01: feet that really stand - raw_clip.h)
@@ -272,6 +276,10 @@ bool cook_takes(const std::string& dir, const std::vector<TakeSource>& sources, 
         if (src.clean_skate) {
             const int n = clean_foot_skate(skel, clip);
             if (log) log(src.name + ": " + std::to_string(n) + " stances pinned (foot-skate cleanup)");
+        }
+        if (src.stride_scale != 1.0f) {
+            const int n = stretch_stride(skel, clip, src.stride_scale);
+            if (log) log(src.name + ": steps x" + std::to_string(src.stride_scale) + ", hips lowered up to " + std::to_string(n) + " mm (stride stretch)");
         }
         relabel_contacts_strict(skel, clip);
         clip.info.name = src.name;

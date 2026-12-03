@@ -58,6 +58,19 @@ struct SkateCleanupParams {
 };
 int clean_foot_skate(const SkeletonDef& s, RawClip& c, const SkateCleanupParams& p = {});
 
+// STRIDE STRETCH (2026-12-03): a take made faster without playing it faster - the root's travel is scaled by
+// `scale` about where the clip starts and each ankle's path is shifted with it from stance to stance (a
+// planted foot stays planted, each step is `scale` times as long, the cadence is the take's), the hips are lowered so that a
+// foot is within `max_reach` of the leg in `drop_share` of the frames (one height for the whole take, at most `max_drop`), and
+// both legs are solved to the new paths (the two-bone fit of clean_foot_skate). For the aimed sidestep:
+// no capture or generated take sidesteps at 1.6 - 2 m/s without a flight. Returns how far the hips went down at most, mm.
+struct StrideStretchParams {
+    float max_reach = 0.97f;
+    float drop_share = 0.9f;
+    float max_drop = 0.15f;        // metres
+};
+int stretch_stride(const SkeletonDef& s, RawClip& c, float scale, const StrideStretchParams& p = {});
+
 // SIDEWAYS GALLOPS (2026-12-02). 100STYLE's sideways runs - and the sideways stretches of its transition
 // takes - are a gallop: the feet brought together and both off the ground each stride, the hips 12 - 13 cm
 // up and down. Nothing a soldier strafing with a rifle does; the motion matcher found them for an aimed
