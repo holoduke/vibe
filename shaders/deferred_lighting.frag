@@ -328,6 +328,22 @@ bool closest_hit_m(vec3 origin, vec3 dir, float t_max, uint mask, out float out_
 #define IC_BIND_RES  18
 #define IC_SALT 977u
 #include "irradiance_cache.glsl"      // the buffers, rc_pcg, and the irradiance entries (ic_lookup / ic_store)
+// The cache round of 2026-12-03: switches in scene.lp_flags.x (light_port.cpp gi_cache_bits; settings
+// gi_cache_*; VIBE_GI_OPT=<bits 1 2 4 8 16>, VIBE_GI_DEBUG=1 / 2 leaves only / 3 all but leaves).
+const int kGiDbg = 65536;          // the picture of who traces (below, g_gi_dbg)
+const int kGiBlocks = 131072;      // the tracing share by 8 x 8 blocks in turn (ic_feeds_block)
+const int kGiFeed1 = 262144;       // a pixel that traces only to feed a settled cell takes one ray
+const int kGiCoarse = 524288;      // coarse cells stand in for a cell without a value
+const int kGiEarly = 1048576;      // a cell whose samples agree is used from 8 samples on
+const int kGiLeafCoarse = 2097152; // a leaf's cell is one level coarser
+const int kGiDbgLeaf = 4194304, kGiDbgSolid = 8388608;
+const int kGiCalm = 8192;          // only a calm cell is fed at the long period (bits 24..30), the others one frame in 17
+// Who traces bounce rays, and why (VIBE_GI_DEBUG): green = the cell's value, no ray; blue = the
+// cell's value, and this pixel traces to feed it; cyan = a coarse cell's value, no ray; violet =
+// a coarse cell's value, traces; red = traces, no entry for its cell; yellow = traces, the cell
+// has too few samples; magenta = traces, the cell was not fed for 4 s; orange = traces, the
+// cache is not asked (off, or beyond 400 m). Grey = no bounce rays here (ground, sky, self-lit).
+vec3 g_gi_dbg = vec3(0.04);
 int rc_axis(vec3 n) {
     vec3 a = abs(n);
     if (a.x >= a.y && a.x >= a.z) return n.x > 0.0 ? 0 : 1;
@@ -771,6 +787,7 @@ void dl_main() {
             pre_c = ((int(scene.globe_info.w) & 402653184) == 402653184)          // (VIBE_RM_SKIP=402653184: the haze's own colour - it must match the sky behind)
                   ? ground_haze_colour(pre_to / max(pre_d, 1e-3), normalize(scene.sun_direction.xyz))
                   : ground_haze(pre_c, pre_d, pre_to / max(pre_d, 1e-3), normalize(scene.sun_direction.xyz));
+        if ((scene.lp_flags.x & kGiDbg) != 0) pre_c = vec3(0.25 * dot(pre_c, vec3(0.2126, 0.7152, 0.0722)));
         outColor = vec4(pre_c + pre_beam, 0.0);
         return;
     }
@@ -1388,7 +1405,9 @@ void dl_main() {
         // ray is traced - but for one pixel in sixteen, which traces as before and feeds the cell.
         // A cell without a value (just come into view) has every pixel trace: as it was.
         bool ic_on = (scene.rt_flags.x & 32) != 0 && cam_dist < 400.0;
-        bool ic_hit = false, ic_trace = true;
+        bool ic_hit = false, ic_trace = true, ic_coarse = false;
+        int  ic_why = 1;
+        int  gopt = scene.lp_flags.x;
         vec3 ic_irr = vec3(0.0);
         float ic_sv = 1.0;
         float ic_ra = hash12(gl_FragCoord.xy + fseed + vec2(311.0, 29.0));
@@ -1396,11 +1415,27 @@ void dl_main() {
             vec3 ic_j = vec3(hash12(gl_FragCoord.xy + fseed + vec2(57.0, 211.0)),
                              hash12(gl_FragCoord.xy + fseed + vec2(131.0, 5.0)),
                              hash12(gl_FragCoord.xy + fseed + vec2(7.0, 163.0)));
-            ic_hit = ic_lookup(world_pos, N, ic_j, ic_ra, ic_irr, ic_sv);
+            g_ic_lvl_add = (gopt & kGiLeafCoarse) != 0 && leafy ? 1 : 0;
+            g_ic_early = (gopt & kGiEarly) != 0;
+            g_ic_coarse = (gopt & kGiCoarse) != 0;
+            ic_hit = ic_lookup(world_pos, N, ic_j, ic_ra, ic_irr, ic_sv, ic_why, ic_coarse);
             if (ic_hit) {
-                ic_trace = ic_feeds(uvec2(gl_FragCoord.xy), uint(scene.rt_flags.w));
+                uvec2 fpx = uvec2(gl_FragCoord.xy);
+                uint bsh = 3u + uint((gopt >> 6) & 3);      // (blocks of 8, 16, 32 or 64 pixels a side: lp_flags.x bits 6-7)
+                if (ic_coarse) ic_trace = ic_feeds_block(fpx, uint(scene.rt_flags.w), 5u, 3u);
+                else if ((gopt & kGiBlocks) != 0) ic_trace = ic_feeds_block(fpx, uint(scene.rt_flags.w),
+                             ((gopt & kGiCalm) != 0 && !g_ic_calm) ? 17u : uint(max((gopt >> 24) & 127, 5)), bsh);
+                else ic_trace = ic_feeds(fpx, uint(scene.rt_flags.w));
+                // (a ray set that only feeds a cell the picture does not wait for: one ray. The cell
+                //  counts samples, not rays, and its mean is the same.)
+                if (ic_trace && !ic_coarse && (gopt & kGiFeed1) != 0) taken_gi = 1;
             }
         }
+        g_gi_dbg = !ic_on ? vec3(1.0, 0.45, 0.0)
+                 : ic_hit ? (ic_coarse ? (ic_trace ? vec3(0.5, 0.0, 1.0) : vec3(0.0, 1.0, 1.0))
+                                       : (ic_trace ? vec3(0.0, 0.25, 1.0) : vec3(0.0, 1.0, 0.0)))
+                 : ic_why == 2 ? vec3(1.0, 1.0, 0.0) : ic_why == 3 ? vec3(1.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+        if (((gopt & kGiDbgLeaf) != 0 && !leafy) || ((gopt & kGiDbgSolid) != 0 && leafy)) g_gi_dbg = vec3(0.04);
         if (ic_trace) {
         for (int i = 0; i < taken_gi; ++i) {
             float r1 = hash12(gl_FragCoord.xy + fseed + vec2(i * 13.0, 73.0));
@@ -2650,6 +2685,10 @@ void dl_main() {
         float fb_d = length(fb_to);
         lit += flashlight_beam(scene.camera_pos.xyz, fb_to / max(fb_d, 1e-3), fb_d,
                                hash12(gl_FragCoord.xy + vec2(float(scene.rt_flags.w & 63) * 7.31, 3.7)));
+    }
+    if ((scene.lp_flags.x & kGiDbg) != 0) {       // (VIBE_GI_DEBUG: who traces bounce rays, and why - g_gi_dbg)
+        const vec3 kYd = vec3(0.2126, 0.7152, 0.0722);
+        lit = g_gi_dbg * clamp(2.0 * dot(lit, kYd), 0.5 * dot(scene.ambient.rgb + scene.sky_color.rgb, kYd) + 1e-3, 4.0);
     }
     outColor = vec4(lit, 0.0);   // alpha 0 = geometry (sky coverage, see above)
 }

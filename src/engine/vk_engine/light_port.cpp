@@ -39,6 +39,23 @@ bool lp_switch(const char* env, bool setting) {
     return v[0] != '0';
 }
 
+// The bounce-light cache's switches (2026-12-03; deferred_lighting.frag kGi*): bits 16.. of lp_flags.x.
+// VIBE_GI_OPT=<n>: bits 1 blocks, 2 one feeding ray, 4 coarse cells, 8 early use, 16 coarse leaf cells -
+// in place of the five settings. VIBE_GI_DEBUG=1: the picture of who traces (2: leaves only, 3: all but leaves).
+int gi_cache_bits(const RtSettings& r) {
+    static const int opt = [] { const char* e = std::getenv("VIBE_GI_OPT"); return e && *e ? std::atoi(e) : -1; }();
+    static const int dbg = [] { const char* e = std::getenv("VIBE_GI_DEBUG"); return e && *e ? std::atoi(e) : 0; }();
+    const int o = opt >= 0 ? opt : (r.gi_cache_blocks ? 1 : 0) | (r.gi_cache_feed1 ? 2 : 0) | (r.gi_cache_coarse ? 4 : 0) |
+                                   (r.gi_cache_early ? 8 : 0) | (r.gi_cache_leaf_coarse ? 16 : 0) | (r.gi_cache_calm ? 32 : 0);
+    // (bits 24..30: the feeding period; VIBE_GI_FEED=<n>. Odd: no common factor with the 32 frames of the ray directions)
+    static const int feed = [] { const char* e = std::getenv("VIBE_GI_FEED"); return e && *e ? std::atoi(e) : 0; }();
+    const int per = std::clamp(feed > 0 ? feed : r.gi_cache_feed_period, 5, 127) | 1;
+    // (bits 6-7: the block's side, 8 << n pixels; VIBE_GI_BLOCK=<0..3>)
+    static const int blk = [] { const char* e = std::getenv("VIBE_GI_BLOCK"); return e && *e ? std::atoi(e) : -1; }();
+    const int bs = std::clamp(blk >= 0 ? blk : r.gi_cache_block, 0, 3);
+    return ((o & 31) << 17) | ((o & 32) ? 8192 : 0) | (bs << 6) | (dbg > 0 ? 65536 : 0) | (dbg == 2 ? 4194304 : 0) | (dbg == 3 ? 8388608 : 0) | (per << 24);
+}
+
 } // namespace
 
 const LightPortFrame& light_port_frame() { return g_lp; }
@@ -140,7 +157,7 @@ void VulkanEngine::light_port_fill(SceneUBO& d) {
     static const bool old_eyes = [] { const char* e = std::getenv("VIBE_OLD_EYES"); return e && e[0] == '1'; }();
     const int bits = (contact ? 1 : 0) | (far_ao ? 2 : 0) | (leaf ? 4 : 0) | (albedo ? 8 : 0) |
                      (lamps ? 16 : 0) | ((smarch && light_port_prev_lit() != VK_NULL_HANDLE) ? 32 : 0) |
-                     (leaf_shade_old ? 1024 : 0) | (old_eyes ? 4096 : 0);
+                     (leaf_shade_old ? 1024 : 0) | (old_eyes ? 4096 : 0) | gi_cache_bits(rt_);
     // (the terrain's slot in the materials table: rt.cpp - after the brushes, when it is traced)
     d.lp_flags = glm::ivec4(bits, 0, tlas_includes_terrain_blas() ? int(world_.brushes.size()) : -1, 0);
     const glm::mat4& P = current_frame_view_.proj;

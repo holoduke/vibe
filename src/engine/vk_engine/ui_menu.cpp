@@ -838,6 +838,16 @@ void VulkanEngine::build_menu_ui() {
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Bounce and reflection rays take the colour of what they hit (per object) and\nits real normal where known, not a two-colour guess. (VIBE_LP_BOUNCE_ALBEDO)");
                 ImGui::Checkbox("All lamps: one picked per pixel", &rt_.lp_lamp_pick);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every lamp in one list (not 24): the nearest few are looped, one more is picked\nper pixel by weight, with one shadow ray. (VIBE_LP_LAMP_PICK)");
+                ImGui::Checkbox("Cache: feeding pixels in blocks", &rt_.gi_cache_blocks);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("The pixels that still trace to keep a settled cell fed: 8 x 8 blocks in turn,\nnot one pixel in sixteen at random. (VIBE_GI_OPT bit 1)");
+                ImGui::Checkbox("Cache: one feeding ray", &rt_.gi_cache_feed1);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Such a pixel takes one ray. (VIBE_GI_OPT bit 2)");
+                ImGui::Checkbox("Cache: coarse cells stand in", &rt_.gi_cache_coarse);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("A cell without a value yet takes a 4x or 16x larger cell's; one such pixel\nin five traces instead of all. (VIBE_GI_OPT bit 4)");
+                ImGui::Checkbox("Cache: use steady cells early", &rt_.gi_cache_early);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("A cell whose samples agree is used from 8 samples on, not 32. (VIBE_GI_OPT bit 8)");
+                ImGui::Checkbox("Cache: coarser cells for leaves", &rt_.gi_cache_leaf_coarse);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("A leaf's cell is one level coarser. (VIBE_GI_OPT bit 16)");
                 ImGui::Checkbox("Screen march before reflection rays", &rt_.lp_screen_march);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("A short march over the depth picture first; an on-screen hit takes last\nframe's lit picture (grass and relief show in reflections). (VIBE_LP_SCREEN_MARCH)");
             }

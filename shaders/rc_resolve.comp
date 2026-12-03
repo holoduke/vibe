@@ -39,15 +39,40 @@ void main() {
         float cnt = float(a.w);
         vec3 avg = vec3(a.xyz) / (256.0 * cnt);
         float sv = float(rc_acc[2u * i + 1u].x) / (256.0 * cnt);
+        float sq = float(rc_acc[2u * i + 1u].y) / (65536.0 * cnt);      // (mean square of the samples' brightness, each capped at 4)
         vec4 r2 = rc_res[2u * i + 1u];
         float conf = r.w > 0.0 ? r2.y : 0.0;
         // A running mean while it settles, then a slow follow (a cell near the camera gets
         // hundreds of one-ray samples a frame, a far one a few).
         float alpha = clamp(cnt / (conf + cnt), 0.02, 1.0);
         alpha = clamp(alpha + rc_darker_k(r.rgb, avg), 0.0, 1.0);
+        const vec3 kLumI = vec3(0.2126, 0.7152, 0.0722);
+        float m_old = min(dot(r.rgb, kLumI), 4.0);
+        float var_old = max(r2.z - m_old * m_old, 0.0);
         r.rgb = mix(r.rgb, avg, alpha);
         r2.x = mix(r2.x, sv, alpha);
         r2.y = min(conf + cnt, 2048.0);
+        // The spread of the cell's samples (2026-12-03): z = the running mean square of a sample's
+        // brightness; w = 1 when the mean already stands firm on few samples - its standard error
+        // (sqrt(variance / samples)) under 12 % of the mean (+ a floor for the dark) from 8 samples on.
+        // irradiance_cache.glsl then uses the cell before the 32 samples every cell had to wait for:
+        // an open wall under the sky agrees with itself at once, a leaf in broken light does not.
+        // (engine/gi_cache_rule.h gi_cell_firm: the same rule, tested)
+        r2.z = conf > 0.0 ? mix(r2.z, sq, alpha) : sq;
+        {
+            float m = min(dot(r.rgb, vec3(0.2126, 0.7152, 0.0722)), 4.0);
+            float var = max(r2.z - m * m, 0.0);
+            float firm = (r2.y >= 8.0 && sqrt(var / r2.y) <= 0.12 * m + 0.004) ? 1.0 : 0.0;
+            // CALM: how many frames with samples in a row agreed with the value the cell had (within 4
+            // standard errors of this frame's mean + 10 %). A cell that has been calm for 24 of them and
+            // rests on 256 samples is fed at the long period (deferred_lighting.frag kGiCalm); the first
+            // frame that disagrees - a lamp switched on, a door, the sun behind a cloud - puts it back
+            // on the short one. (w = firm + 2 x calm; engine/gi_cache_rule.h cell_add: the same lines)
+            float calm = conf > 0.0 ? floor(r2.w * 0.5) : 0.0;
+            bool agrees = abs(min(dot(avg, kLumI), 4.0) - m_old) <= 4.0 * sqrt(var_old / cnt) + 0.1 * m_old + 0.004;
+            calm = (conf > 0.0 && agrees) ? min(calm + 1.0, 255.0) : 0.0;
+            r2.w = firm + 2.0 * calm;
+        }
         r.w = 1.0;
         rc_res[2u * i + 1u] = r2;
         rc_acc[2u * i] = uvec4(0u);
