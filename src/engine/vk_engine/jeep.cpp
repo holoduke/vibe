@@ -2023,7 +2023,11 @@ void VulkanEngine::jeep_after_sim(float dt) {
     // a little late. Holding the right mouse button the mouse looks round the jeep; let go
     // and the view comes back behind it.
     static float last_yaw = 0.0f, last_pitch = 0.0f;
-    const float kPitch = -0.20f;
+    // (2026-12-03, "when stepping in a car the camera position is too low": the chase view looked at the boot
+    //  from just over the roof - 0.35 m higher and a little steeper now, so the road ahead shows over the car.
+    //  VIBE_CAR_CAM_LOW=1: as it was.)
+    static const bool kCamLow = std::getenv("VIBE_CAR_CAM_LOW") != nullptr;
+    const float kPitch = kCamLow ? -0.20f : -0.25f;
     if (!J.cam_init) { J.cam_yaw = car_yaw; J.orbit_yaw = J.orbit_pitch = 0.0f; J.cockpit_yaw = J.cockpit_pitch = 0.0f; last_yaw = player_.yaw; last_pitch = player_.pitch; }
     const float d_yaw = std::remainder(player_.yaw - last_yaw, 6.2831853f), d_pitch = player_.pitch - last_pitch;
     // FROM THE DRIVER'S SEAT (the fourth view of the middle mouse button): the eye where the
@@ -2039,8 +2043,9 @@ void VulkanEngine::jeep_after_sim(float dt) {
             J.cockpit_yaw -= J.cockpit_yaw * std::min(1.0f, dt * 5.0f);
             J.cockpit_pitch -= J.cockpit_pitch * std::min(1.0f, dt * 5.0f);
         }
+        static const bool kEyeSet = std::getenv("VIBE_COCKPIT_EYE") != nullptr;
         static const glm::vec3 kEye = [] { glm::vec3 e(0.0f, 0.70f, -0.10f); if (const char* s = std::getenv("VIBE_COCKPIT_EYE")) std::sscanf(s, "%f,%f,%f", &e.x, &e.y, &e.z); return e; }();
-        const glm::vec3 eye(B * glm::vec4(J.hip + kEye, 1.0f));
+        const glm::vec3 eye(B * glm::vec4(kEyeSet ? J.hip + kEye : J.seat_eye(), 1.0f));      // (per car: state/jeep.h seat_eye)
         // (2026-11-27, "in-car view is not rotating when the car crashes": the view is the BODY's -
         //  pitch, roll, upside down and all - followed within ~50 ms so a jolt's sharpest edge is
         //  taken off, never held level; the head's turn is laid on top in the car's own frame.
@@ -2095,7 +2100,8 @@ void VulkanEngine::jeep_after_sim(float dt) {
     last_yaw = player_.yaw; last_pitch = player_.pitch;
     const glm::vec3 look(std::sin(player_.yaw) * std::cos(player_.pitch), std::sin(player_.pitch), -std::cos(player_.yaw) * std::cos(player_.pitch));
     // (2026-11-23: nearer than the first 4.3 / 6.4 / 10.5; 2.7 / 3.3 / 4.0 was too near)
-    static const float kDist[3] = { 3.6f, 4.6f, 5.8f }, kHigh[3] = { 1.30f, 1.45f, 1.65f };
+    static const float kDist[3] = { 3.6f, 4.6f, 5.8f }, kHighLow[3] = { 1.30f, 1.45f, 1.65f }, kHighNow[3] = { 1.65f, 1.80f, 2.00f };
+    const float* kHigh = kCamLow ? kHighLow : kHighNow;
     const int vm = std::clamp(J.cam_mode, 0, 2);
     // (by the car's size: those distances are for a car - from a truck the view was almost inside
     //  its cab. Half its length and its height from its collision boxes: a car keeps its distance, a truck is

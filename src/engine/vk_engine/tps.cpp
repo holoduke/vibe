@@ -2,7 +2,7 @@
 // shoulder; setting `third_person`, saved). On foot and swimming only - in a car, an aircraft,
 // getting in or out, the rocket camera, the views keep their own cameras (hud_mode() is OnFoot).
 //
-//  - The camera: behind and to the right of the body, a little above the head (2.7 m back, 0.6 m
+//  - The camera: behind and to the right of the body, a little above the head (3.3 m back, 0.65 m
 //    to the side), looking the way the view looks (mouse / look stick as always). Aiming (right
 //    mouse) brings it in to 1.25 m over the shoulder and narrows the view (world_render.cpp).
 //    Something between the head and the camera (the physics' bodies - walls, cars, rocks - the
@@ -46,7 +46,9 @@ namespace vibe {
 
 namespace {
 // The camera's place over the shoulder (metres): back along the view, to the side, above the eye.
-constexpr float kBack = 2.7f, kSide = 0.6f, kUp = 0.22f;
+// (2026-12-03, "show a little more of the character. slightly zoomed out": 2.7 m back / 0.22 m up before -
+// the body was cut at the calves; 22 % further back and 8 cm higher shows it to the feet. Aiming is as it was.)
+constexpr float kBack = 3.3f, kSide = 0.65f, kUp = 0.30f;
 constexpr float kBackAds = 1.25f, kSideAds = 0.5f, kUpAds = 0.10f;
 constexpr float kMargin = 0.22f;          // kept between the camera and what it would meet
 constexpr float kAimRange = 1500.0f;      // the crosshair's ray (beyond: a point that far out)

@@ -96,6 +96,17 @@ struct VulkanEngine::JeepState {
     // (0 an upright seat .. 1), and the steering wheel's rim radius.
     glm::vec3 hip{-0.4f, 0.76f, 0.42f};
     float     legs = 0.0f, rim_r = 0.18f;
+    // THE DRIVER'S EYE (the seat view, and where getting in ends), the car's frame: over this car's own seat,
+    // 0.78 m above the hips (2026-12-03, "when stepping in a car the camera position is too low": it was
+    // 0.70 for every car - the dashboard filled a third of the picture), held 7 cm under this car's roof and
+    // never lower than it was. VIBE_COCKPIT_EYE=<x>,<y>,<z> sets the offset from the hips (jeep.cpp).
+    glm::vec3 seat_eye() const {
+        float roof = 0.0f;
+        for (const auto& b : boxes) if (std::abs(b.center.z - hip.z) < b.half_extents.z + 0.2f) roof = std::max(roof, b.center.y + b.half_extents.y);
+        float up = 0.78f;
+        if (roof > hip.y + 0.5f) up = std::clamp(roof - 0.07f - hip.y, 0.70f, 0.78f);
+        return hip + glm::vec3(0.0f, up, -0.10f);
+    }
     // Where the driver's feet and back go, measured from the car's model and written in its
     // file (docs/animation/actions.md "At the wheel"): "pedal_gas" the middle of the
     // accelerator's pad, "floor_y" the footwell's floor, "foot_rest" x and z of the left heel,

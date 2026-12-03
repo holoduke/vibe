@@ -252,6 +252,11 @@ void VulkanEngine::car_entry_tick(float dt) {
         glm::vec3 want = X.head_ok ? X.head + fwd * 0.10f + glm::vec3(0.0f, 0.07f, 0.0f) : X.eye;
         const float k_in = glm::smoothstep(0.0f, 0.35f, r.t);
         want = glm::mix(X.start_eye, want, k_in);
+        // (2026-12-03: getting in ends at this car's own driver's eye - state/jeep.h seat_eye, where the seat
+        //  view is - not wherever the posed head is: over the last 0.45 s the eye goes there, so nothing jumps
+        //  when the seat view takes over and the view from the seat is not from the chest)
+        if (r.plan.enter)
+            want = glm::mix(want, glm::vec3(B * glm::vec4(J.seat_eye(), 1.0f)), glm::smoothstep(r.plan.total - 0.45f, r.plan.total - 0.05f, r.t));
         X.eye = glm::mix(X.eye, want, 1.0f - std::exp(-dt * 30.0f));
         const glm::vec3 look = glm::vec3(B * glm::vec4(f.look, 1.0f)) - X.eye;
         float wy = X.yaw, wp = X.pitch;
