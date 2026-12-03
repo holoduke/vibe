@@ -391,3 +391,27 @@ TEST_CASE("a client is shown what the server module decided: the same light, the
     std::printf("[server test] a station, one client: %zu bytes a second\n", bytes / 60);
     CHECK(bytes / 60 < 6000);
 }
+
+// Protocol 27: a light is known by its junction's NAME. Two machines that set their junctions up in another
+// order (a level file read differently, a site that came later) still mean the same one.
+TEST_CASE("a light is told by its junction's name: the order they were set up in does not matter", "[server][net]") {
+    World w, cw;
+    auto junction = [](const char* name, float x) { npc::TcJunction J; J.name = name; J.centre = glm::vec2(x, 0.0f); J.n_phase = 2; { npc::TcApproach a; a.stop = glm::vec2(x, -10.0f); a.dir = glm::vec2(0.0f, 1.0f); J.app.push_back(a); } return J; };
+    w.centre.add(junction("tower", 0.0f));   w.centre.add(junction("harbour", 40.0f));
+    cw.centre.add(junction("harbour", 40.0f)); cw.centre.add(junction("tower", 0.0f));
+    w.centre.set(0, 1, 2);       // the tower's: phase 1, stage 2
+    w.centre.set(1, 0, 1);       // the harbour's: phase 0, stage 1
+    CHECK(name_id("tower") != name_id("harbour"));
+    CHECK(name_id("tower") == name_id(std::string("tower")));
+    std::vector<Ent> ents;
+    world_to_ents(w, ents);
+    REQUIRE(ents.size() == 2);
+    Link l;
+    const glm::vec3 eye(0.0f, 1.7f, 0.0f);
+    for (int k = 0; k < 6; ++k) { l.tick(ents, eye, uint32_t(1000 + k * 100)); l.rx.advance(double(1000 + k * 100)); }
+    show(cw, l.rx, 1600.0, 0.1f);
+    const auto& J = cw.centre.junctions();
+    REQUIRE(J[1].name == "tower");
+    CHECK(J[1].phase == 1); CHECK(J[1].stage == 2);
+    CHECK(J[0].phase == 0); CHECK(J[0].stage == 1);
+}

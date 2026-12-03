@@ -30,6 +30,9 @@ void srv_host_gone();              // a client no more (the host left)
 void srv_send_fleet(net::Session& net, int fleet, const std::vector<uint8_t>& bytes, const std::vector<glm::vec3>& where, float near_r);
 
 // (sharks.cpp) HOST: a client's shot struck shark `id` - hurt here, where the sharks are decided.
+// The diner's jukebox (station_detail.cpp): which record began when, by the session's clock.
+void juke_told(uint32_t start_ms, int rec);
+void juke_now(uint32_t& start_ms, int& rec);
 void sharks_hit_told(uint32_t id, glm::vec3 from, float damage);
 
 // THE CRATERS (home's): every machine digs a hole only near its own eye, so the list is the session's.

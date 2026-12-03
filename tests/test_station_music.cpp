@@ -104,3 +104,29 @@ TEST_CASE("the WAV reader takes mono 16 bit and refuses anything else", "[statio
     std::remove(path);
     REQUIRE_FALSE(sm::read_wav("no_such_file.wav", s));
 }
+
+// LAN: "record r began at the moment T" is all that is told; every machine finds the same place from it.
+TEST_CASE("a player set to a moment of the shared clock plays what one that ran from the start plays", "[station-music][net]") {
+    const auto recs = records(3, 100);
+    const std::vector<size_t> len{ 100, 100, 100 };
+    sm::RecordPlayer a, b;
+    a.set(&recs, 20, 10);
+    b.set(&recs, 20, 10);
+    std::vector<float> oa(64), ob(64);
+    for (uint64_t t : { uint64_t(0), uint64_t(37), uint64_t(99), uint64_t(105), uint64_t(121), uint64_t(250), uint64_t(362), uint64_t(363 + 40), uint64_t(5 * 363 + 130) }) {
+        sm::RecordPlayer run;
+        run.set(&recs, 20, 10);
+        std::vector<float> skip(size_t(t) + 1);
+        if (t > 0) run.read(skip.data(), size_t(t));
+        run.read(oa.data(), oa.size());
+        b.seek(sm::spot_at(len, 20, 0, t));
+        b.read(ob.data(), ob.size());
+        for (size_t i = 0; i < oa.size(); ++i) { INFO("t " << t << " sample " << i); REQUIRE(ob[i] == oa[i]); }
+        REQUIRE(b.now() == run.now());
+    }
+    // (begun at another record: the same, one record on)
+    const sm::Spot s = sm::spot_at(len, 20, 2, 130);
+    REQUIRE(s.rec == 0);
+    REQUIRE(s.pos == 9);
+    REQUIRE(sm::spot_at({}, 20, 0, 50).rec == 0);
+}

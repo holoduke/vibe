@@ -116,6 +116,17 @@ void VulkanEngine::mp_update(float dt) {
     mp_sync_world(dt);
 
     // ---- events ----
+    // (the diner's jukebox: the host says every 8 s which record began when - station_detail.cpp)
+    if (net_->role() == net::Role::Host) {
+        static float juke_t = 0.0f;
+        if ((juke_t += dt) >= 8.0f) {
+            juke_t = 0.0f;
+            uint32_t start = 0; int rec = 0;
+            juke_now(start, rec);
+            net::Event e{}; e.kind = net::Event::Juke; e.from = net_->id(); e.to = start; e.v = float(rec);
+            net_->send_event(e);
+        }
+    }
     for (const net::Event& e : net_->take_events()) {
         if (e.kind == net::Event::Fire) {
             const glm::vec3 o(e.a[0], e.a[1], e.a[2]), d(e.b[0], e.b[1], e.b[2]);
@@ -127,6 +138,8 @@ void VulkanEngine::mp_update(float dt) {
             mp_->remote_shot = false;
             if (audio_) { if (rifle) play_rifle_shot(o, false); else world_sound_->play_at(ClipID::Laser, o, 0.8f); }      // (the rifle: a machine gun, combat.cpp)
             for (auto& a : mp_->avatars) if (a.id == e.from) { a.recoil_t = kRecoilDuration; a.muzzle_t = kMuzzleFlashDuration; a.combat_t = 0.0f; }
+        } else if (e.kind == net::Event::Juke) {
+            if (e.from != net_->id() && e.v >= 0.0f && e.v < 64.0f) juke_told(e.to, int(e.v));
         } else if (e.kind == net::Event::SharkHit) {
             if (net_->role() == net::Role::Host && e.v > 0.0f && e.v <= 60.0f) sharks_hit_told(e.to, glm::vec3(e.a[0], e.a[1], e.a[2]), e.v);
         } else if (e.kind == net::Event::Crater) {

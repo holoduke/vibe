@@ -34,6 +34,8 @@
 #include "engine/jobs.h"
 #include "engine/world_places.h"
 #include "engine/station_music.h"
+#include "engine/net/net.h"
+#include "engine/vk_engine/server_world.h"
 #include "engine/terrain.h"
 #include "engine/log.h"
 #include "engine/globe.h"
@@ -91,10 +93,39 @@ struct VulkanEngine::StationDetailState {
     uint32_t juke_snd = 0, radio_snd = 0;
     AudioEngine::Heard juke_heard{}, radio_heard{};
     double last_t = 0.0, log_t = 0.0, skip_t = 0.0, shown_t = -100.0;
+    double local_ms = 0.0, sync_t = 0.0;         // (the clock of a game alone; the next look at where the record should be)
     bool mwarned = false;
 };
 
+// THE JUKEBOX IS ONE FOR EVERYBODY (LAN, protocol 28): "record `rec` began at `start_ms` of the session's
+// clock" (station_music.h spot_at makes the place in the record of it). The one who presses `Use` tells the
+// others (net::Event::Juke); the host repeats it every 8 s (multiplayer.cpp), so that somebody who joins or
+// comes near later hears the same record at the same place. A game alone counts its own clock.
+namespace { struct JukeAnchor { uint32_t start_ms = 0; int rec = 0; bool news = false; }; JukeAnchor& juke_anchor() { static JukeAnchor a; return a; } }
+void juke_told(uint32_t start_ms, int rec) {
+    JukeAnchor& A = juke_anchor();
+    if (A.start_ms == start_ms && A.rec == rec) return;
+    A.start_ms = start_ms; A.rec = rec; A.news = true;
+}
+void juke_now(uint32_t& start_ms, int& rec) { start_ms = juke_anchor().start_ms; rec = juke_anchor().rec; }
+
 namespace {
+template <class S> uint32_t juke_clock(net::Session* n, const S& D) {      // (S: the engine's StationDetailState, private to it)
+    return n && n->role() != net::Role::Off && n->clock_known() ? uint32_t(n->session_ms()) : uint32_t(D.local_ms);
+}
+// The next record, here and for everybody: the player fades the one that plays and begins the next.
+template <class S> void juke_next(net::Session* n, S& D) {
+    if (!D.music || D.music->juke.empty()) return;
+    JukeAnchor& A = juke_anchor();
+    A.rec = (D.juke_player.now() + 1) % int(D.music->juke.size());
+    A.start_ms = juke_clock(n, D) + uint32_t((sm::kFadeS + sm::kGapS / 3.0f) * 1000.0f);
+    D.juke_player.skip();
+    D.sync_t = 0.0;
+    if (n && n->role() != net::Role::Off) {
+        net::Event e{}; e.kind = net::Event::Juke; e.from = n->id(); e.to = A.start_ms; e.v = float(A.rec);
+        n->send_event(e);
+    }
+}
 constexpr float kIn = 170.0f, kOut = 230.0f;               // the detail's file: read within / given back beyond (m from the plot)
 constexpr float kMusicIn = 200.0f, kMusicOut = 320.0f;     // the records' samples
 bool sd_off()   { static const bool v = std::getenv("VIBE_NO_STATION_DETAIL") != nullptr; return v; }
@@ -143,6 +174,7 @@ void VulkanEngine::stdet_poll() {
     const double now = glfwGetTime();
     const float dt = D.last_t > 0.0 ? float(std::min(now - D.last_t, 0.25)) : 0.0f;
     D.last_t = now;
+    D.local_ms += double(dt) * 1000.0;
     const bool home = globe::current().home;
     const glm::vec3 eye = player_.eye_position();
     const float d = home ? box_distance(eye, D.plot_lo, D.plot_hi) : 1e9f;
@@ -211,7 +243,24 @@ void VulkanEngine::stdet_poll() {
                 }
             }
             static const float kSkip = [] { const char* e = std::getenv("VIBE_TEST_JUKE_SKIP"); return e ? float(std::atof(e)) : 0.0f; }();
-            if (kSkip > 0.0f && D.juke_snd && (D.skip_t += dt) >= kSkip) { D.skip_t = 0.0; D.juke_player.skip(); }
+            if (kSkip > 0.0f && D.juke_snd && (D.skip_t += dt) >= kSkip) { D.skip_t = 0.0; juke_next(net_, D); }
+            // (where the record should be by the session's clock: looked at once a second and when somebody chose another)
+            if (D.juke_snd && !D.music->juke.empty()) {
+                JukeAnchor& A = juke_anchor();
+                const uint32_t ms = juke_clock(net_, D);
+                if (((D.sync_t += dt) >= 1.0 || A.news) && int32_t(ms - A.start_ms) >= 0) {
+                    D.sync_t = 0.0; A.news = false;
+                    const int rate = std::max(D.music->juke[0].rate, 1);
+                    std::vector<size_t> len;
+                    for (const sm::Record& r : D.music->juke) len.push_back(r.pcm.size());
+                    const sm::Spot s = sm::spot_at(len, size_t(sm::kGapS * float(rate)), A.rec, uint64_t(ms - A.start_ms) * uint64_t(rate) / 1000u);
+                    const float want = float(s.pos) / float(rate);
+                    if (s.rec != D.juke_player.now() || std::fabs(D.juke_player.seconds() - want) > 0.75f) {
+                        D.juke_player.seek(s);
+                        if (sd_log() || std::getenv("VIBE_LOG_NET")) log::infof("[station] the jukebox is set to the session's: record %d at %.1f s", s.rec, double(want));
+                    }
+                }
+            }
             if (sd_log() && (D.log_t += dt) >= 1.0) {
                 D.log_t = 0.0;
                 auto say = [&](const char* what, uint32_t snd, const AudioEngine::Heard& h, const sm::RecordPlayer& P, const std::vector<sm::Record>& L, float dist) {
@@ -352,7 +401,7 @@ bool VulkanEngine::stdet_juke_in_reach() const {
 
 bool VulkanEngine::stdet_use() {
     if (!stdet_juke_in_reach()) return false;
-    stdet_->juke_player.skip();
+    juke_next(net_, *stdet_);
     stdet_->shown_t = glfwGetTime();
     log::info("[station] the jukebox: next record");
     return true;

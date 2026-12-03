@@ -11,6 +11,7 @@
 // read() is for the audio thread: no lock, no allocation; the records must not change while it may run.
 // Tests: tests/test_station_music.cpp.
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -76,8 +77,34 @@ inline std::vector<Record> read_playlist(const char* path, const char* where) {
     return out;
 }
 
+// THE SAME RECORD ON EVERY MACHINE (LAN, protocol 28). What plays is told as "record `rec` began at the
+// moment T of the session's clock"; where a player has to be `elapsed` samples after T follows from the
+// records' lengths alone (they come from the same files everywhere): which record, how far into it, or
+// how much of the gap before it is left.
+struct Spot { int rec = 0; size_t pos = 0, wait = 0; };
+inline Spot spot_at(const std::vector<size_t>& len, size_t gap, int rec, uint64_t elapsed) {
+    Spot s;
+    const size_t n = len.size();
+    if (n == 0) return s;
+    const size_t g = n > 1 ? gap : 0;
+    uint64_t total = 0;
+    for (size_t l : len) total += l + g + 1;      // (+1: the one sample of nothing in which a player finds a record at its end)
+    if (total == 0) return s;
+    elapsed %= total;
+    size_t r = size_t(rec < 0 ? 0 : rec) % n;
+    while (elapsed >= uint64_t(len[r] + g + 1)) { elapsed -= len[r] + g + 1; r = (r + 1) % n; }
+    if (elapsed < len[r]) { s.rec = int(r); s.pos = size_t(elapsed); }
+    else { s.rec = int((r + 1) % n); s.wait = size_t(len[r] + g + 1 - elapsed); }
+    return s;
+}
+
 class RecordPlayer {
 public:
+    // game thread: be at that spot (the audio thread takes it at its next read)
+    void seek(const Spot& s) {
+        seek_pos_.store(s.pos, std::memory_order_relaxed); seek_wait_.store(s.wait, std::memory_order_relaxed);
+        seek_rec_.store(s.rec, std::memory_order_release);
+    }
     // gap, fade: in samples of the records' rate.
     void set(const std::vector<Record>* records, size_t gap, size_t fade) {
         recs_ = records; gap_ = gap; fade_ = fade > 0 ? fade : 1;
@@ -92,6 +119,14 @@ public:
     size_t read(float* out, size_t n) {
         const size_t count = recs_ ? recs_->size() : 0;
         if (count == 0) { for (size_t i = 0; i < n; ++i) out[i] = 0.0f; return n; }
+        const int sr = seek_rec_.exchange(-1, std::memory_order_acquire);
+        if (sr >= 0) {
+            cur_ = size_t(sr) % count;
+            pos_ = std::min(seek_pos_.load(std::memory_order_relaxed), (*recs_)[cur_].pcm.size());
+            wait_ = seek_wait_.load(std::memory_order_relaxed);
+            fading_ = 0; seen_ = skips_.load(std::memory_order_relaxed);
+            now_.store(int(cur_), std::memory_order_relaxed);
+        }
         const uint32_t s = skips_.load(std::memory_order_relaxed);
         if (s != seen_) { seen_ = s; if (fading_ == 0) fading_ = fade_; }
         for (size_t i = 0; i < n; ++i) {
@@ -120,6 +155,8 @@ private:
     size_t gap_ = 0, fade_ = 1, cur_ = 0, pos_ = 0, wait_ = 0, fading_ = 0;
     uint32_t seen_ = 0;
     std::atomic<uint32_t> skips_{0};
+    std::atomic<int> seek_rec_{-1};
+    std::atomic<size_t> seek_pos_{0}, seek_wait_{0};
     std::atomic<int> now_{0};
     std::atomic<float> secs_{0.0f};
 };
