@@ -1772,6 +1772,8 @@ void VulkanEngine::record_compose_and_ui(FrameData& frame, uint32_t img_index) {
                 }
             }
         }
+        // (+cmp-imgui: 8 ms in ONE frame means the UI library's font atlas grew - a text size or a glyph drawn for the
+        //  first time is rasterised and uploaded by its Vulkan backend, which then waits for the queue: its own FIXME)
         if (dd && !hide_ui_this_frame_) { CPU_SCOPE("+cmp-imgui"); ImGui_ImplVulkan_RenderDrawData(dd, frame.command_buffer); }
         vkCmdEndRendering(frame.command_buffer);
     }

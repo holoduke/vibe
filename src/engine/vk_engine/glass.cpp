@@ -8,8 +8,9 @@
 // sloping balustrade) stay whole.
 //
 // WHEN. Nothing is worked out for the world at start-up. A glass part is LOOKED AT
-// (glass_adopt) when the player comes within 90 m of it, or when a bolt or a blast reaches it:
-// then its sheets and panes are found (some milliseconds, once), a mesh of one rectangle a
+// (glass_adopt) when the player comes within 170 m of it (its sheets and panes are then found on a
+// worker - state/glass.h "LOOKING AT A PART, AHEAD OF TIME"), or on the spot when a bolt or a blast
+// reaches it first: then a mesh of one rectangle a
 // pane is made - it replaces the part's own mesh in the glass pass, so that a pane can be
 // drawn by itself, or not at all - and the sheet's colliders are taken over (below). A pane's
 // record is a few numbers; only a damaged pane has more (up to 7 impacts).

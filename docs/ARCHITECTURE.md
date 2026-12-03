@@ -3451,6 +3451,70 @@ water 1.1 ms, everything else under 0.4 ms.
 - **The spawn view at 28 ms** was one run; plants (`w_veg`, `w_scatter`, `d_veg`, `clutter_shadow`) were 8.4 ms of it, the
   ground 2.7, lighting 3.3, meshes 1.45. It was not measured again without other copies running.
 
+### The drive's hitches (2026-12-03)
+The coast highway drive past the service station to Shoreside (`build/trshot/hitch_drive.sh <tag> [runs]`: 5200 frames at
+29.8 m/s, cfg `opt_drive.cfg`, through the one-copy lock; the script notes the number of game copies before, during and
+after each run). **Measured with nothing else running, the long frames of the earlier list were not there**: no physics
+step of 121 ms, no `present` of 40 - 130 ms, no frame of 220 ms in no section - those were this copy waiting for the CPU
+and the GPU while two to four other copies of the game ran (the old script started the game outside the lock;
+`opt_driveab.sh` goes through `run.sh` now). What a single copy does show, and what was done:
+- **How it is counted** (`VIBE_LOG_FRAME_TIMES=1`, `engine/frame_stats.h`, `cpu_prof.cpp`; `=<n>`: skip the first n frames
+  instead of 600): the run's frames over 16.7 / 25 / 50 ms and the six worst with their numbers, logged every 600 frames
+  and at the end (`[frame-times]`); every counted frame over 16.7 ms gets a `[hitch] #<frame>` line with its sections. A
+  frame that wrote a screenshot is left out (200 ms of the test's own). The frame loop's stretches without a name have
+  one: `fence-wait` (the wait for the GPU to finish the frame two back - the GPU is behind), `acquire`, `gpu-times`,
+  `swapchain-gate`, `frame-prep`, `async-reap`, `rec-end`, `fg-config`, `loop-tail`, `autosave`, `globe`, the poses'
+  parts (`+pose-mp`, `+pose-corpses` ...) and the compose pass's (`+cmp-post`, `+cmp-sunvis`, `+cmp-imgui`). No counted
+  frame of the drive has more than 3 ms unaccounted.
+- **The traffic looked along the whole course for vehicles that are nowhere near it** (25 of the 31 frames over 16.7 ms
+  of a drive; `+npc-sim` 7 - 12 ms every 18th frame). `npc.cpp build_things` finds each vehicle of the players and of the
+  other systems (lorries, ambulances, taxiing aircraft, commuters) on the course's road; one that was AWAY from the road
+  was looked for along all of it again whenever it had moved 3 m - one that drives at 10 m/s somewhere else: every
+  third step of the world. It cannot be within 30 m of the road before it has moved its distance from it less those
+  30 m (and 10 m for the coarse look): until then nothing is looked for (`ObsAt::dist`). A world step on the drive:
+  5 - 11 ms -> about 1 ms. `tests/test_npc_obstacles.cpp` (the looks are counted; one that comes from 400 m away onto
+  the lane is still gone round).
+- **A building's glass was looked at in one frame** (the service station: 491 sheets, 107 000 triangles of the building
+  tried against 32 of them for mullions - 27 - 35 ms, frame 361 of every drive). `glass.cpp`: `GlassState::gather`
+  copies the positions on the main thread, `GlassState::prep` finds sheets, bars and panes from the copy - on a worker
+  (`jobs::Background`, one part at a time, the nearest first) for a part within 170 m; `glass_adopt` then makes the mesh
+  and takes the colliders over (2 ms). A part within 45 m that is still not there, or one a bolt or a blast reaches
+  first, is done on the spot as before. `VIBE_GLASS_PREP_OLD=1`: the old way (looked at 90 m out, on the main thread).
+- **The walker's triangles of the rocks** (`+rockf-cols`, 12 ms in a frame of the earlier log) are made on a worker for
+  formations within 48 m (`kWalkAhead`), in batches; within 14 m and still not there: on the spot, as before; freed
+  beyond 64 m. A result of an older `walk_epoch` (a slot replaced, the colliders dropped meanwhile) is not taken.
+  `VIBE_ROCK_WALK_OLD=1`: the old way.
+- **Every new road field made all of the ground's pictures again** (the GPU's part: `fence-wait` 13 - 15 ms in two to
+  four frames, three times a drive). The road field is rebaked 600 m from its middle and counts metres along a road from
+  a reference of its own; the junction records in the scene block hold their metres from that reference, so they change
+  with every field - by whole dash periods, with nothing on the ground changing. The baked ground texture hashed the
+  records as they are (`terrain_bake_signature`), took it for a change of the material and drew all ten levels again:
+  42 million texels over 33 frames. It hashes `highway::jn_bake_key` now (`engine/highway_jn_key.h`: those numbers modulo
+  the 12 m dash period; `tests/test_highway_jn_key.cpp`). **Rule: what goes into that hash must not depend on where a
+  streamed window happens to stand.** `VIBE_LOG_TERRAIN_BAKE=1` now also logs every change of the inputs and every frame
+  that draws more than 150 000 texels, by level.
+- **Before / after** (one copy of the game during every run; frames 121 .. 5100, the screenshot frame left out):
+
+  | run | frames over 16.7 ms | over 25 ms | worst frame |
+  |---|---|---|---|
+  | before 1 | (not counted) | 1 | 35.6 ms (the glass; next 23.2) |
+  | before 2 | (not counted) | 1 | 35.3 ms (the glass; next 18.5) |
+  | before 3 | 31 | 1 | 32.5 ms (the glass; next 22.3) |
+  | after 1 | 2 | 0 | 21.7 ms (every recording section slow at once: the machine; next 18.3, the UI's font atlas) |
+  | after 2 | 1 | 0 | 19.5 ms (the UI's font atlas; next 15.5) |
+  | after 3 | 3 | 0 | 18.9 ms (the UI's font atlas; 18.2 and 16.9: one-offs in recording, not in the other runs) |
+
+  (before 1 and 2 were counted from frame 601 by the first version of the counter; their frame 361 is from the hitch
+  line, which lists frames over 28 ms only. With the glass, rocks and traffic done and the ground's pictures not yet:
+  6 / 6 / 5 frames over 16.7 ms.)
+- **Still there**: frame 1366 of every drive, 18 - 19 ms, 8 - 9 of them in `+cmp-imgui`. The UI library rasterises a
+  text size or a glyph the first time it is drawn and its Vulkan backend uploads the grown font atlas with a wait for the
+  queue (its own FIXME) - which text it is at that frame was not found. And once in a run a frame of 22 - 29 ms in which
+  EVERY section is three to eight times its usual length (the main thread did not get the CPU: a build or another
+  session's copy starting) - not the game's.
+- Not looked at again, because one copy does not show them: the physics step (`up-simulate`), `present`. If they come
+  back in a single-copy run, the `[hitch] #` line names the section.
+
 ## The server module: one world for every player (2026-12-03)
 
 The owner: *"fix all lan things. game state including positions of all cars, people, traffic lights should be

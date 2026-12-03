@@ -56,6 +56,7 @@ add_executable(vibe_tests
     test_server.cpp
     test_frame_stats.cpp
     test_npc_obstacles.cpp
+    test_highway_jn_key.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/mesh_lod.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/water_course.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/log.cpp

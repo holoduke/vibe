@@ -28,6 +28,7 @@
 #include "engine/vk_engine/state/terrain_bake.h"
 
 #include "engine/globe.h"
+#include "engine/highway_jn_key.h"
 #include "engine/log.h"
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"
@@ -301,7 +302,15 @@ void VulkanEngine::terrain_bake_signature(const SceneUBO& d) {
     addv(d.terrain_sand_color); addv(d.grass_color_ground); addv(d.grass_color_ground_far); addv(d.grass_color_bottom);
     addv(d.road_info); addv(d.spom_params); addv(d.site_ground); addv(d.site_shape); addv(d.terrain_extra);
     for (const glm::vec4& f : d.flower_field) addv(f);       // (the ground in a flower field takes the field's colour with distance)
-    for (const glm::vec4& f : d.hw_jn) addv(f);              // (a junction's paving and markings: highway.h Junction)
+    // (a junction's paving and markings: highway.h Junction. Not the records as they are: their metres along the
+    //  road are counted from the road field's own reference, which is another with every new field - each one
+    //  was taken for a change of the ground and all ten pictures were drawn again, 42 million texels, three
+    //  times on the coast drive. engine/highway_jn_key.h)
+    for (size_t r = 0; r + 3 < sizeof(d.hw_jn) / sizeof(d.hw_jn[0]); r += 4) {
+        float key[16];
+        highway::jn_bake_key(&d.hw_jn[r], key);
+        add(key, sizeof(key));
+    }
     addv(d.stream_info); for (const glm::vec4& f : d.stream_pts) addv(f);      // (the stream's channel is cut into the ground: engine/water_course.h)
     const float q[] = { d.water_params.x, d.water_params.y, std::floor(d.ripple_info.z), d.globe_info.x, d.globe_info.w,
                         std::round(d.season.x * 64.0f), std::round(d.season.y * 64.0f), std::round(d.season.z * 64.0f), std::round(d.season.w * 64.0f),
@@ -313,6 +322,9 @@ void VulkanEngine::terrain_bake_signature(const SceneUBO& d) {
                         rt_.terrain_raymarch_lod_near_m, rt_.terrain_raymarch_lod_far_m, std::round(std::log2(std::max(rm_air_lod_k_, 1.0f)) * 2.0f),
                         float(rt_.terrain_raymarch_lod_min_octaves), float(globe::chart_serial()), rt_.textures_enabled ? 1.0f : 0.0f };
     add(q, sizeof(q));
+    // (VIBE_LOG_TERRAIN_BAKE: every change of the inputs - each one costs all the pictures)
+    if (static const bool lg = std::getenv("VIBE_LOG_TERRAIN_BAKE") != nullptr; lg && h != tb_->sig && tb_->sig != 0)
+        log::infof("[terrain-bake] frame %llu: the material's inputs changed - every level will be drawn again", static_cast<unsigned long long>(frame_number_));
     tb_->sig = h;
 }
 
