@@ -1,0 +1,7 @@
+#version 460
+// Blood as a fluid on the ground, drawn (vk_engine/blood_fluid_gpu.cpp): one triangle over the screen a
+// grid, cut to the grid's box by the scissor; blood_fluid.frag finds the floor under each pixel.
+void main() {
+    vec2 p = vec2(float((gl_VertexIndex << 1) & 2), float(gl_VertexIndex & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, 0.5, 1.0);
+}

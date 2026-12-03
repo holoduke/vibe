@@ -1467,7 +1467,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
     const bool any_glass = !panes.empty() || !shard_v.empty() || lenses;
 
     const size_t n_smoke = smoke.v.size(), n_glow = glow.v.size(), n_flash = flash.v.size();
-    if (vols.empty() && decals_.empty() && !any_glass && !water_solver_drawing() && !gpu_particles_drawing() &&
+    if (vols.empty() && decals_.empty() && !any_glass && !water_solver_drawing() && !gpu_particles_drawing() && !blood_fluid_drawing() &&
         n_smoke + n_glow + n_flash + cloth.v.size() + spray.v.size() + mist.v.size() + blood.v.size() + wmist.v.size() + curtain.v.size() == 0) return;
 
     // Upload ribbon vertices.
@@ -1546,6 +1546,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
     // Burn decals first: they are part of the surface, so smoke, fire and
     // ribbons composite over them.
     draw_decals(cmd, fv.vp, fv.inv_vp);
+    blood_fluid_draw(cmd);          // (blood as a fluid on the floor: part of the surface too - blood_fluid_gpu.cpp)
 
     // The glass, before smoke and light: those lie over it. Farthest part first.
     if (any_glass) {

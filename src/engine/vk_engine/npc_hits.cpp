@@ -229,6 +229,7 @@ void VulkanEngine::blood_wound(int corpse, int part, glm::vec3 local) {
 void VulkanEngine::blood_update(float dt) {
     if (dt <= 0.0f) return;
     dt = std::min(dt, 0.1f);
+    blood_fluid_tick(dt);              // (the pools flow: blood_fluid_gpu.cpp)
     auto fr = [&](float a, float b) { return frand_range(spawn_rng_state_, a, b); };
     // THE WOUNDS. Where the wound is now: the part's place and turn from the physics.
     for (Bleeder& w : bleeders_) {
@@ -251,7 +252,7 @@ void VulkanEngine::blood_update(float dt) {
                     b.pos = at;
                     b.vel = glm::normalize(outw + glm::vec3(fr(-0.35f, 0.35f), fr(-0.1f, 0.45f), fr(-0.35f, 0.35f))) * fr(0.6f, 1.9f) * (0.4f + 0.6f * k);
                     b.size = fr(0.003f, 0.010f);
-                    b.life = 4.0f; b.seed = fr(0.0f, 50.0f); b.from_wound = 1;
+                    b.life = 4.0f; b.seed = fr(0.0f, 50.0f); b.from_wound = 3;      // (from_wound: the millilitres it carries - blood as a fluid)
                     blood_.push_back(b);
                 }
             }
@@ -265,7 +266,7 @@ void VulkanEngine::blood_update(float dt) {
             b.pos = at + outw * 0.01f;
             b.vel = outw * fr(0.05f, 0.25f) + glm::vec3(0.0f, -0.2f, 0.0f);
             b.size = fr(0.008f, 0.016f);
-            b.life = 4.0f; b.seed = fr(0.0f, 50.0f); b.from_wound = 1;
+            b.life = 4.0f; b.seed = fr(0.0f, 50.0f); b.from_wound = uint8_t(glm::mix(14.0f, 2.0f, k));      // (a wound gives about a litre and a half, most of it in the first quarter minute)
             blood_.push_back(b);
         }
     }
@@ -278,6 +279,14 @@ void VulkanEngine::blood_update(float dt) {
         d.in_dir = speed > 1e-3f ? d.vel / speed : glm::vec3(0.0f, -1.0f, 0.0f);
         d.vel = nrm; d.stain = true; d.t = 0.0f;
         d.life = 120.0f;
+        // BLOOD AS A FLUID (2026-12-03; blood_fluid_gpu.cpp, engine/blood_fluid.h): on a floor the larger drops of a
+        // spurt and every drip of a wound are liquid in the pool's height field there - it flows, pools and
+        // dries - instead of a stain of their own. The fine spatter stays as splats; walls as they were.
+        if (nrm.y > 0.6f && blood_fluid_on() && (d.from_wound || d.size >= 0.012f)) {
+            // (a pool is started by a wound's drip or a drop of 3 ml and more; a smaller one joins a pool that is there, else it is a splat)
+            const float ml = d.from_wound ? float(d.from_wound) : 250000.0f * d.size * d.size * d.size;
+            if (blood_fluid_add(at, ml * 1.0e-6f, std::max(d.size * 1.2f, 0.02f), d.from_wound || ml >= 3.0f)) { d.life = -1.0f; return; }
+        }
         if (d.from_wound && nrm.y > 0.6f) {
             // (into a pool within reach: it grows - its area by this drop's - and the drop is gone)
             for (Blood& o : blood_) {

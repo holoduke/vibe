@@ -1113,6 +1113,7 @@ void VulkanEngine::shutdown() {
     guarded("destroy_water_sim", [&]{ destroy_water_sim(); });
     guarded("destroy_water_solver", [&]{ destroy_water_solver(); });
     guarded("destroy_gpu_particles", [&]{ destroy_gpu_particles(); });
+    guarded("destroy_blood_fluid", [&]{ destroy_blood_fluid(); });
     guarded("destroy_water_grid", [&]{ destroy_water_grid(); });
     guarded("destroy_grass_pipeline", [&]{ destroy_grass_pipeline(); });
     guarded("destroy_scatter_pipeline", [&]{ destroy_scatter_pipeline(); });

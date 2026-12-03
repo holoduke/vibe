@@ -1100,6 +1100,7 @@ void VulkanEngine::record_lighting_and_upscale(FrameData& frame) {
     // the lit HDR scene before SVGF/TAA/bloom.
     // GPU particles: emitted, simulated against this frame's depth and sorted (gpu_particles_gpu.cpp); drawn in render_fx.
     { CPU_SCOPE("+gpu-particles"); gpu_particles_update(frame.command_buffer); }
+    blood_fluid_upload(frame.command_buffer);       // (the pools that changed, to their texture layers: blood_fluid_gpu.cpp; drawn in render_fx)
     { CPU_SCOPE("+render-fx"); render_fx(frame.command_buffer); }
     prof_mark(frame.command_buffer, "fx");
     { CPU_SCOPE("+rec-svgf"); render_svgf(frame.command_buffer, static_cast<uint32_t>(frame_number_)); }
