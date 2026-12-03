@@ -19,6 +19,7 @@
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/car_smoke.h"
+#include "engine/smoke_volume.h"
 #include "engine/gpu_particles.h"
 #include "engine/highway.h"
 #include "engine/globe.h"
@@ -44,12 +45,15 @@ struct CarFx {
     float pop_t = 0.0f;             // seconds of afterfire light left
     float flame_acc = 0.0f, wake_acc = 0.0f;
     int   wake_side = 1;
+    float load[4] = { 1.0f, 1.0f, 1.0f, 1.0f };      // each wheel's load against its share at rest
     float smoke_now = 0.0f;         // how hard its tyres smoke (the wake's vortons are shed only then)
     // VIBE_LOG_SMOKE
     uint32_t emitted = 0;
 };
 std::unordered_map<const void*, CarFx> g_fx;
 std::vector<car_smoke::Vorton> g_vortons;
+const void* g_air_car = nullptr;                // the car the air grid lies behind
+std::vector<smokevol::Source> g_air_src;        // what its wheels threw into the air since the last tick
 float g_smoke_t = 1.0e9f;           // seconds since any tyre smoked
 uint32_t g_rng = 0x1234ABCDu;
 float r01() { g_rng = g_rng * 1664525u + 1013904223u; return float(g_rng >> 8) / 16777216.0f; }
@@ -108,7 +112,10 @@ float VulkanEngine::car_tyre_smoke(JeepState& J, int w, glm::vec3 g, glm::vec3 a
     in.wheel_speed = wheel_speed;
     in.v_long = std::abs(v_long);
     in.v_lat = std::abs(glm::dot(v, axle));
-    in.load = 1.0f;                                  // (the physics does not tell the wheel's load: its static share)
+    // (how hard this wheel is pressed down, from its spring: in a bend the inner wheels are light and spin up,
+    //  the outer ones carry the car - 60 % of the way, so that a wheel off its load still shows what it does)
+    in.load = glm::mix(1.0f, car_smoke::wheel_load(J.tune.suspension_rest, J.st.suspension[w], J.tune.suspension_hz), 0.6f);
+    F.load[w] = in.load;
     in.grip = J.surf_grip[w];
     in.surface = hard ? car_smoke::Asphalt : car_smoke::Earth;
     in.wet = glm::clamp(std::max(env_->wet, env_->rain * 1.5f), 0.0f, 1.0f);
@@ -121,8 +128,10 @@ float VulkanEngine::car_tyre_smoke(JeepState& J, int w, glm::vec3 g, glm::vec3 a
     if (const uint32_t n = gpup::take_rate(F.tyre[w].acc, o.rate, dt)) {
         gpup::Burst b; b.kind = gpup::TyreSmoke; b.count = n;
         b.pos = pos; b.pos_jit = glm::vec3(0.10f, 0.04f, 0.10f) + glm::abs(axle) * (0.4f * J.wheel_width);
-        b.vel = vel; b.vel_jit = 0.35f + 0.15f * glm::length(vel);
-        b.size = o.size; b.size_jit = 0.35f;
+        // (the smoke leaves the tread slower than the tread goes - it is air, not rubber - and as puffs the size of
+        //  the wheel arch: the dense core stays at the wheel instead of being thrown a car's length back)
+        b.vel = vel * 0.55f; b.vel_jit = 0.35f + 0.10f * glm::length(vel);
+        b.size = o.size * 1.4f; b.size_jit = 0.35f;
         b.life = o.life; b.life_jit = 0.3f;
         b.color = o.color; b.opacity = o.opacity;
         b.floor_y = g.y - 0.05f;
@@ -138,6 +147,16 @@ float VulkanEngine::car_tyre_smoke(JeepState& J, int w, glm::vec3 g, glm::vec3 a
             b.size = 0.012f; b.life = 0.7f; b.color = glm::vec3(0.8f); b.opacity = 0.5f; b.floor_y = g.y - 0.05f;
             gpup::emit(b);
         }
+    }
+    // (the air grid behind the car: this wheel throws air and heat into it - smoke_volume.cpp)
+    if (o.smoke > 0.05f && (!g_air_car || g_air_car == &J) && g_air_src.size() < size_t(smokevol::kMaxSources)) {
+        g_air_car = &J;
+        smokevol::Source s;
+        s.pos = pos + up * 0.2f; s.radius = 0.45f;
+        // (the tread drags a little air with it, not a jet: at most 4 m/s of it, and what is hot rises)
+        const float vl = glm::length(vel);
+        s.vel = vel * (vl > 1e-3f ? std::min(0.35f * vl, 4.0f) / vl : 0.0f) + up * 0.8f; s.heat = 1.6f * o.smoke;
+        g_air_src.push_back(s);
     }
     // THE VORTONS A SLIDING TYRE SHEDS: the air dragged round by the tread turns about the axle the way
     // the tread goes over the road - behind a spinning wheel the smoke rolls up and over, backwards.
@@ -226,6 +245,8 @@ void VulkanEngine::car_smoke_tick(float dt) {
                     b.size = o.size; b.size_jit = 0.35f; b.life = o.life; b.life_jit = 0.3f;
                     b.color = o.color; b.opacity = o.opacity; b.floor_y = g.y - 0.05f;
                     gpup::emit(b);
+                    static uint64_t said = 0;
+                    if (log_on && frame_number_ > said + 30) { said = frame_number_; log::infof("[smoke] an NPC car (%s) brakes at %.1f m/s2 from %.0f km/h, %.0f m from the eye: its tyres smoke (%.2f)", c->dir.c_str(), double(decel), double(speed * 3.6f), double(de), double(o.smoke)); }
                 }
             }
         }
@@ -249,6 +270,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
         for (int s = 0; s < 2; ++s) pipe[s] = glm::vec3(B * glm::vec4(c->tail[s].x * 0.55f, 0.30f, tz + 0.06f, 1.0f)) + vel * (npc ? dt : 2.0f * dt);
         const bool twin = in.engine == car_smoke::Old || c->boosting;       // (the old V8: a pipe each side; the others one, on the right)
         if (o.puffs > 0 && quality > 0) {
+            if (log_on && c == jeep_) log::infof("[smoke] exhaust: %u puffs at frame %llu (cold %d, load %.2f, opacity %.2f, size %.2f)", o.puffs, static_cast<unsigned long long>(frame_number_), cold ? 1 : 0, double(in.load), double(o.opacity), double(o.size));
             gpup::Burst b; b.kind = gpup::Smoke; b.count = o.puffs;
             b.pos = pipe[1] + back * 0.12f; b.pos_jit = glm::vec3(0.03f);
             if (twin && r01() < 0.5f) b.pos = pipe[0] + back * 0.12f;
@@ -266,6 +288,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
         F.boost_was = c->boosting;
         if (pop && gpup::on()) {
             F.pop_t = 0.10f;
+            if (log_on) log::infof("[smoke] afterfire at frame %llu (%s, %.0f km/h)", static_cast<unsigned long long>(frame_number_), c->dir.c_str(), double(speed * 3.6f));
             for (int s = twin ? 0 : 1; s < 2; ++s) {
                 gpup::Burst b; b.kind = gpup::Flame; b.count = 14;
                 b.pos = pipe[s] + back * 0.10f; b.pos_jit = glm::vec3(0.03f);
@@ -320,9 +343,9 @@ void VulkanEngine::car_smoke_tick(float dt) {
         }
         F.smoke_now *= std::exp(-3.0f * dt);
         if (log_on && c == jeep_ && frame_number_ % 60 == 0) {
-            log::infof("[smoke] %s: tyre heat %.1f %.1f %.1f %.1f (smokes from %.1f), smoking %.2f; exhaust shimmer %.2f, load %.2f, %.0f km/h; %u particles in the last second; %zu vortons",
+            log::infof("[smoke] %s: tyre heat %.1f %.1f %.1f %.1f (smokes from %.1f), smoking %.2f; exhaust shimmer %.2f, load %.2f, %.0f km/h; %u particles in the last second; %zu vortons; wheel loads %.2f %.2f %.2f %.2f",
                        c->dir.c_str(), double(F.tyre[0].heat), double(F.tyre[1].heat), double(F.tyre[2].heat), double(F.tyre[3].heat), double(car_smoke::kSmokePoint),
-                       double(F.smoke_now), double(F.shimmer), double(in.load), double(speed * 3.6f), F.emitted, g_vortons.size());
+                       double(F.smoke_now), double(F.shimmer), double(in.load), double(speed * 3.6f), F.emitted, g_vortons.size(), double(F.load[0]), double(F.load[1]), double(F.load[2]), double(F.load[3]));
             F.emitted = 0;
         }
     };
@@ -334,6 +357,27 @@ void VulkanEngine::car_smoke_tick(float dt) {
     if (frame_number_ % 600 == 0)
         for (auto it = g_fx.begin(); it != g_fx.end();) it = it->second.seen + 600 < frame_number_ ? g_fx.erase(it) : std::next(it);
 
+    // ---- the air grid: where it lies, the body in it, what the wheels threw in since the last time
+    {
+        smokevol::Inputs& sv = smokevol::inputs();
+        const JeepState* c = nullptr;
+        for (const JeepState* j : jeep_all_) if (j == g_air_car) c = j;
+        if (!c) g_air_car = nullptr;
+        sv.on = c && c->posed && g_smoke_t < 10.0f && quality > 0;
+        sv.src.swap(g_air_src);
+        g_air_src.clear();
+        if (sv.on) {
+            const glm::mat4& B = c->st.body;
+            const glm::vec3 p0(B[3]), fwd = -glm::normalize(glm::vec3(B[2])), up = glm::normalize(glm::vec3(B[1]));
+            const float half_len = std::max(std::abs(0.5f * (c->tail[0].z + c->tail[1].z)), 1.2f);
+            sv.focus = p0 - fwd * 2.4f;
+            sv.floor_y = p0.y;
+            sv.box = true;
+            sv.box_c = p0 + up * 0.75f; sv.box_x = glm::normalize(glm::vec3(B[0])); sv.box_z = fwd;
+            sv.box_half = glm::vec3(0.8f, 0.45f, half_len);
+            sv.box_vel = c->st.velocity;
+        } else if (g_smoke_t >= 10.0f) g_air_car = nullptr;
+    }
     // ---- the vortons, and what the particles are told of them
     car_smoke::vortons_step(g_vortons, wind_vel_, dt);
     std::vector<glm::vec4> pairs;

@@ -239,6 +239,16 @@ void main() {
             }
             // (smoke rolls with the air that turns round it: the vortons shed with it - car_smoke.cpp)
             if (P.field.x > 0.5 && (kind == K_TYRE || kind == K_SMOKE || kind == K_EXHAUST || kind == K_DUST)) air += vorton_vel(p) * (kind == K_TYRE ? 1.0 : 0.6);
+            // (and is carried by the air the car and its wheels stir up: the fluid grid behind it - smoke_fluid.comp)
+            if (P.fluid.w > 0.5 && (kind == K_TYRE || kind == K_SMOKE || kind == K_EXHAUST || kind == K_DUST)) {
+                vec3 ext = vec3(48.0, 24.0, 48.0) * 0.2;
+                vec3 uvw = (p - P.fluid.xyz) / ext;
+                if (all(greaterThan(uvw, vec3(0.0))) && all(lessThan(uvw, vec3(1.0)))) {
+                    vec3 e = min(uvw, 1.0 - uvw) * vec3(48.0, 24.0, 48.0);
+                    float fade = clamp(min(e.x, min(e.y + 2.0, e.z)) / 3.0, 0.0, 1.0);
+                    air += textureLod(u_sair, uvw, 0.0).xyz * fade;
+                }
+            }
             float heat = exp(-age / kHeatT[kind]) * ((fl & 2) != 0 ? 1.6 : 1.0);
             vec3 acc = vec3(0.0, -9.81 * kGrav[kind] + kBuoy[kind] * heat, 0.0);
             v += acc * dt;

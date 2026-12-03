@@ -22,6 +22,8 @@ struct GpuParams {
     glm::vec4 field;                // x vortons, y smoke lamps, z smoke quality (0 off, 1 low, 2 high), -
     glm::vec4 vort[64];             // engine/gpu_particles.h set_vortons
     glm::vec4 lamp[8];              // ... set_smoke_lamps
+    glm::vec4 fluid;                // xyz the air grid's corner (smoke_volume.cpp), w 1 = the particles read it
+    glm::vec4 fluid2;               // x 1 = tyre smoke is drawn with the flipbook, -
 };
 
 struct GpuState {

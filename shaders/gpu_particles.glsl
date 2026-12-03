@@ -39,8 +39,12 @@ layout(std140, set = GPUP_SET, binding = 1) uniform GpuParams {
     vec4 field;         // x vortons, y smoke lamps, z smoke quality (0 off, 1 low, 2 high)
     vec4 vort[64];      // pairs: (place, core radius), (axis x strength now, -) - engine/car_smoke.h vorton_velocity
     vec4 lamp[8];       // pairs: (place, reach), (colour x strength, -): small lights on smoke (tail lamps)
+    vec4 fluid;         // xyz the corner of the air grid behind a smoking car (smoke_volume.cpp: 48 x 24 x 48 cells of 0.2 m), w 1 = read it
+    vec4 fluid2;        // x 1 = tyre smoke is drawn with the baked flipbook
 } P;
 
+layout(set = GPUP_SET, binding = 15) uniform sampler3D u_sair;          // the air grid: xyz m/s against the day's wind, w heat
+layout(set = GPUP_SET, binding = 16) uniform sampler2DArray u_book;     // the tyre smoke's flipbook (tools/smoke/make_flipbook.py)
 layout(std430, set = GPUP_SET, binding = 2) buffer Parts   { Particle parts[]; };
 layout(std430, set = GPUP_SET, binding = 3) buffer Dead    { uint dead[]; };
 layout(std430, set = GPUP_SET, binding = 4) buffer Alive0  { uint alive0[]; };

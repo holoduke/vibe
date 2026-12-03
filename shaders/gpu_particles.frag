@@ -137,6 +137,60 @@ void main() {
         // the hollows dark - the job of a six-way light map), a forward-scattering lobe against the sun,
         // the sky from above, the fog volume's lamps and shadow (car beams, street lamps, the car's own
         // shadow as far as the froxels resolve it) and the listed small lamps (tail and brake lights).
+        if (P.fluid2.x > 0.5) {
+            // THE FLIPBOOK (second round; smoke_volume.cpp, tools/smoke/make_flipbook.py): a puff baked from a
+            // fluid simulation, 64 frames over the particle's life, two of them blended along the baked
+            // motion. Six pictures of it lit from right / above / front and left / below / behind: each
+            // light - the sun, the sky, the ground's bounce, every lamp - weighs them by where it stands as
+            // seen from the particle (its axes turn with it), so a lump keeps a lit flank and a dark hollow.
+            bool mir = fract(seed * 13.7) > 0.5;
+            float fr = 2.0 + clamp(k, 0.0, 1.0) * 60.99;
+            float f0 = floor(fr), ft = fr - f0, f1 = min(f0 + 1.0, 63.0);
+            vec2 uv = vUv * 0.5 + 0.5;
+            uv.y = 1.0 - uv.y;
+            if (mir) uv.x = 1.0 - uv.x;
+            #define BOOK(f_, uv_, l_) textureLod(u_book, vec3((vec2(mod(f_, 8.0), floor(f_ / 8.0)) + clamp(uv_, vec2(0.006), vec2(0.994))) * 0.125, l_), 0.0)
+            vec2 m0 = vec2(0.0), m1 = vec2(0.0);
+            if (P.field.z > 1.5) {
+                m0 = (BOOK(f0, uv, 2.0).rg - 0.5) * vec2(0.125, -0.125);
+                m1 = (BOOK(f1, uv, 2.0).rg - 0.5) * vec2(0.125, -0.125);
+            }
+            vec2 ua = uv - m0 * ft, ub = uv + m1 * (1.0 - ft);
+            vec4 A0 = mix(BOOK(f0, ua, 0.0), BOOK(f1, ub, 0.0), ft);
+            vec4 A1 = mix(BOOK(f0, ua, 1.0), BOOK(f1, ub, 1.0), ft);
+            #undef BOOK
+            // (dense where it is young - the core at the wheel - and thinning fast to a haze that hangs)
+            float la = smoothstep(0.0, 0.03, k) * (0.45 * (1.0 - k) + 0.55 * pow(1.0 - k, 2.5));
+            float a = clamp(A0.a * la * soft * near * vColor.a * 2.8, 0.0, 0.97);
+            if (a <= 0.003) discard;
+            vec3 Rx = mir ? -vRight : vRight;
+            #define SIX(d_) (dot(A0.rgb, max(vec3(dot(d_, Rx), dot(d_, vUp), dot(d_, V)), 0.0) * max(vec3(dot(d_, Rx), dot(d_, vUp), dot(d_, V)), 0.0)) + dot(A1.rgb, max(-vec3(dot(d_, Rx), dot(d_, vUp), dot(d_, V)), 0.0) * max(-vec3(dot(d_, Rx), dot(d_, vUp), dot(d_, V)), 0.0)))
+            float fvis; vec3 flocal;
+            fxf_light(vWorld, -V, fvis, flocal);
+            float mu = dot(-V, L);
+            const float g = 0.5;
+            float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) * 0.25;
+            float all6 = (A0.r + A0.g + A0.b + A1.r + A1.g + A1.b) / 6.0;
+            vec3 lamps = vec3(0.0);
+            for (int i = 0; i < int(P.field.y + 0.5); ++i) {
+                vec3 d = P.lamp[2 * i].xyz - vWorld;
+                float dd = dot(d, d), R = P.lamp[2 * i].w;
+                float att = max(1.0 - dd / (R * R), 0.0);
+                vec3 dn = d * inversesqrt(max(dd, 1e-4));
+                // (a glow in the smoke round the lamp: by the lit side towards it and a forward lobe, no hot point at the lamp itself)
+                float ph = 0.6 + 0.8 * pow(max(dot(-V, dn), 0.0), 3.0);
+                lamps += P.lamp[2 * i + 1].rgb * (att * att / (1.0 + 2.0 * max(dd, 0.6))) * (0.35 * all6 + 0.65 * SIX(dn)) * ph;
+            }
+            vec3 up3 = vec3(0.0, 1.0, 0.0);
+            vec3 lit = vColor.rgb * (sun * fvis * SIX(L) * (0.50 + 0.7 * hg)
+                                     + scene.sky_color.rgb * (0.42 * SIX(up3) + 0.08 * all6)
+                                     + (sun * fvis * max(L.y, 0.0) * 0.10 + scene.sky_color.rgb * 0.05) * SIX(-up3)
+                                     + flocal * (0.85 / (1.0 + 0.5 * max(flocal.r, max(flocal.g, flocal.b)))) * (0.4 + 0.6 * all6)
+                                     + lamps + 0.012);
+            #undef SIX
+            outColor = vec4(gp_fog(lit * a, a, dist), a);
+            return;
+        }
         float q2 = P.field.z;                                   // (quality: 1 low - no warp, one density tap)
         float zc = seed * 31.0 + k * 2.2;
         vec2 uvw = vUv;

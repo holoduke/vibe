@@ -74,6 +74,15 @@ struct TyreOut {
     float mark = 0.0f;          // 0..1 rubber laid on the road
 };
 
+// How hard a wheel is pressed on the road, against its share at rest (1 = at rest): from its spring.
+// rest: the spring's length with the car standing (m), len: its length now, hz: the suspension's own
+// frequency - standing, the spring is pressed in by g / (2 pi hz)^2 from where it carries nothing.
+inline float wheel_load(float rest, float len, float hz) {
+    const float w = 6.2831853f * std::max(hz, 0.3f);
+    const float sag = 9.81f / (w * w);
+    return glm::clamp(1.0f + (rest - len) / std::max(sag, 1e-3f), 0.0f, 3.0f);
+}
+
 // One tyre over dt: its heat, and what comes off it. `quality` 0 off, 1 low, 2 high (the particle
 // count; the heat is the same).
 inline TyreOut tyre_step(Tyre& t, const WheelIn& w, float dt, int quality = 2) {
@@ -91,8 +100,10 @@ inline TyreOut tyre_step(Tyre& t, const WheelIn& w, float dt, int quality = 2) {
     const float now = glm::clamp((sl - 1.5f) / 3.5f, 0.0f, 1.0f);      // (it smokes while it slides, not after)
     const float wetk = 1.0f - 0.67f * glm::clamp(w.wet, 0.0f, 1.0f);
     o.smoke = hot * now * wetk;
-    o.rate = o.smoke * (quality >= 2 ? 95.0f : 40.0f);
-    o.opacity = (0.20f + 0.30f * hot) * wetk * (quality >= 2 ? 1.0f : 1.5f);
+    // (never a lone puff: a wheel that smokes at all gives enough of them to overlap - thin smoke is thinner puffs, not fewer)
+    const float full = quality >= 2 ? 95.0f : 40.0f;
+    o.rate = o.smoke > 0.0f ? std::max(o.smoke, 0.35f) * full : 0.0f;
+    o.opacity = (0.20f + 0.30f * hot) * wetk * (quality >= 2 ? 1.0f : 1.5f) * std::min(1.0f, o.smoke / 0.35f + 0.25f);
     o.size = 0.16f + 0.14f * hot;
     o.life = 5.0f + 4.0f * hot;
     // (burnt rubber: white with a little blue in it; thinner smoke is bluer)
@@ -184,7 +195,7 @@ inline ExhaustOut exhaust_step(Exhaust& e, const ExhaustIn& in, float dt) {
     float rate = 0.0f;
     if (in.engine == Diesel) rate += 14.0f * in.load * in.load * (0.3f + 0.7f * in.rpm);
     float steam = 0.0f;
-    if (in.cold) steam = 8.0f * (1.0f - glm::clamp(e.run_t / 30.0f, 0.0f, 1.0f)) * (0.5f + 0.5f * in.load);
+    if (in.cold) steam = 18.0f * (1.0f - glm::clamp(e.run_t / 30.0f, 0.0f, 1.0f)) * (0.5f + 0.5f * in.load);
     rate += steam;
     // (the stab's puff comes out over ~0.25 s)
     const float out = std::min(e.pend, (4.0f * e.pend + 2.0f) * dt);
@@ -196,10 +207,10 @@ inline ExhaustOut exhaust_step(Exhaust& e, const ExhaustIn& in, float dt) {
     const bool mostly_steam = steam > 0.5f * std::max(rate, 1e-3f) && e.pend < 0.5f;
     if (in.engine == Diesel && !mostly_steam) { o.color = glm::vec3(0.07f, 0.065f, 0.06f); o.opacity = 0.16f + 0.22f * in.load; }
     else if (in.engine == Old && !mostly_steam) { o.color = glm::vec3(0.42f, 0.44f, 0.50f); o.opacity = 0.10f + 0.10f * in.load; }
-    else { o.color = glm::vec3(0.86f, 0.87f, 0.90f); o.opacity = mostly_steam ? 0.10f : 0.05f; }
+    else { o.color = glm::vec3(0.86f, 0.87f, 0.90f); o.opacity = mostly_steam ? 0.26f : 0.05f; }      // (a cold morning's steam is seen: a white plume at the pipe that is gone a car's length on)
     // (thin enough to be gone at once at speed: its life and its density fall with the wake)
     o.opacity *= 0.35f + 0.65f * keep;
-    o.size = in.engine == Diesel ? 0.14f : 0.10f;
+    o.size = in.engine == Diesel ? 0.14f : (mostly_steam ? 0.17f : 0.10f);
     o.life = (in.engine == Diesel ? 1.6f : 1.1f) * (0.45f + 0.55f * keep);
     return o;
 }

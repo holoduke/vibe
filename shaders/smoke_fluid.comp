@@ -1,0 +1,132 @@
+#version 460
+// THE AIR BEHIND A SMOKING CAR: a small fluid grid the smoke particles are carried by
+// (vk_engine/smoke_volume.cpp runs it; gpu_particles.comp reads the result).
+//
+// 48 x 24 x 48 cells of 0.2 m (9.6 x 4.8 x 9.6 m) that follows the car in whole cells. A cell holds
+// the air's motion AGAINST the day's wind (xyz, m/s) and its heat (w: what makes it rise).
+// One dispatch = one pass (pc.grid.z):
+//   0 advect       v0 -> v1   semi-Lagrangian, read through the grid's shift since last frame
+//   1 forces       v1 -> v0   the wheels throw air and heat, hot air rises, the floor and the car's body are solid
+//   2 curl         v0 -> curl
+//   3 confinement  v0, curl -> v1   (puts back the small rolls the grid's own smoothing takes away)
+//   4 pressure     p0 <-> p1  Jacobi, from v1's divergence
+//   5 gradient     v1, p -> v0   (and the solids once more)
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler3D s_v0;
+layout(set = 0, binding = 1) uniform sampler3D s_v1;
+layout(set = 0, binding = 2) uniform sampler3D s_p0;
+layout(set = 0, binding = 3) uniform sampler3D s_p1;
+layout(set = 0, binding = 4) uniform sampler3D s_curl;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image3D o_v0;
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image3D o_v1;
+layout(set = 0, binding = 7, rgba16f) uniform writeonly image3D o_p0;
+layout(set = 0, binding = 8, rgba16f) uniform writeonly image3D o_p1;
+layout(set = 0, binding = 9, rgba16f) uniform writeonly image3D o_curl;
+layout(std140, set = 0, binding = 10) uniform In {
+    vec4 src_pos_r[8];      // xyz a source's place, w its radius (m)
+    vec4 src_vel_heat[8];   // xyz the air's velocity it makes (m/s), w heat a second
+    vec4 box_c;             // the car body's centre, w 1 = there is one
+    vec4 box_x;             // xyz its side axis, w half width
+    vec4 box_z;             // xyz its length axis, w half length
+    vec4 box_vel;           // xyz its velocity (m/s), w half height
+    vec4 par;               // x the floor's height, y buoyancy (m/s2 per heat), z confinement, w damping (1/s)
+    vec4 wind;              // xyz the day's wind (m/s)
+} U;
+layout(push_constant) uniform PC {
+    vec4  org;      // xyz the world place of cell (0,0,0)'s corner, w dt (s)
+    vec4  grid;     // x cell (m), y sources, z mode, w pressure: 0 reads p0, 1 reads p1
+    ivec4 shift;    // cells the grid moved since last frame
+} pc;
+
+const ivec3 kN = ivec3(48, 24, 48);
+
+vec4 at(sampler3D s, ivec3 i) { return texelFetch(s, clamp(i, ivec3(0), kN - 1), 0); }
+vec4 at0(sampler3D s, ivec3 i) { return any(lessThan(i, ivec3(0))) || any(greaterThanEqual(i, kN)) ? vec4(0.0) : texelFetch(s, i, 0); }
+
+vec3 cell_pos(ivec3 i) { return pc.org.xyz + (vec3(i) + 0.5) * pc.grid.x; }
+bool in_floor(ivec3 i) { return pc.org.y + (float(i.y) + 0.5) * pc.grid.x < U.par.x; }
+bool in_box(vec3 p) {
+    if (U.box_c.w < 0.5) return false;
+    vec3 d = p - U.box_c.xyz;
+    vec3 by = cross(U.box_z.xyz, U.box_x.xyz);
+    return abs(dot(d, U.box_x.xyz)) < U.box_x.w && abs(dot(d, U.box_z.xyz)) < U.box_z.w && abs(dot(d, by)) < U.box_vel.w;
+}
+// (the car carries the air inside it along; the floor holds it)
+vec4 solids(ivec3 i, vec4 v) {
+    if (in_floor(i)) return vec4(0.0);
+    if (in_box(cell_pos(i))) return vec4(U.box_vel.xyz - U.wind.xyz, 0.0);
+    if (in_floor(i - ivec3(0, 1, 0))) v.y = max(v.y, 0.0);
+    return v;
+}
+
+void main() {
+    ivec3 i = ivec3(gl_GlobalInvocationID);
+    if (any(greaterThanEqual(i, kN))) return;
+    int mode = int(pc.grid.z + 0.5);
+    float dt = pc.org.w, c = pc.grid.x;
+    if (mode == 0) {
+        ivec3 j = i + pc.shift.xyz;
+        vec3 v = at0(s_v0, j).xyz;
+        vec3 q = (vec3(j) + 0.5 - (v + 0.0 * U.wind.xyz) * dt / c) / vec3(kN);
+        vec4 a = textureLod(s_v0, q, 0.0);                    // (still air beyond the edge: the sampler's border)
+        a.xyz *= exp(-U.par.w * dt);
+        a.w *= exp(-0.7 * dt);
+        imageStore(o_v1, i, a);
+    } else if (mode == 1) {
+        vec4 v = texelFetch(s_v1, i, 0);
+        vec3 p = cell_pos(i);
+        int n = int(pc.grid.y + 0.5);
+        for (int s = 0; s < n; ++s) {
+            vec3 d = p - U.src_pos_r[s].xyz;
+            float w = exp(-dot(d, d) / (U.src_pos_r[s].w * U.src_pos_r[s].w));
+            v.xyz += (U.src_vel_heat[s].xyz - v.xyz) * (w * min(1.0, 10.0 * dt));
+            v.w = min(v.w + U.src_vel_heat[s].w * w * dt, 2.0);
+        }
+        v.y += U.par.y * v.w * dt;
+        imageStore(o_v0, i, solids(i, v));
+    } else if (mode == 2) {
+        vec3 xp = at(s_v0, i + ivec3(1, 0, 0)).xyz, xm = at(s_v0, i - ivec3(1, 0, 0)).xyz;
+        vec3 yp = at(s_v0, i + ivec3(0, 1, 0)).xyz, ym = at(s_v0, i - ivec3(0, 1, 0)).xyz;
+        vec3 zp = at(s_v0, i + ivec3(0, 0, 1)).xyz, zm = at(s_v0, i - ivec3(0, 0, 1)).xyz;
+        vec3 w = vec3((yp.z - ym.z) - (zp.y - zm.y), (zp.x - zm.x) - (xp.z - xm.z), (xp.y - xm.y) - (yp.x - ym.x)) / (2.0 * c);
+        imageStore(o_curl, i, vec4(w, length(w)));
+    } else if (mode == 3) {
+        vec4 v = texelFetch(s_v0, i, 0);
+        vec4 w = texelFetch(s_curl, i, 0);
+        vec3 g = vec3(at(s_curl, i + ivec3(1, 0, 0)).w - at(s_curl, i - ivec3(1, 0, 0)).w,
+                      at(s_curl, i + ivec3(0, 1, 0)).w - at(s_curl, i - ivec3(0, 1, 0)).w,
+                      at(s_curl, i + ivec3(0, 0, 1)).w - at(s_curl, i - ivec3(0, 0, 1)).w);
+        float gl = length(g);
+        if (gl > 1e-5) {
+            vec3 f = cross(g / gl, w.xyz) * (U.par.z * c);
+            v.xyz += clamp(f * dt, vec3(-1.5), vec3(1.5));
+        }
+        imageStore(o_v1, i, solids(i, v));
+    } else if (mode == 4) {
+        bool one = pc.grid.w > 0.5;
+        float div = ((at(s_v1, i + ivec3(1, 0, 0)).x - at(s_v1, i - ivec3(1, 0, 0)).x)
+                   + (at(s_v1, i + ivec3(0, 1, 0)).y - at(s_v1, i - ivec3(0, 1, 0)).y)
+                   + (at(s_v1, i + ivec3(0, 0, 1)).z - at(s_v1, i - ivec3(0, 0, 1)).z)) / (2.0 * c);
+        float pc0 = one ? texelFetch(s_p1, i, 0).x : texelFetch(s_p0, i, 0).x;
+        float sum = 0.0;
+        const ivec3 o[6] = ivec3[6](ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0), ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1));
+        for (int k = 0; k < 6; ++k) {
+            ivec3 j = i + o[k];
+            // (open air at the grid's sides and top: pressure 0 there; the floor gives none back)
+            if (any(lessThan(j, ivec3(0))) || any(greaterThanEqual(j, kN))) continue;
+            sum += in_floor(j) ? pc0 : (one ? texelFetch(s_p1, j, 0).x : texelFetch(s_p0, j, 0).x);
+        }
+        float p = (sum - div * c * c) / 6.0;
+        if (one) imageStore(o_p0, i, vec4(p)); else imageStore(o_p1, i, vec4(p));
+    } else {
+        vec4 v = texelFetch(s_v1, i, 0);
+        float pc0 = texelFetch(s_p0, i, 0).x;
+        #define PR(j_) (any(lessThan(j_, ivec3(0))) || any(greaterThanEqual(j_, kN)) ? 0.0 : (in_floor(j_) ? pc0 : texelFetch(s_p0, j_, 0).x))
+        vec3 g = vec3(PR(i + ivec3(1, 0, 0)) - PR(i - ivec3(1, 0, 0)), PR(i + ivec3(0, 1, 0)) - PR(i - ivec3(0, 1, 0)), PR(i + ivec3(0, 0, 1)) - PR(i - ivec3(0, 0, 1))) / (2.0 * c);
+        #undef PR
+        v.xyz -= g;
+        v.xyz = clamp(v.xyz, vec3(-40.0), vec3(40.0));
+        imageStore(o_v0, i, solids(i, v));
+    }
+}

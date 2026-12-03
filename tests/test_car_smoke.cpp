@@ -229,3 +229,49 @@ TEST_CASE("vortons: the air turns about the axis, hardest at the core's edge, no
     float least = 1e9f; for (const auto& a : full) least = std::min(least, a.gamma);
     CHECK(least == 2.0f);
 }
+
+#include "engine/smoke_volume.h"
+
+TEST_CASE("a wheel's load from its spring: 1 at rest, 0 hanging, more pressed down", "[smoke]") {
+    using namespace vibe::car_smoke;
+    const float hz = 1.5f, rest = 0.30f;
+    const float w = 6.2831853f * hz, sag = 9.81f / (w * w);
+    CHECK(wheel_load(rest, rest, hz) == Catch::Approx(1.0f).margin(1e-4));
+    CHECK(wheel_load(rest, rest + sag, hz) == Catch::Approx(0.0f).margin(1e-4));
+    CHECK(wheel_load(rest, rest + sag + 0.05f, hz) == 0.0f);                 // (hanging in the air)
+    CHECK(wheel_load(rest, rest - 0.6f * sag, hz) == Catch::Approx(1.6f).margin(1e-3));
+    CHECK(wheel_load(rest, -10.0f, hz) == 3.0f);
+    // the lighter wheel of two that slide alike gets less hot
+    Tyre a, b;
+    WheelIn in; in.contact = true; in.wheel_speed = 14.0f; in.v_long = 2.0f;
+    WheelIn light = in; light.load = 0.4f;
+    for (int i = 0; i < 120; ++i) { tyre_step(a, in, 1.0f / 60.0f); tyre_step(b, light, 1.0f / 60.0f); }
+    CHECK(b.heat < a.heat);
+}
+
+TEST_CASE("a wheel that smokes at all gives puffs enough to overlap, thinner ones", "[smoke]") {
+    using namespace vibe::car_smoke;
+    Tyre t; t.heat = kSmokePoint + 0.12f * (kSmokeFull - kSmokePoint);      // just over the smoke point
+    WheelIn in; in.contact = true; in.wheel_speed = 9.0f; in.v_long = 2.0f;
+    Tyre hot; hot.heat = kSmokeFull + 2.0f;
+    const TyreOut thin = tyre_step(t, in, 1e-4f), full = tyre_step(hot, in, 1e-4f);
+    REQUIRE(thin.smoke > 0.0f);
+    REQUIRE(thin.smoke < 0.2f);
+    CHECK(thin.rate >= 0.35f * 95.0f - 0.01f);
+    CHECK(thin.opacity < 0.6f * full.opacity);
+    CHECK(full.rate == Catch::Approx(95.0f * full.smoke).margin(0.5));
+}
+
+TEST_CASE("the air grid lies in whole cells and keeps two of them under the road", "[smoke]") {
+    using namespace vibe::smokevol;
+    const glm::ivec3 c = origin_cell(glm::vec3(100.03f, 0.0f, -50.07f), 12.31f);
+    const glm::vec3 o = origin_world(c);
+    CHECK(o.y <= 12.31f - 2.0f * kCell + 1e-4f);
+    CHECK(o.y > 12.31f - 3.0f * kCell);
+    CHECK(std::abs((o.x + 0.5f * kNX * kCell) - 100.03f) <= kCell);
+    CHECK(std::abs((o.z + 0.5f * kNZ * kCell) - (-50.07f)) <= kCell);
+    // a move of less than a cell: the same corner or the next one - never a fraction
+    const glm::ivec3 d = origin_cell(glm::vec3(100.03f + 0.19f, 0.0f, -50.07f), 12.31f) - c;
+    CHECK((d.x == 0 || d.x == 1));
+    CHECK(d.y == 0);
+}

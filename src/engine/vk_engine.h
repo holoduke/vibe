@@ -2666,6 +2666,13 @@ private:
     void blood_fluid_tick(float dt);
     void blood_fluid_upload(VkCommandBuffer cmd);
     void blood_fluid_draw(VkCommandBuffer cmd);
+    // The tyre smoke's flipbook and the air grid behind a smoking car (vk_engine/smoke_volume.cpp).
+    void smoke_volume_init();
+    void smoke_volume_destroy();
+    void smoke_volume_bind(VkDescriptorSet set);
+    glm::vec4 smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, float dt);
+    int  smoke_look() const;          // 0 the procedural billow, 1 the flipbook (VIBE_SMOKE_LOOK)
+    int  smoke_air() const;           // 0 vortons, 1 the grid, 2 both (VIBE_SMOKE_AIR)
     float car_boost_view() const;     // 0..1: how far the driven car's boost is in (the view's motion blur: post_fx.cpp)
     static bool car_smoke_old();      // VIBE_SMOKE_OLD=1: exhaust shimmer, tyre puffs and the boost's glow as before 2026-12-03 (to compare)
     void jeep_positions(std::vector<glm::vec3>& out) const;    // where the posed cars stand (grass_trail.cpp)

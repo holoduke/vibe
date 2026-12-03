@@ -91,19 +91,21 @@ void VulkanEngine::init_gpu_particles() {
     }
     // The set: 0 the scene block, 1 the parameters, 2..9 the pool and its lists, 10 the requests,
     // 11 the scene's depth, 12 the home tile's heights, 13 the wind field (11..13 copied each frame),
-    // 14 the half-resolution particles' picture (written each frame it is drawn).
-    VkDescriptorSetLayoutBinding b[15]{};
-    for (uint32_t i = 0; i < 15; ++i) {
+    // 14 the half-resolution particles' picture (written each frame it is drawn), 15 the air grid behind
+    // a smoking car and 16 the tyre smoke's flipbook (smoke_volume.cpp, written each frame).
+    smoke_volume_init();
+    VkDescriptorSetLayoutBinding b[17]{};
+    for (uint32_t i = 0; i < 17; ++i) {
         b[i].binding = i; b[i].descriptorCount = 1;
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
         b[i].descriptorType = i <= 1 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i <= 10 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     }
     VkDescriptorSetLayoutCreateInfo lci{};
     lci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    lci.bindingCount = 15; lci.pBindings = b;
+    lci.bindingCount = 17; lci.pBindings = b;
     vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr, &G.dsl), "gpu particles dsl");
     VkDescriptorPoolSize ps[3] = { { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 9 * kFrameOverlap },
-                                   { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4 * kFrameOverlap } };
+                                   { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 * kFrameOverlap } };
     VkDescriptorPoolCreateInfo pci{};
     pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     pci.maxSets = kFrameOverlap; pci.poolSizeCount = 3; pci.pPoolSizes = ps;
@@ -213,6 +215,7 @@ void VulkanEngine::destroy_gpu_particles() {
     using namespace gpup;
     GpuState& G = g_gp;
     gpup::set_ready(false);
+    smoke_volume_destroy();
     if (G.comp) vkDestroyPipeline(device_, G.comp, nullptr);
     if (G.draw) vkDestroyPipeline(device_, G.draw, nullptr);
     if (G.draw_half) vkDestroyPipeline(device_, G.draw_half, nullptr);
@@ -344,6 +347,9 @@ void VulkanEngine::gpu_particles_update(VkCommandBuffer cmd) {
         }
         vkUpdateDescriptorSets(device_, 0, nullptr, 3, c);
     }
+    // ---- the air behind a smoking car (its passes run here, before the particles'), and the flipbook
+    const glm::vec4 sair = smoke_volume_update(cmd, slot, dt);
+    smoke_volume_bind(G.set[slot]);
     // ---- the parameters
     GpuParams P{};
     P.vp = fv.vp;
@@ -373,6 +379,9 @@ void VulkanEngine::gpu_particles_update(VkCommandBuffer cmd) {
         for (size_t i = 0; i < vs.size() && i < 64; ++i) P.vort[i] = vs[i];
         for (size_t i = 0; i < ls.size() && i < 8; ++i) P.lamp[i] = ls[i];
         P.field = glm::vec4(float(std::min(vs.size() / 2, size_t(32))), float(std::min(ls.size() / 2, size_t(4))), float(gpup::smoke_quality()), 0.0f);
+        if (smoke_air() == 1) P.field.x = 0.0f;                  // (VIBE_SMOKE_AIR=1: the grid alone)
+        P.fluid = glm::vec4(glm::vec3(sair), sair.w > 0.5f && smoke_air() >= 1 ? 1.0f : 0.0f);
+        P.fluid2 = glm::vec4(smoke_look() >= 1 ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
     }
 
     // ---- the passes
