@@ -672,10 +672,24 @@ inline std::vector<Sign> generate(const Rules& R, const Input& in, std::string* 
     for (Cand& c : cands) {
         Sign& sg = c.sg;
         const int r = sg.road;
-        const float gap = std::max(18.0f, R.spacing * std::min(roads[size_t(r)].k, 1.0f));
+        // Where it may be tried, in order. A fingerpost belongs AT its turn: where it was put, then up to 18 m nearer
+        // the turn, then back up the road - 60 m at most, and never past another junction (it would point into
+        // that one). Any other sign: back up the road, toward who is coming, up to 170 m.
+        const bool finger = sg.kind == Kind::Turn;
+        const float gap = finger ? 20.0f : std::max(18.0f, R.spacing * std::min(roads[size_t(r)].k, 1.0f));
         const std::string what = sg.rows.empty() ? sg.plate + std::to_string(sg.value) : sg.rows[0].text;
-        int at = sg.at; bool ok = false, dup = false;
-        for (int tries = 0; tries < (sg.kind == Kind::Turn ? 7 : 18) && at >= 0; ++tries) {
+        std::vector<int> tries{ sg.at };
+        if (finger) for (float f : { 6.0f, 12.0f, 18.0f }) tries.push_back(N.step(r, sg.at, sg.dir, f));
+        if (!c.fixed_place)
+            for (int k = 1, at = sg.at; k <= (finger ? 6 : 17) && at >= 0; ++k) {
+                at = N.step(r, at, -sg.dir, 10.0f);
+                if (finger && at >= 0 && in_zone(r, at)) break;
+                tries.push_back(at);
+            }
+        int at = -1; bool ok = false, dup = false;
+        for (int t : tries) {
+            if (t < 0) continue;
+            at = t;
             const float s = N.s[size_t(r)][size_t(at)];
             bool free_here = c.fixed_place || (!(in.on_span && in.on_span(r, at)) && !in_zone(r, at));
             free_here = free_here && foot_clear(foot_of(sg.kind, r, at, sg.dir), r);
@@ -684,12 +698,10 @@ inline std::vector<Sign> generate(const Rules& R, const Input& in, std::string* 
                 float d = std::abs(p.s - s);
                 if (N.ring[size_t(r)]) d = std::min(d, N.len(r) - d);
                 if (p.kind == sg.kind && p.what == what && d < (sg.kind == Kind::Speed ? 700.0f : 300.0f)) dup = true;       // (the same sign again so soon)
-                if (d < gap) free_here = false;
+                if (d < (p.kind == Kind::Turn ? 20.0f : gap)) free_here = false;
             }
             if (dup) break;
             if (free_here) { ok = true; break; }
-            if (c.fixed_place) break;
-            at = N.step(r, at, -sg.dir, 10.0f);          // (back up the road, toward who is coming)
         }
         if (!ok) { ++dropped; if (!dup) say(std::string("left out: ") + kind_name(sg.kind) + " '" + what + "' on " + roads[size_t(r)].name + " at " + std::to_string(int(N.s[size_t(r)][size_t(sg.at)])) + " m"); continue; }
         if (at != sg.at) ++moved;

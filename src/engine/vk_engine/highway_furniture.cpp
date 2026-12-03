@@ -236,10 +236,10 @@ void signs_make(float wl, const std::function<float(float, float)>& drawn) {
         return true;
     };
     in.points["bus_stop"] = bus_stop_hints(wl);
-    // (a bridge: at the point, or within a dozen metres of it either way - the foot stands 7 m to the side)
+    // (a bridge: at the point, or within two points of it either way - the foot stands 7 m to the side)
     in.on_span = [&in](int r, int i) {
         const std::vector<glm::vec3>& P = in.roads[size_t(r)].p;
-        for (int k = -4; k <= 4; ++k) {
+        for (int k = -2; k <= 2; ++k) {
             const glm::vec3& p = P[size_t(std::clamp(i + k, 0, int(P.size()) - 1))];
             float h = 0.0f;
             if (highway::deck(p.x, p.z, h)) return true;

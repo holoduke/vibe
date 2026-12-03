@@ -31,8 +31,8 @@
 #        unpaved checkpoint restricted deadend parking bus services hospital warning
 
 road default        speed 50   mouth giveway
-road course         speed 80   bends 260
-road south          speed 100  bends 320
+road course         speed 80   bends 350
+road south          speed 100  bends 450
 road castle_lane    speed 40   mouth none   bends 45       # (its stop sign is the junction's own: highway_furniture.cpp)
 road quarry_road    speed 30   mouth stop   bends 40
 road tower_road     speed 30   mouth none                  # (traffic lights: signals.cpp)
