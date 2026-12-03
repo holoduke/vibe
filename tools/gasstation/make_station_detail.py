@@ -309,11 +309,11 @@ def diner():
         pbox(BLACK, (xf, y0, 2.2), (xf + 0.025, y1, 3.3))
         for (a, b) in (((y0 - 0.02, 2.18), (y1 + 0.02, 2.2)), ((y0 - 0.02, 3.3), (y1 + 0.02, 3.32)), ((y0 - 0.02, 2.2), (y0, 3.3)), ((y1, 2.2), (y1 + 0.02, 3.3))):
             pbox('g_chrome', (xf, a[0], a[1]), (xf + 0.032, b[0], b[1]))
-        lab('g_neon_y', title, 0.11, (xf + 0.027, 0.5 * (y0 + y1), 3.12), 'E', res=3)
+        lab('g_c_cream', title, 0.11, (xf + 0.027, 0.5 * (y0 + y1), 3.12), 'E', res=3)
         pbox(RED, (xf + 0.025, y0 + 0.1, 3.075), (xf + 0.027, y1 - 0.1, 3.085))
         for k, (name, price) in enumerate(items):
             zz = 2.93 - 0.135 * k
-            lab(WHITE, name, 0.078, (xf + 0.027, y0 + 0.08, zz), 'E', align='LEFT', res=3); lab('g_neon_y', price, 0.085, (xf + 0.027, y1 - 0.09, zz), 'E', align='RIGHT', res=3)
+            lab(WHITE, name, 0.078, (xf + 0.027, y0 + 0.08, zz), 'E', align='LEFT', res=3); lab(WHITE, price, 0.085, (xf + 0.027, y1 - 0.09, zz), 'E', align='RIGHT', res=3)
     # ---- lamps over the counter
     for y in (7.0, 9.5, 12.0, 14.5, 17.0): lamp(-19.35, y, 2.3)
     # ---- the jukebox and what hangs round it: words of light, two gold records, a ring of light round the clock
