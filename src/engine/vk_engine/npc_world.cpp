@@ -669,8 +669,16 @@ void VulkanEngine::npc_set_ground() {
     // The shuttle bus (npc.cpp "THE BUS"): a stop where the airfield's road meets the coast road and
     // one by the launch pad's car park; who gets out goes to the airfield's gate, or to the car
     // park and the pavilion. Three buses round the 12 km course: one at a stop every five minutes.
-    npc_->set_bus({ glm::vec3(kBusStopHints[0].x, 66.0f, kBusStopHints[0].y), glm::vec3(kBusStopHints[1].x, 36.0f, kBusStopHints[1].y) },      /* (internal.h; clear of the car park ramp at z 730 .. 738) */
-                  { glm::vec3(1462.0f, 66.1f, -430.0f), glm::vec3(launch_gate_.x - 4.0f, launch_gate_.y, launch_gate_.z + 5.5f) }, 3);       /* (the launch site's: in at the gate, past the south booth) */       // (three each way)
+    // (2026-12-03: a third place, where the mine's haul road leaves the coast road - bus_stop_hints, highway_furniture.cpp;
+    //  who gets out there walks up the haul road's verge. The NPC world takes any number of places.)
+    {
+        glm::vec3 mine_work(0.0f);
+        const std::vector<glm::vec2> hints = bus_stop_hints(rt_.water_level, &mine_work);
+        std::vector<glm::vec3> stops{ glm::vec3(hints[0].x, 66.0f, hints[0].y), glm::vec3(hints[1].x, 36.0f, hints[1].y) };      /* (internal.h; clear of the car park ramp at z 730 .. 738) */
+        std::vector<glm::vec3> dests{ glm::vec3(1462.0f, 66.1f, -430.0f), glm::vec3(launch_gate_.x - 4.0f, launch_gate_.y, launch_gate_.z + 5.5f) };
+        if (hints.size() > 2) { stops.push_back(glm::vec3(hints[2].x, mine_work.y, hints[2].y)); dests.push_back(mine_work); }
+        npc_->set_bus(std::move(stops), std::move(dests), 3);
+    }       /* (the launch site's: in at the gate, past the south booth) */       // (three each way)
 }
 
 void VulkanEngine::npc_tick(float dt) {

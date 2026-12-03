@@ -16,15 +16,66 @@
 #include "engine/vk_engine/lane_edge.h"
 #include "engine/terrain.h"
 #include "engine/globe.h"
+#include "engine/road_signs.h"
+#include "engine/vk_engine/sign_kit.h"
+#include "engine/world_places.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <functional>
+#include <sstream>
 
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace vibe {
+
+// THE BUS'S PLACES on the coast road (internal.h): the two it had (kBusStopHints: the airfield's road,
+// the launch pad's car park) and, since 2026-12-03, one where the mine's haul road leaves the coast road
+// ("make also a busstop near exit to mining road") - 60 m along the coast road from that T, on the side of
+// it where the ground beside the road lies flatter (a stop either side of the road needs both verges).
+// `mine_work`: where who gets out there goes - the haul road's verge, 30 m up it.
+// VIBE_NO_MINE_STOP=1: the two only.
+std::vector<glm::vec2> bus_stop_hints(float wl, glm::vec3* mine_work) {
+    static std::vector<glm::vec2> hints;
+    static glm::vec3 work(0.0f);
+    if (hints.empty()) {
+        hints.assign(kBusStopHints, kBusStopHints + 2);
+        const int ql = highway::quarry_road_line();
+        if (ql >= 0 && !std::getenv("VIBE_NO_MINE_STOP")) {
+            const std::vector<glm::vec3>& Q = highway::line_points(ql);
+            const std::vector<glm::vec3>& C = highway::line_points(0);
+            auto xz = [](glm::vec3 p) { return glm::vec2(p.x, p.z); };
+            size_t t = 0; float bd = 1e30f;
+            for (size_t i = 0; i < C.size(); ++i) { const float d = glm::distance(xz(C[i]), xz(Q.front())); if (d < bd) { bd = d; t = i; } }
+            float best = 1e30f; glm::vec2 at(0.0f);
+            for (int dir : { 1, -1 }) {
+                long i = long(t); float gone = 0.0f;
+                while (gone < 60.0f && i + dir > 0 && i + dir < long(C.size()) - 1) { gone += glm::distance(xz(C[size_t(i)]), xz(C[size_t(i + dir)])); i += dir; }
+                if (gone < 60.0f) continue;
+                float rough = 0.0f;
+                for (long k = -4; k <= 4; ++k) {
+                    const size_t j = size_t(std::clamp(i + k, 1L, long(C.size()) - 2));
+                    const glm::vec2 d = glm::normalize(xz(C[j + 1]) - xz(C[j - 1])), n(-d.y, d.x);
+                    for (float sd : { -1.0f, 1.0f }) { const glm::vec2 p = xz(C[j]) + n * (sd * 10.0f); rough += std::abs(world_ground_height_natural(p.x, p.y, wl, 9) - C[j].y); }
+                }
+                if (rough < best) { best = rough; at = xz(C[size_t(i)]); }
+            }
+            if (best < 1e29f && bd < 40.0f) {
+                hints.push_back(at);
+                size_t k = 0; float up = 0.0f;
+                while (k + 1 < Q.size() && up < 30.0f) { up += glm::distance(xz(Q[k]), xz(Q[k + 1])); ++k; }
+                const glm::vec2 d = glm::normalize(xz(Q[k]) - xz(Q[k > 0 ? k - 1 : 0])), n(-d.y, d.x);
+                work = Q[k] + glm::vec3(n.x, 0.0f, n.y) * 7.5f;
+                log::infof("[bus] a stop for the mine: on the coast road at (%.0f, %.0f), %.0f m from where the haul road leaves it; who gets out walks to (%.0f, %.0f)", double(at.x), double(at.y), double(glm::distance(at, xz(C[t]))), double(work.x), double(work.z));
+            }
+        }
+    }
+    if (mine_work) *mine_work = work;
+    return hints;
+}
 
 namespace {
 
@@ -136,7 +187,152 @@ void stop_sign(game::LevelMesh& steel, game::LevelMesh& red, game::LevelMesh& wh
             }
 }
 
-void make_stations(glm::vec3 base) {
+// ---------------------------------------------------------------- ROAD SIGNS (2026-12-03)
+// Which sign stands where and what it says: engine/road_signs.h, from the level's rules
+// (assets/world/home.signs), the places registry and the centre lines - made once, a few numbers
+// a sign. Their meshes (sign_kit.h: put together from the kit's letters and plates) are streamed
+// like the rest: by 512 m cell of the map, made within kSignLoad of the camera, freed beyond
+// kSignFree. Stretch numbers kSignId + cell. Posts are solid (hw_rail_boxes, hw_pole_boxes).
+// VIBE_LOG_SIGNS=1: every sign in the log (kind, place, heading, text); VIBE_NO_SIGNS=1: none.
+constexpr int   kSignId = 2 << 20;
+constexpr float kSignCell = 512.0f, kSignLoad = 1100.0f, kSignFree = 1400.0f;
+struct SignRec { road_signs::Sign s; sign_kit::Layout L; glm::vec3 o{0.0f}; float ground[2] = { 0.0f, 0.0f }; };      // o: under its middle, at the height its board is measured from
+struct SignCell { int cx = 0, cz = 0; std::vector<int> signs; };
+std::vector<SignRec> g_rs;
+std::vector<SignCell> g_rs_cells;
+bool g_rs_made = false;
+glm::vec3 sign_cell_middle(size_t c) { return glm::vec3((float(g_rs_cells[c].cx) + 0.5f) * kSignCell, g_rs[size_t(g_rs_cells[c].signs[0])].o.y, (float(g_rs_cells[c].cz) + 0.5f) * kSignCell); }
+
+// `drawn`: the ground as it is drawn from close by (home coordinates).
+void signs_make(float wl, const std::function<float(float, float)>& drawn) {
+    g_rs_made = true;
+    g_rs.clear(); g_rs_cells.clear();
+    if (std::getenv("VIBE_NO_SIGNS")) return;
+    std::ifstream f("assets/world/home.signs", std::ios::binary);
+    if (!f) { log::warnf("[signs] assets/world/home.signs is not there: no road signs"); return; }
+    std::stringstream ss; ss << f.rdbuf();
+    road_signs::Rules R; std::string err;
+    if (!road_signs::parse(ss.str(), R, &err)) { log::warnf("[signs] assets/world/home.signs: %s - no road signs", err.c_str()); return; }
+    if (!sign_kit::kit().ok) { log::warnf("[signs] assets/signs/kit.mesh missing - no road signs (blender -b --python tools/signs/make_signs.py)"); return; }
+    road_signs::Input in;
+    float sl = 0.0f, lo = 0.0f, hi = 0.0f, steep = 0.0f; int south = -1;
+    highway::south_highway(sl, lo, hi, steep, south);
+    for (int l = 0; l < highway::line_count(); ++l) {
+        road_signs::Road r; r.p = highway::line_points(l); r.k = highway::line_width(l);
+        r.name = l == 0 ? "course" : l == 1 ? "castle_lane" : l == south ? "south" : l == highway::tower_road_line() ? "tower_road" : l == highway::hospital_road_line() ? "hospital_road"
+               : l == highway::quarry_road_line() ? "quarry_road" : "road" + std::to_string(l);
+        // (the interchange's ramps: one-way - 0 and 1 run along their points, 2 and 3 against them, highway.h ramp_line)
+        for (int q = 0; q < 4; ++q) if (highway::ramp_line(q) == l) { r.name = "ramp" + std::to_string(q); r.oneway = q < 2 ? 1 : -1; }
+        if (r.oneway == 0 && highway::line_is_ramp(l)) { r.name = "ramp"; r.oneway = 1; }
+        in.roads.push_back(std::move(r));
+    }
+    in.place = [](std::string_view id, glm::vec2& at) {
+        const places::Place* p = places::home().find(id);
+        if (!p) return false;
+        if (p->has_at) at = glm::vec2(p->at.x, p->at.z);
+        else if (p->shape == places::Shape::Disc) at = glm::vec2(p->a.x, p->a.y);
+        else if (p->shape == places::Shape::Rect) at = glm::vec2(0.5f * (p->a.x + p->a.z), 0.5f * (p->a.y + p->a.w));
+        else return false;
+        return true;
+    };
+    in.points["bus_stop"] = bus_stop_hints(wl);
+    // (a bridge: at the point, or within a dozen metres of it either way - the foot stands 7 m to the side)
+    in.on_span = [&in](int r, int i) {
+        const std::vector<glm::vec3>& P = in.roads[size_t(r)].p;
+        for (int k = -4; k <= 4; ++k) {
+            const glm::vec3& p = P[size_t(std::clamp(i + k, 0, int(P.size()) - 1))];
+            float h = 0.0f;
+            if (highway::deck(p.x, p.z, h)) return true;
+        }
+        return false;
+    };
+    in.land = [wl](float x, float z) { return world_ground_height_natural(x, z, wl, 9); };
+    for (const highway::Junction& jn : highway::junctions()) if (jn.on && jn.kind == highway::Junction::kMouth) in.keep_clear.push_back(glm::vec3(jn.j.x + jn.w.x * 14.0f, jn.j.y + jn.w.y * 14.0f, 20.0f));
+    in.keep_clear.push_back(glm::vec3(kStationX + 42.7f, kStationZ, 24.0f));           // (the service station's way in: terrain.h)
+    std::string lg;
+    std::vector<road_signs::Sign> all = road_signs::generate(R, in, &lg);
+    static const bool verbose = std::getenv("VIBE_LOG_SIGNS") != nullptr;
+    int in_ground = 0;
+    for (road_signs::Sign& s : all) {
+        // (a junction of the highway's own records has its stop sign already: g_signs, above)
+        if (s.kind == road_signs::Kind::Stop || s.kind == road_signs::Kind::GiveWay) {
+            bool have = false;
+            for (const StopSign& o : g_signs) have = have || glm::distance(glm::vec2(o.base.x, o.base.z), glm::vec2(s.foot.x, s.foot.z)) < 16.0f;
+            if (have) continue;
+        }
+        SignRec q; q.L = sign_kit::layout(s);
+        const glm::vec3 right(s.face.y, 0.0f, -s.face.x);
+        float g[2]; float gmax = -1e9f, gmin = 1e9f;
+        for (int i = 0; i < q.L.posts; ++i) { const glm::vec3 p = s.foot + right * q.L.post_x[i]; g[i] = drawn(p.x, p.z); gmax = std::max(gmax, g[i]); gmin = std::min(gmin, g[i]); }
+        // (the board is measured from the road's surface beside it; on a bank up to a metre high it stands on the bank;
+        //  where the ground is a wall or a drop there, no sign)
+        float base = s.road >= 0 ? s.foot.y - 0.2f : gmax;
+        if (gmax > base + 1.0f || gmin < base - 3.5f || gmin < wl + 0.2f) { ++in_ground; if (verbose) log::infof("[signs] left out (the ground at its foot: %.1f .. %.1f m, the road %.1f): %s at (%.0f, %.0f)", double(gmin), double(gmax), double(s.foot.y), road_signs::kind_name(s.kind), double(s.foot.x), double(s.foot.z)); continue; }
+        base = std::max(base, gmax);
+        q.o = glm::vec3(s.foot.x, base, s.foot.z);
+        for (int i = 0; i < q.L.posts; ++i) q.ground[i] = base - g[i];
+        q.s = std::move(s);
+        g_rs.push_back(std::move(q));
+    }
+    for (size_t i = 0; i < g_rs.size(); ++i) {
+        const int cx = int(std::floor(g_rs[i].o.x / kSignCell)), cz = int(std::floor(g_rs[i].o.z / kSignCell));
+        size_t c = 0;
+        while (c < g_rs_cells.size() && !(g_rs_cells[c].cx == cx && g_rs_cells[c].cz == cz)) ++c;
+        if (c == g_rs_cells.size()) g_rs_cells.push_back({ cx, cz, {} });
+        g_rs_cells[c].signs.push_back(int(i));
+    }
+    int count[int(road_signs::Kind::kCount)] = {};
+    for (const SignRec& q : g_rs) ++count[int(q.s.kind)];
+    std::string kinds;
+    for (int k = 0; k < int(road_signs::Kind::kCount); ++k) if (count[k]) kinds += std::string(kinds.empty() ? "" : ", ") + std::to_string(count[k]) + " " + road_signs::kind_name(road_signs::Kind(k));
+    log::infof("[signs] %zu road signs in %zu cells (%d more had no ground to stand on): %s", g_rs.size(), g_rs_cells.size(), in_ground, kinds.c_str());
+    {   // (the generator's own account: what was left out and why, the totals)
+        size_t a = 0;
+        while (a < lg.size()) { const size_t e = lg.find('\n', a); const std::string line = lg.substr(a, e == std::string::npos ? std::string::npos : e - a); if (!line.empty() && (verbose || (line.rfind("left out", 0) != 0 && line.rfind("join:", 0) != 0))) log::infof("[signs] %s", line.c_str()); if (e == std::string::npos) break; a = e + 1; }
+    }
+    if (verbose)
+        for (const SignRec& q : g_rs) {
+            std::string t = q.s.plate;
+            for (const road_signs::Row& r : q.s.rows) t += std::string(t.empty() ? "" : " | ") + (r.arrow == 1 ? "^ " : r.arrow == 2 ? "< " : r.arrow == 3 ? "> " : "") + r.text + (r.dist.empty() ? "" : " " + r.dist);
+            // (yaw: the heading of who reads it, radians - for a test camera: stand 15 m before it and look this way)
+            log::infof("[signs] %-10s at (%.1f, %.1f, %.1f) road %s yaw %.3f%s%s%s", road_signs::kind_name(q.s.kind), double(q.o.x), double(q.o.y), double(q.o.z),
+                       q.s.road >= 0 ? in.roads[size_t(q.s.road)].name.c_str() : "-", double(std::atan2(-q.s.face.x, q.s.face.y)), q.s.value ? (" " + std::to_string(q.s.value)).c_str() : "", t.empty() ? "" : ": ", t.c_str());
+        }
+}
+
+// The meshes of cell c's signs (a colour each).
+void build_sign_cell(size_t c, std::vector<game::LevelMesh>& out, const globe::Ring& rg) {
+    game::LevelMesh m[sign_kit::kCols];
+    for (int id : g_rs_cells[c].signs) {
+        const SignRec& q = g_rs[size_t(id)];
+        glm::vec3 o = q.o, face(q.s.face.x, 0.0f, q.s.face.y), right(q.s.face.y, 0.0f, -q.s.face.x);
+        if (rg.on) {
+            const glm::dmat2 Ji = glm::inverse(rg.J);
+            const glm::dvec2 p = rg.wp0 + Ji * (glm::dvec2(o.x, o.z) - rg.h0);
+            const glm::dvec2 a = Ji * glm::dvec2(face.x, face.z), b = Ji * glm::dvec2(right.x, right.z);
+            o = glm::vec3(float(p.x), o.y, float(p.y));
+            face = glm::normalize(glm::vec3(float(a.x), 0.0f, float(a.y)));
+            right = glm::normalize(glm::vec3(float(b.x), 0.0f, float(b.y)));
+        }
+        sign_kit::build(q.s, q.L, o, face, right, q.ground, m);
+    }
+    for (int k = 0; k < sign_kit::kCols; ++k) {
+        if (m[k].idx.empty()) continue;
+        finish(m[k], k == sign_kit::Steel ? -5 : -1, sign_kit::kTint[k]);
+        if (k != sign_kit::Steel) m[k].emissive = sign_kit::kTint[k] * sign_kit::kGlow;
+        out.push_back(std::move(m[k]));
+    }
+}
+// a sign's posts near a place, as boxes
+void sign_post_boxes(glm::vec3 at, float reach, float half, std::vector<PhysicsWorld::OrientedBox>& out) {
+    for (const SignRec& q : g_rs) {
+        if (std::abs(q.o.x - at.x) > reach || std::abs(q.o.z - at.z) > reach) continue;
+        const glm::vec3 right(q.s.face.y, 0.0f, -q.s.face.x);
+        for (int i = 0; i < q.L.posts; ++i) out.push_back({ q.o + right * q.L.post_x[i] + glm::vec3(0.0f, 1.25f - 0.5f * q.ground[i], 0.0f), glm::vec3(half, 1.30f + 0.5f * q.ground[i], half), 0.0f });
+    }
+}
+
+void make_stations(glm::vec3 base, float wl) {
     g_st_made = true;
     g_st.clear();
     g_lamp.clear(); g_lamp_light.clear();
@@ -205,7 +401,7 @@ void make_stations(glm::vec3 base) {
     // after the nearest point, each 9 m long on a strip 3.4 m deep from the verge - no guard rail
     // along them (2026-11-30: it ran between the kerb and the shelter), no lamp or reflector post
     // in them. Both sides, 24 m (six stations) either way of that point.
-    for (const glm::vec2& hint : kBusStopHints) {
+    for (const glm::vec2& hint : bus_stop_hints(wl)) {
         size_t k = 0; float bd = 1e30f;
         for (size_t i = 0; i < g_st.size(); ++i) {
             const glm::vec2 r = glm::vec2(g_st[i].p.x, g_st[i].p.z) - hint;
@@ -213,6 +409,15 @@ void make_stations(glm::vec3 base) {
         }
         if (bd > 40.0f * 40.0f) continue;
         for (size_t i = (k > 6 ? k - 6 : 0); i <= k + 6 && i < g_st.size(); ++i) g_mouth[i] |= 3;
+    }
+    // The mine's haul road leaves the coast road (a T that is no Junction record): nothing across its mouth on that side.
+    if (const int ql = highway::quarry_road_line(); ql >= 0 && highway::line_points(ql).size() > 4) {
+        const std::vector<glm::vec3>& Q = highway::line_points(ql);
+        const glm::vec2 q0(Q[0].x, Q[0].z);
+        for (size_t i = 0; i < g_st.size(); ++i) {
+            const glm::vec2 r = q0 - glm::vec2(g_st[i].p.x, g_st[i].p.z);
+            if (glm::dot(r, r) < 13.0f * 13.0f) g_mouth[i] |= glm::dot(glm::vec2(g_st[i].sea.x, g_st[i].sea.z), r) > 0.0f ? 2 : 1;
+        }
     }
     // A ramp leaves or joins (highway.h ramp_at - the interchange's slip lanes): no rail, lamp or post on that side,
     // two stations to spare either way. (The rail ran between the through lane and the exit.)
@@ -387,7 +592,7 @@ void VulkanEngine::hw_objects_poll() {
     if (!highway::ready() || !scene_desc_set_) return;
     if (!g_st_made) {
         if (!launch_site_placed_) return;            // (the lamps stand by the launch site: it has to be there)
-        make_stations(launch_pad_);
+        make_stations(launch_pad_, rt_.water_level);
     }
     // The ground as it is drawn: the home tile's own heights, the formula with the road's shelf beyond it.
     const lane_edge::Ground lane_ground = [this](float x, float z) {
@@ -397,6 +602,16 @@ void VulkanEngine::hw_objects_poll() {
         // (no wall across the castle car park's entrance: terrain.h kCastlePark)
         lane_edge::make(lane_ground, [](float x, float z) { return x > kCastlePark[0] - 4.0f && x < kCastlePark[2] + 4.0f && z > kCastlePark[1] - 4.0f && z < kCastlePark[3] + 4.0f; });
         lane_rock_cols_ = lane_edge::walker_boxes();          // (solid for a walker: props.cpp)
+    }
+    if (!g_rs_made) {
+        // (the ground as drawn from close by: the home tile's own heights; beyond it every octave of the formula and its close relief)
+        const int oct = std::clamp(rt_.terrain_raymarch_octaves, 4, 24);
+        const float wl = rt_.water_level;
+        signs_make(wl, [&](float x, float z) {
+            if (!terrain_data_.heights.empty() && std::abs(x) < 1020.0f && std::abs(z) < 1020.0f) return sample_terrain_height(x, z);
+            const float h = world_ground_height(x, z, wl, oct);
+            return h + std::max(0.0f, raymarch_ground_relief(x, z, h, wl));
+        });
     }
     // VIBE_TEST_HIGHWAY_RIDE=<m/s>: carries the player along the coast road (tests the streaming).
     {
@@ -428,9 +643,9 @@ void VulkanEngine::hw_objects_poll() {
     // Free: everything when home is left, otherwise what is beyond kFree.
     for (size_t k = 0; k < hw_chunks_.size();) {
         const int id = hw_chunks_[k].first;
-        const bool lane = id >= kLaneId;
-        const glm::vec3 m = lane ? lane_edge::stretch_middle(size_t(id - kLaneId)) : stretch_middle(size_t(id));
-        if ((lane ? lane_here : here) && !rechart && glm::distance(glm::vec2(m.x, m.z), glm::vec2(eye.x, eye.z)) < (lane ? kLaneFree : kFree) && eye.y - m.y < 2500.0f) { ++k; continue; }
+        const bool sign = id >= kSignId, lane = !sign && id >= kLaneId;
+        const glm::vec3 m = sign ? sign_cell_middle(size_t(id - kSignId)) : lane ? lane_edge::stretch_middle(size_t(id - kLaneId)) : stretch_middle(size_t(id));
+        if ((lane ? lane_here : here) && !rechart && glm::distance(glm::vec2(m.x, m.z), glm::vec2(eye.x, eye.z)) < (sign ? kSignFree : lane ? kLaneFree : kFree) && eye.y - m.y < 2500.0f) { ++k; continue; }
         hw_retired_.emplace_back(12, std::move(hw_chunks_[k].second));
         hw_chunks_.erase(hw_chunks_.begin() + ptrdiff_t(k));
         ++hw_gen_;
@@ -458,9 +673,19 @@ void VulkanEngine::hw_objects_poll() {
         for (const auto& ch : hw_chunks_) if (ch.first == int(c)) { have = true; break; }
         if (!have) { want = int(c); best = d; }
     }
+    // (a cell of road signs: when no stretch is wanted - they are read from near by)
+    for (size_t c = 0; want < 0 && here && c < g_rs_cells.size(); ++c) {
+        const glm::vec3 m = sign_cell_middle(c);
+        const float d = glm::distance(glm::vec2(m.x, m.z), glm::vec2(eye.x, eye.z));
+        if (d >= std::min(best, kSignLoad) || eye.y - m.y > 1200.0f) continue;
+        bool have = false;
+        for (const auto& ch : hw_chunks_) if (ch.first == kSignId + int(c)) { have = true; break; }
+        if (!have) { want = kSignId + int(c); best = d; }
+    }
     if (want < 0) return;
     std::vector<game::LevelMesh> lms;
-    if (want >= kLaneId) lane_edge::build_stretch(size_t(want - kLaneId), lane_ground, lms);
+    if (want >= kSignId) build_sign_cell(size_t(want - kSignId), lms, rg);
+    else if (want >= kLaneId) lane_edge::build_stretch(size_t(want - kLaneId), lane_ground, lms);
     else build_stretch(size_t(want), lms, rg);
     // A stretch's vertices are kept relative to a point of its own (small numbers: exact to a
     // hundredth of a millimetre) and placed by the part's transform - always, so that a part
@@ -494,6 +719,7 @@ void VulkanEngine::hw_rail_boxes(glm::vec3 at, float reach, std::vector<PhysicsW
     for (const StopSign& sg : g_signs)
         if (std::abs(sg.base.x - at.x) < reach && std::abs(sg.base.z - at.z) < reach)
             out.push_back({ sg.base + glm::vec3(0.0f, 1.25f, 0.0f), glm::vec3(0.09f, 1.30f, 0.09f), 0.0f });
+    sign_post_boxes(at, reach, 0.09f, out);          // (the road signs' posts, as thick)
     for (size_t i = 0; i + 1 < g_st.size(); ++i) {
         const St& s = g_st[i];
         if (std::abs(s.p.x - at.x) > reach || std::abs(s.p.z - at.z) > reach) continue;
@@ -520,6 +746,7 @@ void VulkanEngine::hw_pole_boxes(glm::vec3 at, float reach, std::vector<PhysicsW
     for (const StopSign& sg : g_signs)       // (the stop signs')
         if (std::abs(sg.base.x - at.x) < reach && std::abs(sg.base.z - at.z) < reach)
             out.push_back({ sg.base + glm::vec3(0.0f, 1.25f, 0.0f), glm::vec3(0.05f, 1.30f, 0.05f), 0.0f });
+    sign_post_boxes(at, reach, 0.05f, out);
     for (size_t i = 0; i < g_lamp.size() && i < g_st.size(); ++i) {
         if (!g_lamp[i]) continue;
         const glm::vec3 b = g_st[i].p - g_st[i].sea * kLampSide;

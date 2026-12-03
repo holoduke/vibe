@@ -47,6 +47,8 @@ inline float sloped_pad_top(const Pads& pads, float x, float z) {
 // NPC world, which lays a stop either side of the road 12 m before and after the nearest point;
 // highway_furniture.cpp leaves the guard rail, lamps and reflector posts out there).
 inline constexpr glm::vec2 kBusStopHints[2] = { glm::vec2(1534.8f, -430.0f), glm::vec2(1680.0f, 760.0f) };
+// ... and every place it has: those two and the one by the mine's haul road, worked out from the roads (highway_furniture.cpp).
+std::vector<glm::vec2> bus_stop_hints(float water_level, glm::vec3* mine_work = nullptr);
 
 // How tinted a pane of glass (a -3 material) is, from its colour: 0 clear (every window's
 // colour, green 0.075 .. 0.085), 1 privacy glass (green 0.02 and below; rocket.cpp g_glass_t).

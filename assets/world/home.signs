@@ -1,0 +1,68 @@
+# HOME'S ROAD SIGNS (src/engine/road_signs.h; docs/ARCHITECTURE.md "Road signs").
+# This file says WHAT the roads are signed for. Where each sign stands, which way it faces, which
+# way its arrow points and the distance on it are worked out from the roads' centre lines and the
+# places registry (home.places) - move a road or a place and the signs follow.
+# A line a statement; # starts a comment; text with spaces in "quotes". Metres, home coordinates.
+#
+#   road <name|default> [speed <km/h>] [mouth stop|giveway|none] [bends <radius>]
+#         the limit shown where the road is entered and past every junction; the sign where it
+#         meets its main road; a bend warning where its line turns tighter than <radius>.
+#         Names: course (the coast road), castle_lane, south (the south highway), tower_road,
+#         hospital_road, quarry_road; default: every other.
+#   dest <id> place <name of a place> | at <x> <z>  "<what a sign calls it>"
+#        [turn <x> <z>] [advance <m>] [name]
+#         a destination. Direction boards before every point where the way to it leaves a road,
+#         a fingerpost at the turn, its distance on the boards after junctions.
+#         turn: where the road is left for it when that is not the road's nearest point (a model's
+#         entrance); advance: how far before the turn the board stands (300 m on a highway);
+#         name: a board with its name where one arrives.
+#   ahead <kind> place <name> | at <x> <z> | points <set>  <metres> ["plate"]
+#         a sign that far before the point, for both ways of travel (the plate says the distance
+#         unless given). Sets: bus_stop (the bus's places).
+#   enter <kind> <road> <metres> ["plate"]    for who drives into the road from where it joins another
+#   end <kind> <road> <metres> ["plate"]      before the end of the road that joins nothing
+#   fixed <kind> <x> <z> <heading> ["line|line"]    beside a model's own paving: its foot, and the way
+#         its traffic drives (degrees: 0 north, 90 east)
+#   rocks <cut m> <run m>     a falling-rocks sign before every cutting at least that deep and long
+#   confirm <m>               the board of distances this far past a junction (0: none)
+#   spacing <m>               the least distance between two signs for the same traffic
+#
+# Kinds: direction turn confirm place speed stop giveway bend_left bend_right rocks aircraft
+#        unpaved checkpoint restricted deadend parking bus services hospital warning
+
+road default        speed 50   mouth giveway
+road course         speed 80   bends 260
+road south          speed 100  bends 320
+road castle_lane    speed 40   mouth none   bends 45       # (its stop sign is the junction's own: highway_furniture.cpp)
+road quarry_road    speed 30   mouth stop   bends 40
+road tower_road     speed 30   mouth none                  # (traffic lights: signals.cpp)
+road hospital_road  speed 30   mouth giveway
+
+dest airfield   place airfield          "Airfield"         turn 1534.8 -430   advance 400
+dest launch     place launch_site       "Launch Site"      turn 1685 734
+dest station    place service_station   "Service Station"  turn 1659 545      advance 500
+dest castle     place castle_car_park   "Castle"           name
+dest mine       place quarry            "Mine"             name
+dest tower      place tower             "Tower"
+dest hospital   place hospital          "Hospital"
+dest shoreside  place shoreside         "Shoreside"        name       # (the houses between the road and the coast; left out while there is no such place)
+
+ahead aircraft  at 1534.8 -430   700
+ahead bus       points bus_stop  170
+ahead services  at 1659 545      1000
+ahead hospital  place hospital   250
+
+enter unpaved   quarry_road  45  "Unpaved road"
+enter deadend   castle_lane  70
+end   parking   castle_lane  60
+end   restricted quarry_road 70  "MINE|Works traffic only|Blasting: obey the signals"
+
+# The two gated sites: their access roads are models' paving, not lines.
+fixed checkpoint  1668 728.9   270  "50 m"
+fixed restricted  1643 728.9   270  "LAUNCH SITE|Restricted area|Stop at the barrier"
+fixed checkpoint  1503 -437.6  270  "50 m"
+fixed restricted  1476 -437.6  270  "AIRFIELD|Restricted area|Stop at the barrier"
+
+rocks 6 80
+confirm 220
+spacing 45
