@@ -17,6 +17,8 @@ add_executable(vibe_tests
     test_traffic_centre.cpp
     test_security.cpp
     test_turn_round.cpp
+    test_safe_call.cpp
+    test_quarry_hole.cpp
     test_taxi.cpp
     test_gate.cpp
     test_rock_rule.cpp

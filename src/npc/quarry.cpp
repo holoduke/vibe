@@ -118,6 +118,7 @@ struct Lorry {
     float     taken = 0.0f;                      // taken by a player (Quarry::take): out of the fleet this long yet
     float     lat = 0.0f, lat_to = 0.0f;         // metres right of its way: making way for a siren (drive_step)
     float     held = 0.0f;                       // seconds it has stood where it would drive
+    float     hole_t = 0.0f;                     // seconds it has stood at a hole with no way round (step: it turns away)
 };
 
 struct Rng {
@@ -135,6 +136,8 @@ struct Quarry::Impl {
     float      acc = 0.0f;
     std::vector<Unit> before;                  // (the lorries as they were before the last step: what is drawn is blended from them - units())
     int        tipped = 0;
+    int        turned_away = 0;              // lorries that turned round at a hole with no way round (step)
+    static constexpr float kHoleWait = 30.0f;
     VehicleSpace* space = nullptr;             // (npc/vehicle_space.h: every vehicle's outline; null: none)
     bool       settled = false;                // (the first step in a space: lorries populate put on top of something are put on)
     // replica
@@ -210,6 +213,29 @@ struct Quarry::Impl {
     // through 65 degrees, back with full right lock (the front swings on round to the left) through 75, forward
     // with left lock through the last 40 and straight on - then home by road. Each leg stops at its end.
     void plan_turn_home(Lorry& L) {
+        std::vector<glm::vec3> a, b, c;
+        turn_legs(L, a, b, c);
+        L.drv = drive(a, 2.5f);
+        Lorry tmp = L;
+        plan_in_from(tmp, c);
+        L.next.clear();
+        L.stranded = tmp.stranded;
+        L.next.push_back(drive(b, 1.6f, true));
+        L.next.push_back(tmp.drv);
+    }
+    // The same turn, then by road to its drop (an EMPTY lorry turned away from a closed road on its way in: step).
+    void plan_turn_haul(Lorry& L) {
+        std::vector<glm::vec3> a, b, c;
+        turn_legs(L, a, b, c);
+        L.drv = drive(a, 2.5f);
+        Lorry tmp = L;
+        plan_haul_from(tmp, c);
+        L.next.clear();
+        L.stranded = tmp.stranded;
+        L.next.push_back(drive(b, 1.6f, true));
+        L.next.push_back(tmp.drv);
+    }
+    void turn_legs(const Lorry& L, std::vector<glm::vec3>& a, std::vector<glm::vec3>& b, std::vector<glm::vec3>& c) const {
         glm::vec2 p = xz(L.pos), h = fwd_of(L.yaw);
         auto left = [](glm::vec2 v) { return glm::vec2(v.y, -v.x); };
         auto leg = [&](float R, float deg, bool back, float straight) {
@@ -224,16 +250,9 @@ struct Quarry::Impl {
             }
             return pts;
         };
-        const std::vector<glm::vec3> a = leg(7.0f, 65.0f, false, 0.0f);
-        const std::vector<glm::vec3> b = leg(6.5f, 75.0f, true, 0.0f);
-        std::vector<glm::vec3> c = leg(7.0f, 40.0f, false, 6.0f);
-        L.drv = drive(a, 2.5f);
-        Lorry tmp = L;
-        plan_in_from(tmp, c);
-        L.next.clear();
-        L.stranded = tmp.stranded;
-        L.next.push_back(drive(b, 1.6f, true));
-        L.next.push_back(tmp.drv);
+        a = leg(7.0f, 65.0f, false, 0.0f);
+        b = leg(6.5f, 75.0f, true, 0.0f);
+        c = leg(7.0f, 40.0f, false, 6.0f);
     }
     // Weigh: from the loading bay to the weighbridge.
     void plan_weigh(Lorry& L) {
@@ -246,6 +265,9 @@ struct Quarry::Impl {
     void plan_haul(Lorry& L) {
         std::vector<glm::vec3> w{ L.pos };
         for (const glm::vec3& p : site.exit) w.push_back(p);
+        plan_haul_from(L, w);
+    }
+    void plan_haul_from(Lorry& L, std::vector<glm::vec3> w) {
         const glm::vec3 to = site.drops.empty() ? site.exit.back() : site.drops[size_t(L.drop) % site.drops.size()];
         bool partial = false;
         const std::vector<glm::vec3> r = by_road(w.back(), to, &partial);
@@ -359,6 +381,8 @@ struct Quarry::Impl {
                                                          return way_at(D, D.at + d, lat, c, y); },
                                                      range, 1.0f, 0.0f, skip_pass, 0.5f);
             const bool hole = h.hit && vs_sys(h.key) == VSys::Hazard;
+            // (stood at a hole and no way round begun: the time toward turning away - step)
+            L.hole_t = hole && !passing && h.d < 45.0f ? (v0 < 0.3f ? L.hole_t + kDt : L.hole_t) : 0.0f;
             if (h.hit) { const float vf = follow_speed(h.d - (hole ? 10.0f : 0.0f), h.v_along, 1.4f, kBrake, 1.5f); if (vf < vmax) { vmax = vf; follows = true; } }
             if (passing) vmax = std::min(vmax, std::abs(L.lat - L.pass_lat) > 0.5f ? 1.5f : kHoleSpeed);
             if (hole && !passing && !D.reverse && h.d < 45.0f && !D.narrow_at(D.at) && !in_yard(L.pos) && (L.pass_look -= kDt) <= 0.0f) {
@@ -453,6 +477,17 @@ struct Quarry::Impl {
             return;
         }
         L.t += kDt;
+        // TURNING AWAY FROM A CLOSED ROAD (2026-12-03): a lorry that has stood kHoleWait seconds at a hole it cannot go
+        // round (wider than the road and its verges, or the strip never free) does not stand there for good. It makes
+        // its three-point turn where it stands (the long vehicle's turn: plan_turn_home's three legs, the guard as
+        // ever) and drives the other way: with a load back to the yard (it comes out again later), empty to its drop
+        // and round again - by then the road may be open. Not on a one-lane road nor in the yard: there it waits (and
+        // is put back in the yard once nobody sees it, as a stranded lorry is).
+        if ((L.phase == Phase::In || L.phase == Phase::Haul) && L.hole_t > kHoleWait && L.next.empty() && !L.drv.reverse && !L.drv.narrow_at(L.drv.at) && !in_yard(L.pos)) {
+            L.hole_t = 0.0f; L.pass_until = -1.0f; L.lat_to = 0.0f; ++turned_away;
+            if (L.phase == Phase::Haul) { plan_turn_home(L); set_phase(L, Phase::In); }
+            else { plan_turn_haul(L); set_phase(L, Phase::Haul); }
+        }
         switch (L.phase) {
         case Phase::In:
             drive_step(L);
@@ -477,7 +512,12 @@ struct Quarry::Impl {
             break;
         case Phase::Haul:
             drive_step(L);
-            if (L.drv.done()) { if (L.stranded) { strand_wait(L); break; } set_phase(L, Phase::Tip); }
+            if (L.drv.done()) {
+                if (!L.next.empty()) { if (L.t > 1.0f) { L.drv = L.next.front(); L.next.erase(L.next.begin()); L.t = 0.0f; } break; }      // (the legs of a turn away)
+                if (L.stranded) { strand_wait(L); break; }
+                if (L.load < 0.05f) { plan_turn_home(L); set_phase(L, Phase::In); }      // (it came empty - turned away on its way in: nothing to tip)
+                else set_phase(L, Phase::Tip);
+            } else if (!L.next.empty()) L.t = 0.0f;
             break;
         case Phase::Tip:
             L.speed = 0.0f;
@@ -691,6 +731,7 @@ bool Quarry::take(int k) {
 bool Quarry::replica() const { return d_->replica; }
 const RoadGraph& Quarry::roads() const { return d_->roads; }
 int Quarry::loads_out() const { return d_->tipped; }
+int Quarry::turned_away() const { return d_->turned_away; }
 float Quarry::drive_left(int k) const {
     if (k < 0 || size_t(k) >= d_->fleet.size()) return 0.0f;
     const Drive& D = d_->fleet[size_t(k)].drv;

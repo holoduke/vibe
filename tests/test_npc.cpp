@@ -1010,7 +1010,7 @@ TEST_CASE("npc: commuters drive to work, park, go in, come out and drive home", 
 
 namespace {
 // The commuters' test world again (the case above), for what stands in their way.
-void commute_world(npc::World& w, int n) {
+void commute_world(npc::World& w, int n, int traffic = -1) {
     REQUIRE(w.load_site_text(kSite, glm::vec3(0.0f)));
     w.set_road(ring_road());
     const npc::Road r = ring_road();
@@ -1032,7 +1032,7 @@ void commute_world(npc::World& w, int n) {
     }
     for (int k = 0; k < 6; ++k) S.walk.push_back(lane_pt(600.0f, 1.9f - 25.0f - 4.0f * float(k), d));
     REQUIRE(w.set_commute(S, n));
-    w.populate(3);
+    if (traffic < 0) w.populate(3); else w.populate(3, traffic);
 }
 // Nearest any commuter's car (the views after the first kMaxAgents) came to a place, and how many stand within 70 m of it.
 float commuters_near(const npc::World& w, glm::vec3 at, int* standing = nullptr) {
@@ -1096,6 +1096,50 @@ TEST_CASE("npc: commuters at a hole with no way round turn round in the road and
     REQUIRE(nearest < 40.0f);                               // (they came up to it)
     REQUIRE(log.find("turns round") != std::string::npos);
     REQUIRE(longest < 400.0f);                              // the queue at it does not stand for good
+    REQUIRE(w.sane());
+    // (2026-12-03, second look) the road is CLOSED there: told once, known while the hole stands, open again when it is gone
+    auto count = [&](const std::string& what) { int n = 0; for (size_t at = log.find(what); at != std::string::npos; at = log.find(what, at + 1)) ++n; return n; };
+    REQUIRE(count("road closed at") == 1);
+    REQUIRE(w.roads_closed() == 1);
+    REQUIRE(count("could not turn round") <= count("turns round"));      // (who turns is the last of the queue: it has the room)
+    for (float t = 0.0f; t < 30.0f; t += 0.05f) { w.set_obstacles({}); w.update(0.05f); }
+    REQUIRE(w.roads_closed() == 0);
+    REQUIRE(w.commute_log().find("road open again") != std::string::npos);
+}
+
+TEST_CASE("npc: a queue of commuters at a hole goes round it in turn and is gone - nobody turns round, the road is not closed", "[npc][commute][hole][queue]") {
+    npc::VehicleSpace space;
+    npc::World w;
+    w.set_space(&space);
+    commute_world(w, 20, 0);                                // (the commuters alone: the course's own traffic has its own way round - test_security.cpp)
+    glm::vec3 hp; glm::vec2 hd;
+    ring_road().at(250.0f, hp, hd);
+    hp += glm::vec3(-hd.y, 0.0f, hd.x) * 1.9f;              // in the lane they drive to work in
+    npc::Obstacle hole; hole.id = 80001u; hole.pos = hp; hole.half_w = hole.half_l = 4.5f; hole.hole = true;      // (a bomb's crater: wider than the lane)
+    float nearest = 1e9f, since = 0.0f, longest = 0.0f; int most = 0, late = 0;
+    for (float t = 0.0f; t < 2400.0f; t += 0.05f) {
+        w.set_obstacles({ hole });
+        w.update(0.05f);
+        int st = 0;
+        nearest = std::min(nearest, commuters_near(w, hp, &st));
+        most = std::max(most, st);
+        since = st > 0 ? since + 0.05f : 0.0f;             // (how long somebody has stood within 70 m of it without a break)
+        longest = std::max(longest, since);
+        if (t > 2340.0f) late = std::max(late, st);
+    }
+    const std::string log = w.commute_log();
+    const npc::World::CommuteCount n = w.commute_count();
+    INFO(w.commute_census());
+    INFO(log);
+    INFO("nearest " << nearest << " m; most standing at it " << most << ", longest it was stood at " << longest << " s, standing in the last minute " << late << "; trips " << n.trips);
+    REQUIRE(nearest > 4.5f + 0.8f);                         // nobody through it
+    REQUIRE(log.find("goes round a hole") != std::string::npos);
+    REQUIRE(log.find("turns round") == std::string::npos);  // there is a way round: nobody turns
+    REQUIRE(log.find("road closed") == std::string::npos);
+    REQUIRE(w.roads_closed() == 0);
+    REQUIRE(longest < 150.0f);                              // the queue falls to nothing again and again
+    REQUIRE(late <= 2);
+    REQUIRE(n.trips >= 8);
     REQUIRE(w.sane());
 }
 

@@ -146,6 +146,8 @@ struct Agent {
     // round before that, 6 backing up a road too narrow to turn in. Where it goes (a road point), how far short of the
     // way's end it stops, where it left the course, and where its officer walks to from the car (call_walks).
     uint8_t call_route = 0; int call_node = -1, route_home = -1; float call_off = 30.0f, route_look = 0.0f, route_held = 0.0f; bool call_slow = false, call_walks = false; glm::vec3 call_walk{0.0f};
+    // (off the course, PAST A QUEUE - step_route: metres right of its lane it drives, where it steers to, when it looks next)
+    float route_lat = 0.0f, route_lat_to = 0.0f, route_pass_t = 0.0f, route_back_m = 0.0f;
     int lead_key = -1; float lead_gap = 0.0f;           // what it keeps behind in its lane and how far (logs: describe_road)
     bool hard = false;                                 // it brakes as hard as it can
     glm::vec2 knock{0.0f}; float knock_w = 0.0f;       // struck (push_car): it slides (m/s, world) and turns (rad/s); both die away
@@ -1992,6 +1994,7 @@ struct World::Impl {
         }
         c.path = std::move(p); c.path_len = poly_len(c.path); c.along = 0.0f;
         c.cs = OnRoute; c.reverse = false; c.ov = 0; c.turning = false; c.turn.on = false; c.route_held = 0.0f; c.stuck = 0.0f;
+        c.route_lat_to = 0.0f; c.route_pass_t = 0.0f;
     }
     // On the course, called to a place off it: 1 it leaves the course now, 0 not yet, 2 its way sets out behind it, -1 no way.
     int route_off_course(Agent& c) {
@@ -2142,21 +2145,81 @@ struct World::Impl {
         v = std::min(v, std::sqrt(2.0f * 2.0f * std::max(left - 0.3f, 0.0f)) + (left > 0.6f ? 0.3f : 0.0f));
         // (whatever is on its way, of any system: followed, stopped for)
         bool queued = false;                                           // ... it stands behind something on its way
+        // (a place `d` metres on along its way, `lat` metres right of its lane)
+        auto route_pt = [&](float d, float lat) {
+            glm::vec3 dir; poly_at(c.path, std::min(std::max(c.along + d, 0.0f), c.path_len), dir);
+            return line_at(c.path, c.along + d, c.path_len) + glm::vec3(-dir.z, 0.0f, dir.x) * lat;
+        };
         if (space && v > 0.0f) {
             const VBox me = vs_box_of(c);
             const float range = std::min(12.0f + sp * 1.5f + sp * sp / (2.0f * 2.4f), 110.0f);
-            const VehicleSpace::Hit h = space->sweep(me, [&](float d, glm::vec2& q, float& yaw) {
-                if (c.along + d > c.path_len + 3.0f) return false;
-                glm::vec3 dir; poly_at(c.path, std::min(c.along + d, c.path_len), dir);
-                const glm::vec3 p = line_at(c.path, c.along + d, c.path_len);
-                q = glm::vec2(p.x, p.z); yaw = yaw_of(rev ? -glm::vec2(dir.x, dir.z) : glm::vec2(dir.x, dir.z));
-                return true; }, range, 1.5f, rev ? 0.0f : 1.0f, [&](const VBox& o) { return vs_gap(me, o) < 0.0f; }, 0.5f);
+            auto skip = [&](const VBox& o) { return vs_gap(me, o) < 0.0f; };
+            // (what is in the strip it would drive: from where it is over to `lat` within 12 m, then along it)
+            auto look_along = [&](float lat, float rng) {
+                return space->sweep(me, [&](float d, glm::vec2& q, float& yaw) {
+                    if (c.along + d > c.path_len + 3.0f) return false;
+                    glm::vec3 dir; poly_at(c.path, std::min(c.along + d, c.path_len), dir);
+                    const glm::vec3 p = route_pt(d, c.route_lat + (lat - c.route_lat) * std::clamp(d / 12.0f, 0.0f, 1.0f));
+                    q = glm::vec2(p.x, p.z); yaw = yaw_of(rev ? -glm::vec2(dir.x, dir.z) : glm::vec2(dir.x, dir.z));
+                    return true; }, rng, 1.5f, rev ? 0.0f : 1.0f, skip, 0.5f);
+            };
+            const VehicleSpace::Hit h = look_along(c.route_lat_to, range);
             if (h.hit) v = std::min(v, follow_speed(h.d, std::max(h.v_along, 0.0f), 1.2f));
             queued = h.hit;
+            // PAST A QUEUE, OFF THE COURSE TOO (2026-12-03, second look). On its way to a call with the siren on, held
+            // up by something slow or standing, it does what the ambulance does (medic.cpp): down the MIDDLE where the
+            // others have made way, else in the OTHER LANE where nothing is in it, else over the VERGE where the ground
+            // lets it (set_solid) - whichever strip its look finds free for 45 m; and back to its lane as soon as that
+            // is free beside it. Never through anything: the look says where, the guard has the last word. Before:
+            // it stood in the commuters' queue 140 m short of a crater until the call ran out.
+            if (h.hit && c.siren) space->mark_in_way(h.key);          // (who is in its way clears out instead of stopping for it)
+            const bool on_call = c.siren && c.call == 1 && c.call_route == 2 && !rev;
+            const int nn = on_call ? graph.nearest(c.pos) : -1;
+            const float lane = nn >= 0 ? graph.node(nn).lane : 0.0f;
+            const float verge = lane > 1.6f ? 5.0f : lane > 0.5f ? 4.1f : 3.6f;      // (its middle on the verge, right of its lane)
+            auto ground_ok = [&](float lat) {
+                if (!solid || std::abs(lat) < 3.0f) return true;
+                for (float d = 4.0f; d <= 46.0f; d += 6.0f) if (solid(route_pt(d, lat), 1.3f)) return false;
+                return true;
+            };
+            if (!on_call) c.route_lat_to = 0.0f;
+            else if ((c.route_pass_t -= dt) <= 0.0f) {
+                c.route_pass_t = 0.5f;
+                if (c.route_lat_to == 0.0f) {
+                    if (h.hit && h.d < 60.0f && h.v_along < 3.0f && left > 30.0f) {
+                        const float cand[4] = { -lane, -2.0f * lane, verge, lane > 0.5f ? 0.0f : -verge };
+                        for (float lat : cand) {
+                            if (std::abs(lat) < 0.5f || !ground_ok(lat)) continue;
+                            if (look_along(lat, 45.0f).hit) continue;
+                            c.route_lat_to = lat;
+                            if (h.d < 8.0f) c.route_back_m = 8.0f - h.d;      // (close behind the last of the queue: back a little, for room to pull out)
+                            break;
+                        }
+                    } else if (left < 45.0f && ground_ok(verge) && !look_along(verge, std::max(left, 8.0f)).hit) c.route_lat_to = verge;      // (at the scene it stands on the verge, clear of the lane)
+                } else if (left >= 45.0f && !look_along(0.0f, 28.0f).hit) c.route_lat_to = 0.0f;      // (its lane is free again)
+                else if (h.hit && h.d < 12.0f && h.v_along < 0.5f && left > 30.0f) {
+                    // (the strip it took has closed before it: another one, if there is)
+                    const float cand[3] = { verge, -lane, -2.0f * lane };
+                    for (float lat : cand) if (std::abs(lat) > 0.5f && std::abs(lat - c.route_lat_to) > 0.5f && ground_ok(lat) && !look_along(lat, 45.0f).hit) { c.route_lat_to = lat; break; }
+                }
+            }
+            if (std::abs(c.route_lat) > 0.3f || c.route_lat_to != 0.0f) v = std::min(v, std::abs(c.route_lat_to) > 3.0f || std::abs(c.route_lat) > 3.0f ? 8.0f : 12.0f);
         }
+        if (space && c.route_back_m > 0.0f && !rev) {
+            v = 0.0f;
+            if (sp < 0.3f) {
+                const glm::vec3 p0 = c.pos, r0 = c.rear;
+                const glm::vec3 f(std::sin(c.yaw), 0.0f, -std::cos(c.yaw));
+                const float ds = 1.2f * dt;
+                c.pos -= f * ds; c.rear -= f * ds;
+                if (space->may_move(vs_box_of(c))) { c.route_back_m -= ds; c.along = std::max(0.0f, c.along - ds); }
+                else { c.pos = p0; c.rear = r0; c.route_back_m = 0.0f; }
+            }
+        }
+        if (sp > 0.3f || c.route_back_m > 0.0f) { const float rate = std::min(0.4f + 0.2f * sp, 1.8f) * dt; c.route_lat += std::clamp(c.route_lat_to - c.route_lat, -rate, rate); }
         c.hard = v < sp - 3.0f;
         const float look = rev ? 2.2f : std::clamp(sp * 0.7f, 2.5f, 14.0f);
-        drive(c, line_at(c.path, c.along + look, c.path_len), v, dt);
+        drive(c, route_pt(look, rev ? 0.0f : c.route_lat), v, dt);
         c.hard = false;
         { glm::vec3 d0; c.pos.y = poly_at(c.path, c.along, d0).y; }
         c.pose = (c.driverless || c.call_out) ? Pose::Park : Pose::Drive;
@@ -3571,6 +3634,8 @@ bool World::push_car(int id, glm::vec3 dv, float spin) {
 
 // THE POLICE ON A CALL (npc.h).
 void World::set_solid(std::function<bool(glm::vec3, float)> solid) { d_->solid = std::move(solid); if (d_->commute) d_->commute->set_solid(d_->solid); }
+void World::set_traffic_centre(TrafficCentre* centre) { if (d_->commute) d_->commute->set_centre(centre); }
+int  World::roads_closed() const { return d_->commute ? d_->commute->roads_closed() : 0; }
 void World::set_road_lines(const std::vector<RoadGraph::LineIn>& lines) {
     Impl& w = *d_;
     w.graph.build(lines);

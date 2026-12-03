@@ -61,6 +61,10 @@ public:
     void set_space(class VehicleSpace* space);
     // What stands off the road within r of a place (World::set_solid): going round a hole over the verge keeps out of it.
     void set_solid(std::function<bool(glm::vec3 p, float r)> solid);
+    // The traffic centre (npc/traffic_centre.h): told where a road is closed - nothing gets round what stands there -
+    // and when it is open again. How many such places the commuters know now.
+    void set_centre(class TrafficCentre* centre);
+    int  roads_closed() const;
     void step(float dt, const std::vector<Other>& others, const std::vector<glm::vec3>& eyes, const std::vector<glm::vec3>& walkers, float hours);
 
     // Its cars and people as views (2 a commuter, numbers base + 2k and base + 2k + 1).

@@ -14,6 +14,8 @@
 // tinyexr CMake target (which also pulls in miniz); we just include the
 // header here and call into the linked symbols.
 #include <tinyexr.h>
+#include "engine/safe_call.h"
+#include <cstdlib>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
@@ -161,11 +163,51 @@ struct HdrLoadResult {
     bool ok = false;
 };
 
+// THE DECODE NEVER TAKES THE GAME DOWN (2026-12-03). tinyexr does not check its image allocations: with the
+// machine short of memory DecodePixelData wrote through a null image and the game died at start-up. Two guards:
+// the header is read first and the decode is not started unless the memory it needs (its channel planes + the
+// RGBA result) can be had; and the decode itself runs through safe_call, so a fault inside it is a failed load.
+// A failed load falls back as a missing file does (load_skybox: the tone-mapped JPG, then a plain sky).
+namespace { struct ExrCall { float** rgba; int* w; int* h; const char* path; const char** err; int code; }; }
+static void exr_call(void* p) {
+    ExrCall& c = *static_cast<ExrCall*>(p);
+    c.code = LoadEXR(c.rgba, c.w, c.h, c.path, c.err);
+}
+static bool exr_size(const char* path, int& w, int& h) {
+    EXRVersion ver;
+    if (ParseEXRVersionFromFile(&ver, path) != TINYEXR_SUCCESS) return false;
+    EXRHeader hd; InitEXRHeader(&hd);
+    const char* err = nullptr;
+    if (ParseEXRHeaderFromFile(&hd, &ver, path, &err) != TINYEXR_SUCCESS) { if (err) FreeEXRErrorMessage(err); return false; }
+    w = hd.data_window.max_x - hd.data_window.min_x + 1;
+    h = hd.data_window.max_y - hd.data_window.min_y + 1;
+    FreeEXRHeader(&hd);
+    return w > 0 && h > 0 && w <= 32768 && h <= 32768;
+}
+
 static HdrLoadResult load_exr(const std::string& path) {
     HdrLoadResult r{};
     const char* err = nullptr;
-    int code = LoadEXR(&r.rgba, &r.w, &r.h, path.c_str(), &err);
-    if (code != TINYEXR_SUCCESS) {
+    int hw = 0, hh = 0;
+    if (!exr_size(path.c_str(), hw, hh)) {
+        log::errorf("[skybox] EXR header of %s cannot be read - falling back", path.c_str());
+        return r;
+    }
+    const unsigned long long need = 2ull * 16ull * static_cast<unsigned long long>(hw) * static_cast<unsigned long long>(hh);
+    if (!memory_to_spare(need)) {
+        log::errorf("[skybox] no memory for the EXR sky %s (%dx%d, %llu MB) - falling back to a plain sky",
+                    path.c_str(), hw, hh, need >> 20);
+        return r;
+    }
+    ExrCall call{ &r.rgba, &r.w, &r.h, path.c_str(), &err, -1 };
+    if (!safe_call(exr_call, &call)) {
+        log::errorf("[skybox] the EXR decode of %s faulted (out of memory inside the decoder) - falling back to a plain sky",
+                    path.c_str());
+        r = HdrLoadResult{};
+        return r;
+    }
+    const int code = call.code;
+    if (code != TINYEXR_SUCCESS || !r.rgba || r.w <= 0 || r.h <= 0) {
         if (err) {
             log::errorf("[skybox] EXR load failed for %s: %s", path.c_str(), err);
             FreeEXRErrorMessage(err);

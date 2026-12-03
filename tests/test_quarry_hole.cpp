@@ -1,0 +1,83 @@
+// The quarry's lorries at a hole in the road (npc/quarry.cpp): round it where there is a way, turned away where there is none.
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "npc/quarry.h"
+#include "npc/vehicle_space.h"
+
+using namespace vibe;
+
+namespace {
+// A yard west of a straight road that runs north-south at x = 100; the drop 1000 m down it.
+void hole_site(npc::Quarry& q, npc::VehicleSpace& space) {
+    npc::QuarrySite s;
+    s.in = { glm::vec3(101.9f, 0.0f, 40.0f), glm::vec3(60.0f, 0.0f, 40.0f), glm::vec3(20.0f, 0.0f, 40.0f) };
+    s.out = { glm::vec3(20.0f, 0.0f, 40.0f), glm::vec3(20.0f, 0.0f, 20.0f) };
+    s.exit = { glm::vec3(20.0f, 0.0f, 20.0f), glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(98.1f, 0.0f, 30.0f) };
+    s.yard = glm::vec4(0.0f, 0.0f, 60.0f, 60.0f);
+    s.drops = { glm::vec3(100.0f, 0.0f, 1000.0f) };
+    REQUIRE(q.set_site(s));
+    std::vector<npc::RoadGraph::LineIn> lines(1);
+    for (float z = -100.0f; z <= 1200.0f; z += 25.0f) lines[0].pts.push_back(glm::vec3(100.0f, 0.0f, z));
+    lines[0].lane = 1.9f; lines[0].half_w = 5.5f;
+    q.set_roads(lines);
+    q.set_space(&space);
+    q.populate(7, 1);
+}
+struct Seen { float nearest = 1e9f; bool beyond = false, home_again = false; };
+Seen run(npc::Quarry& q, glm::vec3 hole, float seconds, bool stop_at_turn) {
+    Seen r;
+    std::vector<npc::Quarry::Unit> u;
+    bool turned = false;
+    for (float t = 0.0f; t < seconds; t += 0.1f) {
+        q.update(0.1f);
+        q.units(u);
+        if (u.empty()) break;
+        const glm::vec3 p = u[0].pos;
+        if (std::abs(p.y) > 1000.0f) continue;      // (out of the fleet a moment)
+        r.nearest = std::min(r.nearest, std::max(std::abs(p.x - hole.x), std::abs(p.z - hole.z)));
+        if (p.z > hole.z + 60.0f) r.beyond = true;
+        if (q.turned_away() > 0) turned = true;
+        if (turned && p.x < 60.0f) { r.home_again = true; if (stop_at_turn) break; }
+    }
+    return r;
+}
+}  // namespace
+
+TEST_CASE("a lorry goes round a hole in the road and delivers its load", "[quarry][hole]") {
+    npc::VehicleSpace space;
+    npc::Quarry q;
+    hole_site(q, space);
+    const glm::vec3 hole(100.0f, 0.0f, 500.0f);
+    space.put(npc::vs_box(npc::vs_key(npc::VSys::Hazard, 1u), hole, 0.0f, 3.0f, 3.0f, 0.0f, npc::kVsParked));
+    const Seen r = run(q, hole, 600.0f, false);
+    INFO(q.describe());
+    INFO("nearest the hole's middle " << r.nearest << " m, loads out " << q.loads_out() << ", turned away " << q.turned_away());
+    REQUIRE(r.nearest > 3.0f + 0.9f);        // never in it (its own half width is a metre)
+    REQUIRE(r.beyond);                       // past it
+    REQUIRE(q.loads_out() >= 1);             // and tipped at its drop
+    REQUIRE(q.turned_away() == 0);
+}
+
+TEST_CASE("a lorry at a hole with no way round turns round in the road and drives back - it does not stand there for good", "[quarry][hole][turn]") {
+    npc::VehicleSpace space;
+    npc::Quarry q;
+    hole_site(q, space);
+    const glm::vec3 hole(100.0f, 0.0f, 500.0f);
+    space.put(npc::vs_box(npc::vs_key(npc::VSys::Hazard, 1u), hole, 0.0f, 9.0f, 9.0f, 0.0f, npc::kVsParked));        // (the whole road)
+    // (walls along both sides, 10.5 m from the middle: nothing gets by over the verge)
+    uint32_t wk = 100u;
+    for (float z = 440.0f; z <= 540.0f; z += 6.0f) for (float side : { -10.5f, 10.5f })
+        space.put(npc::vs_box(npc::vs_key(npc::VSys::Hazard, wk++), glm::vec3(100.0f + side, 0.0f, z), 0.0f, 3.0f, 0.5f, 0.0f, npc::kVsParked));
+    const Seen r = run(q, hole, 900.0f, true);
+    INFO(q.describe());
+    INFO("nearest the hole's middle " << r.nearest << " m, turned away " << q.turned_away());
+    REQUIRE(r.nearest > 9.0f + 0.9f);
+    REQUIRE_FALSE(r.beyond);
+    REQUIRE(q.turned_away() >= 1);
+    REQUIRE(r.home_again);                   // back in the yard after its turn
+    REQUIRE(q.loads_out() == 0);
+}

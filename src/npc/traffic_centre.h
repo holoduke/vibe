@@ -70,10 +70,19 @@ class TrafficCentre {
     // A copy of another machine's centre (server/views.h show): that junction's lights as they were told.
     void set(int j, int phase, int stage) { if (j >= 0 && j < int(j_.size()) && stage >= 0 && stage <= 2) { j_[size_t(j)].phase = phase; j_[size_t(j)].stage = stage; } }
     std::string report(float seconds);      // (and starts the counts again)
+    // ROADS CLOSED (2026-12-03): where something stands for good on a lane and nothing gets round it. Whoever finds
+    // such a place tells the centre (the commuters: commute.cpp note_block), whoever plans a trip may ask it; the
+    // place is opened again when the thing is gone. The report lists them.
+    struct Closure { glm::vec2 p{0.0f}; std::string road; };
+    void close_road(glm::vec2 p, const std::string& road) { for (const Closure& c : closed_) if (glm::distance(c.p, p) < 5.0f) return; closed_.push_back({ p, road }); }
+    void open_road(glm::vec2 p) { for (size_t i = closed_.size(); i-- > 0;) if (glm::distance(closed_[i].p, p) < 5.0f) closed_.erase(closed_.begin() + long(i)); }
+    bool road_closed(glm::vec2 p, float r) const { for (const Closure& c : closed_) if (glm::distance(c.p, p) < r) return true; return false; }
+    const std::vector<Closure>& closures() const { return closed_; }
 
    private:
     void measure(TcJunction& J, const VehicleSpace& V, float dt);
     std::vector<TcJunction> j_;
+    std::vector<Closure> closed_;
 };
 
 }  // namespace vibe::npc

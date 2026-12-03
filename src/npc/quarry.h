@@ -95,6 +95,7 @@ public:
     std::string describe() const;      // a line a lorry
     const RoadGraph& roads() const;
     int  loads_out() const;            // loads tipped since the start (logs)
+    int  turned_away() const;          // lorries that turned round at a hole with no way round, since the start
     // The length of each lorry's present drive and how far along it is (tests, logs).
     float drive_left(int k) const;
     // Tests (VIBE_QUARRY_TEST_TIP): lorry k, out with a load, put `metres` short of its drop.

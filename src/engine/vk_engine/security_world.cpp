@@ -275,6 +275,7 @@ void VulkanEngine::security_tick(float dt) {
     // driving order, each road's own lane offset and asphalt width.
     if (!G.roads_given && !shown && highway::ready()) {
         G.roads_given = true;
+        npc_->set_traffic_centre(&srv_world().centre);      // (the commuters tell it where a road is closed: commute.cpp note_block)
         std::vector<npc::RoadGraph::LineIn> lines;
         for (int li = 0; li < highway::line_count(); ++li) {
             npc::RoadGraph::LineIn L;

@@ -12,6 +12,7 @@
 #include "npc/hazard.h"
 #include "npc/npc.h"
 #include "npc/security.h"
+#include "npc/vehicle_space.h"
 
 using namespace vibe;
 using npc::Incident;
@@ -443,6 +444,43 @@ TEST_CASE("a police car answers a call on a side road: it leaves the course, sta
     const npc::View b = w.state()[size_t(car)];
     INFO("back after " << tb << " s: (" << b.pos.x << ", " << b.pos.z << "), " << off_ring(b.pos) << " m off the ring, state " << int(u[0].state));
     REQUIRE(back);
+    REQUIRE(w.sane());
+}
+
+TEST_CASE("a police car on a call passes a standing queue on a side road - the other lane or the verge, through nobody", "[security][police][route][queue]") {
+    npc::VehicleSpace space;
+    npc::World w;
+    w.set_space(&space);
+    w.set_road(ring_road());
+    glm::vec3 end;
+    w.set_road_lines(ring_and_side(end));
+    w.populate(3, 0);
+    const int car = w.add_car(100.0f, 1, 19.0f, npc::kCarPolice);
+    REQUIRE(car >= 0);
+    glm::vec3 p0; glm::vec2 d0;
+    ring_road().at(400.0f, p0, d0);
+    const glm::vec3 along = glm::normalize(end - p0), right(-along.z, 0.0f, along.x);
+    const glm::vec3 place = end - along * 40.0f;            // 260 m out
+    // twelve cars stand in the outbound lane from 110 m to 190 m out
+    std::vector<npc::VBox> queue;
+    for (int k = 0; k < 12; ++k) queue.push_back(npc::vs_box(npc::vs_key(npc::VSys::Commute, 5000u + uint32_t(k)), p0 + along * (110.0f + 7.0f * float(k)) + right * 1.4f, std::atan2(along.x, -along.z), 2.2f, 0.95f, 0.0f));
+    REQUIRE(w.police_send(car, place, 15.0f, 20.0f));
+    std::vector<npc::World::PoliceUnit> u;
+    bool on_scene = false; float t = 0.0f, closest = 1e9f, furthest_out = 0.0f;
+    for (; t < 300.0f && !on_scene; t += 0.05f) {
+        for (const npc::VBox& b : queue) space.put(b);
+        w.update(0.05f); w.police_units(u); on_scene = u[0].state == 2;
+        const npc::View& v = w.state()[size_t(car)];
+        for (const npc::VBox& b : queue) closest = std::min(closest, glm::distance(glm::vec2(v.pos.x, v.pos.z), b.c));
+        const float out = glm::dot(v.pos - p0, along);
+        if (out > 100.0f && out < 200.0f) furthest_out = std::max(furthest_out, std::abs(glm::dot(v.pos - p0, right) - 1.4f));
+    }
+    const npc::View v = w.state()[size_t(car)];
+    INFO("after " << t << " s at " << glm::dot(v.pos - p0, along) << " m out, " << glm::distance(v.pos, place) << " m from the place; nearest a queued car " << closest << " m, furthest from its lane beside the queue " << furthest_out << " m");
+    REQUIRE(on_scene);
+    REQUIRE(glm::distance(v.pos, place) < 60.0f);           // past the queue, at the place
+    REQUIRE(closest > 1.9f);                                // through nobody (two half widths)
+    REQUIRE(furthest_out > 2.0f);                           // it left its lane to pass
     REQUIRE(w.sane());
 }
 

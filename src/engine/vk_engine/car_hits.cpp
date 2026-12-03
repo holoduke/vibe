@@ -120,6 +120,13 @@ bool VulkanEngine::npc_struck(int agent, glm::vec3 car_vel, float closing, float
     if (!body) { if (npc_->replica()) npc_gone_[agent] = 3.0f; else npc_->kill(agent); }
     // (the security centre: somebody run over - the police come as the ambulance does; security_world.cpp)
     security_report(4, v.pos, glm::clamp(0.45f + closing / 40.0f, 0.45f, 0.85f), 0.0f);
+    // VIBE_TEST_HIT_SHOT=<frames> (with a screenshot asked for): the picture is taken that many frames after the FIRST
+    // strike of the run - the body in the air over the bonnet, not the road before or after (the picture's fixed
+    // frame never met the moment).
+    if (static const char* hs = std::getenv("VIBE_TEST_HIT_SHOT"); hs && !opts_.screenshot_path.empty()) {
+        static bool once = false;
+        if (!once) { once = true; opts_.screenshot_after_frames = int(frame_number_) + std::max(1, std::atoi(hs)); log::infof("[hits] test: the picture is taken %d frames after this strike (frame %d)", std::max(1, std::atoi(hs)), opts_.screenshot_after_frames); }
+    }
     if (tell && net_) {
         net::Event e{};
         e.kind = net::Event::NpcHit; e.from = net_->id(); e.to = uint32_t(agent);

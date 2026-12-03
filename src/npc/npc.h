@@ -292,6 +292,9 @@ public:
     // What stands off the road within r of a place (a tree, a rock, a wall): a car that goes round a hole in the
     // road over the verge and the grass (npc/hazard.h) keeps out of it. Unset: only the ground's level is looked at.
     void set_solid(std::function<bool(glm::vec3 p, float r)> solid);
+    // The traffic centre that is told of closed roads (Commute::set_centre), and how many are closed now.
+    void set_traffic_centre(class TrafficCentre* centre);
+    int  roads_closed() const;
     // Tests: every police car's siren on (and it stays on), or off.
     void set_sirens(bool on);
 

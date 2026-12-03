@@ -114,6 +114,10 @@ std::string TrafficCentre::report(float seconds) {
         out += '\n';
         J.n_green = J.n_siren = J.n_box = J.n_long = 0;
     }
+    for (const Closure& c : closed_) {
+        std::snprintf(b, sizeof(b), "road closed at (%.0f, %.0f) on %s\n", double(c.p.x), double(c.p.y), c.road.c_str());
+        out += b;
+    }
     return out;
 }
 
