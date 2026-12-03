@@ -4445,12 +4445,19 @@ void VulkanEngine::cars_collide(float dt) {
         int at5 = 0, kind5 = 0; float kmh5 = 40.0f;
         std::sscanf(t5, "%d,%d,%f", &at5, &kind5, &kmh5);
         if (static bool done5 = false; !done5 && kind5 == 5 && int(frame_number_) >= at5) {
-            const glm::vec3 here = sim ? glm::vec3(me.st.body[3]) : player_.position;
+            const glm::vec3 here = (sim && me.driving) ? glm::vec3(me.st.body[3]) : player_.position;
             int a = -1, b = -1; float bd = 60.0f;
             for (const NpcCar& x : npc_cars_) for (const NpcCar& y : npc_cars_) {
                 if (&x == &y || x.agent < 0 || y.agent < 0 || !x.car->posed || !y.car->posed) continue;
                 if (size_t(x.agent) >= npc_views_.size() || size_t(y.agent) >= npc_views_.size()) continue;
                 const glm::vec3 px = npc_views_[size_t(x.agent)].pos, py = npc_views_[size_t(y.agent)].pos;
+                // (the one knocked DRIVES, and the other is ahead of it: a parked car is not pushed, and two in neighbouring bays are no crash)
+                {
+                    const npc::View& vx = npc_views_[size_t(x.agent)];
+                    if (vx.speed < 3.0f || x.agent >= npc::kMaxAgents) continue;      // (a commuter's car - a view from kMaxAgents on - is not pushed: npc::World::push_car knows the agents only)
+                    const glm::vec3 to = py - px;
+                    if (glm::dot(glm::vec2(to.x, to.z), glm::vec2(std::sin(vx.yaw), -std::cos(vx.yaw))) < 0.8f * glm::length(glm::vec2(to.x, to.z))) continue;
+                }
                 if (std::abs(px.x - here.x) > 240.0f || std::abs(px.z - here.z) > 240.0f || std::abs(px.y - py.y) > 2.0f) continue;
                 if (const float d = glm::distance(px, py); d < bd && d > 3.0f) { bd = d; a = x.agent; b = y.agent; }
             }
@@ -4461,8 +4468,8 @@ void VulkanEngine::cars_collide(float dt) {
                 // (to ARRIVE at that speed: a knocked car slows at 5 m/s2 - npc.cpp -, and the other drives on meanwhile)
                 const npc::View& vb = npc_views_[size_t(b)];
                 const float v0 = std::sqrt((kmh5 / 3.6f) * (kmh5 / 3.6f) + 10.0f * bd);
-                npc_->push_car(a, d * v0 + glm::vec3(std::sin(vb.yaw), 0.0f, -std::cos(vb.yaw)) * vb.speed, 0.0f);
-                log::infof("[cars] test: frame %d, NPC car %d at (%.1f, %.1f) knocked at %.0f km/h at NPC car %d, %.1f m off", int(frame_number_), a, pa.x, pa.z, double(kmh5), b, double(bd));
+                const bool took = npc_->push_car(a, d * v0 + glm::vec3(std::sin(vb.yaw), 0.0f, -std::cos(vb.yaw)) * vb.speed, 0.0f);
+                log::infof("[cars] test: frame %d, NPC car %d at (%.1f, %.1f) knocked at %.0f km/h at NPC car %d, %.1f m off%s", int(frame_number_), a, pa.x, pa.z, double(kmh5), b, double(bd), took ? "" : " - NOT TAKEN");
             } else if (frame_number_ % 120 == 0) log::infof("[cars] test: no two cars of the traffic within 60 m of each other here yet");
         }
     }
@@ -4502,7 +4509,8 @@ void VulkanEngine::cars_collide(float dt) {
     // ---- everything that has an outline here: the players' cars, and the NPC cars that are shown
     struct Car { JeepState* J = nullptr; int agent = -1; uint32_t key = 0; glm::vec2 v{0.0f}; Box2 box; bool mover = false, target = false; bool reversing = false; float mass = 1500.0f; };
     std::vector<Car> cars;
-    const glm::vec3 at = sim ? glm::vec3(me.st.body[3]) : player_.position;
+    // (a staged crash watched on foot: round the one who watches, not round the car he left somewhere)
+    const glm::vec3 at = (sim && !(crash_log && !me.driving)) ? glm::vec3(me.st.body[3]) : player_.position;
     for (size_t i = 0; i < jeep_all_.size(); ++i) {
         JeepState* c = jeep_all_[i];
         if (!c->posed || !c->loaded) continue;
