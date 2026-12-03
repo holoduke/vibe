@@ -99,6 +99,9 @@ public:
     // the ambulances are in it, follow whatever is on their way, go past it down the middle or in the other
     // lane when that is free (siren on), and are never moved into anything (the guard).
     void set_space(VehicleSpace* space);
+    // The planner every vehicle system asks (npc/manoeuvre.h; null: none - an ambulance held up stands, as before it).
+    void set_planner(class Manoeuvre* planner);
+    int  planned() const;              // ways round it has driven as plans, since the start
 
     // THE AUTHORITY'S. A new case at `pos`; its number (> 0), or 0 when there is no service.
     uint32_t report(glm::vec3 pos, CaseKind kind);

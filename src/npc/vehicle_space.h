@@ -139,6 +139,8 @@ public:
     struct Strike { uint32_t person = 0, vehicle = 0; glm::vec2 at{0.0f}; float y = 0.0f; glm::vec2 vel{0.0f}; float closing = 0.0f; };
     void set_strikes(bool on, uint32_t people_limit = 200000u) { strikes_on_ = on; strike_limit_ = people_limit; }
     void take_strikes(std::vector<Strike>& out) { out.swap(strikes_); strikes_.clear(); }
+    // (every strike once more, for whoever keeps count of WHO struck - security_world.cpp, VIBE_LOG_PLAN; kept to 64)
+    void take_strike_notes(std::vector<Strike>& out) { out.swap(notes_); notes_.clear(); }
     void unstrike(uint32_t person);             // he stands again (he could not be made a body), or enough time has passed (a player)
     bool struck(uint32_t person) const { return struck_.count(person) != 0; }
 
@@ -163,7 +165,7 @@ private:
     std::unordered_map<uint32_t, float> blocked_;
     std::unordered_set<uint32_t> in_way_;
     mutable std::unordered_map<uint32_t, uint32_t> asides_;      // (person -> the vehicle he is in the way of)
-    mutable std::vector<Strike> strikes_;
+    mutable std::vector<Strike> strikes_, notes_;
     mutable std::unordered_set<uint32_t> struck_;
     bool strikes_on_ = false; uint32_t strike_limit_ = 200000u;
     std::vector<glm::vec3> eyes_;

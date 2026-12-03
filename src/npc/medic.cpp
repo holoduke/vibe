@@ -1,10 +1,13 @@
 // The ambulance service (npc/medic.h): dispatcher, the ambulances' drives, the paramedics.
 #include "npc/medic.h"
+#include "npc/manoeuvre.h"
 #include "npc/vehicle_space.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <memory>
 #include <cstring>
 
 namespace vibe::npc {
@@ -120,6 +123,8 @@ struct Amb {
     float     held = 0.0f;                     // seconds it has stood where it would drive (something on its way)
     float     verge_t = 0.0f;                  // seconds until the verge is looked at again (drive_step, THE VERGE)
     float     jam_t = 0.0f;                    // seconds something has STOOD on its way with no room to pass on the road
+    // THE WAY ROUND WHAT STANDS, AS A PLAN (plan_step): the plan it drives, the one it asked for, its own steering
+    ManFollow man; int man_ticket = 0, man_fail = 0; float man_cool = 0.0f, man_wait = 0.0f, steer = 0.0f; bool man_blocked = false; glm::vec3 rear{0.0f};
     bool      verge_end = false;               // on the verge, and it does not go on: it stands until its lane is free
 };
 
@@ -146,6 +151,7 @@ struct Medic::Impl {
     std::vector<Unit> before;                  // (the units as they were before the last step: what is drawn is blended from them - units())
     std::vector<Done> done, recent;            // (recent: the last few, sent to the others every time)
     std::vector<glm::vec3> last_way;
+    Manoeuvre* man = nullptr; int n_planned = 0;      // (npc/manoeuvre.h: the planner of every vehicle system; null: none)
     VehicleSpace* space = nullptr;             // (npc/vehicle_space.h: every vehicle's outline; null: none)
     // replica
     bool      replica = false;
@@ -413,9 +419,103 @@ struct Medic::Impl {
         return true;
     }
 
+    // THE WAY ROUND WHAT STANDS, AS A PLAN (2026-12-03, round 4; npc/manoeuvre.h - the planner every vehicle system
+    // asks). An ambulance follows its drive like a rail: the other lane, the verge - and when neither is free it stood
+    // (and was put on along its way once nobody saw it). Now, stood six seconds where it would drive, out on the road,
+    // it asks for a way from its pose to a pose on its own drive beyond what holds it - 18 m on, or the first free
+    // place after that -, drives it with a bicycle model of its own size (wheelbase 3.3 m: backing, turning, over the
+    // grass where the land lets it), people first (man_look), the guard as ever, and is on its drive again at the end.
+    // The same on its way home from a scene. True: this step was the plan's.
+    static inline const bool kNoPlan = std::getenv("VIBE_NO_PLAN") != nullptr;
+    static constexpr float kPlanWb = 3.3f;
+    bool plan_step(Amb& A) {
+        if (!man || !space || kNoPlan) return false;
+        Drive& D = A.drv;
+        CarGeom g; g.wheelbase = kPlanWb; g.max_steer = 0.60f; g.hl = kHalfL; g.hw = kHalfW;
+        const uint32_t key = key_of(A);
+        if (A.man_ticket) {
+            std::shared_ptr<const Plan> pl;
+            const Manoeuvre::St st = man->poll(A.man_ticket, pl);
+            A.speed = 0.0f; publish(A);
+            if (st == Manoeuvre::St::Wait) return true;
+            A.man_ticket = 0;
+            if (st == Manoeuvre::St::Done && pl) {
+                const glm::vec2 f = fwd_of(A.yaw);
+                A.rear = A.pos - glm::vec3(f.x, 0.0f, f.y) * (kPlanWb * 0.5f); A.steer = 0.0f;
+                A.man.begin(pl); A.man_blocked = false; A.man_wait = 0.0f; man->show(key, pl, true); ++n_planned;
+            } else { A.man_cool = 20.0f; ++A.man_fail; }
+            return true;
+        }
+        if (A.man.on) {
+            const float sp0 = std::abs(A.speed);
+            const ManLook lk = man_look(*space, box_of(A), A.man, sp0);
+            A.man_wait = (lk.held_still && sp0 < 0.2f) ? A.man_wait + kDt : std::max(0.0f, A.man_wait - kDt);
+            const ManCmd m = man_step(A.man, xz(A.pos), A.yaw, sp0, g, A.man_blocked, kDt);
+            if (m.done || m.failed || A.man_wait > 4.0f) {
+                man->show(key, nullptr); A.man.end(); A.speed = 0.0f; A.man_blocked = false;
+                if (m.done) {
+                    // (on its drive again: the place on it nearest where it is, from where it left it on)
+                    float best = 1e9f, bx = D.at;
+                    for (float x = D.at; x < std::min(D.at + 90.0f, D.length()); x += 0.5f) { const float d2 = glm::distance(xz(D.point(x)), xz(A.pos)); if (d2 < best) { best = d2; bx = x; } }
+                    D.at = bx; A.lat = A.lat_to = 0.0f; A.held = 0.0f; A.man_fail = 0; A.man_cool = 2.0f;
+                } else { A.man_cool = 2.0f; ++A.man_fail; A.held = 6.1f; }      // (asked again from where it is)
+                publish(A);
+                return true;
+            }
+            const glm::vec3 p0 = A.pos, r0 = A.rear; const float y0 = A.yaw, s0 = A.steer;
+            const float vw = std::min(m.v, lk.cap);
+            float sp = m.reverse != (A.speed < 0.0f) && sp0 > 0.05f ? 0.0f : sp0;
+            sp = std::max(0.0f, sp + std::clamp(vw - sp, -kBrake * kDt, kAccel * kDt));
+            A.steer += std::clamp(m.steer - A.steer, -1.5f * kDt, 1.5f * kDt);
+            const float v = m.reverse ? -sp : sp;
+            A.yaw = std::remainder(A.yaw + v / kPlanWb * std::tan(A.steer) * kDt, 6.2831853f);
+            const glm::vec2 f = fwd_of(A.yaw);
+            A.rear.x += f.x * v * kDt; A.rear.z += f.y * v * kDt;
+            A.pos.x = A.rear.x + f.x * kPlanWb * 0.5f; A.pos.z = A.rear.z + f.y * kPlanWb * 0.5f;
+            A.pos.y = gnd(A.pos); A.speed = v;
+            const bool ok = space->may_move(box_of(A));
+            space->note_blocked(key, !ok, kDt);
+            if (!ok) { A.pos = p0; A.rear = r0; A.yaw = y0; A.steer = s0; A.speed = 0.0f; }
+            A.man_blocked = !ok;
+            publish(A);
+            return true;
+        }
+        A.man_cool -= kDt;
+        if (A.held <= 6.0f || A.man_cool > 0.0f || D.reverse || in_plot(A.pos) || D.length() - D.at < 30.0f || A.man_fail >= 4 || !man->may_build()) { if (A.held < 1.0f) A.man_fail = 0; return false; }
+        A.man_cool = 5.0f;
+        auto G = std::make_shared<PlanGrid>();
+        const glm::vec3 mp = D.point(D.at + 14.0f);
+        G->reset(xz(mp), 40.0f, 0.4f, kSurfNoGo);
+        int nth = 0;
+        for (float x = std::max(D.at - 50.0f, 0.0f); x <= std::min(D.at + 80.0f, D.length()); x += 1.2f, ++nth) {
+            glm::vec2 q; float y = 0.0f;
+            if (!way_at(D, x, -1.9f, q, y)) continue;      // (its drive is its lane: the road's middle is a lane's half to its left)
+            if (nth % 5 == 0) { G->lay_disc(q, 26.5f, kSurfRough); G->lay_disc(q, 15.5f, kSurfGrass); }
+            G->lay_disc(q, 6.9f, kSurfVerge);
+            G->lay_disc(q, 5.5f, kSurfRoad);
+        }
+        paint_land(*G, man->land(), A.pos.y);
+        G->block_space(*space, key, A.pos.y);
+        G->free_box(xz(A.pos), A.yaw, kHalfL + 0.2f, kHalfW + 0.1f);
+        G->finish();
+        for (float more : { 18.0f, 24.0f, 32.0f, 42.0f, 55.0f }) {
+            glm::vec2 q; float y = 0.0f;
+            if (D.at + more > D.length() - 2.0f || !way_at(D, D.at + more, 0.0f, q, y)) break;
+            const CarPose goal{ q, y };
+            if (!G->free(goal, g, 0.25f)) continue;
+            PlanRequest rq; rq.car = g; rq.start = CarPose{ xz(A.pos), A.yaw }; rq.goal = goal; rq.max_nodes = 16000;
+            A.man_ticket = man->ask(G, rq);
+            if (man->logging()) { char b[200]; std::snprintf(b, sizeof(b), "[plan] %s at (%.1f, %.1f) asks a way round what stands to (%.1f, %.1f), %.0f m on: ticket %d", VehicleSpace::name(key).c_str(), double(A.pos.x), double(A.pos.z), double(q.x), double(q.y), double(more), A.man_ticket); man->say(b); }
+            return true;
+        }
+        A.man_cool = 20.0f;
+        return false;
+    }
+
     void drive_step(Amb& A) {
         Drive& D = A.drv;
         if (D.p.size() < 2) { A.speed = 0.0f; return; }
+        if (plan_step(A)) return;
         float vmax = D.limit(D.at + std::max(A.speed, 0.0f) * 0.5f);
         const float v0 = std::abs(A.speed);
         bool follows = false;
@@ -762,6 +862,8 @@ bool Medic::set_site(const MedicSite& s) {
 void Medic::set_roads(const std::vector<RoadGraph::LineIn>& lines) { d_->roads.build(lines); }
 void Medic::set_ground(std::function<float(float, float)> h) { d_->ground = std::move(h); }
 void Medic::set_solid(std::function<bool(glm::vec3, float)> s) { d_->solid = std::move(s); }
+void Medic::set_planner(Manoeuvre* planner) { d_->man = planner; }
+int  Medic::planned() const { return d_->man ? d_->n_planned : 0; }
 void Medic::set_space(VehicleSpace* space) {
     if (d_->space && d_->space != space) d_->space->drop_system(VSys::Medic);
     d_->space = space;

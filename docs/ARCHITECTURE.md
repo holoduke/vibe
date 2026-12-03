@@ -3946,6 +3946,31 @@ Closes what the bomb / security / hit-physics rounds of the same day left open. 
   - **Seen in the game** (`build/trshot/ai_r1.png`, `ai_u1.png`): a 4.6 m crater in one lane - 37 cars round it on planned ways in the run, the queue between 1 and 30 as the two directions take turns; the 7.9 m crater at the tower's turn - NO way round exists there (the bank on one side, the cutting on the other: the wide square finds none either), the road is declared closed after the two tries, the queue turns round from its back on planned turns (43 in the run), the police unit comes, holds the scene and leaves again.
   - **Hooks:** `VIBE_LOG_PLAN=1` (every plan asked, found, driven, given up; a cost report every 30 s), `VIBE_SHOW_PLAN=1` (the plans being driven as rows of sparks), `VIBE_DUMP_PLAN=1` (the first three squares as letters in the log), `VIBE_NO_PLAN=1` (everything as before the planner), `VIBE_NO_PLAN_TURN=1` (traffic and police turn by the old drill). Tests: `[plan]` (10 cases: round a hole, a junction, backing first, a three-point turn in 9.2 m, a one-lane road, boxed in, surfaces, budget and proven ways, the diagnosis, and the server module stepped with a crater where the commuters turn off).
   - **Open:** ambulances (`medic.cpp`) and buses do not ask the planner yet (a bus needs its own wheelbase in `CarGeom`); a lorry's turn itself is still its three fixed arcs; about a quarter of the ways round are given up half way because something came to stand on them (asked again from there - it works, but it looks hesitant); a plan is not re-checked against a NEW crater while it is driven (the guard stops the car, then it asks again); squares are painted on the world's thread (3 - 8 ms once per ask): the next step is a job; "a car turns twice" was not traced.
+- **People first, closed roads, claimed ways (2026-12-03, round 4; `npc/manoeuvre.h` `man_look`, `Manoeuvre::show`,
+  `npc/commute.cpp`, `npc/npc.cpp`, `npc/medic.cpp`).** What was found: the people struck in car parks were NOT struck
+  by a planned manoeuvre (the game now says so itself: `[strike] N: somebody on foot struck by <who> at (x, z),
+  closing v - DRIVING A PLAN / not on a plan`, always on, from `VehicleSpace::take_strike_notes`); they were commuters
+  at 13-18 km/h in the station's car park, into people who stepped off the kerb beside them. Rules since:
+  (1) `man_look` is THE look of every planned manoeuvre (commuters, traffic, ambulances): a person on the way stops
+  it 1.6 m short, anybody on foot within 6 m means a walk (1.4 m/s), one who WALKS toward the way within two seconds
+  stops it; one who STANDS beside the way is passed at a walk (two who wait for each other stand for good - that was
+  a real deadlock in the tests). The planner's cost grid gives people 0.7 m more than their body, at where they are
+  and where they will be. Backing is 1.3 m/s, a planned way 2.0-4.5 m/s by surface. (2) A commuter that only
+  DRIVES (`step_drive`, "PEOPLE FIRST") looks five times a second: anybody on foot within 8 m ahead and 4 m beside -
+  2 m/s at most; one who walks onto its strip within 7 m - it stops. (3) A CLOSED road is closed PER LANE
+  (`note_block` keeps place and lane; `block_ahead` asks only for the lanes of the car's own path): new trips route
+  another way or wait at their bay, a car on its way asks every 2 s for another way from the lane it is on and takes
+  it at the next join, else turns round where it is ("A ROAD CLOSED FURTHER ON"). Highway traffic keeps a `Closed`
+  list (where `round_planned` found no way; 90 s, kept up by each new failure, gone with the thing) and turns
+  70-260 m before it. (4) A way round that goes over the other lane puts a CLAIM BAR across that lane 7 m beyond
+  its end (`show(vehicle, plan, true)`; a `VSys::None` box, removed with the plan, at the latest after 2700 ticks):
+  oncoming vehicles stop for it as at a contraflow. (5) Buses plan with their real outline (`vs_box_of`);
+  ambulances plan a way on when held for 6 s on a call (`Medic::plan_step`, own wheelbase 3.3 m). Measured in the
+  game (4x time, 5 min of frames): big crater at the tower turn - both lanes closed after 8 queue lines, queue 0 for
+  the rest of the run, no strike; small crater - queue 0-10, 11 gone round, 9 of 44 ways given up, one strike (highway
+  traffic at 25 km/h, not on a plan), and the road was marked closed after one failed plan although others got round. Open: lorries and police do not know closures (two lorries stand at the crater in `build/trshot/ai_r3.png`); traffic that only drives has no people-first cap yet; grid painting is still on the world
+  thread (3 ms a square; it reads the vehicle space, which is not safe off it); the bus drives with the game's one
+  wheelbase; a traffic car's planned turn held by somebody standing ON it is made again after 6 s.
 
 ## The launch site's ground equipment, the apron's rim, brushed metal (2026-12-03)
 

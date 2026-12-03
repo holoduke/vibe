@@ -144,6 +144,8 @@ struct Agent {
     TurnRound turn; bool turn_blocked = false; float turn_adv = 0.0f; glm::vec2 turn_p{0.0f}, turn_d{0.0f, -1.0f}; float turn_half = 5.3f;
     // THE TURN AS A PLAN (turn_planned; npc/manoeuvre.h): 0 none yet, 1 asked, 2 driving it, 3 no plan here - the drill;
     // the lane it ends in (metres right of the road's middle, the way it will drive)
+    float turn_held = 0.0f;                            // (seconds its planned turn has stood at something that stands on it)
+    int round_key = -1; float round_at_s = 0.0f;       // (what it plans its way round, and where along the road that is)
     bool round_on = false; uint8_t round_st = 0; int round_fail = 0; float round_t = 0.0f, round_cool = 0.0f, round_s = 0.0f;      // (THE WAY ROUND WHAT STANDS FOR GOOD, AS A PLAN: round_planned)
     ManFollow man; int man_ticket = 0; uint8_t man_st = 0; float man_look = 0.0f, man_wait = 0.0f; int man_fail = 0; bool man_blocked = false; float turn_lane = 1.9f;
     // THE POLICE OFF THE COURSE: a call to a place on another road. call_route: 0 no, 1 on the course yet, looking for
@@ -1577,6 +1579,13 @@ struct World::Impl {
     static constexpr float kPastStanding = 11.0f; // m/s at most past something that stands
     static constexpr float kJamTurn = 60.0f;      // seconds stood behind something that stands before a driver thinks of turning round
     static constexpr float kJamForGood = 19.0f;   // ... behind something that stands for good (Thing::forgood)
+    // THE COURSE CLOSED AT A PLACE (2026-12-03, round 4): where a car found no planned way round something that stands
+    // for good. For 90 s (kept up by every car that fails there again; gone at once when the thing is) a car of that
+    // direction that comes within 260 m slows and turns round where the road lets it (can_turn), instead of driving
+    // up to the queue. Nobody comes by: the 90 s run out, the next car looks for itself.
+    struct Closed { int key; float s; int dir; float t; };
+    std::vector<Closed> closed;
+    int n_turned_early = 0;
     int n_rounded = 0;                            // cars that drove a planned way round something that stands for good (round_planned)
     int n_turned = 0;                             // cars that turned round in the road so far (describe_road)
     static constexpr float kJamLeave = 150.0f;    // ... and before a car nobody sees is taken off the road
@@ -1678,6 +1687,13 @@ struct World::Impl {
             things.back().forgood = o.hole || (o.id >= 50000u && o.id < 60000u);      // (a hole; a body lying on the road: jeep.cpp npc_feed_obstacles)
         }
         obs_at.swap(seen);
+        // (THE COURSE CLOSED AT A PLACE: open again when the thing is gone, or nobody has failed there for 90 s)
+        for (size_t i = closed.size(); i-- > 0;) {
+            bool there = false;
+            for (const Thing& t : things) if (t.key == closed[i].key) { there = true; break; }
+            closed[i].t -= kStep;
+            if (!there || closed[i].t <= 0.0f) closed.erase(closed.begin() + long(i));
+        }
         // (the commuters' cars on the course: followed and passed as this world's own)
         if (commute) { std::vector<Commute::OnCourse> oc; commute->on_course(oc); for (const auto& t : oc) things.push_back({ t.s, t.goff, t.v, t.hl, t.hw, t.key, false }); }
     }
@@ -1970,7 +1986,7 @@ struct World::Impl {
     static inline const bool kNoPlan = std::getenv("VIBE_NO_PLAN") != nullptr;
     CarGeom geom_of(const Agent& c) const {
         CarGeom g; g.wheelbase = kWheelbase; g.max_steer = kMaxSteer;
-        g.hl = kCarKind[car_kind(c.look)].half_l * kVsBodyL; g.hw = kCarKind[car_kind(c.look)].half_w * kVsBodyW;
+        const VBox b = vs_box_of(c); g.hl = b.hl; g.hw = b.hw;      // (the outline the guard knows: a bus is as long as a bus)
         return g;
     }
     bool lane_coming(glm::vec2 p, glm::vec2 dir, float range, uint32_t self) const {
@@ -2043,7 +2059,7 @@ struct World::Impl {
             const Manoeuvre::St st = planner.poll(c.man_ticket, pl);
             if (st == Manoeuvre::St::Wait) return 1;
             c.man_ticket = 0;
-            if (st == Manoeuvre::St::Done && pl) { c.man.begin(pl); c.round_st = 2; c.man_blocked = false; c.man_wait = 0.0f; planner.show(key, pl); return 1; }
+            if (st == Manoeuvre::St::Done && pl) { c.man.begin(pl); c.round_st = 2; c.man_blocked = false; c.man_wait = 0.0f; planner.show(key, pl, true); return 1; }
             if (++c.round_fail >= 2) return 0;
             c.round_st = 0; c.man_look = 4.0f;
             return 1;
@@ -2063,18 +2079,8 @@ struct World::Impl {
                 }
             }
         }
-        float cap = 1e9f; bool held_still = false;
-        {
-            const VBox mb = vs_box_of(c);
-            const float sp = std::abs(c.speed);
-            const VehicleSpace::Hit h = space->sweep(mb, [&](float d, glm::vec2& q, float& yaw) { return man_ahead(c.man, d, q, yaw); }, std::min(5.0f + sp * 2.0f + sp * sp / 4.8f, 30.0f), 0.9f, 1.5f,
-                                                     [&](const VBox& o) { return vs_gap(mb, o) < 0.0f; }, 0.6f);
-            if (h.hit) {
-                cap = follow_speed(std::max(h.d - 0.6f, 0.0f), std::max(h.v_along, 0.0f), 1.0f, 2.4f, 1.0f);
-                const VBox* o = space->get(h.key);
-                held_still = h.d < 6.0f && o && vs_sys(o->key) != VSys::None && glm::length(o->vel) < 0.3f;
-            }
-        }
+        const ManLook lk = man_look(*space, vs_box_of(c), c.man, std::abs(c.speed));      // (people first: npc/manoeuvre.h man_look)
+        const float cap = lk.cap; const bool held_still = lk.held_still;
         // (something has come to stand on its way: after 4 s the plan is made again round it, from where it is)
         c.man_wait = (held_still && std::abs(c.speed) < 0.2f) ? c.man_wait + dt : std::max(0.0f, c.man_wait - dt);
         const ManCmd m = man_step(c.man, me, c.yaw, std::abs(c.speed), g, c.man_blocked, dt);
@@ -2144,17 +2150,14 @@ struct World::Impl {
             c.man_wait += dt;
             return 1;
         }
-        float cap = 1e9f;
-        {
-            const VBox mb = vs_box_of(c);
-            const float sp = std::abs(c.speed);
-            const VehicleSpace::Hit h = space->sweep(mb, [&](float d, glm::vec2& q, float& yaw) { return man_ahead(c.man, d, q, yaw); }, std::min(5.0f + sp * 2.0f + sp * sp / 4.8f, 30.0f), 0.9f, 1.5f,
-                                                     [&](const VBox& o) { return vs_gap(mb, o) < 0.0f; }, 0.6f);
-            if (h.hit) cap = follow_speed(std::max(h.d - 0.6f, 0.0f), std::max(h.v_along, 0.0f), 1.0f, 2.4f, 1.0f);
-        }
+        const ManLook lk = man_look(*space, vs_box_of(c), c.man, std::abs(c.speed));      // (people first: npc/manoeuvre.h man_look)
+        const float cap = lk.cap;
+        // (something has come to stand on its turn: after 6 s the plan is made again from where it is)
+        c.turn_held = (lk.held_still && std::abs(c.speed) < 0.2f) ? c.turn_held + dt : std::max(0.0f, c.turn_held - dt);
         const ManCmd m = man_step(c.man, me, c.yaw, std::abs(c.speed), g, c.man_blocked, dt);
-        if (m.done) { planner.show(key, nullptr); c.man.end(); c.man_st = 0; c.man_fail = 0; return 2; }
-        if (m.failed) {
+        if (m.done) { planner.show(key, nullptr); c.man.end(); c.man_st = 0; c.man_fail = 0; c.turn_held = 0.0f; return 2; }
+        if (m.failed || c.turn_held > 6.0f) {
+            c.turn_held = 0.0f;
             planner.show(key, nullptr); c.man.end(); c.man_st = 0; c.man_look = 1.0f;
             if (++c.man_fail >= 4) { c.man_st = 3; c.man_fail = 0; return 0; }
             return 1;
@@ -2561,13 +2564,25 @@ struct World::Impl {
             //  road is wide turns: a bus waits.)
             // (stood at something that will never move: a planned way round it, before it thinks of turning - round_planned)
             c.round_cool = std::max(0.0f, c.round_cool - dt);
-            const bool at_forgood = may && !c.bus && me_v < 0.3f && lead && lead->forgood && lead_r.gap < 25.0f;
+            const bool at_forgood = may && me_v < 0.3f && lead && lead->forgood && lead_r.gap < 25.0f;
             c.round_t = at_forgood ? c.round_t + dt : 0.0f;
             if (space && !kNoPlan && at_forgood && c.round_t > 3.0f && c.round_cool <= 0.0f) {
                 c.round_on = true; c.round_st = 0; c.round_fail = 0; c.man_look = 0.0f; c.ov = 0;
+                c.round_key = lead->key; c.round_at_s = lead->s;
                 c.round_s = wrap_s(c.s + (lead_r.gc + lead->hl + kCarHalfL + 6.0f) * float(c.dir));
                 lat_want = c.lat;
                 return 0.0f;
+            }
+            // (THE COURSE CLOSED AT A PLACE further on: it turns round before the queue)
+            if (space && !kNoPlan && may && c.ov == 0 && !c.bus && !c.siren && !c.call && !closed.empty()) {
+                for (const Closed& cl : closed) {
+                    if (cl.dir != c.dir) continue;
+                    const float d = sdiff(cl.s, c.s) * float(c.dir);
+                    if (d < 70.0f || d > 260.0f) continue;
+                    v = std::min(v, 4.0f);
+                    if (me_v < 5.0f && turn_fits(2.0f * kTurnHalf, 2.0f * kCarKind[car_kind(c.look)].half_l) && can_turn(c)) { begin_turn(c); ++n_turned; ++n_turned_early; lat_want = kLane; return 0.0f; }
+                    break;
+                }
             }
             const float jam_wait = lead && lead->forgood ? kJamForGood + 2.0f * c.patience : kJamTurn + 4.0f * c.patience;
             if (jammed && me_v < 0.3f && c.jam > jam_wait && turn_fits(2.0f * kTurnHalf, 2.0f * kCarKind[car_kind(c.look)].half_l) && can_turn(c)) {
@@ -2855,6 +2870,11 @@ struct World::Impl {
                 if (r == 1) { c.pos.y = lp.y; c.pose = Pose::Drive; break; }
                 if (c.man.on) { planner.show(vs_key_of(c), nullptr); c.man.end(); }
                 if (c.man_ticket) { planner.cancel(c.man_ticket); c.man_ticket = 0; }
+                if (r == 0 && !c.turning && c.round_key >= 0) {
+                    bool have = false;
+                    for (Closed& cl : closed) if (cl.key == c.round_key && cl.dir == c.dir) { cl.t = 90.0f; have = true; }
+                    if (!have) closed.push_back({ c.round_key, c.round_at_s, c.dir, 90.0f });
+                }
                 c.round_on = false; c.round_st = 0; c.round_t = 0.0f; c.round_cool = r == 2 ? 5.0f : 45.0f; c.ov = 0; c.held = 0.0f; c.lat_cmd = c.lat; c.reverse = false;
                 if (r == 2) { c.jam = 0.0f; ++n_rounded; }
             }
@@ -3861,6 +3881,7 @@ void World::set_obstacles(const std::vector<Obstacle>& obs) { d_->obstacles = ob
 void World::set_space(VehicleSpace* space) {
     if (d_->space && d_->space != space) d_->space->drop_system(VSys::Traffic);
     d_->space = space;
+    d_->planner.set_space(space);
 }
 
 bool World::push_car(int id, glm::vec3 dv, float spin) {
@@ -3888,7 +3909,7 @@ bool World::push_car(int id, glm::vec3 dv, float spin) {
 // THE POLICE ON A CALL (npc.h).
 void World::set_solid(std::function<bool(glm::vec3, float)> solid) { d_->solid = std::move(solid); if (d_->commute) d_->commute->set_solid(d_->solid); }
 Manoeuvre& World::planner() { return d_->planner; }
-void World::set_land(const PlanLand& land) { d_->land = land; if (d_->commute) d_->commute->set_land(land); }
+void World::set_land(const PlanLand& land) { d_->land = land; d_->planner.set_land(land); if (d_->commute) d_->commute->set_land(land); }
 void World::set_traffic_centre(TrafficCentre* centre) { if (d_->commute) d_->commute->set_centre(centre); }
 int  World::roads_closed() const { return d_->commute ? d_->commute->roads_closed() : 0; }
 void World::set_road_lines(const std::vector<RoadGraph::LineIn>& lines) {

@@ -52,7 +52,7 @@ npc::VehicleSpace* vspace_ptr() { return vspace_off() ? nullptr : &the_space(); 
 void VulkanEngine::vspace_tick(const std::vector<glm::vec3>& feet, const std::vector<glm::vec3>& eyes, const std::vector<glm::vec2>& eye_dirs) {
     npc::VehicleSpace* S = vspace_off() ? nullptr : &the_space();
     if (npc_) npc_->set_space(S);
-    if (medic_ && medic_->sim && !medic_->sim->replica()) medic_->sim->set_space(S);
+    if (medic_ && medic_->sim && !medic_->sim->replica()) { medic_->sim->set_space(S); medic_->sim->set_planner(npc_ ? &npc_->planner() : nullptr); }
     if (quarry_ && quarry_->sim && !quarry_->sim->replica()) quarry_->sim->set_space(S);
     if (!S) return;
     S->set_eyes(eyes, eye_dirs);

@@ -101,7 +101,7 @@ void Server::step_roads(float dt, float fast) {
         }
         npc_->set_obstacles(obs);
     }
-    if (medic_ && !medic_->replica()) medic_->set_space(S);
+    if (medic_ && !medic_->replica()) { medic_->set_space(S); medic_->set_planner(npc_ ? &npc_->planner() : nullptr); }
     if (quarry_ && !quarry_->replica()) quarry_->set_space(S);
     if (S) {
         S->set_eyes(eyes, dirs);

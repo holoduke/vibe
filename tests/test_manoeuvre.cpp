@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 #include "npc/manoeuvre.h"
@@ -337,4 +338,122 @@ TEST_CASE("plan: why a vehicle stands, and what it does about it", "[plan][stuck
     REQUIRE(npc::stuck_decide(w).why == npc::StuckWhy::OffPath);
     w.in_hole = true;
     REQUIRE(npc::stuck_decide(w).why == npc::StuckWhy::InHole);
+}
+
+// ---------------------------------------------------------------- PEOPLE FIRST (man_look, the guard)
+namespace {
+struct Walked { bool done = false, failed = false; float least_gap = 1e9f, fastest_near = 0.0f, t = 0.0f, stood = 0.0f; int strikes = 0; glm::vec2 mid{0.0f}; };
+// A car drives the plan in the one space of all vehicles, as the game's systems do: the look along the plan
+// (man_look), then the guard. `person(t)`: where somebody on foot is at that time, and how fast he walks.
+Walked walk_drive(const std::shared_ptr<const npc::Plan>& P, const npc::CarGeom& car, npc::CarPose start, float seconds,
+                  const std::function<void(float, bool, glm::vec2&, glm::vec2&)>& person) {
+    const float dt = 0.05f;
+    npc::VehicleSpace space; space.set_strikes(true);
+    const uint32_t ck = npc::vs_key(npc::VSys::Commute, 1u), pk = npc::vs_key(npc::VSys::Walker, 1u);
+    Walked o;
+    npc::ManFollow F; F.begin(P);
+    glm::vec2 mid = start.p; float yaw = start.yaw, steer = 0.0f, v = 0.0f; bool rev = false, blocked = false;
+    for (; o.t < seconds; o.t += dt) {
+        glm::vec2 pp, pv; person(o.t, F.on && F.plan && F.plan->pts[size_t(F.i)].rev, pp, pv);
+        npc::VBox pb = npc::vs_box(pk, glm::vec3(pp.x, 0.0f, pp.y), 0.0f, 0.3f, 0.3f, 0.0f, npc::kVsPerson); pb.vel = pv;
+        space.put(pb);
+        npc::VBox me = npc::vs_box(ck, glm::vec3(mid.x, 0.0f, mid.y), yaw, car.hl, car.hw, rev ? -v : v);
+        space.put(me);
+        const float gap = npc::vs_gap(me, pb);
+        o.least_gap = std::min(o.least_gap, gap);
+        if (gap < 4.0f) o.fastest_near = std::max(o.fastest_near, v);
+        const npc::ManLook lk = npc::man_look(space, me, F, v);
+        const npc::ManCmd c = npc::man_step(F, mid, yaw, v, car, blocked, dt);
+        if (c.done) { o.done = true; break; }
+        if (c.failed) { o.failed = true; break; }
+        if (c.reverse != rev) { v = 0.0f; rev = c.reverse; }
+        v = std::max(0.0f, v + std::clamp(std::min(c.v, lk.cap) - v, -4.5f * dt, 1.8f * dt));
+        if (v < 0.02f) o.stood += dt;
+        steer += std::clamp(c.steer - steer, -1.5f * dt, 1.5f * dt);
+        const float sv = rev ? -v : v;
+        const glm::vec2 m0 = mid; const float y0 = yaw;
+        glm::vec2 fw(std::sin(yaw), -std::cos(yaw));
+        glm::vec2 rear = mid - fw * (car.wheelbase * 0.5f);
+        yaw = wrapa(yaw + sv / car.wheelbase * std::tan(steer) * dt);
+        fw = glm::vec2(std::sin(yaw), -std::cos(yaw));
+        rear += fw * (sv * dt);
+        mid = rear + fw * (car.wheelbase * 0.5f);
+        blocked = !space.may_move(npc::vs_box(ck, glm::vec3(mid.x, 0.0f, mid.y), yaw, car.hl, car.hw, sv));
+        if (blocked) { mid = m0; yaw = y0; v = 0.0f; }
+        std::vector<npc::VehicleSpace::Strike> st; space.take_strikes(st); o.strikes += int(st.size());
+    }
+    o.mid = mid;
+    return o;
+}
+}  // namespace
+
+TEST_CASE("plan: somebody stands behind a car that backs on its turn - it backs at walking pace and stops short of him", "[plan][people]") {
+    npc::CarGeom car;
+    npc::PlanGrid G; G.reset(glm::vec2(0.0f, 0.0f), 22.0f);
+    G.fill([](glm::vec2 p) { return std::abs(p.x) < 4.6f ? npc::kSurfRoad : npc::kSurfNoGo; });
+    G.finish();
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, 0.0f), 0.0f }; rq.goal = { glm::vec2(-1.9f, 6.0f), kPi };
+    const npc::Plan P = npc::plan_now(G, rq);
+    REQUIRE(P.ok);
+    REQUIRE(P.backed > 1.0f);
+    // where its tail is at the end of the first stretch it backs: he stands right there (he came after the plan was made)
+    size_t i = 0; while (i < P.pts.size() && !P.pts[i].rev) ++i;
+    REQUIRE(i < P.pts.size());
+    size_t e = i; while (e + 1 < P.pts.size() && P.pts[e + 1].rev) ++e;
+    const glm::vec2 fw(std::sin(P.pts[e].yaw), -std::cos(P.pts[e].yaw));
+    const glm::vec2 he = P.pts[e].mid - fw * (car.hl - 0.2f);
+    bool came = false;
+    const Walked w = walk_drive(std::make_shared<npc::Plan>(P), car, rq.start, 60.0f, [&](float, bool backing, glm::vec2& p, glm::vec2& v) { if (backing) came = true; p = came ? he : glm::vec2(30.0f, 30.0f); v = glm::vec2(0.0f); });      // (he steps there as it begins to back)
+    INFO("least gap " << w.least_gap << " m, fastest within 4 m of him " << w.fastest_near << " m/s, strikes " << w.strikes << ", stood " << w.stood << " s");
+    REQUIRE(w.strikes == 0);
+    REQUIRE(w.least_gap > 0.5f);             // (never at him: it stops well short)
+    REQUIRE(w.fastest_near <= 1.45f);        // (walking pace near somebody on foot)
+    REQUIRE_FALSE(w.done);                   // (he does not move: it waits - the caller makes a new plan round him)
+    // ... and a square painted NOW has him in it with a metre to spare: the new plan keeps clear of him
+    {
+        npc::VehicleSpace space;
+        space.put(npc::vs_box(npc::vs_key(npc::VSys::Walker, 1u), glm::vec3(he.x, 0.0f, he.y), 0.0f, 0.3f, 0.3f, 0.0f, npc::kVsPerson));
+        npc::PlanGrid H; H.reset(glm::vec2(0.0f, 0.0f), 22.0f);
+        H.fill([](glm::vec2 p) { return std::abs(p.x) < 4.6f ? npc::kSurfRoad : npc::kSurfNoGo; });
+        H.block_space(space, npc::vs_key(npc::VSys::Commute, 1u), 0.0f);
+        H.finish();
+        const npc::Plan Q = npc::plan_now(H, rq);
+        if (Q.ok) for (const npc::PlanPt& q : Q.pts) {
+            const npc::VBox b = npc::vs_box(1, glm::vec3(q.mid.x, 0.0f, q.mid.y), q.yaw, car.hl, car.hw);
+            const npc::VBox p = npc::vs_box(2, glm::vec3(he.x, 0.0f, he.y), 0.0f, 0.3f, 0.3f);
+            REQUIRE(npc::vs_gap(b, p) > 0.4f);
+        }
+    }
+}
+
+TEST_CASE("plan: somebody walks across a planned way round a hole - the car waits for him, then drives on", "[plan][people]") {
+    npc::CarGeom car;
+    Scene S; S.discs.push_back({ glm::vec2(1.9f, -25.0f), 4.5f });
+    npc::PlanGrid G; G.reset(glm::vec2(1.9f, -25.0f), 34.0f);
+    G.fill([](glm::vec2 p) { return std::abs(p.x) < 3.8f ? npc::kSurfRoad : std::abs(p.x) < 5.5f ? npc::kSurfVerge : std::abs(p.x) < 16.0f ? npc::kSurfGrass : npc::kSurfNoGo; });
+    S.paint(G); G.finish();
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, 0.0f), 0.0f }; rq.goal = { glm::vec2(1.9f, -50.0f), 0.0f };
+    const npc::Plan P = npc::plan_now(G, rq);
+    REQUIRE(P.ok);
+    // where the way is furthest over: he walks across it there, out from the far verge and back, as the car comes
+    glm::vec2 far_pt = P.pts[0].mid; float t_there = 0.0f;
+    for (const npc::PlanPt& q : P.pts) if (q.mid.x < far_pt.x) { far_pt = q.mid; t_there = q.s / 3.5f; }
+    const float t0 = std::max(t_there - 4.0f, 0.5f);
+    auto person = [&](float t, bool, glm::vec2& p, glm::vec2& v) {
+        const float x0 = far_pt.x - 6.0f, x1 = far_pt.x + 1.0f, span = x1 - x0, T = span / 1.4f;
+        const float u = t - t0;
+        if (u < 0.0f) { p = glm::vec2(x0, far_pt.y); v = glm::vec2(0.0f); }
+        else if (u < T) { p = glm::vec2(x0 + 1.4f * u, far_pt.y); v = glm::vec2(1.4f, 0.0f); }
+        else if (u < T + 3.0f) { p = glm::vec2(x1, far_pt.y); v = glm::vec2(0.0f); }               // (he stands in the way three seconds)
+        else if (u < 2.0f * T + 3.0f) { p = glm::vec2(x1 - 1.4f * (u - T - 3.0f), far_pt.y); v = glm::vec2(-1.4f, 0.0f); }
+        else { p = glm::vec2(x0, far_pt.y); v = glm::vec2(0.0f); }
+    };
+    const Walked w = walk_drive(std::make_shared<npc::Plan>(P), car, rq.start, 120.0f, person);
+    INFO("least gap " << w.least_gap << " m, fastest within 4 m of him " << w.fastest_near << " m/s, strikes " << w.strikes << ", stood " << w.stood << " s, " << w.t << " s in all");
+    REQUIRE(w.strikes == 0);
+    REQUIRE(w.least_gap > 0.5f);
+    REQUIRE(w.fastest_near <= 1.45f);
+    REQUIRE(w.stood > 1.0f);                 // (it did wait for him)
+    REQUIRE(w.done);                         // ... and went on when he was out of its way
+    REQUIRE(glm::distance(w.mid, rq.goal.p) < 1.0f);
 }

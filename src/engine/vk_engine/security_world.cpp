@@ -85,7 +85,7 @@ struct SecState {
     std::vector<RoadFlare> flares; uint32_t flares_for = 0;
     bool cam_done = false;
     bool solid_given = false, roads_given = false, land_given = false;
-    float plan_said = 0.0f, plan_draw = 0.0f; int plan_asked = 0;
+    float plan_said = 0.0f, plan_draw = 0.0f; int plan_asked = 0, struck_n = 0, struck_plan = 0;
 };
 SecState& ss() { static SecState s; return s; }
 
@@ -323,6 +323,15 @@ void VulkanEngine::security_tick(float dt) {
     if (!shown) {
         static const bool log_plan = std::getenv("VIBE_LOG_PLAN") != nullptr, show_plan = std::getenv("VIBE_SHOW_PLAN") != nullptr;
         npc::Manoeuvre& M = npc_->planner();
+        // (who struck somebody on foot, and was it driving a plan? - the count the people-first round asked for)
+        {
+            std::vector<npc::VehicleSpace::Strike> st;
+            srv().space().take_strike_notes(st);
+            for (const auto& k : st) {
+                ++G.struck_n; if (M.driving(k.vehicle)) ++G.struck_plan;
+                log::infof("[strike] %d: somebody on foot struck by %s at (%.0f, %.0f), closing %.1f m/s - %s (%d of %d so far by a vehicle on a plan)", G.struck_n, npc::VehicleSpace::name(k.vehicle).c_str(), double(k.at.x), double(k.at.y), double(k.closing), M.driving(k.vehicle) ? "DRIVING A PLAN" : "not on a plan", G.struck_plan, G.struck_n);
+            }
+        }
         if (log_plan) {
             std::istringstream ls(M.take_log());
             for (std::string line; std::getline(ls, line);) log::infof("%s", line.c_str());

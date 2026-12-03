@@ -50,6 +50,7 @@
 namespace vibe::npc {
 
 class VehicleSpace;
+struct VBox;
 
 struct CarGeom {
     float wheelbase = 2.7f, max_steer = 0.60f;       // m, rad (the wheels' most)
@@ -219,7 +220,16 @@ public:
     void say(const std::string& line) { if (log_on_) { log_ += line; log_ += '\n'; } }
     bool logging() const { return log_on_; }
     // The plans vehicles drive now, for a picture (the caller's: put when a plan begins, dropped when it ends).
-    void show(uint32_t vehicle, std::shared_ptr<const Plan> plan) { if (plan) shown_[vehicle] = std::move(plan); else shown_.erase(vehicle); }
+    // (`claim`: THE WAY IS ITS OWN WHILE IT DRIVES IT - a way round that goes over the other lane puts a bar across
+    //  that lane 7 m beyond where the way ends (in the one space, under no system, as a red light's bar is): whoever
+    //  comes the other way waits there, as at a contraflow, instead of driving up nose to nose with the car on its
+    //  way round. Taken away with the plan (show(vehicle, nullptr)), and after 45 s whatever happens.)
+    void show(uint32_t vehicle, std::shared_ptr<const Plan> plan, bool claim = false);
+    void set_space(VehicleSpace* space) { space_ = space; }
+    // The land every system's squares are painted with (given once by the host: World::set_land).
+    void set_land(const PlanLand& land) { land_ = land; }
+    const PlanLand& land() const { return land_; }
+    bool driving(uint32_t vehicle) const { return shown_.count(vehicle) != 0; }
     const std::unordered_map<uint32_t, std::shared_ptr<const Plan>>& shown() const { return shown_; }
 
 private:
@@ -230,6 +240,9 @@ private:
     std::unordered_map<uint64_t, Proven> proven_;
     std::unordered_map<uint64_t, int> none_;
     std::unordered_map<uint32_t, std::shared_ptr<const Plan>> shown_;
+    VehicleSpace* space_ = nullptr;
+    PlanLand land_;
+    std::unordered_map<uint32_t, int> claims_;      // (vehicle -> ticks its bar has stood)
     int next_ = 1, nodes_tick_ = 1500, grids_tick_ = 1, grids_left_ = 1;
     size_t turn_ = 0;
     Stats st_;
@@ -260,6 +273,14 @@ struct ManCmd {
 ManCmd man_step(ManFollow& F, glm::vec2 mid, float yaw, float v, const CarGeom& car, bool blocked, float dt);
 // Where the vehicle's middle is `d` metres on along the stretch it drives now (false: past that stretch's end).
 bool man_ahead(const ManFollow& F, float d, glm::vec2& mid, float& yaw);
+// THE LOOK ALONG THE PLAN, the same for every system that drives one (2026-12-03, round 4: people first). In the gear
+// it drives - backing, it looks BEHIND, along the way it backs. What it finds:
+//  - a vehicle on the way ahead: followed, stopped for 0.6 m short (cap);
+//  - SOMEBODY ON FOOT on the way: stopped for 1.6 m short; somebody beside it who WALKS TOWARD the way and would be
+//    on it within two seconds: stopped for now (cap 0); anybody on foot within 6 m: walking pace (1.4 m/s);
+//  - held_still: what it stopped for stands (the plan is made again round it after a few seconds: the caller).
+struct ManLook { float cap = 1e9f; bool held_still = false, person = false; uint32_t key = 0; };
+ManLook man_look(const VehicleSpace& space, const VBox& me, const ManFollow& F, float v);
 // Metres left to the plan's end.
 float man_left(const ManFollow& F);
 

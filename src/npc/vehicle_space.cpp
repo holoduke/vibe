@@ -178,6 +178,7 @@ bool VehicleSpace::may_move(const VBox& to, uint32_t* blocker) const {
                 const float closing = hit::speed_at_contact(glm::dot(to.vel - o->vel, n), cur ? vs_gap(*cur, *o) : 0.0f);
                 if (closing >= hit::kKnockSpeed) {
                     strikes_.push_back({ o->key, to.key, o->c, o->y, to.vel, closing });
+                    if (notes_.size() < 64) notes_.push_back(strikes_.back());
                     struck_.insert(o->key);
                     if (npc_person) continue;
                 }

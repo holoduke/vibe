@@ -1488,3 +1488,58 @@ TEST_CASE("npc: the station's and the pavilion's people change what they do as o
     REQUIRE(c.seat_switch == 0);
     REQUIRE(w.sane());
 }
+
+TEST_CASE("server: a crater that takes the whole road - the road is closed in every lane it blocks, the queue drains and stays away, and it opens again when the hole is gone", "[npc][commute][hole][plan][closed]") {
+    npc::World w;
+    commute_world(w, 20, 0);
+    server::World sw;
+    server::Server srv(sw);
+    srv.attach(&w);
+    const npc::Road r = ring_road();
+    glm::vec3 hp; glm::vec2 hd;
+    r.at(300.0f, hp, hd);
+    const glm::vec2 rt(-hd.y, hd.x);
+    const float yaw = std::atan2(hd.x, -hd.y);
+    npc::Obstacle hole; hole.id = 80001u; hole.pos = hp; hole.half_w = hole.half_l = 9.0f; hole.hole = true; hole.yaw = yaw;
+    std::vector<npc::VBox> boxes;
+    boxes.push_back(npc::vs_box(npc::vs_key(npc::VSys::Hazard, 1u), hp, yaw, 8.5f, 8.5f, 0.0f, npc::kVsParked));
+    std::vector<npc::Obstacle> obs{ hole };
+    w.set_solid([](glm::vec3, float) { return true; });    // (nothing off the asphalt: no way round over the field)
+    auto standing = [&]() {
+        int st = 0;
+        const std::vector<npc::View>& v = w.state();
+        for (size_t i = size_t(npc::kMaxAgents); i < v.size(); ++i) if (v[i].kind == npc::Kind::Car && !v[i].hidden && std::abs(v[i].speed) < 0.2f && glm::distance(glm::vec2(v[i].pos.x, v[i].pos.z), glm::vec2(hp.x, hp.z)) < 80.0f) ++st;
+        return st;
+    };
+    std::string log; int most = 0, late = 0, closed_most = 0;
+    for (float t = 0.0f; t < 900.0f; t += 0.05f) {
+        for (const npc::VBox& b : boxes) srv.space().put(b);
+        srv.set_obstacles(obs);
+        srv.step(0.05f);
+        log += w.commute_log();
+        const int st = standing();
+        most = std::max(most, st);
+        if (t > 720.0f) late = std::max(late, st);
+        closed_most = std::max(closed_most, w.roads_closed());
+    }
+    INFO(w.commute_census());
+    INFO(log.substr(0, 5000));
+    INFO("most standing within 80 m of it " << most << ", in the last three minutes " << late << "; lanes closed " << closed_most);
+    REQUIRE(log.find("road closed") != std::string::npos);
+    REQUIRE(closed_most >= 1);
+    REQUIRE(late <= 1);                                              // the queue is gone, and nobody new drives up to it
+    // the hole is filled: open again, and they drive past where it was
+    for (const npc::VBox& b : boxes) srv.space().drop(b.key);
+    float nearest = 1e9f;
+    for (float t = 0.0f; t < 900.0f; t += 0.05f) {
+        srv.set_obstacles({});
+        srv.step(0.05f);
+        log += w.commute_log();
+        nearest = std::min(nearest, commuters_near(w, hp));
+    }
+    INFO("after it was filled: nearest " << nearest << " m, lanes closed " << w.roads_closed());
+    REQUIRE(w.roads_closed() == 0);
+    REQUIRE(log.find("road open again") != std::string::npos);
+    REQUIRE(nearest < 6.0f);                                         // somebody drove over the place again
+    REQUIRE(w.sane());
+}

@@ -146,7 +146,9 @@ void PlanGrid::block_space(const VehicleSpace& space, uint32_t self, float y, fl
         if (sys == VSys::None) continue;                      // (a red light's bar, a boom: the driving waits at it - nobody plans round a red light)
         if (v->flags & kVsPerson) {
             if (v->owner == self && self != 0) continue;      // (its own driver at its door)
-            block_disc(v->c, std::max(v->hl, v->hw) + 0.35f);
+            // (somebody on foot: a metre clear of him all round - and of where he will be in a second and a half)
+            block_disc(v->c, std::max(v->hl, v->hw) + 0.7f);
+            if (glm::length(v->vel) > 0.3f) { block_disc(v->c + v->vel * 0.75f, std::max(v->hl, v->hw) + 0.7f); block_disc(v->c + v->vel * 1.5f, std::max(v->hl, v->hw) + 0.7f); }
             continue;
         }
         if (sys == VSys::Hazard && vs_index(v->key) < 0x800000u) {      // (a hole: a disc out to the foot of its raised rim; rough ground round it)
@@ -513,6 +515,9 @@ void Manoeuvre::tick() {
     grids_left_ = grids_tick_;
     for (auto it = proven_.begin(); it != proven_.end();) { if (++it->second.age > 1200) it = proven_.erase(it); else ++it; }
     for (auto it = none_.begin(); it != none_.end();) { if (--it->second <= 0) it = none_.erase(it); else ++it; }
+    for (auto it = claims_.begin(); it != claims_.end();) {
+        if (++it->second > 2700) { if (space_) space_->drop(vs_key(VSys::None, 0xE00000u | ((it->first >> 24) & 0xFu) << 16 | (it->first & 0xFFFFu))); it = claims_.erase(it); } else ++it;
+    }
     if (jobs_.empty()) return;
     const auto t0 = std::chrono::steady_clock::now();
     int budget = nodes_tick_;
@@ -632,8 +637,10 @@ ManCmd man_step(ManFollow& F, glm::vec2 mid, float yaw, float v, const CarGeom& 
     const float kappa = 2.0f * glm::dot(to, rt) / std::max(glm::dot(to, to), 0.3f);
     c.steer = std::clamp(std::atan(car.wheelbase * kappa), -car.max_steer, car.max_steer);
     // how fast: the gear, the ground, the curve, the stretch's end
-    float vw = rev ? 1.5f : (surf <= kSurfRoad ? 6.5f : surf <= kSurfVerge ? 5.0f : surf <= kSurfGrass ? 4.5f : 2.5f);
-    if (kmax > 1e-3f) vw = std::min(vw, std::max(std::sqrt(2.4f / kmax), 1.2f));
+    // (2026-12-03, round 4: a manoeuvre is driven slowly - backing at walking pace, a tight arc at a brisk walk, the
+    //  straight way round over the other lane no faster than a car park's lane)
+    float vw = rev ? 1.3f : (surf <= kSurfRoad ? 4.5f : surf <= kSurfVerge ? 3.5f : surf <= kSurfGrass ? 3.0f : 2.0f);
+    if (kmax > 1e-3f) vw = std::min(vw, std::max(std::sqrt(1.2f / kmax), 1.2f));
     const float left = P.pts[size_t(e)].s - P.pts[size_t(F.i)].s;
     const float v_end = (e >= last && !rev) ? 3.0f : 0.0f;                 // (the plan's end is driven through - its way goes on; a change of gear is a stop)
     vw = std::min(vw, std::sqrt(v_end * v_end + 2.0f * 1.6f * std::max(left - 0.15f, 0.0f)) + (v_end > 0.0f ? 0.0f : 0.3f));
@@ -652,6 +659,60 @@ bool man_ahead(const ManFollow& F, float d, glm::vec2& mid, float& yaw) {
     if (P.pts[size_t(j)].s - P.pts[size_t(i)].s < d - 0.31f) return false;
     mid = P.pts[size_t(j)].mid; yaw = P.pts[size_t(j)].yaw;
     return true;
+}
+
+ManLook man_look(const VehicleSpace& space, const VBox& me, const ManFollow& F, float v) {
+    ManLook r;
+    const float range = std::min(5.0f + v * 2.0f + v * v / 4.8f, 30.0f);
+    const VehicleSpace::Hit h = space.sweep(me, [&](float d, glm::vec2& q, float& yaw) { return man_ahead(F, d, q, yaw); }, range, 0.9f, 1.5f,
+                                            [&](const VBox& o) { return vs_gap(me, o) < 0.0f; }, 0.6f);
+    if (h.hit) {
+        const VBox* o = space.get(h.key);
+        r.key = h.key;
+        r.person = o && (o->flags & kVsPerson);
+        r.cap = follow_speed(std::max(h.d - (r.person ? 1.6f : 0.6f), 0.0f), std::max(h.v_along, 0.0f), 1.0f, 2.4f, 1.0f);
+        if (r.person && h.d < 2.2f) r.cap = 0.0f;
+        r.held_still = h.d < 6.0f && o && vs_sys(o->key) != VSys::None && glm::length(o->vel) < 0.3f;
+    }
+    // people near: walking pace; one who walks toward the way: it waits for him
+    std::vector<const VBox*> at;
+    space.around(me.c, std::max(me.hl, me.hw) + 6.0f, at);
+    for (const VBox* p : at) {
+        if (!(p->flags & kVsPerson) || p->key == me.key || (p->owner && p->owner == me.key) || std::abs(p->y - me.y) > kVsHeight) continue;
+        r.cap = std::min(r.cap, 1.4f);
+        const float pr = std::max(p->hl, p->hw);
+        for (float d = 0.5f; d <= 6.0f; d += 0.9f) {
+            glm::vec2 q; float yaw = 0.0f;
+            if (!man_ahead(F, d, q, yaw)) break;
+            // (one who walks gets half a metre more than the body; one who STANDS beside the way is passed at a walk - he waits for
+            //  the car as it would for him, and two who wait for each other stand for good)
+            const float need = me.hw + pr + (glm::length(p->vel) > 0.3f ? 0.5f : 0.1f);
+            const glm::vec2 then = p->c + p->vel * 2.0f, seg = then - p->c;
+            const float l2 = glm::dot(seg, seg), t = l2 > 1e-6f ? std::clamp(glm::dot(q - p->c, seg) / l2, 0.0f, 1.0f) : 0.0f;
+            if (glm::distance(q, p->c + seg * t) < need) { r.cap = 0.0f; r.person = true; r.key = p->key; if (glm::length(p->vel) < 0.3f) r.held_still = true; break; }
+        }
+    }
+    return r;
+}
+
+void Manoeuvre::show(uint32_t vehicle, std::shared_ptr<const Plan> plan, bool claim) {
+    const uint32_t bar = vs_key(VSys::None, 0xE00000u | ((vehicle >> 24) & 0xFu) << 16 | (vehicle & 0xFFFFu));
+    if (space_ && claims_.erase(vehicle)) space_->drop(bar);
+    if (!plan) { shown_.erase(vehicle); return; }
+    if (claim && space_ && plan->pts.size() >= 2) {
+        // (does the way go over the lane to the LEFT of where it ends - more than 1.6 m left of the line it ends on?)
+        const PlanPt& e = plan->pts.back();
+        const glm::vec2 f(std::sin(e.yaw), -std::cos(e.yaw)), lf(f.y, -f.x);
+        bool over = false;
+        for (const PlanPt& q : plan->pts) if (glm::dot(q.mid - e.mid, lf) > 1.6f) { over = true; break; }
+        if (over) {
+            const glm::vec2 at = e.mid + lf * 3.7f + f * 7.0f;
+            const VBox* me = space_->get(vehicle);
+            VBox b = vs_box(bar, glm::vec3(at.x, me ? me->y : 0.0f, at.y), e.yaw, 0.25f, 1.5f, 0.0f, kVsParked);
+            if (space_->free(b, 0.0f)) { space_->put(b); claims_[vehicle] = 0; }      // (never put INTO somebody already there)
+        }
+    }
+    shown_[vehicle] = std::move(plan);
 }
 
 float man_left(const ManFollow& F) {
