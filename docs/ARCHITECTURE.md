@@ -3364,3 +3364,28 @@ compact G-buffer, the block-compressed ground cache, tree impostors, the radianc
 Shoreside street 11.1, forest 16.3; at the default half render scale 5.8 - 8.6 ms. No single pass stands out besides
 the plants (another round's work) and the lighting pass; the station sweep (`VIBE_PROF_SWEEP`) gives bounce light 1.0 ms,
 water 1.1 ms, everything else under 0.4 ms.
+
+### The optimisation round, second look (2026-12-03, later): what was found, not yet fixed
+- **The "water sim stalls" of the drive were the hitch log's own fault**: `engine/cpu_prof.cpp` held 96 sections; every
+  `CPU_SCOPE` registered after the 96th was added into the last one, which happened to be `+sim-water` (20 - 40 ms "stalls"
+  while its parent section showed 0.5 ms). The table holds 320 now. **Rule: a child section larger than its parent in a
+  hitch line means the table is full again.** With the names right, the same drive's slow frames are: `present` (40 and
+  130 ms - the wait for the GPU, with other copies of the game running), one `+glass` of 30 ms, one physics step
+  (`up-simulate` 121 ms + `up-jeep` 48 ms), one frame with `+rockf-cols` 12 ms and `+npc-sim` 20 ms, and one frame of 217 ms
+  in no section. None is the water sim, none the texture streamer. Not yet done: a drive with no other copy running, and
+  the fixes in those systems.
+- **The lighting pass, by `VIBE_PROF_SWEEP` step** (1280 x 720 at 1:1; two to four other copies ran, so +-30 %): bounce
+  light is the largest part everywhere - station by day 1.0 - 1.3 of 3.1 - 4.0 ms, forest 1.5 of 3.6, Shoreside street at
+  night 2.0 of 2.9, station at night 3.3 of 6.6. Sun shadows 0.4, ambient occlusion 0.3. With the radiance cache only one
+  pixel in sixteen of a settled cell should trace, so this cost says many pixels do not find a settled cell (leaves, cells
+  just come into view, cells under `kIcMinSamples`, at night more). **The next step is a picture of which pixels trace**
+  (a debug colour for `ic_hit` / `ic_trace` in `deferred_lighting.frag`), then: accept a cell's value earlier where the
+  history is steady, and a coarser cell for leaves. Half-rate rays for the whole pass stay behind that: the measured
+  part to win is the bounce light, and the upscaler's ray reconstruction already takes one sample a pixel.
+- **The upscaler** (1.5 - 2.3 ms) is the vendor's pass with ray reconstruction at 1:1: its cost is per output pixel, there is
+  nothing of ours inside to skip. The lever is the render scale (the default 0.5 gives 5.8 - 8.6 ms frames).
+- **From the air** (250 m over the station, four other copies running): 16 ms - `terrain_hit` 2.4, ground 2.0, water 1.25,
+  `w_begin` 1.0, meshes 1.15, sky fill 0.85, lighting 0.35. The ground's hit pass is the heavy one from above; the ground's
+  shading rate (`terrain_vrs`, off at the top quality levels) is the existing lever for it in motion.
+- **The spawn view at 28 ms** was one run; plants (`w_veg`, `w_scatter`, `d_veg`, `clutter_shadow`) were 8.4 ms of it, the
+  ground 2.7, lighting 3.3, meshes 1.45. It was not measured again without other copies running.
