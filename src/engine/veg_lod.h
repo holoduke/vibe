@@ -56,6 +56,27 @@ inline int detail_bucket(float detail) {
     for (int k = 0; k < kMeshLevels - 1; ++k) if (detail > kBucketDetail[k]) return k;
     return kMeshLevels - 1;
 }
+// THE DRAW BUCKETS (2026-12-03). A tree is submitted as an index range that holds every element up to
+// a detail; what the tree's own detail leaves out of it is collapsed in the vertex shader - work
+// for nothing. With four ranges (1, 0.5, 0.22, 0.09) up to 56 % of a submitted tree was that. Now
+// seven: the four built meshes (the even ones - also the shapes of the ray-tracing scene) and,
+// between them, three more index lists over the SAME vertices (vegetation.cpp filters the finer
+// mesh's triangles by their element's priority): no new vertices, at most 36 % left out.
+constexpr int   kDrawBuckets = 7;
+constexpr float kDrawDetail[kDrawBuckets] = { 1.0f, 0.7f, 0.5f, 0.33f, 0.22f, 0.14f, 0.09f };
+inline int draw_bucket(float detail) {
+    for (int k = 1; k < kDrawBuckets; ++k) if (detail > kDrawDetail[k]) return k - 1;
+    return kDrawBuckets - 1;
+}
+inline int bucket_of_level(int level) { return 2 * level; }      // a built mesh's (and a rock's) draw bucket
+// The priority of the tree element a vertex belongs to (eztree.h: branch tubes material 8,
+// leaf cards 7 and 9 ..), or -1: not an element - always drawn.
+inline float element_priority(float u, float material) {
+    const int m = int(material + 0.5f);
+    if (m == 8) return std::floor(u) / 1023.0f;
+    if (m == 7 || m >= 9) return std::floor(u * 0.25f) / 1023.0f;
+    return -1.0f;
+}
 // With a memory: the level stays `prev` until the detail is `h` (as a share) past the border.
 // prev < 0: no memory.
 inline int detail_bucket_hyst(float detail, int prev, float h = 0.15f) {
@@ -68,7 +89,7 @@ inline int detail_bucket_hyst(float detail, int prev, float h = 0.15f) {
 // ---- mesh <-> card ------------------------------------------------------------------------
 // Under `imp_px` the card comes in; from kCardBandLo x imp_px down the mesh is gone. In between
 // both are drawn: the mesh keeps the share `f` of the pixels, the card the rest.
-constexpr float kCardBandLo = 0.55f;
+constexpr float kCardBandLo = 0.6f;
 struct CardBlend { bool mesh = true; bool card = false; float f = 0.0f; };
 inline CardBlend card_blend(float px, float imp_px, bool has_card) {
     CardBlend b;
@@ -185,11 +206,13 @@ inline float wood_share(float d) {
 //   VIBE_VEG_LOD_COLOURS=1     tint by level: red whole, orange, yellow, green, blue card;
 //                              white where two levels blend, magenta while a plant fades in or out
 //   VIBE_VEG_NO_FADE=1         the old way: no presence fades, cells of trees come and go at once
+//   VIBE_VEG_OLD_BUCKETS=1     only the four built index ranges (to measure what the three between save)
 //   VIBE_LOG_VEGLOD=1          once a second: plants per level, level changes, and how many
 //                              plants came or went while in sight ("pops")
 inline int  hook_force_lod() { static const int v = std::getenv("VIBE_VEG_FORCE_LOD") ? std::clamp(std::atoi(std::getenv("VIBE_VEG_FORCE_LOD")), 0, 4) : -1; return v; }
 inline bool hook_colours()   { static const bool v = std::getenv("VIBE_VEG_LOD_COLOURS") != nullptr; return v; }
 inline bool hook_no_fade()   { static const bool v = std::getenv("VIBE_VEG_NO_FADE") != nullptr; return v; }
+inline bool hook_old_buckets() { static const bool v = std::getenv("VIBE_VEG_OLD_BUCKETS") != nullptr; return v; }
 inline bool hook_log()       { static const bool v = std::getenv("VIBE_LOG_VEGLOD") != nullptr; return v; }
 // Plants of the streamed woods that came or went while they could be seen (veg_stream.cpp counts, the log line resets).
 inline std::atomic<uint32_t> g_pops{ 0 };

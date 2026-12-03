@@ -2970,7 +2970,7 @@ private:
     uint32_t veg_tlas_cache_base_ = UINT32_MAX;
     bool     veg_tlas_cache_tex_ = false;
     size_t veg_col_begin_ = SIZE_MAX;   // world_.aabbs index where veg colliders start
-    static constexpr int kVegDrawLods = 5;   // 4 mesh LODs + impostor card
+    static constexpr int kVegDrawLods = 8;   // 7 index ranges of a tree's mesh (engine/veg_lod.h kDrawBuckets; the 4 built meshes are the even ones) + its card
     static constexpr int kVegHizMaxMips = 14;
     std::vector<uint8_t> veg_has_imp_;
     VkBuffer      veg_fade_buf_ = VK_NULL_HANDLE;

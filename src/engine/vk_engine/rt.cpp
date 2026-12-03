@@ -5,6 +5,7 @@
 // used when the instance count is unchanged (the common case); a full
 // BUILD only happens on count changes (spawn / despawn).
 
+#include "engine/veg_lod.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/terrain.h"
 #include "engine/vk_engine/state/jeep.h"      // (the NPC cars that stand: JeepState - below)
@@ -1198,7 +1199,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
                 inst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
                 inst.accelerationStructureReference = veg_blas_[bq].addr;
                 {   // foliage-atlas cell + 1 for the alpha-tested leaf cards (ray queries read it back)
-                    const size_t ri = size_t(a) * size_t(kVegDrawLods) + lvl;
+                    const size_t ri = size_t(a) * size_t(kVegDrawLods) + size_t(veglod::bucket_of_level(int(lvl)));
                     if (ri < veg_lod_ranges_.size() && veg_lod_ranges_[ri].card_start != 0xFFFFFFFFu)
                         inst.instanceShaderBindingTableRecordOffset = uint32_t(veg_lod_ranges_[ri].card_cell) + 1u;
                     // Winter: a leaf tree casts the shadow of its branches only.

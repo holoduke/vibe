@@ -59,6 +59,26 @@ TEST_CASE("veglod: the levels are ordered and cover every detail", "[veglod]") {
     }
 }
 
+TEST_CASE("veglod: seven draw buckets - each holds the detail, the built meshes are the even ones", "[veglod]") {
+    for (float d = 0.03f; d <= 1.0f; d += 0.001f) {
+        const int b = veglod::draw_bucket(d);
+        REQUIRE(b >= 0);
+        REQUIRE(b < veglod::kDrawBuckets);
+        CHECK(veglod::kDrawDetail[b] >= d);                              // every element the tree shows is in the bucket
+        if (b + 1 < veglod::kDrawBuckets) CHECK(veglod::kDrawDetail[b + 1] < d);      // ... and the next one would be too small
+        CHECK(b / 2 == veglod::detail_bucket(d));                        // the ray-tracing shape is the built mesh of the pair
+        if (d > 0.09f) CHECK(d / veglod::kDrawDetail[b] > 0.63f);        // at most 37 % of a submitted tree is left out (it was 56 %)
+    }
+    for (int l = 0; l < veglod::kMeshLevels; ++l) CHECK(veglod::kDrawDetail[veglod::bucket_of_level(l)] == (l == 0 ? 1.0f : veglod::kBucketDetail[l - 1]));
+    // Which element a vertex belongs to: a branch tube (material 8) carries floor(priority x 1023)
+    // + its radius, a leaf card (7, 9 ..) four times that + its corner; anything else is no element.
+    CHECK(veglod::element_priority(511.0f + 0.25f, 8.0f) == Approx(511.0f / 1023.0f));
+    CHECK(veglod::element_priority(4.0f * 700.0f + 3.0f, 7.0f) == Approx(700.0f / 1023.0f));
+    CHECK(veglod::element_priority(4.0f * 100.0f + 1.0f, 11.0f) == Approx(100.0f / 1023.0f));
+    CHECK(veglod::element_priority(0.4f, 0.0f) < 0.0f);
+    CHECK(veglod::element_priority(0.4f, 4.0f) < 0.0f);
+}
+
 TEST_CASE("veglod: a level with a memory does not flip at a border", "[veglod]") {
     // Hovering 5 % either side of the 0.5 border: without a memory the level flips every step,
     // with it it stays where it was.
