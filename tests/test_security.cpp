@@ -382,16 +382,6 @@ TEST_CASE("the shaders' crater list: the nearest ones, each keeping its slot", "
     int same = 0;
     for (int s = 0; s < 8; ++s) same += ids[size_t(s)] == before[size_t(s)] ? 1 : 0;
     REQUIRE(same == 7);
-    // the list written and read again: only the stored ones
-    all[3].stored = true; all[7].stored = true;
-    const std::string path = "test_craters_list.txt";
-    REQUIRE(crater_list_save(path, all) == 2);
-    std::vector<CraterRec> back; uint32_t next = 1;
-    REQUIRE(crater_list_load(path, back, next) == 2);
-    REQUIRE(back[0].pos.x == 300.0f);
-    REQUIRE(back[1].pos.x == 700.0f);
-    REQUIRE(back[1].stored);
-    std::remove(path.c_str());
 }
 
 // ---------------------------------------------------------------------------------- the police off the course, turning round

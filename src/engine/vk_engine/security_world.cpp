@@ -8,10 +8,9 @@
 //
 //   THE CRATER LIST (engine/crater_shape.h). make_crater (craters.cpp) digs the hole and calls crater_note:
 //   the crater is kept in home coordinates (up to kCraterKeep), the scene UBO's 24 slots hold the nearest
-//   to the eye (craters_frame: every frame, slot-stable), and those whose hole is in the stored ground
-//   (away from the home tile: regions.cpp) are written to <region folder>/craters.txt and read again at
-//   start-up - a hole from an earlier session was a hole with grass and asphalt in it, because nothing
-//   knew any more that it was a crater. Every shader that draws or plants the ground reads the list:
+//   to the eye (craters_frame: every frame, slot-stable). The list is the SESSION'S (2026-12-04: nothing of a
+//   crater is written to disk - not the list, not the hole: away from the home tile the hole lies in the
+//   region store's session tiles, regions.cpp - so a fresh start has no craters). Every shader that draws or plants the ground reads the list:
 //   the terrain (crater mud, no paving, the highway's asphalt broken off - terrain_rm_*.glsl), the grass
 //   placement (tuft_place.comp: plant_gpu.cpp sends the craters near the eye with its numbers).
 //
@@ -70,7 +69,6 @@ struct CraterState {
     std::vector<CraterRec> all;         // in HOME coordinates
     std::vector<uint32_t> slot_ids;
     uint32_t next_id = 1;
-    bool loaded = false;
     bool dirty = true;                  // the slots must be looked at again
     glm::vec3 eye_at{1e9f};
     uint32_t chart = ~0u;
@@ -120,7 +118,6 @@ void VulkanEngine::crater_note(glm::vec3 pos, float rc, float depth, bool stored
     S.all.push_back(c);
     if (int(S.all.size()) > kCraterKeep) S.all.erase(S.all.begin());
     S.dirty = true;
-    if (stored && rg_ && !rg_->off) crater_list_save(rg_->store.cache_dir + "/craters.txt", S.all);
     craters_frame();
     // An incident: a hole in a road is one that stays; a blast in the open one that is looked at.
     const float road_d = world_highway_distance(c.pos.x, c.pos.z);
@@ -131,13 +128,6 @@ void VulkanEngine::crater_note(glm::vec3 pos, float rc, float depth, bool stored
 // Every frame (tick_fx): the list read once, the scene UBO's slots (the nearest to the eye), the hazards.
 void VulkanEngine::craters_frame() {
     CraterState& S = cs();
-    if (!S.loaded && rg_) {
-        S.loaded = true;
-        if (!rg_->off) {
-            const int n = crater_list_load(rg_->store.cache_dir + "/craters.txt", S.all, S.next_id);
-            if (n > 0) log::infof("[crater] %d crater(s) of earlier sessions found again in %s/craters.txt", n, rg_->store.cache_dir.c_str());
-        }
-    }
     const glm::vec3 eye = player_.eye_position();
     const uint32_t chart = globe::chart_serial();
     if (!S.dirty && chart == S.chart && glm::distance(glm::vec2(eye.x, eye.z), glm::vec2(S.eye_at.x, S.eye_at.z)) < 25.0f) return;

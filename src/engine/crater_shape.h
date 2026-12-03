@@ -5,10 +5,10 @@
 //     point (crater_delta: a floor, a steep wall, a raised rim that falls away outside - what
 //     vk_engine/craters.cpp writes into the height grid; away from home the hole is a region shape,
 //     engine/region_tile.h shape_profile, with the same radius and depth);
-//   * THE LIST. Every crater made is kept (CraterRec, up to kCraterKeep - the oldest goes first) and,
-//     away from home where the hole itself is kept in the stored ground, written beside it
-//     (crater_list_save / _load): a hole found again in a later session is still a crater - bare earth,
-//     no grass, no asphalt, a hazard to traffic. The shaders see 24 of them (the scene UBO's list):
+//   * THE LIST. Every crater made is kept (CraterRec, up to kCraterKeep - the oldest goes first) FOR THE
+//     SESSION: bare earth, no grass, no asphalt, a hazard to traffic. Nothing of it is written to disk
+//     (2026-12-04: "i saw explosions holes in the road. should not be there on startup" - a fresh start
+//     has no craters; away from home the hole lies in the region store's session tiles, in memory). The shaders see 24 of them (the scene UBO's list):
 //     the nearest to the eye, each staying in the slot it was given for as long as it is among them
 //     (crater_slots: a slot's content only changes when its crater has to make room, so the baked
 //     ground - terrain_bake.cpp craters_seen - redraws a patch only for a crater that came or went).
@@ -111,33 +111,5 @@ inline int crater_slots(const std::vector<CraterRec>& all, glm::vec3 eye, std::v
     return changed;
 }
 
-// The list as text: a line a crater - "x y z radius depth" (the stored ones only: the others' holes are
-// gone with the session). Returns how many were written / read.
-inline int crater_list_save(const std::string& path, const std::vector<CraterRec>& all) {
-    int n = 0;
-    for (const CraterRec& c : all) n += c.stored ? 1 : 0;
-    std::FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) return -1;
-    std::fprintf(f, "# craters in the stored ground: x y z radius depth\n");
-    for (const CraterRec& c : all)
-        if (c.stored) std::fprintf(f, "%.2f %.2f %.2f %.2f %.2f\n", double(c.pos.x), double(c.pos.y), double(c.pos.z), double(c.rc), double(c.depth));
-    std::fclose(f);
-    return n;
-}
-inline int crater_list_load(const std::string& path, std::vector<CraterRec>& all, uint32_t& next_id) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return 0;
-    char line[160]; int n = 0;
-    while (std::fgets(line, sizeof(line), f)) {
-        if (line[0] == '#') continue;
-        float v[5];
-        if (std::sscanf(line, "%f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4]) != 5) continue;
-        if (!(v[3] > 0.3f && v[3] < 60.0f) || int(all.size()) >= kCraterKeep) continue;
-        CraterRec c; c.pos = glm::vec3(v[0], v[1], v[2]); c.rc = v[3]; c.depth = v[4]; c.stored = true; c.id = next_id++;
-        all.push_back(c); ++n;
-    }
-    std::fclose(f);
-    return n;
-}
 
 }  // namespace vibe

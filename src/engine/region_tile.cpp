@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 
 namespace vibe::region {
@@ -160,6 +161,15 @@ bool Store::parse_index(const std::string& text, std::vector<sector::Id>& tiles)
 
 bool Store::load_index(sector::Id sector, std::vector<sector::Id>& tiles) const {
     bool any = false;
+    {   // (the session's tiles are listed as if an index named them)
+        std::lock_guard<std::mutex> lk(session->m);
+        for (const auto& kv : session->tiles) {
+            const sector::Id id = kv.second.id;
+            if (sector::ancestor(id, kIndexLevel) != sector) continue;
+            if (std::find(tiles.begin(), tiles.end(), id) == tiles.end()) tiles.push_back(id);
+            any = true;
+        }
+    }
     for (const std::string* dir : { &local_dir, &cache_dir }) {
         std::ifstream f(*dir + "/" + index_file(sector));
         if (!f) continue;
@@ -172,6 +182,11 @@ bool Store::load_index(sector::Id sector, std::vector<sector::Id>& tiles) const 
 }
 
 bool Store::load_tile(sector::Id tile, Tile& out) const {
+    {   // (the session's copy first: the stored ground with this run's holes in it)
+        std::lock_guard<std::mutex> lk(session->m);
+        const auto it = session->tiles.find(tile.v);
+        if (it != session->tiles.end()) { out = it->second; return true; }
+    }
     std::vector<uint8_t> bytes;
     // (the cache first: a tile edited or fetched again stands in for the shipped one)
     for (const std::string* dir : { &cache_dir, &local_dir })
@@ -180,12 +195,30 @@ bool Store::load_tile(sector::Id tile, Tile& out) const {
 }
 
 bool Store::has_tile(sector::Id tile) const {
+    {
+        std::lock_guard<std::mutex> lk(session->m);
+        if (session->tiles.count(tile.v)) return true;
+    }
     std::error_code ec;
     return std::filesystem::exists(cache_dir + "/" + tile_file(tile), ec) || std::filesystem::exists(local_dir + "/" + tile_file(tile), ec);
 }
 
-bool Store::save_tile(const Tile& t, bool local) const {
+bool Store::save_tile(const Tile& t, bool local, bool for_session) const {
     if (!t.id.valid() || t.h.size() != size_t(kTileN) * kTileN) return false;
+    // (a tile that has a session copy is the session's from then on: whatever is saved over it - a brush
+    //  stroke on ground with a bomb's hole in it - would carry the hole into the folder)
+    if (!for_session) {
+        std::lock_guard<std::mutex> lk(session->m);
+        for_session = session->tiles.count(t.id.v) != 0;
+    }
+    if (for_session) {
+        {
+            std::lock_guard<std::mutex> lk(session->m);
+            session->tiles[t.id.v] = t;
+        }
+        if (t.id.level() == kTileLevel) update_coarse(t, local, true);
+        return true;
+    }
     const std::string& dir = local ? local_dir : cache_dir;
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
@@ -220,7 +253,7 @@ bool Store::save_tile(const Tile& t, bool local) const {
 // The coarser copies. A sample of a copy is the mean of the fine samples it stands for, taken
 // AFTER the fine tile's own edge mask as its file states it (it fades where it is not joined):
 // the copy holds what the fine tile shows when all its neighbours are loaded.
-std::vector<sector::Id> Store::update_coarse(const Tile& fine, bool local) const {
+std::vector<sector::Id> Store::update_coarse(const Tile& fine, bool local, bool for_session) const {
     std::vector<sector::Id> written;
     if (fine.id.level() != kTileLevel || fine.h.size() != size_t(kTileN) * kTileN) return written;
     const uint32_t fade = (~uint32_t(fine.joined)) & 0xFFu & ~level_edges(fine);
@@ -259,8 +292,8 @@ std::vector<sector::Id> Store::update_coarse(const Tile& fine, bool local) const
         }
         const auto has = [&](sector::Id q) { return q == cid || has_tile(q); };
         join_corners(c, has);
-        for (Tile& o : round) { join_corners(o, has); save_tile(o, local); }
-        if (save_tile(c, local)) written.push_back(cid);
+        for (Tile& o : round) { join_corners(o, has); save_tile(o, local, for_session); }
+        if (save_tile(c, local, for_session)) written.push_back(cid);
     }
     return written;
 }
@@ -531,7 +564,7 @@ void join_corners(Tile& t, const std::function<bool(sector::Id)>& has) {
     }
 }
 
-std::vector<sector::Id> stamp(const Store& store, const glm::dvec3& G, Shape shape, double radius, double height, bool local, std::vector<Tile>* made) {
+std::vector<sector::Id> stamp(const Store& store, const glm::dvec3& G, Shape shape, double radius, double height, bool local, std::vector<Tile>* made, bool for_session) {
     std::vector<sector::Id> cells, written;
     sector::cover(G, radius, kTileLevel, cells);
     std::vector<Tile> tiles;
@@ -558,7 +591,7 @@ std::vector<sector::Id> stamp(const Store& store, const glm::dvec3& G, Shape sha
     };
     for (Tile& t : tiles) {
         join_corners(t, has);
-        if (store.save_tile(t, local)) written.push_back(t.id);
+        if (store.save_tile(t, local, for_session)) written.push_back(t.id);
     }
     if (made) for (Tile& t : tiles) if (std::find(written.begin(), written.end(), t.id) != written.end()) made->push_back(std::move(t));
     return written;

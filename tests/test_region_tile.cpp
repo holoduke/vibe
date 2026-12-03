@@ -405,3 +405,76 @@ TEST_CASE("height tiles: a tile's coarser copies hold the same ground, and take 
     CHECK(s_away->delta_series(c.x, c.y) == Approx(s_far->delta_exact(home, c.x, c.y)).margin(0.3));
     CHECK(shader_delta(T, *s_away, glm::vec2(c)) == Approx(s_far->delta_exact(home, c.x, c.y)).margin(0.5));
 }
+
+// 2026-12-04 ("i saw explosions holes in the road. should not be there on startup"): a bomb's hole is the
+// session's - in the store's memory, never in a folder; the next start (a new Store on the same folders)
+// has the ground as it was stored.
+TEST_CASE("region store: a session's crater is read like stored ground and never reaches a folder", "[region][crater]") {
+    region::Store st = temp_store("session");
+    const globe::Chart home;
+    const glm::dvec3 G = globe::to_planet(home, 5000.0, 3000.0);
+    const auto files_in = [](const std::string& dir) {
+        int n = 0;
+        std::error_code ec;
+        for (auto it = std::filesystem::directory_iterator(dir, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) ++n;
+        return n;
+    };
+    // (a) on untouched land: no file at all
+    std::vector<region::Tile> made;
+    const auto ids = region::stamp(st, G, region::Shape::Crater, 9.0, 3.0, false, &made, true);
+    REQUIRE(!ids.empty());
+    REQUIRE(made.size() == ids.size());
+    CHECK(files_in(st.cache_dir) == 0);
+    CHECK(files_in(st.local_dir) == 0);
+    CHECK(st.session_count() == ids.size() + size_t(region::kLevels - 1));       // (the fine tile(s) and their coarser copies)
+    // ... and the store answers as if it were stored: listed, there, read with the hole in it
+    std::vector<sector::Id> listed;
+    CHECK(st.load_index(sector::ancestor(ids[0], region::kIndexLevel), listed));
+    CHECK(std::find(listed.begin(), listed.end(), ids[0]) != listed.end());
+    CHECK(st.has_tile(ids[0]));
+    region::Tile t;
+    REQUIRE(st.load_tile(ids[0], t));
+    int lowest = 0;
+    for (int16_t v : t.h) lowest = std::min(lowest, int(v));
+    CHECK(float(lowest) * t.unit_m < -2.0f);
+    // a copy of the store (the worker's) sees the same session
+    const region::Store copy = st;
+    CHECK(copy.has_tile(ids[0]));
+    // the next start: nothing
+    region::Store next;
+    next.local_dir = st.local_dir; next.cache_dir = st.cache_dir;
+    CHECK(!next.has_tile(ids[0]));
+    listed.clear();
+    CHECK(!next.load_index(sector::ancestor(ids[0], region::kIndexLevel), listed));
+
+    // (b) on ground that IS stored (a mesa): the file keeps the mesa without the hole
+    region::Store st2 = temp_store("session2");
+    const auto mesa = region::stamp(st2, G, region::Shape::Mesa, 60.0, 10.0);
+    REQUIRE(!mesa.empty());
+    const int files_before = files_in(st2.cache_dir);
+    std::vector<std::vector<uint8_t>> bytes_before;
+    const auto read_all = [&](std::vector<std::vector<uint8_t>>& out) {
+        for (sector::Id id : mesa) {
+            std::ifstream f(st2.cache_dir + "/" + region::Store::tile_file(id), std::ios::binary);
+            out.emplace_back(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        }
+    };
+    read_all(bytes_before);
+    region::stamp(st2, G, region::Shape::Crater, 9.0, 3.0, false, nullptr, true);
+    CHECK(files_in(st2.cache_dir) == files_before);
+    std::vector<std::vector<uint8_t>> bytes_after;
+    read_all(bytes_after);
+    CHECK(bytes_before == bytes_after);
+    // the session's copy: the mesa with the hole (the mesa's top is 10 m; the hole's floor 3 m under it)
+    region::Tile holed, clean;
+    REQUIRE(st2.load_tile(mesa[0], holed));
+    region::Store next2;
+    next2.local_dir = st2.local_dir; next2.cache_dir = st2.cache_dir;
+    REQUIRE(next2.load_tile(mesa[0], clean));
+    CHECK(holed.h != clean.h);
+    // a later save over a session tile (a brush stroke on holed ground) stays in the session
+    CHECK(st2.save_tile(holed));
+    bytes_after.clear();
+    read_all(bytes_after);
+    CHECK(bytes_before == bytes_after);
+}

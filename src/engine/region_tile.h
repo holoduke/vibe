@@ -49,7 +49,9 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace vibe::region {
@@ -121,6 +123,18 @@ class Store {
 public:
     std::string local_dir = "assets/regions";
     std::string cache_dir = "cache/regions";
+    // THE SESSION'S TILES (2026-12-04, "i saw explosions holes in the road. should not be there on startup").
+    // Ground that lasts only as long as the game runs - a bomb's hole away from home - is written here, in
+    // memory, never to a folder: the tile as stored (or an empty one) with the hole in it, and its coarser
+    // copies. A session tile stands in for the file of the same sector (load_tile / has_tile / load_index
+    // look here first), so everything that streams, joins and draws tiles needs to know nothing of it; the
+    // next start finds the folders as they were. Shared by every copy of the Store (the worker's too).
+    struct Session {
+        std::mutex m;
+        std::unordered_map<uint64_t, Tile> tiles;
+    };
+    std::shared_ptr<Session> session = std::make_shared<Session>();
+    size_t session_count() const { std::lock_guard<std::mutex> lk(session->m); return session->tiles.size(); }
     // A file that is wanted and in neither folder (an index, or a tile an index lists): for a
     // server client to fetch into `cache_dir`. Called on the main thread, at most every few
     // seconds per file. Unset: the place stays the formula's land.
@@ -133,12 +147,13 @@ public:
     bool load_tile(sector::Id tile, Tile& out) const;
     bool has_tile(sector::Id tile) const;
     // Written to the cache folder (or the local one), and listed in its sector's index there.
-    bool save_tile(const Tile& t, bool local = false) const;
+    // `for_session`: kept in memory for this run only (Session above) - no file is written or changed.
+    bool save_tile(const Tile& t, bool local = false, bool for_session = false) const;
 
     static bool parse_index(const std::string& text, std::vector<sector::Id>& tiles);
     // The coarser copies of a fine tile's ground (kLevels): its part of each is made again from
     // it and saved. Called by save_tile for a tile of kTileLevel. Returns the copies written.
-    std::vector<sector::Id> update_coarse(const Tile& fine, bool local = false) const;
+    std::vector<sector::Id> update_coarse(const Tile& fine, bool local = false, bool for_session = false) const;
 };
 
 // ---- The loaded tiles ----
@@ -214,7 +229,8 @@ float shape_profile(Shape s, double dist, double radius, double height);
 // folder, or the local one). Returns the tiles written.
 // `made`: the tiles as written, for a caller that holds some of them loaded (a crater in play:
 // vk_engine/regions.cpp swaps them in without reading the files again).
-std::vector<sector::Id> stamp(const Store& store, const glm::dvec3& G, Shape shape, double radius, double height, bool local = false, std::vector<Tile>* made = nullptr);
+// `for_session`: written to the store's session (memory) instead of a folder - a bomb's hole.
+std::vector<sector::Id> stamp(const Store& store, const glm::dvec3& G, Shape shape, double radius, double height, bool local = false, std::vector<Tile>* made = nullptr, bool for_session = false);
 // Sets `joined` between two tiles wherever they share an edge whose samples agree (and makes
 // them the same to the last unit on the same face). True if anything changed.
 bool join_tiles(Tile& a, Tile& b);

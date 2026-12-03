@@ -30,6 +30,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <string>
 
 namespace vibe {
@@ -63,6 +64,10 @@ void VulkanEngine::init_regions() {
     S.off = std::getenv("VIBE_NO_REGIONS") != nullptr;
     S.log = std::getenv("VIBE_LOG_REGIONS") != nullptr;
     if (const char* d = std::getenv("VIBE_REGION_DIR")) S.store.cache_dir = d;
+    {   // (2026-12-04: the crater list of earlier sessions is no more - a fresh start has no craters)
+        std::error_code ec;
+        if (std::filesystem::remove(S.store.cache_dir + "/craters.txt", ec)) log::infof("[regions] %s/craters.txt of an earlier version removed: craters are the session's now", S.store.cache_dir.c_str());
+    }
 
     // The tiles: 16-bit signed, a layer a slot. (Made even when the system is off: the terrain
     // shaders' bindings must be valid.)
@@ -353,7 +358,8 @@ void VulkanEngine::regions_update() {
             for (const CraterReq& r : reqs) {
                 // (region::Shape::Crater: the bowl out to 0.6 of its radius, the rim beyond)
                 std::vector<region::Tile> one;
-                region::stamp(store, r.G, region::Shape::Crater, r.radius / 0.6, r.depth, false, &one);
+                // (2026-12-04: into the SESSION's tiles, in memory - a crater never reaches the cache folder)
+                region::stamp(store, r.G, region::Shape::Crater, r.radius / 0.6, r.depth, false, &one, true);
                 for (region::Tile& t : one) {
                     auto it = std::find_if(made.begin(), made.end(), [&](const region::Tile& m) { return m.id == t.id; });
                     if (it != made.end()) *it = std::move(t); else made.push_back(std::move(t));
