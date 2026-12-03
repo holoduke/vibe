@@ -367,6 +367,20 @@ void VulkanEngine::build_scatter_from(const Heightmap& hm) {
         tree_crowns.push_back(glm::vec3(vi.pos_scale.x, vi.pos_scale.z, veg_arch_[a].radius * vi.pos_scale.w * 0.75f));
     }
     sp.trees = &tree_crowns;
+    // (the home tile's rocks - boulder clusters, limestone pavements: no small plant inside one's footprint, scatter.cpp)
+    {
+        std::vector<float> foot(veg_arch_.size(), -1.0f);
+        for (const auto& vi : veg_inst_cpu_) {
+            const size_t a = size_t(vi.rot_arch_phase.y + 0.5f);
+            if (vi.pos_scale.w <= 0.0f || a >= veg_arch_.size() || veg_arch_[a].species != 3) continue;
+            if (foot[a] < 0.0f) {                      // (the archetype's widest reach from its axis, once)
+                float r2 = 0.0f;
+                for (const auto& v : veg_arch_[a].lods[1].verts) r2 = std::max(r2, v.p.x * v.p.x + v.p.z * v.p.z);
+                foot[a] = r2 > 0.0f ? std::sqrt(r2) : veg_arch_[a].radius;
+            }
+            sp.rocks.push_back(glm::vec3(vi.pos_scale.x, vi.pos_scale.z, 0.82f * foot[a] * vi.pos_scale.w + 0.12f));
+        }
+    }
     sp.rock_band_h = rt_.terrain_h_dirt_rock_start;
     sp.snow_band_h = rt_.terrain_h_rock_snow_start;
     sp.road = &castle_road_;

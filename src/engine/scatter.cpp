@@ -12,6 +12,7 @@
 #include <glm/gtc/constants.hpp>
 
 #include <algorithm>
+#include <unordered_map>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -893,6 +894,36 @@ ScatterSet build_scatter(VkDevice device, VmaAllocator alloc, VkQueue queue,
         // distance exactly like the relief itself (10 - 26 m). Without it the
         // relief (~0.17 m on average) swallowed clover and plantain close by.
         // (Per-instance and independent: spread over the worker pool.)
+        // NO PLANT INSIDE A ROCK (2026-12-03, round 3): ferns and flowers stood up through the feet of the home
+        // tile's boulders and through the limestone slabs - the plants were placed without knowing the rocks.
+        // Taken out here, after the placement: every other plant stays where it was.
+        if (!params.rocks.empty()) {
+            std::unordered_map<int64_t, std::vector<uint32_t>> cells;
+            auto key = [](int cx, int cz) { return (int64_t(cx) << 32) ^ int64_t(uint32_t(cz)); };
+            for (uint32_t ri = 0; ri < uint32_t(params.rocks.size()); ++ri) {
+                const glm::vec3& f = params.rocks[ri];
+                for (int cz = int(std::floor((f.y - f.z) / 8.0f)); cz <= int(std::floor((f.y + f.z) / 8.0f)); ++cz)
+                    for (int cx = int(std::floor((f.x - f.z) / 8.0f)); cx <= int(std::floor((f.x + f.z) / 8.0f)); ++cx) cells[key(cx, cz)].push_back(ri);
+            }
+            size_t gone = 0;
+            for (int sp = 0; sp < ScatterSet::kPlantSpecies; ++sp) {
+                if (sp == 16) continue;                // (water lilies)
+                auto& v = per[sp];
+                const size_t before = v.size();
+                v.erase(std::remove_if(v.begin(), v.end(), [&](const ScatterInstance& si) {
+                    const auto it = cells.find(key(int(std::floor(si.pos_scale.x / 8.0f)), int(std::floor(si.pos_scale.z / 8.0f))));
+                    if (it == cells.end()) return false;
+                    for (uint32_t ri : it->second) {
+                        const glm::vec3& f = params.rocks[ri];
+                        const float dx = si.pos_scale.x - f.x, dz = si.pos_scale.z - f.y;
+                        if (dx * dx + dz * dz < f.z * f.z) return true;
+                    }
+                    return false;
+                }), v.end());
+                gone += before - v.size();
+            }
+            log::infof("[scatter] %zu small plants taken out of %zu rocks' footprints", gone, params.rocks.size());
+        }
         for (int sp = 0; sp < ScatterSet::kPlantSpecies; ++sp)
             jobs::parallel_for(int(per[sp].size()), 2048, [&, sp](int i_begin, int i_end) {
             if (sp == 16) return;                      // water lilies float: no ground relief

@@ -521,14 +521,38 @@ void VulkanEngine::rockf_tops_poll() {
         in_win.push_back(i);
         sig = (sig ^ uint64_t(i + 1)) * 1099511628211ull;
     }
+    // THE HOME TILE'S OWN ROCKS (2026-12-03, round 3): its boulder clusters and limestone pavements are vegetation
+    // instances (world_props.cpp, species 3), not formations of the kit - they were not in this picture, so grass
+    // and turf grew through a boulder's foot and through the slabs. They are drawn into it as BARE rock (nothing
+    // grows on a boulder or on a clint), one texel wider than they are. VIBE_NO_HOME_ROCK_TOPS=1: as before.
+    static const bool no_home_rocks = std::getenv("VIBE_NO_HOME_ROCK_TOPS") != nullptr;
+    const bool home_rocks = !no_home_rocks && globe::current().home && !veg_arch_.empty();
+    if (home_rocks) sig = (sig ^ uint64_t(veg_inst_cpu_.size() + 7u)) * 1099511628211ull;
     if (c == R.tops_c && sig == R.tops_sig) return;
-    const bool was_empty = R.tops_empty;
-    R.tops_c = c; R.tops_sig = sig; R.tops_empty = in_win.empty();
-    if (in_win.empty() && was_empty && !R.tops_px.empty()) return;        // (nothing there before, nothing now: the picture on the GPU is still empty)
-    struct Item { const game::LevelMesh* m; glm::mat4 M; bool washed; };
+    struct Item { const game::LevelMesh* m; glm::mat4 M; bool washed; bool wide; };
     std::vector<Item> items;
-    items.reserve(in_win.size());
-    for (size_t idx : in_win) items.push_back({ &rockf::kit()[size_t(I[idx].piece)].lod[1], rockf::transform(I[idx]), I[idx].why == 8 || I[idx].look >= 2 });      // (the sandstone's slickrock and cliff walls: bare, no grass on them)
+    if (home_rocks)
+        for (const VegInstance& V : veg_inst_cpu_) {
+            const int a = int(V.rot_arch_phase.y + 0.5f);
+            if (a < 0 || size_t(a) >= veg_arch_.size() || veg_arch_[size_t(a)].species != 3 || V.pos_scale.w <= 0.0f) continue;
+            const float s = V.pos_scale.w, r = veg_arch_[size_t(a)].radius * s * 1.6f;
+            if (V.pos_scale.x + r < org.x || V.pos_scale.x - r > end.x || V.pos_scale.z + r < org.y || V.pos_scale.z - r > end.y) continue;
+            const game::LevelMesh& lm = veg_arch_[size_t(a)].lods[1];
+            if (lm.idx.empty()) continue;
+            const float ysq = V.rot_arch_phase.w > 0.0f ? V.rot_arch_phase.w : 1.0f;
+            // (the matrix the ray-tracing instance has: rt.cpp)
+            const glm::mat4 M = glm::translate(glm::mat4(1.0f), glm::vec3(V.pos_scale)) * glm::rotate(glm::mat4(1.0f), -V.rot_arch_phase.x, glm::vec3(0, 1, 0)) *
+                                (V.rot_arch_phase.z != 0.0f ? glm::rotate(glm::mat4(1.0f), V.rot_arch_phase.z, glm::vec3(1, 0, 0)) : glm::mat4(1.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(s, s * ysq, s));
+            items.push_back({ &lm, M, true, true });
+        }
+    if (static const bool lg = std::getenv("VIBE_LOG_HOME_ROCKS") != nullptr; lg && !items.empty())      // (where they are, for a test shot)
+        for (size_t k = 0; k < items.size(); k += std::max<size_t>(1, items.size() / 6)) log::infof("[homerock] %zu of %zu at %.1f %.1f %.1f", k, items.size(), double(items[k].M[3].x), double(items[k].M[3].y), double(items[k].M[3].z));
+    const bool nothing = in_win.empty() && items.empty();
+    const bool was_empty = R.tops_empty;
+    R.tops_c = c; R.tops_sig = sig; R.tops_empty = nothing;
+    if (nothing && was_empty && !R.tops_px.empty()) return;        // (nothing there before, nothing now: the picture on the GPU is still empty)
+    items.reserve(items.size() + in_win.size());
+    for (size_t idx : in_win) items.push_back({ &rockf::kit()[size_t(I[idx].piece)].lod[1], rockf::transform(I[idx]), I[idx].why == 8 || I[idx].look >= 2, false });      // (the sandstone's slickrock and cliff walls: bare, no grass on them)
     job = std::async(std::launch::async, [items = std::move(items), N, T, org, n_in = in_win.size()]() { jobs::Background bg;
     std::vector<float> P(size_t(N) * N * 2, 0.0f);
     for (const Item& it : items) {
@@ -559,9 +583,22 @@ void VulkanEngine::rockf_tops_poll() {
                     const float y = p[0].y * w0 + p[1].y * w1 + p[2].y * w2;
                     float* o = &P[(size_t(z) * N + size_t(x)) * 2];
                     if (o[1] > 0.0f && y <= o[0]) continue;
-                    o[0] = y; o[1] = (n.y >= 0.82f && !washed) ? 1.0f : 0.5f;
+                    o[0] = y; o[1] = it.wide ? 0.45f : (n.y >= 0.82f && !washed) ? 1.0f : 0.5f;
                 }
         }
+    }
+    // (the home tile's rocks, mark 0.45: one texel wider - a clump's blades are wider than its root)
+    {
+        const std::vector<float> Q = P;
+        for (int z = 2; z + 1 < N; ++z)
+            for (int x = 1; x + 1 < N; ++x) {
+                float* o = &P[(size_t(z) * N + size_t(x)) * 2];
+                if (o[1] > 0.0f) continue;
+                for (const int d : { -1, 1, -N, N }) {
+                    const float* q = &Q[size_t((long(z) * N + x + d)) * 2];
+                    if (q[1] > 0.40f && q[1] < 0.48f) { o[0] = q[0]; o[1] = 0.46f; break; }
+                }
+            }
     }
     P[0] = org.x; P[1] = org.y; P[2] = T; P[3] = 77.0f;
     static const bool verbose = std::getenv("VIBE_LOG_ROCKS") != nullptr;

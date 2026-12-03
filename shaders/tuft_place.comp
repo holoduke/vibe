@@ -244,7 +244,9 @@ void sea_place(uint PB, float f, float seed, vec2 xz, float range, float fade) {
             ivec2 tt = ivec2(floor((xz - texelFetch(u_tops, ivec2(0, 0), 0).rg) / th.r));
             if (tt.x >= 0 && tt.y >= 1 && tt.x < tn.x && tt.y < tn.y) {
                 vec2 tv = texelFetch(u_tops, tt, 0).rg;
-                if (tv.g > 0.25 && tv.r > h + 0.25) { on_rock = true; if (tv.r < pc.misc.z + so.y - 1.5) h = tv.r; }      // (a rock standing out of the water: kelp round its foot)
+                // (bare rock: nothing through it from where it stands 3 cm out of the ground - a boulder's foot, a slab's rim;
+                //  a top the ground lies on: from 25 cm, as before)
+                if (tv.g > 0.25 && tv.r > h + (tv.g < 0.75 ? 0.03 : 0.25)) { on_rock = true; if (tv.r < pc.misc.z + so.y - 1.5) h = tv.r; }      // (a rock standing out of the water: kelp round its foot)
             }
         }
     }

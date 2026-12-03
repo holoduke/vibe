@@ -119,6 +119,9 @@ struct ScatterParams {
     glm::vec2 keep_out_xz = glm::vec2(14.0f, 14.0f);
     // More places nothing grows (buildings): x0, z0, x1, z1 in world metres.
     std::vector<glm::vec4> keep_rects;
+    // The home tile's rocks (x, z, footprint radius): no fern, flower or tuft stands inside one. They are taken
+    // out AFTER the placement (scatter.cpp), so that leaving them out moves no other plant.
+    std::vector<glm::vec3> rocks;
     bool blocked(float x, float z) const {
         if (std::abs(x) < keep_out_xz.x && std::abs(z) < keep_out_xz.y) return true;
         for (const auto& r : keep_rects) if (x > r.x && x < r.z && z > r.y && z < r.w) return true;
