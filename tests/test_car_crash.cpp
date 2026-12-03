@@ -1,0 +1,181 @@
+// Two cars meet (engine/car_crash.h): one impulse for both from the points' closing speed, the masses
+// and the inertias; friction for a glancing blow; the energy gone split by stiffness; each car's share
+// as a speed into a wall; what kind of crash; and no tunnelling at high closing speeds.
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+
+#include "engine/car_crash.h"
+
+#include <glm/geometric.hpp>
+
+using namespace vibe;
+using namespace vibe::car_crash;
+
+namespace {
+Body saloon(glm::vec2 pos, glm::vec2 fwd, float speed) { Body b; b.mass = 1500.0f; b.pos = pos; b.fwd = glm::normalize(fwd); b.vel = b.fwd * speed; b.half_w = 0.93f; b.half_l = 2.4f; return b; }
+Body lorry(glm::vec2 pos, glm::vec2 fwd, float speed) { Body b; b.mass = 9000.0f; b.pos = pos; b.fwd = glm::normalize(fwd); b.vel = b.fwd * speed; b.half_w = 1.25f; b.half_l = 3.3f; b.toughness = 1.6f; return b; }
+glm::vec2 momentum(const Body& a, const Body& b) { return a.vel * a.mass + b.vel * b.mass; }
+// (angular momentum about the origin: of the middles' motion and of the turning)
+float ang_momentum(const Body& a, const Body& b) {
+    auto one = [](const Body& x) { return x.mass * cross(x.pos, x.vel) + plate_inertia(x.mass, x.half_w, x.half_l) * x.w; };
+    return one(a) + one(b);
+}
+void apply(Body& a, Body& b, const Result& r) { a.vel += r.dv_a; a.w += r.dw_a; b.vel += r.dv_b; b.w += r.dw_b; }
+const float kmh = 1.0f / 3.6f;
+}  // namespace
+
+TEST_CASE("head-on, two alike: both stop, each is bent as by a wall at its own speed", "[crash]") {
+    // a drives north (-z) at 50 km/h, b south at 50 km/h, nose to nose at the origin
+    Body a = saloon({ 0.0f, 2.4f }, { 0.0f, -1.0f }, 50.0f * kmh), b = saloon({ 0.0f, -2.4f }, { 0.0f, 1.0f }, 50.0f * kmh);
+    const Result r = solve(a, b, { 0.0f, 0.0f }, { 0.0f, -1.0f });
+    REQUIRE(r.hit);
+    CHECK(r.kind == HeadOn);
+    CHECK(r.closing == Catch::Approx(100.0f * kmh));
+    const glm::vec2 p0 = momentum(a, b);
+    apply(a, b, r);
+    CHECK(glm::length(momentum(a, b) - p0) < 1.0f);
+    CHECK(glm::length(a.vel) < 0.1f * 50.0f * kmh);            // stopped, but for the little bounce
+    CHECK(glm::length(b.vel) < 0.1f * 50.0f * kmh);
+    CHECK(glm::dot(a.vel, a.fwd) <= 0.0f);                     // thrown back, not through
+    CHECK(r.ebs_a == Catch::Approx(50.0f * kmh).epsilon(0.02));
+    CHECK(r.ebs_b == Catch::Approx(r.ebs_a).epsilon(0.001));
+    CHECK(r.e_a + r.e_b == Catch::Approx(r.energy));
+    CHECK(std::abs(r.dw_a) < 1e-4f);                           // square on: nobody turns
+}
+
+TEST_CASE("a saloon into a standing lorry: the lorry barely notices, the saloon crumples", "[crash]") {
+    Body a = saloon({ 0.0f, 2.4f }, { 0.0f, -1.0f }, 70.0f * kmh), b = lorry({ 0.0f, -3.3f }, { 0.0f, 1.0f }, 0.0f);
+    const Result r = solve(a, b, { 0.0f, 0.0f }, { 0.0f, -1.0f });
+    REQUIRE(r.hit);
+    apply(a, b, r);
+    CHECK(glm::length(b.vel) < 0.17f * 70.0f * kmh);           // the lorry rolls on at a sixth of the speed
+    CHECK(glm::length(b.vel) > 0.10f * 70.0f * kmh);
+    CHECK(glm::length(r.dv_a) > 5.0f * glm::length(r.dv_b));   // the saloon's change of speed is six times the lorry's
+    CHECK(r.ebs_a > 55.0f * kmh);                              // as into a wall at about 60
+    CHECK(r.ebs_a < 68.0f * kmh);
+    CHECK(r.ebs_b < 12.0f * kmh);                              // the lorry: a bump
+    CHECK(r.e_a > 6.0f * r.e_b);
+    // the same crash told from the lorry's side is the same crash
+    Body a2 = saloon({ 0.0f, 2.4f }, { 0.0f, -1.0f }, 70.0f * kmh), b2 = lorry({ 0.0f, -3.3f }, { 0.0f, 1.0f }, 0.0f);
+    const Result q = solve(b2, a2, { 0.0f, 0.0f }, { 0.0f, 1.0f });
+    CHECK(q.ebs_b == Catch::Approx(r.ebs_a).epsilon(0.001));
+    CHECK(q.ebs_a == Catch::Approx(r.ebs_b).epsilon(0.001));
+    CHECK(glm::length(q.dv_b - r.dv_a) < 1e-3f);
+}
+
+TEST_CASE("a rear-end shunt shoves the struck car forward; nose and boot share the dent", "[crash]") {
+    // both face north; a at 60 km/h runs into b standing ahead of it
+    Body a = saloon({ 0.0f, 2.4f }, { 0.0f, -1.0f }, 60.0f * kmh), b = saloon({ 0.0f, -2.4f }, { 0.0f, -1.0f }, 0.0f);
+    const Result r = solve(a, b, { 0.0f, 0.0f }, { 0.0f, -1.0f });
+    REQUIRE(r.hit);
+    CHECK(r.kind == RearEnd);
+    CHECK(r.zone_a == Nose);
+    CHECK(r.zone_b == Tail);
+    apply(a, b, r);
+    CHECK(glm::dot(b.vel, b.fwd) == Catch::Approx(0.54f * 60.0f * kmh).epsilon(0.03));     // half the speed and a little: (1 + e) / 2
+    CHECK(glm::dot(a.vel, a.fwd) == Catch::Approx(0.46f * 60.0f * kmh).epsilon(0.03));
+    CHECK(glm::dot(a.vel, a.fwd) < glm::dot(b.vel, b.fwd));                                // they part
+    // a parked car struck at 60 is NOT a wall at 60: half the energy stays as motion; each as a wall at about 30
+    CHECK(r.ebs_a > 26.0f * kmh);
+    CHECK(r.ebs_a < 34.0f * kmh);
+    CHECK(r.ebs_a > r.ebs_b);                                  // the nose is the softer: the striker's front gives more than the boot
+    CHECK(r.ebs_b > 0.8f * r.ebs_a);
+}
+
+TEST_CASE("a T-bone caves the door in, and off the middle it spins the struck car", "[crash]") {
+    // b faces north across a's way; a comes from the west (+x) at 50 km/h into b's left door, a metre behind b's middle
+    Body a = saloon({ -0.93f - 2.4f, 1.0f }, { 1.0f, 0.0f }, 50.0f * kmh), b = saloon({ 0.0f, 0.0f }, { 0.0f, -1.0f }, 0.0f);
+    const glm::vec2 p(-0.93f, 1.0f);
+    const Result r = solve(a, b, p, { 1.0f, 0.0f });
+    REQUIRE(r.hit);
+    CHECK(r.kind == TBone);
+    CHECK(r.zone_a == Nose);
+    CHECK(r.zone_b == Side);
+    const glm::vec2 p0 = momentum(a, b); const float l0 = ang_momentum(a, b);
+    apply(a, b, r);
+    CHECK(glm::length(momentum(a, b) - p0) < 1.0f);
+    CHECK(ang_momentum(a, b) == Catch::Approx(l0).margin(std::abs(l0) * 1e-3f + 5.0f));
+    CHECK(b.vel.x > 3.0f);                                     // pushed sideways
+    CHECK(std::abs(b.w) > 0.8f);                               // and spun: struck behind its middle
+    // the door is twice as stiff as the nose that strikes it: the striker's nose takes the larger share of the energy
+    CHECK(r.e_a > 1.8f * r.e_b);
+    // struck at the middle it does not spin
+    Body a2 = saloon({ -0.93f - 2.4f, 0.0f }, { 1.0f, 0.0f }, 50.0f * kmh), b2 = saloon({ 0.0f, 0.0f }, { 0.0f, -1.0f }, 0.0f);
+    const Result m = solve(a2, b2, { -0.93f, 0.0f }, { 1.0f, 0.0f });
+    CHECK(std::abs(m.dw_b) < 0.02f);
+    CHECK(glm::length(m.dv_b) > glm::length(r.dv_b));          // ... and takes more speed instead
+}
+
+TEST_CASE("a glancing blow: friction drags, the dent is shallow, the kind is a side-swipe", "[crash]") {
+    // side by side, both north; a at 90 km/h drifts into b (70 km/h) at 1.5 m/s
+    Body a = saloon({ -1.86f, 0.0f }, { 0.0f, -1.0f }, 90.0f * kmh), b = saloon({ 0.0f, 0.0f }, { 0.0f, -1.0f }, 70.0f * kmh);
+    a.vel.x = 1.5f;
+    const Result r = solve(a, b, { -0.93f, 0.0f }, { 1.0f, 0.0f });
+    REQUIRE(r.hit);
+    CHECK(r.kind == SideSwipe);
+    CHECK(r.closing == Catch::Approx(1.5f));
+    CHECK(std::abs(r.slide) == Catch::Approx(20.0f * kmh).epsilon(0.01));
+    CHECK(std::abs(r.jt) <= kFriction * r.jn * 1.0001f);       // Coulomb: no more than the normal force gives
+    CHECK(std::abs(r.jt) > 0.9f * kFriction * r.jn);           // sliding all the way through
+    Body a1 = a, b1 = b; apply(a1, b1, r);
+    CHECK(glm::dot(a1.vel, a.fwd) < glm::dot(a.vel, a.fwd));   // the faster one is held back
+    CHECK(glm::dot(b1.vel, b.fwd) > glm::dot(b.vel, b.fwd));   // the slower one dragged along
+    CHECK(r.ebs_a < 12.0f * kmh);                              // shallow
+    CHECK(r.energy > 0.0f);
+    // without friction the same blow loses less
+    const Result nf = solve(a, b, { -0.93f, 0.0f }, { 1.0f, 0.0f }, kRestitution, 0.0f);
+    CHECK(nf.energy < r.energy);
+    CHECK(nf.jt == 0.0f);
+}
+
+TEST_CASE("energy never grows, momentum is kept, parting cars are left alone", "[crash]") {
+    uint32_t s = 12345u;
+    auto rnd = [&]() { s = s * 1664525u + 1013904223u; return float(s >> 8) / 16777216.0f; };
+    for (int i = 0; i < 400; ++i) {
+        Body a = saloon({ rnd() * 4.0f - 2.0f, rnd() * 4.0f - 2.0f }, { rnd() - 0.5f, rnd() - 0.5f + 0.01f }, rnd() * 40.0f);
+        Body b = (i & 1) ? lorry({ rnd() * 4.0f - 2.0f, rnd() * 4.0f - 2.0f }, { rnd() - 0.5f, rnd() - 0.5f + 0.01f }, rnd() * 25.0f)
+                         : saloon({ rnd() * 4.0f - 2.0f, rnd() * 4.0f - 2.0f }, { rnd() - 0.5f, rnd() - 0.5f + 0.01f }, rnd() * 40.0f);
+        a.w = rnd() * 2.0f - 1.0f; b.w = rnd() * 2.0f - 1.0f;
+        const glm::vec2 p = 0.5f * (a.pos + b.pos);
+        glm::vec2 n = b.pos - a.pos; if (glm::length(n) < 0.05f) n = { 1.0f, 0.0f };
+        const Result r = solve(a, b, p, n);
+        const float e0 = kinetic(a) + kinetic(b);
+        const glm::vec2 p0 = momentum(a, b);
+        if (!r.hit) { CHECK(r.jn == 0.0f); CHECK(r.energy == 0.0f); continue; }
+        apply(a, b, r);
+        CHECK(kinetic(a) + kinetic(b) <= e0 * 1.0001f + 1.0f);
+        CHECK(glm::length(momentum(a, b) - p0) < 0.001f * glm::length(p0) + 2.0f);
+        CHECK(r.e_a >= 0.0f); CHECK(r.e_b >= 0.0f);
+        // after the blow the points do not close any more than a bounce of kRestitution
+        const float after = glm::dot(point_vel(a, p) - point_vel(b, p), glm::normalize(n));
+        CHECK(after <= 1e-2f);
+    }
+}
+
+TEST_CASE("where two outlines touch, and no tunnelling at 250 km/h", "[crash]") {
+    Box a; a.c = { 0.0f, 10.0f }; a.hx = 0.93f; a.hz = 2.4f;
+    Box b; b.c = { 0.0f, 0.0f }; b.ax = { 0.0f, 1.0f }; b.az = { -1.0f, 0.0f }; b.hx = 0.93f; b.hz = 2.4f;      // across a's way
+    glm::vec2 n;
+    CHECK(gap(a, b, n) == Catch::Approx(10.0f - 2.4f - 0.93f));
+    CHECK(n.y < -0.99f);                                       // from a toward b
+    // a at 250 km/h toward b, a step of 1/20 s: 3.5 m of travel - further than b is wide. Found, in the step it happens.
+    const glm::vec2 va(0.0f, -250.0f * kmh);
+    float t = 0.0f, dt = 0.05f; int steps = 0; float toi = -1.0f;
+    Box am = a;
+    while (steps < 40 && (toi = time_of_impact(am, va, b, { 0.0f, 0.0f }, dt)) < 0.0f) { am.c += va * dt; t += dt; ++steps; }
+    REQUIRE(toi >= 0.0f);
+    am.c += va * (dt * toi);
+    CHECK(gap(am, b, n) < 0.03f);                              // at the moment found they touch
+    CHECK(gap(am, b, n) > -0.25f);                             // ... and are not through each other
+    CHECK(am.c.y > 0.93f + 2.4f - 0.3f);
+    // a thin miss beside it is a miss
+    Box c = a; c.c.x = 0.93f + 2.4f + 0.2f;
+    bool any = false;
+    for (int i = 0; i < 40; ++i) { if (time_of_impact(c, va, b, { 0.0f, 0.0f }, dt) >= 0.0f) any = true; c.c += va * dt; }
+    CHECK_FALSE(any);
+    // the contact of a nose in a door: on the door's face, at the nose
+    Box nose = a; nose.c = { 1.0f, 0.93f + 2.4f - 0.05f };
+    const glm::vec2 q = contact(nose, b);
+    CHECK(q.y == Catch::Approx(0.93f).margin(0.08f));
+    CHECK(std::abs(q.x - 1.0f) < 1.0f);
+}

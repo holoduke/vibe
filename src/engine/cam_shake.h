@@ -7,7 +7,7 @@
 // car lost in the blow), it runs out in a straight line (kDecay a second: a full blow is over in
 // 0.65 s, a light one in a fifth of that) and the shake is its SQUARE - so a light blow is a
 // twitch and only a hard one throws the view about. What moves:
-//   - the view TURNS (pitch, yaw, roll: at most 1.5 / 1.1 / 1.9 degrees at full trauma and full
+//   - the view TURNS (pitch, yaw, roll: at most 2.6 / 1.9 / 3.0 degrees at full trauma and full
 //     setting) by smooth noise - a sum of sines of unrelated rates per axis, read at the time since
 //     the blow: the same blow shakes the same way at any frame rate, nothing jumps between frames;
 //   - it is PUSHED the way the blow went (the car stops, the view goes on): a short lunge of at
@@ -25,8 +25,8 @@
 namespace vibe::cam_shake {
 
 constexpr float kDecay = 1.55f;            // trauma lost a second
-constexpr float kPitchDeg = 1.5f, kYawDeg = 1.1f, kRollDeg = 1.9f;
-constexpr float kMaxTurnDeg = 2.0f;        // no axis ever turns further, whatever the setting
+constexpr float kPitchDeg = 2.6f, kYawDeg = 1.9f, kRollDeg = 3.0f;      // (2026-12-03, measured in the game at the default setting: with 1.5 / 1.1 / 1.9 a wall at 60 km/h turned the view by half a degree - four pixels)
+constexpr float kMaxTurnDeg = 3.5f;        // no axis ever turns further, whatever the setting
 constexpr float kLunge = 0.07f, kLungeSeat = 0.11f;      // metres at full trauma
 constexpr float kFovKickDeg = 3.5f;
 
@@ -40,9 +40,9 @@ struct State {
 };
 
 // How much trauma a blow is. `dv`: the speed lost in it, m/s (a car's crash); 1.5 m/s - a nudge -
-// is nothing, 5 m/s (18 km/h into a wall) a quarter, 16 m/s (58 km/h) and more everything.
+// is nothing, 5 m/s (18 km/h into a wall) a quarter, 12 m/s (43 km/h) and more everything (2026-12-03: it was 16 - a head-on that cost the car 11 m/s turned the view by 0.4 degrees).
 inline float trauma_of(float dv) {
-    const float x = std::clamp((dv - 1.5f) / 14.5f, 0.0f, 1.0f);
+    const float x = std::clamp((dv - 1.5f) / 10.5f, 0.0f, 1.0f);
     return x * (0.35f + 0.65f * x) + (dv > 1.5f ? 0.08f : 0.0f) * (1.0f - x);
 }
 // A hard landing: the fall's speed taken up, m/s (2.5: off a kerb - nothing; 9 and more: 0.6).

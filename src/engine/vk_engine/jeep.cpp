@@ -44,6 +44,7 @@
 #include "engine/vk_engine/state/regions.h"      // (region_ground_rev: the driven car's ground patch)
 #include "engine/car_damage.h"
 #include "npc/car_kinds.h"
+#include "engine/car_crash.h"
 #include "npc/car_handling.h"
 #include "npc/car_ride.h"
 #include "npc/medic.h"
@@ -4316,6 +4317,7 @@ void VulkanEngine::cars_collide(float dt) {
     CarTrafficState& X = *cars_x_;
     static const bool off = std::getenv("VIBE_NO_CAR_COLLIDE") != nullptr;
     static const bool lg = std::getenv("VIBE_LOG_CARS") != nullptr;
+    static const bool crash_log = std::getenv("VIBE_TEST_CRASH") != nullptr;      // (the staged crashes say what happened)
     JeepState& me = *jeep_;
     const bool home = globe::current().home;
     const bool sim = me.spawned && me.posed && home;
@@ -4376,6 +4378,41 @@ void VulkanEngine::cars_collide(float dt) {
             p.y = surface(p.x, p.z);
             jeep_park(*t, p, std::atan2(-f.x, -f.z) + 0.6f);
             log::infof("[cars] test: %s stood %.0f m ahead of the simulated car, at (%.1f, %.1f, %.1f)", t->dir.c_str(), double(ahead), p.x, p.y, p.z);
+        }
+    }
+
+    // VIBE_TEST_CRASH=<frame>,<kind>,<km/h>: at that frame the simulated car is thrown at the nearest car of the
+    // traffic that drives (4 m/s and more, within 400 m), to meet it a second later - kind 0 head-on, 1 into its
+    // left side (a T-bone), 2 from behind (a rear-end shunt) - at that speed. Every blow is logged ([cars]).
+    // With VIBE_NPC_NO_OBSTACLES=1 the traffic does not see it coming. (Into a standing car: VIBE_TEST_CAR_SLAM.)
+    if (static const char* tk = std::getenv("VIBE_TEST_CRASH"); tk && sim) {
+        static int at = 0, kind = 0; static float kmh = 60.0f; static bool read = false, done = false;
+        if (!read) { read = true; std::sscanf(tk, "%d,%d,%f", &at, &kind, &kmh); }
+        if (!done && int(frame_number_) >= at) {
+            const NpcCar* best = nullptr; float bd = 400.0f;
+            const glm::vec3 mp(me.st.body[3]);
+            for (const NpcCar& nc : npc_cars_) {
+                if (nc.agent < 0 || !nc.car->posed || size_t(nc.agent) >= npc_views_.size()) continue;
+                const npc::View& v = npc_views_[size_t(nc.agent)];
+                if (v.speed < 4.0f) continue;
+                if (const float d = glm::distance(v.pos, mp); d < bd) { bd = d; best = &nc; }
+            }
+            if (best) {
+                done = true;
+                const npc::View& v = npc_views_[size_t(best->agent)];
+                const glm::vec3 nf(std::sin(v.yaw), 0.0f, -std::cos(v.yaw)), right(-nf.z, 0.0f, nf.x);
+                const float sp = kmh / 3.6f, T1 = kind == 1 ? 0.35f : 1.0f;      // (from the side: a short run - the verge may be a bank or a rail)
+                glm::vec3 dir, p;
+                if (kind == 0) { dir = -nf; p = v.pos + nf * ((sp + v.speed) * T1 + 5.0f); }
+                else if (kind == 2) { dir = nf; p = v.pos - nf * (std::max(sp - v.speed, 3.0f) * T1 + 5.0f); }
+                else { dir = right; p = v.pos + nf * (v.speed * T1) - right * (sp * T1 + 3.4f); }
+                p.y = surface(p.x, p.z) + 0.30f;       // (set down from a hand above: on a slope the nose must not start in the road)
+                physics_->vehicle_teleport(p, std::atan2(-dir.x, -dir.z), 0.0f);
+                dir = glm::normalize(glm::vec3(dir.x, (surface(p.x + dir.x * 5.0f, p.z + dir.z * 5.0f) - surface(p.x, p.z)) / 5.0f, dir.z));      // (along the road as it climbs: thrown level at speed, the nose went into the rise)
+                physics_->vehicle_impulse(dir * (me.tune.mass * sp), p + glm::vec3(0.0f, me.tune.com_height, 0.0f));
+                log::infof("[cars] test: frame %d, the simulated car (%s, %.0f kg) thrown at %.0f km/h at NPC car %d (%s, %.0f kg, %.0f km/h, %.0f m off): %s", int(frame_number_), me.dir.c_str(), double(me.tune.mass), double(kmh),
+                           best->agent, best->car->dir.c_str(), double(best->car->tune.mass), double(v.speed * 3.6f), double(bd), kind == 0 ? "head-on" : kind == 2 ? "from behind" : "into its left side");
+            } else if (frame_number_ % 120 == 0) log::infof("[cars] test: no car of the traffic drives within 400 m yet");
         }
     }
 
@@ -4478,12 +4515,17 @@ void VulkanEngine::cars_collide(float dt) {
             if (a == b) continue;
             Car& T = cars[b];
             const bool t_npc = T.agent >= 0;
-            if (t_npc ? !a_mine : !T.target) continue;             // (an NPC car is pushed by this machine's own car only)
+            const bool t_mine = T.J == jeep_ && sim;
+            // (2026-12-03: two cars of the traffic strike each other too - the host's to say, each pair once -, and a
+            //  traffic car that runs into the simulated one dents both; else as before: an NPC car is struck by this
+            //  machine's own car, a standing players' car by whatever moves)
+            if (t_npc && A.agent >= 0) { if (T.mover && b < a) continue; }
+            else if (t_mine) { if (A.agent < 0) continue; }
+            else if (t_npc ? !a_mine : !T.target) continue;
             if (glm::distance(A.box.c, T.box.c) > 9.0f || std::abs(A.J->st.body[3].y - T.J->st.body[3].y) > 2.5f) continue;
             glm::vec2 n(0.0f);
             const float gap = box_gap(A.box, T.box, n);
-            const float closing = glm::dot(A.v - T.v, n);
-            if (gap > 0.14f + std::max(closing, 0.0f) * dt * 2.0f) continue;
+            if (gap > 0.14f + glm::length(A.v - T.v) * dt * 2.0f) continue;      // (out of reach this step and the next; the sweep below says whether they meet)
             // (nobody's car: the machine whose car struck it takes it over)
             const bool a_ours = a_mine || A.agent >= 0 || A.J->net_mine;
             if (!t_npc && !T.J->net_mine && !a_ours) continue;
@@ -4492,55 +4534,85 @@ void VulkanEngine::cars_collide(float dt) {
                 T.J->net_mine = true; T.J->net_owner = 0; T.J->net_driven = false; T.J->net_send = 0.0f;
                 S.claim = 1.5f;
             };
-            if (closing > 0.6f) {
-                if (t_npc ? X.npc_cool[size_t(T.agent) % size_t(npc::kMaxAgents)] > 0.0f : X.shove[T.J].cool > 0.0f) continue;
-                const glm::vec2 dv = n * (closing * A.mass / (A.mass + T.mass) * 1.05f);
-                // (where it is struck: the point of its outline nearest the striker - off its middle, it turns)
-                const glm::vec2 rel = A.box.c - T.box.c;
-                const glm::vec2 hit = T.box.ax * std::clamp(glm::dot(rel, T.box.ax), -T.box.hx, T.box.hx) + T.box.az * std::clamp(glm::dot(rel, T.box.az), -T.box.hz, T.box.hz);
-                const float spin = std::clamp((hit.y * dv.x - hit.x * dv.y) / 2.4f, -2.0f, 2.0f);      // about +y
-                if (t_npc) {
-                    X.npc_cool[size_t(T.agent) % size_t(npc::kMaxAgents)] = 0.3f;
-                    // (the NPC engine's yaw turns the other way round)
-                    if (authority) { if (npc_) npc_->push_car(T.agent, glm::vec3(dv.x, 0.0f, dv.y), -spin); }
+            // ONE BLOW FOR BOTH (2026-12-03; engine/car_crash.h, tests [crash]): the impulse from the speed the
+            // two points of contact close at, the masses and the inertias, friction along the surfaces; the
+            // energy gone split by how stiff each car is where it was struck; each car's share as a speed into
+            // a wall - which is what its crumple field takes. Swept over two steps (no tunnelling).
+            car_crash::Box ba, bt;
+            ba.c = A.box.c; ba.ax = A.box.ax; ba.az = A.box.az; ba.hx = A.box.hx; ba.hz = A.box.hz;
+            bt.c = T.box.c; bt.ax = T.box.ax; bt.az = T.box.az; bt.hx = T.box.hx; bt.hz = T.box.hz;
+            if (gap > 0.14f && car_crash::time_of_impact(ba, A.v, bt, T.v, dt * 2.0f, 0.14f) < 0.0f) continue;
+            auto body_of = [&](const Car& k) {
+                car_crash::Body b;
+                b.mass = k.mass; b.pos = k.box.c; b.vel = k.v; b.fwd = -k.box.az; b.half_w = k.box.hx; b.half_l = k.box.hz;
+                if (k.J == jeep_ && sim) b.w = k.J->st.angular_velocity.y;
+                else if (const auto it = X.shove.find(k.J); it != X.shove.end()) b.w = it->second.w;
+                if (cdmg_) if (auto* c = cdmg_->car(*k.J, false); c && c->model) b.toughness = c->model->toughness;
+                return b;
+            };
+            const glm::vec2 hit_p = car_crash::contact(ba, bt);
+            const car_crash::Result R = car_crash::solve(body_of(A), body_of(T), hit_p, n);
+            // (two of the traffic: only a real blow - they brush past each other at junctions and in the bays, and that is
+            //  the NPC engine's business, not a crash)
+            const bool npc_pair = t_npc && A.agent >= 0;
+            const bool scrape = !npc_pair && !(R.hit && R.closing > 0.6f) && gap < 0.06f && std::abs(R.slide) > 2.5f;
+            if ((R.hit && R.closing > (npc_pair ? 2.5f : 0.6f)) || scrape) {
+                const size_t ta = t_npc ? size_t(T.agent) % size_t(npc::kMaxAgents) : 0, aa = A.agent >= 0 ? size_t(A.agent) % size_t(npc::kMaxAgents) : 0;
+                if (t_npc ? X.npc_cool[ta] > 0.0f : (t_mine ? (A.agent >= 0 && X.npc_cool[aa] > 0.0f) : X.shove[T.J].cool > 0.0f)) continue;
+                const float cool = scrape ? 0.12f : 0.3f;
+                const glm::vec2 dv = scrape ? glm::vec2(0.0f) : R.dv_b, dva = scrape ? glm::vec2(0.0f) : R.dv_a;
+                const float spin = scrape ? 0.0f : std::clamp(R.dw_b, -2.5f, 2.5f), spin_a = scrape ? 0.0f : std::clamp(R.dw_a, -2.5f, 2.5f);
+                // (an NPC car's blow goes to the NPC engine - whose yaw turns the other way round -: by the host
+                //  directly, by a client as Event::NpcCarPush)
+                auto push_npc = [&](int agent, glm::vec2 d, float w) {
+                    if (authority) { if (npc_) npc_->push_car(agent, glm::vec3(d.x, 0.0f, d.y), -w); }
                     else if (net_) {
                         net::Event e{};
-                        e.kind = net::Event::NpcCarPush; e.from = net_->id(); e.to = uint32_t(T.agent);
-                        e.a[0] = dv.x; e.a[2] = dv.y; e.b[0] = -spin;
+                        e.kind = net::Event::NpcCarPush; e.from = net_->id(); e.to = uint32_t(agent);
+                        e.a[0] = d.x; e.a[2] = d.y; e.b[0] = -w;
                         net_->send_event(e);
                     }
-                } else {
+                };
+                if (t_npc) { X.npc_cool[ta] = cool; if (!scrape) push_npc(T.agent, dv, spin); }
+                else if (!t_mine) {
                     CarTrafficState::Shove& S = X.shove[T.J];
                     take_over(S);
-                    S.v += dv; S.w = std::clamp(S.w + spin, -2.5f, 2.5f); S.cool = 0.25f;
+                    S.v += dv; S.w = std::clamp(S.w + spin, -2.5f, 2.5f); S.cool = cool - 0.05f;
                     T.v = S.v;
                 }
+                // (the striker: an NPC car slows and turns by its own share - it was not touched before; a car that
+                //  slides after a blow likewise. The simulated car: below, at the place it struck)
+                if (A.agent >= 0) { X.npc_cool[aa] = cool; if (!scrape) push_npc(A.agent, dva, spin_a); }
+                else if (!a_mine && !scrape) if (const auto it = X.shove.find(A.J); it != X.shove.end()) { it->second.v += dva; it->second.w = std::clamp(it->second.w + spin_a, -2.5f, 2.5f); }
                 ++X.strikes;
-                // (THE DAMAGE of the blow, car_damage.cpp: both cars, at the point struck, by this closing
-                //  speed - the physics' own contact sees only what is left of it after the push above.
-                //  The striker if it is this machine's; NPC cars are not damaged)
-                // (2026-12-03, the crumple field: NPC cars are dented too - car_npc_impact tells the other machines the
-                //  blow - and each car by what the OTHER's mass makes of the speed: car_deform.h shared_closing)
+                // (THE DAMAGE, car_damage.cpp: both cars at the point of contact, each by ITS share of the energy as
+                //  a speed into a wall; a side-swipe hands on the sliding speed - a long shallow scrape as the
+                //  point moves along the flank. NPC cars: car_npc_impact tells the other machines the blow.)
+                const glm::vec3 p3(hit_p.x, 0.5f * (A.J->st.body[3].y + T.J->st.body[3].y) + 0.6f, hit_p.y), n3(n.x, 0.0f, n.y);
+                const float slide = (scrape || R.kind == car_crash::SideSwipe) ? std::abs(R.slide) : 0.0f;
                 if (cdmg_) {
-                    const glm::vec3 p3(T.box.c.x + hit.x, T.J->st.body[3].y + 0.6f, T.box.c.y + hit.y), n3(n.x, 0.0f, n.y);
-                    const float closing_t = car_deform::shared_closing(T.mass, A.mass, closing), closing_a = car_deform::shared_closing(A.mass, T.mass, closing);
                     cdmg_->struck_t = 0.3f;      // (this blow is dealt here: car_damage_tick does not deal the driven car's loss of speed again)
-                    if (t_npc) car_npc_impact(T.agent, p3, -n3, closing_t, true);
-                    else if (cdmg_->hit(*T.J, p3, -n3, closing_t, 0.0f, "was struck")) if (auto* tc = cdmg_->car(*T.J, false)) tc->placed_dirty = true;
-                    // (the striker at the point of its own outline nearest the other)
-                    const glm::vec2 ra = T.box.c - A.box.c;
-                    const glm::vec2 ha = A.box.ax * std::clamp(glm::dot(ra, A.box.ax), -A.box.hx, A.box.hx) + A.box.az * std::clamp(glm::dot(ra, A.box.az), -A.box.hz, A.box.hz);
-                    const glm::vec3 pa(A.box.c.x + ha.x, A.J->st.body[3].y + 0.6f, A.box.c.y + ha.y);
-                    if (a_ours && A.agent < 0) cdmg_->hit(*A.J, pa, n3, closing_a, 0.0f, "struck a car");
-                    else if (A.agent >= 0) car_npc_impact(A.agent, pa, n3, closing_a, true);      // (an NPC car that ran into a standing one: the host's to say)
-                    // (the striker, simulated here as a cage, gives up what the struck car took - at the place it
-                    //  struck, so its cage is crushed there and dents by itself; the struck car is moved away by
-                    //  this blow at once, and the physics' own contact then only saw what was left of it)
-                    if (a_mine && physics_->vehicle_is_cage()) physics_->vehicle_local_impulse(-n3 * (T.mass * glm::length(dv)), pa, 1.4f);
+                    if (t_npc) { if (R.ebs_b >= 1.0f) car_npc_impact(T.agent, p3, -n3, R.ebs_b, true); else if (slide > 0.0f) cdmg_->hit(*T.J, p3, -n3, 0.0f, slide, "was scraped"); }
+                    else if (t_mine || T.J->net_mine) { if (cdmg_->hit(*T.J, p3, -n3, R.ebs_b, slide, "was struck")) if (auto* tc = cdmg_->car(*T.J, false)) tc->placed_dirty = true; }
+                    if (A.agent >= 0) { if (R.ebs_a >= 1.0f) car_npc_impact(A.agent, p3, n3, R.ebs_a, true); else if (slide > 0.0f) cdmg_->hit(*A.J, p3, n3, 0.0f, slide, "scraped a car"); }
+                    else if (a_ours) cdmg_->hit(*A.J, p3, n3, R.ebs_a, slide, "struck a car");
                 }
-                if (lg) log::infof("[cars] %s%s struck %s%s at %.1f m/s (gap %.2f m): it goes off at %.1f m/s, turning %.2f rad/s", A.J->dir.c_str(), a_mine ? " (simulated here)" : A.agent >= 0 ? " (NPC)" : "",
-                                   T.J->dir.c_str(), t_npc ? " (NPC)" : "", double(closing), double(gap), double(glm::length(dv)), double(spin));
-            } else if (a_mine && !t_npc && gap < 0.10f && me.driving && me.throttle_in > 0.2f) {
+                // (the simulated car gives up its share where it struck - the struck car is moved away by this blow
+                //  at once, and the physics' own contact then only sees what is left of it)
+                if (a_mine && !scrape) {
+                    const glm::vec3 imp = -(n3 * R.jn + glm::vec3(R.tangent.x, 0.0f, R.tangent.y) * R.jt);
+                    if (physics_->vehicle_is_cage()) physics_->vehicle_local_impulse(imp, p3, 1.4f);
+                    else physics_->vehicle_impulse(imp * 0.6f, glm::vec3(p3.x, A.J->st.body[3].y + A.J->tune.com_height, p3.z));      // (the rigid car: its contact with the body takes the rest)
+                }
+                // (a real crash: hazard lights on both, and the security centre is told - npc/security.h)
+                const float worst = std::max(R.ebs_a, R.ebs_b);
+                if (!scrape && worst > 3.0f) { car_lamps_hazard(*A.J, 12.0f); car_lamps_hazard(*T.J, 12.0f); }
+                if (!scrape && worst > 5.0f && authority) security_report(3 /* CarWreck */, p3, std::clamp(worst / 16.0f, 0.2f, 1.0f), 6.0f);
+                if (lg || crash_log) log::infof("[cars] %s%s struck %s%s: %s, closing %.1f m/s, sliding %.1f (gap %.2f m); impulse %.0f + %.0f N s; it goes off at %.1f m/s turning %.2f rad/s, the striker loses %.1f m/s; %.0f kJ gone: as into a wall at %.0f km/h and %.0f km/h",
+                                   A.J->dir.c_str(), a_mine ? " (simulated here)" : A.agent >= 0 ? " (NPC)" : "", T.J->dir.c_str(), t_npc ? " (NPC)" : t_mine ? " (simulated here)" : "", scrape ? "a scrape" : car_crash::kind_name(R.kind),
+                                   double(R.closing), double(R.slide), double(gap), double(R.jn), double(R.jt), double(glm::length(dv)), double(spin), double(glm::length(dva)), double(R.energy * 0.001f), double(R.ebs_a * 3.6f), double(R.ebs_b * 3.6f));
+            }
+            else if (a_mine && !t_npc && gap < 0.10f && me.driving && me.throttle_in > 0.2f) {
                 // (leaning on it under power: it gives way slowly)
                 glm::vec3 f = -glm::vec3(me.st.body[2]);
                 if (me.st.gear < 0) f = -f;

@@ -88,9 +88,9 @@ TEST_CASE("the shake is smooth and the same at any frame rate", "[shake]") {
     const Run a = play(1.0f, F, 1.0f, false, 30.0f), b = play(1.0f, F, 1.0f, false, 240.0f);
     CHECK(a.most_turn == Catch::Approx(b.most_turn).margin(0.35f));
     CHECK(a.most_push == Catch::Approx(b.most_push).margin(0.012f));
-    CHECK(b.most_step < 0.18f);                                   // at 240 a second no frame turns the view by more than a sixth of a degree
+    CHECK(b.most_step < 0.30f);                                   // at 240 a second no frame turns the view by more than a third of a degree
     const Run c = play(1.0f, F, 1.0f, false, 60.0f);
-    CHECK(c.most_step < 0.55f);
+    CHECK(c.most_step < 0.95f);
 }
 
 TEST_CASE("the view is thrown the way the blow went; in the seat further and for longer", "[shake]") {
