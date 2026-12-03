@@ -19,7 +19,7 @@
 //                      shell within 75 m, its bins / mailbox / patio within 110 m, its rooms within 28 m of its walls;
 //                      plain walls with window quads to 380 m; a box under its roof beyond. Beyond 520 m
 //                      of the quarter all of it is ONE far model (the far boxes merged by colour, and the
-//                      streets' two sheets) - ten parts for the whole place. What is not drawn is not in
+//                      streets' two sheets) - thirty parts, 1 390 triangles for the whole place. What is not drawn is not in
 //                      the ray-tracing structure either.
 //   resi_parts / resi_colliders / resi_lamps_near / resi_room_lights    drawn and traced; a walker's and a
 //                      car's boxes; the street lamps and porch lamps at night; the rooms' ceiling lamps
@@ -256,7 +256,7 @@ bool r_scheme(const std::string& mat, int s, glm::vec3& tint, int& tex) {
     return true;
 }
 const glm::vec3 kWindowGlow(1.55f, 1.05f, 0.52f);
-const glm::vec3 kRoomGlow(0.42f, 0.30f, 0.15f);       // (a house's walls and ceilings at night, seen through its glass)
+const glm::vec3 kRoomGlow(0.95f, 0.66f, 0.32f);       // (a house's walls and ceilings at night, seen through its glass)
 
 void r_bounds(game::LevelMesh& m) {
     m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
