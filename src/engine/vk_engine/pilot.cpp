@@ -419,7 +419,7 @@ void VulkanEngine::pilot_audio_tick(float dt) {
         if (f.dead || f.destroying) continue;
         JetHeard& J = g_heard[f.id];
         J.live = true; J.own = f.id == pilot_id_; J.now = f.pos; J.syn_gain = J.syn_out = 0.0f;
-        J.runs = !f.flyable || f.pilot != 0;
+        J.runs = (!f.flyable && (f.taxi < 0 || f.taxi_engine)) || f.pilot != 0;      // (a parked aircraft of npc/taxi.h: silent until it starts up)
         J.thr = std::clamp(std::max(f.thr, f.fc.throttle), 0.0f, 1.0f);
         const glm::vec3 vel = f.flyable ? f.fm.vel : f.fwd * f.speed;
         J.track.push(g_heard_clock, f.pos, vel);
@@ -450,7 +450,7 @@ void VulkanEngine::pilot_audio_tick(float dt) {
     uint32_t ai[3] = { 0, 0, 0 }; float ai_d[3] = { 3000.0f, 3000.0f, 3000.0f };
     if (!recorded)
         for (const auto& f : spacejet_->flights) {
-            if (f.flyable || f.dead || f.destroying || f.hidden) continue;
+            if (f.flyable || f.dead || f.destroying || f.hidden || (f.taxi >= 0 && !f.taxi_engine)) continue;
             // (one that is mostly the recordings' roar - high up, far off - counts as further: the engine's voices go to the low and close)
             float d = glm::distance(f.pos, eye) * (g_jet_voices.count(f.id) ? 0.85f : 1.0f) * (1.0f + 3.0f * std::max(g_heard[f.id].share, 0.0f));
             uint32_t id = f.id;
@@ -460,7 +460,7 @@ void VulkanEngine::pilot_audio_tick(float dt) {
         if (f.dead || f.destroying) continue;
         const bool flown_by_game = !f.flyable;
         if (flown_by_game && f.id != ai[0] && f.id != ai[1] && f.id != ai[2]) continue;
-        const bool runs = flown_by_game || f.pilot != 0;
+        const bool runs = (flown_by_game && (f.taxi < 0 || f.taxi_engine)) || f.pilot != 0;
         auto it = g_jet_voices.find(f.id);
         if (it == g_jet_voices.end()) {
             if (!runs) continue;                        // (it stands, nobody in it: no engine runs)

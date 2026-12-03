@@ -1376,6 +1376,7 @@ void VulkanEngine::update_scene_ubo() {
         // (and an aircraft's landing light, when the player flies with its lights on: before the cars')
         if (pilot_landing_light(data.flash_pos, data.flash_dir, data.flash_col)) data.flash_vp = glm::mat4(0.0f);
         else if (jeep_headlights(data.flash_pos, data.flash_dir, data.flash_col)) data.flash_vp = glm::mat4(0.0f);
+        else if (taxi_spot_light(data.flash_pos, data.flash_dir, data.flash_col)) data.flash_vp = glm::mat4(0.0f);      // (an aircraft taxiing after dusk: taxi_world.cpp)
     }
     // Glow lights: anti-aircraft muzzle flashes and the tracer rounds
     // themselves light what they pass. Up to 8, the ones that matter most

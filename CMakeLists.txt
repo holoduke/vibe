@@ -297,6 +297,7 @@ add_library(vibe_core STATIC
     src/npc/vehicle_space.cpp
     src/npc/traffic_centre.cpp
     src/npc/security.cpp
+    src/npc/taxi.cpp
     src/engine/car_damage.cpp
     src/engine/car_deform.cpp
     src/engine/cage_car.cpp
@@ -471,6 +472,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/radiance_cache.cpp
     src/engine/vk_engine/craters.cpp
     src/engine/vk_engine/security_world.cpp
+    src/engine/vk_engine/taxi_world.cpp
     src/engine/vk_engine/blast_dirt.cpp
     src/engine/vk_engine/water_fx.cpp
     src/engine/vk_engine/environment.cpp

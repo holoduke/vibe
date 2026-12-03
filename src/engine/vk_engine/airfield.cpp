@@ -543,6 +543,8 @@ void VulkanEngine::airfield_poll() {
                 for (auto& m : mouth) { af_dress(m.mesh, m.name, glm::vec3(0.0f)); g.push_back(std::move(m)); }      // (the road's last stretch: world positions already)
                 // the vehicles and the aircraft's gear (tools/airfield/make_vehicles.py), in the same frame
                 for (auto& m : game::load_mesh_groups("assets/airfield/vehicles.mesh")) { af_dress(m.mesh, m.name, base); g.push_back(std::move(m)); }
+                // the taxi ways' paint: yellow centre lines, holding bars, stand numbers (tools/airfield/make_taxi.py; the ways themselves: taxi.net, npc/taxi.h)
+                for (auto& m : game::load_mesh_groups("assets/airfield/taxi_marks.mesh")) { af_dress(m.mesh, m.name, base); g.push_back(std::move(m)); }
                 // the two cargo trucks: the game's own truck model (assets/truck: body.mesh, wheel.mesh; its
                 // origin on the ground under the middle of the wheelbase, its front -z), on the forecourt,
                 // noses east, standing on the paving's top (engine/airfield.h kPaveTop)
@@ -747,7 +749,16 @@ const char* kPhase[] = { "lined up", "take-off roll", "climb-out", "inbound", "f
 // A new aircraft of the field's own: lined up on runway 09's threshold, waiting. Two at most;
 // none while another is on the runway or on final.
 void VulkanEngine::airfield_jets_tick(float dt) {
-    if (!spacejet_ || spacejet_->meshes.empty() || !game_.aircraft_enabled) return;
+    if (!spacejet_ || spacejet_->meshes.empty()) return;
+    if (!game_.aircraft_enabled) {
+        // (the aircraft that taxi - npc/taxi.h - are there with or without the game's 'Aircraft': their engines and wheels)
+        for (auto& fl : spacejet_->flights) if (!fl.dead && fl.taxi >= 0) airfield_jet_state(fl, dt);
+        if (airfield_) {
+            for (auto& p : airfield_->puffs) p.age += dt;
+            airfield_->puffs.erase(std::remove_if(airfield_->puffs.begin(), airfield_->puffs.end(), [](const AirfieldState::Puff& p) { return p.age > 2.4f; }), airfield_->puffs.end());
+        }
+        return;
+    }
     // (every aircraft's engine and wheels - the patrol's too, with or without the field: before, with
     //  VIBE_NO_AIRFIELD the patrol kept the default throttle and never lit its afterburner)
     for (auto& fl : spacejet_->flights) if (!fl.dead) airfield_jet_state(fl, dt);
@@ -814,12 +825,12 @@ void VulkanEngine::airfield_jets_tick(float dt) {
     int based = 0; bool runway_busy = false;
     for (const SpacejetFlight& f : spacejet_->flights) {
         if (f.dead || !f.home_base) continue;
-        if (!f.destroying) ++based;
+        if (!f.destroying && f.taxi < 0) ++based;      // (the aircraft that taxi are not the patrol's)
         if (f.mode == JetMode::Base && f.base_phase != 2 && f.base_phase != 3) runway_busy = true;
     }
     A.based = based;
     A.next_departure -= dt;
-    if (A.next_departure > 0.0f || based >= 2 || runway_busy) return;
+    if (A.next_departure > 0.0f || based >= 2 || runway_busy || taxi_runway_held()) return;
     A.next_departure = 70.0f + 50.0f * float((spacejet_->next_id * 2654435761u) >> 24) / 255.0f;
     SpacejetFlight f{};
     f.home_base = true;
@@ -878,6 +889,7 @@ void VulkanEngine::airfield_fly(SpacejetFlight& f, float dt) {
     // THE RUNWAY IS ONE AIRCRAFT'S AT A TIME: lined up, rolling, on final, rolling out, taxiing back
     // or turning round - `others(phases)`: is another of the field's aircraft in one of those?
     auto others = [&](std::initializer_list<int> ph) {
+        if (taxi_runway_held()) return true;      // (one of the aircraft that taxi has it: npc/taxi.h's token)
         for (const SpacejetFlight& o : spacejet_->flights) {
             if (&o == &f || o.dead || o.destroying || !o.home_base || o.mode != JetMode::Base) continue;
             for (int p : ph) if (o.base_phase == p) return true;
@@ -1133,6 +1145,8 @@ void VulkanEngine::airfield_jet_state(SpacejetFlight& f, float dt) {
         case 5: thr_t = 0.05f; break;
         default: thr_t = 0.14f; break;
         }
+    } else if (f.mode == JetMode::Taxi) {
+        thr_t = f.taxi_thr; ab_t = f.taxi_ab;      // (what npc/taxi.h's aircraft does: off on its stand, idle, taxi power, the take-off)
     } else if (f.mode == JetMode::Player) {
         // (a flyable aircraft: the throttle and the afterburner its pilot sets - parked: the engine at idle,
         //  shut down when nobody sits in it)
@@ -1147,7 +1161,7 @@ void VulkanEngine::airfield_jet_state(SpacejetFlight& f, float dt) {
     if (!(f.home_base || f.flyable) || !airfield_) return;
     const AirfieldState& A = *airfield_;
     const float S = (spacejet_ ? spacejet_->base_scale : 0.4f) * f.scale;
-    const bool ground = f.flyable ? f.fm.on_ground
+    const bool ground = f.mode == JetMode::Taxi ? f.taxi_ground : f.flyable ? f.fm.on_ground
                                   : f.mode == JetMode::Base && (f.base_phase == 0 || f.base_phase >= 5 || (f.base_phase == 1 && f.speed < kRotate + 4.0f));
     const float decel = (f.prev_speed - f.speed) / dt;
     f.prev_speed = f.speed;
@@ -1167,8 +1181,9 @@ void VulkanEngine::airfield_jet_state(SpacejetFlight& f, float dt) {
     // the nose wheel: steered through the turn round (phase 7: half a turn in 14 s at 2.5 m/s, right)
     const float steer_t = (f.mode == JetMode::Base && f.base_phase == 7) ? -std::atan2(std::max(A.axle[1].z - A.axle[0].z, 0.1f) * S * (3.14159265f / 14.0f), 2.5f) : 0.0f;
     f.steer += (steer_t - f.steer) * std::min(1.0f, dt * 2.0f);
+    if (f.mode == JetMode::Taxi) f.steer = -f.taxi_steer;      // (the sim steers it, at its own rate; here > 0 is left)
     // touch-down: the sink speed into the main struts, a puff of tyre smoke at each main wheel
-    if (ground && !f.on_wheels && ((f.mode == JetMode::Base && f.base_phase == 5) || (f.flyable && f.t > 1.0f))) {
+    if (ground && !f.on_wheels && ((f.mode == JetMode::Base && f.base_phase == 5) || (f.flyable && f.t > 1.0f) || (f.mode == JetMode::Taxi && f.speed > 30.0f))) {
         f.comp_v[1] += 1.4f; f.comp_v[2] += 1.4f;
         const glm::mat4 M = jet_model(f.pos, f.fwd, f.up, S, spacejet_->centre_offset);
         for (int leg = 1; leg < 3; ++leg) {
@@ -1200,7 +1215,7 @@ void VulkanEngine::airfield_jet_instances() {
         if (d < kJetPartsReach) near_f.push_back({ d, &f });
     }
     std::sort(near_f.begin(), near_f.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    if (near_f.size() > 4) near_f.resize(4);
+    if (near_f.size() > 8) near_f.resize(8);       // (the two on the apron, the two in the hangar, the three that taxi)
     for (auto& nf : near_f) {
         SpacejetFlight& f = *nf.second;
         const float S = spacejet_->base_scale * f.scale;
@@ -1268,6 +1283,7 @@ void VulkanEngine::airfield_jet_fx(const std::function<void(glm::vec3, glm::vec3
     static const glm::vec3 kNozzle[2] = { glm::vec3(-0.42f, 0.845f, 6.16f), glm::vec3(0.42f, 0.845f, 6.16f) };
     for (const auto& f : spacejet_->flights) {
         if (f.dead || f.destroying) continue;
+        if (f.taxi >= 0 && f.thr < 0.02f) continue;      // (shut down on its stand: nothing glows)
         const float S = spacejet_->base_scale * f.scale;
         glm::mat4 M = jet_model(f.pos, f.fwd, f.up, S, spacejet_->centre_offset);
         if ((f.home_base || f.flyable) && airfield_ && f.as_parts) M = M * airfield_body_xf(f, S);
@@ -1331,6 +1347,7 @@ void VulkanEngine::airfield_jet_fx(const std::function<void(glm::vec3, glm::vec3
                 blob(p0 + back * x, 0.70f * D, c * (0.35f * fade));
             }        }
     }
+    taxi_light_blobs(blob, now);       // (the lamps of the aircraft that taxi: taxi_world.cpp)
     // tyre smoke where the wheels touched down: grey puffs that grow, drift and fade
     if (airfield_)
         for (const AirfieldState::Puff& p : airfield_->puffs) {
@@ -1349,6 +1366,7 @@ void VulkanEngine::airfield_exhaust_lights(std::vector<glm::vec4>& out) const {
     if (!spacejet_) return;
     pilot_nav_lights(out);          // (the flown aircraft's navigation lights, L: jeep.cpp)
     bus_lights(out);                // (the shuttle bus's head lights after dusk: rocket.cpp)
+    taxi_glow_lights(out);          // (the lights of the aircraft that taxi: taxi_world.cpp)
     const glm::vec3 eye = player_.eye_position();
     for (const auto& f : spacejet_->flights) {
         if (f.dead || f.destroying || (f.thr < 0.35f && f.ab < 0.05f)) continue;
@@ -1367,7 +1385,7 @@ void VulkanEngine::airfield_exhaust_lights(std::vector<glm::vec4>& out) const {
 void VulkanEngine::airfield_heat_sources(std::vector<glm::vec4>& out, glm::vec3 eye) const {
     if (!spacejet_) return;
     for (const auto& f : spacejet_->flights) {
-        if (f.dead || f.destroying || glm::distance(f.pos, eye) > 250.0f) continue;
+        if (f.dead || f.destroying || glm::distance(f.pos, eye) > 250.0f || (f.taxi >= 0 && f.thr < 0.02f)) continue;
         const float S = spacejet_->base_scale * f.scale;
         const glm::vec3 back = -glm::normalize(f.fwd);
         const glm::vec3 tail = f.pos + back * (6.4f * S);

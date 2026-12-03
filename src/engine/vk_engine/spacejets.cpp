@@ -177,6 +177,7 @@ void VulkanEngine::tick_spacejet(float dt) {
     // them moving even when the jet asset is missing.
     if (spacejet_->meshes.empty()) { tick_jet_debris(dt); return; }
 
+    taxi_tick(dt);                           // (the aircraft that taxi: npc/taxi.h, taxi_world.cpp - with or without the game's 'Aircraft')
     airfield_jets_tick(dt);                  // (the airfield's own aircraft: lined up on its runway in turn - airfield.cpp)
     // Test hook: VIBE_TEST_JET_PASS=<agl>[,<side m>[,<start m>]] - at frame 20 one patrol aircraft starts
     // <start> m (default 3000) west of the player and flies due east past it at <agl> m over the ground,
@@ -295,12 +296,12 @@ void VulkanEngine::tick_spacejet(float dt) {
 
     // ---- Spawn waves ----
     int alive = 0;
-    for (const auto& f : spacejet_->flights) if (!f.dead && !f.destroying && !f.flyable) ++alive;
+    for (const auto& f : spacejet_->flights) if (!f.dead && !f.destroying && !f.flyable && f.taxi < 0) ++alive;
     // Game setting 'Aircraft' off: no new waves, and the ones in the air are
     // withdrawn (the player's own airstrike aircraft is exempt).
     if (!game_.aircraft_enabled)
         for (auto& f : spacejet_->flights)
-            if (!f.strike && !f.flyable && !f.dead && !f.destroying && f.id != test_pass_id) { f.dead = true; f.trail.clear(); }
+            if (!f.strike && !f.flyable && f.taxi < 0 && !f.dead && !f.destroying && f.id != test_pass_id) { f.dead = true; f.trail.clear(); }
     spacejet_->spawn_timer -= dt;
     if (game_.aircraft_enabled && spacejet_->spawn_timer <= 0.0f && alive < 14) {
         spacejet_->spawn_timer = frand_range(R, 3.5f, 8.0f);
@@ -483,6 +484,8 @@ void VulkanEngine::tick_spacejet(float dt) {
             }
         } else if (f.mode == JetMode::Player) {
             pilot_fly(f, dt);                    // (a flyable aircraft: parked, flown by a player here, or another machine's - pilot.cpp)
+        } else if (f.mode == JetMode::Taxi) {
+            taxi_fly(f, dt);                     // (an aircraft on the ground going somewhere, or on its circuit: taxi_world.cpp)
         } else if (f.mode == JetMode::Base) {
             airfield_fly(f, dt);                 // (an aircraft of the airfield's on its runway, taking off or landing: airfield.cpp)
         } else {
@@ -739,7 +742,7 @@ void VulkanEngine::tick_spacejet(float dt) {
     ai_log_t += dt;
     if (ai_log_t > 10.0f) {
         ai_log_t = 0.0f;
-        static const char* kModeName[] = { "ingress", "orbit", "bombrun", "loop", "turn", "egress", "crash", "base", "player" };      // (JetMode, in order)
+        static const char* kModeName[] = { "ingress", "orbit", "bombrun", "loop", "turn", "egress", "crash", "base", "player", "taxi" };      // (JetMode, in order)
         for (const auto& f : spacejet_->flights) {
             if (f.dead) continue;
             log::infof("[jets] id %u %s%s pos (%.0f, %.0f, %.0f) agl %.0f spd %.0f g %.1f",

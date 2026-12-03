@@ -136,6 +136,9 @@ public:
     // THE QUARRY'S LORRIES (npc/quarry.h): the host's, as their own bytes (npc::Quarry::serialize), the same way.
     void send_quarry(const uint8_t* data, size_t size);
     bool take_quarry(std::vector<uint8_t>& out);
+    // THE AIRCRAFT THAT TAXI (npc/taxi.h): the host's, as their own bytes (npc::TaxiSim::serialize), the same way.
+    void send_taxi(const uint8_t* data, size_t size);
+    bool take_taxi(std::vector<uint8_t>& out);
     // A CAR'S DAMAGE (engine/car_damage.h encode): told by the machine that simulates the car, when it
     // changes and now and then (late joiners); reliable. The host passes a client's on to the others.
     static constexpr size_t kMaxCarDamageBytes = 512;
@@ -177,6 +180,8 @@ private:
     bool medic_new_ = false;
     std::vector<uint8_t> quarry_;
     bool quarry_new_ = false;
+    std::vector<uint8_t> taxi_;
+    bool taxi_new_ = false;
     std::deque<std::vector<uint8_t>> car_dmg_in_;
     struct InPlane { PlaneState s; uint32_t from; };
     std::deque<InPlane> planes_in_;

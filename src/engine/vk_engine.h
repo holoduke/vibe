@@ -1150,7 +1150,8 @@ private:
     enum class JetMode : uint8_t {
         Ingress, Orbit, BombRun, Loop, Turn, Egress, Crash,
         Base,       // on the airfield's runway, taking off or coming in to land (airfield.cpp airfield_fly)
-        Player      // a flyable aircraft: parked, flown by a player, or another machine's (pilot.cpp)
+        Player,     // a flyable aircraft: parked, flown by a player, or another machine's (pilot.cpp)
+        Taxi        // one of the aircraft that live on the ground and taxi to places (npc/taxi.h; taxi_world.cpp taxi_fly)
     };
     struct SpacejetFlight {
         glm::vec3 pos{};
@@ -1243,6 +1244,13 @@ private:
         bool      hidden       = false;
         flight::State    fm{};
         flight::Controls fc{};
+        // AN AIRCRAFT THAT TAXIES (npc/taxi.h; vk_engine/taxi_world.cpp; mode Taxi): `taxi` its number in the sim (-1: not one).
+        // What the sim says of it, for airfield_jet_state, the sound and the lights: do its engines run, is it on its
+        // wheels, throttle, afterburner, the nose wheel (rad, > 0 right), its lights (npc::TaxiPlane::Light bits).
+        int       taxi         = -1;
+        bool      taxi_engine  = false, taxi_ground = true;
+        float     taxi_thr     = 0.0f, taxi_ab = 0.0f, taxi_steer = 0.0f;
+        uint8_t   taxi_lights  = 0;
     };
     // Free-falling bomb dropped by a jet near the castle.
     struct Bomb {
@@ -2532,6 +2540,13 @@ private:
     void      airfield_exhaust_lights(std::vector<glm::vec4>& out) const;      // (descriptors.cpp: the flames light the runway - pairs: position + radius, colour x strength)
     void      airfield_heat_sources(std::vector<glm::vec4>& out, glm::vec3 eye) const;
     void      airfield_fly(SpacejetFlight& f, float dt);
+    // THE AIRCRAFT THAT TAXI (vk_engine/taxi_world.cpp; the sim: npc/taxi.h)
+    void      taxi_tick(float dt);                              // (tick_spacejet) the sim's step, its aircraft as flights
+    void      taxi_fly(SpacejetFlight& f, float dt);            // (spacejets.cpp's loop, mode Taxi) one aircraft's pose from the sim
+    bool      taxi_runway_held() const;                         // one of them has the runway (airfield.cpp: the field's own jets wait)
+    void      taxi_light_blobs(const std::function<void(glm::vec3, float, glm::vec3)>& blob, float now) const;   // (airfield_jet_fx) beacon, navigation lights, strobes, the taxi light's lamp
+    void      taxi_glow_lights(std::vector<glm::vec4>& out) const;                                               // (airfield_exhaust_lights) ... as lights on what is round them
+    bool      taxi_spot_light(glm::vec4& pos, glm::vec4& dir, glm::vec4& col) const;                           // (descriptors.cpp) the nearest one's taxi / landing light after dusk, in the torch's slot
     // THE AIRCRAFT A PLAYER FLIES (vk_engine/pilot.cpp; the flight model: engine/flight_model.h). The first
     // stands of the airfield hold flyable aircraft (airfield_flyable_place, airfield.cpp: kept out of the
     // parked model); E at one boards it, the flight model flies it, the cockpit (assets/aircraft/

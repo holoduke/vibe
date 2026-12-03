@@ -227,7 +227,7 @@ void VulkanEngine::tick_aa(float dt) {
 
     bool aa_threat = false;
     for (const auto& f : spacejet_->flights)
-        if (!f.dead && !f.destroying && !f.strike && !f.flyable) { aa_threat = true; break; }
+        if (!f.dead && !f.destroying && !f.strike && !f.flyable && f.taxi < 0) { aa_threat = true; break; }
 
     for (auto& v : aa_) {
         v.prev_turret_yaw = v.turret_yaw;
@@ -243,7 +243,7 @@ void VulkanEngine::tick_aa(float dt) {
         const SpacejetFlight* tgt = nullptr;
         float best = kRange;
         for (const auto& f : spacejet_->flights) {
-            if (f.dead || f.destroying || f.strike || f.flyable) continue;   // strike = the player's own aircraft (flyable: the players' - pilot.cpp)
+            if (f.dead || f.destroying || f.strike || f.flyable || f.taxi >= 0) continue;   // strike = the player's own aircraft (flyable: the players' - pilot.cpp)
             float d = glm::distance(f.pos, v.pos);
             if (d < best && f.pos.y > v.pos.y + 15.0f) { best = d; tgt = &f; }
         }
@@ -423,7 +423,7 @@ void VulkanEngine::tick_sam(float dt) {
         const SpacejetFlight* tgt = nullptr;
         float best = kSamRange;
         for (const auto& f : spacejet_->flights) {
-            if (f.dead || f.destroying || f.strike || f.flyable) continue;
+            if (f.dead || f.destroying || f.strike || f.flyable || f.taxi >= 0) continue;
             if (f.pos.y < v.pos.y + 30.0f) continue;
             bool engaged = false;
             for (const auto& s : sam_missiles_) if (!s.dead && s.target_id == f.id) engaged = true;

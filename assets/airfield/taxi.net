@@ -1,0 +1,50 @@
+# The airfield's taxi network (tools/airfield/make_taxi.py; read by src/npc/taxi.h): game space from the airfield's origin
+# (engine/airfield.h kOriginX/Z; x east, z south). ONE WAY: an edge is driven from its first node to its second.
+# node <name> <x> <z> <kind: way stand hangar fuel hold runway lineup> <corner radius>;  edge <from> <to> <m/s>
+node PB -140.000 -0.000 way 15.00
+node PW -88.000 -0.000 way 12.00
+node P3 -35.000 -0.000 way 12.00
+node P4 0.000 -0.000 way 12.00
+node PL 52.500 -0.000 way 12.00
+node P6 70.000 -0.000 way 12.00
+node PA 100.000 -0.000 way 15.00
+node E1 52.500 -104.000 way 12.00
+node B6 70.000 -104.000 way 12.00
+node B4 0.000 -104.000 way 12.00
+node B3 -35.000 -104.000 way 12.00
+node H1 -50.000 -104.000 hangar 12.00
+node BW -88.000 -104.000 way 12.00
+node F1 -88.000 -82.000 fuel 12.00
+node S3 -35.000 -60.000 stand 12.00
+node S4 0.000 -60.000 stand 12.00
+node S6 70.000 -60.000 stand 12.00
+node HA 100.000 37.000 hold 12.00
+node RA 100.000 120.000 runway 22.00
+node RB -140.000 120.000 runway 22.00
+node LU 40.000 120.000 lineup 22.00
+edge PB PW 11.0
+edge PW P3 11.0
+edge P3 P4 11.0
+edge P4 PL 11.0
+edge PL P6 11.0
+edge P6 PA 11.0
+edge PL E1 8.0
+edge E1 B6 4.0
+edge B6 S6 5.0
+edge S6 P6 7.0
+edge E1 B4 8.0
+edge B4 B3 8.0
+edge B3 H1 6.0
+edge H1 BW 7.0
+edge BW F1 5.0
+edge F1 PW 8.0
+edge B4 S4 5.0
+edge S4 P4 7.0
+edge B3 S3 5.0
+edge S3 P3 7.0
+edge PA HA 9.0
+edge HA RA 8.0
+edge RA RB 14.0
+edge RB PB 10.0
+edge RA LU 8.0
+runway -1020.000 180.000 120.000 22.500
