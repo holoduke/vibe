@@ -307,11 +307,13 @@
             woods = rm_forest(pos.xz, pos.y, nor.y, scene.water_params.y);     // (the rule the trees there are placed by)
         }
         // the share of a wood's cover the drawn trees still give at this distance
-        float cover = 1.0 - 0.38 * smoothstep(550.0, 750.0, t)       // half the trees (bigger ones kept)
-                          - 0.20 * smoothstep(1000.0, 1200.0, t)     // a quarter
-                          - 0.17 * smoothstep(1500.0, 1700.0, t)     // the biggest 14 %, grown
-                          - 0.08 * smoothstep(2300.0, 2500.0, t)     // 8.5 %
-                          - 0.06 * smoothstep(3100.0, 3300.0, t);    // 5 %
+        // (2026-12-03: the wood now thins tree by tree, evenly between these distances - engine/veg_lod.h
+        //  wood_share has the same knots; it was a step at each cell border)
+        float cover = 1.0 - 0.38 * smoothstep(520.0, 760.0, t)       // half the trees (bigger ones kept)
+                          - 0.20 * smoothstep(760.0, 1260.0, t)      // a quarter
+                          - 0.17 * smoothstep(1260.0, 1760.0, t)     // the biggest 14 %, grown
+                          - 0.08 * smoothstep(1760.0, 2460.0, t)     // 8.5 %
+                          - 0.06 * smoothstep(2460.0, 3160.0, t);    // 5 %
         cover *= 1.0 - smoothstep(3040.0, 3800.0, t);                // the draw distance's last fifth (tree_draw_distance 3800)
         vec3 canopy = kRmWoodsFar * mix(0.82, 1.18, tile_noise2(pos.xz, 0.11, vec2(0.0)));
         mate = mix(mate, canopy, woods * (1.0 - cover));

@@ -1,0 +1,222 @@
+// Trees and bushes: detail levels, their borders with a memory, the blends between levels and
+// the streamed woods' thinning (engine/veg_lod.h - the numbers shaders/veg_cull.comp uses).
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+
+#include "engine/veg_lod.h"
+
+#include <vector>
+
+using namespace vibe;
+using Catch::Approx;
+
+TEST_CASE("veglod: the size on the screen follows resolution and field of view", "[veglod]") {
+    // 80 degrees at 1440 rows: 858 pixels a radian; a 6 m crown 100 m off is 51 px of radius.
+    const float ppr = veglod::pixels_per_radian(1440.0f);
+    CHECK(ppr == Approx(858.1f).margin(0.5f));
+    // Twice the rows, twice the pixels; a narrower view, more pixels; twice as far, half.
+    CHECK(veglod::pixels_per_radian(2880.0f) == Approx(2.0f * ppr));
+    CHECK(veglod::pixels_per_radian(1440.0f, 0.7f) > ppr * 1.9f);
+    const float a = veglod::screen_px(6.0f, 100.0f, ppr, 0.0f), b = veglod::screen_px(6.0f, 200.0f, ppr, 0.0f);
+    CHECK(a == Approx(2.0f * b));
+    // A tree's own number moves its borders by at most +- 13 %.
+    for (float ph = 0.0f; ph < 6.3f; ph += 0.1f) {
+        const float k = veglod::inst_dither(ph);
+        CHECK(k >= 0.88f);
+        CHECK(k <= 1.13f);
+    }
+}
+
+TEST_CASE("veglod: detail falls smoothly with size and never under its floor", "[veglod]") {
+    float last = 2.0f;
+    for (float px = 200.0f; px > 0.5f; px *= 0.9f) {
+        const float d = veglod::tree_detail(px, false, 0.0f, 20000.0f);
+        CHECK(d <= last);
+        CHECK(d >= 0.03f);
+        CHECK(d <= 1.0f);
+        last = d;
+    }
+    CHECK(veglod::tree_detail(60.0f, false, 0.0f, 1.0f) == Approx(1.0f));
+    CHECK(veglod::tree_detail(30.0f, false, 0.0f, 1.0f) == Approx(0.379f).margin(0.005f));     // half the size: 38 %
+    CHECK(veglod::tree_detail(25.0f, true, 0.0f, 1.0f) == Approx(1.0f));                         // a bush is whole from 25 px
+    // The triangle budget: a 20 000-triangle tree at 30 px may show 1 triangle a pixel of its disc.
+    CHECK(veglod::tree_detail(30.0f, false, 1.0f, 20000.0f) == Approx(3.14159f * 900.0f / 20000.0f).margin(1e-3f));
+}
+
+TEST_CASE("veglod: the levels are ordered and cover every detail", "[veglod]") {
+    CHECK(veglod::detail_bucket(1.0f) == 0);
+    CHECK(veglod::detail_bucket(0.51f) == 0);
+    CHECK(veglod::detail_bucket(0.5f) == 1);
+    CHECK(veglod::detail_bucket(0.23f) == 1);
+    CHECK(veglod::detail_bucket(0.1f) == 2);
+    CHECK(veglod::detail_bucket(0.03f) == 3);
+    int last = 0;
+    for (float d = 1.0f; d > 0.02f; d -= 0.001f) {
+        const int b = veglod::detail_bucket(d);
+        CHECK(b >= last);
+        CHECK(b - last <= 1);
+        last = b;
+    }
+}
+
+TEST_CASE("veglod: a level with a memory does not flip at a border", "[veglod]") {
+    // Hovering 5 % either side of the 0.5 border: without a memory the level flips every step,
+    // with it it stays where it was.
+    int flips_plain = 0, flips_hyst = 0, lvl = veglod::detail_bucket(0.52f), plain = lvl;
+    for (int i = 0; i < 100; ++i) {
+        const float d = 0.5f * (i % 2 ? 1.05f : 0.95f);
+        const int p = veglod::detail_bucket(d);
+        if (p != plain) { ++flips_plain; plain = p; }
+        const int h = veglod::detail_bucket_hyst(d, lvl);
+        if (h != lvl) { ++flips_hyst; lvl = h; }
+    }
+    CHECK(flips_plain >= 99);
+    CHECK(flips_hyst == 0);
+    // Well past the border it does change - in both directions, and by more than one level at once.
+    CHECK(veglod::detail_bucket_hyst(0.40f, 0) == 1);
+    CHECK(veglod::detail_bucket_hyst(0.46f, 0) == 0);        // within 15 %: stays
+    CHECK(veglod::detail_bucket_hyst(0.60f, 1) == 0);
+    CHECK(veglod::detail_bucket_hyst(0.55f, 1) == 1);        // within 15 %: stays
+    CHECK(veglod::detail_bucket_hyst(0.04f, 0) == 3);
+    CHECK(veglod::detail_bucket_hyst(0.9f, 3) == 0);
+    CHECK(veglod::detail_bucket_hyst(0.3f, -1) == 1);        // no memory: the plain level
+    // A steady approach changes level exactly three times, a steady retreat too, and the
+    // border going out lies beyond the border coming in.
+    int changes = 0; lvl = 3; float in_at = 0.0f, out_at = 0.0f;
+    for (float d = 0.03f; d < 1.0f; d *= 1.01f) { const int n = veglod::detail_bucket_hyst(d, lvl); if (n != lvl) { ++changes; if (n == 0) in_at = d; lvl = n; } }
+    CHECK(changes == 3);
+    changes = 0;
+    for (float d = 1.0f; d > 0.03f; d /= 1.01f) { const int n = veglod::detail_bucket_hyst(d, lvl); if (n != lvl) { ++changes; if (lvl == 0) out_at = d; lvl = n; } }
+    CHECK(changes == 3);
+    CHECK(in_at > 0.5f);
+    CHECK(out_at < 0.5f);
+}
+
+TEST_CASE("veglod: mesh and card share the pixels over a band", "[veglod]") {
+    const float imp = 24.0f;
+    // Above the hand-over size: the mesh alone. Under the band: the card alone.
+    auto b = veglod::card_blend(30.0f, imp, true);
+    CHECK(b.mesh); CHECK_FALSE(b.card);
+    b = veglod::card_blend(imp * veglod::kCardBandLo * 0.99f, imp, true);
+    CHECK(b.card); CHECK_FALSE(b.mesh);
+    // In the band both; the mesh's share falls from 1 to 0 without a step.
+    float last = 1.0f;
+    for (float px = imp - 0.01f; px > imp * veglod::kCardBandLo; px -= 0.05f) {
+        b = veglod::card_blend(px, imp, true);
+        CHECK(b.card);
+        CHECK(b.f <= last + 1e-6f);
+        CHECK(last - b.f < 0.01f);
+        last = b.f;
+    }
+    CHECK(last < 0.01f);
+    // The band is wide enough to be a fade, not a switch: at least 40 % of the size.
+    CHECK(veglod::kCardBandLo <= 0.6f);
+    // No card: always the mesh.
+    b = veglod::card_blend(2.0f, imp, false);
+    CHECK(b.mesh); CHECK_FALSE(b.card);
+}
+
+TEST_CASE("veglod: presence fades over a band, never in a step", "[veglod]") {
+    // The reach: whole to 86 % of it, gone at it, monotone in between.
+    CHECK(veglod::presence_reach(1000.0f, 500.0f) == 1.0f);
+    CHECK(veglod::presence_reach(1000.0f, 860.0f) == Approx(1.0f));
+    CHECK(veglod::presence_reach(1000.0f, 1000.0f) == Approx(0.0f).margin(1e-6f));
+    CHECK(veglod::presence_reach(1000.0f, 5000.0f) == 0.0f);
+    CHECK(veglod::presence_reach(0.0f, 5000.0f) == 1.0f);        // no reach: no limit
+    float last = 1.0f;
+    for (float d = 800.0f; d < 1010.0f; d += 1.0f) {
+        const float p = veglod::presence_reach(1000.0f, d);
+        CHECK(p <= last + 1e-6f);
+        CHECK(last - p < 0.02f);                                   // a metre is at most 2 % of the fade
+        last = p;
+    }
+    // The far end: before its last fifth every plant is whole, at the end none is left, and each
+    // plant's own fade is gradual.
+    for (float keep = 0.0f; keep < 1.0f; keep += 0.05f) {
+        CHECK(veglod::presence_far(keep, 0.79f * 3800.0f, 3800.0f) == 1.0f);
+        CHECK(veglod::presence_far(keep, 3800.0f, 3800.0f) == 0.0f);
+        float l2 = 1.0f;
+        for (float d = 3000.0f; d < 3800.0f; d += 2.0f) {
+            const float p = veglod::presence_far(keep, d, 3800.0f);
+            CHECK(p <= l2 + 1e-6f);
+            CHECK(l2 - p < 0.06f);
+            l2 = p;
+        }
+    }
+    // The last pixel: gone at 0.9 .. 1.6 px, whole 30 % above that.
+    CHECK(veglod::presence_size(0.0f, 0.9f) == Approx(0.0f).margin(1e-6f));
+    CHECK(veglod::presence_size(0.0f, 0.9f * 1.3f) == Approx(1.0f));
+    CHECK(veglod::presence_size(1.0f, 1.6f) == Approx(0.0f).margin(1e-6f));
+    CHECK(veglod::presence_size(1.0f, 3.0f) == 1.0f);
+    // What the cull hands on: 32 steps; 32 = nothing drawn.
+    CHECK(veglod::hide_steps(1.0f) == 0);
+    CHECK(veglod::hide_steps(0.5f) == 16);
+    CHECK(veglod::hide_steps(0.0f) == 32);
+}
+
+TEST_CASE("veglod: a streamed tree is out of sight whenever its cell's level would add or drop it", "[veglod]") {
+    // A cell of 80 trees, of which 11 / 7 / 4 are under the three far rank limits.
+    const uint32_t n = 80, nf[3] = { 11, 7, 4 };
+    std::vector<float> reach(n);
+    for (uint32_t i = 0; i < n; ++i) reach[i] = veglod::tree_reach(i, n, nf);
+    // The first trees have no limit; after them the reach only falls with the rank.
+    for (uint32_t i = 0; i < nf[2]; ++i) CHECK(reach[i] == 0.0f);
+    for (uint32_t i = nf[2] + 1; i < n; ++i) CHECK(reach[i] < reach[i - 1]);
+    CHECK(reach[n - 1] > veglod::kFullTo);                         // every tree stands to kFullTo
+    // Walk the camera in from far away and out again. At every step: a tree that is NOT live
+    // must have no presence - wherever in the cell it stands (up to kCellMargin from the middle,
+    // nearer to the camera than the middle is).
+    int level = veglod::kCellLevels;
+    auto check = [&](float d_cell) {
+        level = veglod::cell_level(d_cell, level);
+        const uint32_t live = veglod::live_trees(level, n, nf);
+        for (uint32_t i = live; i < n; ++i) {
+            const float d_tree = d_cell - veglod::kCellMargin;      // the nearest it can be
+            INFO("cell at " << d_cell << " m, level " << level << ", tree " << i << " reach " << reach[i]);
+            CHECK(veglod::presence_reach(reach[i], d_tree) == 0.0f);
+        }
+    };
+    for (float d = 4200.0f; d > 0.0f; d -= 3.0f) check(d);
+    CHECK(level == 0);
+    for (float d = 0.0f; d < 4200.0f; d += 3.0f) check(d);
+    // From the air the same holds with the camera's height in place of the distance (both the
+    // cell's level and the tree's presence take the larger of the two).
+    // The bushes: live at level 0 only.
+    for (float u = 0.0f; u <= 1.0f; u += 0.1f) {
+        const float r = veglod::bush_reach(u);
+        CHECK(r >= veglod::kBushLo);
+        CHECK(veglod::presence_reach(r, veglod::kCellReach[0] - veglod::kCellMargin) == 0.0f);
+    }
+}
+
+TEST_CASE("veglod: the wood thins evenly - no ring where a share of the trees goes at once", "[veglod]") {
+    // A big cell: the share of trees present at a distance follows wood_share within a few
+    // per cent, and one metre never takes more than 0.6 % of the wood (it was 50 % at a border).
+    const uint32_t n = 2000, nf[3] = { 280, 170, 100 };
+    auto share = [&](float d) {
+        double s = 0.0;
+        for (uint32_t i = 0; i < n; ++i) s += veglod::presence_reach(veglod::tree_reach(i, n, nf), d);
+        return float(s / double(n));
+    };
+    CHECK(share(veglod::kFullTo * veglod::kReachBand) == Approx(1.0f));      // (the first tree to go starts fading here)
+    float last = 1.0f;
+    for (float d = 400.0f; d < 3600.0f; d += 1.0f) {
+        const float s = share(d);
+        CHECK(s <= last + 1e-5f);
+        CHECK(last - s < 0.006f);
+        last = s;
+    }
+    for (float d : { 700.0f, 1000.0f, 1500.0f, 2000.0f, 2800.0f })
+        CHECK(share(d) == Approx(veglod::wood_share(d * 1.07f)).margin(0.05f));      // (the fade band: a tree is half gone 7 % before its reach)
+    CHECK(share(3500.0f) == Approx(0.05f).margin(0.002f));
+}
+
+TEST_CASE("veglod: the reach rides in the archetype number without changing it", "[veglod]") {
+    for (int arch = 0; arch < 96; ++arch)
+        for (float r : { 0.0f, 150.0f, 559.0f, 809.0f, 1309.0f, 2509.0f, 3209.0f, 4096.0f }) {
+            const float y = veglod::encode_reach(arch, r);
+            CHECK(veglod::decode_arch(y) == arch);                  // what every reader does: uint(y + 0.5)
+            CHECK(veglod::decode_reach(y) == Approx(r).margin(0.5f));
+        }
+    CHECK(veglod::decode_reach(17.0f) == 0.0f);                     // the home tile's plants: no reach
+}

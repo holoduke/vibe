@@ -36,6 +36,7 @@ add_executable(vibe_tests
     test_flight.cpp
     test_static_cells.cpp
     test_mesh_lod.cpp
+    test_veg_lod.cpp
     test_object_field.cpp
     test_jobs.cpp
     test_world_places.cpp

@@ -26,6 +26,7 @@
 #include "engine/vk_pipelines.h"
 #include "engine/physics_world.h"
 #include "engine/vk_engine/prim_stats.h"
+#include "engine/veg_lod.h"
 
 #include <algorithm>
 #include <chrono>
@@ -361,7 +362,11 @@ void VulkanEngine::cull_vegetation(VkCommandBuffer cmd) {
     const FrameView& fv = current_frame_view_;
     // (the depth pyramids, the camera-cut test and the occlusion mode: occlusion_begin, earlier this frame)
     struct { glm::vec4 planes[6]; glm::vec4 cam; glm::vec4 params; glm::mat4 prev_vp; glm::vec4 hiz; glm::vec4 lod2; } pc{};
-    pc.lod2 = glm::vec4(veg_tri_budget(), 0.0f, 0.0f, 0.0f);      // (veg_cull.comp: the trees' triangle budget)
+    // (veg_cull.comp: the trees' triangle budget; the hooks of engine/veg_lod.h; the camera's height
+    //  as the streamed woods count it - veg_stream.cpp eye_h - for the trees' reach)
+    pc.lod2 = glm::vec4(veg_tri_budget(), float(veglod::hook_force_lod() + 1),
+                        float((veglod::hook_colours() ? 1 : 0) | (veglod::hook_no_fade() ? 2 : 0)),
+                        std::max(current_frame_view_.eye_pos.y - rt_.water_level - 60.0f, 0.0f));
     for (int i = 0; i < 6; ++i) pc.planes[i] = fv.frustum.planes[i];
     // Detail is chosen for the OUTPUT resolution (the upscaler reconstructs
     // to it), not the internal render resolution.
@@ -372,6 +377,59 @@ void VulkanEngine::cull_vegetation(VkCommandBuffer cmd) {
                           occl_mode_);
     pc.prev_vp = veg_cull_prev_vp_;
     pc.hiz = glm::vec4(float(veg_hiz_w_), float(veg_hiz_h_), float(veg_hiz_mips_), glm::clamp(rt_.tree_impostor_px, 7.0f, 64.0f) * pc.params.z);   // .w: the size at which a tree becomes its card - in pixels of the OUTPUT, whatever the detail setting (the shader's measure carries that factor)
+    // VIBE_LOG_VEGLOD=1: once a second, what the cull shader decides - counted here with the same
+    // numbers (engine/veg_lod.h; the frustum, not the occlusion test): trees and bushes per level,
+    // how many are blending with their card or fading in / out, how many changed level since the
+    // last line, and how many plants of the streamed woods came or went while in sight ("pops").
+    if (veglod::hook_log()) {
+        static auto t_last = std::chrono::steady_clock::now();
+        static std::vector<uint8_t> was;
+        const auto t_now = std::chrono::steady_clock::now();
+        if (std::chrono::duration<float>(t_now - t_last).count() > 1.0f) {
+            t_last = t_now;
+            if (was.size() != veg_count_) was.assign(veg_count_, 0xFF);
+            uint32_t n_lvl[5]{}, n_blend = 0, n_fade = 0, n_change = 0;
+            double tris = 0.0;
+            const float scale = ppr * pc.params.z, far_m = pc.params.y;
+            for (uint32_t i = 0; i < regular; ++i) {
+                const VegInstance& v = veg_inst_cpu_[i];
+                const size_t a = size_t(veglod::decode_arch(v.rot_arch_phase.y));
+                uint8_t code = 0xFF;
+                if (v.pos_scale.w > 0.0f && a < veg_arch_.size() && veg_arch_[a].species <= 2) {
+                    const float ysq = v.rot_arch_phase.w > 0.0f ? v.rot_arch_phase.w : 1.0f;
+                    const glm::vec3 c = glm::vec3(v.pos_scale) + glm::vec3(0.0f, veg_arch_[a].height * 0.5f * v.pos_scale.w * ysq, 0.0f);
+                    const float r = veg_arch_[a].radius * v.pos_scale.w * std::max(ysq, 1.0f) + 0.6f;
+                    const float d = glm::distance(c, fv.eye_pos);
+                    bool in = d <= far_m + r;
+                    for (int p = 0; p < 6 && in; ++p) in = glm::dot(glm::vec3(pc.planes[p]), c) + pc.planes[p].w >= -r;
+                    if (in) {
+                        const float px0 = r / std::max(d, 0.1f) * scale;
+                        const float keep = veglod::keep_number(v.rot_arch_phase.z, v.pos_scale.x, v.pos_scale.z);
+                        float pres = std::min(veglod::presence_size(keep, px0), veglod::presence_far(keep, d, far_m));
+                        pres = std::min(pres, veglod::presence_reach(veglod::decode_reach(v.rot_arch_phase.y), std::max(d, pc.lod2.w)));
+                        if (veglod::hook_no_fade()) pres = (px0 < 0.9f + 0.7f * keep || keep < veglod::smoothstep(0.8f * far_m, far_m, d)) ? 0.0f : 1.0f;
+                        if (veglod::hide_steps(pres) < 32) {
+                            const float px = px0 * veglod::inst_dither(v.rot_arch_phase.z);
+                            const float full = float(veg_cmd_template_[a * kVegDrawLods].indexCount) / 3.0f;
+                            const int lvl = veglod::detail_bucket(veglod::tree_detail(px, veg_arch_[a].species == 2, veg_tri_budget(), full));
+                            const veglod::CardBlend b = veglod::card_blend(px, pc.hiz.w, veg_has_imp_[a] != 0);
+                            code = uint8_t(b.card && !b.mesh ? veglod::kCardLevel : lvl);
+                            ++n_lvl[code];
+                            if (b.card && b.mesh) ++n_blend;
+                            if (pres < 1.0f) ++n_fade;
+                            tris += code == veglod::kCardLevel ? 2.0 : double(veg_cmd_template_[a * kVegDrawLods + size_t(lvl)].indexCount) / 3.0;
+                            if (b.card && b.mesh) tris += 2.0;
+                        }
+                    }
+                }
+                if (was[i] != 0xFF && code != 0xFF && was[i] != code) ++n_change;
+                was[i] = code;
+            }
+            log::infof("[veglod] in the view: %u whole, %u / %u / %u thinned, %u cards (%u blending mesh + card, %u fading in or out); %u changed level; %u pops; at most %.2f M triangles submitted; eye (%.0f, %.0f, %.0f)",
+                       n_lvl[0], n_lvl[1], n_lvl[2], n_lvl[3], n_lvl[4], n_blend, n_fade, n_change, veglod::g_pops.exchange(0), tris * 1e-6,
+                       double(fv.eye_pos.x), double(fv.eye_pos.y), double(fv.eye_pos.z));
+        }
+    }
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, veg_cull_pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, veg_cull_layout_, 1, 1, &veg_set_, 0, nullptr);
     vkCmdPushConstants(cmd, veg_cull_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
@@ -577,10 +635,23 @@ void VulkanEngine::collect_veg_rt_instances(glm::vec3 eye, uint32_t cap,
         float d2 = dx * dx + dz * dz;
         if (d2 < R * R) cand.push_back({ d2, i });
     }
+    // THE RIM OF THE SET (2026-12-03). The set is picked again every 12 m the camera moves: a tree
+    // crossing its rim got or lost its whole shadow in one frame. The rim is where the set ends -
+    // 650 m, or the furthest tree kept when there are more than `cap`. Over the last 18 % toward it
+    // a tree's shape in the ray scene shrinks to nothing (rt.cpp reads the 6 bits): its shadow
+    // dwindles as the camera leaves instead of going at once.
+    float rim2 = R * R;
     if (cand.size() > cap) {
         std::nth_element(cand.begin(), cand.begin() + cap, cand.end());
         cand.resize(cap);
+        rim2 = 0.0f;
+        for (const auto& c : cand) rim2 = std::max(rim2, c.first);
     }
+    const float rim = std::sqrt(rim2);
+    // A LEVEL WITH A MEMORY: the shape a ray meets only changes once the tree's detail is 15 % past
+    // the border (veg_lod.h detail_bucket_hyst) - picking again at a border flipped it both ways.
+    static std::vector<uint8_t> prev_lvl;
+    if (prev_lvl.size() != veg_count_) prev_lvl.assign(veg_count_, 0xFF);
     // Encode the RT shape level in the top 2 bits. It follows the LOD the
     // rasteriser picks (same pixel-radius thresholds as veg_cull.comp):
     // with a finer shape in the TLAS than on screen, the extra leaf clumps
@@ -598,18 +669,20 @@ void VulkanEngine::collect_veg_rt_instances(glm::vec3 eye, uint32_t cap,
         const float hh = a < veg_arch_.size() ? veg_arch_[a].height * 0.5f : 0.0f;
         const float r = (a < veg_arch_.size() ? veg_arch_[a].radius : 1.0f) * v.pos_scale.w * std::max(ysq, 1.0f) + 0.6f;
         const glm::vec3 cc = glm::vec3(v.pos_scale) + glm::vec3(0.0f, hh * v.pos_scale.w * ysq, 0.0f);
-        const float dither = glm::fract(v.rot_arch_phase.z * 2.7182818f) * 0.25f + 0.88f;
-        const float px = r / std::max(glm::distance(cc, eye), 0.1f) * ppr * dither;
+        const float px = veglod::screen_px(r, glm::distance(cc, eye), ppr, v.rot_arch_phase.z);
         uint32_t lvl = px > 85.0f ? 0u : px > 40.0f ? 1u : px > 16.0f ? 2u : 3u;
         if (a < veg_arch_.size() && veg_arch_[a].species <= 2) {     // trees / bushes: same detail curve as veg_cull.comp
-            float detail = std::clamp(std::pow(px / (veg_arch_[a].species == 2 ? 25.0f : 60.0f), 1.4f), 0.03f, 1.0f);
-            if (veg_tri_budget() > 0.0f && size_t(a) * kVegDrawLods < veg_cmd_template_.size()) {      // (veg_cull.comp's triangle budget)
-                const float full = std::max(float(veg_cmd_template_[size_t(a) * kVegDrawLods].indexCount) / 3.0f, 1.0f);
-                detail = std::min(detail, std::max(veg_tri_budget() * 3.14159f * px * px / full, 0.03f));
-            }
-            lvl = detail > 0.5f ? 0u : detail > 0.22f ? 1u : detail > 0.09f ? 2u : 3u;
+            const float full = size_t(a) * kVegDrawLods < veg_cmd_template_.size() ? float(veg_cmd_template_[size_t(a) * kVegDrawLods].indexCount) / 3.0f : 1.0f;
+            const float detail = veglod::tree_detail(px, veg_arch_[a].species == 2, veg_tri_budget(), full);      // (veg_cull.comp's curve and triangle budget)
+            const int was = prev_lvl[c.second] == 0xFF ? -1 : int(prev_lvl[c.second]);
+            lvl = uint32_t(veglod::detail_bucket_hyst(detail, was));
+            if (veglod::hook_force_lod() >= 0) lvl = uint32_t(std::min(veglod::hook_force_lod(), 3));
+            prev_lvl[c.second] = uint8_t(lvl);
         }
-        out.push_back(c.second | (lvl << 30));
+        // (bits 24 .. 29: how far the shape has shrunk toward the rim, 0 whole .. 63 gone)
+        const uint32_t shrink = veglod::hook_no_fade() ? 0u : uint32_t(std::clamp(veglod::smoothstep(0.82f * rim, rim, std::sqrt(c.first)) * 63.0f, 0.0f, 63.0f));
+        if (shrink >= 62u) continue;
+        out.push_back(c.second | (shrink << 24) | (lvl << 30));
     }
 }
 

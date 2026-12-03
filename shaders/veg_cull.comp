@@ -11,7 +11,9 @@
 //      emitted to BOTH neighbouring LODs; veg.vert passes a fade factor and
 //      cube.frag dithers (screen-door) between them;
 //   5. compaction into per-(archetype, LOD) indirect buckets.
-// Visible-list entries pack (instance id | fade-bit<<31 | complement<<30).
+// Visible-list entries pack (instance id | the finer level of a blending pair << 31 |
+// a colour for VIBE_VEG_LOD_COLOURS << 28).
+// The numbers are engine/veg_lod.h's (the CPU's twin, with the unit tests): keep in step.
 
 layout(local_size_x = 128) in;
 
@@ -32,17 +34,26 @@ layout(push_constant) uniform PC {
     mat4 prev_vp;    // previous frame view-proj (Hi-Z reprojection)
     vec4 hiz;        // .xy hiz level-0 size, .z mip count, .w the bounding radius (px) below which a tree is its baked card (0: 7)
     vec4 lod2;       // .x triangle budget: triangles per pixel of the crown's disc on the screen (0: none) - vegetation.cpp
+                     // .y a level forced on every tree and bush, + 1 (0: none; VIBE_VEG_FORCE_LOD)
+                     // .z bit 0: tint by level (VIBE_VEG_LOD_COLOURS); bit 1: no presence fades (VIBE_VEG_NO_FADE)
+                     // .w the camera's height over the land, as the streamed woods count it (veg_stream.cpp)
 } pc;
 
 const int kLods = 5;
 
 // `fd` packs the instance's continuous detail (integer part, 0..1023) and
 // the LOD cross-fade factor (fraction): see veg.vert.
-float pack_fd(float detail, float f) { return floor(clamp(detail, 0.0, 1.0) * 1023.0) + clamp(f, 0.0, 1.0) * 0.99; }
+// ... and, x 1024, how much of the plant is hidden (0 .. 32 of 32: the wood thinning with
+// distance, the far end, the last pixel) - the pixel shaders drop that share of its pixels
+// (veg_leaf.glsl veg_fade_cut).
+float g_hide = 0.0;
+float pack_fd(float detail, float f) { return floor(clamp(detail, 0.0, 1.0) * 1023.0) + clamp(f, 0.0, 1.0) * 0.99 + 1024.0 * g_hide; }
 void emit(uint a, uint lod, uint id, float f) {
     uint b = a * uint(kLods) + lod;
     uint slot = atomicAdd(cmd[b * 5u + 1u], 1u);
     uint at = cmd[b * 5u + 4u] + slot;
+    // (the colours of VIBE_VEG_LOD_COLOURS: 1 .. 5 the level, 6 two levels blending, 7 fading in or out)
+    if ((uint(pc.lod2.z) & 1u) != 0u) id |= (g_hide > 0.5 ? 7u : (fract(f) > 0.001 ? 6u : lod + 1u)) << 28;
     visible[at] = id;
     fade[at] = f;
 }
@@ -75,9 +86,27 @@ void main() {
     // the draw distance, and as a plant shrinks toward a pixel, fewer and fewer of them stay
     // (the same ones from frame to frame). Small plants go first. Beyond, the ground itself
     // has the woods' colour (terrain_rm_main_light.glsl).
+    // (2026-12-03) ... and none of them goes at once: each fades over a band of its own - the far
+    // end, the last pixel, and its REACH: a tree of the streamed woods carries the distance to
+    // which it stands (in the fraction of its archetype number; engine/veg_lod.h tree_reach), so
+    // the wood thins tree by tree instead of a cell's share of trees coming and going together.
     float keep = fract(I.rot_arch_phase.z * 7.3891 + I.pos_scale.x * 0.37 + I.pos_scale.z * 0.61);
-    if (px < 0.9 + 0.7 * keep) return;
-    if (keep < smoothstep(0.8 * pc.params.y, pc.params.y, d)) return;
+    float presence = 1.0;
+    if ((uint(pc.lod2.z) & 2u) != 0u) {
+        if (px < 0.9 + 0.7 * keep) return;
+        if (keep < smoothstep(0.8 * pc.params.y, pc.params.y, d)) return;
+    } else {
+        float thr = 0.9 + 0.7 * keep;
+        presence = clamp((px / thr - 1.0) / 0.3, 0.0, 1.0);
+        presence = min(presence, clamp((keep + 0.12 - 1.12 * smoothstep(0.8 * pc.params.y, pc.params.y, d)) / 0.12, 0.0, 1.0));
+        float rf = I.rot_arch_phase.y - floor(I.rot_arch_phase.y + 0.5);
+        if (rf >= 0.01) {
+            float reach = clamp((rf - 0.02) / 0.43, 0.0, 1.0) * 4096.0;
+            presence = min(presence, 1.0 - smoothstep(reach * 0.86, reach, max(d, pc.lod2.w)));
+        }
+        g_hide = clamp(floor((1.0 - presence) * 32.0), 0.0, 32.0);
+        if (g_hide > 31.5) return;
+    }
 
     // ---- Hi-Z occlusion (conservative) ----
     int omode = int(pc.params.w + 0.5);
@@ -132,12 +161,24 @@ void main() {
             detail = min(detail, max(pc.lod2.x * 3.14159 * px * px / full, 0.03));
         }
         uint lod = detail > 0.5 ? 0u : (detail > 0.22 ? 1u : (detail > 0.09 ? 2u : 3u));
+        // (VIBE_VEG_FORCE_LOD: one level for all - 4 is the card, for the trees that have one)
+        if (pc.lod2.y > 0.5) {
+            uint fl = uint(pc.lod2.y - 0.5);
+            if (fl >= 4u && has_imp) { emit(a, 4u, i, pack_fd(detail, 0.0)); return; }
+            lod = min(fl, 3u);
+            detail = lod == 0u ? 1.0 : (lod == 1u ? 0.5 : (lod == 2u ? 0.22 : 0.09));
+            emit(a, lod, i, pack_fd(detail, 0.0));
+            return;
+        }
         // Far away the mesh hands over to the billboard with a dithered blend.
         // (was a fixed 7 px: the card was a painted outline then. Baked from the tree itself -
         // veg_impostor.cpp - it can take over much sooner: settings, tree_impostor_px.)
         float kImp = pc.hiz.w > 0.5 ? pc.hiz.w : 7.0;
         if (has_imp && px < kImp) {
-            float f = clamp((px - kImp * 0.7) / (kImp * 0.3), 0.0, 1.0);
+            // (the band was the top 30 % of the size; now 45 %: at 24 px the swap ran over 40 m of a
+            //  150 m approach and read as a change of the tree - veg_lod.h kCardBandLo)
+            float band_lo = (uint(pc.lod2.z) & 2u) != 0u ? 0.7 : 0.55;      // (VIBE_VEG_NO_FADE: the old band)
+            float f = clamp((px - kImp * band_lo) / (kImp * (1.0 - band_lo)), 0.0, 1.0);
             emit(a, 4u, i, pack_fd(detail, f));                       // draws where noise >= f
             if (f > 0.0) emit(a, lod, i | 0x80000000u, pack_fd(detail, f));   // draws where noise <  f
             return;

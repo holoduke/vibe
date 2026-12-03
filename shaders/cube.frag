@@ -341,11 +341,7 @@ void main() {
     // .z = impostor kind (1 pine, 2 broadleaf). Screen-door dither with a
     // stable per-pixel noise: the coarse LOD keeps pixels n >= f, the fine
     // one n < f, so together they cover every pixel exactly once.
-    if (vVegInfo.x > 0.0) {
-        float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(uint(scene.rt_flags.w) & 7u),
-                                                  vec2(0.06711056, 0.00583715))));
-        if (vVegInfo.y > 0.5 ? (n >= vVegInfo.x) : (n < vVegInfo.x)) discard;
-    }
+    if (veg_fade_cut(vVegInfo, gl_FragCoord.xy, float(uint(scene.rt_flags.w) & 7u))) discard;      // (veg_leaf.glsl: two levels blending, a plant fading in or out)
     // ---- Rock (GPU vegetation, material 4) ------------------------------
     // The mesh IS the rock (world_props.cpp: chiselled boulders at up to 20k
     // triangles, flat-shaded slab beds). What is added here is only the

@@ -22,6 +22,7 @@
 //
 // Budget: kWvPool instances at 32 bytes, plus the visible lists. One compute
 // thread per slot per frame in veg_cull.comp (an empty slot returns at once).
+#include "engine/veg_lod.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/jobs.h"
 #include "engine/world_places.h"
@@ -58,7 +59,11 @@ constexpr int   kNearLevels = 4;         // levels 0 .. 3 need the cell's whole 
 // no bushes, no colliders) and costs a few hundred bytes. Far cards are drawn larger with
 // distance (veg.vert veg_far_grow), so the thinned wood keeps its cover.
 constexpr float kShare[kNearLevels] = { 1.0f, 1.0f, 0.5f, 0.25f };
-constexpr float kReach[kLevels] = { 260.0f, 650.0f, 1100.0f, 1600.0f, 2400.0f, 3200.0f, 1e9f };     // level 0 also has the bushes
+// (2026-12-03: these borders only decide what is LIVE. What is seen is each tree's own reach, which
+//  ends before its cell's border - engine/veg_lod.h tree_reach: the wood thins tree by tree, with a
+//  fade, and no cell's share of trees comes or goes at once. Was 260 / 650 / 1100 / 1600 / 2400 / 3200.)
+constexpr const float* kReach = veglod::kCellReach;     // level 0 also has the bushes
+static_assert(veglod::kCellLevels == kLevels, "veg_lod.h and veg_stream.cpp count the same levels");
 constexpr float kFarRank[kLevels - kNearLevels] = { 0.14f, 0.085f, 0.05f };      // (rank = random / size: about 14 %, 8.5 %, 5 % of the trees, the big ones first)
 constexpr float kLiteBack  = 2700.0f;     // a whole cell further off than this is cut back to its lite part
 
@@ -392,6 +397,12 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
         if (!lite) out->cols.push_back(t.col);
         for (int l = 0; l < kLevels - kNearLevels; ++l) if (t.rank < kFarRank[l]) ++out->n_far[l];
     }
+    // Every tree its own reach, by its place in the rank order (veg_lod.h; it travels in the
+    // fraction of the archetype's number - veg_cull.comp fades the tree out toward it).
+    for (uint32_t i = 0; i < out->trees; ++i) {
+        glm::vec4& r = out->items[i].rot_arch_phase;
+        r.y = veglod::encode_reach(veglod::decode_arch(r.y), veglod::tree_reach(i, out->trees, out->n_far));
+    }
     if (lite) return out;
 
     // Bushes: undergrowth inside the woods and thickets along their edges.
@@ -418,7 +429,7 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
                 const int ai = S.bushes[size_t(which * float(S.bushes.size())) % S.bushes.size()];
                 VegInstance vi{};
                 vi.pos_scale = glm::vec4(x, h, z, 0.6f + 0.9f * size);
-                vi.rot_arch_phase = glm::vec4(rot * 6.2831853f, float(ai), phase * 6.2831853f, 0.0f);
+                vi.rot_arch_phase = glm::vec4(rot * 6.2831853f, veglod::encode_reach(ai, veglod::bush_reach(glm::fract(phase * 5.37f + which))), phase * 6.2831853f, 0.0f);
                 out->items.push_back(vi);
             }
     }
@@ -441,7 +452,7 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
                 const int ai = S.river_shrubs[size_t(which * float(S.river_shrubs.size())) % S.river_shrubs.size()];
                 VegInstance vi{};
                 vi.pos_scale = glm::vec4(x, h - 0.06f, z, 0.75f + 0.55f * size);
-                vi.rot_arch_phase = glm::vec4(rot * 6.2831853f, float(ai), phase * 6.2831853f, 0.0f);
+                vi.rot_arch_phase = glm::vec4(rot * 6.2831853f, veglod::encode_reach(ai, veglod::bush_reach(glm::fract(phase * 5.37f + which))), phase * 6.2831853f, 0.0f);
                 out->items.push_back(vi);
             }
     }
@@ -766,6 +777,15 @@ void VulkanEngine::wv_update(glm::vec3 eye) {
     S.scan_t = now;
     S.scan_eye = eye; S.scan_far = far_m; S.dirty = false;
 
+    // (VIBE_LOG_VEGLOD counts the plants that come or go while they can be seen - "pops": with the
+    //  reaches none should, veg_lod.h)
+    const float pop_eye_h = std::max(eye.y - rt_.water_level - 60.0f, 0.0f);
+    const float pop_far = std::min(object_far_, rt_.tree_draw_distance);
+    auto in_sight = [&](const VegInstance& vi) {
+        const float d = glm::distance(glm::vec3(vi.pos_scale), eye);
+        if (d > pop_far) return false;
+        return veglod::hook_no_fade() || veglod::presence_reach(veglod::decode_reach(vi.rot_arch_phase.y), std::max(d, pop_eye_h)) > 0.03f;
+    };
     auto set_live = [&](WvState::Cell& c, size_t want) {
         const CellData& D = *c.data;
         while (c.slots.size() > want) {                          // drop the tail
@@ -773,6 +793,7 @@ void VulkanEngine::wv_update(glm::vec3 eye) {
             c.slots.pop_back();
             if (s == UINT32_MAX) continue;
             const size_t a = size_t(D.items[c.slots.size()].rot_arch_phase.y + 0.5f);
+            if (in_sight(D.items[c.slots.size()])) ++veglod::g_pops;
             gpu[veg_world_first_ + s].pos_scale.w = 0.0f;
             veg_inst_cpu_[veg_world_first_ + s].pos_scale.w = 0.0f;
             if (a < S.arch_used.size() && S.arch_used[a]) --S.arch_used[a];
@@ -791,6 +812,7 @@ void VulkanEngine::wv_update(glm::vec3 eye) {
                 g.rot_arch_phase = vi.rot_arch_phase;
                 g.pos_scale = vi.pos_scale;
                 veg_inst_cpu_[veg_world_first_ + s] = vi;
+                if (in_sight(vi)) ++veglod::g_pops;
             }
             c.slots.push_back(s);
         }

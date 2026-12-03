@@ -30,11 +30,7 @@ layout(push_constant) uniform PC {
 void main() {
     gl_FragDepth = gl_FragCoord.z;
     float px = max(length(dFdx(vWorldPos)), length(dFdy(vWorldPos)));
-    if (vVegInfo.x > 0.0) {
-        float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(uint(scene.rt_flags.w) & 7u),
-                                                  vec2(0.06711056, 0.00583715))));
-        if (vVegInfo.y > 0.5 ? (n >= vVegInfo.x) : (n < vVegInfo.x)) discard;
-    }
+    if (veg_fade_cut(vVegInfo, gl_FragCoord.xy, float(uint(scene.rt_flags.w) & 7u))) discard;      // (veg_leaf.glsl: two levels blending, a plant fading in or out)
     vec3 col, nrm, surf; float leaf;
     vec3 info = vec3(vObjectNormal.x, abs(vObjectNormal.y), vObjectNormal.z);      // (radius < 0: a far card - veg.vert)
     if (!veg_imp_sample(u_normal[15], u_normal[18], vWorldPos, scene.camera_pos.xyz, vObjectPos, vShellBase, info, px,

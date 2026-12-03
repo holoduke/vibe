@@ -80,8 +80,12 @@ vec3 veg_tree_tint(float hj, vec2 at, bool needles) {
 
 void main() {
     uint  ve = visible[gl_InstanceIndex];
-    VegInstance I = inst[ve & 0x7FFFFFFFu];
+    VegInstance I = inst[ve & 0x0FFFFFFFu];
     float fdp = fade[gl_InstanceIndex];
+    // (x 1024: the share of the plant that is hidden, in 32 steps - veg_cull.comp; the pixel shaders
+    //  drop that share of its pixels: veg_leaf.glsl veg_fade_cut)
+    float hide = floor(fdp / 1024.0);
+    fdp -= hide * 1024.0;
     float detail = floor(fdp) / 1023.0;          // continuous LOD: fraction of the tree drawn
     float fd = fract(fdp) / 0.99;                // mesh <-> billboard cross-fade
     int   matRaw = int(inUv.y + 0.5);
@@ -296,8 +300,26 @@ void main() {
     vTexParams  = tp;
     // The far card: the colour comes from its baked atlas (cube.frag); here only this tree's
     // own hue, the same one its mesh has.
-    if (mat0 == 5) { vUv = imp_uv; vColor = tree_tint; vObjectNormal = imp_info; vObjectPos = I.pos_scale.xyz; vShellBase = vec3(s, ysq, I.rot_arch_phase.x); }
-    vVegInfo = vec4(fd, (ve & 0x80000000u) != 0u ? 1.0 : 0.0,
+    // (2026-12-03: x (0.86, 0.93, 0.89) - measured: the same wood 400 m off drawn all as thinned meshes
+    //  and all as cards, VIBE_VEG_FORCE_LOD=3 / 4, mean linear colour of the crowns 0.055 0.133 0.065
+    //  against 0.064 0.143 0.073: the cards were a little lighter and greyer, so the wood changed
+    //  tone where the trees hand over to their cards)
+    if (mat0 == 5) { vUv = imp_uv; vColor = tree_tint * vec3(0.86, 0.93, 0.89); vObjectNormal = imp_info; vObjectPos = I.pos_scale.xyz; vShellBase = vec3(s, ysq, I.rot_arch_phase.x); }
+    // VIBE_VEG_LOD_COLOURS (veg_cull.comp): red the whole tree, orange, yellow, green the thinned
+    // levels, blue the card; white where two levels blend, magenta a plant fading in or out.
+    {
+        uint dbg = (ve >> 28) & 7u;
+        if (dbg != 0u) {
+            const vec3 kc[7] = vec3[7](vec3(1.0, 0.1, 0.1), vec3(1.0, 0.5, 0.05), vec3(0.9, 0.9, 0.1), vec3(0.1, 0.9, 0.1),
+                                       vec3(0.15, 0.3, 1.0), vec3(1.0), vec3(1.0, 0.1, 1.0));
+            // (self-lit: the colour as it is, whatever the light - cube.frag's emissive branch; darker
+            //  toward the inside of the crown so the tree keeps a shape)
+            vColor = kc[dbg - 1u] * 0.55 * (mat0 == 0 ? 0.5 : inner_k);
+            vEmissive = vec4(0.0, 0.0, 0.0, 1.0);
+            vTexParams = vec4(-1.0, -1.0, 1.0, 0.0);
+        }
+    }
+    vVegInfo = vec4(fd, ((ve & 0x80000000u) != 0u ? 1.0 : 0.0) + 2.0 * hide,
                     mat0 == 5 ? inNormal.y : rock_tag, I.rot_arch_phase.z);
     if (rock_tag < -0.5) {      // object-space surface point + the instance transform (per-pixel detail)
         vObjectPos    = Pl;

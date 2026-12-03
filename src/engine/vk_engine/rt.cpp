@@ -1153,12 +1153,13 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
             const uint32_t veg_cap = veg_cap_now;
             for (uint32_t ve : veg_rt_list_) {
                 if (veg_tlas_inst_.size() >= veg_cap) break;
-                const uint32_t vi = ve & 0x3FFFFFFFu, lvl = ve >> 30;
+                const uint32_t vi = ve & 0x00FFFFFFu, lvl = ve >> 30;
+                const float rim_k = 1.0f - float((ve >> 24) & 63u) / 63.0f;      // (a tree at the rim of the traced set: its shape shrinks away - vegetation.cpp collect_veg_rt_instances)
                 const VegInstance& I = veg_inst_cpu_[vi];
                 int a = int(I.rot_arch_phase.y + 0.5f);
                 const size_t bq = size_t(a) * kVegRtLevels + lvl;
                 if (a < 0 || bq >= veg_blas_.size() || !veg_blas_[bq].addr) continue;
-                float s = I.pos_scale.w, ysq = I.rot_arch_phase.w > 0.0f ? I.rot_arch_phase.w : 1.0f;
+                float s = I.pos_scale.w * rim_k, ysq = I.rot_arch_phase.w > 0.0f ? I.rot_arch_phase.w : 1.0f;
                 glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(I.pos_scale)) *
                               glm::rotate(glm::mat4(1.0f), -I.rot_arch_phase.x, glm::vec3(0, 1, 0)) *
                               // (a rock tilted by its region's bedding: .z - world_props.cpp, veg.vert)

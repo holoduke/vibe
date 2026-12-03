@@ -257,3 +257,22 @@ bool veg_imp_bare(vec3 surf, float leafy, float kind, float winter) {
     float tone = fract(sin(dot(floor(surf * 4.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
     return smoothstep(tone * 0.6, tone * 0.6 + 0.4, winter) > 0.5;      // (veg.vert: when this leaf has let go)
 }
+
+// TWO LEVELS OF A PLANT BLENDING, AND A PLANT FADING IN OR OUT (2026-12-03; veg_cull.comp,
+// engine/veg_lod.h). info = veg.vert's vVegInfo: .x the share of the pixels the finer level
+// keeps (0: no blend), .y = (1: this IS the finer level) + 2 x (the hidden share of the plant, in
+// 32 steps). One stable noise per pixel that moves through 8 patterns with the frames - the
+// temporal filter turns it into a smooth blend. The coarse level keeps the pixels n >= f, the
+// fine one n < f: together every pixel exactly once. The depth pre-pass and the colour pass
+// call this with the same numbers (the colour pass tests depth EQUAL).
+bool veg_fade_cut(vec4 info, vec2 frag, float frame) {
+    float hide = floor(info.y * 0.5 + 0.01);
+    if (info.x <= 0.0 && hide < 0.5) return false;
+    float n = fract(52.9829189 * fract(dot(frag + 5.588238 * frame, vec2(0.06711056, 0.00583715))));
+    if (info.x > 0.0) {
+        bool fine = info.y - 2.0 * hide > 0.5;
+        if (fine ? (n >= info.x) : (n < info.x)) return true;
+    }
+    // (a second number out of the first: among the pixels one level keeps, still evenly spread)
+    return hide > 0.5 && fract(n * 9.0 + 0.4142) < hide / 32.0;
+}

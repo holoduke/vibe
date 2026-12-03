@@ -1,0 +1,197 @@
+// Trees and bushes: which detail level, and how one hands over to the next (2026-12-03).
+//
+// The numbers of shaders/veg_cull.comp as plain functions - the shader has the same lines (keep
+// them in step); the CPU uses these for the shape a shadow ray meets (vegetation.cpp
+// collect_veg_rt_instances), for the streamed woods' thinning (veg_stream.cpp) and for the
+// VIBE_LOG_VEGLOD count. Tests: tests/test_veg_lod.cpp, tag [veglod].
+//
+// THE CHAIN, by a tree's size on the screen (pixels of its bounding radius, in the output
+// picture; so the field of view and the resolution are in it):
+//   whole tree -> thinned tree (continuous: branches and leaf cards go one by one, the leaves
+//   that stay are drawn larger; four index ranges of the same mesh) -> its baked card (64 views
+//   with depth and normals) -> the far wood (a share of the trees, each card drawn larger) ->
+//   the ground in the woods' colour (terrain_rm_main_light.glsl).
+// EVERY HAND-OVER IS A BLEND, never a switch:
+//   * thinning: each element grows from nothing (veg.vert), nothing to blend;
+//   * mesh <-> card: both are drawn over a band of sizes and share the pixels by a dither that
+//     the temporal filter resolves (card_blend);
+//   * a tree that the distance leaves out (the wood thins) is taken out by the same kind of
+//     dither, over a band of ITS OWN distance (presence_*): no cell of trees comes or goes at once.
+// Where a level is a STATE (the shape in the ray-tracing scene, a streamed cell's level) it has
+// hysteresis: it only changes once the measure is well past the border (detail_bucket_hyst).
+#pragma once
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+
+namespace vibe::veglod {
+
+inline float saturate(float x) { return std::clamp(x, 0.0f, 1.0f); }
+inline float smoothstep(float a, float b, float x) { const float t = saturate((x - a) / (b - a)); return t * t * (3.0f - 2.0f * t); }
+inline float fract(float x) { return x - std::floor(x); }
+
+// ---- size on the screen -------------------------------------------------------------------
+// Pixels per radian of the OUTPUT picture (vertical field of view 80 degrees unless given).
+inline float pixels_per_radian(float out_height_px, float fov_y_rad = 1.3962634f) { return out_height_px / (2.0f * std::tan(fov_y_rad * 0.5f)); }
+// A tree's own number (its wind phase) spreads the borders: neighbours never change together.
+inline float inst_dither(float phase) { return fract(phase * 2.7182818f) * 0.25f + 0.88f; }
+// `scale`: pixels per radian x the detail setting x the render-scale factor (vegetation.cpp).
+inline float screen_px(float radius_m, float dist_m, float scale, float phase) { return radius_m / std::max(dist_m, 0.1f) * scale * inst_dither(phase); }
+
+// ---- the thinned tree ---------------------------------------------------------------------
+// The share of a tree's branches / leaf cards that is drawn. `tri_px`: at most that many
+// triangles per pixel of the crown's disc (0: no such limit); `full_tris`: the whole mesh.
+inline float tree_detail(float px, bool bush, float tri_px, float full_tris) {
+    float detail = std::clamp(std::pow(px / (bush ? 25.0f : 60.0f), 1.4f), 0.03f, 1.0f);
+    if (tri_px > 0.0f) detail = std::min(detail, std::max(tri_px * 3.14159f * px * px / std::max(full_tris, 1.0f), 0.03f));
+    return detail;
+}
+constexpr int   kMeshLevels = 4;                         // index ranges of a tree's mesh
+constexpr int   kCardLevel = 4;                          // the baked card
+constexpr float kBucketDetail[kMeshLevels - 1] = { 0.5f, 0.22f, 0.09f };
+inline int detail_bucket(float detail) {
+    for (int k = 0; k < kMeshLevels - 1; ++k) if (detail > kBucketDetail[k]) return k;
+    return kMeshLevels - 1;
+}
+// With a memory: the level stays `prev` until the detail is `h` (as a share) past the border.
+// prev < 0: no memory.
+inline int detail_bucket_hyst(float detail, int prev, float h = 0.15f) {
+    const int b = detail_bucket(detail);
+    if (prev < 0 || b == prev) return b;
+    if (b > prev) return std::max(detail_bucket(detail * (1.0f + h)), prev);     // coarser: only when well under the border
+    return std::min(detail_bucket(detail / (1.0f + h)), prev);                   // finer: only when well over it
+}
+
+// ---- mesh <-> card ------------------------------------------------------------------------
+// Under `imp_px` the card comes in; from kCardBandLo x imp_px down the mesh is gone. In between
+// both are drawn: the mesh keeps the share `f` of the pixels, the card the rest.
+constexpr float kCardBandLo = 0.55f;
+struct CardBlend { bool mesh = true; bool card = false; float f = 0.0f; };
+inline CardBlend card_blend(float px, float imp_px, bool has_card) {
+    CardBlend b;
+    if (!has_card || px >= imp_px) return b;
+    b.card = true;
+    b.f = saturate((px - imp_px * kCardBandLo) / (imp_px * (1.0f - kCardBandLo)));
+    b.mesh = b.f > 0.0f;
+    return b;
+}
+
+// ---- presence: how much of a plant is there at all (1 all, 0 none; dithered in between) ----
+// A plant's own number 0..1 (which ones go first at the far end).
+inline float keep_number(float phase, float x, float z) { return fract(phase * 7.3891f + x * 0.37f + z * 0.61f); }
+// The far end of the draw distance: over its last fifth fewer and fewer stay, each one fading
+// over a band of its own instead of going at once.
+inline float presence_far(float keep, float d, float far_m) {
+    const float e = smoothstep(0.8f * far_m, far_m, d);
+    return saturate((keep + 0.12f - e * 1.12f) / 0.12f);
+}
+// Shrinking toward a pixel: gone at 0.9 .. 1.6 px (by its number), whole from 1.3 x that.
+inline float presence_size(float keep, float px) {
+    const float thr = 0.9f + 0.7f * keep;
+    return saturate((px / thr - 1.0f) / 0.3f);
+}
+// The wood thinning with distance (streamed cells): a tree with a reach is whole up to
+// kReachBand of it and gone at it. reach <= 0: no limit. `d`: the larger of its distance and the
+// camera's height over the land (from the air the wood thins as a whole).
+constexpr float kReachBand = 0.86f;
+inline float presence_reach(float reach, float d) {
+    if (reach <= 0.0f) return 1.0f;
+    return 1.0f - smoothstep(reach * kReachBand, reach, d);
+}
+// What the cull writes for the pixel shaders: hidden share in 32 steps (0: all there).
+inline int hide_steps(float presence) { return std::clamp(int(std::floor((1.0f - presence) * 32.0f)), 0, 32); }
+
+// ---- the streamed woods: every tree its own reach ---------------------------------------------
+// A cell of trees is kept in rank order (the big ones first). The engine brings a cell's trees to
+// life in leading parts by the distance to the cell's middle (kCellReach); what is SEEN is each
+// tree's own reach, at most the cell's border less the cell's half diagonal - so a tree is already
+// (still) out of sight when the cell's level brings it in (takes it away), and the wood thins
+// evenly instead of in rings: all of it to 560 m, half at 780, a quarter at 1280, the far shares
+// (the trees under the rank limits) at 1780 / 2480 / 3180, the rest to the draw distance.
+constexpr int   kCellLevels = 7;
+constexpr float kCellReach[kCellLevels] = { 380.0f, 900.0f, 1400.0f, 1900.0f, 2600.0f, 3300.0f, 1e9f };
+constexpr float kCellMargin = 120.0f;                    // half the diagonal of a 128 m cell + the 24 m the camera moves between two scans of the cells
+constexpr float kFullTo = 560.0f;                        // every tree stands to here
+constexpr float kBushLo = 200.0f;                        // bushes thin out from here to kCellReach[0] - kCellMargin
+inline float lerp(float a, float b, float t) { return a + (b - a) * t; }
+// The reach (m) of tree `i` of `n` in a cell; n_far[k]: how many leading trees the three far
+// levels show (n_far[0] >= n_far[1] >= n_far[2]). 0: no limit.
+inline float tree_reach(uint32_t i, uint32_t n, const uint32_t n_far[3]) {
+    const uint32_t n2 = std::max(uint32_t(std::ceil(float(n) * 0.5f)), n_far[0]);
+    const uint32_t n4 = std::max(uint32_t(std::ceil(float(n) * 0.25f)), n_far[0]);
+    const float hi[5] = { kCellReach[1] - kCellMargin, kCellReach[2] - kCellMargin, kCellReach[3] - kCellMargin,
+                          kCellReach[4] - kCellMargin, kCellReach[5] - kCellMargin };
+    auto in = [&](uint32_t a, uint32_t b, float far_r, float near_r) {       // a <= i < b: the first of them reaches furthest
+        return lerp(far_r, near_r, (float(i - a) + 0.5f) / float(std::max(b - a, 1u)));
+    };
+    if (i < n_far[2]) return 0.0f;
+    if (i < n_far[1]) return in(n_far[2], n_far[1], hi[4], hi[3]);
+    if (i < n_far[0]) return in(n_far[1], n_far[0], hi[3], hi[2]);
+    if (i < n4)       return in(n_far[0], n4, hi[2], hi[1]);
+    if (i < n2)       return in(n4, n2, hi[1], hi[0]);
+    return in(n2, std::max(n, n2 + 1), hi[0], kFullTo);
+}
+// A bush's reach from a number 0..1 of its own.
+inline float bush_reach(float u) { return lerp(kBushLo, kCellReach[0] - kCellMargin, saturate(u)); }
+// How many of a cell's `n` trees are live at a level (what veg_stream.cpp asks for).
+inline uint32_t live_trees(int level, uint32_t n, const uint32_t n_far[3]) {
+    if (level <= 1) return n;
+    if (level == 2) return std::min(n, std::max(uint32_t(std::ceil(float(n) * 0.5f)), n_far[0]));
+    if (level == 3) return std::min(n, std::max(uint32_t(std::ceil(float(n) * 0.25f)), n_far[0]));
+    if (level < kCellLevels) return n_far[level - 4];
+    return 0;
+}
+// The level of a cell whose middle is `d` away (`prev`: the level it has, kCellLevels = none;
+// a cell keeps its level until 8 % past the border).
+inline int cell_level(float d, int prev) {
+    for (int l = 0; l < kCellLevels; ++l)
+        if (d < kCellReach[l] * (prev <= l ? 1.08f : 1.0f)) return l;
+    return kCellLevels - 1;
+}
+
+// The reach travels in the instance record with the archetype's number: the number is read
+// rounded (uint(y + 0.5)), so its fraction is free. 0.02 .. 0.45 = 0 .. kReachMax metres; under
+// 0.01: no reach. (veg_cull.comp decodes it the same way.)
+constexpr float kReachMax = 4096.0f;
+inline float encode_reach(int arch, float reach_m) {
+    if (reach_m <= 0.0f) return float(arch);
+    return float(arch) + 0.02f + 0.43f * saturate(reach_m / kReachMax);
+}
+inline float decode_reach(float y) {
+    const float f = y - std::floor(y + 0.5f);
+    return f < 0.01f ? 0.0f : saturate((f - 0.02f) / 0.43f) * kReachMax;
+}
+inline int decode_arch(float y) { return int(y + 0.5f); }
+
+// The share of a closed wood's trees still drawn at a distance (what the ground's far colour
+// makes up for - terrain_rm_main_light.glsl has the same knots).
+inline float wood_share(float d) {
+    const float hi[5] = { kCellReach[1] - kCellMargin, kCellReach[2] - kCellMargin, kCellReach[3] - kCellMargin,
+                          kCellReach[4] - kCellMargin, kCellReach[5] - kCellMargin };
+    if (d <= kFullTo) return 1.0f;
+    if (d <= hi[0]) return lerp(1.0f, 0.5f, (d - kFullTo) / (hi[0] - kFullTo));
+    if (d <= hi[1]) return lerp(0.5f, 0.25f, (d - hi[0]) / (hi[1] - hi[0]));
+    if (d <= hi[2]) return lerp(0.25f, 0.14f, (d - hi[1]) / (hi[2] - hi[1]));
+    if (d <= hi[3]) return lerp(0.14f, 0.085f, (d - hi[2]) / (hi[3] - hi[2]));
+    if (d <= hi[4]) return lerp(0.085f, 0.05f, (d - hi[3]) / (hi[4] - hi[3]));
+    return 0.05f;
+}
+
+// ---- hooks (vegetation.cpp reads the environment once) ------------------------------------------
+//   VIBE_VEG_FORCE_LOD=<0..4>  every tree / bush at that level (4: the card, where it has one)
+//   VIBE_VEG_LOD_COLOURS=1     tint by level: red whole, orange, yellow, green, blue card;
+//                              white where two levels blend, magenta while a plant fades in or out
+//   VIBE_VEG_NO_FADE=1         the old way: no presence fades, cells of trees come and go at once
+//   VIBE_LOG_VEGLOD=1          once a second: plants per level, level changes, and how many
+//                              plants came or went while in sight ("pops")
+inline int  hook_force_lod() { static const int v = std::getenv("VIBE_VEG_FORCE_LOD") ? std::clamp(std::atoi(std::getenv("VIBE_VEG_FORCE_LOD")), 0, 4) : -1; return v; }
+inline bool hook_colours()   { static const bool v = std::getenv("VIBE_VEG_LOD_COLOURS") != nullptr; return v; }
+inline bool hook_no_fade()   { static const bool v = std::getenv("VIBE_VEG_NO_FADE") != nullptr; return v; }
+inline bool hook_log()       { static const bool v = std::getenv("VIBE_LOG_VEGLOD") != nullptr; return v; }
+// Plants of the streamed woods that came or went while they could be seen (veg_stream.cpp counts, the log line resets).
+inline std::atomic<uint32_t> g_pops{ 0 };
+
+}  // namespace vibe::veglod
