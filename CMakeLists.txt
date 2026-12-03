@@ -463,6 +463,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/car_damage.cpp
     src/engine/vk_engine/car_shot.cpp
     src/engine/vk_engine/car_hits.cpp
+    src/engine/vk_engine/car_lamps.cpp
     src/engine/vk_engine/car_entry.cpp
     src/engine/vk_engine/sound_env.cpp
     src/engine/vk_engine/gfx_quality.cpp

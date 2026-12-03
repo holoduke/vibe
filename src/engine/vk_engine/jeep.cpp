@@ -122,6 +122,11 @@ const JMat kJMats[] = {
     { "j_light",       -1, { 0.90f, 0.89f, 0.82f }, 1.0f, { 0.9f, 0.86f, 0.70f }, true },
     { "j_light_red",   -1, { 0.55f, 0.03f, 0.02f }, 1.0f, { 0.8f, 0.04f, 0.03f }, true },
     { "j_light_amber", -1, { 0.80f, 0.38f, 0.03f }, 1.0f, {}, false },
+    // (2026-12-03, the lamps as sections - engine/car_lamps.h: running lights, the lit lens round a beam, brake, reverse)
+    { "j_light_drl",   -1, { 0.90f, 0.91f, 0.93f }, 1.0f, {}, false },
+    { "j_light_lens",  -1, { 0.80f, 0.80f, 0.77f }, 1.0f, {}, false },
+    { "j_light_brake", -1, { 0.40f, 0.02f, 0.02f }, 1.0f, {}, false },
+    { "j_light_rev",   -1, { 0.86f, 0.86f, 0.84f }, 1.0f, {}, false },
     { "j_dash",        -1, { 0.022f, 0.024f, 0.022f }, 1.0f, {}, false },
     { "j_gauge",       -1, { 0.78f, 0.77f, 0.70f }, 1.0f, {}, false },
 };
@@ -142,13 +147,18 @@ const JMat kSMats[] = {
     { "s_light",       -1, { 0.92f, 0.92f, 0.88f }, 1.0f, { 0.9f, 0.88f, 0.76f }, true },
     { "s_light_red",   -1, { 0.60f, 0.02f, 0.02f }, 1.0f, { 0.9f, 0.03f, 0.02f }, true },
     { "s_light_amber", -1, { 0.80f, 0.38f, 0.03f }, 1.0f, {}, false },
+    { "s_light_drl",   -1, { 0.90f, 0.91f, 0.93f }, 1.0f, {}, false },
+    { "s_light_lens",  -1, { 0.80f, 0.80f, 0.77f }, 1.0f, {}, false },
+    { "s_light_brake", -1, { 0.40f, 0.02f, 0.02f }, 1.0f, {}, false },
+    { "s_light_rev",   -1, { 0.86f, 0.86f, 0.84f }, 1.0f, {}, false },
     { "s_gauge",       -1, { 0.80f, 0.79f, 0.74f }, 1.0f, {}, false },
     // the ambulance's livery (tools/ambulance/make_ambulance.py): red and yellow blocks, the lenses of its beacons
     { "s_red",         -1, { 0.62f, 0.035f, 0.030f }, 1.0f, {}, false },
     { "s_yellow",      -1, { 0.86f, 0.66f, 0.04f }, 1.0f, { 0.02f, 0.015f, 0.0f }, false },
     { "s_blue",        -1, { 0.05f, 0.14f, 0.70f }, 1.0f, { 0.0f, 0.01f, 0.05f }, false },
 };
-const JMat* jmat(const std::string& n) {
+const JMat* jmat(const std::string& n0) {
+    const std::string n = n0.substr(0, n0.find('@'));      // ("@r": the right-hand half of a group split by side - car_lamps_scan)
     for (const JMat& m : kSMats) if (n == m.name) return &m;
 
     for (const JMat& m : kJMats) if (n == m.name) return &m;
@@ -636,6 +646,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
     const bool has_doors = dir.find("jeep") == std::string::npos && !is_bus && !std::getenv("VIBE_NO_CAR_DOORS");      // (the jeep is open-sided)
     const bool has_pieces = !is_bus && !std::getenv("VIBE_NO_CAR_PIECES");
     std::vector<game::MeshGroup> body_groups = car_mesh_groups(dir + "/body.mesh");
+    car_lamps_scan(J, body_groups);      // (the lamps: indicators split by side, the lit clusters found - car_lamps.cpp)
     car_damage::Shape shape;
     {
         glm::vec3 lo(1e9f), hi(-1e9f);
@@ -769,7 +780,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             lm.bmin = glm::vec3(1e9f); lm.bmax = glm::vec3(-1e9f);
             for (auto& v : lm.verts) { v.u /= m->tile; v.v /= m->tile; lm.bmin = glm::min(lm.bmin, v.p); lm.bmax = glm::max(lm.bmax, v.p); }
             made.push_back(make_mesh_part(lm));
-            kinds.push_back(g.name.find("light_red") != std::string::npos ? 2 : (g.name.size() > 6 && g.name.compare(g.name.size() - 6, 6, "_light") == 0) ? 1 : 0);
+            kinds.push_back(uint8_t(car_lamps::section_of(g.name)));      // (which lamp section, if any: engine/car_lamps.h)
             bounds.push_back({ lm.bmin, lm.bmax });
             paints.push_back(g.name == "s_paint" ? 1 : 0);
             if (keep && dmodel_new) {
@@ -1329,8 +1340,15 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             // six kinds of 2026-11-27) stand side by side in a row from (x, z), all facing yaw (tests).
             if (const char* row = std::getenv("VIBE_TEST_CAR_ROW")) {
                 float rx = 0.0f, rz = 0.0f, ry = 0.0f, step = 4.5f; int first = 8;
-                if (std::sscanf(row, "%f,%f,%f,%f,%d", &rx, &rz, &ry, &step, &first) >= 3 && int(i) >= first) {
-                    const float k = step * float(int(i) - first);
+                // (VIBE_TEST_CAR_PICK=<i>,<j>,...: only these cars, in this order, make the row - three kinds side by side for a picture)
+                int slot = int(i) - first;
+                if (static const char* pk = std::getenv("VIBE_TEST_CAR_PICK")) {
+                    slot = -1; int n = 0;
+                    for (const char* c = pk; *c; ++n) { if (std::atoi(c) == int(i)) { slot = n; break; } while (*c && *c != ',') ++c; if (*c == ',') ++c; }
+                    first = 0;
+                }
+                if (std::sscanf(row, "%f,%f,%f,%f,%d", &rx, &rz, &ry, &step, &first) >= 3 && slot >= 0 && (std::getenv("VIBE_TEST_CAR_PICK") || int(i) >= first)) {
+                    const float k = step * float(std::getenv("VIBE_TEST_CAR_PICK") ? slot : int(i) - first);
                     p = glm::vec3(rx + std::cos(ry) * k, 0.0f, rz - std::sin(ry) * k); yaw = ry;      // (along the cars' right)
                 }
             }
@@ -1814,13 +1832,8 @@ void VulkanEngine::jeep_place(JeepState& J, const PhysicsWorld::VehicleState& pr
         g.xf_prev = m_prev; g.xf = m;
         // (lamps: lit when they are on - emissive.a = 2: by day as by night)
         const uint8_t kd = J.kind[i - J.draw_first];
-        if (kd == 1) g.emissive = J.lights_on ? glm::vec4(2.8f, 2.7f, 2.3f, 2.0f) : glm::vec4(0.0f);
-        if (kd == 2) {
-            // (2026-12-01, the owner: "the red lights glow too much": 3.2 / 0.75 were well over the
-            // glare's emissive threshold and the bloom's - a deep red at that level blows into a halo)
-            const float s = J.braking() ? 2.2f : (J.lights_on ? 0.5f : 0.0f);
-            g.emissive = glm::vec4(s, s * 0.04f, s * 0.03f, s > 0.0f ? 2.0f : 0.0f);
-        }
+        // (2026-12-03: each lamp SECTION by itself - low beam, running lights, tail, brake, indicators, reverse: car_lamps.cpp)
+        if (kd) g.emissive = car_lamp_emissive(J, kd);
         glm::vec3 lo(1e9f), hi(-1e9f);
         const auto& b = J.local[i - J.draw_first];
         for (int k = 0; k < 8; ++k) {
@@ -2744,19 +2757,8 @@ void VulkanEngine::jeep_fx(std::vector<Vertex>& marks, std::vector<Vertex>& puff
         const Vertex q2{ p + a + b, t, { 1.0f, 1.0f } }, q3{ p - a + b, t, { -1.0f, 1.0f } };
         glow.insert(glow.end(), { q0, q1, q2, q0, q2, q3 });
     };
-    // (the NPC engine's cars: the same lamps - head lights when they are on, tail lights, brake lights)
-    for (const NpcCar& nc : npc_cars_) {
-        if (nc.agent < 0 || !nc.car->posed) continue;
-        const JeepState* c = nc.car;
-        const glm::mat4& B = c->st.body;
-        const glm::vec3 f = -glm::normalize(glm::vec3(B[2]));
-        const bool braking = c->braking();
-        for (int s = 0; s < 2; ++s) {
-            if (c->lights_on) flare(glm::vec3(B * glm::vec4(c->head[s], 1.0f)) + f * 0.05f, f, 0.42f, glm::vec3(1.0f, 0.95f, 0.85f) * 2.4f * head_day, 60.0f);
-            if (c->lights_on || braking)
-                flare(glm::vec3(B * glm::vec4(c->tail[s], 1.0f)) - f * 0.05f, -f, braking ? 0.30f : 0.20f, glm::vec3(1.0f, 0.06f, 0.04f) * (glow_old ? (braking ? 2.6f : 0.9f) : (braking ? 1.5f : 0.5f)), braking ? 40.0f : 30.0f);
-        }
-    }
+    // (every car's lamps, the traffic's too: a sprite per lit cluster in its own outline - car_lamps.cpp, 2026-12-03)
+    car_lamps_glare(glow, eye, R, U, head_day);
     // (the police cars' light bars: the lamp that is lit, seen from all round)
     if (cars_x_)
         for (const CarTrafficState::Bar& b : cars_x_->bars)
@@ -2766,12 +2768,8 @@ void VulkanEngine::jeep_fx(std::vector<Vertex>& marks, std::vector<Vertex>& puff
         if (c->posed) {
             const glm::mat4& B = c->st.body;
             const glm::vec3 f = -glm::normalize(glm::vec3(B[2]));
-            const bool braking = c->braking();
             for (int s = 0; s < 2; ++s) {
-                if (c->lights_on) flare(glm::vec3(B * glm::vec4(c->head[s], 1.0f)) + f * 0.05f, f, 0.42f, glm::vec3(1.0f, 0.95f, 0.85f) * 2.4f * head_day, 60.0f);
                 if (c->boosting) flare(glm::vec3(B * glm::vec4(c->tail[s], 1.0f)) - f * 0.08f, -f, 0.36f, glm::vec3(0.35f, 0.65f, 1.0f) * 3.2f, 40.0f);
-                if (c->lights_on || braking)
-                    flare(glm::vec3(B * glm::vec4(c->tail[s], 1.0f)) - f * 0.05f, -f, braking ? 0.30f : 0.20f, glm::vec3(1.0f, 0.06f, 0.04f) * (glow_old ? (braking ? 2.6f : 0.9f) : (braking ? 1.5f : 0.5f)), braking ? 40.0f : 30.0f);
             }
         }
         for (int w = 0; w < 4 && !gpu_decals_on(); ++w) {          // (the GPU decal store lays them instead: gpu_decal_tyre)
@@ -4012,7 +4010,7 @@ void VulkanEngine::npc_car_add(const JeepState& T) {
         JeepState* c = new JeepState();
         c->loaded = true; c->dir = T.dir; c->tune = T.tune;
         c->head[0] = T.head[0]; c->head[1] = T.head[1]; c->tail[0] = T.tail[0]; c->tail[1] = T.tail[1];
-        c->kind = T.kind; c->painted = T.painted; c->local = T.local;
+        c->kind = T.kind; c->painted = T.painted; c->local = T.local; c->spots = T.spots; c->lamp_has_brake = T.lamp_has_brake;
         c->hip = T.hip; c->legs = T.legs; c->rim_r = T.rim_r;
         c->door_open_rad = T.door_open_rad; c->entry_variant = T.entry_variant; c->entry_handle_up = T.entry_handle_up; c->entry_t_in = T.entry_t_in; c->lean_rad = T.lean_rad; c->lean_out = T.lean_out;
         c->pedal = T.pedal; c->foot_rest = T.foot_rest; c->floor_y = T.floor_y; c->back_deg = T.back_deg; c->has_feet = T.has_feet;
@@ -4247,7 +4245,8 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
             if (p.kind != npc::Kind::Person || int(p.car) != c.agent || (p.act != npc::Act::CarEnter && p.act != npc::Act::CarExit)) continue;
             if (p.act_t > 0.05f && p.act_t < npc::kActTime[int(p.act)] - 0.55f) J.door_want[p.seat & 1] = 1.0f;
         }
-        J.brake_in = (accel < -0.8f && std::abs(v.speed) > 0.2f) ? 1.0f : 0.0f;
+        // (2026-12-03: and while it stands with its driver at the wheel - a queue is a row of brake lights)
+        J.brake_in = ((accel < -0.8f && std::abs(v.speed) > 0.2f) || (v.pose == npc::Pose::Drive && std::abs(v.speed) < 0.15f)) ? 1.0f : 0.0f;
         J.body_prev = jump ? B : prev.body;
         J.posed = true;
         jeep_place(J, jump ? J.st : prev, dt);

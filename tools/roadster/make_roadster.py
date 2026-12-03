@@ -447,6 +447,43 @@ def loft(g, rings, caps=(None, None), closed=True):
 def lerp(a, b, t): return a + (b - a) * t
 
 
+def sealed_beam(r, z0, lens_g, hot_g, seg=24, nrib=9, lift=0.0015):
+    """The face of a round sealed-beam lamp, local +z = outward, its rim at radius r, height z0:
+    a bright seat ring, a slightly domed lens with vertical flutes (ribs along local y, real
+    geometry) and a small raised hot centre (30 % of the radius) in a group of its own."""
+    rf = r * 0.93; H = r * 0.20; rh = r * 0.30
+    def zf(q): return z0 + 0.004 + H * (1.0 - min(1.0, q / rf) ** 2)
+    lathe(METAL, [(r, z0), (rf, z0 + 0.004)], seg)                       # the reflector's rim round the glass
+    with smooth(60.0):
+        lathe(lens_g, [(rf * t, zf(rf * t)) for t in (1.0, 0.86, 0.68, 0.50)] + [(rh, zf(rh))], seg)
+    with smooth(60.0):
+        lathe(hot_g, [(rh, zf(rh)), (rh, zf(rh) + 0.0012), (rh * 0.6, zf(rh * 0.6) + 0.0016), (0.0, zf(0.0) + 0.0018)], seg)
+    re = rf * 0.97; pitch = 2.0 * re / nrib; hw = pitch * 0.30
+    for k in range(nrib):
+        x = -re + pitch * (k + 0.5)
+        ym = math.sqrt(max(1e-9, re * re - (abs(x) + hw) ** 2))
+        gap = rh + 0.003
+        if abs(x) < gap:
+            yg = math.sqrt(gap * gap - x * x) if abs(x) < gap else 0.0
+            spans = [(-ym, -yg), (yg, ym)]
+        else:
+            spans = [(-ym, ym)]
+        for ya, yb in spans:
+            if yb - ya < 0.004: continue
+            m = max(2, int(math.ceil((yb - ya) / (r * 0.28))))
+            L = []; Rr = []; Pk = []
+            for i in range(m + 1):
+                y = lerp(ya, yb, i / m)
+                L.append((x - hw, y, zf(math.hypot(x - hw, y)) + 0.0002))
+                Rr.append((x + hw, y, zf(math.hypot(x + hw, y)) + 0.0002))
+                Pk.append((x, y, zf(math.hypot(x, y)) + lift))
+            for i in range(m):
+                quad(lens_g, L[i], L[i + 1], Pk[i + 1], Pk[i], [(-lift, 0.0, hw)] * 4)
+                quad(lens_g, Rr[i], Rr[i + 1], Pk[i + 1], Pk[i], [(lift, 0.0, hw)] * 4)
+            tri(lens_g, (L[0], Rr[0], Pk[0]), [(0.0, -lift, hw)] * 3)
+            tri(lens_g, (L[m], Rr[m], Pk[m]), [(0.0, lift, hw)] * 3)
+
+
 
 # ================================================================== the measures
 WR, WW = 0.32, 0.165           # wheel radius, tyre width
@@ -474,7 +511,8 @@ WS_Y0, WS_TOP = 0.665, 1.205   # windscreen: foot on the cowl, top rail centre h
 PAINT, DARK, CARBON, METAL, RUBBER, GLASS, DASH, SEAT = 's_paint', 's_paint_dark', 's_carbon', 's_metal', 's_rubber', 's_glass', 's_dash', 's_seat'
 CANVAS = 'j_seat'
 GROUPS = ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_rim', 's_tyre', 's_brake', 's_caliper', 's_seat', 's_dash', 's_metal',
-          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge', 'j_seat']
+          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge', 'j_seat',
+          's_light_lens', 's_light_brake', 's_light_rev']
 GI = {g: i for i, g in enumerate(GROUPS)}
 MAT = {g: bpy.data.materials.new(g) for g in GROUPS}
 rad = math.radians
@@ -756,6 +794,7 @@ LAMPS = {}
 HEAD_X, HEAD_Z, HEAD_R = 0.585, 0.565, 0.078
 TAIL_X, TAIL_Z, TAIL_R = 0.585, 0.585, 0.052
 TAILA_Z, TAILA_R = 0.475, 0.032                       # the amber one under it
+REV_AT = (-0.43, 0.47)                                 # the reverse lamp (x, z)
 GR_Z, GR_A, GR_B = 0.405, 0.27, 0.115                  # the oval grille: centre height, half width, half height
 
 
@@ -892,18 +931,29 @@ def build_body():
             with xf(T(HEAD_X, ty - 0.05, HEAD_Z) @ RX(rad(-90.0))):          # local z -> forward
                 with smooth(50.0):
                     lathe(METAL, [(r + 0.004, 0.0), (r + 0.006, 0.050), (r + 0.017, 0.060), (r + 0.014, 0.068), (r + 0.003, 0.070)], 32)
-                lathe('s_light', [(r + 0.003, 0.036), (r * 0.80, 0.050), (r * 0.45, 0.058), (0.0, 0.060)], 32)
+                sealed_beam(r + 0.003, 0.036, 's_light_lens', 's_light', 32, 11)                # a sealed beam behind the pod's glass
                 lathe(GLASS, [(r + 0.004, 0.062), (r * 0.75, 0.070), (r * 0.40, 0.074), (0.0, 0.075)], 32)
             # indicator on the apron, under the lamp
             iy = nose_y(0.45, 0.40)
             with xf(T(0.45, iy - 0.01, 0.40) @ RX(rad(-90.0))):
                 lathe(METAL, [(0.034, 0.0), (0.034, 0.016), (0.030, 0.020)], 20)
                 lathe('s_light_amber', [(0.030, 0.012), (0.020, 0.024), (0.0, 0.027)], 20)
-            # tail lamp (red) and indicator (amber) on the rear wing
+            # tail lamp (a red ring round a brake centre) and indicator (amber) on the rear wing
             for z, r, g, ty in ((TAIL_Z, TAIL_R, 's_light_red', LAMPS['tail_y']), (TAILA_Z, TAILA_R, 's_light_amber', LAMPS['taila_y'])):
                 with xf(T(TAIL_X, ty + 0.035, z) @ RX(rad(90.0))):           # local z -> rearward
                     lathe(METAL, [(r + 0.003, 0.0), (r + 0.004, 0.040), (r + 0.011, 0.046), (r + 0.008, 0.052), (r + 0.001, 0.053)], 28)
-                    lathe(g, [(r + 0.002, 0.030), (r * 0.75, 0.050), (r * 0.40, 0.056), (0.0, 0.057)], 28)
+                    if g == 's_light_red':
+                        lathe(g, [(r + 0.002, 0.030), (r * 0.75, 0.050), (r * 0.52, 0.0545)], 28)
+                        lathe(METAL, [(r * 0.52, 0.0545), (r * 0.52, 0.0570), (r * 0.45, 0.0570)], 28)
+                        lathe('s_light_brake', [(r * 0.45, 0.0570), (r * 0.26, 0.0592), (0.0, 0.0600)], 28)
+                    else:
+                        lathe(g, [(r + 0.002, 0.030), (r * 0.75, 0.050), (r * 0.40, 0.056), (0.0, 0.057)], 28)
+    # one small reverse lamp on the tail panel, beside the number plate
+    rvx, rvz = REV_AT
+    with xf(T(rvx, tail_y(rvx, rvz) + 0.006, rvz) @ RX(rad(90.0))):          # local z -> rearward
+        with smooth(50.0):
+            lathe(METAL, [(0.024, 0.0), (0.030, 0.012), (0.031, 0.024), (0.028, 0.029), (0.024, 0.030)], 20)
+        lathe('s_light_rev', [(0.024, 0.026), (0.016, 0.032), (0.0, 0.034)], 20)
     # the grille: bright surround, vertical bars
     g2 = LAMPS['grille']; nu, nv = len(g2), len(g2[0])
     rim_pts = [g2[i][0] for i in range(nu)] + [g2[nu - 1][j] for j in range(1, nv)] + [g2[i][nv - 1] for i in range(nu - 2, -1, -1)] + [g2[0][j] for j in range(nv - 2, 0, -1)]
@@ -1088,7 +1138,7 @@ assert abs(W_ - 1.62) < 0.01, 'width %.3f' % W_
 assert 1.20 <= H_ <= 1.24, 'height %.3f' % H_
 assert 0.13 <= blo.z <= 0.17, 'ground clearance %.3f' % blo.z
 NEED = {'body': ['s_paint', 's_paint_dark', 's_glass', 's_seat', 's_dash', 's_metal', 's_rubber', 's_light', 's_light_red',
-                 's_light_amber', 's_gauge', 'j_seat'],
+                 's_light_amber', 's_gauge', 'j_seat', 's_light_lens', 's_light_brake', 's_light_rev'],
         'wheel': ['s_tyre', 's_rim', 's_brake', 's_metal'], 'steering': ['s_seat', 's_dash', 's_metal']}
 for nm, grp in (('body', BODY), ('wheel', WHEEL), ('steering', STEER)):
     for g in NEED[nm]: assert len(grp.get(g, [])) >= 3, '%s: group %s is empty' % (nm, g)
@@ -1157,7 +1207,8 @@ def preview():
             's_rim': (0.70, 0.71, 0.72), 's_tyre': (0.03, 0.03, 0.03), 's_brake': (0.32, 0.31, 0.30), 's_caliper': (0.10, 0.10, 0.10),
             's_seat': (0.62, 0.40, 0.22), 's_dash': (0.06, 0.06, 0.065), 's_metal': (0.80, 0.80, 0.80), 's_rubber': (0.015, 0.015, 0.015),
             's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05), 's_gauge': (0.92, 0.90, 0.84),
-            'j_seat': (0.55, 0.50, 0.40)}
+            'j_seat': (0.55, 0.50, 0.40),
+            's_light_lens': (0.86, 0.88, 0.90), 's_light_brake': (0.55, 0.0, 0.0), 's_light_rev': (0.95, 0.96, 1.0)}
     for ob in list(bpy.data.objects): bpy.data.objects.remove(ob)
     sc = bpy.context.scene
     mats = {}
@@ -1214,6 +1265,9 @@ def preview():
              ('wheel', (1.8, 2.15, 0.50), (0.65, 1.20, 0.33), 50.0, False),
              ('driver', eye, (-0.25, 2.5, 0.80), 16.0, False),
              ('under', (2.6, 2.6, -2.0), (0.0, 0.0, 0.4), 35.0, True)]
+    if os.environ.get('ROADSTER_CAM'):                  # a throw-away view: x,y,z,lookx,looky,lookz,lens
+        c = [float(a) for a in os.environ['ROADSTER_CAM'].split(',')]
+        views.append(('debug', tuple(c[0:3]), tuple(c[3:6]), c[6], False))
     only = os.environ.get('ROADSTER_VIEWS')
     for name, pos, look, lens, hide_ground in views:
         if only and name not in only.split(','): continue

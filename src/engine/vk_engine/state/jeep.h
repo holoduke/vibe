@@ -5,6 +5,7 @@
 // car_damage.cpp (moved here from jeep.cpp, 2026-11-27).
 #include "engine/vk_engine.h"
 #include "engine/physics_world.h"
+#include "engine/car_lamps.h"
 
 #include <algorithm>
 #include <cmath>
@@ -80,7 +81,33 @@ struct VulkanEngine::JeepState {
     float     brake_in = 0.0f;
     int8_t    dir_brake = 0;       // braking to a stop before going the other way: +1 to go forward, -1 to reverse (jeep_tick)
     glm::vec3 head[2]{ { -0.4f, 0.85f, -1.8f }, { 0.4f, 0.85f, -1.8f } }, tail[2]{ { -0.6f, 0.6f, 1.8f }, { 0.6f, 0.6f, 1.8f } };
-    std::vector<uint8_t> kind;
+    std::vector<uint8_t> kind;         // each drawn part's lamp section (engine/car_lamps.h Section; 0: not a lamp)
+    // THE LAMPS AS SECTIONS (2026-12-03; engine/car_lamps.h, vk_engine/car_lamps.cpp). `spots`: the clusters of
+    // emitting triangles of the model (the car's frame): middle, axis, half width / height / depth, area, the
+    // share of its section's glare it carries. What the car does for them: backing, indicating (1 left, 2
+    // right, 3 hazard lights - `hazard_t` seconds of them left after a crash), found from how the body moves.
+    struct LampSpot { glm::vec3 p{0.0f}, axis{0.0f, 0.0f, -1.0f}; float hw = 0.05f, hh = 0.05f, hd = 0.02f, area = 0.0f, share = 1.0f; uint8_t sec = 0; };
+    std::vector<LampSpot> spots;
+    bool      lamp_has_brake = false, lamp_rev = false, lamp_has_prev = false;
+    uint8_t   lamp_blink = 0;
+    float     hazard_t = 0.0f, lamp_speed = 0.0f, lamp_steer = 0.0f;
+    glm::vec2 lamp_p{0.0f}, lamp_f{0.0f, -1.0f};
+    car_lamps::Indicate lamp_ind;
+    car_lamps::State lamp_state(double now, int test) const {
+        car_lamps::State s;
+        s.lights = lights_on; s.running = snd_running || driving || net_driven;
+        s.braking = braking(); s.reversing = lamp_rev; s.blink = lamp_blink; s.has_brake = lamp_has_brake;
+        // (no two cars flash in step: each by its own place in memory)
+        s.blink_on = car_lamps::flasher_on(now, float((reinterpret_cast<uintptr_t>(this) >> 6) % 97u) / 97.0f);
+        if (test & 1) s.lights = true;
+        if (test & 2) s.braking = true;
+        if (test & 4) s.blink |= 1;
+        if (test & 8) s.blink |= 2;
+        if (test & 16) s.reversing = true;
+        if (test & 32) s.running = true;
+        if (test & 64) s.blink_on = true;
+        return s;
+    }
     std::vector<uint8_t> painted;      // which drawn parts carry the body's paint
     int       cam_mode = 1;            // the view: 0 near, 1 medium, 2 far, 3 from the driver's seat (middle mouse button)
     // The chase view's own: how much the car tumbles (0 on its wheels .. 1 rolling / in the air)

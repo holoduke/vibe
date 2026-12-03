@@ -92,8 +92,10 @@ vec3 vl_at(VlLight L, vec3 p, out vec3 ld, out float d) {
         vec3 fwd = -ld;
         float c = dot(fwd, L.dir_cos.xyz);
         f *= smoothstep(L.dir_cos.w, max(L.info.w, L.dir_cos.w + 1e-3), c);
-        if ((vl_flags(L) & VL_FLAG_DIPPED) != 0)     // (a dipped beam: nothing above the axis)
-            f *= 1.0 - smoothstep(-0.004, 0.012, fwd.y - L.dir_cos.y);
+        if ((vl_flags(L) & VL_FLAG_DIPPED) != 0) {   // (a dipped beam: nothing above the axis - but for the kink to the kerb's side, as scene_ubo.glsl car_beam_pattern)
+            float kh = dot(fwd, normalize(vec3(-L.dir_cos.z, 0.0, L.dir_cos.x)));
+            f *= 1.0 - smoothstep(-0.004, 0.012, fwd.y - L.dir_cos.y - clamp(kh, 0.0, 0.13) * 0.27);
+        }
     }
     return L.col_size.rgb * f;
 }

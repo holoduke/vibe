@@ -415,7 +415,8 @@ STEER_HUB = (-SEAT_X, 0.52, 1.75)
 PAINT, DARK, STEEL, METAL, CHROME, RUBBER, GLASS, DASH, SEAT, CANVAS = (
     's_paint', 's_paint_dark', 's_carbon', 'j_metal', 's_metal', 's_rubber', 's_glass', 's_dash', 's_seat', 'j_seat')
 GROUPS = ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_rim', 's_tyre', 's_brake', 's_caliper', 's_seat', 's_dash', 's_metal',
-          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge', 'j_seat', 'j_metal']
+          's_rubber', 's_light', 's_light_lens', 's_light_drl', 's_light_red', 's_light_brake', 's_light_amber', 's_light_rev', 's_gauge',
+          'j_seat', 'j_metal']
 rad = math.radians
 
 
@@ -483,6 +484,30 @@ def lamp(pos, r, g_lens, front=True, depth=0.03, rim=CHROME):
     with xf(T(*pos) @ RX(math.radians(-90.0 if front else 90.0))):
         lathe(rim, [(r * 1.18, 0.0), (r * 1.18, depth * 0.8), (r, depth)], 20)
         lathe(g_lens, [(r, depth), (r * 0.86, depth + r * 0.20), (r * 0.5, depth + r * 0.32), (0.0, depth + r * 0.36)], 20)
+
+
+def headlamp(pos, r, depth=0.04):
+    """A round reflector head lamp looking forward: chrome rim, the hollow reflector bowl (s_light_lens: it
+    glows dimly with the beam), the bulb with its cap in the middle (s_light: the low beam itself) and a
+    domed clear lens over them."""
+    with xf(T(*pos) @ RX(math.radians(-90.0))):
+        lathe(CHROME, [(r * 1.18, 0.0), (r * 1.18, depth * 0.8), (r, depth)], 20)
+        lathe('s_light_lens', [(r, depth), (r * 0.80, depth * 0.62), (r * 0.52, depth * 0.34), (r * 0.27, depth * 0.2)], 20)
+        lathe('s_light', [(r * 0.27, depth * 0.2), (r * 0.27, depth * 0.62), (r * 0.20, depth * 0.86), (r * 0.10, depth * 0.95)], 16)
+        lathe(CHROME, [(r * 0.10, depth * 0.95), (r * 0.08, depth * 1.08), (0.0, depth * 1.12)], 12)        # the bulb's cap
+        lathe(GLASS, [(r, depth), (r * 0.86, depth + r * 0.20), (r * 0.5, depth + r * 0.32), (0.0, depth + r * 0.36)], 20)
+
+
+def tail_cluster(x0, x1, y, z0, z1):
+    """A lorry's rear lamp cluster on a face at y, looking back: a dark housing with four chambers in a
+    row - from the outside in: indicator, brake, tail, reverse - the housing showing between them."""
+    cbox(DARK, (x0, y - 0.014, z0), (x1, y + 0.004, z1), 0.004)
+    w = x1 - x0 - 0.012
+    cells = (('s_light_rev', 0.17), ('s_light_red', 0.29), ('s_light_brake', 0.29), ('s_light_amber', 0.25))
+    x = x0 + 0.006
+    for g, f in cells:
+        cbox(g, (x + 0.003, y - 0.021, z0 + 0.008), (x + w * f - 0.003, y - 0.006, z1 - 0.008), 0.004)
+        x += w * f
 
 
 def gauge(x, y, z, r, needle_deg):
@@ -698,11 +723,12 @@ def build_body():
             bolts((BON_HW + 0.03, CAB_Y1 + 0.08, WING_Z), (BON_HW + 0.03, BON_Y1 - 0.05, WING_Z), 9, (0, 0, 1), 0.008, 0.005)
             bolts((WING_X, CAB_Y1 + 0.08, WING_Z - 0.06), (WING_X, BON_Y1 - 0.05, WING_Z - 0.06), 9, (1, 0, 0), 0.008, 0.005)
             # head lamp, guard, indicator, marker
-            lamp((0.86, BON_Y1, 1.08), 0.095, 's_light', True, 0.04)
+            headlamp((0.86, BON_Y1, 1.08), 0.095, 0.04)
             cyl(DARK, (0.86, BON_Y1, 1.08), (0.86, BON_Y1 + 0.03, 1.08), 0.118, 20, False)
             for dx in (-0.055, 0.0, 0.055):
                 pipe(DARK, fillet([(0.86 + dx, BON_Y1, 1.20), (0.86 + dx, BON_Y1 + 0.12, 1.20), (0.86 + dx, BON_Y1 + 0.12, 0.96), (0.86 + dx, BON_Y1, 0.96)], 0.03, 3), 0.007, 6)
             lamp((0.66, BON_Y1, 1.15), 0.034, 's_light_amber', True, 0.02)
+            lamp((0.66, BON_Y1, 1.065), 0.028, 's_light_drl', True, 0.016)                                  # white position / day lamp under it
             cyl(DARK, (1.06, 2.46, WING_Z), (1.06, 2.46, WING_Z + 0.07), 0.012, 6, False)                    # width marker rod
             ball('s_light_amber', (1.06, 2.46, WING_Z + 0.08), 0.022, 10, 6)
 
@@ -960,8 +986,7 @@ def build_body():
             # tail lamp box with its guard
             box(STEEL, (0.80, BED_Y1 + 0.02, 1.02), (1.08, BED_Y1 + 0.14, 1.20))
             box(STEEL, (0.90, BED_Y1 + 0.02, 1.20), (0.94, BED_Y1 + 0.14, 1.25))
-            lamp((0.88, BED_Y1 + 0.02, 1.11), 0.045, 's_light_red', False, 0.012, STEEL)
-            lamp((1.01, BED_Y1 + 0.02, 1.11), 0.033, 's_light_amber', False, 0.012, STEEL)
+            tail_cluster(0.815, 1.065, BED_Y1 + 0.02, 1.068, 1.188)
             cyl('s_light_red', (0.94, BED_Y1 + 0.02, 1.045), (0.94, BED_Y1 + 0.01, 1.045), 0.016, 10, (False, True))   # reflector
             for x in (0.80, 1.08):
                 pipe(DARK, [(x, BED_Y1 + 0.02, 0.99), (x, BED_Y1 - 0.035, 0.99), (x, BED_Y1 - 0.035, 1.23), (x, BED_Y1 + 0.02, 1.23)], 0.008, 6)
@@ -1053,7 +1078,7 @@ for g, v in BODY.items():
                     dlo[d - 1][a] = min(dlo[d - 1][a], v[i + k][0][a]); dhi[d - 1][a] = max(dhi[d - 1][a], v[i + k][0][a])
 print('TRUCK doors: left %d tris, right %d tris; left door spans %s .. %s' % (dn[1], dn[2], tuple(round(a, 3) for a in dlo[0]), tuple(round(a, 3) for a in dhi[0])))
 
-NEED = {'body': ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_seat', 's_dash', 's_metal', 's_rubber', 's_light', 's_light_red',
+NEED = {'body': ['s_light_lens', 's_light_drl', 's_light_brake', 's_light_rev', 's_paint', 's_paint_dark', 's_carbon', 's_glass', 's_seat', 's_dash', 's_metal', 's_rubber', 's_light', 's_light_red',
                  "s_light_amber", "s_gauge"],
         'wheel': ['s_tyre', 's_rim', 's_brake', 's_metal'], 'steering': ['s_dash', 's_rubber', 's_metal']}
 for nm, grp in (('body', BODY), ('wheel', WHEEL), ('steering', STEER)):
@@ -1114,7 +1139,8 @@ def preview():
     COLS = {'s_paint': (0.30, 0.34, 0.19), 's_paint_dark': (0.035, 0.035, 0.04), 's_carbon': (0.09, 0.09, 0.10), 's_glass': (0.55, 0.75, 0.85),
             's_rim': (0.55, 0.56, 0.58), 's_tyre': (0.03, 0.03, 0.03), 's_brake': (0.42, 0.41, 0.40), 's_caliper': (0.75, 0.10, 0.08),
             's_seat': (0.45, 0.38, 0.30), 's_dash': (0.06, 0.06, 0.065), 's_metal': (0.75, 0.75, 0.74), 's_rubber': (0.015, 0.015, 0.015),
-            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05), 's_gauge': (0.92, 0.90, 0.84),
+            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05),
+            's_light_lens': (0.86, 0.87, 0.90), 's_light_drl': (0.95, 0.97, 1.0), 's_light_brake': (0.55, 0.0, 0.0), 's_light_rev': (0.93, 0.93, 0.90), 's_gauge': (0.92, 0.90, 0.84),
             'j_seat': (0.42, 0.40, 0.27), 'j_metal': (0.50, 0.51, 0.52)}
     for ob in list(bpy.data.objects): bpy.data.objects.remove(ob)
     sc = bpy.context.scene

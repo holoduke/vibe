@@ -469,7 +469,8 @@ STEER_HUB = (-SEAT_X, 0.30, 0.86)
 PEDAL_Y = 0.67                 # the pedals (Y)
 PAINT, DARK, CARBON, METAL, RUBBER, GLASS, DASH, SEAT = 's_paint', 's_paint_dark', 's_carbon', 's_metal', 's_rubber', 's_glass', 's_dash', 's_seat'
 GROUPS = ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_rim', 's_tyre', 's_brake', 's_caliper', 's_seat', 's_dash', 's_metal',
-          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge']
+          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge',
+          's_light_lens', 's_light_drl', 's_light_brake', 's_light_rev']
 GI = {g: i for i, g in enumerate(GROUPS)}
 MAT = {g: bpy.data.materials.new(g) for g in GROUPS}
 rad = math.radians
@@ -1147,13 +1148,14 @@ def build_body():
     for m in (IDN, MIR):
         with xf(m):
             sheet(GLASS, grid, -Y1 * 0.002, False)
-            for i in (4, 8):                                                 # two projectors
-                p = grid[i][2] - Y1 * 0.045; r = 0.016
+            for i in (3, 6, 9):                                              # three projectors, a running-light ring round each
+                p = grid[i][2] - Y1 * 0.045; r = 0.013
                 with xf(T(*p) @ RX(rad(-90.0))):
                     lathe(METAL, [(r * 1.35, -0.008), (r * 1.35, 0.014), (r, 0.018)], 14)
                     lathe('s_light', [(r, 0.018), (r * 0.85, 0.018 + r * 0.25), (r * 0.5, 0.018 + r * 0.42), (0.0, 0.018 + r * 0.48)], 14)
-            pipe('s_light', [grid[i][nv - 2].lerp(grid[i][nv - 1], 0.3) - Y1 * 0.02 for i in range(0, nu - 1)], 0.0045, 6)   # running-light blade
-            pipe('s_light_amber', [grid[i][1].lerp(grid[i][0], 0.3) - Y1 * 0.024 for i in range(9, nu - 1)], 0.0045, 6)      # indicator
+                    lathe(DARK, [(0.0275, -0.008), (0.0275, 0.016), (0.019, 0.016)], 20)
+                    lathe('s_light_drl', [(0.0255, 0.016), (0.0255, 0.021), (0.0205, 0.021), (0.0205, 0.016)], 20)
+            pipe('s_light_amber', [grid[i][1].lerp(grid[i][0], 0.3) - Y1 * 0.024 for i in range(10, nu - 1)], 0.0045, 6)      # indicator
             pipe(DARK, [grid[i][2] - Y1 * 0.05 for i in range(1, nu - 1)], 0.009, 6)
     # the slim grille between the lamps: two bright bars
     g2 = LAMPS['grille']
@@ -1184,7 +1186,12 @@ def build_body():
                     t = (i + 0.5) / (nu - 1)
                     for j in range(nv - 1):
                         a, b, c, d = [p - Y1 * 0.006 for p in (grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1])]
-                        g = 's_light_amber' if (0.30 < t < 0.62 and j == 0) else 's_light_red'
+                        # a tail loop round the cluster's rim; inside it, from the tailgate outward: reverse, brake, indicator
+                        if i in (0, nu - 2) or j in (0, nv - 2): g = 's_light_red'
+                        elif i <= 2: g = 's_light_rev'
+                        elif i in (3, 8): g = DARK
+                        elif i <= 7: g = 's_light_brake'
+                        else: g = 's_light_amber'
                         quad_out(g, a, b, c, d, (a + c) / 2 + Y1)
             pipe(METAL, [grid[i][2] - Y1 * 0.008 for i in range(1, nu - 1)], 0.004, 6)       # a bright line in each lamp
     # the tailgate shut line: a thin dark bead pressed into the surface
@@ -1241,7 +1248,7 @@ def build_body():
     with smooth(45.0, 'box'):
         loft(PAINT, rings, (PAINT, PAINT))
     zl = top_z(0.0, -1.40)
-    box('s_light_red', (-0.15, -1.638, zl - 0.027), (0.15, -1.628, zl - 0.016))
+    box('s_light_brake', (-0.15, -1.638, zl - 0.027), (0.15, -1.628, zl - 0.016))
 
     # ---------------------------------------------------------------- the cabin
     front_seat(-SEAT_X); front_seat(SEAT_X)
@@ -1347,7 +1354,7 @@ assert abs(H_ - 1.46) < 0.01, 'height %.3f' % H_
 assert 0.13 <= blo.z <= 0.16, 'ground clearance %.3f' % blo.z
 assert HEADLINER - SEAT_TOP >= 0.98, 'head room %.3f' % (HEADLINER - SEAT_TOP)
 NEED = {'body': ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_seat', 's_dash', 's_metal', 's_rubber', 's_light', 's_light_red',
-                 's_light_amber', 's_gauge'],
+                 's_light_amber', 's_gauge', 's_light_drl', 's_light_brake', 's_light_rev'],
         'wheel': ['s_tyre', 's_rim', 's_brake', 's_caliper', 's_metal'], 'steering': ['s_dash', 's_carbon', 's_metal']}
 for nm, grp in (('body', BODY), ('wheel', WHEEL), ('steering', STEER)):
     for g in NEED[nm]: assert len(grp.get(g, [])) >= 3, '%s: group %s is empty' % (nm, g)
@@ -1408,7 +1415,8 @@ def preview():
     COLS = {'s_paint': (0.42, 0.04, 0.035), 's_paint_dark': (0.035, 0.035, 0.04), 's_carbon': (0.10, 0.10, 0.11), 's_glass': (0.55, 0.75, 0.85),
             's_rim': (0.60, 0.61, 0.63), 's_tyre': (0.03, 0.03, 0.03), 's_brake': (0.42, 0.41, 0.40), 's_caliper': (0.75, 0.08, 0.05),
             's_seat': (0.66, 0.50, 0.33), 's_dash': (0.07, 0.07, 0.075), 's_metal': (0.78, 0.78, 0.77), 's_rubber': (0.015, 0.015, 0.015),
-            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05), 's_gauge': (0.92, 0.90, 0.84)}
+            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05), 's_gauge': (0.92, 0.90, 0.84),
+            's_light_lens': (0.86, 0.88, 0.90), 's_light_drl': (0.92, 0.96, 1.0), 's_light_brake': (0.55, 0.0, 0.0), 's_light_rev': (0.95, 0.95, 0.92)}
     if os.environ.get('HATCHBACK_COLOR'): COLS['s_paint'] = tuple(float(c) for c in os.environ['HATCHBACK_COLOR'].split(','))
     for ob in list(bpy.data.objects): bpy.data.objects.remove(ob)
     sc = bpy.context.scene

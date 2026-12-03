@@ -980,6 +980,7 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
         { CPU_SCOPE("+uk-listener"); world_sound_->set_listener(player_.eye_position(), player_.forward()); }
         { CPU_SCOPE("+uk-car-audio"); car_audio_tick(last_frame_dt_); }
     }
+    car_lamps_tick(last_frame_dt_);        // (every car's lamp sections: car_lamps.cpp)
 }
 
 } // namespace vibe

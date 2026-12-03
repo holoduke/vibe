@@ -466,7 +466,8 @@ EYE_R = (SEAT_X, HIP[1], HIP[2] + 0.52)
 LEGS = 0.2                     # 0 = upright chair, 1 = low seat with the legs stretched forward
 PAINT, DARK, CARBON, METAL, RUBBER, GLASS, DASH, SEAT = 's_paint', 's_paint_dark', 's_carbon', 's_metal', 's_rubber', 's_glass', 's_dash', 's_seat'
 GROUPS = ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_rim', 's_tyre', 's_brake', 's_caliper', 's_seat', 's_dash', 's_metal',
-          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge']
+          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge',
+          's_light_lens', 's_light_drl', 's_light_brake', 's_light_rev']
 GI = {g: i for i, g in enumerate(GROUPS)}
 MAT = {g: bpy.data.materials.new(g) for g in GROUPS}
 rad = math.radians
@@ -1080,13 +1081,20 @@ def build_body():
                         a, b, c, d = [p - Vector((0, 0.003, 0)) for p in (hl[i][j], hl[i + 1][j], hl[i + 1][j + 1], hl[i][j + 1])]
                         quad_out(GLASS, a, b, c, d, (a + c) / 2 - Vector((0, 1, 0)))
             mid = nv // 2
-            for i, r in ((2, 0.036), (5, 0.036)):                            # two projectors
+            for i, r in ((2, 0.028), (5, 0.028)):                            # two projectors, each in a lit reflector bowl
                 p = hl[i][mid] - Vector((0, 0.062, 0))
                 with xf(T(p.x, min(p.y, hl[4][mid].y - 0.062), p.z) @ RX(rad(-90.0))):
-                    lathe(METAL, [(r * 1.30, -0.01), (r * 1.30, 0.014), (r, 0.018)], 18)
+                    lathe(METAL, [(0.041, -0.01), (0.041, 0.024), (0.039, 0.024)], 18)
+                    lathe('s_light_lens', [(0.039, 0.024), (0.034, 0.016), (r * 1.08, 0.011)], 18)
+                    lathe(METAL, [(r * 1.08, 0.004), (r * 1.08, 0.017), (r, 0.018)], 18)
                     lathe('s_light', [(r, 0.018), (r * 0.85, 0.018 + r * 0.25), (r * 0.5, 0.018 + r * 0.42), (0.0, 0.018 + r * 0.48)], 18)
-            pipe('s_light', [hl[i][nv - 1].lerp(hl[i][nv - 2], 0.7) - Vector((0, 0.022, 0)) for i in range(1, nu - 1)], 0.007, 6)     # running light
-            pipe('s_light', [hl[i][0].lerp(hl[i][1], 0.7) - Vector((0, 0.022, 0)) for i in range(1, nu - 3)], 0.005, 6)
+            # the running light: a hook round the two modules - along the top, down the inner side, back along the bottom
+            back_ = Vector((0, 0.022, 0))
+            C = [hl[i][nv - 1].lerp(hl[i][nv - 2], 0.5) - back_ for i in range(nu - 3, 0, -1)]
+            C += [hl[1][j].lerp(hl[0][j], 0.35) - back_ for j in (nv - 2, 1)]
+            C += [hl[i][0].lerp(hl[i][1], 0.5) - back_ for i in range(1, nu - 2)]
+            with smooth(70.0):
+                pipe('s_light_drl', fillet(C, 0.02, 4), 0.0065, 6)
             pipe('s_light_amber', [hl[nu - 2][j] - Vector((0, 0.026, 0)) for j in range(1, nv - 1)], 0.011, 6)                       # indicator
             # fog lamp in the bumper
             fz = 0.515; fx = 0.70; fy = nose_y(fx, fz)
@@ -1100,12 +1108,19 @@ def build_body():
 
     # ---------------------------------------------------------------- rear: lamps, bumper, exhaust
     tl = K['tail']
-    def tg(i, j): return 's_light_amber' if j <= 1 else ('s_light' if j == 2 else 's_light_red')
+    # a dark field with five lit blocks stacked on it, from the top: tail, brake, tail, reverse, indicator
+    def blk(g, j0, j1):
+        sub = [[tl[i][j] for j in range(j0, j1 + 1)] for i in range(len(tl))]
+        sub = [[sub[i][k].lerp(sub[1 if i == 0 else 2][k], 0.0 if i in (1, 2) else 0.22) for k in range(len(sub[0]))] for i in range(len(sub))]
+        sub = [[r[k].lerp(r[1], 0.14) if k == 0 else (r[k].lerp(r[-2], 0.14) if k == len(r) - 1 else r[k]) for k in range(len(r))] for r in sub]
+        slabmesh(g, sub, (0, -1, 0), 0.011, 0.004)
     for m in (IDN, MIR):
         with xf(m):
-            with smooth(60.0): slabmesh(tg, tl, (0, -1, 0), 0.006, -0.028)
+            with smooth(60.0): slabmesh(DARK, tl, (0, -1, 0), 0.006, -0.028)
+            with smooth(40.0):
+                blk('s_light_red', 6, 8); blk('s_light_brake', 4, 6); blk('s_light_red', 3, 4); blk('s_light_rev', 2, 3); blk('s_light_amber', 0, 2)
     hy = ray((0.0, -1.6, 1.765), (0, 1, 0)).y
-    cbox('s_light_red', (-0.14, hy - 0.010, 1.752), (0.14, hy + 0.02, 1.778), 0.004)                  # high brake light
+    cbox('s_light_brake', (-0.14, hy - 0.010, 1.752), (0.14, hy + 0.02, 1.778), 0.004)                  # high brake light
     by0, by1 = ty - 0.065, ty + 0.11
     cbox(METAL, (-0.925, by0, 0.47), (0.925, by1, 0.665), 0.03)                                       # bumper
     cbox(DARK, (-0.62, by0 + 0.012, 0.66), (0.62, ty - 0.006, 0.674), 0.004)                          # its step pad
@@ -1309,7 +1324,7 @@ assert abs(W_ - 1.92) < 0.03, 'width %.3f' % W_
 assert abs(H_ - 1.85) < 0.02, 'height %.3f' % H_
 assert 0.22 <= blo.z <= 0.26, 'ground clearance %.3f' % blo.z
 NEED = {'body': ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_seat', 's_dash', 's_metal', 's_rubber', 's_light', 's_light_red',
-                 's_light_amber', 's_gauge'],
+                 's_light_amber', 's_gauge', 's_light_lens', 's_light_drl', 's_light_brake', 's_light_rev'],
         'wheel': ['s_tyre', 's_rim', 's_brake', 's_caliper', 's_metal'], 'steering': ['s_dash', 's_carbon', 's_metal']}
 for nm, grp in (('body', BODY), ('wheel', WHEEL), ('steering', STEER)):
     for g in NEED[nm]: assert len(grp.get(g, [])) >= 3, '%s: group %s is empty' % (nm, g)
@@ -1337,7 +1352,9 @@ INFO = {
     'wheel_mesh_outer_side': '+x (draw as is on the right, rotated 180 deg about y on the left)',
     'wheels': {'front_left': E((-WX, AXF, WR)), 'front_right': E((WX, AXF, WR)), 'rear_left': E((-WX, AXR, WR)), 'rear_right': E((WX, AXR, WR))},
     'seat_driver': E(EYE_L), 'seat_passenger': E(EYE_R),
-    'hip_driver': E(HIP), 'legs': LEGS,
+    # the driving pose as it stands in car.json (set there by hand before; kept here so a rebuild does not lose it)
+    'hip_driver': E((HIP[0], -0.12, HIP[2])),
+    'pedal_gas': E((-0.33, 0.83, 0.65)), 'floor_y': 0.49, 'foot_rest': [-0.58, -0.55], 'seat_back_deg': 11.0, 'legs': LEGS,
     'steering_hub': E(STEER_HUB),
     'steering_axis': [0.0, round(math.sin(t_), 5), round(math.cos(t_), 5)],
     'steering_tilt_deg': STEER_TILT,
@@ -1367,7 +1384,8 @@ def preview():
     COLS = {'s_paint': (0.10, 0.22, 0.42), 's_paint_dark': (0.035, 0.035, 0.04), 's_carbon': (0.10, 0.10, 0.11), 's_glass': (0.55, 0.75, 0.85),
             's_rim': (0.55, 0.56, 0.58), 's_tyre': (0.03, 0.03, 0.03), 's_brake': (0.42, 0.41, 0.40), 's_caliper': (0.75, 0.10, 0.08),
             's_seat': (0.45, 0.38, 0.30), 's_dash': (0.06, 0.06, 0.065), 's_metal': (0.75, 0.75, 0.74), 's_rubber': (0.015, 0.015, 0.015),
-            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05), 's_gauge': (0.92, 0.90, 0.84)}
+            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05), 's_gauge': (0.92, 0.90, 0.84),
+            's_light_lens': (0.86, 0.88, 0.90), 's_light_drl': (0.92, 0.96, 1.0), 's_light_brake': (0.55, 0.0, 0.0), 's_light_rev': (0.95, 0.95, 0.92)}
     for ob in list(bpy.data.objects): bpy.data.objects.remove(ob)
     sc = bpy.context.scene
     mats = {}

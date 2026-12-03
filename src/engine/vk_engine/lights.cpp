@@ -432,6 +432,14 @@ void VulkanEngine::light_list_gather(const SceneUBO& d, glm::vec3 eye) {
                 L.dir = -f; L.cos_outer = -0.3f; L.cos_inner = 0.3f;     // (behind the car, not into its boot)
                 light_list_add(L);
             }
+            if (c->lamp_rev) {      // (2026-12-03: the reverse lamps' white on the ground behind a car that backs)
+                LightIn L;
+                L.pos = glm::vec3(B * glm::vec4(0.5f * (c->tail[0] + c->tail[1]), 1.0f)) - f * 0.10f;
+                L.reach = 9.0f; L.falloff = 2.0f; L.size = 0.10f;
+                L.col = glm::vec3(1.0f, 0.97f, 0.88f) * (1.6f * night);
+                L.dir = -f; L.cos_outer = -0.2f; L.cos_inner = 0.4f;
+                light_list_add(L);
+            }
         };
         for (const JeepState* c : jeep_all_) car(c);
         for (const NpcCar& nc : npc_cars_)

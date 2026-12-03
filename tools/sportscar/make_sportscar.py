@@ -461,7 +461,8 @@ EYE_L = (-SEAT_X, HIP[1], HIP[2] + 0.52)     # "seat_driver": the engine puts th
 EYE_R = (SEAT_X, HIP[1], HIP[2] + 0.52)
 PAINT, DARK, CARBON, METAL, RUBBER, GLASS, DASH, SEAT = 's_paint', 's_paint_dark', 's_carbon', 's_metal', 's_rubber', 's_glass', 's_dash', 's_seat'
 GROUPS = ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_rim', 's_tyre', 's_brake', 's_caliper', 's_seat', 's_dash', 's_metal',
-          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge']
+          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge',
+          's_light_drl', 's_light_brake', 's_light_rev']
 GI = {g: i for i, g in enumerate(GROUPS)}
 MAT = {g: bpy.data.materials.new(g) for g in GROUPS}
 rad = math.radians
@@ -760,6 +761,7 @@ def tris_of(ob):
 LAMPS = {}
 TAIL_LAMPS = ((0.63, 0.082, False), (0.445, 0.064, True))
 TAIL_Z = 0.665        # x, radius, amber centre
+REV_Z = 0.365         # the reverse lamp's height (x = 0)
 MOUTH_Y = -0.62                                                     # where the side intakes open
 
 
@@ -797,6 +799,8 @@ def build_shell():
         c = c0.lerp(c1, t) + pp * (v * h)
         return (c.x, c.y, 3.0)
     grid = cast_grid(hl, 15, 7, (0, 0, -1))
+    global HEAD_YAW
+    HEAD_YAW = math.atan2(dl.x, -dl.y)                  # the lamp unit's long axis, about Z (for the modules inside)
     slab(grid, (0, 0, 1), 0.05, 0.055, DARK, DARK, True)
     LAMPS['head'] = grid
     # the nose: two big intakes and a small one between them
@@ -899,13 +903,17 @@ def build_body():
                         a, b, c, d = [p - Vector((0, 0, 0.002)) for p in (grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1])]
                         quad_out(GLASS, a, b, c, d, (a + c) / 2 - Vector((0, 0, 1)))
             mid = nv // 2
-            for i, r in ((4, 0.028), (7, 0.026)):                            # two projectors
+            for i in (3, 5, 7):                                              # three square LED modules in a dark carrier
                 p = grid[i][mid] - Vector((0, 0, 0.034))
-                with xf(T(*p) @ RX(rad(-68.0))):
-                    lathe(METAL, [(r * 1.28, -0.02), (r * 1.28, 0.012), (r, 0.016)], 18)
-                    lathe('s_light', [(r, 0.016), (r * 0.85, 0.016 + r * 0.25), (r * 0.5, 0.016 + r * 0.42), (0.0, 0.016 + r * 0.48)], 18)
-            pipe('s_light', [grid[i][1] - Vector((0, 0, 0.020)) for i in range(1, nu - 3)], 0.006, 6)           # running-light strip
-            pipe('s_light_amber', [grid[i][nv - 2] - Vector((0, 0, 0.022)) for i in range(7, nu - 2)], 0.007, 6)  # indicator
+                with xf(T(*p) @ RZ(HEAD_YAW) @ RX(rad(-68.0))):
+                    cbox(DARK, (-0.027, -0.024, -0.020), (0.027, 0.024, 0.012), 0.004)
+                    for a, b in (((-0.022, -0.019), (0.022, -0.016)), ((-0.022, 0.016), (0.022, 0.019)), ((-0.022, -0.016), (-0.019, 0.016)), ((0.019, -0.016), (0.022, 0.016))):
+                        box(METAL, (a[0], a[1], 0.008), (b[0], b[1], 0.0145), '-z')          # the module's bright frame
+                    cbox('s_light', (-0.018, -0.015, 0.006), (0.018, 0.015, 0.0165), 0.003)
+            drl = [grid[i][1] - Vector((0, 0, 0.020)) for i in range(1, nu - 2)] + [grid[nu - 3][j] - Vector((0, 0, 0.020)) for j in (2, 3)]
+            with smooth(60.0):                                               # the running light: a blade along the edge, hooked up at the rear end
+                pipe('s_light_drl', fillet(drl, 0.012, 3), 0.006, 6)
+            pipe('s_light_amber', [grid[i][nv - 2] - Vector((0, 0, 0.022)) for i in range(7, nu - 3)], 0.007, 6)  # indicator
             pipe(METAL, [grid[i][mid] - Vector((0, 0, 0.050)) for i in range(1, nu - 1)], 0.010, 6)
     for sx in (-1, 1):
         for lx, lr, amber in TAIL_LAMPS:
@@ -913,9 +921,12 @@ def build_body():
             with xf(T(sx * lx, tail_y(lx, TAIL_Z) + 0.045, TAIL_Z) @ RX(rad(90.0))):           # local z -> rearward
                 lathe('s_light_red', [(lr, 0.0), (lr, 0.024), (lr - 0.008 * k, 0.034), (0.058 * k, 0.034), (0.049 * k, 0.024)], 32)
                 lathe(METAL, [(0.049 * k, 0.024), (0.049 * k, 0.029), (0.042 * k, 0.029), (0.042 * k, 0.014)], 32)
-                lathe('s_light_amber' if amber else 's_light_red', [(0.042 * k, 0.014), (0.030 * k, 0.021), (0.0, 0.023)], 32)
+                lathe('s_light_amber' if amber else 's_light_brake', [(0.042 * k, 0.014), (0.030 * k, 0.021), (0.0, 0.023)], 32)
     ty = tail_y(0.0, 0.762)
-    box("s_light_red", (-0.16, ty - 0.004, 0.757), (0.16, ty + 0.01, 0.767))                 # high brake light
+    box('s_light_brake', (-0.16, ty - 0.004, 0.757), (0.16, ty + 0.01, 0.767))               # high brake light
+    ry = tail_y(0.0, REV_Z)                                                                   # one reverse lamp, low between the exhausts
+    cbox(METAL, (-0.050, ry - 0.004, REV_Z - 0.019), (0.050, ry + 0.01, REV_Z + 0.019), 0.003)
+    cbox('s_light_rev', (-0.044, ry - 0.008, REV_Z - 0.013), (0.044, ry + 0.01, REV_Z + 0.013), 0.003)
     for z in (0.638, 0.665, 0.692):                                                           # the grille's slats
         ty = tail_y(0.0, z)
         box(CARBON, (-0.32, ty + 0.012, z - 0.006), (0.32, ty + 0.03, z + 0.006))
@@ -1096,7 +1107,7 @@ assert abs(W_ - 1.95) < 0.01, 'width %.3f' % W_
 assert 1.10 <= H_ <= 1.20, 'height %.3f' % H_
 assert 0.10 <= blo.z <= 0.14, 'ground clearance %.3f' % blo.z
 NEED = {'body': ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_seat', 's_dash', 's_metal', 's_rubber', 's_light', 's_light_red',
-                 's_light_amber', 's_gauge'],
+                 's_light_amber', 's_gauge', 's_light_drl', 's_light_brake', 's_light_rev'],
         'wheel': ['s_tyre', 's_rim', 's_brake', 's_caliper', 's_metal'], 'steering': ['s_dash', 's_carbon', 's_metal']}
 for nm, grp in (('body', BODY), ('wheel', WHEEL), ('steering', STEER)):
     for g in NEED[nm]: assert len(grp.get(g, [])) >= 3, '%s: group %s is empty' % (nm, g)
@@ -1123,6 +1134,8 @@ INFO = {
     'wheel_mesh_outer_side': '+x (draw as is on the right, rotated 180 deg about y on the left)',
     'wheels': {'front_left': E((-WX, AXF, WR)), 'front_right': E((WX, AXF, WR)), 'rear_left': E((-WX, AXR, WR)), 'rear_right': E((WX, AXR, WR))},
     'seat_driver': E(EYE_L), 'seat_passenger': E(EYE_R),
+    # the driver's pose: these five were set by hand in car.json; kept here so a rebuild does not drop them
+    'hip_driver': [-0.37, 0.4, 0.13], 'pedal_gas': [-0.3, 0.3, -0.99], 'floor_y': 0.18, 'foot_rest': [-0.52, -0.7], 'seat_back_deg': 16.0,
     'steering_hub': E(STEER_HUB),
     'steering_axis': [0.0, round(math.sin(t_), 5), round(math.cos(t_), 5)],
     'steering_tilt_deg': STEER_TILT,
@@ -1153,7 +1166,8 @@ def preview():
     COLS = {'s_paint': (0.62, 0.02, 0.02), 's_paint_dark': (0.035, 0.035, 0.04), 's_carbon': (0.09, 0.09, 0.10), 's_glass': (0.55, 0.75, 0.85),
             's_rim': (0.55, 0.56, 0.58), 's_tyre': (0.03, 0.03, 0.03), 's_brake': (0.42, 0.41, 0.40), 's_caliper': (0.95, 0.75, 0.05),
             's_seat': (0.62, 0.42, 0.24), 's_dash': (0.06, 0.06, 0.065), 's_metal': (0.75, 0.75, 0.74), 's_rubber': (0.015, 0.015, 0.015),
-            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05), 's_gauge': (0.92, 0.90, 0.84)}
+            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05), 's_gauge': (0.92, 0.90, 0.84),
+            's_light_drl': (0.90, 0.95, 1.0), 's_light_brake': (0.55, 0.0, 0.0), 's_light_rev': (0.95, 0.96, 1.0)}
     for ob in list(bpy.data.objects): bpy.data.objects.remove(ob)
     sc = bpy.context.scene
     mats = {}
@@ -1209,6 +1223,9 @@ def preview():
              ('wheel', (2.0, 2.35, 0.55), (0.85, 1.33, 0.36), 50.0, False),
              ('driver', EYE_L, (-0.25, 2.5, 0.72), 14.0, False),
              ('under', (2.6, 2.6, -2.0), (0.0, 0.0, 0.4), 35.0, True)]
+    if os.environ.get('SPORTSCAR_CAM'):                 # a throw-away view: x,y,z,lookx,looky,lookz,lens
+        c = [float(a) for a in os.environ['SPORTSCAR_CAM'].split(',')]
+        views.append(('debug', tuple(c[0:3]), tuple(c[3:6]), c[6], False))
     only = os.environ.get('SPORTSCAR_VIEWS')
     for name, pos, look, lens, hide_ground in views:
         if only and name not in only.split(','): continue

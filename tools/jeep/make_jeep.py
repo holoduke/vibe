@@ -446,6 +446,44 @@ def build_steering():
 
 
 # ================================================================== the body
+def lerp(a, b, t): return a + (b - a) * t
+
+
+def sealed_beam(r, z0, lens_g, hot_g, seg=24, nrib=9, lift=0.0015):
+    """The face of a round sealed-beam lamp, local +z = outward, its rim at radius r, height z0:
+    a bright seat ring, a slightly domed lens with vertical flutes (ribs along local y, real
+    geometry) and a small raised hot centre (30 % of the radius) in a group of its own."""
+    rf = r * 0.93; H = r * 0.20; rh = r * 0.30
+    def zf(q): return z0 + 0.004 + H * (1.0 - min(1.0, q / rf) ** 2)
+    lathe(METAL, [(r, z0), (rf, z0 + 0.004)], seg)                       # the reflector's rim round the glass
+    lathe(lens_g, [(rf * t, zf(rf * t)) for t in (1.0, 0.86, 0.68, 0.50)] + [(rh, zf(rh))], seg)
+    lathe(hot_g, [(rh, zf(rh)), (rh, zf(rh) + 0.0012), (rh * 0.6, zf(rh * 0.6) + 0.0016), (0.0, zf(0.0) + 0.0018)], seg)
+    re = rf * 0.97; pitch = 2.0 * re / nrib; hw = pitch * 0.30
+    for k in range(nrib):
+        x = -re + pitch * (k + 0.5)
+        ym = math.sqrt(max(1e-9, re * re - (abs(x) + hw) ** 2))
+        gap = rh + 0.003
+        if abs(x) < gap:
+            yg = math.sqrt(gap * gap - x * x) if abs(x) < gap else 0.0
+            spans = [(-ym, -yg), (yg, ym)]
+        else:
+            spans = [(-ym, ym)]
+        for ya, yb in spans:
+            if yb - ya < 0.004: continue
+            m = max(2, int(math.ceil((yb - ya) / (r * 0.28))))
+            L = []; Rr = []; Pk = []
+            for i in range(m + 1):
+                y = lerp(ya, yb, i / m)
+                L.append((x - hw, y, zf(math.hypot(x - hw, y)) + 0.0002))
+                Rr.append((x + hw, y, zf(math.hypot(x + hw, y)) + 0.0002))
+                Pk.append((x, y, zf(math.hypot(x, y)) + lift))
+            for i in range(m):
+                quad(lens_g, L[i], L[i + 1], Pk[i + 1], Pk[i], [(-lift, 0.0, hw)] * 4)
+                quad(lens_g, Rr[i], Rr[i + 1], Pk[i + 1], Pk[i], [(lift, 0.0, hw)] * 4)
+            tri(lens_g, (L[0], Rr[0], Pk[0]), [(0.0, -lift, hw)] * 3)
+            tri(lens_g, (L[m], Rr[m], Pk[m]), [(0.0, lift, hw)] * 3)
+
+
 def lamp(pos, r, g_lens, front=True, depth=0.03):
     with xf(T(*pos) @ RX(math.radians(-90.0 if front else 90.0))):
         lathe(METAL, [(r * 1.14, 0.0), (r * 1.14, depth * 0.8), (r, depth)], 20)
@@ -623,7 +661,9 @@ def build_body():
     GY0, GY1 = BON_Y1, BON_Y1 + 0.03
     for sx in (-1, 1):
         cbox(PAINT, (sx * 0.25, GY0, 0.58), (sx * 0.53, GY1, 1.0), 0.01)
-        lamp((sx * 0.39, GY1, 0.855), 0.082, 'j_light', True, 0.03)
+        with xf(T(sx * 0.39, GY1, 0.855) @ RX(math.radians(-90.0))):                                # a sealed beam: fluted lens round a hot centre
+            lathe(METAL, [(0.082 * 1.14, 0.0), (0.082 * 1.14, 0.03 * 0.8), (0.082, 0.03)], 24)
+            sealed_beam(0.082, 0.03, 'j_light_lens', 'j_light')
         lamp((sx * 0.39, GY1, 0.675), 0.034, 'j_light_amber', True, 0.018)
         bolts((sx * 0.515, GY1, 0.61), (sx * 0.515, GY1, 0.97), 5, (0, 1, 0), 0.007, 0.004)
     cbox(PAINT, (-0.25, GY0, 0.93), (0.25, GY1, 1.0), 0.01)
@@ -798,8 +838,15 @@ def build_body():
     box(METAL, (JX0 + 0.145, JY0 - 0.014, JZ0 + 0.195), (JX0 + 0.195, JY0 - 0.006, JZ0 + 0.24))
     box(STEEL, (JX0 - 0.012, JY0 - 0.006, JZ0 - 0.015), (JX1 + 0.012, TG, JZ0 + 0.03))      # the tray
     for sx in (-1, 1):
-        lamp((sx * 0.648, YR, 0.60), 0.034, 'j_light_red', False, 0.02)
-        box(STEEL, (sx * 0.648 - 0.045, YR - 0.004, 0.555), (sx * 0.648 + 0.045, YR, 0.645), '+y')
+        # the tail cluster: a steel box with a tail lens over a brake lens and an amber indicator at the outer end
+        cx = sx * 0.648; yh = YR - 0.026; yl = yh - 0.005
+        cbox(STEEL, (cx - 0.050, yh, 0.555), (cx + 0.050, YR, 0.645), 0.004)
+        cbox('j_light_red', (cx - sx * 0.044, yl, 0.603), (cx + sx * 0.014, yh + 0.003, 0.638), 0.002)
+        cbox('j_light_brake', (cx - sx * 0.044, yl, 0.562), (cx + sx * 0.014, yh + 0.003, 0.597), 0.002)
+        cbox('j_light_amber', (cx + sx * 0.020, yl, 0.562), (cx + sx * 0.044, yh + 0.003, 0.638), 0.002)
+        if sx < 0:                                                              # one small reverse lamp, above the left reflector
+            cbox(STEEL, (cx - 0.036, YR - 0.022, 0.775), (cx + 0.036, YR, 0.825), 0.004)
+            cbox('j_light_rev', (cx - 0.028, YR - 0.027, 0.782), (cx + 0.028, YR - 0.019, 0.818), 0.002)
 
         cyl('j_light_red', (sx * 0.648, YR, 0.72), (sx * 0.648, YR - 0.008, 0.72), 0.024, 12, (False, True))    # reflectors
         cyl(METAL, (sx * 0.648, YR, 0.72), (sx * 0.648, YR - 0.005, 0.72), 0.029, 12, (False, True))
@@ -810,7 +857,7 @@ def build_body():
         cyl(STEEL, (sx * 0.73, 1.46, 0.925), (sx * 0.73, 1.53, 0.925), 0.028, 10, (True, False))
         cyl(STEEL, (sx * 0.73, 1.49, FEND), (sx * 0.73, 1.49, 0.905), 0.010, 6, False)
         with xf(T(sx * 0.73, 1.53, 0.925) @ RX(rad(-90.0))):
-            lathe('j_light', [(0.028, 0.0), (0.022, 0.008), (0.0, 0.012)], 10)
+            lathe('j_light_lens', [(0.028, 0.0), (0.022, 0.008), (0.0, 0.012)], 10)         # side lamps: glow with the lights, no beam
         # brush guards over the headlights
         for dx in (-0.04, 0.04):
             x = sx * 0.39 + dx
@@ -869,7 +916,7 @@ assert 1.75 * 0.9 <= W_ <= 1.75 * 1.1, 'width %.3f' % W_
 assert 1.75 * 0.9 <= H_ <= 1.75 * 1.1, 'height %.3f' % H_
 assert 0.20 <= blo.z <= 0.30, 'ground clearance %.3f' % blo.z
 NEED = {'body': ['j_paint', 'j_paint_dark', 'j_steel', 'j_metal', 'j_rim', 'j_tyre', 'j_seat', 'j_rubber', 'j_glass', 'j_light',
-                 'j_light_red', 'j_light_amber', 'j_dash', 'j_gauge'],
+                 'j_light_red', 'j_light_amber', 'j_dash', 'j_gauge', 'j_light_lens', 'j_light_brake', 'j_light_rev'],
         'wheel': ['j_tyre', 'j_rim', 'j_metal', 'j_steel'], 'steering': ['j_rubber', 'j_metal', 'j_steel', 'j_dash']}
 for nm, grp in (('body', BODY), ('wheel', WHEEL), ('steering', STEER)):
     for g in NEED[nm]: assert len(grp.get(g, [])) >= 3, '%s: group %s is empty' % (nm, g)
@@ -895,6 +942,8 @@ INFO = {
     'wheel_mesh_outer_side': '+x (draw as is on the right, rotated 180 deg about y on the left)',
     'wheels': {'front_left': E((-WX, AXF, WR)), 'front_right': E((WX, AXF, WR)), 'rear_left': E((-WX, AXR, WR)), 'rear_right': E((WX, AXR, WR))},
     'seat_driver': E(EYE_L), 'seat_passenger': E(EYE_R),
+    # the driver's pose: these five were set by hand in jeep.json; kept here so a rebuild does not drop them
+    'hip_driver': [-0.4, 0.73, 0.5], 'pedal_gas': [-0.3, 0.53, -0.31], 'floor_y': 0.44, 'foot_rest': [-0.57, -0.1], 'seat_back_deg': 8.0,
     'steering_hub': E(STEER_HUB),
     'steering_axis': [0.0, round(math.sin(t_), 5), round(math.cos(t_), 5)],
     'steering_tilt_deg': STEER_TILT,
@@ -931,7 +980,8 @@ def preview():
     COLS = {'j_paint': (0.33, 0.37, 0.20), 'j_paint_dark': (0.20, 0.23, 0.13), 'j_steel': (0.16, 0.16, 0.17), 'j_metal': (0.75, 0.75, 0.72),
             'j_rim': (0.36, 0.40, 0.24), 'j_tyre': (0.06, 0.06, 0.06), 'j_seat': (0.55, 0.47, 0.30), 'j_rubber': (0.03, 0.03, 0.03),
             'j_glass': (0.60, 0.80, 0.90), 'j_light': (1.0, 0.98, 0.85), 'j_light_red': (0.85, 0.05, 0.03), 'j_light_amber': (1.0, 0.55, 0.05),
-            'j_dash': (0.09, 0.10, 0.08), 'j_gauge': (0.92, 0.90, 0.82)}
+            'j_dash': (0.09, 0.10, 0.08), 'j_gauge': (0.92, 0.90, 0.82),
+            'j_light_lens': (0.86, 0.88, 0.90), 'j_light_brake': (0.55, 0.0, 0.0), 'j_light_rev': (0.95, 0.96, 1.0)}
     sc = bpy.context.scene
     mats = {}
     for g, c in COLS.items():
@@ -978,8 +1028,14 @@ def preview():
              ('under', (2.6, 2.2, -2.2), (0.0, 0.0, 0.5), 35.0, True),
              ('cabin', (-1.9, -1.5, 2.3), (0.0, -0.2, 0.75), 45.0, False),
              ('wheel', (1.75, 2.1, 0.75), (0.75, 1.2, 0.42), 50.0, False),
-             ('rear', (0.3, -4.2, 1.2), (0.0, -1.0, 0.75), 50.0, False)]
+             ('rear', (0.3, -4.2, 1.2), (0.0, -1.0, 0.75), 50.0, False),
+             ('front', (0.3, 4.6, 1.1), (0.0, 1.0, 0.80), 50.0, False)]
+    if os.environ.get('JEEP_CAM'):                      # a throw-away view: x,y,z,lookx,looky,lookz,lens
+        c = [float(a) for a in os.environ['JEEP_CAM'].split(',')]
+        views.append(('debug', tuple(c[0:3]), tuple(c[3:6]), c[6], False))
+    only = os.environ.get('JEEP_VIEWS')                 # JEEP_VIEWS=front34,rear renders only those
     for name, pos, look, lens, hide_ground in views:
+        if only and name not in only.split(','): continue
         cob.location = Vector(pos)
         d = Vector(look) - Vector(pos)
         cob.rotation_euler = d.to_track_quat('-Z', 'Z' if abs(d.normalized().z) > 0.98 else 'Y').to_euler() if False else d.to_track_quat('-Z', 'Y').to_euler()

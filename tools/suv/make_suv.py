@@ -471,7 +471,8 @@ SEAT_BACK = 12.0               # how far the backrest leans (deg)
 DOOR_F, DOOR_R = HIP[1] + 1.05, HIP[1] - 0.50       # 0.90, -0.65
 PAINT, DARK, CARBON, METAL, RUBBER, GLASS, DASH, SEAT = 's_paint', 's_paint_dark', 's_carbon', 's_metal', 's_rubber', 's_glass', 's_dash', 's_seat'
 GROUPS = ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_rim', 's_tyre', 's_brake', 's_caliper', 's_seat', 's_dash', 's_metal',
-          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge']
+          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge',
+          's_light_lens', 's_light_drl', 's_light_brake', 's_light_rev']
 GI = {g: i for i, g in enumerate(GROUPS)}
 MAT = {g: bpy.data.materials.new(g) for g in GROUPS}
 rad = math.radians
@@ -1100,19 +1101,25 @@ def build_body():
                     for j in range(nv - 1):
                         a, b, c, d = [p - Vector((0, 0.003, 0)) for p in (hl[i][j], hl[i + 1][j], hl[i + 1][j + 1], hl[i][j + 1])]
                         quad_out(GLASS, a, b, c, d, (a + c) / 2 - Vector((0, 1, 0)))
-            for i in (2, 4, 6):                                              # three small projectors in a row
-                p = hl[i][1].lerp(hl[i][2], 0.5) - Vector((0, 0.05, 0))
-                r = 0.021
-                with xf(T(p.x, min(p.y, hl[4][1].y - 0.05), p.z) @ RX(rad(-90.0))):
-                    lathe(METAL, [(r * 1.35, -0.01), (r * 1.35, 0.012), (r, 0.016)], 16)
-                    lathe('s_light', [(r, 0.016), (r * 0.85, 0.016 + r * 0.25), (r * 0.5, 0.016 + r * 0.42), (0.0, 0.016 + r * 0.48)], 16)
-            pipe('s_light', [hl[i][nv - 1].lerp(hl[i][nv - 2], 0.55) - Vector((0, 0.018, 0)) for i in range(0, nu)], 0.0065, 6)   # LED strip on top
+            yc = hl[4][1].y - 0.05
+            for i in (2, 4, 6):                                              # the low beam: three square matrix cells in bright frames
+                p = hl[i][1].lerp(hl[i][2], 0.5); p = Vector((p.x, min(p.y - 0.05, yc), p.z)); cw, ch = 0.019, 0.016
+                cbox(METAL, p + Vector((-cw - 0.005, -0.014, -ch - 0.005)), p + Vector((cw + 0.005, 0.0, ch + 0.005)), 0.003)
+                box('s_light', p + Vector((-cw, -0.001, -ch)), p + Vector((cw, 0.004, ch)), '-y')
+                box(DARK, p + Vector((-0.0008, 0.0, -ch)), p + Vector((0.0008, 0.0048, ch)), '-y')       # each cell is two LEDs side by side
+            pipe('s_light_drl', [hl[i][nv - 1].lerp(hl[i][nv - 2], 0.25) - Vector((0, 0.018, 0)) for i in range(0, nu)], 0.0055, 6)   # LED strip on top
             pipe('s_light_amber', [hl[i][0].lerp(hl[i][1], 0.5) - Vector((0, 0.022, 0)) for i in range(nu - 4, nu)], 0.007, 6)   # indicator
             # fog lamp in the bumper
             fz = 0.45; fx = 0.66; fy = nose_y(fx, fz)
             with xf(T(fx, fy - 0.004, fz) @ RX(rad(-90.0))):
                 lathe(DARK, [(0.050, -0.03), (0.050, 0.006), (0.040, 0.012)], 20)
                 lathe('s_light', [(0.040, 0.012), (0.030, 0.017), (0.0, 0.019)], 20)
+    # ... which runs on across the nose over the grille: one thin running-light strip from side to side
+    zs = hl[0][nv - 1].lerp(hl[0][nv - 2], 0.25).z
+    P = [Vector((x, nose_y(x, zs), zs)) for x in [-0.555 + 1.11 * k / 14 for k in range(15)]]
+    for a, b in zip(P, P[1:]):
+        obox(DARK, a, b, 0.018, 0.010, (0, 1, 0))
+        obox('s_light_drl', a + Vector((0, 0.004, 0)), b + Vector((0, 0.004, 0)), 0.008, 0.008, (0, 1, 0))
     cy = nose_y(0.0, 0.42)
     obox(METAL, (0, cy + 0.012, 0.43), (0, cy - 0.20, 0.30), 0.92, 0.02, (0, 0, 1), 0.006)           # front skid plate
     for x in (-0.30, 0.30):
@@ -1121,16 +1128,23 @@ def build_body():
 
     # ---------------------------------------------------------------- rear: lamps, tailgate, bumper, skid plate
     tl = K['tail']
-    def tg(i, j): return 's_light_amber' if j == 3 else ('s_light' if j == 1 else 's_light_red')
+    # the tail light guide is a tall bracket: the outer edge with a foot and a head. Inside it, from the top: the brake block
+    # (a block of its own, proud of a dark field), the indicator, the reverse lamp
+    def tg(i, j):
+        if i == 2 or j in (0, 8): return 's_light_red'
+        return DARK if j >= 4 else ('s_light_rev' if j == 1 else 's_light_amber')
     for m in (IDN, MIR):
         with xf(m):
             with smooth(60.0): slabmesh(tg, tl, (0, -1, 0), 0.006, -0.028)
+            sub = [[tl[i][j].lerp(tl[1][j], 0.0 if i == 1 else 0.3) for j in range(5, 9)] for i in range(3)]
+            sub = [[r[k].lerp(r[1], 0.25) if k == 0 else (r[k].lerp(r[2], 0.25) if k == 3 else r[k]) for k in range(4)] for r in sub]
+            with smooth(60.0): slabmesh('s_light_brake', sub, (0, -1, 0), 0.010, 0.004)
     # a roof spoiler over the screen, the high brake light under it
     yt = tail_y(0.0, 1.60)
     with smooth(50.0):
         with xf(PX):
             prism(PAINT, [(yt + 0.06, 1.625), (yt - 0.045, 1.60), (yt - 0.05, 1.585), (yt + 0.02, 1.585)], -0.62, 0.62, 0.01)
-    cbox('s_light_red', (-0.13, yt - 0.035, 1.572), (0.13, yt - 0.005, 1.586), 0.003)
+    cbox('s_light_brake', (-0.13, yt - 0.035, 1.572), (0.13, yt - 0.005, 1.586), 0.003)
     yp = tail_y(0.0, 0.79)
     cbox(DARK, (-0.26, yp - 0.006, 0.72), (0.26, yp + 0.012, 0.86), 0.005)                        # blank plate panel
     cbox(METAL, (-0.30, tail_y(0.0, 0.92) - 0.012, 0.90), (0.30, tail_y(0.0, 0.92) + 0.01, 0.925), 0.005)   # tailgate handle bar
@@ -1338,7 +1352,7 @@ assert abs(W_ - 1.95) < 0.03, 'width %.3f' % W_
 assert abs(H_ - 1.78) < 0.02, 'height %.3f' % H_
 assert 0.20 <= blo.z <= 0.24, 'ground clearance %.3f' % blo.z
 NEED = {'body': ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_seat', 's_dash', 's_metal', 's_rubber', 's_light', 's_light_red',
-                 's_light_amber', 's_gauge'],
+                 's_light_amber', 's_gauge', 's_light_drl', 's_light_brake', 's_light_rev'],
         'wheel': ['s_tyre', 's_rim', 's_brake', 's_caliper', 's_metal'], 'steering': ['s_dash', 's_carbon', 's_metal']}
 for nm, grp in (('body', BODY), ('wheel', WHEEL), ('steering', STEER)):
     for g in NEED[nm]: assert len(grp.get(g, [])) >= 3, '%s: group %s is empty' % (nm, g)
@@ -1396,7 +1410,8 @@ def preview():
     COLS = {'s_paint': (0.10, 0.22, 0.42), 's_paint_dark': (0.035, 0.035, 0.04), 's_carbon': (0.10, 0.10, 0.11), 's_glass': (0.55, 0.75, 0.85),
             's_rim': (0.55, 0.56, 0.58), 's_tyre': (0.03, 0.03, 0.03), 's_brake': (0.42, 0.41, 0.40), 's_caliper': (0.75, 0.10, 0.08),
             's_seat': (0.45, 0.38, 0.30), 's_dash': (0.06, 0.06, 0.065), 's_metal': (0.75, 0.75, 0.74), 's_rubber': (0.015, 0.015, 0.015),
-            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05), 's_gauge': (0.92, 0.90, 0.84)}
+            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05), 's_gauge': (0.92, 0.90, 0.84),
+            's_light_lens': (0.86, 0.88, 0.90), 's_light_drl': (0.92, 0.96, 1.0), 's_light_brake': (0.55, 0.0, 0.0), 's_light_rev': (0.95, 0.95, 0.92)}
     for ob in list(bpy.data.objects): bpy.data.objects.remove(ob)
     sc = bpy.context.scene
     mats = {}

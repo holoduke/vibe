@@ -474,7 +474,10 @@ float car_beam_pattern(vec3 ld) {
     if (z <= 0.05) return 0.0;
     float h = dot(ld, r) / z, v = dot(ld, u) / z;            // (tangents across and up, from the beam's axis)
     // (the axis is aimed 1.7 degrees down: the cut-off at 1 degree above it is just under level)
-    float cut = mix(0.012, 1.0, 1.0 - smoothstep(0.006, 0.022, v));
+    // (2026-12-03, the kink: on the kerb's side - the right - the cut-off climbs at 15 degrees from the axis for 7
+    //  degrees and runs level from there: the verge and the signs are lit, the oncoming lane's eyes are not)
+    float vk = v - clamp(h, 0.0, 0.13) * 0.27;
+    float cut = mix(0.012, 1.0, 1.0 - smoothstep(0.006, 0.022, vk));
     float hs = h / 0.70, vs = max(-v, 0.0) / 0.30;           // (35 degrees across, 17 down: the road a few metres before the car)
     float e2 = hs * hs + vs * vs;
     float edge = 1.0 - smoothstep(0.45, 1.0, e2);

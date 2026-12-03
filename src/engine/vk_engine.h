@@ -2749,6 +2749,13 @@ private:
     glm::vec3 car_ear_last_{0.0f}, car_ear_vel_{0.0f};
     bool      car_ear_has_ = false;
     bool      cars_need_lights() const;          // (jeep.cpp) evening or night: a car that drives has its lights on
+    // A car's lamps as sections (vk_engine/car_lamps.cpp; the rule: engine/car_lamps.h): the model's lamp groups read,
+    // each section's emissive from what the car does, the glare per lit cluster, hazard lights after a crash.
+    void      car_lamps_scan(JeepState& J, std::vector<game::MeshGroup>& groups);
+    glm::vec4 car_lamp_emissive(const JeepState& J, uint8_t section) const;
+    void      car_lamps_tick(float dt);
+    void      car_lamps_hazard(JeepState& J, float seconds);
+    void      car_lamps_glare(std::vector<Vertex>& glow, glm::vec3 eye, glm::vec3 cam_right, glm::vec3 cam_up, float day_k);
     void      npc_cars_init();
     void      npc_cars_place(const std::vector<npc::View>& views, float dt);
     // Cars among cars (jeep.cpp; state: vk_engine/state/car_traffic.h): cars strike each other, the

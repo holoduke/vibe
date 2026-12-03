@@ -479,7 +479,7 @@ LEGS = 0.0                     # 0 = upright chair, 1 = low seat with the legs s
 SEAT_BACK = 7.0
 PAINT, DARK, CARBON, METAL, RUBBER, GLASS, DASH, SEAT = 's_paint', 's_paint_dark', 's_carbon', 's_metal', 's_rubber', 's_glass', 's_dash', 's_seat'
 GROUPS = ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_rim', 's_tyre', 's_brake', 's_caliper', 's_seat', 's_dash', 's_metal',
-          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge']
+          's_rubber', 's_light', 's_light_lens', 's_light_drl', 's_light_red', 's_light_brake', 's_light_amber', 's_light_rev', 's_gauge']
 GI = {g: i for i, g in enumerate(GROUPS)}
 MAT = {g: bpy.data.materials.new(g) for g in GROUPS}
 rad = math.radians
@@ -1042,12 +1042,24 @@ def build_body():
                         a, b, c, d = [p - Vector((0, 0.003, 0)) for p in (hl[i][j], hl[i + 1][j], hl[i + 1][j + 1], hl[i][j + 1])]
                         quad_out(GLASS, a, b, c, d, (a + c) / 2 - Vector((0, 1, 0)))
             mid = nv // 2
-            for i, r in ((2, 0.045), (5, 0.040)):                            # two reflector bowls
-                p = hl[i][mid] - Vector((0, 0.062, 0))
+            # The lamp unit behind the clear cover (sections by material, the engine lights each by itself):
+            # two reflector bowls (s_light_lens, glow dimly with the beam) - the outer one holds a projector
+            # (its lens is the low beam, s_light), the inner one two LED cells (s_light) - a daytime running
+            # strip along the top and down the inner edge (s_light_drl), the indicator at the outer edge.
+            for kind, pc, r in (('led', hl[2][mid].lerp(hl[3][mid], 0.5), 0.040), ('proj', hl[5][mid], 0.044)):
+                p = pc - Vector((0, 0.062, 0))
                 with xf(T(p.x, min(p.y, hl[4][mid].y - 0.062), p.z) @ RX(rad(-90.0))):
-                    lathe(METAL, [(r * 1.30, -0.01), (r * 1.30, 0.014), (r, 0.018)], 18)
-                    lathe('s_light', [(r, 0.018), (r * 0.85, 0.018 + r * 0.25), (r * 0.5, 0.018 + r * 0.42), (0.0, 0.018 + r * 0.48)], 18)
-            pipe('s_light', [hl[i][nv - 1].lerp(hl[i][nv - 2], 0.7) - Vector((0, 0.022, 0)) for i in range(1, nu - 2)], 0.006, 6)
+                    lathe(METAL, [(r * 1.30, -0.01), (r * 1.30, 0.014), (r, 0.018)], 18)                 # bezel
+                    lathe('s_light_lens', [(r, 0.018), (r * 0.62, 0.008), (r * 0.30, 0.003), (0.0, 0.002)], 18)   # the bowl, hollow
+                    if kind == 'proj':
+                        lathe(METAL, [(0.027, 0.002), (0.027, 0.021), (0.022, 0.023)], 16)                # the projector's barrel
+                        lathe('s_light', [(0.022, 0.023), (0.019, 0.030), (0.011, 0.035), (0.0, 0.037)], 16)
+                    else:
+                        for s in (-1, 1):                                                                  # two cells, one over the other
+                            cbox(DARK, (-0.021, s * 0.013 - 0.011, 0.003), (0.021, s * 0.013 + 0.011, 0.015), 0.002)
+                            cbox('s_light', (-0.017, s * 0.013 - 0.007, 0.010), (0.017, s * 0.013 + 0.007, 0.019), 0.002)
+            drl = [hl[i][nv - 1].lerp(hl[i][nv - 2], 0.7) for i in range(nu - 3, 0, -1)] + [hl[0][j].lerp(hl[1][j], 0.75) for j in range(nv - 2, 0, -1)]
+            pipe('s_light_drl', [q - Vector((0, 0.022, 0)) for q in drl], 0.007, 6)
             pipe('s_light_amber', [hl[nu - 2][j] - Vector((0, 0.026, 0)) for j in range(1, nv - 1)], 0.012, 6)   # indicator
             # side repeater on the front wing
             p = S(2.10, 0.92)
@@ -1056,22 +1068,26 @@ def build_body():
             fz = 0.49; fx = 0.74; fy = nose_y(fx, fz)
             with xf(T(fx, fy - 0.004, fz) @ RX(rad(-90.0))):
                 lathe(DARK, [(0.050, -0.03), (0.050, 0.006), (0.040, 0.012)], 20)
-                lathe('s_light', [(0.040, 0.012), (0.030, 0.016), (0.0, 0.018)], 20)
+                lathe('s_light_lens', [(0.040, 0.012), (0.030, 0.016), (0.015, 0.0174)], 20)       # a reflector lamp: its face ...
+                lathe('s_light', [(0.015, 0.0174), (0.011, 0.0215), (0.0, 0.0235)], 12)                # ... and the bulb's spot
     cy = nose_y(0.0, 0.60)
     cbox(DARK, (-0.24, cy - 0.004, 0.565), (0.24, cy + 0.02, 0.675), 0.006)                       # blank plate panel
     cbox(DARK, (-0.62, nose_y(0.0, 0.40) - 0.10, 0.34), (0.62, nose_y(0.0, 0.40) + 0.01, 0.37), 0.01)     # chin spoiler
 
     # ---------------------------------------------------------------- rear: lamps, bumper step, doors' hardware
     tl = K['tail']
-    def tg(i, j): return 's_light_amber' if j in (3, 4) else 's_light_red'
+    # tall clusters, top to bottom: tail, brake, indicator, reverse - a dark surround, dark dividers between
+    def tg(i, j): return ('s_light_rev', 's_light_rev', 's_light_amber', 's_light_amber', 's_light_brake', 's_light_brake', 's_light_red', 's_light_red')[j]
     for m in (IDN, MIR):
         with xf(m):
             with smooth(60.0): slabmesh(tg, tl, (0, -1, 0), 0.006, -0.028)
-            for z in (0.98, 1.26):                                                               # dividers
-                p = tl[1][0].lerp(tl[1][-1], (z - 0.72) / 0.78)
-                obox(DARK, (0.87, p.y - 0.010, z), (0.975, p.y - 0.010, z), 0.008, 0.012, (0, 0, 1))
+            for j in (2, 4, 6):                                                                  # dividers
+                obox(DARK, tl[0][j] - Vector((0.001, 0.010, 0)), tl[-1][j] - Vector((-0.003, 0.010, 0)), 0.008, 0.012, (0, 0, 1))
+            with smooth(60.0): pipe(DARK, [q - Vector((0, 0.004, 0)) for q in perimeter(tl)], 0.006, 5, closed=True)
     hy = tail_y(0.0, 2.22)
-    cbox('s_light_red', (-0.16, hy - 0.010, 2.205), (0.16, hy + 0.02, 2.232), 0.004)               # high brake light
+    cbox(DARK, (-0.175, hy - 0.006, 2.199), (0.175, hy + 0.02, 2.238), 0.004)                      # high brake light: housing ...
+    for i in range(8):                                                                             # ... and a row of cells
+        cbox('s_light_brake', (-0.16 + 0.04 * i + 0.002, hy - 0.011, 2.206), (-0.12 + 0.04 * i - 0.002, hy + 0.01, 2.231), 0.003)
     by0, by1 = ty - 0.06, ty + 0.12
     with smooth(40.0, 'box'):
         cbox(DARK, (-0.985, by0, 0.36), (0.985, by1, 0.55), 0.035)                                 # rear bumper
@@ -1273,7 +1289,7 @@ assert abs(W_ - 2.00) < 0.05, 'width %.3f' % W_
 assert abs(H_ - 2.30) < 0.02, 'height %.3f' % H_
 assert 0.22 <= blo.z <= 0.30, 'ground clearance %.3f' % blo.z
 NEED = {'body': ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_seat', 's_dash', 's_metal', 's_rubber', 's_light', 's_light_red',
-                 's_light_amber', 's_gauge'],
+                 's_light_amber', 's_gauge', 's_light_lens', 's_light_drl', 's_light_brake', 's_light_rev'],
         'wheel': ['s_tyre', 's_rim', 's_brake', 's_caliper', 's_metal'], 'steering': ['s_dash', 's_carbon', 's_metal']}
 for nm, grp in (('body', BODY), ('wheel', WHEEL), ('steering', STEER)):
     for g in NEED[nm]: assert len(grp.get(g, [])) >= 3, '%s: group %s is empty' % (nm, g)
@@ -1334,7 +1350,8 @@ def preview():
     COLS = {'s_paint': (0.80, 0.80, 0.78), 's_paint_dark': (0.035, 0.035, 0.04), 's_carbon': (0.10, 0.10, 0.11), 's_glass': (0.55, 0.75, 0.85),
             's_rim': (0.30, 0.30, 0.32), 's_tyre': (0.03, 0.03, 0.03), 's_brake': (0.42, 0.41, 0.40), 's_caliper': (0.30, 0.30, 0.30),
             's_seat': (0.30, 0.30, 0.32), 's_dash': (0.06, 0.06, 0.065), 's_metal': (0.75, 0.75, 0.74), 's_rubber': (0.015, 0.015, 0.015),
-            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05), 's_gauge': (0.92, 0.90, 0.84)}
+            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05),
+            's_light_lens': (0.86, 0.87, 0.90), 's_light_drl': (0.95, 0.97, 1.0), 's_light_brake': (0.55, 0.0, 0.0), 's_light_rev': (0.93, 0.93, 0.90), 's_gauge': (0.92, 0.90, 0.84)}
     for ob in list(bpy.data.objects): bpy.data.objects.remove(ob)
     sc = bpy.context.scene
     mats = {}

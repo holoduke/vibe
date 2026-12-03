@@ -445,6 +445,43 @@ def loft(g, rings, caps=(None, None), closed=True):
 def lerp(a, b, t): return a + (b - a) * t
 
 
+def sealed_beam(r, z0, lens_g, hot_g, seg=24, nrib=9, lift=0.0015):
+    """The face of a round sealed-beam lamp, local +z = outward, its rim at radius r, height z0:
+    a bright seat ring, a slightly domed lens with vertical flutes (ribs along local y, real
+    geometry) and a small raised hot centre (30 % of the radius) in a group of its own."""
+    rf = r * 0.93; H = r * 0.20; rh = r * 0.30
+    def zf(q): return z0 + 0.004 + H * (1.0 - min(1.0, q / rf) ** 2)
+    lathe(METAL, [(r, z0), (rf, z0 + 0.004)], seg)                       # the reflector's rim round the glass
+    with smooth(60.0):
+        lathe(lens_g, [(rf * t, zf(rf * t)) for t in (1.0, 0.86, 0.68, 0.50)] + [(rh, zf(rh))], seg)
+    with smooth(60.0):
+        lathe(hot_g, [(rh, zf(rh)), (rh, zf(rh) + 0.0012), (rh * 0.6, zf(rh * 0.6) + 0.0016), (0.0, zf(0.0) + 0.0018)], seg)
+    re = rf * 0.97; pitch = 2.0 * re / nrib; hw = pitch * 0.30
+    for k in range(nrib):
+        x = -re + pitch * (k + 0.5)
+        ym = math.sqrt(max(1e-9, re * re - (abs(x) + hw) ** 2))
+        gap = rh + 0.003
+        if abs(x) < gap:
+            yg = math.sqrt(gap * gap - x * x) if abs(x) < gap else 0.0
+            spans = [(-ym, -yg), (yg, ym)]
+        else:
+            spans = [(-ym, ym)]
+        for ya, yb in spans:
+            if yb - ya < 0.004: continue
+            m = max(2, int(math.ceil((yb - ya) / (r * 0.28))))
+            L = []; Rr = []; Pk = []
+            for i in range(m + 1):
+                y = lerp(ya, yb, i / m)
+                L.append((x - hw, y, zf(math.hypot(x - hw, y)) + 0.0002))
+                Rr.append((x + hw, y, zf(math.hypot(x + hw, y)) + 0.0002))
+                Pk.append((x, y, zf(math.hypot(x, y)) + lift))
+            for i in range(m):
+                quad(lens_g, L[i], L[i + 1], Pk[i + 1], Pk[i], [(-lift, 0.0, hw)] * 4)
+                quad(lens_g, Rr[i], Rr[i + 1], Pk[i + 1], Pk[i], [(lift, 0.0, hw)] * 4)
+            tri(lens_g, (L[0], Rr[0], Pk[0]), [(0.0, -lift, hw)] * 3)
+            tri(lens_g, (L[m], Rr[m], Pk[m]), [(0.0, lift, hw)] * 3)
+
+
 # ================================================================== the measures
 WRF, WWF, RIMF = 0.335, 0.215, 0.195       # front wheel: radius, tyre width, rim radius
 WRR, WWR, RIMR = 0.355, 0.295, 0.200       # rear wheel: larger and much wider
@@ -471,7 +508,8 @@ PEDAL_Y = HIP[1] + 0.83
 PAINT, DARK, CARBON, METAL, RUBBER, GLASS, DASH, SEAT = 's_paint', 's_paint_dark', 's_carbon', 's_metal', 's_rubber', 's_glass', 's_dash', 's_seat'
 STRIPE = 's_gauge'             # the twin stripes: the engine's fixed off-white (one word to change if it gets its own group)
 GROUPS = ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_rim', 's_tyre', 's_brake', 's_caliper', 's_seat', 's_dash', 's_metal',
-          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge']
+          's_rubber', 's_light', 's_light_red', 's_light_amber', 's_gauge',
+          's_light_lens', 's_light_brake', 's_light_rev']
 if STRIPE not in GROUPS: GROUPS.append(STRIPE)
 GI = {g: i for i, g in enumerate(GROUPS)}
 MAT = {g: bpy.data.materials.new(g) for g in GROUPS}
@@ -1126,12 +1164,11 @@ def build_body():
     def gfloor(x, z): return nose_y(x, z) - 0.06
     for m in (IDN, MIR):
         with xf(m):
-            for x in HEAD_X:
+            for kx, x in enumerate(HEAD_X):                                   # inner pair = high beams (lens only), outer pair = low beams
                 r = HEAD_R
                 with xf(T(x, gfloor(x, HEAD_Z) - 0.002, HEAD_Z) @ RX(rad(-90.0))):
                     lathe(METAL, [(r + 0.013, 0.0), (r + 0.013, 0.040), (r + 0.006, 0.047), (r, 0.042)], 24)
-                    with smooth(60.0):
-                        lathe('s_light', [(r, 0.042), (r * 0.82, 0.050), (r * 0.48, 0.055), (0.0, 0.057)], 24)
+                    sealed_beam(r, 0.042, 's_light_lens', 's_light' if kx == len(HEAD_X) - 1 else 's_light_lens')
             # the indicator under the bumper
             yb = nose_y(0.63, 0.352)
             cbox('s_light_amber', (0.56, yb - 0.012, 0.332), (0.70, yb + 0.006, 0.372), 0.005)
@@ -1174,9 +1211,24 @@ def build_body():
     zc = (TAIL_Z[0] + TAIL_Z[1]) / 2
     for m in (IDN, MIR):
         with xf(m):
-            for x0, x1 in TAIL_LAMPS:
+            for k, (x0, x1) in enumerate(TAIL_LAMPS):
                 yf = tfloor((x0 + x1) / 2, zc)
-                cbox('s_light_red', (x0, yf - 0.021, TAIL_Z[0]), (x1, yf + 0.004, TAIL_Z[1]), 0.006)
+                ya, yb = yf - 0.021, yf + 0.004                             # the lens's face / its back, inside the frame
+                z0, z1 = TAIL_Z
+                if k == len(TAIL_LAMPS) - 1:                                 # outer: tail, with a narrow amber indicator at its outer end
+                    xs = x1 - 0.030
+                    cbox('s_light_red', (x0, ya, z0), (xs - 0.002, yb, z1), 0.004)
+                    cbox('s_light_amber', (xs + 0.002, ya, z0), (x1, yb, z1), 0.004)
+                    box(METAL, (xs - 0.002, ya - 0.0015, z0 + 0.002), (xs + 0.002, yb, z1 - 0.002), '+y')
+                elif k == 0:                                                 # inner: tail over a white reverse window
+                    zs = z0 + (z1 - z0) / 3
+                    cbox('s_light_red', (x0, ya, zs + 0.002), (x1, yb, z1), 0.004)
+                    cbox('s_light_rev', (x0, ya, z0), (x1, yb, zs - 0.002), 0.004)
+                else:                                                        # middle: the brake light
+                    cbox('s_light_brake', (x0, ya, z0), (x1, yb, z1), 0.006)
+                for t in (1 / 3, 2 / 3):                                     # thin bright bars across the lens
+                    zb = lerp(z0, z1, t)
+                    box(METAL, (x0 + 0.002, ya - 0.0025, zb - 0.002), (x1 - 0.002, yb, zb + 0.002), '+y')
                 cbox(METAL, (x0 - 0.009, yf - 0.012, TAIL_Z[0] - 0.009), (x1 + 0.009, yf + 0.004, TAIL_Z[1] + 0.009), 0.005)
             # twin exhaust tips under the bumper
             with xf(T(0.50, Y_TAIL + 0.11, 0.285) @ RX(rad(90.0))):
@@ -1339,7 +1391,7 @@ assert abs(H_ - 1.33) < 0.01, 'height %.3f' % H_
 assert 0.16 <= blo.z <= 0.18, 'ground clearance %.3f' % blo.z
 assert HEADLINER - SEAT_TOP >= 0.88, 'head room %.3f' % (HEADLINER - SEAT_TOP)
 NEED = {'body': ['s_paint', 's_paint_dark', 's_carbon', 's_glass', 's_seat', 's_dash', 's_metal', 's_rubber', 's_light', 's_light_red',
-                 's_light_amber', 's_gauge', STRIPE],
+                 's_light_amber', 's_gauge', STRIPE, 's_light_lens', 's_light_brake', 's_light_rev'],
         'wheel': ['s_tyre', 's_rim', 's_brake', 's_metal'], 'wheel_rear': ['s_tyre', 's_rim', 's_brake', 's_metal'],
         'steering': ['s_dash', 's_carbon', 's_metal']}
 for nm, grp in (('body', BODY), ('wheel', WHEEL), ('wheel_rear', WHEEL_R), ('steering', STEER)):
@@ -1409,7 +1461,8 @@ def preview():
     COLS = {'s_paint': (0.62, 0.16, 0.02), 's_paint_dark': (0.035, 0.035, 0.04), 's_carbon': (0.10, 0.10, 0.11), 's_glass': (0.55, 0.75, 0.85),
             's_rim': (0.60, 0.61, 0.63), 's_tyre': (0.03, 0.03, 0.03), 's_brake': (0.30, 0.29, 0.28), 's_caliper': (0.75, 0.08, 0.05),
             's_seat': (0.66, 0.50, 0.33), 's_dash': (0.07, 0.07, 0.075), 's_metal': (0.82, 0.82, 0.81), 's_rubber': (0.015, 0.015, 0.015),
-            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05), 's_gauge': (0.92, 0.90, 0.84)}
+            's_light': (1.0, 0.98, 0.88), 's_light_red': (0.85, 0.04, 0.03), 's_light_amber': (1.0, 0.55, 0.05), 's_gauge': (0.92, 0.90, 0.84),
+            's_light_lens': (0.86, 0.88, 0.90), 's_light_brake': (0.55, 0.0, 0.0), 's_light_rev': (0.95, 0.96, 1.0)}
     COLS.setdefault(STRIPE, (0.92, 0.90, 0.84))
     if os.environ.get('MUSCLE_COLOR'): COLS['s_paint'] = tuple(float(c) for c in os.environ['MUSCLE_COLOR'].split(','))
     for ob in list(bpy.data.objects): bpy.data.objects.remove(ob)

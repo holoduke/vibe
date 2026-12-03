@@ -1,5 +1,7 @@
 # Builds the base's shuttle bus and its stop in Blender and exports them for the game:
 #   "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --python tools/bus/make_bus.py
+# (set BUS_PREVIEW=1 to also render assets/bus/preview_front34.png / preview_rear34.png / preview_front.png /
+#  preview_rear.png of the drivable body, in the cars' material names)
 # Output (assets/bus/): bus.mesh, wheel.mesh, door_open.mesh, door_shut.mesh, stop.mesh (one block
 # per material: "mesh <name> <triangles>", then position, normal, uv in metres per vertex), bus.blend.
 #
@@ -47,6 +49,11 @@ G = {}
 WHITE, BLACK, GLASS, CHROME, STEEL, RED, YELLOW, SEAT, LIGHT, LAMP_R, FLOORM, PAVER, WOOD, BLUE = \
     'g_white', 'g_black', 'g_glass', 'g_chrome', 'g_steel', 'g_red', 'g_yellow', 'g_seat', 'g_light', 'g_neon_r', 'g_conc', 'g_paver', 'g_wood', 'g_p_blue'
 METAL, DARK, CYAN, LED_W, LCD, LIGHT_C, FABRIC, FLOOR2 = 'g_metal', 'g_roof', 'g_neon_b', 'g_neon_w', 'g_lcd', 'g_light_c', 'o_fabric', 'o_floor'
+# The lamps' sections (2026-12-03). Names of this script only: the drivable body.mesh takes the cars' section names
+# (CAR_MAT below: s_light the low beam, s_light_lens the lit plate round it, s_light_drl, s_light_brake,
+# s_light_amber, s_light_rev; the tail is LAMP_R = s_light_red), the shuttle's bus.mesh keeps the station's
+# materials (SHUTTLE_MAT: no new ones there).
+X_DRL, X_LOW, X_LENS, X_AMB_F, X_AMB_B, X_AMB, X_BRAKE, X_REV = 'x_drl', 'x_low', 'x_lens', 'x_amb_f', 'x_amb_b', 'x_amb', 'x_brake', 'x_rev'
 TGLASS = 'g_glass_t'                       # the bus's tinted (privacy) glass - the shelter's stays clear (rocket.cpp, internal.h glass_shade)
 
 
@@ -76,6 +83,22 @@ def box(g, lo, hi):
     quad(g, (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)); quad(g, (x0, y1, z0), (x1, y1, z0), (x1, y0, z0), (x0, y0, z0))
     quad(g, (x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)); quad(g, (x1, y1, z0), (x0, y1, z0), (x0, y1, z1), (x1, y1, z1))
     quad(g, (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)); quad(g, (x0, y1, z0), (x0, y0, z0), (x0, y0, z1), (x0, y1, z1))
+
+
+def fbox(g, O, U, W, lo, hi):
+    """A box in a frame of its own: origin O, U across, W outward, Z up; lo / hi in (u, w, z)."""
+    O, U, W = Vector(O), Vector(U), Vector(W)
+    P = lambda a, b, c: O + U * a + W * b + Vector((0, 0, c))
+    mid = P(*[0.5 * (lo[k] + hi[k]) for k in range(3)])
+    for ax in range(3):
+        o1, o2 = (ax + 1) % 3, (ax + 2) % 3
+        for v in (lo[ax], hi[ax]):
+            q = []
+            for (s1, s2) in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                c = [0.0, 0.0, 0.0]; c[ax] = v; c[o1] = (lo, hi)[s1][o1]; c[o2] = (lo, hi)[s2][o2]
+                q.append(P(*c))
+            if (q[1] - q[0]).cross(q[2] - q[0]).dot((q[0] + q[2]) * 0.5 - mid) < 0: q.reverse()
+            quad(g, *q)
 
 
 def rbox(g, lo, hi, r=0.05, seg=3, M=None):
@@ -317,8 +340,8 @@ def side_mat(region, s, sx, z):
     if z < 0.50: return DARK
     if region == 'L' and sx > 0 and (2.00 < s < DOOR0 or DOOR1 < s < 3.30) and 0.66 < z < 2.52: return CYAN    # (the door's lit frame)
     if 0.96 < z < 1.02:
-        if region == 'F' or (region == 'L' and s > 3.95): return LED_W
-        if region == 'B' or (region == 'L' and s < -3.95): return LAMP_R
+        if region == 'F' or (region == 'L' and s > 3.95): return X_AMB_F        # the bars' ends round the corners: the indicators
+        if region == 'B' or (region == 'L' and s < -3.95): return X_AMB_B
     if SILL < z < HEAD:
         if region == 'L' and (any(abs(s - p) < 0.05 for p in PIL) or 1.95 < s < 2.05 or 3.25 < s < 3.35): return BLACK
         return TGLASS
@@ -339,7 +362,7 @@ def body_cell(i, j):
 def cap_mat(x, z, front):
     if z < 0.50: return DARK
     if 0.56 < z < 0.90 and abs(x) < 0.75: return BLACK
-    if 0.96 < z < 1.02: return LED_W if front else LAMP_R
+    if 0.96 < z < 1.02: return X_DRL if front else LAMP_R                         # the full-width bars: day running light / tail
     if SILL < z < HEAD: return TGLASS
     if HEAD < z < 2.63: return CYAN
     if 2.68 < z < 2.88 and abs(x) < 0.75: return LCD
@@ -413,6 +436,30 @@ def bus(driver=False):
         for x in (-0.95, 0.95):          # corner radars
             y = cap_y(x, 0.73, xs(0.73) - RE, front)
             rbox(BLACK, (x - 0.06, y - 0.03 * sy, 0.66), (x + 0.06, y + 0.012 * sy, 0.80), 0.02, 2)
+        # the lamp units under the bar's ends, between the sensor panel and the corner radars: a dark
+        # housing, upright, 0.1 x 0.3 m. Front: three LED cells one over the other (the low beam), each
+        # in a lit plate. Back: four chambers, top to bottom tail, brake, indicator, reverse.
+        for sx in (-1, 1):
+            xc = sx * 0.825
+            xr = xs(0.77) - RE
+            th = -sy * math.atan(0.1 * xc / (xr * xr))                    # the end face's slope at xc
+            U = Vector((math.cos(th), math.sin(th), 0.0)); Wn = Vector((-math.sin(th), math.cos(th), 0.0)) * sy
+            O = Vector((xc, cap_y(xc, 0.77, xr, front), 0.0))
+            fbox(BLACK, O, U, Wn, (-0.055, -0.012, 0.615), (0.055, 0.008, 0.925))
+            if front:
+                for k in range(3):
+                    z0 = 0.628 + 0.097 * k
+                    fbox(X_LENS, O, U, Wn, (-0.046, 0.0, z0), (0.046, 0.011, z0 + 0.090))
+                    fbox(X_LOW, O, U, Wn, (-0.030, 0.0, z0 + 0.016), (0.030, 0.015, z0 + 0.074))
+            else:
+                for k, g in enumerate((X_REV, X_AMB, X_BRAKE, LAMP_R)):
+                    z0 = 0.628 + 0.0725 * k
+                    fbox(g, O, U, Wn, (-0.046, 0.0, z0), (0.046, 0.013, z0 + 0.066))
+        if not front:                                                     # the high brake light on the top of the back glass
+            yh = cap_y(0.0, 2.50, xs(2.50) - RE, False)
+            box(BLACK, (-0.25, yh - 0.014, 2.478), (0.25, yh + 0.006, 2.522))
+            for k in range(8):
+                box(X_BRAKE, (-0.24 + 0.06 * k + 0.004, yh - 0.019, 2.486), (-0.18 + 0.06 * k - 0.004, yh, 2.514))
         yp = cap_y(0.0, 0.44, xs(0.44) - RE, front)
         rbox(WHITE, (-0.26, yp - 0.01 * sy, 0.38), (0.26, yp + 0.015 * sy, 0.48), 0.008, 1)               # the number plate
     rbox(BLACK, (-HW - 0.004, -2.80, 0.62), (-HW + 0.02, -2.50, 0.82), 0.01, 2)                              # the charging flap
@@ -606,13 +653,22 @@ def steering():
 CAR_MAT = {WHITE: 's_paint', BLACK: 's_paint_dark', DARK: 's_paint_dark', GLASS: 's_glass', TGLASS: 's_glass',
            CHROME: 's_metal', STEEL: 's_metal', METAL: 's_metal', RED: 's_red', YELLOW: 's_yellow',
            SEAT: 's_seat', FABRIC: 's_seat', LIGHT: 's_light', LED_W: 's_light', LAMP_R: 's_light_red',
+           X_DRL: 's_light_drl', X_LOW: 's_light', X_LENS: 's_light_lens', X_AMB_F: 's_light_amber', X_AMB_B: 's_light_amber',
+           X_AMB: 's_light_amber', X_BRAKE: 's_light_brake', X_REV: 's_light_rev',
            CYAN: 's_blue', BLUE: 's_blue', LCD: 's_gauge', LIGHT_C: 's_gauge', FLOORM: 's_dash', FLOOR2: 's_dash'}
+
+
+# the shuttle (bus.mesh) keeps the station's materials: its bars white in front and red behind as before
+SHUTTLE_MAT = {X_DRL: LED_W, X_LOW: LED_W, X_LENS: CHROME, X_AMB_F: LED_W, X_AMB_B: LAMP_R, X_AMB: YELLOW, X_BRAKE: LAMP_R, X_REV: LED_W}
+LAMP_SECTIONS = ('s_light', 's_light_lens', 's_light_drl', 's_light_red', 's_light_brake', 's_light_amber', 's_light_rev')
 
 
 def write_car(name):
     """As write(), with the cars' material names (several of ours to one of theirs: merged)."""
     merged = {}
     for g, v in G.items(): merged.setdefault(CAR_MAT.get(g, 's_paint_dark'), []).extend(v)
+    if name == 'body.mesh':
+        for g in LAMP_SECTIONS: assert len(merged.get(g, [])) >= 3, 'body.mesh: lamp section %s is empty' % g
     with open(os.path.join(OUT, name), 'w') as f:
         for g, v in merged.items():
             f.write('mesh %s %d\n' % (g, len(v) // 3))
@@ -687,8 +743,10 @@ def stop():
 
 
 def write(name):
+    merged = {}
+    for g, v in G.items(): merged.setdefault(SHUTTLE_MAT.get(g, g), []).extend(v)
     with open(os.path.join(OUT, name), 'w') as f:
-        for g, v in G.items():
+        for g, v in merged.items():
             f.write('mesh %s %d\n' % (g, len(v) // 3))
             for p, n, uv in v:
                 f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
@@ -720,3 +778,47 @@ bus(driver=True); door(False)
 stats('body.mesh', write_car('body.mesh')); G.clear()
 steering(); stats('steering.mesh', write_car('steering.mesh')); G.clear()
 car_json()
+
+
+# ================================================================== preview renders (BUS_PREVIEW=1)
+def preview():
+    COLS = {'s_paint': (0.86, 0.87, 0.88), 's_paint_dark': (0.04, 0.04, 0.045), 's_glass': (0.10, 0.14, 0.18), 's_metal': (0.70, 0.70, 0.70),
+            's_red': (0.70, 0.03, 0.03), 's_yellow': (0.90, 0.72, 0.03), 's_seat': (0.25, 0.28, 0.40), 's_blue': (0.05, 0.70, 0.90),
+            's_gauge': (0.80, 0.85, 0.90), 's_dash': (0.20, 0.20, 0.21),
+            's_light': (1.0, 0.98, 0.88), 's_light_lens': (0.72, 0.74, 0.80), 's_light_drl': (0.75, 0.90, 1.0), 's_light_red': (0.85, 0.04, 0.03),
+            's_light_brake': (0.55, 0.0, 0.0), 's_light_amber': (1.0, 0.55, 0.05), 's_light_rev': (0.93, 0.93, 0.90)}
+    G.clear(); bus(driver=True); door(False)
+    merged = {}
+    for g, v in G.items(): merged.setdefault(CAR_MAT.get(g, 's_paint_dark'), []).extend(v)
+    G.clear()
+    for ob in list(bpy.data.objects): bpy.data.objects.remove(ob)
+    sc = bpy.context.scene
+    for g, v in merged.items():
+        me = bpy.data.meshes.new('pv_' + g)
+        me.from_pydata([tuple(p) for p, _, _ in v], [], [(i, i + 1, i + 2) for i in range(0, len(v), 3)]); me.update()
+        m = bpy.data.materials.new('pv_' + g); c = COLS.get(g, (0.5, 0.5, 0.5)); m.diffuse_color = (c[0], c[1], c[2], 1.0)
+        me.materials.append(m)
+        sc.collection.objects.link(bpy.data.objects.new('pv_' + g, me))
+    gm = bpy.data.meshes.new('ground'); gm.from_pydata([(-20, -20, 0), (20, -20, 0), (20, 20, 0), (-20, 20, 0)], [], [(0, 1, 2, 3)])
+    gmat = bpy.data.materials.new('ground'); gmat.diffuse_color = (0.55, 0.55, 0.52, 1.0); gm.materials.append(gmat)
+    sc.collection.objects.link(bpy.data.objects.new('ground', gm))
+    sc.render.engine = 'BLENDER_WORKBENCH'
+    sc.render.resolution_x, sc.render.resolution_y = 1280, 720
+    sc.render.image_settings.file_format = 'PNG'
+    sh = sc.display.shading
+    sh.light = 'STUDIO'; sh.color_type = 'MATERIAL'; sh.show_backface_culling = False; sh.show_cavity = True; sh.show_shadows = False     # (the skin grids' winding is not one-sided: the game draws by the normals)
+    sc.world = bpy.data.worlds.new('w'); sc.world.color = (0.75, 0.80, 0.86)
+    cam = bpy.data.cameras.new('cam'); cob = bpy.data.objects.new('cam', cam)
+    sc.collection.objects.link(cob); sc.camera = cob
+    for name, pos, look, lens in (('front34', (5.5, 10.5, 3.2), (0.0, 1.5, 1.4), 35.0), ('rear34', (-5.5, -10.5, 3.2), (0.0, -1.5, 1.4), 35.0),
+                                  ('front', (0.5, 9.5, 1.3), (0.0, 4.4, 1.2), 50.0), ('rear', (-0.5, -9.5, 1.3), (0.0, -4.4, 1.2), 50.0)):
+        cob.location = Vector(pos)
+        cob.rotation_euler = (Vector(look) - Vector(pos)).to_track_quat('-Z', 'Y').to_euler()
+        cam.lens = lens; cam.clip_start = 0.05; cam.clip_end = 200.0
+        sc.render.filepath = os.path.join(OUT, 'preview_%s.png' % name)
+        bpy.ops.render.render(write_still=True)
+        print('BUS preview', sc.render.filepath)
+
+
+if os.environ.get('BUS_PREVIEW') == '1':
+    preview()
