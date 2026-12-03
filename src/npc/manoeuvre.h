@@ -230,6 +230,10 @@ public:
     void set_land(const PlanLand& land) { land_ = land; }
     const PlanLand& land() const { return land_; }
     bool driving(uint32_t vehicle) const { return shown_.count(vehicle) != 0; }
+    // SOMEBODY GOT ROUND HERE (round 5): every system that drives a way round something to its end says so; a road
+    // is not closed - by anybody - where somebody got round in the last minute (ticks since: 1<<30 when nobody did).
+    void note_round(glm::vec2 at) { rounds_.push_back({ at, now_ }); if (rounds_.size() > 64) rounds_.erase(rounds_.begin()); }
+    int  since_round(glm::vec2 at, float r) const { int best = 1 << 30; for (const Round& q : rounds_) if (glm::distance(q.p, at) < r) best = std::min(best, now_ - q.tick); return best; }
     const std::unordered_map<uint32_t, std::shared_ptr<const Plan>>& shown() const { return shown_; }
 
 private:
@@ -242,6 +246,8 @@ private:
     std::unordered_map<uint32_t, std::shared_ptr<const Plan>> shown_;
     VehicleSpace* space_ = nullptr;
     PlanLand land_;
+    struct Round { glm::vec2 p; int tick; };
+    std::vector<Round> rounds_; int now_ = 0;
     std::unordered_map<uint32_t, int> claims_;      // (vehicle -> ticks its bar has stood)
     int next_ = 1, nodes_tick_ = 1500, grids_tick_ = 1, grids_left_ = 1;
     size_t turn_ = 0;
@@ -281,6 +287,22 @@ bool man_ahead(const ManFollow& F, float d, glm::vec2& mid, float& yaw);
 //  - held_still: what it stopped for stands (the plan is made again round it after a few seconds: the caller).
 struct ManLook { float cap = 1e9f; bool held_still = false, person = false; uint32_t key = 0; };
 ManLook man_look(const VehicleSpace& space, const VBox& me, const ManFollow& F, float v);
+
+// PEOPLE FIRST FOR A VEHICLE THAT ONLY DRIVES (round 5: one rule for every system - commuters, highway traffic,
+// lorries, buses, police not on a call). `fwd`: the way it moves, `v` its speed. The speed it may have now:
+//  - anybody on foot within 4 m of its line ahead: a brisk walk (2 m/s) from 8 m before him when he is within
+//    1.2 m of its flank (4 m/s more for every metre further off), and before that no faster than normal braking
+//    (3 m/s2) gets it down to that - a car on the highway lifts off before somebody on the verge;
+//  - one who WALKS onto its strip (now, or by the time it gets to him - two to six seconds at his pace): it stops 7 m before him, braking in
+//    good time (3.5 m/s2 from as far as it sees him);
+//  - one who STANDS at its side is passed at a walk (1.2 m/s) - he waits for the car as it would for him.
+// 1e9: nobody near. The guard and each system's own look along its path stay what they were.
+float people_cap(const VehicleSpace& space, const VBox& me, glm::vec2 fwd, float v);
+// ... as every system calls it, each step: looked at five times a second (`look`, `cap`: the vehicle's own). And NOT
+// FOR GOOD: people who would walk across but cannot (a car in THEIR way) and a car stopped for them stood for good
+// in a car park's mouth - stopped by this rule for 8 s (`held`) it creeps (0.6 m/s): the guard lets it roll only
+// where its outline touches nobody, and at that pace nobody is struck.
+float people_step(float& look, float& cap, float& held, const VehicleSpace& space, const VBox& me, glm::vec2 fwd, float v, float dt);
 // Metres left to the plan's end.
 float man_left(const ManFollow& F);
 

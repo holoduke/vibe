@@ -144,6 +144,18 @@ public:
     void unstrike(uint32_t person);             // he stands again (he could not be made a body), or enough time has passed (a player)
     bool struck(uint32_t person) const { return struck_.count(person) != 0; }
 
+    // ---- CLOSED LANES (round 5): the one list every vehicle system reads. A system that found a lane closed (no way
+    // round what stands there, for several vehicles, nobody got round: npc/commute.cpp note_block, npc/npc.cpp Closed)
+    // puts the place and the way the closed lane runs; it takes its own away again. Whoever drives (commuters,
+    // traffic, buses, lorries, police not on a call) asks whether one is on its way: on_way.
+    struct Closure { glm::vec2 p{0.0f}, d{0.0f}; uint8_t by = 0; };
+    void close_lane(glm::vec2 p, glm::vec2 d, uint8_t by) { for (const Closure& c : closures_) if (c.by == by && glm::distance(c.p, p) < 5.0f && glm::dot(c.d, d) > 0.5f) return; closures_.push_back({ p, d, by }); }
+    void open_lane(glm::vec2 p, glm::vec2 d, uint8_t by) { for (size_t i = closures_.size(); i-- > 0;) if (closures_[i].by == by && glm::distance(closures_[i].p, p) < 5.0f && glm::dot(closures_[i].d, d) > 0.5f) closures_.erase(closures_.begin() + long(i)); }
+    void open_lanes(uint8_t by) { for (size_t i = closures_.size(); i-- > 0;) if (closures_[i].by == by) closures_.erase(closures_.begin() + long(i)); }
+    const std::vector<Closure>& closures() const { return closures_; }
+    // (is a closed place at `q`, for one who drives `d` there? within `r` of it, the lane's way its own)
+    bool closed_at(glm::vec2 q, glm::vec2 d, float r = 6.0f) const { for (const Closure& c : closures_) if (glm::distance(c.p, q) < r && glm::dot(c.d, d) > 0.5f) return true; return false; }
+
     // ---- checks: every pair of vehicles (not people) whose outlines overlap deeper than `depth`.
     int overlaps(std::vector<std::pair<uint32_t, uint32_t>>* out = nullptr, float depth = 0.05f) const;
     static std::string name(uint32_t key);      // "traffic 12", "ambulance 3", ...
@@ -168,6 +180,7 @@ private:
     mutable std::vector<Strike> strikes_, notes_;
     mutable std::unordered_set<uint32_t> struck_;
     bool strikes_on_ = false; uint32_t strike_limit_ = 200000u;
+    std::vector<Closure> closures_;
     std::vector<glm::vec3> eyes_;
     std::vector<glm::vec2> eye_dirs_;
 };

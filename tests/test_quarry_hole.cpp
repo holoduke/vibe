@@ -128,3 +128,24 @@ TEST_CASE("a lorry at a hole on a one-lane road backs out to the two-lane road, 
     REQUIRE_FALSE(turned_on_narrow);
     REQUIRE(home);
 }
+
+TEST_CASE("a lorry whose road the others found closed stops in good time and turns - it does not drive up to the place", "[quarry][hole][closed]") {
+    npc::VehicleSpace space;
+    npc::Quarry q;
+    hole_site(q, space);
+    const glm::vec3 hole(100.0f, 0.0f, 500.0f);
+    space.put(npc::vs_box(npc::vs_key(npc::VSys::Hazard, 1u), hole, 0.0f, 9.0f, 9.0f, 0.0f, npc::kVsParked));
+    space.close_lane(glm::vec2(hole.x, hole.z), glm::vec2(0.0f, 1.0f), 1);      // (the lane that runs to the drop: closed, said the commuters)
+    const Seen r = run(q, hole, 900.0f, true);
+    INFO(q.describe());
+    INFO("nearest the hole's middle " << r.nearest << " m, turned away " << q.turned_away());
+    REQUIRE(r.nearest > 40.0f);              // nowhere near it
+    REQUIRE(q.turned_away() >= 1);
+    REQUIRE(r.home_again);
+    // open again: the next one drives through to where the hole was (the hole is gone too)
+    space.open_lane(glm::vec2(hole.x, hole.z), glm::vec2(0.0f, 1.0f), 1);
+    space.drop(npc::vs_key(npc::VSys::Hazard, 1u));
+    const Seen r2 = run(q, hole, 900.0f, false);
+    INFO("after it was opened: nearest " << r2.nearest << " m");
+    REQUIRE(r2.beyond);
+}

@@ -2,6 +2,7 @@
 #include "npc/quarry.h"
 #include "npc/vehicle_space.h"
 #include "npc/hazard.h"
+#include "npc/manoeuvre.h"
 
 #include <algorithm>
 #include <cmath>
@@ -118,6 +119,9 @@ struct Lorry {
     float     taken = 0.0f;                      // taken by a player (Quarry::take): out of the fleet this long yet
     float     lat = 0.0f, lat_to = 0.0f;         // metres right of its way: making way for a siren (drive_step)
     float     held = 0.0f;                       // seconds it has stood where it would drive
+    // (round 5) PEOPLE FIRST while it drives (npc/manoeuvre.h people_cap); A LANE CLOSED FURTHER ON ITS DRIVE
+    // (VehicleSpace::closures - what the commuters and the traffic found closed): it stops in good time and turns
+    float     ppl_held = 0.0f, ppl_look = 0.0f, ppl_cap = 1e9f, cl_look = 0.0f; bool cl_ahead = false, turn_now = false;
     float     hole_t = 0.0f;                     // seconds it has stood at a hole with no way round (step: it turns away)
 };
 
@@ -136,6 +140,7 @@ struct Quarry::Impl {
     float      acc = 0.0f;
     std::vector<Unit> before;                  // (the lorries as they were before the last step: what is drawn is blended from them - units())
     int        tipped = 0;
+    int        turned_early = 0;             // ... those that turned before a lane the others found closed (drive_step)
     int        backed_out = 0;               // ... of them, those that first backed off a one-lane road to turn (step)
     int        turned_away = 0;              // lorries that turned round at a hole with no way round (step)
     static constexpr float kHoleWait = 30.0f;
@@ -364,6 +369,19 @@ struct Quarry::Impl {
         float vmax = std::min({ D.limit(D.at + std::abs(L.speed) * 0.5f), D.reverse ? 1e9f : follow_limit(L), meet_limit(L) });
         const float v0 = std::abs(L.speed);
         bool follows = false;
+        if (space && !D.reverse) {
+            vmax = std::min(vmax, people_step(L.ppl_look, L.ppl_cap, L.ppl_held, *space, box_of(L), fwd_of(L.yaw), v0, kDt));
+            if ((L.cl_look -= kDt) <= 0.0f) {
+                L.cl_look = 0.5f; L.cl_ahead = false;
+                if (!space->closures().empty() && L.next.empty() && (L.phase == Phase::In || L.phase == Phase::Haul) && !in_yard(L.pos))
+                    for (float x = D.at + 50.0f; x < std::min(D.at + 300.0f, D.length() - 2.0f); x += 4.0f) {
+                        const glm::vec3 p = D.point(x), q = D.point(x + 2.0f);
+                        const glm::vec2 d = xz(q) - xz(p);
+                        if (glm::dot(d, d) > 1e-4f && space->closed_at(xz(p), glm::normalize(d))) { L.cl_ahead = true; break; }
+                    }
+            }
+            if (L.cl_ahead) { vmax = 0.0f; L.turn_now = v0 < 0.3f; }
+        }
         if (space) {
             const VBox me = box_of(L);
             auto skip_now = [&](const VBox& o) { return vs_gap(me, o) < 0.0f; };
@@ -484,8 +502,9 @@ struct Quarry::Impl {
         // ever) and drives the other way: with a load back to the yard (it comes out again later), empty to its drop
         // and round again - by then the road may be open. Not on a one-lane road nor in the yard: there it waits (and
         // is put back in the yard once nobody sees it, as a stranded lorry is).
-        if ((L.phase == Phase::In || L.phase == Phase::Haul) && L.hole_t > kHoleWait && L.next.empty() && !L.drv.reverse && !L.drv.narrow_at(L.drv.at) && !in_yard(L.pos)) {
-            L.hole_t = 0.0f; L.pass_until = -1.0f; L.lat_to = 0.0f; ++turned_away;
+        if ((L.phase == Phase::In || L.phase == Phase::Haul) && (L.hole_t > kHoleWait || L.turn_now) && L.next.empty() && !L.drv.reverse && !L.drv.narrow_at(L.drv.at) && !in_yard(L.pos)) {
+            if (L.turn_now) ++turned_early;
+            L.hole_t = 0.0f; L.cl_ahead = false; L.turn_now = false; L.cl_look = 3.0f; L.pass_until = -1.0f; L.lat_to = 0.0f; ++turned_away;
             if (L.phase == Phase::Haul) { plan_turn_home(L); set_phase(L, Phase::In); }
             else { plan_turn_haul(L); set_phase(L, Phase::Haul); }
         }
@@ -493,8 +512,8 @@ struct Quarry::Impl {
         // to turn where it stands, so it BACKS along the way it came - the guard as ever: it waits for whoever stands
         // behind it - to the first stretch of two-lane road with 14 m of it to spare, makes its three-point turn
         // there and drives the other way. No such stretch within 600 m behind it on this drive: it waits, as before.
-        if ((L.phase == Phase::In || L.phase == Phase::Haul) && L.hole_t > kHoleWait && L.next.empty() && !L.drv.reverse && L.drv.narrow_at(L.drv.at) && !in_yard(L.pos)) {
-            L.hole_t = 0.0f;
+        if ((L.phase == Phase::In || L.phase == Phase::Haul) && (L.hole_t > kHoleWait || L.turn_now) && L.next.empty() && !L.drv.reverse && L.drv.narrow_at(L.drv.at) && !in_yard(L.pos)) {
+            L.hole_t = 0.0f; L.cl_ahead = false; L.turn_now = false; L.cl_look = 3.0f;
             const Drive& D = L.drv;
             float xb = -1.0f;
             for (float x = D.at - 4.0f; x > std::max(22.0f, D.at - 600.0f); x -= 2.0f)

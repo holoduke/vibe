@@ -513,10 +513,11 @@ void Manoeuvre::cancel(int ticket) {
 }
 void Manoeuvre::tick() {
     grids_left_ = grids_tick_;
+    ++now_;
     for (auto it = proven_.begin(); it != proven_.end();) { if (++it->second.age > 1200) it = proven_.erase(it); else ++it; }
     for (auto it = none_.begin(); it != none_.end();) { if (--it->second <= 0) it = none_.erase(it); else ++it; }
     for (auto it = claims_.begin(); it != claims_.end();) {
-        if (++it->second > 2700) { if (space_) space_->drop(vs_key(VSys::None, 0xE00000u | ((it->first >> 24) & 0xFu) << 16 | (it->first & 0xFFFFu))); it = claims_.erase(it); } else ++it;
+        if (++it->second > 450) { if (space_) space_->drop(vs_key(VSys::None, 0xE00000u | ((it->first >> 24) & 0xFu) << 16 | (it->first & 0xFFFFu))); it = claims_.erase(it); } else ++it;
     }
     if (jobs_.empty()) return;
     const auto t0 = std::chrono::steady_clock::now();
@@ -695,6 +696,47 @@ ManLook man_look(const VehicleSpace& space, const VBox& me, const ManFollow& F, 
     return r;
 }
 
+float people_cap(const VehicleSpace& space, const VBox& me, glm::vec2 f, float v) {
+    float cap = 1e9f;
+    const float range = me.hl + std::max(8.0f, std::min(v * 1.5f + v * v / 6.0f, 70.0f));
+    std::vector<const VBox*> at;
+    space.around(me.c, range + 1.0f, at);
+    const glm::vec2 r(-f.y, f.x);
+    for (const VBox* p : at) {
+        if (!(p->flags & kVsPerson) || p->key == me.key || (p->owner && p->owner == me.key) || std::abs(p->y - me.y) > kVsHeight) continue;
+        const glm::vec2 d = p->c - me.c;
+        const float a = glm::dot(d, f), l = glm::dot(d, r);
+        if (a < -1.0f || a > range || std::abs(l) > 7.0f) continue;      // (beside it up to 4 m; one who walks toward its strip from 7 m)
+        const float gap = std::max(a - me.hl, 0.0f);
+        if (std::abs(l) <= 4.0f) {
+        // (beside him: a walk within 1.2 m of its flank, 4 m/s more for every metre further off - a car on the road is not
+        //  brought to a crawl by people who wait at a bus stop three metres from its lane)
+        const float clear = std::abs(l) - me.hw, near_v = clear < 1.2f ? 2.0f : 2.0f + (clear - 1.2f) * 4.0f;
+        cap = std::min(cap, std::sqrt(near_v * near_v + 6.0f * std::max(gap - 8.0f, 0.0f)));
+        }
+        // (where he will be when it gets to him: in two seconds at least, in six at most)
+        const glm::vec2 d2 = d + p->vel * std::clamp(gap / std::max(v, 1.0f), 2.0f, 6.0f);
+        const float a2 = glm::dot(d2, f), l2 = glm::dot(d2, r), w = me.hw + 0.9f;
+        const bool moving = glm::length(p->vel) > 0.3f;
+        // (his walk over the next two seconds against the strip it drives: does it cross it ahead of the nose?)
+        const bool cross = moving && (std::abs(l) < me.hw + 0.5f || (l < -w) != (l2 < -w) || (l > w) != (l2 > w) || std::abs(l2) < w);
+        if (cross && std::max(a, a2) > me.hl - 0.3f) {
+            const float sg = std::min(a, a2) - me.hl;
+            cap = std::min(cap, sg < 7.0f ? 0.0f : std::sqrt(7.0f * (sg - 7.0f)));
+        }
+        if (!moving && std::abs(l) < me.hw + 0.5f && gap < 8.0f) cap = std::min(cap, 1.2f);
+    }
+    return cap;
+}
+
+float people_step(float& look, float& cap, float& held, const VehicleSpace& space, const VBox& me, glm::vec2 fwd, float v, float dt) {
+    static const int kOff = std::getenv("VIBE_NO_PEOPLE_FIRST") ? std::atoi(std::getenv("VIBE_NO_PEOPLE_FIRST")) : 0;      // (1: off for all; 2: off for all but the commuters - a count of strikes without the rule)
+    if (kOff == 1 || (kOff == 2 && vs_sys(me.key) != VSys::Commute)) return 1e9f;
+    if ((look -= dt) <= 0.0f) { look = 0.2f; cap = people_cap(space, me, fwd, v); }
+    held = (cap < 0.1f && v < 0.2f) ? held + dt : std::max(0.0f, held - 2.0f * dt);
+    return cap < 0.1f && held > 8.0f ? 0.6f : cap;
+}
+
 void Manoeuvre::show(uint32_t vehicle, std::shared_ptr<const Plan> plan, bool claim) {
     const uint32_t bar = vs_key(VSys::None, 0xE00000u | ((vehicle >> 24) & 0xFu) << 16 | (vehicle & 0xFFFFu));
     if (space_ && claims_.erase(vehicle)) space_->drop(bar);
@@ -709,7 +751,14 @@ void Manoeuvre::show(uint32_t vehicle, std::shared_ptr<const Plan> plan, bool cl
             const glm::vec2 at = e.mid + lf * 3.7f + f * 7.0f;
             const VBox* me = space_->get(vehicle);
             VBox b = vs_box(bar, glm::vec3(at.x, me ? me->y : 0.0f, at.y), e.yaw, 0.25f, 1.5f, 0.0f, kVsParked);
-            if (space_->free(b, 0.0f)) { space_->put(b); claims_[vehicle] = 0; }      // (never put INTO somebody already there)
+            // (never put INTO somebody already there - nor in front of one who is still coming back from his own way round:
+            //  round 5, traced in a test - the car before it stood at this car's bar, this car behind that car, for good.
+            //  Any vehicle within 14 m of the place: no bar this time.)
+            std::vector<const VBox*> nb;
+            space_->around(at, 14.0f, nb);
+            bool busy = false;
+            for (const VBox* o : nb) if (o->key != vehicle && !(o->flags & kVsPerson) && vs_sys(o->key) != VSys::None && vs_sys(o->key) != VSys::Hazard) { busy = true; break; }
+            if (!busy && space_->free(b, 0.0f)) { space_->put(b); claims_[vehicle] = 0; }
         }
     }
     shown_[vehicle] = std::move(plan);

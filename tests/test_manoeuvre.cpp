@@ -457,3 +457,62 @@ TEST_CASE("plan: somebody walks across a planned way round a hole - the car wait
     REQUIRE(w.done);                         // ... and went on when he was out of its way
     REQUIRE(glm::distance(w.mid, rq.goal.p) < 1.0f);
 }
+
+TEST_CASE("people first for a vehicle that only drives: slow by somebody at the roadside, stopped for one who steps out, at a walk past one who stands", "[plan][people][drive]") {
+    npc::VehicleSpace space;
+    const uint32_t ck = npc::vs_key(npc::VSys::Traffic, 1u), pk = npc::vs_key(npc::VSys::People, 5u);
+    const glm::vec2 f(0.0f, 1.0f);
+    auto car_at = [&](float z, float v) { return npc::vs_box(ck, glm::vec3(0.0f, 0.0f, z), std::atan2(f.x, -f.y), 2.3f, 0.95f, v); };
+    auto person = [&](glm::vec2 p, glm::vec2 v) { npc::VBox b = npc::vs_box(pk, glm::vec3(p.x, 0.0f, p.y), 0.0f, 0.3f, 0.3f, 0.0f, npc::kVsPerson); b.vel = v; space.put(b); };
+    // nobody: no cap
+    REQUIRE(npc::people_cap(space, car_at(0.0f, 20.0f), f, 20.0f) > 1e8f);
+    // somebody stands on the verge 3 m from its line, 40 m on: it lifts off, and passes him slower than it came
+    person(glm::vec2(3.0f, 40.0f), glm::vec2(0.0f));
+    const float far_cap = npc::people_cap(space, car_at(0.0f, 20.0f), f, 20.0f);
+    REQUIRE(far_cap < 20.0f);
+    REQUIRE(far_cap > 5.0f);
+    REQUIRE(npc::people_cap(space, car_at(36.0f, 8.0f), f, 8.0f) < 10.5f);
+    // behind it: nothing
+    REQUIRE(npc::people_cap(space, car_at(60.0f, 8.0f), f, 8.0f) > 1e8f);
+    // he stands at its flank: a walk
+    person(glm::vec2(1.3f, 44.0f), glm::vec2(0.0f));
+    REQUIRE(npc::people_cap(space, car_at(40.0f, 3.0f), f, 3.0f) <= 1.2f);
+    // one walks onto the strip from the verge, 75 m ahead of a car at 20 m/s: driven with the cap and normal braking
+    // (3.5 m/s2) it is stopped before him, and drives on when he is over
+    float z = 0.0f, v = 20.0f, nearest = 1e9f; glm::vec2 pp(3.9f, 75.0f); const glm::vec2 pv(-0.5f, 0.0f);
+    bool stopped = false, went_on = false;
+    for (float t = 0.0f; t < 60.0f; t += 0.05f) {
+        pp += pv * 0.05f;
+        person(pp, pv);
+        const float cap = npc::people_cap(space, car_at(z, v), f, v);
+        v = cap < v ? std::max(cap, v - 3.5f * 0.05f) : std::min(20.0f, v + 1.5f * 0.05f);
+        z += v * 0.05f;
+        if (std::abs(pp.x) < 1.6f) nearest = std::min(nearest, pp.y - (z + 2.3f));
+        if (v < 0.05f && std::abs(pp.x) < 3.0f) stopped = true;
+        if (stopped && z > 90.0f) went_on = true;
+    }
+    INFO("nearest its nose came to him while he was on its strip: " << nearest << " m");
+    REQUIRE(nearest > 2.0f);
+    REQUIRE(stopped);
+    REQUIRE(went_on);
+}
+
+TEST_CASE("closed lanes are one list for every system, by place and by the way the lane runs; a way round somebody drove is known for a minute", "[plan][closed]") {
+    npc::VehicleSpace space;
+    space.close_lane(glm::vec2(10.0f, 10.0f), glm::vec2(1.0f, 0.0f), 1);
+    space.close_lane(glm::vec2(11.0f, 10.0f), glm::vec2(1.0f, 0.0f), 1);      // (the same place: once)
+    REQUIRE(space.closures().size() == 1);
+    REQUIRE(space.closed_at(glm::vec2(12.0f, 11.0f), glm::vec2(1.0f, 0.0f)));
+    REQUIRE_FALSE(space.closed_at(glm::vec2(12.0f, 11.0f), glm::vec2(-1.0f, 0.0f)));      // (the other direction's lane is open)
+    REQUIRE_FALSE(space.closed_at(glm::vec2(40.0f, 11.0f), glm::vec2(1.0f, 0.0f)));
+    space.open_lane(glm::vec2(10.0f, 10.0f), glm::vec2(1.0f, 0.0f), 2);       // (not its own: stays)
+    REQUIRE(space.closures().size() == 1);
+    space.open_lane(glm::vec2(10.0f, 10.0f), glm::vec2(1.0f, 0.0f), 1);
+    REQUIRE(space.closures().empty());
+    npc::Manoeuvre m;
+    REQUIRE(m.since_round(glm::vec2(0.0f), 50.0f) > 100000);
+    m.note_round(glm::vec2(5.0f, 5.0f));
+    for (int i = 0; i < 10; ++i) m.tick();
+    REQUIRE(m.since_round(glm::vec2(0.0f), 50.0f) == 10);
+    REQUIRE(m.since_round(glm::vec2(500.0f, 0.0f), 50.0f) > 100000);
+}

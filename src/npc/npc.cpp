@@ -144,6 +144,8 @@ struct Agent {
     TurnRound turn; bool turn_blocked = false; float turn_adv = 0.0f; glm::vec2 turn_p{0.0f}, turn_d{0.0f, -1.0f}; float turn_half = 5.3f;
     // THE TURN AS A PLAN (turn_planned; npc/manoeuvre.h): 0 none yet, 1 asked, 2 driving it, 3 no plan here - the drill;
     // the lane it ends in (metres right of the road's middle, the way it will drive)
+    float ppl_held = 0.0f;
+    float ppl_look = 0.0f, ppl_cap = 1e9f;             // (PEOPLE FIRST while it only drives: npc/manoeuvre.h people_cap, five times a second)
     float turn_held = 0.0f;                            // (seconds its planned turn has stood at something that stands on it)
     int round_key = -1; float round_at_s = 0.0f;       // (what it plans its way round, and where along the road that is)
     bool round_on = false; uint8_t round_st = 0; int round_fail = 0; float round_t = 0.0f, round_cool = 0.0f, round_s = 0.0f;      // (THE WAY ROUND WHAT STANDS FOR GOOD, AS A PLAN: round_planned)
@@ -1583,8 +1585,14 @@ struct World::Impl {
     // for good. For 90 s (kept up by every car that fails there again; gone at once when the thing is) a car of that
     // direction that comes within 260 m slows and turns round where the road lets it (can_turn), instead of driving
     // up to the queue. Nobody comes by: the 90 s run out, the next car looks for itself.
-    struct Closed { int key; float s; int dir; float t; };
+    // (round 5: not at the first failure - when three cars found none, or two over half a minute, and nobody got
+    //  round there in the last minute (Manoeuvre::since_round); `on` then, and in the one list of closed lanes
+    //  (VehicleSpace::close_lane) for the lorries. Somebody gets round: gone at once. `ext`: the lanes the OTHER
+    //  systems closed - the commuters' - where they lie on this course.)
+    struct Closed { int key; float s; int dir; float t; int fails = 1; int car = -1; float age = 0.0f; bool on = false; glm::vec2 p{0.0f}, d{0.0f}; };
     std::vector<Closed> closed;
+    struct ExtClosed { float s; int dir; };
+    std::vector<ExtClosed> ext_closed; float ext_look = 0.0f;
     int n_turned_early = 0;
     int n_rounded = 0;                            // cars that drove a planned way round something that stands for good (round_planned)
     int n_turned = 0;                             // cars that turned round in the road so far (describe_road)
@@ -1689,10 +1697,25 @@ struct World::Impl {
         obs_at.swap(seen);
         // (THE COURSE CLOSED AT A PLACE: open again when the thing is gone, or nobody has failed there for 90 s)
         for (size_t i = closed.size(); i-- > 0;) {
+            Closed& cl = closed[i];
             bool there = false;
-            for (const Thing& t : things) if (t.key == closed[i].key) { there = true; break; }
-            closed[i].t -= kStep;
-            if (!there || closed[i].t <= 0.0f) closed.erase(closed.begin() + long(i));
+            for (const Thing& t : things) if (t.key == cl.key) { there = true; break; }
+            cl.t -= kStep; cl.age += kStep;
+            const bool round = planner.since_round(cl.p, 60.0f) < 600;
+            if (!there || cl.t <= 0.0f || round) { if (cl.on && space) space->open_lane(cl.p, cl.d, 2); closed.erase(closed.begin() + long(i)); continue; }
+            if (!cl.on && (cl.fails >= 3 || (cl.fails >= 2 && cl.age > 30.0f))) { cl.on = true; if (space) space->close_lane(cl.p, cl.d, 2); }
+        }
+        // (the lanes the commuters closed, on this course: looked up once a second)
+        if (space && (ext_look -= kStep) <= 0.0f) {
+            ext_look = 1.0f; ext_closed.clear();
+            for (const VehicleSpace::Closure& k : space->closures()) {
+                if (k.by == 2) continue;
+                const float s = road_s_of(glm::vec3(k.p.x, 0.0f, k.p.y));
+                glm::vec3 q; glm::vec2 d;
+                if (!road.at(wrap_s(s), q, d) || glm::distance(glm::vec2(q.x, q.z), k.p) > 9.0f) continue;
+                const float along = glm::dot(d, k.d);
+                if (std::abs(along) > 0.5f) ext_closed.push_back({ s, along > 0.0f ? 1 : -1 });
+            }
         }
         // (the commuters' cars on the course: followed and passed as this world's own)
         if (commute) { std::vector<Commute::OnCourse> oc; commute->on_course(oc); for (const auto& t : oc) things.push_back({ t.s, t.goff, t.v, t.hl, t.hw, t.key, false }); }
@@ -2574,14 +2597,17 @@ struct World::Impl {
                 return 0.0f;
             }
             // (THE COURSE CLOSED AT A PLACE further on: it turns round before the queue)
-            if (space && !kNoPlan && may && c.ov == 0 && !c.bus && !c.siren && !c.call && !closed.empty()) {
-                for (const Closed& cl : closed) {
-                    if (cl.dir != c.dir) continue;
-                    const float d = sdiff(cl.s, c.s) * float(c.dir);
-                    if (d < 70.0f || d > 260.0f) continue;
-                    v = std::min(v, 4.0f);
-                    if (me_v < 5.0f && turn_fits(2.0f * kTurnHalf, 2.0f * kCarKind[car_kind(c.look)].half_l) && can_turn(c)) { begin_turn(c); ++n_turned; ++n_turned_early; lat_want = kLane; return 0.0f; }
-                    break;
+            // (round 5: the buses too - where a bus's length can turn -, and for the lanes the commuters closed)
+            if (space && !kNoPlan && may && c.ov == 0 && !c.siren && !c.call && (!closed.empty() || !ext_closed.empty())) {
+                bool ahead = false;
+                for (const Closed& cl : closed) { if (!cl.on || cl.dir != c.dir) continue; const float d = sdiff(cl.s, c.s) * float(c.dir); if (d >= 70.0f && d <= 260.0f) { ahead = true; break; } }
+                for (const ExtClosed& cl : ext_closed) { if (ahead || cl.dir != c.dir) continue; const float d = sdiff(cl.s, c.s) * float(c.dir); if (d >= 70.0f && d <= 260.0f) ahead = true; }
+                if (ahead) {
+                    const float len = c.bus ? 2.0f * vs_box_of(c).hl : 2.0f * kCarKind[car_kind(c.look)].half_l;
+                    if (turn_fits(2.0f * kTurnHalf, len)) {
+                        v = std::min(v, 4.0f);
+                        if (me_v < 5.0f && can_turn(c)) { begin_turn(c); ++n_turned; ++n_turned_early; lat_want = kLane; return 0.0f; }
+                    }
                 }
             }
             const float jam_wait = lead && lead->forgood ? kJamForGood + 2.0f * c.patience : kJamTurn + 4.0f * c.patience;
@@ -2872,11 +2898,16 @@ struct World::Impl {
                 if (c.man_ticket) { planner.cancel(c.man_ticket); c.man_ticket = 0; }
                 if (r == 0 && !c.turning && c.round_key >= 0) {
                     bool have = false;
-                    for (Closed& cl : closed) if (cl.key == c.round_key && cl.dir == c.dir) { cl.t = 90.0f; have = true; }
-                    if (!have) closed.push_back({ c.round_key, c.round_at_s, c.dir, 90.0f });
+                    const int me_i = int(&c - agents.data());
+                    for (Closed& cl : closed) if (cl.key == c.round_key && cl.dir == c.dir) { cl.t = 90.0f; if (cl.car != me_i) { ++cl.fails; cl.car = me_i; } have = true; }
+                    if (!have) {
+                        Closed cl{ c.round_key, c.round_at_s, c.dir, 90.0f }; cl.car = me_i;
+                        glm::vec3 q; glm::vec2 qd;
+                        if (road.at(wrap_s(c.round_at_s), q, qd)) { cl.p = glm::vec2(q.x, q.z); cl.d = qd * float(c.dir); closed.push_back(cl); }
+                    }
                 }
                 c.round_on = false; c.round_st = 0; c.round_t = 0.0f; c.round_cool = r == 2 ? 5.0f : 45.0f; c.ov = 0; c.held = 0.0f; c.lat_cmd = c.lat; c.reverse = false;
-                if (r == 2) { c.jam = 0.0f; ++n_rounded; }
+                if (r == 2) { c.jam = 0.0f; ++n_rounded; planner.note_round(glm::vec2(c.pos.x, c.pos.z)); }
             }
             if (c.turning && c.turn.on) {
                 glm::vec3 cp; glm::vec2 cd;
@@ -2887,6 +2918,14 @@ struct World::Impl {
             float v = traffic(c, dt, lat_want);
             if (c.call) v = police_on_call(c, dt, v, lat_want);      // (THE POLICE ON A CALL)
             if (c.bus) v = bus_speed(c, v, dt, lat_want);
+            // (PEOPLE FIRST - not the police on a call, whom everybody hears)
+            if (space && !c.siren) {
+                // (at the station's mouths and on its way in: slower for them, never stopped by this rule - there its own people
+                //  stand at its doors and those of the car behind, and the site's look makes them step aside; stopped here it
+                //  stood for good among them with the whole course behind it)
+                const bool mouth = c.cs != Cruise || (site && (std::abs(sdiff(c.s, s_in)) < 40.0f || std::abs(sdiff(c.s, s_out)) < 40.0f));
+                v = std::min(v, std::max(people_step(c.ppl_look, c.ppl_cap, c.ppl_held, *space, vs_box_of(c), glm::vec2(std::sin(c.yaw), -std::cos(c.yaw)), std::abs(c.speed), dt), mouth ? 1.2f : 0.0f));
+            }
             float to_in = (s_in - c.s) * float(c.dir);
             if (to_in < 0.0f) to_in += road.length;
             if (c.dir > 0 && site) {

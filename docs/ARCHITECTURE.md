@@ -3974,7 +3974,7 @@ Closes what the bomb / security / hit-physics rounds of the same day left open. 
   it at the next join, else turns round where it is ("A ROAD CLOSED FURTHER ON"). Highway traffic keeps a `Closed`
   list (where `round_planned` found no way; 90 s, kept up by each new failure, gone with the thing) and turns
   70-260 m before it. (4) A way round that goes over the other lane puts a CLAIM BAR across that lane 7 m beyond
-  its end (`show(vehicle, plan, true)`; a `VSys::None` box, removed with the plan, at the latest after 2700 ticks):
+  its end (`show(vehicle, plan, true)`; a `VSys::None` box, removed with the plan, at the latest after 450 ticks):
   oncoming vehicles stop for it as at a contraflow. (5) Buses plan with their real outline (`vs_box_of`);
   ambulances plan a way on when held for 6 s on a call (`Medic::plan_step`, own wheelbase 3.3 m). Measured in the
   game (4x time, 5 min of frames): big crater at the tower turn - both lanes closed after 8 queue lines, queue 0 for
@@ -3982,6 +3982,31 @@ Closes what the bomb / security / hit-physics rounds of the same day left open. 
   traffic at 25 km/h, not on a plan), and the road was marked closed after one failed plan although others got round. Open: lorries and police do not know closures (two lorries stand at the crater in `build/trshot/ai_r3.png`); traffic that only drives has no people-first cap yet; grid painting is still on the world
   thread (3 ms a square; it reads the vehicle space, which is not safe off it); the bus drives with the game's one
   wheelbase; a traffic car's planned turn held by somebody standing ON it is made again after 6 s.
+- **Closing with care, one list of closed lanes, people first for every driver (2026-12-03, round 5;
+  `npc/commute.cpp` `note_block`/`close_doubts`/`went_round`, `VehicleSpace::close_lane`, `Manoeuvre::note_round`,
+  `people_cap`/`people_step` in `npc/manoeuvre.h`).** (1) A lane is no longer closed by one failed plan: the car that
+  finds no way round leaves a DOUBT ("finds no way round ... not closed yet"); the lane closes when three cars found
+  none over 10 s, or a minute has passed since the first, AND nobody of any system drove a way round there in the
+  last minute (`since_round`). Somebody gets round a closed place: "road open again: somebody got round". The car
+  that found none may turn for itself (`own_none`). A failed search is remembered 10 s, not a minute (the whole
+  queue waited it out). (2) Closed lanes are ONE list in the vehicle space (place + the way the lane runs + who
+  closed it): commuters and highway traffic write it, traffic (buses too, where a bus's length can turn) and the
+  quarry's lorries read it - a lorry with a closed lane 50-300 m on its drive stops and makes its turn there
+  (`turned_early`). Police on a call and ambulances still drive up; police off a call are traffic. (3) PEOPLE FIRST
+  while only driving is one function for commuters, highway traffic and lorries: slower by anybody within 4 m of its
+  line (a walk within 1.2 m of its flank, braking at 3 m/s2 before that), stopped 7 m short of one who walks onto
+  its strip by the time it gets there (seen from 7 m beside, up to 70 m ahead), a walk past one who stands; stopped
+  by it for 8 s it creeps at 0.6 m/s (people who cannot cross and a car stopped for them stood for good). At the
+  station's mouths traffic is slowed by it, never stopped (its own look rules there). `VIBE_NO_PEOPLE_FIRST=1` (all
+  off) / `=2` (off for all but commuters) for a count without it. (4) A claim bar is not put down while any vehicle
+  is within 14 m of its place - the car that had just gone round stood at the next car's bar, that car behind it,
+  for good (traced in a test); a bar goes after 450 ticks at the latest. Measured in the game (4x time, 9000
+  frames, crater at the tower turn; `build/trshot/ai_s1.log`, `ai_s2.log`, `ai_s2.png`): small crater - 28 went
+  round, 17 turned back (before: 11 and 58), 0 strikes, BUT the queue stood at 30-50 cars (before: under 10) - 42
+  of 74 searches found no way; big crater - both lanes closed, queue 13 falling to 3, no lorry at the crater,
+  0 strikes. Open: the small crater's queue (both directions need the one strip beside the hole and nothing makes
+  them take turns - not proven); reopening seen in tests only (no hook removes a crater in the game); ambulances
+  not on a call do not read the list; three cars were left on the verge beside the big crater.
 
 ## The launch site's ground equipment, the apron's rim, brushed metal (2026-12-03)
 
