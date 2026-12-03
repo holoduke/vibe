@@ -88,10 +88,10 @@ TEST_CASE("resi: the level of a house goes by distance and does not flicker at a
     // rooms are drawn only where the whole shell is; props go before the shell does not
     REQUIRE(resi::kRoomsOut < resi::kNearIn);
     REQUIRE(resi::kPropsIn > resi::kNearOut);
-    REQUIRE(resi::shown(false, 40.0f, resi::kRoomsIn, resi::kRoomsOut));
-    REQUIRE_FALSE(resi::shown(true, 60.0f, resi::kRoomsIn, resi::kRoomsOut));
-    REQUIRE(resi::shown(true, 50.0f, resi::kRoomsIn, resi::kRoomsOut));
-    REQUIRE_FALSE(resi::shown(false, 50.0f, resi::kRoomsIn, resi::kRoomsOut));
+    REQUIRE(resi::shown(false, resi::kRoomsIn - 1.0f, resi::kRoomsIn, resi::kRoomsOut));
+    REQUIRE_FALSE(resi::shown(true, resi::kRoomsOut + 1.0f, resi::kRoomsIn, resi::kRoomsOut));
+    REQUIRE(resi::shown(true, 0.5f * (resi::kRoomsIn + resi::kRoomsOut), resi::kRoomsIn, resi::kRoomsOut));
+    REQUIRE_FALSE(resi::shown(false, 0.5f * (resi::kRoomsIn + resi::kRoomsOut), resi::kRoomsIn, resi::kRoomsOut));
     // the one far model takes over beyond every house's own change to a box, and is read from farther than that
     REQUIRE(resi::kMergedOut > resi::kMidOut);
     REQUIRE(resi::kMergedIn > resi::kMergedOut);

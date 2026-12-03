@@ -16,7 +16,7 @@
 //                      vertices, index levels, ray-tracing structure - and a plot is a copy of the part
 //                      records with its own matrix and colours (one draw batch per design part).
 //                      WHAT IS DRAWN OF A HOUSE goes by its distance (residential.h pick_level): the whole
-//                      shell within 75 m, its bins / mailbox / patio within 110 m, its rooms within 45 m;
+//                      shell within 75 m, its bins / mailbox / patio within 110 m, its rooms within 28 m of its walls;
 //                      plain walls with window quads to 380 m; a box under its roof beyond. Beyond 520 m
 //                      of the quarter all of it is ONE far model (the far boxes merged by colour, and the
 //                      streets' two sheets) - ten parts for the whole place. What is not drawn is not in
@@ -25,7 +25,7 @@
 //                      car's boxes; the street lamps and porch lamps at night; the rooms' ceiling lamps
 //                      (day and night, each fading out between 50 and 75 m)
 //   THE PARKED CARS    the game's own car models on three drives in four and in half the car park's bays:
-//                      copies of a kind's parts as the houses are, drawn within 95 m, solid, and standing
+//                      copies of a kind's parts as the houses are, drawn within 70 m, solid, and standing
 //                      in the one space of all vehicles (npc/vehicle_space.h) as parked
 //
 // Hooks: VIBE_NO_SHORESIDE=1 (no quarter and no road to it; the terrace stays), VIBE_LOG_SHORESIDE=1
@@ -71,7 +71,7 @@ struct ResiCar { glm::vec3 pos; float yaw; int kind; glm::vec3 paint; glm::vec3 
 constexpr int kCarDesign = 1000;          // (a car kind's parts: Item::design = kCarDesign + kind)
 const char* const kCarDirs[] = { "saloon", "hatchback", "estate", "suv", "pickup" };
 constexpr float kCarHalfL[] = { 2.40f, 2.10f, 2.40f, 2.35f, 2.65f };
-constexpr float kCarsIn = 95.0f, kCarsOut = 110.0f;
+constexpr float kCarsIn = 70.0f, kCarsOut = 82.0f;
 struct Item {
     game::LevelMesh mesh;
     int kind = kProto, design = 0, mirror = 0, set = kShell;
@@ -87,6 +87,7 @@ struct VulkanEngine::ResiState {
     glm::vec3 base{0.0f};
     std::vector<resi::Plot> plots;
     std::vector<glm::vec3> plot_lo, plot_hi;        // each plot's box in the world (its level is picked by the distance to it)
+    std::vector<glm::vec3> house_lo, house_hi;      // ... and its house's under its roofs (its rooms are shown by the distance to that)
     std::vector<collision::AABB> cols;
     std::vector<glm::vec3> lamps;                   // street lamps, porch lamps: night
     std::vector<glm::vec4> room_lights;             // the rooms' ceiling lamps (position, strength)
@@ -477,9 +478,9 @@ void VulkanEngine::resi_init() {
     size_t house_cols = 0;
     for (size_t pi = 0; pi < R.plots.size(); ++pi) {
         const resi::Plot& P = R.plots[pi];
-        glm::vec3 lo(1e9f), hi(-1e9f);
+        glm::vec3 lo(1e9f), hi(-1e9f), rlo(1e9f), rhi(-1e9f);
         FILE* hf = std::fopen(r_path(P.design, ".col").c_str(), "r");
-        if (!hf) { log::warnf("[shoreside] %s missing - plot %zu stands empty", r_path(P.design, ".col").c_str(), pi); R.plot_lo.push_back(b + P.at - glm::vec3(9.0f)); R.plot_hi.push_back(b + P.at + glm::vec3(9.0f)); continue; }
+        if (!hf) { log::warnf("[shoreside] %s missing - plot %zu stands empty", r_path(P.design, ".col").c_str(), pi); R.plot_lo.push_back(b + P.at - glm::vec3(9.0f)); R.plot_hi.push_back(b + P.at + glm::vec3(9.0f)); R.house_lo.push_back(R.plot_lo.back()); R.house_hi.push_back(R.plot_hi.back()); continue; }
         while (std::fgets(line, sizeof(line), hf)) {
             glm::vec3 p, q, a, c; float h0 = 0.0f, h1 = 0.0f, k = 0.0f; int t = 0; char kind[24] = {}, where[8] = {}, what[16] = {};
             if (std::sscanf(line, "box %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z) == 6) {
@@ -492,6 +493,7 @@ void VulkanEngine::resi_init() {
             else if (std::sscanf(line, "shelter %f %f %f %f %f", &p.x, &p.z, &q.x, &q.z, &h0) == 5) {
                 p.y = q.y = 0.0f; resi::box_to_site(P, p, q, a, c);
                 shelters_.push_back({ glm::vec2(b.x + a.x, b.z + a.z), glm::vec2(b.x + c.x, b.z + c.z), b.y + h0, 1.5f }); ++shelters;
+                rlo = glm::min(rlo, b + glm::vec3(a.x, 0.0f, a.z)); rhi = glm::max(rhi, b + glm::vec3(c.x, h0, c.z));
             }
             else if (std::sscanf(line, "nograss %f %f %f %f", &p.x, &p.z, &q.x, &q.z) == 4) {
                 p.y = q.y = 0.0f; resi::box_to_site(P, p, q, a, c);
@@ -529,6 +531,8 @@ void VulkanEngine::resi_init() {
         std::fclose(hf);
         if (lo.x > hi.x) { lo = b + P.at - glm::vec3(9.0f); hi = b + P.at + glm::vec3(9.0f); }
         R.plot_lo.push_back(lo); R.plot_hi.push_back(hi);
+        if (rlo.x > rhi.x) { rlo = lo; rhi = hi; }
+        R.house_lo.push_back(rlo); R.house_hi.push_back(rhi);
     }
     for (const glm::vec4& v : park_bays) R.bays.push_back(v);
     // THE PARKED CARS: on three drives in four and in half the car park's bays, the same every run - which
@@ -761,7 +765,7 @@ R.parts.size(), R.insts.size(), R.plots.size(), R.tris[kShell], R.tris[kProps], 
         const float pd = resi::box_distance(eye, R.plot_lo[pi], R.plot_hi[pi]);
         const int lv = force >= 0 ? std::min(force, 2) : resi::pick_level(R.level[pi], pd);
         const uint8_t pr = force >= 0 ? uint8_t(force == 0) : uint8_t(resi::shown(R.props_on[pi] != 0, pd, resi::kPropsIn, resi::kPropsOut));
-        const uint8_t rm = uint8_t(lv == resi::kNear && resi::shown(R.rooms_on[pi] != 0, pd, resi::kRoomsIn, resi::kRoomsOut));
+        const uint8_t rm = uint8_t(lv == resi::kNear && resi::shown(R.rooms_on[pi] != 0, resi::box_distance(eye, R.house_lo[pi], R.house_hi[pi]), resi::kRoomsIn, resi::kRoomsOut));
         if (lv != R.level[pi] || pr != R.props_on[pi] || rm != R.rooms_on[pi]) { R.level[pi] = lv; R.props_on[pi] = pr; R.rooms_on[pi] = rm; changed = true; }
     }
     for (auto& p : R.parts) {

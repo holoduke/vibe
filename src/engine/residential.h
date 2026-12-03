@@ -94,7 +94,7 @@ enum Level : int { kNear = 0, kMid = 1, kFar = 2 };
 constexpr float kNearIn = 75.0f, kNearOut = 88.0f;
 constexpr float kMidIn = 380.0f, kMidOut = 430.0f;
 constexpr float kPropsIn = 110.0f, kPropsOut = 128.0f;
-constexpr float kRoomsIn = 45.0f, kRoomsOut = 56.0f;
+constexpr float kRoomsIn = 28.0f, kRoomsOut = 36.0f;          // (from the house's walls: across the street its furniture still shows through the windows)
 // The whole quarter as ONE far model (the far boxes of all houses merged by colour): beyond this from its box.
 constexpr float kMergedIn = 520.0f, kMergedOut = 470.0f;
 // The rooms' files: read within this of the quarter's box, given back beyond.
