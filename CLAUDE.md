@@ -23,6 +23,23 @@ Which build for what (the same list is in `CMakePresets.json`; flags and reasons
 | **ship** | `build_ship\` | a release (`tools/release/stage.sh` takes the exe from here when it exists) | dev + `/GL /LTCG`; the link takes minutes |
 | ship + PGO | `build_ship\` | a release, when the last per cent matter | `tools/perf/pgo.sh`: instrumented build, three scripted scenes, optimised build |
 | debug | `build_debug\` | stepping through code | no optimisation |
+| **own folder** | `build_<name>\` | an agent's (or a second task's) own work: `./build.ps1 -Name <name>`, `bash build/trshot/bld.sh <name>` | the dev build without precompiled headers, every compile through the compiler cache: what any folder compiled before is a file copy |
+| clang (opt-in) | `build_clang\` | `./build.ps1 -Clang`: clang-cl + lld-link | compiles the engine in 2/3 of the time; 3 of 474 unit tests fail in it, so not the default |
+| unity (opt-in) | `build_unity\` | `./build.ps1 -Unity`: a build from nothing on a machine that only does that | the engine in batches of 8; one changed file rebuilds its batch |
+
+Build speed in short (numbers, reasons and rules: `docs/ARCHITECTURE.md` "Build speed"):
+- **Compiler cache**: `winget install Mozilla.sccache` once; CMake finds it. Compiled shaders have
+  their own cache (`%LOCALAPPDATA%\vibe_build_cache`), shared by all build folders.
+- **`bash build/trshot/bld.sh [<name>] [--tests]`** builds the game only; `--tests` builds and runs
+  the unit tests; `--list` / `--clean <name>` show and delete build folders.
+- **Hot reload**: `VIBE_HOT=1` in the environment - a saved shader is compiled and swapped in while
+  the game runs (an error keeps the old one and shows on screen). The settings file is read again
+  when it is saved from outside the game.
+- **Dev build only**: the files in `VIBE_ENGINE_COLD` (`CMakeLists.txt`: set-up, menus, settings) are
+  compiled without the optimiser. A file with per-frame work does not belong there.
+- **Headers**: new state goes in a header of its own under `src/engine/vk_engine/state/`, not in
+  `vk_engine.h`; `vk_engine.h` includes no subsystem's header that changes often (forward
+  declarations). A long, slow-to-compile function is cut with `vibe::fn_part` (`engine/fn_part.h`).
 
 Each build has its own folder: switching never deletes or rebuilds another one. `-Clean` wipes
 that build's folder; `-Target a,b` builds only those targets. New shader files under `shaders/`
