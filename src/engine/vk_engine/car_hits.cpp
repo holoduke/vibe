@@ -218,6 +218,7 @@ void VulkanEngine::player_struck(glm::vec3 car_vel, float closing, float car_mas
     ++body_hit_seq_;
     body_hit_dir_ = dir;
     if (audio_) audio_->play_local(ClipID::Impact, 1.0f);
+    view_shake_add(0.25f + cam_shake::trauma_of(closing), dir, "struck by a car on foot");      // (engine/cam_shake.h)
     log::infof("[hit] the player struck by a car (%.0f kg) at %.1f m/s (%.0f km/h): knocked along at %.1f m/s, hurt %.0f, health left %.0f", double(car_mass), double(closing), double(closing * 3.6f),
                double(blow.person_gain), double(dmg), double(std::max(mp_->health, 0.0f)));
     if (mp_->health > 0.0f) return;

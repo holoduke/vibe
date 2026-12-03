@@ -48,6 +48,7 @@ void VulkanEngine::preload_terrain_raymarch_flag() {
         }
         // The forest is planted inside init_world too: without these the
         // saved densities never took effect (always planted at 1.0).
+        else if (key == "camera_shake")   rt_.camera_shake   = glm::clamp(float(std::atof(val.c_str())), 0.0f, 100.0f);
         else if (key == "forest_density") rt_.forest_density = glm::clamp(float(std::atof(val.c_str())), 0.0f, 2.0f);
         else if (key == "bush_density")   rt_.bush_density   = glm::clamp(float(std::atof(val.c_str())), 0.0f, 2.0f);
         // Same for the small plants (scattered in init_world as well).
@@ -573,6 +574,7 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("glare_strength", s.rt_.glare_strength);
     f("motion_blur", s.rt_.motion_blur);
     f("motion_blur_camera", s.rt_.motion_blur_camera);
+    f("camera_shake", s.rt_.camera_shake);
     // (was "dof_strength", on at 1: renamed 2026-11-27 so an old file's value no longer switches the
     //  aim blur back on - the owner asked for it gone; it stays as an option, off)
     f("aim_dof", s.rt_.dof_strength);

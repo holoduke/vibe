@@ -453,6 +453,19 @@ void VulkanEngine::car_damage_tick(float dt) {
                         }
                     }
                 }
+                // THE VIEW SHAKES (2026-12-03; engine/cam_shake.h, world_render.cpp): by the speed lost in this step at more
+                // than 3 g, whatever stopped it - a wall, a car, the ground. The view is thrown the way the car was going;
+                // a blow from below is a landing (softer for the same speed) or, small, a kerb or a rock under a wheel.
+                if (X.blow_car == &J && dt > 0.0f && (J.driving || jeep_ride_ >= 0)) {
+                    const glm::vec3 dv = vs.velocity - X.blow_v;
+                    const float lost = glm::length(dv);
+                    if (lost > 0.9f && lost > 30.0f * dt) {
+                        const bool below = dv.y > 0.75f * lost;
+                        const float tr = below ? std::max(cam_shake::trauma_of_landing(lost), cam_shake::trauma_of_jolt(lost)) : cam_shake::trauma_of(lost);
+                        view_shake_add(tr, -dv, below ? "the car came down hard" : "the car struck something");
+                        if (!below && lost > 6.0f) car_lamps_hazard(J, 12.0f);      // (a real crash: the hazard lights for a while)
+                    }
+                }
                 X.blow_v = vs.velocity; X.blow_car = &J;
             }
             // A HARD LANDING (2026-12-03, car_damage::landing): after a quarter second in the air, the speed the car

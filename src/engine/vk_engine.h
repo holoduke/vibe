@@ -40,6 +40,7 @@
 #include "engine/texture.h"   // for BackgroundDecodeHandle
 #include "engine/vk_engine/settings_types.h"  // RtSettings / GameSettings
 #include "game/level.h"
+#include "engine/cam_shake.h"
 #include "game/player.h"
 #include "engine/net/net.h"   // LAN multiplayer session (plain data + Session)
 #include "engine/cluster_lod.h"
@@ -1727,6 +1728,14 @@ private:
     void init_flags();
     void tick_flags(float dt);
     float     cam_shake_ = 0.0f;    // decaying shake amplitude
+    // THE VIEW SHAKES ON A BLOW (2026-12-03; engine/cam_shake.h - trauma, noise, the push, the field-of-view kick; the
+    // setting rt_.camera_shake). view_shake_add: a crash, a hard landing, a jolt, being struck on foot - `dir` the way
+    // the view is thrown (world). Stepped once a frame in compute_frame_view (world_render.cpp). VIBE_LOG_SHAKE=1: every
+    // blow and, while it lasts, each frame's turn and push. VIBE_TEST_SHAKE=<frame>,<trauma>: a blow at that frame.
+    cam_shake::State view_shake_;
+    cam_shake::Out   view_shake_out_;
+    uint64_t         view_shake_frame_ = ~0ull;
+    void      view_shake_add(float trauma, glm::vec3 dir, const char* why);
     // Water FX (water_fx.cpp): splashes (droplets + mist), ring waves fed
     // to the water shader, swimming state.
     struct WaterRipple { glm::vec2 xz; float age; float amp; };

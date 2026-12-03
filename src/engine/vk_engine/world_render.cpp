@@ -37,6 +37,14 @@ namespace vibe {
 // calls this once before any of them; each pass reads the cached
 // `current_frame_view_`. Bit-identical between passes so the LESS_OR_EQUAL
 // depth test survives.
+// A blow to the view (engine/cam_shake.h): trauma 0..1 and the way it throws the view. Scaled by the setting when applied.
+void VulkanEngine::view_shake_add(float trauma, glm::vec3 dir, const char* why) {
+    if (!(trauma > 0.003f)) return;
+    cam_shake::add(view_shake_, trauma, dir);
+    if (static const bool lg = std::getenv("VIBE_LOG_SHAKE") != nullptr; lg)
+        log::infof("[shake] frame %d: +%.3f trauma (%s), now %.3f, thrown (%.2f, %.2f, %.2f)", int(frame_number_), double(trauma), why, double(view_shake_.trauma), double(view_shake_.dir.x), double(view_shake_.dir.y), double(view_shake_.dir.z));
+}
+
 VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
     FrameView fv{};
     float aspect = static_cast<float>(render_extent_.width) /
@@ -58,7 +66,7 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
     // (sum of incommensurate sines = smooth noise, no RNG state).
     if (cam_shake_ > 1e-4f) {
         float tt = static_cast<float>(glfwGetTime());
-        float a = cam_shake_;
+        float a = cam_shake_ * std::min(1.0f, rt_.camera_shake / 55.0f);       // (the setting scales this too; at its default as it was)
         float rx = a * 0.020f * (std::sin(tt * 37.0f) + 0.6f * std::sin(tt * 71.0f + 1.3f));
         float ry = a * 0.016f * (std::sin(tt * 43.0f + 2.1f) + 0.5f * std::sin(tt * 89.0f));
         float rz = a * 0.010f * std::sin(tt * 29.0f + 0.7f);
@@ -67,11 +75,30 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
                           glm::rotate(glm::mat4(1.0f), rz, glm::vec3(0, 0, 1));
         fv.view = shake * fv.view;
     }
+    // A CRASH, a hard landing, a jolt (2026-12-03; engine/cam_shake.h): the view turns by smooth noise, is pushed the way
+    // the blow went and swings back; the eye moves with it (below). Once a frame; the HUD is not part of this.
+    {
+        const glm::mat4 inv = glm::inverse(fv.view);
+        if (view_shake_frame_ != uint64_t(frame_number_)) {
+            view_shake_frame_ = uint64_t(frame_number_);
+            if (static const char* ts = std::getenv("VIBE_TEST_SHAKE")) { int at = 0; float tr = 0.6f; std::sscanf(ts, "%d,%f", &at, &tr); if (int(frame_number_) == at) view_shake_add(tr, -glm::vec3(inv[2]), "test"); }
+            view_shake_out_ = cam_shake::step(view_shake_, last_frame_dt_, rt_.camera_shake * 0.01f, jeep_cockpit(), glm::vec3(inv[0]), glm::vec3(inv[1]), -glm::vec3(inv[2]));
+            if (static const bool lg = std::getenv("VIBE_LOG_SHAKE") != nullptr; lg && (view_shake_.trauma > 0.0f || glm::length(view_shake_out_.offset) > 1e-4f))
+                log::infof("[shake] frame %d: trauma %.3f, turn pitch %+.2f yaw %+.2f roll %+.2f deg, push %.1f cm, fov %+.2f deg", int(frame_number_), double(view_shake_.trauma),
+                           double(glm::degrees(view_shake_out_.pitch)), double(glm::degrees(view_shake_out_.yaw)), double(glm::degrees(view_shake_out_.roll)), double(glm::length(view_shake_out_.offset) * 100.0f), double(view_shake_out_.fov_deg));
+        }
+        const cam_shake::Out& o = view_shake_out_;
+        if (o.pitch != 0.0f || o.yaw != 0.0f || o.roll != 0.0f || o.offset != glm::vec3(0.0f)) {
+            const glm::mat4 turn = glm::rotate(glm::mat4(1.0f), o.pitch, glm::vec3(1, 0, 0)) * glm::rotate(glm::mat4(1.0f), o.yaw, glm::vec3(0, 1, 0)) * glm::rotate(glm::mat4(1.0f), o.roll, glm::vec3(0, 0, 1));
+            fv.view = turn * fv.view * glm::translate(glm::mat4(1.0f), -o.offset);
+        }
+    }
     // Capture eye position with the lerped body pos still active so
     // raymarched passes (camera_pos in scene UBO) match the smoothed
     // view matrix. Without this the raw physics-tick eye is ahead of
     // the lerped camera and grass/terrain visibly lag rasterised geo.
     fv.eye_pos = player_.eye_position();
+    fv.eye_pos += view_shake_out_.offset;       // (the crash shake's push: the view above and the eye the raymarched passes use move together)
     // First person on foot: the camera bob of the feet's plants (player_body.cpp body_cam_bob_ from
     // CharacterAnimator::fp_camera_bob - a dip and a sway to the planted foot at each step, a little
     // roll). Moved together: the view and the eye the raymarched passes use.
@@ -110,7 +137,7 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
         const float dtz = glm::clamp(last_frame_dt_, 0.0f, 0.1f);
         aim_zoom_ += ((body_aim_ ? 1.0f : 0.0f) - aim_zoom_) * (1.0f - std::exp(-dtz / 0.07f));
         view_fov_deg_ = glm::mix(base_fov, aim_fov, glm::smoothstep(0.0f, 1.0f, aim_zoom_));
-        view_fov_deg_ = std::min(view_fov_deg_ + jeep_fov_extra(), 115.0f);       // (driving: a little wider with speed and the boost - jeep.cpp)
+        view_fov_deg_ = std::min(view_fov_deg_ + jeep_fov_extra() + view_shake_out_.fov_deg, 115.0f);       // (driving: a little wider with speed and the boost - jeep.cpp)
     }
 #ifdef VIBE_REVZ
     // (reversed depth: the same two planes the other way round - the near plane at 1, the far at 0. The
