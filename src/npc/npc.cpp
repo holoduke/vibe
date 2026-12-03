@@ -2141,6 +2141,7 @@ struct World::Impl {
         }
         v = std::min(v, std::sqrt(2.0f * 2.0f * std::max(left - 0.3f, 0.0f)) + (left > 0.6f ? 0.3f : 0.0f));
         // (whatever is on its way, of any system: followed, stopped for)
+        bool queued = false;                                           // ... it stands behind something on its way
         if (space && v > 0.0f) {
             const VBox me = vs_box_of(c);
             const float range = std::min(12.0f + sp * 1.5f + sp * sp / (2.0f * 2.4f), 110.0f);
@@ -2151,6 +2152,7 @@ struct World::Impl {
                 q = glm::vec2(p.x, p.z); yaw = yaw_of(rev ? -glm::vec2(dir.x, dir.z) : glm::vec2(dir.x, dir.z));
                 return true; }, range, 1.5f, rev ? 0.0f : 1.0f, [&](const VBox& o) { return vs_gap(me, o) < 0.0f; }, 0.5f);
             if (h.hit) v = std::min(v, follow_speed(h.d, std::max(h.v_along, 0.0f), 1.2f));
+            queued = h.hit;
         }
         c.hard = v < sp - 3.0f;
         const float look = rev ? 2.2f : std::clamp(sp * 0.7f, 2.5f, 14.0f);
@@ -2159,7 +2161,11 @@ struct World::Impl {
         { glm::vec3 d0; c.pos.y = poly_at(c.path, c.along, d0).y; }
         c.pose = (c.driverless || c.call_out) ? Pose::Park : Pose::Drive;
         // (held where it should drive: after 45 s the way ends here)
-        c.route_held = (std::abs(c.speed) < 0.2f && left > 1.5f && c.call_route != 3) ? c.route_held + dt : std::max(0.0f, c.route_held - 2.0f * dt);
+        // (2026-12-03: not on its way to a call behind a queue. A crater on the commuters' road had 25 cars before it;
+        //  the police car stood 45 s at the queue's tail, called that the scene - 215 m short - and parked in the lane
+        //  for the hold, the queue behind it. In a queue it stays one of the queue and gets there with it.)
+        const bool in_queue = queued && c.call_route == 2 && c.call == 1;
+        c.route_held = (std::abs(c.speed) < 0.2f && left > 1.5f && c.call_route != 3 && !in_queue) ? c.route_held + dt : std::max(0.0f, c.route_held - 2.0f * dt);
         const bool there = (left <= 0.7f && std::abs(c.speed) < 0.3f) || c.route_held > 45.0f;
         if (c.call_route == 2 && c.call == 1 && there) { c.call = 2; c.call_t = 0.0f; c.siren = false; c.lights = true; c.call_route = 3; c.speed = 0.0f; if (c.route_held > 45.0f) c.call_walks = false; }
         else if (c.call_route == 6 && there) { c.reverse = false; c.speed = 0.0f; route_back(c); }
