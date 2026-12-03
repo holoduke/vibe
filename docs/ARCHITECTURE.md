@@ -62,6 +62,7 @@ Everything is in `namespace vibe`. Runtime files live in the project root:
 | Player body (soldier, hands on the gun) | `player_body.cpp`, `flashlight.cpp` |
 | Character animation: skeleton + clips (ozz), motion matching, jumps, inertialisation, warps, foot / hand IK, weapon layers, levels of detail | `src/anim/` (library, tested by `tests/anim/`); asset `assets/character/soldier.qanim` cooked by `vibe_animcook` (`tools/anim/cook_main.cpp`); docs in `docs/animation/` |
 | LAN multiplayer: discovery, host election, snapshots, interpolation | `src/engine/net/net.h`, `net.cpp` (ENet; no engine types); what is replicated, its wire form, buffering, events: `net_state.h`; state -> a remote player's animator input: `net_anim.h` |
+| The server module: the world decided in one place (lights, booms, sharks, the vehicle space; steps the NPC systems), replication by distance to each client, the client's replica | `src/server/` (no engine types; `server.h` says what it is), the game's side `server_world.cpp`; `VIBE_LOG_NET`: `net_audit.cpp`; alone: `tools/server/server_main.cpp` (`vibe_server`) |
 | Multiplayer game side: other players (avatars), their shots, hits, health, HUD | `multiplayer.cpp` |
 | A killed player falls as a physics ragdoll | `ragdoll.cpp`, `physics_world.cpp` (`add_ragdoll`) |
 | What a blow does to a body: a bullet's momentum, a car that strikes somebody, a blast that throws | maths: `src/npc/hit_physics.h` (tests `[hit]`); who struck whom: `car_hits.cpp`; the guard's strike: `npc/vehicle_space.h` STRUCK; the body: `ragdoll.cpp` `corpse_spawn` ("Hit physics" below) |
@@ -3389,3 +3390,128 @@ water 1.1 ms, everything else under 0.4 ms.
   shading rate (`terrain_vrs`, off at the top quality levels) is the existing lever for it in motion.
 - **The spawn view at 28 ms** was one run; plants (`w_veg`, `w_scatter`, `d_veg`, `clutter_shadow`) were 8.4 ms of it, the
   ground 2.7, lighting 3.3, meshes 1.45. It was not measured again without other copies running.
+
+## The server module: one world for every player (2026-12-03)
+
+The owner: *"fix all lan things. game state including positions of all cars, people, traffic lights should be
+send. also think of optimzing. we should not send info that super far away? we dont have server logic. maybe
+include server logic in the client anyway. so later we can move this to a backend."*
+
+**What was wrong (the audit, protocol 25, two instances on one machine, `VIBE_LOG_NET=1`).** The host sent
+the whole NPC world as one block four times a second - and since the commuters that block is about 14 kB
+while the session's largest packet was 6.5 kB: `send_npc` dropped it without a word. A client never became
+a replica: it ran **its own** NPC world from the same seed, a little out of step (car 23: host (1540, 1326),
+client (1507, 1378) at the same session time). The lights, the booms, the sharks and the flares were
+stepped by each machine for itself (host's lights `2 2 1`, client's `0 0 2`). Craters were dug only by a
+machine whose eye was within 380 m of the blast. A client that lost the host for a moment while both loaded
+could end up joined but nameless on the host for ever (the host showed no second player).
+
+| System | Before (protocol 25) | Now (protocol 26) |
+|---|---|---|
+| Players: pose, weapon, shots, hits, deaths | same (states 20/s, events reliable) | unchanged |
+| Players' cars, their damage and dents, aircraft flown | same (`kMsgCar`, `kMsgCarDamage`, `kMsgPlane`) | unchanged |
+| NPC world: people, traffic, commuters, police, buses | **each machine its own copy** (the block never left) | the host's: per-client packets by distance, shown between two states |
+| Traffic lights | **each machine its own** | the host's (class Light: phase + stage, sent on change) |
+| Gates' booms, the airbase scanner | **each machine its own** | the host's (class Gate: state + the check's time; the boom moves locally by the same rule) |
+| Flares before a held scene | host only (a client saw none) | the host's (class Flare) |
+| Sharks | **each machine its own**, hunting only its own player | the host's, hunting every player; a bite on another player goes to him as a hit |
+| Ambulances, quarry lorries | same (own blocks, 4/s) | unchanged |
+| Aircraft that taxi | same (own block, 10/s to all) | 10/s within 2.5 km of one, 1/s beyond |
+| Weather, season, time of day, wind | same (`WorldState`, 1/s reliable + on change) | unchanged |
+| Craters | only on machines near the blast; a late joiner had none | `Event::Crater` + the list to a late joiner; dug when the eye comes within 340 m |
+| Rocket launch | same (`Event::Rocket`) | unchanged |
+| Security incidents, police dispatch | host decides; the police cars are NPC views | unchanged (the cars arrive with the NPC world now) |
+| Field jets in the sky, the air defence, tracer fire | per machine | **per machine** (see what is left) |
+| Broken glass, blood, bullet holes, bodies lying (ragdolls) | per machine, from the same shots | **per machine**; a late joiner sees whole glass |
+
+**The module (`src/server/`, library `vibe_server_core`: links `vibe_core` alone - no engine, Vulkan,
+sound or socket header anywhere in the folder).**
+
+- `server.h` `server::Server`: the one place the world is decided. It owns the one space of all vehicles
+  (`npc::VehicleSpace`), the traffic centre and its lights, the booms, the security centre, the sharks; it
+  steps the NPC world, the ambulances and the lorries handed to it (`attach`). IN: `set_players`,
+  `set_cars`, `set_obstacles`, `set_time_of_day`, `report`. STEP: `step(dt)` (or its parts). OUT:
+  `entities()`, `world()`, `take_bites()`, `take_log()`.
+- `world.h` `server::World`: the state the presentation reads and never decides (which light is green, how
+  far up a boom is, where the flares burn, where the sharks swim). The server writes it; on a client
+  `server::show()` fills it from what was told. The game draws from it either way.
+- `replication.h`: `Ent` (an entity: class, id, where it is, a fast part - place, heading, speed, two
+  bytes - and a slow part of up to 16 bytes), `ClientRep` (the server's side, one per client), `Replica`
+  (the client's side). `views.h`: what each class puts on the wire and how it comes back. `wire.h`: bytes.
+- `tools/server/server_main.cpp` -> `build/vibe_server.exe [seconds] [clients] [realtime]`: the module in
+  a process with no window. It runs a small built-in world (ring road, a station, a junction, a gate) with
+  pretended clients and prints what each is told and the bytes a second.
+
+**Who runs what.** A machine alone and the host: the game's `server::Server` (`vk_engine/server_world.cpp`
+`srv()`) decides; the same process draws from `srv_world()` - no packets. A client steps none of it:
+`npc_tick`'s client branch takes the packets into the `Replica`, calls `npc::World::show` with the views as
+they are shown now and `server::show` for the rest. If the host leaves, the client that takes over starts
+its NPC world anew (as before) and goes on stepping the lights and booms from where they were.
+
+**Wire format (`kMsgSnapshot`, unreliable; one packet at most 1200 bytes, ten a second per client).**
+`u16 seq, u32 time (ms, the session's clock), u8 n_forget, n x u16 key`, then entities until the end:
+`u16 key` (class << 12 | id), `u8 flags` (bits 0-1 what follows: fast / slow / both; bits 2-3 the band; 16
+cut - do not blend from the last state; 32 rolls; 64 sub-kind), the fast part (15 bytes: place 3 x 24 bits
+in cm, heading 16 bits, speed 16 bits in cm/s, 2 class bytes), the slow part (`u8 n, u8 tick, n bytes`).
+The client answers each packet with `kMsgSnapshotAck` (6 bytes: the newest seq and a mask of the 32
+before it). The server keeps, per client and entity, what that client HAS (acknowledged) - so what stands
+is told once, a lost packet is told again after 300 ms, and nothing is told twice for nothing.
+
+**Relevance (`replication.cpp` `rule()`).** Per class three bands by distance from that client, entered at
+the radius and left 12 % beyond it:
+
+| Class | near | mid | far | beyond |
+|---|---|---|---|---|
+| a person | 50 m, 10/s | 120 m, 3/s | 260 m, 1/s | forgotten |
+| a car | 120 m, 10/s | 350 m, 4/s | 900 m, 1/s | forgotten |
+| a light | 1000 m, on change | | | forgotten |
+| a boom | 800 m, on change | | | forgotten |
+| a shark | 100 m, 10/s | 250 m, 4/s | 350 m, 2/s | forgotten |
+| a flare | 500 m, on change | | | forgotten |
+
+Only what moved is sent again. What is due is sorted by how overdue it is, weighted by band; what does not
+fit the packet waits for the next (nobody starves: the wait is the priority).
+
+**The client's picture (`Replica`).** Every entity is shown in the past by its own delay - the interval of
+its band + 150 ms (250 ms when near) - between two states that have arrived: no teleports, no
+extrapolated ghosts. Cars and sharks follow a Hermite curve through place and velocity; people a straight
+line. A change that is no movement (sat down, got in, an act began) carries the `cut` flag: no blend across
+it. Up to 300 ms without news a rolling entity carries on by its speed, then it stands.
+
+**Bandwidth.** Before (protocol 25, the junction by the tower, one client): the host sent 8 - 10 kB/s - players, cars, fleets, the aircraft that taxi - and NOT the NPC world (the block never left; had it left: 14 kB x 4 = 56 kB/s to every client wherever he stood). Now the NPC world, lights, booms and sharks cost what is near the client: `vibe_server 30 3` (67 agents, a station): the client at the station 2.1 kB/s, one 150 m out 1.0 kB/s, one 300 m out 0.5 kB/s; the unit test's station 2.4 kB/s; in the game at the junction (334 entities in the world, 103 in the client's range) the first second after joining 7.2 kB/s in 8 packets (everything is new), then only what moves. The hard top is 12 kB/s a client (ten packets of 1200 bytes). NOT MEASURED YET in the game: the steady numbers at the station, on the highway and at the airfield (2026-12-03: the two-instance runs were closed by other sessions' builds before they had run a minute; `build/trshot/lan_pair.sh` and the `repl` line give them).
+
+**Late join.** The NPC world, lights, booms, sharks, flares: the first packets (everything in range is
+"not yet known" to a new client, so it is told first). Weather and time: `WorldState` (as before). Players'
+cars and their damage: as before. Craters: `kMsgJoin` (reliable, to the newcomer).
+
+**Moving it to a backend.** (1) The process: `vibe_server` already steps the module with no window; give
+it the session's socket (today `net::Session` is the game's - the transport belongs in a `vibe_net`
+library both link) and treat every player as a client (`ClientRep` per connection). (2) The level: where
+the road runs, the station's nodes, the commuters' routes, the lights and booms are put together by the
+engine at start-up (`npc_world.cpp`, `signals.cpp`, `gates.cpp`, from `engine/highway.h` and the places) -
+that set-up must read from files `vibe_core` can load alone. (3) The inputs that are still the host
+process's: bodies lying and crashes heard (the crowd), holes as hazards, players' cars' outlines - they
+come from the host's physics; a backend gets them as client reports. (4) What is still stepped by engine
+glue on the host and only wrapped: the NPC world's own step (`npc_tick`), the ambulances and lorries
+(`medic_tick`, `quarry_tick`: test hooks between the steps), the security centre (`security_tick`: its
+flares need the engine's ground), the aircraft that taxi (`taxi_world.cpp`: tied to the flight code),
+weather and the clock (`environment.cpp`, sent by `mp_sync_world`). `Server::step()` does all of the
+first three in one call (tests, `vibe_server`); the game calls `step_gates` / `step_lights` at their
+place in its frame.
+
+**What is left per machine** (and why): the field jets and the air defence (their own engine-side
+simulation with drawing in it - they need the same cut as the taxiing aircraft got); broken glass, bullet
+holes, blood, ragdolls (made on each machine from the same shots - a late joiner misses them); a shark
+shot by a client is hurt only in that client's picture (no event to the host yet); a client's own
+ambulance/lorry blocks are not yet in the entity packets (their own 4/s blocks to everybody); a host that
+is in another part of the planet does not step home's NPC world, so a client at home sees it stand.
+
+**Files.** `src/server/*`, `src/engine/vk_engine/server_world.{h,cpp}` (the game's side), `net_audit.cpp`
+(`VIBE_LOG_NET`), `src/engine/net/net.{h,cpp}` (`send_snapshot`, `take_snapshot_ack`, `send_join_state`,
+`session_ms`), `tests/test_server.cpp` (`[net]`, `[server]`), `tools/server/server_main.cpp`.
+
+**Hooks.** `VIBE_LOG_NET=1`: once a second `[netaudit]` lines - bytes and packets a second, the
+replication's counts (`repl`), and what this machine shows of every shared system, stamped with the
+session's clock: lay a host's and a client's log side by side. `VIBE_NET_LAG=<ms>` /
+`VIBE_NET_LOSS=<percent>`: a bad link (what this machine sends leaves late / is lost when unreliable).
+`build/trshot/lan_pair.sh <name> <frames>`: a host and a client on this machine, a picture and a log each.

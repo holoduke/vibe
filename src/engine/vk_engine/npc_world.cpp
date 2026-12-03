@@ -808,6 +808,7 @@ void VulkanEngine::npc_tick(float dt) {
         npc_->show(shown);
         gates_space(srv().space(), -1.0f);
     } else if (npc_->replica()) {
+        srv_host_gone();           // (what the old host told is forgotten: the next one's packets count anew)
         npc_set_ground();          // (the open land, for the hikers: before populate)
         npc_commute_set(*npc_, rt_.water_level);   // (the commuters: before populate - npc/commute.h)
         npc_->populate(20261124u);

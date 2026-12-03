@@ -18,12 +18,13 @@ server::World&  srv_world();       // what the presentation reads (lights, booms
 server::Server& srv();             // who decides it on this machine (a client's is never stepped)
 std::string     srv_audit();       // (net_audit.cpp) the replication's counts
 
-// HOST, every frame: the clients' acknowledgements in, and twenty times a second each client's own packet out
+// HOST, every frame: the clients' acknowledgements in, and ten times a second each client's own packet out
 // (what is near it, under the budget). `clients`: id and where each is.
 void srv_host_send(net::Session& net, const std::vector<std::pair<uint32_t, glm::vec3>>& clients, npc::World* npc, float dt);
 // CLIENT, every frame: the host's packets in, acknowledged; the world as it is shown now: `views` for
 // npc::World::show, and srv_world() filled (server::show).
 void srv_client_take(net::Session& net, float dt, std::vector<npc::View>& views);
+void srv_host_gone();              // a client no more (the host left)
 // HOST: a fleet's own bytes (0 the ambulances, 1 the lorries, 2 the aircraft that taxi) to every client that is
 // within `near_r` of one of `where` - and once a second to the others.
 void srv_send_fleet(net::Session& net, int fleet, const std::vector<uint8_t>& bytes, const std::vector<glm::vec3>& where, float near_r);

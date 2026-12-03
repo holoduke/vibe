@@ -101,6 +101,8 @@ void srv_client_take(net::Session& net, float dt, std::vector<npc::View>& views)
     server::show(g.world, g.replica, now, dt);
 }
 
+void srv_host_gone() { G().was_client = false; G().replica.clear(); }
+
 void srv_send_fleet(net::Session& net, int fleet, const std::vector<uint8_t>& bytes, const std::vector<glm::vec3>& where, float near_r) {
     Glue& g = G();
     if (bytes.empty()) return;
