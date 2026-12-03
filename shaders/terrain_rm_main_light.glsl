@@ -579,6 +579,8 @@
     }
     // Roots across the forest floor (their height: terrain_rm_main_ground.glsl gnd_root): bark-dark, paler along the top.
     if (gnd_root > 0.01) mate = mix(mate, vec3(0.060, 0.044, 0.030) * mix(0.8, 1.5, smoothstep(0.5, 1.0, gnd_root)), smoothstep(0.25, 0.6, gnd_root));
+    // [bomb 2026-12-03] a bomb's crater is earth: no turf colour, no field, no roots' soil over it (crater_earth, terrain_rm_shading_helpers.glsl)
+    if (scene.crater_info.x > 0.5) mate = crater_earth(mate, pos);
     // Road: trodden dirt verge, then the cobbles. The procedural palette
     // above is authored darker than texture albedo (rock 0.10 vs
     // ~0.33), so the cobble texture is scaled toward that range.

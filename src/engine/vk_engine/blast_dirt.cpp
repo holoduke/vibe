@@ -96,20 +96,20 @@ bool VulkanEngine::blast_dirt(glm::vec3 pos, float size, bool on_road) {
         for (int i = 0; i < n; ++i) {
             const float a = a0 + 6.2831853f * (float(i) + frand_range(R, -0.3f, 0.3f)) / float(n);
             const glm::vec3 d(std::cos(a), 0.0f, std::sin(a));
-            gpup::Burst b; b.kind = gpup::Dust; b.count = uint32_t(9.0f * k);
+            gpup::Burst b; b.kind = gpup::Dust; b.count = uint32_t(5.0f * k);
             b.pos = pos + d * (0.8f * rc) + glm::vec3(0.0f, 0.5f, 0.0f); b.pos_jit = glm::vec3(0.8f, 0.3f, 0.8f);
-            b.vel = d * (frand_range(R, 20.0f, 30.0f) * k) + glm::vec3(0.0f, 1.2f, 0.0f); b.vel_jit = 3.0f;
-            b.size = 0.9f * k; b.size_jit = 0.4f; b.life = 4.2f; b.life_jit = 0.35f;
-            b.color = on_road ? glm::mix(kDust, glm::vec3(0.25f), 0.35f) : kDust; b.opacity = 0.30f; b.floor_y = gy - 0.2f;
+            b.vel = d * (frand_range(R, 6.0f, 11.0f) * k) + glm::vec3(0.0f, 1.0f, 0.0f); b.vel_jit = 2.0f;      // (2026-12-03: was 20..30 and thrice as thick - from 60 m the blast was one sand-coloured ball)
+            b.size = 0.6f * k; b.size_jit = 0.4f; b.life = 3.0f; b.life_jit = 0.35f;
+            b.color = on_road ? glm::mix(kDust, glm::vec3(0.25f), 0.35f) : kDust; b.opacity = 0.16f; b.floor_y = gy - 0.2f;
             emit(b);
         }
     }
     // ---- the column: punched up now, fed from the hole for a second and a half
     {
-        gpup::Burst b; b.kind = gpup::Dust; b.count = uint32_t(90.0f * k);
+        gpup::Burst b; b.kind = gpup::Dust; b.count = uint32_t(55.0f * k);
         b.pos = pos + glm::vec3(0.0f, 1.5f, 0.0f); b.pos_jit = glm::vec3(0.4f * rc, 1.2f, 0.4f * rc);
         b.vel = glm::vec3(0.0f, 17.0f * k, 0.0f); b.cone = 0.86f; b.speed_jit = 0.7f; b.vel_jit = 2.5f;
-        b.size = 1.1f * k; b.size_jit = 0.4f; b.life = 8.0f; b.life_jit = 0.3f; b.color = glm::vec3(0.34f, 0.27f, 0.19f); b.opacity = 0.55f; b.floor_y = gy - depth;
+        b.size = 0.8f * k; b.size_jit = 0.4f; b.life = 8.0f; b.life_jit = 0.3f; b.color = glm::vec3(0.30f, 0.24f, 0.17f); b.opacity = 0.34f; b.floor_y = gy - depth;
         emit(b);
         for (float t : { 0.18f, 0.40f, 0.70f, 1.05f, 1.5f }) D.later.push_back({ D.t + t, 0, pos, size, on_road, gy });
         for (float t = 0.7f; t < 2.6f; t += 0.11f) D.later.push_back({ D.t + t, 1, pos, size, on_road, gy });
@@ -134,11 +134,11 @@ void VulkanEngine::blast_dirt_tick(float dt) {
         const float k = std::sqrt(L.size), rc = 2.4f + 2.4f * L.size;
         if (L.kind == 0) {
             // the column: smoke and dust out of the hole, rising into what went up before
-            gpup::Burst b; b.kind = gpup::Smoke; b.count = uint32_t(26.0f * k);
+            gpup::Burst b; b.kind = gpup::Smoke; b.count = uint32_t(16.0f * k);
             b.pos = L.pos + glm::vec3(0.0f, 1.0f, 0.0f); b.pos_jit = glm::vec3(0.45f * rc, 1.0f, 0.45f * rc);
             b.vel = glm::vec3(0.0f, frand_range(R, 5.0f, 9.0f) * k, 0.0f); b.vel_jit = 1.6f;
-            b.size = 1.3f * k; b.size_jit = 0.4f; b.life = 10.0f; b.life_jit = 0.3f;
-            b.color = L.road ? glm::vec3(0.20f, 0.185f, 0.17f) : glm::vec3(0.27f, 0.22f, 0.16f); b.opacity = 0.50f; b.floor_y = L.gy - 1.0f;
+            b.size = 1.0f * k; b.size_jit = 0.4f; b.life = 10.0f; b.life_jit = 0.3f;
+            b.color = L.road ? glm::vec3(0.20f, 0.185f, 0.17f) : glm::vec3(0.27f, 0.22f, 0.16f); b.opacity = 0.32f; b.floor_y = L.gy - 1.0f;
             gpup::emit(b); D.emitted += b.count;
         } else {
             // the rain: what went up comes down round the crater

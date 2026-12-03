@@ -403,6 +403,36 @@ float crater_cover(vec2 q) {
     }
     return c;
 }
+// [bomb 2026-12-03] The earth of a bomb's crater over whatever colour the ground had at `pos`: getMaterial ends with it,
+// and the main ground lays it once more over what it adds to the material afterwards (the turf's colour under the
+// grass, the far fields, the woods' floor: terrain_rm_main_light.glsl) - a crater's floor came out green.
+vec3 crater_earth(vec3 col, vec3 pos) {
+    int nc = int(scene.crater_info.x + 0.5);
+    for (int i = 0; i < nc && i < 24; ++i) {
+        vec4  c  = scene.craters[i];
+        vec2  dv = pos.xz - c.xz;
+        float r  = length(dv) / max(c.w, 0.5);
+        if (r > 2.1) continue;
+        float ang = atan(dv.y, dv.x);
+        float ray = noise2(vec2(ang * 4.0 + c.x * 0.37, c.z * 0.37)) * 0.65 +
+                    noise2(vec2(ang * 11.0 - c.z * 0.21, c.x * 0.21)) * 0.35;      // ejecta rays
+        float n1 = tile_noise2(pos.xz, 1.7, vec2(3.0)), n2 = tile_noise2(pos.xz, 6.3, vec2(0.0));
+        float bowl   = 1.0 - smoothstep(0.82, 1.06 + 0.12 * (n1 - 0.5), r);
+        float ejecta = (1.0 - smoothstep(1.0, 1.15 + 0.9 * ray, r)) * (1.0 - bowl);
+        // [bomb 2026-12-03] only earth: the thrown earth round the hole is dry and lighter (and covers all of what was
+        // there out to 1.5 radii - no grass is placed on it either, tuft_place.comp), the bowl dark and churned, its
+        // middle scorched black, the rim's crest pale where the dry subsoil came up.
+        vec3  soil = vec3(0.20, 0.155, 0.105) * mix(0.72, 1.20, n1) * mix(0.85, 1.1, n2);
+        vec3  mud  = vec3(0.070, 0.050, 0.033) * mix(0.70, 1.30, n2) * mix(0.85, 1.15, n1);
+        mud = mix(vec3(0.012, 0.011, 0.010), mud, smoothstep(0.10, 0.62 + 0.25 * (ray - 0.5), r));
+        float crest = (1.0 - smoothstep(0.0, 0.14, abs(r - 1.04))) * 0.5;
+        float apron = max(ejecta, (1.0 - smoothstep(1.35, 1.6 + 0.2 * (n1 - 0.5), r)) * (1.0 - bowl));
+        col = mix(col, soil, apron * 0.96);
+        col = mix(col, mud, bowl);
+        col = mix(col, vec3(0.27, 0.22, 0.16) * mix(0.8, 1.15, n2), crest);
+    }
+    return col;
+}
 // [bomb 2026-12-03] WHAT A BOMB LEAVES OF A ROAD at q (1: the paving as it was, 0: gone). In the bowl and on its rim
 // nothing; round it the asphalt has broken into slabs (1.3 m pieces: the nearer the hole the more of them are gone,
 // thrown out with the earth) and what stays is cracked along the pieces' edges out to two radii. The main ground
@@ -679,32 +709,7 @@ vec3 getMaterial(vec3 pos, vec3 nor) {
     // at the bottom where water collects - and dry thrown earth on the rim,
     // reaching out in irregular rays. Applied after everything else so no
     // grass / sand tint survives in the hole.
-    {
-        int nc = int(scene.crater_info.x + 0.5);
-        for (int i = 0; i < nc && i < 24; ++i) {
-            vec4  c  = scene.craters[i];
-            vec2  dv = pos.xz - c.xz;
-            float r  = length(dv) / max(c.w, 0.5);
-            if (r > 2.1) continue;
-            float ang = atan(dv.y, dv.x);
-            float ray = noise2(vec2(ang * 4.0 + c.x * 0.37, c.z * 0.37)) * 0.65 +
-                        noise2(vec2(ang * 11.0 - c.z * 0.21, c.x * 0.21)) * 0.35;      // ejecta rays
-            float n1 = tile_noise2(pos.xz, 1.7, vec2(3.0)), n2 = tile_noise2(pos.xz, 6.3, vec2(0.0));
-            float bowl   = 1.0 - smoothstep(0.82, 1.06 + 0.12 * (n1 - 0.5), r);
-            float ejecta = (1.0 - smoothstep(1.0, 1.15 + 0.9 * ray, r)) * (1.0 - bowl);
-            // [bomb 2026-12-03] only earth: the thrown earth round the hole is dry and lighter (and covers all of what was
-            // there out to 1.5 radii - no grass is placed on it either, tuft_place.comp), the bowl dark and churned, its
-            // middle scorched black, the rim's crest pale where the dry subsoil came up.
-            vec3  soil = vec3(0.20, 0.155, 0.105) * mix(0.72, 1.20, n1) * mix(0.85, 1.1, n2);
-            vec3  mud  = vec3(0.070, 0.050, 0.033) * mix(0.70, 1.30, n2) * mix(0.85, 1.15, n1);
-            mud = mix(vec3(0.012, 0.011, 0.010), mud, smoothstep(0.10, 0.62 + 0.25 * (ray - 0.5), r));
-            float crest = (1.0 - smoothstep(0.0, 0.14, abs(r - 1.04))) * 0.5;
-            float apron = max(ejecta, (1.0 - smoothstep(1.35, 1.6 + 0.2 * (n1 - 0.5), r)) * (1.0 - bowl));
-            col = mix(col, soil, apron * 0.96);
-            col = mix(col, mud, bowl);
-            col = mix(col, vec3(0.27, 0.22, 0.16) * mix(0.8, 1.15, n2), crest);
-        }
-    }
+    col = crater_earth(col, pos);
     // Winter: snow on everything that faces up (not on the lake bed).
     {
         float sc = snow_cover(nor, pos);
