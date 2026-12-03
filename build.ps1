@@ -165,6 +165,12 @@ if ($needConfigure) {
         $cmakeArgs += @("-DCMAKE_C_COMPILER=cl", "-DCMAKE_CXX_COMPILER=cl")
     }
     if ($Unity) { $cmakeArgs += "-DVIBE_UNITY=ON" }
+    # A folder of one's own is built WITHOUT precompiled headers when the compiler cache is installed: a
+    # compile with a precompiled header cannot be cached, and what one folder compiled every other folder
+    # then gets as a file copy (a new folder: 16 s instead of 129 s; a header everybody includes, changed:
+    # 90 s for the first folder, seconds for the others - against 62 s for EVERY folder with them).
+    # The shared build keeps its precompiled headers: on its own that is the faster of the two.
+    if ($Name -and (Get-Command sccache -ErrorAction SilentlyContinue)) { $cmakeArgs += "-DVIBE_PCH=OFF" }
     # cmake's git-clone progress goes to stderr, which $ErrorActionPreference
     # = Stop treats as fatal even when cmake exits 0. Drop to Continue for
     # the native call, then restore.

@@ -143,6 +143,12 @@ set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
 set(FLOATING_POINT_EXCEPTIONS_ENABLED OFF CACHE BOOL "" FORCE)
 set(ENABLE_OBJECT_STREAM OFF CACHE BOOL "" FORCE)
 set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+# With the compiler cache: the library's objects carry their own debug information (/Z7, as ours do -
+# not one shared .pdb, which a cached compile cannot write), and it is built without ITS precompiled
+# header (below): a compile with a precompiled header cannot be cached, and these ~300 files never change.
+if(CMAKE_CXX_COMPILER_LAUNCHER)
+    set(GENERATE_DEBUG_SYMBOLS OFF CACHE BOOL "" FORCE)
+endif()
 # Skip Jolt's install/export plumbing — it tries to write JoltConfig-$config.cmake
 # with a literal $config when its export() runs from inside FetchContent, which
 # trips a "$<CONFIG:$Config>" generator-expression error during Generate.
@@ -238,6 +244,9 @@ FetchContent_Declare(ozz
 FetchContent_MakeAvailable(glfw glm vk_bootstrap vma Catch2 JoltPhysics imgui tinygltf tinyexr miniaudio fastnoiselite enet meshoptimizer ozz)
 # Jolt is built with warnings as errors; at link-time code generation its vehicle sources warn
 # that a __forceinline operator delete was not inlined (C4714) - harmless, but it failed the link.
+if(TARGET Jolt AND CMAKE_CXX_COMPILER_LAUNCHER)
+    set_target_properties(Jolt PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
+endif()
 if(MSVC AND TARGET Jolt)
     target_compile_options(Jolt PRIVATE /wd4714)
 endif()
