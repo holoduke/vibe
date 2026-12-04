@@ -102,6 +102,18 @@ void Car::init(const Params& p, const glm::mat4& pose) {
         nat_[wi] = maxl_[wi] + preload;
         load0_[wi] = m_w * grav_;
         wheel_[wi].len = d.suspension_rest;
+        // THE BRUSH TYRE (tyre_brush.h): sized so that its peak is the grip the tyre before it had (mu_ x the
+        // load), its numbers given at the weight this wheel carries; what it loses sliding fast is the kind's
+        // slide_drop (and a little for every tyre); all-terrain tyres (flat_slide) hold on past the peak.
+        tyre::Params& tp = tp_[wi];
+        tp = tyre::Params{};
+        tp.radius = d.wheel_radius; tp.load_ref = std::max(load0_[wi], 100.0f);
+        tp.load_power = std::max(d.load_sensitivity, 0.0f);
+        tp.slide_fade = std::clamp(0.05f + 1.2f * d.slide_drop, 0.0f, 0.6f) * (1.0f - 0.5f * std::clamp(d.flat_slide, 0.0f, 1.0f));
+        tp.slide_ratio = 0.94f + 0.04f * std::clamp(d.flat_slide, 0.0f, 1.0f);
+        if (wi >= 2) tp.stiff_lat *= 1.10f;         // (the rear tyres a tenth stiffer across: at the limit the nose runs wide before the tail steps out)
+        tp.mu = 1.0f; tp.mu = mu_ / tyre::peak_share(tp);
+        ts_[wi] = tyre::State{}; hold_[wi] = 1.0f;
     }
     wI_ = 0.5f * std::max(d.wheel_mass, 5.0f) * d.wheel_radius * d.wheel_radius;
     gear_ = 1; rpm_ = d.engine_idle_rpm; shift_t_ = -1.0f; over_t_ = 0.0f;
@@ -317,6 +329,7 @@ void Car::substep(float h) {
     rpm_ += (rpm_e - rpm_) * std::min(1.0f, h * 20.0f);
     // ---- the wheels: springs, anti-roll bars, tyres
     float F[4] = { 0, 0, 0, 0 }, len[4], comp[4] = { 0, 0, 0, 0 };
+    const bool use_brush = brush();
     glm::vec3 mount[4];
     bool on[4] = { false, false, false, false };
     for (int wi = 0; wi < 4; ++wi) {
@@ -370,7 +383,7 @@ void Car::substep(float h) {
             const float dw = tb * h / Iw;
             wspin_[wi] = std::abs(wspin_[wi]) <= dw ? 0.0f : wspin_[wi] - (wspin_[wi] > 0.0f ? dw : -dw);
         }
-        if (!on[wi]) { wspin_[wi] *= 1.0f - std::min(1.0f, 0.3f * h); W.slip = 0.0f; continue; }
+        if (!on[wi]) { wspin_[wi] *= 1.0f - std::min(1.0f, 0.3f * h); W.slip = 0.0f; ts_[wi] = tyre::State{}; hold_[wi] = 0.0f; continue; }
         apply_at(wi, up * (F[wi] * h));
         // the tyre: one grip to spend along and across (the friction circle), as impulses that would
         // stop the contact patch sliding, limited by it - Coulomb's rule, no slip curve to go stiff
@@ -393,6 +406,23 @@ void Car::substep(float h) {
         const float slip_l = vl - wspin_[wi] * d.wheel_radius;
         float jl = -slip_l / (kl + d.wheel_radius * d.wheel_radius / Iw);
         float js = -vs / ks * 0.85f;
+        // THE BRUSH TYRE (2026-12-04; tyre_brush.h; docs/ARCHITECTURE.md "The brush tyre"): a force from the
+        // slips, not an impulse that stops the patch - the curve with its peak, the loss of cornering under power
+        // and brakes, the aligning torque and the share of the patch that holds all come from the one model.
+        // On with VIBE_TYRE_BRUSH=1 / the settings key car_tyre_brush; else the tyre before it (below).
+        glm::vec3 twist(0.0f);
+        float roll_j = 0.0f;
+        if (use_brush) {
+            tyre::In ti;
+            ti.load = F[wi]; ti.v_lon = vl; ti.v_lat = vs; ti.v_roll = wspin_[wi] * d.wheel_radius; ti.dt = h;
+            ti.inv_mass_lon = kl + d.wheel_radius * d.wheel_radius / Iw; ti.inv_mass_lat = ks;
+            const tyre::Out to = tyre::step(tp_[wi], tyre::surface_from(surf_grip_[wi], surf_drag_[wi]), ts_[wi], ti);
+            jl = to.fx * h * ((burnout_ && wi >= 2) ? 0.55f : 1.0f);      // (a burnout: the rear tyres bite less along)
+            js = to.fy * h;
+            twist = n * (to.mz * h);
+            roll_j = to.f_roll * h;
+            hold_[wi] = to.hold;
+        }
         float mu = mu_ * surf_grip_[wi];
         if (d.load_sensitivity > 0.0f) mu *= std::pow(std::clamp(F[wi] / std::max(load0_[wi], 1.0f), 0.25f, 3.0f), -d.load_sensitivity);
         // (past the grip's peak a sliding tyre holds a little less - up to slide_drop of it, by how fast the
@@ -407,21 +437,26 @@ void Car::substep(float h) {
         //  away at most 45 % of what it holds across, as the rigid vehicle's tyre does: full throttle in a
         //  low gear does not turn the car round on a straight road)
         float slide = 0.0f;
+        if (use_brush) slide = std::clamp((0.375f - hold_[wi]) / 0.375f, 0.0f, 1.0f);      // (past the peak: under three bristles of eight still hold)
+        else {
         const float js_max = maxj * (1.0f - 0.45f * std::clamp(std::abs(jl) * lw / std::max(maxj, 1e-6f) - 0.0f, 0.0f, 1.0f));
         if (std::abs(js) > js_max) { slide = 1.0f - js_max / std::abs(js); js = js > 0.0f ? js_max : -js_max; }
         const float jl_max = std::sqrt(std::max(maxj * maxj - js * js, 0.30f * maxj * maxj)) / lw;
         if (std::abs(jl) > jl_max) { slide = std::max(slide, 1.0f - jl_max / std::abs(jl)); jl = jl > 0.0f ? jl_max : -jl_max; }
+        hold_[wi] = 1.0f;
+        }
         apply_at(wi, fl * jl + sd * js);
         {   // (the tyre's force acts at the ground, not at the points it is put on: the moment of the
             //  difference - what rolls the body in a bend and pitches it under the brakes - over the whole cage)
             const glm::vec3 pn = ww_[wi][0] * x_[size_t(wn_[wi][0])] + ww_[wi][1] * x_[size_t(wn_[wi][1])];
-            const glm::vec3 dw = Iinv_ * glm::cross(cp - pn, fl * jl + sd * js);
+            const glm::vec3 dw = Iinv_ * (glm::cross(cp - pn, fl * jl + sd * js) + twist);      // (twist: the brush tyre's aligning torque)
             for (size_t i = 0; i < x_.size(); ++i) v_[i] += glm::cross(dw, x_[i] - c_);
         }
         wspin_[wi] -= jl * d.wheel_radius / Iw;
         wspin_[wi] = std::clamp(wspin_[wi], -400.0f, 400.0f);
         // the ground's drag (sand, mud, snow)
-        if (surf_drag_[wi] > 0.0f && std::abs(vl) > 0.01f)
+        if (use_brush) apply_at(wi, fl * roll_j);          // (the brush tyre's own rolling resistance: the same drag, by the load it carries now)
+        else if (surf_drag_[wi] > 0.0f && std::abs(vl) > 0.01f)
             apply_at(wi, -fl * ((vl > 0.0f ? 1.0f : -1.0f) * std::min(std::abs(vl) / 1.5f, 1.0f) * surf_drag_[wi] * load0_[wi] * h));
         W.slip = std::max(std::abs(slip_l) / std::max(std::abs(vl), 2.0f), slide * 0.5f);
     }
@@ -462,6 +497,26 @@ void Car::substep(float h) {
         for (int wi = 0; wi < 4; ++wi) if (on[wi]) { sl += std::min(wheel_[wi].slip, 1.0f); ++nc; }
         if (!old_slide && nc > 0 && sl > 0.0f) {
             const glm::vec3 dw = up * (-glm::dot(w_, up) * std::min(0.5f * (sl / float(nc)) * h, 0.5f));
+            for (size_t i = 0; i < x_.size(); ++i) v_[i] += glm::cross(dw, x_[i] - c_);
+        }
+    }
+    // THE STABILITY HELPER (2026-12-04; tyre_brush.h stability_yaw; with the brush tyre): a turn about the car's
+    // up, against the axle that slides sideways more than the other - the rear axle's speed across the car
+    // against the front axle's across its steered wheels. Not with the handbrake or in a burnout (a slide asked
+    // for), not at a crawl (a doughnut), by the wheels on the ground. VehicleDesc::stability per kind;
+    // VIBE_CAR_STAB=0: none.
+    stab_now_ = 0.0f;
+    if (use_brush && d.stability > 0.0f && hand_ < 0.5f && !burnout_ && tyre::stability_on()) {
+        int nc = 0;
+        for (int wi = 0; wi < 4; ++wi) nc += on[wi] ? 1 : 0;
+        const glm::vec3 across_f = R_[0] * std::cos(steer_) - R_[2] * std::sin(steer_);
+        const float v_rear = glm::dot(v_at(0.5f * (mount[2] + mount[3])), R_[0]);
+        const float v_front = glm::dot(v_at(0.5f * (mount[0] + mount[1])), across_f);
+        tyre::Stability st;
+        st.strength = d.stability;
+        stab_now_ = tyre::stability_yaw(st, v_rear, v_front, glm::dot(w_, up), glm::length(v_cm_), thr, nc);
+        if (stab_now_ != 0.0f) {
+            const glm::vec3 dw = up * (stab_now_ * h);
             for (size_t i = 0; i < x_.size(); ++i) v_[i] += glm::cross(dw, x_[i] - c_);
         }
     }
@@ -597,6 +652,7 @@ void Car::teleport(const glm::mat4& pose) {
     }
     org_ = glm::vec3(pose[3]);
     for (float& s : wspin_) s = 0.0f;
+    for (tyre::State& s : ts_) s = tyre::State{};
     q_ = glm::quat_cast(glm::mat3(pose));
     frame();
     wake();

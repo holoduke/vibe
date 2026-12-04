@@ -402,6 +402,8 @@ struct RtSettings {
         // castle / cubes won't sit on the procedural surface). The
         // shader is toggled at draw time, no rebuild needed.
         bool terrain_raymarch_enabled = true;
+        // The cars a player drives on the brush tyre (engine/tyre_brush.h; VIBE_TYRE_BRUSH=1 does the same, VIBE_TYRE_OLD=1 overrules it).
+        bool car_tyre_brush = false;
         // Raymarch FPS knobs. Larger = better quality, slower. Defaults
         // are the values the reference document recommends; on weaker
         // GPUs drop both to ~120 / ~32 for a meaningful FPS bump.

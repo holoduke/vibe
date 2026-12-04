@@ -52,6 +52,7 @@
 #include "npc/car_kinds.h"
 #include "engine/car_crash.h"
 #include "npc/car_handling.h"
+#include "engine/tyre_brush.h"
 #include "npc/car_ride.h"
 #include "npc/medic.h"
 #include "npc/quarry.h"
@@ -576,6 +577,7 @@ void VulkanEngine::init_jeep() {
             t.slide_drop = hd->slide_drop; t.damping_speed = hd->damping_speed;
             t.tyre_node_speed = hd->tyre_node_speed; t.locked_diff = hd->locked_diff;
             c->flex_show = hd->flex_show;
+            t.stability = tyre::kind_stability(leaf.c_str());      // (the stability helper, with the brush tyre: engine/tyre_brush.h)
             log::infof("[car] %s is driven by its cage: %zu points, %zu beams, chassis %.0e N/m, springs %.2f Hz, travel %.2f / %.2f m%s",
                        c->dir.c_str(), t.cage_nodes.size(), t.cage_beams.size(), double(t.chassis_k), double(t.suspension_hz),
                        double(t.suspension_travel_up), double(t.suspension_travel_down), t.long_travel ? " (preloaded)" : "");
@@ -1309,6 +1311,7 @@ bool VulkanEngine::jeep_use(bool instant) {
 void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
     if (!jeep_ || !jeep_->loaded || !physics_) return;
     if (car_entry_busy()) {                 // (getting in or out: no walking, no shooting - car_entry.cpp moves the body)
+    tyre::set_brush_from_settings(rt_.car_tyre_brush);      // (the settings key car_tyre_brush, read live: the brush tyre - engine/tyre_brush.h; VIBE_TYRE_OLD=1 overrules it)
         in.fwd = in.back = in.left = in.right = in.jump = in.sprint = in.crawl = false;
         in.move_x = in.move_y = 0.0f;
         in.fire = in.fire_held = in.alt_fire_held = false;

@@ -18,6 +18,7 @@
 // under each wheel and what the body touches are asked once per step and held as planes over its
 // substeps.
 #include "engine/physics_world.h"
+#include "engine/tyre_brush.h"
 
 #include <glm/gtc/quaternion.hpp>
 #include <glm/mat3x3.hpp>
@@ -75,6 +76,11 @@ public:
     glm::mat3 rotation() const { return R_; }
     struct Wheel { glm::mat4 xf{1.0f}; bool contact = false; float spin = 0.0f, slip = 0.0f, len = 0.3f, roll = 0.0f, load = 0.0f; };
     const Wheel& wheel(int w) const { return wheel_[w]; }
+    // the brush tyre (engine/tyre_brush.h): whether this car is on it now; the share of wheel w's patch that
+    // still holds (1 on the tyre before it); the stability helper's turn at the last substep (rad/s2)
+    bool  brush() const { return P_.d.tyre_model < 0 ? tyre::use_brush() : P_.d.tyre_model > 0; }
+    float tyre_hold(int w) const { return w >= 0 && w < 4 ? hold_[w] : 1.0f; }
+    float stability_now() const { return stab_now_; }
     float steer() const { return steer_; }
     float rpm() const { return rpm_; }
     int   gear() const { return gear_; }
@@ -155,6 +161,10 @@ private:
     float kw_[4]{}, cw_[4]{}, nat_[4]{}, maxl_[4]{}, minl_[4]{}, load0_[4]{};
     float grav_ = 9.81f, mu_ = 1.0f;
     float surf_grip_[4] = { 1, 1, 1, 1 }, surf_drag_[4] = { 0, 0, 0, 0 };
+    // the brush tyre: each wheel's tyre, its slips as followed, the share of its patch that holds
+    tyre::Params tp_[4];
+    tyre::State  ts_[4];
+    float hold_[4] = { 1, 1, 1, 1 }, stab_now_ = 0.0f;
     // the driver and the drivetrain
     float fwd_ = 0.0f, right_ = 0.0f, brake_ = 0.0f, hand_ = 0.0f, pedal_ = 0.0f;
     bool  burnout_ = false;

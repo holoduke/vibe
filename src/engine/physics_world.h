@@ -363,6 +363,11 @@ public:
         std::vector<glm::vec3> cage_nodes;
         std::vector<std::pair<uint8_t, uint8_t>> cage_beams;
         float     chassis_k = 3.0e7f, chassis_damp = 30.0f;
+        // THE BRUSH TYRE AND THE STABILITY HELPER (2026-12-04; engine/tyre_brush.h; the cage-driven car).
+        //   tyre_model: -1 the game's switch (tyre::use_brush), 0 the tyre before it, 1 the brush tyre;
+        //   stability:  how much of the stability helper this kind gets (0 none; tyre::kind_stability).
+        int       tyre_model = -1;
+        float     stability = 1.0f;
     };
     struct VehicleState {
         glm::mat4 body{1.0f};

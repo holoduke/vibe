@@ -360,6 +360,7 @@ add_library(vibe_core STATIC
     src/engine/car_damage.cpp
     src/engine/car_deform.cpp
     src/engine/cage_car.cpp
+    src/engine/tyre_brush.cpp
     src/engine/car_entry.cpp
     src/engine/flight_model.cpp
     src/engine/site_store.cpp
