@@ -33,6 +33,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include "npc/npc.h"
 #include "npc/foot_height.h"
+#include "engine/vk_engine/ground_close.h"
 #include "engine/vk_engine/npc_anim_log.h"
 
 #include <algorithm>
@@ -699,23 +700,48 @@ void VulkanEngine::npc_set_ground() {
 // top of a solid thing under the feet. One place for everybody of the NPC world - the people of a site's
 // file no longer stand at the height the file's author guessed for the ground beside the model.
 // VIBE_NO_FOOT_GROUND=1: as before (to compare).
+// THE LAND CLOSE UP (2026-12-04, second round; npc/foot_height.h, vk_engine/ground_close.h): who stands on open
+// land within the close relief's reach (26 m of the eye at home; 60 m away from home, where the drawn land has
+// more octaves than the nine people walk on) stands on the land AS DRAWN there - the mean under the footprint,
+// worked out again only when he has moved 3 cm or the eye a metre (`close`: (x, z, what people stand on there,
+// metres from the eye) -> the drawn land, or kNoSolid where that is not the land). VIBE_NO_FOOT_RELIEF=1: without.
 static void npc_feet_on_ground_impl(std::vector<npc::View>& views, float dt, const glm::vec3& eye, const PhysicsWorld* physics,
-                                    const std::function<float(float, float)>& ground) {
-    static const bool off = std::getenv("VIBE_NO_FOOT_GROUND") != nullptr;
+                                    const std::function<float(float, float)>& ground,
+                                    const std::function<float(float, float, float, float)>& close) {
+    static const bool off = std::getenv("VIBE_NO_FOOT_GROUND") != nullptr, no_relief = std::getenv("VIBE_NO_FOOT_RELIEF") != nullptr;
     if (off) return;
+    struct Near { float x = 1e9f, z = 1e9f, ed = 1e9f, h = npc::kNoSolid; };
     static std::vector<float> shown;
-    if (shown.size() < size_t(npc::kMaxViews)) shown.assign(size_t(npc::kMaxViews), npc::kNoSolid);
+    static std::vector<Near> near_c;
+    if (shown.size() < size_t(npc::kMaxViews)) { shown.assign(size_t(npc::kMaxViews), npc::kNoSolid); near_c.assign(size_t(npc::kMaxViews), Near{}); }
     for (size_t i = 0; i < views.size() && i < shown.size(); ++i) {
         npc::View& v = views[i];
         const bool on_foot = v.kind == npc::Kind::Person && !v.hidden && v.act == npc::Act::None &&
                              (v.pose == npc::Pose::Stand || v.pose == npc::Pose::Walk || v.pose == npc::Pose::Work || v.pose == npc::Pose::Run);
-        if (!on_foot || glm::distance(v.pos, eye) > 150.0f) { shown[i] = npc::kNoSolid; continue; }
+        const float ed = glm::distance(v.pos, eye);
+        if (!on_foot || ed > 150.0f) { shown[i] = npc::kNoSolid; near_c[i] = Near{}; continue; }
         float solid = npc::kNoSolid;
         if (physics) {
             const PhysicsWorld::RayHit h = physics->raycast(v.pos + glm::vec3(0.0f, npc::kFootProbeUp, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), npc::kFootProbeUp + npc::kFootReach);
             if (h.hit && h.distance > 0.03f && !h.dynamic) solid = h.position.y;
         }
-        shown[i] = npc::foot_follow(shown[i], npc::foot_height(v.pos.y, ground(v.pos.x, v.pos.z), solid), dt);
+        const float g = ground(v.pos.x, v.pos.z);
+        float cl = npc::kNoSolid;
+        if (!no_relief && close && ed < 60.0f) {
+            Near& n = near_c[i];
+            if (std::abs(n.x - v.pos.x) > 0.03f || std::abs(n.z - v.pos.z) > 0.03f || std::abs(n.ed - ed) > 1.0f) {
+                n.x = v.pos.x; n.z = v.pos.z; n.ed = ed;
+                n.h = close(v.pos.x, v.pos.z, g, ed);
+                if (n.h > npc::kNoSolid * 0.5f) {
+                    const float r = npc::kFootprint;
+                    float s[4]; const float ox[4] = { r, -r, 0.0f, 0.0f }, oz[4] = { 0.0f, 0.0f, r, -r };
+                    for (int k = 0; k < 4; ++k) { s[k] = close(v.pos.x + ox[k], v.pos.z + oz[k], ground(v.pos.x + ox[k], v.pos.z + oz[k]), ed); if (s[k] <= npc::kNoSolid * 0.5f) s[k] = n.h; }
+                    n.h = npc::footprint_mean(n.h, s[0], s[1], s[2], s[3]);
+                }
+            }
+            cl = n.h;
+        } else near_c[i] = Near{};
+        shown[i] = npc::foot_follow(shown[i], npc::foot_height_close(v.pos.y, g, solid, cl), dt);
         v.pos.y = shown[i];
     }
 }
@@ -928,7 +954,10 @@ void VulkanEngine::npc_tick(float dt) {
     }
     cost_step += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_step).count();
     npc_->views(npc_views_);
-    npc_feet_on_ground_impl(npc_views_, dt, player_.eye_position(), physics_.get(), [this](float x, float z) { return people_ground(x, z); });
+    npc_feet_on_ground_impl(npc_views_, dt, player_.eye_position(), physics_.get(), [this](float x, float z) { return people_ground(x, z); },
+                            [this](float x, float z, float stand, float ed) {      // (the land as drawn from close by: vk_engine/ground_close.h)
+                                return ground_close(x, z, stand, sample_terrain_height(x, z), rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24), ed);
+                            });
     for (float& t : npc_nodriver_) t = std::max(0.0f, t - dt);
     // (shot or taken a moment ago, and this copy of the host's world has not heard yet)
     for (size_t i = 0; i < npc_views_.size() && i < size_t(npc::kMaxViews); ++i) {
@@ -1065,7 +1094,11 @@ void VulkanEngine::npc_tick(float dt) {
                 if (h.hit && h.distance > 0.03f && !h.dynamic) floor_y = h.position.y;
             }
             const bool on_floor = floor_y > drawn + 0.03f;
-            const float under = on_floor ? floor_y : drawn, d = v.pos.y - under;
+            // (2026-12-04, second round: on open land, against the land AS DRAWN from close by under the middle of
+            //  the body - ground_close.h; the feet rest on the mean under the footprint, so single stones show here)
+            const float ed = glm::distance(v.pos, player_.eye_position());
+            const float seen = ground_close(v.pos.x, v.pos.z, drawn, sample_terrain_height(v.pos.x, v.pos.z), rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24), ed);
+            const float under = on_floor ? floor_y : (seen > kGroundNotLand * 0.5f && ed < 60.0f ? seen : drawn), d = v.pos.y - under;
             const bool home = std::abs(v.pos.x) < 1022.0f && std::abs(v.pos.z) < 1022.0f;
             Cls& c = cls[(on_floor ? 2 : 0) + (home ? 0 : 1)];
             ++c.n; c.lo = std::min(c.lo, d); c.hi = std::max(c.hi, d);

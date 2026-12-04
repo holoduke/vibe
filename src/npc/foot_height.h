@@ -45,4 +45,31 @@ inline float foot_follow(float shown, float want, float dt) {
     return shown + std::clamp(want - shown, -step, step);
 }
 
+// ---- THE LAND CLOSE UP (2026-12-04, second round: "people floating 10 or 20 cm" on open soil) ----
+// The ground shader draws rills, clods and stones 5 to 20 cm over the land within 26 m of the eye; people
+// stood on the land without them. Who stands ON THE LAND and is near enough to be seen in detail stands on
+// the land as it is drawn there (engine: vk_engine/ground_close.h gives that height).
+constexpr float kReliefFull = 10.0f, kReliefNone = 26.0f;      // m from the eye: the shader's fade of the close relief
+constexpr float kFootprint = 0.13f;                            // m: the half-size of what a standing body rests on
+constexpr float kOnLand = 0.03f;                               // m: within this of the ground people stand on = "on the land"
+constexpr float kCloseMax = 0.35f;                             // m: the drawn land is never further than this from the land
+
+inline float relief_fade(float eye_dist) {
+    const float t = std::clamp((eye_dist - kReliefFull) / (kReliefNone - kReliefFull), 0.0f, 1.0f);
+    return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+// The height a body rests at on bumpy ground: not the one point under its middle (a stone 5 cm across would
+// lift it, a crack drop it - and a walker would bob over every clod) but the mean under its footprint: the
+// middle and four points kFootprint from it.
+inline float footprint_mean(float mid, float a, float b, float c, float d) { return (2.0f * mid + a + b + c + d) / 6.0f; }
+
+// The feet's height with the close ground known: `close` is the land as drawn from close by under the feet
+// (kNoSolid: not on open land, or too far to matter). Only who stands on the land itself - not on a solid
+// above it, not on a level of the simulation's own - is moved, up or down, onto what is drawn.
+inline float foot_height_close(float sim, float ground, float solid, float close) {
+    const float base = foot_height(sim, ground, solid);
+    if (close <= kNoSolid * 0.5f || std::abs(base - ground) > kOnLand) return base;
+    return std::clamp(close, ground - kCloseMax, ground + kCloseMax);
+}
+
 }  // namespace vibe::npc
