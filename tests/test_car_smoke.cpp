@@ -790,3 +790,100 @@ TEST_CASE("a roll of smoke off a tyre slows gradually as it spreads and fades - 
     // (where the smoke is thin the spin goes faster than in a thick core)
     CHECK(roll_slowing(0.25f, 0.6f, 0.03f, 0.3f, 0.3f) > roll_slowing(0.25f, 0.6f, 4.0f, 0.3f, 0.3f));
 }
+
+namespace {
+// (eighth round: a muscle car's rear wheel in a burnout - forwards +z, its axle +x, the tread at 30 m/s)
+vibe::smokevol::Source burnout_wheel() {
+    vibe::smokevol::Source s;
+    s.centre = glm::vec3(0.8f, 0.33f, -1.3f); s.radius = 0.33f; s.axle = vibe::smokevol::spin_axis(glm::vec3(0, 0, 1), glm::vec3(0, 1, 0));
+    s.half_width = 0.13f; s.spin = 30.0f / 0.33f; s.patch = glm::vec3(0.8f, 0.0f, -1.3f); s.smoke = 1.5f;
+    s.throw_vel = glm::vec3(0.0f, 0.0f, -6.0f);
+    return s;
+}
+}  // namespace
+
+TEST_CASE("a roll shed off a tyre turns with the tread, its core as a solid, behind the patch", "[smoke]") {
+    using namespace vibe::smokevol;
+    const Source s = burnout_wheel();
+    const Roll r = shed_roll(s, glm::vec3(0, 1, 0));
+    CHECK(r.pos.z < s.patch.z - 0.3f);                          // behind the tyre (the throw's way)
+    CHECK(r.pos.y > r.core);                                    // above the road
+    const float om = roll_omega(r);
+    CHECK(om > 4.0f);                                           // ... turning fast: two thirds of a turn a second and more
+    CHECK(om < 9.0f);                                           // ... not a blur: a picture 0.08 s later shows it turned by under 45 degrees
+    // its bottom goes the tread's way at the road (backwards), its top forwards: up and over, as the wheel turns
+    CHECK(roll_turn(r, r.pos - glm::vec3(0, 0.05f, 0)).z < 0.0f);
+    CHECK(roll_turn(r, r.pos + glm::vec3(0, 0.05f, 0)).z > 0.0f);
+    // the core turns as a solid: the speed grows with the distance from the axis, near om x r
+    const float v1 = glm::length(roll_turn(r, r.pos + glm::vec3(0, 0.02f, 0)));
+    CHECK(v1 == Approx(om * 0.02f).epsilon(0.05));
+    // ... and falls off outside it
+    CHECK(glm::length(roll_turn(r, r.pos + glm::vec3(0, 4.0f * r.core, 0))) < glm::length(roll_turn(r, r.pos + glm::vec3(0, r.core, 0))));
+    // and only along its own length: nothing a metre to the side of the tyre
+    CHECK(glm::length(roll_turn(r, r.pos + glm::vec3(1.0f, 0.05f, 0))) < 1e-3f);
+}
+
+TEST_CASE("a roll slows gradually as it grows and fades: half a turn and more in its first second, still turning at 2 s", "[smoke]") {
+    using namespace vibe::smokevol;
+    std::vector<Roll> rolls{ shed_roll(burnout_wheel(), glm::vec3(0, 1, 0)) };
+    const float om0 = roll_omega(rolls[0]), c0 = rolls[0].core, z0 = rolls[0].pos.z;
+    float angle = 0.0f, om_prev = om0, om1 = 0.0f, c1 = 0.0f, z1 = 0.0f;
+    bool slowing = true;
+    for (int i = 1; i <= 180 && !rolls.empty(); ++i) {
+        rolls_step(rolls, 1.0f / 60.0f, glm::vec3(0, 1, 0), 0.0f, glm::vec3(0.3f, 0, 0));
+        if (rolls.empty()) break;
+        const float om = roll_omega(rolls[0]);
+        slowing = slowing && om <= om_prev + 1e-4f;
+        om_prev = om;
+        if (i <= 60) angle += om / 60.0f;
+        if (i == 60) { om1 = om; c1 = rolls[0].core; z1 = rolls[0].pos.z; }
+    }
+    CHECK(slowing);                                         // never speeds up again
+    CHECK(angle > 3.14159f);                                // half a turn and more in the first second: a viewer sees it go over
+    CHECK(om1 < 0.5f * om0);                                // a second on: clearly slower ...
+    CHECK(om1 > 0.15f * om0);                               // ... not stopped
+    CHECK(c1 > 1.15f * c0);                                 // ... and wider
+    CHECK(z1 < z0 - 0.5f);                                  // ... and carried off behind the tyre
+    REQUIRE(!rolls.empty());                                // still there at 3 s ...
+    CHECK(std::abs(roll_omega(rolls[0])) < 0.15f * om0);    // ... turning slowly
+    // and left long enough, it is gone
+    for (int i = 0; i < 60 * 20 && !rolls.empty(); ++i) rolls_step(rolls, 1.0f / 60.0f, glm::vec3(0, 1, 0), 0.0f, glm::vec3(0.3f, 0, 0));
+    CHECK(rolls.empty());
+}
+
+TEST_CASE("a roll near the road rolls along it the way the air under it goes; two rolls orbit each other", "[smoke]") {
+    using namespace vibe::smokevol;
+    Roll r = shed_roll(burnout_wheel(), glm::vec3(0, 1, 0));
+    r.jet = glm::vec3(0.0f);
+    std::vector<Roll> one{ r };
+    rolls_step(one, 0.1f, glm::vec3(0, 1, 0), 0.0f, glm::vec3(0.0f));
+    CHECK(one[0].vel.z < -0.2f);            // its mirror image pushes it backwards, the way its bottom turns
+    // two of the same sense side by side (high above the road): they turn round each other
+    Roll a = r, b = r;
+    a.pos = glm::vec3(0.0f, 50.0f, 0.0f); b.pos = glm::vec3(0.0f, 50.0f, -0.4f);
+    std::vector<Roll> two{ a, b };
+    rolls_step(two, 0.01f, glm::vec3(0, 1, 0), 0.0f, glm::vec3(0.0f));
+    CHECK(std::abs(two[0].vel.y) > 0.3f);   // each moves across the line between them
+    CHECK(two[0].vel.y * two[1].vel.y < 0.0f);
+}
+
+TEST_CASE("a wheel's puffs average to one, each begins with a burst, a full set of rolls keeps the strongest", "[smoke]") {
+    using namespace vibe::smokevol;
+    PuffClock c;
+    float sum = 0.0f, peak = 0.0f; int starts = 0;
+    for (int i = 0; i < 60 * 20; ++i) {
+        if (puff_step(c, 1.0f / 60.0f, 3.2f, 1)) ++starts;
+        const float v = puff_value(c.t, c.len, 0.8f);
+        sum += v; peak = std::max(peak, v);
+    }
+    CHECK(sum / 1200.0f == Approx(1.0f).margin(0.12f));
+    CHECK(starts >= 50); CHECK(starts <= 80);               // about 3.2 a second for 20 s
+    CHECK(peak > 2.0f);                                     // a burst at the start of each
+    CHECK(puff_value(0.2f, 0.3f, 0.0f) == Approx(1.0f));   // steady when puffs are off
+    std::vector<Roll> rolls;
+    Roll weak = shed_roll(burnout_wheel(), glm::vec3(0, 1, 0)); weak.gamma *= 0.1f;
+    for (int i = 0; i < kMaxRolls; ++i) rolls_add(rolls, weak);
+    rolls_add(rolls, shed_roll(burnout_wheel(), glm::vec3(0, 1, 0)));
+    CHECK(int(rolls.size()) == kMaxRolls);
+    CHECK(std::max_element(rolls.begin(), rolls.end(), [](const Roll& x, const Roll& y) { return x.gamma < y.gamma; })->gamma > weak.gamma * 5.0f);
+}

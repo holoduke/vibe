@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <vector>
 
@@ -73,7 +74,18 @@ struct Source {
 
 struct Lamp { glm::vec3 pos{0.0f}; float reach = 3.0f; glm::vec3 color{0.0f}; glm::vec3 dir{0.0f}; };      // dir: the way it shines (0: all ways)
 // A car's body in the grids: a box that is solid and carries the air inside it along at its own speed.
-struct Box { glm::vec3 c{0.0f}, x{1.0f, 0.0f, 0.0f}, z{0.0f, 0.0f, 1.0f}, half{1.0f}, vel{0.0f}; };
+// (eighth round: `half.x` is the BODY's width - from the arches up the smoke cannot be inside the panels, where it was hidden
+//  and the body showed as orange patches through the cloud -; `inner` the half width in its lowest kBoxSill metres, between
+//  the wheels: the tyres and their arches stay outside the box. 0: half.x all the way down.)
+constexpr float kBoxSill = 0.32f;
+struct Box { glm::vec3 c{0.0f}, x{1.0f, 0.0f, 0.0f}, z{0.0f, 0.0f, 1.0f}, half{1.0f}, vel{0.0f}; float inner = 0.0f; };
+// whether p is inside a car's body box (smoke_fluid.comp in_box, the finest grid: keep in step)
+inline bool in_body(const Box& b, glm::vec3 p) {
+    const glm::vec3 d = p - b.c, y = glm::cross(b.z, b.x);
+    const float h = glm::dot(d, y);
+    const float hw = h < -b.half.y + kBoxSill && b.inner > 0.0f ? b.inner : b.half.x;
+    return std::abs(glm::dot(d, b.x)) < hw && std::abs(glm::dot(d, b.z)) < b.half.z && std::abs(h) < b.half.y;
+}
 
 // THE GROUND'S HEIGHTS under the outer grid, kept from frame to frame: the height at the lattice point
 // (ix, iz) - the world place ((ix + 0.5) kFloorCell, (iz + 0.5) kFloorCell) - is asked for once and
@@ -407,5 +419,167 @@ inline glm::vec3 tread_velocity(const Source& s, glm::vec3 p) {
 // would be driven forwards. (Forwards rolling: the top of the wheel goes forwards - a turn about
 // up x fw... the axis that makes cross(axis, up * r) point along fw.)
 inline glm::vec3 spin_axis(glm::vec3 fw, glm::vec3 up) { return glm::normalize(glm::cross(up, fw)); }
+
+// ---- THE ROLLS OFF A TYRE (eighth round, 2026-12-04; vk_engine/smoke_volume.cpp steps them, smoke_fluid.comp pass 4
+// `rolls_force` lays them into the finest grid's air: keep `roll_velocity` in step). The seventh round wound the air
+// into a roll at a FIXED place behind each patch: smoke passed through that spot in a fraction of a second and the turn
+// it was given there was gone before it left the car's tail - a roll that could not be followed from picture to picture.
+// Now each PUFF of a wheel SHEDS a roll: a vortex tube along the axle's line, born at the tread with the tread's sense
+// of turning, that travels - the jet's push (fading), the ground under it (a roll near the road rolls along it, carried
+// by its mirror image) and the other rolls round it (they orbit and merge) -, while its core GROWS (eddy viscosity) and
+// it loses circulation at a share of the smoke's dilution rate. Its core turns at gamma / (2 pi core^2): fast at the
+// tyre, slower and slower as it grows wide and faint. The finest grid's air is pulled towards the rolls' own flow where
+// they lie, so the smoke turns WITH a roll the whole way instead of only where it was made.
+constexpr int kMaxRolls = 24;
+struct Roll {
+    glm::vec3 pos{0.0f};            // a point on the roll's axis line (world)
+    glm::vec3 axis{1.0f, 0.0f, 0.0f};   // unit: the wheel's axle when it was shed
+    float     gamma = 0.0f;         // circulation (m2/s), signed: + turns right-handed about `axis` (the wheel's sense)
+    float     core = 0.17f;         // core radius (m)
+    float     half_len = 0.2f;      // half its length along the axis (m)
+    glm::vec3 jet{0.0f};            // the jet's push it was shed with (m/s), fading with age
+    float     age = 0.0f;           // s
+    glm::vec3 vel{0.0f};            // its travel now (m/s, world) - what the grid's air is pulled to, with the turn
+};
+struct RollTune {
+    float rim = 1.5f;               // the core's rim speed when shed at full smoke (m/s; also the seventh round's `rollmax`)
+    float share = 0.25f;            // ... at most this share of the tread's speed (`roll`)
+    float core0 = 0.28f;            // core radius when shed (m)
+    float nu = 0.008f;              // eddy viscosity: core^2 grows by 4 nu a second (m2/s)
+    float link = 0.6f;              // circulation lost at this share of the smoke's dilution rate (`slow`, roll_slowing)
+    float jet_share = 0.5f;         // the jet's push: this share of the thrown air's speed ...
+    float jet_max = 3.0f;           // ... at most (m/s)
+    float jet_tau = 0.45f;          // ... fading over (s)
+    float rise = 0.12f;             // warm air: it climbs at this (m/s), fading over 2 s
+    float min_omega = 0.35f;        // dropped once its core turns slower than this (rad/s)
+};
+// The core's angular speed (rad/s, signed about `axis`).
+inline float roll_omega(const Roll& r) { return r.gamma / (6.2831853f * r.core * r.core); }
+// How far along its axis a roll reaches at p (1 within its length, falling off over a core radius beyond).
+inline float roll_axial(const Roll& r, glm::vec3 p) {
+    const float e = std::max(std::abs(glm::dot(p - r.pos, r.axis)) - r.half_len, 0.0f) / r.core;
+    return std::exp(-e * e);
+}
+// The air a roll turns at p (m/s, world; its travel not included): a Lamb-Oseen vortex - the core turns as a solid
+// (at roll_omega), outside it the speed falls as 1/r - times its axial reach.
+inline glm::vec3 roll_turn(const Roll& r, glm::vec3 p) {
+    const glm::vec3 q = p - r.pos;
+    const glm::vec3 rv = q - r.axis * glm::dot(q, r.axis);
+    const float r2 = glm::dot(rv, rv);
+    if (r2 < 1e-10f) return glm::vec3(0.0f);
+    return glm::cross(r.axis, rv) * (r.gamma / 6.2831853f * (1.0f - std::exp(-r2 / (r.core * r.core))) / r2) * roll_axial(r, p);
+}
+// ... with its mirror image under the road (plane n . x = d): what makes a roll near the ground roll along it
+inline glm::vec3 roll_turn_ground(const Roll& r, glm::vec3 p, glm::vec3 n, float d) {
+    Roll im = r;
+    const float h = glm::dot(r.pos, n) - d;
+    im.pos = r.pos - n * (2.0f * h);
+    im.gamma = -r.gamma;
+    return roll_turn(r, p) + roll_turn(im, p);
+}
+// THE AIR THE FINEST GRID IS PULLED TO at p by one roll (smoke_fluid.comp rolls_force: keep in step): the roll's travel
+// plus its turn; `w` how strongly (its axial reach times a fall-off over two core radii, and nothing once it has slowed
+// to almost nothing - the grid's own air takes over then).
+inline glm::vec3 roll_velocity(const Roll& r, glm::vec3 p, float& w) {
+    const glm::vec3 q = p - r.pos;
+    const glm::vec3 rv = q - r.axis * glm::dot(q, r.axis);
+    const float r2 = glm::dot(rv, rv);
+    const float om = std::abs(roll_omega(r));
+    const float s = glm::clamp((om - 0.4f) / 1.6f, 0.0f, 1.0f);
+    w = roll_axial(r, p) * std::exp(-r2 / (4.0f * r.core * r.core)) * s * s * (3.0f - 2.0f * s);
+    return r.vel + roll_turn(r, p);
+}
+
+// A WHEEL'S PUFFS (eighth round: on the CPU, so a roll is shed exactly when a puff starts; smoke_fluid.comp reads the
+// value per source): the rubber grips and lets go, the throw and the smoke come in bursts - a sharp rise and a fall
+// over `tau` - at about `hz` a second, each wheel at its own uneven pace. 1 on average over a puff.
+struct PuffClock {
+    float t = 1.0e3f;               // since this puff began (s)
+    float len = 0.3f;               // this puff's length (s)
+    uint32_t n = 0;                 // puffs so far
+};
+inline float puff_hash(uint32_t a, uint32_t b) {
+    uint32_t h = a * 0x8da6b343u ^ b * 0xd8163841u;
+    h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
+    return float(h & 0xffffu) / 65535.0f;
+}
+// how much a puff gives at `t` into it of `len` (mean 1 over the puff; `amount` 0 steady .. 1; `low` what is left between
+// bursts - the throw keeps a quarter, the SMOKE next to nothing: each puff's smoke a slug of its own, wound into its own roll)
+inline float puff_value(float t, float len, float amount, float tau = 0.09f, float low = 0.25f) {
+    const float m = (tau / std::max(len, 1e-3f)) * (1.0f - std::exp(-len / tau));
+    const float a = (1.0f - low) / std::max(m, 1e-3f);
+    return 1.0f + amount * (low + a * std::exp(-t / tau) - 1.0f);
+}
+// advances a wheel's clock; true when a new puff begins in this step (shed a roll then)
+inline bool puff_step(PuffClock& c, float dt, float hz, int wheel) {
+    c.t += dt;
+    if (c.t < c.len) return false;
+    ++c.n;
+    c.t = c.t > c.len + 1.0f ? 0.0f : c.t - c.len;
+    c.len = (0.7f + 0.6f * puff_hash(c.n, uint32_t(wheel) * 7u + 3u)) / std::max(hz, 0.1f);
+    return true;
+}
+
+// A new roll at a wheel that smokes (`smoke` its mass, 1 a tyre well alight), behind the patch where the tread
+// leaves the road, its rim touching the tread. `n` the road's up.
+inline Roll shed_roll(const Source& s, glm::vec3 n, const RollTune& k = RollTune{}) {
+    Roll r;
+    glm::vec3 t = s.throw_vel - n * glm::dot(s.throw_vel, n);
+    const float tl = glm::length(t);
+    t = tl > 1e-3f ? t / tl : glm::vec3(0.0f);
+    r.core = k.core0;
+    const float h = r.core + 0.04f;
+    const float back = std::sqrt(std::max(s.radius * s.radius - (s.radius - h) * (s.radius - h), 0.0f));
+    r.pos = s.patch + t * (back + 0.8f * r.core) + n * h;
+    r.axis = s.axle;
+    const float tread = std::abs(s.spin) * s.radius;
+    const float rim = std::min(k.share * tread, k.rim) * std::min(s.smoke, 1.0f);
+    r.gamma = (s.spin >= 0.0f ? 1.0f : -1.0f) * 6.2831853f * rim * r.core;
+    r.half_len = s.half_width + 0.05f;
+    r.jet = t * std::min(k.jet_share * tl, k.jet_max);
+    return r;
+}
+
+// One step of all the rolls: each travels by the jet's fading push, its warmth, the wind at its height (`wind`: the
+// day's wind; wind_share) and what every roll (its own mirror image too) turns at its place; its core grows and it
+// loses circulation at `link` x the dilution rate of a roll's thick smoke. Rolls that have slowed to nothing go.
+inline void rolls_step(std::vector<Roll>& rolls, float dt, glm::vec3 n, float d, glm::vec3 wind, const RollTune& k = RollTune{}, const Dilution& dl = Dilution{}) {
+    if (dt <= 0.0f) return;
+    const float decay = k.link * dilution_rate(4.0f, glm::length(wind), 1.0f, dl);
+    std::vector<glm::vec3> v(rolls.size());
+    for (size_t i = 0; i < rolls.size(); ++i) {
+        const Roll& r = rolls[i];
+        const float h = glm::dot(r.pos, n) - d;
+        glm::vec3 u = r.jet * std::exp(-r.age / k.jet_tau) + n * (k.rise * std::exp(-0.5f * r.age)) + wind * wind_share(h);
+        for (size_t j = 0; j < rolls.size(); ++j) {
+            Roll o = rolls[j];
+            if (j != i) u += roll_turn(o, r.pos);
+            // (the mirror image of every roll, its own too: the road under it)
+            const float ho = glm::dot(o.pos, n) - d;
+            o.pos -= n * (2.0f * ho); o.gamma = -o.gamma;
+            u += roll_turn(o, r.pos);
+        }
+        v[i] = u;
+    }
+    for (size_t i = 0; i < rolls.size(); ++i) {
+        Roll& r = rolls[i];
+        r.vel = v[i];
+        r.pos += v[i] * dt;
+        // (never into the road: a roll that touches it rolls along it)
+        const float h = glm::dot(r.pos, n) - d;
+        if (h < 0.8f * r.core) r.pos += n * (0.8f * r.core - h);
+        r.age += dt;
+        r.core = std::sqrt(r.core * r.core + 4.0f * k.nu * dt);
+        r.half_len += 2.0f * k.nu * dt / r.core;            // (it spreads along its axis as across: d(core)/dt)
+        r.gamma *= std::exp(-decay * dt);
+    }
+    rolls.erase(std::remove_if(rolls.begin(), rolls.end(), [&](const Roll& r) { return std::abs(roll_omega(r)) < k.min_omega; }), rolls.end());
+}
+// a new roll in a full set takes the place of the weakest (the slowest-turning) if it is stronger
+inline void rolls_add(std::vector<Roll>& rolls, const Roll& r) {
+    if (int(rolls.size()) < kMaxRolls) { rolls.push_back(r); return; }
+    auto weakest = std::min_element(rolls.begin(), rolls.end(), [](const Roll& a, const Roll& b) { return std::abs(roll_omega(a)) < std::abs(roll_omega(b)); });
+    if (std::abs(roll_omega(*weakest)) < std::abs(roll_omega(r))) *weakest = r;
+}
 
 }  // namespace vibe::smokevol

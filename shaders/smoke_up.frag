@@ -34,7 +34,9 @@ void main() {
     if (SV.misc.x < 1.5) {
         for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) {
             ivec2 h = clamp(fp + ivec2(i, j), ivec2(0), hs - 1);
-            float wb = (i == 0 ? 4.0 : 1.0) * (j == 0 ? 4.0 : 1.0) * (i == 0 && j == 0 ? 1.0 : 0.25);
+            // (eighth round: the middle 0.4 of the weight - it was 0.76: the march's jitter showed through the upscaler as a fine
+            //  hatch all over the smoke; the detail that matters now is the marbling, wider than a pixel)
+            float wb = (i == 0 ? 2.0 : 1.0) * (j == 0 ? 2.0 : 1.0) * (i == 0 && j == 0 ? 2.0 : 1.0);
             float w = wb * edge_w(texelFetch(u_sv_aux, h, 0).z, dp) + (i == 0 && j == 0 ? 1e-3 : 0.0);
             sum += texelFetch(u_sv_half, h, 0) * w;
             wsum += w;

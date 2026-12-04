@@ -76,9 +76,11 @@ struct In {
     glm::vec4 box_c[kMaxBoxes], box_x[kMaxBoxes], box_z[kMaxBoxes], box_vel[kMaxBoxes];
     glm::vec4 floor_pl, par, par2, par3, par4, wind, sun, floor_org, car, fine_fade, par5;
     glm::vec4 dil, dil2, swirl, lamp_dir[kMaxLamps];
+    glm::vec4 w_puff[kMaxSources];                                                     // x a source's puff now (eighth round: the CPU's clock)
+    glm::vec4 roll_pos_g[kMaxRolls], roll_axis_r[kMaxRolls], roll_vel_l[kMaxRolls];   // the rolls (engine/smoke_volume.h Roll)
     float hgt[kFloorN * kFloorN];
 };
-static_assert(kMaxSources == 16 && kMaxBoxes == 4 && kMaxLamps == 4, "smoke_fluid.comp In's arrays");
+static_assert(kMaxSources == 16 && kMaxBoxes == 4 && kMaxLamps == 4 && kMaxRolls == 24, "smoke_fluid.comp In's arrays");
 static_assert(kFloorN * kFloorN == 1024, "smoke_fluid.comp In.hgt is 256 vec4");
 // shaders/smoke_volume.glsl `MarchU`
 struct MarchU {
@@ -93,12 +95,20 @@ struct Tune {
     float conf2 = 14.0f;        // ... in the outer grid
     float conf3 = 10.0f;        // ... in the field
     Dilution dil;               // how the smoke goes away (smoke_volume.h; seventh round: one rule for all three grids)
-    float roll = 0.25f;         // THE ROLL off a tyre (seventh round): its speed as a share of the tread's
-    float rollr = 0.32f;        // ... its radius (m)
-    float rollmax = 6.0f;       // ... its top speed (m/s)
-    float slow = 0.6f;          // the air's spin slowed by this share of the smoke's dilution rate (smoke_volume.h roll_slowing)
+    float roll = 0.25f;         // THE ROLLS off a tyre (eighth round: shed at each puff, engine/smoke_volume.h Roll): the core's rim speed as a share of the tread's
+    float rollr = 0.28f;        // ... the core's radius when shed (m)
+    float rollmax = 1.5f;       // ... the core's rim speed at most (m/s)
+    float slow = 0.6f;          // the air's spin (and a roll's circulation) slowed by this share of the smoke's dilution rate (smoke_volume.h roll_slowing)
+    float rollnu = 0.008f;      // ... the core grows: core^2 by 4 x this a second (m2/s)
+    float rollf = 10.0f;        // ... how fast the finest grid's air is pulled to the rolls' (1/s)
+    float rolljet = 0.5f;       // ... the jet's push it leaves with: this share of the thrown air's speed
+    float ribbon = 0.7f;        // the smoke off a tread in RIBBONS (eighth round): how far its density goes up and down within a puff (0 even .. 1)
+    float ribbonhz = 5.0f;      // ... ribbons a second
+    float marble = 0.45f;       // the MARBLING: how much greyer a crease of the carried lumps is than a crown (smoke_march.frag; eighth round)
+    float pufflo = 0.05f;       // the SMOKE between a wheel's bursts (eighth round: each puff a slug of its own; the throw keeps a quarter)
+    float pufftau = 0.12f;      // ... a burst's smoke falls off over this (s)
     float swell = 1.5f;         // the room the smoke takes as it comes off a tyre at full smoke (m3/s)
-    float eddy = 5.0f;          // the small eddies stirred into hot thick smoke (m/s2)
+    float eddy = 2.0f;          // the small eddies stirred into hot thick smoke (m/s2; eighth round: was 5 - with the white grain below it scrambled the carried detail cell by cell, so nothing could be seen to turn)
     float gust = 0.35f;         // the gusts: how far the wind at a place departs from its share of the day's wind (smoke_fluid.comp wind_at)
     float edge = 1.0f;          // how far the noise breaks up the thin edge of the smoke (0 not, 1 fully)
     float step3 = 0.8f;         // the march's shortest step in the field (m)
@@ -120,7 +130,7 @@ struct Tune {
     float sky = 0.36f;          // the sky's light on the smoke
     float shell = 0.12f;        // the shell of dragged air round a tyre (m)
     float drag = 0.6f;          // ... its share of the tread's speed
-    float rough = 40.0f;        // the unevenness at the source (m/s2)
+    float rough = 10.0f;        // the unevenness at the source (m/s2; eighth round: was 40 - a random push per cell and step, a noise that tore the carried detail into a hatch)
     float thr = 0.5f;           // the share of the thrown air's speed the smoke leaves with
     // (sixth round: the swirls)
     float puff = 0.8f;          // the puffs: how far a wheel's throw and smoke go up and down in time (0 steady .. 1)
@@ -140,7 +150,7 @@ Tune& tune() {
                                                                  { "lump", &v.lump }, { "soft", &v.soft }, { "wisp", &v.wisp }, { "step", &v.step }, { "shadow", &v.shadow }, { "heat", &v.heat },
                                                                  { "sdist", &v.sdist }, { "sshade", &v.sshade }, { "multi", &v.multi }, { "sky", &v.sky },
                                                                  { "shell", &v.shell }, { "drag", &v.drag }, { "rough", &v.rough }, { "thr", &v.thr },
-                                                                 { "conf2", &v.conf2 }, { "dbase", &v.dil.base }, { "roll", &v.roll }, { "rollr", &v.rollr }, { "rollmax", &v.rollmax }, { "slow", &v.slow }, { "dwind", &v.dil.wind }, { "dturb", &v.dil.turb }, { "dspread", &v.dil.spread }, { "dhalf", &v.dil.half }, { "dfade", &v.dil.fade }, { "dfaint", &v.dil.faint }, { "dfloor", &v.dil.floor }, { "lift", &v.lift }, { "cool", &v.cool }, { "step2", &v.step2 },
+                                                                 { "conf2", &v.conf2 }, { "dbase", &v.dil.base }, { "roll", &v.roll }, { "rollr", &v.rollr }, { "rollmax", &v.rollmax }, { "slow", &v.slow }, { "rollnu", &v.rollnu }, { "rollf", &v.rollf }, { "rolljet", &v.rolljet }, { "ribbon", &v.ribbon }, { "ribbonhz", &v.ribbonhz }, { "pufflo", &v.pufflo }, { "marble", &v.marble }, { "pufftau", &v.pufftau }, { "dwind", &v.dil.wind }, { "dturb", &v.dil.turb }, { "dspread", &v.dil.spread }, { "dhalf", &v.dil.half }, { "dfade", &v.dil.fade }, { "dfaint", &v.dil.faint }, { "dfloor", &v.dil.floor }, { "lift", &v.lift }, { "cool", &v.cool }, { "step2", &v.step2 },
                                                                  { "conf3", &v.conf3 }, { "swell", &v.swell }, { "eddy", &v.eddy }, { "gust", &v.gust }, { "step3", &v.step3 }, { "edge", &v.edge },
                                                                  { "puff", &v.puff }, { "puffhz", &v.puffhz }, { "reach", &v.reach }, { "kturb", &v.kturb }, { "ero", &v.ero }, { "powder", &v.powder }, { "crease", &v.crease }, { "calm", &v.calm } };
             std::string s = e;
@@ -194,6 +204,10 @@ struct SmokeVol {
     double wind_int[3] = { 0.0, 0.0, 0.0 };
     float clock = 0.0f;
     float log_t = 0.0f; int log_frames = 0;
+    // THE ROLLS off the tyres and each source's puffs (eighth round; engine/smoke_volume.h Roll, PuffClock)
+    std::vector<Roll> rolls;
+    PuffClock puffs[kMaxSources];
+    int log_shed = 0;
 } g_sv;
 
 int env_int(const char* k, int def) { const char* v = std::getenv(k); return v && *v ? std::atoi(v) : def; }
@@ -602,7 +616,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
     if (G.idle > rest_after || !in.on) {
         if (G.live) {
             // (what is left in the pictures is not the next smoke's: read as empty when a grid is next used - the shift is a jump)
-            G.live = false; G.acc = 0.0f;
+            G.live = false; G.acc = 0.0f; G.rolls.clear();
             for (int g = 0; g < kLevels; ++g) { G.lives[g] = false; G.owed[g] = 0.0f; }
         }
         outer_corner() = glm::vec4(0.0f);
@@ -620,9 +634,18 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         G.live = true; G.volume = volume;
         G.clock = std::fmod(G.clock + dts * float(steps), 1000.0f);
 
+        // THE PUFFS AND THE ROLLS (eighth round): each source's puff clock runs by the simulated time; a wheel of the car the
+        // finest grid serves sheds a roll as each of its puffs begins; the rolls travel, grow and slow (engine/smoke_volume.h)
+        const float sim_dt = dts * float(steps);
+        RollTune rk;
+        rk.rim = T.rollmax; rk.share = T.roll; rk.core0 = T.rollr; rk.nu = T.rollnu; rk.link = T.slow; rk.jet_share = T.rolljet;
+        rolls_step(G.rolls, sim_dt, in.floor_n, in.floor_d, wind, rk, T.dil);
         In u{};
         for (size_t i = 0; i < n; ++i) {
             const Source& s = in.src[i];
+            const bool shed = puff_step(G.puffs[i], sim_dt, T.puffhz, int(i));
+            u.w_puff[i] = glm::vec4(puff_value(G.puffs[i].t, G.puffs[i].len, T.puff), G.puffs[i].t, puff_value(G.puffs[i].t, G.puffs[i].len, 1.0f, T.pufftau, T.pufflo), 0.0f);
+            if (shed && volume && int(i) < nw && s.smoke > 0.05f && T.roll > 0.0f) { rolls_add(G.rolls, shed_roll(s, in.floor_n, rk)); ++G.log_shed; }
             u.w_centre_r[i] = glm::vec4(s.centre, s.radius);
             u.w_axle_hw[i] = glm::vec4(s.axle, s.half_width);
             u.w_vel_spin[i] = glm::vec4(s.car_vel, s.spin);
@@ -638,7 +661,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         const size_t nb = std::min(in.boxes.size(), size_t(kMaxBoxes));
         for (size_t i = 0; i < nb; ++i) {
             const Box& b = in.boxes[i];
-            u.box_c[i] = glm::vec4(b.c, 1.0f);
+            u.box_c[i] = glm::vec4(b.c, b.inner > 0.0f ? b.inner : b.half.x);
             u.box_x[i] = glm::vec4(b.x, b.half.x);
             u.box_z[i] = glm::vec4(b.z, b.half.z);
             u.box_vel[i] = glm::vec4(b.vel, b.half.y);
@@ -650,7 +673,14 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         u.par5 = glm::vec4(T.puff, T.puffhz, T.reach, T.kturb);
         u.dil = glm::vec4(T.dil.base, T.dil.wind, T.dil.turb, T.dil.spread);
         u.dil2 = glm::vec4(T.dil.half, T.dil.fade, T.dil.faint, T.dil.floor);
-        u.swirl = glm::vec4(T.roll, T.rollr, T.slow, T.rollmax);
+        u.swirl = glm::vec4(float(G.rolls.size()), T.rollf, T.slow, 0.0f);
+        for (size_t i = 0; i < G.rolls.size(); ++i) {
+            const Roll& r = G.rolls[i];
+            u.roll_pos_g[i] = glm::vec4(r.pos, r.gamma);
+            u.roll_axis_r[i] = glm::vec4(r.axis, r.core);
+            u.roll_vel_l[i] = glm::vec4(r.vel, r.half_len);
+        }
+        u.par5.x = T.ribbon; u.par5.y = T.ribbonhz;      // (the puffs' own amount and pace are the CPU's now: w_puff)
         u.wind = glm::vec4(wind, volume ? 1.0f : 0.0f);
         {   // (towards the sun, as descriptors.cpp makes it; under the horizon the light volume looks up at the sky)
             const float pitch = glm::radians(rt_.sun_pitch_deg), yaw = glm::radians(rt_.sun_yaw_deg);
@@ -822,9 +852,10 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         m.fade = glm::vec4(kFadeSide, kFadeTop, kOuterFadeSide, kOuterFadeTop);
         m.org2 = glm::vec4(org2, kCellOuter);
         m.ext2 = glm::vec4(extent_outer(), T.step2);
-        m.misc = glm::vec4(float(G.div), Q.march, T.edge, T.calm);
+        m.misc = glm::vec4(float(G.div), Q.march, T.marble, T.calm);
         m.seed = glm::vec4(G.clock, seed_period(0), seed_period(1), seed_period(2));
-        m.look3 = glm::vec4(T.ero, T.powder, T.crease, 0.0f);
+        static const bool stripes = std::getenv("VIBE_SMOKE_STRIPES") != nullptr;     // VIBE_SMOKE_STRIPES=1: the smoke coloured red and blue in bands by where its air was (they turn as the air turns: a test of the rolls and of the carried detail)
+        m.look3 = glm::vec4(T.ero, T.powder, T.crease, stripes ? 1.0f : 0.0f);
         m.org3 = glm::vec4(org3, kCellField);
         m.ext3 = glm::vec4(extent_field(), T.step3);
         m.fade3 = glm::vec4(kFieldFadeSide, kFieldFadeTop, 0.0f, 0.0f);
@@ -869,6 +900,15 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         for (int g = 0; g < kLevels; ++g) G.log_stepped[g] = 0;
         G.log_frames = 0;
         G.log_t = 0.0f;
+        if (G.rolls.empty()) G.log_shed = 0; else {
+            // (the rolls: how many, how many were shed in the second, the youngest's and the oldest's core turn and size)
+            const Roll* y = &G.rolls.front(); const Roll* o = &G.rolls.front();
+            for (const Roll& r : G.rolls) { if (r.age < y->age) y = &r; if (r.age > o->age) o = &r; }
+            log::infof("[smoke] rolls: %zu alive, %d shed in the last second; youngest %.2f s: %.1f rad/s, core %.2f m at (%.2f %.2f %.2f); oldest %.2f s: %.1f rad/s, core %.2f m at (%.2f %.2f %.2f)",
+                       G.rolls.size(), G.log_shed, double(y->age), double(roll_omega(*y)), double(y->core), double(y->pos.x), double(y->pos.y), double(y->pos.z),
+                       double(o->age), double(roll_omega(*o)), double(o->core), double(o->pos.x), double(o->pos.y), double(o->pos.z));
+            G.log_shed = 0;
+        }
     }
     return glm::vec4(org, G.lives[0] ? 1.0f : 0.0f);
 }

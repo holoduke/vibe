@@ -17,7 +17,7 @@ void main() {
     ivec2 hs = textureSize(u_sv_aux, 0);
     vec2 uv = gl_FragCoord.xy * scene.viewport.zw;
     vec4 aux = textureLod(u_sv_aux, uv, 0.0);       // (a nearest-texel sampler)
-    if (aux.x < 0.5) discard;
+    if (aux.x < 0.85) discard;      // (eighth round: was 0.5 - over the car the coverage of thin smoke went above and below a half from pixel to pixel, and the upscaler took the history half from the smoke, half from the body: a fine hatch on the body through the cloud. Smoke you can see through keeps the surface's motion)
     // (the half-size texel was marched against ONE of the depths under it: a pixel of another surface - the car's
     //  edge, a roll bar - keeps its own motion, or the upscaler shows the half-size texels as blocks round the car)
     float raw = texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r;

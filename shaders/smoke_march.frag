@@ -26,6 +26,7 @@ layout(location = 1) out vec4 outAux;
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
 vec3 g_ext, g_ext2, g_ext3;
+vec3 g_tint = vec3(1.0);      // the shade of the smoke at the last density looked up: its MARBLING (eighth round), or VIBE_SMOKE_STRIPES' bands
 vec3 g_L;
 
 // Where a world place lies in the three grids (0..1 each) and each finer grid's share there.
@@ -65,6 +66,7 @@ vec4 sv_bands(float s0, float s1, float s2, float grain) {
 // the field; w1 is the finest grid's share there against the cloud's, w2 the cloud's against the field's, w3 the
 // field's against nothing. `grain`: see sv_bands. `smooth_d`: the density as the grids hold it, before the detail.
 float sv_density(vec3 p, float grain, out At A, out float smooth_d) {
+    g_tint = vec3(1.0);
     smooth_d = 0.0;
     A.q3 = (p - SV.org3.xyz) / g_ext3;
     A.q2 = (p - SV.org2.xyz) / g_ext2;
@@ -106,6 +108,16 @@ float sv_density(vec3 p, float grain, out At A, out float smooth_d) {
         if (k == kwarp) wv = n;
     }
     b = clamp(0.5 + 0.95 * b * inversesqrt(max(w2s, 1e-4)), 0.0, 1.0);
+    // THE MARBLING (eighth round, 2026-12-04). Smoke as opaque as a tyre's shows nothing of what goes on inside it: a roll of
+    // one even smoke turns invisibly, and thick and thin sheets wound into it are all opaque alike (tested: density cut to nothing
+    // in bands 0.16 m apart did not show at all). What the eye follows on real smoke is its SURFACE: sheets of smoke made at
+    // different moments, of different thickness and soot, wound round each other - greyer and whiter streaks that turn with the
+    // roll. So the carried lumps (they turn with the air: smoke_fluid.comp pass 1) also shade the smoke where it is seen, a crease
+    // greyer than a crown, the more the fresher (more turbulent) the smoke; calm old haze is left even.
+    g_tint = vec3(1.0 - SV.misc.z * smoothstep(0.62, 0.12, b) * (0.35 + 0.65 * clamp(turb, 0.0, 1.0)));
+    // (VIBE_SMOKE_STRIPES: level stripes 0.16 m apart where the air WAS at the pattern's start - they turn as the air does)
+    //  coloured: red and blue bands 0.3 m apart - colour is seen at the smoke's surface however opaque it is behind)
+    if (SV.look3.w > 0.5) { float sa = step(0.5, fract(ca.y / 0.3)), sb = step(0.5, fract(cb.y / 0.3)); g_tint = mix(vec3(1.0, 0.25, 0.2), vec3(0.2, 0.35, 1.0), sd.x * sa + sd.y * sb); }
     // THE COARSER GRIDS' SMOKE IS MOVED by the same carried noise (their widest lumps) before it is looked up, by a
     // good half of a cell: a grid of 0.4 m or 1.6 m cells read between its cells has flat faces and straight edges,
     // which the eating below then cut out as facets - a cloud of broken glass. Moved about, the faces bulge.
@@ -262,6 +274,7 @@ void main() {
         float sm0;
         float grain = max(t * g_pix, 0.5 * (closely ? fine : coarse));
         float d = sv_density(p, grain, A, sm0);
+        vec3 tint0 = g_tint;
         // (soft where it meets what is solid: the last few centimetres before the road, the car, a wall thin out.
         //  Seventh round: was 0.18 m - the dense smoke that hugs a car's tail was taken away for a hand's width, more
         //  at a grazing view, and the body showed through it in patches)
@@ -271,6 +284,11 @@ void main() {
         float st;
         if (thin) {
             if (fine_n > 0) { --fine_n; st = fine; } else { st = coarse; was_thin = true; }
+            // (eighth round: THE LAST STRETCH BEFORE A SURFACE in short steps. A long step whose end lay beyond the car's
+            //  flank or the road ended the march before the smoke that hugs them was ever looked at - the taking back of a
+            //  long step that lands in smoke never came, the loop had already run out. By the jitter, pixel by pixel: the
+            //  body showed through the cloud in patches with a fine hatch.)
+            if (t + st > t1 && st > fine) { st = fine; was_thin = false; }
             if (d * kx * st < 0.002) { last = st; t += st; ++since; continue; }
         } else {
             if (was_thin && fine_n == 0 && last > fine * 1.5) {
@@ -323,7 +341,7 @@ void main() {
         S += lamps * (0.30 + 0.45 * pow(max(dot(rd, normalize(SV.lamp_dir.xyz - p)), 0.0), 3.0));
         S += 0.010;
         float a = 1.0 - exp(-d * kx * st);
-        col += T * a * S * alb;
+        col += T * a * S * alb * tint0;
         mean_t += T * a * t; wsum += T * a;
         T *= 1.0 - a;
         if (T < 0.015) { T = 0.0; break; }

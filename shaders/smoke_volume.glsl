@@ -26,7 +26,7 @@ layout(std140, set = 1, binding = 5) uniform MarchU {
     vec4 fade;          // x the side fade (m), y the top fade (m): from the inner grid to the outer; zw the outer grid's (to nothing: the particles)
     vec4 org2;          // xyz the OUTER grid's corner (world), w its cell (m)
     vec4 ext2;          // xyz its size (m), w the march's shortest step in it (m)
-    vec4 misc;          // x render pixels a pixel of the marched picture, each way (1 or 2), y the march's steps times this (the quality), z -, w the detail left in smoke whose air has come to rest (0..1)
+    vec4 misc;          // x render pixels a pixel of the marched picture, each way (1 or 2), y the march's steps times this (the quality), z the marbling (a crease's grey), w the detail left in smoke whose air has come to rest (0..1)
     vec4 org3;          // xyz the FIELD's corner (the third, widest grid; engine/smoke_volume.h), w its cell (m)
     vec4 ext3;          // xyz its size (m), w the march's shortest step in it (m)
     vec4 fade3;         // x, y the field's fade to nothing at its sides and top (m)

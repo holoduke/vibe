@@ -323,7 +323,10 @@ void VulkanEngine::car_smoke_tick(float dt) {
             float track = 0.75f;
             for (int w = 0; w < 4; ++w) track = std::max(track, std::abs(c->wheel_pos[w].x));
             sn.box.c = p0 + up * 0.80f; sn.box.x = glm::normalize(glm::vec3(B[0])); sn.box.z = fwd;
-            sn.box.half = glm::vec3(std::max(track - 0.5f * c->wheel_width - 0.12f, 0.4f), 0.45f, sn.half_len);
+            // (eighth round: as wide as the body from the arches up - smoke inside the panels was hidden and the body showed
+            //  through the cloud in patches -, between the wheels in its lowest part: engine/smoke_volume.h Box)
+            sn.box.inner = std::max(track - 0.5f * c->wheel_width - 0.12f, 0.4f);
+            sn.box.half = glm::vec3(std::max(track + 0.5f * c->wheel_width + 0.03f, sn.box.inner), 0.45f, sn.half_len);
             sn.box.vel = vel;
             g_seen.push_back(sn);
         }
