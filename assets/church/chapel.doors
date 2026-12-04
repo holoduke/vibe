@@ -1,0 +1,2 @@
+# the chapel's door (tools/church/make_church.py); the format: src/engine/vk_engine/doors.cpp
+door chapel s 8 -4.050 -0.655 0.470 90.00 1.310 2.500 -100.000 1.60 0.0 wood 0

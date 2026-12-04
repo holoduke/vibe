@@ -338,6 +338,58 @@ def d_garage(name='garage', w=2.8, h=2.2):
     box(gf, (-0.03, -0.03, 0.0), (0.0, 0.03, h)); box(gf, (w, -0.03, 0.0), (w + 0.03, 0.03, h))
 
 
+def d_ward(name='ward', w=0.95, h=2.1):
+    """One leaf of a hospital's double doors: flush laminate, a tall vision panel, a push plate and a pull, a
+    steel kick plate and a bumper rail for the trolleys."""
+    SIZES[name] = (w, h, T)
+    frame(name, w, h, depth=0.16, fw=0.06, stop=False)
+    flush_leaf(name, w, h, vision=(w - 0.36, w - 0.14, 1.0, 1.75))
+    hinges(name, h, 3, 'steel')
+    for s in (1.0, -1.0):
+        y0, y1 = sorted((s * T / 2, s * (T / 2 + 0.003)))
+        rbox(grp(name, 'leaf', 'steel'), (w - 0.52, y0, 0.98), (w - 0.40, y1, 1.34), 0.004, 1)        # (the push plate)
+        y0, y1 = sorted((s * T / 2, s * (T / 2 + 0.018)))
+        box(grp(name, 'leaf', 'rubber'), (0.02, y0, 0.80), (w - 0.02, y1, 0.90))                       # (the bumper rail)
+    pull(name, w, 1.0, 1.32, 'steel', x=w - 0.08)
+
+
+def d_hangar(name='hangar', w=13.333, h=10.8, t=0.30):
+    """A hangar's sliding leaf: a steel frame clad in ribbed sheet, a band of windows, wheels on a floor rail,
+    a hazard stripe at its foot."""
+    SIZES[name] = (w, h, t)
+    g = grp(name, 'leaf', 'paint')
+    box(g, (0.0, -t / 2 + 0.04, 0.28), (w, t / 2 - 0.04, h))
+    n = 20
+    for i in range(n):                                       # (the sheet's ribs on both faces)
+        x = (i + 0.5) * w / n
+        for s in (1.0, -1.0):
+            y0, y1 = sorted((s * (t / 2 - 0.04), s * (t / 2 - 0.005)))
+            box(g, (x - 0.06, y0, 0.30), (x + 0.06, y1, h - 0.30))
+    gs = grp(name, 'leaf', 'steel')
+    for (a, b) in (((0.0, 0.10), (w, 0.30)), ((0.0, h - 0.30), (w, h)), ((0.0, 0.30), (0.20, h - 0.30)), ((w - 0.20, 0.30), (w, h - 0.30))):
+        box(gs, (a[0], -t / 2, a[1]), (b[0], t / 2, b[1]))
+    for k in range(1, 4):                                    # (rails across)
+        box(gs, (0.20, -t / 2, k * h / 4 - 0.08), (w - 0.20, t / 2, k * h / 4 + 0.08))
+    for i in range(6):                                       # (a band of windows at eye height and above)
+        x0 = 0.9 + i * (w - 1.8) / 6 + 0.35
+        x1 = x0 + (w - 1.8) / 6 - 0.7
+        for s in (1.0, -1.0):
+            y0, y1 = sorted((s * (t / 2 - 0.004), s * (t / 2 + 0.012)))
+            box(grp(name, 'leaf', 'black'), (x0 - 0.05, y0, 3.05), (x1 + 0.05, y1, 4.25))
+            y0, y1 = sorted((s * (t / 2 + 0.012), s * (t / 2 + 0.016)))
+            box(grp(name, 'leaf', 'glass'), (x0, y0, 3.10), (x1, y1, 4.20))
+    for s in (1.0, -1.0):                                    # (the hazard stripe: black blocks on the painted foot)
+        y0, y1 = sorted((s * t / 2, s * (t / 2 + 0.004)))
+        for i in range(0, 26, 2):
+            box(grp(name, 'leaf', 'black'), (i * w / 26, y0, 0.30), ((i + 1) * w / 26, y1, 0.75))
+        # a grab handle at each end
+        for x in (0.45, w - 0.45):
+            cyl(grp(name, 'leaf', 'chrome'), (x, s * (t / 2 + 0.07), 1.0), (x, s * (t / 2 + 0.07), 1.5), 0.02, 8)
+            for z in (1.05, 1.45): cyl(grp(name, 'leaf', 'chrome'), (x, s * t / 2, z), (x, s * (t / 2 + 0.07), z), 0.012, 6)
+    for x in (1.2, w / 2, w - 1.2):                          # (the wheels)
+        cyl(grp(name, 'leaf', 'iron'), (x, -0.07, 0.11), (x, 0.07, 0.11), 0.11, 12)
+
+
 d_steel('steel', what='staff', bg='sign_w')
 d_steel('plant', what='bolt', bg='sign_y' if False else 'sign_b')
 d_office()
@@ -349,6 +401,12 @@ d_chapel()
 d_glass_swing()
 d_glass_slide()
 d_garage()
+d_ward()
+d_hangar()
+d_glass_slide('slide_tall', 1.4, 2.7)
+d_glass_swing('lobby', 1.3, 2.93)
+d_office('cabin', 0.96, 2.02)
+d_plank('keep', 1.4, 2.6)
 
 # THE OTHER HAND: a leaf that swings the other way has its knuckles and its closer on the other face - each design
 # once more, mirrored through its middle plane ("<design>~": doors.cpp takes it for a leaf whose yaw grows as it opens).

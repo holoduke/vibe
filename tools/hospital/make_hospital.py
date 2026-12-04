@@ -40,9 +40,11 @@ OUT = os.path.join(ROOT, 'assets', 'hospital')
 os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 
+exec(open(os.path.join(ROOT, 'tools', 'doors', 'door_lib.py')).read())       # (put_door, door_room: the doors of the world, 2026-12-04)
 G = {}          # material -> [(p, n, uv)] three per triangle
 COL = []        # (lo, hi) boxes the player collides with
 LIGHTS = []     # points
+LIGHTS_IN = []  # lamps of rooms one can walk into: on by day too (`lightin`, 2026-12-04)
 SHELTERS = []   # (x0, y0, x1, y1, top)
 NOGRASS = []    # (x0, y0, x1, y1)
 PADS = []       # (x0, y0, x1, y1, h at x0, h at x1)
@@ -121,7 +123,11 @@ def facade(p0, p1, nb, floors, skip=lambda i, f: False, blades=False, ground=Non
             if g0 == 'door' or g0 == 'glass':
                 # a shop front: glass from 10 cm to 3.4 m between frames, a band over it
                 a1, b1 = a + tu * M, b - tu * M
-                quad2('g_glass', a1 + up * 0.10 - n * 0.06, b1 + up * 0.10 - n * 0.06, b1 + up * 3.4 - n * 0.06, a1 + up * 3.4 - n * 0.06)
+                if g0 == 'door':        # (the doorway: the leaves are the door kit's - auto_entry() below; glass over the track)
+                    if ground(i - 1) == 'door': a1 = a
+                    if ground(i + 1) == 'door': b1 = b
+                    quad2('g_glass', a1 + up * 2.84 - n * 0.06, b1 + up * 2.84 - n * 0.06, b1 + up * 3.4 - n * 0.06, a1 + up * 3.4 - n * 0.06)
+                else: quad2('g_glass', a1 + up * 0.10 - n * 0.06, b1 + up * 0.10 - n * 0.06, b1 + up * 3.4 - n * 0.06, a1 + up * 3.4 - n * 0.06)
                 quad('g_t_frame', a1 + up * 3.4, b1 + up * 3.4, b1 + up * 3.55, a1 + up * 3.55)
                 quad('g_white', a + up * 3.55, b + up * 3.55, b + up * z1, a + up * z1)
                 quad('g_t_frame', a1 + up * 3.4 - n * 0.06, b1 + up * 3.4 - n * 0.06, b1 + up * 3.4, a1 + up * 3.4)
@@ -129,7 +135,7 @@ def facade(p0, p1, nb, floors, skip=lambda i, f: False, blades=False, ground=Non
                     quad('g_t_frame', a1, b1, b1 + up * 0.10, a1 + up * 0.10)
                     m = (a + b) * 0.5
                     box('g_t_frame', tuple(m - tu * 0.03 - n * 0.08), tuple(m + tu * 0.03 + up * 3.4))
-                box('g_t_frame', tuple(a - tu * M - n * 0.10), tuple(a + tu * M + n * 0.14 + up * z1))
+                if not (g0 == 'door' and ground(i - 1) == 'door'): box('g_t_frame', tuple(a - tu * M - n * 0.10), tuple(a + tu * M + n * 0.14 + up * z1))
                 continue
             # the spandrel and the band over the window, in the face
             quad('g_white', a + up * z0, b + up * z0, b + up * zs, a + up * zs)
@@ -206,6 +212,57 @@ def roof_deck(x0, y0, x1, y1, z):
     box('g_roof', (x0, y0, z - 0.3), (x1, y1, z))
 
 
+# ------------------------------------------------------------------ doors (2026-12-04)
+INF = 0.22                                    # a floor indoors (2 cm over the walk before the door)
+ROOM_H = 3.5
+
+
+def auto_entry(c, tu, n, z):
+    """An automatic entrance in two door bays of a facade(): c the middle of the doorway on the face's line,
+    tu along the face, n outward. Fixed glass at both sides, the track at 2.7 m, two sliding leaves of the door
+    kit (`slide_tall`) that part in the middle."""
+    c, tu, n = Vector((c[0], c[1], 0.0)), Vector((tu[0], tu[1], 0.0)), Vector((n[0], n[1], 0.0))
+    up = Vector((0, 0, 1)); g = c - n * 0.06; half = BAY - 0.09
+    def cbox(p, q): collide((min(p.x, q.x), min(p.y, q.y), min(p.z, q.z)), (max(p.x, q.x), max(p.y, q.y), max(p.z, q.z)))
+    for (a, b) in ((-half, -1.4), (1.4, half)):
+        quad2('g_glass', g + tu * a + up * z, g + tu * b + up * z, g + tu * b + up * 2.7, g + tu * a + up * 2.7)
+        box('g_t_frame', tuple(g + tu * a - n * 0.05 + up * (z - 0.04)), tuple(g + tu * b + n * 0.05 + up * (z + 0.06)))
+        cbox(g + tu * a - n * 0.12, g + tu * b + n * 0.12 + up * 3.6)
+    for s in (-1.4, 1.4): box('g_t_frame', tuple(g + tu * (s - 0.04) - n * 0.05 + up * z), tuple(g + tu * (s + 0.04) + n * 0.05 + up * 2.7))
+    box('g_t_frame', tuple(g - tu * half - n * 0.18 + up * 2.7), tuple(g + tu * half + n * 0.06 + up * 2.84))
+    cbox(g - tu * half - n * 0.12 + up * 2.7, g + tu * half + n * 0.12 + up * 3.6)
+    box('g_black', tuple(c - tu * 1.5 + n * 0.1 + up * WALK), tuple(c + tu * 1.5 + n * 1.3 + up * (WALK + 0.012)))      # (a mat before it)
+    m = g - n * 0.12
+    put_pair('slide_tall', 'l', AUTO | NPC, (m.x, m.y, z), math.degrees(math.atan2(tu.y, tu.x)), 1.4, 2.68, 1.36, 0.9, 0, 'white')
+
+
+def solid_but(lo, hi, hole_lo, hole_hi, g=None):
+    """The box lo..hi as colliders (and, with g, as drawn boxes) with the box hole_lo..hole_hi left out
+    (a room inside a block that was one solid)."""
+    (x0, y0, z0), (x1, y1, z1) = lo, hi
+    (a0, b0, c0), (a1, b1, c1) = hole_lo, hole_hi
+    a0, b0, c0, a1, b1, c1 = max(a0, x0), max(b0, y0), max(c0, z0), min(a1, x1), min(b1, y1), min(c1, z1)
+    parts = [((x0, y0, z0), (a0, y1, z1)), ((a1, y0, z0), (x1, y1, z1)), ((a0, y0, z0), (a1, b0, z1)), ((a0, b1, z0), (a1, y1, z1)),
+             ((a0, b0, z0), (a1, b1, c0)), ((a0, b0, c1), (a1, b1, z1))]
+    for (p, q) in parts:
+        if q[0] - p[0] < 0.01 or q[1] - p[1] < 0.01 or q[2] - p[2] < 0.01: continue
+        if g: box(g, p, q, col=True)
+        else: collide(p, q)
+
+
+def seats_row(x, y, n, face):
+    """A row of n waiting-room seats on a beam, along X from x, facing face (+1 = +Y)."""
+    box('g_metal', (x, y - 0.04, INF + 0.34), (x + 0.6 * n, y + 0.04, INF + 0.40))
+    for k in (0, n):
+        box('g_metal', (x + 0.6 * k - 0.03 - (0.0 if k == 0 else 0.03), y - 0.22, INF), (x + 0.6 * k + 0.03 - (0.0 if k == 0 else 0.03), y + 0.22, INF + 0.34))
+    for k in range(n):
+        x0 = x + 0.6 * k + 0.04
+        box('g_seat', (x0, y - 0.24, INF + 0.40), (x0 + 0.52, y + 0.24, INF + 0.46))
+        ya, yb = sorted((y - face * 0.24, y - face * 0.30))
+        box('g_seat', (x0, ya, INF + 0.46), (x0 + 0.52, yb, INF + 0.92))
+    collide((x, y - 0.3, 0.0), (x + 0.6 * n, y + 0.3, INF + 0.9))
+
+
 # ------------------------------------------------------------------ the ward block
 def ward():
     # the faces: south (with the entrance), east (the wing against floors 0 and 1), north, west
@@ -216,14 +273,52 @@ def ward():
     facade((WX0, WY1), (WX0, WY0), 15, NFL, fins=True)
     roof_deck(WX0, WY0, WX1, WY1, WTOP)
     parapet(WX0, WY0, WX1, WY1, WTOP)
-    collide((WX0 - 0.2, WY0 - 0.2, 0.0), (WX1 + 0.2, WY1 + 0.2, WTOP + 1.2))
+    # THE LOBBY (2026-12-04: the entrance was glass on a solid block, a revolving drum that did not turn). A room
+    # 16 x 9 m behind the six glazed bays: automatic doors, a mat, the reception, rows of seats, and at the back
+    # the double doors to the wards - locked: staff only.
+    L0, L1, LY1 = WX0 + 8 * BAY + 0.1, WX0 + 14 * BAY - 0.1, WY0 + 9.0
+    solid_but((WX0 - 0.2, WY0 - 0.2, 0.0), (WX1 + 0.2, WY1 + 0.2, WTOP + 1.2), (L0, WY0 - 0.3, -1.0), (L1, LY1, ROOM_H + 0.1))
+    cxe = WX0 + 11 * BAY
+    for (a, b) in ((L0 - 0.1, cxe - BAY), (cxe + BAY, L1 + 0.1)): collide((a, WY0 - 0.2, 0.0), (b, WY0 + 0.1, ROOM_H + 0.1))       # (the glazed bays beside the doors)
+    auto_entry((cxe, WY0), (1, 0), (0, -1), INF)
+    box('g_t_marble', (L0, WY0 - 0.06, DEEP), (L1, LY1, INF)); PADS.append((L0, WY0 - 0.06, L1, LY1, INF, INF))
+    box('g_white', (L0, WY0 + 0.02, ROOM_H), (L1, LY1, ROOM_H + 0.1))
+    box('g_wall', (L0 - 0.1, WY0 + 0.1, INF), (L0, LY1, ROOM_H)); box('g_wall', (L1, WY0 + 0.1, INF), (L1 + 0.1, LY1, ROOM_H))
+    wx = cxe + 4.0                                       # the ward doors' middle, in the back wall
+    box('g_wall', (L0 - 0.1, LY1, INF), (wx - 0.98, LY1 + 0.1, ROOM_H)); box('g_wall', (wx + 0.98, LY1, INF), (L1 + 0.1, LY1 + 0.1, ROOM_H))
+    box('g_wall', (wx - 0.98, LY1, INF + 2.14), (wx + 0.98, LY1 + 0.1, ROOM_H))
+    box('g_t_frame', (wx - 1.04, LY1 - 0.03, INF), (wx - 0.96, LY1 + 0.02, INF + 2.18)); box('g_t_frame', (wx + 0.96, LY1 - 0.03, INF), (wx + 1.04, LY1 + 0.02, INF + 2.18))
+    box('g_t_frame', (wx - 1.04, LY1 - 0.03, INF + 2.12), (wx + 1.04, LY1 + 0.02, INF + 2.20))
+    box('g_black', (wx - 0.96, LY1 + 0.06, INF), (wx + 0.96, LY1 + 0.1, INF + 2.14))                 # (what shows behind the leaves' glass: the dark of a corridor)
+    put_pair('ward', 's', LOCKED, (wx, LY1 - 0.01, INF), 0.0, 0.95, 2.1, 95.0, 1.0, 0, 'white')
+    text('g_t_frame', 'WARDS', 0.20, (wx, LY1 - 0.02, INF + 2.45), 'S', depth=0.02)
+    text('g_red', 'STAFF ONLY', 0.11, (wx, LY1 - 0.02, INF + 2.28), 'S', depth=0.015)
+    # the reception: a long white desk with a stone top before a lit wall, its name over it
+    rx = cxe - 3.6
+    box('g_white', (rx - 2.6, LY1 - 2.6, INF), (rx + 2.6, LY1 - 2.0, INF + 1.05), col=True)
+    box('g_t_stone', (rx - 2.7, LY1 - 2.7, INF + 1.05), (rx + 2.7, LY1 - 1.9, INF + 1.10))
+    box('g_light', (rx - 2.5, LY1 - 2.62, INF + 0.02), (rx + 2.5, LY1 - 2.60, INF + 0.10))
+    box('g_light', (rx - 2.4, LY1 - 0.04, INF + 1.5), (rx + 2.4, LY1, INF + 2.6))
+    text('g_t_frame', 'RECEPTION', 0.26, (rx, LY1 - 0.06, INF + 2.85), 'S', depth=0.02)
+    for k in range(2):
+        box('g_black', (rx - 1.5 + 2.4 * k, LY1 - 2.35, INF + 1.10), (rx - 0.9 + 2.4 * k, LY1 - 2.30, INF + 1.48))      # (screens on the desk)
+    # the seats: three rows west, a row east; planters; lights in the ceiling
+    for k in range(3): seats_row(L0 + 1.0, WY0 + 2.2 + 1.5 * k, 6, 1.0)
+    seats_row(L1 - 4.6, WY0 + 2.2, 6, 1.0)
+    for (px, py) in ((L0 + 0.6, WY0 + 0.9), (L1 - 0.6, WY0 + 0.9), (L1 - 0.6, LY1 - 0.7)):
+        box('g_t_stone', (px - 0.35, py - 0.35, INF), (px + 0.35, py + 0.35, INF + 0.7), col=True)
+    for kx in range(3):
+        for ky in range(2):
+            lx, ly = L0 + (L1 - L0) * (kx + 0.5) / 3.0, WY0 + 2.2 + 4.4 * ky
+            box('g_light', (lx - 0.6, ly - 0.3, ROOM_H - 0.03), (lx + 0.6, ly + 0.3, ROOM_H))
+        LIGHTS_IN.append((L0 + (L1 - L0) * (kx + 0.5) / 3.0, WY0 + 4.5, ROOM_H - 0.6))
     SHELTERS.append((WX0, WY0, WX1, WY1, WTOP))
     # the hospital's name over the south face, lit; a red cross at the corner
     text('g_neon_w', 'HOSPITAL', 2.1, (0.5 * (WX0 + WX1) + 6.0, WY0 - 0.12, WTOP - 3.05), 'S', depth=0.10)
     box('g_white', (WX1 - 9.0, WY0 - 0.30, WTOP - 3.6), (WX1 - 2.6, WY0 - 0.02, WTOP - 0.6))
     box('g_neon_r', (WX1 - 6.55, WY0 - 0.40, WTOP - 3.3), (WX1 - 5.05, WY0 - 0.25, WTOP - 0.9))
     box('g_neon_r', (WX1 - 7.0, WY0 - 0.40, WTOP - 2.85), (WX1 - 4.6, WY0 - 0.25, WTOP - 1.35))
-    # the main entrance: a glass canopy on two steel frames, lit; a revolving door's drum; a mat
+    # the main entrance: a glass canopy on two steel frames, lit; the doors are in ward(): auto_entry
     ex0, ex1 = WX0 + 8 * BAY, WX0 + 14 * BAY
     quad2('g_glass', (ex0, WY0 - 6.0, 4.15), (ex1, WY0 - 6.0, 4.15), (ex1, WY0, 4.35), (ex0, WY0, 4.35))
     for x in (ex0 + 0.3, ex1 - 0.3, 0.5 * (ex0 + ex1)):
@@ -233,14 +328,6 @@ def ward():
         collide((x - 0.15, WY0 - 5.75, 0.0), (x + 0.15, WY0 - 5.45, 4.0))
     box('g_light', (ex0 + 1.0, WY0 - 4.0, 3.92), (ex1 - 1.0, WY0 - 3.8, 4.0))
     LIGHTS.append((0.5 * (ex0 + ex1), WY0 - 3.0, 3.6))
-    cx = WX0 + 11 * BAY
-    for k in range(24):                                  # a revolving door's glass drum, half out of the face
-        a0, a1 = math.pi * k / 24, math.pi * (k + 1) / 24
-        P = lambda a, z: (cx + 1.6 * math.cos(a), WY0 - 1.6 * math.sin(a), z)
-        quad2('g_glass', P(a0, WALK), P(a1, WALK), P(a1, 2.6), P(a0, 2.6))
-        quad('g_t_frame', P(a0, 2.6), P(a1, 2.6), P(a1, 2.9), P(a0, 2.9))
-    box('g_t_frame', (cx - 1.7, WY0 - 1.7, 2.9), (cx + 1.7, WY0, 3.0))
-    box('g_black',(cx - 2.0, WY0 - 4.5, WALK), (cx + 2.0, WY0 - 2.0, WALK + 0.012))
     text('g_t_frame', 'MAIN ENTRANCE', 0.42, (0.5 * (ex0 + ex1), WY0 - 6.12, 4.2), 'S', depth=0.03)
     # on the roof: plant, a lift overrun, ducts, vents
     box('g_conc', (WX1 - 16.0, WY0 + 4.0, WTOP), (WX1 - 9.0, WY0 + 10.0, WTOP + 4.2), col=True)
@@ -330,7 +417,26 @@ def wing():
     facade((EX1, EY1), (EX0, EY1), 13, 2)
     roof_deck(EX0, EY0, EX1, EY1, ETOP)
     parapet(EX0, EY0, EX1, EY1, ETOP)
-    collide((EX0, EY0 - 0.2, 0.0), (EX1 + 0.2, EY1 + 0.2, ETOP + 1.2))
+    # THE STRETCHER HALL (2026-12-04: it was seen through glass, inside a solid). A room 5.7 x 10.6 m behind the
+    # four glazed bays: automatic doors from the ambulance bay, the trolleys, a nurses' desk, and in the back wall
+    # the double doors to resuscitation - locked: staff only.
+    R0, R1, RX0 = EY0 + 3 * BAY + 0.1, EY0 + 7 * BAY - 0.1, EX1 - 5.8
+    solid_but((EX0, EY0 - 0.2, 0.0), (EX1 + 0.2, EY1 + 0.2, ETOP + 1.2), (RX0, R0, -1.0), (EX1 + 0.3, R1, ROOM_H + 0.1))
+    cye = EY0 + 5 * BAY
+    for (a, b) in ((R0 - 0.1, cye - BAY), (cye + BAY, R1 + 0.1)): collide((EX1 - 0.1, a, 0.0), (EX1 + 0.2, b, ROOM_H + 0.1))
+    auto_entry((EX1, cye), (0, 1), (1, 0), INF)
+    box('g_t_marble', (RX0, R0, DEEP), (EX1 + 0.06, R1, INF)); PADS.append((RX0, R0, EX1 + 0.06, R1, INF, INF))
+    box('g_wall', (RX0, R0 - 0.1, INF), (EX1 - 0.02, R0, ROOM_H)); box('g_wall', (RX0, R1, INF), (EX1 - 0.02, R1 + 0.1, ROOM_H))
+    wy = cye + 2.6
+    box('g_t_frame', (RX0 - 0.02, wy - 1.04, INF), (RX0 + 0.03, wy - 0.96, INF + 2.18)); box('g_t_frame', (RX0 - 0.02, wy + 0.96, INF), (RX0 + 0.03, wy + 1.04, INF + 2.18))
+    box('g_t_frame', (RX0 - 0.02, wy - 1.04, INF + 2.12), (RX0 + 0.03, wy + 1.04, INF + 2.20))
+    put_pair('ward', 's', LOCKED, (RX0 + 0.045, wy, INF), 90.0, 0.95, 2.1, -95.0, 1.0, 0, 'white')
+    text('g_red', 'RESUSCITATION', 0.16, (RX0 + 0.02, wy, INF + 2.42), 'E', depth=0.02)
+    text('g_t_frame', 'STAFF ONLY', 0.10, (RX0 + 0.02, wy, INF + 2.27), 'E', depth=0.015)
+    box('g_white', (RX0 + 0.3, R0 + 0.4, INF), (RX0 + 0.9, R0 + 3.4, INF + 1.05), col=True)          # the nurses' desk
+    box('g_t_stone', (RX0 + 0.25, R0 + 0.35, INF + 1.05), (RX0 + 1.0, R0 + 3.45, INF + 1.10))
+    box('g_black', (RX0 + 0.5, R0 + 1.4, INF + 1.10), (RX0 + 0.55, R0 + 2.0, INF + 1.46))
+    seats_row(RX0 + 1.6, R1 - 0.5, 5, -1.0)
     SHELTERS.append((EX0, EY0, EX1, EY1, ETOP))
     for k in range(4):                                     # plant on its roof
         rbox('g_metal', (EX0 + 4.0 + 7.0 * k, EY0 + 4.0, ETOP), (EX0 + 9.0 + 7.0 * k, EY0 + 8.0, ETOP + 1.8), 0.05)
@@ -378,10 +484,11 @@ def wing():
         box('g_white', (EX1 - 3.15, y - 0.28, 0.85), (EX1 - 1.25, y + 0.28, 0.95))
         for (dx, dy) in ((-3.1, -0.25), (-1.3, -0.25), (-3.1, 0.25), (-1.3, 0.25)):
             cyl('g_steel', (EX1 + dx, y + dy, 0.1), (EX1 + dx, y + dy, 0.75), 0.02, 6)
+        collide((EX1 - 3.2, y - 0.3, 0.0), (EX1 - 1.2, y + 0.3, 0.95))
     box('g_wall', (EX1 - 6.0, EY0 + 0.5, 0.0), (EX1 - 5.8, EY1 - 0.5, ETOP - 0.3))       # (a wall behind: the glass is not a hole into nothing)
     box('g_white', (EX1 - 6.0, EY0 + 0.5, 3.5), (EX1 - 0.2, EY1 - 0.5, 3.6))
     box('g_light', (EX1 - 4.0, EY0 + 4.0 * BAY, 3.46), (EX1 - 2.0, EY0 + 6.0 * BAY, 3.5))
-    LIGHTS.append((EX1 - 3.0, EY0 + 5.0 * BAY, 3.0))
+    LIGHTS_IN.append((EX1 - 3.0, EY0 + 5.0 * BAY, 3.0)); LIGHTS_IN.append((EX1 - 3.0, EY0 + 3.6 * BAY, 3.0))
     # THE WAYS of the medics here (npc/medic.h): the stop under the canopy (facing north), the doors
     ym = 0.5 * (CAN_Y0 + CAN_Y1)
     nav('stop', LANE, ym, ASPH, 0.0)
@@ -554,13 +661,25 @@ def detail():
     # a lit EXIT over the door at the foot
     for cx in (WX0 + 9.0, WX1 - 9.0):
         x0, x1, y0, y1 = cx - 3.2, cx + 3.2, WY1 - 0.2, WY1 + 3.5
-        box('g_brick', (x0, y0, 0.0), (x1, y1, WTOP + 4.5), col=True)
+        # (2026-12-04: the door at the foot was a panel on solid brick. Now: a fire door of the door kit that opens
+        #  outward, a stair lobby 3.2 x 3.0 m behind it - the first flight going up behind a mesh gate, and the door
+        #  to the wards, locked from this side.)
+        solid_but((x0, y0, 0.0), (x1, y1, WTOP + 4.5), (cx - 1.6, y1 - 3.0, -1.0), (cx + 1.6, y1 + 0.1, 2.8), g='g_brick')
+        door_room(box, collide, (cx - 1.6, y1 - 3.0, INF), (cx + 1.6, y1, 2.7), 'N', cx - 0.6, cx + 0.6, dh=2.2 - INF, wall='g_brick', floor='g_conc', ceil='g_white', t=0.2, lights=LIGHTS_IN)
+        PADS.append((cx - 1.6, y1 - 3.0, cx + 1.6, y1, INF, INF))
+        put_door('steel', 's', 0, (cx - 0.6, y1 - 0.04, INF), 0.0, 1.2, 2.2 - INF, 100.0, 1.0, 4.0, 'green')
+        put_door('steel', 's', LOCKED, (cx + 0.3, y1 - 2.76, INF), 0.0, 1.0, 2.08, 95.0, 1.0, 0, 'white', 1)
+        for k in range(5):                                # the flight up, behind a gate of bars
+            box('g_conc', (cx - 1.4, y1 - 2.8 + 0.28 * k, INF), (cx - 0.3, y1 - 2.52 + 0.28 * k, INF + 0.18 * (5 - k)))
+        for k in range(9): cyl('g_steel', (cx - 0.25, y1 - 2.75 + 0.2 * k, INF), (cx - 0.25, y1 - 2.75 + 0.2 * k, 2.1), 0.012, 6)
+        box('g_steel', (cx - 0.28, y1 - 2.8, 2.08), (cx - 0.22, y1 - 1.1, 2.14))
+        collide((cx - 1.4, y1 - 2.8, 0.0), (cx - 0.2, y1 - 1.1, 2.2))
+        box('g_red', (cx + 1.25, y1 - 1.3, INF + 0.5), (cx + 1.39, y1 - 1.1, INF + 1.05))               # (an extinguisher)
         box('g_metal', (x0 - 0.08, y0, WTOP + 4.5), (x1 + 0.08, y1 + 0.08, WTOP + 4.75))
         for f in range(NFL):
             z = f * FLOOR + 1.0
             quad2('g_glass', (cx - 0.35, y1 + 0.02, z), (cx + 0.35, y1 + 0.02, z), (cx + 0.35, y1 + 0.02, z + 2.6), (cx - 0.35, y1 + 0.02, z + 2.6))
             box('g_t_frame', (cx - 0.45, y1, z - 0.10), (cx + 0.45, y1 + 0.12, z))
-        box('g_door', (cx - 0.6, y1, 0.0), (cx + 0.6, y1 + 0.05, 2.2))
         box('g_t_frame', (cx - 0.75, y1, 2.2), (cx + 0.75, y1 + 0.25, 2.35))
         box('g_neon_g', (cx - 0.25, y1 + 0.05, 2.4), (cx + 0.25, y1 + 0.09, 2.6))
     # the roof plant: four cooling towers with fan shrouds and grilles, their pipes; a louvred screen round
@@ -648,12 +767,14 @@ with open(os.path.join(OUT, 'hospital.mesh'), 'w') as f:
         f.write('mesh %s %d\n' % (g, len(v) // 3))
         for p, n, uv in v:
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
+write_doors(os.path.join(OUT, 'hospital.doors'), "the hospital's doors (tools/hospital/make_hospital.py)")
 with open(os.path.join(OUT, 'hospital.col'), 'w') as f:
     f.write('# hospital.mesh: colliders, lights, shelters, no-grass rectangles, paved pads, the medics\' ways - game space (x east, y up, z south), from its origin\n')
     for lo, hi in COL:
         f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1]))
     for p in LIGHTS:
         f.write('light %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
+    for p in LIGHTS_IN: f.write('lightin %.3f %.3f %.3f\n' % (p[0], p[2], -p[1]))
     for (x0, y0, x1, y1, top) in SHELTERS:
         f.write('shelter %.3f %.3f %.3f %.3f %.3f\n' % (x0, -y1, x1, -y0, top))
     for (x0, y0, x1, y1) in NOGRASS:

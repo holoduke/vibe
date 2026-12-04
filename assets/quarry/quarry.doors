@@ -1,0 +1,5 @@
+# the quarry's doors (tools/quarry/make_quarry.py); the format: src/engine/vk_engine/doors.cpp
+door cabin s 8 34.787 25.535 0.200 0.00 0.960 2.020 -100.000 0.90 4.0 #1c3a6e 0
+door cabin s 8 34.787 25.535 3.050 0.00 0.960 2.020 -100.000 0.90 4.0 #1c3a6e 0
+door cabin s 8 44.120 25.535 0.200 0.00 0.960 2.020 -100.000 0.90 4.0 #1c3a6e 0
+door cabin s 8 57.920 -15.665 0.200 0.00 0.960 2.020 -100.000 0.90 4.0 #1c3a6e 0

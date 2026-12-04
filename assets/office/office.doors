@@ -1,0 +1,5 @@
+# the launch pavilion's doors (tools/office/make_office.py); the format: src/engine/vk_engine/doors.cpp
+door lobby s 8 -4.300 -6.840 0.450 0.00 1.300 2.930 95.000 0.90 3.0 steel 0
+door lobby s 8 -1.700 -6.840 0.450 180.00 1.300 2.930 -95.000 0.90 3.0 steel 0
+door plant s 0 14.680 -1.600 0.450 90.00 1.100 2.200 -95.000 1.00 4.0 steel 0
+door office s 8 9.000 1.300 0.450 90.00 1.100 2.200 -95.000 0.90 0.0 white 0

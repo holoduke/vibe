@@ -39,12 +39,14 @@ const Rule& rule(Cls c, uint8_t sub) {
     static const Rule flare{   500.0f, 500.0f, 500.0f, 100, 100, 100, 2.0f };
     // (a door is told as far as its leaf is drawn and heard - vk_engine/doors.cpp kDoorDraw)
     static const Rule door{     90.0f,  90.0f,  90.0f, 100, 100, 100, 2.0f };
+    // (a hangar's leaf is seen from far: door::kSeenBig; sub 1)
+    static const Rule big_door{ 450.0f, 450.0f, 450.0f, 100, 100, 100, 2.0f };
     switch (c) {
     case Cls::View:  return sub ? car : person;
     case Cls::Light: return light;
     case Cls::Gate:  return gate;
     case Cls::Shark: return shark;
-    case Cls::Door:  return door;
+    case Cls::Door:  return sub ? big_door : door;
     default:         return flare;
     }
 }

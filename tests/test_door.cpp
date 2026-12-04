@@ -214,3 +214,59 @@ TEST_CASE("door: over the wire, and a client's leaf follows the host's", "[door]
     follow(d, late, 1, 1.0f, 1.0f / 60.0f);
     CHECK(late.open == Approx(1.0f));
 }
+
+// A hangar's leaf (2026-12-04): 13 m wide, it slides 33 m out past the corner; it stands open at the start, is
+// seen and told from far, stops a walker as one box where it stands, and is not shut on somebody in its line.
+TEST_CASE("a hangar's sliding leaf", "[door]") {
+    Def d;
+    d.kind = Kind::Slide; d.flags = kStartsOpen | kNpcOpens;
+    d.hinge = glm::vec3(100.0f, 0.0f, 50.0f); d.yaw = 0.0f;
+    d.width = 13.333f; d.height = 10.85f; d.thick = 0.3f; d.travel = -32.667f; d.time = 20.4f;
+    CHECK(big(d));
+    CHECK(seen_from(d) == Approx(kSeenBig));
+    Def small; CHECK_FALSE(big(small)); CHECK(seen_from(small) == Approx(kSeen));
+    State s = initial(d);
+    CHECK(s.want == 1); CHECK(s.open == Approx(1.0f));
+    glm::vec3 a, b;
+    leaf_line(d, s.open, a, b);
+    CHECK(a.x == Approx(100.0f - 32.667f)); CHECK(b.x == Approx(100.0f - 32.667f + 13.333f));     // (stacked out past the corner)
+    Box bx[kMaxBoxes];
+    REQUIRE(boxes(d, s.open, bx, kMaxBoxes) == 1);
+    CHECK(bx[0].hi.x < 100.0f + 0.3f);                                 // the doorway is free
+    // the key: it runs shut in its time, and is one box across the doorway then
+    CHECK(use(d, s) == Use::Shuts);
+    for (int f = 0; f < int(21.0f * 60.0f); ++f) step(d, s, 1.0f / 60.0f, false, false);
+    CHECK(s.open == Approx(0.0f));
+    REQUIRE(boxes(d, s.open, bx, kMaxBoxes) == 1);
+    CHECK(bx[0].lo.x == Approx(100.0f).margin(0.2f)); CHECK(bx[0].hi.x == Approx(113.333f).margin(0.2f));
+    CHECK(bx[0].hi.y == Approx(10.85f));
+    // somebody in its line: it does not close on him
+    State t = initial(d);
+    use(d, t);
+    const glm::vec3 man(106.0f, 0.0f, 50.0f);
+    CHECK(in_way(d, 0.5f, man, 0.35f));
+    for (int f = 0; f < 600; ++f) step(d, t, 1.0f / 60.0f, in_way(d, t.open, man, 0.35f), false);
+    CHECK(t.open == Approx(1.0f));
+    // who stands at the leaf where it is parked may use it; from the far end of the doorway he may not
+    CHECK(reach(d, 1.0f, glm::vec3(74.0f, 1.7f, 51.5f), glm::vec3(0.0f, 0.0f, -1.0f)) >= 0.0f);
+    CHECK(reach(d, 1.0f, glm::vec3(140.0f, 1.7f, 51.5f), glm::vec3(0.0f, 0.0f, -1.0f)) < 0.0f);
+}
+
+// A pair of leaves (tools/doors/door_lib.py put_pair): both open away from the middle, and shut they meet.
+TEST_CASE("a pair of sliding leaves parts in the middle", "[door]") {
+    Def l, r;
+    l.kind = r.kind = Kind::Slide; l.flags = r.flags = kAuto;
+    l.hinge = r.hinge = glm::vec3(0.0f); l.yaw = 3.14159265f; r.yaw = 0.0f;
+    l.width = r.width = 1.4f; l.travel = r.travel = 1.36f;
+    glm::vec3 a, b;
+    leaf_line(l, 0.0f, a, b); CHECK(b.x == Approx(-1.4f).margin(1e-3f));
+    leaf_line(r, 0.0f, a, b); CHECK(b.x == Approx(1.4f).margin(1e-3f));
+    leaf_line(l, 1.0f, a, b); CHECK(a.x == Approx(-1.36f).margin(1e-3f));
+    leaf_line(r, 1.0f, a, b); CHECK(a.x == Approx(1.36f).margin(1e-3f));
+    // it opens for somebody near and shuts behind him
+    State s;
+    for (int f = 0; f < 120; ++f) step(r, s, 1.0f / 60.0f, false, true);
+    CHECK(s.open == Approx(1.0f));
+    for (int f = 0; f < 300; ++f) step(r, s, 1.0f / 60.0f, false, false);
+    CHECK(s.open == Approx(0.0f));
+}

@@ -11,7 +11,7 @@
 //   WHERE        each building's script writes its doors beside its model (assets/<site>/<x>.doors, the format
 //                below); kSites lists the files of buildings that stand once, Shoreside's houses have one file
 //                per design, hung on every plot of it.
-//   COST         a door is 49 numbers until the eye is within kDoorDraw of it: then its leaf's parts are drawn
+//   COST         a door is 49 numbers until the eye is within door::seen_from of it (90 m; a hangar's leaf 450 m): then its leaf's parts are drawn
 //                (copies of the design's: the mesh and its ray-tracing structure are the design's own), and
 //                within kDoorSolid of the walker its boxes stop him.
 // A .doors line:
@@ -21,7 +21,8 @@
 // metres, or the share of its height. paint: a name of kPaints or #rrggbb. frame: 1 = the design's frame is drawn
 // too (0: the building has its own).
 // HOOKS: VIBE_LOG_DOORS=1 lists every door (number, place, design); VIBE_TEST_DOOR=<n>[,<n>...] or `near` (all
-// within 30 m of the eye) presses the key at those doors two seconds after the start; VIBE_NO_DOORS=1 none.
+// within 30 m of the eye) presses the key at those doors (`look`: the player's own key, at the door he looks at) two seconds after the start (VIBE_TEST_DOOR_AT=<seconds>: then); VIBE_TEST_DOOR_HOLD=1
+// no door shuts itself (a picture of a door with a closer, open); VIBE_NO_DOORS=1 none.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/server_world.h"
@@ -53,7 +54,7 @@
 namespace vibe {
 
 namespace {
-constexpr float kDoorDraw = 90.0f;      // m: a leaf is drawn (and told to a client: replication.cpp rule door) within this
+// (a leaf is drawn and told to a client within door::seen_from of the eye: 90 m, a hangar's leaf 450 m)
 constexpr float kDoorSolid = 14.0f;     // m: its boxes stop the walker within this
 constexpr float kDoorHear = 45.0f;
 
@@ -99,17 +100,19 @@ const Site kSites[] = {
     { "assets/office/office.doors",      "office",   { 1500.0f, 36.0f, 744.0f } },
     { "assets/houses/villas.doors",      "houses",   { 1500.0f, 36.0f, 698.0f } },
     { "assets/rocket/house.doors",       "control",  { 0.0f, 0.0f, 0.0f } },
+    { "assets/rocket/site.doors",        "pad",      { 0.0f, 0.0f, 0.0f } },       // (the pump house)
     { "assets/church/chapel.doors",      "chapel",   { 0.0f, 0.0f, 0.0f } },
     { "assets/tower/tower.doors",        "tower",    { 1768.0f, 66.0f, 4096.0f } },
     { "assets/hospital/hospital.doors",  "hospital", { 1799.0f, 66.0f, 3960.0f } },
     { "assets/airfield/airfield.doors",  "airfield", { 1200.0f, 66.0f, -450.0f } },
     { "assets/quarry/quarry.doors",      "quarry",   { -420.0f, 92.0f, 390.0f } },
+    { "assets/doors/castle.doors",      "castle_keep", { 0.0f, 0.0f, 0.0f } },       // (written by hand: the castle is built in code, game/level.cpp)
 };
 bool doors_off() { static const bool off = std::getenv("VIBE_NO_DOORS") != nullptr; return off; }
 }  // namespace
 
 struct VulkanEngine::WorldDoors {
-    struct Design { float w = 1.0f, h = 2.0f; std::vector<CastleMeshGpu> leaf, frame; std::vector<uint8_t> leaf_paint, frame_paint; };
+    struct Design { float w = 1.0f, h = 2.0f, t = 0.045f; std::vector<CastleMeshGpu> leaf, frame; std::vector<uint8_t> leaf_paint, frame_paint; };
     std::vector<Design> designs;
     std::map<std::string, int> by_name;
     struct Door {
@@ -125,11 +128,12 @@ struct VulkanEngine::WorldDoors {
     };
     std::vector<Door> doors;
     std::vector<CastleMeshGpu> draw;    // this frame's parts
-    std::vector<int> close_by;              // the doors within kDoorDraw
+    std::vector<int> close_by;              // the doors that are drawn
     uint64_t sig = 0;
     bool set_up = false, sounds = false, sounds_tried = false, tested = false;
     int look = -1;                      // the door the eye may use now
     int said = 0; double said_t = -100.0;         // 1 locked: the prompt says so for a moment
+    int key_k = -1; double key_t = -100.0;        // the door the key was last pressed at (the log)
     double t = 0.0;
 };
 
@@ -155,7 +159,7 @@ void VulkanEngine::wdoor_tick(float dt) {
             while (std::fgets(line, sizeof(line), f))
                 if (std::sscanf(line, "design %63s %f %f %f", nm, &w, &h, &t) == 4)
                     for (const char* hand : { "", "~" }) {
-                        WorldDoors::Design D; D.w = w; D.h = h;
+                        WorldDoors::Design D; D.w = w; D.h = h; D.t = t;
                         W.by_name[std::string(nm) + hand] = int(W.designs.size());
                         W.designs.push_back(std::move(D));
                     }
@@ -205,7 +209,7 @@ void VulkanEngine::wdoor_tick(float dt) {
                 if (it == W.by_name.end()) { log::warnf("[doors] %s: no design '%s' in the kit", file.c_str(), design); continue; }
                 D.design = it->second;
                 const WorldDoors::Design& G = W.designs[size_t(D.design)];
-                D.def.thick = 0.045f;
+                D.def.thick = G.t;
                 D.scale = glm::vec3(w / G.w, h / G.h, 1.0f);
                 D.tint = paint_of(paint, scheme);
                 D.frame = frame != 0;
@@ -221,7 +225,12 @@ void VulkanEngine::wdoor_tick(float dt) {
         };
         int total = 0;
         for (const Site& s : kSites) {
-            const int n = read(s.file, s.place, 0, false, 0, places::home().origin(s.place, s.at));
+            glm::vec3 at = places::home().origin(s.place, s.at);
+            // (buildings the engine places by a rule of its own)
+            if (std::strcmp(s.place, "chapel") == 0) { if (!church_placed_) continue; at = church_pos_; }
+            if (std::strcmp(s.place, "control") == 0) { if (!launch_site_placed_) continue; at = launch_house_; }
+            if (std::strcmp(s.place, "pad") == 0) { if (!launch_site_placed_) continue; at = launch_pad_; }
+            const int n = read(s.file, s.place, 0, false, 0, at);
             if (n) log::infof("[doors] %s: %d doors", s.file, n);
             total += n;
         }
@@ -253,15 +262,19 @@ void VulkanEngine::wdoor_tick(float dt) {
     const glm::vec3 eye = player_.eye_position();
     const glm::vec3 fwd(std::sin(player_.yaw) * std::cos(player_.pitch), std::sin(player_.pitch), -std::cos(player_.yaw) * std::cos(player_.pitch));
     // (the test hook: the key at the doors named, once)
-    if (!W.tested && W.t > 2.0) {
+    static const double test_at = [] { const char* e = std::getenv("VIBE_TEST_DOOR_AT"); return e ? std::atof(e) : 2.0; }();
+    if (!W.tested && W.t > test_at) {
         W.tested = true;
         if (const char* e = std::getenv("VIBE_TEST_DOOR")) {
             int n = 0;
-            if (std::strcmp(e, "near") == 0) { for (size_t k = 0; k < W.doors.size(); ++k) if (glm::distance(W.doors[k].mid, eye) < 30.0f) { srv().use_door(k); ++n; } }
+            if (std::strcmp(e, "look") == 0) { n = wdoor_use() ? 1 : 0; }     // (the key itself, at the door the eye looks at: the player's own path)
+            else             if (std::strcmp(e, "near") == 0) { for (size_t k = 0; k < W.doors.size(); ++k) if (glm::distance(W.doors[k].mid, eye) < 30.0f) { srv().use_door(k); W.key_k = int(k); W.key_t = W.t; ++n; } }
             else { std::istringstream ss(e); for (std::string tok; std::getline(ss, tok, ',');) { srv().use_door(size_t(std::atoi(tok.c_str()))); ++n; } }
             log::infof("[doors] VIBE_TEST_DOOR: the key at %d doors", n);
         }
     }
+    // (VIBE_TEST_DOOR_HOLD=1: no door shuts itself - a closer's door stays open for a picture)
+    { static const bool hold = std::getenv("VIBE_TEST_DOOR_HOLD") != nullptr; if (hold) for (auto& d : SW.doors) { d.st.held = 0.0f; if (d.st.by_npc) d.st.by_npc = 0; } }
     // THE HOST steps them (a client's follow what they are told: server_world.cpp -> views.cpp show)
     if (!client) {
         std::vector<glm::vec3> feet;
@@ -288,22 +301,31 @@ void VulkanEngine::wdoor_tick(float dt) {
     for (size_t k = 0; k < W.doors.size() && k < SW.doors.size(); ++k) {
         WorldDoors::Door& D = W.doors[k];
         const float dist = glm::distance(D.mid, eye);
-        if (dist > kDoorDraw) { D.known = false; continue; }
+        if (dist > door::seen_from(D.def)) { D.known = false; continue; }
         const door::State& st = SW.doors[k].st;
         // (sounds: what changed since it was last drawn)
-        if (D.known && W.sounds && world_sound_ && dist < kDoorHear) {
+        if (D.known && dist < kDoorHear) {
             const int base = int(ClipID::Door1);
-            if (st.rattle != D.rattle) world_sound_->play_at(ClipID(base + 2), D.mid, 0.7f);
-            else if (D.shown <= 0.0f && st.open > 0.0f) world_sound_->play_at(ClipID(base + (D.def.kind == door::Kind::Swing ? 0 : D.def.kind == door::Kind::Slide ? 3 : 4)), D.mid, D.def.kind == door::Kind::Swing ? 0.5f : 0.6f);
-            else if (D.shown >= 1.0f && st.open < 1.0f && D.def.kind != door::Kind::Swing) world_sound_->play_at(ClipID(base + (D.def.kind == door::Kind::Slide ? 3 : 4)), D.mid, 0.6f);
-            else if (D.shown > 0.0f && st.open <= 0.0f && D.def.kind == door::Kind::Swing) world_sound_->play_at(ClipID(base + 1), D.mid, 0.6f);
+            const bool swing = D.def.kind == door::Kind::Swing, slide = D.def.kind == door::Kind::Slide;
+            int clip = -1; float vol = 0.6f; const char* what = "";
+            if (st.rattle != D.rattle) { clip = 2; vol = 0.7f; what = "rattles (locked)"; }
+            else if (D.shown <= 0.0f && st.open > 0.0f) { clip = swing ? 0 : slide ? 3 : 4; vol = swing ? 0.5f : 0.6f; what = "opens"; }
+            else if (D.shown >= 1.0f && st.open < 1.0f) { if (!swing) clip = slide ? 3 : 4; what = "starts to shut"; }
+            else if (D.shown > 0.0f && st.open <= 0.0f) { if (swing) clip = 1; what = "is shut"; }
+            if (clip >= 0 && W.sounds && world_sound_) world_sound_->play_at(ClipID(base + clip), D.mid, vol);
+            // (VIBE_LOG_DOORS: what every door near the eye does, who moved it, and the sound that starts)
+            static const bool say = std::getenv("VIBE_LOG_DOORS") != nullptr;
+            if (say && what[0])
+                log::infof("[doors] %zu %s %s%s%s", k, D.name.c_str(), what,
+                           W.t - W.key_t < 0.3 && W.key_k == int(k) ? " - the key" : SW.doors[k].at_it ? ((D.def.flags & door::kAuto) ? " - automatic, somebody is at it" : " - somebody of the NPC world is at it") : "",
+                           clip >= 0 ? (W.sounds && world_sound_ ? "; its sound starts" : "; (no sound: audio off)") : "");
         }
         D.rattle = st.rattle;
         const WorldDoors::Design& G = W.designs[size_t(D.design)];
         const glm::mat4 S = glm::scale(glm::mat4(1.0f), D.scale);
         const glm::mat4 M = door::leaf_matrix(D.def, st.open) * S;
         if (!D.known) D.prev = M;
-        const float r = std::max(D.def.width, D.def.height) + 0.6f;
+        const float r = std::max(D.def.width, D.def.height) + 0.6f + (D.def.kind == door::Kind::Slide ? std::abs(D.def.travel) : 0.0f);      // (a sliding leaf's box holds its whole run)
         auto put = [&](const std::vector<CastleMeshGpu>& parts, const std::vector<uint8_t>& painted, const glm::mat4& now, const glm::mat4& was) {
             for (size_t i = 0; i < parts.size(); ++i) {
                 CastleMeshGpu g = parts[i];
@@ -357,6 +379,7 @@ bool VulkanEngine::wdoor_use() {
         net_->send_event(e);
     } else srv().use_door(k);
     if (locked) { W.said = 1; W.said_t = W.t; }
+    W.key_k = int(k); W.key_t = W.t;
     log::infof("[doors] %s: %s", W.doors[k].name.c_str(), locked ? "locked" : "the key");
     return true;
 }

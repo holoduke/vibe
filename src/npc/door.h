@@ -62,12 +62,17 @@ constexpr float kNearAuto = 2.6f; // m: an automatic door opens for somebody thi
 constexpr float kNpcOpen = 1.5f;  // m: somebody of the NPC world this near a door on his way opens it
 constexpr float kNpcClose = 4.0f; // s: a door somebody of the NPC world opened shuts again after this
 constexpr int   kMaxBoxes = 16;
+constexpr float kSeen = 90.0f;      // m: a leaf is drawn, heard and told to a client within this ...
+constexpr float kSeenBig = 450.0f;  // ... a hangar's leaf (higher than kBigLeaf) from this far
+constexpr float kBigLeaf = 5.0f;
 
 struct Box { glm::vec3 lo{0.0f}, hi{0.0f}; };
 
 inline glm::vec3 dir(const Def& d) { return glm::vec3(std::cos(d.yaw), 0.0f, -std::sin(d.yaw)); }
 inline glm::vec3 face(const Def& d) { return glm::vec3(std::sin(d.yaw), 0.0f, std::cos(d.yaw)); }      // (the leaf's own z)
 inline float ease(float open) { const float t = std::clamp(open, 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
+inline bool big(const Def& d) { return d.height > kBigLeaf; }
+inline float seen_from(const Def& d) { return big(d) ? kSeenBig : kSeen; }
 inline State initial(const Def& d) { State s; if ((d.flags & kStartsOpen) && !(d.flags & kLocked)) { s.want = 1; s.open = 1.0f; } return s; }
 // The middle of the doorway, at the floor.
 inline glm::vec3 doorway(const Def& d) { return d.hinge + dir(d) * (0.5f * d.width); }

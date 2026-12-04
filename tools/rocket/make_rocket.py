@@ -430,6 +430,10 @@ WH = 3.0                   # wall height above the floor
 BUTTON = (2.55, 0.0, F + 1.09)       # top of the launch button (src/engine/vk_engine/rocket.cpp kButton)
 
 
+HOUSE_DOORS, SITE_DOORS = [], []      # (put_door's arguments: tools/doors/door_lib.py)
+exec(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'doors', 'door_lib.py')).read())
+
+
 def build_house():
     box('concrete_w', (-HX - 0.3, -HY - 0.3, -3.0), (HX + 0.3, HY + 0.3, F - 0.02), skip='-z')      # plinth
     box('floor', (-HX + WT, -HY + WT, F - 0.05), (HX - WT, HY - WT, F), skip='-z')
@@ -453,8 +457,8 @@ def build_house():
     box('concrete_w', (dx0, -HY, dh), (dx1, -HY + WT, z1))
     for x in (dx0 - 0.06, dx1): box('steel_dark', (x, -HY - 0.02, F), (x + 0.06, -HY + WT + 0.02, dh))
     box('steel_dark', (dx0 - 0.06, -HY - 0.02, dh), (dx1 + 0.06, -HY + WT + 0.02, dh + 0.06))
-    # the door, standing open (inside, against the wall)
-    with xf(T(dx0, -HY + WT, F) @ RZ(math.radians(96.0))): box('door', (0.0, -0.05, 0.0), (1.0, 0.0, 2.08))
+    # the door: a leaf of the doors' kit, hung by the engine (2026-12-04; it was modelled here, standing open)
+    HOUSE_DOORS.append(('steel', 's', NPC, (dx0, -HY + WT - 0.02, F), 0.0, 1.0, 2.08, 100.0, 1.0, 4.0, 'steel'))
     # steps
     box('concrete_w', (dx0 - 0.3, -HY - 0.9, -1.5), (dx1 + 0.3, -HY, F - 0.02), skip='-z')
     box('concrete_w', (dx0 - 0.3, -HY - 1.6, -1.5), (dx1 + 0.3, -HY - 0.9, F - 0.17), skip='-z')
@@ -585,6 +589,10 @@ exec(compile(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gse_
 build_rocket(); write_mesh('rocket')
 build_site(); write_mesh('site'); write_site_col(os.path.join(OUT, 'site.col'))
 build_house(); write_mesh('house')
+for (lst, nm, title) in ((HOUSE_DOORS, 'house', 'the control house'), (SITE_DOORS, 'site', 'the launch site (origin: the pad)')):
+    DOORS[:] = []
+    for a in lst: put_door(*a)
+    write_doors(os.path.join(OUT, nm + '.doors'), title + ': its doors (tools/rocket/make_rocket.py)')
 make_hull(); make_concrete()
 if not os.environ.get('VIBE_KIT_NO_ATLAS'): paint_atlas()      # (assets/rocket/kit_*.png: gse_kit.py)
 with open(os.path.join(OUT, 'site.lights'), 'w') as f:      # (the engine's frame: x, z, -y)

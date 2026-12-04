@@ -771,22 +771,33 @@ not doors without something behind it."). ONE door system for every building:
   a second), `Server::use_door`. Replicated as `server::Cls::Door` (the wish and the opening in a byte, the tries in a
   second; told within 90 m), a client's press of the key is `net::Event::Door` (protocol 30). Door k is door k on every
   machine: all read the same files in the same order.
-- **The models**: `tools/doors/make_doors.py` -> `assets/doors/kit.mesh` (13 designs: steel service door, plant door,
+- **The models**: `tools/doors/make_doors.py` -> `assets/doors/kit.mesh` (19 designs - the six of the second round, same day: a hospital's double-door leaf with push plate and bumper rail `ward`, a hangar's sliding leaf 13.3 x 10.8 m `hangar`, a tall automatic sliding leaf `slide_tall`, a tall glass leaf `lobby`, a cabin's door `cabin`, the keep's plank door `keep`; before them: steel service door, plant door,
   office door with a vision panel, two wet-room doors with their signs, a room's panelled door, two front doors, a plank
   door, the chapel's arched oak door, a shop's glass door with a push bar, an automatic sliding leaf, a sectional garage
   door; frame, leaf, handles on both faces, hinges, closer, glass, signs - and each once more mirrored for the other
   hand, `<design>~`). Groups `<design>.leaf.<material>` move, `<design>.frame.<material>` stay.
-- **Where they hang**: each building's script writes `<x>.doors` beside its model (`put_door` in
-  `tools/residential/make_shoreside.py` and `tools/gasstation/make_gasstation.py`; the line's format is at the top of
+- **Where they hang**: each building's script writes `<x>.doors` beside its model (`tools/doors/door_lib.py`, run by the
+  script: `put_door`, `put_pair` - two leaves that meet -, `write_doors`, and for a door that had nothing behind it `door_room` - a
+  small real room of the script's own boxes: floor, ceiling, walls, the doorway, a lamp - and `solid_but` - a block that was one solid,
+  with the room left out; Shoreside's and the station's scripts have their own `put_door`; the line's format is at the top of
   `vk_engine/doors.cpp`). The script no longer models the leaf; a garage's opening is an opening for the walker.
-  `doors.cpp` `kSites` lists the files of buildings that stand once; Shoreside's five designs are hung on every plot.
-- **The engine** `vk_engine/doors.cpp` (`wdoor_*`): a door is numbers until the eye is within 90 m - then its leaf's
+  `doors.cpp` `kSites` lists the files of buildings that stand once (the chapel's origin is the engine's `church_pos_`; the castle
+  is built in code, its file `assets/doors/castle.doors` is written by hand); Shoreside's five designs are hung on every plot.
+  RULES for a building's script: no leaf in the building's own mesh, no door painted on a wall, no bare gap where a door belongs;
+  behind every door a room one can stand in, or - a cupboard, a staff-only way - the door LOCKED (flag 1: it rattles, the prompt says so);
+  a room carved into a block needs inward faces (a box is drawn from outside only), its floor as a `pad` where the plot's ground
+  lies under the paving (tower, hospital), its lamp as a day light (`lightin`).
+- **The engine** `vk_engine/doors.cpp` (`wdoor_*`): a door is numbers until the eye is within 90 m (`door::seen_from`: a leaf
+  higher than 5 m - a hangar's - 450 m, and it is told to a client as far: `Cls::Door` sub 1, no change of protocol) - then its leaf's
   parts are drawn as copies of the design's (the mesh and its ray-tracing structure are the design's own; the paint is
   the door's), within 14 m its boxes stop the walker, the prompt (OPEN / CLOSE / TRY THE DOOR - LOCKED) and the key
   (`game_loop.cpp`, after the jukebox), the sounds (`engine/door_synth.h` -> `assets/sounds/door_<n>.wav`, made when
   missing). A rule for new code: a member named `near` or `far` is a Windows macro.
-- **Hooks**: `VIBE_LOG_DOORS=1` lists every door; `VIBE_TEST_DOOR=near` (or `<n>,<n>`) presses the key at doors two
-  seconds after the start; `VIBE_NO_DOORS=1`.
+- **Hooks**: `VIBE_LOG_DOORS=1` lists every door and logs what each door near the eye does, who moved it (the key, somebody of
+  the NPC world, an automatic door's sensor) and the sound that starts; `VIBE_TEST_DOOR=near` (or `<n>,<n>`) presses the key at
+  doors two seconds after the start (`VIBE_TEST_DOOR_AT=<s>`: then), `VIBE_TEST_DOOR=look` presses the PLAYER'S OWN key
+  (`wdoor_use`, the door he looks at); `VIBE_TEST_DOOR_HOLD=1`: no door shuts itself (a picture of a closer's door, open);
+  `VIBE_NO_DOORS=1`. A host and a client: `build/trshot/world3_lan.sh` (`lan_pair.sh` for a build folder of one's own).
 - **State per door** (2026-12-04):
 
 | where | doors | now |
@@ -798,9 +809,39 @@ not doors without something behind it."). ONE door system for every building:
 | station: the diner | a pair | world doors, shut, closers; open outward |
 | station: 2 back doors | steel | world doors with closers, onto the back of the mart / the kitchen |
 | station: 2 wet rooms | signed doors | world doors, onto the (bare) wet room |
-| the castle's gate | 2 leaves | its own older code (`props.cpp init_doors`) - not moved to the system |
+| station: the diner's kitchen | steel leaf | NEW: the gap between the diner and its kitchen has a door with a closer; people of the NPC world open it |
+| the castle's gate | 2 leaves | its own older code (`props.cpp init_doors`) - kept |
+| the castle's keep | plank door (`keep`) | NEW: was a bare opening; shut, E opens, onto the keep's hall |
 | the officers' villas x4 | front doors | world doors with their frames, shut; onto the house (`tools/houses/make_houses.py`) |
-| office (lobby gap, core door), control house, pump house, chapel, tower lobby, hospital (main, emergency, stair cores), airfield (hangar side doors, tower, guard hut, ops building 7), quarry cabins x3 | | NOT DONE: as before (open gaps, a leaf modelled open, or a door painted on a solid wall). Each needs `put_door` in its script, and a room behind the painted ones |
+| the chapel | arched oak door | was modelled standing open; a world door, shut; onto the nave |
+| office by the pad: entrance | a pair of glass leaves (`lobby`) | was a bare gap; shut, closers, people open them; onto the hall |
+| office: the core's door | steel plant door | was a black panel on solid concrete; now a PLANT ROOM 3.0 x 3.1 m carved into the core (switchboard, air handler, lit) |
+| office: the meeting room | office door | was a gap between two posts; shut; onto the meeting room |
+| tower: the lobby | two automatic sliding leaves (`slide_tall`) | was a bare gap 5.5 m wide with a fin in its middle; fixed side glass, a track, the fin starts over the portal; onto the lobby |
+| tower: the six lifts | - | NOT doors of the world: drawn lift fronts (no call, no car) - left as they are |
+| hospital: main entrance | two automatic sliding leaves | was glass on a solid block and a drum that did not turn; now a LOBBY 16 x 9 m (reception, seats, lit) |
+| hospital: lobby -> wards | double doors (`ward`) | LOCKED ("staff only"): the wards are not built |
+| hospital: emergency | two automatic sliding leaves | was glass on a solid; now the STRETCHER HALL 5.7 x 10.6 m (trolleys, nurses' desk, seats, lit) |
+| hospital: hall -> resuscitation | double doors (`ward`) | LOCKED |
+| hospital: two stair cores | green steel fire door each | was a panel on solid brick; now a STAIR LOBBY 3.2 x 3.0 m each (the flight up behind bars, lit), and in it the door to the wards, LOCKED |
+| airfield: the hangar | six sliding leaves (`hangar`) | were modelled stacked open; world doors on three tracks a side, they stand open, E shuts / opens each (1.6 m/s), stacked 6 m out past the corner on an outrigger |
+| airfield: hangar, east wall | steel door | was a panel on the wall; a doorway cut into the wall, onto the hangar floor |
+| airfield: the control tower | steel door | was a panel on the solid shaft; now a STAIR LOBBY 3.0 x 2.8 m, and in it the door to the cab's stair, LOCKED |
+| airfield: the guard house | steel door | was a leaf modelled open; shut, opens outward, onto the guard room |
+| airfield: operations, entrance | two automatic sliding leaves | were two panes modelled slid open |
+| airfield: operations, north and west doors | office leaf; a pair | were bare gaps; shut, closers; onto the corridor |
+| airfield: operations, six room doors | office leaves | were leaves modelled flat on the wall; world doors standing open as before, E shuts |
+| quarry: three cabins and the weigh office | cabin doors (4) | were doors painted on solid boxes; each cabin is now a ROOM (floor, roof, thin walls; desks, the mess room's table and lockers); the stair and landing to the upper cabin are solid |
+| the gates' booths (launch site, tower car park) | - | glass boxes without any door (as built); nothing changed |
+| bus stop shelters | - | open shelters, no doors |
+| launch site: the control house | steel door | was a leaf modelled standing open; a world door, shut, a closer, opens inward onto the control room (`assets/rocket/house.doors`, origin: the house) |
+| launch site: the pump house | steel door | was a panel painted on the solid block; a world door, LOCKED (the pumps' room is not built: "KEEP CLEAR") (`assets/rocket/site.doors`, origin: the pad) |
+| the sites away from home (cottages, chapels of `sites.cpp`) | | the door system runs at home only: there the doorway is an open one onto the real room |
+
+  (2026-12-04, second round. The two launch site doors were taken out of `house.mesh` / `site.mesh` as text - the groups `door`,
+  `pumphouse.door` - and the scripts changed to match; `make_rocket.py` was NOT run again after that change. Rooms one can walk
+  into by day are lit by `lightin` lines of a building's `.col` (hospital) -> `station_lights_`: the six nearest of those lamps
+  light the frame when one is within 110 m (`descriptors.cpp`), no longer only at the station and the tower.)
 
 **Asphalt on a mesh is the ground's road** (`shaders/road_field.glsl`, `road_at.glsl`, `road_sheen.glsl`,
 `road_mesh.glsl`; material 16). Aprons, mouths, car parks and forecourts are meshes with the asphalt texture (slot 32 or

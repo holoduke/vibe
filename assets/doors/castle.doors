@@ -1,0 +1,3 @@
+# the castle's doors, written by hand (the castle is built in code: src/game/level.cpp "Keep (donjon)"; its gate's two leaves keep their own code, props.cpp init_doors); the format: src/engine/vk_engine/doors.cpp
+# the keep's door: an opening 1.4 x 2.6 m in its north wall (x -0.7 .. 0.7, z -1.0 .. 0.0), the courtyard at y 22.0
+door keep s 8 -0.700 0.550 22.000 0.00 1.400 2.600 100.000 1.40 0.0 wood 0

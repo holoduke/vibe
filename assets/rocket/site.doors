@@ -1,0 +1,2 @@
+# the launch site (origin: the pad): its doors (tools/rocket/make_rocket.py); the format: src/engine/vk_engine/doors.cpp
+door steel s 1 -61.975 -44.900 0.350 90.00 1.000 2.100 -100.000 1.00 4.0 steel 0

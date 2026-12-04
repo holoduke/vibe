@@ -1221,6 +1221,8 @@ void VulkanEngine::place_gasstation() {
                         world_.aabbs.push_back({ hb + glm::min(a, b), hb + glm::max(a, b) }); ++hboxes;
                     } else if (std::sscanf(line, "light %f %f %f", &a.x, &a.y, &a.z) == 3) {
                         lamp_lights_.push_back(hb + a); ++hlights;
+                    } else if (std::sscanf(line, "lightin %f %f %f", &a.x, &a.y, &a.z) == 3) {
+                        station_lights_.push_back(hb + a); ++hlights;       // (the lobby's, the stretcher hall's, the stair lobbies': on by day too)
                     } else if (std::sscanf(line, "shelter %f %f %f %f %f", &a.x, &a.z, &b.x, &b.z, &top) == 5) {
                         shelters_.push_back({ glm::vec2(hb.x + a.x, hb.z + a.z), glm::vec2(hb.x + b.x, hb.z + b.z), hb.y + top, 6.0f });
                     } else if (std::sscanf(line, "nograss %f %f %f %f", &a.x, &a.z, &b.x, &b.z) == 4) {

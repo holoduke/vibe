@@ -1,0 +1,13 @@
+# the hospital's doors (tools/hospital/make_hospital.py); the format: src/engine/vk_engine/doors.cpp
+door slide_tall l 10 -44.300 8.180 0.220 180.00 1.400 2.680 1.360 0.90 0.0 white 0
+door slide_tall l 10 -44.300 8.180 0.220 0.00 1.400 2.680 1.360 0.90 0.0 white 0
+door ward s 1 -41.250 16.990 0.220 0.00 0.950 2.100 95.000 1.00 0.0 white 0
+door ward s 1 -39.350 16.990 0.220 180.00 0.950 2.100 -95.000 1.00 0.0 white 0
+door slide_tall l 10 20.320 26.900 0.220 270.00 1.400 2.680 1.360 0.90 0.0 white 0
+door slide_tall l 10 20.320 26.900 0.220 90.00 1.400 2.680 1.360 0.90 0.0 white 0
+door ward s 1 14.745 28.550 0.220 90.00 0.950 2.100 -95.000 1.00 0.0 white 0
+door ward s 1 14.745 30.450 0.220 270.00 0.950 2.100 95.000 1.00 0.0 white 0
+door steel s 0 -65.600 51.960 0.220 0.00 1.200 1.980 100.000 1.00 4.0 green 0
+door steel s 1 -64.700 49.240 0.220 0.00 1.000 2.080 95.000 1.00 0.0 white 1
+door steel s 0 -24.200 51.960 0.220 0.00 1.200 1.980 100.000 1.00 4.0 green 0
+door steel s 1 -23.300 49.240 0.220 0.00 1.000 2.080 95.000 1.00 0.0 white 1

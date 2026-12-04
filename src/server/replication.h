@@ -53,7 +53,7 @@ inline uint16_t id_of(uint16_t key) { return uint16_t(key & 0xFFFu); }
 struct Ent {
     uint16_t  id = 0;
     Cls       cls = Cls::View;
-    uint8_t   sub = 0;                    // the class's own kind, for the rules (View: 0 somebody, 1 a car)
+    uint8_t   sub = 0;                    // the class's own kind, for the rules (View: 0 somebody, 1 a car; Door: 1 a hangar's leaf)
     glm::vec3 at{0.0f};                   // where it counts as being (relevance); not sent
     bool      has_dyn = true;             // false: no place of its own on the wire (somebody in a car: the car's)
     bool      rolls = false;              // moves along its heading (a car, a shark): the client curves its way

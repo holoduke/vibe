@@ -200,24 +200,11 @@ for sy in (-1, 1):
 glass.append(arch_cutter('g', (-hx + REC + 0.01, 0.0, top + 0.55), 0.70, 0.95, 0.03, 'X'))
 glass.append(arch_cutter('g', (hx + APSE_R - REC - 0.01, 0.0, PLINTH + 1.05), 0.70, 1.70, 0.03, 'X'))
 
-# The door stands open: built closed at the inner face of the wall, then
-# swung inward on its hinge (south jamb) with its ironwork.
+# The door (2026-12-04): a leaf of the door kit (tools/doors/make_doors.py, design `chapel`), hung by the
+# game at the inner face of the wall on the south jamb; it swings into the nave. Written to chapel.doors.
 DX = -hx + T - 0.10
-door_w, door_i = [], []
-door_w.append(arch_cutter('door', (DX, 0.0, PLINTH + 0.02), 1.31, 2.50, 0.07, 'X'))
-for side in (-1, 1):
-    for k in range(-2, 3):
-        door_i.append(box('groove', DX + side * 0.036, DX + side * 0.046, k * 0.26 - 0.006, k * 0.26 + 0.006, PLINTH + 0.05, PLINTH + 1.95))
-    for z in (0.45, 1.25, 2.0):
-        door_i.append(box('strap', DX + side * 0.036, DX + side * 0.056, -0.62, 0.62, PLINTH + z - 0.035, PLINTH + z + 0.035))
-    door_i.append(box('handle', DX + side * 0.04, DX + side * 0.10, 0.40, 0.46, PLINTH + 1.05, PLINTH + 1.20))
-ang = math.radians(-100.0)
-for o in door_w + door_i:
-    for v in o.data.vertices:
-        dx, dy = v.co.x - DX, v.co.y - (-0.675)
-        v.co.x = DX + dx * math.cos(ang) - dy * math.sin(ang)
-        v.co.y = -0.675 + dx * math.sin(ang) + dy * math.cos(ang)
-wood += door_w; iron += door_i
+exec(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'doors', 'door_lib.py')).read())
+put_door('chapel', 's', NPC, (DX, -0.655, PLINTH + 0.02), 90.0, 1.31, 2.50, -100.0, 1.6, 0, 'wood')
 
 # ---------------------------------------------------------------- interior
 # A plain old village church: flagstone floor, two blocks of oak pews, a
@@ -486,6 +473,7 @@ with open(os.path.join(out_dir, 'church.mesh'), 'w') as f:
         f.write('mesh %s %d\n' % (grp, len(tris) // 3))
         for p, n, uv in tris:
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
+write_doors(os.path.join(out_dir, 'chapel.doors'), "the chapel's door (tools/church/make_church.py)")
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out_dir, 'church.blend'))
 print('TILES', {k: len(v) // 3 for k, v in tile_tris.items()})
 print('CHURCH OK', [(o.name, len(o.data.polygons)) for o in (walls, roof_ob, wood_ob, iron_ob, glass_ob)])

@@ -115,7 +115,7 @@ void world_to_ents(const World& w, std::vector<Ent>& out) {
     for (size_t k = 0; k < w.doors.size() && k < size_t(kIdMax); ++k) {
         const DoorEnt& d = w.doors[k];
         Ent e;
-        e.cls = Cls::Door; e.id = uint16_t(k); e.has_dyn = false; e.at = d.mid;
+        e.cls = Cls::Door; e.id = uint16_t(k); e.has_dyn = false; e.at = d.mid; e.sub = door::big(d.def) ? 1 : 0;
         e.slow_n = 2; e.slow[0] = door::pack(d.st); e.slow[1] = d.st.rattle;
         out.push_back(e);
     }

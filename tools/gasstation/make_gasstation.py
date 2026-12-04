@@ -912,6 +912,8 @@ def diner():
             for j in range(3): cyl(WHITE, (bx0 + 0.2, y + 0.3 + 0.1 * j, FL + 0.94), (bx0 + 0.2, y + 0.3 + 0.1 * j, FL + 1.2), 0.04, 8)
     # ---- the kitchen behind its wall: a pass, a door gap, a range and a hood to look at
     wall((KX - 0.1, 4.0, 2.3), (KX + 0.1, 5.2, CEIL), WALL, col=False)                                  # the doorway's head
+    # (2026-12-04: the gap has a door - a steel leaf of the world's that swings into the kitchen and shuts itself)
+    put_door('steel', 's', 8, (KX, 4.0, FL), 90.0, 1.2, 2.3 - FL, 95.0, 0.8, 2.5, 'white')
     wall((KX - 0.1, 5.2, FL), (KX + 0.1, N, 1.15), 'g_subway'); wall((KX - 0.1, 5.2, 2.05), (KX + 0.1, N, CEIL), WALL)
     wall((KX - 0.1, 5.2, 1.15), (KX + 0.1, 7.6, 2.05), WALL); wall((KX - 0.1, 16.4, 1.15), (KX + 0.1, N, 2.05), WALL)
     wall((KX - 0.1, 2.9, FL), (KX + 0.1, 4.0, CEIL), WALL)

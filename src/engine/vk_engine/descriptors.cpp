@@ -769,14 +769,16 @@ void VulkanEngine::update_scene_ubo() {
         if (night <= 0.01f && !office_lights_.empty() && glm::distance(player_.eye_position(), office_pos_) < 110.0f)
             for (size_t k = 0; k < office_lights_.size() && k < 6; ++k)
                 put(k, glm::vec4(office_lights_[k], 3.4f));
-        // ... and the service station's, the six nearest the eye.
-        if (night <= 0.01f && !station_lights_.empty() && (glm::distance(player_.eye_position(), station_pos_) < 110.0f ||
-                                                           glm::distance(player_.eye_position(), glm::vec3(kTowerX - 52.0f, kTowerH + 4.0f, kTowerZ)) < 90.0f)) {       // (or in and round the tower's lobby: its lights are in the same list)
+        // ... and the rooms' lamps of every building that names them (`lightin`: the service station's, the tower
+        // lobby's, the hospital's lobby, stretcher hall and stair lobbies - 2026-12-04, before that only round the
+        // station and the tower's lobby): the six nearest the eye, when one of them is within 110 m.
+        if (night <= 0.01f && !station_lights_.empty()) {
             std::vector<std::pair<float, size_t>> st_near;
             for (size_t k = 0; k < station_lights_.size(); ++k) st_near.push_back({ glm::distance(player_.eye_position(), station_lights_[k]), k });
             std::sort(st_near.begin(), st_near.end());
-            for (size_t k = 0; k < st_near.size() && k < 6; ++k)
-                put(k, glm::vec4(station_lights_[st_near[k].second], 3.4f));
+            if (st_near[0].first < 110.0f)
+                for (size_t k = 0; k < st_near.size() && k < 6; ++k)
+                    put(k, glm::vec4(station_lights_[st_near[k].second], 3.4f));
         }
         // ... and the airfield's rooms (the hangar, the tower, the operations building, the guard
         // house): ALL their lamps, day and night (airfield.cpp airfield_room_lights). The six

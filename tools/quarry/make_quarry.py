@@ -25,6 +25,7 @@ OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 
+exec(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'doors', 'door_lib.py')).read())       # (put_door: the doors of the world, 2026-12-04)
 G = {}          # material -> [(p, n, uv)] three per triangle
 COL = []        # (lo, hi) boxes the player collides with
 LIGHTS = []     # floodlights: light the ground at night
@@ -465,13 +466,23 @@ def control_cabin(x, y):
 def portacabin(x, y, z, ang, L=9.6, W=3.0, Hh=2.8, door=True):
     fr = Frame(x, y, z, ang)
     hl, hw = L * 0.5, W * 0.5
-    fr.box('q_cabin', (-hl, -hw, 0.0), (hl, hw, Hh))
+    # (2026-12-04: a cabin was one solid box with a door painted on it. Now it is a room: a floor, a roof, four
+    #  thin walls, a doorway with a leaf of the door kit - src/npc/door.h - and what stands in it is really in it.)
+    wt = 0.07
+    nwin = int(L / 2.4)
+    du = -hl + 1.0 + (nwin // 2) * (L - 2.0) / max(nwin - 1, 1)
+    fr.box('q_cabin_d', (-hl, -hw, 0.0), (hl, hw, 0.2)); fr.collide((-hl, -hw, 0.0), (hl, hw, 0.2))
+    fr.box('q_cabin', (-hl, -hw, Hh - 0.14), (hl, hw, Hh)); fr.collide((-hl, -hw, Hh - 0.14), (hl, hw, Hh))
+    walls = [((-hl, hw - wt, 0.2), (hl, hw, Hh - 0.14)), ((-hl, -hw + wt, 0.2), (-hl + wt, hw - wt, Hh - 0.14)), ((hl - wt, -hw + wt, 0.2), (hl, hw - wt, Hh - 0.14))]
+    if door: walls += [((-hl, -hw, 0.2), (du - 0.48, -hw + wt, Hh - 0.14)), ((du + 0.48, -hw, 0.2), (hl, -hw + wt, Hh - 0.14)), ((du - 0.48, -hw, 2.22), (du + 0.48, -hw + wt, Hh - 0.14))]
+    else: walls.append(((-hl, -hw, 0.2), (hl, -hw + wt, Hh - 0.14)))
+    for (a, b) in walls: fr.box('q_cabin', a, b); fr.collide(a, b)
+    fr.box('q_desk', (-hl + wt, -hw + wt, 0.2), (hl - wt, hw - wt, 0.215))                                # a vinyl floor
     fr.box('q_cabin_d', (-hl - 0.05, -hw - 0.05, Hh - 0.12), (hl + 0.05, hw + 0.05, Hh + 0.05))      # the roof's lip
     fr.box('q_cabin_d', (-hl - 0.04, -hw - 0.04, -0.05), (hl + 0.04, hw + 0.04, 0.18))                # the base frame
     for sx in (-hl, hl):
         for sy in (-hw, hw):
             fr.box('q_cabin_d', (sx - 0.12, sy - 0.12, 0.0), (sx + 0.12, sy + 0.12, Hh + 0.05))       # corner posts
-    nwin = int(L / 2.4)
     for k in range(nwin):
         u = -hl + 1.0 + k * (L - 2.0) / max(nwin - 1, 1)
         if door and k == nwin // 2: continue
@@ -482,13 +493,15 @@ def portacabin(x, y, z, ang, L=9.6, W=3.0, Hh=2.8, door=True):
             fr.box('q_steel', (u - 0.55 + 0.275 * g - 0.01, -hw - 0.13, 1.03), (u - 0.55 + 0.275 * g + 0.01, -hw - 0.11, 2.02))
     if door:
         u = -hl + 1.0 + (nwin // 2) * (L - 2.0) / max(nwin - 1, 1)
-        fr.box('q_paint_b', (u - 0.48, -hw - 0.05, 0.18), (u + 0.48, -hw - 0.01, 2.2))
-        fr.box('q_steel', (u + 0.3, -hw - 0.1, 1.0), (u + 0.38, -hw - 0.05, 1.05))
+        for (a, b) in (((u - 0.53, 0.2), (u - 0.48, 2.27)), ((u + 0.48, 0.2), (u + 0.53, 2.27)), ((u - 0.53, 2.22), (u + 0.53, 2.27))):      # the frame
+            fr.box('q_cabin_d', (a[0], -hw - 0.02, a[1]), (b[0], -hw + wt + 0.01, b[1]))
+        fr.box('q_grate', (u - 0.6, -hw - 0.7, 0.0), (u + 0.6, -hw - 0.02, 0.1)); fr.collide((u - 0.6, -hw - 0.7, -0.2), (u + 0.6, -hw - 0.02, 0.1))        # a step
+        h = fr((u - 0.48, -hw + 0.035, 0.2))
+        put_door('cabin', 's', NPC, h, math.degrees(ang), 0.96, 2.02, -100.0, 0.9, 4.0, '#1c3a6e')
         fr.box('q_lamp_w', (u - 0.12, -hw - 0.2, 2.35), (u + 0.12, -hw - 0.05, 2.45))
     for k in range(2):                                                                                # the end windows
         fr.box('q_glass', (hl + 0.01, -0.6, 1.07), (hl + 0.05, 0.6, 1.98))
     fr.box('q_steel', (hl - 1.0, hw, 1.8), (hl - 0.3, hw + 0.4, 2.3))                                # an air conditioner
-    fr.collide((-hl, -hw, 0.0), (hl, hw, Hh))
     return fr
 
 
@@ -503,7 +516,16 @@ def office(x, y):
     for k in range(14):
         z = 0.2 * (k + 1)
         box('q_grate', (x - 4.9 + 0.25 * k, y - 2.6, z - 0.03), (x - 4.6 + 0.25 * k, y - 1.6, z))
-    box('q_grate', (x - 1.4, y - 2.8, 2.82), (x + 1.4, y - 1.55, 2.88))
+        collide((x - 4.9 + 0.25 * k, y - 2.6, z - 0.2), (x - 4.6 + 0.25 * k, y - 1.6, z))
+    box('q_grate', (x - 1.4, y - 2.8, 2.82), (x + 1.4, y - 1.55, 2.88)); collide((x - 1.4, y - 2.8, 2.7), (x + 1.4, y - 1.5, 2.88))
+    # the third cabin is the mess room: a table, two benches, lockers, a kettle's shelf
+    mx = x + 10.6
+    box('q_desk', (mx - 1.0, y - 0.1, 0.92), (mx + 1.0, y + 0.6, 0.96)); collide((mx - 1.0, y - 0.1, 0.2), (mx + 1.0, y + 0.6, 0.96))
+    for lx in (mx - 0.9, mx + 0.9): box('q_steel', (lx - 0.03, y - 0.05, 0.2), (lx + 0.03, y + 0.55, 0.92))
+    for by in (y - 0.5, y + 0.85): box('q_desk', (mx - 0.9, by, 0.62), (mx + 0.9, by + 0.3, 0.66))
+    for k in range(4): box('q_cabin_d', (mx + 1.9 + 0.38 * k, y + 0.95, 0.2), (mx + 2.26 + 0.38 * k, y + 1.4, 2.0))
+    collide((mx + 1.9, y + 0.95, 0.2), (mx + 3.42, y + 1.43, 2.0))
+    LIGHTS_IN.append((mx, y, 2.5, 0.7))
     for xs in (x - 1.4, x + 1.4):
         beam('q_steel_y', (xs, y - 2.8, 0.0), (xs, y - 2.8, 2.85), 0.1)
     beam('q_paint_y', (x - 4.9, y - 2.6, 1.0), (x - 1.4, y - 2.6, 3.85), 0.05)
@@ -561,7 +583,7 @@ def weighbridge(x, y):
             box('q_paint_k', (x - 9.0 + 1.8 * k, y + s * 1.75 - 0.152, 0.03), (x - 8.1 + 1.8 * k, y + s * 1.75 + 0.152, 0.302))
     # the weigh office (south = -Y side in Blender is +z in game: game z 405 -> Blender Y -15)
     oy = y - 4.4
-    portacabin(x, oy, 0.0, 0.0, L=4.8, W=2.6, door=False)
+    portacabin(x, oy, 0.0, 0.0, L=4.8, W=2.6)
     box('q_glass', (x - 1.5, oy + 1.29, 1.0), (x + 1.5, oy + 1.33, 2.05))
     LIGHTS_IN.append((x, oy, 2.5, 0.7))
     SEATS.append(('desk', x, oy + 0.4, 0.45, 0.0, 1.0))
@@ -930,6 +952,7 @@ with open(os.path.join(OUT, 'quarry.mesh'), 'w') as f:
         for p, n, uv in v:
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
 def yaw(fx, fy): return math.atan2(fx, fy)        # the game's yaw of a way of facing (0 = north, toward -z)
+write_doors(os.path.join(OUT, 'quarry.doors'), "the quarry's doors (tools/quarry/make_quarry.py)")
 with open(os.path.join(OUT, 'quarry.col'), 'w') as f:
     f.write('# quarry.mesh: colliders, lights, roofs, what makes a noise - game space (x east, y up, z south), from its origin (engine/quarry.h kOriginX/Z, kF)\n')
     for lo, hi in COL:

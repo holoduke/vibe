@@ -36,6 +36,7 @@ OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 
+exec(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'doors', 'door_lib.py')).read())       # (put_door, door_room: the doors of the world, 2026-12-04)
 G = {}          # material -> [(p, n, uv)] three per triangle
 COL = []        # (lo, hi) boxes the player collides with
 LIGHTS = []     # points that light the ground at night (floodlights, lamps)
@@ -540,7 +541,7 @@ def hut(x0, x1, y0, y1):
             box('a_render', (a, c and y1 - t, F), (236.8, y1, F + H), col=True)
             box('a_render', (238.0, y1 - t, F), (x1, y1, F + H), col=True)
             box('a_render', (236.8, y1 - t, F + 2.15), (238.0, y1, F + H))
-            box('a_door', (236.8, y1 - 0.06, F), (237.0, y1 - 0.02 + 0.9, F + 2.15))
+            put_door('steel', 's', NPC, (236.8, y1 - 0.125, F), 0.0, 1.2, 2.15, 95.0, 1.0, 4.0, 'steel')       # (the door kit's leaf; it opens outward)
             continue
         box('a_render', (a, b, F), (c, d, F + 1.0), col=True)
         box('a_render', (a, b, F + 2.4), (c, d, F + H))
@@ -670,7 +671,8 @@ def hangar():
         for X in (HX0 + 0.35, HX1 - 0.35):
             box(STEEL, (X - 0.2, y - 0.2, F), (X + 0.2, y + 0.2, HE))
     for X0 in (HX0, HX1 - t):
-        box('a_clad', (X0, HY0, F), (X0 + t, HY1, HE), col=True)
+        if X0 == HX0: box('a_clad', (X0, HY0, F), (X0 + t, HY1, HE), col=True)
+        else: solid_but(box, collide, (X0, HY0, F), (X0 + t, HY1, HE), (X0 - 0.1, HY0 + 6.0, F - 0.1), (X0 + t + 0.1, HY0 + 7.2, F + 2.2), g='a_clad')
         # a band of translucent panels near the top
         box('a_panel', (X0 - 0.01, HY0 + 1.0, HE - 1.6), (X0 + t + 0.01, HY1 - 1.0, HE - 0.6))
     # the roof: cladding over the arch, outside; a lining inside
@@ -707,14 +709,22 @@ def hangar():
     text('a_paint_w', 'HANGAR 1', 2.2, ((HX0 + HX1) * 0.5, HY0 - 0.02, DH + 2.0), 'S', depth=0.03)
     # six door leaves, 13.3 m each: three stacked open at each end
     leaf = (HX1 - HX0) / 6.0
+    # (2026-12-04: they are doors of the world now - the door kit's `hangar` leaf, src/npc/door.h: each slides on
+    #  its own track, the three of a side stack 6 m out past the corner on an outrigger; they stand open at the
+    #  start, the key shuts and opens each. 1.6 m/s.)
+    OUTR = 6.0
+    box(STEEL, (HX0 - OUTR - 1.0, HY0 - 2.0, DH), (HX1 + OUTR + 1.0, HY0 - 0.5, DH + 0.35))          # the tracks' box
+    for X in (HX0 - OUTR - 0.8, HX1 + OUTR + 0.8):                                                  # the outriggers' posts
+        box(STEEL, (X - 0.2, HY0 - 1.45, F - 0.15), (X + 0.2, HY0 - 1.05, DH)); collide((X - 0.2, HY0 - 1.45, 0.0), (X + 0.2, HY0 - 1.05, DH))
+    for k in range(3): box(STEEL, (HX0 - OUTR - 1.0, HY0 - 0.78 - 0.45 * k, F - 0.02), (HX1 + OUTR + 1.0, HY0 - 0.72 - 0.45 * k, F + 0.012))      # the floor rails
     for side in (-1, 1):
         for k in range(3):
-            X0 = (HX0 + 0.5 + k * 0.05 * 0) if side < 0 else (HX1 - 0.5 - leaf)
-            yy = HY0 - 0.6 - 0.45 * k
-            door_leaf(X0, yy, leaf, DH)
-            collide((X0, yy - 0.35, F), (X0 + leaf, yy, DH))
-    # doors in the side walls for people (east wall, toward the tower)
-    box('a_door', (HX1 + 0.01, HY0 + 6.0, F), (HX1 + 0.06, HY0 + 7.2, F + 2.2))
+            yy = HY0 - 0.75 - 0.45 * k
+            run = k * leaf + OUTR
+            if side < 0: put_door('hangar', 'l', OPEN | NPC, (HX0 + k * leaf, yy, F - 0.02), 0.0, leaf, DH - F, -run, run / 1.6, 0, '#8d9499')
+            else: put_door('hangar', 'l', OPEN | NPC, (HX1 - k * leaf, yy, F - 0.02), 180.0, leaf, DH - F, -run, run / 1.6, 0, '#8d9499')
+    # a door in the east wall for people (toward the tower): the door kit's steel leaf, outward
+    put_door('steel', 's', NPC, (HX1 - 0.15, HY0 + 6.0, F), 90.0, 1.2, 2.2, -100.0, 1.0, 4.0, 'steel')
     box(BLACK, (HX1 + 0.01, HY0 + 5.9, F + 2.2), (HX1 + 0.08, HY0 + 7.3, F + 2.3))
     SHELTERS.append((HX0, HY0, HX1, HY1, HE))
     # inside: the back wall's workshop - benches, tool chests, a parts rack, oil drums, a compressor
@@ -879,12 +889,19 @@ def tower():
     F = PAVE
     s = 3.2; H = 15.0
     box(CONC, (TX - s - 1.5, TY - s - 1.5, -0.3), (TX + s + 1.5, TY + s + 1.5, F + 0.15), col=True)
-    box('a_render', (TX - s, TY - s, F + 0.15), (TX + s, TY + s, H), col=True)
+    # (2026-12-04: the door was a panel on the solid shaft. Now: the door kit's steel door, a stair lobby
+    #  3.0 x 2.8 m behind it, and the door to the stair up to the cab - locked: controllers only.)
+    TZ = F + 0.15
+    solid_but(box, collide, (TX - s, TY - s, TZ), (TX + s, TY + s, H), (TX - 1.5, TY - s - 0.1, TZ - 0.1), (TX + 1.5, TY - s + 2.8, TZ + 2.65), g='a_render')
+    door_room(box, collide, (TX - 1.5, TY - s, TZ), (TX + 1.5, TY - s + 2.8, TZ + 2.6), 'S', TX - 0.6, TX + 0.6, dh=2.15, wall='a_render', floor=CONC, ceil=WHITE, t=0.15, lights=LIGHTS_IN, lamp=LIGHT)
+    put_door('steel', 's', 0, (TX - 0.6, TY - s + 0.07, TZ), 0.0, 1.2, 2.15, -100.0, 1.0, 4.0, 'steel')
+    put_door('steel', 's', LOCKED, (TX + 0.5, TY - s + 2.61, TZ), 180.0, 1.0, 2.08, 95.0, 1.0, 0, 'white', 1)
+    text(BLACK, 'TOWER CAB', 0.12, (TX, TY - s + 2.64, TZ + 2.28), 'S', depth=0.01)
+    box('a_lamp_r', (TX + 1.15, TY - s + 2.62, TZ + 1.2), (TX + 1.25, TY - s + 2.65, TZ + 1.3))          # (the card reader's red eye)
     for k in range(4):        # small windows up the shaft, south and west
         z = F + 2.5 + k * 3.0
         box(GLASS, (TX - 0.5, TY - s - 0.02, z), (TX + 0.5, TY - s + 0.02, z + 1.0))
         box(GLASS, (TX - s - 0.02, TY - 0.5, z), (TX - s + 0.02, TY + 0.5, z + 1.0))
-    box('a_door', (TX - 0.6, TY - s - 0.05, F + 0.15), (TX + 0.6, TY - s, F + 2.3))
     box(CONC, (TX - 1.2, TY - s - 1.5, F), (TX + 1.2, TY - s, F + 0.15))
     # the cab: wider than the shaft, a balcony round it, glass leaning out
     c = 4.6; Z0 = H; Z1 = H + 3.6
@@ -1277,8 +1294,8 @@ def entrance():
     box(GLASS, (188.5, y - 0.03, F + 2.75), (191.5, y + 0.03, F + OH + 0.5))
     box('a_render', (182.0, y - T / 2, F + OH + 0.5), (198.0, y + T / 2, R))
     box(STEEL, (182.0, y - 0.06, F - 0.01), (198.0, y + 0.06, F + 0.04))
-    # the doors: two glass leaves slid open behind the glass
-    box(GLASS, (187.0, y + 0.08, F), (188.55, y + 0.12, F + 2.7)); box(GLASS, (191.45, y + 0.08, F), (193.0, y + 0.12, F + 2.7))
+    # the doors: two automatic glass leaves that slide behind the glass
+    put_pair('slide_tall', 'l', AUTO | NPC, (190.0, y + 0.10, F), 0.0, 1.5, 2.72, 1.5, 0.9, 0, 'white')       # (the door kit's leaves: they part for whoever comes)
     # the doorway's frame: two upright lines of light, a white header with the name in light
     for x0 in (188.25, 191.6):
         box('a_lamp_b', (x0, y - 0.32, F), (x0 + 0.15, y - 0.06, F + 2.75))
@@ -1390,10 +1407,9 @@ def door_set(d0, d1, y, s, z):
     w = d1 - d0 - 0.12
     # (2026-11-29, the owner: "some doors are half closed". The leaf stood square into the room,
     #  across the way in: now it is swung right back, flat on the room's wall beside the opening.)
-    y0, y1 = sorted((y + s * (T / 2 + 0.02), y + s * (T / 2 + 0.06)))
-    box('a_door', (d0 + 0.03 - w, y0, z + 0.01), (d0 + 0.03, y1, z + 2.24))
-    h0, h1 = sorted((y + s * (T / 2 + 0.06), y + s * (T / 2 + 0.12)))
-    box('a_galv', (d0 + 0.09 - w, h0, z + 1.0), (d0 + 0.21 - w, h1, z + 1.04))
+    # (2026-12-04: the leaf is the door kit's - a door of the world; it stands open, swung back on the room's
+    #  wall as before, and the key shuts it.)
+    put_door('office', 's', OPEN | NPC, (d0 + 0.06, y + s * (T / 2 - 0.02), z + 0.01), 0.0, w, 2.23, s * 174.0, 1.2, 0, 'white')
     e0, e1 = sorted((y - s * (T / 2 + 0.03), y - s * (T / 2 + 0.06)))
     box('a_exit', ((d0 + d1) * 0.5 - 0.22, e0, z + 2.42), ((d0 + d1) * 0.5 + 0.22, e1, z + 2.58))
 
@@ -1468,6 +1484,20 @@ def wall_clock(x, y, s, z):
     box(WHITE, (x - 0.17, w0, z - 0.17), (x + 0.17, w1, z + 0.17))
     h0, h1 = sorted((y + s * 0.034, y + s * 0.038))
     box('a_black', (x - 0.008, h0, z), (x + 0.008, h1, z + 0.13)); box('a_black', (x, h0, z - 0.008), (x + 0.09, h1, z + 0.008))
+
+
+def outer_doors():
+    """The operations building's outer doors (2026-12-04; they were bare openings): the north door - a frame
+    that narrows the opening to one leaf - and the west door to the apron, a pair. The door kit's leaves, closers."""
+    F = OF; T = 0.3
+    for (a, b) in ((214.0, 214.15), (215.25, 215.4)): box('a_desk', (a, OY1 - T / 2 - 0.02, F), (b, OY1 + T / 2 + 0.02, F + 2.3))
+    box('a_desk', (214.0, OY1 - T / 2 - 0.02, F + 2.23), (215.4, OY1 + T / 2 + 0.02, F + 2.3))
+    collide((214.0, OY1 - T / 2, F), (214.15, OY1 + T / 2, F + 2.3)); collide((215.25, OY1 - T / 2, F), (215.4, OY1 + T / 2, F + 2.3))
+    put_door('office', 's', NPC, (214.15, OY1 + 0.05, F + 0.01), 0.0, 1.1, 2.22, 95.0, 1.0, 4.0, 'steel')
+    y0, y1 = CORR0 + 0.3, CORR1 - 0.3
+    for (a, b) in ((y0, y0 + 0.05), (y1 - 0.05, y1)): box('a_desk', (OX0 - T / 2 - 0.02, a, F), (OX0 + T / 2 + 0.02, b, F + 2.3))
+    box('a_desk', (OX0 - T / 2 - 0.02, y0, F + 2.25), (OX0 + T / 2 + 0.02, y1, F + 2.3))
+    put_pair('office', 's', NPC, (OX0 - 0.05, 0.5 * (y0 + y1), F + 0.01), 90.0, 1.15, 2.24, 95.0, 1.0, 4.0, 'steel')
 
 
 def interior_details():
@@ -1681,6 +1711,7 @@ hangar()
 hangar_tech()
 tower()
 ops()
+outer_doors()
 apron_things()
 nav()
 
@@ -1694,6 +1725,7 @@ with open(os.path.join(OUT, 'airfield.mesh'), 'w') as f:
         for p, n, uv in v:
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
 def yaw(fx, fy): return math.atan2(fx, fy)        # the game's yaw of a way of facing (0 = north, toward -z)
+write_doors(os.path.join(OUT, 'airfield.doors'), "the airfield's doors (tools/airfield/make_airfield.py)")
 with open(os.path.join(OUT, 'airfield.col'), 'w') as f:
     f.write('# airfield.mesh: colliders, lights, shelters, no-grass rectangles, pads, aircraft stands - game space (x east, y up, z south), from its origin (engine/airfield.h kOriginX/Z)\n')
     for lo, hi in COL:

@@ -523,7 +523,9 @@ def tank_farm():
     # the pump house (deluge pumps): its door, louvres, a sign
     with zn('pumphouse'):
         box('white', (-66.0, -48.0, 0.0), (-62.0, -40.0, 3.4)); box('steel_dark', (-66.2, -48.2, 3.4), (-61.8, -39.8, 3.6))
-        box('door', (-62.0, -44.9, A), (-61.96, -43.9, A + 2.1), skip='-x'); box('dark', (-62.0, -46.9, A + 2.2), (-61.97, -45.5, A + 2.9), skip='-x')
+        # (its door: a leaf of the doors' kit, LOCKED - the pumps' room is not built; it was a panel painted on the wall. 2026-12-04)
+        SITE_DOORS.append(('steel', 's', LOCKED, (-61.975, -44.9, A), 90.0, 1.0, 2.1, -100.0, 1.0, 4.0, 'steel'))
+        box('dark', (-62.0, -46.9, A + 2.2), (-61.97, -45.5, A + 2.9), skip='-x')
         for k in range(6): box('gse_steel', (-62.0, -46.9, A + 2.22 + 0.11 * k), (-61.93, -45.5, A + 2.26 + 0.11 * k), skip='-x')
     with zn('d70_pumphouse'):
         plate(T(-61.95, -42.9, A + 1.9) @ FACE, 1.1, 0.34, 'g_p_red', [('DELUGE PUMPS', 0.1, 0.02), ('KEEP CLEAR', 0.05, -0.1)], tg='white')

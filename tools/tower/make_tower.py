@@ -33,6 +33,7 @@ OUT = os.path.join(ROOT, 'assets', 'tower')
 os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 
+exec(open(os.path.join(ROOT, 'tools', 'doors', 'door_lib.py')).read())       # (put_door: the doors of the world, 2026-12-04)
 G = {}          # material -> [(p, n, uv)] three per triangle
 COL = []        # (lo, hi) boxes the player collides with
 LIGHTS = []     # points
@@ -186,7 +187,8 @@ def podium():
         # a bronze fin on every post, 60 cm proud, full height
         t0 = Vector((-n0.y, n0.x, 0.0))
         for (da, wa, db, wb) in ((0.0, -0.09, 0.50, -0.09), (0.50, -0.09, 0.60, -0.03), (0.60, -0.03, 0.60, 0.03), (0.60, 0.03, 0.50, 0.09), (0.50, 0.09, 0.0, 0.09)):
-            quad('g_t_frame', p0 + n0 * db + t0 * wb, p0 + n0 * da + t0 * wa, p1 + n0 * da + t0 * wa, p1 + n0 * db + t0 * wb)
+            f0 = p0 + Vector((0, 0, 3.6)) if (side == 0 and k == 6) else p0       # (the post in the middle of the doorway: its fin starts over the portal - it stood in the way in)
+            quad('g_t_frame', f0 + n0 * db + t0 * wb, f0 + n0 * da + t0 * wa, p1 + n0 * da + t0 * wa, p1 + n0 * db + t0 * wb)
         # the stone band under the first floor of glass
         quad('g_t_stone', band0[i][0], band0[j][0], band1[j][0], band1[i][0])
         quad('g_t_stone', B[i][0] - Vector((0, 0, 1.1)), B[j][0] - Vector((0, 0, 1.1)), band0[j][0], band0[i][0])
@@ -218,6 +220,19 @@ def podium():
         box('g_t_brass', (x + 0.5, y - 0.06, 4.05), (x + 7.6, y + 0.06, 4.25))
         cyl('g_t_brass', (x + 0.6, y, 7.2), (x + 6.6, y, 4.25), 0.035, 8)
     text('g_t_brass', 'VIBE TOWER', 0.95, (x + 0.68, 0.0, 5.0), 'E', depth=0.06)
+    # THE DOORS (2026-12-04; the doorway was a bare gap 5.5 m wide): fixed glass at both sides, a transom with the
+    # track at 2.7 m, glass over it, and two automatic sliding leaves of the door kit (`slide_tall`) that part
+    # in the middle and run behind the side glass.
+    for (a, b) in ((-2.76, -1.4), (1.4, 2.76)):
+        quad2('g_glass', (x, a, FL), (x, b, FL), (x, b, 2.7), (x, a, 2.7))
+        box('g_t_frame', (x - 0.05, a, FL - 0.02), (x + 0.05, b, FL + 0.06))
+        collide((x - 0.1, a, 0.0), (x + 0.1, b, 3.4))
+    for yy in (-1.4, 1.4): box('g_t_frame', (x - 0.05, yy - 0.04, FL), (x + 0.05, yy + 0.04, 2.7))
+    box('g_t_frame', (x - 0.16, -2.76, 2.7), (x + 0.08, 2.76, 2.84))
+    box('g_lcd', (x + 0.08, -0.12, 2.74), (x + 0.09, 0.12, 2.80))                    # (the sensor's eye)
+    quad2('g_glass', (x, -2.76, 2.84), (x, 2.76, 2.84), (x, 2.76, 3.4), (x, -2.76, 3.4))
+    collide((x - 0.1, -2.76, 2.7), (x + 0.1, 2.76, 3.4))
+    put_pair('slide_tall', 'l', AUTO | NPC, (x - 0.10, 0.0, FL), 90.0, 1.4, 2.68, 1.36, 0.9, 0, 'white')
     SHELTERS.append((LX0, LY0, LX1 + 7.5, LY1, POD))
 
     # ---- inside: the floor, the ceiling, the core
@@ -391,6 +406,7 @@ with open(os.path.join(OUT, 'tower.col'), 'w') as f:
     for (kind, x, y, z, r, inside) in POTS:
         f.write('pot %s %.3f %.3f %.3f %.3f %s\n' % (kind, x, z, -y, r, 'in' if inside else 'out'))
 
+write_doors(os.path.join(OUT, 'tower.doors'), "the tower's doors (tools/tower/make_tower.py)")
 col = bpy.data.collections.new('tower'); bpy.context.scene.collection.children.link(col)
 for g, v in G.items():
     if not v: continue

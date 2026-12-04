@@ -28,6 +28,7 @@ OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 
+exec(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'doors', 'door_lib.py')).read())       # (put_door, door_room: the doors of the world, 2026-12-04)
 G = {}          # material -> [(p, n, uv)] three per triangle
 COL = []        # (lo, hi) boxes the player collides with
 LIGHTS = []     # points
@@ -399,8 +400,9 @@ def build():
     for i in range(6):
         xa, xb = FRAMES[i] + 0.15, FRAMES[i + 1] - 0.15
         if xb > CORE_X: continue
-        if i == 2:                # the entrance: an open doorway 2.6 m wide in a steel portal
+        if i == 2:                # the entrance: a doorway 2.6 m wide in a steel portal, two glass leaves (the door kit's `lobby`)
             mid = (xa + xb) * 0.5
+            put_pair('lobby', 's', NPC, (mid, YS + 0.16, F), 0.0, 1.3, 2.93, 95.0, 0.9, 3.0, 'steel')
             glass_wall((xa, YS + 0.16), (mid - 1.3, YS + 0.16), F, EAVE - 0.36, 1, (F + 2.95,))
             glass_wall((mid + 1.3, YS + 0.16), (xb, YS + 0.16), F, EAVE - 0.36, 1, (F + 2.95,))
             glass_wall((mid - 1.3, YS + 0.16), (mid + 1.3, YS + 0.16), F + 2.95, EAVE - 0.36, 2)
@@ -426,13 +428,37 @@ def build():
     collide((X0, YN - 0.12, F), (CORE_X, YN + 0.2, EAVE))
 
     # ---------------------------------------------------------------- the concrete core (east end)
-    box(CONC, (CORE_X, YS - 0.5, F), (X1 + 1.4, YN + 0.4, RIDGE + 0.5), True)
-    # board marks: shallow horizontal shadow joints
+    # (2026-12-04: the door in its hall side was a black panel on solid concrete. Now the core is hollow there -
+    #  a plant room 3.0 x 3.1 m behind a steel door of the door kit: the switchboard, the hall's air plant.)
+    PR_Y0, PR_Y1, PR_X1, PR_H = -2.6, 0.5, CORE_X + 3.0, 2.6
+    box(CONC, (CORE_X, YS - 0.5, F), (X1 + 1.4, PR_Y0, RIDGE + 0.5), True)
+    box(CONC, (CORE_X, PR_Y1, F), (X1 + 1.4, YN + 0.4, RIDGE + 0.5), True)
+    box(CONC, (PR_X1, PR_Y0, F), (X1 + 1.4, PR_Y1, RIDGE + 0.5), True)
+    box(CONC, (CORE_X, PR_Y0, F + PR_H + 0.05), (PR_X1, PR_Y1, RIDGE + 0.5), True)
+    door_room(box, collide, (CORE_X, PR_Y0, F), (PR_X1, PR_Y1, F + PR_H), 'W', -1.6, -0.5, dh=2.2, wall=CONC, floor=CONC, ceil='o_soffit', t=0.16, lights=LIGHTS, lamp='o_light')
+    put_door('plant', 's', 0, (CORE_X + 0.08, -1.6, F), 90.0, 1.1, 2.2, -95.0, 1.0, 4.0, 'steel')
+    # in it: the switchboard (grey cabinets with dark doors and lamps), an air handler with its duct, a cable tray
+    for k in range(3):
+        y0 = PR_Y0 + 0.25 + 0.72 * k
+        box('o_metal', (PR_X1 - 0.62, y0, F), (PR_X1 - 0.16, y0 + 0.7, F + 2.0))
+        box('o_black', (PR_X1 - 0.63, y0 + 0.06, F + 0.9), (PR_X1 - 0.62, y0 + 0.64, F + 1.9))
+        box('o_orange', (PR_X1 - 0.635, y0 + 0.30, F + 1.70), (PR_X1 - 0.63, y0 + 0.36, F + 1.76))
+        box('o_light', (PR_X1 - 0.635, y0 + 0.42, F + 1.70), (PR_X1 - 0.63, y0 + 0.46, F + 1.74))
+    collide((PR_X1 - 0.64, PR_Y0 + 0.2, F), (PR_X1 - 0.16, PR_Y0 + 2.45, F + 2.0))
+    box('o_metal', (CORE_X + 0.5, PR_Y1 - 1.0, F + 0.1), (CORE_X + 2.0, PR_Y1 - 0.2, F + 1.5)); collide((CORE_X + 0.5, PR_Y1 - 1.0, F), (CORE_X + 2.0, PR_Y1 - 0.16, F + 1.5))
+    box('o_black', (CORE_X + 0.7, PR_Y1 - 1.01, F + 0.5), (CORE_X + 1.8, PR_Y1 - 1.0, F + 1.2))
+    cyl('o_metal', (CORE_X + 1.25, PR_Y1 - 0.6, F + 1.5), (CORE_X + 1.25, PR_Y1 - 0.6, F + PR_H), 0.2, 12)
+    box('o_metal', (CORE_X + 0.3, PR_Y0 + 0.2, F + 2.3), (PR_X1 - 0.2, PR_Y0 + 0.5, F + 2.34))
+    # board marks: shallow horizontal shadow joints (not across the doorway)
     z = F + 0.6
     while z < RIDGE + 0.4:
-        box('o_joint', (CORE_X - 0.012, YS - 0.512, z), (X1 + 1.412, YN + 0.412, z + 0.025)); z += 0.6
-    # a recessed door on its hall side, and the name on its front
-    box('o_black', (CORE_X - 0.03, -1.6, F), (CORE_X + 0.02, -0.5, F + 2.2))
+        if z < F + 2.3:
+            box('o_joint', (CORE_X - 0.012, YS - 0.512, z), (X1 + 1.412, -1.7, z + 0.025))
+            box('o_joint', (CORE_X - 0.012, -0.4, z), (X1 + 1.412, YN + 0.412, z + 0.025))
+            box('o_joint', (X1 + 1.0, -1.7, z), (X1 + 1.412, -0.4, z + 0.025))
+        else: box('o_joint', (CORE_X - 0.012, YS - 0.512, z), (X1 + 1.412, YN + 0.412, z + 0.025))
+        z += 0.6
+    # the door's steel frame on the hall side, and the name on the core's front
     box(STEEL, (CORE_X - 0.05, -1.7, F), (CORE_X + 0.0, -1.6, F + 2.3)); box(STEEL, (CORE_X - 0.05, -0.5, F), (CORE_X + 0.0, -0.4, F + 2.3)); box(STEEL, (CORE_X - 0.05, -1.7, F + 2.2), (CORE_X + 0.0, -0.4, F + 2.3))
 
     # ---------------------------------------------------------------- the mezzanine
@@ -477,6 +503,7 @@ def build():
     glass_wall((9.0, 2.5), (9.0, YN - 0.1), F, MEZ - 0.27, 3)
     collide((8.94, 2.5, F), (9.06, YN, MEZ))
     box(STEEL, (8.95, 1.2, F), (9.05, 1.3, MEZ - 0.27)); box(STEEL, (8.95, 2.4, F), (9.05, 2.5, MEZ - 0.27)); box(STEEL, (8.95, 1.3, F + 2.2), (9.05, 2.4, F + 2.26))    # the door's posts
+    put_door('office', 's', NPC, (9.0, 1.3, F), 90.0, 1.1, 2.2, -95.0, 0.9, 0, 'white')       # (the meeting room's door: a leaf of the door kit, into the room)
     box(WOOD, (10.0, 3.3, F + 0.72), (13.6, 4.7, F + 0.76))                                     # the table
     for x in (10.5, 13.1):
         box(STEEL, (x - 0.04, 3.6, F), (x + 0.04, 4.4, F + 0.72))
@@ -748,6 +775,7 @@ with open(os.path.join(OUT, 'office.mesh'), 'w') as f:
         f.write('mesh %s %d\n' % (g, len(v) // 3))
         for p, n, uv in v:
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
+write_doors(os.path.join(OUT, 'office.doors'), "the launch pavilion's doors (tools/office/make_office.py)")
 with open(os.path.join(OUT, 'office.col'), 'w') as f:
     f.write('# office.mesh: colliders and lights, game space (x east, y up, z south), from its origin\n')
     for lo, hi in COL:
