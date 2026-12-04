@@ -347,6 +347,10 @@ target_link_libraries(imgui PUBLIC Vulkan::Vulkan glfw)
 add_library(vibe_core STATIC
     src/engine/world_places.cpp
     src/npc/npc.cpp
+    src/npc/npc_people.cpp
+    src/npc/npc_traffic.cpp
+    src/npc/npc_step.cpp
+    src/npc/npc_crowd.cpp
     src/npc/commute.cpp
     src/npc/road_graph.cpp
     src/npc/medic.cpp
