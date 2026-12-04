@@ -4665,3 +4665,40 @@ Levels in that scene: 38 - 44 FULL, 41 - 53 MEDIUM, 356 - 365 FAR, 7 sites aslee
 **Is the world still alive far away.** (1) Ten minutes of their life at twenty times the speed (`VIBE_NPC_FAST=20`, the same scene; that speed is rough on the traffic by itself): without the brain 120 trips done, 391 routes planned, 113 cars stuck, 19 wedged, 1 off its path; with it 127 trips, 388 routes, 124 stuck, 11 wedged, 3 off their path. (2) The unit test's commuters with a player 630 m from their car park: 16 trips in forty minutes against 13 in full detail, none stuck, no overlap. (3) A drive (`build/trshot/brain1_drive*.png`: `VIBE_TEST_JEEP=1,9 VIBE_TEST_DRIVE=tower VIBE_SHOT_SEQ=1500,5`, 150 s): traffic ahead on the coast road, and at the service station - 3 km from where the drive began - a queue with its brake lights on and the forecourt in use; the test's driver ran into the queue's tail, whereupon the station's people were afraid and 60 - 80 of them FULL by their state (levels over the drive: 7 - 15 FULL, 81 - 98 MEDIUM, 342 - 359 FAR on the road; 94 - 108 FULL at the station after the crash).
 
 **Not done.** The ambulances, the lorries, the road works' teams, the aircraft that taxi and the sharks are not stepped by the brain: fleets of a dozen with fixed steps and no dt in their code (under 10 us a frame together; the sharks have their own streaming radius); they only share its rule for "seen". The doors' look at who is near is still five times a second for every door. The commuters' step still makes its lists of bodies and publishes all 220 cars every step (50 us a step). A planner's square asked by a car that stands wedged is 5 ms in one frame, as before (the car AI round's cost; it is the worst frame now). Clients: the levels follow the nearest of all players by construction and the tests give two players - NOT looked at with two instances. Nobody watched a promotion happen in motion on the screen (stills, the tests' bound on what is shown, and counts).
+
+## Reorganising for maintainability: the survey and the plan (2026-12-04)
+
+The owner's wish: future work stays fast and safe. Nothing here changes what the game does.
+
+**The survey (numbers of 2026-12-04, tracked files).** 486 source files, 200,000 lines; 212 shader files, 45,800 lines.
+- *Largest sources*: `vk_engine/jeep.cpp` 5384, `npc/npc.cpp` 4551, `engine/vk_engine.h` 4000, `npc/commute.cpp` 2966,
+  `engine/physics_world.cpp` 2705, `vk_engine/npc_world.cpp` 2490, `anim/character_animator.cpp` 2118,
+  `vk_engine/rocket.cpp` 2049, `engine/highway.cpp` 2024, `vk_engine/pipelines_setup.cpp` 1991. 36 sources are over the
+  1200-line mark of "Conventions". Largest shaders: `terrain_rm_main_water.glsl` 2887, `deferred_lighting.frag` 2796,
+  `compose.frag` 1928, `terrain_raymarch.frag` 1822.
+- *Headers that rebuild the most* (files that include them directly): `vk_engine/internal.h` 125, `engine/log.h` 121,
+  `engine/vk_engine.h` 120, `engine/globe.h` 59, `engine/vk_pipelines.h` 58, `engine/terrain.h` 49, `npc/npc.h` 33,
+  `engine/highway.h` 33.
+- *Mixed folders*: `src/engine/vk_engine/` holds 140 `.cpp` of every subject side by side (passes, places, vehicles,
+  people, network, menus); `src/engine/` 190 more; `shaders/` 212 files flat; `tools/` 50 folders that are almost all
+  one model's Blender script each (clear enough), plus loose `split_*.pl`, `diff_ppm.cpp`, `ppm2png.*`.
+- *Project tools outside the repository*: `build/trshot/` (ignored by git) holds `bld.sh`, `run.sh`, `lan_pair.sh` and
+  `AGENT_RULES.md` that every recipe in this file names, among 400 one-off edit scripts and thousands of pictures.
+- *Test hooks*: 879 different `VIBE_*` names are read in `src/` (1123 `getenv` calls); this file names 827, not the same
+  set. 35 are `*_OLD` / `VIBE_OLD_*` opt-outs of a path that was replaced.
+- *Duplicated helpers*: `sstep` four times, `smooth01` three; no `.bak` or dead files are tracked.
+
+**The plan, in this order, each step its own commit that builds and passes every unit test:**
+1. The agent tools become tracked files in `tools/dev/` (`bld.sh`, `run.sh`, `lan_pair.sh`, `AGENT_RULES.md`); the
+   old paths under `build/trshot/` stay as two-line forwarders, the locks, cfgs and pictures stay where they are.
+2. One table of the `VIBE_*` hooks (`docs/HOOKS.md`: name, owner file, what the code says about it), written by
+   `tools/dev/hooks.pl` and held true by a unit test.
+3. `vk_engine/*.cpp` sorted into folders by subject (the headers stay: no include line changes).
+4. `npc/npc.cpp` cut along its own section lines.
+5. Obsolete `*_OLD` switches out where the new path has been the default for a release and nobody names the old one.
+6. This file: a current map at the top, the dated rounds below it.
+
+**Deliberately not in this round** (another session and a second agent have work in them; a moved file would lose
+it): `vk_engine/jeep.cpp`, the `car_*` files, the smoke / particle files, `vk_engine.h`, `npc_world.cpp`, the loader
+files, `shaders/cube.frag`, `src/anim`, the player files. The shaders stay flat in `shaders/` for now: the build's
+glob, the hot reload, the include paths and the stamp check all assume it, and two of the sets are being edited.
