@@ -71,7 +71,7 @@ struct Source {
     float     heat = 0.0f;
 };
 
-struct Lamp { glm::vec3 pos{0.0f}; float reach = 3.0f; glm::vec3 color{0.0f}; };
+struct Lamp { glm::vec3 pos{0.0f}; float reach = 3.0f; glm::vec3 color{0.0f}; glm::vec3 dir{0.0f}; };      // dir: the way it shines (0: all ways)
 // A car's body in the grids: a box that is solid and carries the air inside it along at its own speed.
 struct Box { glm::vec3 c{0.0f}, x{1.0f, 0.0f, 0.0f}, z{0.0f, 0.0f, 1.0f}, half{1.0f}, vel{0.0f}; };
 
@@ -325,6 +325,53 @@ inline glm::vec3 test_wind(glm::vec3 w) {
     if (!tw) return w;
     const float l = glm::length(w);
     return (l > 1e-3f ? w / l : glm::vec3(1.0f, 0.0f, 0.0f)) * float(std::atof(tw));
+}
+
+// HOW TYRE SMOKE GOES AWAY (seventh round, 2026-12-04; smoke_fluid.comp pass 3 `dilute`: keep in step). Real burnout
+// smoke is thick only while the tyre feeds it: clean air is stirred into the cloud by eddies far smaller than any of
+// the grids' cells, so the smoke's density falls by itself - DILUTION. Its rate (1/s):
+//   mix   = base + wind x the day's wind (m/s) + turb x how turbulent the air is (the carried e.w, 0..1.5)
+//   rate  = mix x (1 + spread / (1 + d / half))    a thick core mixes with smoke round it (x1), spread-out smoke with
+//                                                  clean air (up to x(1 + spread)): the far end of a cloud thins first
+//         + fade x e^(-d / faint)                  the thin remainder fades out (a veil does not hang for a minute)
+// and after it a fixed `floor` (density a second) takes the last trace to nothing. Grid-independent: the same in all
+// three grids (until now each grid had its own thinning, the cloud's 0.03 a second - a wall that stood 30 s and more).
+// Calibrated by the picture (sigma 12 per density per metre: through 4 m of cloud d 0.06 is opaque, 0.006 a faint
+// haze, 0.001 clear air): the core of a burnout's cloud (about 6) left alone thins to a haze in about 6.5 s in still
+// air, 4 s in a wind of 5 m/s, and is gone by 8 s / 5 s (tests [smoke] "tyre smoke dilutes"); in the game, where the
+// grid's own mixing is slower than this sum says, the calm cloud is a haze at 10 s and gone by 15 s (smoke5 pictures).
+struct Dilution {
+    float base = 0.40f;      // 1/s in still, calm air
+    float wind = 0.08f;      // 1/s per m/s of the day's wind
+    float turb = 0.20f;      // 1/s per unit of turbulence
+    float spread = 1.5f;     // how much faster spread-out smoke mixes than a thick core
+    float half = 0.25f;      // the density at which the spread-out rate is half way
+    float fade = 0.6f;       // 1/s: the thin remainder's own fading
+    float faint = 0.02f;     // ... below about this density
+    float floor = 0.0003f;   // density a second: the last trace
+};
+inline float dilution_rate(float d, float wind_ms, float turb, const Dilution& k = Dilution{}) {
+    const float mix = k.base + k.wind * std::max(wind_ms, 0.0f) + k.turb * std::clamp(turb, 0.0f, 1.5f);
+    return mix * (1.0f + k.spread / (1.0f + std::max(d, 0.0f) / k.half)) + k.fade * std::exp(-std::max(d, 0.0f) / k.faint);
+}
+inline float dilute(float d, float dt, float wind_ms, float turb, const Dilution& k = Dilution{}) {
+    d *= std::exp(-dilution_rate(d, wind_ms, turb, k) * dt);
+    return std::max(d - k.floor * dt, 0.0f);
+}
+// THE SPIN SLOWS AS THE SMOKE SPREADS (smoke_fluid.comp pass 4: keep in step). A roll of smoke off a tyre mixes clean
+// air in and grows; the same mixing takes its speed. So where there is smoke the air's speed falls at its own damping
+// plus `link` x the rate the smoke there is diluted at: the circling slows gradually - neither stopping dead nor
+// keeping its energy - as the roll grows wide and faint (1/s).
+inline float roll_slowing(float damp, float link, float d, float wind_ms, float turb, const Dilution& k = Dilution{}) {
+    return damp + link * std::clamp(d * 20.0f, 0.0f, 1.0f) * dilution_rate(d, wind_ms, turb, k);
+}
+
+// When the grids may rest after the last wheel stopped smoking (s): the densest smoke a grid holds (8, at a tyre)
+// left in calm air until it is clear (under 0.0005), and a second more. Nothing else steps idle.
+inline float clear_after(float wind_ms, const Dilution& k = Dilution{}) {
+    float d = 8.0f, t = 0.0f;
+    while (d > 0.0005f && t < 60.0f) { d = dilute(d, 0.05f, wind_ms, 0.0f, k); t += 0.05f; }
+    return t + 1.0f;
 }
 
 // WHEN THE SIMULATION STEPS. Its own clock: steps of kStep whatever the frame rate (a frame at 160

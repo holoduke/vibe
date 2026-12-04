@@ -75,6 +75,7 @@ struct In {
     glm::vec4 lamp_pos_r[kMaxLamps], lamp_col[kMaxLamps];
     glm::vec4 box_c[kMaxBoxes], box_x[kMaxBoxes], box_z[kMaxBoxes], box_vel[kMaxBoxes];
     glm::vec4 floor_pl, par, par2, par3, par4, wind, sun, floor_org, car, fine_fade, par5;
+    glm::vec4 dil, dil2, swirl, lamp_dir[kMaxLamps];
     float hgt[kFloorN * kFloorN];
 };
 static_assert(kMaxSources == 16 && kMaxBoxes == 4 && kMaxLamps == 4, "smoke_fluid.comp In's arrays");
@@ -87,25 +88,24 @@ struct MarchU {
 
 // The numbers of the look and of the motion (VIBE_SMOKE_TUNE="rate=..,sigma=.." changes them for a run).
 struct Tune {
-    float buoy = 2.0f;          // m/s2 per unit of heat
+    float buoy = 0.7f;          // m/s2 per unit of heat (seventh round: was 2 - tyre smoke is only warm, it spreads sideways at 1-3 m)
     float conf = 14.0f;         // vorticity confinement
     float conf2 = 14.0f;        // ... in the outer grid
     float conf3 = 10.0f;        // ... in the field
-    float thin2 = 0.03f;        // the smoke's thinning in the outer grid (1/s): the cloud hangs
-    float thin3 = 0.035f;       // ... in the field
-    float loss = 0.012f;        // the fixed loss (density a second): the last wisps go
-    float loss2 = 0.004f;       // ... in the outer grid
-    float loss3 = 0.0015f;      // ... in the field
+    Dilution dil;               // how the smoke goes away (smoke_volume.h; seventh round: one rule for all three grids)
+    float roll = 0.25f;         // THE ROLL off a tyre (seventh round): its speed as a share of the tread's
+    float rollr = 0.32f;        // ... its radius (m)
+    float rollmax = 6.0f;       // ... its top speed (m/s)
+    float slow = 0.6f;          // the air's spin slowed by this share of the smoke's dilution rate (smoke_volume.h roll_slowing)
     float swell = 1.5f;         // the room the smoke takes as it comes off a tyre at full smoke (m3/s)
     float eddy = 5.0f;          // the small eddies stirred into hot thick smoke (m/s2)
     float gust = 0.35f;         // the gusts: how far the wind at a place departs from its share of the day's wind (smoke_fluid.comp wind_at)
     float edge = 1.0f;          // how far the noise breaks up the thin edge of the smoke (0 not, 1 fully)
     float step3 = 0.8f;         // the march's shortest step in the field (m)
-    float lift = 0.4f;          // the lift of the smoke itself (per density, against heat's 1)
-    float cool = 0.25f;         // the heat's fading (1/s)
+    float lift = 0.0f;          // the lift of the smoke itself (per density, against heat's 1; seventh round: 0 - tyre smoke is only warm, it does not climb in towers)
+    float cool = 1.2f;          // the heat's fading (1/s; seventh round: the warmth is mixed away as fast as the smoke is diluted)
     float step2 = 0.22f;        // the march's shortest step in the outer grid (m)
     float damp = 0.25f;         // the air's own damping (1/s)
-    float thin = 0.05f;         // the smoke's thinning (1/s): with the fixed loss, gone in 10-15 s
     float rate = 320.0f;        // density a second at a wheel at full smoke
     float sigma = 12.0f;        // extinction per density (1/m)
     float lump = 1.0f;          // the density the round lumps take off where the noise is low
@@ -113,10 +113,10 @@ struct Tune {
     float wisp = 0.45f;         // the density the wisps take off
     float step = 0.07f;         // the march's shortest step (m)
     float shadow = 1.0f;        // the shadow on the ground
-    float heat = 3.0f;          // heat a second at a wheel at full smoke
+    float heat = 1.3f;          // heat a second at a wheel at full smoke (seventh round: was 3)
     float sdist = 0.12f;        // how far towards the sun the lumps' own shade is looked for (m)
     float sshade = 1.5f;        // ... and its strength
-    float multi = 0.68f;        // light scattered many times, against the direct sun
+    float multi = 0.55f;        // light scattered many times, against the direct sun
     float sky = 0.36f;          // the sky's light on the smoke
     float shell = 0.12f;        // the shell of dragged air round a tyre (m)
     float drag = 0.6f;          // ... its share of the tread's speed
@@ -136,12 +136,12 @@ Tune& tune() {
     static Tune t = [] {
         Tune v;
         if (const char* e = std::getenv("VIBE_SMOKE_TUNE")) {
-            const struct { const char* k; float* p; } ks[] = { { "buoy", &v.buoy }, { "conf", &v.conf }, { "damp", &v.damp }, { "thin", &v.thin }, { "rate", &v.rate }, { "sigma", &v.sigma },
+            const struct { const char* k; float* p; } ks[] = { { "buoy", &v.buoy }, { "conf", &v.conf }, { "damp", &v.damp }, { "rate", &v.rate }, { "sigma", &v.sigma },
                                                                  { "lump", &v.lump }, { "soft", &v.soft }, { "wisp", &v.wisp }, { "step", &v.step }, { "shadow", &v.shadow }, { "heat", &v.heat },
                                                                  { "sdist", &v.sdist }, { "sshade", &v.sshade }, { "multi", &v.multi }, { "sky", &v.sky },
                                                                  { "shell", &v.shell }, { "drag", &v.drag }, { "rough", &v.rough }, { "thr", &v.thr },
-                                                                 { "conf2", &v.conf2 }, { "thin2", &v.thin2 }, { "loss", &v.loss }, { "loss2", &v.loss2 }, { "lift", &v.lift }, { "cool", &v.cool }, { "step2", &v.step2 },
-                                                                 { "conf3", &v.conf3 }, { "thin3", &v.thin3 }, { "loss3", &v.loss3 }, { "swell", &v.swell }, { "eddy", &v.eddy }, { "gust", &v.gust }, { "step3", &v.step3 }, { "edge", &v.edge },
+                                                                 { "conf2", &v.conf2 }, { "dbase", &v.dil.base }, { "roll", &v.roll }, { "rollr", &v.rollr }, { "rollmax", &v.rollmax }, { "slow", &v.slow }, { "dwind", &v.dil.wind }, { "dturb", &v.dil.turb }, { "dspread", &v.dil.spread }, { "dhalf", &v.dil.half }, { "dfade", &v.dil.fade }, { "dfaint", &v.dil.faint }, { "dfloor", &v.dil.floor }, { "lift", &v.lift }, { "cool", &v.cool }, { "step2", &v.step2 },
+                                                                 { "conf3", &v.conf3 }, { "swell", &v.swell }, { "eddy", &v.eddy }, { "gust", &v.gust }, { "step3", &v.step3 }, { "edge", &v.edge },
                                                                  { "puff", &v.puff }, { "puffhz", &v.puffhz }, { "reach", &v.reach }, { "kturb", &v.kturb }, { "ero", &v.ero }, { "powder", &v.powder }, { "crease", &v.crease }, { "calm", &v.calm } };
             std::string s = e;
             size_t at = 0;
@@ -595,10 +595,10 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
     G.idle = fed ? 0.0f : G.idle + dt;
     G.idle_fine = fed_fine ? 0.0f : G.idle_fine + dt;
     for (int k = 0; k < 3; ++k) G.wind_int[k] = std::fmod(G.wind_int[k] + double(wind[k]) * double(kWindShareMid) * double(dt), double(kNoisePeriod) * 100.0);
-    // THE GRIDS REST ONE BY ONE: the finest 18 s after the last wheel smoked in it (what it held has gone out into
-    // the cloud grid, which was told of it all along); the cloud and the field 75 s after the last smoke anywhere
-    // (by then the smoke's own thinning has taken it). Nothing live: no passes at all.
-    const float rest_after = volume ? 75.0f : 12.0f, rest_fine = volume ? 18.0f : 12.0f;
+    // THE GRIDS REST once the smoke is gone: `clear_after` - the densest smoke a grid holds, diluted in this wind until
+    // nothing is left (seventh round: 5 - 13 s by the wind; it was 18 s for the finest and 75 s for the others, idle steps of a
+    // cloud long gone). The finest rests with the others: what it holds near a tyre is the densest. Nothing live: no passes.
+    const float rest_after = volume ? clear_after(glm::length(wind), T.dil) : 12.0f, rest_fine = rest_after;
     if (G.idle > rest_after || !in.on) {
         if (G.live) {
             // (what is left in the pictures is not the next smoke's: read as empty when a grid is next used - the shift is a jump)
@@ -633,6 +633,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         for (size_t i = 0; i < nl; ++i) {
             u.lamp_pos_r[i] = glm::vec4(in.lamps[i].pos, in.lamps[i].reach);
             u.lamp_col[i] = glm::vec4(in.lamps[i].color, 0.0f);
+            u.lamp_dir[i] = glm::vec4(in.lamps[i].dir, 0.0f);
         }
         const size_t nb = std::min(in.boxes.size(), size_t(kMaxBoxes));
         for (size_t i = 0; i < nb; ++i) {
@@ -647,6 +648,9 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         u.par3 = glm::vec4(T.shell, T.drag, T.rough, T.lift);
         u.par4 = glm::vec4(T.swell, T.eddy, T.gust, seed_period(0));
         u.par5 = glm::vec4(T.puff, T.puffhz, T.reach, T.kturb);
+        u.dil = glm::vec4(T.dil.base, T.dil.wind, T.dil.turb, T.dil.spread);
+        u.dil2 = glm::vec4(T.dil.half, T.dil.fade, T.dil.faint, T.dil.floor);
+        u.swirl = glm::vec4(T.roll, T.rollr, T.slow, T.rollmax);
         u.wind = glm::vec4(wind, volume ? 1.0f : 0.0f);
         {   // (towards the sun, as descriptors.cpp makes it; under the horizon the light volume looks up at the sky)
             const float pitch = glm::radians(rt_.sun_pitch_deg), yaw = glm::radians(rt_.sun_yaw_deg);
@@ -671,22 +675,22 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
             u.floor_org = glm::vec4(p0.x, p0.y, fm.cell, 1.0f);
         };
         ground(in.floor, floor_first(cnew[1]), true);
-        u.par = glm::vec4(T.buoy, T.conf, T.damp, T.thin);
-        u.car = glm::vec4(in.car, T.loss);
+        u.par = glm::vec4(T.buoy, T.conf, T.damp, 0.0f);
+        u.car = glm::vec4(in.car, 0.0f);
         u.fine_fade = glm::vec4(1.0f);
         std::memcpy(G.ubo_ptr[0][slot], &u, sizeof(u));
         vmaFlushAllocation(allocator_, G.ubo_alloc[0][slot], 0, VK_WHOLE_SIZE);
-        u.par = glm::vec4(T.buoy, T.conf2, T.damp, T.thin2);
+        u.par = glm::vec4(T.buoy, T.conf2, T.damp, 0.0f);
         u.par4.w = seed_period(1);
-        u.car.w = T.loss2;
+        u.car.w = 0.0f;
         u.fine_fade = glm::vec4(kFadeSide, kFadeTop, 0.0f, 0.0f);
         std::memcpy(G.ubo_ptr[1][slot], &u, sizeof(u));
         vmaFlushAllocation(allocator_, G.ubo_alloc[1][slot], 0, VK_WHOLE_SIZE);
         ground(in.floor_field, floor_first_field(cnew[2]), false);
         // (the field's ground is its own lattice everywhere: the car's plane, good for 4 m, is not laid over 1.6 m cells)
-        u.car = glm::vec4(in.car.x, -1.0e6f, in.car.z, T.loss3);
+        u.car = glm::vec4(in.car.x, -1.0e6f, in.car.z, 0.0f);
         u.car.x += 1.0e6f;
-        u.par = glm::vec4(T.buoy, T.conf3, T.damp, T.thin3);
+        u.par = glm::vec4(T.buoy, T.conf3, T.damp, 0.0f);
         u.par4.w = seed_period(2);
         u.fine_fade = glm::vec4(kOuterFadeSide, kOuterFadeTop, 0.0f, 0.0f);
         std::memcpy(G.ubo_ptr[2][slot], &u, sizeof(u));

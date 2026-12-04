@@ -236,8 +236,9 @@ void main() {
     vec3 L = normalize(scene.sun_direction.xyz);
     g_L = L;
     // (the sky's light in the smoke has been scattered many times: half of its colour is gone - at a low sun
-    //  the shaded side of the smoke was a strong blue)
-    vec3 sky = mix(vec3(dot(scene.sky_color.rgb, vec3(0.2126, 0.7152, 0.0722))), scene.sky_color.rgb, 0.45);
+    //  the shaded side of the smoke was a strong blue; seventh round: 0.45 -> 0.7 with less light turned many times -
+    //  the shaded side grey-blue, not bright white)
+    vec3 sky = mix(vec3(dot(scene.sky_color.rgb, vec3(0.2126, 0.7152, 0.0722))), scene.sky_color.rgb, 0.7);
     float mu = dot(rd, L);
     float kx = SV.par.x;
     vec3 alb = SV.albedo.rgb;
@@ -261,8 +262,10 @@ void main() {
         float sm0;
         float grain = max(t * g_pix, 0.5 * (closely ? fine : coarse));
         float d = sv_density(p, grain, A, sm0);
-        // (soft where it meets what is solid: the last hand's width before the road, the car, a wall thins out)
-        d *= clamp((t_scene - t) / 0.18, 0.0, 1.0);
+        // (soft where it meets what is solid: the last few centimetres before the road, the car, a wall thin out.
+        //  Seventh round: was 0.18 m - the dense smoke that hugs a car's tail was taken away for a hand's width, more
+        //  at a grazing view, and the body showed through it in patches)
+        d *= clamp((t_scene - t) / 0.05, 0.0, 1.0);
         // (thin by the smoke BEFORE its lobes: where that is next to nothing no lump can hide, whatever the step)
         bool thin = sm0 * kx * coarse < 0.03;
         float st;

@@ -98,8 +98,18 @@ layout(std140, set = 0, binding = 18) uniform In {
     vec4 car;               // xyz the car's middle (near it the road is the car's plane), w the fixed loss of smoke (density a second)
     vec4 fine_fade;         // x, y: the FINER grid's fade towards its sides and its top (m): its share of a cell of this one
     vec4 par5;              // x the puffs: how far a wheel's throw and smoke go up and down in time (0 steady .. 1), y puffs a second, z the throw's reach along the tread's way (m), w the carried eddies' share of turbulence
+    vec4 dil;               // THE SMOKE'S DILUTION (engine/smoke_volume.h Dilution): x base (1/s), y per m/s of wind, z per unit of turbulence, w spread
+    vec4 dil2;              // x half, y fade (1/s), z faint (density), w floor (density a second)
+    vec4 swirl;             // THE ROLL OFF A TYRE (vk_engine/smoke_volume.cpp Tune roll, rollr, slow, rollmax; engine/smoke_volume.h roll_slowing): x its speed as a share of the tread's, y its radius (m), z how the air's spin slows with the smoke's dilution, w its top speed (m/s)
+    vec4 lamp_dir[4];       // xyz the way a lamp shines (unit; 0: all ways), w -
     vec4 hgt[256];          // the ground's height at the lattice's 32 x 32 points
 } U;
+// (engine/smoke_volume.h dilution_rate / dilute: keep in step)
+float dil_rate(float d, float turb) {
+    float mx = U.dil.x + U.dil.y * length(U.wind.xyz) + U.dil.z * clamp(turb, 0.0, 1.5);
+    return mx * (1.0 + U.dil.w / (1.0 + max(d, 0.0) / U.dil2.x)) + U.dil2.y * exp(-max(d, 0.0) / U.dil2.z);
+}
+float dilute(float d, float dt, float turb) { return max(d * exp(-dil_rate(d, turb) * dt) - U.dil2.w * dt, 0.0); }
 layout(push_constant) uniform PC {
     vec4  org;      // xyz the world place of cell (0,0,0)'s corner, w dt (s)
     vec4  grid;     // x cell (m), y -, z mode, w pressure: 0 reads p0, 1 reads p1
@@ -188,6 +198,18 @@ bool in_box(int b, vec3 p) {
     float grow = level() > 0 ? 0.5 * pc.grid.x : 0.0;
     return abs(dot(d, U.box_x[b].xyz)) < U.box_x[b].w + grow && abs(dot(d, U.box_z[b].xyz)) < U.box_z[b].w + grow && abs(dot(d, by)) < U.box_vel[b].w + grow;
 }
+// How clear the straight way from a to b is of car body b (1 clear .. 0 through more than 0.3 m of it): a lamp's light
+float seg_box_clear(int bx, vec3 a, vec3 b) {
+    vec3 X = U.box_x[bx].xyz, Z = U.box_z[bx].xyz, Y = cross(Z, X);
+    vec3 h = vec3(U.box_x[bx].w, U.box_vel[bx].w, U.box_z[bx].w);
+    vec3 o = a - U.box_c[bx].xyz, d = b - a;
+    vec3 lo = vec3(dot(o, X), dot(o, Y), dot(o, Z)), ld = vec3(dot(d, X), dot(d, Y), dot(d, Z));
+    vec3 inv = 1.0 / (abs(ld) + 1e-6) * sign(ld + 1e-7);
+    vec3 t0 = (-h - lo) * inv, t1 = (h - lo) * inv;
+    float tn = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), max(min(t0.z, t1.z), 0.0));
+    float tf = min(min(max(t0.x, t1.x), max(t0.y, t1.y)), min(max(t0.z, t1.z), 1.0));
+    return clamp(1.0 - max(tf - tn, 0.0) * length(d) / 0.3, 0.0, 1.0);
+}
 // A wheel: how deep p is in it (> 0 inside, in metres from the tread or the side wall, whichever is
 // nearer), and the tread's velocity there (engine/smoke_volume.h tread_velocity).
 float wheel_in(int s, vec3 p, out vec3 vel) {
@@ -221,7 +243,15 @@ vec4 solids(ivec3 i, vec4 v) {
 bool solid_cell(ivec3 i) {
     vec3 p = cell_pos(i);
     if (under_road(p)) return true;
-    if (level() == 0) for (int b = 0; b < pc.cnt.z; ++b) if (in_box(b, p)) return true;
+    if (level() == 0) for (int b = 0; b < pc.cnt.z; ++b) if (in_box(b, p)) {
+        // (seventh round: the SMOKE is cleared only under a car's outline - the roof in the middle, the boot lid and the
+        //  bonnet lower towards the ends. The whole box cleared the air over a boot lid of smoke, and the body showed
+        //  through the cloud in patches; the air still goes round the whole box)
+        vec3 d = p - U.box_c[b].xyz;
+        float zr = abs(dot(d, U.box_z[b].xyz)) / max(U.box_z[b].w, 0.1);
+        float yb = dot(d, cross(U.box_z[b].xyz, U.box_x[b].xyz));
+        if (yb < U.box_vel[b].w - 0.45 * smoothstep(0.35, 0.9, zr)) return true;
+    }
     return false;
 }
 
@@ -342,6 +372,15 @@ void main() {
             float odl = 0.0;
             float seg = dl / c / 5.0;
             for (int k = 0; k < 5; ++k) odl += dens_at(g + dn * (seg * (float(k) + 0.5))) * seg;
+            // (seventh round: a tail lamp shines BACKWARDS - a lens, not a bare bulb - and the car's own body stands
+            //  between it and the smoke beside or before the car. Without both the red light filled a sphere round the
+            //  lamp and went through the body: half the cloud red up to a straight upright edge where the body cut it)
+            vec3 ld = U.lamp_dir[l].xyz;
+            if (dot(ld, ld) > 0.25) att *= smoothstep(-0.2, 0.45, dot(-dn, ld));
+            if (att <= 0.0) continue;
+            float blk = 1.0;
+            for (int b = 0; b < pc.cnt.z; ++b) blk = min(blk, seg_box_clear(b, p, U.lamp_pos_r[l].xyz));
+            att *= blk;
             // (a lamp is a small bright thing: the light falls off with the square of the distance, held at arm's length;
             //  mostly light that has been scattered on the way: the straight beam alone made red blotches, cell by cell)
             lamps += U.lamp_col[l].rgb * (att * att / (0.40 + dd)) * (0.5 * exp(-odl * kx * 0.5) + 0.5 * exp(-odl * kx * 0.15));
@@ -487,9 +526,9 @@ void main() {
         // 0.8 m/s) - up fast, down slowly: turbulence outlives the eddy that made it by some seconds
         float kw = clamp(at(s_curl, i + pc.shift.xyz).w * c / 0.8, 0.0, 1.5);
         e.w += (kw - e.w) * min(1.0, (kw > e.w ? 5.0 : 0.22) * dt);
-        // it thins by itself (it mixes with the air below what the grid can show), a wisp faster than a billow
-        a.x *= exp(-U.par.w * dt);
-        a.x = max(a.x - U.car.w * dt, 0.0);
+        // DILUTION (seventh round): clean air is stirred in below what the grid can show - faster in wind, in turbulent
+        // air and where the smoke has spread thin; the thin remainder fades out (engine/smoke_volume.h Dilution)
+        a.x = dilute(a.x, dt, e.w);
         for (int s = 0; s < ns; ++s) {
             float sm = U.w_patch_smoke[s].w;
             if (sm <= 0.0) continue;
@@ -519,11 +558,15 @@ void main() {
         imageStore(o_e0, i, e);
     } else if (mode == 4) {
         vec4 v = (pc.cnt.w & 1) != 0 ? texelFetch(s_d1, i, 0) : texelFetch(s_v1, i, 0);
-        v.xyz *= exp(-U.par.z * dt);
-        v.w *= exp(-U.sun.w * dt);
         vec3 p = cell_pos(i);
         vec4 dye = texelFetch(s_d0, i, 0);
         float dens = dye.x;
+        // THE SPIN SLOWS AS THE SMOKE SPREADS (seventh round): a roll of smoke mixes clean air in and grows, and the same
+        // mixing takes its speed - so where there is smoke the air is slowed by a share of the rate the smoke is diluted
+        // at (engine/smoke_volume.h roll_slowing): spin, speed, size and faintness go together, the circling slows gradually
+        float smk = clamp(dens * 20.0, 0.0, 1.0);
+        v.xyz *= exp(-(U.par.z + U.swirl.z * smk * dil_rate(dens, texelFetch(s_e0, i, 0).w)) * dt);
+        v.w *= exp(-U.sun.w * dt);
         vec3 Wp = wind_at(p);
         for (int s = 0; s < pc.cnt.y; ++s) {
             // the air round the tyre is dragged by the tread: fully at the rubber, fading over a hand's width
@@ -547,6 +590,28 @@ void main() {
                 vec3 td = vec3(thr.x, 0.0, thr.z) / tl;
                 float al = dot(d, td);
                 d -= td * (al - al * 0.30 / max(0.30, U.par5.z) * (al > 0.0 ? 1.0 : 1.6));
+            }
+            // THE ROLL (seventh round): behind the patch the thrown smoke is wound into a roll about the axle's line, turning
+            // as the tread does (the jet along the road at its foot, curling up and over forwards), in the wheel's puffs - each
+            // puff a roll that the jet carries off and that keeps turning by the air's own momentum, slower as it spreads
+            vec3 td3 = tl > 0.3 ? vec3(thr.x, 0.0, thr.z) / tl : vec3(0.0);
+            if (U.swirl.x > 0.0 && tl > 0.3 && level() == 0) {
+                vec3 A = U.w_axle_hw[s].xyz;
+                float R = U.swirl.y;
+                vec3 C = U.w_patch_smoke[s].xyz + td3 * (U.w_centre_r[s].w + 0.6 * R) + vec3(0.0, R + 0.05, 0.0);
+                vec3 q = p - C;
+                float ax = dot(q, A);
+                vec3 rv = q - A * ax;
+                float r = length(rv);
+                float wa = exp(-ax * ax / (U.w_axle_hw[s].w * U.w_axle_hw[s].w * 4.0));
+                if (r > 1e-3 && r < 2.5 * R && wa > 0.02) {
+                    float tread = abs(U.w_vel_spin[s].w) * U.w_centre_r[s].w;
+                    float vm = min(U.swirl.x * tread, U.swirl.w) * min(sm, 1.0) * puff(s);
+                    float vt = vm * (r < R ? r / R : R / r) * exp(-max(r - R, 0.0) / R);
+                    vec3 th = cross(A, rv / r) * sign(U.w_vel_spin[s].w);
+                    float cur = dot(v.xyz, th);
+                    v.xyz += th * ((vt - cur) * wa * min(1.0, 8.0 * dt));
+                }
             }
             float d2 = dot(d, d);
             if (d2 > 9.0 * rr * rr) continue;
@@ -598,6 +663,9 @@ void main() {
         if (gl > 1e-5) {
             // (strongest where there is smoke to show it: the rolls are wanted in the billows, not in clear air)
             float here = 0.35 + 0.65 * clamp(texelFetch(s_d0, i, 0).x * 2.0, 0.0, 1.0);
+            // (seventh round: as strong as the air is still turbulent - fresh off a tyre fully, a roll that has spread and
+            //  calmed a third: the confinement no longer pumps the spin back that the spreading takes)
+            here *= 0.35 + 0.65 * clamp(texelFetch(s_e0, i, 0).w, 0.0, 1.0);
             vec3 f = cross(g / gl, w.xyz) * (U.par.y * c * here);
             v.xyz += clamp(f * dt, vec3(-0.8), vec3(0.8));
         }

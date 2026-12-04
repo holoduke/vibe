@@ -252,7 +252,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
 
     // (a lamp against the day: as the cars' own glow is weighed - nothing at noon, all of it at night)
     const float lamp_k = std::min(1.0f, 14.0f / day_lux(env_->sun_elev > -999.0f ? env_->sun_elev : rt_.sun_pitch_deg, env_->cloud_direct));
-    struct Lamp { float d; glm::vec4 a, b; };
+    struct Lamp { float d; glm::vec4 a, b; glm::vec3 dir{0.0f}; };     // dir: the way it shines (0: all ways)
     std::vector<Lamp> lamps;
 
     auto one = [&](JeepState* c, bool npc) {
@@ -398,7 +398,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
             if (brake || c->lights_on)
                 for (int s = 0; s < 2; ++s) {
                     const glm::vec3 lp = glm::vec3(B * glm::vec4(c->tail[s], 1.0f)) + back * 0.25f;
-                    lamps.push_back({ glm::distance(lp, eye), glm::vec4(lp, brake ? 4.5f : 3.0f), glm::vec4(glm::vec3(1.0f, 0.05f, 0.03f) * ((brake ? 1.6f : 0.4f) * lamp_k), 0.0f) });
+                    lamps.push_back({ glm::distance(lp, eye), glm::vec4(lp, brake ? 4.5f : 3.0f), glm::vec4(glm::vec3(1.0f, 0.05f, 0.03f) * ((brake ? 1.6f : 0.4f) * lamp_k), 0.0f), back });
                 }
             if (F.pop_t > 0.0f) lamps.push_back({ 0.0f, glm::vec4(pipe[1] + back * 0.4f, 4.0f), glm::vec4(glm::vec3(1.0f, 0.55f, 0.2f) * (30.0f * F.pop_t * std::max(lamp_k, 0.15f)), 0.0f) });
         }
@@ -439,7 +439,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
     {
         smokevol::Inputs& sv = smokevol::inputs();
         sv.volume = quality > 0 && vol_on;
-        const float keep = sv.volume ? 75.0f : 10.0f;       // (the volume's smoke hangs on after the wheels have stopped)
+        const float keep = sv.volume ? smokevol::clear_after(glm::length(smokevol::test_wind(wind_vel_))) : 10.0f;       // (the volume's smoke hangs on until diluted away)
         // the car the finest grid serves: kept while it smokes; when it has not for a second and a half and another
         // car does, the driven car if it is one of those, else the one nearest the eye
         g_prim_t += dt;
@@ -462,7 +462,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
         sv.on = g_air_have_p0 && g_smoke_t < keep && quality > 0;
         sv.lamps.clear();
         for (size_t i = 0; i < lamps.size() && sv.lamps.size() < size_t(smokevol::kMaxLamps); ++i)
-            sv.lamps.push_back({ glm::vec3(lamps[i].a), lamps[i].a.w, glm::vec3(lamps[i].b) });
+            sv.lamps.push_back({ glm::vec3(lamps[i].a), lamps[i].a.w, glm::vec3(lamps[i].b), lamps[i].dir });
         sv.boxes.clear();
         if (sv.on) {
             const glm::vec3 p0 = g_air_p0;

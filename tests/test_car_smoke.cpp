@@ -720,3 +720,73 @@ TEST_CASE("light through smoke: a crease a few optical depths in is clearly dark
     CHECK(crease / crown < 0.78f);
     CHECK(crease / crown > 0.45f);      // ... grey, not black
 }
+
+namespace {
+// seconds until a cloud of density d0, left alone, falls under `below` (turbulence fading as in the grid: 1.3 -> 0.2)
+float smoke_time_to(float d0, float below, float wind) {
+    float d = d0, t = 0.0f, turb = 1.3f;
+    while (d > below && t < 120.0f) { d = vibe::smokevol::dilute(d, 1.0f / 60.0f, wind, turb); turb += (0.2f - turb) * 0.22f / 60.0f; t += 1.0f / 60.0f; }
+    return t;
+}
+}  // namespace
+
+TEST_CASE("tyre smoke dilutes: a haze within 5-9 s of the wheels stopping, clear air by 10-15 s, sooner in wind", "[smoke]") {
+    using namespace vibe::smokevol;
+    // (seventh round: the cloud hung as a thick wall for 30 s and longer. sigma 12: through 4 m of cloud 0.006 is a
+    //  faint haze, 0.001 clear air; a burnout's cloud's core is about 6)
+    const float haze_calm = smoke_time_to(6.0f, 0.006f, 0.3f), clear_calm = smoke_time_to(6.0f, 0.001f, 0.3f);
+    const float haze_wind = smoke_time_to(6.0f, 0.006f, 5.0f), clear_wind = smoke_time_to(6.0f, 0.001f, 5.0f);
+    CHECK(haze_calm > 5.0f); CHECK(haze_calm < 9.0f);
+    CHECK(clear_calm > 6.5f); CHECK(clear_calm < 15.0f);
+    CHECK(haze_wind < haze_calm - 1.0f); CHECK(haze_wind > 2.5f);
+    CHECK(clear_wind < clear_calm);
+    // (thick for the first seconds: no cloud that vanishes the moment the tyre stops)
+    CHECK(smoke_time_to(6.0f, 0.5f, 0.3f) > 2.5f);
+}
+
+TEST_CASE("tyre smoke dilutes: spread-out smoke goes faster than a thick core, turbulence and wind speed it up", "[smoke]") {
+    using namespace vibe::smokevol;
+    CHECK(dilution_rate(0.05f, 1.0f, 0.3f) > 1.5f * dilution_rate(3.0f, 1.0f, 0.3f));
+    CHECK(dilution_rate(1.0f, 1.0f, 1.0f) > dilution_rate(1.0f, 1.0f, 0.0f));
+    CHECK(dilution_rate(1.0f, 6.0f, 0.3f) > dilution_rate(1.0f, 0.5f, 0.3f));
+    // (the last trace goes to nothing, not to a veil that hangs)
+    CHECK(dilute(0.0002f, 1.0f, 0.3f, 0.0f) == 0.0f);
+}
+
+TEST_CASE("tyre smoke while fed: thick at the tyre, the cloud's far end already thin", "[smoke]") {
+    using namespace vibe::smokevol;
+    // (a steady burnout: smoke at about 6 leaves the wheel and drifts at 1 m/s - seconds of travel are metres)
+    float d = 6.0f, turb = 1.3f, at2 = 0.0f, at8 = 0.0f;
+    for (int i = 1; i <= 600; ++i) {
+        d = dilute(d, 1.0f / 60.0f, 0.3f, turb); turb += (0.2f - turb) * 0.22f / 60.0f;
+        if (i == 120) at2 = d;
+        if (i == 480) at8 = d;
+    }
+    CHECK(at2 > 0.3f);       // two metres off: still a wall
+    CHECK(at8 < at2 / 15.0f);  // eight metres off: a fiftieth of the tyre's - thinning while the tyre still smokes
+}
+
+TEST_CASE("the smoke grids rest soon after the smoke is gone - never a minute of idle steps", "[smoke]") {
+    using namespace vibe::smokevol;
+    CHECK(clear_after(0.3f) < 20.0f);
+    CHECK(clear_after(0.3f) > 9.0f);
+    CHECK(clear_after(5.0f) < clear_after(0.3f));
+}
+
+TEST_CASE("a roll of smoke off a tyre slows gradually as it spreads and fades - not dead at once, not for ever", "[smoke]") {
+    using namespace vibe::smokevol;
+    // (seventh round: damp 0.25, link 0.6 as smoke_volume.cpp Tune; a roll leaving the tyre at 5 m/s, density 6)
+    float d = 6.0f, v = 5.0f, turb = 1.3f, v1 = 0.0f, d1 = 0.0f;
+    for (int i = 1; i <= 600; ++i) {
+        const float dt = 1.0f / 60.0f;
+        v *= std::exp(-roll_slowing(0.25f, 0.6f, d, 0.3f, turb) * dt);
+        d = dilute(d, dt, 0.3f, turb); turb += (0.2f - turb) * 0.22f * dt;
+        if (i == 60) { v1 = v; d1 = d; }
+    }
+    CHECK(v1 > 2.0f);            // a second off the tyre it still turns visibly
+    CHECK(v1 < 4.5f);            // ... but slower
+    CHECK(v < 0.3f);             // ten seconds on: all but still
+    CHECK(d1 < 6.0f * 0.7f);     // ... and the spin and the smoke went together
+    // (where the smoke is thin the spin goes faster than in a thick core)
+    CHECK(roll_slowing(0.25f, 0.6f, 0.03f, 0.3f, 0.3f) > roll_slowing(0.25f, 0.6f, 4.0f, 0.3f, 0.3f));
+}
