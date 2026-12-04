@@ -38,6 +38,9 @@ struct Params {
     float chassis_k = 3.0e7f;                              // a beam's stiffness, N/m
     float chassis_damp = 30.0f;                            // 1/s: how fast what moves against the rigid motion dies away
     float substep = 1.0f / 1440.0f;                        // s (the most a substep may be)
+    float crush_g = 30.0f;                                 // the load, in the car's own weights, its structure gives way at (0: every beam at 1.2 % strain, as before 2026-12-04)
+    float crush_paths = 8.0f;                              // the beams that carry that load side by side
+    float crush_min = 0.0015f;                             // the least strain a beam yields at
 };
 
 // Something the body touches (World::collide): `p` the point on the car, `q` the point on what it
@@ -74,6 +77,7 @@ public:
     glm::vec3 angular_velocity() const { return w_; }
     glm::vec3 com() const { return org_ + c_; }
     glm::mat3 rotation() const { return R_; }
+    glm::mat3 inertia() const { return glm::inverse(Iinv_); }      // (about the centre of mass, world axes; tests)
     struct Wheel { glm::mat4 xf{1.0f}; bool contact = false; float spin = 0.0f, slip = 0.0f, len = 0.3f, roll = 0.0f, load = 0.0f; };
     const Wheel& wheel(int w) const { return wheel_[w]; }
     // the brush tyre (engine/tyre_brush.h): whether this car is on it now; the share of wheel w's patch that
@@ -110,6 +114,7 @@ public:
     // Each point's beams' overload since the last call (metres of yield, summed) and the points (car's frame).
     bool take_overload(std::vector<float>& per_point, std::vector<glm::vec3>& local);
     std::vector<Hit>& hits() { return hits_; }
+    int trips() const { return trips_; }                                         // (wheels stopped sideways by a kerb so far; tests)
 
     // tests and logs
     float max_beam_strain() const;
@@ -137,8 +142,10 @@ private:
     Params P_;
     std::vector<glm::vec3> x0_, x_, v_;
     std::vector<float> m_, im_, rest_, rest0_;
+    std::vector<float> yield_;                         // per beam: the strain it yields at (init: from the car's weight)
     std::vector<float> over_;                          // per point: the beams' overload (yield excess, m) since take_overload
     bool bent_ = false;
+    bool crush_ = true;                                // the beams yield at a force set by the car's weight (Params::crush_g; VIBE_CAR_CRUSH=0: as before)
     static constexpr float kYieldStrain = 0.012f;
     float M_ = 1.0f;
     glm::vec3 c0_{0.0f}, c_{0.0f}, v_cm_{0.0f}, w_{0.0f};
@@ -154,6 +161,11 @@ private:
     float Iw_[4]{};                                      // each wheel's inertia with the engine's on it (the flywheel)
     glm::vec3 gp_[4]{}, gn_[4]{};                          // each wheel's ground plane this step
     bool  ghit_[4]{};
+    glm::vec3 gwas_[4]{}, gnwas_[4]{}, gorg_{0.0f};        // the planes of the step before (relative to gorg_): a kerb is a jump between them
+    bool  ghad_[4]{};
+    bool  trip_ = true;                                    // a wheel met sideways by a kerb is stopped by it (VIBE_CAR_TRIP=0: it steps up, as before)
+    int   trips_ = 0;
+    bool  shove_ = true;                                   // car-to-car contacts flattened, standing faces slid along (VIBE_CAR_SHOVE=0: as before)
     bool  off_[4]{};                                    // the wheel has come off (wheel_off)
     float prev_comp_[4]{};
     // each wheel's spring (from the weight it carries, as for Jolt's vehicle): stiffness, damping, natural

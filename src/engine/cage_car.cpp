@@ -27,6 +27,11 @@ float torque_curve(float pk, float r) {
 }
 }  // namespace
 
+namespace {
+// (a switch in the environment set to 0: the way it was before, for a comparison)
+bool env_off(const char* name) { const char* e = std::getenv(name); return e && e[0] == '0'; }
+}  // namespace
+
 void Car::init(const Params& p, const glm::mat4& pose) {
     P_ = p;
     for (bool& o : off_) o = false;
@@ -64,6 +69,20 @@ void Car::init(const Params& p, const glm::mat4& pose) {
     rest_.resize(P_.beams.size());
     for (size_t b = 0; b < P_.beams.size(); ++b) rest_[b] = std::max(glm::distance(x0_[P_.beams[b].first], x0_[P_.beams[b].second]), 0.01f);
     rest0_ = rest_;
+    // WHAT A BEAM YIELDS AT IS A FORCE, set by the car's weight (2026-12-04): the structure gives way at
+    // crush_g times the car's weight, carried by crush_paths beams side by side - so a beam's yield strain
+    // is that force over its stiffness and length, never above the 1.2 % every beam had before. At one
+    // strain for all, a stiff shell (2e7 N/m and more) held several times its crash energy as a spring
+    // and gave it back: 0.42 of the speed out of a wall at 60 km/h, a dent of 4 cm.
+    yield_.assign(P_.beams.size(), kYieldStrain);
+    trip_ = !env_off("VIBE_CAR_TRIP"); trips_ = 0;
+    shove_ = !env_off("VIBE_CAR_SHOVE");
+    for (bool& b : ghad_) b = false;
+    crush_ = P_.crush_g > 0.0f && !env_off("VIBE_CAR_CRUSH");
+    if (crush_) {
+        const float fy = P_.crush_g * 9.81f * M_ / std::max(P_.crush_paths, 1.0f);
+        for (size_t b = 0; b < yield_.size(); ++b) yield_[b] = std::clamp(fy / (std::max(P_.chassis_k, 1.0f) * rest0_[b]), std::min(P_.crush_min, kYieldStrain), kYieldStrain);
+    }
     over_.assign(N, 0.0f);
     x_.resize(N); v_.assign(N, glm::vec3(0.0f));
     // (the points are kept relative to an origin near them - org_, moved with the car every step: in
@@ -204,6 +223,40 @@ void Car::step(float dt, World& world) {
         ghit_[wi] = world.ray(org_ + a + up * 0.05f, -up, maxl_[wi] + d.wheel_radius + 0.35f, t, n);
         if (ghit_[wi]) { gp_[wi] = a + up * 0.05f - up * t; gn_[wi] = glm::length(n) > 0.5f ? glm::normalize(n) : glm::vec3(0.0f, 1.0f, 0.0f); }
     }
+    // A KERB MET SIDEWAYS STOPS THE WHEEL (2026-12-04). A wheel here is a ray straight down: ground that
+    // jumps up under it only pushed it up, so a car sliding sideways into a kerb hopped onto it and never
+    // tripped. Where the ground under a wheel that stood on it is higher than the plane of the step before
+    // says - a face, not a slope - the wheel's side has met that face: the speed of the wheel's foot along
+    // its axle is taken out, as one blow without bounce at half the face's height, on the whole car (the
+    // pivot a tripped car turns over). All of it from 14 cm (the rim is against the stone), none under 5 cm
+    // (the tyre's wall climbs that); nothing along the wheel's rolling direction - it rolls up a kerb.
+    if (trip_) {
+        for (int wi = 0; wi < 4; ++wi) {
+            if (!ghit_[wi] || !ghad_[wi] || !wheel_[wi].contact || off_[wi]) continue;
+            const glm::vec3 moved = (org_ - gorg_) + (gp_[wi] - gwas_[wi]);
+            const float rise = glm::dot(moved, gnwas_[wi]);
+            const float k = std::clamp((rise - 0.05f) / 0.09f, 0.0f, 1.0f);
+            if (k <= 0.0f || gn_[wi].y < 0.7f || gnwas_[wi].y < 0.7f) continue;
+            glm::vec3 ax = R_[0];
+            if (wi < 2) ax = glm::angleAxis(steer_, up) * ax;
+            ax -= gn_[wi] * glm::dot(ax, gn_[wi]);
+            if (glm::length2(ax) < 0.25f) continue;      // (the car on its side: no wheel's side to meet)
+            ax = glm::normalize(ax);
+            const glm::vec3 p = gp_[wi] - gn_[wi] * (0.5f * rise);
+            const float vs = glm::dot(v_at(p), ax);
+            if (std::abs(vs) < 1.0f || glm::dot(moved, ax) * vs <= 0.0f) continue;      // (toward the face, and not at a crawl)
+            const glm::vec3 rr = p - c_;
+            const float ks = 1.0f / M_ + glm::dot(ax, glm::cross(Iinv_ * glm::cross(rr, ax), rr));
+            const glm::vec3 J = ax * (-k * vs / std::max(ks, 1e-9f));
+            const glm::vec3 dw = Iinv_ * glm::cross(rr, J);
+            for (size_t i = 0; i < x_.size(); ++i) v_[i] += J / M_ + glm::cross(dw, x_[i] - c_);
+            v_cm_ += J / M_; w_ += dw;
+            ++trips_;
+            if (hits_.size() < 64) { Hit h; h.point = org_ + p; h.normal = vs > 0.0f ? ax : -ax; h.closing = k * std::abs(vs); h.fresh = true; hits_.push_back(h); }      // (the damage hears of it as of any blow)
+        }
+    }
+    for (int wi = 0; wi < 4; ++wi) { ghad_[wi] = ghit_[wi]; gwas_[wi] = gp_[wi]; gnwas_[wi] = gn_[wi]; }
+    gorg_ = org_;
     // what the body touches, once a step: each held on the three points nearest it
     std::vector<glm::vec3> touch_now;
     raw_.clear();
@@ -224,7 +277,17 @@ void Car::step(float dt, World& world) {
         float ws = 0.0f;
         for (int j = 0; j < 3; ++j) { k.node[j] = uint8_t(bi[j]); k.w[j] = 1.0f / (std::sqrt(best[j]) + 0.05f); ws += k.w[j]; }
         for (int j = 0; j < 3; ++j) { k.w[j] /= ws; k.off[j] = glm::transpose(R_) * (c.p - org_ - x_[k.node[j]]); }
-        k.q = c.q - org_; k.n = glm::normalize(c.n); k.mu = c.friction; k.other = c.other; k.ground = c.ground;
+        k.q = c.q - org_; k.n = glm::normalize(c.n); k.mu = c.friction;
+        // (2026-12-04, VIBE_CAR_SHOVE=0 off) ANOTHER CAR SHOVES, IT DOES NOT LIFT: the up-and-down part of a
+        //  car-to-car contact is a quarter of what the boxes say - a bonnet's slope or a wheel arch launched
+        //  the car that met it. A STANDING FACE of the world (a wall, a rock's side) is slid along: its
+        //  friction is 0.25 at most - at the ground's 0.5 a car that grazed a wall at 30 degrees lost half
+        //  its speed along it and was turned into it.
+        if (shove_) {
+            if (c.other != 0 && std::abs(k.n.y) < 0.9f) { k.n.y *= 0.25f; k.n = glm::normalize(k.n); }
+            if (c.other == 0 && std::abs(k.n.y) < 0.5f) k.mu = std::min(k.mu, 0.25f);
+        }
+         k.other = c.other; k.ground = c.ground;
         cc_.push_back(k);
         const glm::vec3 v = v_at(c.p - org_);
         const float closing = -glm::dot(v, k.n);
@@ -543,6 +606,23 @@ void Car::substep(float h) {
     xp = x_;
     for (size_t i = 0; i < N; ++i) x_[i] += v_[i] * h;
     const float alpha = 1.0f / (std::max(P_.chassis_k, 1.0f) * h * h);
+    // A BEAM NEVER PUSHES HARDER THAN ITS YIELD (2026-12-04): what this substep would strain it past its
+    // yield, it takes as a new length before it is solved - all of it, not a quarter after the fact. Before,
+    // a beam met at crash speed (a centimetre a substep) pushed back with its whole spring for that
+    // substep, many times its yield: the car stopped in two frames at 80-100 g whatever its yield was.
+    if (crush_)
+        for (size_t b = 0; b < P_.beams.size(); ++b) {
+            const float L = glm::distance(x_[P_.beams[b].first], x_[P_.beams[b].second]);
+            const float lim = yield_[b] * rest0_[b];
+            const float over = std::abs(L - rest_[b]) - lim;
+            if (over <= 0.0f) continue;
+            const float was = rest_[b];
+            rest_[b] = std::clamp(L > rest_[b] ? L - lim : L + lim, 0.5f * rest0_[b], 1.5f * rest0_[b]);
+            const float moved = std::abs(rest_[b] - was);
+            // (the overload counted as before: there a beam's excess was counted again every substep while a
+            //  quarter of it went - four times the length it gave in all)
+            if (moved > 0.0f) { over_[P_.beams[b].first] += 4.0f * moved; over_[P_.beams[b].second] += 4.0f * moved; bent_ = true; }
+        }
     for (int it = 0; it < 2; ++it)
         for (size_t b = 0; b < P_.beams.size(); ++b) {
             const size_t ia = P_.beams[b].first, ib = P_.beams[b].second;
@@ -562,8 +642,9 @@ void Car::substep(float h) {
     for (size_t b = 0; b < P_.beams.size(); ++b) {
         const float L = glm::distance(x_[P_.beams[b].first], x_[P_.beams[b].second]);
         const float e = (L - rest_[b]) / rest0_[b];
-        if (std::abs(e) <= kYieldStrain) continue;
-        const float excess = (L - rest_[b]) - (e > 0.0f ? kYieldStrain : -kYieldStrain) * rest0_[b];
+        const float ey = yield_[b];
+        if (std::abs(e) <= ey) continue;
+        const float excess = (L - rest_[b]) - (e > 0.0f ? ey : -ey) * rest0_[b];
         rest_[b] = std::clamp(rest_[b] + 0.25f * excess, 0.5f * rest0_[b], 1.5f * rest0_[b]);
         over_[P_.beams[b].first] += std::abs(excess); over_[P_.beams[b].second] += std::abs(excess);      // (the overload: pieces near it lose hit points - take_overload)
         bent_ = true;
