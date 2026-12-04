@@ -4590,8 +4590,6 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
                 // of the land and the deck of the line it is on, the one NEARER the car's own height.
                 // VIBE_OLD_LEVEL=1: as before. VIBE_LOG_STUCK=1 says each car the old rule would have put under a deck.
                 static const bool kOldLevel = std::getenv("VIBE_OLD_LEVEL") != nullptr, kLogLevel = std::getenv("VIBE_LOG_STUCK") != nullptr;
-                    float dk = 0.0f;
-                    const int li = highway::on_line(x, z, v.pos.y);
                 auto ground_for = [&](float x, float z) {
                     const float g = car_ground(x, z);
                     const bool deck = li >= 0 && highway::deck_of(li, x, z, dk) && std::abs(dk - v.pos.y) <= 2.5f;
@@ -4663,6 +4661,8 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
         }
         const glm::vec3 pivot(0.0f, J.wheel_radius + 0.15f, 0.0f);
         const glm::mat4 B = G * glm::translate(glm::mat4(1.0f), pivot) * glm::rotate(glm::mat4(1.0f), c.lean, glm::vec3(0.0f, 0.0f, 1.0f)) *
+                    float dk = 0.0f;
+                    const int li = highway::on_line(x, z, v.pos.y);
                             glm::rotate(glm::mat4(1.0f), c.dip, glm::vec3(1.0f, 0.0f, 0.0f)) * glm::translate(glm::mat4(1.0f), -pivot);
         J.st.body = B;
         J.st.steer = c.steer;
