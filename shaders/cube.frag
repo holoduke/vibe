@@ -1167,7 +1167,6 @@ void main() {
             albedo *= m * mix(vec3(1.0, 0.99, 0.96), vec3(1.0), big);
             albedo = mf_pad_marks(albedo, vWorldPos);      // (soot round the launch mount, tyre marks: metal_finish.glsl)
         }
-        // (brushed steel, a vessel's jacket and paint - texture index -21 .. -25: metal_finish.glsl)
         // ASPHALT ON A MESH (road_mesh.glsl, 2026-12-04): an apron, a mouth, a car park, a forecourt, a deck - the
         // ground's own road surface at this place in the world, so the paving is one across the line where a mesh
         // meets the road the ground draws. Up-facing faces of the two asphalt sets (32, 38); material 16.
@@ -1303,9 +1302,6 @@ void main() {
             outGBuffer1 = mf_gbuf1(outGBuffer1.xy, outGBuffer1.a);
         }
         if (g_people_mat > 0) outGBuffer1 = people_gbuf1(N, outGBuffer1);     // (hair's direction / the eye's occlusion in .b: people_gbuf.glsl)
-        return;
-    }
-
         // (ASPHALT ON A MESH: material 16, the gloss as a roughness in .b. The part's own roughness is NOT mixed in:
         //  it made the mesh three times as glossy as the ground's road - the shade beside a join twice as bright)
         if (road_mesh) {
@@ -1313,6 +1309,9 @@ void main() {
             outGBuffer0.a = 16.0 / 255.0;
             outGBuffer1 = vec4(octa_encode(N), road_gloss_to_rough(gl), gbuf_flags(false, 0.0));
         }
+        return;
+    }
+
 #include "cube_main_forward_lighting.glsl"   // main(): forward lighting path (RT sun shadow, AO, GI, final colour) - skipped when deferred lighting owns the frame
     bool cd_leaf2 = is_foliage_px && !g_veg_solid;
     int mat_id = is_terrain_pre ? 3 : (cd_leaf2 ? 2 : 1);
