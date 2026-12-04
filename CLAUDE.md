@@ -30,7 +30,8 @@ Which build for what (the same list is in `CMakePresets.json`; flags and reasons
 Build speed in short (numbers, reasons and rules: `docs/ARCHITECTURE.md` "Build speed"):
 - **Compiler cache**: `winget install Mozilla.sccache` once; CMake finds it. Compiled shaders have
   their own cache (`%LOCALAPPDATA%\vibe_build_cache`), shared by all build folders.
-- **`bash build/trshot/bld.sh [<name>] [--tests]`** builds the game only; `--tests` builds and runs
+- **`bash tools/dev/bld.sh [<name>] [--tests]`** (tracked since 2026-12-04 with `run.sh`, `lan_pair.sh` and the agents'
+  rules `AGENT_RULES.md`; `build/trshot/<same name>` forwards there) builds the game only; `--tests` builds and runs
   the unit tests; `--list` / `--clean <name>` show and delete build folders.
 - **Hot reload**: `VIBE_HOT=1` in the environment - a saved shader is compiled and swapped in while
   the game runs (an error keeps the old one and shows on screen). The settings file is read again
