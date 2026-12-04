@@ -42,7 +42,8 @@ enum class Cls : uint8_t { View = 0,      // somebody or a car of the NPC world 
                            Gate = 2,      // a gate's boom (id = the barrier)
                            Shark = 3,
                            Flare = 4,     // a flare on the road at a scene the police hold
-                           Count = 5 };
+                           Door = 5,      // a door (npc/door.h; id = its number in server::World::doors)
+                           Count = 6 };
 constexpr int kSlowMax = 16;
 constexpr int kIdMax = 4096;              // ids within a class (a key on the wire: class in 4 bits, id in 12)
 inline uint16_t key_of(Cls c, uint32_t id) { return uint16_t((uint32_t(c) << 12) | (id & 0xFFFu)); }

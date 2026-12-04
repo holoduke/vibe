@@ -50,6 +50,7 @@ enum class ClipID : uint8_t {
     Bird1, Bird2, Bird3, Bird4, Bird5, Bird6, Bird7, Bird8, Bird9,   // birds' calls (assets/sounds/bird_*.wav, synthesised: engine/ambient_synth.h bird::make - the last is the owl)
     TyreRoll,                   // tyres rolling on a road at speed, 4 s that loop (assets/sounds/tyre_roll.wav, synthesised: engine/tyre_synth.h make_roll)
     Scream1, Scream2, Scream3,  // somebody frightened: two screams and a shout (assets/sounds/scream_*.wav, synthesised: engine/scream_synth.h) - the crowd, npc_world.cpp
+    Door1, Door2, Door3, Door4, Door5,   // a door: opened, shut, a locked one tried, an automatic one sliding, a garage door rolling (assets/sounds/door_<n>.wav, synthesised: engine/door_synth.h)
     Count
 };
 

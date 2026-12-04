@@ -950,6 +950,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         sig = mix64(sig, uint64_t(uint32_t(veg_rt_cell_x_)) * 73856093ull);
     }
     for (const auto& v : aa_) { sig = mix64(sig, hash_f(v.turret_yaw)); sig = mix64(sig, hash_f(v.gun_pitch)); sig = mix64(sig, uint64_t(v.rails) + 1u); }
+    sig = mix64(sig, wdoor_signature());      // (the world's doors near the eye: which, and how far open - doors.cpp)
     for (const auto& d : doors_) sig = mix64(sig, hash_f(d.angle));   // swinging doors move BLAS instances
     if (rocket_.stage != 0) { sig = mix64(sig, hash_f(float(rocket_.pos.y))); sig = mix64(sig, hash_f(float(rocket_.pos.x))); sig = mix64(sig, uint64_t(rocket_.stage)); }
     if (tlas_first_build_done_ && sig == prev_dyn_signature_) {

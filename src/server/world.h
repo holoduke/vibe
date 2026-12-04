@@ -6,6 +6,7 @@
 // whoever loads the level (the game: vk_engine/signals.cpp, gates.cpp).
 #pragma once
 
+#include "npc/door.h"
 #include "npc/gate.h"
 #include "npc/shark.h"
 #include "npc/traffic_centre.h"
@@ -42,10 +43,22 @@ struct GateBar {
     bool      barred = false; // (the server's)
 };
 
+// One door (npc/door.h): what it is and how it stands. The host's Server steps it (step_doors); a client's
+// follows what it is told (views.cpp show). Door k is door k on every machine: all read the same files in the
+// same order (vk_engine/doors.cpp).
+struct DoorEnt {
+    door::Def   def;
+    door::State st;
+    glm::vec3   mid{0.0f};    // the doorway's middle (relevance, who is near)
+    bool        at_it = false; // (the server's) somebody stands at an automatic door / one of the NPC world at a door on his way
+    bool        blocked = false;
+};
+
 struct World {
     npc::TrafficCentre     centre;       // the junctions and their phases (a client: only the phases, as told)
     std::vector<LightHead> lights;
     std::vector<GateBar>   gates;
+    std::vector<DoorEnt>   doors;        // every door of the world (2026-12-04)
     std::vector<glm::vec3> flares;       // on the road before a scene the police hold
     npc::shark::World      sharks;
 

@@ -111,9 +111,18 @@ void world_to_ents(const World& w, std::vector<Ent>& out) {
         e.slow_tick = b.g.st == npc::GateBarrier::Check ? uint8_t(std::clamp(std::lround(b.g.t * 10.0f), 0L, 255L)) : 0;
         out.push_back(e);
     }
+    // the doors: the wish and the opening in one byte, the count of tries at a locked one in a second
+    for (size_t k = 0; k < w.doors.size() && k < size_t(kIdMax); ++k) {
+        const DoorEnt& d = w.doors[k];
+        Ent e;
+        e.cls = Cls::Door; e.id = uint16_t(k); e.has_dyn = false; e.at = d.mid;
+        e.slow_n = 2; e.slow[0] = door::pack(d.st); e.slow[1] = d.st.rattle;
+        out.push_back(e);
+    }
     for (size_t k = 0; k < w.flares.size(); ++k) {
         Ent e;
-        e.cls = Cls::Flare; e.id = uint16_t(k); e.at = e.pos = w.flares[k];
+        e.cls = Cls::Flare;
+ e.id = uint16_t(k); e.at = e.pos = w.flares[k];
         e.slow_n = 1; e.slow[0] = 1;
         out.push_back(e);
     }
@@ -159,6 +168,16 @@ void show(World& w, const Replica& rep, double now_ms, float dt) {
         case npc::GateBarrier::Falling: g.up = std::max(0.0f, g.up - rate); break;
         default:                        g.up = std::max(0.0f, g.up - rate * 4.0f); break;
         }
+    }
+    // the doors: each leaf moves here toward what the host says of it (a door never told stays as it was)
+    rep.sample(now_ms, Cls::Door, sh);
+    for (const Shown& s : sh) {
+        if (s.slow_n != 2 || s.id >= w.doors.size()) continue;
+        DoorEnt& d = w.doors[s.id];
+        uint8_t want = 0; float open = 0.0f;
+        door::unpack(s.slow[0], want, open);
+        door::follow(d.def, d.st, want, open, dt);
+        d.st.rattle = s.slow[1];
     }
     rep.sample(now_ms, Cls::Flare, sh);
     w.flares.clear();

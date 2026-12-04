@@ -1,0 +1,9 @@
+# the service station's doors (tools/gasstation/make_gasstation.py put_door; the format: src/engine/vk_engine/doors.cpp)
+door slide l 10 -8.200 -12.000 0.230 -90.00 1.200 2.390 1.150 0.90 0.0 white 0
+door slide l 10 -8.200 -12.000 0.230 90.00 1.200 2.390 1.150 0.90 0.0 white 0
+door shop s 8 -8.100 -0.980 0.220 90.00 1.080 2.410 -95.000 0.90 3.0 steel 0
+door shop s 8 -8.100 1.180 0.220 -90.00 1.080 2.410 95.000 0.90 3.0 steel 0
+door steel s 0 -25.870 -8.990 0.200 90.00 1.180 2.090 100.000 1.00 4.0 steel 0
+door steel s 0 -25.870 9.010 0.200 90.00 1.180 2.090 100.000 1.00 4.0 steel 0
+door wc_w s 8 -21.600 -0.900 0.220 90.00 1.000 1.930 95.000 0.90 3.0 white 0
+door wc_m s 8 -21.600 0.600 0.220 90.00 1.000 1.930 95.000 0.90 3.0 white 0

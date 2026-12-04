@@ -140,6 +140,8 @@ void VulkanEngine::mp_update(float dt) {
             for (auto& a : mp_->avatars) if (a.id == e.from) { a.recoil_t = kRecoilDuration; a.muzzle_t = kMuzzleFlashDuration; a.combat_t = 0.0f; }
         } else if (e.kind == net::Event::Juke) {
             if (e.from != net_->id() && e.v >= 0.0f && e.v < 64.0f) juke_told(e.to, int(e.v));
+        } else if (e.kind == net::Event::Door) {
+            if (net_->role() == net::Role::Host) srv().use_door(size_t(e.to));       // (a client pressed the key at a door: doors.cpp)
         } else if (e.kind == net::Event::SharkHit) {
             if (net_->role() == net::Role::Host && e.v > 0.0f && e.v <= 60.0f) sharks_hit_told(e.to, glm::vec3(e.a[0], e.a[1], e.a[2]), e.v);
         } else if (e.kind == net::Event::Crater) {

@@ -757,6 +757,73 @@ fit the body that is drawn; a body is therefore drawn without it (`draw_player_b
 player's own soldier is person 0, as before. What a person carried is not on the body (as before).
 A body that lies on the coast road is an obstacle to the traffic (`jeep.cpp npc_feed_obstacles`).
 
+## Doors, asphalt on a mesh, feet on the drawn land (2026-12-04)
+
+**The doors of the world** (the owner: "all doors in the game should be open or closed. and with 'e' we can open doors.
+not doors without something behind it."). ONE door system for every building:
+- **The rules** `src/npc/door.h` (no engine types; tag `[door]` in `tests/test_door.cpp`): a `Def` (the foot of the hinge
+  edge, the way the shut leaf runs, kind - it swings, slides or rolls up - width, height, travel, seconds, flags: locked,
+  automatic, stands open at the start, people of the NPC world open it) and a `State` (the wish, the opening 0..1, a
+  count of tries at a locked one). From the two: the leaf's matrix, the boxes that stop a walker (a turned leaf is a row
+  of small upright boxes: the walker's world is axis-aligned), who may use it (within 2.4 m and looked at - the jukebox's
+  rule), a step (it never shuts on somebody standing in its sweep; a closer; an automatic door), one byte for the wire.
+- **Who decides**: the server module - `server::World::doors`, `Server::step_doors` (who is near is looked up five times
+  a second), `Server::use_door`. Replicated as `server::Cls::Door` (the wish and the opening in a byte, the tries in a
+  second; told within 90 m), a client's press of the key is `net::Event::Door` (protocol 30). Door k is door k on every
+  machine: all read the same files in the same order.
+- **The models**: `tools/doors/make_doors.py` -> `assets/doors/kit.mesh` (13 designs: steel service door, plant door,
+  office door with a vision panel, two wet-room doors with their signs, a room's panelled door, two front doors, a plank
+  door, the chapel's arched oak door, a shop's glass door with a push bar, an automatic sliding leaf, a sectional garage
+  door; frame, leaf, handles on both faces, hinges, closer, glass, signs - and each once more mirrored for the other
+  hand, `<design>~`). Groups `<design>.leaf.<material>` move, `<design>.frame.<material>` stay.
+- **Where they hang**: each building's script writes `<x>.doors` beside its model (`put_door` in
+  `tools/residential/make_shoreside.py` and `tools/gasstation/make_gasstation.py`; the line's format is at the top of
+  `vk_engine/doors.cpp`). The script no longer models the leaf; a garage's opening is an opening for the walker.
+  `doors.cpp` `kSites` lists the files of buildings that stand once; Shoreside's five designs are hung on every plot.
+- **The engine** `vk_engine/doors.cpp` (`wdoor_*`): a door is numbers until the eye is within 90 m - then its leaf's
+  parts are drawn as copies of the design's (the mesh and its ray-tracing structure are the design's own; the paint is
+  the door's), within 14 m its boxes stop the walker, the prompt (OPEN / CLOSE / TRY THE DOOR - LOCKED) and the key
+  (`game_loop.cpp`, after the jukebox), the sounds (`engine/door_synth.h` -> `assets/sounds/door_<n>.wav`, made when
+  missing). A rule for new code: a member named `near` or `far` is a Windows macro.
+- **Hooks**: `VIBE_LOG_DOORS=1` lists every door; `VIBE_TEST_DOOR=near` (or `<n>,<n>`) presses the key at doors two
+  seconds after the start; `VIBE_NO_DOORS=1`.
+- **State per door** (2026-12-04):
+
+| where | doors | now |
+|---|---|---|
+| Shoreside, 17 houses | 17 front, 10 back | world doors, shut; E opens; people of the NPC world open them; onto the house's rooms |
+| Shoreside | 61 room doors | world doors, standing open as before; E shuts |
+| Shoreside | 11 garage doors | world doors, roll up; onto the garage (was a solid wall for the walker) |
+| station: the mart | 2 sliding leaves | world doors, automatic |
+| station: the diner | a pair | world doors, shut, closers; open outward |
+| station: 2 back doors | steel | world doors with closers, onto the back of the mart / the kitchen |
+| station: 2 wet rooms | signed doors | world doors, onto the (bare) wet room |
+| the castle's gate | 2 leaves | its own older code (`props.cpp init_doors`) - not moved to the system |
+| office (lobby gap, core door), villas x4, control house, pump house, chapel, tower lobby, hospital (main, emergency, stair cores), airfield (hangar side doors, tower, guard hut, ops building 7), quarry cabins x3 | | NOT DONE: as before (open gaps, a leaf modelled open, or a door painted on a solid wall). Each needs `put_door` in its script, and a room behind the painted ones |
+
+**Asphalt on a mesh is the ground's road** (`shaders/road_field.glsl`, `road_at.glsl`, `road_sheen.glsl`,
+`road_mesh.glsl`; material 16). Aprons, mouths, car parks and forecourts are meshes with the asphalt texture (slot 32 or
+38); the ground's road is drawn by the terrain shader with a surface function of its own: at every join two surfaces
+met. Now the functions the ground uses for its road are files both include: a mesh pixel that faces up and carries
+asphalt calls `road_mesh_surface` in the G-buffer pass (`cube.frag`) - the same albedo, grain, wheel tracks, tar and
+gloss, sampled in the world's coordinates - and is lit in `deferred_lighting.frag` by the ground's rules (the wrapped
+sun with the terrain's contrast, `road_sheen`). `VIBE_NO_ROAD_MESH=1` is the old look. Measured at the tower's gate at
+noon (`world2_c1.png`): see the report of the day; NOT matched yet: the sky's fill (the same formula weighs about
+twice as much in the deferred pass - cause not found; it is dropped where bounce rays are traced), the seam's dark lip
+(the ground's displacement lifts its asphalt, the mesh lies 8 mm up), paint that ends at the seam, wet weather.
+The joins of the road network and their state: the tower's gate - tone close, lip open; the launch mouth, the station's
+forecourt, the hospital road, the interchange ramps' feet and gores, Shoreside's entry, the quarry mouth - NOT looked
+at in this round (the highway's edge line still runs across the station's way in and out: it needs junction records,
+`kJnMax` / `RM_JN_MAX` are full at 6).
+
+**People's feet on the land as drawn** (`npc/foot_height.h` `foot_height_close`, `relief_fade`, `footprint_mean`;
+`vk_engine/ground_close.h`; `npc_world.cpp` `npc_feet_on_ground_impl`): on open land within the close relief's reach
+(10 m full .. 26 m none) somebody's feet take the land with the close-up relief (`raymarch_ground_relief`, the mean
+under a footprint), cached per person and smoothed; not on roads, floors or the station's plot. `VIBE_NO_FOOT_RELIEF=1`
+is the old rule; `VIBE_LOG_NPC_FLOAT=1` measures against the same close land. Tests: tag `[feet]` in `tests/test_foot_height.cpp`. NOT done: bodies
+lying on the ground (`ragdoll.cpp`, `npc_hits.cpp` still take `people_ground`), the player (his feet are set in the
+reserved `player*.cpp`), pictures at boot height.
+
 ## The loading screen (2026-12-03)
 
 Files: `engine/loader.h` (what the rest of the engine calls), `engine/load_progress.h` (the arithmetic, no engine headers; `tests/test_load_progress.cpp`, tag `[loader]`), `vk_engine/loader_early.cpp` (the thread that paints it), `vk_engine/loader_screen.cpp` (the stages, the words, the fade into the game), `tools/splash/` (the art).

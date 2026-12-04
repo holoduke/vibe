@@ -118,6 +118,10 @@ class Server {
     // (step_roads' own parts, for a host process that fills the space itself between them - the game:
     //  vk_engine/gates.cpp and signals.cpp call them at their place in vspace_tick)
     void step_gates(float dt);
+    // The doors (npc/door.h): every leaf's step - who stands at an automatic one, who of the NPC world comes to a
+    // door on his way, who stands in a leaf's way. use_door: a press of the key at door k (a client's comes as an event).
+    void step_doors(float dt, const std::vector<glm::vec3>* feet = nullptr);       // feet: the players on foot (the game gives them; else those of set_players)
+    door::Use use_door(size_t k);
     void step_lights(float dt);
 
    private:
@@ -126,6 +130,7 @@ class Server {
     void say(const std::string& line) { log_ += line; log_ += '\n'; }
 
     World& w_;
+    float door_scan_ = 0.0f;
     npc::World*  npc_ = nullptr;
     npc::Medic*  medic_ = nullptr;
     npc::TaxiSim* taxi_ = nullptr;

@@ -70,7 +70,7 @@ void VulkanEngine::loop_handle_keys(InputFrame& in, float frame_dt) {
     bool edit_edge = in.edit_key && !prev_edit_key_;
     prev_edit_key_ = in.edit_key;
     // (at the control house's launch button E presses the button instead)
-    if (edit_edge && state_ == State::Playing && !(!terrain_edit_mode_ && (pilot_use() || jeep_use() || rocket_press_button() || stdet_use()))) {
+    if (edit_edge && state_ == State::Playing && !(!terrain_edit_mode_ && (pilot_use() || jeep_use() || rocket_press_button() || stdet_use() || wdoor_use()))) {
         terrain_edit_mode_ = !terrain_edit_mode_;
         log::infof("[terrain] edit mode %s (E)",
                    terrain_edit_mode_ ? "ON" : "OFF");
@@ -860,6 +860,7 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     { CPU_SCOPE("airfield"); airfield_poll(); }                         // (the airfield's model streamed in near it: airfield.cpp)
     { CPU_SCOPE("shoreside"); resi_poll(); }                          // (the residential quarter: streamed, and what is drawn of each house - residential.cpp)
     { CPU_SCOPE("quarry"); quarry_poll(); }                             // (the quarry's works streamed in near it: quarry.cpp)
+    { CPU_SCOPE("doors"); wdoor_tick(frame_dt); }                      // (every door of the world: doors.cpp)
     { CPU_SCOPE("station-detail"); stdet_poll(); }                    // (the service station's fine detail by zone, its jukebox and radio: station_detail.cpp)
     { CPU_SCOPE("scree"); scree_poll(); }                            // (scree round the camera: scree_stream.cpp)
     { CPU_SCOPE("+uk-river"); river_stream::poll(allocator_, player_.eye_position(), globe::current().home, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24)); }   // (the river's plants beyond the home tile)

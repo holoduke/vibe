@@ -2613,6 +2613,15 @@ private:
     std::vector<std::vector<CastleMeshGpu>> sig_pole_, sig_lamp_;      // (per light; the lamps three per light)
     // The gates' barriers (vk_engine/gates.cpp; the rules: npc/gate.h): booms that rise for a car and fall behind it.
     void      gates_setup();
+    // THE DOORS of the world (vk_engine/doors.cpp; the rules: npc/door.h): shut or open, the key moves them.
+    struct WorldDoors;
+    WorldDoors* wdoors_ = nullptr;
+    void      wdoor_tick(float dt);
+    void      wdoor_parts(std::vector<const CastleMeshGpu*>& out) const;
+    void      wdoor_player_colliders(std::vector<collision::AABB>& out) const;
+    bool      wdoor_use();
+    void      wdoor_hud();
+    uint64_t  wdoor_signature() const;
     void      gates_space(npc::VehicleSpace& V, float dt);
     void      gates_obstacles(std::vector<npc::Obstacle>& obs) const;
     void      gates_parts(std::vector<const CastleMeshGpu*>& out) const;

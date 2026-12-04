@@ -51,7 +51,7 @@ ZA, ZP = 0.06, 0.20                             # asphalt's top, pavement's (and
 
 class Model:
     def __init__(s, name):
-        s.name = name; s.G = {}; s.COL = []; s.L = []; s.LIN = []; s.SH = []; s.NG = []; s.PAD = []; s.TXT = []; s.MOW = []
+        s.name = name; s.G = {}; s.COL = []; s.L = []; s.LIN = []; s.SH = []; s.NG = []; s.PAD = []; s.TXT = []; s.MOW = []; s.DOORS = []
 
 
 M = None; SET = 's'; LOD = 0; SKIP = False; XFS = []; FR = 'frame'; WINN = [0]
@@ -313,6 +313,17 @@ def window(F, o, t):
             fbox(F, 'metal_d', u0 - 0.15, u1 + 0.15, -t / 2 - 0.09, -t / 2 - 0.07, v1 + 0.12, v1 + 0.14)
 
 
+def put_door(design, kind, paint, hinge, d, n_open, width, height, travel, flags, secs):
+    """A door of the world's (src/npc/door.h; tools/doors/make_doors.py has the leaves): the foot of its hinge edge,
+    the way the shut leaf runs, the side it opens to. kind 's' swings (travel in degrees), 'r' rolls up (the share
+    of its height). paint: the plot's colour it takes (residential.cpp r_scheme). Written to house_x.doors."""
+    if LOD or SKIP: return
+    p, dd, nn = xp(hinge), xn(d), xn(n_open)
+    sign = 1.0 if dd.x * nn.y - dd.y * nn.x > 0 else -1.0
+    M.DOORS.append('door %s %s %d %.3f %.3f %.3f %.2f %.3f %.3f %.3f %.2f 0 %s 0' % (design, kind, flags, p.x, p.y, p.z, math.degrees(math.atan2(dd.y, dd.x)),
+                   width, height, travel * (sign if kind == 's' else 1.0), secs, paint))
+
+
 def door_leaf(F, g, uh, sgn_u, wface, v0, width, height, ang, sgn_w=-1.0, glazed=False):
     """A leaf hinged at u = uh, closed along sgn_u * d, opened by `ang` toward sgn_w * n."""
     ca, sa = math.cos(ang), math.sin(ang)
@@ -338,10 +349,8 @@ def doorway(F, o, t, mi, ext):
         elif ext and k == 'gdoor': fface(F, 'gdoor', u0, u1, v0, v1, t / 2 + 0.015, 1)
         return
     if k == 'gdoor':                        # a sectional garage door, shut
-        fbox(F, 'gdoor', u0, u1, t / 2 - 0.12, t / 2 - 0.07, v0, v1, True)
-        n = 5
-        for i in range(1, n): fbox(F, 'metal_d', u0, u1, t / 2 - 0.071, t / 2 - 0.066, v0 + (v1 - v0) * i / n - 0.008, v0 + (v1 - v0) * i / n + 0.008)
-        fbox(F, 'chrome', (u0 + u1) / 2 - 0.12, (u0 + u1) / 2 + 0.12, t / 2 - 0.07, t / 2 - 0.045, v0 + 0.5, v0 + 0.54)
+        # (2026-12-04: the door itself is a door of the world's - it rolls up; tools/doors, house_x.doors)
+        put_door('garage', 'r', 'gdoor', F.P(u0, t / 2 - 0.095, v0), F.D(1), F.N(1), u1 - u0, v1 - v0, 0.93, 0, 3.2)
         for (uu, sg) in ((u0, 1), (u1, -1)): opoly('trim', [F.P(uu, -t / 2, v0), F.P(uu, t / 2, v0), F.P(uu, t / 2, v1), F.P(uu, -t / 2, v1)], F.D(sg))
         opoly('trim', [F.P(u0, -t / 2, v1), F.P(u1, -t / 2, v1), F.P(u1, t / 2, v1), F.P(u0, t / 2, v1)], (0, 0, -1))
         return
@@ -355,7 +364,12 @@ def doorway(F, o, t, mi, ext):
     if k == 'door':
         hr = o.get('hinge', 'l') == 'r'
         ang = math.radians(o.get('ang', 96))
-        door_leaf(F, 'door' if ext else 'door_in', u1 - 0.02 if hr else u0 + 0.02, -1 if hr else 1, (t / 2 - 0.06) if ext else 0.0, v0, (u1 - u0) - 0.04, (v1 - v0), ang, o.get('sw', -1.0), o.get('glazed', False))
+        # (2026-12-04: the leaf is a door of the world's - shut or open, E moves it; tools/doors, house_x.doors.
+        #  A front or back door is shut and people open it; a room's door stands open as it did.)
+        sw = o.get('sw', -1.0)
+        hp = F.P(u1 - 0.02 if hr else u0 + 0.02, (t / 2 - 0.06) if ext else 0.0, v0 + 0.01) + F.N(sw) * 0.0225
+        put_door(('front_g' if o.get('glazed', False) else 'front') if ext else 'room', 's', 'door' if ext else 'door_in', hp, F.D(-1 if hr else 1), F.N(sw),
+                 (u1 - u0) - 0.04, (v1 - v0) - 0.02, math.degrees(ang), 8 if ext else 12, 0.9)
 
 
 def wall(a, b, z0, z1, ops=(), t=T, mo='brick', mi='wall_in', ext=True, col=True):
@@ -380,7 +394,7 @@ def wall(a, b, z0, z1, ops=(), t=T, mo='brick', mi='wall_in', ext=True, col=True
         for (va, vb) in spans:
             fface(F, mo, ua, ub, va, vb, t / 2, 1); fface(F, mi, ua, ub, va, vb, -t / 2, -1)
         if col:
-            if any(o['k'] in ('door', 'open') for o in cov):
+            if any(o['k'] in ('door', 'open', 'gdoor') for o in cov):
                 for (va, vb) in spans:
                     p, q = F.P(ua, -t / 2, va), F.P(ub, t / 2, vb); addcol(p, q)
             else:
@@ -1600,6 +1614,10 @@ for d, fn in DESIGNS.items():
     M.TXT = [t for t in M.TXT if t and not t.startswith('drive ')]
     write_mesh(os.path.join(OUT, M.name + '.mesh'), [(g, v) for g, v in M.G.items() if not g.startswith('i.')])
     write_mesh(os.path.join(OUT, M.name + '_in.mesh'), [(g, v) for g, v in M.G.items() if g.startswith('i.')])
+    with open(os.path.join(OUT, M.name + '.doors'), 'w') as f:
+        f.write('# house_%s: its doors (tools/residential/make_shoreside.py put_door; the format: src/engine/vk_engine/doors.cpp).\n' % d)
+        f.write('# door <design> <s swing|l slide|r roll> <flags> <hinge x y z, the model\'s own frame, z up> <yaw deg> <width> <height> <travel> <seconds> <shuts itself after s> <paint> <frame 0|1>\n')
+        for t in M.DOORS: f.write(t + '\n')
     write_col(M, 'house_%s: one plot in its own frame (x along the street, y up, z toward the street) - colliders, lamps, roofs, grass-free rectangles, pads, pots, the number, the parking spot' % d)
     report.append('house_%s: shell %d, rooms %d, props %d, simplified %d, far %d triangles; %d colliders, %d room lamps' % (d, tris_of(M, 's'), tris_of(M, 'i'), tris_of(M, 'p'), tris_of(M, 'l1'), tris_of(M, 'l2'), len(M.COL), len(M.LIN)))
     MODELS.append(M)

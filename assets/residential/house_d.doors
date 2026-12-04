@@ -1,0 +1,6 @@
+# house_d: its doors (tools/residential/make_shoreside.py put_door; the format: src/engine/vk_engine/doors.cpp).
+# door <design> <s swing|l slide|r roll> <flags> <hinge x y z, the model's own frame, z up> <yaw deg> <width> <height> <travel> <seconds> <shuts itself after s> <paint> <frame 0|1>
+door front_g s 8 -0.930 6.082 0.330 0.00 0.960 2.130 100.000 0.90 0 door 0
+door room s 12 0.528 9.770 0.330 -90.00 0.910 2.030 -96.000 0.90 0 door_in 0
+door room s 12 0.528 10.410 0.330 90.00 0.910 2.030 96.000 0.90 0 door_in 0
+door room s 12 -1.030 12.038 0.330 0.00 0.910 2.030 -96.000 0.90 0 door_in 0

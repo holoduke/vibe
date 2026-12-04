@@ -259,6 +259,7 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     const size_t n_after_cars = mesh_parts_now_.size();
     landmark_parts(mesh_parts_now_);                                                               // (far landmarks: landmarks.cpp)
     const size_t n_before_bus = mesh_parts_now_.size();
+    wdoor_parts(mesh_parts_now_);                                                               // (the doors' leaves near the eye: doors.cpp)
     signals_parts(mesh_parts_now_);                                                             // (traffic lights: signals.cpp)
     bus_parts(mesh_parts_now_);                                                                 // (the shuttle bus and its stops: rocket.cpp)                                                                            // (the cockpit, from the pilot's eye: pilot.cpp)              // (jeep.cpp)       // (a highway's roadside objects: highway_furniture.cpp)
     // The ones that can move - the aircraft, the cars, the cockpit, the bus (and its stops, with it):

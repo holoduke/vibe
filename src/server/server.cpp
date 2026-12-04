@@ -68,6 +68,53 @@ void Server::step_lights(float dt) {
     }
 }
 
+// ---- the doors (npc/door.h) ----
+// Who is near is looked up five times a second (a door is slow; the people are many); the leaves move every step.
+void Server::step_doors(float dt, const std::vector<glm::vec3>* feet) {
+    if (w_.doors.empty()) return;
+    door_scan_ -= dt;
+    if (door_scan_ <= 0.0f) {
+        door_scan_ = 0.2f;
+        std::vector<glm::vec3> folk, players;
+        if (feet) players = *feet;
+        else for (const PlayerIn& p : players_) if (p.on_foot) players.push_back(p.feet);
+        if (npc_)
+            for (const npc::View& v : npc_->state())
+                if (v.kind == npc::Kind::Person && !v.hidden) folk.push_back(v.pos);
+        for (DoorEnt& d : w_.doors) {
+            d.at_it = false; d.blocked = false;
+            if (d.def.flags & door::kLocked) continue;
+            const bool autom = (d.def.flags & door::kAuto) != 0, npc_opens = (d.def.flags & door::kNpcOpens) != 0;
+            const bool moving_shut = !d.st.want && d.st.open > 0.0f;
+            if (!autom && !npc_opens && !moving_shut && d.st.open < 1.0f) continue;
+            const float r_auto = door::kNearAuto + 0.5f * d.def.width, r_npc = (autom ? door::kNearAuto : door::kNpcOpen) + 0.5f * d.def.width;
+            auto at = [&](const glm::vec3& p, float r) {
+                const float dx = p.x - d.mid.x, dz = p.z - d.mid.z;
+                return dx * dx + dz * dz < r * r && p.y > d.mid.y - 1.2f && p.y < d.mid.y + 1.6f;
+            };
+            for (const glm::vec3& p : folk) {
+                if (!at(p, std::max(r_npc, d.def.width + 0.6f))) continue;
+                if ((autom || npc_opens) && at(p, r_npc)) d.at_it = true;
+                if (door::in_way(d.def, d.st.open, p, 0.3f)) d.blocked = true;
+            }
+            for (const glm::vec3& p : players) {
+                if (!at(p, std::max(r_auto, d.def.width + 0.6f))) continue;
+                if (autom && at(p, r_auto)) d.at_it = true;
+                if (door::in_way(d.def, d.st.open, p, 0.35f)) d.blocked = true;
+            }
+        }
+    }
+    for (DoorEnt& d : w_.doors) {
+        const bool rest = !d.at_it && ((!d.st.want && d.st.open <= 0.0f) || (d.st.want && d.st.open >= 1.0f && d.def.close_after <= 0.0f && !d.st.by_npc && !(d.def.flags & door::kAuto)));
+        if (rest) continue;
+        door::step(d.def, d.st, dt, d.blocked, d.at_it);
+    }
+}
+door::Use Server::use_door(size_t k) {
+    if (k >= w_.doors.size()) return door::Use::Locked;
+    return door::use(w_.doors[k].def, w_.doors[k].st);
+}
+
 void Server::step_roads(float dt, float fast) {
     ++steps_;
     npc::VehicleSpace* S = space_ptr();
@@ -113,6 +160,7 @@ void Server::step_roads(float dt, float fast) {
             S->put(b);
         }
         step_gates(dt * fast);
+        step_doors(dt * fast);
         step_lights(dt * fast);
         S->drop_system(npc::VSys::Walker);
         for (size_t i = 0; i < feet.size(); ++i)

@@ -226,6 +226,13 @@ def ball(g, c, r, sx=1.0, sz=1.0, seg=10, rings=6):
             tri(g, c + a, c + d, c + c2, (a, d, c2)); tri(g, c + a, c + c2, c + b, (a, c2, b))
 
 
+DOORS = []
+def put_door(design, kind, flags, hinge, yaw, width, height, travel, secs, after, paint, frame=0):
+    """A door of the world's (src/npc/door.h; the leaves: tools/doors/make_doors.py): the foot of its hinge edge, the
+    way the shut leaf runs (degrees from +X, counter-clockwise), how it opens. Written to station.doors."""
+    DOORS.append('door %s %s %d %.3f %.3f %.3f %.2f %.3f %.3f %.3f %.2f %.1f %s %d' % (design, kind, flags, hinge[0], hinge[1], hinge[2], yaw, width, height, travel, secs, after, paint, frame))
+
+
 def obox(g, x, y, ang, lo, hi):
     """A box turned by `ang` about the vertical through (x, y); lo / hi in its own frame."""
     c, s = math.cos(ang), math.sin(ang)
@@ -744,13 +751,14 @@ def shell():
     box('g_steel', (E - 0.2, -13.26, WALK), (E - 0.04, -13.14, HEAD)); box('g_steel', (E - 0.2, -10.86, WALK), (E - 0.04, -10.74, HEAD))
     box('g_steel', (E - 0.2, -13.2, 2.45), (E - 0.04, -10.8, 2.55)); quad2(GLASS, (E - 0.12, -13.2, 2.55), (E - 0.12, -10.8, 2.55), (E - 0.12, -10.8, HEAD), (E - 0.12, -13.2, HEAD))
     # (its two door leaves, slid open behind the glass on either side)
-    for (a, b) in ((-14.35, -13.25), (-10.75, -9.65)):
-        quad2(GLASS, (E - 0.2, a, WALK + 0.05), (E - 0.2, b, WALK + 0.05), (E - 0.2, b, 2.42), (E - 0.2, a, 2.42))
-        box('g_chrome', (E - 0.215, a, 1.1), (E - 0.185, b, 1.16)); box('g_brushed', (E - 0.215, a, WALK + 0.05), (E - 0.185, b, WALK + 0.32))      # (and a kick plate)
+    # (2026-12-04: doors of the world's - src/npc/door.h, tools/doors: they slide apart for whoever comes)
+    put_door('slide', 'l', 10, (E - 0.2, -12.0, WALK + 0.03), -90.0, 1.2, 2.39, 1.15, 0.9, 0, 'white')
+    put_door('slide', 'l', 10, (E - 0.2, -12.0, WALK + 0.03), 90.0, 1.2, 2.39, 1.15, 0.9, 0, 'white')
     # the diner: a doorway, then four windows over a brick sill between piers
     box('g_steel', (E - 0.2, -1.0, 2.45), (E - 0.04, 1.2, 2.55)); quad2(GLASS, (E - 0.12, -1.0, 2.55), (E - 0.12, 1.2, 2.55), (E - 0.12, 1.2, HEAD), (E - 0.12, -1.0, HEAD))
-    obox('g_steel', E - 0.1, -0.98, 1.05, (0.0, -0.03, WALK + 0.02), (1.05, 0.03, 2.43))                 # the door, standing open
-    obox(GLASS, E - 0.1, -0.98, 1.05, (0.1, -0.035, WALK + 0.9), (0.95, 0.035, 2.3)); obox('g_chrome', E - 0.1, -0.98, 1.05, (0.75, -0.07, 1.1), (0.95, 0.07, 1.16)); obox('g_brushed', E - 0.1, -0.98, 1.05, (0.03, -0.036, WALK + 0.04), (1.02, 0.036, WALK + 0.32))
+    # (2026-12-04: a pair of doors of the world's, shut, with closers: they open outward)
+    put_door('shop', 's', 8, (E - 0.1, -0.98, WALK + 0.02), 90.0, 1.08, 2.41, -95.0, 0.9, 3.0, 'steel')
+    put_door('shop', 's', 8, (E - 0.1, 1.18, WALK + 0.02), -90.0, 1.08, 2.41, 95.0, 0.9, 3.0, 'steel')
     bays = [(2.0, 6.3), (6.7, 11.0), (11.4, 15.7), (16.1, 20.5)]
     for i, (a, b) in enumerate(bays):
         wall((E - t, a, WALK), (E, b, 0.95), BRICK, 'W')
@@ -776,8 +784,8 @@ def shell():
         wall((BX0, a, WALK), (BX0 + t, b, 1.1), BRICK, 'E'); wall((BX0, a, 1.1), (BX0 + t, b, ROOF), CLAD, 'E')
     for y in (-8.4, 9.6):                           # two steel doors in the back wall
         wall((BX0, y - 0.6, 2.3), (BX0 + t, y + 0.6, ROOF), CLAD, 'E')
-        box('g_door', (BX0 + 0.1, y - 0.59, WALK), (BX0 + 0.16, y + 0.59, 2.29), col=True)      # (1 cm clear of the jambs and the lintel: its edges lay in their planes)
-        box('g_chrome', (BX0 + 0.05, y + 0.38, 1.15), (BX0 + 0.1, y + 0.5, 1.2))
+        # (2026-12-04: a door of the world's: steel, a closer - it opens outward, into the yard)
+        put_door('steel', 's', 0, (BX0 + 0.13, y - 0.59, WALK), 90.0, 1.18, 2.09, 100.0, 1.0, 4.0, 'steel')
         box(LIGHT, (BX0 - 0.1, y - 0.2, 2.5), (BX0, y + 0.2, 2.62)); box('g_steel', (BX0 - 0.12, y - 0.22, 2.62), (BX0, y + 0.22, 2.66))
     # ---- parapet, fascia, roof deck
     for (a, b) in (((BX0, BY0), (BX1, BY0 + 0.25)), ((BX0, BY1 - 0.25), (BX1, BY1)), ((BX0, BY0), (BX0 + 0.25, BY1)), ((BX1 - 0.25, BY0), (BX1, BY1))):
@@ -931,8 +939,8 @@ def diner():
     wall((KX - 0.1, PARTY + 0.12, FL), (KX + 0.1, -0.9, CEIL), WALL); wall((KX - 0.1, 0.1, FL), (KX + 0.1, 0.6, CEIL), WALL); wall((KX - 0.1, 1.6, FL), (KX + 0.1, 2.9, CEIL), WALL)
     for (a, b, lab) in ((-0.9, 0.1, 'W'), (0.6, 1.6, 'M')):
         wall((KX - 0.1, a, 2.15), (KX + 0.1, b, CEIL), WALL)
-        box('g_door', (KX - 0.03, a, FL), (KX + 0.03, b, 2.15), col=True); box('g_brushed', (KX + 0.03, a + 0.04, FL + 0.02), (KX + 0.036, b - 0.04, FL + 0.28)); box('g_chrome', (KX + 0.03, b - 0.2, 1.1), (KX + 0.08, b - 0.08, 1.16))
-        box('g_p_blue', (KX + 0.03, 0.5 * (a + b) - 0.12, 1.6), (KX + 0.04, 0.5 * (a + b) + 0.12, 1.84)); text(WHITE, lab, 0.16, (KX + 0.04, 0.5 * (a + b), 1.64), 'E', depth=0.006)
+        # (2026-12-04: doors of the world's, with their signs: they open into the room)
+        put_door('wc_w' if lab == 'W' else 'wc_m', 's', 8, (KX, a, FL), 90.0, b - a, 1.93, 95.0, 0.9, 3.0, 'white')
     # ---- the floor of the room: round tables, a jukebox, a gumball machine, plants
     for (x, y) in ((-14.4, 5.8), (-14.9, 10.6), (-14.4, 15.4), (-15.2, 19.6)):
         cyl('g_chrome', (x, y, FL), (x, y, FL + 0.03), 0.28, 14); cyl('g_chrome', (x, y, FL + 0.03), (x, y, FL + 0.72), 0.045, 8)
@@ -1592,6 +1600,9 @@ with open(os.path.join(OUT, 'gasstation.mesh'), 'w') as f:
         f.write('mesh %s %d\n' % (g, len(v) // 3))
         for p, n, uv in v:
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
+with open(os.path.join(OUT, 'station.doors'), 'w') as f:
+    f.write('# the service station\'s doors (tools/gasstation/make_gasstation.py put_door; the format: src/engine/vk_engine/doors.cpp)\n')
+    for t in DOORS: f.write(t + '\n')
 with open(os.path.join(OUT, 'gasstation.col'), 'w') as f:
     f.write('# gasstation.mesh: colliders, lights, shelters, no-grass rectangles - game space (x east, y up, z south), from its origin\n')
     for lo, hi in COL:
