@@ -71,7 +71,7 @@ void VulkanEngine::signals_setup() {
     if (!highway::south_highway(len, lo, hi, steep, bl) || highway::tower_road_line() < 0) return;
     G.tried = true;
     const std::vector<glm::vec3>& B = highway::line_points(bl);
-    const std::vector<glm::vec3>& T = highway::line_points(highway::tower_road_line());
+    const std::vector<glm::vec3> T = highway::tower_road_to_gate();      // (to the gate: the line itself runs on under it)
     if (B.size() < 8 || T.size() < 8) return;
     auto xz = [](glm::vec3 p) { return glm::vec2(p.x, p.z); };
     // the junction: the highway's point nearest the side road's end at it
@@ -137,6 +137,58 @@ void VulkanEngine::signals_setup() {
             // the drawn road ends rounded some metres short of the car park's slab (make_tower.py: its east edge
             // 104 m from the tower) - grass lay between the two, under the gate. Asphalt from the slab's edge to
             // 6 m back along the road, on the ground as people stand on it, widening to the gap in the kerb.
+            // (2026-12-04, third round: THE ROAD ITSELF NOW RUNS UNDER THE GATE to the slab - highway.cpp, the tower
+            //  road's last 10 m - so the asphalt and its lines are the ground's all the way and no sheet of asphalt
+            //  lies across the lanes. What is left for a mesh, and it is CONCRETE, a material of its own: a shoulder
+            //  each side from the road's edge out to the gap in the slab's kerb, and a short ramp across the lanes
+            //  up onto the slab, which lies a few centimetres over the road. VIBE_NO_GATE_ROAD=1: the sheet, as before.)
+            if (highway::tower_road_under_gate()) {
+                game::LevelMesh ap;
+                const float Xa = (kTowerX + 104.0f - 0.15f - o.x) / std::max(e.x, 0.2f), Xb = 0.75f, Xr = Xa + 0.7f;
+                const float kIn = 2.95f, kFace = 2.84f;                       // the shoulder's inner edge, the foot of its face
+                const int nx = 14;
+                const float top = kTowerH + 0.085f;
+                auto drawn = [&](const glm::vec3& p) {
+                    const float gh = world_ground_height(p.x, p.z, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24));
+                    return std::max(people_ground(p.x, p.z), gh + std::max(0.0f, raymarch_ground_relief(p.x, p.z, gh, rt_.water_level)));
+                };
+                for (int i = 0; i <= nx; ++i) {
+                    const float X = glm::mix(Xa, Xb, float(i) / float(nx));
+                    const float half = glm::mix(4.6f, 3.62f, glm::clamp((X - Xa) / std::max(2.0f - Xa, 0.5f), 0.0f, 1.0f));
+                    const float end = glm::clamp((Xb - X) / 0.45f, 0.0f, 1.0f);       // (the shoulder runs out into the ground at its road end)
+                    const float V[6] = { -half, -kIn, -kFace, kFace, kIn, half };
+                    for (int j = 0; j < 6; ++j) {
+                        const glm::vec3 p = o + ex * X + ny * V[j];
+                        const float g = drawn(p);
+                        float y;
+                        if (j == 0 || j == 1 || j == 4 || j == 5) y = glm::mix(g - 0.05f, std::max(g + 0.05f, top), end);          // the shoulder's top
+                        else y = glm::mix(g - 0.06f, kTowerH + 0.075f, glm::clamp((Xr - X) / 0.7f, 0.0f, 1.0f));                  // the ramp: on the slab's top at its edge, into the road 0.7 m out
+                        ap.verts.push_back({ glm::vec3(p.x, y, p.z), glm::vec3(0.0f, 1.0f, 0.0f), p.x / 2.0f, p.z / 2.0f });
+                    }
+                }
+                for (int i = 0; i < nx; ++i) for (int j = 0; j < 5; ++j) {
+                    const float X0 = glm::mix(Xa, Xb, float(i) / float(nx));
+                    if (j == 2 && X0 > Xr + 0.05f) continue;                  // (between the shoulders only the ramp)
+                    const uint32_t a = uint32_t(i * 6 + j), b = a + 1, d = a + 6, c = d + 1;
+                    const bool up = glm::cross(ap.verts[b].p - ap.verts[a].p, ap.verts[d].p - ap.verts[a].p).y > 0.0f;
+                    if (up) ap.idx.insert(ap.idx.end(), { a, b, c, a, c, d }); else ap.idx.insert(ap.idx.end(), { a, c, b, a, d, c });
+                }
+                // (flat shading would need split vertices: the faces' own normals, a vertex's the mean of its faces')
+                std::vector<glm::vec3> nacc(ap.verts.size(), glm::vec3(0.0f));
+                for (size_t t = 0; t + 2 < ap.idx.size(); t += 3) {
+                    const glm::vec3 fn = glm::cross(ap.verts[ap.idx[t + 1]].p - ap.verts[ap.idx[t]].p, ap.verts[ap.idx[t + 2]].p - ap.verts[ap.idx[t]].p);
+                    for (int q = 0; q < 3; ++q) nacc[ap.idx[t + size_t(q)]] += fn;
+                }
+                for (size_t v = 0; v < ap.verts.size(); ++v) if (glm::dot(nacc[v], nacc[v]) > 1e-12f) ap.verts[v].n = glm::normalize(nacc[v]);
+                ap.bmin = glm::vec3(1e9f); ap.bmax = glm::vec3(-1e9f);
+                for (const auto& v : ap.verts) { ap.bmin = glm::min(ap.bmin, v.p); ap.bmax = glm::max(ap.bmax, v.p); }
+                dress_group(ap, "o_concrete");
+                std::vector<CastleMeshGpu> one{ make_mesh_part(ap) };
+                build_mesh_part_blas(one);
+                one[0].xf = one[0].xf_prev = glm::mat4(1.0f);
+                one[0].bmin = o - glm::vec3(18.0f, 1.0f, 18.0f); one[0].bmax = o + glm::vec3(18.0f, 8.0f, 18.0f);
+                sig_dress_.push_back(one[0]);
+            } else
             {
                 game::LevelMesh ap;
                 const float Xa = (kTowerX + 104.0f - 0.15f - o.x) / std::max(e.x, 0.2f), Xb = 6.0f;

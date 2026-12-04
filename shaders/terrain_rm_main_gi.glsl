@@ -219,6 +219,9 @@
     }
     lin += amb * rm_fill * 0.75 * ao_shaped * mix(1.0, 0.30, dyn_shadow);
     lin += fre * scene.sky_color.rgb * 0.25 * ao_shaped;
+    vec3 prb_sun = dif * sha * cl_sh * scene.sun_color.rgb * scene.sun_color.a * g_rm_sun_tint;      // (road_probe.glsl)
+    vec3 prb_fill = amb * rm_fill * 0.75 * ao_shaped * mix(1.0, 0.30, dyn_shadow) + fre * scene.sky_color.rgb * 0.25 * ao_shaped;
+    vec3 prb_sheen = vec3(0.0);
 
     // Dynamic point light (muzzle flash or the brightest explosion, same UBO
     // light the deferred pass applies to everything else - it skips this
@@ -386,25 +389,28 @@
         }
     }
     vec3 col = mate * lin + gi_indirect;
+    vec3 prb_lamps = lin - prb_sun - prb_fill;      // (every local light: road_probe.glsl)
     if (RMDBG(2097152)) col = vec3(0.9 * cl_sh * cl_sh);      // view: the cloud shadow map on the ground (white = open sky)
 #if RM_PART == 4 || !defined(RM_PART)
     // (view: the sun on the ground - r its visibility (shadows, the far horizon), g the far horizon alone,
     //  b the cosine; white = full sun)
-    if (RMDBG(268435456)) col = vec3(sha, sun_horizon_lit(u_sun_horizon, pos), dif);
+    bool dbg_sun = RMDBG(268435456) && !RMDBG(1073741824);      // (with 1073741824: the ruler of road_probe.glsl, below)
+    if (dbg_sun) col = vec3(sha, sun_horizon_lit(u_sun_horizon, pos), dif);
     // (the sun's terms one by one, 1 = that term shadows: with 134217728 r the ground's own march,
     //  g the traced object shadow, b the contact shadow; with 67108864 r grass / clutter / stones,
     //  g the cloud shadow (1 - cl_sh), b the road / relief term (1 - rm_road_vis))
-    if (RMDBG(268435456) && RMDBG(134217728)) col = vec3(dbg_sh_self, dyn_shadow, dbg_sh_cs);
-    if (RMDBG(268435456) && RMDBG(67108864))  col = vec3(dbg_sh_near, 1.0 - cl_sh, 1.0 - rm_road_vis);
+    if (dbg_sun && RMDBG(134217728)) col = vec3(dbg_sh_self, dyn_shadow, dbg_sh_cs);
+    if (dbg_sun && RMDBG(67108864))  col = vec3(dbg_sh_near, 1.0 - cl_sh, 1.0 - rm_road_vis);
     // (with 33554432: the shade's light - r the AO as applied, g the sky fill's strength x 4, b the
     //  GI's x 4 (luminance), to compare with the sun's: the sun term is dif x sun intensity)
-    if (RMDBG(268435456) && RMDBG(33554432)) col = vec3(ao_shaped, 4.0 * dot(amb * scene.sky_color.rgb * 0.75, vec3(0.2126, 0.7152, 0.0722)), 4.0 * dot(gi_indirect, vec3(0.2126, 0.7152, 0.0722)));
+    if (dbg_sun && RMDBG(33554432)) col = vec3(ao_shaped, 4.0 * dot(amb * scene.sky_color.rgb * 0.75, vec3(0.2126, 0.7152, 0.0722)), 4.0 * dot(gi_indirect, vec3(0.2126, 0.7152, 0.0722)));
 #endif
     // A highway's sheen: asphalt is matt seen from above and glares toward a low sun; the
     // polished wheel tracks and the tar more so.
     if (hw_pave > 0.001) {
         // (road_sheen.glsl: the same for a mesh's asphalt, deferred_lighting.frag)
         col += road_sheen(nor, -rd, sunDir, hw_gloss, scene.sun_color.rgb * (scene.sun_color.a * sha), scene.sky_color.rgb * ao_shaped) * hw_pave;
+        prb_sheen = road_sheen(nor, -rd, sunDir, hw_gloss, scene.sun_color.rgb * (scene.sun_color.a * sha), scene.sky_color.rgb * ao_shaped) * hw_pave;
     }
     // Rain: a wet sheen on the ground and standing water in the flats.
     // A puddle is a small mirror: flat normal (plus rain rings), darker
@@ -588,6 +594,8 @@
         }
     }
 
+    // (the light's terms as numbers, to compare a road the ground draws with asphalt on a mesh: road_probe.glsl)
+    if (RMDBG(1073741824) && RMDBG(268435456)) col = road_probe(gl_FragCoord.xy, col, mate, prb_sun, prb_fill, gi_indirect / max(mate, vec3(1e-4)), prb_sheen, ao_shaped, prb_lamps);
     // Debug viz: replace the final colour with the GI contribution
     // only (scaled). 0 = off, 1 = scaled gi_indirect, 2 = scaled raw
     // gi (no albedo modulation, no softener). Toggled from

@@ -17,3 +17,4 @@ vec3 road_sheen(vec3 n, vec3 v, vec3 l, float gloss, vec3 sun, vec3 sky) {
     return c + sky * ((0.04 + 0.96 * g5) * (0.25 + gloss));
 }
 #endif
+#include "road_probe.glsl"      // (a debug ruler for both programs that light a road)

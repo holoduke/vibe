@@ -482,6 +482,7 @@ LineNear line_near(const Line& L, glm::vec2 q) {
 float g_ix_len[4] = {};        // the four ramps' lengths (the log)
 int g_ix_line[4] = { -1, -1, -1, -1 };  // ... and their lines (ramp_line)
 int g_tower_road = -1;               // the side road to the tower's car park (tower_road_line)
+size_t g_tower_gate_n = 0;           // its points up to the car park's gate (the rest runs on under the gate to the slab)
 int g_hospital_road = -1;            // the side road to the hospital (hospital_road_line)
 int g_shoreside_road = -1;           // the side road down to Shoreside, the residential quarter (shoreside_road_line)
 void build_interchange(size_t ji, glm::vec2 w, float wl);
@@ -642,6 +643,13 @@ void build_south_highway(float wl) {
                 S.p.push_back(glm::vec3(q.x + dir.x * d, y, q.y + dir.y * d));
             }
             S.p.push_back(glm::vec3(g2.x, kTowerH + 0.06f, g2.y));
+            // (2026-12-04, third round: THE DRAWN ROAD RUNS ON UNDER THE GATE to the car park's slab - its edge 6 m
+            //  inside the plot, make_tower.py - and ends under it. It stopped at the plot's edge with a rounded tip,
+            //  and a sheet of asphalt as a mesh lay from 6 m before that tip to the slab: a line across both lanes
+            //  where two renderers met. The road for the traffic still ends at the gate: tower_road_to_gate.
+            //  VIBE_NO_GATE_ROAD=1: as before.)
+            g_tower_gate_n = S.p.size();
+            if (!std::getenv("VIBE_NO_GATE_ROAD")) for (float d : { 4.0f, 8.0f, 10.0f }) S.p.push_back(glm::vec3(g2.x + dir.x * d, kTowerH + 0.06f, g2.y + dir.y * d));
             finish_line(S, kSouthS0 + 20000.0f);
             g_tower_road = int(g_lines.size());
             g_lines.push_back(std::move(S));
@@ -1274,8 +1282,35 @@ void build(float water_level) {
             break;
         }
     }
+    // ... and the service station's way in and out (highway.h Junction kGap; tools/gasstation/make_gasstation.py: a
+    // flared mouth 28 m wide at the road, about the station's z): the coast road's edge line in dashes across it.
+    if (!g_lines.empty() && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_STATION_GAP") && int(g_jns.size()) < kJnMax) {
+        const Line& H = g_lines[0];
+        for (size_t i = 0; i + 1 < H.p.size(); ++i) {
+            const glm::vec3 a = H.p[i], b = H.p[i + 1];
+            if ((a.z - kStationZ) * (b.z - kStationZ) > 0.0f || std::abs(b.z - a.z) < 1e-4f) continue;
+            const glm::vec3 p = glm::mix(a, b, (kStationZ - a.z) / (b.z - a.z));
+            if (p.x < kStationEdge || p.x > kStationEdge + 60.0f) continue;
+            Junction J;
+            J.on = true; J.kind = Junction::kGap; J.line = -1;
+            J.j = glm::vec2(p.x, p.z); J.w = glm::vec2(-1.0f, 0.0f);      // (the station lies west of the road)
+            J.k = 14.0f / kPaved;                                          // (the mouth's half width at the road: the script's HALF1)
+            for (float& h : J.hs) h = p.y;
+            g_jns.push_back(J);
+            break;
+        }
+    }
     // ... and the mouth of the quarry's dirt road (highway.h Junction kDirtMouth; VIBE_NO_DIRT_MOUTH=1: none -
     // the mouth as the field alone gives it).
+    // ... and where the tower road ends at the car park's slab (highway.h Junction kEnd): open paving beyond.
+    if (g_tower_road >= 0 && g_tower_gate_n > 0 && g_tower_gate_n < g_lines[size_t(g_tower_road)].p.size() && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_ROAD_END") && int(g_jns.size()) < kJnMax) {
+        Junction J;
+        J.on = true; J.kind = Junction::kEnd; J.line = -1;
+        J.j = glm::vec2(kTowerX + 104.0f, kTowerZ); J.w = glm::vec2(-1.0f, 0.0f);      // (the slab's east edge - make_tower.py -, the car park lies west of it)
+        J.k = 220.0f / kPaved;
+        for (float& h : J.hs) h = kTowerH;
+        g_jns.push_back(J);
+    }
     if (g_quarry_road >= 0 && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_DIRT_MOUTH") && int(g_jns.size()) < kJnMax) {
         Junction J;
         J.on = true; J.kind = Junction::kDirtMouth; J.line = g_quarry_road;
@@ -1336,6 +1371,20 @@ void build(float water_level) {
             }
             log::infof("[bus] the mine's stop: on the coast road at (%.0f, %.0f), %.0f m from where the haul road leaves it%s", double(g_mine_stop.x), double(g_mine_stop.y), double(glm::distance(g_mine_stop, T)),
                        g_mine_stop_bay ? "; a bay either side (3 m deep, 20 m and two 14 m tapers)" : "; no bay");
+        }
+    }
+    // ... and the other drawn roads that end at a plot paved with a mesh (kEnd): the hospital's, Shoreside's.
+    if (!std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_ROAD_END")) {
+        for (int li : { g_hospital_road, g_shoreside_road }) {
+            if (li < 0 || int(g_jns.size()) >= kJnMax || g_lines[size_t(li)].p.size() < 2) continue;
+            const std::vector<glm::vec3>& p = g_lines[size_t(li)].p;
+            const glm::vec3 a = p[p.size() - 2], b = p.back();
+            Junction J;
+            J.on = true; J.kind = Junction::kEnd; J.line = -1;
+            J.j = glm::vec2(b.x, b.z); J.w = glm::normalize(glm::vec2(b.x - a.x, b.z - a.z));
+            J.k = 160.0f / kPaved;
+            for (float& h : J.hs) h = b.y;
+            g_jns.push_back(J);
         }
     }
     for (uint32_t li = 0; li < g_lines.size(); ++li) index_line(li);
@@ -1504,8 +1553,8 @@ float distance(float x, float z) {
     float r = nearest(x, z, kFieldMaxD, d, h, s) ? std::abs(d) : 1e9f;
     { float rk = 1.0f, rh = 0.0f; const float rd = ramp_dist(x, z, rk, rh); if (rd < 1e8f) r = std::min(r, rd / rk); }      // (a ramp: in its own measure)
     // (the junction's mouth is paved between the two roads' own asphalt)
-    for (const Junction& J : g_jns) {
-        if (J.kind == Junction::kBay) continue;
+     for (const Junction& J : g_jns) {
+        if (J.kind == Junction::kBay || J.kind == Junction::kGap || J.kind == Junction::kEnd) continue;
         const glm::vec2 uv = jn_uv(x, z, J);
         const float ue = J.kind != Junction::kLane ? kJnMouthU : 16.0f;
         if (uv.x > 0.0f && uv.x < ue && std::abs(uv.y) < 12.0f) r = std::min(r, junction_ad(J, uv.x, uv.y, jn_main_dist(x, z, J)));
@@ -1835,6 +1884,12 @@ bool south_highway(float& length, float& lowest, float& highest, float& steepest
 }
 int ramp_line(int r) { return (ready() && r >= 0 && r < 4) ? g_ix_line[r] : -1; }
 int tower_road_line() { return ready() ? g_tower_road : -1; }
+std::vector<glm::vec3> tower_road_to_gate() {
+    if (!ready() || g_tower_road < 0) return {};
+    const std::vector<glm::vec3>& p = g_lines[size_t(g_tower_road)].p;
+    return std::vector<glm::vec3>(p.begin(), p.begin() + long(std::min(g_tower_gate_n ? g_tower_gate_n : p.size(), p.size())));
+}
+bool tower_road_under_gate() { return ready() && g_tower_road >= 0 && g_tower_gate_n > 0 && g_tower_gate_n < g_lines[size_t(g_tower_road)].p.size(); }
 int hospital_road_line() { return ready() ? g_hospital_road : -1; }
 int shoreside_road_line() { return ready() ? g_shoreside_road : -1; }
 int quarry_road_line() { return ready() ? g_quarry_road : -1; }

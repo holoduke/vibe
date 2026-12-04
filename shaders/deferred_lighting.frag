@@ -750,6 +750,7 @@ void dl_main() {
         float wk__ = max((wk_), wx_st); \
         if (material_id == 4)      { albedo *= mix(1.0, 0.94, wk__); roughness = mix(roughness, min(roughness, 0.22), wk__); } \
         else if (material_id == 9) { albedo *= mix(1.0, 0.55, wk__); roughness = mix(roughness, min(roughness, 0.25), wk__); } \
+        else if (material_id == 16) { albedo *= mix(1.0, 0.68, wk__); roughness = mix(roughness, min(roughness, 0.16), wk__ * 0.85); }      /* (asphalt on a mesh: soaked as the ground's road is - terrain_rm_main_gi.glsl, KEEP IN STEP) */ \
         else if (cpaint) { albedo *= mix(1.0, 0.93, wk__); cc_r = mix(cc_r, 0.025, wk__); }      /* (car paint: water on the coat makes it glossier still; the paint under it is sealed) */ \
         else { if (!leafy && metallic < 0.5) albedo *= mix(1.0, 0.58, wk__); \
                roughness = mix(roughness, min(roughness, wx_st > 0.3 ? 0.06 : 0.16), wk__ * 0.85); } \
@@ -2233,12 +2234,15 @@ void dl_main() {
     // road's sheen (road_sheen.glsl). A mesh lit by this pass's own rules beside it was a shade darker in the
     // sun and a third brighter in the shade: a line at every join. The surface without its grain: the depth
     // picture's own slope (the G-buffer's normal carries the grain).
+    vec3  prb_sun = sun_term / max(diff_albedo, vec3(1e-4)), prb_sheen = spec_ambient; float prb_ao = ao_floored;      // (road_probe.glsl)
+    vec3  road_nm = vec3(0.0, 1.0, 0.0);      // (asphalt on a mesh: the surface without its grain, for the sun and the lamps)
     if (road_mesh) {
         float rgl = road_rough_to_gloss_d(roughness);
         vec3  nm = cross(dFdy(world_pos), dFdx(world_pos));
         nm = dot(nm, nm) > 1e-18 ? normalize(nm) : vec3(0.0, 1.0, 0.0);
         if (nm.y < 0.0) nm = -nm;
         if (nm.y < 0.6) nm = vec3(0.0, 1.0, 0.0);              // (a pixel on the mesh's edge: its neighbour is something else)
+        road_nm = nm;
         float wf = smoothstep(0.08, 0.45, L.y) * (1.0 - smoothstep(40.0, 160.0, cam_dist));
         vec3  ns = normalize(mix(nm, N, wf));
         float rdif = clamp((dot(ns, L) + 0.12) / 1.12, 0.0, 1.0) * smoothstep(-0.03, 0.05, dot(nm, L));
@@ -2249,12 +2253,7 @@ void dl_main() {
         sun_term = diff_albedo * rdif * rsun + road_sheen(N, Vv, L, rgl, rsun, vec3(0.0));
         ambient_term = diff_albedo * scene.sky_color.rgb * (rao * (0.75 * (0.5 + 0.5 * N.y) * mix(1.0, 0.30, shadow) + 0.25 * rfre * rfre));
         spec_ambient = road_sheen(N, Vv, L, rgl, vec3(0.0), scene.sky_color.rgb * rao);
-        // (MEASURED at the tower's gate, 2026-12-04, in bands across the apron: with the fill above AND this
-        //  pass's bounce rays - those that leave for the sky bring the sky's light - the mesh stood a tenth
-        //  brighter in the sun and twice as bright in the shade as the ground's road beside it; with the bounce
-        //  rays and the sheen alone both agree to a few per cent. WHY the same fill weighs twice as much here as
-        //  in the ground's shader was not found. The fill stays where no bounce rays are traced.)
-        if (N_gi > 0 && scene.rt_flags.x != 0 && gi_strength > 0.0) ambient_term = vec3(0.0);
+        prb_sun = rdif * rsun; prb_sheen = spec_ambient + road_sheen(N, Vv, L, rgl, rsun, vec3(0.0)); prb_ao = rao;
     }
     // Leaves and needles: scattering instead of plain Lambert.
     //  * wrap diffuse + a warm band at the light/shadow transition
@@ -2421,6 +2420,7 @@ void dl_main() {
         vec3 sp = d_ggx(clamp(dot(N, Hp), 0.0, 1.0), a_r) *
                   v_smith_ggx_correlated(NoV, pndl, a_r) * Fp * ms_comp * kPI;
         if (material_id == 11) sp = people_cloth_spec(N, Vv, ld, diff_albedo, roughness) * kPI;
+        if (road_mesh) { sp = vec3(0.0); Fp = vec3(0.0); }      // (a road takes local lights as the ground does: no highlight of its own)
         point_term += (diff_albedo * (1.0 - Fp) + sp) * pc.light_col[i].rgb *
                       pc.light_col[i].a * pndl * fall;
     }
@@ -2498,6 +2498,14 @@ void dl_main() {
                 continue;
             }
             float pndl = max(dot(N, ld), 0.0);
+            // (ASPHALT ON A MESH: a lamp that grazes the road - terrain_rm_main_gi.glsl "LIGHT THAT GRAZES THE GROUND",
+            //  KEEP IN STEP: the cosine of the surface without its grain as the light gets low)
+            if (road_mesh) {
+                float ndl_f = dot(N, ld), ndl_m = dot(road_nm, ld);
+                float w_fine = smoothstep(0.08, 0.45, ndl_m) * (1.0 - smoothstep(40.0, 160.0, cam_dist));
+                float rel = clamp((ndl_f - ndl_m) / (max(ndl_m, 0.0) + 0.06), -1.0, 1.0);
+                pndl = max(mix(ndl_m > 0.0 ? ndl_m * (1.0 + 0.30 * (1.0 - smoothstep(25.0, 70.0, cam_dist)) * rel) : ndl_m, ndl_f, w_fine), 0.0);
+            }
             if (pndl <= 0.0) continue;
             vec3 lpos = Lr.pos_reach.xyz;
             vec3 to = lpos - world_pos;
@@ -2548,6 +2556,7 @@ void dl_main() {
             // LAMP - seen from near the lamp (a driver over his own head lamps) many times what paint gives, from the side
             // nothing more. The lobe: 14 x the diffuse at 0 degrees between lamp and eye, half by 5.
             if (material_id == 14) sl += diff_albedo * (14.0 * pow(max(dot(ld, Vv), 0.0), 180.0));
+            if (road_mesh) { sl = vec3(0.0); Fl = vec3(0.0); }
             point_term += (diff_albedo * (1.0 - Fl) + sl) * lc * (pndl * lamp_pv * wmul);
         }
         // (this pixel's pick for the next frame's neighbours: its weight, 0 when its shadow ray was blocked)
@@ -2574,6 +2583,7 @@ void dl_main() {
             if (foliage) plant_vis = mix(1.0, plant_vis, 0.35);
             if (lawn_rx) plant_vis *= mix(1.0, grass_blade_vis(lawn_p, lawn_gy, fl_dir, 0.02), 0.7);
             if (material_id == 14) sf += diff_albedo * (14.0 * pow(max(dot(fl_dir, Vv), 0.0), 180.0));      // ([retro], as above: the hand lamp is at the eye)
+            if (road_mesh) { sf = vec3(0.0); Ff = vec3(0.0); }
             point_term += (diff_albedo * (1.0 - Ff) + sf) * fl * (fl_ndl * plant_vis);
         }
     }
@@ -2602,6 +2612,19 @@ void dl_main() {
     //  lamp stood in a dark disc next to his shadow.)
     vec3 lit = sun_term + point_term +
                (ambient_term + spec_ambient + sky_fill + diff_albedo * gi_indirect) * people_shade;
+    // ASPHALT ON A MESH: the ground's last two steps (terrain_rm_main_gi.glsl "Final-colour AO multiplier" and
+    // "Contrast" - KEEP IN STEP): the occlusion on the whole pixel by the 'AO final strength', then the raymarched
+    // ground's contrast curve about the brightness of average ground under this sun and sky.
+    if (road_mesh) {
+        lit *= mix(1.0 - clamp(scene.terrain_rt_extra.z, 0.0, 1.0), 1.0, pow(ao, max(scene.ambient.w, 0.5)));
+        float rm_con = scene.grass_rm_params2.w;
+        if (abs(rm_con - 1.0) > 0.005) {
+            const vec3 kLumR = vec3(0.2126, 0.7152, 0.0722);
+            float piv = 0.12 * dot(scene.sun_color.rgb * scene.sun_color.a * 0.45 + scene.sky_color.rgb * 0.35, kLumR);
+            float rel = max(dot(lit, kLumR), 1e-5) / max(piv, 1e-4);
+            lit *= clamp(pow(rel, (rm_con - 1.0) * (rel < 1.0 ? 0.3 : 1.0)), 0.15, 4.0);
+        }
+    }
     if (pfx) {
         const vec3 kYp = vec3(0.2126, 0.7152, 0.0722);
         float amb_l = dot(ambient_combined, kYp);
@@ -2627,6 +2650,7 @@ void dl_main() {
     // g the sky visibility, b the AO; with 536870912 as well: r sun term, g ambient term,
     // b bounce + sky fill + specular ambient (luminance x 8).
     if ((int(scene.globe_info.w) & 1073741824) != 0) {
+        if ((int(scene.globe_info.w) & 268435456) != 0) { outColor = vec4(road_probe(gl_FragCoord.xy, lit, diff_albedo, prb_sun, ambient_term / max(diff_albedo, vec3(1e-4)), gi_indirect, prb_sheen, prb_ao, point_term / max(diff_albedo, vec3(1e-4))), 1.0); return; }
         const vec3 kY = vec3(0.2126, 0.7152, 0.0722);
         outColor = (int(scene.globe_info.w) & 536870912) != 0
             ? vec4(8.0 * dot(sun_term, kY), 8.0 * dot(ambient_term, kY), 8.0 * dot(diff_albedo * gi_indirect + sky_fill + spec_ambient, kY), 1.0)

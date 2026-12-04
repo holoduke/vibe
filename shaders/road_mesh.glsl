@@ -45,6 +45,7 @@ vec3 road_mesh_surface(vec3 pos, vec3 ng, out vec3 n, out float gloss) {
     if (rm_hw_in(wp)) {
         d = rm_hw_dh(wp).x;
         near_w = 1.0 - smoothstep(14.0, 24.0, abs(d));
+        near_w *= 1.0 - rm_jn_open(wp);      // (a slab a road runs up to: open paving, not that road's edge - road_field.glsl kind 7)
         if (near_w > 0.0) {
             vec2 mk;
             s = rm_hw_s(wp); wk = rm_hw_width(wp);

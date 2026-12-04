@@ -258,7 +258,7 @@ npc::CommuteSetup commute_setup(float wl, bool with_station) {
     }
     // the side road to the tower and its T junction with the south highway: in on a right turn, out on a left
     // turn across the southbound lane (it gives way)
-    const std::vector<glm::vec3>& T = highway::line_points(highway::tower_road_line());
+    const std::vector<glm::vec3> T = highway::tower_road_to_gate();      // (to the gate: the line itself runs on under it to the slab)
     const std::vector<glm::vec3> tin = cm_lane(T, 1.5f, false, 0.03f), tout = cm_lane(T, 1.5f, true, 0.03f);
     const int l_tin = add("tower-in", tin, 11.0f, false, false), l_tout = add("tower-out", tout, 11.0f, false, false);
     (void)l_tin; (void)l_tout;

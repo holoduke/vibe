@@ -92,6 +92,11 @@ bool interchange(float len[4]);
 // their points AGAINST the traffic's way) and of the side road to the tower's car park; -1: none.
 int ramp_line(int r);
 int tower_road_line();
+// The tower road's points from the highway to the car park's GATE: where the traffic's road ends and the gate
+// stands. (The line itself runs on 10 m under the gate to the car park's slab, so that the ground draws the
+// asphalt and its lines all the way: tower_road_under_gate.)
+std::vector<glm::vec3> tower_road_to_gate();
+bool tower_road_under_gate();
 int hospital_road_line();         // (the side road to the hospital; -1 none)
 int shoreside_road_line();        // (the side road from the south highway down to Shoreside, the residential quarter: engine/residential.h; -1 none)
 // Is (x, z) on a DIRT road's earth (kDirtK; not on the asphalt apron of its mouth)? What rolls there throws
@@ -191,6 +196,16 @@ constexpr float kJnStopA = 4.80f, kJnStopB = 5.25f;   // the stop line: a bar fr
 // asphalt: both roads worked out from the record round J, the paving's union with rounded corners, the highway's
 // edge line broken across the mouth, the side road's own lines up to the highway's edge, give-way dashes across
 // the half that drives up to the highway. No apron. Any highway (the record's own metres), not the coast road only.
+// A SIXTH KIND (2026-12-04, third round). `kGap`: somebody else's paving reaches the highway's asphalt edge and has
+// its own corners, kerbs and paint (the service station's flared way in and out: a model). The record does ONE
+// thing: the highway's edge line on that side (u > 0) is broken into dashes across the opening, |v| < kPaved * k -
+// it ran unbroken across the station's entry and exit. No paving of the ground's, no stop line, no furniture rule
+// (the model has them); distance() and ground() do not know it. VIBE_NO_STATION_GAP=1: none.
+// A SEVENTH KIND (2026-12-04, third round). `kEnd`: a drawn road ends at open paving that is a mesh (the tower road
+// at the car park's slab). Asphalt on a mesh takes its place on the road from the highway's field (road_mesh.glsl):
+// on a slab a road runs up to, that drew the road's wheel tracks and dusty edges on as a fan round its end. Beyond
+// the record's line (u > 0, |v| < kPaved * k) a mesh's asphalt is open paving - nothing else. distance(), ground()
+// and the roadside furniture do not know it. VIBE_NO_ROAD_END=1: none.
 constexpr float kBayDepth = 3.0f, kBayHalf = 10.0f, kBayTaper = 14.0f, kBayStopOff = 12.0f, kBayIn = 4.0f;
 // And the verge beside a bay is half the bay's depth wider (the stop's platform stands on it: no grass through it).
 inline float bay_ad(float ad, float widen) {
@@ -198,10 +213,10 @@ inline float bay_ad(float ad, float widen) {
     const float a = std::max(kBayIn, ad - widen), t = std::clamp((a - 5.5f) / 3.0f, 0.0f, 1.0f);
     return a - 0.5f * widen * t * t * (3.0f - 2.0f * t);
 }
-constexpr int   kJnMax = 6;                             // (6 since 2026-12-04: the launch site's access road has a mouth of its own)
+constexpr int   kJnMax = 12;                            // (12 since 2026-12-04, third round: the service station's mouth is the seventh, and there is room; 6 before)
 constexpr float kJnMouthU = 12.0f;                    // a mouth's paving from J out to here (the model's beyond)
 struct Junction {
-    enum Kind { kLane = 1, kMouth = 2, kDirtMouth = 3, kBay = 4, kSideMouth = 5 };
+    enum Kind { kLane = 1, kMouth = 2, kDirtMouth = 3, kBay = 4, kSideMouth = 5, kGap = 6, kEnd = 7 };
     enum Tag { kTagAirfield = 0, kTagLaunch = 1 };
     bool      on = false;
     int       kind = kLane;

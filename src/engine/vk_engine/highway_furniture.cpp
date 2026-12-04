@@ -371,7 +371,7 @@ void make_stations(glm::vec3 base, float wl) {
     g_mouth.assign(g_st.size(), 0);
     g_signs.clear(); g_bays.clear();
     for (const highway::Junction& jn : highway::junctions()) {
-        if (!jn.on) continue;
+        if (!jn.on || jn.kind == highway::Junction::kGap || jn.kind == highway::Junction::kEnd) continue;
         if (jn.kind == highway::Junction::kBay) {
             // (no rail, lamp or reflector post along the bay, taper to taper: 40 m either way of its middle)
             Bay b; b.J = jn; float bd = 1e30f;

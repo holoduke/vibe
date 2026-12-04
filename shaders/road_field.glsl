@@ -115,7 +115,7 @@ float rm_hw_s(vec2 wp) {             // metres along the road (from a reference 
 // its middle on the +u side, on the -u side, half its full-depth length, the length of each taper. rm_bay_w: how
 // much wider the paving is at a point; rm_bay_ad: the distance from the centre line taken that much shorter
 // beyond 4 m - asphalt, verge and shelf move out with it (highway.cpp bay_widen, highway.h bay_ad: keep in step).
-#define RM_JN_MAX 6
+#define RM_JN_MAX 12
 int   rm_jn_kind(int r) { return int(scene.hw_jn[4 * r + 1].x + 0.5); }
 // u: metres from J along the side road, v: metres to the side of its axis.
 vec2  rm_jn_uv(int r, vec2 wp) { vec2 q = wp - scene.hw_jn[4 * r].xy, w = scene.hw_jn[4 * r].zw; return vec2(dot(q, w), dot(q, vec2(-w.y, w.x))); }
@@ -139,6 +139,19 @@ float rm_bay_ad(float ad, float w) {
 //  field's side road is whole again; a mouth's ends at 12 m, where its model's paving has taken over)
 // [2026-12-03] Kind 5: a PAVED side road leaving square, its line beginning beside the asphalt (highway.h kSideMouth -
 // Shoreside's road): kind 3's rule with asphalt - no apron; the side road's own lines, give-way dashes. [2].z: its metres at J.
+// [2026-12-04] Kind 6: a GAP (highway.h kGap - the service station's way in and out, a model with its own corners
+// and paint): nothing but the highway's edge line in dashes across it, on the side u > 0, |v| < 5.5 k.
+// Kind 7: a road's END at open paving that is a mesh (highway.h kEnd). 1 where a mesh's asphalt lies beyond it:
+// road_mesh.glsl takes its place from the world's axes there, not from the road that ends.
+float rm_jn_open(vec2 wp) {
+    float w = 0.0;
+    for (int r = 0; r < RM_JN_MAX; ++r) {
+        if (rm_jn_kind(r) != 7) continue;
+        vec2 uv = rm_jn_uv(r, wp);
+        if (uv.x < 300.0 && abs(uv.y) < 5.5 * scene.hw_jn[4 * r + 1].y) w = max(w, smoothstep(-0.3, 0.3, uv.x));
+    }
+    return w;
+}
 bool  rm_jn_sq(int kd) { return kd == 3 || kd == 5; }
 bool  rm_jn_surf_in(int r, vec2 uv) { int kd = rm_jn_kind(r); return uv.x > -8.0 && uv.x < (kd == 2 ? 12.0 : rm_jn_sq(kd) ? 22.0 : 43.5) && abs(uv.y) < (rm_jn_sq(kd) ? 16.0 : 24.0); }
 
@@ -182,7 +195,7 @@ float rm_jn_ad(int r, vec2 uv, float xh) {
 float rm_hw_ad(vec2 wp, float d) {
     float ad = rm_bay_ad(abs(d), rm_bay_w(wp));
     for (int r = 0; r < RM_JN_MAX; ++r) {
-        if (rm_jn_kind(r) == 0 || rm_jn_kind(r) == 4) continue;
+        if (rm_jn_kind(r) == 0 || rm_jn_kind(r) == 4 || rm_jn_kind(r) >= 6) continue;
         vec2 uv = rm_jn_uv(r, wp);
         if (!rm_jn_surf_in(r, uv)) continue;
         // (a dirt road's mouth: all from the record - handed back to the field's highway over the box's outer 6 m,
@@ -222,6 +235,16 @@ void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout floa
     int kind = rm_jn_kind(r);
     if (kind == 0 || kind == 4) continue;
     vec2 uv = rm_jn_uv(r, wp);
+    if (kind == 6) {
+        if (uv.x > 0.0 && abs(d) < 5.5 && abs(uv.x) < 5.5) {
+            float pw6 = max(t * 0.0022, 0.01);
+            float in_m = clamp((5.5 * scene.hw_jn[4 * r + 1].y - abs(uv.y)) / pw6 + 0.5, 0.0, 1.0);
+            float dash = clamp((0.25 - abs(fract(uv.y * 0.5) - 0.5)) * 2.0 / pw6 + 0.5, 0.0, 1.0);      // (1 m of every 2, as at every mouth)
+            mk.x = min(mk.x, 1.0 - in_m * (1.0 - dash));
+        }
+        continue;
+    }
+    if (kind == 7) continue;
     if (!rm_jn_surf_in(r, uv)) continue;
     float u = uv.x, av = abs(uv.y), k = scene.hw_jn[4 * r + 1].y, side = scene.hw_jn[4 * r + 1].w;
     float xh = rm_jn_xh(r, uv, d);
