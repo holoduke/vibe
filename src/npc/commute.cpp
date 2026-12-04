@@ -1923,10 +1923,15 @@ struct Commute::Impl {
                 for (int bi : it->second) {
                     const Body& b = bodies[size_t(bi)];
                     if (b.car == k) continue;
-                    if (glm::distance(xz(b.p), xz(c.pos)) > range + 6.0f) continue;
+                    // (2026-12-04, traced with VIBE_TRACE_CAR: a car that stands looks 14 m ahead - less than the room it is to keep
+                    //  before a hole: every other step the hole was "not there", it crept on, and stood 20 m from the hole's middle
+                    //  whatever room the rule asked for - nose to nose with the lorry that came round the other way. A hole is seen
+                    //  from as far as the room it asks for.)
+                    const float range_b = range + (b.hole ? 38.0f : 0.0f);
+                    if (glm::distance(xz(b.p), xz(c.pos)) > range_b + 6.0f) continue;
                     if (b.walker && space && c.stand > 5.0f) continue;      // (waited 5 s for somebody on foot - who may be waiting for it: it creeps on, the guard stops it at him and he goes round)
                     const float thr = b.walker ? 1.6f : (slow_pt ? 1.45f : hw + b.hw + 0.3f);
-                    float along = on_path(c, b.p, thr, range);
+                    float along = on_path(c, b.p, thr, range_b);
                     if (c.passing) {
                         // (going round a wreck: what counts is what lies in the strip it drives in, not on its line)
                         float a2 = 0.0f, l2 = 0.0f;
@@ -1949,9 +1954,9 @@ struct Commute::Impl {
                     float gap = along - hl - b.hl - (b.walker ? 2.5f : 0.0f);
                     // (a wreck: it stops 9 m further back than behind a car that waits - room to pull out round it)
                     const bool wreck = !c.passing && !slow_pt && gap < 45.0f && stands_for_good(b);
-                    // (2026-12-04, A CONTRAFLOW: 20 m - whoever comes round it the other way needs the room between the hole and
+                    // (2026-12-04, A CONTRAFLOW: 38 m (a lorry steers back over 25 m) - whoever comes round it the other way needs the room between the hole and
                     //  this car's nose to swing back into his own lane; at 12 m two cars stood nose to nose there: traced)
-                    if (wreck) gap -= b.hole ? (plans() && man->passages().contraflow(xz(b.p)) ? 30.0f : 12.0f) : 9.0f;      // (a hole: further still - the way round it is further out)
+                    if (wreck) gap -= b.hole ? (plans() && man->passages().contraflow(xz(b.p)) ? 38.0f : 12.0f) : 9.0f;      // (a hole: further still - the way round it is further out)
                     // (ROOM BEHIND THE HEAD OF A QUEUE AT A HOLE: the car behind the one that stands at the hole keeps 7 m
                     //  more - the head may have to back up before it can swing out)
                     if (b.car >= 0 && cars[size_t(b.car)].at_hole && !c.passing) gap -= 7.0f;

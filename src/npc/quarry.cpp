@@ -408,7 +408,11 @@ struct Quarry::Impl {
             if ((passing || std::abs(L.lat) > 1.2f) && space->passages()) space->passages()->hold(key_of(L));
             auto skip_pass = [&](const VBox& o) { return vs_gap(me, o) < 0.0f || (passing && vs_sys(o.key) == VSys::Hazard); };
             const VehicleSpace::Hit h = space->sweep(me, [&](float d, glm::vec2& c, float& y) {
-                                                         const float lat = passing ? L.lat + (L.pass_lat - L.lat) * std::clamp(d / kHoleShort, 0.0f, 1.0f) : L.lat;
+                                                         const float lat = passing ? L.lat + (L.pass_lat - L.lat) * std::clamp(d / kHoleShort, 0.0f, 1.0f)
+                                                                         // (2026-12-04, traced: past the hole it looked ahead along the lane it was STILL IN - the other
+                                                                         //  direction's, where that side's queue waits - and stopped behind the queue's head, nose to nose,
+                                                                         //  holding the passage for good. It looks along the way it will drive: back to its own line.)
+                                                                         : std::abs(L.lat) > 1.2f ? L.lat * (1.0f - std::clamp(d / kHoleShort, 0.0f, 1.0f)) : L.lat;
                                                          return way_at(D, D.at + d, lat, c, y); },
                                                      range, 1.0f, 0.0f, skip_pass, 0.5f);
             const bool hole = h.hit && vs_sys(h.key) == VSys::Hazard;
@@ -427,9 +431,9 @@ struct Quarry::Impl {
                     glm::vec2 c0, c1; float y0 = 0.0f;
                     if (way_at(D, bx, 0.0f, c0, y0) && way_at(D, bx, 1.0f, c1, y0)) {
                         const float lat_o = glm::dot(hb->c - c0, c1 - c0), hw_o = std::max(hb->hl, hb->hw);
-                        const float end = bx + hw_o + kHalfL + 4.0f;
+                        const float end = bx + hw_o + kHalfL + 2.0f;
                         const PassRound pr = pass_round(0.0f, kHalfW, lat_o, hw_o, 3.6f, kOffRoad - 1.9f, kHoleClear, [&](float off) {
-                            for (float x = std::max(bx - hw_o - kHalfL, D.at + 2.0f * kHalfL + 1.0f); x <= end; x += 3.0f) {
+                            for (float x = std::max(bx - hw_o - kHalfL, D.at + 2.0f * kHalfL + 1.0f); x <= end + 26.0f; x += 3.0f) {      // (+26 m, 2026-12-04: the strip must be free as far as the lorry needs to steer BACK to its lane - with the other side's head waiting nearer than that it stood nose to nose with it, holding the passage: it "fits" only with that room)
                                 glm::vec2 q; float y = 0.0f;
                                 if (!way_at(D, x, off, q, y) || D.narrow_at(x)) return false;
                                 if (!space->free(vs_box(key_of(L), glm::vec3(q.x, L.pos.y, q.y), y, kHalfL, kHalfW), 0.3f)) return false;
