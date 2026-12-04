@@ -401,6 +401,11 @@ struct Quarry::Impl {
             // one-lane road or in the yard. The guard stays what it is: it is never moved into the hole or into anybody.
             const bool passing = !D.reverse && L.pass_until > D.at;
             if (!passing) L.pass_until = -1.0f;
+            // (THE PASSAGE, 2026-12-04: a lorry on its way round holds its place in it as every vehicle does - TcPassages)
+            //  ... and UNTIL IT IS BACK IN ITS LANE (traced with VIBE_TRACE_CAR: past the hole's end the lorry was "not passing"
+            //  any more while its body was still 20 m of steering away from its own lane; its place in the passage ran out,
+            //  the other side was let in and met it nose to nose in the strip - the plug of 37 cars)
+            if ((passing || std::abs(L.lat) > 1.2f) && space->passages()) space->passages()->hold(key_of(L));
             auto skip_pass = [&](const VBox& o) { return vs_gap(me, o) < 0.0f || (passing && vs_sys(o.key) == VSys::Hazard); };
             const VehicleSpace::Hit h = space->sweep(me, [&](float d, glm::vec2& c, float& y) {
                                                          const float lat = passing ? L.lat + (L.pass_lat - L.lat) * std::clamp(d / kHoleShort, 0.0f, 1.0f) : L.lat;
@@ -431,7 +436,16 @@ struct Quarry::Impl {
                             }
                             return true;
                         }, true);
-                        if (pr.ok && std::abs(pr.lat) > 0.05f) { L.pass_lat = pr.lat; L.pass_until = end; }
+                        // (THE PASSAGE, 2026-12-04 - "lorries cannot use the contraflow: let them when they fit". A lorry set out
+                        //  round a hole whenever its strip was free, into the cars that came round it the other way in THEIR
+                        //  turn; or it stood at the head of its queue, never asked, and its side was passed over. It asks as
+                        //  every vehicle does - so the other side knows it waits - and goes in its side's turn when it fits;
+                        //  it does not fit: it gives the turn up at once, and turns away after its wait as before.)
+                        TcPassages* ps = space->passages();
+                        const glm::vec2 fw = fwd_of(L.yaw);
+                        const bool let = !ps || ps->ask(hb->c, fw, key_of(L), tc_both(lat_o + 1.9f, hw_o));
+                        if (let && pr.ok && std::abs(pr.lat) > 0.05f) { L.pass_lat = pr.lat; L.pass_until = end; if (ps) ps->hold(key_of(L)); }
+                        else if (let && ps && !pr.ok) ps->yield(key_of(L));
                     }
                 }
             }

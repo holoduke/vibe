@@ -132,6 +132,11 @@ struct PlanRequest {
     bool  end_any_gear = false;        // it may ARRIVE backing (backing to a junction); else it arrives driving forward
     float tol_pos = 0.5f, tol_yaw = 0.2f;
     int   max_nodes = 24000;           // given up beyond (no way, or none worth looking for)
+    // FURTHER GOALS (2026-12-04, the owner: "then stop, back up a little and continue - that was not needed"): poses
+    // further along the same way. Traced: the first free pose beyond a hole lies too close behind it for the car's
+    // circle to swing back onto its line in one sweep - the search honoured the pose with a 0.9 m step backward.
+    // The exact arc-straight-arc may end at any of these instead (the goal first, then these in order).
+    CarPose alt[3]; int n_alt = 0;
 };
 
 struct PlanPt {
@@ -150,7 +155,9 @@ struct Plan {
     float length = 0.0f, backed = 0.0f;
     int   cusps = 0;                   // changes of gear
     int   expanded = 0;                // nodes it took
-    CarGeom car; CarPose goal;
+    CarGeom car; CarPose goal;         // (goal: the pose it ends at - the request's, or one of its further ones)
+    int   goal_i = 0;                  // 0 the request's goal, 1.. its alt[goal_i - 1]
+    std::shared_ptr<const PlanGrid> grid;      // the square it was planned on (Manoeuvre's plans: for the re-assessment while it is driven)
     double ms = 0.0;                   // (measured, for the log: never decides anything)
 };
 
@@ -162,6 +169,7 @@ public:
     bool done() const { return done_; }
     const Plan& plan() const { return plan_; }
     int  expanded() const { return expanded_; }
+    const std::shared_ptr<const PlanGrid>& grid() const { return grid_; }
 
 private:
     struct Node { float x, z, phi, g; int parent; float kappa, d; bool rev; bool closed; };
@@ -174,6 +182,7 @@ private:
     std::shared_ptr<const PlanGrid> grid_;
     PlanRequest rq_;
     float kmax_ = 0.22f, gx_ = 0.0f, gz_ = 0.0f, gphi_ = 0.0f;       // (the goal's REAR axle, math heading)
+    float ax_[4] = {}, az_[4] = {}, aphi_[4] = {}; int ng_ = 1;      // (every goal the exact way may end at: [0] the goal)
     float circ_r_ = 1.1f; std::vector<float> circ_o_;
     int   nb_ = 0; float bin_ = 0.6f;
     std::vector<int32_t> slot_;
@@ -227,7 +236,7 @@ public:
     //  comes the other way waits there, as at a contraflow, instead of driving up nose to nose with the car on its
     //  way round. Taken away with the plan (show(vehicle, nullptr)), and after 45 s whatever happens.)
     void show(uint32_t vehicle, std::shared_ptr<const Plan> plan, bool claim = false);
-    void set_space(VehicleSpace* space) { space_ = space; }
+    void set_space(VehicleSpace* space);      // (and gives the space the passages: VehicleSpace::set_passages)
     // The land every system's squares are painted with (given once by the host: World::set_land).
     void set_land(const PlanLand& land) { land_ = land; }
     const PlanLand& land() const { return land_; }
@@ -312,6 +321,20 @@ float people_cap(const VehicleSpace& space, const VBox& me, glm::vec2 fwd, float
 float people_step(float& look, float& cap, float& held, const VehicleSpace& space, const VBox& me, glm::vec2 fwd, float v, float dt);
 // Metres left to the plan's end.
 float man_left(const ManFollow& F);
+
+// THE DIRECT WAY: forward only - arc, straight, arc on the car's planning circle - from one pose to another, clear of
+// everything on the square. False: there is none. (A few hundred look-ups: what the re-assessment costs.)
+bool plan_direct(const std::shared_ptr<const PlanGrid>& grid, const CarGeom& car, const CarPose& from, const CarPose& to, Plan& out);
+// Is there a change of gear (a stretch driven backward) in what is left of the plan it drives?
+bool man_cusp_ahead(const ManFollow& F);
+// THE RE-ASSESSMENT WHILE A PLAN IS DRIVEN (2026-12-04, the owner: "assess the situation more often"). A plan is made
+// for the moment it was asked in. Every few tenths of a second the vehicle that drives one with a stop and a move
+// backward still to come looks again: is there a DIRECT way from where it is now to the plan's end - on the plan's
+// own square, or on a `fresh` one the caller has just painted (what stood there may have gone) - and does the caller
+// find it clear of everything that is there now (`clear`: its sweep through the one space)? Then the rest of the
+// plan is that way: it carries on forward instead of finishing a stale stop-and-back-up. True: the plan was changed
+// (F.plan is the new one - the caller shows it). Never while it rolls backward (it stops first: the next look).
+bool man_reassess(ManFollow& F, glm::vec2 mid, float yaw, float v, const std::function<bool(const Plan&)>& clear, const std::shared_ptr<const PlanGrid>& fresh = nullptr);
 
 // ---------------------------------------------------------------- why a vehicle stands
 // A vehicle that makes no way: WHY, and what it should do about it (one decision for every system).

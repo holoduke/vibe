@@ -568,3 +568,97 @@ TEST_CASE("the passage: a thing in one lane only holds nobody; one over both lan
     ps.hold(3u);
     REQUIRE_FALSE(ps.ask(hole, b, 2u, false));
 }
+
+// ---------------------------------------------------------------- 2026-12-04: no needless stop-and-back-up
+namespace {
+// The crater as the game's log drew it (build/trshot/ai_d1.log, VIBE_DUMP_PLAN): it takes the road from the left to
+// 2.6 m right of the car's line; the first free pose on the car's line beyond it is 4 m past its edge.
+std::shared_ptr<npc::PlanGrid> crater_square(Scene& S) {
+    S.boxes.push_back({ glm::vec2(-0.7f, -18.8f), 0.0f, 5.2f, 5.2f });
+    auto G = std::make_shared<npc::PlanGrid>();
+    G->reset(glm::vec2(1.9f, -20.0f), 36.0f);
+    G->fill([](glm::vec2 p) { return std::abs(p.x) < 5.6f ? npc::kSurfRoad : std::abs(p.x) < 7.2f ? npc::kSurfVerge : std::abs(p.x) < 10.4f ? npc::kSurfGrass : npc::kSurfNoGo; });
+    S.paint(*G); G->cost_disc(glm::vec2(-0.7f, -18.8f), 6.9f, npc::kSurfRough); G->finish();
+    return G;
+}
+}  // namespace
+
+TEST_CASE("plan: the way round a hole comes back onto its line where the car's circle lets it - no stop and step backward behind the hole", "[plan][smooth]") {
+    npc::CarGeom car;
+    Scene S; const auto G = crater_square(S);
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, 0.0f), 0.0f }; rq.goal = { glm::vec2(1.9f, -28.0f), 0.0f }; rq.max_nodes = 16000;
+    // THE CAUSE, as it was: ONE goal, the first free pose behind the hole. The car cannot swing back onto its line in
+    // the four metres it has: the search finds a way only with a step backward (or none in its budget).
+    const npc::Plan one = npc::plan_now(*G, rq);
+    INFO("one goal: ok " << one.ok << ", cusps " << one.cusps << ", backed " << one.backed << " m, " << one.expanded << " nodes");
+    REQUIRE((!one.ok || one.cusps >= 1));
+    // ... with the poses further along its line offered too, it drives round in one sweep
+    rq.alt[0] = { glm::vec2(1.9f, -32.0f), 0.0f }; rq.alt[1] = { glm::vec2(1.9f, -37.0f), 0.0f }; rq.alt[2] = { glm::vec2(1.9f, -43.0f), 0.0f }; rq.n_alt = 3;
+    const npc::Plan P = npc::plan_now(*G, rq);
+    INFO("with further goals: cusps " << P.cusps << ", ends at goal " << P.goal_i << ", " << P.length << " m, " << P.expanded << " nodes, " << P.ms << " ms");
+    check_plan(P, car, S, G.get());
+    REQUIRE(P.cusps == 0);
+    REQUIRE(P.backed == 0.0f);
+    REQUIRE(P.goal_i >= 1);
+    REQUIRE(glm::distance(P.pts.back().mid, P.goal.p) < 0.4f);      // (goal: the pose it really ends at)
+    REQUIRE(P.expanded < 6000);
+    const Drive d = drive(std::make_shared<npc::Plan>(P), car, S, rq.start);
+    REQUIRE(d.done);
+    REQUIRE_FALSE(d.touched);
+    REQUIRE(d.gear_changes == 0);
+    // a goal that CAN be reached in one sweep is still the one it ends at
+    npc::PlanRequest far = rq; far.goal = { glm::vec2(1.9f, -45.0f), 0.0f }; far.alt[0] = { glm::vec2(1.9f, -49.0f), 0.0f }; far.n_alt = 1;
+    const npc::Plan Q = npc::plan_now(*G, far);
+    REQUIRE(Q.ok);
+    REQUIRE(Q.goal_i == 0);
+    REQUIRE(Q.cusps == 0);
+}
+
+TEST_CASE("re-assessment: a plan made with a step backward is left for the direct way as soon as there is one", "[plan][smooth][reassess]") {
+    npc::CarGeom car;
+    // a wreck a metre before its nose, a wall along the right: the plan backs up first (as the test above)
+    Scene S;
+    S.boxes.push_back({ glm::vec2(1.9f, -5.6f), 0.0f, 2.3f, 1.0f });
+    S.boxes.push_back({ glm::vec2(8.0f, -4.0f), 0.0f, 12.0f, 2.0f });
+    auto surf = [](glm::vec2 p) { return std::abs(p.x) < 3.8f ? npc::kSurfRoad : npc::kSurfGrass; };
+    auto G = std::make_shared<npc::PlanGrid>(); G->reset(glm::vec2(1.9f, -10.0f), 26.0f); G->fill(surf); S.paint(*G); G->finish();
+    npc::Manoeuvre M;
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, 0.0f), 0.0f }; rq.goal = { glm::vec2(1.9f, -22.0f), 0.0f };
+    const int t = M.ask(G, rq);
+    std::shared_ptr<const npc::Plan> pl;
+    for (int i = 0; i < 200 && M.poll(t, pl) == npc::Manoeuvre::St::Wait; ++i) M.tick();
+    REQUIRE(pl);
+    REQUIRE(pl->grid == G);                // (a plan of the planner's knows its square)
+    REQUIRE(pl->cusps >= 1);
+    npc::ManFollow F; F.begin(pl);
+    REQUIRE(npc::man_cusp_ahead(F));
+    int looks = 0;
+    auto clear = [&](const npc::Plan&) { ++looks; return true; };
+    // the wreck still stands: no direct way on the plan's square - the plan stays
+    REQUIRE_FALSE(npc::man_reassess(F, rq.start.p, rq.start.yaw, 0.0f, clear));
+    REQUIRE(F.plan == pl);
+    REQUIRE(looks == 0);
+    // the wreck is gone (a fresh square): the direct way, forward only, to the same end
+    Scene S2; S2.boxes.push_back(S.boxes[1]);
+    auto G2 = std::make_shared<npc::PlanGrid>(); G2->reset(glm::vec2(1.9f, -10.0f), 26.0f); G2->fill(surf); S2.paint(*G2); G2->finish();
+    // (... but not when the caller's look finds somebody on it)
+    REQUIRE_FALSE(npc::man_reassess(F, rq.start.p, rq.start.yaw, 0.0f, [](const npc::Plan&) { return false; }, G2));
+    REQUIRE(F.plan == pl);
+    // (... nor while it rolls backward: it stops first)
+    REQUIRE_FALSE(npc::man_reassess(F, rq.start.p, rq.start.yaw, 1.0f, clear, G2));
+    REQUIRE(npc::man_reassess(F, rq.start.p, rq.start.yaw, 0.0f, clear, G2));
+    REQUIRE(looks == 1);
+    REQUIRE(F.plan != pl);
+    REQUIRE(F.on);
+    REQUIRE_FALSE(npc::man_cusp_ahead(F));
+    REQUIRE(F.plan->cusps == 0);
+    REQUIRE(glm::distance(F.plan->pts.back().mid, pl->pts.back().mid) < 0.3f);
+    check_plan(*F.plan, car, S2, G2.get());
+    const Drive d = drive(F.plan, car, S2, rq.start);
+    REQUIRE(d.done);
+    REQUIRE_FALSE(d.touched);
+    REQUIRE(d.gear_changes == 0);
+    // a plan without a move backward is never changed
+    npc::ManFollow F2; F2.begin(F.plan);
+    REQUIRE_FALSE(npc::man_reassess(F2, rq.start.p, rq.start.yaw, 0.0f, clear, G2));
+}

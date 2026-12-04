@@ -128,6 +128,20 @@ void VulkanEngine::crater_note(glm::vec3 pos, float rc, float depth, bool stored
 // Every frame (tick_fx): the list read once, the scene UBO's slots (the nearest to the eye), the hazards.
 void VulkanEngine::craters_frame() {
     CraterState& S = cs();
+    // VIBE_TEST_FILL=<frame>: at that frame every crater is filled in - its record goes (so the hazard in the vehicle
+    // space and the obstacle the traffic is given go with it) and every lane closed near it is open again at once
+    // (VehicleSpace::road_repaired: the call a repair team makes when its work is done). The test of a road that
+    // opens again. The hole that is DRAWN goes only where it was the scene's own list that drew it: one stamped into
+    // the session's height tile (away from home) stays in the ground - the repair item's work.
+    if (static const char* tf = std::getenv("VIBE_TEST_FILL"); tf && int(frame_number_) == std::atoi(tf) && !S.all.empty()) {
+        npc::VehicleSpace* V = vspace_ptr();
+        for (const CraterRec& c : S.all) {
+            const glm::vec3 p = from_home(c.pos);
+            const int n = V ? V->road_repaired(glm::vec2(p.x, p.z), c.rc * 1.15f + 14.0f) : 0;
+            log::infof("[crater] test: the crater at (%.0f, %.0f) is filled in, frame %d; %d closed lane(s) there open again%s", double(p.x), double(p.z), int(frame_number_), n, c.stored ? " (it stays in the stored ground as drawn)" : "");
+        }
+        S.all.clear(); S.dirty = true;
+    }
     const glm::vec3 eye = player_.eye_position();
     const uint32_t chart = globe::chart_serial();
     if (!S.dirty && chart == S.chart && glm::distance(glm::vec2(eye.x, eye.z), glm::vec2(S.eye_at.x, S.eye_at.z)) < 25.0f) return;
@@ -319,8 +333,19 @@ void VulkanEngine::security_tick(float dt) {
             srv().space().take_strike_notes(st);
             for (const auto& k : st) {
                 ++G.struck_n; if (M.driving(k.vehicle)) ++G.struck_plan;
+                // (2026-12-04, why the people-first rule did not stop it: how he moved, where he was against the car's line, the heights)
+                if (const npc::VBox* pb = srv().space().get(k.person)) if (const npc::VBox* vb = srv().space().get(k.vehicle)) {
+                    const glm::vec2 f = vb->fwd(), r(-f.y, f.x), d = pb->c - vb->c;
+                    log::infof("[strike] ... he moved at %.1f m/s (%.1f along the car's way, %.1f across it), was %.1f m ahead of its middle and %.1f m right of its line, %.1f m above it; the car did %.1f m/s", double(glm::length(pb->vel)), double(glm::dot(pb->vel, f)), double(glm::dot(pb->vel, r)), double(glm::dot(d, f)), double(glm::dot(d, r)), double(pb->y - vb->y), double(glm::length(vb->vel)));
+                }
                 log::infof("[strike] %d: somebody on foot struck by %s at (%.0f, %.0f), closing %.1f m/s - %s (%d of %d so far by a vehicle on a plan)", G.struck_n, npc::VehicleSpace::name(k.vehicle).c_str(), double(k.at.x), double(k.at.y), double(k.closing), M.driving(k.vehicle) ? "DRIVING A PLAN" : "not on a plan", G.struck_plan, G.struck_n);
             }
+        }
+        // (THE ROAD'S EVENTS, 2026-12-04: every lane closed and open again, as the one list of all systems has it)
+        {
+            std::vector<npc::VehicleSpace::RoadEvent> ev;
+            srv().space().take_road_events(ev);
+            for (const auto& e : ev) log::infof("[road] lane %s at (%.0f, %.0f) - the lane that runs (%.1f, %.1f); noted by %s", e.closed ? "CLOSED" : "OPEN AGAIN", double(e.p.x), double(e.p.y), double(e.d.x), double(e.d.y), e.by == 1 ? "the commuters" : e.by == 2 ? "the traffic" : "another system");
         }
         if (log_plan) {
             std::istringstream ls(M.take_log());

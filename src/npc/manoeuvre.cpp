@@ -255,6 +255,11 @@ void PlanSearch::begin(std::shared_ptr<const PlanGrid> grid, const PlanRequest& 
     circ_r_ = circles(rq.car, circ_o_);
     const glm::vec2 gf(std::sin(rq.goal.yaw), -std::cos(rq.goal.yaw));
     gx_ = rq.goal.p.x - gf.x * rq.car.wheelbase * 0.5f; gz_ = rq.goal.p.y - gf.y * rq.car.wheelbase * 0.5f; gphi_ = rq.goal.yaw - 0.5f * kPi;
+    ax_[0] = gx_; az_[0] = gz_; aphi_[0] = gphi_; ng_ = 1;
+    for (int i = 0; i < std::min(rq.n_alt, 3); ++i) {
+        const glm::vec2 af(std::sin(rq.alt[i].yaw), -std::cos(rq.alt[i].yaw));
+        ax_[ng_] = rq.alt[i].p.x - af.x * rq.car.wheelbase * 0.5f; az_[ng_] = rq.alt[i].p.y - af.y * rq.car.wheelbase * 0.5f; aphi_[ng_] = rq.alt[i].yaw - 0.5f * kPi; ++ng_;
+    }
     nb_ = int(std::ceil(2.0f * grid_->half() / bin_));
     slot_.assign(size_t(nb_) * size_t(nb_) * size_t(kTh) * 2u, -1);
     flood();
@@ -341,50 +346,68 @@ static float room_at(const PlanGrid& G, float x, float z, float phi, float wb, c
 }
 bool PlanSearch::free_at(float x, float z, float phi) const { return room_at(*grid_, x, z, phi, rq_.car.wheelbase, circ_o_, circ_r_) >= 0.0f; }
 
-// The exact way to the goal's pose from a node: arc, straight, arc on the planning circle, driven forward
-// (the four ways; the shortest that touches nothing). True: the plan is made.
-bool PlanSearch::shot(int from) {
-    const Node& n = nodes_[size_t(from)];
-    const float R = 1.0f / kmax_;
-    const float dx = gx_ - n.x, dz = gz_ - n.z;
+// The exact way from one pose to another: arc, straight, arc on the planning circle, driven forward (the four
+// ways; the shortest that touches nothing). (x, z, phi): rear axles and mathematical headings.
+namespace {
+bool dubins(const PlanGrid& G, float wb, const std::vector<float>& off, float r, float kmax, float x0, float z0, float phi0, float gx, float gz, float gphi, std::pair<float, float> seg_out[3]) {
+    const float R = 1.0f / kmax;
+    const float dx = gx - x0, dz = gz - z0;
     const float D = std::sqrt(dx * dx + dz * dz), d = D / R;
-    const float th = std::atan2(dz, dx), a = mod2pi(n.phi - th), b = mod2pi(gphi_ - th);
+    const float th = std::atan2(dz, dx), a = mod2pi(phi0 - th), b = mod2pi(gphi - th);
     const float sa = std::sin(a), sb = std::sin(b), ca = std::cos(a), cb = std::cos(b), cab = std::cos(a - b);
     struct Cand { float t, p, q; float k1, k3; float len; };
-    std::vector<Cand> cands;
+    Cand cands[4]; int nc = 0;
     {   // left straight left
         const float tmp = 2.0f + d * d - 2.0f * cab + 2.0f * d * (sa - sb);
-        if (tmp >= 0.0f) { const float t0 = std::atan2(cb - ca, d + sa - sb); cands.push_back({ mod2pi(-a + t0), std::sqrt(tmp), mod2pi(b - t0), 1.0f, 1.0f, 0.0f }); }
+        if (tmp >= 0.0f) { const float t0 = std::atan2(cb - ca, d + sa - sb); cands[nc++] = { mod2pi(-a + t0), std::sqrt(tmp), mod2pi(b - t0), 1.0f, 1.0f, 0.0f }; }
     }
     {   // right straight right
         const float tmp = 2.0f + d * d - 2.0f * cab + 2.0f * d * (sb - sa);
-        if (tmp >= 0.0f) { const float t0 = std::atan2(ca - cb, d - sa + sb); cands.push_back({ mod2pi(a - t0), std::sqrt(tmp), mod2pi(-b + t0), -1.0f, -1.0f, 0.0f }); }
+        if (tmp >= 0.0f) { const float t0 = std::atan2(ca - cb, d - sa + sb); cands[nc++] = { mod2pi(a - t0), std::sqrt(tmp), mod2pi(-b + t0), -1.0f, -1.0f, 0.0f }; }
     }
     {   // left straight right
         const float tmp = -2.0f + d * d + 2.0f * cab + 2.0f * d * (sa + sb);
-        if (tmp >= 0.0f) { const float p = std::sqrt(tmp); const float t0 = std::atan2(-ca - cb, d + sa + sb) - std::atan2(-2.0f, p); cands.push_back({ mod2pi(-a + t0), p, mod2pi(-mod2pi(b) + t0), 1.0f, -1.0f, 0.0f }); }
+        if (tmp >= 0.0f) { const float p = std::sqrt(tmp); const float t0 = std::atan2(-ca - cb, d + sa + sb) - std::atan2(-2.0f, p); cands[nc++] = { mod2pi(-a + t0), p, mod2pi(-mod2pi(b) + t0), 1.0f, -1.0f, 0.0f }; }
     }
     {   // right straight left
         const float tmp = d * d - 2.0f + 2.0f * cab - 2.0f * d * (sa + sb);
-        if (tmp >= 0.0f) { const float p = std::sqrt(tmp); const float t0 = std::atan2(ca + cb, d - sa - sb) - std::atan2(2.0f, p); cands.push_back({ mod2pi(a - t0), p, mod2pi(b - t0), -1.0f, 1.0f, 0.0f }); }
+        if (tmp >= 0.0f) { const float p = std::sqrt(tmp); const float t0 = std::atan2(ca + cb, d - sa - sb) - std::atan2(2.0f, p); cands[nc++] = { mod2pi(a - t0), p, mod2pi(b - t0), -1.0f, 1.0f, 0.0f }; }
     }
     // (in the mathematical plane "left" is phi growing - which is this file's kappa > 0)
-    for (Cand& c : cands) c.len = (c.t + c.p + c.q) * R;
-    std::sort(cands.begin(), cands.end(), [](const Cand& x, const Cand& y) { return x.len < y.len; });
-    for (const Cand& c : cands) {
+    for (int i = 0; i < nc; ++i) cands[i].len = (cands[i].t + cands[i].p + cands[i].q) * R;
+    std::sort(cands, cands + nc, [](const Cand& x, const Cand& y) { return x.len < y.len; });
+    for (int i = 0; i < nc; ++i) {
+        const Cand& c = cands[i];
         if (c.len > 1.6f * D + 6.0f) break;                    // (a loop round and back: the search finds better)
-        const std::pair<float, float> seg[3] = { { c.k1 * kmax_, c.t * R }, { 0.0f, c.p * R }, { c.k3 * kmax_, c.q * R } };
-        float x = n.x, z = n.z, phi = n.phi; bool ok = true;
+        const std::pair<float, float> seg[3] = { { c.k1 * kmax, c.t * R }, { 0.0f, c.p * R }, { c.k3 * kmax, c.q * R } };
+        float x = x0, z = z0, phi = phi0; bool ok = true;
         for (int s = 0; s < 3 && ok; ++s) {
             float left = seg[s].second;
             while (left > 1e-4f && ok) {
                 const float st = std::min(left, kSample);
                 arc(x, z, phi, seg[s].first, st); left -= st;
-                ok = free_at(x, z, phi);
+                ok = room_at(G, x, z, phi, wb, off, r) >= 0.0f;
             }
         }
         if (!ok) continue;
-        if (std::abs(x - gx_) > 0.2f || std::abs(z - gz_) > 0.2f || std::abs(wrap(phi - gphi_)) > 0.06f) continue;      // (the formulas' own check)
+        if (std::abs(x - gx) > 0.2f || std::abs(z - gz) > 0.2f || std::abs(wrap(phi - gphi)) > 0.06f) continue;      // (the formulas' own check)
+        seg_out[0] = seg[0]; seg_out[1] = seg[1]; seg_out[2] = seg[2];
+        return true;
+    }
+    return false;
+}
+}  // namespace
+
+// ... from a node to the goal - or, near it, to one of the request's further goals (PlanRequest::alt: the way round
+// a hole comes back onto its line where its circle lets it, not at the first free metre). True: the plan is made.
+bool PlanSearch::shot(int from) {
+    const Node n = nodes_[size_t(from)];
+    const float e = std::sqrt((n.x - gx_) * (n.x - gx_) + (n.z - gz_) * (n.z - gz_));
+    for (int gi = 0; gi < ng_; ++gi) {
+        if (gi > 0 && e > 16.0f) break;
+        std::pair<float, float> seg[3];
+        if (!dubins(*grid_, rq_.car.wheelbase, circ_o_, circ_r_, kmax_, n.x, n.z, n.phi, ax_[gi], az_[gi], aphi_[gi], seg)) continue;
+        if (gi > 0) { plan_.goal = rq_.alt[gi - 1]; plan_.goal_i = gi; }
         finish_plan(from, { seg[0], seg[1], seg[2] });
         return true;
     }
@@ -515,6 +538,7 @@ void Manoeuvre::tick() {
     grids_left_ = grids_tick_;
     ++now_;
     pass_.tick(0.1f);                                 // (a tick is a step of the world: npc.h kStep)
+    if (log_on_) { pass_.set_log(true); log_ += pass_.take_log(); }
     for (auto it = proven_.begin(); it != proven_.end();) { if (++it->second.age > 1200) it = proven_.erase(it); else ++it; }
     for (auto it = none_.begin(); it != none_.end();) { if (--it->second <= 0) it = none_.erase(it); else ++it; }
     for (auto it = claims_.begin(); it != claims_.end();) {
@@ -534,7 +558,7 @@ void Manoeuvre::tick() {
         budget -= std::max(used, 1); st_.nodes += used;
         if (fin) {
             std::shared_ptr<Plan> p;
-            if (j.search.plan().ok) { p = std::make_shared<Plan>(j.search.plan()); p->ms = j.ms; ++st_.found; } else ++st_.failed;
+            if (j.search.plan().ok) { p = std::make_shared<Plan>(j.search.plan()); p->ms = j.ms; p->grid = j.search.grid(); ++st_.found; } else ++st_.failed;
             st_.ms += j.ms; st_.worst_plan_ms = std::max(st_.worst_plan_ms, j.ms);
             if (log_on_) {
                 char b[200];
@@ -550,6 +574,7 @@ void Manoeuvre::tick() {
     st_.worst_tick_ms = std::max(st_.worst_tick_ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 }
 
+void Manoeuvre::set_space(VehicleSpace* space) { space_ = space; if (space_) space_->set_passages(&pass_); }
 void Manoeuvre::prove(uint64_t key, std::shared_ptr<const Plan> plan) { if (plan && plan->ok) proven_[key] = { std::move(plan), 0 }; }
 void Manoeuvre::forget(uint64_t key) { proven_.erase(key); }
 std::shared_ptr<const Plan> Manoeuvre::proven(uint64_t key, const CarPose& me, const CarGeom& car, int* join) {
@@ -641,7 +666,9 @@ ManCmd man_step(ManFollow& F, glm::vec2 mid, float yaw, float v, const CarGeom& 
     // how fast: the gear, the ground, the curve, the stretch's end
     // (2026-12-03, round 4: a manoeuvre is driven slowly - backing at walking pace, a tight arc at a brisk walk, the
     //  straight way round over the other lane no faster than a car park's lane)
-    float vw = rev ? 1.3f : (surf <= kSurfRoad ? 4.5f : surf <= kSurfVerge ? 3.5f : surf <= kSurfGrass ? 3.0f : 2.0f);
+    // (2026-12-04: a way WITHOUT a change of gear is no manoeuvre but a swerve - on asphalt at 6.5 m/s: a file through a
+    //  contraflow at 4.5 m/s let two cars a minute by)
+    float vw = rev ? 1.3f : (surf <= kSurfRoad ? (P.cusps == 0 ? 6.5f : 4.5f) : surf <= kSurfVerge ? 3.5f : surf <= kSurfGrass ? 3.0f : 2.0f);
     if (kmax > 1e-3f) vw = std::min(vw, std::max(std::sqrt(1.2f / kmax), 1.2f));
     const float left = P.pts[size_t(e)].s - P.pts[size_t(F.i)].s;
     const float v_end = (e >= last && !rev) ? 3.0f : 0.0f;                 // (the plan's end is driven through - its way goes on; a change of gear is a stop)
@@ -707,7 +734,9 @@ float people_cap(const VehicleSpace& space, const VBox& me, glm::vec2 f, float v
         if (!(p->flags & kVsPerson) || p->key == me.key || (p->owner && p->owner == me.key) || std::abs(p->y - me.y) > kVsHeight) continue;
         const glm::vec2 d = p->c - me.c;
         const float a = glm::dot(d, f), l = glm::dot(d, r);
-        if (a < -1.0f || a > range || std::abs(l) > 7.0f) continue;      // (beside it up to 4 m; one who walks toward its strip from 7 m)
+        // (2026-12-04: one who RUNS is looked at from as far off as he gets in the time it needs to reach him)
+        const float pv = glm::length(p->vel), side = 7.0f + (pv > 2.0f ? pv * std::clamp(std::max(a - me.hl, 0.0f) / std::max(v, 1.0f), 0.0f, 4.0f) : 0.0f);
+        if (a < -1.0f || a > range || std::abs(l) > side) continue;      // (beside it up to 4 m; one who walks toward its strip from 7 m)
         const float gap = std::max(a - me.hl, 0.0f);
         if (std::abs(l) <= 4.0f) {
         // (beside him: a walk within 1.2 m of its flank, 4 m/s more for every metre further off - a car on the road is not
@@ -763,6 +792,57 @@ void Manoeuvre::show(uint32_t vehicle, std::shared_ptr<const Plan> plan, bool cl
         }
     }
     shown_[vehicle] = std::move(plan);
+}
+
+bool plan_direct(const std::shared_ptr<const PlanGrid>& grid, const CarGeom& car, const CarPose& from, const CarPose& to, Plan& out) {
+    if (!grid || grid->n() <= 0 || grid->field().empty()) return false;
+    std::vector<float> off;
+    const float r = circles(car, off), kmax = 0.88f / car.min_radius(), wb = car.wheelbase;
+    const glm::vec2 ff(std::sin(from.yaw), -std::cos(from.yaw)), tf(std::sin(to.yaw), -std::cos(to.yaw));
+    float x = from.p.x - ff.x * wb * 0.5f, z = from.p.y - ff.y * wb * 0.5f, phi = from.yaw - 0.5f * kPi;
+    const float gx = to.p.x - tf.x * wb * 0.5f, gz = to.p.y - tf.y * wb * 0.5f, gphi = to.yaw - 0.5f * kPi;
+    std::pair<float, float> seg[3];
+    if (!dubins(*grid, wb, off, r, kmax, x, z, phi, gx, gz, gphi, seg)) return false;
+    out = Plan(); out.car = car; out.goal = to; out.grid = grid;
+    float along = 0.0f;
+    auto put = [&](float kappa) {
+        PlanPt p; p.rear = glm::vec2(x, z); p.mid = glm::vec2(x + std::cos(phi) * wb * 0.5f, z + std::sin(phi) * wb * 0.5f);
+        p.yaw = wrap(phi + 0.5f * kPi); p.kappa = kappa; p.s = along; p.rev = false; p.surface = grid->surface(p.mid);
+        out.pts.push_back(p);
+    };
+    put(seg[0].first);
+    for (const auto& sg : seg) {
+        float left = sg.second;
+        while (left > 1e-4f) { const float st = std::min(left, kSample); arc(x, z, phi, sg.first, st); left -= st; along += st; put(sg.first); }
+    }
+    out.length = along; out.ok = out.pts.size() >= 2;
+    return out.ok;
+}
+
+bool man_cusp_ahead(const ManFollow& F) {
+    if (!F.on || !F.plan) return false;
+    const std::vector<PlanPt>& p = F.plan->pts;
+    for (size_t i = size_t(std::clamp(F.i, 0, int(p.size()) - 1)); i < p.size(); ++i) if (p[i].rev) return true;
+    return false;
+}
+
+bool man_reassess(ManFollow& F, glm::vec2 mid, float yaw, float v, const std::function<bool(const Plan&)>& clear, const std::shared_ptr<const PlanGrid>& fresh) {
+    if (!man_cusp_ahead(F)) return false;
+    const Plan& P = *F.plan;
+    const PlanPt& at = P.pts[size_t(std::clamp(F.i, 0, int(P.pts.size()) - 1))];
+    if (at.rev && v > 0.2f) return false;                    // (rolling backward: it stops first)
+    const std::shared_ptr<const PlanGrid>& G = fresh ? fresh : P.grid;
+    const PlanPt& end = P.pts.back();
+    if (end.rev) return false;                               // (a plan that ENDS backing - to a junction - is what was asked)
+    Plan np;
+    if (!plan_direct(G, P.car, CarPose{ mid, yaw }, CarPose{ end.mid, end.yaw }, np)) return false;
+    if (np.length > (P.length - at.s) + 4.0f) return false;  // (not a longer way than what is left)
+    np.goal = P.goal; np.goal_i = P.goal_i;
+    if (clear && !clear(np)) return false;
+    const bool stood = at.rev || F.pause > 0.0f;
+    F.begin(std::make_shared<const Plan>(std::move(np)));
+    if (stood) F.pause = 0.3f;                               // (the gear, and the wheel turned to where it goes now)
+    return true;
 }
 
 float man_left(const ManFollow& F) {

@@ -149,10 +149,23 @@ public:
     // puts the place and the way the closed lane runs; it takes its own away again. Whoever drives (commuters,
     // traffic, buses, lorries, police not on a call) asks whether one is on its way: on_way.
     struct Closure { glm::vec2 p{0.0f}, d{0.0f}; uint8_t by = 0; };
-    void close_lane(glm::vec2 p, glm::vec2 d, uint8_t by) { for (const Closure& c : closures_) if (c.by == by && glm::distance(c.p, p) < 5.0f && glm::dot(c.d, d) > 0.5f) return; closures_.push_back({ p, d, by }); }
-    void open_lane(glm::vec2 p, glm::vec2 d, uint8_t by) { for (size_t i = closures_.size(); i-- > 0;) if (closures_[i].by == by && glm::distance(closures_[i].p, p) < 5.0f && glm::dot(closures_[i].d, d) > 0.5f) closures_.erase(closures_.begin() + long(i)); }
-    void open_lanes(uint8_t by) { for (size_t i = closures_.size(); i-- > 0;) if (closures_[i].by == by) closures_.erase(closures_.begin() + long(i)); }
+    void close_lane(glm::vec2 p, glm::vec2 d, uint8_t by) { for (const Closure& c : closures_) if (c.by == by && glm::distance(c.p, p) < 5.0f && glm::dot(c.d, d) > 0.5f) return; closures_.push_back({ p, d, by }); event({ true, p, d, by }); }
+    void open_lane(glm::vec2 p, glm::vec2 d, uint8_t by) { for (size_t i = closures_.size(); i-- > 0;) if (closures_[i].by == by && glm::distance(closures_[i].p, p) < 5.0f && glm::dot(closures_[i].d, d) > 0.5f) { event({ false, closures_[i].p, closures_[i].d, by }); closures_.erase(closures_.begin() + long(i)); } }
+    void open_lanes(uint8_t by) { for (size_t i = closures_.size(); i-- > 0;) if (closures_[i].by == by) { event({ false, closures_[i].p, closures_[i].d, by }); closures_.erase(closures_.begin() + long(i)); } }
+    // THE ROAD'S EVENTS (2026-12-04): every lane closed and every lane open again, once each, in the order it happened -
+    // for whoever acts on it (the engine's log now; a repair team that is sent out, a coarse traffic model far away
+    // later). take_road_events empties the list (the last 64 are kept until then).
+    struct RoadEvent { bool closed = false; glm::vec2 p{0.0f}, d{0.0f}; uint8_t by = 0; };
+    void take_road_events(std::vector<RoadEvent>& out) { out.clear(); out.swap(events_); }
+    // THE ROAD IS MADE GOOD at p (what stood there is gone: towed, filled in): every lane closed within r of it is
+    // open again at once, whoever closed it. How many. (Each system drops its own note of the place when it next
+    // looks and finds the thing gone - this is so that nobody has to wait for that look.)
+    int road_repaired(glm::vec2 p, float r) { int n = 0; for (size_t i = closures_.size(); i-- > 0;) if (glm::distance(closures_[i].p, p) < r) { event({ false, closures_[i].p, closures_[i].d, closures_[i].by }); closures_.erase(closures_.begin() + long(i)); ++n; } return n; }
     const std::vector<Closure>& closures() const { return closures_; }
+    // THE PASSAGES AT BLOCKAGES (npc/traffic_centre.h TcPassages; the planner's one instance, given here by
+    // Manoeuvre::set_space) - for a system that has the space and not the planner (the quarry's lorries). Null: none.
+    void set_passages(class TcPassages* p) { passages_ = p; }
+    class TcPassages* passages() const { return passages_; }
     // (is a closed place at `q`, for one who drives `d` there? within `r` of it, the lane's way its own)
     bool closed_at(glm::vec2 q, glm::vec2 d, float r = 6.0f) const { for (const Closure& c : closures_) if (glm::distance(c.p, q) < r && glm::dot(c.d, d) > 0.5f) return true; return false; }
 
@@ -181,6 +194,9 @@ private:
     mutable std::unordered_set<uint32_t> struck_;
     bool strikes_on_ = false; uint32_t strike_limit_ = 200000u;
     std::vector<Closure> closures_;
+    std::vector<RoadEvent> events_;
+    class TcPassages* passages_ = nullptr;
+    void event(const RoadEvent& e) { if (events_.size() >= 64) events_.erase(events_.begin()); events_.push_back(e); }
     std::vector<glm::vec3> eyes_;
     std::vector<glm::vec2> eye_dirs_;
 };

@@ -80,8 +80,10 @@ inline bool tc_both(float off, float hw) {
 
 class TcPassages {
    public:
-    static constexpr int   kRun = 5;
-    static constexpr float kTurn = 40.0f, kOut = 2.5f, kAsked = 6.0f, kWaits = 3.0f, kMoveUp = 12.0f, kNear = 30.0f;
+    // (kRun 8, was 5 until 2026-12-04: cars now follow one another through without a stop - a file of eight is through
+    //  in the time five took one by one)
+    static constexpr int   kRun = 8;
+    static constexpr float kTurn = 40.0f, kOut = 2.5f, kAsked = 6.0f, kWaits = 5.0f, kMoveUp = 12.0f, kNear = 30.0f;
     // May this vehicle set out round what stands at `p` now? Asked by the head of each queue as long as it stands
     // there (that is how the other side is known to wait).
     // `both`: what stands there takes ground of BOTH directions' lanes (tc_both). A thing in one lane only is no
@@ -94,7 +96,7 @@ class TcPassages {
         P.wait[d] = 0.0f; P.idle = 0.0f;
         if (both) P.both = true;
         if (!P.both) return true;
-        if (P.holder < 0) { P.holder = d; P.held = 0.0f; P.run = 0; ++switches_; }
+        if (P.holder < 0) { P.holder = d; P.held = 0.0f; P.run = 0; ++switches_; note(P, "first come"); }
         const bool closing = P.wait[1 - d] < kWaits && (P.run >= kRun || P.held > kTurn);
         In* mine = nullptr;
         for (In& i : P.in) if (i.key == key) mine = &i;
@@ -103,7 +105,7 @@ class TcPassages {
             ++refused_;
             return false;
         }
-        if (mine) mine->age = 0.0f; else { P.in.push_back({ key, 0.0f, false }); ++P.run; ++granted_; }
+        if (mine) mine->age = 0.0f; else { P.in.push_back({ key, 0.0f, false }); ++P.run; ++granted_; ++P.let; }
         return true;
     }
     // (the direction that holds it is given kMoveUp seconds without anybody asking before the other side gets it: the
@@ -119,21 +121,47 @@ class TcPassages {
         for (size_t k = places_.size(); k-- > 0;) {
             Place& P = places_[k];
             P.held += dt; P.idle += dt; P.wait[0] += dt; P.wait[1] += dt;
-            for (size_t i = P.in.size(); i-- > 0;) { P.in[i].age += dt; if (P.in[i].age > (P.in[i].driving ? kOut : kAsked)) P.in.erase(P.in.begin() + long(i)); }
-            if (P.in.empty() && P.holder >= 0 && P.wait[1 - P.holder] < kWaits && (P.wait[P.holder] >= kMoveUp || P.run >= kRun || P.held > kTurn)) { P.holder = 1 - P.holder; P.held = 0.0f; P.run = 0; ++switches_; }
+            for (size_t i = P.in.size(); i-- > 0;) { P.in[i].age += dt; if (P.in[i].age > (P.in[i].driving ? kOut : kAsked)) { if (P.in[i].driving) { ++P.through; ++through_; } P.in.erase(P.in.begin() + long(i)); } }
+            if (P.in.empty() && P.holder >= 0 && P.wait[1 - P.holder] < kWaits && (P.wait[P.holder] >= kMoveUp || P.run >= kRun || P.held > kTurn)) {
+                const char* why = P.wait[P.holder] >= kMoveUp ? "nobody of its side came" : P.run >= kRun ? "its file is through" : "its time is up";
+                P.holder = 1 - P.holder; note(P, why); P.held = 0.0f; P.run = 0; P.let = 0; P.through = 0; ++switches_;
+            }
             if (P.idle > 120.0f) places_.erase(places_.begin() + long(k));
         }
     }
     int places() const { return int(places_.size()); }
+    // Is there a passage at p that is a contraflow (the thing takes both directions' lanes)?
+    bool contraflow(glm::vec2 p) const { for (const Place& P : places_) if (glm::distance(P.p, p) < kNear) return P.both; return false; }
+    // ... and how it stands, in words (the queue's log line)
+    std::string state(glm::vec2 p) const {
+        for (const Place& P : places_) if (glm::distance(P.p, p) < kNear) {
+            if (!P.both) return "no contraflow";
+            int drv = 0; for (const In& i : P.in) if (i.driving) ++drv;
+            return "side " + std::to_string(P.holder) + " has it for " + std::to_string(int(P.held)) + " s, " + std::to_string(P.in.size()) + " let in (" + std::to_string(drv) + " driving), file " + std::to_string(P.run) + ", last asked " + std::to_string(int(std::min(P.wait[0], 999.0f))) + " / " + std::to_string(int(std::min(P.wait[1], 999.0f))) + " s ago";
+        }
+        return "no passage";
+    }
+    int side(glm::vec2 p, glm::vec2 dir) const { for (const Place& P : places_) if (glm::distance(P.p, p) < kNear) return glm::dot(dir, P.ax) >= 0.0f ? 0 : 1; return -1; }
     int inside(glm::vec2 p) const { for (const Place& P : places_) if (glm::distance(P.p, p) < kNear) return int(P.in.size()); return 0; }
     int holder(glm::vec2 p) const { for (const Place& P : places_) if (glm::distance(P.p, p) < kNear) return P.holder; return -1; }
     int granted() const { return granted_; }
     int refused() const { return refused_; }
     int switches() const { return switches_; }
+    int through() const { return through_; }         // vehicles that drove their way round to its end, everywhere
+    // THE PASSAGE'S OWN LOG (VIBE_LOG_PLAN; Manoeuvre::tick takes it): every change of direction - who has it now, why
+    // the other gave it up, how many it had let in and how many of those got through, in how long.
+    void set_log(bool on) { log_on_ = on; }
+    std::string take_log() { std::string s; s.swap(log_); return s; }
 
    private:
     struct In { uint32_t key; float age; bool driving; };
-    struct Place { bool both = false; glm::vec2 p{0.0f}, ax{0.0f, 1.0f}; int holder = -1, run = 0; float held = 0.0f, idle = 0.0f, wait[2] = { 1e9f, 1e9f }; std::vector<In> in; };
+    struct Place { bool both = false; glm::vec2 p{0.0f}, ax{0.0f, 1.0f}; int holder = -1, run = 0; float held = 0.0f, idle = 0.0f, wait[2] = { 1e9f, 1e9f }; std::vector<In> in; int let = 0, through = 0; };
+    void note(const Place& P, const char* why) {
+        if (!log_on_) return;
+        const glm::vec2 d = P.holder == 0 ? P.ax : -P.ax;
+        log_ += "[passage] at (" + std::to_string(int(P.p.x)) + ", " + std::to_string(int(P.p.y)) + "): the direction (" + std::to_string(int(std::round(d.x * 10.0f))) + ", " + std::to_string(int(std::round(d.y * 10.0f))) + ")/10 has it now - " + why + "; the other side let " + std::to_string(P.let) + " in and " + std::to_string(P.through) + " got through in " + std::to_string(int(P.held)) + " s\n";
+    }
+    bool log_on_ = false; std::string log_; int through_ = 0;
     Place& at(glm::vec2 p, glm::vec2 dir) {
         for (Place& P : places_) if (glm::distance(P.p, p) < kNear) return P;
         Place P; P.p = p; P.ax = dir; places_.push_back(P);

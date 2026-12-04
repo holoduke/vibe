@@ -269,7 +269,9 @@ struct World::Impl {
     void vs_publish_person(const Agent& a) {
         if (!space || a.kind != Kind::Person) return;
         const uint32_t key = vs_key(VSys::People, uint32_t(&a - agents.data()));
-        const bool in_bus = a.role == Commuter && (a.cm_state == 6 || a.cm_state == 7);
+        // (2026-12-04: ... or SEATED in it, cm_state 2 - he was in the space with speed 0 while the bus drove at 19 m/s, and a
+        //  car whose next step reached into the bus's tail "struck" two riders at 69 km/h, 3 km from anybody on foot)
+        const bool in_bus = a.role == Commuter && (a.cm_state == 2 || a.cm_state == 6 || a.cm_state == 7);
         const bool at_door = a.car >= 0 && (a.act == uint8_t(Act::CarEnter) || a.act == uint8_t(Act::CarExit));
         if (a.hidden || a.gone > 0.0f || a.asleep || in_bus || at_door || a.pos.y < -1000.0f) space->drop(key);
         else {
@@ -2075,6 +2077,14 @@ struct World::Impl {
                 const CarPose goal{ glm::vec2(gp.x, gp.z), yaw_of(gf) };
                 if (!G->free(goal, g, 0.25f)) continue;
                 PlanRequest rq; rq.car = g; rq.start = CarPose{ me, c.yaw }; rq.goal = goal; rq.max_nodes = 16000;
+                // (FURTHER GOALS, 2026-12-04: the free poses further along its lane - the plan comes back onto the lane where
+                //  the car's circle lets it, instead of a step backward behind the hole: npc/manoeuvre.h PlanRequest::alt)
+                for (float fm : { 4.0f, 9.0f, 15.0f }) {
+                    glm::vec3 ap; glm::vec2 af;
+                    if (!lane_at(c, c.round_s + (more + fm) * fd, ap, af)) continue;
+                    const CarPose g2{ glm::vec2(ap.x, ap.z), yaw_of(af) };
+                    if (G->inside(g2.p) && G->free(g2, g, 0.25f)) rq.alt[rq.n_alt++] = g2;
+                }
                 c.man_ticket = planner.ask(G, rq); c.round_st = 1;
                 if (planner.logging()) { char b[220]; std::snprintf(b, sizeof(b), "[plan] %s at (%.1f, %.1f) asks a way round what stands to (%.1f, %.1f), %.0f m on: ticket %d", VehicleSpace::name(key).c_str(), double(me.x), double(me.y), double(goal.p.x), double(goal.p.y), double(glm::distance(goal.p, me)), c.man_ticket); planner.say(b); }
                 return 1;
@@ -2200,6 +2210,10 @@ struct World::Impl {
         if (space && !kNoPlan && !kNoPlanTurn && c.man_st != 3 && c.turn.on) {
             const int r = turn_planned(c, line_p, half, dt);
             if (r == 1) { c.pose = Pose::Drive; return true; }
+            // (2026-12-04, traced: the police car that left a scene at a crater found no planned turn - a queue stood beside
+            //  it -, fell back on the drill, came to a stand in the lane half way through it and was the plug at the head of
+            //  thirty cars for the rest of the run. Off the course it waits where it stands, off the lane, and plans again.)
+            if (r == 0 && c.call_route == 5) { c.man_st = 0; c.man_fail = 0; c.man_look = 4.0f; c.pose = Pose::Drive; return true; }
             if (r == 2) { c.turn.on = false; c.reverse = false; c.turn_blocked = false; c.turn_adv = 0.0f; c.man_st = 0; return false; }
         }
         const float hl = kCarKind[car_kind(c.look)].half_l, hw = kCarKind[car_kind(c.look)].half_w;
@@ -2938,8 +2952,10 @@ struct World::Impl {
             float v = traffic(c, dt, lat_want);
             if (c.call) v = police_on_call(c, dt, v, lat_want);      // (THE POLICE ON A CALL)
             if (c.bus) v = bus_speed(c, v, dt, lat_want);
-            // (PEOPLE FIRST - not the police on a call, whom everybody hears)
-            if (space && !c.siren) {
+            // (PEOPLE FIRST. Until 2026-12-04 not for a car with its siren on, "whom everybody hears" - and twice in two
+            //  runs a police car at 20 m/s went through the people who walk from the bus to their work across the highway
+            //  at (1675, 720): two and three struck at once. A siren clears CARS out of the way; for people it brakes.)
+            if (space) {
                 // (at the station's mouths and on its way in: slower for them, never stopped by this rule - there its own people
                 //  stand at its doors and those of the car behind, and the site's look makes them step aside; stopped here it
                 //  stood for good among them with the whole course behind it)
