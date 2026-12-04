@@ -921,6 +921,22 @@ void VulkanEngine::npc_tick(float dt) {
     car_hits_tick(dt);                     // (cars that strike people: car_hits.cpp)
     // VIBE_LOG_NPC_SMOOTH=1: how evenly the NPC cars' drawn bodies move (2026-12-01, "the ambulances and the
     // lorries move in steps"): per shown car that drives, the drawn speed (the body's ground-plan move over the
+    // VIBE_LOG_PILE=1 (2026-12-04, "a car parked with dozens of people inside"): every 5 s, every car of the
+    // views that has more than one person in a seat, or three or more people standing within its outline.
+    if (static const bool lp = std::getenv("VIBE_LOG_PILE") != nullptr; lp && frame_number_ % 300 == 0) {
+        for (size_t i = 0; i < npc_views_.size(); ++i) {
+            const npc::View& c = npc_views_[i];
+            if (c.kind != npc::Kind::Car || c.hidden) continue;
+            int seat[4] = { 0, 0, 0, 0 }, on = 0;
+            for (const npc::View& p : npc_views_) {
+                if (p.kind != npc::Kind::Person) continue;
+                if (p.hidden) { if (p.car == i) ++seat[p.seat & 3]; }
+                else if (glm::distance(glm::vec2(p.pos.x, p.pos.z), glm::vec2(c.pos.x, c.pos.z)) < 1.6f && std::abs(p.pos.y - c.pos.y) < 3.0f) ++on;
+            }
+            if (seat[0] > 1 || seat[1] > 1 || seat[2] > 1 || on >= 3)
+                log::infof("[pile] car %d (look %d, pose %d) at %.0f %.0f %.0f: seats %d %d %d, %d on foot inside its outline", int(i), int(c.look), int(c.pose), c.pos.x, c.pos.y, c.pos.z, seat[0], seat[1], seat[2], on);
+        }
+    }
     // frame's dt) over 120 frames - its mean, spread (std / mean) and least and most; a car in steps has a
     // spread near 1 or more and frames that do not move at all.
     if (static const bool ls = std::getenv("VIBE_LOG_NPC_SMOOTH") != nullptr; ls && dt > 1e-4f) {
@@ -1991,9 +2007,12 @@ void VulkanEngine::npc_pose(float dt) {
             if (a.lod >= 3) { r.in.lod = 2; r.in.dt = 0.0f; pose_character(*a.animator, r.in, nullptr); }
             const glm::mat4 vi(glm::vec4(std::cos(a.dying_st.yaw), 0.0f, std::sin(a.dying_st.yaw), 0.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f),
                                glm::vec4(-std::sin(a.dying_st.yaw), 0.0f, std::cos(a.dying_st.yaw), 0.0f), glm::vec4(r.rf.eye, 1.0f));
-            if (npc_ && a.id >= 1 && a.id <= uint32_t(npc::kMaxViews)) { if (npc_->replica()) npc_gone_[a.id - 1] = 3.0f; else npc_->kill(int(a.id) - 1); }
+            if (npc_ && a.id >= 1 && a.id <= uint32_t(npc::kMaxViews)) { if (npc_->replica()) npc_gone_[a.id - 1] = 3.0f;
+                // (2026-12-04: a world that will not let him go must not have him drawn again in the same seat at once -
+                //  a body more with every shot, "a car parked with dozens of people inside"; said, so the cause is found)
+                else if (!npc_->kill(int(a.id) - 1)) { npc_gone_[a.id - 1] = 20.0f; log::warnf("[npc] person %d fell but the NPC world keeps him: out of sight for 20 s", int(a.id) - 1); } }
             // (the driver of a car that has nobody of the NPC world at its wheel: the car's to lose)
-            if (npc_ && a.id >= 1000u && a.id < 1000u + uint32_t(npc::kMaxViews)) { if (npc_->replica()) npc_nodriver_[a.id - 1000u] = 3.0f; else npc_->kill(int(a.id - 1000u)); }
+            if (npc_ && a.id >= 1000u && a.id < 1000u + uint32_t(npc::kMaxViews)) { if (npc_->replica()) npc_nodriver_[a.id - 1000u] = 3.0f; else if (!npc_->kill(int(a.id - 1000u))) npc_nodriver_[a.id - 1000u] = 20.0f; }
             // On its feet: the reaction first (npc_dying_pose). On a seat, or in the middle of
             // sitting down or getting into a car (the hips carried by a warp): the physics' at once.
             const glm::vec3 fwd(std::sin(a.dying_st.yaw), 0.0f, -std::cos(a.dying_st.yaw));

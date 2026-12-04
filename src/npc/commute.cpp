@@ -2501,7 +2501,18 @@ bool Commute::kill(int k) {
     const bool person = (k & 1) != 0;
     const bool driving = c.present && (c.phase == ToWork || c.phase == ToHome || c.phase == BackOut);
     if (person && !c.p_hidden && !c.pdead) { c.pdead = true; c.p_hidden = true; c.act = Act::None; c.gone_t = 0.0f; if (c.phase == Board) { c.phase = Inside; c.timer = 1e9f; } return true; }
+    if (person && c.pdead) return false;                  // (shot already)
     if ((person && c.p_hidden && driving) || (!person && driving && !c.dead)) { c.dead = true; c.pdead = true; c.gone_t = 0.0f; return true; }
+    // IN A CAR THAT STANDS (2026-12-04, the owner: "a car parked with dozens of people inside"): come home and
+    // standing at the garage in sight (AtGarage), or in its bay waiting for a closed road to open (Board, the
+    // act done). The views show him in the seat, so he can be shot there - and this said no: he stayed in the
+    // seat, was drawn again the next frame, and every further shot left one more body in the car. He is gone
+    // now; the car is left as one whose driver was shot beside it (Inside: later, unseen, it is gone).
+    if (person && c.p_hidden && c.p_in_car && c.present) {
+        c.pdead = true; c.act = Act::None; c.gone_t = 0.0f;
+        if (c.phase != AtGarage) { c.phase = Inside; c.timer = 1e9f; }
+        return true;
+    }
     return false;
 }
 

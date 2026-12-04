@@ -2847,6 +2847,18 @@ struct World::Impl {
         const int me = int(&c - agents.data());
         if (c.stop >= 0 && stops[size_t(c.stop)].user == me) stops[size_t(c.stop)].user = -1;
         if (c.bay >= 0 && bays[size_t(c.bay)].user == me) bays[size_t(c.bay)].user = -1;
+        // (2026-12-04: whoever is still its rider goes with it. A car taken off the road with people in it - knocked
+        //  off the course and never back - left them "in car <its number>" for good: the next car given that number
+        //  drove with them in its seats beside its own.)
+        for (int& r : c.riders) {
+            if (r < 0) continue;
+            Agent& p = agents[size_t(r)];
+            if (p.car == me) {
+                p.car = -1; p.tasks.clear(); p.route.clear(); p.act = 0; p.at_node = -1;
+                if (p.hidden) { p.gone = std::max(gone, 1.0f); p.pos.y -= 20000.0f; } else { p.role = Local; }
+            }
+            r = -1;
+        }
         c.stop = c.bay = -1; c.out = 0; c.legs.clear(); c.legs_rev.clear(); c.path.clear();
         c.cs = Parked; c.pose = Pose::Park; c.speed = 0.0f; c.hidden = true; c.gone = gone;
         c.driverless = false; c.abandoned = 0.0f;

@@ -1593,3 +1593,36 @@ TEST_CASE("npc: a commuter's car struck by a crash is pushed aside and turned, i
         REQUIRE(std::abs(w.state()[size_t(id2)].speed) < 0.05f);
     }
 }
+
+// 2026-12-04, the owner: "a car parked with dozens of people inside". Somebody the views show IN a car can be
+// shot (the renderer draws a body in the seat, and makes a fallen body of it when it is hit): the world must let
+// him go then, whatever his car is doing - driving, standing at home's garage in sight, waiting in its bay for
+// a closed road to open. A refusal left him in the seat: drawn again the next frame, a body more with every shot.
+TEST_CASE("npc: whoever the views show in a car can be shot - in a car that stands too; nobody is left in the seat", "[npc][commute][seat]") {
+    npc::World w;
+    commute_world(w, 24);
+    glm::vec3 home; glm::vec2 d;
+    { const npc::Road r = ring_road(); r.at(500.0f, home, d); }
+    int standing = 0, driving = 0;
+    for (int i = 0; i < 10 * 1500; ++i) {
+        w.set_eyes({ home });                       // (somebody watches the way home: a car come home stands there)
+        w.update(npc::kStep);
+        if (i % 50) continue;
+        const std::vector<npc::View>& v = w.state();
+        for (size_t k = 0; k < v.size(); ++k) {
+            const npc::View p = v[k];
+            if (p.kind != npc::Kind::Person || !p.hidden || p.car == npc::kNoCar || size_t(p.car) >= v.size()) continue;
+            const bool stands = v[p.car].pose == npc::Pose::Park;
+            if (!stands && (driving >= 3 || k < size_t(npc::kMaxAgents))) continue;      // (a few of those who drive; every one who stands)
+            INFO("person " << k << " in car " << p.car << " (" << (stands ? "standing" : "driving") << ") at step " << i);
+            REQUIRE(w.kill(int(k)));
+            REQUIRE(w.state()[k].car == npc::kNoCar);       // not in the seat any more
+            REQUIRE_FALSE(w.kill(int(k)));
+            ++(stands ? standing : driving);
+            break;
+        }
+    }
+    INFO("shot in a standing car " << standing << ", in a driving car " << driving);
+    REQUIRE(standing >= 1);
+    REQUIRE(w.sane());
+}
