@@ -287,6 +287,7 @@ layout(push_constant) uniform PC {
 #endif
 
 #include "cube_surface_helpers.glsl"   // Texturing helpers: triplanar sampling, terrain / mesh parallax (tpom_*, pom_*), grass blade shadow, army paint, roughness table
+#include "road_mesh.glsl"     // asphalt on a mesh: the ground's road surface, in world space (material 16)
 #include "road_paving.glsl"   // the castle road's paving colour: the stone bridge's deck (cube_main_surfaces.glsl), as the ground's road
 #include "cube_noise_rays.glsl"   // Noise + random, ray-query helpers (any_hit*), sky sampling, voxel tower DDA
 #include "cube_wall_relief.glsl"   // Castle wall box relief (br_*): solidity margin, exit, open-air probe, silhouette clip
@@ -1166,6 +1167,16 @@ void main() {
             albedo = mf_pad_marks(albedo, vWorldPos);      // (soot round the launch mount, tyre marks: metal_finish.glsl)
         }
         // (brushed steel, a vessel's jacket and paint - texture index -21 .. -25: metal_finish.glsl)
+        // ASPHALT ON A MESH (road_mesh.glsl, 2026-12-04): an apron, a mouth, a car park, a forecourt, a deck - the
+        // ground's own road surface at this place in the world, so the paving is one across the line where a mesh
+        // meets the road the ground draws. Up-facing faces of the two asphalt sets (32, 38); material 16.
+        bool  road_mesh = false;
+        float road_gloss = 0.0;
+        if (is_mesh_draw && (albedo_idx_raw == 32 || albedo_idx_raw == 38) && g_people_mat <= 0 && vTexParams.w > -1.5 && vEmissive.a < 0.5 && SW_ON(524288)) {
+            vec3 ng = normalize(vNormal);
+            if (!gl_FrontFacing) ng = -ng;
+            if (ng.y > 0.7) { road_mesh = true; albedo = road_mesh_surface(vWorldPos, ng, N, road_gloss); }
+        }
         if (is_mesh_draw && mf_any(albedo_idx_raw) && g_people_mat <= 0) mf_surface(albedo_idx_raw, vWorldPos, vUv, N, albedo);
         float rain_pool = 0.0, rain_wet = 0.0;
         if (!is_terrain_pre && !is_mesh_draw && albedo_idx_raw == 5 && N.y > 0.85 && max(scene_wet(), scene.weather.z) > 0.02) {
@@ -1291,6 +1302,13 @@ void main() {
         return;
     }
 
+        // (ASPHALT ON A MESH: material 16, the gloss as a roughness in .b. The part's own roughness is NOT mixed in:
+        //  it made the mesh three times as glossy as the ground's road - the shade beside a join twice as bright)
+        if (road_mesh) {
+            float gl = road_gloss;
+            outGBuffer0.a = 16.0 / 255.0;
+            outGBuffer1 = vec4(octa_encode(N), road_gloss_to_rough(gl), gbuf_flags(false, 0.0));
+        }
 #include "cube_main_forward_lighting.glsl"   // main(): forward lighting path (RT sun shadow, AO, GI, final colour) - skipped when deferred lighting owns the frame
     bool cd_leaf2 = is_foliage_px && !g_veg_solid;
     int mat_id = is_terrain_pre ? 3 : (cd_leaf2 ? 2 : 1);

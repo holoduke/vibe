@@ -68,7 +68,7 @@ void main() {
         bool metal = g1.a > 0.5 && g1.a < 0.83;
         bool water = mat == 8 && g1.b > 0.6 && g1.b < 0.69;
         bool takes = dz_std(zb) < 0.9999999 && !water &&
-                     (mat == 1 || mat == 3 || mat == 6 || mat == 8 || mat == 4 || mat == 9 || mat == 12 || mat == 13);      // (12, 13: car paint)
+                     (mat == 1 || mat == 3 || mat == 6 || mat == 8 || mat == 4 || mat == 9 || mat == 12 || mat == 13 || mat == 16);      // (12, 13: car paint)
         if (takes) {
             vec2 uv = (vec2(pix) + 0.5) / pc.screen.xy;
             vec4 w4 = pc.inv_vp * vec4(uv * 2.0 - 1.0, zb, 1.0);

@@ -31,6 +31,8 @@ layout(location = 0) out vec4 outColor;
 layout(set = 0, binding = 23) uniform sampler2D u_cloud_shadow;   // sunlight through the cloud layer (clouds.comp)
 #define CLOUD_SHADOW_MAP u_cloud_shadow
 #include "scene_ubo.glsl"
+#include "road_sheen.glsl"      // what asphalt mirrors: the ground's road and a mesh's asphalt (material 16) alike
+float road_rough_to_gloss_d(float r) { return clamp((0.70 - r) / 0.45, 0.0, 1.0); }      // (road_mesh.glsl road_gloss_to_rough, back)
 #include "sun_horizon.glsl"
 layout(set = 0, binding = 24) uniform sampler2D u_skyview;       // the sky-view LUT (ground_haze.glsl: what the haze fades into)
 #include "ground_haze.glsl"
@@ -664,6 +666,9 @@ void dl_main() {
     if (material_id == 9)  { hair_T = people_tangent_decode(N, g1.b); roughness = kPeopleHairRough; }
     if (material_id == 10) { eye_ao = g1.b; roughness = kPeopleCorneaRough; }
     if (material_id == 15) roughness = bm_setup(N, g1.b);      // (brushed metal: metal_finish_light.glsl)
+    // ASPHALT ON A MESH (16; road_mesh.glsl, cube.frag): lit as the road the ground draws - Lambert, and what
+    // asphalt mirrors of the sun and the sky by road_sheen (the ground's own formula) in place of the plain highlight.
+    bool  road_mesh = material_id == 16;
     // CAR PAINT (2026-12-01; cube.frag writes it, jeep.cpp picks the finish): two layers. On top a clear coat
     // (F0 0.04, roughness cc_r - 0.06 clean, lower wet, higher dusty or scratched; its strength cc_k falls as it
     // roughens), which takes the single reflection ray below (sharp mirror of the sky, the buildings, the other
@@ -692,7 +697,7 @@ void dl_main() {
             float r0 = roughness;
             gfx_decals_apply(world_pos, ivec2(gl_FragCoord.xy), albedo, N, roughness, 0.4);
             cc_r = max(cc_r, cc_r + (roughness - r0) * 1.5);
-        } else if (material_id == 1 || material_id == 3) {
+        } else if (material_id == 1 || material_id == 3 || material_id == 16) {
             gfx_decals_apply(world_pos, ivec2(gl_FragCoord.xy), albedo, N, roughness, 0.2 + 0.55 * smoothstep(0.15, 0.7, dot(albedo, vec3(0.333))));      // (a mesh: the brighter faces of its stones stand out)
         }
     }
@@ -771,7 +776,7 @@ void dl_main() {
     // alpha=1/255 for some interpolated cases), and the lighting block
     // multiplies by zero albedo and emits true black. Treat near-zero
     // albedo as "no real gbuffer write here" and pass scene_color.
-    if ((material_id >= 5 && material_id != 9 && material_id != 10 && material_id != 11 && material_id != 12 && material_id != 13 && material_id != 14 && material_id != 15) || material_id == 0 ||          // (9 hair, 10 an eye, 11 cloth: lit here - people.glsl; 12, 13 car paint; 14 a road sign's face)
+    if ((material_id >= 5 && material_id != 9 && material_id != 10 && material_id != 11 && material_id != 12 && material_id != 13 && material_id != 14 && material_id != 15 && material_id != 16) || material_id == 0 ||          // (9 hair, 10 an eye, 11 cloth: lit here - people.glsl; 12, 13 car paint; 14 a road sign's face)
         dot(g0.rgb, vec3(1.0)) < 1e-4) {
         // alpha 0 = geometry: carries exact sky COVERAGE through DLSS
         // (sky pixels keep 1, FX multiply it down to transmittance).
@@ -2220,6 +2225,36 @@ void dl_main() {
             sun_term = sun_term * (1.0 - Fc) + sc * sun_rad;
             if (material_id == 13) sun_term += cc_flake * 9.0 * mix(albedo, vec3(dot(albedo, vec3(0.333))), 0.4) / max(dot(albedo, vec3(0.333)), 0.08) * sun_rad;
         }
+    }
+    // ASPHALT ON A MESH (16): LIT AS THE GROUND LIGHTS ITS ROAD (2026-12-04). The ground has a light of its own
+    // (terrain_rm_main_ground.glsl part 3, terrain_rm_main_gi.glsl - KEEP IN STEP): the sun by a wrapped cosine
+    // with the "terrain contrast" power, taken from the surface without its grain as the sun gets low; the sky
+    // as a fill of 0.75 (down to 0.30 of it in an object's shadow) plus a quarter of it by Fresnel; and the
+    // road's sheen (road_sheen.glsl). A mesh lit by this pass's own rules beside it was a shade darker in the
+    // sun and a third brighter in the shade: a line at every join. The surface without its grain: the depth
+    // picture's own slope (the G-buffer's normal carries the grain).
+    if (road_mesh) {
+        float rgl = road_rough_to_gloss_d(roughness);
+        vec3  nm = cross(dFdy(world_pos), dFdx(world_pos));
+        nm = dot(nm, nm) > 1e-18 ? normalize(nm) : vec3(0.0, 1.0, 0.0);
+        if (nm.y < 0.0) nm = -nm;
+        if (nm.y < 0.6) nm = vec3(0.0, 1.0, 0.0);              // (a pixel on the mesh's edge: its neighbour is something else)
+        float wf = smoothstep(0.08, 0.45, L.y) * (1.0 - smoothstep(40.0, 160.0, cam_dist));
+        vec3  ns = normalize(mix(nm, N, wf));
+        float rdif = clamp((dot(ns, L) + 0.12) / 1.12, 0.0, 1.0) * smoothstep(-0.03, 0.05, dot(nm, L));
+        rdif = pow(rdif, max(0.25, scene.terrain_extra.x));
+        vec3  rsun = scene.sun_color.rgb * (scene.sun_color.a * (1.0 - shadow) * sun_gate) * sun_tint;
+        float rao = pow(ao, max(scene.ambient.w, 0.5));
+        float rfre = clamp(1.0 - dot(Vv, N), 0.0, 1.0);
+        sun_term = diff_albedo * rdif * rsun + road_sheen(N, Vv, L, rgl, rsun, vec3(0.0));
+        ambient_term = diff_albedo * scene.sky_color.rgb * (rao * (0.75 * (0.5 + 0.5 * N.y) * mix(1.0, 0.30, shadow) + 0.25 * rfre * rfre));
+        spec_ambient = road_sheen(N, Vv, L, rgl, vec3(0.0), scene.sky_color.rgb * rao);
+        // (MEASURED at the tower's gate, 2026-12-04, in bands across the apron: with the fill above AND this
+        //  pass's bounce rays - those that leave for the sky bring the sky's light - the mesh stood a tenth
+        //  brighter in the sun and twice as bright in the shade as the ground's road beside it; with the bounce
+        //  rays and the sheen alone both agree to a few per cent. WHY the same fill weighs twice as much here as
+        //  in the ground's shader was not found. The fill stays where no bounce rays are traced.)
+        if (N_gi > 0 && scene.rt_flags.x != 0 && gi_strength > 0.0) ambient_term = vec3(0.0);
     }
     // Leaves and needles: scattering instead of plain Lambert.
     //  * wrap diffuse + a warm band at the light/shadow transition
