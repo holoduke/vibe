@@ -274,8 +274,8 @@ void VulkanEngine::pfx_create_passes() {
         aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
         vk_check(vmaCreateBuffer(allocator_, &bci, &aci, &P.trk_buf, &P.trk_alloc, nullptr), "track stamps");
         const VkExtent2D te{ PostFxState::kTrkN, PostFxState::kTrkN };
-        pfx_make_image(device_, allocator_, P.trk_c, te, 1, VK_FORMAT_R16G16_SFLOAT, "tracks");
-        pfx_make_image(device_, allocator_, P.trk_tmp, te, 1, VK_FORMAT_R16_SFLOAT, "tracks depth");
+        pfx_make_image(device_, allocator_, P.trk_c, te, 1, VK_FORMAT_R16G16B16A16_SFLOAT, "tracks");      // (snow depth, its rim, the soil's wear, its rut's rim: track_rim.comp)
+        pfx_make_image(device_, allocator_, P.trk_tmp, te, 1, VK_FORMAT_R16G16_SFLOAT, "tracks depth");      // (snow depth, the soil's wear)
         vkinit::one_time_submit(device_, graphics_queue_, graphics_queue_family_, [&](VkCommandBuffer cb) {
             vkinit::transition_image(cb, P.trk_c.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
             vkinit::transition_image(cb, P.trk_tmp.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
@@ -917,6 +917,8 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
     if (snow <= 0.05f) tau = 6.0f;                              // (exp(-30/6): under 1 % left after half a minute)
     else if (fall > 0.02f) tau = 80.0f / fall;
     const float decay = std::exp(-tdt / tau);
+    // (the SOIL's tyre tracks - track_stamp.comp's wear - fade over ten minutes, whatever the weather: terrain_rm_pebbles.glsl track_soil)
+    const float soil_decay = std::exp(-tdt / 600.0f);
     struct { glm::vec4 head, org, flags; glm::vec4 s[2 * PostFxState::kTrkMaxStamps]; } blk{};
     std::vector<glm::vec4> st = stamps;
     // VIBE_TEST_TRACKS=1: a made-up car drives a circle of 4.5 m, 9 m ahead of where the camera
@@ -932,11 +934,11 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
         const glm::vec2 back = fw * (4.5f * 0.9f / 60.0f);
         for (int k = 0; k < 4; ++k) {
             st.push_back(glm::vec4(pos + fw * ((k < 2) ? 1.3f : -1.3f) + rt * ((k & 1) ? 0.78f : -0.78f), back));
-            st.push_back(glm::vec4(0.15f, 0.10f, 0.0f, 0.0f));
+            st.push_back(glm::vec4(0.15f, 0.10f, 1.0f, 0.0f));      // (and a car's wear in soil: engine/soil_tracks.h kCarPress)
         }
         const float b = -t * 0.5f;
         st.push_back(glm::vec4(c + glm::vec2(4.0f, 2.0f) + 2.5f * glm::vec2(std::cos(b), std::sin(b)), glm::vec2(0.0f)));
-        st.push_back(glm::vec4(0.20f, 0.05f, 0.0f, 0.0f));
+        st.push_back(glm::vec4(0.20f, 0.05f, 0.25f, 0.0f));
     }
     const int n = int(std::min<size_t>(st.size() / 2, size_t(PostFxState::kTrkMaxStamps)));
     blk.head = glm::vec4(float(n), decay, tex, float(PostFxState::kTrkN));
@@ -954,7 +956,7 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
         vkCmdPipelineBarrier2(cmd, &wd);
     }
     static const char* tt = std::getenv("VIBE_TEST_TRACKS");
-    blk.flags = glm::vec4(tt && std::atoi(tt) == 2 ? 2.0f : 1.0f, 0.0f, 0.0f, 0.0f);
+    blk.flags = glm::vec4(tt && std::atoi(tt) == 2 ? 2.0f : 1.0f, soil_decay, 0.0f, 0.0f);
     vkCmdUpdateBuffer(cmd, P.trk_buf, 0, 48 + size_t(n) * 32, &blk);
     {
         VkMemoryBarrier2 ub{ VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr,

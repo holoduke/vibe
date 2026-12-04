@@ -9,12 +9,15 @@
 // deck and both parapets) and for a vehicle (highway::deck in its ground patch, jeep.cpp).
 #include "engine/vk_engine/internal.h"
 #include "engine/highway.h"
+#include "engine/bridge_deck.h"
 #include "engine/vk_engine/road_tone.h"
 #include "engine/terrain.h"
 #include "game/level.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <functional>
 
 namespace vibe {
 
@@ -23,8 +26,20 @@ namespace vibe {
 // (world.cpp, veg_zones.cpp): one physics body each, they overran Jolt's 2048 bodies - the terrain's
 // heightfield, made after them, failed, and nothing could be shot or stood on (2026-11-30).
 size_t g_hw_bridge_col_begin = 0, g_hw_bridge_col_end = 0;
+// THE DECKS AS TRIANGLES (2026-12-05; the owner: "the exit highway ramps at intersection are impossible to drive on.
+// like invisible walls", "at the bridge near fuel station there is a weird bump. breaking all cars"). The colliders
+// were boxes AXIS-ALIGNED round each metre of deck: on a deck that runs across the axes a box was up to five metres
+// longer than its metre, and on a deck that climbs its flat top stood over the road behind it - on the lane's bridge
+// (6 %, 34 degrees off the axes) steps of 20 cm under every wheel, on a flyover's low end boxes reaching over the
+// next ramp at bumper height; a car (the cage car's wheels ray the static world) rode a saw and met walls nobody
+// could see. Now the deck is what is drawn: its top (crown, kerbs, walkways) as triangles 2 m apart from the drawn
+// deck's own stations - its overrun onto the land too -, its sides and underside, and each parapet a thin closed
+// box. They go to the static world with the stone bridge's deck (world.cpp static_set_triangles). Sheets (a ramp's
+// slab on the ground) keep none: the car's patch has them (jeep.cpp deck_of).
+std::vector<glm::vec3> g_hw_deck_tris;
 
 void VulkanEngine::place_bridges() {
+    g_hw_deck_tris.clear();
     g_hw_bridge_col_begin = g_hw_bridge_col_end = world_.aabbs.size();
     struct ColEnd { decltype(world_.aabbs)* v; ~ColEnd() { g_hw_bridge_col_end = v->size(); } };
     const int nb = highway::span_count();
@@ -188,8 +203,10 @@ void VulkanEngine::place_bridges() {
             obox(lamp, foot + up * 7.92f - P.r * (sd * 1.9f), P.r * 0.35f, up * 0.035f, P.t * 0.12f, 1.0f);
             lamp_lights_.push_back(foot + up * 7.6f - P.r * (sd * 1.9f));
         }
-        // -- solid for a walker: the deck and the parapets, a metre at a time --
-        for (float s = s0; !slab && s <= s1; s += 1.0f) {
+        // -- solid for a walker, a car, a bolt: the deck as drawn, in triangles (g_hw_deck_tris above) --
+        // VIBE_OLD_DECK_BOXES=1: the boxes as before (a box round each metre of deck, a cube for each metre of parapet)
+        static const bool old_boxes = std::getenv("VIBE_OLD_DECK_BOXES") != nullptr;
+        for (float s = s0; old_boxes && !slab && s <= s1; s += 1.0f) {
             glm::vec3 p; glm::vec2 d;
             if (!point_along(s, p, d)) continue;
             const glm::vec3 r(-d.y, 0.0f, d.x), t(d.x, 0.0f, d.y);
@@ -200,6 +217,14 @@ void VulkanEngine::place_bridges() {
                 const glm::vec3 q = p + r * (sd * (kHalf - 0.16f));
                 world_.aabbs.push_back({ glm::vec3(q.x - 0.5f, p.y, q.z - 0.5f), glm::vec3(q.x + 0.5f, p.y + 1.15f, q.z + 0.5f) });
             }
+        }
+        if (!slab && !old_boxes) {
+            bridge_deck::Section S;
+            S.pave = kPave; S.half = kHalf; S.cf = cf;
+            std::vector<bridge_deck::Station> ds;
+            ds.reserve(st.size());
+            for (const St& P : st) ds.push_back({ P.p, P.r });
+            bridge_deck::collider_tris(ds, S, g_hw_deck_tris);
         }
         log::infof("[bridge] %d: %.0f m long, from (%.0f, %.1f, %.0f) to (%.0f, %.1f, %.0f), %d piers", b, double(len),
                    double(st.front().p.x), double(st.front().p.y), double(st.front().p.z), double(st.back().p.x), double(st.back().p.y), double(st.back().p.z), n_piers);
@@ -213,5 +238,79 @@ void VulkanEngine::place_bridges() {
 }
 
 // (The wall along the castle lane's drops is streamed now: lane_edge.cpp, highway_furniture.cpp.)
+
+// THE ROAD PROBE (VIBE_LOG_ROAD_PROBE=1, once, from hw_objects_poll; 2026-12-05). Walks every road line a metre at a
+// time and, across its asphalt, compares
+//   * the ground AS DRAWN (`drawn`: the home tile's heights or the formula with the shelves, plus the close relief)
+//     with the road's surface (the line's height less the crown's fall; on a bridge or a ramp its deck) - where the
+//     land stands through the road ("[probe] ... land over the road"), and
+//   * what a car's wheel stands on (`car`: car_ground, and the deck of the line it is on) from one half metre to
+//     the next along both wheel tracks - a step, a dip or a ledge ("[probe] ... step").
+// Each finding is a stretch of road (merged within 8 m) with its worst value and where that is.
+void road_probe_log(const std::function<float(float, float)>& drawn, const std::function<float(float, float)>& car) {
+    if (!highway::ready()) return;
+    int loop = -1, access = -1;
+    highway::track_lines(loop, access);
+    const int n_lines = std::max({ highway::line_count(), loop + 1, access + 1 });
+    int total_land = 0, total_step = 0;
+    for (int li = 0; li < n_lines; ++li) {
+        const std::vector<glm::vec3>& P = highway::line_points(li);
+        if (P.size() < 2) continue;
+        const float k = highway::line_width(li);
+        const bool ramp = highway::line_is_ramp(li);
+        struct Run { float s0 = -1e9f, s1 = -1e9f, worst = 0.0f; glm::vec3 at{0.0f}; };
+        std::vector<Run> land, step;
+        auto note = [](std::vector<Run>& v, float s, float val, glm::vec3 at) {
+            if (v.empty() || s - v.back().s1 > 8.0f) v.push_back({ s, s, val, at });
+            Run& r = v.back(); r.s1 = s;
+            if (val > r.worst) { r.worst = val; r.at = at; }
+        };
+        float s = 0.0f, prev_c[2] = { 1e30f, 1e30f };
+        for (size_t i = 0; i + 1 < P.size(); ++i) {
+            const glm::vec3 a = P[i], b = P[i + 1];
+            const glm::vec2 ab(b.x - a.x, b.z - a.z);
+            const float len = glm::length(ab);
+            if (len < 1e-3f) continue;
+            const glm::vec2 t = ab / len, r(-t.y, t.x);
+            for (float u = 0.0f; u < len; u += 0.5f, s += 0.5f) {
+                const float f = u / len;
+                const glm::vec2 c = glm::vec2(a.x, a.z) + ab * f;
+                const float hc = glm::mix(a.y, b.y, f);
+                // (the land through the road: every 0.5 m across the asphalt, at whole metres along)
+                if (std::fmod(u, 1.0f) < 0.25f)
+                    for (float o = -highway::kPaved * k + 0.3f; o <= highway::kPaved * k - 0.3f; o += 0.5f) {
+                        const glm::vec2 q = c + r * o;
+                        float surf = hc - highway::cross_fall(std::abs(o) / k), dh = 0.0f;
+                        if (highway::deck(q.x, q.y, dh)) surf = dh;
+                        else if (ramp && highway::deck_of(li, q.x, q.y, dh)) surf = dh;
+                        const float g = drawn(q.x, q.y);
+                        if (g - surf > 0.06f) note(land, s, g - surf, glm::vec3(q.x, g, q.y));
+                    }
+                // (a wheel's ground along both tracks, 0.8 m either side of the line)
+                for (int w = 0; w < 2; ++w) {
+                    const glm::vec2 q = c + r * (w ? 0.8f : -0.8f);
+                    float g = car(q.x, q.y), dh = 0.0f;
+                    if (highway::deck_of(li, q.x, q.y, dh) && std::abs(dh - hc) < 1.0f) g = std::max(g, dh);
+                    if (std::abs(g - hc) > 3.0f) { prev_c[w] = 1e30f; continue; }      // (not on this road: another level, a gap in the data)
+                    if (prev_c[w] < 1e29f && std::abs(g - prev_c[w]) > 0.10f) note(step, s, std::abs(g - prev_c[w]), glm::vec3(q.x, g, q.y));
+                    prev_c[w] = g;
+                }
+            }
+        }
+        total_land += int(land.size()); total_step += int(step.size());
+        log::infof("[probe] line %d (width %.3f%s, %zu points): %zu stretches with land over the road, %zu with a step under a wheel",
+                   li, double(k), ramp ? ", a ramp" : "", P.size(), land.size(), step.size());
+        for (const Run& q : land)
+            log::infof("[probe]   line %d %6.0f .. %6.0f m: land over the road by %.2f m at (%.1f, %.2f, %.1f)", li, double(q.s0), double(q.s1), double(q.worst), double(q.at.x), double(q.at.y), double(q.at.z));
+        for (const Run& q : step)
+            log::infof("[probe]   line %d %6.0f .. %6.0f m: step under a wheel %.2f m at (%.1f, %.2f, %.1f)", li, double(q.s0), double(q.s1), double(q.worst), double(q.at.x), double(q.at.y), double(q.at.z));
+    }
+    for (int b = 0; b < highway::span_count(); ++b) {
+        int line = 0; float s0 = 0.0f, s1 = 0.0f;
+        highway::span(b, line, s0, s1);
+        log::infof("[probe] span %d: line %d, kind %d, %.0f .. %.0f m", b, line, highway::span_kind(b), double(s0), double(s1));
+    }
+    log::infof("[probe] done: %d stretches with land over a road, %d with a step under a wheel", total_land, total_step);
+}
 
 }  // namespace vibe

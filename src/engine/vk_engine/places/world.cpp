@@ -33,6 +33,7 @@
 namespace vibe {
 void process_memory_mb(double& working, double& committed);   // (mem_log.cpp)
 extern size_t g_hw_bridge_col_begin, g_hw_bridge_col_end;      // (bridges.cpp)
+extern std::vector<glm::vec3> g_hw_deck_tris;      // (bridges.cpp: the road bridges' decks and parapets as triangles)
 
 void VulkanEngine::init_world() {
     // VIBE_LOG_INIT=1: how long each top-level block of this function took ("[world-step] line ...", over 30 ms).
@@ -1025,10 +1026,13 @@ void VulkanEngine::init_world() {
                 push(p00, p10, p11);
                 push(p00, p11, p01);
             }
-            physics_->static_set_triangles(PhysicsWorld::kStaticWorld, deck.data(), deck.size());
         }
-        log::infof("[phys] static world by cell: %zu boxes of the level and its buildings, %zu of vegetation, %zu triangles of the stone bridge's deck",
-                   wb.size(), vb.size(), deck.size() / 3);
+        // (and the road bridges' and flyovers' decks and parapets as drawn: bridges.cpp g_hw_deck_tris)
+        const size_t stone_tris = deck.size() / 3;
+        deck.insert(deck.end(), g_hw_deck_tris.begin(), g_hw_deck_tris.end());
+        if (!deck.empty()) physics_->static_set_triangles(PhysicsWorld::kStaticWorld, deck.data(), deck.size());
+        log::infof("[phys] static world by cell: %zu boxes of the level and its buildings, %zu of vegetation, %zu triangles of the stone bridge's deck, %zu of the road bridges'",
+                   wb.size(), vb.size(), stone_tris, deck.size() / 3 - stone_tris);
     } else {
     // Batch-add the level brushes — Jolt's AddBodiesPrepare/Finalize takes
     // the broadphase mutex once for the whole pile instead of per body.

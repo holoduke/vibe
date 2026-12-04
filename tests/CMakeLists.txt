@@ -35,6 +35,7 @@ add_executable(vibe_tests
     test_rock_rule.cpp
     test_shark.cpp
     test_road_surface.cpp
+    test_road_decks.cpp
     test_sound_space.cpp
     test_sound_occlusion.cpp
     test_jet_roar.cpp

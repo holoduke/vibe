@@ -40,6 +40,7 @@
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"
 #include "npc/npc.h"
+#include "engine/soil_tracks.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -293,10 +294,11 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
     {
         std::vector<glm::vec4> trk;
         const size_t cap = 2 * size_t(PostFxState::kTrkMaxStamps);
-        auto stamp = [&](glm::vec2 p, glm::vec2 back, float r, float depth) {
+        // (`press`: the wear it adds to the SOIL a pass - tyre tracks in earth, grass and mud: engine/soil_tracks.h)
+        auto stamp = [&](glm::vec2 p, glm::vec2 back, float r, float depth, float press = 0.0f) {
             if (trk.size() + 2 > cap) return;
             trk.push_back(glm::vec4(p, back));
-            trk.push_back(glm::vec4(r, depth, 0.0f, 0.0f));
+            trk.push_back(glm::vec4(r, depth, press, 0.0f));
         };
         // The fallen first (few, and they lie still: a hollow the shape of the body).
         for (size_t k = 0; physics_ && k < corpses_.size(); ++k) {
@@ -321,12 +323,12 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
                 if (sp < 0.3f) continue;
                 const glm::vec2 fw = vel / sp, rt(-fw.y, fw.x);
                 for (int k = 0; k < 4; ++k)
-                    stamp(pos + fw * ((k < 2) ? 1.3f : -1.3f) + rt * ((k & 1) ? 0.78f : -0.78f), back, 0.15f, 0.10f);   // (a tyre's width, 10 cm deep)
+                    stamp(pos + fw * ((k < 2) ? 1.3f : -1.3f) + rt * ((k & 1) ? 0.78f : -0.78f), back, 0.15f, 0.10f, soil_tracks::kCarPress);   // (a tyre's width, 10 cm deep)
             } else {
                 // Two feet 9 cm either side of the line walked, each a 7 cm wide print 6 cm deep (standing still: two hollows)
                 const glm::vec2 fw = sp > 0.2f ? vel / sp : glm::vec2(0.0f, -1.0f), rt(-fw.y, fw.x);
-                stamp(pos + rt * 0.09f, back, 0.075f, 0.06f);
-                stamp(pos - rt * 0.09f, back, 0.075f, 0.06f);
+                stamp(pos + rt * 0.09f, back, 0.075f, 0.06f, soil_tracks::kFootPress);
+                stamp(pos - rt * 0.09f, back, 0.075f, 0.06f, soil_tracks::kFootPress);
             }
         }
         post_fx_tracks(cmd, trk, eye);

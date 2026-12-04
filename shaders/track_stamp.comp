@@ -8,15 +8,20 @@
 // While snow falls (slowly) or with no snow lying (quickly) the tracks fill again (head.y:
 // the decay for this frame's time, post_fx.cpp).
 //   1024 x 1024 texels of 6.25 cm (a 64 m square).
+// [roads 2026-12-05] THE SOIL'S WEAR (.y; the owner: "also show tracks of cars", "also new tracks with displacement"):
+// beside the snow's depth, how often wheels have rolled over a texel - every pass adds about par.z (1 a car's tyre,
+// 0.25 a foot: a frame adds par.z x how much of the tyre's length this frame's move is, so a pass adds the same at
+// any speed and a standing wheel adds nothing), at most 6; it fades by st.flags.y (the decay for this frame's time, tau 10 minutes - post_fx.cpp). The ground makes ruts and darker, pressed earth
+// of it where the ground is soft (terrain_rm_pebbles.glsl track_soil) - on asphalt and paving it is not drawn.
 
 layout(local_size_x = 8, local_size_y = 8) in;
-layout(set = 0, binding = 0) uniform sampler2D u_prev;        // (depth, rim) of the frame before
-layout(set = 0, binding = 1, r16f) uniform writeonly image2D o_depth;
-struct Stamp { vec4 seg; vec4 par; };   // seg: xz, the way back this frame (xz); par: x radius (m), y depth (m)
+layout(set = 0, binding = 0) uniform sampler2D u_prev;        // (depth, rim, wear, its rim) of the frame before
+layout(set = 0, binding = 1, rg16f) uniform writeonly image2D o_depth;   // (x: the snow's depth, y: the soil's wear)
+struct Stamp { vec4 seg; vec4 par; };   // seg: xz, the way back this frame (xz); par: x radius (m), y depth (m), z the soil's wear a pass
 layout(std430, set = 0, binding = 2) readonly buffer Stamps {
     vec4 head;          // x: stamps, y: decay this frame, z: metres a texel, w: texels a side
     vec4 org;           // xy: this frame's window corner (world x, z), zw: the frame before's
-    vec4 flags;         // x: 2 = show the tracks in colour (VIBE_TEST_TRACKS=2)
+    vec4 flags;         // x: 2 = show the tracks in colour (VIBE_TEST_TRACKS=2), y: the soil's decay this frame
     Stamp s[];
 } st;
 #include "post_fx.glsl"
@@ -30,9 +35,12 @@ void main() {
     float tex = st.head.z;
     vec2 w = st.org.xy + (vec2(t) + 0.5) * tex;
     ivec2 pt = t + ivec2(round((st.org.xy - st.org.zw) / tex));
-    float D = 0.0;
-    if (all(greaterThanEqual(pt, ivec2(0))) && all(lessThan(pt, ivec2(N))))
-        D = texelFetch(u_prev, pt, 0).x * st.head.y;
+    float D = 0.0, W = 0.0;
+    if (all(greaterThanEqual(pt, ivec2(0))) && all(lessThan(pt, ivec2(N)))) {
+        vec4 pv = texelFetch(u_prev, pt, 0);
+        D = pv.x * st.head.y;
+        W = pv.z * st.flags.y;
+    }
     int n = int(st.head.x + 0.5);
     for (int i = 0; i < n; ++i) {
         vec2 a = st.s[i].seg.xy, b = a - st.s[i].seg.zw;
@@ -40,7 +48,12 @@ void main() {
         float h = clamp(dot(w - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
         float d = length(w - (a + ab * h));
         float r = st.s[i].par.x;
-        if (d < r) D = max(D, st.s[i].par.y * smoothstep(r, r * 0.45, d));
+        if (d < r) {
+            float c = smoothstep(r, r * 0.45, d);
+            D = max(D, st.s[i].par.y * c);
+            float L = length(ab);
+            W += st.s[i].par.z * c * L / (L + 2.0 * r);
+        }
     }
-    imageStore(o_depth, t, vec4(D));
+    imageStore(o_depth, t, vec4(D, min(W, 6.0), 0.0, 0.0));
 }

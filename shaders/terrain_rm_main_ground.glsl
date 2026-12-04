@@ -470,6 +470,7 @@
     //   hw_rut    its two wheel ruts, hw_hole the hollows in them (dark, low - the rain's puddles lie there:
     //             the weather reads the height), hw_crg the grass on the crown between the ruts
     float hw_vout = 8.0, hw_wear = 0.0, hw_stone = 0.0, hw_tuft = 0.0, hw_dbody = 0.0, hw_rut = 0.0, hw_hole = 0.0, hw_crg = 0.0, hw_spill = 0.0;
+    float hw_wash = 0.0;                // [roads 2026-12-05] a dirt road's washboard ripple in the ruts (-1..1)
     float hw_fringe = 0.0;              // just beyond the verge: the grass's blades are cut by a 1 m mask and begin thin - the ground under them is trodden and dull, not lawn
     // [hill track 2026-12-04] A CUT TRACK (highway.h kCutK 0.33): hw_cut its bed is dirt (as hw_dirt) with a grassy middle strip;
     // hw_bank the fresh CUT BANK's raw earth (where the ground stands over the bed's edge beyond the ditch), hw_fill the
@@ -553,6 +554,19 @@
                     hw_crg = (1.0 - smoothstep(0.12, 0.50, abs(x))) * smoothstep(0.50, 0.72, tile_noise2(pos.xz, 0.09, vec2(33.0))) * smoothstep(0.44, 0.60, cg);
                     // [hill track] a cut track is little driven: its middle strip is grass most of the way, broken where a hollow is
                     if (hw_cut > 0.5) hw_crg = max(hw_crg, (1.0 - smoothstep(0.22, 0.58, abs(x))) * smoothstep(0.30, 0.55, cg) * (1.0 - hw_hole));
+                    // [roads 2026-12-05] loose stones the wheels threw out of the ruts: on the crown and toward the body's
+                    // loose edge, 3 - 6 cm, standing out of the earth (the height below); none in a rut or a hollow
+                    if (t < 16.0) {
+                        float off_rut = smoothstep(0.35, 0.75, abs(abs(x) - 0.95));
+                        float toward_edge = smoothstep(dedge - 1.8, dedge - 0.3, ad);
+                        float st = smoothstep(0.80, 0.86, tile_noise2(pos.xz, 14.0, vec2(61.0))) * smoothstep(0.30, 0.55, tile_noise2(pos.xz, 0.7, vec2(23.0)) + 0.25 * toward_edge);
+                        hw_stone = max(hw_stone, st * off_rut * (1.0 - hw_hole) * (1.0 - hw_crg) * (1.0 - smoothstep(9.0, 16.0, t)));
+                    }
+                    // washboard: ripples across the ruts some 0.6 m apart, a few mm, in stretches (not at a mouth: the
+                    // mouth's apron counts the metres along its own line)
+                    if (g_hw_apron < 0.0 && t < 25.0)
+                        hw_wash = sin(hw_s * 10.47 + 2.0 * tile_noise2(pos.xz, 0.3, vec2(17.0))) * smoothstep(0.52, 0.70, tile_noise2(pos.xz, 0.035, vec2(29.0)))
+                                * smoothstep(0.2, 0.7, hw_rut) * (1.0 - smoothstep(15.0, 25.0, t));
                 }
             }
             // The shoulder: a strip the wheels have pressed beside the asphalt, in stretches; single stones; and
@@ -563,6 +577,8 @@
                 if (t < 16.0) hw_stone = smoothstep(0.84, 0.88, tile_noise2(pos.xz, 16.0, vec2(55.0))) * smoothstep(0.40, 0.62, tile_noise2(pos.xz, 0.8, vec2(15.0))) * (1.0 - smoothstep(9.0, 16.0, t)) * (1.0 - 0.7 * hw_wear);
                 float tn = mix(tile_noise2(pos.xz, 1.6, vec2(19.0)) * 0.7 + tile_noise2(pos.xz, 5.0, vec2(3.0)) * 0.3, 0.5, smoothstep(30.0, 90.0, t));
                 hw_tuft = smoothstep(0.50, 0.62, tn + 0.30 * (smoothstep(hw_vout - 2.6, hw_vout - 0.2, ad) - 0.5)) * smoothstep(edge + 0.15, edge + 0.9, ad);
+                // [roads 2026-12-05] a dirt road has no laid gravel shoulder: past its loose edge the land's grass comes back soft
+                if (hw_dirt > 0.001) hw_tuft = max(hw_tuft, hw_dirt * smoothstep(0.30, 0.50, tn + 0.35 * smoothstep(edge + 0.2, edge + 1.6, ad)) * smoothstep(edge - 0.2, edge + 0.8, ad));
             }
             hw_hgt = mix(ng.a, na.a, hw_pave);
             // (the ground plan is the texture's plane: x east, y north)
@@ -674,7 +690,7 @@
         // a dirt road: loose stony shoulders and crown 5 - 8 cm, the ruts pressed 4 cm into them, hollows to the bottom
         if (hw_pave + hw_verge + hw_dbody > 0.001) {
             float hv = max(mix(0.03 * hw_hgt, 0.006 + 0.010 * hw_hgt, hw_wear), 0.055 * hw_stone);
-            if (hw_dbody > 0.001) hv = mix(hv, mix(0.050 + 0.035 * hw_hgt, 0.014 + 0.012 * hw_hgt, hw_rut) * (1.0 - 0.95 * hw_hole) + 0.02 * hw_crg, hw_dbody);
+            if (hw_dbody > 0.001) hv = mix(hv, max(mix(0.050 + 0.035 * hw_hgt, 0.014 + 0.012 * hw_hgt, hw_rut) * (1.0 - 0.95 * hw_hole) + 0.02 * hw_crg + 0.005 * hw_wash, 0.065 * hw_stone), hw_dbody);
             float hk = max(max(hw_pave, hw_verge * (1.0 - hw_tuft)), hw_dbody);
             h = mix(h, mix(hv, 0.034 + 0.004 * hw_hgt, hw_pave), hk);
         }   // roadside gravel 3 cm; the asphalt a sheet whose top is 3.4 cm up, with its grain - so its edge is a step over the gravel (its cracks, ruts and patches: rm_hw_asphalt's `lvl`, terrain_rm_main_light.glsl)

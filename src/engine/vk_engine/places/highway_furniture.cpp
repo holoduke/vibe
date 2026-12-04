@@ -799,6 +799,7 @@ int road_chunk_of(uint32_t id) {
 }  // namespace roadside
 
 namespace { uint32_t g_serial = 0; }       // the chart the stretches are laid out in (globe::chart_serial)
+void road_probe_log(const std::function<float(float, float)>& drawn, const std::function<float(float, float)>& car);      // (bridges.cpp: VIBE_LOG_ROAD_PROBE)
 
 // The meshes of roadside chunk `id` (a stretch, a lane's wall, a cell of signs, a cell of the track's pieces).
 static void hw_build_chunk(int id, std::vector<game::LevelMesh>& lms, const globe::Ring& rg, const lane_edge::Ground& lane_ground) {
@@ -843,6 +844,12 @@ void VulkanEngine::hw_objects_poll() {
     const lane_edge::Ground lane_ground = [this](float x, float z) {
         return (!terrain_data_.heights.empty() && std::abs(x) < 1020.0f && std::abs(z) < 1020.0f) ? sample_terrain_height(x, z) : world_ground_height(x, z, rt_.water_level, 9);
     };
+    // VIBE_LOG_ROAD_PROBE=1: once, every road walked - the land as drawn against the road's surface, and steps under a car's wheels (bridges.cpp road_probe_log)
+    if (static bool probed = false; !probed && std::getenv("VIBE_LOG_ROAD_PROBE") && globe::current().home) {
+        probed = true;
+        road_probe_log([&](float x, float z) { const float h = lane_ground(x, z); return h + raymarch_ground_relief(x, z, h, rt_.water_level); },
+                       [this](float x, float z) { return car_ground(x, z); });
+    }
     if (!lane_edge::made()) {
         // (no wall across the castle car park's entrance: terrain.h kCastlePark)
         lane_edge::make(lane_ground, [](float x, float z) { return x > kCastlePark[0] - 4.0f && x < kCastlePark[2] + 4.0f && z > kCastlePark[1] - 4.0f && z < kCastlePark[3] + 4.0f; });

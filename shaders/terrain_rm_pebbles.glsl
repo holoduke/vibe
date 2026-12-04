@@ -245,6 +245,23 @@ vec2 track_dr(vec2 p) {
     return textureLod(u_tracks, uv, 0.0).xy;
 #endif
 }
+// [roads 2026-12-05] TYRE TRACKS IN THE SOIL (engine/soil_tracks.h; the wear in .z, its rut's rim in .w - track_rim.comp):
+// (the rut's depth in firm soil, the rim beside it) m. The ground presses it in where it is soft (terrain_rm_main_light.glsl,
+// after the material: baked or worked out alike).
+#include "track_soil.glsl"
+vec2 track_soil(vec2 p) {
+#ifdef VIBE_BAKE
+    return vec2(0.0);
+#else
+    if (pfx_trk.d.trk_on < 0.5) return vec2(0.0);
+    vec2 uv = (p - vec2(pfx_trk.d.trk_x, pfx_trk.d.trk_z)) * (1.0 / 64.0);
+    if (any(lessThan(uv, vec2(0.004))) || any(greaterThan(uv, vec2(0.996)))) return vec2(0.0);
+    vec2 wr = textureLod(u_tracks, uv, 0.0).zw;
+    // (the window's last 2 m fade out: the ruts do not end on a ruled line where the window has moved on)
+    float e = min(min(uv.x, uv.y), 1.0 - max(uv.x, uv.y)) * 64.0;
+    return vec2(track_soil_depth(wr.x), wr.y) * smoothstep(0.3, 2.0, e);
+#endif
+}
 float foot_prints(vec2 p);
 // Depth (m) pressed into snow / sand at `p`: the deepest print or track, less half the rim
 // beside a track (negative there: the snow pushed out of a rut stands up - the reference's

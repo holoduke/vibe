@@ -732,6 +732,8 @@
             body = mix(body, earth * (0.60 + 0.20 * hw_hgt), smoothstep(0.35, 0.95, hw_rut));
             body = mix(body, earth * 0.50, hw_hole);
             body = mix(body, vec3(0.060, 0.074, 0.034) * (0.8 + 0.5 * tile_noise2(pos.xz, 3.0, vec2(9.0))), 0.8 * hw_crg * smoothstep(0.80, 0.40, hw_hgt));     // (between the stones)
+            // [roads 2026-12-05] the loose stones on it (terrain_rm_main_ground.glsl), grey-brown, each its own shade
+            body = mix(body, vec3(0.200, 0.188, 0.170) * mix(0.60, 1.25, tile_noise2(pos.xz, 5.0, vec2(5.0))), hw_stone);
             mate = mix(mate, body, hw_dbody);
         }
         if (hw_pave > 0.001) {
@@ -814,6 +816,50 @@
         vec2 trd = track_dr(pos.xz);
         float pk = clamp(trd.x * 14.0, 0.0, 1.0) * smoothstep(0.05, 0.4, g_snow);
         mate *= mix(vec3(1.0), vec3(0.62, 0.68, 0.80), pk);
+    }
+    // [roads 2026-12-05] TYRE TRACKS IN THE SOIL (the owner: "also show tracks of cars", "also new tracks with displacement";
+    // engine/soil_tracks.h, terrain_rm_pebbles.glsl track_soil). Here, after the material - baked or worked out, the
+    // same - and before the sun's term (RM_PART 3 takes `nor`). Where the ground is soft: earth, grass, a dirt road (its
+    // packed body takes 60 % of the depth), deeper when the rain stands in puddles (mud: x 1.6); not on asphalt, the
+    // castle's paving, steep ground, water, under snow (the snow has its own). The rut: pressed down (the height for the
+    // screen-space displacement - the rain's puddles then lie in it by themselves, terrain_rm_main_gi.glsl), its walls in
+    // the normal (close by), and darker - packed and smoothed, the grass in it crushed to earth -, the rim beside it
+    // loose and paler. They build up where many wheels have run (the wear) and fade over minutes. Drawn only: no car
+    // feels them (soil_tracks.h).
+    if (pfx_trk.d.trk_on > 0.5 && t < 60.0 && !(scene.water_params.x > 0.5 && pos.y < scene.water_params.y + 0.02)) {
+        vec2 ts = track_soil(pos.xz);
+        if (ts.x + ts.y > 0.0008) {
+            float soft = (1.0 - hw_pave) * smoothstep(0.62, 0.85, nor.y) * (1.0 - smoothstep(0.08, 0.45, g_snow));
+            if (soft > 0.01) {
+                vec2 ruv, rdir;
+                vec2 rw = roadWeights(pos.xz, ruv, rdir);
+                soft *= 1.0 - clamp(rw.x + rw.y, 0.0, 1.0);
+                // (a dirt road's packed body: by its width class, as the ground's material knows it - hw_dirt)
+                if (rm_hw_in(pos.xz)) {
+                    vec2 dh = rm_hw_dh(pos.xz);
+                    float wk = rm_hw_width(pos.xz);
+                    float dirt = 1.0 - smoothstep(0.012, 0.024, min(min(abs(wk - 0.47), abs(wk - 0.92)), abs(wk - 0.33)));
+                    soft *= 1.0 - 0.4 * dirt * (1.0 - smoothstep(5.0, 6.5, abs(dh.x)));
+                }
+                soft *= 1.0 + 0.6 * smoothstep(0.1, 0.6, wx_puddle());
+            }
+            if (soft > 0.01) {
+                float dep = ts.x * soft, rim = ts.y * soft;
+                float pk = smoothstep(0.002, 0.016, dep);
+                // (packed: darker and browner - the grass's green crushed into the earth; the rim's loose crumbs paler)
+                float lum = dot(mate, vec3(0.30, 0.55, 0.15));
+                mate = mix(mate, lum * vec3(1.12, 0.94, 0.72), 0.45 * pk) * (1.0 - 0.24 * pk);
+                mate *= 1.0 + 1.8 * clamp(rim * 30.0, 0.0, 0.12);
+                if (GND_SSDM && t < kSsdmReach && g_gnd_ssdm_h > 0.0) g_gnd_ssdm_h = max(g_gnd_ssdm_h - dep + 0.5 * rim, 0.006 * kGndSsdmMax);
+                if (t < 30.0) {
+                    const float te = 0.05;
+                    vec2 sx0 = track_soil(pos.xz - vec2(te, 0.0)), sx1 = track_soil(pos.xz + vec2(te, 0.0));
+                    vec2 sz0 = track_soil(pos.xz - vec2(0.0, te)), sz1 = track_soil(pos.xz + vec2(0.0, te));
+                    float hx0 = -sx0.x + 0.5 * sx0.y, hx1 = -sx1.x + 0.5 * sx1.y, hz0 = -sz0.x + 0.5 * sz0.y, hz1 = -sz1.x + 0.5 * sz1.y;
+                    nor = normalize(nor + vec3(hx0 - hx1, 0.0, hz0 - hz1) * (soft * 0.5 / te) * (1.0 - smoothstep(18.0, 30.0, t)));
+                }
+            }
+        }
     }
     // (VIBE_TEST_TRACKS=2: the tracks' depth red, their rim blue - post_fx.cpp)
     if (pfx_trk.d.trk_on > 1.5) {

@@ -1,4 +1,5 @@
 #include "engine/highway.h"
+#include "engine/bridge_deck.h"
 
 #include "engine/terrain.h"
 #include "engine/airfield.h"      // (the airfield's mouth on the coast road: kGateX, kGateZ)
@@ -78,6 +79,13 @@ std::vector<Span> g_fly_spans;    // the flyovers the interchange asks for (buil
 glm::vec4 g_ramp_box{ 1e9f, 1e9f, -1e9f, -1e9f };     // round all the ramps, 80 m wider (ramp_dist)
 std::vector<Span> g_spans;        // bridges: line li from a to b (that line's Line::s)
 bool in_span(uint32_t li, float s) { for (const Span& b : g_spans) if (b.kind != 3 && b.li == li && s >= b.a && s <= b.b) return true; return false; }
+// THE ENDS OF A BRIDGE (2026-12-05; engine/bridge_deck.h - the owner's "weird bump" at the station's bridge, the land
+// in the castle lane at its bridge): the field says "no road" only bridge_deck::kShelfIn metres inside a bridge over
+// water (the shelf's fade lies under the deck), and the deck answers for its overrun onto the land. Kinds 1 / 2 as before.
+// VIBE_OLD_BRIDGE_ENDS=1: as before 2026-12-05 (the field's "far" and the deck both from the span's very end).
+bool old_bridge_ends() { static const bool o = std::getenv("VIBE_OLD_BRIDGE_ENDS") != nullptr; return o; }
+bool in_span_far(uint32_t li, float s) { for (const Span& b : g_spans) if (b.li == li && bridge_deck::field_far(b.a, b.b, b.kind, s, old_bridge_ends())) return true; return false; }
+bool in_deck(uint32_t li, float s) { for (const Span& b : g_spans) if (b.li == li && bridge_deck::on_deck(b.a, b.b, b.kind, s, old_bridge_ends())) return true; return false; }
 int   g_junction = -1;             // index into g_lines[0] where the spur leaves
 glm::vec4 g_tightest(0.0f);        // the tightest bend of the coast road: where (xyz), its radius (w)
 
@@ -1943,7 +1951,7 @@ float ground_but(float h_nat, float x, float z, int skip) {
             float cd, ch, cs; int cl = 0;
             if (nearest_but(cx, cz, kFieldMaxD, cd, ch, cs, cl, skip)) {
                 cd = std::clamp(cd, -kFieldMaxD, kFieldMaxD);
-                if (in_span(uint32_t(cl), cs)) cd = cd < 0.0f ? -kFieldMaxD : kFieldMaxD;
+                if (in_span_far(uint32_t(cl), cs)) cd = cd < 0.0f ? -kFieldMaxD : kFieldMaxD;
             } else { cd = kFieldMaxD; ch = 0.0f; }
             dd[k] = cd; hh[k] = ch;
         }
@@ -2140,7 +2148,7 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
                 // negative side read (-20 ... +64), and the shader's bilinear read between them
                 // went through zero - a strip of "road" a texel wide, shelf and asphalt, running
                 // straight out from each end of every bridge on one side, as far as the field reaches.
-                if (in_span(hit.li, s)) d = d < 0.0f ? -kFieldMaxD : kFieldMaxD;
+                if (in_span_far(hit.li, s)) d = d < 0.0f ? -kFieldMaxD : kFieldMaxD;
                 if (L.flip) d = -d;
             }
             const uint32_t dv = uint32_t(std::clamp((d + kFieldMaxD) / (2.0f * kFieldMaxD), 0.0f, 1.0f) * 65535.0f + 0.5f);
@@ -2203,7 +2211,7 @@ bool lane_end(glm::vec3& pos, glm::vec3& dir) { if (!ready() || g_lines.size() <
 bool deck(float x, float z, float& h) {
     if (g_spans.empty()) return false;
     float d, h0, s; int li = 0;
-    if (!nearest(x, z, 8.0f, d, h0, s, li) || !in_span(uint32_t(li), s)) return false;
+    if (!nearest(x, z, 8.0f, d, h0, s, li) || !in_deck(uint32_t(li), s)) return false;      // (with its overrun onto the land: in_deck)
     const float ad = std::abs(d), k = g_lines[size_t(li)].k;
     if (ad > (kPaved * k + (k < 0.75f ? 0.55f : 1.1f)) / k) return false;          // (the deck's half width: bridges.cpp)
     h = h0 - cross_fall(std::min(ad, kPaved)) + (ad > kPaved ? 0.15f : 0.0f);
@@ -2263,8 +2271,13 @@ bool deck_of(int line, float x, float z, float& h) {
     if (L.fly.empty()) return false;
     const glm::vec2 q(x, z);
     float best = 1e30f; bool found = false;
+    // (a ramp's stretches - sheet, flyover, sheet - each run from one of its points to another: the piece between the last
+    //  point of one and the first of the next belonged to neither. The car's ground had a hole 4 m long there - the
+    //  wheels dropped 0.5 m between a sheet and a flyover's deck, "invisible walls" (2026-12-05, [probe]). A piece
+    //  between two pieces of deck is deck.)
+    auto deck_seg = [&](size_t i) { return L.fly[i] || (!L.sheet.empty() && L.sheet[i]); };
     for (size_t i = 0; i + 1 < L.p.size(); ++i) {
-        if (!L.fly[i] && (L.sheet.empty() || !L.sheet[i])) continue;
+        if (!deck_seg(i) && !(i > 0 && i + 2 < L.p.size() && deck_seg(i - 1) && deck_seg(i + 1))) continue;
         const glm::vec2 a(L.p[i].x, L.p[i].z), ab = glm::vec2(L.p[i + 1].x, L.p[i + 1].z) - a;
         if (std::abs(q.x - a.x) > 16.0f || std::abs(q.y - a.y) > 16.0f) continue;
         const float tt = std::clamp(glm::dot(q - a, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
