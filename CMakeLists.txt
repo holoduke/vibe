@@ -573,6 +573,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/car_smoke.cpp
     src/engine/vk_engine/places/join_shots.cpp
     src/engine/vk_engine/smoke_volume.cpp
+    src/engine/vk_engine/smoke_tracers.cpp
     src/engine/vk_engine/render/blood_fluid_gpu.cpp
     src/engine/vk_engine/water/water_spray.cpp
     src/engine/vk_engine/water/water_wet.cpp

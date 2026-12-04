@@ -1,0 +1,229 @@
+#version 460
+// TYRE SMOKE CARRIED BY PARTICLES (ninth round, 2026-12-04): tracers and vortons over the finest smoke grid near the smoking
+// wheels, splatted each frame into the DETAIL BOX's density (4 cm) that smoke_march.frag reads there instead of the grid.
+// The rules and numbers: engine/smoke_tracers.h (keep in step); run by vk_engine/smoke_tracers.cpp, a pass per dispatch
+// (pc.mode), in this order each frame:
+//   1 emit vortons    off each emitting wheel's tread, along the axle with a random share
+//   2 step vortons    carried by the grid's air and their own (last frame's sum), stretched by the air's gradient, core
+//                     growing and strength falling (a roll's rule); dropped when old or out of the box
+//   3 vortons' air    the regularised Biot-Savart sum of all vortons at each cell of a 64 x 32 x 64 grid of 7.5 cm
+//   0 emit tracers    at the contact patches, equal masses, with the throw's velocity
+//   4 step tracers    RK2 through the grid's air + the vortons' + their fading own; diluted at the grid's rate; dropped
+//                     when old, faint or out of the box
+//   5 splat           each tracer's mass into the 4 cm box (trilinear, fixed point, atomics), at an offset of its own that
+//                     grows with its age: the kernel widens as the smoke mixes
+//   6 resolve         the sum to density (a 1-4-1 blur each way: the sampling noise of the tracers, not their streaks), what the march reads
+layout(local_size_x = 64) in;
+
+struct Tracer { vec4 p_m; vec4 v_age; };      // place, mass (density x m3; 0: none) / its own velocity, age (s)
+struct Vorton { vec4 p_s; vec4 a_age; };      // place, core (m) / alpha (vorticity x volume, m3/s), age (s)
+layout(std430, set = 0, binding = 0) buffer Trc { Tracer trc[]; };
+layout(std430, set = 0, binding = 1) buffer Vor { Vorton vor[]; };
+layout(set = 0, binding = 2) uniform sampler3D s_air;     // the finest grid's air (against the wind, m/s)
+layout(set = 0, binding = 3) uniform sampler3D s_dye;     // the finest grid's smoke (x density)
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image3D o_ind;     // the vortons' air (m/s)
+layout(set = 0, binding = 5) uniform sampler3D s_ind;
+layout(set = 0, binding = 6, r32ui) uniform uimage3D o_sum;               // the splat (density x kFixed)
+layout(set = 0, binding = 7, r16f) uniform writeonly image3D o_den;       // the box's density, for the march
+layout(std140, set = 0, binding = 8) uniform TU {
+    vec4 grid_org;      // xyz the finest grid's corner, w its cell (m)
+    vec4 grid_ext;      // xyz its size (m), w the random share of a new vorton's axis
+    vec4 box_org;       // xyz the detail box's corner, w its cell (m); y + 0.15: the road
+    vec4 box_ext;       // xyz its size (m), w the vortons' air grid's cell (m)
+    vec4 wind;          // xyz the day's wind (m/s), w dt (s)
+    vec4 par;           // x a new tracer's mass, y r0, z nu (m2/s), w tau (s)
+    vec4 par2;          // x a tracer's life (s), y vortons' nu, z vortons' decay (1/s), w a vorton's life (s)
+    vec4 dil;           // engine/smoke_volume.h Dilution: base, wind, turb, spread
+    vec4 dil2;          // half, fade, faint, floor
+    ivec4 cnt;          // x tracers kept, y vortons kept, z emitters, w a seed (the frame)
+    vec4 e_patch[8];    // xyz where the smoke comes off, w half the tyre's width
+    vec4 e_axle[8];     // xyz the axle (unit), w the spin's sign
+    vec4 e_throw[8];    // xyz the air's velocity there (m/s), w the vortons' strength (m3/s)
+    ivec4 e_trc[8];     // x the first thread, y how many, z the first slot of the ring
+    ivec4 e_vor[8];     // the same for vortons
+} U;
+layout(push_constant) uniform PC { ivec4 mode; } pc;     // x the pass, y threads
+
+const ivec3 kB = ivec3(120, 60, 120);
+const ivec3 kU = ivec3(64, 32, 64);
+
+uint hash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+float rnd(inout uint s) { s = hash(s + 0x9e3779b9u); return float(s & 0xffffffu) / 16777215.0; }
+vec3 rnd3(inout uint s) { return vec3(rnd(s), rnd(s), rnd(s)); }
+
+float road() { return U.box_org.y + 0.15; }
+// the day's wind near the road (engine/smoke_volume.h wind_share)
+vec3 wind_over(float h) { return U.wind.xyz * min(0.14 + 0.09 * sqrt(max(h, 0.0)), 0.60); }
+vec3 grid_q(vec3 p) { return (p - U.grid_org.xyz) / U.grid_ext.xyz; }
+vec3 air(vec3 p) { return textureLod(s_air, grid_q(p), 0.0).xyz + wind_over(p.y - road()); }
+vec3 induced(vec3 p) { return textureLod(s_ind, (p - U.box_org.xyz) / U.box_ext.xyz, 0.0).xyz; }
+bool in_box(vec3 p) { vec3 q = (p - U.box_org.xyz) / U.box_ext.xyz; return all(greaterThan(q, vec3(0.0))) && all(lessThan(q, vec3(1.0))); }
+// engine/smoke_volume.h dilution_rate (turbulence taken as 1: fresh smoke)
+float dil_rate(float d) {
+    float mx = U.dil.x + U.dil.y * length(U.wind.xyz) + U.dil.z;
+    return mx * (1.0 + U.dil.w / (1.0 + max(d, 0.0) / U.dil2.x)) + U.dil2.y * exp(-max(d, 0.0) / U.dil2.z);
+}
+// which emitter a thread of an emission pass belongs to (-1: none)
+int emitter(int i, bool vortons) {
+    for (int e = 0; e < U.cnt.z; ++e) {
+        ivec4 r = vortons ? U.e_vor[e] : U.e_trc[e];
+        if (i >= r.x && i < r.x + r.y) return e;
+    }
+    return -1;
+}
+// a place on the strip behind the patch where the smoke leaves the tread
+vec3 patch_place(int e, inout uint s, float up) {
+    vec3 A = U.e_axle[e].xyz;
+    vec3 t = U.e_throw[e].xyz; t.y = 0.0;
+    float tl = length(t);
+    t = tl > 1e-3 ? t / tl : vec3(0.0);
+    vec3 r = rnd3(s);
+    return U.e_patch[e].xyz + A * ((r.x * 2.0 - 1.0) * U.e_patch[e].w) + t * (0.25 * r.y) + vec3(0.0, 0.02 + up * r.z, 0.0);
+}
+
+shared vec4 sh_p[64];
+shared vec4 sh_a[64];
+
+void main() {
+    int mode = pc.mode.x;
+    int i = int(gl_GlobalInvocationID.x);
+    float dt = U.wind.w;
+    if (mode == 0) {
+        if (i >= pc.mode.y) return;
+        int e = emitter(i, false);
+        if (e < 0) return;
+        uint s = hash(uint(i) * 747796405u + uint(U.cnt.w) * 2891336453u);
+        int slot = (U.e_trc[e].z + i - U.e_trc[e].x) % U.cnt.x;
+        vec3 p = patch_place(e, s, 0.10);
+        // (the throw's velocity, a little uneven)
+        vec3 v = U.e_throw[e].xyz * (0.7 + 0.6 * rnd(s)) + (rnd3(s) - 0.5) * 0.6;
+        trc[slot].p_m = vec4(p, U.par.x);
+        trc[slot].v_age = vec4(v, 0.0);
+        return;
+    }
+    if (mode == 1) {
+        if (i >= pc.mode.y) return;
+        int e = emitter(i, true);
+        if (e < 0) return;
+        uint s = hash(uint(i) * 2654435761u + uint(U.cnt.w) * 97u + 13u);
+        int slot = (U.e_vor[e].z + i - U.e_vor[e].x) % U.cnt.y;
+        vec3 p = patch_place(e, s, 0.16);
+        // (along the axle, the wheel's way of turning, with a random share: the shear layer over the jet breaks up)
+        vec3 ax = U.e_axle[e].xyz * U.e_axle[e].w;
+        vec3 rr = normalize(rnd3(s) - 0.5 + 1e-4);
+        vec3 a = normalize(ax + rr * U.grid_ext.w);
+        vor[slot].p_s = vec4(p, U.box_ext.w * 0.4);
+        vor[slot].a_age = vec4(a * U.e_throw[e].w, 0.0);
+        return;
+    }
+    if (mode == 2) {
+        if (i >= U.cnt.y) return;
+        Vorton v = vor[i];
+        if (dot(v.a_age.xyz, v.a_age.xyz) <= 0.0) return;
+        vec3 p = v.p_s.xyz;
+        vec3 u = air(p) + induced(p);
+        // stretched and turned by the air's gradient (a 10 cm grid's: held to twice the strength), d alpha/dt = (alpha . grad) u
+        float c = U.grid_org.w;
+        vec3 dx = (air(p + vec3(c, 0, 0)) - air(p - vec3(c, 0, 0))) / (2.0 * c);
+        vec3 dy = (air(p + vec3(0, c, 0)) - air(p - vec3(0, c, 0))) / (2.0 * c);
+        vec3 dz = (air(p + vec3(0, 0, c)) - air(p - vec3(0, 0, c))) / (2.0 * c);
+        vec3 a = v.a_age.xyz;
+        float l0 = length(a);
+        a += dt * (dx * a.x + dy * a.y + dz * a.z);
+        float l1 = length(a);
+        if (l1 > 1.5 * l0) a *= 1.5 * l0 / l1;
+        // the core grows, the strength falls: the circling slows while it spreads (engine/smoke_tracers.h vorton_age)
+        float sg = sqrt(v.p_s.w * v.p_s.w + 4.0 * U.par2.y * dt);
+        a *= exp(-U.par2.z * dt);
+        p += u * dt;
+        p.y = max(p.y, road() + 0.5 * sg);
+        float age = v.a_age.w + dt;
+        if (age > U.par2.w || !in_box(p)) a = vec3(0.0);
+        vor[i].p_s = vec4(p, sg);
+        vor[i].a_age = vec4(a, age);
+        return;
+    }
+    if (mode == 3) {
+        // one cell of the vortons' air per thread (64 x 32 x 64 cells, laid out flat); all vortons in chunks of 64
+        int n = kU.x * kU.y * kU.z;
+        ivec3 g = ivec3(i % kU.x, (i / kU.x) % kU.y, i / (kU.x * kU.y));
+        vec3 p = U.box_org.xyz + (vec3(g) + 0.5) * U.box_ext.w;
+        vec3 sum = vec3(0.0);
+        for (int b = 0; b < U.cnt.y; b += 64) {
+            int j = b + int(gl_LocalInvocationID.x);
+            sh_p[gl_LocalInvocationID.x] = j < U.cnt.y ? vor[j].p_s : vec4(0.0, -1e5, 0.0, 1.0);
+            sh_a[gl_LocalInvocationID.x] = j < U.cnt.y ? vor[j].a_age : vec4(0.0);
+            barrier();
+            for (int k = 0; k < 64; ++k) {
+                vec3 a = sh_a[k].xyz;
+                vec3 r = p - sh_p[k].xyz;
+                float d2 = dot(r, r);
+                if (d2 > 0.64 || dot(a, a) <= 0.0) continue;       // (beyond 0.8 m the fluid grid has it)
+                d2 += sh_p[k].w * sh_p[k].w;
+                sum -= cross(r, a) / (12.566371 * d2 * sqrt(d2));
+            }
+            barrier();
+        }
+        if (i < n) imageStore(o_ind, g, vec4(clamp(sum, vec3(-8.0), vec3(8.0)), 0.0));
+        return;
+    }
+    if (mode == 4) {
+        if (i >= U.cnt.x) return;
+        Tracer t = trc[i];
+        if (t.p_m.w <= 0.0) return;
+        vec3 p = t.p_m.xyz;
+        vec3 own = t.v_age.xyz;
+        float k = exp(-dt / U.par.w);
+        // RK2 (midpoint) through the grid's air, the vortons' air and its own fading throw
+        vec3 u1 = air(p) + induced(p) + own;
+        vec3 pm = p + 0.5 * dt * u1;
+        vec3 u2 = air(pm) + induced(pm) + own * sqrt(k);
+        p += dt * u2;
+        p.y = max(p.y, road() + 0.01);
+        own *= k;
+        // diluted as the grid's smoke there is (engine/smoke_volume.h dilution_rate)
+        float d = textureLod(s_dye, grid_q(p), 0.0).x;
+        float m = t.p_m.w * exp(-dil_rate(d) * dt);
+        float age = t.v_age.w + dt;
+        if (age > U.par2.x || m < U.par.x * 0.003 || !in_box(p)) m = 0.0;
+        trc[i].p_m = vec4(p, m);
+        trc[i].v_age = vec4(own, age);
+        return;
+    }
+    if (mode == 5) {
+        if (i >= U.cnt.x) return;
+        Tracer t = trc[i];
+        if (t.p_m.w <= 0.0) return;
+        // (the kernel widens with age: the tracer is laid down at a fixed offset of its own that grows - a point in a ball)
+        uint s = hash(uint(i) * 1103515245u + 12345u);
+        vec3 o = rnd3(s) * 2.0 - 1.0;
+        o *= 0.85 / max(length(o), 0.5);
+        float r = sqrt(U.par.y * U.par.y + 4.0 * U.par.z * t.v_age.w) - U.par.y;
+        vec3 g = (t.p_m.xyz + o * r - U.box_org.xyz) / U.box_org.w - 0.5;
+        ivec3 b = ivec3(floor(g));
+        vec3 f = g - vec3(b);
+        float amt = t.p_m.w / (U.box_org.w * U.box_org.w * U.box_org.w) * 65536.0;
+        for (int k = 0; k < 8; ++k) {
+            ivec3 o3 = ivec3(k & 1, (k >> 1) & 1, k >> 2);
+            ivec3 c = b + o3;
+            if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, kB))) continue;
+            float w = (o3.x == 1 ? f.x : 1.0 - f.x) * (o3.y == 1 ? f.y : 1.0 - f.y) * (o3.z == 1 ? f.z : 1.0 - f.z);
+            uint q = uint(amt * w + 0.5);
+            if (q > 0u) imageAtomicAdd(o_sum, c, q);
+        }
+        return;
+    }
+    if (mode == 6) {
+        int n = kB.x * kB.y * kB.z;
+        if (i >= n) return;
+        ivec3 g = ivec3(i % kB.x, (i / kB.x) % kB.y, i / (kB.x * kB.y));
+        float s = 0.0;
+        for (int z = -1; z <= 1; ++z) for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+            ivec3 c = clamp(g + ivec3(x, y, z), ivec3(0), kB - 1);
+            float w = (x == 0 ? 4.0 : 1.0) * (y == 0 ? 4.0 : 1.0) * (z == 0 ? 4.0 : 1.0);
+            s += w * float(imageLoad(o_sum, c).x);
+        }
+        imageStore(o_den, g, vec4(s / (216.0 * 65536.0)));
+        return;
+    }
+}

@@ -65,7 +65,7 @@ vec4 sv_bands(float s0, float s1, float s2, float grain) {
 // The density at a world place. Three grids (engine/smoke_volume.h): the finest round the wheels, the cloud,
 // the field; w1 is the finest grid's share there against the cloud's, w2 the cloud's against the field's, w3 the
 // field's against nothing. `grain`: see sv_bands. `smooth_d`: the density as the grids hold it, before the detail.
-float sv_density(vec3 p, float grain, out At A, out float smooth_d) {
+float sv_density_grid(vec3 p, float grain, out At A, out float smooth_d) {
     g_tint = vec3(1.0);
     smooth_d = 0.0;
     A.q3 = (p - SV.org3.xyz) / g_ext3;
@@ -145,6 +145,28 @@ float sv_density(vec3 p, float grain, out At A, out float smooth_d) {
     // (and all through the body the smoke is thicker in a lobe and thinner between two - by 2.5 either way: that is
     //  what the light then shades, also in a cloud that has hung for a while and has no thin edge left to eat)
     return dens * mix(mix(0.45, 0.14, tc), 1.0, keep) * exp2(2.6 * g * (b - 0.5)) * SV.look.y;
+}
+
+// THE PARTICLE LAYER (ninth round, 2026-12-04; vk_engine/smoke_tracers.cpp, engine/smoke_tracers.h box_weight: keep in step).
+// Where its box lies the smoke is what the tracers splatted - they carry the shape, every streak and curl turns with the air -
+// and the grid's (with its carried noise) only towards the box's sides and top, where the grid takes over. Both are the
+// same smoke: the tracers are made with the mass the finest grid's source puts in and thinned by the same dilution.
+float sv_trc_w(vec3 p, out vec3 q) {
+    q = (p - SV.torg.xyz) / SV.text.xyz;
+    if (SV.torg.w < 0.5 || any(lessThanEqual(q, vec3(0.0))) || any(greaterThanEqual(q, vec3(1.0)))) return 0.0;
+    float s = min(min(min(q.x, 1.0 - q.x) * SV.text.x, min(q.z, 1.0 - q.z) * SV.text.z), (1.0 - q.y) * SV.text.y) / 0.5;
+    float t = clamp(s, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+float sv_density(vec3 p, float grain, out At A, out float smooth_d) {
+    float d = sv_density_grid(p, grain, A, smooth_d);
+    vec3 q;
+    float wt = sv_trc_w(p, q);
+    if (wt <= 0.0) return d;
+    float dt = textureLod(u_sv_trc, q, 0.0).x * SV.look.y;
+    smooth_d = mix(smooth_d, dt, wt);
+    g_tint = mix(g_tint, vec3(1.0) - 0.3 * (vec3(1.0) - g_tint), wt);
+    return mix(d, dt, wt);
 }
 
 // THE LIGHT at a place: the optical depth towards the sun and towards the sky, the small lamps' light.
@@ -241,7 +263,11 @@ void main() {
     const int kIter = 220;
     float jit = fract(ign(vec2(hp)) + SV.par.y * 0.61803399);
     float sq = SV.misc.y;
-    #define STEP_AT(t_) (sq * ((t_) > ti0 && (t_) < ti1 ? max(SV.look.w, (t_) * 0.005) : (t_) > tm0 && (t_) < tm1 ? max(SV.ext2.w, (t_) * 0.008) : max(SV.ext3.w, (t_) * 0.012)))
+    // (ninth round: in the particle layer's box the shortest step is its cell - 4 cm - so the splatted streaks are not stepped over)
+    vec3 tb0 = (SV.torg.xyz - ro) * inv, tb1 = (SV.torg.xyz + SV.text.xyz - ro) * inv;
+    float tt0 = SV.torg.w > 0.5 ? max(max(min(tb0.x, tb1.x), min(tb0.y, tb1.y)), min(tb0.z, tb1.z)) : 1e9;
+    float tt1 = SV.torg.w > 0.5 ? min(min(max(tb0.x, tb1.x), max(tb0.y, tb1.y)), max(tb0.z, tb1.z)) : -1e9;
+    #define STEP_AT(t_) (sq * ((t_) > tt0 && (t_) < tt1 ? max(min(SV.look.w, SV.text.w * 1.1), (t_) * 0.004) : (t_) > ti0 && (t_) < ti1 ? max(SV.look.w, (t_) * 0.005) : (t_) > tm0 && (t_) < tm1 ? max(SV.ext2.w, (t_) * 0.008) : max(SV.ext3.w, (t_) * 0.012)))
     float t = t0 + 4.0 * STEP_AT(t0) * jit;
 
     vec3 sun = scene.sun_color.rgb * scene.sun_color.a;

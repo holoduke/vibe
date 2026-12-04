@@ -32,6 +32,8 @@ layout(std140, set = 1, binding = 5) uniform MarchU {
     vec4 fade3;         // x, y the field's fade to nothing at its sides and top (m)
     vec4 seed;          // x the simulation's clock (s), yzw the three grids' periods of the carried detail (engine/smoke_volume.h seed_phase)
     vec4 look3;         // x how far the carried noise eats the smoke into lobes, y the grey of thin smoke beside thick, z the lobes' own shade
+    vec4 torg;          // THE PARTICLE LAYER's box (ninth round; vk_engine/smoke_tracers.cpp): xyz its corner, w 1 = live
+    vec4 text;          // xyz its size (m), w its cell (m)
 } SV;
 layout(set = 1, binding = 6) uniform sampler2D u_sv_half;    // the marched picture (premultiplied colour, coverage)
 layout(set = 1, binding = 7) uniform sampler2D u_sv_aux;     // x the smoke's coverage, y its mean distance, z the view depth it was drawn against, w the ground's shade
@@ -45,6 +47,7 @@ layout(set = 1, binding = 14) uniform sampler3D u_sv_light2C; // ... towards the
 layout(set = 1, binding = 15) uniform sampler3D u_sv_e;      // the three grids' second carried pattern (xyz: how far the air has come since ITS start; dye.yzw is the first's)
 layout(set = 1, binding = 16) uniform sampler3D u_sv_e2;     // ... and w how turbulent the air is
 layout(set = 1, binding = 17) uniform sampler3D u_sv_e3;
+layout(set = 1, binding = 18) uniform sampler3D u_sv_trc;    // the particle layer's density in its box (smoke_tracers.comp pass 6)
 
 // 1 inside the grid, 0 at its side faces and its top (engine/smoke_volume.h inside_weight). q: 0..1.
 float sv_fade(vec3 q) {

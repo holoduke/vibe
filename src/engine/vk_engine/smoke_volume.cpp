@@ -40,6 +40,7 @@
 #include "engine/smoke_volume.h"
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"
+#include "engine/vk_engine/smoke_tracers_gpu.h"
 #include "engine/log.h"
 #include <algorithm>
 #include <cmath>
@@ -85,7 +86,7 @@ static_assert(kFloorN * kFloorN == 1024, "smoke_fluid.comp In.hgt is 256 vec4");
 // shaders/smoke_volume.glsl `MarchU`
 struct MarchU {
     glm::mat4 inv_vp, prev_vp;
-    glm::vec4 org, ext, fwd, par, look, look2, wind_int, wind, albedo, sun_k, lamp_dir, fade, org2, ext2, misc, org3, ext3, fade3, seed, look3;
+    glm::vec4 org, ext, fwd, par, look, look2, wind_int, wind, albedo, sun_k, lamp_dir, fade, org2, ext2, misc, org3, ext3, fade3, seed, look3, torg, text;
 };
 
 // The numbers of the look and of the motion (VIBE_SMOKE_TUNE="rate=..,sigma=.." changes them for a run).
@@ -400,7 +401,7 @@ void VulkanEngine::smoke_volume_init() {
         vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr, &G.dsl), "smoke volume set layout");
         // the draw's set (set 1; the scene's is set 0): 0 smoke, 1 light, 2 light2, 3 noise, 4 air, 5 MarchU, 6 the marched picture, 7 its aux,
         // 8..11 the outer grid's smoke, light, light2, air, 12..14 the field's smoke, light, light2
-        constexpr uint32_t kM = 18;       // (15..17: the three grids' e - the second carried pattern and the turbulence)
+        constexpr uint32_t kM = 19;       // (15..17: the three grids' e - the second carried pattern and the turbulence; 18 the particle layer's box: smoke_tracers.cpp)
         VkDescriptorSetLayoutBinding m[kM]{};
         for (uint32_t i = 0; i < kM; ++i) {
             m[i].binding = i; m[i].descriptorCount = 1; m[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -408,7 +409,7 @@ void VulkanEngine::smoke_volume_init() {
         }
         lci.bindingCount = kM; lci.pBindings = m;
         vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr, &G.mdsl), "smoke march set layout");
-        VkDescriptorPoolSize ps[3] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kLevels * 16 + 17) * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kLevels * 12 * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, (kLevels + 1) * kFrameOverlap } };
+        VkDescriptorPoolSize ps[3] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kLevels * 16 + 18) * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kLevels * 12 * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, (kLevels + 1) * kFrameOverlap } };
         VkDescriptorPoolCreateInfo pci{};
         pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         pci.maxSets = (kLevels + 1) * kFrameOverlap; pci.poolSizeCount = 3; pci.pPoolSizes = ps;
@@ -536,6 +537,17 @@ void VulkanEngine::smoke_volume_init() {
         }
         for (VkShaderModule m : { vm, fm, um, mm }) if (m) vkDestroyShaderModule(device_, m, nullptr);
     }
+    // ---- THE PARTICLE LAYER (ninth round: smoke_tracers.cpp) and its box's density in the march's set (binding 18; without it a
+    //      picture that is never read - the march looks at it only where the box is live)
+    smoketrc::init(device_, allocator_, sd, G.sampler, G.view[0][V0], G.view[0][D0]);
+    for (uint32_t s = 0; s < kFrameOverlap; ++s) {
+        const VkImageView tv = smoketrc::density_view();
+        VkDescriptorImageInfo ti{ G.sampler, tv ? tv : G.view[0][P0], VK_IMAGE_LAYOUT_GENERAL };
+        VkWriteDescriptorSet tw{};
+        tw.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; tw.dstSet = G.mset[s]; tw.dstBinding = 18; tw.descriptorCount = 1;
+        tw.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; tw.pImageInfo = &ti;
+        vkUpdateDescriptorSets(device_, 1, &tw, 0, nullptr);
+    }
     G.ok = true;
     log::infof("[smoke] flipbook %s (%u x %u, %u x %u frames), the smoke volume %s (three grids of %d x %d x %d cells, of %.2f, %.2f and %.2f m, %.0f MB; drawn: %s)", G.book ? "loaded" : "missing", hd[0], hd[1], hd[3], hd[4],
                G.pipeline ? "ready" : "missing", kNX, kNY, kNZ, double(kCell), double(kCellOuter), double(kCellField),
@@ -544,6 +556,7 @@ void VulkanEngine::smoke_volume_init() {
 
 void VulkanEngine::smoke_volume_destroy() {
     SmokeVol& G = g_sv;
+    smoketrc::destroy(device_, allocator_);
     for (VkPipeline p : { G.pipeline, G.march, G.up, G.mv }) if (p) vkDestroyPipeline(device_, p, nullptr);
     if (G.layout) vkDestroyPipelineLayout(device_, G.layout, nullptr);
     if (G.mlayout) vkDestroyPipelineLayout(device_, G.mlayout, nullptr);
@@ -799,6 +812,43 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
     outer_corner() = glm::vec4(org2, draw && G.lives[1] ? 1.0f : 0.0f);
     field_corner() = glm::vec4(org3, draw ? 1.0f : 0.0f);
 
+    // ---- THE PARTICLE LAYER (ninth round; smoke_tracers.cpp): the wheels of the car the finest grid serves emit tracers and
+    //      vortons; they go with the finest grid's air and are splatted into the detail box the march reads
+    smoketrc::FrameOut trc_out;
+    {
+        smoketrc::FrameIn ti;
+        ti.cmd = cmd; ti.slot = slot; ti.dt = dt; ti.frame = frame_number_;
+        ti.grid_org = org; ti.grid_ext = extent(); ti.grid_cell = kCell;
+        ti.floor_y = in.floor_y; ti.wind = wind; ti.detail = smoke_detail();
+        ti.dil = glm::vec4(T.dil.base, T.dil.wind, T.dil.turb, T.dil.spread); ti.dil2 = glm::vec4(T.dil.half, T.dil.fade, T.dil.faint, T.dil.floor);
+        ti.allowed = draw && G.lives[0] && in.on;
+        glm::vec3 fsum(0.0f), tsum(0.0f); int fn = 0;
+        for (int i = 0; i < nw && ti.allowed; ++i) {
+            const Source& s = in.src[size_t(i)];
+            if (s.smoke <= 0.0f) continue;
+            smoketrc::Emitter e;
+            e.patch = s.patch; e.half_width = s.half_width; e.axle = s.axle; e.spin_sign = s.spin >= 0.0f ? 1.0f : -1.0f;
+            e.throw_vel = s.throw_vel * T.thr; e.smoke = s.smoke;
+            // (the same mass the finest grid's source puts in: its burst (w_puff.z) and ribbons - smoke_fluid.comp ribbon)
+            const PuffClock& pcl = G.puffs[size_t(i)];
+            const float rx = 0.5f + 0.5f * std::sin(6.2831853f * T.ribbonhz * pcl.t + 1.7f * float(i));
+            const float rib = (1.0f - std::clamp(T.ribbon, 0.0f, 1.0f)) + std::clamp(T.ribbon, 0.0f, 1.0f) * rx * rx / 0.375f;
+            e.mass = smoketrc::tune().mass_rate * std::min(s.smoke, 2.5f) * puff_value(pcl.t, pcl.len, 1.0f, T.pufftau, T.pufflo) * rib * dt;
+            ti.em.push_back(e);
+            fsum += s.patch; tsum += s.throw_vel; ++fn;
+        }
+        static glm::vec3 focus(0.0f);
+        if (fn > 0) {
+            glm::vec3 td(tsum.x, 0.0f, tsum.z);
+            td = glm::length(td) > 1e-3f ? glm::normalize(td) : glm::vec3(0.0f);
+            const glm::vec3 want = fsum / float(fn) + td * 1.3f;
+            focus = glm::length(focus) < 1.0f || glm::distance(focus, want) > 3.0f ? want : focus + (want - focus) * std::min(1.0f, 2.0f * dt);
+        }
+        ti.focus = focus;
+        trc_out = smoketrc::update(device_, ti);
+        if (trc_out.live) prof_mark(cmd, "smoke_trc");
+    }
+
     // ---- THE MARCH: the volume into its half-size picture (premultiplied colour + coverage; aux)
     if (draw) {
         // (half the render size; the whole of it where the render size is small already - a picture rendered at
@@ -856,6 +906,8 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         m.seed = glm::vec4(G.clock, seed_period(0), seed_period(1), seed_period(2));
         static const bool stripes = std::getenv("VIBE_SMOKE_STRIPES") != nullptr;     // VIBE_SMOKE_STRIPES=1: the smoke coloured red and blue in bands by where its air was (they turn as the air turns: a test of the rolls and of the carried detail)
         m.look3 = glm::vec4(T.ero, T.powder, T.crease, stripes ? 1.0f : 0.0f);
+        m.torg = glm::vec4(trc_out.corner, trc_out.live ? 1.0f : 0.0f);
+        m.text = glm::vec4(smoketrc::box_extent(), smoketrc::kBCell);
         m.org3 = glm::vec4(org3, kCellField);
         m.ext3 = glm::vec4(extent_field(), T.step3);
         m.fade3 = glm::vec4(kFieldFadeSide, kFieldFadeTop, 0.0f, 0.0f);

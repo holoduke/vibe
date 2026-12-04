@@ -887,3 +887,76 @@ TEST_CASE("a wheel's puffs average to one, each begins with a burst, a full set 
     CHECK(int(rolls.size()) == kMaxRolls);
     CHECK(std::max_element(rolls.begin(), rolls.end(), [](const Roll& x, const Roll& y) { return x.gamma < y.gamma; })->gamma > weak.gamma * 5.0f);
 }
+
+// ---- the particle layer (ninth round: engine/smoke_tracers.h)
+#include "engine/smoke_tracers.h"
+
+TEST_CASE("smoke tracers: equal masses, the wheel's mass rate kept, none on low", "[smoke]") {
+    using namespace vibe::smoketrc;
+    const Tune k;
+    CHECK(budget_of(0).tracers == 0);
+    CHECK(budget_of(2).tracers >= 500000);
+    CHECK(budget_of(1).tracers < budget_of(2).tracers);
+    const float m0 = tracer_mass(budget_of(2).tracers, k);
+    float acc = 0.0f, made = 0.0f;
+    for (int i = 0; i < 600; ++i) made += float(tracers_for(k.mass_rate / 60.0f, m0, acc)) * m0;     // ten seconds at full smoke
+    CHECK(made == Approx(k.mass_rate * 10.0f).epsilon(0.01));
+    // what the budget allows: a wheel at full smoke fills it in lifetime_fill seconds
+    CHECK(k.mass_rate / m0 * k.lifetime_fill == Approx(float(budget_of(2).tracers)).epsilon(0.001));
+    float va = 0.0f; int nv = 0;
+    for (int i = 0; i < 60; ++i) nv += vortons_for(1.0f, k.vrate, 1.0f / 60.0f, va);
+    CHECK(nv == Approx(k.vrate).margin(1.0));
+}
+
+TEST_CASE("smoke tracers: a vorton turns the air round its axis and slows as its core grows", "[smoke]") {
+    using namespace vibe::smoketrc;
+    Vorton v; v.pos = glm::vec3(0.0f); v.alpha = glm::vec3(0.004f, 0.0f, 0.0f); v.sigma = 0.03f;
+    // right-handed about +x: above it the air goes +z... (cross(alpha, r) direction)
+    const glm::vec3 above = vorton_velocity(v, glm::vec3(0.0f, 0.05f, 0.0f));
+    CHECK(above.z > 0.0f);
+    CHECK(vorton_velocity(v, glm::vec3(0.0f, -0.05f, 0.0f)).z < 0.0f);
+    // regularised: finite at its middle, falling off far away
+    CHECK(glm::length(vorton_velocity(v, glm::vec3(0.0f))) < 1e-6f);
+    CHECK(glm::length(vorton_velocity(v, glm::vec3(0.0f, 0.5f, 0.0f))) < 0.1f * glm::length(above));
+    const float s0 = 0.5f * 3.0f * 3.0f * 0.26f / 300.0f;
+    CHECK(vorton_strength(3.0f, 0.26f, 300.0f) == Approx(s0));
+    // its life: wider and weaker, so the circling near it slows gradually
+    const float w0 = glm::length(above);
+    float prev = w0;
+    bool slower = true;
+    for (int i = 0; i < 120; ++i) { vorton_age(v, 1.0f / 60.0f, 0.4f); const float w = glm::length(vorton_velocity(v, glm::vec3(0.0f, 0.05f, 0.0f))); slower = slower && w <= prev + 1e-7f; prev = w; }
+    CHECK(slower);
+    CHECK(v.sigma > 0.03f * 1.5f);
+    CHECK(prev > 0.01f * w0);       // (two seconds on: far slower at 5 cm - the core is 18 cm wide now - not stopped)
+    CHECK(prev < 0.6f * w0);
+    // stretching along its own axis strengthens it, held to the cap
+    glm::mat3 J(0.0f); J[0][0] = 2.0f;          // d u_x / d x = 2: the air pulls it out along x
+    const glm::vec3 a1 = vorton_stretch(v.alpha, J, 0.1f, 1.0f);
+    CHECK(a1.x > v.alpha.x);
+    CHECK(glm::length(vorton_stretch(v.alpha, J, 10.0f, glm::length(v.alpha) * 2.0f)) == Approx(glm::length(v.alpha) * 2.0f));
+}
+
+TEST_CASE("smoke tracers: an RK2 step follows a turning air closely, the splat keeps the mass", "[smoke]") {
+    using namespace vibe::smoketrc;
+    // a solid turn at 5 rad/s about the origin: a place 0.2 m out stays 0.2 m out (Euler would spiral outwards)
+    auto turn = [](glm::vec3 p) { return glm::vec3(-p.y, p.x, 0.0f) * 5.0f; };
+    glm::vec3 p(0.2f, 0.0f, 0.0f);
+    for (int i = 0; i < 60; ++i) p = advect_rk2(p, 1.0f / 60.0f, turn);
+    CHECK(glm::length(p) == Approx(0.2f).epsilon(0.01));
+    CHECK(std::atan2(p.y, p.x) == Approx(5.0f - 6.2831853f).margin(0.02));     // five radians round
+    // the splat's eight shares sum to one wherever the place lies
+    for (const glm::vec3 g : { glm::vec3(10.3f, 5.7f, 20.01f), glm::vec3(7.5f, 7.5f, 7.5f), glm::vec3(1.99f, 3.0f, 4.2f) }) {
+        const Splat s = splat_of(g);
+        float sum = 0.0f;
+        glm::vec3 mean(0.0f);
+        for (int k = 0; k < 8; ++k) { sum += s.w[k]; mean += s.w[k] * (glm::vec3(s.cell[k]) + 0.5f); }
+        CHECK(sum == Approx(1.0f));
+        CHECK(glm::length(mean - g) < 1e-4f);        // ... and its middle is the place itself
+    }
+    // the kernel widens with age; the box is whole inside and hands over towards its sides
+    CHECK(tracer_radius(0.0f) == Approx(Tune{}.r0));
+    CHECK(tracer_radius(3.0f) > 4.0f * tracer_radius(0.0f));
+    CHECK(box_weight(glm::vec3(0.5f)) == Approx(1.0f));
+    CHECK(box_weight(glm::vec3(0.5f, 0.99f, 0.5f)) < 0.2f);
+    CHECK(box_weight(glm::vec3(1.2f, 0.5f, 0.5f)) == 0.0f);
+}
