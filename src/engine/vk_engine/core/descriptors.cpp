@@ -7,6 +7,7 @@
 
 #include "engine/terrain.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/join_shots.h"
 #include "npc/npc.h"
 #include "engine/vk_engine/scene_ubo.h"
 #include "engine/veg_lod.h"
@@ -1465,6 +1466,7 @@ void VulkanEngine::update_scene_ubo() {
         // it falls on and shows in the air. They take it while the hand torch is off.
         // (and an aircraft's landing light, when the player flies with its lights on: before the cars')
         if (pilot_landing_light(data.flash_pos, data.flash_dir, data.flash_col)) data.flash_vp = glm::mat4(0.0f);
+        else if (join_shots::beam(data.flash_pos, data.flash_dir, data.flash_col)) data.flash_vp = glm::mat4(0.0f);      // (the road joins' night pictures: a dipped beam before the seam)
         else if (jeep_headlights(data.flash_pos, data.flash_dir, data.flash_col)) data.flash_vp = glm::mat4(0.0f);
         else if (taxi_spot_light(data.flash_pos, data.flash_dir, data.flash_col)) data.flash_vp = glm::mat4(0.0f);      // (an aircraft taxiing after dusk: taxi_world.cpp)
     }

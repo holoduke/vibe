@@ -4,6 +4,7 @@
 // hopefully) any in-game screenshot key.
 
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/join_shots.h"
 
 #include <algorithm>
 #include <cmath>
@@ -116,6 +117,7 @@ void VulkanEngine::write_ppm(const std::string& path, uint32_t w, uint32_t h) {
         else out.write(reinterpret_cast<const char*>(row.data()),
                        static_cast<std::streamsize>(row.size()));
     }
+    if (png) join_shots::measure(all.data(), w, h, current_frame_view_.vp, path);      // (a road join's picture: its two patches, to the log)
     if (png && !stbi_write_png(path.c_str(), int(w), int(h), 3, all.data(), int(w) * 3))
         log::errorf("failed to write screenshot: %s", path.c_str());
     log::infof("screenshot written: %s (%ux%u)  brushes=%zu  dyn=%zu  proj=%zu  spark=%zu",

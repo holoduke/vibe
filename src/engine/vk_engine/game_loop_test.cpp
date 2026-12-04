@@ -265,6 +265,7 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
             p.y = std::max(sample_terrain_height(p.x, p.z), rt_.water_level);
             spawn_explosion(p, 1.0f, true);
         }
+        join_shots_tick();      // (VIBE_JOIN_SHOTS: the held camera goes round the road joins - join_shots.cpp)
         if (test_hold) {
             if (!hold_init) {
                 hold_pos = player_.position; hold_init = true;

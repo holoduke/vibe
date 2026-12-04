@@ -571,6 +571,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/water/water_solver.cpp
     src/engine/vk_engine/gpu_particles_gpu.cpp
     src/engine/vk_engine/car_smoke.cpp
+    src/engine/vk_engine/places/join_shots.cpp
     src/engine/vk_engine/smoke_volume.cpp
     src/engine/vk_engine/render/blood_fluid_gpu.cpp
     src/engine/vk_engine/water/water_spray.cpp
@@ -655,6 +656,7 @@ add_library(vibe_engine STATIC
     src/engine/scatter.cpp
     src/engine/road.cpp
     src/engine/highway.cpp
+    src/engine/road_joins.cpp
     src/engine/eztree.cpp
     src/engine/garden.cpp
     src/engine/world_props.cpp

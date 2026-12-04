@@ -23,6 +23,7 @@
 
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/join_shots.h"
 #include "engine/vk_engine/state/clouds.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/multiplayer.h"
@@ -222,7 +223,9 @@ void VulkanEngine::apply_environment(float dt) {
         }
     };
     // (VIBE_TEST_WET=<0..1>: the ground's wetness held - the puddles without waiting for the rain)
-    static const char* test_wet = std::getenv("VIBE_TEST_WET");
+    static const char* test_wet_env = std::getenv("VIBE_TEST_WET");
+    static char join_wet[8] = "1";      // (the road joins' wet pictures hold it too: join_shots.cpp)
+    const char* test_wet = test_wet_env ? test_wet_env : join_shots::wet() >= 0.0f ? join_wet : nullptr;
     if (!want) {
         ws_tick(glm::clamp(dt, 0.0f, 0.1f), 0.0f, 0.0f, 0.6f, 0.2f, 0.0f, 0.0f);
         if (test_wet) { env_->ws.film = env_->wet = glm::clamp(float(std::atof(test_wet)), 0.0f, 1.0f); env_->ws.puddle = env_->wet; env_->ws.dry_air = env_->ws.dry_sun = 0.0f; }
