@@ -2680,9 +2680,9 @@ bool PhysicsWorld::vehicle_take_cage_bent(std::vector<glm::vec3>& local, std::ve
 
 namespace vibe {
 
-bool PhysicsWorld::vehicle_take_cage_overload(std::vector<float>& per_point, std::vector<glm::vec3>& local) {
+bool PhysicsWorld::vehicle_take_cage_overload(std::vector<float>& per_point, std::vector<glm::vec3>& local, std::vector<float>* per_beam) {
     if (!vehicle_ || !vehicle_->cage) return false;
-    return vehicle_->cage->take_overload(per_point, local);
+    return vehicle_->cage->take_overload(per_point, local, per_beam);
 }
 
 }  // namespace vibe

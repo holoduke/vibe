@@ -367,6 +367,7 @@ void State::reset(const Cage& built) {
     flat = 0; burn = 0.0f; exploded = false;
     for (car_deform::Align& a : align) a = car_deform::Align{};      // (the cell is the car's own: kept)
     given.assign(cage.pos.size(), 0.0f);
+    given_beam.assign(cage.beams.size(), 0.0f);
     gen = 0;
 }
 
@@ -583,9 +584,68 @@ bool decode(const uint8_t* d, size_t n, uint8_t& car, State& s) {
 
 namespace vibe::car_damage {
 
-uint16_t overload(State& s, const Pieces& pc, const std::vector<glm::vec3>& points, const std::vector<float>& over, float hp_per_m) {
+uint16_t overload(State& s, const Pieces& pc, const std::vector<glm::vec3>& points, const std::vector<float>& over, float hp_per_m, const std::vector<float>* per_beam) {
     uint16_t off = 0;
     bool changed = false;
+    // BY THE BEAMS A PIECE IS BOLTED TO (2026-12-04, round 5). By points, a mount took the yield of every cage point
+    // within 0.6 m - all the beams that meet there, whichever way they run. The cage is coarse (its stations 0.7 m
+    // apart, four corners each), so a hinge took the yield of a corner it is not fixed to: the bonnet's hinge at the
+    // cowl that of the struck side's A-pillar corner (0.36 m off) in a side hit, a short car's door hinges that of
+    // its crushed nose. A mount sits on the structure: it takes a beam's yield only where the beam passes it - within
+    // kMountReach of the beam's line - and each beam's first kBeamGive of yield, in all, costs nothing.
+    if (per_beam && per_beam->size() == s.cage.beams.size() && points.size() == s.cage.pos.size()) {
+        if (s.given_beam.size() != per_beam->size()) s.given_beam.assign(per_beam->size(), 0.0f);
+        for (size_t b = 0; b < per_beam->size(); ++b) {
+            const float yb = (*per_beam)[b];
+            if (yb <= 0.0f) continue;
+            const float was = s.given_beam[b];
+            s.given_beam[b] += yb;
+            // (counted at both its ends, as by points: the same metres, the same hp_per_m)
+            const float counted = 2.0f * (std::max(0.0f, s.given_beam[b] - kBeamGive) - std::max(0.0f, was - kBeamGive));
+            if (counted <= 0.0f) continue;
+            // (a beam across the inside - corner to opposite corner of the box - is not one a piece can be bolted to:
+            //  it stands for the cage's stiffness against shear, and passes the cowl in a side hit)
+            const int ca = s.cage.beams[b].a, cb = s.cage.beams[b].b;
+            const bool end_face = ca / 4 == cb / 4 && (ca / 4 == 0 || ca / 4 == s.cage.stations - 1);
+            if (((ca % 4) ^ (cb % 4)) == 3 && !end_face) continue;
+            const glm::vec3 p0 = points[size_t(ca)], p1 = points[size_t(cb)];
+            const glm::vec3 d = p1 - p0;
+            const float dd = std::max(glm::dot(d, d), 1e-8f);
+            // (a beam crumples where it was struck: at the end whose joint gave more, all its beams together. Across
+            //  the car the cowl's beam is shortened by a side hit at the struck end - the far side's door hinges,
+            //  at its other end, keep theirs. e0, e1: each end's share, 1 each when they gave alike)
+            const float o0 = over[size_t(ca)], o1 = over[size_t(cb)];
+            const float e0 = o0 + o1 > 1e-6f ? 2.0f * o0 / (o0 + o1) : 1.0f, e1 = 2.0f - e0;
+            for (int k = 1; k < kPieces; ++k) {
+                if (!pc.has[k] || (s.lost & (1u << k))) continue;
+                glm::vec3 a[4];
+                const int na = anchors(pc, k, a);
+                float w = 0.0f;
+                for (int j = 0; j < na; ++j) {
+                    const float t = std::clamp(glm::dot(a[j] - p0, d) / dd, 0.0f, 1.0f);
+                    w = std::max(w, (1.0f - glm::distance(a[j], p0 + d * t) / kMountReach) * (e0 + (e1 - e0) * t));
+                }
+                if (w <= 0.0f) continue;
+                // (a hinged piece - a door, the bonnet, the boot lid - hangs from a pillar or the cowl by hinges and
+                //  a latch: pushed through it, across its face, it tears off; crushed along its face it jams, which
+                //  the hinges carry. So it counts as far as the beam's crushed end was pushed across its face (from
+                //  where it was built, cos squared): not a short car's doors next to its crushed nose, nor a bonnet
+                //  over a cowl shortened by a side hit. A bolted panel - bumper, wing - takes it whichever way)
+                const bool door = k == kDoorL || k == kDoorR, lid = k == kBonnet || k == kBoot;
+                if (door || lid) {
+                    const glm::vec3 m = e0 * (p0 - s.cage.rest[size_t(ca)]) + e1 * (p1 - s.cage.rest[size_t(cb)]);
+                    const float mm = glm::dot(m, m);
+                    const float c = mm > 1e-8f ? (door ? m.x : m.y) / std::sqrt(mm) : 0.0f;
+                    w *= c * c;
+                }
+                s.hp[k] -= hp_per_m * counted * w;
+                changed = true;
+                if (s.hp[k] <= 0.0f) { s.hp[k] = 0.0f; s.lost |= uint16_t(1u << k); off |= uint16_t(1u << k); }
+            }
+        }
+        if (changed) ++s.gen;
+        return off;
+    }
     // (only the yield round a piece's hinges, latch or mounts costs it - falling off as 1 - d / 0.6 m. Until
     //  2026-11-27, late, every point within 0.3 m of a piece's box did: the doors' boxes held half the
     //  cage's points, and a hard crash anywhere strains the long beams the whole length of the car)

@@ -143,6 +143,7 @@ struct State {
     // THE GIVE (2026-12-04, round 4): the yield each cage point has taken so far (overload): the first kMountGive of it
     // costs no piece anything. Kept by the machine that runs the overload; not sent.
     std::vector<float> given;
+    std::vector<float> given_beam;     // the same by beam (overload with per_beam; round 5)
     void reset(const Cage& built);     // as new: the cage as built, full hit points, no marks
     bool loose(int p) const { return hp[p] < 0.5f * piece_hp(p); }
 };
@@ -178,7 +179,11 @@ uint16_t explode(State& s, const Pieces& pc);
 // costs the pieces whose mounts are within 0.6 m of it `hp_per_m` x that. Returns the pieces that came off (bits).
 constexpr float kMountGive = 1.2f;
 constexpr float kHpPerMetre = 300.0f;      // (what the game passes; 600 until 2026-12-04 round 4)
-uint16_t overload(State& s, const Pieces& pc, const std::vector<glm::vec3>& points, const std::vector<float>& over, float hp_per_m);
+// `per_beam` (the cage car's take_overload by beam, in the cage's beams' order): the beams that pass within kMountReach of a
+// piece's mounts cost it, past each beam's first kBeamGive (State::given_beam) - what the game uses since round 5. Not the
+// beams across the inside; most at the end that gave more; a door / lid only as far as it was pushed across its face.
+constexpr float kMountReach = 0.40f, kBeamGive = 0.2f;
+uint16_t overload(State& s, const Pieces& pc, const std::vector<glm::vec3>& points, const std::vector<float>& over, float hp_per_m, const std::vector<float>* per_beam = nullptr);
 
 // A vertex of the skin where the damage puts it. `p`, `n` as built; `scratch` out: 0 .. 1.
 void deform(const State& s, const std::vector<Frame>& rest_f, const std::vector<Frame>& now_f, const Bind& b,

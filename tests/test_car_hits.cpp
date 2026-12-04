@@ -169,7 +169,7 @@ struct Run {
 
 // ---- a wall at `kmh`: `way` 0 head-on, 1 glancing (the car's path 30 degrees off the wall's face), 2 side-on
 struct WallHit { float e = 0.0f, kept = 0.0f, spin = 0.0f, tilt = 0.0f, rest_s = 0.0f, energy_left = 0.0f, dent = 0.0f, along = 0.0f, crush = 0.0f, peak_g = 0.0f; bool finite = true; };
-WallHit wall_hit(const char* dir, int way, float kmh, int tyre_model = 0, std::vector<glm::vec3>* shape = nullptr, std::vector<float>* over = nullptr, std::vector<glm::vec3>* over_pts = nullptr, float car_friction = -1.0f) {
+WallHit wall_hit(const char* dir, int way, float kmh, int tyre_model = 0, std::vector<glm::vec3>* shape = nullptr, std::vector<float>* over = nullptr, std::vector<glm::vec3>* over_pts = nullptr, float car_friction = -1.0f, std::vector<float>* over_beams = nullptr) {
     WallHit r;
     Run S; S.init(dir, tyre_model);
     if (car_friction >= 0.0f) { S.world.wall_other = 1; S.world.wall_friction = car_friction; }      // (the wall is a car's side that does not move)
@@ -230,7 +230,7 @@ WallHit wall_hit(const char* dir, int way, float kmh, int tyre_model = 0, std::v
         *shape = S.car.nodes_world();
         for (glm::vec3& x : *shape) x = Rt * (x - glm::vec3(P[3]));
     }
-    if (over && over_pts) { over->clear(); over_pts->clear(); S.car.take_overload(*over, *over_pts); }
+    if (over && over_pts) { over->clear(); over_pts->clear(); S.car.take_overload(*over, *over_pts, over_beams); }
     return r;
 }
 
@@ -662,16 +662,16 @@ TEST_CASE("a damaged car drives worse: a bent front wheel pulls, a crushed nose 
 
 TEST_CASE("what a hit costs the pieces: hit points per metre of the cage's yield", "[car_hits][car_hp]") {
     // The game: the blow's own hit (car_damage::hit at the closing speed, where it landed) and then the cage's overload,
-    // `hp_per_m` x each point's metres of yield to the pieces held within 0.6 m of it (car_damage::overload; vk_engine
-    // car_damage.cpp passes 600). A head-on, a glancing blow, a side-on blow into a wall at 60 km/h.
+    // `hp_per_m` x each beam's metres of yield to the pieces mounted within kMountReach of it (car_damage::overload by
+    // beam; vk_engine car_damage.cpp passes kHpPerMetre). A head-on, a glancing blow, a side-on blow into a wall.
     std::printf("\n[car_hits] a wall at 60 and 30 km/h: the pieces' hit points left (%%), by hit points per metre of yield;  * = came off\n");
     std::printf("[car_hits] car     blow   km/h yield m | per m  bumperF bumperR bonnet  boot  wingL wingR doorL doorR   off  (the blow's own hit alone: off)\n");
     for (float kmh : { 60.0f, 30.0f })
     for (const char* dir : { "saloon", "jeep", "van" })
         for (int way = 0; way < 3; ++way) {
-            std::vector<float> ov; std::vector<glm::vec3> pts;
+            std::vector<float> ov, ob; std::vector<glm::vec3> pts;
             const Built B = build(dir);
-            const WallHit w = wall_hit(dir, way, kmh, 0, nullptr, &ov, &pts);
+            const WallHit w = wall_hit(dir, way, kmh, 0, nullptr, &ov, &pts, -1.0f, &ob);
             float total = 0.0f;
             for (float o : ov) total += o;
             total *= 0.5f;      // (each beam's yield is counted at both its ends)
@@ -685,7 +685,7 @@ TEST_CASE("what a hit costs the pieces: hit points per metre of the cage's yield
             for (float per_m : { 600.0f, car_damage::kHpPerMetre, 150.0f }) {
                 Damage D = damage_of(B, dir);
                 car_damage::hit(D.st, D.pc, p, n_in, closing, way == 1 ? 14.0f : 0.0f, 1.0f, false);
-                car_damage::overload(D.st, D.pc, pts, ov, per_m);
+                car_damage::overload(D.st, D.pc, pts, ov, per_m, &ob);      // (by beam, as the game)
                 int off = 0;
                 std::printf("[car_hits] %-7s %-9s %2.0f %5.2f  |  %4.0f ", dir, way == 0 ? "head-on" : way == 1 ? "glancing" : "side-on", double(kmh), double(total), double(per_m));
                 for (int k : { int(car_damage::kBumperF), int(car_damage::kBumperR), int(car_damage::kBonnet), int(car_damage::kBoot), int(car_damage::kWingL), int(car_damage::kWingR), int(car_damage::kDoorL), int(car_damage::kDoorR) }) {
@@ -695,7 +695,12 @@ TEST_CASE("what a hit costs the pieces: hit points per metre of the cage's yield
                     else std::printf("  %3.0f%s ", double(100.0f * D.st.hp[k] / car_damage::piece_hp(k)), gone ? "*" : " ");
                 }
                 std::printf("   %d     (%d)\n", off, off_hit);
-                if (per_m != car_damage::kHpPerMetre || std::string(dir) != "saloon") continue;
+                if (per_m != car_damage::kHpPerMetre) continue;
+                // (round 5: a head-on at 60 costs any car the bumper, the bonnet, the wings at most - not a short car's doors)
+                if (way == 0 && kmh > 45.0f) for (int k : { int(car_damage::kDoorL), int(car_damage::kDoorR), int(car_damage::kBoot), int(car_damage::kBumperR) }) CHECK(((D.st.lost >> k) & 1) == 0);
+                if (std::string(dir) != "saloon") continue;
+                // (round 5: side-on at 60 the struck side's door and wing come off, and nothing else)
+                if (way == 2 && kmh > 45.0f) CHECK(D.st.lost == uint16_t((1u << car_damage::kDoorR) | (1u << car_damage::kWingR)));
                 // (the game's rate: a 60 km/h head-on costs a big share and leaves the car whole; 30 km/h costs little; side-on the
                 //  struck side (+x, the right) pays and the far side and the ends keep their pieces)
                 if (way == 0 && kmh > 45.0f) { CHECK(off >= 2); CHECK(off <= 4); }

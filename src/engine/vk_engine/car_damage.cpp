@@ -516,11 +516,11 @@ void VulkanEngine::car_damage_tick(float dt) {
                 ++C->st.gen; ++C->changes;
             }
         // (the pieces lose hit points by the beams' overload round them - as the studied car's parts do)
-        std::vector<float> ov; std::vector<glm::vec3> pts;
-        if (physics_->vehicle_take_cage_overload(ov, pts))
+        std::vector<float> ov, ob; std::vector<glm::vec3> pts;
+        if (physics_->vehicle_take_cage_overload(ov, pts, &ob))
             if (auto* C = X.car(*jeep_, true)) {
                 const uint16_t g = C->st.gen;
-                const uint16_t off = car_damage::overload(C->st, C->model->pieces, pts, ov, car_damage::kHpPerMetre);
+                const uint16_t off = car_damage::overload(C->st, C->model->pieces, pts, ov, car_damage::kHpPerMetre, &ob);
                 if (C->st.gen != g) ++C->changes;
                 if (off && g_log()) log::infof("[car damage] %s: a piece came off by the cage's overload", jeep_->dir.c_str());
             }

@@ -118,7 +118,7 @@ public:
     // points: what the damage draws and sends) and its beams' rest lengths.
     bool take_bent(std::vector<glm::vec3>& local, std::vector<float>& rest);
     // Each point's beams' overload since the last call (metres of yield, summed) and the points (car's frame).
-    bool take_overload(std::vector<float>& per_point, std::vector<glm::vec3>& local);
+    bool take_overload(std::vector<float>& per_point, std::vector<glm::vec3>& local, std::vector<float>* per_beam = nullptr);      // (per_beam: the same by beam, in Params::beams' order)
     std::vector<Hit>& hits() { return hits_; }
     int trips() const { return trips_; }                                         // (wheels stopped sideways by a kerb so far; tests)
     bool wheel_held(int w) const { return w >= 0 && w < 4 && held_[w]; }       // (a wheel held against a kerb's face now; tests)
@@ -161,6 +161,7 @@ private:
     std::vector<float> m_, im_, rest_, rest0_;
     std::vector<float> yield_;                         // per beam: the strain it yields at (init: from the car's weight)
     std::vector<float> over_;                          // per point: the beams' overload (yield excess, m) since take_overload
+    std::vector<float> over_b_;                        // per beam: the same (take_overload's per_beam)
     bool bent_ = false;
     bool crush_ = true;                                // the beams yield at a force set by the car's weight (Params::crush_g; VIBE_CAR_CRUSH=0: as before)
     static constexpr float kYieldStrain = 0.012f;

@@ -133,6 +133,7 @@ void Car::init(const Params& p, const glm::mat4& pose) {
         for (size_t b = 0; b < yield_.size(); ++b) yield_[b] = std::clamp(fy / (std::max(P_.chassis_k, 1.0f) * rest0_[b]), std::min(P_.crush_min, kYieldStrain), kYieldStrain);
     }
     over_.assign(ns_, 0.0f);
+    over_b_.assign(P_.beams.size(), 0.0f);
     x_.resize(N); v_.assign(N, glm::vec3(0.0f));
     // (the points are kept relative to an origin near them - org_, moved with the car every step: in
     //  world co-ordinates a kilometre and more from home a float holds a tenth of a millimetre, and a
@@ -746,7 +747,7 @@ void Car::substep(float h) {
             const float moved = std::abs(rest_[b] - was);
             // (the overload counted as before: there a beam's excess was counted again every substep while a
             //  quarter of it went - four times the length it gave in all)
-            if (moved > 0.0f) { over_[P_.beams[b].first] += 4.0f * moved; over_[P_.beams[b].second] += 4.0f * moved; bent_ = true; }
+            if (moved > 0.0f) { over_[P_.beams[b].first] += 4.0f * moved; over_[P_.beams[b].second] += 4.0f * moved; over_b_[b] += 4.0f * moved; bent_ = true; }
         }
     for (int it = 0; it < 2; ++it) {
         for (size_t b = 0; b < P_.beams.size(); ++b) {
@@ -773,7 +774,7 @@ void Car::substep(float h) {
         if (std::abs(e) <= ey) continue;
         const float excess = (L - rest_[b]) - (e > 0.0f ? ey : -ey) * rest0_[b];
         rest_[b] = std::clamp(rest_[b] + 0.25f * excess, 0.5f * rest0_[b], 1.5f * rest0_[b]);
-        over_[P_.beams[b].first] += std::abs(excess); over_[P_.beams[b].second] += std::abs(excess);      // (the overload: pieces near it lose hit points - take_overload)
+        over_[P_.beams[b].first] += std::abs(excess); over_[P_.beams[b].second] += std::abs(excess); over_b_[b] += std::abs(excess);      // (the overload: pieces near it lose hit points - take_overload)
         bent_ = true;
     }
     static thread_local std::vector<float> corr;
@@ -1013,12 +1014,14 @@ bool Car::take_bent(std::vector<glm::vec3>& local, std::vector<float>& rest) {
 
 namespace vibe::cage_car {
 
-bool Car::take_overload(std::vector<float>& per_point, std::vector<glm::vec3>& local) {
+bool Car::take_overload(std::vector<float>& per_point, std::vector<glm::vec3>& local, std::vector<float>* per_beam) {
     bool any = false;
     for (float o : over_) any |= o > 0.0f;
     if (!any) return false;
     per_point = over_;
     std::fill(over_.begin(), over_.end(), 0.0f);
+    if (per_beam) *per_beam = over_b_;
+    std::fill(over_b_.begin(), over_b_.end(), 0.0f);
     const glm::mat3 Rt = glm::transpose(R_);
     local.resize(ns_);
     for (size_t i = 0; i < ns_; ++i) local[i] = Rt * (x_[i] - c_) + c0_;
