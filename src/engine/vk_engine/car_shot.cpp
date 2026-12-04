@@ -150,7 +150,7 @@ void VulkanEngine::car_shot_apply(JeepState& J, glm::vec3 hit, glm::vec3 dir, bo
         s.count = o.tyre >= 0 ? 6 : 10;
         s.pos = hit - dir * 0.03f; s.pos_jit = glm::vec3(0.02f);
         s.vel = glm::reflect(dir, glm::normalize(-dir + glm::vec3(0.0f, 0.3f, 0.0f))) * (o.tyre >= 0 ? 1.5f : 6.0f); s.cone = 0.5f; s.speed_jit = 0.6f; s.vel_jit = 1.0f;
-        s.size = o.tyre >= 0 ? 0.10f : 0.010f; s.life = o.tyre >= 0 ? 1.2f : 0.6f; s.life_jit = 0.4f;
+        s.size = o.tyre >= 0 ? 0.10f : 0.0016f; s.life = o.tyre >= 0 ? 1.2f : 0.3f; s.life_jit = 0.4f;      // (steel's flecks: engine/impact_sparks.h, 2026-12-04)
         s.color = o.tyre >= 0 ? glm::vec3(0.3f) : glm::vec3(1.0f, 0.6f, 0.25f); s.opacity = o.tyre >= 0 ? 0.5f : 1.0f;
         s.floor_y = car_ground(hit.x, hit.z) - 0.02f;
         gpup::emit(s);

@@ -2708,3 +2708,52 @@ void PhysicsWorld::vehicle_wheel_off(int w, bool off) {
 }
 
 }  // namespace vibe
+
+// ---- THE LOOSE PIECES OF ROADSIDE THINGS (2026-12-04; engine/prop_break.h, vk_engine/places/roadside_break.cpp) ----
+namespace vibe {
+
+uint32_t PhysicsWorld::add_debris_compound(const StaticBox* boxes, size_t n, glm::vec3 pos, glm::quat rot, float mass, glm::vec3 linvel, glm::vec3 angvel) {
+    if (!boxes || n == 0 || !(mass > 0.0f)) return 0;
+    JPH::StaticCompoundShapeSettings cs;
+    for (size_t i = 0; i < n; ++i) {
+        const glm::vec3 h = glm::max(boxes[i].half_extents, glm::vec3(0.012f));
+        const float r = std::min(0.05f, 0.4f * std::min({ h.x, h.y, h.z }));
+        cs.AddShape(JPH::Vec3(boxes[i].center.x, boxes[i].center.y, boxes[i].center.z), JPH::Quat::sIdentity(), new JPH::BoxShapeSettings(JPH::Vec3(h.x, h.y, h.z), r));
+    }
+    JPH::ShapeSettings::ShapeResult sr = cs.Create();
+    if (sr.HasError()) { log::errorf("[jolt] a loose piece: %s", sr.GetError().c_str()); return 0; }
+    JPH::BodyCreationSettings bcs(sr.Get(), JPH::RVec3(pos.x, pos.y, pos.z), JPH::Quat(rot.x, rot.y, rot.z, rot.w), JPH::EMotionType::Dynamic, Layers::MOVING);
+    bcs.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;      // (the shape's spread of mass, scaled to `mass`)
+    bcs.mMassPropertiesOverride.mMass = mass;
+    bcs.mMotionQuality = JPH::EMotionQuality::LinearCast;        // (a thin pole thrown at 20 m/s must not pass through the ground)
+    bcs.mLinearVelocity = JPH::Vec3(linvel.x, linvel.y, linvel.z);
+    bcs.mAngularVelocity = JPH::Vec3(angvel.x, angvel.y, angvel.z);
+    bcs.mFriction = 0.7f; bcs.mRestitution = 0.15f;
+    const JPH::BodyID bid = impl_->system.GetBodyInterface().CreateAndAddBody(bcs, JPH::EActivation::Activate);
+    if (bid.IsInvalid()) return 0;
+    const uint32_t id = impl_->next_id++;
+    impl_->ids.emplace(id, bid);
+    impl_->id_by_body_index[bid.GetIndex()] = id;
+    return id;
+}
+
+uint32_t PhysicsWorld::add_ground_patch(const float* heights, int n, glm::vec2 origin, float cell) {
+    if (!heights || n < 4) return 0;
+    int block = 2;
+    for (int b = 8; b >= 2; b >>= 1) if (n % b == 0) { block = b; break; }
+    if (n % block != 0) return 0;
+    JPH::HeightFieldShapeSettings ss(heights, JPH::Vec3(origin.x, 0.0f, origin.y), JPH::Vec3(cell, 1.0f, cell), JPH::uint32(n));
+    ss.mBlockSize = JPH::uint32(block);
+    JPH::ShapeSettings::ShapeResult sr = ss.Create();
+    if (sr.HasError()) { log::errorf("[jolt] a ground patch: %s", sr.GetError().c_str()); return 0; }
+    JPH::BodyCreationSettings gb(sr.Get(), JPH::RVec3(0.0f, 0.0f, 0.0f), JPH::Quat::sIdentity(), JPH::EMotionType::Static, Layers::NON_MOVING);
+    gb.mFriction = 0.8f;
+    const JPH::BodyID bid = impl_->system.GetBodyInterface().CreateAndAddBody(gb, JPH::EActivation::DontActivate);
+    if (bid.IsInvalid()) return 0;
+    const uint32_t id = impl_->next_id++;
+    impl_->ids.emplace(id, bid);
+    impl_->id_by_body_index[bid.GetIndex()] = id;
+    return id;
+}
+
+}  // namespace vibe

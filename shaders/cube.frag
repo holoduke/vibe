@@ -297,6 +297,7 @@ layout(push_constant) uniform PC {
 #include "shore_tidal.glsl"   // the tidal zone on rock at the sea (sw_tidal: wrack, green weed, barnacles, lichen, rock pools)
 #include "ground_fx.glsl"      // the ground's object effects block (scene binding 60: ground_fx.cpp)
 #include "ground_paste.glsl"   // meshes pasted into the ground at their contact line (gp_*): used after cube_main_surfaces.glsl
+#include "crater_cut.glsl"     // a bomb's crater through paving that is a mesh (2026-12-04): the same pixels as cube_depth.frag drops
 #include "rock_breaker.glsl"   // the rock kit's bake, the breaker pattern, the colour strip by altitude (rk_*): the rock branch of cube_main_surfaces.glsl
 #include "interior_window.glsl"   // the room behind a window, by arithmetic (the tower's panes)
 #include "people.glsl"         // skinned characters: regions, the look block, skin / hair materials (people_surface; the skinned branch of cube_main_surfaces.glsl)
@@ -314,6 +315,9 @@ void main() {
 #ifdef VIBE_PART_BATCH
     part_batch_load(vPartInst);
     if (part_lod_dither_drop(vPartInst, gl_FragCoord.xy)) discard;      // (a level cross-fade: part_batch.glsl)
+#endif
+#ifndef VIBE_TERRAIN_ONLY
+    if (vTexParams.w < 1.5 && pc.grass_params.x < 0.5 && scene.crater_info.x > 0.5 && crater_cut(vWorldPos, abs(normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos))).y))) discard;      // (crater_cut.glsl)
 #endif
     // Default depth = rasterized depth; SPOM silhouette path may bump
     // to 1.0 below. The depth_greater qualifier on the gl_FragDepth

@@ -11,6 +11,7 @@
 // may still draw them) and nothing new is made while any wait. Home's chart only.
 //
 // To add another kind of roadside object: make it in build_stretch(). No colliders yet.
+// What of it breaks (signs, lamps, reflector posts: 2026-12-04) is listed for roadside_break.cpp at "WHAT BREAKS".
 #include "engine/vk_engine/internal.h"
 #include "engine/highway.h"
 #include "engine/vk_engine/lane_edge.h"
@@ -19,6 +20,8 @@
 #include "engine/road_signs.h"
 #include "engine/vk_engine/sign_kit.h"
 #include "engine/world_places.h"
+#include "engine/prop_break.h"
+#include "engine/vk_engine/roadside_props.h"
 
 #include <algorithm>
 #include <cmath>
@@ -112,6 +115,7 @@ bool g_st_made = false;
 // are (home coordinates) - the scene's lamp lights take the nearest of them (hw_lamps_near).
 std::vector<uint8_t> g_lamp;
 std::vector<glm::vec3> g_lamp_light;
+std::vector<uint32_t> g_lamp_light_id;        // (each one's thing: prop_break id - a lamp struck down or shot dark gives no light)
 const float kLampSide = 7.5f, kLampHigh = 8.0f, kLampArm = 2.4f;
 // The junction with the castle lane (highway.h Junction). `g_mouth[i]`: station i lies across
 // the lane's mouth - flags: 1 the lane leaves on the landward side (no lamp, no reflector post
@@ -124,6 +128,7 @@ std::vector<StopSign> g_signs;               // one a junction (highway::junctio
 struct Bay { int station = -1; highway::Junction J; };
 std::vector<Bay> g_bays;
 const float kSignU = 7.5f, kSignSide = 3.3f, kSignHigh = 2.2f;      // metres from J along the lane; from the lane's axis; the sign's middle above the road
+const float kBreakAt = 0.12f;          // where a post snaps or bends over: above the road's level beside it (its stump's top) - roadside_break.cpp
 
 // A flat polygon (a fan about its first point), seen from the side n points to.
 void fan(game::LevelMesh& m, const glm::vec3* p, int n_pts, glm::vec3 n) {
@@ -138,9 +143,10 @@ void fan(game::LevelMesh& m, const glm::vec3* p, int n_pts, glm::vec3 n) {
 // A stop sign: `foot` on the ground, `face` the way its front looks (unit, level), `right` the
 // reader's right (unit, level). An octagon 75 cm across - a white rim, a red field, the word in
 // white (letters built from bars, five by seven) - on a galvanised post, its middle kSignHigh up.
-void stop_sign(game::LevelMesh& steel, game::LevelMesh& red, game::LevelMesh& white, glm::vec3 foot, glm::vec3 face, glm::vec3 right) {
+// (`from`: where its post begins - under the ground when it stands, at the break when it is a loose piece: roadside_break.cpp)
+void stop_sign(game::LevelMesh& steel, game::LevelMesh& red, game::LevelMesh& white, glm::vec3 foot, glm::vec3 face, glm::vec3 right, float from = -0.4f) {
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
-    post(steel, foot, right, face, 0.03f, 0.03f, -0.4f, kSignHigh + 0.30f);
+    post(steel, foot, right, face, 0.03f, 0.03f, from, kSignHigh + 0.30f);
     const glm::vec3 c = foot + up * kSignHigh;
     const float R = 0.375f / 0.92388f;                          // (to a corner)
     glm::vec3 o[8], in[8], b[8];
@@ -172,6 +178,33 @@ void stop_sign(game::LevelMesh& steel, game::LevelMesh& red, game::LevelMesh& wh
                 quad(white, lc + right * x0 + up * y0, lc + right * x1 + up * y0, lc + right * x1 + up * y1, lc + right * x0 + up * y1, face);
                 col = e;
             }
+}
+// A street lamp: its pole from `from` over `b` (the road's level beside it), the arm out over the road (toward
+// `sea`), the head with its lit panel (into `lit`: the lamp mesh, or the pole's when it is dark).
+void street_lamp(game::LevelMesh& pole, game::LevelMesh& lit, glm::vec3 b, glm::vec3 dir, glm::vec3 sea, float from) {
+    const glm::vec3 up(0.0f, 1.0f, 0.0f);
+    post(pole, b, dir, sea, 0.07f, 0.07f, from, kLampHigh);
+    // the arm, out over the road: a flat bar, seen from above and below
+    const glm::vec3 a0 = b + up * kLampHigh, a1 = a0 + sea * kLampArm;
+    for (float sg : { 1.0f, -1.0f })
+        quad(pole, a0 - dir * 0.05f + up * (0.04f * sg), a1 - dir * 0.05f + up * (0.04f * sg), a1 + dir * 0.05f + up * (0.04f * sg), a0 + dir * 0.05f + up * (0.04f * sg), up * sg);
+    for (float sg : { 1.0f, -1.0f })
+        quad(pole, a0 + dir * (0.05f * sg) - up * 0.04f, a1 + dir * (0.05f * sg) - up * 0.04f, a1 + dir * (0.05f * sg) + up * 0.04f, a0 + dir * (0.05f * sg) + up * 0.04f, dir * sg);
+    // the lamp's head at the end of it: a lit panel facing down, a housing over it
+    const glm::vec3 h = a1 - up * 0.06f;
+    quad(lit, h - sea * 0.55f - dir * 0.16f, h - sea * 0.55f + dir * 0.16f, h + sea * 0.10f + dir * 0.16f, h + sea * 0.10f - dir * 0.16f, -up);
+    quad(pole, h - sea * 0.58f - dir * 0.19f + up * 0.10f, h + sea * 0.13f - dir * 0.19f + up * 0.10f, h + sea * 0.13f + dir * 0.19f + up * 0.10f, h - sea * 0.58f + dir * 0.19f + up * 0.10f, up);
+}
+// A reflector post (a plastic delineator, 1.05 m): white, a black band, two amber reflectors.
+void reflector_post(game::LevelMesh& white, game::LevelMesh& black, game::LevelMesh& amber, glm::vec3 b, glm::vec3 dir, glm::vec3 sea, float from) {
+    const glm::vec3 up(0.0f, 1.0f, 0.0f);
+    post(white, b, dir, sea, 0.06f, 0.022f, from, 1.05f);
+    post(black, b, dir, sea, 0.063f, 0.025f, 0.74f, 0.96f);
+    const glm::vec3 r = b + up * 0.85f;
+    for (float sg : { -1.0f, 1.0f }) {
+        const glm::vec3 o = r + sea * (sg * 0.027f);
+        quad(amber, o - dir * 0.035f - up * 0.07f, o + dir * 0.035f - up * 0.07f, o + dir * 0.035f + up * 0.07f, o - dir * 0.035f + up * 0.07f, sea * sg);
+    }
 }
 
 // ---------------------------------------------------------------- ROAD SIGNS (2026-12-03)
@@ -288,22 +321,8 @@ void signs_make(float wl, const std::function<float(float, float)>& drawn) {
         }
 }
 
-// The meshes of cell c's signs (a colour each).
-void build_sign_cell(size_t c, std::vector<game::LevelMesh>& out, const globe::Ring& rg) {
-    game::LevelMesh m[sign_kit::kCols];
-    for (int id : g_rs_cells[c].signs) {
-        const SignRec& q = g_rs[size_t(id)];
-        glm::vec3 o = q.o, face(q.s.face.x, 0.0f, q.s.face.y), right(q.s.face.y, 0.0f, -q.s.face.x);
-        if (rg.on) {
-            const glm::dmat2 Ji = glm::inverse(rg.J);
-            const glm::dvec2 p = rg.wp0 + Ji * (glm::dvec2(o.x, o.z) - rg.h0);
-            const glm::dvec2 a = Ji * glm::dvec2(face.x, face.z), b = Ji * glm::dvec2(right.x, right.z);
-            o = glm::vec3(float(p.x), o.y, float(p.y));
-            face = glm::normalize(glm::vec3(float(a.x), 0.0f, float(a.y)));
-            right = glm::normalize(glm::vec3(float(b.x), 0.0f, float(b.y)));
-        }
-        sign_kit::build(q.s, q.L, o, face, right, q.ground, m);
-    }
+// A sign's meshes, a colour each, into `out` with their materials.
+void sign_finish(game::LevelMesh* m, std::vector<game::LevelMesh>& out) {
     for (int k = 0; k < sign_kit::kCols; ++k) {
         if (m[k].idx.empty()) continue;
         finish(m[k], k == sign_kit::Steel ? -5 : -1, sign_kit::kTint[k]);
@@ -316,10 +335,40 @@ void build_sign_cell(size_t c, std::vector<game::LevelMesh>& out, const globe::R
         out.push_back(std::move(m[k]));
     }
 }
-// a sign's posts near a place, as boxes
+
+// The meshes of cell c's signs (a colour each).
+void build_sign_cell(size_t c, std::vector<game::LevelMesh>& out, const globe::Ring& rg) {
+    game::LevelMesh m[sign_kit::kCols];
+    for (int id : g_rs_cells[c].signs) {
+        const SignRec& q = g_rs[size_t(id)];
+        // (one that was struck or shot is a piece of its own - roadside_break.cpp; one that fell leaves its stumps)
+        const uint32_t bid = prop_break::make_id(prop_break::Source::RoadSign, uint32_t(id));
+        const prop_break::Phase ph = prop_break::session().phase(bid);
+        if (ph != prop_break::Phase::Intact) {
+            if (ph == prop_break::Phase::Fallen && !rg.on) {
+                sign_kit::Pen P; P.m = m; P.o = q.o; P.face = glm::vec3(q.s.face.x, 0.0f, q.s.face.y); P.right = glm::vec3(q.s.face.y, 0.0f, -q.s.face.x);
+                for (int i = 0; i < q.L.posts; ++i) P.post(q.L.post_x[i], -q.ground[i] - 0.6f, -q.ground[i] + kBreakAt, q.L.posts == 2 ? 0.055f : 0.04f);
+            }
+            continue;
+        }
+        glm::vec3 o = q.o, face(q.s.face.x, 0.0f, q.s.face.y), right(q.s.face.y, 0.0f, -q.s.face.x);
+        if (rg.on) {
+            const glm::dmat2 Ji = glm::inverse(rg.J);
+            const glm::dvec2 p = rg.wp0 + Ji * (glm::dvec2(o.x, o.z) - rg.h0);
+            const glm::dvec2 a = Ji * glm::dvec2(face.x, face.z), b = Ji * glm::dvec2(right.x, right.z);
+            o = glm::vec3(float(p.x), o.y, float(p.y));
+            face = glm::normalize(glm::vec3(float(a.x), 0.0f, float(a.y)));
+            right = glm::normalize(glm::vec3(float(b.x), 0.0f, float(b.y)));
+        }
+        sign_kit::build(q.s, q.L, o, face, right, q.ground, m);
+    }
+    sign_finish(m, out);
+}
+// a sign's posts near a place, as boxes (not one that fell)
 void sign_post_boxes(glm::vec3 at, float reach, float half, std::vector<PhysicsWorld::OrientedBox>& out) {
     for (const SignRec& q : g_rs) {
         if (std::abs(q.o.x - at.x) > reach || std::abs(q.o.z - at.z) > reach) continue;
+        if (prop_break::session().phase(prop_break::make_id(prop_break::Source::RoadSign, uint32_t(&q - g_rs.data()))) == prop_break::Phase::Fallen) continue;
         const glm::vec3 right(q.s.face.y, 0.0f, -q.s.face.x);
         for (int i = 0; i < q.L.posts; ++i) out.push_back({ q.o + right * q.L.post_x[i] + glm::vec3(0.0f, 1.25f - 0.5f * q.ground[i], 0.0f), glm::vec3(half, 1.30f + 0.5f * q.ground[i], half), 0.0f });
     }
@@ -328,7 +377,7 @@ void sign_post_boxes(glm::vec3 at, float reach, float half, std::vector<PhysicsW
 void make_stations(glm::vec3 base, float wl) {
     g_st_made = true;
     g_st.clear();
-    g_lamp.clear(); g_lamp_light.clear();
+    g_lamp.clear(); g_lamp_light.clear(); g_lamp_light_id.clear();
     if (highway::line_count() == 0) return;
     const std::vector<glm::vec3>& P = highway::line_points(0);
     if (P.size() < 4) return;
@@ -455,6 +504,7 @@ void make_stations(glm::vec3 base, float wl) {
             if ((g_mouth[i] & 1)) continue;
             g_lamp[i] = 1;
             g_lamp_light.push_back(g_st[i].p - g_st[i].sea * (kLampSide - kLampArm) + glm::vec3(0.0f, kLampHigh - 0.25f, 0.0f));
+            g_lamp_light_id.push_back(prop_break::make_id(prop_break::Source::Lamp, uint32_t(i)));
             // (VIBE_LOG_LAMPS=1: where they stand and which way the road runs there - for test views)
             if (static const bool lg = std::getenv("VIBE_LOG_LAMPS") != nullptr; lg && g_lamp_light.size() % 10 == 1)
                 log::infof("[lamps] street lamp %zu: road at (%.1f, %.1f, %.1f), running (%.2f, %.2f)", g_lamp_light.size() - 1,
@@ -538,7 +588,9 @@ void build_stretch(size_t c, std::vector<game::LevelMesh>& out, const globe::Rin
             face = glm::normalize(glm::vec3(float(a.x), 0.0f, float(a.y)));
             right = glm::normalize(glm::vec3(float(b.x), 0.0f, float(b.y)));
         }
-        stop_sign(steel, red, white, foot, face, right);
+        const uint32_t sid = prop_break::make_id(prop_break::Source::StopSign, uint32_t(&sg - g_signs.data()));
+        if (prop_break::session().standing_whole(sid)) stop_sign(steel, red, white, foot, face, right);
+        else if (prop_break::session().phase(sid) == prop_break::Phase::Fallen) post(steel, foot, right, face, 0.03f, 0.03f, -0.4f, kBreakAt);      // (its stump)
     }
     for (size_t i = c0; i < c1; ++i) {
         const St& s = st[i];
@@ -560,31 +612,15 @@ void build_stretch(size_t c, std::vector<game::LevelMesh>& out, const globe::Rin
             }
         }
         // -- a street lamp on the landward side (near the launch site only: g_lamp) --
+        //    (one that was struck down: its stump; one whose head was shot: dark - roadside_break.cpp)
         if (i < g_lamp.size() && g_lamp[i]) {
-            const glm::vec3 b = s.p - s.sea * kLampSide;
-            post(pole, b, s.dir, s.sea, 0.07f, 0.07f, -0.3f, kLampHigh);
-            // the arm, out over the road: a flat bar, seen from above and below
-            const glm::vec3 a0 = b + up * kLampHigh, a1 = a0 + s.sea * kLampArm;
-            for (float sg : { 1.0f, -1.0f })
-                quad(pole, a0 - s.dir * 0.05f + up * (0.04f * sg), a1 - s.dir * 0.05f + up * (0.04f * sg), a1 + s.dir * 0.05f + up * (0.04f * sg), a0 + s.dir * 0.05f + up * (0.04f * sg), up * sg);
-            for (float sg : { 1.0f, -1.0f })
-                quad(pole, a0 + s.dir * (0.05f * sg) - up * 0.04f, a1 + s.dir * (0.05f * sg) - up * 0.04f, a1 + s.dir * (0.05f * sg) + up * 0.04f, a0 + s.dir * (0.05f * sg) + up * 0.04f, s.dir * sg);
-            // the lamp's head at the end of it: a lit panel facing down, a housing over it
-            const glm::vec3 h = a1 - up * 0.06f;
-            quad(lamp, h - s.sea * 0.55f - s.dir * 0.16f, h - s.sea * 0.55f + s.dir * 0.16f, h + s.sea * 0.10f + s.dir * 0.16f, h + s.sea * 0.10f - s.dir * 0.16f, -up);
-            quad(pole, h - s.sea * 0.58f - s.dir * 0.19f + up * 0.10f, h + s.sea * 0.13f - s.dir * 0.19f + up * 0.10f, h + s.sea * 0.13f + s.dir * 0.19f + up * 0.10f, h - s.sea * 0.58f + s.dir * 0.19f + up * 0.10f, up);
+            const uint32_t id = prop_break::make_id(prop_break::Source::Lamp, uint32_t(i));
+            if (prop_break::session().standing_whole(id)) street_lamp(pole, prop_break::session().dark(id) ? pole : lamp, s.p - s.sea * kLampSide, s.dir, s.sea, -0.3f);
+            else post(pole, s.p - s.sea * kLampSide, s.dir, s.sea, 0.07f, 0.07f, -0.3f, kBreakAt);
         }
         // -- a reflector post on the landward side, every 48 m --
-        if (i % 12 == 6 && !(mouth(i) & 1)) {
-            const glm::vec3 b = s.p - s.sea * 6.7f;
-            post(white, b, s.dir, s.sea, 0.06f, 0.022f, -0.2f, 1.05f);
-            post(black, b, s.dir, s.sea, 0.063f, 0.025f, 0.74f, 0.96f);
-            const glm::vec3 r = b + up * 0.85f;
-            for (float sg : { -1.0f, 1.0f }) {
-                const glm::vec3 o = r + s.sea * (sg * 0.027f);
-                quad(amber, o - s.dir * 0.035f - up * 0.07f, o + s.dir * 0.035f - up * 0.07f, o + s.dir * 0.035f + up * 0.07f, o - s.dir * 0.035f + up * 0.07f, s.sea * sg);
-            }
-        }
+        if (i % 12 == 6 && !(mouth(i) & 1) && prop_break::session().standing_whole(prop_break::make_id(prop_break::Source::Reflector, uint32_t(i))))
+            reflector_post(white, black, amber, s.p - s.sea * 6.7f, s.dir, s.sea, -0.2f);
     }
     if (!steel.idx.empty()) { finish(steel, -5, glm::vec3(0.56f, 0.58f, 0.60f)); out.push_back(std::move(steel)); }
     if (!white.idx.empty()) { finish(white, -1, glm::vec3(0.80f, 0.80f, 0.78f)); out.push_back(std::move(white)); }
@@ -601,9 +637,176 @@ void build_stretch(size_t c, std::vector<game::LevelMesh>& out, const globe::Rin
     }
 }
 
+// ---------------------------------------------------------------- WHAT BREAKS (2026-12-04)
+// The road's breakable things for roadside_break.cpp (roadside_props.h): road signs (g_rs), the stop signs
+// (g_signs), street lamps and reflector posts (by station). A thing that is not standing whole is left out of its
+// chunk above (a fallen one leaves its stump) and drawn as a piece of its own; its chunk is made again when that
+// changes (VulkanEngine::hw_chunk_remake). The track's pieces have chunks of their own: kTrackId + cell.
+constexpr int kTrackId = 3 << 20;
+constexpr float kTrackLoad = 700.0f, kTrackFree = 900.0f;
+bool stop_sign_fell(const StopSign& sg) { return prop_break::session().phase(prop_break::make_id(prop_break::Source::StopSign, uint32_t(&sg - g_signs.data()))) == prop_break::Phase::Fallen; }
+bool lamp_fell(size_t i) { return prop_break::session().phase(prop_break::make_id(prop_break::Source::Lamp, uint32_t(i))) == prop_break::Phase::Fallen; }
+bool has_reflector(size_t i) { return i < g_st.size() && i % 12 == 6 && !(i < g_mouth.size() && (g_mouth[i] & 1)); }
+void finish_piece(std::vector<game::LevelMesh>& out, game::LevelMesh& m, int tex, glm::vec3 tint, glm::vec3 glow = glm::vec3(0.0f)) {
+    if (m.idx.empty()) return;
+    finish(m, tex, tint); m.emissive = glow;
+    out.push_back(std::move(m));
+}
+
 }  // namespace
 
+namespace roadside {
+
+using prop_break::Kind;
+using prop_break::Source;
+
+static bool road_item_of(uint32_t id, Item& it) {
+    const uint32_t i = prop_break::index_of(id);
+    it = Item{}; it.id = id;
+    switch (prop_break::source_of(id)) {
+    case Source::RoadSign: {
+        if (i >= g_rs.size()) return false;
+        const SignRec& q = g_rs[i];
+        it.kind = (q.L.posts == 2 || q.L.w > 1.3f) ? Kind::SignBoard : Kind::SignPlate;
+        it.o = q.o; it.az = glm::vec3(q.s.face.x, 0.0f, q.s.face.y); it.ax = glm::vec3(q.s.face.y, 0.0f, -q.s.face.x);
+        it.posts = q.L.posts; it.post_x[0] = q.L.post_x[0]; it.post_x[1] = q.L.post_x[1];
+        it.post_r = q.L.posts == 2 ? 0.055f : 0.04f;
+        it.post_y0 = -std::max(q.ground[0], q.L.posts == 2 ? q.ground[1] : q.ground[0]);
+        it.post_y1 = q.L.y0 + q.L.h - 0.04f;
+        const float lo = q.L.plate_h > 0.0f ? q.L.y0 - 0.06f - q.L.plate_h : q.L.y0, hi = q.L.y0 + q.L.h;
+        it.plate_c = glm::vec3(0.0f, 0.5f * (lo + hi), 0.012f); it.plate_h = glm::vec3(0.5f * std::max(q.L.w, q.L.plate_w), 0.5f * (hi - lo), 0.014f);
+        it.com_h = 0.6f * it.plate_c.y + 0.4f * 0.5f * it.post_y1 - it.post_y0; it.len = it.post_y1 - it.post_y0;
+        return true;
+    }
+    case Source::StopSign: {
+        if (i >= g_signs.size()) return false;
+        const StopSign& sg = g_signs[i];
+        it.kind = Kind::SignPlate;
+        it.o = sg.base; it.az = glm::vec3(sg.w.x, 0.0f, sg.w.y); it.ax = glm::vec3(sg.w.y, 0.0f, -sg.w.x);
+        it.post_r = 0.03f; it.post_y0 = 0.0f; it.post_y1 = kSignHigh + 0.30f;
+        it.plate_c = glm::vec3(0.0f, kSignHigh, 0.036f); it.plate_h = glm::vec3(0.375f, 0.375f, 0.012f);
+        it.com_h = 1.7f; it.len = it.post_y1;
+        return true;
+    }
+    case Source::Lamp: {
+        if (i >= g_lamp.size() || !g_lamp[i] || i >= g_st.size()) return false;
+        const St& s = g_st[i];
+        it.kind = Kind::LampPost;
+        it.o = s.p - s.sea * kLampSide; it.ax = s.dir; it.az = s.sea;
+        it.post_r = 0.07f; it.post_y0 = 0.0f; it.post_y1 = kLampHigh;
+        it.head_c = glm::vec3(0.0f, kLampHigh - 0.04f, kLampArm - 0.22f); it.head_h = glm::vec3(0.19f, 0.09f, 0.36f);
+        it.com_h = 4.4f; it.len = kLampHigh;
+        return true;
+    }
+    case Source::Reflector: {
+        if (!has_reflector(i)) return false;
+        const St& s = g_st[i];
+        it.kind = Kind::ReflectorPost;
+        it.o = s.p - s.sea * 6.7f; it.ax = s.dir; it.az = s.sea;
+        it.post_r = 0.06f; it.post_y0 = 0.0f; it.post_y1 = 1.05f;
+        it.com_h = 0.55f; it.len = 1.05f;
+        return true;
+    }
+    default: return false;
+    }
+}
+
+bool road_item(uint32_t id, Item& out) { return globe::current().home && road_item_of(id, out); }
+
+void road_items_near(glm::vec3 at, float reach, std::vector<Item>& out) {
+    if (!globe::current().home) return;
+    auto near_at = [&](glm::vec3 p) { return std::abs(p.x - at.x) < reach && std::abs(p.z - at.z) < reach; };
+    Item it;
+    for (size_t i = 0; i < g_rs.size(); ++i) if (near_at(g_rs[i].o) && road_item_of(prop_break::make_id(Source::RoadSign, uint32_t(i)), it)) out.push_back(it);
+    for (size_t i = 0; i < g_signs.size(); ++i) if (near_at(g_signs[i].base) && road_item_of(prop_break::make_id(Source::StopSign, uint32_t(i)), it)) out.push_back(it);
+    if (g_st.empty()) return;
+    // (the stations near `at`: 4 m apart along the road - look round the nearest only where the road comes near)
+    for (size_t i = 0; i < g_st.size(); ++i) {
+        if (!near_at(g_st[i].p)) { if (std::abs(g_st[i].p.x - at.x) > reach + 400.0f || std::abs(g_st[i].p.z - at.z) > reach + 400.0f) i += 60; continue; }
+        if (i < g_lamp.size() && g_lamp[i] && road_item_of(prop_break::make_id(Source::Lamp, uint32_t(i)), it)) out.push_back(it);
+        if (has_reflector(i) && road_item_of(prop_break::make_id(Source::Reflector, uint32_t(i)), it)) out.push_back(it);
+    }
+}
+
+void road_piece(uint32_t id, bool whole, std::vector<game::LevelMesh>& meshes, std::vector<PhysicsWorld::StaticBox>& boxes) {
+    Item it;
+    if (!road_item_of(id, it)) return;
+    const uint32_t i = prop_break::index_of(id);
+    const glm::vec3 X(1.0f, 0.0f, 0.0f), Z(0.0f, 0.0f, 1.0f), O(0.0f);
+    float from = whole ? it.post_y0 - 0.3f : it.post_y0 + kBreakAt;
+    switch (prop_break::source_of(id)) {
+    case Source::RoadSign: {
+        const SignRec& q = g_rs[i];
+        float g[2] = { q.ground[0], q.ground[1] };
+        if (!whole) for (int k = 0; k < 2; ++k) g[k] -= 0.6f + kBreakAt;
+        game::LevelMesh m[sign_kit::kCols];
+        sign_kit::build(q.s, q.L, O, Z, X, g, m);
+        sign_finish(m, meshes);
+        for (int k = 0; k < q.L.posts; ++k) {
+            const float y0 = -g[k] - 0.6f, y1 = it.post_y1;
+            boxes.push_back({ glm::vec3(q.L.post_x[k], 0.5f * (y0 + y1), -(it.post_r + 0.004f)), glm::vec3(it.post_r, 0.5f * (y1 - y0), it.post_r) });
+        }
+        boxes.push_back({ it.plate_c, it.plate_h });
+        break;
+    }
+    case Source::StopSign: {
+        game::LevelMesh steel, red, white;
+        stop_sign(steel, red, white, O, Z, X, from);
+        finish_piece(meshes, steel, -5, glm::vec3(0.56f, 0.58f, 0.60f));
+        finish_piece(meshes, red, -1, glm::vec3(0.62f, 0.035f, 0.03f));
+        finish_piece(meshes, white, -1, glm::vec3(0.80f, 0.80f, 0.78f));
+        boxes.push_back({ glm::vec3(0.0f, 0.5f * (from + it.post_y1), 0.0f), glm::vec3(0.03f, 0.5f * (it.post_y1 - from), 0.03f) });
+        boxes.push_back({ it.plate_c, it.plate_h });
+        break;
+    }
+    case Source::Lamp: {
+        game::LevelMesh pole, lit;
+        const bool dark = !whole || prop_break::session().dark(id);
+        street_lamp(pole, dark ? pole : lit, O, X, Z, from);
+        finish_piece(meshes, pole, -5, glm::vec3(0.34f, 0.36f, 0.38f));
+        if (!lit.idx.empty()) { finish(lit, -1, glm::vec3(1.0f, 0.96f, 0.86f)); lit.emissive = glm::vec3(3.4f, 3.2f, 2.7f); lit.full_emissive = true; meshes.push_back(std::move(lit)); }
+        boxes.push_back({ glm::vec3(0.0f, 0.5f * (from + kLampHigh), 0.0f), glm::vec3(0.07f, 0.5f * (kLampHigh - from), 0.07f) });
+        boxes.push_back({ glm::vec3(0.0f, kLampHigh, 0.5f * kLampArm), glm::vec3(0.05f, 0.04f, 0.5f * kLampArm) });
+        boxes.push_back({ it.head_c, it.head_h });
+        break;
+    }
+    case Source::Reflector: {
+        game::LevelMesh white, black, amber;
+        reflector_post(white, black, amber, O, X, Z, from);
+        finish_piece(meshes, white, -1, glm::vec3(0.80f, 0.80f, 0.78f));
+        finish_piece(meshes, black, -1, glm::vec3(0.02f, 0.02f, 0.022f));
+        finish_piece(meshes, amber, -1, glm::vec3(0.95f, 0.50f, 0.06f));
+        boxes.push_back({ glm::vec3(0.0f, 0.5f * (from + 1.05f), 0.0f), glm::vec3(0.06f, 0.5f * (1.05f - from), 0.022f) });
+        break;
+    }
+    default: break;
+    }
+}
+
+int road_chunk_of(uint32_t id) {
+    const uint32_t i = prop_break::index_of(id);
+    switch (prop_break::source_of(id)) {
+    case Source::RoadSign:
+        for (size_t c = 0; c < g_rs_cells.size(); ++c) for (int k : g_rs_cells[c].signs) if (uint32_t(k) == i) return kSignId + int(c);
+        return -1;
+    case Source::StopSign: return i < g_signs.size() && g_signs[i].station >= 0 ? int(size_t(g_signs[i].station) / kStretch) : -1;
+    case Source::Lamp: case Source::Reflector: return int(i / kStretch);
+    case Source::TrackPost: case Source::TrackBoard: case Source::TrackBale: return track_cell_of(id) >= 0 ? kTrackId + track_cell_of(id) : -1;
+    default: return -1;
+    }
+}
+
+}  // namespace roadside
+
 namespace { uint32_t g_serial = 0; }       // the chart the stretches are laid out in (globe::chart_serial)
+
+// The meshes of roadside chunk `id` (a stretch, a lane's wall, a cell of signs, a cell of the track's pieces).
+static void hw_build_chunk(int id, std::vector<game::LevelMesh>& lms, const globe::Ring& rg, const lane_edge::Ground& lane_ground) {
+    if (id >= kTrackId) roadside::track_cell_meshes(id - kTrackId, lms);
+    else if (id >= kSignId) build_sign_cell(size_t(id - kSignId), lms, rg);
+    else if (id >= kLaneId) lane_edge::build_stretch(size_t(id - kLaneId), lane_ground, lms);
+    else build_stretch(size_t(id), lms, rg);
+}
 
 // The engine's coordinates have just shifted by whole tiles (old = new + s): every part's
 // transform takes the shift, now - a frame later the rail would be drawn 6 km off for a frame.
@@ -624,6 +827,7 @@ void VulkanEngine::hw_objects_shift(glm::dvec2 s) {
 // Once a frame (game_loop.cpp): frees the stretches left behind, makes the nearest one that is
 // wanted and missing.
 void VulkanEngine::hw_objects_poll() {
+    rbreak_tick(last_frame_dt_);          // (what breaks beside the road: cars that strike it, its loose pieces - roadside_break.cpp)
     // What was freed waits out the frames in flight.
     for (auto it = hw_retired_.begin(); it != hw_retired_.end();) {
         if (--it->first > 0) { ++it; continue; }
@@ -684,9 +888,9 @@ void VulkanEngine::hw_objects_poll() {
     // Free: everything when home is left, otherwise what is beyond kFree.
     for (size_t k = 0; k < hw_chunks_.size();) {
         const int id = hw_chunks_[k].first;
-        const bool sign = id >= kSignId, lane = !sign && id >= kLaneId;
-        const glm::vec3 m = sign ? sign_cell_middle(size_t(id - kSignId)) : lane ? lane_edge::stretch_middle(size_t(id - kLaneId)) : stretch_middle(size_t(id));
-        if ((lane ? lane_here : here) && !rechart && glm::distance(glm::vec2(m.x, m.z), glm::vec2(eye.x, eye.z)) < (sign ? kSignFree : lane ? kLaneFree : kFree) && eye.y - m.y < 2500.0f) { ++k; continue; }
+        const bool track = id >= kTrackId, sign = !track && id >= kSignId, lane = !sign && !track && id >= kLaneId;
+        const glm::vec3 m = track ? roadside::track_cell_middle(id - kTrackId) : sign ? sign_cell_middle(size_t(id - kSignId)) : lane ? lane_edge::stretch_middle(size_t(id - kLaneId)) : stretch_middle(size_t(id));
+        if ((lane || track ? lane_here : here) && !rechart && glm::distance(glm::vec2(m.x, m.z), glm::vec2(eye.x, eye.z)) < (track ? kTrackFree : sign ? kSignFree : lane ? kLaneFree : kFree) && eye.y - m.y < 2500.0f) { ++k; continue; }
         hw_retired_.emplace_back(12, std::move(hw_chunks_[k].second));
         hw_chunks_.erase(hw_chunks_.begin() + ptrdiff_t(k));
         ++hw_gen_;
@@ -723,11 +927,27 @@ void VulkanEngine::hw_objects_poll() {
         for (const auto& ch : hw_chunks_) if (ch.first == kSignId + int(c)) { have = true; break; }
         if (!have) { want = kSignId + int(c); best = d; }
     }
+    // (a cell of the race track's breakable pieces - the track's posts, boards, bales: roadside_break.cpp)
+    for (int c = 0; want < 0 && globe::current().home && c < roadside::track_cells(); ++c) {
+        const glm::vec3 m = roadside::track_cell_middle(c);
+        const float d = glm::distance(glm::vec2(m.x, m.z), glm::vec2(eye.x, eye.z));
+        if (d >= std::min(best, kTrackLoad) || eye.y - m.y > 800.0f) continue;
+        bool have = false;
+        for (const auto& ch : hw_chunks_) if (ch.first == kTrackId + c) { have = true; break; }
+        if (!have) { want = kTrackId + c; best = d; }
+    }
     if (want < 0) return;
+    hw_chunk_remake(want);
+}
+
+// Makes roadside chunk `id` (hw_build_chunk) and puts it in: in the place of the one that has that id (that one
+// waits out the frames in flight), or as a new one. Also when something in it broke (roadside_break.cpp).
+void VulkanEngine::hw_chunk_remake(int want) {
+    const lane_edge::Ground lane_ground = [this](float x, float z) {
+        return (!terrain_data_.heights.empty() && std::abs(x) < 1020.0f && std::abs(z) < 1020.0f) ? sample_terrain_height(x, z) : world_ground_height(x, z, rt_.water_level, 9);
+    };
     std::vector<game::LevelMesh> lms;
-    if (want >= kSignId) build_sign_cell(size_t(want - kSignId), lms, rg);
-    else if (want >= kLaneId) lane_edge::build_stretch(size_t(want - kLaneId), lane_ground, lms);
-    else build_stretch(size_t(want), lms, rg);
+    hw_build_chunk(want, lms, globe::ring_now(), lane_ground);
     // A stretch's vertices are kept relative to a point of its own (small numbers: exact to a
     // hundredth of a millimetre) and placed by the part's transform - always, so that a part
     // is drawn and traced the same way whether or not the engine has re-centred since.
@@ -740,17 +960,20 @@ void VulkanEngine::hw_objects_poll() {
         CastleMeshGpu g = make_mesh_part(lm);
         // (signs round 2: a sign is drawn whole at any distance - its lettering is geometry, and the coarser index
         //  levels of mesh_lod.h took triangles out of the letters from 18 m: boards could not be read)
-        if (want >= kSignId) g.lod_levels = 0;
+        if (want >= kSignId && want < kTrackId) g.lod_levels = 0;
         g.xf = glm::translate(glm::mat4(1.0f), org);
         g.xf_prev = g.xf;
         g.bmin += org; g.bmax += org;
         parts.push_back(std::move(g));
     }
     build_mesh_part_blas(parts);
-    hw_chunks_.emplace_back(want, std::move(parts));
+    bool swapped = false;
+    for (auto& ch : hw_chunks_)
+        if (ch.first == want) { hw_retired_.emplace_back(12, std::move(ch.second)); ch.second = std::move(parts); swapped = true; break; }
+    if (!swapped) hw_chunks_.emplace_back(want, std::move(parts));
     ++hw_gen_;
     static const bool verbose = std::getenv("VIBE_LOG_HIGHWAY") != nullptr;
-    if (verbose) log::infof("highway: stretch %d made (%zu loaded, %zu waiting to be freed)", want, hw_chunks_.size(), hw_retired_.size());
+    if (verbose) log::infof("highway: stretch %d %s (%zu loaded, %zu waiting to be freed)", want, swapped ? "made again" : "made", hw_chunks_.size(), hw_retired_.size());
 }
 
 // The guard rail within `reach` of a place, as boxes for the physics (home's chart): one per
@@ -761,9 +984,17 @@ void VulkanEngine::hw_rail_boxes(glm::vec3 at, float reach, std::vector<PhysicsW
     if (!g_st_made || g_st.size() < 2) return;
     // (the stop sign's post: thicker than it is, as the rail - a fast car's corner must not pass it between two steps)
     for (const StopSign& sg : g_signs)
-        if (std::abs(sg.base.x - at.x) < reach && std::abs(sg.base.z - at.z) < reach)
+        if (std::abs(sg.base.x - at.x) < reach && std::abs(sg.base.z - at.z) < reach && !stop_sign_fell(sg))
             out.push_back({ sg.base + glm::vec3(0.0f, 1.25f, 0.0f), glm::vec3(0.09f, 1.30f, 0.09f), 0.0f });
     sign_post_boxes(at, reach, 0.09f, out);          // (the road signs' posts, as thick)
+    // (the street lamps' poles: a car too slow to snap one is stopped by it - roadside_break.cpp takes the faster ones down first)
+    for (size_t i = 0; i < g_lamp.size() && i < g_st.size(); ++i) {
+        if (!g_lamp[i]) continue;
+        const glm::vec3 b = g_st[i].p - g_st[i].sea * kLampSide;
+        if (std::abs(b.x - at.x) > reach || std::abs(b.z - at.z) > reach || lamp_fell(i)) continue;
+        out.push_back({ b + glm::vec3(0.0f, 0.5f * kLampHigh, 0.0f), glm::vec3(0.12f, 0.5f * kLampHigh, 0.12f), 0.0f });
+    }
+    roadside::track_boxes(at, reach, out);           // (the race track's corner boards and bales that stand: roadside_break.cpp)
     for (size_t i = 0; i + 1 < g_st.size(); ++i) {
         const St& s = g_st[i];
         if (std::abs(s.p.x - at.x) > reach || std::abs(s.p.z - at.z) > reach) continue;
@@ -788,13 +1019,13 @@ void VulkanEngine::hw_rail_boxes(glm::vec3 at, float reach, std::vector<PhysicsW
 void VulkanEngine::hw_pole_boxes(glm::vec3 at, float reach, std::vector<PhysicsWorld::OrientedBox>& out) const {
     if (!globe::current().home) return;
     for (const StopSign& sg : g_signs)       // (the stop signs')
-        if (std::abs(sg.base.x - at.x) < reach && std::abs(sg.base.z - at.z) < reach)
+        if (std::abs(sg.base.x - at.x) < reach && std::abs(sg.base.z - at.z) < reach && !stop_sign_fell(sg))
             out.push_back({ sg.base + glm::vec3(0.0f, 1.25f, 0.0f), glm::vec3(0.05f, 1.30f, 0.05f), 0.0f });
     sign_post_boxes(at, reach, 0.05f, out);
     for (size_t i = 0; i < g_lamp.size() && i < g_st.size(); ++i) {
         if (!g_lamp[i]) continue;
         const glm::vec3 b = g_st[i].p - g_st[i].sea * kLampSide;
-        if (std::abs(b.x - at.x) > reach || std::abs(b.z - at.z) > reach) continue;
+        if (std::abs(b.x - at.x) > reach || std::abs(b.z - at.z) > reach || lamp_fell(i)) continue;
         out.push_back({ b + glm::vec3(0.0f, 0.5f * kLampHigh, 0.0f), glm::vec3(0.09f, 0.5f * kLampHigh, 0.09f), 0.0f });
     }
 }
@@ -802,11 +1033,12 @@ void VulkanEngine::hw_pole_boxes(glm::vec3 at, float reach, std::vector<PhysicsW
 // The road's street lamps within `reach` of the eye, for the scene's lamp lights (descriptors.cpp).
 void VulkanEngine::hw_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const {
     if (!globe::current().home) return;
-    for (const glm::vec3& l : g_lamp_light)
-        if (std::abs(l.x - eye.x) < reach && std::abs(l.z - eye.z) < reach) out.push_back(l);
+    for (size_t k = 0; k < g_lamp_light.size(); ++k)
+        if (const glm::vec3& l = g_lamp_light[k]; std::abs(l.x - eye.x) < reach && std::abs(l.z - eye.z) < reach && !prop_break::session().dark(g_lamp_light_id[k])) out.push_back(l);
 }
 
 void VulkanEngine::hw_objects_destroy() {
+    rbreak_destroy();         // (the loose pieces: roadside_break.cpp)
 
     for (auto& r : hw_retired_) destroy_mesh_parts(r.second);
     hw_retired_.clear();

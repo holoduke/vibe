@@ -138,6 +138,8 @@ void VulkanEngine::mp_update(float dt) {
             mp_->remote_shot = false;
             if (audio_) { if (rifle) play_rifle_shot(o, false); else world_sound_->play_at(ClipID::Laser, o, 0.8f); }      // (the rifle: a machine gun, combat.cpp)
             for (auto& a : mp_->avatars) if (a.id == e.from) { a.recoil_t = kRecoilDuration; a.muzzle_t = kMuzzleFlashDuration; a.combat_t = 0.0f; }
+        } else if (e.kind == net::Event::PropBreak) {
+            rbreak_told(e.to, e.a, e.b, e.v, e.from);           // (a sign, a lamp, a post fell on another machine: roadside_break.cpp)
         } else if (e.kind == net::Event::Juke) {
             if (e.from != net_->id() && e.v >= 0.0f && e.v < 64.0f) juke_told(e.to, int(e.v));
         } else if (e.kind == net::Event::Door) {

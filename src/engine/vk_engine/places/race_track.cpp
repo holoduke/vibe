@@ -16,6 +16,8 @@
 // the tiles made).
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/roadside_props.h"
+#include "engine/prop_break.h"
 #include "engine/vk_engine/state/regions.h"
 #include "engine/race_track.h"
 #include "engine/region_tile.h"
@@ -172,6 +174,36 @@ void VulkanEngine::place_race_track() {
         ++S.n;
         return base;
     };
+    // (2026-12-04: the marker posts, corner boards and bales BREAK - they are not merged here but handed to
+    //  roadside_break.cpp, which draws what stands whole by cell and lets a car or a blast knock them over;
+    //  VIBE_NO_BREAK=1: merged and solid as before)
+    static const bool no_break = std::getenv("VIBE_NO_BREAK") != nullptr;      // VIBE_NO_BREAK=1: the track's boards, bales and posts merged and solid as before
+    auto put_loose = [&](const std::string& name, glm::vec2 at, glm::vec2 fwd, bool solid, prop_break::Source src, prop_break::Kind kind) {
+        auto it = kit.find(name);
+        if (it == kit.end()) return;
+        const Piece& P = it->second;
+        const glm::vec2 right(-fwd.y, fwd.x);
+        float y = 1e9f;
+        for (float gx : { P.lo.x, 0.5f * (P.lo.x + P.hi.x), P.hi.x }) for (float gz : { P.lo.z, P.hi.z }) { const glm::vec2 q = at + fwd * gx + right * gz; y = std::min(y, ground(q.x, q.y)); }
+        std::vector<game::LevelMesh> ms;
+        for (const auto& [mat, src_m] : P.mats) ms.push_back(*src_m);
+        // (solid for walkers while it stands, as put's: its box in the level, taken out when it falls - roadside_break.cpp)
+        int col = -1;
+        if (solid) {
+            glm::vec2 lo(1e9f), hi(-1e9f);
+            for (float gx : { P.lo.x, P.hi.x }) for (float gz : { P.lo.z, P.hi.z }) { const glm::vec2 q = at + fwd * gx + right * gz; lo = glm::min(lo, q); hi = glm::max(hi, q); }
+            // (no wider than the round a car breaks it on - roadside_break.cpp: else a car meets the box before it breaks)
+            const float r = 0.25f * ((P.hi.x - P.lo.x) + (P.hi.z - P.lo.z));
+            const glm::vec2 mid = 0.5f * (lo + hi);
+            lo = glm::max(lo, mid - glm::vec2(r)); hi = glm::min(hi, mid + glm::vec2(r));
+            col = int(world_.aabbs.size());
+            world_.aabbs.push_back({ glm::vec3(lo.x, y - 0.3f, lo.y), glm::vec3(hi.x, y + P.hi.y, hi.y) });
+        }
+        roadside::track_add(src, kind, name, ms, glm::vec3(at.x, y - 0.05f, at.y), glm::vec3(fwd.x, 0.0f, fwd.y), glm::vec3(right.x, 0.0f, right.y), col);
+    };
+    auto put_any = [&](Set& S, const std::string& name, glm::vec2 at, glm::vec2 fwd, bool solid, prop_break::Source src, prop_break::Kind kind) {
+        if (no_break) put(S, name, at, fwd, solid); else put_loose(name, at, fwd, solid, src, kind);
+    };
     const float hw = race_track::half_width(T[0]), verge = highway::kVerge * T->width;
     auto along_at = [&](float s, float d, glm::vec2& fwd) { const glm::vec3 c = race_track::at(*T, s, &fwd); return glm::vec2(c.x, c.z) + glm::vec2(-fwd.y, fwd.x) * d; };
     // (stretches already walled: no posts there)
@@ -189,7 +221,7 @@ void VulkanEngine::place_race_track() {
         if (c.r < 60.0f) {
             for (float back : { 45.0f, 80.0f }) {
                 glm::vec2 f; const glm::vec2 p = along_at(c.s0 - back, out * (verge + 1.5f), f);
-                put(along, c.dir > 0 ? "board_r" : "board_l", p, f, true); ++boards;
+                put_any(along, c.dir > 0 ? "board_r" : "board_l", p, f, true, prop_break::Source::TrackBoard, prop_break::Kind::CornerBoard); ++boards;
             }
         }
     }
@@ -197,7 +229,7 @@ void VulkanEngine::place_race_track() {
     int bales = 0;
     for (const race_track::Lip& l : race_track::lips(*T))
         for (float ds : { -10.0f, -2.0f, 18.0f, 26.0f })
-            for (float side : { -1.0f, 1.0f }) { glm::vec2 f; const glm::vec2 p = along_at(l.s + ds, side * (hw + 4.2f), f); put(along, "bale", p, f, true); ++bales; }
+            for (float side : { -1.0f, 1.0f }) { glm::vec2 f; const glm::vec2 p = along_at(l.s + ds, side * (hw + 4.2f), f); put_any(along, "bale", p, f, true, prop_break::Source::TrackBale, prop_break::Kind::Bale); ++bales; }
     // THE GANTRY over the start / finish line; MARKER POSTS every 25 m either side
     const float s_start = race_track::start_s(*T);
     { glm::vec2 f; const glm::vec2 p = along_at(s_start, 0.0f, f); put(along, "gantry", p, f, false);
@@ -206,7 +238,7 @@ void VulkanEngine::place_race_track() {
     int posts = 0;
     for (float s = 0.0f; s < T->length; s += 25.0f) {
         if (in_walled(s) || std::abs(s - s_start) < 8.0f) continue;
-        for (float side : { -1.0f, 1.0f }) { glm::vec2 f; const glm::vec2 p = along_at(s, side * (verge + 0.6f), f); put(along, "post", p, f, false); ++posts; }
+        for (float side : { -1.0f, 1.0f }) { glm::vec2 f; const glm::vec2 p = along_at(s, side * (verge + 0.6f), f); put_any(along, "post", p, f, false, prop_break::Source::TrackPost, prop_break::Kind::MarkerPost); ++posts; }
     }
     // THE PADDOCK and the file's other props
     int props = 0;

@@ -248,6 +248,12 @@ public:
 
     // Remove and destroy a previously-added dynamic body.
     void remove_body(uint32_t id);
+    // A LOOSE PIECE of something that broke (2026-12-04, roadside_break.cpp: a sign's top with its plate, a lamp's
+    // pole): boxes in its own frame as one dynamic body at `pos`/`rot`, of `mass` kg (inertia from the boxes), born
+    // moving. And a static height field of n x n heights (rows along z) from `origin`, `cell` apart: the ground under
+    // such a piece where the physics has none (beyond the home tile). Both are removed with remove_body.
+    uint32_t add_debris_compound(const StaticBox* boxes, size_t n, glm::vec3 pos, glm::quat rot, float mass, glm::vec3 linvel, glm::vec3 angvel);
+    uint32_t add_ground_patch(const float* heights, int n, glm::vec2 origin, float cell);
 
     struct RayHit {
         bool hit = false;

@@ -2255,6 +2255,17 @@ private:
     bool mesh_part_moves(const CastleMeshGpu* gp) const;
     CastleMeshGpu make_mesh_part(const game::LevelMesh& lm);
     void destroy_mesh_parts(std::vector<CastleMeshGpu>& parts);
+    // What breaks beside the road: signs, lamps, posts, the track's boards and bales (2026-12-04; places/roadside_break.cpp,
+    // its state vk_engine/state/roadside_break.h, the rules engine/prop_break.h; docs/ARCHITECTURE.md "What breaks beside the road").
+    struct RoadBreakState;
+    RoadBreakState* rbreak_ = nullptr;
+    void rbreak_tick(float dt);                                              // cars that strike things, the loose pieces (from hw_objects_poll)
+    bool rbreak_bolt(glm::vec3 a, glm::vec3 seg, float& t_best, uint8_t* mat = nullptr);            // a bolt's way since the last step (combat.cpp): true when it struck one first; *mat: what it struck (impact_sparks::Mat)
+    void rbreak_blast(glm::vec3 pos, float radius);                         // a blast throws down what stands near it (fx.cpp spawn_explosion)
+    void rbreak_parts(std::vector<const CastleMeshGpu*>& out) const;        // the loose pieces, drawn and traced (castle_mesh.cpp mesh_parts_now)
+    void rbreak_told(uint32_t to, const float* a, const float* b, float v, uint32_t from);      // another machine's Event PropBreak (multiplayer.cpp)
+    void rbreak_destroy();
+    void hw_chunk_remake(int id);                                           // a roadside chunk made (again): highway_furniture.cpp
     // Breakable glass and the weapons' lenses (glass.cpp; its state is private to it:
     // vk_engine/state/glass.h; docs/ARCHITECTURE.md "Breakable glass").
     struct GlassState;

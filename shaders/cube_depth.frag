@@ -1,4 +1,5 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 #ifdef VIBE_PART_BATCH
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_buffer_reference : require
@@ -22,11 +23,19 @@ layout(location = 11) flat in uint vPartInst;
 #ifdef VIBE_REVZ
 layout(depth_less) out float gl_FragDepth;
 #endif
+// A crater through paving that is a mesh (crater_cut.glsl, 2026-12-04): the same pixels as cube.frag drops. Not the mesh
+// terrain's pre-pass (terrain.vert, vTexParams.w 2): that is the ground the crater is dug in.
+#include "depth_conv.glsl"
+#include "scene_ubo.glsl"
+#include "crater_cut.glsl"
+layout(location = 2) in vec3 vWorldPos;
+layout(location = 5) flat in vec4 vTexParams;
 void main() {
 #ifdef VIBE_PART_BATCH
     part_batch_load(vPartInst);
     if (part_lod_dither_drop(vPartInst, gl_FragCoord.xy)) discard;
 #endif
+    if (vTexParams.w < 1.5 && scene.crater_info.x > 0.5 && crater_cut(vWorldPos, abs(normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos))).y))) discard;
 #ifdef VIBE_REVZ
     gl_FragDepth = gl_FragCoord.z;
 #endif

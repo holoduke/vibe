@@ -28,6 +28,7 @@
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/gpu_particles.h"
+#include "engine/blast_solids.h"   // a bomb against the streamed buildings' shells (2026-12-04)
 #include "engine/audio.h"
 #include "engine/world_sound.h"
 #include "engine/cpu_prof.h"
@@ -244,6 +245,7 @@ void VulkanEngine::spawn_explosion(glm::vec3 pos, float size, bool ground) {
     if (ground && size >= 0.7f) blast_vegetation(pos, 7.5f * size);
     glass_blast(pos, 10.0f * size);          // the windows near it (glass.cpp)
     car_glass_blast(pos, 6.0f * size);       // ... and the cars' (car_damage.cpp)
+    rbreak_blast(pos, 9.0f * size);          // signs, posts, lamps near it go over (roadside_break.cpp)
     // Craters cost a ~12 ms hitch each (height textures, physics, GPU
     // drain): only where they can be seen - not for every far-off bomb.
     if (ground && size >= 0.9f && glm::distance(pos, player_.eye_position()) < 380.0f) make_crater(pos, size);
@@ -516,6 +518,12 @@ void VulkanEngine::tick_fx(float dt) {
         if (physics_ && sl > 1e-4f) {
             auto rh = physics_->raycast(b.prev_pos, seg / sl, sl);
             if (rh.hit) { boom = true; at = rh.position; }
+        }
+        // (the streamed places' building shells - the hangar's roof - are no bodies of the physics: engine/blast_solids.h)
+        if (glm::vec3 sh; sl > 1e-4f && blast_solids::hit(b.prev_pos, boom ? at : b.pos, sh)) {
+            boom = true; at = sh;
+            if (static const bool lg = std::getenv("VIBE_LOG_BOMB") != nullptr; lg)      // VIBE_LOG_BOMB=1: a bomb stopped by a building's shell (where)
+                log::infof("[bomb] struck a building's shell at (%.1f, %.1f, %.1f)", double(at.x), double(at.y), double(at.z));
         }
         float gh = std::max(sample_terrain_height(b.pos.x, b.pos.z), rt_.water_level);
         if (!boom && b.pos.y <= gh) { boom = true; at = glm::vec3(b.pos.x, gh, b.pos.z); }

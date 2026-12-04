@@ -17,6 +17,7 @@
 #include "engine/gun_synth.h"
 #include "engine/highway.h"     // highway::deck (bolts against the ground beyond the physics)
 #include "engine/gpu_particles.h"
+#include "engine/impact_sparks.h"   // a strike's sparks by what was struck (2026-12-04)
 #include "engine/log.h"
 #include "engine/voxel/voxel_world.h"   // VoxelWorld::raycast for bullet carving
 
@@ -434,6 +435,7 @@ void VulkanEngine::update_projectiles(float dt) {
         glm::vec3 ground_n(0.0f, 1.0f, 0.0f);
         glm::vec3 hit_pos(0.0f);
         bool was_car_hit = false;            // a laser shot stopped on a car (car_shot.cpp did its damage and sparks)
+        impact_sparks::Mat hit_mat = impact_sparks::Mat::Stone;      // what was struck, for its sparks (steel: set where a steel thing stopped it)
         glm::vec3 hs_at = it->prev_pos;      // a laser shot: how far its way was tested
 
         // (a laser shot: its whole way now, step by step - a bolt: this step)
@@ -782,6 +784,9 @@ void VulkanEngine::update_projectiles(float dt) {
                         const float t = seg_box(loc(b_prev - o.center), loc(seg), -o.half_extents, o.half_extents);
                         if (t < t_best) { t_best = t; what = "the road's rail or a lamp post"; }
                     }
+                    // (a sign, a post, a lamp - standing or broken loose - takes the shot: holes, swings, falls; roadside_break.cpp.
+                    //  Its hole is its mark: no decal in the world behind it)
+                    if (uint8_t m = uint8_t(impact_sparks::Mat::Metal); rbreak_bolt(b_prev, seg, t_best, &m)) { what = "a roadside sign, post or lamp"; was_voxel_hit = true; hit_mat = impact_sparks::Mat(m); }
                     if (t_best <= 1.0f) {
                         drop = true; was_impact = true;
                         hit_pos = b_prev + seg * t_best;
@@ -1030,6 +1035,26 @@ void VulkanEngine::update_projectiles(float dt) {
                     s.size = 0.12f; s.size_jit = 0.3f; s.life = 1.8f; s.life_jit = 0.3f;
                     s.color = glm::vec3(0.48f, 0.41f, 0.32f); s.opacity = 0.45f; s.floor_y = gy - 0.02f;
                     gpup::emit(s);
+                } else if (gpup::on()) {
+                    // a strike's sparks, by what was struck and how hard (engine/impact_sparks.h): a few short
+                    // streaks of millimetre flecks, not the old fan of 45 (2026-12-04)
+                    const glm::vec3 fwd = glm::length(reflect) > 1e-3f ? glm::normalize(reflect) : glm::vec3(0.0f, 1.0f, 0.0f);
+                    const float head_on = glm::clamp(glm::dot(fwd, -glm::normalize(saved_dir + glm::vec3(1e-5f))), 0.0f, 1.0f);
+                    const impact_sparks::Spec sp = impact_sparks::of(hit_mat, it->initial_speed, head_on, game_.spark_scale);
+                    if (sp.count > 0) {
+                        gpup::Burst b; b.kind = gpup::Spark; b.count = uint32_t(sp.count);
+                        b.pos = hit_pos + fwd * 0.02f; b.pos_jit = glm::vec3(0.01f);
+                        b.vel = fwd * sp.speed + glm::vec3(0.0f, 0.6f, 0.0f); b.cone = 0.3f; b.speed_jit = 0.7f; b.vel_jit = 0.4f * sp.speed;
+                        b.size = sp.radius; b.size_jit = 0.4f; b.life = sp.life; b.life_jit = 0.5f;
+                        b.color = glm::vec3(1.0f, 0.6f, 0.2f); b.opacity = 1.0f;
+                        b.floor_y = sample_terrain_height(hit_pos.x, hit_pos.z) - 0.02f;
+                        gpup::emit(b);
+                        if (sp.fast > 0) { b.count = uint32_t(sp.fast); b.vel = fwd * (sp.speed * 2.0f); b.cone = 0.5f; b.life = sp.life * 1.4f; gpup::emit(b); }
+                    }
+                    if (static const bool lg = std::getenv("VIBE_LOG_SPARKS") != nullptr; lg)      // VIBE_LOG_SPARKS=1: each strike's sparks (material, count, speed, streak length)
+                        log::infof("[sparks] material %d, struck at %.0f m/s, head-on %.2f: %d + %d flecks at %.1f m/s, r %.1f mm, %.2f s, streak %.0f mm",
+                                   int(hit_mat), double(it->initial_speed), double(head_on), sp.count, sp.fast, double(sp.speed), double(sp.radius * 1000.0f), double(sp.life),
+                                   double(impact_sparks::streak_length(sp.speed, sp.radius) * 1000.0f));
                 } else spawn_hit_particles(hit_pos, reflect, saved_dir);
                 if (audio_) {
                     world_sound_->play_at(ClipID::Impact, hit_pos, 0.8f, 0.10f, 0.08f);

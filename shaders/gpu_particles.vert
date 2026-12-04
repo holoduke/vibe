@@ -4,7 +4,7 @@
 // set 1 the particles'.
 //   smoke, dust, exhaust, flame: a round puff turned to the eye, turned about the line of sight by its
 //                                seed and slowly as it ages
-//   spark, spray               : a streak along its motion across the view (a 1/30 s or 1/60 s exposure),
+//   spark, spray               : a streak along its motion across the view (a 1/60 s exposure),
 //                                at least a pixel wide (fainter then)
 //   debris                     : a small chip turned to the eye, tumbling until it rests
 #extension GL_GOOGLE_include_directive : require
@@ -39,12 +39,15 @@ void main() {
     if (kind == K_SPARK || kind == K_SPRAY) {
         vec3 vv = q.vel_age.xyz;
         vec3 vs = vv - fw * dot(vv, fw);
-        float shutter = kind == K_SPARK ? 1.0 / 30.0 : 1.0 / 60.0;
+        // (2026-12-04, "sparks are sometimes too big": a spark is a 1/60 s exposure like the droplets - 1/30 s drew
+        //  streaks twice as long - and a fleck thinner than a pixel keeps only its true share of the pixel's light:
+        //  the floor of 15 % made a far strike a fan of bright stripes a hand wide. engine/impact_sparks.h)
+        float shutter = 1.0 / 60.0;
         float sl = length(vs) * shutter;
         vec3 along = sl > 1e-4 ? vs / length(vs) : P.right.xyz;
         vec3 side = normalize(cross(along, fw) + vec3(1e-6, 0.0, 0.0));
         float w = max(r, px * 0.7);
-        strength *= clamp(r / w, 0.15, 1.0);
+        strength *= clamp(r / w, kind == K_SPARK ? 0.03 : 0.15, 1.0);
         float hl = 0.5 * sl + w;
         c -= along * (0.5 * sl);                         // (the streak ends at the particle)
         ax = along * hl; ay = side * w;

@@ -19,6 +19,8 @@ add_executable(vibe_tests
     test_medic.cpp
     test_vehicle_space.cpp
     test_hit_physics.cpp
+    test_impact_sparks.cpp
+    test_blast_solids.cpp
     test_traffic_centre.cpp
     test_security.cpp
     test_turn_round.cpp
@@ -68,6 +70,7 @@ add_executable(vibe_tests
     test_residential.cpp
     test_station_music.cpp
     test_road_signs.cpp
+    test_prop_break.cpp
     test_asset_pack.cpp
     test_gpu_particles.cpp
     test_car_smoke.cpp

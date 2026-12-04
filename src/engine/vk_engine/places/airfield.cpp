@@ -34,6 +34,7 @@
 #include "engine/vk_engine/road_tone.h"
 #include "engine/globe.h"
 #include "engine/gltf_loader.h"
+#include "engine/blast_solids.h"     // (the buildings' shells stop a bomb: fx.cpp, 2026-12-04)
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -192,6 +193,18 @@ float af_draw_dist(const std::string& n) {
                                    "a_flag_g", "a_flag_b", "a_flag_w", "a_carpet", "a_carpet_b", "a_floor", "a_wall", "a_ceiling", "a_light", "a_orange", "a_poster" };
     for (const char* k : kRoom) if (n == k) return 260.0f;                                               // what is in and round the rooms, small things
     return 0.0f;
+}
+// The buildings' shells - the hangar's arched roof and cladding, the other roofs, walls and rendering - as
+// triangles that stop a falling bomb (engine/blast_solids.h; fx.cpp tick_fx). 2026-12-04: the hangar's roof
+// had no collider at all and the airfield is no body of the physics: a bomb burst on the hangar's floor.
+void af_blast_shell(const std::string& n, const game::LevelMesh& lm) {
+    static const char* kShell[] = { "a_roof", "a_roofdeck", "a_clad", "a_render", "a_wall", "a_door_h" };
+    bool shell = false;
+    for (const char* k : kShell) shell = shell || n == k;
+    if (!shell) return;
+    std::vector<glm::vec3> c; c.reserve(lm.idx.size());
+    for (uint32_t i : lm.idx) c.push_back(lm.verts[i].p);
+    blast_solids::add(blast_solids::kAirfield, c.data(), c.size());
 }
 
 struct AfMat {
@@ -616,14 +629,17 @@ void VulkanEngine::airfield_poll() {
                 break;
             }
             A.next = 0; A.building.clear(); A.building_dist.clear(); A.tris = 0;
+            blast_solids::remove(blast_solids::kAirfield);
             A.stage = AirfieldState::Building;
         }
         break;
     case AirfieldState::Building: {
+        if (d > kOut) blast_solids::remove(blast_solids::kAirfield);
         if (d > kOut) { destroy_mesh_parts(A.building); A.groups.clear(); A.stage = AirfieldState::Out; break; }
         for (int k = 0; k < 4 && A.next < A.groups.size(); ++k, ++A.next) {
             const game::LevelMesh& lm = A.groups[A.next].mesh;
             if (lm.idx.empty()) continue;
+            af_blast_shell(A.groups[A.next].name, lm);      // (roofs, cladding, walls: what stops a falling bomb - engine/blast_solids.h)
             std::vector<CastleMeshGpu> one;
             one.push_back(make_mesh_part(lm));
             // (the runway's, the taxiways' and the floodlights' lamps: four times as bright, and still
@@ -644,6 +660,7 @@ void VulkanEngine::airfield_poll() {
     case AirfieldState::In:
         if (d > kOut) {
             if (!A.parts.empty()) { A.retired.emplace_back(12, std::move(A.parts)); A.parts.clear(); ++hw_gen_; }
+            blast_solids::remove(blast_solids::kAirfield);
             A.stage = AirfieldState::Out;
             log::infof("[airfield] the model given back (%.0f m from the field)", double(d));
         }

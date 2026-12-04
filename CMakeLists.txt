@@ -503,6 +503,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/render/light_port.cpp
     src/engine/vk_engine/render/lights.cpp
     src/engine/vk_engine/places/highway_furniture.cpp
+    src/engine/vk_engine/places/roadside_break.cpp
     src/engine/vk_engine/places/lane_edge.cpp
     src/engine/vk_engine/nature/rock_formations.cpp
     src/engine/vk_engine/nature/rock_formations_gpu.cpp
