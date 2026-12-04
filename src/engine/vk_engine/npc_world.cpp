@@ -14,6 +14,7 @@
 #include "engine/vk_engine/server_world.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/highway.h"
+#include "engine/platform_carry.h"
 #include "engine/airfield.h"
 #include "engine/quarry.h"
 #include "engine/residential.h"
@@ -834,7 +835,9 @@ void VulkanEngine::npc_tick(float dt) {
         std::vector<glm::vec3> feet;
         const float half = game::Player::kHalfExtents.y;
         if (!kNoWalkers) {
-            if (!jeep_driving() && jeep_ride_ < 0 && !fly_mode_) feet.push_back(player_.position - glm::vec3(0.0f, half, 0.0f));
+            // (who stands ON a vehicle and goes with it - engine/platform_carry.h - is not somebody in the road: the car
+            //  under him braked for him, and crawled at 1.2 m/s for as long as he stood on its roof; 2026-12-04)
+            if (!jeep_driving() && jeep_ride_ < 0 && !fly_mode_ && !platform::pending().carry.on) feet.push_back(player_.position - glm::vec3(0.0f, half, 0.0f));
             if (mp_) for (const MpAvatar& a : mp_->avatars)
                 if (a.id && a.present && !a.seated && a.ride == 0 && !a.corpse) feet.push_back(glm::vec3(a.st.px, a.st.py - half, a.st.pz));
         }
@@ -937,6 +940,44 @@ void VulkanEngine::npc_tick(float dt) {
                 log::infof("[pile] car %d (look %d, pose %d) at %.0f %.0f %.0f: seats %d %d %d, %d on foot inside its outline", int(i), int(c.look), int(c.pose), c.pos.x, c.pos.y, c.pos.z, seat[0], seat[1], seat[2], on);
         }
     }
+    // VIBE_LOG_STUCK=1 (2026-12-04, "cars stuck inside the exit ramp at the big interchange"): every NPC car shown
+    // that (a) has stood for 40 s (said every 30 s while it stands: where, on which road, how far its height is
+    // from the road's surface there), or (b) moves on a ramp or a road more than 0.5 m over or under its surface.
+    if (static const bool ls = std::getenv("VIBE_LOG_STUCK") != nullptr; ls && highway::ready()) {
+        struct St { float stand = 0.0f, said = 0.0f, off_said = 0.0f; glm::vec3 at{0.0f}; };
+        static std::vector<St> st;
+        if (st.size() < npc_views_.size()) st.resize(npc_views_.size());
+        for (size_t i = 0; i < npc_views_.size(); ++i) {
+            const npc::View& c = npc_views_[i];
+            St& S = st[i];
+            if (c.kind != npc::Kind::Car || c.hidden) { S = St{}; continue; }
+            const bool still = glm::distance(S.at, c.pos) < 0.6f;
+            if (!still) { S.at = c.pos; S.stand = 0.0f; S.said = 0.0f; } else S.stand += dt;
+            float rh = 0.0f, d = 0.0f, h = 0.0f, sm = 0.0f; int line = -1;
+            const bool ramp = highway::ramp_at(c.pos.x, c.pos.z, 1.0f, rh);
+            const bool road = highway::nearest(c.pos.x, c.pos.z, 30.0f, d, h, sm, line);
+            const int on = highway::on_line(c.pos.x, c.pos.z, c.pos.y);
+            // (the surface it should be on: the ramp's when that is the nearer in height, else the road's)
+            float surf = road ? h : c.pos.y;
+            if (ramp && (!road || std::abs(rh - c.pos.y) < std::abs(surf - c.pos.y))) surf = rh;
+            const float off = c.pos.y - surf;
+            S.off_said = std::max(0.0f, S.off_said - dt);
+            if (!still && (ramp || (road && std::abs(d) < 5.5f)) && std::abs(off) > 0.5f && S.off_said <= 0.0f) {
+                S.off_said = 5.0f;
+                log::infof("[stuck] car %d (look %d, style %d) MOVES %.1f m/s at %.1f %.2f %.1f: %+.2f m off the surface (ramp %d at %.2f, road line %d at %.2f, %.1f m from its middle, on_line %d)", int(i), int(c.look), int(c.style), double(c.speed), c.pos.x, c.pos.y, c.pos.z, double(off), int(ramp), double(rh), line, double(h), double(d), on);
+            }
+            if (S.stand >= 40.0f && S.stand - S.said >= 30.0f) {
+                S.said = S.stand;
+                int riders = 0;
+                for (const npc::View& p : npc_views_) if (p.kind == npc::Kind::Person && p.hidden && p.car == i) ++riders;
+                log::infof("[stuck] car %d (look %d, style %d, %d inside) STANDS %.0f s at %.1f %.2f %.1f yaw %.2f: %+.2f m off the surface (ramp %d at %.2f, road line %d at %.2f, %.1f m from its middle, on_line %d)", int(i), int(c.look), int(c.style), riders, double(S.stand), c.pos.x, c.pos.y, c.pos.z, double(c.yaw), double(off), int(ramp), double(rh), line, double(h), double(d), on);
+            }
+        }
+    }
+    road_fit_log(npc_views_);      // (VIBE_LOG_ROADFIT: medic_world.cpp)
+    { CPU_SCOPE("+npc-cars"); npc_cars_place(npc_views_, dt); }
+    // VIBE_LOG_NPC_SMOOTH=1: how evenly the NPC cars' drawn bodies move (2026-12-01, "the ambulances and the
+    // lorries move in steps"): per shown car that drives, the drawn speed (the body's ground-plan move over the
     // frame's dt) over 120 frames - its mean, spread (std / mean) and least and most; a car in steps has a
     // spread near 1 or more and frames that do not move at all.
     if (static const bool ls = std::getenv("VIBE_LOG_NPC_SMOOTH") != nullptr; ls && dt > 1e-4f) {

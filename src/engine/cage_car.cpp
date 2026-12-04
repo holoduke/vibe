@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace vibe::cage_car {
 
@@ -397,7 +398,9 @@ void Car::substep(float h) {
         // (past the grip's peak a sliding tyre holds a little less - up to slide_drop of it, by how fast the
         //  patch slides: 0.6 .. 4 m/s - and gets it back as the slide slows: a slide is caught, not endless)
         const float vsl = std::sqrt(slip_l * slip_l + vs * vs);
-        const float t_drop = std::clamp((vsl - 0.6f) / 3.4f, 0.0f, 1.0f);
+        // (2026-12-04: over 0.8 .. 5.5 m/s, was 0.6 .. 4 - the grip goes more gradually as the slide grows)
+        static const bool old_drop = std::getenv("VIBE_OLD_SLIDE") != nullptr;
+        const float t_drop = old_drop ? std::clamp((vsl - 0.6f) / 3.4f, 0.0f, 1.0f) : std::clamp((vsl - 0.8f) / 4.7f, 0.0f, 1.0f);
         const float maxj = mu * F[wi] * h * (1.0f - d.slide_drop * t_drop * t_drop * (3.0f - 2.0f * t_drop));
         const float lw = (burnout_ && wi >= 2) ? 1.0f / 0.55f : 1.0f;             // (a burnout: the rear tyres bite less along)
         // (the grip is shared along and across - but what a spinning or locked wheel spends along takes
@@ -430,7 +433,38 @@ void Car::substep(float h) {
         if (n > 1.0f) for (int wi = 0; wi < 4; ++wi) if ((wi < 2 ? fd0 : 1.0f - fd0) > 0.01f && !off_[wi]) wspin_[wi] += (sum / n - wspin_[wi]) * std::min(1.0f, 60.0f * h);
     }
     // ---- gravity and the air
-    const glm::vec3 g(0.0f, -grav_, 0.0f);
+    // THE WEIGHT ALONG A SLOPE IS THE REAL ONE (2026-12-04, the owner: "make cars better handlable on steep slopes.
+    // they dont want to go up"). A car falls at 14.2 m/s2 here (VehicleDesc::gravity: it lands sooner and floats
+    // less), and its springs and tyres are sized so that the sag and the grip in m/s2 stay what the numbers say.
+    // But on a slope ALL of that fall pulled it back down the hill: 1.45 times what a real car's weight does,
+    // against an engine and tyres that are a real car's - a jeep that should climb 45 degrees on grip was done at
+    // 36, a rear-driven road car at under 20, and in second gear nothing climbed 24. So, with wheels on the ground,
+    // the part of the fall that lies ALONG the ground (under those wheels) is the real 9.81's; the part INTO the
+    // ground stays as it was (the springs carry what they were sized for), and in the air it falls as before.
+    // VIBE_OLD_SLOPE=1: as before.
+    glm::vec3 g(0.0f, -grav_, 0.0f);
+    {
+        static const bool old_slope = std::getenv("VIBE_OLD_SLOPE") != nullptr;
+        glm::vec3 ns(0.0f); int nc = 0;
+        for (int wi = 0; wi < 4; ++wi) if (on[wi]) { ns += gn_[wi]; ++nc; }
+        if (!old_slope && nc >= 2 && grav_ > 9.81f && glm::dot(ns, ns) > 1e-6f) {
+            const glm::vec3 nrm = glm::normalize(ns);
+            const glm::vec3 along = g - nrm * glm::dot(g, nrm);
+            g -= along * (1.0f - 9.81f / grav_);
+        }
+    }
+    // A SLIDE CAN BE CAUGHT, a little more than before (the same day: "make them a bit easier to control when
+    // sliding. just a bit"): while tyres slide, the car's turning about its own up is damped by up to 0.5 a second
+    // (all four sliding: a spin winds down a little sooner, the tail comes back a little more willingly).
+    {
+        static const bool old_slide = std::getenv("VIBE_OLD_SLIDE") != nullptr;
+        float sl = 0.0f; int nc = 0;
+        for (int wi = 0; wi < 4; ++wi) if (on[wi]) { sl += std::min(wheel_[wi].slip, 1.0f); ++nc; }
+        if (!old_slide && nc > 0 && sl > 0.0f) {
+            const glm::vec3 dw = up * (-glm::dot(w_, up) * std::min(0.5f * (sl / float(nc)) * h, 0.5f));
+            for (size_t i = 0; i < x_.size(); ++i) v_[i] += glm::cross(dw, x_[i] - c_);
+        }
+    }
     const float sp = glm::length(v_cm_), vf = glm::dot(v_cm_, fwd_car);
     const glm::vec3 aero = (-up * (d.downforce * vf * vf) - v_cm_ * (d.drag * sp)) / M_;
     for (auto& v : v_) v += (g + aero) * h;

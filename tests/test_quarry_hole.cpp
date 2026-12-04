@@ -27,17 +27,28 @@ void hole_site(npc::Quarry& q, npc::VehicleSpace& space) {
     q.set_space(&space);
     q.populate(7, 1);
 }
-struct Seen { float nearest = 1e9f; bool beyond = false, home_again = false; };
+// (slide: the most it moved ACROSS the way it faces, m/s - 2026-12-04, "dump trucks are sliding sideways")
+struct Seen { float nearest = 1e9f; bool beyond = false, home_again = false; float slide = 0.0f, slide_x = 0.0f, slide_z = 0.0f; };
 Seen run(npc::Quarry& q, glm::vec3 hole, float seconds, bool stop_at_turn) {
     Seen r;
     std::vector<npc::Quarry::Unit> u;
-    bool turned = false;
+    bool turned = false, have = false;
+    glm::vec3 last(0.0f); float last_yaw = 0.0f;
     for (float t = 0.0f; t < seconds; t += 0.1f) {
         q.update(0.1f);
         q.units(u);
         if (u.empty()) break;
         const glm::vec3 p = u[0].pos;
-        if (std::abs(p.y) > 1000.0f) continue;      // (out of the fleet a moment)
+        if (std::abs(p.y) > 1000.0f) { have = false; continue; }      // (out of the fleet a moment)
+        if (have && glm::distance(p, last) < 3.0f) {
+            // its REAR AXLE (1.8 m behind its middle: the wheels that do not steer) across the way it faces (the mean
+            // of the step's two headings), while it drives forward on the road
+            const float ym = last_yaw + 0.5f * std::remainder(u[0].yaw - last_yaw, 6.2831853f);
+            const glm::vec2 ra(p.x - std::sin(u[0].yaw) * 1.8f, p.z + std::cos(u[0].yaw) * 1.8f), rb(last.x - std::sin(last_yaw) * 1.8f, last.z + std::cos(last_yaw) * 1.8f);
+            const float across = std::abs((ra.x - rb.x) * std::cos(ym) + (ra.y - rb.y) * std::sin(ym)) / 0.1f;
+            if (u[0].speed > 0.0f && across > r.slide) { r.slide = across; r.slide_x = p.x; r.slide_z = p.z; }
+        }
+        have = true; last = p; last_yaw = u[0].yaw;
         r.nearest = std::min(r.nearest, std::max(std::abs(p.x - hole.x), std::abs(p.z - hole.z)));
         if (p.z > hole.z + 60.0f) r.beyond = true;
         if (q.turned_away() > 0) turned = true;
@@ -56,10 +67,12 @@ TEST_CASE("a lorry goes round a hole in the road and delivers its load", "[quarr
     const Seen r = run(q, hole, 600.0f, false);
     INFO(q.describe());
     INFO("nearest the hole's middle " << r.nearest << " m, loads out " << q.loads_out() << ", turned away " << q.turned_away());
+    INFO("the most it moved across the way it faces: " << r.slide << " m/s at (" << r.slide_x << ", " << r.slide_z << ")");
     REQUIRE(r.nearest > 3.0f + 0.9f);        // never in it (its own half width is a metre)
     REQUIRE(r.beyond);                       // past it
     REQUIRE(q.loads_out() >= 1);             // and tipped at its drop
     REQUIRE(q.turned_away() == 0);
+    REQUIRE(r.slide < 0.30f);                // it steered round: no speed across its own length (it was 1.2 m/s)
 }
 
 TEST_CASE("a lorry at a hole with no way round turns round in the road and drives back - it does not stand there for good", "[quarry][hole][turn]") {

@@ -2,6 +2,7 @@
 #include "npc/quarry.h"
 #include "npc/vehicle_space.h"
 #include "npc/hazard.h"
+#include "npc/lane_shift.h"
 #include "npc/manoeuvre.h"
 
 #include <algorithm>
@@ -118,6 +119,9 @@ struct Lorry {
     bool      stranded = false;                  // (2026-12-01: no legal way to where it goes - it drove to the nearest road point it could reach and waits there; out of sight it is put back in the yard)
     float     taken = 0.0f;                      // taken by a player (Quarry::take): out of the fleet this long yet
     float     lat = 0.0f, lat_to = 0.0f;         // metres right of its way: making way for a siren (drive_step)
+    float     lat_slope = 0.0f;                  // d lat / d s: it moves over by steering (npc/lane_shift.h), the tangent of its angle to its way
+    float     back_m = 0.0f;                     // metres it still backs, straightening, to get room to pull out round a hole (drive_step)
+    glm::vec2 axle{0.0f}; bool axle_ok = false;  // its rear axle on the ground plan: dragged after its middle - its heading follows (npc/lane_shift.h drag_rear)
     float     held = 0.0f;                       // seconds it has stood where it would drive
     // (round 5) PEOPLE FIRST while it drives (npc/manoeuvre.h people_cap); A LANE CLOSED FURTHER ON ITS DRIVE
     // (VehicleSpace::closures - what the commuters and the traffic found closed): it stops in good time and turns
@@ -346,6 +350,9 @@ struct Quarry::Impl {
     // stops); is never moved into anything (the guard); and, stood for a minute where nobody can see it, is put
     // on along its way where there is room (never in view).
     static constexpr float kHalfL = 3.20f, kHalfW = 1.02f;      // (car_kinds.h kTipper)
+    // HOW IT MOVES OVER (2026-12-04, npc/lane_shift.h): by steering - a tipper's wheelbase (assets/tipper/car.json) and
+    // the lock a lorry has; it stops kHoleShort before a hole, which is the room that takes for its widest way round.
+    static constexpr float kWheelbase = 3.6f, kMaxSteer = 0.50f, kHoleShort = 13.0f;
     uint32_t key_of(const Lorry& L) const { return vs_key(VSys::Quarry, uint32_t(&L - fleet.data())); }
     VBox box_of(const Lorry& L) const { return vs_box(key_of(L), L.pos, L.yaw, kHalfL, kHalfW, L.speed); }
     void publish(const Lorry& L) {
@@ -396,13 +403,13 @@ struct Quarry::Impl {
             if (!passing) L.pass_until = -1.0f;
             auto skip_pass = [&](const VBox& o) { return vs_gap(me, o) < 0.0f || (passing && vs_sys(o.key) == VSys::Hazard); };
             const VehicleSpace::Hit h = space->sweep(me, [&](float d, glm::vec2& c, float& y) {
-                                                         const float lat = passing ? L.lat + (L.pass_lat - L.lat) * std::clamp(d / 10.0f, 0.0f, 1.0f) : L.lat;
+                                                         const float lat = passing ? L.lat + (L.pass_lat - L.lat) * std::clamp(d / kHoleShort, 0.0f, 1.0f) : L.lat;
                                                          return way_at(D, D.at + d, lat, c, y); },
                                                      range, 1.0f, 0.0f, skip_pass, 0.5f);
             const bool hole = h.hit && vs_sys(h.key) == VSys::Hazard;
             // (stood at a hole and no way round begun: the time toward turning away - step)
             L.hole_t = hole && !passing && h.d < 45.0f ? (v0 < 0.3f ? L.hole_t + kDt : L.hole_t) : 0.0f;
-            if (h.hit) { const float vf = follow_speed(h.d - (hole ? 10.0f : 0.0f), h.v_along, 1.4f, kBrake, 1.5f); if (vf < vmax) { vmax = vf; follows = true; } }
+            if (h.hit) { const float vf = follow_speed(h.d - (hole ? kHoleShort : 0.0f), h.v_along, 1.4f, kBrake, 1.5f); if (vf < vmax) { vmax = vf; follows = true; } }
             if (passing) vmax = std::min(vmax, std::abs(L.lat - L.pass_lat) > 0.5f ? 1.5f : kHoleSpeed);
             if (hole && !passing && !D.reverse && h.d < 45.0f && !D.narrow_at(D.at) && !in_yard(L.pos) && (L.pass_look -= kDt) <= 0.0f) {
                 L.pass_look = 0.5f;
@@ -444,33 +451,58 @@ struct Quarry::Impl {
         const float acc = L.load > 0.5f ? kAccelFull : kAccel;
         v = v < vmax ? std::min(vmax, v + acc * kDt) : std::max(vmax, v - kBrake * (follows ? 2.0f : 1.5f) * kDt);
         if (D.length() - D.at < 0.6f && vmax > 0.0f) v = std::max(std::min(v, 1.0f), 0.25f);
-        D.at = std::min(D.at + v * kDt, D.length());
-        // (across the road no faster than it rolls along: at a standstill it stays where it is)
+        // IT MOVES OVER BY STEERING (2026-12-04, npc/lane_shift.h - the why): `lat` changes with the way driven, the
+        // body faces the way it really moves, the arc no tighter than a tipper steers; standing, it stays where it is.
+        // Before: `lat` went over at up to 1.2 m/s whatever the lorry's speed (at a crawl round a hole: more across
+        // than along) with the body facing along the road - "dump trucks are sliding sideways".
         const bool round_hole = space && L.pass_until > at0;
-        const float rate = round_hole ? 1.2f : v > 0.2f ? std::min(0.3f + 0.08f * v, 1.2f) : 0.0f;      // (round a hole: over first, at a crawl)
-        L.lat += std::clamp(L.lat_to - L.lat, -rate * kDt, rate * kDt);
+        const float curv = shift_curvature(kWheelbase, kMaxSteer);
+        LaneShift sh{ L.lat, L.lat_slope };
+        const float slope0 = L.lat_slope;
+        const bool backing = L.back_m > 0.0f && !D.reverse;
+        if (backing) {
+            // (no room left to pull out - the guard, below: back a few metres along its own length, straightening)
+            const float ds = std::min({ 0.8f * kDt, L.back_m, D.at });
+            D.at -= ds; L.back_m = ds > 1e-4f ? L.back_m - ds : 0.0f;
+            sh.lat -= sh.slope * ds;
+            sh.slope -= std::clamp(sh.slope, -curv * ds, curv * ds);
+            v = L.back_m > 0.0f ? ds / kDt : 0.0f;
+        } else {
+            D.at = std::min(D.at + v * kDt, D.length());
+            lane_shift_step(sh, L.lat_to, D.at - at0, curv);
+        }
+        L.lat = sh.lat; L.lat_slope = sh.slope;
         glm::vec2 c; float want = L.yaw;
         way_at(D, D.at, L.lat, c, want);
-        L.pos = glm::vec3(c.x, D.point(D.at).y, c.y);
+        want += std::atan(L.lat_slope);              // (the way it moves: along its way and across it)
+        const glm::vec2 axle0 = L.axle; const bool axle_ok0 = L.axle_ok;
         {
-            const float dy = std::remainder(want - L.yaw, 6.2831853f);
-            L.yaw = std::remainder(L.yaw + dy * std::min(1.0f, kDt * 5.0f), 6.2831853f);
+            // ITS HEADING FOLLOWS (drag_rear): driving forward the rear axle is pulled after the middle and the body points
+            // along the two - no speed across it. Backing (a drive in reverse, the few metres above) the heading is the
+            // way's own, eased: short and slow.
+            const bool jumped = glm::distance(xz(L.pos), c) > 3.0f;
+            L.pos = glm::vec3(c.x, D.point(D.at).y, c.y);
+            if (D.reverse || backing) {
+                const float dy = std::remainder(want - L.yaw, 6.2831853f);
+                L.yaw = std::remainder(L.yaw + dy * std::min(1.0f, kDt * 8.0f), 6.2831853f);
+                L.axle_ok = false;
+            } else {
+                if (jumped || !L.axle_ok) L.yaw = jumped ? want : L.yaw;
+                L.yaw = drag_rear(c, L.axle, kWheelbase * 0.5f, L.yaw, jumped || !L.axle_ok);
+                L.axle_ok = true;
+            }
         }
-        L.speed = D.done() ? 0.0f : (D.reverse ? -v : v);
+        L.speed = D.done() ? 0.0f : ((D.reverse != backing) ? -v : v);
         if (space) {
             const VBox to = box_of(L);
             const bool ok = space->may_move(to);
             space->note_blocked(key_of(L), !ok, kDt);
             if (!ok) {
-                D.at = at0; L.pos = pos0; L.yaw = yaw0; L.lat = lat0; L.speed = 0.0f;
-                // (round a hole, its nose at the hole's edge: sideways alone, if that is free)
-                if (round_hole && std::abs(L.lat_to - lat0) > 0.02f) {
-                    glm::vec2 c2; float y2 = yaw0;
-                    L.lat = lat0 + std::clamp(L.lat_to - lat0, -0.6f * kDt, 0.6f * kDt);
-                    way_at(D, at0, L.lat, c2, y2);
-                    L.pos = glm::vec3(c2.x, pos0.y, c2.y);
-                    if (!space->may_move(box_of(L))) { L.lat = lat0; L.pos = pos0; }
-                }
+                D.at = at0; L.pos = pos0; L.yaw = yaw0; L.lat = lat0; L.lat_slope = slope0; L.speed = 0.0f; L.axle = axle0; L.axle_ok = axle_ok0;
+                // (round a hole, its nose at the hole's edge and not over yet: it backs five metres and pulls out again -
+                //  until 2026-12-04 it went sideways alone, standing. Stopped while backing: it waits where it is.)
+                if (backing) L.back_m = 0.0f;
+                else if (round_hole && std::abs(L.lat_to - lat0) > 0.3f) L.back_m = 5.0f;
             }
             publish(L);
             L.held = std::abs(L.speed) < 0.2f && !D.done() && !L.waiting ? L.held + kDt : 0.0f;
@@ -480,7 +512,7 @@ struct Quarry::Impl {
                     way_at(D, x, 0.0f, q, y);
                     const glm::vec3 p(q.x, D.point(x).y, q.y);
                     if (space->seen(p, 350.0f) || !space->free(vs_box(key_of(L), p, y, kHalfL, kHalfW), 0.6f)) continue;
-                    D.at = x; L.pos = p; L.yaw = y; L.lat = L.lat_to = 0.0f; L.held = 0.0f;
+                    D.at = x; L.pos = p; L.yaw = y; L.lat = L.lat_to = 0.0f; L.lat_slope = 0.0f; L.back_m = 0.0f; L.axle_ok = false; L.held = 0.0f;
                     publish(L);
                     break;
                 }

@@ -6,6 +6,7 @@
 #include "engine/vk_engine.h"
 #include "engine/physics_world.h"
 #include "engine/car_lamps.h"
+#include "npc/car_body.h"
 
 #include <algorithm>
 #include <cmath>
@@ -109,6 +110,9 @@ struct VulkanEngine::JeepState {
         return s;
     }
     std::vector<uint8_t> painted;      // which drawn parts carry the body's paint
+    uint32_t  wheel_hub = 0;           // which parts of the wheel's file sit on the hub carrier and do not spin (bit i: part i - the caliper)
+    npc::BodySway sway;                // an NPC car's body on its springs: lean and dive (npc/car_body.h; npc_cars_place)
+    car_lamps::BrakeLamp brake_lamp;   // an NPC car's brake lamp: from its smoothed deceleration (engine/car_lamps.h; npc_cars_place)
     int       cam_mode = 1;            // the view: 0 near, 1 medium, 2 far, 3 from the driver's seat (middle mouse button)
     // The chase view's own: how much the car tumbles (0 on its wheels .. 1 rolling / in the air)
     // and the way it is heading on the ground plan, both followed smoothly (jeep_after_sim).

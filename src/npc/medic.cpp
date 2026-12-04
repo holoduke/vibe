@@ -1,6 +1,7 @@
 // The ambulance service (npc/medic.h): dispatcher, the ambulances' drives, the paramedics.
 #include "npc/medic.h"
 #include "npc/manoeuvre.h"
+#include "npc/lane_shift.h"
 #include "npc/vehicle_space.h"
 
 #include <algorithm>
@@ -121,6 +122,9 @@ struct Amb {
     float     taken = 0.0f;                    // taken by a player (Medic::take): out of the service this long yet, then a new one stands in its bay
     bool      stranded = false;                // (no legal way home: it drove to the nearest road point it could reach - when nobody sees it, it is put back in its bay)
     float     lat = 0.0f, lat_to = 0.0f;       // metres right of its way (< 0: out to pass - drive_step), and where it steers to
+    float     lat_slope = 0.0f;                // d lat / d s: it moves over by steering (npc/lane_shift.h)
+    glm::vec2 axle{0.0f}; bool axle_ok = false;  // its rear axle on the ground plan: dragged after its middle - its heading follows (npc/lane_shift.h drag_rear)
+    float     back_m = 0.0f, shift_stall = 0.0f; // metres it still backs to get room to pull out; seconds it has stood wanting over with no room (drive_step)
     float     held = 0.0f;                     // seconds it has stood where it would drive (something on its way)
     float     verge_t = 0.0f;                  // seconds until the verge is looked at again (drive_step, THE VERGE)
     float     jam_t = 0.0f;                    // seconds something has STOOD on its way with no room to pass on the road
@@ -458,7 +462,7 @@ struct Medic::Impl {
                     // (on its drive again: the place on it nearest where it is, from where it left it on)
                     float best = 1e9f, bx = D.at;
                     for (float x = D.at; x < std::min(D.at + 90.0f, D.length()); x += 0.5f) { const float d2 = glm::distance(xz(D.point(x)), xz(A.pos)); if (d2 < best) { best = d2; bx = x; } }
-                    D.at = bx; A.lat = A.lat_to = 0.0f; A.held = 0.0f; A.man_fail = 0; A.man_cool = 2.0f;
+                    D.at = bx; A.lat = A.lat_to = 0.0f; A.lat_slope = 0.0f; A.held = 0.0f; A.man_fail = 0; A.man_cool = 2.0f;
                 } else { A.man_cool = 2.0f; ++A.man_fail; A.held = 6.1f; }      // (asked again from where it is)
                 publish(A);
                 return true;
@@ -590,11 +594,33 @@ struct Medic::Impl {
         float v = v0;
         v = v < vmax ? std::min(vmax, v + kAccel * kDt) : std::max(vmax, v - kBrake * (follows ? 2.0f : 1.4f) * kDt);
         if (D.length() - D.at < 0.6f) v = std::min(v, 1.0f);
-        D.at = std::min(D.at + std::max(v, follows ? 0.0f : 0.25f) * kDt, D.length());
-        const float rate = std::min(0.4f + 0.08f * v, 2.0f);
-        A.lat += std::clamp(A.lat_to - A.lat, -rate * kDt, rate * kDt);
+        // IT MOVES OVER BY STEERING (2026-12-04, npc/lane_shift.h - the why; until then `lat` went over at 0.4 .. 2 m/s
+        // whatever its speed, the body turned at most 0.25 rad toward it: across the road faster than a van steers).
+        // Standing close behind what it wants to pass, with no room to steer out: it backs four metres, straightening,
+        // and pulls out from there (before, it went out sideways where it stood).
+        const float slope0 = A.lat_slope;
+        const float curv = shift_curvature(kPlanWb, 0.60f);
+        A.shift_stall = (!D.reverse && v0 < 0.1f && vmax < 0.05f && std::abs(A.lat_to - A.lat) > 0.3f && A.back_m <= 0.0f) ? A.shift_stall + kDt : std::min(A.shift_stall, 0.0f) + (A.shift_stall < 0.0f ? kDt : 0.0f);
+        if (A.shift_stall > 1.0f) { A.back_m = 4.0f; A.shift_stall = 0.0f; }
+        const bool backing = A.back_m > 0.0f && !D.reverse;
+        {
+            LaneShift sh{ A.lat, A.lat_slope };
+            if (backing) {
+                const float ds = std::min({ 1.0f * kDt, A.back_m, D.at });
+                D.at -= ds; A.back_m = ds > 1e-4f ? A.back_m - ds : 0.0f;
+                sh.lat -= sh.slope * ds;
+                sh.slope -= std::clamp(sh.slope, -curv * ds, curv * ds);
+                v = A.back_m > 0.0f ? ds / kDt : 0.0f;
+            } else {
+                D.at = std::min(D.at + std::max(v, follows ? 0.0f : 0.25f) * kDt, D.length());
+                lane_shift_step(sh, A.lat_to, D.at - at0, curv);
+            }
+            A.lat = sh.lat; A.lat_slope = sh.slope;
+        }
         glm::vec2 c; float want = A.yaw;
         way_at(D, D.at, A.lat, c, want);
+        const bool jumped = glm::distance(xz(A.pos), c) > 3.0f;
+        const glm::vec2 axle0 = A.axle; const bool axle_ok0 = A.axle_ok;
         A.pos = glm::vec3(c.x, D.point(D.at).y, c.y);
         if (std::abs(A.lat) > 2.6f) {            // (off the asphalt: on the ground there is)
             const float k = std::clamp((std::abs(A.lat) - 2.6f) / 1.5f, 0.0f, 1.0f);
@@ -602,18 +628,26 @@ struct Medic::Impl {
         }
         {
             // (turned a little toward where it moves across: out to pass, back in)
-            const float skew = std::atan2(A.lat - lat0, std::max(v * kDt, 0.05f)) * (D.reverse ? -1.0f : 1.0f);
-            want += std::clamp(skew, -0.25f, 0.25f);
-            const float dy = std::remainder(want - A.yaw, 6.2831853f);
-            A.yaw = std::remainder(A.yaw + dy * std::min(1.0f, kDt * 6.0f), 6.2831853f);
+            // ITS HEADING FOLLOWS (npc/lane_shift.h drag_rear): driving forward the rear axle is pulled after the middle
+            // and the body points along the two - no speed across it; backing, the way's own heading, eased.
+            want += std::atan(A.lat_slope);          // (the way it really moves: along its way and across it)
+            if (D.reverse || backing) {
+                const float dy = std::remainder(want - A.yaw, 6.2831853f);
+                A.yaw = std::remainder(A.yaw + dy * std::min(1.0f, kDt * 8.0f), 6.2831853f);
+                A.axle_ok = false;
+            } else {
+                if (jumped) A.yaw = want;
+                A.yaw = drag_rear(c, A.axle, kPlanWb * 0.5f, A.yaw, jumped || !A.axle_ok);
+                A.axle_ok = true;
+            }
         }
-        A.speed = D.reverse ? -v : v;
+        A.speed = (D.reverse != backing) ? -v : v;
         if (D.done()) A.speed = 0.0f;
         if (space) {
             const VBox to = box_of(A);
             const bool ok = space->may_move(to);
             space->note_blocked(key_of(A), !ok, kDt);
-            if (!ok) { D.at = at0; A.pos = pos0; A.yaw = yaw0; A.lat = lat0; A.speed = 0.0f; }
+            if (!ok) { D.at = at0; A.pos = pos0; A.yaw = yaw0; A.lat = lat0; A.lat_slope = slope0; A.speed = 0.0f; A.axle = axle0; A.axle_ok = axle_ok0; if (backing) { A.back_m = 0.0f; A.shift_stall = -3.0f; } }
             publish(A);
             // (stood for long where it would drive, and nobody can see it: on along its way where there is room)
             A.held = std::abs(A.speed) < 0.2f && !D.done() ? A.held + kDt : 0.0f;
@@ -623,7 +657,7 @@ struct Medic::Impl {
                     way_at(D, x, 0.0f, q, y);
                     const glm::vec3 p(q.x, D.point(x).y, q.y);
                     if (space->seen(p, 350.0f) || !space->free(vs_box(key_of(A), p, y, kHalfL, kHalfW), 0.6f)) continue;
-                    D.at = x; A.pos = p; A.yaw = y; A.lat = A.lat_to = 0.0f; A.held = 0.0f;
+                    D.at = x; A.pos = p; A.yaw = y; A.lat = A.lat_to = 0.0f; A.lat_slope = 0.0f; A.held = 0.0f;
                     publish(A);
                     break;
                 }

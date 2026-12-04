@@ -127,3 +127,64 @@ TEST_CASE("a car indicates while it turns tightly at town speed, and hazard ligh
     CHECK(b == 0);
     CHECK(indicate_step(fast, 0.0f, 0.0f, dt, 4.0f) == 3);                           // hazard lights
 }
+
+// 2026-12-04: the brake lamp of a car whose pedals are not known (car_lamps::BrakeLamp).
+namespace {
+// a car's speed as the NPC world gives it: a new value ten times a second, drawn in between at 60 Hz
+struct LampRun { int ons = 0; float lit = 0.0f, shortest = 1e9f; };
+template <class Speed> LampRun lamp_run(Speed speed_at, float secs, bool holds = true) {
+    car_lamps::BrakeLamp b; LampRun r;
+    const float dt = 1.0f / 60.0f;
+    float last = speed_at(0.0f), on_for = 0.0f;
+    bool was = false;
+    for (float t = dt; t < secs; t += dt) {
+        const float v = speed_at(t);
+        const bool on = car_lamps::brake_lamp_step(b, (v - last) / dt, std::abs(v), holds, dt);
+        last = v;
+        if (on && !was) ++r.ons;
+        if (on) { r.lit += dt; on_for += dt; }
+        if (!on && was) { r.shortest = std::min(r.shortest, on_for); on_for = 0.0f; }
+        was = on;
+    }
+    return r;
+}
+}  // namespace
+
+TEST_CASE("brake lamp: a speed held by small corrections never winks it", "[lamps][brake]") {
+    // creeping in a queue at 2 m/s: the controller gives and takes 1.5 m/s2 five times a second
+    const LampRun creep = lamp_run([](float t) { const float ph = std::fmod(t, 0.2f); return 2.0f + (ph < 0.1f ? ph : 0.2f - ph) * 1.5f; }, 30.0f);
+    CHECK(creep.ons == 0);
+    // following at 12 m/s, the speed wandering by 0.3 m/s over three seconds: lifting off, not braking
+    const LampRun follow = lamp_run([](float t) { return 12.0f + 0.3f * std::sin(t * 2.1f); }, 60.0f);
+    CHECK(follow.ons == 0);
+    // the same queue losing 0.2 m/s in one step of the simulation (2 m/s2 for a tenth of a second) now and then
+    const LampRun jolt = lamp_run([](float t) { const float ph = std::fmod(t, 1.7f); return 3.0f - (ph < 0.1f ? ph * 2.0f : 0.2f - (ph - 0.1f) * 0.125f); }, 30.0f);
+    CHECK(jolt.ons == 0);
+}
+
+TEST_CASE("brake lamp: real braking lights it at once, for as long as it lasts and never for a wink; a stand holds it", "[lamps][brake]") {
+    // 20 m/s, at 2 s the brakes at 3 m/s2 to a stand, stands until 15 s, then drives off at 2 m/s2
+    auto v = [](float t) { return t < 2.0f ? 20.0f : t < 2.0f + 20.0f / 3.0f ? 20.0f - 3.0f * (t - 2.0f) : t < 15.0f ? 0.0f : 2.0f * (t - 15.0f); };
+    car_lamps::BrakeLamp b;
+    const float dt = 1.0f / 60.0f;
+    float last = 20.0f, first_on = -1.0f, off_at = -1.0f;
+    int ons = 0; bool was = false;
+    for (float t = dt; t < 20.0f; t += dt) {
+        const bool on = car_lamps::brake_lamp_step(b, (v(t) - last) / dt, v(t), true, dt);
+        last = v(t);
+        if (on && !was) { ++ons; if (first_on < 0.0f) first_on = t; }
+        if (!on && was) off_at = t;
+        was = on;
+    }
+    CHECK(ons == 1);                          // one braking, one stand: the lamp on once, through both
+    CHECK(first_on > 2.0f);
+    CHECK(first_on < 2.25f);                  // within a quarter second of the foot going down
+    CHECK(off_at > 15.0f);                    // released when it moves off
+    CHECK(off_at < 15.6f);
+    // a dab of the brake (0.15 s at 4 m/s2): the lamp burns half a second, not three frames
+    const LampRun dab = lamp_run([](float t) { return t < 1.0f ? 15.0f : t < 1.15f ? 15.0f - 4.0f * (t - 1.0f) : 14.4f; }, 5.0f);
+    CHECK(dab.ons <= 1);
+    if (dab.ons == 1) CHECK(dab.shortest >= car_lamps::kBrakeMinOn - 0.02f);
+    // a parked car (nobody holds it): dark
+    CHECK(lamp_run([](float) { return 0.0f; }, 5.0f, false).ons == 0);
+}

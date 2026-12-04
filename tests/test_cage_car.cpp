@@ -156,3 +156,59 @@ TEST_CASE("a cage car put deep into the ground comes out of it, it is not fired 
     CHECK(fastest < 8.0f);                                  // (a hard landing's jump, not a launch: 43 m/s before the limits)
     CHECK(car.pose()[3].y > -0.15f);
 }
+
+// A SLOPE (2026-12-04, "make cars better handlable on steep slopes. they dont want to go up"): a plane that rises
+// toward -z (the way a car faces) at `deg` degrees.
+namespace {
+struct Slope : cage_car::World {
+    glm::vec3 n{ 0.0f, 1.0f, 0.0f };
+    explicit Slope(float deg) { const float a = glm::radians(deg); n = glm::vec3(0.0f, std::cos(a), std::sin(a)); }
+    void collide(const cage_car::Car& car, std::vector<cage_car::Contact>& out) override {
+        for (const glm::vec3& x : car.nodes_world()) {
+            const float h = glm::dot(x, n);
+            if (h < 0.03f) { cage_car::Contact c; c.p = x; c.q = x - n * h; c.n = n; c.friction = 0.6f; out.push_back(c); }
+        }
+    }
+    bool ray(glm::vec3 from, glm::vec3 dir, float len, float& t, glm::vec3& nn) override {
+        const float dn = glm::dot(dir, n), h = glm::dot(from, n);
+        if (dn >= -1e-4f || h < 0.0f) return false;
+        t = h / -dn; nn = n;
+        return t <= len;
+    }
+};
+// metres gained along the slope (uphill +) in `seconds` at full throttle from rest
+float climb(float deg, float front_drive, float seconds) {
+    Slope f(deg);
+    cage_car::Car car;
+    cage_car::Params p = params(3.0e7f, 1.6f, 0.5f);
+    p.d.front_drive = front_drive;
+    const glm::mat4 pose = glm::rotate(glm::mat4(1.0f), glm::radians(deg), glm::vec3(1.0f, 0.0f, 0.0f));
+    car.init(p, pose);
+    const float dt = 1.0f / 120.0f;
+    car.input(0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+    for (float t = 0.0f; t < 1.5f; t += dt) car.step(dt, f);
+    const glm::vec3 up_hill(0.0f, std::sin(glm::radians(deg)), -std::cos(glm::radians(deg)));
+    const glm::vec3 p0(car.pose()[3]);
+    car.input(1.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+    for (float t = 0.0f; t < seconds; t += dt) car.step(dt, f);
+    REQUIRE(car.finite());
+    return glm::dot(glm::vec3(car.pose()[3]) - p0, up_hill);
+}
+}  // namespace
+
+TEST_CASE("a rear-driven car climbs 23 degrees, a four-wheel-driven one 33; held on the brake it stays", "[cage_car][slope]") {
+    // (with the whole 14.2 m/s2 pulling it back - as before 2026-12-04 - the rear-driven one spins its wheels and
+    //  slides back down even at 20 degrees: -3.8 m in 4 s, measured with VIBE_OLD_SLOPE=1; no traction control here)
+    CHECK(climb(20.0f, 0.0f, 4.0f) > 8.0f);
+    CHECK(climb(23.0f, 0.0f, 4.0f) > 3.0f);
+    CHECK(climb(33.0f, 0.5f, 4.0f) > 2.5f);
+    // the brake holds it on 30 degrees
+    Slope f(30.0f);
+    cage_car::Car car;
+    car.init(params(3.0e7f, 1.6f, 0.5f), glm::rotate(glm::mat4(1.0f), glm::radians(30.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+    car.input(0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 180; ++i) car.step(1.0f / 120.0f, f);
+    const glm::vec3 p0(car.pose()[3]);
+    for (int i = 0; i < 360; ++i) car.step(1.0f / 120.0f, f);
+    CHECK(glm::distance(glm::vec3(car.pose()[3]), p0) < 0.15f);
+}

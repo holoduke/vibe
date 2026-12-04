@@ -39,6 +39,9 @@
 #include "engine/tyre_synth.h"
 #include "engine/vk_engine/state/car_traffic.h"
 #include "engine/vk_engine/state/jeep.h"
+#include "engine/car_hub.h"
+#include "engine/platform_carry.h"
+#include "npc/car_body.h"
 #include "engine/vk_engine/state/car_damage.h"
 #include "engine/vk_engine/state/medic.h"
 #include "engine/vk_engine/state/quarry.h"
@@ -453,8 +456,11 @@ void VulkanEngine::init_jeep() {
     auto muscle = [](PhysicsWorld::VehicleDesc& t) {
         t.mass = 1620.0f; t.com_height = 0.50f; t.front_weight = 0.56f;
         t.front_drive = 0.0f;
-        t.gears = { 2.52f, 1.88f, 1.46f, 1.00f };
-        t.engine_torque = 640.0f; t.engine_max_rpm = 6000.0f; t.final_drive = 3.55f;
+        // (2026-12-04: the close-ratio four-speed and a longer axle - 2.20 x 3.31 where it was 2.52 x 3.55: a fifth
+        //  less at the tyres in first, which they could not use anyway; first runs to 105 km/h; 600 Nm)
+        t.gears = { 2.20f, 1.64f, 1.28f, 1.00f };
+        t.engine_torque = 600.0f; t.engine_max_rpm = 6000.0f; t.final_drive = 3.31f;
+        if (std::getenv("VIBE_OLD_MUSCLE")) { t.gears = { 2.52f, 1.88f, 1.46f, 1.00f }; t.engine_torque = 640.0f; t.final_drive = 3.55f; }
         t.engine_idle_rpm = 750.0f; t.engine_inertia = 0.34f; t.torque_peak = 0.50f;
         t.shift_up_full = 0.93f; t.shift_up_easy = 0.42f; t.shift_down_easy = 0.20f; t.shift_down_full = 0.42f;
         t.shift_time = 0.30f; t.engine_loudness = 1.0f;
@@ -840,6 +846,18 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
         }
     } else
     J.n_wheel = add_file(dir + "/wheel.mesh", 4);
+    // WHAT DOES NOT TURN WITH THE WHEEL (2026-12-04, the owner: "brake calipers are rotating with wheels"): the
+    // parts of the wheel's file that sit on the hub carrier - the caliper - are drawn without the wheel's spin
+    // (jeep_place, "the hub carrier"): they go up and down with the suspension and steer with the wheel.
+    J.wheel_hub = 0;
+    {
+        size_t k = 0;
+        for (auto& g : car_mesh_groups(dir + "/wheel.mesh")) {
+            if (g.mesh.idx.empty()) continue;
+            if (g.name == "s_caliper" && k < 32) J.wheel_hub |= 1u << k;
+            ++k;
+        }
+    }
     J.n_steer = add_file(dir + "/steering.mesh", 1);
     if (!J.n_body || !J.n_wheel) {
         log::warnf("[jeep] %s/*.mesh missing - no such car", dir.c_str()); jeep_draw_.resize(J.draw_first);
@@ -1564,6 +1582,43 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             if (t > 4.8f) { log::infof("[jeep] perf: %s full lock %s from 60 km/h: up to %.2f g sideways (%.2f g on average over the last 2.8 s), body roll up to %.1f deg, %.0f km/h at the end", J.dir.c_str(), std::atoi(std::getenv("VIBE_TEST_JEEP_PERF")) == 2 ? "to the right" : "left and right", double(g_max), double(g_sum / std::max(g_n, 1.0f)), double(glm::degrees(roll_max)), double(sp * 3.6f)); phase = 3; t = 0.0f; }
         } else { throttle = sp > 0.5f ? -1.0f : 0.0f; }
     }
+    // VIBE_TEST_JEEP_RUN=<seconds>[,<pedal>[,<steer>]]: from rest, the pedal (1) held for so long, straight on (or the
+    // steering given); the log says twice a second for the first 8 s, then every 2.5 s: the speed, the engine, the
+    // gear, how much faster than the road the driven tyres run (m/s) and their slip ratio, the throttle the
+    // traction control leaves, the slope under the car; and at the end 0-100 km/h, the top speed, the distance, the
+    // height gained. With VIBE_TEST_JEEP (which puts the driver in) and VIBE_TEST_JEEP_AT.
+    if (static const char* rn = std::getenv("VIBE_TEST_JEEP_RUN"); rn) {
+        static float secs = 30.0f, ped = 1.0f, str = 99.0f; static bool parsed = false;
+        if (!parsed) { parsed = true; std::sscanf(rn, "%f,%f,%f", &secs, &ped, &str); }
+        static float t = 0.0f, next = 0.0f, v_top = 0.0f, t100 = -1.0f, slip_max = 0.0f, y0 = 0.0f, pitch_max = 0.0f; static glm::vec3 p0(0.0f); static bool done = false, begun = false;
+        const float sp = glm::length(J.st.velocity);
+        const float vf = glm::dot(J.st.velocity, -glm::vec3(J.st.body[2]));
+        if (!begun) { begun = true; p0 = glm::vec3(J.st.body[3]); y0 = p0.y; }
+        t += dt; hand = 0.0f;
+        if (!done) {
+            throttle = ped; if (str < 9.0f) steer_in = str;      // (no steering given: whatever VIBE_TEST_JEEP steers - 9 follows the course)
+            v_top = std::max(v_top, sp);
+            const bool front = J.tune.front_drive > 0.5f;
+            float ss = 0.0f;
+            for (int w = front ? 0 : 2; w < (front ? 2 : 4); ++w) ss = std::max(ss, std::abs(J.st.wheel_spin[w]) * J.wheel_radius - std::abs(vf));
+            const float ratio = ss / std::max(std::abs(vf), 1.0f);
+            if (t > 0.3f) slip_max = std::max(slip_max, ratio);
+            const float pitch = glm::degrees(std::asin(glm::clamp(-J.st.body[2].y, -1.0f, 1.0f)));
+            pitch_max = std::max(pitch_max, pitch);
+            if (t100 < 0.0f && sp * 3.6f >= 100.0f) { t100 = t; log::infof("[run] %s: 0-100 km/h in %.2f s", J.dir.c_str(), double(t)); }
+            if (t >= next) {
+                next += t < 8.0f ? 0.5f : 2.5f;
+                log::infof("[run] %s %5.1f s: %6.1f km/h, %4.0f rpm, gear %d, driven tyres %+.1f m/s past the road (slip ratio %.2f), throttle left %.2f, nose up %.1f deg, wheels down %d%d%d%d", J.dir.c_str(), double(t), double(vf * 3.6f),
+                           double(J.st.rpm), J.st.gear, double(ss), double(ratio), double(J.tc), double(pitch), int(J.st.wheel_contact[0]), int(J.st.wheel_contact[1]), int(J.st.wheel_contact[2]), int(J.st.wheel_contact[3]));
+            }
+            if (t > secs) {
+                done = true;
+                const glm::vec3 p1(J.st.body[3]);
+                log::infof("[run] %s: 0-100 km/h %s, top speed %.0f km/h, %.0f m driven, %.1f m climbed, steepest nose-up %.1f deg, most slip ratio after the first 0.3 s %.2f", J.dir.c_str(),
+                           t100 > 0.0f ? (std::to_string(t100).substr(0, 5) + " s").c_str() : "not reached", double(v_top * 3.6f), double(glm::distance(glm::vec2(p0.x, p0.z), glm::vec2(p1.x, p1.z))), double(p1.y - y0), double(pitch_max), double(slip_max));
+            }
+        } else throttle = sp > 0.5f ? -1.0f : 0.0f;
+    }
     // VIBE_TEST_JEEP_FLIP=<s>: after <s> seconds at the wheel the car is thrown over - a blow up
     // under its left side (tests: the chase view in a roll, VIBE_LOG_JEEP_CAM).
     if (static const char* fl = std::getenv("VIBE_TEST_JEEP_FLIP"); fl) {
@@ -1674,7 +1729,28 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             if (J.st.wheel_contact[w] && (w >= 2 || J.tune.front_drive > 0.05f)) slip = std::max(slip, J.st.wheel_slip[w]);
         // (2026-12-03: the muscle car has none worth the name - its wheels may spin twice as far before it eases, and it eases less)
         const bool loose = J.rear_lift > 0.0f && J.tune.front_drive < 0.05f;
-        const float cut = (hand > 0.5f || speed < 4.0f) ? 1.0f : glm::clamp(1.0f - (slip - (loose ? 0.50f : 0.22f)) * (loose ? 1.2f : 2.2f), loose ? 0.65f : 0.40f, 1.0f);      // (from a standstill the wheels may spin: that is how it gets away)
+        float cut = (hand > 0.5f || speed < 4.0f) ? 1.0f : glm::clamp(1.0f - (slip - (loose ? 0.50f : 0.22f)) * (loose ? 1.2f : 2.2f), loose ? 0.65f : 0.40f, 1.0f);      // (from a standstill the wheels may spin: that is how it gets away)
+        // THE MUSCLE CAR'S RIGHT FOOT (2026-12-04, the owner: "the muscle car has no grip at all, it only spins.
+        // you only hear the engine at full revs"). What it was: 640 Nm x 2.52 x 3.55 is 16 kN at the rear tyres,
+        // which hold 8; under 4 m/s nothing eased the throttle at all, and above it only to 65 % - still more than
+        // the tyres hold, in first, second AND third. So the wheels spun at the limiter, the box (which changes up
+        // by the ROAD's speed) stayed in first, and the engine sat at 6000. Now the throttle is eased by how much
+        // FASTER than the road the rear tyres run (their slip speed, m/s): they may run 1 m/s past it (more with
+        // speed) - a chirp, the tail light - and from there the throttle comes off, down to 15 %: it
+        // launches on a little wheelspin and hooks up. A key is all or nothing, so the pedal goes down over 0.45 s.
+        // The handbrake turns it off (a slide asked for); a burnout is the handbrake's. VIBE_OLD_MUSCLE=1: as before.
+        static const bool old_muscle = std::getenv("VIBE_OLD_MUSCLE") != nullptr;
+        if (loose && !old_muscle) {
+            float ss = 0.0f;
+            for (int w = 2; w < 4; ++w) if (J.st.wheel_contact[w]) ss = std::max(ss, std::abs(J.st.wheel_spin[w]) * J.wheel_radius - std::abs(v_fwd));
+            // (measured 2026-12-04 with room 2.2 + 0.06 v over 3: it sat at 4.5 m/s of slip, where the tyres have
+            //  let go most of what they hold - 0-100 in 9.3 s. The tyres hold best under 1 m/s.)
+            const float room = 1.0f + 0.03f * std::abs(v_fwd);
+            cut = hand > 0.5f ? 1.0f : glm::clamp(1.0f - (ss - room) / 1.6f, 0.15f, 1.0f);
+            static float foot = 0.0f;
+            foot = throttle > 0.05f ? std::min(1.0f, foot + dt / 0.45f) : 0.0f;
+            if (forward > 0.0f && hand <= 0.5f) forward *= 0.30f + 0.70f * foot;
+        }
         J.tc += (cut - J.tc) * std::min(1.0f, dt * (cut < J.tc ? 30.0f : 6.0f));
         if (forward > 0.0f) forward *= J.tc;
     }
@@ -1813,9 +1889,22 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
         physics_->vehicle_input(forward, J.steer, brake, 0.0f, dt, forward);
         J.brake_in = 1.0f;
     } else {
+    // HILL HOLD (2026-12-04, with the slopes' round): no pedal, the car all but standing on a slope of over 3
+    // degrees - the brake holds it (it rolled away down every hill it was stopped on), and for a quarter second
+    // after the pedal goes down, while the clutch takes up. Not a brake the driver asked for: the lamps stay dark.
+    // VIBE_OLD_SLOPE=1: none.
+    float hold = 0.0f;
+    {
+        static const bool old_slope = std::getenv("VIBE_OLD_SLOPE") != nullptr;
+        static float since = 1.0f;
+        const glm::vec3 up_b = glm::normalize(glm::vec3(J.st.body[1]));
+        const bool steep = up_b.y < 0.9986f && up_b.y > 0.3f;
+        since = std::abs(throttle) < 0.05f ? 0.0f : since + dt;
+        if (!old_slope && steep && speed < 0.8f && brake <= 0.0f && hand < 0.5f && since < 0.25f && (J.st.wheel_contact[0] || J.st.wheel_contact[1] || J.st.wheel_contact[2] || J.st.wheel_contact[3])) hold = 1.0f;
+    }
     forward *= epow;
     J.throttle_in = std::abs(forward);       // (what the engine is asked for: its sound's load)
-    physics_->vehicle_input(forward, J.steer + car_steer_bias(J), brake, hand, dt, forward > 0.0f ? std::max(forward, std::clamp(throttle, 0.0f, 1.0f) * epow) : 0.0f);
+    physics_->vehicle_input(forward, J.steer + car_steer_bias(J), std::max(brake, hold), hand, dt, forward > 0.0f ? std::max(forward, std::clamp(throttle, 0.0f, 1.0f) * epow) : 0.0f);
     J.brake_in = std::max(brake, hand);
     }
     // The driver's hands are full: no walking, shooting or jumping.
@@ -1856,7 +1945,11 @@ void VulkanEngine::jeep_place(JeepState& J, const PhysicsWorld::VehicleState& pr
             m[3] += glm::vec4(glm::normalize(glm::vec3(B[1])) * J.rear_lift, 0.0f);
             mp[3] += glm::vec4(glm::normalize(glm::vec3(J.body_prev[1])) * J.rear_lift, 0.0f);
         }
-        for (size_t i = 0; i < J.n_wheel; ++i) place(at++, m, mp);
+        // THE HUB CARRIER: the wheel's place and axle (so it steers, and rides the suspension), the body's up -
+        // no spin. A wheel that has come off takes its caliper along (car_wheel_m).
+        static const bool old_hub = std::getenv("VIBE_OLD_CALIPER") != nullptr;      // (as before: the caliper goes round with the wheel)
+        const glm::mat4 hm = car_hub::carrier(m, B), hmp = car_hub::carrier(mp, J.body_prev);
+        for (size_t i = 0; i < J.n_wheel; ++i) { const bool hub = !old_hub && i < 32 && (J.wheel_hub >> i & 1u); place(at++, hub ? hm : m, hub ? hmp : mp); }
     }
     J.steer_wheel += (J.st.steer - J.steer_wheel) * std::min(1.0f, dt * 12.0f);
     auto steer_m = [&](const glm::mat4& body, float a) {
@@ -3380,6 +3473,48 @@ void VulkanEngine::jeep_player_colliders(std::vector<collision::AABB>& out) cons
     }
 }
 
+    // WHO STANDS ON ONE GOES WITH IT (engine/platform_carry.h; 2026-12-04). This pass runs once a tick, just before
+    // the walker's own step: the player as the last step left him, each car where it was at the last pass (`prev`)
+    // and where it is now. Did he stand on a car's box as it was? Then he is moved as that car moved since
+    // (game_loop.cpp takes platform::pending()). VIBE_NO_CARRY=1: as before (the floor slides away).
+    // VIBE_LOG_CARRY=1: once a second while carried, the car's speed and where he stands on it.
+    {
+        static std::vector<std::pair<const JeepState*, glm::mat4>> prev;
+        static bool was_on = false;
+        static const bool no_carry = std::getenv("VIBE_NO_CARRY") != nullptr, log_carry = std::getenv("VIBE_LOG_CARRY") != nullptr;
+        platform::Pending& P = platform::pending();
+        P.carry = platform::Carry{}; P.got_on = P.got_off = false;
+        const glm::vec3 feet = player_.position + glm::vec3(0.0f, player_.shape().min.y, 0.0f);
+        if (!no_carry && player_.on_ground && !fly_mode_) {
+            for (const auto& [jp, was] : prev) {
+                const JeepState* now = nullptr;
+                for (const JeepState* c : cars) if (c == jp) { now = c; break; }
+                if (!now) continue;
+                bool st = false;
+                for (const auto& b : now->boxes) if (platform::stands_on(was, b.center, b.half_extents, feet, 0.40f)) { st = true; break; }
+                if (!st) continue;
+                P.carry = platform::carry(was, now->st.body, player_.position);
+                if (!P.carry.on) continue;
+                // (the speed: over the game's fixed step, smoothed - the cars move once a frame, this runs once a tick)
+                const glm::vec3 v = P.carry.move / (1.0f / 120.0f);
+                P.vel = was_on ? glm::mix(P.vel, v, 0.08f) : glm::vec3(now->st.velocity);
+                if (log_carry) {
+                    static float lt = 0.0f; lt += 1.0f / 120.0f;
+                    if (lt >= 1.0f) { lt = 0.0f; const glm::vec3 l(glm::inverse(now->st.body) * glm::vec4(feet, 1.0f)); log::infof("[carry] on %s at %.1f m/s: the feet at (%.2f, %.2f, %.2f) of the car, the player at (%.1f, %.1f, %.1f)", now->dir.c_str(), double(glm::length(P.vel)), double(l.x), double(l.y), double(l.z), double(player_.position.x), double(player_.position.y), double(player_.position.z)); }
+                }
+                break;
+            }
+        }
+        P.got_on = P.carry.on && !was_on;
+        P.got_off = !P.carry.on && was_on;
+        if (!P.carry.on && !P.got_off) P.vel = glm::vec3(0.0f);
+        was_on = P.carry.on;
+        prev.clear();
+        for (const JeepState* jp : cars) {
+            const glm::vec3 c(jp->st.body[3]);
+            if (std::abs(c.x - player_.position.x) < kReach && std::abs(c.z - player_.position.z) < kReach) prev.emplace_back(jp, jp->st.body);
+        }
+    }
 // The cars that have no physics of their own, as bodies for what has fallen beside them
 // (ragdoll.cpp corpse_obstacles; PhysicsWorld::corpse_cars_set): the parked ones and the NPC
 // engine's, within `reach` of `at`. Not the driven one (it is a vehicle of the physics already).
@@ -4019,7 +4154,7 @@ void VulkanEngine::npc_car_add(const JeepState& T) {
         JeepState* c = new JeepState();
         c->loaded = true; c->dir = T.dir; c->tune = T.tune;
         c->head[0] = T.head[0]; c->head[1] = T.head[1]; c->tail[0] = T.tail[0]; c->tail[1] = T.tail[1];
-        c->kind = T.kind; c->painted = T.painted; c->local = T.local; c->spots = T.spots; c->lamp_has_brake = T.lamp_has_brake;
+        c->kind = T.kind; c->wheel_hub = T.wheel_hub; c->painted = T.painted; c->local = T.local; c->spots = T.spots; c->lamp_has_brake = T.lamp_has_brake;
         c->hip = T.hip; c->legs = T.legs; c->rim_r = T.rim_r;
         c->door_open_rad = T.door_open_rad; c->entry_variant = T.entry_variant; c->entry_handle_up = T.entry_handle_up; c->entry_t_in = T.entry_t_in; c->lean_rad = T.lean_rad; c->lean_out = T.lean_out;
         c->pedal = T.pedal; c->foot_rest = T.foot_rest; c->floor_y = T.floor_y; c->back_deg = T.back_deg; c->has_feet = T.has_feet;
@@ -4143,8 +4278,29 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
         const float accel = jump ? 0.0f : glm::clamp((v.speed - c.last_speed) / dt, -8.0f, 8.0f) * dir;
         const float lean_want = glm::clamp(v.speed * yaw_rate * 0.011f, -0.07f, 0.07f);
         const float dip_want = glm::clamp(accel * 0.009f, -0.035f, 0.03f);
-        c.lean += (lean_want - c.lean) * std::min(1.0f, dt * 3.5f);
-        c.dip += (dip_want - c.dip) * std::min(1.0f, dt * 3.0f);
+        // THE BODY ON ITS SPRINGS (2026-12-04, npc/car_body.h - the why): it leans and nods as a mass on this kind's
+        // springs - how far by its centre of mass, track, wheelbase and springs (npc/car_handling.h, the rows the
+        // simulated car of the kind is built from), swinging at its own frequency: a tipper leans four times what a
+        // saloon does, slowly, and nods back when it has stopped; a full one more. VIBE_OLD_NPC_LEAN=1: as before
+        // (0.011 rad per m/s2 for every kind, eased). VIBE_LOG_NPC_BODY=1: the nearest cars' lean and dive once a second.
+        static const bool old_lean = std::getenv("VIBE_OLD_NPC_LEAN") != nullptr;
+        if (old_lean) {
+            c.lean += (lean_want - c.lean) * std::min(1.0f, dt * 3.5f);
+            c.dip += (dip_want - c.dip) * std::min(1.0f, dt * 3.0f);
+        } else {
+            if (jump) J.sway = npc::BodySway();
+            const size_t cut = J.dir.find_last_of("/\\");
+            const npc::CarHandling* hd = npc::car_handling(J.dir.c_str() + (cut == std::string::npos ? 0 : cut + 1));
+            const float track = std::max(std::abs(J.wheel_pos[1].x - J.wheel_pos[0].x), 1.0f);
+            const float h_load = J.load * 0.30f;       // (a tipper's load sits high)
+            const npc::BodyTune bt = hd ? npc::body_tune(hd->spring_hz, hd->damping, hd->com_height + h_load, hd->antiroll, J.tune.mass * (1.0f + 0.6f * J.load), track, std::max(wheelbase, 1.5f), J.wheel_radius)
+                                        : npc::BodyTune();
+            npc::body_sway_step(J.sway, -glm::clamp(v.speed * yaw_rate, -9.0f, 9.0f), accel, bt, dt);
+            c.lean = J.sway.roll; c.dip = -J.sway.pitch;
+            if (static const bool lgb = std::getenv("VIBE_LOG_NPC_BODY") != nullptr; lgb && frame_number_ % 60 == 0 && glm::distance(v.pos, player_.eye_position()) < 60.0f)
+                log::infof("[npc-body] car %d (%s) %.1f m/s: sideways %.2f m/s2, along %.2f m/s2 -> lean %.2f deg (steady %.2f per m/s2, %.2f Hz), dive %.2f deg (%.2f per m/s2, %.2f Hz)", c.agent, J.dir.c_str(), double(v.speed),
+                           double(v.speed * yaw_rate), double(accel), double(glm::degrees(J.sway.roll)), double(glm::degrees(bt.roll_per_a)), double(bt.roll_hz), double(glm::degrees(J.sway.pitch)), double(glm::degrees(bt.pitch_per_a)), double(bt.pitch_hz));
+        }
         if (jump) { c.lean = 0.0f; c.dip = 0.0f; }
         const PhysicsWorld::VehicleState prev = J.st;
         // (the wheels stand on the road; the body turns about a line a little above the axles)
@@ -4255,7 +4411,35 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
             if (p.act_t > 0.05f && p.act_t < npc::kActTime[int(p.act)] - 0.55f) J.door_want[p.seat & 1] = 1.0f;
         }
         // (2026-12-03: and while it stands with its driver at the wheel - a queue is a row of brake lights)
-        J.brake_in = ((accel < -0.8f && std::abs(v.speed) > 0.2f) || (v.pose == npc::Pose::Drive && std::abs(v.speed) < 0.15f)) ? 1.0f : 0.0f;
+        // THE BRAKE LAMP (2026-12-04; engine/car_lamps.h BrakeLamp - the why): from the smoothed deceleration, with
+        // two thresholds and a least time on; held at a stand. VIBE_OLD_BRAKE_LAMP=1: the frame's own difference, as
+        // before. VIBE_LOG_BRAKE=1: every 10 s how often the lamps of the shown cars came on by each rule.
+        {
+            const bool was = J.brake_lamp.on;
+            const bool raw = (accel < -0.8f && std::abs(v.speed) > 0.2f) || (v.pose == npc::Pose::Drive && std::abs(v.speed) < 0.15f);
+            if (jump) J.brake_lamp = car_lamps::BrakeLamp();
+            const bool lit = car_lamps::brake_lamp_step(J.brake_lamp, accel, std::abs(v.speed), v.pose == npc::Pose::Drive, dt);
+            static const bool old_rule = std::getenv("VIBE_OLD_BRAKE_LAMP") != nullptr;
+            J.brake_in = (old_rule ? raw : lit) ? 1.0f : 0.0f;
+            if (static const bool lb = std::getenv("VIBE_LOG_BRAKE") != nullptr; lb) {
+                static int ons_raw = 0, ons_new = 0, short_raw = 0, cars = 0; static float t_acc = 0.0f;
+                static std::vector<std::pair<const JeepState*, std::pair<bool, float>>> rawst;      // (per car: the old rule's lamp and how long it has been on)
+                auto it = std::find_if(rawst.begin(), rawst.end(), [&](const auto& e) { return e.first == &J; });
+                if (it == rawst.end()) { rawst.push_back({ &J, { false, 0.0f } }); it = rawst.end() - 1; }
+                if (raw && !it->second.first) { ++ons_raw; it->second.second = 0.0f; }
+                if (!raw && it->second.first && it->second.second < 0.3f) ++short_raw;      // (a wink: on for under 0.3 s)
+                it->second.first = raw; it->second.second += dt;
+                if (lit && !was) ++ons_new;
+                if (&c == &npc_cars_.front()) {
+                    t_acc += dt;
+                    cars = 0; for (const NpcCar& o : npc_cars_) if (o.agent >= 0 && o.car->posed) ++cars;
+                    if (t_acc >= 10.0f) {
+                        log::infof("[brake] 10 s, %d cars shown: the old rule lit a lamp %d times (%d of them winks under 0.3 s), the new rule %d times", cars, ons_raw, short_raw, ons_new);
+                        t_acc = 0.0f; ons_raw = ons_new = short_raw = 0;
+                    }
+                }
+            }
+        }
         J.body_prev = jump ? B : prev.body;
         J.posed = true;
         jeep_place(J, jump ? J.st : prev, dt);

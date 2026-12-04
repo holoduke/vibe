@@ -9,6 +9,8 @@
 #include <filesystem>
 #include <system_error>
 #include "engine/vk_engine/internal.h"
+#include "engine/platform_carry.h"
+#include "engine/vk_engine/state/jeep.h"
 #include "anim/character_animator.h"
 #include "engine/vk_engine/state/taau.h"
 #include "engine/vk_engine/state/voxel.h"
@@ -447,6 +449,36 @@ void VulkanEngine::loop_simulate(InputFrame& in, float frame_dt) {
             // VIBE_TEST_BROADPHASE=1: replay the tick against EVERY static
             // collider and report any difference from the near-set result.
             static const bool kCheckBroad = std::getenv("VIBE_TEST_BROADPHASE") != nullptr;
+            // Who stands on a vehicle goes with it (engine/platform_carry.h; found in jeep_player_colliders, which
+            // rebuild_tick_aabbs has just run): moved as it moved, before his own step.
+            // VIBE_TEST_CARRY=<frame>: at that frame the player is put on top of the nearest NPC vehicle that moves
+            // faster than 3 m/s (the log says which; with VIBE_LOG_CARRY=1 it then says once a second where on the
+            // vehicle his feet are). The camera's hold (VIBE_TEST_HOLD) is off with it.
+            if (static const char* tc = std::getenv("VIBE_TEST_CARRY"); tc) {
+                static bool put = false;
+                if (!put && int(frame_number_) >= std::atoi(tc)) {
+                    const NpcCar* best = nullptr; float bd = 150.0f;
+                    for (const NpcCar& c : npc_cars_) {
+                        if (c.agent < 0 || !c.car || std::abs(c.last_speed) < 3.0f) continue;
+                        const float d = glm::distance(glm::vec3(c.car->st.body[3]), player_.position);
+                        if (d < bd) { bd = d; best = &c; }
+                    }
+                    if (best) {
+                        put = true;
+                        glm::vec3 top(0.0f, 0.0f, 0.0f);
+                        for (const auto& b : best->car->boxes) if (b.center.y + b.half_extents.y > top.y) top = glm::vec3(b.center.x, b.center.y + b.half_extents.y, b.center.z);
+                        player_.position = glm::vec3(best->car->st.body * glm::vec4(top, 1.0f)) + glm::vec3(0.0f, 0.02f - player_.shape().min.y, 0.0f);
+                        player_.velocity = glm::vec3(0.0f); player_.on_ground = true;
+                        player_.yaw = std::atan2(-best->car->st.body[2].x, best->car->st.body[2].z);
+                        log::infof("[carry] test: the player is put on %s (agent %d, %.1f m/s) at (%.1f, %.1f, %.1f)", best->car->dir.c_str(), best->agent, double(best->last_speed), double(player_.position.x), double(player_.position.y), double(player_.position.z));
+                    }
+                }
+            }
+            if (platform::Pending& pc = platform::pending(); pc.carry.on || pc.got_off) {
+                if (pc.carry.on) { player_.position += pc.carry.move; player_.yaw += pc.carry.yaw; }
+                if (pc.got_on)  { player_.velocity.x -= pc.vel.x; player_.velocity.z -= pc.vel.z; }
+                if (pc.got_off) { player_.velocity += pc.vel; pc.got_off = false; }
+            }
             game::Player ref_player = player_;
             { CPU_SCOPE("+player");
             game::update_player(player_, pin, tick_aabbs_, kFixedDt, tick_static_count_); }

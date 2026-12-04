@@ -60,6 +60,42 @@ inline bool flasher_on(double t, float phase = 0.0f) {
     return u - std::floor(u) < 0.5;
 }
 
+// THE BRAKE LAMP OF A CAR WHOSE PEDALS ARE NOT KNOWN (2026-12-04, the owner: "sometimes when npc cars is driving
+// slow you see brake lights flashing"). An NPC car is a place and a speed, ten times a second; its lamp was lit
+// on every frame whose speed was 0.8 m/s2 under the last frame's - a speed that is held by small corrections
+// (a queue creeping, a car following another, a bend's limit) winked the lamp at every one of them. A driver's
+// lamp is lit by his foot: while he really brakes, and while he holds the car at a stand. So:
+//   * the acceleration along the way it goes is smoothed (kTau: a third of a second - longer than the gap
+//     between two corrections, shorter than anybody notices a lamp come on late);
+//   * ON from a deceleration of kOn (0.6 m/s2: more than lifting off gives), OFF under kOff (0.25) - between
+//     the two it stays as it is;
+//   * once on it burns kMinOn (0.5 s) at least;
+//   * at a stand with the engine running (`holds`) it is on after kStand (0.4 s), and stays on until the car
+//     moves off; a car that only creeps (under kCreep, 0.3 m/s) does not light it by slowing.
+struct BrakeLamp {
+    float a = 0.0f;          // the smoothed acceleration along its way, m/s2 (negative: slowing)
+    float on_t = 0.0f;       // seconds the lamp has been on
+    float stand_t = 0.0f;    // seconds at a stand
+    bool  on = false;
+};
+constexpr float kBrakeTau = 0.33f, kBrakeOn = 0.6f, kBrakeOff = 0.25f, kBrakeMinOn = 0.5f, kBrakeStand = 0.4f, kBrakeCreep = 0.3f;
+// One frame. `accel`: the change of its speed along the way it goes (m/s2; slowing is negative, whichever way
+// it drives), `speed`: how fast it goes (absolute), `holds`: somebody is at the wheel with the engine running
+// (a parked car's lamp is off). Returns whether the lamp is lit.
+inline bool brake_lamp_step(BrakeLamp& b, float accel, float speed, bool holds, float dt) {
+    if (dt <= 0.0f) return b.on;
+    b.a += (std::clamp(accel, -12.0f, 12.0f) - b.a) * std::min(1.0f, dt / kBrakeTau);
+    b.stand_t = (holds && speed < 0.15f) ? b.stand_t + dt : 0.0f;
+    const bool stand = b.stand_t >= kBrakeStand;
+    const bool want = stand || (b.a < -kBrakeOn && speed > kBrakeCreep);
+    const bool keep = stand || b.a < -kBrakeOff;
+    if (b.on) {
+        b.on_t += dt;
+        if (!keep && b.on_t >= kBrakeMinOn) { b.on = false; b.on_t = 0.0f; }
+    } else if (want) { b.on = true; b.on_t = 0.0f; }
+    return b.on;
+}
+
 struct Level { float r = 0.0f, g = 0.0f, b = 0.0f; };       // emissive, in the picture's units (2.2 = a brake light)
 
 // How bright a section is now. The numbers: a low beam's emitter is the hottest thing on the car
