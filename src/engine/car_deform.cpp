@@ -148,11 +148,21 @@ bool knock_landing(Align& a, bool left, float dv, float toughness, uint8_t seed)
     return true;
 }
 
-float steer_pull(const Align& fl, const Align& fr, float max_steer) {
-    // (the two front wheels steer together: their mean toe is a steering angle nobody asked for; a leaning
-    //  wheel pulls a little toward its lean)
-    const float ang = 0.5f * (fl.toe + fr.toe) + 0.12f * (fl.camber + fr.camber);
-    return std::clamp(ang / std::max(max_steer, 0.1f), -0.30f, 0.30f);
+float steer_pull(const Align& fl, const Align& fr, float max_steer, float cage_toe) {
+    // WHAT A BENT WHEEL DOES TO A CAR LEFT TO ITSELF (2026-12-04, round 4). Before, the front wheels' mean toe (and
+    // the cage's bend at them, on top) was given to the car as a steering angle: a 60 km/h corner hit (toe 3.1 deg,
+    // camber 4.1 deg on one wheel) was a steady 2 degrees of lock - a 78 m circle, 121 m off the line in 100 m.
+    // But the two front wheels hang on one rack, and with the wheel let go the rack turns until the two wheels'
+    // aligning moments balance: a toe on one wheel is shared out as toe-in on one and toe-out on the other, and their
+    // side forces cancel. What is left to pull the car: the rack's own friction holds a few per cent of the toe
+    // (kRackHold), and a leaning wheel pushes toward its lean - camber thrust, about a twenty-fifth of the side force
+    // the same angle of slip gives (kCamberThrust). As the car drives that is an angle of steer of about 0.13 degrees
+    // for a hard hit: 2 - 4 m off the line in 100 m with the wheel let go, held with a touch of steering.
+    constexpr float kRackHold = 0.03f, kCamberThrust = 0.04f;
+    const float toe = 0.5f * (fl.toe + fr.toe) + cage_toe;
+    const float camber = 0.5f * (fl.camber + fr.camber);
+    const float ang = kRackHold * toe + kCamberThrust * camber;
+    return std::clamp(ang / std::max(max_steer, 0.1f), -0.05f, 0.05f);
 }
 
 float grip_left(const Align& a) {

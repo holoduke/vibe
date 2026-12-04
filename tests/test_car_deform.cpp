@@ -209,8 +209,8 @@ TEST_CASE("a blow at a wheel knocks it out of line, and the car pulls; a touch d
     CHECK(s.align[0].toe <= kMaxToe);
     CHECK(s.align[1].toe == 0.0f);                          // the far wheel: untouched
     CHECK(s.align[2].toe == 0.0f);
-    CHECK(steer_pull(s.align[0], s.align[1], 0.55f) > 0.02f);        // it pulls to the right
-    CHECK(steer_pull(s.align[0], s.align[1], 0.55f) <= 0.30f);
+    CHECK(steer_pull(s.align[0], s.align[1], 0.55f) > 0.002f);       // it pulls to the right (a little: the rack is free - 2026-12-04 round 4)
+    CHECK(steer_pull(s.align[0], s.align[1], 0.55f) <= 0.05f);
     CHECK(grip_left(s.align[0]) < 1.0f);
     CHECK(grip_left(s.align[0]) >= 0.7f);
     // mirrored: the right wheel struck from the right goes the other way by as much

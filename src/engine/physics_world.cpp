@@ -2619,6 +2619,11 @@ void PhysicsWorld::vehicle_set_cage_shape(const std::vector<float>& rest, const 
 }
 
 bool PhysicsWorld::vehicle_is_cage() const { return vehicle_ && vehicle_->cage; }
+float PhysicsWorld::vehicle_cage_yaw_inertia() const {
+    if (!vehicle_ || !vehicle_->cage) return 0.0f;
+    const glm::vec3 up = vehicle_->cage->rotation()[1];
+    return glm::dot(up, vehicle_->cage->inertia() * up);
+}
 
 double PhysicsWorld::vehicle_take_cage_ms() {
     if (!vehicle_) return 0.0;

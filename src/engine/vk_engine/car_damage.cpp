@@ -520,7 +520,7 @@ void VulkanEngine::car_damage_tick(float dt) {
         if (physics_->vehicle_take_cage_overload(ov, pts))
             if (auto* C = X.car(*jeep_, true)) {
                 const uint16_t g = C->st.gen;
-                const uint16_t off = car_damage::overload(C->st, C->model->pieces, pts, ov, 600.0f);
+                const uint16_t off = car_damage::overload(C->st, C->model->pieces, pts, ov, car_damage::kHpPerMetre);
                 if (C->st.gen != g) ++C->changes;
                 if (off && g_log()) log::infof("[car damage] %s: a piece came off by the cage's overload", jeep_->dir.c_str());
             }
@@ -870,10 +870,10 @@ float VulkanEngine::car_steer_bias(const JeepState& J) const {
     if (it == cdmg_->cars.end()) return 0.0f;
     const auto& cage = it->second->st.cage;
     const float t = 0.5f * (car_damage::toe(cage, J.wheel_pos[0]) + car_damage::toe(cage, J.wheel_pos[1]));
-    // (2026-12-03: and the front wheels' own alignment, knocked by blows at them and hard landings - car_deform.h:
-    //  up to 30 % of the lock, where the cage's bend alone gave 6 %)
+    // (the cage's bend at the front wheels and their own alignment, knocked by blows and hard landings, together as
+    //  a car left to itself feels them - car_deform::steer_pull; 2026-12-04 round 4: each was a steering angle before)
     const auto& st = it->second->st;
-    return std::clamp(t / std::max(J.tune.max_steer, 0.1f), -0.06f, 0.06f) + car_deform::steer_pull(st.align[0], st.align[1], J.tune.max_steer);
+    return car_deform::steer_pull(st.align[0], st.align[1], J.tune.max_steer, t);
 }
 
 // THE ENGINE (2026-11-28, a player: "cars do not break down when crashing - no damage"). The body bent and

@@ -366,6 +366,7 @@ void State::reset(const Cage& built) {
     for (float& h : wheel_hp) h = kWheelHp;
     flat = 0; burn = 0.0f; exploded = false;
     for (car_deform::Align& a : align) a = car_deform::Align{};      // (the cell is the car's own: kept)
+    given.assign(cage.pos.size(), 0.0f);
     gen = 0;
 }
 
@@ -588,8 +589,18 @@ uint16_t overload(State& s, const Pieces& pc, const std::vector<glm::vec3>& poin
     // (only the yield round a piece's hinges, latch or mounts costs it - falling off as 1 - d / 0.6 m. Until
     //  2026-11-27, late, every point within 0.3 m of a piece's box did: the doors' boxes held half the
     //  cage's points, and a hard crash anywhere strains the long beams the whole length of the car)
+    // THE GIVE (2026-12-04, round 4): a piece's mounts take some bend before they let go. A 60 km/h hit side-on into a
+    // wall yields every beam of the cage a little - the far side's and the far ends' mass is pulled along through
+    // them - 0.3 - 0.8 at each of the 32 points; all of it was counted, and every piece came off, the bumpers and the
+    // bonnet at the far ends with the struck side's doors. Where the car was struck the yield is 2 - 3 and more. So the
+    // first kMountGive of each point's yield, in all its hits, costs nothing.
+    if (s.given.size() != points.size()) s.given.assign(points.size(), 0.0f);
     for (size_t i = 0; i < points.size() && i < over.size(); ++i) {
         if (over[i] <= 0.0f) continue;
+        const float was = s.given[i];
+        s.given[i] += over[i];
+        const float counted = std::max(0.0f, s.given[i] - kMountGive) - std::max(0.0f, was - kMountGive);
+        if (counted <= 0.0f) continue;
         for (int k = 1; k < kPieces; ++k) {
             if (!pc.has[k] || (s.lost & (1u << k))) continue;
             glm::vec3 a[4];
@@ -597,7 +608,7 @@ uint16_t overload(State& s, const Pieces& pc, const std::vector<glm::vec3>& poin
             float w = 0.0f;
             for (int j = 0; j < na; ++j) w = std::max(w, 1.0f - glm::distance(a[j], points[i]) / 0.6f);
             if (w <= 0.0f) continue;
-            s.hp[k] -= hp_per_m * over[i] * w;
+            s.hp[k] -= hp_per_m * counted * w;
             changed = true;
             if (s.hp[k] <= 0.0f) { s.hp[k] = 0.0f; s.lost |= uint16_t(1u << k); off |= uint16_t(1u << k); }
         }

@@ -4941,7 +4941,10 @@ void VulkanEngine::cars_collide(float dt) {
             auto body_of = [&](const Car& k) {
                 car_crash::Body b;
                 b.mass = k.mass; b.pos = k.box.c; b.vel = k.v; b.fwd = -k.box.az; b.half_w = k.box.hx; b.half_l = k.box.hz;
-                if (k.J == jeep_ && sim) b.w = k.J->st.angular_velocity.y;
+                if (k.J == jeep_ && sim) {
+                    b.w = k.J->st.angular_velocity.y;
+                    if (const float iy = physics_ ? physics_->vehicle_cage_yaw_inertia() : 0.0f; iy > 0.0f) b.inertia = iy;      // (the cage's own, not the plate's: 2026-12-04 round 4)
+                }
                 else if (const auto it = X.shove.find(k.J); it != X.shove.end()) b.w = it->second.w;
                 if (cdmg_) if (auto* c = cdmg_->car(*k.J, false); c && c->model) b.toughness = c->model->toughness;
                 return b;

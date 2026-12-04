@@ -610,7 +610,9 @@ TEST_CASE("a damaged car drives worse: a bent front wheel pulls, a crushed nose 
             const glm::vec3 p(B.lo.x + 0.05f, 0.5f, B.p.d.wheel_pos[0].z - 0.35f);
             car_damage::hit(D.st, D.pc, p, glm::normalize(glm::vec3(1.0f, 0.0f, 0.6f)), kmh / 3.6f, 0.0f, 1.0f, false);
         }
-        const float bias = car_deform::steer_pull(D.st.align[0], D.st.align[1], B.p.d.max_steer);
+        // (as car_steer_bias: the cage's bend at the front wheels and their own alignment)
+        const float cage_toe = 0.5f * (car_damage::toe(D.st.cage, B.p.d.wheel_pos[0]) + car_damage::toe(D.st.cage, B.p.d.wheel_pos[1]));
+        const float bias = car_deform::steer_pull(D.st.align[0], D.st.align[1], B.p.d.max_steer, cage_toe);
         float grip[4], drag[4] = { 0, 0, 0, 0 };
         for (int w = 0; w < 4; ++w) grip[w] = car_deform::grip_left(D.st.align[w]);
         Run S; S.init("saloon");
@@ -633,6 +635,8 @@ TEST_CASE("a damaged car drives worse: a bent front wheel pulls, a crushed nose 
                     double(bias), double(grip[0]), double(grip[1]), double(off), double(turned));
         CHECK(S.car.finite());
         if (kmh == 0.0f) CHECK(off < 1.0f);
+        if (kmh == 25.0f) CHECK(off < 1.0f);                     // (a light knock: under a metre in 100 m with the wheel let go)
+        if (kmh == 60.0f) { CHECK(off > 1.5f); CHECK(off < 6.0f); }      // (a hard one: about a lane's width - before 2026-12-04 round 4, 121 m)
     }
     // (b) head-on into a wall at 30 / 45 / 60 km/h: the engine's power the game leaves it (car_engine_power, from the cage's
     //     crush) and 0-100 with that throttle
@@ -660,28 +664,30 @@ TEST_CASE("what a hit costs the pieces: hit points per metre of the cage's yield
     // The game: the blow's own hit (car_damage::hit at the closing speed, where it landed) and then the cage's overload,
     // `hp_per_m` x each point's metres of yield to the pieces held within 0.6 m of it (car_damage::overload; vk_engine
     // car_damage.cpp passes 600). A head-on, a glancing blow, a side-on blow into a wall at 60 km/h.
-    std::printf("\n[car_hits] a wall at 60 km/h: the pieces' hit points left (%%), by hit points per metre of yield;  * = came off\n");
-    std::printf("[car_hits] car     blow       yield m | per m  bumperF bumperR bonnet  boot  wingL wingR doorL doorR   off  (the blow's own hit alone: off)\n");
+    std::printf("\n[car_hits] a wall at 60 and 30 km/h: the pieces' hit points left (%%), by hit points per metre of yield;  * = came off\n");
+    std::printf("[car_hits] car     blow   km/h yield m | per m  bumperF bumperR bonnet  boot  wingL wingR doorL doorR   off  (the blow's own hit alone: off)\n");
+    for (float kmh : { 60.0f, 30.0f })
     for (const char* dir : { "saloon", "jeep", "van" })
         for (int way = 0; way < 3; ++way) {
             std::vector<float> ov; std::vector<glm::vec3> pts;
             const Built B = build(dir);
-            const WallHit w = wall_hit(dir, way, 60.0f, 0, nullptr, &ov, &pts);
+            const WallHit w = wall_hit(dir, way, kmh, 0, nullptr, &ov, &pts);
             float total = 0.0f;
             for (float o : ov) total += o;
             total *= 0.5f;      // (each beam's yield is counted at both its ends)
+            if (std::getenv("C3_OV") && std::string(dir) == "saloon") for (size_t i = 0; i < ov.size(); ++i) if (ov[i] > 0.05f) { std::printf("OV %d %zu  %+.2f %+.2f %+.2f  %.2f", way, i, double(pts[i].x), double(pts[i].y), double(pts[i].z), double(ov[i])); std::putchar(10); }
             // where the blow landed and which way, in the car's frame (the front is -z, the right +x)
             const glm::vec3 p = way == 0 ? glm::vec3(0.0f, 0.5f, B.lo.z) : way == 1 ? glm::vec3(B.lo.x * 0.6f, 0.5f, B.lo.z + 0.2f) : glm::vec3(B.hi.x, 0.6f, 0.0f);
             const glm::vec3 n_in = way == 0 ? glm::vec3(0.0f, 0.0f, 1.0f) : way == 1 ? glm::normalize(glm::vec3(0.5f, 0.0f, 0.87f)) : glm::vec3(-1.0f, 0.0f, 0.0f);
-            const float closing = way == 1 ? 60.0f / 3.6f * 0.5f : 60.0f / 3.6f;
+            const float closing = way == 1 ? kmh / 3.6f * 0.5f : kmh / 3.6f;
             int off_hit = 0;
             { Damage D = damage_of(B, dir); car_damage::hit(D.st, D.pc, p, n_in, closing, way == 1 ? 14.0f : 0.0f, 1.0f, false); for (int k = 1; k < car_damage::kPieces; ++k) off_hit += (D.st.lost >> k) & 1; }
-            for (float per_m : { 600.0f, 300.0f, 150.0f }) {
+            for (float per_m : { 600.0f, car_damage::kHpPerMetre, 150.0f }) {
                 Damage D = damage_of(B, dir);
                 car_damage::hit(D.st, D.pc, p, n_in, closing, way == 1 ? 14.0f : 0.0f, 1.0f, false);
                 car_damage::overload(D.st, D.pc, pts, ov, per_m);
                 int off = 0;
-                std::printf("[car_hits] %-7s %-9s  %5.2f  |  %4.0f ", dir, way == 0 ? "head-on" : way == 1 ? "glancing" : "side-on", double(total), double(per_m));
+                std::printf("[car_hits] %-7s %-9s %2.0f %5.2f  |  %4.0f ", dir, way == 0 ? "head-on" : way == 1 ? "glancing" : "side-on", double(kmh), double(total), double(per_m));
                 for (int k : { int(car_damage::kBumperF), int(car_damage::kBumperR), int(car_damage::kBonnet), int(car_damage::kBoot), int(car_damage::kWingL), int(car_damage::kWingR), int(car_damage::kDoorL), int(car_damage::kDoorR) }) {
                     const bool gone = (D.st.lost >> k) & 1;
                     off += gone ? 1 : 0;
@@ -689,6 +695,12 @@ TEST_CASE("what a hit costs the pieces: hit points per metre of the cage's yield
                     else std::printf("  %3.0f%s ", double(100.0f * D.st.hp[k] / car_damage::piece_hp(k)), gone ? "*" : " ");
                 }
                 std::printf("   %d     (%d)\n", off, off_hit);
+                if (per_m != car_damage::kHpPerMetre || std::string(dir) != "saloon") continue;
+                // (the game's rate: a 60 km/h head-on costs a big share and leaves the car whole; 30 km/h costs little; side-on the
+                //  struck side (+x, the right) pays and the far side and the ends keep their pieces)
+                if (way == 0 && kmh > 45.0f) { CHECK(off >= 2); CHECK(off <= 4); }
+                if (way == 0 && kmh < 45.0f) CHECK(off <= 1);
+                if (way == 2) for (int k : { int(car_damage::kBumperF), int(car_damage::kBumperR), int(car_damage::kBoot), int(car_damage::kWingL), int(car_damage::kDoorL) }) CHECK(((D.st.lost >> k) & 1) == 0);
             }
             CHECK(w.finite);
         }

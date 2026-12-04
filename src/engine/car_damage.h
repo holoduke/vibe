@@ -140,6 +140,9 @@ struct State {
     // reset() - and each wheel's alignment (0 / 1 front left / right), knocked by the blows near it
     car_deform::Cell  cell;
     car_deform::Align align[4]{};
+    // THE GIVE (2026-12-04, round 4): the yield each cage point has taken so far (overload): the first kMountGive of it
+    // costs no piece anything. Kept by the machine that runs the overload; not sent.
+    std::vector<float> given;
     void reset(const Cage& built);     // as new: the cage as built, full hit points, no marks
     bool loose(int p) const { return hp[p] < 0.5f * piece_hp(p); }
 };
@@ -171,8 +174,10 @@ ShotOut shot(State& s, const Pieces& pc, glm::vec3 p, glm::vec3 dir, float tough
 uint16_t explode(State& s, const Pieces& pc);
 
 // THE PIECES LOSE HIT POINTS BY THE CAGE'S OVERLOAD (a simulated cage: cage_car.h take_overload): each
-// point's yield (metres) costs the pieces within 0.3 m of it `hp_per_m` x that. Returns the pieces that
-// came off (bits).
+// point's yield (metres, as take_overload counts it) past the first kMountGive it has taken in all (State::given)
+// costs the pieces whose mounts are within 0.6 m of it `hp_per_m` x that. Returns the pieces that came off (bits).
+constexpr float kMountGive = 1.2f;
+constexpr float kHpPerMetre = 300.0f;      // (what the game passes; 600 until 2026-12-04 round 4)
 uint16_t overload(State& s, const Pieces& pc, const std::vector<glm::vec3>& points, const std::vector<float>& over, float hp_per_m);
 
 // A vertex of the skin where the damage puts it. `p`, `n` as built; `scratch` out: 0 .. 1.

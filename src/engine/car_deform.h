@@ -87,9 +87,10 @@ bool knock(Align& a, glm::vec3 wheel, float r, glm::vec3 p, glm::vec3 dir, float
 // over kLandingKnock the wheel's top leans in (the arm bends up). True when it changed.
 constexpr float kLandingKnock = 7.0f;
 bool knock_landing(Align& a, bool left, float dv, float toughness, uint8_t seed);
-// What the two front wheels' toe does to the steering: a share of the lock, + to the right (the car pulls
-// that way with the wheel held straight). At most 0.30.
-float steer_pull(const Align& front_left, const Align& front_right, float max_steer);
+// What the front wheels' bend does to a car with the wheel let go: a share of the lock, + to the right (it pulls that
+// way). `cage_toe`: the cage's own bend at the front wheels (car_damage::toe, their mean). Free rack: the toe mostly
+// cancels, the camber pushes (car_deform.cpp). At most 0.05.
+float steer_pull(const Align& front_left, const Align& front_right, float max_steer, float cage_toe = 0.0f);
 // The grip a bent wheel keeps (1 straight .. 0.7 at the most bend): it scrubs.
 float grip_left(const Align& a);
 

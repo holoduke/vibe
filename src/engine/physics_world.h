@@ -413,6 +413,7 @@ public:
     bool     vehicle_take_cage_bent(std::vector<glm::vec3>& local, std::vector<float>& rest);      // the cage bent for good since the last call: its shape (the car's frame) and rest lengths
     bool     vehicle_take_cage_overload(std::vector<float>& per_point, std::vector<glm::vec3>& local);      // the beams' overload per point since the last call (pieces lose hit points by it)
     bool     vehicle_is_cage() const;
+    float    vehicle_cage_yaw_inertia() const;      // the cage-driven car's inertia about its up axis (kg m2; 0: not a cage) - car_crash's blows (2026-12-04)
     double   vehicle_take_cage_ms();
     bool     vehicle_cage_nodes(std::vector<glm::vec3>& out) const;
     // A burnout (the handbrake and the throttle held together at a standstill): the brake holds
