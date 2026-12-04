@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-875 hooks.
+876 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -411,11 +411,11 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_PEOPLE_FIRST` | `npc/manoeuvre.cpp` | 1: off for all; 2: off for all but the commuters - a count of strikes without the rule | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
 | `VIBE_NO_PIPELINE_CACHE` | `engine/vk_engine/core/pipelines_setup.cpp`, `engine/vk_engine/loader_screen.cpp` |  | First start: shaders compile while you play |
 | `VIBE_NO_PLACE_STREAM` | `engine/vk_engine/places/castle_mesh.cpp` |  | Places stream (2026-12-04, second round of the start-up work) |
-| `VIBE_NO_PLAN` | `npc/commute.cpp`, `npc/medic.cpp`, `npc/npc.cpp` |  | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
+| `VIBE_NO_PLAN` | `npc/commute.cpp`, `npc/medic.cpp`, `npc/npc_impl.h` |  | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
 | `VIBE_NO_PLANT_GPU` | `engine/vk_engine/nature/plant_gpu.cpp`, `engine/vk_engine/nature/veg_zones.cpp` |  | Levels of detail and shader builds |
 | `VIBE_NO_PLANT_LOD` | `engine/scatter.cpp` |  | Levels of detail and shader builds |
 | `VIBE_NO_PLANT_OCCL` | `engine/vk_engine/nature/plant_gpu.cpp` |  | Cluster LOD (Nanite-style) - rocks |
-| `VIBE_NO_PLAN_TURN` | `npc/npc.cpp` | the drill for traffic and police only; commuters still plan | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
+| `VIBE_NO_PLAN_TURN` | `npc/npc_traffic.cpp` | the drill for traffic and police only; commuters still plan | Roads, second look: turning round, police on every road, people hit, aircraft are solid (2026-12-03) |
 | `VIBE_NO_POS_FETCH` | `engine/vk_engine/core/setup.cpp` |  | Lighting ports: techniques of the reference game's lighting (2026-11-26) |
 | `VIBE_NO_PUDDLE_HOLLOWS` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_NO_QUARRY` | `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/quarry.cpp` |  | The sandstone quarry and its lorries (2026-12-01) |
@@ -628,11 +628,12 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_SKIN_BLUR_MM` | `engine/vk_engine/render/skin_blur.cpp` | width of the scatter, metres (VIBE_SKIN_BLUR_MM, default 9) | People who look like people; what people carry (2026-11-27) |
 | `VIBE_SKIP_SP` | `engine/vk_engine/nature/plant_gpu.cpp` | VIBE_SKIP_SP=<bit mask>: leave species out (to see which plant is which). | The sea's shore and life: seaweed, the tidal zone, the strand line, gulls, fish (2026-12-01) |
 | `VIBE_SMOKE_AIR` | `engine/vk_engine/smoke_volume.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
+| `VIBE_SMOKE_DETAIL` | `engine/vk_engine/smoke_volume.cpp` | The setting `smoke_detail` (0 low, 1 medium, 2 high, 3 ultra; VIBE_SMOKE_DETAIL wins). |  |
 | `VIBE_SMOKE_DRAW_HIDDEN` | `engine/vk_engine/gpu_particles_gpu.cpp` |  | The renderer round of 2026-12-04: measured first, then three fixes |
 | `VIBE_SMOKE_LOOK` | `engine/vk_engine/smoke_volume.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_SMOKE_NO_MV` | `engine/vk_engine/smoke_volume.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
+| `VIBE_SMOKE_NO_WALLS` | `engine/vk_engine/car_smoke.cpp` | VIBE_SMOKE_NO_WALLS=1: the smoke's ground is the land alone, nothing that stands on it |  |
 | `VIBE_SMOKE_OLD` | `engine/vk_engine/car_smoke.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
-| `VIBE_SMOKE_OPT` | `engine/vk_engine/smoke_volume.cpp` |  | The renderer round of 2026-12-04: measured first, then three fixes |
 | `VIBE_SMOKE_QUALITY` | `engine/gpu_particles.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_SMOKE_TUNE` | `engine/vk_engine/smoke_volume.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_SMOKE_VOLUME` | `engine/vk_engine/smoke_volume.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
@@ -851,7 +852,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_WEATHER_SEQ` | `engine/vk_engine/render/environment.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_TEST_WET` | `engine/vk_engine/render/environment.cpp` | VIBE_TEST_WET=<0..1>: the ground's wetness held - the puddles without waiting for the rain | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_TEST_WIND` | `engine/vk_engine/terrain/wind_fluid.cpp` | VIBE_TEST_WIND=<power>: a vortex about the vertical 6 m in front of the camera | Levels of detail and shader builds |
-| `VIBE_TEST_WIND_MS` | `engine/vk_engine/fx.cpp` | VIBE_TEST_WIND_MS=<m/s>: the wind's speed held at that - 0.3 for all but still air; tests of smoke |  |
+| `VIBE_TEST_WIND_MS` | `engine/vk_engine/car_smoke.cpp` | VIBE_TEST_WIND_MS=<m/s>: the wind held at that speed, its own direction (0.3: all but still air) - tests of smoke |  |
 | `VIBE_TEST_WX` | `engine/vk_engine/net/multiplayer.cpp` | VIBE_TEST_WX=<seconds>:<type>: pick that weather type after that many seconds (sync tests). |  |
 | `VIBE_TEST_YIELD` | `engine/vk_engine/people/vehicle_space_world.cpp` |  | One space for every vehicle: no vehicle passes through another (2026-12-01) |
 | `VIBE_TEST_ZONE` | `engine/vk_engine/core/game_loop.cpp`, `engine/vk_engine/core/settings.cpp` |  | Working on it |

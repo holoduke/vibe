@@ -5,38 +5,79 @@ AI agent (or a person) who has to change something quickly without reading
 the whole code base. Keep it short and true: when a file is split, renamed
 or gets a new job, update the matching line here in the same commit.
 
+## How this file is laid out
+
+- **Part 1, the current state** (down to "Part 2"): the folders, the files by subject, "I want to change ... -> open
+  this", how to work on it, the conventions. Keep it true in the same commit as a move, a split or a new folder.
+- **Part 2, the subjects and the dated rounds**: one section a subject or a round of work, with what was measured,
+  what was tried and the RULES that came out of it (search "Rule:" and "rule"). A new round is a new dated section or
+  bullet there; a rule that everybody must know also gets a line in `tools/dev/AGENT_RULES.md`.
+- The `VIBE_*` test hooks: `docs/HOOKS.md` (written from the code by `perl tools/dev/hooks.pl`; a unit test fails
+  while a hook is missing from it).
+
 ## Shape of the project
 
 ```
 src/main.cpp                 command line, log, creates the engine
-src/game/                    gameplay that knows nothing about Vulkan
-  level.cpp                    the castle: walls, towers, keep, stairs, colliders
-  player.cpp/.h                movement, crouch, eye position
-  collision.cpp, physics.cpp   AABB collision for the player
-src/anim/                    character animation library (no Vulkan): see docs/animation/guide.md
-src/engine/                  engine modules that are NOT the VulkanEngine class
-  terrain.cpp, terrain_clod.cpp  height map, CPU twins of the terrain shader
-  world_props.cpp              tree / bush / rock archetypes + where they stand
-  world_props_meshes.inl       ... their mesh builders (conifer, broadleaf, shrub, rock)
-  scatter.cpp                  small plants + loose stones: placement, buffers
-  scatter_plant_meshes.inl     ... their meshes (fern, flowers, reed, water lily, ...)
-  veg_paint.h                  the editor's paint map + presets
-  road.cpp, grass.cpp, audio.cpp, physics_world.cpp (Jolt), texture.cpp, window.cpp
+src/game/                    gameplay that knows nothing about Vulkan: the castle's level, the player's movement,
+                             collision, the weapon spread, packed meshes
+src/anim/                    character animation library (no Vulkan): docs/animation/guide.md
+src/npc/                     people and traffic that live their own life (no engine types): npc.h is the door;
+                             npc_impl.h says which npc_*.cpp holds what; commute, medic, security, taxi, works,
+                             quarry, the brain (levels of simulation), the vehicle space, the traffic centre
+src/server/                  the world decided in one place, replication by distance (no engine types): server.h
+src/engine/                  engine modules that are NOT the VulkanEngine class: terrain and its CPU twins, roads
+                             (highway.cpp), places as data (world_places, site_store, sector, region_tile), physics
+                             (physics_world.cpp, cage_car, tyre_brush, flight_model), sound (audio.cpp, world_sound,
+                             sound_*.h, *_synth.h), textures and packs, jobs.h, log.h
+  net/                         LAN: discovery, snapshots, what is replicated (net_state.h)
+  voxel/                       the voxel tower's world
 src/engine/vk_engine.h       the one big class: every member + method declaration
 src/engine/vk_engine.cpp     init(), run() (the frame loop), shutdown()
-src/engine/vk_engine/core/game_loop.cpp   one turn of run(), the game half: loop_handle_keys,
-                             loop_weapons_and_edit, loop_simulate, loop_upkeep (called in that order)
-src/engine/vk_engine/game_loop_test.cpp   loop_test_input (called first): autodemo, VIBE_TEST_* camera/trigger hooks
-src/engine/vk_engine/state/*.h       private state of 25 subsystems (see "Private state" below)
-src/engine/vk_engine/        the class's methods, one topic per file (see below)
-shaders/                     GLSL 4.60; *.glsl = includes, compiled into the others
-tools/                       scripts (character build, rock bake, split_shader.pl, split_cpp.pl, perf/bench.sh)
-docs/                        this file, design notes, screenshots
+src/engine/vk_engine/        the class's methods, one subject per file, in folders by subject (next section);
+                             headers shared between those files lie at its top (internal.h, scene_ubo.h, ...)
+  state/*.h                    private state of the subsystems, one header each ("Private state" below)
+shaders/                     GLSL 4.60, flat; a file's first word is its family ("Shaders" below);
+                             *.glsl = includes, compiled into the others
+assets/<area>/               what the game reads at run time, one folder a place / kind of thing
+tools/<area>/make_*.py       the Blender script that writes assets/<area>/*.mesh (one folder a model)
+tools/dev/                   the working tools: bld.sh (build), run.sh (a test picture), lan_pair.sh (host + client),
+                             hooks.pl (docs/HOOKS.md), AGENT_RULES.md (read first)
+tools/perf/                  views.sh (the fixed views + pass times), bench.sh, pgo.sh, sweep_table.pl
+tools/release/, deploy/      stage.sh (a release's folder and zip), second_pc.sh (the test machine)
+tools/anim/, texpack/, mesh/, server/   the cook, the packers, the stand-alone server (built by CMake)
+tools/split_shader.pl, split_cpp.pl     cut a grown file (line ranges -> files)
+tests/                       unit tests (Catch2), one test_<subject>.cpp a subject; tests/anim/ for src/anim
+docs/                        this file, HOOKS.md, design notes per subject (animation/, network/, perf/), screenshots
+build/trshot/                NOT tracked: the work folder of test runs (locks, cfgs, pictures, logs)
 ```
 
 Everything is in `namespace vibe`. Runtime files live in the project root:
 `vibe_settings.cfg` (all settings + player pose, restored at start),
 `vibe.log`, `screenshots/` (F12).
+
+## `src/engine/vk_engine/` by folder (since 2026-12-04)
+
+A file's name is unique in the tree, so the rest of this document names most files without their folder: find one
+with a search for its name. Includes do not change with a move: the headers stay at the top of `vk_engine/` and in
+`state/`, and every include is written from `src/` (`"engine/vk_engine/internal.h"`).
+
+| Folder | What is in it |
+|---|---|
+| `core/` | Vulkan set-up, pipelines, descriptors and the scene block, helpers, settings, the quality rows, the game half of the loop, screenshots, memory and primitive counts, texture streaming's GPU side |
+| `render/` | the frame's order and every pass that is not one subject's own: world draw, ray tracing structures, deferred lighting, the GI caches, denoisers, upscalers, post, sky / clouds / fog, weather, sun shadows, lights, glass, decals, the batched mesh parts, impostors of parts, people's occlusion and skin |
+| `terrain/` | the ground's textures, bake, patches, editing, craters, regions (height tiles), what lies and moves on the ground (ground_fx, grass trail, wind, blast dirt) |
+| `water/` | the water's simulation and solver, the sea grid, spray, wet shores, the water pass, the stream |
+| `nature/` | trees and bushes, their impostors and streaming, the editor's zones, GPU-placed plants, scree, the rock kits |
+| `places/` | the hand-made and data-driven places and what stands in them: castle, props, doors, sites, airfield, station, quarry, residential, works depot, the highway's fields, furniture, bridges, signals, gates, the rocket, the voxel tower, landmarks |
+| `vehicles/` | aircraft to fly, the patrol jets, the anti-aircraft vehicles. The cars (`jeep.cpp`, `car_*.cpp`) are still at the top of `vk_engine/`: they move here when the work in them is committed |
+| `people/` | the engine's side of the NPC systems (medics, security, taxiing aircraft, road works, the vehicle space), blows on NPCs, sharks, ragdolls. `npc_world.cpp` follows when its work is committed |
+| `player/` | the gun and its projectiles, the third-person camera, the flashlight. `player_body.cpp` and `fx.cpp` follow |
+| `net/` | the game's side of LAN play and of the server module, the network audit |
+| `ui/` | fonts and set-up, the HUD, the in-game HUD, the pause menu |
+| (top) | shared headers; and until their work is committed: the cars, smoke and particles (`car_smoke.cpp`, `smoke_volume.cpp`, `gpu_particles_gpu.cpp`), `sound_env.cpp`, the loader (`loader_early.cpp`, `loader_screen.cpp`), `game_loop_test.cpp`, `npc_world.cpp`, `player_body.cpp`, `fx.cpp` |
+
+A new file goes into the folder of its subject and into `CMakeLists.txt` with that path; a new folder gets a row here.
 
 ## `src/engine/vk_engine/` by topic
 
@@ -90,6 +131,15 @@ Everything is in `namespace vibe`. Runtime files live in the project root:
 | `froxel_fog.comp` | volumetric fog, lake mist | |
 | `compose.frag` | sky fill, fog apply, tonemap, final image | |
 | `scene_ubo.glsl` | the scene uniform block shared by all | |
+
+**Shaders by family.** The folder is flat on purpose (the build's glob, the hot reload, `#include` and the start-up
+stamp check all take a file by its bare name); the first word of a name is its family, and a family's shared code is
+its `.glsl` files. 212 files, 86 of them includes. The large families: `terrain_rm_*` (14: the ray-marched ground and
+water, pieces of `terrain_raymarch.frag`), `water_*` (13: waves, surf, solver, grid, particles), `ssdm_*` (12: screen
+space displacement), `cube_*` (11: every mesh), `terrain_*` (9), `veg_*`, `part_*`, `ground_*`, `grass_*`,
+`gpu_particles*`, `gpu_decal_*` (6 each), `smoke_*`, `glass_*` (5), `rock_*` (4), `road_*` (6 includes). Shared by
+all: `scene_ubo.glsl` (the scene block), `depth_conv.glsl` (reversed depth), `world_map.glsl` (the world's formula),
+`light_list.glsl`, `irradiance_cache.glsl`, `tonemap.glsl`. A new shader takes its family's first word.
 
 `*_main_*.glsl` files are pieces of one `main()` included in place: they share
 its local variables and are not self-contained.
@@ -180,7 +230,8 @@ its local variables and are not self-contained.
   paid on every terrain shadow / reflection step: add detail in the normal or
   the shading instead.
 - Splitting a file that has grown too big: `tools/split_shader.pl` (GLSL line
-  ranges -> includes) and `tools/split_cpp.pl` (a .cpp -> several).
+  ranges -> includes) and `tools/split_cpp.pl` (a .cpp -> several). Per-file compile times of the last build:
+  `build/.ninja_log` (start and end in ms per object file) - measure before deciding that a split buys build time.
 
 ## Conventions
 
@@ -192,6 +243,14 @@ its local variables and are not self-contained.
 - Shader includes are named `<owner>_<topic>.glsl`.
 - Internal names keep the old `vibe` / `VIBE_` prefix (namespace, test
   hooks, the `vibe_engine` library); the product name is Vibe.
+
+---
+
+# Part 2 - the subjects and the dated rounds
+
+Everything below is kept as it was written: a section a subject or a round, newest facts in the bullets with the
+latest date. Paths written as `vk_engine/<folder>/<file>.cpp` were brought up to date on 2026-12-04; a bare file name
+is found by a search.
 
 ## Multiplayer (LAN)
 
@@ -4685,7 +4744,7 @@ The owner's wish: future work stays fast and safe. Nothing here changes what the
 - *Project tools outside the repository*: `build/trshot/` (ignored by git) holds `bld.sh`, `run.sh`, `lan_pair.sh` and
   `AGENT_RULES.md` that every recipe in this file names, among 400 one-off edit scripts and thousands of pictures.
 - *Test hooks*: 879 different `VIBE_*` names are read in `src/` (1123 `getenv` calls); this file names 827, not the same
-  set. 35 are `*_OLD` / `VIBE_OLD_*` opt-outs of a path that was replaced.
+  set. 36 are `*_OLD` / `VIBE_OLD_*` opt-outs of a path that was replaced.
 - *Duplicated helpers*: `sstep` four times, `smooth01` three; no `.bak` or dead files are tracked.
 
 **The plan, in this order, each step its own commit that builds and passes every unit test:**
@@ -4697,6 +4756,39 @@ The owner's wish: future work stays fast and safe. Nothing here changes what the
 4. `npc/npc.cpp` cut along its own section lines.
 5. Obsolete `*_OLD` switches out where the new path has been the default for a release and nobody names the old one.
 6. This file: a current map at the top, the dated rounds below it.
+
+**What was done (same day), and the numbers.**
+- *Tools*: `tools/dev/` holds `bld.sh`, `run.sh`, `lan_pair.sh`, `hooks.pl`, `AGENT_RULES.md`; `build/trshot/<name>`
+  forwards (three lines each), so every older recipe in this file works as written. The scripts find the project
+  root from their own place (no machine path in them).
+- *Hooks*: `docs/HOOKS.md` - 875 hooks, each with the files that read it, the comment on the line that reads it (230
+  have one) and the section of this file that first names it (all but 76). `tests/test_hooks.cpp` compares the names
+  in `src/` with the table. **Rule: a new hook gets a comment on the line that reads it; `perl tools/dev/hooks.pl`
+  before the commit.**
+- *Folders*: 124 of the 140 `.cpp` of `vk_engine/` in 11 folders ("by folder" in part 1); 16 wait at the top for
+  work in them to be committed. No line of code changed. Every build folder compiles the moved files once more (the
+  compiler cache goes by path): 1 min 42 s for the 124 files with the tests, 16 threads.
+- *`npc/npc.cpp`* (4551 lines, one struct with 108 functions written inside it) is `npc_impl.h` (760: the types, the
+  struct's state, a declaration and its comment per function) and `npc.cpp` 940, `npc_people.cpp` 990,
+  `npc_traffic.cpp` 1250, `npc_step.cpp` 534, `npc_crowd.cpp` 337. The section names older text gives
+  (`npc.cpp` "THE TRAFFIC", "THE BUS", ...) are comment lines in `npc_impl.h` now: search the name in `src/npc/`.
+  **What it does not buy: build time.** Measured (`build_org1/.ninja_log`): the whole file compiled in 3.4 s, each
+  part now takes 2.0 - 2.9 s - a file's cost here is its headers, not its length. So the largest file left
+  (4000-line `vk_engine.h`, included by 120 files that take 8 - 13 s each) is where build time is; file length is
+  about finding and reading, not about seconds.
+- *Switches taken out*: `VIBE_RIVER_BOULDERS_OLD`, `VIBE_GLASS_FLOOR_OLD`, `VIBE_TEST_SCALE_UI_OLD` (each from
+  2026-11-28 or before and through every release since, C++ only, in no file somebody is working in). **Left in on
+  purpose**: the other 33 `*_OLD` / `VIBE_OLD_*` switches - made on or after 2026-11-30, or reaching into a shader
+  (taking the branch out recompiles the terrain / lighting pipelines for everybody), or in the cars' and smoke's
+  files; `VIBE_LAMPS_OLD` is read in `fx.cpp` too, which has work in it.
+- *Largest file* 5384 -> 5384 (`jeep.cpp`, not touched); second largest 4551 -> 4000 (`vk_engine.h`); the largest
+  this round could touch: 4551 -> 1250.
+
+**Next, in this order, when the files are free**: (1) `jeep.cpp` along its own section lines into
+`vk_engine/vehicles/` (drive, camera, network, marks and smoke, sound, the police) with the `car_*` files; (2)
+`vk_engine.h`: the 600 variables without a state header ("Private state") into `state/` headers - this is the one
+change that shortens every build; (3) the 16 files at the top of `vk_engine/` into their folders (the table in part 1
+says where); (4) shaders into family folders only together with the build's glob, the hot reload and the stamp check.
 
 **Deliberately not in this round** (another session and a second agent have work in them; a moved file would lose
 it): `vk_engine/jeep.cpp`, the `car_*` files, the smoke / particle files, `vk_engine.h`, `npc_world.cpp`, the loader

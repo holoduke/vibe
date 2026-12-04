@@ -5,7 +5,7 @@
 #   BUILD=<name> tools/perf/views.sh before "forest" VIBE_GI_OPT=111        # one switch off: an A/B
 #
 # Per view: the last `gpu-passes` line and the last `[cpuprof]` line into build/trshot/views_<tag>.txt, the
-# picture build/trshot/views_<view>_<tag>.png, the log beside it. Goes through build/trshot/run.sh (one game
+# picture build/trshot/views_<view>_<tag>.png, the log beside it. Goes through tools/dev/run.sh (one game
 # copy at a time; BUILD=<name> = the exe of build_<name>, default the shared build). The count of game
 # copies seen before each run is written too: a number taken with another copy up is not a number.
 #
@@ -70,7 +70,7 @@ for v in $views; do
     rm -f build/trshot/$n.cfg
     continue
   else
-    bash build/trshot/run.sh $n ${FR:-2500} ${B:+BUILD=$B} VIBE_TEST_GROUND=1 VIBE_SHOT_NO_HUD=1 "$@"
+    bash tools/dev/run.sh $n ${FR:-2500} ${B:+BUILD=$B} VIBE_TEST_GROUND=1 VIBE_SHOT_NO_HUD=1 "$@"
     g=$(grep gpu-passes build/trshot/$n.log | tail -1)
   fi
   echo "$v copies=$c0 $(echo "$g" | sed 's/.*gpu-passes //')" >> $out

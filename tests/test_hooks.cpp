@@ -51,6 +51,7 @@ TEST_CASE("hooks: docs/HOOKS.md names every VIBE_* hook the code reads, and no o
     // (as two short lists, so a failure names the hooks and nothing else; both: `perl tools/dev/hooks.pl`)
     const std::string read_in_the_code_but_not_in_the_table = list(in_code, in_table);
     const std::string in_the_table_but_read_nowhere = list(in_table, in_code);
+    INFO("THE FIX: run `perl tools/dev/hooks.pl` in the project root and commit docs/HOOKS.md with your change");
     CHECK(read_in_the_code_but_not_in_the_table == "");
     CHECK(in_the_table_but_read_nowhere == "");
 }
