@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <glm/gtc/matrix_transform.hpp>
 #include "npc/npc.h"
+#include "npc/foot_height.h"
 #include "engine/vk_engine/npc_anim_log.h"
 
 #include <algorithm>
@@ -692,6 +693,33 @@ void VulkanEngine::npc_set_ground() {
     }       /* (the launch site's: in at the gate, past the south booth) */       // (three each way)
 }
 
+// THE FEET'S HEIGHT (2026-12-04, npc/foot_height.h: "people floating a bit above the ground. like 10 or 20 cm").
+// The simulation's height says which level somebody is on; here everybody who stands, walks, works or runs
+// within 150 m of the eye is put on what lies under them: the ground people stand on (people_ground) or the
+// top of a solid thing under the feet. One place for everybody of the NPC world - the people of a site's
+// file no longer stand at the height the file's author guessed for the ground beside the model.
+// VIBE_NO_FOOT_GROUND=1: as before (to compare).
+static void npc_feet_on_ground_impl(std::vector<npc::View>& views, float dt, const glm::vec3& eye, const PhysicsWorld* physics,
+                                    const std::function<float(float, float)>& ground) {
+    static const bool off = std::getenv("VIBE_NO_FOOT_GROUND") != nullptr;
+    if (off) return;
+    static std::vector<float> shown;
+    if (shown.size() < size_t(npc::kMaxViews)) shown.assign(size_t(npc::kMaxViews), npc::kNoSolid);
+    for (size_t i = 0; i < views.size() && i < shown.size(); ++i) {
+        npc::View& v = views[i];
+        const bool on_foot = v.kind == npc::Kind::Person && !v.hidden && v.act == npc::Act::None &&
+                             (v.pose == npc::Pose::Stand || v.pose == npc::Pose::Walk || v.pose == npc::Pose::Work || v.pose == npc::Pose::Run);
+        if (!on_foot || glm::distance(v.pos, eye) > 150.0f) { shown[i] = npc::kNoSolid; continue; }
+        float solid = npc::kNoSolid;
+        if (physics) {
+            const PhysicsWorld::RayHit h = physics->raycast(v.pos + glm::vec3(0.0f, npc::kFootProbeUp, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), npc::kFootProbeUp + npc::kFootReach);
+            if (h.hit && h.distance > 0.03f && !h.dynamic) solid = h.position.y;
+        }
+        shown[i] = npc::foot_follow(shown[i], npc::foot_height(v.pos.y, ground(v.pos.x, v.pos.z), solid), dt);
+        v.pos.y = shown[i];
+    }
+}
+
 void VulkanEngine::npc_tick(float dt) {
 
     static_assert(sizeof(npc_gone_) / sizeof(npc_gone_[0]) >= size_t(npc::kMaxViews) && sizeof(npc_nodriver_) / sizeof(npc_nodriver_[0]) >= size_t(npc::kMaxViews), "a place for every agent");
@@ -900,6 +928,7 @@ void VulkanEngine::npc_tick(float dt) {
     }
     cost_step += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_step).count();
     npc_->views(npc_views_);
+    npc_feet_on_ground_impl(npc_views_, dt, player_.eye_position(), physics_.get(), [this](float x, float z) { return people_ground(x, z); });
     for (float& t : npc_nodriver_) t = std::max(0.0f, t - dt);
     // (shot or taken a moment ago, and this copy of the host's world has not heard yet)
     for (size_t i = 0; i < npc_views_.size() && i < size_t(npc::kMaxViews); ++i) {
@@ -1013,18 +1042,42 @@ void VulkanEngine::npc_tick(float dt) {
         cost_pose += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_pose).count();
     }
     npc_dying_pose(dt);                    // (blood_update: frame.cpp, every frame whatever the NPC world does)
-    // VIBE_LOG_NPC_FLOAT=1: every 300 frames, who stands or walks more than 0.15 m off the ground
-    // a person stands on (people_ground) - "sometimes people walk above the ground".
+    // VIBE_LOG_NPC_FLOAT=1 (2026-11-30; 2026-12-04 rewritten after "i still see sometimes people floating a bit above
+    // the ground. like 10 or 20 cm"): every 300 frames, for everybody shown who stands or walks, the height of the
+    // feet (where the body is placed) over WHAT IS DRAWN UNDER THEM - the higher of the ground as drawn from close by
+    // (ground_drawn: every octave and the close relief) and the top of a solid thing within a step of the feet (a
+    // slab, a pavement, a floor: a ray down through the physics world). A line each for those more than 4 cm off,
+    // naming the class: `land` (on the terrain) or `floor` (on something built), `home` (inside the home tile) or
+    // `away`; then the count and the worst of each class.
     if (static const bool lf = std::getenv("VIBE_LOG_NPC_FLOAT") != nullptr; lf && frame_number_ % 300 == 0) {
-        int n = 0, off = 0;
+        const auto ground_drawn = [&](float x, float z) { const float h = sample_terrain_height(x, z); return h + std::max(0.0f, raymarch_ground_relief(x, z, h, rt_.water_level)); };
+        struct Cls { int n = 0, off = 0; float lo = 0.0f, hi = 0.0f; };
+        Cls cls[4];
+        const char* cname[4] = { "land home", "land away", "floor home", "floor away" };
         for (size_t i = 0; i < npc_views_.size(); ++i) {
             const npc::View& v = npc_views_[i];
             if (v.kind != npc::Kind::Person || v.hidden || (v.pose != npc::Pose::Walk && v.pose != npc::Pose::Stand)) continue;
-            ++n;
-            const float g = people_ground(v.pos.x, v.pos.z), d = v.pos.y - g;
-            if (std::abs(d) > 0.15f) { ++off; log::infof("[npc-float] person %zu (pose %d style %d) at (%.1f, %.2f, %.1f): %+.2f m from the ground (land %.2f, car ground %.2f)", i, int(v.pose), int(v.style), v.pos.x, v.pos.y, v.pos.z, double(d), double(sample_terrain_height(v.pos.x, v.pos.z)), double(car_ground(v.pos.x, v.pos.z))); }
+            if (glm::distance(v.pos, player_.eye_position()) > 120.0f) continue;
+            const float drawn = people_ground(v.pos.x, v.pos.z), relief = ground_drawn(v.pos.x, v.pos.z) - sample_terrain_height(v.pos.x, v.pos.z);      // (what people stand on - the land WITHOUT its close relief, as the player, and the paved places; the relief drawn over it is named apart)
+            float floor_y = -1e9f;
+            if (physics_) {
+                const PhysicsWorld::RayHit h = physics_->raycast(v.pos + glm::vec3(0.0f, 0.45f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 1.2f);
+                if (h.hit && h.distance > 0.03f && !h.dynamic) floor_y = h.position.y;
+            }
+            const bool on_floor = floor_y > drawn + 0.03f;
+            const float under = on_floor ? floor_y : drawn, d = v.pos.y - under;
+            const bool home = std::abs(v.pos.x) < 1022.0f && std::abs(v.pos.z) < 1022.0f;
+            Cls& c = cls[(on_floor ? 2 : 0) + (home ? 0 : 1)];
+            ++c.n; c.lo = std::min(c.lo, d); c.hi = std::max(c.hi, d);
+            if (std::abs(d) > 0.04f) {
+                ++c.off;
+                log::infof("[npc-float] person %zu (%s, pose %d style %d) at (%.1f, %.3f, %.1f): feet %+.3f m over what is under them (ground people stand on %.3f, solid top %.3f, close relief drawn there %.3f, 9-octave land %.3f)",
+                           i, cname[(on_floor ? 2 : 0) + (home ? 0 : 1)], int(v.pose), int(v.style), v.pos.x, v.pos.y, v.pos.z, double(d), double(drawn), double(floor_y > -1e8f ? floor_y : 0.0f),
+                           double(relief), double(world_ground_height(v.pos.x, v.pos.z, rt_.water_level, 9)));
+            }
         }
-        log::infof("[npc-float] %d of %d people on their feet are off the ground", off, n);
+        for (int k = 0; k < 4; ++k)
+            if (cls[k].n) log::infof("[npc-float] %s: %d of %d more than 4 cm off; lowest %+.3f, highest %+.3f m", cname[k], cls[k].off, cls[k].n, double(cls[k].lo), double(cls[k].hi));
     }
     // VIBE_TEST_NPC_KILL=<frame>[,<skip>]: at that frame the six people nearest the eye that have a
     // body are shot from where the eye is (after the <skip> nearest) - tests of how they fall.
