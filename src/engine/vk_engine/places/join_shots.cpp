@@ -178,6 +178,8 @@ void VulkanEngine::join_shots_tick() {
     if (s.done) return;
     if (!s.init) {
         if (!highway::ready() || frame_number_ < 30) return;
+        if (terrain_rm_build_[0].valid()) return;      // (the full landscape shader is still being compiled: the simple one draws no road as it is - never a picture of a join with it)
+        log::infof("[join] the full landscape shader is in: the pictures start");
         s.init = true; s.on = true;
         std::vector<std::string> part(1);
         for (const char* c = env; *c; ++c) { if (*c == ':') part.emplace_back(); else part.back().push_back(*c); }

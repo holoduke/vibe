@@ -16,5 +16,24 @@ vec3 road_sheen(vec3 n, vec3 v, vec3 l, float gloss, vec3 sun, vec3 sky) {
     float g5 = fre_in * fre_in; g5 *= g5 * fre_in;
     return c + sky * ((0.04 + 0.96 * g5) * (0.25 + gloss));
 }
+// A LOCAL LIGHT THAT GRAZES THE ROAD (terrain_rm_main_gi.glsl "LIGHT THAT GRAZES THE GROUND"): ONE rule for every
+// local light - the lamps of the light list AND the beam in the flashlight slot (the nearest car's dipped beam:
+// what a driver sees of his own road) -, on the ground and on a mesh's asphalt. ndl_f: the cosine with the fine
+// normal (the grain), ndl_m: with the surface without its grain, t: metres from the eye. Until 2026-12-04 the
+// beam in the flashlight slot took the fine normal as it was: under one's own head lamps the ground's road
+// glittered like wet gravel and a mesh's asphalt beside it lay smooth - a line across every join at night.
+float road_graze_ndl(float ndl_f, float ndl_m, float t) {
+    float w_fine = smoothstep(0.08, 0.45, ndl_m) * (1.0 - smoothstep(40.0, 160.0, t));
+    float rel = clamp((ndl_f - ndl_m) / (max(ndl_m, 0.0) + 0.06), -1.0, 1.0);
+    return mix(ndl_m > 0.0 ? ndl_m * (1.0 + 0.30 * (1.0 - smoothstep(25.0, 70.0, t)) * rel) : ndl_m, ndl_f, w_fine);
+}
+// HOW MUCH OF A WET ROAD IS STANDING WATER (terrain_rm_main_gi.glsl "PUDDLES IN THE HOLLOWS", the same numbers):
+// pn the puddle noise at the place, pl the puddles' level (wx_puddle x what is open to the rain), hb the
+// material's height 0..1, ny the normal's y.
+float road_puddle(float pn, float pl, float hb, float ny) {
+    float fl = clamp(2.0 * (ny - 0.5), 0.0, 1.0); fl *= fl * fl;
+    float x = clamp(2.5 * pl * smoothstep(0.15, 0.75, pn) - 1.5 * hb, 0.0, 1.0);
+    return clamp((x - 0.5) * 2.5 + 0.5, 0.0, 1.0) * fl * smoothstep(0.2, 0.6, pl);
+}
 #endif
 #include "road_probe.glsl"      // (a debug ruler for both programs that light a road)

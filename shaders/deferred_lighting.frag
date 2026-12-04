@@ -35,6 +35,17 @@ layout(set = 0, binding = 23) uniform sampler2D u_cloud_shadow;   // sunlight th
 float road_rough_to_gloss_d(float r) { return clamp((0.70 - r) / 0.45, 0.0, 1.0); }      // (road_mesh.glsl road_gloss_to_rough, back)
 #include "sun_horizon.glsl"
 layout(set = 0, binding = 24) uniform sampler2D u_skyview;       // the sky-view LUT (ground_haze.glsl: what the haze fades into)
+// The sky in a direction, as the ground's shader reads it (terrain_raymarch.frag sample_sky_atmosphere - KEEP IN
+// STEP): for asphalt on a mesh, which is lit as the ground's road (the wet road's mirror, the bounce of an open road).
+vec3 road_sky(vec3 d) {
+    if (scene.atmo_params.x > 0.5) {
+        vec3  s = normalize(scene.sun_direction.xyz);
+        float e = asin(clamp(d.y, -1.0, 1.0)) / 1.5707963;
+        float az = (dot(d.xz, d.xz) > 1e-8 && dot(s.xz, s.xz) > 1e-8) ? acos(clamp(dot(normalize(d.xz), normalize(s.xz)), -1.0, 1.0)) : 0.0;
+        return textureLod(u_skyview, vec2(az / 3.14159265, 0.5 + 0.5 * sign(e) * sqrt(abs(e))), 0.0).rgb * scene.sun_color.rgb * (scene.sun_color.a * scene.atmo_params.y);
+    }
+    return mix(scene.sky_color.rgb * 0.55 + scene.sun_color.rgb * 0.10, scene.sky_color.rgb, sqrt(clamp(d.y, 0.0, 1.0)));
+}
 #include "ground_haze.glsl"
 #include "sandstone_region.glsl"   // where the white sandstone is: the bounce off its sand ground (sand_ground)
 #include "contact_shadow.glsl"
@@ -712,6 +723,7 @@ void dl_main() {
     // Heavy rain runs down steep faces in streams.
     vec3  wx_alb0 = albedo;
     float wx_r0 = roughness, wx_scale = 0.0, wx_rt = 1.0, wx_st = 0.0, wx_sc = 0.0, wx_car = -1.0;
+    float road_wetk = 0.0, road_open = 0.0;      // (asphalt on a mesh: how wet, how open to the rain - the wet road is made after the lighting, as the ground's)
     bool  wx_on = false;
     {
         float wx_d = distance(world_pos, scene.camera_pos.xyz);
@@ -744,6 +756,7 @@ void dl_main() {
             if (wx_car >= 0.0) wx_st *= wx_car * step(0.03, scene.weather_b.w);      // (on a car: only while it rains on it)
             if (wx_st > 0.001) N = normalize(N + tilt * wx_st);
         }
+        if (material_id == 16) { wx_rt = 1.2 * mix(1.0, 0.45, canopy); road_open = wet_here ? 1.0 - canopy : 0.0; }      // (the ground's own rate for a road: terrain_rm_main_gi.glsl wx_rain)
         wx_sc = sc;
     }
     // (the look of the weather on the surface, from its dry albedo / roughness: wet k, then snow)
@@ -751,7 +764,7 @@ void dl_main() {
         float wk__ = max((wk_), wx_st); \
         if (material_id == 4)      { albedo *= mix(1.0, 0.94, wk__); roughness = mix(roughness, min(roughness, 0.22), wk__); } \
         else if (material_id == 9) { albedo *= mix(1.0, 0.55, wk__); roughness = mix(roughness, min(roughness, 0.25), wk__); } \
-        else if (material_id == 16) { albedo *= mix(1.0, 0.68, wk__); roughness = mix(roughness, min(roughness, 0.16), wk__ * 0.85); }      /* (asphalt on a mesh: soaked as the ground's road is - terrain_rm_main_gi.glsl, KEEP IN STEP) */ \
+        else if (material_id == 16) { road_wetk = wk__; }      /* (asphalt on a mesh: the roughness channel holds the road's gloss - a lower one made the sheen BRIGHTER when wet; the wet road is made after the lighting, A WET ROAD below) */ \
         else if (cpaint) { albedo *= mix(1.0, 0.93, wk__); cc_r = mix(cc_r, 0.025, wk__); }      /* (car paint: water on the coat makes it glossier still; the paint under it is sealed) */ \
         else { if (!leafy && metallic < 0.5) albedo *= mix(1.0, 0.58, wk__); \
                roughness = mix(roughness, min(roughness, wx_st > 0.3 ? 0.06 : 0.16), wk__ * 0.85); } \
@@ -2501,12 +2514,7 @@ void dl_main() {
             float pndl = max(dot(N, ld), 0.0);
             // (ASPHALT ON A MESH: a lamp that grazes the road - terrain_rm_main_gi.glsl "LIGHT THAT GRAZES THE GROUND",
             //  KEEP IN STEP: the cosine of the surface without its grain as the light gets low)
-            if (road_mesh) {
-                float ndl_f = dot(N, ld), ndl_m = dot(road_nm, ld);
-                float w_fine = smoothstep(0.08, 0.45, ndl_m) * (1.0 - smoothstep(40.0, 160.0, cam_dist));
-                float rel = clamp((ndl_f - ndl_m) / (max(ndl_m, 0.0) + 0.06), -1.0, 1.0);
-                pndl = max(mix(ndl_m > 0.0 ? ndl_m * (1.0 + 0.30 * (1.0 - smoothstep(25.0, 70.0, cam_dist)) * rel) : ndl_m, ndl_f, w_fine), 0.0);
-            }
+            if (road_mesh) pndl = max(road_graze_ndl(dot(N, ld), dot(road_nm, ld), cam_dist), 0.0);      // (road_sheen.glsl: the ground's own rule)
             if (pndl <= 0.0) continue;
             vec3 lpos = Lr.pos_reach.xyz;
             vec3 to = lpos - world_pos;
@@ -2570,6 +2578,7 @@ void dl_main() {
         vec3 fl_dir; float fl_dist;
         vec3 fl = flashlight_at(world_pos, fl_dir, fl_dist);
         float fl_ndl = max(dot(N, fl_dir), 0.0);
+        if (road_mesh) fl_ndl = max(road_graze_ndl(dot(N, fl_dir), dot(road_nm, fl_dir), cam_dist), 0.0);      // (asphalt on a mesh: the beam grazes it as it grazes the ground's road)
         if (fl_ndl > 0.0 && (fl.r + fl.g + fl.b) > 1e-4 &&
             !any_hit_m(wp_safe + N * 0.06, fl_dir, max(fl_dist - 0.05, 0.05), 0x01u)) {
             vec3 Hf = normalize(fl_dir + Vv);
@@ -2611,13 +2620,44 @@ void dl_main() {
     // (2026-12-04: the shade under somebody is the light of the PLACE he keeps off the floor - the sky's, the bounce.
     //  The sun and the lamps have shadows of their own, traced: with the shade over them as well everybody under a
     //  lamp stood in a dark disc next to his shadow.)
+    // ASPHALT ON A MESH: THE BOUNCE OF AN OPEN ROAD. The ground's road gets its bounce from the ground's own tracer
+    // (terrain_rm_main_gi.glsl: rays that leave out the land - on an open road the sky - blended toward the sky in
+    // the normal's direction by the softener, times the occlusion); this pass's bounce counts the lit land as well.
+    // Under a low sun that was twice the ground's (the ruler, 2026-12-04: 0.120 beside 0.063) - a mesh road glowed
+    // pink beside a dark one. A mesh's asphalt takes the ground's estimate; what stands near it is in the occlusion.
+    if (road_mesh) gi_indirect = road_sky(N) * (pow(ao, max(scene.ambient.w, 0.5)) * scene.rt_params2.x);
     vec3 lit = sun_term + point_term +
                (ambient_term + spec_ambient + sky_fill + diff_albedo * gi_indirect) * people_shade;
     // ASPHALT ON A MESH: the ground's last two steps (terrain_rm_main_gi.glsl "Final-colour AO multiplier" and
     // "Contrast" - KEEP IN STEP): the occlusion on the whole pixel by the 'AO final strength', then the raymarched
     // ground's contrast curve about the brightness of average ground under this sun and sky.
+    // A WET ROAD (terrain_rm_main_gi.glsl "Rain" - KEEP IN STEP; the puddles' share: road_sheen.glsl road_puddle):
+    // the soaked sheet darker, standing water in its hollows darker still and a mirror of the sky toward the
+    // horizon, a glint of the sun. A mesh's asphalt had only "darker and smoother" - and the smoothness went into
+    // the channel that holds the road's gloss: wet, a mesh road was BRIGHTER than dry and the ground's road beside
+    // it a dark mirror (the join tool, 2026-12-04: +85 .. +147 % at every mesh join).
+    if (road_mesh && (road_wetk > 0.01 || (road_open > 0.0 && wx_puddle() > 0.01)) && cam_dist < 400.0) {
+        float rpl = wx_puddle() * road_open;
+        float rpn = tile_noise2(world_pos.xz, 0.33, vec2(0.0)) * 0.65 + tile_noise2(world_pos.xz, 1.21, vec2(7.0)) * 0.35;
+        float rpud = road_puddle(rpn, rpl, 0.18, N.y);           // (0.18: the ground's asphalt sheet as the displacement has it, 3.4 cm of 20)
+        vec3  rpn_n = normalize(mix(N, vec3(0.0, 1.0, 0.0), max(0.8 * rpud, 0.5 * road_wetk)));
+        vec3  rrr = reflect(-Vv, rpn_n);
+        rrr.y = max(rrr.y, 0.03); rrr = normalize(rrr);
+        float rom = 1.0 - clamp(dot(Vv, rpn_n), 0.0, 1.0), rom2 = rom * rom;
+        float rFw = 0.02 + 0.98 * rom2 * rom2 * rom;
+        vec3  rsky = road_sky(rrr);
+        float rsun_vis = (1.0 - clamp(shadow, 0.0, 1.0)) * sun_gate;
+        rsky *= mix(1.0, rsun_vis, 0.9 * smoothstep(0.70, 0.97, dot(rrr, L)));
+        rsky = mix(rsky, vec3(dot(rsky, vec3(0.2126, 0.7152, 0.0722))), scene.crater_info.y);
+        float rfilm = max(rpud, 0.11 * road_wetk * smoothstep(0.5, 0.95, N.y));
+        lit *= mix(1.0, 0.68, road_wetk) * mix(1.0, 0.55, rpud);
+        lit += rsky * rFw * rfilm * pow(ao, max(scene.ambient.w, 0.5));
+        float rsg = max(dot(rrr, L), 0.0);
+        lit += scene.sun_color.rgb * (scene.sun_color.a * pow(rsg, 128.0) * rsun_vis * max(rpud, 0.12 * rfilm) * 1.5);
+    }
     if (road_mesh) {
         lit *= mix(1.0 - clamp(scene.terrain_rt_extra.z, 0.0, 1.0), 1.0, pow(ao, max(scene.ambient.w, 0.5)));
+
         float rm_con = scene.grass_rm_params2.w;
         if (abs(rm_con - 1.0) > 0.005) {
             const vec3 kLumR = vec3(0.2126, 0.7152, 0.0722);

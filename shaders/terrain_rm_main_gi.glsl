@@ -280,7 +280,8 @@
     {
         vec3 fl_dir; float fl_dist;
         vec3 fl = flashlight_at(pos, fl_dir, fl_dist);
-        float fl_ndl = max(dot(nor, fl_dir), 0.0);
+        // (road_sheen.glsl road_graze_ndl: a beam that grazes the ground takes the surface without its grain)
+        float fl_ndl = max(road_graze_ndl(dot(nor, fl_dir), dot(n_macro, fl_dir), t), 0.0);
         if (fl_ndl > 0.0 && (fl.r + fl.g + fl.b) > 1e-4 &&
             !any_hit_no_terrain(pos + nor * 0.08, fl_dir, max(fl_dist - 0.05, 0.05))) {
             float blade_vis = 1.0;
@@ -388,11 +389,7 @@
 #endif
             }
             float ndl_f = dot(nor, ld), ndl_m = dot(n_lamp, ld);
-            {
-                float w_fine = smoothstep(0.08, 0.45, ndl_m) * (1.0 - smoothstep(40.0, 160.0, t));
-                float rel = clamp((ndl_f - ndl_m) / (max(ndl_m, 0.0) + 0.06), -1.0, 1.0);
-                ndl_f = mix(ndl_m > 0.0 ? ndl_m * (1.0 + 0.30 * (1.0 - smoothstep(25.0, 70.0, t)) * rel) : ndl_m, ndl_f, w_fine);
-            }
+            ndl_f = road_graze_ndl(ndl_f, ndl_m, t);      // (road_sheen.glsl: one rule with a mesh's asphalt)
             float ndl = (lfl & VL_FLAG_GLOW) != 0 ? max(0.3 + 0.7 * ndl_f, 0.0) : max(ndl_f, 0.0);
             if (ndl <= 0.0) continue;
             if ((lfl & VL_FLAG_SHADOW) != 0) {
