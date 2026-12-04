@@ -10,6 +10,10 @@
 #   --tests                also build the unit tests and RUN them (vibe_tests, vibe_anim_tests) - do this
 #                          before a commit. Without it only the game is built; the tests are built anyway
 #                          when a file under tests/ is newer than the test exe.
+#   --tests=<tags>         build the tests but RUN only those categories, e.g. --tests=smoke or
+#                          --tests=smoke,car (Catch2 tags [smoke] OR [car]; "anim" runs vibe_anim_tests).
+#                          Use this while working on one subject. The FULL --tests run is for the
+#                          shared build and a release, not for every change (owner, 2026-12-04).
 #   --all                  every target (tools too), as before 2026-12-03.
 #   --clean                delete that build folder first (--clean <name>; the shared one: not from here).
 #   --list                 the build folders of this tree, their size and age. Nothing is built.
@@ -21,6 +25,7 @@ name=""; tests=0; all=0; clean=0
 for a in "$@"; do
   case "$a" in
     --tests) tests=1 ;;
+    --tests=*) tests=1; tags="${a#--tests=}" ;;
     --all) all=1 ;;
     --clean) clean=1 ;;
     --list)
@@ -87,8 +92,24 @@ for i in 1 2 3 4 5 6; do
   [ $tests = 2 ] && echo "(files under tests/ changed: the tests were built too)"
   if [ $tests = 1 ]; then
     rc=0
-    for t in vibe_tests vibe_anim_tests; do
-      r=$("$dir/tests/$t.exe" 2>&1 | tail -3 | tr '\n' ' '); echo "$t: $r"
+    # --tests=<tags>: only those categories ([a],[b] = a OR b in Catch2); "anim" = the animation suite
+    flt=""; runs="vibe_tests vibe_anim_tests"
+    if [ -n "$tags" ]; then
+      runs=""; anim=0
+      for g in ${tags//,/ }; do
+        if [ "$g" = anim ]; then anim=1; else flt="${flt:+$flt,}[$g]"; fi
+      done
+      [ -n "$flt" ] && runs="vibe_tests"
+      [ $anim = 1 ] && runs="$runs vibe_anim_tests"
+      echo "(only the categories $tags - the full run is for the shared build and a release)"
+    fi
+    for t in $runs; do
+      if [ "$t" = vibe_tests ] && [ -n "$flt" ]; then
+        r=$("$dir/tests/$t.exe" "$flt" 2>&1 | tail -3 | tr '\n' ' ')
+      else
+        r=$("$dir/tests/$t.exe" 2>&1 | tail -3 | tr '\n' ' ')
+      fi
+      echo "$t: $r"
       echo "$r" | grep -q "All tests passed" || rc=1
     done
     [ $rc = 0 ] && echo "TESTS PASSED" || { echo "TESTS FAILED (run $dir/tests/vibe_tests.exe for the list)"; exit 1; }

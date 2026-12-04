@@ -43,7 +43,8 @@ The `VIBE_*` hooks are listed in `docs/HOOKS.md` (`perl tools/dev/hooks.pl` writ
     minute). Run it with `bash tools/dev/run.sh <shot> <frames> BUILD=<name>`.
   - `bash tools/dev/bld.sh` - the shared `build\` (what the owner plays). It closes the game copy
     that runs from `build\`. Build it when your work is to be seen there, not for every try.
-  - `--tests` builds AND runs the unit tests (do it before a commit). Without it only the game is
+  - `--tests=<tags>` builds the tests and runs only those categories (before a commit of your
+    subject); `--tests` builds AND runs ALL unit tests (shared build, release, shared code). Without it only the game is
     built (the tests are built anyway when a file under `tests/` changed). `--list` shows the build
     folders and their size, `--clean <name>` deletes one (delete yours when your job is done).
   - It prints "linked now" or "nothing to link"; errors are listed above "BUILD FAILED".
@@ -67,7 +68,16 @@ The `VIBE_*` hooks are listed in `docs/HOOKS.md` (`perl tools/dev/hooks.pl` writ
   (docs/ARCHITECTURE.md "First start: shaders compile while you play").
   `VIBE_SHOT_NO_HUD=1` hides the HUD. Prefix your cfg/shot names with your agent's short name.
   Look at your pictures from CLOSE BY too (ground relief and many defects only show within 10-20 m).
-- Unit tests: `bash tools/dev/bld.sh <name> --tests` (all of them), or `./build_<name>/tests/vibe_tests.exe "[tag]"`; add tests for new logic (`tests/`, Catch2).
+- Unit tests BY CATEGORY (owner, 2026-12-04: "don't run all tests and benchmarks with every change"):
+  while you work on one subject run only its categories before a commit:
+  `bash tools/dev/bld.sh <name> --tests=smoke` or `--tests=car_damage,crash` (Catch2 tags; `anim` = the
+  animation suite; `./build/tests/vibe_tests.exe --list-tags` lists them). The full suite takes about
+  a minute and is run by the coordinator at the shared build and before a release - not by you per
+  change, unless you changed something shared (engine core, vehicle space, net, a header many use).
+  Give new tests a tag of their subject.
+- Pictures and timings only of YOUR subject: no sweeps over other areas (roads, other places) to
+  "check nothing broke" - one picture of your own subject proves it. Benchmarks/timing runs once at
+  the end of a round, not after every edit.
 - Don't over-test: build, a few pictures that prove it, hand over. No autodemo runs.
 - Perl only through Bash, scripts written with the Write tool to your scratch dir (heredocs with
   apostrophes/braces break); in perl text for C++ never write a literal backslash-n char constant: use chr(92)."n".
