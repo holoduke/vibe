@@ -18,6 +18,7 @@
 // centre's roads, what people hear. They are still put together by the engine at start-up.
 #include "server/level.h"
 #include "server/server.h"
+#include "npc/cost.h"
 
 #include <chrono>
 #include <cmath>
@@ -118,6 +119,13 @@ int main(int argc, char** argv) {
     double t = 0.0, next_line = 1.0;
     const auto t0 = std::chrono::steady_clock::now();
     for (int step = 0; t < seconds; ++step, t += double(dt)) {
+        // (VIBE_LOG_NPC_COST=1: every ten simulated seconds what each NPC system cost a step and the agents per level of
+        //  simulation - npc/cost.h, npc/brain.h; the levels follow the pretended clients)
+        {
+            static const bool cost_on = [] { const bool e = std::getenv("VIBE_LOG_NPC_COST") != nullptr; npc::cost::enable(e); return e; }();
+            std::string line;
+            if (cost_on && npc::cost::end_frame(line, 200)) std::printf("%s\n", line.c_str());
+        }
         // the clients: the first stands by the station, the others walk circles further and further out
         std::vector<PlayerIn> players;
         for (int i = 0; i < n_clients; ++i) {

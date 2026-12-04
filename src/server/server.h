@@ -22,6 +22,7 @@
 // class in a process without a window, every player a client (docs/ARCHITECTURE.md "The server module").
 #pragma once
 
+#include "npc/brain.h"
 #include "npc/medic.h"
 #include "npc/npc.h"
 #include "npc/quarry.h"
@@ -85,6 +86,9 @@ class Server {
     npc::VehicleSpace& space() { return space_; }
     npc::VehicleSpace* space_ptr() { return space_on_ ? &space_ : nullptr; }
     npc::SecurityCentre& security() { return security_; }
+    // THE BRAIN (npc/brain.h; the NPC world's - null: no world attached): the one scheduler of every agent's level of
+    // simulation. It decides from the players given to this server (set_players: all of them, a host's clients too).
+    npc::Brain* brain() { return npc_ ? &npc_->brain() : nullptr; }
 
     // ---- IN ----
     void set_players(std::vector<PlayerIn> p) { players_ = std::move(p); }
@@ -134,6 +138,7 @@ class Server {
 
     World& w_;
     float door_scan_ = 0.0f;
+    float light_acc_ = 0.0f;               // (the lights are stepped ten times a second: step_lights)
     npc::World*  npc_ = nullptr;
     npc::Medic*  medic_ = nullptr;
     npc::TaxiSim* taxi_ = nullptr;

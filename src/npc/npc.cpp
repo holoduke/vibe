@@ -1,5 +1,6 @@
 // The NPC engine: see npc.h.
 #include "npc/npc.h"
+#include "npc/brain.h"
 #include "npc/car_kinds.h"
 #include "npc/commute.h"
 #include "npc/cost.h"
@@ -164,6 +165,8 @@ struct Agent {
     float shaken = 0.0f;                               // ... and its driver stands this long yet
     // ---- a person put out of a car out on the road: stands there so many seconds more, then is gone
     float leave = 0.0f;
+    bool ped = false; glm::vec3 ped_at{0.0f};      // ... somebody on foot near the road at his last step, and where he was then: the traffic brakes for him (step: `peds`)
+    float far_hold = 0.0f;               // a car: seconds it is not carried along FAR (something was on its way - THE BRAIN, cruise_far)
     // ---- THE CROWD (npc/crowd.h): what it is afraid of and how it shows it
     Mood mood = Mood::Calm; uint8_t manner = 0;
     float fear = 0.0f, since = 1e9f, mood_t = 0.0f;    // fear 0..1, seconds since the last threat that held it up, seconds in this mood
@@ -234,6 +237,16 @@ struct World::Impl {
     std::vector<uint8_t> worker_zones;       // (added sites whose people all wear Dress::Worker: "dress worker")
     std::vector<glm::vec3> eyes;             // where the players are (set_eyes)
     std::vector<glm::vec2> eye_dirs;         // where they look (set_eye_dirs)
+    // THE BRAIN (npc/brain.h): every agent's level of simulation - when it is stepped and with how much time. Each
+    // agent has a slot (aslot: by the agent's number), each added site one (zone_slot); the commuters have theirs
+    // (npc/commute.cpp brain_place).
+    Brain brain;
+    std::vector<int> aslot, zone_slot;
+    std::vector<const VBox*> far_nb;          // (cruise_far's look round: kept between steps - nothing is allocated)
+    // SHOWN OVER ITS OWN INTERVAL (snapshot): what is shown of a view - where it was shown when it was last stepped,
+    // where it is, over how many steps of the world it is shown going from one to the other and how many have passed.
+    struct Shown { glm::vec3 from{0.0f}, to{0.0f}; float yaw_from = 0.0f, yaw_to = 0.0f; int16_t n = 1, k = 1, since = 0; bool have = false, hidden = false, sit = false; uint8_t act = 0; Kind kind = Kind::Person; };
+    std::vector<Shown> shown;
     Rng zrng;                                // the added sites' own chances (the first site's life does not change with them)
     Rng hrng;                                // the hikers' own (likewise)
     std::function<float(float, float)> ground_h;     // the open land (set_ground)
@@ -241,7 +254,7 @@ struct World::Impl {
     RoadGraph graph; int graph_course = -1;          // every road as one network (set_road_lines; THE POLICE OFF THE COURSE), and which of its lines is the course
     std::function<bool(float, float)>  ground_ok;
     struct BusStop { float s = 0.0f; glm::vec3 kerb{0.0f}, dest{0.0f}; glm::vec2 fwd{0.0f, -1.0f}; int dir = 1, place = 0; float bay = 0.0f; };      // bay: its kerb this much further from the lane (a bus bay)
-    std::vector<glm::vec3> peds, peds_next, all_w;      // the commuters on foot near the road: the traffic brakes for them as for a player
+    std::vector<glm::vec3> peds, all_w;      // the commuters on foot near the road: the traffic brakes for them as for a player
     std::vector<BusStop> bus_stops;
     std::vector<glm::vec3> bus_hint, bus_dest; int bus_n = 0;
     std::vector<float> bus_bay;                        // per place: the depth of its bus bay (0: the bus stops at the lane's edge)
@@ -636,12 +649,11 @@ struct World::Impl {
     }
     // A site's people are there while a player is within reach of it (430 m from its edge; they
     // go when the last player is 560 m away - bodies are drawn to 150 m, so nobody sees either).
+    // (2026-12-04: the brain's rule - npc/brain.h Kind::Site; the site has a slot there.)
     void wake_zones() {
         for (size_t z = 0; z < zones.size(); ++z) {
             Zone& zn = zones[z];
-            bool near_ = false;
-            for (const glm::vec3& e : eyes)
-                if (glm::distance(glm::vec2(e.x, e.z), glm::vec2(zn.centre.x, zn.centre.z)) < zn.radius + (zn.awake ? 560.0f : 430.0f)) { near_ = true; break; }
+            const bool near_ = z < zone_slot.size() && brain.awake(zone_slot[z]);
             if (near_ == zn.awake) continue;
             zn.awake = near_;
             for (Agent& a : agents) {
@@ -895,6 +907,7 @@ struct World::Impl {
     }
     // (run > 0: it runs, at that many m/s - THE CROWD's flight)
     void walk_toward(Agent& a, glm::vec3 target, float dt, bool& arrived, float near_, float run = 0.0f) {
+        dt = std::min(dt, 0.2f);               // (how it turns is written for short steps: somebody who rested and sets off within a second's step - THE BRAIN)
         const glm::vec2 d(target.x - a.pos.x, target.z - a.pos.z);
         const float dist = glm::length(d);
         const bool stop_there = near_ < 0.2f;
@@ -1224,7 +1237,7 @@ struct World::Impl {
         case 1: {       // to the door (each a moment after the last)
             Agent& bus = agents[size_t(a.cm_bus)];
             if (!bus.bus || bus.bus_at != a.cm_stop) { bus.bus_seats &= ~(1u << a.cm_seat); a.cm_state = 5; a.cm_bus = -1; break; }      // (it left without him)
-            peds_next.push_back(a.pos);
+            { a.ped = true; a.ped_at = a.pos; }
             if (a.cm_t > 0.0f) { a.cm_t -= dt; break; }
             // (at the door is within 0.9 m of it: several make for the same point there and keep_apart
             //  holds them a body's width from each other - "within 0.25 m" left some circling it for
@@ -1276,7 +1289,7 @@ struct World::Impl {
             }
             break; }
         case 3:         // to his work at this end
-            peds_next.push_back(a.pos);
+            { a.ped = true; a.ped_at = a.pos; }
             if (walk_ground(a, a.cm_work, dt)) { a.cm_state = 4; a.cm_t = hrng.range(50.0f, 140.0f); a.style = (me & 1) ? 6 : 0; }
             break;
         case 4:         // at work
@@ -1284,7 +1297,7 @@ struct World::Impl {
             if (a.cm_t <= 0.0f) { a.cm_state = 5; a.style = 0; }
             break;
         default:        // to the stop for the way back
-            peds_next.push_back(a.pos);
+            { a.ped = true; a.ped_at = a.pos; }
             if (walk_ground(a, a.cm_spot, dt)) a.cm_state = 0;
             break;
         }
@@ -1600,10 +1613,7 @@ struct World::Impl {
     int n_rounded = 0;                            // cars that drove a planned way round something that stands for good (round_planned)
     int n_turned = 0;                             // cars that turned round in the road so far (describe_road)
     static constexpr float kJamLeave = 150.0f;    // ... and before a car nobody sees is taken off the road
-    bool watched(glm::vec3 p, float r) const {
-        for (const glm::vec3& e : eyes) if (glm::distance(glm::vec2(e.x, e.z), glm::vec2(p.x, p.z)) < r) return true;
-        return false;
-    }
+    bool watched(glm::vec3 p, float r) const { return brain.watched(p, r); }      // (a player within r: the brain's, one rule for every system)
     // A car of this world that stands in the queue itself (it would drive if it could): not the
     // blockage, a car waiting for it.
     bool queued(int key) const {
@@ -2727,7 +2737,19 @@ struct World::Impl {
         // (Nothing of this world's driving may take a car through another vehicle of any system, a player's
         //  car or a player on foot - the rules of the road above keep that from being what stops it.)
         if (space) {
-            const bool ok = space->may_move(vs_box_of(c));
+            bool ok = space->may_move(vs_box_of(c));
+            // (a step of a fifth of a second - THE BRAIN's MEDIUM: at speed that is more than a car's length. The way
+            //  there too, every 2.5 m: nothing is jumped over.)
+            if (ok && dt > 0.15f) {
+                const glm::vec3 to = c.pos; const float to_yaw = c.yaw;
+                const int mid = int(glm::distance(glm::vec2(g_pos.x, g_pos.z), glm::vec2(to.x, to.z)) / 2.5f);
+                for (int k = 1; k <= mid && ok; ++k) {
+                    const float t = float(k) / float(mid + 1);
+                    c.pos = glm::mix(g_pos, to, t); c.yaw = wrap_pi(g_yaw + wrap_pi(to_yaw - g_yaw) * t);
+                    ok = space->may_move(vs_box_of(c));
+                }
+                c.pos = to; c.yaw = to_yaw;
+            }
             space->note_blocked(vs_key_of(c), !ok, dt);
             if (!ok) { c.pos = g_pos; c.rear = g_rear; c.yaw = g_yaw; c.speed = 0.0f; }
             vs_publish(c);
@@ -2882,7 +2904,159 @@ struct World::Impl {
     // How fast a car may be `ahead` metres before somebody on foot it must not drive into: it
     // stands six metres short, braking no harder than a driver does who saw it in time.
     static float walker_speed(float ahead) { return std::sqrt(2.0f * 2.6f * std::max(ahead - 6.0f, 0.0f)); }
+    // ---------------------------------------------------------------- THE BRAIN (npc/brain.h): what each agent's state allows
+    // A car with nothing to decide more than once a second: cruising in its lane, nobody's siren, no overtaking, no jam.
+    bool far_plain(const Agent& c) const {
+        return c.cs == Cruise && c.gone <= 0.0f && !c.bus && c.cls != Police && !c.siren && c.ov == 0 && c.yield <= 0.0f && c.spook <= 0.0f && c.jam <= 0.0f && c.held <= 0.0f
+            && c.far_hold <= 0.0f && std::abs(c.lat - kLane) < 0.4f && std::abs(c.lat_cmd - kLane) < 0.05f && !c.driverless && c.shaken <= 0.0f && !c.turning && !c.round_on
+            && !c.man.on && !c.man_ticket && c.call == 0 && c.call_route == 0;
+    }
+    void car_need(const Agent& c, Lod& floor, Lod& ceil) const {
+        if (c.gone > 0.0f) { ceil = Lod::Far; return; }                                       // (not in the world: a timer)
+        if (glm::dot(c.knock, c.knock) > 1e-4f || std::abs(c.knock_w) > 1e-3f) { floor = Lod::Full; return; }      // (struck: it slides)
+        switch (c.cs) {
+        case Parked: ceil = Lod::Far; return;
+        case Waiting: ceil = Lod::Medium; return;                                             // (at a pump, in a bay: it waits for its people)
+        case OnPath: case OnRoute: floor = Lod::Full; return;                                 // (on the site's ways, a police car off the course: to the decimetre)
+        default: break;
+        }
+        if (c.driverless) { if (std::abs(c.speed) < 0.05f) ceil = Lod::Far; else floor = Lod::Full; return; }
+        // (a manoeuvre, a call, a bus at its stop with people at its door: every step)
+        if (c.cs == Approach || c.turning || c.round_on || c.man.on || c.man_ticket || c.call || c.call_route || c.shaken > 0.0f || (c.bus && (c.bus_wait > 0.0f || c.bus_at >= 0))) { floor = Lod::Full; return; }
+        floor = far_plain(c) ? Lod::Far : Lod::Medium;
+    }
+    // Somebody who only has a timer running (sits, stands, works) may be FAR; who walks or is in the middle of an act
+    // is stepped a few times a second at least; who is afraid, steps aside for a car or is an officer on a call, every step.
+    void person_need(const Agent& a, Lod& floor, Lod& ceil, glm::vec3& at) const {
+        if (a.asleep || a.gone > 0.0f) { ceil = Lod::Far; return; }
+        if (a.mood != Mood::Calm || a.fear > 0.0f || a.taken || a.aside > 0.0f || a.role == Officer) { floor = Lod::Full; return; }
+        if (a.hidden) {                                                                       // (in a car: where the car is)
+            if (a.car >= 0 && size_t(a.car) < agents.size()) at = agents[size_t(a.car)].pos;
+            if (a.role == Commuter) floor = Lod::Medium;
+            return;
+        }
+        if (a.role == Commuter || a.role == Runner || (a.role == Hiker && a.hk_on) || a.leave > 0.0f) { floor = Lod::Medium; return; }
+        if (a.act != 0 || a.pose == Pose::Walk || a.pose == Pose::Run || !a.route.empty() || a.walk_v > 0.01f) floor = Lod::Medium;
+    }
+    // Where everybody is and what his state allows; then the brain decides (step).
+    void brain_place() {
+        brain.set_eyes(eyes, eye_dirs);
+        while (aslot.size() < agents.size()) aslot.push_back(brain.add(agents[aslot.size()].kind == Kind::Car ? Brain::Kind::Car : Brain::Kind::Person));
+        while (zone_slot.size() < zones.size()) zone_slot.push_back(brain.add(Brain::Kind::Site));
+        for (size_t z = 0; z < zones.size(); ++z) brain.place(zone_slot[z], zones[z].centre, Lod::Far, Lod::Full, zones[z].radius);
+        for (size_t i = 0; i < agents.size(); ++i) {
+            const Agent& a = agents[i];
+            Lod floor = Lod::Far, ceil = Lod::Full;
+            glm::vec3 at = a.pos;
+            if (a.kind == Kind::Car) car_need(a, floor, ceil); else person_need(a, floor, ceil, at);
+            brain.place(aslot[i], at, floor, ceil);
+        }
+        if (commute) commute->brain_place();
+    }
+    // A person's step with the time the brain gave: a second at once is for somebody who rests (his timers); whoever
+    // moves by then is stepped in fifths of a second (how a person walks and acts is written for short steps).
+    void step_person_at(Agent& a, float dt) {
+        a.ped = false;
+        if (dt <= 0.25f) { step_person(a, dt); return; }
+        const bool moving = a.act != 0 || a.pose == Pose::Walk || a.pose == Pose::Run || !a.route.empty() || a.walk_v > 0.01f || a.role == Commuter || a.role == Runner
+            || a.role == Hiker || a.role == Officer || a.taken || a.aside > 0.0f || a.leave > 0.0f;
+        if (!moving) { step_person(a, dt); return; }
+        const int n = int(std::ceil(dt / 0.2f - 1e-3f));
+        for (int k = 0; k < n; ++k) step_person(a, dt / float(n));
+    }
+    // CARRIED ALONG THE COURSE (FAR: once a second, `dt` the time since its last step). Only a car that is ALONE on
+    // its stretch: nothing of the road's things in its lane or coming at it in it from 40 m behind to as far ahead as
+    // it drives in dt and brakes in, and 100 m; no siren within 300 m; nobody on foot near; not about to decide on
+    // the service station; no road closed ahead. Then: along its lane at the speed it wants, slower for the bends, a
+    // tenth of a second at a time (no steering, no rules of the road) - and THE GUARD every four metres of the way, so
+    // that a second's drive passes through nothing that came onto the road meanwhile. False: not such a car now - the
+    // caller steps it by the whole rules, in fifths of a second.
+    bool cruise_far(Agent& c, float dt) {
+        const int me = int(&c - agents.data());
+        glm::vec3 lp; glm::vec2 lf;
+        if (!lane_at(c, c.s, lp, lf, 0.0f)) return false;
+        {   // (where along the road it is - as the whole step does)
+            const glm::vec2 rel(c.pos.x - lp.x, c.pos.z - lp.z);
+            c.s = wrap_s(c.s + glm::dot(rel, lf) * float(c.dir));
+            c.lat = glm::dot(rel, glm::vec2(-lf.y, lf.x));
+        }
+        const float me_v = std::abs(c.speed);
+        const float reach = me_v * dt + c.accel * dt * dt + me_v * me_v / (2.0f * 2.4f) + 100.0f;
+        for (const Thing& t : things) {
+            if (t.key == me) continue;
+            const Rel r = rel_of(c, t);
+            if (t.siren && std::abs(r.gc) < 300.0f) return false;
+            if (r.gc < -40.0f || r.gc > reach) continue;
+            if (r.lat > -0.4f - t.hw) return false;                    // (on my side of the middle, or over it: mine to deal with)
+        }
+        for (const glm::vec3& wk : all_w) if (std::abs(wk.x - c.pos.x) < reach && std::abs(wk.z - c.pos.z) < reach) return false;
+        for (const Closed& cl : closed) { const float d = sdiff(cl.s, c.s) * float(c.dir); if (cl.dir == c.dir && d > -10.0f && d < reach + 260.0f) return false; }
+        for (const ExtClosed& cl : ext_closed) { const float d = sdiff(cl.s, c.s) * float(c.dir); if (cl.dir == c.dir && d > -10.0f && d < reach + 260.0f) return false; }
+        if (space && space->siren_near(glm::vec2(c.pos.x, c.pos.z), 300.0f, vs_key_of(c))) return false;
+        if (space) {                                                   // (PEOPLE FIRST: anybody on foot near the stretch it would drive - the whole rules look out for him)
+            const glm::vec2 mid = glm::vec2(c.pos.x, c.pos.z) + glm::vec2(lf.x, lf.y) * (0.5f * reach);
+            space->around(mid, 0.5f * reach + 25.0f, far_nb);
+            for (const VBox* o : far_nb) if (o->flags & kVsPerson) return false;
+        }
+        if (c.dir > 0 && site) {                                       // (the service station: the whole step makes up its mind, kDecide before the way in)
+            float to_in = (s_in - c.s) * float(c.dir);
+            if (to_in < 0.0f) to_in += road.length;
+            if (to_in > kDecide + 30.0f && to_in < road.length - 30.0f) c.decided = false;
+            if (!c.decided && to_in < kDecide + reach) return false;
+        }
+        // the timers of the whole step that run while it cruises
+        c.ov_cool = std::max(0.0f, c.ov_cool - dt); c.round_cool = std::max(0.0f, c.round_cool - dt);
+        c.visit = 0.0f; c.lead_key = -1; c.lead_gap = 0.0f; c.round_t = 0.0f; c.hard = false; c.reverse = false;
+        float s = c.s, sp = me_v, ok_s = c.s, ok_sp = me_v, since_guard = 0.0f;
+        bool held = false;
+        const glm::vec3 g_pos = c.pos, g_rear = c.rear; const float g_yaw = c.yaw;
+        glm::vec3 p = c.pos; glm::vec2 f = lf;
+        const int steps = std::max(1, int(dt / 0.1f + 0.5f));
+        const float h = dt / float(steps);
+        for (int i = 0; i < steps && !held; ++i) {
+            float v = c.v_want;
+            // (a bend ahead: down to the speed it can be taken at, in good time - as the whole step)
+            for (float d : { 25.0f, 50.0f, 80.0f, 120.0f, 170.0f, 230.0f, 300.0f }) {
+                if (d > 40.0f + sp * sp / 4.4f) break;
+                glm::vec3 p0, p1; glm::vec2 d0, d1;
+                if (!road.at(wrap_s(s + (d - 8.0f) * float(c.dir)), p0, d0) || !road.at(wrap_s(s + (d + 8.0f) * float(c.dir)), p1, d1)) break;
+                const float kappa = std::abs(d0.x * d1.y - d0.y * d1.x) / 16.0f;
+                if (kappa < 1e-4f) continue;
+                v = std::min(v, std::sqrt(c.side / kappa + 2.0f * 2.2f * std::max(d - 14.0f, 0.0f)));
+            }
+            sp = std::max(0.0f, sp + std::clamp(v - sp, -kBrake * h, c.accel * h));
+            s = wrap_s(s + sp * h * float(c.dir));
+            since_guard += sp * h;
+            if (since_guard >= 4.0f || i + 1 == steps) {
+                since_guard = 0.0f;
+                if (!lane_at(c, s, p, f, kLane)) { held = true; break; }
+                c.pos = p; c.yaw = yaw_of(f);
+                if (!space || space->may_move(vs_box_of(c))) { ok_s = s; ok_sp = sp; }
+                else held = true;
+            }
+        }
+        if (held) { sp = 0.0f; c.far_hold = 3.0f; } else sp = ok_sp;
+        if (!lane_at(c, ok_s, p, f, kLane)) { c.pos = g_pos; c.rear = g_rear; c.yaw = g_yaw; return false; }
+        c.s = ok_s; c.pos = p; c.yaw = yaw_of(f); c.speed = sp; c.steer = 0.0f;
+        c.lat = c.lat_cmd = kLane;
+        c.rear = c.pos - glm::vec3(f.x, 0.0f, f.y) * (kWheelbase * 0.5f);
+        c.pose = Pose::Drive;
+        if (space) { space->note_blocked(vs_key_of(c), held, dt); vs_publish(c); }
+        return true;
+    }
     void step_car(Agent& c, float dt) {
+        // THE BRAIN (npc/brain.h): a second at once (FAR) - carried along if it is alone on its stretch (cruise_far), else
+        // the whole rules in fifths of a second (they are written for short steps: a second's move in one piece is
+        // further than the car looks ahead). A fifth (MEDIUM) and a tenth (FULL): the whole rules as they are.
+        if (dt > 0.25f && c.gone <= 0.0f && (c.cs == Cruise || c.cs == Approach || c.cs == OnPath || c.cs == OnRoute)) {
+            c.far_hold = std::max(0.0f, c.far_hold - dt);
+            if (far_plain(c) && cruise_far(c, dt)) return;
+            const int n = int(std::ceil(dt / 0.2f - 1e-3f));
+            for (int k = 0; k < n; ++k) step_car(c, dt / float(n));
+            c.far_hold = std::max(c.far_hold, 3.0f);
+            return;
+        }
+        if (dt <= 0.25f) c.far_hold = std::max(0.0f, c.far_hold - dt);
         if (c.gone > 0.0f) { c.gone -= dt; if (c.gone <= 0.0f) { respawn(c); c.hidden = c.gone > 0.0f; } return; }
         if (c.spook > 0.0f) { c.spook -= dt; if (c.spook <= 0.0f && c.v_base > 0.0f) { c.v_want = c.v_base; c.v_base = 0.0f; } }      // (THE CROWD: a shot near - for a while faster on the road)
         const int me = int(&c - agents.data());
@@ -3154,10 +3328,10 @@ struct World::Impl {
             Commute::Other o; o.pos = ob.pos; o.yaw = ob.yaw; o.speed = glm::length(glm::vec2(ob.vel.x, ob.vel.z)); o.hl = ob.half_l; o.hw = ob.half_w; o.hole = ob.hole;
             c_others.push_back(o);
         }
-        commute->set_eye_dirs(eye_dirs);
+        commute->set_brain(&brain);
         commute->set_space(space);
         commute->set_planner(&planner);
-        commute->step(kStep, c_others, eyes, walkers, hours);
+        commute->step(kStep, c_others, walkers, hours);
     }
     // ---------------------------------------------------------------- THE CROWD (npc/crowd.h)
     // The rules are crowd.h's; here they are applied. Each step: the threats given since the last one
@@ -3282,7 +3456,7 @@ struct World::Impl {
         p += glm::vec2(std::sin(a.yaw), -std::cos(a.yaw)) * (a.walk_v * dt);
         a.pos = glm::vec3(p.x, ground_h ? stop_floor(p, ground_h(p.x, p.y)) : a.pos.y, p.y);
         a.speed = a.walk_v; a.pose = a.walk_v > 2.0f ? Pose::Run : Pose::Walk; a.style = 0;
-        peds_next.push_back(a.pos);                            // (the traffic brakes for somebody running near the road)
+        { a.ped = true; a.ped_at = a.pos; }                            // (the traffic brakes for somebody running near the road)
         return false;
     }
     // The person's step while the crowd has it. False: not the crowd's (step_person goes on as ever).
@@ -3504,7 +3678,45 @@ struct World::Impl {
         }
     }
     // ---------------------------------------------------------------- the step
-    void snapshot(std::vector<View>& out) const {
+    // SHOWN OVER ITS OWN INTERVAL (THE BRAIN, npc/brain.h). An agent that is stepped every second moves a second's way
+    // in one step of the world. What is SHOWN of it (the views, the state the host sends) goes that way evenly, over
+    // as many steps as the stretch stood for - it is shown a little in the past, as every view already is between two
+    // steps. A level changes only when the agent is stepped, and then what is shown starts from where it is shown
+    // NOW: nothing ever jumps when an agent is promoted - shown behind where it is, it catches up at a quarter more
+    // than its speed. An agent stepped every step is shown where it is (as before the brain). A change that is no
+    // movement (hidden, an act begun, sat down, put somewhere) is shown at once.
+    void show(View& v, size_t i, bool stepped, int every) {
+        if (shown.size() <= i) shown.resize(i + 1);
+        Shown& s = shown[i];
+        const bool sit = v.pose == Pose::Sit;
+        ++s.since;
+        const bool moved = v.pos != s.to || v.yaw != s.yaw_to;
+        if (stepped || moved || !s.have) {
+            const float f0 = std::min(1.0f, float(s.k) / float(std::max<int>(s.n, 1)));
+            const glm::vec3 now = glm::mix(s.from, s.to, f0);
+            const float yaw_now = wrap_pi(s.yaw_from + wrap_pi(s.yaw_to - s.yaw_from) * f0);
+            const float dt_own = float(std::max<int>(s.since, 1)) * kStep;
+            const float jump = std::max(8.0f, std::abs(v.speed) * dt_own * 1.5f + 2.0f);
+            const bool cut = !s.have || v.hidden || s.hidden || v.kind != s.kind || (v.kind == Kind::Person && (uint8_t(v.act) != s.act || sit != s.sit)) || glm::distance(v.pos, s.to) > jump;
+            const bool lag = s.k < s.n;                            // (what is shown had not arrived where the agent was)
+            if (cut || (every <= 1 && s.since <= 1 && !lag)) { s.from = s.to = v.pos; s.yaw_from = s.yaw_to = v.yaw; s.n = 1; s.k = 1; }
+            else {
+                int n = std::max(every, int(s.since));
+                if (lag) n = std::max(n, int(std::ceil(glm::distance(now, v.pos) / (1.25f * std::max(std::abs(v.speed), 0.5f) * kStep + 0.05f))));
+                s.from = now; s.yaw_from = yaw_now; s.to = v.pos; s.yaw_to = v.yaw;
+                s.n = int16_t(std::clamp(n, 1, 60)); s.k = 1;
+            }
+            if (stepped || !s.have) s.since = 0;
+            s.have = true;
+        } else if (s.k < s.n) ++s.k;
+        s.hidden = v.hidden; s.kind = v.kind; s.act = uint8_t(v.act); s.sit = sit;
+        if (s.n > 1) {
+            const float f = std::min(1.0f, float(s.k) / float(s.n));
+            v.pos = glm::mix(s.from, s.to, f);
+            v.yaw = wrap_pi(s.yaw_from + wrap_pi(s.yaw_to - s.yaw_from) * f);
+        }
+    }
+    void snapshot(std::vector<View>& out) {
         out.resize(agents.size());
         for (size_t i = 0; i < agents.size(); ++i) {
             const Agent& a = agents[i];
@@ -3524,12 +3736,25 @@ struct World::Impl {
             out.resize(size_t(kMaxAgents));
             commute->views(out, kMaxAgents);
         }
+        // (what is shown of each: over its own interval)
+        for (size_t i = 0; i < out.size(); ++i) {
+            if (i < agents.size()) show(out[i], i, i < aslot.size() && brain.due(aslot[i]), i < aslot.size() ? brain.every(aslot[i]) : 1);
+            else if (i >= size_t(kMaxAgents) && commute) { int every = 1; const bool st = commute->shown(int(i - size_t(kMaxAgents)) / 2, every); show(out[i], i, st, every); }
+        }
     }
     void step() {
         cost::note_step();
+        {   // THE BRAIN: where everybody is and what his state allows; who is stepped in this step, and with how much time
+            cost::Scope cs_(cost::Brain);
+            brain_place();
+            brain.begin_step();
+            if (cost::on()) { const Brain::Counts& bc = brain.counts(); cost::note_levels(bc.level[0], bc.level[1], bc.level[2], bc.level[3], bc.full_unseen); }
+        }
         { cost::Scope cs_(cost::Space);
         build_things();
-        peds.swap(peds_next); peds_next.clear(); all_w = walkers; all_w.insert(all_w.end(), peds.begin(), peds.end());
+        peds.clear();                                             // (those on foot near the road, as each said at his own last step - THE BRAIN: not everybody is stepped in every step)
+        for (const Agent& a : agents) if (a.kind == Kind::Person && a.ped) peds.push_back(a.ped_at);
+        all_w = walkers; all_w.insert(all_w.end(), peds.begin(), peds.end());
         for (const Agent& a : agents) vs_publish(a);              // (where each car stands now: npc/vehicle_space.h)
         if (space) {                                              // (somebody the guard kept a vehicle - any system's - from touching steps off its way)
             std::vector<std::pair<uint32_t, uint32_t>> as;
@@ -3546,19 +3771,19 @@ struct World::Impl {
         }
         }
         { cost::Scope cs_(cost::Traffic);
-        for (Agent& a : agents) if (a.kind == Kind::Car) { step_car(a, kStep); vs_publish(a); }
+        for (size_t i = 0; i < agents.size(); ++i) { Agent& a = agents[i]; if (a.kind == Kind::Car && brain.due(aslot[i])) { step_car(a, brain.dt(aslot[i])); vs_publish(a); } }
         }
         { cost::Scope cs_(cost::Commuters); step_commute(); }
         wake_zones();
         if (space) { vs_prev.resize(agents.size()); for (size_t i = 0; i < agents.size(); ++i) vs_prev[i] = agents[i].pos; }      // (where everybody stood before this step: keep_out_of_vehicles)
         { cost::Scope cs_(cost::Crowd); crowd_threats(); crowd_tick(kStep); crowd_gather(); }      // (THE CROWD)
         cost::Scope cs_(cost::People);
-        for (Agent& a : agents) if (a.kind == Kind::Person) step_person(a, kStep);
+        for (size_t i = 0; i < agents.size(); ++i) { Agent& a = agents[i]; if (a.kind == Kind::Person && brain.due(aslot[i])) step_person_at(a, brain.dt(aslot[i])); }
         // (and once more when everybody has moved: somebody who got up from a seat, or out of a
         //  car, stands where a walker was passing - the walker steps clear)
-        for (Agent& a : agents) if (a.kind == Kind::Person && !a.hidden && a.gone <= 0.0f && a.pose == Pose::Walk && !(a.role == Commuter && (a.cm_state == 6 || a.cm_state == 7))) keep_apart(a);      // (not those inside a bus: they would be put out of its outline)
+        for (size_t i = 0; i < agents.size(); ++i) { Agent& a = agents[i]; if (a.kind == Kind::Person && brain.due(aslot[i]) && !a.hidden && a.gone <= 0.0f && a.pose == Pose::Walk && !(a.role == Commuter && (a.cm_state == 6 || a.cm_state == 7))) keep_apart(a); }      // (not those inside a bus: they would be put out of its outline)
         if (space) {                               // (the other systems' vehicles too, and then where everybody stands: npc/vehicle_space.h)
-            for (Agent& a : agents)
+            for (size_t i = 0; i < agents.size(); ++i) if (Agent& a = agents[i]; brain.due(aslot[i]))
                 if (a.kind == Kind::Person && !a.hidden && a.gone <= 0.0f && !a.asleep && a.pose != Pose::Sit && (a.act == 0 || a.act == uint8_t(Act::PutDown) || a.act == uint8_t(Act::PickUp)) && !(a.role == Commuter && (a.cm_state == 6 || a.cm_state == 7))) keep_out_of_vehicles(a);
             for (const Agent& a : agents) vs_publish_person(a);
         }
@@ -3606,6 +3831,13 @@ bool World::add_site_text(const std::string& text, glm::vec3 origin) {
 }
 void World::set_eyes(const std::vector<glm::vec3>& at) { d_->eyes = at; d_->eye_dirs.clear(); }
 void World::set_eye_dirs(const std::vector<glm::vec2>& fwd) { d_->eye_dirs = fwd; }
+Brain& World::brain() { return d_->brain; }
+int World::level(int id) const {
+    const Impl& w = *d_;
+    if (id >= 0 && size_t(id) < w.aslot.size()) return int(w.brain.level(w.aslot[size_t(id)]));
+    if (id >= kMaxAgents && w.commute) return w.commute->level((id - kMaxAgents) / 2);
+    return 0;
+}
 void World::set_road(Road road) { d_->road = std::move(road); d_->link_road(); }
 const Road& World::road() const { return d_->road; }
 
@@ -3613,6 +3845,7 @@ void World::populate(uint32_t seed, int traffic) {
     Impl& w = *d_;
     w.rng.s = seed ? seed : 1u;
     w.agents.clear(); w.steps = 0; w.acc = 0.0f; w.is_replica = false;
+    w.brain.clear(); w.aslot.clear(); w.zone_slot.clear(); w.shown.clear();      // (THE BRAIN: everybody's slot anew - the commuters' with them, Commute::populate)
     w.n_overtakes = w.n_given_up = 0; w.obs_at.clear(); w.things.clear();
     for (auto* v : { &w.seats, &w.spots, &w.bays, &w.stops }) for (Place& p : *v) p.user = -1;
     auto person = [&](Role role) -> Agent* {

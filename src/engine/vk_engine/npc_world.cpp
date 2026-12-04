@@ -35,6 +35,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include "npc/npc.h"
 #include "npc/cost.h"
+#include "npc/brain.h"
+#include "npc/road_table.h"
 #include "npc/foot_height.h"
 #include "engine/vk_engine/ground_close.h"
 #include "engine/vk_engine/npc_anim_log.h"
@@ -787,7 +789,7 @@ void VulkanEngine::npc_tick(float dt) {
             pos.y -= highway::cross_fall(1.9f);
             return true;
         };
-        npc_->set_road(std::move(road));
+        npc_->set_road(npc::road_table(road));      // (a table of it, a sample a metre: npc/road_table.h - the function above is 2 us a question)
         // The pavilion by the launch pad and the pad itself: people of their own, who are only
         // there while a player is near (npc.cpp "THE ADDED SITES"). VIBE_NO_CROWD=1: without them.
         if (!std::getenv("VIBE_NO_CROWD") && launch_site_placed_) {
@@ -951,6 +953,9 @@ void VulkanEngine::npc_tick(float dt) {
     // VIBE_LOG_COMMUTE=1: the commuters' routes as they are planned, cars stuck, and every 600 frames a census
     if (static const bool lc = std::getenv("VIBE_LOG_COMMUTE") != nullptr; !npc_->replica()) {
         const std::string cl = npc_->commute_log();       // (taken every frame, logged or not)
+    // VIBE_NPC_BRAIN=0: the brain (npc/brain.h) switched off - every agent in full detail every step, as before it
+    // (the "before" of a before/after: VIBE_LOG_NPC_COST).
+    if (static const bool brain_off = std::getenv("VIBE_NPC_BRAIN") && std::atoi(std::getenv("VIBE_NPC_BRAIN")) == 0; brain_off) npc_->brain().set_on(false);
         if (lc) {
             std::istringstream ls(cl);
             for (std::string line; std::getline(ls, line);) log::infof("%s", line.c_str());

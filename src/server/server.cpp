@@ -59,6 +59,12 @@ void Server::step_gates(float dt) {
 void Server::step_lights(float dt) {
     if (w_.lights.empty()) return;
     npc::cost::Scope cs_(npc::cost::Lights);
+    // (2026-12-04, the cost meter: the centre counted the vehicles at every approach and laid every bar anew in EVERY
+    //  frame - 14 us a frame at 140 frames a second for lights that change every few seconds. Ten times a second, with
+    //  the time that passed: the NPC world's own step.)
+    light_acc_ += dt;
+    if (light_acc_ < 0.1f) return;
+    dt = light_acc_; light_acc_ = 0.0f;
     npc::VehicleSpace& V = space_;
     // THE CENTRE: it sees the space as the last step left it (every system's vehicles; the bars are no vehicles)
     w_.centre.tick(dt, V);

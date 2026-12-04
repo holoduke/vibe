@@ -1,5 +1,6 @@
 // One space for every vehicle (npc/vehicle_space.h): the outlines, the guard, the look ahead, sirens.
 #include "npc/vehicle_space.h"
+#include "npc/brain.h"
 #include "npc/hit_physics.h"
 
 #include <algorithm>
@@ -132,16 +133,8 @@ void VehicleSpace::around(glm::vec2 p, float r, std::vector<const VBox*>& out) c
 
 // ---------------------------------------------------------------- the players
 void VehicleSpace::set_eyes(const std::vector<glm::vec3>& at, const std::vector<glm::vec2>& dirs) { eyes_ = at; eye_dirs_ = dirs; }
-bool VehicleSpace::seen(glm::vec3 p, float r) const {
-    for (size_t i = 0; i < eyes_.size(); ++i) {
-        const glm::vec2 d = glm::vec2(p.x - eyes_[i].x, p.z - eyes_[i].z);
-        const float L = glm::length(d);
-        if (L >= r) continue;
-        if (L < 14.0f || i >= eye_dirs_.size() || glm::dot(eye_dirs_[i], eye_dirs_[i]) < 0.25f) return true;
-        if (glm::dot(d / L, eye_dirs_[i]) > 0.26f) return true;
-    }
-    return false;
-}
+// (the brain's rule - npc/brain.h: one for every system)
+bool VehicleSpace::seen(glm::vec3 p, float r) const { return Brain::sees(eyes_, eye_dirs_, p, r); }
 
 // ---------------------------------------------------------------- the guard
 bool VehicleSpace::may_move(const VBox& to, uint32_t* blocker) const {

@@ -193,6 +193,12 @@ public:
     // Where each of them looks (x, z, unit; zero = not known): the commuters' garages let a car come and go behind
     // a player's back (npc/commute.cpp seen). After set_eyes, the same count.
     void set_eye_dirs(const std::vector<glm::vec2>& fwd);
+    // THE BRAIN (npc/brain.h): the one scheduler of every agent's level of simulation - this world's people and cars,
+    // its sites, the commuters. It decides from where the players are and look (set_eyes, set_eye_dirs; none given:
+    // everybody in full detail, every step - the tests' world). brain().set_on(false): the same with players.
+    class Brain& brain();
+    // The level of simulation of the agent with that view number now: 0 full, 1 medium, 2 far (npc::Lod).
+    int level(int id) const;
     void set_road(Road road);
     // WHAT THIS WORLD WAS PUT TOGETHER FROM: every nav file with its origin in the order given (the first:
     // load_site) and the soldiers' run - for the level's file the headless server reads (server/level.h).

@@ -25,9 +25,10 @@
 // time gap and never closer than it can brake for (two cars each on the other's path - crossing - the
 // one nearer the crossing goes first). Before a place where its lane gives way it looks along the lane
 // it meets for what comes (commuters, and the world's traffic on the course) and goes only into a gap.
-// NEAR a player (kNear) a car is a car: the bicycle model with pure pursuit, as the world's traffic
-// (npc.cpp "HOW A CAR MOVES"); FAR it is moved along its path (no steering): the cheap way, and the same
-// path, speeds and gaps. Commuters on the course are given to the world's traffic as things on the road
+// THE LEVEL OF SIMULATION is the brain's (npc/brain.h): NEAR a player (FULL) a car is a car - the bicycle model with
+// pure pursuit, as the world's traffic (npc.cpp "HOW A CAR MOVES"); further off (MEDIUM) it is moved along its path
+// (no steering) five times a second, by the same rules, speeds and gaps; FAR and with nothing on its way it is
+// carried along its path once a second (commute.cpp far_drive). Commuters on the course are given to the world's traffic as things on the road
 // (it follows them as it follows its own), and they see the world's cars.
 //
 // Nothing stands for good: a car that has stood 40 s where it should drive, with nobody near to see,
@@ -54,8 +55,16 @@ public:
     // `course`: it drives the course (s: metres along it, goff: metres right of the centre line, both
     // for increasing s; v_s: its speed along increasing s).
     struct Other { glm::vec3 pos{0.0f}; float yaw = 0.0f, speed = 0.0f, hl = 2.35f, hw = 1.02f; bool course = false; float s = 0.0f, goff = 0.0f, v_s = 0.0f; bool hole = false; };      // (hole: a hole in the road, npc/hazard.h - gone round off the asphalt too)
-    // Where each of the eyes given to `step` looks (x, z, unit; zero = not known, it sees all round). Call before step.
-    void set_eye_dirs(const std::vector<glm::vec2>& fwd);
+    // THE BRAIN (npc/brain.h; the world's): every commuter has a slot in it - its level of simulation (driven as a car
+    // near a player, moved along its path a few times a second further off, carried along once a second far away),
+    // when it is stepped and with how much time - and it knows where the players are and look (a garage lets a car
+    // come and go behind a player's back). brain_place: each step before the brain decides (World::step).
+    // shown: was commuter k stepped in this step of the world, and how many steps until its next (what is shown of
+    // it moves evenly over that: npc.cpp "SHOWN OVER ITS OWN INTERVAL").
+    void set_brain(class Brain* brain);
+    void brain_place();
+    bool shown(int k, int& every) const;
+    int  level(int k) const;                       // (npc::Lod of commuter k now)
     // THE SHARED SPACE (npc/vehicle_space.h; null: none): its cars are in it, never moved into anything (the
     // guard), make way for a siren and hold at a junction while one is near.
     void set_space(class VehicleSpace* space);
@@ -69,7 +78,7 @@ public:
     void set_planner(class Manoeuvre* planner);
     void set_land(const struct PlanLand& land);
     int  roads_closed() const;
-    void step(float dt, const std::vector<Other>& others, const std::vector<glm::vec3>& eyes, const std::vector<glm::vec3>& walkers, float hours);
+    void step(float dt, const std::vector<Other>& others, const std::vector<glm::vec3>& walkers, float hours);
 
     // Its cars and people as views (2 a commuter, numbers base + 2k and base + 2k + 1).
     void views(std::vector<View>& out, int base) const;
