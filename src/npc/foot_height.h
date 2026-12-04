@@ -72,4 +72,22 @@ inline float foot_height_close(float sim, float ground, float solid, float close
     return std::clamp(close, ground - kCloseMax, ground + kCloseMax);
 }
 
+// WHERE A BODY LIES (third round): the same land for somebody who has fallen. `stand(x, z)`: what people stand
+// on there; `close(x, z, stand)`: the land as drawn from close by, or kNoSolid where people do not stand on the
+// land (a paved place, a deck: its own height stands, and its edge stays an edge - no mean across it). `mean`:
+// the mean under a footprint (what a limb rests on) or the one point (a drop).
+template <class Stand, class Close>
+inline float lying_height(float x, float z, Stand&& stand, Close&& close, bool mean) {
+    const auto at = [&](float px, float pz, bool& land) {
+        const float g = stand(px, pz), c = close(px, pz, g);
+        land = c > kNoSolid * 0.5f;
+        return land ? std::clamp(c, g - kCloseMax, g + kCloseMax) : g;
+    };
+    bool land = false, l = false;
+    const float h = at(x, z, land);
+    if (!mean || !land) return h;
+    const float r = kFootprint;
+    return footprint_mean(h, at(x + r, z, l), at(x - r, z, l), at(x, z + r, l), at(x, z - r, l));
+}
+
 }  // namespace vibe::npc

@@ -70,3 +70,20 @@ TEST_CASE("feet: the close relief's fade and the footprint", "[npc][feet]") {
     // a walker over clods 12 cm high does not bob: the feet follow at kFootSpeed
     CHECK(foot_follow(36.00f, 36.12f, 1.0f / 60.0f) == Approx(36.00f + kFootSpeed / 60.0f));
 }
+
+TEST_CASE("feet: a body lies on the land as drawn, a paved place keeps its own height", "[npc][feet]") {
+    using namespace vibe::npc;
+    // (open land at 10 m with a relief of 8 cm on the +x side of a point; a pad 0.3 m over it from x = 5)
+    const auto stand = [](float x, float) { return x >= 5.0f ? 10.3f : 10.0f; };
+    const auto close = [](float x, float, float g) { return x >= 5.0f ? kNoSolid : g + (x > 0.0f ? 0.08f : 0.0f); };
+    CHECK(lying_height(-1.0f, 0.0f, stand, close, false) == Catch::Approx(10.0f));
+    CHECK(lying_height(1.0f, 0.0f, stand, close, false) == Catch::Approx(10.08f));
+    CHECK(lying_height(1.0f, 0.0f, stand, close, true) == Catch::Approx(10.08f));
+    // (the mean under the footprint at the relief's edge: the middle counts twice)
+    CHECK(lying_height(0.05f, 0.0f, stand, close, true) == Catch::Approx(10.0f + 0.08f * 5.0f / 6.0f));
+    // (on the pad: its height, and no mean with the land beside it)
+    CHECK(lying_height(5.05f, 0.0f, stand, close, true) == Catch::Approx(10.3f));
+    // (a drawn height far from the land people stand on is held to kCloseMax)
+    const auto wild = [](float, float, float g) { return g + 2.0f; };
+    CHECK(lying_height(0.0f, 0.0f, stand, wild, false) == Catch::Approx(10.0f + kCloseMax));
+}

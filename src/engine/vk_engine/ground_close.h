@@ -56,4 +56,15 @@ inline float ground_close(float x, float z, float stand, float home_land, float 
     return base + relief;
 }
 
+// WHERE A BODY LIES (2026-12-04, third round): somebody who has fallen lies on the same land as somebody who
+// stands - the land AS DRAWN from close by. A body stays where it fell while the eye comes and goes, so it takes
+// the close relief in full (no fade with the eye's distance: from beyond the relief's reach nobody sees the
+// hand's width it then lies over the smoother land drawn there). `stand(x, z)`: what people stand on
+// (people_ground), `home(x, z)`: the home tile's height. `mean`: the mean under a footprint (what a limb rests
+// on) or the one point (a drop of blood).
+template <class Stand, class Home>
+inline float ground_lying(float x, float z, Stand&& stand, Home&& home, float water_level, int octaves, bool mean) {
+    return npc::lying_height(x, z, stand, [&](float px, float pz, float g) { return ground_close(px, pz, g, home(px, pz), water_level, octaves, 0.0f); }, mean);
+}
+
 }  // namespace vibe
