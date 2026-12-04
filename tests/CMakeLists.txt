@@ -11,6 +11,7 @@ add_executable(vibe_tests
     test_sector.cpp
     test_region_tile.cpp
     test_spirv_layout.cpp
+    test_hooks.cpp
     test_foot_height.cpp
     test_door.cpp
     test_terrain_keep.cpp
