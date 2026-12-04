@@ -31,10 +31,41 @@ vec3 g_L;
 // Where a world place lies in the three grids (0..1 each) and each finer grid's share there.
 struct At { vec3 q1, q2, q3; float w1, w2, w3; };
 
+// THE CARRIED DETAIL (sixth round, 2026-12-04; engine/smoke_volume.h seed_phase, detail_bands). Each grid carries,
+// per cell, how far the air there has come since two moments in the past (dye.yzw, e.xyz); the noise is looked up
+// where the air WAS at those moments, so its lumps travel, turn and are drawn out with the smoke; the two are started
+// afresh in turn and blended so that the one about to start has no weight. Per grid: xy the two weights, z what
+// keeps the blend's contrast; the two patterns' own places in the noise (new at every start).
+vec3 g_sd[3];
+vec3 g_oa[3], g_ob[3];
+float g_pix;        // the width of a pixel of this picture at one metre
+vec3 sv_hash3(float n) { return fract(sin(vec3(n * 12.9898, n * 78.233 + 1.7, n * 37.719 + 4.1)) * 43758.5453); }
+void sv_seed_init() {
+    for (int l = 0; l < 3; ++l) {
+        float T = max(SV.seed[1 + l], 0.1);
+        float x = SV.seed.x / T;
+        float ph = fract(x);
+        float wa = 1.0 - abs(2.0 * ph - 1.0), wb = 1.0 - wa;
+        g_sd[l] = vec3(wa, wb, inversesqrt(wa * wa + wb * wb));
+        g_oa[l] = sv_hash3(floor(x) * 2.0 + 17.0 * float(l)) * 23.0;
+        g_ob[l] = sv_hash3(floor(x + 0.5) * 2.0 + 1.0 + 17.0 * float(l)) * 23.0;
+    }
+}
+// which sizes of detail a place gets (engine/smoke_volume.h detail_bands: keep in step). `grain`: the smallest thing
+// that can be told apart there - a pixel's width, or a share of the march's step when that is longer (lumps finer
+// than the steps that look at them come out as a hatch from pixel to pixel, not as lumps).
+vec4 sv_bands(float s0, float s1, float s2, float grain) {
+    vec4 w = s0 * vec4(0.45, 0.55, 0.0, 0.0) + s1 * vec4(0.20, 0.45, 0.35, 0.0) + s2 * vec4(0.0, 0.20, 0.45, 0.35);
+    vec3 seen = clamp(vec3(0.03, 0.12, 0.5) / max(grain, 1e-5) - 0.5, 0.0, 1.0);
+    w.xyz *= seen;
+    return w / max(w.x + w.y + w.z + w.w, 1e-5);
+}
+
 // The density at a world place. Three grids (engine/smoke_volume.h): the finest round the wheels, the cloud,
 // the field; w1 is the finest grid's share there against the cloud's, w2 the cloud's against the field's, w3 the
-// field's against nothing.
-float sv_density(vec3 p, bool fine, out At A) {
+// field's against nothing. `grain`: see sv_bands. `smooth_d`: the density as the grids hold it, before the detail.
+float sv_density(vec3 p, float grain, out At A, out float smooth_d) {
+    smooth_d = 0.0;
     A.q3 = (p - SV.org3.xyz) / g_ext3;
     A.q2 = (p - SV.org2.xyz) / g_ext2;
     A.q1 = (p - SV.org.xyz) / g_ext;
@@ -42,40 +73,66 @@ float sv_density(vec3 p, bool fine, out At A) {
     A.w3 = sv_fade3(A.q3);
     if (A.w3 <= 0.0) return 0.0;
     A.w2 = sv_fade2(A.q2);
-    vec4 d = A.w2 < 1.0 ? textureLod(u_sv_dye3, A.q3, 0.0) : vec4(0.0);
+    vec4 d3 = A.w2 < 1.0 ? textureLod(u_sv_dye3, A.q3, 0.0) : vec4(0.0), d2 = vec4(0.0), d1 = vec4(0.0);
+    float dx = d3.x;
     if (A.w2 > 0.0) {
         A.w1 = sv_fade(A.q1);
-        vec4 d2 = A.w1 < 1.0 ? textureLod(u_sv_dye2, A.q2, 0.0) : vec4(0.0);
-        if (A.w1 > 0.0) d2 = mix(d2, textureLod(u_sv_dye, A.q1, 0.0), A.w1);
-        d = mix(d, d2, A.w2);
+        if (A.w1 < 1.0) d2 = textureLod(u_sv_dye2, A.q2, 0.0);
+        if (A.w1 > 0.0) d1 = textureLod(u_sv_dye, A.q1, 0.0);
+        dx = mix(dx, mix(d2.x, d1.x, A.w1), A.w2);
     }
-    float dens = d.x * A.w3;
+    float dens = dx * A.w3;
     if (dens <= 0.002) return 0.0;
-    // fine detail: round lumps (what makes the cauliflower), then wisps - eaten out of the thin end, so a
-    // dense billow keeps its body and its EDGE breaks up. The noise is looked up WHERE THE AIR CAME FROM (d.yzw:
-    // the grid carries it), so the lumps and wisps travel and curl with the smoke.
-    vec3 np = p - SV.wind_int.xyz - d.yzw;
-    vec4 n1 = textureLod(u_sv_noise, np * 0.40, 0.0);
-    float lump = n1.r;
-    // TAKEN OFF, not scaled: a fixed amount of density goes where the noise is low. A dense billow's edge
-    // (where the density falls steeply) is moved in and out by it - lumps with a sharp outline -, thin
-    // smoke is left as faint shreds, never as a solid blob; but never more than about half of what is there
-    // (thin smoke with holes showed what was bright behind it as blotches).
-    float cut = min(SV.look.x, dens * 0.55) * (1.0 - lump);
-    float wisp = fine ? textureLod(u_sv_noise, np * 1.20 + 0.31, 0.0).g : 0.5;
-    if (fine) cut += min(SV.look.z, dens * 0.30) * (1.0 - wisp);
-    // THE EDGE (2026-12-04: the billows had the outline of cotton wool - the grid's density falls off smoothly, and
-    // with smoke as opaque as a tyre's the outline is where the density is a few hundredths: far under what the
-    // cut above reaches). Where the smoke is thin it is TIMES the noise, from a sixth to twice: the outline breaks
-    // into lumps the size of a fist and shreds between them, and never into clean holes.
-    float edge = 1.0 - smoothstep(0.15, 1.6, dens);
-    float nn = 0.55 * lump + 0.45 * wisp;
-    float brk = mix(1.0, 0.16 + 2.1 * nn * nn, edge * SV.misc.z);
-    // (the coarser grids' cells are 0.4 m and 1.6 m: the cloud out there would be one soft mass. Billows a few metres
-    //  across are cut into it by the same noise looked up three times as wide, and in the field nine times)
-    if (A.w1 < 1.0) cut = min(cut + dens * 0.5 * (1.0 - textureLod(u_sv_noise, np * 0.13 + 0.17, 0.0).r) * (1.0 - A.w1), dens * 0.88);
-    if (A.w2 < 1.0) cut = min(cut + dens * 0.45 * (1.0 - textureLod(u_sv_noise, np * 0.045 + 0.41, 0.0).r) * (1.0 - A.w2), dens * 0.90);
-    return max(dens - cut, 0.0) * brk * SV.look.y;
+    smooth_d = dens * SV.look.y;
+    // whose carried patterns: the grid that holds most of the smoke here
+    float s0 = A.w1 * A.w2, s1 = (1.0 - A.w1) * A.w2, s2 = 1.0 - A.w2;
+    vec3 ca, cb, sd; float turb;
+    if (s0 >= max(s1, s2)) { vec4 e = textureLod(u_sv_e, A.q1, 0.0); ca = p - d1.yzw + g_oa[0]; cb = p - e.xyz + g_ob[0]; sd = g_sd[0]; turb = e.w; }
+    else if (s1 >= s2)     { vec4 e = textureLod(u_sv_e2, A.q2, 0.0); ca = p - d2.yzw + g_oa[1]; cb = p - e.xyz + g_ob[1]; sd = g_sd[1]; turb = e.w; }
+    else                   { vec4 e = textureLod(u_sv_e3, A.q3, 0.0); ca = p - d3.yzw + g_oa[2]; cb = p - e.xyz + g_ob[2]; sd = g_sd[2]; turb = e.w; }
+    // THE LOBES: round lumps on the sizes this place gets, the two carried patterns blended. b: 0 a crease .. 1 a crown.
+    vec4 bw = sv_bands(s0, s1, s2, grain);
+    const vec4 kFr = vec4(1.0 / 0.36, 1.0 / 1.44, 1.0 / 5.76, 1.0 / 23.04);
+    float b = 0.0, w2s = 0.0;
+    int kwarp = s1 >= s2 ? 2 : 3;
+    vec3 wv = vec3(0.0);
+    for (int k = 0; k < 4; ++k) {
+        if (bw[k] < 0.05) continue;
+        vec3 na = sd.x > 0.02 ? textureLod(u_sv_noise, ca * kFr[k], 0.0).rgb : vec3(0.5);
+        vec3 nb = sd.y > 0.02 ? textureLod(u_sv_noise, cb * kFr[k] + 0.37, 0.0).rgb : vec3(0.5);
+        vec3 n = ((na - 0.5) * sd.x + (nb - 0.5) * sd.y) * sd.z;
+        b += bw[k] * n.r;
+        w2s += bw[k] * bw[k];
+        if (k == kwarp) wv = n;
+    }
+    b = clamp(0.5 + 0.95 * b * inversesqrt(max(w2s, 1e-4)), 0.0, 1.0);
+    // THE COARSER GRIDS' SMOKE IS MOVED by the same carried noise (their widest lumps) before it is looked up, by a
+    // good half of a cell: a grid of 0.4 m or 1.6 m cells read between its cells has flat faces and straight edges,
+    // which the eating below then cut out as facets - a cloud of broken glass. Moved about, the faces bulge.
+    if (s0 < 0.98) {
+        vec3 pw = p + wv * (2.4 * mix(SV.org3.w, SV.org2.w, A.w2) * (1.0 - s0));
+        float x3 = A.w2 < 1.0 ? textureLod(u_sv_dye3, (pw - SV.org3.xyz) / g_ext3, 0.0).x : 0.0;
+        float x2 = A.w2 > 0.0 && A.w1 < 1.0 ? textureLod(u_sv_dye2, (pw - SV.org2.xyz) / g_ext2, 0.0).x : 0.0;
+        dens = mix(x3, mix(x2, d1.x, A.w1), A.w2) * A.w3;
+        smooth_d = dens * SV.look.y;
+        if (dens <= 0.002) return 0.0;
+    }
+    // EATEN INTO LOBES. Where the lumps' noise is low the smoke is taken away below a density that goes from a few
+    // hundredths (a crown: all of it stays) to several units (a crease: only the thickest core stays) - on a scale of
+    // powers, because smoke as opaque as a tyre's has its outline where the density is a few hundredths and its
+    // body at several units: a fixed amount taken off (the rounds before) moved the outline by a finger's width and
+    // left a fog bank. The more TURBULENT the air (the grid carries that), the deeper. Never all of it: thin smoke
+    // with clean holes shows what is bright behind as blotches.
+    float tc = clamp(turb, 0.0, 1.0);
+    float g = SV.look3.x * mix(SV.misc.w, 1.0, tc);
+    // (the density the eating turns about: fresh smoke is thick, smoke that has hung for a while is thin all through -
+    //  eaten about the same density it was cut into rags; so it falls with the turbulence too, and the calmer the
+    //  smoke the more of it is left in a hole)
+    float thr = mix(0.07, 0.30, tc) * exp2(g * 8.0 * (0.5 - b));
+    float keep = smoothstep(0.5 * thr, 1.5 * thr, dens);
+    // (and all through the body the smoke is thicker in a lobe and thinner between two - by 2.5 either way: that is
+    //  what the light then shades, also in a cloud that has hung for a while and has no thin edge left to eat)
+    return dens * mix(mix(0.45, 0.14, tc), 1.0, keep) * exp2(2.6 * g * (b - 0.5)) * SV.look.y;
 }
 
 // THE LIGHT at a place: the optical depth towards the sun and towards the sky, the small lamps' light.
@@ -113,7 +170,12 @@ void sv_light(vec3 p, At A, out float od, out float od_sky, out vec3 lamps) {
 float hg1(float mu, float g) { return (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * mu, 1e-4), 1.5); }
 float sv_sun(float mu, float od) {
     float ph = min(0.75 * hg1(mu, 0.55) + 0.25 * hg1(mu, -0.25), 4.0);
-    return 0.25 * ph * exp(-od) + SV.look2.z * (0.6 * exp(-0.12 * od) + 0.4 * exp(-0.02 * od));
+    return 0.25 * ph * exp(-od) + SV.look2.z * (0.45 * exp(-0.30 * od) + 0.30 * exp(-0.07 * od) + 0.25 * exp(-0.012 * od));
+}
+// (the two parts apart: x turned once, y turned many times)
+vec2 sv_sun2(float mu, float od) {
+    float ph = min(0.75 * hg1(mu, 0.55) + 0.25 * hg1(mu, -0.25), 4.0);
+    return vec2(0.25 * ph * exp(-od), SV.look2.z * (0.45 * exp(-0.30 * od) + 0.30 * exp(-0.07 * od) + 0.25 * exp(-0.012 * od)));
 }
 
 void main() {
@@ -139,6 +201,11 @@ void main() {
     vec3 ro = scene.camera_pos.xyz;
     vec3 rd = normalize(wp.xyz / wp.w - ro);
     float cosv = max(dot(rd, SV.fwd.xyz), 0.05);
+    {   // (a pixel's width at one metre: the next pixel's ray against this one's)
+        vec4 wq = SV.inv_vp * vec4((uv + vec2(0.0, float(D)) * scene.viewport.zw) * 2.0 - 1.0, dz_buf(0.5), 1.0);
+        g_pix = length(normalize(wq.xyz / wq.w - ro) - rd);
+    }
+    sv_seed_init();
     float t_scene = vd / cosv;
     g_ext = SV.ext.xyz; g_ext2 = SV.ext2.xyz; g_ext3 = SV.ext3.xyz;
     // the field's box (all the smoke is in it), and the two finer grids' inside it (shorter steps there)
@@ -191,10 +258,13 @@ void main() {
         At A;
         float fine = STEP_AT(t), coarse = fine * 4.0;
         bool closely = fine_n > 0 || !was_thin;
-        float d = sv_density(p, closely, A);
+        float sm0;
+        float grain = max(t * g_pix, 0.5 * (closely ? fine : coarse));
+        float d = sv_density(p, grain, A, sm0);
         // (soft where it meets what is solid: the last hand's width before the road, the car, a wall thins out)
         d *= clamp((t_scene - t) / 0.18, 0.0, 1.0);
-        bool thin = d * kx * coarse < 0.03;
+        // (thin by the smoke BEFORE its lobes: where that is next to nothing no lump can hide, whatever the step)
+        bool thin = sm0 * kx * coarse < 0.03;
         float st;
         if (thin) {
             if (fine_n > 0) { --fine_n; st = fine; } else { st = coarse; was_thin = true; }
@@ -205,7 +275,7 @@ void main() {
                 fine_n = int(last / fine) + 2; was_thin = false;
                 continue;
             }
-            st = clamp(0.22 / (d * kx), fine, coarse);
+            st = clamp(0.20 / (max(d, 0.4 * sm0) * kx), fine, coarse);
             was_thin = false;
         }
         last = st;
@@ -214,19 +284,32 @@ void main() {
         ++since;
         float od, od_sky; vec3 lamps;
         sv_light(p, A, od, od_sky, lamps);
-        // the lumps' own shade: the light volumes are coarse (0.2 m, 0.8 m) and know nothing of the fine lumps, so
-        // the smoke a hand's width towards the sun is looked at too - denser there: this side of a lump is the dark one
-        At As;
-        float sd = SV.look2.x * (A.w1 > 0.5 ? 1.0 : A.w2 > 0.5 ? 2.5 : 8.0);
-        float d_sun = sv_density(p + L * sd, false, As);
-        od += max(d_sun * 1.6 - d * 0.6, 0.0) * kx * sd * SV.look2.y;
-        vec3 S = sun * fvis * sv_sun(mu, od);
+        // THE LOBES' OWN SHADE. The light volumes are coarse (0.2 m, 0.8 m, 3.2 m) and know the smoke only as the grids
+        // hold it, without its lobes. So the smoke is looked at twice on the way to the sun - a lobe's width and three
+        // of them - WITH its lobes, and what is there more or less than the smooth smoke the light volume counted is
+        // added to or taken off the way to the sun: behind a lobe it is darker, where a crease opens towards the sun
+        // the light comes in. That is what makes a crown bright and a crease grey.
+        At As; float sm1;
+        float ce = A.w2 * mix(SV.ext2.w * 1.8, SV.look2.x, A.w1) + (1.0 - A.w2) * SV.ext3.w * 2.0;
+        float d1 = sv_density(p + L * (ce * 1.5), max(grain, 0.10 * ce / 0.12), As, sm1);
+        float od_more = (0.5 * (d + d1) - 0.5 * (sm0 + sm1)) * (ce * 3.0) * kx * SV.look3.z;
+        // (held: one look is a rough measure; and a hole takes off no more than two thirds of the way to the sun - the
+        //  top of a column that had left the finest grid stood there blown out white)
+        od_more = 3.5 * od_more * inversesqrt(12.25 + od_more * od_more);
+        od = max(od + od_more, 0.34 * od);
+        od_sky = max(od_sky + 0.5 * od_more, 0.34 * od_sky);
+        vec2 s2 = sv_sun2(mu, od);
+        // (thin smoke scatters the light fewer times than thick smoke does: the veil in a crease and at a lobe's rim is
+        //  greyer than the crown beside it - by how much smoke lies within a hand's width)
+        float body = 1.0 - exp(-(d + 0.5 * (d1 + sm0)) * kx * 0.16);
+        vec3 S = sun * fvis * (s2.x + s2.y * mix(1.0, 0.35 + 0.65 * body, SV.look3.y));
         // the sky from above, the road's bounce from below (more near the road)
         float open = 0.62 * exp(-0.55 * od_sky) + 0.28 * exp(-0.12 * od_sky) + 0.10;
         // (the sky is not only overhead: the smoke the eye meets FIRST along its ray lies open to the half of the sky on
         //  the eye's side, whatever is above it - T is how open. Without this a cloud as opaque as tyre smoke, out of the
         //  sun, was lit by a tenth of the sky: near black against a low sun, 2026-12-04)
-        open = max(open, 0.72 * T);
+        //  (sixth round: times the lobes' own shade - a crease sees less sky than a crown)
+        open = max(open, 0.72 * T * mix(1.0, 0.45 + 0.55 * exp(-0.35 * max(od_more, 0.0)), SV.look3.z > 0.0 ? 1.0 : 0.0));
         S += sky * (SV.look2.w * open);
         float low = exp(-max(p.y - SV.fwd.w, 0.0) * 1.3);
         S += (sun * fvis * max(L.y, 0.0) * 0.16 + sky * 0.10) * SV.albedo.a * low * exp(-0.4 * od);

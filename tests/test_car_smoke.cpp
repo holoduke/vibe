@@ -658,3 +658,65 @@ TEST_CASE("the ground lattice under the smoke field has its own spacing", "[smok
     CHECK(h == Approx(0.01f * p.x + 0.02f * p.y));
     CHECK(std::abs(p.x - 40.0f) <= kFloorCellField);
 }
+
+TEST_CASE("the smoke's carried detail: two patterns started afresh in turn, the one about to start has no weight", "[smoke]") {
+    using namespace vibe::smokevol;
+    for (int l = 0; l < kLevels; ++l) {
+        const float T = seed_period(l);
+        // (the simulation's clock wraps at 1000 s: a whole number of periods, or the patterns would jump there)
+        CHECK(std::abs(1000.0f / T - std::round(1000.0f / T)) < 1e-3f);
+        if (l > 0) CHECK(T > seed_period(l - 1));       // the coarser grid's air is slower: its patterns are carried for longer
+        SeedPhase was = seed_phase(0.0f, T);
+        for (float t = 0.01f; t < 3.0f * T; t += 0.01f) {
+            const SeedPhase s = seed_phase(t, T);
+            CHECK(s.wa >= 0.0f); CHECK(s.wb >= 0.0f);
+            CHECK(s.wa + s.wb == Approx(1.0f));
+            // a pattern that has just started (its count went up) is not seen yet, and comes in slowly
+            if (s.ia != was.ia) { CHECK(s.wa < 0.03f); CHECK(s.ta < 0.011f); }
+            if (s.ib != was.ib) { CHECK(s.wb < 0.03f); CHECK(s.tb < 0.011f); }
+            CHECK(std::abs(s.wa - was.wa) < 0.03f);     // no pop from one step to the next
+            CHECK(s.ta >= 0.0f); CHECK(s.ta <= T); CHECK(s.tb >= 0.0f); CHECK(s.tb <= T);
+            was = s;
+        }
+        // the two are half a period apart: when one starts, the other is at its full weight
+        const SeedPhase h = seed_phase(0.5f * T + 1e-3f, T);
+        CHECK(h.wa > 0.99f); CHECK(h.tb < 0.01f);
+    }
+}
+
+TEST_CASE("the smoke's detail: each grid gets the sizes under its own cells, none finer than can be told apart", "[smoke]") {
+    using namespace vibe::smokevol;
+    auto sum = [](const Bands& b) { return b.w[0] + b.w[1] + b.w[2] + b.w[3]; };
+    // seen from close by, in the finest grid: the two smallest sizes, nothing a cell of 0.1 m holds by itself
+    const Bands f = detail_bands(1.0f, 0.0f, 0.0f, 0.01f);
+    CHECK(sum(f) == Approx(1.0f));
+    CHECK(f.w[0] > 0.3f); CHECK(f.w[1] > 0.3f); CHECK(f.w[2] == 0.0f); CHECK(f.w[3] == 0.0f);
+    // the cloud (cells of 0.4 m) seen from close by: lumps from 3 cm up to 2 m - what carries the look once the smoke
+    // has left the finest grid
+    const Bands c = detail_bands(0.0f, 1.0f, 0.0f, 0.01f);
+    CHECK(sum(c) == Approx(1.0f));
+    CHECK(c.w[0] > 0.1f); CHECK(c.w[1] > 0.3f); CHECK(c.w[2] > 0.2f); CHECK(c.w[3] == 0.0f);
+    // the field: nothing under 12 cm, and its widest lumps are metres
+    const Bands d = detail_bands(0.0f, 0.0f, 1.0f, 0.01f);
+    CHECK(d.w[0] == 0.0f); CHECK(d.w[3] > 0.2f);
+    // from far away (a pixel is 0.4 m wide) or with long steps: the small sizes are left out, the weights still sum to 1
+    const Bands far = detail_bands(0.0f, 1.0f, 0.0f, 0.4f);
+    CHECK(far.w[0] == 0.0f); CHECK(far.w[1] == 0.0f);
+    CHECK(sum(far) == Approx(1.0f));
+    // between two grids: a blend, no jump
+    Bands was = detail_bands(1.0f, 0.0f, 0.0f, 0.02f);
+    for (float s = 0.99f; s >= 0.0f; s -= 0.01f) {
+        const Bands b = detail_bands(s, 1.0f - s, 0.0f, 0.02f);
+        for (int k = 0; k < 4; ++k) CHECK(std::abs(b.w[k] - was.w[k]) < 0.02f);
+        was = b;
+    }
+}
+
+TEST_CASE("light through smoke: a crease a few optical depths in is clearly darker than a crown", "[smoke]") {
+    using namespace vibe::smokevol;
+    // (sixth round: with only slow terms the lobes did not read - flat white. The crown: next to no smoke towards the
+    //  sun; the crease between two lobes: two to three optical depths)
+    const float crown = sun_share(-0.6f, 0.2f), crease = sun_share(-0.6f, 2.5f);
+    CHECK(crease / crown < 0.78f);
+    CHECK(crease / crown > 0.45f);      // ... grey, not black
+}

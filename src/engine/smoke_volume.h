@@ -266,8 +266,51 @@ inline float sun_share(float mu, float od, float multi = 0.85f) {
     const float once = 0.25f * ph * std::exp(-od);
     // (white smoke turns the light many times and loses little of it each time: a thick billow's lit side is all but as
     //  bright as a white wall, its far side a fifth of that - 2026-12-04: it was 0.7 x (e^-od/4 + e^-od/20) / 2, a grey cloud)
-    const float many = multi * (0.6f * std::exp(-0.12f * od) + 0.4f * std::exp(-0.02f * od));
+    //  sixth round: three depths instead of two - the light a hand's width under the surface is what the eye sees of a
+    //  lobe, and with only the two slow terms a crease between two lobes was as white as their crowns: flat white)
+    const float many = multi * (0.45f * std::exp(-0.30f * od) + 0.30f * std::exp(-0.07f * od) + 0.25f * std::exp(-0.012f * od));
     return once + many;
+}
+
+
+// THE FINE DETAIL IS CARRIED BY THE AIR (sixth round, 2026-12-04; smoke_fluid.comp passes 1 and 3, smoke_march.frag
+// sv_density). What the grids cannot hold - lobes and wisps smaller than a few cells - is a noise, and a noise only
+// looks like smoke when it MOVES AND TURNS WITH THE SMOKE. So each grid carries, per cell, how far the air there has
+// come since a moment in the past (twice: two such moments, half a period apart), and the noise is looked up where
+// the air WAS at that moment: an eddy winds the pattern up, a jet draws it into streaks. A pattern carried for long
+// is stretched to nothing, so each of the two is started afresh every `seed_period(level)` seconds, and the picture
+// is always a blend of the two that gives the one about to be started afresh no weight (no pop, nothing that swims
+// back). Longer periods in the coarser grids, whose air is slower.
+inline float seed_period(int level) { return level <= 0 ? 1.6f : level == 1 ? 4.0f : 12.5f; }
+struct SeedPhase { int ia, ib; float wa, wb, ta, tb; };      // each pattern's count of starts, its weight, its age (s)
+inline SeedPhase seed_phase(float clock, float period) {
+    SeedPhase s;
+    const float x = clock / period;
+    s.ia = int(std::floor(x)); s.ib = int(std::floor(x + 0.5f));
+    const float ph = x - std::floor(x);
+    s.wa = 1.0f - std::abs(2.0f * ph - 1.0f);       // (started afresh at ph = 0: no weight there)
+    s.wb = 1.0f - s.wa;                              // (... at ph = 0.5)
+    s.ta = ph * period;
+    s.tb = (x + 0.5f - std::floor(x + 0.5f)) * period;
+    return s;
+}
+// WHICH SIZES OF DETAIL a place gets (smoke_march.frag sv_bands: keep in step). Four patterns, each the one before
+// four times as wide (their widest lumps 0.12 m, 0.5 m, 2 m, 8 m); a grid is given the two or three sizes just
+// under what its own cells can hold - `s0`, `s1`, `s2`: how much of the smoke at the place is the finest grid's,
+// the cloud's, the field's (sum 1) - and a size too small to be told apart is left out (`grain`: the width of a
+// pixel of the marched picture there, or a share of the march's step when that is longer). They sum to 1.
+struct Bands { float w[4]; };
+inline Bands detail_bands(float s0, float s1, float s2, float grain) {
+    static const float tab[3][4] = { { 0.45f, 0.55f, 0.0f, 0.0f }, { 0.20f, 0.45f, 0.35f, 0.0f }, { 0.0f, 0.20f, 0.45f, 0.35f } };
+    static const float lump[4] = { 0.03f, 0.12f, 0.5f, 2.0f };     // (the smallest lump of each pattern, m)
+    Bands b; float sum = 0.0f;
+    for (int k = 0; k < 4; ++k) {
+        const float seen = glm::clamp(lump[k] / std::max(grain, 1e-5f) - 0.5f, 0.0f, 1.0f);    // (half a grain: gone; a grain and a half: all there)
+        b.w[k] = (s0 * tab[0][k] + s1 * tab[1][k] + s2 * tab[2][k]) * (k == 3 ? 1.0f : seen);
+        sum += b.w[k];
+    }
+    for (float& w : b.w) w = sum > 1e-5f ? w / sum : 0.0f;
+    return b;
 }
 
 // THE WIND DOWN AT THE ROAD: the day's wind is the wind where the flags fly; at the height h (m) over the

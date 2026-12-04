@@ -18,7 +18,11 @@
 //   v    xyz the air's motion AGAINST the day's wind (m/s), w its heat (what makes it rise)
 //   dye  x the smoke's density, yzw how far the air here has come since it was "fresh" (m): the
 //        detail noise is looked up where the air came from, so the fine wisps go with the flow
-//   p    pressure;  curl: the air's turning (xyz) and how much (w)
+//   e    xyz the same "how far" since ANOTHER moment, half a period later (sixth round: the two are started afresh in
+//        turn - pc.cnt.w bits 1 and 2 - and the picture blends them, engine/smoke_volume.h seed_phase), w how
+//        TURBULENT the air here is (0 calm .. 1 and more: fresh off a tyre, or where the grid's own air turns hard):
+//        made at the sources and by the air's turning, carried with the smoke, fading - the fine detail follows it
+//   p    pressure;  curl: the air's turning (xyz) and how much (w; kept through pass 10 for the next step's pass 3)
 // and, at half the cells each way, the LIGHT: the smoke between a cell and the sun, between it and the sky, and
 // the small lamps' light there (tail and brake lamps, an afterfire).
 //
@@ -65,6 +69,12 @@ layout(set = 0, binding = 19) uniform sampler3D s_fd;     // the FINER grid's sm
 layout(set = 0, binding = 20) uniform sampler3D s_fv;     // ... and its air
 layout(set = 0, binding = 21) uniform sampler3D s_cd;     // the COARSER grid's smoke (what comes in over this one's faces)
 layout(set = 0, binding = 22) uniform sampler3D s_cv;     // ... and its air
+layout(set = 0, binding = 23) uniform sampler3D s_e0;
+layout(set = 0, binding = 24) uniform sampler3D s_e1;
+layout(set = 0, binding = 25, rgba16f) uniform writeonly image3D o_e0;
+layout(set = 0, binding = 26, rgba16f) uniform writeonly image3D o_e1;
+layout(set = 0, binding = 27) uniform sampler3D s_fe;     // the FINER grid's e (its turbulence is told)
+layout(set = 0, binding = 28) uniform sampler3D s_ce;     // the COARSER grid's e (the turbulence of what comes in)
 layout(std140, set = 0, binding = 18) uniform In {
     vec4 w_centre_r[16];    // a source (a wheel): xyz the wheel's middle, w its radius (m)
     vec4 w_axle_hw[16];     // xyz its axle (unit), w half its width
@@ -81,12 +91,13 @@ layout(std140, set = 0, binding = 18) uniform In {
     vec4 par;               // x buoyancy (m/s2 per heat), y confinement, z the air's damping (1/s), w the smoke's thinning (1/s)
     vec4 par2;              // x density a second at a wheel at full smoke, y extinction per density (1/m), z lamps, w time (s)
     vec4 par3;              // x the shell of dragged air round a tyre (m), y its share of the tread's speed, z the unevenness at the source (m/s2), w the lift of the smoke itself (per density, against heat's 1)
-    vec4 par4;              // x the room the smoke takes as it comes off a tyre at full smoke (m3/s), y the small eddies stirred into hot thick smoke (m/s2), z the gusts (how far the wind at a place departs from its share: 0.35 = by a half either way)
+    vec4 par4;              // x the room the smoke takes as it comes off a tyre at full smoke (m3/s), y the small eddies stirred into hot thick smoke (m/s2), z the gusts (how far the wind at a place departs from its share: 0.35 = by a half either way), w the period the carried detail is started afresh with (s; engine/smoke_volume.h seed_period)
     vec4 wind;              // xyz the day's wind (m/s), w 1 = the smoke itself is simulated (else the air only)
     vec4 sun;               // xyz towards the sun, w the heat's fading (1/s)
     vec4 floor_org;         // xy the world x, z of the ground lattice's first point, z its spacing (m), w 1 = the lattice holds heights
     vec4 car;               // xyz the car's middle (near it the road is the car's plane), w the fixed loss of smoke (density a second)
     vec4 fine_fade;         // x, y: the FINER grid's fade towards its sides and its top (m): its share of a cell of this one
+    vec4 par5;              // x the puffs: how far a wheel's throw and smoke go up and down in time (0 steady .. 1), y puffs a second, z the throw's reach along the tread's way (m), w the carried eddies' share of turbulence
     vec4 hgt[256];          // the ground's height at the lattice's 32 x 32 points
 } U;
 layout(push_constant) uniform PC {
@@ -95,7 +106,7 @@ layout(push_constant) uniform PC {
     ivec4 shift;    // xyz cells the grid moved since the last step, w the level (0 the finest)
     vec4  fine;     // xyz the finer grid's corner, w its cell (m); w 0: there is none (or it is not live)
     vec4  coarse;   // xyz the coarser grid's corner, w its cell (m); w 0: none
-    ivec4 cnt;      // x sources, y of which solid turning wheels (the first ones), z car bodies, w 1 = the air was corrected (pass 11): pass 4 reads d1
+    ivec4 cnt;      // x sources, y of which solid turning wheels (the first ones), z car bodies, w bits: 1 = the air was corrected (pass 11): pass 4 reads d1; 2, 4 = the first / the second carried pattern starts afresh in this step (pass 3)
 } pc;
 
 const ivec3 kN = ivec3(128, 48, 128);
@@ -272,6 +283,27 @@ vec3 eddies(vec3 p, float t) {
     return 0.6 * a + 0.4 * b;
 }
 
+// THE TWO CARRIED PATTERNS' ages (s) and weights now (engine/smoke_volume.h seed_phase: keep in step)
+vec4 seed_now() {
+    float T = max(U.par4.w, 0.1);
+    float x = U.par2.w / T;
+    float ph = fract(x);
+    float wa = 1.0 - abs(2.0 * ph - 1.0);
+    return vec4(ph * T, fract(x + 0.5) * T, wa, 1.0 - wa);
+}
+// A WHEEL'S PUFFS: the smoke does not come off a tyre evenly - the rubber grips and lets go, the tread's blocks
+// pass. Each wheel's throw and smoke go up and down, a few times a second, each wheel by itself: a jet that comes
+// in bursts rolls up into rings (mushrooms) at its head, an even one is a hose. About 1 on average.
+float puff(int s) {
+    float f = U.par5.y;
+    float x = U.par2.w * f + 0.37 * float(s);
+    float k = floor(x), fr = x - k;
+    float a = hash13(vec3(k, float(s) * 7.0, 1.3)), b = hash13(vec3(k + 1.0, float(s) * 7.0, 1.3));
+    float e = fr * fr * (3.0 - 2.0 * fr);
+    float v = mix(a, b, e);
+    return mix(1.0, 0.25 + 2.6 * v * v, U.par5.x);
+}
+
 void main() {
     ivec3 i = ivec3(gl_GlobalInvocationID);
     int mode = int(pc.grid.z + 0.5);
@@ -336,12 +368,13 @@ void main() {
             float rr = max(0.34, 1.1 * c);
             float d2 = dot(d, d);
             if (d2 > 9.0 * rr * rr) continue;
-            swell += U.par4.x * min(sm, 2.5) * exp(-d2 / (rr * rr)) / (5.568 * rr * rr * rr);     // (pi^1.5 rr^3: the lump's volume)
+            swell += U.par4.x * min(sm, 2.5) * puff(s) * exp(-d2 / (rr * rr)) / (5.568 * rr * rr * rr);     // (pi^1.5 rr^3: the lump's volume)
         }
         vec3 hg = floor_hg(cp.xz);
         int m = 0;
         for (int k = 0; k < 6; ++k) if (nb_floor(cp, hg, o6[k])) m |= 1 << k;
-        imageStore(o_curl, i, vec4((div - swell) * c * c, float(m), 0.0, 0.0));
+        // (w: how hard the air turns here, from pass 5 - kept for the next step's pass 3; this cell's own texel only)
+        imageStore(o_curl, i, vec4((div - swell) * c * c, float(m), 0.0, texelFetch(s_curl, i, 0).w));
         return;
     }
     if (mode == 7) {
@@ -408,9 +441,20 @@ void main() {
         vec3 v = at0(s_v0, j).xyz + W;
         vec3 q = (vec3(j) + 0.5 - v * dt / c) / vec3(kN);
         vec4 a = textureLod(s_d0, q, 0.0);
-        if (beyond(q)) a = coarse(s_cd, cell_pos(i) - v * dt);      // (smoke that comes back in over a face: the coarser grid's)
-        a.yzw += (v - W) * dt;                      // (how far this air has come, against the wind: smoke_march.frag takes the wind's own share from the clock)
+        vec4 e = textureLod(s_e0, q, 0.0);
+        if (beyond(q)) {
+            // (smoke that comes back in over a face: the coarser grid's, and as turbulent; its carried patterns are
+            //  another grid's - other moments -, so it is taken to have come straight here at this speed)
+            vec3 pb = cell_pos(i) - v * dt;
+            vec4 sd = seed_now();
+            a = vec4(coarse(s_cd, pb).x, v * sd.x);
+            e = vec4(v * sd.y, coarse(s_ce, pb).w);
+        }
+        // (how far this air has come since each pattern's start - the wind's share too: the patterns stand in the world)
+        a.yzw += v * dt;
+        e.xyz += v * dt;
         imageStore(o_d1, i, a);
+        imageStore(o_e1, i, e);
     } else if (mode == 2) {
         ivec3 j = i + pc.shift.xyz;
         vec3 v = at0(s_v0, j).xyz + wind_at(cell_pos(i));
@@ -433,37 +477,53 @@ void main() {
         imageStore(o_d2, i, fwd);
     } else if (mode == 3) {
         vec4 a = texelFetch(s_d2, i, 0);
+        vec4 e = texelFetch(s_e1, i, 0);
         vec3 p = cell_pos(i);
+        vec4 sd = seed_now();
+        // (a pattern that starts afresh: the air is where it is)
+        if ((pc.cnt.w & 2) != 0) { a.yzw = vec3(0.0); sd.x = 0.0; }
+        if ((pc.cnt.w & 4) != 0) { e.xyz = vec3(0.0); sd.y = 0.0; }
+        // HOW TURBULENT: it follows how hard the grid's own air turns here (the difference of speed across a cell, against
+        // 0.8 m/s) - up fast, down slowly: turbulence outlives the eddy that made it by some seconds
+        float kw = clamp(at(s_curl, i + pc.shift.xyz).w * c / 0.8, 0.0, 1.5);
+        e.w += (kw - e.w) * min(1.0, (kw > e.w ? 5.0 : 0.22) * dt);
         // it thins by itself (it mixes with the air below what the grid can show), a wisp faster than a billow
         a.x *= exp(-U.par.w * dt);
         a.x = max(a.x - U.car.w * dt, 0.0);
-        // the air's memory of where it came from fades: the detail is carried for a few seconds, then made anew
-        a.yzw *= exp(-0.30 * dt);
         for (int s = 0; s < ns; ++s) {
             float sm = U.w_patch_smoke[s].w;
             if (sm <= 0.0) continue;
             vec2 sw = source_at(s, p, i);
-            float add = U.par2.x * sm * sw.x * sw.y * dt;
+            float add = U.par2.x * sm * sw.x * sw.y * puff(s) * dt;
             if (add > 1e-5) {
-                // (new smoke is fresh air: where it joins old smoke, the memory is diluted by its share)
-                a.yzw *= a.x / (a.x + add);
+                // (new smoke: as if it had come all the way since each pattern's start at the speed it is thrown with -
+                //  so smoke made later lies further along the pattern, and a jet shows the pattern unstretched instead of
+                //  one value drawn out into a hose; and it is as turbulent as smoke gets)
+                float sh = add / (a.x + add);
+                vec3 u = U.w_throw_heat[s].xyz + vec3(0.0, 0.6, 0.0);
+                a.yzw = mix(a.yzw, u * sd.x, sh);
+                e.xyz = mix(e.xyz, u * sd.y, sh);
+                e.w = mix(e.w, 1.3, sh);
                 a.x = min(a.x + add, 8.0);
             }
         }
         if (has_fine()) {
             // (where the finer grid lies, this cell is what that grid holds there)
             float w = fine_share((p - pc.fine.xyz) / (vec3(kN) * pc.fine.w));
-            if (w > 0.0) a = mix(a, fine_mean(s_fd, p), w);
+            // (the smoke and its turbulence; the carried patterns are each grid's own)
+            if (w > 0.0) { a.x = mix(a.x, fine_mean(s_fd, p).x, w); e.w = mix(e.w, textureLod(s_fe, (p - pc.fine.xyz) / (vec3(kN) * pc.fine.w), 0.0).w, w); }
         }
-        if (solid_cell(i) || in_wheel(p)) a = vec4(0.0);
-        if (U.wind.w < 0.5) a = vec4(0.0);
+        if (solid_cell(i) || in_wheel(p)) { a = vec4(0.0); e = vec4(0.0); }
+        if (U.wind.w < 0.5) { a = vec4(0.0); e = vec4(0.0); }
         imageStore(o_d0, i, a);
+        imageStore(o_e0, i, e);
     } else if (mode == 4) {
-        vec4 v = pc.cnt.w != 0 ? texelFetch(s_d1, i, 0) : texelFetch(s_v1, i, 0);
+        vec4 v = (pc.cnt.w & 1) != 0 ? texelFetch(s_d1, i, 0) : texelFetch(s_v1, i, 0);
         v.xyz *= exp(-U.par.z * dt);
         v.w *= exp(-U.sun.w * dt);
         vec3 p = cell_pos(i);
-        float dens = texelFetch(s_d0, i, 0).x;
+        vec4 dye = texelFetch(s_d0, i, 0);
+        float dens = dye.x;
         vec3 Wp = wind_at(p);
         for (int s = 0; s < pc.cnt.y; ++s) {
             // the air round the tyre is dragged by the tread: fully at the rubber, fading over a hand's width
@@ -479,12 +539,22 @@ void main() {
             if (sm <= 0.0) continue;
             vec3 d = p - U.w_patch_smoke[s].xyz;
             float rr = max(0.30, 0.85 * c);
+            // (THE THROW IS A JET, not a ball: it reaches further along the way the tread throws than across it, and it
+            //  comes in puffs - sixth round. A round lump of air pushed evenly made the two round balls over the wheels)
+            vec3 thr = U.w_throw_heat[s].xyz;
+            float tl = length(thr.xz);
+            if (level() == 0 && tl > 0.3) {
+                vec3 td = vec3(thr.x, 0.0, thr.z) / tl;
+                float al = dot(d, td);
+                d -= td * (al - al * 0.30 / max(0.30, U.par5.z) * (al > 0.0 ? 1.0 : 1.6));
+            }
             float d2 = dot(d, d);
             if (d2 > 9.0 * rr * rr) continue;
             float w = exp(-d2 / (rr * rr));
             float k = 0.30 / rr;
             w *= level() == 0 ? 1.0 : k * k;
-            v.xyz += (U.w_throw_heat[s].xyz - Wp - v.xyz) * (w * min(1.0, 9.0 * dt));
+            float pf = puff(s);
+            v.xyz += (thr * pf - Wp - v.xyz) * (w * min(1.0, 9.0 * dt));
             // (uneven: the first eddies come from here)
             vec3 nz = vec3(hash13(vec3(i) + U.par2.w * 61.0), hash13(vec3(i.zxy) + U.par2.w * 47.0), hash13(vec3(i.yzx) + U.par2.w * 53.0)) - 0.5;
             v.xyz += nz * (w * min(sm, 1.5) * U.par3.z * dt);
@@ -495,7 +565,18 @@ void main() {
         v.y += U.par.x * (v.w + U.par3.w * min(dens, 3.0)) * dt;
         // small eddies where the smoke is thick, more where it is hot
         float thick = clamp(dens * 2.5, 0.0, 1.0);
-        if (thick > 0.01) v.xyz += eddies(p, U.par2.w) * (U.par4.y * thick * (0.35 + min(v.w, 2.0)) * dt);
+        if (thick > 0.01) {
+            // (sixth round: the eddies are CARRIED - looked up where the air was at each pattern's start, as the picture's
+            //  detail is, and blended the same way - so a stirred place goes on turning as it travels instead of being
+            //  pushed a new way at every place it comes to; as strong as the air there is turbulent)
+            vec4 e = texelFetch(s_e0, i, 0);
+            vec4 sd = seed_now();
+            // (one pattern a step, in turn, each as often as its weight says: a force adds up over the steps)
+            bool first = fract(U.par2.w * 61.803 + 0.5 * float(pc.cnt.w >> 3 & 1)) < sd.z;
+            vec3 st = first ? eddies(p - dye.yzw, 0.35 * U.par2.w) : eddies(p - e.xyz + 37.0, 0.35 * U.par2.w + 11.0);
+            float kt = mix(1.0, clamp(e.w, 0.0, 1.5), U.par5.w);
+            v.xyz += st * (U.par4.y * thick * kt * (0.35 + min(v.w, 2.0)) * dt);
+        }
         if (has_fine()) {
             float w = fine_share((p - pc.fine.xyz) / (vec3(kN) * pc.fine.w));
             if (w > 0.0) v = mix(v, fine_mean(s_fv, p), w);

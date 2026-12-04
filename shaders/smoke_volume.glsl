@@ -26,10 +26,12 @@ layout(std140, set = 1, binding = 5) uniform MarchU {
     vec4 fade;          // x the side fade (m), y the top fade (m): from the inner grid to the outer; zw the outer grid's (to nothing: the particles)
     vec4 org2;          // xyz the OUTER grid's corner (world), w its cell (m)
     vec4 ext2;          // xyz its size (m), w the march's shortest step in it (m)
-    vec4 misc;          // x render pixels a pixel of the marched picture, each way (1 or 2), y the march's steps times this (the quality), z how far the noise breaks up the thin edge of the smoke (0 not, 1 fully)
+    vec4 misc;          // x render pixels a pixel of the marched picture, each way (1 or 2), y the march's steps times this (the quality), z -, w the detail left in smoke whose air has come to rest (0..1)
     vec4 org3;          // xyz the FIELD's corner (the third, widest grid; engine/smoke_volume.h), w its cell (m)
     vec4 ext3;          // xyz its size (m), w the march's shortest step in it (m)
     vec4 fade3;         // x, y the field's fade to nothing at its sides and top (m)
+    vec4 seed;          // x the simulation's clock (s), yzw the three grids' periods of the carried detail (engine/smoke_volume.h seed_phase)
+    vec4 look3;         // x how far the carried noise eats the smoke into lobes, y the grey of thin smoke beside thick, z the lobes' own shade
 } SV;
 layout(set = 1, binding = 6) uniform sampler2D u_sv_half;    // the marched picture (premultiplied colour, coverage)
 layout(set = 1, binding = 7) uniform sampler2D u_sv_aux;     // x the smoke's coverage, y its mean distance, z the view depth it was drawn against, w the ground's shade
@@ -40,6 +42,9 @@ layout(set = 1, binding = 11) uniform sampler3D u_sv_vel2;   // ... its air
 layout(set = 1, binding = 12) uniform sampler3D u_sv_dye3;   // the FIELD: its smoke,
 layout(set = 1, binding = 13) uniform sampler3D u_sv_lightC; // ... its light (a: optical depth towards the sun),
 layout(set = 1, binding = 14) uniform sampler3D u_sv_light2C; // ... towards the sky
+layout(set = 1, binding = 15) uniform sampler3D u_sv_e;      // the three grids' second carried pattern (xyz: how far the air has come since ITS start; dye.yzw is the first's)
+layout(set = 1, binding = 16) uniform sampler3D u_sv_e2;     // ... and w how turbulent the air is
+layout(set = 1, binding = 17) uniform sampler3D u_sv_e3;
 
 // 1 inside the grid, 0 at its side faces and its top (engine/smoke_volume.h inside_weight). q: 0..1.
 float sv_fade(vec3 q) {
