@@ -14,7 +14,7 @@
 // VIBE_TEST_SMOKE_COLD=1 (cold air: steam), VIBE_SHOT_SEQ=<every>,<count> (with --screenshot P.png
 // --screenshot-after N: `count` more pictures P_s0.png .. before it, `every` frames apart, the last one
 // `every` frames before N - a sequence to judge motion by), VIBE_TEST_BURNOUT / VIBE_TEST_JEEP_SKID /
-// VIBE_TEST_JEEP_TURBO (jeep.cpp) stage a burnout, a slide, the boost.
+// VIBE_TEST_JEEP_TURBO (jeep.cpp) stage a burnout, a slide, the boost; VIBE_TEST_DONUT a doughnut.
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/vk_engine/state/environment.h"
@@ -59,6 +59,7 @@ glm::vec3 g_air_want{0.0f};                     // where the smoke is thought to
 bool g_air_have_want = false;
 glm::vec3 g_air_want2{0.0f};                    // ... and the outer grid's (the cloud: further downwind, slower)
 bool g_air_have_want2 = false;
+glm::vec3 g_air_plane_at{0.0f};                // where the car stood when the road's plane was taken
 int g_floor_missing = 0;                        // ground heights under the outer grid not yet asked for
 float g_air_floor_y = 0.0f, g_air_floor_d = 0.0f;   // the road under the smoke (kept from when it was made)
 glm::vec3 g_air_floor_n{0.0f, 1.0f, 0.0f};
@@ -403,20 +404,23 @@ void VulkanEngine::car_smoke_tick(float dt) {
                 g_air_floor_n = up.y > 0.94f ? up : glm::vec3(0.0f, 1.0f, 0.0f);
                 g_air_floor_d = up.y > 0.94f ? lowest - 0.06f : p0.y;
                 g_air_floor_y = p0.y;
+                g_air_plane_at = p0;
             } else if (g_air_have_want) g_air_want += wind_h * (smokevol::kWindShareMid * 0.6f * dt);      // (it follows the smoke downwind, slower than the wind: the old smoke counts too)
-            else { g_air_want = p0 - fwd * 2.0f; g_air_have_want = true; g_air_floor_n = glm::vec3(0.0f, 1.0f, 0.0f); g_air_floor_d = g_air_floor_y = p0.y; }
+            else { g_air_want = p0 - fwd * 2.0f; g_air_have_want = true; g_air_floor_n = glm::vec3(0.0f, 1.0f, 0.0f); g_air_floor_d = g_air_floor_y = p0.y; g_air_plane_at = p0; }
             sv.focus = g_air_want;
             // THE OUTER GRID lies over the cloud: where the smoke is, pushed downwind by what the wind carries it in
-            // some seconds (no more than 14 m), followed slowly; the car is never nearer than 10 m to one of its sides.
+            // some seconds (no more than 14 m), followed slowly; while the car smokes it is never nearer than 10 m to one
+            // of its sides. A car that has stopped smoking and drives off leaves both grids where the cloud is: the cloud
+            // hangs there as it was (it does not turn into particles because its maker left).
             {
                 glm::vec3 push = wind_h * (smokevol::kWindShareMid * 7.0f);
                 if (const float pl = glm::length(push); pl > 14.0f) push *= 14.0f / pl;
                 const glm::vec3 target2 = g_air_want + push;
                 if (!g_air_have_want2) { g_air_want2 = target2; g_air_have_want2 = true; }
                 else g_air_want2 += (target2 - g_air_want2) * (1.0f - std::exp(-dt / 3.0f));
-                g_air_want2 = smokevol::focus_for(g_air_want2, p0, half_len + 0.4f, 10.0f, smokevol::extent_outer());
+                if (!sv.src.empty()) g_air_want2 = smokevol::focus_for(g_air_want2, p0, half_len + 0.4f, 10.0f, smokevol::extent_outer());
                 sv.focus_outer = g_air_want2;
-                sv.car = p0;
+                sv.car = g_air_plane_at;
                 // THE GROUND under it, as it is drawn from close by: a road's own surface (its crown and cross fall),
                 // else the ground with its close relief; where people stand on something built (a pad), that. Asked for
                 // once a lattice point, 48 a frame at most, those round the car first (engine/smoke_volume.h FloorMap).
@@ -424,7 +428,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
                     const glm::ivec2 first = smokevol::floor_first(smokevol::origin_cell_outer(sv.focus_outer, g_air_floor_y));
                     const bool home = globe::current().home;
                     const float wl = rt_.water_level;
-                    g_floor_missing = sv.floor.fill(first.x, first.y, glm::vec2(p0.x, p0.z), 48, [&](float x, float z) {
+                    g_floor_missing = sv.floor.fill(first.x, first.y, glm::vec2(g_air_plane_at.x, g_air_plane_at.z), 48, [&](float x, float z) {
                         float y = people_ground(x, z);
                         if (home) {
                             if (float rd = 0.0f, rh = 0.0f, rs = 0.0f; highway::nearest(x, z, 8.0f, rd, rh, rs) && rd < 5.6f) y = std::max(y, rh - highway::cross_fall(rd));

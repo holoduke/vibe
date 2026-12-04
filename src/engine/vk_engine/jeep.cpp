@@ -1643,6 +1643,23 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
     // handbrake is the handbrake (a slide). VIBE_TEST_BURNOUT=<s0>,<s1>[,<steer>[,<hold>]]: held from s0 to s1
     // seconds at the wheel, the throttle down until <hold> (4) s after, the wheel at <steer> (-1..1; with a
     // long hold: round and round on the power) (tests).
+    // VIBE_TEST_DONUT=<s0>,<s1>[,<steer>]: from s0 to s1 seconds at the wheel the throttle is down and the wheel at <steer>
+    // (1: full lock), and nothing eases the throttle (as with the handbrake, but without its brakes): the car goes round
+    // and round on the power, its rear tyres spinning (tests: a doughnut's smoke. A player's foot is eased - see
+    // THE MUSCLE CAR'S RIGHT FOOT below - so this is a staged thing, not something the keys do).
+    bool donut_now = false;
+    if (static const char* td = std::getenv("VIBE_TEST_DONUT"); td) {
+        static float s0 = 1.0f, s1 = 12.0f, st = 1.0f, tt = 0.0f; static bool rd = false;
+        if (!rd) { rd = true; std::sscanf(td, "%f,%f,%f", &s0, &s1, &st); }
+        tt += dt;
+        donut_now = tt > s0 && tt < s1;
+        hand = 0.0f; throttle = donut_now ? 1.0f : 0.0f; steer_in = donut_now ? st : 0.0f;
+        if (static float lt = 0.0f; tt - lt > 0.5f && tt < s1 + 3.0f) {
+            lt = tt;
+            log::infof("[jeep] doughnut test %.1f s: %.1f km/h, %.0f rpm, gear %d, rear wheels %.1f / %.1f rad/s, heading %.0f deg", double(tt), double(speed * 3.6f), double(J.st.rpm), J.st.gear,
+                       double(J.st.wheel_spin[2]), double(J.st.wheel_spin[3]), double(glm::degrees(std::atan2(fwd.x, -fwd.z))));
+        }
+    }
     {
         static const char* tb = std::getenv("VIBE_TEST_BURNOUT");
         if (tb) {
@@ -1731,7 +1748,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             if (J.st.wheel_contact[w] && (w >= 2 || J.tune.front_drive > 0.05f)) slip = std::max(slip, J.st.wheel_slip[w]);
         // (2026-12-03: the muscle car has none worth the name - its wheels may spin twice as far before it eases, and it eases less)
         const bool loose = J.rear_lift > 0.0f && J.tune.front_drive < 0.05f;
-        float cut = (hand > 0.5f || speed < 4.0f) ? 1.0f : glm::clamp(1.0f - (slip - (loose ? 0.50f : 0.22f)) * (loose ? 1.2f : 2.2f), loose ? 0.65f : 0.40f, 1.0f);      // (from a standstill the wheels may spin: that is how it gets away)
+        float cut = (hand > 0.5f || donut_now || speed < 4.0f) ? 1.0f : glm::clamp(1.0f - (slip - (loose ? 0.50f : 0.22f)) * (loose ? 1.2f : 2.2f), loose ? 0.65f : 0.40f, 1.0f);      // (from a standstill the wheels may spin: that is how it gets away)
         // THE MUSCLE CAR'S RIGHT FOOT (2026-12-04, the owner: "the muscle car has no grip at all, it only spins.
         // you only hear the engine at full revs"). What it was: 640 Nm x 2.52 x 3.55 is 16 kN at the rear tyres,
         // which hold 8; under 4 m/s nothing eased the throttle at all, and above it only to 65 % - still more than
@@ -1748,10 +1765,10 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             // (measured 2026-12-04 with room 2.2 + 0.06 v over 3: it sat at 4.5 m/s of slip, where the tyres have
             //  let go most of what they hold - 0-100 in 9.3 s. The tyres hold best under 1 m/s.)
             const float room = 1.0f + 0.03f * std::abs(v_fwd);
-            cut = hand > 0.5f ? 1.0f : glm::clamp(1.0f - (ss - room) / 1.6f, 0.15f, 1.0f);
+            cut = hand > 0.5f || donut_now ? 1.0f : glm::clamp(1.0f - (ss - room) / 1.6f, 0.15f, 1.0f);
             static float foot = 0.0f;
             foot = throttle > 0.05f ? std::min(1.0f, foot + dt / 0.45f) : 0.0f;
-            if (forward > 0.0f && hand <= 0.5f) forward *= 0.30f + 0.70f * foot;
+            if (forward > 0.0f && hand <= 0.5f && !donut_now) forward *= 0.30f + 0.70f * foot;
         }
         J.tc += (cut - J.tc) * std::min(1.0f, dt * (cut < J.tc ? 30.0f : 6.0f));
         if (forward > 0.0f) forward *= J.tc;
@@ -2254,9 +2271,12 @@ void VulkanEngine::jeep_after_sim(float dt) {
     }
     // (it swings round after the car more slowly while the car tumbles)
     J.cam_yaw += std::remainder(car_yaw - J.cam_yaw, 6.2831853f) * std::min(1.0f, dt * glm::mix(4.5f, 1.2f, J.cam_tumble));
-    // (VIBE_TEST_JEEP_ORBIT=<yaw>[,<pitch>][,<distance>][,<rad/s>]: the view held round the car, or going round it at a steady rate - tests)
-    if (static const char* ob = std::getenv("VIBE_TEST_JEEP_ORBIT"); ob) { float d = J.cam_dist, spin = 0.0f; static float turned = 0.0f; std::sscanf(ob, "%f,%f,%f,%f", &J.orbit_yaw, &J.orbit_pitch, &d, &spin); J.cam_dist = d; turned += spin * dt; J.orbit_yaw += turned; }
-    player_.yaw = J.cam_yaw + J.orbit_yaw;
+    // (VIBE_TEST_JEEP_ORBIT=<yaw>[,<pitch>][,<distance>][,<rad/s>[,<fixed>]]: the view held round the car, or going round it at a steady rate - tests.
+    //  <fixed> 1: <yaw> is the world's, the view does not turn with the car (a slide seen from one side); 2: and it stays where the car was when
+    //  the hook first ran (a doughnut seen from a place that stands still))
+    int orbit_fixed = 0;
+    if (static const char* ob = std::getenv("VIBE_TEST_JEEP_ORBIT"); ob) { float d = J.cam_dist, spin = 0.0f; static float turned = 0.0f; std::sscanf(ob, "%f,%f,%f,%f,%d", &J.orbit_yaw, &J.orbit_pitch, &d, &spin, &orbit_fixed); J.cam_dist = d; turned += spin * dt; J.orbit_yaw += turned; }
+    player_.yaw = (orbit_fixed ? 0.0f : J.cam_yaw) + J.orbit_yaw;
     player_.pitch = kPitch + J.orbit_pitch;
     last_yaw = player_.yaw; last_pitch = player_.pitch;
     const glm::vec3 look(std::sin(player_.yaw) * std::cos(player_.pitch), std::sin(player_.pitch), -std::cos(player_.yaw) * std::cos(player_.pitch));
@@ -2279,6 +2299,7 @@ void VulkanEngine::jeep_after_sim(float dt) {
     const glm::vec3 com(B * glm::vec4(0.0f, J.tune.com_height, 0.5f * (J.wheel_pos[0].z + J.wheel_pos[2].z), 1.0f));
     const glm::vec3 pivot = kCamOld ? glm::vec3(B[3]) + glm::vec3(0.0f, J.cam_h, 0.0f) : com + glm::vec3(0.0f, J.cam_h - J.tune.com_height, 0.0f);
     glm::vec3 want = pivot - look * dist;
+    if (orbit_fixed == 2) { static const glm::vec3 stood = pivot; want = stood - look * J.cam_dist; }
     // (not under the ground, and not through a hill between it and the car: the ground along
     //  the line from the car to the view is looked at, and the view goes up over it)
     {

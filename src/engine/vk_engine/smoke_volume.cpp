@@ -16,6 +16,12 @@
 //      grid's air (binding 15) and is carried by it; a tyre-smoke particle is hidden inside the grid
 //      and shows where the grid ends (engine/smoke_volume.h inside_weight) - the hand-over.
 //      engine/smoke_volume.h is what car_smoke.cpp tells it.
+//   3. THE CLOUD (fourth round, 2026-12-04): a second, OUTER grid of the same cells at 0.4 m (51 x 19 x 51 m) that
+//      lies over the cloud. The same passes run for it, one step for two of the inner grid's; where the inner grid
+//      lies it is told what the inner grid holds, and the inner grid's inflow is its air. The march goes through
+//      both (short steps in the inner grid, longer ones outside), lit through both light volumes. The ground under
+//      the grids is a lattice of heights in the simulation's inputs (car_smoke.cpp fills engine/smoke_volume.h
+//      FloorMap); the car's own tyre-smoke particles show only beyond the outer grid.
 //
 // The setting `smoke_volume` (menu; VIBE_SMOKE_VOLUME=0|1 wins): 0 = particles only, as round two.
 // VIBE_SMOKE_LOOK=0 the procedural billow (round one), 1 the flipbook (default when the file is there).
@@ -150,6 +156,7 @@ struct SmokeVol {
     glm::ivec3 cell2{0}; bool have_cell2 = false, live2 = false;      // the outer grid
     float acc2 = 0.0f;                      // the outer grid's time not yet simulated (it steps every other step of the inner's)
     int log_steps2 = 0, floor_known = 0;
+    float floor_lo = 0.0f, floor_hi = 0.0f;  // the lowest and highest ground under the outer grid (VIBE_LOG_SMOKE)
     float idle = 99.0f;                     // seconds since a wheel smoked into it
     bool live = false;                      // the grid holds moving air (and smoke)
     bool volume = false;                    // ... and the smoke itself
@@ -584,11 +591,13 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
             const glm::ivec2 first = floor_first(volume ? cell2 : origin_cell_outer(in.focus, in.floor_y));
             const float ny = std::max(in.floor_n.y, 0.2f);
             int known = 0;
+            G.floor_lo = 1.0e9f; G.floor_hi = -1.0e9f;
             for (int j = 0; j < kFloorN; ++j) for (int i = 0; i < kFloorN; ++i) {
                 float h = 0.0f;
                 if (in.floor.get(first.x + i, first.y + j, h)) ++known;
                 else { const glm::vec2 p = FloorMap::place(first.x + i, first.y + j); h = (in.floor_d - in.floor_n.x * p.x - in.floor_n.z * p.y) / ny; }
                 u.hgt[j * kFloorN + i] = h;
+                G.floor_lo = std::min(G.floor_lo, h); G.floor_hi = std::max(G.floor_hi, h);
             }
             G.floor_known = known;
             const glm::vec2 p0 = FloorMap::place(first.x, first.y);
@@ -754,8 +763,8 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
 
     static const bool log_on = std::getenv("VIBE_LOG_SMOKE") != nullptr;
     if (log_on && (G.log_t += dt) >= 1.0f) {
-        log::infof("[smoke] volume: corner (%.1f %.1f %.1f), the outer grid's (%.1f %.1f %.1f) with %d of %d ground heights, %zu wheels, %zu lamps, road %.2f, body %d; %d + %d steps in %d frames (%d passes a step), marched at 1/%d, smoke in the grid %s, drawn %s, %.1f s since a wheel smoked; wind %.1f %.1f %.1f; look %d, air %d",
-                   double(org.x), double(org.y), double(org.z), double(org2.x), double(org2.y), double(org2.z), G.floor_known, kFloorN * kFloorN, n, in.lamps.size(), double(in.floor_y), in.box ? 1 : 0, G.log_steps, G.log_steps2, G.log_frames, 8 + kPressureSteps, G.div,
+        log::infof("[smoke] volume: corner (%.1f %.1f %.1f), the outer grid's (%.1f %.1f %.1f) with %d of %d ground heights (%.2f .. %.2f m), %zu wheels, %zu lamps, road %.2f, body %d; %d + %d steps in %d frames (%d passes a step), marched at 1/%d, smoke in the grid %s, drawn %s, %.1f s since a wheel smoked; wind %.1f %.1f %.1f; look %d, air %d",
+                   double(org.x), double(org.y), double(org.z), double(org2.x), double(org2.y), double(org2.z), G.floor_known, kFloorN * kFloorN, double(G.floor_lo), double(G.floor_hi), n, in.lamps.size(), double(in.floor_y), in.box ? 1 : 0, G.log_steps, G.log_steps2, G.log_frames, 8 + kPressureSteps, G.div,
                    G.volume ? "yes" : "no", G.drawn ? "yes" : "no", double(G.idle), double(wind_vel_.x), double(wind_vel_.y), double(wind_vel_.z), smoke_look(), smoke_air());
         G.log_t = 0.0f; G.log_steps = 0; G.log_steps2 = 0; G.log_frames = 0;
     }

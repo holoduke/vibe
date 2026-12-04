@@ -55,6 +55,9 @@ float sv_density(vec3 p, bool fine, out vec3 q1, out vec3 q2, out float w1) {
     // "red blotches" of the night pictures. look1_n3.png against look2_n4.png, the same smoke without the noise.)
     float cut = min(SV.look.x, dens * 0.55) * (1.0 - lump);
     if (fine) cut += min(SV.look.z, dens * 0.25) * (1.0 - textureLod(u_sv_noise, np * 1.20 + 0.31, 0.0).g);
+    // (the outer grid's cells are 0.4 m: the cloud out there would be one soft mass. Billows a few metres across are
+    //  cut into it by the same noise looked up three times as wide - big gaps between billows, not pin holes)
+    if (w1 < 1.0) cut = min(cut + dens * 0.5 * (1.0 - textureLod(u_sv_noise, np * 0.13 + 0.17, 0.0).r) * (1.0 - w1), dens * 0.88);
     return max(dens - cut, 0.0) * SV.look.y;
 }
 
