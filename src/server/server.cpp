@@ -1,6 +1,8 @@
 // THE SERVER MODULE - see server.h.
 #include "server/server.h"
 
+#include "npc/cost.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -31,6 +33,7 @@ void Server::step(float dt, float fast) {
 
 // ---- the gates' booms (npc/gate.h): every barrier's step, its bar on the lane ----
 void Server::step_gates(float dt) {
+    npc::cost::Scope cs_(npc::cost::Lights);
     npc::VehicleSpace& V = space_;
     // (what each one sees, and the locks, as the step began)
     std::vector<bool> down(w_.gates.size());
@@ -55,6 +58,7 @@ void Server::step_gates(float dt) {
 // ---- the traffic centre and the bars of its red lights ----
 void Server::step_lights(float dt) {
     if (w_.lights.empty()) return;
+    npc::cost::Scope cs_(npc::cost::Lights);
     npc::VehicleSpace& V = space_;
     // THE CENTRE: it sees the space as the last step left it (every system's vehicles; the bars are no vehicles)
     w_.centre.tick(dt, V);
@@ -73,6 +77,7 @@ void Server::step_lights(float dt) {
 // Who is near is looked up five times a second (a door is slow; the people are many); the leaves move every step.
 void Server::step_doors(float dt, const std::vector<glm::vec3>* feet) {
     if (w_.doors.empty()) return;
+    npc::cost::Scope cs_(npc::cost::Doors);
     door_scan_ -= dt;
     if (door_scan_ <= 0.0f) {
         door_scan_ = 0.2f;
@@ -177,10 +182,10 @@ void Server::step_npc(float dt) {
     for (float left = dt; left > 1e-5f; left -= 0.1f) npc_->update(std::min(left, 0.1f));
 }
 
-void Server::step_medic(float dt) { if (medic_) medic_->update(dt); }
-void Server::step_taxi(float dt) { if (taxi_) taxi_->step(dt); }
-void Server::step_quarry(float dt) { if (quarry_) quarry_->update(dt); }
-void Server::step_works(float dt) { if (works_) { works_->update(dt); log_ += works_->take_log(); } }
+void Server::step_medic(float dt) { if (medic_) { npc::cost::Scope cs_(npc::cost::Medic); medic_->update(dt); } }
+void Server::step_taxi(float dt) { if (taxi_) { npc::cost::Scope cs_(npc::cost::Taxi); taxi_->step(dt); } }
+void Server::step_quarry(float dt) { if (quarry_) { npc::cost::Scope cs_(npc::cost::Quarry); quarry_->update(dt); } }
+void Server::step_works(float dt) { if (works_) { npc::cost::Scope cs_(npc::cost::Works); works_->update(dt); log_ += works_->take_log(); } }
 
 void Server::step_services(float dt) {
     step_security(dt);
@@ -190,6 +195,7 @@ void Server::step_services(float dt) {
 // ---- the security centre (npc/security.h): dispatch, and the flares before a scene that is held ----
 void Server::step_security(float dt) {
     if (!security_on_ || !npc_ || npc_->replica() || dt <= 0.0f) return;
+    npc::cost::Scope cs_(npc::cost::Security);
     sec_acc_ += dt;
     if (sec_acc_ < 0.2f) return;
     const float step = sec_acc_; sec_acc_ = 0.0f;
@@ -231,6 +237,7 @@ void Server::step_security(float dt) {
 // ---- the sharks (npc/shark.h): streamed round every player, every player in the water is prey ----
 void Server::step_sharks(float dt) {
     if (!sea_on_ || !sea_.top || !sea_.bed) return;
+    npc::cost::Scope cs_(npc::cost::Sharks);
     std::vector<glm::vec3> eyes;
     std::vector<sk::Prey> prey;
     for (const PlayerIn& p : players_) {
@@ -261,6 +268,7 @@ uint32_t Server::stamp_ms(uint32_t now_ms) {
 }
 
 void Server::entities(std::vector<Ent>& out, uint32_t now_ms) {
+    npc::cost::Scope cs_(npc::cost::Replication);
     const uint32_t stamp = stamp_ms(now_ms);
     if (npc_ && !npc_->replica()) views_to_ents(npc_->state(), stamp, cut_, out);
     world_to_ents(w_, out);

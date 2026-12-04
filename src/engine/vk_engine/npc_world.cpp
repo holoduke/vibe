@@ -34,6 +34,7 @@
 #include <filesystem>
 #include <glm/gtc/matrix_transform.hpp>
 #include "npc/npc.h"
+#include "npc/cost.h"
 #include "npc/foot_height.h"
 #include "engine/vk_engine/ground_close.h"
 #include "engine/vk_engine/npc_anim_log.h"
@@ -749,7 +750,13 @@ static void npc_feet_on_ground_impl(std::vector<npc::View>& views, float dt, con
 }
 
 void VulkanEngine::npc_tick(float dt) {
-
+    // VIBE_LOG_NPC_COST=1 (npc/cost.h): every 600 frames what each NPC system cost a frame, mean and worst, and the
+    // agents per level of simulation. A frame of the meter runs from here to here (=<n>: every n frames).
+    {
+        static const int every = [] { const char* e = std::getenv("VIBE_LOG_NPC_COST"); const int v = e ? std::atoi(e) : 0; npc::cost::enable(e != nullptr); return v > 1 ? v : 600; }();
+        std::string line;
+        if (npc::cost::end_frame(line, every)) log::infof("%s", line.c_str());
+    }
     static_assert(sizeof(npc_gone_) / sizeof(npc_gone_[0]) >= size_t(npc::kMaxViews) && sizeof(npc_nodriver_) / sizeof(npc_nodriver_[0]) >= size_t(npc::kMaxViews), "a place for every agent");
     // Made once the road and the station are there (the road is built on another thread).
     if (!npc_) {
@@ -882,7 +889,7 @@ void VulkanEngine::npc_tick(float dt) {
     } else if (role == net::Role::Host) {
         std::vector<std::pair<uint32_t, glm::vec3>> cl;
         if (mp_) for (const MpAvatar& a : mp_->avatars) if (a.id && a.present) cl.push_back({ a.id, glm::vec3(a.st.px, a.st.py, a.st.pz) });
-        srv_host_send(*net_, cl, npc_.get(), dt);
+        { npc::cost::Scope cs_(npc::cost::Replication); srv_host_send(*net_, cl, npc_.get(), dt); }
     }
     // (VIBE_NPC_FAST=<n>: n times as fast - to watch an hour of their life in minutes)
     static const float kFast = std::getenv("VIBE_NPC_FAST") ? float(std::atof(std::getenv("VIBE_NPC_FAST"))) : 1.0f;
@@ -912,7 +919,7 @@ void VulkanEngine::npc_tick(float dt) {
         npc_->set_eye_dirs(eye_dirs);
         signals_tick(dt);                      // (traffic lights: signals.cpp)
         npc_feed_obstacles();                  // (and the players' cars: the traffic keeps behind them and goes round them - jeep.cpp)
-        vspace_tick(feet, eyes, eye_dirs);     // (one space for every vehicle: the players' cars and feet in it, every system given it - vehicle_space_world.cpp)
+        { npc::cost::Scope cs_(npc::cost::Space); vspace_tick(feet, eyes, eye_dirs); }     // (one space for every vehicle: the players' cars and feet in it, every system given it - vehicle_space_world.cpp)
         // THE CROWD (npc/crowd.h): the bodies that lie (every ragdoll - the NPC world's dead, the players',
         // the soldiers'; the same body keeps its number) and the paramedics there, twice a second; a crash heard.
         static float crowd_feed = 0.0f;
@@ -988,7 +995,7 @@ void VulkanEngine::npc_tick(float dt) {
     works_place();
     road_fit_log(npc_views_);      // (VIBE_LOG_ROADFIT: medic_world.cpp)
     { CPU_SCOPE("+npc-cars"); npc_cars_place(npc_views_, dt); }
-    car_hits_tick(dt);                     // (cars that strike people: car_hits.cpp)
+    { npc::cost::Scope cs_(npc::cost::Hits); car_hits_tick(dt); }                     // (cars that strike people: car_hits.cpp)
     // VIBE_LOG_NPC_SMOOTH=1: how evenly the NPC cars' drawn bodies move (2026-12-01, "the ambulances and the
     // lorries move in steps"): per shown car that drives, the drawn speed (the body's ground-plan move over the
     // VIBE_LOG_PILE=1 (2026-12-04, "a car parked with dozens of people inside"): every 5 s, every car of the

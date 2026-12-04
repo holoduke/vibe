@@ -357,6 +357,7 @@ add_library(vibe_core STATIC
     src/npc/security.cpp
     src/npc/manoeuvre.cpp
     src/npc/taxi.cpp
+    src/npc/cost.cpp
     src/engine/car_damage.cpp
     src/engine/car_deform.cpp
     src/engine/cage_car.cpp

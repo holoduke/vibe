@@ -1,5 +1,6 @@
 // THE COMMUTERS: see commute.h.
 #include "npc/commute.h"
+#include "npc/cost.h"
 #include "npc/turn_round.h"
 #include "npc/hazard.h"
 #include "npc/manoeuvre.h"

@@ -2,6 +2,7 @@
 #include "npc/npc.h"
 #include "npc/car_kinds.h"
 #include "npc/commute.h"
+#include "npc/cost.h"
 #include "npc/vehicle_space.h"
 #include "npc/hazard.h"
 #include "npc/manoeuvre.h"
@@ -3139,7 +3140,7 @@ struct World::Impl {
     // ---------------------------------------------------------------- THE COMMUTERS (npc/commute.h)
     // They see this world's cars (on the course: where along it and in which lane) and the players'.
     void step_commute() {
-        planner.tick();                                  // (the plans that wait: so many nodes a step, in turn)
+        { cost::Scope cs_(cost::Planner); planner.tick(); }      // (the plans that wait: so many nodes a step, in turn)
         if (!commute || commute->count() == 0) return;
         c_others.clear();
         for (const Agent& a : agents) {
@@ -3525,6 +3526,8 @@ struct World::Impl {
         }
     }
     void step() {
+        cost::note_step();
+        { cost::Scope cs_(cost::Space);
         build_things();
         peds.swap(peds_next); peds_next.clear(); all_w = walkers; all_w.insert(all_w.end(), peds.begin(), peds.end());
         for (const Agent& a : agents) vs_publish(a);              // (where each car stands now: npc/vehicle_space.h)
@@ -3541,11 +3544,15 @@ struct World::Impl {
                 o.aside = 5.0f;
             }
         }
+        }
+        { cost::Scope cs_(cost::Traffic);
         for (Agent& a : agents) if (a.kind == Kind::Car) { step_car(a, kStep); vs_publish(a); }
-        step_commute();
+        }
+        { cost::Scope cs_(cost::Commuters); step_commute(); }
         wake_zones();
         if (space) { vs_prev.resize(agents.size()); for (size_t i = 0; i < agents.size(); ++i) vs_prev[i] = agents[i].pos; }      // (where everybody stood before this step: keep_out_of_vehicles)
-        crowd_threats(); crowd_tick(kStep); crowd_gather();      // (THE CROWD)
+        { cost::Scope cs_(cost::Crowd); crowd_threats(); crowd_tick(kStep); crowd_gather(); }      // (THE CROWD)
+        cost::Scope cs_(cost::People);
         for (Agent& a : agents) if (a.kind == Kind::Person) step_person(a, kStep);
         // (and once more when everybody has moved: somebody who got up from a seat, or out of a
         //  car, stands where a walker was passing - the walker steps clear)
@@ -4097,7 +4104,7 @@ void World::update(float frame_dt) {
         w.acc -= kStep;
         w.prev = w.cur;
         w.step();
-        w.snapshot(w.cur);
+        { cost::Scope cs_(cost::Space); w.snapshot(w.cur); }
     }
 }
 
