@@ -25,56 +25,84 @@ layout(location = 1) out vec4 outAux;
 
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
-vec3 g_ext, g_ext2;
+vec3 g_ext, g_ext2, g_ext3;
 vec3 g_L;
 
-// The density at a world place. Two grids (engine/smoke_volume.h): the inner one round the wheels and
-// the outer one, the cloud; w1 is the inner grid's share there (q1, q2: the place in each, 0..1).
-float sv_density(vec3 p, bool fine, out vec3 q1, out vec3 q2, out float w1) {
-    q2 = (p - SV.org2.xyz) / g_ext2;
-    q1 = (p - SV.org.xyz) / g_ext;
-    w1 = 0.0;
-    float w2 = sv_fade2(q2);
-    if (w2 <= 0.0) return 0.0;
-    w1 = sv_fade(q1);
-    vec4 d = w1 < 1.0 ? textureLod(u_sv_dye2, q2, 0.0) : vec4(0.0);
-    if (w1 > 0.0) d = mix(d, textureLod(u_sv_dye, q1, 0.0), w1);
-    float dens = d.x * w2;
+// Where a world place lies in the three grids (0..1 each) and each finer grid's share there.
+struct At { vec3 q1, q2, q3; float w1, w2, w3; };
+
+// The density at a world place. Three grids (engine/smoke_volume.h): the finest round the wheels, the cloud,
+// the field; w1 is the finest grid's share there against the cloud's, w2 the cloud's against the field's, w3 the
+// field's against nothing.
+float sv_density(vec3 p, bool fine, out At A) {
+    A.q3 = (p - SV.org3.xyz) / g_ext3;
+    A.q2 = (p - SV.org2.xyz) / g_ext2;
+    A.q1 = (p - SV.org.xyz) / g_ext;
+    A.w1 = 0.0; A.w2 = 0.0;
+    A.w3 = sv_fade3(A.q3);
+    if (A.w3 <= 0.0) return 0.0;
+    A.w2 = sv_fade2(A.q2);
+    vec4 d = A.w2 < 1.0 ? textureLod(u_sv_dye3, A.q3, 0.0) : vec4(0.0);
+    if (A.w2 > 0.0) {
+        A.w1 = sv_fade(A.q1);
+        vec4 d2 = A.w1 < 1.0 ? textureLod(u_sv_dye2, A.q2, 0.0) : vec4(0.0);
+        if (A.w1 > 0.0) d2 = mix(d2, textureLod(u_sv_dye, A.q1, 0.0), A.w1);
+        d = mix(d, d2, A.w2);
+    }
+    float dens = d.x * A.w3;
     if (dens <= 0.002) return 0.0;
     // fine detail: round lumps (what makes the cauliflower), then wisps - eaten out of the thin end, so a
-    // dense billow keeps its body and its EDGE breaks up
+    // dense billow keeps its body and its EDGE breaks up. The noise is looked up WHERE THE AIR CAME FROM (d.yzw:
+    // the grid carries it), so the lumps and wisps travel and curl with the smoke.
     vec3 np = p - SV.wind_int.xyz - d.yzw;
     vec4 n1 = textureLod(u_sv_noise, np * 0.40, 0.0);
     float lump = n1.r;
     // TAKEN OFF, not scaled: a fixed amount of density goes where the noise is low. A dense billow's edge
     // (where the density falls steeply) is moved in and out by it - lumps with a sharp outline -, thin
-    // smoke is left as faint shreds, never as a solid blob.
-    // ... but never more than about half of what is there (0.55 by the lumps, 0.25 by the wisps): thin smoke stays a
-    // haze with soft lumps in it. (Until 2026-12-04 up to all of it went: thin smoke had HOLES, and what was bright
-    // behind it - a tail lamp, the lamp's red pool on the road, the car - showed through them as blotches: the
-    // "red blotches" of the night pictures. look1_n3.png against look2_n4.png, the same smoke without the noise.)
+    // smoke is left as faint shreds, never as a solid blob; but never more than about half of what is there
+    // (thin smoke with holes showed what was bright behind it as blotches).
     float cut = min(SV.look.x, dens * 0.55) * (1.0 - lump);
-    if (fine) cut += min(SV.look.z, dens * 0.25) * (1.0 - textureLod(u_sv_noise, np * 1.20 + 0.31, 0.0).g);
-    // (the outer grid's cells are 0.4 m: the cloud out there would be one soft mass. Billows a few metres across are
-    //  cut into it by the same noise looked up three times as wide - big gaps between billows, not pin holes)
-    if (w1 < 1.0) cut = min(cut + dens * 0.5 * (1.0 - textureLod(u_sv_noise, np * 0.13 + 0.17, 0.0).r) * (1.0 - w1), dens * 0.88);
-    return max(dens - cut, 0.0) * SV.look.y;
+    float wisp = fine ? textureLod(u_sv_noise, np * 1.20 + 0.31, 0.0).g : 0.5;
+    if (fine) cut += min(SV.look.z, dens * 0.30) * (1.0 - wisp);
+    // THE EDGE (2026-12-04: the billows had the outline of cotton wool - the grid's density falls off smoothly, and
+    // with smoke as opaque as a tyre's the outline is where the density is a few hundredths: far under what the
+    // cut above reaches). Where the smoke is thin it is TIMES the noise, from a sixth to twice: the outline breaks
+    // into lumps the size of a fist and shreds between them, and never into clean holes.
+    float edge = 1.0 - smoothstep(0.15, 1.6, dens);
+    float nn = 0.55 * lump + 0.45 * wisp;
+    float brk = mix(1.0, 0.16 + 2.1 * nn * nn, edge * SV.misc.z);
+    // (the coarser grids' cells are 0.4 m and 1.6 m: the cloud out there would be one soft mass. Billows a few metres
+    //  across are cut into it by the same noise looked up three times as wide, and in the field nine times)
+    if (A.w1 < 1.0) cut = min(cut + dens * 0.5 * (1.0 - textureLod(u_sv_noise, np * 0.13 + 0.17, 0.0).r) * (1.0 - A.w1), dens * 0.88);
+    if (A.w2 < 1.0) cut = min(cut + dens * 0.45 * (1.0 - textureLod(u_sv_noise, np * 0.045 + 0.41, 0.0).r) * (1.0 - A.w2), dens * 0.90);
+    return max(dens - cut, 0.0) * brk * SV.look.y;
 }
 
 // THE LIGHT at a place: the optical depth towards the sun and towards the sky, the small lamps' light.
-// The inner grid's light volume looks 7.9 m towards the sun and 4.2 m up (smoke_fluid.comp pass 9: 12
-// and 7 growing steps of its cells); what lies beyond is the outer grid's, read where the inner's look ends.
-void sv_light(vec3 p, vec3 q1, vec3 q2, float w1, out float od, out float od_sky, out vec3 lamps) {
-    od = textureLod(u_sv_lightB, q2, 0.0).a;
-    od_sky = textureLod(u_sv_light2B, q2, 0.0).x;
+// Each grid's light volume looks 86.9 of its cells towards the sun and 41.6 up (smoke_fluid.comp pass 9: 14
+// and 7 growing steps): 8.7 m / 4.2 m in the finest, 34.8 m / 16.6 m in the cloud's. What lies beyond is the next
+// grid's, read where this one's look ends.
+void sv_light(vec3 p, At A, out float od, out float od_sky, out vec3 lamps) {
+    od = textureLod(u_sv_lightC, A.q3, 0.0).a;
+    od_sky = textureLod(u_sv_light2C, A.q3, 0.0).x;
     lamps = vec3(0.0);
-    if (w1 > 0.0) {
-        vec4 l1 = textureLod(u_sv_light, q1, 0.0);
-        float od_far = textureLod(u_sv_lightB, (p + g_L * 7.86 - SV.org2.xyz) / g_ext2, 0.0).a;
-        float far_sky = textureLod(u_sv_light2B, (p + vec3(0.0, 4.16, 0.0) - SV.org2.xyz) / g_ext2, 0.0).x;
-        od = mix(od, l1.a + od_far, w1);
-        od_sky = mix(od_sky, textureLod(u_sv_light2, q1, 0.0).x + far_sky, w1);
-        lamps = l1.rgb * w1;
+    if (A.w2 > 0.0) {
+        vec4 l2 = textureLod(u_sv_lightB, A.q2, 0.0);
+        float od2 = l2.a + textureLod(u_sv_lightC, (p + g_L * 34.76 - SV.org3.xyz) / g_ext3, 0.0).a;
+        float sky2 = textureLod(u_sv_light2B, A.q2, 0.0).x + textureLod(u_sv_light2C, (p + vec3(0.0, 16.64, 0.0) - SV.org3.xyz) / g_ext3, 0.0).x;
+        vec3 lm2 = l2.rgb;
+        if (A.w1 > 0.0) {
+            vec4 l1 = textureLod(u_sv_light, A.q1, 0.0);
+            vec3 pf = p + g_L * 8.69;
+            float od_far = textureLod(u_sv_lightB, (pf - SV.org2.xyz) / g_ext2, 0.0).a + textureLod(u_sv_lightC, (pf + g_L * 34.76 - SV.org3.xyz) / g_ext3, 0.0).a;
+            float far_sky = textureLod(u_sv_light2B, (p + vec3(0.0, 4.16, 0.0) - SV.org2.xyz) / g_ext2, 0.0).x;
+            od2 = mix(od2, l1.a + od_far, A.w1);
+            sky2 = mix(sky2, textureLod(u_sv_light2, A.q1, 0.0).x + far_sky, A.w1);
+            lm2 = mix(lm2, l1.rgb, A.w1);
+        }
+        od = mix(od, od2, A.w2);
+        od_sky = mix(od_sky, sky2, A.w2);
+        lamps = lm2 * A.w2;
     }
 }
 
@@ -85,7 +113,7 @@ void sv_light(vec3 p, vec3 q1, vec3 q2, float w1, out float od, out float od_sky
 float hg1(float mu, float g) { return (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * mu, 1e-4), 1.5); }
 float sv_sun(float mu, float od) {
     float ph = min(0.75 * hg1(mu, 0.55) + 0.25 * hg1(mu, -0.25), 4.0);
-    return 0.25 * ph * exp(-od) + SV.look2.z * (0.5 * exp(-0.25 * od) + 0.5 * exp(-0.05 * od));
+    return 0.25 * ph * exp(-od) + SV.look2.z * (0.6 * exp(-0.12 * od) + 0.4 * exp(-0.02 * od));
 }
 
 void main() {
@@ -112,10 +140,10 @@ void main() {
     vec3 rd = normalize(wp.xyz / wp.w - ro);
     float cosv = max(dot(rd, SV.fwd.xyz), 0.05);
     float t_scene = vd / cosv;
-    g_ext = SV.ext.xyz; g_ext2 = SV.ext2.xyz;
-    // the outer grid's box (all the smoke is in it), and the inner grid's inside it (short steps there)
+    g_ext = SV.ext.xyz; g_ext2 = SV.ext2.xyz; g_ext3 = SV.ext3.xyz;
+    // the field's box (all the smoke is in it), and the two finer grids' inside it (shorter steps there)
     vec3 inv = 1.0 / (abs(rd) + 1e-6) * sign(rd + 1e-9);
-    vec3 a0 = (SV.org2.xyz - ro) * inv, a1 = (SV.org2.xyz + g_ext2 - ro) * inv;
+    vec3 a0 = (SV.org3.xyz - ro) * inv, a1 = (SV.org3.xyz + g_ext3 - ro) * inv;
     vec3 lo = min(a0, a1), hi = max(a0, a1);
     float t0 = max(max(lo.x, lo.y), max(lo.z, 0.05)), t1 = min(min(hi.x, hi.y), hi.z);
     bool hit_scene = t_scene < t1;
@@ -124,13 +152,17 @@ void main() {
     a0 = (SV.org.xyz - ro) * inv; a1 = (SV.org.xyz + g_ext - ro) * inv;
     lo = min(a0, a1); hi = max(a0, a1);
     float ti0 = max(max(lo.x, lo.y), lo.z) - 0.3, ti1 = min(min(hi.x, hi.y), hi.z) + 0.3;
+    a0 = (SV.org2.xyz - ro) * inv; a1 = (SV.org2.xyz + g_ext2 - ro) * inv;
+    lo = min(a0, a1); hi = max(a0, a1);
+    float tm0 = max(max(lo.x, lo.y), lo.z) - 1.0, tm1 = min(min(hi.x, hi.y), hi.z) + 1.0;
 
     // Long steps through clear air, short ones in the smoke: a long step that lands in smoke is taken
     // back and gone over in short ones, and the short ones last until the air has been clear for a while.
     // The steps grow with the distance (a step is never much less than a pixel is wide there).
-    const int kIter = 200;
+    const int kIter = 220;
     float jit = fract(ign(vec2(hp)) + SV.par.y * 0.61803399);
-    #define STEP_AT(t_) ((t_) > ti0 && (t_) < ti1 ? max(SV.look.w, (t_) * 0.005) : max(SV.ext2.w, (t_) * 0.008))
+    float sq = SV.misc.y;
+    #define STEP_AT(t_) (sq * ((t_) > ti0 && (t_) < ti1 ? max(SV.look.w, (t_) * 0.005) : (t_) > tm0 && (t_) < tm1 ? max(SV.ext2.w, (t_) * 0.008) : max(SV.ext3.w, (t_) * 0.012)))
     float t = t0 + 4.0 * STEP_AT(t0) * jit;
 
     vec3 sun = scene.sun_color.rgb * scene.sun_color.a;
@@ -150,9 +182,11 @@ void main() {
     bool in_fine = false;
     for (int i = 0; i < kIter && t < t1; ++i) {
         vec3 p = ro + rd * t;
-        vec3 q1, q2; float w1;
+        At A;
         float fine = STEP_AT(t), coarse = fine * 4.0;
-        float d = sv_density(p, in_fine, q1, q2, w1);
+        float d = sv_density(p, in_fine, A);
+        // (soft where it meets what is solid: the last hand's width before the road, the car, a wall thins out)
+        d *= clamp((t_scene - t) / 0.18, 0.0, 1.0);
         if (!in_fine) {
             if (d > 0.004) { in_fine = true; clear_n = 0; t = max(t - coarse + fine * jit, t0); continue; }
             t += coarse; ++since;
@@ -168,12 +202,12 @@ void main() {
         if (since >= 6) { fxf_light(p, rd, fvis, flocal); since = 0; }
         ++since;
         float od, od_sky; vec3 lamps;
-        sv_light(p, q1, q2, w1, od, od_sky, lamps);
+        sv_light(p, A, od, od_sky, lamps);
         // the lumps' own shade: the light volumes are coarse (0.2 m, 0.8 m) and know nothing of the fine lumps, so
         // the smoke a hand's width towards the sun is looked at too - denser there: this side of a lump is the dark one
-        vec3 q1s, q2s; float w1s;
-        float sd = SV.look2.x * (w1 > 0.5 ? 1.0 : 2.5);
-        float d_sun = sv_density(p + L * sd, false, q1s, q2s, w1s);
+        At As;
+        float sd = SV.look2.x * (A.w1 > 0.5 ? 1.0 : A.w2 > 0.5 ? 2.5 : 8.0);
+        float d_sun = sv_density(p + L * sd, false, As);
         od += max(d_sun * 1.6 - d * 0.6, 0.0) * kx * sd * SV.look2.y;
         vec3 S = sun * fvis * sv_sun(mu, od);
         // the sky from above, the road's bounce from below (more near the road)
@@ -201,15 +235,18 @@ void main() {
     float shade = 0.0;
     if (hit_scene && SV.par.w > 0.0) {
         vec3 ps = ro + rd * (t_scene - 0.06);
-        vec3 q2 = (ps - SV.org2.xyz) / g_ext2;
-        if (all(greaterThan(q2, vec3(0.0))) && all(lessThan(q2, vec3(1.0)))) {
+        vec3 q3 = (ps - SV.org3.xyz) / g_ext3;
+        if (all(greaterThan(q3, vec3(0.0))) && all(lessThan(q3, vec3(1.0)))) {
             // (a little over the ground: the light volume's cell that holds the ground itself is half in it)
-            vec3 q1 = (ps - SV.org.xyz) / g_ext;
-            float w1 = sv_fade(q1);
-            vec3 pl = ps + vec3(0.0, mix(0.30, 0.06, w1), 0.0);
+            float w2 = sv_fade2((ps - SV.org2.xyz) / g_ext2);
+            float w1 = w2 > 0.0 ? sv_fade((ps - SV.org.xyz) / g_ext) : 0.0;
+            vec3 pl = ps + vec3(0.0, mix(mix(1.2, 0.30, w2), 0.06, w1), 0.0);
+            At B;
+            B.q1 = (pl - SV.org.xyz) / g_ext; B.q2 = (pl - SV.org2.xyz) / g_ext2; B.q3 = (pl - SV.org3.xyz) / g_ext3;
+            B.w1 = w1; B.w2 = w2; B.w3 = 1.0;
             float od, od_sky; vec3 lamps;
-            sv_light(pl, (pl - SV.org.xyz) / g_ext, (pl - SV.org2.xyz) / g_ext2, w1, od, od_sky, lamps);
-            float f = sv_fade2(vec3(q2.x, 0.3, q2.z));
+            sv_light(pl, B, od, od_sky, lamps);
+            float f = sv_fade3(vec3(q3.x, 0.3, q3.z));
             // (the sun's share of the light on the ground there, and whether the sun reaches it at all)
             const vec3 kL = vec3(0.2126, 0.7152, 0.0722);
             float sl = dot(sun, kL) * max(L.y, 0.0), kl = dot(sky, kL);

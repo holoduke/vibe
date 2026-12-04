@@ -1543,6 +1543,40 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
         }
     }
 
+    // VIBE_TEST_KEYS="<s>:<keys>;<s>:<keys>;...": THE PLAYER'S OWN KEYS, by the clock (seconds at the wheel; with
+    // VIBE_TEST_JEEP=0,0, which puts the driver in). From each <s> on the keys named are held: W throttle, S brake /
+    // reverse, A left, D right, H the handbrake (space), B the boost (shift); "-" none. They are turned into the
+    // pedal, the wheel and the handbrake exactly as the keyboard's are (the lines above), so everything that stands
+    // between a key and the car - the eased throttle, traction control, the steering's limit - is in the way as it
+    // is for a player. What a test shows with this is what a player gets. The log says twice a second what the car does.
+    if (static const char* tk = std::getenv("VIBE_TEST_KEYS"); tk) {
+        static float tt = 0.0f, lt = 0.0f;
+        tt += dt;
+        const char* now = "-";
+        for (const char* q = tk; q && *q;) {
+            const float s = float(std::atof(q));
+            const char* c = std::strchr(q, ':');
+            if (!c) break;
+            if (tt >= s) now = c + 1;
+            q = std::strchr(c, ';');
+            if (q) ++q;
+        }
+        bool kw = false, ks = false, ka = false, kd = false, kh = false, kb = false;
+        for (const char* q = now; *q && *q != ';'; ++q) { kw |= *q == 'W'; ks |= *q == 'S'; ka |= *q == 'A'; kd |= *q == 'D'; kh |= *q == 'H'; kb |= *q == 'B'; }
+        throttle = (kw ? 1.0f : 0.0f) - (ks ? 1.0f : 0.0f);
+        steer_in = (kd ? 1.0f : 0.0f) - (ka ? 1.0f : 0.0f);
+        hand = kh ? 1.0f : 0.0f;
+        in.sprint = kb;
+        if (tt - lt >= 0.5f) {
+            lt = tt;
+            const glm::vec3 f0 = -glm::vec3(J.st.body[2]);
+            const float vf = glm::dot(J.st.velocity, f0);
+            log::infof("[keys] %.1f s: keys %.*s -> %.0f km/h (%.1f m/s forwards, %.1f sideways), gear %d, %.0f rpm, rear tread %.1f / %.1f m/s, front %.1f / %.1f, slip %.2f %.2f %.2f %.2f, burnout %d, eased to %.2f",
+                       double(tt), int(std::strcspn(now, ";")), now, double(glm::length(J.st.velocity) * 3.6f), double(vf), double(glm::dot(J.st.velocity, glm::normalize(glm::vec3(J.st.body[0])))), J.st.gear, double(J.st.rpm),
+                       double(J.st.wheel_spin[2] * J.wheel_radius), double(J.st.wheel_spin[3] * J.wheel_radius), double(J.st.wheel_spin[0] * J.wheel_radius), double(J.st.wheel_spin[1] * J.wheel_radius),
+                       double(J.st.wheel_slip[0]), double(J.st.wheel_slip[1]), double(J.st.wheel_slip[2]), double(J.st.wheel_slip[3]), J.burnout ? 1 : 0, double(J.tc));
+        }
+    }
     // VIBE_TEST_JEEP_LIFT=<s>: after <s> seconds at the wheel, the foot off the throttle (tests: the change up on lifting off).
     if (static const char* lf = std::getenv("VIBE_TEST_JEEP_LIFT"); lf) {
         if (!std::getenv("VIBE_TEST_JEEP_SKID") && !std::getenv("VIBE_TEST_JEEP_TURN")) J.test_t += dt;
@@ -1690,6 +1724,20 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             log::infof("[jeep] doughnut test %.1f s: %.1f km/h, %.0f rpm, gear %d, rear wheels %.1f / %.1f rad/s, heading %.0f deg", double(tt), double(speed * 3.6f), double(J.st.rpm), J.st.gear,
                        double(J.st.wheel_spin[2]), double(J.st.wheel_spin[3]), double(glm::degrees(std::atan2(fwd.x, -fwd.z))));
         }
+    }
+    // A DOUGHNUT ON THE KEYS (2026-12-04; the owner wants to SEE the tyre smoke in play, and a doughnut is what makes
+    // most of it): the handbrake, the throttle AND the wheel hard over, from all but a standstill. Until now that was
+    // a standing burnout with the wheels turned - the front brakes held the car and it did not go round. Now, with
+    // the wheel over, the brakes are off and nothing eases the throttle (exactly what VIBE_TEST_DONUT stages): the
+    // rear steps out and the car goes round on the power for as long as the three are held. Let the wheel go and it
+    // is a burnout again (if it stands) or a slide. Nothing else of the handling is touched: the handbrake with the
+    // throttle and the wheel straight is the burnout it was, the throttle alone is eased as it was.
+    {
+        static bool on = false;
+        const bool keys = hand > 0.5f && throttle > 0.05f && std::abs(steer_in) > 0.5f;
+        if (!keys) on = false;
+        else if (!on && speed < 3.0f) on = true;
+        if (on) { donut_now = true; hand = 0.0f; }
     }
     {
         static const char* tb = std::getenv("VIBE_TEST_BURNOUT");

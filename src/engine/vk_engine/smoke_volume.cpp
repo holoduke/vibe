@@ -23,6 +23,13 @@
 //      the grids is a lattice of heights in the simulation's inputs (car_smoke.cpp fills engine/smoke_volume.h
 //      FloorMap); the car's own tyre-smoke particles show only beyond the outer grid.
 //
+//   4. THE CASCADE (fifth round, 2026-12-04): a THIRD grid, the field (cells of 1.6 m, 205 x 77 x 205 m), so that what
+//      a car lays while it drives, what hangs over a place and what OTHER cars make is the same simulated smoke; up
+//      to 16 sources (any car's wheels) and 4 car bodies; the air corrected as the smoke is (MacCormack), small
+//      eddies stirred into hot thick smoke, the smoke's swelling at the source, the wind's gusts; the grids rest one
+//      by one (the finest first). The setting `smoke_detail` (0 low .. 3 ultra; VIBE_SMOKE_DETAIL wins) sets the
+//      pressure steps, the air's correction, the march's steps and its picture's size.
+//
 // The setting `smoke_volume` (menu; VIBE_SMOKE_VOLUME=0|1 wins): 0 = particles only, as round two.
 // VIBE_SMOKE_LOOK=0 the procedural billow (round one), 1 the flipbook (default when the file is there).
 // VIBE_SMOKE_AIR=0 the vortons only (round one), 1 the grid only, 2 both (default).
@@ -52,7 +59,6 @@ namespace {
 using namespace smokevol;
 enum { V0, V1, D0, D1, D2, P0, P1, CURL, LIGHT, LIGHT2, kImages };
 constexpr int kSimImages = 8;               // V0 .. CURL: read and written by the passes; LIGHT, LIGHT2 written only
-constexpr int kPressureSteps = 12;          // (even: the last one writes p0, which the gradient reads)
 constexpr int kNoise = 64;
 constexpr float kNoisePeriod = 2.5f;        // metres the noise tiles at as smoke_march.frag looks it up (x 0.4; the wisps x 1.2)
 constexpr VkFormat kHalf = VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -67,14 +73,16 @@ VkExtent3D ext_of(int l) {
 struct In {
     glm::vec4 w_centre_r[kMaxSources], w_axle_hw[kMaxSources], w_vel_spin[kMaxSources], w_patch_smoke[kMaxSources], w_throw_heat[kMaxSources];
     glm::vec4 lamp_pos_r[kMaxLamps], lamp_col[kMaxLamps];
-    glm::vec4 box_c, box_x, box_z, box_vel, floor_pl, par, par2, par3, wind, sun, floor_org, car;
+    glm::vec4 box_c[kMaxBoxes], box_x[kMaxBoxes], box_z[kMaxBoxes], box_vel[kMaxBoxes];
+    glm::vec4 floor_pl, par, par2, par3, par4, wind, sun, floor_org, car, fine_fade;
     float hgt[kFloorN * kFloorN];
 };
+static_assert(kMaxSources == 16 && kMaxBoxes == 4 && kMaxLamps == 4, "smoke_fluid.comp In's arrays");
 static_assert(kFloorN * kFloorN == 1024, "smoke_fluid.comp In.hgt is 256 vec4");
 // shaders/smoke_volume.glsl `MarchU`
 struct MarchU {
     glm::mat4 inv_vp, prev_vp;
-    glm::vec4 org, ext, fwd, par, look, look2, wind_int, wind, albedo, sun_k, lamp_dir, fade, org2, ext2, misc;
+    glm::vec4 org, ext, fwd, par, look, look2, wind_int, wind, albedo, sun_k, lamp_dir, fade, org2, ext2, misc, org3, ext3, fade3;
 };
 
 // The numbers of the look and of the motion (VIBE_SMOKE_TUNE="rate=..,sigma=.." changes them for a run).
@@ -82,25 +90,33 @@ struct Tune {
     float buoy = 2.0f;          // m/s2 per unit of heat
     float conf = 14.0f;         // vorticity confinement
     float conf2 = 14.0f;        // ... in the outer grid
+    float conf3 = 10.0f;        // ... in the field
     float thin2 = 0.03f;        // the smoke's thinning in the outer grid (1/s): the cloud hangs
+    float thin3 = 0.035f;       // ... in the field
     float loss = 0.012f;        // the fixed loss (density a second): the last wisps go
     float loss2 = 0.004f;       // ... in the outer grid
+    float loss3 = 0.0015f;      // ... in the field
+    float swell = 1.5f;         // the room the smoke takes as it comes off a tyre at full smoke (m3/s)
+    float eddy = 5.0f;          // the small eddies stirred into hot thick smoke (m/s2)
+    float gust = 0.35f;         // the gusts: a share of the wind there, per second
+    float edge = 1.0f;          // how far the noise breaks up the thin edge of the smoke (0 not, 1 fully)
+    float step3 = 0.8f;         // the march's shortest step in the field (m)
     float lift = 0.8f;          // the lift of the smoke itself (per density, against heat's 1)
     float cool = 0.25f;         // the heat's fading (1/s)
     float step2 = 0.22f;        // the march's shortest step in the outer grid (m)
     float damp = 0.25f;         // the air's own damping (1/s)
     float thin = 0.05f;         // the smoke's thinning (1/s): with the fixed loss, gone in 10-15 s
-    float rate = 260.0f;        // density a second at a wheel at full smoke
-    float sigma = 5.5f;         // extinction per density (1/m)
-    float lump = 0.55f;         // the density the round lumps take off where the noise is low
+    float rate = 320.0f;        // density a second at a wheel at full smoke
+    float sigma = 12.0f;        // extinction per density (1/m)
+    float lump = 1.0f;          // the density the round lumps take off where the noise is low
     float soft = 1.5f;          // what is left, times this
-    float wisp = 0.22f;         // the density the wisps take off
+    float wisp = 0.45f;         // the density the wisps take off
     float step = 0.07f;         // the march's shortest step (m)
     float shadow = 1.0f;        // the shadow on the ground
     float heat = 3.0f;          // heat a second at a wheel at full smoke
     float sdist = 0.20f;        // how far towards the sun the lumps' own shade is looked for (m)
-    float sshade = 3.5f;        // ... and its strength
-    float multi = 0.70f;        // light scattered many times, against the direct sun
+    float sshade = 1.5f;        // ... and its strength
+    float multi = 0.85f;        // light scattered many times, against the direct sun
     float sky = 0.42f;          // the sky's light on the smoke
     float shell = 0.12f;        // the shell of dragged air round a tyre (m)
     float drag = 0.6f;          // ... its share of the tread's speed
@@ -115,7 +131,8 @@ Tune& tune() {
                                                                  { "lump", &v.lump }, { "soft", &v.soft }, { "wisp", &v.wisp }, { "step", &v.step }, { "shadow", &v.shadow }, { "heat", &v.heat },
                                                                  { "sdist", &v.sdist }, { "sshade", &v.sshade }, { "multi", &v.multi }, { "sky", &v.sky },
                                                                  { "shell", &v.shell }, { "drag", &v.drag }, { "rough", &v.rough }, { "thr", &v.thr },
-                                                                 { "conf2", &v.conf2 }, { "thin2", &v.thin2 }, { "loss", &v.loss }, { "loss2", &v.loss2 }, { "lift", &v.lift }, { "cool", &v.cool }, { "step2", &v.step2 } };
+                                                                 { "conf2", &v.conf2 }, { "thin2", &v.thin2 }, { "loss", &v.loss }, { "loss2", &v.loss2 }, { "lift", &v.lift }, { "cool", &v.cool }, { "step2", &v.step2 },
+                                                                 { "conf3", &v.conf3 }, { "thin3", &v.thin3 }, { "loss3", &v.loss3 }, { "swell", &v.swell }, { "eddy", &v.eddy }, { "gust", &v.gust }, { "step3", &v.step3 }, { "edge", &v.edge } };
             std::string s = e;
             size_t at = 0;
             while (at < s.size()) {
@@ -132,12 +149,12 @@ Tune& tune() {
 
 struct SmokeVol {
     bool tried = false, ok = false, book = false;
-    VkImage image[2][kImages] = {}; VmaAllocation alloc[2][kImages] = {}; VkImageView view[2][kImages] = {};     // [0] the inner grid, [1] the outer
+    VkImage image[kLevels][kImages] = {}; VmaAllocation alloc[kLevels][kImages] = {}; VkImageView view[kLevels][kImages] = {};     // [0] the finest grid, [1] the cloud's, [2] the field's
     VkSampler sampler = VK_NULL_HANDLE, book_sampler = VK_NULL_HANDLE, noise_sampler = VK_NULL_HANDLE, near_sampler = VK_NULL_HANDLE;
     VkImage book_img = VK_NULL_HANDLE; VmaAllocation book_alloc = nullptr; VkImageView book_view = VK_NULL_HANDLE;
     VkImage noise_img = VK_NULL_HANDLE; VmaAllocation noise_alloc = nullptr; VkImageView noise_view = VK_NULL_HANDLE;
-    VkBuffer ubo[2][kFrameOverlap] = {}; VmaAllocation ubo_alloc[2][kFrameOverlap] = {}; void* ubo_ptr[2][kFrameOverlap] = {};
-    VkDescriptorSetLayout dsl = VK_NULL_HANDLE; VkDescriptorPool pool = VK_NULL_HANDLE; VkDescriptorSet set[2][kFrameOverlap] = {};
+    VkBuffer ubo[kLevels][kFrameOverlap] = {}; VmaAllocation ubo_alloc[kLevels][kFrameOverlap] = {}; void* ubo_ptr[kLevels][kFrameOverlap] = {};
+    VkDescriptorSetLayout dsl = VK_NULL_HANDLE; VkDescriptorPool pool = VK_NULL_HANDLE; VkDescriptorSet set[kLevels][kFrameOverlap] = {};
     VkPipelineLayout layout = VK_NULL_HANDLE; VkPipeline pipeline = VK_NULL_HANDLE; VkShaderModule module = VK_NULL_HANDLE;
     // the draw
     VkBuffer mubo[kFrameOverlap] = {}; VmaAllocation mubo_alloc[kFrameOverlap] = {}; void* mubo_ptr[kFrameOverlap] = {};
@@ -152,25 +169,36 @@ struct SmokeVol {
     bool drawn = false;                     // this frame's march was made: smoke_volume_draw / _motion use it
     glm::mat4 prev_vp{1.0f}; bool have_prev = false;
     // the simulation
-    glm::ivec3 cell{0}; bool have_cell = false;
-    glm::ivec3 cell2{0}; bool have_cell2 = false, live2 = false;      // the outer grid
-    float acc2 = 0.0f;                      // the outer grid's time not yet simulated (it steps every other step of the inner's)
-    int log_steps2 = 0, floor_known = 0;
+    glm::ivec3 cell[kLevels] = {};          // each grid's corner, in its own cells
+    bool lives[kLevels] = {};               // the grid holds moving air (and smoke): it is stepped and drawn
+    float owed[kLevels] = {};               // each coarser grid's time not yet simulated (it steps every 2nd / 4th step of the finest clock)
+    unsigned step_n = 0;                    // steps of the finest clock so far
+    int log_stepped[kLevels] = {}, floor_known = 0;
     float floor_lo = 0.0f, floor_hi = 0.0f;  // the lowest and highest ground under the outer grid (VIBE_LOG_SMOKE)
     float idle = 99.0f;                     // seconds since a wheel smoked into it
-    bool live = false;                      // the grid holds moving air (and smoke)
-    bool volume = false;                    // ... and the smoke itself
+    float idle_fine = 99.0f;                // ... since one smoked inside the finest grid
+    bool live = false;                      // any grid is live
+    bool volume = false;                    // ... and holds the smoke itself
     float acc = 0.0f;                       // time not yet simulated
     double wind_int[3] = { 0.0, 0.0, 0.0 };
     float clock = 0.0f;
-    float log_t = 0.0f; int log_steps = 0, log_frames = 0;
+    float log_t = 0.0f; int log_frames = 0;
 } g_sv;
 
 int env_int(const char* k, int def) { const char* v = std::getenv(k); return v && *v ? std::atoi(v) : def; }
-// VIBE_SMOKE_OPT=<bits> (default 1): 1 = the pressure passes read the divergence and the ground's mask from one
-// picture made once a step (smoke_fluid.comp pass 10) instead of working both out again in each of the 12.
-// 0 = the simulation as it was before 2026-12-04.
-int smoke_opt() { static const int v = env_int("VIBE_SMOKE_OPT", 1); return v; }
+// THE QUALITY (the setting `smoke_detail`, 0 low .. 3 ultra; VIBE_SMOKE_DETAIL wins): what a step costs and how
+// finely the volume is marched. Measured at 1280 x 720: docs/ARCHITECTURE.md "Car smoke, fifth round".
+struct Detail {
+    int   pressure;         // Jacobi steps (even: the last one writes p0, which the gradient reads)
+    bool  correct_air;      // the air's MacCormack pass
+    float march;            // the march's steps times this
+    int   full_under;       // the marched picture is the render size itself when the render height is at most this, else half
+    int   max_steps;        // steps of the finest clock a frame
+};
+const Detail& detail_of(int q) {
+    static const Detail d[4] = { { 6, false, 1.7f, 0, 1 }, { 8, true, 1.3f, 600, 2 }, { 12, true, 1.0f, 800, 2 }, { 20, true, 0.75f, 100000, 2 } };
+    return d[std::clamp(q, 0, 3)];
+}
 
 // ---- the detail noise: r round lumps on three sizes (what makes smoke look like cauliflower), g finer
 //      lumps and wisps. Tiles. Cells with a point each; the value falls with the distance to the nearest.
@@ -218,6 +246,8 @@ bool VulkanEngine::smoke_volume_wanted() const {
     return g_sv.pipeline && g_sv.march && g_sv.up && (v >= 0 ? v != 0 : rt_.smoke_volume) && smoke_air() >= 1;
 }
 bool VulkanEngine::smoke_volume_drawing() const { return g_sv.drawn; }
+// The setting `smoke_detail` (0 low, 1 medium, 2 high, 3 ultra; VIBE_SMOKE_DETAIL wins).
+int VulkanEngine::smoke_detail() const { static const int v = env_int("VIBE_SMOKE_DETAIL", -1); return std::clamp(v >= 0 ? v : rt_.smoke_detail, 0, 3); }
 
 void VulkanEngine::smoke_volume_init() {
     SmokeVol& G = g_sv;
@@ -255,7 +285,7 @@ void VulkanEngine::smoke_volume_init() {
         vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
         vk_check(vkCreateImageView(device_, &vci, nullptr, &view), what);
     };
-    for (int g = 0; g < 2; ++g) for (int l = 0; l < kImages; ++l)
+    for (int g = 0; g < kLevels; ++g) for (int l = 0; l < kImages; ++l)
         make3d(fmt_of(l), ext_of(l), VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, G.image[g][l], G.alloc[g][l], G.view[g][l], "smoke volume image");
     make3d(VK_FORMAT_R8G8B8A8_UNORM, { uint32_t(kNoise), uint32_t(kNoise), uint32_t(kNoise) }, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, G.noise_img, G.noise_alloc, G.noise_view, "smoke noise image");
     // ---- the flipbook (or one clear texel when the file is not there: the binding is always valid)
@@ -322,7 +352,7 @@ void VulkanEngine::smoke_volume_init() {
             move(G.noise_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1);
             VkClearColorValue zero{};
             VkImageSubresourceRange all{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-            for (int g = 0; g < 2; ++g) for (int l = 0; l < kImages; ++l) {
+            for (int g = 0; g < kLevels; ++g) for (int l = 0; l < kImages; ++l) {
                 move(G.image[g][l], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 1);
                 vkCmdClearColorImage(cb, G.image[g][l], VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &all);
             }
@@ -330,9 +360,9 @@ void VulkanEngine::smoke_volume_init() {
         vmaDestroyBuffer(allocator_, stage, stage_alloc);
     }
     // ---- the simulation's set (one for each grid): 0..7 the pictures to read, 8..17 the pictures to write, 18 what goes in,
-    //      19 / 20 the OTHER grid's smoke and air
+    //      19 / 20 the FINER grid's smoke and air, 21 / 22 the COARSER grid's (its own where there is none: not read)
     {
-        constexpr uint32_t kB = 21;
+        constexpr uint32_t kB = 23;
         VkDescriptorSetLayoutBinding b[kB]{};
         for (uint32_t i = 0; i < kB; ++i) {
             b[i].binding = i; b[i].descriptorCount = 1; b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -343,8 +373,8 @@ void VulkanEngine::smoke_volume_init() {
         lci.bindingCount = kB; lci.pBindings = b;
         vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr, &G.dsl), "smoke volume set layout");
         // the draw's set (set 1; the scene's is set 0): 0 smoke, 1 light, 2 light2, 3 noise, 4 air, 5 MarchU, 6 the marched picture, 7 its aux,
-        // 8..11 the outer grid's smoke, light, light2, air
-        constexpr uint32_t kM = 12;
+        // 8..11 the outer grid's smoke, light, light2, air, 12..14 the field's smoke, light, light2
+        constexpr uint32_t kM = 15;
         VkDescriptorSetLayoutBinding m[kM]{};
         for (uint32_t i = 0; i < kM; ++i) {
             m[i].binding = i; m[i].descriptorCount = 1; m[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -352,10 +382,10 @@ void VulkanEngine::smoke_volume_init() {
         }
         lci.bindingCount = kM; lci.pBindings = m;
         vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr, &G.mdsl), "smoke march set layout");
-        VkDescriptorPoolSize ps[3] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (2 * 10 + 11) * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 * 10 * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3 * kFrameOverlap } };
+        VkDescriptorPoolSize ps[3] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kLevels * 12 + 14) * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kLevels * 10 * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, (kLevels + 1) * kFrameOverlap } };
         VkDescriptorPoolCreateInfo pci{};
         pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        pci.maxSets = 3 * kFrameOverlap; pci.poolSizeCount = 3; pci.pPoolSizes = ps;
+        pci.maxSets = (kLevels + 1) * kFrameOverlap; pci.poolSizeCount = 3; pci.pPoolSizes = ps;
         vk_check(vkCreateDescriptorPool(device_, &pci, nullptr, &G.pool), "smoke volume pool");
         auto make_ubo = [&](VkDeviceSize size, VkBuffer& buf, VmaAllocation& al, void*& ptr) {
             VkBufferCreateInfo bci{};
@@ -373,10 +403,10 @@ void VulkanEngine::smoke_volume_init() {
             VkDescriptorSetAllocateInfo dai{};
             dai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
             dai.descriptorPool = G.pool; dai.descriptorSetCount = 1; dai.pSetLayouts = &G.dsl;
-            for (int g = 0; g < 2; ++g) {
+            for (int g = 0; g < kLevels; ++g) {
                 make_ubo(sizeof(In), G.ubo[g][s], G.ubo_alloc[g][s], G.ubo_ptr[g][s]);
                 vk_check(vkAllocateDescriptorSets(device_, &dai, &G.set[g][s]), "smoke volume set");
-                VkDescriptorImageInfo ii[20]{};
+                VkDescriptorImageInfo ii[22]{};
                 VkWriteDescriptorSet w[kB]{};
                 for (uint32_t i = 0; i < 18; ++i) {
                     ii[i] = { i < 8 ? G.sampler : VK_NULL_HANDLE, G.view[g][i < 8 ? i : i - 8], VK_IMAGE_LAYOUT_GENERAL };
@@ -387,8 +417,11 @@ void VulkanEngine::smoke_volume_init() {
                 VkDescriptorBufferInfo bi{ G.ubo[g][s], 0, VK_WHOLE_SIZE };
                 w[18].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[18].dstSet = G.set[g][s]; w[18].dstBinding = 18; w[18].descriptorCount = 1;
                 w[18].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; w[18].pBufferInfo = &bi;
-                ii[18] = { G.sampler, G.view[1 - g][D0], VK_IMAGE_LAYOUT_GENERAL };
-                ii[19] = { G.sampler, G.view[1 - g][V0], VK_IMAGE_LAYOUT_GENERAL };
+                const int fine = g > 0 ? g - 1 : g, coarse = g + 1 < kLevels ? g + 1 : g;
+                ii[18] = { G.sampler, G.view[fine][D0], VK_IMAGE_LAYOUT_GENERAL };
+                ii[19] = { G.sampler, G.view[fine][V0], VK_IMAGE_LAYOUT_GENERAL };
+                ii[20] = { G.sampler, G.view[coarse][D0], VK_IMAGE_LAYOUT_GENERAL };
+                ii[21] = { G.sampler, G.view[coarse][V0], VK_IMAGE_LAYOUT_GENERAL };
                 for (uint32_t i = 19; i < kB; ++i) {
                     w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[i].dstSet = G.set[g][s]; w[i].dstBinding = i; w[i].descriptorCount = 1;
                     w[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[i].pImageInfo = &ii[i - 1];
@@ -398,21 +431,22 @@ void VulkanEngine::smoke_volume_init() {
             dai.pSetLayouts = &G.mdsl;
             vk_check(vkAllocateDescriptorSets(device_, &dai, &G.mset[s]), "smoke march set");
             // (6 and 7 - the marched picture - are written each frame it is made: it follows the render size)
-            VkDescriptorImageInfo mi[9] = { { G.sampler, G.view[0][D0], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[0][LIGHT], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[0][LIGHT2], VK_IMAGE_LAYOUT_GENERAL },
-                                            { G.noise_sampler, G.noise_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL }, { G.sampler, G.view[0][V0], VK_IMAGE_LAYOUT_GENERAL },
-                                            { G.sampler, G.view[1][D0], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[1][LIGHT], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[1][LIGHT2], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[1][V0], VK_IMAGE_LAYOUT_GENERAL } };
-            VkWriteDescriptorSet mw[10]{};
-            for (uint32_t i = 0; i < 9; ++i) {
+            VkDescriptorImageInfo mi[12] = { { G.sampler, G.view[0][D0], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[0][LIGHT], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[0][LIGHT2], VK_IMAGE_LAYOUT_GENERAL },
+                                             { G.noise_sampler, G.noise_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL }, { G.sampler, G.view[0][V0], VK_IMAGE_LAYOUT_GENERAL },
+                                             { G.sampler, G.view[1][D0], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[1][LIGHT], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[1][LIGHT2], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[1][V0], VK_IMAGE_LAYOUT_GENERAL },
+                                             { G.sampler, G.view[2][D0], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[2][LIGHT], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[2][LIGHT2], VK_IMAGE_LAYOUT_GENERAL } };
+            VkWriteDescriptorSet mw[13]{};
+            for (uint32_t i = 0; i < 12; ++i) {
                 mw[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; mw[i].dstSet = G.mset[s]; mw[i].dstBinding = i < 5 ? i : i + 3; mw[i].descriptorCount = 1;
                 mw[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; mw[i].pImageInfo = &mi[i];
             }
             VkDescriptorBufferInfo mb{ G.mubo[s], 0, VK_WHOLE_SIZE };
-            mw[9].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; mw[9].dstSet = G.mset[s]; mw[9].dstBinding = 5; mw[9].descriptorCount = 1;
-            mw[9].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; mw[9].pBufferInfo = &mb;
-            vkUpdateDescriptorSets(device_, 10, mw, 0, nullptr);
+            mw[12].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; mw[12].dstSet = G.mset[s]; mw[12].dstBinding = 5; mw[12].descriptorCount = 1;
+            mw[12].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; mw[12].pBufferInfo = &mb;
+            vkUpdateDescriptorSets(device_, 13, mw, 0, nullptr);
         }
     }
-    VkPushConstantRange pcr{ VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(glm::vec4) * 4 };
+    VkPushConstantRange pcr{ VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(glm::vec4) * 6 };
     VkPipelineLayoutCreateInfo pli{};
     pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pli.setLayoutCount = 1; pli.pSetLayouts = &G.dsl; pli.pushConstantRangeCount = 1; pli.pPushConstantRanges = &pcr;
@@ -470,9 +504,9 @@ void VulkanEngine::smoke_volume_init() {
         for (VkShaderModule m : { vm, fm, um, mm }) if (m) vkDestroyShaderModule(device_, m, nullptr);
     }
     G.ok = true;
-    log::infof("[smoke] flipbook %s (%u x %u, %u x %u frames), the smoke volume %s (two grids of %d x %d x %d cells, of %.2f m and of %.2f m, %.0f MB; drawn: %s)", G.book ? "loaded" : "missing", hd[0], hd[1], hd[3], hd[4],
-               G.pipeline ? "ready" : "missing", kNX, kNY, kNZ, double(kCell), double(kCellOuter),
-               2.0 * (double(kNX) * kNY * kNZ * (8.0 * 6 + 2.0 * 2) / 1048576.0 + double(kNX) * kNY * kNZ / 8.0 * 16.0 / 1048576.0), G.march && G.up ? "yes" : "no");
+    log::infof("[smoke] flipbook %s (%u x %u, %u x %u frames), the smoke volume %s (three grids of %d x %d x %d cells, of %.2f, %.2f and %.2f m, %.0f MB; drawn: %s)", G.book ? "loaded" : "missing", hd[0], hd[1], hd[3], hd[4],
+               G.pipeline ? "ready" : "missing", kNX, kNY, kNZ, double(kCell), double(kCellOuter), double(kCellField),
+               double(kLevels) * (double(kNX) * kNY * kNZ * (8.0 * 6 + 2.0 * 2) / 1048576.0 + double(kNX) * kNY * kNZ / 8.0 * 16.0 / 1048576.0), G.march && G.up ? "yes" : "no");
 }
 
 void VulkanEngine::smoke_volume_destroy() {
@@ -485,7 +519,7 @@ void VulkanEngine::smoke_volume_destroy() {
     if (G.dsl) vkDestroyDescriptorSetLayout(device_, G.dsl, nullptr);
     if (G.mdsl) vkDestroyDescriptorSetLayout(device_, G.mdsl, nullptr);
     for (uint32_t s = 0; s < kFrameOverlap; ++s) {
-        for (int g = 0; g < 2; ++g) if (G.ubo[g][s]) vmaDestroyBuffer(allocator_, G.ubo[g][s], G.ubo_alloc[g][s]);
+        for (int g = 0; g < kLevels; ++g) if (G.ubo[g][s]) vmaDestroyBuffer(allocator_, G.ubo[g][s], G.ubo_alloc[g][s]);
         if (G.mubo[s]) vmaDestroyBuffer(allocator_, G.mubo[s], G.mubo_alloc[s]);
     }
     for (VkSampler s : { G.sampler, G.book_sampler, G.noise_sampler, G.near_sampler }) if (s) vkDestroySampler(device_, s, nullptr);
@@ -493,7 +527,7 @@ void VulkanEngine::smoke_volume_destroy() {
     if (G.book_img) vmaDestroyImage(allocator_, G.book_img, G.book_alloc);
     if (G.noise_view) vkDestroyImageView(device_, G.noise_view, nullptr);
     if (G.noise_img) vmaDestroyImage(allocator_, G.noise_img, G.noise_alloc);
-    for (int g = 0; g < 2; ++g) for (int l = 0; l < kImages; ++l) {
+    for (int g = 0; g < kLevels; ++g) for (int l = 0; l < kImages; ++l) {
         if (G.view[g][l]) vkDestroyImageView(device_, G.view[g][l], nullptr);
         if (G.image[g][l]) vmaDestroyImage(allocator_, G.image[g][l], G.alloc[g][l]);
     }
@@ -530,38 +564,41 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
     if (!G.ok || !G.pipeline || smoke_air() == 0) return glm::vec4(0.0f);
     const Inputs& in = inputs();
     const Tune& T = tune();
+    const Detail& Q = detail_of(smoke_detail());
     const bool volume = in.volume && smoke_volume_wanted();
-    bool fed = false;
-    for (const Source& s : in.src) fed = fed || s.smoke > 0.0f;
-    fed = fed && in.on;
+    const size_t n = std::min(in.src.size(), size_t(kMaxSources));
+    const int nw = std::clamp(in.wheels, 0, std::min(int(n), kMaxWheels));
+    // (fed: a wheel smokes somewhere; fed_fine: one of the car's the finest grid serves)
+    bool fed = false, fed_fine = false;
+    for (size_t i = 0; i < n; ++i) if (in.src[i].smoke > 0.0f) { fed = true; fed_fine = fed_fine || int(i) < nw; }
+    fed = fed && in.on; fed_fine = fed_fine && in.on;
     G.idle = fed ? 0.0f : G.idle + dt;
+    G.idle_fine = fed_fine ? 0.0f : G.idle_fine + dt;
     for (int k = 0; k < 3; ++k) G.wind_int[k] = std::fmod(G.wind_int[k] + double(wind_vel_[k]) * double(kWindShareMid) * double(dt), double(kNoisePeriod) * 100.0);
-    // (nothing fed it for a while: the air has come to rest and the smoke has thinned to nothing - no passes)
-    const float rest_after = volume ? 45.0f : 12.0f;
+    // THE GRIDS REST ONE BY ONE: the finest 18 s after the last wheel smoked in it (what it held has gone out into
+    // the cloud grid, which was told of it all along); the cloud and the field 75 s after the last smoke anywhere
+    // (by then the smoke's own thinning has taken it). Nothing live: no passes at all.
+    const float rest_after = volume ? 75.0f : 12.0f, rest_fine = volume ? 18.0f : 12.0f;
     if (G.idle > rest_after || !in.on) {
         if (G.live) {
-            // (what is left in the pictures is not the next smoke's: cleared when it is next used - `have_cell` false makes the shift a jump)
-            G.live = false; G.have_cell = false; G.acc = 0.0f;
-            G.live2 = false; G.have_cell2 = false; G.acc2 = 0.0f;
+            // (what is left in the pictures is not the next smoke's: read as empty when a grid is next used - the shift is a jump)
+            G.live = false; G.acc = 0.0f;
+            for (int g = 0; g < kLevels; ++g) { G.lives[g] = false; G.owed[g] = 0.0f; }
         }
         outer_corner() = glm::vec4(0.0f);
+        field_corner() = glm::vec4(0.0f);
         return glm::vec4(0.0f);
     }
+    const bool want[kLevels] = { G.idle_fine <= rest_fine, volume, volume };
+    if (!want[0]) G.lives[0] = false;
+    if (!volume) { G.lives[1] = G.lives[2] = false; G.owed[1] = G.owed[2] = 0.0f; }
     float dts = kStep;
-    const int steps = dt > 0.0f ? steps_for(G.acc, dt, dts) : 0;
-    const size_t n = std::min(in.src.size(), size_t(kMaxSources));
+    int steps = dt > 0.0f ? steps_for(G.acc, dt, dts) : 0;
+    if (steps > Q.max_steps) { dts = std::min(dts * float(steps) / float(Q.max_steps), 2.0f * kStep); steps = Q.max_steps; }
+    const glm::ivec3 cnew[kLevels] = { origin_cell(in.focus, in.floor_y), origin_cell_outer(in.focus_outer, in.floor_y), origin_cell_field(in.focus_field, in.floor_y) };
     if (steps > 0) {
-        const glm::ivec3 cell = origin_cell(in.focus, in.floor_y);
-        glm::ivec3 shift = G.have_cell ? cell - G.cell : glm::ivec3(0);
-        if (!G.have_cell || !G.live) shift = glm::ivec3(100000);      // (a new place: what the pictures hold is not this air - read as empty)
-        G.cell = cell; G.have_cell = true; G.live = true; G.volume = volume;
+        G.live = true; G.volume = volume;
         G.clock = std::fmod(G.clock + dts * float(steps), 1000.0f);
-        // (the outer grid: only while the smoke itself is simulated)
-        // (it moves when it steps: until then what it holds lies where it lay)
-        const glm::ivec3 cell2 = origin_cell_outer(in.focus_outer, in.floor_y);
-        if (!volume) { G.live2 = false; G.have_cell2 = false; G.acc2 = 0.0f; }
-        bool outer_was = G.live2 && volume;                            // (the inner grid may read it: it holds this smoke's cloud)
-        glm::ivec3 shift2(0);
 
         In u{};
         for (size_t i = 0; i < n; ++i) {
@@ -577,43 +614,60 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
             u.lamp_pos_r[i] = glm::vec4(in.lamps[i].pos, in.lamps[i].reach);
             u.lamp_col[i] = glm::vec4(in.lamps[i].color, 0.0f);
         }
-        u.box_c = glm::vec4(in.box_c, in.box ? 1.0f : 0.0f);
-        u.box_x = glm::vec4(in.box_x, in.box_half.x);
-        u.box_z = glm::vec4(in.box_z, in.box_half.z);
-        u.box_vel = glm::vec4(in.box_vel, in.box_half.y);
+        const size_t nb = std::min(in.boxes.size(), size_t(kMaxBoxes));
+        for (size_t i = 0; i < nb; ++i) {
+            const Box& b = in.boxes[i];
+            u.box_c[i] = glm::vec4(b.c, 1.0f);
+            u.box_x[i] = glm::vec4(b.x, b.half.x);
+            u.box_z[i] = glm::vec4(b.z, b.half.z);
+            u.box_vel[i] = glm::vec4(b.vel, b.half.y);
+        }
         u.floor_pl = glm::vec4(in.floor_n, in.floor_d);
-        u.par = glm::vec4(T.buoy, T.conf, T.damp, T.thin);
         u.par2 = glm::vec4(T.rate, T.sigma, float(nl), G.clock);
         u.par3 = glm::vec4(T.shell, T.drag, T.rough, T.lift);
+        u.par4 = glm::vec4(T.swell, T.eddy, T.gust, 0.0f);
         u.wind = glm::vec4(wind_vel_, volume ? 1.0f : 0.0f);
         {   // (towards the sun, as descriptors.cpp makes it; under the horizon the light volume looks up at the sky)
             const float pitch = glm::radians(rt_.sun_pitch_deg), yaw = glm::radians(rt_.sun_yaw_deg);
             glm::vec3 sun(std::cos(pitch) * std::sin(yaw), std::max(std::sin(pitch), 0.06f), std::cos(pitch) * std::cos(yaw));
             u.sun = glm::vec4(glm::normalize(sun), T.cool);
         }
-        {   // THE GROUND under the grids: the lattice's heights where they are known, the car's plane where not yet
-            const glm::ivec2 first = floor_first(volume ? cell2 : origin_cell_outer(in.focus, in.floor_y));
-            const float ny = std::max(in.floor_n.y, 0.2f);
+        // THE GROUND under the grids: a lattice's heights where they are known, the car's plane where not yet. The
+        // two finer grids take the lattice of 1.6 m under the cloud grid, the field its own of 6.4 m.
+        const float ny = std::max(in.floor_n.y, 0.2f);
+        auto ground = [&](const FloorMap& fm, glm::ivec2 first, bool count) {
             int known = 0;
-            G.floor_lo = 1.0e9f; G.floor_hi = -1.0e9f;
+            float lo = 1.0e9f, hi = -1.0e9f;
             for (int j = 0; j < kFloorN; ++j) for (int i = 0; i < kFloorN; ++i) {
                 float h = 0.0f;
-                if (in.floor.get(first.x + i, first.y + j, h)) ++known;
-                else { const glm::vec2 p = FloorMap::place(first.x + i, first.y + j); h = (in.floor_d - in.floor_n.x * p.x - in.floor_n.z * p.y) / ny; }
+                if (fm.get(first.x + i, first.y + j, h)) ++known;
+                else { const glm::vec2 p = FloorMap::place(first.x + i, first.y + j, fm.cell); h = (in.floor_d - in.floor_n.x * p.x - in.floor_n.z * p.y) / ny; }
                 u.hgt[j * kFloorN + i] = h;
-                G.floor_lo = std::min(G.floor_lo, h); G.floor_hi = std::max(G.floor_hi, h);
+                lo = std::min(lo, h); hi = std::max(hi, h);
             }
-            G.floor_known = known;
-            const glm::vec2 p0 = FloorMap::place(first.x, first.y);
-            u.floor_org = glm::vec4(p0.x, p0.y, kFloorCell, 1.0f);
-            u.car = glm::vec4(in.car, T.loss);
-        }
+            if (count) { G.floor_known = known; G.floor_lo = lo; G.floor_hi = hi; }
+            const glm::vec2 p0 = FloorMap::place(first.x, first.y, fm.cell);
+            u.floor_org = glm::vec4(p0.x, p0.y, fm.cell, 1.0f);
+        };
+        ground(in.floor, floor_first(cnew[1]), true);
+        u.par = glm::vec4(T.buoy, T.conf, T.damp, T.thin);
+        u.car = glm::vec4(in.car, T.loss);
+        u.fine_fade = glm::vec4(1.0f);
         std::memcpy(G.ubo_ptr[0][slot], &u, sizeof(u));
         vmaFlushAllocation(allocator_, G.ubo_alloc[0][slot], 0, VK_WHOLE_SIZE);
         u.par = glm::vec4(T.buoy, T.conf2, T.damp, T.thin2);
         u.car.w = T.loss2;
+        u.fine_fade = glm::vec4(kFadeSide, kFadeTop, 0.0f, 0.0f);
         std::memcpy(G.ubo_ptr[1][slot], &u, sizeof(u));
         vmaFlushAllocation(allocator_, G.ubo_alloc[1][slot], 0, VK_WHOLE_SIZE);
+        ground(in.floor_field, floor_first_field(cnew[2]), false);
+        // (the field's ground is its own lattice everywhere: the car's plane, good for 4 m, is not laid over 1.6 m cells)
+        u.car = glm::vec4(in.car.x, -1.0e6f, in.car.z, T.loss3);
+        u.car.x += 1.0e6f;
+        u.par = glm::vec4(T.buoy, T.conf3, T.damp, T.thin3);
+        u.fine_fade = glm::vec4(kOuterFadeSide, kOuterFadeTop, 0.0f, 0.0f);
+        std::memcpy(G.ubo_ptr[2][slot], &u, sizeof(u));
+        vmaFlushAllocation(allocator_, G.ubo_alloc[2][slot], 0, VK_WHOLE_SIZE);
 
         VkMemoryBarrier2 mb{};
         mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
@@ -624,68 +678,71 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         VkDependencyInfo dep{};
         dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
         dep.memoryBarrierCount = 1; dep.pMemoryBarriers = &mb;
-        struct { glm::vec4 org, grid; glm::ivec4 shift; glm::vec4 other; } pc{};
-        const glm::vec3 org1 = origin_world(cell);
-        glm::vec3 org2 = origin_world_outer(G.live2 ? G.cell2 : cell2);
-        const glm::vec4 nowhere(0.0f, -1.0e6f, 0.0f, 1.0f);
+        struct { glm::vec4 org, grid; glm::ivec4 shift; glm::vec4 fine, coarse; glm::ivec4 cnt; } pc{};
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, G.pipeline);
         int bound = -1;
-        // one pass of grid g (0 inner, 1 outer) over a step of `step` seconds
+        glm::ivec3 shift(0);
+        // one pass of grid g over a step of `step` seconds
         auto pass = [&](int g, float step, int mode, int psrc, int div = 1) {
             if (bound != g) { vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, G.layout, 0, 1, &G.set[g][slot], 0, nullptr); bound = g; }
             vkCmdPipelineBarrier2(cmd, &dep);
             mb.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-            pc.org = glm::vec4(g == 0 ? org1 : org2, step);
-            pc.grid = glm::vec4(g == 0 ? kCell : kCellOuter, g == 0 ? float(n) : 0.0f, float(mode), float(psrc));
-            pc.shift = glm::ivec4(g == 0 ? shift : shift2, g);
-            pc.other = g == 0 ? (outer_was ? glm::vec4(org2, kCellOuter) : nowhere) : glm::vec4(org1, kCell);
+            pc.org = glm::vec4(origin_world_of(g, G.cell[g]), step);
+            pc.grid = glm::vec4(cell_of(g), 0.0f, float(mode), float(psrc));
+            pc.shift = glm::ivec4(shift, g);
+            pc.fine = g > 0 && G.lives[g - 1] ? glm::vec4(origin_world_of(g - 1, G.cell[g - 1]), cell_of(g - 1)) : glm::vec4(0.0f);
+            pc.coarse = g + 1 < kLevels && G.lives[g + 1] ? glm::vec4(origin_world_of(g + 1, G.cell[g + 1]), cell_of(g + 1)) : glm::vec4(0.0f);
+            pc.cnt = glm::ivec4(int(n), g == 0 ? nw : 0, int(nb), Q.correct_air ? 1 : 0);
             vkCmdPushConstants(cmd, G.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
             vkCmdDispatch(cmd, uint32_t(kNX / 8 / div), uint32_t(kNY / 8 / div), uint32_t(kNZ / 8 / div));
         };
         auto step_grid = [&](int g, float step) {
-            pass(g, step, 0, 0);
+            // (a grid that was resting: what its pictures hold is read as empty - and what the coarser grid holds there comes in)
+            shift = G.lives[g] ? cnew[g] - G.cell[g] : glm::ivec3(100000);
+            G.cell[g] = cnew[g]; G.lives[g] = true;
             if (volume) { pass(g, step, 1, 0); pass(g, step, 2, 0); }
             pass(g, step, 3, 0);                              // (also what empties the smoke when it is not simulated)
+            pass(g, step, 0, 0);
+            if (Q.correct_air) pass(g, step, 11, 0);
             pass(g, step, 4, 0); pass(g, step, 5, 0); pass(g, step, 6, 0);
-            const int pre = (smoke_opt() & 1) ? 2 : 0;
-            if (pre) pass(g, step, 10, 0);
-            for (int k = 0; k < kPressureSteps; ++k) pass(g, step, 7, (k & 1) | pre);
-            pass(g, step, 8, pre);
-        };
-        bool outer_stepped = false;
-        for (int st = 0; st < steps; ++st) {
-            step_grid(0, dts);
+            pass(g, step, 10, 0);
+            for (int k = 0; k < Q.pressure; ++k) pass(g, step, 7, k & 1);
+            pass(g, step, 8, 0);
             shift = glm::ivec3(0);
-            // (the outer grid: one step for two of the inner's - its cells are four times as wide, its air slower)
-            if (volume && (G.acc2 += dts) >= 2.0f * kStep - 1e-5f) {
-                shift2 = G.live2 ? cell2 - G.cell2 : glm::ivec3(100000);      // (new: what its pictures hold is read as empty)
-                G.cell2 = cell2; G.have_cell2 = true; G.live2 = true;
-                org2 = origin_world_outer(cell2);
-                step_grid(1, std::min(G.acc2, 4.0f * kStep));
-                G.acc2 = 0.0f; outer_was = true; outer_stepped = true;
-                ++G.log_steps2;
+            ++G.log_stepped[g];
+        };
+        bool stepped[kLevels] = {};
+        for (int st = 0; st < steps; ++st) {
+            for (int g = 0; g < kLevels; ++g) {
+                if (!want[g]) continue;
+                G.owed[g] += dts;
+                if (!level_steps(g, G.step_n)) continue;
+                step_grid(g, std::min(G.owed[g], (g == 0 ? 2.0f : g == 1 ? 4.0f : 8.0f) * kStep));
+                G.owed[g] = 0.0f; stepped[g] = true;
             }
+            ++G.step_n;
         }
-        if (volume) {
-            if (outer_stepped) pass(1, dts, 9, 0, kLightDiv);
-            pass(0, dts, 9, 0, kLightDiv);
-        }
+        if (volume)
+            for (int g = kLevels - 1; g >= 0; --g) if (stepped[g]) pass(g, dts, 9, 0, kLightDiv);
         mb.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
         vkCmdPipelineBarrier2(cmd, &dep);
-        G.log_steps += steps;
     }
     ++G.log_frames;
     if (!G.live) return glm::vec4(0.0f);
     prof_mark(cmd, "smoke_sim");
-    const glm::vec3 org = origin_world(G.cell);
-    const glm::vec3 org2 = origin_world_outer(G.cell2);
-    outer_corner() = glm::vec4(org2, G.live2 && G.volume && volume && G.march && G.up ? 1.0f : 0.0f);
+    const glm::vec4 nowhere(0.0f, -1.0e6f, 0.0f, 0.0f);
+    const glm::vec3 org = G.lives[0] ? origin_world(G.cell[0]) : glm::vec3(nowhere);
+    const glm::vec3 org2 = G.lives[1] ? origin_world_outer(G.cell[1]) : glm::vec3(nowhere);
+    const glm::vec3 org3 = G.lives[2] ? origin_world_field(G.cell[2]) : glm::vec3(nowhere);
+    const bool draw = G.volume && volume && G.lives[2] && G.march && G.up;
+    outer_corner() = glm::vec4(org2, draw && G.lives[1] ? 1.0f : 0.0f);
+    field_corner() = glm::vec4(org3, draw ? 1.0f : 0.0f);
 
     // ---- THE MARCH: the volume into its half-size picture (premultiplied colour + coverage; aux)
-    if (G.volume && volume && G.live2 && G.march && G.up) {
+    if (draw) {
         // (half the render size; the whole of it where the render size is small already - a picture rendered at
         //  640 x 360 for the upscaler would leave the smoke 320 x 180 texels: they showed from 15 m)
-        G.div = render_extent_.height <= 600 ? 1 : 2;
+        G.div = int(render_extent_.height) <= Q.full_under ? 1 : 2;
         const VkExtent2D hx{ (render_extent_.width + uint32_t(G.div) - 1) / uint32_t(G.div), (render_extent_.height + uint32_t(G.div) - 1) / uint32_t(G.div) };
         if (G.half_ext.width != hx.width || G.half_ext.height != hx.height || !G.half_img[0]) {
             for (int i = 0; i < 2; ++i) {
@@ -734,7 +791,10 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         m.fade = glm::vec4(kFadeSide, kFadeTop, kOuterFadeSide, kOuterFadeTop);
         m.org2 = glm::vec4(org2, kCellOuter);
         m.ext2 = glm::vec4(extent_outer(), T.step2);
-        m.misc = glm::vec4(float(G.div), 0.0f, 0.0f, 0.0f);
+        m.misc = glm::vec4(float(G.div), Q.march, T.edge, 0.0f);
+        m.org3 = glm::vec4(org3, kCellField);
+        m.ext3 = glm::vec4(extent_field(), T.step3);
+        m.fade3 = glm::vec4(kFieldFadeSide, kFieldFadeTop, 0.0f, 0.0f);
         std::memcpy(G.mubo_ptr[slot], &m, sizeof(m));
         vmaFlushAllocation(allocator_, G.mubo_alloc[slot], 0, VK_WHOLE_SIZE);
 
@@ -769,12 +829,15 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
 
     static const bool log_on = std::getenv("VIBE_LOG_SMOKE") != nullptr;
     if (log_on && (G.log_t += dt) >= 1.0f) {
-        log::infof("[smoke] volume: corner (%.1f %.1f %.1f), the outer grid's (%.1f %.1f %.1f) with %d of %d ground heights (%.2f .. %.2f m), %zu wheels, %zu lamps, road %.2f, body %d; %d + %d steps in %d frames (%d passes a step), marched at 1/%d, smoke in the grid %s, drawn %s, %.1f s since a wheel smoked; wind %.1f %.1f %.1f; look %d, air %d",
-                   double(org.x), double(org.y), double(org.z), double(org2.x), double(org2.y), double(org2.z), G.floor_known, kFloorN * kFloorN, double(G.floor_lo), double(G.floor_hi), n, in.lamps.size(), double(in.floor_y), in.box ? 1 : 0, G.log_steps, G.log_steps2, G.log_frames, 8 + kPressureSteps + (smoke_opt() & 1), G.div,
-                   G.volume ? "yes" : "no", G.drawn ? "yes" : "no", double(G.idle), double(wind_vel_.x), double(wind_vel_.y), double(wind_vel_.z), smoke_look(), smoke_air());
-        G.log_t = 0.0f; G.log_steps = 0; G.log_steps2 = 0; G.log_frames = 0;
+        log::infof("[smoke] volume: corners (%.1f %.1f %.1f) / (%.1f %.1f %.1f) / (%.1f %.1f %.1f), live %d%d%d, %d of %d ground heights (%.2f .. %.2f m), %zu sources of which %d wheels, %zu bodies, %zu lamps, road %.2f; %d + %d + %d steps in %d frames (%d passes a step), detail %d, marched at 1/%d, drawn %s, %.1f s since a wheel smoked (%.1f in the finest grid); wind %.1f %.1f %.1f; look %d, air %d",
+                   double(org.x), double(org.y), double(org.z), double(org2.x), double(org2.y), double(org2.z), double(org3.x), double(org3.y), double(org3.z), G.lives[0] ? 1 : 0, G.lives[1] ? 1 : 0, G.lives[2] ? 1 : 0,
+                   G.floor_known, kFloorN * kFloorN, double(G.floor_lo), double(G.floor_hi), n, nw, in.boxes.size(), in.lamps.size(), double(in.floor_y), G.log_stepped[0], G.log_stepped[1], G.log_stepped[2], G.log_frames,
+                   8 + Q.pressure + (Q.correct_air ? 1 : 0), smoke_detail(), G.div, G.drawn ? "yes" : "no", double(G.idle), double(G.idle_fine), double(wind_vel_.x), double(wind_vel_.y), double(wind_vel_.z), smoke_look(), smoke_air());
+        for (int g = 0; g < kLevels; ++g) G.log_stepped[g] = 0;
+        G.log_frames = 0;
+        G.log_t = 0.0f;
     }
-    return glm::vec4(org, 1.0f);
+    return glm::vec4(org, G.lives[0] ? 1.0f : 0.0f);
 }
 
 // In the FX pass (gpu_particles_draw, after the half-size puffs): the marched volume over the lit picture.

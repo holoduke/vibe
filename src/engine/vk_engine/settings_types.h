@@ -674,6 +674,9 @@ struct RtSettings {
         // The dense tyre smoke round the driven car is a simulated volume, ray-marched (smoke_volume.cpp);
         // off: particles only. VIBE_SMOKE_VOLUME wins.
         bool  smoke_volume               = true;
+        // How finely that volume is simulated and marched: 0 low, 1 medium, 2 high, 3 ultra (smoke_volume.cpp
+        // detail_of: pressure steps, the air's correction, the march). VIBE_SMOKE_DETAIL wins.
+        int   smoke_detail               = 2;
         int   blood_fluid                = 2;
         bool  terrain_rm_prepass         = true;  // march at low resolution first; the full pass starts from it
         int   terrain_rm_prepass_div     = 2;     // that march's pixel: 2, 3 or 4 full pixels wide

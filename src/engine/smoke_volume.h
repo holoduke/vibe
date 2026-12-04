@@ -19,7 +19,9 @@ namespace vibe::smokevol {
 constexpr int   kNX = 128, kNY = 48, kNZ = 128;
 constexpr float kCell = 0.1f;                 // metres (12.8 x 4.8 x 12.8 m)
 constexpr int   kLightDiv = 2;                // the light volume: one cell for 2 x 2 x 2 of the grid's
-constexpr int   kMaxSources = 4;              // wheels
+constexpr int   kMaxSources = 16;             // places smoke comes off: wheels of ANY car in the grids (fifth round: it was 4, one car's)
+constexpr int   kMaxWheels = 8;               // ... of which the first so many are also solid, turning wheels in the finest grid (two cars)
+constexpr int   kMaxBoxes = 4;                // car bodies in the grids: solid, and they carry the air along (a passing car drags the smoke)
 constexpr int   kMaxLamps = 4;                // small lamps that light the smoke (tail, brake, an afterfire)
 constexpr float kStep = 1.0f / 60.0f;         // the simulation's own step (s)
 constexpr int   kMaxSteps = 2;                // ... at most this many a frame
@@ -35,10 +37,23 @@ constexpr float kCellOuter = kCell * float(kOuterMul);
 constexpr float kOuterFadeSide = 5.0f;        // metres from the outer grid's side faces over which it fades out (the particles show there)
 constexpr float kOuterFadeTop = 3.0f;
 constexpr float kOuterUnder = 3.2f;           // the outer grid's bottom lies this far under the road at the car (land that falls away)
+// THE CASCADE (fifth round, 2026-12-04): THREE grids of the same cells, each four times the one inside it -
+// 0.1 m (12.8 m: the wheels), 0.4 m (51 m: the cloud), 1.6 m (205 x 77 x 205 m: THE FIELD - what hangs over a
+// place, a trail behind a car that smokes as it drives, other cars' smoke). Level l's cell is kCell x 4^l. A
+// coarser level is TOLD by the finer one where that lies; a finer level's inflow is the coarser one's air.
+constexpr int   kLevels = 3;
+constexpr float kCellField = kCellOuter * float(kOuterMul);
+constexpr float kFieldFadeSide = 16.0f;       // metres from the field's side faces over which the smoke fades to nothing
+constexpr float kFieldFadeTop = 8.0f;
+constexpr float kFieldUnder = 12.8f;          // the field's bottom lies this far under the road at the car
+inline float cell_of(int level) { return level <= 0 ? kCell : level == 1 ? kCellOuter : kCellField; }
+inline float fade_side_of(int level) { return level <= 0 ? kFadeSide : level == 1 ? kOuterFadeSide : kFieldFadeSide; }
+inline float fade_top_of(int level) { return level <= 0 ? kFadeTop : level == 1 ? kOuterFadeTop : kFieldFadeTop; }
 // THE GROUND UNDER THE GRIDS: heights on a lattice of kFloorCell fixed in the world, kFloorN x kFloorN of
 // them under the outer grid (which therefore moves in steps of kFloorCell along the ground).
 constexpr int   kFloorN = 32;
 constexpr float kFloorCell = 1.6f;
+constexpr float kFloorCellField = kFloorCell * float(kOuterMul);     // the field's own ground lattice (32 x 32 at 6.4 m)
 
 // A wheel that smokes: a solid cylinder that turns (the air at its tread goes with it), the place
 // its smoke leaves the contact patch, and how much.
@@ -50,12 +65,14 @@ struct Source {
     glm::vec3 car_vel{0.0f};        // the wheel's own travel (m/s)
     float     spin = 0.0f;          // rad/s about `axle` (right-handed)
     glm::vec3 patch{0.0f};          // where the smoke comes off
-    float     smoke = 0.0f;         // 0..1 how hard it smokes
+    float     smoke = 0.0f;         // how hard it smokes: the smoke MASS it gives off, 1 = a tyre well alight (car_smoke.h TyreOut::mass; a burnout at the limiter 2 and more)
     glm::vec3 throw_vel{0.0f};      // the air's velocity there (m/s)
     float     heat = 0.0f;
 };
 
 struct Lamp { glm::vec3 pos{0.0f}; float reach = 3.0f; glm::vec3 color{0.0f}; };
+// A car's body in the grids: a box that is solid and carries the air inside it along at its own speed.
+struct Box { glm::vec3 c{0.0f}, x{1.0f, 0.0f, 0.0f}, z{0.0f, 0.0f, 1.0f}, half{1.0f}, vel{0.0f}; };
 
 // THE GROUND'S HEIGHTS under the outer grid, kept from frame to frame: the height at the lattice point
 // (ix, iz) - the world place ((ix + 0.5) kFloorCell, (iz + 0.5) kFloorCell) - is asked for once and
@@ -65,10 +82,12 @@ struct FloorMap {
     int   kx[kFloorN * kFloorN], kz[kFloorN * kFloorN];
     float h[kFloorN * kFloorN];
     bool  has[kFloorN * kFloorN];
+    float cell = kFloorCell;        // the lattice's spacing (the field's map: kFloorCellField)
     FloorMap() { clear(); }
+    explicit FloorMap(float c) : cell(c) { clear(); }
     void clear() { for (bool& b : has) b = false; }
     static int slot(int ix, int iz) { return (((iz % kFloorN) + kFloorN) % kFloorN) * kFloorN + (((ix % kFloorN) + kFloorN) % kFloorN); }
-    static glm::vec2 place(int ix, int iz) { return glm::vec2((float(ix) + 0.5f) * kFloorCell, (float(iz) + 0.5f) * kFloorCell); }
+    static glm::vec2 place(int ix, int iz, float c = kFloorCell) { return glm::vec2((float(ix) + 0.5f) * c, (float(iz) + 0.5f) * c); }
     bool get(int ix, int iz, float& out) const {
         const int s = slot(ix, iz);
         if (!has[s] || kx[s] != ix || kz[s] != iz) return false;
@@ -80,7 +99,7 @@ struct FloorMap {
     // known yet are asked for (`sample(x, z)` -> height), those nearest `by` (the car) first - in rings
     // round it. Returns how many are still unknown after that.
     template <class F> int fill(int x0, int z0, glm::vec2 by, int budget, F&& sample) {
-        const int cx = glm::clamp(int(std::floor(by.x / kFloorCell)) - x0, 0, kFloorN - 1), cz = glm::clamp(int(std::floor(by.y / kFloorCell)) - z0, 0, kFloorN - 1);
+        const int cx = glm::clamp(int(std::floor(by.x / cell)) - x0, 0, kFloorN - 1), cz = glm::clamp(int(std::floor(by.y / cell)) - z0, 0, kFloorN - 1);
         int missing = 0;
         for (int r = 0; r < kFloorN; ++r)
             for (int j = cz - r; j <= cz + r; ++j) {
@@ -90,7 +109,7 @@ struct FloorMap {
                     if (i < 0 || i >= kFloorN) continue;
                     float v;
                     if (get(x0 + i, z0 + j, v)) continue;
-                    if (budget > 0) { --budget; const glm::vec2 p = place(x0 + i, z0 + j); put(x0 + i, z0 + j, sample(p.x, p.y)); }
+                    if (budget > 0) { --budget; const glm::vec2 p = place(x0 + i, z0 + j, cell); put(x0 + i, z0 + j, sample(p.x, p.y)); }
                     else ++missing;
                 }
             }
@@ -104,22 +123,28 @@ struct Inputs {
     bool      volume = false;                 // the smoke itself is in the grid and drawn from it (else: the air only, for the particles)
     glm::vec3 focus{0.0f};                    // the middle of the grid's footprint
     glm::vec3 focus_outer{0.0f};              // ... and of the outer grid's
+    glm::vec3 focus_field{0.0f};              // ... and of the field's
     FloorMap  floor;                          // the ground under the outer grid (car_smoke.cpp fills it, a few points a frame)
+    FloorMap  floor_field{kFloorCellField};   // ... and under the field
     glm::vec3 car{0.0f};                      // the car's middle: near it the road is the car's own plane (floor_n, floor_d)
     float     floor_y = 0.0f;                 // the road under the car (the grid's bottom follows it)
     glm::vec3 floor_n{0.0f, 1.0f, 0.0f};      // the road's plane there: n . p = floor_d
     float     floor_d = 0.0f;
-    bool      box = false;                    // the car's body, solid
-    glm::vec3 box_c{0.0f}, box_x{1.0f, 0.0f, 0.0f}, box_z{0.0f, 0.0f, 1.0f}, box_half{1.0f}, box_vel{0.0f};
-    std::vector<Source> src;
+    std::vector<Box> boxes;                   // the bodies of the cars in the grids (at most kMaxBoxes: the smoking car's first)
+    std::vector<Source> src;                  // (the first `wheels` of them are the nearest smoking car's own: solid, turning wheels in the finest grid)
+    int       wheels = 0;
     std::vector<Lamp> lamps;
 };
 inline Inputs& inputs() { static Inputs in; return in; }
 // (what smoke_volume.cpp tells the particles: xyz the outer grid's corner, w 1 = the volume is drawn - a tyre-smoke particle of the smoking car hides inside it)
 inline glm::vec4& outer_corner() { static glm::vec4 c(0.0f); return c; }
+// (... and car_smoke.cpp: xyz the FIELD's corner, w 1 = it is live and drawn - smoke made inside it needs no particles at all)
+inline glm::vec4& field_corner() { static glm::vec4 c(0.0f); return c; }
 
 inline glm::vec3 extent() { return glm::vec3(float(kNX), float(kNY), float(kNZ)) * kCell; }
 inline glm::vec3 extent_outer() { return extent() * float(kOuterMul); }
+inline glm::vec3 extent_field() { return extent_outer() * float(kOuterMul); }
+inline glm::vec3 extent_of(int level) { return level <= 0 ? extent() : level == 1 ? extent_outer() : extent_field(); }
 
 // Cell (0,0,0)'s corner, in whole cells: the grid moves in steps so that the smoke in it stays where it
 // is in the world - steps of FOUR cells (one cell of the outer grid: an outer cell is always exactly
@@ -134,6 +159,15 @@ inline glm::ivec3 origin_cell_outer(glm::vec3 focus, float floor_y) {
     return glm::ivec3((floor_to(focus.x, kFloorCell) - kFloorN / 2) * per, floor_to(floor_y - kOuterUnder, kCellOuter), (floor_to(focus.z, kFloorCell) - kFloorN / 2) * per);
 }
 inline glm::vec3 origin_world_outer(glm::ivec3 c) { return glm::vec3(c) * kCellOuter; }
+// The field's corner in ITS cells: along the ground in steps of its own lattice (6.4 m = four of its cells), in
+// height in whole cells - so one of its cells is always whole cells of the outer grid along the ground.
+inline glm::ivec3 origin_cell_field(glm::vec3 focus, float floor_y) {
+    const int per = int(kFloorCellField / kCellField + 0.5f);
+    return glm::ivec3((floor_to(focus.x, kFloorCellField) - kFloorN / 2) * per, floor_to(floor_y - kFieldUnder, kCellField), (floor_to(focus.z, kFloorCellField) - kFloorN / 2) * per);
+}
+inline glm::vec3 origin_world_field(glm::ivec3 c) { return glm::vec3(c) * kCellField; }
+inline glm::ivec2 floor_first_field(glm::ivec3 field_cell) { const int per = int(kFloorCellField / kCellField + 0.5f); return glm::ivec2(field_cell.x / per, field_cell.z / per); }
+inline glm::vec3 origin_world_of(int level, glm::ivec3 c) { return glm::vec3(c) * cell_of(level); }
 // (the first lattice point of the floor under an outer grid with that corner)
 inline glm::ivec2 floor_first(glm::ivec3 outer_cell) { const int per = int(kFloorCell / kCellOuter + 0.5f); return glm::ivec2(outer_cell.x / per, outer_cell.z / per); }
 inline glm::vec3 origin_world(glm::ivec3 c) { return glm::vec3(c) * kCell; }
@@ -167,6 +201,32 @@ inline float inside_weight(glm::vec3 q, glm::vec3 e = extent(), float fade_side 
 }
 
 inline float outer_weight(glm::vec3 q) { return inside_weight(q, extent_outer(), kOuterFadeSide, kOuterFadeTop); }
+inline float field_weight(glm::vec3 q) { return inside_weight(q, extent_field(), kFieldFadeSide, kFieldFadeTop); }
+
+// WHERE THE THREE GRIDS LIE (the allocation's rules; car_smoke.cpp feeds it every frame, tests [smoke]).
+//   * the finest grid lies over the fresh smoke of the car it serves (`want`: a slow average of where that car's
+//     smoke goes, pushed downwind), never so far that one of its smoking wheels is nearer than 2.2 m to a face;
+//   * the cloud grid lies downwind of that (`want_outer`), the car at least 10 m inside it while it smokes;
+//   * the field lies over everything: its middle follows the cloud grid's slowly (`want_field`), and is pulled
+//     along only as far as needed for the cloud grid to stay `kFieldHold` inside it - so a car that smokes as it
+//     drives lays its trail THROUGH a field that stands still for 60 m of travel and more, and the trail stays
+//     where it was laid.
+// `anchored`: a car is smoking now (else the finer grids stay with what they hold).
+constexpr float kFieldHold = 38.0f;           // metres the cloud grid's box keeps from the field's side faces
+struct Cascade { glm::vec3 focus[kLevels]; };
+inline Cascade place_cascade(glm::vec3 want, glm::vec3 want_outer, glm::vec3 want_field, glm::vec3 car, float reach, bool anchored) {
+    Cascade c;
+    c.focus[0] = anchored ? focus_for(want, car, reach) : want;
+    c.focus[1] = anchored ? focus_for(want_outer, car, reach, 10.0f, extent_outer()) : want_outer;
+    // (the cloud grid's box, 25.6 m each way of its middle, stays kFieldHold inside the field's)
+    c.focus[2] = focus_for(want_field, c.focus[1], 0.5f * extent_outer().x, kFieldHold, extent_field());
+    return c;
+}
+// A place where the field holds and shows smoke (its share is over a half): smoke made there needs no particles.
+inline bool in_field(glm::vec3 p, glm::vec4 corner) { return corner.w > 0.5f && field_weight((p - glm::vec3(corner)) / extent_field()) > 0.5f; }
+// WHICH GRIDS STEP in a step of the finest clock: the cloud every second one, the field every fourth (their cells
+// are 4 and 16 times as wide, their air as much slower). `n`: the count of steps so far.
+inline bool level_steps(int level, unsigned n) { return level <= 0 ? true : level == 1 ? (n & 1u) == 1u : (n & 3u) == 3u; }
 
 // A ball (centre p, radius r) that lies WHOLLY where outer_weight is 1: a tyre-smoke particle of the smoking car
 // there is hidden altogether, so the particles' simulation does not list it for drawing (gpu_particles.glsl
@@ -199,11 +259,13 @@ inline float floor_height(const float* h, glm::ivec2 first, glm::vec2 xz, glm::v
 // turned many times, which goes on deeper and has no direction left. Bounded whatever the angle: smoke
 // against a low sun has a bright rim, not a white-out.
 inline float hg_phase(float mu, float g) { return (1.0f - g * g) / std::pow(std::max(1.0f + g * g - 2.0f * g * mu, 1e-4f), 1.5f); }
-inline float sun_share(float mu, float od, float multi = 0.70f) {
+inline float sun_share(float mu, float od, float multi = 0.85f) {
     // (two lobes - forwards and a little back -, each 1 on average over all directions; the forward peak held at 4)
     const float ph = std::min(0.75f * hg_phase(mu, 0.55f) + 0.25f * hg_phase(mu, -0.25f), 4.0f);
     const float once = 0.25f * ph * std::exp(-od);
-    const float many = multi * (0.5f * std::exp(-0.25f * od) + 0.5f * std::exp(-0.05f * od));
+    // (white smoke turns the light many times and loses little of it each time: a thick billow's lit side is all but as
+    //  bright as a white wall, its far side a fifth of that - 2026-12-04: it was 0.7 x (e^-od/4 + e^-od/20) / 2, a grey cloud)
+    const float many = multi * (0.6f * std::exp(-0.12f * od) + 0.4f * std::exp(-0.02f * od));
     return once + many;
 }
 
@@ -211,7 +273,7 @@ inline float sun_share(float mu, float od, float multi = 0.70f) {
 // road the smoke is carried by this share of it (a seventh at the tyres, a quarter at roof height) -
 // what keeps a burnout's smoke round the car instead of blowing it off at flag speed.
 // (smoke_fluid.comp wind_at: keep in step; kWindShareMid is what the noise and the motion vectors take.)
-inline float wind_share(float h) { return std::min(0.14f + 0.09f * std::sqrt(std::max(h, 0.0f)), 0.36f); }
+inline float wind_share(float h) { return std::min(0.14f + 0.09f * std::sqrt(std::max(h, 0.0f)), 0.60f); }
 constexpr float kWindShareMid = 0.25f;
 
 // WHEN THE SIMULATION STEPS. Its own clock: steps of kStep whatever the frame rate (a frame at 160

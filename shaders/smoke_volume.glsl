@@ -26,7 +26,10 @@ layout(std140, set = 1, binding = 5) uniform MarchU {
     vec4 fade;          // x the side fade (m), y the top fade (m): from the inner grid to the outer; zw the outer grid's (to nothing: the particles)
     vec4 org2;          // xyz the OUTER grid's corner (world), w its cell (m)
     vec4 ext2;          // xyz its size (m), w the march's shortest step in it (m)
-    vec4 misc;          // x render pixels a pixel of the marched picture, each way (1 or 2)
+    vec4 misc;          // x render pixels a pixel of the marched picture, each way (1 or 2), y the march's steps times this (the quality), z how far the noise breaks up the thin edge of the smoke (0 not, 1 fully)
+    vec4 org3;          // xyz the FIELD's corner (the third, widest grid; engine/smoke_volume.h), w its cell (m)
+    vec4 ext3;          // xyz its size (m), w the march's shortest step in it (m)
+    vec4 fade3;         // x, y the field's fade to nothing at its sides and top (m)
 } SV;
 layout(set = 1, binding = 6) uniform sampler2D u_sv_half;    // the marched picture (premultiplied colour, coverage)
 layout(set = 1, binding = 7) uniform sampler2D u_sv_aux;     // x the smoke's coverage, y its mean distance, z the view depth it was drawn against, w the ground's shade
@@ -34,6 +37,9 @@ layout(set = 1, binding = 8) uniform sampler3D u_sv_dye2;    // the OUTER grid (
 layout(set = 1, binding = 9) uniform sampler3D u_sv_lightB;  // ... its light (a: optical depth towards the sun),
 layout(set = 1, binding = 10) uniform sampler3D u_sv_light2B; // ... towards the sky,
 layout(set = 1, binding = 11) uniform sampler3D u_sv_vel2;   // ... its air
+layout(set = 1, binding = 12) uniform sampler3D u_sv_dye3;   // the FIELD: its smoke,
+layout(set = 1, binding = 13) uniform sampler3D u_sv_lightC; // ... its light (a: optical depth towards the sun),
+layout(set = 1, binding = 14) uniform sampler3D u_sv_light2C; // ... towards the sky
 
 // 1 inside the grid, 0 at its side faces and its top (engine/smoke_volume.h inside_weight). q: 0..1.
 float sv_fade(vec3 q) {
@@ -43,11 +49,19 @@ float sv_fade(vec3 q) {
     float t = clamp(min(sx, min(sy, sz)), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
 }
-// the same for the outer grid: the volume's share against the particles' (engine/smoke_volume.h outer_weight)
+// the same for the outer grid: its share against the field's (engine/smoke_volume.h outer_weight)
 float sv_fade2(vec3 q) {
     if (any(lessThanEqual(q, vec3(0.0))) || any(greaterThanEqual(q, vec3(1.0)))) return 0.0;
     float sx = min(q.x, 1.0 - q.x) * SV.ext2.x / SV.fade.z, sz = min(q.z, 1.0 - q.z) * SV.ext2.z / SV.fade.z;
     float sy = (1.0 - q.y) * SV.ext2.y / SV.fade.w;
+    float t = clamp(min(sx, min(sy, sz)), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+// the same for the field: the volume's share against nothing (engine/smoke_volume.h field_weight)
+float sv_fade3(vec3 q) {
+    if (any(lessThanEqual(q, vec3(0.0))) || any(greaterThanEqual(q, vec3(1.0)))) return 0.0;
+    float sx = min(q.x, 1.0 - q.x) * SV.ext3.x / SV.fade3.x, sz = min(q.z, 1.0 - q.z) * SV.ext3.z / SV.fade3.x;
+    float sy = (1.0 - q.y) * SV.ext3.y / SV.fade3.y;
     float t = clamp(min(sx, min(sy, sz)), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
 }

@@ -2692,6 +2692,7 @@ private:
     void smoke_volume_draw(VkCommandBuffer cmd);        // the marched volume into the FX pass
     void smoke_volume_motion(VkCommandBuffer cmd);      // its motion vectors, after the FX pass
     bool smoke_volume_wanted() const;                   // the setting smoke_volume (VIBE_SMOKE_VOLUME wins)
+    int  smoke_detail() const;                          // the setting smoke_detail, 0 low .. 3 ultra (VIBE_SMOKE_DETAIL wins)
     bool smoke_volume_drawing() const;                  // this frame the volume is drawn (the particles hide inside it)
     int  smoke_look() const;          // 0 the procedural billow, 1 the flipbook (VIBE_SMOKE_LOOK)
     int  smoke_air() const;           // 0 vortons, 1 the grid, 2 both (VIBE_SMOKE_AIR)

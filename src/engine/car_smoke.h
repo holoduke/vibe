@@ -72,7 +72,16 @@ struct TyreOut {
     glm::vec3 color{0.0f};      // albedo
     float spray = 0.0f;         // water droplets a second (a wet road)
     float mark = 0.0f;          // 0..1 rubber laid on the road
+    // FOR THE SMOKE VOLUME (smoke_volume.h Source::smoke): the smoke MASS the patch gives off, by the friction's
+    // POWER once the rubber is hot - what is burnt off is what the sliding puts in. 1: a tyre well alight (a slide
+    // at 10 m/s under its load); a burnout at the limiter 2.5 (held there: the patch cannot burn more than it
+    // holds); a hot tyre that has just stopped sliding still fumes a little.
+    float mass = 0.0f;
+    float power = 0.0f;         // the friction's power into the patch (slide_power)
 };
+constexpr float kMassPower = 10.0f;     // the power at which a hot tyre gives off mass 1
+constexpr float kMassMax = 2.5f;
+constexpr float kFume = 0.06f;          // what a tyre at full heat still gives off when it no longer slides
 
 // How hard a wheel is pressed on the road, against its share at rest (1 = at rest): from its spring.
 // rest: the spring's length with the car standing (m), len: its length now, hz: the suspension's own
@@ -88,6 +97,7 @@ inline float wheel_load(float rest, float len, float hz) {
 inline TyreOut tyre_step(Tyre& t, const WheelIn& w, float dt, int quality = 2) {
     TyreOut o;
     const float p = slide_power(w);
+    o.power = p;
     // (exact for a constant p over the step: stable at any dt)
     const float eq = p * kHeatGain / kHeatLoss;
     t.heat = eq + (t.heat - eq) * std::exp(-kHeatLoss * std::max(dt, 0.0f));
@@ -100,6 +110,7 @@ inline TyreOut tyre_step(Tyre& t, const WheelIn& w, float dt, int quality = 2) {
     const float now = glm::clamp((sl - 1.5f) / 3.5f, 0.0f, 1.0f);      // (it smokes while it slides, not after)
     const float wetk = 1.0f - 0.67f * glm::clamp(w.wet, 0.0f, 1.0f);
     o.smoke = hot * now * wetk;
+    o.mass = hot * wetk * std::min(p / kMassPower + kFume, kMassMax);
     // (never a lone puff: a wheel that smokes at all gives enough of them to overlap - thin smoke is thinner puffs, not fewer)
     const float full = quality >= 2 ? 95.0f : 40.0f;
     o.rate = o.smoke > 0.0f ? std::max(o.smoke, 0.35f) * full : 0.0f;
