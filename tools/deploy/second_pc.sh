@@ -46,7 +46,7 @@ while [ -d "$LOCK" ]; do echo "waiting for the build of $SRC ..."; ping -n 6 127
 # (held while copying: nobody builds this folder under the copy)
 mkdir "$LOCK" 2>/dev/null || { echo "somebody took the build lock - try again"; exit 5; }
 trap 'rmdir "$LOCK" 2>/dev/null' EXIT
-rc() { MSYS_NO_PATHCONV=1 robocopy "$@" /NFL /NDL /NJH /NP /R:2 /W:2 > /tmp/second_pc_robo.txt 2>&1; local r=$?; [ $r -lt 8 ] || { cat /tmp/second_pc_robo.txt; echo "robocopy failed ($r)"; exit 6; }; }
+rc() { local r=0; MSYS_NO_PATHCONV=1 robocopy "$@" /NFL /NDL /NJH /NP /R:2 /W:2 > /tmp/second_pc_robo.txt 2>&1 || r=$?; [ $r -lt 8 ] || { cat /tmp/second_pc_robo.txt; echo "robocopy failed ($r)"; exit 6; }; }
 SRCW=$(cygpath -w "$REPO/$SRC")
 echo "exe, DLLs ..."
 rc "$SRCW" "$DSTW\\build" vibe.exe "*.dll"
