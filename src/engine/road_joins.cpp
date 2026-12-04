@@ -36,15 +36,19 @@ std::vector<Join> table(const Net& net) {
         case Junction::kMouth: {
             const std::string t = J.tag == Junction::kTagLaunch ? "launch" : "airfield";
             out.push_back(make(t + "_mouth", edge, y, w, "ground", "mesh"));
+            if (J.tag == Junction::kTagLaunch) out.back().half = highway::kPaved * J.k + highway::kJnFlare + 6.0f;      // (the airfield's last stretch goes down to the road by its own rule: airfield.cpp)
             out.push_back(make(t + "_road", J.j + w * (highway::kJnMouthU + 6.0f), y, w, "mesh", "mesh"));      // (beyond the junction's own paving: the model's road)
             break;
         }
         case Junction::kGap:
             out.push_back(make("station_a", edge + v * (highway::kPaved * J.k * 0.55f), y, w, "ground", "mesh"));
             out.push_back(make("station_b", edge - v * (highway::kPaved * J.k * 0.55f), y, w, "ground", "mesh"));
+            out[out.size() - 2].half = out.back().half = highway::kPaved * J.k * 1.6f;
             break;
         case Junction::kEnd:
             out.push_back(make(who.empty() ? "end" + std::to_string(r) : who == "tower" ? std::string("tower_gate") : who == "hospital" ? std::string("hospital_end") : who + "_gate", J.j, y, w, "ground", "mesh"));
+            // (the depot's yard is a concrete slab with its own edge: a real threshold, left as it is)
+            if (who != "depot" && !who.empty()) out.back().half = 16.0f;
             break;
         case Junction::kDirtMouth: out.push_back(make("quarry_mouth", edge, y, w, "ground", "dirt")); break;
         case Junction::kSideMouth: out.push_back(make((who.empty() ? "side" + std::to_string(r) : who) + "_mouth", edge, y, w, "ground", "ground")); break;
@@ -93,7 +97,56 @@ std::vector<Join> table(const Net& net) {
     return out;
 }
 
+float fit_weight(const Join& j, float x, float z) {
+    if (j.half <= 0.0f) return 0.0f;
+    const glm::vec2 q = glm::vec2(x, z) - glm::vec2(j.p.x, j.p.z), t(-j.n.y, j.n.x);
+    const float u = glm::dot(q, j.n), v = std::abs(glm::dot(q, t));
+    if (u < -4.0f || u >= kFitIn || v >= j.half + 1.0f) return 0.0f;
+    auto ss = [](float a, float b, float x) { const float k = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return k * k * (3.0f - 2.0f * k); };
+    return (1.0f - ss(kFitOut, kFitIn, u)) * (1.0f - ss(j.half, j.half + 1.0f, v));
+}
+
+int fit_cut(const Join& j, float c, std::vector<FitVert>& verts, std::vector<uint32_t>& idx) {
+    if (j.half <= 0.0f) return 0;
+    const glm::vec2 p0(j.p.x, j.p.z), t(-j.n.y, j.n.x);
+    auto u_of = [&](const FitVert& a) { return glm::dot(glm::vec2(a.p.x, a.p.z) - p0, j.n) - c; };
+    auto near = [&](const FitVert& a) { return std::abs(a.p.y - j.p.y) < kFitReach + 0.9f && std::abs(glm::dot(glm::vec2(a.p.x, a.p.z) - p0, t)) < j.half + 1.0f && u_of(a) + c > -4.0f; };
+    auto lerp = [](const FitVert& a, const FitVert& b, float k) {
+        FitVert o; o.p = glm::mix(a.p, b.p, k); o.n = glm::normalize(glm::mix(a.n, b.n, k) + glm::vec3(0.0f, 1e-6f, 0.0f)); o.u = glm::mix(a.u, b.u, k); o.v = glm::mix(a.v, b.v, k); return o;
+    };
+    std::vector<uint32_t> out;
+    out.reserve(idx.size());
+    int cut = 0;
+    const size_t n = idx.size() - idx.size() % 3;
+    for (size_t i = 0; i < n; i += 3) {
+        const uint32_t id[3] = { idx[i], idx[i + 1], idx[i + 2] };
+        const float d[3] = { u_of(verts[id[0]]), u_of(verts[id[1]]), u_of(verts[id[2]]) };
+        const int in = (d[0] < -1e-4f) + (d[1] < -1e-4f) + (d[2] < -1e-4f), on = (d[0] > 1e-4f) + (d[1] > 1e-4f) + (d[2] > 1e-4f);
+        if (in == 0 || on == 0 || !(near(verts[id[0]]) || near(verts[id[1]]) || near(verts[id[2]]))) { out.insert(out.end(), { id[0], id[1], id[2] }); continue; }
+        ++cut;
+        // (turn it so that vertex 0 is the one alone on its side - or, with a vertex ON the line, the one before the edge that crosses)
+        int lone = 0;
+        if (in + on == 3) { const bool one_in = in == 1; for (int k = 0; k < 3; ++k) if ((d[k] < 0.0f) == one_in) lone = k; }
+        else { for (int k = 0; k < 3; ++k) if (std::abs(d[k]) <= 1e-4f) lone = k; }
+        const uint32_t a = id[lone], b = id[(lone + 1) % 3], cc = id[(lone + 2) % 3];
+        const float da = d[lone], db = d[(lone + 1) % 3], dc = d[(lone + 2) % 3];
+        if (in + on == 3) {
+            const uint32_t ab = uint32_t(verts.size()); verts.push_back(lerp(verts[a], verts[b], da / (da - db)));
+            const uint32_t ac = uint32_t(verts.size()); verts.push_back(lerp(verts[a], verts[cc], da / (da - dc)));
+            out.insert(out.end(), { a, ab, ac, ab, b, cc, ab, cc, ac });
+        } else {
+            const uint32_t bc = uint32_t(verts.size()); verts.push_back(lerp(verts[b], verts[cc], db / (db - dc)));
+            out.insert(out.end(), { a, b, bc, a, bc, cc });
+        }
+    }
+    for (size_t i = n; i < idx.size(); ++i) out.push_back(idx[i]);
+    idx.swap(out);
+    return cut;
+}
+
 glm::vec2 view_eye_xz(const Join& j, int v) {
+
+
     const glm::vec2 p(j.p.x, j.p.z), t(-j.n.y, j.n.x);
     switch (v) {
     case 0: return p - j.n * 3.0f;

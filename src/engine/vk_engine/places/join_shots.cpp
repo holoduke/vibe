@@ -17,6 +17,9 @@
 #include "engine/highway.h"
 #include "engine/log.h"
 #include "engine/road_joins.h"
+#include "engine/terrain.h"
+#include "engine/vk_engine/road_join_fit.h"
+#include "game/level.h"
 
 #include <glm/geometric.hpp>
 
@@ -109,8 +112,41 @@ Net from_highway() {
 
 }  // namespace road_joins
 
+// A model's paving fitted at the joins (road_joins.h fit_weight): every vertex near a fitted join's seam goes down
+// under the ground as it is drawn from close by. Called by whoever loads a model that reaches a road (rocket.cpp
+// dress and the launch road, residential.cpp r_dress) with its vertices in the world's coordinates.
+void road_joins::fit_mesh(game::LevelMesh& m, float water_level, int octaves) {
+    if (!highway::ready() || m.verts.empty() || m.idx.size() < 3) return;
+    static const std::vector<Join> joins = [] { std::vector<Join> f; for (const Join& j : table(from_highway())) if (j.half > 0.0f) f.push_back(j); return f; }();
+    static const bool off = std::getenv("VIBE_NO_JOIN_FIT") != nullptr;      // VIBE_NO_JOIN_FIT=1: a model's paving lies on the road as its script laid it (the lip, to compare)
+    if (off) return;
+    for (const Join& j : joins) {
+        bool any = false;
+        for (const auto& v : m.verts) if (std::abs(v.p.y - j.p.y) < kFitReach + 0.9f && fit_weight(j, v.p.x, v.p.z) > 0.0f) { any = true; break; }
+        if (!any) continue;
+        std::vector<FitVert> fv(m.verts.size());
+        for (size_t i = 0; i < fv.size(); ++i) { fv[i].p = m.verts[i].p; fv[i].n = m.verts[i].n; fv[i].u = m.verts[i].u; fv[i].v = m.verts[i].v; }
+        int cuts = 0;
+        for (float c : { kFitIn, 0.5f * (kFitIn + kFitOut), kFitOut }) cuts += fit_cut(j, c, fv, m.idx);
+        m.verts.resize(fv.size());
+        int n = 0;
+        for (size_t i = 0; i < fv.size(); ++i) {
+            glm::vec3 p = fv[i].p;
+            const float w = std::abs(p.y - j.p.y) < kFitReach + 0.9f ? fit_weight(j, p.x, p.z) : 0.0f;
+            if (w > 0.0f) {
+                const float gh = world_ground_height(p.x, p.z, water_level, octaves);
+                const float drawn = gh + std::max(0.0f, raymarch_ground_relief(p.x, p.z, gh, water_level));
+                if (std::abs(p.y - drawn) <= kFitReach) { p.y -= w * std::max(0.0f, p.y - (drawn - kFitDeep)); ++n; }
+            }
+            m.verts[i].p = p; m.verts[i].n = fv[i].n; m.verts[i].u = fv[i].u; m.verts[i].v = fv[i].v;
+        }
+        if (n) log::infof("[join] fitted at %s: %d vertices of a model's paving go under the ground's road (%d faces cut)", j.name.c_str(), n, cuts);
+    }
+}
+
 namespace {
 struct JoinShots {
+
     bool on = false, init = false, done = false, list = false;
     std::string light = "noon", prefix = "join", only, views = "01234";
     float hour = 12.0f, wet = -1.0f;

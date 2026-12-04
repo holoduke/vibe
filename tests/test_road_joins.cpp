@@ -160,3 +160,64 @@ TEST_CASE("the seam's profile: a step, a dark line, paint left out", "[joins]") 
     fill([](float, float) { return -1.0f; });
     CHECK(seam_profile(g.data()).n == 0);
 }
+
+TEST_CASE("a model's paving goes under the ground's road at a fitted join, and only there", "[joins]") {
+    using namespace road_joins;
+    using highway::Junction;
+    Net net;
+    net.jn = { rec(Junction::kGap, { 300, 0 }, { -1, 0 }, 14.0f / 5.5f), rec(Junction::kEnd, { 400, 50 }, { 0, 1 }), rec(Junction::kEnd, { 500, 50 }, { 0, 1 }),
+               rec(Junction::kMouth, { 100, 0 }, { -1, 0 }, 1.0f, Junction::kTagAirfield), rec(Junction::kMouth, { 200, 0 }, { -1, 0 }, 0.65f, Junction::kTagLaunch) };
+    net.jn_name = { "", "shoreside", "depot", "", "" };
+    const auto t = table(net);
+    // which joins are fitted: a gap, a road's end at a plot, the launch road - not a slab with its own threshold, not the airfield's
+    CHECK(find(t, "station_a")->half > 14.0f);
+    CHECK(find(t, "shoreside_gate")->half > 0.0f);
+    CHECK(find(t, "depot_gate")->half == 0.0f);          // (a concrete yard with its own edge)
+    CHECK(find(t, "airfield_mouth")->half == 0.0f);
+    CHECK(find(t, "launch_mouth")->half > 0.0f);
+    CHECK(find(t, "launch_road")->half == 0.0f);
+    const Join& g = *find(t, "shoreside_gate");          // seam at (400, 50), side B toward +z
+    CHECK(fit_weight(g, 400.0f, 50.0f) == Approx(1.0f));            // on the seam: all the way down
+    CHECK(fit_weight(g, 400.0f, 49.0f) == Approx(1.0f));            // lapping onto the road: the same
+    CHECK(fit_weight(g, 400.0f, 50.0f + kFitOut) == Approx(1.0f));
+    CHECK(fit_weight(g, 400.0f, 50.0f + kFitIn) == 0.0f);           // a metre inside the model: as it was made
+    const float mid = fit_weight(g, 400.0f, 50.0f + 0.5f * (kFitOut + kFitIn));
+    CHECK(mid == Approx(0.5f).margin(0.01f));
+    float last = 1.0f;                                              // never up again on the way in
+    for (float u = 0.0f; u <= 1.2f; u += 0.05f) { const float w = fit_weight(g, 400.0f, 50.0f + u); CHECK(w <= last + 1e-6f); last = w; }
+    CHECK(fit_weight(g, 400.0f + g.half + 1.0f, 50.0f) == 0.0f);    // beside the join: not its
+    CHECK(fit_weight(g, 400.0f, 44.0f) == 0.0f);                    // far out on the road: somebody else's paving
+    CHECK(fit_weight(*find(t, "depot_gate"), 500.0f, 50.0f) == 0.0f);
+}
+
+TEST_CASE("a large face is cut where the paving has to bend", "[joins]") {
+    using namespace road_joins;
+    Join j; j.name = "g"; j.p = { 0, 5, 0 }; j.n = { 1, 0 }; j.half = 10.0f;
+    // one quad of a slab from the seam 30 m into the model (two triangles), and one far away that is not this join's
+    std::vector<FitVert> v(8);
+    const glm::vec3 P[8] = { { -0.3f, 5, -3 }, { 30, 5, -3 }, { 30, 5, 3 }, { -0.3f, 5, 3 }, { 200, 5, -3 }, { 230, 5, -3 }, { 230, 5, 3 }, { 200, 5, 3 } };
+    for (int i = 0; i < 8; ++i) { v[size_t(i)].p = P[i]; v[size_t(i)].u = P[i].x; v[size_t(i)].v = P[i].z; }
+    std::vector<uint32_t> idx = { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 };
+    auto area = [&]() { double a = 0.0; for (size_t i = 0; i + 2 < idx.size(); i += 3) a += 0.5 * glm::length(glm::cross(v[idx[i + 1]].p - v[idx[i]].p, v[idx[i + 2]].p - v[idx[i]].p)); return a; };
+    const double a0 = area();
+    int cuts = 0;
+    for (float c : { kFitIn, 0.5f * (kFitIn + kFitOut), kFitOut }) cuts += fit_cut(j, c, v, idx);
+    CHECK(cuts >= 6);
+    CHECK(area() == Approx(a0).epsilon(1e-5));                     // nothing lost, nothing added
+    int at_in = 0, far_new = 0;
+    for (size_t i = 8; i < v.size(); ++i) {
+        at_in += std::abs(v[i].p.x - kFitIn) < 1e-4f;
+        far_new += v[i].p.x > 100.0f;
+        CHECK(v[i].u == Approx(v[i].p.x).margin(1e-3));            // (the attributes carried along the cut edge)
+    }
+    CHECK(at_in >= 2);
+    CHECK(far_new == 0);                                           // (the far quad is whole)
+    for (size_t i = 0; i + 2 < idx.size(); i += 3)                 // every face still faces up
+        CHECK(glm::cross(v[idx[i + 1]].p - v[idx[i]].p, v[idx[i + 2]].p - v[idx[i]].p).y * glm::cross(P[1] - P[0], P[2] - P[0]).y > 0.0f);
+    // no face left that spans the line where the bend ends
+    for (size_t i = 0; i + 2 < idx.size(); i += 3) {
+        float lo = 1e9f, hi = -1e9f;
+        for (int k = 0; k < 3; ++k) { lo = std::min(lo, v[idx[i + size_t(k)]].p.x); hi = std::max(hi, v[idx[i + size_t(k)]].p.x); }
+        if (hi < 100.0f) CHECK(!(lo < kFitIn - 1e-3f && hi > kFitIn + 1e-3f));
+    }
+}

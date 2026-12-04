@@ -195,9 +195,25 @@ float rm_jn_ad(int r, vec2 uv, float xh) {
 float rm_hw_ad(vec2 wp, float d) {
     float ad = rm_bay_ad(abs(d), rm_bay_w(wp));
     for (int r = 0; r < RM_JN_MAX; ++r) {
+        int kd6 = rm_jn_kind(r);
+        // [2026-12-04, the joins round] THE GROUND DRAWS THE ROAD THROUGH under a model's paving (engine/road_joins.h
+        // "THE EDGE OF A MODEL'S PAVING AT A JOIN": the model's edge dives under the ground's asphalt - so the asphalt
+        // must be there):
+        //   kind 6, a gap: across the opening the highway's paving is 1.6 m wider on that side (the verge's gravel
+        //           began at the ragged edge, under the model's last metre);
+        //   kind 7, a road's end: the road ends SQUARE and runs on 1.6 m under the slab - a line's end is round in
+        //           the field, which left a wedge of verge in each corner between the road and the slab.
+        if (kd6 == 6 || kd6 == 7) {
+            vec2  uv6 = rm_jn_uv(r, wp);
+            float k6 = scene.hw_jn[4 * r + 1].y;
+            if (kd6 == 6 && uv6.x > 0.0 && uv6.x < 12.0) ad -= 1.6 * (1.0 - smoothstep(5.5 * k6 - 0.5, 5.5 * k6 + 0.5, abs(uv6.y))) * smoothstep(4.5, 5.5, ad);
+            if (kd6 == 7 && uv6.x > -6.0 && uv6.x < 1.6 && abs(uv6.y) < 10.0) ad = min(ad, abs(uv6.y) / max(rm_hw_width(wp), 0.2));
+            continue;
+        }
         if (rm_jn_kind(r) == 0 || rm_jn_kind(r) == 4 || rm_jn_kind(r) >= 6) continue;
         vec2 uv = rm_jn_uv(r, wp);
         if (!rm_jn_surf_in(r, uv)) continue;
+
         // (a dirt road's mouth: all from the record - handed back to the field's highway over the box's outer 6 m,
         //  where the field is the highway's alone again: a highway is not quite straight, and |u| against the
         //  field's distance was a jog of a hand or two in its edge lines at the box's edge)
@@ -240,6 +256,9 @@ void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout floa
     int kind = rm_jn_kind(r);
     if (kind == 0 || kind == 4) continue;
     vec2 uv = rm_jn_uv(r, wp);
+    // (a road's end at a slab, kind 7: its paint ends square at the line's end - the asphalt runs on under the slab's
+    //  edge (rm_hw_ad), the lines do not: round a line's end the field's distance turns, and they curled outward)
+    if (kind == 7) { if (uv.x > -0.05 && uv.x < 3.0 && abs(uv.y) < 10.0) mk = vec2(-1.0, 0.0); continue; }
     if (kind == 6) {
         // (no edge dust across the opening either: it lay as a pale band on the forecourt along the highway)
         if (uv.x > 0.0 && uv.x < 14.0) g_hw_dust = min(g_hw_dust, smoothstep(5.5 * scene.hw_jn[4 * r + 1].y - 1.5, 5.5 * scene.hw_jn[4 * r + 1].y + 1.5, abs(uv.y)));

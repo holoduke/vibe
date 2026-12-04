@@ -4671,6 +4671,91 @@ NOT done in this look: wet (the mesh's film still does not mirror the sky: `terr
 puddles and a sky mirror that `deferred_lighting.frag` material 16 lacks), night with lamps, low sun (the `*l.png`
 pictures of this round were taken with the day's clock off and show noon again), second angles.
 
+## Road joins, fifth look: measured (2026-12-04)
+
+The owner: "het moet echt perfect aansluiten." Four looks argued from single pictures. This one measures.
+
+- **The tool: `bash tools/dev/joins.sh <tag> [<only> [<lights> [<views>]]] [BUILD=<agent>] [VIBE_...=..]`.** The game itself
+  goes round every join (`VIBE_JOIN_SHOTS=<light>:<prefix>:<only>:<views>`, `vk_engine/places/join_shots.cpp`): 3 m and
+  8 m from the seam at eye height looking across it (`x3`, `x8`) and along it (`l3`, `l8`), and from 22 m above (`top`),
+  in four lights - `noon`, `low` (18.6 h: the sun 5.7 degrees up, logged with every picture), `night` (23 h, a car's
+  dipped beam standing on the seam's line 6 m off and shining along it), `wet` (the ground soaked). No traffic, no body.
+  It waits for the full landscape shader. Pictures `build/trshot/<tag>_<join>_<light>_<view>.png`, the table
+  `build/trshot/<tag>_table.md` (`tools/dev/joins.pl`, `--against <an earlier table>` puts that pass's verdict beside),
+  contact sheets with the measured patches drawn in `build/trshot/<tag>_sheet_<join>_<x3|l3|far>.png`
+  (`tools/dev/joins_sheet.ps1`). A full pass: four runs, some 28 minutes.
+- **The table of joins is made by rule (`engine/road_joins.h` `table()`, tests `[joins]`)**: every junction record
+  (a mouth, a gap, a road's end at a plot, a bus bay), every side road that leaves a highway without a record (the
+  tower's, the hospital's), each ramp's two ends, each end of a bridge / flyover / sheet, the lane's and the haul
+  road's ends, and `control` - a seam that is none, in the middle of a lane. 39 today. A new road or record is in
+  the table by itself.
+- **The numbers, per picture** (`road_joins.h`): `L` the level - the picture's colour in two patches 0.6 x 1.2 m, 1 m
+  either side of the seam (the middle 60 % of their pixels: paint does not count), side B against A in per cent of
+  linear luminance; `H` their difference in hue; `S` the step - the greatest jump of the brightness profile across
+  the seam (30 cm against 30 cm, anywhere within 0.6 m of it); `D` the line - the darkest or brightest 10 cm stripe
+  there against its two sides. The table takes `L`, `H` from the views along the seam and `S`, `D` from `l3` and `top`
+  (both sides at one distance and angle; across the seam side B is seen flatter and mirrors more sky by nature).
+  Tolerance 4 / 3 / 5 / 8 % - or 1.3 x what `control` shows in that light, where that is more: a road's own cracks,
+  patches and wear give 10 % steps on plain road, and a join is right when it shows no more than the road does.
+  WHAT THE NUMBERS DO NOT KNOW: a shadow that falls on one patch, paint that fills a patch, a patch that lies on a
+  kerb or a verge because the table's seam is a metre off. Every "OUT" has to be looked at; the sheets are for that.
+- **Cause 1, found by the tool: wet, asphalt on a mesh was BRIGHTER than dry.** Its wet look lowered the roughness
+  channel - which holds the road's gloss for material 16 - so the sheen went up, while the ground's road beside it
+  turned into a dark mirror: +85 .. +147 % at every mesh join. Now `deferred_lighting.frag` "A WET ROAD": the soaked
+  sheet, the puddles in the hollows (`road_sheen.glsl road_puddle`, the ground's numbers and the same world noise,
+  so a puddle runs on across the seam) and the sky's mirror with its sun glint, after the lighting as the ground
+  does it; the drying rate is the ground's.
+- **Cause 2: a mesh road's bounce light was twice the ground's under a low sun** (the ruler `VIBE_RM_SKIP=1342177280`
+  with both sides in one band: 0.120 beside 0.063). The ground's tracer leaves the land out; the deferred pass's
+  counts it. A mesh's asphalt takes the ground's estimate (the sky in the normal's direction x the occlusion):
+  0.069 beside 0.063.
+- **Cause 3: the beam in the flashlight slot - the nearest car's dipped beam, what a driver sees of his own road -
+  took the grain's normal as it was**, on the ground: under one's own head lamps the road glittered like wet gravel
+  and a mesh's asphalt beside it lay smooth. `road_sheen.glsl road_graze_ndl` is the one rule for every local light
+  on the ground and on a mesh (it was written out three times, and missing for this beam).
+- **Cause 4, geometry: a model's paving lay ON the road, a hand up** - a lip with a shadow under it, the black line
+  along the station's way in, the straight step of Shoreside's street, the hospital's and the tower's slabs. THE RULE
+  (`road_joins.h` "THE EDGE OF A MODEL'S PAVING AT A JOIN"): the ground draws the road through - `road_field.glsl`
+  `rm_hw_ad`: a gap's opening (kind 6) is paved 1.6 m beyond the highway's edge, a road that ends at a slab (kind 7)
+  ends SQUARE and runs 1.6 m on under it, its paint ending square at the line's end - and the model's paving DIVES
+  UNDER IT: `road_joins::fit_mesh` (`vk_engine/road_join_fit.h`) cuts the model's faces at 1.0 / 0.6 / 0.2 m from the
+  seam and takes the vertices down to 6 cm under the ground as drawn close by. Called where a model that reaches a
+  road is loaded (`rocket.cpp` `fit_at_joins`: the station, the tower, the hospital, the launch road;
+  `residential.cpp`: Shoreside's street). A new place calls it too. `VIBE_NO_JOIN_FIT=1`: as before. No junction
+  record was added: all twelve are still in use.
+- **The albedo question of the third look**, with both sides in one ruler band at the hospital's road end: the
+  ruler's stripes are 0.01 wide at an albedo of 0.05 - it cannot settle 0.055 against 0.064. The pictures can: at
+  noon, along the seam, the hospital's plot is within 2 % of the road, Shoreside's street within 5 %.
+
+**What the two full passes say** (before: `build/trshot/j4b_*`, `j4_before_table.md`; after: `build/trshot/j4a_*`,
+`j4_after_table.md`; the tower's gate after its fit: `j4t2_*`). By the strict rule NO join is "within" in all four
+lights, before or after - and neither is a mesh road against itself (`launch_road`, one model both sides: -10 % at
+noon with paint in a patch, +27 / -84 % wet across a puddle's edge). The verdict column is a list of what to look
+at, not a pass mark; a single pair of patches is too small a sample on a surface with cracks, paint and puddles.
+What it does show is each cause going: the numbers below are `L` along the seam (per cent), before -> after.
+
+| join | sides | noon | low sun | night | wet | seen in the 3 m pictures after | open |
+|---|---|---|---|---|---|---|---|
+| control (no seam) | ground / ground | +2 -> +3 | +6 -> +6 | -9 -> -7 | +11 -> +11 | the method's own noise | - |
+| hospital's road at its plot | ground / mesh | -7 -> -7 | +42 -> -14 | +10 -> +7 | +103 -> +2 | no lip, no line; the road ends square, its lines too (`j4a_sheet_hospital_end_x3.png`) | across the seam the plot still reads smoother than the road close by |
+| Shoreside's gate | ground / mesh | -4 -> -4 | +52 -> +36 | +8 -> -6 | +83 -> (+16 in `j4g`, -90 in `j4a`: a puddle's edge in a patch) | the slab's straight step and corner steps are gone, the street comes out of the road (`j4g_sheet_shoreside_gate_x3.png`) | low sun: the street lighter and pinker |
+| service station, way in / out (a, b) | ground / mesh | -18 -> -18, +16 -> -20 | +92 -> +53, +23 -> -32 | -31 -> -29, -7 -> +83 | +85 -> +13, +15 -> +46 | the black line along the model's edge is gone (`j4g_sheet_station_a_x3.png` against `j4b_sheet_station_a_x3.png`) | low sun: the mouth is a ramp that faces the sun, the road in front of it does not; night b: the beam's edge crosses a patch |
+| launch site's mouth | ground / mesh | +74 -> +71 (give-way blocks fill patch B) | +68 -> +44 | +25 -> +30 | +112 -> +69 | one surface in the lane; no lip at its end (`j4g_sheet_launch_mouth_x3.png`) | the corner flares' rims over the verge; the far version from above was not looked at |
+| tower car park's gate | ground / mesh | +111 -> +113 (patch B on the stop line) | +83 -> +82 | +60 -> +71 | +147 -> +135 | the slab's edge is fitted (`j4t2_sheet_tower_gate_x3.png` against `j4a_tower_gate_noon_x3.png`): the dark lip is thinner, a straight line across the road is STILL there | OPEN: the slab is a box with a side face; its edge needs the model's script |
+| airfield's mouth | ground / mesh | +15 -> +10 | +59 -> +44 | -7 -> +16 | +104 -> -83 (puddles) | one surface at noon (`j4b_airfield_mouth_noon_l3.png`) | its edge is not fitted (own rule); low sun lighter |
+| works depot's gate | ground / concrete slab | -100 | -118 | -146 | -139 | a road meeting a concrete yard: a real threshold, meant to differ | - |
+| quarry's mouth, quarry's yard end | ground / dirt, dirt / mesh | +7, -6 | +15, -43 | -12, +4 | -67, -16 | asphalt against earth: meant to differ | not looked at close after |
+| castle lane's mouth and end, tower's and hospital's mouths, Shoreside's and the depot's mouths, bus bays | ground / ground | -1 .. +22 (depot -41: paint) | -17 .. +26 | -35 .. +11 | -39 .. +16 | from above and at 8 m: paving, edge lines and give-way marks whole (`j4b_sheet_depot_mouth_far.png`) | the tower's and the hospital's mouths have no record (the field's raw union); night: one side nearer the lamp's beam edge |
+| interchange: ramp feet (8) | ground / sheet | -38 .. +35 | -86 .. +90 | -63 .. +78 | wet +99 .. +121 -> +10 .. +31 | the table's seam lies a metre or two off the sheet's edge at most feet (tree shadows, the centre line in a patch): the wet numbers show the sheets taking the ground's wet road now | the feet's positions in the table; each foot close up |
+| bridges' and flyovers' deck ends, sheets (10) | deck / ground, sheet / deck | -184 .. +197 | | | | patches on a kerb, a parapet, in a tree (`j4b_sheet_bridge3_a_far.png`: the camera stands in a crown); the castle lane's stone bridge shows a real change of tone at the deck's end | NOT judged: the table needs each deck's width and the seam's exact place; a deck's end wants an expansion joint as a model |
+
+Not done, plainly: the low sun still divides mesh from ground at most mesh joins (the bounce is level now; what is
+left is the sun itself - the ground's own march puts the road in shade where the deferred pass's shadow lets a
+little sun by - and it was not run down); markings were only touched where a road ends at a slab; nothing was done
+for the far versions of streamed places (the launch mouth from above); verge and grass overlays were looked at in
+the pictures only (none crosses a mouth in them); the cost of the two extra branches in `rm_hw_ad` was not measured.
+The tool's next step: several patch pairs along a seam instead of one, and seam places from the models' own edges.
+
 ## People a hand above the ground (2026-12-04)
 
 The owner: "i still see sometimes people floating a bit above the ground. like 10 or 20 cm. not sure why."

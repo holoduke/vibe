@@ -281,7 +281,12 @@
         vec3 fl_dir; float fl_dist;
         vec3 fl = flashlight_at(pos, fl_dir, fl_dist);
         // (road_sheen.glsl road_graze_ndl: a beam that grazes the ground takes the surface without its grain)
-        float fl_ndl = max(road_graze_ndl(dot(nor, fl_dir), dot(n_macro, fl_dir), t), 0.0);
+        // (a baked pixel beyond home has no landscape normal of its own: the bake three levels coarser, as for the lamps below)
+        vec3 n_fl = n_macro;
+#if !defined(VIBE_WATER) && !defined(VIBE_BAKE) && !defined(VIBE_MARCH_ONLY) && !defined(VIBE_LITE)
+        if ((fl.r + fl.g + fl.b) > 1e-4 && rm_baked && !g_nb_ok && !all(lessThan(abs(pos.xz), vec2(kHeightmapSide * 0.5 - 2.0)))) { vec3 nb; if (rm_bake_macro_n(pos, t, nb)) n_fl = nb; }
+#endif
+        float fl_ndl = max(road_graze_ndl(dot(nor, fl_dir), dot(n_fl, fl_dir), t), 0.0);
         if (fl_ndl > 0.0 && (fl.r + fl.g + fl.b) > 1e-4 &&
             !any_hit_no_terrain(pos + nor * 0.08, fl_dir, max(fl_dist - 0.05, 0.05))) {
             float blade_vis = 1.0;

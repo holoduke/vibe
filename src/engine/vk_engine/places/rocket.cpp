@@ -29,6 +29,7 @@
 #include "engine/log.h"
 #include "engine/terrain.h"
 #include "engine/highway.h"
+#include "engine/vk_engine/road_join_fit.h"
 #include "engine/vk_engine/road_tone.h"
 #include "engine/gpu_particles.h"
 #include "engine/globe.h"
@@ -279,6 +280,8 @@ void dress(game::LevelMesh& m, const std::string& group, glm::vec3 base) {
 }  // namespace
 // (signals.cpp: a part of a model that is not loaded here)
 void dress_group(game::LevelMesh& m, const std::string& name) { dress(m, name, glm::vec3(0.0f)); }
+// A model's paving at a road join goes under the ground's road (engine/road_joins.h fit_weight).
+void fit_at_joins(game::LevelMesh& m, float water_level, int octaves) { road_joins::fit_mesh(m, water_level, octaves); }
 namespace {
 const char* phase_name(int p) {
     switch (p) {
@@ -798,6 +801,7 @@ void VulkanEngine::place_parking() {
         world_.aabbs.push_back({ glm::vec3(lp.x - 0.1f, T, lp.y - 0.1f), glm::vec3(lp.x + 0.1f, T + 6.6f, lp.y + 0.1f) });
     }
     finish(asphalt);
+    for (game::LevelMesh* fm : { &road, &paint }) fit_at_joins(*fm, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24));      // (the access road's end at the coast road: under the ground's road)
     finish(road); finish(paint); finish(kerb); finish(steel); finish(lamp); finish(fence);
 }
 
@@ -909,7 +913,7 @@ void VulkanEngine::place_office() {
     // clear of the apron (70 m) and of the tower.
     const glm::vec3 base = places::home().origin("office", glm::vec3(kLaunchSiteX, kLaunchSiteH, kLaunchSiteZ - 86.0f));       // (assets/world/home.places)
     size_t tris = 0;
-    for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its glazing's light at night: lights.cpp)
+    for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); fit_at_joins(g.mesh, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24)); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its glazing's light at night: lights.cpp)
     int boxes = 0, lights = 0;
     if (FILE* fp = std::fopen("assets/office/office.col", "r")) {
         char line[160];
@@ -1138,7 +1142,7 @@ void VulkanEngine::place_gasstation() {
     if (groups.empty()) { log::warnf("[station] assets/gasstation/gasstation.mesh missing - no service station (blender -b --python tools/gasstation/make_gasstation.py)"); return; }
     const glm::vec3 base = places::home().origin("service_station", glm::vec3(kStationX, kStationH, kStationZ));      // (assets/world/home.places)
     size_t tris = 0;
-    for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its neon signs light round them at night: lights.cpp)
+    for (auto& g : groups) { tris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, base); fit_at_joins(g.mesh, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24)); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its neon signs light round them at night: lights.cpp)
     int boxes = 0, lights = 0, roofs = 0;
     if (FILE* fp = std::fopen("assets/gasstation/gasstation.col", "r")) {
         char line[160];
@@ -1175,7 +1179,7 @@ void VulkanEngine::place_gasstation() {
         else {
             const glm::vec3 tb = places::home().origin("tower", glm::vec3(kTowerX, kTowerH, kTowerZ));      // (assets/world/home.places)
             size_t ttris = 0;
-            for (auto& g : tg) { ttris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, tb); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its lit rooms light the plaza at night: lights.cpp)
+            for (auto& g : tg) { ttris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, tb); fit_at_joins(g.mesh, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24)); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its lit rooms light the plaza at night: lights.cpp)
             int tboxes = 0, tlights = 0;
             if (FILE* fp = std::fopen("assets/tower/tower.col", "r")) {
                 char line[160];
@@ -1212,7 +1216,7 @@ void VulkanEngine::place_gasstation() {
         else {
             const glm::vec3 hb = places::home().origin("hospital", glm::vec3(kHospitalX, kTowerH, kHospitalZ));      // (assets/world/home.places)
             size_t htris = 0;
-            for (auto& g : hg) { htris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, hb); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its lit wards and signs: lights.cpp)
+            for (auto& g : hg) { htris += g.mesh.idx.size() / 3; dress(g.mesh, g.name, hb); fit_at_joins(g.mesh, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24)); light_static_from_mesh(g.mesh, g.name); world_.meshes.push_back(std::move(g.mesh)); }      // (its lit wards and signs: lights.cpp)
             int hboxes = 0, hlights = 0, hways = 0;
             if (FILE* fp = std::fopen("assets/hospital/hospital.col", "r")) {
                 char line[160];

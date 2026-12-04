@@ -36,6 +36,7 @@ struct Join {
     glm::vec3   p{0.0f};          // the seam's middle: x, the surface's height, z (home coordinates)
     glm::vec2   n{1.0f, 0.0f};    // unit, across the seam: from side A to side B
     std::string a, b;             // who draws each side: "ground" (the terrain's road), "mesh", "sheet", "deck", "dirt"
+    float       half = 0.0f;      // > 0: side B is a model's paving whose edge is FITTED here (fit_weight), over this far either way along the seam
 };
 
 // The road network as the table needs it (from_highway() fills it; a test makes its own).
@@ -54,6 +55,25 @@ struct Net {
 };
 Net from_highway();
 std::vector<Join> table(const Net& net);
+
+// THE EDGE OF A MODEL'S PAVING AT A JOIN (2026-12-04). A model's asphalt that met the ground's road lay ON it, a hand
+// up, "running out to nothing": its edge stood 3 - 8 cm proud - a lip with a shadow under it, a black line along
+// every such join (the service station's way in, Shoreside's street, the hospital's plot, the launch road). THE
+// RULE: the ground draws the road through (a junction record paves the ground under the model's last metre:
+// road_field.glsl kinds 6 and 7) and the model's paving DIVES UNDER IT - from kFitIn metres inside the model's side
+// its vertices go down to kFitDeep under the ground as drawn close by, which they have reached kFitOut metres
+// from the seam. The ground's sheet covers the edge: the line where the two meet is where one surface comes out
+// of the other, without a step, wherever the model's own idea of the ground was a few centimetres off.
+// fit_weight: how far a vertex at (x, z) goes down, 0..1 (0: not this join's). Who has the vertices lowers them:
+// y -= w * max(0, y - (ground as drawn - kFitDeep)) - road_joins::fit_mesh, vk_engine/places/join_shots.cpp.
+constexpr float kFitOut = 0.2f, kFitIn = 1.0f, kFitDeep = 0.06f, kFitReach = 0.6f;      // (kFitReach: only vertices this near the join's height)
+float fit_weight(const Join& j, float x, float z);
+// A model's paving is often a few large faces: lowered at its edge vertices alone it would tilt as a whole and lie
+// under the ground for metres. fit_cut cuts the triangles that cross the line `c` metres into side B (new vertices
+// on their edges, every attribute carried over), so that the paving bends where the rule says. Only triangles near
+// the join (its height, its length along the seam). Returns how many triangles were cut.
+struct FitVert { glm::vec3 p{0.0f}, n{0.0f, 1.0f, 0.0f}; float u = 0.0f, v = 0.0f; };
+int fit_cut(const Join& j, float c, std::vector<FitVert>& verts, std::vector<uint32_t>& idx);
 
 // The pictures of a join.
 constexpr int   kViews = 5;

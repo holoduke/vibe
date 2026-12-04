@@ -38,6 +38,7 @@
 #include "engine/jobs.h"
 #include "engine/world_places.h"
 #include "engine/residential.h"
+#include "engine/vk_engine/road_join_fit.h"
 #include "engine/log.h"
 #include "engine/globe.h"
 #include "engine/vk_engine/state/environment.h"
@@ -344,7 +345,7 @@ void r_read_car(int kind, std::vector<Item>& out) {
     }
 }
 
-std::vector<Item> r_read(glm::vec3 base, std::vector<resi::Plot> plots, std::vector<ResiNumber> numbers, unsigned car_kinds) {
+std::vector<Item> r_read(glm::vec3 base, std::vector<resi::Plot> plots, std::vector<ResiNumber> numbers, unsigned car_kinds, float water_level, int octaves) {
     std::vector<Item> out;
     for (int k = 0; k < int(std::size(kCarDirs)); ++k) if (car_kinds & (1u << k)) r_read_car(k, out);
     std::map<std::string, Item> far_model;                   // the merged far model, by material and colour
@@ -399,6 +400,7 @@ std::vector<Item> r_read(glm::vec3 base, std::vector<resi::Plot> plots, std::vec
         int set = kShell; std::string mat;
         r_split(src.name, set, mat);
         r_dress(src.mesh, mat, base);
+        road_joins::fit_mesh(src.mesh, water_level, octaves);      // (the street's end at the gate: under the ground's road - engine/road_joins.h)
         if (set == kFarSet) { Item& F = far_model["street." + mat]; F.kind = kMerged; F.mat = mat; r_copy_look(F.mesh, src.mesh); r_append(F.mesh, src.mesh); }
         else if (set == kProps && mat != "lamp") tile_in(src.mesh, mat, kTileDist);
         else { Item it; it.kind = mat == "lamp" ? kLamp : kStreet; it.mat = mat; it.mesh = std::move(src.mesh); out.push_back(std::move(it)); }
@@ -630,7 +632,7 @@ void VulkanEngine::resi_poll() {
         if (d < resi::kRead) {
             unsigned kinds = 0;
             for (const auto& c : R.cars) kinds |= 1u << c.kind;
-            R.job = std::async(std::launch::async, [base = R.base, plots = R.plots, numbers = R.numbers, kinds]() { jobs::Background bg; return r_read(base, plots, numbers, kinds); });
+            R.job = std::async(std::launch::async, [base = R.base, plots = R.plots, numbers = R.numbers, kinds, wl = rt_.water_level, oct = std::clamp(rt_.terrain_raymarch_octaves, 4, 24)]() { jobs::Background bg; return r_read(base, plots, numbers, kinds, wl, oct); });
             R.stage = ResiState::Reading;
             if (r_log()) log::infof("[shoreside] reading the models (%.0f m from the quarter)", double(d));
         }
