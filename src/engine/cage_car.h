@@ -45,6 +45,11 @@ struct Params {
     // per station, inside the shell (engine, seats, people, fuel), so that the roll inertia is `core_roll` times
     // a solid box of the body's size; 0: all the mass on the shell, as before (also VIBE_CAR_CORE=0).
     float core_roll = 1.0f;
+    // The rear axle's share of the front's anti-roll bar and of its brake torque (per wheel). The cars were tuned with
+    // 0.7 and 0.6; a car modelled on a real one gives its own (the reference car of tests/test_car_compare.cpp: no
+    // rear bar, a quarter of the front's brake).
+    float antiroll_rear = 0.7f;
+    float brake_rear = 0.6f;
 };
 
 // Something the body touches (World::collide): `p` the point on the car, `q` the point on what it

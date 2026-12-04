@@ -547,7 +547,7 @@ void Car::substep(float h) {
     for (int ax = 0; ax < 2; ++ax) {
         const int l = 2 * ax, r = l + 1;
         if (!on[l] || !on[r]) continue;
-        const float k = d.antiroll * (ax == 0 ? 1.0f : 0.7f) * (comp[l] - comp[r]);
+        const float k = d.antiroll * (ax == 0 ? 1.0f : P_.antiroll_rear) * (comp[l] - comp[r]);
         F[l] = std::max(0.0f, F[l] + k); F[r] = std::max(0.0f, F[r] - k);
     }
     for (int wi = 0; wi < 4; ++wi) {
@@ -564,7 +564,7 @@ void Car::substep(float h) {
         if (Iw_[wi] > 0.0f && std::abs(Iw - Iw_[wi]) > 1e-3f) wspin_[wi] *= std::sqrt(Iw_[wi] / Iw);
         Iw_[wi] = Iw;
         wspin_[wi] += drive_[wi] / Iw * h;
-        float tb = (wi < 2 ? d.brake_torque : d.brake_torque * 0.6f) * brake_;
+        float tb = (wi < 2 ? d.brake_torque : d.brake_torque * P_.brake_rear) * brake_;
         if (burnout_) tb = wi < 2 ? d.brake_torque : 0.0f;
         if (wi >= 2) tb += d.handbrake_torque * hand_;
         if (tb > 0.0f) {
