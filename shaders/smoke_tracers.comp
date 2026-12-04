@@ -13,6 +13,8 @@
 //   5 splat           each tracer's mass into the 4 cm box (trilinear, fixed point, atomics), at an offset of its own that
 //                     grows with its age: the kernel widens as the smoke mixes
 //   6 resolve         the sum to density (a 1-4-1 blur each way: the sampling noise of the tracers, not their streaks), what the march reads
+//   7 light           the optical depth towards the sun through the box's own smoke, at 8 cm: what gives a roll its lit rim
+//                     and its dark core (the grids' light volumes are 20 cm and coarser)
 layout(local_size_x = 64) in;
 
 struct Tracer { vec4 p_m; vec4 v_age; };      // place, mass (density x m3; 0: none) / its own velocity, age (s)
@@ -25,6 +27,8 @@ layout(set = 0, binding = 4, rgba16f) uniform writeonly image3D o_ind;     // th
 layout(set = 0, binding = 5) uniform sampler3D s_ind;
 layout(set = 0, binding = 6, r32ui) uniform uimage3D o_sum;               // the splat (density x kFixed)
 layout(set = 0, binding = 7, r16f) uniform writeonly image3D o_den;       // the box's density, for the march
+layout(set = 0, binding = 9) uniform sampler3D s_den;                     // the same, to read (pass 7)
+layout(set = 0, binding = 10, r16f) uniform writeonly image3D o_lit;      // the optical depth towards the sun through the box's smoke (60 x 30 x 60)
 layout(std140, set = 0, binding = 8) uniform TU {
     vec4 grid_org;      // xyz the finest grid's corner, w its cell (m)
     vec4 grid_ext;      // xyz its size (m), w the random share of a new vorton's axis
@@ -41,6 +45,7 @@ layout(std140, set = 0, binding = 8) uniform TU {
     vec4 e_throw[8];    // xyz the air's velocity there (m/s), w the vortons' strength (m3/s)
     ivec4 e_trc[8];     // x the first thread, y how many, z the first slot of the ring
     ivec4 e_vor[8];     // the same for vortons
+    vec4 sun;           // xyz towards the sun, w extinction per density (1/m)
 } U;
 layout(push_constant) uniform PC { ivec4 mode; } pc;     // x the pass, y threads
 
@@ -95,6 +100,17 @@ void main() {
         uint s = hash(uint(i) * 747796405u + uint(U.cnt.w) * 2891336453u);
         int slot = (U.e_trc[e].z + i - U.e_trc[e].x) % U.cnt.x;
         vec3 p = patch_place(e, s, 0.10);
+        // (FILAMENTS: the smoke leaves the tread in streaks - the tread's blocks, the hot spots - so a tracer is laid on one of a
+        //  few lanes across the tyre that change a few times a second; a smooth band of smoke shows nothing turning, streaks do)
+        int lanes = max(U.e_trc[e].w, 0);
+        if (lanes > 0) {
+            float hw = U.e_patch[e].w;
+            float lane = floor(rnd(s) * float(lanes));
+            float shift = float(hash(uint(U.cnt.w / 4) * 31u + uint(e) * 7u) & 1023u) / 1023.0;
+            float x = (fract((lane + shift) / float(lanes)) * 2.0 - 1.0) * hw + (rnd(s) - 0.5) * 0.25 * hw / float(lanes);
+            vec3 A = U.e_axle[e].xyz;
+            p += A * (x - dot(p - U.e_patch[e].xyz, A));
+        }
         // (the throw's velocity, a little uneven)
         vec3 v = U.e_throw[e].xyz * (0.7 + 0.6 * rnd(s)) + (rnd3(s) - 0.5) * 0.6;
         trc[slot].p_m = vec4(p, U.par.x);
@@ -211,6 +227,23 @@ void main() {
             uint q = uint(amt * w + 0.5);
             if (q > 0u) imageAtomicAdd(o_sum, c, q);
         }
+        return;
+    }
+    if (mode == 7) {
+        ivec3 kL = kB / 2;
+        if (i >= kL.x * kL.y * kL.z) return;
+        ivec3 g = ivec3(i % kL.x, (i / kL.x) % kL.y, i / (kL.x * kL.y));
+        vec3 q = (vec3(g) + 0.5) / vec3(kL);
+        vec3 L = normalize(U.sun.xyz);
+        vec3 Lq = L / U.box_ext.xyz;
+        float od = 0.0, t = 0.03, st = 0.03;
+        for (int k = 0; k < 22; ++k) {
+            vec3 s = q + Lq * (t + 0.5 * st);
+            if (any(lessThan(s, vec3(0.0))) || any(greaterThan(s, vec3(1.0)))) break;
+            od += textureLod(s_den, s, 0.0).x * st;
+            t += st; st *= 1.12;
+        }
+        imageStore(o_lit, g, vec4(od * U.sun.w));
         return;
     }
     if (mode == 6) {

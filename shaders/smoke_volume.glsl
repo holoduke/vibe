@@ -48,6 +48,7 @@ layout(set = 1, binding = 15) uniform sampler3D u_sv_e;      // the three grids'
 layout(set = 1, binding = 16) uniform sampler3D u_sv_e2;     // ... and w how turbulent the air is
 layout(set = 1, binding = 17) uniform sampler3D u_sv_e3;
 layout(set = 1, binding = 18) uniform sampler3D u_sv_trc;    // the particle layer's density in its box (smoke_tracers.comp pass 6)
+layout(set = 1, binding = 19) uniform sampler3D u_sv_trcL;   // ... the optical depth towards the sun through it (pass 7)
 
 // 1 inside the grid, 0 at its side faces and its top (engine/smoke_volume.h inside_weight). q: 0..1.
 float sv_fade(vec3 q) {

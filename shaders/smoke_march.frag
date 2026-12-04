@@ -151,6 +151,7 @@ float sv_density_grid(vec3 p, float grain, out At A, out float smooth_d) {
 // Where its box lies the smoke is what the tracers splatted - they carry the shape, every streak and curl turns with the air -
 // and the grid's (with its carried noise) only towards the box's sides and top, where the grid takes over. Both are the
 // same smoke: the tracers are made with the mass the finest grid's source puts in and thinned by the same dilution.
+float g_trc_w = 0.0; vec3 g_trc_q = vec3(0.0);     // (the box's share and place at the last density looked up)
 float sv_trc_w(vec3 p, out vec3 q) {
     q = (p - SV.torg.xyz) / SV.text.xyz;
     if (SV.torg.w < 0.5 || any(lessThanEqual(q, vec3(0.0))) || any(greaterThanEqual(q, vec3(1.0)))) return 0.0;
@@ -162,11 +163,14 @@ float sv_density(vec3 p, float grain, out At A, out float smooth_d) {
     float d = sv_density_grid(p, grain, A, smooth_d);
     vec3 q;
     float wt = sv_trc_w(p, q);
+    g_trc_w = wt; g_trc_q = q;
     if (wt <= 0.0) return d;
     float dt = textureLod(u_sv_trc, q, 0.0).x * SV.look.y;
-    smooth_d = mix(smooth_d, dt, wt);
+    // (the grid's smoke stays as a floor at half its density: tracers are dropped after 8 s and when they leave the box, the
+    //  grid keeps what is left - so the cloud does not thin where the tracers end, and its life is the grid's)
+    smooth_d = mix(smooth_d, max(dt, 0.5 * smooth_d), wt);
     g_tint = mix(g_tint, vec3(1.0) - 0.3 * (vec3(1.0) - g_tint), wt);
-    return mix(d, dt, wt);
+    return mix(d, max(dt, 0.5 * d), wt);
 }
 
 // THE LIGHT at a place: the optical depth towards the sun and towards the sky, the small lamps' light.
@@ -301,6 +305,7 @@ void main() {
         float grain = max(t * g_pix, 0.5 * (closely ? fine : coarse));
         float d = sv_density(p, grain, A, sm0);
         vec3 tint0 = g_tint;
+        float trc_w0 = g_trc_w; vec3 trc_q0 = g_trc_q;
         // (soft where it meets what is solid: the last few centimetres before the road, the car, a wall thin out.
         //  Seventh round: was 0.18 m - the dense smoke that hugs a car's tail was taken away for a hand's width, more
         //  at a grazing view, and the body showed through it in patches)
@@ -331,6 +336,9 @@ void main() {
         ++since;
         float od, od_sky; vec3 lamps;
         sv_light(p, A, od, od_sky, lamps);
+        // (ninth round: in the particle layer's box the way to the sun through ITS smoke, at 8 cm - a roll's lit rim and dark
+        //  core -, and a share of the grids' for what lies beyond the box)
+        if (trc_w0 > 0.0) od = mix(od, textureLod(u_sv_trcL, trc_q0, 0.0).x * SV.look.y + 0.35 * od, trc_w0);
         // THE LOBES' OWN SHADE. The light volumes are coarse (0.2 m, 0.8 m, 3.2 m) and know the smoke only as the grids
         // hold it, without its lobes. So the smoke is looked at twice on the way to the sun - a lobe's width and three
         // of them - WITH its lobes, and what is there more or less than the smooth smoke the light volume counted is

@@ -27,6 +27,8 @@ struct FrameIn {
     glm::vec3 focus{0.0f};          // the middle of the box's footprint
     float floor_y = 0.0f;
     glm::vec3 wind{0.0f};
+    glm::vec3 sun{0.0f, 1.0f, 0.0f};    // towards the sun
+    float sigma = 12.0f;            // extinction per density (1/m), the march's
     glm::vec4 dil{0.0f}, dil2{0.0f};
     int detail = 2;
     bool allowed = false;           // the volume is drawn and the finest grid is live
@@ -38,6 +40,7 @@ struct FrameOut { bool live = false; glm::vec3 corner{0.0f}; int tracers = 0, vo
 bool init(VkDevice dev, VmaAllocator al, const std::string& shader_dir, VkSampler linear, VkImageView grid_air, VkImageView grid_dye);
 FrameOut update(VkDevice dev, const FrameIn& in);
 VkImageView density_view();         // the box's density (r16f, GENERAL), for the march; VK_NULL_HANDLE when there is none
+VkImageView light_view();           // the optical depth towards the sun through the box's smoke (r16f, GENERAL)
 const Tune& tune();
 void destroy(VkDevice dev, VmaAllocator al);
 

@@ -48,12 +48,13 @@ struct Tune {
     float life = 8.0f;          // [tlife] a tracer is dropped after this (s) - the grid holds what is left
     float lifetime_fill = 4.0f; // the seconds of emission the budget is spread over: tracers a second = budget / this
     float r0 = 0.02f;           // [tr0] a tracer's kernel when made (m)
-    float nu = 0.004f;          // [tnu] ... it widens: r^2 grows by 4 x this a second (m2/s)
+    float nu = 0.0015f;         // [tnu] ... it widens: r^2 grows by 4 x this a second (m2/s)
     float tau = 0.08f;          // [ttau] its memory of the throw (s)
+    float lanes = 7.0f;         // [tlanes] the streaks across the tread a tracer is laid on (0: evenly)
     float vrate = 300.0f;       // [vrate] vortons a second off a wheel at full smoke
     float vsigma = 0.03f;       // [vsig] a vorton's core when shed (m)
     float vnu = 0.004f;         // [vnu] ... it grows: sigma^2 by 4 x this a second
-    float vgain = 1.0f;         // [vgain] its strength against the shear layer's (circulation U^2/2 a second over the tyre's width)
+    float vgain = 2.0f;         // [vgain] its strength against the shear layer's (circulation U^2/2 a second over the tyre's width)
     float vrand = 0.6f;         // [vrand] the random share of its axis (0: all along the axle)
     float vlink = 0.6f;         // the strength falls at this share of the smoke's dilution rate (as a roll's)
     float vlife = 4.0f;         // a vorton is dropped after this (s)

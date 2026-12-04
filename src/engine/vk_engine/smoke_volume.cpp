@@ -401,7 +401,7 @@ void VulkanEngine::smoke_volume_init() {
         vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr, &G.dsl), "smoke volume set layout");
         // the draw's set (set 1; the scene's is set 0): 0 smoke, 1 light, 2 light2, 3 noise, 4 air, 5 MarchU, 6 the marched picture, 7 its aux,
         // 8..11 the outer grid's smoke, light, light2, air, 12..14 the field's smoke, light, light2
-        constexpr uint32_t kM = 19;       // (15..17: the three grids' e - the second carried pattern and the turbulence; 18 the particle layer's box: smoke_tracers.cpp)
+        constexpr uint32_t kM = 20;       // (15..17: the three grids' e - the second carried pattern and the turbulence; 18 the particle layer's box: smoke_tracers.cpp)
         VkDescriptorSetLayoutBinding m[kM]{};
         for (uint32_t i = 0; i < kM; ++i) {
             m[i].binding = i; m[i].descriptorCount = 1; m[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -409,7 +409,7 @@ void VulkanEngine::smoke_volume_init() {
         }
         lci.bindingCount = kM; lci.pBindings = m;
         vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr, &G.mdsl), "smoke march set layout");
-        VkDescriptorPoolSize ps[3] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kLevels * 16 + 18) * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kLevels * 12 * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, (kLevels + 1) * kFrameOverlap } };
+        VkDescriptorPoolSize ps[3] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kLevels * 16 + 19) * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kLevels * 12 * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, (kLevels + 1) * kFrameOverlap } };
         VkDescriptorPoolCreateInfo pci{};
         pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         pci.maxSets = (kLevels + 1) * kFrameOverlap; pci.poolSizeCount = 3; pci.pPoolSizes = ps;
@@ -541,12 +541,14 @@ void VulkanEngine::smoke_volume_init() {
     //      picture that is never read - the march looks at it only where the box is live)
     smoketrc::init(device_, allocator_, sd, G.sampler, G.view[0][V0], G.view[0][D0]);
     for (uint32_t s = 0; s < kFrameOverlap; ++s) {
-        const VkImageView tv = smoketrc::density_view();
-        VkDescriptorImageInfo ti{ G.sampler, tv ? tv : G.view[0][P0], VK_IMAGE_LAYOUT_GENERAL };
-        VkWriteDescriptorSet tw{};
-        tw.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; tw.dstSet = G.mset[s]; tw.dstBinding = 18; tw.descriptorCount = 1;
-        tw.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; tw.pImageInfo = &ti;
-        vkUpdateDescriptorSets(device_, 1, &tw, 0, nullptr);
+        const VkImageView tv = smoketrc::density_view(), tl = smoketrc::light_view();
+        VkDescriptorImageInfo ti[2] = { { G.sampler, tv ? tv : G.view[0][P0], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, tl ? tl : G.view[0][P0], VK_IMAGE_LAYOUT_GENERAL } };
+        VkWriteDescriptorSet tw[2]{};
+        for (uint32_t k = 0; k < 2; ++k) {
+            tw[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; tw[k].dstSet = G.mset[s]; tw[k].dstBinding = 18 + k; tw[k].descriptorCount = 1;
+            tw[k].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; tw[k].pImageInfo = &ti[k];
+        }
+        vkUpdateDescriptorSets(device_, 2, tw, 0, nullptr);
     }
     G.ok = true;
     log::infof("[smoke] flipbook %s (%u x %u, %u x %u frames), the smoke volume %s (three grids of %d x %d x %d cells, of %.2f, %.2f and %.2f m, %.0f MB; drawn: %s)", G.book ? "loaded" : "missing", hd[0], hd[1], hd[3], hd[4],
@@ -820,6 +822,8 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         ti.cmd = cmd; ti.slot = slot; ti.dt = dt; ti.frame = frame_number_;
         ti.grid_org = org; ti.grid_ext = extent(); ti.grid_cell = kCell;
         ti.floor_y = in.floor_y; ti.wind = wind; ti.detail = smoke_detail();
+        {   const float pitch = glm::radians(rt_.sun_pitch_deg), yaw = glm::radians(rt_.sun_yaw_deg);
+            ti.sun = glm::normalize(glm::vec3(std::cos(pitch) * std::sin(yaw), std::max(std::sin(pitch), 0.06f), std::cos(pitch) * std::cos(yaw))); ti.sigma = T.sigma; }
         ti.dil = glm::vec4(T.dil.base, T.dil.wind, T.dil.turb, T.dil.spread); ti.dil2 = glm::vec4(T.dil.half, T.dil.fade, T.dil.faint, T.dil.floor);
         ti.allowed = draw && G.lives[0] && in.on;
         glm::vec3 fsum(0.0f), tsum(0.0f); int fn = 0;
