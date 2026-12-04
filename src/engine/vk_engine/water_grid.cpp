@@ -18,6 +18,11 @@
 // is drawn this frame - the scene block's water_grid.x says so), render_water_grid() as pass 0.52b
 // after the patch terrain's depth picture (gpu mark `water_grid`).
 // Switch: VIBE_NO_SEA_GRID=1 (the search along the ray, as before). VIBE_LOG_SEA_GRID=1: the grid's size.
+// 2026-12-04, VIBE_SEA_GRID_STRIP=1 (OFF by default): the grid as one triangle STRIP a row (an instance a row),
+// not as a list of six vertices a cell - the vertex shader (the bed's height, the swell, four cascades) then
+// runs twice a grid point instead of six times: water_grid 0.5 -> 0.18 ms in a bay, 1.03 -> 0.37 on the coast
+// road. NOT the default: with it the surf's white wash on a beach is drawn wider than with the list (and the
+// ray search, VIBE_NO_SEA_GRID=1, draws it narrower than either) - the cause was not found; docs/ARCHITECTURE.md.
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/environment.h"
@@ -49,6 +54,7 @@ struct Grid {
     VkShaderModule vert = VK_NULL_HANDLE;
     VkPipeline     pipe = VK_NULL_HANDLE;
     bool           active = false;       // drawn this frame
+    bool           strip = false;        // a strip a row (VIBE_SEA_GRID_STRIP=1); else six vertices a cell
     int            cols = 0, rows = 0;
 };
 Grid g_wg;
@@ -128,6 +134,8 @@ void VulkanEngine::init_water_grid() {
         cfg.depth_write = true;
         cfg.own_depth = true;                        // (its own projection, reversed since it was made)
         cfg.depth_compare = VK_COMPARE_OP_GREATER;   // reversed depth
+        G.strip = wg_env_on("VIBE_SEA_GRID_STRIP");
+        cfg.triangle_strip = G.strip;
         G.pipe = vkpipe::build_graphics_pipeline(device_, cfg);
     }
     log::infof("[sea-grid] projected grid: %s", G.pipe ? "pipeline built" : "NO pipeline (water_grid.vert missing)");
@@ -216,8 +224,10 @@ void VulkanEngine::render_water_grid(VkCommandBuffer cmd) {
         static_cast<float>(std::clamp(rt_.terrain_raymarch_shadow_steps, 16, 96)),
         static_cast<float>(std::clamp(rt_.terrain_raymarch_octaves, 4, 24)),
         static_cast<float>(std::clamp(rt_.terrain_raymarch_normal_octaves, 4, 32)));
+    pc.grass_params.z = G.strip ? 1.0f : 0.0f;       // (x and y stay as every pass has them: the height formula reads them)
     vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
-    vkCmdDraw(cmd, uint32_t(G.cols) * uint32_t(G.rows) * 6u, 1, 0, 0);
+    if (G.strip) vkCmdDraw(cmd, 2u * (uint32_t(G.cols) + 1u), uint32_t(G.rows), 0, 0);      // (a row: its two lines of grid points, zigzag)
+    else vkCmdDraw(cmd, uint32_t(G.cols) * uint32_t(G.rows) * 6u, 1, 0, 0);
     vkCmdEndRendering(cmd);
     vkinit::transition_image_aspect(cmd, G.image, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
     static const bool kLog = wg_env_on("VIBE_LOG_SEA_GRID");

@@ -72,6 +72,10 @@ struct GraphicsPipelineConfig {
     // round for every pipeline that draws into the SCENE's depth. A pass with a projection and a depth
     // picture of its own (a shadow map, a height picture from above) sets this and is left as written.
     bool own_depth = false;
+    // Triangle STRIPS instead of a triangle list (no primitive restart: one strip a draw or an instance).
+    // A grid drawn without a vertex buffer runs its vertex shader twice a grid point this way, not six
+    // times (water_grid.cpp).
+    bool triangle_strip = false;
     int color_attachment_count = 1;
 
     // Per-attachment additive blend — used by the bloom upsample pass to

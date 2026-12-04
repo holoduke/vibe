@@ -764,6 +764,7 @@ struct RtSettings {
         bool  gi_cache_early = true;        // a cell whose samples agree is used from 8 samples on (not 32)
         bool  gi_cache_leaf_coarse = false; // a leaf's cell is one level coarser (no gain measured: off)
         bool  gi_cache_calm = true;         // only a cell whose samples have agreed for a while is fed at gi_cache_feed_period; the others one frame in 17
+        bool  gi_cache_ground = true;       // the GROUND's bounce light takes the cache too (2026-12-04; it traced 2 rays in every ground pixel near objects, every frame)
         bool  gi_cache_far = true;          // the cache is asked to 1600 m (was 400 m: a far wood's pixels all traced, every frame)
         int   gi_cache_block = 2;           // the feeding block's side: 8 << n pixels (0..3)
         int   gi_cache_feed_period = 65;    // with gi_cache_blocks: a block feeds its (calm) cells one frame in this many (odd, 5..127)

@@ -104,7 +104,8 @@ void VulkanEngine::init_descriptors() {
         { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1 },
         // 2 originals (materials, prev_transforms) + 2 ReSTIR reservoirs
         // + 2 voxel SSBOs (brick atlas + shape directory, bindings 24/25).
-        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 10 },     // + the bone palette (33), the post-effects block (59), the ground effects block (60), the light list (65)
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 13 },     // (+3: the bounce-light cache's buffers for the ground pass, 69..71 - radiance_cache.cpp)
+        //     // + the bone palette (33), the post-effects block (59), the ground effects block (60), the light list (65)
         // SVGF GI denoiser storage images: 1 raw gi (binding 19) +
         // 2 history ping-pong (bindings 20, 21) +
         // 2 variance-moments ping-pong (bindings 22, 23 — 4a-deep).
@@ -556,6 +557,17 @@ void VulkanEngine::init_descriptors() {
         VkDescriptorSetLayoutBinding x{};
         x.binding = 68;
         x.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        x.descriptorCount = 1;
+        x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        all_bindings.push_back(x);
+    }
+    // Bindings 69..71 (radiance_cache.cpp; shaders/irradiance_cache.glsl as terrain_raymarch.frag includes it):
+    // the world-space bounce-light cache's keys, sums and values - the ground pass reads and feeds it
+    // (2026-12-04). Written at the end of init_radiance_cache.
+    for (uint32_t k = 69; k <= 71; ++k) {
+        VkDescriptorSetLayoutBinding x{};
+        x.binding = k;
+        x.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         x.descriptorCount = 1;
         x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
         all_bindings.push_back(x);

@@ -149,7 +149,7 @@ VkPipeline build_graphics_pipeline(VkDevice device, const GraphicsPipelineConfig
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
         .pNext = nullptr, .flags = 0,
         .topology = use_tess ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST
-                             : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                             : (cfg.triangle_strip ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST),
         .primitiveRestartEnable = VK_FALSE,
     };
 

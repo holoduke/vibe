@@ -844,6 +844,7 @@ void VulkanEngine::build_menu_ui() {
                 ImGui::Checkbox("Cache: calm cells fed slowly", &rt_.gi_cache_calm);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("A cell whose samples have agreed for a while is fed one frame in 65 (gi_cache_feed_period),\nthe others one in 17; the first frame that disagrees puts it back. Needs the blocks. (VIBE_GI_OPT bit 32)");
                 ImGui::Checkbox("Cache: far woods too (to 1600 m)", &rt_.gi_cache_far);
+                ImGui::Checkbox("Cache: the ground's bounce light too", &rt_.gi_cache_ground);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("The cache is asked to 1600 m, not 400: a far wood's pixels no longer all trace. (VIBE_GI_OPT bit 64)");
                 ImGui::Checkbox("Cache: one feeding ray", &rt_.gi_cache_feed1);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Such a pixel takes one ray. (VIBE_GI_OPT bit 2)");

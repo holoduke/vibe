@@ -92,6 +92,20 @@ void VulkanEngine::init_radiance_cache() {
     vk_check(vkCreateComputePipelines(device_, pipeline_cache_, 1, &cci, nullptr, &rc_pipeline_),
              "rc pipeline");
     vkDestroyShaderModule(device_, m, nullptr);
+    // (the scene set's bindings 69..71: the same three buffers for the ground pass - terrain_rm_main_gi.glsl)
+    if (scene_desc_set_) {
+        VkDescriptorBufferInfo sb[3];
+        VkWriteDescriptorSet sw[3]{};
+        for (int i = 0; i < 3; ++i) {
+            sb[i] = { rc_buf_[i], 0, VK_WHOLE_SIZE };
+            sw[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            sw[i].dstSet = scene_desc_set_; sw[i].dstBinding = uint32_t(69 + i);
+            sw[i].descriptorCount = 1;
+            sw[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            sw[i].pBufferInfo = &sb[i];
+        }
+        vkUpdateDescriptorSets(device_, 3, sw, 0, nullptr);
+    }
     log::infof("[rcache] world-space radiance cache ready (%u entries, %.0f MB)",
                kRadianceCacheEntries, double(n * 68) / (1024.0 * 1024.0));
 }

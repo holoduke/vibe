@@ -340,6 +340,7 @@ const int kGiEarly = 1048576;      // a cell whose samples agree is used from 8 
 const int kGiLeafCoarse = 2097152; // a leaf's cell is one level coarser
 const int kGiDbgLeaf = 4194304, kGiDbgSolid = 8388608;
 const int kGiFar = 256;            // the cache is asked to 1600 m, not 400
+// (bit 512: the GROUND's bounce light takes the cache too - terrain_rm_main_gi.glsl, 2026-12-04)
 const int kGiCalm = 8192;          // only a calm cell is fed at the long period (bits 24..30), the others one frame in 17
 // Who traces bounce rays, and why (VIBE_GI_DEBUG): green = the cell's value, no ray; blue = the
 // cell's value, and this pixel traces to feed it; cyan = a coarse cell's value, no ray; violet =

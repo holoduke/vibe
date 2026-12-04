@@ -3835,6 +3835,81 @@ bounce rays (ground, sky, self-lit). `=2` leaves only, `=3` all but leaves.
   looked at over the sea (the walk's frames are the ones compared); light that changes at once (a lamp switched on)
   was not filmed - the calm rule's answer to it is only unit-tested.
 
+### The renderer round of 2026-12-04: measured first, then three fixes
+
+Asked: "optimise the renderer further; see how the reference game does various parts." Measured first, with nothing
+else on the GPU (`tools/perf/views.sh <tag> "<views>" [VAR=val ...]`: fixed views at 1280 x 720 rendered 1:1, the
+`gpu-passes` and `[cpuprof]` lines per view into `build/trshot/views_<tag>.txt`, a picture each; `SWEEP=120` in front
+runs `VIBE_PROF_SWEEP` once per view and prints it as a table with `tools/perf/sweep_table.pl`. **Never start a sweep
+through `run.sh`: a sweep ends before the picture, and `run.sh` starts the game again, four times.**)
+
+- **The frame, before** (ms; the passes over 0.5 ms):
+
+| view | sum | the largest passes |
+|---|---|---|
+| station forecourt, day | 9.2 | lighting 2.1, upscaler 1.4, ground 0.6, meshes 0.6 |
+| forest | 15.1 | ground 3.0, lighting 2.7, trees 1.9 + 0.7 pre-pass, upscaler 1.45, small plants 1.1, ground hit 0.6, plant shadow maps 0.5 |
+| the bay at Shoreside | 10.7 | water 1.8, upscaler 1.4, trees 1.35, ground 1.1, lighting 1.0, sea grid 0.5 |
+| launch site, tank farm | 10.9 | trees 1.6, lighting 1.5, upscaler 1.45, small plants 1.0, ground 0.9, ground hit 0.6 |
+| coast road by the bridge, night, lamps | 13.6 | water 3.0, ground 2.0, upscaler 1.4, lighting 1.1, sea grid 1.05, ground hit 0.6 |
+| burnout with the smoke volume | 12.8 -> 14.9 as it goes on | trees 1.9, small plants 1.6, upscaler 1.4, particles 0.2 -> 1.5, lighting 0.9, ground 0.8, sea grid 0.55, smoke simulation 0.45, smoke march 0.25 - 0.5 |
+
+  The CPU's own work (all sections but the wait for the GPU) is 2.7 - 5.4 ms a frame in these views (station and coast
+  road highest: recording the mesh draws 0.7 - 1.3, the people and cars 0.8 - 1.2, the acceleration structure 0.4 - 0.5):
+  the GPU is what a frame waits for at this size.
+- **The tyre smoke's cost was not what the smoke notes say.** They gave `smoke_sim` 3.5 - 6 ms, taken while another game
+  copy ran. Alone on the GPU the simulation is 0.45 ms a frame at 110 frames a second (about 0.55 ms a step of one grid).
+  The dear part was somewhere else: the `particles` mark, which grew through a burnout to 1.0 - 1.5 ms.
+- **Fix 1 - hidden smoke particles are not drawn** (`gpu_particles.comp`, `gpu_particles.glsl sv_hidden_whole`,
+  `engine/smoke_volume.h hidden_whole`, test `[smoke]`). The smoking car's own tyre-smoke particles are hidden inside the
+  drawn volume (they only mark where its smoke goes), but each was still listed, sorted and rasterised as a large quad at
+  half size - four to six flipbook taps a pixel, then thrown away. The simulation pass now leaves a particle out of the
+  list when the ball round its quad (1.5 radii) lies wholly where the volume's share is 1. `particles` in the burnout:
+  0.2 -> 1.5 ms before, under 0.05 ms all the way after; the same pixels are drawn. `VIBE_SMOKE_DRAW_HIDDEN=1`: as before.
+- **Fix 2 - the pressure passes read one picture** (`smoke_fluid.comp` pass 10, `smoke_volume.cpp`; `VIBE_SMOKE_OPT=0`: as
+  before). Each of the 12 pressure passes of a step worked out the air's divergence (six taps of the air picture) and the
+  ground under the cell's six neighbours (the height lattice) again, though neither changes during the solve. A pass
+  before them now writes both into the curl picture (free from the confinement pass to the next step): the divergence
+  times the cell squared, and six bits for the neighbours in the ground; the pressure passes and the gradient read that one
+  texel. `smoke_sim` 0.46 -> 0.35 ms (-22 %). The smoke is a turbulent flow: two runs with the same settings differ as
+  much as before against after (mean difference of a picture 13 of 255 either way; looked at, four pictures).
+- **Fix 3 - the ground's bounce light takes the cache** (`terrain_rm_main_gi.glsl`, `terrain_raymarch.frag`
+  `RM_GI_CACHE`; scene bindings 69..71 = the cache's three buffers, written at the end of `init_radiance_cache`; setting
+  `gi_cache_ground`, menu "Cache: the ground's bounce light too", `VIBE_GI_OPT` bit 128, `scene.lp_flags.x` bit 512).
+  The objects' lighting pass has asked the world-space cache for its bounce light since 2026-11-24 and traces a fixed
+  share of blocks in turn since 2026-12-03; the GROUND still traced a ray with up to three bounces and their shadow rays
+  in every pixel near objects, every frame (`terrain: bounce light 0` in the forest's sweep: -1.2 ms). It now uses the
+  same cells, the same turn of feeding blocks and the same calm rule, with a salt of its own (`IC_SALT 4513`: the
+  ground's stored value is the mean light arriving and the share of rays that reached the sky, before the ground's own
+  colour). Only the ground pass proper (`VIBE_GROUND`, not the first-start variant, the bake or the water passes).
+  Ground pass: forest 3.0 -> 1.9 ms (-37 %), the bay 1.13 -> 0.94, coast road at night 1.96 -> 1.84, tank farm 0.9 ->
+  0.85, station 0.6 as it was (little ground near objects there). Pictures: the tank farm's apron from close by, off
+  against on, 0.89 / 0.08 of 255 (two runs of one setting: 0.73 / 0.07); a frame taken while the view moves sideways
+  under a vessel 0.40 / 0.03 - no trail, no patch (`build/trshot/rend1_gb_goff3 / gon3 / xmoff / xmon.png`).
+  **Rule: a pass that traces bounce rays per pixel asks the cache first** (include `irradiance_cache.glsl` with its own
+  bindings and its own salt).
+- **Tried, kept behind a switch: the sea grid as strips** (`VIBE_SEA_GRID_STRIP=1`, `water_grid.cpp`,
+  `GraphicsPipelineConfig::triangle_strip`). The sea's projected grid is drawn without a vertex buffer as six vertices a
+  cell, so its vertex shader - the bed's height formula up to three times, the swell, four cascades - runs six times a
+  grid point: 0.4 - 1.05 ms wherever the coast is within reach, also when no sea is in sight. As one strip a row it
+  runs twice: 0.50 -> 0.18 ms in the bay, 1.03 -> 0.37 on the coast road, 0.42 -> 0.15 at the station. The triangles are
+  the same on paper, but the picture is not: on a beach the surf's white wash is drawn wider with strips than with the
+  list (three runs each, the same frame: `build/trshot/rend1_sea_sheet2.png`), and the ray search without the grid
+  (`VIBE_NO_SEA_GRID=1`) draws it narrower than the strips and wider than the list (`rend1_sea_sheet3.png`). Which of
+  the three is right was not found, so the list stays the default. Open: find what differs, then switch it on.
+- **Looked at and left**: sun shadows and occlusion in the lighting pass (under Ray Reconstruction already one blocker
+  ray and one shadow ray a pixel - the owner's 40 samples are the setting without it); the upscaler (the vendor's pass,
+  1.4 ms at this size, by output pixel); the smoke's rest after 45 s (sleeping when the grid is empty needs a read-back
+  and gains only in wind: in calm air the smoke is there that long); the smoke at a lower rate (the outer grid already
+  steps every other step; fewer steps show as stepping).
+- **What is left, largest first**: the water pass where a river or the sea fills the view (3.0 ms on the coast road at
+  night, reflections only 0.36 of it: its parts have no sweep steps yet - add them, then look at what a dark river needs
+  at night); the lighting pass's 2.1 - 2.7 ms that is not bounce light (lamps, shadows and material at full size: the
+  reference game does these at half size and joins them by depth); trees and small plants (3 - 4 ms at the wood's edge);
+  the ground's ray-traced object shadows and occlusion rays (`VIBE_RM_SKIP` 32 took 1.9 ms off the forest's ground pass before
+  fix 3 - the switch gates the bounce light too; not measured again after it); the sea grid (above); recording the mesh draws on the CPU (1.3 ms at the station) once the GPU is
+  no longer what a frame waits for.
+
 ## The server module: one world for every player (2026-12-03)
 
 The owner: *"fix all lan things. game state including positions of all cars, people, traffic lights should be

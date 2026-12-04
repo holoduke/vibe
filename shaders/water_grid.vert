@@ -10,7 +10,8 @@
 // full-screen pass reads the sea's hit from it instead of searching along the ray
 // (terrain_raymarch.frag, the sea's hit).
 //
-// No vertex buffer: vertex i is corner (i % 6) of quad (i / 6) of a cols x rows grid that covers
+// No vertex buffer: vertex i is corner (i % 6) of quad (i / 6) (with VIBE_SEA_GRID_STRIP=1 a row is a triangle
+// strip, an instance a row) of a cols x rows grid that covers
 // the screen plus a border of cells beyond it. The border's cells are STRETCHED (x 10 at the sides,
 // x 20 at the bottom; not at the horizon) so that a vertex pushed sideways by a crest never opens
 // a gap at the frame's edge. A ray at or above the horizon is laid at 20 km along its bearing.
@@ -56,6 +57,9 @@ void main() {
     int quad = gl_VertexIndex / 6, corner = gl_VertexIndex % 6;
     const ivec2 kC[6] = ivec2[6](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1));
     ivec2 ij = ivec2(quad % cols, quad / cols) + kC[corner];
+    // (2026-12-04, pc.grass_params.z = 1: one triangle strip a row, an instance a row - vertex k is the grid point
+    //  of column k / 2, on the row's upper line (k even) or its lower one. The same triangles as the list's.)
+    if (pc.grass_params.z > 0.5) ij = ivec2(gl_VertexIndex >> 1, gl_InstanceIndex + (gl_VertexIndex & 1));
     // the screen: x, y in -1 .. 1 inside; bx / by border cells beyond the sides and the bottom
     float bx = pc.color.z, by = pc.color.w;
     vec2 ndc = vec2((float(ij.x) - bx) / (float(cols) - 2.0 * bx), (float(ij.y)) / (float(rows) - by)) * 2.0 - 1.0;

@@ -89,6 +89,39 @@
         vec3 gi_t    = normalize(cross(gi_up_a, nor));
         vec3 gi_b    = cross(nor, gi_t);
 
+        // THE CACHE (2026-12-04; scene.lp_flags.x bit 512, setting gi_cache_ground, VIBE_GI_OPT bit 128): the
+        // bounce light that arrives at this place is asked of the world-space cache (irradiance_cache.glsl -
+        // the cells, the turn of the feeding blocks and the calm rule are the objects' pass's, deferred_lighting.frag).
+        // A settled cell's value is the pixel's bounce light and no ray is traced, but in the blocks whose turn
+        // it is to feed: those take ONE ray and store it. A cell without a value: every pixel of it traces, as
+        // before. What is stored is what the rays below give - the mean light that arrives (gi_raw) and the
+        // share of rays that reached the sky - before the ground's own colour.
+#ifdef RM_GI_CACHE
+        bool  gc_on = (scene.rt_flags.x & 32) != 0 && (scene.lp_flags.x & 512) != 0;
+        bool  gc_hit = false, gc_trace = true, gc_coarse = false;
+        vec3  gc_irr = vec3(0.0);
+        float gc_sv = 1.0;
+        float gc_ra = rmRand(gi_seed + uvec3(5u, 311u, 29u));
+        if (gc_on) {
+            int gopt = scene.lp_flags.x, gc_why;
+            vec3 gc_j = vec3(rmRand(gi_seed + uvec3(1u, 57u, 211u)), rmRand(gi_seed + uvec3(2u, 131u, 5u)), rmRand(gi_seed + uvec3(3u, 7u, 163u)));
+            g_ic_lvl_add = 0;
+            g_ic_early = (gopt & 1048576) != 0;
+            g_ic_coarse = (gopt & 524288) != 0;
+            gc_hit = ic_lookup(pos, nor, gc_j, gc_ra, gc_irr, gc_sv, gc_why, gc_coarse);
+            if (gc_hit) {
+                uvec2 fpx = uvec2(gl_FragCoord.xy);
+                if (gc_coarse) gc_trace = ic_feeds_block(fpx, uint(scene.rt_flags.w), 5u, 3u);
+                else gc_trace = ic_feeds_block(fpx, uint(scene.rt_flags.w),
+                                               ((gopt & 8192) != 0 && !g_ic_calm) ? 17u : uint(max((gopt >> 24) & 127, 5)), 3u + uint((gopt >> 6) & 3));
+                if (gc_trace && !gc_coarse) N_gi = 1;       // (it only feeds a cell the picture does not wait for)
+                if (!gc_trace) N_gi = 0;
+                strata = int(ceil(sqrt(float(max(N_gi, 1)))));
+                inv_strata = 1.0 / float(strata);
+            }
+        }
+#endif
+
         for (int sy = 0; sy < strata && taken < N_gi; ++sy) {
             for (int sx = 0; sx < strata && taken < N_gi; ++sx) {
                 float r1 = rmRand(gi_seed + uvec3(taken, 73u, 11u));
@@ -170,6 +203,10 @@
         float sky_vis = (taken > 0)
                           ? (float(first_bounce_misses) / float(taken))
                           : 1.0;
+#ifdef RM_GI_CACHE
+        if (gc_on && gc_trace && taken > 0) ic_store(pos, nor, gc_ra, gi_raw, sky_vis);
+        if (gc_hit) { gi_raw = gc_irr; sky_vis = gc_sv; }
+#endif
         // Softener: lerp toward a noise-free sky-at-normal estimate.
         // 0 = raw path-traced GI (most accurate, noisiest at low N),
         // 1 = smooth fallback (no per-pixel variance).

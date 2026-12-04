@@ -346,6 +346,18 @@ layout(set = 0, binding = 32) uniform sampler2D u_cloud_shadow;   // sunlight th
 #define VL_BINDING 65
 #include "light_list.glsl"       // every local light near the player (lights.cpp): the ground's lamps (terrain_rm_main_gi.glsl)
 #include "contact_shadow.glsl"   // (the ground's contact shadow against the pre-pass depth: terrain_rm_main_light.glsl)
+// THE GROUND'S BOUNCE LIGHT FROM THE CACHE (2026-12-04; terrain_rm_main_gi.glsl): the world-space cache the objects'
+// lighting pass keeps (radiance_cache.cpp; scene bindings 69..71 are its three buffers), with a salt of the
+// ground's own - the ground's bounce light is not the objects' quantity. Only the ground pass proper: the
+// first-start variant, the bake and the water passes trace as before or not at all.
+#if defined(VIBE_GROUND) && !defined(VIBE_LITE) && !defined(VIBE_BAKE)
+#define RM_GI_CACHE 1
+#define IC_BIND_KEYS 69
+#define IC_BIND_ACC  70
+#define IC_BIND_RES  71
+#define IC_SALT 4513u
+#include "irradiance_cache.glsl"
+#endif
 
 #include "atmosphere.glsl"
 #include "sun_horizon.glsl"

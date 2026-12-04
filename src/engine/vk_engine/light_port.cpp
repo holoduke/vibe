@@ -47,14 +47,14 @@ int gi_cache_bits(const RtSettings& r) {
     static const int opt = [] { const char* e = std::getenv("VIBE_GI_OPT"); return e && *e ? std::atoi(e) : -1; }();
     static const int dbg = [] { const char* e = std::getenv("VIBE_GI_DEBUG"); return e && *e ? std::atoi(e) : 0; }();
     const int o = opt >= 0 ? opt : (r.gi_cache_blocks ? 1 : 0) | (r.gi_cache_feed1 ? 2 : 0) | (r.gi_cache_coarse ? 4 : 0) |
-                                   (r.gi_cache_early ? 8 : 0) | (r.gi_cache_leaf_coarse ? 16 : 0) | (r.gi_cache_calm ? 32 : 0) | (r.gi_cache_far ? 64 : 0);
+                                   (r.gi_cache_early ? 8 : 0) | (r.gi_cache_leaf_coarse ? 16 : 0) | (r.gi_cache_calm ? 32 : 0) | (r.gi_cache_far ? 64 : 0) | (r.gi_cache_ground ? 128 : 0);
     // (bits 24..30: the feeding period; VIBE_GI_FEED=<n>. Odd: no common factor with the 32 frames of the ray directions)
     static const int feed = [] { const char* e = std::getenv("VIBE_GI_FEED"); return e && *e ? std::atoi(e) : 0; }();
     const int per = std::clamp(feed > 0 ? feed : r.gi_cache_feed_period, 5, 127) | 1;
     // (bits 6-7: the block's side, 8 << n pixels; VIBE_GI_BLOCK=<0..3>)
     static const int blk = [] { const char* e = std::getenv("VIBE_GI_BLOCK"); return e && *e ? std::atoi(e) : -1; }();
     const int bs = std::clamp(blk >= 0 ? blk : r.gi_cache_block, 0, 3);
-    return ((o & 31) << 17) | ((o & 32) ? 8192 : 0) | ((o & 64) ? 256 : 0) | (bs << 6) | (dbg > 0 ? 65536 : 0) | (dbg == 2 ? 4194304 : 0) | (dbg == 3 ? 8388608 : 0) | (per << 24);
+    return ((o & 31) << 17) | ((o & 32) ? 8192 : 0) | ((o & 64) ? 256 : 0) | ((o & 128) ? 512 : 0) | (bs << 6) | (dbg > 0 ? 65536 : 0) | (dbg == 2 ? 4194304 : 0) | (dbg == 3 ? 8388608 : 0) | (per << 24);
 }
 
 } // namespace
