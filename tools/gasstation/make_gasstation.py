@@ -21,6 +21,8 @@
 # Blender space: X east (to the road), Y north, Z up. Game space: x = X, y = Z, z = -Y.
 # Origin: the middle of the plot, at the level of the terrace it stands on.
 import bpy, bmesh, math, os, random
+import sys; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mesh'))
+from mesh_parts import MeshParts      # (a model over 40 MB of text is written in parts: tools/mesh/mesh_parts.py)
 from mathutils import Vector
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1596,10 +1598,10 @@ site()
 nav()
 
 tris = sum(len(v) // 3 for v in G.values())
-with open(os.path.join(OUT, 'gasstation.mesh'), 'w') as f:
+with MeshParts(os.path.join(OUT, 'gasstation.mesh')) as f:
     for g, v in G.items():
         if not v: continue
-        f.write('mesh %s %d\n' % (g, len(v) // 3))
+        f.group(g, len(v) // 3)
         for p, n, uv in v:
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
 with open(os.path.join(OUT, 'station.doors'), 'w') as f:

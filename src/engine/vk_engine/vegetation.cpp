@@ -351,7 +351,7 @@ void VulkanEngine::init_vegetation_pipelines() {
     VkVertexInputAttributeDescription a2{ 2, 0, VK_FORMAT_R32G32_SFLOAT, uint32_t(offsetof(Vertex, uv)) };
     cfg.vattrs = { a0, a1, a2 };
     cfg.cull = VK_CULL_MODE_NONE;       // leaf cards are seen from both sides
-    veg_color_pipeline_ = vkpipe::build_graphics_pipeline(device_, cfg);
+    vkpipe::build_graphics_pipeline_startup(device_, cfg, &veg_color_pipeline_);       // (set at the end of init: vk_pipelines.h "the start's own builds")
     if (frag_gbuf_module_) {
         auto g = cfg; g.frag = frag_gbuf_module_;
         // The depth pre-pass has already laid down exactly these surfaces (same
@@ -359,7 +359,7 @@ void VulkanEngine::init_vegetation_pipelines() {
         // ARE them. Before, every cut-out leaf pixel and every pixel of a
         // fading LOD ran the whole material shader up to its discard.
         if (!std::getenv("VIBE_VEG_NO_EQ")) { g.depth_compare = VK_COMPARE_OP_EQUAL; g.depth_write = false; }
-        veg_gbuf_pipeline_ = vkpipe::build_graphics_pipeline(device_, g);
+        vkpipe::build_graphics_pipeline_startup(device_, g, &veg_gbuf_pipeline_);
     }
     auto d = cfg;
     veg_depth_frag_module_ = vkpipe::load_shader_module(device_, sd + "/veg_depth.frag.spv");
@@ -367,7 +367,7 @@ void VulkanEngine::init_vegetation_pipelines() {
     d.color_formats.clear();
     d.color_attachment_count = 0;
     d.depth_compare = VK_COMPARE_OP_LESS;
-    veg_depth_pipeline_ = vkpipe::build_graphics_pipeline(device_, d);
+    vkpipe::build_graphics_pipeline_startup(device_, d, &veg_depth_pipeline_);
     // The far cards write the baked tree's own depth: their own pre-pass shader.
     veg_imp_depth_frag_module_ = vkpipe::load_shader_module(device_, sd + "/veg_imp_depth.frag.spv");
     if (veg_imp_depth_frag_module_) { d.frag = veg_imp_depth_frag_module_; veg_imp_depth_pipeline_ = vkpipe::build_graphics_pipeline(device_, d); }

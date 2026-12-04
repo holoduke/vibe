@@ -271,6 +271,39 @@ void VulkanEngine::init_static_clusters() {
     size_t ci = 0;                     // castle_meshes_ holds the non-empty meshes of world_.meshes, in order
     std::error_code ec;
     std::filesystem::create_directories(cache_root(), ec);
+    // THE CLUSTER BUILDS, SIDE BY SIDE (2026-12-04). A part's hierarchy is read from the cache - or, the first
+    // time ever, built: 3.2 s for the level's 52 parts one after the other. The parts the loop below will ask
+    // for are found first (the same tests: `wanted`) and built on all cores; the loop takes them from `made`.
+    std::vector<ClusterMesh> made(world_.meshes.size());
+    std::vector<char> made_ok(world_.meshes.size(), 0);
+    {
+        std::vector<size_t> todo;
+        size_t cj = 0;
+        for (size_t mi = 0; mi < world_.meshes.size() && todo.size() < 96; ++mi) {
+            const auto& lm = world_.meshes[mi];
+            if (lm.verts.empty() || lm.idx.empty()) continue;
+            if (cj >= castle_meshes_.size()) break;
+            const CastleMeshGpu& g = castle_meshes_[cj++];
+            if (lm.idx.size() < 3 * 3000 || lm.sway || lm.full_emissive || g.mesh.index_count != lm.idx.size()) continue;
+            if (lm.bmin.x > kTowerRect[0] - 4.0f && lm.bmax.x < kTowerRect[2] + 4.0f && lm.bmin.z > kTowerRect[1] - 4.0f && lm.bmax.z < kTowerRect[3] + 4.0f) continue;
+            if (lm.bmin.x > kHospitalRect[0] - 4.0f && lm.bmax.x < kHospitalRect[2] + 4.0f && lm.bmin.z > kHospitalRect[1] - 4.0f && lm.bmax.z < kHospitalRect[3] + 4.0f) continue;
+            todo.push_back(mi);
+        }
+        std::atomic<size_t> next{0};
+        auto work = [&]() {
+            for (size_t k = next.fetch_add(1); k < todo.size(); k = next.fetch_add(1)) {
+                const auto& lm = world_.meshes[todo[k]];
+                made[todo[k]] = build_cluster_mesh_cached(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(),
+                                                          lm.idx.data(), lm.idx.size(), lm.triplanar ? 0.0f : 0.25f);
+                made_ok[todo[k]] = 1;
+            }
+        };
+        const unsigned nt = (std::min)({ unsigned(todo.size()), 6u, (std::max)(1u, std::thread::hardware_concurrency()) });
+        std::vector<std::thread> th;
+        for (unsigned t = 1; t < nt; ++t) th.emplace_back(work);
+        work();
+        for (auto& t : th) t.join();
+    }
     for (size_t mi = 0; mi < world_.meshes.size() && scl_->parts.size() < 64; ++mi) {
         const auto& lm = world_.meshes[mi];
         if (lm.verts.empty() || lm.idx.empty()) continue;
@@ -283,8 +316,9 @@ void VulkanEngine::init_static_clusters() {
         // in at the floor slabs. They keep the levels made beforehand (mesh_lod.h).
         if (lm.bmin.x > kTowerRect[0] - 4.0f && lm.bmax.x < kTowerRect[2] + 4.0f && lm.bmin.z > kTowerRect[1] - 4.0f && lm.bmax.z < kTowerRect[3] + 4.0f) continue;
         if (lm.bmin.x > kHospitalRect[0] - 4.0f && lm.bmax.x < kHospitalRect[2] + 4.0f && lm.bmin.z > kHospitalRect[1] - 4.0f && lm.bmax.z < kHospitalRect[3] + 4.0f) continue;      // (the hospital's: the same facade of panes)
-        ClusterMesh cm = build_cluster_mesh_cached(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(),
-                                                   lm.idx.data(), lm.idx.size(), lm.triplanar ? 0.0f : 0.25f);
+        ClusterMesh cm = made_ok[mi] ? std::move(made[mi])
+                                     : build_cluster_mesh_cached(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(),
+                                                                 lm.idx.data(), lm.idx.size(), lm.triplanar ? 0.0f : 0.25f);
         if (cm.clusters.empty() || cm.depth.size() != cm.clusters.size()) continue;
         SclPart P{};
         P.bmin = lm.bmin; P.bmax = lm.bmax;

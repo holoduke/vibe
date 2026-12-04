@@ -1,4 +1,5 @@
 #include "game/mesh_pack.h"
+#include "engine/cache_dir.h"
 
 #include <meshoptimizer.h>
 
@@ -7,6 +8,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <string>
+#include <system_error>
 #include <unordered_map>
 
 namespace vibe::game::meshpack {
@@ -184,10 +187,136 @@ std::string packed_path(const char* text_path) {
     return p + ".pmesh";
 }
 
-bool read_any(const char* text_path, std::vector<SoupGroup>& out) {
+namespace {
+bool read_one(const char* text_path, std::vector<SoupGroup>& out) {
     std::error_code ec;
     if (std::filesystem::exists(text_path, ec)) return read_text(text_path, out);
     return read_packed(packed_path(text_path).c_str(), out);
 }
+}  // namespace
+
+// (a source in parts - "x.mesh", "x.2.mesh", ... : mesh_pack.h "cooked models" - is read as one)
+bool read_any(const char* text_path, std::vector<SoupGroup>& out) {
+    if (!read_one(text_path, out)) return false;
+    for (int part = 2; part < 64; ++part) {
+        std::vector<SoupGroup> more;
+        if (!read_one(meshcook::part_path(text_path, part).c_str(), more)) break;
+        for (SoupGroup& g : more) out.push_back(std::move(g));
+    }
+    return true;
+}
 
 }  // namespace vibe::game::meshpack
+
+// ---- a source in parts, and the cooked copy (mesh_pack.h) ----
+namespace vibe::game::meshcook {
+
+std::string part_path(const char* text_path, int part) {
+    std::string p(text_path);
+    if (part <= 1) return p;
+    const size_t dot = p.rfind('.');
+    const size_t slash = p.find_last_of("/\\");
+    const std::string n = "." + std::to_string(part);
+    if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) return p.substr(0, dot) + n + p.substr(dot);
+    return p + n;
+}
+
+bool source_key(const char* text_path, Key& out) {
+    out = Key{};
+    std::error_code ec;
+    for (int part = 1; part < 64; ++part) {
+        std::string f = part_path(text_path, part);
+        if (!std::filesystem::exists(f, ec)) f = meshpack::packed_path(f.c_str());
+        const auto sz = std::filesystem::file_size(f, ec);
+        if (ec) break;
+        const auto tm = std::filesystem::last_write_time(f, ec);
+        if (ec) break;
+        out.size += uint64_t(sz);
+        out.time = int64_t(uint64_t(out.time) * 1000003ull + uint64_t(tm.time_since_epoch().count()));
+        ++out.parts;
+    }
+    return out.parts > 0;
+}
+
+std::string cooked_path(const char* text_path) {
+    uint64_t h = 1469598103934665603ull;
+    for (const char* c = text_path; *c; ++c) { h ^= uint64_t(uint8_t(*c == '\\' ? '/' : *c)); h *= 1099511628211ull; }
+    char name[32];
+    std::snprintf(name, sizeof(name), "%016llx.vmk", static_cast<unsigned long long>(h));
+    return vibe::cache_path("mesh") + "/" + name;
+}
+
+namespace {
+constexpr uint32_t kCookMagic = 0x324B4D56u;       // "VMK2"
+struct Header { uint32_t magic, version; uint64_t key_size; int64_t key_time; uint32_t key_parts, groups; uint64_t file_bytes; };
+struct Entry { char name[64]; uint32_t nv, ni; float bmin[3], bmax[3]; uint64_t at; };
+}  // namespace
+
+bool read(const std::string& file, const Key& key, std::vector<Group>& out, uint32_t version) {
+    out.clear();
+    FILE* fp = std::fopen(file.c_str(), "rb");
+    if (!fp) return false;
+    // (the header first: a stale copy is refused after 40 bytes, not after 60 MB)
+    Header hd{};
+    bool ok = std::fread(&hd, sizeof(hd), 1, fp) == 1 && hd.magic == kCookMagic && hd.version == version &&
+              hd.key_size == key.size && hd.key_time == key.time && hd.key_parts == key.parts &&
+              hd.groups < 100000u && hd.file_bytes >= sizeof(Header) + uint64_t(hd.groups) * sizeof(Entry) && hd.file_bytes < (1ull << 33);
+    std::vector<uint8_t> blob;
+    if (ok) {
+        blob.resize(size_t(hd.file_bytes - sizeof(Header)));
+        ok = blob.empty() || std::fread(blob.data(), 1, blob.size(), fp) == blob.size();      // (the one read)
+    }
+    std::fclose(fp);
+    if (!ok) return false;
+    out.resize(hd.groups);
+    for (uint32_t g = 0; g < hd.groups && ok; ++g) {
+        Entry e;
+        std::memcpy(&e, blob.data() + size_t(g) * sizeof(Entry), sizeof(Entry));
+        const uint64_t vb = uint64_t(e.nv) * 8 * sizeof(float), ib = uint64_t(e.ni) * sizeof(uint32_t);
+        ok = e.at >= sizeof(Header) + uint64_t(hd.groups) * sizeof(Entry) && e.at + vb + ib <= hd.file_bytes;
+        if (!ok) break;
+        Group& G = out[g];
+        e.name[sizeof(e.name) - 1] = 0;
+        G.name = e.name;
+        G.verts.resize(size_t(e.nv) * 8); G.idx.resize(e.ni);
+        const uint8_t* src = blob.data() + size_t(e.at - sizeof(Header));
+        if (vb) std::memcpy(G.verts.data(), src, size_t(vb));
+        if (ib) std::memcpy(G.idx.data(), src + vb, size_t(ib));
+        for (int k = 0; k < 3; ++k) { G.bmin[k] = e.bmin[k]; G.bmax[k] = e.bmax[k]; }
+        for (uint32_t i : G.idx) if (i >= e.nv) { ok = false; break; }
+    }
+    if (!ok) out.clear();
+    return ok;
+}
+
+bool write(const std::string& file, const Key& key, const std::vector<Group>& groups, uint32_t version) {
+    std::error_code ec;
+    const std::filesystem::path dst(file);
+    if (dst.has_parent_path()) std::filesystem::create_directories(dst.parent_path(), ec);
+    const std::string tmp = file + ".tmp";
+    FILE* fp = std::fopen(tmp.c_str(), "wb");
+    if (!fp) return false;
+    Header hd{ kCookMagic, version, key.size, key.time, key.parts, uint32_t(groups.size()), 0 };
+    uint64_t at = sizeof(Header) + uint64_t(groups.size()) * sizeof(Entry);
+    std::vector<Entry> table(groups.size());
+    for (size_t g = 0; g < groups.size(); ++g) {
+        Entry& e = table[g];
+        std::memset(&e, 0, sizeof(e));
+        std::snprintf(e.name, sizeof(e.name), "%s", groups[g].name.c_str());
+        e.nv = uint32_t(groups[g].verts.size() / 8); e.ni = uint32_t(groups[g].idx.size());
+        for (int k = 0; k < 3; ++k) { e.bmin[k] = groups[g].bmin[k]; e.bmax[k] = groups[g].bmax[k]; }
+        e.at = at;
+        at += uint64_t(e.nv) * 8 * sizeof(float) + uint64_t(e.ni) * sizeof(uint32_t);
+    }
+    hd.file_bytes = at;
+    bool ok = std::fwrite(&hd, sizeof(hd), 1, fp) == 1 && (table.empty() || std::fwrite(table.data(), sizeof(Entry), table.size(), fp) == table.size());
+    for (const Group& G : groups)
+        ok = ok && (G.verts.empty() || std::fwrite(G.verts.data(), sizeof(float), G.verts.size(), fp) == G.verts.size()) &&
+             (G.idx.empty() || std::fwrite(G.idx.data(), sizeof(uint32_t), G.idx.size(), fp) == G.idx.size());
+    ok = (std::fclose(fp) == 0) && ok;
+    if (ok) { std::filesystem::remove(dst, ec); std::filesystem::rename(tmp, dst, ec); ok = !ec; }
+    if (!ok) std::filesystem::remove(tmp, ec);
+    return ok;
+}
+
+}  // namespace vibe::game::meshcook

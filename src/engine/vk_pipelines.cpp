@@ -548,7 +548,7 @@ std::future<VkPipeline> build_graphics_pipeline_async(VkDevice device, const Gra
             // (memory: a build waiting for room looks again every half second - the running ones' memory
             //  falls when they finish, and that also wakes it)
             while (!g_q_cv.wait_for(lk, std::chrono::milliseconds(500), [key] {
-                return g_q_cancel || (!g_q_hold && *g_q_waiting.begin() == key && g_q_running < compile_jobs() && (g_q_running == 0 || memory_allows_another()));
+                return g_q_cancel || (!g_q_hold && *g_q_waiting.begin() == key && g_q_running < (key.first <= -100 ? (std::max)(compile_jobs(), 8) : compile_jobs()) && (g_q_running == 0 || key.first <= -100 || memory_allows_another()));      // (the start's own builds, priority -100: up to 8 side by side, no memory wait - they are what the first picture waits for)
             })) {}
             g_q_waiting.erase(key);
             if (g_q_cancel) { g_batch[key.second].state = 2; return VkPipeline(VK_NULL_HANDLE); }   // (shutting down: not started, not built)
@@ -580,6 +580,33 @@ std::future<VkPipeline> build_graphics_pipeline_async(VkDevice device, const Gra
         }
         return p;
     });
+}
+
+namespace {
+struct StartupBuild { VkPipeline* out; std::future<VkPipeline> fut; };
+std::vector<StartupBuild> g_startup;
+bool g_startup_done = false;
+}  // namespace
+
+void build_graphics_pipeline_startup(VkDevice device, const GraphicsPipelineConfig& cfg, VkPipeline* out) {
+    static const bool old_way = std::getenv("VIBE_STARTUP_BUILDS_OLD") != nullptr;
+    if (old_way || g_startup_done) { *out = build_graphics_pipeline(device, cfg); return; }
+    *out = VK_NULL_HANDLE;
+    g_startup.push_back({ out, build_graphics_pipeline_async(device, cfg, -100) });
+}
+
+void startup_builds_finish() {
+    const auto t0 = Clock::now();
+    const size_t n = g_startup.size();
+    for (StartupBuild& s : g_startup) {
+        // (the loading screen's window goes on answering while the builds run)
+        while (s.fut.wait_for(std::chrono::milliseconds(30)) != std::future_status::ready) loader::pump();
+        *s.out = s.fut.get();
+    }
+    g_startup.clear();
+    g_startup_done = true;
+    const double took = std::chrono::duration<double>(Clock::now() - t0).count();
+    if (n) log::infof("[pipeline] the start's %zu builds are in (waited %.2f s at the end of the start)", n, took);
 }
 
 } // namespace vibe::vkpipe

@@ -38,3 +38,41 @@ std::string packed_path(const char* text_path);
 bool read_any(const char* text_path, std::vector<SoupGroup>& out);
 
 }  // namespace vibe::game::meshpack
+
+// ---------------------------------------------------------------------------------------------
+// COOKED MODELS (.vmk, 2026-12-04; before: the unversioned .vmc of level.cpp). What the game
+// loads at run time: a model's groups as they lie in memory - indexed, wound, with bounds -
+// made from the text (or the release's .pmesh) the first time the model is asked for and kept
+// in <cache>/mesh/<hash of the path>.vmk. The text stays the source: a cooked file is taken
+// only when its VERSION is this build's and its KEY is the source's (size and time of writing
+// of every part); anything else and the model is cooked again. Read with ONE read of the file.
+//   header   magic "VMK2", version, key, group count, the file's own size
+//   table    per group: name, vertex count, index count, bounds, where its arrays begin
+//   arrays   vertices (8 floats), indices (u32)
+// A SOURCE IN PARTS: "x.mesh" may go on in "x.2.mesh", "x.3.mesh" ... (a new part begins at a
+// group's start, so that no file of the repository passes the host's 50 MB advice:
+// tools/mesh/split_mesh.pl). meshpack::read_any reads all parts; the key covers all of them.
+namespace vibe::game::meshcook {
+
+constexpr uint32_t kVersion = 2;
+
+struct Key { uint64_t size = 0; int64_t time = 0; uint32_t parts = 0; };
+struct Group {
+    std::string name;
+    std::vector<float> verts;        // 8 floats a vertex (px py pz nx ny nz u v)
+    std::vector<uint32_t> idx;
+    float bmin[3] = {}, bmax[3] = {};
+};
+
+// "dir/x.mesh", 2 -> "dir/x.2.mesh" (part 1 is the path itself).
+std::string part_path(const char* text_path, int part);
+// The source's key: the text's parts when the text is there, else the packed copy's. False: no source.
+bool source_key(const char* text_path, Key& out);
+// <cache>/mesh/<hash>.vmk
+std::string cooked_path(const char* text_path);
+// False: not there, another version, another key, or damaged (then: cook again).
+bool read(const std::string& file, const Key& key, std::vector<Group>& out, uint32_t version = kVersion);
+// Written whole under another name, then renamed.
+bool write(const std::string& file, const Key& key, const std::vector<Group>& groups, uint32_t version = kVersion);
+
+}  // namespace vibe::game::meshcook

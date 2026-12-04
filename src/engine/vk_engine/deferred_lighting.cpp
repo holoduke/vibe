@@ -215,7 +215,7 @@ void VulkanEngine::init_deferred_lighting() {
         cfg.cull          = VK_CULL_MODE_NONE;
         cfg.vbindings.clear();
         cfg.vattrs.clear();
-        deferred_lighting_pipeline_ = vkpipe::build_graphics_pipeline(device_, cfg);
+        vkpipe::build_graphics_pipeline_startup(device_, cfg, &deferred_lighting_pipeline_);     // (set at the end of init: vk_pipelines.h "the start's own builds")
     }
 
     log::info("[deferred] lighting pass initialised "

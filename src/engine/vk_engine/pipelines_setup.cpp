@@ -99,13 +99,13 @@ void VulkanEngine::init_pipeline() {
     // showing-through.
     cfg.alpha_blend_color0_only = false;
 
-    pipeline_ = vkpipe::build_graphics_pipeline(device_, cfg);
+    vkpipe::build_graphics_pipeline_startup(device_, cfg, &pipeline_);          // (set at the end of init: vk_pipelines.h "the start's own builds")
     {
         frag_gbuf_module_ = vkpipe::load_shader_module(device_, sd + "/cube_gbuf.frag.spv");
         if (frag_gbuf_module_) {
             vkpipe::GraphicsPipelineConfig gcfg = cfg;
             gcfg.frag = frag_gbuf_module_;
-            pipeline_gbuf_ = vkpipe::build_graphics_pipeline(device_, gcfg);
+            vkpipe::build_graphics_pipeline_startup(device_, gcfg, &pipeline_gbuf_);
         }
     }
 
@@ -123,10 +123,10 @@ void VulkanEngine::init_pipeline() {
         s1.location = 4; s1.binding = 1;
         s2.location = 5; s2.binding = 1;
         scfg.vattrs = { a0, a1, a2, s0, s1, s2 };
-        pipeline_skin_ = vkpipe::build_graphics_pipeline(device_, scfg);
+        vkpipe::build_graphics_pipeline_startup(device_, scfg, &pipeline_skin_);
         if (frag_gbuf_module_) {
             scfg.frag = frag_gbuf_module_;
-            pipeline_skin_gbuf_ = vkpipe::build_graphics_pipeline(device_, scfg);
+            vkpipe::build_graphics_pipeline_startup(device_, scfg, &pipeline_skin_gbuf_);
         }
     }
 
@@ -208,7 +208,7 @@ void VulkanEngine::init_terrain_pipelines() {
         cfg.cull = VK_CULL_MODE_NONE;
         cfg.vbindings = { b0, b1 };
         cfg.vattrs = vattrs;
-        terrain_pipeline_ = vkpipe::build_graphics_pipeline(device_, cfg);
+        vkpipe::build_graphics_pipeline_startup(device_, cfg, &terrain_pipeline_);          // (these three: set at the end of init - vk_pipelines.h "the start's own builds")
         if (frag_gbuf_module_) {
             // Terrain-only G-buffer variant (falls back to the generic one).
             if (!frag_gbuf_terrain_module_)
@@ -216,13 +216,13 @@ void VulkanEngine::init_terrain_pipelines() {
                     device_, std::string(VIBE_SHADER_DIR) + "/cube_gbuf_terrain.frag.spv");
             vkpipe::GraphicsPipelineConfig gcfg = cfg;
             gcfg.frag = frag_gbuf_terrain_module_ ? frag_gbuf_terrain_module_ : frag_gbuf_module_;
-            terrain_gbuf_pipeline_ = vkpipe::build_graphics_pipeline(device_, gcfg);
+            vkpipe::build_graphics_pipeline_startup(device_, gcfg, &terrain_gbuf_pipeline_);
         }
         // Wireframe variant (debug mesh-density view).
         {
             vkpipe::GraphicsPipelineConfig wcfg = cfg;
             wcfg.polygon_mode = VK_POLYGON_MODE_LINE;
-            terrain_wire_pipeline_ = vkpipe::build_graphics_pipeline(device_, wcfg);
+            vkpipe::build_graphics_pipeline_startup(device_, wcfg, &terrain_wire_pipeline_);
         }
     }
 
@@ -318,11 +318,11 @@ void VulkanEngine::init_terrain_raymarch_pipeline() {
     if (terrain_raymarch_lite_module_) {
         vkpipe::GraphicsPipelineConfig li = cfg;
         li.frag = terrain_raymarch_lite_module_;
-        terrain_raymarch_lite_pipeline_ = vkpipe::build_graphics_pipeline(device_, li);
+        vkpipe::build_graphics_pipeline_startup(device_, li, &terrain_raymarch_lite_pipeline_);      // (set at the end of init)
         {       // (the low-resolution terrain pass: a second compile - always, "simplest shading" may ask for it at any time)
             li.color_formats = { scene_color_format_, motion_vec_format_ };
             li.enable_vrs = false;
-            terrain_raymarch_lite_lr_pipeline_ = vkpipe::build_graphics_pipeline(device_, li);
+            vkpipe::build_graphics_pipeline_startup(device_, li, &terrain_raymarch_lite_lr_pipeline_);
         }
     }
     // The low-resolution march (frame.cpp "march pre-pass"): a cut-down build of the same
@@ -336,7 +336,7 @@ void VulkanEngine::init_terrain_raymarch_pipeline() {
         mo.depth_test = false;
         mo.depth_write = false;
         mo.enable_vrs = false;
-        tr_->march_pipeline = vkpipe::build_graphics_pipeline(device_, mo);
+        vkpipe::build_graphics_pipeline_startup(device_, mo, &tr_->march_pipeline);
     }
     // The ground's shading rate (terrain_vrs.frag): one R8 number per tile, from the march's picture.
     tr_->vrs_module = vrs_supported_ ? vkpipe::load_shader_module(device_, sd + "/terrain_vrs.frag.spv") : VK_NULL_HANDLE;

@@ -72,4 +72,13 @@ constexpr float kMaxErrPx = 4.0f;
 int pick_mesh_lod(const float* err, const uint32_t* count, int levels, uint32_t whole, float diag, float dist,
                   float px_m, float half_h, float lod_px, float quality);
 
+// MANY MESHES AT ONCE (2026-12-04, start-up). The levels of every mesh in the list are read - or, the
+// first time ever, made - on all cores, and kept for the build_mesh_lods_cached calls that follow for the
+// same arrays (as prepare_mesh_lods keeps one). A first-ever start made the levels of the level's 621
+// static parts one after the other on the main thread: 8.3 s. Call drop_prepared_mesh_lods() when the
+// calls are done (what was asked for and never taken is let go). Main thread; blocks until all are in.
+struct MeshLodAsk { const Vertex* verts; size_t vertex_count; const uint32_t* indices; size_t index_count; };
+void prepare_mesh_lods_many(const std::vector<MeshLodAsk>& asks);
+void drop_prepared_mesh_lods();
+
 }  // namespace vibe

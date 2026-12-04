@@ -117,6 +117,15 @@ VulkanEngine::CastleMeshGpu VulkanEngine::make_mesh_part(const game::LevelMesh& 
 void VulkanEngine::init_castle_meshes() {
     size_t total_tris = 0;
     castle_of_level_mesh_.assign(world_.meshes.size(), -1);
+    {   // every part's levels of detail read (the first time ever: made) on all cores, taken by make_mesh_part
+        // below (engine/mesh_lod.h "many meshes at once": 8.3 s of a first-ever start, one after the other)
+        static const bool no_lod = std::getenv("VIBE_NO_MESH_LOD") != nullptr;
+        std::vector<MeshLodAsk> asks;
+        for (const auto& lm : world_.meshes)
+            if (!lm.verts.empty() && !lm.idx.empty() && !no_lod && !lm.sway && lm.tex_albedo != -3)
+                asks.push_back({ reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size() });
+        prepare_mesh_lods_many(asks);
+    }
     for (size_t lmi = 0; lmi < world_.meshes.size(); ++lmi) {
         const auto& lm = world_.meshes[lmi];
         if (lm.verts.empty() || lm.idx.empty()) continue;
@@ -124,6 +133,7 @@ void VulkanEngine::init_castle_meshes() {
         castle_meshes_.push_back(make_mesh_part(lm));
         total_tris += lm.idx.size() / 3;
     }
+    drop_prepared_mesh_lods();
     log::infof("[castle] %zu static mesh parts, %zu tris", castle_meshes_.size(), total_tris);
     init_static_clusters();
     init_landmarks();        // (what is seen from far further than anything is streamed: landmarks.cpp)
@@ -249,6 +259,7 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     airfield_parts(mesh_parts_now_);                                                                         // (the airfield's model, while it is in: airfield.cpp)
     resi_parts(mesh_parts_now_);                                                                             // (Shoreside's houses and streets, what is drawn of them now: residential.cpp)
     quarry_parts(mesh_parts_now_);                                                                           // (the quarry's works, while they are in: quarry.cpp)
+    works_parts(mesh_parts_now_);                                                                            // (the road works depot, while it is in: works_depot.cpp)
     stdet_parts(mesh_parts_now_);                                                                            // (the service station's fine detail, the zones shown now: station_detail.cpp)
     const size_t n_af = mesh_parts_now_.size() - n_before_af;
     const size_t n_before_cars = mesh_parts_now_.size();
@@ -321,6 +332,7 @@ void VulkanEngine::destroy_castle_meshes() {
     airfield_destroy();
     resi_destroy();
     quarry_destroy();
+    works_destroy();
     stdet_destroy();
     objects_destroy();
     scree_destroy();

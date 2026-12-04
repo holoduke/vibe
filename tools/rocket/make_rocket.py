@@ -15,6 +15,8 @@
 #
 # Blender space: Z up. Game space: x = X, y = Z, z = -Y.
 import bpy, bmesh, math, os
+import sys; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mesh'))
+from mesh_parts import MeshParts      # (a model over 40 MB of text is written in parts: tools/mesh/mesh_parts.py)
 import numpy as np
 from mathutils import Vector, Matrix
 
@@ -142,9 +144,9 @@ def disc(g, c, z, r0, r1, seg=32, up=True):
 
 def write_mesh(name):
     global G
-    with open(os.path.join(OUT, name + '.mesh'), 'w') as f:
+    with MeshParts(os.path.join(OUT, name + '.mesh')) as f:
         for g, v in G.items():
-            f.write('mesh %s %d\n' % (g, len(v) // 3))
+            f.group(g, len(v) // 3)
             for p, n, uv in v:
                 f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
     # the same as Blender objects (one per material) for the .blend

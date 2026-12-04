@@ -121,6 +121,21 @@ VkPipeline build_graphics_pipeline(VkDevice device, const GraphicsPipelineConfig
 // starts only while the working set + 1.5 GB stays under VIBE_PIPELINE_COMPILE_BUDGET_GB, default 6).
 std::future<VkPipeline> build_graphics_pipeline_async(VkDevice device, const GraphicsPipelineConfig& cfg, int priority = 0);
 int compile_jobs();
+
+// THE START'S OWN BUILDS, SIDE BY SIDE (2026-12-04). The pipelines the first frame needs were built where
+// they are asked for, one after the other on the main thread: with a filled cache that is milliseconds
+// each, on a first-ever start it was 86 s of a 120 s start (the main cube shader 10 s, the lighting pass
+// 6 s, the simple landscape 35 s, compose 14 s, the plants' 11 s) while fifteen cores did nothing.
+// build_graphics_pipeline_startup asks for the build and returns at once; *out stays VK_NULL_HANDLE
+// until startup_builds_finish() - called once, at the end of VulkanEngine::init(), before anything
+// draws - which waits for all of them (the loading screen keeps moving) and fills every *out.
+// They go through the queue above, ahead of every background build (the playable picture first), as
+// many at once as the queue allows. RULES: main thread only; `out` must stay where it is until the
+// finish; nothing between the two may read *out; the shader modules must live until the finish (the
+// engine's are members, freed at shutdown). After the finish it is the plain synchronous build.
+// VIBE_STARTUP_BUILDS_OLD=1: as before, each built where it is asked for.
+void build_graphics_pipeline_startup(VkDevice device, const GraphicsPipelineConfig& cfg, VkPipeline* out);
+void startup_builds_finish();
 // At shutdown: the builds still waiting for their turn are not started (their futures give
 // VK_NULL_HANDLE); a build already running is finished.
 void cancel_queued_builds();

@@ -180,3 +180,100 @@ TEST_CASE("vpk: a character file packs and unpacks to the same bytes", "[asset_p
     CHECK_FALSE(vibe::segpack::unpack(packed.data(), packed.size(), back));
     std::filesystem::remove(pk);
 }
+
+// ---- cooked models (.vmk, game/mesh_pack.h "cooked models") ----
+namespace {
+std::vector<meshcook::Group> cook_sample() {
+    std::vector<meshcook::Group> g(2);
+    g[0].name = "wall";
+    for (int i = 0; i < 4 * 8; ++i) g[0].verts.push_back(float(i) * 0.25f - 3.0f);
+    g[0].idx = { 0, 1, 2, 0, 2, 3 };
+    g[0].bmin[0] = -3.0f; g[0].bmin[1] = -2.0f; g[0].bmin[2] = -1.0f;
+    g[0].bmax[0] = 4.0f;  g[0].bmax[1] = 5.0f;  g[0].bmax[2] = 6.0f;
+    g[1].name = "d16_lines.gse_zinc";
+    for (int i = 0; i < 3 * 8; ++i) g[1].verts.push_back(float(i * i) * 0.5f);
+    g[1].idx = { 2, 1, 0 };
+    return g;
+}
+}  // namespace
+
+TEST_CASE("vmk: a cooked model reads back as it was written", "[asset_pack][mesh_cook]") {
+    const std::string file = tmp_file("vibe_test_cook.vmk");
+    const meshcook::Key key{ 12345, 987654321, 2 };
+    const std::vector<meshcook::Group> src = cook_sample();
+    REQUIRE(meshcook::write(file, key, src));
+    std::vector<meshcook::Group> got;
+    REQUIRE(meshcook::read(file, key, got));
+    REQUIRE(got.size() == src.size());
+    for (size_t g = 0; g < src.size(); ++g) {
+        CHECK(got[g].name == src[g].name);
+        CHECK(got[g].verts == src[g].verts);
+        CHECK(got[g].idx == src[g].idx);
+        for (int k = 0; k < 3; ++k) { CHECK(got[g].bmin[k] == src[g].bmin[k]); CHECK(got[g].bmax[k] == src[g].bmax[k]); }
+    }
+    std::filesystem::remove(file);
+}
+
+TEST_CASE("vmk: another version, another source or a cut file is refused - the model is cooked again", "[asset_pack][mesh_cook]") {
+    const std::string file = tmp_file("vibe_test_cook2.vmk");
+    const meshcook::Key key{ 500, 77, 1 };
+    REQUIRE(meshcook::write(file, key, cook_sample(), meshcook::kVersion));
+    std::vector<meshcook::Group> got;
+    CHECK(meshcook::read(file, key, got, meshcook::kVersion));
+    // a build with another format version
+    CHECK_FALSE(meshcook::read(file, key, got, meshcook::kVersion + 1));
+    CHECK(got.empty());
+    // the source was written again (size, time, or its number of parts)
+    CHECK_FALSE(meshcook::read(file, meshcook::Key{ 501, 77, 1 }, got));
+    CHECK_FALSE(meshcook::read(file, meshcook::Key{ 500, 78, 1 }, got));
+    CHECK_FALSE(meshcook::read(file, meshcook::Key{ 500, 77, 2 }, got));
+    // ... and written anew it is taken again
+    REQUIRE(meshcook::write(file, meshcook::Key{ 501, 77, 1 }, cook_sample()));
+    CHECK(meshcook::read(file, meshcook::Key{ 501, 77, 1 }, got));
+    CHECK_FALSE(meshcook::read(file, key, got));
+    // a file cut short (the game closed mid-copy, a full disk)
+    std::filesystem::resize_file(file, std::filesystem::file_size(file) - 9);
+    CHECK_FALSE(meshcook::read(file, meshcook::Key{ 501, 77, 1 }, got));
+    CHECK(got.empty());
+    // no file
+    std::filesystem::remove(file);
+    CHECK_FALSE(meshcook::read(file, key, got));
+}
+
+TEST_CASE("mesh parts: x.mesh goes on in x.2.mesh, read as one model; the key covers every part", "[asset_pack][mesh_cook]") {
+    CHECK(meshcook::part_path("a/b/site.mesh", 1) == "a/b/site.mesh");
+    CHECK(meshcook::part_path("a/b/site.mesh", 2) == "a/b/site.2.mesh");
+    CHECK(meshpack::packed_path(meshcook::part_path("a/b.c/site.mesh", 3).c_str()) == "a/b.c/site.3.pmesh");
+    const std::string p1 = tmp_file("vibe_test_parts.mesh"), p2 = meshcook::part_path(p1.c_str(), 2), p3 = meshcook::part_path(p1.c_str(), 3);
+    std::filesystem::remove(p2); std::filesystem::remove(p3);
+    auto put = [](const std::string& f, const char* name, float x) {
+        FILE* fp = std::fopen(f.c_str(), "w");
+        REQUIRE(fp);
+        std::fprintf(fp, "mesh %s 1\n", name);
+        for (int k = 0; k < 3; ++k) std::fprintf(fp, "%.4f %.4f %.4f 0.000 1.000 0.000 0.0000 0.0000\n", double(x + float(k)), 0.0, double(k == 1 ? 1.0f : 0.0f));
+        std::fclose(fp);
+    };
+    put(p1, "one", 1.0f);
+    std::vector<meshpack::SoupGroup> soup;
+    REQUIRE(meshpack::read_any(p1.c_str(), soup));
+    CHECK(soup.size() == 1);
+    meshcook::Key k1; REQUIRE(meshcook::source_key(p1.c_str(), k1));
+    CHECK(k1.parts == 1);
+    put(p2, "two", 10.0f);
+    REQUIRE(meshpack::read_any(p1.c_str(), soup));
+    REQUIRE(soup.size() == 2);
+    CHECK(soup[0].name == "one");
+    CHECK(soup[1].name == "two");
+    CHECK(soup[1].v[0] == 10.0f);
+    meshcook::Key k2; REQUIRE(meshcook::source_key(p1.c_str(), k2));
+    CHECK(k2.parts == 2);
+    CHECK(k2.size > k1.size);
+    // (a gap ends the model: part 3 without part 2 is not read)
+    std::filesystem::remove(p2);
+    put(p3, "three", 20.0f);
+    REQUIRE(meshpack::read_any(p1.c_str(), soup));
+    CHECK(soup.size() == 1);
+    std::filesystem::remove(p1); std::filesystem::remove(p3);
+    meshcook::Key k0;
+    CHECK_FALSE(meshcook::source_key(p1.c_str(), k0));
+}

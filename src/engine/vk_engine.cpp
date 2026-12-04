@@ -396,6 +396,10 @@ void VulkanEngine::init() {
     mem_mark("veg + ui (init done)");
     // (The terrain shaders go on compiling in the background; the game starts on the lite build:
     // finish_terrain_raymarch_pipeline(0) in the frame takes them over when they are ready.)
+    // The pipelines the first picture needs were asked for along the way and built side by side on the
+    // workers (vk_pipelines.h "the start's own builds"): here they are waited for and taken.
+    { loader::note("Preparing shaders"); vkpipe::startup_builds_finish(); }
+    boot::mark("start's shaders");
     if (!terrain_raymarch_lite_pipeline_) { loader::stage(loader::kShaderWait); finish_terrain_raymarch_pipeline(1); }
     update_scene_ubo();
     loader_finish_();                     // (the last loading frame; the screen then fades over the game's first frames)

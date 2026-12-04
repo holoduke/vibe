@@ -108,7 +108,7 @@ void VulkanEngine::init_compose() {
     ccfg.cull = VK_CULL_MODE_NONE;
     ccfg.depth_test = false;
     ccfg.depth_write = false;
-    compose_->pipeline = vkpipe::build_graphics_pipeline(device_, ccfg);
+    vkpipe::build_graphics_pipeline_startup(device_, ccfg, &compose_->pipeline);     // (set at the end of init: vk_pipelines.h "the start's own builds")
     // Sky fill (compose.frag -DSKY_FILL): same layout / set / push
     // constants, renders into the render-res scene colour before DLSS.
     {

@@ -24,6 +24,7 @@
 #include "engine/vk_engine/internal.h"
 #include "anim/character_animator.h"
 #include "engine/loader.h"
+#include "engine/mesh_lod.h"
 #include "engine/cpu_prof.h"
 #include "engine/vk_engine/hud_mode.h"
 #include "engine/highway.h"
@@ -788,6 +789,18 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             lm.relief = 0.0f;
             lm.bmin = glm::vec3(1e9f); lm.bmax = glm::vec3(-1e9f);
             for (auto& v : lm.verts) { v.u /= m->tile; v.v /= m->tile; lm.bmin = glm::min(lm.bmin, v.p); lm.bmax = glm::max(lm.bmax, v.p); }
+        }
+        {   // (2026-12-04: the parts' levels of detail read - the first time ever: made - on all cores before the parts
+            //  are made one by one: engine/mesh_lod.h "many meshes at once"; a first-ever start made them here in turn, 2.5 s for the cars)
+            std::vector<MeshLodAsk> asks;
+            for (auto& g : groups)
+                if (!g.mesh.idx.empty() && !g.mesh.sway && g.mesh.tex_albedo != -3)
+                    asks.push_back({ reinterpret_cast<const Vertex*>(g.mesh.verts.data()), g.mesh.verts.size(), g.mesh.idx.data(), g.mesh.idx.size() });
+            prepare_mesh_lods_many(asks);
+        }
+        for (auto& g : groups) {
+            if (g.mesh.idx.empty()) continue;
+            game::LevelMesh& lm = g.mesh;
             made.push_back(make_mesh_part(lm));
             kinds.push_back(uint8_t(car_lamps::section_of(g.name)));      // (which lamp section, if any: engine/car_lamps.h)
             bounds.push_back({ lm.bmin, lm.bmax });
@@ -803,6 +816,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             }
             ++n;
         }
+        drop_prepared_mesh_lods();
         build_mesh_part_blas(made);
         for (auto& g : made) jeep_owned_.push_back(g);
         for (int c = 0; c < copies; ++c)

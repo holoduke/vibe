@@ -9,7 +9,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <atomic>
 #include <mutex>
+#include <thread>
 
 namespace vibe {
 
@@ -110,6 +112,8 @@ struct Stashed { const Vertex* v; size_t nv; const uint32_t* i; size_t ni; MeshL
 std::mutex g_stash_mutex;
 std::vector<Stashed> g_stash;
 constexpr size_t kStashMax = 8;
+std::atomic<int> g_lods_made{0};     // (levels MADE, not read from the cache: prepare_mesh_lods_many asks)
+size_t g_stash_many = 0;            // (prepare_mesh_lods_many: its results are kept beside the eight)
 MeshLods lods_from_cache_or_made(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count);
 }  // namespace
 
@@ -118,8 +122,43 @@ void prepare_mesh_lods(const Vertex* verts, size_t vertex_count, const uint32_t*
     std::lock_guard<std::mutex> lk(g_stash_mutex);
     for (auto it = g_stash.begin(); it != g_stash.end();)
         it = (it->v == verts && it->i == indices) ? g_stash.erase(it) : it + 1;
-    if (g_stash.size() >= kStashMax) g_stash.erase(g_stash.begin());
+    if (g_stash.size() >= kStashMax + g_stash_many) g_stash.erase(g_stash.begin());
     g_stash.push_back({ verts, vertex_count, indices, index_count, std::move(L) });
+}
+
+void prepare_mesh_lods_many(const std::vector<MeshLodAsk>& asks_in) {
+    if (asks_in.empty()) return;
+    std::vector<MeshLodAsk> asks = asks_in;
+    {   // (a handful of small meshes: starting threads costs more than it saves - the calls that follow do the work themselves)
+        size_t total = 0;
+        for (const MeshLodAsk& a : asks) total += a.index_count;
+        if (asks.size() < 3 || total < 3 * 40000) return;
+    }
+    { std::lock_guard<std::mutex> lk(g_stash_mutex); g_stash_many += asks.size(); }
+    // The first one on this thread says which start this is: its levels had to be MADE (a first-ever start, or a
+    // new model) - then every core; they were read - then six threads (at start-up the tree impostor bake has the
+    // other cores, and more threads here made a warm start slower: measured).
+    // (the largest first: a small one has no levels and says nothing)
+    std::swap(asks[0], *std::max_element(asks.begin(), asks.end(), [](const MeshLodAsk& a, const MeshLodAsk& b) { return a.index_count < b.index_count; }));
+    const int made0 = g_lods_made.load();
+    prepare_mesh_lods(asks[0].verts, asks[0].vertex_count, asks[0].indices, asks[0].index_count);
+    const bool cold = g_lods_made.load() != made0;
+    std::atomic<size_t> next{1};
+    auto work = [&]() {
+        for (size_t k = next.fetch_add(1); k < asks.size(); k = next.fetch_add(1))
+            prepare_mesh_lods(asks[k].verts, asks[k].vertex_count, asks[k].indices, asks[k].index_count);
+    };
+    const unsigned nt = (std::min)({ unsigned(asks.size()), cold ? 64u : 6u, (std::max)(1u, std::thread::hardware_concurrency()) });
+    std::vector<std::thread> th;
+    for (unsigned t = 1; t < nt; ++t) th.emplace_back(work);
+    work();
+    for (auto& t : th) t.join();
+}
+
+void drop_prepared_mesh_lods() {
+    std::lock_guard<std::mutex> lk(g_stash_mutex);
+    g_stash_many = 0;
+    while (g_stash.size() > kStashMax) g_stash.erase(g_stash.begin());
 }
 
 MeshLods build_mesh_lods_cached(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count) {
@@ -162,6 +201,7 @@ MeshLods lods_from_cache_or_made(const Vertex* verts, size_t vertex_count, const
         }
         L = MeshLods{};
     }
+    g_lods_made.fetch_add(1);
     L = build_mesh_lods(verts, vertex_count, indices, index_count);
     if (FILE* fp = std::fopen(name, "wb")) {
         Header hd{};
