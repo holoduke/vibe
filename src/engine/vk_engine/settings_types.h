@@ -974,7 +974,7 @@ struct GameSettings {
         // What is going on in the world. Off = a quiet landscape.
         bool  aircraft_enabled = true;    // enemy jets fly sorties over the map
         bool  aircraft_bombs   = false;    // ... and drop bombs (off: fly-overs only)
-        bool  aa_enabled       = false;    // anti-aircraft guns and missile launchers fire
+        bool  aa_enabled       = true;     // anti-aircraft guns and missile launchers fire (on since 2026-12-04: they fire at a players aircraft that attacks or flies into restricted air - air_combat.cpp)
         bool  player_body      = true;    // you see your own body, arms and legs
         bool  third_person     = false;   // T: the camera over the shoulder, behind the body (tps.cpp)
         bool  third_person_left = false;  // ... over the left shoulder (middle mouse swaps)

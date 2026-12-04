@@ -370,6 +370,7 @@ add_library(vibe_core STATIC
     src/engine/tyre_brush.cpp
     src/engine/car_entry.cpp
     src/engine/flight_model.cpp
+    src/engine/air_weapons.cpp
     src/engine/site_store.cpp
     src/engine/globe.cpp
     src/engine/sector.cpp
@@ -633,6 +634,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/places/props.cpp
     src/engine/vk_engine/vehicles/spacejets.cpp
     src/engine/vk_engine/vehicles/pilot.cpp
+    src/engine/vk_engine/vehicles/air_combat.cpp
     src/engine/vk_engine/render/deferred_lighting.cpp
     src/engine/voxel/voxel_world.cpp
     src/engine/vk_engine/ui/ui_setup.cpp

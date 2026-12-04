@@ -188,6 +188,7 @@ Visual Studio 2022 and the Vulkan SDK 1.3. Other dependencies are fetched by CMa
 | H | Back to the start |
 | E | Get into or out of a car; at the launch button: start the count; elsewhere: world editor |
 | In a car | W A S D drive, Space handbrake, Shift turbo, L lights, middle mouse changes the view |
+| In an aircraft | W / S throttle, mouse pitch and roll, A / D rudder, Shift afterburner, left mouse gun, right mouse or B bomb, X or Ctrl flares, R gear, F flaps, Space brakes, C view, E get out. Controller: left stick throttle + rudder, right stick pitch + roll, L3 afterburner, RT gun, LT bomb, B flares, X gear, D-pad flaps, A brakes, Y get out |
 | C | During a launch: ride along with the rocket (mouse turns the camera) |
 | F | Flashlight |
 | F12 | Save a screenshot |

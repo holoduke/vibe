@@ -6,10 +6,11 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-891 hooks.
+894 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
+| `VIBE_AA_HUNT` | `engine/vk_engine/vehicles/air_combat.cpp` | VIBE_AA_HUNT=1: every players' aircraft in the air is the AA's target | The flown aircraft's systems, weapons and the AA's fire at it (2026-12-04) |
 | `VIBE_ADS` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_AIM_FOV` | `engine/vk_engine/render/world_render.cpp` |  |  |
 | `VIBE_AIRFIELD_JET_LAND` | `engine/vk_engine/places/airfield.cpp` |  | The airfield: a military airbase in the green valley north of the river (2026-11-27) |
@@ -142,6 +143,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOD_ERROR_ONLY` | `engine/vk_engine/part_lod.h` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOD_QUALITY` | `engine/vk_engine/part_lod.h` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_AA` | `engine/vk_engine/vehicles/aa.cpp` | VIBE_LOG_AA=1: every burst (how far, the lead's time of flight) and every hit. | Weapons, deaths, aircraft, the rocket on the network (2026-11-27) |
+| `VIBE_LOG_AIR` | `engine/vk_engine/vehicles/air_combat.cpp` | VIBE_LOG_AIR=1: the gun, bombs, flares, missiles, damage, the AA sites | The flown aircraft's systems, weapons and the AA's fire at it (2026-12-04) |
 | `VIBE_LOG_AIRFIELD` | `engine/vk_engine/places/airfield.cpp` |  | The airfield: a military airbase in the green valley north of the river (2026-11-27) |
 | `VIBE_LOG_AMBIENT` | `engine/vk_engine/sound_env.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_AUDIO_COST` | `engine/vk_engine/jeep.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
@@ -671,6 +673,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TERRAIN_PATCHES` | `engine/vk_engine/core/settings.cpp` | VIBE_TERRAIN_PATCHES=0/1: the patch terrain or the march, whatever the file says | Levels of detail and shader builds |
 | `VIBE_TEST_AAFIRE` | `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/vehicles/aa.cpp` | Test hook: VIBE_TEST_AAFIRE=1 keeps every gun firing, target or not. |  |
 | `VIBE_TEST_AIM` | `engine/vk_engine/core/game_loop.cpp`, `engine/vk_engine/render/post_fx.cpp` | Right mouse: aim. (Test hook: VIBE_TEST_AIM=1 holds it.) | "I want to change ..." -> open this |
+| `VIBE_TEST_AIR` | `engine/vk_engine/vehicles/air_combat.cpp` | VIBE_TEST_AIR=<frame>:<what>[<n>],...: g gun n s, b bomb, f flares, a afterburner n s, u gear up, p flaps notch, h AA target, m a missile at it, w camera on ... | The flown aircraft's systems, weapons and the AA's fire at it (2026-12-04) |
 | `VIBE_TEST_ANIM_TIME` | `engine/vk_engine.cpp`, `engine/vk_engine/render/environment.cpp` |  | Graphics quality rows (2026-11-23) |
 | `VIBE_TEST_AT_RIVER` | `engine/vk_engine/game_loop_test.cpp` |  | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
 | `VIBE_TEST_AT_STREAM` | `engine/vk_engine/game_loop_test.cpp` |  | Water round of 2026-11-27: the stream's edge, a longer stream, relief, the sea's waves, a falling river, waterfalls |

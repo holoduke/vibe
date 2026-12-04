@@ -17,8 +17,14 @@
 // ON THE GROUND it stands on its gear (gear_h under the body's origin): it rolls, the brakes and the
 // tyres' grip act, the nose wheel steers with the rudder, the wings are held level and the nose cannot go
 // below the ground line - lifting it off is the rotation at take-off speed.
-// A CRASH: touching the ground or the water too hard (more than 6 m/s down), gear up, banked or nose
+// A CRASH: touching the ground or the water too hard (more than 6 m/s down), banked or nose
 // down - `crashed` is set and the step does nothing more; what follows is the caller's.
+// GEAR UP (2026-12-04): touching down with the gear not down and locked is a BELLY LANDING when it is gentle
+// (under 0.6 x crash_vs down, wings level, nose not down, under kBellyMax m/s): the body slides on its
+// belly (belly_h over the ground), the ground's friction stops it, `scrape` is the speed it scrapes at
+// this step (the caller's damage and sparks); faster or harder it is a crash. A belly-landed aircraft
+// stays on its belly (`belly`). FLAPS (Controls::flaps): more lift and more drag; GEAR (gear_ext): its
+// drag by how far it is out.
 #include <glm/glm.hpp>
 
 #include <functional>
@@ -40,7 +46,12 @@ struct Airframe {
     float max_yaw    = 0.35f;
     float gear_h     = 1.55f;       // m, the body's origin over the ground standing on its gear
     float crash_vs   = 6.0f;        // m/s down: harder is a crash
+    float cl_flaps   = 0.55f;       // lift the flaps add at full travel
+    float cd_flaps   = 0.05f;       // ... and their drag
+    float gear_drag  = 0.6f;        // m2 of drag area, the gear all the way out
+    float belly_h    = 0.55f;       // m, the body's origin over the ground lying on its belly
 };
+constexpr float kBellyMax = 105.0f; // m/s: a belly landing faster than this breaks the aircraft up
 
 struct State {
     glm::vec3 pos{0.0f};
@@ -52,6 +63,8 @@ struct State {
     bool  crashed   = false;
     float impact    = 0.0f;             // m/s it came down at, when it crashed (0 otherwise)
     float g_load    = 1.0f;             // the load along the top, in g (for the HUD)
+    bool  belly     = false;            // landed on its belly (gear up): it lies there from now on
+    float scrape    = 0.0f;             // m/s it scraped along the ground at this step (0: not scraping)
 };
 
 struct Controls {
@@ -62,6 +75,8 @@ struct Controls {
     bool  afterburner = false;
     float brake = 0.0f;     // 0 .. 1
     bool  gear_down = true;
+    float gear_ext = -1.0f; // how far the gear is out, 0 up .. 1 down and locked (-1: as gear_down says)
+    float flaps = 0.0f;     // 0 up .. 1 landing
 };
 
 // What the aircraft stands on at (x, z): the ground's height (water included as the caller wants it),
@@ -74,7 +89,7 @@ struct Ground {
 float air_density(float altitude);                                  // kg/m3, the standard atmosphere's fall
 float angle_of_attack(const State& s);                              // rad, the nose above the path in the plane of the wings
 float lift_coefficient(const Airframe& a, float alpha);
-float stall_speed(const Airframe& a, float altitude = 0.0f);        // m/s, level at CLmax
+float stall_speed(const Airframe& a, float altitude = 0.0f, float flaps = 0.0f);        // m/s, level at CLmax
 float bank_angle(const State& s);                                   // rad, right wing down +
 
 void step(State& s, const Controls& c, const Airframe& a, const Ground& g, float dt);

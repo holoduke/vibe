@@ -802,6 +802,10 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
         else if (kind == 1) glow.segment(a, b, min_w(a, w, 1.0f), alpha, tint);
         else smoke.segment(a, b, min_w(a, w, 1.0f), alpha, tint);
     }, [&](glm::vec3 c, float r, glm::vec3 tint) { jflame.billboard(c, r, cam_right, cam_up, tint); }, now);
+    // The flown aircraft's gun (tracers, the muzzle), its flares' smoke, the smoke of its damage (vehicles/air_combat.cpp)
+    air_fx([&](glm::vec3 a, glm::vec3 b, float w, float px, float alpha, glm::vec3 tint, int kind) {
+        (kind == 1 ? glow : kind == 2 ? flame : smoke).segment(a, b, min_w(a, w, px), alpha, tint);
+    }, [&](glm::vec3 c, float r, float px, glm::vec3 tint) { flash.billboard(c, min_w(c, r, px), cam_right, cam_up, tint); }, now);
     // Break-up wreckage: dark smoke trail per piece (thickening, thinning
     // with age) and flames streaming back along the fall for burning ones.
     for (const auto& d : jet_debris_) {

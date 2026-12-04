@@ -2611,6 +2611,23 @@ private:
     float     pilot_net_t_ = 0.0f;
     float     pilot_respawn_t_[4] = { 0.0f, 0.0f, 0.0f, 0.0f };   // per flyable number: seconds until it is made again after a crash
     std::vector<CastleMeshGpu> pilot_cockpit_;      // the cockpit's parts (made once; placed each frame)
+    // THE FLOWN AIRCRAFT'S SYSTEMS AND WEAPONS (vehicles/air_combat.cpp, its state file-local there; the numbers:
+    // engine/air_weapons.h): gear, flaps, afterburner, the controller, the gun, bombs, flares, damage; the
+    // anti-aircraft fire at it and the missile warning; all on the network (net::Event::Air).
+    void      air_input(InputFrame& in, SpacejetFlight& f, float dt);          // (pilot_tick) keys and the controller
+    void      air_airframe(SpacejetFlight& f, flight::Airframe& a);          // (pilot_fly) damage, flaps, the gear's travel into the step
+    void      air_after_fly(SpacejetFlight& f, float dt);                    // (pilot_fly) a belly's scrape; shot down
+    void      air_tick(float dt);                                           // (tick_aa) rounds, bombs, missiles, the AA sites, the network
+    void      air_fx(const std::function<void(glm::vec3, glm::vec3, float, float, float, glm::vec3, int)>& seg,
+                     const std::function<void(glm::vec3, float, float, glm::vec3)>& pt, float now);      // (fx.cpp) tracers, smoke
+    void      air_hud();                                                    // (pilot_hud) weapons, warnings, the red flash
+    void      air_net_event(const net::Event& e);                           // (multiplayer.cpp)
+    bool      air_aa_target(const SpacejetFlight& f, bool missile) const;    // (aa.cpp) may the AA fire at this players' aircraft
+    bool      air_aa_off(const AaVehicle& v) const;                          // (aa.cpp) this AA vehicle was destroyed
+    bool      air_round_hit(SpacejetFlight& f, glm::vec3 a, glm::vec3 b);    // (aa.cpp) an AA round's way against a players' aircraft
+    void      air_sam_launched(SamMissile& s, const AaVehicle& v, int rail); // (aa.cpp) a launcher fired at a players' aircraft
+    bool      air_missile(SamMissile& s, float dt);                         // (aa.cpp tick_sam) a missile at a players' aircraft: moved there
+    bool      air_test_cam(glm::vec3& eye, glm::vec3& look);                 // (pilot.cpp, VIBE_TEST_AIR w) the test camera
     // the shuttle bus and its stops (rocket.cpp bus_place: drawn where the NPC world has them)
     std::vector<CastleMeshGpu> bus_proto_, stop_proto_;
     std::vector<std::vector<CastleMeshGpu>> bus_inst_, stop_inst_;

@@ -8,10 +8,11 @@
 //   BOARDING        E within 7 m of one that nobody else flies (pilot_use); E again, stopped on the ground,
 //                   and the pilot climbs out beside it - it stays where it was left, the pilot's machine's.
 //   FLYING          engine/flight_model.h: the controls (pilot_tick) - the mouse moves the stick (it springs
-//                   back), W / S the throttle, A / D the rudder and the nose wheel, Shift the afterburner at
-//                   full throttle, Space the brakes, R the gear, C the view. A controller: the sticks, the
-//                   same. Buildings and the airfield's structures are solid: flying into one is a crash; so is
-//                   touching down too hard, banked, nose first, gear up, or on the water fast.
+//                   back), W / S the throttle, A / D the rudder and the nose wheel, Space the brakes, R the
+//                   gear, C the view; the afterburner, flaps, weapons, flares and the controller's buttons:
+//                   air_combat.cpp (its header lists them all). Buildings and the airfield's structures are
+//                   solid: flying into one is a crash; so is touching down too hard, banked, nose first, or on
+//                   the water fast; gear up gently is a belly landing (flight_model.h, air_combat.cpp).
 //   THE VIEW        the cockpit (assets/aircraft/cockpit.mesh, tools/aircraft/make_cockpit.py) from the
 //                   pilot's eye, rolling with the aircraft (the aircraft's own model is not drawn then), or
 //                   behind it; the HUD (pilot_hud): speed, height, climb, heading, throttle, gear, g, the
@@ -197,7 +198,7 @@ void VulkanEngine::pilot_tick(InputFrame& in, float dt) {
     pilot_throttle_ = glm::clamp(pilot_throttle_ + thr_in * 0.45f * dt, 0.0f, 1.0f);
     const float yaw_in = glm::clamp((in.right ? 1.0f : 0.0f) - (in.left ? 1.0f : 0.0f) + in.move_x, -1.0f, 1.0f);
     if (in.reload && !pilot_prev_gear_key_ && !f->fm.on_ground) pilot_gear_ = !pilot_gear_;
-    if (f->fm.on_ground) pilot_gear_ = true;
+    if (f->fm.on_ground && !f->fm.belly) pilot_gear_ = true;      // (on its belly the gear stays where it is: air_combat.cpp)
     pilot_prev_gear_key_ = in.reload;
     // THE NEXT CAMERA: the middle mouse button, or the camera key (kPilotCams of them, pilot_after)
     if ((in.cam_key && !pilot_prev_cam_key_) || (in.mid_mouse && !pilot_prev_mid_)) pilot_cam_ = (pilot_cam_ + 1) % kPilotCams;
@@ -215,6 +216,7 @@ void VulkanEngine::pilot_tick(InputFrame& in, float dt) {
     c.roll = pilot_stick_[0]; c.pitch = pilot_stick_[1]; c.yaw = yaw_in;
     c.throttle = pilot_throttle_; c.afterburner = in.sprint && pilot_throttle_ > 0.95f;
     c.brake = in.jump ? 1.0f : 0.0f; c.gear_down = pilot_gear_;
+    air_input(in, *f, dt);      // (the afterburner, flaps, the gun, bombs, flares, the controller's buttons: air_combat.cpp)
     // the test's autopilot: full power, rotate at take-off speed, gear up at 30 m, level off at 150 m
     // (auto 2: first the taxi from the stand - steered at a point on the runway's centre line, ~9 m/s -
     //  then, lined up on it, the same take-off along it)
@@ -271,7 +273,7 @@ void VulkanEngine::pilot_fly(SpacejetFlight& f, float dt) {
     // THIS MACHINE'S: flown by its player, or standing (and settling) where it was left
     if (f.pilot != 1) { f.fc.throttle = 0.0f; f.fc.afterburner = false; f.fc.brake = 1.0f; f.fc.roll = f.fc.pitch = f.fc.yaw = 0.0f; f.fc.gear_down = true; }
     if (f.pilot != 1 && f.fm.on_ground && glm::length(f.fm.vel) < 0.05f) {        // (standing: nothing to work out)
-        f.speed = 0.0f; f.turn_g = 0.0f; f.gear_up = 0.0f;
+        f.speed = 0.0f; f.turn_g = 0.0f; f.gear_up = f.fm.belly ? 1.0f : 0.0f;
         return;
     }
     flight::Airframe a;
@@ -281,6 +283,7 @@ void VulkanEngine::pilot_fly(SpacejetFlight& f, float dt) {
     flight::Ground g;
     g.height = [this, wl0](float x, float z) { return std::max(car_ground(x, z), wl0 + water_level_off(x, z)); };
     g.water = [this, wl0](float x, float z) { return car_ground(x, z) < wl0 + water_level_off(x, z) - 0.05f; };
+    air_airframe(f, a);         // (its damage, the flaps, the gear's travel: air_combat.cpp)
     const int n = std::max(1, int(std::ceil(dt * 120.0f)));
     for (int i = 0; i < n && !f.fm.crashed; ++i) flight::step(f.fm, f.fc, a, g, dt / float(n));
     // what stands in the way: the world's boxes (buildings, the castle, the airfield's structures)
@@ -292,6 +295,7 @@ void VulkanEngine::pilot_fly(SpacejetFlight& f, float dt) {
         for (const auto& b : world_.aabbs) if (inside(b)) { f.fm.crashed = true; break; }
         if (!f.fm.crashed) for (const auto& b : airfield_colliders()) if (inside(b)) { f.fm.crashed = true; break; }
     }
+    air_after_fly(f, dt);       // (a belly's scrape, shot down: air_combat.cpp)
     f.pos = f.fm.pos; f.fwd = f.fm.fwd; f.up = f.fm.up;
     f.speed = glm::length(f.fm.vel);
     f.turn_g = std::max(0.0f, f.fm.g_load - 1.0f);
@@ -637,6 +641,7 @@ void VulkanEngine::pilot_after(float dt) {
         const float gy = car_ground(eye.x, eye.z) + 1.5f;
         if (eye.y < gy) eye.y = gy;
     }
+    if (air_test_cam(eye, look)) rolling = false;      // (VIBE_TEST_AIR w: air_combat.cpp)
     player_.yaw = std::atan2(look.x, -look.z);
     player_.pitch = glm::clamp(std::asin(glm::clamp(look.y, -1.0f, 1.0f)), -1.55f, 1.55f);
     {
@@ -987,8 +992,10 @@ void VulkanEngine::pilot_hud() {
     if (!s.on_ground && agl < 120.0f && s.vel.y < -8.0f && s.vel.y * 4.0f < -agl)
         dl->AddText(nullptr, 34.0f * k, ImVec2(cx - 72 * k, cy + 130 * k), R, "PULL UP");
     // the keys, for the first seconds
+    air_hud();                  // (weapons, flaps, damage, the lock and the missile warning: air_combat.cpp)
     if (f->t < 2.0f || (s.on_ground && spd < 1.0f)) {
-        const char* t = "W/S throttle   mouse: pitch, roll   A/D rudder   Shift afterburner   Space brakes   R gear   C view   E get out (stopped)";
+        const char* t = in_using_pad_ ? "L stick throttle, rudder   R stick pitch, roll   L3 afterburner   RT gun   LT bomb   B flares   X gear   D-pad flaps   A brakes   Back view   Y get out"
+                                      : "W/S throttle   mouse: pitch, roll   A/D rudder   Shift afterburner   LMB gun   RMB/B bomb   X/Ctrl flares   R gear   F flaps   Space brakes   C view   E get out";
         const ImVec2 ts = ImGui::CalcTextSize(t);
         dl->AddText(nullptr, 18.0f * k, ImVec2(cx - ts.x * 0.5f * (18.0f / 13.0f) * k, disp.y - 60.0f * k), IM_COL32(255, 255, 255, 210), t);
     }

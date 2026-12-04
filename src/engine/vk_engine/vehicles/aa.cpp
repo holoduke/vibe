@@ -211,6 +211,7 @@ void VulkanEngine::aa_part_models(const AaVehicle& v, bool prev, glm::mat4 out[4
 }
 
 void VulkanEngine::tick_aa(float dt) {
+    air_tick(dt);              // (the flown aircraft's gun, bombs, flares, the missiles at it, the AA sites by the airfield and the launch site: air_combat.cpp)
     if (aa_.empty()) return;
     if (dt <= 0.0f) {
         for (auto& v : aa_) {   // frozen: zero motion vectors
@@ -237,13 +238,14 @@ void VulkanEngine::tick_aa(float dt) {
         // turret scan. The radar only turns while enemy aircraft are up.
         if (aa_threat) v.radar_spin += dt * 4.2f;
         if (v.flash_t > 0.0f) v.flash_t -= dt;
+        if (air_aa_off(v)) { v.rounds_left = 0; continue; }      // (destroyed: air_combat.cpp)
         if (v.kind == 1) continue;   // missile launchers: tick_sam
 
         // Target: nearest live jet in range above the horizon.
         const SpacejetFlight* tgt = nullptr;
         float best = kRange;
         for (const auto& f : spacejet_->flights) {
-            if (f.dead || f.destroying || f.strike || f.flyable || f.taxi >= 0) continue;   // strike = the player's own aircraft (flyable: the players' - pilot.cpp)
+            if (f.dead || f.destroying || f.strike || (f.flyable && !air_aa_target(f, false)) || f.taxi >= 0) continue;   // strike = the player's own aircraft (flyable: the players' - pilot.cpp; a target when air_combat.cpp says so)
             float d = glm::distance(f.pos, v.pos);
             if (d < best && f.pos.y > v.pos.y + 15.0f) { best = d; tgt = &f; }
         }
@@ -353,6 +355,7 @@ void VulkanEngine::tick_aa(float dt) {
         float sl2 = glm::dot(seg, seg);
         for (auto& f : spacejet_->flights) {
             if (f.dead || f.destroying) continue;
+            if (f.flyable) { if (air_round_hit(f, r.prev, r.pos)) { r.dead = true; break; } continue; }      // (a players' aircraft: air_combat.cpp)
             float rad = 3.6f * f.scale;
             float tt = sl2 > 1e-6f ? glm::clamp(glm::dot(f.pos - r.prev, seg) / sl2, 0.0f, 1.0f) : 0.0f;
             glm::vec3 q = r.prev + seg * tt;
@@ -410,6 +413,7 @@ void VulkanEngine::tick_sam(float dt) {
     // ---- Launchers: acquire, slew, lock, launch ----
     for (auto& v : aa_) {
         if (v.kind != 1) continue;
+        if (air_aa_off(v)) { v.lock_t = 0.0f; continue; }
         if (!game_.aa_enabled) { v.lock_t = 0.0f; continue; }   // game setting: hold fire
         if (v.rails == 0u) {
             v.reload_t -= dt;
@@ -423,7 +427,7 @@ void VulkanEngine::tick_sam(float dt) {
         const SpacejetFlight* tgt = nullptr;
         float best = kSamRange;
         for (const auto& f : spacejet_->flights) {
-            if (f.dead || f.destroying || f.strike || f.flyable || f.taxi >= 0) continue;
+            if (f.dead || f.destroying || f.strike || (f.flyable && !air_aa_target(f, true)) || f.taxi >= 0) continue;
             if (f.pos.y < v.pos.y + 30.0f) continue;
             bool engaged = false;
             for (const auto& s : sam_missiles_) if (!s.dead && s.target_id == f.id) engaged = true;
@@ -469,6 +473,7 @@ void VulkanEngine::tick_sam(float dt) {
         s.target_id = tgt->id;
         s.will_decoy = frand(R) < 0.38f;
         sam_missiles_.push_back(std::move(s));
+        if (tgt->flyable) air_sam_launched(sam_missiles_.back(), v, rail);      // (at a players' aircraft: guided, warned, told - air_combat.cpp)
         v.cooldown = frand_range(R, 14.0f, 28.0f);
         v.lock_t = 0.0f; v.lock_id = 0xFFFFFFFFu;
         if (v.rails == 0u) v.reload_t = 40.0f;
@@ -510,6 +515,7 @@ void VulkanEngine::tick_sam(float dt) {
     for (auto& s : sam_missiles_) {
         s.prev_pos = s.pos; s.prev_dir = s.dir;
         s.t += dt;
+        if (air_missile(s, dt)) continue;          // (one at a players' aircraft: air_combat.cpp moves it)
         // Detonated: only its smoke trail lives on until it has thinned out.
         if (s.dead) { prune_trail(s); continue; }
         s.speed = std::min(kSamMaxSpeed, s.speed + kSamAccel * dt);

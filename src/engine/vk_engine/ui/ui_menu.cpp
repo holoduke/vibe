@@ -196,6 +196,10 @@ void VulkanEngine::build_menu_ui() {
         ImGui::Checkbox("Sprint with one press (until you stand still)", &input_.pad_sprint_toggle);
         ImGui::Checkbox("Swap the sticks (look left, move right)", &input_.pad_swap_sticks);
         ImGui::TextDisabled("Left stick: move.  Right stick: look.  Start: this menu.\nIn this menu: D-pad or left stick to move, A to press, B to go back.");
+        ImGui::TextDisabled("In an aircraft - keys: W/S throttle, mouse pitch and roll, A/D rudder, Shift afterburner, left mouse gun,\n"
+                            "  right mouse or B bomb, X or Ctrl flares, R gear, F flaps, Space brakes, L lights, C view, E get out.\n"
+                            "Controller: left stick throttle and rudder, right stick pitch and roll, L3 afterburner, RT gun, LT bomb,\n"
+                            "  B flares, X gear, D-pad up/down flaps, D-pad left lights, A brakes, Back view, Y get out.");      // (air_combat.cpp)
 
         ImGui::SeparatorText("Keys and buttons");
         // Waiting for a key: the first one pressed after everything was let go is taken.

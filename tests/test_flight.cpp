@@ -125,12 +125,55 @@ TEST_CASE("coming down at 10 m/s is a crash", "[flight]") {
     REQUIRE(s.impact > 6.0f);
 }
 
-TEST_CASE("touching down with the gear up is a crash", "[flight]") {
-    const Airframe a; State s = flying(a, 70.0f, a.gear_h + 0.3f);
+// (2026-12-04: a gentle touch-down with the gear up is a belly landing - it slides to a stop, scraping;
+//  it was a crash outright)
+TEST_CASE("a gentle touch-down with the gear up is a belly landing: it slides to a stop on its belly, scraping", "[flight][air]") {
+    const Airframe a; State s = flying(a, 70.0f, a.belly_h + 0.3f);
     s.vel.y = -1.0f;
+    Controls c; c.gear_down = false;
+    float scraped = 0.0f;
+    for (int i = 0; i < int(20.0f / kDt) && !s.crashed; ++i) { step(s, c, a, flat(), kDt); scraped = std::max(scraped, s.scrape); }
+    REQUIRE_FALSE(s.crashed);
+    REQUIRE(s.belly);
+    REQUIRE(s.on_ground);
+    REQUIRE(scraped > 40.0f);                               // (it scraped at landing speed)
+    REQUIRE(glm::length(s.vel) < 1.0f);                     // (0.45 g of metal on the ground: stopped well within 20 s)
+    REQUIRE(std::abs(s.pos.y - a.belly_h) < 0.05f);         // (lower than on its wheels)
+}
+
+TEST_CASE("the gear half out at touch-down does not carry it: on its belly", "[flight][air]") {
+    const Airframe a; State s = flying(a, 65.0f, a.belly_h + 0.2f);
+    s.vel.y = -0.5f;
+    Controls c; c.gear_down = true; c.gear_ext = 0.5f;
+    run(s, c, a, flat(), 2.0f);
+    REQUIRE_FALSE(s.crashed);
+    REQUIRE(s.belly);
+}
+
+TEST_CASE("a hard or a fast touch-down with the gear up is a crash", "[flight][air]") {
+    const Airframe a;
+    State s = flying(a, 70.0f, a.belly_h + 0.3f); s.vel.y = -5.0f;          // (over 0.6 x crash_vs down)
     Controls c; c.gear_down = false;
     run(s, c, a, flat(), 1.0f);
     REQUIRE(s.crashed);
+    State f = flying(a, kBellyMax + 20.0f, a.belly_h + 0.3f); f.vel.y = -1.0f;
+    run(f, c, a, flat(), 1.0f);
+    REQUIRE(f.crashed);
+}
+
+TEST_CASE("the flaps lower the stall speed and add drag; the gear out adds drag", "[flight][air]") {
+    const Airframe a;
+    REQUIRE(stall_speed(a, 0.0f, 1.0f) < stall_speed(a) * 0.92f);
+    // the same speed and attitude, level: flaps and gear slow it down more over 5 s with the throttle closed
+    auto slow_down = [&](float flaps, float gear) {
+        State s = flying(a, 120.0f, 800.0f);
+        Controls c; c.throttle = 0.0f; c.flaps = flaps; c.gear_ext = gear; c.gear_down = gear > 0.5f;
+        run(s, c, a, flat(), 5.0f);
+        return glm::length(s.vel);
+    };
+    const float clean = slow_down(0.0f, 0.0f), flapped = slow_down(1.0f, 0.0f), dirty = slow_down(1.0f, 1.0f);
+    REQUIRE(flapped < clean - 1.0f);
+    REQUIRE(dirty < flapped - 0.5f);
 }
 
 TEST_CASE("the nose wheel steers on the ground", "[flight]") {

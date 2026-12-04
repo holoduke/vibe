@@ -147,6 +147,8 @@ void VulkanEngine::mp_update(float dt) {
         } else if (e.kind == net::Event::Crater) {
             // (another machine dug a hole: it is dug here when this eye comes near - server_world.cpp)
             if (e.from != net_->id()) srv_crater_told(glm::vec3(e.a[0], e.a[1], e.a[2]), e.v);
+        } else if (e.kind == net::Event::Air) {
+            if (e.from != net_->id()) air_net_event(e);        // (the aircraft players fly: weapons, flares, missiles, damage - air_combat.cpp)
         } else if (e.kind == net::Event::Hit) {
             // (where and from where they were hit: the push their body gets if this kills them)
             for (auto& a : mp_->avatars)
