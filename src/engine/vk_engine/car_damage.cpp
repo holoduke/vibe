@@ -25,6 +25,7 @@
 #include "engine/vk_engine/state/car_damage.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/car_damage.h"
+#include "engine/car_engine.h"
 #include "engine/audio.h"
 #include "engine/crash_synth.h"
 #include "engine/world_sound.h"
@@ -883,6 +884,8 @@ float VulkanEngine::car_steer_bias(const JeepState& J) const {
 // already) and needs no state of its own: 0.5 m of crush in the bay is a wreck, a 60 km/h head-on hit
 // (~0.2 m) leaves it smoking at about 60 %. car_engine_power: what of its power is left - down to a third
 // at 10 %, nothing below 8 % (it has died). The bonnet smokes below 75 % (car_damage_tick).
+// (2026-12-05, the owner: "the engine goes off too quickly" - it died from 47 km/h head on and smoked from 24: the
+//  mapping is now engine/car_engine.h's, with the table of hit speeds - it runs after 30 km/h, dies from ~55 km/h)
 float VulkanEngine::car_engine_health(const JeepState& J) const {
     if (!cdmg_) return 1.0f;
     auto it = cdmg_->cars.find(&J);
@@ -901,7 +904,7 @@ float VulkanEngine::car_engine_health(const JeepState& J) const {
         any = std::max(any, d);
         if (B->pos[i].z < zf) bay = std::max(bay, d);
     }
-    float h = 1.0f - 0.92f * glm::smoothstep(0.03f, 0.42f, bay) - 0.3f * glm::smoothstep(0.35f, 0.9f, any);
+    float h = car_engine::health(bay, any);      // (2026-12-05: a 30 km/h hit leaves it running - engine/car_engine.h, its table)
     h = std::min(h, C.st.exploded ? 0.0f : 1.0f - 0.95f * C.st.burn);      // (laser shots heat the bay or the tank: car_shot.cpp)
     // (never better again: the simulated cage springs back a little after a blow - an engine does not mend)
     C.engine = std::min(C.engine, std::clamp(h, 0.0f, 1.0f));

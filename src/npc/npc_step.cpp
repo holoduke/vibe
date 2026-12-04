@@ -169,7 +169,7 @@ void World::Impl::step_car(Agent& c, float dt) {
         c.speed = 0.0f; c.pose = Pose::Park;
         if (c.abandoned <= 0.0f) put_out(c);
         c.abandoned += dt;
-        if (c.abandoned > 120.0f) car_leaves(c, 20.0f);
+        if (c.abandoned > 120.0f && (!watched(c.pos, 250.0f) || c.abandoned > 900.0f)) car_leaves(c, 20.0f);      // (in sight it waits for the recovery truck - npc/works.h; 2026-12-05)
         return;
     }
     c.visit = (c.cs == OnPath || c.cs == Waiting) ? c.visit + dt : 0.0f;

@@ -89,6 +89,16 @@ void VulkanEngine::works_init() {
         else if (std::sscanf(line, "gate %f %f %f", &p.x, &p.y, &p.z) == 3) W.gate = b + p;
     }
     std::fclose(fp);
+    // THE YARD'S SLAB IS WHAT STANDS ON IT (2026-12-05, the owner: "cars parked at car repair center are inside the
+    // concrete for 30 cm"). The ground under the yard is sunk 0.4 m below the slab's foot (home.places
+    // works_depot_paving: no grass, no land through the paving) - and the depot gave no drive pad, so car_ground and
+    // people_ground (the cars laid on their wheels, the roller, the teams' ground, a player's car) answered the sunk
+    // land, 0.5 m under the slab's top. The slab is a pad now, as the airfield's and Shoreside's paving.
+    {
+        const float x0 = -works_depot::kHalfX, z0 = -works_depot::kHalfZ, x1 = works_depot::kHalfX, z1 = works_depot::kHalfZ, h = works_depot::kSlabTop;
+        drive_pads_.push_back({ b.x + x0, b.z + z0, b.x + x1, b.z + z1, b.y + h, b.y + h });
+        paved_colliders(W.cols, b, x0, z0, x1, z1, h, h, -0.7f);
+    }
     // (no grass through the yard: the near field's cuts - as the airfield's and Shoreside's paving)
     home_grass_cuts_.push_back(glm::vec4(b.x - works_depot::kHalfX - 0.4f, b.z - works_depot::kHalfZ - 0.4f, b.x + works_depot::kHalfX + 0.4f, b.z + works_depot::kHalfZ + 0.4f));
     W.col_ok = true;

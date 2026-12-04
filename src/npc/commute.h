@@ -96,6 +96,10 @@ public:
     // guard), its driver stands on the brake and stays a few seconds, then drives on - through the planner, back
     // onto its route from wherever it was left. A blow of 16 m/s or more: it is a wreck where it stops.
     bool push(int k, glm::vec3 dv, float spin);
+    // (2026-12-05) its wrecks (view: 2 k, counted from its base), and one taken by a recovery truck (npc.h World::wrecks)
+    void wrecks(std::vector<World::Wreck>& out) const;
+    bool tow(int k);
+    void lanes(std::vector<std::vector<glm::vec3>>& out) const;      // (every lane's points, in the order it is driven: the recovery trucks' roads)
     int  pushed() const;
     // Taken by a player (k: the car's view number from base, even): one that stands or barely rolls
     // (kTakeSpeed) leaves the commuters' world, its driver runs off (commute.cpp "TAKEN BY A PLAYER").

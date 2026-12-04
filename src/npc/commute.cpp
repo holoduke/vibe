@@ -2853,6 +2853,24 @@ bool Commute::push(int k, glm::vec3 dv, float spin) {
     return true;
 }
 int Commute::pushed() const { return d_->n_pushed; }
+void Commute::wrecks(std::vector<World::Wreck>& out) const {
+    for (size_t k = 0; k < d_->cars.size(); ++k) {
+        const Car& c = d_->cars[k];
+        if (!c.present || !c.dead || std::abs(c.v) > 0.1f || (c.phase != ToWork && c.phase != ToHome && c.phase != BackOut)) continue;
+        World::Wreck r; r.view = int(2 * k); r.pos = c.pos; r.yaw = c.yaw; r.look = c.look;
+        r.hl = kCarKind[car_kind(c.look)].half_l; r.hw = kCarKind[car_kind(c.look)].half_w;
+        out.push_back(r);
+    }
+}
+void Commute::lanes(std::vector<std::vector<glm::vec3>>& out) const { out.clear(); for (const Lane& L : d_->lanes) out.push_back(L.p); }
+bool Commute::tow(int k) {
+    if (k < 0 || (k & 1) || size_t(k / 2) >= d_->cars.size()) return false;
+    Car& c = d_->cars[size_t(k / 2)];
+    if (!c.present || !c.dead) return false;
+    if (d_->space) d_->space->drop(d_->key_of(c));
+    d_->go_home(c, false);
+    return true;
+}
 bool Commute::can_take(int k) const {
     if (k < 0 || (k & 1) || size_t(k / 2) >= d_->cars.size()) return false;
     const Car& c = d_->cars[size_t(k / 2)];

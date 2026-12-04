@@ -78,6 +78,8 @@ inline glm::vec3 item_place(glm::vec3 pos, float yaw, int kind, glm::vec3 desk_k
 constexpr uint8_t kCarPolice = 1, kCarSiren = 2, kCarOvertaking = 4, kCarBus = 8, kCarBusDoors = 16;      // (kCarBus: the shuttle bus - drawn as one, bus.cpp)
 constexpr uint8_t kCarLights = 64;             // a police car at a scene: its light bar flashes, the siren is silent (npc.cpp THE POLICE ON A CALL)
 constexpr uint8_t kCarAmbulance = 32;          // an ambulance of npc/medic.h (its light bar flashes blue while kCarSiren is set: vk_engine/medic_world.cpp)
+constexpr uint8_t kCarCarried = 128;           // (2026-12-05) a wreck on a recovery truck's winch or bed (npc/works.h Tow): drawn where `pos` says
+                                               //  (its body's origin, not laid on the ground), nose up by `aim.x` radians; no lamps, no engine
 
 // Something on or by the road that is not this world's: a player's car, driven or left standing.
 // The traffic keeps behind it, stops for it, and goes round it when the other lane is free.
@@ -121,6 +123,10 @@ struct View {
 // pockets, 4 at a phone - and how fast that is, of the plain pace.
 constexpr float kPace[8] = { 1.0f, 0.85f, 0.82f, 0.67f, 0.81f, 0.82f, 1.0f, 1.0f };      // (the clips' own paces, a little quicker: they were made slow. 2 was 0.42, the "tired" shuffle, until 2026-11-26)
 constexpr int kSeatHeightCm[2] = { 45, 75 };      // a chair's seat above its floor, a bar stool's
+// A desk seat's keyboard when its site's file names none (2026-12-05): a desk's top is 0.76 m over the floor, a chair's
+// seat 0.46 - the keyboard 0.30 over the seat and 0.70 m before it (the airfield writes 0.75; the depot's cabin desk 0.66).
+constexpr float kDeskReach = 0.70f, kDeskOver = 0.30f;
+inline glm::vec3 desk_aim(glm::vec3 seat, float yaw) { return seat + glm::vec3(std::sin(yaw) * kDeskReach, kDeskOver, -std::cos(yaw) * kDeskReach); }
 // HOW SOMEBODY IS DRESSED: bits 4..6 of a person's `look` (set from the role when the person is made;
 // the renderer picks the outfit, face and colours from it and the person's number - npc_world.cpp,
 // player_body.cpp people_look). 0 a soldier in full kit (the runners), 1 a soldier off duty or at
@@ -279,6 +285,16 @@ public:
     // slides it sideways and dies away; after a hard knock its driver stands a few seconds
     // before he drives on. A parked car is shoved and stays where it comes to rest.
     bool push_car(int id, glm::vec3 dv, float spin);
+    // WRECKS ON THE ROADS (2026-12-05, the authority's; npc/works.h recovery trucks): the cars that stand for good -
+    // a commuter's wreck, a car of the traffic whose driver is gone - by their view number; tow_wreck takes one out of
+    // its system at once (the recovery truck on whose winch it is shows it from then on). A driverless car of the
+    // traffic is no longer cleared away after two minutes in sight: it waits for the truck (unseen it goes as before).
+    struct Wreck { int view = -1; glm::vec3 pos{0.0f}; float yaw = 0.0f, hl = 2.35f, hw = 1.0f; uint8_t look = 0; };
+    void wrecks(std::vector<Wreck>& out) const;
+    bool tow_wreck(int view);
+    // The commuters' lanes (the tower's side road and car park, the station's ways ...): each one's points in the
+    // order it is driven - the recovery trucks add those off the highway's lines to their road graph. Empty: none yet.
+    void commute_lanes(std::vector<std::vector<glm::vec3>>& out) const;
     // THE POLICE ON A CALL (2026-12-03; the authority's; the security centre orders it: npc/security.h). The police
     // cars of the traffic: where each is, what it does (0 patrol, 1 on its way to a call, 2 at the scene, 3 leaving
     // it) and whether it can be sent now. police_send: that car drives to `pos` with its siren - round in the road

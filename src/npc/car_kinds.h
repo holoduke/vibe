@@ -51,12 +51,36 @@ inline constexpr CarKindInfo kCarKind[kCarKinds] = {
 // one goes over the wire as a saloon with such a look (car_look_muscle).
 constexpr int kMuscle = kCarKinds;
 inline constexpr const char* kMuscleDir = "muscle";
+// THE JEEP AND THE RECOVERY TRUCK (2026-12-05), two more kinds for the eye only, as the muscle car. The owner: "there
+// is only one jeep. make it more common" - a third of the SUVs (paint slots 2, 5, 8, ... 20: 5 in a hundred of the
+// traffic, the parked cars and the commuters) are shown with the jeep's model (assets/jeep). "dispatch a service
+// that collect broken cars" - the depot's recovery trucks (npc/works.h) are trucks whose paint slot is kTowSlot,
+// shown with assets/towtruck; car_look never gives a truck of the traffic that slot (no flatbed without its bed).
+constexpr int kJeep = kCarKinds + 1, kTow = kCarKinds + 2;
+inline constexpr const char* kJeepDir = "jeep";
+inline constexpr const char* kTowDir = "towtruck";
+constexpr int kTowSlot = 20;
 inline int car_kind(uint8_t look) { return int(look % kCarKinds); }
-inline int car_show_kind(uint8_t look) { return (int(look % kCarKinds) == kSaloon && (int(look / kCarKinds) % 21) % 4 == 1) ? kMuscle : int(look % kCarKinds); }
+inline int car_show_kind(uint8_t look) {
+    const int k = int(look % kCarKinds), s = int(look / kCarKinds) % 21;
+    if (k == kSaloon && s % 4 == 1) return kMuscle;
+    if (k == kSuv && s % 3 == 2) return kJeep;
+    if (k == kTruck && s == kTowSlot) return kTow;
+    return k;
+}
+// The look of a recovery truck (one livery for all of them), and an SUV's look moved to the nearest jeep slot.
+constexpr uint8_t kTowLook = uint8_t(kTowSlot * kCarKinds + kTruck);
+inline uint8_t car_look_jeep(uint8_t look) { const int s = int(look / kCarKinds) % 21; return uint8_t((s - s % 3 + 2) % 21 * kCarKinds + kSuv); }
+// What a shown kind is on the wire and to the NPC engine.
+inline int car_wire_kind(int show) { return show == kMuscle ? int(kSaloon) : show == kJeep ? int(kSuv) : show == kTow ? int(kTruck) : show; }
 inline uint8_t car_look_muscle(uint8_t look) { return car_show_kind(look) == kMuscle ? look : uint8_t(((int(look / kCarKinds) % 5) * 4 + 1) * kCarKinds + kSaloon); }
 inline int car_paint(uint8_t look) { return int(look / kCarKinds) % 10; }
 // A look of that kind keeping (as far as it can) the paint of `look`.
-inline uint8_t car_look(int kind, uint8_t look) { return uint8_t((int(look) / kCarKinds % 21) * kCarKinds + kind); }      // (21 x 12 kinds: under 256)
+inline uint8_t car_look(int kind, uint8_t look) {      // (21 x 12 kinds: under 256)
+    int s = int(look) / kCarKinds % 21;
+    if (kind == kTruck && s == kTowSlot) s = kTowSlot - 1;      // (the recovery trucks' livery is theirs: kTowLook)
+    return uint8_t(s * kCarKinds + kind);
+}
 // THE PAINT'S FINISH (2026-12-01, the owner: "cars should be a bit reflective, like in real life ... also some
 // matte versions for sport versions"). The look's paint slot is look / kCarKinds, 0..20 (car_look keeps 21 of
 // them); car_paint above is its colour, slot % 10. The finish comes from the slot and the kind - no more bits on

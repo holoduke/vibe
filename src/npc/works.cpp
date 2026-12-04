@@ -63,11 +63,16 @@ constexpr float kStuck = 90.0f, kStuckSeen = 240.0f;
 constexpr float kTwoPi = 6.2831853f;
 // (half length, half width, wheelbase, the most on the road, speeding up, the turning circle's radius)
 struct Dim { float hl, hw, wb, vmax, acc, turn_r; };
-constexpr Dim kDim[Works::kVehicles] = {
+constexpr int kTowV = Works::kVehicles;            // (2026-12-05: the recovery truck's row - its own vehicles are not a team's)
+constexpr Dim kDim[Works::kVehicles + 1] = {
     { 3.20f, 1.02f, 3.6f, 13.0f, 0.9f, 7.0f },     // the tipper (car_kinds.h kTipper)
     { 2.25f, 0.92f, 2.9f, 6.0f, 0.6f, 4.6f },      // the roller: 22 km/h at most
     { 2.70f, 1.02f, 3.1f, 14.0f, 1.6f, 5.6f },     // the crew's pickup
+    { 4.40f, 1.18f, 3.6f, 14.0f, 1.1f, 8.0f },     // the recovery truck (car_kinds.h kTow): from its bumper (3.0 m before its middle) to its bed's tail (5.8 m behind)
 };
+// (the outline's middle that far behind the vehicle's: the recovery truck's bed overhangs its tail)
+constexpr float kBack[Works::kVehicles + 1] = { 0.0f, 0.0f, 0.0f, 1.40f };
+constexpr float kTowFront = 3.0f;                   // (its bumper before its middle)
 // Where each stops before the hole: metres from the foot of its rim, back along the lane.
 constexpr float kStopBack[Works::kVehicles] = { 24.0f, 38.0f, 50.0f };
 
@@ -98,6 +103,13 @@ struct Drive {
     }
     glm::vec2 dir(float x) const { return norm_or(xz(point(x + 1.5f)) - xz(point(x - 1.5f)), glm::vec2(0.0f, -1.0f)); }
 };
+
+// The drive's point x metres on, `lat` metres right of it, and the way the vehicle faces there.
+void way_at(const Drive& D, float x, float lat, glm::vec2& c, float& yaw) {
+    const glm::vec2 f = D.dir(x);
+    c = xz(D.point(x)) + glm::vec2(-f.y, f.x) * lat;
+    yaw = D.reverse ? yaw_of(-f) : yaw_of(f);
+}
 
 // Every corner of a polyline rounded to a radius (as far as the two legs allow).
 std::vector<glm::vec3> fillet(const std::vector<glm::vec3>& in, float r) {
@@ -163,6 +175,13 @@ Drive make_drive(const std::vector<glm::vec3>& raw, float cap, const glm::vec4& 
 struct Veh {
     glm::vec3 pos{0.0f};
     float yaw = 0.0f, speed = 0.0f;
+    // (2026-12-05) BESIDE ITS WAY: metres right of its drive (npc/lane_shift.h - by steering), where it is going
+    // (passing a queue with its siren on: the other lane), the siren itself (the others make way); its stop
+    float lat = 0.0f, lat_to = 0.0f, lat_slope = 0.0f;
+    bool  siren = false;
+    glm::vec3 goal{0.0f}; bool has_goal = false;
+    float gone = 0.0f;            // (taken by a player: seconds until a new one stands in its bay)
+    int   replans = 0;            // (its way to its place at a job planned again, since the job was given)
     Drive drv;
     std::vector<Drive> next;
     glm::vec2 axle{0.0f}; bool axle_ok = false;
@@ -208,6 +227,29 @@ struct Team {
     int   roll_k = 0;
 };
 
+// THE RECOVERY TRUCKS (2026-12-05): a wreck to take away, and a truck's own story (npc/works.h Tow).
+struct TowJob {
+    enum State : uint8_t { Waiting = 0, Assigned = 1, Done = 2, Dropped = 3 };
+    uint32_t id = 0, wreck = 0;
+    glm::vec3 pos{0.0f}; float yaw = 0.0f, hl = 2.35f, hw = 1.0f; uint8_t look = 0;
+    State state = Waiting; int truck = -1;
+    float age = 0.0f, hold = 0.0f, since = 0.0f;      // (since: seconds since it was last reported - a wreck no longer told of is gone)
+};
+struct TowT {
+    Works::TowPhase phase = Works::TowPhase::Ready;
+    uint32_t job = 0, wreck = 0;
+    Veh   v;
+    float bed = 0.0f, t = 0.0f;
+    bool  carrying = false, flip = false, beyond = true, taken_said = false;
+    uint8_t look = 0; float whl = 2.35f;
+    glm::vec3 w0{0.0f}; float wyaw0 = 0.0f;           // the wreck where it stood
+    glm::vec3 wpos{0.0f}; float wyaw = 0.0f, wpitch = 0.0f;
+    float winch = 0.0f;                               // 0 .. 1: dragged to the bed's foot (0 .. kFoot), then up it
+    glm::vec2 a{0.0f, -1.0f};                         // the lane's way at the wreck (the truck drives it)
+    glm::vec3 back_to{0.0f};                          // where its middle stands to take the wreck
+};
+constexpr float kFoot = 0.3f;
+
 }  // namespace
 
 struct Works::Impl {
@@ -226,6 +268,7 @@ struct Works::Impl {
     // replica
     bool  replica = false;
     std::vector<Unit> snap_a, snap_b;
+    std::vector<Tow> tows_before, tsnap_a, tsnap_b;      // (the recovery trucks, as the units)
     float since = 0.0f, gap = 0.25f;
 
     void say(const char* fmt, ...) {
@@ -237,14 +280,23 @@ struct Works::Impl {
     glm::vec3 on_ground(glm::vec2 p, float fallback) const { return glm::vec3(p.x, gnd(p, fallback), p.y); }
 
     // ---- keys in the one space
-    uint32_t key_of(int t, int v) const { return vs_key(VSys::Works, uint32_t(t * 4 + v)); }
+    uint32_t key_of(int t, int v) const { return v == kTowV ? vs_key(VSys::Works, 100u + uint32_t(t)) : vs_key(VSys::Works, uint32_t(t * 4 + v)); }
+    uint32_t wreck_key(int i) const { return vs_key(VSys::Works, 120u + uint32_t(i)); }      // (the wreck on recovery truck i's winch)
     uint32_t cone_key(int t, int c) const { return vs_key(VSys::Works, 1000u + uint32_t(t * 16 + c)); }
     uint32_t man_key(int t, int c) const { return vs_key(VSys::People, 210000u + uint32_t(t * 4 + c)); }
-    VBox box_of(int t, int v, const Veh& V) const { return vs_box(key_of(t, v), V.pos, V.yaw, kDim[v].hl, kDim[v].hw, V.speed, V.parked ? kVsParked : uint8_t(0)); }
+    VBox box_of(int t, int v, const Veh& V) const {
+        float hl = kDim[v].hl, back = kBack[v];
+        if (v == kTowV) {      // (its bed slid back toward the wreck)
+            const float rear = std::max(kDim[kTowV].hl * 2.0f - kTowFront, -Works::tow_bed(tows[size_t(t)].bed).tail_along + 0.1f);
+            hl = 0.5f * (kTowFront + rear); back = 0.5f * (rear - kTowFront);
+        }
+        const glm::vec2 f = fwd_of(V.yaw);
+        return vs_box(key_of(t, v), V.pos - glm::vec3(f.x, 0.0f, f.y) * back, V.yaw, hl, kDim[v].hw, V.speed, uint8_t((V.parked ? kVsParked : 0) | (V.siren && !V.parked ? kVsSiren : 0)));
+    }
     void publish(int t) {
         if (!space) return;
         const Team& T = teams[size_t(t)];
-        for (int v = 0; v < kVehicles; ++v) space->put(box_of(t, v, T.car[v]));
+        for (int v = 0; v < kVehicles; ++v) { if (T.car[v].gone > 0.0f) space->drop(key_of(t, v)); else space->put(box_of(t, v, T.car[v])); }
         for (int c = 0; c < kCrew; ++c) {
             const Walker& W = T.crew[c];
             if (W.shown) { VBox b = vs_box(man_key(t, c), W.pos, W.yaw, 0.22f, 0.22f, W.speed, kVsPerson); b.owner = key_of(t, Van); space->put(b); }
@@ -280,8 +332,9 @@ struct Works::Impl {
         return glm::vec3(q.x, site.gate.y, q.y);
     }
     // out of its bay to the road outside the gate
+    const glm::vec4& bay_of(const Veh& V) const { return V.bay >= 100 && !site.tow_bays.empty() ? site.tow_bays[size_t(V.bay - 100) % site.tow_bays.size()] : site.bays[size_t(V.bay) % site.bays.size()]; }      // (bay 100 + i: recovery truck i's)
     std::vector<glm::vec3> way_out(const Veh& V) const {
-        const glm::vec4 b = site.bays[size_t(V.bay) % site.bays.size()];
+        const glm::vec4 b = bay_of(V);
         const glm::vec2 i = inward();
         const glm::vec3 d = abreast(b), in3(i.x, 0.0f, i.y);
         std::vector<glm::vec3> w{ V.pos, d, site.gate + in3 * 2.0f, site.gate, site.road };
@@ -290,7 +343,7 @@ struct Works::Impl {
     }
     // from the road in through the gate, past its bay; then (second) backing into it
     void way_in(const Veh& V, std::vector<glm::vec3>& fwd, std::vector<glm::vec3>& back) const {
-        const glm::vec4 b = site.bays[size_t(V.bay) % site.bays.size()];
+        const glm::vec4 b = bay_of(V);
         const glm::vec2 i = inward();
         const glm::vec3 d = abreast(b), in3(i.x, 0.0f, i.y), bay(b.x, b.y, b.z);
         fwd = { site.road, site.gate, site.gate + in3 * 2.0f, d + in3 * 7.5f };
@@ -351,6 +404,7 @@ struct Works::Impl {
             V.next.push_back(drive(c, kDim[v].vmax));
         }
         V.parked = false; V.beacon = true; V.held = 0.0f; V.axle_ok = false;
+        V.lat = V.lat_to = V.lat_slope = 0.0f; V.siren = false;      // (its new way begins where it stands; the siren is its caller's to give)
         return true;
     }
     void plan_home(int v, Veh& V) {
@@ -371,6 +425,15 @@ struct Works::Impl {
         return vs_sys(o.key) == VSys::Hazard && T.job != 0 && T.fill >= 0.999f && glm::distance(o.c, xz(T.hole)) < T.radius + 2.0f;
     }
     // ---- one vehicle's step along its drive: the look ahead, people first, the guard
+    // (2026-12-05, the owner: "there is no team fixing the road. saw dumptruck stuck in traffic". THE ROOT: a works
+    //  vehicle on its way to a job followed whatever stood on its lane - the queue at the very hole it was sent to -
+    //  and after four minutes gave that leg up and counted itself there, a hundred metres back in the queue; its beacon
+    //  was never told to the one space of all vehicles, so nobody made way. Now a vehicle on its way to a job (and a
+    //  recovery truck to a wreck) has its SIREN on in the space - the others move over and stop as for an ambulance -
+    //  and PASSES what stands, as the ambulance does (medic.cpp drive_step): what it met is marked "in its way" (that
+    //  one clears out instead of holding), and held up by something slow within 70 m it moves over by steering
+    //  (npc/lane_shift.h) into the other lane - only where nothing comes down it for as long as passing takes - and
+    //  back into its own once that is clear from beside it on. Never through anything: the guard as ever.)
     void drive_step(int t, int v, Veh& V) {
         Drive& D = V.drv;
         if (D.p.size() < 2) { V.speed = 0.0f; return; }
@@ -382,33 +445,64 @@ struct Works::Impl {
         if (v == Roller && !D.reverse && D.limit(D.at + v0 * 0.5f) > 6.0f && space && !space->seen(V.pos, 450.0f)) vmax = std::min(12.0f, std::sqrt(2.0f * kBrake * std::max(D.length() - D.at, 0.0f)));
         bool follows = false;
         const VBox me = box_of(t, v, V);
+        const bool siren = V.siren && !V.parked && !D.reverse;
+        auto at_lat = [&](float lat_end, float ramp) {
+            return [&, lat_end, ramp](float d, glm::vec2& c, float& y) {
+                const float x = D.at + d;
+                if (x > D.length() + 0.5f) return false;
+                way_at(D, x, V.lat + (lat_end - V.lat) * std::clamp(d / ramp, 0.0f, 1.0f), c, y);
+                c -= fwd_of(y) * kBack[v];
+                return true; };
+        };
         if (space) {
             if (!D.reverse) vmax = std::min(vmax, people_step(V.ppl_look, V.ppl_cap, V.ppl_held, *space, me, fwd_of(V.yaw), v0, kDt));
             const float range = std::min(10.0f + v0 * 2.0f + v0 * v0 / (2.0f * kBrake), 90.0f);
-            auto skip = [&](const VBox& o) { return vs_gap(me, o) < 0.0f || (vs_sys(o.key) == VSys::Works && vs_index(o.key) >= 1000u) || own_hole(t, o); };
-            const VehicleSpace::Hit h = space->sweep(me, [&](float d, glm::vec2& c, float& y) {
-                                                         const float x = D.at + d;
-                                                         if (x > D.length() + 0.5f) return false;
-                                                         const glm::vec2 f = D.dir(x);
-                                                         c = xz(D.point(x)); y = D.reverse ? yaw_of(-f) : yaw_of(f);
-                                                         return true; },
-                                                     range, 1.0f, 0.0f, skip, 0.5f);
-            if (h.hit) { const float vf = follow_speed(h.d, h.v_along, 1.4f, kBrake, 1.5f); if (vf < vmax) { vmax = vf; follows = true; } }
-            // (a siren: it slows to a crawl while one is near on its way - it has no shoulder to give in a coned lane)
-            if (!D.reverse && space->siren_for(me, 100.0f, 6.0f) > 0.0f) vmax = std::min(vmax, 3.0f);
-        }
-        const float at0 = D.at, yaw0 = V.yaw;
+            auto skip = [&](const VBox& o) { return vs_gap(me, o) < 0.0f || (vs_sys(o.key) == VSys::Works && vs_index(o.key) >= 1000u) || (v != kTowV && own_hole(t, o)) || (v == kTowV && o.key == wreck_key(t)); };
+            const VehicleSpace::Hit h = space->sweep(me, at_lat(V.lat_to, 12.0f), range, 1.0f, 0.0f, skip, 0.5f);
+            if (h.hit) {
+                if (siren) space->mark_in_way(h.key);
+                const float vf = follow_speed(h.d, h.v_along, 1.4f, kBrake, 1.5f);
+                if (vf < vmax) { vmax = vf; follows = true; }
+            }
+            // (a siren: one without its own slows to a crawl while one is near on its way - it has no shoulder to give in a coned lane)
+            if (!D.reverse && !siren && space->siren_for(me, 100.0f, 6.0f) > 0.0f) vmax = std::min(vmax, 3.0f);
+            // PASSING (the siren on): the other lane, where nothing comes down it for the time passing takes
+            const bool may_pass = siren && D.length() - D.at > 25.0f;
+            if (may_pass && V.lat_to == 0.0f && h.hit && h.d < 70.0f && h.v_along < 0.6f * std::max(D.limit(D.at), 8.0f)) {
+                const float pass_len = h.d + 2.0f * dm.hl + 25.0f;
+                const float secs = pass_len / std::max(v0 + 4.0f, 9.0f) + 2.0f;
+                for (float lat : { -3.8f, -2.9f }) {
+                    const VehicleSpace::Hit hp = space->sweep(me, at_lat(lat, 10.0f), pass_len, 1.0f, secs, skip, 0.0f);
+                    if (!hp.hit) { V.lat_to = lat; break; }
+                }
+            }
+            if (V.lat_to != 0.0f) {
+                // (back in once its own lane is clear from beside it to well ahead)
+                const VehicleSpace::Hit hb = space->sweep(me, at_lat(0.0f, 0.01f), 10.0f + v0 * 1.2f, 1.0f, 0.0f, skip, -dm.hl);
+                if (!hb.hit) V.lat_to = 0.0f;
+            }
+        } else V.lat_to = 0.0f;
+        if (D.reverse) V.lat_to = 0.0f;
+        const float at0 = D.at, yaw0 = V.yaw, lat0 = V.lat, slope0 = V.lat_slope;
         const glm::vec3 pos0 = V.pos;
         const glm::vec2 axle0 = V.axle; const bool axle_ok0 = V.axle_ok;
         float sp = v0;
         sp = sp < vmax ? std::min(vmax, sp + dm.acc * kDt) : std::max(vmax, sp - kBrake * (follows ? 2.0f : 1.5f) * kDt);
         if (D.length() - D.at < 0.6f && vmax > 0.0f) sp = std::max(std::min(sp, 1.0f), 0.25f);
         D.at = std::min(D.at + sp * kDt, D.length());
-        const glm::vec2 f = D.dir(D.at), c = xz(D.point(D.at));
+        {
+            LaneShift sh{ V.lat, V.lat_slope };
+            lane_shift_step(sh, V.lat_to, D.at - at0, shift_curvature(dm.wb, 0.55f));
+            V.lat = sh.lat; V.lat_slope = sh.slope;
+        }
+        glm::vec2 c; float want = V.yaw;
+        way_at(D, D.at, V.lat, c, want);
+        const glm::vec2 f = D.dir(D.at);
         const bool jumped = glm::distance(xz(V.pos), c) > 3.0f;
         V.pos = glm::vec3(c.x, D.point(D.at).y, c.y);
+        if (std::abs(V.lat) > 2.6f && ground) { const float k = std::clamp((std::abs(V.lat) - 2.6f) / 1.5f, 0.0f, 1.0f); V.pos.y += (gnd(c, V.pos.y) - V.pos.y) * k; }      // (off the asphalt: on the ground there is)
         if (D.reverse) {
-            const float want = yaw_of(-f), dy = std::remainder(want - V.yaw, kTwoPi);
+            const float wy = yaw_of(-f), dy = std::remainder(wy - V.yaw, kTwoPi);
             V.yaw = std::remainder(V.yaw + dy * std::min(1.0f, kDt * 6.0f), kTwoPi);
             V.axle_ok = false;
         } else {
@@ -421,17 +515,28 @@ struct Works::Impl {
             uint32_t blocker = 0;
             bool ok = space->may_move(box_of(t, v, V), &blocker);
             if (!ok && vs_sys(blocker) == VSys::Works && vs_index(blocker) >= 1000u) ok = true;      // (a cone of the works' own: the crew moves it)
-            if (!ok) if (const VBox* hb = space->get(blocker)) ok = own_hole(t, *hb);                // (its own hole, filled level: the roller goes over it)
+            if (!ok && v != kTowV) if (const VBox* hb = space->get(blocker)) ok = own_hole(t, *hb);  // (its own hole, filled level: the roller goes over it)
+            if (!ok && v == kTowV && blocker == wreck_key(t)) ok = true;                             // (the wreck on its own winch)
             space->note_blocked(key_of(t, v), !ok, kDt);
-            if (!ok) { D.at = at0; V.pos = pos0; V.yaw = yaw0; V.speed = 0.0f; V.axle = axle0; V.axle_ok = axle_ok0; }
+            if (!ok) { D.at = at0; V.pos = pos0; V.yaw = yaw0; V.speed = 0.0f; V.axle = axle0; V.axle_ok = axle_ok0; V.lat = lat0; V.lat_slope = slope0; }
         }
         // (the roller bends in its middle by what it turns)
         if (v == Roller) {
             const float rate = std::remainder(V.yaw - yaw0, kTwoPi) / kDt;
-            const float want = std::abs(V.speed) > 0.2f ? std::clamp(std::atan(rate * dm.wb / V.speed), -0.55f, 0.55f) : V.bend;
-            V.bend += (want - V.bend) * std::min(1.0f, kDt * 4.0f);
+            const float wantb = std::abs(V.speed) > 0.2f ? std::clamp(std::atan(rate * dm.wb / V.speed), -0.55f, 0.55f) : V.bend;
+            V.bend += (wantb - V.bend) * std::min(1.0f, kDt * 4.0f);
         }
         V.held = std::abs(V.speed) < 0.15f && !D.done() ? V.held + kDt : 0.0f;
+    }
+    // A drive that is to begin where the vehicle stands: from its place now (beside its way after a pass) - never a jump.
+    static void start_from(Drive& D, const Veh& V, const glm::vec4& yard) {
+        if (D.p.size() < 2 || glm::distance(xz(D.p.front()), xz(V.pos)) < 0.4f) return;
+        std::vector<glm::vec3> w{ V.pos };
+        size_t i0 = 0;
+        while (i0 + 1 < D.p.size() && glm::distance(xz(D.p[i0]), xz(D.p.front())) < 2.0f) ++i0;
+        w.insert(w.end(), D.p.begin() + long(i0), D.p.end());
+        float cap = 0.0f; for (float x : D.vlim) cap = std::max(cap, x);
+        D = make_drive(w, std::max(cap, 1.0f), yard, D.reverse);
     }
     // A vehicle's step: its drive, the next leg after a moment's pause; stuck for long, it gives the drive up (where
     // nobody sees it, it is put at the drive's end when that is free).
@@ -439,7 +544,7 @@ struct Works::Impl {
         if (V.parked) { V.speed = 0.0f; return; }
         if (V.drv.done()) {
             V.speed = 0.0f;
-            if (!V.next.empty()) { if ((V.pause += kDt) > 0.8f) { V.drv = V.next.front(); V.next.erase(V.next.begin()); V.pause = 0.0f; V.axle_ok = false; } }
+            if (!V.next.empty()) { if ((V.pause += kDt) > 0.8f) { V.drv = V.next.front(); V.next.erase(V.next.begin()); V.pause = 0.0f; V.axle_ok = false; start_from(V.drv, V, site.yard); V.lat = V.lat_to = V.lat_slope = 0.0f; } }
             else if (V.homing && V.drv.p.empty() && space && !space->seen(V.pos, 400.0f)) park_in_bay(t, v, V);
             return;
         }
@@ -451,18 +556,18 @@ struct Works::Impl {
                 // (out of sight: on to where the whole way ends, when that is free)
                 const Drive& E = V.next.empty() ? V.drv : V.next.back();
                 Veh at = V; at.pos = E.p.back(); at.yaw = E.reverse ? yaw_of(-E.dir(E.length() - 1.0f)) : yaw_of(E.dir(E.length() - 1.0f));
-                if (space->free(box_of(t, v, at), 0.3f)) { V.pos = at.pos; V.yaw = at.yaw; V.axle_ok = false; V.drv = Drive(); V.drv.p = { V.pos }; V.drv.s = { 0.0f }; V.drv.vlim = { 0.0f }; V.next.clear(); say("team %d: its %s could not go on - put at its way's end, unseen", t, v == Tipper ? "tipper" : v == Roller ? "roller" : "van"); return; }
+                if (space->free(box_of(t, v, at), 0.3f)) { V.pos = at.pos; V.yaw = at.yaw; V.axle_ok = false; V.lat = V.lat_to = V.lat_slope = 0.0f; V.drv = Drive(); V.drv.p = { V.pos }; V.drv.s = { 0.0f }; V.drv.vlim = { 0.0f }; V.next.clear(); say("%s %d: its %s could not go on - put at its way's end, unseen", v == kTowV ? "recovery truck" : "team", t, v == Tipper ? "tipper" : v == Roller ? "roller" : v == Van ? "van" : "truck"); return; }
             }
-            say("team %d: its %s stood %s at (%.0f, %.0f) - it gives this leg up", t, v == Tipper ? "tipper" : v == Roller ? "roller" : "van", seen ? "four minutes" : "ninety seconds", double(V.pos.x), double(V.pos.z));
+            say("%s %d: its %s stood %s at (%.0f, %.0f) - it gives this leg up", v == kTowV ? "recovery truck" : "team", t, v == Tipper ? "tipper" : v == Roller ? "roller" : v == Van ? "van" : "truck", seen ? "four minutes" : "ninety seconds", double(V.pos.x), double(V.pos.z));
             V.drv.at = V.drv.length(); V.speed = 0.0f;
             if (V.homing) { V.next.clear(); V.drv = Drive(); }
         }
     }
     void park_in_bay(int t, int v, Veh& V) {
-        const glm::vec4 b = site.bays[size_t(V.bay) % site.bays.size()];
+        const glm::vec4 b = bay_of(V);
         Veh at = V; at.pos = glm::vec3(b.x, b.y, b.z); at.yaw = b.w;
         if (space && !space->free(box_of(t, v, at), 0.2f) && glm::distance(xz(V.pos), xz(at.pos)) > 1.0f) return;
-        V.pos = at.pos; V.yaw = at.yaw; V.speed = 0.0f; V.parked = true; V.beacon = false; V.homing = false; V.arrived = false; V.axle_ok = false;
+        V.pos = at.pos; V.yaw = at.yaw; V.speed = 0.0f; V.parked = true; V.beacon = false; V.siren = false; V.homing = false; V.arrived = false; V.axle_ok = false; V.lat = V.lat_to = V.lat_slope = 0.0f;
         V.drv = Drive(); V.next.clear(); V.bend = 0.0f;
         if (v == Tipper) V.wait = 20.0f;       // (a new load)
     }
@@ -521,6 +626,7 @@ struct Works::Impl {
         for (int v = 0; v < kVehicles; ++v) {
             Veh& V = T.car[v];
             if (v == Tipper && !from_depot) continue;         // (it is on its way home for a load: it comes when it has one - step_team)
+            V.replans = 0;
             if (!send_to_job(t, v, V, from_depot)) return false;
             V.wait = from_depot ? 5.0f * float(v) : 0.0f;     // (they leave one after the other: the tipper, the roller, the van)
         }
@@ -581,7 +687,9 @@ struct Works::Impl {
         }
         D = drive(cut, kDim[v].vmax);
         V.drv = probe.drv; V.next = probe.next;
+        start_from(V.drv, V, site.yard); V.lat = V.lat_to = V.lat_slope = 0.0f;
         V.parked = false; V.beacon = true; V.arrived = false; V.homing = false; V.held = 0.0f; V.axle_ok = false; V.pause = 0.0f;
+        V.siren = true; V.goal = D.p.back(); V.has_goal = true;      // (2026-12-05: on its way to a job the others make way - drive_step)
         return true;
     }
 
@@ -604,6 +712,12 @@ struct Works::Impl {
         // the vehicles
         for (int v = 0; v < kVehicles; ++v) {
             Veh& V = T.car[v];
+            if (V.gone > 0.0f) {      // (taken by a player: a new one in its bay once nobody sees it)
+                V.gone -= kDt; V.wait = std::max(V.wait, kDt);
+                if (V.gone <= 0.0f && space && space->seen(V.pos, 300.0f)) V.gone = 5.0f;
+                if (V.gone <= 0.0f) say("team %d: a new %s stands in its bay", t, v == Tipper ? "tipper" : "van");
+                continue;
+            }
             if (V.wait > 0.0f) {
                 V.wait -= kDt;
                 if (v == Tipper && V.parked) V.load = std::min(1.0f, V.load + kDt / 20.0f);
@@ -611,7 +725,14 @@ struct Works::Impl {
             }
             step_car(t, v, V);
             if (V.homing && V.idle() && !V.parked && !V.drv.p.empty()) park_in_bay(t, v, V);
-            if (!V.homing && !V.parked && V.idle() && T.phase == Phase::Out) V.arrived = true;
+            if (!V.homing && !V.parked && V.idle() && T.phase == Phase::Out && !V.arrived) {
+                // (2026-12-05: a leg given up far from its stop was counted as there - the crew got out a hundred metres
+                //  back in the queue. Now: there is within 12 m of its stop; else its way there is planned again from
+                //  where it stands, and it waits for a minute before it may give that up as well)
+                if (!V.has_goal || glm::distance(xz(V.pos), xz(V.goal)) < 12.0f || T.t > 900.0f) { V.arrived = true; V.siren = false; }
+                else if (V.replans >= 3 || !send_to_job(t, v, V, false)) { V.arrived = true; V.siren = false; say("team %d: its %s could not reach its place at job %u - it works from where it stands", t, v == Tipper ? "tipper" : v == Roller ? "roller" : "van", T.job); }
+                else { ++V.replans; say("team %d: its %s is %.0f m short of its place - its way there is planned again", t, v == Tipper ? "tipper" : v == Roller ? "roller" : "van", double(glm::distance(xz(V.pos), xz(V.goal)))); }
+            }
         }
         // the tipper of a team that went on to its next job: out again when it has its load
         if (T.job != 0 && T.car[Tipper].parked && T.car[Tipper].wait <= 0.0f && T.phase != Phase::Ready && T.phase != Phase::Home && T.phase < Phase::Tip) {
@@ -824,6 +945,214 @@ struct Works::Impl {
         }
     }
 
+    // =========================================================================================== THE RECOVERY TRUCKS
+    std::vector<TowT> tows;
+    std::vector<TowJob> tjobs;
+    uint32_t tjob_next = 1;
+    int n_towed = 0;
+    TowJob* tjob(uint32_t id) { for (TowJob& j : tjobs) if (j.id == id) return &j; return nullptr; }
+    // How far the wreck reaches along the lane's way from its middle (its outline turned to the lane).
+    static float reach_along(const TowJob& J, glm::vec2 a) { const glm::vec2 f = fwd_of(J.yaw); const float c = std::abs(glm::dot(f, a)); return J.hl * c + J.hw * std::sqrt(std::max(0.0f, 1.0f - c * c)); }
+    // Truck-local (along its heading, height, right) to the world, from where it stands.
+    glm::vec3 truck_at(const Veh& V, float along, float h) const { const glm::vec2 f = fwd_of(V.yaw); return glm::vec3(V.pos.x + f.x * along, V.pos.y + h, V.pos.z + f.y * along); }
+    // The wreck's pose for the winch's progress w (0..1): from where it stood to the bed's foot, then up the bed.
+    void wreck_pose(TowT& T) const {
+        const Veh& V = T.v;
+        const float d0 = -0.75f * T.whl - 0.35f, d1 = std::max(Works::kBedLen - T.whl - 0.30f, 0.6f * T.whl + 0.1f);
+        const float w = std::clamp(T.winch, 0.0f, 1.0f);
+        const float d = w < kFoot ? d0 : d0 + (d1 - d0) * (w - kFoot) / (1.0f - kFoot);
+        // (its two axles 0.6 of its half length either side of its middle: each on the road behind the tail, or on the deck)
+        const Works::BedPose B = Works::tow_bed(T.bed);
+        const float c = std::cos(B.slope), s = std::sin(B.slope), ax = 0.6f * T.whl;
+        auto deck = [&](float x) { return x > 0.0f ? B.tail_h + x * s : 0.0f; };
+        const float hf = deck(d + ax), hr = deck(d - ax);
+        const float along = B.tail_along + d * c, h = 0.5f * (hf + hr);
+        float pitch = std::atan2(hf - hr, 2.0f * ax);
+        glm::vec3 p = truck_at(V, along, h);
+        float yaw = T.flip ? V.yaw + 3.14159265f : V.yaw;
+        if (T.flip) pitch = -pitch;
+        if (w < kFoot) {      // (dragged on its wheels over the road, turning into line behind the truck)
+            const float k = w / kFoot, e = k * k * (3.0f - 2.0f * k);
+            const float y0 = T.wyaw0;
+            yaw = y0 + std::remainder(yaw - y0, kTwoPi) * e;
+            p = glm::mix(T.w0, p, e);
+            p.y = gnd(xz(p), p.y);
+            pitch = 0.0f;
+        }
+        T.wpos = p; T.wyaw = std::remainder(yaw, kTwoPi); T.wpitch = pitch;
+    }
+    void tow_publish(int i) {
+        if (!space) return;
+        TowT& T = tows[size_t(i)];
+        if (T.v.gone > 0.0f) space->drop(key_of(i, kTowV)); else space->put(box_of(i, kTowV, T.v));
+        // (the wreck on its winch, while it is still on the road behind the truck: the others go round it as before)
+        if (T.carrying && T.phase == Works::TowPhase::Winch && T.winch < 0.75f) { VBox wb = vs_box(wreck_key(i), T.wpos, T.wyaw, T.whl, 1.0f, 0.0f, kVsParked); wb.owner = key_of(i, kTowV); space->put(wb); }
+        else space->drop(wreck_key(i));
+    }
+    void tow_set(TowT& T, Works::TowPhase p) { T.phase = p; T.t = 0.0f; }
+    // Out to a wreck: by road, round the queue and the wreck, to stop in the lane beyond it; then back up to it. Where
+    // the road's way there does not run past it (it ends there, or comes the other way), it stops short of it, turns in
+    // the road and backs up to it from the near side.
+    bool begin_tow(int i, TowJob& J) {
+        TowT& T = tows[size_t(i)]; Veh& V = T.v;
+        std::vector<glm::vec3> r = by_road(site.road, J.pos);
+        if (r.size() < 2) return false;
+        Drive D0 = make_drive(r, 13.0f, glm::vec4(0.0f));
+        float best = 1e9f, sc = 0.0f;
+        for (float x = 0.0f; x <= D0.length(); x += 1.0f) { const float d = glm::distance(xz(D0.point(x)), xz(J.pos)); if (d < best) { best = d; sc = x; } }
+        if (best > 16.0f) return false;                      // (no road comes by it)
+        const glm::vec2 a = D0.dir(sc);
+        const float ext = reach_along(J, a);
+        const float tail = -Works::tow_bed(1.0f).tail_along;  // (its bed's tail behind its middle, the bed slid back)
+        // the way on past it, the same way
+        std::vector<glm::vec3> r2 = by_road(site.road, J.pos + glm::vec3(a.x, 0.0f, a.y) * 45.0f);
+        Drive D2 = r2.size() >= 2 ? make_drive(r2, 13.0f, glm::vec4(0.0f)) : Drive();
+        float b2 = 1e9f, s2 = 0.0f;
+        for (float x = 0.0f; x <= D2.length(); x += 1.0f) { const float d = glm::distance(xz(D2.point(x)), xz(J.pos)); if (d < b2) { b2 = d; s2 = x; } }
+        const float extra = 10.0f;                           // (room to come back into its lane after passing, and to back up)
+        T.beyond = r2.size() >= 2 && b2 < 16.0f && glm::dot(D2.dir(s2), a) > 0.7f && D2.length() - s2 > ext + tail + extra + 4.0f;
+        std::vector<glm::vec3> w = way_out(V);
+        append_road(w, T.beyond ? r2 : r);
+        Drive D = drive(w, kDim[kTowV].vmax);
+        float bd = 1e9f, sw = 0.0f;
+        for (float x = 0.0f; x <= D.length(); x += 1.0f) { const float d = glm::distance(xz(D.point(x)), xz(J.pos)); if (d < bd) { bd = d; sw = x; } }
+        // (the wreck's middle beside the lane: the truck takes it in line, at most 1.2 m off its lane)
+        const glm::vec2 rt(-a.y, a.x);
+        const float lat_w = std::clamp(glm::dot(xz(J.pos) - xz(D.point(sw)), rt), -1.2f, 1.2f);
+        const float stop = T.beyond ? sw + ext + tail + 0.5f + extra : std::max(sw - ext - 26.0f, std::min(4.0f, D.length()));
+        std::vector<glm::vec3> cut;
+        for (size_t k = 0; k < D.p.size() && D.s[k] < stop; ++k) cut.push_back(D.p[k]);
+        cut.push_back(D.point(stop));
+        if (cut.size() < 2) return false;
+        V.drv = drive(cut, kDim[kTowV].vmax); V.next.clear();
+        const glm::vec2 L = xz(D.point(sw)) + rt * lat_w;
+        const float sg = T.beyond ? 1.0f : -1.0f;
+        const glm::vec2 m = L + a * (sg * (ext + tail + 0.5f));
+        T.back_to = on_ground(m, J.pos.y);
+        if (T.beyond) V.next.push_back(drive({ cut.back(), on_ground(L + a * (ext + tail + 0.5f + 0.5f * extra), J.pos.y), T.back_to }, 1.5f, true));
+        T.a = a; T.job = J.id; T.wreck = J.wreck; T.look = J.look; T.whl = J.hl; T.w0 = J.pos; T.wyaw0 = J.yaw;
+        T.carrying = false; T.winch = 0.0f; T.bed = 0.0f; T.taken_said = false;
+        V.parked = false; V.beacon = true; V.siren = true; V.homing = false; V.arrived = false; V.held = 0.0f; V.axle_ok = false; V.pause = 0.0f;
+        V.lat = V.lat_to = V.lat_slope = 0.0f; V.goal = T.back_to; V.has_goal = true; V.replans = 0;
+        tow_set(T, Works::TowPhase::Out);
+        return true;
+    }
+    void step_tow(int i) {
+        TowT& T = tows[size_t(i)]; Veh& V = T.v;
+        T.t += kDt;
+        if (V.gone > 0.0f) {      // (taken by a player: a new one in its bay once that is free and nobody sees it)
+            V.gone -= kDt;
+            if (V.gone <= 0.0f) {
+                const glm::vec4 b = bay_of(V);
+                Veh at = V; at.pos = glm::vec3(b.x, b.y, b.z); at.yaw = b.w;
+                if (space && (space->seen(at.pos, 300.0f) || !space->free(box_of(i, kTowV, at), 0.3f))) { V.gone = 5.0f; return; }
+                V = Veh(); V.bay = at.bay; V.pos = at.pos; V.yaw = at.yaw; V.parked = true;
+                say("recovery truck %d: a new one stands in its bay", i);
+            }
+            return;
+        }
+        if (!V.parked) step_car(i, kTowV, V);
+        else V.speed = 0.0f;
+        const float pace_k = std::min(pace, 4.0f);
+        switch (T.phase) {
+        case Works::TowPhase::Ready: {
+            if (!V.parked) break;
+            // the oldest waiting wreck that is nobody's
+            TowJob* best = nullptr;
+            for (TowJob& J : tjobs) if (J.state == TowJob::Waiting && J.hold <= 0.0f && J.since < 3.0f && (!best || J.age > best->age)) best = &J;
+            if (!best) break;
+            if (begin_tow(i, *best)) { best->state = TowJob::Assigned; best->truck = i; say("recovery truck %d sets out for wreck %u at (%.0f, %.0f): %s", i, best->wreck, double(best->pos.x), double(best->pos.z), T.beyond ? "past it, then back up to it" : "short of it, turn, back up to it"); }
+            else { best->hold = 120.0f; say("wreck %u at (%.0f, %.0f): no road comes by it - held back two minutes", best->wreck, double(best->pos.x), double(best->pos.z)); }
+            break; }
+        case Works::TowPhase::Out: {
+            TowJob* J = tjob(T.job);
+            if (!J || J->state == TowJob::Dropped) { say("recovery truck %d: wreck %u is gone - it turns for home", i, T.wreck); T.job = 0; T.wreck = 0; plan_home(kTowV, V); tow_set(T, Works::TowPhase::Home); break; }
+            // (its way past was stopped for good - the wreck and the queue fill both lanes: from the near side)
+            if (T.beyond && !V.drv.done() && V.held > 20.0f && glm::distance(xz(V.pos), xz(T.w0)) < 45.0f) {
+                std::vector<glm::vec3> a1, b1, c1;
+                turn_legs(kTowV, V.pos, V.yaw, a1, b1, c1);
+                T.beyond = false;
+                const float ext = reach_along(*J, T.a), tail = -Works::tow_bed(1.0f).tail_along;
+                T.back_to = on_ground(xz(J->pos) - T.a * (ext + tail + 0.5f), J->pos.y);
+                V.drv = drive(a1, 2.2f); V.next.clear(); V.next.push_back(drive(b1, 1.5f, true)); V.next.push_back(drive({ c1.back(), T.back_to }, 1.5f, true));
+                V.held = 0.0f; V.axle_ok = false; V.goal = T.back_to;
+                say("recovery truck %d: no way past wreck %u - it turns short of it and backs up to it", i, T.wreck);
+            }
+            if (!V.idle()) break;
+            if (!T.beyond && V.next.empty() && glm::distance(xz(V.pos), xz(T.back_to)) > 3.0f && T.t < 600.0f && V.replans < 2) {
+                // (stopped short of it, facing it: a turn in the road and back up to it)
+                std::vector<glm::vec3> a1, b1, c1;
+                turn_legs(kTowV, V.pos, V.yaw, a1, b1, c1);
+                V.drv = drive(a1, 2.2f); V.next.clear(); V.next.push_back(drive(b1, 1.5f, true)); V.next.push_back(drive({ c1.back(), T.back_to }, 1.5f, true));
+                ++V.replans; V.siren = false;
+                break;
+            }
+            V.siren = false;
+            if (glm::distance(xz(V.pos), xz(T.back_to)) > 12.0f) {      // (it gave its way up short of it: the job waits a minute for another try)
+                J->state = TowJob::Waiting; J->truck = -1; J->hold = 60.0f;
+                say("recovery truck %d could not reach wreck %u (%.0f m short) - home; the job waits a minute", i, T.wreck, double(glm::distance(xz(V.pos), xz(T.back_to))));
+                T.job = 0; T.wreck = 0; plan_home(kTowV, V); tow_set(T, Works::TowPhase::Home);
+                break;
+            }
+            say("recovery truck %d is at wreck %u, %.0f s after setting out (%.1f m from where it takes it); the bed goes down", i, T.wreck, double(T.t), double(glm::distance(xz(V.pos), xz(T.back_to))));
+            T.flip = std::abs(std::remainder(J->yaw - V.yaw, kTwoPi)) > 1.5708f;      // (it comes up the way it lies: nose first or tail first)
+            tow_set(T, Works::TowPhase::Tilt);
+            break; }
+        case Works::TowPhase::Tilt:
+            T.bed = std::min(1.0f, T.bed + kDt * pace_k / 7.0f);
+            if (T.bed >= 1.0f) {
+                TowJob* J = tjob(T.job);
+                if (!J || J->state == TowJob::Dropped) { T.bed = 1.0f; tow_set(T, Works::TowPhase::Level); T.carrying = false; break; }
+                T.w0 = J->pos; T.wyaw0 = J->yaw; T.whl = J->hl; T.look = J->look;
+                T.carrying = true; T.winch = 0.0f; wreck_pose(T);
+                Event e; e.what = Event::WreckTaken; e.job = T.job; e.hole = T.wreck; e.pos = J->pos; e.yaw = J->yaw;
+                events.push_back(e);
+                say("recovery truck %d: the winch has wreck %u", i, T.wreck);
+                tow_set(T, Works::TowPhase::Winch);
+            }
+            break;
+        case Works::TowPhase::Winch:
+            T.winch = std::min(1.0f, T.winch + kDt * pace_k / 16.0f);
+            wreck_pose(T);
+            if (T.winch >= 1.0f) tow_set(T, Works::TowPhase::Level);
+            break;
+        case Works::TowPhase::Level:
+            T.bed = std::max(0.0f, T.bed - kDt * pace_k / 7.0f);
+            if (T.carrying) wreck_pose(T);
+            if (T.bed <= 0.0f) {
+                if (TowJob* J = tjob(T.job)) { J->state = TowJob::Done; J->truck = -1; }
+                if (space) space->road_repaired(xz(T.w0), 25.0f);      // (the lanes closed at it are open again)
+                say("recovery truck %d: wreck %u is on the bed - the road is open; home", i, T.wreck);
+                plan_home(kTowV, V);
+                tow_set(T, Works::TowPhase::Home);
+            }
+            break;
+        case Works::TowPhase::Home:
+            if (T.carrying) wreck_pose(T);
+            if (V.homing && V.idle() && !V.parked && !V.drv.p.empty()) park_in_bay(i, kTowV, V);
+            if (V.parked) {
+                if (T.carrying) {
+                    Event e; e.what = Event::WreckGone; e.job = T.job; e.hole = T.wreck; e.pos = V.pos;
+                    events.push_back(e);
+                    ++n_towed;
+                    say("recovery truck %d is back in its bay with wreck %u (%d taken away)", i, T.wreck, n_towed);
+                }
+                T.carrying = false; T.job = 0; T.wreck = 0; T.bed = 0.0f;
+                tow_set(T, Works::TowPhase::Ready);
+            }
+            break;
+        default: break;
+        }
+    }
+    Tow tow_of(const TowT& T) const {
+        Tow u;
+        u.phase = T.phase; u.job = T.job; u.wreck = T.wreck;
+        const Veh& V = T.v;
+        u.car.pos = V.pos; u.car.yaw = V.yaw; u.car.speed = V.speed; u.car.beacon = V.beacon; u.car.parked = V.parked; u.car.gone = V.gone > 0.0f;
+        u.bed = T.bed; u.carrying = T.carrying; u.look = T.look; u.wpos = T.wpos; u.wyaw = T.wyaw; u.wpitch = T.wpitch; u.whl = T.whl;
+        return u;
+    }
+
     Unit unit_of(const Team& T) const {
         Unit u;
         u.phase = T.phase; u.job = T.job; u.hole = T.hole; u.radius = T.radius; u.fill = T.fill; u.cones = T.cones;
@@ -831,7 +1160,7 @@ struct Works::Impl {
         for (int v = 0; v < kVehicles; ++v) {
             const Veh& V = T.car[v];
             Car& c = u.car[v];
-            c.pos = V.pos; c.yaw = V.yaw; c.speed = V.speed; c.beacon = V.beacon; c.parked = V.parked; c.load = V.load; c.tip = V.tip; c.bend = V.bend;
+            c.pos = V.pos; c.yaw = V.yaw; c.speed = V.speed; c.beacon = V.beacon; c.parked = V.parked; c.load = V.load; c.tip = V.tip; c.bend = V.bend; c.gone = V.gone > 0.0f;
         }
         for (int c = 0; c < kCrew; ++c) {
             const Walker& W = T.crew[c];
@@ -867,7 +1196,7 @@ void Works::serialize(std::vector<uint8_t>& out) const {
         for (const Car& c : u.car) {
             put3(out, c.pos); put<uint16_t>(out, pack_yaw(c.yaw));
             put<int8_t>(out, int8_t(std::clamp(int(std::lround(c.speed * 4.0f)), -127, 127)));
-            put<uint8_t>(out, uint8_t((c.beacon ? 1 : 0) | (c.parked ? 2 : 0)));
+            put<uint8_t>(out, uint8_t((c.beacon ? 1 : 0) | (c.parked ? 2 : 0) | (c.gone ? 4 : 0)));
             put<uint8_t>(out, u8(c.load)); put<uint8_t>(out, u8(c.tip));
             put<int8_t>(out, int8_t(std::clamp(int(std::lround(c.bend * 200.0f)), -127, 127)));
         }
@@ -877,6 +1206,17 @@ void Works::serialize(std::vector<uint8_t>& out) const {
         }
     }
     for (const Patch& P : d_->patch) { put3(out, P.pos); put<float>(out, P.radius); put<uint16_t>(out, pack_yaw(P.yaw)); }
+    // (2026-12-05) 'T', the recovery trucks: phase, wreck u32, pos, yaw u16, speed i8, flags (1 beacon 2 parked 4 gone 8 carrying),
+    // bed u8, the wreck's look u8, pos, yaw u16, pitch i8 (x 0.01), half length u8 (x 0.05)
+    put<uint8_t>(out, 'T'); put<uint8_t>(out, uint8_t(d_->tows.size()));
+    for (const TowT& T : d_->tows) {
+        const Tow u = d_->tow_of(T);
+        put<uint8_t>(out, uint8_t(u.phase)); put<uint32_t>(out, u.wreck); put3(out, u.car.pos); put<uint16_t>(out, pack_yaw(u.car.yaw));
+        put<int8_t>(out, int8_t(std::clamp(int(std::lround(u.car.speed * 4.0f)), -127, 127)));
+        put<uint8_t>(out, uint8_t((u.car.beacon ? 1 : 0) | (u.car.parked ? 2 : 0) | (u.car.gone ? 4 : 0) | (u.carrying ? 8 : 0)));
+        put<uint8_t>(out, u8(u.bed)); put<uint8_t>(out, u.look); put3(out, u.wpos); put<uint16_t>(out, pack_yaw(u.wyaw));
+        put<int8_t>(out, int8_t(std::clamp(int(std::lround(u.wpitch * 100.0f)), -127, 127))); put<uint8_t>(out, uint8_t(std::clamp(int(std::lround(u.whl * 20.0f)), 0, 255)));
+    }
 }
 
 bool Works::apply(const uint8_t* data, size_t size) {
@@ -893,7 +1233,7 @@ bool Works::apply(const uint8_t* data, size_t size) {
         for (Car& c : u.car) {
             uint16_t yw = 0; int8_t sp = 0, bd = 0; uint8_t f = 0, ld = 0, tp = 0;
             if (!get3(p, e, c.pos) || !get(p, e, yw) || !get(p, e, sp) || !get(p, e, f) || !get(p, e, ld) || !get(p, e, tp) || !get(p, e, bd)) return false;
-            c.yaw = unpack_yaw(yw); c.speed = float(sp) * 0.25f; c.beacon = (f & 1) != 0; c.parked = (f & 2) != 0; c.load = float(ld) / 255.0f; c.tip = float(tp) / 255.0f; c.bend = float(bd) / 200.0f;
+            c.yaw = unpack_yaw(yw); c.speed = float(sp) * 0.25f; c.beacon = (f & 1) != 0; c.parked = (f & 2) != 0; c.gone = (f & 4) != 0; c.load = float(ld) / 255.0f; c.tip = float(tp) / 255.0f; c.bend = float(bd) / 200.0f;
         }
         for (Person& q : u.crew) {
             uint8_t f = 0; uint16_t yw = 0;
@@ -904,10 +1244,24 @@ bool Works::apply(const uint8_t* data, size_t size) {
     }
     std::vector<Patch> ps(np);
     for (Patch& P : ps) { uint16_t yw = 0; if (!get3(p, e, P.pos) || !get(p, e, P.radius) || !get(p, e, yw)) return false; P.yaw = unpack_yaw(yw); }
+    std::vector<Tow> ts;
+    uint8_t tm = 0, nt = 0;
+    if (p < e && get(p, e, tm) && tm == 'T' && get(p, e, nt) && nt <= 8) {
+        ts.resize(nt);
+        for (Tow& u : ts) {
+            uint8_t ph = 0, f = 0, bd = 0, hl = 0; uint16_t yw = 0, wy = 0; int8_t sp = 0, pt = 0;
+            if (!get(p, e, ph) || !get(p, e, u.wreck) || !get3(p, e, u.car.pos) || !get(p, e, yw) || !get(p, e, sp) || !get(p, e, f) || !get(p, e, bd) || !get(p, e, u.look) || !get3(p, e, u.wpos) || !get(p, e, wy) || !get(p, e, pt) || !get(p, e, hl)) return false;
+            if (ph >= uint8_t(TowPhase::kCount)) return false;
+            u.phase = TowPhase(ph); u.car.yaw = unpack_yaw(yw); u.car.speed = float(sp) * 0.25f; u.car.beacon = (f & 1) != 0; u.car.parked = (f & 2) != 0; u.car.gone = (f & 4) != 0; u.carrying = (f & 8) != 0;
+            u.bed = float(bd) / 255.0f; u.wyaw = unpack_yaw(wy); u.wpitch = float(pt) * 0.01f; u.whl = float(hl) * 0.05f;
+        }
+    }
     d_->replica = true;
     d_->snap_a = d_->snap_b.empty() ? us : d_->snap_b;
     d_->snap_b = std::move(us);
     d_->patch = std::move(ps);
+    d_->tsnap_a = d_->tsnap_b.empty() ? ts : d_->tsnap_b;
+    d_->tsnap_b = std::move(ts);
     d_->gap = std::clamp(d_->since, 0.05f, 1.0f);
     d_->since = 0.0f;
     return true;
@@ -946,6 +1300,13 @@ void Works::populate(int teams) {
         }
         w.teams.push_back(T);
     }
+    w.tows.clear(); w.tjobs.clear(); w.tows_before.clear();
+    for (size_t i = 0; i < w.site.tow_bays.size() && i < size_t(kTows); ++i) {
+        TowT T; T.v.bay = 100 + int(i);
+        const glm::vec4 b = w.site.tow_bays[i];
+        T.v.pos = glm::vec3(b.x, b.y, b.z); T.v.yaw = b.w; T.v.parked = true;
+        w.tows.push_back(T);
+    }
 }
 
 uint32_t Works::report(glm::vec3 pos, float radius, int road_class, uint32_t hole) {
@@ -974,8 +1335,25 @@ void Works::update(float dt) {
         w.queue.tick(kDt);
         for (int t = 0; t < int(w.teams.size()); ++t) w.publish(t);
         for (int t = 0; t < int(w.teams.size()); ++t) { w.step_team(t); w.publish(t); }
+        w.tows_before.clear();
+        for (const TowT& T : w.tows) w.tows_before.push_back(w.tow_of(T));
+        for (TowJob& J : w.tjobs) {
+            J.age += kDt; J.since += kDt; J.hold = std::max(0.0f, J.hold - kDt);
+            // (no longer told of: gone by itself - unless it is on a winch)
+            const bool held = J.truck >= 0 && size_t(J.truck) < w.tows.size() && w.tows[size_t(J.truck)].carrying;
+            if ((J.state == TowJob::Waiting || J.state == TowJob::Assigned) && !held && J.since > 6.0f) J.state = TowJob::Dropped;
+        }
+        if (w.tjobs.size() > 64) w.tjobs.erase(std::remove_if(w.tjobs.begin(), w.tjobs.end(), [](const TowJob& J) { return J.state == TowJob::Done || J.state == TowJob::Dropped; }), w.tjobs.end());
+        for (int i = 0; i < int(w.tows.size()); ++i) { w.step_tow(i); w.tow_publish(i); }
     }
     if (steps >= 50) w.acc = 0.0f;
+}
+
+static void works_tow_blend(const Works::Tow& a, Works::Tow& u, float t) {
+    Works::Car& c = u.car; const Works::Car& ca = a.car;
+    if (glm::distance(ca.pos, c.pos) < 20.0f) { c.pos = glm::mix(ca.pos, c.pos, t); c.yaw = ca.yaw + std::remainder(c.yaw - ca.yaw, kTwoPi) * t; c.speed = glm::mix(ca.speed, c.speed, t); }
+    u.bed = glm::mix(a.bed, u.bed, t);
+    if (a.carrying && u.carrying && glm::distance(a.wpos, u.wpos) < 20.0f) { u.wpos = glm::mix(a.wpos, u.wpos, t); u.wyaw = a.wyaw + std::remainder(u.wyaw - a.wyaw, kTwoPi) * t; u.wpitch = glm::mix(a.wpitch, u.wpitch, t); }
 }
 
 static void works_blend(const Works::Unit& a, Works::Unit& u, float t) {
@@ -989,6 +1367,95 @@ static void works_blend(const Works::Unit& a, Works::Unit& u, float t) {
         if (pa.shown && p.shown && glm::distance(pa.pos, p.pos) < 5.0f) { p.pos = glm::mix(pa.pos, p.pos, t); p.yaw = pa.yaw + std::remainder(p.yaw - pa.yaw, kTwoPi) * t; }
     }
 }
+
+// ---- THE RECOVERY TRUCKS (2026-12-05)
+Works::BedPose Works::tow_bed(float b) {
+    // (level: the deck on the sub-frame from just behind the cab, its tail 5.70 m behind the truck's middle, its top 1.30 m
+    //  up - assets/towtruck/bed.mesh, tools/truck/make_truck.py TRUCK_TOW; tilted: slid 1 m back and tipped till its tail
+    //  is on the road - 6.7 m back, 6 cm up: a slope of 14.7 degrees, its front 1.30 m up over the rear axle)
+    b = std::clamp(b, 0.0f, 1.0f);
+    const float slide = std::clamp(b / 0.4f, 0.0f, 1.0f), tip = std::clamp((b - 0.25f) / 0.75f, 0.0f, 1.0f);
+    const float s1 = slide * slide * (3.0f - 2.0f * slide), t1 = tip * tip * (3.0f - 2.0f * tip);
+    BedPose p;
+    p.slope = 0.2560f * t1;
+    p.tail_along = -5.70f - 1.0f * s1;
+    p.tail_h = glm::mix(1.30f, 0.06f, t1);
+    return p;
+}
+void Works::on_bed(float b, float d, float& along, float& h, float& pitch) {
+    const BedPose p = tow_bed(b);
+    // (the wreck's wheels on the deck: a car's origin is the ground under it - jeep.cpp car_on_ground)
+    const float c = std::cos(p.slope), s = std::sin(p.slope);
+    along = p.tail_along + d * c;
+    h = p.tail_h + d * s;
+    pitch = p.slope;
+}
+uint32_t Works::report_wreck(uint32_t wreck, glm::vec3 pos, float yaw, float hl, float hw, uint8_t look) {
+    Impl& w = *d_;
+    if (w.replica || w.tows.empty() || wreck == 0 || !std::isfinite(pos.x + pos.y + pos.z)) return 0;
+    for (TowJob& J : w.tjobs) {
+        if (J.wreck != wreck || (J.state != TowJob::Waiting && J.state != TowJob::Assigned)) continue;
+        J.since = 0.0f;
+        const bool held = J.truck >= 0 && size_t(J.truck) < w.tows.size() && w.tows[size_t(J.truck)].carrying;
+        if (!held) { J.pos = pos; J.yaw = yaw; J.hl = std::max(hl, 1.5f); J.hw = std::max(hw, 0.7f); J.look = look; }
+        return J.id;
+    }
+    TowJob J; J.id = w.tjob_next++; J.wreck = wreck; J.pos = pos; J.yaw = yaw; J.hl = std::max(hl, 1.5f); J.hw = std::max(hw, 0.7f); J.look = look;
+    w.tjobs.push_back(J);
+    w.say("wreck %u at (%.0f, %.0f) reported: tow job %u", wreck, double(pos.x), double(pos.z), J.id);
+    return J.id;
+}
+void Works::cancel_wreck(uint32_t wreck) {
+    for (TowJob& J : d_->tjobs) {
+        if (J.wreck != wreck || (J.state != TowJob::Waiting && J.state != TowJob::Assigned)) continue;
+        const bool held = J.truck >= 0 && size_t(J.truck) < d_->tows.size() && d_->tows[size_t(J.truck)].carrying;
+        if (!held) { J.state = TowJob::Dropped; d_->say("wreck %u went by other means: tow job %u dropped", wreck, J.id); }
+    }
+}
+void Works::tows(std::vector<Tow>& out) const {
+    out.clear();
+    const Impl& w = *d_;
+    if (!w.replica) {
+        const float t = std::clamp(w.acc / kDt, 0.0f, 1.0f);
+        const bool blend = w.tows_before.size() == w.tows.size();
+        for (size_t i = 0; i < w.tows.size(); ++i) {
+            Tow u = w.tow_of(w.tows[i]);
+            if (blend) works_tow_blend(w.tows_before[i], u, t);
+            out.push_back(u);
+        }
+        return;
+    }
+    const float t = std::clamp(w.since / std::max(w.gap, 0.05f), 0.0f, 1.0f);
+    for (size_t i = 0; i < w.tsnap_b.size(); ++i) {
+        Tow u = w.tsnap_b[i];
+        if (i < w.tsnap_a.size()) works_tow_blend(w.tsnap_a[i], u, t);
+        out.push_back(u);
+    }
+}
+bool Works::can_take(int which) const {
+    const Impl& w = *d_;
+    if (w.replica || which < 0) return false;
+    if (which < kTeams * 2) {
+        const size_t t = size_t(which / 2);
+        if (t >= w.teams.size() || w.teams[t].phase != Phase::Ready) return false;
+        const Veh& V = w.teams[t].car[which % 2 == 0 ? Tipper : Van];
+        return V.parked && V.gone <= 0.0f;
+    }
+    const size_t i = size_t(which - kTeams * 2);
+    if (i >= w.tows.size()) return false;
+    const TowT& T = w.tows[i];
+    return T.phase == TowPhase::Ready && T.v.parked && T.v.gone <= 0.0f;
+}
+bool Works::take(int which) {
+    if (!can_take(which)) return false;
+    Impl& w = *d_;
+    Veh& V = which < kTeams * 2 ? w.teams[size_t(which / 2)].car[which % 2 == 0 ? Tipper : Van] : w.tows[size_t(which - kTeams * 2)].v;
+    V.gone = kTakenBack; V.speed = 0.0f;
+    if (which < kTeams * 2) V.wait = std::max(V.wait, 1.0f);
+    w.say("%s taken by a player: a new one in %.0f s", which < kTeams * 2 ? (which % 2 == 0 ? "a tipper" : "a van") : "a recovery truck", double(kTakenBack));
+    return true;
+}
+int Works::towed() const { return d_->n_towed; }
 
 void Works::units(std::vector<Unit>& out) const {
     out.clear();
@@ -1045,6 +1512,12 @@ std::string Works::describe() const {
         std::snprintf(b, sizeof(b), "team %zu: %s, job %u, fill %.2f, cones %d; tipper (%.0f, %.0f) %.1f m/s load %.2f; roller (%.0f, %.0f) %.1f m/s; van (%.0f, %.0f) %.1f m/s\n", t, works_phase_name(T.phase), T.job, double(T.fill),
                       int(std::count_if(T.cone, T.cone + kCones, [&](const glm::vec3& q) { return (T.cones >> (&q - T.cone)) & 1u; })), double(T.car[0].pos.x), double(T.car[0].pos.z), double(T.car[0].speed), double(T.car[0].load), double(T.car[1].pos.x), double(T.car[1].pos.z), double(T.car[1].speed),
                       double(T.car[2].pos.x), double(T.car[2].pos.z), double(T.car[2].speed));
+        s += b;
+    }
+    for (size_t i = 0; i < w.tows.size(); ++i) {
+        const TowT& T = w.tows[i];
+        if (T.phase == TowPhase::Ready) continue;
+        std::snprintf(b, sizeof(b), "recovery truck %zu: phase %d, wreck %u, (%.0f, %.0f) %.1f m/s, bed %.2f, winch %.2f%s\n", i, int(T.phase), T.wreck, double(T.v.pos.x), double(T.v.pos.z), double(T.v.speed), double(T.bed), double(T.winch), T.carrying ? ", carrying" : "");
         s += b;
     }
     return s;

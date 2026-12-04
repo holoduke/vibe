@@ -115,6 +115,8 @@ void VulkanEngine::works_tick(float dt, float fast) {
         const auto& RP = highway::line_points(road);
         S.road = RP[RP.size() > 5 ? RP.size() - 5 : 0];                  // (on the depot's road, 16 m outside the gate)
         S.yard = glm::vec4(W.base.x - works_depot::kHalfX, W.base.z - works_depot::kHalfZ, W.base.x + works_depot::kHalfX, W.base.z + works_depot::kHalfZ);
+        // (2026-12-05: the recovery trucks' two bays - the free strip by the gate, facing the yard's far end: npc/works.h Tow)
+        for (const glm::vec2 o : { glm::vec2(-30.5f, 9.0f), glm::vec2(-26.0f, 9.0f) }) { const float x = W.base.x + o.x, z = W.base.z + o.y; S.tow_bays.push_back(glm::vec4(x, people_ground(x, z), z, 0.0f)); }
         // (the roads: as the quarry's lorries are given them - quarry.cpp)
         std::vector<npc::RoadGraph::LineIn> lines;
         for (int li = 0; li < highway::line_count(); ++li) {
@@ -131,6 +133,7 @@ void VulkanEngine::works_tick(float dt, float fast) {
         if (!sim->set_site(S)) { log::warnf("[works] the depot's bays are incomplete - no repair teams"); return; }
         sim->set_ground([this](float x, float z) { return people_ground(x, z); });
         sim->set_roads(lines);
+        W.road_lines = lines;
         static const int n = std::getenv("VIBE_WORKS_TEAMS") ? std::atoi(std::getenv("VIBE_WORKS_TEAMS")) : W_::kTeams;
         static const float pace = std::getenv("VIBE_WORKS_FAST") ? float(std::atof(std::getenv("VIBE_WORKS_FAST"))) : 1.0f;
         sim->set_pace(pace);
@@ -175,6 +178,43 @@ void VulkanEngine::works_tick(float dt, float fast) {
                 M.set_queue(job, q);
             }
         }
+        // (2026-12-05) THE WRECKS ON THE ROADS for the recovery trucks (npc.h World::wrecks): each one that stands on a road's
+        // asphalt is reported every second (its id: its view + 1); one no longer there is told off
+        // (2026-12-05: THE COMMUTERS' LANES off the highway's lines - the tower's car park, the station's ways - join the
+        //  graph once the NPC world has them: a wreck there gets a truck too. Each lane one way, driven on its points)
+        if (npc_ && !W.lanes_added) {
+            std::vector<std::vector<glm::vec3>> cl;
+            npc_->commute_lanes(cl);
+            if (!cl.empty()) {
+                W.lanes_added = true;
+                std::vector<npc::RoadGraph::LineIn> lines = W.road_lines;
+                int added = 0;
+                for (auto& p : cl) {
+                    if (p.size() < 2) continue;
+                    bool off = false;
+                    for (const glm::vec3& q : p) off = off || world_highway_distance(q.x, q.z) > highway::kPaved + 2.0f;
+                    if (!off) continue;
+                    npc::RoadGraph::LineIn L; L.pts = std::move(p); L.oneway = true; L.lane = 0.0f; L.half_w = 2.5f;
+                    lines.push_back(std::move(L)); ++added;
+                }
+                if (added) { M.set_roads(lines); log::infof("[works] %d of the commuters' lanes (car parks, side ways) added to the road graph: %zu points", added, M.roads().size()); }
+            }
+        }
+        if (npc_) {
+            std::vector<npc::World::Wreck> wr;
+            npc_->wrecks(wr);
+            std::vector<uint32_t> now;
+            for (const npc::World::Wreck& r : wr) {
+                // (on a road of the trucks' graph - the highway's lines; the tower's side road and the car parks are not)
+                float off = 1e9f;
+                if (M.roads().nearest(r.pos, &off) < 0 || off > 12.0f) { if (wk_log()) log::infof("[works] a wreck (view %d) at (%.0f, %.0f) is %.1f m from the roads the recovery trucks know - no tow job", r.view, double(r.pos.x), double(r.pos.z), double(off)); continue; }
+                const uint32_t id = uint32_t(r.view) + 1u;
+                const bool known = std::find(W.wrecks_told.begin(), W.wrecks_told.end(), id) != W.wrecks_told.end();
+                if (const uint32_t job = M.report_wreck(id, r.pos, r.yaw, r.hl, r.hw, r.look)) { now.push_back(id); if (!known) log::infof("[works] a wreck on the road at (%.0f, %.0f) (view %d) is tow job %u", double(r.pos.x), double(r.pos.z), r.view, job); }
+            }
+            for (uint32_t id : W.wrecks_told) if (std::find(now.begin(), now.end(), id) == now.end()) M.cancel_wreck(id);
+            W.wrecks_told = std::move(now);
+        }
         // (a hole that went by other means: its job goes)
         for (size_t i = W.reported.size(); i-- > 0;) {
             const uint32_t id = W.reported[i];
@@ -191,7 +231,20 @@ void VulkanEngine::works_tick(float dt, float fast) {
     W.cpu_ms += ms; W.cpu_peak = std::max(W.cpu_peak, ms); ++W.cpu_n;
     { std::istringstream ls(srv().take_log()); for (std::string ln; std::getline(ls, ln);) log::infof("%s", ln.c_str()); }
     { std::istringstream rs(M.roads().take_route_log()); for (std::string ln; std::getline(rs, ln);) log::warnf("[works] %s", ln.c_str()); }
-    M.take_events();                      // (what they do to the ground is worked out from the states, below: the same on a copy)
+    M.tows(W.tows);
+    // (2026-12-05) A WRECK ON A WINCH (the authority's events): out of the NPC world at once; the model lent to it - its
+    // dents and all - goes over to the view that shows it on the truck (works_views), and its old view is not drawn again
+    for (const W_::Event& e : M.take_events()) {      // (what they do to the ground is worked out from the states, below: the same on a copy)
+        if (e.what != W_::Event::WreckTaken || !npc_ || e.hole == 0) continue;
+        const int view = int(e.hole) - 1;
+        const bool out = npc_->tow_wreck(view);
+        log::infof("[works] wreck (view %d) is on recovery truck's winch at (%.0f, %.0f)%s", view, double(e.pos.x), double(e.pos.z), out ? "" : " - it had gone from the NPC world already");
+        if (view >= 0 && size_t(view) < npc_views_.size()) npc_views_[size_t(view)].hidden = true;
+        for (size_t i = 0; i < W.tows.size() && W.tow_view0 > 0; ++i) {
+            if (W.tows[i].wreck != e.hole) continue;
+            for (NpcCar& nc : npc_cars_) if (nc.agent == view) { nc.agent = int(W.tow_view0 + 2 * i + 1); break; }
+        }
+    }
     M.units(W.units);
     M.patches(W.patches);
     if (role == net::Role::Host && (W.send -= dt) <= 0.0f) {
@@ -200,6 +253,7 @@ void VulkanEngine::works_tick(float dt, float fast) {
         M.serialize(m);
         std::vector<glm::vec3> where;
         for (const auto& u : W.units) for (const auto& c : u.car) where.push_back(c.pos);
+        for (const auto& t : W.tows) where.push_back(t.car.pos);
         if (!m.empty()) srv_send_fleet(*net_, 3, m, where, 600.0f);
     }
     if (!globe::current().home) return;
@@ -257,6 +311,36 @@ void VulkanEngine::works_tick(float dt, float fast) {
             }
         }
         break;
+    }
+    // (2026-12-05) the recovery trucks: VIBE_WORKS_CAM puts the eye beside the wreck when a truck is 60 m from it;
+    // VIBE_WORKS_SHOTS takes a picture <prefix>_tow<i>_<phase>.png as it begins to tilt, to winch and to come level
+    for (size_t i = 0; i < W.tows.size() && i < 4 && (cam || shots); ++i) {
+        const W_::Tow& T = W.tows[i];
+        static bool tow_cam = false;
+        static int tow_ph[4] = { -1, -1, -1, -1 };
+        if (cam && !tow_cam && T.phase == W_::TowPhase::Out && T.wreck != 0 && npc_) {
+            std::vector<npc::World::Wreck> wr; npc_->wrecks(wr);
+            for (const npc::World::Wreck& r : wr) {
+                if (uint32_t(r.view) + 1u != T.wreck || glm::distance(xz(T.car.pos), xz(r.pos)) > 60.0f) continue;
+                const glm::vec2 f(std::sin(r.yaw), -std::cos(r.yaw)), rt(-f.y, f.x);
+                const glm::vec2 from = xz(r.pos) + rt * 11.0f + f * 9.0f;
+                player_.position = glm::vec3(from.x, people_ground(from.x, from.y) + 1.7f, from.y);
+                player_.velocity = glm::vec3(0.0f);
+                const glm::vec3 d = r.pos + glm::vec3(0.0f, 0.8f, 0.0f) - player_.position;
+                player_.yaw = std::atan2(d.x, -d.z); player_.pitch = std::atan2(d.y, glm::length(glm::vec2(d.x, d.z)));
+                prev_player_position_ = player_.position; globe_moved_player_ = true; tow_cam = true;
+                log::infof("[works] cam: the eye beside the wreck at (%.0f, %.0f) - recovery truck %zu comes", double(r.pos.x), double(r.pos.z), i);
+            }
+        }
+        if (shots && int(T.phase) != tow_ph[i]) {
+            tow_ph[i] = int(T.phase);
+            if ((T.phase == W_::TowPhase::Tilt || T.phase == W_::TowPhase::Winch || T.phase == W_::TowPhase::Level) && pending_screenshot_path_.empty()) {
+                char b[400];
+                std::snprintf(b, sizeof(b), "%s_tow%zu_%d.png", shots, i, int(T.phase));
+                pending_screenshot_path_ = b;
+                log::infof("[works] shot %s: recovery truck %zu, bed %.2f", b, i, double(T.bed));
+            }
+        }
     }
     if (wk_log() && (W.log_t -= dt) <= 0.0f) {
         W.log_t = 5.0f;
@@ -352,6 +436,36 @@ void VulkanEngine::works_views(std::vector<npc::View>& views) {
             p.style = 0;
             views.push_back(p);
         }
+    }
+    // (2026-12-05) THE RECOVERY TRUCKS: truck i at tow_view0 + 2 i (a truck with the recovery trucks' look: assets/towtruck), the
+    // wreck it carries at + 1 (npc.h kCarCarried: drawn where it is, nose up by aim.x) - on the deck it goes with the body
+    // of the model lent to the truck, so it sits on the bed the game draws there (works_place)
+    W.tow_view0 = views.size();
+    for (size_t i = 0; i < W.tows.size(); ++i) {
+        const W_::Tow& T = W.tows[i];
+        npc::View car;
+        car.id = uint16_t(views.size());
+        car.kind = npc::Kind::Car; car.car = npc::kNoCar; car.style = 0;
+        car.pose = T.car.parked ? npc::Pose::Park : npc::Pose::Drive;
+        car.look = npc::kTowLook;
+        car.hidden = T.car.gone;
+        car.pos = T.car.gone ? kAway : T.car.pos; car.yaw = T.car.yaw; car.speed = T.car.speed;
+        views.push_back(car);
+        npc::View w;
+        w.id = uint16_t(views.size());
+        w.kind = npc::Kind::Car; w.car = npc::kNoCar; w.style = npc::kCarCarried;
+        w.pose = npc::Pose::Park; w.speed = 0.0f; w.look = T.look;
+        w.hidden = !T.carrying || T.car.gone;
+        w.pos = w.hidden ? kAway : T.wpos; w.yaw = T.wyaw; w.aim = glm::vec3(T.wpitch, 0.0f, 0.0f);
+        if (!w.hidden && w.pos.y > T.car.pos.y + 0.05f) {
+            for (const NpcCar& nc : npc_cars_)
+                if (nc.agent == int(car.id) && nc.car && nc.car->posed) {
+                    const glm::vec2 f(std::sin(T.car.yaw), -std::cos(T.car.yaw)), r(-f.y, f.x), d = xz(T.wpos) - xz(T.car.pos);
+                    w.pos = glm::vec3(nc.car->st.body * glm::vec4(glm::dot(d, r), T.wpos.y - T.car.pos.y, -glm::dot(d, f), 1.0f));
+                    break;
+                }
+        }
+        views.push_back(w);
     }
     W.n_views = views.size() - first;
 }
@@ -530,6 +644,67 @@ void VulkanEngine::works_place() {
             const bool out = on_roller ? u->car[W_::Roller].beacon : u->car[W_::Van].beacon;
             const bool lit = out && ((int(now * 4.0) + b.second) % 2 == 0);
             g0[b.first].emissive = lit ? W.beacon_on : glm::vec4(0.0f, 0.0f, 0.0f, W.beacon_on.a);
+        }
+    }
+    // ---- THE RECOVERY TRUCKS (2026-12-05): each one's deck (assets/towtruck/bed.mesh) on its body, slid and tipped by its
+    //      tilt (npc/works.h tow_bed: the same numbers that put the wreck on it), and an amber light bar on its cab's roof
+    //      (assets/works/beaconbar.mesh) that flashes while it is out - on the model lent to its view
+    {
+        static bool tow_tried = false;
+        if (!tow_tried && !jeep_all_.empty()) {
+            tow_tried = true;
+            std::vector<game::MeshGroup> bed = game::load_mesh_groups("assets/towtruck/bed.mesh"), bar = game::load_mesh_groups("assets/works/beaconbar.mesh");
+            if (bed.empty()) log::warnf("[works] assets/towtruck/bed.mesh missing (TRUCK_TOW=1 blender -b --python tools/truck/make_truck.py) - the recovery trucks have no deck");
+            else {
+                std::vector<CastleMeshGpu> made;
+                W.tow_lo.clear(); W.tow_hi.clear(); W.tow_beacon.clear();
+                for (auto* list : { &bed, &bar })
+                    for (auto& m : *list) {
+                        dress(m.mesh, m.name);
+                        made.push_back(make_mesh_part(m.mesh));
+                        W.tow_lo.push_back(m.mesh.bmin); W.tow_hi.push_back(m.mesh.bmax);
+                        W.tow_beacon.push_back(list == &bar ? (m.name == "s_beacon_r" ? 2 : m.name.rfind("s_beacon", 0) == 0 ? 1 : 0) : 0);
+                        if (W.tow_beacon.back()) W.beacon_on = made.back().emissive;
+                    }
+                build_mesh_part_blas(made);
+                for (auto& g : made) jeep_owned_.push_back(g);
+                W.tow_bed_n = bed.size(); W.tow_per = made.size(); W.tow_first = jeep_draw_.size();
+                for (int i = 0; i < W_::kTows; ++i)
+                    for (size_t p = 0; p < W.tow_per; ++p) { CastleMeshGpu g = made[p]; g.xf = g.xf_prev = away; g.bmin = g.bmax = kAway; jeep_draw_.push_back(g); }
+            }
+        }
+        for (int i = 0; W.tow_per > 0 && i < W_::kTows; ++i) {
+            CastleMeshGpu* g0 = &jeep_draw_[W.tow_first + size_t(i) * W.tow_per];
+            const JeepState* J = nullptr;
+            const W_::Tow* T = globe::current().home && size_t(i) < W.tows.size() && !W.tows[size_t(i)].car.gone ? &W.tows[size_t(i)] : nullptr;
+            if (T) for (const NpcCar& nc : npc_cars_) if (nc.agent == int(W.tow_view0) + 2 * i && nc.car && nc.car->posed) { J = nc.car; break; }
+            glm::mat4 bedX = away, barX = away;
+            if (J) {
+                const W_::BedPose B = W_::tow_bed(T->bed);
+                bedX = J->st.body * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, B.tail_h, -B.tail_along)) * glm::rotate(glm::mat4(1.0f), B.slope, glm::vec3(1.0f, 0.0f, 0.0f));
+                float top = 2.2f;
+                for (const auto& b : J->boxes) top = std::max(top, b.center.y + b.half_extents.y);
+                barX = J->st.body * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, top + 0.02f, J->seat.z + 0.15f));
+            }
+            for (size_t p = 0; p < W.tow_per; ++p) {
+                CastleMeshGpu& g = g0[p];
+                const glm::mat4 X = p < W.tow_bed_n ? bedX : barX;
+                const bool jump = glm::distance(glm::vec3(g.xf[3]), glm::vec3(X[3])) > 3.0f;
+                g.xf_prev = jump ? X : g.xf;
+                g.xf = X;
+                if (X == away) { g.bmin = g.bmax = kAway; continue; }
+                glm::vec3 lo(1e9f), hi(-1e9f);
+                const glm::vec3 a = W.tow_lo[p], b = W.tow_hi[p];
+                for (int c = 0; c < 8; ++c) {
+                    const glm::vec3 q = glm::vec3(X * glm::vec4((c & 1) ? b.x : a.x, (c & 2) ? b.y : a.y, (c & 4) ? b.z : a.z, 1.0f));
+                    lo = glm::min(lo, q); hi = glm::max(hi, q);
+                }
+                g.bmin = lo; g.bmax = hi;
+                if (W.tow_beacon[p]) {
+                    const bool lit = T && T->car.beacon && ((int(now * 4.0) + W.tow_beacon[p]) % 2 == 0);
+                    g.emissive = lit ? W.beacon_on : glm::vec4(0.0f, 0.0f, 0.0f, W.beacon_on.a);
+                }
+            }
         }
     }
     // ---- THE PATCHES of fresh asphalt: a square of dark asphalt along the road, laid on the ground as it is now -

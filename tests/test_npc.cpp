@@ -1409,7 +1409,8 @@ TEST_CASE("npc: a car's paint finish comes from its look, a third of the sports 
             const npc::PaintFinish f = npc::car_finish(look);
             if (k == npc::kTipper) { REQUIRE(f == npc::kFinishWork); continue; }
             if (k == npc::kAmbulance || k == npc::kBus) { REQUIRE(f == npc::kFinishGloss); continue; }
-            REQUIRE(npc::car_finish(npc::car_look(k, look)) == f);       // (kept when the kind is set again)
+            if (!(k == npc::kTruck && slot == npc::kTowSlot))            // (2026-12-05: the recovery trucks' livery - car_look never gives it)
+                REQUIRE(npc::car_finish(npc::car_look(k, look)) == f);   // (kept when the kind is set again)
             const bool sport = k == npc::kSportsCar || k == npc::kRoadster;
             (sport ? n_sport : n_other) += 1;
             if (f == npc::kFinishMatte) { (sport ? matte_sport : matte_other) += 1; if (sport) colours[npc::car_matte_colour(look)] = true; }

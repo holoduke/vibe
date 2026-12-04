@@ -33,6 +33,10 @@ from mathutils.geometry import tessellate_polygon
 bpy.ops.wm.read_factory_settings(use_empty=True)
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(ROOT, 'assets', 'truck')
+# TRUCK_TOW=1 (2026-12-05): the depot's recovery truck instead - assets/towtruck: the same cab and chassis, no load bed,
+# canvas or spare wheel; a sub-frame and the ram for a tilting deck, written apart as bed.mesh (build_bed)
+TOW = os.environ.get('TRUCK_TOW') == '1'
+if TOW: OUT = os.path.join(ROOT, 'assets', 'towtruck')
 os.makedirs(OUT, exist_ok=True)
 TAU = 2.0 * math.pi
 
@@ -899,8 +903,10 @@ def build_body():
         y = CAB_Y0 + 0.30 + 0.40 * i
         box(PAINT, (-CHI, y - 0.025, ROOF0 - 0.03), (CHI, y + 0.025, ROOF0), '+z')
 
+    if TOW: tow_frame()
     # ---------------------------------------------------------------- behind the cab: spare wheel, jerrycans
     SPARE = (0.50, -0.87, 1.64)
+    if TOW: return rear_end()
     with xf(T(*SPARE) @ RZ(rad(-90.0))): build_wheel()
     box(STEEL, (SPARE[0] - 0.04, -0.80, FRAME_Z1), (SPARE[0] + 0.04, -0.94, 1.10))                             # its post
     cyl(STEEL, (SPARE[0], CAB_Y0, SPARE[2]), (SPARE[0], -0.69, SPARE[2]), 0.07, 10)
@@ -922,6 +928,10 @@ def build_body():
         box(STEEL, (x - 0.012, -0.785, 1.11), (x + 0.012, -0.77, 1.62))
     box(STEEL, (-1.01, -0.785, 1.58), (-0.28, -0.77, 1.62))
 
+    return rear_end()
+
+
+def load_bed_and_tilt():
     # ---------------------------------------------------------------- the load bed
     box(STEEL, (-0.52, BED_Y1, FRAME_Z1), (-0.42, BED_Y0, 1.25))                                               # sub-frame
     box(STEEL, (0.42, BED_Y1, FRAME_Z1), (0.52, BED_Y0, 1.25))
@@ -1001,6 +1011,10 @@ def build_body():
             box(DARK, (sx * TILT_H - 0.004, y - 0.02, TILT_ZB + 0.02), (sx * (TILT_H + 0.006), y + 0.02, TILT_ZB + 0.06))
         box(DARK, (sx * TILT_H - 0.003, TY1, TILT_ZB), (sx * (TILT_H + 0.004), TY0, TILT_ZB + 0.012))
 
+
+
+def rear_end():
+    if not TOW: load_bed_and_tilt()
     # ---------------------------------------------------------------- rear: mudguards, flaps, lamp boxes, bumper, hook
     for m in (IDN, MIR):
         with xf(m):
@@ -1041,10 +1055,59 @@ def build_body():
     return hull
 
 
+def tow_frame():
+    # the sub-frame the deck slides on, from behind the cab to the pivot over the rear end; the ram that tips it
+    for sx in (-1, 1):
+        box(STEEL, (sx * 0.47 - 0.05, BED_Y1 + 0.02, FRAME_Z1), (sx * 0.47 + 0.05, CAB_Y0 - 0.12, 1.20))
+        cyl(STEEL, (sx * 0.30, -1.30, 1.02), (sx * 0.30, -0.80, 1.14), 0.065, 12)
+        cyl(CHROME, (sx * 0.30, -1.70, 0.96), (sx * 0.30, -1.30, 1.02), 0.04, 10)
+    for y in (CAB_Y0 - 0.20, -1.60, -2.50):
+        box(STEEL, (-0.52, y - 0.04, 1.10), (0.52, y + 0.04, 1.20))
+    cyl(STEEL, (-0.62, BED_Y1 + 0.15, 1.12), (0.62, BED_Y1 + 0.15, 1.12), 0.07, 12)                         # the pivot
+    cbox(DARK, (-0.95, -1.15, FRAME_Z1 - 0.30), (-0.62, -0.70, FRAME_Z1 + 0.05), 0.02)                      # the pump
+
+
+# ================================================================== the recovery truck's bed (TRUCK_TOW=1, 2026-12-05)
+# bed.mesh: the tilting deck of the recovery truck, drawn by the game on the truck's body (npc/works.h tow_bed,
+# vk_engine/people/works_world.cpp). Origin: the deck's top at its tail, in the middle; the deck runs forward from it
+# (Blender +Y, the engine's -z) for BED_LEN m, its top at Z = 0. The winch and the headboard are at its front.
+BED_LEN, BED_W2, BED_T = 4.90, 1.15, 0.06
+
+
+def build_bed():
+    L, HW, T_ = BED_LEN, BED_W2, BED_T
+    box(PAINT, (-HW, 0.30, -T_), (HW, L, 0.0))                                                          # the deck
+    obox(PAINT, (0.0, 0.0, -0.035), (0.0, 0.30, -0.5 * T_), 2.0 * HW, 0.035)                            # the tail's lip
+    box(DARK, (-HW + 0.10, 0.06, 0.0), (HW - 0.10, L - 0.16, 0.004), '-z')                               # the tread plate
+    for sx in (-1, 1):
+        box(PAINT, (sx * HW - 0.06, 0.02, 0.0), (sx * HW, L - 0.12, 0.07) if sx > 0 else (sx * HW + 0.06, L - 0.12, 0.07))
+        box(STEEL, (sx * 0.42 - 0.05, 0.40, -0.26), (sx * 0.42 + 0.05, L - 0.10, -T_))                 # the long beams under it
+        for i in range(7):                                                                              # tie-down slots
+            y = 0.35 + (L - 0.80) * i / 6
+            box(DARK, (sx * (HW - 0.16) - 0.03, y - 0.06, 0.004), (sx * (HW - 0.16) + 0.03, y + 0.06, 0.008), '-z')
+        box('s_light_red', (sx * 0.95 - 0.10, -0.012, -T_ - 0.02), (sx * 0.95 + 0.10, 0.0, -0.01))         # its tail lamps
+    for y in (0.6, 1.6, 2.6, 3.6, L - 0.3):
+        box(STEEL, (-0.47, y - 0.04, -0.22), (0.47, y + 0.04, -T_))                                      # cross members
+    # the headboard, and the winch before it
+    box(PAINT, (-HW, L - 0.10, 0.0), (HW, L, 0.95))
+    for sx in (-1, 1):
+        cbox(PAINT, (sx * HW - 0.08 if sx > 0 else sx * HW, L - 0.14, 0.0), (sx * HW if sx > 0 else sx * HW + 0.08, L + 0.02, 1.05), 0.01)
+    for k in range(1, 4):
+        box(DARK, (-HW + 0.08, L - 0.105, 0.24 * k - 0.01), (HW - 0.08, L - 0.10, 0.24 * k + 0.01), '+y')
+    cbox(STEEL, (-0.50, L - 0.62, 0.0), (0.50, L - 0.12, 0.08), 0.01)                                   # the winch's plate
+    cyl(STEEL, (-0.32, L - 0.38, 0.24), (0.32, L - 0.38, 0.24), 0.15, 16)                              # its drum
+    cyl(DARK, (-0.30, L - 0.38, 0.24), (0.30, L - 0.38, 0.24), 0.155, 16, False)                       # the cable on it
+    for sx in (-1, 1):
+        cbox(STEEL, (sx * 0.34 - 0.04, L - 0.56, 0.06), (sx * 0.34 + 0.04, L - 0.20, 0.44), 0.01)
+    cbox(DARK, (0.36, L - 0.52, 0.10), (0.56, L - 0.24, 0.36), 0.02)                                   # the motor
+    cyl(METAL, (0.0, L - 0.52, 0.24), (0.0, 0.10, 0.03), 0.008, 6)                                     # the cable down the deck
+    cbox(METAL, (-0.06, 0.02, 0.0), (0.06, 0.12, 0.05), 0.008)                                         # its hook at the tail
+
 # ================================================================== build, check, write
 build_wheel(); WHEEL = take()
 build_steering(); STEER = take()
 HULL = build_body(); BODY = take()
+if TOW: build_bed(); BED = take()
 
 
 def ntri(groups): return sum(len(v) for v in groups.values()) // 3
@@ -1065,8 +1128,8 @@ flo, fhi = bounds(BODY)
 L_, W_, H_ = bhi.y - blo.y, bhi.x - blo.x, bhi.z
 print('TRUCK size L %.3f W %.3f H %.3f, clearance %.3f, full bounds %s %s' % (L_, W_, H_, blo.z, tuple(round(a, 3) for a in flo), tuple(round(a, 3) for a in fhi)))
 assert abs(L_ - 6.20) < 0.08, 'length %.3f' % L_
-assert abs(W_ - 2.35) < 0.04, 'width %.3f' % W_
-assert abs(H_ - 2.95) < 0.03, 'height %.3f' % H_
+assert abs(W_ - 2.35) < 0.04 or TOW, 'width %.3f' % W_
+assert abs(H_ - (2.54 if TOW else 2.95)) < 0.03, 'height %.3f' % H_
 
 # what the game will cut out as the doors (same test as the loader, in Blender space)
 SEAT_E = (EYE_L[0], EYE_L[2], -EYE_L[1])
@@ -1090,10 +1153,14 @@ NEED = {'body': ['s_light_lens', 's_light_drl', 's_light_brake', 's_light_rev', 
                  's_light_amber', 's_gauge', 'j_seat'],
         'wheel': ['s_tyre', 's_rim', 's_brake', 's_metal'], 'steering': ['s_dash', 's_rubber', 's_metal']}
 for nm, grp in (('body', BODY), ('wheel', WHEEL), ('steering', STEER)):
-    for g in NEED[nm]: assert len(grp.get(g, [])) >= 3, '%s: group %s is empty' % (nm, g)
+    for g in NEED[nm]: assert len(grp.get(g, [])) >= 3 or (TOW and g == 'j_seat'), '%s: group %s is empty' % (nm, g)
     for g, v in grp.items(): assert len(v) >= 3 and g in GROUPS, g
     write_mesh(nm, grp)
 assert ntri(BODY) <= 62000, 'body triangles %d' % ntri(BODY)
+if TOW:
+    write_mesh('bed', BED)
+    blo2, bhi2 = bounds(BED)
+    print('TRUCK bed %d tris, bounds %s %s' % (ntri(BED), tuple(round(a, 3) for a in blo2), tuple(round(a, 3) for a in bhi2)))
 assert ntri(WHEEL) <= 8000, 'wheel triangles %d' % ntri(WHEEL)
 assert ntri(STEER) <= 3000, 'steering triangles %d' % ntri(STEER)
 
@@ -1131,7 +1198,7 @@ INFO = {
         dict(name='cab', **cbx((-CHW, CAB_Y0, SILL - 0.15), (CHW, CAB_Y1, ROOF))),
         dict(name='bonnet', **cbx((-WING_X, CAB_Y1, 0.85), (WING_X, BON_Y1 + 0.08, BON_Z))),
         dict(name='bumper', **cbx((-1.12, BON_Y1 + 0.04, 0.80), (1.12, 2.86, 1.00))),
-        dict(name='bed', **cbx((-TILT_H, BED_Y1 - 0.04, 0.85), (TILT_H, CAB_Y0, TILT_ZT))),
+        dict(name='bed', **(cbx((-0.6, BED_Y1 - 0.04, 0.85), (0.6, CAB_Y0, 1.20)) if TOW else cbx((-TILT_H, BED_Y1 - 0.04, 0.85), (TILT_H, CAB_Y0, TILT_ZT)))),
     ],
 }
 with open(os.path.join(OUT, 'car.json'), 'w') as f:

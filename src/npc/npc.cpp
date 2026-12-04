@@ -103,6 +103,11 @@ bool World::Impl::parse(std::istream& in, uint8_t zone) {
             Place p; ls >> p.kind >> p.p.x >> p.p.y >> p.p.z >> p.yaw; p.p += origin; p.zone = zone;
             // (and, for some, the point the hands or the eyes go to there)
             if (glm::vec3 q; ls >> q.x >> q.y >> q.z) { p.aim = q + origin; p.has_aim = true; }
+            // (2026-12-05, the owner: "a man sitting inside the little [building] in the car repair center has a strange pose
+            //  with arms": a desk seat written without its keyboard point - the depot's, the quarry's, one of the airfield's -
+            //  left the aim at the seat itself and the hands were put on the cushion behind his hips. Such a seat's keyboard is
+            //  where a desk's is: kDeskReach in front of the seat, kDeskOver above it - desk_aim, npc.h)
+            else if (kw == "seat" && p.kind == "desk") { p.aim = desk_aim(p.p, p.yaw); p.has_aim = true; }
             (kw == "seat" ? seats : kw == "spot" ? spots : stops).push_back(p);
         } else if (kw == "bay") {
             Place p; p.kind = "bay"; ls >> p.p.x >> p.p.y >> p.p.z >> p.yaw; p.p += origin; bays.push_back(p);
@@ -609,6 +614,37 @@ bool World::push_car(int id, glm::vec3 dv, float spin) {
     c.knock_w = std::clamp(c.knock_w + spin, -2.5f, 2.5f);
     if (hit > 3.0f && (c.cs == Cruise || c.cs == Approach)) c.shaken = std::max(c.shaken, std::min(2.0f + hit * 0.4f, 7.0f));
     if (c.ov == 1) c.ov = 2;
+    return true;
+}
+
+// WRECKS ON THE ROADS (npc.h, 2026-12-05).
+void World::wrecks(std::vector<Wreck>& out) const {
+    out.clear();
+    const Impl& w = *d_;
+    if (w.is_replica) return;
+    for (size_t i = 0; i < w.agents.size(); ++i) {
+        const Agent& c = w.agents[i];
+        if (c.kind != Kind::Car || !c.driverless || c.gone > 0.0f || c.hidden || c.abandoned < 5.0f) continue;
+        Wreck r; r.view = int(i); r.pos = c.pos; r.yaw = c.yaw; r.look = c.look;
+        r.hl = kCarKind[car_kind(c.look)].half_l; r.hw = kCarKind[car_kind(c.look)].half_w;
+        out.push_back(r);
+    }
+    if (w.commute) {
+        std::vector<Wreck> cw;
+        w.commute->wrecks(cw);
+        for (Wreck& r : cw) { r.view += kMaxAgents; out.push_back(r); }
+    }
+}
+void World::commute_lanes(std::vector<std::vector<glm::vec3>>& out) const { out.clear(); if (d_->commute) d_->commute->lanes(out); }
+bool World::tow_wreck(int view) {
+    Impl& w = *d_;
+    if (w.is_replica || view < 0) return false;
+    if (view >= kMaxAgents) return w.commute ? w.commute->tow(view - kMaxAgents) : false;
+    if (size_t(view) >= w.agents.size()) return false;
+    Agent& c = w.agents[size_t(view)];
+    if (c.kind != Kind::Car || !c.driverless || c.gone > 0.0f) return false;
+    w.car_leaves(c, 60.0f);
+    w.snapshot(w.cur);
     return true;
 }
 

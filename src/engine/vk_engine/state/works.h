@@ -47,6 +47,16 @@ struct VulkanEngine::WorksState {
     size_t view0 = 0;                           // the first view of theirs in npc_views_ (team t: view0 + 6 t + 0 tipper, 1 van, 2 roller's driver, 3..5 the crew)
     size_t n_views = 0;
     std::vector<uint32_t> reported;             // the craters already given to the queue (their ids)
+    // ---- THE RECOVERY TRUCKS (2026-12-05, npc/works.h Tow): their state this frame; their views from tow_view0
+    // (truck i: tow_view0 + 2 i, the wreck it carries: + 1); the wrecks reported (the NPC world's view numbers)
+    std::vector<npc::Works::Tow> tows;
+    size_t tow_view0 = 0;
+    std::vector<uint32_t> wrecks_told;
+    std::vector<npc::RoadGraph::LineIn> road_lines;     // (the highway's lines the graph was made of; the commuters' lanes are added once there)
+    bool   lanes_added = false;
+    size_t tow_first = 0, tow_per = 0, tow_bed_n = 0;      // (in jeep_draw_ from tow_first, per truck: its deck's parts (tow_bed_n), its light bar's)
+    std::vector<int> tow_beacon;                // (... which of them flash, and in which half of the beat)
+    std::vector<glm::vec3> tow_lo, tow_hi;      // (... each one's own box)
     // WHAT IS DRAWN BY THE GAME ITSELF (works_place), from `first` in jeep_draw_: per team the roller (front, rear,
     // two drums), the van's light bar and its load of cones, kCones cones, a cone in each man's hands, a rake, a
     // shovel, the loose fill in the hole. (The tipper's body, tailgate, load and ram: quarry.cpp quarry_place_loads.)

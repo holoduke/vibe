@@ -96,6 +96,7 @@ struct WorksSite {
     glm::vec3 road{0.0f};              // a point on the depot's road outside the gate (the road graph is joined there)
     float     drive_z = 0.0f;          // unused when 0: the driveway's line through the yard is the gate's z
     glm::vec4 yard{0.0f};              // the yard's rectangle (x0, z0, x1, z1): slow inside
+    std::vector<glm::vec4> tow_bays;   // the recovery trucks' bays (as `bays`); none: no recovery trucks
 };
 
 class Works {
@@ -121,6 +122,7 @@ class Works {
         bool  beacon = false, parked = true;
         float load = 0.0f, tip = 0.0f;      // (the tipper)
         float bend = 0.0f;                  // (the roller: its articulation, radians, + to the right)
+        bool  gone = false;                 // (2026-12-05: taken by a player - not drawn, not in the space, not sent out)
     };
     struct Unit {
         Phase     phase = Phase::Ready;
@@ -134,10 +136,43 @@ class Works {
     };
     struct Patch { glm::vec3 pos{0.0f}; float radius = 0.0f; float yaw = 0.0f; };
     // What the game has to do to the world (the authority's; a replica works its own out from the states).
+    // (WreckTaken: the recovery truck has the wreck `hole` (the game's wreck id) on its winch - the game takes it
+    //  out of the system it belonged to, the truck shows it from now on; WreckGone: delivered at the depot)
     struct Event {
-        enum What : uint8_t { FillStep = 0, Repaired = 1 };
+        enum What : uint8_t { FillStep = 0, Repaired = 1, WreckTaken = 2, WreckGone = 3 };
         What what = FillStep; uint32_t job = 0, hole = 0; glm::vec3 pos{0.0f}; float radius = 0.0f; float fill = 0.0f; float yaw = 0.0f;
     };
+
+    // THE RECOVERY TRUCKS (2026-12-05; the owner: "crashed car in middle of road. cars got stuck. for too long.
+    // also dispatch a service that collect broken cars"). kTows flatbed trucks stand in their own bays by the
+    // depot's gate. A wreck on a road is REPORTED (report_wreck: the game does it for every NPC car that stands
+    // for good on a road); the nearest free truck drives out by road, beacons and siren on (the others make way:
+    // npc/vehicle_space.h), round the queue and the wreck, stops in the lane beyond it, backs up to it; its bed
+    // tilts and slides back to the ground (TowPhase::Tilt), the winch pulls the wreck up onto it (Winch: the wreck
+    // turns into line as it is dragged), the bed comes level (Level), the game is told (Event::WreckTaken) the
+    // moment the winch takes it; the truck drives home, backs into its bay and the wreck is gone (WreckGone).
+    static constexpr int kTows = 2;
+    enum class TowPhase : uint8_t { Ready = 0, Out, Back, Tilt, Winch, Level, Home, kCount };
+    struct Tow {
+        TowPhase  phase = TowPhase::Ready;
+        uint32_t  job = 0, wreck = 0;        // the job; the game's id of its wreck (0: none)
+        Car       car;                       // the truck (beacon: the amber bar; parked: in its bay)
+        float     bed = 0.0f;                // 0 level on the chassis .. 1 tilted, its tail on the ground (tow_bed)
+        bool      carrying = false;          // the wreck is the truck's (on its winch, or on the bed)
+        uint8_t   look = 0;                  // ... the wreck's look (its kind and paint)
+        glm::vec3 wpos{0.0f};                // ... where its body stands (the middle, on what carries it: ground or bed)
+        float     wyaw = 0.0f, wpitch = 0.0f; // ... which way it faces; its nose up (radians)
+        float     whl = 2.35f;               // ... its half length
+    };
+    // The bed's geometry, truck-local (metres along the truck, + forward, from its middle; height over the ground):
+    // the bed's tail point and its slope (radians, tail low) for a tilt b in 0..1 - one function for the story
+    // (where the wreck is) and the drawing (where the bed is).
+    struct BedPose { float tail_along = 0.0f, tail_h = 0.0f, slope = 0.0f; };
+    static BedPose tow_bed(float b);
+    static constexpr float kBedLen = 4.9f;   // the deck's length
+    // Where a wreck stands on the bed (or is dragged up it): `d` metres from the bed's tail to the wreck's middle
+    // along the deck, for a tilt b. Truck-local: along, height; and its pitch.
+    static void on_bed(float b, float d, float& along, float& h, float& pitch);
 
     Works();
     ~Works();
@@ -156,6 +191,20 @@ class Works {
     uint32_t report(glm::vec3 pos, float radius, int road_class, uint32_t hole = 0);
     void     set_queue(uint32_t job, int vehicles);
     void     cancel_hole(uint32_t hole);                         // the hole is gone by other means
+    // A wreck on a road (the one way in for the recovery trucks): the game's id for it (never 0), where it stands,
+    // which way it faces, its half length and width, its look. Reported again every second while it stands: the
+    // same id is the same job. 0: not taken. cancel_wreck: it went by other means (taken off the road unseen,
+    // driven away by a player) - a truck on its way turns for home; one that has it on the winch keeps it.
+    uint32_t report_wreck(uint32_t wreck, glm::vec3 pos, float yaw, float hl, float hw, uint8_t look);
+    void     cancel_wreck(uint32_t wreck);
+    void     tows(std::vector<Tow>& out) const;
+    // THE PLAYERS MAY DRIVE THEM (2026-12-05, the owner: "make possible that we can drive all cars"): which = 0..
+    // kTeams*2-1 a team's tipper (even) or van (odd), kTeams*2 + i recovery truck i. Only one that stands in its bay
+    // (team vehicles and recovery trucks alike) with nothing to do. Taken, it is gone from the depot for kTakenBack s (a new
+    // one stands in the bay after that, put there unseen); a team missing a vehicle is not sent out.
+    static constexpr float kTakenBack = 300.0f;
+    bool can_take(int which) const;
+    bool take(int which);
 
     void update(float dt);
     void units(std::vector<Unit>& out) const;
@@ -169,6 +218,7 @@ class Works {
     const WorksQueue& queue() const;
     const RoadGraph& roads() const;
     int  repaired() const;             // jobs done since the start
+    int  towed() const;                // wrecks taken away since the start
     int  gave_up() const;              // steps given up because something could not go on
     std::string describe() const;      // a line a team that is out, and the queue
     std::string take_log();            // what happened since the last call
