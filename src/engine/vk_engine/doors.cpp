@@ -97,7 +97,7 @@ struct Site { const char* file; const char* place; glm::vec3 at; };
 const Site kSites[] = {
     { "assets/gasstation/station.doors", "service_station", { 1616.0f, 41.825f, 545.0f } },
     { "assets/office/office.doors",      "office",   { 1500.0f, 36.0f, 744.0f } },
-    { "assets/houses/villas.doors",      "villas",   { 1500.0f, 36.0f, 698.0f } },
+    { "assets/houses/villas.doors",      "houses",   { 1500.0f, 36.0f, 698.0f } },
     { "assets/rocket/house.doors",       "control",  { 0.0f, 0.0f, 0.0f } },
     { "assets/church/chapel.doors",      "chapel",   { 0.0f, 0.0f, 0.0f } },
     { "assets/tower/tower.doors",        "tower",    { 1768.0f, 66.0f, 4096.0f } },

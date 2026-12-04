@@ -132,6 +132,7 @@ def sofa(x, y, z, along_y=True, n=3):
         COL.append(((x - L / 2, y - 0.45, z), (x + L / 2, y + 0.45, z + 0.8)))
 
 
+DOORS = []
 def villa(X, Y, k):
     """One villa: its south-west corner at (X, Y). 13 m east-west, 10 m north-south."""
     W, D = 13.0, 10.0
@@ -157,8 +158,8 @@ def villa(X, Y, k):
     box(CONC, (dx + 1.1, y0, F0 + 2.3), (x1, y0 + t, F1), True); box(CONC, (dx, y0, F0 + 2.25), (dx + 1.1, y0 + t, F1))
     box(CONC, (x1 - 0.5, y0, F0 + 1.0), (x1, y0 + t, F0 + 2.3), True)
     glass_y(y0 + 0.12, dx + 1.1, x1 - 0.5, F0 + 1.0, F0 + 2.3, 4)
-    box(DOOR, (dx + 0.03, y0 + 0.08, F0), (dx + 1.07, y0 + 0.14, F0 + 2.25), True)                 # the front door (oak-coloured steel)
-    box(CHROME, (dx + 0.9, y0 + 0.03, F0 + 1.0), (dx + 0.96, y0 + 0.08, F0 + 1.25))
+    # the front door (2026-12-04: a door of the world's - src/npc/door.h, tools/doors; shut, it opens inward)
+    DOORS.append('door front_g s 8 %.3f %.3f %.3f 0.00 1.040 2.240 95.000 0.90 0 wood 1' % (dx + 0.03, y0 + 0.11, F0))
     box(WALL, (x0 + t, y0 + t, F0), (dx, y0 + t + 0.012, F1 - 0.3))
     glass_x(x1 - 0.1, y0 + 0.3, y1 - 0.3, F0, F1 - 0.3, 6)                                         # east: the living room's glass
     box(CONC, (x1 - t, y0, F0), (x1, y0 + 0.3, F1), True); box(CONC, (x1 - t, y1 - 0.3, F0), (x1, y1, F1), True)
@@ -271,6 +272,9 @@ with open(os.path.join(OUT, 'houses.mesh'), 'w') as f:
         f.write('mesh %s %d\n' % (g, len(v) // 3))
         for p, n, uv in v:
             f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (p.x, p.z, -p.y, n.x, n.z, -n.y, uv[0], uv[1]))
+with open(os.path.join(OUT, 'villas.doors'), 'w') as f:
+    f.write("# the officers' villas: their doors (tools/houses/make_houses.py; the format: src/engine/vk_engine/doors.cpp)\n")
+    for t in DOORS: f.write(t + "\n")
 with open(os.path.join(OUT, 'houses.col'), 'w') as f:
     f.write('# houses.mesh: colliders, lights, roofs, no-grass rectangles, drive pads - game space (x east, y up, z south), from its origin\n')
     for lo, hi in COL: f.write('box %.3f %.3f %.3f %.3f %.3f %.3f\n' % (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1]))

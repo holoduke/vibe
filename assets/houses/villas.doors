@@ -1,0 +1,5 @@
+# the officers' villas: their doors (tools/houses/make_houses.py; the format: src/engine/vk_engine/doors.cpp)
+door front_g s 8 -19.970 -12.890 0.300 0.00 1.040 2.240 95.000 0.90 0 wood 1
+door front_g s 8 -1.970 -3.890 0.300 0.00 1.040 2.240 95.000 0.90 0 wood 1
+door front_g s 8 16.030 5.110 0.300 0.00 1.040 2.240 95.000 0.90 0 wood 1
+door front_g s 8 34.030 14.110 0.300 0.00 1.040 2.240 95.000 0.90 0 wood 1

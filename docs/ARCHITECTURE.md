@@ -799,7 +799,8 @@ not doors without something behind it."). ONE door system for every building:
 | station: 2 back doors | steel | world doors with closers, onto the back of the mart / the kitchen |
 | station: 2 wet rooms | signed doors | world doors, onto the (bare) wet room |
 | the castle's gate | 2 leaves | its own older code (`props.cpp init_doors`) - not moved to the system |
-| office (lobby gap, core door), villas x4, control house, pump house, chapel, tower lobby, hospital (main, emergency, stair cores), airfield (hangar side doors, tower, guard hut, ops building 7), quarry cabins x3 | | NOT DONE: as before (open gaps, a leaf modelled open, or a door painted on a solid wall). Each needs `put_door` in its script, and a room behind the painted ones |
+| the officers' villas x4 | front doors | world doors with their frames, shut; onto the house (`tools/houses/make_houses.py`) |
+| office (lobby gap, core door), control house, pump house, chapel, tower lobby, hospital (main, emergency, stair cores), airfield (hangar side doors, tower, guard hut, ops building 7), quarry cabins x3 | | NOT DONE: as before (open gaps, a leaf modelled open, or a door painted on a solid wall). Each needs `put_door` in its script, and a room behind the painted ones |
 
 **Asphalt on a mesh is the ground's road** (`shaders/road_field.glsl`, `road_at.glsl`, `road_sheen.glsl`,
 `road_mesh.glsl`; material 16). Aprons, mouths, car parks and forecourts are meshes with the asphalt texture (slot 32 or
@@ -808,7 +809,7 @@ met. Now the functions the ground uses for its road are files both include: a me
 asphalt calls `road_mesh_surface` in the G-buffer pass (`cube.frag`) - the same albedo, grain, wheel tracks, tar and
 gloss, sampled in the world's coordinates - and is lit in `deferred_lighting.frag` by the ground's rules (the wrapped
 sun with the terrain's contrast, `road_sheen`). `VIBE_NO_ROAD_MESH=1` is the old look. Measured at the tower's gate at
-noon (`world2_c1.png`): see the report of the day; NOT matched yet: the sky's fill (the same formula weighs about
+noon (`world2_c1.png`, mean colour of a box each side of the seam): in the sun the mesh 72/78/85 beside the ground's 73/81/92, in the gate's shade 20/28/38 beside 15/24/34 (before: the mesh a plain smooth grey, `world2_c1_before.png`). At low sun the mesh is still up to a fifth brighter (`world2_c2.png`). NOT matched yet: the grain's size close up (the ground's comes from its baked texture),  the sky's fill (the same formula weighs about
 twice as much in the deferred pass - cause not found; it is dropped where bounce rays are traced), the seam's dark lip
 (the ground's displacement lifts its asphalt, the mesh lies 8 mm up), paint that ends at the seam, wet weather.
 The joins of the road network and their state: the tower's gate - tone close, lip open; the launch mouth, the station's
