@@ -126,6 +126,14 @@ void prepare_mesh_lods(const Vertex* verts, size_t vertex_count, const uint32_t*
     g_stash.push_back({ verts, vertex_count, indices, index_count, std::move(L) });
 }
 
+void stash_mesh_lods(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count, MeshLods lods) {
+    std::lock_guard<std::mutex> lk(g_stash_mutex);
+    for (auto it = g_stash.begin(); it != g_stash.end();)
+        it = (it->v == verts && it->i == indices) ? g_stash.erase(it) : it + 1;
+    if (g_stash.size() >= kStashMax + g_stash_many) g_stash.erase(g_stash.begin());
+    g_stash.push_back({ verts, vertex_count, indices, index_count, std::move(lods) });
+}
+
 void prepare_mesh_lods_many(const std::vector<MeshLodAsk>& asks_in) {
     if (asks_in.empty()) return;
     std::vector<MeshLodAsk> asks = asks_in;

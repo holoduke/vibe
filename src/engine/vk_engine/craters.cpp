@@ -314,7 +314,7 @@ void VulkanEngine::drop_loose_objects(glm::vec3 pos, float radius) {
             const int gi = castle_of_level_mesh_[size_t(L.mesh[k])];
             if (gi < 0 || size_t(gi) >= castle_meshes_.size()) continue;
             CastleMeshGpu& g = castle_meshes_[size_t(gi)];
-            if (L.v1[k] > g.mesh.vertex_count) continue;
+            if (L.v1[k] > g.mesh.vertex_count || !g.mesh.vertex_buffer) continue;      // (no buffer: a place's part that is not in)
             const VkDeviceSize bytes = VkDeviceSize(L.v1[k] - L.v0[k]) * sizeof(Vertex);
             VkBufferCreateInfo bci{};
             bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;

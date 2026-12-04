@@ -13,6 +13,10 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/static_clusters.h"
+#include "engine/vk_engine/state/place_stream.h"
+#include "engine/world_places.h"
+#include "engine/globe.h"
+#include "engine/jobs.h"
 #include "engine/vk_engine/river_stream.h"
 #include <unordered_map>
 #include <algorithm>
@@ -117,6 +121,7 @@ VulkanEngine::CastleMeshGpu VulkanEngine::make_mesh_part(const game::LevelMesh& 
 void VulkanEngine::init_castle_meshes() {
     size_t total_tris = 0;
     castle_of_level_mesh_.assign(world_.meshes.size(), -1);
+    PlaceStreamState::setup(*this);          // (which mesh is of which place: state/place_stream.h "places stream")
     {   // every part's levels of detail read (the first time ever: made) on all cores, taken by make_mesh_part
         // below (engine/mesh_lod.h "many meshes at once": 8.3 s of a first-ever start, one after the other)
         static const bool no_lod = std::getenv("VIBE_NO_MESH_LOD") != nullptr;
@@ -130,23 +135,36 @@ void VulkanEngine::init_castle_meshes() {
         const auto& lm = world_.meshes[lmi];
         if (lm.verts.empty() || lm.idx.empty()) continue;
         castle_of_level_mesh_[lmi] = int(castle_meshes_.size());
-        castle_meshes_.push_back(make_mesh_part(lm));
+        // (a place's part: only its far version now, the part itself when the player comes near)
+        if (const int pl = pstream_->lm_place[lmi]; pl >= 0) { CastleMeshGpu g = PlaceStreamState::make_far(*this, lmi, pl); castle_meshes_.push_back(g); }
+        else castle_meshes_.push_back(make_mesh_part(lm));
         total_tris += lm.idx.size() / 3;
     }
     drop_prepared_mesh_lods();
     log::infof("[castle] %zu static mesh parts, %zu tris", castle_meshes_.size(), total_tris);
+    {
+        PlaceStreamState& S = *pstream_;
+        S.far_ver.resize(castle_meshes_.size()); S.fresh.resize(castle_meshes_.size(), 0);
+        size_t n = 0;
+        for (const auto& P : S.places) { n += P.parts.size(); if (!P.parts.empty()) log::infof("[places] %s: %zu parts, %zu triangles stream", P.id.c_str(), P.parts.size(), P.tris); }
+        log::infof("[places] %zu parts of %zu places stream: %zu triangles whole, %zu as their far versions at the start%s", n, S.places.size(), S.full_tris, S.far_tris, S.off ? " - OFF (VIBE_NO_PLACE_STREAM)" : "");
+    }
     init_static_clusters();
     init_landmarks();        // (what is seen from far further than anything is streamed: landmarks.cpp)
 }
 
-void VulkanEngine::build_castle_mesh_blas() { build_mesh_part_blas(castle_meshes_); }
+void VulkanEngine::build_castle_mesh_blas() {
+    PlaceStreamState::prime(*this);          // (the places round where the player stands: whole before the first frame)
+    build_mesh_part_blas(castle_meshes_);
+    if (pstream_) build_mesh_part_blas(pstream_->far_ver);
+}
 
 void VulkanEngine::build_mesh_part_blas(std::vector<CastleMeshGpu>& parts) {
     const uint32_t shared_families[2] = { graphics_queue_family_, compute_queue_family_ };
     const VkSharingMode rt_sharing = compute_queue_distinct_
         ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
     for (auto& g : parts) {
-        if (g.blas) continue;
+        if (g.blas || !g.mesh.vertex_buffer) continue;      // (no buffers: a place's part that is not in - state/place_stream.h)
         const uint32_t tri_count = g.mesh.index_count / 3;
         VkAccelerationStructureGeometryTrianglesDataKHR tri{};
         tri.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
@@ -245,10 +263,13 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     if (!uncached && mesh_parts_frame_ == frame_number_) return mesh_parts_now_;
     mesh_parts_frame_ = frame_number_;
     mesh_parts_now_.clear();
+    PlaceStreamState::tick(*this);           // (places come in and are given back here, once a frame, before the list is made)
     airfield_jet_parts(mesh_parts_now_);                                                                     // (the aircraft near the eye: first, so that the ray-tracing structure always has room for them - airfield.cpp)
     const size_t n_jets = mesh_parts_now_.size();
     // (home's own parts only in home's chart: in any other the same coordinates are another place)
-    if (globe::current().home) for (const auto& g : castle_meshes_) mesh_parts_now_.push_back(&g);
+    if (globe::current().home)
+        for (size_t i = 0; i < castle_meshes_.size(); ++i)
+            if (const CastleMeshGpu* g = PlaceStreamState::shown(*this, i)) mesh_parts_now_.push_back(g);      // (the part, or its far version)
     if (site_here()) for (const auto& g : site_meshes_) mesh_parts_now_.push_back(&g);
     for (const auto& ch : hw_chunks_) for (const auto& g : ch.second) mesh_parts_now_.push_back(&g);
     const size_t n_before_rocks = mesh_parts_now_.size();
@@ -338,6 +359,7 @@ void VulkanEngine::destroy_castle_meshes() {
     scree_destroy();
     river_stream::destroy(allocator_);
     destroy_jeep();
+    PlaceStreamState::destroy(*this);
     destroy_mesh_parts(castle_meshes_);
 }
 
@@ -516,6 +538,266 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
         log::infof("[mesh-lod] parts drawn from the CPU: %zu whole, at levels 1..8: %zu %zu %zu %zu %zu %zu %zu %zu; %zu too small or far cut; %zu triangles instead of %zu",
                    lod_parts[0], lod_parts[1], lod_parts[2], lod_parts[3], lod_parts[4], lod_parts[5], lod_parts[6], lod_parts[7], lod_parts[8],
                    lod_parts[kMeshLods + 1], lod_tris[0], lod_tris[1]);
+}
+
+// ------------------------------------------------------------------ places stream (state/place_stream.h)
+namespace {
+bool ps_in_outline(const places::Place& p, float x, float z) {
+    const auto one = [&](places::Shape k, const glm::vec4& a) {
+        if (k == places::Shape::Rect) return x > a.x && x < a.z && z > a.y && z < a.w;
+        return k == places::Shape::Disc && glm::distance(glm::vec2(x, z), glm::vec2(a.x, a.y)) < a.z;
+    };
+    for (const auto& m : p.more) if (one(m.first, m.second)) return true;
+    return one(p.shape, p.a);
+}
+float ps_outline_area(const places::Place& p) {
+    const auto one = [](places::Shape k, const glm::vec4& a) {
+        if (k == places::Shape::Rect) return (a.z - a.x) * (a.w - a.y);
+        return k == places::Shape::Disc ? 3.14159265f * a.z * a.z : 0.0f;
+    };
+    float s = one(p.shape, p.a);
+    for (const auto& m : p.more) s += one(m.first, m.second);
+    return s;
+}
+double ps_now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+}  // namespace
+
+void VulkanEngine::PlaceStreamState::setup(VulkanEngine& E) {
+    if (!E.pstream_) E.pstream_ = new PlaceStreamState();
+    PlaceStreamState& S = *E.pstream_;
+    S.off = std::getenv("VIBE_NO_PLACE_STREAM") != nullptr;
+    S.log = std::getenv("VIBE_LOG_PLACES") != nullptr;
+    S.far_only = std::getenv("VIBE_PLACE_FAR_ONLY") != nullptr;
+    if (const char* e = std::getenv("VIBE_PLACE_IN")) { const float v = float(std::atof(e)); if (v >= 30.0f) { S.r_in = v; S.r_out = v * 1.33f; } }
+    if (const char* e = std::getenv("VIBE_PLACE_OUT")) { const float v = float(std::atof(e)); if (v > S.r_in) S.r_out = v; }
+    S.places.clear();
+    S.lm_place.assign(E.world_.meshes.size(), -1);
+    if (S.off) return;
+    // The place a mesh stands in: the SMALLEST outline its box's middle is in (a place inside a larger one is
+    // its own stream). Not an outline of a square kilometre or more: that is a district, not a place to load
+    // as one (home's 2 km tile is such a block of the file).
+    const places::Registry& R = places::home();
+    std::unordered_map<const places::Place*, int> slot;
+    for (size_t lmi = 0; lmi < E.world_.meshes.size(); ++lmi) {
+        const game::LevelMesh& lm = E.world_.meshes[lmi];
+        if (lm.verts.empty() || lm.idx.empty()) continue;
+        if (lm.tex_albedo == -3 || lm.sway || lm.triplanar || lm.card_index_start != 0xFFFFFFFFu) continue;
+        const glm::vec3 c = 0.5f * (lm.bmin + lm.bmax);
+        const places::Place* best = nullptr;
+        float best_area = 1.0e6f;
+        for (const places::Place& p : R.all()) {
+            if (p.shape != places::Shape::Disc && p.shape != places::Shape::Rect) continue;
+            const float a = ps_outline_area(p);
+            if (a < best_area && ps_in_outline(p, c.x, c.z)) { best = &p; best_area = a; }
+        }
+        if (!best) continue;
+        auto it = slot.find(best);
+        if (it == slot.end()) { it = slot.emplace(best, int(S.places.size())).first; S.places.emplace_back(); S.places.back().id = best->id; }
+        S.lm_place[lmi] = it->second;
+    }
+}
+
+// The far version of world_.meshes[lmi], kept in S.far_ver by the slot the caller is about to fill; returns
+// the slot's part: empty (no vertex buffer), or - when the part has nothing coarser worth having - the part
+// itself, whole and resident (then it is taken out of its place's stream).
+VulkanEngine::CastleMeshGpu VulkanEngine::PlaceStreamState::make_far(VulkanEngine& E, size_t lmi, int place) {
+    PlaceStreamState& S = *E.pstream_;
+    game::LevelMesh& lm = E.world_.meshes[lmi];
+    const size_t slot = E.castle_meshes_.size();
+    if (S.far_ver.size() <= slot) { S.far_ver.resize(slot + 1); S.fresh.resize(slot + 1, 0); }
+    const bool fine = lm.show_m > 0.0f && lm.show_m < S.r_in;      // (fine detail: not drawn from far anyway - no far version)
+    MeshLods L;
+    int lvl = -1;
+    if (!fine) {
+        L = build_mesh_lods_cached(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size());
+        for (int k = 0; k < L.levels; ++k) if (L.count[k] >= 3 && (lvl < 0 || L.error[k] <= kFarError)) lvl = k;
+        // (nothing coarser, or what there is saves under a third: the part stays whole, as before)
+        if (lvl < 0 || size_t(L.count[lvl]) * 3 > lm.idx.size() * 2) { S.lm_place[lmi] = -1; return E.make_mesh_part(lm); }
+    }
+    // (the part's material, bounds and switches without its arrays)
+    std::vector<game::LevelVertex> keep_v; std::vector<uint32_t> keep_i;
+    keep_v.swap(lm.verts); keep_i.swap(lm.idx);
+    game::LevelMesh fm = lm;
+    keep_v.swap(lm.verts); keep_i.swap(lm.idx);
+    CastleMeshGpu shell{};
+    if (!fine) {
+        std::vector<uint32_t> remap(lm.verts.size(), 0xFFFFFFFFu);
+        fm.idx.reserve(L.count[lvl]);
+        for (uint32_t i = 0; i < L.count[lvl]; ++i) {
+            const uint32_t v = L.indices[size_t(L.first[lvl]) + i];
+            uint32_t& r = remap[v];
+            if (r == 0xFFFFFFFFu) { r = uint32_t(fm.verts.size()); fm.verts.push_back(lm.verts[v]); }
+            fm.idx.push_back(r);
+        }
+        S.far_ver[slot] = E.make_mesh_part(fm);
+        S.far_tris += fm.idx.size() / 3;
+        shell = S.far_ver[slot];
+    } else {
+        // (the fields a part gets from its mesh, without a mesh: made from one triangle of it and that freed)
+        fm.verts.assign(lm.verts.begin(), lm.verts.begin() + 3); fm.idx = { 0, 1, 2 };
+        std::vector<CastleMeshGpu> one{ E.make_mesh_part(fm) };
+        shell = one[0];
+        E.destroy_mesh_parts(one);
+    }
+    S.full_tris += lm.idx.size() / 3;
+    // The slot: the part's own fields, no buffers, no levels - and the mesh's real counts (the static
+    // clusters ask them when they take the part: cluster_draw.cpp).
+    shell.mesh = Mesh{};
+    shell.mesh.vertex_count = uint32_t(lm.verts.size());
+    shell.mesh.index_count = uint32_t(lm.idx.size());
+    shell.blas = VK_NULL_HANDLE; shell.blas_buf = VK_NULL_HANDLE; shell.blas_alloc = nullptr; shell.blas_addr = 0;
+    shell.lod_levels = 0;
+    shell.bmin = lm.bmin; shell.bmax = lm.bmax;
+    Place& P = S.places[size_t(place)];
+    P.parts.push_back(int(slot)); P.lmi.push_back(int(lmi));
+    P.bmin = glm::min(P.bmin, lm.bmin); P.bmax = glm::max(P.bmax, lm.bmax);
+    P.tris += lm.idx.size() / 3;
+    return shell;
+}
+
+// One part of a place onto the card, whole (its levels are in P.lods[k], read on the worker).
+bool VulkanEngine::PlaceStreamState::load_part(VulkanEngine& E, Place& P, size_t k) {
+    PlaceStreamState& S = *E.pstream_;
+    const size_t slot = size_t(P.parts[k]);
+    CastleMeshGpu& g = E.castle_meshes_[slot];
+    if (g.mesh.vertex_buffer) return false;
+    const game::LevelMesh& lm = E.world_.meshes[size_t(P.lmi[k])];
+    if (k < P.lods.size())
+        stash_mesh_lods(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size(), std::move(P.lods[k]));
+    std::vector<CastleMeshGpu> one{ E.make_mesh_part(lm) };
+    one[0].cl_part = g.cl_part; one[0].cl_count = g.cl_count; one[0].cl_cmd_base = g.cl_cmd_base;      // (its clusters: their lists are over these same corners)
+    E.build_mesh_part_blas(one);
+    g = one[0];
+    S.fresh[slot] = 1;
+    return true;
+}
+
+void VulkanEngine::PlaceStreamState::give_back(VulkanEngine& E, Place& P) {
+    PlaceStreamState& S = *E.pstream_;
+    std::vector<CastleMeshGpu> gone;
+    for (int slot : P.parts) {
+        CastleMeshGpu& g = E.castle_meshes_[size_t(slot)];
+        if (!g.mesh.vertex_buffer) continue;
+        gone.push_back(g);
+        const uint32_t nv = g.mesh.vertex_count, ni = g.mesh.index_count;
+        g.mesh = Mesh{}; g.mesh.vertex_count = nv; g.mesh.index_count = ni;
+        g.blas = VK_NULL_HANDLE; g.blas_buf = VK_NULL_HANDLE; g.blas_alloc = nullptr; g.blas_addr = 0;
+        g.lod_levels = 0; g.lod_shown = -2; g.lod_from = -2;
+        S.fresh[size_t(slot)] = 0;
+    }
+    if (!gone.empty()) { S.retired.emplace_back(12, std::move(gone)); ++E.hw_gen_; }
+    P.lods.clear(); P.lods.shrink_to_fit();
+    P.next = 0;
+    P.stage = Out;
+}
+
+void VulkanEngine::PlaceStreamState::prime(VulkanEngine& E) {
+    if (!E.pstream_) return;
+    PlaceStreamState& S = *E.pstream_;
+    if (S.off || S.far_only) return;
+    const glm::vec3 eye = E.player_.eye_position();
+    const double t0 = ps_now();
+    size_t parts = 0, tris = 0;
+    for (Place& P : S.places) {
+        if (P.parts.empty() || glm::distance(eye, glm::clamp(eye, P.bmin, P.bmax)) >= S.r_in) continue;
+        std::vector<MeshLodAsk> asks;
+        for (int lmi : P.lmi) { const game::LevelMesh& lm = E.world_.meshes[size_t(lmi)]; asks.push_back({ reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size() }); }
+        prepare_mesh_lods_many(asks);
+        for (size_t k = 0; k < P.parts.size(); ++k) if (load_part(E, P, k)) ++parts;
+        drop_prepared_mesh_lods();
+        P.next = P.parts.size(); P.stage = In; tris += P.tris;
+        log::infof("[places] %s is in at the start: %zu parts, %zu triangles", P.id.c_str(), P.parts.size(), P.tris);
+    }
+    if (parts) log::infof("[places] round the player at the start: %zu parts, %zu triangles, %.0f ms", parts, tris, (ps_now() - t0) * 1000.0);
+}
+
+void VulkanEngine::PlaceStreamState::tick(VulkanEngine& E) {
+    if (!E.pstream_) return;
+    PlaceStreamState& S = *E.pstream_;
+    if (S.off || S.ticked == E.frame_number_) return;
+    S.ticked = E.frame_number_;
+    for (auto it = S.retired.begin(); it != S.retired.end();) {
+        if (--it->first > 0) { ++it; continue; }
+        E.destroy_mesh_parts(it->second);
+        it = S.retired.erase(it);
+    }
+    if (S.far_only) return;
+    const bool home = globe::current().home;
+    const glm::vec3 eye = E.player_.eye_position();
+    size_t budget = kFrameTris;
+    for (Place& P : S.places) {
+        if (P.parts.empty()) continue;
+        const float d = home ? glm::distance(eye, glm::clamp(eye, P.bmin, P.bmax)) : 1e9f;
+        switch (P.stage) {
+        case Out:
+            if (d < S.r_in) {
+                // (each part's levels read - a new model's: made - on a worker; the arrays are the level's own and stay)
+                std::vector<MeshLodAsk> asks;
+                for (int lmi : P.lmi) { const game::LevelMesh& lm = E.world_.meshes[size_t(lmi)]; asks.push_back({ reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size() }); }
+                P.job = std::async(std::launch::async, [asks]() { jobs::Background bg;
+                    std::vector<MeshLods> out(asks.size());
+                    for (size_t k = 0; k < asks.size(); ++k) out[k] = build_mesh_lods_cached(asks[k].verts, asks[k].vertex_count, asks[k].indices, asks[k].index_count);
+                    return out; });
+                P.t_ask = ps_now(); P.stage = Preparing;
+                if (S.log) log::infof("[places] %s: reading (%.0f m off)", P.id.c_str(), double(d));
+            }
+            break;
+        case Preparing:
+            if (P.job.valid() && P.job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) { P.lods = P.job.get(); P.next = 0; P.stage = Building; }
+            break;
+        case Building: {
+            if (d > S.r_out) { give_back(E, P); break; }
+            bool any = false;
+            while (P.next < P.parts.size() && budget > 0) {
+                const size_t t = E.world_.meshes[size_t(P.lmi[P.next])].idx.size() / 3;
+                if (load_part(E, P, P.next)) any = true;
+                ++P.next;
+                budget = budget > t ? budget - t : 0;
+            }
+            if (any) ++E.hw_gen_;
+            if (P.next >= P.parts.size()) {
+                P.lods.clear(); P.lods.shrink_to_fit();
+                P.stage = In;
+                log::infof("[places] %s is in: %zu parts, %zu triangles, %.0f ms after it was asked for (%.0f m off)", P.id.c_str(), P.parts.size(), P.tris, (ps_now() - P.t_ask) * 1000.0, double(d));
+            }
+            break; }
+        case In:
+            if (d > S.r_out) {
+                give_back(E, P);
+                log::infof("[places] %s given back (%.0f m off): its far version stands", P.id.c_str(), double(d));
+            }
+            break;
+        }
+    }
+    if (S.log && E.frame_number_ % 600 == 0) {
+        size_t in = 0, tris = 0;
+        for (const Place& P : S.places) if (P.stage == In) { ++in; tris += P.tris; }
+        log::infof("[places] %zu of %zu places whole (%zu triangles); streamed parts: %zu triangles whole, %zu as far versions", in, S.places.size(), tris, S.full_tris, S.far_tris);
+    }
+}
+
+const VulkanEngine::CastleMeshGpu* VulkanEngine::PlaceStreamState::shown(VulkanEngine& E, size_t slot) {
+    const CastleMeshGpu& g = E.castle_meshes_[slot];
+    PlaceStreamState* S = E.pstream_;
+    if (!S || slot >= S->far_ver.size()) return g.mesh.vertex_buffer ? &g : nullptr;
+    const CastleMeshGpu& f = S->far_ver[slot];
+    if (g.mesh.vertex_buffer) {
+        // (made a moment ago: its far version stands until its ray-tracing structure is built - no frame without its shadow)
+        if (S->fresh[slot] && f.mesh.vertex_buffer && g.blas && gpu_async_as_pending(uint64_t(g.blas))) return &f;
+        S->fresh[slot] = 0;
+        return &g;
+    }
+    return f.mesh.vertex_buffer ? &f : nullptr;
+}
+
+void VulkanEngine::PlaceStreamState::destroy(VulkanEngine& E) {
+    if (!E.pstream_) return;
+    PlaceStreamState& S = *E.pstream_;
+    for (Place& P : S.places) if (P.job.valid()) P.job.wait();
+    for (auto& r : S.retired) E.destroy_mesh_parts(r.second);
+    E.destroy_mesh_parts(S.far_ver);
+    delete E.pstream_;
+    E.pstream_ = nullptr;
 }
 
 } // namespace vibe

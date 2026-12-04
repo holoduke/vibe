@@ -77,6 +77,9 @@ int pick_mesh_lod(const float* err, const uint32_t* count, int levels, uint32_t 
 // same arrays (as prepare_mesh_lods keeps one). A first-ever start made the levels of the level's 621
 // static parts one after the other on the main thread: 8.3 s. Call drop_prepared_mesh_lods() when the
 // calls are done (what was asked for and never taken is let go). Main thread; blocks until all are in.
+// Levels worked out elsewhere (a worker's build_mesh_lods_cached, kept by its caller) handed to the next
+// build_mesh_lods_cached for the same arrays. Any thread.
+void stash_mesh_lods(const Vertex* verts, size_t vertex_count, const uint32_t* indices, size_t index_count, MeshLods lods);
 struct MeshLodAsk { const Vertex* verts; size_t vertex_count; const uint32_t* indices; size_t index_count; };
 void prepare_mesh_lods_many(const std::vector<MeshLodAsk>& asks);
 void drop_prepared_mesh_lods();

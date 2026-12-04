@@ -42,6 +42,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/part_impostor.h"
+#include "engine/vk_engine/state/place_stream.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_pipelines.h"
 #include "engine/frustum.h"
@@ -339,7 +340,9 @@ void VulkanEngine::part_imp_frame(VkCommandBuffer cmd) {
         S.groups[key].parts.push_back(&g);
     };
     const globe::Chart& gc = globe::current();
-    if (gc.home) for (const auto& g : castle_meshes_) add(g);
+    if (gc.home)
+        for (size_t i = 0; i < castle_meshes_.size(); ++i)
+            if (const CastleMeshGpu* g = PlaceStreamState::shown(*this, i)) add(*g);      // (a place's part or its far version: state/place_stream.h)
     if (site_here()) for (const auto& g : site_meshes_) add(g);
     for (const auto& ch : hw_chunks_) for (const auto& g : ch.second) add(g);
     if (!gc.high && gc.site < 0) for (const auto& g : landmark_parts_) add(g);

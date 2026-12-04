@@ -2933,6 +2933,8 @@ private:
     // (the state of this is private to its own files: vk_engine/state/static_clusters.h)
     struct StaticClusterState;
     StaticClusterState* scl_ = nullptr;
+    struct PlaceStreamState;                           // (places stream: vk_engine/state/place_stream.h, castle_mesh.cpp)
+    PlaceStreamState* pstream_ = nullptr;
     struct SclPart {                                   // one clustered mesh part
         VkBuffer      ib_coarse = VK_NULL_HANDLE, ib_full = VK_NULL_HANDLE;   // simplified levels (resident) / all levels (streamed in)
         VmaAllocation coarse_alloc = nullptr, full_alloc = nullptr;
