@@ -1261,9 +1261,11 @@ void dl_main() {
         for (int i = 0; i < nb; ++i) {
             vec4 pb = scene.people_blob[i];
             vec3 d = world_pos - pb.xyz;
-            if (abs(d.y) > 0.45 || abs(d.x) > pb.w || abs(d.z) > pb.w) continue;
+            // (2026-12-04, "weird shadow at the feet of player and npcs": within 0.3 m of the feet's height - it lay on a
+            //  car's bonnet and a low wall beside somebody as well - and 0.42 at its middle, not 0.55)
+            if (abs(d.y) > 0.30 || abs(d.x) > pb.w || abs(d.z) > pb.w) continue;
             float k = 1.0 - smoothstep(0.08, pb.w, length(d.xz));
-            shade *= 1.0 - 0.55 * k * k * (1.0 - smoothstep(0.15, 0.45, abs(d.y)));
+            shade *= 1.0 - 0.42 * k * k * (1.0 - smoothstep(0.10, 0.30, abs(d.y)));
         }
         // (kept apart from the occlusion: a floor indoors is lit by bounce light and by what it mirrors, which the
         //  occlusion does not touch - as part of it the shade did not show at all)
@@ -2560,8 +2562,11 @@ void dl_main() {
             point_term += diff_albedo * scene.fx_light_col[i].rgb * (fall * w);
         }
     }
-    vec3 lit = sun_term * mix(1.0, people_shade, 0.2) +
-               (ambient_term + spec_ambient + sky_fill + point_term + diff_albedo * gi_indirect) * people_shade;
+    // (2026-12-04: the shade under somebody is the light of the PLACE he keeps off the floor - the sky's, the bounce.
+    //  The sun and the lamps have shadows of their own, traced: with the shade over them as well everybody under a
+    //  lamp stood in a dark disc next to his shadow.)
+    vec3 lit = sun_term + point_term +
+               (ambient_term + spec_ambient + sky_fill + diff_albedo * gi_indirect) * people_shade;
     if (pfx) {
         const vec3 kYp = vec3(0.2126, 0.7152, 0.0722);
         float amb_l = dot(ambient_combined, kYp);
