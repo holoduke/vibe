@@ -1640,15 +1640,16 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
     // brakes hold the car, the rear wheels spin under full power - the engine screams, the rear
     // tyres smoke and squeal (jeep_marks, car_tyre_audio). Let go of the handbrake with the
     // throttle still down and it launches. Held until the handbrake is let go; at speed the
-    // handbrake is the handbrake (a slide). VIBE_TEST_BURNOUT=<s0>,<s1>: held from s0 to s1
-    // seconds at the wheel, the throttle down until 4 s after (tests).
+    // handbrake is the handbrake (a slide). VIBE_TEST_BURNOUT=<s0>,<s1>[,<steer>[,<hold>]]: held from s0 to s1
+    // seconds at the wheel, the throttle down until <hold> (4) s after, the wheel at <steer> (-1..1; with a
+    // long hold: round and round on the power) (tests).
     {
         static const char* tb = std::getenv("VIBE_TEST_BURNOUT");
         if (tb) {
-            static float s0 = 1.0f, s1 = 4.0f, tt = 0.0f; static bool rd = false;
-            if (!rd) { rd = true; std::sscanf(tb, "%f,%f", &s0, &s1); }
+            static float s0 = 1.0f, s1 = 4.0f, tt = 0.0f, st = 0.0f, hold = 4.0f; static bool rd = false;
+            if (!rd) { rd = true; std::sscanf(tb, "%f,%f,%f,%f", &s0, &s1, &st, &hold); }
             tt += dt;
-            hand = (tt > s0 && tt < s1) ? 1.0f : 0.0f; throttle = (tt > s0 && tt < s1 + 4.0f) ? 1.0f : 0.0f; steer_in = 0.0f;
+            hand = (tt > s0 && tt < s1) ? 1.0f : 0.0f; throttle = (tt > s0 && tt < s1 + hold) ? 1.0f : 0.0f; steer_in = st;
             if (static float lt = 0.0f; tt - lt > 0.5f && tt < s1 + 5.0f) {
                 lt = tt;
                 log::infof("[jeep] burnout test %.1f s: %s, %.1f km/h, %.0f rpm, gear %d, rear wheels %.1f / %.1f rad/s, front %.1f / %.1f, squeal %.2f, puffs %zu",
@@ -2253,8 +2254,8 @@ void VulkanEngine::jeep_after_sim(float dt) {
     }
     // (it swings round after the car more slowly while the car tumbles)
     J.cam_yaw += std::remainder(car_yaw - J.cam_yaw, 6.2831853f) * std::min(1.0f, dt * glm::mix(4.5f, 1.2f, J.cam_tumble));
-    // (VIBE_TEST_JEEP_ORBIT=<yaw>[,<pitch>][,<distance>]: the view held round the car - tests)
-    if (static const char* ob = std::getenv("VIBE_TEST_JEEP_ORBIT"); ob) { float d = J.cam_dist; std::sscanf(ob, "%f,%f,%f", &J.orbit_yaw, &J.orbit_pitch, &d); J.cam_dist = d; }
+    // (VIBE_TEST_JEEP_ORBIT=<yaw>[,<pitch>][,<distance>][,<rad/s>]: the view held round the car, or going round it at a steady rate - tests)
+    if (static const char* ob = std::getenv("VIBE_TEST_JEEP_ORBIT"); ob) { float d = J.cam_dist, spin = 0.0f; static float turned = 0.0f; std::sscanf(ob, "%f,%f,%f,%f", &J.orbit_yaw, &J.orbit_pitch, &d, &spin); J.cam_dist = d; turned += spin * dt; J.orbit_yaw += turned; }
     player_.yaw = J.cam_yaw + J.orbit_yaw;
     player_.pitch = kPitch + J.orbit_pitch;
     last_yaw = player_.yaw; last_pitch = player_.pitch;

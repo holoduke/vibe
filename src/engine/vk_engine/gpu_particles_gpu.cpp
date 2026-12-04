@@ -381,7 +381,7 @@ void VulkanEngine::gpu_particles_update(VkCommandBuffer cmd) {
         P.field = glm::vec4(float(std::min(vs.size() / 2, size_t(32))), float(std::min(ls.size() / 2, size_t(4))), float(gpup::smoke_quality()), 0.0f);
         if (smoke_air() == 1) P.field.x = 0.0f;                  // (VIBE_SMOKE_AIR=1: the grid alone)
         P.fluid = glm::vec4(glm::vec3(sair), sair.w > 0.5f && smoke_air() >= 1 ? 1.0f : 0.0f);
-        P.fluid2 = glm::vec4(smoke_look() >= 1 ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+        P.fluid2 = glm::vec4(smoke_look() >= 1 ? 1.0f : 0.0f, smoke_volume_drawing() ? 1.0f : 0.0f, 0.0f, 0.0f);
     }
 
     // ---- the passes
@@ -467,6 +467,8 @@ void VulkanEngine::gpu_particles_draw(VkCommandBuffer cmd) {
         vkCmdPushConstants(cmd, G.draw_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(dpc), &dpc);
         vkCmdDraw(cmd, 3, 1, 0, 0);
     }
+    // the smoke volume round a smoking car (smoke_volume.cpp: marched at half size, brought up here)
+    smoke_volume_draw(cmd);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G.draw);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, G.draw_layout, 0, 2, sets, 0, nullptr);
     vkCmdPushConstants(cmd, G.draw_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(dpc), &dpc);

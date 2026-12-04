@@ -162,6 +162,8 @@ void main() {
             // (dense where it is young - the core at the wheel - and thinning fast to a haze that hangs)
             float la = smoothstep(0.0, 0.03, k) * (0.45 * (1.0 - k) + 0.55 * pow(1.0 - k, 2.5));
             float a = clamp(A0.a * la * soft * near * vColor.a * 2.8, 0.0, 0.97);
+            // (inside the smoke volume the smoke is the volume's: the particle shows where the grid ends - smoke_volume.cpp)
+            if (P.fluid2.y > 0.5 && (int(vData.w + 0.5) & 64) == 0) a *= 0.45 * (1.0 - sv_inside(vWorld));   // (0.45: what leaves the grid has thinned)   // (64: flag 4, another car's smoke)
             if (a <= 0.003) discard;
             vec3 Rx = mir ? -vRight : vRight;
             #define SIX(d_) (dot(A0.rgb, max(vec3(dot(d_, Rx), dot(d_, vUp), dot(d_, V)), 0.0) * max(vec3(dot(d_, Rx), dot(d_, vUp), dot(d_, V)), 0.0)) + dot(A1.rgb, max(-vec3(dot(d_, Rx), dot(d_, vUp), dot(d_, V)), 0.0) * max(-vec3(dot(d_, Rx), dot(d_, vUp), dot(d_, V)), 0.0)))

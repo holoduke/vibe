@@ -1102,6 +1102,7 @@ void VulkanEngine::record_lighting_and_upscale(FrameData& frame) {
     { CPU_SCOPE("+gpu-particles"); gpu_particles_update(frame.command_buffer); }
     blood_fluid_upload(frame.command_buffer);       // (the pools that changed, to their texture layers: blood_fluid_gpu.cpp; drawn in render_fx)
     { CPU_SCOPE("+render-fx"); render_fx(frame.command_buffer); }
+    smoke_volume_motion(frame.command_buffer);      // (the smoke volume's own motion vectors where it covers the picture: smoke_volume.cpp)
     prof_mark(frame.command_buffer, "fx");
     { CPU_SCOPE("+rec-svgf"); render_svgf(frame.command_buffer, static_cast<uint32_t>(frame_number_)); }
     prof_mark(frame.command_buffer, "svgf");

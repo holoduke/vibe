@@ -41,7 +41,7 @@ shared uint part_sum[64];                                  // (mode 4)
 // ---- per kind (engine/gpu_particles.h Kind: smoke, dust, spark, debris, exhaust, spray, flame, tyre smoke) ----
 const float kGrav[8]   = float[8](0.0, 0.10, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0);      // x g
 const float kDrag[8]   = float[8](0.9, 1.4, 0.12, 0.04, 1.5, 0.30, 1.2, 1.1);    // 1/s, toward the air's velocity
-const float kWindK[8]  = float[8](1.0, 1.0, 0.3, 0.1, 1.0, 0.7, 0.8, 1.0);       // how much of the wind it takes
+const float kWindK[8]  = float[8](1.0, 1.0, 0.3, 0.1, 1.0, 0.7, 0.8, 0.28);      // how much of the wind it takes
 const float kBuoy[8]   = float[8](1.6, 0.15, 0.0, 0.0, 0.8, 0.0, 4.5, 0.45);      // m/s2 while hot
 const float kHeatT[8]  = float[8](5.0, 1.5, 1.0, 1.0, 3.0, 1.0, 0.8, 4.0);       // s, the heat's time constant
 const float kTurb[8]   = float[8](0.8, 0.5, 0.3, 0.0, 1.4, 0.1, 1.2, 0.7);       // m/s of curl-noise velocity
@@ -197,7 +197,7 @@ void main() {
         }
         float rad  = R.jit.w * (1.0 + R.extra.x * (rnd(s) * 2.0 - 1.0));
         float life = max(R.life.x * (1.0 + R.life.y * (rnd(s) * 2.0 - 1.0)), 0.05);
-        float kind = float(R.meta.z & 15u) + 16.0 * float(R.life.w > 0.5 ? 2 : 0);
+        float kind = float(R.meta.z & 15u) + 16.0 * float(R.life.w > 1.5 ? 4 : R.life.w > 0.5 ? 2 : 0);
         Particle q;
         q.pos_size = vec4(pos, rad);
         q.vel_age  = vec4(vel, 0.0);
@@ -227,6 +227,7 @@ void main() {
         if (!dies && (fl & 1) == 0 && dt > 0.0) {
             // the air: the global wind, the wind field round the camera, turbulence
             vec3 air = P.wind.xyz * kWindK[kind];
+            vec3 tracer = vec3(0.0); float tracer_w = 0.0;
             if (P.up.w > 0.5) {
                 vec3 centre = (floor(P.cam.xyz / 2.0) + 0.5) * 2.0;
                 vec3 uvw = ((p - centre) / 2.0 + 24.0) / 48.0;
@@ -241,18 +242,28 @@ void main() {
             if (P.field.x > 0.5 && (kind == K_TYRE || kind == K_SMOKE || kind == K_EXHAUST || kind == K_DUST)) air += vorton_vel(p) * (kind == K_TYRE ? 1.0 : 0.6);
             // (and is carried by the air the car and its wheels stir up: the fluid grid behind it - smoke_fluid.comp)
             if (P.fluid.w > 0.5 && (kind == K_TYRE || kind == K_SMOKE || kind == K_EXHAUST || kind == K_DUST)) {
-                vec3 ext = vec3(48.0, 24.0, 48.0) * 0.2;
+                vec3 ext = kSvCells * kSvCell;
                 vec3 uvw = (p - P.fluid.xyz) / ext;
                 if (all(greaterThan(uvw, vec3(0.0))) && all(lessThan(uvw, vec3(1.0)))) {
-                    vec3 e = min(uvw, 1.0 - uvw) * vec3(48.0, 24.0, 48.0);
-                    float fade = clamp(min(e.x, min(e.y + 2.0, e.z)) / 3.0, 0.0, 1.0);
-                    air += textureLod(u_sair, uvw, 0.0).xyz * fade;
+                    vec3 e = min(uvw, 1.0 - uvw) * kSvCells;
+                    float fade = clamp(min(e.x, min(e.y + 4.0, e.z)) / 6.0, 0.0, 1.0);
+                    vec3 sa = textureLod(u_sair, uvw, 0.0).xyz;
+                    air += sa * fade;
+                    // (the smoke itself is in the grid and drawn from it: the car's own tyre-smoke particles, hidden in
+                    //  there, only mark where that smoke goes - carried as the grid's smoke is, the ground wind and
+                    //  the grid's air, no lift of their own - so they come out where the smoke comes out and take over)
+                    if (kind == K_TYRE && P.fluid2.y > 0.5 && (fl & 4) == 0) {
+                        float h = max(p.y - (P.fluid.y + 3.0 * kSvCell), 0.0);
+                        tracer = P.wind.xyz * min(0.14 + 0.09 * sqrt(h), 0.36) + sa;
+                        tracer_w = clamp(min(e.x, min((kSvCells.y - uvw.y * kSvCells.y), e.z)) / 6.0, 0.0, 1.0);
+                    }
                 }
             }
             float heat = exp(-age / kHeatT[kind]) * ((fl & 2) != 0 ? 1.6 : 1.0);
             vec3 acc = vec3(0.0, -9.81 * kGrav[kind] + kBuoy[kind] * heat, 0.0);
             v += acc * dt;
             v = air + (v - air) * exp(-kDrag[kind] * dt);
+            if (tracer_w > 0.0) v = mix(v, tracer, tracer_w * (1.0 - exp(-25.0 * dt)));
             vec3 pn = p + v * dt;
             vec3 hp, hn;
             if (collide(pn, v, r, q.info.w, dt, hp, hn)) {

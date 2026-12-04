@@ -262,16 +262,107 @@ TEST_CASE("a wheel that smokes at all gives puffs enough to overlap, thinner one
     CHECK(full.rate == Catch::Approx(95.0f * full.smoke).margin(0.5));
 }
 
-TEST_CASE("the air grid lies in whole cells and keeps two of them under the road", "[smoke]") {
+TEST_CASE("the smoke volume lies in whole cells and keeps three of them under the road", "[smoke]") {
     using namespace vibe::smokevol;
     const glm::ivec3 c = origin_cell(glm::vec3(100.03f, 0.0f, -50.07f), 12.31f);
     const glm::vec3 o = origin_world(c);
-    CHECK(o.y <= 12.31f - 2.0f * kCell + 1e-4f);
-    CHECK(o.y > 12.31f - 3.0f * kCell);
+    CHECK(o.y <= 12.31f - 3.0f * kCell + 1e-4f);
+    CHECK(o.y > 12.31f - 4.0f * kCell);
     CHECK(std::abs((o.x + 0.5f * kNX * kCell) - 100.03f) <= kCell);
     CHECK(std::abs((o.z + 0.5f * kNZ * kCell) - (-50.07f)) <= kCell);
-    // a move of less than a cell: the same corner or the next one - never a fraction
-    const glm::ivec3 d = origin_cell(glm::vec3(100.03f + 0.19f, 0.0f, -50.07f), 12.31f) - c;
-    CHECK((d.x == 0 || d.x == 1));
+    // a move of less than two cells: the same corner or one of the next two - never a fraction
+    const glm::ivec3 d = origin_cell(glm::vec3(100.03f + 1.9f * kCell, 0.0f, -50.07f), 12.31f) - c;
+    CHECK((d.x == 1 || d.x == 2));
     CHECK(d.y == 0);
+}
+
+TEST_CASE("the smoke volume lies over the smoke, but a smoking wheel is never near one of its faces", "[smoke]") {
+    using namespace vibe::smokevol;
+    const glm::vec3 car(10.0f, 5.0f, 20.0f);
+    const float reach = 2.0f, margin = 2.2f;
+    // the smoke is where the car is: the grid's middle is there
+    CHECK(glm::distance(focus_for(car + glm::vec3(0.5f, 0.0f, -0.3f), car, reach), car + glm::vec3(0.5f, 0.0f, -0.3f)) < 1e-4f);
+    // the smoke is far downwind: the grid reaches that way as far as the car's wheels allow
+    const glm::vec3 f = focus_for(car + glm::vec3(40.0f, 0.0f, -40.0f), car, reach, margin);
+    const glm::vec3 e = extent();
+    for (const glm::vec3 wheel : { car + glm::vec3(reach, 0.0f, 0.0f), car - glm::vec3(reach, 0.0f, 0.0f), car + glm::vec3(0.0f, 0.0f, reach), car - glm::vec3(0.0f, 0.0f, reach) }) {
+        CHECK(std::abs(wheel.x - f.x) <= 0.5f * e.x - margin + 1e-3f);
+        CHECK(std::abs(wheel.z - f.z) <= 0.5f * e.z - margin + 1e-3f);
+    }
+    CHECK(f.x > car.x + 1.5f);
+    CHECK(f.z < car.z - 1.5f);
+    // where a wheel stands the volume is all the smoke there is: no particle shows through at the source
+    const glm::vec3 q = (car + glm::vec3(reach, 0.3f, 0.0f) - (f - glm::vec3(0.5f * e.x, 0.3f, 0.5f * e.z))) / e;
+    CHECK(inside_weight(q) == Catch::Approx(1.0f));
+}
+
+TEST_CASE("the smoke volume hands over to the particles at its sides and top, not at the road", "[smoke]") {
+    using namespace vibe::smokevol;
+    CHECK(inside_weight(glm::vec3(0.5f, 0.5f, 0.5f)) == Catch::Approx(1.0f));
+    CHECK(inside_weight(glm::vec3(0.5f, 0.02f, 0.5f)) == Catch::Approx(1.0f));          // down at the road: all the volume's
+    CHECK(inside_weight(glm::vec3(0.0f, 0.5f, 0.5f)) == 0.0f);
+    CHECK(inside_weight(glm::vec3(0.5f, 1.0f, 0.5f)) == 0.0f);
+    CHECK(inside_weight(glm::vec3(1.2f, 0.5f, 0.5f)) == 0.0f);
+    // it falls steadily towards a face: the particle's share (1 - this) rises as the volume's falls
+    float last = 1.0f;
+    for (float x = 0.5f; x <= 1.0f; x += 0.01f) { const float w = inside_weight(glm::vec3(x, 0.4f, 0.5f)); CHECK(w <= last + 1e-6f); last = w; }
+    CHECK(last < 0.05f);
+    // half way through the fade, about half each
+    const float half_x = 1.0f - 0.5f * kFadeSide / extent().x;
+    CHECK(inside_weight(glm::vec3(half_x, 0.4f, 0.5f)) == Catch::Approx(0.5f).margin(0.02));
+}
+
+TEST_CASE("the smoke volume's clock: the same steps at any frame rate, never more than two a frame", "[smoke]") {
+    using namespace vibe::smokevol;
+    for (const float fps : { 30.0f, 60.0f, 144.0f, 240.0f }) {
+        float acc = 0.0f, simulated = 0.0f;
+        int most = 0;
+        const int frames = int(fps * 4.0f);
+        for (int i = 0; i < frames; ++i) {
+            float dts = 0.0f;
+            const int n = steps_for(acc, 1.0f / fps, dts);
+            most = std::max(most, n);
+            simulated += float(n) * dts;
+            if (n > 0) { CHECK(dts >= kStep - 1e-6f); CHECK(dts <= 2.0f * kStep + 1e-6f); }
+        }
+        CHECK(most <= kMaxSteps);
+        CHECK(simulated == Catch::Approx(4.0f).margin(2.0f * kStep));
+    }
+    // a frame of a quarter of a second (a hitch): two long steps, the rest of the time dropped - no burst of passes after
+    float acc = 0.0f, dts = 0.0f;
+    CHECK(steps_for(acc, 0.25f, dts) == kMaxSteps);
+    CHECK(dts == Catch::Approx(2.0f * kStep));
+    CHECK(acc == 0.0f);
+    CHECK(steps_for(acc, 1.0f / 240.0f, dts) == 0);
+}
+
+TEST_CASE("a spinning tyre drags the air: backwards at the road, up at its back, forwards over the top", "[smoke]") {
+    using namespace vibe::smokevol;
+    const glm::vec3 fw(0.0f, 0.0f, -1.0f), up(0.0f, 1.0f, 0.0f);
+    Source s;
+    s.centre = glm::vec3(0.0f, 0.4f, 0.0f); s.radius = 0.4f;
+    s.axle = spin_axis(fw, up);
+    s.spin = 12.0f / 0.4f;                       // the tread at 12 m/s, the car standing (a burnout)
+    const glm::vec3 at_road = tread_velocity(s, s.centre - up * 0.4f);
+    const glm::vec3 at_top = tread_velocity(s, s.centre + up * 0.4f);
+    const glm::vec3 at_back = tread_velocity(s, s.centre - fw * 0.4f);
+    CHECK(glm::dot(at_road, fw) == Catch::Approx(-12.0f).margin(1e-3));
+    CHECK(glm::dot(at_top, fw) == Catch::Approx(12.0f).margin(1e-3));
+    CHECK(glm::dot(at_back, up) == Catch::Approx(12.0f).margin(1e-3));
+    // a wheel that rolls without slipping: the tread stands still on the road
+    s.car_vel = fw * 12.0f;
+    CHECK(glm::length(tread_velocity(s, s.centre - up * 0.4f)) < 1e-3f);
+    // a locked wheel on a moving car: the tread goes with the car everywhere
+    s.spin = 0.0f;
+    CHECK(glm::distance(tread_velocity(s, s.centre + up * 0.4f), fw * 12.0f) < 1e-4f);
+}
+
+TEST_CASE("the wind down at the road is a share of the wind where the flags fly, more the higher", "[smoke]") {
+    using namespace vibe::smokevol;
+    CHECK(wind_share(0.0f) == Catch::Approx(0.14f));
+    CHECK(wind_share(-1.0f) == Catch::Approx(0.14f));
+    CHECK(wind_share(1.0f) > wind_share(0.3f));
+    CHECK(wind_share(50.0f) <= 0.36f);
+    CHECK(kWindShareMid > wind_share(0.0f));
+    CHECK(kWindShareMid < wind_share(50.0f));
 }

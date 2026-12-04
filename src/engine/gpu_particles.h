@@ -45,6 +45,7 @@ struct Burst {
     float     opacity = 1.0f;       // smoke: how dense; sparks, flames: how bright
     float     floor_y = -1.0e9f;    // the ground under the emitter (world y): a floor where no better is known
     bool      hot = false;          // smoke from a fire: more lift, embers glowing early on
+    bool      apart = false;        // tyre smoke that is never the smoke volume's (another car's): drawn inside the volume too
 };
 
 // The GPU's request (shaders/gpu_particles.glsl Request), 112 bytes.
@@ -53,7 +54,7 @@ struct GpuRequest {
     glm::vec4  vel;     // xyz, ball radius
     glm::vec4  jit;     // box half extents, radius
     glm::vec4  color;   // rgb, opacity
-    glm::vec4  life;    // life, life jitter, floor y, hot
+    glm::vec4  life;    // life, life jitter, floor y, 1 hot / 2 apart
     glm::uvec4 meta;    // first, count, kind, seed
     glm::vec4  extra;   // radius jitter, cone, speed jitter, -
 };

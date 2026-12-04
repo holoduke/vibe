@@ -1,97 +1,285 @@
 #version 460
-// THE AIR BEHIND A SMOKING CAR: a small fluid grid the smoke particles are carried by
-// (vk_engine/smoke_volume.cpp runs it; gpu_particles.comp reads the result).
+// THE SMOKE ROUND A SMOKING CAR: a fluid grid that holds the smoke itself, drawn as a volume
+// (vk_engine/smoke_volume.cpp runs it, smoke_march.frag draws it, gpu_particles.comp is carried by
+// its air; engine/smoke_volume.h the sizes and rules - keep in step).
 //
-// 48 x 24 x 48 cells of 0.2 m (9.6 x 4.8 x 9.6 m) that follows the car in whole cells. A cell holds
-// the air's motion AGAINST the day's wind (xyz, m/s) and its heat (w: what makes it rise).
-// One dispatch = one pass (pc.grid.z):
-//   0 advect       v0 -> v1   semi-Lagrangian, read through the grid's shift since last frame
-//   1 forces       v1 -> v0   the wheels throw air and heat, hot air rises, the floor and the car's body are solid
-//   2 curl         v0 -> curl
-//   3 confinement  v0, curl -> v1   (puts back the small rolls the grid's own smoothing takes away)
-//   4 pressure     p0 <-> p1  Jacobi, from v1's divergence
-//   5 gradient     v1, p -> v0   (and the solids once more)
+// 128 x 48 x 128 cells of 0.1 m (12.8 x 4.8 x 12.8 m) that follow the smoke in whole cells, so what
+// is in a cell stays where it is in the world. Per cell:
+//   v    xyz the air's motion AGAINST the day's wind (m/s), w its heat (what makes it rise)
+//   dye  x the smoke's density, yzw how far the air here has come since it was "fresh" (m): the
+//        detail noise is looked up where the air came from, so the fine wisps go with the flow
+//        instead of standing still while the smoke moves through them
+//   p    pressure;  curl: the air's turning (xyz) and how much (w)
+// and, at half the cells each way, the LIGHT: how much of the sun and of the sky reaches a cell
+// through the smoke, and the small lamps' light there (tail and brake lamps, an afterfire).
+//
+// One dispatch = one pass (pc.grid.z). A simulation step (1/60 s, its own clock):
+//   0 advect air       v0 -> v1        semi-Lagrangian, read through the grid's shift since the last step
+//   1 advect smoke     d0 -> d1        the same, forwards
+//   2 correct smoke    d0, d1 -> d2    MacCormack: back again, half the error taken off, kept between the
+//                                      values it came from - the lumps stay lumps instead of blurring away
+//   3 smoke's sources  d2 -> d0        the wheels' smoke, thinning, the solids
+//   4 forces           v1 -> v0        the wheels turn (the tread drags the air round), heat lifts, the road,
+//                                      the car's body and the wheels are solid
+//   5 curl             v0 -> curl
+//   6 confinement      v0, curl -> v1  (puts back the small rolls the grid's own smoothing takes away)
+//   7 pressure         p0 <-> p1       Jacobi, from v1's divergence
+//   8 gradient         v1, p -> v0     (and the solids once more)
+//   9 light            d0 -> light     (64 x 24 x 64)
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 
 layout(set = 0, binding = 0) uniform sampler3D s_v0;
 layout(set = 0, binding = 1) uniform sampler3D s_v1;
-layout(set = 0, binding = 2) uniform sampler3D s_p0;
-layout(set = 0, binding = 3) uniform sampler3D s_p1;
-layout(set = 0, binding = 4) uniform sampler3D s_curl;
-layout(set = 0, binding = 5, rgba16f) uniform writeonly image3D o_v0;
-layout(set = 0, binding = 6, rgba16f) uniform writeonly image3D o_v1;
-layout(set = 0, binding = 7, rgba16f) uniform writeonly image3D o_p0;
-layout(set = 0, binding = 8, rgba16f) uniform writeonly image3D o_p1;
-layout(set = 0, binding = 9, rgba16f) uniform writeonly image3D o_curl;
-layout(std140, set = 0, binding = 10) uniform In {
-    vec4 src_pos_r[8];      // xyz a source's place, w its radius (m)
-    vec4 src_vel_heat[8];   // xyz the air's velocity it makes (m/s), w heat a second
+layout(set = 0, binding = 2) uniform sampler3D s_d0;
+layout(set = 0, binding = 3) uniform sampler3D s_d1;
+layout(set = 0, binding = 4) uniform sampler3D s_d2;
+layout(set = 0, binding = 5) uniform sampler3D s_p0;
+layout(set = 0, binding = 6) uniform sampler3D s_p1;
+layout(set = 0, binding = 7) uniform sampler3D s_curl;
+layout(set = 0, binding = 8,  rgba16f) uniform writeonly image3D o_v0;
+layout(set = 0, binding = 9,  rgba16f) uniform writeonly image3D o_v1;
+layout(set = 0, binding = 10, rgba16f) uniform writeonly image3D o_d0;
+layout(set = 0, binding = 11, rgba16f) uniform writeonly image3D o_d1;
+layout(set = 0, binding = 12, rgba16f) uniform writeonly image3D o_d2;
+layout(set = 0, binding = 13, r16f)    uniform writeonly image3D o_p0;
+layout(set = 0, binding = 14, r16f)    uniform writeonly image3D o_p1;
+layout(set = 0, binding = 15, rgba16f) uniform writeonly image3D o_curl;
+layout(set = 0, binding = 16, rgba16f) uniform writeonly image3D o_light;    // rgb the lamps' light, a the sun's share
+layout(set = 0, binding = 17, rgba16f) uniform writeonly image3D o_light2;   // r the sky's share
+layout(std140, set = 0, binding = 18) uniform In {
+    vec4 w_centre_r[4];     // a wheel: xyz its middle, w its radius (m)
+    vec4 w_axle_hw[4];      // xyz its axle (unit), w half its width
+    vec4 w_vel_spin[4];     // xyz its travel (m/s), w its spin about the axle (rad/s)
+    vec4 w_patch_smoke[4];  // xyz where the smoke comes off, w how hard it smokes (0..1)
+    vec4 w_throw_heat[4];   // xyz the air's velocity there (m/s), w heat
+    vec4 lamp_pos_r[4];     // xyz a lamp, w its reach (m)
+    vec4 lamp_col[4];       // rgb its light
     vec4 box_c;             // the car body's centre, w 1 = there is one
     vec4 box_x;             // xyz its side axis, w half width
     vec4 box_z;             // xyz its length axis, w half length
     vec4 box_vel;           // xyz its velocity (m/s), w half height
-    vec4 par;               // x the floor's height, y buoyancy (m/s2 per heat), z confinement, w damping (1/s)
-    vec4 wind;              // xyz the day's wind (m/s)
+    vec4 floor_pl;          // the road's plane: xyz normal, w d (n . p < d: under the road)
+    vec4 par;               // x buoyancy (m/s2 per heat), y confinement, z the air's damping (1/s), w the smoke's thinning (1/s)
+    vec4 par2;              // x density a second at a wheel at full smoke, y extinction per density (1/m), z lamps, w time (s)
+    vec4 par3;              // x the shell of dragged air round a tyre (m), y its share of the tread's speed, z the unevenness at the source (m/s2)
+    vec4 wind;              // xyz the day's wind (m/s), w 1 = the smoke itself is simulated (else the air only)
+    vec4 sun;               // xyz towards the sun
 } U;
 layout(push_constant) uniform PC {
     vec4  org;      // xyz the world place of cell (0,0,0)'s corner, w dt (s)
-    vec4  grid;     // x cell (m), y sources, z mode, w pressure: 0 reads p0, 1 reads p1
-    ivec4 shift;    // cells the grid moved since last frame
+    vec4  grid;     // x cell (m), y wheels, z mode, w pressure: 0 reads p0, 1 reads p1
+    ivec4 shift;    // cells the grid moved since the last step
 } pc;
 
-const ivec3 kN = ivec3(48, 24, 48);
+const ivec3 kN = ivec3(128, 48, 128);
 
 vec4 at(sampler3D s, ivec3 i) { return texelFetch(s, clamp(i, ivec3(0), kN - 1), 0); }
 vec4 at0(sampler3D s, ivec3 i) { return any(lessThan(i, ivec3(0))) || any(greaterThanEqual(i, kN)) ? vec4(0.0) : texelFetch(s, i, 0); }
 
 vec3 cell_pos(ivec3 i) { return pc.org.xyz + (vec3(i) + 0.5) * pc.grid.x; }
-bool in_floor(ivec3 i) { return pc.org.y + (float(i.y) + 0.5) * pc.grid.x < U.par.x; }
+bool under_road(vec3 p) { return dot(p, U.floor_pl.xyz) < U.floor_pl.w; }
+// THE WIND AT A PLACE: U.wind is the day's wind where the flags fly; down at the road it is a seventh of
+// that, growing with the height to a third (engine/smoke_volume.h wind_share: keep in step). The air's motion is kept
+// AGAINST this, so that still air at the grid's faces is the wind coming in.
+vec3 wind_at(vec3 p) {
+    float h = max(dot(p, U.floor_pl.xyz) - U.floor_pl.w, 0.0);
+    return U.wind.xyz * min(0.14 + 0.09 * sqrt(h), 0.36);
+}
+bool in_floor(ivec3 i) { return under_road(cell_pos(i)); }
 bool in_box(vec3 p) {
     if (U.box_c.w < 0.5) return false;
     vec3 d = p - U.box_c.xyz;
     vec3 by = cross(U.box_z.xyz, U.box_x.xyz);
     return abs(dot(d, U.box_x.xyz)) < U.box_x.w && abs(dot(d, U.box_z.xyz)) < U.box_z.w && abs(dot(d, by)) < U.box_vel.w;
 }
-// (the car carries the air inside it along; the floor holds it)
+// A wheel: how deep p is in it (x: > 0 inside, in metres from the tread or the side wall, whichever is
+// nearer), and the tread's velocity there (engine/smoke_volume.h tread_velocity).
+float wheel_in(int s, vec3 p, out vec3 vel) {
+    vec3 d = p - U.w_centre_r[s].xyz;
+    vec3 A = U.w_axle_hw[s].xyz;
+    float ax = dot(d, A);
+    vec3 rv = d - A * ax;
+    vel = U.w_vel_spin[s].xyz + cross(A, rv) * U.w_vel_spin[s].w;
+    return min(U.w_centre_r[s].w - length(rv), U.w_axle_hw[s].w - abs(ax));
+}
+bool in_wheel(vec3 p) {
+    int n = int(pc.grid.y + 0.5);
+    vec3 wv;
+    for (int s = 0; s < n; ++s) if (wheel_in(s, p, wv) > 0.0) return true;
+    return false;
+}
+// (the car carries the air inside it along; a wheel's air turns with it; the road holds it)
 vec4 solids(ivec3 i, vec4 v) {
-    if (in_floor(i)) return vec4(0.0);
-    if (in_box(cell_pos(i))) return vec4(U.box_vel.xyz - U.wind.xyz, 0.0);
-    if (in_floor(i - ivec3(0, 1, 0))) v.y = max(v.y, 0.0);
+    vec3 p = cell_pos(i);
+    vec3 W = wind_at(p);
+    if (under_road(p)) return vec4(-W, 0.0);
+    int n = int(pc.grid.y + 0.5);
+    vec3 wv;
+    for (int s = 0; s < n; ++s) if (wheel_in(s, p, wv) > 0.0) return vec4(wv - W, v.w);
+    if (in_box(p)) return vec4(U.box_vel.xyz - W, 0.0);
+    if (under_road(p - vec3(0.0, pc.grid.x, 0.0))) {
+        // (on the road: the air cannot go down into it, and the road holds the lowest air back a little)
+        v.y = max(v.y, -W.y);
+    }
     return v;
 }
+bool solid_cell(ivec3 i) {
+    vec3 p = cell_pos(i);
+    return under_road(p) || in_box(p);
+}
+
+float hash13(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+}
+
+// the smoke's density at a place of the grid (cells), 0 beyond it
+float dens_at(vec3 g) { return textureLod(s_d0, g / vec3(kN), 0.0).x; }
 
 void main() {
     ivec3 i = ivec3(gl_GlobalInvocationID);
-    if (any(greaterThanEqual(i, kN))) return;
     int mode = int(pc.grid.z + 0.5);
     float dt = pc.org.w, c = pc.grid.x;
+    if (mode == 9) {
+        // ---- THE LIGHT, at half the cells: the smoke between this place and the sun (steps that grow: near
+        //      lumps shade sharply, the far bulk softly), between it and the sky above, and each lamp's light
+        //      through the smoke that lies towards the lamp.
+        if (any(greaterThanEqual(i, kN / 2))) return;
+        vec3 g = vec3(i) * 2.0 + 1.0;                     // (in cells)
+        vec3 L = normalize(U.sun.xyz);
+        float jit = hash13(vec3(i) + 0.37);
+        float od = 0.0, st = 1.2, t = 0.0;
+        for (int k = 0; k < 12; ++k) {
+            float tm = t + st * (0.5 + 0.3 * (jit - 0.5));
+            od += dens_at(g + L * tm) * st;
+            t += st; st *= 1.28;
+        }
+        float od_sky = 0.0; st = 1.5; t = 0.0;
+        for (int k = 0; k < 7; ++k) {
+            od_sky += dens_at(g + vec3(0.0, 1.0, 0.0) * (t + 0.5 * st)) * st;
+            t += st; st *= 1.45;
+        }
+        float kx = U.par2.y * c;                          // (extinction per density, per cell)
+        vec3 lamps = vec3(0.0);
+        vec3 p = pc.org.xyz + g * c;
+        int nl = int(U.par2.z + 0.5);
+        for (int l = 0; l < nl; ++l) {
+            vec3 d = U.lamp_pos_r[l].xyz - p;
+            float dd = dot(d, d), R = U.lamp_pos_r[l].w;
+            if (dd >= R * R) continue;
+            float att = 1.0 - dd / (R * R);
+            float dl = sqrt(dd);
+            vec3 dn = d / max(dl, 1e-3);
+            float odl = 0.0;
+            float seg = dl / c / 5.0;
+            for (int k = 0; k < 5; ++k) odl += dens_at(g + dn * (seg * (float(k) + 0.5))) * seg;
+            // (a lamp is a small bright thing: the light falls off with the square of the distance, held at arm's length)
+            lamps += U.lamp_col[l].rgb * (att * att / (0.40 + dd)) * (0.5 * exp(-odl * kx * 0.5) + 0.5 * exp(-odl * kx * 0.15));     // (mostly light that has been scattered on the way: the straight beam alone made red blotches, cell by cell)
+        }
+        imageStore(o_light, i, vec4(lamps, od * kx));         // (the optical depth towards the sun: the picture turns it into light)
+        imageStore(o_light2, i, vec4(od_sky * kx, 0.0, 0.0, 0.0));
+        return;
+    }
+    if (any(greaterThanEqual(i, kN))) return;
     if (mode == 0) {
         ivec3 j = i + pc.shift.xyz;
-        vec3 v = at0(s_v0, j).xyz;
-        vec3 q = (vec3(j) + 0.5 - (v + 0.0 * U.wind.xyz) * dt / c) / vec3(kN);
-        vec4 a = textureLod(s_v0, q, 0.0);                    // (still air beyond the edge: the sampler's border)
-        a.xyz *= exp(-U.par.w * dt);
-        a.w *= exp(-0.7 * dt);
+        // (the air's eddies travel with the wind as the smoke does: both stand in the world)
+        vec3 v = at0(s_v0, j).xyz + wind_at(cell_pos(i));
+        vec3 q = (vec3(j) + 0.5 - v * dt / c) / vec3(kN);
+        vec4 a = textureLod(s_v0, q, 0.0);                    // (the wind itself beyond the edge: the sampler's border)
+        a.xyz *= exp(-U.par.z * dt);
+        a.w *= exp(-0.45 * dt);
         imageStore(o_v1, i, a);
     } else if (mode == 1) {
+        // (the smoke goes with the air AND the day's wind: the grid stands in the world)
+        ivec3 j = i + pc.shift.xyz;
+        vec3 W = wind_at(cell_pos(i));
+        vec3 v = at0(s_v0, j).xyz + W;
+        vec3 q = (vec3(j) + 0.5 - v * dt / c) / vec3(kN);
+        vec4 a = textureLod(s_d0, q, 0.0);
+        a.yzw += (v - W) * dt;                      // (how far this air has come, against the wind: smoke_march.frag takes the wind's own share from the clock)
+        imageStore(o_d1, i, a);
+    } else if (mode == 2) {
+        ivec3 j = i + pc.shift.xyz;
+        vec3 v = at0(s_v0, j).xyz + wind_at(cell_pos(i));
+        vec4 fwd = texelFetch(s_d1, i, 0);
+        // back along the same air from where the forward step put it (d1 is in the new grid's cells)
+        vec4 back = textureLod(s_d1, (vec3(i) + 0.5 + v * dt / c) / vec3(kN), 0.0);
+        vec4 old = at0(s_d0, j);
+        float r = fwd.x + 0.5 * (old.x - back.x);
+        // kept between the eight values the forward step read (no new peaks or holes)
+        vec3 qg = vec3(j) + 0.5 - v * dt / c - 0.5;
+        ivec3 b = ivec3(floor(qg));
+        float lo = 1e9, hi = -1e9;
+        for (int k = 0; k < 8; ++k) {
+            float x = at0(s_d0, b + ivec3(k & 1, (k >> 1) & 1, k >> 2)).x;
+            lo = min(lo, x); hi = max(hi, x);
+        }
+        fwd.x = clamp(r, lo, hi);
+        imageStore(o_d2, i, fwd);
+    } else if (mode == 3) {
+        vec4 a = texelFetch(s_d2, i, 0);
+        vec3 p = cell_pos(i);
+        // it thins by itself (it mixes with the air below what the grid can show), a wisp faster than a billow
+        a.x *= exp(-U.par.w * dt);
+        a.x = max(a.x - 0.012 * dt, 0.0);
+        // the air's memory of where it came from fades: the detail is carried for a few seconds, then made anew
+        a.yzw *= exp(-0.30 * dt);
+        int n = int(pc.grid.y + 0.5);
+        for (int s = 0; s < n; ++s) {
+            float sm = U.w_patch_smoke[s].w;
+            if (sm <= 0.0) continue;
+            // the smoke comes off the tread where it leaves the road: a flat lump at the patch, uneven in time
+            vec3 d = p - U.w_patch_smoke[s].xyz;
+            d.y *= 1.6;
+            float rr = 0.26;
+            float w = exp(-dot(d, d) / (rr * rr));
+            float fl = 0.55 + 0.9 * hash13(vec3(i) * 0.37 + floor(U.par2.w * 30.0));
+            float add = U.par2.x * sm * w * dt * fl;
+            if (add > 1e-5) {
+                // (new smoke is fresh air: where it joins old smoke, the memory is diluted by its share)
+                a.yzw *= a.x / (a.x + add);
+                a.x = min(a.x + add, 6.0);
+            }
+        }
+        if (solid_cell(i) || in_wheel(p)) a = vec4(0.0);
+        if (U.wind.w < 0.5) a = vec4(0.0);
+        imageStore(o_d0, i, a);
+    } else if (mode == 4) {
         vec4 v = texelFetch(s_v1, i, 0);
         vec3 p = cell_pos(i);
         int n = int(pc.grid.y + 0.5);
         for (int s = 0; s < n; ++s) {
-            vec3 d = p - U.src_pos_r[s].xyz;
-            float w = exp(-dot(d, d) / (U.src_pos_r[s].w * U.src_pos_r[s].w));
-            v.xyz += (U.src_vel_heat[s].xyz - v.xyz) * (w * min(1.0, 10.0 * dt));
-            v.w = min(v.w + U.src_vel_heat[s].w * w * dt, 2.0);
+            // the air round the tyre is dragged by the tread: fully at the rubber, fading over a hand's width
+            vec3 wv;
+            float din = wheel_in(s, p, wv);
+            // (the rubber itself is a solid - solids() - ; the air next to it takes a share of the tread's speed)
+            float shell = clamp(1.0 + din / U.par3.x, 0.0, 1.0);
+            if (shell > 0.0 && din <= 0.0) v.xyz += (wv * U.par3.y - wind_at(p) - v.xyz) * (shell * shell * min(1.0, 14.0 * dt));
+            // ... and where the smoke comes off it is thrown the way the tread goes, hot
+            float sm = U.w_patch_smoke[s].w;
+            if (sm > 0.0) {
+                vec3 d = p - U.w_patch_smoke[s].xyz;
+                float w = exp(-dot(d, d) / (0.30 * 0.30));
+                v.xyz += (U.w_throw_heat[s].xyz - wind_at(p) - v.xyz) * (w * min(1.0, 9.0 * dt));
+                // (uneven: the first eddies come from here)
+                vec3 nz = vec3(hash13(vec3(i) + U.par2.w * 61.0), hash13(vec3(i.zxy) + U.par2.w * 47.0), hash13(vec3(i.yzx) + U.par2.w * 53.0)) - 0.5;
+                v.xyz += nz * (w * sm * U.par3.z * dt);
+                v.w = min(v.w + U.w_throw_heat[s].w * w * dt, 2.5);
+            }
         }
-        v.y += U.par.y * v.w * dt;
+        // (lift: the heat it was made with, and - longer - the smoke itself: air thick with smoke is the warm air, and
+        //  thins as it climbs, so a burnout's cloud stands up a few metres instead of running off along the road)
+        v.y += U.par.x * (v.w + 0.35 * min(texelFetch(s_d0, i, 0).x, 3.0)) * dt;
         imageStore(o_v0, i, solids(i, v));
-    } else if (mode == 2) {
+    } else if (mode == 5) {
         vec3 xp = at(s_v0, i + ivec3(1, 0, 0)).xyz, xm = at(s_v0, i - ivec3(1, 0, 0)).xyz;
         vec3 yp = at(s_v0, i + ivec3(0, 1, 0)).xyz, ym = at(s_v0, i - ivec3(0, 1, 0)).xyz;
         vec3 zp = at(s_v0, i + ivec3(0, 0, 1)).xyz, zm = at(s_v0, i - ivec3(0, 0, 1)).xyz;
         vec3 w = vec3((yp.z - ym.z) - (zp.y - zm.y), (zp.x - zm.x) - (xp.z - xm.z), (xp.y - xm.y) - (yp.x - ym.x)) / (2.0 * c);
         imageStore(o_curl, i, vec4(w, length(w)));
-    } else if (mode == 3) {
+    } else if (mode == 6) {
         vec4 v = texelFetch(s_v0, i, 0);
         vec4 w = texelFetch(s_curl, i, 0);
         vec3 g = vec3(at(s_curl, i + ivec3(1, 0, 0)).w - at(s_curl, i - ivec3(1, 0, 0)).w,
@@ -99,11 +287,13 @@ void main() {
                       at(s_curl, i + ivec3(0, 0, 1)).w - at(s_curl, i - ivec3(0, 0, 1)).w);
         float gl = length(g);
         if (gl > 1e-5) {
-            vec3 f = cross(g / gl, w.xyz) * (U.par.z * c);
-            v.xyz += clamp(f * dt, vec3(-1.5), vec3(1.5));
+            // (strongest where there is smoke to show it: the rolls are wanted in the billows, not in clear air)
+            float here = 0.35 + 0.65 * clamp(texelFetch(s_d0, i, 0).x * 2.0, 0.0, 1.0);
+            vec3 f = cross(g / gl, w.xyz) * (U.par.y * c * here);
+            v.xyz += clamp(f * dt, vec3(-0.8), vec3(0.8));
         }
         imageStore(o_v1, i, solids(i, v));
-    } else if (mode == 4) {
+    } else if (mode == 7) {
         bool one = pc.grid.w > 0.5;
         float div = ((at(s_v1, i + ivec3(1, 0, 0)).x - at(s_v1, i - ivec3(1, 0, 0)).x)
                    + (at(s_v1, i + ivec3(0, 1, 0)).y - at(s_v1, i - ivec3(0, 1, 0)).y)
@@ -113,7 +303,7 @@ void main() {
         const ivec3 o[6] = ivec3[6](ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0), ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1));
         for (int k = 0; k < 6; ++k) {
             ivec3 j = i + o[k];
-            // (open air at the grid's sides and top: pressure 0 there; the floor gives none back)
+            // (open air at the grid's sides and top: pressure 0 there; the road gives none back)
             if (any(lessThan(j, ivec3(0))) || any(greaterThanEqual(j, kN))) continue;
             sum += in_floor(j) ? pc0 : (one ? texelFetch(s_p1, j, 0).x : texelFetch(s_p0, j, 0).x);
         }
@@ -126,7 +316,7 @@ void main() {
         vec3 g = vec3(PR(i + ivec3(1, 0, 0)) - PR(i - ivec3(1, 0, 0)), PR(i + ivec3(0, 1, 0)) - PR(i - ivec3(0, 1, 0)), PR(i + ivec3(0, 0, 1)) - PR(i - ivec3(0, 0, 1))) / (2.0 * c);
         #undef PR
         v.xyz -= g;
-        v.xyz = clamp(v.xyz, vec3(-40.0), vec3(40.0));
+        v.xyz = clamp(v.xyz, vec3(-30.0), vec3(30.0));
         imageStore(o_v0, i, solids(i, v));
     }
 }

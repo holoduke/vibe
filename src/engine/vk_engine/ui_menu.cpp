@@ -970,6 +970,7 @@ void VulkanEngine::build_menu_ui() {
         ImGui::Checkbox("Ground decals (moss, damp, dirt)", &rt_.ground_decals);
         ImGui::Checkbox("Small debris on the ground", &rt_.ground_debris);
         ImGui::SliderInt("Tyre smoke and exhaust (0 off, 1 low, 2 high)", &rt_.smoke_quality, 0, 2);
+        ImGui::Checkbox("Tyre smoke as a simulated volume (off: particles only)", &rt_.smoke_volume);
         ImGui::SliderInt("Blood flows on the ground (0 off, 1 low, 2 high)", &rt_.blood_fluid, 0, 2);
 
         if (rt_.terrain_raymarch_enabled) {

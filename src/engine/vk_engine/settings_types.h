@@ -669,6 +669,9 @@ struct RtSettings {
         // Car smoke (car_smoke.cpp: tyre smoke, exhaust puffs) and blood as a fluid on the ground
         // (blood_fluid_gpu.cpp): 0 off, 1 low, 2 high. VIBE_SMOKE_QUALITY / VIBE_BLOOD_FLUID win.
         int   smoke_quality              = 2;
+        // The dense tyre smoke round the driven car is a simulated volume, ray-marched (smoke_volume.cpp);
+        // off: particles only. VIBE_SMOKE_VOLUME wins.
+        bool  smoke_volume               = true;
         int   blood_fluid                = 2;
         bool  terrain_rm_prepass         = true;  // march at low resolution first; the full pass starts from it
         int   terrain_rm_prepass_div     = 2;     // that march's pixel: 2, 3 or 4 full pixels wide

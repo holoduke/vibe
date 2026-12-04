@@ -54,7 +54,7 @@ uint32_t pack(std::vector<GpuRequest>& out, uint32_t max_particles, uint32_t max
         r.vel   = glm::vec4(b.vel, b.vel_jit);
         r.jit   = glm::vec4(b.pos_jit, b.size);
         r.color = glm::vec4(b.color, b.opacity);
-        r.life  = glm::vec4(b.life, b.life_jit, b.floor_y, b.hot ? 1.0f : 0.0f);
+        r.life  = glm::vec4(b.life, b.life_jit, b.floor_y, b.apart ? 2.0f : b.hot ? 1.0f : 0.0f);
         r.meta  = glm::uvec4(total, n, uint32_t(b.kind), hash32(frame_seed * 7919u + uint32_t(out.size()) * 104729u + 1u));
         r.extra = glm::vec4(b.size_jit, b.cone, b.speed_jit, 0.0f);
         out.push_back(r);

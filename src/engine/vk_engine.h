@@ -2654,14 +2654,18 @@ private:
     void blood_fluid_tick(float dt);
     void blood_fluid_upload(VkCommandBuffer cmd);
     void blood_fluid_draw(VkCommandBuffer cmd);
+    float car_boost_view() const;     // 0..1: how far the driven car's boost is in (the view's motion blur: post_fx.cpp)
     // The tyre smoke's flipbook and the air grid behind a smoking car (vk_engine/smoke_volume.cpp).
     void smoke_volume_init();
     void smoke_volume_destroy();
     void smoke_volume_bind(VkDescriptorSet set);
     glm::vec4 smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, float dt);
+    void smoke_volume_draw(VkCommandBuffer cmd);        // the marched volume into the FX pass
+    void smoke_volume_motion(VkCommandBuffer cmd);      // its motion vectors, after the FX pass
+    bool smoke_volume_wanted() const;                   // the setting smoke_volume (VIBE_SMOKE_VOLUME wins)
+    bool smoke_volume_drawing() const;                  // this frame the volume is drawn (the particles hide inside it)
     int  smoke_look() const;          // 0 the procedural billow, 1 the flipbook (VIBE_SMOKE_LOOK)
     int  smoke_air() const;           // 0 vortons, 1 the grid, 2 both (VIBE_SMOKE_AIR)
-    float car_boost_view() const;     // 0..1: how far the driven car's boost is in (the view's motion blur: post_fx.cpp)
     static bool car_smoke_old();      // VIBE_SMOKE_OLD=1: exhaust shimmer, tyre puffs and the boost's glow as before 2026-12-03 (to compare)
     void jeep_positions(std::vector<glm::vec3>& out) const;    // where the posed cars stand (grass_trail.cpp)
     JeepState* jeep_load(const std::string& dir, const std::string& json, const glm::vec3* paint = nullptr);
@@ -3836,7 +3840,7 @@ private:
     // prof_mark(cmd, "name") writes a timestamp; the time between mark
     // i-1 and mark i is attributed to "name". Results are EMA-smoothed
     // per name and logged once a second alongside the frame total.
-    static constexpr uint32_t kProfMaxMarks = 64;   // (48 were all in use: a pass after the 48th mark went unmeasured)
+    static constexpr uint32_t kProfMaxMarks = 96;   // (48, then 64 were all in use: a pass whose name came after the last free one went unmeasured)
     VkQueryPool prof_pool_ = VK_NULL_HANDLE;
     const char* prof_names_[2][kProfMaxMarks] = {};
     uint32_t    prof_count_[2] = {0, 0};
