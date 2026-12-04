@@ -168,6 +168,15 @@ inline float inside_weight(glm::vec3 q, glm::vec3 e = extent(), float fade_side 
 
 inline float outer_weight(glm::vec3 q) { return inside_weight(q, extent_outer(), kOuterFadeSide, kOuterFadeTop); }
 
+// A ball (centre p, radius r) that lies WHOLLY where outer_weight is 1: a tyre-smoke particle of the smoking car
+// there is hidden altogether, so the particles' simulation does not list it for drawing (gpu_particles.glsl
+// sv_hidden_whole: keep in step). `corner`: the outer grid's.
+inline bool hidden_whole(glm::vec3 p, float r, glm::vec3 corner) {
+    const glm::vec3 e = extent_outer();
+    const glm::vec3 lo = corner + glm::vec3(kOuterFadeSide + r, r, kOuterFadeSide + r), hi = corner + e - glm::vec3(kOuterFadeSide + r, kOuterFadeTop + r, kOuterFadeSide + r);
+    return p.x > lo.x && p.y > lo.y && p.z > lo.z && p.x < hi.x && p.y < hi.y && p.z < hi.z;
+}
+
 // THE GROUND AT A PLACE, as the grids take it (smoke_fluid.comp floor_hg: keep in step): the lattice's
 // heights between its points, and within 4 m of the car the car's own plane (the lattice is too wide
 // for the road's exact height at the tyres), going over to the lattice by 8 m. `h`: kFloorN x kFloorN

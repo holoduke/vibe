@@ -243,6 +243,9 @@ void VulkanEngine::gpu_particles_update(VkCommandBuffer cmd) {
     G.drawing = false;
     if (!G.ok || !gpup::on()) { gpup::clear_queue(); return; }
     static const bool log_on = env_on("VIBE_LOG_PARTICLES"), no_coll = env_on("VIBE_NO_PARTICLE_COLLIDE");
+    // VIBE_SMOKE_DRAW_HIDDEN=1: tyre-smoke particles hidden inside the smoke volume are listed and rasterised as
+    // before 2026-12-04 (every pixel of them discarded) - for an A/B of the `particles` mark.
+    static const bool draw_hidden = env_on("VIBE_SMOKE_DRAW_HIDDEN");
     const uint32_t slot = uint32_t(frame_number_ % kFrameOverlap);
     const FrameView& fv = current_frame_view_;
     const float dt = G.last_time < 0.0f ? 0.0f : std::clamp(anim_time_ - G.last_time, 0.0f, 0.1f);
@@ -382,7 +385,7 @@ void VulkanEngine::gpu_particles_update(VkCommandBuffer cmd) {
         P.field = glm::vec4(float(std::min(vs.size() / 2, size_t(32))), float(std::min(ls.size() / 2, size_t(4))), float(gpup::smoke_quality()), 0.0f);
         if (smoke_air() == 1) P.field.x = 0.0f;                  // (VIBE_SMOKE_AIR=1: the grid alone)
         P.fluid = glm::vec4(glm::vec3(sair), sair.w > 0.5f && smoke_air() >= 1 ? 1.0f : 0.0f);
-        P.fluid2 = glm::vec4(smoke_look() >= 1 ? 1.0f : 0.0f, smoke_volume_drawing() ? 1.0f : 0.0f, 0.0f, 0.0f);
+        P.fluid2 = glm::vec4(smoke_look() >= 1 ? 1.0f : 0.0f, smoke_volume_drawing() ? 1.0f : 0.0f, draw_hidden ? 0.0f : 1.0f, 0.0f);
         P.fluid3 = smokevol::outer_corner();
     }
 

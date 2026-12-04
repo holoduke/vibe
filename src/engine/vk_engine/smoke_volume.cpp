@@ -167,6 +167,10 @@ struct SmokeVol {
 } g_sv;
 
 int env_int(const char* k, int def) { const char* v = std::getenv(k); return v && *v ? std::atoi(v) : def; }
+// VIBE_SMOKE_OPT=<bits> (default 1): 1 = the pressure passes read the divergence and the ground's mask from one
+// picture made once a step (smoke_fluid.comp pass 10) instead of working both out again in each of the 12.
+// 0 = the simulation as it was before 2026-12-04.
+int smoke_opt() { static const int v = env_int("VIBE_SMOKE_OPT", 1); return v; }
 
 // ---- the detail noise: r round lumps on three sizes (what makes smoke look like cauliflower), g finer
 //      lumps and wisps. Tiles. Cells with a point each; the value falls with the distance to the nearest.
@@ -643,8 +647,10 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
             if (volume) { pass(g, step, 1, 0); pass(g, step, 2, 0); }
             pass(g, step, 3, 0);                              // (also what empties the smoke when it is not simulated)
             pass(g, step, 4, 0); pass(g, step, 5, 0); pass(g, step, 6, 0);
-            for (int k = 0; k < kPressureSteps; ++k) pass(g, step, 7, k & 1);
-            pass(g, step, 8, 0);
+            const int pre = (smoke_opt() & 1) ? 2 : 0;
+            if (pre) pass(g, step, 10, 0);
+            for (int k = 0; k < kPressureSteps; ++k) pass(g, step, 7, (k & 1) | pre);
+            pass(g, step, 8, pre);
         };
         bool outer_stepped = false;
         for (int st = 0; st < steps; ++st) {
@@ -764,7 +770,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
     static const bool log_on = std::getenv("VIBE_LOG_SMOKE") != nullptr;
     if (log_on && (G.log_t += dt) >= 1.0f) {
         log::infof("[smoke] volume: corner (%.1f %.1f %.1f), the outer grid's (%.1f %.1f %.1f) with %d of %d ground heights (%.2f .. %.2f m), %zu wheels, %zu lamps, road %.2f, body %d; %d + %d steps in %d frames (%d passes a step), marched at 1/%d, smoke in the grid %s, drawn %s, %.1f s since a wheel smoked; wind %.1f %.1f %.1f; look %d, air %d",
-                   double(org.x), double(org.y), double(org.z), double(org2.x), double(org2.y), double(org2.z), G.floor_known, kFloorN * kFloorN, double(G.floor_lo), double(G.floor_hi), n, in.lamps.size(), double(in.floor_y), in.box ? 1 : 0, G.log_steps, G.log_steps2, G.log_frames, 8 + kPressureSteps, G.div,
+                   double(org.x), double(org.y), double(org.z), double(org2.x), double(org2.y), double(org2.z), G.floor_known, kFloorN * kFloorN, double(G.floor_lo), double(G.floor_hi), n, in.lamps.size(), double(in.floor_y), in.box ? 1 : 0, G.log_steps, G.log_steps2, G.log_frames, 8 + kPressureSteps + (smoke_opt() & 1), G.div,
                    G.volume ? "yes" : "no", G.drawn ? "yes" : "no", double(G.idle), double(wind_vel_.x), double(wind_vel_.y), double(wind_vel_.z), smoke_look(), smoke_air());
         G.log_t = 0.0f; G.log_steps = 0; G.log_steps2 = 0; G.log_frames = 0;
     }

@@ -475,3 +475,29 @@ TEST_CASE("the wind down at the road is a share of the wind where the flags fly,
     CHECK(kWindShareMid > wind_share(0.0f));
     CHECK(kWindShareMid < wind_share(50.0f));
 }
+
+TEST_CASE("a tyre-smoke particle wholly inside the drawn volume is hidden at every point of it", "[smoke]") {
+    using namespace vibe::smokevol;
+    const glm::vec3 corner(100.0f, 30.0f, -40.0f), e = extent_outer();
+    uint32_t s = 12345u;
+    auto rnd = [&] { s = s * 1664525u + 1013904223u; return float(s >> 8) / 16777216.0f; };
+    int hidden = 0;
+    for (int n = 0; n < 4000; ++n) {
+        const glm::vec3 p = corner + (glm::vec3(rnd(), rnd(), rnd()) * 1.2f - 0.1f) * e;
+        const float r = 0.2f + 4.0f * rnd();
+        if (!hidden_whole(p, r, corner)) continue;
+        ++hidden;
+        // every point of the ball: the volume's share is all of it (the particle's is nothing)
+        for (int k = 0; k < 16; ++k) {
+            glm::vec3 d(rnd() - 0.5f, rnd() - 0.5f, rnd() - 0.5f);
+            d = glm::normalize(d + glm::vec3(1e-4f)) * r;
+            CHECK(outer_weight((p + d - corner) / e) == 1.0f);
+        }
+    }
+    CHECK(hidden > 100);
+    // near a side face, the top, or outside: not hidden (it shows there - the hand-over)
+    CHECK_FALSE(hidden_whole(corner + glm::vec3(4.0f, 5.0f, 25.0f), 0.5f, corner));
+    CHECK_FALSE(hidden_whole(corner + glm::vec3(25.0f, e.y - 2.0f, 25.0f), 0.5f, corner));
+    CHECK_FALSE(hidden_whole(corner + glm::vec3(-3.0f, 5.0f, 25.0f), 0.5f, corner));
+    CHECK(hidden_whole(corner + glm::vec3(25.0f, 5.0f, 25.0f), 0.5f, corner));
+}

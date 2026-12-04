@@ -303,6 +303,9 @@ void main() {
         float rv = r * 1.5 + length(v) * 0.05 + 0.05;
         bool seen = q.color.a > 0.0;
         for (int i = 0; i < 5 && seen; ++i) seen = dot(P.planes[i].xyz, p) + P.planes[i].w >= -rv;
+        // (the smoking car's own tyre smoke deep inside the drawn volume: every pixel of it would be thrown away
+        //  in gpu_particles.frag - not listed, so neither sorted nor rasterised; the quad's corners lie within 1.5 r)
+        if (seen && kind == K_TYRE && P.fluid2.y > 0.5 && P.fluid2.z > 0.5 && (fl & 4) == 0 && sv_hidden_whole(p, r * 1.5)) seen = false;
         if (seen) {
             float dd = distance(p, P.cam.xyz);
             uint bin = uint(clamp(log2(1.0 + dd) * (float(kBins) / 13.0), 0.0, float(kBins - 1u)));

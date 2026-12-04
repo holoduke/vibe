@@ -40,7 +40,7 @@ layout(std140, set = GPUP_SET, binding = 1) uniform GpuParams {
     vec4 vort[64];      // pairs: (place, core radius), (axis x strength now, -) - engine/car_smoke.h vorton_velocity
     vec4 lamp[8];       // pairs: (place, reach), (colour x strength, -): small lights on smoke (tail lamps)
     vec4 fluid;         // xyz the corner of the smoke volume round a smoking car (smoke_volume.cpp: kSvCells cells of kSvCell m), w 1 = read its air
-    vec4 fluid2;        // x 1 = tyre smoke is drawn with the baked flipbook, y 1 = the volume is drawn: a tyre-smoke particle hides inside it
+    vec4 fluid2;        // x 1 = tyre smoke is drawn with the baked flipbook, y 1 = the volume is drawn: a tyre-smoke particle hides inside it, z 1 = one hidden altogether is not listed for drawing
     vec4 fluid3;        // xyz the corner of the smoke volume's OUTER grid (the cloud: what is drawn as a volume reaches that far)
 } P;
 
@@ -79,6 +79,15 @@ float sv_inside(vec3 p) {
     float sy = (1.0 - q.y) * e.y / 3.0;
     float t = clamp(min(sx, min(sy, sz)), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
+}
+
+// A ball (centre p, radius r) that lies WHOLLY where sv_inside is 1: a tyre-smoke particle of the smoking car there
+// is hidden altogether (gpu_particles.frag multiplies it by 1 - sv_inside), so it need not be listed, sorted
+// or drawn at all (engine/smoke_volume.h hidden_whole: keep in step; 2026-12-04).
+bool sv_hidden_whole(vec3 p, float r) {
+    vec3 e = kSvCells * (kSvCell * 4.0);
+    vec3 lo = P.fluid3.xyz + vec3(5.0 + r, r, 5.0 + r), hi = P.fluid3.xyz + e - vec3(5.0 + r, 3.0 + r, 5.0 + r);
+    return all(greaterThan(p, lo)) && all(lessThan(p, hi));
 }
 
 // The kinds (engine/gpu_particles.h Kind).
