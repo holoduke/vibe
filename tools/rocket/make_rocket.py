@@ -581,10 +581,12 @@ def make_concrete():
 
 # ================================================================== run
 exec(compile(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pad_kit.py')).read(), 'pad_kit.py', 'exec'))
+exec(compile(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gse_kit.py')).read(), 'gse_kit.py', 'exec'))      # (instruments, valves, flanges, their atlas)
 build_rocket(); write_mesh('rocket')
 build_site(); write_mesh('site'); write_site_col(os.path.join(OUT, 'site.col'))
 build_house(); write_mesh('house')
 make_hull(); make_concrete()
+if not os.environ.get('VIBE_KIT_NO_ATLAS'): paint_atlas()      # (assets/rocket/kit_*.png: gse_kit.py)
 with open(os.path.join(OUT, 'site.lights'), 'w') as f:      # (the engine's frame: x, z, -y)
     for kind, p, d in LIGHTS:
         f.write('%s %.3f %.3f %.3f %.4f %.4f %.4f\n' % (kind, p[0], p[2], -p[1], d[0], d[2], -d[1]))

@@ -96,6 +96,8 @@ def pipe(g, pts, r, seg=10, bend=None, n=4):
 
 
 def flange(g, p, axis, r, t=0.045, bolts=8, dz=None):
+    # (2026-12-04: a pair of flanges round a gasket, the bolt circle baked on its faces, studs with nuts as mid and fine detail - gse_kit.py)
+    return flange_pair(g, p, axis, r, t, dz)
     p = Vector(p); ax = Vector(axis).normalized()
     cyl(g, p - ax * t, p + ax * t, r * 1.7, 14)
     if bolts and dz:
@@ -107,6 +109,8 @@ def flange(g, p, axis, r, t=0.045, bolts=8, dz=None):
 
 
 def valve(g, p, axis, r, act=None, dz=None, up=(0, 0, 1)):
+    # (2026-12-04: a cast body, bolted bonnet, yoke, stem and gland, a spoked handwheel or a diaphragm actuator - gse_kit.py)
+    return valve_body(g, p, axis, r, act, dz, up)
     p = Vector(p); ax = Vector(axis).normalized(); u = Vector(up)
     cyl(g, p - ax * (1.7 * r), p + ax * (1.7 * r), r * 1.4, 12)
     flange(g, p - ax * (1.7 * r), ax, r * 1.05, bolts=8, dz=dz); flange(g, p + ax * (1.7 * r), ax, r * 1.05, bolts=8, dz=dz)
@@ -363,7 +367,6 @@ def tank_vertical(i, c, tag, num, what, nums, ss):
         zl = ZS + 0.6
         with xf(radial(ang)):
             cyl('tank_white', (r - 0.1, 0, zl), (r + 0.45, 0, zl), 0.16, 12, caps=False)
-            flange('gse_steel', (r + 0.45, 0, zl), (1, 0, 0), 0.16, dz=dz)
             valve('gse_steel', (r + 0.82, 0, zl), (1, 0, 0), 0.16, act='gse_blue', dz=dz)
             pipe('tank_white', [(r + 1.05, 0, zl), (r + 1.55, 0, zl), (r + 1.55, 0, A)], 0.16, 12)
             box('steel_plate', (r + 1.2, -0.35, A), (r + 1.9, 0.35, A + 0.03))
@@ -399,9 +402,19 @@ def tank_vertical(i, c, tag, num, what, nums, ss):
         diamond(M, 0.36, nums)
         M = radial(108.0) @ T(r + 0.05, 0.0, A + 1.36) @ FACE
         plate(M, 0.9, 0.2, 'g_p_yellow', [('NO SMOKING  NO OPEN FLAME' if tag != 'LOX' else 'OXIDISER  NO OIL  NO GREASE', 0.06, -0.025)])
-        with xf(radial(62.0)):                                                                              # the gauge's dial
-            cyl('dark', (r + 0.2, 0, A + 1.62), (r + 0.3, 0, A + 1.62), 0.13, 14); cyl('white', (r + 0.3, 0, A + 1.62), (r + 0.305, 0, A + 1.62), 0.115, 14)
-            box('g_p_red', (r + 0.305, -0.006, A + 1.62), (r + 0.31, 0.006, A + 1.72))
+    # the instruments at eye height (gse_kit.py): a rail with three gauges and a level indicator beside the nameplate,
+    # a sight glass with its scale at the level column
+    lvl = (0.87, 0.64, 0.42, 0.91)[i]
+    instrument_rail(radial(90.0) @ T(r, 0.0, A + 1.62), '%.1f' % (lvl * 100.0), dz, vals=(0.40 + 0.05 * i, 0.30 + 0.5 * lvl, 0.07 if tag == 'LOX' else 0.16))
+    level_glass(radial(62.0) @ T(r + 0.24, 0.11, A + 1.22) @ FACE, 0.62, lvl, dz)
+    # a bulkhead work lamp over them (site.lights 'work': lights.cpp), and one over the fill valve
+    for deg in (92.0, 62.0):
+        ML = radial(deg) @ T(r, 0.0, A + 3.1)
+        with xf(ML):
+            box('steel_dark', (0.0, -0.09, -0.02), (0.22, 0.09, 0.10)); box('lamp_in', (0.05, -0.07, -0.045), (0.20, 0.07, -0.02))
+            cyl('steel_dark', (0.03, 0.0, 0.10), (0.03, 0.0, 0.5), 0.012, 6)
+        LIGHTS.append(('work', tuple(ML @ Vector((0.45, 0.0, -0.10))), tuple(ML.to_3x3() @ Vector((0.42, 0.0, -0.91)))))
+    with zn(dz):
         # the earthing strap: off the base ring to a rod in the slab
         with xf(radial(118.0)):
             obox('copper', (r + 0.24, 0, A + 0.03), (r + 0.75, 0, A + 0.012), 0.035, 0.006)
@@ -495,6 +508,7 @@ def tank_farm():
         pipe('fin', [(sx, sy, sz - sr + 0.05), (sx, sy, A + 0.5), (sx, sy + 3.0, A + 0.5), (sx, sy + 3.0, A)], 0.07, 8)
         box('steel_plate', (sx - 0.3, sy + 2.7, A), (sx + 0.3, sy + 3.3, A + 0.03))
         valve('gse_steel', (sx, sy + 1.6, A + 0.5), (0, 1, 0), 0.07, dz='d70_sphere')
+        gauge(T(sx, sy + 0.75, A + 0.5 + 0.07 + 0.262) @ RZ(math.pi / 2) @ FACE @ T(0, 0, 0.0224), 'dial_hp', 0.63, 0.16, 'd70_sphere', stem=0.148)
         # a board on posts, to the lane
         for dx in (-0.55, 0.55): obox('gse_steel', (sx + 3.6 + dx, sy + 4.6, A), (sx + 3.6 + dx, sy + 4.6, A + 2.3), 0.05, 0.05, up=(1, 0, 0))
         TRENCH.append((sx, sy + 3.0, 'GN2'))
@@ -581,7 +595,11 @@ def bands(g, pts, r, step=1.5):
         if L < 2.0: continue
         d = (b - a) / L; s = 0.9
         while s < L - 0.6:
-            cyl(g, a + d * (s - 0.02), a + d * (s + 0.02), r + 0.007, 10, caps=False); s += step
+            m, _ = frame_z(a + d * s, a + d * (s + 1.0))
+            with xf(m):
+                aband('band', r + 0.007, -0.02, 0.02, 12)                    # (the band from the atlas: its rivets; gse_kit.py)
+                with zn('d16_lines'): box('gse_zinc', (-0.016, -r - 0.016, -0.024), (0.016, -r - 0.006, 0.024)); box('gse_zinc', (-0.006, -r - 0.021, -0.018), (0.006, -r - 0.016, 0.03))      # its buckle and the toggle
+            s += step
 
 
 def build_rack():
@@ -616,6 +634,16 @@ def build_rack():
         z = 9.0
         while z < MZ + 29.0:                                 # the risers' brackets to the tower's leg
             box('gse_steel', (-5.1, 8.5, z), (-3.9, 9.5, z + 0.06)); z += 6.0
+    # pipe shoes and U-bolts where the two cryogenic lines cross a frame (gse_kit.py)
+    for x in xs:
+        if -25.0 < x < -17.0: continue                        # (the expansion loops leave the line there)
+        for yl in (RACK_Y + 0.55, RACK_Y + 0.05):
+            with zn('lines_a'): box('gse_p_grey', (x - 0.09, yl - 0.07, ZR1), (x + 0.09, yl + 0.07, z1 - 0.195))
+            u_bolt(T(x, yl, z1) @ RZ(math.pi / 2), 0.20, 'd70_lines', drop=0.42)
+    for y in ys:
+        for xl in (RACK_X - 0.55, RACK_X - 0.05):
+            with zn('lines_t'): box('gse_p_grey', (xl - 0.07, y - 0.09, ZR1), (xl + 0.07, y + 0.09, z1 - 0.195))
+            u_bolt(T(xl, y, z1), 0.20, 'd70_lines', drop=0.42)
     with zn('d140_lines'):
         bands('gse_steel', lox[:8], 0.20); bands('gse_steel', lng[:8], 0.20)
         bands('gse_steel', lox[8:10], 0.20, 3.0); bands('gse_steel', lng[8:10], 0.20, 3.0)

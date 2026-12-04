@@ -485,6 +485,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/terrain_patches.cpp
     src/engine/vk_engine/terrain_bake.cpp
     src/engine/vk_engine/ground_sun.cpp
+    src/engine/vk_engine/kit_atlas.cpp
     src/engine/vk_engine/ground_fx.cpp
     src/engine/vk_engine/regions.cpp
     src/engine/vk_engine/sites.cpp

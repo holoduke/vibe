@@ -1031,6 +1031,10 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
                     k *= glm::smoothstep(0.0f, 0.06f, ph) * (1.0f - glm::smoothstep(0.30f, 0.55f, ph)) * 1.6f;
                 }
                 if (k < 0.01f) continue;
+                if (L.kind == 3) {                      // a work lamp: a small warm glow, by night only
+                    if (night > 0.05f) point_glow(L.pos, 0.16f * night, 0.5f, 60.0f, glm::vec3(1.0f, 0.93f, 0.78f) * (0.8f * k * night));
+                    continue;
+                }
                 const glm::vec3 c(1.0f, 0.06f, 0.03f);
                 const float rw = glm::mix(0.35f, 1.3f, night) * (L.kind == 2 ? 1.7f : 1.0f);
                 constexpr float kRedFar = 60.0f;        // (a point from here on: point_glow)

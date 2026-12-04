@@ -302,6 +302,7 @@ layout(push_constant) uniform PC {
 #include "people.glsl"         // skinned characters: regions, the look block, skin / hair materials (people_surface; the skinned branch of cube_main_surfaces.glsl)
 #include "shark_skin.glsl"     // the shark's skin (normal index -17; vk_engine/sharks.cpp)
 #include "metal_finish.glsl"   // brushed steel, a vessel's jacket and paint (texture index -21 .. -25), the launch apron's soot
+#include "gse_kit.glsl"         // the launch site's instruments and fittings: their atlas (binding 68), painted steel, fasteners (texture index -26 .. -29)
 // (set by the surface branches for the paste below: the material's own height 0..1 where it
 //  knows one (-1: taken from the colour), a rock (its ground line, metres))
 float g_gp_h = -1.0;
@@ -1177,7 +1178,9 @@ void main() {
             if (!gl_FrontFacing) ng = -ng;
             if (ng.y > 0.7) { road_mesh = true; albedo = road_mesh_surface(vWorldPos, ng, N, road_gloss); }
         }
+        // (brushed steel, a vessel's jacket and paint - texture index -21 .. -25: metal_finish.glsl)
         if (is_mesh_draw && mf_any(albedo_idx_raw) && g_people_mat <= 0) mf_surface(albedo_idx_raw, vWorldPos, vUv, N, albedo);
+        if (is_mesh_draw && kit_any(albedo_idx_raw) && g_people_mat <= 0) kit_surface(albedo_idx_raw, vWorldPos, vUv, N, albedo);     // (gse_kit.glsl)
         float rain_pool = 0.0, rain_wet = 0.0;
         if (!is_terrain_pre && !is_mesh_draw && albedo_idx_raw == 5 && N.y > 0.85 && max(scene_wet(), scene.weather.z) > 0.02) {
             rain_wet = scene_wet();
@@ -1254,6 +1257,7 @@ void main() {
         outGBuffer0 = vec4(clamp(albedo * terrain_grass_occ, vec3(0.0), vec3(1.0)),
                            float(fast_mat) / 255.0);
         vec2 rmf = surface_rough_metal(albedo_idx_raw, is_foliage_px, is_mesh_draw);
+        if (g_kit_rm.x >= 0.0) rmf = g_kit_rm;              // (the equipment kit's own roughness and metal: gse_kit.glsl)
         rmf = mix(rmf, vec2(0.55, 0.0), car_scr);           // (a scratch is matt)
         rmf.x = mix(mix(rmf.x, rmf.x * 0.55, rain_wet), 0.04, rain_pool);
         rmf.x = clamp(rmf.x * g_rf_rough, 0.05, 1.0);

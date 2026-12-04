@@ -125,6 +125,19 @@ const Mat kMats[] = {
     // its glossy paint, -21 .. -23 brushed steel (shaders/metal_finish.glsl).
     { "tank_clad",  -24, { 0.74f, 0.75f, 0.76f }, 1.0f, {}, false },
     { "tank_white", -25, { 0.84f, 0.85f, 0.85f }, 1.0f, {}, false },
+    // The instruments and fittings (tools/rocket/gse_kit.py; shaders/gse_kit.glsl): -26 the kit's atlas (uv = the place
+    // in it), -27 painted steel with chips and run-off (the tint is the paint), -28 zinc-plated fasteners, -29 castings.
+    { "gse_kit",    -26, { 1.00f, 1.00f, 1.00f }, 1.0f, {}, false },
+    { "gse_p_grey", -27, { 0.36f, 0.39f, 0.41f }, 1.0f, {}, false },
+    { "gse_p_blue", -27, { 0.05f, 0.18f, 0.46f }, 1.0f, {}, false },
+    { "gse_p_red",  -27, { 0.52f, 0.045f, 0.03f }, 1.0f, {}, false },
+    { "gse_p_yel",  -27, { 0.70f, 0.50f, 0.04f }, 1.0f, {}, false },
+    { "gse_p_black", -27, { 0.035f, 0.035f, 0.04f }, 1.0f, {}, false },
+    { "gse_zinc",   -28, { 0.62f, 0.63f, 0.66f }, 1.0f, {}, false },
+    { "gse_cast",   -29, { 0.30f, 0.32f, 0.33f }, 1.0f, {}, false },
+    { "gse_brass",   -4, { 0.78f, 0.57f, 0.22f }, 1.0f, {}, false },
+    { "gse_rubber",  -1, { 0.022f, 0.022f, 0.024f }, 1.0f, {}, false },
+    { "gse_lcd",     -1, { 0.25f, 1.0f, 0.45f }, 1.0f, { 0.5f, 2.4f, 0.9f }, true },
     { "gse_steel",   -5, { 0.40f, 0.42f, 0.44f }, 1.0f, {}, false },
     { "gse_blue",    -1, { 0.04f, 0.17f, 0.50f }, 1.0f, {}, false },
     { "gse_cab",     -1, { 0.58f, 0.60f, 0.58f }, 1.0f, {}, false },
@@ -468,7 +481,7 @@ void VulkanEngine::place_launch_site() {
         std::string kind; float x, y, z, dx, dy, dz;
         while (lf >> kind >> x >> y >> z >> dx >> dy >> dz) {
             PadLight L;
-            L.kind = kind == "flood" ? 0 : kind == "flash" ? 2 : 1;
+            L.kind = kind == "flood" ? 0 : kind == "flash" ? 2 : kind == "work" ? 3 : 1;      // (work: a bulkhead lamp over a vessel's instruments - pad_kit.py)
             L.pos = pad + glm::vec3(x, y, z);
             L.dir = glm::dot(glm::vec3(dx, dy, dz), glm::vec3(dx, dy, dz)) > 1e-6f ? glm::normalize(glm::vec3(dx, dy, dz)) : glm::vec3(0.0f, -1.0f, 0.0f);
             pad_lights_.push_back(L);

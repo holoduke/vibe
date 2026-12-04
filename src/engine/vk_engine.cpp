@@ -312,6 +312,7 @@ void VulkanEngine::init() {
     mem_mark("terrain rm (started)");
     init_terrain_patches(); tm("init_terrain_patches");      // before the low-resolution targets: their size depends on it
     init_terrain_bake(); tm("init_terrain_bake");
+    init_kit_atlas(); tm("init_kit_atlas");          // (scene set binding 68: valid before any mesh is drawn)
     init_ground_sun(); tm("init_ground_sun");        // (scene set binding 67: valid before any terrain shader runs)
     init_regions(); tm("init_regions");              // (scene set bindings 49, 50: valid before any terrain shader runs)
     mem_mark("bake + regions");
@@ -1133,6 +1134,7 @@ void VulkanEngine::shutdown() {
     guarded("destroy_terrain_patches", [&]{ destroy_terrain_patches(); });
     guarded("destroy_terrain_bake", [&]{ destroy_terrain_bake(); });
     guarded("destroy_ground_sun", [&]{ destroy_ground_sun(); });
+    guarded("destroy_kit_atlas", [&]{ destroy_kit_atlas(); });
     guarded("destroy_regions", [&]{ destroy_regions(); });
     guarded("destroy_terrain_water_pipeline", [&]{ destroy_terrain_water_pipeline(); });
     guarded("destroy_terrain_pipelines", [&]{ destroy_terrain_pipelines(); });

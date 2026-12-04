@@ -634,6 +634,8 @@ private:
     GroundSunState* gsun_ = nullptr;
     void init_ground_sun();
     void destroy_ground_sun();
+    void init_kit_atlas();            // the launch site's equipment atlas at scene binding 68 (kit_atlas.cpp)
+    void destroy_kit_atlas();
     void update_ground_sun(VkCommandBuffer cmd);            // what is missing or stale of it (after update_terrain_bake)
     // Regions: stored ground (height tiles) anywhere on the planet, streamed round the camera
     // (vk_engine/regions.cpp; state: vk_engine/state/regions.h; engine/region_tile.h, engine/sector.h;

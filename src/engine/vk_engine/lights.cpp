@@ -455,6 +455,10 @@ void VulkanEngine::light_list_gather(const SceneUBO& d, glm::vec3 eye) {
                 L.reach = 64.0f; L.falloff = -14.0f; L.size = 0.4f;
                 L.col = glm::vec3(1.0f, 0.93f, 0.78f) * (60.0f * night);
                 L.dir = P.dir; L.cos_outer = std::cos(glm::radians(38.0f)); L.cos_inner = std::cos(glm::radians(18.0f));
+            } else if (P.kind == 3) {       // a work lamp over a vessel's instruments: a wide cone down the shell
+                L.reach = 12.0f; L.falloff = 2.0f; L.size = 0.15f;
+                L.col = glm::vec3(1.0f, 0.94f, 0.82f) * (5.0f * night);
+                L.dir = P.dir; L.cos_outer = std::cos(glm::radians(66.0f)); L.cos_inner = std::cos(glm::radians(36.0f));
             } else {
                 L.reach = 7.0f; L.falloff = 2.0f; L.size = 0.12f;
                 L.col = glm::vec3(1.0f, 0.06f, 0.03f) * ((P.kind == 2 ? 2.0f : 1.2f) * night);
