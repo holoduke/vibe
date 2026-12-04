@@ -87,3 +87,23 @@ TEST_CASE("feet: a body lies on the land as drawn, a paved place keeps its own h
     const auto wild = [](float, float, float g) { return g + 2.0f; };
     CHECK(lying_height(0.0f, 0.0f, stand, wild, false) == Catch::Approx(10.0f + kCloseMax));
 }
+
+TEST_CASE("feet: a lying body is lifted onto the land as drawn, never pulled down out of the air", "[npc][feet]") {
+    using namespace vibe::npc;
+    // its deepest part 18 cm under the drawn land (the close relief over the ground it fell on): up by that
+    CHECK(lying_lift(0.18f, 0.0f) == Catch::Approx(0.18f));
+    // the drawn land lies 6 cm under the ground the physics has (more octaves away from home): down, when it lies
+    CHECK(lying_lift(-0.06f, 0.01f) == Catch::Approx(-0.06f));
+    // ... not while it falls
+    CHECK(lying_lift(-0.06f, 0.40f) == 0.0f);
+    CHECK(lying_lift(-1.50f, 1.50f) == 0.0f);
+    // no part near the ground: nothing
+    CHECK(lying_lift(kNoSolid, 3.0f) == 0.0f);
+    // a wrong number moves nobody further than the close land can be from the land
+    CHECK(lying_lift(2.0f, 0.0f) == Catch::Approx(kCloseMax));
+    CHECK(lying_lift(-2.0f, 0.0f) == Catch::Approx(-kCloseMax));
+    // why the body's height field is not the close land: rills 0.2 m deep and 0.65 m across are lost whole
+    // between two points half a metre apart; the land people stand on (bumps of 1.3 m and more) loses a part
+    CHECK(field_miss(0.20f, 0.5f, 0.5f) == Catch::Approx(0.20f));
+    CHECK(field_miss(0.20f, 4.0f, 0.5f) == Catch::Approx(0.025f));
+}

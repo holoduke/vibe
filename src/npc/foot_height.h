@@ -90,4 +90,28 @@ inline float lying_height(float x, float z, Stand&& stand, Close&& close, bool m
     return footprint_mean(h, at(x + r, z, l), at(x - r, z, l), at(x, z + r, l), at(x, z - r, l));
 }
 
+// A BODY THAT LIES IS DRAWN ON THE LAND AS SEEN (fourth round, 2026-12-04). The physics lets a body fall on the
+// ground people stand on, a height every half metre. That cannot carry what is drawn over it from close by:
+// rills and clods under a metre across (measured on the field at (1500, 900), the beach and a lawn: the drawn
+// land 0 to 20 cm over the land, a height field of it at half a metre 8 to 10 cm under it and 11 to 17 cm over
+// it between its points). So the fall stays on the smooth ground, and the DRAWN body is moved up or down by
+// one amount for the whole body: as far as its part that lies deepest in the drawn land needs (it rests on
+// the highest of what is under it, as a stiff thing does on rough ground - never in it).
+//   need: the most any part's underside lies under the land as drawn there (negative: all of it is over the
+//         drawn land by at least that much; kNoSolid: no part of it is near the ground)
+//   gap:  the least any part's underside is over the ground the physics has (about 0 when it lies)
+// A body in the air (a fall, a blast) is not pulled down to a land that is drawn lower than the physics' own.
+// (The "27 cm in the ground" of the third round was not this rule: the pose came to the physics with its shins
+//  under the ground - ragdoll.cpp "THE CAUSE OF BODIES SINK".)
+constexpr float kLieRest = 0.05f;        // m over the physics' ground: nearer than this a body lies
+inline float lying_lift(float need, float gap) {
+    if (need <= kNoSolid * 0.5f) return 0.0f;
+    if (need < 0.0f && gap > kLieRest) return 0.0f;
+    return std::clamp(need, -kCloseMax, kCloseMax);
+}
+// The most a height field of cell `cell` can lose of a ground whose bumps are `amp` high and `wave` long
+// (peak to trough, crest to crest): all of a bump no longer than the cell, the cell's share of a longer one.
+// Why the body's own height field is not made of the close land (tests).
+inline float field_miss(float amp, float wave, float cell) { return wave <= 0.0f ? 0.0f : amp * std::clamp(cell / wave, 0.0f, 1.0f); }
+
 }  // namespace vibe::npc

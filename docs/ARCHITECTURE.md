@@ -888,8 +888,48 @@ noon (`world2_c1.png`, mean colour of a box each side of the seam): in the sun t
 `vk_engine/ground_close.h`; `npc_world.cpp` `npc_feet_on_ground_impl`): on open land within the close relief's reach
 (10 m full .. 26 m none) somebody's feet take the land with the close-up relief (`raymarch_ground_relief`, the mean
 under a footprint), cached per person and smoothed; not on roads, floors or the station's plot. `VIBE_NO_FOOT_RELIEF=1`
-is the old rule; `VIBE_LOG_NPC_FLOAT=1` measures against the same close land. Tests: tag `[feet]` in `tests/test_foot_height.cpp`. NOT done: bodies lying on the ground (`ragdoll.cpp`, `npc_hits.cpp` still take `people_ground`; tried 2026-12-04 with `ground_close.h` `ground_lying` / `foot_height.h` `lying_height` - kept, tested, NOT called: with the body's height field made from it a body on the field at (1500, 900) sank 27 cm into the ground, 0.4 cm with the old rule, twice each; cause not found), the player (his feet are set in the
+is the old rule; `VIBE_LOG_NPC_FLOAT=1` measures against the same close land. Tests: tag `[feet]` in `tests/test_foot_height.cpp`. Bodies lying on the ground: the next paragraph (2026-12-04, fourth round). NOT done: the player (his feet are set in the
 reserved `player*.cpp`), pictures at boot height.
+
+**Bodies on the land as drawn (2026-12-04, fourth round; `ragdoll.cpp` "A BODY LIES ON THE LAND AS DRAWN" and "THE
+CAUSE OF BODIES SINK", `npc/foot_height.h` `lying_lift`, tests `[feet]`).** The third round's body that "sank 27 cm
+with the close-up rule, 0.4 cm with the old one" was traced with a test body at (1500, 900) (`VIBE_TEST_RAGDOLL`,
+`VIBE_LOG_LIE=1`). Two things, neither of them the height rule:
+- *The pose came to the physics with its shins under the ground.* A dying body's dip lowered the hips 38 cm and
+  the feet with them (`character_animator.cpp` pelvis: the dip was not in `pelvis_drop_`, which is what makes
+  the knees take a drop): the log's new line said `handed over with its RightLeg 36.2 cm INTO the ground (that
+  end of its axis 27.3 cm UNDER it)`. The ground under a body is a height field - a surface with one side: what
+  begins under it is never pushed back up. The body sat on its thighs with both shins hanging straight down
+  through the ground (`lie: parts ... LeftLeg -9/88/-30, RightLeg -9/90/-31`), with the old rule exactly as
+  with the new one (31.1 cm, three runs). Fixed twice: the dip is taken by the knees (the feet stay on the
+  ground while a body buckles - it was in the ground to the shins in the picture too), and `corpse_spawn`
+  raises a pose that has a part in the ground until none is (at most 0.6 m; the drawn body starts lower by as
+  much and is eased up while it falls; `VIBE_NO_RAG_RAISE=1`: as before). The test hook `VIBE_TEST_RAGDOLL`
+  stands its body on the bare terrain also where a paved pad lies 35 cm over it: the raise covers that too.
+- *Which ground the picture uses.* Within 26 m of the eye the ground shader adds the close relief
+  (`rm_ground_detail`: all of it to 10 m, none from 26 m; away from home also the octaves beyond the nine people
+  walk on). Measured at the three test places: the drawn land lies 0 to 20 cm over the land people stand on
+  (mean 12 - 16 cm on the field's verge, more on the beach), so a body on the physics' ground lay 17 - 27 cm IN
+  the picture's ground, a third to a half of its vertices under it. A height field of the drawn land (the third
+  round's attempt, `VIBE_RAG_FIELD_CLOSE=1` to compare) cannot carry it: at the body's half metre it lies up to
+  8 - 10 cm under that land and 11 - 17 cm over it between its points, and the relief fades with the eye's
+  distance while a field is made once. So the fall stays on the smooth ground and the DRAWN body is moved by
+  one amount - as far as its deepest part needs against the land AS THE EYE SEES IT NOW (`ground_close` with the
+  eye's distance: the rule of the feet of somebody who stands), both ends of every part and 6 cm beyond them
+  (hands, feet), eased at the feet's speed, worked out again for a body at rest only when the eye has moved
+  half a metre. Not on a pad or a deck (its own height), not in a car, not in the water. `VIBE_NO_LIE_RELIEF=1`:
+  without.
+- *Measured after* (the log's `its drawn body's lowest point`, eye height and boot height each): the field's
+  verge at (1497, 901.6) 0.5 cm in / 4.8 cm over (before 16.8 / 19.1 cm in, 2537 / 3389 of 7021 vertices in the
+  ground), the beach at (1712, 553) 0.0 / 0.1 cm in (before 24.9 / 26.6 cm, 2188 / 3172 vertices), a Shoreside
+  lawn at (1912, 2713) 1.9 / 1.2 cm in (before 23.6 / 23.1 cm, 991 / 1055 vertices). Pictures:
+  `build/trshot/fix2_bch_boot.png` against `fix2_bchold_boot.png`, `fix2_lawn_boot.png` / `fix2_lawnold_boot.png`,
+  `fix2_f1_boot.png` / `fix2_f1old_boot.png` (the wheat hides most of that one). People standing there
+  (`VIBE_LOG_NPC_FLOAT=1`): 0 of 1 and 0 of 14 more than 4 cm off.
+- *Not done*: blood still lands on `people_ground` (a pool under a lifted body lies that much lower); the snow's
+  body prints and the medics' stretcher take the physics' height; the player's own feet (reserved files); a
+  body seen from 26 m and beyond lies on the land without relief, as it is drawn there - the change over the
+  10 - 26 m while walking up to it was not looked at in motion.
 
 ## The loading screen (2026-12-03)
 

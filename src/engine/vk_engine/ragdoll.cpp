@@ -16,6 +16,7 @@
 #include "engine/cpu_prof.h"
 #include "engine/log.h"
 #include "engine/ragdoll_joints.h"
+#include "engine/vk_engine/ground_close.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -64,6 +65,19 @@ struct RagWatch {
     glm::vec3 c_loc[11]{}, pl_loc[11]{}, ax_loc[11]{};
 };
 RagWatch rag_watch_[6];
+
+// A BODY LIES ON THE LAND AS DRAWN (2026-12-04; npc/foot_height.h lying_lift, vk_engine/ground_close.h).
+// The physics' ground under a body is what people stand on (people_ground, a height every half metre). The
+// picture draws more over open land: within 26 m of the eye the close relief (5 to 20 cm of rills and clods),
+// and away from home every octave of the formula. A body on the physics' ground lay that deep IN the land as
+// drawn. The fall stays as it is; the DRAWN body is moved by one amount (`lift`): as far as the part that lies
+// deepest in the drawn land needs - measured against the land as the eye sees it NOW (the relief fades with
+// the eye's distance, as under the feet of somebody who stands: ground_close), eased, and worked out again
+// for a body at rest only when the eye has moved. Not in a car, not in the water. One per corpse slot.
+// VIBE_NO_LIE_RELIEF=1: without (as before). VIBE_LOG_LIE=1: the log's "lies" lines against the land as
+// drawn, and what a height field of that land would miss there.
+struct LieState { float lift = 0.0f, want = 0.0f; glm::vec3 eye{1e9f}; };
+LieState lie_[6];
 
 float seg_dist(glm::vec3 p, glm::vec3 a, glm::vec3 b) {
     const glm::vec3 ab = b - a;
@@ -303,6 +317,47 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     std::vector<float> gh(size_t(kGN) * size_t(kGN));
     for (int j = 0; j < kGN; ++j)
         for (int i = 0; i < kGN; ++i) gh[size_t(j) * kGN + size_t(i)] = people_ground(g_org.x + float(i) * kGCell, g_org.y + float(j) * kGCell);
+    // (VIBE_RAG_FIELD_CLOSE=1: the field made of the land AS DRAWN from close by instead - the attempt of
+    //  2026-12-04 that left bodies in the ground, kept to compare: half a metre between two heights cannot
+    //  carry that land. The drawn body is moved onto it instead: corpses_update, "A BODY LIES ON THE LAND AS DRAWN".)
+    if (static const bool field_close = std::getenv("VIBE_RAG_FIELD_CLOSE") != nullptr; field_close) {
+        const int oct = std::clamp(rt_.terrain_raymarch_octaves, 4, 24);
+        for (int j = 0; j < kGN; ++j)
+            for (int i = 0; i < kGN; ++i)
+                gh[size_t(j) * kGN + size_t(i)] = ground_lying(g_org.x + float(i) * kGCell, g_org.y + float(j) * kGCell, [this](float x, float z) { return people_ground(x, z); },
+                                                               [this](float x, float z) { return sample_terrain_height(x, z); }, rt_.water_level, oct, true);
+    }
+    lie_[size_t(c - corpses_.data())] = LieState{};
+    float rag_raise = 0.0f;
+    {   // (how the pose that is handed over stands on that ground: a part that begins under it is not pushed back up)
+        float worst = 1e9f, axis = 1e9f; int wk = 0;
+        for (int k = 0; k < kCorpseParts; ++k)
+            for (const glm::vec3& e : { parts[k].a, parts[k].b }) {
+                const float d = e.y - people_ground(e.x, e.z);
+                if (d - parts[k].radius < worst) { worst = d - parts[k].radius; axis = d; wk = k; }
+            }
+        (axis < 0.0f ? log::warnf : log::infof)("[ragdoll] handed over with its %s %.1f cm %s the ground (that end of its axis %.1f cm %s it)", kParts[wk].bone,
+            double(std::abs(worst) * 100.0f), worst < 0.0f ? "INTO" : "over", double(std::abs(axis) * 100.0f), axis < 0.0f ? "UNDER" : "over");
+        if (std::getenv("VIBE_LOG_LIE")) {
+            std::string s; char b[80];
+            for (int k = 0; k < kCorpseParts; ++k) { std::snprintf(b, sizeof(b), " %s %.0f..%.0f r%.0f", kParts[k].bone, double((parts[k].a.y - model[3].y) * 100.0f), double((parts[k].b.y - model[3].y) * 100.0f), double(parts[k].radius * 100.0f)); s += b; }
+            log::infof("[ragdoll] lie: the pose's parts, cm over the model's feet line (%.3f; the ground there %.3f):%s", double(model[3].y), double(people_ground(model[3].x, model[3].z)), s.c_str());
+        }
+        // THE CAUSE OF "BODIES SINK INTO THE GROUND" (2026-12-04; a test body 27 - 36 cm in the field at
+        // (1500, 900)): the pose came with its lower legs UNDER the ground (the dying body's dip lowered the hips
+        // and the feet with them: character_animator.cpp pelvis), and the ground under a body is a height field -
+        // a surface with one side. What begins under it is not pushed up: the shins hung through the ground for
+        // good and the body sat on its thighs. So the physics gets the pose raised until no part is in the
+        // ground (at most kRagRaise), and the DRAWN body starts lower by as much (LieState::lift) and is eased
+        // up while it falls: nothing jumps. VIBE_NO_RAG_RAISE=1: as before.
+        static const bool no_raise = std::getenv("VIBE_NO_RAG_RAISE") != nullptr;
+        constexpr float kRagRaise = 0.6f;
+        if (!no_raise && worst < -0.02f && worst > -kRagRaise) {
+            for (int k = 0; k < kCorpseParts; ++k) { parts[k].a.y -= worst; parts[k].b.y -= worst; }
+            lie_[size_t(c - corpses_.data())].lift = worst;
+            rag_raise = -worst;
+        }
+    }
     glm::vec3 fp = c->origin;
     fp.y = people_ground(fp.x, fp.z);
     bool slab = false;
@@ -405,6 +460,8 @@ void VulkanEngine::corpse_spawn(const glm::mat4& model, const glm::mat4& view_in
     }
     c->age = 0.0f;
     c->went = c->fastest = 0.0f; c->told = false; c->pelvis_last = c->p0[0];
+    // (the raise is the physics' alone: the drawn body is taken from where each part WAS in the pose - corpses_update)
+    if (rag_raise > 0.0f) for (int k = 0; k < kCorpseParts; ++k) c->p0[k].y -= rag_raise;
     c->car_pin = 0; c->pin_tried = false;
     c->av.id = 1;
     c->av.corpse = true;
@@ -591,6 +648,38 @@ void VulkanEngine::corpses_update(float dt) {
     corpse_obstacles(dt);
     static const float kLife = 25.0f;
     const size_t nb = body_bones_.size();
+    // A BODY LIES ON THE LAND AS DRAWN (LieState, above). The land as the eye sees it at a point - what people
+    // stand on where that is not open land (a pad, a deck) or the point is beyond the close land's reach:
+    static const bool no_lie = std::getenv("VIBE_NO_LIE_RELIEF") != nullptr || std::getenv("VIBE_RAG_FIELD_CLOSE") != nullptr;
+    static const bool log_lie = std::getenv("VIBE_LOG_LIE") != nullptr;
+    const glm::vec3 lie_eye = current_frame_view_.eye_pos;
+    const int lie_oct = std::clamp(rt_.terrain_raymarch_octaves, 4, 24);
+    const auto drawn_at = [&](float x, float z, float stand) {
+        const float ed = glm::distance(glm::vec3(x, stand, z), lie_eye);
+        const float cl = ed < 60.0f ? ground_close(x, z, stand, sample_terrain_height(x, z), rt_.water_level, lie_oct, ed) : kGroundNotLand;
+        return cl > kGroundNotLand * 0.5f ? std::clamp(cl, stand - npc::kCloseMax, stand + npc::kCloseMax) : stand;
+    };
+    // (both ends of every part's capsule: `need` the most an underside lies under the drawn land, `gap` the
+    //  least it is over the physics' ground - npc/foot_height.h lying_lift)
+    const auto lie_measure = [&](const Corpse& c, float& need, float& gap) {
+        need = npc::kNoSolid; gap = 1e9f;
+        for (int k = 0; k < kCorpseParts; ++k) {
+            glm::vec3 p = c.p0[k]; glm::quat q = c.q0[k];
+            if (!physics_->ragdoll_part(c.rag, size_t(k), p, q)) continue;
+            const glm::vec3 h = (q * glm::inverse(c.q0[k])) * c.half0[k];
+            const float hl = std::max(glm::length(h), 1e-4f), r = std::min(c.rad[k], 2.0f * hl * 0.49f);
+            const glm::vec3 hc = h * (std::max(hl - r, 0.0f) / hl);
+            // (its two ends, and a little beyond each: the hand, the foot - flesh the capsules do not reach; 6 cm: with more a body on a slope hung a hand over the land)
+            const glm::vec3 beyond = h * ((hl + 0.06f) / hl);
+            for (int e = 0; e < 4; ++e) {
+                const glm::vec3 end = e == 0 ? p - hc : e == 1 ? p + hc : e == 2 ? p - beyond : p + beyond;
+                const float bottom = end.y - (e < 2 ? r : std::min(r, 0.045f)), stand = people_ground(end.x, end.z);
+                gap = std::min(gap, bottom - stand);
+                if (bottom - stand > 0.6f) continue;                 // (held up in the air: it rests on nothing here)
+                need = std::max(need, drawn_at(end.x, end.z, stand) - bottom);
+            }
+        }
+    };
     for (Corpse& c : corpses_) {
         if (!c.rag) continue;
         c.av.palette_prev = c.av.palette;        // (on the first frame: the living body's last pose, set by corpse_spawn)
@@ -646,6 +735,47 @@ void VulkanEngine::corpses_update(float dt) {
                 const PhysicsWorld::RayHit rh = physics_->raycast_static(glm::vec3(lp.x, lp.y + 1.0f, lp.z), glm::vec3(0.0f, -1.0f, 0.0f), 4.0f);
                 (low_gap < -0.03f ? log::warnf : log::infof)("[ragdoll] lies with its %s %.1f cm %s the ground drawn there (part bottom %.3f, ground %.3f, the physics' ground %s%.3f)",
                     kParts[lk].bone, double(std::abs(low_gap) * 100.0f), low_gap < 0.0f ? "INTO" : "over", double(low_y), double(low_g), rh.hit ? "" : "none ", double(rh.position.y));
+                // ... and against the land AS DRAWN from where the eye is (LieState: the drawn body is moved onto it)
+                {
+                    const LieState& L = lie_[size_t(&c - corpses_.data())];
+                    float need = 0.0f, gap = 0.0f;
+                    lie_measure(c, need, gap);
+                    const float in = need > npc::kNoSolid * 0.5f ? need - L.lift : 0.0f;       // (> 0: that far in the drawn land)
+                    (in > 0.03f ? log::warnf : log::infof)("[ragdoll] on the land as drawn from %.1f m: the drawn body moved %+.1f cm; its deepest part %.1f cm %s that land (without the move %.1f cm %s)",
+                        double(glm::distance(c.pelvis_last, lie_eye)), double(L.lift * 100.0f), double(std::abs(in) * 100.0f), in > 0.0f ? "INTO" : "over",
+                        double(std::abs(need) * 100.0f), need > 0.0f ? "INTO" : "over");
+                    if (log_lie) {
+                        // (every part: its middle's height over what people stand on, how far its axis leans out of
+                        //  the level, its underside's gap)
+                        std::string ps;
+                        for (int k = 0; k < kCorpseParts; ++k) {
+                            glm::vec3 p = c.p0[k]; glm::quat q = c.q0[k];
+                            if (!physics_->ragdoll_part(c.rag, size_t(k), p, q)) continue;
+                            const glm::vec3 h = (q * glm::inverse(c.q0[k])) * c.half0[k];
+                            const float hl = std::max(glm::length(h), 1e-4f), r = std::min(c.rad[k], 2.0f * hl * 0.49f), st = people_ground(p.x, p.z);
+                            char b[96]; std::snprintf(b, sizeof(b), "%s%s %+.0f/%.0f/%+.0f", ps.empty() ? "" : ", ", kParts[k].bone, double((p.y - st) * 100.0f), double(std::abs(h.y) / hl * 90.0f), double((p.y - r - std::abs(h.y) * std::max(hl - r, 0.0f) / hl - st) * 100.0f));
+                            ps += b;
+                        }
+                        log::infof("[ragdoll] lie: parts (middle cm over the ground / lean / underside cm): %s", ps.c_str());
+                        // what a height field of the drawn land would do here: over 4 x 4 m round the pelvis, the
+                        // drawn land against a field of itself at the body's cell (0.5 m), read between its points
+                        const float cell = 0.5f, x0 = std::floor(c.pelvis_last.x / cell) * cell - 2.0f, z0 = std::floor(c.pelvis_last.z / cell) * cell - 2.0f;
+                        const auto dr = [&](float x, float z) { return drawn_at(x, z, people_ground(x, z)); };
+                        float over = 0.0f, under = 0.0f, lo = 1e9f, hi = -1e9f, sum = 0.0f; int n = 0;
+                        for (int j = 0; j < 8; ++j) for (int i = 0; i < 8; ++i) {
+                            const float x = x0 + cell * float(i), z = z0 + cell * float(j);
+                            const float g00 = dr(x, z), g10 = dr(x + cell, z), g01 = dr(x, z + cell), g11 = dr(x + cell, z + cell);
+                            for (int v = 0; v < 8; ++v) for (int u = 0; u < 8; ++u) {
+                                const float fu = (float(u) + 0.5f) / 8.0f, fv = (float(v) + 0.5f) / 8.0f, px = x + cell * fu, pz = z + cell * fv;
+                                const float d = dr(px, pz), f = glm::mix(glm::mix(g00, g10, fu), glm::mix(g01, g11, fu), fv), rel = d - people_ground(px, pz);
+                                over = std::max(over, d - f); under = std::max(under, f - d);
+                                lo = std::min(lo, rel); hi = std::max(hi, rel); sum += rel; ++n;
+                            }
+                        }
+                        log::infof("[ragdoll] lie: the land as drawn here lies %+.1f .. %+.1f cm (mean %+.1f) over what people stand on; a 0.5 m height field of it would lie up to %.1f cm UNDER it and %.1f cm over it between its points",
+                                   double(lo * 100.0f), double(hi * 100.0f), double(sum / float(n) * 100.0f), double(over * 100.0f), double(under * 100.0f));
+                    }
+                }
                 // THE DRAWN BODY: its mesh (the level-2 body and head kept on the CPU for the ray tracer, skinned here
                 // with the body's last palette) - its lowest vertex against the ground drawn under it, and how far
                 // the flesh reaches below the capsules there (the flesh the shapes do not hold up)
@@ -671,7 +801,7 @@ void VulkanEngine::corpses_update(float dt) {
                             o += bw[k] * glm::vec3(glm::dot(R[b * 3 + 0], x), glm::dot(R[b * 3 + 1], x), glm::dot(R[b * 3 + 2], x));
                         }
                         const glm::vec3 w = glm::vec3(c.av.model * glm::vec4(o, 1.0f));
-                        const float g = people_ground(w.x, w.z), d = w.y - g;
+                        const float g = log_lie ? drawn_at(w.x, w.z, people_ground(w.x, w.z)) : people_ground(w.x, w.z), d = w.y - g;      // (VIBE_LOG_LIE: against the land as the eye sees it)
                         int dom = 0; for (int q = 1; q < 4; ++q) if (bw[q] > bw[dom]) dom = q;
                         const int db = size_t(bi[dom]) < body_bones_.size() ? int(bi[dom]) : 0;
                         if (d < -0.01f) { ++n_in; ++in_by_bone[size_t(db)]; }
@@ -741,9 +871,21 @@ void VulkanEngine::corpses_update(float dt) {
             if (static const bool lw = std::getenv("VIBE_LOG_CORPSE_WATER") != nullptr; lw && wet > 0.0f && frame_number_ % 60 == 0)
                 log::infof("[ragdoll] in water %.2f at (%.1f, %.2f, %.1f), velocity (%.2f, %.2f, %.2f)", double(wet), pel.x, pel.y, pel.z, double(c.vel.x), double(c.vel.y), double(c.vel.z));
         }
+        // On the land as drawn: how far the drawn body is moved (a body at rest: again only when the eye moved)
+        LieState& L = lie_[size_t(&c - corpses_.data())];
+        const bool asleep = !physics_->ragdoll_active(c.rag);
+        if (no_lie || c.car_pin || c.wet > 0.05f) L.want = 0.0f;
+        else if (!asleep || glm::distance(L.eye, lie_eye) > 0.5f) {
+            float need = 0.0f, gap = 0.0f;
+            lie_measure(c, need, gap);
+            L.want = npc::lying_lift(need, gap);
+            L.eye = lie_eye;
+        }
+        const float lift_was = L.lift;
+        { const float step = npc::kFootSpeed * std::max(dt, 0.0f); L.lift += std::clamp(L.want - L.lift, -step, step); }
         // Lying still: the final pose is sent again, nothing more to do.
-        if (!physics_->ragdoll_active(c.rag)) {
-            if (c.av.settle >= 2.0f && !c.av.pose_rows.empty()) { c.av.palette = body_push_rows(c.av.pose_rows); continue; }
+        if (asleep) {
+            if (c.av.settle >= 2.0f && !c.av.pose_rows.empty() && L.lift == lift_was) { c.av.palette = body_push_rows(c.av.pose_rows); continue; }
             c.av.settle += 1.0f;
         }
         else c.av.settle = 0.0f;
@@ -784,6 +926,7 @@ void VulkanEngine::corpses_update(float dt) {
         c.went = std::max(c.went, glm::distance(pp[0], c.p0[0]));
         if (dt > 1e-4f) c.fastest = std::max(c.fastest, glm::distance(pp[0], c.pelvis_last) / dt);
         c.pelvis_last = pp[0];
+        for (int k = 0; k < kCorpseParts; ++k) pp[k].y += L.lift;          // (drawn on the land as seen: LieState)
         std::vector<int> part_of(nb, -1);
         for (int k = 0; k < kCorpseParts; ++k) {
             const int b = body_bone(kParts[k].bone);
