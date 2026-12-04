@@ -701,6 +701,9 @@ TEST_CASE("what a hit costs the pieces: hit points per metre of the cage's yield
                 if (std::string(dir) != "saloon") continue;
                 // (round 5: side-on at 60 the struck side's door and wing come off, and nothing else)
                 if (way == 2 && kmh > 45.0f) CHECK(D.st.lost == uint16_t((1u << car_damage::kDoorR) | (1u << car_damage::kWingR)));
+                // (round 6: the far side barely marked - under 10 %; at 30 km/h head-on the wings only scratched - over 80 % left)
+                if (way == 2 && kmh > 45.0f) for (int k : { int(car_damage::kDoorL), int(car_damage::kWingL) }) CHECK(D.st.hp[k] >= 0.9f * car_damage::piece_hp(k));
+                if (way == 0 && kmh < 45.0f) for (int k : { int(car_damage::kWingL), int(car_damage::kWingR) }) CHECK(D.st.hp[k] >= 0.8f * car_damage::piece_hp(k));
                 // (the game's rate: a 60 km/h head-on costs a big share and leaves the car whole; 30 km/h costs little; side-on the
                 //  struck side (+x, the right) pays and the far side and the ends keep their pieces)
                 if (way == 0 && kmh > 45.0f) { CHECK(off >= 2); CHECK(off <= 4); }

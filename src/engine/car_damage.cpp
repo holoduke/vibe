@@ -611,10 +611,15 @@ uint16_t overload(State& s, const Pieces& pc, const std::vector<glm::vec3>& poin
             const glm::vec3 p0 = points[size_t(ca)], p1 = points[size_t(cb)];
             const glm::vec3 d = p1 - p0;
             const float dd = std::max(glm::dot(d, d), 1e-8f);
-            // (a beam crumples where it was struck: at the end whose joint gave more, all its beams together. Across
-            //  the car the cowl's beam is shortened by a side hit at the struck end - the far side's door hinges,
-            //  at its other end, keep theirs. e0, e1: each end's share, 1 each when they gave alike)
-            const float o0 = over[size_t(ca)], o1 = over[size_t(cb)];
+            // (a beam crumples where it was struck: at the end that was pushed in. Across the car the cowl's beam is
+            //  shortened by a side hit at the struck end - the far side's door hinges, at its other end, keep theirs.
+            //  e0, e1: each end's share by the square of how far it moved from where it was built, 1 each when they
+            //  moved alike. Round 6: by the joints' yield, until then, the far end took a third - the cross beams'
+            //  own yield is counted at both their ends - and the far side's door and wing lost 26 - 30 % in a 60 km/h
+            //  side hit; by the distance moved, linearly, still 15 - 20 %: the car's frame is fitted to all its
+            //  points, so the far side, which did not move, shows the crush's drift - 1.5 cm against 9)
+            const glm::vec3 m0 = p0 - s.cage.rest[size_t(ca)], m1 = p1 - s.cage.rest[size_t(cb)];
+            const float o0 = glm::dot(m0, m0), o1 = glm::dot(m1, m1);
             const float e0 = o0 + o1 > 1e-6f ? 2.0f * o0 / (o0 + o1) : 1.0f, e1 = 2.0f - e0;
             for (int k = 1; k < kPieces; ++k) {
                 if (!pc.has[k] || (s.lost & (1u << k))) continue;

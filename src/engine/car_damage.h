@@ -182,7 +182,7 @@ constexpr float kHpPerMetre = 300.0f;      // (what the game passes; 600 until 2
 // `per_beam` (the cage car's take_overload by beam, in the cage's beams' order): the beams that pass within kMountReach of a
 // piece's mounts cost it, past each beam's first kBeamGive (State::given_beam) - what the game uses since round 5. Not the
 // beams across the inside; most at the end that gave more; a door / lid only as far as it was pushed across its face.
-constexpr float kMountReach = 0.40f, kBeamGive = 0.2f;
+constexpr float kMountReach = 0.45f, kBeamGive = 0.3f;
 uint16_t overload(State& s, const Pieces& pc, const std::vector<glm::vec3>& points, const std::vector<float>& over, float hp_per_m, const std::vector<float>* per_beam = nullptr);
 
 // A vertex of the skin where the damage puts it. `p`, `n` as built; `scratch` out: 0 .. 1.
