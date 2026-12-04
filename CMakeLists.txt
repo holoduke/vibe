@@ -483,31 +483,31 @@ add_library(vibe_engine STATIC
     src/engine/window.cpp
     src/engine/vk_initializers.cpp
     src/engine/vk_engine.cpp
-    src/engine/vk_engine/game_loop.cpp
+    src/engine/vk_engine/core/game_loop.cpp
     src/engine/vk_engine/game_loop_test.cpp
-    src/engine/vk_engine/private_state.cpp
-    src/engine/vk_engine/terrain_patches.cpp
-    src/engine/vk_engine/terrain_bake.cpp
-    src/engine/vk_engine/ground_sun.cpp
-    src/engine/vk_engine/kit_atlas.cpp
-    src/engine/vk_engine/ground_fx.cpp
-    src/engine/vk_engine/regions.cpp
-    src/engine/vk_engine/sites.cpp
-    src/engine/vk_engine/highway_field.cpp
-    src/engine/vk_engine/light_port.cpp
-    src/engine/vk_engine/lights.cpp
-    src/engine/vk_engine/highway_furniture.cpp
-    src/engine/vk_engine/lane_edge.cpp
-    src/engine/vk_engine/rock_formations.cpp
-    src/engine/vk_engine/rock_formations_gpu.cpp
-    src/engine/vk_engine/shop_goods.cpp
-    src/engine/vk_engine/garden_world.cpp
-    src/engine/vk_engine/airfield.cpp
-    src/engine/vk_engine/rock_cliffs.cpp
-    src/engine/vk_engine/rock_sandstone.cpp
-    src/engine/vk_engine/scree_stream.cpp
-    src/engine/vk_engine/rock_bake.cpp
-    src/engine/vk_engine/river_stream.cpp
+    src/engine/vk_engine/core/private_state.cpp
+    src/engine/vk_engine/terrain/terrain_patches.cpp
+    src/engine/vk_engine/terrain/terrain_bake.cpp
+    src/engine/vk_engine/render/ground_sun.cpp
+    src/engine/vk_engine/terrain/kit_atlas.cpp
+    src/engine/vk_engine/terrain/ground_fx.cpp
+    src/engine/vk_engine/terrain/regions.cpp
+    src/engine/vk_engine/places/sites.cpp
+    src/engine/vk_engine/places/highway_field.cpp
+    src/engine/vk_engine/render/light_port.cpp
+    src/engine/vk_engine/render/lights.cpp
+    src/engine/vk_engine/places/highway_furniture.cpp
+    src/engine/vk_engine/places/lane_edge.cpp
+    src/engine/vk_engine/nature/rock_formations.cpp
+    src/engine/vk_engine/nature/rock_formations_gpu.cpp
+    src/engine/vk_engine/places/shop_goods.cpp
+    src/engine/vk_engine/places/garden_world.cpp
+    src/engine/vk_engine/places/airfield.cpp
+    src/engine/vk_engine/nature/rock_cliffs.cpp
+    src/engine/vk_engine/nature/rock_sandstone.cpp
+    src/engine/vk_engine/nature/scree_stream.cpp
+    src/engine/vk_engine/nature/rock_bake.cpp
+    src/engine/vk_engine/water/river_stream.cpp
     src/engine/vk_engine/jeep.cpp
     src/engine/vk_engine/car_damage.cpp
     src/engine/vk_engine/car_shot.cpp
@@ -515,121 +515,121 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/car_lamps.cpp
     src/engine/vk_engine/car_entry.cpp
     src/engine/vk_engine/sound_env.cpp
-    src/engine/vk_engine/gfx_quality.cpp
-    src/engine/vk_engine/tex_stream_gpu.cpp
-    src/engine/vk_engine/bridges.cpp
-    src/engine/vk_engine/mem_log.cpp
-    src/engine/vk_engine/frame.cpp
-    src/engine/vk_engine/frame_upload.cpp
+    src/engine/vk_engine/core/gfx_quality.cpp
+    src/engine/vk_engine/core/tex_stream_gpu.cpp
+    src/engine/vk_engine/places/bridges.cpp
+    src/engine/vk_engine/core/mem_log.cpp
+    src/engine/vk_engine/render/frame.cpp
+    src/engine/vk_engine/render/frame_upload.cpp
     src/engine/frame_pacer.cpp
-    src/engine/vk_engine/rr_guides.cpp
+    src/engine/vk_engine/render/rr_guides.cpp
     src/engine/vk_engine/loader_screen.cpp
     src/engine/vk_engine/loader_early.cpp
-    src/engine/vk_engine/pipelines_setup.cpp
-    src/engine/vk_engine/helpers.cpp
-    src/engine/vk_engine/settings.cpp
-    src/engine/vk_engine/descriptors.cpp
-    src/engine/vk_engine/rt.cpp
-    src/engine/vk_engine/castle_mesh.cpp
-    src/engine/vk_engine/landmarks.cpp
+    src/engine/vk_engine/core/pipelines_setup.cpp
+    src/engine/vk_engine/core/helpers.cpp
+    src/engine/vk_engine/core/settings.cpp
+    src/engine/vk_engine/core/descriptors.cpp
+    src/engine/vk_engine/render/rt.cpp
+    src/engine/vk_engine/places/castle_mesh.cpp
+    src/engine/vk_engine/places/landmarks.cpp
     src/engine/vk_engine/fx.cpp
-    src/engine/vk_engine/lens_fx.cpp
-    src/engine/vk_engine/weather_shelter.cpp
-    src/engine/vk_engine/glass.cpp
-    src/engine/vk_engine/skin_blur.cpp
-    src/engine/vk_engine/tps.cpp
-    src/engine/vk_engine/vegetation.cpp
-    src/engine/vk_engine/veg_impostor.cpp
-    src/engine/vk_engine/clutter_shadow.cpp
-    src/engine/vk_engine/aa.cpp
-    src/engine/vk_engine/rocket.cpp
-    src/engine/vk_engine/signals.cpp
-    src/engine/vk_engine/gates.cpp
-    src/engine/vk_engine/sharks.cpp
-    src/engine/vk_engine/doors.cpp
-    src/engine/vk_engine/post.cpp
-    src/engine/vk_engine/post_fx.cpp
-    src/engine/vk_engine/atmosphere.cpp
-    src/engine/vk_engine/radiance_cache.cpp
-    src/engine/vk_engine/craters.cpp
-    src/engine/vk_engine/security_world.cpp
-    src/engine/vk_engine/taxi_world.cpp
-    src/engine/vk_engine/blast_dirt.cpp
-    src/engine/vk_engine/water_fx.cpp
-    src/engine/vk_engine/environment.cpp
-    src/engine/vk_engine/sun_horizon.cpp
-    src/engine/vk_engine/veg_zones.cpp
-    src/engine/vk_engine/veg_stream.cpp
-    src/engine/vk_engine/wm_cache.cpp
-    src/engine/vk_engine/grass_trail.cpp
-    src/engine/vk_engine/wind_fluid.cpp
-    src/engine/vk_engine/water_sim.cpp
-    src/engine/vk_engine/water_solver.cpp
+    src/engine/vk_engine/render/lens_fx.cpp
+    src/engine/vk_engine/places/weather_shelter.cpp
+    src/engine/vk_engine/render/glass.cpp
+    src/engine/vk_engine/render/skin_blur.cpp
+    src/engine/vk_engine/player/tps.cpp
+    src/engine/vk_engine/nature/vegetation.cpp
+    src/engine/vk_engine/nature/veg_impostor.cpp
+    src/engine/vk_engine/render/clutter_shadow.cpp
+    src/engine/vk_engine/vehicles/aa.cpp
+    src/engine/vk_engine/places/rocket.cpp
+    src/engine/vk_engine/places/signals.cpp
+    src/engine/vk_engine/places/gates.cpp
+    src/engine/vk_engine/people/sharks.cpp
+    src/engine/vk_engine/places/doors.cpp
+    src/engine/vk_engine/render/post.cpp
+    src/engine/vk_engine/render/post_fx.cpp
+    src/engine/vk_engine/render/atmosphere.cpp
+    src/engine/vk_engine/render/radiance_cache.cpp
+    src/engine/vk_engine/terrain/craters.cpp
+    src/engine/vk_engine/people/security_world.cpp
+    src/engine/vk_engine/people/taxi_world.cpp
+    src/engine/vk_engine/terrain/blast_dirt.cpp
+    src/engine/vk_engine/water/water_fx.cpp
+    src/engine/vk_engine/render/environment.cpp
+    src/engine/vk_engine/render/sun_horizon.cpp
+    src/engine/vk_engine/nature/veg_zones.cpp
+    src/engine/vk_engine/nature/veg_stream.cpp
+    src/engine/vk_engine/core/wm_cache.cpp
+    src/engine/vk_engine/terrain/grass_trail.cpp
+    src/engine/vk_engine/terrain/wind_fluid.cpp
+    src/engine/vk_engine/water/water_sim.cpp
+    src/engine/vk_engine/water/water_solver.cpp
     src/engine/vk_engine/gpu_particles_gpu.cpp
     src/engine/vk_engine/car_smoke.cpp
     src/engine/vk_engine/smoke_volume.cpp
-    src/engine/vk_engine/blood_fluid_gpu.cpp
-    src/engine/vk_engine/water_spray.cpp
-    src/engine/vk_engine/water_wet.cpp
-    src/engine/vk_engine/water_grid.cpp
-    src/engine/vk_engine/terrain_water_pass.cpp
-    src/engine/vk_engine/ssdm.cpp
-    src/engine/vk_engine/flashlight.cpp
+    src/engine/vk_engine/render/blood_fluid_gpu.cpp
+    src/engine/vk_engine/water/water_spray.cpp
+    src/engine/vk_engine/water/water_wet.cpp
+    src/engine/vk_engine/water/water_grid.cpp
+    src/engine/vk_engine/water/terrain_water_pass.cpp
+    src/engine/vk_engine/render/ssdm.cpp
+    src/engine/vk_engine/player/flashlight.cpp
     src/engine/vk_engine/player_body.cpp
-    src/engine/vk_engine/ragdoll.cpp
-    src/engine/vk_engine/body_rt.cpp
+    src/engine/vk_engine/people/ragdoll.cpp
+    src/engine/vk_engine/render/body_rt.cpp
     src/engine/net/net.cpp
     src/engine/cluster_lod.cpp
     src/engine/mesh_lod.cpp
-    src/engine/vk_engine/cluster_draw.cpp
-    src/engine/vk_engine/mesh_part_cull.cpp
-    src/engine/vk_engine/gpu_decals.cpp
-    src/engine/vk_engine/prim_stats.cpp
-    src/engine/vk_engine/part_impostor.cpp
-    src/engine/vk_engine/objects.cpp
-    src/engine/vk_engine/chr_occl.cpp
-    src/engine/vk_engine/plant_gpu.cpp
-    src/engine/vk_engine/multiplayer.cpp
-    src/engine/vk_engine/net_audit.cpp
-    src/engine/vk_engine/server_world.cpp
+    src/engine/vk_engine/render/cluster_draw.cpp
+    src/engine/vk_engine/render/mesh_part_cull.cpp
+    src/engine/vk_engine/render/gpu_decals.cpp
+    src/engine/vk_engine/core/prim_stats.cpp
+    src/engine/vk_engine/render/part_impostor.cpp
+    src/engine/vk_engine/places/objects.cpp
+    src/engine/vk_engine/render/chr_occl.cpp
+    src/engine/vk_engine/nature/plant_gpu.cpp
+    src/engine/vk_engine/net/multiplayer.cpp
+    src/engine/vk_engine/net/net_audit.cpp
+    src/engine/vk_engine/net/server_world.cpp
     src/engine/vk_engine/npc_world.cpp
-    src/engine/vk_engine/medic_world.cpp
-    src/engine/vk_engine/vehicle_space_world.cpp
-    src/engine/vk_engine/quarry.cpp
-    src/engine/vk_engine/works_depot.cpp
-    src/engine/vk_engine/works_world.cpp
-    src/engine/vk_engine/station_detail.cpp
-    src/engine/vk_engine/residential.cpp
-    src/engine/vk_engine/npc_hits.cpp
-    src/engine/vk_engine/ui_gamehud.cpp
+    src/engine/vk_engine/people/medic_world.cpp
+    src/engine/vk_engine/people/vehicle_space_world.cpp
+    src/engine/vk_engine/places/quarry.cpp
+    src/engine/vk_engine/places/works_depot.cpp
+    src/engine/vk_engine/people/works_world.cpp
+    src/engine/vk_engine/places/station_detail.cpp
+    src/engine/vk_engine/places/residential.cpp
+    src/engine/vk_engine/people/npc_hits.cpp
+    src/engine/vk_engine/ui/ui_gamehud.cpp
     src/engine/cpu_prof.cpp
     src/engine/jobs.cpp
-    src/engine/vk_engine/dlss.cpp
-    src/engine/vk_engine/bloom.cpp
-    src/engine/vk_engine/taa.cpp
-    src/engine/vk_engine/fsr2.cpp
-    src/engine/vk_engine/fsr3.cpp
-    src/engine/vk_engine/restir.cpp
-    src/engine/vk_engine/sun_shadow.cpp
-    src/engine/vk_engine/combat.cpp
-    src/engine/vk_engine/screenshot.cpp
-    src/engine/vk_engine/setup.cpp
-    src/engine/vk_engine/svgf.cpp
-    src/engine/vk_engine/voxel.cpp
-    src/engine/vk_engine/world.cpp
-    src/engine/vk_engine/world_render.cpp
-    src/engine/vk_engine/world_textures.cpp
-    src/engine/vk_engine/terrain_edit.cpp
-    src/engine/vk_engine/terrain_shadow_bake.cpp
-    src/engine/vk_engine/terrain_textures.cpp
-    src/engine/vk_engine/props.cpp
-    src/engine/vk_engine/spacejets.cpp
-    src/engine/vk_engine/pilot.cpp
-    src/engine/vk_engine/deferred_lighting.cpp
+    src/engine/vk_engine/render/dlss.cpp
+    src/engine/vk_engine/render/bloom.cpp
+    src/engine/vk_engine/render/taa.cpp
+    src/engine/vk_engine/render/fsr2.cpp
+    src/engine/vk_engine/render/fsr3.cpp
+    src/engine/vk_engine/render/restir.cpp
+    src/engine/vk_engine/render/sun_shadow.cpp
+    src/engine/vk_engine/player/combat.cpp
+    src/engine/vk_engine/core/screenshot.cpp
+    src/engine/vk_engine/core/setup.cpp
+    src/engine/vk_engine/render/svgf.cpp
+    src/engine/vk_engine/places/voxel.cpp
+    src/engine/vk_engine/places/world.cpp
+    src/engine/vk_engine/render/world_render.cpp
+    src/engine/vk_engine/places/world_textures.cpp
+    src/engine/vk_engine/terrain/terrain_edit.cpp
+    src/engine/vk_engine/render/terrain_shadow_bake.cpp
+    src/engine/vk_engine/terrain/terrain_textures.cpp
+    src/engine/vk_engine/places/props.cpp
+    src/engine/vk_engine/vehicles/spacejets.cpp
+    src/engine/vk_engine/vehicles/pilot.cpp
+    src/engine/vk_engine/render/deferred_lighting.cpp
     src/engine/voxel/voxel_world.cpp
-    src/engine/vk_engine/ui_setup.cpp
-    src/engine/vk_engine/ui_hud.cpp
-    src/engine/vk_engine/ui_menu.cpp
+    src/engine/vk_engine/ui/ui_setup.cpp
+    src/engine/vk_engine/ui/ui_hud.cpp
+    src/engine/vk_engine/ui/ui_menu.cpp
     src/engine/vk_pipelines.cpp
     src/engine/shader_hot.cpp
     src/engine/mesh.cpp
@@ -709,7 +709,7 @@ if(TARGET ffx_sdk_vk)
     # SDK DLL. /EHsc (the project default) only catches synchronous
     # C++ exceptions and would let the SDK's AVs kill the process
     # before our SEH handler can flip the fatal flag.
-    set_source_files_properties(src/engine/vk_engine/fsr3.cpp
+    set_source_files_properties(src/engine/vk_engine/render/fsr3.cpp
         PROPERTIES COMPILE_FLAGS "/EHa")
 endif()
 # NVIDIA Streamline (DLSS SR / DLAA) - downloaded by scripts/fetch_streamline.ps1
@@ -872,7 +872,7 @@ endfunction()
 
 # Every shader file as it is ...
 # (terrain_raymarch.frag.spv is the terrain's ground pass: no water shading - terrain_water_pass.frag below.
-#  Since the terrain was split into passes - hit, ground, water; vk_engine/terrain_water_pass.cpp - each
+#  Since the terrain was split into passes - hit, ground, water; vk_engine/water/terrain_water_pass.cpp - each
 #  build is small enough for plain glslc -O: the largest id bound is ~0.93 M of the 4.19 M allowed, 2026-11-27.)
 foreach(SHADER ${SHADER_SOURCES})
     get_filename_component(SHADER_NAME ${SHADER} NAME)
@@ -890,7 +890,7 @@ vibe_shader(cube_gbuf.frag cube.frag STAGE frag DEFS -DVIBE_GBUFFER_ONLY=1 NOTE 
 # ... with is_terrain a compile-time constant: the brush / prop / castle-mesh paths are compiled out of the
 # mesh-terrain pipeline (lower register pressure on the biggest raster pass).
 vibe_shader(cube_gbuf_terrain.frag cube.frag STAGE frag DEFS -DVIBE_GBUFFER_ONLY=1 -DVIBE_TERRAIN_ONLY=1 NOTE "terrain-only G-buffer variant")
-# The batched mesh-part draws (vk_engine/mesh_part_cull.cpp, shaders/part_batch.glsl): cube.vert and
+# The batched mesh-part draws (vk_engine/render/mesh_part_cull.cpp, shaders/part_batch.glsl): cube.vert and
 # cube.frag reading each part's constants from a record by gl_InstanceIndex instead of push constants.
 vibe_shader(cube_batch.vert cube.vert STAGE vert DEFS -DVIBE_PART_BATCH=1 NOTE "batched mesh parts")
 vibe_shader(cube_batch.frag cube.frag STAGE frag DEFS -DVIBE_PART_BATCH=1 NOTE "batched mesh parts")
@@ -913,9 +913,9 @@ vibe_shader(sky_fill.frag compose.frag STAGE frag DEFS -DSKY_FILL=1 NOTE "compos
 #   lite     the "first start" build: small, compiled by the driver in a moment; the game runs on it while
 #            the full shader compiles in the background (VIBE_LITE in the shader)
 #   bake     the baked ground texture (VIBE_BAKE; shaders/terrain_rm_bake.glsl): the material code alone
-#   sun cache  the ground's cached sun visibility (vk_engine/ground_sun.cpp): one shadow ray a texel
+#   sun cache  the ground's cached sun visibility (vk_engine/render/ground_sun.cpp): one shadow ray a texel
 #   march lo the low-resolution march: "how far can a ray go before the ground comes near"
-#   water    the mesh terrain's water; water pass / hit: the passes of vk_engine/terrain_water_pass.cpp
+#   water    the mesh terrain's water; water pass / hit: the passes of vk_engine/water/terrain_water_pass.cpp
 vibe_shader(terrain_raymarch_summer.frag terrain_raymarch.frag STAGE frag DEFS -DVIBE_SUMMER=1 -DVIBE_GROUND=1 NOTE "no winter code")
 vibe_shader(terrain_raymarch_lite.frag terrain_raymarch.frag STAGE frag DEFS -DVIBE_LITE=1 -DVIBE_LITE_MASK=65023 NOTE "first-start variant")
 vibe_shader(terrain_bake.frag terrain_raymarch.frag STAGE frag DEFS -DVIBE_BAKE=1 NOTE "baked ground texture variant")
@@ -936,7 +936,7 @@ enable_testing()
 add_subdirectory(tests)
 
 # --- Optimise per module in the dev build (docs/ARCHITECTURE.md "Build speed") ---
-# The optimiser is most of what a compile costs (vk_engine/settings.cpp: 25 s with it, 3 s without). The
+# The optimiser is most of what a compile costs (vk_engine/core/settings.cpp: 25 s with it, 3 s without). The
 # files of VIBE_ENGINE_COLD run once at start-up or a few times a frame on a handful of items - set-up,
 # pipelines, menus, settings, logs - and are compiled WITHOUT the optimiser in the DEV build (VIBE_COLD_FLAGS;
 # inlining of `inline` functions stays on, so the maths library's one-liners do not become calls).
@@ -948,17 +948,17 @@ add_subdirectory(tests)
 option(VIBE_DEV_COLD "Dev build: the engine's set-up files without the optimiser (ship: never)" ON)
 set(VIBE_COLD_FLAGS /Od /Ob1 CACHE STRING "How a cold file is compiled in the dev build")
 set(VIBE_ENGINE_COLD
-    src/engine/vk_engine/settings.cpp
-    src/engine/vk_engine/pipelines_setup.cpp
-    src/engine/vk_engine/setup.cpp
-    src/engine/vk_engine/gfx_quality.cpp
-    src/engine/vk_engine/private_state.cpp
-    src/engine/vk_engine/ui_menu.cpp
-    src/engine/vk_engine/ui_setup.cpp
+    src/engine/vk_engine/core/settings.cpp
+    src/engine/vk_engine/core/pipelines_setup.cpp
+    src/engine/vk_engine/core/setup.cpp
+    src/engine/vk_engine/core/gfx_quality.cpp
+    src/engine/vk_engine/core/private_state.cpp
+    src/engine/vk_engine/ui/ui_menu.cpp
+    src/engine/vk_engine/ui/ui_setup.cpp
     src/engine/vk_engine/loader_screen.cpp
     src/engine/vk_engine/loader_early.cpp
-    src/engine/vk_engine/screenshot.cpp
-    src/engine/vk_engine/mem_log.cpp
+    src/engine/vk_engine/core/screenshot.cpp
+    src/engine/vk_engine/core/mem_log.cpp
     src/engine/vk_engine/game_loop_test.cpp
     src/engine/shader_hot.cpp
     src/engine/vk_pipelines.cpp
@@ -966,7 +966,7 @@ set(VIBE_ENGINE_COLD
     src/engine/big_alloc_log.cpp
     src/engine/window.cpp
 )
-set(VIBE_NO_PCH src/engine/vk_engine/fsr3.cpp)      # (compiled with other switches than the rest: /EHa)
+set(VIBE_NO_PCH src/engine/vk_engine/render/fsr3.cpp)      # (compiled with other switches than the rest: /EHa)
 if(MSVC AND VIBE_DEV_COLD AND NOT VIBE_SHIP AND CMAKE_BUILD_TYPE STREQUAL "Release")
     get_target_property(_vibe_engine_all vibe_engine SOURCES)
     foreach(_f ${VIBE_ENGINE_COLD})
