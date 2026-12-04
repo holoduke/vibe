@@ -24,6 +24,7 @@ struct GpuParams {
     glm::vec4 lamp[8];              // ... set_smoke_lamps
     glm::vec4 fluid;                // xyz the air grid's corner (smoke_volume.cpp), w 1 = the particles read it
     glm::vec4 fluid2;               // x 1 = tyre smoke is drawn with the flipbook, y 1 = the smoke volume is drawn (tyre smoke hides inside the grid)
+    glm::vec4 fluid3;               // xyz the smoke volume's outer grid's corner (engine/smoke_volume.h outer_corner)
 };
 
 struct GpuState {

@@ -23,10 +23,17 @@ layout(std140, set = 1, binding = 5) uniform MarchU {
     vec4 albedo;        // rgb the smoke's colour, a the road's brightness under it (its bounce)
     vec4 sun_k;         // x the shadow on the ground: the sky's share
     vec4 lamp_dir;      // xyz the middle of the small lamps (their forward lobe)
-    vec4 fade;          // x the side fade (m), y the top fade (m)
+    vec4 fade;          // x the side fade (m), y the top fade (m): from the inner grid to the outer; zw the outer grid's (to nothing: the particles)
+    vec4 org2;          // xyz the OUTER grid's corner (world), w its cell (m)
+    vec4 ext2;          // xyz its size (m), w the march's shortest step in it (m)
+    vec4 misc;          // x render pixels a pixel of the marched picture, each way (1 or 2)
 } SV;
 layout(set = 1, binding = 6) uniform sampler2D u_sv_half;    // the marched picture (premultiplied colour, coverage)
 layout(set = 1, binding = 7) uniform sampler2D u_sv_aux;     // x the smoke's coverage, y its mean distance, z the view depth it was drawn against, w the ground's shade
+layout(set = 1, binding = 8) uniform sampler3D u_sv_dye2;    // the OUTER grid (engine/smoke_volume.h): its smoke,
+layout(set = 1, binding = 9) uniform sampler3D u_sv_lightB;  // ... its light (a: optical depth towards the sun),
+layout(set = 1, binding = 10) uniform sampler3D u_sv_light2B; // ... towards the sky,
+layout(set = 1, binding = 11) uniform sampler3D u_sv_vel2;   // ... its air
 
 // 1 inside the grid, 0 at its side faces and its top (engine/smoke_volume.h inside_weight). q: 0..1.
 float sv_fade(vec3 q) {
@@ -35,5 +42,21 @@ float sv_fade(vec3 q) {
     float sy = (1.0 - q.y) * SV.ext.y / SV.fade.y;
     float t = clamp(min(sx, min(sy, sz)), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
+}
+// the same for the outer grid: the volume's share against the particles' (engine/smoke_volume.h outer_weight)
+float sv_fade2(vec3 q) {
+    if (any(lessThanEqual(q, vec3(0.0))) || any(greaterThanEqual(q, vec3(1.0)))) return 0.0;
+    float sx = min(q.x, 1.0 - q.x) * SV.ext2.x / SV.fade.z, sz = min(q.z, 1.0 - q.z) * SV.ext2.z / SV.fade.z;
+    float sy = (1.0 - q.y) * SV.ext2.y / SV.fade.w;
+    float t = clamp(min(sx, min(sy, sz)), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+// the air's velocity at a world place (m/s, against the day's wind): the inner grid's where it lies, else the outer's
+vec3 sv_air(vec3 p) {
+    vec3 q1 = (p - SV.org.xyz) / SV.ext.xyz;
+    float w1 = sv_fade(q1);
+    vec3 v = textureLod(u_sv_vel2, (p - SV.org2.xyz) / SV.ext2.xyz, 0.0).xyz;
+    if (w1 > 0.0) v = mix(v, textureLod(u_sv_vel, q1, 0.0).xyz, w1);
+    return v;
 }
 #endif

@@ -27,8 +27,7 @@ void main() {
     vec3 ro = scene.camera_pos.xyz;
     vec3 rd = normalize(wp.xyz / wp.w - ro);
     vec3 p = ro + rd * aux.y;
-    vec3 q = (p - SV.org.xyz) / SV.ext.xyz;
-    vec3 v = textureLod(u_sv_vel, q, 0.0).xyz + SV.wind.xyz;
+    vec3 v = sv_air(p) + SV.wind.xyz;
     vec4 pc = SV.prev_vp * vec4(p - v * SV.par.z, 1.0);
     if (pc.w <= 0.0) discard;
     vec2 prev_uv = pc.xy / pc.w * 0.5 + 0.5;

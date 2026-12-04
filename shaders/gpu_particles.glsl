@@ -41,6 +41,7 @@ layout(std140, set = GPUP_SET, binding = 1) uniform GpuParams {
     vec4 lamp[8];       // pairs: (place, reach), (colour x strength, -): small lights on smoke (tail lamps)
     vec4 fluid;         // xyz the corner of the smoke volume round a smoking car (smoke_volume.cpp: kSvCells cells of kSvCell m), w 1 = read its air
     vec4 fluid2;        // x 1 = tyre smoke is drawn with the baked flipbook, y 1 = the volume is drawn: a tyre-smoke particle hides inside it
+    vec4 fluid3;        // xyz the corner of the smoke volume's OUTER grid (the cloud: what is drawn as a volume reaches that far)
 } P;
 
 layout(set = GPUP_SET, binding = 15) uniform sampler3D u_sair;          // the air grid: xyz m/s against the day's wind, w heat
@@ -65,16 +66,17 @@ layout(std430, set = GPUP_SET, binding = 10) readonly buffer Requests { Request 
 
 const uint kBins = 1024u;
 
-// The smoke volume (engine/smoke_volume.h: keep in step): its cells, a cell's size, and how much of the
-// smoke at a place is the volume's (1 inside, 0 at the side faces and the top - inside_weight there).
+// The smoke volume (engine/smoke_volume.h: keep in step): its cells, a cell's size (the inner grid, whose
+// air the particles read), and how much of the smoke at a place is the volume's (1 inside the OUTER grid,
+// 0 at its side faces and its top - outer_weight there).
 const vec3  kSvCells = vec3(128.0, 48.0, 128.0);
 const float kSvCell = 0.1;
 float sv_inside(vec3 p) {
-    vec3 e = kSvCells * kSvCell;
-    vec3 q = (p - P.fluid.xyz) / e;
+    vec3 e = kSvCells * (kSvCell * 4.0);
+    vec3 q = (p - P.fluid3.xyz) / e;
     if (any(lessThanEqual(q, vec3(0.0))) || any(greaterThanEqual(q, vec3(1.0)))) return 0.0;
-    float sx = min(q.x, 1.0 - q.x) * e.x / 1.3, sz = min(q.z, 1.0 - q.z) * e.z / 1.3;
-    float sy = (1.0 - q.y) * e.y / 1.0;
+    float sx = min(q.x, 1.0 - q.x) * e.x / 5.0, sz = min(q.z, 1.0 - q.z) * e.z / 5.0;
+    float sy = (1.0 - q.y) * e.y / 3.0;
     float t = clamp(min(sx, min(sy, sz)), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
 }

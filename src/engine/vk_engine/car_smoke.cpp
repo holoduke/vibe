@@ -22,6 +22,7 @@
 #include "engine/smoke_volume.h"
 #include "engine/gpu_particles.h"
 #include "engine/highway.h"
+#include "engine/terrain.h"
 #include "engine/globe.h"
 #include "engine/log.h"
 
@@ -56,6 +57,9 @@ const void* g_air_car = nullptr;                // the car the air grid lies beh
 std::vector<smokevol::Source> g_air_src;        // its smoking wheels since the last tick
 glm::vec3 g_air_want{0.0f};                     // where the smoke is thought to be: the grid's middle (smokevol::focus_for)
 bool g_air_have_want = false;
+glm::vec3 g_air_want2{0.0f};                    // ... and the outer grid's (the cloud: further downwind, slower)
+bool g_air_have_want2 = false;
+int g_floor_missing = 0;                        // ground heights under the outer grid not yet asked for
 float g_air_floor_y = 0.0f, g_air_floor_d = 0.0f;   // the road under the smoke (kept from when it was made)
 glm::vec3 g_air_floor_n{0.0f, 1.0f, 0.0f};
 float g_smoke_t = 1.0e9f;           // seconds since any tyre smoked
@@ -371,7 +375,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
         for (const JeepState* j : jeep_all_) if (j == g_air_car) c = j;
         if (!c) g_air_car = nullptr;
         sv.volume = quality > 0 && smoke_volume_wanted();
-        const float keep = sv.volume ? 26.0f : 10.0f;       // (the volume's smoke hangs on after the wheels have stopped)
+        const float keep = sv.volume ? 45.0f : 10.0f;       // (the volume's smoke hangs on after the wheels have stopped)
         sv.on = c && c->posed && g_smoke_t < keep && quality > 0;
         sv.src.swap(g_air_src);
         g_air_src.clear();
@@ -402,6 +406,34 @@ void VulkanEngine::car_smoke_tick(float dt) {
             } else if (g_air_have_want) g_air_want += wind_h * (smokevol::kWindShareMid * 0.6f * dt);      // (it follows the smoke downwind, slower than the wind: the old smoke counts too)
             else { g_air_want = p0 - fwd * 2.0f; g_air_have_want = true; g_air_floor_n = glm::vec3(0.0f, 1.0f, 0.0f); g_air_floor_d = g_air_floor_y = p0.y; }
             sv.focus = g_air_want;
+            // THE OUTER GRID lies over the cloud: where the smoke is, pushed downwind by what the wind carries it in
+            // some seconds (no more than 14 m), followed slowly; the car is never nearer than 10 m to one of its sides.
+            {
+                glm::vec3 push = wind_h * (smokevol::kWindShareMid * 7.0f);
+                if (const float pl = glm::length(push); pl > 14.0f) push *= 14.0f / pl;
+                const glm::vec3 target2 = g_air_want + push;
+                if (!g_air_have_want2) { g_air_want2 = target2; g_air_have_want2 = true; }
+                else g_air_want2 += (target2 - g_air_want2) * (1.0f - std::exp(-dt / 3.0f));
+                g_air_want2 = smokevol::focus_for(g_air_want2, p0, half_len + 0.4f, 10.0f, smokevol::extent_outer());
+                sv.focus_outer = g_air_want2;
+                sv.car = p0;
+                // THE GROUND under it, as it is drawn from close by: a road's own surface (its crown and cross fall),
+                // else the ground with its close relief; where people stand on something built (a pad), that. Asked for
+                // once a lattice point, 48 a frame at most, those round the car first (engine/smoke_volume.h FloorMap).
+                if (sv.volume) {
+                    const glm::ivec2 first = smokevol::floor_first(smokevol::origin_cell_outer(sv.focus_outer, g_air_floor_y));
+                    const bool home = globe::current().home;
+                    const float wl = rt_.water_level;
+                    g_floor_missing = sv.floor.fill(first.x, first.y, glm::vec2(p0.x, p0.z), 48, [&](float x, float z) {
+                        float y = people_ground(x, z);
+                        if (home) {
+                            if (float rd = 0.0f, rh = 0.0f, rs = 0.0f; highway::nearest(x, z, 8.0f, rd, rh, rs) && rd < 5.6f) y = std::max(y, rh - highway::cross_fall(rd));
+                            else { const float gh = world_ground_height(x, z, wl, 9); y = std::max(y, gh + std::max(0.0f, raymarch_ground_relief(x, z, gh, wl))); }
+                        }
+                        return y;
+                    });
+                }
+            }
             sv.floor_y = g_air_floor_y; sv.floor_n = g_air_floor_n; sv.floor_d = g_air_floor_d;
             sv.box = true;
             // (the body between the wheels, from the sills up: the wheels and their arches stay outside it, so
@@ -411,7 +443,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
             sv.box_c = p0 + up * 0.80f; sv.box_x = glm::normalize(glm::vec3(B[0])); sv.box_z = fwd;
             sv.box_half = glm::vec3(std::max(track - 0.5f * c->wheel_width - 0.12f, 0.4f), 0.45f, half_len);
             sv.box_vel = c->st.velocity;
-        } else if (g_smoke_t >= keep) { g_air_car = nullptr; g_air_have_want = false; }
+        } else if (g_smoke_t >= keep) { g_air_car = nullptr; g_air_have_want = false; g_air_have_want2 = false; }
     }
     // ---- the vortons, and what the particles are told of them
     car_smoke::vortons_step(g_vortons, wind_vel_, dt);

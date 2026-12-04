@@ -16,7 +16,7 @@ void main() {
     ivec2 hs = textureSize(u_sv_half, 0);
     float raw = texelFetch(u_scene_depth, fp, 0).r;
     float dp = dz_std(raw) >= 0.9999999 ? 1e9 : scene.lp_params.x / (dz_std(raw) + scene.lp_params.y);
-    vec2 hpos = gl_FragCoord.xy * 0.5 - 0.5;
+    vec2 hpos = gl_FragCoord.xy / SV.misc.x - 0.5;       // (the marched picture: half the render size, or the whole of it)
     ivec2 b = ivec2(floor(hpos));
     vec2 f = hpos - vec2(b);
     vec4 sum = vec4(0.0);

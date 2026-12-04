@@ -20,6 +20,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/gpu_particles.h"
 #include "engine/vk_engine/state/environment.h"
+#include "engine/smoke_volume.h"
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"
 #include "engine/globe.h"
@@ -382,6 +383,7 @@ void VulkanEngine::gpu_particles_update(VkCommandBuffer cmd) {
         if (smoke_air() == 1) P.field.x = 0.0f;                  // (VIBE_SMOKE_AIR=1: the grid alone)
         P.fluid = glm::vec4(glm::vec3(sair), sair.w > 0.5f && smoke_air() >= 1 ? 1.0f : 0.0f);
         P.fluid2 = glm::vec4(smoke_look() >= 1 ? 1.0f : 0.0f, smoke_volume_drawing() ? 1.0f : 0.0f, 0.0f, 0.0f);
+        P.fluid3 = smokevol::outer_corner();
     }
 
     // ---- the passes

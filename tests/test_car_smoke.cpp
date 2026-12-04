@@ -262,18 +262,127 @@ TEST_CASE("a wheel that smokes at all gives puffs enough to overlap, thinner one
     CHECK(full.rate == Catch::Approx(95.0f * full.smoke).margin(0.5));
 }
 
-TEST_CASE("the smoke volume lies in whole cells and keeps three of them under the road", "[smoke]") {
+TEST_CASE("the smoke volume lies in whole outer cells and keeps three to six of its own under the road", "[smoke]") {
     using namespace vibe::smokevol;
     const glm::ivec3 c = origin_cell(glm::vec3(100.03f, 0.0f, -50.07f), 12.31f);
     const glm::vec3 o = origin_world(c);
     CHECK(o.y <= 12.31f - 3.0f * kCell + 1e-4f);
-    CHECK(o.y > 12.31f - 4.0f * kCell);
-    CHECK(std::abs((o.x + 0.5f * kNX * kCell) - 100.03f) <= kCell);
-    CHECK(std::abs((o.z + 0.5f * kNZ * kCell) - (-50.07f)) <= kCell);
-    // a move of less than two cells: the same corner or one of the next two - never a fraction
-    const glm::ivec3 d = origin_cell(glm::vec3(100.03f + 1.9f * kCell, 0.0f, -50.07f), 12.31f) - c;
-    CHECK((d.x == 1 || d.x == 2));
+    CHECK(o.y > 12.31f - 7.0f * kCell);
+    CHECK(std::abs((o.x + 0.5f * kNX * kCell) - 100.03f) <= kCellOuter);
+    CHECK(std::abs((o.z + 0.5f * kNZ * kCell) - (-50.07f)) <= kCellOuter);
+    // its corner is a corner of the outer grid's cells: an outer cell is always exactly 4 x 4 x 4 inner ones
+    CHECK(c.x % kOuterMul == 0); CHECK(c.y % kOuterMul == 0); CHECK(c.z % kOuterMul == 0);
+    // a move of less than an outer cell: the same corner or the next - never a fraction
+    const glm::ivec3 d = origin_cell(glm::vec3(100.03f + 0.9f * kCellOuter, 0.0f, -50.07f), 12.31f) - c;
+    CHECK((d.x == 0 || d.x == kOuterMul));
     CHECK(d.y == 0);
+}
+
+TEST_CASE("the outer smoke grid moves in steps of the ground lattice and always holds the inner one", "[smoke]") {
+    using namespace vibe::smokevol;
+    const int per = int(kFloorCell / kCellOuter + 0.5f);
+    CHECK(float(per) * kCellOuter == Catch::Approx(kFloorCell));
+    CHECK(float(kFloorN) * kFloorCell == Catch::Approx(extent_outer().x));
+    const float reach = 2.8f;
+    for (const glm::vec3 car : { glm::vec3(10.0f, 5.0f, 20.0f), glm::vec3(-733.3f, 41.7f, 1912.9f), glm::vec3(1689.5f, 35.96f, 837.2f) })
+        for (const glm::vec3 off : { glm::vec3(0.0f), glm::vec3(60.0f, 0.0f, -45.0f), glm::vec3(-9.0f, 0.0f, 80.0f) }) {
+            // the smoke is thought far off: both grids go that way as far as the car lets them
+            const glm::vec3 f1 = focus_for(car + off, car, reach);
+            const glm::vec3 f2 = focus_for(car + off * 2.0f, car, reach, 10.0f, extent_outer());
+            const glm::ivec3 c1 = origin_cell(f1, car.y), c2 = origin_cell_outer(f2, car.y);
+            CHECK(c2.x % per == 0); CHECK(c2.z % per == 0);
+            const glm::vec3 lo1 = origin_world(c1), hi1 = lo1 + extent(), lo2 = origin_world_outer(c2), hi2 = lo2 + extent_outer();
+            CHECK(lo1.x >= lo2.x + kOuterFadeSide); CHECK(lo1.z >= lo2.z + kOuterFadeSide);
+            CHECK(hi1.x <= hi2.x - kOuterFadeSide); CHECK(hi1.z <= hi2.z - kOuterFadeSide);
+            CHECK(lo1.y >= lo2.y); CHECK(hi1.y <= hi2.y - kOuterFadeTop);
+            // the lattice's first point lies in the outer grid's first column
+            const glm::vec2 p = FloorMap::place(floor_first(c2).x, floor_first(c2).y);
+            CHECK(p.x == Catch::Approx(lo2.x + 0.5f * kFloorCell).margin(1e-3));
+            CHECK(p.y == Catch::Approx(lo2.z + 0.5f * kFloorCell).margin(1e-3));
+        }
+    // the volume's share against the particles': all of it round the car, none at the outer grid's sides and top
+    CHECK(outer_weight(glm::vec3(0.5f, 0.2f, 0.5f)) == Catch::Approx(1.0f));
+    CHECK(outer_weight(glm::vec3(0.5f, 0.01f, 0.5f)) == Catch::Approx(1.0f));
+    CHECK(outer_weight(glm::vec3(1.0f, 0.2f, 0.5f)) == 0.0f);
+    CHECK(outer_weight(glm::vec3(1.0f - 0.5f * kOuterFadeSide / extent_outer().x, 0.2f, 0.5f)) == Catch::Approx(0.5f).margin(0.02));
+}
+
+TEST_CASE("the ground under the smoke: asked for once a point, a few a frame, round the car first", "[smoke]") {
+    using namespace vibe::smokevol;
+    FloorMap m;
+    int asked = 0;
+    std::vector<glm::vec2> order;
+    auto ground = [&](float x, float z) { ++asked; order.push_back(glm::vec2(x, z)); return 0.1f * x - 0.05f * z; };
+    const glm::vec2 car(30.0f, -12.0f);
+    const int x0 = -8, z0 = -24;                       // (the footprint: x -12.8 .. 38.4, z -38.4 .. 12.8)
+    int left = m.fill(x0, z0, car, 48, ground);
+    CHECK(asked == 48);
+    CHECK(left == kFloorN * kFloorN - 48);
+    // the first ones asked for are the ones round the car
+    for (int i = 0; i < 9; ++i) CHECK(glm::distance(order[size_t(i)], car) < 2.5f * kFloorCell);
+    int frames = 1;
+    while (left > 0 && frames < 100) { left = m.fill(x0, z0, car, 48, ground); ++frames; }
+    CHECK(left == 0);
+    CHECK(asked == kFloorN * kFloorN);
+    CHECK(frames == (kFloorN * kFloorN + 47) / 48);
+    // known now: nothing more is asked for, and each point holds its own place's height
+    CHECK(m.fill(x0, z0, car, 48, ground) == 0);
+    CHECK(asked == kFloorN * kFloorN);
+    for (const glm::ivec2 k : { glm::ivec2(0, 0), glm::ivec2(31, 31), glm::ivec2(7, 19) }) {
+        float h = -1.0f;
+        REQUIRE(m.get(x0 + k.x, z0 + k.y, h));
+        const glm::vec2 p = FloorMap::place(x0 + k.x, z0 + k.y);
+        CHECK(h == Catch::Approx(0.1f * p.x - 0.05f * p.y));
+    }
+    // the grid moves one lattice step: one new row of points, the rest is kept
+    CHECK(m.fill(x0 + 1, z0, car, 48, ground) == 0);
+    CHECK(asked == kFloorN * kFloorN + kFloorN);
+    float h = 0.0f;
+    CHECK_FALSE(m.get(x0, z0 + 3, h));                 // (the row that went out of the footprint gave its slots to the new one)
+    CHECK(m.get(x0 + kFloorN, z0 + 3, h));
+}
+
+TEST_CASE("the ground as the smoke grids take it: the car's own plane at the car, the lattice further off", "[smoke]") {
+    using namespace vibe::smokevol;
+    // a hillside that falls 1 in 10 towards +x, and a car standing level on a terrace at x = 20
+    std::vector<float> h(size_t(kFloorN * kFloorN));
+    const glm::ivec2 first(0, 0);
+    for (int j = 0; j < kFloorN; ++j) for (int i = 0; i < kFloorN; ++i) h[size_t(j * kFloorN + i)] = 50.0f - 0.1f * FloorMap::place(i, j).x;
+    const glm::vec3 car(20.0f, 48.0f, 20.0f), n(0.0f, 1.0f, 0.0f);
+    const float d = 48.0f;
+    CHECK(floor_height(h.data(), first, glm::vec2(20.5f, 21.0f), car, n, d) == Catch::Approx(48.0f));          // at the wheels: the plane
+    CHECK(floor_height(h.data(), first, glm::vec2(23.0f, 20.0f), car, n, d) == Catch::Approx(48.0f));
+    CHECK(floor_height(h.data(), first, glm::vec2(40.0f, 20.0f), car, n, d) == Catch::Approx(46.0f).margin(1e-3));     // 20 m on: the hillside
+    CHECK(floor_height(h.data(), first, glm::vec2(5.0f, 30.0f), car, n, d) == Catch::Approx(49.5f).margin(1e-3));
+    // between the two it goes over steadily
+    float last = floor_height(h.data(), first, glm::vec2(24.0f, 20.0f), car, n, d);
+    for (float x = 24.0f; x <= 28.0f; x += 0.25f) { const float v = floor_height(h.data(), first, glm::vec2(x, 20.0f), car, n, d); CHECK(v <= last + 1e-4f); last = v; }
+    // beyond the lattice: its edge's height, not a jump
+    CHECK(floor_height(h.data(), first, glm::vec2(200.0f, 20.0f), car, n, d) == Catch::Approx(50.0f - 0.1f * FloorMap::place(kFloorN - 1, 0).x).margin(1e-3));
+}
+
+TEST_CASE("the sun on smoke: bounded at any angle, a bright rim only where it is thin, shade that is never black", "[smoke]") {
+    using namespace vibe::smokevol;
+    // never more than a white wall facing the sun would send, but for the thin rim against the sun
+    for (float mu = -1.0f; mu <= 1.0f; mu += 0.05f) {
+        for (float od = 0.0f; od <= 30.0f; od += 0.5f) {
+            const float s = sun_share(mu, od);
+            CHECK(s > 0.0f);
+            CHECK(s <= 1.75f);
+            if (od >= 2.0f) CHECK(s <= 1.0f);
+            if (od > 0.0f) CHECK(s < sun_share(mu, od - 0.5f));       // deeper in: darker
+        }
+    }
+    // the lit flank of a thick billow (the sun behind the viewer, little smoke towards it): near white
+    CHECK(sun_share(-0.8f, 0.3f) > 0.70f);
+    CHECK(sun_share(-0.8f, 0.3f) < 1.0f);
+    // its shaded side (five optical depths towards the sun): a third to two thirds of that - grey, not black
+    const float ratio = sun_share(0.3f, 5.0f) / sun_share(-0.8f, 0.3f);
+    CHECK(ratio > 0.33f);
+    CHECK(ratio < 0.67f);
+    // looking at the sun through thin smoke: the rim is brighter than the lit flank, but held
+    CHECK(sun_share(1.0f, 0.2f) > sun_share(-0.8f, 0.3f));
+    CHECK(sun_share(1.0f, 0.0f) == Catch::Approx(1.0f + 0.70f));
 }
 
 TEST_CASE("the smoke volume lies over the smoke, but a smoking wheel is never near one of its faces", "[smoke]") {
@@ -291,12 +400,12 @@ TEST_CASE("the smoke volume lies over the smoke, but a smoking wheel is never ne
     }
     CHECK(f.x > car.x + 1.5f);
     CHECK(f.z < car.z - 1.5f);
-    // where a wheel stands the volume is all the smoke there is: no particle shows through at the source
+    // where a wheel stands the inner grid is all the smoke there is: nothing of the outer grid's coarse cells shows at the source
     const glm::vec3 q = (car + glm::vec3(reach, 0.3f, 0.0f) - (f - glm::vec3(0.5f * e.x, 0.3f, 0.5f * e.z))) / e;
     CHECK(inside_weight(q) == Catch::Approx(1.0f));
 }
 
-TEST_CASE("the smoke volume hands over to the particles at its sides and top, not at the road", "[smoke]") {
+TEST_CASE("the inner smoke grid hands over to the outer one at its sides and top, not at the road", "[smoke]") {
     using namespace vibe::smokevol;
     CHECK(inside_weight(glm::vec3(0.5f, 0.5f, 0.5f)) == Catch::Approx(1.0f));
     CHECK(inside_weight(glm::vec3(0.5f, 0.02f, 0.5f)) == Catch::Approx(1.0f));          // down at the road: all the volume's
