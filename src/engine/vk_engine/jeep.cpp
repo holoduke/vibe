@@ -56,6 +56,7 @@
 #include "npc/car_ride.h"
 #include "npc/medic.h"
 #include "npc/quarry.h"
+#include "npc/works.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
@@ -4163,7 +4164,7 @@ void VulkanEngine::npc_cars_init() {
         static const int pool = std::getenv("VIBE_NPC_CAR_POOL") ? std::atoi(std::getenv("VIBE_NPC_CAR_POOL")) : 40;      // (for cars that move: 26 until 2026-12-01; the cars that stand have a pool of their own, below)
         int n = std::max(2, (int(npc::kCarKind[k].share) * pool + 50) / 100);
         if (k == npc::kAmbulance) n = dir_kind(m->dir) == npc::kAmbulance ? npc::Medic::kFleet : 0;      // (the hospital's fleet, all of it may stand in sight: npc/medic.h)
-        if (k == npc::kTipper) n = dir_kind(m->dir) == npc::kTipper ? npc::Quarry::kFleet : 0;           // (the quarry's lorries, all of them may be in sight: npc/quarry.h)
+        if (k == npc::kTipper) n = dir_kind(m->dir) == npc::kTipper ? npc::Quarry::kFleet + npc::Works::kTeams : 0;           // (the quarry's lorries, all of them may be in sight: npc/quarry.h)
         for (int i = 0; i < n; ++i) npc_car_add(*m);
     }
     // (the muscle car: the model of a quarter of the saloons - npc/car_kinds.h car_show_kind)
@@ -5073,6 +5074,7 @@ void VulkanEngine::npc_feed_obstacles() {
     }
     if (!off) medic_obstacles(obs);        // (and the ambulances: the traffic keeps behind them, goes round one that stands - medic_world.cpp)
     if (!off) quarry_obstacles(obs);       // (and the quarry's lorries: quarry.cpp)
+    if (!off) works_obstacles(obs);        // (and the road works' vehicles and cones: works_world.cpp)
     if (!off) hazard_obstacles(obs);       // (and the holes bombs left in the road: security_world.cpp, npc/hazard.h)
     signals_obstacles(obs);                // (and the bars of the red traffic lights: signals.cpp)
     npc_->set_obstacles(obs);

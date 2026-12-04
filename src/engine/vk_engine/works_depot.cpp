@@ -164,7 +164,9 @@ void VulkanEngine::works_poll() {
 }
 
 void VulkanEngine::works_parts(std::vector<const CastleMeshGpu*>& out) const {
-    if (!works_ || !globe::current().home || works_->stage != WorksState::In) return;
+    if (!works_ || !globe::current().home) return;
+    for (const CastleMeshGpu& p : works_->patch_gpu) out.push_back(&p);      // (the patches of fresh asphalt the teams laid: works_world.cpp)
+    if (works_->stage != WorksState::In) return;
     for (const CastleMeshGpu& p : works_->parts) out.push_back(&p);
 }
 
@@ -186,6 +188,8 @@ void VulkanEngine::works_destroy() {
     destroy_mesh_parts(works_->parts);
     destroy_mesh_parts(works_->building);
     for (auto& r : works_->retired) destroy_mesh_parts(r.second);
+    destroy_mesh_parts(works_->patch_gpu);
+    for (auto& r : works_->patch_retired) destroy_mesh_parts(r.second);
     delete works_;
     works_ = nullptr;
 }

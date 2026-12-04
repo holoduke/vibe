@@ -2547,6 +2547,8 @@ private:
     void      works_place();                                           // (npc_tick) the roller, the tipping body, cones, tools, the fill, the patches
     void      works_obstacles(std::vector<npc::Obstacle>& obs) const;  // (jeep.cpp) the traffic keeps clear of them
     int       works_car_kind(int agent) const;                         // (jeep.cpp) a view of theirs: which model it is lent (npc/car_kinds.h); -1 not theirs
+    const void* works_tipper(int team, float& tip, float& load) const;           // (quarry.cpp quarry_place_loads) the model lent to a team's tipper (a JeepState), its body and load
+    void      crater_filled(glm::vec3 pos, float radius);                // (security_world.cpp) a hole made good: its record goes
     bool      works_fill_crater(uint32_t hole, glm::vec3 pos, float radius, float from, float to);      // (works_world.cpp -> craters) the hole's ground raised from one fill to another
     void      airfield_jets_tick(float dt);
     bool      airfield_take_home(SpacejetFlight& f);

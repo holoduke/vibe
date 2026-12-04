@@ -36,6 +36,7 @@
 #include "engine/world_sound.h"
 #include "engine/net/net.h"
 #include "npc/car_kinds.h"
+#include "npc/works.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -611,7 +612,7 @@ void VulkanEngine::quarry_place_loads() {
         Q.n_body = body.size(); Q.n_gate = gate.size(); Q.per = Q.n_body + Q.n_gate + 3;
         int players = 0;
         for (const JeepState* J : jeep_all_) if (is_tipper(J)) ++players;
-        Q.carriers = npc::Quarry::kFleet + players + npc::Quarry::kFleet;      // (room for every lorry of the fleet to become a players' tipper: jeep.cpp npc_car_make)
+        Q.carriers = npc::Quarry::kFleet + players + npc::Quarry::kFleet + npc::Works::kTeams;      // (... and the road works' tippers last: works_world.cpp works_tipper)      // (room for every lorry of the fleet to become a players' tipper: jeep.cpp npc_car_make)
         Q.first = jeep_draw_.size();
         for (int c = 0; c < Q.carriers; ++c)
             for (size_t p = 0; p < Q.per; ++p) { CastleMeshGpu g = made[p]; g.xf = g.xf_prev = away; g.bmin = g.bmax = kAway; jeep_draw_.push_back(g); }
@@ -639,7 +640,9 @@ void VulkanEngine::quarry_place_loads() {
     int player_i = 0;
     for (int c = 0; c < Q.carriers; ++c) {
         const JeepState* J = nullptr; float tip = 0.0f, load = 0.0f;
-        if (c < npc::Quarry::kFleet) {
+        if (c >= Q.carriers - npc::Works::kTeams) {
+            J = home ? static_cast<const JeepState*>(works_tipper(c - (Q.carriers - npc::Works::kTeams), tip, load)) : nullptr;
+        } else if (c < npc::Quarry::kFleet) {
             if (home && size_t(c) < Q.units.size()) {
                 const int view = int(Q.view0) + c;
                 for (const NpcCar& nc : npc_cars_) if (nc.agent == view && nc.car && nc.car->posed) { J = nc.car; break; }

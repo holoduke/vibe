@@ -130,6 +130,7 @@ void srv_send_fleet(net::Session& net, int fleet, const std::vector<uint8_t>& by
         last = now;
         if (fleet == 0) net.send_medic(bytes.data(), bytes.size(), c.first);
         else if (fleet == 1) net.send_quarry(bytes.data(), bytes.size(), c.first);
+        else if (fleet == 3) net.send_works(bytes.data(), bytes.size(), c.first);
         else net.send_taxi(bytes.data(), bytes.size(), c.first);
         g.fleet_bytes += bytes.size() + 1;
     }
@@ -149,6 +150,11 @@ void srv_crater_told(glm::vec3 pos, float size) {
     if (Hole* h = hole_at(g, pos)) { if (size > h->size * 1.3f) { h->size = size; h->dug = false; } return; }
     g.holes.push_back({ pos, size, false });
     if (g.holes.size() > kHolesKept) g.holes.erase(g.holes.begin());
+}
+// (the road works made it good: no machine digs it any more, a late joiner is not told of it)
+void srv_crater_filled(glm::vec3 pos) {
+    Glue& g = G();
+    for (size_t i = g.holes.size(); i-- > 0;) if (glm::distance(glm::vec2(g.holes[i].pos.x, g.holes[i].pos.z), glm::vec2(pos.x, pos.z)) < 6.0f) g.holes.erase(g.holes.begin() + long(i));
 }
 bool srv_crater_due(glm::vec3 eye, glm::vec3& pos, float& size) {
     for (Hole& h : G().holes) {

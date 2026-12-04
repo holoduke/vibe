@@ -76,8 +76,8 @@ Story run(npc::Works& w, npc::VehicleSpace& space, std::vector<std::pair<uint32_
     for (float t = 0.0f; t < limit; t += 0.1f) {
         w.update(0.1f);
         for (const npc::Works::Event& e : w.take_events()) {
-            if (e.what == npc::Works::Event::FillStep) { ++st.fill_steps; if (e.fill > 0.99f) space.drop(npc::vs_key(npc::VSys::Hazard, e.hole)); }
-            else ++st.repaired;
+            if (e.what == npc::Works::Event::FillStep) ++st.fill_steps;
+            else { ++st.repaired; space.drop(npc::vs_key(npc::VSys::Hazard, e.hole)); }      // (a hazard to the traffic until the roller is done)
         }
         w.units(u);
         bool ready = true;
@@ -92,7 +92,9 @@ Story run(npc::Works& w, npc::VehicleSpace& space, std::vector<std::pair<uint32_
         std::vector<std::pair<uint32_t, uint32_t>> pairs;
         space.overlaps(&pairs);
         // (somebody on foot at a hole's rim, or beside a cone, is in nothing: vehicles in anything are what counts)
-        pairs.erase(std::remove_if(pairs.begin(), pairs.end(), [](const std::pair<uint32_t, uint32_t>& pr) { return npc::vs_sys(pr.first) == npc::VSys::People || npc::vs_sys(pr.second) == npc::VSys::People; }), pairs.end());
+        pairs.erase(std::remove_if(pairs.begin(), pairs.end(), [](const std::pair<uint32_t, uint32_t>& pr) { const npc::VSys a = npc::vs_sys(pr.first), b = npc::vs_sys(pr.second);
+            if ((a == npc::VSys::Hazard && b == npc::VSys::Works) || (a == npc::VSys::Works && b == npc::VSys::Hazard)) return true;      // (the roller on its own hole, filled level)
+            return a == npc::VSys::People || b == npc::VSys::People; }), pairs.end());
         const int ov = int(pairs.size());
         if (ov > st.overlaps) for (const auto& pr : pairs) std::printf("overlap at %.1f s: %s / %s\n", double(t), npc::VehicleSpace::name(pr.first).c_str(), npc::VehicleSpace::name(pr.second).c_str());
         st.overlaps = std::max(st.overlaps, ov);

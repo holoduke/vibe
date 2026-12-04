@@ -364,6 +364,12 @@ struct Works::Impl {
         V.homing = true; V.arrived = false;
     }
 
+    // THE TEAM'S OWN HOLE, FILLED LEVEL: it stays a hazard to everybody else until the roller is done and the cones are
+    // in (the game keeps its record: nobody drives over fresh fill, or through the crew) - the team's vehicles go over it.
+    bool own_hole(int t, const VBox& o) const {
+        const Team& T = teams[size_t(t)];
+        return vs_sys(o.key) == VSys::Hazard && T.job != 0 && T.fill >= 0.999f && glm::distance(o.c, xz(T.hole)) < T.radius + 2.0f;
+    }
     // ---- one vehicle's step along its drive: the look ahead, people first, the guard
     void drive_step(int t, int v, Veh& V) {
         Drive& D = V.drv;
@@ -379,7 +385,7 @@ struct Works::Impl {
         if (space) {
             if (!D.reverse) vmax = std::min(vmax, people_step(V.ppl_look, V.ppl_cap, V.ppl_held, *space, me, fwd_of(V.yaw), v0, kDt));
             const float range = std::min(10.0f + v0 * 2.0f + v0 * v0 / (2.0f * kBrake), 90.0f);
-            auto skip = [&](const VBox& o) { return vs_gap(me, o) < 0.0f || (vs_sys(o.key) == VSys::Works && vs_index(o.key) >= 1000u); };
+            auto skip = [&](const VBox& o) { return vs_gap(me, o) < 0.0f || (vs_sys(o.key) == VSys::Works && vs_index(o.key) >= 1000u) || own_hole(t, o); };
             const VehicleSpace::Hit h = space->sweep(me, [&](float d, glm::vec2& c, float& y) {
                                                          const float x = D.at + d;
                                                          if (x > D.length() + 0.5f) return false;
@@ -415,6 +421,7 @@ struct Works::Impl {
             uint32_t blocker = 0;
             bool ok = space->may_move(box_of(t, v, V), &blocker);
             if (!ok && vs_sys(blocker) == VSys::Works && vs_index(blocker) >= 1000u) ok = true;      // (a cone of the works' own: the crew moves it)
+            if (!ok) if (const VBox* hb = space->get(blocker)) ok = own_hole(t, *hb);                // (its own hole, filled level: the roller goes over it)
             space->note_blocked(key_of(t, v), !ok, kDt);
             if (!ok) { D.at = at0; V.pos = pos0; V.yaw = yaw0; V.speed = 0.0f; V.axle = axle0; V.axle_ok = axle_ok0; }
         }

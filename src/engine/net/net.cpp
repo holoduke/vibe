@@ -33,7 +33,7 @@ struct MsgCar     { uint8_t type; uint32_t id; uint32_t t; uint8_t t_frac; Packe
 struct MsgPlane   { uint8_t type; uint32_t id; PackedPlane p; };                                // (id: its flyer)
 #pragma pack(pop)
 
-enum : uint8_t { kMsgState = 1, kMsgSnap = 2, kMsgEvent = 3, kMsgHello = 4, kMsgWorld = 5, kMsgCar = 6, kMsgNpc = 7, kMsgCarDamage = 8, kMsgPlane = 9, kMsgMedic = 10, kMsgQuarry = 11, kMsgTaxi = 12, kMsgSnapshot = 13, kMsgSnapshotAck = 14, kMsgJoin = 15 };      // (7 was the whole NPC world as one block: gone with protocol 26)
+enum : uint8_t { kMsgState = 1, kMsgSnap = 2, kMsgEvent = 3, kMsgHello = 4, kMsgWorld = 5, kMsgCar = 6, kMsgNpc = 7, kMsgCarDamage = 8, kMsgPlane = 9, kMsgMedic = 10, kMsgQuarry = 11, kMsgTaxi = 12, kMsgSnapshot = 13, kMsgSnapshotAck = 14, kMsgJoin = 15, kMsgWorks = 16 };      // (7 was the whole NPC world as one block: gone with protocol 26)
 constexpr uint8_t kVersion = kProtocolVersion;
 
 // VIBE_NET_PORT=<n>: another discovery port (game ports follow it), so test instances on a
@@ -400,6 +400,18 @@ bool Session::take_medic(std::vector<uint8_t>& out) {
     return true;
 }
 
+void Session::send_works(const uint8_t* data, size_t size, uint32_t to) {
+    if (!d_->host || role_ != Role::Host || !data || size == 0 || size > kMaxMedicBytes) return;
+    d_->send_block(kMsgWorks, data, size, to, false);
+}
+
+bool Session::take_works(std::vector<uint8_t>& out) {
+    if (!works_new_) return false;
+    works_new_ = false;
+    out = works_;
+    return true;
+}
+
 void Session::send_quarry(const uint8_t* data, size_t size, uint32_t to) {
     if (!d_->host || role_ != Role::Host || !data || size == 0 || size > kMaxMedicBytes) return;
     d_->send_block(kMsgQuarry, data, size, to, false);
@@ -608,6 +620,8 @@ void Session::update(double now, const PlayerState& local) {
                 if (ev.peer == d_->server) { medic_.assign(data + 1, data + len); medic_new_ = true; }      // (only the host's; npc::Medic::apply checks it)
             } else if (type == kMsgQuarry && len > 1 && len <= 1 + kMaxMedicBytes) {
                 if (ev.peer == d_->server) { quarry_.assign(data + 1, data + len); quarry_new_ = true; }     // (only the host's; npc::Quarry::apply checks it)
+            } else if (type == kMsgWorks && len > 1 && len <= 1 + kMaxMedicBytes) {
+                if (ev.peer == d_->server) { works_.assign(data + 1, data + len); works_new_ = true; }       // (only the host's; npc::Works::apply checks it)
             } else if (type == kMsgTaxi && len > 1 && len <= 1 + kMaxMedicBytes) {
                 if (ev.peer == d_->server) { taxi_.assign(data + 1, data + len); taxi_new_ = true; }         // (only the host's; npc::TaxiSim::apply checks it)
             } else if (type == kMsgWorld && len == sizeof(MsgWorld)) {

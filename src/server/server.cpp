@@ -24,6 +24,7 @@ void Server::step(float dt, float fast) {
     step_roads(dt, fast);
     step_medic(dt * fast);
     step_quarry(dt * fast);
+    step_works(dt * fast);
     step_taxi(std::min(dt, 0.05f));
     step_services(dt);
 }
@@ -150,6 +151,7 @@ void Server::step_roads(float dt, float fast) {
     }
     if (medic_ && !medic_->replica()) { medic_->set_space(S); medic_->set_planner(npc_ ? &npc_->planner() : nullptr); }
     if (quarry_ && !quarry_->replica()) quarry_->set_space(S);
+    if (works_ && !works_->replica()) works_->set_space(S);
     if (S) {
         S->set_eyes(eyes, dirs);
         S->drop_system(npc::VSys::Player);
@@ -178,6 +180,7 @@ void Server::step_npc(float dt) {
 void Server::step_medic(float dt) { if (medic_) medic_->update(dt); }
 void Server::step_taxi(float dt) { if (taxi_) taxi_->step(dt); }
 void Server::step_quarry(float dt) { if (quarry_) quarry_->update(dt); }
+void Server::step_works(float dt) { if (works_) { works_->update(dt); log_ += works_->take_log(); } }
 
 void Server::step_services(float dt) {
     step_security(dt);

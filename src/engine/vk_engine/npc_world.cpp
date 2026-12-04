@@ -981,7 +981,11 @@ void VulkanEngine::npc_tick(float dt) {
     { CPU_SCOPE("+npc-quarry"); quarry_tick(dt, kFast); }
     vspace_check();                        // (VIBE_LOG_OVERLAP: vehicles whose outlines overlap - vehicle_space_world.cpp)
     quarry_views(npc_views_);
+    // THE ROAD WORKS' TEAMS (works_world.cpp, npc/works.h): after the lorries' views
+    { CPU_SCOPE("+npc-works"); works_tick(dt, kFast); }
+    works_views(npc_views_);
     quarry_place_loads();
+    works_place();
     road_fit_log(npc_views_);      // (VIBE_LOG_ROADFIT: medic_world.cpp)
     { CPU_SCOPE("+npc-cars"); npc_cars_place(npc_views_, dt); }
     car_hits_tick(dt);                     // (cars that strike people: car_hits.cpp)

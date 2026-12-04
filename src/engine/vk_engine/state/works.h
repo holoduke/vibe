@@ -48,19 +48,29 @@ struct VulkanEngine::WorksState {
     size_t n_views = 0;
     std::vector<uint32_t> reported;             // the craters already given to the queue (their ids)
     // WHAT IS DRAWN BY THE GAME ITSELF (works_place), from `first` in jeep_draw_: per team the roller (front, rear,
-    // two drums), the tipper's body, tailgate, load and ram (as the quarry's lorries have), the van's light bar and
-    // its load of cones, kCones cones, the crew's tools, the heap in the hole; then the patches.
+    // two drums), the van's light bar and its load of cones, kCones cones, a cone in each man's hands, a rake, a
+    // shovel, the loose fill in the hole. (The tipper's body, tailgate, load and ram: quarry.cpp quarry_place_loads.)
     bool   parts_made = false;
-    size_t first = 0;
-    struct Slot { size_t at = 0, n = 0; };
-    Slot   s_front, s_rear, s_drum, s_body, s_gate, s_load, s_ram, s_bar, s_stack, s_cone, s_rake, s_shovel, s_heap;
-    size_t per_team = 0, patch0 = 0;
+    size_t first = 0, per_team = 0;
+    struct Inst { size_t at = 0, n = 0; };      // (a thing's parts, counted from a team's first part)
+    std::vector<Inst> inst;
+    std::vector<glm::vec3> lo, hi;              // (each part's own box, by its place in a team's parts)
+    std::vector<std::pair<size_t, int>> beacons;       // (a team's parts that flash, and which half of the beat)
+    glm::vec4 beacon_on{0.0f};
     std::vector<float> drum_spin;               // (radians, per team)
-    std::vector<float> fill_shown;              // (per team: the fill the ground has been given so far - a copy of the host's works it out from the state)
+    // what the ground has been given so far (every machine works it out from the teams' states)
+    std::vector<float> fill_shown;
     std::vector<uint32_t> fill_job;
-    size_t patches_laid = 0; uint64_t patch_sig = 0;
+    std::vector<glm::vec3> patch_done;          // (patches whose hole's record is gone)
+    // THE PATCHES of fresh asphalt: meshes laid on the ground as it is, made again when the list or the ground changes
+    std::vector<CastleMeshGpu> patch_gpu;
+    std::vector<std::pair<int, std::vector<CastleMeshGpu>>> patch_retired;
+    uint32_t patch_rev = ~0u; size_t patch_n = ~size_t(0); glm::vec3 patch_eye{1e9f};
+    // tests
     bool   cam_done = false;
-    float  cpu_ms = 0.0f, cpu_peak = 0.0f; int cpu_n = 0;
+    int    shot_phase = -1, shot_n = 0; float shot_t = 0.0f; bool shot_due = false;
+    double cpu_ms = 0.0, cpu_peak = 0.0; int cpu_n = 0;
+    std::vector<float> dust_acc;
 };
 
 } // namespace vibe

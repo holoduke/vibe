@@ -144,6 +144,8 @@ public:
     bool take_medic(std::vector<uint8_t>& out);
     void send_quarry(const uint8_t* data, size_t size, uint32_t to = 0);
     bool take_quarry(std::vector<uint8_t>& out);
+    void send_works(const uint8_t* data, size_t size, uint32_t to = 0);      // (the road works' teams: npc/works.h)
+    bool take_works(std::vector<uint8_t>& out);
     void send_taxi(const uint8_t* data, size_t size, uint32_t to = 0);
     bool take_taxi(std::vector<uint8_t>& out);
     // WHAT SOMEBODY WHO JOINS LATE HAS MISSED (the craters): the host's bytes to that client, reliable.
@@ -195,6 +197,8 @@ private:
     bool medic_new_ = false;
     std::vector<uint8_t> quarry_;
     bool quarry_new_ = false;
+    std::vector<uint8_t> works_;
+    bool works_new_ = false;
     std::vector<uint8_t> taxi_;
     bool taxi_new_ = false;
     std::deque<std::vector<uint8_t>> car_dmg_in_;

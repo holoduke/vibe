@@ -498,3 +498,65 @@ std::string security_audit() {
 }
 
 }  // namespace vibe
+
+// ------------------------------------------------------------------------------------------------
+// A HOLE MADE GOOD (2026-12-04; the road works: npc/works.h, works_world.cpp)
+// ------------------------------------------------------------------------------------------------
+namespace vibe {
+
+static std::vector<std::pair<uint32_t, glm::vec2>>& works_dug() { static std::vector<std::pair<uint32_t, glm::vec2>> d; return d; }
+// (the session's craters, in home coordinates: the road works look for the ones in a road)
+const std::vector<CraterRec>& crater_list_home() { return cs().all; }
+
+// The hole at `pos` (its record `hole`, or the one whose middle lies within its bowl) filled from `from` to `to` of
+// its depth (0 as it was dug .. 1 level): the STORED GROUND is raised by that share - the region tile's crater shape
+// is linear in its depth, so the same shape with a negative depth takes it away again (regions.cpp, a worker; the
+// tile is the session's, in memory) - and the record's depth with it: once less than npc::kHoleMinDepth is left it
+// is no hazard any more. False: no such hole here (not dug on this machine yet), or one in home's own height grid
+// (those are not refilled: the works are not sent to them).
+bool VulkanEngine::works_fill_crater(uint32_t hole, glm::vec3 pos, float radius, float from, float to) {
+    CraterState& S = cs();
+    auto& dug = works_dug();                                   // (each hole's depth as it was dug, and what the stored ground still has of it)
+    const glm::vec3 ph = to_home(pos);
+    CraterRec* c = nullptr;
+    for (CraterRec& r : S.all) if (hole != 0 && r.id == hole) c = &r;
+    if (!c) for (CraterRec& r : S.all) if (glm::distance(glm::vec2(r.pos.x, r.pos.z), glm::vec2(ph.x, ph.z)) < std::max(0.6f * r.rc, 2.0f) && (!c || r.rc > c->rc)) c = &r;
+    (void)radius;
+    if (!c || !c->stored || !(to > from)) return false;
+    float d0 = c->depth;
+    bool known = false;
+    for (auto& kv : dug) if (kv.first == c->id) { d0 = kv.second.x; known = true; }
+    if (!known) { dug.push_back({ c->id, glm::vec2(d0, d0) }); if (dug.size() > 64) dug.erase(dug.begin()); }
+    for (auto& kv : dug) if (kv.first == c->id) kv.second.y = std::max(0.0f, d0 * (1.0f - to));
+    const glm::vec3 pc = from_home(c->pos);
+    region_crater_request(globe::to_planet(globe::current(), double(pc.x), double(pc.z)), double(c->rc), -double((to - from) * d0));
+    // (the RECORD stays a hole to the traffic - deeper than npc::kHoleMinDepth - until the roller is done and crater_filled
+    //  takes it away: nobody drives over fresh fill or through the crew; the team's own vehicles know it is level)
+    c->depth = std::max(npc::kHoleMinDepth + 0.05f, d0 * (1.0f - to));
+    S.dirty = true;
+    log::infof("[works] the hole at (%.0f, %.0f) filled from %.0f to %.0f %% (%.2f of %.2f m left)", double(pc.x), double(pc.z), double(from * 100.0f), double(to * 100.0f), double(c->depth), double(d0));
+    return true;
+}
+
+// The hole is gone: its record goes (no mud, the road's asphalt and lines drawn again, no hazard), whatever depth the
+// stored ground still had is taken away, no machine digs it any more.
+void VulkanEngine::crater_filled(glm::vec3 pos, float radius) {
+    CraterState& S = cs();
+    const glm::vec3 ph = to_home(pos);
+    for (size_t i = S.all.size(); i-- > 0;) {
+        const CraterRec& c = S.all[i];
+        if (glm::distance(glm::vec2(c.pos.x, c.pos.z), glm::vec2(ph.x, ph.z)) > std::max(0.6f * radius, 2.0f)) continue;
+        // (whatever the stored ground still had: a hole nobody filled in steps is taken away whole)
+        float left = c.depth;
+        for (const auto& kv : works_dug()) if (kv.first == c.id) left = kv.second.y;
+        if (c.stored && left > 0.02f) {
+            const glm::vec3 pc = from_home(c.pos);
+            region_crater_request(globe::to_planet(globe::current(), double(pc.x), double(pc.z)), double(c.rc), -double(left));
+        }
+        S.all.erase(S.all.begin() + long(i));
+        S.dirty = true;
+    }
+    srv_crater_filled(ph);
+}
+
+}  // namespace vibe

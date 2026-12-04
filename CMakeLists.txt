@@ -595,6 +595,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/vehicle_space_world.cpp
     src/engine/vk_engine/quarry.cpp
     src/engine/vk_engine/works_depot.cpp
+    src/engine/vk_engine/works_world.cpp
     src/engine/vk_engine/station_detail.cpp
     src/engine/vk_engine/residential.cpp
     src/engine/vk_engine/npc_hits.cpp
