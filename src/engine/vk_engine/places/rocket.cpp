@@ -504,6 +504,7 @@ void VulkanEngine::place_launch_site() {
     resi_init();                         // (Shoreside, the residential quarter: its colliders, pads, gardens - its models are streamed: residential.cpp)
     quarry_init();                       // (the sandstone quarry west of the castle: its colliders, floodlights, roofs - its model is streamed: quarry.cpp)
     works_init();                        // (the road works depot by the interchange: its colliders, floodlights, bays - its model is streamed: works_depot.cpp)
+    place_race_track();                  // (the dirt race track: its walls, boards, gantry, paddock - streamed as the level's meshes - and its ground's finer shape: places/race_track.cpp)
 
     launch_pad_ = pad;
     // A field of yellow flowers round the site: on the level terrace, from the apron out.

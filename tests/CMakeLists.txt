@@ -80,6 +80,7 @@ add_executable(vibe_tests
     test_npc_brain.cpp
     test_highway_jn_key.cpp
     test_road_joins.cpp
+    test_race_track.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/road_joins.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/mesh_lod.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/water_course.cpp

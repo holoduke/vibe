@@ -58,10 +58,10 @@ TEST_CASE("the bangers' places: one line a car, '#' comments", "[banger]") {
     CHECK(banger::is_banger_dir("banger"));
     CHECK(!banger::is_banger_dir("assets/muscle"));
     CHECK(!banger::is_banger_dir("assets/bangers"));
-    // (the shipped list: every line a place near the tower's car park until the dirt track takes them)
+    // (the shipped list: every line a slot of the race track's starting grid - assets/world/home.places track_grid)
     const auto shipped = banger::load_spawns("assets/banger/spawns.txt");
     REQUIRE(!shipped.empty());
-    for (const auto& p : shipped) { CHECK(p.x > 1700.0f); CHECK(p.x < 1950.0f); CHECK(p.z > 4000.0f); CHECK(p.z < 4250.0f); }
+    for (const auto& p : shipped) { CHECK(p.x > 1320.0f); CHECK(p.x < 1370.0f); CHECK(p.z > 2280.0f); CHECK(p.z < 2340.0f); }
 }
 
 TEST_CASE("the banger's files: the model with every segment, a json a livery", "[banger]") {

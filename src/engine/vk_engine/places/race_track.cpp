@@ -1,0 +1,236 @@
+// THE DIRT RACE TRACK in the game (2026-12-04; docs/ARCHITECTURE.md "The dirt race track"). The track is data:
+// assets/world/home.track, read and worked out by engine/race_track.h. Its ground is the road system's (its lines:
+// highway.cpp build_tracks - a shelf at the file's heights, drawn as dirt) plus the delta made here, at start-up,
+// into height tiles of the region system for the session only (banks, berms, the kicker, the tabletop, the
+// spectators' earth banks). What stands along it is made here too, from the kit tools/track/make_track_kit.py ->
+// assets/track/kit.mesh, and handed to the level's meshes: the PLACES STREAM (state/place_stream.h) shows each
+// set's far version from start-up and the whole of it within its reach of the place `race_track` / `track_paddock`
+// (assets/world/home.places). Colliders and floodlights are the level's own lists (never streamed: collision is
+// there before the picture).
+//
+//   along the track   tyre walls on the outside of every tight bend, corner boards before them, marker posts,
+//                     straw bales round the jumps, the start / finish gantry
+//   the paddock       the file's props: sheds, trailers, race control, floodlight masts, a flag
+//
+// Hooks: VIBE_NO_TRACK=1 (no track at all: engine/race_track.cpp home), VIBE_LOG_TRACK=1 (every piece placed,
+// the tiles made).
+#include "engine/vk_engine.h"
+#include "engine/vk_engine/internal.h"
+#include "engine/vk_engine/state/regions.h"
+#include "engine/race_track.h"
+#include "engine/region_tile.h"
+#include "engine/sector.h"
+#include "engine/globe.h"
+#include "engine/highway.h"
+#include "engine/terrain.h"
+#include "engine/jobs.h"
+#include "engine/log.h"
+#include "game/level.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <future>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace vibe {
+
+void quarry_dress(game::LevelMesh& m, const std::string& name, glm::vec3 base);      // (quarry.cpp: the yards' shared materials, q_*)
+
+namespace {
+bool t_log() { static const bool on = std::getenv("VIBE_LOG_TRACK") != nullptr; return on; }      // VIBE_LOG_TRACK=1: the race track's pieces and tiles in the log
+
+// The track's own materials (the rest are the yards': quarry.cpp kQMats).
+struct TMat { const char* name; glm::vec3 tint; };
+const TMat kTMats[] = {
+    { "t_hay",   { 0.80f, 0.64f, 0.30f } },
+    { "t_twine", { 0.10f, 0.25f, 0.60f } },
+};
+void t_dress(game::LevelMesh& m, const std::string& mat) {
+    for (const TMat& k : kTMats) {
+        if (mat != k.name) continue;
+        m.tex_albedo = m.tex_normal = -1;
+        m.tint = k.tint; m.fallback = k.tint;
+        m.emissive = glm::vec3(0.0f); m.full_emissive = false; m.lit_by_day = false; m.relief = 0.0f;
+        m.bmin = glm::vec3(1e9f); m.bmax = glm::vec3(-1e9f);
+        for (auto& v : m.verts) { m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p); }
+        return;
+    }
+    quarry_dress(m, mat, glm::vec3(0.0f));
+}
+
+// A piece of the kit: its groups by material.
+struct Piece { std::vector<std::pair<std::string, const game::LevelMesh*>> mats; glm::vec3 lo{1e9f}, hi{-1e9f}; };
+
+// THE TILES. Every height tile (region level 14) the track's box reaches gets the track's delta added to what it
+// holds (a file's tile, or nothing), is joined to its neighbours and kept in the store's session: the streamer
+// finds it as it finds a file's. On a worker; a second or so.
+std::future<void> g_tiles_job;
+void make_tiles(region::Store store, const race_track::Track* T) {
+    jobs::Background bg;
+    const auto t0 = std::chrono::steady_clock::now();
+    const glm::vec4 b = T->box;
+    const glm::dvec2 c(0.5 * double(b.x + b.z), 0.5 * double(b.y + b.w));
+    const double radius = 0.5 * std::sqrt(double(b.z - b.x) * double(b.z - b.x) + double(b.w - b.y) * double(b.w - b.y)) + 20.0;
+    std::vector<sector::Id> cells;
+    sector::cover(globe::to_planet(globe::Chart{}, c.x, c.y), radius, region::kTileLevel, cells);
+    std::vector<region::Tile> tiles;
+    size_t touched_samples = 0;
+    for (sector::Id id : cells) {
+        region::Tile t;
+        if (!store.load_tile(id, t)) t = region::Tile(id);
+        bool touched = false;
+        constexpr int S = region::kTileN - 1;
+        for (int ib = 0; ib < region::kTileN; ++ib)
+            for (int ia = 0; ia < region::kTileN; ++ia) {
+                const glm::dvec2 p = sector::to_chart(globe::Chart{}, id, double(ia) / S, double(ib) / S);
+                if (p.x < b.x || p.x > b.z || p.y < b.y || p.y > b.w) continue;
+                const float d = race_track::delta(*T, float(p.x), float(p.y));
+                if (d == 0.0f) continue;
+                t.at(ia, ib) = region::to_sample(float(t.at(ia, ib)) * t.unit_m + d, t.unit_m);
+                touched = true; ++touched_samples;
+            }
+        if (touched) tiles.push_back(std::move(t));
+    }
+    for (size_t i = 0; i < tiles.size(); ++i)
+        for (size_t j = i + 1; j < tiles.size(); ++j) region::join_tiles(tiles[i], tiles[j]);
+    const auto has = [&](sector::Id id) { for (const region::Tile& t : tiles) if (t.id == id) return true; return store.has_tile(id); };
+    int saved = 0;
+    for (region::Tile& t : tiles) { region::join_corners(t, has); if (store.save_tile(t, false, true)) ++saved; }
+    log::infof("[track] the ground's finer shape (banks, berms, jumps, spectators' banks): %d height tiles for this session, %zu samples, %.0f ms",
+               saved, touched_samples, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+}
+}  // namespace
+
+void VulkanEngine::place_race_track() {
+    const race_track::Track* T = race_track::home();
+    if (!T) return;
+    // (the ground's finer shape: on a worker, into the session's tiles - the region streamer loads them)
+    if (rg_ && !g_tiles_job.valid()) {
+        region::Store store = rg_->store;
+        g_tiles_job = std::async(std::launch::async, [store, T]() { make_tiles(store, T); });
+    }
+    auto groups = game::load_mesh_groups("assets/track/kit.mesh");
+    if (groups.empty()) { log::warnf("[track] assets/track/kit.mesh missing - a bare track: no walls, boards, gantry or paddock (blender -b --python tools/track/make_track_kit.py)"); return; }
+    std::map<std::string, Piece> kit;
+    for (auto& g : groups) {
+        const size_t bar = g.name.find('|');
+        if (bar == std::string::npos) continue;
+        const std::string piece = g.name.substr(0, bar), mat = g.name.substr(bar + 1);
+        t_dress(g.mesh, mat);
+        Piece& P = kit[piece];
+        P.mats.push_back({ mat, &g.mesh });
+        P.lo = glm::min(P.lo, g.mesh.bmin); P.hi = glm::max(P.hi, g.mesh.bmax);
+    }
+    // Two sets, each a mesh a material: what stands along the track, and the paddock's (the places stream takes each
+    // by the place its box's middle lies in).
+    struct Set { std::map<std::string, game::LevelMesh> by_mat; size_t n = 0; };
+    Set along, paddock;
+    const float wl = rt_.water_level;
+    // The ground a piece stands on: the land as the game has it now (the shelf; the tiles are not loaded yet) and the
+    // track's own delta - the same sum the tiles give once they are in.
+    auto ground = [&](float x, float z) { return world_ground_height(x, z, wl, 9) - region::ground_delta(x, z) + race_track::delta(*T, x, z); };
+    size_t cols0 = world_.aabbs.size(), lamps0 = lamp_lights_.size();
+    // put one piece: at (x, z), its +X along `fwd` (a unit vector on the ground plan), its foot at the lowest ground
+    // under its footprint; `solid`: its box is a collider
+    auto put = [&](Set& S, const std::string& name, glm::vec2 at, glm::vec2 fwd, bool solid, float sink = 0.05f) {
+        auto it = kit.find(name);
+        if (it == kit.end()) return glm::vec3(0.0f);
+        const Piece& P = it->second;
+        const glm::vec2 right(-fwd.y, fwd.x);        // (the game's: + x of a forward of -z)
+        // local game (gx, gy, gz) -> world: fwd * gx + up * gy + right * gz   (gz = -Y: the piece's right)
+        auto plan = [&](float gx, float gz) { return at + fwd * gx + right * gz; };
+        float y = 1e9f;
+        for (float gx : { P.lo.x, 0.5f * (P.lo.x + P.hi.x), P.hi.x }) for (float gz : { P.lo.z, P.hi.z }) { const glm::vec2 q = plan(gx, gz); y = std::min(y, ground(q.x, q.y)); }
+        y -= sink;
+        const glm::vec3 base(at.x, y, at.y);
+        for (const auto& [mat, src] : P.mats) {
+            game::LevelMesh& dst = S.by_mat[mat];
+            if (dst.verts.empty()) {
+                dst.tex_albedo = src->tex_albedo; dst.tex_normal = src->tex_normal; dst.tint = src->tint; dst.fallback = src->fallback;
+                dst.emissive = src->emissive; dst.full_emissive = src->full_emissive; dst.lit_by_day = src->lit_by_day; dst.relief = src->relief;
+            }
+            const uint32_t o = uint32_t(dst.verts.size());
+            for (const game::LevelVertex& v : src->verts) {
+                game::LevelVertex w = v;
+                const glm::vec2 q = plan(v.p.x, v.p.z), n = fwd * v.n.x + right * v.n.z;
+                w.p = glm::vec3(q.x, y + v.p.y, q.y);
+                w.n = glm::vec3(n.x, v.n.y, n.y);
+                dst.verts.push_back(w);
+                dst.bmin = glm::min(dst.bmin, w.p); dst.bmax = glm::max(dst.bmax, w.p);
+            }
+            for (uint32_t i : src->idx) dst.idx.push_back(o + i);
+        }
+        if (solid) {
+            glm::vec2 lo(1e9f), hi(-1e9f);
+            for (float gx : { P.lo.x, P.hi.x }) for (float gz : { P.lo.z, P.hi.z }) { const glm::vec2 q = plan(gx, gz); lo = glm::min(lo, q); hi = glm::max(hi, q); }
+            world_.aabbs.push_back({ glm::vec3(lo.x, y - 0.3f, lo.y), glm::vec3(hi.x, y + P.hi.y, hi.y) });
+        }
+        ++S.n;
+        return base;
+    };
+    const float hw = race_track::half_width(T[0]), verge = highway::kVerge * T->width;
+    auto along_at = [&](float s, float d, glm::vec2& fwd) { const glm::vec3 c = race_track::at(*T, s, &fwd); return glm::vec2(c.x, c.z) + glm::vec2(-fwd.y, fwd.x) * d; };
+    // (stretches already walled: no posts there)
+    std::vector<glm::vec2> walled;      // s0, s1
+    auto in_walled = [&](float s) { for (const glm::vec2& w : walled) { float x = std::fmod(s - w.x + 2.0f * T->length, T->length); if (x <= w.y - w.x) return true; } return false; };
+    // THE TIGHT BENDS: a tyre wall along the outside (behind the berm, where there is one), boards before them
+    int walls = 0, boards = 0;
+    for (const race_track::Corner& c : race_track::corners(*T, 80.0f)) {
+        const float out = c.dir > 0 ? -1.0f : 1.0f;            // (a right-hand bend's outside is its left)
+        if (c.r < 30.0f) {                                      // (the hairpins and the tightest bends)
+            const float s0 = c.s0 - 10.0f, s1 = c.s1 + 12.0f;
+            walled.push_back(glm::vec2(s0, s1));
+            for (float s = s0; s <= s1; s += 2.4f) { glm::vec2 f; const glm::vec2 p = along_at(s, out * (verge + 2.2f), f); put(along, "tyres", p, f, true); ++walls; }
+        }
+        if (c.r < 60.0f) {
+            for (float back : { 45.0f, 80.0f }) {
+                glm::vec2 f; const glm::vec2 p = along_at(c.s0 - back, out * (verge + 1.5f), f);
+                put(along, c.dir > 0 ? "board_r" : "board_l", p, f, true); ++boards;
+            }
+        }
+    }
+    // THE JUMPS: straw bales either side of the run-up and of the landing
+    int bales = 0;
+    for (const race_track::Lip& l : race_track::lips(*T))
+        for (float ds : { -10.0f, -2.0f, 18.0f, 26.0f })
+            for (float side : { -1.0f, 1.0f }) { glm::vec2 f; const glm::vec2 p = along_at(l.s + ds, side * (hw + 4.2f), f); put(along, "bale", p, f, true); ++bales; }
+    // THE GANTRY over the start / finish line; MARKER POSTS every 25 m either side
+    const float s_start = race_track::start_s(*T);
+    { glm::vec2 f; const glm::vec2 p = along_at(s_start, 0.0f, f); put(along, "gantry", p, f, false);
+      const glm::vec2 r(-f.y, f.x);
+      for (float side : { -9.0f, 9.0f }) { const glm::vec2 q = p + r * side; const float y = ground(q.x, q.y); world_.aabbs.push_back({ glm::vec3(q.x - 0.7f, y - 0.3f, q.y - 0.7f), glm::vec3(q.x + 0.7f, y + 7.0f, q.y + 0.7f) }); } }
+    int posts = 0;
+    for (float s = 0.0f; s < T->length; s += 25.0f) {
+        if (in_walled(s) || std::abs(s - s_start) < 8.0f) continue;
+        for (float side : { -1.0f, 1.0f }) { glm::vec2 f; const glm::vec2 p = along_at(s, side * (verge + 0.6f), f); put(along, "post", p, f, false); ++posts; }
+    }
+    // THE PADDOCK and the file's other props
+    int props = 0;
+    for (const race_track::Prop& pr : T->props) {
+        const glm::vec2 f(std::sin(pr.yaw), -std::cos(pr.yaw));
+        const bool in_paddock = pr.p.x >= T->paddock.x && pr.p.x <= T->paddock.z && pr.p.y >= T->paddock.y && pr.p.y <= T->paddock.w;
+        const glm::vec3 b = put(in_paddock ? paddock : along, pr.kind, pr.p, f, pr.kind != "flag", pr.kind == "light" ? 0.25f : 0.10f);
+        if (pr.kind == "light") lamp_lights_.push_back(b + glm::vec3(0.0f, 11.4f, 0.0f));
+        ++props;
+    }
+    size_t tris = 0;
+    for (Set* S : { &along, &paddock })
+        for (auto& [mat, m] : S->by_mat) { tris += m.idx.size() / 3; world_.meshes.push_back(std::move(m)); }
+    log::infof("[track] '%s': %.0f m a lap; along it %d tyre wall pieces, %d corner boards, %d bales, %d marker posts, the gantry; %d props; %zu triangles, %zu colliders, %zu floodlights",
+               T->name.c_str(), double(T->length), walls, boards, bales, posts, props, tris, world_.aabbs.size() - cols0, lamp_lights_.size() - lamps0);
+    if (t_log())
+        for (const race_track::Lip& l : race_track::lips(*T)) {
+            glm::vec2 f; const glm::vec3 c = race_track::at(*T, l.s, &f);
+            log::infof("[track] %s lip at s %.0f: (%.1f, %.2f + %.2f, %.1f), heading (%.2f, %.2f)", l.kind == race_track::Feature::Table ? "tabletop" : "kicker", double(l.s),
+                       double(c.x), double(c.y), double(race_track::delta(*T, c.x, c.z)), double(c.z), double(f.x), double(f.y));
+        }
+    if (t_log())
+        for (const race_track::Slot& sl : race_track::grid_slots(*T))
+            log::infof("[track] grid slot at (%.1f, %.2f, %.1f), yaw %.3f rad", double(sl.p.x), double(sl.p.y), double(sl.p.z), double(sl.yaw));
+}
+
+}  // namespace vibe

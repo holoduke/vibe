@@ -338,7 +338,7 @@ struct SceneUBO {
     glm::vec4  car_press[4];     // cars pressing the grass down (scene_ubo.glsl car_press)
     glm::vec4  car_snow[16];     // the snow each car still carries (jeep.cpp jeep_snow_fill; scene_ubo.glsl car_snow)
     glm::vec4  flower_field[4];  // the flowering meadow's fields (flower_fields_; scene_ubo.glsl flower_field)
-    glm::vec4  hw_jn[48];        // where side roads leave a highway, 4 a junction (highway.h kJnMax) (highway_field.cpp hw_junction_scene; scene_ubo.glsl hw_jn)
+    glm::vec4  hw_jn[64];        // where side roads leave a highway, 4 a junction (highway.h kJnMax) (highway_field.cpp hw_junction_scene; scene_ubo.glsl hw_jn)
     glm::ivec4 lp_flags;         // the lighting ports (light_port.cpp; scene_ubo.glsl lp_*)
     glm::vec4  lp_params;
     glm::mat4  lp_vp;

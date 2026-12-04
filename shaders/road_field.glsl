@@ -115,7 +115,7 @@ float rm_hw_s(vec2 wp) {             // metres along the road (from a reference 
 // its middle on the +u side, on the -u side, half its full-depth length, the length of each taper. rm_bay_w: how
 // much wider the paving is at a point; rm_bay_ad: the distance from the centre line taken that much shorter
 // beyond 4 m - asphalt, verge and shelf move out with it (highway.cpp bay_widen, highway.h bay_ad: keep in step).
-#define RM_JN_MAX 12
+#define RM_JN_MAX 16
 int   rm_jn_kind(int r) { return int(scene.hw_jn[4 * r + 1].x + 0.5); }
 // u: metres from J along the side road, v: metres to the side of its axis.
 vec2  rm_jn_uv(int r, vec2 wp) { vec2 q = wp - scene.hw_jn[4 * r].xy, w = scene.hw_jn[4 * r].zw; return vec2(dot(q, w), dot(q, vec2(-w.y, w.x))); }

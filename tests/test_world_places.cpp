@@ -101,6 +101,7 @@ TEST_CASE("places: the grid answers as going through every place does", "[places
 // woods 30).
 static bool in_shoreside(float x, float z) {
     if (x > 1545.0f - 45.0f && x < 1617.0f + 45.0f && z > 1999.0f - 45.0f && z < 2051.0f + 45.0f) return true;      // (and the road works depot, 2026-12-04: made after the code's lists too)
+    if (x > 1356.0f - 45.0f && x < 1440.0f + 45.0f && z > 2215.0f - 45.0f && z < 2300.0f + 45.0f) return true;      // (and the race track's paddock, 2026-12-04)
     return x > 1862.0f - 45.0f && x < 1970.0f + 45.0f && z > 2655.0f - 45.0f && z < 2775.0f + 45.0f;
 }
 

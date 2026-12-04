@@ -1,0 +1,95 @@
+# THE DIRT RACE TRACK of the home level (2026-12-04). Read by src/engine/race_track.h (the statements are
+# described there); docs/ARCHITECTURE.md "The dirt race track".
+#
+# WHERE: the valley and the plateau west of the south highway, south of the interchange and of the course,
+# across the highway from the road works depot. Open hill ground with 30 m of fall from the plateau (about 77 m)
+# to the valley floor (about 45 m): room for a climb, a long drop and a low loop without earthworks of any size;
+# no water, no woods of note, no buildings; 1.5 km from the launch site, 2.5 km from the airfield and 1.6 km from
+# the tower and the town. The paddock and the start sit on the plateau, a short dirt road from the highway.
+#
+# THE LAP (driven anticlockwise on the map: north up the start straight, west down the drop, round the valley,
+# east up the climb and over the crest back to the straight). Heights are the surface's; the road system cuts and
+# fills the ground to them (a level shelf, met by the land 28 m out).
+track home_dirt
+width 0.92
+
+p 1346 2335 76.0   start_straight
+p 1339 2270 76.0
+p 1336 2210 76.0
+p 1326 2172 75.5   t1_left
+p 1300 2150 73.5
+p 1262 2142 69.0   the_drop
+p 1225 2140 64.0
+p 1188 2141 59.0   second_step
+p 1150 2146 55.0
+p 1115 2160 52.0   t2_fast_left
+p 1092 2190 50.5
+p 1078 2225 49.5
+p 1060 2252 48.5   esses
+p 1032 2260 48.0
+p 1000 2250 47.5   valley_hairpin
+p  974 2266 47.5
+p  976 2300 47.5
+p 1006 2318 46.2   the_dip
+p 1040 2340 47.5
+p 1052 2375 48.0   off_camber
+p 1044 2412 48.5
+p 1022 2445 49.0   south_turn
+p 1028 2486 49.5
+p 1062 2516 49.0   tabletop
+p 1108 2520 48.0
+p 1150 2498 50.5
+p 1180 2465 55.0   the_climb
+p 1215 2440 61.0
+p 1252 2420 67.5
+p 1284 2406 72.5
+p 1316 2398 75.7   the_crest
+p 1338 2392 76.2   last_turn
+p 1350 2370 76.2
+
+# The surface tilted: banked turns (+: the outside raised), one corner off-camber (-: the inside raised, the
+# outside falls away).
+bank 3 4 5
+bank 9 10 4
+bank 14 16 12
+bank 18 19 -6
+bank 20 22 9
+bank 30 32 10
+# Earth lips along the outside of the hairpins.
+berm 14 16 1.0
+berm 20 22 0.8
+berm 30 31 0.8
+# The jumps: a kicker on the drop (the ground falls away beyond it: a down-slope landing), a tabletop in the
+# valley (its own landing ramp).
+jump 5 2 1.0 9
+table 23 25 1.5 13 5 18
+# Spectators' earth banks.
+mound 0 2 left 2.5 21
+mound 14 16 right 2.5 24
+mound 28 30 left 2.0 21
+
+start 0 40
+
+grid 8 8 5
+
+# The access road: from the south highway (its first point is joined square to the nearest road) west over the
+# paddock to the start straight.
+access 1556 2262 0
+access 1500 2262 71.0
+access 1450 2260 75.5
+access 1400 2258 76.0
+access 1346 2258 76.0
+
+paddock 1356 2215 1440 2300
+prop shed     1425 2232 90
+prop shed     1425 2252 90
+prop trailer  1395 2232 0
+prop trailer  1380 2232 0
+prop cabin    1372 2290 90
+prop light    1360 2220 0
+prop light    1360 2295 0
+prop light    1436 2286 0
+prop light    1300 2410 0
+prop light    1010 2240 0
+prop light    1130 2140 0
+prop flag     1365 2262 0

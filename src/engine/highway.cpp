@@ -4,6 +4,7 @@
 #include "engine/airfield.h"      // (the airfield's mouth on the coast road: kGateX, kGateZ)
 #include "engine/road_surface.h"   // (a dirt road's apron: on_dirt)
 #include "engine/quarry.h"        // (the quarry's yard: its gate and level - build_quarry_road)
+#include "engine/race_track.h"    // (the dirt race track's loop and access road - build_tracks)
 #include "engine/residential.h"   // (Shoreside's road: where it leaves, its way down, its gate)
 #include "engine/works_depot.h"   // (the road works depot's road: where it leaves, its gate)
 #include "engine/log.h"
@@ -903,6 +904,88 @@ void build_quarry_road(float wl) {
     g_quarry_T = glm::vec3(la.p.x, la.h, la.p.y); g_quarry_out = out;
 }
 
+// THE DIRT RACE TRACK (2026-12-04; engine/race_track.h, assets/world/home.track; docs/ARCHITECTURE.md "The dirt race
+// track"). Its loop and its access road are lines of this system of the width class kTrackK - a shelf at the file's
+// heights, drawn as dirt -, put AFTER every road: line_count() stops before them (g_road_count), so nothing that is
+// built along the roads (traffic, signs, rails, walls, rocks) is built along them. The access road leaves the road
+// nearest its first point square, straight for 30 m (a kDirtMouth junction, as the quarry's), then runs through
+// the file's points to the track. VIBE_NO_TRACK=1: none (race_track::home).
+constexpr float kTrackS0 = 120000.0f, kTrackAccessS0 = 130000.0f;
+int g_road_count = -1, g_track_loop = -1, g_track_access = -1;
+glm::vec3 g_track_T(0.0f); glm::vec2 g_track_out(0.0f);
+void build_tracks() {
+    g_road_count = int(g_lines.size()); g_track_loop = g_track_access = -1;
+    const race_track::Track* T = race_track::home();
+    if (!T || T->line.size() < 16) return;
+    {
+        Line L;
+        L.k = kTrackK;
+        for (size_t i = 0; i + 1 < T->line.size(); i += 2) L.p.push_back(T->line[i]);      // (every 2 m)
+        L.p.push_back(T->line.back());                                                     // (closed: the last point is the first)
+        finish_line(L, kTrackS0);
+        g_track_loop = int(g_lines.size());
+        g_lines.push_back(std::move(L));
+    }
+    if (T->access.size() < 2) return;
+    // the road it leaves: the nearest point of any road (not a ramp) to the file's first access point
+    const glm::vec2 q0(T->access[0].x, T->access[0].z), q1(T->access[1].x, T->access[1].z);
+    int bl = -1; float bd = 1e30f, bs = 0.0f;
+    for (int li = 0; li < g_road_count; ++li) {
+        const Line& R = g_lines[size_t(li)];
+        if (R.ramp || R.p.size() < 2) continue;
+        const LineNear n = line_near(R, q0);
+        if (n.d < bd) { bd = n.d; bl = li; bs = n.s; }
+    }
+    if (bl < 0 || bd > 60.0f) { log::warnf("[track] the access road's first point (%.0f, %.0f) is %.0f m from any road: no access road", double(q0.x), double(q0.y), double(bd)); return; }
+    const LineAt la = line_at(g_lines[size_t(bl)], bs);
+    glm::vec2 out(-la.t.y, la.t.x);
+    if (glm::dot(out, q1 - la.p) < 0.0f) out = -out;
+    const float kj = g_lines[size_t(bl)].k;
+    const glm::vec2 a0 = la.p + out * (7.0f * kj / 1.0f), a1 = la.p + out * (7.0f * kj + 24.0f);
+    const float y0 = la.h - cross_fall(7.0f);
+    // the way: square out of the road, then the file's points; heights: the road's at the start, the file's after
+    std::vector<glm::vec2> way{ a0, a1 };
+    std::vector<float> wh{ y0, y0 };
+    for (size_t i = 1; i < T->access.size(); ++i) { way.push_back(glm::vec2(T->access[i].x, T->access[i].z)); wh.push_back(T->access[i].y); }
+    std::vector<float> wa(way.size(), 0.0f);
+    for (size_t i = 1; i < way.size(); ++i) wa[i] = wa[i - 1] + glm::distance(way[i], way[i - 1]);
+    if (way.size() > 2) wh[1] = glm::mix(wh[0], wh[2], (wa[1] - wa[0]) / std::max(wa[2] - wa[0], 1.0f));      // (the straight out of the mouth already climbs: no step behind it)
+    std::vector<glm::vec2> pts = resample(way, 4.0f);
+    if (glm::distance(pts.back(), way.back()) > 0.5f) pts.push_back(way.back());
+    {   // (bends: a running mean, the first 30 m kept straight and the end where the file has it)
+        std::vector<glm::vec2> sm = pts;
+        smooth(sm, 3, 3);
+        for (size_t i = 0; i < pts.size(); ++i) pts[i] = glm::mix(pts[i], sm[i], sstep(30.0f, 45.0f, glm::distance(pts[i], a0)) * sstep(4.0f, 16.0f, glm::distance(pts[i], way.back())));
+    }
+    Line S;
+    S.k = kTrackK;
+    for (const glm::vec2& p : pts) {
+        // (height: along the way's own metres, between the points that have one)
+        float best = 1e30f, at = 0.0f;
+        for (size_t i = 0; i + 1 < way.size(); ++i) {
+            const glm::vec2 ab = way[i + 1] - way[i];
+            const float t = std::clamp(glm::dot(p - way[i], ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
+            const float d = glm::distance(p, way[i] + ab * t);
+            if (d < best) { best = d; at = glm::mix(wh[i], wh[i + 1], t); }
+        }
+        S.p.push_back(glm::vec3(p.x, at, p.y));
+    }
+    {   // (the heights eased: a running mean, the two ends kept)
+        std::vector<float> hs(S.p.size());
+        for (size_t i = 0; i < hs.size(); ++i) hs[i] = S.p[i].y;
+        smooth(hs, 3, 2);
+        for (size_t i = 0; i < hs.size(); ++i) if (i > 3 && i + 2 < hs.size()) S.p[i].y = hs[i];
+    }
+    finish_line(S, kTrackAccessS0);
+    float steep = 0.0f;
+    for (size_t i = 1; i < S.p.size(); ++i) steep = std::max(steep, std::abs(S.p[i].y - S.p[i - 1].y) / std::max(S.s[i] - S.s[i - 1], 0.5f));
+    log::infof("[track] the access road (dirt): from line %d at (%.1f, %.1f, %.1f) to the track at (%.1f, %.1f, %.1f), %.0f m, steepest %.1f %%",
+               bl, double(la.p.x), double(la.h), double(la.p.y), double(S.p.back().x), double(S.p.back().y), double(S.p.back().z), double(S.s.back() - kTrackAccessS0), double(steep * 100.0f));
+    g_track_access = int(g_lines.size());
+    g_lines.push_back(std::move(S));
+    g_track_T = glm::vec3(la.p.x, la.h, la.p.y); g_track_out = out;
+}
+
 // (ji: the course's point J; w: the unit vector to the south of it; `handed`: unused, kept for the caller)
 void build_interchange(size_t ji, glm::vec2 w, float wl) {
     if (std::getenv("VIBE_NO_INTERCHANGE") || g_lines.size() < 3) return;
@@ -1279,6 +1362,7 @@ void build(float water_level) {
     build_castle_lane(water_level);
     build_south_highway(water_level);
     build_quarry_road(water_level);
+    build_tracks();                     // (the race track's lines: after every road - line_count)
     // The junctions (highway.h Junction): the castle lane's, then the airfield's mouth - its access
     // road (a model on the airfield's terrace, airfield.h) meets the coast road at the gate's z.
     g_jns.clear();
@@ -1442,6 +1526,18 @@ void build(float water_level) {
             for (float& h : J.hs) h = b.y;
             g_jns.push_back(J);
         }
+    }
+    // ... and the race track's access road where it leaves its road (kDirtMouth, as the quarry's; VIBE_NO_DIRT_MOUTH=1: none).
+    if (g_track_access >= 0 && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_DIRT_MOUTH")) {
+        if (int(g_jns.size()) < kJnMax) {
+            const Line& S = g_lines[size_t(g_track_access)];
+            Junction J;
+            J.on = true; J.kind = Junction::kDirtMouth; J.line = g_track_access;
+            J.j = glm::vec2(g_track_T.x, g_track_T.z); J.w = g_track_out;
+            J.k = kTrackK; J.s0 = S.s[0] - glm::distance(J.j, glm::vec2(S.p[0].x, S.p[0].z));
+            for (float& h : J.hs) h = g_track_T.y;
+            g_jns.push_back(J);
+        } else log::warnf("[track] no junction record left (kJnMax %d): the access road's mouth is the field's alone", kJnMax);
     }
     for (uint32_t li = 0; li < g_lines.size(); ++li) index_line(li);
     // Bridges: where the line runs well above the natural ground AND that ground is under
@@ -1953,6 +2049,7 @@ int quarry_road_line() { return ready() ? g_quarry_road : -1; }
 bool on_dirt(float x, float z) {
     float d = 0.0f, h = 0.0f, s = 0.0f; int li = 0;
     if (!nearest_but(x, z, kFieldMaxD, d, h, s, li, -1)) return false;
+    if (std::abs(g_lines[size_t(li)].k - kTrackK) < 0.005f) return std::abs(d) < kVerge + 0.5f;      // (the race track: loose to its shelf's edge)
     if (std::abs(g_lines[size_t(li)].k - kDirtK) > 0.005f || std::abs(d) > kPaved + 0.4f) return false;
     for (const Junction& J : g_jns)
         if (J.kind == Junction::kDirtMouth && J.line == li && jn_uv(x, z, J).x < kPaved + road_surface::kDirtApron) return false;      // (its mouth's asphalt apron)
@@ -2002,7 +2099,8 @@ bool road_under(int line, float x, float z, float reach) {
 }
 float course_length() {
  return (ready() && !g_lines.empty()) ? g_lines[0].s.back() : 0.0f; }
-int line_count() { return ready() ? int(g_lines.size()) : 0; }
+int line_count() { return ready() ? (g_road_count >= 0 ? g_road_count : int(g_lines.size())) : 0; }
+void track_lines(int& loop, int& access) { loop = ready() ? g_track_loop : -1; access = ready() ? g_track_access : -1; }
 const std::vector<glm::vec3>& line_points(int line) { return g_lines[size_t(line)].p; }
 
 glm::vec4 tightest_bend() { return g_tightest; }

@@ -44,6 +44,11 @@ namespace vibe::highway {
 // terrain_rm_noise_road.glsl (rm_highway) and terrain_rm_main_ground.glsl.
 constexpr float kPaved   = 5.5f;      // asphalt to here: two 3.75 m lanes and a strip beyond each edge line
 constexpr float kDirtK   = 0.47f;     // a DIRT road's width class (5.2 m): no asphalt, no paint - terrain_rm_main_ground.glsl hw_dirt knows it by this number
+// THE DIRT RACE TRACK's width class (2026-12-04; engine/race_track.h): 10.1 m of firm dirt, the shelf level over 14.7 m.
+// Dirt as kDirtK is (the ground shader knows it by this number too: terrain_rm_main_ground.glsl hw_dirt), loose to the
+// shelf's edge for the cars (on_dirt). Its lines - the loop and its access road - come after every road in the table:
+// line_count() does not count them (no traffic, signs, rails, walls or rocks along them).
+constexpr float kTrackK  = 0.92f;
 constexpr float kVerge   = 8.0f;      // gravel to here; the shelf is level this far
 constexpr float kBlend   = 30.0f;     // the cut / fill has met the natural ground by here
 // The field (bake()).
@@ -100,7 +105,8 @@ bool tower_road_under_gate();
 int hospital_road_line();         // (the side road to the hospital; -1 none)
 int shoreside_road_line();        // (the side road from the south highway down to Shoreside, the residential quarter: engine/residential.h; -1 none)
 int depot_road_line();            // (the side road from the south highway to the road works depot: engine/works_depot.h; -1 none)
-// Is (x, z) on a DIRT road's earth (kDirtK; not on the asphalt apron of its mouth)? What rolls there throws
+// Is (x, z) on a DIRT road's earth (kDirtK; not on the asphalt apron of its mouth) or on the race track's (kTrackK,
+// out to its shelf's edge)? What rolls there throws
 // dust and leaves ruts, not rubber (jeep.cpp).
 bool on_dirt(float x, float z);
 int quarry_road_line();            // (the haul road from the castle lane to the quarry's yard: highway.cpp build_quarry_road; -1 none)
@@ -214,7 +220,7 @@ inline float bay_ad(float ad, float widen) {
     const float a = std::max(kBayIn, ad - widen), t = std::clamp((a - 5.5f) / 3.0f, 0.0f, 1.0f);
     return a - 0.5f * widen * t * t * (3.0f - 2.0f * t);
 }
-constexpr int   kJnMax = 12;                            // (12 since 2026-12-04, third round: the service station's mouth is the seventh, and there is room; 6 before)
+constexpr int   kJnMax = 16;                            // (16 since 2026-12-04, the race track's access road: the 12 were all taken; 12 since 2026-12-04, third round: the service station's mouth is the seventh, and there is room; 6 before)
 constexpr float kJnMouthU = 12.0f;                    // a mouth's paving from J out to here (the model's beyond)
 struct Junction {
     enum Kind { kLane = 1, kMouth = 2, kDirtMouth = 3, kBay = 4, kSideMouth = 5, kGap = 6, kEnd = 7 };
@@ -243,8 +249,11 @@ float bay_widen(float x, float z);
 // about (false: none - no haul road, or VIBE_NO_MINE_STOP=1). `bay`: it has a bay (a kBay junction).
 bool  mine_stop(glm::vec2& at, bool* bay = nullptr);
 
-// The lines themselves (for what is built along them: vk_engine/highway_furniture.cpp).
+// The lines themselves (for what is built along them: vk_engine/highway_furniture.cpp). The ROADS only: the race
+// track's lines (kTrackK) follow them in the table and are not counted (track_lines).
 int line_count();
+// The race track's lines (highway.cpp build_tracks): the loop and its access road; -1 none.
+void track_lines(int& loop, int& access);
 const std::vector<glm::vec3>& line_points(int line);
 
 // The castle lane's end (where its car park begins) and the way the road arrives there.

@@ -174,3 +174,26 @@ place works_depot_paving
   tag roadside
   tag paving
   ground sink 0.40 feather -0.8 -0.3
+
+# THE DIRT RACE TRACK (2026-12-04; engine/race_track.h - the track itself is assets/world/home.track: its loop and
+# access road are dirt lines of the road system, its banks, berms and jumps height tiles made from that file). Its
+# ground is the road system's; these places are what stands round it and where the race cars go.
+# `race_track`: the whole track - what is set along it (walls, boards, posts, bales, the gantry: places/race_track.cpp)
+# is streamed as this place's.
+place race_track
+  shape rect 900 2080 1356 2590
+# The paddock on the plateau east of the start straight: sheds, trailers, race control, floodlights. A terrace at the
+# straight's height; toward the track (west) the track's own shelf takes over.
+place track_paddock
+  shape rect 1356 2215 1440 2300
+  clear rocks 10
+  clear props 3
+  clear trees 8
+  at 1398 76.0 2258
+  ground flat 76.0 blend 24 west 6
+  woods 6 24
+# THE GRID: where race cars stand for the start - the start straight behind the line, eight slots two abreast
+# (home.track `start`, `grid`; every slot with its heading: race_track::grid_slots). `at`: pole position.
+place track_grid
+  shape rect 1335 2298 1352 2333
+  at 1339.6 76.0 2301.5

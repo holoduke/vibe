@@ -498,8 +498,9 @@
             hw_s = rm_hw_s(pos.xz);
             hw_wk = rm_hw_width(pos.xz);
             rm_hw_jn_surface(pos.xz, t, hw_d, hw_s, hw_wk, hw_mk);      // (at a junction: whose asphalt this is)
-            // (a dirt road: by its width class - or, at its mouth on a highway, by the junction's apron)
-            hw_dirt = g_hw_apron >= 0.0 ? 1.0 - g_hw_apron : 1.0 - smoothstep(0.012, 0.024, abs(hw_wk - 0.47));
+            // (a dirt road: by its width class - kDirtK 0.47, or the race track's kTrackK 0.92 - or, at its mouth on a
+            //  highway, by the junction's apron)
+            hw_dirt = g_hw_apron >= 0.0 ? 1.0 - g_hw_apron : 1.0 - smoothstep(0.012, 0.024, min(abs(hw_wk - 0.47), abs(hw_wk - 0.92)));
             hw_spill = g_hw_spill;
             float fp = t * 2.0 / max(scene.viewport.y, 1.0);
             hw_uv = pos.xz / TILE_CELL(2.6);
