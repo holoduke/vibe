@@ -98,10 +98,10 @@ struct Tune {
     float loss3 = 0.0015f;      // ... in the field
     float swell = 1.5f;         // the room the smoke takes as it comes off a tyre at full smoke (m3/s)
     float eddy = 5.0f;          // the small eddies stirred into hot thick smoke (m/s2)
-    float gust = 0.35f;         // the gusts: a share of the wind there, per second
+    float gust = 0.35f;         // the gusts: how far the wind at a place departs from its share of the day's wind (smoke_fluid.comp wind_at)
     float edge = 1.0f;          // how far the noise breaks up the thin edge of the smoke (0 not, 1 fully)
     float step3 = 0.8f;         // the march's shortest step in the field (m)
-    float lift = 0.8f;          // the lift of the smoke itself (per density, against heat's 1)
+    float lift = 0.4f;          // the lift of the smoke itself (per density, against heat's 1)
     float cool = 0.25f;         // the heat's fading (1/s)
     float step2 = 0.22f;        // the march's shortest step in the outer grid (m)
     float damp = 0.25f;         // the air's own damping (1/s)
@@ -565,6 +565,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
     const Inputs& in = inputs();
     const Tune& T = tune();
     const Detail& Q = detail_of(smoke_detail());
+    const glm::vec3 wind = test_wind(wind_vel_);
     const bool volume = in.volume && smoke_volume_wanted();
     const size_t n = std::min(in.src.size(), size_t(kMaxSources));
     const int nw = std::clamp(in.wheels, 0, std::min(int(n), kMaxWheels));
@@ -574,7 +575,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
     fed = fed && in.on; fed_fine = fed_fine && in.on;
     G.idle = fed ? 0.0f : G.idle + dt;
     G.idle_fine = fed_fine ? 0.0f : G.idle_fine + dt;
-    for (int k = 0; k < 3; ++k) G.wind_int[k] = std::fmod(G.wind_int[k] + double(wind_vel_[k]) * double(kWindShareMid) * double(dt), double(kNoisePeriod) * 100.0);
+    for (int k = 0; k < 3; ++k) G.wind_int[k] = std::fmod(G.wind_int[k] + double(wind[k]) * double(kWindShareMid) * double(dt), double(kNoisePeriod) * 100.0);
     // THE GRIDS REST ONE BY ONE: the finest 18 s after the last wheel smoked in it (what it held has gone out into
     // the cloud grid, which was told of it all along); the cloud and the field 75 s after the last smoke anywhere
     // (by then the smoke's own thinning has taken it). Nothing live: no passes at all.
@@ -626,7 +627,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         u.par2 = glm::vec4(T.rate, T.sigma, float(nl), G.clock);
         u.par3 = glm::vec4(T.shell, T.drag, T.rough, T.lift);
         u.par4 = glm::vec4(T.swell, T.eddy, T.gust, 0.0f);
-        u.wind = glm::vec4(wind_vel_, volume ? 1.0f : 0.0f);
+        u.wind = glm::vec4(wind, volume ? 1.0f : 0.0f);
         {   // (towards the sun, as descriptors.cpp makes it; under the horizon the light volume looks up at the sky)
             const float pitch = glm::radians(rt_.sun_pitch_deg), yaw = glm::radians(rt_.sun_yaw_deg);
             glm::vec3 sun(std::cos(pitch) * std::sin(yaw), std::max(std::sin(pitch), 0.06f), std::cos(pitch) * std::cos(yaw));
@@ -782,7 +783,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         m.look = glm::vec4(T.lump, T.soft, T.wisp, T.step);
         m.look2 = glm::vec4(T.sdist, T.sshade, T.multi, T.sky);
         m.wind_int = glm::vec4(float(G.wind_int[0]), float(G.wind_int[1]), float(G.wind_int[2]), 0.0f);
-        m.wind = glm::vec4(wind_vel_ * kWindShareMid, 0.0f);
+        m.wind = glm::vec4(wind * kWindShareMid, 0.0f);
         m.albedo = glm::vec4(0.90f, 0.915f, 0.945f, 0.35f);
         m.sun_k = glm::vec4(0.0f);
         glm::vec3 lm(0.0f);
@@ -832,7 +833,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         log::infof("[smoke] volume: corners (%.1f %.1f %.1f) / (%.1f %.1f %.1f) / (%.1f %.1f %.1f), live %d%d%d, %d of %d ground heights (%.2f .. %.2f m), %zu sources of which %d wheels, %zu bodies, %zu lamps, road %.2f; %d + %d + %d steps in %d frames (%d passes a step), detail %d, marched at 1/%d, drawn %s, %.1f s since a wheel smoked (%.1f in the finest grid); wind %.1f %.1f %.1f; look %d, air %d",
                    double(org.x), double(org.y), double(org.z), double(org2.x), double(org2.y), double(org2.z), double(org3.x), double(org3.y), double(org3.z), G.lives[0] ? 1 : 0, G.lives[1] ? 1 : 0, G.lives[2] ? 1 : 0,
                    G.floor_known, kFloorN * kFloorN, double(G.floor_lo), double(G.floor_hi), n, nw, in.boxes.size(), in.lamps.size(), double(in.floor_y), G.log_stepped[0], G.log_stepped[1], G.log_stepped[2], G.log_frames,
-                   8 + Q.pressure + (Q.correct_air ? 1 : 0), smoke_detail(), G.div, G.drawn ? "yes" : "no", double(G.idle), double(G.idle_fine), double(wind_vel_.x), double(wind_vel_.y), double(wind_vel_.z), smoke_look(), smoke_air());
+                   8 + Q.pressure + (Q.correct_air ? 1 : 0), smoke_detail(), G.div, G.drawn ? "yes" : "no", double(G.idle), double(G.idle_fine), double(wind.x), double(wind.y), double(wind.z), smoke_look(), smoke_air());
         for (int g = 0; g < kLevels; ++g) G.log_stepped[g] = 0;
         G.log_frames = 0;
         G.log_t = 0.0f;

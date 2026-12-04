@@ -178,26 +178,37 @@ void main() {
     float T = 1.0, mean_t = 0.0, wsum = 0.0;
     vec3 col = vec3(0.0);
     float fvis = 1.0; vec3 flocal = vec3(0.0);
-    int since = 99, clear_n = 99;
-    bool in_fine = false;
+    int since = 99, fine_n = 0;
+    bool was_thin = true;
+    float last = 0.0;
+    // THE STEPS (2026-12-04). A step is as long as the smoke there allows: one that takes about a fifth of the light,
+    // never shorter than the grid's finest step there, never longer than four of them. Through clear air and thin haze
+    // the long step; a long step that lands in thick smoke is taken back and gone over in short ones. (Until now
+    // every step in ANY smoke was the shortest: a ray through fifteen metres of haze too thin to see used up all its
+    // steps before it reached the cloud behind - holes in the cloud, in lines where the haze began.)
     for (int i = 0; i < kIter && t < t1; ++i) {
         vec3 p = ro + rd * t;
         At A;
         float fine = STEP_AT(t), coarse = fine * 4.0;
-        float d = sv_density(p, in_fine, A);
+        bool closely = fine_n > 0 || !was_thin;
+        float d = sv_density(p, closely, A);
         // (soft where it meets what is solid: the last hand's width before the road, the car, a wall thins out)
         d *= clamp((t_scene - t) / 0.18, 0.0, 1.0);
-        if (!in_fine) {
-            if (d > 0.004) { in_fine = true; clear_n = 0; t = max(t - coarse + fine * jit, t0); continue; }
-            t += coarse; ++since;
-            continue;
+        bool thin = d * kx * coarse < 0.03;
+        float st;
+        if (thin) {
+            if (fine_n > 0) { --fine_n; st = fine; } else { st = coarse; was_thin = true; }
+            if (d * kx * st < 0.002) { last = st; t += st; ++since; continue; }
+        } else {
+            if (was_thin && fine_n == 0 && last > fine * 1.5) {
+                t = max(t - last + fine * jit, t0);
+                fine_n = int(last / fine) + 2; was_thin = false;
+                continue;
+            }
+            st = clamp(0.22 / (d * kx), fine, coarse);
+            was_thin = false;
         }
-        if (d <= 0.004) {
-            if (++clear_n > 5) in_fine = false;
-            t += fine; ++since;
-            continue;
-        }
-        clear_n = 0;
+        last = st;
         // (the fog volume's light - the car's shadow, the head lamps - changes slowly along the ray: every few steps of smoke)
         if (since >= 6) { fxf_light(p, rd, fvis, flocal); since = 0; }
         ++since;
@@ -212,6 +223,10 @@ void main() {
         vec3 S = sun * fvis * sv_sun(mu, od);
         // the sky from above, the road's bounce from below (more near the road)
         float open = 0.62 * exp(-0.55 * od_sky) + 0.28 * exp(-0.12 * od_sky) + 0.10;
+        // (the sky is not only overhead: the smoke the eye meets FIRST along its ray lies open to the half of the sky on
+        //  the eye's side, whatever is above it - T is how open. Without this a cloud as opaque as tyre smoke, out of the
+        //  sun, was lit by a tenth of the sky: near black against a low sun, 2026-12-04)
+        open = max(open, 0.72 * T);
         S += sky * (SV.look2.w * open);
         float low = exp(-max(p.y - SV.fwd.w, 0.0) * 1.3);
         S += (sun * fvis * max(L.y, 0.0) * 0.16 + sky * 0.10) * SV.albedo.a * low * exp(-0.4 * od);
@@ -219,14 +234,14 @@ void main() {
         // (the fog volume knows nothing of the smoke: its lamps - mostly overhead - are shaded as the sky is, by the smoke
         //  above, so a billow under a street lamp has a lit top and a darker underside instead of one flat colour)
         S += flocal * (1.1 / (1.0 + 0.5 * max(flocal.r, max(flocal.g, flocal.b)))) * (0.30 + 0.70 * open);
-        S += lamps * (0.6 + 0.9 * pow(max(dot(rd, normalize(SV.lamp_dir.xyz - p)), 0.0), 3.0));
+        S += lamps * (0.30 + 0.45 * pow(max(dot(rd, normalize(SV.lamp_dir.xyz - p)), 0.0), 3.0));
         S += 0.010;
-        float a = 1.0 - exp(-d * kx * fine);
+        float a = 1.0 - exp(-d * kx * st);
         col += T * a * S * alb;
         mean_t += T * a * t; wsum += T * a;
         T *= 1.0 - a;
         if (T < 0.015) { T = 0.0; break; }
-        t += fine;
+        t += st;
     }
     #undef STEP_AT
     float alpha = 1.0 - T;

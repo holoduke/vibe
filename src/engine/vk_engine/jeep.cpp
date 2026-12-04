@@ -1549,7 +1549,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
     // pedal, the wheel and the handbrake exactly as the keyboard's are (the lines above), so everything that stands
     // between a key and the car - the eased throttle, traction control, the steering's limit - is in the way as it
     // is for a player. What a test shows with this is what a player gets. The log says twice a second what the car does.
-    if (static const char* tk = std::getenv("VIBE_TEST_KEYS"); tk) {
+    if (static const char* tk = std::getenv("VIBE_TEST_KEYS"); tk) {      // VIBE_TEST_KEYS="<s>:<keys>;...": the player's own keys by the clock (W S A D, H handbrake, B boost), through the keyboard's own path
         static float tt = 0.0f, lt = 0.0f;
         tt += dt;
         const char* now = "-";

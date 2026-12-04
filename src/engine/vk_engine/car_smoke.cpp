@@ -140,7 +140,7 @@ float VulkanEngine::car_tyre_smoke(JeepState& J, int w, glm::vec3 g, glm::vec3 a
     in.surface = hard ? car_smoke::Asphalt : car_smoke::Earth;
     in.wet = glm::clamp(std::max(env_->wet, env_->rain * 1.5f), 0.0f, 1.0f);
     const car_smoke::TyreOut o = car_smoke::tyre_step(F.tyre[w], in, dt, gpup::on() ? gpup::smoke_quality() : 0);
-    if (o.rate <= 0.0f && o.spray <= 0.0f) return o.smoke;
+    if (o.rate <= 0.0f && o.spray <= 0.0f && o.mass <= 0.01f) return o.smoke;      // (mass without rate: a hot tyre that no longer slides still fumes into the volume)
     F.smoke_now = std::max(F.smoke_now, o.smoke);
     g_smoke_t = 0.0f;
     glm::vec3 pos, vel;
@@ -221,7 +221,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
     // VIBE_SHOT_AT="<s>,<s>,...": pictures by the CLOCK - seconds since the driver took the wheel (the clock
     // VIBE_TEST_KEYS goes by): P_t0.png, P_t1.png ...; the last time is the --screenshot picture itself and ends
     // the run (so a series shows the same moments whatever the frame rate; give --frames a large number).
-    if (static const char* sa = std::getenv("VIBE_SHOT_AT"); sa && !opts_.screenshot_path.empty() && jeep_ && jeep_->driving) {
+    if (static const char* sa = std::getenv("VIBE_SHOT_AT"); sa && !opts_.screenshot_path.empty() && jeep_ && jeep_->driving) {      // VIBE_SHOT_AT="<s>,<s>,...": pictures P_t0.png .. by seconds at the wheel; the last is the --screenshot one and ends the run
         static std::vector<float> at; static size_t next = 0; static float tt = 0.0f;
         if (at.empty()) for (const char* q = sa; q && *q; q = std::strchr(q, ','), q = q ? q + 1 : q) at.push_back(float(std::atof(q)));
         tt += dt;
@@ -239,10 +239,6 @@ void VulkanEngine::car_smoke_tick(float dt) {
     }
     if (dt <= 0.0f || !globe::current().home) { gpup::set_vortons({}); gpup::set_smoke_lamps({}); return; }
     dt = std::min(dt, 0.1f);
-    if (static const char* tw = std::getenv("VIBE_TEST_WIND_MS"); tw) {      // VIBE_TEST_WIND_MS=<m/s>: the wind held at that speed, its own direction (0.3: all but still air) - tests of smoke
-        const float l = glm::length(wind_vel_);
-        wind_vel_ = (l > 1e-3f ? wind_vel_ / l : glm::vec3(1.0f, 0.0f, 0.0f)) * float(std::atof(tw));
-    }
     gpup::set_smoke_quality(rt_.smoke_quality);
     g_seen.clear();
     const bool vol_on = smoke_volume_wanted();
@@ -286,7 +282,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
                 in.surface = highway::on_dirt(g.x, g.z) ? car_smoke::Earth : car_smoke::Asphalt;
                 in.wet = glm::clamp(std::max(env_->wet, env_->rain * 1.5f), 0.0f, 1.0f);
                 const car_smoke::TyreOut o = car_smoke::tyre_step(F.tyre[w], in, dt, quality);
-                if (o.rate <= 0.0f) continue;
+                if (o.rate <= 0.0f && o.mass <= 0.01f) continue;
                 g_smoke_t = 0.0f;
                 F.smoke_now = std::max(F.smoke_now, o.smoke);
                 glm::vec3 pos, pv;
@@ -471,7 +467,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
         if (sv.on) {
             const glm::vec3 p0 = g_air_p0;
             const float half_len = g_air_half_len;
-            const glm::vec3 wind_h(wind_vel_.x, 0.0f, wind_vel_.z);
+            const glm::vec3 wind_t = smokevol::test_wind(wind_vel_), wind_h(wind_t.x, 0.0f, wind_t.z);
             const bool anchored = sv.wheels > 0 || g_prim_t < 1.0f;      // (that car is smoking: the finer grids hold on to it)
             if (sv.wheels > 0) {
                 // where this smoke will be in a second or so: off the patches, thrown and blown

@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <vector>
 
 namespace vibe::smokevol {
@@ -275,6 +276,13 @@ inline float sun_share(float mu, float od, float multi = 0.85f) {
 // (smoke_fluid.comp wind_at: keep in step; kWindShareMid is what the noise and the motion vectors take.)
 inline float wind_share(float h) { return std::min(0.14f + 0.09f * std::sqrt(std::max(h, 0.0f)), 0.60f); }
 constexpr float kWindShareMid = 0.25f;
+// (tests of smoke: the wind held at a speed, its own direction - 0.3: all but still air)
+inline glm::vec3 test_wind(glm::vec3 w) {
+    static const char* tw = std::getenv("VIBE_TEST_WIND_MS");      // VIBE_TEST_WIND_MS=<m/s>: the wind the SMOKE takes held at that speed, its own direction (0.3: all but still air)
+    if (!tw) return w;
+    const float l = glm::length(w);
+    return (l > 1e-3f ? w / l : glm::vec3(1.0f, 0.0f, 0.0f)) * float(std::atof(tw));
+}
 
 // WHEN THE SIMULATION STEPS. Its own clock: steps of kStep whatever the frame rate (a frame at 160
 // a second mostly runs none or one; the same smoke at 40 and at 240 frames a second), at most
