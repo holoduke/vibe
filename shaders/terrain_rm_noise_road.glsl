@@ -164,11 +164,37 @@ float rm_jn_ground(int r, float h, float hr, float xh, vec2 uv) {
     }
     return u > 41.0 ? mix(res, hr, min((u - 41.0) / 5.0, 1.0)) : res;
 }
+// [hill track 2026-12-04] A CUT TRACK's cross-section (highway.h kCutK 0.33; engine/cut_track.h carve - KEEP IN STEP,
+// the numbers are its): a crowned bed (4 %, 8 % over the shoulder), beyond the shoulder where the land stands higher a
+// ditch (1.2 m, 35 cm) and the cut bank at 1 : 1.5 up to the land, where it lies lower the fill at 1 : 1.5 down to it;
+// the cut's top and the fill's toe rounded; back to the land over 72 .. 96 % of the field's reach.
+// h: the land, hr: the road's centre line height, ad: the field's distance (the road's measure), k: its width class.
+float rm_cut_smin(float a, float b, float r) {
+    if (r <= 1e-5) return min(a, b);
+    float q = clamp(0.5 + 0.5 * (b - a) / r, 0.0, 1.0);
+    return b + (a - b) * q - r * q * (1.0 - q);
+}
+float rm_cut_carve(float h, float hr, float ad, float k) {
+    float x = ad * k, bed = 5.5 * k, verge = 8.0 * k;
+    float fallv = 0.04 * min(x, bed) + 0.08 * clamp(x - bed, 0.0, verge - bed);
+    if (x <= verge) return hr - fallv;
+    float edge = hr - fallv;
+    float xo = x - verge, c = h - edge, t = xo / 1.2;
+    float ditch = t < 1.0 ? 4.0 * t * (1.0 - t) : 0.0;
+    float hc = edge + max(xo - 1.2, 0.0) * (1.0 / 1.5) - 0.35 * smoothstep(0.05, 0.6, c) * ditch;
+    float r = 0.35 * smoothstep(0.0, 2.0, xo);
+    float g_cut = rm_cut_smin(h, hc, r);
+    float g_fill = -rm_cut_smin(-h, -(edge - xo * (1.0 / 1.5)), r);
+    float g = mix(g_fill, g_cut, smoothstep(-0.15, 0.15, c));
+    return mix(g, h, smoothstep(0.72 * 64.0 * k, 0.96 * 64.0 * k, x));
+}
 // The ground with the road's shelf: level to the verge (8 m), met by the natural ground at 30 m
 // (highway.cpp ground() - keep in step).
 float rm_highway(float h, vec2 wp) {
     if (!rm_hw_in(wp)) return h;
     vec2 dh = rm_hw_dh(wp);
+    // (a cut track - the hill track: its own cross-section, out to the field's reach; highway.cpp ground_but)
+    if (abs(dh.x) < 63.9) { float wk = rm_hw_width(wp); if (abs(wk - 0.33) < 0.006) return rm_cut_carve(h, dh.y, rm_bay_ad(abs(dh.x), rm_bay_w(wp)), 0.33); }      // (its pull-out: a bus bay's rule)
     // (a bus bay: the shelf moves out with the paving, the 2 % fall runs on over the bay - highway.cpp ground_but)
     float ad = abs(dh.x);
     float bay_e = ad - rm_bay_ad(ad, rm_bay_w(wp)), adb = ad - bay_e;

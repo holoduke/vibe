@@ -153,11 +153,14 @@ float rm_jn_open(vec2 wp) {
     return w;
 }
 bool  rm_jn_sq(int kd) { return kd == 3 || kd == 5; }
+// [hill track 2026-12-04] The width class of the road a kind 3 / 5 mouth leaves ([3].x; 0 in older records: a highway, 1) -
+// the hill track leaves the castle lane (0.364). xh below is in METRES from that road's centre line (its edge: 5.5 km).
+float rm_jn_km(int r) { float km = scene.hw_jn[4 * r + 3].x; return rm_jn_sq(rm_jn_kind(r)) && km > 0.01 ? km : 1.0; }
 bool  rm_jn_surf_in(int r, vec2 uv) { int kd = rm_jn_kind(r); return uv.x > -8.0 && uv.x < (kd == 2 ? 12.0 : rm_jn_sq(kd) ? 22.0 : 43.5) && abs(uv.y) < (rm_jn_sq(kd) ? 16.0 : 24.0); }
 
 // Metres from the highway's centre line: the field's distance - not in the side road's corridor
 // beyond 29 m, where the field's texels turn into the side road's (the highway has ended by there).
-float rm_jn_xh(int r, vec2 uv, float d) { int kd = rm_jn_kind(r); return rm_jn_sq(kd) ? mix(abs(uv.x), abs(d), smoothstep(9.0, 15.0, abs(uv.y))) : (kd == 1 && uv.x > 29.0 && abs(uv.y) < 18.0) ? 64.0 : abs(d); }
+float rm_jn_xh(int r, vec2 uv, float d) { int kd = rm_jn_kind(r); return rm_jn_sq(kd) ? mix(abs(uv.x), abs(d) * rm_jn_km(r), smoothstep(9.0, 15.0, abs(uv.y))) : (kd == 1 && uv.x > 29.0 && abs(uv.y) < 18.0) ? 64.0 : abs(d); }
 float rm_jn_cr(float p0, float p1, float p2, float p3, float t) {
     float t2 = t * t, t3 = t2 * t;
     return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
@@ -182,11 +185,11 @@ float rm_jn_lane_h(int r, float u) {
 // The paving: the two roads' asphalt and the corners between them rounded to 4 m, as a
 // distance in a road's measure (5.5 = the edge). xh: metres from the highway's centre line.
 float rm_jn_ad(int r, vec2 uv, float xh) {
-    float k = scene.hw_jn[4 * r + 1].y, av = abs(uv.y);
-    float a = xh - 5.5, b = uv.x > 0.0 ? av - 5.5 * k : 1.0e3, rr = 4.0;
+    float k = scene.hw_jn[4 * r + 1].y, av = abs(uv.y), km = rm_jn_km(r);
+    float a = xh - 5.5 * km, b = uv.x > 0.0 ? av - 5.5 * k : 1.0e3, rr = 4.0;
     float sd = max(rr, min(a, b)) - length(max(vec2(rr - a, rr - b), vec2(0.0)));
-    float lw = smoothstep(5.5, 9.5, xh) * (1.0 - smoothstep(8.0, 12.0, av));      // (the side road's measure where it is its edge)
-    return 5.5 + sd / mix(1.0, k, lw);
+    float lw = smoothstep(5.5 * km, 5.5 * km + 4.0, xh) * (1.0 - smoothstep(8.0, 12.0, av));      // (the side road's measure where it is its edge)
+    return 5.5 + sd / mix(km, k, lw);
 }
 
 // "How far from the asphalt", as a distance from a centre line in a road's measure (5.5 = the
@@ -285,18 +288,20 @@ void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout floa
         }
     }
     if (kind == 3) {
-        float e = u - 5.5;                                   // metres beyond the highway's asphalt
+        float km3 = rm_jn_km(r), ka = max(km3, 0.5);
+        float e = u - 5.5 * km3;                             // metres beyond the highway's asphalt (the lane's, for the hill track: a shorter apron)
         float nz = (tile_noise2(wp, 0.35, vec2(17.0)) - 0.5) * 2.6 + (tile_noise2(wp, 2.3, vec2(5.0)) - 0.5) * 0.7;
-        g_hw_apron = 1.0 - smoothstep(3.0, 5.5, e + nz);
+        g_hw_apron = 1.0 - smoothstep(3.0 * ka, 5.5 * ka, e + nz * ka);
         g_hw_spill = (1.0 - smoothstep(1.2, 4.8, -e)) * (1.0 - smoothstep(3.5, 10.0, av));
         // (whose surface: the dirt road's where it is the nearer in its own measure, as the field has it further out)
-        if (u > 5.5 && av < k * u) { d = uv.y / k; s = u; wk = k; mk = vec2(0.0); return; }
+        if (u > 5.5 * km3 && av < k * u / km3) { d = uv.y / k; s = u; wk = k; mk = vec2(0.0); return; }
     }
     if (rm_jn_sq(kind)) {
         float wf = smoothstep(9.0, 15.0, av);                  // (the field's own highway again toward the box's edge)
-        d = mix(scene.hw_jn[4 * r + 1].w * u, d, wf); s = mix(scene.hw_jn[4 * r + 2].x + scene.hw_jn[4 * r + 2].y * uv.y, s, wf); wk = 1.0;
+        float kmq = rm_jn_km(r);
+        d = mix(scene.hw_jn[4 * r + 1].w * u / kmq, d, wf); s = mix(scene.hw_jn[4 * r + 2].x + scene.hw_jn[4 * r + 2].y * uv.y, s, wf); wk = kmq;
         if (u > 0.0) g_hw_dust = smoothstep(5.5 * k + 1.0, 5.5 * k + 4.0, av);      // (no edge dust in the mouth)
-        if (u > 0.0 && u < 5.5) {                              // (the highway's edge line: broken across the mouth; no stop line)
+        if (u > 0.0 && u < 5.5 * kmq) {                        // (the highway's edge line: broken across the mouth; no stop line)
             float in_m = clamp((5.5 * k + 4.0 - av) / pw + 0.5, 0.0, 1.0);
             float dash = clamp((0.25 - abs(fract(uv.y * 0.5) - 0.5)) * 2.0 / pw + 0.5, 0.0, 1.0);
             mk.x = 1.0 - in_m * (1.0 - dash);

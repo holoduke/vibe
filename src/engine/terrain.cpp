@@ -520,6 +520,7 @@ float world_forest(float x, float z, float h, float ny, float water_level) {
     glm::dvec2 hpd;
     const bool at_home = home_coords(x, z, hpd);
     if (at_home && highway::ready() && highway::distance(float(hpd.x), float(hpd.y)) < highway::kVerge + 12.0f) return 0.0f;      // (no woods on a highway)
+    if (at_home && highway::ready() && highway::in_track_works(float(hpd.x), float(hpd.y), 2.0f)) return 0.0f;      // (nor on a cut track's banks)
     if (at_home && glm::dot(hpd, hpd) < globe::kBlend0 * globe::kBlend0) {
         if (!C.home && site_clearing(globe::to_planet(C, x, z))) return 0.0f;
         return wm::forest(glm::vec2(hpd), h, ny, water_level);
@@ -539,6 +540,10 @@ bool world_site_clearing(float x, float z) {
 float world_highway_distance(float x, float z) {
     glm::dvec2 hp;
     return (highway::ready() && home_coords(x, z, hp)) ? highway::distance(float(hp.x), float(hp.y)) : 1e9f;
+}
+bool world_track_works(float x, float z, float margin) {
+    glm::dvec2 hp;
+    return highway::ready() && home_coords(x, z, hp) && highway::in_track_works(float(hp.x), float(hp.y), margin);
 }
 
 float world_river_cut(float h, float x, float z, float water_level) {

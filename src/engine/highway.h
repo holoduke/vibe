@@ -44,6 +44,11 @@ namespace vibe::highway {
 // terrain_rm_noise_road.glsl (rm_highway) and terrain_rm_main_ground.glsl.
 constexpr float kPaved   = 5.5f;      // asphalt to here: two 3.75 m lanes and a strip beyond each edge line
 constexpr float kDirtK   = 0.47f;     // a DIRT road's width class (5.2 m): no asphalt, no paint - terrain_rm_main_ground.glsl hw_dirt knows it by this number
+// A CUT TRACK's width class (2026-12-04, the hill track: a bed of 3.6 m): dirt as kDirtK, and its ground is CARVED - a cut
+// bank, a ditch and a fill (engine/cut_track.h carve), not a highway's shelf. The shaders know it by this number
+// (terrain_rm_noise_road.glsl rm_highway, terrain_rm_main_ground.glsl hw_cut) - keep it apart from the castle
+// lane's 0.364 by more than a texel's rounding (the field stores the width x 255).
+constexpr float kCutK    = 0.33f;
 // THE DIRT RACE TRACK's width class (2026-12-04; engine/race_track.h): 10.1 m of firm dirt, the shelf level over 14.7 m.
 // Dirt as kDirtK is (the ground shader knows it by this number too: terrain_rm_main_ground.glsl hw_dirt), loose to the
 // shelf's edge for the cars (on_dirt). Its lines - the loop and its access road - come after every road in the table:
@@ -110,6 +115,13 @@ int depot_road_line();            // (the side road from the south highway to th
 // dust and leaves ruts, not rubber (jeep.cpp).
 bool on_dirt(float x, float z);
 int quarry_road_line();            // (the haul road from the castle lane to the quarry's yard: highway.cpp build_quarry_road; -1 none)
+int hill_track_line();             // (the dirt track from the castle lane over the river up to the saddle above the airfield: highway.cpp build_hill_track; -1 none)
+// The hill track's pull-out (a widened bed by the owner's spot, where cars stand): its middle on the centre line, the
+// way along the track and the way out to its back edge (units). False: none.
+bool hill_pullout(glm::vec2& centre, glm::vec2& along, glm::vec2& out);
+// Is (x, z) in a CUT TRACK's earthwork - its bed, ditch, cut bank or fill (kCutK; cut_track.h carve)? What grows or lies on
+// the land keeps off it (trees, bushes, grass, rocks); `margin` metres more round it. Home coordinates.
+bool in_track_works(float x, float z, float margin = 0.0f);
 // FLYOVERS (a ramp carried over another road). The searches above do not see them - the road beneath is
 // the road there. What drives on one asks by name:
 //   on_line   the line the thing at (x, y, z) is on: a flyover's when it is on its deck (within its width and
@@ -232,6 +244,7 @@ struct Junction {
     int       line = 1;            // the side road
     glm::vec2 j{0.0f}, w{0.0f};    // J (x, z) and the way the lane leaves, home coordinates
     float     k = 1.0f;            // the lane's width class
+    float     km = 1.0f;           // the width class of the road it leaves (kDirtMouth: 1 a highway; the castle lane's 0.364 for the hill track's mouth)
     float     s0 = 0.0f;           // the lane's metres at J
     float     hs[8]{};             // the lane's centre line heights at u = 0, 8 .. 56
 };

@@ -116,6 +116,9 @@ float world_forest(float x, float z, float h, float ny, float water_level);
 float world_forest_flat(float hx, float hz, float h, float ny, float water_level);
 // Metres from a place in the current chart to the nearest highway's centre line (1e9: none near).
 float world_highway_distance(float x, float z);
+// In a cut track's earthwork (its bed, ditch, cut bank or fill; highway.h in_track_works), `margin` metres more round it:
+// what grows or lies on the land keeps off it. Chart coordinates.
+bool world_track_works(float x, float z, float margin = 0.0f);
 // Whether a place in the current chart lies on a site's own ground (nothing is planted there by rule).
 bool world_site_clearing(float x, float z);
 // The launch site: the centre and level of its terrace (shaders/world_map.glsl wm_pad_c / wm_pad_h).

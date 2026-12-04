@@ -287,6 +287,25 @@ glm::mat4 mix_pose(const glm::mat4& a, const glm::mat4& b, float t) {
 
 }  // namespace
 
+// (the players' cars that stand in the hill track's pull-out: init_jeep, jeep_tick "THE HILL TRACK'S CARS")
+static std::vector<const void*> g_hill_cars;
+// The hill track as a test drive's route (VIBE_TEST_DRIVE=hill): its points, w = the speed to hold there (8 m/s, 5 in its tight bends).
+static bool hill_route(std::vector<glm::vec4>& route) {
+    const int li = highway::hill_track_line();
+    if (li < 0) return false;
+    const std::vector<glm::vec3>& P = highway::line_points(li);
+    route.clear();
+    for (size_t i = 0; i < P.size(); ++i) {
+        float v = 8.0f;
+        if (i >= 3 && i + 3 < P.size()) {
+            const glm::vec2 a = glm::normalize(glm::vec2(P[i].x - P[i - 3].x, P[i].z - P[i - 3].z)), b = glm::normalize(glm::vec2(P[i + 3].x - P[i].x, P[i + 3].z - P[i].z));
+            if (glm::dot(a, b) < 0.96f) v = 5.0f;
+        }
+        route.push_back(glm::vec4(P[i], v));
+    }
+    return route.size() >= 4;
+}
+
 bool VulkanEngine::jeep_driving() const { return jeep_ && jeep_->driving; }
 
 void VulkanEngine::init_jeep() {
@@ -544,6 +563,33 @@ void VulkanEngine::init_jeep() {
             banger(c->tune);
             jeep_all_.push_back(c);
         }
+        // THE HILL TRACK'S PULL-OUT (2026-12-04, the owner: "also park some of those new dirt cars and jeep there"):
+        // four more players' cars - enterable, driven, solid and sent over the network as every players' car is -
+        // that stand in the pull-out by the owner's spot on the hill track (highway::hill_pullout; jeep_tick, "THE
+        // HILL TRACK'S CARS"): a second jeep, two bangers and a pickup, all in dull, dusty paint (-15: a work
+        // vehicle's dulled coat). After every other car: the ones before keep their numbers.
+        if (!std::getenv("VIBE_NO_HILL_TRACK")) {
+            glm::vec3 olive(0.24f, 0.24f, 0.15f);
+            if (JeepState* c = jeep_load("assets/jeep", "jeep.json", &olive)) {
+                for (size_t i = 0; i < c->painted.size(); ++i)
+                    if (c->painted[i]) { CastleMeshGpu& g = jeep_draw_[c->draw_first + i]; g.tex_albedo = g.tex_normal = -15; }
+                if (!jeep_all_.empty() && jeep_all_[0]->dir == c->dir) c->tune = jeep_all_[0]->tune;
+                jeep_all_.push_back(c); g_hill_cars.push_back(c);
+            }
+            const Livery dusty[] = { { 7, { 0.42f, 0.24f, 0.10f }, -15 }, { 41, { 0.46f, 0.40f, 0.20f }, -15 } };      // (the orange and the yellow, faded and dusty)
+            for (const Livery& L : dusty) {
+                glm::vec3 paint = L.paint;
+                JeepState* c = jeep_load("assets/banger", "car_" + std::to_string(L.number) + ".json", &paint);
+                if (!c) continue;
+                for (size_t i = 0; i < c->painted.size(); ++i)
+                    if (c->painted[i]) { CastleMeshGpu& g = jeep_draw_[c->draw_first + i]; g.tex_albedo = g.tex_normal = L.finish; }
+                banger(c->tune);
+                jeep_all_.push_back(c); g_hill_cars.push_back(c);
+            }
+            const size_t before = jeep_all_.size();
+            add("assets/pickup", { 0.36f, 0.31f, 0.24f }, pickup, -1.0f, -15);      // (a farm pickup, the colour of the track's dust)
+            if (jeep_all_.size() > before) g_hill_cars.push_back(jeep_all_.back());
+        }
     }
     g_mesh_file_cache_on = false; g_mesh_file_cache.clear(); g_body_cut_cache.clear();
     if (jeep_all_.empty()) return;
@@ -624,8 +670,8 @@ void VulkanEngine::init_jeep() {
             t.antiroll = hd->antiroll; t.com_height = hd->com_height; t.front_weight = hd->front_weight;
             t.slide_drop = hd->slide_drop; t.damping_speed = hd->damping_speed;
             t.tyre_node_speed = hd->tyre_node_speed; t.locked_diff = hd->locked_diff;
-            c->flex_show = hd->flex_show;
             t.stability = tyre::kind_stability(leaf.c_str());      // (the stability helper, with the brush tyre: engine/tyre_brush.h)
+            c->flex_show = hd->flex_show;
             log::infof("[car] %s is driven by its cage: %zu points, %zu beams, chassis %.0e N/m, springs %.2f Hz, travel %.2f / %.2f m%s",
                        c->dir.c_str(), t.cage_nodes.size(), t.cage_beams.size(), double(t.chassis_k), double(t.suspension_hz),
                        double(t.suspension_travel_up), double(t.suspension_travel_down), t.long_travel ? " (preloaded)" : "");
@@ -1441,6 +1487,16 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                 for (size_t j = 0; j < i; ++j) k += banger::is_banger_dir(jeep_all_[j]->dir) ? 1u : 0u;
                 if (k < spawns.size()) { p = glm::vec3(spawns[k].x, 0.0f, spawns[k].z); yaw = spawns[k].yaw; }
             }
+            // THE HILL TRACK'S CARS (2026-12-04): in a row along its pull-out, nose downhill-way along the track
+            // (highway::hill_pullout: its middle, the way along, the way out to its back edge).
+            if (const auto it = std::find(g_hill_cars.begin(), g_hill_cars.end(), static_cast<const void*>(jeep_all_[i])); it != g_hill_cars.end()) {
+                glm::vec2 c, along, out;
+                if (highway::hill_pullout(c, along, out)) {
+                    const float k = float(it - g_hill_cars.begin()) - 0.5f * float(g_hill_cars.size() - 1);
+                    const glm::vec2 q = c + along * (6.2f * k) + out * 4.0f;
+                    p = glm::vec3(q.x, 0.0f, q.y); yaw = std::atan2(-along.x, -along.y);
+                }
+            }
             if (const char* at = std::getenv("VIBE_TEST_JEEP_AT"); at && jeep_all_[i] == jeep_)      // "<x>,<z>[,<yaw>]": somewhere else (tests)
             {
                 float s = 0.0f; glm::vec3 tp; glm::vec2 td;
@@ -1526,6 +1582,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             // route's own speeds, at most <t> x 30 m/s. The log ([drive]) says every second how far it is off the
             // route and how high its body is over the route's surface, and at the end the worst of each.
             // (several routes one after another: "R1+R2+R3+R4" - the car is put at the start of each in turn)
+            // ("hill": the hill track from the castle lane over its bridge up to the saddle - highway.cpp build_hill_track - at 8 m/s)
             static const char* drv_all = std::getenv("VIBE_TEST_DRIVE");
             static std::string drv_list = drv_all ? drv_all : "", drv_name;
             static const char* drv = drv_all ? drv_name.c_str() : nullptr;
@@ -1540,7 +1597,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                 }
             }
             if (drv_all && npc_ && route.empty() && !done) {
-                if (!npc_->commute_route(drv, route) || route.size() < 4) { log::warnf("[drive] no route through %s", drv); done = true; route.clear(); }
+                if (!(std::string(drv) == "hill" && hill_route(route)) && (!npc_->commute_route(drv, route) || route.size() < 4)) { log::warnf("[drive] no route through %s", drv); done = true; route.clear(); }
             }
             if (drv && !route.empty() && !placed) {
                 const glm::vec2 t = glm::normalize(glm::vec2(route[3].x - route[0].x, route[3].z - route[0].z));
@@ -2182,8 +2239,8 @@ void VulkanEngine::jeep_after_sim(float dt) {
     jeep_ride_place();
     cars_snow_tick(dt);
     car_damage_tick(dt);                    // (blows and scrapes of this step, fallen pieces, bent meshes: car_damage.cpp)
-    car_entry_tick(dt);                     // (getting in or out: the body's plan, the door, the camera - car_entry.cpp)
     car_smoke_tick(dt);                     // (exhaust puffs, NPC cars' locked wheels, the vortons smoke rolls with: car_smoke.cpp)
+    car_entry_tick(dt);                     // (getting in or out: the body's plan, the door, the camera - car_entry.cpp)
     // A DAMAGED ENGINE SMOKES (car_damage.cpp car_engine_health): from the bonnet, below 75 % - thin and pale
     // at first, thick and black when it is nearly gone, a dark column from a dead one. For every car near
     // the eye (a crashed car left standing goes on smoking); the puffs rise from it and are not kept out of
@@ -3703,12 +3760,12 @@ void VulkanEngine::jeep_player_colliders(std::vector<collision::AABB>& out) cons
             if (std::abs(c.x - player_.position.x) < kReach && std::abs(c.z - player_.position.z) < kReach) prev.emplace_back(jp, jp->st.body);
         }
     }
-// The cars that have no physics of their own, as bodies for what has fallen beside them
-// (ragdoll.cpp corpse_obstacles; PhysicsWorld::corpse_cars_set): the parked ones and the NPC
 }
 
 // engine's, within `reach` of `at`. Not the driven one (it is a vehicle of the physics already).
 // THE INSIDE OF A CAR, for a body that died in it (2026-12-01, the owner: "when shooting someone driving
+// The cars that have no physics of their own, as bodies for what has fallen beside them
+// (ragdoll.cpp corpse_obstacles; PhysicsWorld::corpse_cars_set): the parked ones and the NPC
 // a car, the body falls through the car"). The car's collision boxes are solid blocks - the cabin box holds
 // the seats - so a ragdoll made in a seat started deep inside a box and the physics pushed it out through
 // the floor. A body whose pelvis is inside the cabin gets the cabin's inside instead (kCorpseInside bit on
@@ -4525,8 +4582,6 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
                 // sideways across the lane (the pickup in the night picture). The car's own height (the lane's: right
                 // to a metre) says which level it is on: where car_ground is more than 2.5 m from it, the deck of the
                 // line it is on if that fits, else its lane's own height.
-                auto ground_for = [&](float x, float z) {
-                    const float g = car_ground(x, z);
                 // THE LOW END OF A FLYOVER (2026-12-04, the owner: "cars stuck inside the exit ramp at the big interchange"):
                 // "more than 2.5 m from it" left out the last 30 - 40 m of every flyover, where its deck is LESS than
                 // 2.5 m over the land beneath: there car_ground (the land) was taken, and the car was drawn under the
@@ -4537,6 +4592,8 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
                 static const bool kOldLevel = std::getenv("VIBE_OLD_LEVEL") != nullptr, kLogLevel = std::getenv("VIBE_LOG_STUCK") != nullptr;
                     float dk = 0.0f;
                     const int li = highway::on_line(x, z, v.pos.y);
+                auto ground_for = [&](float x, float z) {
+                    const float g = car_ground(x, z);
                     const bool deck = li >= 0 && highway::deck_of(li, x, z, dk) && std::abs(dk - v.pos.y) <= 2.5f;
                     if (kLogLevel && deck && std::abs(g - v.pos.y) <= 2.5f && dk - g > 0.3f && std::abs(dk - v.pos.y) < std::abs(g - v.pos.y)) {
                         static std::vector<uint64_t> said; if (said.size() < views.size()) said.assign(views.size(), 0);

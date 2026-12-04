@@ -359,7 +359,7 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
             if (in_home(x0 + lx, z0 + lz)) continue;
             // (lite: its rank is at least rank / (1.3 * 1.8), whatever tree it turns out to be)
             if (lite && rank >= kFarRank[0] * 2.34f) continue;
-            if (world_highway_distance(x, z) < 12.0f || world_site_clearing(x, z)) continue;              // (nor a lone tree in the road)
+            if (world_highway_distance(x, z) < 12.0f || world_site_clearing(x, z) || world_track_works(x, z, 2.0f)) continue;              // (nor a lone tree in the road, nor on a cut track's banks)
             const float hc = h_at(lx, lz);
             if (hc < wl + 2.0f) continue;
             const float f = world_forest(x, z, hc, ny_at(lx, lz), wl);
@@ -416,7 +416,7 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
                 const float x = cx_of(lx, lz), z = cz_of(lx, lz);
                 const float pick = u(), size = u(), rot = u(), phase = u(), which = u();
                 if (in_home(x0 + lx, z0 + lz)) continue;
-                if (world_highway_distance(x, z) < 11.0f || world_site_clearing(x, z)) continue;          // (nothing grows on a highway or its verge)
+                if (world_highway_distance(x, z) < 11.0f || world_site_clearing(x, z) || world_track_works(x, z, 1.0f)) continue;          // (nothing grows on a highway or its verge, nor on a cut track's banks)
                 const float hc = h_at(lx, lz);
                 if (hc < wl + 1.2f) continue;
                 const float ny = ny_at(lx, lz);
@@ -445,7 +445,7 @@ std::shared_ptr<CellData> generate_cell(CellKey key, const VulkanEngine::WvState
                 const float x = cx_of(lx, lz), z = cz_of(lx, lz);
                 const float pick = u(), size = u(), rot = u(), phase = u(), which = u();
                 if (in_home(x0 + lx, z0 + lz)) continue;
-                if (world_highway_distance(x, z) < 11.0f || world_site_clearing(x, z)) continue;          // (nothing grows on a highway or its verge)
+                if (world_highway_distance(x, z) < 11.0f || world_site_clearing(x, z) || world_track_works(x, z, 1.0f)) continue;          // (nothing grows on a highway or its verge, nor on a cut track's banks)
                 if (world_river_distance(x, z) > 40.0f) continue;
                 const float h = world_ground_height(x, z, wl, S.octaves);
                 if (pick > river_shrub_density(x, z, h, ny_at(lx, lz), wl) * S.bush_density * 0.55f) continue;
@@ -631,6 +631,8 @@ void VulkanEngine::wv_nf_poll() {
                                 if (x >= b.x && x <= b.z && z >= b.y && z <= b.w) { p[3] = 222; break; }
                         }
                         if (af_cut && airfield::grass_free(ox + float(i), oz + float(j))) p[3] = 0;
+                        // (a cut track: no blades on its bed, ditch, raw cut bank or fresh fill - highway.h in_track_works)
+                        if (hw_cut && p[3] > 0 && hwd < 64.0f && world_track_works(ox + float(i), oz + float(j), 0.0f)) p[3] = 0;
                     }
             });
         for (auto& x : th) x.join();

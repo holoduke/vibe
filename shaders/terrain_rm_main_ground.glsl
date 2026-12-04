@@ -471,6 +471,10 @@
     //             the weather reads the height), hw_crg the grass on the crown between the ruts
     float hw_vout = 8.0, hw_wear = 0.0, hw_stone = 0.0, hw_tuft = 0.0, hw_dbody = 0.0, hw_rut = 0.0, hw_hole = 0.0, hw_crg = 0.0, hw_spill = 0.0;
     float hw_fringe = 0.0;              // just beyond the verge: the grass's blades are cut by a 1 m mask and begin thin - the ground under them is trodden and dull, not lawn
+    // [hill track 2026-12-04] A CUT TRACK (highway.h kCutK 0.33): hw_cut its bed is dirt (as hw_dirt) with a grassy middle strip;
+    // hw_bank the fresh CUT BANK's raw earth (where the ground stands over the bed's edge beyond the ditch), hw_fill the
+    // spoil of its FILL with the land's cover coming back (cut_track.h carve).
+    float hw_cut = 0.0, hw_bank = 0.0, hw_fill = 0.0;
     vec2  hw_mk = vec2(1.0, 0.0);       // a junction's paint (rm_hw_jn_surface)
     RmAt  hw_at, gv_at;                 // the asphalt's and the gravel's layouts here (rm_at: anti-tiling)
     hw_at.n = 0; gv_at.n = 0;
@@ -501,6 +505,7 @@
             // (a dirt road: by its width class - kDirtK 0.47, or the race track's kTrackK 0.92 - or, at its mouth on a
             //  highway, by the junction's apron)
             hw_dirt = g_hw_apron >= 0.0 ? 1.0 - g_hw_apron : 1.0 - smoothstep(0.012, 0.024, min(abs(hw_wk - 0.47), abs(hw_wk - 0.92)));
+            if (g_hw_apron < 0.0) { hw_cut = 1.0 - smoothstep(0.003, 0.006, abs(hw_wk - 0.33)); hw_dirt = max(hw_dirt, hw_cut); }
             hw_spill = g_hw_spill;
             float fp = t * 2.0 / max(scene.viewport.y, 1.0);
             hw_uv = pos.xz / TILE_CELL(2.6);
@@ -546,6 +551,8 @@
                     // (the crown's growth: tufts, not a band - a few hands across, in stretches)
                     float cg = mix(tile_noise2(pos.xz, 2.6, vec2(8.0)) * 0.6 + tile_noise2(pos.xz, 7.0, vec2(21.0)) * 0.4, 0.5, smoothstep(25.0, 70.0, t));
                     hw_crg = (1.0 - smoothstep(0.12, 0.50, abs(x))) * smoothstep(0.50, 0.72, tile_noise2(pos.xz, 0.09, vec2(33.0))) * smoothstep(0.44, 0.60, cg);
+                    // [hill track] a cut track is little driven: its middle strip is grass most of the way, broken where a hollow is
+                    if (hw_cut > 0.5) hw_crg = max(hw_crg, (1.0 - smoothstep(0.22, 0.58, abs(x))) * smoothstep(0.30, 0.55, cg) * (1.0 - hw_hole));
                 }
             }
             // The shoulder: a strip the wheels have pressed beside the asphalt, in stretches; single stones; and
@@ -563,6 +570,19 @@
             vec3 base = normalize(mix(nor, vec3(0.0, 1.0, 0.0), 0.85 * hw_pave));
             nor = normalize(mix(nor, normalize(base + vec3(rn.x, 0.0, -rn.y) * k), max(max(hw_pave, hw_verge * (1.0 - 0.8 * hw_tuft)), hw_dbody)));
         }
+        }
+    }
+    // [hill track 2026-12-04] the cut track's banks: how far the ground stands over (the cut) or lies under (the fill) the
+    // level of the bed's edge, beyond its shoulder (pos.y against the field's road height; cut_track.h carve's numbers).
+    if (rm_hw_in(pos.xz) && !water_only && t < 900.0) {
+        vec2 dhb = rm_hw_dh(pos.xz);
+        float adb = abs(dhb.x);
+        if (adb > 7.0 && adb < 62.0 && abs(rm_hw_width(pos.xz) - 0.33) < 0.006) {
+            float xo = adb * 0.33 - 8.0 * 0.33, edge = dhb.y - (0.04 * 5.5 * 0.33 + 0.08 * 2.5 * 0.33);
+            float up = pos.y - edge, fade = 1.0 - smoothstep(0.66 * 64.0 * 0.33, 0.9 * 64.0 * 0.33, adb * 0.33);
+            float nb = tile_noise2(pos.xz, 0.9, vec2(43.0)) - 0.5;
+            hw_bank  = smoothstep(0.12, 0.55, up + 0.25 * nb) * smoothstep(0.3, 1.0, xo) * fade;
+            hw_fill  = smoothstep(0.12, 0.55, -up + 0.25 * nb) * smoothstep(0.1, 0.8, xo) * fade;
         }
     }
     // Beaches (the palette's sand by the water): the wind's fine ripples, as on the sand that

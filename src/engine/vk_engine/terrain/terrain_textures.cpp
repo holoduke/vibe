@@ -707,12 +707,16 @@ void VulkanEngine::init_grass_mask_texture() {
             glm::vec2 lo(1e9f), hi(-1e9f);
             for (const glm::vec3& p : P) if (std::abs(p.x) < 0.5f * kWorldSide + 10.0f && std::abs(p.z) < 0.5f * kWorldSide + 10.0f) { lo = glm::min(lo, glm::vec2(p.x, p.z)); hi = glm::max(hi, glm::vec2(p.x, p.z)); }
             if (hi.x < lo.x) continue;
-            const int x0 = std::clamp(int((lo.x - 6.0f + 0.5f * kWorldSide) / cell), 0, dim - 1), x1 = std::clamp(int((hi.x + 6.0f + 0.5f * kWorldSide) / cell), 0, dim - 1);
-            const int z0 = std::clamp(int((lo.y - 6.0f + 0.5f * kWorldSide) / cell), 0, dim - 1), z1 = std::clamp(int((hi.y + 6.0f + 0.5f * kWorldSide) / cell), 0, dim - 1);
+            // (a cut track: its banks reach as far as the highway field - and no blades on any of its earthwork: highway.h in_track_works)
+            const bool cutk = std::abs(highway::line_width(li) - highway::kCutK) < 0.005f;
+            const float rm = cutk ? highway::kFieldMaxD * highway::kCutK + 2.0f : 6.0f;
+            const int x0 = std::clamp(int((lo.x - rm + 0.5f * kWorldSide) / cell), 0, dim - 1), x1 = std::clamp(int((hi.x + rm + 0.5f * kWorldSide) / cell), 0, dim - 1);
+            const int z0 = std::clamp(int((lo.y - rm + 0.5f * kWorldSide) / cell), 0, dim - 1), z1 = std::clamp(int((hi.y + rm + 0.5f * kWorldSide) / cell), 0, dim - 1);
             for (int mz = z0; mz <= z1; ++mz)
                 for (int mx = x0; mx <= x1; ++mx) {
                     const float wx = (float(mx) + 0.5f) * cell - 0.5f * kWorldSide, wz = (float(mz) + 0.5f) * cell - 0.5f * kWorldSide;
                     const float d = highway::distance(wx, wz);
+                    if (cutk && highway::in_track_works(wx, wz, 0.0f)) { grass_mask_data_[(size_t(mz) * dim + mx) * 2] = 0; continue; }
                     if (d > road_surface::kVergeMax + 1.0f) continue;
                     // (the verge's outer edge wanders: road_surface.h verge_edge, as the ground shader draws it)
                     const float ve = road_surface::verge_edge(wx, wz);

@@ -127,6 +127,7 @@ void make(const Ground& ground, const std::function<bool(float, float)>& no_wall
     if (std::getenv("VIBE_NO_LANE_ROCKS")) return;
     for (int li = 1; li < highway::line_count(); ++li) {
         if (highway::line_is_ramp(li)) continue;      // (a ramp: no walls of its own)
+        if (std::abs(highway::line_width(li) - highway::kCutK) < 0.005f) continue;      // (a cut track: its fill is earth at 1 : 1.5, no blocks or boulders - cut_track.h carve)
         const std::vector<glm::vec3>& P = highway::line_points(li);
         const float verge = highway::kVerge * highway::line_width(li);
         const size_t first = g_st.size();

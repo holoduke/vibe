@@ -5,6 +5,7 @@
 #include "engine/road_surface.h"   // (a dirt road's apron: on_dirt)
 #include "engine/quarry.h"        // (the quarry's yard: its gate and level - build_quarry_road)
 #include "engine/race_track.h"    // (the dirt race track's loop and access road - build_tracks)
+#include "engine/cut_track.h"     // (the hill track: its plan, heights and cross-section - build_hill_track, ground_but)
 #include "engine/residential.h"   // (Shoreside's road: where it leaves, its way down, its gate)
 #include "engine/works_depot.h"   // (the road works depot's road: where it leaves, its gate)
 #include "engine/log.h"
@@ -986,6 +987,131 @@ void build_tracks() {
     g_track_T = glm::vec3(la.p.x, la.h, la.p.y); g_track_out = out;
 }
 
+// THE HILL TRACK (2026-12-04; the owner, on the steep wooded slope north of the river opposite the castle lane, about
+// (975, 265): "I think the place where I am now is a good place to make the dirt road. Carve it in the existing terrain,
+// like in real life"). A narrow dirt track (width class kCutK: a bed of 3.6 m) from a T on the CASTLE LANE - the
+// nearest road, on the river's south bank - straight over the river on a bridge of its own, up the side valley past
+// the owner's spot, by switchbacks up the valley's steep head, and along the upper valley to the SADDLE above the
+// airfield (about 100 m up, its runway 35 m below): a viewpoint over the runway one way and down the valley to the
+// river and the castle the other. Its ground is not a highway's shelf but a real cut and fill (engine/cut_track.h
+// carve: a level crowned bed, a ditch and a 1 : 1.5 cut bank uphill, a 1 : 1.5 fill downhill).
+// THE ROUTE IS FOUND: engine/cut_track.h Planner over the land north of the river (a grade the cost of which rises
+// fast above 8.5 % and that is not taken above 16 %, the side slope's earthwork, one heading's turn a step: bends no
+// tighter than ~10 m); the heights then held to 12 % (cut_track::grade_profile). VIBE_NO_HILL_TRACK=1: none.
+constexpr float kHillS0 = 96000.0f;
+constexpr glm::vec2 kHillSpot{ 975.0f, 265.0f };       // where the owner stood
+constexpr glm::vec2 kHillEnd{ 1068.0f, -168.0f };      // the saddle: the viewpoint over the airfield
+constexpr float kHillMouth = 3.4f;                     // its first point this far from the lane's centre line (beside the lane's asphalt)
+int g_hill_track = -1;
+float g_wl = 0.0f;                 // (the water level the roads were built with: in_track_works asks the land's height)
+bool g_pull_on = false; glm::vec2 g_pull_c(0.0f), g_pull_along(0.0f), g_pull_out(0.0f);      // (the hill track's pull-out: hill_pullout)
+glm::vec3 g_hill_T(0.0f);          // where it leaves the castle lane: the point on the lane's centre line (x, its height, z)
+glm::vec2 g_hill_out(0.0f);        // ... and the way it leaves (unit, square off the lane)
+float g_hill_km = kLaneWidth;      // ... and the lane's width class
+void build_hill_track(float wl) {
+    g_hill_track = -1;
+    if (std::getenv("VIBE_NO_HILL_TRACK") || g_lines.size() < 2) return;      // (VIBE_NO_HILL_TRACK=1: no hill track - its ground, bridge, pull-out and cars - as before 2026-12-04)
+    const int lane_li = g_jn.on ? g_jn.line : 1;
+    if (lane_li < 0 || size_t(lane_li) >= g_lines.size() || std::abs(g_lines[size_t(lane_li)].k - kLaneWidth) > 1e-3f) return;
+    const Line& lane = g_lines[size_t(lane_li)];
+    auto Hn = [&](glm::vec2 p) { return world_ground_height_natural(p.x, p.y, wl, 9); };
+    // THE T: the lane's point from which a straight crossing northward is shortest over the water, in reach of the
+    // side valley that leads up to the owner's spot (x 900 .. 1060); and where the crossing lands on dry ground.
+    size_t bi = 0; float bscore = 1e30f, bland = 0.0f;
+    glm::vec2 bout(0.0f);
+    for (size_t i = 0; i < lane.p.size(); i += 2) {
+        const glm::vec2 p(lane.p[i].x, lane.p[i].z);
+        if (p.x < 900.0f || p.x > 1060.0f) continue;
+        const LineAt la = line_at(lane, lane.s[i]);
+        glm::vec2 out(-la.t.y, la.t.x);
+        if (glm::dot(out, kHillSpot - la.p) < 0.0f) out = -out;
+        if (glm::dot(out, glm::normalize(kHillSpot - la.p)) < 0.75f) continue;         // (toward the spot, not along the bank)
+        float wet = 0.0f, land = -1.0f;
+        for (float u = kHillMouth; u < 160.0f; u += 2.0f) {
+            const float h = Hn(la.p + out * u);
+            if (h < wl + 1.2f) { wet = u; land = -1.0f; }
+            else if (wet > 0.0f && land < 0.0f && u > wet + 6.0f) land = u;
+        }
+        if (wet <= 0.0f || land < 0.0f) continue;
+        const float score = (wet + 0.25f * std::abs(p.x - 960.0f));
+        if (score < bscore) { bscore = score; bi = i; bland = land; bout = out; }
+    }
+    if (bscore > 1e29f) { log::warnf("[hilltrack] no crossing of the river found for the hill track"); return; }
+    const LineAt la = line_at(lane, lane.s[bi]);
+    const glm::vec2 a0 = la.p + bout * kHillMouth;
+    const glm::vec2 a1 = la.p + bout * (bland + 6.0f);          // (on the far bank: from here the track is planned)
+    // THE PLAN north of the river.
+    const glm::vec2 lo(std::min({ a1.x, kHillSpot.x, kHillEnd.x }) - 110.0f, kHillEnd.y - 50.0f), hi(std::max({ a1.x, kHillSpot.x, kHillEnd.x }) + 110.0f, a1.y + 4.0f);
+    cut_track::PlanParams PP;
+    // (the land's height a cell, the mean of five points 3 m apart: the planner follows the land, not its stones)
+    auto Hs = [&](float x, float z) { return 0.2f * (Hn({ x, z }) + Hn({ x + 3.0f, z }) + Hn({ x - 3.0f, z }) + Hn({ x, z + 3.0f }) + Hn({ x, z - 3.0f })); };
+    // (not in the water, not on the lane or the river's bank under it, not down the airfield terrace's scarp)
+    auto extra = [&](float x, float z) {
+        const glm::vec2 q(x, z);
+        if (Hn(q) < wl + 1.0f) return 1e9f;
+        if (z < kHillEnd.y - 30.0f) return 1e9f;
+        if (line_near(lane, q).d < 20.0f) return 1e9f;
+        return 0.0f;
+    };
+    const cut_track::Planner PL(lo, hi, PP, Hs, extra);
+    std::vector<glm::vec2> legA, legB;
+    int hA = 0, hB = 0;
+    float cA = 0.0f, cB = 0.0f;
+    if (!PL.leg(a1, cut_track::Planner::heading(bout), kHillSpot, legA, hA, &cA) || !PL.leg(legA.back(), hA, kHillEnd, legB, hB, &cB)) {
+        log::warnf("[hilltrack] the hill track: no way found from (%.0f, %.0f) by (%.0f, %.0f) to (%.0f, %.0f)", double(a1.x), double(a1.y), double(kHillSpot.x), double(kHillSpot.y), double(kHillEnd.x), double(kHillEnd.y));
+        return;
+    }
+    std::vector<glm::vec2> way{ a0 };
+    for (const glm::vec2& p : legA) way.push_back(p);
+    for (size_t i = 1; i < legB.size(); ++i) way.push_back(legB[i]);
+    way[1] = a1;                                                  // (the grid's cell of a1 is a1 within half a cell: the crossing stays straight)
+    std::vector<glm::vec2> pts = resample(way, 2.0f);
+    if (pts.size() < 20) return;
+    {   // (the grid's steps rounded: a running mean, the straight crossing kept)
+        const float straight = glm::distance(a0, a1);
+        std::vector<glm::vec2> sm = pts;
+        smooth(sm, 3, 4);
+        float s = 0.0f;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            if (i) s += glm::distance(pts[i], pts[i - 1]);
+            const float keep_end = sstep(2.0f, 10.0f, glm::distance(pts[i], pts.back()));
+            pts[i] = glm::mix(pts[i], sm[i], sstep(straight, straight + 14.0f, s) * keep_end);
+        }
+        pts = resample(pts, 3.0f);
+    }
+    const size_t m = pts.size();
+    std::vector<float> hn(m);
+    const float y0 = la.h - cross_fall(kVerge);                  // (the lane's shelf beside its asphalt)
+    const float straight = glm::distance(a0, a1);
+    const float y1 = Hn(a1);
+    float s = 0.0f;
+    for (size_t i = 0; i < m; ++i) {
+        if (i) s += glm::distance(pts[i], pts[i - 1]);
+        // (over the crossing: level from the lane to the far bank - a bridge is made where it stands over the water)
+        hn[i] = s <= straight ? glm::mix(y0, std::max(y1, y0), sstep(0.0f, 1.0f, s / std::max(straight, 1.0f))) : Hn(pts[i]);
+    }
+    const std::vector<float> hs = cut_track::grade_profile(pts, hn, 0.12f, y0);
+    Line S;
+    S.k = kCutK;
+    for (size_t i = 0; i < m; ++i) S.p.push_back(glm::vec3(pts[i].x, hs[i], pts[i].y));
+    finish_line(S, kHillS0);
+    float cut = 0.0f, fill = 0.0f;
+    for (size_t i = 0; i < m; ++i) { const float d = Hn(pts[i]) - hs[i]; cut = std::max(cut, d); fill = std::max(fill, -d); }
+    log::infof("[hilltrack] the hill track: from the castle lane at (%.1f, %.1f, %.1f) over the river (%.0f m of water) by the owner's spot (%.0f, %.0f) to the saddle (%.1f, %.1f, %.1f): "
+               "%.0f m, steepest %.1f %%, tightest bend %.0f m, deepest cut %.1f m, highest fill %.1f m (plan costs %.0f + %.0f)",
+               double(la.p.x), double(la.h), double(la.p.y), double(bland), double(kHillSpot.x), double(kHillSpot.y), double(S.p.back().x), double(S.p.back().y), double(S.p.back().z),
+               double(S.s.back() - kHillS0), double(cut_track::steepest(pts, hs) * 100.0f), double(cut_track::tightest_radius(pts, 3)), double(cut), double(fill), double(cA), double(cB));
+    {   // (its points every 60 m: where to look at it)
+        std::string at;
+        char b[64];
+        for (size_t i = 0; i < m; i += 20) { std::snprintf(b, sizeof(b), " (%.0f, %.1f, %.0f)", double(S.p[i].x), double(S.p[i].y), double(S.p[i].z)); at += b; }
+        log::infof("[hilltrack] every 60 m:%s", at.c_str());
+    }
+    g_hill_track = int(g_lines.size());
+    g_lines.push_back(std::move(S));
+    g_hill_T = glm::vec3(la.p.x, la.h, la.p.y); g_hill_out = bout; g_hill_km = lane.k;
+}
+
 // (ji: the course's point J; w: the unit vector to the south of it; `handed`: unused, kept for the caller)
 void build_interchange(size_t ji, glm::vec2 w, float wl) {
     if (std::getenv("VIBE_NO_INTERCHANGE") || g_lines.size() < 3) return;
@@ -1171,6 +1297,7 @@ void add_line(const std::vector<glm::vec3>& pts, float s0, float width) {
 }
 
 void build(float water_level) {
+    g_wl = water_level;
     // (the route and its heights from the land as it was before the service station: terrain.h)
     struct NoStation { NoStation() { world_ground_without_station(true); } ~NoStation() { world_ground_without_station(false); } } no_station;
     std::lock_guard<std::mutex> lk(g_build_mutex);
@@ -1362,6 +1489,7 @@ void build(float water_level) {
     build_castle_lane(water_level);
     build_south_highway(water_level);
     build_quarry_road(water_level);
+    build_hill_track(water_level);       // (the dirt track up from the castle lane: a road like the others - before the race track's lines)
     build_tracks();                     // (the race track's lines: after every road - line_count)
     // The junctions (highway.h Junction): the castle lane's, then the airfield's mouth - its access
     // road (a model on the airfield's terrace, airfield.h) meets the coast road at the gate's z.
@@ -1527,6 +1655,53 @@ void build(float water_level) {
             g_jns.push_back(J);
         }
     }
+    // ... and the hill track's mouth on the castle lane (kDirtMouth on a LANE: Junction::km is the lane's width class).
+    if (g_hill_track >= 0 && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_DIRT_MOUTH")) {
+        if (int(g_jns.size()) < kJnMax) {
+            const Line& S = g_lines[size_t(g_hill_track)];
+            Junction J;
+            J.on = true; J.kind = Junction::kDirtMouth; J.line = g_hill_track;
+            J.j = glm::vec2(g_hill_T.x, g_hill_T.z); J.w = g_hill_out;
+            J.k = kCutK; J.km = g_hill_km; J.s0 = S.s[0] - kHillMouth;
+            for (float& h : J.hs) h = g_hill_T.y;
+            g_jns.push_back(J);
+        } else log::warnf("[hilltrack] no junction record left (kJnMax %d): the hill track's mouth is the field's alone", kJnMax);
+    }
+    // ... and the hill track's PULL-OUT by the owner's spot (2026-12-04, the owner: "also park some of those new dirt cars
+    // and jeep there"): its bed widened 3.6 m to one side over 26 m (9 m tapers) - a Junction::kBay on the track, so the
+    // carving, the dirt and what keeps off it all move out with it (bay_ad; terrain_rm_noise_road.glsl rm_highway). On
+    // the straightest stretch within 70 m of the spot, to the side where the land lies nearer the bed (less to cut or
+    // fill). Its cars: jeep.cpp "THE HILL TRACK'S CARS". VIBE_NO_HILL_PULLOUT=1: none.
+    g_pull_on = false;
+    if (g_hill_track >= 0 && !std::getenv("VIBE_NO_HILL_PULLOUT") && int(g_jns.size()) < kJnMax) {      // (VIBE_NO_HILL_PULLOUT=1: the hill track without its pull-out; its cars then stand nowhere special)
+        const Line& S = g_lines[size_t(g_hill_track)];
+        auto xz = [](glm::vec3 p) { return glm::vec2(p.x, p.z); };
+        size_t at = 0; float bs = 1e30f;
+        for (size_t i = 8; i + 8 < S.p.size(); ++i) {
+            const float d = glm::distance(xz(S.p[i]), kHillSpot);
+            if (d > 70.0f) continue;
+            const glm::vec2 a = glm::normalize(xz(S.p[i]) - xz(S.p[i - 8])), b = glm::normalize(xz(S.p[i + 8]) - xz(S.p[i]));
+            const float score = d + 400.0f * (1.0f - glm::dot(a, b));
+            if (score < bs) { bs = score; at = i; }
+        }
+        if (bs < 1e29f) {
+            const glm::vec2 f = glm::normalize(xz(S.p[at + 3]) - xz(S.p[at - 3])), w(-f.y, f.x);
+            const glm::vec2 c = xz(S.p[at]);
+            const float y = S.p[at].y;
+            const float e_r = std::abs(world_ground_height_natural(c.x + w.x * 6.0f, c.y + w.y * 6.0f, water_level, 9) - y);
+            const float e_l = std::abs(world_ground_height_natural(c.x - w.x * 6.0f, c.y - w.y * 6.0f, water_level, 9) - y);
+            Junction J;
+            J.on = true; J.kind = Junction::kBay; J.line = -1;
+            J.j = c; J.w = e_r <= e_l ? w : -w;
+            J.k = 3.6f / kCutK;                                            // (its depth, in the track's measure)
+            for (float& hh : J.hs) hh = 0.0f;
+            J.hs[0] = 0.0f; J.hs[1] = 1e4f; J.hs[2] = 13.0f; J.hs[3] = 9.0f;
+            g_jns.push_back(J);
+            g_pull_on = true; g_pull_c = c; g_pull_along = f; g_pull_out = J.w;
+            log::infof("[hilltrack] the pull-out at (%.1f, %.1f, %.1f), %.0f m from the owner's spot, on its %s (cut or fill there %.1f m against %.1f m)",
+                       double(c.x), double(y), double(c.y), double(glm::distance(c, kHillSpot)), e_r <= e_l ? "right" : "left", double(std::min(e_r, e_l)), double(std::max(e_r, e_l)));
+        }
+    }
     // ... and the race track's access road where it leaves its road (kDirtMouth, as the quarry's; VIBE_NO_DIRT_MOUTH=1: none).
     if (g_track_access >= 0 && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_DIRT_MOUTH")) {
         if (int(g_jns.size()) < kJnMax) {
@@ -1556,9 +1731,10 @@ void build(float water_level) {
             if (!low[i]) { ++i; continue; }
             size_t j = i; bool w = false;
             while (j < n && low[j]) { w = w || wet[j]; ++j; }
-            if (w && j < n && i > 0) {
+            // (the hill track leaves the castle lane straight onto its bridge: its first point stands over the lane's river bank)
+            if (w && j < n && (i > 0 || int(li) == g_hill_track)) {
                 // (its ends on the banks: half a point's spacing into the dry ground)
-                const float a = 0.5f * (H.s[i - 1] + H.s[i]), b = 0.5f * (H.s[j - 1] + H.s[j]);
+                const float a = i > 0 ? 0.5f * (H.s[i - 1] + H.s[i]) : H.s[0] + 0.6f, b = 0.5f * (H.s[j - 1] + H.s[j]);
                 g_spans.push_back({ li, a, b });
             }
             i = j;
@@ -1648,12 +1824,13 @@ float junction_lane_h(const Junction& J, float u) {
 
 // (terrain_rm_noise_road.glsl rm_jn_ad - keep in step.)
 float junction_ad(const Junction& J, float u, float v, float xh) {
-    const float a = xh - kPaved, b = u > 0.0f ? std::abs(v) - kPaved * J.k : 1e3f, r = kJnFlare;
+    // (xh in metres; the road it leaves is J.km wide - a highway 1, the castle lane 0.364 for the hill track's mouth)
+    const float a = xh - kPaved * J.km, b = u > 0.0f ? std::abs(v) - kPaved * J.k : 1e3f, r = kJnFlare;
     // (the two pavings' union with the corner between them rounded to r)
     const float sd = std::max(r, std::min(a, b)) - glm::length(glm::max(glm::vec2(r - a, r - b), glm::vec2(0.0f)));
     // (in the lane's measure where it is the lane's edge, in the highway's by the highway)
-    const float lw = sstep(kPaved, kPaved + 4.0f, xh) * (1.0f - sstep(8.0f, 12.0f, std::abs(v)));
-    return kPaved + sd / glm::mix(1.0f, J.k, lw);
+    const float lw = sstep(kPaved * J.km, kPaved * J.km + 4.0f, xh) * (1.0f - sstep(8.0f, 12.0f, std::abs(v)));
+    return kPaved + sd / glm::mix(J.km, J.k, lw);
 }
 
 // (terrain_rm_noise_road.glsl rm_bay_w - keep in step.)
@@ -1746,7 +1923,8 @@ float ground(float h_nat, float x, float z) {
 namespace {
 float ground_but(float h_nat, float x, float z, int skip) {
     float d, h, s; int li = 0;
-    if (!nearest_but(x, z, kBlend + 8.0f, d, h, s, li, skip)) return h_nat;
+    // (as far as the field reaches: a CUT TRACK's banks go further out than a shelf's 30 - cut_track.h carve)
+    if (!nearest_but(x, z, kFieldMaxD, d, h, s, li, skip)) return h_nat;
     // Near a bridge's end the ground is worked out AS THE SHADER READS IT: from the field's
     // texels (4 m apart, their centres at 4 k + 2 in home coordinates - the window's centre
     // is a multiple of 256), read bilinearly. The exact answer switches from shelf to bare
@@ -1779,6 +1957,9 @@ float ground_but(float h_nat, float x, float z, int skip) {
     // (a bus bay: the shelf moves out with the paving, the 2 % fall runs on over the bay - rm_highway, keep in step)
     const float bay_e = ad_line - bay_ad(ad_line, bay_widen(x, z));
     const float ad = ad_line - bay_e;
+    // A CUT TRACK (kCutK, the hill track): its own cross-section - the bed, the ditch and cut bank uphill, the fill downhill
+    // (cut_track.h carve; terrain_rm_noise_road.glsl rm_highway - keep in step).
+    if (std::abs(g_lines[size_t(li)].k - kCutK) < 0.005f) return cut_track::carve(h_nat, h, std::min(ad, kFieldMaxD), kCutK);
     if (ad >= kBlend) return h_nat;
     float hr = glm::mix(h_nat, h - cross_fall(ad) - 0.02f * bay_e, 1.0f - sstep(kVerge, kBlend, ad));
     // Beside the service station (terrain.h kStationEdge; terrain_rm_noise_road.glsl rm_highway -
@@ -1893,7 +2074,7 @@ bool bake(glm::vec2 center, std::vector<uint8_t>& A, std::vector<uint8_t>& B, gl
             if (nearest_but(J.j.x, J.j.y, kFieldMaxD, d, h, sj, li, J.line) && nearest_but(J.j.x + side.x * 4.0f, J.j.y + side.y * 4.0f, kFieldMaxD, d, h, sv, li, J.line)) dir = sv < sj ? -1.0f : 1.0f;
             o[1].w = sg;
             o[2] = glm::vec4(sj - s_ref, dir, J.s0 - s_ref, 0.0f);
-            o[3] = glm::vec4(0.0f);
+            o[3] = glm::vec4(J.km, 0.0f, 0.0f, 0.0f);      // ([3].x: the width class of the road it leaves - road_field.glsl rm_jn_km)
         }
     }
     for (int j = 0; j < N; ++j)
@@ -2046,13 +2227,29 @@ int hospital_road_line() { return ready() ? g_hospital_road : -1; }
 int shoreside_road_line() { return ready() ? g_shoreside_road : -1; }
 int depot_road_line() { return ready() ? g_depot_road : -1; }
 int quarry_road_line() { return ready() ? g_quarry_road : -1; }
+int hill_track_line() { return ready() ? g_hill_track : -1; }
+bool hill_pullout(glm::vec2& centre, glm::vec2& along, glm::vec2& out) { centre = g_pull_c; along = g_pull_along; out = g_pull_out; return ready() && g_pull_on; }
+bool in_track_works(float x, float z, float margin) {
+    if (!ready() || g_hill_track < 0) return false;
+    float d = 0.0f, h = 0.0f, s = 0.0f; int li = 0;
+    if (!nearest_but(x, z, kFieldMaxD, d, h, s, li, -1) || std::abs(g_lines[size_t(li)].k - kCutK) > 0.005f) return false;
+    const float ad = bay_ad(std::abs(d), bay_widen(x, z)), xm = ad * kCutK;      // (its pull-out: the bed reaches further - bay_ad)
+    if (xm < kVerge * kCutK + cut_track::kDitchW + margin) return true;           // (the bed, its shoulders, the ditch)
+    if (in_span(uint32_t(li), s)) return false;                                   // (under its bridge the land is as it was)
+    const float hn = world_ground_height_natural(x, z, g_wl, 9);
+    // (the earthwork: where the carved ground leaves the land - here, or `margin` nearer the line, the land taken as level)
+    if (std::abs(cut_track::carve(hn, h, ad, kCutK) - hn) > 0.12f) return true;
+    return margin > 0.0f && std::abs(cut_track::carve(hn, h, std::max(ad - margin / kCutK, 0.0f), kCutK) - hn) > 0.12f;
+}
 bool on_dirt(float x, float z) {
     float d = 0.0f, h = 0.0f, s = 0.0f; int li = 0;
     if (!nearest_but(x, z, kFieldMaxD, d, h, s, li, -1)) return false;
     if (std::abs(g_lines[size_t(li)].k - kTrackK) < 0.005f) return std::abs(d) < kVerge + 0.5f;      // (the race track: loose to its shelf's edge)
-    if (std::abs(g_lines[size_t(li)].k - kDirtK) > 0.005f || std::abs(d) > kPaved + 0.4f) return false;
+    if (std::abs(g_lines[size_t(li)].k - kCutK) < 0.005f && std::abs(d) > kVerge + 0.5f) return false;      // (a cut track: loose to its shoulder's edge)
+    const bool cut = std::abs(g_lines[size_t(li)].k - kCutK) < 0.005f;
+    if (!cut && (std::abs(g_lines[size_t(li)].k - kDirtK) > 0.005f || std::abs(d) > kPaved + 0.4f)) return false;
     for (const Junction& J : g_jns)
-        if (J.kind == Junction::kDirtMouth && J.line == li && jn_uv(x, z, J).x < kPaved + road_surface::kDirtApron) return false;      // (its mouth's asphalt apron)
+        if (J.kind == Junction::kDirtMouth && J.line == li && jn_uv(x, z, J).x < kPaved * J.km + road_surface::kDirtApron * std::max(J.km, 0.5f)) return false;      // (its mouth's asphalt apron)
     return true;
 }
 bool interchange(float len[4]) {

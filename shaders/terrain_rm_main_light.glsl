@@ -689,6 +689,20 @@
     // A highway's surface (hw_* from terrain_rm_main_ground.glsl; rm_hw_asphalt).
     // [road 2026-12-03] (the fringe beyond the verge: dull trodden ground and litter where the blades begin thin)
     if (hw_fringe > 0.001) mate = mix(mate, mix(vec3(0.075, 0.078, 0.042), mate * 0.6, 0.4) * mix(0.8, 1.2, tile_noise2(pos.xz, 1.3, vec2(61.0))), 0.7 * hw_fringe);
+    // [hill track 2026-12-04] A cut track's banks (hw_bank / hw_fill: terrain_rm_main_ground.glsl): the CUT is fresh subsoil -
+    // ochre-brown earth with stones standing out of it, banded where the layers run, paler toward its top, a few roots
+    // and tufts hanging over its rim; the FILL is spoil the land's cover has partly taken back: earth in patches
+    // through a thinner, duller green.
+    if (hw_bank + hw_fill > 0.001) {
+        float n1 = tile_noise2(pos.xz, 1.1, vec2(17.0)), n2 = tile_noise2(pos.xz, 4.3, vec2(5.0));
+        float layer = 0.5 + 0.5 * sin(pos.y * 5.2 + 3.0 * n1);
+        vec3 sub = mix(vec3(0.205, 0.150, 0.095), vec3(0.245, 0.195, 0.130), layer * 0.6 + 0.4 * n2) * mix(0.82, 1.15, n1);
+        sub = mix(sub, vec3(0.20, 0.19, 0.17) * mix(0.7, 1.2, n2), smoothstep(0.62, 0.78, tile_noise2(pos.xz, 6.0, vec2(31.0))));      // (stones in it)
+        sub = mix(sub, mix(vec3(0.055, 0.068, 0.030), mate * 0.6, 0.3), smoothstep(0.55, 0.8, tile_noise2(pos.xz, 0.7, vec2(9.0))) * 0.55);      // (tufts that have slid down / taken root)
+        mate = mix(mate, sub, hw_bank * 0.92);
+        vec3 spoil = mix(mate * vec3(0.85, 0.80, 0.70), vec3(0.165, 0.130, 0.090) * mix(0.8, 1.2, n2), smoothstep(0.45, 0.70, n1) * 0.75);
+        mate = mix(mate, spoil, hw_fill * 0.8);
+    }
     if (hw_pave + hw_verge + hw_dbody > 0.001) {
         vec3 grav = rm_at_albedo(kRmMatGravel, gv_at, hw_lod + 0.6) * 0.50;
         grav *= mix(0.78, 1.12, tile_noise2(pos.xz, 0.6, vec2(2.0))) * vec3(1.0, 0.97, 0.92);

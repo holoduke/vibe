@@ -82,6 +82,7 @@ void VulkanEngine::place_bridges() {
         // has its 2 m, a kerb to keep a wheel on it, and no walkway, lamps or centre line.
         const float wk = highway::line_width(line);
         const bool  lane = wk < 0.75f;
+        const bool  cut = std::abs(wk - highway::kCutK) < 0.005f;      // (the hill track's: a plain concrete deck - no asphalt, no paint)
         const float kPave = highway::kPaved * wk;
         const float kHalf = kPave + (lane ? 0.55f : 1.1f);
         const float kWeb0 = kHalf * 0.5f, kWeb1 = kHalf * 0.36f, kDeep = lane ? 1.35f : 2.25f;
@@ -114,7 +115,7 @@ void VulkanEngine::place_bridges() {
         struct Seg { float o0, y0, o1, y1; int mat; glm::vec2 out; float tile; };       // (offset across, height from the crown)
         std::vector<Seg> prof;
         for (float sd : { -1.0f, 1.0f }) {
-            prof.push_back({ 0.0f, 0.0f, sd * kPave, -cf, 0, { 0.0f, 1.0f }, 3.0f });                       // asphalt
+            prof.push_back({ 0.0f, 0.0f, sd * kPave, -cf, cut ? 1 : 0, { 0.0f, 1.0f }, 3.0f });              // asphalt (a cut track: concrete)
             if (slab) { prof.push_back({ sd * kPave, -cf, sd * kPave, -cf - 0.5f, 0, { sd, 0.0f }, 3.0f }); continue; }
             prof.push_back({ sd * kPave, -cf, sd * kPave, -cf + 0.15f, 1, { -sd, 0.0f }, 4.0f }); // kerb
             prof.push_back({ sd * kPave, -cf + 0.15f, sd * kHalf, -cf + 0.15f, 1, { 0.0f, 1.0f }, 4.0f });  // walkway
@@ -134,6 +135,7 @@ void VulkanEngine::place_bridges() {
             }
             // markings: the edge lines, and the centre line's dashes (4 m in every 12)
             for (float sd : { -1.0f, 1.0f }) {
+                if (cut) break;
                 if (const float inner = inner_at(A); inner != 0.0f && sd == inner && (i % 3) != 0) continue;
                 const float o0 = sd * (lane ? kPave - 0.31f : 5.02f), o1 = sd * (lane ? kPave - 0.21f : 5.17f), y = -highway::cross_fall(5.1f) + 0.012f;
                 quad(paint, A.p + A.r * o0 + up * y, B.p + B.r * o0 + up * y, B.p + B.r * o1 + up * y, A.p + A.r * o1 + up * y, up, glm::vec2(0.0f), glm::vec2(1.0f));

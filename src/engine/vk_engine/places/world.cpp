@@ -455,7 +455,8 @@ void VulkanEngine::init_world() {
             const bool base_ok = terrain_baseline_heights_.size() == hm.heights.size();
             for (int li = 0; li < highway::line_count(); ++li) {
                 const std::vector<glm::vec3>& P = highway::line_points(li);
-                const float reach = highway::kBlend * highway::line_width(li) + 2.0f;
+                // (a cut track's banks reach as far as the field: cut_track.h carve)
+                const float reach = (std::abs(highway::line_width(li) - highway::kCutK) < 0.005f ? highway::kFieldMaxD : highway::kBlend) * highway::line_width(li) + 2.0f;
                 glm::vec2 lo(1e9f), hi(-1e9f);
                 for (const glm::vec3& p : P) if (std::abs(p.x) < 1040.0f && std::abs(p.z) < 1040.0f) { lo = glm::min(lo, glm::vec2(p.x, p.z)); hi = glm::max(hi, glm::vec2(p.x, p.z)); }
                 if (hi.x < lo.x) continue;
