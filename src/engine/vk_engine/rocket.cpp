@@ -29,6 +29,7 @@
 #include "engine/log.h"
 #include "engine/terrain.h"
 #include "engine/highway.h"
+#include "engine/vk_engine/road_tone.h"
 #include "engine/gpu_particles.h"
 #include "engine/globe.h"
 #include "engine/net/net.h"
@@ -558,6 +559,8 @@ void VulkanEngine::place_parking() {
         world_.meshes.push_back(std::move(m));
     };
     game::LevelMesh asphalt = start(kTexAsphalt, glm::vec3(0.92f));
+    // (the access road and its mouth are one paving with the coast road: road_tone.h - the car park's slab is its own)
+    game::LevelMesh road = start(kTexAsphalt, kRoadMeshTint);
     game::LevelMesh paint = start(-1, glm::vec3(0.80f, 0.80f, 0.77f));
     game::LevelMesh kerb = start(24, glm::vec3(1.0f));
     game::LevelMesh steel = start(-5, glm::vec3(0.30f, 0.31f, 0.33f));
@@ -610,9 +613,9 @@ void VulkanEngine::place_parking() {
         };
         for (size_t i = 1; i < prof.size(); ++i) {
             const float xa = prof[i - 1].x, xb = prof[i].x, ya = prof[i - 1].y, yb = prof[i].y;
-            quad(asphalt, { xa, ya, az0 }, { xa, ya, az1 }, { xb, yb, az1 }, { xb, yb, az0 }, 3.0f);
-            quad(asphalt, { xa, ya - 2.8f, az1 }, { xb, yb - 2.8f, az1 }, { xb, yb, az1 }, { xa, ya, az1 }, 3.0f);
-            quad(asphalt, { xb, yb - 2.8f, az0 }, { xa, ya - 2.8f, az0 }, { xa, ya, az0 }, { xb, yb, az0 }, 3.0f);
+            quad(road, { xa, ya, az0 }, { xa, ya, az1 }, { xb, yb, az1 }, { xb, yb, az0 }, 3.0f);
+            quad(road, { xa, ya - 2.8f, az1 }, { xb, yb - 2.8f, az1 }, { xb, yb, az1 }, { xa, ya, az1 }, 3.0f);
+            quad(road, { xb, yb - 2.8f, az0 }, { xa, ya - 2.8f, az0 }, { xa, ya, az0 }, { xb, yb, az0 }, 3.0f);
             drive_pads_.push_back({ xa, az0, xb, az1, ya, yb });
             // (a walker's floor on it)
             world_.aabbs.push_back({ glm::vec3(xa, std::min(ya, yb) - 2.8f, az0), glm::vec3(xb, 0.5f * (ya + yb), az1) });
@@ -637,11 +640,16 @@ void VulkanEngine::place_parking() {
                 if (glm::cross(b - a, d - a).y < 0.0f) quad(m, a, d, c, b, tile); else quad(m, a, b, c, d, tile);
             };
             // (0.9 m ON the coast road's asphalt: its drawn edge is ragged, and verge showed between the two)
-            const float lap = 0.9f;
+            // (2026-12-04: the coast road has a MOUTH here now - engine/highway.cpp, Junction kTagLaunch: the ground
+            //  draws the junction's paving and breaks the edge line, so the mesh ends a hand short of the coast
+            //  road's edge instead of lying on it - a sheet on the road the ground draws reads as a patch with a lip)
+            bool has_mouth = false;
+            for (const highway::Junction& J : highway::junctions()) has_mouth = has_mouth || (J.on && J.kind == highway::Junction::kMouth && J.tag == highway::Junction::kTagLaunch);
+            const float lap = has_mouth ? -0.10f : 0.9f;
             for (int i = 0; i < 12; ++i) {
                 const float za = glm::mix(az0, az1, float(i) / 12.0f), zb = glm::mix(az0, az1, float(i + 1) / 12.0f);
                 const float ea = edge_x(za) + lap, eb = edge_x(zb) + lap;
-                up(asphalt, { road_x - 0.05f, top(road_x, za), za }, { road_x - 0.05f, top(road_x, zb), zb }, { eb, top(eb, zb), zb }, { ea, top(ea, za), za }, 3.0f);
+                up(road, { road_x - 0.05f, top(road_x, za), za }, { road_x - 0.05f, top(road_x, zb), zb }, { eb, top(eb, zb), zb }, { ea, top(ea, za), za }, 3.0f);
             }
             for (float sd : { -1.0f, 1.0f }) {                      // north, south
                 const float ze = sd < 0.0f ? az0 : az1;             // the access road's edge
@@ -653,13 +661,14 @@ void VulkanEngine::place_parking() {
                     const float a0 = 1.5708f * float(i) / float(n), a1 = 1.5708f * float(i + 1) / float(n);
                     const glm::vec2 p0 = arc(a0, R), p1 = arc(a1, R);
                     const float e0 = std::max(edge_x(p0.y), p0.x) + lap, e1 = std::max(edge_x(p1.y), p1.x) + lap;
-                    up(asphalt, { p0.x, top(p0.x, p0.y), p0.y }, { p1.x, top(p1.x, p1.y), p1.y }, { e1, top(e1, p1.y), p1.y }, { e0, top(e0, p0.y), p0.y }, 3.0f);
+                    up(road, { p0.x, top(p0.x, p0.y), p0.y }, { p1.x, top(p1.x, p1.y), p1.y }, { e1, top(e1, p1.y), p1.y }, { e0, top(e0, p0.y), p0.y }, 3.0f);
                     // (its rim down into the ground)
-                    quad(asphalt, { p0.x, top(p0.x, p0.y) - 0.6f, p0.y }, { p1.x, top(p1.x, p1.y) - 0.6f, p1.y }, { p1.x, top(p1.x, p1.y), p1.y }, { p0.x, top(p0.x, p0.y), p0.y }, 3.0f);
-                    quad(asphalt, { p1.x, top(p1.x, p1.y) - 0.6f, p1.y }, { p0.x, top(p0.x, p0.y) - 0.6f, p0.y }, { p0.x, top(p0.x, p0.y), p0.y }, { p1.x, top(p1.x, p1.y), p1.y }, 3.0f);
+                    quad(road, { p0.x, top(p0.x, p0.y) - 0.6f, p0.y }, { p1.x, top(p1.x, p1.y) - 0.6f, p1.y }, { p1.x, top(p1.x, p1.y), p1.y }, { p0.x, top(p0.x, p0.y), p0.y }, 3.0f);
+                    quad(road, { p1.x, top(p1.x, p1.y) - 0.6f, p1.y }, { p0.x, top(p0.x, p0.y) - 0.6f, p0.y }, { p0.x, top(p0.x, p0.y), p0.y }, { p1.x, top(p1.x, p1.y), p1.y }, 3.0f);
                     // the edge line round the corner
                     const glm::vec2 q0 = arc(a0, R + 0.25f), q1 = arc(a1, R + 0.25f), r0 = arc(a0, R + 0.37f), r1 = arc(a1, R + 0.37f);
-                    if (i < n - 1)
+                    if (i < n - 3)       // (it ends 20 degrees short of the coast road: its tip lay on the rim over the verge)
+                       
                         up(paint, { q0.x, top(q0.x, q0.y) + 0.012f, q0.y }, { q1.x, top(q1.x, q1.y) + 0.012f, q1.y }, { r1.x, top(r1.x, r1.y) + 0.012f, r1.y }, { r0.x, top(r0.x, r0.y) + 0.012f, r0.y }, 1.0f);
                 }
                 home_grass_cuts_.push_back(glm::vec4(C.x - 0.4f, std::min(ze, C.y) - 0.4f, xe + 1.0f, std::max(ze, C.y) + 0.4f));
@@ -774,7 +783,8 @@ void VulkanEngine::place_parking() {
         lamp_lights_.push_back(glm::vec3(lp.x, T + 6.2f, lp.y));
         world_.aabbs.push_back({ glm::vec3(lp.x - 0.1f, T, lp.y - 0.1f), glm::vec3(lp.x + 0.1f, T + 6.6f, lp.y + 0.1f) });
     }
-    finish(asphalt); finish(paint); finish(kerb); finish(steel); finish(lamp); finish(fence);
+    finish(asphalt);
+    finish(road); finish(paint); finish(kerb); finish(steel); finish(lamp); finish(fence);
 }
 
 // The car park at the castle lane's end (terrain.h kCastlePark; its terrace: world.cpp): 26 x

@@ -9,6 +9,7 @@
 // deck and both parapets) and for a vehicle (highway::deck in its ground patch, jeep.cpp).
 #include "engine/vk_engine/internal.h"
 #include "engine/highway.h"
+#include "engine/vk_engine/road_tone.h"
 #include "engine/terrain.h"
 #include "game/level.h"
 
@@ -37,8 +38,8 @@ void VulkanEngine::place_bridges() {
         m.emissive = glm::vec3(emissive); m.full_emissive = emissive.a > 0.5f;
         return m;
     };
-    game::LevelMesh asphalt = start(kTexAsphalt, glm::vec3(0.60f, 0.62f, 0.66f));      // (the tone the road in the ground has)
-    game::LevelMesh sheet_asphalt = start(kTexAsphalt, glm::vec3(0.52f, 0.54f, 0.58f));      // (a ramp's sheet: lying in the open it read lighter than the road in the ground beside it)
+    game::LevelMesh asphalt = start(kTexAsphalt, kRoadMeshTint);      // (the tone the road in the ground has)
+    game::LevelMesh sheet_asphalt = start(kTexAsphalt, kRoadSheetTint);      // (a ramp's sheet: lying in the open it read lighter than the road in the ground beside it)
     game::LevelMesh concrete = start(24, glm::vec3(1.04f, 1.03f, 1.0f));
     game::LevelMesh paint = start(-1, glm::vec3(0.80f, 0.80f, 0.77f));
     game::LevelMesh steel = start(-5, glm::vec3(0.34f, 0.35f, 0.37f));

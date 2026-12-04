@@ -75,7 +75,8 @@ static_assert(sizeof(PushConstants) == 256, "push constant layout");
 //     → +64 (hw_jn[8] -> [12]: a third junction, the mouth of the quarry's dirt road; 2026-12-03).
 //     → +128 (hw_jn[12] -> [20]: a fourth and a fifth record - a bus bay, Shoreside's mouth on the south highway; 2026-12-03).
 //     → +16 (layout_end: the block's last member, the check of exe against shaders folder; 2026-12-04).
-static_assert(sizeof(SceneUBO) == 14256 + sizeof(places::GpuStamps) + 33 * 16 + 64 + 128 + 16, "scene ubo layout");
+//     → +64 (hw_jn[20] -> [24]: a sixth record, the launch site's mouth; 2026-12-04).
+static_assert(sizeof(SceneUBO) == 14256 + sizeof(places::GpuStamps) + 33 * 16 + 64 + 128 + 16 + 64, "scene ubo layout");
 static_assert(offsetof(SceneUBO, layout_end) + sizeof(glm::vec4) == sizeof(SceneUBO), "layout_end is the scene block's last member: add new members before it");      // (+ where people stand: people_info, people_blob)
 // was:      // (+ the level's ground shapes, 2026-12-01)
 static_assert(sizeof(places::GpuStamps) == 16 * (1 + 4 * places::kGpuStamps + 2 * places::kGpuShapes), "the stamps: vec4s only");

@@ -1241,10 +1241,34 @@ void build(float water_level) {
             const glm::vec3 p = glm::mix(a, b, f);
             if (p.x < airfield::kGateX || p.x > airfield::kGateX + 200.0f) continue;
             Junction J;
+            J.tag = Junction::kTagAirfield;
             J.on = true; J.kind = Junction::kMouth; J.line = -1;
             J.j = glm::vec2(p.x, p.z); J.w = glm::vec2(-1.0f, 0.0f);      // (the access road runs straight west along z = kGateZ)
             J.k = 6.0f / kPaved;                                           // (12 m of asphalt: two lanes)
             J.stop_side = -1.0f;                                           // (the half that drives east, up to the highway: v < 0)
+            for (float& h : J.hs) h = p.y;
+            g_jns.push_back(J);
+            break;
+        }
+    }
+    // ... and the launch site's access road (2026-12-04; vk_engine/rocket.cpp place_parking: a slab of asphalt 7.2 m
+    // wide along z = kLaunchSiteZ - 96, from the car park east to the coast road). It had no record: its mesh lapped
+    // 0.9 m onto the coast road instead - a lighter patch with a lip, the coast road's edge line running on behind
+    // it. A mouth as the airfield's: the ground draws the junction's paving and corners and breaks the edge line.
+    // VIBE_NO_LAUNCH_MOUTH=1: none (as before).
+    if (!g_lines.empty() && !std::getenv("VIBE_NO_JUNCTION") && !std::getenv("VIBE_NO_LAUNCH_MOUTH") && int(g_jns.size()) < kJnMax) {
+        const Line& H = g_lines[0];
+        const float zc = kLaunchSiteZ - 96.0f;
+        for (size_t i = 0; i + 1 < H.p.size(); ++i) {
+            const glm::vec3 a = H.p[i], b = H.p[i + 1];
+            if ((a.z - zc) * (b.z - zc) > 0.0f || std::abs(b.z - a.z) < 1e-4f) continue;
+            const glm::vec3 p = glm::mix(a, b, (zc - a.z) / (b.z - a.z));
+            if (p.x < kLaunchSiteX + 70.0f || p.x > kLaunchSiteX + 290.0f) continue;
+            Junction J;
+            J.on = true; J.kind = Junction::kMouth; J.tag = Junction::kTagLaunch; J.line = -1;
+            J.j = glm::vec2(p.x, p.z); J.w = glm::vec2(-1.0f, 0.0f);      // (the access road runs straight west)
+            J.k = 3.6f / kPaved;                                           // (7.2 m of asphalt)
+            J.stop_side = -1.0f;                                           // (the half that drives east, up to the coast road)
             for (float& h : J.hs) h = p.y;
             g_jns.push_back(J);
             break;

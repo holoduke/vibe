@@ -198,12 +198,14 @@ inline float bay_ad(float ad, float widen) {
     const float a = std::max(kBayIn, ad - widen), t = std::clamp((a - 5.5f) / 3.0f, 0.0f, 1.0f);
     return a - 0.5f * widen * t * t * (3.0f - 2.0f * t);
 }
-constexpr int   kJnMax = 5;
+constexpr int   kJnMax = 6;                             // (6 since 2026-12-04: the launch site's access road has a mouth of its own)
 constexpr float kJnMouthU = 12.0f;                    // a mouth's paving from J out to here (the model's beyond)
 struct Junction {
     enum Kind { kLane = 1, kMouth = 2, kDirtMouth = 3, kBay = 4, kSideMouth = 5 };
+    enum Tag { kTagAirfield = 0, kTagLaunch = 1 };
     bool      on = false;
     int       kind = kLane;
+    int       tag = 0;             // whose mouth (kMouth): kTagAirfield, kTagLaunch - each model builds its own last stretch
     float     stop_side = 0.0f;    // the stop line across the whole road (0), or only where v has this sign
     int       line = 1;            // the side road
     glm::vec2 j{0.0f}, w{0.0f};    // J (x, z) and the way the lane leaves, home coordinates

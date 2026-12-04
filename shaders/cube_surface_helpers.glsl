@@ -556,6 +556,13 @@ vec2 surface_rough_metal(int tex_idx, bool foliage, bool mesh_draw) {
         case 23: return vec2(0.27, 1.0);   // the rocket's stainless hull
         case 24: return vec2(0.86, 0.0);   // concrete
         case 27: return vec2(0.14, 0.0);   // polished concrete (the airfield's and the launch pad's floors): sealed and buffed - a floor that mirrors the room (the owner: "a nice reflective floor"; it was the default 0.78, matt)
+        // ASPHALT AS A MESH (2026-12-04, "it must join perfectly"): 32 the road's own texture (kTexAsphalt: a bridge's
+        // deck, an access road, a mouth - vk_engine/road_tone.h), 38 the scanned set (forecourts, aprons). The road
+        // the GROUND draws has a sheen (terrain_rm_main_gi.glsl "A highway's sheen": the sky in it toward the
+        // horizon, the sun's glare) - a mesh of the same asphalt at the default 0.78 was matt beside it, and the
+        // line where the two met showed from every low angle.
+        case 32: return vec2(0.50, 0.0);
+        case 38: return vec2(0.56, 0.0);
         default: return vec2(0.78, 0.0);   // rock / stone clutter etc.
     }
 }

@@ -31,6 +31,7 @@
 #include "engine/terrain.h"
 #include "engine/log.h"
 #include "engine/highway.h"
+#include "engine/vk_engine/road_tone.h"
 #include "engine/globe.h"
 #include "engine/gltf_loader.h"
 
@@ -207,6 +208,7 @@ const AfMat kAfMats[] = {
     { "a_conc",     24, { 0.98f, 0.97f, 0.93f }, 7.5f, {}, false, false },
     { "a_conc_f",   27, { 0.92f, 0.92f, 0.92f }, 4.5f, { 0.03f, 0.03f, 0.03f }, false, false },
     { "a_asph",     38, { 0.78f, 0.78f, 0.80f }, 4.0f, {}, false, false },
+    { "a_asph_road", 32 /* = VulkanEngine::kTexAsphalt, which is private */, { kRoadMeshTint.x, kRoadMeshTint.y, kRoadMeshTint.z }, kRoadMeshTile, {}, false, false },      // (the last stretch to the coast road: one paving with it)
     { "a_joint",    -1, { 0.10f, 0.10f, 0.10f }, 1.0f, {}, false, false },
     { "a_rubber",   -1, { 0.035f, 0.035f, 0.036f }, 1.0f, {}, false, false },
     { "a_paint_w",  -1, { 0.80f, 0.80f, 0.78f }, 1.0f, {}, false, false },
@@ -388,13 +390,13 @@ void VulkanEngine::airfield_init() {
     // rocket.cpp) - and going down to it over its last 0.8 m: flush where it meets the junction's
     // paving, whatever height the coast road has there. Cars drive on it (pads, 2 m each).
     for (const highway::Junction& J : highway::junctions()) {
-        if (!J.on || J.kind != highway::Junction::kMouth) continue;
+        if (!J.on || J.kind != highway::Junction::kMouth || J.tag != highway::Junction::kTagAirfield) continue;
         const float wl = rt_.water_level;
         const int oct = std::clamp(rt_.terrain_raymarch_octaves, 4, 24);
         airfield::t_no_dip = true;           // (the paving's own skin over the dip, where the stretch begins)
         auto gy = [&](float x, float z) { const float h = world_ground_height(x, z, wl, oct); return h + std::max(0.0f, raymarch_ground_relief(x, z, h, wl)); };
         const float x0 = 1504.4f, x1 = J.j.x - highway::kJnMouthU + 0.6f;      // (u along the side road is in metres)
-        game::MeshGroup asph{ "a_asph", {} }, paint{ "a_paint_w", {} };
+        game::MeshGroup asph{ "a_asph_road", {} }, paint{ "a_paint_w", {} };      // (a_asph_road: the tone of the road in the ground - road_tone.h)
         const int n = std::max(2, int((x1 - x0) / 0.5f));
         const float zs[5] = { -436.0f, -433.0f, -430.0f, -427.0f, -424.0f };
         auto off = [&](float) { return 0.04f; };       // (it goes down to the coast road at the mouth's end, below)

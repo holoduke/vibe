@@ -23,6 +23,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/server_world.h"
 #include "engine/highway.h"
+#include "engine/vk_engine/road_tone.h"
 #include "engine/log.h"
 #include "npc/npc.h"
 #include "npc/traffic_centre.h"
@@ -162,6 +163,9 @@ void VulkanEngine::signals_setup() {
                 ap.bmin = glm::vec3(1e9f); ap.bmax = glm::vec3(-1e9f);
                 for (const auto& v : ap.verts) { ap.bmin = glm::min(ap.bmin, v.p); ap.bmax = glm::max(ap.bmax, v.p); }
                 dress_group(ap, "g_asphalt");
+                // (one paving with the road the ground draws up to it: road_tone.h - the gate's own asphalt, a
+                //  lighter scanned set, made a line across the lane under the portal)
+                ap.tex_albedo = ap.tex_normal = kTexAsphalt; ap.tint = kRoadMeshTint; ap.fallback = kRoadMeshTint * 0.25f;
                 std::vector<CastleMeshGpu> one{ make_mesh_part(ap) };
                 build_mesh_part_blas(one);
                 one[0].xf = one[0].xf_prev = glm::mat4(1.0f);

@@ -118,7 +118,7 @@ void VulkanEngine::gates_setup() {
     }
     if (!G.field) {
         bool mouth = false;
-        for (const highway::Junction& J : highway::junctions()) mouth = mouth || (J.on && J.kind == highway::Junction::kMouth);
+        for (const highway::Junction& J : highway::junctions()) mouth = mouth || (J.on && J.kind == highway::Junction::kMouth && J.tag == highway::Junction::kTagAirfield);
         if (!mouth) return;
         G.field = true;
         // THE AIRBASE (tools/airfield/make_airfield.py gate(): the island between the lanes at x 1440 .. 1452, a
