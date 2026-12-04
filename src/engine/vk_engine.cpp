@@ -216,6 +216,19 @@ void VulkanEngine::init() {
     // FBM (when raymarch is enabled) or the default FastNoiseLite path.
     // Peek just that one flag here.
     preload_terrain_raymarch_flag(); tm("preload_terrain_raymarch_flag");
+    // The first-start landscape shader is one compile of half a minute: asked for NOW, so that it runs while
+    // the world is built (vk_pipelines.h "the early pass"). With a filled cache it is nothing.
+    // VIBE_NO_EARLY_SHADERS=1: as before.
+    if (!std::getenv("VIBE_NO_EARLY_SHADERS")) {
+        vkpipe::set_early_pass(true);
+        init_descriptors();
+        vkpipe::set_early_pass(false);
+        init_pipeline();                      // (the mesh shaders' builds, 12 s each on a first start: also under the world's time. It needs the layout only.)
+        vkpipe::set_early_pass(true);
+        init_terrain_raymarch_pipeline();
+        vkpipe::set_early_pass(false);
+        tm("early shaders");
+    }
     // Kick off JPG decodes for the world texture set BEFORE init_world
     // starts the multi-second terrain mesh + chunk upload. The decodes
     // run on worker threads while the main thread is busy with terrain;
@@ -304,7 +317,8 @@ void VulkanEngine::init() {
     }
     mem_mark("rt + descriptors");
     loader::stage(loader::kShaders);
-    init_pipeline(); tm("init_pipeline");
+    if (!vert_module_) init_pipeline();
+    tm("init_pipeline");
     init_voxel(); tm("init_voxel");
     init_doors(); tm("init_doors");
     init_sun_horizon(); tm("init_sun_horizon");          // before the deferred / fog sets that bind it

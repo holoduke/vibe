@@ -93,6 +93,9 @@ int g_roll_clip = 0;
 //  model in other paint; each still gets meshes of its own, its damage dents them - then dropped)
 std::map<std::string, std::vector<game::MeshGroup>> g_mesh_file_cache;
 bool g_mesh_file_cache_on = false;
+// (... and a kind's body AFTER it is cut for its pieces: the same cut for every colour of the kind - 15 to 65 ms each,
+//  five of the seventeen cars at start-up are a kind seen before. 2026-12-04)
+std::map<std::string, std::vector<game::MeshGroup>> g_body_cut_cache;
 std::vector<game::MeshGroup> car_mesh_groups(const std::string& path) {
     if (!g_mesh_file_cache_on) return game::load_mesh_groups(path.c_str());
     auto it = g_mesh_file_cache.find(path);
@@ -498,7 +501,7 @@ void VulkanEngine::init_jeep() {
         t.max_steer = 0.58f; t.brake_torque = 16000.0f; t.handbrake_torque = 20000.0f;
         t.wheel_mass = 90.0f; t.grip = 0.92f; t.drag = 2.2f;
     }, -1.0f);
-    g_mesh_file_cache_on = false; g_mesh_file_cache.clear();
+    g_mesh_file_cache_on = false; g_mesh_file_cache.clear(); g_body_cut_cache.clear();
     if (jeep_all_.empty()) return;
     // HANDLING, 2026-11-27 ("feels a bit sluggish, as if gravity is too low"). Every kind: it
     // falls at 1.45 g (lands sooner off a crest, floats less), springs a little stiffer and
@@ -738,10 +741,19 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             }
         }
         size_t before = 0, after = 0;
+        const std::string cut_key = dir + "|" + json;
+        const auto cut_it = g_mesh_file_cache_on ? g_body_cut_cache.find(cut_key) : g_body_cut_cache.end();
+        if (cut_it != g_body_cut_cache.end()) {
+            for (const auto& g : body_groups) before += g.mesh.idx.size() / 3;
+            body_groups = cut_it->second;
+            for (const auto& g : body_groups) after += g.mesh.idx.size() / 3;
+        } else {
         for (auto& g : body_groups) {
             before += g.mesh.idx.size() / 3;
             for (const auto& pl : planes) split_by_plane(g.mesh, pl.axis, pl.at, pl.lo, pl.hi);
             after += g.mesh.idx.size() / 3;
+        }
+        if (g_mesh_file_cache_on) g_body_cut_cache[cut_key] = body_groups;
         }
         log::infof("[jeep] %s: body cut along %zu planes for the pieces (%zu -> %zu triangles)", dir.c_str(), planes.size(), before, after);
     } JTM();

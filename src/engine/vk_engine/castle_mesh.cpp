@@ -130,6 +130,16 @@ void VulkanEngine::init_castle_meshes() {
             if (!lm.verts.empty() && !lm.idx.empty() && !no_lod && !lm.sway && lm.tex_albedo != -3)
                 asks.push_back({ reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size() });
         prepare_mesh_lods_many(asks);
+        // (the far versions: their arrays, then THEIR levels the same way - a first-ever start made those one by one)
+        std::vector<MeshLodAsk> far_asks;
+        for (size_t lmi = 0; lmi < world_.meshes.size(); ++lmi) {
+            if (pstream_->lm_place[lmi] < 0) continue;
+            PlaceStreamState::prep_far(*this, lmi);
+            const game::LevelMesh& fm = pstream_->prep[lmi].fm;
+            if (!pstream_->prep[lmi].whole && !pstream_->prep[lmi].fine && !fm.idx.empty())
+                far_asks.push_back({ reinterpret_cast<const Vertex*>(fm.verts.data()), fm.verts.size(), fm.idx.data(), fm.idx.size() });
+        }
+        prepare_mesh_lods_many(far_asks);
     }
     for (size_t lmi = 0; lmi < world_.meshes.size(); ++lmi) {
         const auto& lm = world_.meshes[lmi];
@@ -572,6 +582,7 @@ void VulkanEngine::PlaceStreamState::setup(VulkanEngine& E) {
     if (const char* e = std::getenv("VIBE_PLACE_OUT")) { const float v = float(std::atof(e)); if (v > S.r_in) S.r_out = v; }
     S.places.clear();
     S.lm_place.assign(E.world_.meshes.size(), -1);
+    S.prep.clear(); S.prep.resize(E.world_.meshes.size());
     if (S.off) return;
     // The place a mesh stands in: the SMALLEST outline its box's middle is in (a place inside a larger one is
     // its own stream). Not an outline of a square kilometre or more: that is a district, not a place to load
@@ -597,6 +608,38 @@ void VulkanEngine::PlaceStreamState::setup(VulkanEngine& E) {
     }
 }
 
+// The far version of world_.meshes[lmi] as arrays: which level, and only the corners it uses. No GPU work, so
+// that all of them can be made first and their own levels of detail then read - or made - on all cores.
+void VulkanEngine::PlaceStreamState::prep_far(VulkanEngine& E, size_t lmi) {
+    PlaceStreamState& S = *E.pstream_;
+    game::LevelMesh& lm = E.world_.meshes[lmi];
+    FarPrep& F = S.prep[lmi];
+    F.done = true;
+    F.fine = lm.show_m > 0.0f && lm.show_m < S.r_in;      // (fine detail: not drawn from far anyway - no far version)
+    MeshLods L;
+    int lvl = -1;
+    if (!F.fine) {
+        L = build_mesh_lods_cached(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size());
+        for (int k = 0; k < L.levels; ++k) if (L.count[k] >= 3 && (lvl < 0 || L.error[k] <= kFarError)) lvl = k;
+        // (nothing coarser, or what there is saves under a third: the part stays whole, as before)
+        if (lvl < 0 || size_t(L.count[lvl]) * 3 > lm.idx.size() * 2) { F.whole = true; return; }
+    }
+    // (the part's material, bounds and switches without its arrays)
+    std::vector<game::LevelVertex> keep_v; std::vector<uint32_t> keep_i;
+    keep_v.swap(lm.verts); keep_i.swap(lm.idx);
+    F.fm = lm;
+    keep_v.swap(lm.verts); keep_i.swap(lm.idx);
+    if (F.fine) return;
+    std::vector<uint32_t> remap(lm.verts.size(), 0xFFFFFFFFu);
+    F.fm.idx.reserve(L.count[lvl]);
+    for (uint32_t i = 0; i < L.count[lvl]; ++i) {
+        const uint32_t v = L.indices[size_t(L.first[lvl]) + i];
+        uint32_t& r = remap[v];
+        if (r == 0xFFFFFFFFu) { r = uint32_t(F.fm.verts.size()); F.fm.verts.push_back(lm.verts[v]); }
+        F.fm.idx.push_back(r);
+    }
+}
+
 // The far version of world_.meshes[lmi], kept in S.far_ver by the slot the caller is about to fill; returns
 // the slot's part: empty (no vertex buffer), or - when the part has nothing coarser worth having - the part
 // itself, whole and resident (then it is taken out of its place's stream).
@@ -605,30 +648,13 @@ VulkanEngine::CastleMeshGpu VulkanEngine::PlaceStreamState::make_far(VulkanEngin
     game::LevelMesh& lm = E.world_.meshes[lmi];
     const size_t slot = E.castle_meshes_.size();
     if (S.far_ver.size() <= slot) { S.far_ver.resize(slot + 1); S.fresh.resize(slot + 1, 0); }
-    const bool fine = lm.show_m > 0.0f && lm.show_m < S.r_in;      // (fine detail: not drawn from far anyway - no far version)
-    MeshLods L;
-    int lvl = -1;
-    if (!fine) {
-        L = build_mesh_lods_cached(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size());
-        for (int k = 0; k < L.levels; ++k) if (L.count[k] >= 3 && (lvl < 0 || L.error[k] <= kFarError)) lvl = k;
-        // (nothing coarser, or what there is saves under a third: the part stays whole, as before)
-        if (lvl < 0 || size_t(L.count[lvl]) * 3 > lm.idx.size() * 2) { S.lm_place[lmi] = -1; return E.make_mesh_part(lm); }
-    }
-    // (the part's material, bounds and switches without its arrays)
-    std::vector<game::LevelVertex> keep_v; std::vector<uint32_t> keep_i;
-    keep_v.swap(lm.verts); keep_i.swap(lm.idx);
-    game::LevelMesh fm = lm;
-    keep_v.swap(lm.verts); keep_i.swap(lm.idx);
+    FarPrep& F = S.prep[lmi];
+    if (!F.done) prep_far(E, lmi);
+    if (F.whole) { S.lm_place[lmi] = -1; F = FarPrep{}; return E.make_mesh_part(lm); }
+    const bool fine = F.fine;
+    game::LevelMesh& fm = F.fm;
     CastleMeshGpu shell{};
     if (!fine) {
-        std::vector<uint32_t> remap(lm.verts.size(), 0xFFFFFFFFu);
-        fm.idx.reserve(L.count[lvl]);
-        for (uint32_t i = 0; i < L.count[lvl]; ++i) {
-            const uint32_t v = L.indices[size_t(L.first[lvl]) + i];
-            uint32_t& r = remap[v];
-            if (r == 0xFFFFFFFFu) { r = uint32_t(fm.verts.size()); fm.verts.push_back(lm.verts[v]); }
-            fm.idx.push_back(r);
-        }
         S.far_ver[slot] = E.make_mesh_part(fm);
         S.far_tris += fm.idx.size() / 3;
         shell = S.far_ver[slot];
@@ -639,6 +665,7 @@ VulkanEngine::CastleMeshGpu VulkanEngine::PlaceStreamState::make_far(VulkanEngin
         shell = one[0];
         E.destroy_mesh_parts(one);
     }
+    F = FarPrep{};
     S.full_tris += lm.idx.size() / 3;
     // The slot: the part's own fields, no buffers, no levels - and the mesh's real counts (the static
     // clusters ask them when they take the part: cluster_draw.cpp).

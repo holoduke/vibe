@@ -56,6 +56,7 @@ void VulkanEngine::init_pipeline() {
         .setLayoutCount = 1, .pSetLayouts = &scene_desc_set_layout_,
         .pushConstantRangeCount = 1, .pPushConstantRanges = &pc,
     };
+    if (!pipeline_layout_)       // (made already by the early pass: init_terrain_raymarch_pipeline)
     vk_check(vkCreatePipelineLayout(device_, &plci, nullptr, &pipeline_layout_),
              "vkCreatePipelineLayout");
 
@@ -288,11 +289,29 @@ static bool g_rm_variant_ok[3] = { false, false, false };
 static vkpipe::GraphicsPipelineConfig g_water_plane_cfg;
 static bool g_water_plane_ok = false;
 
+static bool g_lite_asked_early = false;
+
 void VulkanEngine::init_terrain_raymarch_pipeline() {
     std::string sd = VIBE_SHADER_DIR;
-    terrain_raymarch_vert_module_ = vkpipe::load_shader_module(
+    // THE EARLY PASS (vk_pipelines.h early_pass; VulkanEngine::init before init_world): the first-start landscape
+    // builds are asked for now - with a pipeline layout made here from the scene set's layout (the same lines as
+    // init_pipeline, which then keeps it) - and everything else of this function waits for its usual call.
+    const bool early = vkpipe::early_pass();
+    if (early && !pipeline_layout_ && scene_desc_set_layout_) {
+        VkPushConstantRange pc{};
+        pc.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+        pc.offset = 0;
+        pc.size = sizeof(PushConstants);
+        VkPipelineLayoutCreateInfo plci{};
+        plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        plci.setLayoutCount = 1; plci.pSetLayouts = &scene_desc_set_layout_;
+        plci.pushConstantRangeCount = 1; plci.pPushConstantRanges = &pc;
+        vk_check(vkCreatePipelineLayout(device_, &plci, nullptr, &pipeline_layout_), "vkCreatePipelineLayout (early)");
+    }
+    if (early && !pipeline_layout_) return;
+    if (!terrain_raymarch_vert_module_) terrain_raymarch_vert_module_ = vkpipe::load_shader_module(
         device_, sd + "/terrain_raymarch.vert.spv");
-    terrain_raymarch_frag_module_ = vkpipe::load_shader_module(
+    if (!early) terrain_raymarch_frag_module_ = vkpipe::load_shader_module(
         device_, sd + "/terrain_raymarch.frag.spv");
 
     vkpipe::GraphicsPipelineConfig cfg{};
@@ -314,8 +333,10 @@ void VulkanEngine::init_terrain_raymarch_pipeline() {
     cfg.enable_vrs = vrs_supported_;
 
     // The small first-start build: ready at once, drawn until the full shader is.
-    terrain_raymarch_lite_module_ = vkpipe::load_shader_module(device_, sd + "/terrain_raymarch_lite.frag.spv");
-    if (terrain_raymarch_lite_module_) {
+    const bool lite_asked = g_lite_asked_early;      // (by the early pass: its builds are on their way)
+    g_lite_asked_early = false;
+    if (!terrain_raymarch_lite_module_) terrain_raymarch_lite_module_ = vkpipe::load_shader_module(device_, sd + "/terrain_raymarch_lite.frag.spv");
+    if (terrain_raymarch_lite_module_ && !lite_asked) {
         vkpipe::GraphicsPipelineConfig li = cfg;
         li.frag = terrain_raymarch_lite_module_;
         vkpipe::build_graphics_pipeline_startup(device_, li, &terrain_raymarch_lite_pipeline_);      // (set at the end of init)
@@ -325,6 +346,7 @@ void VulkanEngine::init_terrain_raymarch_pipeline() {
             vkpipe::build_graphics_pipeline_startup(device_, li, &terrain_raymarch_lite_lr_pipeline_);
         }
     }
+    if (early) { g_lite_asked_early = terrain_raymarch_lite_module_ != VK_NULL_HANDLE; return; }
     // The low-resolution march (frame.cpp "march pre-pass"): a cut-down build of the same
     // shader, one R32F output, no depth. Small: the driver compiles it at once.
     tr_->march_module = vkpipe::load_shader_module(device_, sd + "/terrain_march_lo.frag.spv");

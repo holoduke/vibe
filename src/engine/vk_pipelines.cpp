@@ -588,6 +588,10 @@ std::vector<StartupBuild> g_startup;
 bool g_startup_done = false;
 }  // namespace
 
+namespace { bool g_early_pass = false; }
+void set_early_pass(bool on) { g_early_pass = on; }
+bool early_pass() { return g_early_pass; }
+
 void build_graphics_pipeline_startup(VkDevice device, const GraphicsPipelineConfig& cfg, VkPipeline* out) {
     static const bool old_way = std::getenv("VIBE_STARTUP_BUILDS_OLD") != nullptr;
     if (old_way || g_startup_done) { *out = build_graphics_pipeline(device, cfg); return; }

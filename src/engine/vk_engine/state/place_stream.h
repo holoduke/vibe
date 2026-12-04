@@ -60,6 +60,9 @@ struct VulkanEngine::PlaceStreamState {
         double t_ask = 0.0;
     };
     std::vector<Place> places;
+    // (start-up only: a streamed mesh's far version before it is on the card - prep_far, then make_far)
+    struct FarPrep { game::LevelMesh fm; bool fine = false, whole = false, done = false; };
+    std::vector<FarPrep> prep;                  // by world_.meshes index
     std::vector<int> lm_place;                  // by world_.meshes index: its place, -1 = resident
     std::vector<CastleMeshGpu> far_ver;             // by castle_meshes_ slot (no vertex buffer: no far version)
     std::vector<uint8_t> fresh;                 // by slot: made just now, its ray-tracing structure perhaps not built yet
@@ -73,6 +76,7 @@ struct VulkanEngine::PlaceStreamState {
     static constexpr size_t kFrameTris = 60000; // made a frame while a place comes in
 
     static void setup(VulkanEngine& E);                                         // which mesh belongs to which place
+    static void prep_far(VulkanEngine& E, size_t lmi);                          // the far version's corners and triangles (no GPU work)
     static CastleMeshGpu make_far(VulkanEngine& E, size_t lmi, int place);      // the far version + the slot's empty part
     static void prime(VulkanEngine& E);                                         // the places round the player, whole, now
     static void tick(VulkanEngine& E);                                          // once a frame

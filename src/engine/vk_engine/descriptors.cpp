@@ -73,6 +73,11 @@ static void scene_layout_check() {
 
 void VulkanEngine::init_descriptors() {
     scene_layout_check();
+    // THE EARLY PASS (2026-12-04; vk_pipelines.h early_pass): only the set's LAYOUT is made - it needs nothing but
+    // the list of bindings below - so that the first-start landscape shader can be compiled while the world is
+    // built. The call at its usual place then makes everything else and keeps this layout.
+    const bool early = vkpipe::early_pass();
+    if (!early) {
     // Scene UBO buffer.
     {
         VkBufferCreateInfo bci{
@@ -134,6 +139,7 @@ void VulkanEngine::init_descriptors() {
     };
     vk_check(vkCreateDescriptorPool(device_, &pci, nullptr, &scene_desc_pool_),
              "scene desc pool");
+    }
 
     // Bindings: 0=UBO, 1=TLAS, 2=materials, 3=albedo[N], 4=normal[N],
     //           5=prev_transforms, 6=heightmap shadow, 7=sun shadow map,
@@ -571,9 +577,11 @@ void VulkanEngine::init_descriptors() {
         .pNext = &lfi, .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT,
         .bindingCount = uint32_t(all_bindings.size()), .pBindings = all_bindings.data(),
     };
+    if (!scene_desc_set_layout_)
     vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr,
                                          &scene_desc_set_layout_),
              "scene desc set layout");
+    if (early) return;
 
     VkDescriptorSetAllocateInfo ai{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,

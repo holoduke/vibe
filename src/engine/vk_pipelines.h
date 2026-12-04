@@ -134,6 +134,12 @@ int compile_jobs();
 // finish; nothing between the two may read *out; the shader modules must live until the finish (the
 // engine's are members, freed at shutdown). After the finish it is the plain synchronous build.
 // VIBE_STARTUP_BUILDS_OLD=1: as before, each built where it is asked for.
+// THE EARLY PASS (2026-12-04): VulkanEngine::init() calls init_descriptors and
+// init_terrain_raymarch_pipeline once BEFORE the world is built, with this set: the first makes only the
+// scene set's layout, the second the pipeline layout and the first-start landscape builds (36 s of compile
+// on a first-ever start, which then runs under the world's 20 s instead of after it).
+void set_early_pass(bool on);
+bool early_pass();
 void build_graphics_pipeline_startup(VkDevice device, const GraphicsPipelineConfig& cfg, VkPipeline* out);
 void startup_builds_finish();
 // At shutdown: the builds still waiting for their turn are not started (their futures give
