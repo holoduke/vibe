@@ -41,6 +41,10 @@ struct Params {
     float crush_g = 30.0f;                                 // the load, in the car's own weights, its structure gives way at (0: every beam at 1.2 % strain, as before 2026-12-04)
     float crush_paths = 8.0f;                              // the beams that carry that load side by side
     float crush_min = 0.0015f;                             // the least strain a beam yields at
+    // THE CORE (2026-12-04, round 3): part of the mass is moved off the shell's corners into one hidden point
+    // per station, inside the shell (engine, seats, people, fuel), so that the roll inertia is `core_roll` times
+    // a solid box of the body's size; 0: all the mass on the shell, as before (also VIBE_CAR_CORE=0).
+    float core_roll = 1.0f;
 };
 
 // Something the body touches (World::collide): `p` the point on the car, `q` the point on what it
@@ -89,9 +93,11 @@ public:
     float rpm() const { return rpm_; }
     int   gear() const { return gear_; }
     bool  asleep() const { return asleep_; }
-    const std::vector<glm::vec3>& nodes() const { return x_; }                   // (relative to origin())
+    // the shell's points (relative to origin()): never the hidden core points (Params::core_roll)
+    std::vector<glm::vec3> nodes() const { return std::vector<glm::vec3>(x_.begin(), x_.begin() + std::ptrdiff_t(ns_)); }
     glm::vec3 origin() const { return org_; }
-    std::vector<glm::vec3> nodes_world() const { std::vector<glm::vec3> o(x_); for (auto& p : o) p += org_; return o; }
+    std::vector<glm::vec3> nodes_world() const { std::vector<glm::vec3> o(x_.begin(), x_.begin() + std::ptrdiff_t(ns_)); for (auto& p : o) p += org_; return o; }
+    float core_share() const { return core_share_; }                             // (the share of the mass in the hidden core; tests)
     const Params& params() const { return P_; }
 
     void teleport(const glm::mat4& pose);
@@ -115,6 +121,7 @@ public:
     bool take_overload(std::vector<float>& per_point, std::vector<glm::vec3>& local);
     std::vector<Hit>& hits() { return hits_; }
     int trips() const { return trips_; }                                         // (wheels stopped sideways by a kerb so far; tests)
+    bool wheel_held(int w) const { return w >= 0 && w < 4 && held_[w]; }       // (a wheel held against a kerb's face now; tests)
 
     // tests and logs
     float max_beam_strain() const;
@@ -140,7 +147,17 @@ private:
     void wake() { asleep_ = false; still_t_ = 0.0f; }
 
     Params P_;
+    // the points: the shell's ns_ (P_.nodes, what the damage, the contacts and the drawn flex see), then the hidden
+    // core's, one per station, each held at a fixed mix of its station's four corners (core_w_) - it follows dents,
+    // adds no stiffness, and carries mass where the shell has none
     std::vector<glm::vec3> x0_, x_, v_;
+    size_t ns_ = 0;
+    std::vector<glm::vec4> core_w_;                        // per core point: the weights of its station's corners 0..3
+    float core_share_ = 0.0f;
+    void solve_core();
+    float tied_m(size_t n) const;                                           // (a corner and its share of the core: the mass a push on it meets)
+    void  tie_add(size_t n, glm::vec3 d, std::vector<glm::vec3>& to) const;    // (add d to the corner, its share of d to its core)
+    std::vector<glm::vec3> with_core(const std::vector<glm::vec3>& shell) const;
     std::vector<float> m_, im_, rest_, rest0_;
     std::vector<float> yield_;                         // per beam: the strain it yields at (init: from the car's weight)
     std::vector<float> over_;                          // per point: the beams' overload (yield excess, m) since take_overload
@@ -165,6 +182,11 @@ private:
     bool  ghad_[4]{};
     bool  trip_ = true;                                    // a wheel met sideways by a kerb is stopped by it (VIBE_CAR_TRIP=0: it steps up, as before)
     int   trips_ = 0;
+    bool  trip_pivot_ = true;                              // ... and the foot held up as well: the car turns about it (VIBE_CAR_PIVOT=0: sideways only)
+    bool  held_[4]{};                                      // a wheel that tripped: held on the road it stood on, its foot against the kerb's face (step)
+    glm::vec3 held_p_[4]{}, held_n_[4]{}, held_dir_[4]{};  // (that road's plane - a world point and its normal -, the way into the face)
+    glm::vec3 held_top_[4]{}, held_q_[4]{};                // (the kerb's top as met, and where the foot met the face: world points)
+    float held_t_[4]{};
     bool  shove_ = true;                                   // car-to-car contacts flattened, standing faces slid along (VIBE_CAR_SHOVE=0: as before)
     bool  off_[4]{};                                    // the wheel has come off (wheel_off)
     float prev_comp_[4]{};

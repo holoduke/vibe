@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-877 hooks.
+880 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -48,10 +48,12 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_CAR_CAGE` | `engine/vk_engine/jeep.cpp` |  | The brush tyre and the stability helper (2026-12-04; off by default) |
 | `VIBE_CAR_CAM_LOW` | `engine/vk_engine/jeep.cpp` | VIBE_CAR_CAM_LOW=1: as it was.) | World sound and live engines (2026-11-30) |
 | `VIBE_CAR_CAM_OLD` | `engine/vk_engine/jeep.cpp` | tests: the chase view as before 2026-11-27 - no easing in a roll, the origin as pivot | Cars, 2026-11-27: burnout, speed in the view, the seat view, the chase view in a roll, handling, NPC cars on the ground, snow, head lights by day |
+| `VIBE_CAR_CORE` | `engine/cage_car.cpp` | VIBE_CAR_CORE=0: no hidden core mass in the driven car (all on the shell, as before 2026-12-04) | The car in a hit: crush, kerbs, walls (2026-12-04) |
 | `VIBE_CAR_CRUSH` | `engine/cage_car.cpp` |  | The car in a hit: crush, kerbs, walls (2026-12-04) |
 | `VIBE_CAR_FOV_BOOST` | `engine/vk_engine/jeep.cpp` |  | Cars, 2026-11-27: burnout, speed in the view, the seat view, the chase view in a roll, handling, NPC cars on the ground, snow, head lights by day |
 | `VIBE_CAR_FOV_SPEED` | `engine/vk_engine/jeep.cpp` |  | Cars, 2026-11-27: burnout, speed in the view, the seat view, the chase view in a roll, handling, NPC cars on the ground, snow, head lights by day |
 | `VIBE_CAR_OFFROAD` | `engine/vk_engine/jeep.cpp` |  | Cars: off-road springs, grip by the ground; damage - scratches, pieces that come off, dents (2026-11-27) |
+| `VIBE_CAR_PIVOT` | `engine/cage_car.cpp` | VIBE_CAR_PIVOT=0: a kerb stops the wheel's foot sideways only (the car turned about its middle and hopped, as before 2026-12-04 round 3) | The car in a hit: crush, kerbs, walls (2026-12-04) |
 | `VIBE_CAR_SHOVE` | `engine/cage_car.cpp` |  | The car in a hit: crush, kerbs, walls (2026-12-04) |
 | `VIBE_CAR_SOUND_GAIN` | `engine/vk_engine/jeep.cpp` |  | Car sound (2026-11-25) |
 | `VIBE_CAR_STAB` | `engine/tyre_brush.cpp` |  | The brush tyre and the stability helper (2026-12-04; off by default) |
@@ -375,6 +377,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_INTERCHANGE` | `engine/highway.cpp` |  | The south highway and its interchange (2026-11-30) |
 | `VIBE_NO_JET_ROAR` | `engine/vk_engine/vehicles/pilot.cpp`, `engine/vk_engine/vehicles/spacejets.cpp` | and its share of the recordings' roar, followed. VIBE_NO_JET_ROAR=1: the engine alone, as before. | World sound and live engines (2026-11-30) |
 | `VIBE_NO_JET_SHADOWS` | `engine/vk_engine/places/airfield.cpp` |  | The aircraft: exhaust and afterburner, wheels and struts, shadows (2026-11-27, night) |
+| `VIBE_NO_JOIN_FIT` | `engine/vk_engine/places/join_shots.cpp` | VIBE_NO_JOIN_FIT=1: a model's paving lies on the road as its script laid it (the lip, to compare) |  |
 | `VIBE_NO_JUNCTION` | `engine/highway.cpp` |  | The castle lane: one lane of asphalt along the river, its bridge, rocks and car park (2026-11-25) |
 | `VIBE_NO_LAMP_GLINT` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_NO_LAMP_SHADOWMAP` | `engine/vk_engine/core/descriptors.cpp` | A/B test hook |  |

@@ -37,35 +37,82 @@ void Car::init(const Params& p, const glm::mat4& pose) {
     for (bool& o : off_) o = false;
     const auto& d = P_.d;
     x0_ = P_.nodes;
-    const size_t N = x0_.size();
-    // THE MASS in the points: as much where the car is heavy - low (engine, frame, axles) and
-    // toward the end the weight sits over - so that its centre is at com_height and front_weight.
+    ns_ = x0_.size();
     const float zf = d.wheel_pos[0].z, zr = d.wheel_pos[2].z;
     const float ty = d.com_height, tz = zr + (zf - zr) * d.front_weight;
-    // (a weight per point: 1 + a (y - mean) + b (z - mean), a and b found by a few Newton steps, every
-    //  weight kept within 0.25 .. 4 of the mean: a centre of mass the points cannot reach is got as
-    //  near as that allows - never a point of almost no mass, which a blow would throw at any speed)
-    std::vector<float> w(N, 1.0f);
-    float ym = 0.0f, zm = 0.0f;
-    for (size_t i = 0; i < N; ++i) { ym += x0_[i].y; zm += x0_[i].z; }
-    ym /= float(N); zm /= float(N);
-    float ca = 0.0f, cb = 0.0f;
-    for (int it = 0; it < 12; ++it) {
-        for (size_t i = 0; i < N; ++i) w[i] = std::clamp(1.0f + ca * (x0_[i].y - ym) + cb * (x0_[i].z - zm), 0.25f, 4.0f);
-        float sw = 0.0f, my = 0.0f, mz = 0.0f, vy = 0.0f, vz = 0.0f;
-        for (size_t i = 0; i < N; ++i) { sw += w[i]; my += w[i] * x0_[i].y; mz += w[i] * x0_[i].z; }
-        my /= sw; mz /= sw;
-        for (size_t i = 0; i < N; ++i) { vy += w[i] * (x0_[i].y - my) * (x0_[i].y - my); vz += w[i] * (x0_[i].z - mz) * (x0_[i].z - mz); }
-        vy = std::max(vy / sw, 1e-4f); vz = std::max(vz / sw, 1e-4f);
-        ca += (ty - my) / vy * 0.8f; cb += (tz - mz) / vz * 0.8f;
+    // THE CORE (2026-12-04, round 3): with all its mass on the shell's 32 corners the car turned like a hollow
+    // box - its roll inertia was 1.2 - 2.2 times a solid box of its size (pitch and yaw 1.1 - 1.5): a kerb or a
+    // blow at the sill rolled it too little. A real car's mass is spread through it (engine, axles, seats,
+    // people), so part of it is moved into one hidden point per station, at the centre line and the height of
+    // the centre of mass, held at a fixed mix of that station's four corners (solve_core). How much: what
+    // brings the roll inertia to core_roll times a solid box of the body (the body's box from the cage's
+    // corners, as car_damage::build_cage sets them in from it). VIBE_CAR_CORE=0 / core_roll 0: none.
+    const int S = int(ns_ / 4);
+    core_w_.clear();
+    const char* ce = std::getenv("VIBE_CAR_CORE");      // VIBE_CAR_CORE=0: no hidden core mass in the driven car (all on the shell, as before 2026-12-04)
+    if (P_.core_roll > 0.0f && !(ce && ce[0] == '0') && ns_ % 4 == 0 && S >= 2) {
+        for (int s = 0; s < S; ++s) {
+            const glm::vec3* q = &x0_[size_t(4 * s)];
+            const float yl = 0.5f * (q[0].y + q[1].y), yu = 0.5f * (q[2].y + q[3].y);
+            const float t = yu - yl > 1e-3f ? std::clamp((ty - yl) / (yu - yl), 0.0f, 1.0f) : 0.0f;
+            core_w_.push_back(glm::vec4(0.5f * (1.0f - t), 0.5f * (1.0f - t), 0.5f * t, 0.5f * t));
+        }
+        for (int s = 0; s < S; ++s) {
+            const glm::vec4 cw = core_w_[size_t(s)];
+            glm::vec3 p(0.0f);
+            for (int k = 0; k < 4; ++k) p += cw[k] * x0_[size_t(4 * s + k)];
+            x0_.push_back(p);
+        }
     }
-    float sw = 0.0f;
-    for (float v : w) sw += v;
     M_ = std::max(d.mass, 100.0f);
-    m_.resize(N); im_.resize(N);
-    c0_ = glm::vec3(0.0f);
-    for (size_t i = 0; i < N; ++i) { m_[i] = M_ * w[i] / sw; im_[i] = 1.0f / m_[i]; c0_ += m_[i] * x0_[i]; }
-    c0_ /= M_;
+    // THE MASS in the points: as much where the car is heavy - low (engine, frame, axles) and
+    // toward the end the weight sits over - so that its centre is at com_height and front_weight.
+    // (a weight per point: its share x (1 + a (y - mean) + b (z - mean)), a and b found by a few Newton steps,
+    //  every weight kept within 0.25 .. 4 of its share: a centre of mass the points cannot reach is got as
+    //  near as that allows - never a point of almost no mass, which a blow would throw at any speed)
+    std::vector<float> w;
+    const auto fit = [&](float core) {      // (core: the share of the mass in the core points; returns the roll inertia)
+        const size_t N = x0_.size();
+        w.assign(N, 1.0f);
+        float ym = 0.0f, zm = 0.0f;
+        for (size_t i = 0; i < ns_; ++i) { ym += x0_[i].y; zm += x0_[i].z; }
+        ym /= float(ns_); zm /= float(ns_);
+        const float bs = (N > ns_ ? 1.0f - core : 1.0f) / float(ns_), bc = N > ns_ ? core / float(N - ns_) : 0.0f;
+        float ca = 0.0f, cb = 0.0f;
+        for (int it = 0; it < 12; ++it) {
+            for (size_t i = 0; i < N; ++i) w[i] = (i < ns_ ? bs : bc) * std::clamp(1.0f + ca * (x0_[i].y - ym) + cb * (x0_[i].z - zm), 0.25f, 4.0f);
+            float sw = 0.0f, my = 0.0f, mz = 0.0f, vy = 0.0f, vz = 0.0f;
+            for (size_t i = 0; i < N; ++i) { sw += w[i]; my += w[i] * x0_[i].y; mz += w[i] * x0_[i].z; }
+            my /= sw; mz /= sw;
+            for (size_t i = 0; i < N; ++i) { vy += w[i] * (x0_[i].y - my) * (x0_[i].y - my); vz += w[i] * (x0_[i].z - mz) * (x0_[i].z - mz); }
+            vy = std::max(vy / sw, 1e-4f); vz = std::max(vz / sw, 1e-4f);
+            ca += (ty - my) / vy * 0.8f; cb += (tz - mz) / vz * 0.8f;
+        }
+        float sw = 0.0f;
+        for (float v : w) sw += v;
+        m_.resize(N); im_.resize(N);
+        c0_ = glm::vec3(0.0f);
+        for (size_t i = 0; i < N; ++i) { m_[i] = M_ * w[i] / sw; im_[i] = 1.0f / m_[i]; c0_ += m_[i] * x0_[i]; }
+        c0_ /= M_;
+        float roll = 0.0f;      // (about the car's length, through the centre of mass)
+        for (size_t i = 0; i < N; ++i) { const glm::vec3 r = x0_[i] - c0_; roll += m_[i] * (r.x * r.x + r.y * r.y); }
+        return roll;
+    };
+    core_share_ = 0.0f;
+    if (x0_.size() > ns_) {
+        // the body's box: the cage's corners are set in from it by build_cage (the sills 0.15 of its height up,
+        // the roof 4 cm down); the widest corner is the body's side
+        glm::vec3 lo = x0_[0], hi = x0_[0];
+        for (size_t i = 0; i < ns_; ++i) { lo = glm::min(lo, x0_[i]); hi = glm::max(hi, x0_[i]); }
+        const float W = hi.x - lo.x, H = (hi.y - lo.y + 0.04f) / 0.85f;
+        const float want = P_.core_roll * M_ * (W * W + H * H) / 12.0f;
+        // (the roll inertia is near linear in the core's share: two fits find the share, a third is kept)
+        const float r0 = fit(0.0f), r5 = fit(0.5f);
+        core_share_ = r0 - r5 > 1e-3f ? std::clamp(0.5f * (r0 - want) / (r0 - r5), 0.0f, 0.75f) : 0.0f;
+        if (core_share_ <= 0.0f) { x0_.resize(ns_); core_w_.clear(); }
+    }
+    fit(core_share_);
+    const size_t N = x0_.size();
     rest_.resize(P_.beams.size());
     for (size_t b = 0; b < P_.beams.size(); ++b) rest_[b] = std::max(glm::distance(x0_[P_.beams[b].first], x0_[P_.beams[b].second]), 0.01f);
     rest0_ = rest_;
@@ -76,14 +123,16 @@ void Car::init(const Params& p, const glm::mat4& pose) {
     // and gave it back: 0.42 of the speed out of a wall at 60 km/h, a dent of 4 cm.
     yield_.assign(P_.beams.size(), kYieldStrain);
     trip_ = !env_off("VIBE_CAR_TRIP"); trips_ = 0;
+    trip_pivot_ = !env_off("VIBE_CAR_PIVOT");      // VIBE_CAR_PIVOT=0: a kerb stops the wheel's foot sideways only (the car turned about its middle and hopped, as before 2026-12-04 round 3)
     shove_ = !env_off("VIBE_CAR_SHOVE");
     for (bool& b : ghad_) b = false;
+    for (bool& b : held_) b = false;
     crush_ = P_.crush_g > 0.0f && !env_off("VIBE_CAR_CRUSH");
     if (crush_) {
         const float fy = P_.crush_g * 9.81f * M_ / std::max(P_.crush_paths, 1.0f);
         for (size_t b = 0; b < yield_.size(); ++b) yield_[b] = std::clamp(fy / (std::max(P_.chassis_k, 1.0f) * rest0_[b]), std::min(P_.crush_min, kYieldStrain), kYieldStrain);
     }
-    over_.assign(N, 0.0f);
+    over_.assign(ns_, 0.0f);
     x_.resize(N); v_.assign(N, glm::vec3(0.0f));
     // (the points are kept relative to an origin near them - org_, moved with the car every step: in
     //  world co-ordinates a kilometre and more from home a float holds a tenth of a millimetre, and a
@@ -93,7 +142,6 @@ void Car::init(const Params& p, const glm::mat4& pose) {
     // THE WHEELS: each hangs on the two lower points of its side at the stations either side of it
     grav_ = std::clamp(d.gravity, 4.0f, 30.0f);
     mu_ = d.grip * 1.08f * 9.81f / grav_;          // (the grip in m/s2 the numbers say, under any gravity: as Jolt's vehicle)
-    const int S = int(N / 4);
     const float com_z = c0_.z;
     for (int wi = 0; wi < 4; ++wi) {
         const int side = d.wheel_pos[wi].x < 0.0f ? 0 : 1;
@@ -130,7 +178,12 @@ void Car::init(const Params& p, const glm::mat4& pose) {
         tp.load_power = std::max(d.load_sensitivity, 0.0f);
         tp.slide_fade = std::clamp(0.05f + 1.2f * d.slide_drop, 0.0f, 0.6f) * (1.0f - 0.5f * std::clamp(d.flat_slide, 0.0f, 1.0f));
         tp.slide_ratio = 0.94f + 0.04f * std::clamp(d.flat_slide, 0.0f, 1.0f);
-        if (wi >= 2) tp.stiff_lat *= 1.10f;         // (the rear tyres a tenth stiffer across: at the limit the nose runs wide before the tail steps out)
+        // (half as stiff again across as the bench's tyre, the rear a third stiffer than the front: at 40 and a tenth, a
+        //  quick left-right at 100 km/h slid 4 - 7.5 degrees and took up to 0.9 s to settle, where the tyre before it
+        //  slid 1 - 2; at 60 and 1.32 it slides 0.6 - 4.8 and settles in 0.12 - 0.42 s, and its peak is the same (mu
+        //  below is set from the peak): round 3, 2026-12-04, tests/test_tyre_brush.cpp [tyre_bench])
+        tp.stiff_lat *= 1.5f;
+        if (wi >= 2) tp.stiff_lat *= 1.32f;         // (the rear tyres stiffer across: at the limit the nose runs wide before the tail steps out)
         tp.mu = 1.0f; tp.mu = mu_ / tyre::peak_share(tp);
         ts_[wi] = tyre::State{}; hold_[wi] = 1.0f;
     }
@@ -230,9 +283,45 @@ void Car::step(float dt, World& world) {
     // its axle is taken out, as one blow without bounce at half the face's height, on the whole car (the
     // pivot a tripped car turns over). All of it from 14 cm (the rim is against the stone), none under 5 cm
     // (the tyre's wall climbs that); nothing along the wheel's rolling direction - it rolls up a kerb.
+    // A WHEEL HELD AGAINST A KERB'S FACE (2026-12-04, round 3). The wheel is one ray down from its middle: once that
+    // middle passed the face, the ray stood the wheel on the kerb's top at once - its spring squeezed 15 cm in one
+    // step, met at the hard stop, and the car was thrown up and rolled back off the kerb (a hop, not a trip). A
+    // tyre that slid sideways into a kerb still stands on the road beside it, its side against the stone: so a
+    // wheel that tripped keeps the ground it had (the plane of the step before) and the face holds its foot - the
+    // foot's speed into the face is taken out each step, no bounce - until the car's own turning has lifted the
+    // foot over the kerb's top, the ground under it is no longer higher, or two seconds have gone.
+    for (int wi = 0; wi < 4; ++wi) {
+        if (!held_[wi]) continue;
+        held_t_[wi] += dt;
+        const glm::vec3 hp = held_p_[wi] - org_;
+        const glm::vec3 foot = mount_of(wi) - up * (wheel_[wi].len + d.wheel_radius);
+        // (let go: the hanging wheel clears the kerb's top - it hopped over -, or the foot has come 0.3 m back from the face;
+        //  both by the kerb as it was met, not by the ray: a car rolled over the kerb's edge looks past it, back at the road)
+        const bool climbed = glm::dot(foot - (held_top_[wi] - org_), held_n_[wi]) > 0.03f;
+        const bool back = glm::dot(foot - (held_q_[wi] - org_), held_dir_[wi]) < -0.30f;
+        if (climbed || back || held_t_[wi] > 2.0f || off_[wi] || glm::dot(up, held_n_[wi]) < 0.5f) { held_[wi] = false; ghad_[wi] = false; continue; }
+        gp_[wi] = hp; gn_[wi] = held_n_[wi]; ghit_[wi] = true;
+        const glm::vec3 fd = held_dir_[wi];
+        const glm::vec3 p = foot + held_n_[wi] * 0.07f;
+        const float vin = glm::dot(v_at(p), fd);
+        if (vin <= 0.0f) continue;
+        const glm::vec3 rr = p - c_;
+        const float kf = 1.0f / M_ + glm::dot(fd, glm::cross(Iinv_ * glm::cross(rr, fd), rr));
+        const glm::vec3 J = fd * (-vin / std::max(kf, 1e-9f));
+        const glm::vec3 dw = Iinv_ * glm::cross(rr, J);
+        for (size_t i = 0; i < x_.size(); ++i) v_[i] += J / M_ + glm::cross(dw, x_[i] - c_);
+        v_cm_ += J / M_; w_ += dw;
+    }
     if (trip_) {
+        // (hold wheel w on the road it stood on: its plane, the kerb's top as met, its foot at the face, the way in)
+        const auto hold = [&](int w, glm::vec3 dir, float rise) {
+            held_[w] = true; held_t_[w] = 0.0f;
+            held_p_[w] = gorg_ + gwas_[w]; held_n_[w] = gnwas_[w]; held_dir_[w] = dir;
+            held_top_[w] = org_ + gp_[w]; held_q_[w] = org_ + gp_[w] - gn_[w] * rise;
+            gp_[w] = held_p_[w] - org_; gn_[w] = held_n_[w];
+        };
         for (int wi = 0; wi < 4; ++wi) {
-            if (!ghit_[wi] || !ghad_[wi] || !wheel_[wi].contact || off_[wi]) continue;
+            if (!ghit_[wi] || !ghad_[wi] || !wheel_[wi].contact || off_[wi] || held_[wi]) continue;
             const glm::vec3 moved = (org_ - gorg_) + (gp_[wi] - gwas_[wi]);
             const float rise = glm::dot(moved, gnwas_[wi]);
             const float k = std::clamp((rise - 0.05f) / 0.09f, 0.0f, 1.0f);
@@ -242,16 +331,51 @@ void Car::step(float dt, World& world) {
             ax -= gn_[wi] * glm::dot(ax, gn_[wi]);
             if (glm::length2(ax) < 0.25f) continue;      // (the car on its side: no wheel's side to meet)
             ax = glm::normalize(ax);
-            const glm::vec3 p = gp_[wi] - gn_[wi] * (0.5f * rise);
+            // (where the blow acts: half way up the face; with the pivot (below) where the tyre stands on the road at the
+            //  face's foot - the stone stops its side, the road still carries it: that is the point the car turns over)
+            const glm::vec3 p = gp_[wi] - gn_[wi] * ((trip_pivot_ ? 1.0f : 0.5f) * rise);
             const float vs = glm::dot(v_at(p), ax);
-            if (std::abs(vs) < 1.0f || glm::dot(moved, ax) * vs <= 0.0f) continue;      // (toward the face, and not at a crawl)
+            if (std::abs(vs) < 1.0f || glm::dot(moved, ax) * vs <= 0.0f) {      // (toward the face, and not at a crawl)
+                // (the other wheel of that side met the kerb in the same step and has stopped this one's foot already:
+                //  it is held against the face all the same - else it stood on the kerb's top at once, as above)
+                if (trip_pivot_ && k > 0.5f && std::abs(glm::dot(moved, ax)) > 0.02f && std::abs(vs) < 1.0f) {
+                    hold(wi, glm::dot(moved, ax) > 0.0f ? ax : -ax, rise);
+                }
+                continue;
+            }
             const glm::vec3 rr = p - c_;
             const float ks = 1.0f / M_ + glm::dot(ax, glm::cross(Iinv_ * glm::cross(rr, ax), rr));
-            const glm::vec3 J = ax * (-k * vs / std::max(ks, 1e-9f));
+            glm::vec3 J = ax * (-k * vs / std::max(ks, 1e-9f));
+            // THE FOOT IS THE PIVOT (2026-12-04, round 3): stopping the foot only sideways turned the car about
+            // its centre of mass, so the kerb-side wheels were driven DOWN into the kerb at 4 - 5 m/s; their
+            // springs met that at the hard stop and threw the car up and back - the roll was turned into a hop
+            // (a saloon was not tipped by a 15 cm kerb below 58 km/h). The rim on the kerb's edge also holds the
+            // foot up: the blow is solved for both ways at once - the foot's speed along the axle taken out (by
+            // k), its speed down into the kerb taken out - so the car turns ABOUT the foot, its far side lifting,
+            // as a tripped car does. (Only ever a push up: where the answer would pull the foot down, the
+            // sideways part alone, as before. VIBE_CAR_PIVOT=0: the sideways part alone.)
+            if (trip_pivot_) {
+                const glm::vec3 u[2] = { ax, gn_[wi] };
+                const glm::vec3 vp = v_at(p);
+                const float a0 = glm::dot(vp, u[0]), a1 = glm::dot(vp, u[1]);
+                const float want0 = (1.0f - k) * a0, want1 = std::max(a1, 0.0f);
+                float K[2][2];
+                for (int i2 = 0; i2 < 2; ++i2)
+                    for (int j2 = 0; j2 < 2; ++j2) K[i2][j2] = glm::dot(u[i2], u[j2]) / M_ + glm::dot(u[i2], glm::cross(Iinv_ * glm::cross(rr, u[j2]), rr));
+                const float det = K[0][0] * K[1][1] - K[0][1] * K[1][0];
+                if (std::abs(det) > 1e-12f) {
+                    const float b0 = want0 - a0, b1 = want1 - a1;
+                    const float j0 = (K[1][1] * b0 - K[0][1] * b1) / det, j1 = (K[0][0] * b1 - K[1][0] * b0) / det;
+                    if (j1 > 0.0f) J = u[0] * j0 + u[1] * j1;
+                }
+            }
             const glm::vec3 dw = Iinv_ * glm::cross(rr, J);
             for (size_t i = 0; i < x_.size(); ++i) v_[i] += J / M_ + glm::cross(dw, x_[i] - c_);
             v_cm_ += J / M_; w_ += dw;
             ++trips_;
+            if (k > 0.5f && trip_pivot_) {      // (the rim is against the stone: the wheel keeps the road it stood on - above)
+                hold(wi, vs > 0.0f ? ax : -ax, rise);
+            }
             if (hits_.size() < 64) { Hit h; h.point = org_ + p; h.normal = vs > 0.0f ? ax : -ax; h.closing = k * std::abs(vs); h.fresh = true; hits_.push_back(h); }      // (the damage hears of it as of any blow)
         }
     }
@@ -267,7 +391,7 @@ void Car::step(float dt, World& world) {
         CContact k{};
         float best[3] = { 1e30f, 1e30f, 1e30f };
         int bi[3] = { 0, 0, 0 };
-        for (size_t i = 0; i < x_.size(); ++i) {
+        for (size_t i = 0; i < ns_; ++i) {
             const float dd = glm::distance2(x_[i], c.p - org_);
             if (dd >= best[2]) continue;
             int j = 2;
@@ -577,6 +701,7 @@ void Car::substep(float h) {
         const float v_front = glm::dot(v_at(0.5f * (mount[0] + mount[1])), across_f);
         tyre::Stability st;
         st.strength = d.stability;
+        st.band = 0.2f; st.linear = 8.0f;      // (sooner and firmer than the helper's own numbers (0.4, 4): the left-right at 100 settles in about half the time - round 3)
         stab_now_ = tyre::stability_yaw(st, v_rear, v_front, glm::dot(w_, up), glm::length(v_cm_), thr, nc);
         if (stab_now_ != 0.0f) {
             const glm::vec3 dw = up * (stab_now_ * h);
@@ -623,7 +748,7 @@ void Car::substep(float h) {
             //  quarter of it went - four times the length it gave in all)
             if (moved > 0.0f) { over_[P_.beams[b].first] += 4.0f * moved; over_[P_.beams[b].second] += 4.0f * moved; bent_ = true; }
         }
-    for (int it = 0; it < 2; ++it)
+    for (int it = 0; it < 2; ++it) {
         for (size_t b = 0; b < P_.beams.size(); ++b) {
             const size_t ia = P_.beams[b].first, ib = P_.beams[b].second;
             const glm::vec3 dd = x_[ib] - x_[ia];
@@ -634,6 +759,8 @@ void Car::substep(float h) {
             x_[ia] -= im_[ia] * dl * nn;
             x_[ib] += im_[ib] * dl * nn;
         }
+        if (!core_w_.empty()) solve_core();      // (the hidden core held at its station's corners)
+    }
     // THE DENTS ARE THE CAGE'S OWN (2026-11-27): a beam strained past its yield (1.2 %) keeps the excess -
     // its rest length moves by a quarter of the excess over the yield each substep (as the studied car's
     // beams do), within 0.5 .. 1.5 of how it was built. The
@@ -651,24 +778,37 @@ void Car::substep(float h) {
     }
     static thread_local std::vector<float> corr;
     corr.assign(cc_.size(), 0.0f);
+    glm::vec3 out_sum(0.0f); int out_n = 0;
     for (size_t k = 0; k < cc_.size(); ++k) {
         CContact& c = cc_[k];
         glm::vec3 xc(0.0f);
         for (int j = 0; j < 3; ++j) xc += c.w[j] * (x_[c.node[j]] + R_ * c.off[j]);
         // (what was already inside at the substep's start is pushed out at 1.5 m/s at most (as a physics engine's own depenetration: never a lift of metres in half a second, which was height - energy - put in): a car put into
         //  the ground, or pressed deep in a crash, comes out of it - it is not fired out of it)
+        // THE WAY OUT IS RIGID (2026-12-04, round 3): only what the point moved in during this substep is undone at the
+        // point; the push out of what was inside already (the 1.5 m/s) moves the whole car, as a change of place, given
+        // no speed (below). Pushed out at the point alone, it strained the beams round it every substep, and the cage
+        // gave that back as speed: a dented car lying against a wall was spun up to 4 rad/s and 7 m/s along it (54 kJ
+        // from nothing), a car in a wedge pressed down onto its bump stops (test_cage_crash, bent+marks).
         glm::vec3 xc0(0.0f);
         for (int j = 0; j < 3; ++j) xc0 += c.w[j] * (xp[c.node[j]] + R_ * c.off[j]);
         const float C0 = glm::dot(xc0 - c.q, c.n);
         const float target = std::min(0.0f, C0 + 1.5f * h);
-        const float C = glm::dot(xc - c.q, c.n) - target;
+        float here = target;
+        if (C0 < 0.0f) { if (target > C0) { out_sum += c.n * (target - C0); ++out_n; } here = C0; }
+        const float C = glm::dot(xc - c.q, c.n) - here;
         if (C >= 0.0f) continue;
         float den = 0.0f;
         for (int j = 0; j < 3; ++j) den += c.w[j] * c.w[j] * im_[c.node[j]];
         const float lam = -C / std::max(den, 1e-9f);
-        for (int j = 0; j < 3; ++j) x_[c.node[j]] += c.n * (c.w[j] * im_[c.node[j]] * lam);
+        for (int j = 0; j < 3; ++j) {
+            const size_t n = c.node[j];
+            const glm::vec3 d = c.n * (c.w[j] * im_[n] * lam);
+            tie_add(n, d, x_);      // (the core goes with its corner: tied_m)
+        }
         corr[k] = -C;
     }
+    if (out_n > 0) { const glm::vec3 dl = out_sum / float(out_n); for (size_t i = 0; i < N; ++i) { x_[i] += dl; xp[i] += dl; } }      // (the way out, rigid: no speed)
     // ---- the velocities from the positions; friction where it touches; the chassis' damping
     for (size_t i = 0; i < N; ++i) v_[i] = (x_[i] - xp[i]) / h;
     for (size_t k = 0; k < cc_.size(); ++k) {
@@ -694,7 +834,13 @@ void Car::substep(float h) {
         const float mu_c = c.ground ? c.mu * 0.25f * (surf_grip_[0] + surf_grip_[1] + surf_grip_[2] + surf_grip_[3]) : c.mu;
         if (vtl > 1e-4f) dv -= vt * (std::min(vtl, mu_c * corr[k] / h) / vtl);
         if (c.ground && vtl > 1e-4f) dv -= vt * std::min(1.0f, 20.0f * 0.25f * (surf_drag_[0] + surf_drag_[1] + surf_drag_[2] + surf_drag_[3]) * h);
-        for (int j = 0; j < 3; ++j) v_[c.node[j]] += dv * (c.w[j] / std::max(w2, 1e-6f));
+        for (int j = 0; j < 3; ++j) {
+            const size_t n = c.node[j];
+            const glm::vec3 dvn = dv * (c.w[j] / std::max(w2, 1e-6f));
+            // (the core was moved with its corner out of what it touches (tie_add): the speed of that move is taken
+            //  from it as from the corner - kept, it was speed put in: 2026-12-04 round 3, test_cage_crash)
+            tie_add(n, dvn, v_);
+        }
     }
     // (the rigid motion as it is now, after this substep's forces: only what moves against it is damped)
     glm::vec3 c2(0.0f), vc2(0.0f), L2(0.0f);
@@ -733,6 +879,7 @@ void Car::teleport(const glm::mat4& pose) {
     }
     org_ = glm::vec3(pose[3]);
     for (float& s : wspin_) s = 0.0f;
+    for (bool& b : held_) b = false;
     for (tyre::State& s : ts_) s = tyre::State{};
     q_ = glm::quat_cast(glm::mat3(pose));
     frame();
@@ -755,8 +902,9 @@ void Car::angular_impulse(glm::vec3 L) {
     wake();
 }
 
-void Car::set_shape(const std::vector<float>& rest, const std::vector<glm::vec3>& local) {
+void Car::set_shape(const std::vector<float>& rest, const std::vector<glm::vec3>& shell) {
     if (rest.size() != rest_.size()) return;
+    const std::vector<glm::vec3> local = shell.size() == ns_ ? with_core(shell) : shell;      // (the damage gives the shell's points: the core follows them)
     if (local.size() == x_.size()) {
         frame();
         glm::vec3 c(0.0f);
@@ -801,7 +949,7 @@ namespace vibe::cage_car {
 // against how it was built fitted by a parabola - the bend, metres per metre squared - both about
 // the centre of mass's z.
 void Car::compute_flex() {
-    const size_t N = x_.size();
+    const size_t N = ns_;
     const int S = int(N / 4);
     flex_ = glm::vec4(0.0f, 0.0f, c0_.z, c0_.y);
     if (S < 3) return;
@@ -855,8 +1003,8 @@ bool Car::take_bent(std::vector<glm::vec3>& local, std::vector<float>& rest) {
     if (!bent_ || morph_t_ > 0.0f) return false;      // (not while a dent is being taken: the damage has that shape already)
     bent_ = false;
     const glm::mat3 Rt = glm::transpose(R_);
-    local.resize(x_.size());
-    for (size_t i = 0; i < x_.size(); ++i) local[i] = Rt * (x_[i] - c_) + c0_;
+    local.resize(ns_);
+    for (size_t i = 0; i < ns_; ++i) local[i] = Rt * (x_[i] - c_) + c0_;
     rest = rest_;
     return true;
 }
@@ -872,8 +1020,8 @@ bool Car::take_overload(std::vector<float>& per_point, std::vector<glm::vec3>& l
     per_point = over_;
     std::fill(over_.begin(), over_.end(), 0.0f);
     const glm::mat3 Rt = glm::transpose(R_);
-    local.resize(x_.size());
-    for (size_t i = 0; i < x_.size(); ++i) local[i] = Rt * (x_[i] - c_) + c0_;
+    local.resize(ns_);
+    for (size_t i = 0; i < ns_; ++i) local[i] = Rt * (x_[i] - c_) + c0_;
     return true;
 }
 
@@ -881,19 +1029,35 @@ bool Car::take_overload(std::vector<float>& per_point, std::vector<glm::vec3>& l
 
 namespace vibe::cage_car {
 
-void Car::local_impulse(glm::vec3 J, glm::vec3 at, float radius) {
+// A CORNER AND ITS SHARE OF THE HIDDEN CORE (2026-12-04, round 3): the core is held at a mix of its station's corners,
+// so what moves one corner from outside - a contact, a blow - moves the core by the corner's weight in that mix: the
+// corner's mass as a push meets it is its own and that share of the core's.
+float Car::tied_m(size_t n) const {
+    const size_t s = n / 4;
+    return (n < ns_ && s < core_w_.size()) ? m_[n] + core_w_[s][int(n % 4)] * m_[ns_ + s] : m_[n];
+}
+void Car::tie_add(size_t n, glm::vec3 d, std::vector<glm::vec3>& to) const {
+    to[n] += d;
+    const size_t s = n / 4;
+    if (n < ns_ && s < core_w_.size()) to[ns_ + s] += core_w_[s][int(n % 4)] * d;
+}
+
+void Car::local_impulse(
+glm::vec3 J, glm::vec3 at, float radius) {
     if (!finite3(J) || !finite3(at) || radius <= 0.0f) return;
     const glm::vec3 p = at - org_;
     std::vector<float> w(x_.size(), 0.0f);
     float ws = 0.0f;
-    for (size_t i = 0; i < x_.size(); ++i) {
+    for (size_t i = 0; i < ns_; ++i) {
         const float d = glm::distance(x_[i], p);
         if (d >= radius) continue;
         const float k = 1.0f - d / radius;
-        w[i] = k * k * m_[i]; ws += w[i];
+        w[i] = k * k * tied_m(i); ws += w[i];
     }
     if (ws <= 0.0f) { impulse(J, at); return; }
-    for (size_t i = 0; i < x_.size(); ++i) if (w[i] > 0.0f) v_[i] += J * (w[i] / ws) * im_[i];
+    // (a corner moves with its share of the hidden core, as a contact moves it: on the light corner alone the same
+    //  blow drove a door in twice as far - 0.84 m against 0.42 m, an equal car at 60 km/h, round 3)
+    for (size_t i = 0; i < ns_; ++i) if (w[i] > 0.0f) tie_add(i, J * (w[i] / ws) / tied_m(i), v_);
     blow_t_ = 0.3f;
     wake();
 }
@@ -903,10 +1067,42 @@ void Car::local_impulse(glm::vec3 J, glm::vec3 at, float radius) {
 namespace vibe::cage_car {
 
 void Car::morph_to(const std::vector<glm::vec3>& local, float seconds) {
-    if (local.size() != x_.size()) return;
-    morph_ = local;
+    if (local.size() != ns_) return;
+    morph_ = with_core(local);      // (the shell's shape; the core follows it)
     morph_t_ = std::max(seconds, 1e-3f);
     wake();
+}
+
+}  // namespace vibe::cage_car
+
+namespace vibe::cage_car {
+
+// THE CORE'S SHAPE: the shell's points and, after them, each core point at its station's mix of corners.
+std::vector<glm::vec3> Car::with_core(const std::vector<glm::vec3>& shell) const {
+    std::vector<glm::vec3> o(shell);
+    for (size_t s = 0; s < core_w_.size() && shell.size() == ns_; ++s) {
+        glm::vec3 p(0.0f);
+        for (int k = 0; k < 4; ++k) p += core_w_[s][k] * shell[4 * s + size_t(k)];
+        o.push_back(p);
+    }
+    return o;
+}
+
+// THE CORE HELD (a position constraint, solved with the beams): each core point is where its mix of its station's
+// four corners says. The correction is shared by the inverse masses, so it moves no centre of mass and adds no
+// spin; the core follows a dent of its station and adds nothing that resists one.
+void Car::solve_core() {
+    for (size_t s = 0; s < core_w_.size(); ++s) {
+        const size_t c = ns_ + s, b = 4 * s;
+        const glm::vec4 cw = core_w_[s];
+        glm::vec3 mix(0.0f);
+        float den = im_[c];
+        for (int k = 0; k < 4; ++k) { mix += cw[k] * x_[b + size_t(k)]; den += cw[k] * cw[k] * im_[b + size_t(k)]; }
+        const glm::vec3 C = x_[c] - mix;
+        const glm::vec3 lam = C / std::max(den, 1e-12f);
+        x_[c] -= im_[c] * lam;
+        for (int k = 0; k < 4; ++k) x_[b + size_t(k)] += cw[k] * im_[b + size_t(k)] * lam;
+    }
 }
 
 }  // namespace vibe::cage_car

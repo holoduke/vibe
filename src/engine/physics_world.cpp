@@ -2012,7 +2012,7 @@ struct PhysicsWorld::VehicleImpl {
                 c.friction = r.mBodyID2 == v->obstacles ? 0.05f : 0.5f;
                 c.depth = r.mPenetrationDepth;
                 c.ground = r.mBodyID2 != v->obstacles;
-                for (const auto& kv : v->cars) if (kv.second.id == r.mBodyID2) { c.other = kv.first + 1u; c.friction = 0.25f; c.ground = false; break; }
+                for (const auto& kv : v->cars) if (kv.second.id == r.mBodyID2) { c.other = kv.first + 1u; c.friction = 0.10f; c.ground = false; break; }   // (painted steel on steel slides: 0.25 held a scraping car to the other, 2026-12-04)
                 out.push_back(c);
             }
         }
