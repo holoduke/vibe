@@ -552,8 +552,12 @@ TEST_CASE("the car on the brush tyre against the tyre before it: the numbers", "
         CHECK(r[1].corner_g > r[0].corner_g * 0.92f);
         CHECK(r[1].power_beta < std::max(r[0].power_beta * 1.25f, 12.0f));      // (the foot down on the lock: it steps out no further)
         CHECK(r[1].lane_settle < 1.0f);
-        CHECK(r[1].lane_beta < 7.0f);
-        CHECK(r[1].lift_beta < std::max(r[0].lift_beta * 1.25f, 5.0f));
+        // (2026-12-04, the soft tyre: a key's left-right at 100 may slide up to 12 degrees and lifting off at the limit
+        //  may step the tail out to 25 (more for a car that did before) - the reference game's car slides 11.7 and 32 there
+        //  (tests/test_car_compare.cpp); the limits of 7 and 5 were the stiff tyre's, that hardly slid at all. Still: it
+        //  settles within the second above, and it never spins.)
+        CHECK(r[1].lane_beta < 12.0f);
+        CHECK(r[1].lift_beta < std::max(r[0].lift_beta * 1.25f, 25.0f));
         CHECK(r[1].hand_turn > 0.9f * r[0].hand_turn);            // (the handbrake still turns the car)
     }
     std::printf("[tyre_bench] slope hold (handbrake + brake, 5 s after settling): moved m / fastest shake m/s\n");

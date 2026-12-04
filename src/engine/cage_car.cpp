@@ -27,6 +27,41 @@ float torque_curve(float pk, float r) {
 }
 }  // namespace
 
+
+tyre::Params brush_tyre(const PhysicsWorld::VehicleDesc& d, bool rear, float load_ref, float mu) {
+    tyre::Params tp;
+    tp.radius = d.wheel_radius; tp.load_ref = load_ref;
+    tp.load_power = std::max(d.load_sensitivity, 0.0f);
+    // A SOFT ROAD TYRE (2026-12-04, the comparison bench tests/test_car_compare.cpp): about 19 of its load per radian
+    // of slip angle at real weight (under the game's heavier fall the same push per angle is 19 x 9.81 / gravity of
+    // the load it carries here), front and rear alike - so it grips best at 10 - 15 degrees and turns in over a
+    // quarter of a second, and it keeps nearly all of that grip sliding on past the peak (a wide top, not a cliff).
+    // Before: 60 a radian at the front and 79 at the rear - the peak at 3 degrees, the car on rails until it let go
+    // at once; with the stiffness the steering's lock at speed was too small to show any slip, and a slide came with
+    // no warning. VIBE_OLD_TYRE_FEEL=1: as before (60 / 1.32, the slide's fall as below without the * 0.3 and + 0.05).
+    static const bool old_feel = std::getenv("VIBE_OLD_TYRE_FEEL") != nullptr;
+    const float flat = std::clamp(d.flat_slide, 0.0f, 1.0f);
+    tp.slide_fade = std::clamp(0.05f + 1.2f * d.slide_drop, 0.0f, 0.6f) * (1.0f - 0.5f * flat) * (old_feel ? 1.0f : 0.3f);
+    tp.slide_ratio = std::min(1.0f, 0.94f + 0.04f * flat + (old_feel ? 0.0f : 0.05f));
+    if (old_feel) tp.stiff_lat = 60.0f * (rear ? 1.32f : 1.0f);
+    else tp.stiff_lat = 19.0f * 9.81f / std::clamp(d.gravity, 4.0f, 30.0f);
+    tp.mu = 1.0f; tp.mu = mu / tyre::peak_share(tp);
+    return tp;
+}
+
+float brush_peak_angle(const PhysicsWorld::VehicleDesc& d) {
+    const float grav = std::clamp(d.gravity, 4.0f, 30.0f);
+    const tyre::Params tp = brush_tyre(d, false, 4000.0f, d.grip * 1.08f * 9.81f / grav);
+    const tyre::Surface road;
+    float best = 0.0f, at = 0.0f;
+    for (int i = 1; i <= 120; ++i) {
+        const float a = 0.005f * float(i);
+        const float f = std::abs(tyre::force(tp, road, tp.load_ref, 0.0f, std::tan(a), 0.0f, 20.0f * std::tan(a)).fy);
+        if (f > best * 1.002f) { best = f; at = a; }
+    }
+    return at;
+}
+
 namespace {
 // (a switch in the environment set to 0: the way it was before, for a comparison)
 bool env_off(const char* name) { const char* e = std::getenv(name); return e && e[0] == '0'; }
@@ -173,20 +208,8 @@ void Car::init(const Params& p, const glm::mat4& pose) {
         // THE BRUSH TYRE (tyre_brush.h): sized so that its peak is the grip the tyre before it had (mu_ x the
         // load), its numbers given at the weight this wheel carries; what it loses sliding fast is the kind's
         // slide_drop (and a little for every tyre); all-terrain tyres (flat_slide) hold on past the peak.
-        tyre::Params& tp = tp_[wi];
-        tp = tyre::Params{};
-        tp.radius = d.wheel_radius; tp.load_ref = std::max(load0_[wi], 100.0f);
-        tp.load_power = std::max(d.load_sensitivity, 0.0f);
-        tp.slide_fade = std::clamp(0.05f + 1.2f * d.slide_drop, 0.0f, 0.6f) * (1.0f - 0.5f * std::clamp(d.flat_slide, 0.0f, 1.0f));
-        tp.slide_ratio = 0.94f + 0.04f * std::clamp(d.flat_slide, 0.0f, 1.0f);
-        // (half as stiff again across as the bench's tyre, the rear a third stiffer than the front: at 40 and a tenth, a
-        //  quick left-right at 100 km/h slid 4 - 7.5 degrees and took up to 0.9 s to settle, where the tyre before it
-        //  slid 1 - 2; at 60 and 1.32 it slides 0.6 - 4.8 and settles in 0.12 - 0.42 s, and its peak is the same (mu
-        //  below is set from the peak): round 3, 2026-12-04, tests/test_tyre_brush.cpp [tyre_bench])
-        tp.stiff_lat *= 1.5f;
-        if (wi >= 2) tp.stiff_lat *= 1.32f;         // (the rear tyres stiffer across: at the limit the nose runs wide before the tail steps out)
-        tp.mu = 1.0f; tp.mu = mu_ / tyre::peak_share(tp);
-        ts_[wi] = tyre::State{}; hold_[wi] = 1.0f;
+        tp_[wi] = brush_tyre(d, wi >= 2, std::max(load0_[wi], 100.0f), mu_);
+        ts_[wi] = tyre::State{}; hold_[wi] = 1.0f; abs_[wi] = 1.0f;
     }
     wI_ = 0.5f * std::max(d.wheel_mass, 5.0f) * d.wheel_radius * d.wheel_radius;
     gear_ = 1; rpm_ = d.engine_idle_rpm; shift_t_ = -1.0f; over_t_ = 0.0f;
@@ -564,7 +587,7 @@ void Car::substep(float h) {
         if (Iw_[wi] > 0.0f && std::abs(Iw - Iw_[wi]) > 1e-3f) wspin_[wi] *= std::sqrt(Iw_[wi] / Iw);
         Iw_[wi] = Iw;
         wspin_[wi] += drive_[wi] / Iw * h;
-        float tb = (wi < 2 ? d.brake_torque : d.brake_torque * P_.brake_rear) * brake_;
+        float tb = (wi < 2 ? d.brake_torque : d.brake_torque * P_.brake_rear) * brake_ * abs_[wi];      // (abs_: the ABS, below)
         if (burnout_) tb = wi < 2 ? d.brake_torque : 0.0f;
         if (wi >= 2) tb += d.handbrake_torque * hand_;
         if (tb > 0.0f) {
@@ -642,6 +665,17 @@ void Car::substep(float h) {
         }
         wspin_[wi] -= jl * d.wheel_radius / Iw;
         wspin_[wi] = std::clamp(wspin_[wi], -400.0f, 400.0f);
+        // THE ABS (Params::abs): the slip ratio the brake has left the wheel at, after the tyre; past the tyre's best
+        // the brake is eased (fast), under it given back (slower) - the wheel is held about its best slip, never
+        // locked. Off under 2 m/s (the car is let stop) and with the brake off.
+        {
+            static const bool no_abs = std::getenv("VIBE_CAR_ABS") != nullptr && std::getenv("VIBE_CAR_ABS")[0] == '0';
+            if (P_.abs > 0.0f && !no_abs && brake_ > 0.01f && std::abs(vl) > 2.0f && !burnout_) {
+                const float kap = (wspin_[wi] * d.wheel_radius - vl) / std::abs(vl) * (vl > 0.0f ? 1.0f : -1.0f);      // (under 0: the wheel turns slower than the road)
+                const float tgt = -std::max(P_.abs_slip, 0.02f);
+                abs_[wi] = std::clamp(abs_[wi] + h * P_.abs * 30.0f * (kap - tgt) / -tgt * (kap < tgt ? 1.0f : 0.25f), 0.05f, 1.0f);
+            } else abs_[wi] = 1.0f;
+        }
         // the ground's drag (sand, mud, snow)
         if (use_brush) apply_at(wi, fl * roll_j);          // (the brush tyre's own rolling resistance: the same drag, by the load it carries now)
         else if (surf_drag_[wi] > 0.0f && std::abs(vl) > 0.01f)
@@ -650,6 +684,21 @@ void Car::substep(float h) {
     }
     // A LOCKED DIFFERENTIAL (VehicleDesc::locked_diff, as the studied car's): the driven wheels' spins are
     // pulled to their average - a wheel in the air does not take all the drive.
+    // (2026-12-04: ACROSS EACH DRIVEN AXLE IT IS A SHAFT - the two wheels' spins made one, the faster giving its
+    //  momentum to the slower: the reaction torque between them is whatever holds them together, as a locked
+    //  differential's is. Pulled together at 60 /s only, the tyres - which set each wheel to its own road speed every
+    //  substep - won, and the lock gave no turning moment at all in a bend: no understeer, a tail as free as an open
+    //  differential's. Between the axles of a four-wheel drive it stays the pull below. VIBE_OLD_DIFF=1: as before.)
+    static const bool old_diff = std::getenv("VIBE_OLD_DIFF") != nullptr;
+    if (d.locked_diff && !old_diff) {
+        for (int ax = 0; ax < 2; ++ax) {
+            const int l = 2 * ax, r = l + 1;
+            if ((ax == 0 ? fd0 : 1.0f - fd0) <= 0.01f || off_[l] || off_[r]) continue;
+            const float Il = std::max(Iw_[l], 1e-3f), Ir = std::max(Iw_[r], 1e-3f);
+            const float w = (Il * wspin_[l] + Ir * wspin_[r]) / (Il + Ir);
+            wspin_[l] = wspin_[r] = w;
+        }
+    }
     if (d.locked_diff) {
         float sum = 0.0f, n = 0.0f;
         for (int wi = 0; wi < 4; ++wi) if ((wi < 2 ? fd0 : 1.0f - fd0) > 0.01f && !off_[wi]) { sum += wspin_[wi]; n += 1.0f; }
@@ -702,7 +751,12 @@ void Car::substep(float h) {
         const float v_front = glm::dot(v_at(0.5f * (mount[0] + mount[1])), across_f);
         tyre::Stability st;
         st.strength = d.stability;
-        st.band = 0.2f; st.linear = 8.0f;      // (sooner and firmer than the helper's own numbers (0.4, 4): the left-right at 100 settles in about half the time - round 3)
+        // (2026-12-04, with the soft tyre: a dead band of 1 m/s, 5 rad/s2 per m/s past it, 5 at most - a key's left-right
+        //  at 100 slides about 10 degrees and settles in a second, as the reference game's car does; the round-3 numbers
+        //  (0.2, 8, 7) were for the stiff tyre and held the soft one straight. VIBE_OLD_TYRE_FEEL=1: those.)
+        static const bool old_feel = std::getenv("VIBE_OLD_TYRE_FEEL") != nullptr;
+        if (old_feel) { st.band = 0.2f; st.linear = 8.0f; }
+        else { st.band = 1.0f; st.linear = 5.0f; st.cap = 5.0f; }
         stab_now_ = tyre::stability_yaw(st, v_rear, v_front, glm::dot(w_, up), glm::length(v_cm_), thr, nc);
         if (stab_now_ != 0.0f) {
             const glm::vec3 dw = up * (stab_now_ * h);

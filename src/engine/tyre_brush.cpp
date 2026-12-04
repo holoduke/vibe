@@ -212,12 +212,16 @@ float kind_stability(const char* leaf) {
 }
 
 namespace {
-// What the cars drive on when nothing says otherwise: the tyre before the brush tyre. (Measured 2026-12-04,
+// (2026-12-04, the comparison bench tests/test_car_compare.cpp: THE BRUSH TYRE IS THE DEFAULT - softened to a road tyre's
+// slip, with ABS, the key's lock opened to it and the helper re-tuned, it is nearer the reference game's car than the
+// tyre before it on 58 of 62 driving numbers for the car built to its measures, 44 of 57 for the saloon. VIBE_TYRE_OLD=1
+// or the settings key car_tyre_old: the tyre before it.) Until then: what the cars drove on when nothing said otherwise
+// was the tyre before the brush tyre. (Measured 2026-12-04,
 // tests/test_tyre_brush.cpp "[tyre_bench]" and two runs of the game: on a flat floor the brush tyre brakes
 // shorter and is caught sooner, but a quick left-right at 100 km/h slides 2.5 - 5 degrees where the tyre
 // before it slides 1, and in the game the saloon thrown left and right off the road was tipped to 77 degrees
 // where it was tipped to 34. Not yet as easy to hold as what the cars were tuned on: off until it is.)
-std::atomic<bool> g_settings_brush{ false };
+std::atomic<bool> g_settings_brush{ true };
 }  // namespace
 
 bool use_brush() {

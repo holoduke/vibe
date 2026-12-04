@@ -25,6 +25,8 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -50,6 +52,11 @@ struct Params {
     // rear bar, a quarter of the front's brake).
     float antiroll_rear = 0.7f;
     float brake_rear = 0.6f;
+    // ABS (2026-12-04): each wheel's brake eased while its slip ratio is past the tyre's best (`abs_slip`), as a
+    // road car's anti-lock does - the brakes can be as strong as the grip asks without the wheels locking. 0: none
+    // (the driver's aids off; VIBE_CAR_ABS=0 for every car). Not the handbrake.
+    float abs = 1.0f;
+    float abs_slip = 0.10f;
 };
 
 // Something the body touches (World::collide): `p` the point on the car, `q` the point on what it
@@ -57,6 +64,33 @@ struct Params {
 struct Contact { glm::vec3 p{0.0f}, q{0.0f}, n{0.0f, 1.0f, 0.0f}; float friction = 0.5f; uint32_t other = 0; bool ground = true; float depth = 0.0f; };      // (depth under 0: not touching yet - found ahead of the step)
 // What the car tells of what it touched (for damage): `normal` out of the car.
 struct Hit { glm::vec3 point{0.0f}, normal{0.0f}; float closing = 0.0f, slide = 0.0f; bool fresh = false; uint32_t other = 0; };
+
+// The brush tyre a car's wheel is given (Car::init): its numbers at `load_ref` N (the weight the wheel carries), its
+// holding friction set so that the most it gives is `mu` x the load. And the slip angle (rad) at which that tyre gives
+// the most across - where a driver's steering does its best work (key_lock).
+tyre::Params brush_tyre(const PhysicsWorld::VehicleDesc& d, bool rear, float load_ref, float mu);
+float brush_peak_angle(const PhysicsWorld::VehicleDesc& d);
+
+// THE KEY'S STEERING LOCK (2026-12-04; jeep.cpp jeep_tick, and the same call in tests/test_car_compare.cpp). A key is
+// all or nothing, so the wheels are turned as far as the tyres can use at this speed, no further: the angle for the
+// tightest circle the grip allows (wheelbase x the sideways acceleration asked / speed squared) PLUS the slip angle
+// at which the tyre grips best (`peak_angle`; an impulse tyre has none - then a little, 2 - 5 degrees, as before).
+// With the brush tyre that is about 15 degrees at 100 km/h - what a soft road tyre needs, and what the reference
+// game's speed-limited steering gives there. COUNTER-STEER: steered toward the way the car slides (`slip`: the body's
+// slip angle, rad, + when the car moves to the right of where its nose points; `steer_in` + to the right), the lock
+// opens by that slip angle - catching a slide needs the wheels pointed where the car goes. `held_ramp` 0..1: how long
+// the key has been held (a long hold: all of the grip). Returns the share of full lock (0.05 .. 1).
+struct KeyLock {
+    float speed = 0.0f, wheelbase = 2.7f, a_grip = 10.0f, held_ramp = 0.0f, peak_angle = 0.0f, slip = 0.0f, steer_in = 0.0f, max_steer = 0.6f;
+};
+inline float key_lock(const KeyLock& k) {
+    const float ramp = std::clamp(k.held_ramp, 0.0f, 1.0f);
+    const float base = 0.035f + (0.085f - 0.035f) * ramp;
+    const float tyre = k.peak_angle * (0.6f + 0.4f * ramp);
+    float lock = std::atan(k.wheelbase * k.a_grip / std::max(k.speed * k.speed, 1.0f)) + std::max(base, tyre);
+    if (k.steer_in * k.slip > 0.0f) lock += std::min(std::abs(k.slip), 0.8f);
+    return std::clamp(lock / std::max(k.max_steer, 0.1f), 0.05f, 1.0f);
+}
 
 class Car;
 class World {
@@ -205,6 +239,7 @@ private:
     tyre::Params tp_[4];
     tyre::State  ts_[4];
     float hold_[4] = { 1, 1, 1, 1 }, stab_now_ = 0.0f;
+    float abs_[4] = { 1, 1, 1, 1 };                         // ABS: the share of each wheel's brake let through
     // the driver and the drivetrain
     float fwd_ = 0.0f, right_ = 0.0f, brake_ = 0.0f, hand_ = 0.0f, pedal_ = 0.0f;
     bool  burnout_ = false;

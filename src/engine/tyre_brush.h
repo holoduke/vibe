@@ -120,10 +120,10 @@ float stability_yaw(const Stability& s, float v_rear, float v_front, float yaw_r
 // How much of the helper a kind of car gets (the folder's name: "muscle", "jeep" ...; unknown: 1).
 float kind_stability(const char* leaf);
 
-// THE SWITCH between the tyre models for the cars a player drives (cage_car.cpp): the tyre before this one
-// (one grip spent along and across as impulses) is what the cars drive on; the brush tyre is switched on
-// with VIBE_TYRE_BRUSH=1 or the settings key `car_tyre_brush` (jeep.cpp passes it on; read live, so the two
-// can be compared while driving). VIBE_TYRE_OLD=1: the tyre before it, whatever the settings say.
+// THE SWITCH between the tyre models for the cars a player drives (cage_car.cpp): the brush tyre is what the cars
+// drive on (since 2026-12-04); the tyre before it (one grip spent along and across as impulses) with VIBE_TYRE_OLD=1 or
+// the settings key `car_tyre_old` (jeep.cpp passes it on; read live, so the two can be compared while driving).
+// VIBE_TYRE_BRUSH=1: the brush tyre whatever the settings say.
 // VIBE_CAR_STAB=0: the brush tyre without the stability helper.
 bool use_brush();
 void set_brush_from_settings(bool brush);

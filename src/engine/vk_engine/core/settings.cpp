@@ -478,7 +478,7 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("spom_mode", s.rt_.spom_mode);
     f("terrain_heightmap_scale", s.rt_.terrain_heightmap_scale);
     f("terrain_raymarch_enabled", s.rt_.terrain_raymarch_enabled);
-    f("car_tyre_brush", s.rt_.car_tyre_brush);
+    f("car_tyre_old", s.rt_.car_tyre_old);
     f("terrain_raymarch_max_steps", s.rt_.terrain_raymarch_max_steps);
     f("terrain_raymarch_shadow_steps", s.rt_.terrain_raymarch_shadow_steps);
     f("terrain_raymarch_octaves", s.rt_.terrain_raymarch_octaves);

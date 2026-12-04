@@ -265,6 +265,29 @@ inline void lane_key(Plant& p, const char* car) {
     (void)y0;
 }
 
+// ---- 6b. the key held over at 90 km/h on the throttle (each car's own steering layer: as far as it lets the wheel go),
+// the throttle lifted after 2.5 s with the key still held: the slip it takes after (the tail tucking in or stepping out)
+inline void lift_key(Plant& p, const char* car) {
+    p.reset(Setup{});
+    Drv D(p);
+    const double v = 90.0 / 3.6;
+    D.reach(v);
+    const double t0 = D.o.t;
+    double bmax = 0.0, bend = 0.0, turned = 0.0, hp = D.o.heading;
+    while (D.o.t - t0 < 5.0) {
+        const double tt = D.o.t - t0;
+        D.c.key = true; D.c.steer = 1.0;
+        D.c.throttle = tt < 2.5 ? D.hold(v) : 0.0;
+        D.tick();
+        if (tt > 2.5) { bmax = std::max(bmax, std::abs(beta_deg(D.o))); turned += wrap(D.o.heading - hp); }
+        hp = D.o.heading;
+        bend = beta_deg(D.o);
+    }
+    out(car, "liftkey_slip_deg", bmax);
+    out(car, "liftkey_slip_end_deg", std::abs(bend));
+    out(car, "liftkey_turned_deg", std::abs(turned) * 180.0 / kPi);
+}
+
 // ---- 7. a bend of R m at `kmh` held on the circle, then the wheel held where it is and ... (`what`: 0 the throttle
 // lifted, 1 full brake): how far the car turns in (its path's curvature after 1 s, of before), the slip it takes
 inline void bend_event(Plant& p, const char* car, const Setup& s, double R, double kmh, int what, const char* tag) {
@@ -443,6 +466,11 @@ inline Trip trip(Plant& p, double kmh, double h, double run_up, double roll_rate
     r.up_end = D.o.up_z;
     return r;
 }
+// (a roll begun: thrown sideways at 60 km/h, 2.5 m/s up, rolling at 5 rad/s - how far it goes on rolling)
+inline void roll_begun(Plant& p, const char* car) {
+    const Trip rb = trip(p, 60.0, 0.0, 0.0, 5.0);
+    out(car, "roll5_turns", rb.turns); out(car, "roll5_slid_m", rb.slid); out(car, "roll5_rest_s", rb.rest_s); out(car, "roll5_up_end", rb.up_end);
+}
 inline void crashes(Plant& p, const char* car) {
     const char* nm[3] = { "wall_head", "wall_glance", "wall_side" };
     for (int w = 0; w < 3; ++w) {
@@ -468,8 +496,7 @@ inline void crashes(Plant& p, const char* car) {
         if (t90 > 0 && roof > 0) break;
     }
     out(car, "kerb_tilt45_kmh", t45); out(car, "kerb_side_kmh", t90); out(car, "kerb_roof_kmh", roof);
-    const Trip rb = trip(p, 60.0, 0.0, 0.0, 5.0);
-    out(car, "roll5_turns", rb.turns); out(car, "roll5_slid_m", rb.slid); out(car, "roll5_rest_s", rb.rest_s); out(car, "roll5_up_end", rb.up_end);
+    roll_begun(p, car);
 }
 
 // ---- everything (`what`: a comma list of groups, empty: all)
@@ -484,12 +511,14 @@ inline void all(Plant& p, const char* car, const std::string& what = "") {
     if (want(what, "step")) step_steer(p, car, 80.0, 0.02);
     if (want(what, "sine")) sine_steer(p, car, 100.0, 0.015, 0.5);
     if (want(what, "lane")) lane_key(p, car);
+    if (want(what, "liftkey")) lift_key(p, car);
     if (want(what, "lift")) bend_event(p, car, Setup{}, 100.0, 90.0, 0, "");
     if (want(what, "bbrake")) { bend_event(p, car, Setup{}, 100.0, 80.0, 1, ""); bend_event(p, car, off, 100.0, 80.0, 1, "_noaid"); }
     if (want(what, "power")) { power_lock(p, car, Setup{}, ""); power_lock(p, car, off, "_noaid"); }
     if (want(what, "hand")) handbrake(p, car);
     if (want(what, "slope")) slope(p, car, 15.0);
     if (want(what, "crash")) crashes(p, car);
+    else if (want(what, "roll")) roll_begun(p, car);
 }
 
 }  // namespace carcmp

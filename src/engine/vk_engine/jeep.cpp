@@ -53,6 +53,7 @@
 #include "engine/car_crash.h"
 #include "npc/car_handling.h"
 #include "engine/tyre_brush.h"
+#include "engine/cage_car.h"                // (cage_car::key_lock: the key's steering lock)
 #include "npc/car_ride.h"
 #include "npc/medic.h"
 #include "npc/quarry.h"
@@ -1323,8 +1324,8 @@ bool VulkanEngine::jeep_use(bool instant) {
 // Before the physics ticks: the driver's controls to the vehicle.
 void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
     if (!jeep_ || !jeep_->loaded || !physics_) return;
+    tyre::set_brush_from_settings(!rt_.car_tyre_old);      // (the settings key car_tyre_old, read live: the tyre before the brush tyre - engine/tyre_brush.h; VIBE_TYRE_OLD=1 / VIBE_TYRE_BRUSH=1 overrule it)
     if (car_entry_busy()) {                 // (getting in or out: no walking, no shooting - car_entry.cpp moves the body)
-    tyre::set_brush_from_settings(rt_.car_tyre_brush);      // (the settings key car_tyre_brush, read live: the brush tyre - engine/tyre_brush.h; VIBE_TYRE_OLD=1 overrules it)
         in.fwd = in.back = in.left = in.right = in.jump = in.sprint = in.crawl = false;
         in.move_x = in.move_y = 0.0f;
         in.fire = in.fire_held = in.alt_fire_held = false;
@@ -1810,8 +1811,23 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
     held = std::abs(steer_in) > 0.5f ? held + dt : 0.0f;
     const float ask = glm::mix(0.80f, 1.02f, glm::smoothstep(0.55f, 1.4f, held));
     const float a_grip = (9.81f * J.tune.grip + J.tune.downforce * speed * speed / std::max(J.tune.mass, 1.0f)) * ask;
-    const float lock = std::atan(wheelbase * a_grip / std::max(speed * speed, 1.0f)) + glm::mix(0.035f, 0.085f, glm::smoothstep(0.55f, 1.4f, held));
-    const float limit = glm::clamp(lock / std::max(J.tune.max_steer, 0.1f), 0.05f, 1.0f);
+    // (2026-12-04: the rule is cage_car::key_lock - the lock the grip can use PLUS the slip angle the tyre grips best
+    //  at (with the brush tyre about 15 degrees at 100 km/h, was 7), and opened toward a slide when counter-steering.
+    //  VIBE_OLD_KEY_LOCK=1: as before.)
+    static const bool old_lock = std::getenv("VIBE_OLD_KEY_LOCK") != nullptr;
+    float limit;
+    if (old_lock) {
+        const float lock = std::atan(wheelbase * a_grip / std::max(speed * speed, 1.0f)) + glm::mix(0.035f, 0.085f, glm::smoothstep(0.55f, 1.4f, held));
+        limit = glm::clamp(lock / std::max(J.tune.max_steer, 0.1f), 0.05f, 1.0f);
+    } else {
+        cage_car::KeyLock kl;
+        kl.speed = speed; kl.wheelbase = wheelbase; kl.a_grip = a_grip; kl.held_ramp = glm::smoothstep(0.55f, 1.4f, held);
+        const bool brush = physics_->vehicle_is_cage() && (J.tune.tyre_model < 0 ? tyre::use_brush() : J.tune.tyre_model > 0);
+        kl.peak_angle = brush ? cage_car::brush_peak_angle(J.tune) : 0.0f;
+        kl.slip = std::atan2(glm::dot(J.st.velocity, glm::vec3(J.st.body[0])), std::max(v_fwd, 1.0f));
+        kl.steer_in = steer_in; kl.max_steer = J.tune.max_steer;
+        limit = cage_car::key_lock(kl);
+    }
     const float want = steer_in * limit;
     // (2026-11-27: 3.4 rad/s at a standstill, was 2.6 - "sluggish"; VIBE_CAR_TUNE=old: as it was)
     const float kSteerRate = g_car_tune_old ? 2.6f : 3.4f;
@@ -1825,6 +1841,18 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
         float slip = 0.0f;
         for (int w = 0; w < 4; ++w)
             if (J.st.wheel_contact[w] && (w >= 2 || J.tune.front_drive > 0.05f)) slip = std::max(slip, J.st.wheel_slip[w]);
+        // (2026-12-04: a WHEELSPIN is a driven wheel turning faster than the road - read from its spin, not from
+        //  wheel_slip, which counts a tyre sliding sideways as well: the tyre before the brush tyre reports some of that
+        //  on the front wheels at any speed, and the saloon's throttle was held at 43 % from 100 km/h on - 23 s to
+        //  160 where it takes 12; and a car sliding through a bend had its power taken away as if it spun its wheels.
+        //  VIBE_OLD_TC=1: as before.)
+        static const bool old_tc = std::getenv("VIBE_OLD_TC") != nullptr;
+        if (!old_tc) {
+            slip = 0.0f;
+            for (int w = 0; w < 4; ++w)
+                if (J.st.wheel_contact[w] && (w >= 2 ? J.tune.front_drive < 0.95f : J.tune.front_drive > 0.05f))
+                    slip = std::max(slip, (std::abs(J.st.wheel_spin[w]) * J.wheel_radius - std::abs(v_fwd)) / std::max(std::abs(v_fwd), 3.0f));
+        }
         // (2026-12-03: the muscle car has none worth the name - its wheels may spin twice as far before it eases, and it eases less)
         const bool loose = J.rear_lift > 0.0f && J.tune.front_drive < 0.05f;
         float cut = (hand > 0.5f || donut_now || speed < 4.0f) ? 1.0f : glm::clamp(1.0f - (slip - (loose ? 0.50f : 0.22f)) * (loose ? 1.2f : 2.2f), loose ? 0.65f : 0.40f, 1.0f);      // (from a standstill the wheels may spin: that is how it gets away)

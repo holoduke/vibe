@@ -188,7 +188,7 @@ public:
     void reset(const carcmp::Setup& s) override {
         su = s;
         P = matched ? matched_car(tyre_model) : shipped_saloon(tyre_model);
-        if (!s.aids) P.d.stability = 0.0f;
+        if (!s.aids) { P.d.stability = 0.0f; P.abs = 0.0f; }
         world = CmpWorld{};
         const float a = float(s.slope_deg * carcmp::kPi / 180.0);
         glm::mat4 pose(1.0f);
@@ -230,8 +230,13 @@ public:
             held = std::abs(steer_in) > 0.5f ? held + kDt : 0.0f;
             const float ask = glm::mix(0.80f, 1.02f, glm::smoothstep(0.55f, 1.4f, held));
             const float a_grip = (9.81f * d.grip + d.downforce * v * v / std::max(d.mass, 1.0f)) * ask;
-            const float lock = std::atan(wheelbase * a_grip / std::max(v * v, 1.0f)) + glm::mix(0.035f, 0.085f, glm::smoothstep(0.55f, 1.4f, held));
-            const float limit = glm::clamp(lock / std::max(d.max_steer, 0.1f), 0.05f, 1.0f);
+            cage_car::KeyLock kl;
+            kl.speed = v; kl.wheelbase = wheelbase; kl.a_grip = a_grip; kl.held_ramp = glm::smoothstep(0.55f, 1.4f, held);
+            kl.peak_angle = car.brush() ? cage_car::brush_peak_angle(d) : 0.0f;
+            const glm::mat3 Rc = car.rotation();
+            kl.slip = std::atan2(glm::dot(car.velocity(), Rc[0]), std::max(glm::dot(car.velocity(), -Rc[2]), 1.0f));
+            kl.steer_in = steer_in; kl.max_steer = d.max_steer;
+            const float limit = cage_car::key_lock(kl);
             const float want = steer_in * limit;
             const float rate = 3.4f / (1.0f + v / 25.0f) * (std::abs(want) < std::abs(steer) ? 2.0f : 1.0f);
             steer += glm::clamp(want - steer, -kDt * rate, kDt * rate);
@@ -242,7 +247,10 @@ public:
         }
         float slip = 0.0f;
         for (int w = 0; w < 4; ++w)
-            if (car.wheel(w).contact && (w >= 2 || d.front_drive > 0.05f)) slip = std::max(slip, car.wheel(w).slip);
+            if (car.wheel(w).contact && (w >= 2 ? d.front_drive < 0.95f : d.front_drive > 0.05f)) {      // (jeep_tick: a driven wheel's spin past the road's speed)
+                const float vf = glm::dot(car.velocity(), -car.rotation()[2]);
+                slip = std::max(slip, (std::abs(car.wheel(w).spin) * d.wheel_radius - std::abs(vf)) / std::max(std::abs(vf), 3.0f));
+            }
         const float cut = (!su.aids || c.hand > 0.5 || v < 4.0f) ? 1.0f : glm::clamp(1.0f - (slip - 0.22f) * 2.2f, 0.40f, 1.0f);
         tc += (cut - tc) * std::min(1.0f, kDt * (cut < tc ? 30.0f : 6.0f));
         const float thr = float(c.throttle) * tc;
