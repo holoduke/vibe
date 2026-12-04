@@ -729,6 +729,37 @@ hooks, tests, known gaps), `architecture.md` the design and status, `performance
   hip pose is lower (`weapon.ready_shift` 0.04 / -0.26 / 0.06, set in player_body.cpp only for the
   own body). `VIBE_TEST_TPS_AIM=<pitch>,<yaw>,0` gives the same view at the hip; the log's
   "[tps] sight:" line has the weight, the eye-to-sight and the butt-to-shoulder distances.
+  **The rifle outside the body (2026-12-04; the owner: "the gun sticks inside the player's body; take a really
+  good look").** Looked at in third person from the side, the front and above (`build/trshot/fix2_b2_*` the
+  rifle, `fix2_b0_*` the laser gun: before; `fix2_a2_*`, `fix2_a0_*`, `fix2_x2_*`: after) and in the own view,
+  standing, walking, running, crouched, aimed, looking 50 degrees up and down. Three faults, three roots:
+  (1) *The low ready's place was inside the chest.* `tps_weapon_style` put the butt 23 cm under the right
+  shoulder joint and 2 cm BEHIND it - the middle of the ribs: stock and receiver were in the body and only the
+  barrel came out of the vest (`fix2_b2_hip_180.png`). Now 18 cm under the joint and 15 cm in front of it
+  (`ready_shift` 0.00 / -0.20 / -0.08; `VIBE_READY_TP="x,y,z"` tries another): the butt lies on the front of
+  the vest and the whole rifle is seen (`fix2_a2_hip_180.png`, `fix2_x2_hip_270.png`).
+  (2) *The ready's shift turned with the view's pitch* (`CharacterAnimator::arms`: `mat3(V) * ready_shift`):
+  with a look down "under the shoulder" became "behind the shoulder" - the rifle went through the chest and
+  out of the back (`fix2_b0_down_90.png`: the gun's end behind the vest; `fix2_b2_down_180.png`: no rifle to
+  see). The shift is taken in the body's level frame turned to the aim (`ready_frame`), also for the place a
+  shot leaves from.
+  (3) *The hanging rifle followed all of a look up or down*: 50 degrees down plus the ready's 30 stood it on
+  its muzzle in the belly, 50 up put it in front of the face (`fix2_b2_up_180.png`). A rifle at the ready takes
+  half of the look, between 52 degrees down and 14 up (`hang`); a shot from the hip still snaps it onto the
+  crosshair (`level`). Crouched it hangs a fifth as much - it went between the thighs (`fix2_b2_crouch_180.png`).
+  *The own view*: crouched, and with a look up, the support hand hung short of the fore-end, its fingers closed
+  on air (`fix2_b2_fp_crouch.png`, `fix2_b2_fp_up.png`): crouched the body stands a quarter of a metre behind
+  the eye and the arm is too short. What the arm cannot reach the shoulder joint itself goes to, in the own
+  view only (`arms`, "what the arm still cannot reach").
+  Hooks: `VIBE_TEST_TPS_ORBIT=<degrees>[,<metres>[,<drop>[,<higher>]]]` - the picture's camera that many metres
+  from a point `drop` under the eye, level or `higher` and looking down (close-ups; 90 = his left side, 270
+  his right, 180 his front); `VIBE_TEST_TPS_WALK` takes `c` (crouched) and `s` (sprint) besides f b l r.
+  NOT changed / needs new data: the shouldered pose (looked at: `fix2_a2_aim_*`, as before); the own view's
+  shadow is the own view's pose (a raised right elbow in the shadow when looking down, `fix2_b2_fp_down.png`:
+  a second pose for the shadow pass would be needed); aimed in the own view the stock fills the bottom middle of
+  the picture as a blurred dark block (`fix2_b2_fp_aim.png`: the model's stock ends 9 cm from the eye); crouched
+  the hands still come from behind the camera's lower edge rather than from the shoulders (no captured crouch
+  with a rifle); no captured aiming, firing or reload (G2): all of it is procedural.
 
 ## Ragdolls (`vk_engine/ragdoll.cpp`, `PhysicsWorld::add_ragdoll`)
 

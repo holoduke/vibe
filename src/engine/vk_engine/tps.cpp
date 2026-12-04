@@ -127,6 +127,8 @@ void VulkanEngine::tps_keys(InputFrame& in) {
                 if (*c == 'b') in.back = true;
                 if (*c == 'l') in.left = true;
                 if (*c == 'r') in.right = true;
+                if (*c == 'c') in.crawl = true;        // (crouched)
+                if (*c == 's') in.sprint = true;
             }
     }
 
@@ -269,6 +271,17 @@ bool VulkanEngine::tps_camera(glm::mat4& view) {
         const glm::quat q = glm::angleAxis(glm::radians(-float(std::atof(orb))), glm::vec3(0.0f, 1.0f, 0.0f));
         vcam = pivot + q * (cam - pivot);
         vfwd = q * fwd;
+        // a second and third number: the picture's camera that many metres from the chest, level, and
+        // looking at a point that far (metres) below the eye (close-ups of how the weapon is held)
+        // (a fourth: the camera that many metres higher than that point, looking down at it - from above)
+        float od = 0.0f, drop = 0.45f, high = 0.0f;
+        std::sscanf(orb, "%*f,%f,%f,%f", &od, &drop, &high);
+        if (od > 0.0f) {
+            const glm::vec3 mid = eye - glm::vec3(0.0f, drop, 0.0f);
+            vfwd = q * glm::normalize(glm::vec3(fwd.x, 0.0f, fwd.z) + glm::vec3(1e-5f, 0.0f, 0.0f));
+            vcam = mid - vfwd * od + glm::vec3(0.0f, high, 0.0f);
+            vfwd = glm::normalize(mid - vcam);
+        }
         S.cam = vcam;
     }
     // (in double precision, as Player::view_matrix: far from the origin a float turns the view in steps)
@@ -380,7 +393,15 @@ glm::vec3 VulkanEngine::held_sight(bool rifle) const {
 // player's copy (multiplayer.cpp); off: the defaults (first person, the NPC world).
 void VulkanEngine::tps_weapon_style(anim::WeaponDef& w, bool on) const {
     const anim::WeaponDef& d0 = anim::default_rifle();
-    w.ready_shift = on ? glm::vec3(0.02f, -0.25f, 0.09f) : d0.ready_shift;
+    // (2026-12-04, "the gun sticks inside the player's body": the butt was 0.02 / -0.25 / 0.09 from the shoulder's
+    //  offset - 23 cm under the shoulder joint and 2 cm BEHIND it, in the middle of the ribs: the stock and the
+    //  receiver were inside the chest and only the barrel came out of the vest. Now 18 cm under the joint and
+    //  15 cm in front of it: the butt lies against the front of the vest, the whole rifle is outside the body.
+    //  The shift is taken in the body's level frame and the hang takes half of a look up or down:
+    //  character_animator.cpp arms.)
+    // (VIBE_READY_TP="x,y,z": another place for the butt at the low ready, from the shoulder's offset - right, up, back)
+    static const glm::vec3 kReady = [] { glm::vec3 v(0.00f, -0.20f, -0.08f); if (const char* e = std::getenv("VIBE_READY_TP")) std::sscanf(e, "%f,%f,%f", &v.x, &v.y, &v.z); return v; }();
+    w.ready_shift = on ? kReady : d0.ready_shift;
     w.ready_pitch = on ? -0.52f : d0.ready_pitch;
     w.ready_yaw = on ? 0.22f : d0.ready_yaw;
     w.hip_fire_hold = on ? 0.4f : d0.hip_fire_hold;

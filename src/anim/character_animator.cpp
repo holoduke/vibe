@@ -964,7 +964,12 @@ void CharacterAnimator::pelvis_and_warp(const CharacterAnimationInput& in, glm::
     dbg_.pelvis_offset = -total_drop;
     if (in.dying > 0.0f) {
         const float d = std::clamp(in.dying, 0.0f, 1.0f);
-        pose_[size_t(hips)].t.y -= 0.38f * d * d;                       // (slow to start, then it goes)
+        // (2026-12-04: by the knees, as a crouch's drop - feet() puts the feet back on the ground. The feet went
+        //  down with the hips: a dying body stood up to 38 cm IN the ground, and the ragdoll that took the pose
+        //  over kept its shins under the ground - ragdoll.cpp "THE CAUSE OF BODIES SINK")
+        const float dd = std::min(0.38f * d * d, std::max(pose_[size_t(hips)].t.y - 0.42f, 0.0f));    // (slow to start, then it goes)
+        pose_[size_t(hips)].t.y -= dd;
+        if (!airborne) pelvis_drop_ += dd;
         pose_[size_t(hips)].t.z += 0.10f * d;
     }
 
@@ -1712,7 +1717,11 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
                   about(weapon.grip_r, glm::angleAxis(weapon.ready_yaw_fp * sunk, kUp) * rot_x(weapon.ready_pitch_fp * sunk) *
                                        glm::angleAxis(weapon.ready_roll_fp * ready, kBack));
         } else {
-            off = off * about(weapon.butt, glm::angleAxis(weapon.ready_yaw * sunk, kUp) * rot_x(weapon.ready_pitch * sunk));
+            // (2026-12-04, "the gun sticks inside the body": a rifle that hangs at the ready takes half of a look up
+            //  or down, between 52 degrees down and 14 up - it followed all of it, and with a look down stood on
+            //  its muzzle inside the belly; crouched it hangs less, clear of the thighs)
+            const float hang = std::clamp(0.5f * in.aim_pitch + weapon.ready_pitch * (1.0f - 0.8f * std::clamp(in.crouch, 0.0f, 1.0f)), -0.9f, 0.25f) - in.aim_pitch;
+            off = off * about(weapon.butt, glm::angleAxis(weapon.ready_yaw * sunk, kUp) * rot_x(hang * sunk));
         }
     }
     dbg_.recoil = kick;
@@ -1733,13 +1742,16 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
     const glm::mat4 V = glm::translate(glm::mat4(1.0f), in.eye_local) *
                         glm::mat4_cast(quat_yaw(-std::clamp(in.aim_yaw, -tuning.aim_yaw_max, tuning.aim_yaw_max)) * rot_x(in.aim_pitch));
     glm::mat4 W = V * off;
+    const glm::mat3 ready_frame(glm::mat3_cast(quat_yaw(-std::clamp(in.aim_yaw, -tuning.aim_yaw_max, tuning.aim_yaw_max))));      // (the view's frame without its pitch)
     // Seen from outside, a rifle is held into the shoulder. The frame above is the one the
     // player sees his own weapon in: beside and below the eye, which on a body is a rifle
     // floating in front of the face at arm's length. For everybody else the weapon keeps its
     // direction (the aim) and is moved so that its butt sits in the right shoulder.
     if (!in.first_person && held_ == HeldItem::Rifle && tuning.shoulder_weapon) {
         const glm::vec3 shoulder(model_[size_t(rig[Role::RightArm])][3]);
-        const glm::vec3 anchor = shoulder + glm::mat3(V) * (weapon.shoulder_offset + weapon.ready_shift * ready * (1.0f - carry) + weapon.carry_shift * carry);
+        // (2026-12-04: the ready's shift in the body's LEVEL frame turned to the aim - in the view's frame a look
+        //  down carried the butt back through the chest: 23 cm under the shoulder became 18 cm behind it)
+        const glm::vec3 anchor = shoulder + glm::mat3(V) * (weapon.shoulder_offset + weapon.carry_shift * carry) + ready_frame * (weapon.ready_shift * ready * (1.0f - carry));
         // (where the butt is without the recoil: the kick still drives the weapon back from there)
         const glm::vec3 butt(V * offset_for(0.0f) * glm::vec4(weapon.butt, 1.0f));
         W[3] += glm::vec4(anchor - butt, 0.0f);
@@ -1951,7 +1963,7 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
         glm::mat4 Wf = V * f;
         if (!in.first_person && held_ == HeldItem::Rifle && tuning.shoulder_weapon) {
             const glm::vec3 shoulder(model_[size_t(rig[Role::RightArm])][3]);
-            const glm::vec3 anchor = shoulder + glm::mat3(V) * (weapon.shoulder_offset + weapon.ready_shift * ready);
+            const glm::vec3 anchor = shoulder + glm::mat3(V) * weapon.shoulder_offset + ready_frame * (weapon.ready_shift * ready);
             Wf[3] += glm::vec4(anchor - glm::vec3(V * offset_for(0.0f) * glm::vec4(weapon.butt, 1.0f)), 0.0f);
         }
         Wf = corr * Wf;                     // (on the aim point too)
@@ -2050,6 +2062,18 @@ void CharacterAnimator::arms(const CharacterAnimationInput& in) {
                 rotate_in_model(sh, quat_from_scaled_axis(full * (ang / full_len)));
                 rt.local_to_model(*ctx_, pose_, model_, sh);
                 if (deficit <= 0.0f) break;
+            }
+            // (2026-12-04, the player's own view: what the arm still cannot reach - crouched, the body stands a
+            //  quarter of a metre behind the eye; a look up lifts the weapon away over the shoulders - the
+            //  shoulder joint itself goes to. Nobody sees his own shoulder; a hand that hangs short of the
+            //  weapon, its fingers closed on air, is in the middle of the picture.)
+            if (in.first_person) {
+                const glm::vec3 pa(model_[size_t(ua)][3]);
+                const float far = glm::length(wrist - pa) - reach;
+                if (far > 0.0f) {
+                    pose_[size_t(ua)].t += glm::inverse(model_rotation(sh)) * (glm::normalize(wrist - pa) * far);
+                    rt.local_to_model(*ctx_, pose_, model_, sh);
+                }
             }
             fit_limb(ua, fa, hd, wrist, &pole, true);
             // The hand's orientation: its rest frame (fingers, palm) onto the grip's.
