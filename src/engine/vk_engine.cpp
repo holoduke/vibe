@@ -753,17 +753,14 @@ void VulkanEngine::run(const RunOptions& opts) {
             loader_fade_draw_();               // (the loading screen fading away over the first frames: loader_screen.cpp)
             build_menu_ui();
             // VIBE_TEST_SCALE_UI="300:0.72,600:0.5": the render scale changed at those frames from
-            // here, where the menu changes it (in the middle of a frame). With
-            // VIBE_TEST_SCALE_UI_OLD=1 the targets are rebuilt on the spot, as they were before
-            // 2026-11-23 - that loses the device (the test that the cause was found).
+            // here, where the menu changes it (in the middle of a frame: the targets
+            // are re-allocated at the next frame, settings.cpp - rebuilt on the spot, as before 2026-11-23, the device was lost).
             {
                 static const char* seq = std::getenv("VIBE_TEST_SCALE_UI");
-                static const bool old_way = std::getenv("VIBE_TEST_SCALE_UI_OLD") != nullptr;
                 for (const char* p = seq; p && *p; ) {
                     int fr = 0; float sc = 0.0f;
                     if (std::sscanf(p, "%d:%f", &fr, &sc) == 2 && uint64_t(fr) == uint64_t(frame_number_)) {
                         rt_.render_scale = sc;
-                        if (old_way) in_frame_ = false;
                         apply_render_scale();
                         in_frame_ = true;
                     }

@@ -608,10 +608,9 @@ void VulkanEngine::glass_tick(float dt) {
         // over a lower lawn, beyond a sill or a step, off a balcony - in the air. Now: the
         // terrain or whatever the physics world holds (floors, steps, rocks, a car) straight
         // under it, measured again every 25 cm of travel (a ray each: a burst's 180 pieces cost
-        // a few hundred rays over their fall). VIBE_GLASS_FLOOR_OLD=1: the old way.
-        static const bool kFloorOld = std::getenv("VIBE_GLASS_FLOOR_OLD") != nullptr;
+        // a few hundred rays over their fall).
         float fy = sh.floor_y[glm::dot(sh.pos - sh.pane_o, sh.pane_n) > 0.0f ? 1 : 0];
-        if (!kFloorOld) {
+        {
             const glm::vec2 xz(sh.pos.x, sh.pos.z);
             if (glm::distance(xz, sh.fy_at) > 0.25f) {
                 float f = sample_terrain_height(sh.pos.x, sh.pos.z);
