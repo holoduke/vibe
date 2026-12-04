@@ -1,6 +1,7 @@
 // Run-time texture cache: BC7 copies of the RGBA8 textures the game makes (see tex_cache.h).
 #include "engine/tex_cache.h"
 #include "engine/jobs.h"
+#include "engine/cache_dir.h"
 
 #include "engine/log.h"
 #include "engine/tex_pack.h"
@@ -32,7 +33,8 @@ namespace vibe::texcache {
 
 namespace {
 
-constexpr const char* kDir = "cache/tex";
+const std::string kDirStr = cache_path("tex");
+const char* const kDir = kDirStr.c_str();
 
 float g_to_lin[256];
 std::once_flag g_init;

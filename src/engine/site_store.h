@@ -36,6 +36,7 @@
 //               road      <x> <z> <x> <z> ...        (one line; may be given more than once: joined)
 //               x east, z south of the site's centre, in metres, on its level ground.
 
+#include "engine/cache_dir.h"
 #include <glm/vec2.hpp>
 
 #include <cstdint>
@@ -68,7 +69,7 @@ struct SiteData {
 class SiteStore {
 public:
     std::string local_dir = "assets/sites";
-    std::string cache_dir = "cache/sites";
+    std::string cache_dir = cache_path("sites");
     // A site file that is in neither folder is wanted: for a server client to fetch it into
     // `cache_dir` (see the top of this file). Unset: such a site simply stays empty land.
     std::function<void(const std::string& id)> request;

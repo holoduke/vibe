@@ -5,6 +5,7 @@
 // Split out of setup.cpp (maintainability pass).
 
 #include "engine/vk_engine/internal.h"
+#include "engine/cache_dir.h"
 #include "engine/vk_engine/state/svgf.h"
 #include "engine/vk_engine/state/terrain_raymarch.h"
 #include "engine/terrain_keep.h"
@@ -1826,8 +1827,10 @@ void VulkanEngine::init_shadow_lr_pipeline() {
 // A machine whose shaders never change (a release) keeps one small cache for ever.
 
 namespace {
-constexpr const char* kCachePath = "vibe_pipeline.cache";
-constexpr const char* kCacheStampPath = "vibe_pipeline.cache.stamp";
+// (next to the game; with VIBE_CACHE_DIR in that folder - engine/cache_dir.h)
+const std::string kCachePathStr = cache_sibling("vibe_pipeline.cache"), kCacheStampPathStr = cache_sibling("vibe_pipeline.cache.stamp");
+const char* const kCachePath = kCachePathStr.c_str();
+const char* const kCacheStampPath = kCacheStampPathStr.c_str();
 constexpr uintmax_t   kPipelineCacheCap = 400ull * 1024 * 1024;
 size_t   g_cache_loaded_size = 0;     // what the driver reported right after loading
 uint64_t g_cache_shader_stamp = 0;    // this build's shaders (see shader_set_stamp)

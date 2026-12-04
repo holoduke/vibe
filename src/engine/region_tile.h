@@ -44,6 +44,7 @@
 #include "engine/globe.h"
 #include "engine/sector.h"
 
+#include "engine/cache_dir.h"
 #include <glm/glm.hpp>
 
 #include <cstdint>
@@ -122,7 +123,7 @@ bool decode(const uint8_t* data, size_t size, Tile& out);
 class Store {
 public:
     std::string local_dir = "assets/regions";
-    std::string cache_dir = "cache/regions";
+    std::string cache_dir = cache_path("regions");
     // THE SESSION'S TILES (2026-12-04, "i saw explosions holes in the road. should not be there on startup").
     // Ground that lasts only as long as the game runs - a bomb's hole away from home - is written here, in
     // memory, never to a folder: the tile as stored (or an empty one) with the hole in it, and its coarser

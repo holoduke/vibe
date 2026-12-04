@@ -59,6 +59,10 @@ private:
     bool set_ = false;
 };
 
+// True when the calling thread runs below normal priority (inside a LowPriority / Background): a job that
+// starts helper threads asks, and gives them the same.
+bool thread_is_low();
+
 // A streaming job's body: low priority, and one of background_slots() running at a time
 // (the others wait their turn). Not to be nested: a body that waits for another body's
 // result could wait for ever.

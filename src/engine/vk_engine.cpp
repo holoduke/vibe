@@ -24,6 +24,7 @@
 //   engine/mesh.cpp        — cube/cylinder/glTF mesh data → vertex/index VkBuffer
 //
 #include "engine/vk_engine.h"
+#include "engine/boot_log.h"
 #include <ctime>
 #include <filesystem>
 #include <system_error>
@@ -125,6 +126,7 @@ void VulkanEngine::init() {
         loader::pump();          // (the loading screen keeps moving between the steps)
     };
     log::info("VulkanEngine::init()");
+    boot::mark("main");                   // (engine/boot_log.h: the start's timeline, seconds since the process was created)
     install_big_alloc_log();
     // VIBE_LOG_MEM=1: the process's memory after each start-up step ("[mem] init ...").
     auto mem_mark = [](const char* step) {
@@ -182,6 +184,7 @@ void VulkanEngine::init() {
     jobs::init();        // worker pool (world build, frame jobs; and what is begun here)
     early_texture_prep();                 // (world_textures.cpp: disk + processor work, while the device comes up)
     init_vulkan(); tm("init_vulkan");
+    boot::mark("device");
     init_pipeline_cache(); tm("init_pipeline_cache");
     if (!loader::paints()) loader::early_end();      // (the thread only read the pictures: the Vulkan loader draws)
     init_swapchain(); tm("init_swapchain");
@@ -222,6 +225,7 @@ void VulkanEngine::init() {
     mem_mark("vulkan + cache");
     loader::stage(loader::kLandscape);      // (init_world moves on to kPlaces and kForests itself)
     init_world(); tm("init_world");
+    boot::mark("world");
     mem_mark("world");
     loader::stage(loader::kTextures);
     texture_upload_batch_begin(); tm("texture_upload_batch_begin");
@@ -229,6 +233,7 @@ void VulkanEngine::init() {
     init_textures(); tm("init_textures");
     texture_upload_batch_flush(device_, allocator_, graphics_queue_); tm("texture_upload_batch_flush");
     if (physics_) physics_->finish_async();     // the terrain's collision shape, built during the texture loading
+    boot::mark("textures");
     mem_mark("textures");
     loader::note("Reading your settings");
     load_settings(); tm("load_settings");
@@ -401,6 +406,7 @@ void VulkanEngine::init() {
     if (window_) glfwSetWindowTitle(window_->handle(), "Vibe");
     initialized_ = true;
     log::info("VulkanEngine::init() done");
+    boot::mark("init done");
 }
 
 
@@ -888,8 +894,14 @@ void VulkanEngine::run(const RunOptions& opts) {
             { static const char* at = std::getenv("VIBE_TEST_ANIM_TIME"); if (at) anim_time_ = static_cast<float>(std::atof(at)); }
             {
                 static bool first_logged = false;
+                if (first_logged) {
+                    // ("everything loaded": no streaming body running and no shader build waiting, for two seconds)
+                    const vkpipe::CompileStatus cs = vkpipe::compile_status();
+                    boot::settled(jobs::background_running() > 0 || cs.running > 0 || cs.done < cs.total);
+                }
                 if (!first_logged) {
                     first_logged = true;
+                    boot::mark("first frame");
                     log::infof("[init] first game frame submitted %.0f ms after launch",
                                glfwGetTime() * 1000.0);
                     {   // video memory in use (all allocations of this process, per the driver)

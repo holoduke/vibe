@@ -8,6 +8,7 @@
 // the vegetation pipelines and veg.vert (the instance is found through a
 // slot in the vegetation "visible" list reserved for each clustered rock).
 #include "engine/vk_engine.h"
+#include "engine/cache_dir.h"
 #include "engine/jobs.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/sun_shadow.h"
@@ -269,7 +270,7 @@ void VulkanEngine::init_static_clusters() {
     size_t src_tris = 0, coarse_idx = 0, fine_idx = 0;
     size_t ci = 0;                     // castle_meshes_ holds the non-empty meshes of world_.meshes, in order
     std::error_code ec;
-    std::filesystem::create_directories("cache", ec);
+    std::filesystem::create_directories(cache_root(), ec);
     for (size_t mi = 0; mi < world_.meshes.size() && scl_->parts.size() < 64; ++mi) {
         const auto& lm = world_.meshes[mi];
         if (lm.verts.empty() || lm.idx.empty()) continue;
@@ -320,8 +321,8 @@ void VulkanEngine::init_static_clusters() {
             uint64_t h = 1469598103934665603ull;
             for (uint32_t v : fine) { h ^= v; h *= 1099511628211ull; }
             h ^= uint64_t(fine.size()) * 0x9E3779B97F4A7C15ull ^ uint64_t(lm.verts.size());
-            char name[64];
-            std::snprintf(name, sizeof(name), "cache/stream_%016llx.idx", static_cast<unsigned long long>(h));
+            char name[512];
+            std::snprintf(name, sizeof(name), "%s/stream_%016llx.idx", cache_root().c_str(), static_cast<unsigned long long>(h));
             P.stream_file = name;
             if (!std::filesystem::exists(P.stream_file, ec)) {
                 if (FILE* fp = std::fopen(name, "wb")) { std::fwrite(fine.data(), sizeof(uint32_t), fine.size(), fp); std::fclose(fp); }

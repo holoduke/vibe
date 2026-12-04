@@ -2,6 +2,7 @@
 #include "engine/mesh_lod.h"
 
 #include <meshoptimizer.h>
+#include "engine/cache_dir.h"
 #include <glm/vec3.hpp>
 
 #include <algorithm>
@@ -141,8 +142,8 @@ MeshLods lods_from_cache_or_made(const Vertex* verts, size_t vertex_count, const
     uint64_t h = 1469598103934665603ull;
     h = fnv1a(verts, vertex_count * sizeof(Vertex), h);
     h = fnv1a(indices, index_count * sizeof(uint32_t), h);
-    char name[64];
-    std::snprintf(name, sizeof(name), "cache/lod_%016llx.bin", static_cast<unsigned long long>(h));
+    char name[512];
+    std::snprintf(name, sizeof(name), "%s/lod_%016llx.bin", cache_root().c_str(), static_cast<unsigned long long>(h));
     struct Header { uint32_t version, levels, n_indices; uint32_t first[kMeshLods], count[kMeshLods]; float error[kMeshLods]; };
     if (FILE* fp = std::fopen(name, "rb")) {
         Header hd{};

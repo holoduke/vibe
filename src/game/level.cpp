@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include "game/mesh_pack.h"
+#include "engine/cache_dir.h"
 #include <filesystem>
 #include <system_error>
 #include <string>
@@ -933,8 +934,8 @@ bool vmc_key(const char* path, VmcKey& k) {
 std::string vmc_path(const char* path) {
     uint64_t h = 1469598103934665603ull;
     for (const char* c = path; *c; ++c) { h ^= uint64_t(uint8_t(*c == '\\' ? '/' : *c)); h *= 1099511628211ull; }
-    char name[64];
-    std::snprintf(name, sizeof(name), "cache/mesh/%016llx.vmc", static_cast<unsigned long long>(h));
+    char name[512];
+    std::snprintf(name, sizeof(name), "%s/mesh/%016llx.vmc", cache_root().c_str(), static_cast<unsigned long long>(h));
     return name;
 }
 bool vmc_read(const char* path, const VmcKey& k, std::vector<MeshGroup>& out) {
@@ -967,7 +968,7 @@ bool vmc_read(const char* path, const VmcKey& k, std::vector<MeshGroup>& out) {
 }
 void vmc_write(const char* path, const VmcKey& k, const std::vector<MeshGroup>& groups) {
     std::error_code ec;
-    std::filesystem::create_directories("cache/mesh", ec);
+    std::filesystem::create_directories(cache_path("mesh"), ec);
     const std::string dst = vmc_path(path), tmp = dst + ".tmp";
     FILE* fp = std::fopen(tmp.c_str(), "wb");
     if (!fp) return;

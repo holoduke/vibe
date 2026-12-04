@@ -9,6 +9,7 @@
 #include "engine/world_places.h"
 #include "engine/lsystem.h"
 #include "engine/log.h"
+#include "engine/jobs.h"
 #include "engine/eztree.h"
 #include "engine/garden.h"
 #include "engine/rock_rule.h"       // (the rule for rocks in groups: few, apart, low)
@@ -20,8 +21,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -323,6 +326,15 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
                                           WorldPropStats& st) {
     std::vector<VegInstance> out;
     if (hm.heights.empty() || arch.empty()) return out;
+    // VIBE_LOG_INIT=1: the seconds of each part ("[veg-place] ..."), and at the end a fingerprint of the whole
+    // result - two builds that plant the same forest log the same number.
+    static const bool kLogParts = std::getenv("VIBE_LOG_INIT") != nullptr;
+    auto ph_t = std::chrono::steady_clock::now();
+    auto ph = [&](const char* what) {
+        const auto n = std::chrono::steady_clock::now();
+        if (kLogParts) log::infof("[veg-place] %-10s %6.0f ms (%zu instances so far)", what, std::chrono::duration<double, std::milli>(n - ph_t).count(), out.size());
+        ph_t = n;
+    };
     std::vector<int> by_species[4];
     std::vector<int> river_pool;                       // river-bank scrub: its own rule below
     std::vector<int> old_trees[2];                     // old-growth pines / broadleaf
@@ -357,7 +369,8 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
         // (not on a hand-made place that keeps the clutter off - the airfield, the quarry:
         //  assets/world/home.places, layer "props"; engine/world_places.h)
         if (PL.blocked(props_layer, x, z, 0.0f)) return true;
-        if (!std::getenv("VIBE_NO_SANDSTONE_GROUND") && rockf::sand_ground(x, z) > 0.0f) return true;   // (the white sandstone country is bare, its soft edge too: vk_engine/rock_sandstone.h)
+        static const bool kSandGround = std::getenv("VIBE_NO_SANDSTONE_GROUND") == nullptr;      // (asked once: the question to the environment was in every try)
+        if (kSandGround && rockf::sand_ground(x, z) > 0.0f) return true;   // (the white sandstone country is bare, its soft edge too: vk_engine/rock_sandstone.h)
         return false;
     };
     const float road_clear = road ? road->half_width + road->shoulder : 0.0f;
@@ -400,6 +413,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
             });
         for (auto& t : th) t.join();
     }
+    ph("forest map");
     auto forest = [&](float x, float z) {
         float fx = std::clamp((x + fext) / fcell, 0.0f, float(fn - 1) - 0.001f);
         float fz = std::clamp((z + fext) / fcell, 0.0f, float(fn - 1) - 0.001f);
@@ -633,6 +647,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
             add_rock_ex(x, z, k % 3 == 1 ? 2.2f : 1.3f, k % 3 == 1 ? 0.5f : 0.85f, k, 0.12f);
         }
     }
+    ph("rocks");
     const size_t rocks_placed = out.size();
     // Test hook: VIBE_TEST_TREES=x,z stands one tree of every type in rows of six from there (16 m
     // apart toward +x, a row every 20 m toward +z: conifers first, then the broadleaf trees, in
@@ -667,23 +682,51 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
     // Every attempt draws from its own random stream (seeded by the attempt
     // number): what happens in one place - a painted area, a density change
     // - then cannot shift the trees everywhere else on the map.
-    for (int a = 0; a < P.tree_attempts && int(out.size() - rocks_placed) < P.max_trees; ++a) {
+    //
+    // THE TRIES ARE JUDGED ON ALL CORES (2026-12-04, start-up: the 3 000 000 tree tries were 3.0 s and the
+    // 500 000 bush tries 0.5 s of every start, on one thread). Nearly everything a try asks is a question
+    // about the land alone - height, slope, water, roads, places, the forest map. So a block of tries is
+    // JUDGED on all cores (judge_tree / judge_bush: "would one stand here, which kind, how big"), and
+    // the survivors are then TAKEN one by one in the tries' own order for the two things that depend on
+    // the plants before them: the occupancy grid and the cap. A taken tree draws the rest of its random
+    // numbers from where the judging left its stream. The forest is the same to the last bit
+    // (VIBE_LOG_INIT=1 logs a fingerprint: "[veg-place] fingerprint"). VIBE_VEG_PLACE_OLD=1: one thread.
+    // RULE: what is asked in judge_* must not depend on `out`, `occ`, or anything a taken plant changes.
+    static const bool kPlaceOld = std::getenv("VIBE_VEG_PLACE_OLD") != nullptr;
+    const unsigned place_nt = kPlaceOld ? 1u : (std::max)(1u, std::thread::hardware_concurrency());
+    const bool place_low = jobs::thread_is_low();       // (the replant runs as a streaming job: its helpers stay low too)
+    auto on_all_cores = [&](int a0, int a1, const std::function<void(int, int, int)>& body) {     // body(part, begin, end)
+        const int parts = int(place_nt), n = a1 - a0;
+        if (parts <= 1 || n < 8192) { body(0, a0, a1); return; }
+        auto cut = [&](int p) { return a0 + int(int64_t(n) * p / parts); };
+        std::vector<std::thread> th;
+        for (int p = 1; p < parts; ++p)
+            th.emplace_back([&, p]() {
+                if (place_low) { jobs::LowPriority lp; body(p, cut(p), cut(p + 1)); }
+                else body(p, cut(p), cut(p + 1));
+            });
+        body(0, cut(0), cut(1));
+        for (auto& t : th) t.join();
+    };
+    constexpr int kTryBlock = 262144;
+    struct TreeTry { float x, z, h, scale; uint32_t rs; bool pine, old_tree; };
+    auto judge_tree = [&](int a, TreeTry& T) {
         uint32_t rs = ((uint32_t(a) + 1u) * 2654435761u) ^ (uint32_t(P.seed) * 40503u);
         rs ^= rs >> 15; rs *= 0x2C1B3C6Du; rs ^= rs >> 12; rs |= 1u;
         auto u = [&rs]() { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return float(rs >> 8) / 16777216.0f; };
         float x = (u() * 2.0f - 1.0f) * ext, z = (u() * 2.0f - 1.0f) * ext;
-        if (std::sqrt(x * x + z * z) < P.castle_clear) continue;
-        if (excluded(x, z) || road_d(x, z) < road_clear + 4.5f) continue;
-        if (tt_on && x > tt_x - 30.0f && x < tt_x + 110.0f && z > tt_z - 40.0f && z < tt_z + 100.0f) continue;
+        if (std::sqrt(x * x + z * z) < P.castle_clear) return false;
+        if (excluded(x, z) || road_d(x, z) < road_clear + 4.5f) return false;
+        if (tt_on && x > tt_x - 30.0f && x < tt_x + 110.0f && z > tt_z - 40.0f && z < tt_z + 100.0f) return false;
         float h = h_at(x, z);
-        if (h < std::max(P.grass_band_lo, P.water_level + 2.0f) || h > P.tree_line) continue;
-        if (!dry(x, z, 2.0f)) continue;
-        if (ny_at(x, z) < 0.72f) continue;
+        if (h < std::max(P.grass_band_lo, P.water_level + 2.0f) || h > P.tree_line) return false;
+        if (!dry(x, z, 2.0f)) return false;
+        if (ny_at(x, z) < 0.72f) return false;
         const PaintPreset* pt = P.paint ? P.paint->at(kPaintTrees, x, z) : nullptr;
         float f = forest(x, z);
         float dens = f * f + 0.004f;                  // rare lone trees in meadows
         if (pt) dens = pt->tree_density;              // painted: the preset decides (0 = none)
-        if (u() > dens * P.tree_density) continue;
+        if (u() > dens * P.tree_density) return false;
         bool pine = u() < std::clamp((h - 28.0f) / 30.0f, 0.15f, 0.95f);
         if (pt) pine = u() < pt->pine_share;
         float scale = 0.75f + 0.55f * u();
@@ -694,50 +737,89 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
         const float og = fbm(glm::vec3(x * 0.0048f, 57.0f, z * 0.0048f), 2);
         const bool old_tree = og > 0.515f && !old_trees[pine ? 0 : 1].empty() && u() < 0.72f;
         if (old_tree) scale = 0.95f + 0.35f * u();
-        if (!try_mark(x, z, (pine ? 1.6f : 2.4f) * scale * (old_tree ? 2.1f : 1.0f))) continue;
-        const auto& pool = old_tree ? old_trees[pine ? 0 : 1] : by_species[pine ? 0 : 1];
-        int ai = pool[size_t(u() * float(pool.size())) % pool.size()];
-        // (one in forty is dead - by its place, not by the random stream the others draw from)
-        if (!old_tree && dead_tree[pine ? 0 : 1] >= 0 && glm::fract(std::sin(x * 12.9898f + z * 78.233f) * 43758.5453f) < 0.025f) ai = dead_tree[pine ? 0 : 1];
-        VegInstance vi{};
-        vi.pos_scale = glm::vec4(x, h - 0.05f, z, scale);
-        vi.rot_arch_phase = glm::vec4(u() * 6.2831853f, float(ai), u() * 6.2831853f, 0.0f);
-        out.push_back(vi);
-        float tr = 0.38f * scale;
-        cols.push_back({ glm::vec3(x - tr, h - 0.5f, z - tr),
-                         glm::vec3(x + tr, h + arch[size_t(ai)].height * scale * 0.6f, z + tr), 1 });
-        if (pine) ++st.pines; else ++st.broadleaf;
-        if (old_tree) ++st.old;
+        T = TreeTry{ x, z, h, scale, rs, pine, old_tree };
+        return true;
+    };
+    {
+        std::vector<std::vector<TreeTry>> part(place_nt);
+        bool full = false;
+        for (int a0 = 0; a0 < P.tree_attempts && !full && int(out.size() - rocks_placed) < P.max_trees; a0 += kTryBlock) {
+            for (auto& v : part) v.clear();
+            on_all_cores(a0, std::min(P.tree_attempts, a0 + kTryBlock), [&](int p, int b, int e) {
+                TreeTry T{};
+                for (int a = b; a < e; ++a) if (judge_tree(a, T)) part[size_t(p)].push_back(T);
+            });
+            for (size_t p = 0; p < part.size() && !full; ++p)
+                for (const TreeTry& T : part[p]) {
+                    if (!(int(out.size() - rocks_placed) < P.max_trees)) { full = true; break; }
+                    const float x = T.x, z = T.z, h = T.h, scale = T.scale;
+                    const bool pine = T.pine, old_tree = T.old_tree;
+                    uint32_t rs = T.rs;
+                    auto u = [&rs]() { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return float(rs >> 8) / 16777216.0f; };
+                    if (!try_mark(x, z, (pine ? 1.6f : 2.4f) * scale * (old_tree ? 2.1f : 1.0f))) continue;
+                    const auto& pool = old_tree ? old_trees[pine ? 0 : 1] : by_species[pine ? 0 : 1];
+                    int ai = pool[size_t(u() * float(pool.size())) % pool.size()];
+                    // (one in forty is dead - by its place, not by the random stream the others draw from)
+                    if (!old_tree && dead_tree[pine ? 0 : 1] >= 0 && glm::fract(std::sin(x * 12.9898f + z * 78.233f) * 43758.5453f) < 0.025f) ai = dead_tree[pine ? 0 : 1];
+                    VegInstance vi{};
+                    vi.pos_scale = glm::vec4(x, h - 0.05f, z, scale);
+                    vi.rot_arch_phase = glm::vec4(u() * 6.2831853f, float(ai), u() * 6.2831853f, 0.0f);
+                    out.push_back(vi);
+                    float tr = 0.38f * scale;
+                    cols.push_back({ glm::vec3(x - tr, h - 0.5f, z - tr),
+                                     glm::vec3(x + tr, h + arch[size_t(ai)].height * scale * 0.6f, z + tr), 1 });
+                    if (pine) ++st.pines; else ++st.broadleaf;
+                    if (old_tree) ++st.old;
+                }
+        }
     }
-    // Bushes (no collision).
+    ph("trees");
+    // Bushes (no collision). A bush asks nothing of the bushes before it: the whole try is judged on the
+    // cores, and only the cap is kept in the tries' order.
     int bushes = 0;
-    for (int a = 0; a < P.bush_attempts && bushes < P.max_bushes; ++a) {
+    auto judge_bush = [&](int a, VegInstance& vi) {
         uint32_t rs = ((uint32_t(a) + 1u) * 2246822519u) ^ (uint32_t(P.seed) * 69069u);
         rs ^= rs >> 15; rs *= 0x2C1B3C6Du; rs ^= rs >> 12; rs |= 1u;
         auto u = [&rs]() { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return float(rs >> 8) / 16777216.0f; };
         float x = (u() * 2.0f - 1.0f) * ext, z = (u() * 2.0f - 1.0f) * ext;
-        if (std::sqrt(x * x + z * z) < P.castle_clear - 6.0f) continue;
-        if (excluded(x, z) || road_d(x, z) < road_clear + 1.5f) continue;
+        if (std::sqrt(x * x + z * z) < P.castle_clear - 6.0f) return false;
+        if (excluded(x, z) || road_d(x, z) < road_clear + 1.5f) return false;
         float h = h_at(x, z);
-        if (h < P.water_level + 1.0f || h > P.tree_line + 8.0f) continue;
-        if (ny_at(x, z) < 0.75f) continue;
+        if (h < P.water_level + 1.0f || h > P.tree_line + 8.0f) return false;
+        if (ny_at(x, z) < 0.75f) return false;
         const PaintPreset* pb = P.paint ? P.paint->at(kPaintBushes, x, z) : nullptr;
         float f = forest(x, z);
-        if (!dry(x, z, 1.2f)) continue;
+        if (!dry(x, z, 1.2f)) return false;
         // Undergrowth inside forests + thickets along the edges.
         float dens = std::clamp(f * 0.45f + (1.0f - std::abs(f - 0.4f) * 3.0f) * 0.5f, 0.0f, 1.0f) * 0.7f + 0.01f;
         if (pb) dens = pb->bush_density;              // painted: the preset decides (0 = none)
-        if (u() > dens * P.bush_density) continue;
+        if (u() > dens * P.bush_density) return false;
         float scale = 0.6f + 0.9f * u();
         const auto& pool = by_species[2];
         int ai = pool[size_t(u() * float(pool.size())) % pool.size()];
-        if (in_rock(x, z, 0.35f)) continue;           // (its stem would stand inside a boulder)
-        VegInstance vi{};
+        if (in_rock(x, z, 0.35f)) return false;       // (its stem would stand inside a boulder)
+        vi = VegInstance{};
         vi.pos_scale = glm::vec4(x, h, z, scale);
         vi.rot_arch_phase = glm::vec4(u() * 6.2831853f, float(ai), u() * 6.2831853f, 0.0f);
-        out.push_back(vi);
-        ++bushes;
+        return true;
+    };
+    {
+        std::vector<std::vector<VegInstance>> part(place_nt);
+        for (int a0 = 0; a0 < P.bush_attempts && bushes < P.max_bushes; a0 += kTryBlock) {
+            for (auto& v : part) v.clear();
+            on_all_cores(a0, std::min(P.bush_attempts, a0 + kTryBlock), [&](int p, int b, int e) {
+                VegInstance vi{};
+                for (int a = b; a < e; ++a) if (judge_bush(a, vi)) part[size_t(p)].push_back(vi);
+            });
+            for (size_t p = 0; p < part.size() && bushes < P.max_bushes; ++p)
+                for (const VegInstance& vi : part[p]) {
+                    if (bushes >= P.max_bushes) break;
+                    out.push_back(vi);
+                    ++bushes;
+                }
+        }
     }
+    ph("bushes");
     // Riverside: scrub on the banks of the river (river_shrub_density). The banks are a
     // narrow strip, so the tries are thrown at the river's own box, and - unlike everything
     // above - right down to the water's edge.
@@ -776,6 +858,7 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
             std::fflush(stdout);
         }
     }
+    ph("river");
     // Painted areas are filled deliberately as well: the random attempts
     // above cover the whole map, so a small painted patch caught few or
     // none of them (painting a bush often planted nothing). Every painted
@@ -831,6 +914,14 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
             }
     }
     st.bushes = bushes;
+    ph("painted");
+    if (kLogParts) {
+        uint64_t fp = 1469598103934665603ull;
+        auto eat = [&](const void* p, size_t n) { const unsigned char* b = static_cast<const unsigned char*>(p); for (size_t i = 0; i < n; ++i) { fp ^= b[i]; fp *= 1099511628211ull; } };
+        for (const VegInstance& v : out) { eat(&v.pos_scale, sizeof(v.pos_scale)); eat(&v.rot_arch_phase, sizeof(v.rot_arch_phase)); }
+        for (const collision::AABB& c : cols) { eat(&c.min, sizeof(c.min)); eat(&c.max, sizeof(c.max)); }
+        log::infof("[veg-place] fingerprint %016llx (%zu instances, %zu colliders)", static_cast<unsigned long long>(fp), out.size(), cols.size());
+    }
     return out;
 }
 

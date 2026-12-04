@@ -1,4 +1,5 @@
 #include "engine/vk_pipelines.h"
+#include "engine/cache_dir.h"
 
 #include "engine/log.h"
 #include "engine/loader.h"
@@ -427,7 +428,8 @@ std::map<uint64_t, BuildEntry> g_batch;          // by ticket
 Clock::time_point g_batch_start{};
 std::unordered_map<std::string, double> g_times;
 bool g_times_loaded = false;
-constexpr const char* kTimesPath = "vibe_pipeline_times.txt";
+const std::string kTimesPathStr = cache_sibling("vibe_pipeline_times.txt");
+const char* const kTimesPath = kTimesPathStr.c_str();
 
 void times_load_locked() {
     if (g_times_loaded) return;

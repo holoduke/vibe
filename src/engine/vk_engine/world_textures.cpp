@@ -827,6 +827,26 @@ OTex office_tex_make(int k) {
             return r;
 }
 std::vector<std::future<OTex>> g_office_fut;
+// BEGUN EARLY, TAKEN LATE (2026-12-04, start-up). early_texture_prep calls bake_terrain_materials and
+// load_terrain_pbr_overrides with this set: they start their worker jobs (which need the disk and the
+// processor only) and return; the call from init_textures, eight seconds later, takes the results and
+// uploads. Before, the jobs were started there and waited for: 1.0 s + 1.2 s of every start.
+bool g_tex_start_only = false;
+// Pictures that load_foliage_textures decodes: begun early too (path, channels asked for).
+struct EarlyImg { unsigned char* px = nullptr; int w = 0, h = 0, c = 0; };
+std::vector<std::pair<std::string, std::future<EarlyImg>>> g_early_img;
+void early_img_start(const std::string& path, int req) {
+    std::ifstream f(path);
+    if (!f.good()) return;
+    g_early_img.emplace_back(path, std::async(std::launch::async, [path, req]() {
+        EarlyImg r; r.px = ::stbi_load(path.c_str(), &r.w, &r.h, &r.c, req); return r; }));
+}
+// stbi_load, or the picture begun early when it is one of those (each is given out once).
+unsigned char* early_img_load(const char* path, int* w, int* h, int* c, int req) {
+    for (auto& e : g_early_img)
+        if (e.first == path && e.second.valid()) { EarlyImg r = e.second.get(); *w = r.w; *h = r.h; *c = r.c; return r.px; }
+    return ::stbi_load(path, w, h, c, req);
+}
 } // namespace
 
 // AT THE GAME'S VERY START, before the graphics device is made (3.5 s in the driver, the
@@ -837,17 +857,33 @@ void VulkanEngine::early_texture_prep() {
     g_leaf_sheet = std::async(std::launch::async, []() { return leaf_prep_make<Arch>(nullptr); });
     g_office_fut.clear();
     for (int k = 0; k < 19; ++k) g_office_fut.push_back(std::async(std::launch::async, office_tex_make, k));
+    // (2026-12-04) the ground's procedural materials, the scanned ground sets, and the pictures the
+    // foliage step decodes: begun here, taken in init_textures (g_tex_start_only above)
+    g_tex_start_only = true;
+    bake_terrain_materials();
+    load_terrain_pbr_overrides();
+    g_tex_start_only = false;
+    g_early_img.clear();
+    for (const char* p : { "assets/foliage/timber.png", "assets/church/grave_stone.png", "assets/church/stained_glass.png",
+                           "assets/foliage/plant_atlas.png", "assets/character/soldier_atlas.jpg", "assets/rocks/rocks_bake.png",
+                           "assets/rocket/hull.png", "assets/rocket/concrete.png", "assets/shop/goods.png" })
+        early_img_start(p, 4);
+    for (const char* p : { "assets/rocket/hull_h.png", "assets/rocket/concrete_h.png", "assets/shop/goods_h.png", "assets/character/soldier_atlas_alpha.png" })
+        early_img_start(p, 1);
 }
 
 // Starts the leaf atlas and the tree impostors on a worker (init_textures calls it first; the
 // vegetation's archetypes are made by then and not touched until load_foliage_textures takes it).
 void VulkanEngine::leaf_prep_start() {
+    if (g_leaf_prep.valid()) return;                 // (begun already: init_vegetation_data starts it the moment the archetypes exist)
     const auto* arch = &veg_arch_;
     g_leaf_prep = std::async(std::launch::async, [arch]() { return leaf_prep_make(arch); });
 }
 
 void VulkanEngine::load_foliage_textures() {
     auto resolve = [](const std::string& tail) -> std::string {
+        // (the game's own folder first, by the name early_texture_prep begins it with)
+        if (const std::string e = tail.rfind("../", 0) == 0 ? "assets/" + tail.substr(3) : "assets/foliage/" + tail; std::ifstream(e).good()) return e;
         for (const std::string& p : { "assets/foliage/" + tail, "../assets/foliage/" + tail,
                                       "../../assets/foliage/" + tail }) {
             std::ifstream f(p);
@@ -872,7 +908,7 @@ void VulkanEngine::load_foliage_textures() {
         std::string p = resolve(tail);
         if (p.empty()) continue;
         pre.emplace_back(p, std::async(std::launch::async, [p]() {
-            Pre r; r.px = ::stbi_load(p.c_str(), &r.w, &r.h, &r.c, 4); return r; }));
+            Pre r; r.px = early_img_load(p.c_str(), &r.w, &r.h, &r.c, 4); return r; }));
     }
     auto stbi_load = [&](const char* path, int* w, int* h, int* c, int req) -> unsigned char* {
         for (auto& e : pre)
@@ -947,8 +983,8 @@ void VulkanEngine::load_foliage_textures() {
         const std::string ph = resolve(which == 0 ? "../rocket/hull_h.png" : "../rocket/concrete_h.png");
         if (p.empty() || ph.empty()) continue;
         int w = 0, h = 0, c = 0, hw = 0, hh = 0, hc = 0;
-        unsigned char* px = ::stbi_load(p.c_str(), &w, &h, &c, 4);
-        unsigned char* hx = ::stbi_load(ph.c_str(), &hw, &hh, &hc, 1);
+        unsigned char* px = early_img_load(p.c_str(), &w, &h, &c, 4);
+        unsigned char* hx = early_img_load(ph.c_str(), &hw, &hh, &hc, 1);
         if (px && hx && hw == w && hh == h) {
             put(albedo_textures_[slot], px, w, h, VK_FORMAT_R8G8B8A8_SRGB, "rocket/albedo");
             std::vector<unsigned char> nrm(size_t(w) * size_t(h) * 4);
@@ -975,8 +1011,8 @@ void VulkanEngine::load_foliage_textures() {
     {
         const std::string p = resolve("../shop/goods.png"), ph = resolve("../shop/goods_h.png");
         int w = 0, h = 0, c = 0, hw = 0, hh = 0, hc = 0;
-        unsigned char* px = p.empty() ? nullptr : ::stbi_load(p.c_str(), &w, &h, &c, 4);
-        unsigned char* hx = ph.empty() ? nullptr : ::stbi_load(ph.c_str(), &hw, &hh, &hc, 1);
+        unsigned char* px = p.empty() ? nullptr : early_img_load(p.c_str(), &w, &h, &c, 4);
+        unsigned char* hx = ph.empty() ? nullptr : early_img_load(ph.c_str(), &hw, &hh, &hc, 1);
         if (px) {
             put(albedo_textures_[kTexGoods], px, w, h, VK_FORMAT_R8G8B8A8_SRGB, "shop/albedo");
             std::vector<unsigned char> nrm(size_t(w) * size_t(h) * 4, 128);
@@ -1013,7 +1049,7 @@ void VulkanEngine::load_foliage_textures() {
             // its own: tools/character/make_people.py, shaders/people.glsl.
             if (std::string pa = resolve("../character/soldier_atlas_alpha.png"); !pa.empty()) {
                 int aw = 0, ah = 0, ac = 0;
-                if (unsigned char* a = ::stbi_load(pa.c_str(), &aw, &ah, &ac, 1)) {
+                if (unsigned char* a = early_img_load(pa.c_str(), &aw, &ah, &ac, 1)) {
                     if (aw == w && ah == h) for (size_t i = 0; i < size_t(w) * size_t(h); ++i) px[i * 4 + 3] = a[i];
                     stbi_image_free(a);
                 }
@@ -1065,7 +1101,7 @@ void VulkanEngine::load_foliage_textures() {
 void VulkanEngine::load_terrain_pbr_overrides() {
 
     struct PbrSet { int slot; const char* name; const char* res = "2K"; bool rough_in_alpha = false; };
-    const PbrSet sets[] = {
+    static const PbrSet sets[] = {
         { kTexRock,  "Rock035"   },
         { kTexGrass, "Grass004"  },
         { kTexDirt,  "Ground024" },
@@ -1109,8 +1145,9 @@ void VulkanEngine::load_terrain_pbr_overrides() {
         unsigned char* nrm = nullptr; int nw = 0, nh = 0;
     };
     constexpr int kSets = int(sizeof(sets) / sizeof(sets[0]));
-    CpuSet cpu[kSets];
-    auto prepare = [&](int si) {
+    static CpuSet cpu[kSets];
+    // (nothing of the engine in here: it runs before the graphics device exists - g_tex_start_only)
+    auto prepare = [resolve](int si) {
         const PbrSet& set = sets[si];
         CpuSet& out = cpu[si];
         std::string base = std::string(set.name) + "/" + set.name + "_" + set.res + "-JPG_";
@@ -1231,10 +1268,16 @@ void VulkanEngine::load_terrain_pbr_overrides() {
         out.nrm = nrm; out.nw = nw; out.nh = nh;
     };
     {
-        std::vector<std::future<void>> futs;
-        for (int si = 0; si < kSets; ++si)
-            futs.push_back(std::async(std::launch::async, prepare, si));
+        static std::vector<std::future<void>> futs;
+        static bool begun = false;
+        if (!begun) {
+            begun = true;
+            for (int si = 0; si < kSets; ++si)
+                futs.push_back(std::async(std::launch::async, prepare, si));
+        }
+        if (g_tex_start_only) return;
         for (auto& f : futs) f.get();
+        futs.clear();
     }
     // Replaced procedural slots are destroyed after ONE batch sync at the end
     // (they may still be in a pending batched upload).
@@ -1619,19 +1662,28 @@ void VulkanEngine::bake_terrain_materials() {
     };
     // CPU generation of all materials in parallel (pure functions of
     // kind + size); uploads stay on this thread (queue owner).
-    std::vector<unsigned char> albs[kTerrainMatCount], nrms[kTerrainMatCount];
+    // EACH KIND ONCE (2026-12-04): the list above has 46 entries of 5 kinds - 41 of them stand-ins that a
+    // later step replaces - and every entry was generated anew, the rock 28 times: 1.0 s of every start.
+    // A kind is made once (the same bytes) and uploaded to each of its slots. Begun before the graphics
+    // device exists (early_texture_prep, g_tex_start_only), taken here.
+    constexpr int kKinds = 5;
+    static std::vector<unsigned char> albs[kKinds], nrms[kKinds];
     {
-        std::vector<std::future<void>> futs;
-        for (int i = 0; i < kTerrainMatCount; ++i)
-            futs.push_back(std::async(std::launch::async, [&, i]() {
-                tm_generate(mats[i].kind, W, H, albs[i], nrms[i]);
-            }));
+        static std::vector<std::future<void>> futs;
+        static bool begun = false;
+        if (!begun) {
+            begun = true;
+            for (int k = 0; k < kKinds; ++k)
+                futs.push_back(std::async(std::launch::async, [k]() { tm_generate(TmKind(k), 512, 512, albs[k], nrms[k]); }));
+        }
+        if (g_tex_start_only) return;
         for (auto& f : futs) f.get();
+        futs.clear();
     }
     for (int i = 0; i < kTerrainMatCount; ++i) {
         const Mat& m = mats[i];
-        std::vector<unsigned char>& alb = albs[i];
-        std::vector<unsigned char>& nrm = nrms[i];
+        std::vector<unsigned char>& alb = albs[int(m.kind)];
+        std::vector<unsigned char>& nrm = nrms[int(m.kind)];
         Texture2D a = upload_texture_from_pixels(
             device_, allocator_, graphics_queue_, graphics_queue_family_,
             alb.data(), W, H, VK_FORMAT_R8G8B8A8_SRGB, m.name);
@@ -1641,6 +1693,7 @@ void VulkanEngine::bake_terrain_materials() {
         albedo_textures_[m.slot] = { a.image, a.alloc, a.view };
         normal_textures_[m.slot] = { n.image, n.alloc, n.view };
     }
+    for (int k = 0; k < kKinds; ++k) { std::vector<unsigned char>().swap(albs[k]); std::vector<unsigned char>().swap(nrms[k]); }
     log::infof("[texture] baked %d procedural terrain materials (%dx%d)",
                kTerrainMatCount, W, H);
 }

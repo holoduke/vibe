@@ -75,6 +75,7 @@ void VulkanEngine::init_vegetation_data(const Heightmap& hm) {
     std::vector<collision::AABB> cols;
     WorldPropStats st{};
     veg_inst_cpu_ = place_vegetation(hm, &castle_road_, wp, veg_arch_, cols, st);
+    leaf_prep_start();                              // (2026-12-04: the leaf atlas + the tree impostors, 2.5 s on workers - begun here and not at init_textures, which waited for it. After the placement: begun before it, the two fought for the cores and the placement took 1.4 s instead of 0.2)
     veglod::give_home_reaches(veg_inst_cpu_, veg_arch_);      // (the home tile's woods thin with distance as the streamed ones do)
     garden_instances(veg_inst_cpu_);                 // the buildings' planters and pots (garden_world.cpp)
     log::infof("[init] veg archetypes %.0f ms, placement %.0f ms",

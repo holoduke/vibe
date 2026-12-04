@@ -208,6 +208,15 @@ LowPriority::~LowPriority() {
 #endif
 }
 
+bool thread_is_low() {
+#ifdef _WIN32
+    const int p = GetThreadPriority(GetCurrentThread());
+    return p != THREAD_PRIORITY_ERROR_RETURN && p < THREAD_PRIORITY_NORMAL;
+#else
+    return false;
+#endif
+}
+
 Background::Background() {
     std::unique_lock<std::mutex> lk(g_bg_mutex);
     g_bg_cv.wait(lk, [] { return g_bg_running < g_bg_slots; });

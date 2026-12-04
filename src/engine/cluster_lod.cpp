@@ -81,6 +81,7 @@ ClusterMesh build_cluster_mesh(const Vertex* verts, size_t vertex_count, const u
 // Disk cache: the hierarchy of a mesh only depends on the mesh, and building
 // it for the castle takes over a second. Keyed by a hash of the input.
 // ---------------------------------------------------------------------
+#include "engine/cache_dir.h"
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -103,8 +104,8 @@ ClusterMesh build_cluster_mesh_cached(const Vertex* verts, size_t vertex_count, 
     h = fnv1a(verts, vertex_count * sizeof(Vertex), h);
     h = fnv1a(indices, index_count * sizeof(uint32_t), h);
     h = fnv1a(&uv_weight, sizeof(uv_weight), h);
-    char name[64];
-    std::snprintf(name, sizeof(name), "cache/cluster_%016llx.bin", static_cast<unsigned long long>(h));
+    char name[512];
+    std::snprintf(name, sizeof(name), "%s/cluster_%016llx.bin", cache_root().c_str(), static_cast<unsigned long long>(h));
     struct Header { uint32_t version, clusters, indices; int32_t levels; uint32_t base_tris, coarsest_tris; };
     if (FILE* fp = std::fopen(name, "rb")) {
         Header hd{};
@@ -123,7 +124,7 @@ ClusterMesh build_cluster_mesh_cached(const Vertex* verts, size_t vertex_count, 
     ClusterMesh m = build_cluster_mesh(verts, vertex_count, indices, index_count, uv_weight);
     if (m.clusters.empty()) return m;
     std::error_code ec;
-    std::filesystem::create_directories("cache", ec);
+    std::filesystem::create_directories(cache_root(), ec);
     if (FILE* fp = std::fopen(name, "wb")) {
         Header hd{ kCacheVersion, uint32_t(m.clusters.size()), uint32_t(m.indices.size()), m.levels, m.base_tris, m.coarsest_tris };
         std::fwrite(&hd, sizeof(hd), 1, fp);
