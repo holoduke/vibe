@@ -1,0 +1,33 @@
+import "engine_sim.mr"
+import "engines/vibe/banger_v8.mr"
+
+units units()
+
+// The banger (Vibe, tools/banger/make_banger.py): 1380 kg, short four-speed gearing on a 3.9 axle.
+label vb_mass(1380 * units.kg)
+private node vb_vehicle {
+    alias output __out:
+        vehicle(
+            mass: vb_mass,
+            drag_coefficient: 0.45,
+            cross_sectional_area: (68 * units.inch) * (54 * units.inch),
+            diff_ratio: 3.9,
+            tire_radius: 12.4 * units.inch,
+            rolling_resistance: 0.015 * vb_mass * 9.81
+        );
+}
+
+private node vb_transmission {
+    alias output __out:
+        transmission(
+            max_clutch_torque: 450 * units.lb_ft
+        )
+        .add_gear(2.64)
+        .add_gear(1.75)
+        .add_gear(1.30)
+        .add_gear(1.00);
+}
+
+set_engine(banger_v8())
+set_vehicle(vb_vehicle())
+set_transmission(vb_transmission())

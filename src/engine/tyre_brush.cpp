@@ -206,6 +206,7 @@ float kind_stability(const char* leaf) {
         { "sportscar", 0.80f }, { "roadster", 0.80f },
         { "jeep", 0.70f }, { "pickup", 0.70f }, { "suv", 0.80f },      // (loose ground: a slide is part of the driving)
         { "truck", 0.80f }, { "tipper", 0.80f },
+        { "banger", 0.55f },         // (2026-12-04: a dirt racer, sideways is how it goes round - a little more help than the muscle car)
     };
     if (leaf) for (const K& k : kKinds) if (std::strcmp(k.dir, leaf) == 0) return k.k;
     return 1.0f;

@@ -1,0 +1,11 @@
+# WHERE THE BANGERS STAND (src/engine/banger.h; tools/banger/make_banger.py makes the car, this file is kept by hand).
+# One line a car: <x> <z> <yaw> - home coordinates in metres (x east, z south), yaw in radians as a parked
+# car's: forward = (-sin yaw, 0, -cos yaw), so -1.5708 faces east, 1.5708 west, 0 north, 3.1416 south.
+# The bangers are taken in the order they are loaded (jeep.cpp init_jeep: race numbers 7, 23, 41, 88); one
+# without a line is parked in the launch site's car park like every players' car.
+# THE DIRT TRACK: replace these lines with places at the track's paddock / start (keep 2.5 m between cars).
+#
+# For now: the grass strip south of the tower's car park (tools/tower/make_tower.py: car park z 4026..4166,
+# plot to z 4172), nose east, between the kerb and the plot's edge.
+1795.0 4169.2 -1.5708
+1801.5 4169.2 -1.5708

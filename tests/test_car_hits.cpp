@@ -74,7 +74,7 @@ struct Kind { const char* dir; const char* json; float mass; };
 constexpr Kind kKinds[] = {
     { "sportscar", "car.json", 1480.0f }, { "saloon", "car.json", 1750.0f }, { "muscle", "car.json", 1620.0f }, { "hatchback", "car.json", 1250.0f },
     { "roadster", "car.json", 1050.0f }, { "jeep", "jeep.json", 1250.0f }, { "pickup", "car.json", 2150.0f }, { "suv", "car.json", 2200.0f },
-    { "van", "car.json", 2400.0f }, { "truck", "car.json", 5200.0f }, { "bus", "car.json", 12500.0f },
+    { "van", "car.json", 2400.0f }, { "truck", "car.json", 5200.0f }, { "bus", "car.json", 12500.0f }, { "banger", "car.json", 1380.0f },
 };
 float json_num(const std::string& s, const char* key, float dflt) {
     const size_t i = s.find(std::string("\"") + key + "\"");

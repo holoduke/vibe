@@ -54,6 +54,7 @@
 #include "npc/car_handling.h"
 #include "engine/tyre_brush.h"
 #include "engine/cage_car.h"                // (cage_car::key_lock: the key's steering lock)
+#include "engine/banger.h"                  // (the banger's race number and where bangers stand)
 #include "npc/car_ride.h"
 #include "npc/medic.h"
 #include "npc/quarry.h"
@@ -169,6 +170,10 @@ const JMat kSMats[] = {
     { "s_red",         -1, { 0.62f, 0.035f, 0.030f }, 1.0f, {}, false },
     { "s_yellow",      -1, { 0.86f, 0.66f, 0.04f }, 1.0f, { 0.02f, 0.015f, 0.0f }, false },
     { "s_blue",        -1, { 0.05f, 0.14f, 0.70f }, 1.0f, { 0.0f, 0.01f, 0.05f }, false },
+    // the banger's wear (tools/banger/make_banger.py): a replaced panel in grey primer, rust, silver tape
+    { "s_primer",      -1, { 0.30f, 0.31f, 0.30f }, 1.0f, {}, false },
+    { "s_rust",        -1, { 0.20f, 0.075f, 0.025f }, 1.0f, {}, false },
+    { "s_tape",        -2, { 0.55f, 0.55f, 0.53f }, 1.0f, {}, false },
 };
 const JMat* jmat(const std::string& n0) {
     const std::string n = n0.substr(0, n0.find('@'));      // ("@r": the right-hand half of a group split by side - car_lamps_scan)
@@ -502,6 +507,44 @@ void VulkanEngine::init_jeep() {
         t.max_steer = 0.58f; t.brake_torque = 16000.0f; t.handbrake_torque = 20000.0f;
         t.wheel_mass = 90.0f; t.grip = 0.92f; t.drag = 2.2f;
     }, -1.0f);
+    // THE BANGER (2026-12-04, the owner: a car for banger / dirt-oval racing; tools/banger/make_banger.py,
+    // engine/banger.h, docs/ARCHITECTURE.md "The banger"). A stripped late-seventies two-door saloon: a rough
+    // pushrod V8 with open side pipes, short four-speed gearing, all of it to a limited-slip rear axle on dirt
+    // tyres; raised, soft and long in travel (its cage row: npc/car_handling.h); a strong handbrake that turns it.
+    // One model, a livery a json (its paint here, its race number in the file). After the bus: the cars before
+    // it keep their numbers. Where they stand: assets/banger/spawns.txt (jeep_tick, "THE BANGERS' PLACES").
+    {
+        auto banger = [](PhysicsWorld::VehicleDesc& t) {
+            t.mass = 1380.0f; t.com_height = 0.55f; t.front_weight = 0.53f;
+            t.front_drive = 0.0f;
+            t.gears = { 2.64f, 1.75f, 1.30f, 1.00f };
+            t.engine_torque = 470.0f; t.engine_max_rpm = 6200.0f; t.final_drive = 3.90f;
+            t.engine_idle_rpm = 850.0f; t.engine_inertia = 0.28f; t.torque_peak = 0.55f;
+            t.shift_up_full = 0.95f; t.shift_up_easy = 0.45f; t.shift_down_easy = 0.22f; t.shift_down_full = 0.45f;
+            t.shift_time = 0.22f; t.engine_loudness = 1.0f;
+            t.suspension_rest = 0.28f; t.suspension_travel_up = 0.15f; t.suspension_travel_down = 0.10f;
+            t.suspension_hz = 1.35f; t.suspension_damping = 0.46f; t.antiroll = 3000.0f;
+            t.max_steer = 0.60f; t.brake_torque = 3200.0f; t.handbrake_torque = 7500.0f;
+            t.grip = 1.00f; t.wheel_mass = 20.0f;
+            t.downforce = 0.0f; t.drag = 0.55f;
+        };
+        struct Livery { int number; glm::vec3 paint; int finish; };
+        const Livery liveries[] = {
+            { 7,  { 0.80f, 0.30f, 0.03f }, -14 },         // (rusty orange, flat)
+            { 23, { 0.10f, 0.30f, 0.62f }, -6 },          // (mid blue)
+            { 41, { 0.84f, 0.70f, 0.06f }, -14 },         // (yellow, flat)
+            { 88, { 0.07f, 0.30f, 0.12f }, -6 },          // (racing green)
+        };
+        for (const Livery& L : liveries) {
+            glm::vec3 paint = L.paint;
+            JeepState* c = jeep_load("assets/banger", "car_" + std::to_string(L.number) + ".json", &paint);
+            if (!c) continue;
+            for (size_t i = 0; i < c->painted.size(); ++i)
+                if (c->painted[i]) { CastleMeshGpu& g = jeep_draw_[c->draw_first + i]; g.tex_albedo = g.tex_normal = L.finish; }
+            banger(c->tune);
+            jeep_all_.push_back(c);
+        }
+    }
     g_mesh_file_cache_on = false; g_mesh_file_cache.clear(); g_body_cut_cache.clear();
     if (jeep_all_.empty()) return;
     // HANDLING, 2026-11-27 ("feels a bit sluggish, as if gravity is too low"). Every kind: it
@@ -678,7 +721,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
         shape.bonnet_y = pts.empty() ? -1.0f : car_damage::bonnet_top(shape, pts.data(), pts.size());
         {   // (the boot: a lid on a deck - saloon, sports car, roadster -, a tailgate - the others -, none on the jeep)
             const std::string leaf = dir.substr(dir.find_last_of("/\\") + 1);
-            shape.boot = leaf == "jeep" ? 0 : (leaf == "saloon" || leaf == "sportscar" || leaf == "roadster" || leaf == "muscle") ? 1 : 2;
+            shape.boot = leaf == "jeep" ? 0 : (leaf == "saloon" || leaf == "sportscar" || leaf == "roadster" || leaf == "muscle" || leaf == "banger") ? 1 : 2;
             shape.boot_y = pts.empty() ? -1.0f : car_damage::boot_top(shape, pts.data(), pts.size());
             if (shape.boot == 1 && !(shape.boot_y > 0.0f && shape.boot_y < shape.seat.y - 0.15f)) shape.boot = 2;      // (no low deck: its back is a tailgate)
         }
@@ -769,8 +812,10 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             dmodel->shape = shape;
             const std::string leaf = dir.substr(dir.find_last_of("/\\") + 1);
             dmodel->toughness = leaf == "bus" ? 2.5f : (leaf == "truck" || leaf == "tipper") ? 2.0f : leaf == "jeep" ? 1.4f : (leaf == "pickup" || leaf == "suv" || leaf == "van" || leaf == "ambulance") ? 1.2f : 1.0f;
+            if (leaf == "banger") dmodel->toughness = 1.6f;      // (2026-12-04: welded cage, plated doors, push bar - engine/banger.h)
         }
     } JTM();
+    const int race_number = [&] { const auto v = json_nums(js, "race_number"); return v.empty() ? 0 : int(v[0]); }();      // (the banger's livery: engine/banger.h)
     auto add_groups = [&](std::vector<game::MeshGroup> groups, int copies, int part, bool keep) -> size_t {
         if (part >= 0)
             for (auto& g : groups) {
@@ -801,6 +846,13 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             lm.tex_albedo = lm.tex_normal = m->tex;
             lm.tint = m->tint; lm.fallback = m->tex >= 0 ? m->tint * 0.5f : m->tint;
             if (paint && g.name == "s_paint") lm.tint = lm.fallback = *paint;
+            // THE RACE NUMBER (2026-12-04, the banger - engine/banger.h): each segment of its two digits painted
+            // black or the roundel's white by the json's "race_number" (one model, a number a livery)
+            {
+                int sp = 0; char sc = 0;
+                if (banger::segment_of(g.name, sp, sc))
+                    lm.tint = lm.fallback = banger::segment_on(race_number, sp, sc) ? glm::vec3(0.018f, 0.018f, 0.02f) : jmat("s_gauge")->tint;
+            }
             lm.emissive = m->emissive; lm.full_emissive = m->full;
             lm.relief = 0.0f;
             lm.bmin = glm::vec3(1e9f); lm.bmax = glm::vec3(-1e9f);
@@ -1380,6 +1432,14 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                 }
                 const glm::vec4 b = parking_bays_[bay];
                 p = glm::vec3(b.x, 0.0f, b.z); yaw = b.w;
+            }
+            // THE BANGERS' PLACES (2026-12-04, engine/banger.h): the k-th banger stands on line k of
+            // assets/banger/spawns.txt when it has one (placement data: the dirt track's paddock may take them)
+            if (banger::is_banger_dir(jeep_all_[i]->dir)) {
+                static const std::vector<banger::Spawn> spawns = banger::load_spawns();
+                size_t k = 0;
+                for (size_t j = 0; j < i; ++j) k += banger::is_banger_dir(jeep_all_[j]->dir) ? 1u : 0u;
+                if (k < spawns.size()) { p = glm::vec3(spawns[k].x, 0.0f, spawns[k].z); yaw = spawns[k].yaw; }
             }
             if (const char* at = std::getenv("VIBE_TEST_JEEP_AT"); at && jeep_all_[i] == jeep_)      // "<x>,<z>[,<yaw>]": somewhere else (tests)
             {

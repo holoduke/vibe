@@ -1,0 +1,8 @@
+800 banger_00800_on.wav banger_00800_off.wav
+1571 banger_01571_on.wav banger_01571_off.wav
+2343 banger_02343_on.wav banger_02343_off.wav
+3114 banger_03114_on.wav banger_03114_off.wav
+3886 banger_03886_on.wav banger_03886_off.wav
+4657 banger_04657_on.wav banger_04657_off.wav
+5429 banger_05429_on.wav banger_05429_off.wav
+6200 banger_06200_on.wav banger_06200_off.wav

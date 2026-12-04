@@ -285,8 +285,9 @@ struct Plane : cage_car::World {
     }
 };
 // kinds of car, roughly the game's (jeep.cpp init_jeep + npc/car_handling.h): 0 a four-wheel-driven saloon,
-// 1 a rear-driven muscle car, 2 a front-driven hatchback, 3 an off-roader on long soft springs.
-const char* kKindName[4] = { "saloon 4wd", "muscle rwd", "hatch fwd", "off-roader" };
+// 1 a rear-driven muscle car, 2 a front-driven hatchback, 3 an off-roader on long soft springs, 4 the banger (rear
+// drive, limited-slip diff, soft long springs, short gears: jeep.cpp "THE BANGER", npc/car_handling.h).
+const char* kKindName[5] = { "saloon 4wd", "muscle rwd", "hatch fwd", "off-roader", "banger rwd" };
 cage_car::Params car_params(int kind, int tyre_model) {
     std::vector<glm::vec3> pts;
     for (int i = 0; i <= 10; ++i) for (int j = 0; j <= 6; ++j) for (int k = 0; k <= 22; ++k)
@@ -326,6 +327,13 @@ cage_car::Params car_params(int kind, int tyre_model) {
         d.slide_drop = 0.0f; d.flat_slide = 1.0f; d.damping_speed = 0.5f; d.locked_diff = true; d.tyre_node_speed = true;
         d.brake_torque = 4200.0f; d.grip = 0.98f; d.drag = 0.9f;
         d.stability = tyre::kind_stability("suv");
+    } else if (kind == 4) {
+        d.mass = 1380.0f; d.com_height = 0.55f; d.front_weight = 0.53f; d.front_drive = 0.0f;      // (limited-slip: welded, it stepped out 31 deg on a lift-off)
+        d.gears = { 2.64f, 1.75f, 1.30f, 1.00f }; d.engine_torque = 470.0f; d.engine_max_rpm = 6200.0f; d.final_drive = 3.90f; d.torque_peak = 0.55f;
+        d.suspension_hz = 1.40f; d.suspension_damping = 0.46f; d.antiroll = 3000.0f;
+        d.suspension_travel_up = 0.50f * 0.35f; d.suspension_travel_down = 0.32f * 0.35f; d.suspension_rest = d.suspension_travel_up + 0.06f;
+        d.slide_drop = 0.10f; d.damping_speed = 0.25f; d.brake_torque = 3200.0f; d.handbrake_torque = 7500.0f; d.grip = 1.0f; d.max_steer = 0.60f;
+        d.stability = tyre::kind_stability("banger");
     }
     d.tyre_model = tyre_model;
     return p;
@@ -531,7 +539,7 @@ TEST_CASE("the brush tyre under the cage car: it stands, sleeps, drives, turns t
 TEST_CASE("the car on the brush tyre against the tyre before it: the numbers", "[tyre][tyre_bench]") {
     std::printf("\n[tyre_bench] kind        tyre   0-100  top    brake 100-0     on the lock at 60        foot down   left-right at 100   handbrake at 70     lift-off  step\n");
     std::printf("[tyre_bench]                    s      km/h   m      g        g     slip deg  yaw gain  slip deg    slip deg  settle s  rad/s  turned deg  slip deg  us\n");
-    for (int kind = 0; kind < 4; ++kind) {
+    for (int kind = 0; kind < 5; ++kind) {
         Bench r[2];
         for (int m = 0; m < 2; ++m) {
             r[m] = bench(kind, m);

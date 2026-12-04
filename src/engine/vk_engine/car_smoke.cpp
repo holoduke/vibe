@@ -89,7 +89,7 @@ car_smoke::Engine engine_of(const std::string& dir) {
     static const int force = std::getenv("VIBE_TEST_SMOKE_ENGINE") ? std::atoi(std::getenv("VIBE_TEST_SMOKE_ENGINE")) : -1;
     if (force >= 0) return car_smoke::Engine(std::clamp(force, 0, 2));
     for (const char* d : { "bus", "tipper", "truck", "van", "ambulance" }) if (dir == d) return car_smoke::Diesel;
-    for (const char* d : { "muscle", "jeep" }) if (dir == d) return car_smoke::Old;
+    for (const char* d : { "muscle", "jeep", "banger" }) if (dir == d) return car_smoke::Old;
     return car_smoke::Modern;
 }
 }  // namespace
