@@ -2532,6 +2532,22 @@ private:
     void      quarry_views(std::vector<npc::View>& views);              // (npc_tick) the lorries after the NPC world's and the ambulances' views
     void      quarry_place_loads();                                     // (npc_tick) the heap in each body
     void      quarry_obstacles(std::vector<npc::Obstacle>& obs) const;  // (jeep.cpp) the traffic keeps clear of them
+    // The road works (vk_engine/works_depot.cpp, works_world.cpp, state/works.h; the depot's place: engine/works_depot.h;
+    // the teams: npc/works.h): the depot streamed in near it, colliders, floodlights; the repair teams.
+    struct WorksState;
+    WorksState* works_ = nullptr;
+    void      works_init();
+    void      works_poll();
+    void      works_parts(std::vector<const CastleMeshGpu*>& out) const;
+    void      works_destroy();
+    const std::vector<collision::AABB>& works_colliders() const;
+    void      works_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const;
+    void      works_tick(float dt, float fast);                        // (npc_tick) the teams: made, fed the holes in the roads, stepped, sent; what they do to the ground
+    void      works_views(std::vector<npc::View>& views);              // (npc_tick) their vehicles and crews after the quarry's views
+    void      works_place();                                           // (npc_tick) the roller, the tipping body, cones, tools, the fill, the patches
+    void      works_obstacles(std::vector<npc::Obstacle>& obs) const;  // (jeep.cpp) the traffic keeps clear of them
+    int       works_car_kind(int agent) const;                         // (jeep.cpp) a view of theirs: which model it is lent (npc/car_kinds.h); -1 not theirs
+    bool      works_fill_crater(uint32_t hole, glm::vec3 pos, float radius, float from, float to);      // (works_world.cpp -> craters) the hole's ground raised from one fill to another
     void      airfield_jets_tick(float dt);
     bool      airfield_take_home(SpacejetFlight& f);
     // (world_render.cpp, in the aircraft's draw: its landing gear, for one of the field's, while it is not up)

@@ -154,3 +154,23 @@ place shoreside_paving
   tag roadside
   tag paving
   ground sink 0.40 feather -0.8 -0.3
+
+# The road works depot (engine/works_depot.h; tools/works/make_depot.py; the repair teams: npc/works.h):
+# a yard on a terrace in the hollow east of the south highway, 300 m south of the interchange. Its road
+# comes in from the west (highway.cpp), so the terrace gives way sooner there.
+place works_depot
+  shape rect 1545 1999 1617 2051
+  clear rocks 10
+  clear props 4
+  clear trees 6
+  at 1581 53 2025
+  ground flat 52.9 blend 30 west 18
+  woods 6 25
+
+# ... and under its yard's paving the ground lies 40 cm lower (the slab covers it: nothing of the
+# ground's relief or its plants comes up through it).
+place works_depot_paving
+  shape rect 1545.4 1999.4 1616.6 2050.6
+  tag roadside
+  tag paving
+  ground sink 0.40 feather -0.8 -0.3

@@ -690,6 +690,7 @@ void VulkanEngine::update_scene_ubo() {
         if (night > 0.01f) hw_lamps_near(player_.eye_position(), kLampPick, all_lamps);
         if (night > 0.01f) airfield_lamps_near(player_.eye_position(), kLampPick, all_lamps);       // (the airfield's floodlights and rooms, while its model is in: airfield.cpp)
         if (night > 0.01f) quarry_lamps_near(player_.eye_position(), kLampPick, all_lamps);         // (the quarry's floodlights, while its works are in: quarry.cpp)
+        if (night > 0.01f) works_lamps_near(player_.eye_position(), kLampPick, all_lamps);          // (the road works depot's floodlights and rooms: works_depot.cpp)
         if (night > 0.01f) resi_lamps_near(player_.eye_position(), kLampPick, all_lamps);           // (Shoreside's street lamps and porch lamps: residential.cpp)
         if (night > 0.01f && !all_lamps.empty()) {
             const glm::vec3 eye = player_.eye_position();

@@ -149,6 +149,10 @@ void q_dress(game::LevelMesh& m, const std::string& name, glm::vec3 base) {
         m.bmin = glm::min(m.bmin, v.p); m.bmax = glm::max(m.bmax, v.p);
     }
 }
+}  // namespace
+// (the yards' shared materials, for the road works depot too: works_depot.cpp)
+void quarry_dress(game::LevelMesh& m, const std::string& name, glm::vec3 base) { q_dress(m, name, base); }
+namespace {
 float box_dist(glm::vec3 eye) {
     const float dx = std::max({ kSiteBox[0] - eye.x, eye.x - kSiteBox[2], 0.0f }), dz = std::max({ kSiteBox[1] - eye.z, eye.z - kSiteBox[3], 0.0f });
     return std::sqrt(dx * dx + dz * dz);

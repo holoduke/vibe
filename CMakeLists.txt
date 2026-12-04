@@ -351,6 +351,7 @@ add_library(vibe_core STATIC
     src/npc/road_graph.cpp
     src/npc/medic.cpp
     src/npc/quarry.cpp
+    src/npc/works.cpp
     src/npc/vehicle_space.cpp
     src/npc/traffic_centre.cpp
     src/npc/security.cpp
@@ -592,6 +593,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/medic_world.cpp
     src/engine/vk_engine/vehicle_space_world.cpp
     src/engine/vk_engine/quarry.cpp
+    src/engine/vk_engine/works_depot.cpp
     src/engine/vk_engine/station_detail.cpp
     src/engine/vk_engine/residential.cpp
     src/engine/vk_engine/npc_hits.cpp

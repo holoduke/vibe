@@ -297,10 +297,10 @@ int VehicleSpace::overlaps(std::vector<std::pair<uint32_t, uint32_t>>* out, floa
     return n;
 }
 std::string VehicleSpace::name(uint32_t key) {
-    static const char* k[] = { "?", "traffic", "commuter", "ambulance", "lorry", "player car", "player on foot", "person", "hole", "aircraft" };
+    static const char* k[] = { "?", "traffic", "commuter", "ambulance", "lorry", "player car", "player on foot", "person", "hole", "aircraft", "works" };
     const int s = int(vs_sys(key));
     char b[48];
-    std::snprintf(b, sizeof(b), "%s %u", s >= 0 && s < 10 ? k[s] : "?", vs_index(key));
+    std::snprintf(b, sizeof(b), "%s %u", s >= 0 && s < 11 ? k[s] : "?", vs_index(key));
     return b;
 }
 

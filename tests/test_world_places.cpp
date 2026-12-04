@@ -99,7 +99,10 @@ TEST_CASE("places: the grid answers as going through every place does", "[places
 // Shoreside (2026-12-03) is a place the file got AFTER the code's lists were retired: the old rules know nothing
 // of it, so the comparisons below leave out its box and the reach of its rules (rocks 10 + 12, ground blend 28,
 // woods 30).
-static bool in_shoreside(float x, float z) { return x > 1862.0f - 45.0f && x < 1970.0f + 45.0f && z > 2655.0f - 45.0f && z < 2775.0f + 45.0f; }
+static bool in_shoreside(float x, float z) {
+    if (x > 1545.0f - 45.0f && x < 1617.0f + 45.0f && z > 1999.0f - 45.0f && z < 2051.0f + 45.0f) return true;      // (and the road works depot, 2026-12-04: made after the code's lists too)
+    return x > 1862.0f - 45.0f && x < 1970.0f + 45.0f && z > 2655.0f - 45.0f && z < 2775.0f + 45.0f;
+}
 
 // Home's own file against the rules as they were typed into the code before it (rock_formations_gpu.cpp
 // keep_out, world_props.cpp excluded): the same answer everywhere, so no rock and no tuft has moved.
@@ -265,6 +268,7 @@ TEST_CASE("places: home's ground shapes are the launch site's and the tower's te
         if (i % 3 == 0) wp = glm::vec2(kLaunchSiteX, kLaunchSiteZ) + glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * 700.0f;
         else if (i % 3 == 1) wp = glm::vec2(1781.0f, 4036.0f) + glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * 500.0f;
         else wp = glm::vec2(rnd() - 0.5f, rnd() - 0.5f) * 12000.0f;
+        if (in_shoreside(wp.x, wp.y)) continue;    // (places made after the code's rules)
         const float h = rnd() * 120.0f - 10.0f;
         const float was = tower(pad(h, wp), wp), is = R.ground(h, wp.x, wp.y, R.tag("roadside"));      // (the airfield's and the station's shapes have their own tests)
         worst = std::max(worst, std::abs(was - is));

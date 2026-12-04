@@ -1,0 +1,5 @@
+# the road works depot's doors (tools/works/make_depot.py); the format: src/engine/vk_engine/doors.cpp
+door cabin s 8 -27.200 12.070 0.200 0.00 0.960 2.020 -100.000 0.90 4.0 #1c3a6e 0
+door wc_m s 8 -20.200 13.300 0.200 90.00 0.850 2.000 -95.000 0.90 3.0 white 0
+door room s 8 -23.500 16.300 0.200 90.00 0.920 2.050 -95.000 0.90 0.0 white 0
+door cabin s 8 22.040 4.910 0.200 -90.00 0.960 2.020 -100.000 0.90 4.0 #1c3a6e 0

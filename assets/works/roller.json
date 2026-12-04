@@ -1,0 +1,273 @@
+{
+  "comment": "engine frame: +y up, front = -z, +x = right; metres. roller_front.mesh and roller_rear.mesh share one origin: on the ground under the articulation pivot (the two halves turn about the vertical through it). roller_drum.mesh: axle along x through its origin",
+  "drum_radius": 0.6,
+  "drum_width": 1.5,
+  "drum_mesh_axle_axis": [
+    1,
+    0,
+    0
+  ],
+  "axle_front": [
+    0.0,
+    0.6,
+    -1.45
+  ],
+  "axle_rear": [
+    0.0,
+    0.6,
+    1.45
+  ],
+  "pivot": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "pivot_axis": [
+    0,
+    1,
+    0
+  ],
+  "pivot_pin_y": [
+    0.47,
+    1.145
+  ],
+  "articulation_max_deg": 30.0,
+  "length": 4.457,
+  "width": 1.75,
+  "height": 3.068,
+  "floor_y": 1.15,
+  "hip_operator": [
+    0.0,
+    1.72,
+    0.46
+  ],
+  "seat_operator": [
+    0.0,
+    2.24,
+    0.46
+  ],
+  "seat_note": "in roller_rear's frame. hip_operator = the seated hip point (cushion top 0.10 under it); seat_operator = 0.52 above it, as seat_driver in the cars' car.json",
+  "seat_back_deg": 8.0,
+  "steering_hub": [
+    0.0,
+    1.97,
+    0.0
+  ],
+  "steering_axis": [
+    0.0,
+    0.86603,
+    0.5
+  ],
+  "steering_tilt_deg": 30.0,
+  "steering_radius": 0.19,
+  "steering_note": "the wheel is part of roller_rear.mesh (it does not turn)",
+  "hand_left": [
+    -0.19,
+    1.97,
+    0.0
+  ],
+  "hand_right": [
+    0.19,
+    1.97,
+    0.0
+  ],
+  "lever_right": [
+    0.44,
+    1.96,
+    0.28
+  ],
+  "foot_left": [
+    -0.2,
+    1.15,
+    0.02
+  ],
+  "foot_right": [
+    0.2,
+    1.15,
+    0.02
+  ],
+  "beacon": [
+    -0.55,
+    3.0,
+    0.72
+  ],
+  "beacon_note": "the lens' middle, in roller_rear's frame; its group is s_beacon",
+  "headlights": [
+    [
+      -0.55,
+      1.4,
+      -2.2
+    ],
+    [
+      0.55,
+      1.4,
+      -2.2
+    ]
+  ],
+  "headlights_note": "in roller_front's frame; bulb group s_light, reflector s_light_lens, indicators s_light_amber",
+  "work_lights": [
+    [
+      -0.55,
+      2.77,
+      -0.31
+    ],
+    [
+      0.55,
+      2.77,
+      -0.31
+    ]
+  ],
+  "tail_lights": [
+    [
+      -0.62,
+      1.415,
+      2.2
+    ],
+    [
+      0.62,
+      1.415,
+      2.2
+    ]
+  ],
+  "tail_lights_note": "in roller_rear's frame; group s_light_red, indicators beside them s_light_amber",
+  "exhaust_tip": [
+    0.5,
+    2.52,
+    1.92
+  ],
+  "exit_left": [
+    -1.6,
+    0.0,
+    0.2
+  ],
+  "exit_right": [
+    1.6,
+    0.0,
+    0.2
+  ],
+  "bounds_min": [
+    -0.875,
+    0.0,
+    -2.235
+  ],
+  "bounds_max": [
+    0.875,
+    3.068,
+    2.222
+  ],
+  "bounds_note": "of the whole machine standing straight, drums in place, beacon included",
+  "collision_boxes": [
+    {
+      "name": "front_drum",
+      "part": "front",
+      "center": [
+        0.0,
+        0.6,
+        -1.45
+      ],
+      "half_extents": [
+        0.75,
+        0.6,
+        0.6
+      ]
+    },
+    {
+      "name": "front_frame",
+      "part": "front",
+      "center": [
+        0.0,
+        1.1,
+        -1.41
+      ],
+      "half_extents": [
+        0.86,
+        0.7,
+        0.79
+      ]
+    },
+    {
+      "name": "neck",
+      "part": "front",
+      "center": [
+        0.0,
+        0.805,
+        -0.35
+      ],
+      "half_extents": [
+        0.24,
+        0.335,
+        0.35
+      ]
+    },
+    {
+      "name": "rear_drum",
+      "part": "rear",
+      "center": [
+        0.0,
+        0.6,
+        1.45
+      ],
+      "half_extents": [
+        0.75,
+        0.6,
+        0.6
+      ]
+    },
+    {
+      "name": "engine",
+      "part": "rear",
+      "center": [
+        0.0,
+        1.11,
+        1.5
+      ],
+      "half_extents": [
+        0.86,
+        0.71,
+        0.7
+      ]
+    },
+    {
+      "name": "platform",
+      "part": "rear",
+      "center": [
+        0.0,
+        0.825,
+        0.3
+      ],
+      "half_extents": [
+        0.86,
+        0.325,
+        0.5
+      ]
+    },
+    {
+      "name": "station",
+      "part": "rear",
+      "center": [
+        0.0,
+        1.675,
+        0.3
+      ],
+      "half_extents": [
+        0.8,
+        0.525,
+        0.5
+      ]
+    },
+    {
+      "name": "canopy",
+      "part": "rear",
+      "center": [
+        0.0,
+        2.75,
+        0.3
+      ],
+      "half_extents": [
+        0.84,
+        0.15,
+        0.66
+      ]
+    }
+  ]
+}

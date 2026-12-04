@@ -860,6 +860,7 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     { CPU_SCOPE("airfield"); airfield_poll(); }                         // (the airfield's model streamed in near it: airfield.cpp)
     { CPU_SCOPE("shoreside"); resi_poll(); }                          // (the residential quarter: streamed, and what is drawn of each house - residential.cpp)
     { CPU_SCOPE("quarry"); quarry_poll(); }                             // (the quarry's works streamed in near it: quarry.cpp)
+    { CPU_SCOPE("works-depot"); works_poll(); }                        // (the road works depot streamed in near it: works_depot.cpp)
     { CPU_SCOPE("doors"); wdoor_tick(frame_dt); }                      // (every door of the world: doors.cpp)
     { CPU_SCOPE("station-detail"); stdet_poll(); }                    // (the service station's fine detail by zone, its jukebox and radio: station_detail.cpp)
     { CPU_SCOPE("scree"); scree_poll(); }                            // (scree round the camera: scree_stream.cpp)

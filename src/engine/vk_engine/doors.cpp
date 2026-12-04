@@ -106,6 +106,7 @@ const Site kSites[] = {
     { "assets/hospital/hospital.doors",  "hospital", { 1799.0f, 66.0f, 3960.0f } },
     { "assets/airfield/airfield.doors",  "airfield", { 1200.0f, 66.0f, -450.0f } },
     { "assets/quarry/quarry.doors",      "quarry",   { -420.0f, 92.0f, 390.0f } },
+    { "assets/works/depot.doors",        "works_depot", { 1581.0f, 53.0f, 2025.0f } },
     { "assets/doors/castle.doors",      "castle_keep", { 0.0f, 0.0f, 0.0f } },       // (written by hand: the castle is built in code, game/level.cpp)
 };
 bool doors_off() { static const bool off = std::getenv("VIBE_NO_DOORS") != nullptr; return off; }

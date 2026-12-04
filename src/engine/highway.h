@@ -99,6 +99,7 @@ std::vector<glm::vec3> tower_road_to_gate();
 bool tower_road_under_gate();
 int hospital_road_line();         // (the side road to the hospital; -1 none)
 int shoreside_road_line();        // (the side road from the south highway down to Shoreside, the residential quarter: engine/residential.h; -1 none)
+int depot_road_line();            // (the side road from the south highway to the road works depot: engine/works_depot.h; -1 none)
 // Is (x, z) on a DIRT road's earth (kDirtK; not on the asphalt apron of its mouth)? What rolls there throws
 // dust and leaves ruts, not rubber (jeep.cpp).
 bool on_dirt(float x, float z);

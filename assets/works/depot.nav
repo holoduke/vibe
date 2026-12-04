@@ -1,0 +1,67 @@
+# the road works depot: where its people sit, stand and walk - game space (x east, y up, z south), from the plot's centre on the ground
+dress worker
+seat desk -27.400 0.660 -16.450 3.1416
+seat desk -30.000 0.660 -18.550 0.0000
+seat desk -26.500 0.660 -18.550 0.0000
+seat desk -19.750 0.660 -18.300 -1.5708
+seat desk 23.970 0.660 -4.500 1.5708
+node off_out -26.720 0.060 -10.400
+node off_in -26.720 0.200 -13.500
+node off_w -30.600 0.200 -15.500
+node off_n -28.200 0.200 -17.400
+node off_flap -24.050 0.200 -15.600
+node off_e -24.400 0.200 -16.760
+node boss -22.600 0.200 -16.900
+node mess -22.400 0.200 -13.400
+node yard -9.000 0.060 -9.000
+node shed 9.000 0.060 -13.200
+node shed_in 14.600 0.060 -21.000
+node store -11.500 0.060 -14.000
+node bays -22.000 0.060 13.000
+node plant 20.000 0.060 -6.000
+node cabin 21.000 0.060 -4.450
+node cabin_in 22.900 0.200 -4.450
+node bins 27.000 0.060 3.500
+node silo 22.200 0.060 -15.000
+node gate -31.000 0.060 -0.000
+node south 16.000 0.060 12.500
+link off_out off_in
+link off_in off_w
+link off_w off_n
+link off_n off_e
+link off_in off_flap
+link off_flap off_e
+link off_e boss
+link off_in mess
+link off_out yard
+link yard shed
+link shed shed_in
+link yard store
+link off_out store
+link store shed
+link bays yard
+link shed plant
+link yard plant
+link plant cabin
+link cabin cabin_in
+link plant bins
+link plant silo
+link silo shed
+link gate yard
+link gate off_out
+link south yard
+link south bins
+spot coffee -22.900 0.200 -13.150 3.1416
+spot group -24.420 0.060 -9.800 -1.2793
+spot group -25.620 0.060 -9.100 1.0304
+spot group -25.220 0.060 -10.500 2.9442
+spot tech 13.800 0.060 -23.530 0.0000
+spot tech 15.800 0.060 -23.530 0.0000
+spot tech 8.200 0.060 -22.900 0.0000
+spot tech -3.600 0.060 -21.900 0.0000
+spot tech -13.000 0.060 -22.500 -1.0304
+spot tech -23.700 0.060 15.200 3.1416
+spot tech 27.300 0.060 1.950 1.5708
+spot tech 29.200 0.060 -13.000 1.5708
+spot tech 27.700 0.060 19.700 3.1416
+spot tech 21.000 0.060 14.900 2.9442

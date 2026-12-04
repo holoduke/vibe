@@ -1189,7 +1189,7 @@ void VulkanEngine::jeep_feed_world() {
         }
     }
     // -- what stands near --
-    const size_t sig = wv_cols_.size() * 31u + world_.aabbs.size() + lane_rock_cols_.size() * 7u + airfield_colliders().size() * 13u + quarry_colliders().size() * 17u + resi_colliders().size() * 23u + obj_cols_.size() * 19u;
+    const size_t sig = wv_cols_.size() * 31u + world_.aabbs.size() + lane_rock_cols_.size() * 7u + airfield_colliders().size() * 13u + quarry_colliders().size() * 17u + works_colliders().size() * 29u + resi_colliders().size() * 23u + obj_cols_.size() * 19u;
     if (glm::distance(p2, J.obst_centre) > 22.0f || sig != J.obst_sig) {
         J.obst_centre = p2; J.obst_sig = sig;
         std::vector<PhysicsWorld::OrientedBox> ob;
@@ -1206,6 +1206,7 @@ void VulkanEngine::jeep_feed_world() {
         for (const auto& a : airfield_colliders()) take(a);        // (the airfield's buildings, fence and gate: airfield.cpp)
         for (const auto& a : resi_colliders()) take(a);            // (Shoreside's houses, fences and kerbs: residential.cpp)
         for (const auto& a : quarry_colliders()) take(a);          // (the quarry's plant, cabins, stockpiles, machines: quarry.cpp)
+        for (const auto& a : works_colliders()) take(a);           // (the road works depot's buildings, fence, heaps, plant: works_depot.cpp)
         for (const auto& a : obj_cols_) take(a);                   // (object fields: objects.cpp)
         hw_rail_boxes(pos, reach, ob);
         // (the rock formations are in the physics world as their own surface: rock_formations_gpu.cpp)

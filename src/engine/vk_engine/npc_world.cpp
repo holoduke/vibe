@@ -17,6 +17,8 @@
 #include "engine/platform_carry.h"
 #include "engine/airfield.h"
 #include "engine/quarry.h"
+#include "engine/works_depot.h"
+#include "engine/world_places.h"
 #include "engine/residential.h"
 #include "engine/net/net_anim.h"
 #include "engine/terrain.h"
@@ -795,6 +797,9 @@ void VulkanEngine::npc_tick(float dt) {
             // The quarry's workers (tools/quarry/make_quarry.py writes its nav; "dress worker": high-vis and hard hats).
             if (!std::getenv("VIBE_NO_QUARRY") && !npc_->add_site("assets/quarry/quarry.nav", glm::vec3(quarry::kOriginX, quarry::kF, quarry::kOriginZ)))
                 log::warnf("[npc] assets/quarry/quarry.nav missing - nobody at the quarry");
+            // The road works depot's people (tools/works/make_depot.py writes its nav; "dress worker"). VIBE_NO_WORKS_DEPOT=1: none.
+            if (!std::getenv("VIBE_NO_WORKS_DEPOT") && !npc_->add_site("assets/works/depot.nav", places::home().origin("works_depot", glm::vec3(works_depot::kOriginX, works_depot::kOriginY, works_depot::kOriginZ))))
+                log::warnf("[npc] assets/works/depot.nav missing - nobody at the road works depot");
             // Shoreside's residents (tools/residential/make_shoreside.py writes its nav): on the green's benches, standing
             // talking, walking the pavements - there only while a player is near, as every added site's. VIBE_NO_SHORESIDE=1: none.
             if (!std::getenv("VIBE_NO_SHORESIDE") && !npc_->add_site("assets/residential/shoreside.nav", places::home().origin("shoreside", glm::vec3(resi::kOriginX, resi::kOriginY, resi::kOriginZ))))
