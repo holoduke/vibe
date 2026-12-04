@@ -11,6 +11,7 @@ add_executable(vibe_tests
     test_sector.cpp
     test_region_tile.cpp
     test_spirv_layout.cpp
+    test_foot_height.cpp
     test_terrain_keep.cpp
     test_npc.cpp
     test_medic.cpp
@@ -36,6 +37,7 @@ add_executable(vibe_tests
     test_car_damage_where.cpp
     test_car_deform.cpp
     test_car_hub.cpp
+    test_car_level.cpp
     test_platform_carry.cpp
     test_car_body.cpp
     test_lane_shift.cpp

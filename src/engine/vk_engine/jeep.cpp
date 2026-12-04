@@ -41,6 +41,7 @@
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/car_hub.h"
 #include "engine/platform_carry.h"
+#include "npc/car_level.h"
 #include "npc/car_body.h"
 #include "engine/vk_engine/state/car_damage.h"
 #include "engine/vk_engine/state/medic.h"
@@ -3471,8 +3472,6 @@ void VulkanEngine::jeep_player_colliders(std::vector<collision::AABB>& out) cons
             }
         }
     }
-}
-
     // WHO STANDS ON ONE GOES WITH IT (engine/platform_carry.h; 2026-12-04). This pass runs once a tick, just before
     // the walker's own step: the player as the last step left him, each car where it was at the last pass (`prev`)
     // and where it is now. Did he stand on a car's box as it was? Then he is moved as that car moved since
@@ -3517,6 +3516,8 @@ void VulkanEngine::jeep_player_colliders(std::vector<collision::AABB>& out) cons
     }
 // The cars that have no physics of their own, as bodies for what has fallen beside them
 // (ragdoll.cpp corpse_obstacles; PhysicsWorld::corpse_cars_set): the parked ones and the NPC
+}
+
 // engine's, within `reach` of `at`. Not the driven one (it is a vehicle of the physics already).
 // THE INSIDE OF A CAR, for a body that died in it (2026-12-01, the owner: "when shooting someone driving
 // a car, the body falls through the car"). The car's collision boxes are solid blocks - the cabin box holds
@@ -4337,9 +4338,27 @@ void VulkanEngine::npc_cars_place(const std::vector<npc::View>& views, float dt)
                 // line it is on if that fits, else its lane's own height.
                 auto ground_for = [&](float x, float z) {
                     const float g = car_ground(x, z);
-                    if (std::abs(g - v.pos.y) <= 2.5f) return g;
+                // THE LOW END OF A FLYOVER (2026-12-04, the owner: "cars stuck inside the exit ramp at the big interchange"):
+                // "more than 2.5 m from it" left out the last 30 - 40 m of every flyover, where its deck is LESS than
+                // 2.5 m over the land beneath: there car_ground (the land) was taken, and the car was drawn under the
+                // deck, up to 2.5 m deep in the ramp - a queue stands just there, at the foot of the commuters' ramp.
+                // Where the deck came within reach it leapt up ("[ride] ... left the ground 1.3 s, 1.5 m high"). So:
+                // of the land and the deck of the line it is on, the one NEARER the car's own height.
+                // VIBE_OLD_LEVEL=1: as before. VIBE_LOG_STUCK=1 says each car the old rule would have put under a deck.
+                static const bool kOldLevel = std::getenv("VIBE_OLD_LEVEL") != nullptr, kLogLevel = std::getenv("VIBE_LOG_STUCK") != nullptr;
                     float dk = 0.0f;
-                    if (const int li = highway::on_line(x, z, v.pos.y); li >= 0 && highway::deck_of(li, x, z, dk) && std::abs(dk - v.pos.y) <= 2.5f) return dk;
+                    const int li = highway::on_line(x, z, v.pos.y);
+                    const bool deck = li >= 0 && highway::deck_of(li, x, z, dk) && std::abs(dk - v.pos.y) <= 2.5f;
+                    if (kLogLevel && deck && std::abs(g - v.pos.y) <= 2.5f && dk - g > 0.3f && std::abs(dk - v.pos.y) < std::abs(g - v.pos.y)) {
+                        static std::vector<uint64_t> said; if (said.size() < views.size()) said.assign(views.size(), 0);
+                        if (size_t(c.agent) < said.size() && frame_number_ - said[size_t(c.agent)] > 120) {
+                            said[size_t(c.agent)] = frame_number_;
+                            log::infof("[level] car %d at (%.1f, %.1f) %.1f m/s on line %d: its lane at %.2f, the deck at %.2f, the land beneath at %.2f - %s", c.agent, double(v.pos.x), double(v.pos.z), double(v.speed), li, double(v.pos.y), double(dk), double(g), kOldLevel ? "DRAWN ON THE LAND, inside the ramp" : "drawn on the deck (the old rule: on the land, inside the ramp)");
+                        }
+                    }
+                    if (!kOldLevel) return npc::car_level(v.pos.y, g, deck, dk);      // (npc/car_level.h)
+                    if (std::abs(g - v.pos.y) <= 2.5f) return g;
+                    if (deck) return dk;
                     return v.pos.y;
                 };
                 float h[4];
