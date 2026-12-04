@@ -218,9 +218,14 @@ float rm_hw_ad(vec2 wp, float d) {
 // and gravel the lorries have carried out over the asphalt (0..1: the apron, and a fan on the highway's edge).
 // (road_surface.h dirt_apron is the CPU's twin of the apron's middle.)
 float g_hw_apron = -1.0, g_hw_spill = 0.0;
+// [joins 2026-12-04] g_hw_dust: how much of the highway's EDGE DUST lies here (rm_hw_asphalt: grit in the pores from
+// 4.2 m out). 1 along a road; 0 in a junction's mouth - wheels cross the edge there and carry it off. It lay
+// across every mouth as a pale band (the airfield's), and on over the mouth's paving and the mesh beyond it: a
+// mouth a sixth brighter than the road it leaves (the launch site's).
+float g_hw_dust = 1.0;
 void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout float wk, out vec2 mk) {
     mk = vec2(1.0, 0.0);
-    g_hw_apron = -1.0; g_hw_spill = 0.0;
+    g_hw_apron = -1.0; g_hw_spill = 0.0; g_hw_dust = 1.0;
     {   // a bus bay (kind 4): the paving runs on outward; the edge line in dashes along it, a line along its kerb
         float bw = rm_bay_w(wp);
         if (bw > 0.0 && wk > 0.9) {
@@ -236,6 +241,8 @@ void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout floa
     if (kind == 0 || kind == 4) continue;
     vec2 uv = rm_jn_uv(r, wp);
     if (kind == 6) {
+        // (no edge dust across the opening either: it lay as a pale band on the forecourt along the highway)
+        if (uv.x > 0.0 && uv.x < 14.0) g_hw_dust = min(g_hw_dust, smoothstep(5.5 * scene.hw_jn[4 * r + 1].y - 1.5, 5.5 * scene.hw_jn[4 * r + 1].y + 1.5, abs(uv.y)));
         if (uv.x > 0.0 && abs(d) < 5.5 && abs(uv.x) < 5.5) {
             float pw6 = max(t * 0.0022, 0.01);
             float in_m = clamp((5.5 * scene.hw_jn[4 * r + 1].y - abs(uv.y)) / pw6 + 0.5, 0.0, 1.0);
@@ -269,6 +276,7 @@ void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout floa
     if (rm_jn_sq(kind)) {
         float wf = smoothstep(9.0, 15.0, av);                  // (the field's own highway again toward the box's edge)
         d = mix(scene.hw_jn[4 * r + 1].w * u, d, wf); s = mix(scene.hw_jn[4 * r + 2].x + scene.hw_jn[4 * r + 2].y * uv.y, s, wf); wk = 1.0;
+        if (u > 0.0) g_hw_dust = smoothstep(5.5 * k + 1.0, 5.5 * k + 4.0, av);      // (no edge dust in the mouth)
         if (u > 0.0 && u < 5.5) {                              // (the highway's edge line: broken across the mouth; no stop line)
             float in_m = clamp((5.5 * k + 4.0 - av) / pw + 0.5, 0.0, 1.0);
             float dash = clamp((0.25 - abs(fract(uv.y * 0.5) - 0.5)) * 2.0 / pw + 0.5, 0.0, 1.0);
@@ -277,6 +285,7 @@ void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout floa
         return;
     }
     if (u <= 0.0) continue;
+    g_hw_dust = min(g_hw_dust, smoothstep(5.5 * k + 1.0, 5.5 * k + 4.0, av));      // (no edge dust in the mouth: the lane and the inside of its corners)
     if (xh < 5.5) {
         float in_m = clamp((5.5 * k + 4.0 - av) / pw + 0.5, 0.0, 1.0);                       // (the mouth: the lane and its two corners)
         float dash = clamp((0.25 - abs(fract(uv.y * 0.5) - 0.5)) * 2.0 / pw + 0.5, 0.0, 1.0);    // (1 m of every 2)
@@ -288,7 +297,7 @@ void rm_hw_jn_surface(vec2 wp, float t, inout float d, inout float s, inout floa
         mk.y = max(mk.y, max(bar, stub));
         return;
     }
-    if (kind == 1 && av < 12.0) { d = uv.y / k; s = scene.hw_jn[4 * r + 1].z + u; wk = k; return; }
+    if (kind == 1 && av < 12.0) { d = uv.y / k; s = scene.hw_jn[4 * r + 1].z + u; wk = k; g_hw_dust = 1.0; return; }      // (the lane's own surface from here: its own edges, its own dust)
     }
 }
 
@@ -404,7 +413,10 @@ vec3 rm_hw_asphalt(vec2 wp, float d, float s, float t, vec3 tex, float hgt, floa
     // Dust and grit toward the edge: it lies in the pores.
     // (beyond the edge - a junction's mouth, a mesh's apron or forecourt: road_mesh.glsl - wheels cross again: the
     //  dust is the edge's, a band, not all there is from the edge on; 2026-12-04)
-    float dusty = smoothstep(4.2, 5.4, ad) * (1.0 - 0.8 * smoothstep(5.6, 7.6, ad)) * (0.45 + 0.55 * noise2(vec2(s * 0.08, lane * 2.0 + 1.0)));
+    // (a mesh's asphalt - mk.x < 0 - beyond the band: open paving, none. A fifth of the dust stayed on it everywhere:
+    //  a car park, an access road and a mouth's apron a tenth to a sixth brighter than the road's lanes - the
+    //  "albedo gap" of 2026-12-04. In a junction's mouth: g_hw_dust.)
+    float dusty = smoothstep(4.2, 5.4, ad) * (1.0 - (mk.x < 0.0 ? 1.0 : 0.8) * smoothstep(5.6, 7.6, ad)) * (0.45 + 0.55 * noise2(vec2(s * 0.08, lane * 2.0 + 1.0))) * g_hw_dust;
     a = mix(a, vec3(0.21, 0.19, 0.16) * (1.25 - 0.6 * hgt), dusty * 0.55);
     gloss *= 1.0 - 0.6 * dusty;
     {   // Markings: thermoplastic, 15 cm - a solid line 3.75 m out on each side, a broken one

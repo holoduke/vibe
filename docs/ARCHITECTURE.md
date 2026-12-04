@@ -4533,6 +4533,49 @@ The owner: "het moet echt perfect aansluiten." What the second look left open, m
 
 Every picture above is from 20 - 25 m up or from eye height at noon unless named otherwise; the 2 - 10 m rounds at several angles and a low sun were made for the tower's gate only.
 
+## Road joins, fourth look (2026-12-04)
+
+What the third look left open, taken one by one (pictures `build/trshot/fix2_j_*`; sheets `fix2_sheetC1..C4.png`).
+
+- **The pale band across a mouth and "the mesh a sixth brighter": the road's EDGE DUST (`road_field.glsl` `g_hw_dust`,
+  `rm_hw_asphalt`).** The asphalt function lays grit in the pores from 4.2 m out of a road's centre line - a band to
+  7.6 m, and a fifth of it for good beyond. At a mouth the paving runs on outward, so the band lay ACROSS the mouth
+  (the airfield's "light band", the station's forecourt edge) and the fifth lay on everything beyond: a mouth's
+  paving and every mesh's open asphalt took 5 - 11 % of a colour three times as bright as asphalt. Now: no edge dust
+  in a junction's mouth (kinds 1, 2, 3, 5: the lane's width and the inside of its corners; kind 6, the station's
+  opening, over its width), and none beyond the band on a mesh (`mk.x < 0`). Seen from above at noon: the airfield's
+  mouth `fix2_j_ta.png` against `world3b_ta.png`, the station `fix2_j_tst.png` against `fix2_j_tst_before.png` - the
+  band is gone in both, the mouths run into the road in one grey.
+- **The launch mouth "18 % brighter from above" is not the material.** From 22 m up the access road measures
+  94/101/111 beside the highway's 82/89/98 with AND without the mesh road surface (`VIBE_NO_ROAD_MESH=1`: the same
+  numbers) - from there the launch site is drawn as its far version, which does not take `road_mesh_surface`. From
+  eye height on the highway (`fix2_j_l1.png`, with `fix2_j_l1nm.png` = the old look to compare) the access road is
+  the highway's own surface. NOT done: the far versions of places take the road surface too (`part far versions`,
+  places stream).
+- **The albedo numbers of the third look (0.064 against 0.055 - 0.058) were not reproduced as a material fault.**
+  The ruler at the launch mouth from above gives the highway 0.070 from its baked texture and 0.065 per pixel
+  (`fix2_j_r1.png`, `fix2_j_r2.png`; a car and the paint in the band); where a mesh takes the road surface it reads
+  as the ground beside it at eye height. What was 10 - 16 % was the dust above. A clean number for both sides in
+  one ruler band was NOT obtained.
+- **Looked at for the first time** (eye height, noon): Shoreside's gate (`fix2_j_sgn.png`): the ground's road meets
+  the quarter's street along a straight line; the street reads bluer and a shade lighter from there, with a small
+  step at both corners - OPEN. Shoreside's mouth and the works depot's mouth on the south highway
+  (`fix2_j_smn.png`, `fix2_j_dpn.png`, from the far verge, 15 m): paving, edge lines and give-way marks whole, no
+  band; not seen from 2 - 10 m. The depot has its own `kSideMouth` record; all 12 slots are in use, none was added.
+
+| join | state after this look |
+|---|---|
+| airfield's mouth | band gone (`fix2_j_ta.png`); not seen from 2 - 10 m after the change |
+| service station's way in and out | band on the forecourt gone; the thin dark seam along the model's edge is still there (`fix2_j_tst.png`: the model's own edge, a lip in shade) - OPEN |
+| launch site's mouth | one surface at eye height (`fix2_j_l1.png`); a dark wedge at the mesh's right corner; from above the far version is 14 % brighter - OPEN |
+| Shoreside's gate | looked at: a line, a tone step, corner steps - OPEN |
+| Shoreside's mouth, works depot's mouth | looked at from 15 m: fine; close up NOT looked at |
+| interchange ramp feet and gores, castle lane | NOT looked at (the two pictures taken missed them: `fix2_j_gon.png` shows a flyover beside the road, `fix2_j_cln.png` a guard rail) |
+
+NOT done in this look: wet (the mesh's film still does not mirror the sky: `terrain_rm_main_gi.glsl` "Rain" has
+puddles and a sky mirror that `deferred_lighting.frag` material 16 lacks), night with lamps, low sun (the `*l.png`
+pictures of this round were taken with the day's clock off and show noon again), second angles.
+
 ## People a hand above the ground (2026-12-04)
 
 The owner: "i still see sometimes people floating a bit above the ground. like 10 or 20 cm. not sure why."
