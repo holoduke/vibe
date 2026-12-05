@@ -1233,8 +1233,12 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
                 if (sp == 15 || sp == 17 || sp == 18) { const float* s = sp == 15 ? ScatterSet::kTuftShape : sp == 17 ? ScatterSet::kTurfShape : ScatterSet::kMeadowShape; ppc.tex_params = glm::vec4(s[0], s[1], s[2], s[3]); }
                 vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &ppc);
                 prims::prim_switch(cmd, (sp == 15 || sp == 17 || sp == 18) ? prims::kGrassGpu : prims::kPlants);      // (VIBE_LOG_PRIMS)
+                // (VIBE_LOG_GRASS: a GPU mark per kind of GPU grass - what came before it is w_scatter_pre)
+                static const bool mark_grass = std::getenv("VIBE_LOG_GRASS") != nullptr;
+                const bool gmark = mark_grass && (sp == 15 || sp == 17 || sp == 18);
+                if (gmark) prof_mark(cmd, "w_scatter_pre");
                 // GPU path: only the plants that can be seen, each with the mesh its distance needs.
-                if (draw_plants_gpu(cmd, sp)) continue;
+                if (draw_plants_gpu(cmd, sp)) { if (gmark) prof_mark(cmd, sp == 15 ? "w_g_tufts" : sp == 17 ? "w_g_turf" : "w_g_meadow"); continue; }
                 if (scatter_.plant_count[sp] == 0) continue;
                 VkBuffer pb[2] = { scatter_.plant_mesh[sp].vertex_buffer, scatter_.plant_buffer };
                 VkDeviceSize po[2] = { 0, 0 };

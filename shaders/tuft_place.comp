@@ -540,6 +540,14 @@ void main() {
         grows = rules.r; dryness = rules.g;
     }
     if (grows <= 0.02) return;                                                 // nothing grows here
+    // THE TURF UNDER A FLOWER FIELD (2026-12-05; plant_gpu.cpp sends the fields to the turf as well - not with
+    // VIBE_GRASS_OLD_TURF or without the meadow): where the meadow's clumps close the ground the turf is left out
+    // beyond a few metres, by the field's own frayed weight (field_w - the meadow grows by the same), a hashed share
+    // of the candidates, so the field's edge blends: no bald band, no grass doubled. Near by it stays (the green
+    // between the stalks within 6 m is as it was). veg_lod.h turf_field_keep: keep in step. (Applied after the
+    // slope test below: only where the meadow may stand too - its steepest is 30 degrees, plant_gpu.cpp kinds.)
+    float turf_cut = 0.0;
+    if (P_CAP.w > 0.5 && P_CAP.w < 1.5 && P_FIELD(0).z > 0.0) turf_cut = field_w(PB, xz) * smoothstep(6.0, 14.0, d2);
     if (P_CAP.w < 2.5 && sand_ground(xz) > 0.0) return;                        // (no grass, turf or flowers on the white sandstone's sand, its soft edge too - sandstone_region.glsl)
     float h  = ground_h(xz);
     const float e = 1.0;
@@ -569,6 +577,7 @@ void main() {
 
     // ---- 4. Rejections ----
     if (90.0 - Nn.y * 90.0 > P_OBJ.w) return;                                  // too steep
+    if (turf_cut > 0.0 && 90.0 - Nn.y * 90.0 <= 30.0 && h_sqrt(seed + f + 13.0) < turf_cut) return;      // (the turf under a flower field, above)
     // under water (the debris: the water's own level there - the sea stands under the datum, THE SEA)
     if (h < (P_CAP.w > 2.5 ? pc.misc.z + sea_at(PB, xz).y : pc.misc.z) + 0.15) return;
     // No grass in the snow. The ground's own rule (terrain_rm_shading_helpers.glsl getMaterial:
@@ -608,6 +617,9 @@ void main() {
         // camera where the field thins. (Ours; the game's rule is the line below.)
         float f = 1.0 - clamp(max(d2 - P_FADE2.x * range, 0.0) / max((P_FADE2.y - P_FADE2.x) * range, 0.01), 0.0, 1.0);
         size *= inversesqrt(max(P_FADE.z + (1.0 - P_FADE.z) * f * f, 0.05));
+        // (2026-12-05, the turf in this branch too - veg_lod.h GrassThin: its own growth with distance only up to
+        //  where the thinning starts, so what stands that close is what it was; the meadow's is 0)
+        size *= 1.0 + max(range / cs, 1.0) * P_OBJ2.z * (min(d3, P_FADE2.x * range) / range);
     } else
         size *= 1.0 + max(range / cs, 1.0) * P_OBJ2.z * (d3 / range);
     // PROJECTED-SIZE CUT (2026-12-01, the reference game's rule that what is drawn follows its size on the

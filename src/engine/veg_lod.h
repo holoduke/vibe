@@ -262,6 +262,83 @@ inline float meadow_gone(float d, float lim) {
     const float r = saturate(kMeadowHeight * meadow_growth(d) / std::max(d, 0.1f) / lim);
     return 1.0f - r * r;
 }
+// ---- one distance scheme for the turf and the meadow (2026-12-05) ----------------------------------
+// The owner: "the yellow grass has smart render distance ... make [the green] the same". The meadow
+// (yellow) thinned with distance - a share keeps its size, the rest shrinks away, and what stands is
+// grown so the ground it covers stays the same; then the cut by size on the screen. The turf (green)
+// instead kept EVERY clump to its range and grew each with distance (x2.35 at the end): four to five
+// times the cover far out, and its grown clumps also passed the size cut - in the field view 19 800
+// turf clumps / 6.2 M triangles / 1.05 ms against the meadow's 30 300 / 4.4 M / 0.65 ms. Now both go
+// through tuft_place.comp's one "thins with distance" branch with their numbers from here; the
+// turf's own growth runs only until its thinning starts (`grow` capped at fade0: the clumps within
+// that reach are exactly what they were). plant_gpu.cpp's kinds table reads these.
+struct GrassThin {
+    float height;      // clump height at size 1 (m: scatter.h kTurfShape / kMeadowShape [0])
+    float range;       // how far it is placed (m; the turf's is a setting - this is its usual 75 m)
+    float fade0, fade1;  // where the thinning starts and ends, shares of the range
+    float share;       // the share that keeps its size to the end
+    float band;        // the dissolve over the end of the range (share of the range)
+    float grow;        // the old growth with distance (size x (1 + 3 grow d / range)), up to fade0 only
+};
+constexpr GrassThin kMeadowThin{ kMeadowHeight, kMeadowRange, kMeadowFade0, kMeadowFade1, kMeadowShare, 0.10f, 0.0f };
+constexpr GrassThin kTurfThin  { 0.36f, 75.0f, 0.12f, 0.50f, 0.20f, 0.10f, 0.45f };
+// VIBE_GRASS_OLD_TURF=1: the turf as it was (every clump to the range, grown with distance, shrinking
+// away over its second half, the 9 px size cut) - to compare in the same build.
+inline bool hook_old_turf() { static const bool b = std::getenv("VIBE_GRASS_OLD_TURF") != nullptr; return b; }      // VIBE_GRASS_OLD_TURF=1: the turf's distance scheme as before 2026-12-05 (A/B in one build)
+// THE TURF UNDER A FLOWER FIELD (tuft_place.comp: keep in step): the share of turf candidates kept where the
+// field's weight is `fw` (0 outside, 1 inside, frayed at the edge - the meadow grows by the same weight) at d m:
+// all within 6 m, from 14 m only what the field leaves. Turf + meadow never fall below the ground's full cover.
+constexpr float kTurfFieldCut0 = 6.0f, kTurfFieldCut1 = 14.0f;
+inline float turf_field_keep(float fw, float d) { return 1.0f - saturate(fw) * smoothstep(kTurfFieldCut0, kTurfFieldCut1, d); }
+// The thinning ramp: 1 before fade0, 0 from fade1 (tuft_place.comp step 2 `fade`).
+inline float thin_ramp(const GrassThin& T, float d) {
+    return 1.0f - saturate((d - T.fade0 * T.range) / std::max((T.fade1 - T.fade0) * T.range, 0.01f));
+}
+// How much a clump at distance d is grown (tuft_place.comp step 5, the branch with a kept share):
+// the capped old growth times the thinning's cover-keeping growth.
+inline float thin_size(const GrassThin& T, float d) {
+    const float f = thin_ramp(T, d);
+    const float g = 1.0f + 3.0f * T.grow * std::min(d, T.fade0 * T.range) / T.range;
+    return g / std::sqrt(std::max(T.share + (1.0f - T.share) * f * f, 0.05f));
+}
+// The share of the candidates drawn at d before the size cut (the kept share, and the others while
+// they are over a fifth of their size: tuft_place.comp drops them below it).
+inline float thin_drawn(const GrassThin& T, float d) { return T.share + (1.0f - T.share) * (thin_ramp(T, d) > 0.2f ? 1.0f : 0.0f); }
+// The ground those drawn cover against what all candidates cover at size 1 near by (1 = the same).
+inline float thin_cover(const GrassThin& T, float d) {
+    const float f = thin_ramp(T, d), s = thin_size(T, d);
+    return s * s * (T.share + (f > 0.2f ? (1.0f - T.share) * f * f : 0.0f));
+}
+// The old turf (before 2026-12-05): every clump, grown with distance, shrinking over [0.5, 1] of the range.
+inline float old_turf_size(float d, float range) {
+    const float f = 1.0f - saturate((d - 0.5f * range) / (0.5f * range));
+    return f * (1.0f + 3.0f * 0.45f * d / range);
+}
+inline float old_turf_drawn(float d, float range) { return 1.0f - saturate((d - 0.5f * range) / (0.5f * range)) > 0.2f ? 1.0f : 0.0f; }
+// The share the size cut keeps of clumps `size` large at d (`ppm`: pixels a metre covers at 1 m, `lim` px).
+inline float size_cut_kept(float height, float size, float d, float ppm, float lim) {
+    if (lim <= 0.0f) return 1.0f;
+    const float hpx = height * size / std::max(d, 0.1f) * ppm;
+    return hpx >= lim ? 1.0f : (hpx / lim) * (hpx / lim);
+}
+// Clumps drawn on a flat ring of ground (per candidate a square metre, summed over [d0, d1] in 0.25 m
+// steps, times 2 pi r): the model behind the numbers in docs/ARCHITECTURE.md. new_scheme false = the old turf.
+inline double turf_clumps(bool new_scheme, float d0, float d1, float ppm, float lim) {
+    double n = 0.0;
+    const GrassThin& T = kTurfThin;
+    const float h = T.height * 0.85f;      // (the mean clump: sizes 0.65 .. 1.05)
+    for (float d = d0 + 0.125f; d < d1 && d < T.range; d += 0.25f) {
+        float k;
+        if (new_scheme) {
+            const float f = thin_ramp(T, d), s = thin_size(T, d);
+            k = T.share * size_cut_kept(h, s, d, ppm, lim) + (f > 0.2f ? (1.0f - T.share) * size_cut_kept(h, f * s, d, ppm, lim) : 0.0f);
+        } else {
+            k = old_turf_drawn(d, T.range) * size_cut_kept(h, old_turf_size(d, T.range), d, ppm, lim);
+        }
+        n += double(k) * 6.2831853 * double(d) * 0.25;
+    }
+    return n;
+}
 // The limit rides in the field's fourth number in the scene block (its frayed edge, whole half
 // metres) as the fraction: under 0.24.
 inline float pack_field_w(float fray_m, float lim) { return std::floor(fray_m * 2.0f + 0.5f) * 0.5f + std::clamp(lim, 0.0f, 0.24f); }

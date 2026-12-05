@@ -282,6 +282,65 @@ TEST_CASE("veglod: the ground takes the field's colour as the meadow's clumps go
         }
 }
 
+TEST_CASE("veglod: the turf thins with distance as the meadow does", "[veglod]") {
+    const veglod::GrassThin& T = veglod::kTurfThin;
+    // Close by (to where the thinning starts, 9 m): every clump, each exactly as large as before.
+    for (float d = 0.0f; d <= T.fade0 * T.range; d += 0.25f) {
+        CHECK(veglod::thin_drawn(T, d) == 1.0f);
+        CHECK(veglod::thin_size(T, d) == Approx(veglod::old_turf_size(d, T.range)).epsilon(1e-5));
+    }
+    // Beyond, the cover stays what it was where the thinning starts while the clumps that stand thin out
+    // (no ring: the size of the kept ones has no step), down to the kept fifth.
+    const float g0 = veglod::thin_size(T, T.fade0 * T.range);
+    float last = g0;
+    for (float d = T.fade0 * T.range; d < T.range; d += 0.25f) {
+        if (veglod::thin_ramp(T, d) > 0.2f) CHECK(veglod::thin_cover(T, d) == Approx(g0 * g0).epsilon(1e-4));
+        const float s = veglod::thin_size(T, d);
+        CHECK(s - last < 0.02f); CHECK(s >= last - 1e-5f);
+        last = s;
+    }
+    CHECK(veglod::thin_drawn(T, T.fade1 * T.range + 1.0f) == Approx(T.share));
+    // The meadow's numbers are what they were (its old growth term was never applied in this branch).
+    for (float d = 0.0f; d < veglod::kMeadowRange; d += 1.0f)
+        CHECK(veglod::thin_size(veglod::kMeadowThin, d) == Approx(veglod::meadow_growth(d)).epsilon(1e-5));
+    // Fewer clumps: far fewer past ~20 m at 720 lines (the old turf's grown clumps all passed the
+    // size cut), still fewer at 1440, and the same within 9 m.
+    for (float lines : { 720.0f, 1440.0f }) {
+        const float ppm = veglod::pixels_per_radian(lines);
+        const double old_n = veglod::turf_clumps(false, 0.0f, 75.0f, ppm, 9.0f), new_n = veglod::turf_clumps(true, 0.0f, 75.0f, ppm, 9.0f);
+        CHECK(new_n < (lines < 1000.0f ? 0.8 : 0.7) * old_n);                                       // (720: 0.77, 1440: 0.64)
+        CHECK(veglod::turf_clumps(true, 22.0f, 48.0f, ppm, 9.0f) < 0.55 * veglod::turf_clumps(false, 22.0f, 48.0f, ppm, 9.0f));      // (0.52, 0.37)
+        CHECK(veglod::turf_clumps(true, 0.0f, 9.0f, ppm, 9.0f) == Approx(veglod::turf_clumps(false, 0.0f, 9.0f, ppm, 9.0f)).epsilon(1e-6));
+        // The kept clumps are grown by the thinning and then by the size cut up to the limit's height. Where the cut
+        // works (30 m on at 720 lines) they are at most 12 % taller than the old turf's: at the meadow's 12 px a third
+        // taller there and stood out of the flower field as a green band. Nearer, or at 1440 lines before the cut works,
+        // the kept fifth stands up to 1.8 x the old height at most (the meadow's rule: what stands keeps the cover).
+        for (float d = 9.0f; d < 70.0f; d += 0.5f) {
+            const float h = T.height * 0.85f;
+            auto drawn_h = [&](float size) { const float hpx = h * size / d * ppm; return hpx >= 9.0f ? h * size : 9.0f * d / ppm; };
+            const float now = drawn_h(veglod::thin_size(T, d)), was = drawn_h(std::max(veglod::old_turf_size(d, T.range), 1e-3f));
+            CHECK(now <= 1.8f * was);
+            if (lines < 1000.0f && d >= 30.0f) CHECK(now <= 1.12f * was);
+        }
+    }
+}
+
+TEST_CASE("veglod: the turf is left out under a flower field, blended at its edge", "[veglod]") {
+    for (float d = 0.0f; d < veglod::kTurfFieldCut0; d += 0.25f)
+        for (float fw = 0.0f; fw <= 1.0f; fw += 0.05f) CHECK(veglod::turf_field_keep(fw, d) == 1.0f);       // near by: as it was
+    for (float d = 0.0f; d < 75.0f; d += 0.25f) {
+        CHECK(veglod::turf_field_keep(0.0f, d) == 1.0f);                                               // outside a field: as it was
+        float last = 1.0f;
+        for (float fw = 0.0f; fw <= 1.0001f; fw += 0.01f) {
+            const float k = veglod::turf_field_keep(fw, d);
+            CHECK(k + fw >= 0.999f);                       // the meadow (by fw) and the turf left: never a bald band
+            CHECK(last - k <= 0.0101f);                    // across the frayed edge: no step
+            last = k;
+        }
+    }
+    CHECK(veglod::turf_field_keep(1.0f, 20.0f) == 0.0f);                                               // inside, beyond 14 m: none
+}
+
 TEST_CASE("veglod: the reach rides in the archetype number without changing it", "[veglod]") {
     for (int arch = 0; arch < 96; ++arch)
         for (float r : { 0.0f, 150.0f, 559.0f, 809.0f, 1309.0f, 2509.0f, 3209.0f, 4096.0f }) {

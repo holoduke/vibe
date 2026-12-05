@@ -55,6 +55,11 @@ struct VulkanEngine::PlantGpuState {
     VkPipeline     sea_depth_pipeline = VK_NULL_HANDLE;
     VkShaderModule sea_depth_frag = VK_NULL_HANDLE;
     bool           sea_depth_failed = false;
+    // VIBE_LOG_GRASS=1 (2026-12-05): the draw counts of the GPU grass read back, one buffer a frame in flight
+    // (plant_gpu.cpp grass_count_readback) - instances and triangles per kind and level, once a second.
+    VkBuffer       grass_rb[2] = {};
+    VmaAllocation  grass_rb_alloc[2] = {};
+    void*          grass_rb_map[2] = {};
 };
 
 } // namespace vibe
