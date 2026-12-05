@@ -19,6 +19,12 @@
 // 2026-12-04: a damaged ENGINE's smoke and a wheel's DUST off unmade ground go into the same smoke volume as the tyres' (each
 // its own kind: engine/smoke_volume.h Kind, KindTune) - particles only where the volume does not reach or is off.
 // VIBE_TEST_ENGINE_SMOKE=<health> makes the driven car's engine smoke as at that health.
+//
+// 2026-12-05: THE DUST is the particle layer's too (smoke_tracers.comp dust tracers) and comes off EVERY car on loose ground - the
+// driven one and remote players' (car_tyre_smoke), traffic (car_smoke_tick, `one`), the quarry's lorries (smokevol::feed_dust) - by
+// the ground's looseness and colour (car_smoke.h ground_dust), thrown as dust_throw says. Particles (gpup::Dust) only where the
+// volume does not reach - outside its field (about 100 m round the smoke it holds) or with the volume off - and within kDustReach.
+// VIBE_DUST_SPRITES=1: the old way, every wheel's dust as particles (to compare).
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/vk_engine/state/environment.h"
@@ -53,6 +59,7 @@ struct CarFx {
     float flame_acc = 0.0f, wake_acc = 0.0f;
     int   wake_side = 1;
     float load[4] = { 1.0f, 1.0f, 1.0f, 1.0f };      // each wheel's load against its share at rest
+    float dust_acc[4] = {};         // (an NPC car's dust as particles, where the volume does not reach)
     float smoke_now = 0.0f;         // how hard its tyres smoke (the wake's vortons are shed only then)
     float mass_now = 0.0f;          // the most smoke mass one of its tyres gave off this second (VIBE_LOG_SMOKE)
     // VIBE_LOG_SMOKE
@@ -61,8 +68,26 @@ struct CarFx {
 std::unordered_map<const void*, CarFx> g_fx;
 std::vector<car_smoke::Vorton> g_vortons;
 const void* g_air_car = nullptr;                // the car the finest smoke grid serves (the driven one if it smokes, else the smoking car nearest the eye)
-struct Src { const void* car; smokevol::Source q; };
+struct Src { const void* car; smokevol::Source q; glm::vec3 col{0.0f}; };      // (col: a dust source's ground colour)
 std::vector<Src> g_srcs;                        // every smoking wheel since the last tick, of any car
+bool g_feed_ok = false;                         // the volume takes smoke now (car_smoke_tick: on, quality > 0)
+glm::vec3 g_dust_col{0.0f};                     // the dust's colour the volume draws: its ground's, followed over a second
+constexpr float kDustReach = 300.0f;            // dust as particles where the volume does not reach - no further from the eye than this
+bool dust_sprites_only() { static const bool v = std::getenv("VIBE_DUST_SPRITES") != nullptr; return v; }      // VIBE_DUST_SPRITES=1: every wheel's dust as GPU particles (the way before 2026-12-04), not into the volume
+// Dust as GPU particles (where the volume does not take it): a burst along the throw
+void dust_particles(float& acc, const car_smoke::DustOut& du, glm::vec3 pos, glm::vec3 vel, glm::vec3 col, float floor_y, float dt) {
+    if (const uint32_t n = gpup::take_rate(acc, du.rate, dt)) {
+        gpup::Burst b; b.kind = gpup::Dust; b.count = n;
+        b.pos = pos; b.pos_jit = glm::vec3(0.18f, 0.06f, 0.18f);
+        b.vel = vel * 0.6f; b.vel_jit = 0.8f + 1.2f * du.roll;
+        b.size = du.size; b.size_jit = 0.35f;
+        b.life = du.life; b.life_jit = 0.35f;
+        b.color = col * 0.85f;
+        b.opacity = du.opacity;
+        b.floor_y = floor_y;
+        gpup::emit(b);
+    }
+}
 struct Seen { const void* car; smokevol::Box box; glm::vec3 p0, up; float half_len, d_eye; };
 std::vector<Seen> g_seen;                       // the cars looked at this tick (their bodies stand in the smoke's grids)
 float g_prim_t = 1.0e9f;                        // seconds since that car smoked
@@ -146,36 +171,19 @@ float VulkanEngine::car_tyre_smoke(JeepState& J, int w, glm::vec3 g, glm::vec3 a
     in.wet = glm::clamp(std::max(env_->wet, env_->rain * 1.5f), 0.0f, 1.0f);
     // DUST OFF UNMADE GROUND (2026-12-04; it was jeep_marks' own particles): into the smoke volume as its own kind - tan, heavy,
     // it settles and is gone sooner (engine/smoke_volume.h KindTune) -; particles where the volume does not reach or is off
+    // (2026-12-05: by the ground's looseness and colour, the ground's wetness too; thrown as dust_throw says - the rooster tail -; the
+    //  particle layer's tracers carry it near the wheels: smoke_volume.cpp, smoke_tracers.comp)
     if (!hard) {
-        const car_smoke::DustOut du = car_smoke::dust_step(in, env_->rain);
+        const int sk = J.surf_kind[w] != 0 ? J.surf_kind[w] : 4;      // (not hard but not told: a remote player's car - its ground is not simulated here)
+        const car_smoke::GroundDust gd = car_smoke::ground_dust(sk, highway::on_dirt(g.x, g.z), J.water_depth);
+        const car_smoke::DustOut du = car_smoke::dust_step(in, in.wet, gd.loose);
         if (du.mass > 0.01f) {
-            const glm::vec3 dpos = g + up * 0.15f;
-            const glm::vec3 dvel = v * 0.12f - fw * (glm::dot(v, fw) * 0.08f) + up * (0.6f + 1.2f * du.roll) + out * 0.6f;
-            const bool vol = smoke_volume_wanted() && gpup::on() && gpup::smoke_quality() > 0 && !car_smoke_old();
-            const glm::vec4 field = smokevol::field_corner();
-            const bool held = vol && g_srcs.size() < size_t(smokevol::kMaxSources) && (field.w < 0.5f || smokevol::in_field(dpos, field));
-            if (held) {
-                g_smoke_t = 0.0f;
-                smokevol::Source q;
-                q.kind = smokevol::KDust;
-                q.centre = g + up * J.wheel_radius; q.radius = J.wheel_radius;
-                q.axle = smokevol::spin_axis(fw, up); q.half_width = std::max(0.5f * J.wheel_width, 0.08f);
-                q.car_vel = v; q.spin = wheel_speed * way / std::max(J.wheel_radius, 0.1f);
-                q.patch = dpos; q.smoke = du.mass; q.throw_vel = dvel; q.heat = 0.0f;
-                g_srcs.push_back({ &J, q });
-            } else if (gpup::on()) {
-                if (const uint32_t n = gpup::take_rate(J.dust_acc[w], du.rate, dt)) {
-                    gpup::Burst b; b.kind = gpup::Dust; b.count = n;
-                    b.pos = dpos; b.pos_jit = glm::vec3(0.18f, 0.06f, 0.18f);
-                    b.vel = dvel; b.vel_jit = 0.8f + 1.2f * du.roll;
-                    b.size = du.size; b.size_jit = 0.35f;
-                    b.life = du.life; b.life_jit = 0.35f;
-                    b.color = glm::vec3(0.50f, 0.43f, 0.33f);
-                    b.opacity = du.opacity;
-                    b.floor_y = g.y - 0.05f;
-                    gpup::emit(b);
-                }
-            }
+            glm::vec3 dpos, dvel;
+            car_smoke::dust_throw(fw, up, out, v, wheel_speed * way, J.wheel_radius, g, du.roll, du.slide, dpos, dvel);
+            const bool held = !dust_sprites_only() && smokevol::feed_dust(&J, dpos, g + up * J.wheel_radius, smokevol::spin_axis(fw, up), J.wheel_radius, v, dvel, du.mass, gd.color);
+            if (held) { g_srcs.back().q.half_width = std::max(0.5f * J.wheel_width, 0.08f); g_srcs.back().q.spin = wheel_speed * way / std::max(J.wheel_radius, 0.1f); }
+            else if (gpup::on() && glm::distance(g, glm::vec3(current_frame_view_.inv_view[3])) < kDustReach)
+                dust_particles(J.dust_acc[w], du, dpos, dvel, gd.color, g.y - 0.05f, dt);
         }
     }
     if (car_smoke_old()) return 0.0f;
@@ -289,6 +297,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
     static const bool test_cold = std::getenv("VIBE_TEST_SMOKE_COLD") != nullptr;
     const bool cold = test_cold || env_->temp_c < 6.0f;
     g_smoke_t += dt;
+    g_feed_ok = quality > 0 && vol_on;
 
     // (a lamp against the day: as the cars' own glow is weighed - nothing at noon, all of it at night)
     const float lamp_k = std::min(1.0f, 14.0f / day_lux(env_->sun_elev > -999.0f ? env_->sun_elev : rt_.sun_pitch_deg, env_->cloud_direct));
@@ -352,6 +361,31 @@ void VulkanEngine::car_smoke_tick(float dt) {
                     static uint64_t said = 0;
                     if (log_on && frame_number_ > said + 30) { said = frame_number_; log::infof("[smoke] an NPC car (%s) brakes at %.1f m/s2 from %.0f km/h, %.0f m from the eye: its tyres smoke (%.2f)", c->dir.c_str(), double(decel), double(speed * 3.6f), double(de), double(o.smoke)); }
                 }
+            }
+        }
+        // ---- AN NPC CAR ON A DIRT ROAD (2026-12-05: traffic made no dust at all): each side's dust - front and rear wheel as one source,
+        //      at the rear one - by its speed, and much more while it brakes so hard its wheels lock; into the volume, particles beyond it
+        if (npc && F.has_prev && quality > 0 && speed > 1.5f) {
+            const float decel = (F.prev_speed - speed) / dt;
+            const bool lock = decel > 6.0f && decel < 40.0f && speed > 5.0f;
+            const glm::vec3 axle = glm::normalize(glm::vec3(B[0]));
+            for (int w = 2; w < 4; ++w) {
+                const glm::vec3 g(B * glm::vec4(c->wheel_pos[w].x, 0.03f, c->wheel_pos[w].z, 1.0f));
+                if (!highway::on_dirt(g.x, g.z)) continue;
+                car_smoke::WheelIn in;
+                in.contact = true; in.v_long = speed; in.wheel_speed = lock ? 0.35f * speed : speed; in.surface = car_smoke::Earth;
+                const car_smoke::GroundDust gd = car_smoke::ground_dust(4, true);
+                car_smoke::DustOut du = car_smoke::dust_step(in, glm::clamp(std::max(env_->wet, env_->rain * 1.5f), 0.0f, 1.0f), gd.loose);
+                du.mass *= 1.7f; du.rate *= 1.7f;      // (the front wheel's too)
+                if (du.mass <= 0.01f) continue;
+                const glm::vec3 out = axle * (c->wheel_pos[w].x < 0.0f ? -1.0f : 1.0f);
+                glm::vec3 dpos, dvel;
+                car_smoke::dust_throw(fwd, up, out, vel, in.wheel_speed, c->wheel_radius, g, du.roll, du.slide, dpos, dvel);
+                if (dust_sprites_only() || !smokevol::feed_dust(c, dpos, g + up * c->wheel_radius, smokevol::spin_axis(fwd, up), c->wheel_radius, vel, dvel, du.mass, gd.color))
+                    dust_particles(F.dust_acc[w], du, dpos, dvel, gd.color, g.y - 0.05f, dt);
+                else { g_srcs.back().q.half_width = std::max(0.5f * c->wheel_width, 0.08f); g_srcs.back().q.spin = in.wheel_speed / std::max(c->wheel_radius, 0.1f); }
+                static uint64_t said = 0;
+                if (log_on && frame_number_ > said + 60) { said = frame_number_; log::infof("[smoke] an NPC car (%s) on dirt at %.0f km/h, %.0f m from the eye: dust %.2f%s", c->dir.c_str(), double(speed * 3.6f), double(de), double(du.mass), lock ? " (locked)" : ""); }
             }
         }
         F.prev = p0; F.prev_speed = speed; F.has_prev = true;
@@ -547,6 +581,12 @@ void VulkanEngine::car_smoke_tick(float dt) {
             if (best != g_air_car) { g_air_car = best; g_air_have_want = false; g_air_have_p0 = false; }
             g_prim_t = 0.0f;
         }
+        {   // (the dust's colour: its ground's - the served car's dust, else any - followed over a second)
+            glm::vec3 cs(0.0f); float nd = 0.0f;
+            for (const Src& q : g_srcs) if (q.q.kind == smokevol::KDust) { const float k = q.car == g_air_car ? 10.0f : 1.0f; cs += q.col * k; nd += k; }
+            if (nd > 0.0f) g_dust_col = glm::dot(g_dust_col, g_dust_col) > 0.0f ? g_dust_col + (cs / nd - g_dust_col) * (1.0f - std::exp(-dt)) : cs / nd;
+            sv.dust_col = g_dust_col;
+        }
         sv.src.clear();
         // (that car's wheels first - they are the solid, turning ones in the finest grid -, its engine's smoke after them)
         for (const Src& q : g_srcs) if (q.car == g_air_car && q.q.kind != smokevol::KEngine) sv.src.push_back(q.q);
@@ -653,6 +693,22 @@ void VulkanEngine::car_smoke_tick(float dt) {
 }
 
 }  // namespace vibe
+
+namespace vibe::smokevol {
+bool feed_dust(const void* key, glm::vec3 patch, glm::vec3 centre, glm::vec3 axle, float radius, glm::vec3 car_vel, glm::vec3 throw_vel, float mass, glm::vec3 color) {
+    if (!g_feed_ok || dust_sprites_only() || mass <= 0.01f || g_srcs.size() >= size_t(kMaxSources)) return false;
+    const glm::vec4 field = field_corner();
+    if (field.w > 0.5f && !in_field(patch, field)) return false;      // (the field is live elsewhere: beyond its reach)
+    g_smoke_t = 0.0f;
+    Source q;
+    q.kind = KDust;
+    q.centre = centre; q.radius = radius; q.axle = axle; q.half_width = 0.12f;
+    q.car_vel = car_vel; q.spin = glm::length(car_vel) / std::max(radius, 0.1f);
+    q.patch = patch; q.smoke = mass; q.throw_vel = throw_vel; q.heat = 0.0f;
+    g_srcs.push_back({ key, q, color });
+    return true;
+}
+}  // namespace vibe::smokevol
 
 namespace vibe {
 float VulkanEngine::car_boost_view() const { return jeep_ && jeep_->driving && !car_smoke_old() ? glm::clamp(jeep_->boost_k, 0.0f, 1.0f) : 0.0f; }

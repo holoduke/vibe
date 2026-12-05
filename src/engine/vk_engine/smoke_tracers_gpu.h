@@ -17,6 +17,7 @@ struct Emitter {
     glm::vec3 throw_vel{0.0f};
     float mass = 0.0f;              // smoke mass off it this frame (density x m3)
     float smoke = 0.0f;             // how hard it smokes (1 a tyre well alight)
+    bool dust = false;              // a wheel's dust off unmade ground: dust tracers (engine/smoke_tracers.h DustTune)
 };
 struct FrameIn {
     VkCommandBuffer cmd = VK_NULL_HANDLE;

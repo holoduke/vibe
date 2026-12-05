@@ -1009,7 +1009,7 @@ TEST_CASE("dust off unmade ground: by the wheel's speed, much more sliding, litt
     const auto roll = car_smoke::dust_step(w, 0.0f);
     CHECK(roll.mass > 0.1f);
     CHECK(roll.rate > 5.0f);
-    car_smoke::WheelIn slow = rolling(2.0f); slow.surface = car_smoke::Earth;
+    car_smoke::WheelIn slow = rolling(1.2f); slow.surface = car_smoke::Earth;
     CHECK(car_smoke::dust_step(slow, 0.0f).mass == Approx(0.0f));      // (a walking pace throws nothing)
     car_smoke::WheelIn slide = w; slide.wheel_speed = 24.0f;               // (spinning 9 m/s over the ground)
     CHECK(car_smoke::dust_step(slide, 0.0f).mass > 2.5f * roll.mass);
@@ -1050,4 +1050,92 @@ TEST_CASE("smoke kinds: carried as a share of the corrected density - not lost s
     CHECK(carried_kind(0.3f, 1.0f, 2.0f) == Approx(0.6f));
     CHECK(carried_kind(0.5f, 0.0f, 1.0f) == Approx(1.0f));      // (nothing carried yet: at most all of it)
     CHECK(carried_kind(0.0f, 0.0f, 1.0f) == 0.0f);
+}
+
+// ---- 2026-12-05: THE DUST OF EVERY CAR ON LOOSE GROUND, carried by the particle layer as well as the grids (engine/car_smoke.h
+//      ground_dust, dust_step, dust_throw; engine/smoke_tracers.h DustTune, dust_grain_step)
+TEST_CASE("dust by the ground: a dirt road most, sand and scree less, a field little, none on the road, in snow or in water", "[smoke][dust]") {
+    const auto road = car_smoke::ground_dust(0, false), grass = car_smoke::ground_dust(1, false), sand = car_smoke::ground_dust(2, false);
+    const auto snow = car_smoke::ground_dust(3, false), rock = car_smoke::ground_dust(4, false), dirt = car_smoke::ground_dust(4, true);
+    CHECK(road.loose == 0.0f); CHECK(snow.loose == 0.0f);
+    CHECK(dirt.loose == 1.0f);
+    CHECK(sand.loose > rock.loose); CHECK(rock.loose > grass.loose); CHECK(grass.loose > 0.0f);
+    CHECK(car_smoke::ground_dust(4, true, 0.3f).loose == 0.0f);      // (a wheel in a ford)
+    CHECK(car_smoke::ground_dust(1, true).loose == 1.0f);            // (a dirt road is a dirt road whatever grows beside it)
+    // the colour: tan-brown earth, pale sand, darker field earth - never grey-white like the tyres' smoke
+    for (const auto& g : { dirt, sand, grass, rock }) { CHECK(g.color.r >= g.color.g); CHECK(g.color.g >= g.color.b); CHECK(g.color.r < 0.8f); }
+    CHECK(sand.color.r > dirt.color.r); CHECK(grass.color.r < dirt.color.r);
+    // and the dust follows it
+    car_smoke::WheelIn w = rolling(14.0f); w.surface = car_smoke::Earth;
+    CHECK(car_smoke::dust_step(w, 0.0f, grass.loose).mass < 0.5f * car_smoke::dust_step(w, 0.0f, dirt.loose).mass);
+    CHECK(car_smoke::dust_step(w, 0.0f, road.loose).mass == 0.0f);
+}
+
+TEST_CASE("dust by speed and slip: more the faster it rolls, much more when it spins or slides; damp ground less, soaked none", "[smoke][dust]") {
+    auto mass = [](float v, float spin, float lat, float wet) { car_smoke::WheelIn w = rolling(v); w.wheel_speed = spin; w.v_lat = lat; w.surface = car_smoke::Earth; return car_smoke::dust_step(w, wet).mass; };
+    CHECK(mass(1.0f, 1.0f, 0.0f, 0.0f) == 0.0f);                    // (a walking pace)
+    CHECK(mass(8.0f, 8.0f, 0.0f, 0.0f) > 0.2f);
+    CHECK(mass(16.0f, 16.0f, 0.0f, 0.0f) > 1.5f * mass(8.0f, 8.0f, 0.0f, 0.0f));
+    CHECK(mass(16.0f, 16.0f, 0.0f, 0.0f) == Approx(1.2f));          // (a fast wheel on a dry dirt road: about a tyre well alight's smoke)
+    CHECK(mass(8.0f, 18.0f, 0.0f, 0.0f) > 2.5f * mass(8.0f, 8.0f, 0.0f, 0.0f));      // (spinning 10 m/s over the road)
+    CHECK(mass(8.0f, 8.0f, 5.0f, 0.0f) > 2.0f * mass(8.0f, 8.0f, 0.0f, 0.0f));       // (sideways)
+    CHECK(mass(0.0f, 12.0f, 0.0f, 0.0f) > 1.5f);                    // (standing, spinning: a dirt burnout)
+    const float dry = mass(12.0f, 12.0f, 0.0f, 0.0f);
+    CHECK(mass(12.0f, 12.0f, 0.0f, 0.3f) == Approx(0.49f * dry));   // (damp: half)
+    CHECK(mass(12.0f, 12.0f, 0.0f, 0.3f) < 0.6f * dry);
+    CHECK(mass(12.0f, 12.0f, 0.0f, 1.0f) == 0.0f);                  // (soaked: mud, no dust)
+    car_smoke::WheelIn up = rolling(12.0f); up.surface = car_smoke::Earth; up.contact = false;
+    CHECK(car_smoke::dust_step(up, 0.0f).mass == 0.0f);             // (a wheel in the air)
+}
+
+TEST_CASE("dust is thrown as the wheel moves: up behind a rolling wheel, back in a rooster tail off a spinning one, out with a slide", "[smoke][dust]") {
+    const glm::vec3 fw(0.0f, 0.0f, -1.0f), up(0.0f, 1.0f, 0.0f), out(1.0f, 0.0f, 0.0f), patch(0.0f);
+    glm::vec3 p, v;
+    // rolling at 15 m/s: it rises, and it is left behind the car (slower than the car)
+    car_smoke::dust_throw(fw, up, out, fw * 15.0f, 15.0f, 0.33f, patch, 1.0f, 0.0f, p, v);
+    CHECK(v.y > 1.0f); CHECK(glm::dot(v, fw) < 15.0f * 0.5f); CHECK(glm::dot(v, fw) > 0.0f);
+    CHECK(glm::dot(p - patch, fw) < 0.0f);                                  // (off the back of the patch)
+    // standing, spinning at 14 m/s: backwards and up at 30 - 50 degrees, fast
+    car_smoke::dust_throw(fw, up, out, glm::vec3(0.0f), 14.0f, 0.33f, patch, 0.0f, 1.0f, p, v);
+    const float back = -glm::dot(v, fw);
+    CHECK(back > 6.0f);
+    const float ang = std::atan2(v.y, back);
+    CHECK(ang > glm::radians(30.0f)); CHECK(ang < glm::radians(50.0f));
+    // ... the harder it spins, the further
+    glm::vec3 p2, v2;
+    car_smoke::dust_throw(fw, up, out, glm::vec3(0.0f), 7.0f, 0.33f, patch, 0.0f, 1.0f, p2, v2);
+    CHECK(glm::length(v2) < 0.6f * glm::length(v));
+    // locked, sliding forwards: the wheel ploughs it ahead
+    car_smoke::dust_throw(fw, up, out, fw * 10.0f, 0.0f, 0.33f, patch, 0.5f, 1.0f, p, v);
+    CHECK(glm::dot(v, fw) > 10.0f * 0.3f + 3.0f);
+    // sliding sideways (to +x): thrown to that side
+    car_smoke::dust_throw(fw, up, out, fw * 8.0f + out * 6.0f, 8.0f, 0.33f, patch, 0.5f, 1.0f, p, v);
+    CHECK(glm::dot(v, out) > 3.0f);
+}
+
+TEST_CASE("dust tracers are heavier than smoke: the rooster tail arcs and falls, the fine dust settles and is laid down", "[smoke][dust]") {
+    using namespace vibe::smoketrc;
+    // the kind rides in the age's sign
+    CHECK(is_dust_code(dust_age_code(0.0f))); CHECK(!is_dust_code(0.0f)); CHECK(!is_dust_code(3.0f));
+    CHECK(age_of_code(dust_age_code(2.5f)) == Approx(2.5f)); CHECK(age_of_code(2.5f) == Approx(2.5f));
+    // a grain thrown up and back at 10 m/s from 0.1 m in still air: it climbs, comes down within a second or so, not far away
+    Grain g; g.p = glm::vec3(0.0f, 0.1f, 0.0f); g.own = glm::vec3(0.0f, 7.0f, 7.0f);
+    float top = 0.0f, t_down = -1.0f;
+    for (int i = 0; i < 600; ++i) {
+        dust_grain_step(g, glm::vec3(0.0f), 1.0f / 120.0f, 0.0f);
+        top = std::max(top, g.p.y);
+        if (t_down < 0.0f && i > 10 && g.p.y <= 0.011f) t_down = g.age;
+    }
+    CHECK(top > 0.6f); CHECK(top < 2.5f);           // (a rooster tail: up to a car's height or so)
+    CHECK(t_down > 0.2f); CHECK(t_down < 2.0f);
+    CHECK(g.p.z > 1.0f); CHECK(g.p.z < 4.0f);       // (the grit's throw is spent in a few metres)
+    CHECK(g.mass < 0.1f);                           // (laid down on the ground)
+    // fine dust that has lost its throw hangs and settles slowly: from 1.5 m in rising air of 0.1 m/s it still comes down
+    Grain f; f.p = glm::vec3(0.0f, 1.5f, 0.0f); f.age = 2.0f;
+    for (int i = 0; i < 240; ++i) dust_grain_step(f, glm::vec3(0.0f, 0.1f, 0.0f), 1.0f / 120.0f, 0.0f);
+    CHECK(f.p.y < 1.45f); CHECK(f.p.y > 1.0f);      // (slowly: some 15 cm a second net)
+    CHECK(f.mass == 1.0f);                          // (not on the ground: nothing laid down)
+    // a smoke tracer is never a dust one: its own velocity has no fall (the dust's rules are the dust's)
+    const DustTune k;
+    CHECK(k.dilute > 1.0f); CHECK(k.settle > 0.0f); CHECK(kDustMass >= 1.0f);
 }

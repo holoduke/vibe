@@ -60,6 +60,38 @@ struct Tune {
     float vlife = 4.0f;         // a vorton is dropped after this (s)
 };
 
+// DUST TRACERS (2026-12-05): a wheel's dust off unmade ground is carried by the same layer (smoke_tracers.comp, an emitter's
+// e_vor.w = 1), tracer by tracer, as grit and fine dust: heavier than burnt rubber. The rules (keep in step with pass 4):
+//   * the throw is kept longer (grit has inertia: `tau`) and gravity pulls the grit's own velocity down while the coarse share is
+//     still in it (`grit` s) - a rooster tail arcs up and back and falls;
+//   * all of it falls through the air at `settle` (fine dust), and it is diluted `dilute` times as fast as smoke (what falls out);
+//   * on the ground it is laid down: its mass goes at `deposit` a second there;
+//   * a dust tracer is `kDustMass` times a smoke tracer's mass (four wheels dusting would fill the ring four times as fast), and
+//     its kernel widens twice as fast (dust mixes into a haze, it has no tight streaks after the first second).
+// A dust tracer's age is stored negative, -(age + 1), in its record (v_age.w): one bit of kind without a larger record.
+constexpr float kDustMass = 4.0f;
+struct DustTune {
+    float tau = 0.35f;          // s: the grit's memory of the throw
+    float grav = 9.81f;         // m/s2 on the grit's own velocity ...
+    float grit = 0.7f;          // ... falling off over this (s): then only the fine dust is left
+    float settle = 0.18f;       // m/s: the fine dust's fall through the air
+    float dilute = 1.6f;        // its dilution against smoke's (engine/smoke_volume.h KindTune::dilute + 1)
+    float deposit = 2.5f;       // 1/s: laid down on the ground
+};
+inline float dust_age_code(float age) { return -(std::max(age, 0.0f) + 1.0f); }
+inline bool is_dust_code(float w) { return w < 0.0f; }
+inline float age_of_code(float w) { return w < 0.0f ? -w - 1.0f : w; }
+// One step of a dust grain (pass 4 for dust: keep in step). `air` the air where it is (the grid's and the vortons'), `own` its own
+// velocity (the throw's), `road` the ground's height there. The mass is laid down while it lies on the ground.
+struct Grain { glm::vec3 p{0.0f}, own{0.0f}; float age = 0.0f, mass = 1.0f; };
+inline void dust_grain_step(Grain& g, glm::vec3 air, float dt, float road, const DustTune& k = DustTune{}) {
+    g.own *= std::exp(-dt / k.tau);
+    g.own.y -= k.grav * dt * std::exp(-g.age / k.grit);
+    g.p += (air + g.own + glm::vec3(0.0f, -k.settle, 0.0f)) * dt;
+    if (g.p.y <= road + 0.01f) { g.p.y = road + 0.01f; g.own.y = std::max(g.own.y, 0.0f); g.mass *= std::exp(-k.deposit * dt); }
+    g.age += dt;
+}
+
 // A tracer's kernel radius at an age (m): it widens as the smoke mixes outwards.
 inline float tracer_radius(float age, const Tune& k = Tune{}) { return std::sqrt(k.r0 * k.r0 + 4.0f * k.nu * std::max(age, 0.0f)); }
 // A tracer's mass when made (density x m3): the wheel's mass rate at full smoke spread over the tracers a second the budget allows.

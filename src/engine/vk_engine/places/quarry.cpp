@@ -33,6 +33,9 @@
 #include "engine/highway.h"
 #include "engine/globe.h"
 #include "engine/gpu_particles.h"
+#include "engine/car_smoke.h"
+#include "engine/smoke_volume.h"
+#include "engine/vk_engine/state/environment.h"
 #include "engine/world_sound.h"
 #include "engine/net/net.h"
 #include "npc/car_kinds.h"
@@ -438,6 +441,23 @@ void VulkanEngine::quarry_tick(float dt, float fast) {
         float rate = on_dirt * 22.0f * glm::smoothstep(1.0f, 6.0f, std::abs(u.speed));
         const bool pouring = u.phase == npc::Quarry::Phase::Load && u.load > 0.02f && u.load < 0.999f && std::abs(std::fmod(u.load * 4.0f, 1.0f) - 0.5f) < 0.45f;
         const bool tipping = u.phase == npc::Quarry::Phase::Tip && u.tip > 0.6f && u.load > 0.02f;
+        // (2026-12-05: THE WHEELS' DUST into the smoke volume, as every car's - engine/car_smoke.h dust_step / dust_throw, the particle
+        //  layer near the wheels -; the particles below only where the volume does not take it)
+        if (rate > 0.0f && !pouring && !tipping) {
+            car_smoke::WheelIn in;
+            in.contact = true; in.v_long = 1.8f * std::abs(u.speed); in.wheel_speed = in.v_long; in.surface = car_smoke::Earth;      // (a loaded lorry's big tyres throw as much at 8 m/s as a car's at 14)
+            car_smoke::DustOut du = car_smoke::dust_step(in, std::clamp(std::max(env_->wet, env_->rain * 1.5f), 0.0f, 1.0f), 1.0f);
+            du.mass *= 1.5f;      // (a lorry's twin rear wheels)
+            const glm::vec3 vel = f * u.speed, up(0.0f, 1.0f, 0.0f);
+            int held = 0;
+            for (int s = -1; s <= 1; s += 2) {
+                const glm::vec3 g = u.pos - f * 2.0f + r * (1.0f * float(s));
+                glm::vec3 dpos, dvel;
+                car_smoke::dust_throw(u.speed < 0.0f ? -f : f, up, r * float(s), vel, std::abs(u.speed), 0.55f, g, du.roll, du.slide, dpos, dvel);
+                held += smokevol::feed_dust(&Q.units[k], dpos, g + up * 0.55f, r, 0.55f, vel, dvel, du.mass, glm::vec3(0.66f, 0.58f, 0.46f)) ? 1 : 0;
+            }
+            if (held == 2) rate = 0.0f;
+        }
         if (pouring || tipping) rate += 70.0f;
         if (const uint32_t cnt = gpup::take_rate(Q.dust_acc[k], rate, dt)) {
             gpup::Burst b; b.kind = gpup::Dust; b.count = cnt;

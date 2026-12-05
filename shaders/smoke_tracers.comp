@@ -13,6 +13,9 @@
 //   5 splat           each tracer's mass into the 4 cm box (trilinear, fixed point, atomics), at an offset of its own that
 //                     grows with its age: the kernel widens as the smoke mixes
 //   6 resolve         the sum to density (a 1-4-1 blur each way: the sampling noise of the tracers, not their streaks), what the march reads
+// DUST (2026-12-05): an emitter with e_vor.w = 1 is a wheel's dust off unmade ground - its tracers are grit and fine dust
+// (engine/smoke_tracers.h DustTune, dust_grain_step: keep in step): heavier, their throw kept longer and pulled down, falling,
+// laid down on the ground; splatted also into the dust's own sum, so the box's density says how much of it is dust (y).
 //   7 light           the optical depth towards the sun through the box's own smoke, at 8 cm: what gives a roll its lit rim
 //                     and its dark core (the grids' light volumes are 20 cm and coarser)
 layout(local_size_x = 64) in;
@@ -26,7 +29,8 @@ layout(set = 0, binding = 3) uniform sampler3D s_dye;     // the finest grid's s
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image3D o_ind;     // the vortons' air (m/s)
 layout(set = 0, binding = 5) uniform sampler3D s_ind;
 layout(set = 0, binding = 6, r32ui) uniform uimage3D o_sum;               // the splat (density x kFixed)
-layout(set = 0, binding = 7, r16f) uniform writeonly image3D o_den;       // the box's density, for the march
+layout(set = 0, binding = 7, rgba16f) uniform writeonly image3D o_den;    // the box's density (x) and its dust (y), for the march
+layout(set = 0, binding = 11, r32ui) uniform uimage3D o_sumd;             // the dust's own splat (density x kFixed)
 layout(set = 0, binding = 9) uniform sampler3D s_den;                     // the same, to read (pass 7)
 layout(set = 0, binding = 10, r16f) uniform writeonly image3D o_lit;      // the optical depth towards the sun through the box's smoke (60 x 30 x 60)
 layout(std140, set = 0, binding = 8) uniform TU {
@@ -46,6 +50,8 @@ layout(std140, set = 0, binding = 8) uniform TU {
     ivec4 e_trc[8];     // x the first thread, y how many, z the first slot of the ring
     ivec4 e_vor[8];     // the same for vortons
     vec4 sun;           // xyz towards the sun, w extinction per density (1/m)
+    vec4 dust;          // dust tracers: x tau (s), y grit (s), z settle (m/s), w deposit (1/s)
+    vec4 dust2;         // x gravity (m/s2), y dilution against smoke's, z a dust tracer's mass against a smoke tracer's
 } U;
 layout(push_constant) uniform PC { ivec4 mode; } pc;     // x the pass, y threads
 
@@ -113,8 +119,10 @@ void main() {
         }
         // (the throw's velocity, a little uneven)
         vec3 v = U.e_throw[e].xyz * (0.7 + 0.6 * rnd(s)) + (rnd3(s) - 0.5) * 0.6;
-        trc[slot].p_m = vec4(p, U.par.x);
-        trc[slot].v_age = vec4(v, 0.0);
+        bool dust = U.e_vor[e].w == 1;
+        if (dust) v += (rnd3(s) - 0.5) * 0.8;      // (grit leaves the tread in a wider fan)
+        trc[slot].p_m = vec4(p, U.par.x * (dust ? U.dust2.z : 1.0));
+        trc[slot].v_age = vec4(v, dust ? -1.0 : 0.0);      // (a dust tracer's age is stored as -(age + 1))
         return;
     }
     if (mode == 1) {
@@ -189,21 +197,29 @@ void main() {
         if (t.p_m.w <= 0.0) return;
         vec3 p = t.p_m.xyz;
         vec3 own = t.v_age.xyz;
-        float k = exp(-dt / U.par.w);
+        bool dust = t.v_age.w < 0.0;
+        float age0 = dust ? -t.v_age.w - 1.0 : t.v_age.w;
+        float k = exp(-dt / (dust ? U.dust.x : U.par.w));
+        // (dust: the grit's own velocity pulled down while the coarse share is in it; all of it falls at the settling speed)
+        if (dust) own.y -= U.dust2.x * dt * exp(-age0 / U.dust.y);
+        vec3 fall = dust ? vec3(0.0, -U.dust.z, 0.0) : vec3(0.0);
         // RK2 (midpoint) through the grid's air, the vortons' air and its own fading throw
-        vec3 u1 = air(p) + induced(p) + own;
+        vec3 u1 = air(p) + induced(p) + own + fall;
         vec3 pm = p + 0.5 * dt * u1;
-        vec3 u2 = air(pm) + induced(pm) + own * sqrt(k);
+        vec3 u2 = air(pm) + induced(pm) + own * sqrt(k) + fall;
         p += dt * u2;
+        bool down = p.y <= road() + 0.01;
         p.y = max(p.y, road() + 0.01);
         own *= k;
-        // diluted as the grid's smoke there is (engine/smoke_volume.h dilution_rate)
+        if (down) own.y = max(own.y, 0.0);
+        // diluted as the grid's smoke there is (engine/smoke_volume.h dilution_rate); dust faster, and laid down on the ground
         float d = textureLod(s_dye, grid_q(p), 0.0).x;
-        float m = t.p_m.w * exp(-dil_rate(d) * dt);
-        float age = t.v_age.w + dt;
+        float m = t.p_m.w * exp(-dil_rate(d) * dt * (dust ? U.dust2.y : 1.0));
+        if (dust && down) m *= exp(-U.dust.w * dt);
+        float age = age0 + dt;
         if (age > U.par2.x || m < U.par.x * 0.003 || !in_box(p)) m = 0.0;
         trc[i].p_m = vec4(p, m);
-        trc[i].v_age = vec4(own, age);
+        trc[i].v_age = vec4(own, dust ? -(age + 1.0) : age);
         return;
     }
     if (mode == 5) {
@@ -214,7 +230,9 @@ void main() {
         uint s = hash(uint(i) * 1103515245u + 12345u);
         vec3 o = rnd3(s) * 2.0 - 1.0;
         o *= 0.85 / max(length(o), 0.5);
-        float r = sqrt(U.par.y * U.par.y + 4.0 * U.par.z * t.v_age.w) - U.par.y;
+        bool dust = t.v_age.w < 0.0;
+        float age = dust ? -t.v_age.w - 1.0 : t.v_age.w;
+        float r = sqrt(U.par.y * U.par.y + 4.0 * U.par.z * (dust ? 2.0 : 1.0) * age) - U.par.y;      // (dust mixes into a haze: twice as fast)
         vec3 g = (t.p_m.xyz + o * r - U.box_org.xyz) / U.box_org.w - 0.5;
         ivec3 b = ivec3(floor(g));
         vec3 f = g - vec3(b);
@@ -225,7 +243,7 @@ void main() {
             if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, kB))) continue;
             float w = (o3.x == 1 ? f.x : 1.0 - f.x) * (o3.y == 1 ? f.y : 1.0 - f.y) * (o3.z == 1 ? f.z : 1.0 - f.z);
             uint q = uint(amt * w + 0.5);
-            if (q > 0u) imageAtomicAdd(o_sum, c, q);
+            if (q > 0u) { imageAtomicAdd(o_sum, c, q); if (dust) imageAtomicAdd(o_sumd, c, q); }
         }
         return;
     }
@@ -250,13 +268,14 @@ void main() {
         int n = kB.x * kB.y * kB.z;
         if (i >= n) return;
         ivec3 g = ivec3(i % kB.x, (i / kB.x) % kB.y, i / (kB.x * kB.y));
-        float s = 0.0;
+        float s = 0.0, sd = 0.0;
         for (int z = -1; z <= 1; ++z) for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
             ivec3 c = clamp(g + ivec3(x, y, z), ivec3(0), kB - 1);
             float w = (x == 0 ? 4.0 : 1.0) * (y == 0 ? 4.0 : 1.0) * (z == 0 ? 4.0 : 1.0);
             s += w * float(imageLoad(o_sum, c).x);
+            sd += w * float(imageLoad(o_sumd, c).x);
         }
-        imageStore(o_den, g, vec4(s / (216.0 * 65536.0)));
+        imageStore(o_den, g, vec4(s, sd, 0.0, 0.0) / (216.0 * 65536.0));
         return;
     }
 }

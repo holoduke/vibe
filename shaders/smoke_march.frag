@@ -187,14 +187,16 @@ float sv_density(vec3 p, float grain, out At A, out float smooth_d) {
     float wt = sv_trc_w(p, q);
     g_trc_w = wt; g_trc_q = q;
     if (wt <= 0.0) { g_tint *= g_kind; return d; }
-    float dt = textureLod(u_sv_trc, q, 0.0).x * SV.look.y;
+    vec2 tr = textureLod(u_sv_trc, q, 0.0).xy;      // (x the tracers' density, y the dust's share of it - 2026-12-05: a wheel's dust is tracers too)
+    float dt = tr.x * SV.look.y;
     // (the grid's smoke stays as a floor at half its density: tracers are dropped after 8 s and when they leave the box, the
     //  grid keeps what is left - so the cloud does not thin where the tracers end, and its life is the grid's)
     smooth_d = mix(smooth_d, max(dt, 0.5 * smooth_d), wt);
     g_tint = mix(g_tint, vec3(1.0) - 0.3 * (vec3(1.0) - g_tint), wt);
-    // (the kinds after that: the tracers are burnt rubber's, so dust and soot colour the grid's part of what is drawn here)
+    // (the kinds after that: the grid's part of what is drawn here by the grid's kinds, the tracers' part by their own dust)
     float dg = max(max(dt, 0.5 * d), 1e-5);
-    g_tint *= mix(vec3(1.0), g_kind, mix(1.0, clamp(0.5 * d / dg, 0.0, 1.0), wt));
+    vec3 trk = g_want_kind && (SV.kinds.x > 0.5 || SV.kinds.y > 0.5) ? sv_kind_tint(vec2(clamp(tr.y / max(tr.x, 1e-6), 0.0, 1.0), 0.0)) : vec3(1.0);
+    g_tint *= mix(g_kind, mix(trk, g_kind, clamp(0.5 * d / dg, 0.0, 1.0)), wt);
     return mix(d, max(dt, 0.5 * d), wt);
 }
 

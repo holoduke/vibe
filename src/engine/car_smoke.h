@@ -142,24 +142,62 @@ inline void tyre_throw(glm::vec3 fw, glm::vec3 up, glm::vec3 out, glm::vec3 v, f
 // ---- DUST off unmade ground (2026-12-04: into the smoke volume as its own kind - smoke_volume.h KDust - where it
 // was particles of its own; the particles stay where the volume does not reach). A rolling wheel throws up earth by its
 // speed - a trail that hangs behind the car - and one that slides throws much more; wet ground little.
+// (2026-12-05, "dirt smoke must be the fluid's and the particles'": the dust also makes the particle layer's tracers and
+//  vortons - smoke_tracers.h DustTune -, it comes off the ground it is on - ground_dust -, damp ground gives less, and a spinning
+//  or sliding wheel throws it - dust_throw: a rooster tail. Every car on loose ground: the driven one, traffic, remote players'.)
+// THE GROUND: how much loose earth a wheel can throw up there (0..1) and the colour of that dust. `surf`: the car's ground kind
+// (jeep.cpp: 0 road / paving, 1 grass, 2 sand, 3 snow, 4 rock and scree), `dirt_road`: a dirt road, the race track, the hill
+// track, the quarry's haul road (highway::on_dirt), `water`: how deep the wheel stands in water (m).
+struct GroundDust { float loose = 0.0f; glm::vec3 color{0.60f, 0.50f, 0.38f}; };
+inline GroundDust ground_dust(int surf, bool dirt_road, float water = 0.0f) {
+    GroundDust g;
+    if (water > 0.05f) return g;                                                        // (in water: spray, no dust)
+    if (dirt_road) { g.loose = 1.0f; g.color = glm::vec3(0.60f, 0.49f, 0.36f); return g; }      // (packed earth with a loose top: the most and the classic tan)
+    switch (surf) {
+    case 1: g.loose = 0.35f; g.color = glm::vec3(0.46f, 0.38f, 0.28f); break;          // (a field: earth between the grass, darker - torn turf and mud)
+    case 2: g.loose = 0.80f; g.color = glm::vec3(0.74f, 0.66f, 0.52f); break;          // (sand: pale)
+    case 4: g.loose = 0.55f; g.color = glm::vec3(0.58f, 0.54f, 0.47f); break;          // (rock and scree: grey grit)
+    default: break;                                                                     // (the road, paving; snow - no dust)
+    }
+    return g;
+}
 struct DustOut {
-    float mass = 0.0f;          // for the volume (smoke_volume.h Source::smoke): 1 a wheel sliding hard on dry earth
+    float mass = 0.0f;          // for the volume (smoke_volume.h Source::smoke): 1 a wheel rolling fast on a dry dirt road, 3 one spinning hard
     float rate = 0.0f;          // particles a second where the volume does not take it
     float opacity = 0.0f, size = 0.0f, life = 0.0f;
     float roll = 0.0f, slide = 0.0f;    // 0..1: how much of it the rolling and the sliding make
 };
-inline DustOut dust_step(const WheelIn& w, float rain) {
+// One wheel's dust: by its speed over the ground (a trail behind a car that drives on dirt) and much more by how fast it slides
+// or spins (slide_speed); `wet` 0 dry .. 1 soaked (the ground's own wetness or the rain, whichever is more: damp earth holds
+// together - a third of the wetness takes half the dust, soaked none), `loose` the ground's (ground_dust).
+inline DustOut dust_step(const WheelIn& w, float wet, float loose = 1.0f) {
     DustOut o;
-    if (!w.contact || w.surface != Earth) return o;
-    const float wet = glm::clamp(rain * 1.5f, 0.0f, 0.85f);
-    o.roll = glm::smoothstep(2.0f, 18.0f, w.v_long);
-    o.slide = glm::smoothstep(1.5f, 6.0f, slide_speed(w));
-    o.mass = (0.50f * o.roll + 1.1f * o.slide) * (1.0f - wet);
-    o.rate = (18.0f * o.roll + 60.0f * o.slide) * (1.0f - wet);
+    if (!w.contact || w.surface == Asphalt || loose <= 0.0f) return o;
+    const float dry = 1.0f - glm::clamp(wet, 0.0f, 1.0f);
+    const float keep = dry * dry * glm::clamp(loose, 0.0f, 1.0f);
+    o.roll = glm::smoothstep(1.5f, 16.0f, w.v_long);
+    o.slide = glm::smoothstep(1.0f, 7.0f, slide_speed(w));
+    o.mass = (1.2f * o.roll + 2.2f * o.slide) * keep;
+    o.rate = (18.0f * o.roll + 60.0f * o.slide) * keep;
     o.opacity = 0.22f + 0.18f * o.slide;
     o.size = 0.22f + 0.18f * o.roll;
     o.life = 2.6f + 2.0f * o.roll;
     return o;
+}
+// WHERE THE DUST LEAVES THE WHEEL AND HOW (the source's patch and throw, for the grids and the tracers): rolling, the tread
+// lifts it off the back of the patch and the car's wake takes a share of the car's speed - it rises behind the car and is left
+// there; a wheel that SPINS throws the earth back off the tread at near the tread's speed against the road, up at about 40
+// degrees (the rooster tail); one that slides sideways bulldozes it the way it slides, out to that side. (Arguments as
+// tyre_throw's; `roll`, `slide` from dust_step.)
+inline void dust_throw(glm::vec3 fw, glm::vec3 up, glm::vec3 out, glm::vec3 v, float spin_speed, float radius, glm::vec3 patch,
+                       float roll, float slide, glm::vec3& pos, glm::vec3& vel) {
+    const float v_long = glm::dot(v, fw);
+    const float tread = glm::clamp(v_long - spin_speed, -20.0f, 20.0f);     // (+: the tread goes forwards over the road - locked; -: spinning)
+    const glm::vec3 v_side = v - fw * v_long - up * glm::dot(v, up);
+    pos = patch + fw * (-0.35f * radius * (tread > 0.0f ? -1.0f : 1.0f)) + up * 0.06f;
+    vel = v * 0.30f + up * (0.5f + 0.9f * roll + 0.04f * std::abs(v_long)) + out * (0.4f + 0.3f * roll);
+    vel += fw * (0.55f * tread) + up * (0.45f * std::abs(tread));            // (the rooster tail, or the plough of a locked wheel)
+    vel += v_side * (0.6f * slide) + up * (0.25f * slide * glm::length(v_side));
 }
 
 // ---- A DAMAGED ENGINE'S SMOKE (2026-12-04: into the smoke volume, smoke_volume.h KEngine; it was billboards of its own).

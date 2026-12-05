@@ -156,12 +156,17 @@ struct Inputs {
     std::vector<Source> src;                  // (the first `wheels` of them are the nearest smoking car's own: solid, turning wheels in the finest grid)
     int       wheels = 0;
     std::vector<Lamp> lamps;
+    glm::vec3 dust_col{0.0f};                 // the dust's albedo: the ground it came off (car_smoke.h ground_dust; 0: KindTune's)
 };
 inline Inputs& inputs() { static Inputs in; return in; }
 // (what smoke_volume.cpp tells the particles: xyz the outer grid's corner, w 1 = the volume is drawn - a tyre-smoke particle of the smoking car hides inside it)
 inline glm::vec4& outer_corner() { static glm::vec4 c(0.0f); return c; }
 // (... and car_smoke.cpp: xyz the FIELD's corner, w 1 = it is live and drawn - smoke made inside it needs no particles at all)
 inline glm::vec4& field_corner() { static glm::vec4 c(0.0f); return c; }
+// WHEEL DUST FROM OUTSIDE car_smoke.cpp (2026-12-05: the quarry's lorries): a source of dust into the volume this frame, as a car's
+// wheel gives it (car_smoke.h dust_step / dust_throw). False where the volume does not take it (off, full, outside the field): the
+// caller then makes particles. `key`: what it belongs to (one per vehicle). Defined in vk_engine/car_smoke.cpp.
+bool feed_dust(const void* key, glm::vec3 patch, glm::vec3 centre, glm::vec3 axle, float radius, glm::vec3 car_vel, glm::vec3 throw_vel, float mass, glm::vec3 color);
 
 inline glm::vec3 extent() { return glm::vec3(float(kNX), float(kNY), float(kNZ)) * kCell; }
 inline glm::vec3 extent_outer() { return extent() * float(kOuterMul); }

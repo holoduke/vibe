@@ -853,23 +853,29 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         glm::vec3 fsum(0.0f), tsum(0.0f); int fn = 0;
         for (int i = 0; i < nw && ti.allowed; ++i) {
             const Source& s = in.src[size_t(i)];
-            if (s.smoke <= 0.0f || s.kind != KTyre) continue;      // (the tracers are burnt rubber's: dust and an engine's smoke are the grids' alone)
+            if (s.smoke <= 0.0f || s.kind == KEngine) continue;    // (burnt rubber's and - 2026-12-05 - a wheel's dust: tracers; an engine's smoke is the grids' alone)
+            const bool dust = s.kind == KDust;
             smoketrc::Emitter e;
             e.patch = s.patch; e.half_width = s.half_width; e.axle = s.axle; e.spin_sign = s.spin >= 0.0f ? 1.0f : -1.0f;
-            e.throw_vel = s.throw_vel * T.thr; e.smoke = s.smoke;
+            e.throw_vel = s.throw_vel * T.thr; e.smoke = dust ? 0.5f * std::min(s.smoke, 1.0f) : s.smoke; e.dust = dust;      // (dust: the vortons by half - the tread rolls it less than a burnout's smoke)
             // (the same mass the finest grid's source puts in: its burst (w_puff.z) and ribbons - smoke_fluid.comp ribbon)
             const PuffClock& pcl = G.puffs[size_t(i)];
             const float rx = 0.5f + 0.5f * std::sin(6.2831853f * T.ribbonhz * pcl.t + 1.7f * float(i));
-            const float rib = (1.0f - std::clamp(T.ribbon, 0.0f, 1.0f)) + std::clamp(T.ribbon, 0.0f, 1.0f) * rx * rx / 0.375f;
-            e.mass = smoketrc::tune().mass_rate * std::min(s.smoke, 2.5f) * puff_value(pcl.t, pcl.len, 1.0f, T.pufftau, T.pufflo) * rib * dt;
+            const float rib = dust ? 1.0f : (1.0f - std::clamp(T.ribbon, 0.0f, 1.0f)) + std::clamp(T.ribbon, 0.0f, 1.0f) * rx * rx / 0.375f;
+            // (dust comes off evenly, as the grid's source of it does: w_puff.z for a kind that is not burnt rubber)
+            const float pv = dust ? puff_value(pcl.t, pcl.len, 0.35f, T.pufftau, 0.6f) : puff_value(pcl.t, pcl.len, 1.0f, T.pufftau, T.pufflo);
+            e.mass = smoketrc::tune().mass_rate * std::min(s.smoke, 2.5f) * pv * rib * dt;
             ti.em.push_back(e);
-            fsum += s.patch; tsum += s.throw_vel; ++fn;
+            fsum += s.patch; tsum += s.throw_vel - s.car_vel; ++fn;      // (the throw against the car: on a car that drives, its smoke and dust go back)
         }
         static glm::vec3 focus(0.0f);
         if (fn > 0) {
             glm::vec3 td(tsum.x, 0.0f, tsum.z);
             td = glm::length(td) > 1e-3f ? glm::normalize(td) : glm::vec3(0.0f);
-            const glm::vec3 want = fsum / float(fn) + td * 1.3f;
+            // (the box 1.3 m towards where the smoke goes - less where a wheel would come within 0.5 m of the box's side: four dusting wheels)
+            float reach = 0.0f;
+            for (const smoketrc::Emitter& e : ti.em) reach = std::max(reach, std::abs(glm::dot(e.patch - fsum / float(fn), td)));
+            const glm::vec3 want = fsum / float(fn) + td * std::clamp(0.5f * smoketrc::box_extent().x - 0.5f - reach, 0.0f, 1.3f);
             focus = glm::length(focus) < 1.0f || glm::distance(focus, want) > 3.0f ? want : focus + (want - focus) * std::min(1.0f, 2.0f * dt);
         }
         ti.focus = focus;
@@ -939,7 +945,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         // (the kinds of smoke: coloured by their dust and soot while the grids may still hold any - a cloud lives clear_after)
         static const bool kind_view = std::getenv("VIBE_SMOKE_KIND_VIEW") != nullptr;     // VIBE_SMOKE_KIND_VIEW=1: the smoke volume drawn by its kinds - red the dust's share, green the soot's, blue neither (tyre smoke)
         m.kinds = glm::vec4(G.kinds_idle <= rest_after + 1.0f ? 1.0f : 0.0f, kind_view ? 1.0f : 0.0f, 0.0f, 0.0f);
-        m.dust_col = glm::vec4(T.kinds.dust, 0.0f);
+        m.dust_col = glm::vec4(glm::dot(in.dust_col, in.dust_col) > 0.0f ? in.dust_col : T.kinds.dust, 0.0f);      // (the ground's own colour: car_smoke.cpp)
         m.soot_col = glm::vec4(T.kinds.soot, 0.0f);
         m.org3 = glm::vec4(org3, kCellField);
         m.ext3 = glm::vec4(extent_field(), T.step3);
