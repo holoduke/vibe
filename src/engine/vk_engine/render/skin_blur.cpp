@@ -17,7 +17,9 @@
 #include "engine/vk_initializers.h"
 #include "engine/log.h"
 
+#include <chrono>
 #include <cstdlib>
+#include <future>
 
 namespace vibe {
 
@@ -28,6 +30,7 @@ struct VulkanEngine::SkinBlurState {
     VkShaderModule frag = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     VkDescriptorSet sets[kFrameOverlap][2]{};
+    std::future<VkPipeline> build;   // the pipeline, built on the compile queue (not in the frame: that was a 35 - 46 ms frame)
     bool failed = false;
 };
 
@@ -51,6 +54,13 @@ void VulkanEngine::render_skin_blur(VkCommandBuffer cmd) {
     if (!skin_blur_) skin_blur_ = new SkinBlurState();
     SkinBlurState& S = *skin_blur_;
     if (S.failed) return;
+    if (!S.pipeline && S.build.valid()) {
+        // (asked for at the first face near enough; drawn without the blur until it is in)
+        if (S.build.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        S.pipeline = S.build.get();
+        if (!S.pipeline) { S.failed = true; return; }
+        log::info("[skin] the skin blur is ready");
+    }
     if (!S.pipeline) {
         VkDescriptorSetLayoutBinding b[3]{};
         for (uint32_t i = 0; i < 3; ++i) {
@@ -88,9 +98,10 @@ void VulkanEngine::render_skin_blur(VkCommandBuffer cmd) {
         c.cull = VK_CULL_MODE_NONE;
         c.depth_test = false;
         c.depth_write = false;
-        S.pipeline = vkpipe::build_graphics_pipeline(device_, c);
-        if (!S.pipeline) { S.failed = true; return; }
-        log::info("[skin] the skin blur is ready");
+        // 2026-12-05 (mainthr): the pipeline was built here, in the frame - a 35 - 46 ms `rec-light` frame the
+        // first time somebody came near. Now on the compile queue; the blur starts when it is in.
+        S.build = vkpipe::build_graphics_pipeline_async(device_, c, 1);
+        return;
     }
     // (this frame's two sets, pointed at the images as they are now: a resize makes new ones)
     VkDescriptorSet* fs = S.sets[frame_number_ % kFrameOverlap];
@@ -142,6 +153,7 @@ void VulkanEngine::render_skin_blur(VkCommandBuffer cmd) {
 void VulkanEngine::destroy_skin_blur() {
     if (!skin_blur_) return;
     SkinBlurState& S = *skin_blur_;
+    if (S.build.valid()) S.pipeline = S.build.get();
     if (S.pipeline) vkDestroyPipeline(device_, S.pipeline, nullptr);
     if (S.layout) vkDestroyPipelineLayout(device_, S.layout, nullptr);
     if (S.pool) vkDestroyDescriptorPool(device_, S.pool, nullptr);
