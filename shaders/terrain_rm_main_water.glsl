@@ -4,6 +4,17 @@
 // the order of the parts is the order of the #include lines there.
 
     // === Water surface shading ===========================================
+    // PROFILING THE WATER PASS (2026-12-05; the sweep's "water:" steps, gfx_quality.cpp): WSKIP(n) leaves part n
+    // of this file out at run time - a switch read from the profiling mask, never an early return (the compiler
+    // keeps the rest as it is). Bit 8 says "a water part is off", bits 4 / 16 / 65536 / 256 give its number 1..15
+    // (bits of the GROUND pass's lighting switches: the water pass reads none of them). Only in the water pass.
+#if defined(VIBE_WATER_PASS)
+#define WSKIP(n) (RMDBG(8) && ((RMDBG(4) ? 1 : 0) + (RMDBG(16) ? 2 : 0) + (RMDBG(65536) ? 4 : 0) + (RMDBG(256) ? 8 : 0)) == (n))
+#else
+#define WSKIP(n) false
+#endif
+    // WOPT: the water pass's savings of 2026-12-05 (scene water_wet bit 2097152; VIBE_OLD_WATER_PASS=1 turns them off)
+#define WOPT SW_ON(2097152)
     if (t_water > 0.0) {
 #ifdef VIBE_LITE
         {
@@ -163,7 +174,7 @@
                                     wave_t * time_speed,
                                     t_water, fade_dist);
         } else {
-            wnor = waterNormal(wpos.xz, wave_t, wave_str, wave_scale);
+            wnor = WSKIP(1) ? vec3(0.0, 1.0, 0.0) : waterNormal(wpos.xz, wave_t, wave_str, wave_scale);
         }
         // The open sea (beyond home's lakes): swell. Five trains of waves from the
         // sea's quarter, 70 m down to 3 m long, each running at its own deep-water
@@ -175,7 +186,7 @@
             // Swell belongs to the sea. A pond inland has none: on a small lake the long
             // wave trains read as a ruled cross-hatch in the sun's glitter.
             if (sea_k > 0.0) sea_k *= 1.0 - smoothstep(0.0, 0.02, rm_continent(wpos.xz));
-            if (sea_k > 0.0) {
+            if (sea_k > 0.0 && !WSKIP(1)) {
                 const float kAng[7] = float[7](2.83, 3.71, 3.19, 2.27, 4.02, 2.51, 3.47);          // where each train runs to (rad; the sea lies east)
                 const float kLen[7] = float[7](83.0, 47.0, 26.0, 14.5, 8.1, 4.6, 2.7);
                 const float kSlope[7] = float[7](0.070, 0.070, 0.065, 0.058, 0.050, 0.042, 0.036);
@@ -405,7 +416,7 @@
                 // past 520 m only that is worked out: its place, its current, and WHITE where it
                 // runs fast - a rapid by its speed, a fall by the stream's slope.
                 float riv_far = smoothstep(260.0, 520.0, t_water);
-                bool  riv_simple = riv_far > 0.0 &&
+                bool  riv_simple = WSKIP(2) || riv_far > 0.0 &&
                     (riv_far >= 1.0 || riv_far > fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))));
                 if (riv_k > 0.001 && riv_simple) {
                     wt_riv_k = riv_k;
@@ -422,7 +433,7 @@
                     vec2 fl = rv.xy * speed + scene.water_wind.xy * (0.012 * wt_W);           // (the wind pushes the surface a little)
                     // The piers and rocks standing in it (terrain_rm_water.glsl wt_obstacles): the current
                     // parts round them, eddies swirl behind them.
-                    WtObs obs = wt_obstacles(wpos.xz, rv.xy, speed, wave_t, wpos.y);
+                    WtObs obs = WSKIP(15) ? WtObs(vec2(0.0), vec2(0.0), 0.0, 0.0, vec2(0.0), 0.0) : wt_obstacles(wpos.xz, rv.xy, speed, wave_t, wpos.y);
                     // (inside the solver's window the solver's flow does this: the analytic pillow, wake,
                     //  hole and eddies fade out as it fades in)
                     wt_obs_collar = riv_k * obs.collar;
@@ -456,9 +467,11 @@
                     float bs = max(st2 ? scene.water_foam_params.w : 0.12, 0.12) * scene.water_params.z * 1.5 * (1.0 + 2.0 * smoothstep(0.3, 3.0, speed));
                     bs *= mix(1.0, 0.45, wt_glass) * (1.0 + 0.8 * wt_rfl);
                     float fd = st2 ? max(5.0, scene.water_river_extinct.w * 100.0) : 120.0;
+                    vec3 nr = vec3(0.0, 1.0, 0.0);
+                    if (!WSKIP(4)) {      // (the river's normal layers - profiling)
                     vec3 n0 = lakeWaterNormal(wpos.xz + o0, us * wave_scale, bs, wave_t * 0.2, t_water, fd);
                     vec3 n1 = lakeWaterNormal(wpos.xz + o1, us * wave_scale, bs, wave_t * 0.2, t_water, fd);
-                    vec3 nr = normalize(n0 * w0 + n1 * w1);
+                    nr = normalize(n0 * w0 + n1 * w1);
                     // Near layers (the reference game's: 1.4 and 1.05 /m, carried at 0.89 and 1.19
                     // of the current, within 20 m): close by the surface moves at several speeds
                     // at once instead of sliding as one sheet.
@@ -517,6 +530,7 @@
                             s = mix(s, ww_fft_slope_flow(gp0, fax, wt_gx, wt_gy, fw) * w0 + ww_fft_slope_flow(gp1, fax, wt_gx, wt_gy, fw) * w1, wo);
                         }
                         nr = normalize(vec3(nr.x - s.x, nr.y, nr.z - s.y));
+                    }
                     }
                     wt_dbg_n = nr.xz;
                     { float cs = mix(1.0, 0.3, wt_calm); nr = normalize(vec3(nr.x * cs, nr.y, nr.z * cs)); }   // (calm margin)
@@ -998,7 +1012,7 @@
         float wt_surf_roll = 0.0;       // (the surf's white water itself: the crest's line, the bore's face, the swash's edge - water_surf.glsl SuAt.roll)
         bool  wt_surf_sdf = scene.water_flags.z > 0.5 && wt_shore_d < 1e3;
 #ifndef VIBE_WATER
-        if (su_on() && wt_surfk > 0.01 && wt_shore_d < 1e3) {      // (2026-11-27: was > 0.5 - a hard switch in the estuary; its slope and white are weighted by wt_seak below)
+        if (su_on() && wt_surfk > 0.01 && wt_shore_d < 1e3 && !WSKIP(3)) {      // (2026-11-27: was > 0.5 - a hard switch in the estuary; its slope and white are weighted by wt_seak below)
             // THE SURF (2026-11-27, water_surf.glsl su_at - the same function the hit and the sea's grid
             // moved the surface with): fronts that rise and steepen as the water gets shallow, break
             // into a bore of white water and throw a sheet of foamy water up the sand that drains back.
@@ -1027,7 +1041,7 @@
             if (SW_ON(32768)) { lite_out(wpos, vec3(2.0 * E0, F0, z0 > 0.0 ? 1.0 : 0.0)); return; }
         } else
 #endif
-        if (wt_seak > 0.01 && (wt_surf_sdf ? wt_shore_d < 25.0 : wt_depth < 2.2)) {
+        if (wt_seak > 0.01 && (wt_surf_sdf ? wt_shore_d < 25.0 : wt_depth < 2.2) && !WSKIP(3)) {
             float s = wt_surf_sdf ? wt_shore_d / 25.0 : wt_depth * 0.5;
             float sea_side = clamp(10.0 * (1.0 - s / (0.2 + 0.8 * clamp(wt_W / 30.0, 0.0, 1.0))), 0.0, 1.0) * wt_seak;
             if (sea_side > 0.0) {
@@ -1289,7 +1303,7 @@
         // (the stream lies in a channel: its banks stand in the low reflections - march for them
         //  down to the horizon there; elsewhere a low ray goes on far over open water)
         bool do_rt_refl = scene.water_params.x > 0.5 &&
-                          pc.grass_params.w > 0.5 && refl.y > mix(0.02, 0.003, wt_sk);
+                          pc.grass_params.w > 0.5 && refl.y > mix(0.02, 0.003, wt_sk) && !WSKIP(5);
         if (do_rt_refl) {
             // Lift the origin slightly along refl so we don't
             // immediately self-intersect the wave bumps below the
@@ -1411,7 +1425,7 @@
         // water 280 to 380 m from the eye, and past that their ray is not traced (a tree in a
         // pixel of water that far off is less than the pixel).
         float tl_k = 1.0 - smoothstep(280.0, 380.0, t_water);
-        if (tlas_refl_on && refl.y > 0.02 && tl_k > 0.0) {
+        if (tlas_refl_on && refl.y > 0.02 && tl_k > 0.0 && !WSKIP(6)) {
             vec3 r_ro = wpos + wnor * 0.05;
             // TLAS (castle, props, trees, vehicles, jets) plus the voxel
             // tower, which is not in the TLAS and needs its own march.
@@ -1614,7 +1628,7 @@
         // water — without it, water within sight of a tall ridge stayed
         // fully lit while the land beside it was correctly shadowed.
         float water_lit = 1.0;
-        if (scene.water_color.w > 0.5) {
+        if (scene.water_color.w > 0.5 && !WSKIP(7)) {
             vec4 lc = scene.light_vp * vec4(wpos, 1.0);
             vec3 lndc = lc.xyz / lc.w;
             if (lndc.z >= 0.0 && lndc.z <= 1.0) {
@@ -1674,7 +1688,7 @@
             //  past that the ray is not traced - the shadow map and the clouds' shadow remain)
             float sh_k = 1.0 - smoothstep(300.0, 420.0, t_water);
             if (water_lit > 0.05 && dot(wnor, sunDirW) > 0.05 && sh_k > 0.0) {
-                if (any_hit_shadow_caster(wpos + wnor * 0.05,
+                if (!WSKIP(9) && any_hit_shadow_caster(wpos + wnor * 0.05,
                                           sunDirW, 200.0)) {
                     water_lit *= 1.0 - sh_k;
                 }
@@ -1698,7 +1712,7 @@
         }
         // The clouds' shade slides over the water as over the land (scene_ubo.glsl cloud_shadow:
         // the cloud pass's map of the sunlight through the real cloud layer).
-        water_lit *= cloud_shadow(wpos);
+        if (!WSKIP(7)) water_lit *= cloud_shadow(wpos);
 
         // Underwater showthrough — for shallow water we evaluate the
         // terrain at wpos.xz and pass its surface tint through the
@@ -1720,7 +1734,7 @@
         // what comes through.
         float wt_ob_t = -1.0, wt_ob_d = 0.0, wt_ob_T = 0.0;
 #if defined(VIBE_WATER_PASS)
-        if (pc.emissive.x < 0.0 && !cam_under) {
+        if (pc.emissive.x < 0.0 && !cam_under && !WSKIP(8)) {
             float zo = dz_std(texelFetch(u_prepass_depth, ivec2(gl_FragCoord.xy), 0).r);
             if (zo < 0.9999999) {
                 vec4 Po4 = mix(vWNear, vWFar, zo);
@@ -1734,18 +1748,25 @@
                 //  so the shallow swash over the beach, out to the patch tiles' straight edges, was taken for "an
                 //  object in the water" and cut out / blended as one. A point within 0.3 m of the ground's own
                 //  height THERE is the ground (the bed), not an object.)
-                if (to > t_water + 0.01 && to > 2.5 && Po.y > terrain_y - 0.1 &&
-                    Po.y > (water_only ? meshHeight(Po.xz) : terrainM_lod(Po.xz, to)) + 0.3) { wt_ob_t = to - t_water; wt_ob_d = max(wpos.y - Po.y, 0.0); }
+                // (2026-12-05, the water pass's sweep: these few lines cost 0.56 ms of 3.4 under the coast road's bridge at
+                //  night - the patch terrain puts the bed itself in the pre-pass, so nearly every water pixel asked the
+                //  ground's full formula at the point behind. The patch terrain's own depth along this ray answers the same
+                //  question with one fetch, so it is asked FIRST and the formula only for what is still in front of the
+                //  patch ground - the result is the same (both tests must pass, as before); VIBE_OLD_WATER_PASS=1: the old order.)
+                bool ob_near = to > t_water + 0.01 && to > 2.5 && Po.y > terrain_y - 0.1;
 #ifndef VIBE_WATER
                 // (... and where the patch terrain draws the ground: a pre-pass point at or behind the patches' own
                 //  ground along this ray is the ground. VIBE_DEBUG_WATER_OVER=1 showed the swash over the beach
                 //  laid over "objects" there in sun-coloured blots, changing from frame to frame - the owner's flash)
-                if (wt_ob_t > 0.0 && patch_mode) {
+                bool ob_patch_first = WOPT && patch_mode;
+                if (ob_near && patch_mode && (ob_patch_first || Po.y > (water_only ? meshHeight(Po.xz) : terrainM_lod(Po.xz, to)) + 0.3)) {
                     float zg = texelFetch(u_patch_depth, ivec2(gl_FragCoord.xy), 0).r;
                     float tp = zg > 0.0 ? (kPatchNear / zg) / max(dot(vec3(pc.mvp[0][3], pc.mvp[1][3], pc.mvp[2][3]), rd), 1e-4) : 1e9;
-                    if (to > tp - 0.4) { wt_ob_t = -1.0; wt_ob_d = 0.0; }
+                    if (to > tp - 0.4) ob_near = false;
+                    else if (!ob_patch_first) { wt_ob_t = to - t_water; wt_ob_d = max(wpos.y - Po.y, 0.0); ob_near = false; }
                 }
 #endif
+                if (ob_near && Po.y > (water_only ? meshHeight(Po.xz) : terrainM_lod(Po.xz, to)) + 0.3) { wt_ob_t = to - t_water; wt_ob_d = max(wpos.y - Po.y, 0.0); }
             }
         }
 #endif
@@ -1804,7 +1825,7 @@
         //  albedo and normal - its colour where the bed shows, the water's own albedo where deep)
         vec3  wt_guide_alb = wt_alb;
         vec3  wt_guide_n = vec3(0.0, 1.0, 0.0);
-        if (scene.water_flags.x > 0.5 && wt_ob_t < 0.0 && depth_clean > 0.005 && exp(-mix(0.5, wt_murk.w, wt_riv_k) * wt_d) * scene.water_shore.w > 0.04) {
+        if (scene.water_flags.x > 0.5 && wt_ob_t < 0.0 && depth_clean > 0.005 && !WSKIP(10) && exp(-mix(0.5, wt_murk.w, wt_riv_k) * wt_d) * scene.water_shore.w > 0.04) {
             vec3  nm  = wt_sw_k > 1e-4 ? normalize(vec3(-wt_sw_g.x, 1.0, -wt_sw_g.y)) : vec3(0.0, 1.0, 0.0);
             vec2  dtl = clamp(wnor.xz / max(wnor.y, 0.2) - nm.xz / nm.y, vec2(-0.2), vec2(0.2)) * clamp(5.0 * depth_clean, 0.0, 1.0);
             // (2026-12-03, sea round 3: where a pixel is longer along the view than the ripples that bend the
@@ -1823,10 +1844,15 @@
                 //  over a stream's water (VIBE_NO_WATER_REFRACT: 12.0 -> 8.3 ms). Off the home map as before.)
                 vec2  hz_uv0 = wpos.xz / 2048.0 + 0.5;
                 bool  bake_d = !water_only && all(greaterThan(hz_uv0, vec2(0.002))) && all(lessThan(hz_uv0, vec2(0.998)));
-                float hb0 = bake_d ? meshHeight(wpos.xz) : 0.0;
+                // (2026-12-05: off the home map the same rule on the ground baked round the camera, nf_height_lin -
+                //  the river's mouth by the coast road: refraction + bed 5.1 of the water pass's 8.9 ms close by.
+                //  VIBE_OLD_WATER_PASS=1: the formula there, as before.)
+                float hb0 = bake_d ? meshHeight(wpos.xz) : (WOPT && !water_only) ? nf_height_lin(wpos.xz) : -1e9;
                 RM_ONE_COPY for (int i = 0; i < 2; ++i) {      // (twice: the second time to the bed where the ray got to - one copy of the height in the code)
                     pb = wpos + rr * tb;
-                    hb = water_only ? meshHeight(pb.xz) : bake_d ? wt_bed_y + (meshHeight(pb.xz) - hb0) : terrainM_lod(pb.xz, t_water);
+                    float hn = (!bake_d && hb0 > -1e8) ? nf_height_lin(pb.xz) : -1e9;
+                    hb = water_only ? meshHeight(pb.xz) : bake_d ? wt_bed_y + (meshHeight(pb.xz) - hb0)
+                       : hn > -1e8 ? wt_bed_y + (hn - hb0) : terrainM_lod(pb.xz, t_water);
                     if (i == 0) tb = max(wpos.y - hb, 0.0) / -rr.y;
                 }
                 if (hb < water_y - 0.01) {
@@ -1921,7 +1947,7 @@
         // which is what reads as real shallow water over a sandy bottom.
 #endif /* VIBE_WATER */
         float trans_amt = scene.water_shore.w;
-        if (trans_amt > 0.001) {
+        if (trans_amt > 0.001 && !WSKIP(10)) {
 #ifndef VIBE_WATER
             // Reuse the depth_m we already computed for the shore
             // blend. Absorption coefficient picks ~50 % attenuation
@@ -1954,6 +1980,7 @@
             // below ~5 % of the surface tint. At 6 m depth Tw drops
             // to 0.05; deep-water pixels read as opaque tint anyway.
 #ifndef VIBE_WATER
+            if (WSKIP(12)) { wt_ob_t = -1.0; wt_ob_d = 0.0; }      // (profiling: found, then forgotten)
             if (wt_ob_t > 0.0) wt_ob_T = clamp(Tw * trans_amt, 0.0, 1.0);      // (the object behind, not the bed: shown by the stochastic cut-out at the end)
             if (Tw * trans_amt > 0.05 && wt_ob_t < 0.0) {
 #else /* VIBE_WATER */
@@ -1974,8 +2001,8 @@
 #else
                 vec2 u_look = rd.xz / max(-rd.y, 0.25) * min(depth_m, 1.5) * 0.6;
 #endif
-                vec3 u_nor = water_only ? meshNormal(u_pos.xz)
-                                        : calcNormal(u_pos, t_water);
+                vec3 u_nor = vec3(0.0, 1.0, 0.0);
+                bool u_nor_set = false;
                 vec3 u_mat;
                 bool u_baked = false;
 #if !defined(VIBE_WATER) && !defined(VIBE_BAKE) && !defined(VIBE_MARCH_ONLY) && !defined(VIBE_LITE)
@@ -1986,14 +2013,31 @@
                 //  SAME baked texture (its texels under the water are baked too, flagged 0.5:
                 //  rm_bake_fetch_a), so the shallows show the bank's own material running under the
                 //  water.)
-                if (g_bake_t0 > 0.0) {
+                if (WSKIP(14)) { u_baked = true; u_nor_set = true; u_mat = vec3(0.2); }      // (profiling: the bed's material and normal not worked out)
+                else if (g_bake_t0 > 0.0) {
                     vec3 bn; float bp0, bp1, bp2;
                     float gsv = g_gnd_ssdm_h;
                     u_baked = rm_bake_fetch_a(u_pos, t_water + wt_d, 0.45, bn, u_mat, bp0, bp1, bp2);
                     g_gnd_ssdm_h = gsv;
-                    if (u_baked) u_nor = normalize(mix(u_nor, bn, 0.7));
+                    // (2026-12-05: where the baked texture gives the bed, 70 % of its normal is the bake's; the other 30 %
+                    //  now comes from the baked height too (one fetch) instead of the formula's normal - several
+                    //  evaluations of the whole ground a pixel; VIBE_OLD_WATER_PASS=1: the formula's)
+                    if (u_baked) {
+                        bool on_hm = all(lessThan(abs(u_pos.xz), vec2(kHeightmapSide * 0.5 - 2.0)));
+                        vec3 fn30 = vec3(0.0);
+                        if (WOPT && on_hm) fn30 = meshNormal(u_pos.xz);
+                        else if (WOPT) {      // (off the home map: the ground baked round the camera, central differences 1.5 m)
+                            float hx0 = nf_height_lin(u_pos.xz - vec2(1.5, 0.0)), hx1 = nf_height_lin(u_pos.xz + vec2(1.5, 0.0));
+                            float hz0 = nf_height_lin(u_pos.xz - vec2(0.0, 1.5)), hz1 = nf_height_lin(u_pos.xz + vec2(0.0, 1.5));
+                            if (min(min(hx0, hx1), min(hz0, hz1)) > -1e8) fn30 = normalize(vec3(hx0 - hx1, 3.0, hz0 - hz1));
+                        }
+                        if (fn30.y == 0.0) fn30 = calcNormal(u_pos, t_water);
+                        u_nor = normalize(mix(fn30, bn, 0.7));
+                        u_nor_set = true;
+                    }
                 }
 #endif
+                if (!u_nor_set) u_nor = water_only ? meshNormal(u_pos.xz) : calcNormal(u_pos, t_water);
                 if (!u_baked) u_mat = getMaterial(u_pos, u_nor);
 #ifndef VIBE_WATER
                 // (no lawn under the water: a green that is grass's turns to silt a few cm down)
@@ -2265,7 +2309,7 @@
         // Tunable via UI: water_foam_color (rgb tint + a strength)
         // and water_foam_params.x (band width). Strength = 0 disables.
 #ifndef VIBE_WATER
-        if (scene.water_foam_color.a > 0.001) {
+        if (scene.water_foam_color.a > 0.001 && !WSKIP(11)) {
 #else /* VIBE_WATER */
         float foam_amt = 0.0;   // hoisted so the final alpha can see it
         // Foam opacity (pc.color.w) is a MASTER override: it scales
@@ -2505,7 +2549,7 @@
         // also modulated by `water_lit` so shadowed water doesn't get
         // bright white speckles.
 #ifndef VIBE_WATER
-        {
+        if (!WSKIP(13)) {
 #else /* VIBE_WATER */
         // Gated by the SAME foam-opacity master (foam_op) as the shore
         // band, and folded into foam_amt so the final alpha drops here
@@ -2515,10 +2559,16 @@
 #endif /* VIBE_WATER */
             float steepness = clamp(1.0 - wnor.y * 1.04, 0.0, 1.0);
             vec2 fp = wpos.xz * 0.55 - scene.water_swell.yz * 0.35;          // (drifting down the wind)
-            float fn = noise2(fp) * 0.6 + noise2(fp * 2.13) * 0.4;
             // Whitecaps come with the wind: on the sea from about 3 m/s (more and more of them
             // in a gale), on a lake or the river not before about 7.
             float wcap = mix(smoothstep(6.0, 16.0, wt_W), smoothstep(2.5, 9.0, wt_W) * (1.0 + 0.4 * smoothstep(12.0, 26.0, wt_W)), wt_seak);
+            // (2026-12-05: the noise only where something reads it - no wind's whitecaps and not the open sea's fold:
+            //  the foam below is exactly 0 there. 0.3 ms of the river under the coast road's bridge.)
+            bool  wc_need = !WOPT || wcap > 0.0;
+#ifndef VIBE_WATER
+            wc_need = wc_need || (ww_fft_on() && wt_seak > 0.01);
+#endif
+            float fn = wc_need ? noise2(fp) * 0.6 + noise2(fp * 2.13) * 0.4 : 0.0;
             float foam = smoothstep(0.45, 0.85, fn * steepness * 1.6 * wcap);
             float foam_lit = water_lit;
 #ifndef VIBE_WATER

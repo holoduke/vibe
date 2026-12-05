@@ -483,6 +483,27 @@ void VulkanEngine::prof_sweep_tick() {
         { "air: volumetric fog off", 0, [](R& r) { r.fog_volumetric = 0; } },
         { "lens: bloom and flares off", 0, [](R& r) { r.bloom_enabled = false; r.lens_flare_enabled = false; } },
         { "water: off", 0, [](R& r) { r.water_enabled = false; } },
+        // -- the water pass's parts (2026-12-05; VIBE_PROF_SWEEP_ONLY=water): terrain_rm_main_water.glsl WSKIP(n) - bit 8 and
+        //    the part's number in bits 4 / 16 / 65536 / 256 (the ground's lighting switches: they change the ground's
+        //    mark in these steps, not the water's) --
+#define WPART(n) (8 | (((n) & 1) ? 4 : 0) | (((n) & 2) ? 16 : 0) | (((n) & 4) ? 65536 : 0) | (((n) & 8) ? 256 : 0))
+        { "water: flat shading (what is left)", 131072, [](R&) {} },
+        { "water: 1 wave normals", WPART(1), [](R&) {} },
+        { "water: 2 river near detail (its far look)", WPART(2), [](R&) {} },
+        { "water: 3 surf", WPART(3), [](R&) {} },
+        { "water: 4 river normal layers", WPART(4), [](R&) {} },
+        { "water: 5 mirror: terrain march", WPART(5), [](R&) {} },
+        { "water: 6 mirror: objects (rays)", WPART(6), [](R&) {} },
+        { "water: 7 sun shadows", WPART(7), [](R&) {} },
+        { "water: 8 object under the surface", WPART(8), [](R&) {} },
+        { "water: 9 shadows: the ray-traced ray only", WPART(9), [](R&) {} },
+        { "water: 10 refraction + bed", WPART(10), [](R&) {} },
+        { "water: 11 shore foam", WPART(11), [](R&) {} },
+        { "water: 12 object found, then forgotten", WPART(12), [](R&) {} },
+        { "water: 13 whitecaps", WPART(13), [](R&) {} },
+        { "water: 14 the bed's material + normal", WPART(14), [](R&) {} },
+        { "water: 15 river obstacles", WPART(15), [](R&) {} },
+#undef WPART
         { "base again", 0, [](R&) {} },
     };
     static const int kN = int(std::size(ex));

@@ -163,6 +163,22 @@ float nf_height(vec2 wp) {
     float h = c.r * 255.0 + c.g * (255.0 / 256.0) + c.b * (255.0 / 65536.0) - 64.0;
     return h > 188.0 ? -1e9 : h;
 }
+// The same bake's height, bilinear on the DECODED texels (2026-12-05, the water pass off the home map): nf_height
+// lets the sampler blend the packed bytes, which is a metre off wherever a byte carries over between two texels -
+// harmless for a shadow ray's margin, not for the bed under a few centimetres of water. Four fetches.
+float nf_height_lin(vec2 wp) {
+    vec2 l = wp - g_nf_org;
+    if (!g_nf_ok || any(lessThan(l, vec2(3.0))) || any(greaterThan(l, vec2(508.0)))) return -1e9;
+    ivec2 i0 = ivec2(floor(l));
+    vec2  f  = l - vec2(i0);
+    vec4  h;
+    for (int k = 0; k < 4; ++k) {
+        vec3 c = texelFetch(u_normal[22], i0 + ivec2(k & 1, k >> 1), 0).rgb;
+        h[k] = c.r * 255.0 + c.g * (255.0 / 256.0) + c.b * (255.0 / 65536.0) - 64.0;
+    }
+    if (max(max(h.x, h.y), max(h.z, h.w)) > 188.0) return -1e9;
+    return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
+}
 
 float terrainM(vec2 p) {
 
