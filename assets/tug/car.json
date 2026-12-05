@@ -1,0 +1,137 @@
+{
+  "comment": "engine frame: +y up, front = -z, +x = right; metres. Made by tools/airfield/make_vehicles.py (export_car) - do not edit",
+  "wheel_radius": 0.42,
+  "wheel_width": 0.32,
+  "wheelbase": 2.9,
+  "track": 1.86,
+  "wheels": {
+    "front_left": [
+      -0.93,
+      0.42,
+      -1.45
+    ],
+    "front_right": [
+      0.93,
+      0.42,
+      -1.45
+    ],
+    "rear_left": [
+      -0.93,
+      0.42,
+      1.45
+    ],
+    "rear_right": [
+      0.93,
+      0.42,
+      1.45
+    ]
+  },
+  "seat_driver": [
+    0.0,
+    1.71,
+    0.22
+  ],
+  "seat_passenger": [
+    -0.0,
+    1.71,
+    0.22
+  ],
+  "hip_driver": [
+    0.0,
+    1.19,
+    0.22
+  ],
+  "legs": 0.0,
+  "pedal_gas": [
+    0.16,
+    1.07,
+    -0.48
+  ],
+  "floor_y": 0.97,
+  "foot_rest": [
+    -0.16,
+    -0.38
+  ],
+  "seat_back_deg": 8.0,
+  "steering_hub": [
+    0.0,
+    1.55,
+    -0.4
+  ],
+  "steering_tilt_deg": 55.0,
+  "headlights": [
+    [
+      -0.75,
+      0.78,
+      -2.2
+    ],
+    [
+      0.75,
+      0.78,
+      -2.2
+    ]
+  ],
+  "tail_lights": [
+    [
+      -0.75,
+      0.78,
+      2.2
+    ],
+    [
+      0.75,
+      0.78,
+      2.2
+    ]
+  ],
+  "exit_left": [
+    -1.85,
+    0.0,
+    0.22
+  ],
+  "exit_right": [
+    1.85,
+    0.0,
+    0.22
+  ],
+  "bounds_min": [
+    -1.1,
+    0.0,
+    -2.25
+  ],
+  "bounds_max": [
+    1.1,
+    2.3,
+    2.25
+  ],
+  "collision_boxes": [
+    {
+      "name": "body",
+      "center": [
+        0.0,
+        0.585,
+        -0.0
+      ],
+      "half_extents": [
+        1.07,
+        0.365,
+        2.2
+      ]
+    },
+    {
+      "name": "canopy",
+      "center": [
+        0.0,
+        2.085,
+        -0.175
+      ],
+      "half_extents": [
+        0.98,
+        0.035,
+        1.025
+      ]
+    }
+  ],
+  "doors": 0,
+  "pieces": 0,
+  "toughness": 2.2
+}

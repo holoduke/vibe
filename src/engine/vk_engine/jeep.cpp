@@ -61,6 +61,9 @@
 #include "npc/medic.h"
 #include "npc/quarry.h"
 #include "npc/works.h"
+#include "engine/machine_drive.h"           // (2026-12-05: the roller's articulated front half, a third axle drawn - the machines as cars)
+#include "engine/world_places.h"            // (the airfield's origin: its vehicles' places)
+#include "engine/airfield.h"                // (airfield::kOriginX ...: the same)
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
@@ -259,6 +262,7 @@ int dir_kind(const std::string& dir) {
     if (leaf == npc::kMuscleDir) return npc::kMuscle;      // (shown only: a saloon to the NPC engine and the wire - npc/car_kinds.h)
     if (leaf == npc::kJeepDir) return npc::kJeep;          // (2026-12-05: the players' jeep and a third of the SUVs - shown only, an SUV on the wire)
     if (leaf == npc::kTowDir) return npc::kTow;            // (2026-12-05: the depot's recovery trucks - shown only, a truck on the wire)
+    if (leaf == npc::kRollerDir) return npc::kRoller;      // (2026-12-05: the road works' rollers - their own wire kind, net_state.h 40)
     return -1;
 }
 template <class C> C* kind_model(const std::vector<C*>& all, int k) {
@@ -295,6 +299,11 @@ glm::mat4 mix_pose(const glm::mat4& a, const glm::mat4& b, float t) {
 static std::vector<const void*> g_hill_cars;
 static void* g_tow_model = nullptr;      // (2026-12-05: the recovery truck's model, a JeepState - not a players' car; init_jeep)
 #define TOW_MODEL (static_cast<JeepState*>(g_tow_model))
+// (2026-12-05, "drive all cars": the road works' roller's model - not a players' car, as the recovery truck; and where the
+//  airfield's vehicles stand - assets/airfield/vehicles.spots, x z yaw by the airfield's origin: init_jeep, jeep_tick)
+static void* g_roller_model = nullptr;
+#define ROLLER_MODEL (static_cast<JeepState*>(g_roller_model))
+static std::vector<std::pair<const void*, glm::vec3>> g_spot_cars;
 // The hill track as a test drive's route (VIBE_TEST_DRIVE=hill): its points, w = the speed to hold there (8 m/s, 5 in its tight bends).
 static bool hill_route(std::vector<glm::vec4>& route) {
     const int li = highway::hill_track_line();
@@ -661,6 +670,79 @@ void VulkanEngine::init_jeep() {
         t.engine_torque = 1300.0f; t.engine_max_rpm = 3000.0f; t.engine_idle_rpm = 650.0f; t.final_drive = 5.2f;
         t.torque_peak = 0.45f; t.shift_time = 0.7f;
     }, -1.0f, -6);
+    // EVERY VEHICLE WITH WHEELS IS DRIVABLE (2026-12-05, the owner: "drive all cars"; docs/ARCHITECTURE.md). THE ROAD
+    // ROLLER (tools/works/make_roller_car.pl -> assets/roller): a tandem roller of ten tonnes, both drums driven, a
+    // hydrostatic drive of two speeds (12 and 17 km/h), steered by its articulation (drawn: engine/machine_drive.h).
+    // Each drum is two of the physics' wheels; no springs, a low, heavy body that will not roll. Its model is taken out of
+    // the players' cars as the recovery truck's (below): a works team's roller in its bay is taken (npc/works.h can_take).
+    add("assets/roller", { 0.86f, 0.62f, 0.05f }, [](PhysicsWorld::VehicleDesc& t) {
+        t.mass = 10000.0f; t.com_height = 0.75f; t.front_weight = 0.52f;
+        t.front_drive = 0.50f;
+        t.gears = { 2.00f, 1.40f };
+        t.engine_torque = 380.0f; t.engine_max_rpm = 2600.0f; t.final_drive = 24.5f;
+        t.engine_idle_rpm = 850.0f; t.engine_inertia = 1.0f; t.torque_peak = 0.40f;
+        t.shift_up_full = 0.92f; t.shift_up_easy = 0.70f; t.shift_down_easy = 0.30f; t.shift_down_full = 0.45f;
+        t.shift_time = 0.80f; t.engine_loudness = 0.90f;
+        t.suspension_rest = 0.06f; t.suspension_travel_up = 0.03f; t.suspension_travel_down = 0.03f;
+        t.suspension_hz = 3.2f; t.suspension_damping = 0.75f; t.antiroll = 40000.0f;
+        t.max_steer = 0.55f; t.brake_torque = 24000.0f; t.handbrake_torque = 30000.0f;
+        t.wheel_mass = 400.0f; t.grip = 0.75f; t.drag = 1.6f; t.downforce = 0.0f;
+    }, -1.0f, -15);
+    // THE AIRFIELD'S VEHICLES (tools/airfield/make_vehicles.py -> assets/crashtender, refueller, tug; they were baked
+    // into the airfield's mesh): players' cars from the start, standing where they stood (assets/airfield/vehicles.spots,
+    // jeep_tick "THE AIRFIELD'S VEHICLES"), with the airfield's two cargo trucks (assets/truck, in olive; airfield.cpp
+    // no longer bakes them). After every other car: the ones before keep their numbers (A CAR'S KEY).
+    if (!std::getenv("VIBE_NO_AIRFIELD_CARS")) {      // VIBE_NO_AIRFIELD_CARS=1: none of them (the airfield shows no vehicles then)
+        auto tug = [](PhysicsWorld::VehicleDesc& t) {      // (an aircraft tug: 8 t of ballast for its grip, all-wheel drive, three slow gears, 26 km/h)
+            t.mass = 8000.0f; t.com_height = 0.55f; t.front_weight = 0.50f; t.front_drive = 0.50f;
+            t.gears = { 5.00f, 2.60f, 1.40f };
+            t.engine_torque = 620.0f; t.engine_max_rpm = 3000.0f; t.final_drive = 14.0f;
+            t.engine_idle_rpm = 750.0f; t.engine_inertia = 0.8f; t.torque_peak = 0.35f;
+            t.shift_up_full = 0.90f; t.shift_up_easy = 0.55f; t.shift_down_easy = 0.28f; t.shift_down_full = 0.42f;
+            t.shift_time = 0.6f; t.engine_loudness = 0.85f;
+            t.suspension_rest = 0.12f; t.suspension_travel_up = 0.05f; t.suspension_travel_down = 0.05f;
+            t.suspension_hz = 2.4f; t.suspension_damping = 0.65f; t.antiroll = 30000.0f;
+            t.max_steer = 0.62f; t.brake_torque = 14000.0f; t.handbrake_torque = 18000.0f;
+            t.wheel_mass = 60.0f; t.grip = 1.0f; t.drag = 1.2f;
+        };
+        auto refueller = [&](PhysicsWorld::VehicleDesc& t) {      // (a 6x4 tanker, 16 t loaded: the tipper's diesel and box, softer, slower to stop)
+            truck(t);
+            t.mass = 16000.0f; t.front_drive = 0.0f; t.com_height = 1.15f; t.front_weight = 0.40f;
+            t.gears = { 7.20f, 4.40f, 2.80f, 1.85f, 1.30f, 1.00f };
+            t.engine_torque = 2100.0f; t.engine_max_rpm = 2600.0f; t.engine_idle_rpm = 600.0f; t.final_drive = 5.6f;
+            t.torque_peak = 0.45f; t.shift_time = 0.8f; t.engine_inertia = 1.3f;
+            t.max_steer = 0.50f; t.brake_torque = 18000.0f; t.handbrake_torque = 22000.0f;
+            t.wheel_mass = 100.0f; t.drag = 2.0f;
+        };
+        auto tender = [&](PhysicsWorld::VehicleDesc& t) {      // (a 6x6 crash tender, 18 t with its water: a big V8 diesel, quick for its size)
+            truck(t);
+            t.mass = 18000.0f; t.front_drive = 0.35f; t.com_height = 1.25f; t.front_weight = 0.42f;
+            t.gears = { 5.00f, 3.20f, 2.10f, 1.50f, 1.15f, 1.00f };
+            t.engine_torque = 3400.0f; t.engine_max_rpm = 2800.0f; t.engine_idle_rpm = 650.0f; t.final_drive = 5.0f;
+            t.torque_peak = 0.45f; t.shift_time = 0.55f; t.engine_inertia = 1.2f;
+            t.max_steer = 0.50f; t.brake_torque = 22000.0f; t.handbrake_torque = 26000.0f;
+            t.wheel_mass = 120.0f; t.drag = 2.2f;
+        };
+        struct Spot { std::string kind; float x, y, hd; };
+        std::vector<Spot> spots;
+        if (std::ifstream f("assets/airfield/vehicles.spots"); f) {
+            std::string line;
+            while (std::getline(f, line)) {
+                std::istringstream ss(line); std::string w; Spot s;
+                if ((ss >> w) && w == "car" && (ss >> s.kind >> s.x >> s.y >> s.hd)) spots.push_back(s);
+            }
+        }
+        const glm::vec3 base = places::home().origin("airfield", glm::vec3(airfield::kOriginX, airfield::kLevel, airfield::kOriginZ));
+        for (const Spot& s : spots) {
+            const size_t before = jeep_all_.size();
+            if (s.kind == "tug") add("assets/tug", { 0.80f, 0.60f, 0.05f }, tug, -1.0f, -15);
+            else if (s.kind == "refueller") add("assets/refueller", { 0.17f, 0.19f, 0.10f }, refueller, -1.0f, -15);
+            else if (s.kind == "crashtender") add("assets/crashtender", { 0.62f, 0.035f, 0.025f }, tender, -1.0f, -6);
+            else if (s.kind == "truck") add("assets/truck", { 0.17f, 0.19f, 0.10f }, truck, -1.0f, -15);
+            if (jeep_all_.size() > before)      // (game x = origin x + x, z = origin z - y; the heading from +y toward +x is the car's -yaw)
+                g_spot_cars.push_back({ jeep_all_.back(), glm::vec3(base.x + s.x, base.z - s.y, -s.hd) });
+        }
+    }
     g_mesh_file_cache_on = false; g_mesh_file_cache.clear(); g_body_cut_cache.clear();
     if (jeep_all_.empty()) return;
     // HANDLING, 2026-11-27 ("feels a bit sluggish, as if gravity is too low"). Every kind: it
@@ -765,6 +847,15 @@ void VulkanEngine::init_jeep() {
             TOW_MODEL->posed = false;
             break;
         }
+    // (2026-12-05: the road roller, the same way: only the model a taken one copies - works_world.cpp draws the teams')
+    for (size_t i = 0; i < jeep_all_.size(); ++i)
+        if (dir_kind(jeep_all_[i]->dir) == npc::kRoller) {
+            g_roller_model = jeep_all_[i];
+            jeep_all_.erase(jeep_all_.begin() + ptrdiff_t(i));
+            jeep_park(*ROLLER_MODEL, glm::vec3(0.0f, -20000.0f, 0.0f), 0.0f);
+            ROLLER_MODEL->posed = false;
+            break;
+        }
     // A CAR'S KEY (net_state.h car_key_*): the same car has the same key on every machine, whatever its number in
     // this list; two alike (folder, file, paint) are told apart by how many came before. The list's keys in the log:
     // two machines whose lines differ number their cars differently (another build or set of assets).
@@ -846,8 +937,11 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
     // Shut / attached, each is the same triangles in the same place: nothing shows. body.mesh is
     // read once. `part`: -1 everything, else only the triangles of that piece (0 = the body).
     const bool is_bus = dir_kind(dir) == npc::kBus;      // (the shuttle: no hinged doors, no bonnet or wings - its damage is the cage's dents)
-    const bool has_doors = dir.find("jeep") == std::string::npos && !is_bus && !std::getenv("VIBE_NO_CAR_DOORS");      // (the jeep is open-sided)
-    const bool has_pieces = !is_bus && !std::getenv("VIBE_NO_CAR_PIECES");
+    // (2026-12-05, the machines: car.json "doors": 0 - open-sided, a cab whose doors the rule would not find; "pieces": 0 - no
+    //  bumper, bonnet or wings to cut out of a roller's or a tug's body)
+    const auto json_off = [&](const char* key) { const auto v = json_nums(js, key); return !v.empty() && v[0] == 0.0f; };
+    const bool has_doors = dir.find("jeep") == std::string::npos && !is_bus && !std::getenv("VIBE_NO_CAR_DOORS") && !json_off("doors");      // (the jeep is open-sided)
+    const bool has_pieces = !is_bus && !std::getenv("VIBE_NO_CAR_PIECES") && !json_off("pieces");
     std::vector<game::MeshGroup> body_groups = car_mesh_groups(dir + "/body.mesh");
     car_lamps_scan(J, body_groups);      // (the lamps: indicators split by side, the lit clusters found - car_lamps.cpp)
     car_damage::Shape shape;
@@ -956,6 +1050,7 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             const std::string leaf = dir.substr(dir.find_last_of("/\\") + 1);
             dmodel->toughness = leaf == "bus" ? 2.5f : (leaf == "truck" || leaf == "tipper") ? 2.0f : leaf == "jeep" ? 1.4f : (leaf == "pickup" || leaf == "suv" || leaf == "van" || leaf == "ambulance") ? 1.2f : 1.0f;
             if (leaf == "banger") dmodel->toughness = 1.6f;      // (2026-12-04: welded cage, plated doors, push bar - engine/banger.h)
+            if (const auto tv = json_nums(js, "toughness"); !tv.empty() && tv[0] > 0.0f) dmodel->toughness = tv[0];      // (2026-12-05: the machines' own, car.json)
         }
     } JTM();
     const int race_number = [&] { const auto v = json_nums(js, "race_number"); return v.empty() ? 0 : int(v[0]); }();      // (the banger's livery: engine/banger.h)
@@ -1059,7 +1154,8 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
             lm.idx.swap(keep);
         }
     J.n_body = add_groups(body_groups, 1, 0, true);
-    if (J.rear_lift > 0.0f) {
+    const bool rear_own = !json_nums(js, "wheel_rear_mesh").empty();      // (2026-12-05: twin rear tyres of the front's size - the refueller: wheel_rear.mesh, no lift)
+    if (J.rear_lift > 0.0f || rear_own) {
         // (wheel_rear.mesh: the same groups in the same order - the two rear wheels are its copies)
         const size_t mark = jeep_draw_.size(), marks = J.local.size();
         J.n_wheel = add_file(dir + "/wheel.mesh", 2);
@@ -1178,6 +1274,19 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
         J.win_lo[w] = lo; J.win_hi[w] = hi; J.win_host[w] = win_host[w];
         if (dmodel_new) { dmodel->pieces.whas[w] = true; dmodel->pieces.wc[w] = 0.5f * (lo + hi); dmodel->pieces.wh[w] = 0.5f * (hi - lo); }
     } JTM();
+    // MACHINES (2026-12-05, engine/machine_drive.h; after the windows): a third (fourth) axle's wheels - car.json
+    // "axles_extra": metres behind the rear axle - copies of the rear wheel; an articulated machine's front half -
+    // "front_pivot", front.mesh. The physics keeps its four wheels; these are drawn (jeep_place).
+    if (const auto xa = json_nums(js, "axles_extra"); !xa.empty()) {
+        J.n_xaxle = std::min<size_t>(xa.size(), 2);
+        for (size_t a = 0; a < J.n_xaxle; ++a) J.xaxle_dz[a] = xa[a];
+        J.n_xwheel = add_file(dir + ((J.rear_lift > 0.0f || rear_own) ? "/wheel_rear.mesh" : "/wheel.mesh"), int(2 * J.n_xaxle));
+        if (!J.n_xwheel) J.n_xaxle = 0;
+    }
+    if (const auto fp = json_nums(js, "front_pivot"); fp.size() >= 3) {
+        J.front_pivot = glm::vec3(fp[0], fp[1], fp[2]);
+        J.n_front = add_file(dir + "/front.mesh", 1);
+    } JTM();
     log::infof("[jeep] %s windows (parts): front %zu, rear %zu (on %d), doors %zu %zu, rear sides %zu %zu", dir.c_str(), J.n_win[0], J.n_win[1], J.win_host[1], J.n_win[2], J.n_win[3], J.n_win[4], J.n_win[5]);
     if (dmodel_new) {
         for (int i = 0; i < 4; ++i) dmodel->pieces.wheel[i] = J.wheel_pos[i];
@@ -1201,6 +1310,7 @@ void VulkanEngine::destroy_jeep() {
     destroy_mesh_parts(jeep_owned_);
     for (JeepState* c : jeep_all_) delete c;
     delete TOW_MODEL; g_tow_model = nullptr;
+    delete ROLLER_MODEL; g_roller_model = nullptr; g_spot_cars.clear();
     if (audio_) for (auto& kv : car_voices_) world_sound_->engine_stop(kv.second);
     if (audio_) for (auto& kv : g_roll) world_sound_->source_stop(kv.second);
     g_roll.clear();
@@ -1601,6 +1711,9 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                     p = glm::vec3(q.x, 0.0f, q.y); yaw = std::atan2(-along.x, -along.y);
                 }
             }
+            // THE AIRFIELD'S VEHICLES (2026-12-05, init_jeep): where make_vehicles.py stood them (x, z, yaw)
+            for (const auto& sc : g_spot_cars)
+                if (sc.first == static_cast<const void*>(jeep_all_[i])) { p = glm::vec3(sc.second.x, 0.0f, sc.second.y); yaw = sc.second.z; }
             if (const char* at = std::getenv("VIBE_TEST_JEEP_AT"); at && jeep_all_[i] == jeep_)      // "<x>,<z>[,<yaw>]": somewhere else (tests)
             {
                 float s = 0.0f; glm::vec3 tp; glm::vec2 td;
@@ -2311,14 +2424,21 @@ void VulkanEngine::jeep_place(JeepState& J, const PhysicsWorld::VehicleState& pr
     size_t at = J.draw_first;
     for (size_t i = 0; i < J.n_body; ++i) place(at++, B, J.body_prev);
     const glm::mat4 flip = glm::rotate(glm::mat4(1.0f), 3.14159265f, glm::vec3(0.0f, 1.0f, 0.0f));
+    // (2026-12-05, an articulated machine - the roller: its front half turned about the pivot by what drives the circle the
+    //  physics' steered front wheels drive; the front wheels drawn with it - engine/machine_drive.h)
+    const float art_d = J.n_front ? machine::wheel_yaw(B, J.st.wheel[0]) : 0.0f, art_dp = J.n_front ? machine::wheel_yaw(J.body_prev, prev.wheel[0]) : 0.0f;
+    const float art_g = machine::artic_angle(art_d), art_gp = machine::artic_angle(art_dp);
+    glm::mat4 rear_m[2], rear_mp[2];
     for (int w = 0; w < 4; ++w) {
         const bool left = (w % 2) == 0;                      // (the mesh's outer face looks to +x)
         glm::mat4 m = car_wheel_m(J, w, left ? J.st.wheel[w] * flip : J.st.wheel[w]);      // (or come off: car_damage.cpp)
         glm::mat4 mp = car_wheel_m(J, w, left ? prev.wheel[w] * flip : prev.wheel[w]);
+        if (J.n_front && w < 2) { m = machine::front_wheel_m(B, m, art_d, J.front_pivot, art_g); mp = machine::front_wheel_m(J.body_prev, mp, art_dp, J.front_pivot, art_gp); }
         if (w >= 2 && J.rear_lift > 0.0f) {      // (larger rear wheels: state/jeep.h rear_lift)
             m[3] += glm::vec4(glm::normalize(glm::vec3(B[1])) * J.rear_lift, 0.0f);
             mp[3] += glm::vec4(glm::normalize(glm::vec3(J.body_prev[1])) * J.rear_lift, 0.0f);
         }
+        if (w >= 2) { rear_m[w - 2] = m; rear_mp[w - 2] = mp; }
         // THE HUB CARRIER: the wheel's place and axle (so it steers, and rides the suspension), the body's up -
         // no spin. A wheel that has come off takes its caliper along (car_wheel_m).
         const glm::mat4 hm = car_hub::carrier(m, B), hmp = car_hub::carrier(mp, J.body_prev);
@@ -2361,7 +2481,12 @@ void VulkanEngine::jeep_place(JeepState& J, const PhysicsWorld::VehicleState& pr
         const glm::mat4 was = h == 1 || h == 2 ? door_was[h - 1] : h > 2 ? car_piece_m(J, h, J.body_prev, true) : J.body_prev;
         for (size_t i = 0; i < J.n_win[w]; ++i) place(at++, car_window_m(J, w, now), car_window_m(J, w, was));
     }
-
+    // (2026-12-05) the machines' own: a tandem's other axle, as the rear wheel of its side; an articulated front half
+    for (size_t a = 0; a < J.n_xaxle; ++a)
+        for (int s = 0; s < 2; ++s)
+            for (size_t i = 0; i < J.n_xwheel; ++i)
+                place(at++, machine::extra_axle_m(B, rear_m[s], J.xaxle_dz[a]), machine::extra_axle_m(J.body_prev, rear_mp[s], J.xaxle_dz[a]));
+    for (size_t i = 0; i < J.n_front; ++i) place(at++, machine::artic_m(B, J.front_pivot, art_g), machine::artic_m(J.body_prev, J.front_pivot, art_gp));
 }
 
 // After the physics ticks: where everything is now - the parts, the driver, the camera.
@@ -4057,10 +4182,11 @@ int VulkanEngine::npc_service_of(int agent, int& k) const {
     if (medic_ && medic_->sim && agent >= int(medic_->view0) && agent < int(medic_->view0 + 3 * medic_->units.size()) && (agent - int(medic_->view0)) % 3 == 0) { k = (agent - int(medic_->view0)) / 3; return 1; }
     if (quarry_ && quarry_->sim && agent >= int(quarry_->view0) && agent < int(quarry_->view0 + quarry_->units.size())) { k = agent - int(quarry_->view0); return 2; }
     // (2026-12-05, the owner: "make possible that we can drive all cars": the road works' tipper and pickup, the
-    //  recovery trucks - 3, k as npc::Works::can_take counts them. The roller is no car: not taken)
+    //  recovery trucks, the rollers - 3, k as npc::Works::can_take counts them)
     if (works_ && works_->sim && agent >= int(works_->view0)) {
         const int rel = agent - int(works_->view0), per = 6, teams = int(works_->units.size());
         if (rel < per * teams && rel % per < 2) { k = 2 * (rel / per) + rel % per; return 3; }
+        if (rel < per * teams && rel % per == 2) { k = 2 * npc::Works::kTeams + npc::Works::kTows + rel / per; return 3; }      // (the roller: its driver's view names it)
         const int tr = agent - int(works_->tow_view0);
         if (works_->tow_view0 > 0 && tr >= 0 && tr < 2 * int(works_->tows.size()) && tr % 2 == 0) { k = 2 * npc::Works::kTeams + tr / 2; return 3; }
     }
@@ -4114,6 +4240,21 @@ bool VulkanEngine::npc_take_car(float reach) {
             const float dd = glm::distance(eye, a + (b - a) * u);
             if (dd < bd) { bd = dd; best_bus = int(i); best = -1; }
         }
+    // (2026-12-05: a road works' roller in its bay - works_world.cpp draws it, no lent model: reached along its middle line;
+    //  its driver's view is its agent)
+    if (g_roller_model && works_ && works_->sim)
+        for (size_t t = 0; t < works_->units.size(); ++t) {
+            const npc::Works::Car& c = works_->units[t].car[npc::Works::Roller];
+            if (c.gone || !c.parked || std::abs(c.speed) > npc::kTakeSpeed) continue;
+            const int agent = int(works_->view0) + 6 * int(t) + 2;
+            int k = -1;
+            if (npc_service_of(agent, k) != 3 || (!works_->sim->replica() && !works_->sim->can_take(k))) continue;
+            const glm::vec3 f(std::sin(c.yaw), 0.0f, -std::cos(c.yaw)), up(0.0f, 1.5f, 0.0f);
+            const glm::vec3 a = c.pos + up - f * 1.6f, b = c.pos + up + f * 1.6f, eye = player_.eye_position();
+            const float u = glm::clamp(glm::dot(eye - a, b - a) / glm::dot(b - a, b - a), 0.0f, 1.0f);
+            const float dd = glm::distance(eye, a + (b - a) * u);
+            if (dd < bd) { bd = dd; best_bus = agent; best = -1; }
+        }
     if (best < 0 && best_bus < 0) return false;
     // (not when one of the players' own cars is nearer: that one is meant)
     for (const JeepState* c : jeep_all_)
@@ -4163,6 +4304,13 @@ bool VulkanEngine::npc_host_take(int agent, uint32_t taker) {
             // (where its body stands now - on its wheels, on the ground - rather than its lane's centre line)
             const glm::vec3 p(c.car->st.body[3]); t.p[0] = p.x; t.p[1] = p.y; t.p[2] = p.z;
         }
+    if (sv == 3 && sk >= 2 * npc::Works::kTeams + npc::Works::kTows) {      // (a roller: its own wire kind; where it stands is the works' - its view is its driver's)
+        const size_t team = size_t(sk - 2 * npc::Works::kTeams - npc::Works::kTows);
+        if (!g_roller_model || team >= works_->units.size()) return false;
+        const npc::Works::Car& c = works_->units[team].car[npc::Works::Roller];
+        t.kind = uint8_t(npc::kRoller); t.look = 0;
+        t.p[0] = c.pos.x; t.p[1] = c.pos.y; t.p[2] = c.pos.z; t.yaw = -c.yaw;
+    }
     const bool ok = sv == 1 ? medic_->sim->take(sk) : sv == 2 ? quarry_->sim->take(sk) : sv == 3 ? works_->sim->take(sk) : npc_->take_car(agent);
     if (!ok) return false;
     if (!npc_car_make(t)) return false;
@@ -4194,8 +4342,9 @@ bool VulkanEngine::npc_car_make(const net::NpcCarTaken& t) {
         return false;
     }
     if (npc_cars_.empty()) return false;
-    const bool bus = int(t.kind) == npc::kBus;            // (the shuttle: a new copy of bus_model_ - no pool lends one)
-    JeepState* model = bus ? bus_model_ : kind_model(jeep_all_, int(t.kind));
+    const bool roller = int(t.kind) == npc::kRoller;      // (2026-12-05: a road works' roller - a new copy of its model, as the bus)
+    const bool bus = int(t.kind) == npc::kBus || roller;  // (the shuttle: a new copy of bus_model_ - no pool lends one)
+    JeepState* model = roller ? ROLLER_MODEL : bus ? bus_model_ : kind_model(jeep_all_, int(t.kind));
     if (int(t.kind) == npc::kSaloon && npc::car_show_kind(t.look) == npc::kMuscle)      // (the muscle car: npc/car_kinds.h)
         for (JeepState* c : jeep_all_) if (dir_kind(c->dir) == npc::kMuscle) { model = c; break; }
     if (int(t.kind) == npc::kSuv && npc::car_show_kind(t.look) == npc::kJeep)          // (the jeep: npc/car_kinds.h kJeep)
@@ -4222,8 +4371,8 @@ bool VulkanEngine::npc_car_make(const net::NpcCarTaken& t) {
     const bool police = (t.paint & net::kTakenPolice) != 0;      // (the record's: a late joiner's view of that number is somebody else now)
     int ptex = -6;
     const glm::vec3 paint = bus ? glm::vec3(0.93f, 0.94f, 0.95f)
-                          : npc_paint_of(t.look == npc::kTowLook ? t.look : npc::car_look(int(t.kind), t.look), police, int(t.kind) == npc::kAmbulance, ptex);      // (and its finish: car_kinds.h car_finish)
-    paint_car(jeep_draw_, *J, paint, ptex);
+                          : npc_paint_of(t.look == npc::kTowLook ? t.look : npc::car_look(int(t.kind) % npc::kCarKinds, t.look), police, int(t.kind) == npc::kAmbulance, ptex);      // (and its finish: car_kinds.h car_finish)
+    if (!roller) paint_car(jeep_draw_, *J, paint, ptex);      // (a roller keeps its model's yellow)
     J->net_owner = 0; J->net_driven = false; J->net_mine = false; J->snd_running = false; J->lights_on = false; J->brake_in = 0.0f;
     // (its own work: a lorry keeps the load it had - every machine reads it from the lorries' last state)
     J->siren = false; J->tip = J->tip_want = 0.0f; J->load = 0.0f;
@@ -4609,6 +4758,8 @@ void VulkanEngine::npc_car_add(const JeepState& T) {
         c->wheel_radius = T.wheel_radius; c->wheel_width = T.wheel_width; c->rear_lift = T.rear_lift; c->eye_up = T.eye_up;
         c->seat = T.seat; c->steering_hub = T.steering_hub; c->steering_tilt = T.steering_tilt;
         c->boxes = T.boxes;
+        c->n_xaxle = T.n_xaxle; c->n_xwheel = T.n_xwheel; c->n_front = T.n_front; c->front_pivot = T.front_pivot;   // (machines: state/jeep.h)
+        c->xaxle_dz[0] = T.xaxle_dz[0]; c->xaxle_dz[1] = T.xaxle_dz[1];
         c->net_owner = ~0u;                                   // (so that its brake lights work: braking())
         c->draw_first = jeep_draw_.size();
         const size_t parts = T.n_parts();

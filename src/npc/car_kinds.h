@@ -60,6 +60,11 @@ constexpr int kJeep = kCarKinds + 1, kTow = kCarKinds + 2;
 inline constexpr const char* kJeepDir = "jeep";
 inline constexpr const char* kTowDir = "towtruck";
 constexpr int kTowSlot = 20;
+// THE ROAD ROLLER (2026-12-05, the owner: "drive all cars"; assets/roller, tools/works/make_roller_car.pl): no kind of
+// the traffic and no look - the works' teams draw their rollers themselves (works_world.cpp). A taken one goes over the
+// wire as this kind (NpcCarTaken::kind, net_state.h protocol 40), the only shown kind that is its own wire kind.
+constexpr int kRoller = kCarKinds + 3;
+inline constexpr const char* kRollerDir = "roller";
 inline int car_kind(uint8_t look) { return int(look % kCarKinds); }
 inline int car_show_kind(uint8_t look) {
     const int k = int(look % kCarKinds), s = int(look / kCarKinds) % 21;

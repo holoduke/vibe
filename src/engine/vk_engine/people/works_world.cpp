@@ -486,7 +486,7 @@ void VulkanEngine::works_obstacles(std::vector<npc::Obstacle>& obs) const {
         const W_::Unit& u = works_->units[t];
         for (int v = 0; v < W_::kVehicles; ++v) {
             const W_::Car& c = u.car[v];
-            if (highway::distance(c.pos.x, c.pos.z) > 20.0f) continue;
+            if (c.gone || highway::distance(c.pos.x, c.pos.z) > 20.0f) continue;      // (a taken one is a players' car: jeep.cpp)
             npc::Obstacle o;
             o.id = 62000u + uint32_t(t * 4 + size_t(v)); o.pos = c.pos; o.yaw = c.yaw;
             o.vel = glm::vec3(std::sin(c.yaw), 0.0f, -std::cos(c.yaw)) * c.speed;
@@ -583,8 +583,9 @@ void VulkanEngine::works_place() {
         const W_::Unit* u = have ? &W.units[size_t(t)] : nullptr;
         const bool near_any = u && (glm::distance(u->car[W_::Roller].pos, eye) < 900.0f || glm::distance(u->car[W_::Van].pos, eye) < 900.0f || glm::distance(u->hole, eye) < 900.0f);
         if (!near_any) { for (int k = 0; k < kInstN; ++k) set(k, away); continue; }
-        // ---- the roller
-        {
+        // ---- the roller (2026-12-05: none while a player has it - it is a players' car then, jeep.cpp)
+        if (u->car[W_::Roller].gone) { set(kFront, away); set(kRear, away); set(kDrum0, away); set(kDrum1, away); }
+        else {
             const W_::Car& c = u->car[W_::Roller];
             const glm::vec3 f(std::sin(c.yaw), 0.0f, -std::cos(c.yaw));
             glm::mat4 fr, rr;

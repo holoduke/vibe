@@ -2,12 +2,16 @@
 # for the game:
 #   "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --python tools/airfield/make_vehicles.py
 # Output (assets/airfield/):
-#   vehicles.mesh  every vehicle, standing where it stands on the airfield, one block per material
-#                  ("mesh <name> <triangles>", then position, normal, uv in metres per vertex) - in
-#                  the airfield's own frame (tools/airfield/make_airfield.py: origin game (1200, 66,
-#                  -450), Blender X east, Y north).
-#   vehicles.col   their colliders ("box", game space from the same origin), and "jetlift h": how
+#   vehicles.mesh  what is no car (2026-12-05: the tow bar), standing where it stands on the airfield, one
+#                  block per material ("mesh <name> <triangles>", then position, normal, uv in metres per
+#                  vertex) - in the airfield's own frame (tools/airfield/make_airfield.py: origin game (1200,
+#                  66, -450), Blender X east, Y north).
+#   vehicles.col   its colliders ("box", game space from the same origin), and "jetlift h": how
 #                  far the parked aircraft stand up on their landing gear (vk_engine/airfield.cpp).
+#   vehicles.spots where the drivable ones stand (2026-12-05, the owner: "drive all cars"): each a car folder
+#                  of its own - assets/crashtender, assets/refueller, assets/tug (body.mesh, wheel.mesh,
+#                  wheel_rear.mesh, steering.mesh, car.json in the cars' frame: export_car below) - loaded as
+#                  players' cars by vk_engine/jeep.cpp init_jeep "THE AIRFIELD'S VEHICLES".
 #
 # What is here (all invented; no badges, logos or real names):
 #   * an airport crash tender - 6x6, a four-door crew cab with seats, dash and steering wheel, a
@@ -19,7 +23,8 @@
 #   * an aircraft tow tractor with its tow bar;
 #   * landing gear for the four parked aircraft (the patrol aircraft's own model has none): nose
 #     and main legs with oleos, torque links, wheels, gear doors, wheel chocks, a boarding ladder.
-# The cargo trucks are the game's own truck model (assets/truck), placed by the engine.
+# The cargo trucks are the game's own truck model (assets/truck), players' cars placed by the engine
+# (their spots are written here).
 #
 # The ground: every vehicle stands on the paving, whose top is PAVE (4 cm) over the terrace level
 # (engine/airfield.h kPaveTop; the terrace is level east of game x 1000, where all of them stand).
@@ -365,6 +370,7 @@ CHROME, METAL, ALU, GLASS = 'v_chrome', 'v_metal', 'v_alu', 'v_glass'
 TYRE, RIM, HUB, DASH, SEAT, GAUGE = 'v_tyre', 'v_rim', 'v_hub', 'v_dash', 'v_seat', 'v_gauge'
 L_W, L_R, L_B, L_A = 'v_light', 'v_light_r', 'v_light_b', 'v_light_a'
 HOSE, ORANGE, RUBBER = 'v_hose', 'v_orange', 'v_rubber'
+BEACON_R = 'v_beacon_r'        # (2026-12-05: the light bar's red - not a tail lamp of the drivable car)
 PAVE = 0.04
 COLS = []                   # (lo, hi) in the airfield's Blender space
 
@@ -442,9 +448,16 @@ def wheel(r, w, rim=RIM, lugs=16, hub_g=HUB, deep=0.60, seg=32):
         lathe(hub_g, [(rr * 0.24, zf - 0.02 * deep), (rr * 0.20, zf + 0.03), (rr * 0.10, zf + 0.05), (0.0, zf + 0.055)], 16)
 
 
+CAP = None                  # (2026-12-05) while a vehicle is built as a drivable car: its wheels and steering wheel are
+                            # noted here instead of built into the body (export_car: wheel.mesh, steering.mesh, car.json)
+
+
 def wheel_at(x, y, r, w, side, dual=False, rim=RIM):
     """A road wheel standing on the ground (z = 0 in the vehicle's frame) at (x, y); side +1
     right (outer face +X), -1 left. `dual`: a pair, the outer one at x."""
+    if CAP is not None:
+        CAP['wheels'].append((x, y, r, w, side, dual))
+        return
     offs = [0.0, -side * (w + 0.03)] if dual else [0.0]
     for o in offs:
         with xf(T(x + o, y, r) @ (IDN if side > 0 else MIR)):
@@ -479,7 +492,11 @@ def seat(x, y, z, face=1.0, g=SEAT):
 
 
 def steering(x, y, z, tilt=35.0):
-    with xf(T(x, y, z) @ RX(math.radians(-tilt))):
+    # (2026-12-05: RX(+tilt) - the rim's far edge up toward the dash, its face to the driver; it was the other way)
+    if CAP is not None:
+        CAP['steer'] = (x, y, z, tilt)
+        return
+    with xf(T(x, y, z) @ RX(math.radians(tilt))):
         R = 0.24
         pipe(BLACK, [(R * math.cos(TAU * i / 32), R * math.sin(TAU * i / 32), 0.0) for i in range(32)], 0.018, 6, closed=True)
         for a in (0.0, 180.0, 270.0):
@@ -654,10 +671,10 @@ def crash_tender():
         cbox(BLACK, (-1.0, 4.55, CR + 0.12), (1.0, 4.85, CR + 0.20), 0.02)
         for k in range(8):
             x = -0.9 + k * 0.257
-            cbox(L_R if k % 2 == 0 else L_B, (x - 0.11, 4.57, CR + 0.20), (x + 0.11, 4.83, CR + 0.32), 0.02)
+            cbox(BEACON_R if k % 2 == 0 else L_B, (x - 0.11, 4.57, CR + 0.20), (x + 0.11, 4.83, CR + 0.32), 0.02)
         for s in (-1, 1):
             cyl(BLACK, (s * 1.25, B0 + 0.2, BZ1), (s * 1.25, B0 + 0.2, BZ1 + 0.06), 0.1, 12)
-            cyl(L_R, (s * 1.25, B0 + 0.2, BZ1 + 0.06), (s * 1.25, B0 + 0.2, BZ1 + 0.24), 0.09, 12)
+            cyl(BEACON_R, (s * 1.25, B0 + 0.2, BZ1 + 0.06), (s * 1.25, B0 + 0.2, BZ1 + 0.24), 0.09, 12)
             box(BLACK, (s * 1.3 - 0.12, CAB0 - 0.05, CR - 0.05), (s * 1.3 + 0.12, CAB0 + 0.08, CR + 0.1))
             box(L_W, (s * 1.3 - 0.10, CAB0 + 0.081, CR - 0.03), (s * 1.3 + 0.10, CAB0 + 0.085, CR + 0.08))
         # inside: floor, dash, gauges, the steering wheel (left), four seats, a radio, breathing sets
@@ -666,7 +683,7 @@ def crash_tender():
         for k in range(4): gauge(-0.95 + k * 0.17, CAB1 - 0.56, 1.80, 0.05)
         box(BLACK, (0.1, CAB1 - 0.56, 1.62), (0.6, CAB1 - 0.555, 1.85)); box('v_screen', (0.14, CAB1 - 0.5615, 1.65), (0.56, CAB1 - 0.5605, 1.82))
         steering(-0.72, CAB1 - 0.85, 1.98)
-        seat(-0.72, 4.55, CF + 0.35); seat(0.72, 4.55, CF + 0.35)
+        seat(-0.72, 4.25, CF + 0.35); seat(0.72, 4.25, CF + 0.35)      # (2026-12-05: 0.3 m back - a driver sits behind the wheel)
         for x in (-0.95, -0.32, 0.32, 0.95): seat(x, 3.55, CF + 0.35, 1.0)
         for x in (-0.95, 0.95):
             cyl(YEL, (x, 3.32, CF + 0.95), (x, 3.32, CF + 1.55), 0.09, 10)
@@ -822,8 +839,13 @@ def tow_tractor():
         cyl(BLACK, (x, y, 0.95), (x, y, 2.05), 0.035, 8)
     cbox(YEL, (-0.98, -0.85, 2.05), (0.98, 1.2, 2.12), 0.02)
     cyl(BLACK, (0.6, -0.5, 2.12), (0.6, -0.5, 2.18), 0.08, 10); cyl(L_A, (0.6, -0.5, 2.18), (0.6, -0.5, 2.32), 0.07, 10)
-    # the tow bar, lying ahead of it on its own wheels
-    with xf(T(0.0, 3.0, 0.0)):
+    return ((-W - 0.05, -2.25, 0.0), (W + 0.05, 2.25, 2.3))
+
+
+def tow_bar():
+    """(2026-12-05: apart from the tractor, which is a drivable car now) the tow bar on its own wheels,
+    along +Y from the origin: 3.9 m."""
+    with xf(IDN):
         cyl(YEL, (0, 0.0, 0.35), (0, 3.6, 0.35), 0.06, 10)
         cyl(METAL, (0, 3.6, 0.35), (0, 3.9, 0.30), 0.05, 8)
         for s in (-1, 1):
@@ -833,7 +855,7 @@ def tow_tractor():
         with xf(T(0.42, 0.45, 0.18)):
             wheel(0.18, 0.10, RIM, 0, seg=16)
         cyl(METAL, (0, -0.05, 0.35), (0, 0.1, 0.35), 0.08, 10)
-    return ((-W - 0.05, -2.25, 0.0), (W + 0.05, 2.25, 2.3))
+    return ((-0.45, -0.1, 0.0), (0.45, 3.9, 0.45))
 
 
 # ================================================================== the parked aircraft's gear
@@ -927,12 +949,164 @@ def place(fn, x, y, heading, z=PAVE):
     COLS.append(((min(p[0] for p in pts), min(p[1] for p in pts), z + lo[2]), (max(p[0] for p in pts), max(p[1] for p in pts), z + hi[2])))
 
 
-# the crash tender on the forecourt by the tower, its nose to the west (toward the apron)
-place(crash_tender, 140.0, 8.0, -math.pi * 0.5)
-# the refuellers in the apron's west corner, noses east; the tow tractor beside them
-place(refueller, -112.0, 98.0, math.pi * 0.5)
-place(refueller, -112.0, 88.0, math.pi * 0.5)
-place(tow_tractor, -100.0, 76.0, math.pi * 0.5)
+# ================================================================== the vehicles as drivable cars
+# (2026-12-05, the owner: "drive all cars". The crash tender, the refuellers and the tow tractor are no longer baked
+#  into vehicles.mesh: each is a car folder of the engine's (assets/<kind>/: body.mesh, wheel.mesh [wheel_rear.mesh],
+#  steering.mesh, car.json - the frame of the cars: +y up, FRONT = -z, +x right, its origin on the ground under the
+#  middle of its wheelbase), and the game stands them where they stood (vehicles.spots, read by vk_engine/jeep.cpp
+#  init_jeep "THE AIRFIELD'S VEHICLES"). The physics has four wheels: a third axle (the crash tender's and the
+#  refuellers' rear tandem) is drawn behind the rear one, turning with it ("axles_extra"). Materials: the cars' own
+#  (jeep.cpp kSMats); the livery colour is the s_paint group, painted by the game.)
+VMAT = {'v_black': 's_paint_dark', 'v_chrome': 's_metal', 'v_metal': 'j_metal', 'v_alu': 's_rim', 'v_glass': 's_glass',
+        'v_tyre': 's_tyre', 'v_rim': 's_rim', 'v_hub': 's_brake', 'v_dash': 's_dash', 'v_seat': 's_dash', 'v_gauge': 's_gauge',
+        'v_screen': 's_dash', 'v_light': 's_light', 'v_light_r': 's_light_red', 'v_light_b': 's_blue', 'v_light_a': 's_light_amber',
+        'v_hose': 's_rust', 'v_rubber': 's_rubber', 'v_white': 's_gauge', 'v_orange': 's_yellow', 'v_yellow': 's_yellow',
+        'v_red': 's_red', 'v_red_d': 's_red', 'v_olive': 's_paint_dark', 'v_olive_d': 's_paint_dark', 'v_sand': 's_gauge',
+        'v_beacon_r': 's_red'}
+SPOTS = []                  # (kind, x, y, heading) in the airfield's Blender frame, for vehicles.spots
+
+
+def gpt(p, yo):             # a Blender point of the vehicle's frame -> the car's frame (origin moved yo along Y)
+    return (p.x, p.z, -(p.y - yo))
+
+
+def write_groups(path, groups, mat, yo, xform=None):
+    tris = 0
+    with open(path, 'w') as f:
+        for g, v in groups.items():
+            if not v: continue
+            f.write('mesh %s %d\n' % (mat(g), len(v) // 3)); tris += len(v) // 3
+            for p, n, uv in v:
+                q = gpt(p, yo); m = (n.x, n.z, -n.y)
+                if xform: q, m = xform(q), xform(m, True)
+                f.write('%.4f %.4f %.4f %.3f %.3f %.3f %.4f %.4f\n' % (q[0], q[1], q[2], m[0], m[1], m[2], uv[0], uv[1]))
+    return tris
+
+
+def gbox(lo, hi, yo):       # a Blender box (x, y, z) -> the car's json box (center, half extents)
+    c = ((lo[0] + hi[0]) * 0.5, (lo[2] + hi[2]) * 0.5, -((lo[1] + hi[1]) * 0.5 - yo))
+    h = (abs(hi[0] - lo[0]) * 0.5, abs(hi[2] - lo[2]) * 0.5, abs(hi[1] - lo[1]) * 0.5)
+    return {'center': [round(v, 3) for v in c], 'half_extents': [round(v, 3) for v in h]}
+
+
+def export_car(kind, fn, paint, rear_y, seat, steer_y_fix, boxes, lamps_head, lamps_tail, extra=None, floor=None):
+    """Builds `fn`'s vehicle in its own frame as a car folder assets/<kind>/. paint: its material names that are
+    the livery (-> s_paint); rear_y: the rear axle the physics has (the others behind it are drawn: axles_extra);
+    seat: (x, y, cushion z) of the driver's seat; boxes: [(name, lo, hi)] Blender boxes; lamps: Blender points."""
+    global CAP, G
+    CAP = {'wheels': [], 'steer': None}
+    G = {}
+    lo, hi = fn()
+    body = take()
+    cap = CAP; CAP = None
+    out = os.path.join(ROOT, 'assets', kind)
+    os.makedirs(out, exist_ok=True)
+    ys = sorted({round(w[1], 3) for w in cap['wheels']}, reverse=True)
+    fy = ys[0]
+    yo = 0.5 * (fy + rear_y)
+    mat = lambda g: 's_paint' if g in paint else VMAT.get(g, g)
+    tb = write_groups(os.path.join(out, 'body.mesh'), body, mat, yo)
+    # the wheels: one front wheel at the origin (axle x, outer face +x), the rear's - a pair when they are twins
+    fw = [w for w in cap['wheels'] if abs(w[1] - fy) < 1e-3 and w[4] > 0][0]
+    rw = [w for w in cap['wheels'] if abs(w[1] - rear_y) < 1e-3 and w[4] > 0][0]
+    wheel(fw[2], fw[3])
+    write_groups(os.path.join(out, 'wheel.mesh'), take(), lambda g: VMAT.get(g, g), 0.0)
+    dual = rw[5]
+    rear_x = rw[0]
+    rear_w = rw[3]
+    if dual:
+        # (the pair about the physics wheel's middle: the outer one at x, the inner w + 0.03 further in)
+        half = 0.5 * (rw[3] + 0.03)
+        rear_x = rw[0] - half
+        for o in (half, -half):
+            with xf(T(o, 0.0, 0.0)): wheel(rw[2], rw[3])
+        write_groups(os.path.join(out, 'wheel_rear.mesh'), take(), lambda g: VMAT.get(g, g), 0.0)
+        rear_w = 2.0 * rw[3] + 0.03
+    elif os.path.exists(os.path.join(out, 'wheel_rear.mesh')):
+        os.remove(os.path.join(out, 'wheel_rear.mesh'))
+    # the steering wheel: built where it is, then put in the engine's frame for it (spun about the mesh's +z,
+    # turned about +x by -steering_tilt_deg, moved to steering_hub): t = 90 - its tilt from the horizontal
+    sx, sy, sz, tilt = cap['steer']
+    sy += steer_y_fix
+    with xf(T(sx, sy, sz) @ RX(math.radians(tilt))):
+        R = 0.24
+        pipe(BLACK, [(R * math.cos(TAU * i / 32), R * math.sin(TAU * i / 32), 0.0) for i in range(32)], 0.018, 6, closed=True)
+        for a in (0.0, 180.0, 270.0):
+            c, s = math.cos(math.radians(a)), math.sin(math.radians(a))
+            obox(DASH, (0.04 * c, 0.04 * s, 0.0), (0.228 * c, 0.228 * s, 0.0), 0.03, 0.008)
+        cyl(DASH, (0, 0, 0.0), (0, 0, -0.35), 0.04, 8)
+    hub = gpt(Vector((sx, sy, sz)), yo)
+    t = math.radians(90.0 - tilt)
+    ct, st = math.cos(t), math.sin(t)
+    def to_mesh(q, normal=False):
+        x, y, z = (q[0], q[1], q[2]) if normal else (q[0] - hub[0], q[1] - hub[1], q[2] - hub[2])
+        return (x, y * ct - z * st, y * st + z * ct)
+    write_groups(os.path.join(out, 'steering.mesh'), take(), lambda g: VMAT.get(g, g), yo, to_mesh)
+    # car.json
+    r = fw[2]
+    def w3(x, y): return [round(x, 3), round(r, 3), round(-(y - yo), 3)]
+    hipx, hipy, cush = seat
+    hip = [hipx, cush + 0.12 + 0.10, -((hipy - 0.12) - yo)]
+    if floor is None: floor = cush - 0.35 + 0.02      # (a cab's floor: the seat's box stands 0.35 on it)
+    J = {
+        'comment': 'engine frame: +y up, front = -z, +x = right; metres. Made by tools/airfield/make_vehicles.py (export_car) - do not edit',
+        'wheel_radius': round(r, 3), 'wheel_width': round(fw[3], 3),
+        'wheelbase': round(fy - rear_y, 3), 'track': round(2 * fw[0], 3),
+        'wheels': {'front_left': w3(-fw[0], fy), 'front_right': w3(fw[0], fy), 'rear_left': w3(-rear_x, rear_y), 'rear_right': w3(rear_x, rear_y)},
+        'seat_driver': [round(hip[0], 3), round(hip[1] + 0.52, 3), round(hip[2], 3)],
+        'seat_passenger': [round(-hip[0], 3), round(hip[1] + 0.52, 3), round(hip[2], 3)],
+        'hip_driver': [round(v, 3) for v in hip],
+        'legs': 0.0,
+        'pedal_gas': [round(hip[0] + 0.16, 3), round(floor + 0.10, 3), round(hip[2] - 0.70, 3)],
+        'floor_y': round(floor, 3),
+        'foot_rest': [round(hip[0] - 0.16, 3), round(hip[2] - 0.60, 3)],
+        'seat_back_deg': 8.0,
+        'steering_hub': [round(v, 3) for v in hub],
+        'steering_tilt_deg': round(90.0 - tilt, 2),
+        'headlights': [[round(v, 3) for v in gpt(Vector(p), yo)] for p in lamps_head],
+        'tail_lights': [[round(v, 3) for v in gpt(Vector(p), yo)] for p in lamps_tail],
+        'exit_left': [round(lo[0] - 0.75, 3), 0.0, round(hip[2], 3)],
+        'exit_right': [round(hi[0] + 0.75, 3), 0.0, round(hip[2], 3)],
+        'bounds_min': [round(lo[0], 3), 0.0, round(-(hi[1] - yo), 3)],
+        'bounds_max': [round(hi[0], 3), round(hi[2], 3), round(-(lo[1] - yo), 3)],
+        'collision_boxes': [dict(name=n, **gbox(a, b, yo)) for (n, a, b) in boxes],
+        'doors': 0, 'pieces': 0,
+    }
+    if dual:
+        J['wheel_rear_mesh'] = 1
+        J['wheel_width_rear'] = round(rear_w, 3)
+    xs = [y for y in ys if y < rear_y - 1e-3]
+    if xs: J['axles_extra'] = [round(rear_y - y, 3) for y in xs]      # (metres behind the rear axle, +z)
+    if extra: J.update(extra)
+    with open(os.path.join(out, 'car.json'), 'w') as f:
+        json.dump(J, f, indent=2)
+    print('CAR', kind, 'body', tb, 'triangles; axles', ys, 'physics rear', rear_y, 'origin at Y', yo)
+
+
+export_car('crashtender', crash_tender, {'v_red', 'v_red_d'}, -1.45, (-0.72, 4.25, 1.15 + 0.35), 0.0,
+           [('body', (-1.45, -5.0, 0.55), (1.45, 3.05, 3.15)), ('cab', (-1.45, 3.15, 0.9), (1.45, 5.40, 3.17)),
+            ('bumper', (-1.47, 5.45, 0.45), (1.47, 5.62, 0.82)), ('rear', (-1.35, -5.6, 0.48), (1.35, -5.0, 1.9))],
+           [(-1.05, 5.45, 1.25), (1.05, 5.45, 1.25)], [(-1.2, -5.03, 0.75), (1.2, -5.03, 0.75)], {'toughness': 2.6})
+export_car('refueller', refueller, {'v_olive', 'v_olive_d'}, -2.3, (-0.6, 3.95, 1.20 + 0.35), 0.0,
+           [('cab', (-1.25, 3.35, 0.55), (1.25, 5.15, 3.22)), ('tank', (-1.2, -4.92, 0.86), (1.2, 3.37, 3.25)),
+            ('cabinet', (-1.25, -5.9, 0.5), (1.25, -4.95, 1.85)), ('bumper', (-1.27, 5.2, 0.42), (1.27, 5.35, 0.75))],
+           [(-0.95, 5.2, 1.3), (0.95, 5.2, 1.3)], [(-1.05, -5.91, 0.75), (1.05, -5.91, 0.75)], {'toughness': 2.4})
+export_car('tug', tow_tractor, {'v_yellow'}, -1.45, (0.0, -0.1, 0.97), -0.15,
+           [('body', (-1.07, -2.2, 0.22), (1.07, 2.2, 0.95)), ('canopy', (-0.98, -0.85, 2.05), (0.98, 1.2, 2.12))],
+           [(-0.75, 2.2, 0.78), (0.75, 2.2, 0.78)], [(-0.75, -2.2, 0.78), (0.75, -2.2, 0.78)], {'toughness': 2.2}, floor=0.97)
+CAP = None
+G = {}
+
+# where they stand (the game reads this: jeep.cpp init_jeep). The crash tender on the forecourt by the tower, its
+# nose to the west (toward the apron); the refuellers in the apron's west corner, noses east; the tow tractor beside
+# them, its tow bar lying south of it; the two cargo trucks (the game's own truck model) on the forecourt.
+SPOTS += [('crashtender', 140.0, 8.0, -math.pi * 0.5), ('refueller', -112.0, 98.0, math.pi * 0.5), ('refueller', -112.0, 88.0, math.pi * 0.5),
+          ('tug', -100.0, 76.0, math.pi * 0.5), ('truck', 220.0, 5.0, math.pi * 0.5), ('truck', 220.0, 20.0, math.pi * 0.5)]
+with open(os.path.join(OUT, 'vehicles.spots'), 'w') as f:
+    f.write('# the airfield\x27s drivable vehicles (tools/airfield/make_vehicles.py): car <folder> <x> <y> <heading> - the\n')
+    f.write('# airfield\x27s Blender frame (game x = origin x + x, z = origin z - y); heading: radians from +y toward +x\n')
+    for (k, x, y, hd) in SPOTS: f.write('car %s %.3f %.3f %.5f\n' % (k, x, y, hd))
+place(tow_bar, -104.0, 71.0, math.pi * 0.5)
 # the parked aircraft (tools/airfield/make_airfield.py JETS: two on the apron, two in the hangar)
 AXLES = []                  # the flying gear's legs: axle centre (airfield frame), wheel radius, leg
 JET_SCALE, JET_LIFT = 1.6, 1.05

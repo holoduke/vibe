@@ -182,7 +182,13 @@ struct VulkanEngine::JeepState {
     int       win_host[6] = {};
     glm::vec3 win_lo[6]{}, win_hi[6]{};
     float     win_down[2] = { 0.0f, 0.0f };
-    size_t    n_parts() const { size_t n = n_body + 4 * n_wheel + n_steer + n_door[0] + n_door[1]; for (int p = 3; p < 11; ++p) n += n_piece[p]; for (int p = 0; p < 11; ++p) n += n_cap[p]; for (int w = 0; w < 6; ++w) n += n_win[w]; return n; }
+    // MACHINES (2026-12-05, engine/machine_drive.h; car.json "axles_extra", "front_pivot"): after the windows in jeep_draw_,
+    // the wheels of up to two more rear axles (n_xaxle x 2 copies of the rear wheel's n_xwheel parts, xaxle_dz metres behind
+    // the rear one), then an articulated machine's front half (front.mesh, n_front parts, turned about front_pivot).
+    size_t    n_xaxle = 0, n_xwheel = 0, n_front = 0;
+    float     xaxle_dz[2] = { 0.0f, 0.0f };
+    glm::vec3 front_pivot{0.0f};
+    size_t    n_parts() const { size_t n = n_body + 4 * n_wheel + n_steer + n_door[0] + n_door[1]; for (int p = 3; p < 11; ++p) n += n_piece[p]; for (int p = 0; p < 11; ++p) n += n_cap[p]; for (int w = 0; w < 6; ++w) n += n_win[w]; return n + 2 * n_xaxle * n_xwheel + n_front; }
     // THE GROUND UNDER EACH WHEEL (jeep.cpp car_surface): its grip and its drag, followed smoothly.
     float     surf_grip[4] = { 1.0f, 1.0f, 1.0f, 1.0f }, surf_drag[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
     float     water_depth = 0.0f;      // the deepest corner's water over the car's underside (m; jeep.cpp THE CAR IN WATER)

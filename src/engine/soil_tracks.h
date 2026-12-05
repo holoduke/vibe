@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace vibe::soil_tracks {
 
@@ -152,9 +153,26 @@ inline float coarse_radius(float r) { return std::max(r, kTileTexel); }
 // seconds and would have pushed a lap's marks out. (jeep.cpp's own rule for rubber or dust: the same 5.7 m.)
 // grass_trail.cpp asks once a car a frame; its stamps carry it (par.w), post_fx.cpp and track_coarse.comp skip them.
 constexpr float kHardRoadD = 5.7f;           // highway::kPaved 5.5 + 0.2
-inline bool claims_tile(bool on_dirt, float road_dist, bool on_deck) {
-    if (on_deck) return false;
-    return on_dirt || road_dist >= kHardRoadD;
+// [paving 2026-12-05] THE PAVED PLACES THAT ARE NO ROAD LINE (the owner: the service station's terrace, the airfield's
+// aprons and runway, the launch pad, the car parks still counted as soil - wheels there claimed tiles). The ground the
+// drawing knows is paved: a DRIVE PAD (vk_engine.h drive_pads_: a paved yard the cars stand on - hard even where a dirt
+// road's line runs over it) and a footprint the grass is CUT out of (home_grass_cuts_: the aprons, the pad, forecourts,
+// plots, the car parks - hard unless a dirt road runs there: a track through a cut stays a track). One rule for the
+// kind (grass_trail.cpp press_at) and the tile (claims_tile). Tests: tests/test_vehicles_all.cpp [paving].
+struct Rect { float x0 = 0.0f, z0 = 0.0f, x1 = 0.0f, z1 = 0.0f; };
+inline bool inside(const Rect& r, float x, float z) { return x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1; }
+struct Paving {
+    std::vector<Rect> pads, cuts;
+    bool pad_at(float x, float z) const { for (const Rect& r : pads) if (inside(r, x, z)) return true; return false; }
+    bool cut_at(float x, float z) const { for (const Rect& r : cuts) if (inside(r, x, z)) return true; return false; }
+};
+inline bool hard_ground(bool on_deck, bool on_dirt, float road_dist, bool on_pad = false, bool on_cut = false) {
+    if (on_deck || on_pad) return true;
+    if (on_dirt) return false;
+    return on_cut || road_dist < kHardRoadD;
+}
+inline bool claims_tile(bool on_dirt, float road_dist, bool on_deck, bool on_pad = false, bool on_cut = false) {
+    return !hard_ground(on_deck, on_dirt, road_dist, on_pad, on_cut);
 }
 
 // Which tile has which slot (the CPU's book; the GPU has its table). ensure() gives a tile a slot: its own, a free one,

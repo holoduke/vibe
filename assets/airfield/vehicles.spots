@@ -1,0 +1,8 @@
+# the airfield's drivable vehicles (tools/airfield/make_vehicles.py): car <folder> <x> <y> <heading> - the
+# airfield's Blender frame (game x = origin x + x, z = origin z - y); heading: radians from +y toward +x
+car crashtender 140.000 8.000 -1.57080
+car refueller -112.000 98.000 1.57080
+car refueller -112.000 88.000 1.57080
+car tug -100.000 76.000 1.57080
+car truck 220.000 5.000 1.57080
+car truck 220.000 20.000 1.57080

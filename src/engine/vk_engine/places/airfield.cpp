@@ -560,36 +560,8 @@ void VulkanEngine::airfield_poll() {
                 for (auto& m : game::load_mesh_groups("assets/airfield/vehicles.mesh")) { af_dress(m.mesh, m.name, base); g.push_back(std::move(m)); }
                 // the taxi ways' paint: yellow centre lines, holding bars, stand numbers (tools/airfield/make_taxi.py; the ways themselves: taxi.net, npc/taxi.h)
                 for (auto& m : game::load_mesh_groups("assets/airfield/taxi_marks.mesh")) { af_dress(m.mesh, m.name, base); g.push_back(std::move(m)); }
-                // the two cargo trucks: the game's own truck model (assets/truck: body.mesh, wheel.mesh; its
-                // origin on the ground under the middle of the wheelbase, its front -z), on the forecourt,
-                // noses east, standing on the paving's top (engine/airfield.h kPaveTop)
-                {
-                    auto body = game::load_mesh_groups("assets/truck/body.mesh");
-                    auto whl = game::load_mesh_groups("assets/truck/wheel.mesh");
-                    const glm::vec2 at[2] = { glm::vec2(220.0f, 5.0f), glm::vec2(220.0f, 20.0f) };       // (Blender X, Y of the airfield)
-                    const glm::mat4 R = glm::rotate(glm::mat4(1.0f), -1.5707963f, glm::vec3(0.0f, 1.0f, 0.0f));
-                    std::vector<game::MeshGroup> trucks;
-                    auto put = [&](const std::vector<game::MeshGroup>& src, const glm::mat4& M) {
-                        const glm::mat3 N = glm::mat3(M);
-                        for (const auto& s : src) {
-                            game::MeshGroup* dst = nullptr;
-                            for (auto& t : trucks) if (t.name == s.name) dst = &t;
-                            if (!dst) { trucks.push_back(game::MeshGroup{ s.name, {} }); dst = &trucks.back(); }
-                            const uint32_t i0 = uint32_t(dst->mesh.verts.size());
-                            for (game::LevelVertex v : s.mesh.verts) { v.p = glm::vec3(M * glm::vec4(v.p, 1.0f)); v.n = glm::normalize(N * v.n); dst->mesh.verts.push_back(v); }
-                            for (uint32_t ix : s.mesh.idx) dst->mesh.idx.push_back(i0 + ix);
-                        }
-                    };
-                    if (!body.empty() && !whl.empty())
-                        for (const glm::vec2& p : at) {
-                            const glm::mat4 B = glm::translate(glm::mat4(1.0f), glm::vec3(p.x, airfield::kPaveTop, -p.y)) * R;
-                            put(body, B);
-                            for (float sx : { -0.95f, 0.95f })
-                                for (float sz : { -1.8f, 1.8f })
-                                    put(whl, B * glm::translate(glm::mat4(1.0f), glm::vec3(sx, 0.54f, sz)) * (sx < 0.0f ? glm::rotate(glm::mat4(1.0f), 3.14159265f, glm::vec3(0.0f, 1.0f, 0.0f)) : glm::mat4(1.0f)));
-                        }
-                    for (auto& t : trucks) { af_dress(t.mesh, t.name, base); g.push_back(std::move(t)); }
-                }
+                // (2026-12-05: the two cargo trucks, the crash tender, the refuellers and the tug are no longer baked here:
+                //  players' cars that stand where they stood - jeep.cpp init_jeep "THE AIRFIELD'S VEHICLES")
                 // (the aircraft that stand here are NOT in the model: every stand holds a flyable aircraft, a
                 //  live flight drawn painted in the model's own space - airfield_flyable_count, pilot.cpp)
                 // DETAIL BY DISTANCE: what is drawn only near (af_draw_dist) is cut into 128 m tiles, so that

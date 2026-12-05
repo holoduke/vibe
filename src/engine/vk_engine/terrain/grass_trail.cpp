@@ -328,20 +328,28 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
         // most): a bridge's deck, a paved pad, the castle road's paving or a road's asphalt - none; the haul road - firm; the
         // race track, the hill track - loose; the open land - a field. Wet (standing water) presses deeper: mud.
         const float puddle = env_ ? env_->ws.puddle : 0.0f;
+        // [paving 2026-12-05] the paved places that are no road line - drive pads, the footprints the grass is cut out of
+        // (aprons, the launch pad, forecourts, car parks): soil_tracks.h Paving, the drawing's own rectangles
+        static soil_tracks::Paving paving;
+        static size_t paving_n[2] = { size_t(-1), size_t(-1) };
+        if (paving_n[0] != drive_pads_.size() || paving_n[1] != home_grass_cuts_.size()) {
+            paving.pads.clear(); paving.cuts.clear();
+            for (const DrivePad& p : drive_pads_) paving.pads.push_back({ p.x0, p.z0, p.x1, p.z1 });
+            for (const glm::vec4& c : home_grass_cuts_) paving.cuts.push_back({ std::min(c.x, c.z), std::min(c.y, c.w), std::max(c.x, c.z), std::max(c.y, c.w) });
+            paving_n[0] = drive_pads_.size(); paving_n[1] = home_grass_cuts_.size();
+        }
         auto press_at = [&](float x, float z) -> soil_tracks::Press {
-            bool hard = false, dirt = false;
-            float wk = 1.0f;
+            bool hard = false, dirt = false, deck = false;
+            float wk = 1.0f, road_d = 1e30f;
             if (highway::ready()) {
                 float dh = 0.0f;
-                hard = highway::deck(x, z, dh);
-                dirt = !hard && highway::on_dirt(x, z);
+                deck = highway::deck(x, z, dh);
+                dirt = !deck && highway::on_dirt(x, z);
                 if (dirt) { float d = 0.0f, h = 0.0f, sa = 0.0f; int line = -1; if (highway::nearest(x, z, 64.0f, d, h, sa, line) && line >= 0) wk = highway::line_width(line); }
-                else if (!hard) hard = highway::distance(x, z) < soil_tracks::kHardRoadD;
+                else if (!deck) road_d = highway::distance(x, z);
             }
-            for (size_t k = 0; !hard && k < drive_pads_.size(); ++k) {
-                const DrivePad& p = drive_pads_[k];
-                hard = x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1;
-            }
+            const bool pad = !deck && paving.pad_at(x, z);
+            hard = soil_tracks::hard_ground(deck, dirt, road_d, pad, !deck && !pad && !dirt && paving.cut_at(x, z));
             const Road& R = castle_road_;
             if (!hard && R.pts.size() >= 2 && x >= R.paved_bb_min.x - 1.0f && z >= R.paved_bb_min.y - 1.0f && x <= R.paved_bb_max.x + 1.0f && z <= R.paved_bb_max.y + 1.0f) {
                 float best = 1e30f;

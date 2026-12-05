@@ -37,6 +37,7 @@ add_executable(vibe_tests
     test_quarry_hole.cpp
     test_works.cpp
     test_recovery.cpp
+    test_vehicles_all.cpp
     test_taxi.cpp
     test_gate.cpp
     test_rock_rule.cpp

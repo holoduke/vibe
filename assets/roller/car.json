@@ -1,0 +1,41 @@
+{
+  "comment": "engine frame: +y up, front = -z, +x = right; metres. Made by tools/works/make_roller_car.pl from assets/works (the road works' roller) - do not edit. The origin: on the ground under the articulation pivot. Each drum is two wheels of the physics (wheel.mesh: half a drum).",
+  "wheel_radius": 0.6,
+  "wheel_width": 0.75,
+  "wheelbase": 2.9,
+  "track": 0.75,
+  "wheels": {
+    "front_left": [-0.375, 0.6, -1.45],
+    "front_right": [0.375, 0.6, -1.45],
+    "rear_left": [-0.375, 0.6, 1.45],
+    "rear_right": [0.375, 0.6, 1.45]
+  },
+  "seat_driver": [0.0, 2.24, 0.46],
+  "seat_passenger": [0.55, 2.24, 0.30],
+  "hip_driver": [0.0, 1.72, 0.46],
+  "legs": 0.0,
+  "pedal_gas": [0.2, 1.22, -0.08],
+  "floor_y": 1.15,
+  "foot_rest": [-0.2, -0.08],
+  "seat_back_deg": 8.0,
+  "steering_hub": [0.0, 1.97, 0.0],
+  "steering_tilt_deg": 60.0,
+  "headlights": [[-0.55, 1.4, -2.2], [0.55, 1.4, -2.2]],
+  "tail_lights": [[-0.62, 1.415, 2.2], [0.62, 1.415, 2.2]],
+  "exit_left": [-1.6, 0.0, 0.2],
+  "exit_right": [1.6, 0.0, 0.2],
+  "bounds_min": [-0.875, 0.0, -2.235],
+  "bounds_max": [0.875, 3.068, 2.222],
+  "front_pivot": [0.0, 0.0, 0.0],
+  "doors": 0,
+  "pieces": 0,
+  "toughness": 3.5,
+  "collision_boxes": [
+    { "name": "front_frame", "center": [0.0, 1.1, -1.41], "half_extents": [0.86, 0.7, 0.79] },
+    { "name": "neck", "center": [0.0, 0.805, -0.35], "half_extents": [0.24, 0.335, 0.35] },
+    { "name": "engine", "center": [0.0, 1.11, 1.5], "half_extents": [0.86, 0.71, 0.7] },
+    { "name": "platform", "center": [0.0, 0.825, 0.3], "half_extents": [0.86, 0.325, 0.5] },
+    { "name": "station", "center": [0.0, 1.675, 0.3], "half_extents": [0.8, 0.525, 0.5] },
+    { "name": "canopy", "center": [0.0, 2.75, 0.3], "half_extents": [0.84, 0.15, 0.66] }
+  ]
+}

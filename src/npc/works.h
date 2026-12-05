@@ -199,7 +199,8 @@ class Works {
     void     cancel_wreck(uint32_t wreck);
     void     tows(std::vector<Tow>& out) const;
     // THE PLAYERS MAY DRIVE THEM (2026-12-05, the owner: "make possible that we can drive all cars"): which = 0..
-    // kTeams*2-1 a team's tipper (even) or van (odd), kTeams*2 + i recovery truck i. Only one that stands in its bay
+    // kTeams*2-1 a team's tipper (even) or van (odd), kTeams*2 + i recovery truck i, kTeams*2 + kTows + t team t's
+    // roller (2026-12-05: "drive all cars" - assets/roller). Only one that stands in its bay
     // (team vehicles and recovery trucks alike) with nothing to do. Taken, it is gone from the depot for kTakenBack s (a new
     // one stands in the bay after that, put there unseen); a team missing a vehicle is not sent out.
     static constexpr float kTakenBack = 300.0f;

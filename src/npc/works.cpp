@@ -717,7 +717,7 @@ struct Works::Impl {
             if (V.gone > 0.0f) {      // (taken by a player: a new one in its bay once nobody sees it)
                 V.gone -= kDt; V.wait = std::max(V.wait, kDt);
                 if (V.gone <= 0.0f && space && space->seen(V.pos, 300.0f)) V.gone = 5.0f;
-                if (V.gone <= 0.0f) say("team %d: a new %s stands in its bay", t, v == Tipper ? "tipper" : "van");
+                if (V.gone <= 0.0f) say("team %d: a new %s stands in its bay", t, v == Tipper ? "tipper" : v == Roller ? "roller" : "van");
                 continue;
             }
             if (V.wait > 0.0f) {
@@ -1443,6 +1443,13 @@ bool Works::can_take(int which) const {
         const Veh& V = w.teams[t].car[which % 2 == 0 ? Tipper : Van];
         return V.parked && V.gone <= 0.0f;
     }
+    // (2026-12-05: kTeams*2 + kTows + t team t's roller - in its bay as the others; docs/ARCHITECTURE.md "Every vehicle with wheels is drivable")
+    if (which >= kTeams * 2 + kTows) {
+        const size_t t = size_t(which - kTeams * 2 - kTows);
+        if (t >= w.teams.size() || w.teams[t].phase != Phase::Ready) return false;
+        const Veh& V = w.teams[t].car[Roller];
+        return V.parked && V.gone <= 0.0f;
+    }
     const size_t i = size_t(which - kTeams * 2);
     if (i >= w.tows.size()) return false;
     const TowT& T = w.tows[i];
@@ -1451,10 +1458,12 @@ bool Works::can_take(int which) const {
 bool Works::take(int which) {
     if (!can_take(which)) return false;
     Impl& w = *d_;
-    Veh& V = which < kTeams * 2 ? w.teams[size_t(which / 2)].car[which % 2 == 0 ? Tipper : Van] : w.tows[size_t(which - kTeams * 2)].v;
+    const bool roller = which >= kTeams * 2 + kTows;
+    Veh& V = roller ? w.teams[size_t(which - kTeams * 2 - kTows)].car[Roller]
+                    : which < kTeams * 2 ? w.teams[size_t(which / 2)].car[which % 2 == 0 ? Tipper : Van] : w.tows[size_t(which - kTeams * 2)].v;
     V.gone = kTakenBack; V.speed = 0.0f;
-    if (which < kTeams * 2) V.wait = std::max(V.wait, 1.0f);
-    w.say("%s taken by a player: a new one in %.0f s", which < kTeams * 2 ? (which % 2 == 0 ? "a tipper" : "a van") : "a recovery truck", double(kTakenBack));
+    if (which < kTeams * 2 || roller) V.wait = std::max(V.wait, 1.0f);      // (the team stays in its bays until a new one stands there)
+    w.say("%s taken by a player: a new one in %.0f s", roller ? "a roller" : which < kTeams * 2 ? (which % 2 == 0 ? "a tipper" : "a van") : "a recovery truck", double(kTakenBack));
     return true;
 }
 int Works::towed() const { return d_->n_towed; }
