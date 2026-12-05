@@ -694,3 +694,143 @@ TEST_CASE("net: shots at NPCs and their cars taken are events that pass at once"
     CHECK(out[0].kind == Event::NpcHit); CHECK(out[3].kind == Event::NpcCarTake);
     CHECK(unpack_taken(out[2]).car == 32);
 }
+
+// ---- 2026-12-05: a car is known by its key; remote cars are shown where they are now ----
+
+TEST_CASE("net: a car's key - the same car everywhere, another car never", "[net][car][carkey]") {
+    using namespace vibe::net;
+    const float red[3] = { 0.62f, 0.022f, 0.018f }, black[3] = { 0.022f, 0.022f, 0.024f };
+    const uint16_t a = car_key_startup("assets/sportscar", "car.json", red, 0);
+    CHECK(a == car_key_startup("assets/sportscar", "car.json", red, 0));          // worked out alike on every machine
+    CHECK(a != car_key_startup("assets/sportscar", "car.json", black, 0));        // another paint: another car
+    CHECK(a != car_key_startup("assets/saloon", "car.json", red, 0));
+    CHECK(car_key_nth(a, 1) != a); CHECK(car_key_nth(a, 1) != car_key_nth(a, 2)); CHECK(car_key_nth(a, 0) == a);
+    CHECK(a != 0); CHECK((a & 0x8000u) == 0);
+    // a car taken from the traffic: its record - told again (another place, nobody getting in) it is the same car,
+    // the same number for another car (taken while the machines were apart) is not
+    NpcCarTaken t; t.agent = 97; t.car = 27; t.kind = 2; t.look = 203; t.taker = 5;
+    const uint16_t k = car_key_taken(t);
+    CHECK((k & 0x8000u) != 0);
+    NpcCarTaken again = t; again.p[0] = 400.0f; again.yaw = 1.0f; again.taker = 0;
+    CHECK(car_key_taken(again) == k);
+    NpcCarTaken other = t; other.agent = 12; other.look = 14;
+    CHECK(car_key_taken(other) != k);
+    NpcCarTaken police = t; police.paint = kTakenPolice;
+    CHECK(car_key_taken(police) != k);
+    CHECK(unpack_taken(pack_taken(police)).paint == kTakenPolice);               // (protocol 36: the paint travels with the record)
+    // the key on the wire
+    CarState c; c.car = 27; c.key = k;
+    CHECK(unpack_car(pack_car(c)).key == k);
+}
+
+TEST_CASE("net: a car's number is looked up by its key", "[net][car][carkey]") {
+    using namespace vibe::net;
+    // The sender's list and ours: the same cars, ours one shorter in front (another set of assets) - and a car
+    // number 6 that is another car here (taken from the traffic while apart).
+    const std::vector<uint16_t> theirs = { 0x0101, 0x0202, 0x0303, 0x0404, 0x0505, 0x8606, 0x8707 };
+    const std::vector<uint16_t> ours   = { 0x0101, 0x0303, 0x0404, 0x0505, 0x8606, 0x8999 };
+    auto key_of = [&](int i) { return ours[size_t(i)]; };
+    const int n = int(ours.size());
+    CHECK(car_index_for(theirs[0], 0, n, key_of) == 0);          // the same number, the same car
+    CHECK(car_index_for(theirs[2], 2, n, key_of) == 1);          // the same car under another number
+    CHECK(car_index_for(theirs[5], 5, n, key_of) == 4);
+    CHECK(car_index_for(theirs[1], 1, n, key_of) == -1);         // no such car here: left alone, not drawn on number 1
+    CHECK(car_index_for(theirs[6], 6, n, key_of) == -1);         // past our list
+    CHECK(car_index_for(0x8707, 5, n, key_of) == -1);            // number 5 here is another car: not that one
+    CHECK(car_index_for(0, 3, n, key_of) == 3);                  // no key: the number (and nothing past the list)
+    CHECK(car_index_for(0, 9, n, key_of) == -1);
+}
+
+namespace {
+// A remote car as the receiver shows it: the sender drives `path` and sends 30 states a second; each comes after
+// `transit` ms (+ up to `jitter`, + a lost one in `loss`); the receiver draws `fps` frames a second. Returns the
+// distance between what is shown and where the car really is at that moment (after the first second), and the
+// largest change of a frame's step against the speed (evenness).
+struct ShownError { float mean = 0.0f, worst = 0.0f, step_worst = 0.0f; };
+ShownError remote_car_error(bool delayed, double transit, double jitter, int loss, double clock_ahead_ms, double fps, float r, float v) {
+    using namespace vibe::net;
+    CarBuffer b;
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<double> jit(0.0, jitter);
+    struct Pending { double arrive, t; CarState s; };
+    std::vector<Pending> wire;
+    int k = 0;
+    for (double t = 0.0; t < 12000.0; t += 1000.0 / 30.0, ++k) {
+        if (loss > 0 && k % loss == loss - 1) continue;
+        // (the sender's stamp: its clock, `clock_ahead_ms` ahead of the receiver's)
+        wire.push_back({ t + transit + jit(rng), t + clock_ahead_ms, car_on_circle(float(t) * 0.001f, r, v) });
+    }
+    std::sort(wire.begin(), wire.end(), [](const Pending& x, const Pending& y) { return x.arrive < y.arrive; });
+    size_t next = 0;
+    ShownError e;
+    double sum = 0.0, last_now = -1.0; int n = 0;
+    float last_p[3]{}; int have = 0; float last_step = 0.0f;
+    for (double now = 0.0; now < 11000.0; now += 1000.0 / fps) {
+        while (next < wire.size() && wire[next].arrive <= now) { b.add(wire[next].t, wire[next].s, now); ++next; }
+        const double passed = last_now < 0.0 ? 0.0 : now - last_now;
+        last_now = now;
+        CarBuffer::Sample s;
+        if (delayed) s = b.sample(now - b.advance_delay(passed));
+        else s = b.present(now, passed);
+        if (!s.valid || now < 1000.0) { have = 0; continue; }
+        const CarState truth = car_on_circle(float(now) * 0.001f, r, v);
+        float d = 0.0f;
+        for (int q = 0; q < 3; ++q) d += (s.s.p[q] - truth.p[q]) * (s.s.p[q] - truth.p[q]);
+        d = std::sqrt(d);
+        sum += d; ++n; e.worst = std::max(e.worst, d);
+        float st = 0.0f;
+        for (int q = 0; q < 3; ++q) st += (s.s.p[q] - last_p[q]) * (s.s.p[q] - last_p[q]);
+        st = std::sqrt(st) - v * float(passed) * 0.001f;
+        if (have >= 2) e.step_worst = std::max(e.step_worst, std::abs(st - last_step));
+        if (have >= 1) last_step = st;
+        for (int q = 0; q < 3; ++q) last_p[q] = s.s.p[q];
+        ++have;
+    }
+    e.mean = float(sum / std::max(n, 1));
+    return e;
+}
+}  // namespace
+
+TEST_CASE("net: a remote car at 30 m/s is shown where it is, within a metre", "[net][car]") {
+    // A LAN: 8 - 30 ms on the way, 144 frames a second, round a 120 m bend at 108 km/h.
+    const ShownError now = remote_car_error(false, 8.0, 22.0, 0, 0.0, 144.0, 120.0f, 30.0f);
+    const ShownError old = remote_car_error(true, 8.0, 22.0, 0, 0.0, 144.0, 120.0f, 30.0f);
+    INFO("shown now: mean " << now.mean << " m, worst " << now.worst << " m, a frame's step changes by " << now.step_worst << " m; as before: mean " << old.mean << ", worst " << old.worst);
+    CHECK(old.mean > 2.9f);                  // (100 ms and more in the past: 3 m and more behind)
+    CHECK(now.mean < 0.10f);
+    CHECK(now.worst < 0.35f);
+    CHECK(now.step_worst < 0.03f);           // and it moves evenly: a correction fades, it does not jump
+    // every fourth state lost, 60 frames a second
+    const ShownError lossy = remote_car_error(false, 8.0, 22.0, 4, 0.0, 60.0, 120.0f, 30.0f);
+    INFO("a quarter lost: mean " << lossy.mean << " m, worst " << lossy.worst);
+    CHECK(lossy.mean < 0.15f);
+    CHECK(lossy.worst < 0.5f);
+    // the sender's clock 80 ms ahead of ours: its states come "from the future" - it is shown as it has it now
+    const ShownError ahead = remote_car_error(false, 8.0, 22.0, 0, 80.0, 144.0, 120.0f, 30.0f);
+    INFO("sender's clock 80 ms ahead: mean " << ahead.mean << " m, worst " << ahead.worst);
+    CHECK(ahead.mean < 0.6f);                 // (behind by the quickest way here: that cannot be told from the clocks)
+}
+
+TEST_CASE("net: the shared clock closes a large error in seconds, not minutes", "[net][car]") {
+    using namespace vibe::net;
+    // The first sample came 150 ms late (a long frame at the join); after that they are on time to 14 ms.
+    ClockOffset c;
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<double> late(0.0, 14.0);
+    c.add(5000.0 - 150.0, 16.7);
+    for (int i = 0; i < 60 * 10; ++i) c.add(5000.0 - late(rng), 16.7);      // ten seconds of snapshots
+    CHECK_THAT(c.value, WithinAbs(5000.0, 21.0));     // was 145 ms off after ten seconds at half a millisecond a second
+}
+
+TEST_CASE("net: whose settings - the world is the host's, the look of the sky each machine's own", "[net][settings]") {
+    using namespace vibe::net;
+    // (nothing of the moon, the stars or the sky's look can come from the host: net.h static_asserts that the world
+    //  state is the weather and the clock only)
+    // a host with a running clock: a client takes it
+    CHECK(host_clock_taken(true, true));
+    // a host whose clock stands (day and night off: its own fixed sun, not sent) - the client keeps its own clock,
+    // so its moon and stars, which only the running clock brings, still show
+    CHECK_FALSE(host_clock_taken(true, false));
+    // the host takes a client's request whole (a clock set by hand there)
+    CHECK(host_clock_taken(false, false));
+}

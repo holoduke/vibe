@@ -515,16 +515,21 @@ void VulkanEngine::mp_sync_world(float dt) {
     // ---- incoming ----
     net::WorldState in{};
     if (net_->take_world(in)) {
-        const bool choice_changed = !mp_->world_init || !same_choice(in, mp_->world_last);
-        rt_.weather_enabled = in.weather_on != 0; rt_.day_night_enabled = in.day_night != 0;
+        const net::WorldTake take = net::world_take(client, in);      // (the host's clock only if it has one running: net.h)
+        net::WorldState seen = in;                                    // (what of it is taken: a clock not taken is no change)
+        if (!take.clock) { seen.day_night = mp_->world_last.day_night; seen.day_len_min = mp_->world_last.day_len_min; }
+        const bool choice_changed = !mp_->world_init || !same_choice(seen, mp_->world_last);
+        rt_.weather_enabled = in.weather_on != 0;
+        if (take.clock) rt_.day_night_enabled = in.day_night != 0;
         if (rt_.weather_preset != in.preset) wx_last_preset_ = -2;      // start that type (and its clock turn) here too
         rt_.weather_preset = in.preset; rt_.weather_manual = in.manual;
         rt_.season = in.season; rt_.weather_transition_s = in.transition_s;
-        rt_.day_length_minutes = in.day_len_min; rt_.weather_change_minutes = in.change_min;
+        if (take.clock) rt_.day_length_minutes = in.day_len_min;
+        rt_.weather_change_minutes = in.change_min;
         if (client) {
             // The clock: follow the host unless a weather type is turning it right now (both turn it the same way).
             const float d = std::fmod(in.time_of_day - rt_.time_of_day + 36.0f, 24.0f) - 12.0f;
-            if (wx_clock_target_ < 0.0f && !choice_changed && std::abs(d) > 0.01f) rt_.time_of_day = in.time_of_day;
+            if (take.clock && wx_clock_target_ < 0.0f && !choice_changed && std::abs(d) > 0.01f) rt_.time_of_day = in.time_of_day;
             float* t = &mp_->host_tgt.cover; float* c = &wx_cur_.cover;
             float worst = 0.0f;
             for (int i = 0; i < 9; ++i) { t[i] = in.tgt[i]; worst = std::max(worst, std::abs(c[i] - in.cur[i])); }

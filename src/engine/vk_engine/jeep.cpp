@@ -744,6 +744,20 @@ void VulkanEngine::init_jeep() {
             TOW_MODEL->posed = false;
             break;
         }
+    // A CAR'S KEY (net_state.h car_key_*): the same car has the same key on every machine, whatever its number in
+    // this list; two alike (folder, file, paint) are told apart by how many came before. The list's keys in the log:
+    // two machines whose lines differ number their cars differently (another build or set of assets).
+    {
+        std::string keys;
+        std::vector<uint16_t> base;
+        for (const JeepState* c : jeep_all_) base.push_back(c->net_key);
+        for (size_t i = 0; i < jeep_all_.size(); ++i) {
+            const int nth = int(std::count(base.begin(), base.begin() + ptrdiff_t(i), base[i]));
+            jeep_all_[i]->net_key = net::car_key_nth(base[i], nth);
+            char b[8]; std::snprintf(b, sizeof(b), " %04X", unsigned(jeep_all_[i]->net_key)); keys += b;
+        }
+        log::infof("[jeep] the players' cars' keys (%zu):%s", jeep_all_.size(), keys.c_str());
+    }
     const int pick = std::getenv("VIBE_TEST_CAR") ? std::atoi(std::getenv("VIBE_TEST_CAR")) : 0;      // (tests: which one is simulated first)
     jeep_ = jeep_all_[size_t(std::clamp(pick, 0, int(jeep_all_.size()) - 1))];
     npc_cars_init();
@@ -761,6 +775,10 @@ VulkanEngine::JeepState* VulkanEngine::jeep_load(const std::string& dir, const s
     JeepState* jp = new JeepState();
     JeepState& J = *jp;
     J.dir = dir;
+    {   // (its key on the network: folder, file and paint - made unique in init_jeep, A CAR'S KEY)
+        const float pc[3] = { paint ? paint->x : 0.0f, paint ? paint->y : 0.0f, paint ? paint->z : 0.0f };
+        J.net_key = net::car_key_startup(dir.c_str(), json.c_str(), pc, 0);
+    }
     J.draw_first = jeep_draw_.size();
     std::ifstream jf(dir + "/" + json);
     if (!jf) { log::warnf("[jeep] %s/%s missing - no such car", dir.c_str(), json.c_str()); delete jp; return nullptr; }
@@ -3242,6 +3260,13 @@ void VulkanEngine::jeep_net_send(float dt) {
     for (size_t i = 0; i < jeep_all_.size() && i < size_t(net::kMaxCars); ++i) {
         JeepState& J = *jeep_all_[i];
         if (!J.net_mine || !J.posed) continue;
+        // VIBE_LOG_CAR_TRUTH=1: every frame, where each car simulated here IS, on the machine's shared clock (ms of
+        // std::chrono::steady_clock, the same in two copies on one PC) - the receiver logs where it SHOWS it ("[cartruth]
+        // SH"); tools/dev/car_truth.pl lines them up (docs/ARCHITECTURE.md "Remote cars: where they really are").
+        if (static const bool tr = std::getenv("VIBE_LOG_CAR_TRUTH") != nullptr; tr && glm::length(J.st.velocity) > 0.5f) {      // where a car simulated here is, every frame; the receiver: where it is shown (tools/dev/car_truth.pl)
+            const double wall = (frame_clock_s_ - double(sim_debt_s_)) * 1000.0 + (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count() - glfwGetTime() * 1000.0);
+            log::infof("[cartruth] TX %.3f %zu %.3f %.3f %.3f %.2f", wall, i, double(J.st.body[3].x), double(J.st.body[3].y), double(J.st.body[3].z), double(glm::length(J.st.velocity)));
+        }
         // (live: it moves - driven or rolling here, or struck and sliding: cars_collide)
         const bool live = (&J == jeep_ && J.spawned && (J.driving || glm::length(J.st.velocity) > 0.15f)) ||
                           (&J != jeep_ && cars_x_ && cars_x_->shove.count(&J) && glm::length(J.st.velocity) > 0.05f);
@@ -3251,6 +3276,7 @@ void VulkanEngine::jeep_net_send(float dt) {
         J.net_send = std::max(0.0f, J.net_send + (live ? 1.0f / 30.0f : 1.0f));
         net::CarState c;
         c.car = uint8_t(i);
+        c.key = J.net_key;                                       // (A CAR'S KEY: which car the number is)
         const glm::mat4& B = J.st.body;
         const glm::quat q = glm::normalize(glm::quat_cast(glm::mat3(B)));
         const glm::mat4 inv = glm::inverse(B);
@@ -3301,8 +3327,21 @@ glm::mat4 VulkanEngine::jeep_wheel_from(const JeepState& J, const glm::mat4& bod
 void VulkanEngine::jeep_net_receive(float dt) {
     if (!net_) return;
     for (const net::RemoteCar& rc : net_->cars()) {
-        if (!rc.fresh || size_t(rc.car) >= jeep_all_.size()) continue;
-        JeepState& J = *jeep_all_[rc.car];
+        if (!rc.fresh) continue;
+        // (A CAR'S KEY: the sender's number names the car only when that car here has the state's key - else the car
+        //  with that key, wherever it is in this list; none: left alone, never drawn on another car)
+        const int ci = net::car_index_for(rc.state.key, int(rc.car), int(jeep_all_.size()), [&](int i) { return jeep_all_[size_t(i)]->net_key; });
+        if (ci != int(rc.car)) {
+            static std::vector<uint32_t> told;
+            const uint32_t id = (uint32_t(rc.car) << 16) | rc.state.key;
+            if (std::find(told.begin(), told.end(), id) == told.end() && told.size() < 256) {
+                told.push_back(id);
+                if (ci < 0) log::warnf("[net] car %d of %08X (key %04X) is no car here: its states are left alone", int(rc.car), rc.sender, unsigned(rc.state.key));
+                else log::infof("[net] car %d of %08X (key %04X) is number %d here", int(rc.car), rc.sender, unsigned(rc.state.key), ci);
+            }
+        }
+        if (ci < 0) continue;
+        JeepState& J = *jeep_all_[size_t(ci)];
         const net::CarState& s = rc.state;
         const bool driven = (s.flags & net::kCarDriven) != 0 && rc.age < 3.0;
         if (J.net_mine) {
@@ -3346,6 +3385,10 @@ void VulkanEngine::jeep_net_receive(float dt) {
         J.posed = true;
         jeep_place(J, jump ? J.st : prev, dt);
         jeep_marks(J, dt);
+        if (static const bool tr = std::getenv("VIBE_LOG_CAR_TRUTH") != nullptr; tr && glm::length(J.st.velocity) > 0.5f) {      // (where it is shown: jeep_net_send's TX lines)
+            const double wall = frame_clock_s_ * 1000.0 + (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count() - glfwGetTime() * 1000.0);
+            log::infof("[cartruth] SH %.3f %d %.3f %.3f %.3f %.2f %d %.1f", wall, int(rc.car), double(B[3].x), double(B[3].y), double(B[3].z), double(glm::length(J.st.velocity)), int(rc.extrapolated), rc.buf.snaps.empty() ? 0.0 : rc.buf.snaps.back().t - rc.shown_ms);
+        }
         if (static const bool lg = std::getenv("VIBE_LOG_JEEP") != nullptr; lg) {
             // (how evenly it moves here. A frame's step against speed x time: `off`. A steady
             //  difference is a car shown a per cent slow or fast while the delay or the sender's
@@ -4038,7 +4081,10 @@ bool VulkanEngine::npc_take_car(float reach) {
     const int agent = best_bus >= 0 ? best_bus : npc_cars_[size_t(best)].agent;
     int sk = -1;
     const int sv = npc_service_of(agent, sk);
-    const bool authority = sv == 1 ? !medic_->sim->replica() : sv == 2 ? !quarry_->sim->replica() : sv == 3 ? !works_->sim->replica() : !replica;
+    // (a client never numbers a car itself, even while its copy of the world is not the host's yet - the moment after
+    //  joining: the number would be the host's for another car. A CAR'S KEY)
+    const bool authority = (sv == 1 ? !medic_->sim->replica() : sv == 2 ? !quarry_->sim->replica() : sv == 3 ? !works_->sim->replica() : !replica) &&
+                           !(net_ && net_->role() == net::Role::Client);
     if (authority) return npc_host_take(agent, net_ ? net_->id() : 0u);
     if (!net_ || npc_take_asked_ > 0.0f) return false;
     net::Event e{};
@@ -4062,6 +4108,7 @@ bool VulkanEngine::npc_host_take(int agent, uint32_t taker) {
     t.agent = uint16_t(agent); t.car = uint8_t(jeep_all_.size()); t.look = v.look; t.kind = uint8_t(npc::car_kind(v.look));
     t.p[0] = v.pos.x; t.p[1] = v.pos.y; t.p[2] = v.pos.z; t.yaw = -v.yaw; t.taker = taker;
     if (v.style & npc::kCarBus) t.kind = uint8_t(npc::kBus);      // (the shuttle: its own car model, bus_model_)
+    if ((v.style & npc::kCarPolice) && v.kind == npc::Kind::Car) t.paint |= net::kTakenPolice;      // (its paint is decided here, once: npc_car_make)
     // (the model it is shown with here says what kind it is: the look only asks for one)
     for (const NpcCar& c : npc_cars_)
         if (c.agent == agent) {
@@ -4087,7 +4134,20 @@ bool VulkanEngine::npc_host_take(int agent, uint32_t taker) {
 // it is there afterwards (made now, or known already).
 bool VulkanEngine::npc_car_make(const net::NpcCarTaken& t) {
     if (!net::taken_is_sane(t, net::kMaxCars) || jeep_all_.size() < 4) return false;
-    if (size_t(t.car) < jeep_all_.size()) return true;        // (told again: we have it)
+    // A CAR'S KEY (net_state.h): a number we have already is the same car only when its key is the record's. Not so: we
+    // made another car of the traffic under that number while apart from the host (playing alone, the host lost for a
+    // moment) - the host's word counts: its car takes the number, ours goes to the end of the list, a car of this
+    // machine only (its states carry its own key, so nobody draws them on another car).
+    int displaced = -1;
+    if (size_t(t.car) < jeep_all_.size()) {
+        if (jeep_all_[t.car]->net_key == net::car_key_taken(t)) return true;        // (told again: we have it)
+        const bool host_word = net_ && net_->role() == net::Role::Client;           // (a client hears this only from the host)
+        if (!host_word || !(jeep_all_[t.car]->net_key & 0x8000u) || jeep_all_.size() >= size_t(net::kMaxCars)) {
+            log::warnf("[jeep] the taken car number %d told is another car here (key %04X, told %04X): kept", int(t.car), unsigned(jeep_all_[t.car]->net_key), unsigned(net::car_key_taken(t)));
+            return false;
+        }
+        displaced = int(t.car);
+    } else
     if (size_t(t.car) > jeep_all_.size()) {                    // (the ones in front of it first: npc_taken_tick)
         for (const net::NpcCarTaken& w : npc_taken_wait_) if (w.car == t.car) return false;
         npc_taken_wait_.push_back(t);
@@ -4119,7 +4179,7 @@ bool VulkanEngine::npc_car_make(const net::NpcCarTaken& t) {
     // (its paint: an ambulance white, a lorry orange, the military police olive - as npc_cars_place shows them)
     int sk = -1;
     const int sv = npc_service_of(int(t.agent), sk);
-    const bool police = size_t(t.agent) < npc_views_.size() && (npc_views_[t.agent].style & npc::kCarPolice) && npc_views_[t.agent].kind == npc::Kind::Car;
+    const bool police = (t.paint & net::kTakenPolice) != 0;      // (the record's: a late joiner's view of that number is somebody else now)
     int ptex = -6;
     const glm::vec3 paint = bus ? glm::vec3(0.93f, 0.94f, 0.95f)
                           : npc_paint_of(t.look == npc::kTowLook ? t.look : npc::car_look(int(t.kind), t.look), police, int(t.kind) == npc::kAmbulance, ptex);      // (and its finish: car_kinds.h car_finish)
@@ -4134,7 +4194,14 @@ bool VulkanEngine::npc_car_make(const net::NpcCarTaken& t) {
     // (upright where it stands: the lean and dip it was shown with are the NPC engine's)
     const glm::vec3 p(t.p[0], t.p[1], t.p[2]);
     car_settle(*J, p, t.yaw);                                  // (on its four wheels where it stands: not at the NPC engine's height, which is the lane's)
+    J->net_key = net::car_key_taken(t);
     jeep_all_.push_back(J);
+    if (displaced >= 0) {
+        std::swap(jeep_all_[size_t(displaced)], jeep_all_.back());
+        npc_taken_.erase(std::remove_if(npc_taken_.begin(), npc_taken_.end(), [&](const net::NpcCarTaken& w) { return int(w.car) == displaced; }), npc_taken_.end());
+        if (jeep_ride_ == displaced) jeep_ride_ = int(jeep_all_.size()) - 1;
+        log::infof("[jeep] the host's taken car number %d replaces ours (key %04X), which is number %zu now, ours alone", displaced, unsigned(jeep_all_.back()->net_key), jeep_all_.size() - 1);
+    }
     npc_taken_.push_back(t);
     // (a copy of the host's world still has the car for a moment: not shown twice)
     if (npc_ && npc_->replica() && t.agent < uint32_t(npc::kMaxViews)) npc_gone_[t.agent] = 3.0f;      // (the commuters' cars too)
@@ -4159,6 +4226,8 @@ void VulkanEngine::npc_taken_tick(float dt) {
         }
     }
     if (!net_) return;
+    // (only the host tells: its list is THE list - a client's own, made while apart, would number other cars: A CAR'S KEY)
+    if (net_->role() != net::Role::Host) { npc_players_seen_ = net_->players().size(); npc_taken_resend_ = -1.0f; return; }
     const size_t now = net_->players().size();
     if (now > npc_players_seen_ && !npc_taken_.empty()) npc_taken_resend_ = 1.0f;
     npc_players_seen_ = now;

@@ -272,7 +272,7 @@ void Session::add_car(uint32_t sender, double t, const CarState& s, double now) 
     if (!rc) { cars_.emplace_back(); rc = &cars_.back(); rc->car = s.car; }
     // Another machine has taken the car over: its states are stamped by the same clock, but
     // nothing of the old sender's is to be blended into them.
-    if (rc->sender != sender) { rc->buf.snaps.clear(); rc->sender = sender; }
+    if (rc->sender != sender) { rc->buf.forget_sender(); rc->sender = sender; }
     // VIBE_LOG_NET_CAR=1: is each state where the last one, its time stamp and the two velocities
     // say it should be? (the evidence when a car moves unevenly on another screen)
     if (static const bool lg = std::getenv("VIBE_LOG_NET_CAR") != nullptr; lg && !rc->buf.snaps.empty()) {
@@ -296,8 +296,11 @@ void Session::interpolate(double session_now_ms, double now) {
         c.age = now - c.last_rx;
         const double passed = c.last_now_ms > 0.0 ? session_now_ms - c.last_now_ms : 0.0;
         c.last_now_ms = session_now_ms;
-        c.shown_ms = std::max(0.0, session_now_ms - c.buf.advance_delay(passed));
-        const CarBuffer::Sample s = c.buf.sample(c.shown_ms);
+        // (2026-12-05: at the present, carried on from the newest state - net_state.h CarBuffer::present; it was
+        //  advance_delay's 100 - 500 ms in the past, 3 - 15 m behind at 30 m/s)
+        static const bool delayed = std::getenv("VIBE_NET_CAR_DELAYED") != nullptr;      // VIBE_NET_CAR_DELAYED=1: remote cars shown in the past, between two states, as before 2026-12-05 (to compare)
+        if (delayed) c.shown_ms = std::max(0.0, session_now_ms - c.buf.advance_delay(passed));
+        const CarBuffer::Sample s = delayed ? c.buf.sample(c.shown_ms) : c.buf.present(session_now_ms, passed, &c.shown_ms);
         c.extrapolated = s.extrapolated;
         if (!s.valid) continue;
         c.state = s.s;

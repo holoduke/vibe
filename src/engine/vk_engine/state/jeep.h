@@ -219,6 +219,7 @@ struct VulkanEngine::JeepState {
     uint32_t  net_owner = 0;
     float     net_roll[4]{ 0.0f, 0.0f, 0.0f, 0.0f };     // the wheels' turn, carried on from their speed
     float     net_send = 0.0f;                           // seconds until its next state goes out
+    uint16_t  net_key = 0;                               // which car it is, the same on every machine (net_state.h car_key_*: init_jeep, npc_car_make)
     bool      braking() const { return (driving || net_owner != 0) && brake_in > 0.05f; }
     bool      patch_busy = false, patch_valid = false;
     glm::vec2 patch_centre{1e9f};

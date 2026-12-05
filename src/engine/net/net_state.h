@@ -18,7 +18,7 @@
 
 namespace vibe::net {
 
-constexpr uint8_t  kProtocolVersion = 35;      // 35: EMPTY HANDS AND BEDS (game/weapon_select.h, game/sleep.h): PlayerState::weapon 3 = nothing in the hands; kFlagSleep = asleep in a bed (the host moves the clock when every player is). 34: THE RECOVERY TRUCKS (npc/works.h Tow): kMsgWorks has a 'T' block (each truck, its bed's tilt, the wreck on it); a team's vehicle taken by a player (Car::gone); the jeep and the recovery truck are shown kinds (npc/car_kinds.h car_show_kind: an SUV / a truck whose look says so); one players' car more (a third jeep; the recovery truck's model is the depot's, not a players' car). 33: WHAT BREAKS BESIDE THE ROAD (engine/prop_break.h, vk_engine/places/roadside_break.cpp): Event::PropBreak - a sign, a lamp, a post that fell (to = its id, a = how fast it left, b = its spin, v = why: 0 a car, 1 shots, 2 a blast; 3 a lamp shot dark). 32: THE FLOWN AIRCRAFT'S WEAPONS (vk_engine/vehicles/air_combat.cpp): Event::Air - its gun, bombs, flares, the missiles the AA fires at it and their end, its damage, its being a target, an AA vehicle destroyed. 31: THE ROAD WORKS (npc/works.h): kMsgWorks, the teams' vehicles, crews, cones, the hole's fill and the patches laid, four a second to clients near them. 30: THE DOORS (npc/door.h): server::Cls::Door in a client's packets (the wish and the opening in a byte, a locked one's tries in a second), Event::Door (a client's press of the key at one). 29: a car's style flags whole on the wire (the ambulance and light-bar flags were cut off). 28: the diner's jukebox is one for everybody (Event Juke: which record began when by the session's clock). 27: a light and a boom are known by their name (server/world.h name_id), not by the order they were made in; Event::SharkHit (a client shoots a shark: the host applies it); the ambulances and the lorries four a second only to clients within 1.5 km. 26: THE SERVER MODULE (src/server): the NPC world, the traffic lights, the booms, the flares and the sharks go to each client as its own packets of what is near it (kMsgSnapshot, acknowledged: kMsgSnapshotAck) - the one block of the whole NPC world (kMsgNpc) is gone; what a late joiner missed (kMsgJoin); Event::Crater. 25: cars crumple (engine/car_deform.h): a car's damage in format 5 (deep dents with their folds' seed, the wheels' alignment), Event::CarImpact (a blow to an NPC car). (The muscle car is no kind of the wire's: a saloon whose look says so - npc/car_kinds.h car_show_kind; two more players' cars stand after the tipper.) 24: a twelfth kind of car, the shuttle bus as a players' car (npc/car_kinds.h kBus: a car's look is kind + 12 x paint) - every bus can be taken. 23: the crowd (npc/crowd.h) - the NPC world's wire format 8: a person's mood and its manner in one more byte (31 bytes a view). 22:every road vehicle can be taken (NpcCarTaken::agent is a view number in two bytes - a commuter, an ambulance, a lorry - the high byte in Event::b[1]) and a car carries its own work (CarState::extra: an ambulance's siren, a tipper's body and load; PackedCar 48 bytes). 21: the quarry's lorries (kMsgQuarry: npc/quarry.h serialize) and an eleventh kind of car (npc/car_kinds.h kTipper: a car's look is kind + 11 x paint; the players' cars at the start are 16). 20: the commuters (npc/commute.h): the NPC world sends up to kMaxViews (830) views, wire format 7 - two-byte ids and cars (kNoCar), 30 bytes a view, those not in the world left out. 19: the ambulances (kMsgMedic: npc/medic.h serialize) and a tenth kind of car (npc/car_kinds.h kAmbulance: a car's look is kind + 10 x paint; the players' cars at the start are 15). 18: up to 230 agents in the NPC world (the hikers). 17: the aircraft players fly (kMsgPlane, PackedPlane). 16: getting in and out of a car (Event::CarEntry: the others play the same sequence) and a passenger leaning out of the window to shoot (PackedState::lean). 15: a car's damage (kMsgCarDamage: engine/car_damage.h encode, a few hundred bytes when it changes). 14: the NPC world may have 200 agents (the airfield's people). 13: nine kinds of car (npc/car_kinds.h: an NPC car's look is kind + 9 x paint, NpcCarTaken::kind up to 8; the players' cars at the start are 14). 12: the NPC world's wire format 6 (what people carry: 28 bytes an agent, acts PutDown / PickUp). 11: the rocket's launch and flight (Event::Rocket). 2: packed state with weapon / input / shot counter, stamped events. 3: cars. 4: the weapon byte also says which car a player rides in. 5: the NPC world (kMsgNpc). 6: its wire format 4 (styles, runners). 7: shots at NPCs and their cars taken, as events. 8: NpcHit may name somebody who sits in a car, or a car (its driver); a car with people in it can be taken. 9: the NPC world's wire format 5 (a car's speed in thirds of a m/s, its kind and siren in the style bits), NpcCarPush. 10: the NPC world may have 160 agents (the same 27 bytes each), and people have styles 4 (sitting) and 5..7 (standing)
+constexpr uint8_t  kProtocolVersion = 36;      // 36: A CAR IS KNOWN BY ITS KEY (car_key_*): PackedCar carries the car's key (50 bytes) and a receiver whose car of that number is another one looks it up by key or leaves the state alone; NpcCarTaken carries its paint's flags (Event::b[2]: the military police's olive) so every machine and a late joiner paint it alike. 35: EMPTY HANDS AND BEDS (game/weapon_select.h, game/sleep.h): PlayerState::weapon 3 = nothing in the hands; kFlagSleep = asleep in a bed (the host moves the clock when every player is). 34: THE RECOVERY TRUCKS (npc/works.h Tow): kMsgWorks has a 'T' block (each truck, its bed's tilt, the wreck on it); a team's vehicle taken by a player (Car::gone); the jeep and the recovery truck are shown kinds (npc/car_kinds.h car_show_kind: an SUV / a truck whose look says so); one players' car more (a third jeep; the recovery truck's model is the depot's, not a players' car). 33: WHAT BREAKS BESIDE THE ROAD (engine/prop_break.h, vk_engine/places/roadside_break.cpp): Event::PropBreak - a sign, a lamp, a post that fell (to = its id, a = how fast it left, b = its spin, v = why: 0 a car, 1 shots, 2 a blast; 3 a lamp shot dark). 32: THE FLOWN AIRCRAFT'S WEAPONS (vk_engine/vehicles/air_combat.cpp): Event::Air - its gun, bombs, flares, the missiles the AA fires at it and their end, its damage, its being a target, an AA vehicle destroyed. 31: THE ROAD WORKS (npc/works.h): kMsgWorks, the teams' vehicles, crews, cones, the hole's fill and the patches laid, four a second to clients near them. 30: THE DOORS (npc/door.h): server::Cls::Door in a client's packets (the wish and the opening in a byte, a locked one's tries in a second), Event::Door (a client's press of the key at one). 29: a car's style flags whole on the wire (the ambulance and light-bar flags were cut off). 28: the diner's jukebox is one for everybody (Event Juke: which record began when by the session's clock). 27: a light and a boom are known by their name (server/world.h name_id), not by the order they were made in; Event::SharkHit (a client shoots a shark: the host applies it); the ambulances and the lorries four a second only to clients within 1.5 km. 26: THE SERVER MODULE (src/server): the NPC world, the traffic lights, the booms, the flares and the sharks go to each client as its own packets of what is near it (kMsgSnapshot, acknowledged: kMsgSnapshotAck) - the one block of the whole NPC world (kMsgNpc) is gone; what a late joiner missed (kMsgJoin); Event::Crater. 25: cars crumple (engine/car_deform.h): a car's damage in format 5 (deep dents with their folds' seed, the wheels' alignment), Event::CarImpact (a blow to an NPC car). (The muscle car is no kind of the wire's: a saloon whose look says so - npc/car_kinds.h car_show_kind; two more players' cars stand after the tipper.) 24: a twelfth kind of car, the shuttle bus as a players' car (npc/car_kinds.h kBus: a car's look is kind + 12 x paint) - every bus can be taken. 23: the crowd (npc/crowd.h) - the NPC world's wire format 8: a person's mood and its manner in one more byte (31 bytes a view). 22:every road vehicle can be taken (NpcCarTaken::agent is a view number in two bytes - a commuter, an ambulance, a lorry - the high byte in Event::b[1]) and a car carries its own work (CarState::extra: an ambulance's siren, a tipper's body and load; PackedCar 48 bytes). 21: the quarry's lorries (kMsgQuarry: npc/quarry.h serialize) and an eleventh kind of car (npc/car_kinds.h kTipper: a car's look is kind + 11 x paint; the players' cars at the start are 16). 20: the commuters (npc/commute.h): the NPC world sends up to kMaxViews (830) views, wire format 7 - two-byte ids and cars (kNoCar), 30 bytes a view, those not in the world left out. 19: the ambulances (kMsgMedic: npc/medic.h serialize) and a tenth kind of car (npc/car_kinds.h kAmbulance: a car's look is kind + 10 x paint; the players' cars at the start are 15). 18: up to 230 agents in the NPC world (the hikers). 17: the aircraft players fly (kMsgPlane, PackedPlane). 16: getting in and out of a car (Event::CarEntry: the others play the same sequence) and a passenger leaning out of the window to shoot (PackedState::lean). 15: a car's damage (kMsgCarDamage: engine/car_damage.h encode, a few hundred bytes when it changes). 14: the NPC world may have 200 agents (the airfield's people). 13: nine kinds of car (npc/car_kinds.h: an NPC car's look is kind + 9 x paint, NpcCarTaken::kind up to 8; the players' cars at the start are 14). 12: the NPC world's wire format 6 (what people carry: 28 bytes an agent, acts PutDown / PickUp). 11: the rocket's launch and flight (Event::Rocket). 2: packed state with weapon / input / shot counter, stamped events. 3: cars. 4: the weapon byte also says which car a player rides in. 5: the NPC world (kMsgNpc). 6: its wire format 4 (styles, runners). 7: shots at NPCs and their cars taken, as events. 8: NpcHit may name somebody who sits in a car, or a car (its driver); a car with people in it can be taken. 9: the NPC world's wire format 5 (a car's speed in thirds of a m/s, its kind and siren in the style bits), NpcCarPush. 10: the NPC world may have 160 agents (the same 27 bytes each), and people have styles 4 (sitting) and 5..7 (standing)
 constexpr uint32_t kInterpDelayMs = 100;       // remote players are shown at least this far in the past
 constexpr uint32_t kMaxInterpDelayMs = 500;    // ... and at most this far, however slow the link
 constexpr uint32_t kMaxExtrapolateMs = 250;    // nothing newer: carry on along the last velocity this long at most
@@ -111,12 +111,14 @@ struct NpcCarTaken {
     float    p[3]{ 0, 0, 0 };
     float    yaw = 0;
     uint32_t taker = 0;                        // the player who gets in (0: nobody - told again for somebody who joined)
+    uint8_t  paint = 0;                        // (protocol 36) kTakenPolice: decided by the one who numbers it, not looked up by each
 };
+enum : uint8_t { kTakenPolice = 1 };           // NpcCarTaken::paint: the military police's olive, matte
 inline Event pack_taken(const NpcCarTaken& t) {
     Event e{};
     e.kind = Event::NpcCarTaken; e.from = t.taker;
     e.to = uint32_t(t.agent & 0xFFu) | (uint32_t(t.car) << 8) | (uint32_t(t.kind) << 16) | (uint32_t(t.look) << 24);
-    e.a[0] = t.p[0]; e.a[1] = t.p[1]; e.a[2] = t.p[2]; e.b[0] = t.yaw; e.b[1] = float(t.agent >> 8);
+    e.a[0] = t.p[0]; e.a[1] = t.p[1]; e.a[2] = t.p[2]; e.b[0] = t.yaw; e.b[1] = float(t.agent >> 8); e.b[2] = float(t.paint);
     return e;
 }
 inline NpcCarTaken unpack_taken(const Event& e) {
@@ -124,7 +126,59 @@ inline NpcCarTaken unpack_taken(const Event& e) {
     const float hi = std::clamp(e.b[1], 0.0f, 255.0f);
     t.agent = uint16_t(uint32_t(e.to & 0xFFu) | (uint32_t(hi) << 8)); t.car = uint8_t(e.to >> 8); t.kind = uint8_t(e.to >> 16); t.look = uint8_t(e.to >> 24);
     t.p[0] = e.a[0]; t.p[1] = e.a[1]; t.p[2] = e.a[2]; t.yaw = e.b[0]; t.taker = e.from;
+    t.paint = uint8_t(std::clamp(e.b[2], 0.0f, 255.0f));
     return t;
+}
+
+// Whose clock (net.h world_take: "Multiplayer: whose settings"): a client takes the host's only while the host
+// has one running; the host takes a client's request whole.
+inline bool host_clock_taken(bool client, bool host_day_night) { return !client || host_day_night; }
+
+// ---------------------------------------------------------------------------------------------
+// A CAR'S KEY (protocol 36; docs/ARCHITECTURE.md "A car is known by its key"). The players' cars are named on
+// the wire by their number in jeep_all_, which each machine builds itself; when two lists differ (another
+// build or set of assets, a car taken from the traffic while the machines were apart - its number then
+// stands for another car on the host) a number alone drew the other player in a car of another model and
+// colour. Every car state therefore carries the car's KEY, worked out the same way everywhere from what the
+// car is: a car of the start-up list from its folder, file and paint and how many such came before it; a
+// car taken from the traffic from its record (number, agent, kind, look, paint) - the host's record, so a
+// car another machine made of a different record under the same number has another key. 0: no key.
+inline uint16_t key_mix(uint32_t h) {
+    h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+    return uint16_t(h);
+}
+inline uint32_t key_fnv(const char* s, uint32_t h = 2166136261u) {
+    for (; s && *s; ++s) { h ^= uint8_t(*s); h *= 16777619u; }
+    return h;
+}
+// The start-up list's: folder + file, paint (to 1/1000), the how-many-th such car. Keys 0x0001 .. 0x7FFF.
+inline uint16_t car_key_startup(const char* dir, const char* file, const float paint[3], int nth) {
+    uint32_t h = key_fnv(file, key_fnv(dir));
+    for (int i = 0; i < 3; ++i) { h ^= uint32_t(std::lround(double(paint[i]) * 1000.0)) + 0x9e3779b9u + (h << 6) + (h >> 2); }
+    h ^= uint32_t(nth) * 0x85ebca6bu;
+    const uint16_t k = uint16_t(key_mix(h) & 0x7FFFu);
+    return k ? k : 1;
+}
+// The nth car (from 1) of the start-up list with the same key as one before it: another key of the same range.
+inline uint16_t car_key_nth(uint16_t base, int nth) {
+    if (nth <= 0) return base;
+    const uint16_t k = uint16_t(key_mix(uint32_t(base) * 0x9e3779b1u + uint32_t(nth)) & 0x7FFFu);
+    return k ? k : 1;
+}
+// A car taken from the traffic: its record. Keys 0x8000 .. 0xFFFF.
+inline uint16_t car_key_taken(const NpcCarTaken& t) {
+    const uint32_t h = (uint32_t(t.car) << 24) ^ (uint32_t(t.agent) << 8) ^ (uint32_t(t.kind) * 0x9e3779b1u) ^ (uint32_t(t.look) * 0x85ebca6bu) ^ (uint32_t(t.paint) * 0xc2b2ae35u);
+    return uint16_t(0x8000u | (key_mix(h) & 0x7FFFu));
+}
+// Which car of this machine's list a state with `key` and the sender's number `hint` is about: the car of that
+// number when it has that key (or the state has none); else the one that has the key; -1: none here - the state
+// is left alone rather than drawn on another car. `key_of(i)` gives car i's key, i < n.
+template <typename KeyOf>
+int car_index_for(uint16_t key, int hint, int n, KeyOf&& key_of) {
+    if (hint >= 0 && hint < n && (key == 0 || key_of(hint) == key)) return hint;
+    if (key == 0) return -1;
+    for (int i = 0; i < n; ++i) if (key_of(i) == key) return i;
+    return -1;
 }
 inline bool taken_is_sane(const NpcCarTaken& t, int max_cars) {
     for (float f : { t.p[0], t.p[1], t.p[2], t.yaw }) if (!std::isfinite(f) || std::abs(f) > 2.0e6f) return false;
@@ -319,6 +373,7 @@ struct CarState {
     float susp[4]{ 0, 0, 0, 0 };               // each wheel: how far above its place at rest (m)
     float spin[4]{ 0, 0, 0, 0 };               // each wheel: how fast it turns (rad/s)
     uint8_t extra = 0;                         // (protocol 22) the vehicle's own work: bit 0 an ambulance's siren and light bar, bits 1..4 a tipper's body up (0..15), 5..7 its load (0..7)
+    uint16_t key = 0;                          // (protocol 36) which car this is: car_key_startup / car_key_taken (0: none)
 };
 // kCarDriven: the sender sits at its wheel (otherwise it stands, or rolls on, where it was left).
 // Bits 4..7: wheel 0..3 touches the ground.
@@ -335,9 +390,10 @@ struct PackedCar {
     int8_t   susp[4];          // 4 mm
     int16_t  spin[4];          // 1/100 rad/s (+-327: a 0.35 m wheel at 400 km/h)
     uint8_t  extra;            // CarState::extra
+    uint16_t key;              // CarState::key
 };
 #pragma pack(pop)
-static_assert(sizeof(PackedCar) == 48, "wire size of a car state");
+static_assert(sizeof(PackedCar) == 50, "wire size of a car state");
 
 inline PackedCar pack_car(const CarState& s) {
     auto i16 = [](float f, float k) { return int16_t(std::lround(std::clamp(f * k, -32767.0f, 32767.0f))); };
@@ -348,6 +404,7 @@ inline PackedCar pack_car(const CarState& s) {
     for (int i = 0; i < 4; ++i) { o.q[i] = i16(s.q[i], 32767.0f); o.susp[i] = i8(s.susp[i], 250.0f); o.spin[i] = i16(s.spin[i], 100.0f); }
     o.steer = i8(s.steer, 100.0f);
     o.extra = s.extra;
+    o.key = s.key;
     return o;
 }
 
@@ -361,6 +418,7 @@ inline CarState unpack_car(const PackedCar& p) {
     if (n > 0.5f) { for (float& f : s.q) f /= n; } else { s.q[0] = s.q[1] = s.q[2] = 0.0f; s.q[3] = 1.0f; }
     s.steer = float(p.steer) / 100.0f;
     s.extra = p.extra;
+    s.key = p.key;
     return s;
 }
 
@@ -460,7 +518,11 @@ struct ClockOffset {
         double best = -1e300;
         for (int i = 0; i < std::min(n_, kWindow); ++i) best = std::max(best, ring_[i]);
         if (!valid || std::abs(best - value) > 250.0) { value = best; valid = true; return; }
-        const double step = 0.0005 * std::clamp(dt_ms, 0.0, 200.0);
+        // (2026-12-05: more than a frame's noise off - the first sample came in a long frame at the join - is
+        //  closed at 20 ms a second, not half a millisecond: 100 ms off took 200 s, a car at 30 m/s shown 3 m
+        //  out all that time. 2 % faster or slower for a few seconds is not seen.)
+        const double rate = std::abs(best - value) > 20.0 ? 0.02 : 0.0005;
+        const double step = rate * std::clamp(dt_ms, 0.0, 200.0);
         value += std::clamp(best - value, -step, step);
     }
 private:
@@ -503,10 +565,56 @@ struct CarBuffer {
         }
         snaps.push_back({ t, s });
         while (snaps.size() > 64) snaps.pop_front();
+        if (const double d = now - t; !floor_ok || d < floor_ms) { floor_ms = d; floor_ok = true; }
         return true;
     }
 
     struct Sample { CarState s; bool teleported = false; bool extrapolated = false; bool valid = false; };
+
+    // ---- SHOWN WHERE IT IS NOW (2026-12-05; the owner: "lan delay. other player car is far from where it is
+    // really"; docs/ARCHITECTURE.md "Remote cars: where they really are") ----
+    // A car was shown kCarDelay (100 ms) and more in the past, between two states: at 30 m/s 3 m behind, and
+    // the delay grew with every late packet (lag + 50 ms, falling back at 1 %) - measured 4 - 9 m on a LAN.
+    // Now it is shown at the session's NOW: from its newest state on along its velocity and turn for the
+    // time that state took to come (a LAN: a frame or two), and what a new state corrects of that fades
+    // over kCarSmoothS instead of jumping. When the sender's stamps come in AHEAD of our clock (its clock
+    // runs ahead of ours: floor_ms < 0) the car is shown that much later, as the sender has it now.
+    double floor_ms = 0.0;      // the least (now - stamp) at arrival, rising at 1 % of the time: the quickest way here + the clocks' difference
+    bool   floor_ok = false;
+    double lead_now = 0.0;      // how far past the session's now the car is shown (the sender's clock ahead of ours)
+    bool   lead_ok = false;
+    float  corr[3]{ 0, 0, 0 };  // what is left of a correction: shown - sampled (m)
+    float  shown_p[3]{ 0, 0, 0 }, shown_v[3]{ 0, 0, 0 };
+    bool   shown_ok = false;
+    static constexpr float kCarSmoothS = 0.10f;   // a correction fades with this time constant
+    static constexpr float kCarSnapM = 3.0f;      // ... unless it is larger: then it is taken at once
+    void forget_sender() { snaps.clear(); floor_ok = false; lead_ok = false; shown_ok = false; for (float& c : corr) c = 0.0f; }
+    // `now`: the session's time (ms) of this frame; `passed_ms`: since the last call. The time it is shown
+    // at is now + lead_now (rt_out).
+    Sample present(double now, double passed_ms, double* rt_out = nullptr) {
+        const double passed = std::clamp(passed_ms, 0.0, 200.0);
+        if (floor_ok) floor_ms += 0.01 * passed;
+        const double want = floor_ok ? std::max(0.0, -floor_ms) : 0.0;
+        if (!lead_ok) { lead_now = want; lead_ok = true; }
+        else { const double step = 0.05 * passed; lead_now += std::clamp(want - lead_now, -step, step); }
+        const double rt = now + lead_now;
+        if (rt_out) *rt_out = rt;
+        Sample o = sample(rt);
+        if (!o.valid) { shown_ok = false; return o; }
+        const float dt = float(passed) * 0.001f;
+        if (shown_ok && !o.teleported && dt > 0.0f) {
+            float c[3], m2 = 0.0f;
+            for (int k = 0; k < 3; ++k) { c[k] = shown_p[k] + shown_v[k] * dt - o.s.p[k]; m2 += c[k] * c[k]; }
+            const float keep = m2 > kCarSnapM * kCarSnapM ? 0.0f : std::exp(-dt / kCarSmoothS);
+            for (int k = 0; k < 3; ++k) corr[k] = c[k] * keep;
+        } else {
+            for (float& c : corr) c = 0.0f;
+        }
+        for (int k = 0; k < 3; ++k) { o.s.p[k] += corr[k]; shown_p[k] = o.s.p[k]; shown_v[k] = o.s.v[k]; }
+        shown_ok = true;
+        return o;
+    }
+
     Sample sample(double rt) const {
         Sample o;
         if (snaps.empty()) return o;
@@ -515,9 +623,23 @@ struct CarBuffer {
         if (rt >= snaps.back().t) {
             // Nothing newer: on along its velocity for a quarter of a second at most, then it stands.
             // (a parked car is told once a second: it has no velocity, so it simply stays)
+            // (2026-12-05: round the bend it is in - the velocity turned by the turn rate, w x v - and turned
+            //  itself by that rate: a car shown at the present is carried on every frame by a frame or two)
             const float dt = float(std::min(rt - snaps.back().t, double(kMaxExtrapolateMs))) * 0.001f;
             o.s = snaps.back().s;
-            for (int i = 0; i < 3; ++i) o.s.p[i] += o.s.v[i] * dt;
+            const float* v = o.s.v; const float* w = o.s.w;
+            const float wxv[3] = { w[1] * v[2] - w[2] * v[1], w[2] * v[0] - w[0] * v[2], w[0] * v[1] - w[1] * v[0] };
+            for (int i = 0; i < 3; ++i) o.s.p[i] += v[i] * dt + 0.5f * wxv[i] * dt * dt;
+            const float wl = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+            if (wl * dt > 1e-6f) {
+                const float h = 0.5f * wl * dt, sh = std::sin(h) / wl;
+                const float r[4] = { w[0] * sh, w[1] * sh, w[2] * sh, std::cos(h) };      // (x y z w) the turn in dt, world frame: r * q
+                const float* q = snaps.back().s.q;
+                o.s.q[0] = r[3] * q[0] + r[0] * q[3] + r[1] * q[2] - r[2] * q[1];
+                o.s.q[1] = r[3] * q[1] - r[0] * q[2] + r[1] * q[3] + r[2] * q[0];
+                o.s.q[2] = r[3] * q[2] + r[0] * q[1] - r[1] * q[0] + r[2] * q[3];
+                o.s.q[3] = r[3] * q[3] - r[0] * q[0] - r[1] * q[1] - r[2] * q[2];
+            }
             o.extrapolated = rt > snaps.back().t;
             if (rt - snaps.back().t > kMaxExtrapolateMs) { for (int i = 0; i < 3; ++i) o.s.v[i] = o.s.w[i] = 0.0f; for (float& f : o.s.spin) f = 0.0f; }
             return o;

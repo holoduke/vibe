@@ -65,6 +65,24 @@ inline bool world_is_sane(const WorldState& w) {
     for (int i = 0; i < 9; ++i) if (!fin(w.tgt[i], -10.0f, 10.0f) || !fin(w.cur[i], -10.0f, 10.0f)) return false;
     return true;
 }
+// WHAT A CLIENT TAKES OF THE HOST'S WORLD (2026-12-05; the owner: "stars and moon brightness not working in
+// multiplayer"; docs/ARCHITECTURE.md "Multiplayer: whose settings"). The world is the host's: the weather (on,
+// type, amounts, season, how long a change takes, how often it changes) and the clock - but the clock only while
+// the host HAS a running one (day and night on). A host without one stands at its own fixed sun, which is not
+// sent: a client that took "day and night off" from it stood at ITS fixed sun (by day, as a rule), and the moon
+// and the stars - which only the running clock brings (environment.cpp, lens_fx.cpp) - never showed there,
+// whatever their sliders said. Then the client keeps its own clock. The moon's brightness and phase, the stars,
+// the sun's colour and strength, the clouds' and the fog's look are each machine's own settings: WorldState has
+// no field for them.
+// (net_state.h host_clock_taken: the rule, tested)
+static_assert(sizeof(WorldState) == 1 + 2 + 1 + 1 + 5 * 4 + 18 * 4, "the host's world state is the weather and the clock, nothing of the sky's look");
+struct WorldTake { bool weather = false, clock = false; };
+inline WorldTake world_take(bool client, const WorldState& host) {
+    WorldTake t;
+    t.weather = true;
+    t.clock = host_clock_taken(client, host.day_night != 0);
+    return t;
+}
 
 struct RemotePlayer {
     uint32_t    id = 0;
