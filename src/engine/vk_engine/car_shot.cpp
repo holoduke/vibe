@@ -203,6 +203,10 @@ void VulkanEngine::car_damage_reset(JeepState& J) {
     C.engine = 1.0f; C.engine_gen = 0xFFFFFFFFu;
     C.fire_acc = C.spark_acc = C.since_blast = 0.0f;
     C.morph_pending = false;       // (a blow's dent not yet handed to the simulated cage is no longer the car's shape)
+    // (the crash spectacle's: car_crashfx.cpp)
+    for (int w = 0; w < 4; ++w) { C.wthrow_set[w] = false; C.wbody_hh[w] = 0.0f; }
+    C.fire_light = C.scrape_light = 0.0f; C.fire_decided = false; C.fire_check_t = 0.0f; C.last_closing = 0.0f;
+    C.fx_wheels_sent = 0; for (uint8_t& k : C.fx_crack_sent) k = 0; C.fx_windows_sent = 0; C.fx_fire_sent = 0;
     ++C.changes; C.placed_dirty = true;
 }
 

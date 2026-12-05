@@ -1614,6 +1614,8 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             const bool car = !jeep_draw_.empty() && gp >= jeep_draw_.data() && gp < jeep_draw_.data() + jeep_draw_.size();
             const bool in_car = car && glm::all(glm::greaterThan(ge, gp->bmin - glm::vec3(1.0f))) && glm::all(glm::lessThan(ge, gp->bmax + glm::vec3(1.0f)));
             pc.grass_params = glm::vec4(glass_ && !car ? glass_->indoor : 0.0f, in_car ? 1.0f : 0.0f, 0.0f, glass_shade(gp->tint));     // (glass.frag: the eye indoors / in this car / tinted)
+            // (a car's cracked pane: where it was struck and the web's size, its kind and seed - glass.frag car_crack; car_crashfx.cpp)
+            if (glm::vec4 cat; car && car_glass_crack(gp, cat, pc.grass_params.z)) pc.tex_params = cat;
             vkCmdPushConstants(cmd, pipeline_layout_, kPushConstantStages, 0, sizeof(PushConstants), &pc);
             vkCmdBindVertexBuffers(cmd, 0, 1, &gp->mesh.vertex_buffer, &goff);
             vkCmdBindIndexBuffer(cmd, gp->mesh.index_buffer, 0, VK_INDEX_TYPE_UINT32);

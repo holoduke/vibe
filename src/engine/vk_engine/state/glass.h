@@ -117,6 +117,7 @@ struct VulkanEngine::GlassState {
         glm::vec3 pane_o{0.0f}, pane_n{0.0f, 0.0f, 1.0f};
         float lie = 0.0f;                       // which way it lies once it is down
         bool  rest = false, bounced = false;
+        bool  quad = false;                     // a toughened pane's die: a small square (c[0..2] three of its corners; car_glass_burst)
     };
     std::vector<Shard> shards;
     // The eye under a roof (a shelter: rocket.cpp shelters_near) this frame, 0 or 1: the panes

@@ -144,6 +144,17 @@ struct State {
     // costs no piece anything. Kept by the machine that runs the overload; not sent.
     std::vector<float> given;
     std::vector<float> given_beam;     // the same by beam (overload with per_beam; round 5)
+    // CRASH SPECTACLE (2026-12-05, engine/car_crashfx.h): each pane's crack (0 none .. 255 a web edge to edge), where it
+    // was first struck (its box's two long axes, 0 .. 255 each) and the web's seed; the engine's fire (crashfx::FireStage,
+    // seconds since the first flame - under 0 smouldering -, whether it spreads to the whole car). `tumble`: the
+    // engine sets it each frame (1: the car is over on its side or roof or turning over) - not sent.
+    uint8_t  crack[kWindows]{};
+    uint8_t  crack_uv[kWindows][2]{};
+    uint8_t  crack_seed[kWindows]{};
+    uint8_t  fire = 0;
+    float    fire_age = 0.0f;
+    bool     fire_total = false;
+    float    tumble = 0.0f;
     void reset(const Cage& built);     // as new: the cage as built, full hit points, no marks
     bool loose(int p) const { return hp[p] < 0.5f * piece_hp(p); }
 };
@@ -197,9 +208,16 @@ float toe(const Cage& c, glm::vec3 wheel);
 // `hp_per_ms` (2026-12-05, the landing rule: car_landing.h): those wheels also lose that many hit points per m/s over
 // kLandingKnock (over the toughness; a wheel keeps a quarter of its strength at least - a landing does not tear it off).
 bool landing(State& s, float dv, unsigned mask, float toughness = 1.0f, float hp_per_ms = 0.0f);
+// A LANDING ON A CORNER (2026-12-05, crashfx::corner_landing_cost): `vn` m/s into the ground with only the wheels in
+// `mask` down (one or two) - those wheels lose strength by it, with no floor: a big one tears a wheel off. The bits
+// of the wheels that came off.
+uint16_t corner_landing(State& s, float vn, unsigned mask, float toughness = 1.0f);
+// THE ENGINE CATCHES FIRE (crashfx: smouldering `delay` seconds first); false: it burns or has burnt already.
+bool start_fire(State& s, float delay);
 
 // ---- the wire (one car's damage; protocol 15, Session::send_car_damage; format 4 adds flat, burn, exploded;
-//      format 5, 2026-12-03: a mark's dent in 2 mm steps and its seed, the wheels' alignment - 8 bytes more)
+//      format 5, 2026-12-03: a mark's dent in 2 mm steps and its seed, the wheels' alignment - 8 bytes more;
+//      format 6, 2026-12-05 (protocol 41, crash spectacle): the panes' cracks, where and their seeds, the fire - 28 more)
 std::vector<uint8_t> encode(const State& s, uint8_t car);
 // Reads what encode wrote into `s` (whose cage must be the same car's, as built). False: not one.
 bool decode(const uint8_t* d, size_t n, uint8_t& car, State& s);

@@ -2911,6 +2911,16 @@ private:
     void      car_explode_fx(JeepState& J);
     void      car_damage_reset(JeepState& J);      // as new (an NPC car's model lent to another car of the traffic)
     void      car_glass_burst(const JeepState& J, int window);                             // a broken window's glass flies (glass.cpp's pieces)
+    // CRASH SPECTACLE (vk_engine/car_crashfx.cpp, 2026-12-05; the rules: engine/car_crashfx.h): a torn-off wheel rolls
+    // away on a rubber body, cracked panes, sparks off scraping steel, a wrecked engine's fire; Event::CarFx.
+    void      car_crashfx_tick(float dt);                                                  // (car_damage_tick, at its end)
+    void      car_crashfx_wheel_spawn(JeepState& J, int wheel);                            // (car_damage_tick) the wheel that came off, as a body of its own
+    void      car_crashfx_lights(std::vector<glm::vec4>& out) const;                       // (descriptors.cpp) the fires' and the scrapes' light: pairs (place + reach, colour x strength)
+    void      car_crashfx_heat(std::vector<glm::vec4>& out, glm::vec3 eye) const;          // (lens_fx.cpp) the hot air over a burning car shimmers: pairs as airfield_heat_sources
+    glm::vec3 cam_eye() const;                                                             // where the camera is (the view's; a test drive may leave the player's body far behind)
+    bool      car_glass_crack(const CastleMeshGpu* gp, glm::vec4& at, float& code) const;  // (fx.cpp) a car pane's web: where it was struck (world) + how far it has grown; glass.frag's code
+    bool      car_fire_smoke(const JeepState& J, float& mass, float& soot, float& heat, float& rise, float& rate, float& bright, float& radius_k) const;      // (car_smoke.cpp) a burning engine's smoke
+    void      car_crashfx_event(const net::Event& e);                                      // (multiplayer.cpp) Event::CarFx from the machine that speaks for the car
     float     jeep_draw_w(const CastleMeshGpu* g) const;                 // tex_params.w of a car's part: -2 a damaged car's (scratches), else -1
     void      car_damage_restore(const JeepState& from, size_t first);   // a copy of a car's parts made at `first`: the kind's own meshes, not the bent ones
     uint64_t  car_damage_signature() const;

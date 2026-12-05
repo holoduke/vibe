@@ -522,6 +522,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/jeep.cpp
     src/engine/vk_engine/car_damage.cpp
     src/engine/vk_engine/car_shot.cpp
+    src/engine/vk_engine/car_crashfx.cpp
     src/engine/vk_engine/car_hits.cpp
     src/engine/vk_engine/car_lamps.cpp
     src/engine/vk_engine/car_entry.cpp

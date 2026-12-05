@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-957 hooks.
+960 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -177,6 +177,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_CORPSE_OBST` | `engine/vk_engine/people/ragdoll.cpp` |  | Weapons, deaths, aircraft, the rocket on the network (2026-11-27) |
 | `VIBE_LOG_CORPSE_WATER` | `engine/vk_engine/people/ragdoll.cpp` |  | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
 | `VIBE_LOG_CPU_STALL` | `engine/cpu_prof.cpp` | VIBE_LOG_CPU_STALL=<ms>: list a frame whose one frame-thread section took that long (GPU waits and workers not counted) | Video memory and RAM, and loading stalls (2026-12-05) |
+| `VIBE_LOG_CRASHFX` | `engine/vk_engine/car_crashfx.cpp` | every crash-spectacle event (wheel off, pane, fire), the cost every 300 frames | Crash spectacle: wheels off, glass, sparks, engine fires (2026-12-05) |
 | `VIBE_LOG_CROWD` | `engine/vk_engine/npc_world.cpp` | VIBE_LOG_CROWD | The crowd: running from shots, hiding, gathering round a body (2026-12-01) |
 | `VIBE_LOG_CUT` | `engine/vk_engine/places/world.cpp` |  | The water reviewed (2026-11-26, late) |
 | `VIBE_LOG_DECALS` | `engine/vk_engine/render/gpu_decals.cpp` |  | The ground and the objects on it: paste, far colour, decals, debris (2026-11-26) |
@@ -369,6 +370,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_CLUTTER_SHADOW` | `engine/vk_engine/render/clutter_shadow.cpp` | A/B test hook |  |
 | `VIBE_NO_COMMUTE` | `engine/vk_engine/npc_world.cpp` |  | The commuters: cars that drive to the tower, park, and go in (2026-12-01) |
 | `VIBE_NO_CRAG_BANDS` | `engine/vk_engine/nature/rock_formations.cpp` |  | Rock formations: a kit made in Blender, stood by rule, pasted into the ground (2026-11-26) |
+| `VIBE_NO_CRASHFX` | `engine/vk_engine/car_crashfx.cpp` | no scrape sparks, no engine fires (the damage's glass and wheels stay) | Crash spectacle: wheels off, glass, sparks, engine fires (2026-12-05) |
 | `VIBE_NO_CRASH_SOUND` | `engine/vk_engine/car_damage.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_NO_CROWD` | `engine/vk_engine/npc_world.cpp` | there while a player is near (npc.cpp "THE ADDED SITES"). VIBE_NO_CROWD=1: without them. | People in the pavilion and on the launch pad; the walk that read as the walking dead (2026-11-26) |
 | `VIBE_NO_CURTAIN` | `engine/vk_engine/water/water_spray.cpp` |  |  |
@@ -762,6 +764,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_CPU_CHECK` | `cpu_check.cpp` |  | Build setup: a daily build and a ship build; Vulkan 1.4 (2026-12-03) |
 | `VIBE_TEST_CPU_CHECK_QUIET` | `cpu_check.cpp` |  | Build setup: a daily build and a ship build; Vulkan 1.4 (2026-12-03) |
 | `VIBE_TEST_CRASH` | `engine/vk_engine/jeep.cpp` | the staged crashes say what happened | World sound and live engines (2026-11-30) |
+| `VIBE_TEST_CRASHFX` | `engine/vk_engine/car_crashfx.cpp` | VIBE_TEST_CRASHFX="<s>:<what>;...": crashes staged on the simulated car by the seconds at the wheel - wheel<w>, roof, roll, crack<w>, smash<w>, engine, fire,... | Crash spectacle: wheels off, glass, sparks, engine fires (2026-12-05) |
 | `VIBE_TEST_CRATER` | `engine/vk_engine/terrain/regions.cpp` | VIBE_TEST_CRATER=<frame>,<x>,<z>[,<size>]: a bomb's hole at that place of the chart at that frame (tests). | World sound and live engines (2026-11-30) |
 | `VIBE_TEST_CRAWL` | `engine/vk_engine/core/settings.cpp`, `game/player.cpp` | capture hook | Working on it |
 | `VIBE_TEST_CROWD_KILL` | `engine/vk_engine/npc_world.cpp` | VIBE_TEST_CROWD_KILL | The crowd: running from shots, hiding, gathering round a body (2026-12-01) |
@@ -811,7 +814,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_HUD_MODE` | `engine/vk_engine/ui/ui_hud.cpp` |  | "I want to change ..." -> open this |
 | `VIBE_TEST_INCIDENT` | `engine/vk_engine/people/security_world.cpp` | VIBE_TEST_INCIDENT=<frame>,<kind>,<x>,<z>[,<severity>] | World sound and live engines (2026-11-30) |
 | `VIBE_TEST_INCIDENT_NEAR_POLICE` | `engine/vk_engine/people/security_world.cpp` | VIBE_TEST_INCIDENT_NEAR_POLICE=<frame>,<kind>[,<ahead m>,<aside m>[,<severity>]]: an incident just ahead of the first police unit | People: shot bodies that flew, empty hands, a bed, the officer at a scene (2026-12-05, protocol 35) |
-| `VIBE_TEST_JEEP` | `engine/vk_engine/jeep.cpp` | VIBE_TEST_JEEP=<throttle>[,<steer>]: drives itself (tests). | Working on it |
+| `VIBE_TEST_JEEP` | `engine/vk_engine/jeep.cpp`, `engine/vk_engine/car_crashfx.cpp` | VIBE_TEST_JEEP=<throttle>[,<steer>]: drives itself (tests). | Working on it |
 | `VIBE_TEST_JEEP_AT` | `engine/vk_engine/jeep.cpp` | "<x>,<z>[,<yaw>]": somewhere else (tests) | The jeep (2026-11-22) |
 | `VIBE_TEST_JEEP_CAM_AT` | `engine/vk_engine/jeep.cpp` | [marks2 2026-12-05] VIBE_TEST_JEEP_CAM_AT=<x>,<y>,<z>,<yaw>,<pitch>: while the car stands (after its test route), the view stands there (world, radians - tes... | People: shot bodies that flew, empty hands, a bed, the officer at a scene (2026-12-05, protocol 35) |
 | `VIBE_TEST_JEEP_FLIP` | `engine/vk_engine/jeep.cpp` |  | Cars, 2026-11-27: burnout, speed in the view, the seat view, the chase view in a roll, handling, NPC cars on the ground, snow, head lights by day |
@@ -854,7 +857,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_OBJECTS` | `engine/vk_engine/places/objects.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_TEST_OBJECTS_R` | `engine/vk_engine/places/objects.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_TEST_OLD_KNOCK` | `engine/vk_engine/people/ragdoll.cpp` | body along. VIBE_TEST_OLD_KNOCK=1: as it was, to show the fault.) | Hit physics: bullets, cars, blasts (2026-12-03) |
-| `VIBE_TEST_PAD` | `engine/window.cpp`, `engine/vk_engine/jeep.cpp`, `engine/vk_engine/vehicles/pilot.cpp` | VIBE_TEST_PAD="<frame>:<items>;...": a synthetic controller (A B X Y LB RB BACK L3 R3 UP DOWN LEFT RIGHT, LX= LY= RX= RY= LT= RT=) | People: shot bodies that flew, empty hands, a bed, the officer at a scene (2026-12-05, protocol 35) |
+| `VIBE_TEST_PAD` | `engine/window.cpp`, `engine/vk_engine/jeep.cpp`, `engine/vk_engine/vehicles/pilot.cpp` | the synthetic controller's test: what the car made of it - window.cpp | People: shot bodies that flew, empty hands, a bed, the officer at a scene (2026-12-05, protocol 35) |
 | `VIBE_TEST_PAD_LIGHTS_THROUGH` | `engine/vk_engine/fx.cpp` | tests: as it was | Sound in space (2026-11-25; car sound, fifth pass) |
 | `VIBE_TEST_PAINT_GLOSS` | `engine/vk_engine/jeep.cpp` | none matte | Cars: more than one, marks, smoke, the driver (2026-11-22) |
 | `VIBE_TEST_PAINT_MATTE` | `engine/vk_engine/jeep.cpp` | every NPC car matte: a test view | Cars: more than one, marks, smoke, the driver (2026-11-22) |

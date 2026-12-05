@@ -522,7 +522,9 @@ void VulkanEngine::car_smoke_tick(float dt) {
             const glm::mat4& B = c->st.body;
             if (glm::distance(glm::vec3(B[3]), eye) > 250.0f) continue;
             const float health = force >= 0.0f && c == jeep_ ? force : car_engine_health(*c);
-            const car_smoke::EngineSmoke es = car_smoke::engine_smoke(health);
+            car_smoke::EngineSmoke es = car_smoke::engine_smoke(health);
+            float fire_rk = 1.0f;      // (an engine fire's smoke: thick and black, wider - car_crashfx.cpp car_fire_smoke)
+            car_fire_smoke(*c, es.mass, es.soot, es.heat, es.rise, es.rate, es.bright, fire_rk);
             if (es.mass <= 0.0f) continue;
             CarDamageState::Car& C = *Cp;
             const glm::vec3 lo = C.model ? C.model->shape.lo : glm::vec3(-0.9f, 0.2f, -2.2f);
@@ -537,7 +539,7 @@ void VulkanEngine::car_smoke_tick(float dt) {
                 g_smoke_t = 0.0f;
                 smokevol::Source q;
                 q.kind = smokevol::KEngine; q.soot = es.soot;
-                q.centre = at; q.radius = glm::clamp(0.22f * (hi.x - lo.x), 0.30f, 0.55f);
+                q.centre = at; q.radius = glm::clamp(0.22f * (hi.x - lo.x), 0.30f, 0.55f) * fire_rk;
                 q.axle = side; q.half_width = 0.35f * (hi.x - lo.x);
                 q.car_vel = vel; q.spin = 0.0f;
                 q.patch = at; q.smoke = es.mass;

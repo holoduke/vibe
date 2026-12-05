@@ -135,6 +135,80 @@ vec4 lens(vec2 uv) {
     return vec4(col, behind.a);
 }
 
+// A CAR'S CRACKED PANE (2026-12-05; vk_engine/car_crashfx.cpp car_glass_crack, the rules engine/car_crashfx.h).
+// tex_params = where it was first struck (world xyz) and how far the crack has gone (w, 0..1); grass_params.z =
+// 1 + seed: laminated (a windscreen - a web round the blow, radial cracks kinked every few cm, broken rings between
+// them, a crushed white star where it was struck; it stays in), 3 + seed: toughened (a side or rear window - its
+// whole sheet crazed into small cells before it crumbles). The cracks scatter light: pale lines over the view.
+float ck_h(float x) { return fract(sin(x * 127.1) * 43758.5453); }
+vec2  ck_h2(vec2 p) { return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+float ck_kink(float x) { float i = floor(x); return mix(ck_h(i), ck_h(i + 1.0), x - i); }
+vec3 car_crack(vec3 col, vec3 N, float px) {
+    float code = pc.grass_params.z;
+    if (code < 0.9 || pc.emissive.w > 0.5) return col;
+    const float TAU = 6.2831853;
+    bool tempered = code > 2.5;
+    float s = fract(code);
+    float level = clamp(pc.tex_params.w, 0.0, 1.0);
+    vec3 d3 = vWorld - pc.tex_params.xyz;
+    vec3 T = normalize(abs(N.y) < 0.9 ? cross(N, vec3(0.0, 1.0, 0.0)) : cross(N, vec3(1.0, 0.0, 0.0)));
+    vec3 Bv = cross(N, T);
+    vec2 d = vec2(dot(d3, T), dot(d3, Bv));
+    float rho = length(d);
+    float w = max(0.0008, px * 0.9);
+    float reach = tempered ? mix(0.12, 1.6, level) : mix(0.14, 0.95, level);
+    if (rho > reach * 1.1) return col;
+    float line = 0.0, star = 0.0;
+    if (!tempered) {
+        float K = 9.0 + floor(ck_h(s * 37.0 + 1.3) * 7.0);
+        float a = (atan(d.y, d.x) / TAU + 0.5 + s) * K;
+        float j0 = floor(a);
+        for (int k = -1; k <= 2; ++k) {
+            float j = j0 + float(k);
+            float jm = mod(j, K);
+            float len = reach * (0.35 + 0.65 * ck_h(jm * 3.17 + s * 71.0));
+            if (rho > len) continue;
+            float aj = j + (ck_h(jm * 7.31 + s * 113.0) - 0.5) * 0.5 + (ck_kink(rho * 14.0 + jm * 5.7 + s * 29.0) - 0.5) * 0.32 * smoothstep(0.0, 0.04, rho);
+            float dl = abs(a - aj) / K * TAU * rho;
+            line = max(line, (1.0 - smoothstep(0.0, w, dl)) * mix(0.3, 1.0, 1.0 - smoothstep(0.55 * len, len, rho)));
+        }
+        // the rings: short straight breaks across a sector, at a few distances
+        float smd = mod(j0, K);
+        for (int m = 1; m <= 3; ++m) {
+            float r = reach * (0.13 * float(m) + 0.06 * (ck_h(smd * 9.7 + float(m) * 3.3 + s * 41.0) - 0.5));
+            if (ck_h(smd * 5.1 + float(m) * 7.7 + s * 19.0) > 0.85 - 0.12 * float(m) || r > 0.02 + 0.55 * reach * level) continue;
+            float rr = rho * (1.0 + 0.08 * (fract(a) - 0.5) * (ck_h(smd + float(m)) - 0.5));
+            line = max(line, 1.0 - smoothstep(0.0, w, abs(rr - r)));
+        }
+        // the crushed star where it was struck: white, a ragged edge
+        float rs = 0.012 + 0.035 * level;
+        star = 1.0 - smoothstep(rs * 0.7, rs, rho * (0.8 + 0.4 * ck_kink(a * 2.3 + s * 17.0)));
+    } else {
+        // crazing: the toughened sheet broken into cells of ~1.5 cm (the gaps between Voronoi cells), densest at the blow
+        float cs = 0.016;
+        vec2 g = d / cs, gi = floor(g), gf = g - gi;
+        float f1 = 8.0, f2 = 8.0;
+        for (int y = -1; y <= 1; ++y)
+            for (int x = -1; x <= 1; ++x) {
+                vec2 o = vec2(float(x), float(y));
+                vec2 c = o + ck_h2(gi + o + s * 57.0) - gf;
+                float dd = dot(c, c);
+                if (dd < f1) { f2 = f1; f1 = dd; } else if (dd < f2) f2 = dd;
+            }
+        float e = (sqrt(f2) - sqrt(f1)) * 0.5 * cs;
+        line = (1.0 - smoothstep(0.0, w * 0.8, e)) * (1.0 - smoothstep(0.6 * reach, reach, rho)) * 0.75;
+        star = (1.0 - smoothstep(0.01, 0.03 + 0.03 * level, rho)) * 0.8;
+        // (a few long cracks run out ahead of the crazing)
+        float a = (atan(d.y, d.x) / TAU + 0.5 + s) * 6.0;
+        float aj = floor(a) + 0.5 + (ck_kink(rho * 9.0 + floor(a) * 4.1) - 0.5) * 0.6;
+        line = max(line, (1.0 - smoothstep(0.0, w, abs(a - aj) / 6.0 * TAU * rho)) * (1.0 - smoothstep(0.8 * reach, 1.1 * reach, rho)));
+    }
+    // (fine lines go grey with distance: a crack thinner than a pixel scatters less of the pixel)
+    float thin = clamp(0.0012 / w, 0.25, 1.0);
+    vec3 pale = (scene.sky_color.rgb * 0.75 + glass_sunlight() * 0.25) * vec3(0.92, 0.98, 0.96);
+    return mix(col, pale, clamp(line * 0.85 * thin + star * 0.92, 0.0, 1.0));
+}
+
 void main() {
 #ifdef LENS_HR
     {
@@ -172,6 +246,7 @@ void main() {
         vec3 Rc = reflect(-V, Nd);
         float fc = 0.015 + 0.35 * pow(1.0 - clamp(dot(Nd, V), 0.0, 1.0), 6.0) + 0.10 * drops.w;
         c = mix(c, glass_reflection(vWorld, Rc, pc.prev_mvp, uv, 0.0), fc);
+        c = car_crack(c, N, dist * 1.2 * scene.viewport.w);
         outColor = vec4(c, thru.a);
         return;
     }
@@ -211,5 +286,6 @@ void main() {
     // A window is never spotless: a breath of dust, seen where the light rakes it.
     float dust = fract(sin(dot(floor(vUv * 37.0), vec2(12.9898, 78.233))) * 43758.5453);
     col += sky * 0.012 * dust * (0.4 + 0.6 * (1.0 - ndv));
+    col = car_crack(col, N, dist * 1.2 * scene.viewport.w);
     outColor = vec4(col, behind.a);
 }

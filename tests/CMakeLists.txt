@@ -54,6 +54,7 @@ add_executable(vibe_tests
     test_glass.cpp
     test_car_damage.cpp
     test_car_damage_where.cpp
+    test_car_crashfx.cpp
     test_car_deform.cpp
     test_car_hub.cpp
     test_car_level.cpp

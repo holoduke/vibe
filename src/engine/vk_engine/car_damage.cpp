@@ -25,6 +25,7 @@
 #include "engine/vk_engine/state/car_damage.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/car_damage.h"
+#include "engine/car_crashfx.h"
 #include "engine/car_engine.h"
 #include "engine/car_landing.h"
 #include "engine/race_track.h"
@@ -137,6 +138,8 @@ bool VulkanEngine::CarDamageState::hit(const JeepState& J, glm::vec3 p, glm::vec
     auto* C = car(J, true);
     if (!C) return false;
     if ((closing > 1.0f || slide > 1.2f) && bangs.size() < 32) bangs.push_back({ p, closing, slide });      // (its sound: sound())
+    if (closing > 5.0f && fx_hits.size() < 32) fx_hits.push_back({ p, n_out, closing });                   // (its sparks: car_crashfx.cpp)
+    if (auto* Cq = car(J, false)) Cq->last_closing = std::max(Cq->last_closing, closing);
     const glm::mat4 inv = glm::inverse(J.st.body);
     const glm::vec3 lp(inv * glm::vec4(p, 1.0f));
     const glm::vec3 ln(inv * glm::vec4(-n_out, 0.0f));
@@ -541,6 +544,13 @@ void VulkanEngine::car_damage_tick(float dt) {
                         const float vn = car_landing::wheel_knock(land_rule, vn0, car_deform::kLandingKnock);      // (what the springs, stops and tyres did not take: car_landing.h)
                         if (land_log()) log::infof("[landing] %s: down on %u wheel(s) after %.2f s in the air, %.1f m/s into the ground (%.1f straight down, %.1f along it) -> the arms take %.1f m/s", J.dir.c_str(),
                                                    unsigned((mask & 1) + ((mask >> 1) & 1) + ((mask >> 2) & 1) + ((mask >> 3) & 1)), double(X.air_t), double(vn0), double(-X.air_v.y), double(glm::length(X.air_v + gn * vn0)), double(vn));
+                        // (2026-12-05, crash spectacle: come down on one or two wheels - a corner - past 11 m/s and those wheels
+                        //  lose strength with no floor: a big one tears the wheel off - crashfx::corner_landing_cost)
+                        if (vn > crashfx::kCornerLand)
+                            if (auto* C = X.car(J, true); C && car_damage::corner_landing(C->st, vn, mask, C->model->toughness)) {
+                                ++C->changes;
+                                if (g_log()) log::infof("[car damage] %s: came down on a corner at %.1f m/s: a wheel tore off", J.dir.c_str(), double(vn));
+                            }
                         if (vn > car_deform::kLandingKnock)
                             if (auto* C = X.car(J, true); C && car_damage::landing(C->st, vn, mask, C->model->toughness, land_rule.on ? land_rule.arm_hp : 0.0f)) {
                                 ++C->changes;
@@ -828,7 +838,7 @@ void VulkanEngine::car_damage_tick(float dt) {
         // the glass bursts into pieces (glass.cpp's shards) and is gone from the frame
         if (const uint8_t fw = uint8_t(C.st.windows & ~C.windows_seen)) {
             for (int w = 0; w < car_damage::kWindows; ++w)
-                if ((fw & (1u << w)) && J.n_win[w] && close_by && glm::distance(at, eye) < 200.0f) car_glass_burst(J, w);
+                if ((fw & (1u << w)) && J.n_win[w] && close_by && glm::distance(at, cam_eye()) < 200.0f) car_glass_burst(J, w);
             C.windows_seen |= fw;
             C.placed_dirty = true;
         }
@@ -842,22 +852,17 @@ void VulkanEngine::car_damage_tick(float dt) {
                 C.lost_seen |= bit;
                 C.placed_dirty = true; ++C.changes;
                 if (g_log()) log::infof("[car damage] %s: wheel %d came off", J.dir.c_str(), w);
-                if (close_by && glm::distance(at, eye) < 200.0f && J.posed) {
-                    const glm::mat4& B = J.st.body;
-                    const glm::vec3 axle = glm::normalize(glm::vec3(B[0])) * (J.wheel_pos[w].x < 0.0f ? -1.0f : 1.0f);
-                    const glm::vec3 c = glm::vec3(B * glm::vec4(J.wheel_pos[w], 1.0f)) + axle * 0.25f + glm::vec3(0.0f, 0.05f, 0.0f);
-                    const glm::quat q = glm::rotation(glm::vec3(0.0f, 1.0f, 0.0f), axle);
-                    const float r = std::max(J.wheel_radius, 0.2f), hl = std::max(0.5f * J.wheel_width, 0.08f);
-                    const uint32_t id = physics_->add_dynamic_cylinder_ccd(c, r, hl, q, J.st.velocity * 0.85f + axle * 2.5f + glm::vec3(0.0f, 1.5f, 0.0f), 24.0f);
-                    if (id) { C.wdebris[w] = id; C.wdebris_t[w] = 0.0f; C.wdebris_xf[w] = glm::translate(glm::mat4(1.0f), c) * glm::mat4_cast(q); }
-                }
+                // (2026-12-05, crash spectacle: a rubber tyre on its rim that rolls and bounces away - car_crashfx.cpp; it was
+                //  a 24 kg bullet-layer cylinder with heavy angular damping that slid and stopped)
+                if (close_by && glm::distance(at, cam_eye()) < 200.0f && J.posed) car_crashfx_wheel_spawn(J, w);
             }
             if (C.wdebris[w]) {
                 glm::mat4 m;
-                if (physics_->get_body_world_matrix(C.wdebris[w], m) && std::isfinite(m[3].x + m[3].y + m[3].z)) C.wdebris_xf[w] = m;
+                if (physics_->get_body_world_matrix(C.wdebris[w], m) && std::isfinite(m[3].x + m[3].y + m[3].z))
+                    C.wdebris_xf[w] = m * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, C.wbody_hh[w], 0.0f));      // (the tyre body's frame is at its inner face: its middle)
                 C.wdebris_t[w] += dt;
                 const glm::vec3 dp(C.wdebris_xf[w][3]);
-                const bool lost_below = dp.y < car_ground(dp.x, dp.z) - 3.0f, too_far = glm::distance(dp, eye) > 250.0f;
+                const bool lost_below = dp.y < car_ground(dp.x, dp.z) - 3.0f, too_far = glm::distance(dp, cam_eye()) > 250.0f;
                 if (C.wdebris_t[w] > 40.0f || lost_below || too_far) {
                     physics_->remove_body(C.wdebris[w]);
                     C.wdebris[w] = 0;
@@ -969,6 +974,7 @@ void VulkanEngine::car_damage_tick(float dt) {
             }
         }
     car_shot_tick(dt);                     // (laser shots: fires, blasts, flat tyres' sparks - car_shot.cpp)
+    car_crashfx_tick(dt);                  // (crash spectacle: loose wheels, glass, scrape sparks, engine fires - car_crashfx.cpp)
     X.ms_tick += ms_since(t0);
     if (g_log() && frame_number_ % 300 == 0 && !X.cars.empty()) {
         log::infof("[car damage] cost over 300 frames: %.3f ms a frame in all (meshes %.2f ms over %d writes, %.2f ms each), %d contacts taken as damage, %zu damaged cars",
@@ -1257,7 +1263,7 @@ void VulkanEngine::car_glass_burst(const JeepState& J, int w) {
     const float floor_y = car_ground(centre.x, centre.z);
     const bool dice = w != car_damage::kWinFront;              // (toughened: small dice; the windscreen: larger pieces)
     const float area = std::max(sz.x * sz.y, 0.05f);
-    const int n = dice ? std::clamp(int(area * 150.0f), 90, 420) : std::clamp(int(area * 40.0f), 26, 180);
+    const int n = dice ? std::clamp(int(area * 400.0f), 160, 420) : std::clamp(int(area * 40.0f), 26, 180);
     static uint32_t rng = 0x9E3779B9u;
     rng ^= uint32_t(frame_number_) * 2654435761u + uint32_t(w);
     for (int k = 0; k < n; ++k) {
@@ -1267,15 +1273,23 @@ void VulkanEngine::car_glass_burst(const JeepState& J, int w) {
         sh.ex = uw; sh.ey = vw;
         sh.pane_o = ow; sh.pane_n = nw;
         sh.floor_y[0] = sh.floor_y[1] = floor_y;
-        const float side = frand_range(rng, 0.0f, 1.0f) < 0.6f ? -1.0f : 1.0f;      // (most fall in)
+        const float side = frand_range(rng, 0.0f, 1.0f) < (dice ? 0.45f : 0.6f) ? -1.0f : 1.0f;      // (most fall in; a crumbling toughened pane spills out as much)
         sh.vel = J.st.velocity * 0.9f + nw * (side * frand_range(rng, 0.2f, 1.8f)) + glm::vec3(0.0f, frand_range(rng, -0.3f, 1.0f), 0.0f);
         sh.wait = frand_range(rng, 0.0f, 0.10f);
         const float r = dice ? frand_range(rng, 0.010f, 0.024f) : frand_range(rng, 0.04f, 0.12f);
         float a0 = frand_range(rng, 0.0f, 6.28f);
-        for (int c = 0; c < 3; ++c) { sh.c[c] = r * frand_range(rng, 0.55f, 1.0f) * glm::vec2(std::cos(a0), std::sin(a0)); a0 += frand_range(rng, 1.5f, 2.7f); }
+        if (dice) {
+            // (toughened glass crumbles into small blunt dice, 1.1 - 2 cm, a little out of square - the crash spectacle,
+            //  engine/car_crashfx.h; they lie on the road for half a minute, glinting)
+            const float h = 0.5f * frand_range(rng, 0.011f, 0.020f);
+            const glm::vec2 ax(std::cos(a0), std::sin(a0)), ay(-ax.y, ax.x);
+            sh.c[0] = (-ax - ay) * h; sh.c[1] = (ax - ay) * h * frand_range(rng, 0.8f, 1.2f); sh.c[2] = (ax + ay) * h;
+            sh.quad = true;
+        } else
+            for (int c = 0; c < 3; ++c) { sh.c[c] = r * frand_range(rng, 0.55f, 1.0f) * glm::vec2(std::cos(a0), std::sin(a0)); a0 += frand_range(rng, 1.5f, 2.7f); }
         sh.axis = glm::normalize(uw * frand_range(rng, -1.0f, 1.0f) + vw * frand_range(rng, -1.0f, 1.0f) + nw * frand_range(rng, -0.3f, 0.3f) + glm::vec3(1e-3f));
         sh.spin = frand_range(rng, 2.5f, 13.0f) * (dice ? 2.0f : 1.0f);
-        sh.life = frand_range(rng, 4.5f, 7.5f);
+        sh.life = dice ? frand_range(rng, 25.0f, 40.0f) : frand_range(rng, 4.5f, 7.5f);
         sh.lie = frand_range(rng, 0.0f, 6.28f);
         G.shards.push_back(sh);
     }

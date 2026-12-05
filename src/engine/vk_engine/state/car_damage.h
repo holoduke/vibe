@@ -88,6 +88,21 @@ struct VulkanEngine::CarDamageState {
         std::vector<glm::vec3> tint0, fallback0;
         std::vector<int>       tex0;              // (and the paint's material: a charred body has no clear coat - jeep.cpp THE PAINT'S FINISH)
         uint16_t  blasted = 0;
+        // CRASH SPECTACLE (car_crashfx.cpp, 2026-12-05): a torn-off wheel's start as its owner told it (else worked out
+        // here), its body's half width (the body's frame is at its inner face); the fire's emitters and light, the
+        // scrape's; what has been told to the other machines (Event::CarFx)
+        glm::vec3 wthrow_v[4]{}, wthrow_w[4]{};
+        bool      wthrow_set[4] = {};
+        float     wbody_hh[4] = {};
+        float     last_closing = 0.0f;            // the hardest blow of the last moment (how hard a wheel is thrown)
+        float     ff_flame = 0.0f, ff_smoke = 0.0f, ff_ember = 0.0f, ff_scrape = 0.0f, ff_dust = 0.0f;
+        float     fire_light = 0.0f, scrape_light = 0.0f;
+        glm::vec3 fire_at{0.0f}, scrape_at{0.0f};
+        bool      fire_decided = false;           // a dead engine's chance was taken (once)
+        float     fire_check_t = 0.0f;
+        uint16_t  fx_wheels_sent = 0;
+        uint8_t   fx_crack_sent[6] = {};
+        uint8_t   fx_windows_sent = 0, fx_fire_sent = 0;
     };
     std::unordered_map<const void*, std::unique_ptr<Car>> cars;
     const void* self_bending = nullptr;        // the car whose cage the physics simulates (it bends by itself: hit() does not push its cage)
@@ -99,6 +114,8 @@ struct VulkanEngine::CarDamageState {
     // of them (a knock, a crash by how fast they met) and a scrape while one lasts, at the place struck.
     struct Bang { glm::vec3 p; float closing, slide; };
     std::vector<Bang> bangs;
+    struct FxHit { glm::vec3 p, n_out; float closing; };      // (hit(): the hard blows of this frame - their spark showers: car_crashfx.cpp)
+    std::vector<FxHit> fx_hits;
     float bang_wait = 0.0f, scrape_wait = 0.0f;
     int   sounds = 0;                             // 0 not asked for yet, 1 there, -1 none
     uint32_t sound_rng = 0x3C6EF372u;

@@ -776,6 +776,19 @@ void VulkanEngine::glass_shard_verts(std::vector<Vertex>& out) const {
         }
         const glm::vec3 N = glm::cross(X, Y);
         const float left = std::clamp((sh.life - sh.age) / 0.6f, 0.0f, 1.0f);
+        if (sh.quad) {
+            // (a die: two triangles, c[0] c[1] c[2] and c[0] c[2] c3 with c3 = c[0] + c[2] - c[1]; the uv puts the
+            //  diagonal c[0]-c[2] half way in from glass.frag's pale edge, so only the square's own edges are pale)
+            const glm::vec2 c3 = sh.c[0] + sh.c[2] - sh.c[1];
+            const glm::vec3 p0 = sh.pos + (X * sh.c[0].x + Y * sh.c[0].y) * left, p2 = sh.pos + (X * sh.c[2].x + Y * sh.c[2].y) * left;
+            out.push_back(Vertex{ p0, N, { 0.5f, 0.0f } });
+            out.push_back(Vertex{ sh.pos + (X * sh.c[1].x + Y * sh.c[1].y) * left, N, { 0.0f, 0.0f } });
+            out.push_back(Vertex{ p2, N, { 0.0f, 0.5f } });
+            out.push_back(Vertex{ p0, N, { 0.5f, 0.0f } });
+            out.push_back(Vertex{ p2, N, { 0.0f, 0.5f } });
+            out.push_back(Vertex{ sh.pos + (X * c3.x + Y * c3.y) * left, N, { 0.0f, 0.0f } });
+            continue;
+        }
         for (int c = 0; c < 3; ++c)
             out.push_back(Vertex{ sh.pos + (X * sh.c[c].x + Y * sh.c[c].y) * left, N, kUv[c] });
     }

@@ -1,5 +1,6 @@
 // CAR DAMAGE: the cage, the skin bound to it, marks, pieces, the wire (car_damage.h).
 #include "engine/car_damage.h"
+#include "engine/car_crashfx.h"
 
 #include <glm/geometric.hpp>
 #include <glm/mat3x3.hpp>
@@ -48,7 +49,7 @@ const char* window_name(int w) {
     return w >= 0 && w < kWindows ? n[w] : "?";
 }
 // (the windscreen is laminated: it takes a few; the others are toughened: one good blow or one shot)
-float window_hp(int w) { return w == kWinFront ? 60.0f : 12.0f; }
+float window_hp(int w) { return crashfx::pane_hp(w); }      // (2026-12-05, crash spectacle: 90 laminated / 30 toughened - they crack first; 60 / 12 before)
 
 int window_of(glm::vec3 c, glm::vec3 n, int piece) {
     if (piece == kDoorL) return kWinDoorL;
@@ -365,6 +366,8 @@ void State::reset(const Cage& built) {
     for (int w = 0; w < kWindows; ++w) win_hp[w] = window_hp(w);
     for (float& h : wheel_hp) h = kWheelHp;
     flat = 0; burn = 0.0f; exploded = false;
+    for (int w = 0; w < kWindows; ++w) { crack[w] = 0; crack_uv[w][0] = crack_uv[w][1] = 0; crack_seed[w] = 0; }
+    fire = 0; fire_age = 0.0f; fire_total = false; tumble = 0.0f;
     for (car_deform::Align& a : align) a = car_deform::Align{};      // (the cell is the car's own: kept)
     given.assign(cage.pos.size(), 0.0f);
     given_beam.assign(cage.beams.size(), 0.0f);
@@ -450,16 +453,40 @@ uint16_t hit(State& s, const Pieces& pc, glm::vec3 p, glm::vec3 n_in, float clos
     // glass under it - the windscreen and the side windows (the rear one too when it comes down far)
     auto box_d = [](glm::vec3 q, glm::vec3 c, glm::vec3 h) { return glm::length(glm::max(glm::abs(q - c) - h, glm::vec3(0.0f))); };
     if (roof_blow && closing > 2.5f && !bend) roof_depth = std::min(0.55f, (closing - 2.5f) * 0.04f * kRoofCrush / toughness);      // (a simulated cage: as hard on the glass)
+    // (2026-12-05, CRASH SPECTACLE - engine/car_crashfx.h pane_cost: a pane CRACKS first - the laminated windscreen into a
+    //  web that stays in, a toughened window crazed - and goes when its strength is gone; a door or pillar pushed in
+    //  cracks the glass in it from further away; a blow while the car tumbles costs 2.5 times. Where it was first struck
+    //  is kept (crack_uv, crack_seed): the web is drawn round it - glass.frag "A CRACKED CAR WINDOW")
+    float zmid = 0.0f;
+    if (!s.cage.rest.empty()) { float z0 = 1e9f, z1 = -1e9f; for (const glm::vec3& q : s.cage.rest) { z0 = std::min(z0, q.z); z1 = std::max(z1, q.z); } zmid = 0.5f * (z0 + z1); }
+    const bool rolled = s.tumble > 0.5f;
     for (int w = 0; w < kWindows; ++w) {
         if (!pc.whas[w] || (s.windows & (1u << w))) continue;
-        float cost = 0.0f;
         const float d = box_d(p, pc.wc[w], pc.wh[w]);
-        if (closing > 3.0f && d < 0.4f) cost = (closing - 3.0f) * 6.0f * (1.0f - d / 0.4f);
-        if (roof_depth > (w == kWinRear ? 0.22f : 0.10f)) cost = 1e6f;
+        const bool same_side = w >= kWinDoorL && (p.x < 0.0f) == (pc.wc[w].x < 0.0f) && std::abs(p.z - pc.wc[w].z) < pc.wh[w].z + 0.6f;
+        float cost = crashfx::pane_cost(w, closing, d, same_side, p.z < zmid, rolled);
+        // (a crushed roof: the toughened glass under it bursts; the windscreen cracks right across and is pushed out only
+        //  when the roof comes down far; the rear window holds a little longer)
+        if (roof_depth > (w == kWinRear ? 0.22f : 0.10f)) cost = w == kWinFront && roof_depth < 0.30f ? std::max(cost, 0.85f * s.win_hp[w]) : 1e6f;
         if (cost <= 0.0f) continue;
+        if (s.crack[w] == 0) {      // (the first blow: where on the pane - its box's long axes - and the web's seed)
+            const glm::vec3 lo = pc.wc[w] - pc.wh[w], ext = glm::max(2.0f * pc.wh[w], glm::vec3(1e-3f));
+            const glm::vec3 q = glm::clamp((p - lo) / ext, glm::vec3(0.0f), glm::vec3(1.0f));
+            s.crack_uv[w][0] = u8(255.0f * (w >= kWinDoorL ? q.z : q.x));
+            s.crack_uv[w][1] = u8(255.0f * q.y);
+            s.crack_seed[w] = uint8_t(crashfx::hash(uint32_t(std::lround(p.x * 97.0f) * 131 + std::lround(p.y * 89.0f) * 31 + std::lround(p.z * 83.0f)) + uint32_t(w)) & 0xFFu);
+        }
         s.win_hp[w] -= cost;
         changed = true;
         if (s.win_hp[w] <= 0.0f) { s.win_hp[w] = 0.0f; s.windows |= uint8_t(1u << w); }
+        s.crack[w] = std::max(s.crack[w], crashfx::crack_level(w, s.win_hp[w]));
+    }
+    // THE ENGINE CATCHES FIRE (2026-12-05, crashfx): a front hit this hard always does (a dead engine sometimes: the
+    // engine's side, vk_engine/car_crashfx.cpp - it knows the engine's health)
+    if (closing >= crashfx::kFireFrontHit && s.fire == crashfx::kNoFire && s.cage.valid()) {
+        float z0 = 1e9f, z1 = -1e9f;
+        for (const glm::vec3& q : s.cage.rest) { z0 = std::min(z0, q.z); z1 = std::max(z1, q.z); }
+        if (p.z < z0 + 0.33f * (z1 - z0) && n_in.z > 0.5f) start_fire(s, crashfx::ignite_delay(uint32_t(s.gen) * 7u + uint32_t(closing * 10.0f)));
     }
     // THE WHEELS: a blow over 8 m/s within 0.45 m of a wheel's tyre takes its strength (as the square of how
     // near); at none it is torn off its suspension
@@ -470,7 +497,7 @@ uint16_t hit(State& s, const Pieces& pc, glm::vec3 p, glm::vec3 n_in, float clos
             if (s.lost & bit) continue;
             const float d = std::max(0.0f, glm::distance(p, pc.wheel[w]) - pc.wheel_r) / 0.45f;
             if (d >= 1.0f) continue;
-            s.wheel_hp[w] -= (closing - 8.0f) * 14.0f * (1.0f - d * d) / toughness;
+            s.wheel_hp[w] -= (closing - 8.0f) * 14.0f * (1.0f - d * d) / toughness * crashfx::wheel_blow_factor(n_in);      // (on its face, along the axle: 1.6 x - crashfx)
             changed = true;
             if (s.wheel_hp[w] <= 0.0f) { s.wheel_hp[w] = 0.0f; s.lost |= bit; wheels_off |= bit; }
         }
@@ -509,7 +536,7 @@ uint16_t hit(State& s, const Pieces& pc, glm::vec3 p, glm::vec3 n_in, float clos
 std::vector<uint8_t> encode(const State& s, uint8_t car) {
     std::vector<uint8_t> o;
     o.reserve(19 + 3 * s.cage.pos.size() + 11 * s.marks.size());
-    o.push_back(5); o.push_back(car);
+    o.push_back(6); o.push_back(car);
     o.push_back(uint8_t(s.gen & 0xFF)); o.push_back(uint8_t(s.gen >> 8));
     o.push_back(uint8_t(s.lost & 0xFF)); o.push_back(uint8_t(s.lost >> 8));
     o.push_back(s.windows);
@@ -530,12 +557,19 @@ std::vector<uint8_t> encode(const State& s, uint8_t car) {
     o.push_back(s.flat); o.push_back(u8(s.burn * 255.0f)); o.push_back(s.exploded ? 1 : 0);
     // (format 5: the wheels' alignment)
     for (const car_deform::Align& a : s.align) { o.push_back(uint8_t(q8(a.toe / car_deform::kMaxToe * 127.0f))); o.push_back(uint8_t(q8(a.camber / car_deform::kMaxCamber * 127.0f))); }
+    // (format 6, 2026-12-05: the panes' cracks, where each was first struck and its seed; the fire's stage, its age in quarter
+    //  seconds from -60 s, whether it spreads - engine/car_crashfx.h)
+    for (int w = 0; w < kWindows; ++w) { o.push_back(s.crack[w]); o.push_back(s.crack_uv[w][0]); o.push_back(s.crack_uv[w][1]); o.push_back(s.crack_seed[w]); }
+    {
+        const int q = std::clamp(int(std::lround((s.fire_age + 60.0f) * 4.0f)), 0, 65535);
+        o.push_back(s.fire); o.push_back(uint8_t(q & 0xFF)); o.push_back(uint8_t(q >> 8)); o.push_back(s.fire_total ? 1 : 0);
+    }
     return o;
 }
 
 bool decode(const uint8_t* d, size_t n, uint8_t& car, State& s) {
-    if (!d || n < 7 + size_t(kPieces) || (d[0] != 2 && d[0] != 3 && d[0] != 4 && d[0] != 5)) return false;      // (format 2: eleven pieces, two bytes of them lost; 3: and the windows, the wheels in `lost`; 4: and the shots')
-    const size_t tail = d[0] >= 5 ? 11 : d[0] >= 4 ? 3 : 0;
+    if (!d || n < 7 + size_t(kPieces) || (d[0] < 2 || d[0] > 6)) return false;      // (format 2: eleven pieces, two bytes of them lost; 3: and the windows, the wheels in `lost`; 4: and the shots')
+    const size_t tail = d[0] >= 6 ? 11 + 4 * size_t(kWindows) + 4 : d[0] >= 5 ? 11 : d[0] >= 4 ? 3 : 0;
     size_t at = 1;
     car = d[at++];
     const uint16_t gen = uint16_t(d[at] | (d[at + 1] << 8)); at += 2;
@@ -566,6 +600,13 @@ bool decode(const uint8_t* d, size_t n, uint8_t& car, State& s) {
             s.align[w].toe = float(int8_t(d[at + 3 + 2 * size_t(w)])) / 127.0f * car_deform::kMaxToe;
             s.align[w].camber = float(int8_t(d[at + 4 + 2 * size_t(w)])) / 127.0f * car_deform::kMaxCamber;
         }
+    uint8_t crack[kWindows]{}, cuv[kWindows][2]{}, cseed[kWindows]{};
+    uint8_t fire = 0; float fire_age = 0.0f; bool fire_total = false;
+    if (d[0] >= 6) {      // (format 6: the cracks and the fire)
+        size_t k = at + 11;
+        for (int w = 0; w < kWindows; ++w, k += 4) { crack[w] = d[k]; cuv[w][0] = d[k + 1]; cuv[w][1] = d[k + 2]; cseed[w] = d[k + 3]; }
+        fire = d[k] <= 3 ? d[k] : 0; fire_age = float(int(d[k + 1]) | (int(d[k + 2]) << 8)) * 0.25f - 60.0f; fire_total = d[k + 3] != 0;
+    }
     s.cage.pos = pos;
     // (the beams take the shape as it is: if this machine gets the car and strikes it again,
     //  it bends on from here)
@@ -573,7 +614,9 @@ bool decode(const uint8_t* d, size_t n, uint8_t& car, State& s) {
     s.lost = lost;
     s.hp[0] = piece_hp(0);
     s.windows = windows;
-    for (int w = 0; w < kWindows; ++w) s.win_hp[w] = (windows & (1u << w)) ? 0.0f : window_hp(w);
+    for (int w = 0; w < kWindows; ++w) s.win_hp[w] = (windows & (1u << w)) ? 0.0f : crashfx::hp_of_crack(w, crack[w]);
+    for (int w = 0; w < kWindows; ++w) { s.crack[w] = crack[w]; s.crack_uv[w][0] = cuv[w][0]; s.crack_uv[w][1] = cuv[w][1]; s.crack_seed[w] = cseed[w]; }
+    if (d[0] >= 6) { s.fire = fire; s.fire_age = fire_age; s.fire_total = fire_total; }
     for (int w = 0; w < 4; ++w) s.wheel_hp[w] = (lost & (1u << (kWheelBit + w))) ? 0.0f : kWheelHp;
     for (int k = 1; k < kPieces; ++k) s.hp[k] = (lost & (1u << k)) ? 0.0f : std::max(hp[k], 0.01f);
     s.gen = gen;
@@ -688,7 +731,9 @@ namespace vibe::car_damage {
 
 bool window_shot(State& s, int w) {
     if (w < 0 || w >= kWindows || (s.windows & (1u << w))) return false;
-    s.win_hp[w] -= w == kWinFront ? 22.0f : 1e6f;          // (the windscreen holds two, the third goes through; the others burst)
+    s.win_hp[w] -= w == kWinFront ? 31.0f : 1e6f;          // (the windscreen holds two, the third goes through; the others burst)
+    if (s.crack[w] == 0) { s.crack_uv[w][0] = s.crack_uv[w][1] = 128; s.crack_seed[w] = uint8_t(crashfx::hash(uint32_t(s.gen) + uint32_t(w) * 977u) & 0xFFu); }
+    s.crack[w] = std::max(s.crack[w], crashfx::crack_level(w, std::max(s.win_hp[w], 0.0f)));
     ++s.gen;
     if (s.win_hp[w] > 0.0f) return false;
     s.win_hp[w] = 0.0f;
@@ -709,7 +754,7 @@ uint16_t explode(State& s, const Pieces& pc) {
         if (pc.wheel_r > 0.0f && !(s.lost & bit)) { s.wheel_hp[w] = 0.0f; s.lost |= bit; off |= bit; }
     }
     s.flat = 0x0F;
-    for (int w = 0; w < kWindows; ++w) { s.win_hp[w] = 0.0f; }
+    for (int w = 0; w < kWindows; ++w) { s.win_hp[w] = 0.0f; s.crack[w] = 255; }
     s.windows = uint8_t((1u << kWindows) - 1u);
     // the cage blown out from inside: the roof up, the sides out (a push from the middle, outward everywhere)
     if (s.cage.valid()) {
@@ -795,6 +840,30 @@ ShotOut shot(State& s, const Pieces& pc, glm::vec3 p, glm::vec3 dir, float tough
 }  // namespace vibe::car_damage
 
 namespace vibe::car_damage {
+
+uint16_t corner_landing(State& s, float vn, unsigned mask, float toughness) {
+    int down = 0;
+    for (int w = 0; w < 4; ++w) if (mask & (1u << w)) ++down;
+    const float cost = crashfx::corner_landing_cost(vn, down, toughness);
+    if (cost <= 0.0f) return 0;
+    uint16_t off = 0;
+    for (int w = 0; w < 4; ++w) {
+        const uint16_t bit = uint16_t(1u << (kWheelBit + w));
+        if (!(mask & (1u << w)) || (s.lost & bit)) continue;
+        s.wheel_hp[w] -= cost;
+        if (s.wheel_hp[w] <= 0.0f) { s.wheel_hp[w] = 0.0f; s.lost |= bit; off |= bit; }
+    }
+    ++s.gen;
+    return off;
+}
+
+bool start_fire(State& s, float delay) {
+    if (s.fire != crashfx::kNoFire) return false;
+    s.fire = crashfx::kSmoulder;
+    s.fire_age = -std::max(delay, 0.0f);
+    ++s.gen;
+    return true;
+}
 
 bool landing(State& s, float dv, unsigned mask, float toughness, float hp_per_ms) {
     bool changed = false;
