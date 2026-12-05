@@ -4,6 +4,9 @@
 //   light_vis_tiles.comp   the screen tiles that hold pixels the lighting pass lights, as a list
 //   light_vis.comp         one work group a listed tile: the rays. At the quarter rate one pixel of
 //                          each 2 x 2 a frame, in turn (engine/light_vis_rule.h lv_phase)
+//   light_vis_pick.comp    (quarter rate) the lamps' pick for the same traced pixel: the light tree's walk,
+//                          the sprites' sum, the neighbour reuse - the lighting pass takes it for the 2 x 2
+//                          round it and traces the lamps' shadow rays itself (VIBE_LV_LAMPS=0: off)
 //   light_vis_join.comp    (quarter rate) every pixel of the listed tiles gets a value: its own sample,
 //                          else last frame's where the surface was - held between this frame's samples
 //                          round it, so nothing trails - else the join of those samples
@@ -16,6 +19,7 @@
 
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/settings_types.h"
+#include "engine/vk_engine/render/light_vis_lamps.h"
 #include "engine/light_vis_rule.h"
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"
@@ -32,9 +36,9 @@ struct Img { VkImage image = VK_NULL_HANDLE; VmaAllocation alloc = nullptr; VkIm
 
 struct LightVis {
     VkDevice   dev = VK_NULL_HANDLE;
-    VkPipeline tiles = VK_NULL_HANDLE, trace = VK_NULL_HANDLE, join = VK_NULL_HANDLE;
+    VkPipeline tiles = VK_NULL_HANDLE, trace = VK_NULL_HANDLE, join = VK_NULL_HANDLE, pick = VK_NULL_HANDLE;
     bool       failed = false;
-    Img        a[2], b[2], key[2], raw_a, raw_b, raw_k, dummy;
+    Img        a[2], b[2], key[2], raw_a, raw_b, raw_k, sel, spr, dummy, dummy_u;
     VkBuffer   list = VK_NULL_HANDLE, dummy_buf = VK_NULL_HANDLE;
     VmaAllocation list_alloc = nullptr, dummy_buf_alloc = nullptr;
     VkExtent2D ext{ 0, 0 };
@@ -49,11 +53,11 @@ int env_switch(const char* v, bool setting) {
     return v[0] != '0' ? 1 : 0;
 }
 
-bool make_image(VmaAllocator al, VkExtent2D e, Img& o) {
+bool make_image(VmaAllocator al, VkExtent2D e, Img& o, VkFormat fmt = VK_FORMAT_R16G16B16A16_SFLOAT) {
     VkImageCreateInfo ici{};
     ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     ici.imageType = VK_IMAGE_TYPE_2D;
-    ici.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    ici.format = fmt;
     ici.extent = { e.width, e.height, 1 };
     ici.mipLevels = 1; ici.arrayLayers = 1;
     ici.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -85,6 +89,7 @@ bool make_buffer(VmaAllocator al, VkDeviceSize size, VkBuffer& b, VmaAllocation&
 void free_pictures(VmaAllocator al) {
     for (int i = 0; i < 2; ++i) { free_image(al, g.a[i]); free_image(al, g.b[i]); free_image(al, g.key[i]); }
     free_image(al, g.raw_a); free_image(al, g.raw_b); free_image(al, g.raw_k);
+    free_image(al, g.sel); free_image(al, g.spr);
     if (g.list) vmaDestroyBuffer(al, g.list, g.list_alloc);
     g.list = VK_NULL_HANDLE; g.list_alloc = nullptr;
     g.ext = { 0, 0 }; g.mode = -1;
@@ -138,12 +143,15 @@ void light_vis_prepare(VkDevice dev, VmaAllocator al, VkCommandBuffer cb, VkPipe
         make_image(al, { 8, 8 }, g.dummy);
         make_buffer(al, 256, g.dummy_buf, g.dummy_buf_alloc);
         vkinit::transition_image(cb, g.dummy.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+        make_image(al, { 8, 8 }, g.dummy_u, VK_FORMAT_R32G32B32A32_UINT);
+        vkinit::transition_image(cb, g.dummy_u.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     }
     if (g.frame_mode > 0 && !g.trace && !g.failed) {
         g.tiles = make_pipeline(cache, layout, "light_vis_tiles.comp.spv");
         g.trace = make_pipeline(cache, layout, "light_vis.comp.spv");
         g.join  = make_pipeline(cache, layout, "light_vis_join.comp.spv");
-        if (!g.tiles || !g.trace || !g.join) {
+        g.pick  = make_pipeline(cache, layout, "light_vis_pick.comp.spv");
+        if (!g.tiles || !g.trace || !g.join || !g.pick) {
             g.failed = true; g.frame_mode = 0;
             log::info("[light-vis] the pass's pipelines could not be made: the lighting traces in its own pixels");
         }
@@ -159,6 +167,7 @@ void light_vis_prepare(VkDevice dev, VmaAllocator al, VkCommandBuffer cb, VkPipe
         if (g.mode == 2) ok = ok && make_image(al, ext, g.key[i]);
     }
     if (g.mode == 2) ok = ok && make_image(al, ext, g.raw_a) && make_image(al, ext, g.raw_b) && make_image(al, ext, g.raw_k);
+    if (g.mode == 2) ok = ok && make_image(al, ext, g.sel, VK_FORMAT_R32G32B32A32_UINT) && make_image(al, ext, g.spr);
     const VkDeviceSize n_tiles = VkDeviceSize(lv::tiles_across(int(ext.width), 3)) * VkDeviceSize(lv::tiles_across(int(ext.height), 3));
     ok = ok && make_buffer(al, (8 + n_tiles) * sizeof(uint32_t), g.list, g.list_alloc);
     if (!ok) {
@@ -180,6 +189,8 @@ void light_vis_prepare(VkDevice dev, VmaAllocator al, VkCommandBuffer cb, VkPipe
         };
         for (int i = 0; i < 2; ++i) { init(g.a[i], none); init(g.b[i], none); init(g.key[i], nokey); }
         init(g.raw_a, none); init(g.raw_b, none); init(g.raw_k, nokey);
+        VkClearColorValue nosel{};      // (the choice: no stamp - never this frame's)
+        init(g.sel, nosel); init(g.spr, nosel);
     }
     log::infof("[light-vis] %s, %ux%u (%d-pixel tiles)", g.mode == 2 ? "quarter rate" : "full rate", ext.width, ext.height, g.mode == 2 ? 16 : 8);
 }
@@ -190,6 +201,12 @@ void light_vis_bindings(VkImageView views[9], VkBuffer& list) {
     views[0] = v(g.a[0]); views[1] = v(g.b[0]); views[2] = v(g.a[1]); views[3] = v(g.b[1]);
     views[4] = v(g.raw_a); views[5] = v(g.raw_b); views[6] = v(g.key[0]); views[7] = v(g.key[1]); views[8] = v(g.raw_k);
     list = g.list ? g.list : g.dummy_buf;
+}
+
+// The views of bindings 43 (the lamps' pick, rgba32ui) and 44 (the sprites' sum).
+void light_vis_pick_bindings(VkImageView views[2]) {
+    views[0] = g.sel.view ? g.sel.view : g.dummy_u.view;
+    views[1] = g.spr.view ? g.spr.view : g.dummy.view;
 }
 
 // Records the pass (the lighting pass's set and push constants are bound by the caller's values).
@@ -224,6 +241,12 @@ bool light_vis_dispatch(VkCommandBuffer cmd, VkPipelineLayout layout, VkDescript
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.trace);
     vkCmdDispatchIndirect(cmd, g.list, 0);
+    // (the lamps' pick: the same list, the same traced pixels; it writes pictures of its own and the reuse buffer)
+    static const char* e_lamps = std::getenv("VIBE_LV_LAMPS");        // 0: the lamps' pick not in the visibility pass - every pixel of the lighting pass chooses its lights itself (as before 2026-12-05 evening)
+    if (quarter && !(e_lamps && e_lamps[0] == '0')) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.pick);
+        vkCmdDispatchIndirect(cmd, g.list, 0);
+    }
     if (quarter) {
         barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
@@ -231,7 +254,7 @@ bool light_vis_dispatch(VkCommandBuffer cmd, VkPipelineLayout layout, VkDescript
         vkCmdDispatchIndirect(cmd, g.list, 4 * sizeof(uint32_t));
     }
     barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);      // (write: the lighting pass stores into the reuse buffer the pick wrote)
     g.ran = true;
     return true;
 }
@@ -239,10 +262,10 @@ bool light_vis_dispatch(VkCommandBuffer cmd, VkPipelineLayout layout, VkDescript
 void light_vis_destroy(VkDevice dev, VmaAllocator al) {
     if (!g.dev) g.dev = dev;
     free_pictures(al);
-    free_image(al, g.dummy);
+    free_image(al, g.dummy); free_image(al, g.dummy_u);
     if (g.dummy_buf) vmaDestroyBuffer(al, g.dummy_buf, g.dummy_buf_alloc);
     g.dummy_buf = VK_NULL_HANDLE; g.dummy_buf_alloc = nullptr;
-    for (VkPipeline* p : { &g.tiles, &g.trace, &g.join }) { if (*p) vkDestroyPipeline(dev, *p, nullptr); *p = VK_NULL_HANDLE; }
+    for (VkPipeline* p : { &g.tiles, &g.trace, &g.join, &g.pick }) { if (*p) vkDestroyPipeline(dev, *p, nullptr); *p = VK_NULL_HANDLE; }
     g.failed = false;
 }
 

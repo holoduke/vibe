@@ -491,11 +491,16 @@ int vl_reuse(vec3 p, vec3 n, vec3 v, vec2 prev_px, int sel, float p_own, float w
     return y;
 }
 // Keep this pixel's pick for the next frame (one pixel of each 2 x 2 writes). li < 0: none.
+// (vl_reuse_store_q: into the half-resolution pixel q whichever pixel of its 2 x 2 picked - the visibility pass's
+//  pick, light_vis_pick.comp, is made by the 2 x 2's traced pixel, which goes round)
+void vl_reuse_store_q(ivec2 q, vec3 p, vec3 n, int li, float W, float M);
 void vl_reuse_store(ivec2 px, vec3 p, vec3 n, int li, float W, float M) {
     if (((px.x | px.y) & 1) != 0) return;
+    vl_reuse_store_q(px >> 1, p, n, li, W, M);
+}
+void vl_reuse_store_q(ivec2 q, vec3 p, vec3 n, int li, float W, float M) {
     int r = vl_region();
     ivec2 dims = vl_reg[r].head3.zw;
-    ivec2 q = px >> 1;
     if (any(greaterThanEqual(q, dims))) return;
     int wr = scene.rt_flags.w % 3;
     uvec4 e = uvec4(0u);

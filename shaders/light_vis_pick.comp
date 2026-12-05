@@ -1,0 +1,119 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_ray_query : require
+// The visibility pass, the lamps' pick (the quarter rate only; vk_engine/render/light_vis.cpp; docs/ARCHITECTURE.md
+// "The visibility pass", the bullet of 2026-12-05 "the lamps' pick").
+// One work group a tile of the list, a thread the pixel of its 2 x 2 that light_vis.comp traced this frame (lv_phase).
+// It makes that pixel's choice of local lights exactly as the lighting pass made it in every pixel (light_list.glsl:
+// vl_select_ex - the light tree's walk, the light sprites' sum, the strongest found exactly and one of the rest -
+// and vl_reuse, the neighbour reuse over last frame's picks), keeps the pick of the rest for the next frame's
+// reuse (one shadow ray: its weight is 0 when the lamp is not seen), and leaves the choice in two pictures. The
+// lighting pass (deferred_lighting.frag lv_sel_take) takes it for the pixels round it whose surface is this one's;
+// it traces the shadow rays of the lights itself, in every pixel, every frame: a shadow cannot lag.
+// The same descriptor set as the lighting pass (its bindings, plus 33..44).
+#include "depth_conv.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "scene_ubo.glsl"
+layout(set = 0, binding = 1) uniform accelerationStructureEXT topLevelAS;
+layout(set = 0, binding = 2) uniform sampler2D u_gbuffer0;
+layout(set = 0, binding = 3) uniform sampler2D u_gbuffer1;
+layout(set = 0, binding = 4) uniform sampler2D u_depth;
+layout(set = 0, binding = 19) uniform sampler2D u_leaf_atlas;
+#define LEAF_ATLAS u_leaf_atlas
+layout(push_constant) uniform PC {
+    mat4 inv_vp;
+    mat4 prev_vp;
+    vec4 light_pos[4];
+    vec4 light_col[4];
+} pc;
+layout(set = 0, binding = 43, rgba32ui) uniform writeonly uimage2D u_lv_sel;     // the choice (light_vis_common.glsl lv_sel_*)
+layout(set = 0, binding = 44, rgba16f) uniform writeonly image2D u_lv_spr;      // the light sprites' sum (light x N.L)
+layout(set = 0, binding = 41, std430) readonly buffer LvTiles {
+    uint lv_dx, lv_dy, lv_dz, lv_count;
+    uint lv_jx, lv_jy, lv_jz, lv_pad;
+    uint lv_tile[];
+};
+#include "light_vis_common.glsl"
+#include "dl_rays.glsl"
+#include "dl_vis.glsl"
+#define VL_SET 0
+#define VL_BINDING 26
+#define VL_REUSE_BINDING 31
+#include "light_list.glsl"
+
+void main() {
+    uint ti = gl_WorkGroupID.y * kLvRow + gl_WorkGroupID.x;
+    if (ti >= lv_count) return;
+    int   frame = scene.rt_flags.w;
+    ivec2 px = lv_tile_xy(lv_tile[ti]) * 16 + ivec2(gl_LocalInvocationID.xy) * 2 + lv_phase(frame);
+    ivec2 size = ivec2(scene.viewport.xy + 0.5);
+    if (px.x >= size.x || px.y >= size.y) return;
+
+    // The lighting pass's own start (deferred_lighting.frag dl_main - KEEP IN STEP).
+    vec2  fragc = vec2(px) + 0.5;
+    vec2  uv = fragc * scene.viewport.zw;
+    float z = dz_std(texture(u_depth, uv).r);
+    vec4  g0 = texture(u_gbuffer0, uv);
+    int   material_id = int(g0.a * 255.0 + 0.5);
+    if (!vl_on() || !lv_lit_pixel(material_id, g0.rgb, z) || FLAT_OBJECTS) { imageStore(u_lv_sel, px, uvec4(0u)); return; }
+    vec4  g1 = texture(u_gbuffer1, uv);
+    vec4  world4 = pc.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(z), 1.0);
+    vec3  world_pos = world4.xyz / world4.w;
+    vec3  N = octa_decode(g1.xy);
+    vec3  Vv = normalize(scene.camera_pos.xyz - world_pos);
+
+    // The choice (deferred_lighting.frag "Local lights" - KEEP IN STEP: the same values for the same pixel).
+    int   sh_i[4] = int[4](-1, -1, -1, -1);
+    float sh_w[4] = float[4](1.0, 1.0, 1.0, 1.0);
+    int   vl_pk = -1;
+    float vl_pk_M = 1.0;
+    int K = vl_K();
+    if (K < 0) K = (scene.rt_flags.x & 2) != 0 ? 1 : 2;
+    vec3 vl_spr; float vl_ws, vl_pp;
+    int n_shade = vl_select_ex(world_pos, N, Vv, K, vl_ign(fragc, frame, 0.0),
+                               vl_ign(fragc, frame * 5, 23.0), sh_i, sh_w, vl_spr, vl_pk, vl_ws, vl_pp);
+    bool ru = vl_reuse_on();
+    if (vl_pk >= 0 && ru) {
+        vec4 pclip = pc.prev_vp * vec4(world_pos, 1.0);
+        vec2 ppx = pclip.w > 1e-3 ? ((pclip.xy / pclip.w) * 0.5 + 0.5) * scene.viewport.xy : fragc;
+        float W_r;
+        int y = vl_reuse(world_pos, N, Vv, ppx, sh_i[vl_pk], vl_pp, vl_ws, sh_i, vl_pk,
+                         vl_ign(fragc, frame * 7, 29.0), vl_ign(fragc, frame * 11, 31.0), W_r, vl_pk_M);
+        if (y >= 0) { sh_i[vl_pk] = y; sh_w[vl_pk] = W_r; }
+    }
+    // The pick of the rest, for the next frame's neighbours: its weight, 0 when its shadow ray is blocked (the
+    // lighting pass's ray toward the same point of the lamp - the same seed - for this pixel).
+    if (ru) {
+        bool vis = true;
+        if (vl_pk >= 0) {
+            VlLight Lr = vl_light(sh_i[vl_pk]);
+            vec3 ld; float d;
+            vec3 lc = vl_at(Lr, world_pos, ld, d);
+            int lfl = vl_flags(Lr);
+            if (dot(lc, lc) > 1e-12 && (lfl & VL_FLAG_SHADOW) != 0) {
+                bool  person = material_id == 4 || material_id == 9 || material_id == 10 || material_id == 11;
+                bool  leafy = g1.a > 0.83;
+                bool  foliage = leafy || (g1.a > 0.17 && g1.a < 0.5);
+                DlSurf S = dl_surface(uv, fragc, z, world_pos, N, material_id, foliage, leafy, foliage && !leafy,
+                                      person && scene.people_info.y < 0.5);
+                if ((lfl & VL_FLAG_GLOW) != 0) {
+                    if (0.3 + 0.7 * dot(N, ld) > 0.0)
+                        vis = !any_hit_m(S.wp_safe + N * 0.06, ld, max(d - 0.3, 0.05), 0x01u);
+                } else if (dot(N, ld) > 0.0) {
+                    float tsh;
+                    vec3 dsh = vl_shadow_ray(world_pos, Lr.pos_reach.xyz, Lr.col_size.w, vl_ign(fragc, frame, 1.0 + float(vl_pk) * 3.0),
+                                             vl_ign(fragc, frame * 3, 2.0 + float(vl_pk) * 3.0), tsh);
+                    vis = !any_hit_m(S.wp_safe + N * 0.06, dsh, tsh, 0x01u);
+                }
+            }
+        }
+        vl_reuse_store_q(px >> 1, world_pos, N, vl_pk >= 0 ? sh_i[vl_pk] : -1, vl_pk >= 0 && vis ? sh_w[vl_pk] : 0.0, vl_pk_M);
+    }
+    // (the pick's weight times its target value here: a pixel that takes the pick divides by the target value at its
+    //  own surface - the weight was made for this one; as it stood it lit a neighbour where the light is stronger
+    //  by up to 8 times its share: specks on the station's ceiling)
+    float pk_s = vl_pk >= 0 ? sh_w[vl_pk] * vl_weight(vl_light(sh_i[vl_pk]), world_pos, N, Vv) : 0.0;
+    imageStore(u_lv_sel, px, uvec4(lv_sel_ids(sh_i[0], sh_i[1]), lv_sel_ids(sh_i[2], sh_i[3]),
+                                   lv_sel_head(frame, n_shade, vl_pk), floatBitsToUint(pk_s)));
+    imageStore(u_lv_spr, px, vec4(vl_spr, 0.0));
+}

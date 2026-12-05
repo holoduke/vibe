@@ -4305,6 +4305,34 @@ term for one pixel of each 2 x 2 a frame, in turn, and dispatches its shadow / o
   the picked lights over; at the quarter rate the four pixels of a block would share one selection. Also not done:
   the ground's own shadow rays (`terrain_rm_main_light.glsl`, the sun cache), the contact-shadow march, the reflection ray.
 - Hooks: `VIBE_LV_TILES`, `VIBE_LV_QUARTER`. Log line `[light-vis] quarter rate, WxH (16-pixel tiles)` when the pictures are made.
+- **[lamps 2026-12-05, evening] The lamps' PICK moved into the pass, their shadow rays did not.** Measured first (station
+  at night, Ray Reconstruction, 1280 x 720, lighting pass 4.2 ms): the whole local-light block costs 1.9 ms, but its
+  shadow rays only **0.24** (`VIBE_TEST_NO_LAMP_SHADOW=1`: every light of the list without its shadow flag) and the
+  neighbour reuse 0.56 (`VIBE_NO_LIGHT_REUSE=1`); the rest is the light tree's walk (`vl_select_ex`) and the shading.
+  The line in "Night against day" above ("the rest is the pick's shadow ray") was wrong. So the rays stay in the
+  lighting pass - every pixel, every frame, as before: no carried value for a lamp's shadow, nothing that can trail
+  behind a car, a person or a moving headlight - and the CHOICE of lights goes to the quarter rate:
+  - `shaders/light_vis_pick.comp` (dispatched over the same tile list right after `light_vis.comp`, quarter rate
+    only): for the traced pixel of each 2 x 2, `vl_select_ex` + `vl_reuse` exactly as the lighting pass made them
+    (same seeds), the pick of the rest's shadow ray for the reuse store (`vl_reuse_store_q`: the half-resolution entry
+    of its 2 x 2, whichever pixel traced), and the result in two pictures (binding 43 `rgba32ui`: ids, head with the
+    frame's stamp, the pick's weight x its target value; 44: the light sprites' sum).
+  - `deferred_lighting.frag lv_sel_take`: a pixel takes the choice of the most alike of this frame's four traced
+    pixels round it (`lv_sel_w`: the join's depth / normal weight >= 0.3, near before far; `engine/light_vis_rule.h
+    sel_choose`), divides the pick's stored weight by the pick's target value at its own surface (as stored it was
+    the traced pixel's - specks where the light is stronger), and joins the four samples' sprite sums, leaving out one
+    far brighter than the others (`lv_spr_outlier`: the sum is drawn by cluster; one rare draw copied over a 2 x 2
+    stood as a speck on the canopy's ceiling under Ray Reconstruction). None alike: it chooses for itself, as before
+    (and stores its own pick at the even pixel, as before).
+  - Measured (light_vis + deferred_lighting marks, ms, one run each, 6 samples): station night RR 4.84 -> 3.86, FSR
+    path night 4.65 -> 3.45; by day RR 3.07 -> 2.90, FSR 2.50 -> 2.37 (no slower by day). Pan 2 rad/s at night RR
+    3.91 -> 3.23, FSR 3.23 -> 2.40. The pick pass itself is ~0.3 ms of the light_vis mark at night.
+  - Looked at, off against on (`build/trshot/lamps_*`): the night station (`lamps_ni_off/on.png`, crops
+    `lamps_ni_pair_*.png`), the jeep with its lights on driving onto the forecourt toward the lit mart
+    (`lamps_car_t1..t3_off/on.png`: the bollards' and posts' headlight shadows the same), a 2 rad/s pan at night on
+    both paths (`lamps_ni_pan_*`, `lamps_ni_fsr_pan_*`). Stills only.
+  - `VIBE_LV_LAMPS=0`: the pick back in every pixel of the lighting pass (the pass still runs). Tests `[lightvis]`
+    (the record's packing, the choice of sample, the sprite outlier).
 
 ### The renderer round of 2026-12-04: measured first, then three fixes
 

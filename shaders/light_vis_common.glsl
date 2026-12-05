@@ -91,4 +91,35 @@ vec3 lv_unoct(vec2 e) {
 // sun's tint r and b (its luminance is 1, so g follows). Picture B: the bent cone's turn, the distance
 // to what blocks the sun.
 vec3 lv_tint_unpack(vec2 rb) { return vec3(rb.x, (1.0 - 0.2126 * rb.x - 0.0722 * rb.y) / 0.7152, rb.y); }
+
+// THE LAMPS' PICK, SHARED IN 2 x 2 (2026-12-05; light_vis_pick.comp writes it, deferred_lighting.frag lv_sel_take
+// reads it): the local lights picked for the traced pixel of each 2 x 2 (vl_select_ex + the neighbour reuse),
+// taken by the pixels round it. Their shadow rays stay in the lighting pass, every pixel, every frame.
+// The record (rgba32ui): x, y the light ids + 1 (two a word; 0 none), z the head (this frame's stamp + 1, how many,
+// which of them is the pick of the rest + 1), w the pick's weight (float bits). Beside it (rgba16f) the light
+// sprites' sum.
+const float kLvSelMinW = 0.3;      // a sample whose join weight is under this is another surface: its pick is not taken
+uint lv_sel_ids(int a, int b) { return uint(a + 1) | (uint(b + 1) << 16); }
+int  lv_sel_id(uint word, int k) { return int((word >> (16 * k)) & 0xFFFFu) - 1; }
+uint lv_sel_head(int frame, int n, int pick) { return uint((frame & 63) + 1) | (uint(n) << 8) | (uint(pick + 1) << 12); }
+bool lv_sel_now(uint head, int frame) { return (head & 255u) == uint((frame & 63) + 1); }
+int  lv_sel_count(uint head) { return int((head >> 8) & 15u); }
+int  lv_sel_pick(uint head) { return int((head >> 12) & 15u) - 1; }
+// The weight a sample lends its pick by: alike (join weight) x near (each axis 1 - d / 3, d in pixels: -1 .. 2).
+float lv_sel_w(float w_join, vec2 d) {
+    return w_join >= kLvSelMinW ? w_join * (1.0 - abs(d.x) / 3.0) * (1.0 - abs(d.y) / 3.0) : 0.0;
+}
+// Of the alike samples' light-sprite sums (luminance l, weight w > 0 alike): the one to leave out of their join -
+// with three or more alike, the brightest when it is over twice the others' mean (+ 0.002); else -1.
+int lv_spr_outlier(float l[4], float w[4]) {
+    int n = 0, hi = -1; float sl = 0.0, sw = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        if (!(w[i] > 0.0)) continue;
+        ++n; sl += l[i] * w[i]; sw += w[i];
+        if (hi < 0 || l[i] > l[hi]) hi = i;
+    }
+    if (n < 3) return -1;
+    float rest = (sl - l[hi] * w[hi]) / max(sw - w[hi], 1e-6);
+    return l[hi] > 2.0 * rest + 0.002 ? hi : -1;
+}
 #endif

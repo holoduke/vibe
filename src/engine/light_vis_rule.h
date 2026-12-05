@@ -78,4 +78,42 @@ inline float join_w(float d_px, float d_s, float n_dot) {
     return wz * c * c;
 }
 
+// THE LAMPS' PICK, SHARED IN 2 x 2 (2026-12-05): light_vis_pick.comp picks the local lights (light_list.glsl
+// vl_select_ex + the neighbour reuse) for the traced pixel of each 2 x 2; the lighting pass takes that pick for
+// the pixels round it (and still traces their shadow rays itself, every pixel, every frame). The record: two
+// words of light ids (+1; 0 none), a head (this frame's stamp + 1, how many, which is the pick of the rest),
+// the pick's weight.
+constexpr float kSelMinW = 0.3f;     // a sample whose join weight (depth, normal) is under this is another surface: not taken
+inline uint32_t sel_ids(int a, int b) { return uint32_t(a + 1) | (uint32_t(b + 1) << 16); }
+inline int      sel_id(uint32_t word, int k) { return int((word >> (16 * k)) & 0xFFFFu) - 1; }
+inline uint32_t sel_head(int frame, int n, int pick) { return uint32_t((frame & 63) + 1) | (uint32_t(n) << 8) | (uint32_t(pick + 1) << 12); }
+inline bool     sel_now(uint32_t head, int frame) { return (head & 255u) == uint32_t((frame & 63) + 1); }
+inline int      sel_count(uint32_t head) { return int((head >> 8) & 15u); }
+inline int      sel_pick(uint32_t head) { return int((head >> 12) & 15u) - 1; }
+// Which of this frame's four samples round a pixel lends its pick: the most alike (join weight) x the
+// nearest (each axis 1 - d / 3, d in pixels: -1 .. 2); -1 when none is alike enough - the pixel picks for itself.
+inline int sel_choose(const float w_join[4], const float dx[4], const float dy[4]) {
+    int best = -1; float bw = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        if (!(w_join[i] >= kSelMinW)) continue;
+        const float w = w_join[i] * (1.0f - std::fabs(dx[i]) / 3.0f) * (1.0f - std::fabs(dy[i]) / 3.0f);
+        if (w > bw) { bw = w; best = i; }
+    }
+    return best;
+}
+// Of the alike samples' light-sprite sums (luminance l, weight w > 0 alike): the one to leave out of their join -
+// with three or more alike, the brightest when it is over twice the others' mean (+ 0.002); else -1. (The sum is
+// drawn by cluster: a rare draw scaled up, copied round its 2 x 2, stood as a speck under Ray Reconstruction.)
+inline int spr_outlier(const float l[4], const float w[4]) {
+    int n = 0, hi = -1; float sl = 0.0f, sw = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        if (!(w[i] > 0.0f)) continue;
+        ++n; sl += l[i] * w[i]; sw += w[i];
+        if (hi < 0 || l[i] > l[hi]) hi = i;
+    }
+    if (n < 3) return -1;
+    const float rest = (sl - l[hi] * w[hi]) / std::max(sw - w[hi], 1e-6f);
+    return l[hi] > 2.0f * rest + 0.002f ? hi : -1;
+}
+
 } // namespace vibe::lv

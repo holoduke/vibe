@@ -13,6 +13,7 @@
 #include "engine/vk_engine/state/sun_shadow.h"
 #include "engine/vk_engine/state/atmosphere.h"
 #include "engine/vk_engine/state/lights.h"
+#include "engine/vk_engine/render/light_vis_lamps.h"
 #include "engine/vk_pipelines.h"
 
 #include <algorithm>
@@ -55,7 +56,7 @@ void VulkanEngine::init_deferred_lighting() {
         // SAD gap on indoor / shadow-side surfaces. Image is in GENERAL
         // layout when cube.frag writes via imageStore — sampler2D reads
         // are allowed from GENERAL.
-        VkDescriptorSetLayoutBinding b[43]{};
+        VkDescriptorSetLayoutBinding b[45]{};
         b[0].binding = 0;
         b[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         b[0].descriptorCount = 1;
@@ -139,11 +140,13 @@ void VulkanEngine::init_deferred_lighting() {
         for (int i = 33; i < 41; ++i) { b[i] = b[9]; b[i].binding = uint32_t(i); }
         b[41] = b[16]; b[41].binding = 41;
         b[42] = b[9]; b[42].binding = 42;
+        b[43] = b[9]; b[43].binding = 43;      // (the lamps' pick of each 2 x 2's traced pixel, rgba32ui, and its sprites' sum: light_vis_pick.comp)
+        b[44] = b[9]; b[44].binding = 44;
         for (auto& e : b) e.stageFlags |= VK_SHADER_STAGE_COMPUTE_BIT;
         VkDescriptorSetLayoutCreateInfo dlci{
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .pNext = nullptr, .flags = 0,
-            .bindingCount = 43, .pBindings = b,
+            .bindingCount = 45, .pBindings = b,
         };
         vk_check(vkCreateDescriptorSetLayout(device_, &dlci, nullptr,
                                               &deferred_lighting_desc_layout_),
@@ -177,7 +180,7 @@ void VulkanEngine::init_deferred_lighting() {
             { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,             1 },
             { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1 },
             { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     23 + uint32_t(kTextureCount) },
-            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              14 },
+            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              16 },
             { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             8 },
         };
         VkDescriptorPoolCreateInfo pci{
@@ -467,18 +470,26 @@ void VulkanEngine::render_deferred_lighting(VkCommandBuffer cmd) {
         light_vis_bindings(lv_views, lv_list);
         VkDescriptorImageInfo lv_ii[9];
         VkDescriptorBufferInfo lv_bi{ lv_list, 0, VK_WHOLE_SIZE };
-        VkWriteDescriptorSet lw[10]{};
+        VkWriteDescriptorSet lw[12]{};
         for (int i = 0; i < 9; ++i) {
             lv_ii[i] = { VK_NULL_HANDLE, lv_views[i], VK_IMAGE_LAYOUT_GENERAL };
             lw[i] = w[9]; lw[i].dstBinding = uint32_t(i < 8 ? 33 + i : 42); lw[i].pImageInfo = &lv_ii[i];
             sig = (sig ^ uint64_t(reinterpret_cast<uintptr_t>(lv_views[i]))) * 1099511628211ull;
         }
         lw[9] = w[25]; lw[9].dstBinding = 41; lw[9].pBufferInfo = &lv_bi;
+        VkImageView sel_views[2];      // (43, 44: the lamps' pick - render/light_vis_lamps.h)
+        light_vis_pick_bindings(sel_views);
+        VkDescriptorImageInfo sel_ii[2];
+        for (int i = 0; i < 2; ++i) {
+            sel_ii[i] = { VK_NULL_HANDLE, sel_views[i], VK_IMAGE_LAYOUT_GENERAL };
+            lw[10 + i] = w[9]; lw[10 + i].dstBinding = uint32_t(43 + i); lw[10 + i].pImageInfo = &sel_ii[i];
+            sig = (sig ^ uint64_t(reinterpret_cast<uintptr_t>(sel_views[i]))) * 1099511628211ull;
+        }
         sig = (sig ^ uint64_t(reinterpret_cast<uintptr_t>(lv_list))) * 1099511628211ull;
         if (sig != deferred_desc_sig_) {
             wait_gpu_frames_idle();   // the in-flight frame may still use the set
             vkUpdateDescriptorSets(device_, 32, w, 0, nullptr);
-            vkUpdateDescriptorSets(device_, 10, lw, 0, nullptr);
+            vkUpdateDescriptorSets(device_, 12, lw, 0, nullptr);
             deferred_desc_sig_ = sig;
         }
     }

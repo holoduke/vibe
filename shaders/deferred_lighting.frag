@@ -411,6 +411,61 @@ bool lv_fetch(ivec2 px, out vec4 a, out vec4 b) {
     else                                   { a = imageLoad(u_lv_a0, px); b = imageLoad(u_lv_b0, px); }
     return a.y >= 0.0;
 }
+// THE LAMPS' PICK (2026-12-05; light_vis_pick.comp): at the quarter rate the local lights are chosen (the light
+// tree's walk, the sprites' sum, the neighbour reuse) for one pixel of each 2 x 2 a frame. A pixel takes the choice
+// of the most alike of this frame's four traced pixels round it (lv_sel_w: depth and normal; near before far) and
+// traces the lights' shadow rays itself, as before. None alike enough: it chooses for itself, as before.
+layout(set = 0, binding = 42, rgba16f) uniform readonly image2D u_lv_raw_k;      // the traced pixels' view depth, frame, normal
+layout(set = 0, binding = 43, rgba32ui) uniform readonly uimage2D u_lv_sel;     // their choice of lights
+layout(set = 0, binding = 44, rgba16f) uniform readonly image2D u_lv_spr;       // their light sprites' sum
+bool lv_sel_take(ivec2 px, vec3 world_pos, vec3 N, bool leafy, out int sh_i[4], out float sh_w[4], out int n, out vec3 spr) {
+    sh_i = int[4](-1, -1, -1, -1); sh_w = float[4](1.0, 1.0, 1.0, 1.0); n = 0; spr = vec3(0.0);
+    if ((scene.lp_flags.x & kLvQuarter) == 0) return false;
+    int   frame = scene.rt_flags.w;
+    ivec2 size = ivec2(scene.viewport.xy + 0.5);
+    float key = (scene.lp_vp * vec4(world_pos, 1.0)).w;
+    ivec2 q0 = lv_base(px, frame);
+    ivec2 best = ivec2(-1); float bw = 0.0;
+    vec3  spr_c[4]; float spr_wt[4], spr_l[4];
+    for (int i = 0; i < 4; ++i) {
+        ivec2 c = q0 + ivec2(i & 1, i >> 1) * 2;
+        spr_wt[i] = 0.0; spr_l[i] = 0.0; spr_c[i] = vec3(0.0);
+        if (c.x < 0 || c.y < 0 || c.x >= size.x || c.y >= size.y) continue;
+        vec4 ck = imageLoad(u_lv_raw_k, c);
+        if (!(ck.x > 0.0) || int(ck.y + 0.5) != (frame & 63)) continue;
+        float w = lv_sel_w(lv_join_w(key, ck.x, leafy ? 1.0 : dot(lv_unoct(ck.zw), N)), vec2(c - px));
+        if (w > bw) { bw = w; best = c; }
+        spr_wt[i] = w;
+        if (w > 0.0) { spr_c[i] = imageLoad(u_lv_spr, c).rgb; spr_l[i] = dot(spr_c[i], vec3(0.2126, 0.7152, 0.0722)); }
+    }
+    if (best.x < 0) return false;
+    uvec4 r = imageLoad(u_lv_sel, best);
+    if (!lv_sel_now(r.z, frame)) return false;
+    n = lv_sel_count(r.z);
+    int nl = vl_reg[vl_region()].head2.x;
+    for (int k = 0; k < 4; ++k) {
+        int id = lv_sel_id(k < 2 ? r.x : r.y, k & 1);
+        if (k < n && (id < 0 || id >= nl)) return false;      // (never so: a record of another frame's list)
+        sh_i[k] = id;
+    }
+    // (the pick of the rest: its weight was made for the traced pixel's surface - the record holds it times the
+    //  light's target value there; here it is divided by the target value at this pixel, capped as vl_select caps it)
+    int pk = lv_sel_pick(r.z);
+    if (pk >= 0 && pk < 4) {
+        float ph = vl_weight(vl_light(sh_i[pk]), world_pos, N, normalize(scene.camera_pos.xyz - world_pos));
+        sh_w[pk] = ph > 0.0 ? min(uintBitsToFloat(r.w) / ph, kVlPickCap) : 0.0;
+    }
+    // (the light sprites' sum: the join of the alike samples round the pixel, not the one sample's. The sum is drawn
+    //  by cluster - a far group of windows by one of them, scaled up -, and one sample's draw over its 2 x 2 was noise
+    //  in blocks, which the denoiser kept as detail. Diffuse, unshadowed light: the join of four is the same light.)
+    //  A sample far brighter than the others (lv_spr_outlier) is a rare draw scaled up: under Ray Reconstruction it
+    //  stood as a speck the size of the join on the station's ceiling at night. It is left out.
+    int   drop = lv_spr_outlier(spr_l, spr_wt);
+    vec3  spr_s = vec3(0.0); float spr_w = 0.0;
+    for (int i = 0; i < 4; ++i) if (i != drop) { spr_s += spr_c[i] * spr_wt[i]; spr_w += spr_wt[i]; }
+    spr = spr_s / max(spr_w, 1e-6);
+    return true;
+}
 
 void dl_main() {
     vec2 uv = vUv;
@@ -2026,7 +2081,12 @@ void dl_main() {
         bool  vl_pk_vis = true;
         float vl_pk_M = 1.0;
         bool  vl_ru_on = vl && vl_reuse_on();
-        if (vl) {
+        vec3  vl_spr_t;
+        if (vl && lv_sel_take(ivec2(gl_FragCoord.xy), world_pos, N, leafy, sh_i, sh_w, n_shade, vl_spr_t)) {
+            // (chosen by the visibility pass for this 2 x 2 - lv_sel_take; it also kept the pick for the reuse)
+            point_term += diff_albedo * vl_spr_t;
+            vl_ru_on = false;
+        } else if (vl) {
             // (all exactly when at most four reach here; else the strongest K + one stratified pick:
             //  light_list.glsl vl_select; with the light tree - every light of the world - also the
             //  light sprites, summed: vl_select_ex)

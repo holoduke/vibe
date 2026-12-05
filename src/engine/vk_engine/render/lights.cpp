@@ -550,13 +550,14 @@ void VulkanEngine::light_list_fill(SceneUBO& d) {
         static std::vector<VlLight> lit;
         static std::vector<uint64_t> mc;
         lit.resize(n); mc.resize(n);
+        static const bool no_lamp_shadow = env_on("VIBE_TEST_NO_LAMP_SHADOW");      // 1: no light of the list casts a shadow ray (to measure what the lamps' shadow rays cost)
         for (uint32_t k = 0; k < n; ++k) {
             const LightIn& L = all[mk[k].second];
             VlLight& o = lit[k];
             o.pos_reach = glm::vec4(L.pos, std::min(L.reach, 64.0f));
             o.col_size = glm::vec4(L.col, L.size);
             o.dir_cos = glm::vec4(L.cos_outer < -1.0f ? glm::vec3(0.0f) : L.dir, L.cos_outer);
-            o.info = glm::vec4(L.falloff, float(L.slot), float(L.flags), L.cos_inner);
+            o.info = glm::vec4(L.falloff, float(L.slot), float(no_lamp_shadow ? (L.flags & ~kVlShadow) : L.flags), L.cos_inner);
             mc[k] = mk[k].first;
         }
         static TreeBuild tb;

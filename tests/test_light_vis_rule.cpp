@@ -146,3 +146,73 @@ TEST_CASE("this frame's samples are joined only along one surface", "[lightvis]"
     CHECK(join_w(10.0f, 10.0f, -0.3f) == 0.0f);
     CHECK(join_w(1.0f, 1.2f, 1.0f) < join_w(100.0f, 100.2f, 1.0f));      // the same step is a jump close by, nothing far off
 }
+
+TEST_CASE("the lamps' pick record keeps the ids, the count, the pick and this frame's stamp", "[lightvis]") {
+    const uint32_t w0 = sel_ids(0, 4095), w1 = sel_ids(17, -1);
+    CHECK(sel_id(w0, 0) == 0); CHECK(sel_id(w0, 1) == 4095);
+    CHECK(sel_id(w1, 0) == 17); CHECK(sel_id(w1, 1) == -1);
+    for (int f : { 0, 1, 63, 64, 1000 }) {
+        const uint32_t h = sel_head(f, 3, 2);
+        CHECK(sel_now(h, f)); CHECK_FALSE(sel_now(h, f + 1)); CHECK_FALSE(sel_now(h, f - 1));
+        CHECK(sel_count(h) == 3); CHECK(sel_pick(h) == 2);
+    }
+    CHECK(sel_pick(sel_head(5, 4, -1)) == -1);
+    CHECK(sel_count(sel_head(5, 0, -1)) == 0);
+    CHECK_FALSE(sel_now(0u, 0));            // a cleared picture is never this frame's (frame 0 included)
+    CHECK_FALSE(sel_now(0u, 64));
+}
+
+TEST_CASE("a pixel takes the pick of the most alike near sample, never one of another surface", "[lightvis]") {
+    // its own 2 x 2's traced pixel (offset 0 / -1) before the far ones (+2), at equal likeness
+    {
+        const float w[4] = { 1.0f, 1.0f, 1.0f, 1.0f }, dx[4] = { -1, 1, -1, 1 }, dy[4] = { 0, 0, 2, 2 };
+        CHECK(sel_choose(w, dx, dy) == 0);
+    }
+    {
+        const float w[4] = { 1.0f, 1.0f, 1.0f, 1.0f }, dx[4] = { 0, 2, 0, 2 }, dy[4] = { 0, 0, 2, 2 };
+        CHECK(sel_choose(w, dx, dy) == 0);  // the traced pixel itself
+    }
+    // the near sample on another surface (a depth edge): a farther one of this surface
+    {
+        const float w[4] = { 0.02f, 0.9f, 0.0f, 0.0f }, dx[4] = { 0, 2, 0, 2 }, dy[4] = { -1, -1, 1, 1 };
+        CHECK(sel_choose(w, dx, dy) == 1);
+    }
+    // a sample at the far corner still serves when it is the only one of this surface
+    {
+        const float w[4] = { 0.0f, 0.0f, 0.0f, 0.8f }, dx[4] = { -1, 1, -1, 1 }, dy[4] = { -1, -1, 1, 1 };
+        CHECK(sel_choose(w, dx, dy) == 3);
+        const float w2[4] = { 0.0f, 0.0f, 0.0f, 0.8f }, ex[4] = { -1, 2, -1, 2 }, ey[4] = { -1, -1, 2, 2 };
+        CHECK(sel_choose(w2, ex, ey) == 3);
+    }
+    // none alike enough: the pixel picks for itself
+    {
+        const float w[4] = { 0.29f, 0.1f, 0.0f, 0.05f }, dx[4] = { 0, 2, 0, 2 }, dy[4] = { 0, 0, 2, 2 };
+        CHECK(sel_choose(w, dx, dy) == -1);
+    }
+    CHECK(join_w(10.0f, 10.05f, 0.98f) >= kSelMinW);     // the same wall a pixel on: taken
+    CHECK(join_w(10.0f, 12.0f, 1.0f) < kSelMinW);        // a depth edge: not
+    CHECK(join_w(10.0f, 10.0f, 0.8f) < kSelMinW);        // a corner: not
+}
+
+TEST_CASE("a light-sprite sum far brighter than its alike neighbours is left out of their join", "[lightvis]") {
+    {
+        const float l[4] = { 0.10f, 0.11f, 0.09f, 0.10f }, w[4] = { 1, 1, 1, 1 };
+        CHECK(spr_outlier(l, w) == -1);     // the same light everywhere
+    }
+    {
+        const float l[4] = { 0.10f, 0.11f, 2.50f, 0.10f }, w[4] = { 1, 1, 1, 1 };
+        CHECK(spr_outlier(l, w) == 2);      // one rare draw scaled up
+    }
+    {
+        const float l[4] = { 0.10f, 2.50f, 0.0f, 0.0f }, w[4] = { 1, 1, 0, 0 };
+        CHECK(spr_outlier(l, w) == -1);     // two alike: no majority to tell
+    }
+    {
+        const float l[4] = { 0.0f, 0.0f, 0.0015f, 0.0f }, w[4] = { 1, 1, 1, 1 };
+        CHECK(spr_outlier(l, w) == -1);     // near dark: under the floor
+    }
+    {
+        const float l[4] = { 0.10f, 0.9f, 0.10f, 0.12f }, w[4] = { 1, 0, 1, 1 };
+        CHECK(spr_outlier(l, w) == -1);     // the bright one is another surface (weight 0): not counted
+    }
+}
