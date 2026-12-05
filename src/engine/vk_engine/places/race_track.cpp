@@ -206,6 +206,7 @@ void VulkanEngine::place_race_track() {
         if (no_break) put(S, name, at, fwd, solid); else put_loose(name, at, fwd, solid, src, kind);
     };
     const float hw = race_track::half_width(T[0]), verge = highway::kVerge * T->width;
+    constexpr float kTyreOff = 1.1f;      // (a tyre wall's stacks' middles: this far past the firm dirt's edge - tyre_walls.cpp)
     auto along_at = [&](float s, float d, glm::vec2& fwd) { const glm::vec3 c = race_track::at(*T, s, &fwd); return glm::vec2(c.x, c.z) + glm::vec2(-fwd.y, fwd.x) * d; };
     // (stretches already walled: no posts there)
     std::vector<glm::vec2> walled;      // s0, s1
@@ -217,13 +218,22 @@ void VulkanEngine::place_race_track() {
         if (c.r < 30.0f) {                                      // (the hairpins and the tightest bends)
             const float s0 = c.s0 - 10.0f, s1 = c.s1 + 12.0f;
             walled.push_back(glm::vec2(s0, s1));
-            for (float s = s0; s <= s1; s += 2.4f) {
-                glm::vec2 f; const glm::vec2 p = along_at(s, out * (verge + 2.2f), f);
-                // (2026-12-05: loose stacks of real tyres that a car scatters - places/tyre_walls.cpp; VIBE_TYRES_OLD=1 or
-                //  VIBE_NO_BREAK=1: the kit's solid piece, merged, as before)
-                if (tyre_walls::off() || no_break) put(along, "tyres", p, f, true);
-                else tyre_walls::add(p, f, out, [](float x, float z, const void* c) { return (*static_cast<const decltype(ground)*>(c))(x, z); }, &ground, world_.aabbs);
-                ++walls;
+            // (2026-12-05: loose stacks of real tyres that a car scatters - places/tyre_walls.cpp; VIBE_TYRES_OLD=1 or
+            //  VIBE_NO_BREAK=1: the kit's solid piece, merged, at the verge as before. Round 2: AT THE TRACK'S EDGE, as
+            //  a real track has them - the stacks' middles kTyreOff past the firm dirt (their faces 0.8 m past it), the
+            //  pieces 2.4 m apart along the wall itself, not along the line: the outside of a bend is longer)
+            if (tyre_walls::off() || no_break) {
+                for (float s = s0; s <= s1; s += 2.4f) { glm::vec2 f; const glm::vec2 p = along_at(s, out * (verge + 2.2f), f); put(along, "tyres", p, f, true); ++walls; }
+            } else {
+                glm::vec2 last(1e9f);
+                for (float s = s0; s <= s1; s += 0.1f) {
+                    glm::vec2 f; const glm::vec2 p = along_at(s, out * (hw + kTyreOff), f);
+                    if (glm::distance(p, last) < 2.4f) continue;
+                    last = p;
+                    if (tyre_walls::near_one(p, 2.3f)) continue;      // (where two bends' walls meet: no stack in another)
+                    tyre_walls::add(p, f, out, [](float x, float z, const void* c) { return (*static_cast<const decltype(ground)*>(c))(x, z); }, &ground, world_.aabbs);
+                    ++walls;
+                }
             }
         }
         if (c.r < 60.0f) {
@@ -256,6 +266,30 @@ void VulkanEngine::place_race_track() {
         const glm::vec3 b = put(in_paddock ? paddock : along, pr.kind, pr.p, f, pr.kind != "flag", pr.kind == "light" ? 0.25f : 0.10f);
         if (pr.kind == "light") lamp_lights_.push_back(b + glm::vec3(0.0f, 11.4f, 0.0f));
         ++props;
+    }
+    // (2026-12-05) TYRES IN FRONT OF WHAT A CAR MUST NOT HIT: a floodlight's mast, a shed, the gantry's legs within 9 m of
+    // the firm dirt get a wall of two pieces between them and the track, at the edge (or just before the thing, when it
+    // stands closer than that)
+    if (!(tyre_walls::off() || no_break)) {
+        int guarded = 0;
+        auto guard = [&](glm::vec2 at) {
+            race_track::Near n;
+            if (!race_track::nearest(*T, at.x, at.y, hw + 10.0f, n)) return;
+            const float e = std::abs(n.d) - hw;
+            if (e < 0.3f || e > 9.0f) return;
+            const float side = n.d > 0.0f ? 1.0f : -1.0f;
+            const float d = side * std::max(hw + 0.4f, std::min(hw + kTyreOff, std::abs(n.d) - 0.9f));
+            for (float ds : { -1.2f, 1.2f }) {
+                glm::vec2 f; const glm::vec2 p = along_at(n.s + ds, d, f);
+                if (tyre_walls::near_one(p, 2.3f)) continue;
+                tyre_walls::add(p, f, side, [](float x, float z, const void* c) { return (*static_cast<const decltype(ground)*>(c))(x, z); }, &ground, world_.aabbs);
+                ++walls;
+            }
+            ++guarded;
+        };
+        for (const race_track::Prop& pr : T->props) if (pr.kind != "flag") guard(pr.p);
+        { glm::vec2 f; const glm::vec2 p = along_at(s_start, 0.0f, f); const glm::vec2 r(-f.y, f.x); guard(p + r * 9.0f); guard(p - r * 9.0f); }
+        if (t_log()) log::infof("[track] tyre walls before %d things beside the track", guarded);
     }
     size_t tris = 0;
     for (Set* S : { &along, &paddock })

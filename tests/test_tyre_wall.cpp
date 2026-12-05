@@ -77,6 +77,17 @@ TEST_CASE("a tyre rolling on its edge on dirt runs out in some metres; one lying
     CHECK_FALSE(tw::lying_flat(axis, n));
 }
 
+TEST_CASE("a struck tyre leaves at most 0.85 of the car's speed along its way, the others 0.6", "[tyres]") {
+    const glm::vec3 car(11.0f, 0.0f, 0.0f);
+    const glm::vec3 a = tw::launch_cap(glm::vec3(16.0f, 2.0f, 3.0f), car, true);
+    CHECK(a.x == Catch::Approx(0.85f * 11.0f));
+    CHECK(a.y == 2.0f); CHECK(a.z == 3.0f);                   // (up and sideways: as the physics made them)
+    CHECK(tw::launch_cap(glm::vec3(16.0f, 0.0f, 0.0f), car, false).x == Catch::Approx(0.6f * 11.0f));
+    CHECK(tw::launch_cap(glm::vec3(4.0f, 0.0f, 0.0f), car, true).x == 4.0f);          // (slower already: left alone)
+    CHECK(tw::launch_cap(glm::vec3(-3.0f, 0.0f, 0.0f), car, true).x == -3.0f);
+    CHECK(tw::launch_cap(glm::vec3(16.0f, 0.0f, 0.0f), glm::vec3(0.5f, 0.0f, 0.0f), true).x == 16.0f);      // (no car moving: nothing)
+}
+
 TEST_CASE("a tyre is at rest after a still while; walls go back when nobody is near", "[tyres]") {
     tw::Rest r;
     const float dt = 1.0f / 60.0f;

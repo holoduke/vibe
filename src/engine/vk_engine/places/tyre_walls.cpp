@@ -49,6 +49,8 @@
 #include "engine/net/net_state.h"
 #include "engine/physics_world.h"
 #include "engine/terrain.h"
+#include "engine/region_tile.h"
+#include "npc/npc.h"
 #include "game/level.h"
 
 #include <algorithm>
@@ -177,7 +179,7 @@ struct Body {
     glm::mat4 xf{1.0f}, xf_prev{1.0f};
     glm::vec3 v{0.0f}, w{0.0f}, v_prev{0.0f};
     tw::Rest rest;
-    bool rest_told = false, active = false;
+    bool rest_told = false, active = false, rest_seen = false, moved_once = false;
     float kick_t = 0.0f, push_t = 0.0f;           // (a client's word of it to the host; the player's last push)
     glm::vec3 kick_v{0.0f};
 };
@@ -203,20 +205,39 @@ std::vector<Wall> g_walls;
 uint32_t g_stack_count = 0;
 bool g_built = false, g_failed = false;
 glm::vec3 g_eye(0.0f);
+glm::vec3 g_split_car_v(0.0f);         // (this frame: the car whose blow splits a stack - its speed caps the tyres')
+struct Other {
+    glm::vec3 cc{0.0f}, right{1, 0, 0}, fwd{0, 0, -1}, v{0.0f}, J{0.0f};
+    float hx = 1.0f, z0 = -2.0f, z1 = 2.0f, hl = 2.0f, ground = 0.0f, mass = 1400.0f;
+    int agent = -1; bool in_jolt = false;
+    // the gap from its box (on the ground plan) to a round of radius r at p, and the way out of the box toward p
+    float gap(glm::vec3 p, float r, glm::vec3& n) const {
+        const glm::vec3 d = p - cc;
+        const float lx = glm::dot(d, right), lz = glm::dot(d, fwd);
+        const float qx = glm::clamp(lx, -hx, hx), qz = glm::clamp(lz, -hl, hl);
+        glm::vec2 o(lx - qx, lz - qz);
+        const float ol = glm::length(o);
+        o = ol > 1e-4f ? o / ol : glm::vec2(0.0f, 1.0f);
+        n = glm::normalize(right * o.x + fwd * o.y + glm::vec3(0.0f, 1e-6f, 0.0f)); n.y = 0.0f;
+        return ol - r;
+    }
+};
+bool g_seated = false; const void* g_regions_seen = nullptr;      // (the feet put on the drawn ground, with these region tiles)
 
 // ---- ground patches
 struct Cell { std::shared_future<std::vector<float>> h; uint32_t body = 0; float idle = 0.0f; };
 std::map<std::pair<int, int>, Cell> g_cells;
 glm::vec2 cell_origin(int cx, int cz) { return glm::vec2(float(cx) * kCell - 4.0f, float(cz) * kCell - 4.0f); }
 float g_water = 0.0f;
+int   g_oct = 9;                         // the drawn ground's octaves (the terrain's own setting: the tyres lie on what is drawn)
 void cell_prefetch(int cx, int cz) {
     Cell& C = g_cells[{ cx, cz }];
     if (C.h.valid()) return;
     const glm::vec2 o = cell_origin(cx, cz);
-    const float wl = g_water;
-    C.h = std::async(std::launch::async, [o, wl]() {
+    const float wl = g_water; const int oct = g_oct;
+    C.h = std::async(std::launch::async, [o, wl, oct]() {
         std::vector<float> h(size_t(kPatchN * kPatchN));
-        for (int j = 0; j < kPatchN; ++j) for (int i = 0; i < kPatchN; ++i) h[size_t(j * kPatchN + i)] = world_ground_height(o.x + float(i), o.y + float(j), wl, 9);
+        for (int j = 0; j < kPatchN; ++j) for (int i = 0; i < kPatchN; ++i) h[size_t(j * kPatchN + i)] = world_ground_height(o.x + float(i), o.y + float(j), wl, oct);
         return h;
     }).share();
 }
@@ -229,6 +250,7 @@ namespace tyre_walls {
 
 bool off() { static const bool o = std::getenv("VIBE_TYRES_OLD") != nullptr; return o; }      // VIBE_TYRES_OLD=1: the race track's tyre walls as the old solid pieces (no loose tyres)
 int count() { return int(g_walls.size()); }
+bool near_one(glm::vec2 at, float r) { for (const Wall& W : g_walls) if (glm::distance(W.at, at) < r) return true; return false; }
 
 void add(glm::vec2 at, glm::vec2 fwd, float side, GroundFn ground, const void* ctx, std::vector<collision::AABB>& walk) {
     Wall W;
@@ -285,7 +307,7 @@ float ground_at(float x, float z) {
         auto H = [&](int i, int j) { return h[size_t(j * kPatchN + i)]; };
         return glm::mix(glm::mix(H(ix, iz), H(ix + 1, iz), tx), glm::mix(H(ix, iz + 1), H(ix + 1, iz + 1), tx), tz);
     }
-    return world_ground_height(x, z, g_water, 9);
+    return world_ground_height(x, z, g_water, g_oct);
 }
 }  // namespace
 
@@ -462,6 +484,9 @@ struct VulkanEngine::RoadBreakState::Tyres::Ops {
         const glm::vec3 com = foot + up * (0.5f * float(S.look.n) * tw::kStep);
         glm::vec3 vs[8], ws[8];
         tw::split(S.look.n, foot, up, com, S.body.v, S.body.w, dv, hit_h, vs, ws);
+        // (round 2: struck by a car - the tyres the bumper met leave at most 0.85 of its speed, those above 0.6)
+        if (glm::length(g_split_car_v) > 1.0f)
+            for (int k = 0; k < S.look.n; ++k) vs[k] = tw::launch_cap(vs[k], g_split_car_v, std::abs((float(k) + 0.5f) * tw::kStep - hit_h) < tw::kStep);
         free_body(S.body);
         S.split = true;
         Tyres& TY = Tyres::get();
@@ -527,7 +552,7 @@ struct VulkanEngine::RoadBreakState::Tyres::Ops {
 namespace {
 
 // the VIBE_TEST_TYRES drive
-struct TestRun { int stage = 0; int wall = -1; glm::vec3 from{0.0f}, dir{0.0f}, aim{0.0f}; float kmh = 40.0f; int cam = 0; float t = 0.0f, v_before = 0.0f, v_min = 1e9f; bool hit = false; };
+struct TestRun { int stage = 0; int wall = -1; glm::vec3 from{0.0f}, dir{0.0f}, aim{0.0f}; float kmh = 40.0f; int cam = 0; float t = 0.0f, v_before = 0.0f, v_min = 1e9f, t_hit = 0.0f; bool hit = false; };
 TestRun g_test;
 
 }  // namespace
@@ -538,6 +563,7 @@ void VulkanEngine::RoadBreakState::tyres_tick(VulkanEngine& E, float dt) {
     dt = std::clamp(dt, 0.0f, 0.1f);
     PhysicsWorld* phys = E.physics_.get();
     g_water = E.rt_.water_level;
+    g_oct = std::clamp(E.rt_.terrain_raymarch_octaves, 4, 24);      // (as sample_terrain_height: the ground as drawn)
     Tyres::Ops ops{ E, phys, E.net_ };
     Tyres& TY = Tyres::get();
     if (!g_built) {
@@ -549,11 +575,52 @@ void VulkanEngine::RoadBreakState::tyres_tick(VulkanEngine& E, float dt) {
         for (Wall& W : g_walls) ops.reset(W, false);
         return;
     }
-    const glm::vec3 eye = E.player_.eye_position();
-    g_eye = eye;
     const float g = phys ? phys->gravity() : 25.0f;
     g_send_budget = std::min(60.0f, g_send_budget + 60.0f * dt);
     bool changed = false;
+
+    // ---- THE FEET ON THE GROUND AS DRAWN (2026-12-05, round 2). The track handed its walls over at load, their feet
+    // on its own idea of the ground (the shelf + the track's carving, worked out exactly) - not quite what is drawn
+    // (the formula at the terrain's octaves + the region tiles' carving, which stream in later). Each stack's foot is
+    // put on the lowest drawn ground under its round (sample_terrain_height, what the eye sees), once and again whenever
+    // the region tiles change; the ground's patches (the bodies' ground) are the same formula at the same octaves.
+    if (const void* reg = region::active().get(); !g_seated || reg != g_regions_seen) {
+        g_seated = true; g_regions_seen = reg;
+        int moved = 0; float worst = 0.0f, worst_car = 0.0f;
+        for (Wall& W : g_walls) {
+            if (W.awake) continue;
+            W.lo = glm::vec3(1e9f); W.hi = glm::vec3(-1e9f);
+            for (Stack& S : W.stacks) {
+                const glm::vec2 c(S.foot.x, S.foot.z);
+                float y = E.sample_terrain_height(c.x, c.y);
+                for (int k = 0; k < 6; ++k) { const float a = 1.047f * float(k); y = std::min(y, E.sample_terrain_height(c.x + tw::kR * std::cos(a), c.y + tw::kR * std::sin(a))); }
+                y -= 0.01f;
+                worst_car = std::max(worst_car, std::abs(E.sample_terrain_height(c.x, c.y) - world_ground_height(c.x, c.y, g_water, 9)));      // (the drawn ground against the car's: 9 octaves)
+                if (std::abs(y - S.foot.y) > 0.005f) {
+                    ++moved; worst = std::max(worst, std::abs(y - S.foot.y));
+                    collision::AABB nb = S.col_box; nb.min.y = y - 0.3f; nb.max.y = y + float(S.look.n) * tw::kStep;
+                    if (S.col >= 0 && size_t(S.col) < E.world_.aabbs.size() && E.world_.aabbs[size_t(S.col)].min.y > -1000.0f) {
+                        E.world_.aabbs[size_t(S.col)] = nb;
+                        if (phys && phys->remove_static_box(0.5f * (S.col_box.min + S.col_box.max), 0.5f * (S.col_box.max - S.col_box.min)))
+                            phys->add_static_box(0.5f * (nb.min + nb.max), 0.5f * (nb.max - nb.min));
+                    }
+                    S.col_box = nb; S.foot.y = y;
+                    if (S.proto >= 0 && size_t(S.gi) < TY.sparts.size() && !S.split) { const glm::mat4 F = stack_frame(S); Tyres::place(TY.sparts[size_t(S.gi)], TY.protos[size_t(S.proto)], F, F); }
+                    changed = true;
+                }
+                W.lo = glm::min(W.lo, S.col_box.min); W.hi = glm::max(W.hi, S.col_box.max);
+            }
+        }
+        if (moved) for (JeepState* c : E.jeep_all_) if (c) c->obst_sig = ~size_t(0);
+        // (the patches worked out before the tiles came: again)
+        for (auto it = g_cells.begin(); it != g_cells.end();) {
+            if (!it->second.body && (!it->second.h.valid() || it->second.h.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) it = g_cells.erase(it); else ++it;
+        }
+        if (log_on()) log::infof("[tyres] feet put on the ground as drawn: %d stacks moved, by up to %.2f m; the drawn ground and the car's differ by up to %.2f m under them", moved, double(worst), double(worst_car));
+    }
+
+    const glm::vec3 eye = E.player_.eye_position();
+    g_eye = eye;
 
     // ---- the ground's patches: worked out ahead for the walls near the eye; let go when unused for 20 s
     if (static float pf = 0.0f; (pf -= dt) <= 0.0f) {
@@ -621,6 +688,12 @@ void VulkanEngine::RoadBreakState::tyres_tick(VulkanEngine& E, float dt) {
             if (gone < 16.0f && v < T.kmh / 3.6f) phys->vehicle_push(T.dir * (me->tune.mass * std::min(T.kmh / 3.6f - v, 3.0f)));
             if (gone > 15.0f && !T.hit) { T.hit = true; T.v_before = v; }
             if (T.hit) T.v_min = std::min(T.v_min, v);
+            if (T.hit && T.t_hit >= 0.0f && (T.t_hit += dt) > 0.4f) {      // (how fast its tyres left: against the car's speed before the blow)
+                T.t_hit = -1.0f;
+                float vmax = 0.0f, vsum = 0.0f; int nb = 0;
+                for (const Stack& S : g_walls[size_t(T.wall)].stacks) for (int k = 0; k < (S.split ? S.look.n : 1); ++k) { const Body& b = S.split ? S.tyres[k] : S.body; const float sp = glm::length(b.v); vmax = std::max(vmax, sp); vsum += sp; ++nb; }
+                log::infof("[tyres] test: 0.4 s after the blow its tyres move at up to %.1f m/s, %.1f on average (the car came at %.1f m/s: x %.2f, x %.2f)", double(vmax), double(vsum / std::max(nb, 1)), double(T.v_before), double(vmax / std::max(T.v_before, 0.1f)), double(vsum / std::max(nb, 1) / std::max(T.v_before, 0.1f)));
+            }
             if (static float lt = 0.0f; (lt += dt) > 0.25f || (gone > 13.0f && gone < 19.0f)) {
                 lt = 0.0f;
                 int live = 0; for (const collision::AABB& a : E.world_.aabbs) { const glm::vec3 c = 0.5f * (a.min + a.max); if (a.min.y > -100.0f && glm::distance(glm::vec2(c.x, c.z), glm::vec2(T.aim.x, T.aim.z)) < 3.0f) ++live; }
@@ -642,6 +715,34 @@ void VulkanEngine::RoadBreakState::tyres_tick(VulkanEngine& E, float dt) {
             }
         }
         if (T.cam == 1 && T.stage >= 2) E.player_.velocity = glm::vec3(0.0f);
+    }
+
+    // ---- THE OTHER CARS (2026-12-05, round 2): the traffic's cars (npc_cars_: the models lent to the NPC cars near
+    // the eye) and the other players' cars. They wake walls as the simulated car does, and a tyre they push makes
+    // them pay: an NPC car's speed changes by what the tyres took (npc::World::push_car - the authority's). One that
+    // is not a body of the physics (only the cars within 70 m of the simulated car are: jeep.cpp vehicle_set_cars)
+    // pushes the tyres itself, as a moved body would: the tyre takes its speed along the contact.
+    std::vector<Other> others;
+    {
+        const glm::vec3 mp = me ? glm::vec3(me->st.body[3]) : glm::vec3(1e9f);
+        auto add_other = [&](JeepState* c, glm::vec3 v, int agent) {
+            Other o; o.agent = agent; o.v = v; o.mass = std::max(c->tune.mass, 300.0f);
+            c->body_box(o.hx, o.z0, o.z1); o.hl = 0.5f * (o.z1 - o.z0);
+            o.cc = glm::vec3(c->st.body * glm::vec4(0.0f, 0.0f, 0.5f * (o.z0 + o.z1), 1.0f));
+            o.right = glm::vec3(c->st.body[0]); o.right.y = 0.0f; o.right = glm::length(o.right) > 1e-4f ? glm::normalize(o.right) : glm::vec3(1, 0, 0);
+            o.fwd = -glm::vec3(c->st.body[2]); o.fwd.y = 0.0f; o.fwd = glm::length(o.fwd) > 1e-4f ? glm::normalize(o.fwd) : glm::vec3(0, 0, -1);
+            o.ground = c->st.body[3].y;
+            const glm::vec3 p(c->st.body[3]);
+            o.in_jolt = me && std::abs(p.x - mp.x) < 70.0f && std::abs(p.z - mp.z) < 70.0f && std::abs(p.y - mp.y) < 30.0f;
+            // (near a wall at all?)
+            for (const Wall& W : g_walls) if (std::abs(W.at.x - p.x) < 40.0f && std::abs(W.at.y - p.z) < 40.0f) { others.push_back(o); return; }
+        };
+        for (JeepState* c : E.jeep_all_) if (c && c != me && c->posed) add_other(c, c->st.velocity, -1);
+        for (const NpcCar& nc : E.npc_cars_) {
+            if (nc.agent < 0 || !nc.car || !nc.car->posed || size_t(nc.agent) >= E.npc_views_.size()) continue;
+            const npc::View& v = E.npc_views_[size_t(nc.agent)];
+            add_other(nc.car, glm::vec3(std::sin(v.yaw), 0.0f, -std::cos(v.yaw)) * v.speed, nc.agent);
+        }
     }
 
     // ---- WAKE: walls a car is about to reach, that the player walks into
@@ -669,6 +770,20 @@ void VulkanEngine::RoadBreakState::tyres_tick(VulkanEngine& E, float dt) {
                 const float ahead = vf >= 0.0f ? reach : 1.5f, behind = vf < 0.0f ? reach : 1.5f;
                 if (std::abs(lx) < hx + 1.6f + 1.2f && lz > -hl - behind - 1.6f && lz < hl + ahead + 1.6f)
                     ops.wake(W, true, c == me, c == me ? "the car" : "another car");
+            }
+        }
+        for (const Other& o : others) {
+            if (o.agent < 0) continue;                    // (the players' cars: above)
+            const float sp = glm::length(glm::vec2(o.v.x, o.v.z));
+            if (!(sp > 0.2f)) continue;
+            const float vf = glm::dot(o.v, o.fwd), reach = tw::wake_reach(sp);
+            for (Wall& W : g_walls) {
+                if (W.awake) continue;
+                const glm::vec3 d = 0.5f * (W.lo + W.hi) - o.cc;
+                if (std::abs(d.y) > 4.0f || std::abs(d.x) + std::abs(d.z) > reach + o.hl + 8.0f) continue;
+                const float lx = glm::dot(d, o.right), lz = glm::dot(d, o.fwd);
+                const float ahead = vf >= 0.0f ? reach : 1.5f, behind = vf < 0.0f ? reach : 1.5f;
+                if (std::abs(lx) < o.hx + 2.8f && lz > -o.hl - behind - 1.6f && lz < o.hl + ahead + 1.6f) ops.wake(W, true, false, "a car of the traffic");
             }
         }
         // the player on foot, walking into a stack
@@ -716,6 +831,7 @@ void VulkanEngine::RoadBreakState::tyres_tick(VulkanEngine& E, float dt) {
         const int wi = int(&W - g_walls.data());
         auto do_body = [&](Stack& S, Body& b, int tyre_k) {
             if (!b.id || !phys) return;
+            g_split_car_v = glm::vec3(0.0f);
             glm::mat4 m;
             b.xf_prev = b.xf;
             if (phys->get_body_world_matrix_h(b.h, m) && std::isfinite(m[3].x + m[3].y + m[3].z)) b.xf = m;
@@ -734,6 +850,22 @@ void VulkanEngine::RoadBreakState::tyres_tick(VulkanEngine& E, float dt) {
                 phys->set_body_motion_h(b.h, glm::vec3(0.0f), glm::vec3(0.0f));
                 b.xf = put; b.v = glm::vec3(0.0f); b.w = glm::vec3(0.0f);
             }
+            // the other cars: one that is no body of the physics pushes it as a moved body would; each is held to a
+            // believable launch speed and pays what the tyre took
+            for (Other& o : others) {
+                glm::vec3 nrm; const float og = o.gap(com, tw::kR, nrm);
+                if (og > 0.6f) continue;
+                g_split_car_v = o.v;
+                const glm::vec3 v0 = b.v;
+                if (!o.in_jolt && og < 0.02f) {
+                    const float closing = glm::dot(o.v - b.v, nrm);
+                    if (closing > 0.0f) { b.v += nrm * closing; b.active = true; }
+                }
+                b.v = tw::launch_cap(b.v, o.v, com.y - o.ground < 0.9f);
+                if (glm::length(b.v - v0) > 1e-4f) phys->set_body_motion_h(b.h, b.v, b.w);
+                const glm::vec3 got = dv + (b.v - v0);
+                if (glm::length(glm::vec2(got.x, got.z)) > 0.05f) o.J += tw::car_push_back(tw::kMass * float(n), got, o.v, o.mass * 2.0f);
+            }
             if (b.active) {
                 moving = true; ++n_moving;
                 ops.patch_for(com.x, com.z);
@@ -747,8 +879,15 @@ void VulkanEngine::RoadBreakState::tyres_tick(VulkanEngine& E, float dt) {
                 }
                 // the car that pushed it pays for what it gained (and a client tells the host how it left)
                 const float gap = car_gap(com, tw::kR);
-                if (gap < 0.5f && glm::length(glm::vec2(dv.x, dv.z)) > 0.05f) {
-                    const glm::vec3 J = tw::car_push_back(tw::kMass * float(n), dv, cv, me ? me->tune.mass * 2.0f : 0.0f);
+                glm::vec3 got = dv;
+                if (gap < 0.6f && me) {
+                    const glm::vec3 v0 = b.v;
+                    b.v = tw::launch_cap(b.v, cv, com.y - cground < 0.9f);      // (round 2: 0.85 of the car's speed for the struck, 0.6 the rest)
+                    if (glm::length(b.v - v0) > 1e-4f) { phys->set_body_motion_h(b.h, b.v, b.w); got += b.v - v0; }
+                    g_split_car_v = cv;
+                }
+                if (gap < 0.5f && glm::length(glm::vec2(got.x, got.z)) > 0.05f) {
+                    const glm::vec3 J = tw::car_push_back(tw::kMass * float(n), got, cv, me ? me->tune.mass * 2.0f : 0.0f);
                     if (glm::length(J) > 0.0f) {
                         car_J += J; car_Jn += glm::length(J); car_at += com * glm::length(J);
                         if (client) { b.kick_t = 0.12f; b.kick_v = b.v; }
@@ -786,6 +925,16 @@ void VulkanEngine::RoadBreakState::tyres_tick(VulkanEngine& E, float dt) {
             }
             b.push_t -= dt;
             const bool still = !b.active || tw::rest_step(b.rest, b.v, b.w, dt);
+            // (the log: where it came to lie against the ground as drawn - its lowest point on it, within a few cm)
+            if (b.active) b.moved_once = true;
+            if (still && b.moved_once && !b.rest_seen && log_on()) {
+                static int told = 0;
+                if (told++ < 16) {
+                    const float low = com.y - (tw::kR * std::sqrt(std::max(0.0f, 1.0f - up.y * up.y)) + 0.5f * float(n) * tw::kStep * std::abs(up.y));
+                    log::infof("[tyres] at rest at (%.1f, %.1f): its lowest point %+.3f m from the ground as drawn (%+.3f from the car's), %s", double(com.x), double(com.z), double(low - E.sample_terrain_height(com.x, com.z)), double(low - world_ground_height(com.x, com.z, g_water, 9)), up.y > 0.8f || up.y < -0.8f ? "lying flat" : "on its edge");
+                }
+            }
+            b.rest_seen = still && b.moved_once;
             // the host tells where it came to rest (once; again every 15 s for all)
             if (still && !b.rest_told && auth && net_on(E.net_) && g_send_budget >= 1.0f) {
                 tw::Msg msg; msg.op = tw::Op::Rest; msg.wall = uint32_t(wi); msg.slot = ops.slot_of(W, S, tyre_k);
@@ -866,6 +1015,12 @@ void VulkanEngine::RoadBreakState::tyres_tick(VulkanEngine& E, float dt) {
             bu.floor_y = cground - 0.02f;
             gpup::emit(bu);
         }
+    }
+    // ---- the traffic's cars pay for what they pushed (the authority's: its NPC world)
+    for (const Other& o : others) {
+        if (o.agent < 0 || glm::length(o.J) <= 0.0f || !E.npc_ || E.npc_->replica()) continue;
+        E.npc_->push_car(o.agent, o.J / o.mass, 0.0f);
+        if (log_on() && glm::length(o.J) > 20.0f) log::infof("[tyres] frame %d: NPC car %d (%.0f kg) pays %.0f kg m/s (%.2f m/s) to the tyres it pushed%s", int(E.frame_number_), o.agent, double(o.mass), double(glm::length(o.J)), double(glm::length(o.J) / o.mass), o.in_jolt ? "" : " (pushed by hand: no body of the physics)");
     }
     if (n_moving > 0) changed = true;
     if (changed) ++E.hw_gen_;

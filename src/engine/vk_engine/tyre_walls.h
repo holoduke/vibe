@@ -18,6 +18,7 @@ using GroundFn = float (*)(float x, float z, const void* ctx);
 // side: which way from the line the wall stands (-1 / +1, as race_track.cpp's out: along (-fwd.y, fwd.x) times it)
 void add(glm::vec2 at, glm::vec2 fwd, float side, GroundFn ground, const void* ctx, std::vector<collision::AABB>& walk);
 int  count();          // pieces handed over
+bool near_one(glm::vec2 at, float r);      // a piece already handed over within r of `at` (its middle)
 bool off();            // VIBE_TYRES_OLD=1: the old solid walls (race_track.cpp merges its kit's piece as before)
 
 }  // namespace vibe::tyre_walls

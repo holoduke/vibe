@@ -160,6 +160,21 @@ inline glm::vec3 car_push_back(float m, glm::vec3 dv_body, glm::vec3 car_v, floa
     return J;
 }
 
+// ---- how fast a struck tyre leaves (2026-12-05, round 2). The car is a moved body to the physics (it does not give):
+// a tyre it meets is sent off at the car's speed and its bounce on top - 1.5 x the car's speed, 16 m/s at 40 km/h,
+// a lively sight. A tyre barrier takes a blow by crumpling (rubber on rubber, the stack behind): the tyres the bumper
+// struck leave at about kLaunchStruck of the car's speed along its way, those above or beside it kLaunchOther.
+// Only the part along the car's way is held; sideways and upward stay as the physics made them.
+constexpr float kLaunchStruck = 0.85f, kLaunchOther = 0.6f;
+inline glm::vec3 launch_cap(glm::vec3 v, glm::vec3 car_v, bool struck) {
+    const glm::vec2 c(car_v.x, car_v.z);
+    const float sp = glm::length(c);
+    if (sp < 1.0f) return v;
+    const glm::vec3 dir(c.x / sp, 0.0f, c.y / sp);
+    const float lim = (struck ? kLaunchStruck : kLaunchOther) * sp, along = glm::dot(v, dir);
+    return along > lim ? v - dir * (along - lim) : v;
+}
+
 // ---- when a wall wakes (bodies made for it) and when it is put back
 // The reach ahead of a car within which a wall is made loose: the car must meet bodies, not the wall's box.
 inline float wake_reach(float speed) { return 3.0f + 0.6f * std::max(speed, 0.0f); }
