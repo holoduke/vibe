@@ -328,6 +328,18 @@ struct SnapBuffer {
             }
         }
         snaps.push_back({ t, s });
+        // (2026-12-05 late: ON THE GROUND THE HEIGHT MOVES WITHOUT A VERTICAL VELOCITY. The walker's controller keeps its
+        //  velocity level and puts the body on the ground under it, so a player running up or down a slope sends vy = 0
+        //  while its height changes 5 m a second on a steep one - carried on and smoothed with vy = 0 the body was shown
+        //  0.3 - 0.6 m below its place going up, above it going down ("a steady 0.36 m", both before and after the
+        //  present). Two grounded states in a row: the vertical velocity is the one their heights say.)
+        if (snaps.size() >= 2) {
+            const Snap& a = snaps[snaps.size() - 2];
+            Snap& b = snaps.back();
+            const uint32_t gap = b.t - a.t;
+            if ((a.s.flags & kFlagGround) && (b.s.flags & kFlagGround) && !(b.s.flags & kFlagTeleport) && gap > 0 && gap <= 200u)
+                b.s.vy = (b.s.py - a.s.py) / (float(gap) * 0.001f);
+        }
         while (snaps.size() > 64) snaps.pop_front();
         clock.arrived(double(now) - double(t));
         return true;

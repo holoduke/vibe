@@ -925,3 +925,38 @@ TEST_CASE("net: a remote player sprinting is shown where they are", "[net][walk]
     CHECK(now.mean < 0.15f);
     CHECK(now.worst < 0.6f);                 // (a dead stop: carried on for the time a state takes to come, then pulled back)
 }
+
+TEST_CASE("net: a player running up a slope is shown at its height", "[net][walk]") {
+    using namespace vibe::net;
+    // The walker's controller keeps its velocity level and sets the body on the ground: vy = 0 is sent while the
+    // height climbs 4 m a second (7 m/s up a slope of 0.6).
+    SnapBuffer b;
+    double sum = 0.0, worst = 0.0; int n = 0; double last = -1.0;
+    for (double now = 0.0, ts = 0.0; now < 4000.0; now += 1000.0 / 144.0) {
+        while (ts + 12.0 <= now) {      // (each state 12 ms on the way)
+            PlayerState s; s.px = float(7.0 * ts * 0.001); s.py = float(0.6 * 7.0 * ts * 0.001); s.vx = 7.0f; s.vy = 0.0f; s.flags = kFlagGround;
+            b.add(uint32_t(ts), s, uint32_t(ts + 12.0));
+            ts += 1000.0 / 30.0;
+        }
+        const SnapBuffer::Sample o = b.present(now, last < 0.0 ? 0.0 : now - last);
+        last = now;
+        if (!o.valid || now < 1000.0) continue;
+        const double dy = std::abs(double(o.s.py) - 0.6 * 7.0 * now * 0.001);
+        sum += dy; ++n; worst = std::max(worst, dy);
+    }
+    INFO("height off by: mean " << sum / n << " m, worst " << worst);
+    CHECK(sum / n < 0.03);                   // (was 0.3 - 0.6 m in the pair run: the body below its place going up)
+    CHECK(worst < 0.06);
+}
+
+TEST_CASE("net: a remote shot comes with the body that fires it, at the present", "[net]") {
+    using namespace vibe::net;
+    EventGate g;
+    Event e{}; e.kind = Event::Fire; e.from = 7; e.seq = 1; e.t = 10000; e.b[2] = 1.0f;
+    REQUIRE(g.push(e));
+    std::vector<Event> out;
+    g.release([](uint32_t) { return 10000u - kInterpDelayMs + 15u; }, out);      // (the picture of before: 100 ms behind)
+    CHECK(out.empty());                      // held - the flash 0.1 s after the body raised the gun
+    g.release([](uint32_t) { return 10015u; }, out);                             // (shown at the present: Session::take_events)
+    CHECK(out.size() == 1);
+}

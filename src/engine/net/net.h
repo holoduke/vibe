@@ -94,6 +94,7 @@ struct RemotePlayer {
     SnapBuffer  buf;
     double last_rx = 0.0;
     double last_now_ms = 0.0;      // (the session's time at the last interpolate: SnapBuffer::present)
+    double shown_ms = 0.0;         // the session time it is shown at (its shots wait for it: take_events)
 };
 
 // A car somebody else tells us about (net_state.h, "Cars").
@@ -131,7 +132,7 @@ public:
     void update(double now, const PlayerState& local);
 
     void send_event(Event e);                 // reliable, to everybody else; stamped with the session clock and a sequence number
-    std::vector<Event> take_events();         // events whose moment the (delayed) picture has reached
+    std::vector<Event> take_events();         // events whose moment the picture has reached (a shot: its shooter as shown - the present)
     // Traffic since start(): payload bytes and packets, for bandwidth figures.
     struct Stats { uint64_t tx_bytes = 0, rx_bytes = 0, tx_packets = 0, rx_packets = 0; uint32_t duplicate_events = 0, dropped_states = 0, dropped_events = 0;
                    uint64_t tx_kind[16]{};      // (bytes sent by kind of message - net.cpp kMsg...: what the traffic is made of, VIBE_LOG_NET)

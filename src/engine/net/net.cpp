@@ -12,6 +12,7 @@
 #include "engine/log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -329,7 +330,8 @@ void Session::interpolate(double session_now_ms, double now) {
         //  the past, 0.7 m and more behind at a sprint)
         static const bool delayed = std::getenv("VIBE_NET_PLAYER_DELAYED") != nullptr;      // VIBE_NET_PLAYER_DELAYED=1: remote players on foot shown in the past, between two states, as before 2026-12-05 (to compare)
         const uint32_t delay = p.buf.delay_ms();
-        const SnapBuffer::Sample s = delayed ? p.buf.sample(session_now > delay ? session_now - delay : 0u) : p.buf.present(session_now_ms, passed);
+        if (delayed) p.shown_ms = double(session_now > delay ? session_now - delay : 0u);
+        const SnapBuffer::Sample s = delayed ? p.buf.sample(uint32_t(p.shown_ms)) : p.buf.present(session_now_ms, passed, &p.shown_ms);
         if (!s.valid) continue;
         p.state = s.s;
         p.teleported = s.teleported;
@@ -350,6 +352,9 @@ void Session::send_event(Event e) {
     if (!d_->host) return;
     e.t = uint32_t(std::max(0.0, d_->server_now_ms));
     e.seq = ++event_seq_;
+    // (VIBE_LOG_CAR_TRUTH: a shot leaves - on the PC's steady clock; take_events logs when another copy plays it)
+    if (static const bool tr = std::getenv("VIBE_LOG_CAR_TRUTH") != nullptr; tr && e.kind == Event::Fire)
+        log::infof("[shottruth] TX %.3f %u %u", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(), unsigned(id_), unsigned(e.seq));
     MsgEvent m{ kMsgEvent, e };
     if (role_ == Role::Host) d_->send_all(&m, sizeof(m), true);
     else if (role_ == Role::Client) d_->send(d_->server, &m, sizeof(m), true);
@@ -501,11 +506,15 @@ bool Session::take_world(WorldState& out) {
 std::vector<Event> Session::take_events() {
     std::vector<Event> out;
     const uint32_t now_ms = uint32_t(std::max(0.0, d_->server_now_ms));
+    // (a shot waits for the moment its shooter is SHOWN at - since 2026-12-05 the present, as the bodies: the flash comes
+    //  with the raised gun, not 0.1 s after it. Somebody not known yet: the delayed moment, as before)
     gate_.release([&](uint32_t from) {
-        uint32_t delay = kInterpDelayMs;
-        for (const auto& p : players_) if (p.id == from) delay = p.buf.delay_ms();
-        return now_ms > delay ? now_ms - delay : 0u;
+        for (const auto& p : players_) if (p.id == from && p.shown_ms > 0.0) return uint32_t(p.shown_ms);
+        return now_ms > kInterpDelayMs ? now_ms - kInterpDelayMs : 0u;
     }, out);
+    if (static const bool tr = std::getenv("VIBE_LOG_CAR_TRUTH") != nullptr; tr)
+        for (const Event& e : out) if (e.kind == Event::Fire)
+            log::infof("[shottruth] SH %.3f %u %u", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(), unsigned(e.from), unsigned(e.seq));
     return out;
 }
 
@@ -824,7 +833,8 @@ void Session::update(double now, const PlayerState& local) {
                    players_.end());
     const double server_now = role_ == Role::Client ? local_ms + d_->offset_ms : local_ms;
     d_->server_now_ms = server_now;
-    render_t_ = uint32_t(std::max(0.0, server_now - double(kInterpDelayMs)));
+    static const bool players_delayed = std::getenv("VIBE_NET_PLAYER_DELAYED") != nullptr;      // (as interpolate)
+    render_t_ = uint32_t(std::max(0.0, server_now - (players_delayed ? double(kInterpDelayMs) : 0.0)));      // (the players are shown at the present: SnapBuffer::present)
     interpolate(std::max(0.0, server_now), now);
 }
 
