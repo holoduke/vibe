@@ -41,6 +41,21 @@ struct Scope {
     }
 };
 
+// Laps: one timer, the time since the last lap added to a section each call - for a long function with no
+// natural blocks (render_world: its CPU time between the GPU marks; 2026-12-05).
+//   cpuprof::Lap lap;  ...  CPU_LAP(lap, "+rw-terrain");  ...  CPU_LAP(lap, "+rw-parts");
+struct Lap {
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    void operator()(Section* s) {
+        const auto t = std::chrono::steady_clock::now();
+        const uint64_t ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(t - t0).count());
+        s->ns.fetch_add(ns, std::memory_order_relaxed);
+        s->frame_ns.fetch_add(ns, std::memory_order_relaxed);
+        s->calls.fetch_add(1, std::memory_order_relaxed);
+        t0 = t;
+    }
+};
+
 }  // namespace cpuprof
 
 #define CPU_SCOPE_CAT2(a, b) a##b
@@ -49,3 +64,5 @@ struct Scope {
     static cpuprof::Section* CPU_SCOPE_CAT(cpu_sec_, __LINE__) =               \
         cpuprof::section(name);                                                \
     cpuprof::Scope CPU_SCOPE_CAT(cpu_scope_, __LINE__)(CPU_SCOPE_CAT(cpu_sec_, __LINE__))
+#define CPU_LAP(lap, name)                                                     \
+    do { static cpuprof::Section* cpu_lap_sec_ = cpuprof::section(name); (lap)(cpu_lap_sec_); } while (0)

@@ -6,6 +6,7 @@
 #include "engine/vk_pipelines.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/prim_stats.h"
+#include "engine/cpu_prof.h"
 #include "engine/vk_engine/state/terrain_raymarch.h"
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_engine/state/spacejets.h"
@@ -692,6 +693,7 @@ void VulkanEngine::render_world_shadow_lr_pass(VkCommandBuffer cmd) {
 }
 
 void VulkanEngine::render_world(VkCommandBuffer cmd) {
+    cpuprof::Lap rw_lap;      // (its CPU time between the GPU marks: +rw-* under +rec-colour, 2026-12-05)
     // Cached FrameView built once at top of draw().
     const FrameView& fv = current_frame_view_;
     last_view_proj_ = fv.vp;
@@ -754,6 +756,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
 
     if (brush_face_mask_.size() != world_.brushes.size()) compute_brush_face_masks();
     prof_mark(cmd, "w_begin");
+    CPU_LAP(rw_lap, "+rw-setup");
     prims::prim_switch(cmd, prims::kTerrainMesh);      // (VIBE_LOG_PRIMS: triangles by kind - prim_stats.cpp)
     int culled_static = 0, culled_dyn = 0, drawn_static = 0, drawn_dyn = 0;
     // Terrain pass — chunked. Each visible chunk is drawn at full LOD
@@ -853,6 +856,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     }
 
     prof_mark(cmd, "w_terrain_raymarch");
+    CPU_LAP(rw_lap, "+rw-terrain");
     // Voxel buildings rendered BEFORE the rasterised water plane so the
     // water's alpha-blend pass sees the submerged voxel pixels in the
     // scene_color/depth buffer and blends over them. Without this swap,
@@ -873,6 +877,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     // draws with per-panel hinge-rotated model matrices.
     draw_doors(cmd, vp, prev_vp);
     prof_mark(cmd, "w_voxels_doors");
+    CPU_LAP(rw_lap, "+rw-voxels-doors");
 
     // Mesh-terrain mode + water: draw the REAL rasterised water plane
     // (verbatim ocean shading in water.frag) instead of the fullscreen
@@ -935,6 +940,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     }
 
     prof_mark(cmd, "w_water");
+    CPU_LAP(rw_lap, "+rw-water");
     // Spacejet — hovering decoration on the plateau. One draw per
     // glTF primitive. Animated via sin(time) for the bob and a
     // slow yaw rotation. Raster-only; no physics, no BLAS.
@@ -1047,6 +1053,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     }
 
     prof_mark(cmd, "w_jets");
+    CPU_LAP(rw_lap, "+rw-jets");
     prims::prim_switch(cmd, prims::kGrassScatter);
     // Grass — instanced billboard blades. Single draw call covers
     // every blade; the grass.vert collapses out-of-range blades to
@@ -1124,6 +1131,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     }
 
     prof_mark(cmd, "w_jets_grass");
+    CPU_LAP(rw_lap, "+rw-grass");
     // Ground clutter (AAA Phase 3): one instanced draw of the lumpy-rock
     // mesh. Independent of which grass path is active — clutter is what
     // breaks the bare-heightfield look between blades.
@@ -1190,6 +1198,12 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
                     all_blocked = seg_hits(o, glm::vec3(k & 1 ? c.mx.x : c.mn.x, k & 2 ? c.mx.y : c.mn.y, k & 4 ? c.mx.z : c.mn.z));
                 if (all_blocked) return true;
             }
+            // HILLS: not tested any more (2026-12-05, mainthr). The sight lines sampled the ground every 3 m
+            // for every cell of every kind - 2.9 ms of the frame thread at the station, every frame, to save
+            // about 0.1 ms of GPU (the kinds drawn here are few and near since the grass went to the GPU).
+            // VIBE_SCATTER_HILL_OCCL=1: tested as before.
+            static const bool kHillTest = std::getenv("VIBE_SCATTER_HILL_OCCL") != nullptr;      // VIBE_SCATTER_HILL_OCCL=1: plant cells behind a hill left out again (the old CPU test)
+            if (!kHillTest) return false;
             const glm::vec3 tops[5] = { { c.mn.x, c.mx.y, c.mn.z }, { c.mx.x, c.mx.y, c.mn.z }, { c.mn.x, c.mx.y, c.mx.z },
                                         { c.mx.x, c.mx.y, c.mx.z }, { 0.5f * (c.mn.x + c.mx.x), c.mx.y, 0.5f * (c.mn.z + c.mx.z) } };
             for (const glm::vec3& p : tops) {
@@ -1282,6 +1296,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
         vkCmdBindIndexBuffer(cmd, cube_mesh_.index_buffer, 0, VK_INDEX_TYPE_UINT32);
     }
     prof_mark(cmd, "w_scatter");
+    CPU_LAP(rw_lap, "+rw-scatter");
     prims::prim_switch(cmd, prims::kBrushes);
     for (size_t i = 0; i < world_.brushes.size(); ++i) {
         const auto& b = world_.brushes[i];
@@ -1296,6 +1311,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
         ++drawn_static;
     }
     prof_mark(cmd, "w_brushes");
+    CPU_LAP(rw_lap, "+rw-brushes");
     prims::prim_switch(cmd, prims::kParts);
     if (!castle_meshes_.empty()) {
         draw_castle_meshes(cmd, vp, prev_vp, frustum, false, VK_NULL_HANDLE);
@@ -1313,6 +1329,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
         vkCmdBindIndexBuffer(cmd, cube_mesh_.index_buffer, 0, VK_INDEX_TYPE_UINT32);
     }
     prof_mark(cmd, "w_castle");
+    CPU_LAP(rw_lap, "+rw-parts");
     prims::prim_stop(cmd);      // (the screen-space displacement interrupts the pass)
     // Screen-space displacement mapping (ssdm.cpp), on the G-buffer: the static stonework is
     // in, the lighting is not done and trees, moving things, effects, grass and the weapon are
@@ -1352,6 +1369,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     }
 
     prof_mark(cmd, "w_brushes_dyn");
+    CPU_LAP(rw_lap, "+rw-ssdm-veg-dyn");
     // Hit sparks (raster path).
     if (physics_ && !particles_.empty()) {
         vkCmdBindVertexBuffers(cmd, 0, 1, &cylinder_mesh_.vertex_buffer, &offset);
@@ -1416,6 +1434,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     }
 
     prof_mark(cmd, "w_fx");
+    CPU_LAP(rw_lap, "+rw-fx");
     // Raymarched grass — deferred to here so the alpha blend reads
     // the actual castle/cube/dyn-prop colours instead of the still-
     // cleared sky background. Was running before the brush loops,
@@ -1448,6 +1467,7 @@ void VulkanEngine::render_world(VkCommandBuffer cmd) {
     static const bool kShotNoBody = std::getenv("VIBE_SHOT_NO_BODY") != nullptr;      // (clean pictures on foot: no arms, no weapon - player_body.cpp)
     if (!pilot_flying() && !(kShotNoBody && !body_seated_) && !tps_draw_body(cmd, vp)) draw_viewmodel(cmd, vp, fv.inv_view);      // (in an aircraft: no body, no gun - pilot.cpp draws the cockpit; third person: the whole body, tps.cpp)
     prof_mark(cmd, "w_viewmodel");
+    CPU_LAP(rw_lap, "+rw-grass-rm-view");
     prims::prim_stop(cmd);
 
     // (Voxel buildings were drawn earlier, before the water raster, so

@@ -17,6 +17,7 @@ namespace {
 constexpr int kMax = 320;     // (96 was passed on 2026-12-03: every section after it was added into the last one, which then showed as a stall of its own)
 Section     g_sections[kMax];
 float       g_last_ms[kMax] = {};
+float       g_worst_ms[kMax] = {};   // the slowest single frame of each section in the logging window (VIBE_LOG_FRAME_TIMES: logged as [cpuprof-worst])
 std::atomic<int> g_count{0};
 std::mutex  g_reg_mutex;
 int         g_frames = 0;
@@ -116,6 +117,7 @@ void end_frame() {
         double covered = 0.0;
         for (int i = 0; i < n; ++i) {
             const double ms = static_cast<double>(g_sections[i].frame_ns.exchange(0, std::memory_order_relaxed)) * 1e-6;
+            if (ms > g_worst_ms[i]) g_worst_ms[i] = float(ms);
             if (!hitch || ms < 0.5) continue;
             if (g_sections[i].name[0] != '+') covered += ms;   // '+': nested inside another section
             std::snprintf(hb, sizeof(hb), "%s%s %.1f", line.empty() ? "" : ", ", g_sections[i].name, ms);
@@ -141,6 +143,15 @@ void end_frame() {
     }
     g_frames = 0;
     vibe::log::infof("[cpuprof] ms/frame: %s", line.c_str());
+    if (frame_times_on()) {
+        // (with the means above: which sections have single slow frames - a section over 1 ms once in the window is listed)
+        std::string wl;
+        for (int i = 0; i < n; ++i) {
+            if (g_worst_ms[i] >= 1.0f) { std::snprintf(buf, sizeof(buf), "%s%s %.1f", wl.empty() ? "" : ", ", g_sections[i].name, double(g_worst_ms[i])); wl += buf; }
+            g_worst_ms[i] = 0.0f;
+        }
+        vibe::log::infof("[cpuprof-worst] ms in one frame: %s", wl.empty() ? "-" : wl.c_str());
+    }
 }
 
 }  // namespace cpuprof
