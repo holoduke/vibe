@@ -4406,6 +4406,14 @@ through `run.sh`: a sweep ends before the picture, and `run.sh` starts the game 
   (the default) none, the ray search without the grid (`VIBE_NO_SEA_GRID=1`) a narrow one, the strips the widest
   (three runs each, the same frame: `build/trshot/rend1_sea_sheet2.png`, `rend1_sea_sheet3.png`). Which of
   the three is right was not found, so the list stays the default. Open: find what differs, then switch it on.
+  **2026-12-05: found, and the strips are the default** (`VIBE_SEA_GRID_STRIP=0`: the list). Nothing differed in the
+  drawing: the surf moves with the ANIMATION CLOCK, which is the wall clock (`anim_time_ = glfwGetTime()`), not the
+  frame count - the faster strips reached the test's frame 2500 a few seconds earlier, at another moment of the
+  surf's cycle, every run. With the clock held (`VIBE_TEST_ANIM_TIME=100`) list and strips give the same picture:
+  the bay 0.21 of 255, a beach from 10 m 0.39, the river-mouth bridge's pier 0.38, the offshore rocks 0.37 (no 16-px
+  block more than 2.4 apart; `build/trshot/water_{sea,beach,pier,rock}_{l,s}.png`). **Rule: pictures of water, smoke
+  or anything animated that are compared across builds or switches hold the clock (`VIBE_TEST_ANIM_TIME`)** -
+  a switch that changes the frame rate changes the moment the picture is taken.
 - **Looked at and left**: sun shadows and occlusion in the lighting pass (under Ray Reconstruction already one blocker
   ray and one shadow ray a pixel - the owner's 40 samples are the setting without it); the upscaler (the vendor's pass,
   1.4 ms at this size, by output pixel); the smoke's rest after 45 s (sleeping when the grid is empty needs a read-back
@@ -4416,7 +4424,7 @@ through `run.sh`: a sweep ends before the picture, and `run.sh` starts the game 
   at night); the lighting pass's 2.1 - 2.7 ms that is not bounce light (lamps, shadows and material at full size: the
   reference game does these at half size and joins them by depth); trees and small plants (3 - 4 ms at the wood's edge);
   the ground's ray-traced object shadows and occlusion rays (`VIBE_RM_SKIP` 32 took 1.9 ms off the forest's ground pass before
-  fix 3 - the switch gates the bounce light too; not measured again after it); the sea grid (above); recording the mesh draws on the CPU (1.3 ms at the station) once the GPU is
+  fix 3 - the switch gates the bounce light too; not measured again after it); recording the mesh draws on the CPU (1.3 ms at the station) once the GPU is
   no longer what a frame waits for.
 
 ## The server module: one world for every player (2026-12-03)

@@ -10,8 +10,8 @@
 // full-screen pass reads the sea's hit from it instead of searching along the ray
 // (terrain_raymarch.frag, the sea's hit).
 //
-// No vertex buffer: vertex i is corner (i % 6) of quad (i / 6) (with VIBE_SEA_GRID_STRIP=1 a row is a triangle
-// strip, an instance a row) of a cols x rows grid that covers
+// No vertex buffer: a row is a triangle strip, an instance a row (the default since 2026-12-05; with
+// VIBE_SEA_GRID_STRIP=0 vertex i is corner (i % 6) of quad (i / 6)) of a cols x rows grid that covers
 // the screen plus a border of cells beyond it. The border's cells are STRETCHED (x 10 at the sides,
 // x 20 at the bottom; not at the horizon) so that a vertex pushed sideways by a crest never opens
 // a gap at the frame's edge. A ray at or above the horizon is laid at 20 km along its bearing.

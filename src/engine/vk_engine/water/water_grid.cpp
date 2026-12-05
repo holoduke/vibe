@@ -18,11 +18,12 @@
 // is drawn this frame - the scene block's water_grid.x says so), render_water_grid() as pass 0.52b
 // after the patch terrain's depth picture (gpu mark `water_grid`).
 // Switch: VIBE_NO_SEA_GRID=1 (the search along the ray, as before). VIBE_LOG_SEA_GRID=1: the grid's size.
-// 2026-12-04, VIBE_SEA_GRID_STRIP=1 (OFF by default): the grid as one triangle STRIP a row (an instance a row),
-// not as a list of six vertices a cell - the vertex shader (the bed's height, the swell, four cascades) then
-// runs twice a grid point instead of six times: water_grid 0.5 -> 0.18 ms in a bay, 1.03 -> 0.37 on the coast
-// road. NOT the default: with it the surf's white wash on a beach is drawn wider than with the list (and the
-// ray search, VIBE_NO_SEA_GRID=1, draws it narrower than either) - the cause was not found; docs/ARCHITECTURE.md.
+// 2026-12-04, the grid as one triangle STRIP a row (an instance a row), not as a list of six vertices a cell -
+// the vertex shader (the bed's height, the swell, four cascades) then runs twice a grid point instead of six
+// times: water_grid 0.5 -> 0.18 ms in a bay, 1.03 -> 0.37 on the coast road. The DEFAULT since 2026-12-05
+// (VIBE_SEA_GRID_STRIP=0: the list). The "wider surf" seen with it on 2026-12-04 was not the strips: the
+// animation clock is the wall clock, the faster frames reached frame 2500 at another moment of the surf's
+// cycle. With the clock held (VIBE_TEST_ANIM_TIME) the two draw the same picture (0.2 - 0.4 of 255).
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/environment.h"
@@ -134,7 +135,7 @@ void VulkanEngine::init_water_grid() {
         cfg.depth_write = true;
         cfg.own_depth = true;                        // (its own projection, reversed since it was made)
         cfg.depth_compare = VK_COMPARE_OP_GREATER;   // reversed depth
-        G.strip = wg_env_on("VIBE_SEA_GRID_STRIP");
+        { const char* e = std::getenv("VIBE_SEA_GRID_STRIP"); G.strip = !(e && *e == '0'); }      // VIBE_SEA_GRID_STRIP=0: the list of six vertices a cell, as before 2026-12-05 (strips are the default)
         cfg.triangle_strip = G.strip;
         G.pipe = vkpipe::build_graphics_pipeline(device_, cfg);
     }
