@@ -121,6 +121,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_HOUSE_PATH_LIFT` | `engine/vk_engine/places/rocket.cpp` | VIBE_HOUSE_PATH_LIFT=<m>: all of it that much higher - a test aid, to see it from afar | Walking, glass, debris, the control house's path (2026-11-27) |
 | `VIBE_HW_SYNC` | `engine/vk_engine/places/highway_furniture.cpp` | VIBE_HW_SYNC=1: chunks made on the frame thread as before (A/B of the stall) | Video memory and RAM, and loading stalls (2026-12-05) |
 | `VIBE_INDOOR_LAMP` | `engine/vk_engine/core/descriptors.cpp` |  |  |
+| `VIBE_JAM_CAM` | `engine/vk_engine/people/vehicle_space_world.cpp` |  | The jam ladder: nobody waits for ever at a hole (2026-12-05) |
 | `VIBE_JET_RECORDED` | `engine/vk_engine/vehicles/spacejets.cpp`, `engine/vk_engine/vehicles/pilot.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_JOIN_SHOTS` | `engine/vk_engine/places/join_shots.cpp` | VIBE_JOIN_SHOTS=<light>[:<prefix>[:<only>[:<views>]]]: the road joins' pictures and numbers (the top of join_shots.cpp; tools/dev/joins.sh) | Road joins, fifth look: measured (2026-12-04) |
 | `VIBE_LAMPS_OLD` | `engine/vk_engine/core/descriptors.cpp`, `engine/vk_engine/fx.cpp` | the nearest few lamps lit it). VIBE_LAMPS_OLD=1: as it was (8 from 220 m), to compare. | Cars: the dial, turbo, a passenger, street lamps (2026-11-23, night 2) |
@@ -195,6 +196,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_HITS` | `engine/vk_engine/car_hits.cpp` |  | Hit physics: bullets, cars, blasts (2026-12-03) |
 | `VIBE_LOG_HOME_ROCKS` | `engine/vk_engine/nature/rock_formations_gpu.cpp` | where they are, for a test shot | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_INIT` | `engine/vk_engine.cpp`, `engine/vk_engine/jeep.cpp`, `engine/vk_engine/loader_screen.cpp` +3 |  | The loading screen (2026-12-03) |
+| `VIBE_LOG_JAM` | `engine/vk_engine/people/vehicle_space_world.cpp` | VIBE_LOG_JAM=1: the jam meter's line every 10 s of NPC time ([jam] hole at ...: queue, longest wait now, longest ever) | The jam ladder: nobody waits for ever at a hole (2026-12-05) |
 | `VIBE_LOG_JEEP` | `engine/vk_engine/jeep.cpp` | VIBE_LOG_JEEP: every change of gear - from which engine speed, at what road speed, how hard the pedal was down | The jeep (2026-11-22) |
 | `VIBE_LOG_JEEP_CAM` | `engine/vk_engine/jeep.cpp` |  | Cars, 2026-11-27: burnout, speed in the view, the seat view, the chase view in a roll, handling, NPC cars on the ground, snow, head lights by day |
 | `VIBE_LOG_JEEP_NET` | `engine/vk_engine/jeep.cpp` |  | Cars: drawn between physics steps, and on the network (2026-11-23, night) |
@@ -408,6 +410,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_JET_SHADOWS` | `engine/vk_engine/places/airfield.cpp` |  | The aircraft: exhaust and afterburner, wheels and struts, shadows (2026-11-27, night) |
 | `VIBE_NO_JOIN_FIT` | `engine/vk_engine/places/join_shots.cpp` | VIBE_NO_JOIN_FIT=1: a model's paving lies on the road as its script laid it (the lip, to compare) | Road joins, fifth look: measured (2026-12-04) |
 | `VIBE_NO_JUNCTION` | `engine/highway.cpp` |  | The castle lane: one lane of asphalt along the river, its bridge, rocks and car park (2026-11-25) |
+| `VIBE_NO_LADDER` | `npc/commute.cpp`, `npc/npc_traffic.cpp` | VIBE_NO_LADDER=1: the jam ladder off (turn / back up / park and walk by patience) - for a count without it | The jam ladder: nobody waits for ever at a hole (2026-12-05) |
 | `VIBE_NO_LAMP_GLINT` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_NO_LAMP_SHADOWMAP` | `engine/vk_engine/core/descriptors.cpp` | A/B test hook |  |
 | `VIBE_NO_LAMP_STREAK` | `engine/vk_engine/car_lamps.cpp` |  | World sound and live engines (2026-11-30) |
