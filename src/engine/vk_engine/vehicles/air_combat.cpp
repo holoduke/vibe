@@ -8,23 +8,21 @@
 // so do aa.cpp (air_tick, the AA's targets, its rounds and missiles at a players' aircraft), fx.cpp (air_fx)
 // and multiplayer.cpp (air_net_event).
 //
-//   THE CONTROLS     keyboard and mouse                 controller
-//     throttle       W / S                              left stick up / down
-//     rudder         A / D                              left stick left / right
-//     pitch, roll    the mouse (a stick that springs)   right stick
-//     afterburner    Shift (held: full throttle + AB)    left stick pressed (on until pressed again or the
-//                                                       throttle is pulled back)
-//     gun            left mouse (held)                  RT (held)
-//     bomb           right mouse or B                   LT
-//     flares         X or Ctrl                          B
-//     gear           R                                  X
+//   THE CONTROLS     keyboard and mouse                 controller (the pilot's table, game/pad_map.h kAirPad; 2026-12-05)
+//     throttle       W / S                              RT up / LT down (analog: the harder, the faster)
+//     rudder         A / D                              LB / RB
+//     pitch, roll    the mouse (a stick that springs)   left stick (back: the nose up)
+//     afterburner    Shift (held: full throttle + AB)    L3 (on until pressed again or the throttle is pulled back)
+//     gun            left mouse (held)                  A (held)
+//     bomb           right mouse or B                   B
+//     flares         X or Ctrl                          X
+//     gear           R                                  D-pad right
 //     flaps          F (up, take-off, landing, up)      D-pad up / down
-//     brakes         Space                              A
+//     brakes         Space                              R3 (held)
 //     lights         L                                  D-pad left
-//     view           C / middle mouse                   Back
+//     view           C / middle mouse                   View (Back)
 //     get out        E (stopped on the ground)          Y
-//   (the controller's buttons are those of walking and driving: RT fires, LT aims - here it drops -, X
-//    reloads - here the gear -, B crouches - here the flares -, A jumps - here the brakes.)
+//   (all rebindable in the menu's Controls tab; in the air the walker's pad bindings are off.)
 //
 //   THE GUN          kGunRps rounds a second from the nose, with the aircraft's own velocity; every round a
 //                    tracer. A round stops on what a bolt stops on (the physics: buildings, terrain), a car
@@ -191,13 +189,7 @@ glm::vec3 sphere_hit(glm::vec3 a, glm::vec3 b, glm::vec3 c, float r, bool& hit) 
 void VulkanEngine::air_input(InputFrame& in, SpacejetFlight& f, float dt) {
     PlaneSys& P = ps_of(f);
     GLFWwindow* w = window_ ? window_->handle() : nullptr;
-    // the controller, read here for the buttons the walker's bindings do not have (the D-pad, the left stick pressed)
-    GLFWgamepadstate st{};
-    bool pad = false;
-    if (input_.pad_enabled)
-        for (int j = GLFW_JOYSTICK_1; j <= GLFW_JOYSTICK_LAST && !pad; ++j)
-            if (glfwJoystickIsGamepad(j) && glfwGetGamepadState(j, &st)) pad = true;
-    auto btn = [&](int b) { return pad && st.buttons[b] == GLFW_PRESS; };
+    // (the controller: the pilot's table, game/pad_map.h - read by window.cpp into in.air and the usual fields)
     auto key = [&](int k) { return w && glfwGetKey(w, k) == GLFW_PRESS; };
     // VIBE_TEST_AIR=<frame>:<what>[<n>],... (header)
     {
@@ -232,7 +224,7 @@ void VulkanEngine::air_input(InputFrame& in, SpacejetFlight& f, float dt) {
     g_test_ab = std::max(0.0f, g_test_ab - dt);
     const bool dead = P.hp <= 0.0f || f.fm.belly;
     // THE AFTERBURNER (air_weapons.h burner_step): Shift held, or the left stick pressed (a latch)
-    const bool l3 = btn(GLFW_GAMEPAD_BUTTON_LEFT_THUMB);
+    const bool l3 = in.air.afterburner;
     const float thr_in = (in.fwd ? 1.0f : 0.0f) - (in.back ? 1.0f : 0.0f) + in.move_y;
     float thr = pilot_throttle_;
     burner_step(P.burner, (in.sprint && !in.using_pad) || t_ab, l3 && !P.prev_l3, thr_in, thr);
@@ -246,7 +238,7 @@ void VulkanEngine::air_input(InputFrame& in, SpacejetFlight& f, float dt) {
     if (fk && !P.prev_flapkey) P.flaps_cmd = flaps_notch(P.flaps_cmd, 0);
     P.prev_flapkey = fk;
     in_flashlight_ = false;
-    const bool dup = btn(GLFW_GAMEPAD_BUTTON_DPAD_UP), ddn = btn(GLFW_GAMEPAD_BUTTON_DPAD_DOWN), dleft = btn(GLFW_GAMEPAD_BUTTON_DPAD_LEFT);
+    const bool dup = in.air.flaps_up, ddn = in.air.flaps_down, dleft = in.air.lights;
     if (dup && !P.prev_dup) P.flaps_cmd = flaps_notch(P.flaps_cmd, -1);
     if (ddn && !P.prev_ddn) P.flaps_cmd = flaps_notch(P.flaps_cmd, 1);
     if (dleft && !P.prev_dleft) pilot_lights_ = !pilot_lights_;      // (L on the keyboard: pilot.cpp)

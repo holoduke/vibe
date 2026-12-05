@@ -646,7 +646,10 @@ void VulkanEngine::run(const RunOptions& opts) {
                    ? 1.0f / frame_dt
                    : (ema_fps_ * 0.9f + (1.0f / frame_dt) * 0.1f);
 
-        InputFrame in; { CPU_SCOPE("up-input"); in = window_->consume_input(input_); }
+        // (how the controller is read: the player's state of the last frame - game/pad_map.h)
+        const game::PadMode pad_mode = state_ != State::Playing ? game::PadMode::Menu : pilot_flying() ? game::PadMode::Pilot
+                                     : jeep_driving() ? game::PadMode::Driver : jeep_ride_ >= 0 ? game::PadMode::Passenger : game::PadMode::Foot;
+        InputFrame in; { CPU_SCOPE("up-input"); in = window_->consume_input(input_, pad_mode); }
         {   // zoomed in (aiming), the same hand movement turns the view less: the picture moves as much as ever
             const double zoom_k = double(std::tan(glm::radians(view_fov_deg_) * 0.5f) / std::tan(glm::radians(rt_.fov_vertical_deg()) * 0.5f));
             in.mouse_dx *= zoom_k;

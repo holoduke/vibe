@@ -164,7 +164,8 @@ void VulkanEngine::pilot_tick(InputFrame& in, float dt) {
     pilot_keep_planes();
     // VIBE_TEST_PILOT=<frame>[,<auto>[,<plane>]]: into flyable aircraft <plane> (default 0; -1: the
     // parked one nearest the player) at that frame (tests). auto 2: it taxis from its stand onto the
-    // runway (the end with more runway ahead), lines up and takes off as auto 1.
+    // runway (the end with more runway ahead), lines up and takes off as auto 1. auto 3: it starts in the AIR, 300 m over the
+    // runway's middle at 90 m/s along it, gear up, and the controls are the player's (tests of the controller: VIBE_TEST_PAD).
     static int t_at = -1, t_auto = 0, t_plane = 0;
     static bool t_init = false;
     if (!t_init) { t_init = true; if (const char* s = std::getenv("VIBE_TEST_PILOT")) std::sscanf(s, "%d,%d,%d", &t_at, &t_auto, &t_plane); }
@@ -177,6 +178,14 @@ void VulkanEngine::pilot_tick(InputFrame& in, float dt) {
         }
         if (pick) player_.position = pick->pos - glm::cross(pick->fwd, pick->up) * 3.0f;
         const bool ok = pilot_use();
+        if (ok && t_auto == 3) if (SpacejetFlight* af = pilot_plane()) {
+            const float mx = 0.5f * (airfield::kRwyX0 + airfield::kRwyX1);
+            af->fm.pos = af->pos = glm::vec3(mx, car_ground(mx, airfield::kRwyZ) + 300.0f, airfield::kRwyZ);
+            af->fm.fwd = af->fwd = glm::vec3(1.0f, 0.0f, 0.0f); af->fm.up = af->up = glm::vec3(0.0f, 1.0f, 0.0f);
+            af->fm.vel = af->fm.fwd * 90.0f; af->fm.on_ground = false;
+            pilot_throttle_ = 0.8f; pilot_gear_ = false;
+            log::infof("[pilot] test: in the air, 300 m over the runway at 90 m/s - the controls are the player's");
+        }
         log::infof("[pilot] test: boarding aircraft %d -> %d", pick ? pick->plane : -1, int(ok));
     }
     SpacejetFlight* f = pilot_plane();
@@ -220,9 +229,10 @@ void VulkanEngine::pilot_tick(InputFrame& in, float dt) {
     // the test's autopilot: full power, rotate at take-off speed, gear up at 30 m, level off at 150 m
     // (auto 2: first the taxi from the stand - steered at a point on the runway's centre line, ~9 m/s -
     //  then, lined up on it, the same take-off along it)
+    const int ta = t_auto == 3 ? 0 : t_auto;
     static int tx_phase = 0; static float tx_dir = 0.0f;
     bool taxiing = false;
-    if (t_auto == 2 && f->fm.on_ground) {
+    if (ta == 2 && f->fm.on_ground) {
         const glm::vec3 p = f->fm.pos;
         if (tx_dir == 0.0f) tx_dir = (p.x - airfield::kRwyX0) > (airfield::kRwyX1 - p.x) ? -1.0f : 1.0f;
         const float dz = std::abs(p.z - airfield::kRwyZ);
@@ -239,13 +249,19 @@ void VulkanEngine::pilot_tick(InputFrame& in, float dt) {
             taxiing = true;
         }
     }
-    if (t_auto && !taxiing) {
+    if (ta && !taxiing) {
         const float sp = glm::length(f->fm.vel), h = f->fm.pos.y - car_ground(f->fm.pos.x, f->fm.pos.z);
         c.throttle = pilot_throttle_ = 1.0f; c.afterburner = h < 150.0f; c.brake = 0.0f; c.roll = 0.0f;
         c.pitch = f->fm.on_ground ? (sp > 1.15f * flight::stall_speed(flight::Airframe{}) ? 0.55f : 0.0f) : (h < 150.0f ? 0.25f : -0.1f * std::asin(glm::clamp(f->fm.fwd.y, -1.0f, 1.0f)) * 10.0f);
         if (h > 30.0f) pilot_gear_ = c.gear_down = false;
-        if (!f->fm.on_ground && t_auto == 2) c.yaw = 0.0f;
+        if (!f->fm.on_ground && ta == 2) c.yaw = 0.0f;
     }
+    if (static const bool tp = std::getenv("VIBE_TEST_PAD") != nullptr; tp && frame_number_ % 30 == 0)      // (the synthetic controller's test: what the aircraft made of it - window.cpp)
+        log::infof("[pad] aircraft: stick pitch %+.2f roll %+.2f rudder %+.2f throttle %.2f afterburner %d brakes %.0f gear %s lights %d view %d -> %.0f km/h, %.0f m up, nose %+.0f deg, bank %+.0f deg",
+                   double(c.pitch), double(c.roll), double(c.yaw), double(c.throttle), int(c.afterburner), double(c.brake), c.gear_down ? "down" : "up", int(pilot_lights_), pilot_cam_,
+                   double(glm::length(f->fm.vel) * 3.6f), double(f->fm.pos.y - car_ground(f->fm.pos.x, f->fm.pos.z)),
+                   double(glm::degrees(std::asin(glm::clamp(f->fm.fwd.y, -1.0f, 1.0f)))),
+                   double(glm::degrees(std::asin(glm::clamp(glm::dot(glm::normalize(glm::cross(f->fm.fwd, f->fm.up)), glm::vec3(0.0f, -1.0f, 0.0f)), -1.0f, 1.0f)))));
     // the player's own body does nothing while flying
     in.fwd = in.back = in.left = in.right = in.jump = in.sprint = in.crawl = false;
     in.move_x = in.move_y = 0.0f; in.look_x = in.look_y = 0.0f;
@@ -994,7 +1010,12 @@ void VulkanEngine::pilot_hud() {
     // the keys, for the first seconds
     air_hud();                  // (weapons, flaps, damage, the lock and the missile warning: air_combat.cpp)
     if (f->t < 2.0f || (s.on_ground && spd < 1.0f)) {
-        const char* t = in_using_pad_ ? "L stick throttle, rudder   R stick pitch, roll   L3 afterburner   RT gun   LT bomb   B flares   X gear   D-pad flaps   A brakes   Back view   Y get out"
+        auto ap = [&](game::AirAct a) { return std::string(pad_binding_name(input_.air_pad[static_cast<int>(a)])); };      // (the pilot's pad table, game/pad_map.h)
+        const std::string pad_t = "L stick pitch, roll   " + ap(game::AirAct::ThrottleUp) + "/" + ap(game::AirAct::ThrottleDown) + " throttle   " +
+            ap(game::AirAct::RudderLeft) + "/" + ap(game::AirAct::RudderRight) + " rudder   " + ap(game::AirAct::Afterburner) + " afterburner   " + ap(game::AirAct::Gun) + " gun   " +
+            ap(game::AirAct::Bomb) + " bomb   " + ap(game::AirAct::Flares) + " flares   " + ap(game::AirAct::Gear) + " gear   " + ap(game::AirAct::FlapsUp) + "/" + ap(game::AirAct::FlapsDown) + " flaps   " +
+            ap(game::AirAct::Brakes) + " brakes   " + ap(game::AirAct::Camera) + " view   " + ap(game::AirAct::Exit) + " get out";
+        const char* t = in_using_pad_ ? pad_t.c_str()
                                       : "W/S throttle   mouse: pitch, roll   A/D rudder   Shift afterburner   LMB gun   RMB/B bomb   X/Ctrl flares   R gear   F flaps   Space brakes   C view   E get out";
         const ImVec2 ts = ImGui::CalcTextSize(t);
         dl->AddText(nullptr, 18.0f * k, ImVec2(cx - ts.x * 0.5f * (18.0f / 13.0f) * k, disp.y - 60.0f * k), IM_COL32(255, 255, 255, 210), t);

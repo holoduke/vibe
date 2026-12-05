@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <string>
 
+#include "game/pad_map.h"      // (the controller per mode: car, aircraft, on foot)
+
 struct GLFWwindow;
 struct VkSurfaceKHR_T;
 struct VkInstance_T;
@@ -31,13 +33,15 @@ inline constexpr int kActionCount = static_cast<int>(Action::Count);
 // What is bound to what, and how the controller behaves. Kept by the engine (saved with the
 // settings) and handed to Window::consume_input every frame.
 //   key[]: a GLFW key code, or kMouseBase + mouse button, or -1 (nothing)
-//   pad[]: a GLFW gamepad button 0..14, kPadLT / kPadRT for the triggers, or -1
+//   pad[]: a GLFW gamepad button 0..14, kPadLT / kPadRT for the triggers, or -1 - on foot (and as a passenger)
+//   car_pad[] / air_pad[]: the same codes, the pad's whole layout while driving / flying (game/pad_map.h)
 struct InputBindings {
     static constexpr int kMouseBase = 1000;
-    static constexpr int kPadLT = 15, kPadRT = 16;
+    static constexpr int kPadLT = game::pad::LT, kPadRT = game::pad::RT;
     int key[kActionCount];
     int pad[kActionCount];
-    bool  invert_mouse_y   = false;
+    int car_pad[game::kCarActCount];
+    int air_pad[game::kAirActCount];    bool  invert_mouse_y   = false;
     bool  pad_enabled      = true;
     float pad_look_speed   = 200.0f;  // degrees a second at full stick
     float pad_look_ratio_y = 0.65f;   // up / down, as a part of that
@@ -48,6 +52,7 @@ struct InputBindings {
     bool  pad_swap_sticks  = false;   // left-handed: look left, move right
     InputBindings() { reset(); }
     void reset();                      // the bindings only (not the controller's tuning)
+    void reset_pad();                  // the controller's bindings only, every mode
 };
 // For the menu and the settings file: "Jump" / "jump" for an action; "Space", "Mouse 1",
 // "A", "RT" for a binding ("-" for none).
@@ -94,6 +99,11 @@ struct InputFrame {
     bool screenshot = false;// F12, edge-triggered
     double mouse_dx = 0.0;
     double mouse_dy = 0.0;
+    // The pad as the mode's table read it (game/pad_map.h); all zero on foot. Also already turned into the fields above
+    // that the vehicle code reads (move_x / move_y, jump, sprint, ...), so these are for what has no such field.
+    game::PadMode pad_mode = game::PadMode::Foot;
+    game::CarPad car{};
+    game::AirPad air{};
 };
 
 class Window {
@@ -115,7 +125,8 @@ public:
     void* native_handle() const;
 
     // Read accumulated input since the last call, then clear edge-triggered bits.
-    InputFrame consume_input(const InputBindings& b);
+    // `mode`: how the pad is read (game/pad_map.h) - the player's state of the last frame.
+    InputFrame consume_input(const InputBindings& b, game::PadMode mode = game::PadMode::Foot);
     // For "press a key" in the menu: the first key / mouse button (or controller button)
     // that is down now, or -1.
     int any_key_down() const;
@@ -144,6 +155,7 @@ private:
     bool pad_sprint_latch_ = false;
     bool prev_pad_sprint_ = false;
     double scroll_acc_ = 0.0;      // the mouse wheel since the last consume_input (a GLFW scroll callback; ImGui's own chains to it)
+    long long input_frames_ = 0;   // consume_input calls (VIBE_TEST_PAD's clock)
 };
 
 } // namespace vibe

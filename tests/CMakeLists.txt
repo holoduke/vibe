@@ -24,6 +24,7 @@ add_executable(vibe_tests
     test_vehicle_space.cpp
     test_hit_physics.cpp
     test_weapon_select.cpp
+    test_pad_map.cpp
     test_sleep.cpp
     test_officer_scene.cpp
     test_impact_sparks.cpp

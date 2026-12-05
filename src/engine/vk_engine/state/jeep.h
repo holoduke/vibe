@@ -214,6 +214,7 @@ struct VulkanEngine::JeepState {
     float     cam_dist = 4.6f, look_idle = 10.0f;
     float     cam_yaw = 0.0f, orbit_yaw = 0.0f, orbit_pitch = 0.0f;      // the view: behind the jeep, + where the driver looks
     bool      look_held = false;
+    bool      look_back = false;          // the controller's look back (R3 held, game/pad_map.h): the view turned round
     glm::vec3 cam_pos{0.0f};
     bool      cam_init = false;
     // The ground patch and the obstacles.

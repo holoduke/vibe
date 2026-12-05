@@ -12,6 +12,10 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <utility>
+#include <string>
+#include <vector>
+
+#include "engine/log.h"
 
 namespace vibe {
 
@@ -105,53 +109,102 @@ void Window::set_cursor_captured(bool capture) {
 // ---------------------------------------------------------------------
 
 namespace {
-struct ActionInfo { const char* label; const char* id; int key; int pad; };
-// (the order of enum Action)
+struct ActionInfo { const char* label; const char* id; int key; };
+// (the order of enum Action; the controller's defaults on foot are game::kFootPad, game/pad_map.h)
+static_assert(game::kFootPadCount == kActionCount, "game::kFootPad follows enum Action");
+static_assert(game::pad::DLeft == GLFW_GAMEPAD_BUTTON_DPAD_LEFT && game::pad::R3 == GLFW_GAMEPAD_BUTTON_RIGHT_THUMB, "pad codes are GLFW's");
 const ActionInfo kActionInfo[kActionCount] = {
-    { "Forward",                  "fwd",        GLFW_KEY_W,             -1 },
-    { "Back",                     "back",       GLFW_KEY_S,             -1 },
-    { "Left",                     "left",       GLFW_KEY_A,             -1 },
-    { "Right",                    "right",      GLFW_KEY_D,             -1 },
-    { "Jump / swim up",           "jump",       GLFW_KEY_SPACE,         GLFW_GAMEPAD_BUTTON_A },
-    { "Sprint",                   "sprint",     GLFW_KEY_LEFT_SHIFT,    GLFW_GAMEPAD_BUTTON_LEFT_THUMB },
-    { "Crouch / dive",            "crouch",     GLFW_KEY_LEFT_CONTROL,  GLFW_GAMEPAD_BUTTON_B },
-    { "Fire",                     "fire",       InputBindings::kMouseBase + GLFW_MOUSE_BUTTON_LEFT,  InputBindings::kPadRT },
-    { "Aim",                      "aim",        InputBindings::kMouseBase + GLFW_MOUSE_BUTTON_RIGHT, InputBindings::kPadLT },
-    { "Use / edit mode",          "use",        GLFW_KEY_E,             GLFW_GAMEPAD_BUTTON_Y },
-    { "Reload / next brush",      "reload",     GLFW_KEY_R,             GLFW_GAMEPAD_BUTTON_X },
-    { "Flashlight",               "flashlight", GLFW_KEY_F,             GLFW_GAMEPAD_BUTTON_RIGHT_THUMB },
-    { "Weapon 1: laser",          "weapon1",    GLFW_KEY_1,             GLFW_GAMEPAD_BUTTON_LEFT_BUMPER },
-    { "Weapon 2: airstrike",      "weapon2",    GLFW_KEY_2,             GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER },
-    { "Weapon 3: rifle",          "weapon3",    GLFW_KEY_3,             -1 },      // (the controller's D-pad right is the next weapon since 2026-12-05)
-    { "Fly mode",                 "fly",        GLFW_KEY_V,             GLFW_GAMEPAD_BUTTON_DPAD_UP },
-    { "Rocket camera",            "camera",     GLFW_KEY_C,             GLFW_GAMEPAD_BUTTON_BACK },
-    { "Back to the start",        "home",       GLFW_KEY_H,             GLFW_GAMEPAD_BUTTON_DPAD_DOWN },
-    { "Photo",                    "screenshot", GLFW_KEY_F12,           -1 },
-    { "Edit: previous brush",     "brush_prev", GLFW_KEY_Q,             GLFW_GAMEPAD_BUTTON_DPAD_LEFT },
-    { "Edit: smaller brush",      "brush_smaller", GLFW_KEY_LEFT_BRACKET,  -1 },
-    { "Edit: larger brush",       "brush_larger",  GLFW_KEY_RIGHT_BRACKET, -1 },
-    { "Terrain wireframe",        "wireframe",  GLFW_KEY_9,             -1 },
-    { "Third person",             "third_person", GLFW_KEY_T,           -1 },
-    { "Third person: shoulder",   "shoulder",   InputBindings::kMouseBase + GLFW_MOUSE_BUTTON_MIDDLE, -1 },
-    { "Vehicle function (siren, tipper body)", "vehicle", GLFW_KEY_G, -1 },
-    { "Weapon away (empty hands)", "holster", GLFW_KEY_0,           -1 },
-    { "Next weapon (controller: hold = away)", "weapon_next", -1,   GLFW_GAMEPAD_BUTTON_DPAD_RIGHT },
-    { "Previous weapon",          "weapon_prev", -1,                    -1 },
+    { "Forward",                  "fwd",        GLFW_KEY_W },
+    { "Back",                     "back",       GLFW_KEY_S },
+    { "Left",                     "left",       GLFW_KEY_A },
+    { "Right",                    "right",      GLFW_KEY_D },
+    { "Jump / swim up",           "jump",       GLFW_KEY_SPACE },
+    { "Sprint",                   "sprint",     GLFW_KEY_LEFT_SHIFT },
+    { "Crouch / dive",            "crouch",     GLFW_KEY_LEFT_CONTROL },
+    { "Fire",                     "fire",       InputBindings::kMouseBase + GLFW_MOUSE_BUTTON_LEFT },
+    { "Aim",                      "aim",        InputBindings::kMouseBase + GLFW_MOUSE_BUTTON_RIGHT },
+    { "Use / edit mode",          "use",        GLFW_KEY_E },
+    { "Reload / next brush",      "reload",     GLFW_KEY_R },
+    { "Flashlight",               "flashlight", GLFW_KEY_F },
+    { "Weapon 1: laser",          "weapon1",    GLFW_KEY_1 },
+    { "Weapon 2: airstrike",      "weapon2",    GLFW_KEY_2 },
+    { "Weapon 3: rifle",          "weapon3",    GLFW_KEY_3 },      // (the controller's D-pad right is the next weapon since 2026-12-05)
+    { "Fly mode",                 "fly",        GLFW_KEY_V },
+    { "Rocket camera",            "camera",     GLFW_KEY_C },
+    { "Back to the start",        "home",       GLFW_KEY_H },
+    { "Photo",                    "screenshot", GLFW_KEY_F12 },
+    { "Edit: previous brush",     "brush_prev", GLFW_KEY_Q },
+    { "Edit: smaller brush",      "brush_smaller", GLFW_KEY_LEFT_BRACKET },
+    { "Edit: larger brush",       "brush_larger",  GLFW_KEY_RIGHT_BRACKET },
+    { "Terrain wireframe",        "wireframe",  GLFW_KEY_9 },
+    { "Third person",             "third_person", GLFW_KEY_T },
+    { "Third person: shoulder",   "shoulder",   InputBindings::kMouseBase + GLFW_MOUSE_BUTTON_MIDDLE },
+    { "Vehicle function (siren, tipper body)", "vehicle", GLFW_KEY_G },
+    { "Weapon away (empty hands)", "holster", GLFW_KEY_0 },
+    { "Next weapon (controller: hold = away)", "weapon_next", -1 },
+    { "Previous weapon",          "weapon_prev", -1 },
 };
 
-// Dead zone on the whole stick (not per axis: that would pull diagonals to the axes), then
-// the response curve on what is left.
-void shape_stick(float& x, float& y, float dead, float curve) {
-    const float len = std::sqrt(x * x + y * y);
-    if (len <= dead || len < 1e-5f) { x = y = 0.0f; return; }
-    const float t = (std::min)((len - dead) / (std::max)(1.0f - dead, 1e-3f), 1.0f);
-    const float k = std::pow(t, curve) / len;
-    x *= k; y *= k;
+// Dead zone on the whole stick, then the response curve (game/pad_map.h).
+void shape_stick(float& x, float& y, float dead, float curve) { game::stick_shape(x, y, dead, curve); }
+
+// VIBE_TEST_PAD="<frame>:<items>;<frame>:<items>;...": a SYNTHETIC CONTROLLER (tests - nobody holds a pad here). From
+// each <frame> (consume_input's own count, ~ the game's frames) the pad is exactly the items named, comma-separated:
+// buttons A B X Y LB RB BACK L3 R3 UP DOWN LEFT RIGHT (the D-pad), axes LX= LY= RX= RY= (-1..1, y down +) and
+// LT= RT= (0..1); "-" nothing. It counts as a connected pad, read through the mode's table like a real one.
+struct PadScriptStep { long long frame = 0; GLFWgamepadstate st{}; std::string text; };
+const std::vector<PadScriptStep>& pad_script() {
+    static const std::vector<PadScriptStep> steps = [] {
+        std::vector<PadScriptStep> out;
+        const char* e = std::getenv("VIBE_TEST_PAD");      // VIBE_TEST_PAD="<frame>:<items>;...": a synthetic controller (A B X Y LB RB BACK L3 R3 UP DOWN LEFT RIGHT, LX= LY= RX= RY= LT= RT=)
+        if (!e) return out;
+        std::string s(e);
+        size_t at = 0;
+        while (at < s.size()) {
+            size_t end = s.find(';', at); if (end == std::string::npos) end = s.size();
+            const std::string step = s.substr(at, end - at);
+            at = end + 1;
+            const size_t colon = step.find(':');
+            if (colon == std::string::npos) continue;
+            PadScriptStep p; p.frame = std::atoll(step.c_str()); p.text = step.substr(colon + 1);
+            p.st.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] = p.st.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = -1.0f;
+            size_t q = 0;
+            while (q <= p.text.size()) {
+                size_t c = p.text.find(',', q); if (c == std::string::npos) c = p.text.size();
+                std::string it = p.text.substr(q, c - q);
+                q = c + 1;
+                const size_t eq = it.find('=');
+                const std::string name = it.substr(0, eq);
+                const float v = eq == std::string::npos ? 1.0f : float(std::atof(it.c_str() + eq + 1));
+                static const struct { const char* n; int b; } kB[] = {
+                    { "A", GLFW_GAMEPAD_BUTTON_A }, { "B", GLFW_GAMEPAD_BUTTON_B }, { "X", GLFW_GAMEPAD_BUTTON_X }, { "Y", GLFW_GAMEPAD_BUTTON_Y },
+                    { "LB", GLFW_GAMEPAD_BUTTON_LEFT_BUMPER }, { "RB", GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER }, { "BACK", GLFW_GAMEPAD_BUTTON_BACK },
+                    { "L3", GLFW_GAMEPAD_BUTTON_LEFT_THUMB }, { "R3", GLFW_GAMEPAD_BUTTON_RIGHT_THUMB }, { "UP", GLFW_GAMEPAD_BUTTON_DPAD_UP },
+                    { "DOWN", GLFW_GAMEPAD_BUTTON_DPAD_DOWN }, { "LEFT", GLFW_GAMEPAD_BUTTON_DPAD_LEFT }, { "RIGHT", GLFW_GAMEPAD_BUTTON_DPAD_RIGHT } };
+                for (const auto& b : kB) if (name == b.n) p.st.buttons[b.b] = GLFW_PRESS;
+                if (name == "LX") p.st.axes[GLFW_GAMEPAD_AXIS_LEFT_X] = v;
+                if (name == "LY") p.st.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] = v;
+                if (name == "RX") p.st.axes[GLFW_GAMEPAD_AXIS_RIGHT_X] = v;
+                if (name == "RY") p.st.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y] = v;
+                if (name == "LT") p.st.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] = v * 2.0f - 1.0f;
+                if (name == "RT") p.st.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = v * 2.0f - 1.0f;
+            }
+            out.push_back(p);
+        }
+        return out;
+    }();
+    return steps;
 }
 } // namespace
 
 void InputBindings::reset() {
-    for (int i = 0; i < kActionCount; ++i) { key[i] = kActionInfo[i].key; pad[i] = kActionInfo[i].pad; }
+    for (int i = 0; i < kActionCount; ++i) key[i] = kActionInfo[i].key;
+    reset_pad();
+}
+void InputBindings::reset_pad() {
+    for (int i = 0; i < kActionCount; ++i) pad[i] = game::kFootPad[i];
+    for (int i = 0; i < game::kCarActCount; ++i) car_pad[i] = game::kCarPad[i].pad;
+    for (int i = 0; i < game::kAirActCount; ++i) air_pad[i] = game::kAirPad[i].pad;
 }
 const char* action_label(Action a) { return kActionInfo[static_cast<int>(a)].label; }
 const char* action_id(Action a)    { return kActionInfo[static_cast<int>(a)].id; }
@@ -198,7 +251,7 @@ std::string key_binding_name(int code) {
 }
 
 const char* pad_binding_name(int code) {
-    static const char* kNames[17] = { "A", "B", "X", "Y", "LB", "RB", "Back", "Start", "Guide",
+    static const char* kNames[17] = { "A", "B", "X", "Y", "LB", "RB", "View", "Start", "Guide",
                                       "L3", "R3", "D-pad up", "D-pad right", "D-pad down", "D-pad left",
                                       "LT", "RT" };
     return (code >= 0 && code < 17) ? kNames[code] : "-";
@@ -220,7 +273,7 @@ int Window::any_pad_down() const {
     GLFWgamepadstate st;
     if (pad_jid_ < 0 || !glfwGetGamepadState(pad_jid_, &st)) return -1;
     for (int b = 0; b <= GLFW_GAMEPAD_BUTTON_LAST; ++b) {
-        if (b == GLFW_GAMEPAD_BUTTON_START) continue;  // (the menu's own)
+        if (game::pad_reserved(b)) continue;           // (Start: the menu's own; Guide: the system's)
         if (st.buttons[b] == GLFW_PRESS) return b;
     }
     if (st.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER]  > 0.0f) return InputBindings::kPadLT;
@@ -239,7 +292,7 @@ const char* Window::gamepad_name() const {
 // work; `using_pad` only says which was touched last (for the prompts on screen).
 // ---------------------------------------------------------------------
 
-InputFrame Window::consume_input(const InputBindings& b) {
+InputFrame Window::consume_input(const InputBindings& b, game::PadMode mode) {
     InputFrame f{};
     bool kb_used = false;
     // A key or a mouse button. Shift / Ctrl / Alt: either side counts.
@@ -270,10 +323,23 @@ InputFrame Window::consume_input(const InputBindings& b) {
         st = GLFWgamepadstate{};
         st.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] = st.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = -1.0f;
     }
+    ++input_frames_;
+    if (const auto& script = pad_script(); !script.empty()) {      // (VIBE_TEST_PAD: the synthetic controller, above)
+        static size_t shown = size_t(-1);
+        size_t k = size_t(-1);
+        for (size_t i = 0; i < script.size(); ++i) if (input_frames_ >= script[i].frame) k = i;
+        if (k != size_t(-1)) {
+            st = script[k].st; have_pad = true;
+            if (k != shown) { shown = k; log::infof("[pad] test: frame %lld, the pad: %s", input_frames_, script[k].text.c_str()); }
+        }
+    }
     f.pad_connected = have_pad;
+    f.pad_mode = mode;
     bool pad_used = false;
+    // In a vehicle the walker's pad bindings are off: the mode's own table is the whole pad (game/pad_map.h).
+    const bool vehicle_pad = mode == game::PadMode::Driver || mode == game::PadMode::Pilot;
     auto pad_down = [&](int code) {
-        if (!have_pad || code < 0) return false;
+        if (!have_pad || code < 0 || vehicle_pad) return false;
         if (code == InputBindings::kPadLT) return st.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER]  > -0.2f;   // (-1 released .. +1 fully in)
         if (code == InputBindings::kPadRT) return st.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] > -0.2f;
         return code <= GLFW_GAMEPAD_BUTTON_LAST && st.buttons[code] == GLFW_PRESS;
@@ -330,43 +396,97 @@ InputFrame Window::consume_input(const InputBindings& b) {
         f.menu_key = k || p;
     }
 
-    // The sticks.
+    // The sticks, and in a vehicle the mode's whole table (game/pad_map.h), turned into the fields the vehicle code
+    // reads - the car: move_x steer, move_y throttle - brake, jump handbrake, sprint turbo, vehicle_key, edit_key out;
+    // the aircraft: look_x / look_y the stick (roll, pitch), move_x rudder, move_y the throttle's rate, fire gun,
+    // alt_fire bomb, crawl flares, reload gear, cam_key camera, jump brakes, edit_key out.
+    bool veh_gun = false, veh_bomb = false;
     if (have_pad) {
         float mx = st.axes[GLFW_GAMEPAD_AXIS_LEFT_X],  my = st.axes[GLFW_GAMEPAD_AXIS_LEFT_Y];
         float lx = st.axes[GLFW_GAMEPAD_AXIS_RIGHT_X], ly = st.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y];
         if (b.pad_swap_sticks) { std::swap(mx, lx); std::swap(my, ly); }
-        shape_stick(mx, my, b.pad_deadzone, 1.0f);              // walking: linear
-        shape_stick(lx, ly, b.pad_deadzone, b.pad_curve);
-        f.move_x = mx; f.move_y = -my;                          // (up on the stick is -1)
-        f.look_x = lx; f.look_y = ly;
-        if (mx != 0.0f || my != 0.0f || lx != 0.0f || ly != 0.0f) pad_used = true;
-        // The same as keys too, for everything that only knows keys (fly mode, the network).
-        f.fwd   |= f.move_y > 0.35f;  f.back |= f.move_y < -0.35f;
-        f.right |= f.move_x > 0.35f;  f.left |= f.move_x < -0.35f;
+        if (vehicle_pad) {
+            game::PadState ps;
+            for (int i = 0; i < 15; ++i) ps.btn[i] = st.buttons[i] == GLFW_PRESS;
+            ps.lt = (st.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.0f) * 0.5f;
+            ps.rt = (st.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.0f) * 0.5f;
+            ps.lx = mx; ps.ly = my; ps.rx = lx; ps.ry = ly;
+            for (int i = 0; i < 15; ++i) if (ps.btn[i] && !game::pad_reserved(i)) pad_used = true;
+            if (game::trigger_shape(ps.lt) > 0.0f || game::trigger_shape(ps.rt) > 0.0f) pad_used = true;
+            if (mode == game::PadMode::Driver) {
+                const game::CarPad c = game::car_pad(ps, b.car_pad, b.pad_deadzone);
+                f.car = c;
+                f.move_x = c.steer;
+                f.move_y = c.throttle - c.brake;
+                f.jump |= c.handbrake;
+                f.vehicle_key |= c.function;
+                f.edit_key |= c.exit;
+                shape_stick(lx, ly, b.pad_deadzone, b.pad_curve);      // (the right stick: looking round)
+                f.look_x = lx; f.look_y = ly;
+            } else {
+                const game::AirPad a = game::air_pad(ps, b.air_pad, b.pad_deadzone);
+                f.air = a;
+                f.look_x = a.roll; f.look_y = a.pitch;                  // (pilot.cpp: the stick, from look_x / look_y on a pad)
+                f.move_x = a.yaw; f.move_y = a.throttle_rate;
+                f.crawl |= a.flares;
+                f.reload |= a.gear; f.brush_mode_next |= a.gear;
+                f.cam_key |= a.camera;
+                f.jump |= a.brakes;
+                f.edit_key |= a.exit;
+                veh_gun = a.gun; veh_bomb = a.bomb;
+            }
+            if (mx * mx + my * my > b.pad_deadzone * b.pad_deadzone || lx * lx + ly * ly > b.pad_deadzone * b.pad_deadzone) pad_used = true;
+        } else {
+            shape_stick(mx, my, b.pad_deadzone, 1.0f);              // walking: linear
+            shape_stick(lx, ly, b.pad_deadzone, b.pad_curve);
+            f.move_x = mx; f.move_y = -my;                          // (up on the stick is -1)
+            f.look_x = lx; f.look_y = ly;
+            if (mx != 0.0f || my != 0.0f || lx != 0.0f || ly != 0.0f) pad_used = true;
+            // The same as keys too, for everything that only knows keys (fly mode, the network).
+            f.fwd   |= f.move_y > 0.35f;  f.back |= f.move_y < -0.35f;
+            f.right |= f.move_x > 0.35f;  f.left |= f.move_x < -0.35f;
+        }
     }
 
     // Sprint. On the controller one press of the stick keeps it going until the stick is let
-    // go (holding a stick down while steering with it is hard on the thumb).
+    // go (holding a stick down while steering with it is hard on the thumb). Driving: the turbo, held.
     {
         const int si = static_cast<int>(Action::Sprint);
         const bool k = code_down(b.key[si]), p = pad_down(b.pad[si]);
         kb_used |= k; pad_used |= p;
-        if (b.pad_sprint_toggle) {
+        if (vehicle_pad) {
+            pad_sprint_latch_ = false;
+        } else if (b.pad_sprint_toggle) {
             if (p && !prev_pad_sprint_) pad_sprint_latch_ = !pad_sprint_latch_;
             if (f.move_x * f.move_x + f.move_y * f.move_y < 0.04f) pad_sprint_latch_ = false;
         } else {
             pad_sprint_latch_ = p;
         }
         prev_pad_sprint_ = p;
-        f.sprint = k || pad_sprint_latch_;
+        f.sprint = k || pad_sprint_latch_ || f.car.boost;
     }
 
-    bool fire_now = act(Action::Fire);
+    bool fire_now = act(Action::Fire) || veh_gun;
     f.fire = fire_now && !prev_fire_;  // rising edge
     f.fire_held = fire_now;             // level (held)
     prev_fire_ = fire_now;
-    // Aim - also the sculpt brush's alternate "lower" gesture (fire = raise / current mode).
-    f.alt_fire_held = act(Action::Aim);
+    // Aim - also the sculpt brush's alternate "lower" gesture (fire = raise / current mode). Flying: the bomb.
+    f.alt_fire_held = act(Action::Aim) || veh_bomb;
+    // VIBE_TEST_PAD / VIBE_LOG_PAD=1: what the mode's table made of the pad, twice a second
+    if (static const bool lp = std::getenv("VIBE_TEST_PAD") || std::getenv("VIBE_LOG_PAD"); lp && have_pad && input_frames_ % 30 == 0) {      // VIBE_LOG_PAD=1: what the controller's table of the mode made of the pad, twice a second
+        if (mode == game::PadMode::Driver)
+            log::infof("[pad] driver: throttle %.2f brake %.2f steer %+.2f handbrake %d turbo %d function %d out %d camera %d look-back %d lights %d look %+.2f %+.2f",
+                       double(f.car.throttle), double(f.car.brake), double(f.car.steer), int(f.car.handbrake), int(f.car.boost), int(f.car.function), int(f.car.exit),
+                       int(f.car.camera), int(f.car.look_back), int(f.car.lights), double(f.look_x), double(f.look_y));
+        else if (mode == game::PadMode::Pilot)
+            log::infof("[pad] pilot: pitch %+.2f roll %+.2f rudder %+.2f throttle-rate %+.2f gun %d bomb %d flares %d out %d camera %d gear %d flaps %d/%d lights %d afterburner %d brakes %d",
+                       double(f.air.pitch), double(f.air.roll), double(f.air.yaw), double(f.air.throttle_rate), int(f.air.gun), int(f.air.bomb), int(f.air.flares), int(f.air.exit),
+                       int(f.air.camera), int(f.air.gear), int(f.air.flaps_up), int(f.air.flaps_down), int(f.air.lights), int(f.air.afterburner), int(f.air.brakes));
+        else
+            log::infof("[pad] %s: move %+.2f %+.2f look %+.2f %+.2f jump %d use %d fire %d aim %d",
+                       mode == game::PadMode::Passenger ? "passenger" : mode == game::PadMode::Menu ? "menu" : "foot",
+                       double(f.move_x), double(f.move_y), double(f.look_x), double(f.look_y), int(f.jump), int(f.edit_key), int(f.fire_held), int(f.alt_fire_held));
+    }
 
     // Photo: rising edge. The engine writes a numbered file in screenshots/.
     bool ss_now = act(Action::Screenshot);

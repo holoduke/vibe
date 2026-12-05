@@ -26,6 +26,9 @@
 
 namespace vibe {
 
+namespace {
+constexpr int kRebindCar = 1000, kRebindAir = 2000;   // rebind_action_ for a row of the driving / flying pad tables
+}
 
 // What an action is bound to on the device in the hands of the player: for prompts on screen.
 std::string VulkanEngine::bind_label(Action a) const {
@@ -195,11 +198,8 @@ void VulkanEngine::build_menu_ui() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Higher: finer aiming near the centre of the stick, the full speed only at its edge.");
         ImGui::Checkbox("Sprint with one press (until you stand still)", &input_.pad_sprint_toggle);
         ImGui::Checkbox("Swap the sticks (look left, move right)", &input_.pad_swap_sticks);
-        ImGui::TextDisabled("Left stick: move.  Right stick: look.  Start: this menu.\nIn this menu: D-pad or left stick to move, A to press, B to go back.");
-        ImGui::TextDisabled("In an aircraft - keys: W/S throttle, mouse pitch and roll, A/D rudder, Shift afterburner, left mouse gun,\n"
-                            "  right mouse or B bomb, X or Ctrl flares, R gear, F flaps, Space brakes, L lights, C view, E get out.\n"
-                            "Controller: left stick throttle and rudder, right stick pitch and roll, L3 afterburner, RT gun, LT bomb,\n"
-                            "  B flares, X gear, D-pad up/down flaps, D-pad left lights, A brakes, Back view, Y get out.");      // (air_combat.cpp)
+        ImGui::TextDisabled("Start: this menu, in every mode. In this menu: D-pad or left stick to move, A to press, B to go back.\n"
+                            "The controller has a layout per mode - on foot, driving, flying - each listed below and rebindable.");
 
         ImGui::SeparatorText("Keys and buttons");
         // Waiting for a key: the first one pressed after everything was let go is taken.
@@ -211,15 +211,20 @@ void VulkanEngine::build_menu_ui() {
                 if (!rebind_armed_) {
                     if (code < 0) rebind_armed_ = true;
                 } else if (code >= 0) {
-                    int* col = rebind_pad_ ? input_.pad : input_.key;
-                    // (one key, one action: whatever had it before loses it)
-                    for (int i = 0; i < kActionCount; ++i) if (col[i] == code) col[i] = -1;
-                    col[rebind_action_] = code;
+                    // (which table: on foot 0.., driving kRebindCar + i, flying kRebindAir + i - the pad's tables per mode)
+                    int* col = rebind_pad_ ? input_.pad : input_.key; int n = kActionCount, at = rebind_action_;
+                    if (rebind_action_ >= kRebindAir) { col = input_.air_pad; n = game::kAirActCount; at = rebind_action_ - kRebindAir; }
+                    else if (rebind_action_ >= kRebindCar) { col = input_.car_pad; n = game::kCarActCount; at = rebind_action_ - kRebindCar; }
+                    // (one key, one action within a mode: whatever had it before loses it)
+                    for (int i = 0; i < n; ++i) if (col[i] == code) col[i] = -1;
+                    col[at] = code;
                     rebind_action_ = -1;
                 }
             }
         }
         ImGui::TextDisabled("Click one, then press the new key or button. Esc: leave as it is. Right click: none.");
+        ImGui::TextUnformatted("On foot (a passenger too: he looks and shoots)");
+        ImGui::TextDisabled("Controller: left stick move, right stick look.");
         if (ImGui::BeginTable("##binds", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch, 1.4f);
             ImGui::TableSetupColumn("Keyboard / mouse", ImGuiTableColumnFlags_WidthStretch, 1.0f);
@@ -250,6 +255,46 @@ void VulkanEngine::build_menu_ui() {
             }
             ImGui::EndTable();
         }
+        // The controller while driving and flying (game/pad_map.h): its whole layout in that mode. The keys are fixed
+        // (shown for reference; the vehicle function's G is the walker's table's "vehicle" row).
+        auto mode_table = [&](const char* id, const char* title, const char* sticks, const game::PadActInfo* info, int* col, int n,
+                              const char* const* keys, int base) {
+            ImGui::Spacing();
+            // (VIBE_TEST_MENU=cpad: the Controls tab scrolled to the driving table - captures)
+            static const bool scroll_pad = [] { const char* e = std::getenv("VIBE_TEST_MENU"); return e && std::string(e) == "cpad"; }();
+            if (scroll_pad && base == kRebindCar) ImGui::SetScrollHereY(0.0f);
+            ImGui::TextUnformatted(title);
+            ImGui::TextDisabled("%s", sticks);
+            if (!ImGui::BeginTable(id, 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) return;
+            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+            ImGui::TableSetupColumn("Keyboard / mouse", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            ImGui::TableSetupColumn("Controller", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            ImGui::TableHeadersRow();
+            for (int i = 0; i < n; ++i) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(info[i].label);
+                if (info[i].analog) { ImGui::SameLine(); ImGui::TextDisabled("(analog)"); }
+                ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("%s", keys[i]);
+                ImGui::TableNextColumn();
+                const bool waiting = rebind_action_ == base + i;
+                std::string label = waiting ? "press a button..." : pad_binding_name(col[i]);
+                label += "##" + std::string(id) + std::to_string(i);
+                if (waiting) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.25f, 0.65f, 1.0f));
+                if (ImGui::Button(label.c_str(), ImVec2(-FLT_MIN, 0.0f))) { rebind_action_ = base + i; rebind_pad_ = true; rebind_armed_ = false; }
+                if (waiting) ImGui::PopStyleColor();
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { col[i] = -1; if (waiting) rebind_action_ = -1; }
+            }
+            ImGui::EndTable();
+        };
+        static const char* const kCarKeys[game::kCarActCount] = { "W", "S", "Space", "Shift", "G", "E", "Middle mouse", "-", "L" };
+        static const char* const kAirKeys[game::kAirActCount] = { "W", "S", "A", "D", "Left mouse", "Right mouse / B", "X / Ctrl", "E", "C / middle mouse",
+                                                                  "R", "F (round the notches)", "F", "L", "Shift", "Space" };
+        mode_table("##car_binds", "Driving (every ground vehicle)", "Controller: left stick steer (analog), right stick look round.",
+                   game::kCarPad, input_.car_pad, game::kCarActCount, kCarKeys, kRebindCar);
+        mode_table("##air_binds", "Flying", "Controller: left stick pitch and roll (analog; back = nose up).",
+                   game::kAirPad, input_.air_pad, game::kAirActCount, kAirKeys, kRebindAir);
         if (ImGui::Button("Reset keys and buttons")) { input_.reset(); rebind_action_ = -1; }
         ImGui::EndTabItem();
     } else if (rebind_action_ >= 0) {

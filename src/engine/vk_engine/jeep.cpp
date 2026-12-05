@@ -1830,7 +1830,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
     }
     {   // L: the head lights. The middle mouse button: the view nearer / farther.
         GLFWwindow* w = window_->handle();
-        const bool l = glfwGetKey(w, GLFW_KEY_L) == GLFW_PRESS;
+        const bool l = glfwGetKey(w, GLFW_KEY_L) == GLFW_PRESS || in.car.lights;      // (the controller: the driver's table, game/pad_map.h)
         if (l && !J.prev_l) J.lights_on = !J.lights_on;
         if (static const bool tl = std::getenv("VIBE_TEST_JEEP_LIGHTS") != nullptr; tl) J.lights_on = true;      // (tests: the head lights on)
         if (static const char* ts = std::getenv("VIBE_TEST_CAR_SNOW"); ts && frame_number_ < 100) J.snow = float(std::atof(ts));     // (tests: the share of its snow the driven car starts with)
@@ -1839,7 +1839,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
         // (Dusk: a car that is driven puts its lights on by itself - once; after that L is the driver's.)
         if (cars_need_lights()) { if (!J.dusk_lit) { J.dusk_lit = true; J.lights_on = true; } }
         else { if (J.dusk_lit) J.lights_on = false; J.dusk_lit = false; }      // (and off again by itself at dawn: 2026-11-27, lights put on in the dusk burned all day)
-        const bool mm = glfwGetMouseButton(w, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
+        const bool mm = glfwGetMouseButton(w, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS || in.car.camera;
         if (mm && !J.prev_mm) J.cam_mode = (J.cam_mode + 1) % 4;      // (near, medium, far, from the driver's seat)
         if (static const char* tv = std::getenv("VIBE_TEST_JEEP_VIEW"); tv) J.cam_mode = std::clamp(std::atoi(tv), 0, 3);       // (tests: which view)
         J.prev_mm = mm;
@@ -2460,10 +2460,15 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
     physics_->vehicle_input(forward, J.steer + car_steer_bias(J), std::max(brake, hold), hand, dt, forward > 0.0f ? std::max(forward, std::clamp(throttle, 0.0f, 1.0f) * epow) : 0.0f);
     J.brake_in = std::max(brake, hand);
     }
+    if (static const bool tp = std::getenv("VIBE_TEST_PAD") != nullptr; tp && frame_number_ % 30 == 0)      // (the synthetic controller's test: what the car made of it - window.cpp)
+        log::infof("[pad] car: pedal %+.2f wheel %+.2f handbrake %.0f turbo %d -> %.0f km/h, gear %d, lights %d, view %d, look-back %d, heading %.0f deg",
+                   double(throttle), double(steer_in), double(hand), int(in.sprint), double(glm::length(J.st.velocity) * 3.6f), J.st.gear, int(J.lights_on), J.cam_mode, int(J.look_back), double(glm::degrees(std::atan2(-J.st.body[2].x, J.st.body[2].z))));
     // The driver's hands are full: no walking, shooting or jumping.
     in.fwd = in.back = in.left = in.right = in.jump = in.sprint = in.crawl = false;
     in.move_x = in.move_y = 0.0f;
-    J.look_held = in.alt_fire_held;          // (the right mouse button: look round - jeep_after_sim)
+    J.look_held = in.alt_fire_held || in.look_x != 0.0f || in.look_y != 0.0f;      // (the right mouse button, or the controller's right stick: look round - jeep_after_sim)
+    if (J.look_back && !in.car.look_back) J.orbit_yaw = J.orbit_pitch = J.cockpit_yaw = J.cockpit_pitch = 0.0f;      // (let go: straight back to the road, no swing round)
+    J.look_back = in.car.look_back;
     in.fire = in.fire_held = in.alt_fire_held = false;
 }
 
@@ -2767,6 +2772,7 @@ void VulkanEngine::jeep_after_sim(float dt) {
             J.cockpit_yaw -= J.cockpit_yaw * std::min(1.0f, dt * 5.0f);
             J.cockpit_pitch -= J.cockpit_pitch * std::min(1.0f, dt * 5.0f);
         }
+        if (J.look_back) { J.cockpit_yaw = 3.14159265f; J.cockpit_pitch = 0.0f; }      // (the controller's look back: through the rear window)
         static const bool kEyeSet = std::getenv("VIBE_COCKPIT_EYE") != nullptr;
         static const glm::vec3 kEye = [] { glm::vec3 e(0.0f, 0.70f, -0.10f); if (const char* s = std::getenv("VIBE_COCKPIT_EYE")) std::sscanf(s, "%f,%f,%f", &e.x, &e.y, &e.z); return e; }();
         const glm::vec3 eye(B * glm::vec4(kEyeSet ? J.hip + kEye : J.seat_eye(), 1.0f));      // (per car: state/jeep.h seat_eye)
@@ -2817,6 +2823,7 @@ void VulkanEngine::jeep_after_sim(float dt) {
         J.orbit_yaw -= J.orbit_yaw * std::min(1.0f, dt * 7.0f);
         J.orbit_pitch -= J.orbit_pitch * std::min(1.0f, dt * 7.0f);
     }
+    if (J.look_back) { J.orbit_yaw = 3.14159265f; J.orbit_pitch = 0.0f; }      // (the controller's look back, held: the view from in front, back at the road behind)
     // (it swings round after the car more slowly while the car tumbles)
     J.cam_yaw += std::remainder(car_yaw - J.cam_yaw, 6.2831853f) * std::min(1.0f, dt * glm::mix(4.5f, 1.2f, J.cam_tumble));
     // (VIBE_TEST_JEEP_ORBIT=<yaw>[,<pitch>][,<distance>][,<rad/s>[,<fixed>]]: the view held round the car, or going round it at a steady rate - tests.
@@ -2966,9 +2973,13 @@ void VulkanEngine::jeep_hud() {
         const char* tl = J.turbo_dry ? "TURBO  recharging" : "TURBO";
         ts = fs->CalcTextSizeA(14.0f * s, 1e9f, 0.0f, tl);
         dl->AddText(fs, 14.0f * s, ImVec2(c.x - ts.x * 0.5f, c.y + R + 26.0f * s), J.boosting ? IM_COL32(255, 180, 60, 255) : IM_COL32(120, 190, 255, 220), tl);
-        const std::string k = bind_label(Action::Use) + " out   Shift turbo   L lights   MMB view";
+        auto cp = [&](game::CarAct a) { return std::string(pad_binding_name(input_.car_pad[static_cast<int>(a)])); };      // (the driver's pad table, game/pad_map.h)
+        const std::string k = in_using_pad_
+            ? cp(game::CarAct::Throttle) + "/" + cp(game::CarAct::Brake) + " drive   " + cp(game::CarAct::Handbrake) + " handbrake   " + cp(game::CarAct::Boost) + " turbo   " +
+              cp(game::CarAct::Lights) + " lights   " + cp(game::CarAct::Camera) + " view   " + cp(game::CarAct::LookBack) + " look back   " + cp(game::CarAct::Exit) + " out"
+            : bind_label(Action::Use) + " out   Shift turbo   L lights   MMB view";
         ts = fs->CalcTextSizeA(16.0f * s, 1e9f, 0.0f, k.c_str());
-        dl->AddText(fs, 15.0f * s, ImVec2(c.x - ts.x * 0.47f, c.y + R + 46.0f * s), IM_COL32(255, 255, 255, 140), k.c_str());
+        dl->AddText(fs, 15.0f * s, ImVec2(std::min(c.x - ts.x * 0.47f, ds.x - ts.x - 12.0f * s), c.y + R + 46.0f * s), IM_COL32(255, 255, 255, 140), k.c_str());      // (kept on the screen: the controller's line is long)
         return;
     }
     if (!globe::current().home) return;

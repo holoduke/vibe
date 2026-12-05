@@ -698,6 +698,15 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
             f(names[i][0].c_str(), s.input_.key[i]);
             f(names[i][1].c_str(), s.input_.pad[i]);
         }
+        // The controller while driving / flying: bind_car_<id> / bind_air_<id> (game/pad_map.h).
+        static const auto veh = [] {
+            std::array<std::string, game::kCarActCount + game::kAirActCount> n;
+            for (int i = 0; i < game::kCarActCount; ++i) n[size_t(i)] = std::string("bind_car_") + game::kCarPad[i].id;
+            for (int i = 0; i < game::kAirActCount; ++i) n[size_t(game::kCarActCount + i)] = std::string("bind_air_") + game::kAirPad[i].id;
+            return n;
+        }();
+        for (int i = 0; i < game::kCarActCount; ++i) f(veh[size_t(i)].c_str(), s.input_.car_pad[i]);
+        for (int i = 0; i < game::kAirActCount; ++i) f(veh[size_t(game::kCarActCount + i)].c_str(), s.input_.air_pad[i]);
     }
     f("render_scale", s.rt_.render_scale);
     f("auto_fps", s.rt_.auto_fps);
@@ -954,6 +963,8 @@ void VulkanEngine::load_settings() {
         clampi(input_.key[i], -1, InputBindings::kMouseBase + 7);
         clampi(input_.pad[i], -1, InputBindings::kPadRT);
     }
+    for (int& c : input_.car_pad) clampi(c, -1, InputBindings::kPadRT);
+    for (int& c : input_.air_pad) clampi(c, -1, InputBindings::kPadRT);
     clampf(rt_.render_scale,     0.4f,    2.5f);
     clampf(rt_.fsr_min_render_scale, 0.5f, 1.0f);
     clampi(rt_.quality_preset,  -1,         3);  // -1 = custom
