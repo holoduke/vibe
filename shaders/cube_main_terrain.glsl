@@ -654,17 +654,17 @@
         mat2 N_rot_back = at_blend > 0.001
             ? mat2(cos(-at_a), -sin(-at_a), sin(-at_a), cos(-at_a))
             : mat2(1.0);
-        #define MAT_N_STRICT(i, s) (texture(u_normal[i], uvm * (s)).xyz * 2.0 - 1.0)
+        #define MAT_N_STRICT(i, s) nm_unpack(texture(u_normal[i], uvm * (s)).xyz)
         #define MAT_N_ROT(i, s)    vec3(N_rot_back * \
-            (texture(u_normal[i], uvm_r * (s)).xy * 2.0 - 1.0), \
-            texture(u_normal[i], uvm_r * (s)).z * 2.0 - 1.0)
+            nm_unpack(texture(u_normal[i], uvm_r * (s)).xyz).xy, \
+            nm_unpack(texture(u_normal[i], uvm_r * (s)).xyz).z)
         #define MAT_N(i, s) mix(MAT_N_STRICT(i, s), MAT_N_ROT(i, s), at_blend)
         vec3 nm = MAT_N(kMatSand, kScSand);
         // Same un-rotated treatment for the rocky-rugged normal: the
         // tess-side displacement uses the unrotated height-map UV, so
         // the normal map MUST match or lit highlights drift off the
         // displaced bumps.
-        vec3 rocky_strict_n = texture(u_normal[12], uvm).xyz * 2.0 - 1.0;
+        vec3 rocky_strict_n = nm_unpack(texture(u_normal[12], uvm).xyz);
         vec3 grass_nm = mix(rocky_strict_n,
                             MAT_N(kMatGrass, kScGrass), _grass_present);
         // Same height-aware weights as the albedo splat above.
@@ -678,7 +678,7 @@
         {
             // Road normal is in road space; rotate its XY into the terrain
             // tangent frame (Tt, Bt) the splat normal is expressed in.
-            vec3 rn = texture(u_normal[kMatRoad], road_uv).xyz * 2.0 - 1.0;
+            vec3 rn = nm_unpack(texture(u_normal[kMatRoad], road_uv).xyz);
             vec3 rw = road_T * rn.x + road_B * rn.y;
             nm = mix(nm, vec3(dot(rw, Tt), dot(rw, Bt), rn.z), road_w);
         }
@@ -693,7 +693,7 @@
         // for every layer at this frequency; fades out by ~12 m.
         float micro_w = (1.0 - smoothstep(3.0, 12.0, cam_dist)) * g_str * (1.0 - road_w);
         if (micro_w > 0.01) {
-            vec3 mn2 = texture(u_normal[kMatDirt], uvm * 5.7).xyz * 2.0 - 1.0;
+            vec3 mn2 = nm_unpack(texture(u_normal[kMatDirt], uvm * 5.7).xyz);
             nm = normalize(vec3(nm.xy + mn2.xy * 0.55 * micro_w, nm.z));
         }
 

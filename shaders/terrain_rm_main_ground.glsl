@@ -204,7 +204,7 @@
             }
         }
         vec4 rn4 = textureLod(u_normal[kRmMatRoad], rm_road_uv, rm_road_lod);
-        vec3 rn = rn4.xyz * 2.0 - 1.0;
+        vec3 rn = nm_unpack(rn4.xyz);
         rm_cob_h = rn4.a;
         // Old, hand-laid paving (close by; colour and height together - the colour's side is in
         // terrain_rm_main_light.glsl "Road"). The scan is one even sheet of stones; what makes

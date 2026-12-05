@@ -1,5 +1,6 @@
-// vibe_texpack: a JPG/PNG texture -> a packed .vtex (BC7 with its whole mip chain, see
-// src/engine/tex_pack.h). Used by tools/release/stage.sh for a release; a developer may also run
+// vibe_texpack: a JPG/PNG texture -> a packed .vtex (block-compressed with its whole mip chain, see
+// src/engine/tex_pack.h; WHICH format - BC5 for a normal map, BC4 for one channel, BC1 for opaque colour
+// that passes its bar, else BC7, else RGBA8 - is engine/tex_format.h's rule, the game's own). Used by tools/release/stage.sh for a release; a developer may also run
 // it next to a source so the game loads the packed copy (it does while the source is unchanged).
 //
 //   vibe_texpack [--max N] [--srgb | --linear] [--uber 0..4] [--min-psnr dB] <source> [<out.vtex>]
@@ -9,13 +10,13 @@
 // --srgb    a colour map: perceptual error weights, mips averaged in linear light (as the GPU's
 //           blit did for an sRGB image). --linear: data (normal, height) - plain averages, equal
 //           channel weights. Default: --srgb when the name says Color / albedo / basecolor / diff.
-// --min-psnr  when a channel of the largest mip comes out of BC7 worse than this (default 35 dB:
-//           noisy normal maps), the map is stored as plain RGBA8 mips instead.
-// Prints the largest mip's PSNR against the uncompressed image.
+// --force N  format N whatever the bars say (1 BC7, 3 BC1, 4 BC4, 5 BC5); --decode <png>: the largest
+//           level as the GPU will show it - to LOOK at what a format does to a map.
+// --bc7     BC7 or RGBA8 only, as before 2026-12-05 (--min-psnr: BC7's limit then, default 35 dB).
+// Prints the format kept and the largest mip's PSNR against the uncompressed image; " RGBA8 " in the
+// line means no block format kept it well enough (tools/release/stage.sh ships the source then).
+#include "engine/tex_format.h"
 #include "engine/tex_pack.h"
-
-#include "bc7decomp.h"
-#include "bc7enc.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
@@ -63,81 +64,6 @@ Rgba downsample_like_game(const Rgba& s, int dw, int dh) {
     return d;
 }
 
-float g_to_lin[256];
-uint8_t lin_to_srgb(float l) {
-    l = std::clamp(l, 0.0f, 1.0f);
-    const float s = l <= 0.0031308f ? l * 12.92f : 1.055f * std::pow(l, 1.0f / 2.4f) - 0.055f;
-    return uint8_t(std::lround(s * 255.0f));
-}
-
-// Half size, 2 x 2 average (the last row / column repeated on an odd side).
-Rgba half(const Rgba& s, bool srgb) {
-    Rgba d; d.w = std::max(1, s.w / 2); d.h = std::max(1, s.h / 2); d.px.resize(size_t(d.w) * d.h * 4);
-    for (int y = 0; y < d.h; ++y)
-        for (int x = 0; x < d.w; ++x) {
-            const int x0 = std::min(s.w - 1, x * 2), x1 = std::min(s.w - 1, x * 2 + 1);
-            const int y0 = std::min(s.h - 1, y * 2), y1 = std::min(s.h - 1, y * 2 + 1);
-            const uint8_t* p[4] = { &s.px[(size_t(y0) * s.w + x0) * 4], &s.px[(size_t(y0) * s.w + x1) * 4],
-                                    &s.px[(size_t(y1) * s.w + x0) * 4], &s.px[(size_t(y1) * s.w + x1) * 4] };
-            uint8_t* o = &d.px[(size_t(y) * d.w + x) * 4];
-            for (int c = 0; c < 4; ++c) {
-                if (srgb && c < 3) {
-                    const float l = (g_to_lin[p[0][c]] + g_to_lin[p[1][c]] + g_to_lin[p[2][c]] + g_to_lin[p[3][c]]) * 0.25f;
-                    o[c] = lin_to_srgb(l);
-                } else {
-                    o[c] = uint8_t((p[0][c] + p[1][c] + p[2][c] + p[3][c] + 2) / 4);
-                }
-            }
-        }
-    return d;
-}
-
-std::vector<uint8_t> encode_bc7(const Rgba& img, const bc7enc_compress_block_params& prm) {
-    const int bw = (img.w + 3) / 4, bh = (img.h + 3) / 4;
-    std::vector<uint8_t> out(size_t(bw) * bh * 16);
-    std::atomic<int> next{ 0 };
-    auto work = [&]() {
-        for (int by; (by = next.fetch_add(1)) < bh;)
-            for (int bx = 0; bx < bw; ++bx) {
-                uint8_t blk[64];
-                for (int y = 0; y < 4; ++y)
-                    for (int x = 0; x < 4; ++x) {
-                        const int sx = std::min(img.w - 1, bx * 4 + x), sy = std::min(img.h - 1, by * 4 + y);
-                        std::memcpy(&blk[(y * 4 + x) * 4], &img.px[(size_t(sy) * img.w + sx) * 4], 4);
-                    }
-                bc7enc_compress_block(&out[(size_t(by) * bw + bx) * 16], blk, &prm);
-            }
-    };
-    const unsigned nt = std::max(1u, std::thread::hardware_concurrency());
-    std::vector<std::thread> th;
-    for (unsigned i = 0; i < nt; ++i) th.emplace_back(work);
-    for (auto& t : th) t.join();
-    return out;
-}
-
-// PSNR of the whole and of each channel (r g b a), dB.
-void psnr_bc7(const Rgba& img, const uint8_t* bc, double out[5]) {
-    const int bw = (img.w + 3) / 4, bh = (img.h + 3) / 4;
-    double se[4] = {}; size_t n = 0;
-    for (int by = 0; by < bh; ++by)
-        for (int bx = 0; bx < bw; ++bx) {
-            bc7decomp::color_rgba px[16];
-            bc7decomp::unpack_bc7(bc + (size_t(by) * bw + bx) * 16, px);
-            for (int y = 0; y < 4; ++y)
-                for (int x = 0; x < 4; ++x) {
-                    const int sx = bx * 4 + x, sy = by * 4 + y;
-                    if (sx >= img.w || sy >= img.h) continue;
-                    const uint8_t* s = &img.px[(size_t(sy) * img.w + sx) * 4];
-                    for (int c = 0; c < 4; ++c) { const double e = double(s[c]) - double(px[y * 4 + x].m_comps[c]); se[c] += e * e; }
-                    n += 1;
-                }
-        }
-    auto db = [](double mse) { return mse <= 0.0 ? 99.0 : 10.0 * std::log10(255.0 * 255.0 / mse); };
-    const double nn = double(std::max<size_t>(1, n));
-    out[0] = db((se[0] + se[1] + se[2] + se[3]) / (4.0 * nn));
-    for (int c = 0; c < 4; ++c) out[1 + c] = db(se[c] / nn);
-}
-
 bool name_says_colour(const std::string& p) {
     std::string l = p;
     for (char& c : l) c = char(std::tolower(static_cast<unsigned char>(c)));
@@ -178,13 +104,19 @@ int main(int argc, char** argv) {
     int max_dim = 4096, uber = 2, srgb = -1;
     double min_psnr = 35.0;
     int jpg_quality = 95;
+    bool bc7_only = false;
+    int force = 0;                // --force <format id>: that format whatever the bars say (looking at what a format does)
+    std::string decode_png;       // --decode <png>: the largest level as the GPU will show it, as a picture
     std::vector<std::string> files;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--max" && i + 1 < argc) max_dim = std::atoi(argv[++i]);
-        else if (a == "--uber" && i + 1 < argc) uber = std::clamp(std::atoi(argv[++i]), 0, BC7ENC_MAX_UBER_LEVEL);
+        else if (a == "--uber" && i + 1 < argc) uber = std::clamp(std::atoi(argv[++i]), 0, 4);
         else if (a == "--min-psnr" && i + 1 < argc) min_psnr = std::atof(argv[++i]);
         else if (a == "--jpg-quality" && i + 1 < argc) jpg_quality = std::clamp(std::atoi(argv[++i]), 50, 100);
+        else if (a == "--bc7") bc7_only = true;
+        else if (a == "--force" && i + 1 < argc) force = std::atoi(argv[++i]);
+        else if (a == "--decode" && i + 1 < argc) decode_png = argv[++i];
         else if (a == "--srgb") srgb = 1;
         else if (a == "--linear") srgb = 0;
         else files.push_back(a);
@@ -195,7 +127,6 @@ int main(int argc, char** argv) {
     }
     const std::string src = files[0], dst = files.size() > 1 ? files[1] : texpack::packed_path(src);
     if (srgb < 0) srgb = name_says_colour(src) ? 1 : 0;
-    for (int i = 0; i < 256; ++i) { const float s = float(i) / 255.0f; g_to_lin[i] = s <= 0.04045f ? s / 12.92f : std::pow((s + 0.055f) / 1.055f, 2.4f); }
 
     const auto t0 = std::chrono::steady_clock::now();
     Rgba img; int comps = 0;
@@ -212,39 +143,49 @@ int main(int argc, char** argv) {
         img = downsample_like_game(img, dw, dh);
     }
 
-    bc7enc_compress_block_init();
-    bc7enc_compress_block_params prm;
-    bc7enc_compress_block_params_init(&prm);
-    if (!srgb) bc7enc_compress_block_params_init_linear_weights(&prm);
-    prm.m_uber_level = uint32_t(uber);
-
+    {
+        const texfmt::Traits t = texfmt::analyse(img.px.data(), img.w, img.h);
+        std::printf("traits: opaque %d grey %d normal-like %d (blue under 0.5 in %.1f %% of the texels, %.1f levels from a unit normal's z on average); name says normal %d\n", int(t.opaque), int(t.grey), int(t.unit_normal),
+                    t.z_off_share * 100.0, t.z_mean_dev, int(texfmt::label_says_normal(src.c_str())));
+    }
     texpack::Image out;
     out.width = uint32_t(img.w); out.height = uint32_t(img.h);
-    out.mips = texpack::full_mip_count(out.width, out.height);
     out.flags = srgb ? texpack::kFlagSrgbMips : 0;
     texpack::source_key(src, out.src_size, out.src_time);
-    double psnr0[5] = {};
-    Rgba level = img;
-    for (uint32_t m = 0; m < out.mips; ++m) {
-        if (m > 0) level = half(level, srgb != 0);
-        if (out.format == texpack::kFormatRGBA8) { out.data.insert(out.data.end(), level.px.begin(), level.px.end()); continue; }
-        std::vector<uint8_t> bc = encode_bc7(level, prm);
-        if (bc.size() != texpack::mip_bytes(out.width, out.height, m)) { std::fprintf(stderr, "vibe_texpack: mip %u size\n", m); return 1; }
-        if (m == 0) {
-            psnr_bc7(level, bc.data(), psnr0);
-            // A channel BC7 keeps worse than min_psnr (a noisy normal map): plain RGBA8 mips instead.
-            if (std::min({ psnr0[1], psnr0[2], psnr0[3], psnr0[4] }) < min_psnr) {
-                out.format = texpack::kFormatRGBA8;
-                out.data.insert(out.data.end(), level.px.begin(), level.px.end());
-                continue;
-            }
+    texfmt::Quality q;
+    std::string refused;
+    if (force > 0) {
+        out.format = uint32_t(force);
+        out.data = texfmt::encode_mips(img.px.data(), img.w, img.h, srgb != 0, out.format, out.mips, q, 0, uber);
+    } else if (bc7_only) {
+        out.format = texpack::kFormatBC7;
+        out.data = texfmt::encode_mips(img.px.data(), img.w, img.h, srgb != 0, texpack::kFormatBC7, out.mips, q, 0, uber);
+        if (q.worst < min_psnr) {
+            texfmt::Quality none;
+            out.format = texpack::kFormatRGBA8;
+            out.data = texfmt::encode_mips(img.px.data(), img.w, img.h, srgb != 0, texpack::kFormatRGBA8, out.mips, none, 0, uber);
         }
-        out.data.insert(out.data.end(), bc.begin(), bc.end());
+    } else {
+        // (the label the rule reads is the file's name: "..._NormalGL.jpg", "..._Displacement.jpg")
+        texfmt::Cooked c = texfmt::cook(src.c_str(), img.px.data(), img.w, img.h, srgb != 0, 0, uber, true);
+        out.format = c.format; out.mips = c.mips; out.data = std::move(c.data); q = c.q;
+        if (c.tried) {
+            char b[160];
+            std::snprintf(b, sizeof(b), "; %s refused: %.1f dB, smooth blocks %.0f %% at %.2f rms", texfmt::format_name(c.tried), c.tried_q.worst,
+                          c.tried_q.smooth_share * 100.0, c.tried_q.smooth_rms);
+            refused = b;
+        }
+    }
+    if (!decode_png.empty()) {
+        std::vector<uint8_t> px = texfmt::decode_level(out.format, out.data.data(), img.w, img.h);
+        for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
+        stbi_write_png(decode_png.c_str(), img.w, img.h, 4, px.data(), img.w * 4);
     }
     if (!texpack::write(dst, out)) { std::fprintf(stderr, "vibe_texpack: cannot write %s\n", dst.c_str()); return 1; }
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    std::printf("%s: %dx%d -> %ux%u %s %s, %u mips, %.1f MB, BC7 PSNR %.1f dB (r %.1f g %.1f b %.1f a %.1f), %.1f s\n", dst.c_str(), sw, sh, out.width, out.height,
-                out.format == texpack::kFormatRGBA8 ? "RGBA8" : "BC7", srgb ? "srgb" : "linear", out.mips,
-                double(out.data.size() + sizeof(texpack::Header)) / 1e6, psnr0[0], psnr0[1], psnr0[2], psnr0[3], psnr0[4], s);
+    std::printf("%s: %dx%d -> %ux%u %s %s, %u mips, %.1f MB, PSNR %.1f dB (r %.1f g %.1f b %.1f a %.1f; smooth blocks %.0f %% at %.2f rms%s), %.1f s\n", dst.c_str(), sw, sh, out.width, out.height,
+                texfmt::format_name(out.format), srgb ? "srgb" : "linear", out.mips,
+                double(out.data.size() + sizeof(texpack::Header)) / 1e6, q.worst, q.psnr[0], q.psnr[1], q.psnr[2], q.psnr[3], q.smooth_share * 100.0, q.smooth_rms,
+                refused.c_str(), s);
     return 0;
 }

@@ -647,7 +647,7 @@
             vec3 tex_albedo = textureGrad(u_albedo[a_idx], spom_uv_off, sgdx, sgdy).rgb;
             albedo = tex_albedo * sh_tint * mesh_pom_shade * br_ao;
             if (use_normal) {
-                vec3 n_t = textureGrad(u_normal[a_idx], spom_uv_off, sgdx, sgdy).rgb * 2.0 - 1.0;
+                vec3 n_t = nm_unpack(textureGrad(u_normal[a_idx], spom_uv_off, sgdx, sgdy).rgb);
                 N = normalize(spom_T  * n_t.x +
                               spom_B  * n_t.y +
                               spom_face_n * n_t.z);
@@ -915,7 +915,7 @@
             }
             if (use_normal) {
                 int  ni = clamp(normal_idx_raw, 0, kTextureCount - 1);
-                vec3 nt = textureGrad(u_normal[ni], muv, du1, du2).xyz * 2.0 - 1.0;
+                vec3 nt = nm_unpack(textureGrad(u_normal[ni], muv, du1, du2).xyz);
                 N = normalize(Tm * (im * nt.x) - Bm * (im * nt.y) + N * nt.z);
                 if (m_hs > 0.0) {
                     // The stones are really that deep: their flanks turn

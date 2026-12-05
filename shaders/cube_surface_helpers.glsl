@@ -349,6 +349,8 @@ float tpom_shadow(vec2 uv, float h0, vec3 Lt, float D, int kind, float k) {
     return 1.0 - smoothstep(0.0, 0.16, occ);
 }
 
+#include "normal_map.glsl"   // nm_unpack: every normal read out of u_normal[] (a two-channel map's z is rebuilt)
+
 vec3 triplanar_normal(sampler2D ntex, vec3 wp, vec3 N) {
     // Same pow(abs(N), 4) → squarings trick as triplanar_sample.
     vec3 blend = abs(N); blend *= blend; blend *= blend;
@@ -357,21 +359,21 @@ vec3 triplanar_normal(sampler2D ntex, vec3 wp, vec3 N) {
     // P15: dominant-axis early-out (matches triplanar_sample). Skip
     // 2 of 3 normal-map taps + their TBN math when one axis dominates.
     if (blend.x >= 0.95) {
-        vec3 nx = texture(ntex, wp.zy).rgb * 2.0 - 1.0;
+        vec3 nx = nm_unpack(texture(ntex, wp.zy).rgb);
         return normalize(vec3(N.x + nx.z * sign(N.x), nx.y, nx.x));
     }
     if (blend.y >= 0.95) {
-        vec3 ny = texture(ntex, wp.xz).rgb * 2.0 - 1.0;
+        vec3 ny = nm_unpack(texture(ntex, wp.xz).rgb);
         return normalize(vec3(ny.x, N.y + ny.z * sign(N.y), ny.y));
     }
     if (blend.z >= 0.95) {
-        vec3 nz = texture(ntex, wp.xy).rgb * 2.0 - 1.0;
+        vec3 nz = nm_unpack(texture(ntex, wp.xy).rgb);
         return normalize(vec3(nz.x, nz.y, N.z + nz.z * sign(N.z)));
     }
 
-    vec3 nx = texture(ntex, wp.zy).rgb * 2.0 - 1.0;
-    vec3 ny = texture(ntex, wp.xz).rgb * 2.0 - 1.0;
-    vec3 nz = texture(ntex, wp.xy).rgb * 2.0 - 1.0;
+    vec3 nx = nm_unpack(texture(ntex, wp.zy).rgb);
+    vec3 ny = nm_unpack(texture(ntex, wp.xz).rgb);
+    vec3 nz = nm_unpack(texture(ntex, wp.xy).rgb);
 
     // For each axis, build a world-space normal: the tangent-space sample's
     // .xy goes into the perpendicular plane, .z reinforces the axis.

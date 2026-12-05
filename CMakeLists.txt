@@ -382,16 +382,18 @@ add_library(vibe_core STATIC
     src/game/player.cpp
     src/game/mesh_pack.cpp
     src/engine/tex_pack.cpp
+    src/engine/tex_format.cpp
     src/engine/tex_stream.cpp
     tools/third_party/bc7enc/bc7enc.cpp
     tools/third_party/bc7enc/bc7decomp.cpp
+    tools/third_party/bc7enc/rgbcx.cpp
     src/engine/seg_pack.cpp
     src/engine/frustum.cpp
     src/engine/gpu_particles.cpp
 )
 target_include_directories(vibe_core PUBLIC src)
 target_compile_definitions(vibe_core PRIVATE VIBE_ASSET_ROOT="${CMAKE_SOURCE_DIR}")      # (a last place to look for a level's file: tests and tools run from the build folder)
-target_include_directories(vibe_core PUBLIC tools/third_party/bc7enc)   # (BC7 encoder: engine/tex_cache.cpp, vibe_texpack)
+target_include_directories(vibe_core PUBLIC tools/third_party/bc7enc)   # (BC7 encoder, and rgbcx for BC1 / BC4 / BC5: engine/tex_format.cpp)
 target_link_libraries(vibe_core PUBLIC glm::glm meshoptimizer)
 
 # vibe_server_core: THE SERVER MODULE (src/server): the world's simulation and its replication. It links

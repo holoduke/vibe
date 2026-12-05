@@ -3,6 +3,7 @@
 #include "engine/log.h"
 #include "engine/loader.h"
 #include "engine/tex_pack.h"
+#include "engine/tex_format.h"
 #include "engine/tex_cache.h"
 #include "engine/mesh.h"
 #include "engine/vk_initializers.h"
@@ -177,6 +178,7 @@ void flush_pending(VkDevice device, VmaAllocator alloc, VkQueue queue) {
 // Video memory the file textures took (all mips), for the log: VIBE_LOG_TEX_MEM=1 prints it at
 // each batch flush - how the packed copies' saving is measured.
 static std::atomic<uint64_t> g_tex_bytes{ 0 }, g_tex_packed_bytes{ 0 };
+static std::atomic<uint64_t> g_tex_format_bytes[8];      // by texpack::kFormat* (0: uploaded as plain RGBA8, mips made on the GPU)
 static uint64_t mip_chain_bytes(int w, int h, uint64_t bytes_per_texel_x16, bool blocks) {
     uint64_t t = 0;
     for (int lw = w, lh = h;; lw = (std::max)(1, lw / 2), lh = (std::max)(1, lh / 2)) {
@@ -214,10 +216,31 @@ void stream_register(Texture2D& r, const std::string& path, uint32_t pformat, Vk
     std::lock_guard<std::mutex> lk(g_stream_mu);
     g_stream_src[r.image] = std::move(s);
 }
-VkFormat stream_vk_format(const TextureStreamSource& s) {
-    if (s.pformat == texpack::kFormatRGBA8) return s.format;
-    return s.format == VK_FORMAT_R8G8B8A8_SRGB ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
+// WHAT A PACKED COPY IS SAMPLED AS (engine/tex_format.h chooses the copy's format): `asked` is what the
+// caller would have sampled the RGBA8 image as (R8G8B8A8 _SRGB / _UNORM). VK_FORMAT_UNDEFINED: this copy
+// cannot stand in for that (a one- or two-channel copy asked for as colour).
+VkFormat packed_vk_format(uint32_t pformat, VkFormat asked) {
+    const bool srgb = asked == VK_FORMAT_R8G8B8A8_SRGB;
+    if (!srgb && asked != VK_FORMAT_R8G8B8A8_UNORM) return VK_FORMAT_UNDEFINED;
+    switch (pformat) {
+        case texpack::kFormatRGBA8: return asked;
+        case texpack::kFormatBC7: return srgb ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
+        case texpack::kFormatBC1: return srgb ? VK_FORMAT_BC1_RGB_SRGB_BLOCK : VK_FORMAT_BC1_RGB_UNORM_BLOCK;
+        case texpack::kFormatBC4: return srgb ? VK_FORMAT_UNDEFINED : VK_FORMAT_BC4_UNORM_BLOCK;
+        case texpack::kFormatBC5: return srgb ? VK_FORMAT_UNDEFINED : VK_FORMAT_BC5_UNORM_BLOCK;
+        default: return VK_FORMAT_UNDEFINED;
+    }
 }
+// The view's channels. One channel (BC4): repeated in g and b, as the grey RGBA8 image it replaces read -
+// no shader knows the difference. Two channels (BC5, a normal map's x and y): as they are - blue reads
+// 0, which is how shaders/normal_map.glsl nm_unpack knows to rebuild z; alpha reads 1 as before.
+VkComponentMapping packed_swizzle(uint32_t pformat) {
+    VkComponentMapping m{ VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY };
+    if (pformat == texpack::kFormatBC4) { m.g = VK_COMPONENT_SWIZZLE_R; m.b = VK_COMPONENT_SWIZZLE_R; m.a = VK_COMPONENT_SWIZZLE_ONE; }
+    if (pformat == texpack::kFormatBC5) { m.b = VK_COMPONENT_SWIZZLE_ZERO; m.a = VK_COMPONENT_SWIZZLE_ONE; }
+    return m;
+}
+VkFormat stream_vk_format(const TextureStreamSource& s) { return packed_vk_format(s.pformat, s.format); }
 } // namespace
 
 void texture_stream_opt_in(const std::string& prefix, uint32_t tail_dim) {
@@ -290,6 +313,7 @@ TextureStreamStaged texture_stream_read(VkDevice device, VmaAllocator alloc, con
         vci.image = st.image;
         vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
         vci.format = vf;
+        vci.components = packed_swizzle(s.pformat);
         vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         vci.subresourceRange.levelCount = mips;
         vci.subresourceRange.layerCount = 1;
@@ -367,8 +391,11 @@ void texture_upload_batch_flush(VkDevice device, VmaAllocator alloc, VkQueue que
                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     static const bool log_mem = std::getenv("VIBE_LOG_TEX_MEM") != nullptr;
     if (log_mem)
-        log::infof("[texture] file textures so far: %.1f MB of video memory (%.1f MB of it packed BC7)",
-                   double(g_tex_bytes.load()) / 1e6, double(g_tex_packed_bytes.load()) / 1e6);
+        log::infof("[texture] textures so far: %.1f MB of video memory (%.1f MB of it block-compressed): BC7 %.1f, BC1 %.1f, BC4 %.1f, BC5 %.1f, RGBA8 levels %.1f, RGBA8 as uploaded %.1f MB",
+                   double(g_tex_bytes.load()) / 1e6, double(g_tex_packed_bytes.load()) / 1e6,
+                   double(g_tex_format_bytes[texpack::kFormatBC7].load()) / 1e6, double(g_tex_format_bytes[texpack::kFormatBC1].load()) / 1e6,
+                   double(g_tex_format_bytes[texpack::kFormatBC4].load()) / 1e6, double(g_tex_format_bytes[texpack::kFormatBC5].load()) / 1e6,
+                   double(g_tex_format_bytes[texpack::kFormatRGBA8].load()) / 1e6, double(g_tex_format_bytes[0].load()) / 1e6);
 }
 
 static Texture2D upload_packed_core(VkDevice device, VmaAllocator alloc, VkQueue queue, uint32_t qf,
@@ -425,8 +452,10 @@ static Texture2D upload_rgba8_core(VkDevice device, VmaAllocator alloc,
         std::string found;
         const uint32_t tail = stream_tail_for(label);       // (a streamed texture: only its small levels now - tex_stream_gpu.cpp loads the rest by need)
         const uint32_t lim = cap && tail ? (std::min)(cap, tail) : (cap ? cap : tail);
-        if (texcache::find(label, pixels, cw, ch, srgb, data, mips, pf, lim, &found)) {
-            if (from_file && cap == 0) { if (tail) texcache::keep_file_next_to(label, found); else texcache::keep_next_to(label, data, cw, ch, mips, srgb, pf); }
+        bool stale = false;
+        if (texcache::find(label, pixels, cw, ch, srgb, data, mips, pf, lim, &found, &stale)) {
+            if (stale) texcache::schedule(label, pixels, w, h, srgb, from_file ? label : nullptr);      // (an older cook's copy: shown this run, made again for the next)
+            else if (from_file && cap == 0) { if (tail) texcache::keep_file_next_to(label, found); else texcache::keep_next_to(label, data, cw, ch, mips, srgb, pf); }
             r = upload_packed_core(device, alloc, queue, qf, data, cw, ch, mips, pf, format, label, &found);
             if (r.ok) return r;
         } else {
@@ -639,6 +668,7 @@ static Texture2D upload_rgba8_core(VkDevice device, VmaAllocator alloc,
                std::chrono::duration<double, std::milli>(t_end - t_sub).count());
     loader::pump();          // (start-up only, main thread only: the loading screen keeps moving)
     g_tex_bytes += mip_chain_bytes(w, h, 64, false);
+    g_tex_format_bytes[0] += mip_chain_bytes(w, h, 64, false);
     r.ok = true;
     return r;
 }
@@ -649,12 +679,10 @@ static Texture2D upload_packed_core(VkDevice device, VmaAllocator alloc, VkQueue
                                     const std::vector<uint8_t>& data, int w, int h, int mips, uint32_t pformat,
                                     VkFormat format, const char* label, const std::string* stream_path) {
     Texture2D r{};
-    VkFormat bc;
     const bool rgba = pformat == texpack::kFormatRGBA8;
-    if (format == VK_FORMAT_R8G8B8A8_SRGB) bc = rgba ? format : VK_FORMAT_BC7_SRGB_BLOCK;
-    else if (format == VK_FORMAT_R8G8B8A8_UNORM) bc = rgba ? format : VK_FORMAT_BC7_UNORM_BLOCK;
-    else {
-        log::warnf("[texture] %s: a packed copy cannot be sampled as format %d", label, int(format));
+    const VkFormat bc = packed_vk_format(pformat, format);
+    if (bc == VK_FORMAT_UNDEFINED) {
+        log::warnf("[texture] %s: a packed %s copy cannot be sampled as format %d", label, texfmt::format_name(pformat), int(format));
         return r;
     }
     if (mips < 1 || data.size() != texpack::mip_offset(uint32_t(w), uint32_t(h), uint32_t(mips), pformat)) {
@@ -699,6 +727,7 @@ static Texture2D upload_packed_core(VkDevice device, VmaAllocator alloc, VkQueue
         vci.image = r.image;
         vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
         vci.format = bc;
+        vci.components = packed_swizzle(pformat);
         vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         vci.subresourceRange.levelCount = uint32_t(mips);
         vci.subresourceRange.layerCount = 1;
@@ -751,11 +780,12 @@ static Texture2D upload_packed_core(VkDevice device, VmaAllocator alloc, VkQueue
         vkDestroyCommandPool(device, pool, nullptr);
         vmaDestroyBuffer(alloc, stage_buf, stage_alloc);
     }
-    log::infof("[texture] uploaded %s: %dx%d packed %s, %d mips (%.1f ms)", label, w, h, rgba ? "RGBA8" : "BC7", mips,
+    log::infof("[texture] uploaded %s: %dx%d packed %s, %d mips (%.1f ms)", label, w, h, texfmt::format_name(pformat), mips,
                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_start).count());
     loader::pump();
     g_tex_bytes += bytes;
     if (!rgba) g_tex_packed_bytes += bytes;
+    if (pformat < 8) g_tex_format_bytes[pformat] += bytes;
     r.width = w; r.height = h;
     r.ok = true;
     if (stream_path) stream_register(r, *stream_path, pformat, format, label);
@@ -765,9 +795,21 @@ static Texture2D upload_packed_core(VkDevice device, VmaAllocator alloc, VkQueue
 bool texture_file_exists(const std::string& path) { return texpack::source_or_packed_exists(path); }
 
 // The packed copy of `path` when there is a usable one (max_dim > 0: its larger mips skipped).
+static bool recook_decode(const std::string& path, int want_w, int want_h, std::vector<uint8_t>& px, int& w, int& h);
 static bool load_packed(const std::string& path, uint32_t max_dim, TextureCpuPixels& out) {
-    const std::string pp = texpack::usable_packed(path);
-    if (pp.empty()) return false;
+    texpack::promote_next(path);
+    std::string pp = texpack::usable_packed(path);
+    if (pp.empty()) {
+        // A copy made from this very file by an older cook (before engine/tex_format.h chose the format):
+        // shown this run as what it is, and made again in the background from the file - no decode on
+        // this thread, no run in RGBA8.
+        if (!texcache::writes_next_to_source()) return false;      // (VIBE_NO_VTEX_WRITE: the file is read and its copy kept in the cache folder)
+        pp = texpack::stale_packed(path);
+        if (pp.empty()) return false;
+        texpack::Header hd{};
+        if (!texpack::read_header(pp, hd)) return false;
+        texcache::recook_file(path, int(hd.width), int(hd.height), (hd.flags & texpack::kFlagSrgbMips) != 0, recook_decode);
+    }
     if (const uint32_t tail = stream_tail_for(path.c_str())) max_dim = max_dim ? (std::min)(max_dim, tail) : tail;
     texpack::Image img;
     if (!texpack::read(pp, img, max_dim)) { log::warnf("[texture] %s is not understood - the source is read", pp.c_str()); return false; }
@@ -895,6 +937,22 @@ static unsigned char* downsample_rgba8(const unsigned char* src,
         }
     }
     return dst;
+}
+
+// The file's pixels at want_w x want_h (the size its packed copy has), for texcache::recook_file. Any thread.
+static bool recook_decode(const std::string& path, int want_w, int want_h, std::vector<uint8_t>& px, int& w, int& h) {
+    int comps = 0;
+    unsigned char* p = stbi_load(path.c_str(), &w, &h, &comps, 4);
+    if (!p) return false;
+    if (want_w > 0 && want_h > 0 && (w > want_w || h > want_h)) {
+        unsigned char* s = downsample_rgba8(p, w, h, want_w, want_h);
+        stbi_image_free(p);
+        if (!s) return false;
+        p = s; w = want_w; h = want_h;
+    }
+    px.assign(p, p + size_t(w) * size_t(h) * 4);
+    std::free(p);
+    return true;
 }
 
 TextureCpuPixels decode_texture_pixels(const std::string& path) {

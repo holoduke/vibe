@@ -6,8 +6,7 @@
 #include "engine/log.h"
 #include "engine/tex_pack.h"
 
-#include "bc7decomp.h"
-#include "bc7enc.h"
+#include "engine/tex_format.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -36,88 +35,6 @@ namespace {
 const std::string kDirStr = cache_path("tex");
 const char* const kDir = kDirStr.c_str();
 
-float g_to_lin[256];
-std::once_flag g_init;
-void init_once() {
-    std::call_once(g_init, [] {
-        for (int i = 0; i < 256; ++i) {
-            const float s = float(i) / 255.0f;
-            g_to_lin[i] = s <= 0.04045f ? s / 12.92f : std::pow((s + 0.055f) / 1.055f, 2.4f);
-        }
-        bc7enc_compress_block_init();
-    });
-}
-uint8_t lin_to_srgb(float l) {
-    l = std::clamp(l, 0.0f, 1.0f);
-    const float s = l <= 0.0031308f ? l * 12.92f : 1.055f * std::pow(l, 1.0f / 2.4f) - 0.055f;
-    return uint8_t(std::lround(s * 255.0f));
-}
-
-// Half size, 2 x 2 average (the last row / column repeated on an odd side) - what the GPU's linear
-// blit made (in linear light for an sRGB image).
-void half(const std::vector<uint8_t>& s, int sw, int sh, std::vector<uint8_t>& d, int& dw, int& dh, bool srgb) {
-    dw = std::max(1, sw / 2); dh = std::max(1, sh / 2);
-    d.resize(size_t(dw) * dh * 4);
-    for (int y = 0; y < dh; ++y)
-        for (int x = 0; x < dw; ++x) {
-            const int x0 = std::min(sw - 1, x * 2), x1 = std::min(sw - 1, x * 2 + 1);
-            const int y0 = std::min(sh - 1, y * 2), y1 = std::min(sh - 1, y * 2 + 1);
-            const uint8_t* p[4] = { &s[(size_t(y0) * sw + x0) * 4], &s[(size_t(y0) * sw + x1) * 4],
-                                    &s[(size_t(y1) * sw + x0) * 4], &s[(size_t(y1) * sw + x1) * 4] };
-            uint8_t* o = &d[(size_t(y) * dw + x) * 4];
-            for (int c = 0; c < 4; ++c) {
-                if (srgb && c < 3) o[c] = lin_to_srgb((g_to_lin[p[0][c]] + g_to_lin[p[1][c]] + g_to_lin[p[2][c]] + g_to_lin[p[3][c]]) * 0.25f);
-                else o[c] = uint8_t((p[0][c] + p[1][c] + p[2][c] + p[3][c] + 2) / 4);
-            }
-        }
-}
-
-void encode_level(const uint8_t* px, int w, int h, const bc7enc_compress_block_params& prm, uint8_t* out, int threads) {
-    const int bw = (w + 3) / 4, bh = (h + 3) / 4;
-    std::atomic<int> next{ 0 };
-    auto work = [&]() {
-        for (int by; (by = next.fetch_add(1)) < bh;)
-            for (int bx = 0; bx < bw; ++bx) {
-                uint8_t blk[64];
-                for (int y = 0; y < 4; ++y)
-                    for (int x = 0; x < 4; ++x) {
-                        const int sx = std::min(w - 1, bx * 4 + x), sy = std::min(h - 1, by * 4 + y);
-                        std::memcpy(&blk[(y * 4 + x) * 4], &px[(size_t(sy) * w + sx) * 4], 4);
-                    }
-                bc7enc_compress_block(&out[(size_t(by) * bw + bx) * 16], blk, &prm);
-            }
-    };
-    const int nt = std::max(1, std::min(threads, bh));
-    std::vector<std::thread> th;
-    for (int i = 1; i < nt; ++i) th.emplace_back(work);
-    work();
-    for (auto& t : th) t.join();
-}
-
-double worst_channel_psnr(const uint8_t* px, int w, int h, const uint8_t* bc) {
-    const int bw = (w + 3) / 4, bh = (h + 3) / 4;
-    double se[4] = {}; size_t n = 0;
-    for (int by = 0; by < bh; ++by)
-        for (int bx = 0; bx < bw; ++bx) {
-            bc7decomp::color_rgba d[16];
-            bc7decomp::unpack_bc7(bc + (size_t(by) * bw + bx) * 16, d);
-            for (int y = 0; y < 4; ++y)
-                for (int x = 0; x < 4; ++x) {
-                    const int sx = bx * 4 + x, sy = by * 4 + y;
-                    if (sx >= w || sy >= h) continue;
-                    const uint8_t* s = &px[(size_t(sy) * w + sx) * 4];
-                    for (int c = 0; c < 4; ++c) { const double e = double(s[c]) - double(d[y * 4 + x].m_comps[c]); se[c] += e * e; }
-                    ++n;
-                }
-        }
-    double worst = 99.0;
-    for (double s : se) {
-        const double mse = s / double(std::max<size_t>(1, n));
-        worst = std::min(worst, mse <= 0.0 ? 99.0 : 10.0 * std::log10(255.0 * 255.0 / mse));
-    }
-    return worst;
-}
-
 // 64-bit hash of the pixels (and size, kind): which cached copy belongs to them.
 uint64_t pixel_hash(const unsigned char* px, size_t bytes, int w, int h, bool srgb) {
     uint64_t a = 0x9E3779B97F4A7C15ull ^ (uint64_t(w) << 32) ^ uint64_t(h) ^ (srgb ? 0x5555ull : 0ull), b = 0xC2B2AE3D27D4EB4Full;
@@ -141,30 +58,34 @@ std::string label_stem(const char* label) {
     if (s.size() > 72) s = s.substr(s.size() - 72);
     return s;
 }
+// The copy's file. THE COOK'S VERSION IS IN THE NAME (2026-12-05, "-v<texpack::kCookVersion>": the format is chosen by
+// engine/tex_format.h): a build from before never sees these files and this one never takes an older
+// cook's for its own. old_path is where such a copy lies: it is used once more (a texture is never
+// RGBA8 for a run because the rule changed) while its new copy is made.
 std::string cache_path(const char* label, uint64_t h, const char* ext) {
     char hx[24];
     std::snprintf(hx, sizeof(hx), "%016llx", static_cast<unsigned long long>(h));
-    return std::string(kDir) + "/" + label_stem(label) + "-" + hx + ext;
+    return std::string(kDir) + "/" + label_stem(label) + "-" + hx + "-v" + std::to_string(texpack::kCookVersion) + ext;
+}
+std::string old_path(const char* label, uint64_t h) {
+    char hx[24];
+    std::snprintf(hx, sizeof(hx), "%016llx", static_cast<unsigned long long>(h));
+    return std::string(kDir) + "/" + label_stem(label) + "-" + hx + ".vtex";
 }
 
 // ---- the background encoder ----
-struct Job { std::string label, source; std::vector<uint8_t> px; int w = 0, h = 0; bool srgb = false; uint64_t hash = 0; bool rgba_only = false; };
+struct Job {
+    std::string label, source; std::vector<uint8_t> px; int w = 0, h = 0; bool srgb = false; uint64_t hash = 0; bool rgba_only = false;
+    FileDecoder decode = nullptr;      // recook_file: the pixels are read from `source` by the worker (w, h: the size wanted)
+};
 
-// Every level as plain RGBA8 (what the GPU's blits made): the copy of a map BC7 keeps badly. It takes
-// the same video memory as before, but its levels are on disk - no mip making at load, and it can be
-// streamed by level (engine/tex_stream.h). Only for maps of 1024 or more a side.
+// Every level as plain RGBA8 (what the GPU's blits made): the copy of a map no block format keeps. It
+// takes the same video memory as before, but its levels are on disk - no mip making at load, and it can
+// be streamed by level (engine/tex_stream.h). Only for maps of 1024 or more a side.
 constexpr int kRgbaCopyMinSide = 1024;
 std::vector<uint8_t> rgba_mips(const unsigned char* rgba, int w, int h, bool srgb, uint32_t& mips) {
-    init_once();
-    mips = texpack::full_mip_count(uint32_t(w), uint32_t(h));
-    std::vector<uint8_t> out(texpack::mip_offset(uint32_t(w), uint32_t(h), mips, texpack::kFormatRGBA8));
-    std::vector<uint8_t> lvl(rgba, rgba + size_t(w) * h * 4), nxt;
-    int lw = w, lh = h;
-    for (uint32_t m = 0; m < mips; ++m) {
-        if (m > 0) { int nw, nh; half(lvl, lw, lh, nxt, nw, nh, srgb); lvl.swap(nxt); lw = nw; lh = nh; }
-        std::memcpy(out.data() + texpack::mip_offset(uint32_t(w), uint32_t(h), m, texpack::kFormatRGBA8), lvl.data(), lvl.size());
-    }
-    return out;
+    texfmt::Quality none;
+    return texfmt::encode_mips(rgba, w, h, srgb, texpack::kFormatRGBA8, mips, none);
 }
 std::mutex g_mx;
 std::condition_variable g_cv;
@@ -173,17 +94,32 @@ size_t g_queued_bytes = 0;
 bool g_worker_started = false;
 constexpr size_t kMaxQueued = size_t(768) << 20;   // pixel copies waiting (RAM); beyond it, a later start
 
+// VIBE_NO_VTEX_WRITE=1: a file texture's copy is kept in the cache folder like any other, never written
+// next to its source (a test with VIBE_CACHE_DIR then leaves the tree's own packed files alone).
+bool next_to_source() {
+    static const bool on = std::getenv("VIBE_NO_VTEX_WRITE") == nullptr;      // VIBE_NO_VTEX_WRITE=1: no <source>.vtex is written next to a texture file (its copy goes to the cache folder)
+    return on;
+}
+
 void run_job(Job& j) {
     const auto t0 = std::chrono::steady_clock::now();
     const int threads = std::max(1, int(std::thread::hardware_concurrency()) / 2);
     uint32_t mips = 0; double worst = 0.0;
     std::vector<uint8_t> data;
-    if (!j.rgba_only) data = encode_bc7_mips(j.px.data(), j.w, j.h, j.srgb, mips, worst, threads);
+    uint32_t format = texpack::kFormatRGBA8;
+    if (!j.rgba_only) {
+        // (the rule and its bars: engine/tex_format.h)
+        texfmt::Cooked c = texfmt::cook(j.label.c_str(), j.px.data(), j.w, j.h, j.srgb, threads, 0, false);
+        if (c.tried)
+            log::infof("[tex-cache] %s %dx%d: %s refused (%.1f dB; smooth blocks %.0f %% at %.2f rms)", j.label.c_str(), j.w, j.h,
+                       texfmt::format_name(c.tried), c.tried_q.worst, c.tried_q.smooth_share * 100.0, c.tried_q.smooth_rms);
+        format = c.format; mips = c.mips; worst = c.q.worst; data = std::move(c.data);
+    }
     std::error_code ec;
     std::filesystem::create_directories(kDir, ec);
     const double lim = min_psnr_for(j.label.c_str(), j.srgb);
     bool rgba = j.rgba_only;
-    if (!j.rgba_only && worst < lim) {
+    if (!j.rgba_only && format == texpack::kFormatRGBA8) {
         std::FILE* f = std::fopen(cache_path(j.label.c_str(), j.hash, ".keep").c_str(), "wb");
         if (f) { std::fprintf(f, "%.2f\n", worst); std::fclose(f); }   // (its PSNR: a lower limit later tries again)
         log::infof("[tex-cache] %s %dx%d stays RGBA8 (BC7 %.1f dB < %.0f dB)", j.label.c_str(), j.w, j.h, worst, lim);
@@ -193,14 +129,16 @@ void run_job(Job& j) {
     if (rgba) data = rgba_mips(j.px.data(), j.w, j.h, j.srgb, mips);
     texpack::Image img;
     img.width = uint32_t(j.w); img.height = uint32_t(j.h); img.mips = mips;
-    img.format = rgba ? texpack::kFormatRGBA8 : texpack::kFormatBC7; img.flags = j.srgb ? texpack::kFlagSrgbMips : 0;
+    img.format = rgba ? texpack::kFormatRGBA8 : format; img.flags = j.srgb ? texpack::kFlagSrgbMips : 0;
     img.data = std::move(data);
     // a file's copy goes next to it, keyed by its size and time (read before any decode)
-    const bool by_file = !j.source.empty() && texpack::source_key(j.source, img.src_size, img.src_time);
-    const std::string out = by_file ? texpack::packed_path(j.source) : cache_path(j.label.c_str(), j.hash, ".vtex"), tmp = out + ".tmp";
+    const bool by_file = !j.source.empty() && next_to_source() && texpack::source_key(j.source, img.src_size, img.src_time);
+    // (a file whose older copy this run may still be reading level by level - recook_file - gets its new
+    //  copy beside it as <source>.next.vtex; the next start puts it in place: texpack::promote_next)
+    const std::string out = by_file ? (j.decode ? texpack::packed_path(j.source + ".next") : texpack::packed_path(j.source)) : cache_path(j.label.c_str(), j.hash, ".vtex"), tmp = out + ".tmp";
     if (!texpack::write(tmp, img)) return;
     std::filesystem::rename(tmp, out, ec);
-    log::infof("[tex-cache] made %s %dx%d %s (%.1f dB) in %.1f s", j.label.c_str(), j.w, j.h, rgba ? "RGBA8 levels" : "BC7", worst,
+    log::infof("[tex-cache] made %s %dx%d %s (%.1f dB) in %.1f s", j.label.c_str(), j.w, j.h, rgba ? "RGBA8 levels" : texfmt::format_name(format), worst,
                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 }
 
@@ -225,6 +163,15 @@ void worker() {
             j = std::move(g_jobs.front());
             g_jobs.pop_front();
         }
+        if (j.decode) {      // (a file whose packed copy is of an older cook: read here, off the game's threads)
+            int w = 0, h = 0;
+            if (!j.decode(j.source, j.w, j.h, j.px, w, h) || j.px.size() != size_t(w) * size_t(h) * 4) continue;
+            j.w = w; j.h = h;
+            j.hash = pixel_hash(j.px.data(), j.px.size(), w, h, j.srgb);
+            j.px.shrink_to_fit();
+            run_job(j);
+            continue;
+        }
         run_job(j);
         std::lock_guard<std::mutex> lk(g_mx);
         g_queued_bytes -= j.px.size();
@@ -238,52 +185,40 @@ bool enabled() {
     return on;
 }
 
-double min_psnr_for(const char* label, bool srgb) {
-    std::string l = label ? label : "";
-    for (char& c : l) c = char(std::tolower(static_cast<unsigned char>(c)));
-    for (const char* k : { "height", "displacement", "ssdm", "_disp", "depth" })
-        if (l.find(k) != std::string::npos) return 46.0;
-    return 35.0;   // (what the release packer keeps: tools/texpack --min-psnr)
-}
+double min_psnr_for(const char* label, bool srgb) { return texfmt::min_psnr_for(label, srgb); }
 
 std::vector<uint8_t> encode_bc7_mips(const unsigned char* rgba, int w, int h, bool srgb, uint32_t& mips,
                                      double& worst_psnr, int threads) {
-    init_once();
-    if (threads <= 0) threads = std::max(1, int(std::thread::hardware_concurrency()));
-    bc7enc_compress_block_params prm;
-    bc7enc_compress_block_params_init(&prm);
-    if (!srgb) bc7enc_compress_block_params_init_linear_weights(&prm);
-    prm.m_uber_level = 0;
-    mips = texpack::full_mip_count(uint32_t(w), uint32_t(h));
-    std::vector<uint8_t> out(texpack::mip_offset(uint32_t(w), uint32_t(h), mips));
-    std::vector<uint8_t> lvl(rgba, rgba + size_t(w) * h * 4), nxt;
-    int lw = w, lh = h;
-    for (uint32_t m = 0; m < mips; ++m) {
-        if (m > 0) { int nw, nh; half(lvl, lw, lh, nxt, nw, nh, srgb); lvl.swap(nxt); lw = nw; lh = nh; }
-        uint8_t* dst = out.data() + texpack::mip_offset(uint32_t(w), uint32_t(h), m);
-        encode_level(lvl.data(), lw, lh, prm, dst, threads);
-        if (m == 0) worst_psnr = worst_channel_psnr(lvl.data(), lw, lh, dst);
-    }
+    texfmt::Quality q;
+    std::vector<uint8_t> out = texfmt::encode_mips(rgba, w, h, srgb, texpack::kFormatBC7, mips, q, threads);
+    worst_psnr = q.worst;
     return out;
 }
 
 bool find(const char* label, const unsigned char* rgba, int& w, int& h, bool srgb,
-          std::vector<uint8_t>& data, int& mips, uint32_t& format, uint32_t max_dim, std::string* path_out) {
+          std::vector<uint8_t>& data, int& mips, uint32_t& format, uint32_t max_dim, std::string* path_out, bool* stale) {
+    if (stale) *stale = false;
     if (!enabled() || w < 16 || h < 16) return false;
     static const bool log_it = std::getenv("VIBE_LOG_TEX_CACHE") != nullptr;
     const uint64_t hh = pixel_hash(rgba, size_t(w) * h * 4, w, h, srgb);
     texpack::Image img;
-    if (!texpack::read(cache_path(label, hh, ".vtex"), img, max_dim)) {
-        if (log_it) log::infof("[tex-cache] miss %s %dx%d", label, w, h);
-        return false;
+    std::string at = cache_path(label, hh, ".vtex");
+    if (!texpack::read(at, img, max_dim)) {
+        // (an older cook's copy: good for this run; the caller has its new one made)
+        at = old_path(label, hh);
+        if (!stale || !texpack::read(at, img, max_dim)) {
+            if (log_it) log::infof("[tex-cache] miss %s %dx%d", label, w, h);
+            return false;
+        }
+        *stale = true;
     }
     w = int(img.width); h = int(img.height);
     mips = int(img.mips); format = img.format;
-    if (path_out) *path_out = cache_path(label, hh, ".vtex");
+    if (path_out) *path_out = at;
     data = std::move(img.data);
-    {   // used: the 30-day clean-up keeps it
+    if (!(stale && *stale)) {   // used: the 30-day clean-up keeps it (an older cook's copy is left to age)
         std::error_code ec;
-        std::filesystem::last_write_time(cache_path(label, hh, ".vtex"), std::filesystem::file_time_type::clock::now(), ec);
+        std::filesystem::last_write_time(at, std::filesystem::file_time_type::clock::now(), ec);
     }
     if (log_it) log::infof("[tex-cache] hit %s %dx%d", label, w, h);
     return true;
@@ -338,14 +273,28 @@ void schedule(const char* label, const unsigned char* rgba, int w, int h, bool s
 }  // namespace vibe::texcache
 
 namespace vibe::texcache {
+bool writes_next_to_source() { return next_to_source(); }
+void recook_file(const std::string& source, int w, int h, bool srgb, FileDecoder decode) {
+    if (!enabled() || !decode || w < 16 || h < 16) return;
+    std::lock_guard<std::mutex> lk(g_mx);
+    static std::vector<std::string> asked;      // (once a run for a file)
+    if (std::find(asked.begin(), asked.end(), source) != asked.end()) return;
+    asked.push_back(source);
+    Job j;
+    j.label = source; j.source = source;
+    j.w = w; j.h = h; j.srgb = srgb; j.decode = decode;
+    g_jobs.push_back(std::move(j));
+    if (!g_worker_started) { g_worker_started = true; std::thread(worker).detach(); }
+    g_cv.notify_one();
+}
 void keep_file_next_to(const char* source, const std::string& cache_file) {
-    if (!source || !enabled() || !texpack::usable_packed(source).empty()) return;
+    if (!source || !enabled() || !next_to_source() || !texpack::usable_packed(source).empty()) return;
     texpack::Image img;
     if (!texpack::read(cache_file, img)) return;
     keep_next_to(source, img.data, int(img.width), int(img.height), int(img.mips), (img.flags & texpack::kFlagSrgbMips) != 0, img.format);
 }
 void keep_next_to(const char* source, const std::vector<uint8_t>& data, int w, int h, int mips, bool srgb, uint32_t format) {
-    if (!source || !enabled() || !texpack::usable_packed(source).empty()) return;
+    if (!source || !enabled() || !next_to_source() || !texpack::usable_packed(source).empty()) return;
     texpack::Image img;
     if (!texpack::source_key(source, img.src_size, img.src_time)) return;
     img.width = uint32_t(w); img.height = uint32_t(h); img.mips = uint32_t(mips);
