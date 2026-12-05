@@ -7,6 +7,13 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_ray_query : require
 #extension GL_EXT_control_flow_attributes : require   // ([[dont_unroll]]: loops that keep one copy of a large function in the code)
+// [forest 2026-12-05] The ground pass proper shares its sun-shadow rays across each 2 x 2 quad of pixels
+// (rm_rt_sun_shadow, RM_QUAD_SHARE): not in the bake, cache, low-resolution, water or hit builds.
+#if !defined(VIBE_WATER) && !defined(VIBE_BAKE) && !defined(VIBE_MARCH_ONLY) && !defined(VIBE_LITE) && !defined(VIBE_WATER_PASS) && !defined(VIBE_HIT)
+#define RM_QUAD_SHARE 1
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_quad : require
+#endif
 #include "depth_conv.glsl"
 #define RM_ONE_COPY [[dont_unroll]]
 
@@ -813,6 +820,100 @@ float rm_self_shadow_base(vec3 pos, vec3 nor, vec3 sunDir) {
     }
     return self_shadow;
 }
+#ifdef RM_QUAD_SHARE
+// [forest 2026-12-05] THE SUN'S SHADOW RAYS SHARED IN 2 x 2 QUADS (the FSR / native path; scene.lp_flags bit
+// 33554432, setting `terrain_quad_share`, light_port.cpp). Without Ray Reconstruction the soft shadow below takes
+// 4 blocker rays and up to 8 shadow rays a pixel with a seed fixed to the ground (no temporal denoiser to average
+// fewer): through the leaf cards of a wood that was 9 of the ground pass's 11 ms (1280 x 720, the densest cell).
+// Here each pixel of a quad traces one quarter of that set - blocker ray q and shadow rays q, q+4, .. - and the
+// four quarters are handed round with quad broadcasts, so every pixel still gets the whole set's answer, traced
+// from four places one pixel apart (a 2 x 2 box over the shadow; the seed's cell is 2 - 4 pixels wide, so the
+// four usually ARE one set split in four). A quarter whose pixel lies on another surface (view distance off by
+// more than 20 % - a ridge's edge against the land behind; 4 % failed every vertical pair beyond some 40 m at the
+// eye's grazing angle) or wants no rays is traced by the pixel itself. No history, no lag: it is this frame's rays.
+// Used only when the four lanes are all here (rm_quad_share_on's ballot) - else the pixel traces all, as before.
+bool rm_quad_share_on() {
+    if ((scene.rt_flags.x & 2) != 0 || (scene.lp_flags.x & 33554432) == 0) return false;
+    uvec4 b = subgroupBallot(true);
+    uint id = gl_SubgroupInvocationID & ~3u;
+    return ((b[id >> 5u] >> (id & 31u)) & 15u) == 15u;      // (the same answer in all four lanes of a quad)
+}
+// Blocker ray i of the set (the PCSS search: what is toward the sun, how far); -1: nothing.
+float rm_blocker_ray(vec3 origin, uvec3 seed_base, int i, float base_softness, vec3 tan_u, vec3 tan_v, vec3 sunDir) {
+    float br1 = rmRand(seed_base + uvec3(i, 91u, 13u));
+    float br2 = rmRand(seed_base + uvec3(i, 19u, 71u));
+    float r   = sqrt(br1) * base_softness * 4.0;
+    float ph  = 6.28318530718 * br2;
+    vec3 d    = normalize(sunDir + (cos(ph) * tan_u + sin(ph) * tan_v) * r);
+    float t_b;
+    return closest_hit_no_terrain(origin, d, 100.0, t_b) ? t_b : -1.0;
+}
+// The shadow rays q, q+4, q+8 .. of the N_s stratified set: x = their blocked sum, yzw = the light let by.
+vec4 rm_shadow_quarter(vec3 origin, uvec3 seed_base, int q, int N_s, float penumbra, vec3 tan_u, vec3 tan_v, vec3 sunDir) {
+    int strata = int(ceil(sqrt(float(N_s))));
+    float inv = 1.0 / float(strata);
+    bool tint_on = (scene.lp_flags.x & 4) != 0 && scene.season.w <= 0.02;
+    vec4 acc = vec4(0.0);
+    for (int taken = q; taken < N_s; taken += 4) {
+        int sx = taken % strata, sy = taken / strata;
+        float r1 = rmRand(seed_base + uvec3(taken, 11u, 47u));
+        float r2 = rmRand(seed_base + uvec3(taken, 53u, 23u));
+        float r  = sqrt((float(sx) + r1) * inv) * penumbra;
+        float ph = 6.28318530718 * (float(sy) + r2) * inv;
+        vec3 d   = normalize(sunDir + (cos(ph) * tan_u + sin(ph) * tan_v) * r);
+        g_rq_leaf_tint = tint_on; g_rq_T = vec3(1.0);
+        if (any_hit_no_terrain(origin, d, 100.0)) acc.x += 1.0;
+        else { acc.x += 1.0 - dot(g_rq_T, vec3(0.2126, 0.7152, 0.0722)); acc.yzw += g_rq_T; }
+        g_rq_leaf_tint = false;
+    }
+    return acc;
+}
+// Called by all four lanes of the quad together (no lane may be inside a branch the others are not in).
+float rm_sun_shadow_quad(bool want, vec3 origin, uvec3 seed_base, float base_softness, vec3 tan_u, vec3 tan_v,
+                         vec3 sunDir, int N_s, float cam_d) {
+    int q = int(gl_SubgroupInvocationID & 3u);
+    // 1. the blocker search: this lane's ray, then the quad's four
+    float bt = want ? rm_blocker_ray(origin, seed_base, q, base_softness, tan_u, tan_v, sunDir) : -1.0;
+    float wd = want ? cam_d : -1.0;
+    float pd[4], pb[4];
+    pd[0] = subgroupQuadBroadcast(wd, 0u); pd[1] = subgroupQuadBroadcast(wd, 1u);
+    pd[2] = subgroupQuadBroadcast(wd, 2u); pd[3] = subgroupQuadBroadcast(wd, 3u);
+    pb[0] = subgroupQuadBroadcast(bt, 0u); pb[1] = subgroupQuadBroadcast(bt, 1u);
+    pb[2] = subgroupQuadBroadcast(bt, 2u); pb[3] = subgroupQuadBroadcast(bt, 3u);
+    float sum_t = 0.0;
+    int hits = 0;
+    if (want) {
+        for (int k = 0; k < 4; ++k) {
+            bool ok = k == q || (pd[k] > 0.0 && abs(pd[k] - cam_d) < 0.2 * cam_d);
+            float t = ok ? pb[k] : rm_blocker_ray(origin, seed_base, k, base_softness, tan_u, tan_v, sunDir);
+            if (t >= 0.0) { sum_t += t; ++hits; }
+        }
+    }
+    // 2. the penumbra from the mean blocker distance (as the unshared path), then this lane's quarter
+    bool on = want && hits > 0;
+    float penumbra = 0.0;
+    if (on) {
+        float scale = pow(max(sum_t / float(hits) * 0.1, 0.0), mix(1.0, 3.0, clamp(scene.rt_params2.w, 0.0, 1.0)));
+        penumbra = clamp(base_softness * scale * 0.6, base_softness * 0.25, base_softness * 6.0);
+    }
+    vec4 mine = on ? rm_shadow_quarter(origin, seed_base, q, N_s, penumbra, tan_u, tan_v, sunDir) : vec4(0.0);
+    float od = on ? cam_d : -1.0;
+    float po[4]; vec4 pm[4];
+    po[0] = subgroupQuadBroadcast(od, 0u); po[1] = subgroupQuadBroadcast(od, 1u);
+    po[2] = subgroupQuadBroadcast(od, 2u); po[3] = subgroupQuadBroadcast(od, 3u);
+    pm[0] = subgroupQuadBroadcast(mine, 0u); pm[1] = subgroupQuadBroadcast(mine, 1u);
+    pm[2] = subgroupQuadBroadcast(mine, 2u); pm[3] = subgroupQuadBroadcast(mine, 3u);
+    if (!on) return 0.0;
+    vec4 all4 = vec4(0.0);
+    for (int k = 0; k < 4; ++k) {
+        bool ok = k == q || (po[k] > 0.0 && abs(po[k] - cam_d) < 0.2 * cam_d);
+        all4 += ok ? pm[k] : rm_shadow_quarter(origin, seed_base, k, N_s, penumbra, tan_u, tan_v, sunDir);
+    }
+    float sh_raw = all4.x / float(N_s);
+    if (sh_raw < 0.999) g_rm_sun_tint = mix(vec3(1.0), (all4.yzw / float(N_s)) / (1.0 - sh_raw), clamp(scene.rt_params.w, 0.0, 1.0));
+    return sh_raw * scene.rt_params.w;
+}
+#endif
 // Ray-traced shadow of objects (trees, castle, rocks): soft near the camera, one hard ray
 // further out. `self_shadow`: the ground's own shadow there (where that is full, no far ray).
 float rm_rt_sun_shadow(vec3 pos, vec3 nor, vec3 sunDir, float self_shadow) {
@@ -830,8 +931,14 @@ float rm_rt_sun_shadow(vec3 pos, vec3 nor, vec3 sunDir, float self_shadow) {
     // Gate on shadow_strength too — if the user dialled it to 0,
     // dyn_shadow gets multiplied by 0 at line ~2082 anyway, so the
     // 4 blocker rays + N_s shadow rays were burning BVH for nothing.
-    if (scene.rt_flags.x != 0 && do_rt &&
-        scene.rt_params.w > 1e-3) {
+    bool rt_want = scene.rt_flags.x != 0 && do_rt && scene.rt_params.w > 1e-3;
+    // [forest 2026-12-05] Quad sharing (rm_quad_share_on): the whole 2 x 2 quad comes in together, a pixel that
+    // wants no rays only lends its lane (its quarter is then traced by the others themselves).
+    bool qs = false;
+#ifdef RM_QUAD_SHARE
+    qs = rm_quad_share_on();
+#endif
+    if (rt_want || qs) {
         // base_softness from the global Shadow softness slider,
         // scaled by the terrain-specific scale (terrain_params.w).
         float base_softness = scene.rt_params.x;
@@ -890,6 +997,12 @@ float rm_rt_sun_shadow(vec3 pos, vec3 nor, vec3 sunDir, float self_shadow) {
         // shadow ray is traced at all: with one ray instead of two a pixel at the very rim of a
         // shadow finds its blocker half as often, in a frame - over the frames RR averages, the
         // rim is a little lighter. On open ground, where both rays missed, it halves the cost.)
+#ifdef RM_QUAD_SHARE
+        if (qs) {
+            dyn_shadow = rm_sun_shadow_quad(rt_want, origin, seed_base, base_softness, tan_u, tan_v, sunDir, N_s, cam_dist_pos);
+        } else
+#endif
+        if (rt_want) {
         int kBlocker = rr_denoise ? 1 : 4;
         float sum_t = 0.0;
         int   hits  = 0;
@@ -946,6 +1059,7 @@ float rm_rt_sun_shadow(vec3 pos, vec3 nor, vec3 sunDir, float self_shadow) {
             float sh_raw = blocked / float(taken);
             if (sh_raw < 0.999) g_rm_sun_tint = mix(vec3(1.0), (vis3 / float(taken)) / (1.0 - sh_raw), clamp(scene.rt_params.w, 0.0, 1.0));
             dyn_shadow = sh_raw * scene.rt_params.w;
+        }
         }
     }
     // 4. Max-combine: the FBM self-shadow is the analogue of

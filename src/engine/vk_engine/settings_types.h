@@ -688,6 +688,7 @@ struct RtSettings {
         bool  terrain_rm_start_at_hit    = false; // the low-resolution march goes on to the ground itself; each pixel starts just short of that hit (needs the march first)
         bool  terrain_rm_lr_full_jitter  = false;  // with "Raymarch scale" below 100 % under DLSS / FSR / TAA: the low-resolution picture's sub-pixel offset covers its own whole pixel, so the upscaler can average its blocks away (frame.cpp)
         bool  terrain_rm_temporal        = true; // with "Raymarch scale" below 100 %: the terrain's own temporal upscaler - the low-resolution picture is moved inside its pixel from frame to frame and put together in a kept picture of twice the render size (terrain_rm_resolve.frag)
+        bool  terrain_quad_share         = true;  // [forest 2026-12-05] without Ray Reconstruction: the ground's sun-shadow rays traced a quarter per pixel and shared across each 2 x 2 quad (terrain_raymarch.frag rm_sun_shadow_quad) - the same set of rays, 4x fewer
         bool  terrain_rm_shade_lo        = false; // the sun's shadows on the ground once per block of the low-resolution march, not per pixel. Off: measured, it costs as much in that pass as it saves in the main one (a loss on a Radeon)
         // Shading rate of the raymarched ground toward the edges of the screen (VRS; needs a GPU
         // that keeps it with shader depth writes): 0 = every pixel everywhere, 1 = one shade

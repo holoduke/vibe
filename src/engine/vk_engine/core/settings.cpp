@@ -641,6 +641,7 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("terrain_rm_normal_px", s.rt_.terrain_rm_normal_px);
     f("terrain_rm_relief_lite", s.rt_.terrain_rm_relief_lite);
     f("terrain_rm_shade_lo", s.rt_.terrain_rm_shade_lo);
+    f("terrain_quad_share", s.rt_.terrain_quad_share);
     f("terrain_rm_start_at_hit", s.rt_.terrain_rm_start_at_hit);
     f("terrain_rm_temporal", s.rt_.terrain_rm_temporal);
     f("terrain_rm_lr_full_jitter", s.rt_.terrain_rm_lr_full_jitter);

@@ -4122,6 +4122,44 @@ bounce rays (ground, sky, self-lit). `=2` leaves only, `=3` all but leaves.
   looked at over the sea (the walk's frames are the ones compared); light that changes at once (a lamp switched on)
   was not filmed - the calm rule's answer to it is only unit-tested.
 
+### Woods and fast travel (2026-12-05, "forest"): measured on the owner's path, then fixed where the time was
+
+Asked: "inside places with a lot of trees fps can drop" and "sometimes when traveling fast the fps drops a lot". **Measure
+on the path the owner plays**: `vibe_settings.cfg` has `dlss_rr 0`, `fsr_backend 1` (FSR3, no Ray Reconstruction) at render
+scale 0.5 - the test cfg `jam2.cfg` has Ray Reconstruction on, and the two paths trace very different ray counts
+(`descriptors.cpp` `rr_low` / `fsr_low`). 1280 x 720 at 1:1 stands for the owner's 2560 x 1440 at 0.5
+(`build/trshot/forest_o.sh <name> <x> <z> <yaw> <frames> [key=value ...] [-- VAR=val ...]`; the densest 48 m cells of
+trees: `VIBE_LOG_VEG=1` logs `[vegpos] dense cell at ...` - (-120, 408), (-120, -120), (168, 24) have 67 - 74 trees each).
+
+- **What the woods cost** (the densest cell, (-120, -95) looking north, ms): frame 29.0 on the owner's path against 15.7
+  under Ray Reconstruction. The difference is RAYS, not trees: the ground pass 11.0 (3.5), the visibility pass 5.2 (0.7),
+  the lighting pass 3.9 (1.5); the trees' own passes are the same on both (`w_veg` 1.8, pre-pass 0.7, small plants 1.4).
+  The sweep there: the ground's ray-traced object shadows off -9.3 ms, the ground's shadow rays 6 -> 2 -4.0 ms, leaf
+  cards solid for the objects' rays -6.7 ms (visibility -4.2, lighting -2.6), mode 1 (solid cards for blocker search,
+  occlusion and beyond 70 m) only -1.3. Every one of those rays crosses leaf cards that each stop it to ask the leaf
+  texture (`leaf_card_hit`): under a canopy a ray is a dozen texture reads.
+- **Fix 1 - the ground's sun-shadow and occlusion rays shared in 2 x 2 quads** (`terrain_raymarch.frag`
+  `rm_quad_share_on`, `rm_sun_shadow_quad`, `rm_shadow_quarter`, `rm_blocker_ray`; `terrain_rm_main_light.glsl` the
+  occlusion; setting `terrain_quad_share`, ON, menu "Sun shadow rays shared by 2 x 2 pixels"; `VIBE_RM_QUAD=0/1`;
+  `scene.lp_flags.x` bit 33554432, `light_port.cpp quad_share_bit`, only where fragment shaders have ballot + quad
+  subgroup operations). Without a temporal denoiser the ground traced 4 blocker rays and 6 - 8 shadow rays a pixel with a
+  seed fixed to the ground, plus 8 occlusion rays. Now each pixel of a quad traces one quarter of the set (blocker ray q,
+  shadow rays q, q+4 ..., occlusion rays q, q+4 ...) and the quarters are handed round with `subgroupQuadBroadcast`: every
+  pixel still has the whole set's answer, from four places one pixel apart (the seed's cell is 2 - 4 pixels wide, so the
+  four quarters are usually one set). A quarter from a pixel on another surface (view distance off by more than 20 %,
+  normals more than 45 degrees apart for the occlusion) or one that wants no rays is traced by the pixel itself; a quad
+  whose four lanes are not all there (ballot) traces as before. No history: no lag, nothing that trails a moving shadow.
+  **Rule: a pass that must trace several rays a pixel without a denoiser shares them across the quad first.**
+  Ground pass: densest cell 10.7 -> 6.2 ms, the dappled view at (-120, 385) 8.0 -> 4.4 ms (frame 24.6 -> 20.9); with all
+  its rays off it is 1.9. Pictures off / on (`build/trshot/forest_q0_b.png`, `forest_q2_b.png`, crop
+  `forest_cmp_b2.png`): 1.9 of 255 apart, less than two runs of one setting (2.0 - which tree level is traced moves the
+  sun flecks between runs); no grain, no blocks seen enlarged 4 x. Under Ray Reconstruction nothing changes (1 + 1 rays,
+  per-frame seed). The C++ side has no logic to test; the rule lives in the shader.
+- `VIBE_LOG_GPU_HITCH=<ms>` (`setup.cpp prof_read_slot`): a frame whose GPU time is that much over the running sum
+  (1 = 3 ms) logs `[gpu-hitch] frame N: GPU x ms against y: <pass> ms (+growth) ...` - the GPU's side of a hitch, which
+  the CPU's `[hitch]` line shows only as `fence-wait` / `present`. `[frame-times]` now gives the mean, the 1 % and 0.1 %
+  worst frame and the hitches (frames 4 ms over the running mean of the frames before them, `frame_stats.h`).
+
 ### The visibility pass (2026-12-05): shadow and occlusion rays before the lighting, by tiles, at the quarter rate
 
 Asked: "make the non-bounce part of the lighting pass cheaper" - the sun's shadow rays, the occlusion rays and the lamps'

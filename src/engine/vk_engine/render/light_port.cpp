@@ -40,6 +40,22 @@ bool lp_switch(const char* env, bool setting) {
     return v[0] != '0';
 }
 
+// [forest 2026-12-05] The ground's sun-shadow rays shared across 2 x 2 quads (terrain_raymarch.frag
+// rm_sun_shadow_quad; lp_flags.x bit 33554432) - the setting, unless VIBE_RM_QUAD says otherwise, and only
+// where fragment shaders have ballot and quad subgroup operations (every GPU that traces rays has them).
+int quad_share_bit(VkPhysicalDevice pd, bool setting) {
+    static const int ok = [pd] {
+        VkPhysicalDeviceSubgroupProperties sg{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES };
+        VkPhysicalDeviceProperties2 p2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &sg };
+        vkGetPhysicalDeviceProperties2(pd, &p2);
+        const bool has = (sg.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) && sg.subgroupSize >= 4 &&
+                         (sg.supportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT) && (sg.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT);
+        vibe::log::infof("[ground] sun-shadow rays shared in 2 x 2 quads: %s (subgroup %u)", has ? "possible" : "not on this GPU", sg.subgroupSize);
+        return has ? 1 : 0;
+    }();
+    return (ok && lp_switch("VIBE_RM_QUAD", setting)) ? 33554432 : 0;     // VIBE_RM_QUAD=0/1: the ground's shadow rays shared in 2 x 2 quads off / on (else the setting terrain_quad_share)
+}
+
 // The bounce-light cache's switches (2026-12-03; deferred_lighting.frag kGi*): bits 16.. of lp_flags.x.
 // VIBE_GI_OPT=<n>: bits 1 blocks, 2 one feeding ray, 4 coarse cells, 8 early use, 16 coarse leaf cells, 32 calm cells fed slowly, 64 to 1600 m -
 // in place of the seven settings (0: the pass as before the round). VIBE_GI_DEBUG=1: the picture of who traces (2: leaves only, 3: all but leaves).
@@ -159,6 +175,7 @@ void VulkanEngine::light_port_fill(SceneUBO& d) {
     const int bits = (contact ? 1 : 0) | (far_ao ? 2 : 0) | (leaf ? 4 : 0) | (albedo ? 8 : 0) |
                      (lamps ? 16 : 0) | ((smarch && light_port_prev_lit() != VK_NULL_HANDLE) ? 32 : 0) |
                      (leaf_shade_old ? 1024 : 0) | (old_eyes ? 4096 : 0) | gi_cache_bits(rt_) |
+                     quad_share_bit(physical_device_, rt_.terrain_quad_share) |
                      light_vis_frame_bits(rt_, deferred_lighting_active_ && tlas_ != VK_NULL_HANDLE, frame_number_);      // (2048, 16384, 32768: the visibility pass - light_vis.cpp)
     // (the terrain's slot in the materials table: rt.cpp - after the brushes, when it is traced)
     d.lp_flags = glm::ivec4(bits, 0, tlas_includes_terrain_blas() ? int(world_.brushes.size()) : -1, 0);

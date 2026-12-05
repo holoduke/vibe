@@ -49,8 +49,9 @@ void report_frame_times() {
                       static_cast<unsigned long long>(g_stats.worst_frame[i]));
         w += b;
     }
-    vibe::log::infof("[frame-times] frames %llu..%llu: over 16.7 ms %llu, over 25 ms %llu, over 50 ms %llu, worst %s",
+    vibe::log::infof("[frame-times] frames %llu..%llu: mean %.2f ms, 1 %% worst %.2f ms, 0.1 %% worst %.2f ms, hitches (over the running mean + 4 ms) %llu, over 16.7 ms %llu, over 25 ms %llu, over 50 ms %llu, worst %s",
                       static_cast<unsigned long long>(g_stats.skip + 1), static_cast<unsigned long long>(g_total_frames),
+                      g_stats.mean(), g_stats.slowest(0.01), g_stats.slowest(0.001), static_cast<unsigned long long>(g_stats.over_run),
                       static_cast<unsigned long long>(g_stats.over17), static_cast<unsigned long long>(g_stats.over25),
                       static_cast<unsigned long long>(g_stats.over50),
                       w.empty() ? "-" : w.c_str());
@@ -92,7 +93,7 @@ void end_frame() {
             const bool own = g_ignore_frame.exchange(false);
             if (!own) g_stats.add(g_total_frames, frame_ms);
             static int explained = 0;                 // (a scene that runs under 60 fps would list every frame: 300 lines at most)
-            if (!own && g_total_frames > g_stats.skip && frame_ms > 16.7 && explained < 300) { ++explained; hitch = true; }       // (every counted frame that missed 60 Hz is explained)
+            if (!own && g_total_frames > g_stats.skip && (frame_ms > 16.7 || g_stats.last_over) && explained < 300) { ++explained; hitch = true; }       // (every counted frame that missed 60 Hz is explained)
             if (g_total_frames % 600 == 0) report_frame_times();
         }
         g_last_end = now;

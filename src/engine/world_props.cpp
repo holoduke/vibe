@@ -916,6 +916,22 @@ std::vector<VegInstance> place_vegetation(const Heightmap& hm, const Road* road,
     }
     st.bushes = bushes;
     ph("painted");
+    if (std::getenv("VIBE_LOG_VEG")) {      // ... and where the wood is thickest: the six 48 m cells with the most trees (a worst place for a timing run)
+        struct Cell { int ix, iz; uint32_t trees, bushes; };
+        std::vector<Cell> cells;
+        for (const VegInstance& v : out) {
+            const VegArchetype& A = arch[size_t(v.rot_arch_phase.y + 0.5f)];
+            if (A.species > 2) continue;
+            const int ix = int(std::floor(v.pos_scale.x / 48.0f)), iz = int(std::floor(v.pos_scale.z / 48.0f));
+            auto it = std::find_if(cells.begin(), cells.end(), [&](const Cell& c) { return c.ix == ix && c.iz == iz; });
+            if (it == cells.end()) { cells.push_back({ ix, iz, 0, 0 }); it = cells.end() - 1; }
+            ++(A.species == 2 ? it->bushes : it->trees);
+        }
+        std::sort(cells.begin(), cells.end(), [](const Cell& a, const Cell& b) { return a.trees > b.trees; });
+        for (size_t k = 0; k < std::min<size_t>(6, cells.size()); ++k)
+            log::infof("[vegpos] dense cell at (%.0f, %.0f): %u trees, %u bushes in 48 m x 48 m", double(cells[k].ix) * 48.0 + 24.0, double(cells[k].iz) * 48.0 + 24.0,
+                       cells[k].trees, cells[k].bushes);
+    }
     if (kLogParts) {
         uint64_t fp = 1469598103934665603ull;
         auto eat = [&](const void* p, size_t n) { const unsigned char* b = static_cast<const unsigned char*>(p); for (size_t i = 0; i < n; ++i) { fp ^= b[i]; fp *= 1099511628211ull; } };

@@ -916,6 +916,26 @@ void VulkanEngine::prof_read_slot(uint32_t slot) {
     if (vkGetQueryPoolResults(device_, prof_pool_, slot * kProfMaxMarks, n,
                               sizeof(ts), ts, sizeof(uint64_t),
                               VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
+    // [forest 2026-12-05] VIBE_LOG_GPU_HITCH=<ms>: a frame whose GPU time is that much (default 3 when set to 1)
+    // over the running sum of the passes logs which passes grew ("[gpu-hitch]") - the GPU's side of a hitch,
+    // which the CPU's `[hitch]` line only shows as fence-wait / present.
+    static const float gpu_hitch_ms = [] { const char* e = std::getenv("VIBE_LOG_GPU_HITCH"); if (!e || !*e) return 0.0f; const float v = float(std::atof(e)); return v <= 1.0f ? 3.0f : v; }();
+    if (gpu_hitch_ms > 0.0f && n >= 2 && ts[n - 1] > ts[0] && frame_number_ > 300) {
+        float ema_sum = 0.0f;
+        for (uint32_t k = 0; k < prof_ema_count_; ++k) ema_sum += prof_ema_[k].ms;
+        const float raw_sum = float(double(ts[n - 1] - ts[0]) * double(gpu_timestamp_period_ns_) * 1e-6);
+        if (raw_sum > ema_sum + gpu_hitch_ms) {
+            std::string s;
+            char b[96];
+            for (uint32_t i = 1; i < n; ++i) {
+                const float ms = ts[i] > ts[i - 1] ? float(double(ts[i] - ts[i - 1]) * double(gpu_timestamp_period_ns_) * 1e-6) : 0.0f;
+                float ema = 0.0f;
+                for (uint32_t k = 0; k < prof_ema_count_; ++k) if (std::strcmp(prof_ema_[k].name, prof_names_[slot][i]) == 0) { ema = prof_ema_[k].ms; break; }
+                if (ms - ema >= 0.4f) { std::snprintf(b, sizeof(b), " %s %.1f (%+.1f)", prof_names_[slot][i], double(ms), double(ms - ema)); s += b; }
+            }
+            log::warnf("[gpu-hitch] frame %llu: GPU %.1f ms against %.1f:%s", static_cast<unsigned long long>(frame_number_), double(raw_sum), double(ema_sum), s.c_str());
+        }
+    }
     // A pass that did not run this frame counts as 0 for it (it used to keep its last value
     // for ever: a pass run once stayed in the sum, one run every other frame counted double).
     bool seen[kProfMaxMarks] = {};

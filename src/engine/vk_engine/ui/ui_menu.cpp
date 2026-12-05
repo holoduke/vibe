@@ -1039,6 +1039,7 @@ void VulkanEngine::build_menu_ui() {
         ImGui::SliderFloat("Normal detail limit (pixels)", &rt_.terrain_rm_normal_px, 0.0f, 4.0f, "%.1f");
         ImGui::Checkbox("Simpler relief under dense grass", &rt_.terrain_rm_relief_lite);
         ImGui::Checkbox("Sun shadows at low resolution (needs the march first)", &rt_.terrain_rm_shade_lo);
+        ImGui::Checkbox("Sun shadow rays shared by 2 x 2 pixels (without Ray Reconstruction)", &rt_.terrain_quad_share);
         ImGui::SeparatorText("Strategies to try");
         ImGui::Checkbox("Start each pixel at the low-resolution hit (needs the march first)", &rt_.terrain_rm_start_at_hit);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The low-resolution march goes on to the ground itself; where its blocks agree,\na pixel starts just short of that and has only the last steps to do.\nSame picture; the low-resolution pass costs more, the main pass less.");
