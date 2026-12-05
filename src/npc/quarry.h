@@ -93,6 +93,7 @@ public:
     bool replica() const;
 
     std::string describe() const;      // a line a lorry
+    std::string take_log();            // (2026-12-05) a lorry step that took over 2 ms: which, its phase before and after, why - the frame-stall meter
     const RoadGraph& roads() const;
     int  loads_out() const;            // loads tipped since the start (logs)
     int  turned_away() const;          // lorries that turned round at a hole with no way round, since the start

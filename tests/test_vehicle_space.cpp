@@ -51,6 +51,18 @@ TEST_CASE("the guard: never into anything, always out of what it is in", "[vehic
     S.put(car(VSys::Commute, 3, 53.5f));
     REQUIRE(S.may_move(car(VSys::Commute, 3, 54.0f)));
     REQUIRE(!S.may_move(car(VSys::Commute, 3, 52.5f)));
+    // (2026-12-05) corner in corner: a move that brings the middles nearer but leaves them less deep in each other is
+    // a move out; driving on beside it at the same depth is not
+    S.put(car(VSys::Traffic, 20, 200.0f));
+    S.put(car(VSys::Commute, 20, 204.4f, 1.9f));                           // (its rear corner in the other's front corner)
+    const float g0 = npc::vs_gap(*S.get(npc::vs_key(VSys::Traffic, 20)), *S.get(npc::vs_key(VSys::Commute, 20)));
+    REQUIRE(g0 < 0.0f);
+    const VBox side = car(VSys::Commute, 20, 204.0f, 2.0f);                  // (back and out to the side: nearer, shallower, still in it)
+    REQUIRE(glm::distance(side.c, glm::vec2(200.0f, 0.0f)) < glm::distance(glm::vec2(204.4f, 1.9f), glm::vec2(200.0f, 0.0f)));
+    REQUIRE(npc::vs_gap(side, *S.get(npc::vs_key(VSys::Traffic, 20))) > g0);
+    REQUIRE(npc::vs_gap(side, *S.get(npc::vs_key(VSys::Traffic, 20))) < 0.0f);
+    REQUIRE(S.may_move(side));
+    REQUIRE(!S.may_move(car(VSys::Commute, 20, 204.0f, 1.9f)));             // (nearer and as deep, or deeper: refused)
     // somebody on foot
     S.put(npc::vs_box(npc::vs_key(VSys::Walker, 0), glm::vec3(100.0f, 0.0f, 0.0f), 0.0f, 0.3f, 0.3f, 0.0f, npc::kVsPerson));
     REQUIRE(!S.may_move(car(VSys::Quarry, 1, 98.0f)));

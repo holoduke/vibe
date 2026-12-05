@@ -5,6 +5,7 @@
 #include "npc/vehicle_space.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -1336,7 +1337,7 @@ void Works::update(float dt) {
         for (const Team& T : w.teams) w.before.push_back(w.unit_of(T));
         w.queue.tick(kDt);
         for (int t = 0; t < int(w.teams.size()); ++t) w.publish(t);
-        for (int t = 0; t < int(w.teams.size()); ++t) { w.step_team(t); w.publish(t); }
+        for (int t = 0; t < int(w.teams.size()); ++t) { const auto t0_ = std::chrono::steady_clock::now(); w.step_team(t); w.publish(t); const double ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0_).count(); if (ms_ > 2.0 && w.log.size() < 8000) { char b_[160]; std::snprintf(b_, sizeof(b_), "[works] slow step: %s %d %.2f ms\n", "team", t, ms_); w.log += b_; } }      // (2026-12-05: steps over 2 ms are logged - the frame-stall meter)
         w.tows_before.clear();
         for (const TowT& T : w.tows) w.tows_before.push_back(w.tow_of(T));
         for (TowJob& J : w.tjobs) {
@@ -1346,7 +1347,7 @@ void Works::update(float dt) {
             if ((J.state == TowJob::Waiting || J.state == TowJob::Assigned) && !held && J.since > 6.0f) J.state = TowJob::Dropped;
         }
         if (w.tjobs.size() > 64) w.tjobs.erase(std::remove_if(w.tjobs.begin(), w.tjobs.end(), [](const TowJob& J) { return J.state == TowJob::Done || J.state == TowJob::Dropped; }), w.tjobs.end());
-        for (int i = 0; i < int(w.tows.size()); ++i) { w.step_tow(i); w.tow_publish(i); }
+        for (int i = 0; i < int(w.tows.size()); ++i) { const auto t0_ = std::chrono::steady_clock::now(); w.step_tow(i); w.tow_publish(i); const double ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0_).count(); if (ms_ > 2.0 && w.log.size() < 8000) { char b_[160]; std::snprintf(b_, sizeof(b_), "[works] slow step: %s %d %.2f ms\n", "recovery truck", i, ms_); w.log += b_; } }
     }
     if (steps >= 50) w.acc = 0.0f;
 }

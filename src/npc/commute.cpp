@@ -230,7 +230,7 @@ struct Car {
     // THE JAM LADDER (npc/jam_ladder.h, 2026-12-05): when it looks next; seconds before it tries a rung that just failed
     // again (turn, back, park); it has just backed up to turn (the turn is tried at once); parked off the lane and left
     // on foot - the car stands there, parked, until nobody sees it
-    float jl_look = 0.0f, jl_no_turn = 0.0f, jl_no_back = 0.0f, jl_no_park = 0.0f; bool jl_backed = false, abandoned = false; uint8_t jl_said = 0; uint8_t jl_park_fail = 0, jl_park_try = 0;
+    float jl_look = 0.0f, jl_no_turn = 0.0f, jl_no_back = 0.0f, jl_no_park = 0.0f; bool jl_backed = false, abandoned = false, jl_room = false; uint8_t jl_said = 0; uint8_t jl_park_fail = 0, jl_park_try = 0;
     glm::vec3 still_p{0.0f}; float still_t = 0.0f;      // (where it last made two metres, and how long ago)
     float p_side = 0.0f;                 // on foot: metres right of his walk, going round a vehicle in his way (walk_on_clear)
     float backed = 0.0f;                 // metres it has backed up to let somebody on foot by (reset once it drives on)
@@ -976,7 +976,7 @@ struct Commute::Impl {
         if (c.bay >= 0 && bay_user[size_t(c.bay)] == int(&c - cars.data())) bay_user[size_t(c.bay)] = -1;
         c.bay = -1; c.present = false; c.phase = Home; c.timer = home_stay(); c.path.reset(); c.next.reset();
         c.p_hidden = true; c.p_in_car = false; c.act = Act::None; c.dead = c.pdead = false; c.v = 0.0f; c.ghost = 0.0f; c.stand = 0.0f;
-        c.abandoned = false; c.jl_backed = false; c.jl_no_turn = c.jl_no_back = c.jl_no_park = 0.0f; c.jl_said = 0; c.jl_park_fail = c.jl_park_try = 0;
+        c.abandoned = false; c.jl_backed = false; c.jl_room = false; c.jl_no_turn = c.jl_no_back = c.jl_no_park = 0.0f; c.jl_said = 0; c.jl_park_fail = c.jl_park_try = 0;
         if (count_trip) ++n_trips;
     }
     void start_path(Car& c, std::shared_ptr<Path> P, float s = 0.0f) {
@@ -1264,13 +1264,16 @@ struct Commute::Impl {
         if (!put) { c.pos = p0; c.rear = r0; c.yaw = y0; c.steer = st; }
     }
     // Is nothing behind this car on its lane within 16 m - is it the last of its queue?
-    bool last_in_queue(const Car& c) const {
+    // (movers_only, 2026-12-05: only what can itself move away counts - a parked car or a wreck behind is a wall, not a
+    //  queue that will drain: jam_leave asks it)
+    bool last_in_queue(const Car& c, bool movers_only = false) const {
         glm::vec2 d; path_at(*c.path, c.s, &d);
         const glm::vec2 me = xz(c.pos);
         std::vector<const VBox*> at;
         space->around(me - d * 9.0f, 10.0f, at);
         for (const VBox* v : at) {
             if (v->key == key_of(c) || (v->flags & kVsPerson) || vs_sys(v->key) == VSys::None || vs_sys(v->key) == VSys::Hazard) continue;
+            if (movers_only && (v->flags & kVsParked)) continue;
             const glm::vec2 r = v->c - me;
             const float a = glm::dot(r, d), l = glm::dot(r, glm::vec2(-d.y, d.x));
             if (a < -1.0f && a > -16.0f && std::abs(l) < 2.8f) return false;
@@ -1349,8 +1352,12 @@ struct Commute::Impl {
     // ------------------------------------------------------------ THE JAM LADDER (npc/jam_ladder.h, 2026-12-05)
     // BACK: the place on its own way behind it where a turn in the road fits (a lane back beside it, wide enough) -
     // `along` metres behind; false: none within 90 m.
-    bool back_spot(const Car& c, float& along) const {
+    // (2026-12-05, follow-up: and when no turn fits within 90 m but the searches for a place off the lane HERE failed -
+    //  forest both sides of the road - it backs 25 m to look again from there: a car is left in the lane only when it
+    //  truly cannot move. `room_only`: that second answer.)
+    bool back_spot(const Car& c, float& along, bool* room_only = nullptr) const {
         const Path& P = *c.path;
+        if (room_only) *room_only = false;
         for (float a = 15.0f; a <= 90.0f && c.s - a > 1.0f; a += 5.0f) {
             glm::vec2 d; const glm::vec3 on = path_at(P, c.s - a, &d);
             int ol = -1; float ou = 0.0f;
@@ -1359,6 +1366,7 @@ struct Commute::Impl {
             if (!turn_fits(glm::distance(xz(op), xz(on)) + 4.6f, 2.0f * kCarKind[car_kind(c.look)].half_l)) continue;
             along = a; return true;
         }
+        if (c.jl_park_fail >= 2 && c.s > 12.0f) { along = std::min(25.0f, c.s - 1.0f); if (room_only) *room_only = true; return true; }
         return false;
     }
     // How far p is from the middle of the nearest lane at about its height (Commute::lane_dist).
@@ -1451,6 +1459,7 @@ struct Commute::Impl {
         if (c.p_hidden && !seen(c.pos, 300.0f)) go_home(c, false);      // (nobody sees it: the car is gone too - collected)
     }
     int n_parked = 0, n_backed = 0, n_ladder_turn = 0;
+    static constexpr float kJamLeaveBoxed = 300.0f;      // (THE JAM LADDER: a car that cannot move, with movers behind it, is left after this)
     // The closed place on this car's way, on the LANE its way takes there (a place closed in the lane beside it - a hole
     // in the other direction's lane - is not on its way), within `range` ahead; `along`: how far.
     const Block* block_ahead(const Car& c, float range, float* along = nullptr, bool soft_too = false) const {
@@ -1738,7 +1747,16 @@ struct Commute::Impl {
         }
         const ManCmd m = man_step(c.man, xz(c.pos), c.yaw, c.v, g, c.man_blocked, dt);
         if (m.done) { end_man(c, k, true); publish(c); return; }
-        if (m.failed) { end_man(c, k, false, "the guard refused it, or it came off it"); publish(c); return; }
+        if (m.failed) {
+            // (who the guard refused it for, and how far apart: the forest jam's endless give-ups were two cars in each other's corners)
+            std::string why = "the guard refused it, or it came off it";
+            if (c.man_blocked && c.gblock) {
+                const VBox* o = space->get(c.gblock); char b[96];
+                std::snprintf(b, sizeof(b), " (the guard: %s, gap %.2f m)", VehicleSpace::name(c.gblock).c_str(), o ? double(vs_gap(box_of(c), *o)) : 0.0);
+                why += b;
+            }
+            end_man(c, k, false, why.c_str()); publish(c); return;
+        }
         if (m.reverse != c.man_rev) { c.v = 0.0f; c.man_rev = m.reverse; }
         c.man_brake = m.braking || v_cap < c.v - 0.2f;
         const glm::vec3 g_pos = c.pos, g_rear = c.rear; const float g_yaw = c.yaw, g_steer = c.steer;
@@ -2440,19 +2458,23 @@ struct Commute::Impl {
         // else - after the longest wait - park off the lane and walk. Never in the lane, never through anything.
         c.jl_no_turn = std::max(0.0f, c.jl_no_turn - dt); c.jl_no_back = std::max(0.0f, c.jl_no_back - dt); c.jl_no_park = std::max(0.0f, c.jl_no_park - dt);
         if (c.still_t < 5.0f) { c.jl_park_fail = 0; c.jl_park_try = 0; }      // (it moved: the failed searches were for another place)
-        if (plans() && !kNoLadder && !c.dead && !P.rev && !c.passing && !c.turning && !c.man.on && !c.man_ticket && !c.man_again && c.v < 0.2f && v_path > 2.5f && !c.waiting && held_kind != 3 &&
-            !(held_kind == 2 && bar_at(held_at)) && c.still_t + (c.jl_backed ? 1000.0f : 0.0f) > 20.0f && P.pts[path_idx(P, c.s)].v > kParkV + 1.5f) {
+        if (c.v > 3.0f && !c.man.on) c.jl_room = false;
+        // (2026-12-05, follow-up: a car WAITING BY THE RULES at a give-way into a road that is jammed for good - the forest test's
+        //  commuter 206 on the ramp, 569 s and counting, never asked by any rung - is on the ladder too once it has stood a minute)      // (driving on again: what it backed for is over)
+        if (plans() && !kNoLadder && !c.dead && !P.rev && !c.passing && !c.turning && !c.man.on && !c.man_ticket && !c.man_again && c.v < 0.2f && v_path > 2.5f && (!c.waiting || c.still_t > 60.0f) && held_kind != 3 &&
+            !(held_kind == 2 && bar_at(held_at)) && (c.still_t + ((c.jl_backed || c.jl_room) ? 1000.0f : 0.0f)) > 20.0f && P.pts[path_idx(P, c.s)].v > kParkV + 1.5f) {
             c.jl_look -= dt;
             if (c.jl_look <= 0.0f && man->can_build()) {
                 c.jl_look = 2.0f;
                 const Block* Bk = block_ahead(c, 700.0f, nullptr, true);
                 JamSeen s;
-                s.stood = c.still_t + (c.jl_backed ? 1000.0f : 0.0f);
+                s.stood = c.still_t + ((c.jl_backed || c.jl_room) ? 1000.0f : 0.0f);      // (jl_room: it backed to look for a place - it looks at once, not after another wait)
                 s.patience = jam_patience(uint32_t(k) * 7919u + 13u);
                 s.forgood = held_wreck || Bk != nullptr;
                 s.can_turn = c.jl_no_turn <= 0.0f;
                 float back_a = 0.0f;
-                s.can_back = c.jl_no_back <= 0.0f && !c.jl_backed && last_in_queue(c) && back_spot(c, back_a);
+                bool back_room = false;      // (no turn behind it: it backs only to look for a place off the lane from further back)
+                s.can_back = c.jl_no_back <= 0.0f && !c.jl_backed && last_in_queue(c) && back_spot(c, back_a, &back_room);
                 s.can_park = c.jl_no_park <= 0.0f;
                 const JamRung r = jam_choose(s);
                 auto say = [&](const char* what) {
@@ -2471,14 +2493,19 @@ struct Commute::Impl {
                 } else if (r == JamRung::Back) {
                     if (man->turns().ask(key_of(c), xz(c.pos), man->now())) {
                         bool no_goal = false;
-                        if (ask_plan(c, k, P, std::max(0.5f, c.s - back_a), kManBack, 0, &no_goal)) { ++n_backed; say("backs up along its way to where a turn fits"); }
+                        if (ask_plan(c, k, P, std::max(0.5f, c.s - back_a), kManBack, 0, &no_goal)) { ++n_backed; c.jl_room = back_room; say(back_room ? "backs up 25 m to look for a place off the lane from there" : "backs up along its way to where a turn fits"); }
                         else { c.jl_no_back = 30.0f; man->turns().drop(key_of(c)); }
                     } else c.jl_look = 0.5f;
                 } else if (r == JamRung::Park) {
                     // (no place off the lane it can reach, search after search, long past the park wait: it cannot
                     //  move at all - the car is left as a wreck, the recovery truck tows it; the driver walks)
-                    if (jam_leave(s.stood, s.patience, c.jl_park_fail, 6)) { say("cannot move at all"); begin_on_foot(c, k, true); return false; }
-                    if (ask_park(c, k)) say("parks off the lane - the driver will walk");
+                    //  (2026-12-05, follow-up: ONLY WHEN TRULY BOXED IN - nothing that could move away stands behind it (the one
+                    //   behind has rungs of its own; when it has gone this one may back) and no way back is left to try. A car
+                    //   in the middle of a queue in the forest waits; the last of it backs, parks or is left - then the next.)
+                    //   Only the head of a queue that keeps growing behind it - a one-way ramp, trees both sides, the hole ahead -
+                    //   is boxed in for good with movers behind it: it is left after kJamLeaveBoxed, 300 s.)
+                    if (jam_leave(s.stood, s.patience, c.jl_park_fail, 6) && !s.can_back && (last_in_queue(c, true) || c.still_t >= kJamLeaveBoxed)) { say("cannot move at all"); begin_on_foot(c, k, true); return false; }
+                    if (ask_park(c, k)) { c.jl_room = false; say("parks off the lane - the driver will walk"); }
                     else { c.jl_no_park = 10.0f; c.jl_park_fail = uint8_t(std::min(255, c.jl_park_fail + 1)); }
                 }
             }

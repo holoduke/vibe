@@ -418,10 +418,14 @@ TEST_CASE("plan: somebody stands behind a car that backs on its turn - it backs 
         H.block_space(space, npc::vs_key(npc::VSys::Commute, 1u), 0.0f);
         H.finish();
         const npc::Plan Q = npc::plan_now(H, rq);
+        // (2026-12-05: he stands right at its tail, so where it begins it is already nearer him than a plan may bring it -
+        //  the search now takes moves out of such a start (npc/manoeuvre.cpp start_room_); every pose keeps 0.4 m from him,
+        //  or at least never comes nearer than it began)
+        const npc::VBox p = npc::vs_box(2, glm::vec3(he.x, 0.0f, he.y), 0.0f, 0.3f, 0.3f);
+        const float g0 = npc::vs_gap(npc::vs_box(1, glm::vec3(rq.start.p.x, 0.0f, rq.start.p.y), rq.start.yaw, car.hl, car.hw), p);
         if (Q.ok) for (const npc::PlanPt& q : Q.pts) {
             const npc::VBox b = npc::vs_box(1, glm::vec3(q.mid.x, 0.0f, q.mid.y), q.yaw, car.hl, car.hw);
-            const npc::VBox p = npc::vs_box(2, glm::vec3(he.x, 0.0f, he.y), 0.0f, 0.3f, 0.3f);
-            REQUIRE(npc::vs_gap(b, p) > 0.4f);
+            REQUIRE(npc::vs_gap(b, p) > std::min(0.4f, g0 - 0.02f));
         }
     }
 }

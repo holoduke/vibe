@@ -30,6 +30,7 @@
 #include "engine/quarry.h"
 #include "engine/terrain.h"
 #include "engine/log.h"
+#include "engine/cpu_prof.h"
 #include "engine/highway.h"
 #include "engine/globe.h"
 #include "engine/gpu_particles.h"
@@ -379,7 +380,8 @@ void VulkanEngine::quarry_tick(float dt, float fast) {
     // (VIBE_QUARRY_CAM=tip: the lorries stand still once the eye has been put by one tipping - a still to look at)
     static const bool cam = std::getenv("VIBE_QUARRY_CAM") != nullptr;
     srv().attach(&M);                             // (the server module steps them - server::Server::step_quarry)
-    srv().step_quarry(cam && Q.cam_done ? 0.0f : dt * fast);
+    { CPU_SCOPE("+q-step"); srv().step_quarry(cam && Q.cam_done ? 0.0f : dt * fast); }
+    { std::istringstream ss(M.take_log()); for (std::string ln; std::getline(ss, ln);) log::warnf("[quarry] %s", ln.c_str()); }      // (lorry steps over 2 ms: npc/quarry.h take_log)
     { std::istringstream rs(M.roads().take_route_log()); for (std::string ln; std::getline(rs, ln);) log::warnf("[quarry] %s", ln.c_str()); }      // (npc/road_graph.h: a drive with no legal way)
     if (role == net::Role::Host && (Q.send -= dt) <= 0.0f) {
         Q.send = 0.25f;
@@ -417,6 +419,7 @@ void VulkanEngine::quarry_tick(float dt, float fast) {
     if (!globe::current().home) return;
     const glm::vec3 eye = player_.eye_position();
     // ---- THE CRUSHER'S SOUND (a world sound: placed, heard through what is between - WorldSound)
+    CPU_SCOPE("+q-sound-dust");
     if (world_sound_ && !Q.noises.empty()) {
         const glm::vec3 at = Q.noises.front().at;
         const float de = glm::distance(eye, at);

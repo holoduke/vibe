@@ -84,6 +84,10 @@ public:
     void cost_disc(glm::vec2 c, float r, uint8_t surface);
     void cost_box(glm::vec2 c, float yaw, float hl, float hw, uint8_t surface);
     // Where the vehicle itself stands is never no-go (it is there): rough at worst - a car in a hole drives out of it.
+    // (2026-12-05) Except where another vehicle stands (block_space; not people, not holes): touching, or in it, the
+    // vehicle starts in no-go and the search takes only moves that leave it less deep (PlanSearch start_room_) - the
+    // way the guard lets it go. Hollowed, the other's corner was not on the square: two commuters in the forest jam,
+    // corner to corner, were planned straight into each other and refused by the guard 96 times in a row.
     void free_box(glm::vec2 c, float yaw, float hl, float hw);
     // Every vehicle and everybody on foot of the one space inside the square: what stands (parked, a hole, slower than
     // `still` m/s) is no-go; what moves is left to the driving (the look ahead and the guard). `self`: not stamped.
@@ -94,6 +98,10 @@ public:
     bool  inside(glm::vec2 p) const;
     uint8_t surface(glm::vec2 p) const;              // (outside: no-go)
     float clearance(glm::vec2 p) const;              // metres to the nearest no-go cell's middle (outside: 0)
+    // (2026-12-05) THE DEPTH as painted before free_box: metres to the nearest no-go cell outside what stands, MINUS the
+    // metres to the nearest free cell inside it - where a vehicle stands in a hole's or a wreck's no-go, how deep in.
+    // free_box hollows a pocket round the vehicle (clearance there says nothing about which way is out); this does not.
+    float depth(glm::vec2 p) const;
     // Is the whole outline of `car` at `at` clear of every no-go cell (and inside the square)?
     bool  free(const CarPose& at, const CarGeom& car, float margin = 0.0f) const;
     glm::vec2 centre() const { return org_ + glm::vec2(float(n_) * cell_ * 0.5f); }
@@ -111,6 +119,10 @@ private:
     glm::vec2 org_{0.0f}; float cell_ = 0.4f; int n_ = 0;
     std::vector<uint8_t> surf_;
     std::vector<float> dist_;
+    std::vector<float> sdist_;                       // (depth: signed, the pockets free_box made counted as no-go)
+    std::vector<int> freed_;                         // (the cells free_box made drivable)
+    std::vector<uint8_t> held_;                      // (2026-12-05: cells another vehicle stands on - block_space; free_box leaves them)
+    bool holding_ = false;                           // (block_space is stamping: block_box / block_disc mark held_)
     bool done_ = false;
 };
 
@@ -186,6 +198,7 @@ private:
     float kmax_ = 0.22f, gx_ = 0.0f, gz_ = 0.0f, gphi_ = 0.0f;       // (the goal's REAR axle, math heading)
     float ax_[4] = {}, az_[4] = {}, aphi_[4] = {}; int ng_ = 1;      // (every goal the exact way may end at: [0] the goal)
     float circ_r_ = 1.1f; std::vector<float> circ_o_;
+    float start_room_ = 0.0f, start_deep_ = 0.0f;          // (the room its outline has where it begins: < 0 it begins touching - step's "getting free")
     int   nb_ = 0; float bin_ = 0.6f;
     std::vector<int32_t> slot_;
     std::vector<Node> nodes_;

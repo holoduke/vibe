@@ -35,6 +35,7 @@
 #include "engine/works_depot.h"
 #include "engine/terrain.h"
 #include "engine/log.h"
+#include "engine/cpu_prof.h"
 #include "engine/highway.h"
 #include "engine/globe.h"
 #include "engine/gpu_particles.h"
@@ -158,6 +159,7 @@ void VulkanEngine::works_tick(float dt, float fast) {
     // ---- THE REPORTS (the authority): every hole of the session that reaches a road's asphalt, once; the queue at it
     if (!M.replica() && (W.scan -= dt) <= 0.0f) {
         W.scan = 1.0f;
+        CPU_SCOPE("+wk-scan");
         const std::vector<CraterRec>& all = crater_list_home();
         npc::VehicleSpace* V = vspace_ptr();
         for (const CraterRec& c : all) {
@@ -186,6 +188,7 @@ void VulkanEngine::works_tick(float dt, float fast) {
             std::vector<std::vector<glm::vec3>> cl;
             npc_->commute_lanes(cl);
             if (!cl.empty()) {
+                CPU_SCOPE("+wk-lanes");
                 W.lanes_added = true;
                 std::vector<npc::RoadGraph::LineIn> lines = W.road_lines;
                 int added = 0;
@@ -226,7 +229,7 @@ void VulkanEngine::works_tick(float dt, float fast) {
     // ---- stepped by the server module
     const auto t0 = std::chrono::steady_clock::now();
     srv().attach(&M);
-    srv().step_works(dt * fast);
+    { CPU_SCOPE("+wk-step"); srv().step_works(dt * fast); }
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     W.cpu_ms += ms; W.cpu_peak = std::max(W.cpu_peak, ms); ++W.cpu_n;
     { std::istringstream ls(srv().take_log()); for (std::string ln; std::getline(ls, ln);) log::infof("%s", ln.c_str()); }
@@ -258,6 +261,7 @@ void VulkanEngine::works_tick(float dt, float fast) {
     }
     if (!globe::current().home) return;
     // ---- WHAT THEY DO TO THE GROUND (every machine, from the states)
+    CPU_SCOPE("+wk-ground");
     W.fill_shown.resize(W.units.size(), 0.0f); W.fill_job.resize(W.units.size(), 0u);
     for (size_t t = 0; t < W.units.size(); ++t) {
         const W_::Unit& u = W.units[t];

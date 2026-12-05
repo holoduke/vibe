@@ -484,11 +484,13 @@ int World::Impl::round_planned(Agent& c, float dt) {
         G->finish();
         static const float kMore[5] = { 0.0f, 4.0f, 9.0f, 15.0f, 23.0f };
         static const float kParkLat[4] = { kLane + 3.6f, kLane + 5.2f, -kLane - 3.6f, -kLane - 5.2f };
-        for (int gi = 0; gi < (c.park_on ? 20 : 5); ++gi) {
-            // (parking - THE JAM LADDER: a place beside the road, either side, 9 m behind to 14 m ahead)
-            const float more = c.park_on ? kMore[gi % 5] - 9.0f : kMore[gi];
+        // (parking - THE JAM LADDER: a place beside the road, either side, 19 m behind to 14 m ahead; 2026-12-05 follow-up:
+        //  the two places furthest back added - in the forest the places beside it were trees, and the car was left)
+        static const float kParkAlong[7] = { -9.0f, -5.0f, 0.0f, 6.0f, 14.0f, -14.0f, -19.0f };
+        for (int gi = 0; gi < (c.park_on ? 28 : 5); ++gi) {
+            const float more = c.park_on ? kParkAlong[gi % 7] : kMore[gi];
             glm::vec3 gp; glm::vec2 gf;
-            if (!lane_at(c, c.round_s + more * fd, gp, gf, c.park_on ? kParkLat[gi / 5] : kLane)) continue;
+            if (!lane_at(c, c.round_s + more * fd, gp, gf, c.park_on ? kParkLat[gi / 7] : kLane)) continue;
             const CarPose goal{ glm::vec2(gp.x, gp.z), yaw_of(gf) };
             if (!G->free(goal, g, 0.25f)) continue;
             if (c.park_on && commute && commute->lane_dist(gp) < 3.6f) continue;      // (parking: off EVERY lane - the commuters' ramps run beside the course)
@@ -1055,7 +1057,20 @@ float World::Impl::traffic(Agent& c, float dt, float& lat_want) {
         const bool held_other = may && c.ov != 1 && !c.turning && me_v < 0.3f && c.still_t > 2.0f * jam_wait;
         if (space && !kNoPlan && !kNoLadder && (jammed || held_other) && me_v < 0.3f && c.still_t > jam_wait && !c.bus && !c.siren && !c.call && !c.round_on && (c.park_cool -= dt) <= 0.0f) {
             JamSeen js; js.stood = c.still_t; js.patience = jam_patience(vs_key_of(c)); js.forgood = lead && lead->forgood; js.can_park = true;
-            if (jam_choose(js) == JamRung::Park && jam_leave(js.stood, js.patience, c.park_fail, 2)) {
+            // (2026-12-05, follow-up: left only when TRULY BOXED IN - nothing that could move away stands behind it in its lane:
+            //  the one behind has rungs of its own, and when it has gone this one has room to plan from)
+            bool mover_behind = false;
+            {
+                const glm::vec2 me2(c.pos.x, c.pos.z), fw(std::sin(c.yaw), -std::cos(c.yaw));
+                std::vector<const VBox*> at;
+                space->around(me2 - fw * 9.0f, 10.0f, at);
+                for (const VBox* v : at) {
+                    if (v->key == vs_key_of(c) || (v->flags & (kVsPerson | kVsParked)) || vs_sys(v->key) == VSys::None || vs_sys(v->key) == VSys::Hazard) continue;
+                    const glm::vec2 r = v->c - me2;
+                    if (glm::dot(r, fw) < -1.0f && glm::dot(r, fw) > -16.0f && std::abs(glm::dot(r, glm::vec2(-fw.y, fw.x))) < 2.8f) { mover_behind = true; break; }
+                }
+            }
+            if (jam_choose(js) == JamRung::Park && jam_leave(js.stood, js.patience, c.park_fail, 2) && (!mover_behind || c.still_t >= 300.0f)) {      // (movers behind: after 300 s - the head of a queue that only grows)
                 // (search after search found no way off the lane - in 2026-12-05's test a car the bomb fell beside, its
                 //  nose in the crater's edge: the planner could not even begin. Its driver leaves it as a wreck where it
                 //  stands; the recovery truck tows it - npc/works.h - or it is taken away out of sight. The driver walks.)

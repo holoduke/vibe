@@ -157,7 +157,11 @@ bool VehicleSpace::may_move(const VBox& to, uint32_t* blocker, const std::functi
             const float g0 = vs_gap(*cur, *o);
             const bool still = glm::distance(cur->c, to.c) < 1e-3f && std::abs(std::remainder(cur->yaw - to.yaw, 6.2831853f)) < 1e-4f;
             //  - and no deeper: a car backing out swung its nose further into the next one while its middle went away)
-            if (g0 < 0.0f && (still || (g >= g0 - 1e-4f && glm::distance(to.c, o->c) > glm::distance(cur->c, o->c) + 1e-4f))) continue;
+            //  (2026-12-05, OR shallower: two commuters stood in each other's corners in the forest jam; each one's way out
+            //  - forward and to the side, round the other's corner - first brought its middle a little nearer the other's,
+            //  so each was refused for good, 96 plans in a row. A move that leaves them less deep in each other is a move
+            //  OUT; two driving on side by side keep the same depth, so they are still refused.)
+            if (g0 < 0.0f && (still || (g >= g0 - 1e-4f && (g > g0 + 2e-4f || glm::distance(to.c, o->c) > glm::distance(cur->c, o->c) + 1e-4f)))) continue;
         }
         // STRUCK (the header): a vehicle that could not have stopped for him
         if (strikes_on_ && (o->flags & kVsPerson) && !(to.flags & (kVsPerson | kVsPhysical)) &&

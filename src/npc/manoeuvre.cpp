@@ -66,7 +66,7 @@ void PlanGrid::reset(glm::vec2 centre, float half, float cell, uint8_t all) {
     cell_ = cell; n_ = std::max(8, int(std::ceil(2.0f * half / cell)));
     org_ = centre - glm::vec2(float(n_) * cell_ * 0.5f);
     surf_.assign(size_t(n_) * size_t(n_), all);
-    dist_.clear(); done_ = false;
+    dist_.clear(); sdist_.clear(); freed_.clear(); held_.clear(); holding_ = false; done_ = false;
 }
 int PlanGrid::idx(glm::vec2 p) const {
     const int x = int(std::floor((p.x - org_.x) / cell_)), z = int(std::floor((p.y - org_.y) / cell_));
@@ -115,11 +115,11 @@ void each_in_disc(glm::vec2 org, float cell, int n, glm::vec2 c, float r, F&& f)
 
 void PlanGrid::block_box(glm::vec2 c, float yaw, float hl, float hw, float margin) {
     // (half a cell more: a cell is no-go when the box reaches into it, not only when it covers its middle)
-    each_in_box(org_, cell_, n_, c, yaw, hl + margin + 0.5f * cell_, hw + margin + 0.5f * cell_, [&](int i) { surf_[size_t(i)] = kSurfNoGo; });
+    each_in_box(org_, cell_, n_, c, yaw, hl + margin + 0.5f * cell_, hw + margin + 0.5f * cell_, [&](int i) { surf_[size_t(i)] = kSurfNoGo; if (holding_) held_[size_t(i)] = 1; });
     done_ = false;
 }
 void PlanGrid::block_disc(glm::vec2 c, float r) {
-    each_in_disc(org_, cell_, n_, c, r + 0.5f * cell_, [&](int i) { surf_[size_t(i)] = kSurfNoGo; });
+    each_in_disc(org_, cell_, n_, c, r + 0.5f * cell_, [&](int i) { surf_[size_t(i)] = kSurfNoGo; if (holding_) held_[size_t(i)] = 1; });
     done_ = false;
 }
 void PlanGrid::lay_disc(glm::vec2 c, float r, uint8_t s) {
@@ -133,7 +133,7 @@ void PlanGrid::cost_box(glm::vec2 c, float yaw, float hl, float hw, uint8_t s) {
     each_in_box(org_, cell_, n_, c, yaw, hl, hw, [&](int i) { if (surf_[size_t(i)] < s) surf_[size_t(i)] = s; });
 }
 void PlanGrid::free_box(glm::vec2 c, float yaw, float hl, float hw) {
-    each_in_box(org_, cell_, n_, c, yaw, hl, hw, [&](int i) { if (surf_[size_t(i)] == kSurfNoGo) surf_[size_t(i)] = kSurfRough; });
+    each_in_box(org_, cell_, n_, c, yaw, hl, hw, [&](int i) { if (surf_[size_t(i)] == kSurfNoGo && (held_.empty() || !held_[size_t(i)])) { surf_[size_t(i)] = kSurfRough; freed_.push_back(i); } });
     done_ = false;
 }
 
@@ -158,7 +158,9 @@ void PlanGrid::block_space(const VehicleSpace& space, uint32_t self, float y, fl
             continue;
         }
         if (!(v->flags & kVsParked) && glm::length(v->vel) > still) continue;      // (it moves: the look ahead's and the guard's)
-        block_box(v->c, v->yaw, v->hl, v->hw, 0.1f);
+        // (a vehicle: free_box leaves its cells - the header; not somebody on foot, whose disc is a metre wider than he is, nor a hole)
+        if (held_.empty()) held_.assign(surf_.size(), 0);
+        holding_ = true; block_box(v->c, v->yaw, v->hl, v->hw, 0.1f); holding_ = false;
     }
 }
 
@@ -177,6 +179,26 @@ void PlanGrid::finish() {
     for (int y = 0; y < n; ++y) {
         edt1d(&col[size_t(y) * size_t(n)], d.data(), n, v.data(), z.data());
         for (int x = 0; x < n; ++x) dist_[size_t(y) * size_t(n) + size_t(x)] = float(std::min(std::sqrt(d[size_t(x)]) * double(cell_), 1000.0));
+    }
+    // (THE DEPTH, 2026-12-05: the same field with free_box's pockets as no-go again, and inside every no-go the distance to
+    //  the nearest free cell, negative - the search's measure of getting OUT of what it stands in: PlanSearch::step)
+    {
+        std::vector<uint8_t> nogo(sn * sn, 0);
+        for (size_t i = 0; i < sn * sn; ++i) nogo[i] = surf_[i] == kSurfNoGo ? 1 : 0;
+        for (int i : freed_) nogo[size_t(i)] = 1;
+        auto edt2 = [&](bool to_nogo, std::vector<double>& out) {
+            out.assign(sn * sn, 0.0);
+            for (int x = 0; x < n; ++x) {
+                for (int y = 0; y < n; ++y) f[size_t(y)] = (nogo[size_t(y) * sn + size_t(x)] != 0) == to_nogo ? 0.0 : 1e12;
+                edt1d(f.data(), d.data(), n, v.data(), z.data());
+                for (int y = 0; y < n; ++y) col[size_t(y) * sn + size_t(x)] = d[size_t(y)];
+            }
+            for (int y = 0; y < n; ++y) { edt1d(&col[size_t(y) * sn], d.data(), n, v.data(), z.data()); for (int x = 0; x < n; ++x) out[size_t(y) * sn + size_t(x)] = std::sqrt(d[size_t(x)]) * double(cell_); }
+        };
+        std::vector<double> to_ng, to_free;
+        edt2(true, to_ng); edt2(false, to_free);
+        sdist_.assign(sn * sn, 0.0f);
+        for (size_t i = 0; i < sn * sn; ++i) sdist_[i] = float(std::min(nogo[i] ? -to_free[i] : to_ng[i], 1000.0));
     }
     // (the square's edge is the end of what is known: nobody plans out of it)
     for (int y = 0; y < n; ++y)
@@ -237,6 +259,17 @@ float PlanGrid::clearance(glm::vec2 p) const {
     return (r0[0] * (1.0f - fx) + r0[1] * fx) * (1.0f - fz) + (r1[0] * (1.0f - fx) + r1[1] * fx) * fz;
 }
 
+float PlanGrid::depth(glm::vec2 p) const {
+    if (sdist_.empty()) return clearance(p);
+    const float u = (p.x - org_.x) / cell_ - 0.5f, w = (p.y - org_.y) / cell_ - 0.5f;
+    if (u < 0.0f || w < 0.0f || u > float(n_ - 1) || w > float(n_ - 1)) return -1.0f;
+    const int x0 = std::min(int(u), n_ - 2), z0 = std::min(int(w), n_ - 2);
+    const float fx = u - float(x0), fz = w - float(z0);
+    const float* r0 = &sdist_[size_t(z0) * size_t(n_) + size_t(x0)];
+    const float* r1 = r0 + n_;
+    return (r0[0] * (1.0f - fx) + r0[1] * fx) * (1.0f - fz) + (r1[0] * (1.0f - fx) + r1[1] * fx) * fz;
+}
+
 bool PlanGrid::free(const CarPose& at, const CarGeom& car, float margin) const {
     std::vector<float> off;
     const float r = circles(car, off);
@@ -246,6 +279,8 @@ bool PlanGrid::free(const CarPose& at, const CarGeom& car, float margin) const {
 }
 
 // ================================================================ the search
+static float room_at(const PlanGrid& G, float x, float z, float phi, float wb, const std::vector<float>& off, float r);      // (below)
+static float deep_at(const PlanGrid& G, float x, float z, float phi, float wb, const std::vector<float>& off, float r);
 void PlanSearch::begin(std::shared_ptr<const PlanGrid> grid, const PlanRequest& rq) {
     grid_ = std::move(grid); rq_ = rq;
     plan_ = Plan(); plan_.car = rq.car; plan_.goal = rq.goal;
@@ -268,6 +303,8 @@ void PlanSearch::begin(std::shared_ptr<const PlanGrid> grid, const PlanRequest& 
     s.x = rq.start.p.x - sf.x * rq.car.wheelbase * 0.5f; s.z = rq.start.p.y - sf.y * rq.car.wheelbase * 0.5f; s.phi = rq.start.yaw - 0.5f * kPi;
     s.g = 0.0f; s.parent = -1; s.kappa = 0.0f; s.d = 0.0f; s.rev = false; s.closed = false;
     if (key(s.x, s.z, s.phi, false) < 0) { done_ = true; return; }      // (it does not stand in the square)
+    start_room_ = room_at(*grid_, s.x, s.z, s.phi, rq.car.wheelbase, circ_o_, circ_r_);
+    start_deep_ = deep_at(*grid_, s.x, s.z, s.phi, rq.car.wheelbase, circ_o_, circ_r_);
     nodes_.push_back(s);
     open_.push({ kWeight * h(s.x, s.z, s.phi), 0 });
 }
@@ -342,6 +379,13 @@ static float room_at(const PlanGrid& G, float x, float z, float phi, float wb, c
         const float a = wb * 0.5f + o;
         m = std::min(m, G.clearance(glm::vec2(x + cs * a, z + sn * a)) - r - 0.6f * G.cell());
     }
+    return m;
+}
+// (2026-12-05) The least depth of its outline's circles (PlanGrid::depth): < 0 some part of it stands in what stands.
+static float deep_at(const PlanGrid& G, float x, float z, float phi, float wb, const std::vector<float>& off, float r) {
+    const float cs = std::cos(phi), sn = std::sin(phi);
+    float m = kBig;
+    for (float o : off) { const float a = wb * 0.5f + o; m = std::min(m, G.depth(glm::vec2(x + cs * a, z + sn * a)) - r - 0.6f * G.cell()); }
     return m;
 }
 bool PlanSearch::free_at(float x, float z, float phi) const { return room_at(*grid_, x, z, phi, rq_.car.wheelbase, circ_o_, circ_r_) >= 0.0f; }
@@ -463,6 +507,8 @@ bool PlanSearch::step(int budget) {
         if (e < rq_.tol_pos && std::abs(wrap(n.phi - gphi_)) < rq_.tol_yaw && (rq_.end_any_gear || !n.rev || n.parent < 0)) { finish_plan(ni, {}); return true; }
         if (e < 22.0f && (expanded_ % 3 == 1 || e < 5.0f) && shot(ni)) return true;
         const float room_n = room_at(*grid_, n.x, n.z, n.phi, wb, circ_o_, circ_r_);
+        const bool deep_n = start_deep_ < -0.35f && room_n < 0.0f;      // (it began deep in what stands: out by the depth)
+        const float dn = deep_n ? deep_at(*grid_, n.x, n.z, n.phi, wb, circ_o_, circ_r_) : 0.0f;
         for (int gear = 0; gear < (rq_.reverse_ok ? 2 : 1); ++gear) {
             const bool rev = gear == 1;
             const float d = rev ? -kStepLen : kStepLen;
@@ -470,11 +516,21 @@ bool PlanSearch::step(int budget) {
                 float x = n.x, z = n.z, phi = n.phi;
                 arc(x, z, phi, k, d * 0.5f);
                 const float room_m = room_at(*grid_, x, z, phi, wb, circ_o_, circ_r_);
+                const float dm = deep_n ? deep_at(*grid_, x, z, phi, wb, circ_o_, circ_r_) : 0.0f;
                 arc(x, z, phi, k, d * 0.5f);
                 const float room = room_at(*grid_, x, z, phi, wb, circ_o_, circ_r_);
                 // (free - or GETTING free: from where it already stands closer to something than a plan would
                 //  bring it, a move that gives it more room is a move; never one that takes room away)
-                const bool ok = (room >= 0.0f && room_m >= 0.0f) || (room_n < 0.0f && room > -0.35f && room_m > -0.35f && room >= room_n + 0.02f && room_m >= room_n - 0.02f);
+                //  (2026-12-05, the car the bomb fell beside: its nose deep in the crater's edge began more than 0.35 m in,
+                //   so no move at all was taken - every search ended at its first node and the car was left in the lane
+                //   as a wreck. The floor is now where it BEGAN, if that is deeper: it may only ever get freer than that.)
+                const float floor_ = std::min(-0.35f, start_room_ - 0.05f);
+                bool ok = (room >= 0.0f && room_m >= 0.0f) || (room_n < 0.0f && room > floor_ && room_m > floor_ && room >= room_n + 0.02f && room_m >= room_n - 0.02f);
+                //  (and when it began DEEP in a no-go - the car at a crater's rim with the hole's box over half of it: free_box's
+                //   pocket round it makes every move look worse, so no move at all was taken and the car was left in the lane.
+                //   By the depth (PlanGrid::depth: the pocket counted as no-go, inside it the way to the nearest free cell) a
+                //   move OUT is a move: deeper never, out of the hole's box a little more with every move.)
+                if (!ok && deep_n) { const float de = deep_at(*grid_, x, z, phi, wb, circ_o_, circ_r_); ok = de >= dn + 0.02f && dm >= dn - 0.02f; }
                 if (!ok) continue;
                 const int kk = key(x, z, phi, rev);
                 if (kk < 0) continue;

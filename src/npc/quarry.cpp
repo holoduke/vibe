@@ -6,6 +6,7 @@
 #include "npc/manoeuvre.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -147,6 +148,7 @@ struct Quarry::Impl {
     int        turned_early = 0;             // ... those that turned before a lane the others found closed (drive_step)
     int        backed_out = 0;               // ... of them, those that first backed off a one-lane road to turn (step)
     int        turned_away = 0;              // lorries that turned round at a hole with no way round (step)
+    std::string slow_log;                      // (2026-12-05: lorry steps over 2 ms - Quarry::take_log)
     static constexpr float kHoleWait = 30.0f;
     VehicleSpace* space = nullptr;             // (npc/vehicle_space.h: every vehicle's outline; null: none)
     bool       settled = false;                // (the first step in a space: lorries populate put on top of something are put on)
@@ -525,7 +527,7 @@ struct Quarry::Impl {
             publish(L);
             L.held = std::abs(L.speed) < 0.2f && !D.done() && !L.waiting ? L.held + kDt : 0.0f;
             if (L.held > 60.0f && !space->seen(L.pos, 350.0f)) {
-                for (float x = D.at + 14.0f; x < D.length() - 2.0f; x += 4.0f) {
+                for (float x = D.at + 14.0f; x < std::min(D.length() - 2.0f, D.at + 800.0f); x += 4.0f) {      // (2026-12-05: at most 800 m on - a haul drive is 7.6 km: up to 1900 looks in one step)
                     glm::vec2 q; float y = 0.0f;
                     way_at(D, x, 0.0f, q, y);
                     const glm::vec3 p(q.x, D.point(x).y, q.y);
@@ -534,6 +536,7 @@ struct Quarry::Impl {
                     publish(L);
                     break;
                 }
+                if (L.held > 60.0f) L.held = 55.0f;      // (no room found: it looks again in 5 s, not every step)
             }
         }
     }
@@ -779,7 +782,13 @@ void Quarry::update(float dt) {
                 }
             }
         }
-        for (Lorry& L : d_->fleet) d_->step(L);
+        for (Lorry& L : d_->fleet) {
+            const auto t0 = std::chrono::steady_clock::now();
+            const Phase was = L.phase;
+            d_->step(L);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (ms > 2.0 && d_->slow_log.size() < 4000) { char b[200]; std::snprintf(b, sizeof(b), "slow step: lorry %d %.2f ms, phase %d -> %d at (%.0f, %.0f)\n", int(&L - d_->fleet.data()), ms, int(was), int(L.phase), double(L.pos.x), double(L.pos.z)); d_->slow_log += b; }
+        }
         for (const Lorry& L : d_->fleet) d_->publish(L);
     }
     if (steps >= 50) d_->acc = 0.0f;
@@ -840,6 +849,7 @@ float Quarry::drive_left(int k) const {
     return D.length() - D.at;
 }
 
+std::string Quarry::take_log() { std::string s; s.swap(d_->slow_log); return s; }
 std::string Quarry::describe() const {
     std::string s;
     char b[256];

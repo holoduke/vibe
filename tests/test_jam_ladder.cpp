@@ -5,6 +5,7 @@
 
 #include "npc/jam_ladder.h"
 #include "npc/manoeuvre.h"
+#include "npc/vehicle_space.h"
 
 #include <set>
 
@@ -101,4 +102,101 @@ TEST_CASE("jam ladder: a closed lane is reopened only by a round of the same thi
     m.note_round(hole, north);
     REQUIRE(m.since_round(hole, 15.0f) == 0);
     REQUIRE(m.since_round(hole, 15.0f, south) > 100000);
+}
+
+// (2026-12-05, follow-up) THE CAR WITH ITS NOSE IN THE CRATER'S EDGE: the bomb fell beside it, so where it stands the
+// hole's no-go reaches deep under its bonnet. The search allowed a move from a pose that touches only when the pose was
+// at most 0.35 m in - from deeper, not one move was taken and every search ended at its first node; after six such
+// searches the car was left in the lane as a wreck. Now a move that gives it more room is a move however deep it
+// starts (never one that takes room away): it backs out of the edge and goes where it was asked.
+TEST_CASE("jam ladder: a car with its nose deep in a crater's edge backs out - the search takes its first move", "[jam][plan]") {
+    npc::CarGeom car;
+    npc::PlanGrid G; G.reset(glm::vec2(1.9f, 0.0f), 24.0f);
+    G.fill([](glm::vec2 p) { return std::abs(p.x) < 3.8f ? npc::kSurfRoad : std::abs(p.x) < 5.5f ? npc::kSurfVerge : npc::kSurfGrass; });
+    const glm::vec2 hole(1.9f, -7.0f);
+    G.block_disc(hole, 6.0f);                                   // (its edge 1 m under the car's front: the nose is 2.3 m from its middle)
+    G.free_box(glm::vec2(1.9f, 0.0f), 0.0f, car.hl + 0.2f, car.hw + 0.1f);      // (as every system paints: its own outline free)
+    G.finish();
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, 0.0f), 0.0f };
+    rq.goal = { glm::vec2(1.9f, 10.0f), 0.0f }; rq.end_any_gear = true; rq.max_nodes = 16000;      // (straight back 10 m, as the ladder's back-up)
+    const npc::Plan P = npc::plan_now(G, rq);
+    INFO("ok " << P.ok << ", " << P.expanded << " nodes, backed " << P.backed << " m, length " << P.length);
+    REQUIRE(P.ok);
+    REQUIRE(P.expanded > 1);
+    REQUIRE(P.pts.front().rev);                                  // (the first move is backward: out of the edge)
+    REQUIRE(P.backed > 5.0f);
+    // every pose of the plan: never deeper in the hole than where it began (the nose's distance from the hole grows)
+    const float nose0 = glm::distance(glm::vec2(1.9f, -car.hl), hole);
+    for (const npc::PlanPt& p : P.pts) {
+        const glm::vec2 fw(std::sin(p.yaw), -std::cos(p.yaw));
+        REQUIRE(glm::distance(p.mid + fw * car.hl, hole) >= nose0 - 0.05f);
+    }
+    // and a car boxed in for real (a wall of no-go round the whole of it): still no way - said, not driven through
+    npc::PlanGrid B; B.reset(glm::vec2(1.9f, 0.0f), 24.0f);
+    B.fill([](glm::vec2 p) { return std::abs(p.x - 1.9f) < 1.4f && std::abs(p.y) < 3.0f ? npc::kSurfRoad : npc::kSurfNoGo; });
+    B.finish();
+    rq.max_nodes = 6000;
+    REQUIRE_FALSE(npc::plan_now(B, rq).ok);
+}
+
+// (2026-12-05, follow-up) ... and the car INSIDE the hole's box (the traffic's crater at the forest road: its middle 6 m from
+// the hole's, the box 7.9 m each way). free_box hollows a pocket round it, so by the clearance every move looked worse - the
+// search took none (1 node, 21 times in one test). By the depth (PlanGrid::depth) a move out of the box is a move.
+TEST_CASE("jam ladder: a car whose whole outline stands in a crater's box backs out of it by the depth", "[jam][plan]") {
+    npc::CarGeom car;
+    npc::PlanGrid G; G.reset(glm::vec2(1.9f, 4.0f), 26.0f);
+    G.fill([](glm::vec2 p) { return std::abs(p.x) < 3.8f ? npc::kSurfRoad : std::abs(p.x) < 5.5f ? npc::kSurfVerge : npc::kSurfGrass; });
+    G.block_box(glm::vec2(1.9f, -6.0f), 0.0f, 7.9f, 7.9f);
+    G.free_box(glm::vec2(1.9f, 0.0f), 0.0f, car.hl + 0.2f, car.hw + 0.1f);
+    G.finish();
+    REQUIRE(G.depth(glm::vec2(1.9f, 0.0f)) < -1.0f);             // (deep in: the pocket does not count)
+    REQUIRE(G.depth(glm::vec2(1.9f, 8.0f)) > 1.0f);              // (out behind it: free)
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, 0.0f), 0.0f };
+    rq.goal = { glm::vec2(1.9f, 14.0f), 0.0f }; rq.end_any_gear = true; rq.max_nodes = 16000;
+    const npc::Plan P = npc::plan_now(G, rq);
+    INFO("ok " << P.ok << ", " << P.expanded << " nodes, backed " << P.backed << " m");
+    REQUIRE(P.ok);
+    REQUIRE(P.pts.front().rev);
+    // never deeper than it began: every pose's least depth at least the start's
+    float d0 = 1e9f;
+    for (size_t i = 0; i < P.pts.size(); ++i) {
+        const npc::PlanPt& p = P.pts[i];
+        const glm::vec2 fw(std::sin(p.yaw), -std::cos(p.yaw));
+        float dmin = 1e9f;
+        for (float o : { -car.hl * 0.7f, 0.0f, car.hl * 0.7f }) dmin = std::min(dmin, G.depth(p.mid + fw * o));
+        if (i == 0) d0 = dmin;
+        REQUIRE(dmin >= d0 - 0.3f);
+    }
+}
+
+// (2026-12-05, follow-up) TWO CARS CORNER TO CORNER (the forest jam: commuters 33 and 9). free_box hollowed the
+// moving car's outline and a margin round it - and with it the other car's corner, so the search planned straight
+// on past it and the guard (which knows the corner) refused the first move, 96 plans in a row. The other's cells are
+// no longer hollowed: the car starts "in no-go" and every move must leave it less deep - what the guard lets through.
+TEST_CASE("jam ladder: a car touching another's corner is planned out of it the way the guard lets it go", "[jam][plan]") {
+    npc::CarGeom car;
+    const uint32_t me = npc::vs_key(npc::VSys::Commute, 1), other = npc::vs_key(npc::VSys::Commute, 2);
+    npc::VehicleSpace S;
+    S.put(npc::vs_box(other, glm::vec3(0.05f, 0.0f, -4.4f), 0.0f, car.hl, car.hw));       // (its rear corner at our front left one)
+    S.put(npc::vs_box(me, glm::vec3(1.9f, 0.0f, 0.0f), 0.0f, car.hl, car.hw));
+    const float g0 = npc::vs_gap(*S.get(me), *S.get(other));
+    REQUIRE(g0 < 0.0f); REQUIRE(g0 > -0.1f);                      // (just in: touching)
+    npc::PlanGrid G; G.reset(glm::vec2(1.9f, -6.0f), 24.0f);
+    G.fill([](glm::vec2 p) { return std::abs(p.x) < 3.8f ? npc::kSurfRoad : std::abs(p.x) < 5.5f ? npc::kSurfVerge : npc::kSurfGrass; });
+    G.block_space(S, me, 0.0f);
+    G.free_box(glm::vec2(1.9f, 0.0f), 0.0f, car.hl + 0.2f, car.hw + 0.1f);
+    G.finish();
+    REQUIRE(G.surface(glm::vec2(0.9f, -2.2f)) == npc::kSurfNoGo);  // (the other's corner is still on the square)
+    npc::PlanRequest rq; rq.car = car; rq.start = { glm::vec2(1.9f, 0.0f), 0.0f };
+    rq.goal = { glm::vec2(1.9f, -14.0f), 0.0f }; rq.end_any_gear = true; rq.max_nodes = 16000;
+    const npc::Plan P = npc::plan_now(G, rq);
+    INFO("ok " << P.ok << ", " << P.expanded << " nodes, length " << P.length);
+    REQUIRE(P.ok);
+    // driven pose by pose through the guard: never refused
+    for (const npc::PlanPt& p : P.pts) {
+        const npc::VBox b = npc::vs_box(me, glm::vec3(p.mid.x, 0.0f, p.mid.y), p.yaw, car.hl, car.hw);
+        INFO("at (" << p.mid.x << ", " << p.mid.y << ") gap " << npc::vs_gap(b, *S.get(other)));
+        REQUIRE(S.may_move(b));
+        S.put(b);
+    }
 }
