@@ -1032,6 +1032,9 @@ TEST_CASE("a damaged engine smokes below 75 %: pale and thin first, black and th
     CHECK(dead.heat > light.heat); CHECK(light.heat > 1.0f);     // (hotter than tyre smoke at a wheel, which is at most 1)
     CHECK(dead.rise > light.rise);
     CHECK(dead.bright < 0.15f); CHECK(light.bright > 0.8f);      // (the particles' look where the volume does not reach)
+    // (2026-12-05: a plume the car shows through - a third of a hard burnout wheel's mass at most, wisps at 60 %)
+    CHECK(car_smoke::engine_smoke(0.15f).mass < 0.15f);
+    CHECK(car_smoke::engine_smoke(0.6f).mass < 0.1f);
 }
 
 TEST_CASE("smoke kinds: carried as a share of the corrected density - not lost step by step", "[smoke]") {

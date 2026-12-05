@@ -178,8 +178,10 @@ inline EngineSmoke engine_smoke(float health) {
     EngineSmoke o;
     if (health >= kEngineSmokes) return o;
     const float k = glm::smoothstep(kEngineSmokes, 0.08f, health);
-    const float dark = glm::smoothstep(0.55f, 0.15f, health);
-    o.mass = 0.10f + 0.80f * k;
+    const float dark = glm::smoothstep(0.55f, 0.05f, health);       // (all ink only once it has died)
+    // (2026-12-05: a plume, not a wall - at 0.9 the volume drew a black block that hid the car, and 0.33 still did at
+    //  15 %; a damaged engine's smoke is a tenth of a hard burnout's wheel at most, only wisps while it is mostly steam)
+    o.mass = 0.04f + 0.10f * k * std::sqrt(k);
     o.soot = 0.12f + 0.85f * dark;
     o.heat = 1.2f + 1.3f * k;
     o.rise = 0.7f + 1.3f * k;

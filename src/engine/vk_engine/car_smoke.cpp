@@ -475,7 +475,13 @@ void VulkanEngine::car_smoke_tick(float dt) {
     if (cdmg_ && gpup::on())
         for (JeepState* c : jeep_all_) {
             if (!c || !c->posed) continue;
-            static const float force = std::getenv("VIBE_TEST_ENGINE_SMOKE") ? float(std::atof(std::getenv("VIBE_TEST_ENGINE_SMOKE"))) : -1.0f;      // VIBE_TEST_ENGINE_SMOKE=<health 0..1>: the driven car's engine smokes as at that health (0.6 pale, 0.3 grey, 0.05 a black column)
+            // VIBE_TEST_ENGINE_SMOKE=<health 0..1>[,<frame>:<health>...]: the driven car's engine smokes as at that health (0.6 pale, 0.3 grey, 0.05 a black column); from each <frame> on the next health (1 = none: the dust alone)
+            static const char* force_s = std::getenv("VIBE_TEST_ENGINE_SMOKE");
+            float force = force_s ? float(std::atof(force_s)) : -1.0f;
+            for (const char* s = force_s ? std::strchr(force_s, ',') : nullptr; s; s = std::strchr(s + 1, ',')) {
+                int fr = 0; float hv = 0.0f;
+                if (std::sscanf(s + 1, "%d:%f", &fr, &hv) == 2 && frame_number_ >= uint64_t(std::max(fr, 0))) force = hv;
+            }
             auto it = cdmg_->cars.find(c);
             CarDamageState::Car* Cp = it != cdmg_->cars.end() ? it->second.get() : (force >= 0.0f && c == jeep_ ? cdmg_->car(*c, true) : nullptr);
             if (!Cp) continue;
