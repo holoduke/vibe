@@ -670,6 +670,7 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("gi_cache_early", s.rt_.gi_cache_early);
     f("gi_cache_leaf_coarse", s.rt_.gi_cache_leaf_coarse);
     f("tree_impostor_px", s.rt_.tree_impostor_px);
+    f("mesh_lod_px", s.rt_.mesh_lod_px);
     f("tree_draw_distance", s.rt_.tree_draw_distance);
     f("site_labels", s.rt_.site_labels);
     f("fov_horizontal_deg", s.rt_.fov_horizontal_deg);      // (the old vertical `fov_deg` is not read: 80 of it was 112 across)
@@ -939,6 +940,7 @@ void VulkanEngine::load_settings() {
     gfx_test_hook();                    // (VIBE_TEST_GFX: gfx_quality.cpp)
     post_fx_settings_env();             // (VIBE_PFX_<KEY>: post_fx.cpp; also clamps those settings)
     clampf(rt_.tree_impostor_px, 7.0f, 64.0f);
+    clampf(rt_.mesh_lod_px, 0.5f, 16.0f);
     clampf(rt_.veg_lod_bias, 0.4f, 1.5f);          // (was up to 4: above ~1 the picture no longer changed, the cost did)
     clampf(rt_.tree_draw_distance, 200.0f, 3800.0f);
     clampf(rt_.fov_horizontal_deg, 70.0f, 120.0f);

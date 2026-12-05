@@ -458,7 +458,7 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
     // VIBE_NO_MESH_LOD=1: none; VIBE_LOG_MESH_LOD=1: every 2 s, the parts and triangles by level.
     static const bool  lod_off = std::getenv("VIBE_NO_MESH_LOD") != nullptr;
     static const bool  lod_log = std::getenv("VIBE_LOG_MESH_LOD") != nullptr;
-    static const float lod_px = std::getenv("VIBE_MESH_LOD_PX") ? std::max(0.1f, float(std::atof(std::getenv("VIBE_MESH_LOD_PX")))) : 1.0f;
+    const float lod_px = part_lod_params().cull_px;      // (the "too small to draw" limit; the levels' tolerance is the setting mesh_lod_px: part_lod.h)
     const glm::vec3 lod_eye = current_frame_view_.eye_pos;
     const float lod_scale = 0.5f * float(render_extent_.height) * std::abs(current_frame_view_.proj[1][1]);      // pixels a metre covers at 1 m
     size_t lod_parts[kMeshLods + 2] = {}, lod_tris[2] = {};       // [whole, level 1..kMeshLods, culled], [drawn, as if all were whole]
@@ -485,7 +485,7 @@ void VulkanEngine::draw_castle_meshes(VkCommandBuffer cmd, const glm::mat4& vp,
             const float px_m = lod_scale / d;
             if (g.emissive.a <= 0.0f && 0.5f * glm::length(g.bmax - g.bmin) * px_m < 1.5f * lod_px) { ++lod_parts[kMeshLods + 1]; continue; }
             if (part_far_cut(g, lod_eye)) { ++lod_parts[kMeshLods + 1]; continue; }
-            lod = part_lod_pick(g, lod_eye, lod_scale, 0.5f * float(render_extent_.height));      // (part_lod.h: the one rule)
+            lod = part_lod_pick(g, lod_eye, lod_scale, 0.5f * float(render_extent_.height), shadow_layout ? part_lod_shadow_tol() : 1.0f);      // (part_lod.h: the one rule)
         }
         // Glass (material -3): not in the depth pre-pass nor in any shadow pass - it is drawn
         // see-through (cube.frag), and what is behind it must be there to see.

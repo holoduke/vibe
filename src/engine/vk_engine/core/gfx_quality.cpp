@@ -100,6 +100,9 @@ const std::vector<VulkanEngine::GfxRow>& VulkanEngine::gfx_rows() {
           [](E& e, int l) { e.rt_.clouds_enabled = l >= 1 ? 1 : 0; } },
         { "lens", "Lens effects", "Bloom round bright lights, lens flares and the sun's shafts.",
           [](E& e, int l) { e.rt_.bloom_enabled = l >= 1; e.rt_.bloom_radius = pick(l, 12.0f, 16.0f, 24.0f, 28.0f, 32.0f); e.rt_.lens_flare_enabled = l >= 2; e.rt_.lens_flare_ghosts = pick(l, 0, 0, 3, 4, 5); } },
+        // ---- objects (the last row: the rows' saved levels go by their place in this list) ----
+        { "object_detail", "Object detail", "How soon buildings, cars and props take a simpler shape as they get smaller on the screen.\nLow and medium: fewer triangles - ladders, lettering and round shapes get plainer some way off. From high: no difference to be seen.",
+          [](E& e, int l) { e.rt_.mesh_lod_px = pick(l, 4.0f, 2.0f, 1.0f, 1.0f, 1.0f); } },
     };
     return rows;
 }

@@ -370,8 +370,9 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
     CPU_SCOPE("+part-cull");
     const FrameView& fv = current_frame_view_;
     static const bool mesh_lod_off = std::getenv("VIBE_NO_MESH_LOD") != nullptr;
-    // (the same pixel limit as castle_mesh.cpp "WHICH LEVEL")
-    static const float lod_px = std::getenv("VIBE_MESH_LOD_PX") ? std::max(0.1f, float(std::atof(std::getenv("VIBE_MESH_LOD_PX")))) : 1.0f;
+    // (the "too small to draw" limit, as castle_mesh.cpp "WHICH LEVEL"; the levels' tolerance is the setting: part_lod.h)
+    part_lod_set_px(rt_.mesh_lod_px);
+    const float lod_px = part_lod_params().cull_px;
     const float lod_scale = 0.5f * float(render_extent_.height) * std::abs(fv.proj[1][1]);
     auto* in = static_cast<PartCullState::PartIn*>(F.in_map);
     auto* inst = static_cast<PartCullState::PartInst*>(F.inst_map);
@@ -620,8 +621,8 @@ void VulkanEngine::cull_mesh_parts(VkCommandBuffer cmd) {
             PartCullState::PartIn& P = in[PartCullState::kCap + ns];
             P.lo = glm::vec4(g.bmin, 0.0f);
             P.hi = glm::vec4(g.bmax, 0.0f);
-            // (the level the camera draws: part_lod.h)
-            const int slod = part_lod_pick(g, fv.eye_pos, lod_scale, half_h);
+            // (by the camera's eye, at a looser tolerance than the camera's passes: part_lod.h shadow_scale)
+            const int slod = part_lod_pick(g, fv.eye_pos, lod_scale, half_h, part_lod_shadow_tol());
             uint32_t sf = slod >= 0 ? g.lod_first[slod] : 0u, sc = slod >= 0 ? g.lod_count[slod] : g.mesh.index_count;
             const uint32_t scap = mesh_index_capacity(g.mesh);
             if (sf >= scap || sc > scap - sf) { sf = 0u; sc = std::min(g.mesh.index_count, scap); }      // (as above)

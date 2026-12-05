@@ -1,5 +1,6 @@
 // The mesh parts' levels of detail (engine/mesh_lod.h): the halving chain and the pick.
 #include "engine/mesh_lod.h"
+#include "engine/vk_engine/part_lod.h"      // (kMeshLodPxDefault, kShadowLodScale)
 
 #include <catch2/catch_test_macros.hpp>
 #include <glm/geometric.hpp>
@@ -77,6 +78,30 @@ TEST_CASE("mesh_lod: the pick - whole when near, coarser with distance, error bo
     }
     REQUIRE(pick_mesh_lod(L.error, L.count, L.levels, uint32_t(idx.size()), diag, 1.0f, px_m, half_h, 1.0f, 1.0f) == -1);
     REQUIRE(pick_mesh_lod(L.error, L.count, L.levels, uint32_t(idx.size()), diag, 5000.0f, px_m, half_h, 1.0f, 1.0f) == L.levels - 1);
+}
+
+TEST_CASE("mesh_lod: a looser tolerance never picks a finer level, and its error stays within the cap", "[mesh_lod][lod_px]") {
+    // (the setting mesh_lod_px and the sun map's multiple of it: part_lod.h)
+    std::vector<Vertex> v; std::vector<uint32_t> idx;
+    sphere(48, false, v, idx);
+    const MeshLods L = build_mesh_lods(v.data(), v.size(), idx.data(), idx.size());
+    REQUIRE(L.levels >= 4);
+    const float px_m = 0.5f * 720.0f / std::tan(0.5f * 1.2f), half_h = 360.0f;
+    const float diag = std::sqrt(12.0f);
+    bool coarser_somewhere = false;
+    for (float d : { 1.0f, 3.0f, 8.0f, 20.0f, 50.0f, 120.0f, 300.0f, 800.0f, 2000.0f }) {
+        int prev = -2;
+        for (float px : { 1.0f, 2.0f, 4.0f, 8.0f }) {
+            const int lod = pick_mesh_lod(L.error, L.count, L.levels, uint32_t(idx.size()), diag, d, px_m, half_h, px, 1.0f);
+            if (prev != -2) { REQUIRE(lod >= prev); coarser_somewhere = coarser_somewhere || lod > prev; }
+            if (lod >= 0) REQUIRE(L.error[lod] * px_m / d <= kMaxErrPx * px + 1e-3f);
+            prev = lod;
+        }
+    }
+    REQUIRE(coarser_somewhere);
+    // the default: a pixel (what showed no difference), and the sun map looser than the camera
+    REQUIRE(kMeshLodPxDefault >= 1.0f);
+    REQUIRE(kShadowLodScale >= 1.0f);
 }
 
 TEST_CASE("mesh_lod: a rough surface still gets levels (a step that will not go is tried with a larger error)", "[mesh_lod]") {

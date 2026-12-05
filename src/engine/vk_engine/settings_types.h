@@ -844,6 +844,10 @@ struct RtSettings {
         // Trees: below this size on screen (bounding radius, pixels) a tree is drawn as its
         // baked card instead of its mesh (veg_impostor.cpp). 7 = the old hand-over point.
         float tree_impostor_px = 24.0f;
+        // Mesh parts (buildings, cars, props): the error a coarser level may make on the screen, in
+        // rendered pixels (part_lod.h; the sun map takes four times this, 8 px at most). 1 = no difference seen;
+        // the quality row "Object detail" sets 4 and 2 at low and medium.
+        float mesh_lod_px = 1.0f;
         // How far trees and bushes are drawn (m). The view distance still caps it; 3800 = as far as that goes.
         float tree_draw_distance = 3800.0f;
         bool  site_labels = true;        // the sites' names on screen when seen from high up (sites.cpp)
@@ -932,7 +936,7 @@ struct RtSettings {
         // and the level of "everything" (-1: rows differ).
         // (the owner's levels: every row insane but the terrain's resolution and precision, high; the
         //  render resolution row is left unset - it belongs to the machine)
-        int gfx[32] = { -1, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, -1, -1, -1, -1, -1, -1 };
+        int gfx[32] = { -1, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 2, -1, -1, -1, -1, -1 };
         int gfx_all = -1;
         // Sections of the terrain shader left out for speed (the RMDBG bits of
         // terrain_rm_noise_road.glsl): 128 = no close relief in the march, 1024 = none at all,

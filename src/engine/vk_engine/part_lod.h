@@ -4,7 +4,14 @@
 // CPU path, the sun map's CPU path), mesh_part_cull.cpp (the GPU cull's input, camera and sun map).
 // By the camera's eye whichever pass it is, so every pass draws the same triangles.
 //
-// Switches: VIBE_NO_MESH_LOD=1 (whole meshes), VIBE_MESH_LOD_PX=<px> (the error allowed, default 1),
+// THE ERROR ALLOWED (2026-12-05): lod_px, in pixels of the picture as rendered. It is the setting
+// mesh_lod_px (settings_types.h; the Graphics quality row "Object detail": gfx_quality.cpp) - looser at
+// the lower levels; the sun map takes shadow_scale x that (a shadow shows a shape's outline, not its
+// surface). The "too small to draw" cut stays at 1.5 px whatever the tolerance (cull_px): a looser pick
+// must not take small things away.
+//
+// Switches: VIBE_NO_MESH_LOD=1 (whole meshes), VIBE_MESH_LOD_PX=<px> (the error allowed, over the setting),
+// VIBE_MESH_LOD_SHADOW=<x> (the sun map's tolerance as a multiple of the camera's, default 4; 1 = the camera's level),
 // VIBE_LOD_QUALITY=<q> (the reference rule's C, default 1: higher keeps detail longer),
 // VIBE_LOD_ERROR_ONLY=1 (only the error rule: what was picked before 2026-12-01).
 
@@ -17,23 +24,44 @@
 
 namespace vibe {
 
+// The default of the setting mesh_lod_px and the "high" level of its quality row; the sun map's multiple.
+// (How they were chosen: docs/ARCHITECTURE.md, the 2026-12-05 bullet under the mesh levels.)
+constexpr float kMeshLodPxDefault = 1.0f;
+constexpr float kShadowLodScale = 4.0f;
+constexpr float kShadowLodMaxPx = 8.0f;     // the sun map never looser than this, whatever the setting
+
 struct PartLodParams {
     bool  off = false;
     bool  error_only = false;
-    float lod_px = 1.0f;
+    float lod_px = kMeshLodPxDefault;      // the camera's passes
+    bool  lod_px_env = false;              // VIBE_MESH_LOD_PX given: the setting does not write it
+    float shadow_scale = kShadowLodScale;  // the sun map's tolerance = lod_px x this
+    float cull_px = 1.0f;                  // a part whose box is under 1.5 x this is not drawn
     float quality = 1.0f;
 };
 
-inline const PartLodParams& part_lod_params() {
-    static const PartLodParams p = [] {
+inline PartLodParams& part_lod_params_mut() {
+    static PartLodParams p = [] {
         PartLodParams q;
         q.off = std::getenv("VIBE_NO_MESH_LOD") != nullptr;
         q.error_only = std::getenv("VIBE_LOD_ERROR_ONLY") != nullptr;
-        if (const char* s = std::getenv("VIBE_MESH_LOD_PX")) q.lod_px = (std::max)(0.1f, float(std::atof(s)));
+        if (const char* s = std::getenv("VIBE_MESH_LOD_PX")) { q.lod_px = (std::max)(0.1f, float(std::atof(s))); q.lod_px_env = true; }      // VIBE_MESH_LOD_PX=<px>: the mesh levels' error allowed on the screen, over the setting mesh_lod_px
+        if (const char* s = std::getenv("VIBE_MESH_LOD_SHADOW")) q.shadow_scale = (std::max)(0.1f, float(std::atof(s)));      // VIBE_MESH_LOD_SHADOW=<x>: the sun map's level tolerance as a multiple of the camera's (1 = the camera's level)
         if (const char* s = std::getenv("VIBE_LOD_QUALITY")) q.quality = (std::max)(0.01f, float(std::atof(s)));
         return q;
     }();
     return p;
+}
+inline const PartLodParams& part_lod_params() { return part_lod_params_mut(); }
+// The sun map's multiple of lod_px for part_lod_pick: shadow_scale, held to kShadowLodMaxPx pixels in all.
+inline float part_lod_shadow_tol() {
+    const PartLodParams& P = part_lod_params();
+    return (std::max)(1.0f, (std::min)(P.shadow_scale, kShadowLodMaxPx / (std::max)(P.lod_px, 0.1f)));
+}
+// The setting (once a frame, by the engine: cull_mesh_parts); a value from the environment stays.
+inline void part_lod_set_px(float px) {
+    PartLodParams& P = part_lod_params_mut();
+    if (!P.lod_px_env) P.lod_px = (std::clamp)(px, 0.25f, 16.0f);
 }
 
 // The levels the part's CURRENT index buffer really holds: the leading ones that end inside it. A part
@@ -60,8 +88,9 @@ inline bool part_ssdm_whole(float ssdm, float dist) {
 }
 
 // -1: the mesh itself; else the level. px_m: pixels a metre covers at 1 m; half_h: half the view height (px).
+// tol: the tolerance as a multiple of lod_px (the sun map: PartLodParams::shadow_scale).
 template <class Part>
-int part_lod_pick(const Part& g, const glm::vec3& eye, float px_m, float half_h) {
+int part_lod_pick(const Part& g, const glm::vec3& eye, float px_m, float half_h, float tol = 1.0f) {
     const PartLodParams& P = part_lod_params();
     const int levels = part_lod_levels(g);
     if (P.off || levels <= 0) return -1;
@@ -71,10 +100,10 @@ int part_lod_pick(const Part& g, const glm::vec3& eye, float px_m, float half_h)
     if (P.error_only) {
         const float px = px_m / (std::max)(dist, 0.5f);
         int lod = -1;
-        for (int k = 0; k < levels; ++k) if (g.lod_error[k] * px < P.lod_px) lod = k;
+        for (int k = 0; k < levels; ++k) if (g.lod_error[k] * px < P.lod_px * tol) lod = k;
         return lod;
     }
-    return pick_mesh_lod(g.lod_error, g.lod_count, levels, g.mesh.index_count, diag, dist, px_m, half_h, P.lod_px, P.quality);
+    return pick_mesh_lod(g.lod_error, g.lod_count, levels, g.mesh.index_count, diag, dist, px_m, half_h, P.lod_px * tol, P.quality);
 }
 
 // The far small-object cut (the reference game's mass placement): beyond 1024 m a part whose
