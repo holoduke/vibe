@@ -189,7 +189,15 @@
     // shaded, just like the rasterised path.
     float ao = 1.0;
     int ao_mode = scene.rt_flags2.w;
-    if (ao_mode > 0 && scene.rt_flags.z > 0 && do_rt) {
+    bool ao_want = ao_mode > 0 && scene.rt_flags.z > 0 && do_rt;
+    // [forest 2026-12-05] Shared in 2 x 2 quads as the sun's shadow rays (terrain_raymarch.frag rm_sun_shadow_quad):
+    // each pixel traces rays q, q+4 .. of its set and takes the quad's counts - from pixels on the same surface
+    // (distance within 20 %, normals within 45 degrees); a quarter it may not take it traces itself.
+    bool ao_qs = false;
+#ifdef RM_QUAD_SHARE
+    ao_qs = rm_quad_share_on();
+#endif
+    if (ao_want || ao_qs) {
         int requested = (ao_mode == 1) ? min(scene.rt_flags.z, 2)
                                        : scene.rt_flags.z;
         int N_ao_full = clamp(requested, 1, 32);
@@ -218,6 +226,35 @@
                                           : vec3(1.0, 0.0, 0.0);
         vec3 ao_t    = normalize(cross(ao_up_a, nor));
         vec3 ao_b    = cross(nor, ao_t);
+#ifdef RM_QUAD_SHARE
+        if (ao_qs) {
+            int q = int(gl_SubgroupInvocationID & 3u);
+            vec2 mine = vec2(0.0);      // (occluded, taken) of this lane's quarter
+            if (ao_want)
+                for (int i = q; i < N_ao; i += 4) {
+                    vec3 d = cos_hemi_basis(rmRand(ao_seed + uvec3(i, 7u, 53u)), rmRand(ao_seed + uvec3(i, 41u, 5u)), nor, ao_t, ao_b);
+                    if (any_hit_no_terrain(origin_ao, d, ao_radius)) mine.x += 1.0;
+                    mine.y += 1.0;
+                }
+            vec4 me = vec4(nor, ao_want ? cam_dist_pos : -1.0);
+            vec4 pn[4]; vec2 pc4[4];
+            pn[0] = subgroupQuadBroadcast(me, 0u); pn[1] = subgroupQuadBroadcast(me, 1u);
+            pn[2] = subgroupQuadBroadcast(me, 2u); pn[3] = subgroupQuadBroadcast(me, 3u);
+            pc4[0] = subgroupQuadBroadcast(mine, 0u); pc4[1] = subgroupQuadBroadcast(mine, 1u);
+            pc4[2] = subgroupQuadBroadcast(mine, 2u); pc4[3] = subgroupQuadBroadcast(mine, 3u);
+            if (ao_want)
+                for (int k = 0; k < 4; ++k) {
+                    bool ok = k == q || (pn[k].w > 0.0 && abs(pn[k].w - cam_dist_pos) < 0.2 * cam_dist_pos && dot(pn[k].xyz, nor) > 0.7);
+                    if (ok) { occluded += pc4[k].x; taken += int(pc4[k].y); continue; }
+                    for (int i = k; i < N_ao; i += 4) {
+                        vec3 d = cos_hemi_basis(rmRand(ao_seed + uvec3(i, 7u, 53u)), rmRand(ao_seed + uvec3(i, 41u, 5u)), nor, ao_t, ao_b);
+                        if (any_hit_no_terrain(origin_ao, d, ao_radius)) occluded += 1.0;
+                        ++taken;
+                    }
+                }
+        } else
+#endif
+        if (ao_want)
         for (int i = 0; i < N_ao; ++i) {
             float u1 = rmRand(ao_seed + uvec3(i, 7u, 53u));
             float u2 = rmRand(ao_seed + uvec3(i, 41u, 5u));
@@ -231,7 +268,7 @@
             ++taken;
         }
         // Linear curve (no sqrt) — see commit 12f9ebc rationale.
-        float raw = 1.0 - (occluded / float(taken));
+        float raw = 1.0 - (occluded / float(max(taken, 1)));
         float ao_floor_v = scene.rt_lod.w;
         float ao_local = mix(ao_floor_v, 1.0, raw);
         // Fade AO toward 1.0 (no occlusion) as we approach the LOD
@@ -819,62 +856,69 @@
     }
     // [roads 2026-12-05] TYRE TRACKS IN THE SOIL (the owner: "also show tracks of cars", "also new tracks with displacement";
     // engine/soil_tracks.h, terrain_rm_pebbles.glsl track_soil). Here, after the material - baked or worked out, the
-    // same - and before the sun's term (RM_PART 3 takes `nor`). Where the ground is soft: earth, grass, a dirt road (its
-    // packed body takes 60 % of the depth), deeper when the rain stands in puddles (mud: x 1.6); not on asphalt, the
-    // castle's paving, steep ground, water, under snow (the snow has its own). The rut: pressed down (the height for the
-    // screen-space displacement - the rain's puddles then lie in it by themselves, terrain_rm_main_gi.glsl), its walls in
-    // the normal (close by), and darker - packed and smoothed, the grass in it crushed to earth -, the rim beside it
-    // loose and paler. They build up where many wheels have run (the wear) and fade over minutes. Drawn only: no car
-    // feels them (soil_tracks.h).
+    // same - and before the sun's term (RM_PART 3 takes `nor`). Where the ground can take a rut: earth, grass, a dirt road;
+    // not on asphalt, the castle's paving, steep ground, water, under snow (the snow has its own). The rut: its shape as height
+    // for the screen-space displacement (the rain's puddles then lie in it by themselves, terrain_rm_main_gi.glsl), its walls
+    // in the normal, its own shade, and darker - packed and smoothed, the grass in it crushed to earth -, the berm beside it
+    // loose and paler. They build up where many wheels have run (the wear) and fade over minutes.
+    // [ruts 2026-12-05] DEEPER AND FELT (the owner: real ruts on the race track, seen from the seat, felt by the car). How deep
+    // is decided where the wheel presses (soil_tracks.h press_of: the race track 2.5 cm a pass to 10 cm, a compacted dirt
+    // road 1 - 3 cm, a field to 4.5 cm, mud deeper) - here no longer (the 60 % of a dirt road, the 1.6 of mud were here). The
+    // height is the RELIEF the wheels feel (engine/soil_field.h, PhysicsWorld::set_ground_relief): the displacement can only
+    // raise the ground, so the floor of a rut lies at the old ground and the pressed-out earth stands beside it.
     float trk_soft_dbg = -1.0;     // (VIBE_TEST_TRACKS=3: how soft the ground was taken to be, below)
     // ([marks2 2026-12-05] out to 600 m: the coarse window keeps the marks of a whole lap - seen from a hill or from the air)
     if (pfx_trk.d.trk_on > 0.5 && t < 600.0 && !(scene.water_params.x > 0.5 && pos.y < scene.water_params.y + 0.02)) {
-        vec2 ts = track_soil(pos.xz);
-        if (ts.x + ts.y > 0.0008) {
-            float soft = (1.0 - hw_pave) * smoothstep(0.62, 0.85, nor.y) * (1.0 - smoothstep(0.08, 0.45, g_snow));
-            float soft_c = 0.0;     // [marks 2026-12-05] how much of the ground here can be MARKED at all (the colour): not asphalt, paving, steep or snow
+        vec2 ts = track_soil(pos.xz);      // (the wear, the height the ruts give the ground: m)
+        if (ts.x > 0.002 || abs(ts.y) > 0.0005) {
+            // ([ruts] a mask now, 1 on any soil: steep only past 45 degrees - the race track's banks and kickers keep their ruts)
+            float soft = (1.0 - hw_pave) * smoothstep(0.50, 0.70, nor.y) * (1.0 - smoothstep(0.08, 0.45, g_snow));
             if (soft > 0.01) {
                 vec2 ruv, rdir;
                 vec2 rw = roadWeights(pos.xz, ruv, rdir);
                 soft *= 1.0 - clamp(rw.x + rw.y, 0.0, 1.0);
-                soft_c = soft;
-                // (a dirt road's packed body: by its width class, as the ground's material knows it - hw_dirt)
-                if (rm_hw_in(pos.xz)) {
-                    vec2 dh = rm_hw_dh(pos.xz);
-                    float wk = rm_hw_width(pos.xz);
-                    float dirt = 1.0 - smoothstep(0.012, 0.024, min(min(abs(wk - 0.47), abs(wk - 0.92)), abs(wk - 0.33)));
-                    soft *= 1.0 - 0.4 * dirt * (1.0 - smoothstep(5.0, 6.5, abs(dh.x)));
-                }
-                soft *= 1.0 + 0.6 * smoothstep(0.1, 0.6, wx_puddle());
             }
             trk_soft_dbg = soft;
             if (soft > 0.01) {
-                float dep = ts.x * soft, rim = ts.y * soft;
                 // [marks 2026-12-05] (the owner: "there are no dirt marks when driving on dirt road".) The colour goes by the WEAR
-                // (how often wheels ran here) and the ground's softness for marking - NOT by the rut's depth: a dirt road's packed
-                // body takes 60 % of the depth, and one pass of a car (1.8 cm x 0.6) then only darkened it by some 13 % - nothing
-                // from the driving view. One pass of a car now marks it at 0.8 - 1 of the full darkening; it fades with the
-                // wear (600 s; track_soil.glsl track_soil_mark = soil_tracks.h mark, tested).
-                float pk = track_soil_mark(ts.x) * clamp(soft_c, 0.0, 1.0);
+                // (how often wheels ran here), not by the rut's depth: one pass of a car marks any soil at 0.9 - 1 of the full
+                // darkening; it fades with the wear (600 s; track_soil.glsl track_soil_mark = soil_tracks.h mark, tested).
+                float pk = track_soil_mark(ts.x) * soft;
+                float hgt = ts.y * soft;
                 // (packed: darker and browner - the grass's green crushed into the earth, a dirt road's loose top pressed smooth
-                //  and damp; the rim's loose crumbs paler)
+                //  and damp; the berm's loose crumbs paler)
                 float lum = dot(mate, vec3(0.30, 0.55, 0.15));
                 mate = mix(mate, lum * vec3(1.05, 0.92, 0.74), 0.55 * pk) * (1.0 - 0.40 * pk);
-                mate *= 1.0 + 1.8 * clamp(rim * 30.0, 0.0, 0.12);
-                if (GND_SSDM && t < kSsdmReach && g_gnd_ssdm_h > 0.0) g_gnd_ssdm_h = max(g_gnd_ssdm_h - dep + 0.5 * rim, 0.006 * kGndSsdmMax);
-                if (t < 30.0) {
-                    const float te = 0.05;
-                    vec2 sx0 = track_soil(pos.xz - vec2(te, 0.0)), sx1 = track_soil(pos.xz + vec2(te, 0.0));
-                    vec2 sz0 = track_soil(pos.xz - vec2(0.0, te)), sz1 = track_soil(pos.xz + vec2(0.0, te));
-                    float hx0 = -sx0.x + 0.5 * sx0.y, hx1 = -sx1.x + 0.5 * sx1.y, hz0 = -sz0.x + 0.5 * sz0.y, hz1 = -sz1.x + 0.5 * sz1.y;
-                    nor = normalize(nor + vec3(hx0 - hx1, 0.0, hz0 - hz1) * (soft * 0.5 / te) * (1.0 - smoothstep(18.0, 30.0, t)));
+                mate *= 1.0 + 1.8 * clamp(max(hgt, 0.0) * (1.0 - pk) * 12.0, 0.0, 0.12);
+                // ([ruts] the displacement: the material's own relief pressed flat in the rut, the rut's height on it - divided by
+                //  the pass's growth with distance (ssdm_displace.glsl: a height is drawn 1 + 4 d/100 times), so a rut is drawn as
+                //  deep as it is felt at any distance)
+                if (GND_SSDM && t < kSsdmReach && g_gnd_ssdm_h > 0.0)
+                    g_gnd_ssdm_h = clamp(g_gnd_ssdm_h * (1.0 - 0.75 * pk) + hgt / (1.0 + 4.0 * clamp(t * 0.01, 0.0, 1.0)), 0.006 * kGndSsdmMax, kGndSsdmMax);
+                // the walls in the normal: out to 80 m ([ruts]; was 30), the step growing with the distance (the tiles' 25 cm far off)
+                if (t < 80.0) {
+                    float te = max(0.05, t * 0.003);
+                    float hx0 = track_soil(pos.xz - vec2(te, 0.0)).y, hx1 = track_soil(pos.xz + vec2(te, 0.0)).y;
+                    float hz0 = track_soil(pos.xz - vec2(0.0, te)).y, hz1 = track_soil(pos.xz + vec2(0.0, te)).y;
+                    nor = normalize(nor + vec3(hx0 - hx1, 0.0, hz0 - hz1) * (soft * 0.5 / te) * (1.0 - smoothstep(60.0, 80.0, t)));
+                }
+                // [ruts] the rut's own shade: its berm toward the sun hides its floor (the displacement moves the lit colour, it does
+                // not light it again - ssdm.cpp). Four steps toward the sun over half a metre, close by.
+                if (t < 40.0 && sunDir.y > 0.03) {
+                    vec2 sd = normalize(sunDir.xz + vec2(1e-5));
+                    float tanE = sunDir.y / max(length(sunDir.xz), 1e-3), occ = 0.0;
+                    for (int k = 1; k <= 4; ++k) {
+                        float s = 0.035 * float(k * k);      // (3.5, 14, 31, 56 cm)
+                        occ = max(occ, clamp((track_soil(pos.xz + sd * s).y * soft - hgt - s * tanE) * 60.0, 0.0, 1.0));
+                    }
+                    rm_road_vis = min(rm_road_vis, 1.0 - 0.85 * occ * (1.0 - smoothstep(25.0, 40.0, t)));
                 }
             }
         }
     }
     // (VIBE_TEST_TRACKS=2: the tracks' depth red, their rim blue - post_fx.cpp)
     if (pfx_trk.d.trk_on > 2.5) {      // (VIBE_TEST_TRACKS=3: the soil's rut red, magenta where the ground was taken as soft - post_fx.cpp)
-        mate = mix(mate, vec3(0.9, 0.0, clamp(trk_soft_dbg, 0.0, 1.0)), clamp(track_soil(pos.xz).x * 60.0, 0.0, 1.0));
+        mate = mix(mate, vec3(0.9, 0.0, clamp(trk_soft_dbg, 0.0, 1.0)), clamp(track_soil(pos.xz).x * 3.0, 0.0, 1.0));
     } else if (pfx_trk.d.trk_on > 1.5) {
         vec2 trd = track_dr(pos.xz);
         mate = mix(mate, vec3(0.8, 0.0, 0.0), clamp(trd.x * 20.0, 0.0, 1.0));

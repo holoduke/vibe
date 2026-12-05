@@ -11,6 +11,8 @@
 
 namespace vibe {
 
+namespace soil_tracks { class Field; }      // ([ruts] engine/soil_field.h)
+
 // The parameter block shared with the shaders (shaders/post_fx.glsl PostFxData; std430).
 struct PostFxGpu {
     float exposure, avg, target, valid;       // GPU-written (exposure.comp)
@@ -121,6 +123,15 @@ struct VulkanEngine::PostFxState {
     soil_tracks::TilePool* trk_tiles = nullptr;     // (new'd in pfx_create_passes, freed in destroy_post_fx)
     int  trk_n_fine = -1;
     float trk_snow_folds = 0.0f;
+    // [ruts 2026-12-05] THE SOIL'S FIELD ON THE CPU (engine/soil_field.h: stamped here, felt by the wheels - the physics asks it
+    // through PhysicsWorld::set_ground_relief) and the window's texels it writes for track_stamp.comp: N^2 half floats by world
+    // texel mod N, host-visible (2 MB; the CPU writes what changed, the GPU reads it - binding 4 of track_stamp.comp).
+    soil_tracks::Field* trk_field = nullptr;        // (made on first use in grass_trail.cpp, freed in destroy_post_fx: it outlives a resize)
+    VkBuffer trk_soil = VK_NULL_HANDLE;
+    VmaAllocation trk_soil_alloc = nullptr;
+    uint16_t* trk_soil_ptr = nullptr;
+    float trk_felt_k = 1.0f;                        // how much of the relief the wheels feel (0 under lying snow: the shader's mask)
+    bool  trk_hooked = false;                       // (the physics asks the field: post_fx_tracks sets it once)
 
     // CPU side.
     float enclosed = 0.0f;                          // smoothed share of the up-rays that hit within reach

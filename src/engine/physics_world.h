@@ -2,8 +2,12 @@
 
 #include <glm/gtc/quaternion.hpp>
 #include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <glm/geometric.hpp>
+#include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -450,6 +454,26 @@ public:
     // The vehicle's wheels do not stand on them. `key`: the same car has the same number.
     struct CarBody { uint32_t key = 0; glm::mat4 body{1.0f}; const StaticBox* boxes = nullptr; size_t n_boxes = 0; };
     void     vehicle_set_cars(const CarBody* cars, size_t count, float dt);
+    // [ruts 2026-12-05] THE GROUND'S RELIEF THAT IS IN NO SHAPE: tyre ruts in the soil (engine/soil_field.h - the field the
+    // ground is drawn with). Asked by the vehicle's wheels only - the cage car's rays, the rigid car's tester - where they meet
+    // the ground: `h` metres up from it there, `slope` (dh/dx, dh/dz). False: nothing here. The car's body does not meet it
+    // (a berm is a few centimetres: the wheels carry the car over it). Null: none.
+    using GroundRelief = std::function<bool(float x, float z, float& h, glm::vec2& slope)>;
+    void     set_ground_relief(GroundRelief f);
+    // The point a wheel's ray met the ground at (from, dir, the distance t, the normal n) with the relief laid on it (both
+    // changed; false: none here). Public for the tests (tests/test_soil_ruts.cpp).
+    static bool relief_on_hit(const GroundRelief& f, glm::vec3 from, glm::vec3 dir, float& t, glm::vec3& n) {
+        if (!f || n.y < 0.3f) return false;              // (ground only: a wall's or a kerb's face keeps its own)
+        const float down = -dir.y;
+        if (down < 0.3f) return false;
+        const glm::vec3 at = from + dir * t;
+        float h = 0.0f; glm::vec2 s(0.0f);
+        if (!f(at.x, at.z, h, s)) return false;
+        t = std::max(t - h / down, 0.0f);
+        const float ny = std::max(n.y, 0.3f);
+        n = glm::normalize(glm::vec3(n.x / ny - s.x, 1.0f, n.z / ny - s.y));
+        return true;
+    }
 
 private:
     struct Impl;

@@ -11,26 +11,33 @@
 // [roads 2026-12-05] THE SOIL'S WEAR (.y; the owner: "also show tracks of cars", "also new tracks with displacement"):
 // beside the snow's depth, how often wheels have rolled over a texel - every pass adds about par.z (1 a car's tyre,
 // 0.25 a foot: a frame adds par.z x how much of the tyre's length this frame's move is, so a pass adds the same at
-// any speed and a standing wheel adds nothing), at most 6; it fades by st.flags.y (the decay for this frame's time, tau 10 minutes - post_fx.cpp). The ground makes ruts and darker, pressed earth
+// any speed and a standing wheel adds nothing), it fades over 10 minutes ([ruts] kept by the CPU now - below). The ground makes ruts and darker, pressed earth
 // of it where the ground is soft (terrain_rm_pebbles.glsl track_soil) - on asphalt and paving it is not drawn.
+// [ruts 2026-12-05] THE SOIL'S WEAR NOW COMES FROM THE CPU (engine/soil_field.h: the field the wheels feel too): binding 4
+// holds the window's texels as half floats, stored by world texel mod N (a ring - the CPU rewrites only what changed).
+// This pass takes the wear from there (.y) and spreads its rut's depth ACROSS by the berm's Gaussian (.z: track_rim.comp
+// spreads it along and makes the berm; soil_field.h relief_texel the same sums on the CPU).
 
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D u_prev;        // (depth, rim, wear, its rim) of the frame before
-layout(set = 0, binding = 1, rg16f) uniform writeonly image2D o_depth;   // (x: the snow's depth, y: the soil's wear)
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D o_depth;   // (x: the snow's depth, y: the soil's wear, z: [ruts] its depth spread across)
 struct Stamp { vec4 seg; vec4 par; };   // seg: xz, the way back this frame (xz); par: x radius (m), y depth (m), z the soil's wear a pass
 layout(std430, set = 0, binding = 2) readonly buffer Stamps {
     vec4 head;          // x: stamps for this window (the nearest come first; flags.z all - track_coarse.comp), y: decay this frame, z: metres a texel, w: texels a side
     vec4 org;           // xy: this frame's window corner (world x, z), zw: the frame before's
-    vec4 flags;         // x: 2 = show the tracks in colour (VIBE_TEST_TRACKS=2), y: the soil's decay this frame, z: all the stamps (track_coarse.comp), w: 1 = the world's tiles are there
+    vec4 flags;         // x: 2 = show the tracks in colour (VIBE_TEST_TRACKS=2), y: [ruts] 1 = the CPU's soil wear is in binding 4, z: all the stamps (track_coarse.comp), w: 1 = the world's tiles are there
     Stamp s[];
 } st;
 #include "post_fx.glsl"
 layout(std430, set = 0, binding = 3) buffer PostFxB { PostFxData d; } pfx;
-// [marks2 2026-12-05] the soil's wear in the world (track_coarse.comp: world-anchored tiles, their table): what re-enters this
-// window is taken from it, so ruts the window had left behind are there again when one comes back to them
 #include "track_soil.glsl"
-layout(set = 0, binding = 4) uniform sampler2DArray u_trk_pool;
-layout(std430, set = 0, binding = 5) readonly buffer TrkTable { ivec4 e[]; } trk_table;
+layout(std430, set = 0, binding = 4) readonly buffer SoilW { uint w[]; } soil;      // [ruts] the CPU's wear, two halves a word
+float soil_wear(ivec2 wt, int N) {      // (world texel wt; N a power of two: & is the mod, negatives too)
+    ivec2 m = wt & ivec2(N - 1);
+    int i = m.x + N * m.y;
+    vec2 h = unpackHalf2x16(soil.w[i >> 1]);
+    return (i & 1) == 0 ? h.x : h.y;
+}
 
 void main() {
     ivec2 t = ivec2(gl_GlobalInvocationID.xy);
@@ -40,16 +47,8 @@ void main() {
     float tex = st.head.z;
     vec2 w = st.org.xy + (vec2(t) + 0.5) * tex;
     ivec2 pt = t + ivec2(round((st.org.xy - st.org.zw) / tex));
-    float D = 0.0, W = 0.0;
-    if (all(greaterThanEqual(pt, ivec2(0))) && all(lessThan(pt, ivec2(N)))) {
-        vec4 pv = texelFetch(u_prev, pt, 0);
-        D = pv.x * st.head.y;
-        W = pv.z * st.flags.y;
-    } else if (st.flags.w > 0.5) {
-        ivec2 tl = trk_tile(w);
-        int slot = trk_tile_slot(trk_table.e[trk_table_index(tl)], tl);
-        if (slot >= 0) W = trk_tile_wear(u_trk_pool, slot, tl, w);
-    }
+    float D = 0.0;
+    if (all(greaterThanEqual(pt, ivec2(0))) && all(lessThan(pt, ivec2(N)))) D = texelFetch(u_prev, pt, 0).x * st.head.y;
     int n = int(st.head.x + 0.5);
     for (int i = 0; i < n; ++i) {
         vec2 a = st.s[i].seg.xy, b = a - st.s[i].seg.zw;
@@ -57,12 +56,21 @@ void main() {
         float h = clamp(dot(w - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
         float d = length(w - (a + ab * h));
         float r = st.s[i].par.x;
-        if (d < r) {
-            float c = smoothstep(r, r * 0.45, d);
-            D = max(D, st.s[i].par.y * c);
-            float L = length(ab);
-            W += st.s[i].par.z * c * L / (L + 2.0 * r);
-        }
+        if (d < r) D = max(D, st.s[i].par.y * smoothstep(r, r * 0.45, d));
     }
-    imageStore(o_depth, t, vec4(D, min(W, 6.0), 0.0, 0.0));
+    // [ruts] the soil: the CPU's wear here, and the rut's depth spread across (within the window; soil_field.h sums the same)
+    float W = 0.0, Bx = 0.0;
+    if (st.flags.y > 0.5) {
+        ivec2 wt = ivec2(round(st.org.xy / tex)) + t;
+        W = soil_wear(wt, N);
+        float gs = 0.0;
+        for (int u = -kTrkBermR; u <= kTrkBermR; ++u) gs += trk_berm_w(u);
+        for (int u = -kTrkBermR; u <= kTrkBermR; ++u) {
+            if (t.x + u < 0 || t.x + u >= N) continue;
+            float wu = u == 0 ? W : soil_wear(wt + ivec2(u, 0), N);
+            if (wu > 0.0) Bx += trk_berm_w(u) * track_soil_depth(wu);
+        }
+        Bx /= gs;
+    }
+    imageStore(o_depth, t, vec4(D, W, Bx, 0.0));
 }

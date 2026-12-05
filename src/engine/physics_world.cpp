@@ -243,6 +243,7 @@ void global_shutdown_if_last() {
 
 struct PhysicsWorld::Impl {
     JPH::PhysicsSystem system;
+    PhysicsWorld::GroundRelief relief;      // [ruts 2026-12-05] the tyre ruts the wheels feel (set_ground_relief)
     // 32 MB temp scratch — at 100 dyn props with up to 6 collision_steps
     // the constraint solver fits comfortably; previously 16 MB was tight
     // enough to occasionally fall back to the heap allocator.
@@ -2131,6 +2132,7 @@ struct PhysicsWorld::VehicleImpl {
             JPH::BodyLockRead lock(impl->system.GetBodyLockInterfaceNoLock(), hit.mBodyID);
             if (lock.Succeeded()) { const JPH::Vec3 nn = lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, at); n = glm::vec3(nn.GetX(), nn.GetY(), nn.GetZ()); }
             else n = glm::vec3(0.0f, 1.0f, 0.0f);
+            PhysicsWorld::relief_on_hit(impl->relief, from, dir, t, n);      // ([ruts] the wheel in a rut, over its berm)
             return true;
         }
     };
@@ -2160,6 +2162,44 @@ void PhysicsWorld::VehicleImpl::Extra::OnStep(const JPH::PhysicsStepListenerCont
         }
     }
 }
+
+// [ruts 2026-12-05] THE TYRE RUTS UNDER THE WHEELS (engine/soil_field.h; set_ground_relief). The ground's shapes are the land,
+// the shelf and the pads; the ruts are in none of them - the field the ground is drawn with lays them on the point a wheel
+// meets the ground: raised by the relief there (along the wheel's own way down), its normal tilted by the relief's slope. A
+// rut's wall then leans the wheel's contact toward the rut's floor: the steering is tugged into the groove, and a berm
+// lifts the wheel as it climbs it.
+void PhysicsWorld::set_ground_relief(GroundRelief f) { impl_->relief = std::move(f); }
+namespace {
+// The rigid car's wheels: Jolt's own tester, then the relief on what it found.
+class ReliefTester final : public JPH::VehicleCollisionTester {
+public:
+    ReliefTester(JPH::VehicleCollisionTester* inner, const PhysicsWorld::GroundRelief* relief) : inner_(inner), relief_(relief) {}
+    bool Collide(JPH::PhysicsSystem& ps, const JPH::VehicleConstraint& vc, JPH::uint w, JPH::RVec3Arg origin, JPH::Vec3Arg dir, const JPH::BodyID& vid,
+                 JPH::Body*& body, JPH::SubShapeID& sub, JPH::RVec3& cp, JPH::Vec3& cn, float& len) const override {
+        if (!inner_->Collide(ps, vc, w, origin, dir, vid, body, sub, cp, cn, len)) return false;
+        lay(dir, cp, cn, len);
+        return true;
+    }
+    void PredictContactProperties(JPH::PhysicsSystem& ps, const JPH::VehicleConstraint& vc, JPH::uint w, JPH::RVec3Arg origin, JPH::Vec3Arg dir, const JPH::BodyID& vid,
+                                  JPH::Body*& body, JPH::SubShapeID& sub, JPH::RVec3& cp, JPH::Vec3& cn, float& len) const override {
+        inner_->PredictContactProperties(ps, vc, w, origin, dir, vid, body, sub, cp, cn, len);
+        lay(dir, cp, cn, len);
+    }
+private:
+    void lay(JPH::Vec3Arg dir, JPH::RVec3& cp, JPH::Vec3& cn, float& len) const {
+        const glm::vec3 d(dir.GetX(), dir.GetY(), dir.GetZ());
+        const glm::vec3 at(float(cp.GetX()), float(cp.GetY()), float(cp.GetZ()));
+        float t = 1.0f; glm::vec3 n(cn.GetX(), cn.GetY(), cn.GetZ());
+        if (!PhysicsWorld::relief_on_hit(*relief_, at - d, d, t, n)) return;
+        const float up = 1.0f - t;                    // (how far back along the wheel's way the contact came)
+        cp -= JPH::Vec3(d.x, d.y, d.z) * up;
+        len = std::max(len - up, 0.0f);
+        cn = JPH::Vec3(n.x, n.y, n.z);
+    }
+    JPH::Ref<JPH::VehicleCollisionTester> inner_;
+    const PhysicsWorld::GroundRelief* relief_;
+};
+}  // namespace
 
 uint32_t PhysicsWorld::vehicle_create(const VehicleDesc& d) {
     vehicle_remove();
@@ -2388,6 +2428,8 @@ uint32_t PhysicsWorld::vehicle_create(const VehicleDesc& d) {
     vehicle_->tester = new JPH::VehicleCollisionTesterCastCylinder(Layers::MOVING, 0.08f);
     vehicle_->wheel_ground.self = body->GetID();
     vehicle_->tester->SetBodyFilter(&vehicle_->wheel_ground);
+    // [ruts 2026-12-05] the rigid car's wheels feel the tyre ruts too: its tester's contact raised by the relief there
+    vehicle_->tester = new ReliefTester(vehicle_->tester, &impl_->relief);
 
     vehicle_->constraint->SetVehicleCollisionTester(vehicle_->tester);
     impl_->system.AddConstraint(vehicle_->constraint);

@@ -251,25 +251,29 @@ vec2 track_dr(vec2 p) {
 // (the rut's depth in firm soil, the rim beside it) m. The ground presses it in where it is soft (terrain_rm_main_light.glsl,
 // after the material: baked or worked out alike).
 #include "track_soil.glsl"
+// [ruts 2026-12-05] (the wear, the HEIGHT the ruts give the ground here in m): within the fine window the relief the wheels
+// feel - the floor of a rut at the old ground, its berm up to the rut's depth over it (track_rim.comp; engine/soil_field.h,
+// the same numbers) -; beyond it, from the world's tiles (25 cm, the wear alone) the rut pressed down, for the shading of
+// marks far off.
 vec2 track_soil(vec2 p) {
 #ifdef VIBE_BAKE
     return vec2(0.0);
 #else
     if (pfx_trk.d.trk_on < 0.5) return vec2(0.0);
+    vec2 uv = (p - vec2(pfx_trk.d.trk_x, pfx_trk.d.trk_z)) * (1.0 / 64.0);
+    // (the window's last 2 m fade out: the ruts do not end on a ruled line where the window has moved on)
+    float e = smoothstep(0.3, 2.0, min(min(uv.x, uv.y), 1.0 - max(uv.x, uv.y)) * 64.0);
+    vec2 fine = e > 0.0 ? textureLod(u_tracks, uv, 0.0).zw : vec2(0.0);
+    if (e >= 1.0) return fine;
     // [marks2 2026-12-05] beyond the fine window, the world's tiles (track_coarse.comp: 64 m tiles of 25 cm texels, the wear
-    // alone, no rim): the marks stay in the world for their fade time; near the fine window's edge the two are blended
-    float dc = 0.0;
+    // alone): the marks stay in the world for their fade time; near the fine window's edge the two are blended
+    float wc = 0.0;
     {
         ivec2 tl = trk_tile(p);
         int slot = trk_tile_slot(trk_table.e[trk_table_index(tl)], tl);
-        if (slot >= 0) dc = track_soil_depth(trk_tile_wear(u_trk_pool, slot, tl, p));
+        if (slot >= 0) wc = trk_tile_wear(u_trk_pool, slot, tl, p);
     }
-    vec2 uv = (p - vec2(pfx_trk.d.trk_x, pfx_trk.d.trk_z)) * (1.0 / 64.0);
-    if (any(lessThan(uv, vec2(0.004))) || any(greaterThan(uv, vec2(0.996)))) return vec2(dc, 0.0);
-    vec2 wr = textureLod(u_tracks, uv, 0.0).zw;
-    // (the window's last 2 m fade out: the ruts do not end on a ruled line where the window has moved on)
-    float e = smoothstep(0.3, 2.0, min(min(uv.x, uv.y), 1.0 - max(uv.x, uv.y)) * 64.0);
-    return vec2(mix(dc, track_soil_depth(wr.x), e), wr.y * e);
+    return mix(vec2(wc, -track_soil_depth(wc)), fine, e);
 #endif
 }
 float foot_prints(vec2 p);

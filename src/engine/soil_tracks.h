@@ -8,29 +8,67 @@
 // soft ground - dirt roads, earth, grass, mud - as height for the screen-space displacement and as darker,
 // pressed earth. Not on asphalt or paving. Tests: tests/test_road_decks.cpp [tracks].
 //
-// The tracks are DRAWN ONLY: a car's physics does not feel them (the ground the physics has is the shelf and the
-// land; the ruts live on the GPU in a 64 m window that follows the player).
+// [ruts 2026-12-05] FELT, DEEPER, AND THE SAME ON EVERY MACHINE (the owner: real ruts on the race track, seen from the driving
+// seat, and the car feels them). The CPU is now the AUTHORITY for the fine field: engine/soil_field.h keeps the wear in
+// world-anchored chunks at the fine window's 6.25 cm, stamps it (the rule below: per pass, per kind of ground), and writes
+// the texels of the window round the player into a buffer track_stamp.comp reads - so what is drawn and what the wheels
+// feel (PhysicsWorld::set_ground_relief) come from the same numbers. The world's coarse tiles (25 cm, far marks) are still
+// stamped by the GPU from the same stamps. Tests: tests/test_soil_ruts.cpp [ruts], tests/test_road_decks.cpp [tracks].
 
 #include <algorithm>
 #include <cmath>
 
 namespace vibe::soil_tracks {
 
-constexpr float kWearMax = 6.0f;          // (track_stamp.comp: min(W, 6))
+constexpr float kWearMax = 12.0f;         // (track_stamp.comp / track_coarse.comp: never more; the kinds' caps below are under it)
 constexpr float kFadeSeconds = 600.0f;    // the wear fades with this time constant (post_fx.cpp soil_decay)
-constexpr float kCarPress = 1.0f;         // a car's tyre: one pass adds about this much wear (grass_trail.cpp)
-constexpr float kFootPress = 0.25f;       // a foot
+constexpr float kFootPress = 0.10f;       // a foot: one pass (grass_trail.cpp)
 
-// How deep the rut is that `wear` presses into firm soil (m): about 1.7 cm after one pass, 3 cm after three.
-inline float soil_depth(float wear) { return 0.035f * (1.0f - std::exp(-0.7f * wear)); }
+// [ruts 2026-12-05] HOW DEEP: one curve for all ground, the KIND decides how much wear a pass adds and where it stops
+// (press_of). depth = 14 cm x (1 - e^(-wear / 4)).
+constexpr float kDepthFull = 0.14f;
+constexpr float kWearScale = 4.0f;
+inline float soil_depth(float wear) { return kDepthFull * (1.0f - std::exp(-std::max(wear, 0.0f) / kWearScale)); }
+// The wear that gives `depth` (m; under kDepthFull).
+inline float wear_for_depth(float depth) { return -kWearScale * std::log(1.0f - std::min(depth, 0.999f * kDepthFull) / kDepthFull); }
 
-// One frame of one wheel at one place: `cover` how much of the place the tyre covers (0..1, track_stamp.comp's
-// smoothstep from its edge), `moved` how far the wheel went this frame (m), `r` its half width. A pass adds about
-// `press` whatever the speed - 0.73 of it at walking pace, 1.05 at 20 m/s (a slow wheel covers a place for many
-// frames, a little each); a wheel that stands adds nothing.
-inline float wear_add(float wear, float press, float cover, float moved, float r) {
-    return std::min(wear + press * cover * moved / (moved + 2.0f * r), kWearMax);
+// THE KINDS OF GROUND a wheel presses (grass_trail.cpp asks per wheel: highway.h, the castle road, the paved pads):
+//   Hard   asphalt, paving, a bridge's deck, a paved pad: no rut at all
+//   Firm   a compacted dirt road (the quarry's haul road, highway::kDirtK): ~1 cm a pass, never over 3 cm
+//   Loose  the race track and its access road (kTrackK), the hill track (kCutK): 2.5 cm the first pass, 6 cm after
+//          three, 8.5 cm pressed after several laps (10 cm from berm to floor: the berm grows as the rut widens)
+//   Field  grass, earth, the open land: 1.6 cm a pass, 3.5 cm pressed at most (4.5 cm berm to floor)
+// Wet ground (the weather's standing water, weather_surface.h puddle) is MUD: a pass presses up to 1.6 x as much and
+// the rut can get 1.3 x as deep (the race track in rain: 4 cm the first pass, 11 cm pressed at most).
+enum class Ground : int { Hard = 0, Firm = 1, Loose = 2, Field = 3 };
+struct Press { float press = 0.0f, cap = 0.0f; };          // wear a pass, the most wear (track_coarse.comp: par.z, par.w)
+inline float smooth01(float e0, float e1, float x) { const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); }
+inline Press press_of(Ground g, float puddle) {
+    float p = 0.0f, d = 0.0f;
+    switch (g) {
+        case Ground::Hard:  return {};
+        case Ground::Firm:  p = 0.30f; d = 0.030f; break;
+        case Ground::Loose: p = 0.80f; d = 0.085f; break;      // (pressed 8.5 cm: drawn berm to floor ~10 cm - the berm of a rut worn wide stands higher)
+        case Ground::Field: p = 0.50f; d = 0.035f; break;
+    }
+    const float wet = smooth01(0.1f, 0.6f, puddle);
+    return { p * (1.0f + 0.6f * wet), wear_for_depth(d * (1.0f + 0.3f * wet)) };
 }
+// Which kind (grass_trail.cpp asks with what it knows of the place): on a bridge's deck or a paved place, on the castle
+// road's paving, or on a road's asphalt (within kHardRoadD of its line, not a dirt road) - Hard; on a dirt road by its
+// width class; else the open land.
+inline Ground ground_kind(bool hard, bool on_dirt, float width_class) {
+    if (hard) return Ground::Hard;
+    if (!on_dirt) return Ground::Field;
+    if (std::abs(width_class - 0.47f) < 0.02f) return Ground::Firm;       // (highway.h kDirtK: the haul road)
+    return Ground::Loose;                                                 // (kTrackK 0.92 the race track, kCutK 0.33 the hill track)
+}
+
+// ONE PASS: the rut's cross-section. A wheel of half width `r` adds press x cover(d) to a place `d` from its line (once,
+// as its middle passes it - soil_field.h stamp, track_coarse.comp: the same at any speed and frame rate).
+constexpr float kRutInner = 0.0f;         // (the cover rises from the edge to the middle: a rounded rut, its walls not one texel steep)
+inline float cover(float d, float r) { return smooth01(r, kRutInner * r, d); }
+inline float wear_add(float wear, float press, float cap, float c) { return wear >= cap ? wear : std::min(wear + press * c, cap); }
 // The wear after `seconds` with no wheel.
 inline float wear_fade(float wear, float seconds) { return wear * std::exp(-seconds / kFadeSeconds); }
 
@@ -51,18 +89,26 @@ inline float fade_step(float& acc, float dt) {
     return f;
 }
 
-// [marks 2026-12-05] How clearly a rut of `depth` (soil_depth) MARKS the ground, 0..1 (track_soil.glsl track_soil_mark - the same
-// formula): the colour of the packed earth (terrain_rm_main_light.glsl) goes by this, not by the depth the ground's softness
-// leaves - a dirt road's packed body takes 60 % of the depth, and its marks were too faint to see from the driving view
-// (the owner: "there are no dirt marks when driving on dirt road"). One pass of a car 0.8 - 1, a walker 0.2.
-inline float mark(float depth) {
-    const float x = std::clamp(depth / (0.035f * 0.55f), 0.0f, 1.0f);
-    return x * x * (3.0f - 2.0f * x);
-}
+// [marks 2026-12-05] How clearly the WEAR MARKS the ground, 0..1 (track_soil.glsl track_soil_mark - the same formula): the
+// colour of the packed earth (terrain_rm_main_light.glsl) goes by this, not by the depth - a compacted dirt road's rut is
+// shallow, and its marks must still show from the driving view (the owner: "there are no dirt marks when driving on dirt
+// road"). [ruts] by the wear itself now (the kinds press differently): one pass of a car on any soil 0.9 - 1, a walker 0.2.
+inline float mark(float wear) { return smooth01(0.0f, 0.35f, wear); }
 // How far the grass stays laid down along a wheel's line (grass_trail.frag: the plants' trail is held at least at this
 // while the wear lasts - without it the blades stood up again in a second and hid the ruts in a field).
 constexpr float kGrassDownMax = 0.85f;
-inline float grass_down(float wear) { return kGrassDownMax * mark(soil_depth(wear)); }
+inline float grass_down(float wear) { return kGrassDownMax * mark(wear); }
+
+// [ruts 2026-12-05] THE SHAPE THAT IS DRAWN AND FELT. The screen-space displacement can only RAISE the ground (ssdm.cpp:
+// heights 0 .. kGndSsdmMax over the marched surface), so a rut is drawn the way the earth moves: its floor at the old
+// ground, the earth pressed out of it standing beside it as a berm. relief = kBermGain x max(blur - depth, 0), where
+// blur is the depth spread by a Gaussian of kBermSigma (track_stamp.comp across, track_rim.comp along; soil_field.h
+// relief_texel the CPU's same sum) - outside a rut it is the pushed-out earth, inside 0, over a broad worn band (the
+// racing line) 0 again with berms at its sides. The gain makes a single fresh rut's berm as high as the rut is deep, so
+// the drop from berm to floor is soil_depth. The wheels feel this same relief (PhysicsWorld::set_ground_relief).
+constexpr float kBermSigma = 0.25f;       // m
+constexpr int   kBermR     = 12;          // taps either side (fine texels of 6.25 cm: 3 sigma)
+constexpr float kBermGain  = 4.9f;
 
 // [marks2 2026-12-05] Any fade of a half-float picture by a time constant `tau` (s) - the snow's refill as well
 // (post_fx.cpp post_fx_tracks, tau 6 s with no snow lying, 80 s / snowfall while it falls - that one was 0.9999985 a frame

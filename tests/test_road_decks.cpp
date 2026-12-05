@@ -107,32 +107,32 @@ TEST_CASE("a bridge's ends: the shelf runs under the deck, the deck answers for 
 TEST_CASE("tyre tracks in soil: a pass adds the same wear at any speed, a standing wheel none", "[roads][tracks]") {
     // A place on the ground at x = 0; a wheel of 15 cm half width rolls along x through it at v m/s, 60 frames a second;
     // each frame its capsule runs from where it is back along this frame's move (track_stamp.comp).
-    auto pass = [](float v, float lateral) {
+    // [ruts 2026-12-05] the rule now (soil_field.h stamp, track_coarse.comp): a frame's capsule adds to a place only when the
+    // wheel's middle passes it in this frame's move ([b, a): once a pass) - exactly press x cover at any speed or frame rate.
+    const soil_tracks::Press pr = soil_tracks::press_of(soil_tracks::Ground::Field, 0.0f);
+    auto pass = [&](float v, float lateral) {
         const float r = 0.15f, dt = 1.0f / 60.0f;
         float W = 0.0f;
         for (float x = -1.0f; x < 1.0f; x += v * dt) {
-            const float a = x, b = x - v * dt;          // (the capsule along x at `lateral` from the place)
-            const float px = std::clamp(0.0f, std::min(a, b), std::max(a, b));
-            const float d = std::hypot(px, lateral);
+            const float a = x, b = x - v * dt;
+            const float u = (0.0f - b) / (a - b);
+            if (u < 0.0f || u >= 1.0f) continue;
+            const float d = std::abs(lateral);
             if (d >= r) continue;
-            const float t = std::clamp((d - r) / (0.45f * r - r), 0.0f, 1.0f), cover = t * t * (3.0f - 2.0f * t);
-            W = soil_tracks::wear_add(W, soil_tracks::kCarPress, cover, v * dt, r);
+            W = soil_tracks::wear_add(W, pr.press, pr.cap, soil_tracks::cover(d, r));
         }
         return W;
     };
     const float w1 = pass(1.0f, 0.0f), w5 = pass(5.0f, 0.0f), w20 = pass(20.0f, 0.0f);
     INFO("one pass at 1 / 5 / 20 m/s: " << w1 << " / " << w5 << " / " << w20);
-    // (slow: the tyre's soft edge covers a place less than its middle - about 0.73 of a pass; fast: a frame's capsule
-    //  covers a place in one or two frames - about 1. The same rut to the eye at any speed.)
-    for (float w : { w1, w5, w20 }) { REQUIRE(w > 0.6f); REQUIRE(w < 1.2f); }
-    REQUIRE(std::max({ w1, w5, w20 }) / std::min({ w1, w5, w20 }) < 1.5f);
+    for (float w : { w1, w5, w20 }) REQUIRE(w == Catch::Approx(pr.press));
     REQUIRE(pass(5.0f, 0.2f) == 0.0f);                                   // (beside the tyre: nothing)
-    REQUIRE(soil_tracks::wear_add(0.5f, 1.0f, 1.0f, 0.0f, 0.15f) == 0.5f);   // (a wheel that stands adds nothing)
-    // ruts: about 1.7 cm after one pass, 3 cm after three, never more than 3.5 cm
-    REQUIRE(soil_tracks::soil_depth(1.0f) == Catch::Approx(0.0176f).margin(0.002));
-    REQUIRE(soil_tracks::soil_depth(3.0f) == Catch::Approx(0.0306f).margin(0.002));
-    REQUIRE(soil_tracks::soil_depth(soil_tracks::kWearMax) < 0.035f);
-    REQUIRE(soil_tracks::wear_add(5.9f, 1.0f, 1.0f, 1.0f, 0.15f) == soil_tracks::kWearMax);
+    REQUIRE(pass(5.0f, 0.1f) < pr.press);                                // (its edge: less)
+    // ruts on grass: about 1.6 cm after one pass, never pressed more than 3.5 cm (engine/soil_tracks.h press_of)
+    REQUIRE(soil_tracks::soil_depth(pr.press) == Catch::Approx(0.0165f).margin(0.002));
+    REQUIRE(soil_tracks::soil_depth(pr.cap) == Catch::Approx(0.035f).margin(0.001));
+    REQUIRE(soil_tracks::wear_add(pr.cap - 0.01f, 1.0f, pr.cap, 1.0f) == pr.cap);
+    REQUIRE(soil_tracks::wear_add(pr.cap + 1.0f, 1.0f, pr.cap, 1.0f) == pr.cap + 1.0f);     // (a deeper rut from another kind is kept)
     // they fade over minutes: a third of it left after ten
     REQUIRE(soil_tracks::wear_fade(3.0f, 600.0f) == Catch::Approx(3.0f / std::exp(1.0f)).margin(1e-3));
 }
@@ -172,25 +172,26 @@ TEST_CASE("a climb between two fixed levels: an even grade, eased, and the appro
 // (soil_tracks::mark, track_soil.glsl track_soil_mark), not by the depth a dirt road's packed body leaves (60 %).
 TEST_CASE("tyre tracks in soil: one pass of a car marks the ground clearly, a walker faintly, and it fades over minutes", "[roads][tracks]") {
     using namespace vibe;
-    const float one_pass = soil_tracks::mark(soil_tracks::soil_depth(1.0f));
-    REQUIRE(one_pass > 0.95f);                                                          // (a car at a driving speed: ~1 a pass)
-    REQUIRE(soil_tracks::mark(soil_tracks::soil_depth(0.73f)) > 0.75f);                // (at walking pace a pass adds 0.73)
-    REQUIRE(soil_tracks::mark(soil_tracks::soil_depth(soil_tracks::kFootPress)) < 0.3f);  // (a walker's path stays faint)
+    // [ruts 2026-12-05] by the wear itself (the kinds of ground press differently: a compacted road's rut is shallow)
+    using soil_tracks::Ground;
+    const float firm = soil_tracks::mark(soil_tracks::press_of(Ground::Firm, 0.0f).press);
+    const float one_pass = soil_tracks::mark(soil_tracks::press_of(Ground::Field, 0.0f).press);
+    REQUIRE(one_pass > 0.95f);                                                          // (a car in a field: one pass marks fully)
+    REQUIRE(firm > 0.9f);                                                               // (the haul road: 1 cm deep, still clearly marked)
+    REQUIRE(soil_tracks::mark(soil_tracks::kFootPress) < 0.3f);                         // (a walker's path stays faint)
     REQUIRE(soil_tracks::mark(0.0f) == 0.0f);
-    // the old rule went by the depth after the dirt road's 60 %: one pass gave smoothstep(0.002, 0.016, 0.6 x 1.8 cm) = 0.6,
-    // x 0.24 darkening = 14 % - the mark now gets the full darkening on any soft ground
-    REQUIRE(soil_tracks::mark(0.6f * soil_tracks::soil_depth(1.0f)) < one_pass);
     // fading slowly: still clearly there after five minutes, a third left after ten, almost gone after half an hour
-    REQUIRE(soil_tracks::mark(soil_tracks::soil_depth(soil_tracks::wear_fade(1.0f, 300.0f))) > 0.6f);
-    const float ten = soil_tracks::mark(soil_tracks::soil_depth(soil_tracks::wear_fade(1.0f, 600.0f)));
+    const float w1 = soil_tracks::press_of(Ground::Loose, 0.0f).press;
+    REQUIRE(soil_tracks::mark(soil_tracks::wear_fade(w1, 300.0f)) > 0.6f);
+    const float ten = soil_tracks::mark(soil_tracks::wear_fade(0.5f, 600.0f));
     REQUIRE(ten > 0.3f);
     REQUIRE(ten < 0.8f);
-    REQUIRE(soil_tracks::mark(soil_tracks::soil_depth(soil_tracks::wear_fade(1.0f, 1800.0f))) < 0.2f);
+    REQUIRE(soil_tracks::mark(soil_tracks::wear_fade(w1, 1800.0f)) < 0.2f);
     // the grass along the wheel's line is held down while the mark lasts
-    REQUIRE(soil_tracks::grass_down(1.0f) == Catch::Approx(soil_tracks::kGrassDownMax * one_pass));
+    REQUIRE(soil_tracks::grass_down(1.0f) == Catch::Approx(soil_tracks::kGrassDownMax));
     REQUIRE(soil_tracks::grass_down(0.0f) == 0.0f);
     for (float w = 0.0f; w < soil_tracks::kWearMax; w += 0.25f)
-        REQUIRE(soil_tracks::mark(soil_tracks::soil_depth(w + 0.25f)) >= soil_tracks::mark(soil_tracks::soil_depth(w)));
+        REQUIRE(soil_tracks::mark(w + 0.25f) >= soil_tracks::mark(w));
 }
 
 // [marks 2026-12-05] THE ROOT CAUSE: the wear is stored as a half float and the GPU rounds toward zero when it writes one.
@@ -212,7 +213,7 @@ TEST_CASE("tyre tracks in soil: the fade survives the half float the wear is sto
     for (int f = 1; f <= int(120.0f / dt); ++f) {
         old_w = half_rtz(old_w * std::exp(-dt / soil_tracks::kFadeSeconds));          // (as before: a little every frame)
         new_w = half_rtz(new_w * soil_tracks::fade_step(acc, dt));                     // (now: in steps)
-        if (old_gone_at < 0.0f && soil_tracks::mark(soil_tracks::soil_depth(old_w)) < 0.2f) old_gone_at = float(f) * dt;
+        if (old_gone_at < 0.0f && old_w < 0.25f) old_gone_at = float(f) * dt;
     }
     REQUIRE(old_gone_at > 0.0f);
     REQUIRE(old_gone_at < 20.0f);                                                       // (the owner's "no marks": gone in seconds)

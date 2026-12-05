@@ -21,9 +21,11 @@
 #include "engine/vk_pipelines.h"
 #include "engine/physics_world.h"
 #include "engine/soil_tracks.h"
+#include "engine/soil_field.h"
 
 #include <GLFW/glfw3.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -279,7 +281,7 @@ void VulkanEngine::pfx_create_passes() {
     P.p_dof_gather = pfx_make_pass(device_, pipeline_cache_, "dof_gather.comp.spv",  { S, I, I }, 16);
     P.p_dof_comb   = pfx_make_pass(device_, pipeline_cache_, "dof_comb.comp.spv",    { S, S, S, I }, 16);
     // Tracks in snow and sand: two passes, the stamps' buffer, the two pictures (fixed size).
-    P.p_trk_stamp = pfx_make_pass(device_, pipeline_cache_, "track_stamp.comp.spv", { S, I, B, B, S, B }, 16);      // ([marks2] 4, 5: the soil's tiles in the world, their table)
+    P.p_trk_stamp = pfx_make_pass(device_, pipeline_cache_, "track_stamp.comp.spv", { S, I, B, B, B }, 16);      // ([ruts] 4: the CPU's soil wear - engine/soil_field.h)
     P.p_trk_coarse = pfx_make_pass(device_, pipeline_cache_, "track_coarse.comp.spv", { I, B, B }, 32);      // [marks2 2026-12-05] the soil's wear in the world
     P.p_trk_rim   = pfx_make_pass(device_, pipeline_cache_, "track_rim.comp.spv",   { S, I }, 16);
     {
@@ -292,7 +294,21 @@ void VulkanEngine::pfx_create_passes() {
         vk_check(vmaCreateBuffer(allocator_, &bci, &aci, &P.trk_buf, &P.trk_alloc, nullptr), "track stamps");
         const VkExtent2D te{ PostFxState::kTrkN, PostFxState::kTrkN };
         pfx_make_image(device_, allocator_, P.trk_c, te, 1, VK_FORMAT_R16G16B16A16_SFLOAT, "tracks");      // (snow depth, its rim, the soil's wear, its rut's rim: track_rim.comp)
-        pfx_make_image(device_, allocator_, P.trk_tmp, te, 1, VK_FORMAT_R16G16_SFLOAT, "tracks depth");      // (snow depth, the soil's wear)
+        pfx_make_image(device_, allocator_, P.trk_tmp, te, 1, VK_FORMAT_R16G16B16A16_SFLOAT, "tracks depth");      // (snow depth, the soil's wear, [ruts] its depth spread across)
+        // [ruts 2026-12-05] the window's soil wear from the CPU (engine/soil_field.h sync_window): host-visible, written in place
+        if (!P.trk_soil) {
+            VkBufferCreateInfo sci{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+            sci.size = size_t(PostFxState::kTrkN) * PostFxState::kTrkN * sizeof(uint16_t);
+            sci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            VmaAllocationCreateInfo sai{};
+            sai.usage = VMA_MEMORY_USAGE_AUTO;
+            sai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+            VmaAllocationInfo si{};
+            vk_check(vmaCreateBuffer(allocator_, &sci, &sai, &P.trk_soil, &P.trk_soil_alloc, &si), "tracks: the soil's wear");
+            P.trk_soil_ptr = static_cast<uint16_t*>(si.pMappedData);
+            if (P.trk_soil_ptr) std::memset(P.trk_soil_ptr, 0, size_t(sci.size));
+            if (P.trk_field) P.trk_field->forget_window();      // (written whole again)
+        }
         // [marks2 2026-12-05] the soil's wear in the world's tiles: 64 layers of 256^2 R16F (8 MB) and their table (64^2 ivec4,
         // 64 KB) - track_coarse.comp, engine/soil_tracks.h "THE MARKS IN THE WORLD"
         {
@@ -438,6 +454,11 @@ void VulkanEngine::destroy_post_fx() {
     if (P.trk_pool) vmaDestroyImage(allocator_, P.trk_pool, P.trk_pool_alloc);
     if (P.trk_table) vmaDestroyBuffer(allocator_, P.trk_table, P.trk_table_alloc);
     delete P.trk_tiles;
+    if (P.trk_soil) vmaDestroyBuffer(allocator_, P.trk_soil, P.trk_soil_alloc);      // ([ruts] the field and its window)
+    P.trk_soil = VK_NULL_HANDLE; P.trk_soil_ptr = nullptr;
+    if (physics_) physics_->set_ground_relief(nullptr);
+    P.trk_hooked = false;
+    delete P.trk_field; P.trk_field = nullptr;
     if (P.glare_vert) vkDestroyShaderModule(device_, P.glare_vert, nullptr);
     if (P.glare_frag) vkDestroyShaderModule(device_, P.glare_frag, nullptr);
     if (P.pool) vkDestroyDescriptorPool(device_, P.pool, nullptr);
@@ -771,7 +792,7 @@ void VulkanEngine::pfx_write_sets() {
         P.s_trk_stamp = pfx_alloc_set(device_, P.pool, P.p_trk_stamp.dsl);
         tex(P.s_trk_stamp, 0, P.trk_c.view, VK_IMAGE_LAYOUT_GENERAL, P.point); img(P.s_trk_stamp, 1, P.trk_tmp.mip[0]);
         buf(P.s_trk_stamp, 2, P.trk_buf); buf(P.s_trk_stamp, 3, P.buf);
-        tex(P.s_trk_stamp, 4, P.trk_pool_view, VK_IMAGE_LAYOUT_GENERAL, P.sampler); buf(P.s_trk_stamp, 5, P.trk_table);      // ([marks2] what re-enters the window: from the world's tiles)
+        buf(P.s_trk_stamp, 4, P.trk_soil);      // ([ruts] the CPU's soil wear: what the wheels feel - engine/soil_field.h)
         if (P.p_trk_coarse.dsl) { P.s_trk_coarse = pfx_alloc_set(device_, P.pool, P.p_trk_coarse.dsl); img(P.s_trk_coarse, 0, P.trk_pool_view); buf(P.s_trk_coarse, 1, P.trk_buf); buf(P.s_trk_coarse, 2, P.trk_table); }
         P.s_trk_rim = pfx_alloc_set(device_, P.pool, P.p_trk_rim.dsl);
         tex(P.s_trk_rim, 0, P.trk_tmp.view, VK_IMAGE_LAYOUT_GENERAL, P.point); img(P.s_trk_rim, 1, P.trk_c.mip[0]);
@@ -1025,7 +1046,42 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
         vkCmdPipelineBarrier2(cmd, &wd);
     }
     static const char* tt = std::getenv("VIBE_TEST_TRACKS");
-    blk.flags = glm::vec4(tt && (std::atoi(tt) == 2 || std::atoi(tt) == 3) ? float(std::atoi(tt)) : 1.0f, soil_decay, float(n), P.trk_tiles ? 1.0f : 0.0f);
+    // [ruts 2026-12-05] THE SOIL ON THE CPU (engine/soil_field.h): every stamp of this frame - not only those the GPU's list
+    // holds - wears the field the wheels feel; its fade steps with the tiles'; the window's texels that changed go to the
+    // buffer track_stamp.comp reads (flags.y = 1)
+    bool soil_cpu = false;
+    if (!P.trk_field && P.trk_soil_ptr) P.trk_field = new soil_tracks::Field();
+    if (P.trk_field && physics_ && !P.trk_hooked) {
+        // (the wheels: the cage car's rays and the rigid car's tester ask here where they meet the ground - physics_world.cpp)
+        physics_->set_ground_relief([this](float x, float z, float& h, glm::vec2& slope) {
+            if (!pfx_ || !pfx_->trk_field || pfx_->trk_felt_k <= 0.0f) return false;
+            if (!pfx_->trk_field->height(x, z, h, slope)) return false;
+            h *= pfx_->trk_felt_k; slope *= pfx_->trk_felt_k;
+            return true;
+        });
+        P.trk_hooked = true;
+    }
+    // (under lying snow the ground draws no soil rut - terrain_rm_main_light.glsl: 1 - smoothstep(0.08, 0.45, snow) - nor is one felt)
+    P.trk_felt_k = 1.0f - soil_tracks::smooth01(0.08f, 0.45f, snow);
+    if (P.trk_field && P.trk_soil_ptr) {
+        const auto q0 = std::chrono::steady_clock::now();
+        std::vector<soil_tracks::StampIn> sin;
+        sin.reserve(st.size() / 2);
+        for (size_t i = 0; i + 1 < st.size(); i += 2) if (st[i + 1].z > 0.0f) sin.push_back({ st[i], st[i + 1] });
+        P.trk_field->fade(soil_decay, now);
+        P.trk_field->stamp(sin.data(), sin.size(), now);
+        const int N = int(PostFxState::kTrkN);
+        const glm::ivec2 w0 = glm::ivec2(glm::round(P.trk_org / tex));
+        const size_t wrote = P.trk_field->sync_window(P.trk_soil_ptr, N, w0.x, w0.y);
+        if (wrote) vmaFlushAllocation(allocator_, P.trk_soil_alloc, 0, VK_WHOLE_SIZE);
+        soil_cpu = true;
+        static const bool log_soil = std::getenv("VIBE_LOG_TRACKS") != nullptr;
+        if (log_soil && (frame_number_ % 300) == 0)
+            log::infof("[ruts] field: %zu chunks (%.1f MB), %zu stamps, %zu window texels written, %.0f us",
+                       P.trk_field->chunks(), double(P.trk_field->bytes()) / 1048576.0, sin.size(), wrote,
+                       std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - q0).count());
+    }
+    blk.flags = glm::vec4(tt && (std::atoi(tt) == 2 || std::atoi(tt) == 3) ? float(std::atoi(tt)) : 1.0f, soil_cpu ? 1.0f : 0.0f, float(n), P.trk_tiles ? 1.0f : 0.0f);
     vkCmdUpdateBuffer(cmd, P.trk_buf, 0, 48 + size_t(n) * 32, &blk);
     // [marks2 2026-12-05] THE SOIL'S WEAR IN THE WORLD'S TILES (track_coarse.comp; engine/soil_tracks.h "THE MARKS IN THE
     // WORLD"): the tiles this frame's wheels mark get a slot (a slot newly given is cleared first), the table goes to the GPU
@@ -1041,7 +1097,7 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
         const int TN = soil_tracks::kTileTexels;
         for (int i = 0; i < n; ++i) {
             const glm::vec4 sg = blk.s[2 * i], pr = blk.s[2 * i + 1];
-            if (pr.z <= 0.0f || pr.w > 0.5f) continue;      // (only what wears the soil; [marks3] not a wheel on a hard road - soil_tracks.h claims_tile)
+            if (pr.z <= 0.0f) continue;      // (only what wears the soil; [marks3] not a wheel on a hard road - soil_tracks.h claims_tile; [ruts] its press is 0, w the most wear)
             const float r = soil_tracks::coarse_radius(pr.x);
             const glm::vec2 a(sg.x, sg.y), b = a - glm::vec2(sg.z, sg.w);
             const glm::ivec2 lo = glm::ivec2(glm::floor((glm::min(a, b) - r) / T)) - 1, hi = glm::ivec2(glm::floor((glm::max(a, b) + r) / T)) + 1;
@@ -1107,7 +1163,7 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
     const uint32_t N = PostFxState::kTrkN;
     pfx_dispatch(cmd, P.p_trk_stamp, P.s_trk_stamp, glm::vec4(0.0f), N, N);
     pfx_barrier(cmd);
-    pfx_dispatch(cmd, P.p_trk_rim, P.s_trk_rim, glm::vec4(float(N), 2.6f, 0.0f, 0.0f), N, N);
+    pfx_dispatch(cmd, P.p_trk_rim, P.s_trk_rim, glm::vec4(float(N), 2.6f, soil_cpu ? 1.0f : 0.0f, 0.0f), N, N);
     pfx_barrier(cmd);
 }
 

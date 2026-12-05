@@ -37,12 +37,15 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/taa.h"
 #include "engine/vk_engine/state/post_fx.h"
+#include "engine/vk_engine/state/jeep.h"
+#include "engine/vk_engine/state/environment.h"
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"
 #include "npc/npc.h"
 #include "engine/soil_tracks.h"
 #include "engine/highway.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -192,7 +195,7 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
     grass_trail_org_ = glm::floor((glm::vec2(eye.x, eye.z) - glm::vec2(half)) / kTrailTexel) * kTrailTexel;
 
     // ---- The pushers: xz, velocity xz; underside, top; radius. The nearest twelve. ----
-    struct Pusher { glm::vec4 p; glm::vec2 h; float r; float d2; };
+    struct Pusher { glm::vec4 p; glm::vec2 h; float r; float d2; bool player_car = false; };
     std::vector<Pusher> all;
     auto add = [&](glm::vec3 p, glm::vec2 vel, float r, float bottom, float top) {
         const float dx = p.x - eye.x, dz = p.z - eye.z;
@@ -221,6 +224,7 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
                 if (glm::dot(vel, vel) > 80.0f * 80.0f) vel = glm::vec2(0.0f);      // (put somewhere else, not driven there)
             }
             add(p, vel, kCar, p.y - 1.2f, p.y + 1.0f);
+            if (!all.empty() && all.back().r == kCar && all.back().p.x == p.x && all.back().p.y == p.z) all.back().player_car = true;      // ([ruts] its wheels are stamped one by one)
         }
         cars_prev = cars;
         // The people and cars of the world (npc_world.cpp).
@@ -299,10 +303,10 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
         std::vector<glm::vec4> trk;
         const size_t cap = 2 * size_t(PostFxState::kTrkMaxStamps);
         // (`press`: the wear it adds to the SOIL a pass - tyre tracks in earth, grass and mud: engine/soil_tracks.h)
-        auto stamp = [&](glm::vec2 p, glm::vec2 back, float r, float depth, float press = 0.0f, float no_tile = 0.0f) {
+        auto stamp = [&](glm::vec2 p, glm::vec2 back, float r, float depth, float press = 0.0f, float most = 0.0f) {
             if (trk.size() + 2 > cap) return;
             trk.push_back(glm::vec4(p, back));
-            trk.push_back(glm::vec4(r, depth, press, no_tile));      // ([marks3] w: 1 = on a hard road - it claims no tile in the world)
+            trk.push_back(glm::vec4(r, depth, press, most));      // ([ruts] z: the soil's wear a pass - 0 on a hard road: no tile either -, w: the most wear)
         };
         // The fallen first (few, and they lie still: a hollow the shape of the body).
         for (size_t k = 0; physics_ && k < corpses_.size(); ++k) {
@@ -320,38 +324,98 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
             }
         }
         int hard_n = 0, asked_n = 0; double hard_us = 0.0;      // ([marks3] cars on a hard road / asked, the time the asking took)
+        // [ruts 2026-12-05] WHAT KIND OF GROUND a wheel presses (engine/soil_tracks.h press_of: how much a pass, how deep at
+        // most): a bridge's deck, a paved pad, the castle road's paving or a road's asphalt - none; the haul road - firm; the
+        // race track, the hill track - loose; the open land - a field. Wet (standing water) presses deeper: mud.
+        const float puddle = env_ ? env_->ws.puddle : 0.0f;
+        auto press_at = [&](float x, float z) -> soil_tracks::Press {
+            bool hard = false, dirt = false;
+            float wk = 1.0f;
+            if (highway::ready()) {
+                float dh = 0.0f;
+                hard = highway::deck(x, z, dh);
+                dirt = !hard && highway::on_dirt(x, z);
+                if (dirt) { float d = 0.0f, h = 0.0f, sa = 0.0f; int line = -1; if (highway::nearest(x, z, 64.0f, d, h, sa, line) && line >= 0) wk = highway::line_width(line); }
+                else if (!hard) hard = highway::distance(x, z) < soil_tracks::kHardRoadD;
+            }
+            for (size_t k = 0; !hard && k < drive_pads_.size(); ++k) {
+                const DrivePad& p = drive_pads_[k];
+                hard = x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1;
+            }
+            const Road& R = castle_road_;
+            if (!hard && R.pts.size() >= 2 && x >= R.paved_bb_min.x - 1.0f && z >= R.paved_bb_min.y - 1.0f && x <= R.paved_bb_max.x + 1.0f && z <= R.paved_bb_max.y + 1.0f) {
+                float best = 1e30f;
+                for (size_t k = 0; k + 1 < R.pts.size(); ++k) {
+                    const glm::vec2 a(R.pts[k].x, R.pts[k].z), ab = glm::vec2(R.pts[k + 1].x, R.pts[k + 1].z) - a;
+                    const float u = glm::clamp(glm::dot(glm::vec2(x, z) - a, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
+                    best = std::min(best, glm::length(glm::vec2(x, z) - (a + ab * u)));
+                }
+                hard = best < R.half_width + 0.2f;
+            }
+            return soil_tracks::press_of(soil_tracks::ground_kind(hard, dirt, wk), puddle);
+        };
+        // [ruts 2026-12-05] THE PLAYERS' CARS: each wheel where it is on the car (its body and wheel_pos - the place the physics
+        // has it, the same on every machine from the car's replicated pose), at any distance (the other player's ruts must be
+        // in this machine's field too: soil_field.h "the same on every machine"), while it touches the ground.
+        {
+            static std::vector<std::array<glm::vec2, 4>> wprev;
+            static std::vector<uint8_t> wok;
+            wprev.resize(jeep_all_.size()); wok.resize(jeep_all_.size(), 0);
+            for (size_t c = 0; c < jeep_all_.size(); ++c) {
+                const JeepState& J = *jeep_all_[c];
+                if (!J.posed) { wok[c] = 0; continue; }
+                std::array<glm::vec2, 4> now{};
+                const float r = std::clamp(0.5f * J.wheel_width, 0.10f, 0.22f);
+                bool moved = false;
+                for (int k = 0; k < 4; ++k) {
+                    const glm::vec3 w = glm::vec3(J.st.body * glm::vec4(J.wheel_pos[k], 1.0f));
+                    now[size_t(k)] = glm::vec2(w.x, w.z);
+                    const glm::vec2 back = now[size_t(k)] - wprev[c][size_t(k)];
+                    const float bl = glm::length(back);
+                    if (!wok[c] || bl < 1e-4f || bl > 3.0f) continue;      // (standing; or put somewhere else, not driven there)
+                    moved = true;
+                    if (w.y - J.wheel_radius - car_ground(w.x, w.z) > 0.25f) continue;      // (in the air over a jump: no rut)
+                    const soil_tracks::Press pr = press_at(w.x, w.z);
+                    hard_n += pr.press <= 0.0f ? 1 : 0;
+                    stamp(now[size_t(k)], back, r, 0.10f, pr.press, pr.cap);      // (on a hard road: the snow's rut only)
+                }
+                asked_n += moved ? 1 : 0;
+                wprev[c] = now; wok[c] = 1;
+            }
+        }
         int n_fine = -1;      // ([marks2] the stamps for the fine window: those of the bodies within it - the nearest come first)
         for (const Pusher& B : all) {
+            if (B.player_car) continue;      // ([ruts] stamped above, wheel by wheel)
             if (n_fine < 0 && B.d2 > 2.0f * half * half) n_fine = int(trk.size() / 2);
             const glm::vec2 pos(B.p.x, B.p.y), vel(B.p.z, B.p.w);
             const float sp = glm::length(vel);
             const glm::vec2 back = vel * dt;
             // [marks3 2026-12-05] a body on a hard road (asphalt, its paving, a ramp, a bridge's deck) claims no tile of the
-            // soil's tracks in the world: the highway's traffic had the 64 slots full in seconds (soil_tracks.h claims_tile)
-            float no_tile = 0.0f;
-            if (B.r > 1.0f && sp >= 0.3f && highway::ready()) {
+            // soil's tracks in the world: the highway's traffic had the 64 slots full in seconds (soil_tracks.h claims_tile).
+            // [ruts 2026-12-05] and wears no soil: the kind of ground under the car says how much a pass presses (press_at).
+            soil_tracks::Press pr{ 0.0f, 0.0f };
+            if (B.r > 1.0f && sp >= 0.3f) {
                 const auto q0 = std::chrono::steady_clock::now();
-                float dh = 0.0f;
-                const bool on_deck = highway::deck(pos.x, pos.y, dh);
-                no_tile = soil_tracks::claims_tile(!on_deck && highway::on_dirt(pos.x, pos.y), on_deck ? 0.0f : highway::distance(pos.x, pos.y), on_deck) ? 0.0f : 1.0f;
-                hard_n += no_tile > 0.5f ? 1 : 0; ++asked_n;
+                pr = press_at(pos.x, pos.y);
+                hard_n += pr.press <= 0.0f ? 1 : 0; ++asked_n;
                 hard_us += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - q0).count();
             }
             if (B.r > 1.0f) {
                 if (sp < 0.3f) continue;
                 const glm::vec2 fw = vel / sp, rt(-fw.y, fw.x);
                 for (int k = 0; k < 4; ++k)
-                    stamp(pos + fw * ((k < 2) ? 1.3f : -1.3f) + rt * ((k & 1) ? 0.78f : -0.78f), back, 0.15f, 0.10f, soil_tracks::kCarPress, no_tile);   // (a tyre's width, 10 cm deep)
+                    stamp(pos + fw * ((k < 2) ? 1.3f : -1.3f) + rt * ((k & 1) ? 0.78f : -0.78f), back, 0.15f, 0.10f, pr.press, pr.cap);   // (a tyre's width, 10 cm deep in snow)
             } else {
                 // Two feet 9 cm either side of the line walked, each a 7 cm wide print 6 cm deep (standing still: two hollows)
                 const glm::vec2 fw = sp > 0.2f ? vel / sp : glm::vec2(0.0f, -1.0f), rt(-fw.y, fw.x);
-                stamp(pos + rt * 0.09f, back, 0.075f, 0.06f, soil_tracks::kFootPress);
-                stamp(pos - rt * 0.09f, back, 0.075f, 0.06f, soil_tracks::kFootPress);
+                const float fcap = soil_tracks::wear_for_depth(0.02f);      // ([ruts] a path trodden in: 2 cm at most)
+                stamp(pos + rt * 0.09f, back, 0.075f, 0.06f, soil_tracks::kFootPress, fcap);
+                stamp(pos - rt * 0.09f, back, 0.075f, 0.06f, soil_tracks::kFootPress, fcap);
             }
         }
         if (static const bool lg = std::getenv("VIBE_LOG_TRACKS") != nullptr; lg && frame_number_ % 120 == 0) {      // VIBE_LOG_TRACKS=1: every 120 frames the tracks' stamps - bodies, wheel stamps, the nearest car's speed (soil marks)
             int wheels = 0; float near_sp = -1.0f, near_d2 = 1e30f;
-            for (size_t i = 0; i + 1 < trk.size(); i += 2) if (trk[i + 1].z >= soil_tracks::kCarPress) ++wheels;
+            for (size_t i = 0; i + 1 < trk.size(); i += 2) if (trk[i + 1].z > soil_tracks::kFootPress) ++wheels;
             for (const Pusher& B : all) if (B.r > 1.0f && B.d2 < near_d2) { near_d2 = B.d2; near_sp = glm::length(glm::vec2(B.p.z, B.p.w)); }
             log::infof("[tracks] frame %d: %zu bodies, %zu stamps (%d wheels), nearest car %.1f m off at %.1f m/s, dt %.4f, eye (%.1f, %.1f); %d of %d moving cars on a hard road (no tile), %.0f us to ask",
                        int(frame_number_), all.size(), trk.size() / 2, wheels, double(std::sqrt(near_d2)), double(near_sp), double(dt), double(eye.x), double(eye.z), hard_n, asked_n, hard_us);

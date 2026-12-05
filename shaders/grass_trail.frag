@@ -32,7 +32,7 @@ float soil_grass_down(vec2 w, float tex) {
         vec2 uv = (w + (vec2(k & 1, k >> 1) - 0.5) * 0.5 * tex - vec2(pfx_trk.d.trk_x, pfx_trk.d.trk_z)) * (1.0 / 64.0);
         if (all(greaterThan(uv, vec2(0.004))) && all(lessThan(uv, vec2(0.996)))) wr = max(wr, textureLod(u_tracks, uv, 0.0).z);
     }
-    return 0.85 * track_soil_mark(track_soil_depth(wr));      // (soil_tracks.h kGrassDownMax)
+    return 0.85 * track_soil_mark(wr);      // (soil_tracks.h kGrassDownMax; [ruts] the mark by the wear)
 }
 
 // (the engine's one push-constant block, read as what grass_trail.cpp puts in it)

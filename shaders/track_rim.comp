@@ -5,35 +5,47 @@
 // the ground shader displaces by -depth + 0.5 rim (terrain_rm_pebbles.glsl foot_depth).
 // [roads 2026-12-05] and the same for the SOIL: its wear (track_stamp.comp .y) is passed on as .z and the rim of the
 // rut it presses (track_soil.glsl) as .w - (snow depth, snow rim, soil wear, soil rim).
+// [ruts 2026-12-05] .w is now the soil's RELIEF (engine/soil_tracks.h "THE SHAPE THAT IS DRAWN AND FELT"): track_stamp.comp's
+// depth spread across (.z) spread along here too, the berm = kBermGain x max(blur - depth, 0) - the floor of a rut at the
+// old ground, the earth pressed out of it beside it. The wheels feel the same (soil_field.h relief_texel, tested).
 #include "track_soil.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
-layout(set = 0, binding = 0) uniform sampler2D u_depth;       // step 1's (depth, wear) (point)
+layout(set = 0, binding = 0) uniform sampler2D u_depth;       // step 1's (depth, wear, [ruts] the depth spread across) (point)
 layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D o_tracks;
-layout(push_constant) uniform PC { vec4 p; } pc;               // x: texels a side, y: ring radius (texels)
+layout(push_constant) uniform PC { vec4 p; } pc;               // x: texels a side, y: ring radius (texels), z: [ruts] 1 = the soil's berm
 
 void main() {
     ivec2 t = ivec2(gl_GlobalInvocationID.xy);
     int N = int(pc.p.x);
     if (t.x >= N || t.y >= N) return;
     ivec2 mx = ivec2(N - 1);
-    vec2 DW = texelFetch(u_depth, t, 0).xy;
-    // (x: the snow's depth, y: the soil rut's depth from the wear)
-    vec2 c = vec2(DW.x, track_soil_depth(DW.y));
-    vec2 near = c;
+    vec3 DWB = texelFetch(u_depth, t, 0).xyz;
+    // the snow: its rim from the depth (x)
+    float near = DWB.x;
     for (int k = 0; k < 4; ++k) {
         ivec2 o = k == 0 ? ivec2(1, 0) : k == 1 ? ivec2(-1, 0) : k == 2 ? ivec2(0, 1) : ivec2(0, -1);
-        vec2 q = texelFetch(u_depth, clamp(t + o, ivec2(0), mx), 0).xy;
-        near += vec2(q.x, track_soil_depth(q.y));
+        near += texelFetch(u_depth, clamp(t + o, ivec2(0), mx), 0).x;
     }
-    vec2 ring = vec2(0.0);
+    float ring = 0.0;
     float R = pc.p.y;
     for (int k = 0; k < 8; ++k) {
         float a = float(k) * 0.7853982 + 0.3926991;
         ivec2 q = clamp(t + ivec2(round(vec2(cos(a), sin(a)) * R)), ivec2(0), mx);
-        vec2 v = texelFetch(u_depth, q, 0).xy;
-        ring += vec2(v.x, track_soil_depth(v.y));
+        ring += texelFetch(u_depth, q, 0).x;
     }
-    vec2 rim = max(0.125 * ring - 0.26 * near, vec2(0.0));
-    imageStore(o_tracks, t, vec4(DW.x, rim.x, DW.y, rim.y));
+    float rim = max(0.125 * ring - 0.26 * near, 0.0);
+    // [ruts] the soil: the across-spread depth spread along (within the window), the berm beside the rut
+    float relief = 0.0;
+    if (pc.p.z > 0.5) {
+        float gs = 0.0, blur = 0.0;
+        for (int v = -kTrkBermR; v <= kTrkBermR; ++v) gs += trk_berm_w(v);
+        for (int v = -kTrkBermR; v <= kTrkBermR; ++v) {
+            if (t.y + v < 0 || t.y + v >= N) continue;
+            float b = v == 0 ? DWB.z : texelFetch(u_depth, ivec2(t.x, t.y + v), 0).z;
+            blur += trk_berm_w(v) * b;
+        }
+        relief = kTrkBermGain * max(blur / gs - track_soil_depth(DWB.y), 0.0);
+    }
+    imageStore(o_tracks, t, vec4(DWB.x, rim, DWB.y, relief));
 }
