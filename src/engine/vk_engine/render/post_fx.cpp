@@ -102,6 +102,20 @@ void VulkanEngine::post_fx_settings_env() {
     if (const char* e = std::getenv("VIBE_LOG_EXPOSURE")) pfx_->log_every = std::max(1, std::atoi(e) * 30);
 }
 
+// [marks2 2026-12-05] Scene bindings 72 + 73: the soil's wear in the world's tiles and their table (track_coarse.comp;
+// terrain_rm_pebbles.glsl track_soil).
+static void pfx_bind_tiles(VkDevice device_, VkDescriptorSet set, VkSampler smp, VkImageView pool, VkBuffer table) {
+    if (!set || !pool || !smp || !table) return;
+    VkDescriptorImageInfo ti{ smp, pool, VK_IMAGE_LAYOUT_GENERAL };
+    VkDescriptorBufferInfo bi{ table, 0, VK_WHOLE_SIZE };
+    VkWriteDescriptorSet w[2]{ { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
+    w[0].dstSet = set; w[0].dstBinding = 72; w[0].descriptorCount = 1;
+    w[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[0].pImageInfo = &ti;
+    w[1].dstSet = set; w[1].dstBinding = 73; w[1].descriptorCount = 1;
+    w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; w[1].pBufferInfo = &bi;
+    vkUpdateDescriptorSets(device_, 2, w, 0, nullptr);
+}
+
 // ---------------------------------------------------------------------
 // Init / teardown
 // ---------------------------------------------------------------------
@@ -163,6 +177,7 @@ void VulkanEngine::init_post_fx() {
         w[0].dstBinding = 55; w[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[0].pImageInfo = &ti;
         w[1].dstBinding = 59; w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; w[1].pBufferInfo = &bi;
         if (P.trk_c.view) vkUpdateDescriptorSets(device_, 2, w, 0, nullptr);
+        pfx_bind_tiles(device_, scene_desc_set_, P.sampler, P.trk_pool_view, P.trk_table);      // ([marks2] 72, 73: the soil's wear in the world)
     } else {
         log::warn("[post_fx] the scene set does not exist yet: tracks bound on the first frame");
     }
@@ -264,7 +279,8 @@ void VulkanEngine::pfx_create_passes() {
     P.p_dof_gather = pfx_make_pass(device_, pipeline_cache_, "dof_gather.comp.spv",  { S, I, I }, 16);
     P.p_dof_comb   = pfx_make_pass(device_, pipeline_cache_, "dof_comb.comp.spv",    { S, S, S, I }, 16);
     // Tracks in snow and sand: two passes, the stamps' buffer, the two pictures (fixed size).
-    P.p_trk_stamp = pfx_make_pass(device_, pipeline_cache_, "track_stamp.comp.spv", { S, I, B, B }, 16);
+    P.p_trk_stamp = pfx_make_pass(device_, pipeline_cache_, "track_stamp.comp.spv", { S, I, B, B, S, B }, 16);      // ([marks2] 4, 5: the soil's tiles in the world, their table)
+    P.p_trk_coarse = pfx_make_pass(device_, pipeline_cache_, "track_coarse.comp.spv", { I, B, B }, 32);      // [marks2 2026-12-05] the soil's wear in the world
     P.p_trk_rim   = pfx_make_pass(device_, pipeline_cache_, "track_rim.comp.spv",   { S, I }, 16);
     {
         VkBufferCreateInfo bci{};
@@ -277,6 +293,27 @@ void VulkanEngine::pfx_create_passes() {
         const VkExtent2D te{ PostFxState::kTrkN, PostFxState::kTrkN };
         pfx_make_image(device_, allocator_, P.trk_c, te, 1, VK_FORMAT_R16G16B16A16_SFLOAT, "tracks");      // (snow depth, its rim, the soil's wear, its rut's rim: track_rim.comp)
         pfx_make_image(device_, allocator_, P.trk_tmp, te, 1, VK_FORMAT_R16G16_SFLOAT, "tracks depth");      // (snow depth, the soil's wear)
+        // [marks2 2026-12-05] the soil's wear in the world's tiles: 64 layers of 256^2 R16F (8 MB) and their table (64^2 ivec4,
+        // 64 KB) - track_coarse.comp, engine/soil_tracks.h "THE MARKS IN THE WORLD"
+        {
+            VkImageCreateInfo ici{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+            ici.imageType = VK_IMAGE_TYPE_2D; ici.format = VK_FORMAT_R16_SFLOAT;
+            ici.extent = { uint32_t(soil_tracks::kTileTexels), uint32_t(soil_tracks::kTileTexels), 1 };
+            ici.mipLevels = 1; ici.arrayLayers = uint32_t(soil_tracks::kPoolSlots);
+            ici.samples = VK_SAMPLE_COUNT_1_BIT; ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+            ici.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            VmaAllocationCreateInfo ia{}; ia.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+            vk_check(vmaCreateImage(allocator_, &ici, &ia, &P.trk_pool, &P.trk_pool_alloc, nullptr), "tracks in the world");
+            VkImageViewCreateInfo vci{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+            vci.image = P.trk_pool; vci.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY; vci.format = VK_FORMAT_R16_SFLOAT;
+            vci.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, uint32_t(soil_tracks::kPoolSlots) };
+            vk_check(vkCreateImageView(device_, &vci, nullptr, &P.trk_pool_view), "tracks in the world view");
+            VkBufferCreateInfo tci{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+            tci.size = sizeof(glm::ivec4) * soil_tracks::kTableN * soil_tracks::kTableN;
+            tci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            vk_check(vmaCreateBuffer(allocator_, &tci, &ia, &P.trk_table, &P.trk_table_alloc, nullptr), "tracks' tile table");
+            delete P.trk_tiles; P.trk_tiles = new soil_tracks::TilePool();
+        }
         vkinit::one_time_submit(device_, graphics_queue_, graphics_queue_family_, [&](VkCommandBuffer cb) {
             vkinit::transition_image(cb, P.trk_c.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
             vkinit::transition_image(cb, P.trk_tmp.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
@@ -284,6 +321,19 @@ void VulkanEngine::pfx_create_passes() {
             VkImageSubresourceRange rr{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
             vkCmdClearColorImage(cb, P.trk_c.image, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rr);
             vkCmdClearColorImage(cb, P.trk_tmp.image, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rr);
+            {      // ([marks2] the tiles: all cleared, the table all empty - slot -1)
+                VkImageMemoryBarrier2 ib{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
+                ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE; ib.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+                ib.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; ib.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                ib.image = P.trk_pool; ib.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, uint32_t(soil_tracks::kPoolSlots) };
+                VkDependencyInfo di{ VK_STRUCTURE_TYPE_DEPENDENCY_INFO }; di.imageMemoryBarrierCount = 1; di.pImageMemoryBarriers = &ib;
+                vkCmdPipelineBarrier2(cb, &di);
+                VkImageSubresourceRange pr{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, uint32_t(soil_tracks::kPoolSlots) };
+                vkCmdClearColorImage(cb, P.trk_pool, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &pr);
+                vkCmdFillBuffer(cb, P.trk_table, 0, VK_WHOLE_SIZE, 0xFFFFFFFFu);
+            }
         });
     }
     // Glare sprites: the list (indirect draw arguments first, then up to 1000 sprites) and the
@@ -375,7 +425,7 @@ void VulkanEngine::destroy_post_fx() {
     PostFxState& P = *pfx_;
     pfx_destroy_targets();
     for (PfxPass* p : { &P.p_ltm_lum, &P.p_ltm_down, &P.p_ltm_fuse, &P.p_ltm_guide, &P.p_copy, &P.p_glare_find,
-                        &P.p_mb_tile, &P.p_mb_neigh, &P.p_mb_gather, &P.p_dof_pre, &P.p_dof_gather, &P.p_dof_comb, &P.p_trk_stamp, &P.p_trk_rim })
+                        &P.p_mb_tile, &P.p_mb_neigh, &P.p_mb_gather, &P.p_dof_pre, &P.p_dof_gather, &P.p_dof_comb, &P.p_trk_stamp, &P.p_trk_rim, &P.p_trk_coarse })
         pfx_destroy_pass(device_, *p);
     if (P.glare_draw_pipe) vkDestroyPipeline(device_, P.glare_draw_pipe, nullptr);
     if (P.glare_draw_layout) vkDestroyPipelineLayout(device_, P.glare_draw_layout, nullptr);
@@ -384,6 +434,10 @@ void VulkanEngine::destroy_post_fx() {
     if (P.trk_buf) vmaDestroyBuffer(allocator_, P.trk_buf, P.trk_alloc);
     pfx_destroy_image(device_, allocator_, P.trk_c);
     pfx_destroy_image(device_, allocator_, P.trk_tmp);
+    if (P.trk_pool_view) vkDestroyImageView(device_, P.trk_pool_view, nullptr);      // ([marks2] the tiles)
+    if (P.trk_pool) vmaDestroyImage(allocator_, P.trk_pool, P.trk_pool_alloc);
+    if (P.trk_table) vmaDestroyBuffer(allocator_, P.trk_table, P.trk_table_alloc);
+    delete P.trk_tiles;
     if (P.glare_vert) vkDestroyShaderModule(device_, P.glare_vert, nullptr);
     if (P.glare_frag) vkDestroyShaderModule(device_, P.glare_frag, nullptr);
     if (P.pool) vkDestroyDescriptorPool(device_, P.pool, nullptr);
@@ -488,6 +542,7 @@ void VulkanEngine::post_fx_prepare() {
         }
         w[4].dstBinding = 55; w[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[4].pImageInfo = &ti; w[4].pBufferInfo = nullptr;
         vkUpdateDescriptorSets(device_, 5, w, 0, nullptr);
+        pfx_bind_tiles(device_, scene_desc_set_, P.sampler, P.trk_pool_view, P.trk_table);      // ([marks2] 72, 73: the soil's wear in the world)
         P.fog_bound = fog_->integ.view && fog_->inject.view && fog_->inject_b.view;
         if (!P.fog_bound) log::warn("[post_fx] no fog volume: the FX keep their own lighting");
         P.fog_bound_any = true;
@@ -716,6 +771,8 @@ void VulkanEngine::pfx_write_sets() {
         P.s_trk_stamp = pfx_alloc_set(device_, P.pool, P.p_trk_stamp.dsl);
         tex(P.s_trk_stamp, 0, P.trk_c.view, VK_IMAGE_LAYOUT_GENERAL, P.point); img(P.s_trk_stamp, 1, P.trk_tmp.mip[0]);
         buf(P.s_trk_stamp, 2, P.trk_buf); buf(P.s_trk_stamp, 3, P.buf);
+        tex(P.s_trk_stamp, 4, P.trk_pool_view, VK_IMAGE_LAYOUT_GENERAL, P.sampler); buf(P.s_trk_stamp, 5, P.trk_table);      // ([marks2] what re-enters the window: from the world's tiles)
+        if (P.p_trk_coarse.dsl) { P.s_trk_coarse = pfx_alloc_set(device_, P.pool, P.p_trk_coarse.dsl); img(P.s_trk_coarse, 0, P.trk_pool_view); buf(P.s_trk_coarse, 1, P.trk_buf); buf(P.s_trk_coarse, 2, P.trk_table); }
         P.s_trk_rim = pfx_alloc_set(device_, P.pool, P.p_trk_rim.dsl);
         tex(P.s_trk_rim, 0, P.trk_tmp.view, VK_IMAGE_LAYOUT_GENERAL, P.point); img(P.s_trk_rim, 1, P.trk_c.mip[0]);
     }
@@ -917,13 +974,18 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
     float tau = 1e30f;
     if (snow <= 0.05f) tau = 6.0f;                              // (exp(-30/6): under 1 % left after half a minute)
     else if (fall > 0.02f) tau = 80.0f / fall;
-    const float decay = std::exp(-tdt / tau);
+    // [marks2 2026-12-05] in steps of 1 % (soil_tracks.h fade_folds): with falling snow tau is 80 s / snowfall - up to some
+    // 4000 s, 0.9999985 a frame: under the half float's spacing, and rounded toward zero the ruts in snow were gone in seconds
+    const float decay = soil_tracks::fade_folds(P.trk_snow_folds, tdt, tau);
     // (the SOIL's tyre tracks - track_stamp.comp's wear - fade over ten minutes, whatever the weather: terrain_rm_pebbles.glsl track_soil)
     // [marks 2026-12-05] in steps of 6 s, not a little every frame: the wear is a half float, and a factor of 0.99999 a frame
     // took a whole step of it off each frame - the ruts were gone in seconds (engine/soil_tracks.h fade_step)
     const float soil_decay = soil_tracks::fade_step(P.trk_soil_acc, tdt);
     struct { glm::vec4 head, org, flags; glm::vec4 s[2 * PostFxState::kTrkMaxStamps]; } blk{};
     std::vector<glm::vec4> st = stamps;
+    // ([marks2] the stamps for the fine window come first - grass_trail.cpp; the rest only for the world's coarse window)
+    int n_fine = P.trk_n_fine < 0 ? int(st.size() / 2) : std::min(P.trk_n_fine, int(st.size() / 2));
+    P.trk_n_fine = -1;
     // VIBE_TEST_TRACKS=1: a made-up car drives a circle of 4.5 m, 9 m ahead of where the camera
     // looks, and a walker a smaller one - tracks to look at from a held camera.
     if (const char* tt3 = std::getenv("VIBE_TEST_TRACKS"); tt3 && std::atoi(tt3) != 3) {      // VIBE_TEST_TRACKS=3: no made-up car; the soil's ruts painted red, magenta where the ground counts as soft (terrain_rm_main_light.glsl)
@@ -935,16 +997,20 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
         const glm::vec2 pos = c + 4.5f * glm::vec2(std::cos(a), std::sin(a));
         const glm::vec2 fw(-std::sin(a), std::cos(a)), rt(-fw.y, fw.x);
         const glm::vec2 back = fw * (4.5f * 0.9f / 60.0f);
+        std::vector<glm::vec4> mk;      // ([marks2] put first: they are for the fine window)
         for (int k = 0; k < 4; ++k) {
-            st.push_back(glm::vec4(pos + fw * ((k < 2) ? 1.3f : -1.3f) + rt * ((k & 1) ? 0.78f : -0.78f), back));
-            st.push_back(glm::vec4(0.15f, 0.10f, 1.0f, 0.0f));      // (and a car's wear in soil: engine/soil_tracks.h kCarPress)
+            mk.push_back(glm::vec4(pos + fw * ((k < 2) ? 1.3f : -1.3f) + rt * ((k & 1) ? 0.78f : -0.78f), back));
+            mk.push_back(glm::vec4(0.15f, 0.10f, 1.0f, 0.0f));      // (and a car's wear in soil: engine/soil_tracks.h kCarPress)
         }
         const float b = -t * 0.5f;
-        st.push_back(glm::vec4(c + glm::vec2(4.0f, 2.0f) + 2.5f * glm::vec2(std::cos(b), std::sin(b)), glm::vec2(0.0f)));
-        st.push_back(glm::vec4(0.20f, 0.05f, 0.25f, 0.0f));
+        mk.push_back(glm::vec4(c + glm::vec2(4.0f, 2.0f) + 2.5f * glm::vec2(std::cos(b), std::sin(b)), glm::vec2(0.0f)));
+        mk.push_back(glm::vec4(0.20f, 0.05f, 0.25f, 0.0f));
+        st.insert(st.begin(), mk.begin(), mk.end());
+        n_fine += int(mk.size() / 2);
     }
     const int n = int(std::min<size_t>(st.size() / 2, size_t(PostFxState::kTrkMaxStamps)));
-    blk.head = glm::vec4(float(n), decay, tex, float(PostFxState::kTrkN));
+    n_fine = std::min(n_fine, n);
+    blk.head = glm::vec4(float(n_fine), decay, tex, float(PostFxState::kTrkN));
     blk.org = glm::vec4(P.trk_org, prev);
     for (int i = 0; i < 2 * n; ++i) blk.s[i] = st[size_t(i)];
     // (the frame before's ground pass read the tracks: write after it)
@@ -959,15 +1025,84 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
         vkCmdPipelineBarrier2(cmd, &wd);
     }
     static const char* tt = std::getenv("VIBE_TEST_TRACKS");
-    blk.flags = glm::vec4(tt && (std::atoi(tt) == 2 || std::atoi(tt) == 3) ? float(std::atoi(tt)) : 1.0f, soil_decay, 0.0f, 0.0f);
+    blk.flags = glm::vec4(tt && (std::atoi(tt) == 2 || std::atoi(tt) == 3) ? float(std::atoi(tt)) : 1.0f, soil_decay, float(n), P.trk_tiles ? 1.0f : 0.0f);
     vkCmdUpdateBuffer(cmd, P.trk_buf, 0, 48 + size_t(n) * 32, &blk);
+    // [marks2 2026-12-05] THE SOIL'S WEAR IN THE WORLD'S TILES (track_coarse.comp; engine/soil_tracks.h "THE MARKS IN THE
+    // WORLD"): the tiles this frame's wheels mark get a slot (a slot newly given is cleared first), the table goes to the GPU
+    // when it changed; then the fade's step (every layer, seldom) and the stamps, per tile over the box round its stamps.
+    const bool tiles = P.p_trk_coarse.pipe && P.s_trk_coarse && P.trk_tiles;
+    struct TileBox { int slot; glm::ivec2 lo, hi; };      // (world texels)
+    std::vector<TileBox> boxes;
+    if (tiles) {
+        soil_tracks::TilePool& TP = *P.trk_tiles;
+        bool changed = TP.expire(now) > 0;
+        std::vector<int> fresh;
+        const float T = soil_tracks::kTileTexel;
+        const int TN = soil_tracks::kTileTexels;
+        for (int i = 0; i < n; ++i) {
+            const glm::vec4 sg = blk.s[2 * i], pr = blk.s[2 * i + 1];
+            if (pr.z <= 0.0f) continue;      // (only what wears the soil)
+            const float r = soil_tracks::coarse_radius(pr.x);
+            const glm::vec2 a(sg.x, sg.y), b = a - glm::vec2(sg.z, sg.w);
+            const glm::ivec2 lo = glm::ivec2(glm::floor((glm::min(a, b) - r) / T)) - 1, hi = glm::ivec2(glm::floor((glm::max(a, b) + r) / T)) + 1;
+            for (int tz = int(std::floor(float(lo.y) / TN)); tz <= int(std::floor(float(hi.y) / TN)); ++tz)
+                for (int tx = int(std::floor(float(lo.x) / TN)); tx <= int(std::floor(float(hi.x) / TN)); ++tx) {
+                    int ev = -1; bool ch = false;
+                    const int s = TP.ensure(tx, tz, now, ev, ch);
+                    changed |= ch;
+                    if (ev >= 0) {      // (a slot newly given: cleared; a box of its tile before - the pool full - is not stamped)
+                        fresh.push_back(ev);
+                        boxes.erase(std::remove_if(boxes.begin(), boxes.end(), [&](const TileBox& q) { return q.slot == ev; }), boxes.end());
+                    }
+                    const glm::ivec2 t0(tx * TN, tz * TN), t1 = t0 + TN - 1;
+                    const glm::ivec2 l = glm::max(lo, t0), u = glm::min(hi, t1);
+                    auto it = std::find_if(boxes.begin(), boxes.end(), [&](const TileBox& q) { return q.slot == s; });
+                    if (it == boxes.end()) boxes.push_back({ s, l, u });
+                    else { it->lo = glm::min(it->lo, l); it->hi = glm::max(it->hi, u); }
+                }
+        }
+        for (int s : fresh) {
+            VkImageSubresourceRange rr{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, uint32_t(s), 1 };
+            VkClearColorValue z{};
+            vkCmdClearColorImage(cmd, P.trk_pool, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &rr);
+        }
+        if (changed) {
+            std::vector<glm::ivec4> tab(size_t(soil_tracks::kTableN * soil_tracks::kTableN), glm::ivec4(0, 0, -1, 0));
+            for (size_t k = 0; k < tab.size(); ++k)
+                if (const int s = TP.table[k]; s >= 0 && TP.slot[s].used) tab[k] = glm::ivec4(TP.slot[s].tx, TP.slot[s].tz, s, 0);
+            vkCmdUpdateBuffer(cmd, P.trk_table, 0, tab.size() * sizeof(glm::ivec4), tab.data());      // (64 KB: the most one update takes)
+        }
+        static const bool log_tiles = std::getenv("VIBE_LOG_TRACKS") != nullptr;
+        if (log_tiles && (frame_number_ % 300) == 0)
+            log::infof("[tracks] tiles: %d of %d slots in use, %zu marked this frame", TP.used(), soil_tracks::kPoolSlots, boxes.size());
+    }
     {
         VkMemoryBarrier2 ub{ VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr,
                              VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT };
+                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,      // ([marks2] the ground reads the tiles' table)
+                             VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT };
         VkDependencyInfo ud{}; ud.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
         ud.memoryBarrierCount = 1; ud.pMemoryBarriers = &ub;
         vkCmdPipelineBarrier2(cmd, &ud);
+    }
+    if (tiles) {
+        struct { glm::ivec4 a; glm::vec4 b; } pc{};
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, P.p_trk_coarse.pipe);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, P.p_trk_coarse.layout, 0, 1, &P.s_trk_coarse, 0, nullptr);
+        if (soil_decay != 1.0f) {      // FADE: every layer, when the fade's step is due (every 6 s)
+            pc.b = glm::vec4(1.0f, 0.0f, soil_decay, 0.0f);
+            vkCmdPushConstants(cmd, P.p_trk_coarse.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+            vkCmdDispatch(cmd, uint32_t(soil_tracks::kTileTexels) / 8, uint32_t(soil_tracks::kTileTexels) / 8, uint32_t(soil_tracks::kPoolSlots));
+            pfx_barrier(cmd);
+        }
+        for (const TileBox& q : boxes) {      // STAMP: per tile, the box round its stamps
+            const glm::ivec2 sz = q.hi - q.lo + 1;
+            if (sz.x <= 0 || sz.y <= 0) continue;
+            pc.a = glm::ivec4(q.lo, sz); pc.b = glm::vec4(0.0f);
+            vkCmdPushConstants(cmd, P.p_trk_coarse.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+            vkCmdDispatch(cmd, uint32_t(sz.x + 7) / 8, uint32_t(sz.y + 7) / 8, 1);
+        }
+        pfx_barrier(cmd);      // (the fine window takes what re-enters it from here: track_stamp.comp)
     }
     const uint32_t N = PostFxState::kTrkN;
     pfx_dispatch(cmd, P.p_trk_stamp, P.s_trk_stamp, glm::vec4(0.0f), N, N);

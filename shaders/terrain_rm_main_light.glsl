@@ -827,7 +827,8 @@
     // loose and paler. They build up where many wheels have run (the wear) and fade over minutes. Drawn only: no car
     // feels them (soil_tracks.h).
     float trk_soft_dbg = -1.0;     // (VIBE_TEST_TRACKS=3: how soft the ground was taken to be, below)
-    if (pfx_trk.d.trk_on > 0.5 && t < 60.0 && !(scene.water_params.x > 0.5 && pos.y < scene.water_params.y + 0.02)) {
+    // ([marks2 2026-12-05] out to 600 m: the coarse window keeps the marks of a whole lap - seen from a hill or from the air)
+    if (pfx_trk.d.trk_on > 0.5 && t < 600.0 && !(scene.water_params.x > 0.5 && pos.y < scene.water_params.y + 0.02)) {
         vec2 ts = track_soil(pos.xz);
         if (ts.x + ts.y > 0.0008) {
             float soft = (1.0 - hw_pave) * smoothstep(0.62, 0.85, nor.y) * (1.0 - smoothstep(0.08, 0.45, g_snow));

@@ -786,6 +786,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_INCIDENT` | `engine/vk_engine/people/security_world.cpp` | VIBE_TEST_INCIDENT=<frame>,<kind>,<x>,<z>[,<severity>] | World sound and live engines (2026-11-30) |
 | `VIBE_TEST_INCIDENT_NEAR_POLICE` | `engine/vk_engine/people/security_world.cpp` | VIBE_TEST_INCIDENT_NEAR_POLICE=<frame>,<kind>[,<ahead m>,<aside m>[,<severity>]]: an incident just ahead of the first police unit | People: shot bodies that flew, empty hands, a bed, the officer at a scene (2026-12-05, protocol 35) |
 | `VIBE_TEST_JEEP` | `engine/vk_engine/jeep.cpp` | VIBE_TEST_JEEP=<throttle>[,<steer>]: drives itself (tests). | Working on it |
+| `VIBE_TEST_JEEP_CAM_AT` | `engine/vk_engine/jeep.cpp` | [marks2 2026-12-05] VIBE_TEST_JEEP_CAM_AT=<x>,<y>,<z>,<yaw>,<pitch>: while the car stands (after its test route), the view stands there (world, radians - tes... |  |
 | `VIBE_TEST_JEEP_AT` | `engine/vk_engine/jeep.cpp` | "<x>,<z>[,<yaw>]": somewhere else (tests) | The jeep (2026-11-22) |
 | `VIBE_TEST_JEEP_FLIP` | `engine/vk_engine/jeep.cpp` |  | Cars, 2026-11-27: burnout, speed in the view, the seat view, the chase view in a roll, handling, NPC cars on the ground, snow, head lights by day |
 | `VIBE_TEST_JEEP_LIFT` | `engine/vk_engine/jeep.cpp` | VIBE_TEST_JEEP_LIFT=<s>: after <s> seconds at the wheel, the foot off the throttle (tests: the change up on lifting off). | The cage car, fifth round: seams, dents from the physics, tripping, smoke (2026-11-27) |

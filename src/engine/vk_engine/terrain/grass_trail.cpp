@@ -41,6 +41,7 @@
 #include "engine/vk_pipelines.h"
 #include "npc/npc.h"
 #include "engine/soil_tracks.h"
+#include "engine/vk_engine/state/post_fx.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -194,7 +195,9 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
     std::vector<Pusher> all;
     auto add = [&](glm::vec3 p, glm::vec2 vel, float r, float bottom, float top) {
         const float dx = p.x - eye.x, dz = p.z - eye.z;
-        if (std::abs(dx) > half || std::abs(dz) > half) return;
+        // ([marks2 2026-12-05] out to 256 m (soil_tracks.h kStampReach) for the tyre tracks in the world's tiles; the plants'
+        //  pushers and the fine window take the nearest only)
+        if (std::abs(dx) > soil_tracks::kStampReach || std::abs(dz) > soil_tracks::kStampReach) return;
         all.push_back({ glm::vec4(p.x, p.z, vel.x, vel.y), glm::vec2(bottom, top), r, dx * dx + dz * dz });
     };
     constexpr float kPerson = 0.6f, kCar = 2.1f;        // (0.6 m: the game's radius for its player)
@@ -315,7 +318,9 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
                 stamp(glm::vec2(p.x + ax.x, p.z + ax.z), glm::vec2(2.0f * ax.x, 2.0f * ax.z), r * 1.15f, 0.6f * r);
             }
         }
+        int n_fine = -1;      // ([marks2] the stamps for the fine window: those of the bodies within it - the nearest come first)
         for (const Pusher& B : all) {
+            if (n_fine < 0 && B.d2 > 2.0f * half * half) n_fine = int(trk.size() / 2);
             const glm::vec2 pos(B.p.x, B.p.y), vel(B.p.z, B.p.w);
             const float sp = glm::length(vel);
             const glm::vec2 back = vel * dt;
@@ -338,6 +343,7 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
             log::infof("[tracks] frame %d: %zu bodies, %zu stamps (%d wheels), nearest car %.1f m off at %.1f m/s, dt %.4f, eye (%.1f, %.1f)",
                        int(frame_number_), all.size(), trk.size() / 2, wheels, double(std::sqrt(near_d2)), double(near_sp), double(dt), double(eye.x), double(eye.z));
         }
+        pfx_->trk_n_fine = n_fine < 0 ? int(trk.size() / 2) : n_fine;
         post_fx_tracks(cmd, trk, eye);
     }
 }

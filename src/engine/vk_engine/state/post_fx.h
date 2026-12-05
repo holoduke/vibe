@@ -5,6 +5,7 @@
 // Created and freed in vk_engine/private_state.cpp.
 
 #include "engine/vk_engine.h"
+#include "engine/soil_tracks.h"
 
 #include <glm/glm.hpp>
 
@@ -106,6 +107,20 @@ struct VulkanEngine::PostFxState {
     bool trk_have = false;
     double trk_t = 0.0;                             // when the tracks were last stamped (their refill goes by time)
     float  trk_soil_acc = 0.0f;                     // [marks 2026-12-05] seconds gathered for the soil's next fade step (engine/soil_tracks.h fade_step)
+    // [marks2 2026-12-05] the soil's wear in the WORLD's tiles (track_coarse.comp, scene bindings 72 + 73; engine/soil_tracks.h
+    // "THE MARKS IN THE WORLD"): the pool (64 layers of 256^2 R16F, 8 MB), the table (64^2 ivec4, 64 KB) and the CPU's book of
+    // it; the stamps of this frame meant for the fine window (the nearest come first: grass_trail.cpp; -1 = all); the
+    // snow's refill gathered in steps (fade_folds)
+    VkImage trk_pool = VK_NULL_HANDLE;
+    VmaAllocation trk_pool_alloc = nullptr;
+    VkImageView trk_pool_view = VK_NULL_HANDLE;
+    VkBuffer trk_table = VK_NULL_HANDLE;
+    VmaAllocation trk_table_alloc = nullptr;
+    PfxPass p_trk_coarse;
+    VkDescriptorSet s_trk_coarse = VK_NULL_HANDLE;
+    soil_tracks::TilePool* trk_tiles = nullptr;     // (new'd in pfx_create_passes, freed in destroy_post_fx)
+    int  trk_n_fine = -1;
+    float trk_snow_folds = 0.0f;
 
     // CPU side.
     float enclosed = 0.0f;                          // smoothed share of the up-rays that hit within reach

@@ -223,3 +223,61 @@ TEST_CASE("tyre tracks in soil: the fade survives the half float the wear is sto
     REQUIRE(steps >= 9); REQUIRE(steps <= 10);
     REQUIRE(half_rtz(soil_tracks::kWearMax * 0.99f) < soil_tracks::kWearMax);
 }
+
+// [marks2 2026-12-05] The snow's refill through the same half float: in steps of 1 %, and "for ever" stays.
+TEST_CASE("tracks: the snow's refill survives the half float too", "[roads][tracks]") {
+    using namespace vibe;
+    const float dt = 1.0f / 165.0f, tau = 4000.0f;      // (light snowfall: 80 s / 0.02)
+    float old_d = 0.1f, new_d = 0.1f, folds = 0.0f;
+    for (int f = 0; f < int(60.0f / dt); ++f) {
+        old_d = half_rtz(old_d * std::exp(-dt / tau));
+        new_d = half_rtz(new_d * soil_tracks::fade_folds(folds, dt, tau));
+    }
+    REQUIRE(old_d < 0.05f);                                                  // (as it was: half gone in a minute - it should be 1.5 %)
+    REQUIRE(new_d == Catch::Approx(0.1f * std::exp(-60.0f / tau)).margin(0.0005));
+    float fz = 0.0f;
+    for (int f = 0; f < 1000; ++f) REQUIRE(soil_tracks::fade_folds(fz, dt, 1e30f) == 1.0f);   // (lying snow, nothing falling: kept)
+    float f6 = 0.0f, d6 = 0.1f;
+    for (int f = 0; f < int(30.0f / dt); ++f) d6 = half_rtz(d6 * soil_tracks::fade_folds(f6, dt, 6.0f));
+    REQUIRE(d6 == Catch::Approx(0.1f * std::exp(-5.0f)).margin(0.0005));    // (no snow: gone in half a minute, as meant)
+}
+
+// [marks2 2026-12-05] The soil's wear in world-anchored tiles: a tile keeps its slot while marked, a lap of the race track
+// fits the pool, a full pool gives up the tile marked longest ago, two tiles 4096 m apart share a table entry, faded
+// tiles are freed.
+TEST_CASE("tyre tracks in the world: the tiles' pool keeps a lap", "[roads][tracks]") {
+    using namespace vibe::soil_tracks;
+    REQUIRE(kTileM == 64.0f);
+    REQUIRE(tile_of(-0.1f) == -1); REQUIRE(tile_of(0.0f) == 0); REQUIRE(tile_of(1162.0f) == 18);
+    REQUIRE(table_index(-1, 0) == kTableN - 1); REQUIRE(table_index(kTableN, 1) == kTableN);
+    REQUIRE(coarse_radius(0.15f) == kTileTexel);
+    TilePool P;
+    int ev = -1; bool ch = false;
+    const int s0 = P.ensure(18, 36, 0.0, ev, ch);
+    REQUIRE(ev == s0); REQUIRE(ch);                                  // (new: cleared, table written)
+    REQUIRE(P.ensure(18, 36, 1.0, ev, ch) == s0); REQUIRE(ev == -1); REQUIRE_FALSE(ch);
+    // a lap of the race track (x 974..1350, z 2140..2520): its tiles, every one marked, all kept
+    int lap = 0;
+    for (int tz = tile_of(2140.0f); tz <= tile_of(2520.0f); ++tz)
+        for (int tx = tile_of(974.0f); tx <= tile_of(1350.0f); ++tx) { P.ensure(tx, tz, 2.0 + lap, ev, ch); ++lap; }
+    REQUIRE(lap <= kPoolSlots);
+    for (int tz = tile_of(2140.0f); tz <= tile_of(2520.0f); ++tz)
+        for (int tx = tile_of(974.0f); tx <= tile_of(1350.0f); ++tx) REQUIRE(P.find(tx, tz) >= 0);
+    // the pool full: the tile marked longest ago goes, the newest stay
+    for (int k = 0; P.used() < kPoolSlots; ++k) P.ensure(100 + k, 0, 100.0 + k, ev, ch);
+    const int s_old = P.find(tile_of(974.0f), tile_of(2140.0f));
+    REQUIRE(s_old >= 0);
+    const int s_new = P.ensure(-50, -50, 500.0, ev, ch);
+    REQUIRE(s_new == s_old); REQUIRE(ev == s_old);
+    REQUIRE(P.find(tile_of(974.0f), tile_of(2140.0f)) == -1);
+    REQUIRE(P.find(-50, -50) == s_new); REQUIRE(P.used() == kPoolSlots);
+    // two tiles 4096 m apart share an entry: the newer takes it, the older is dropped
+    const int s_far = P.ensure(-50 + kTableN, -50, 501.0, ev, ch);
+    REQUIRE(P.find(-50, -50) == -1); REQUIRE(P.find(-50 + kTableN, -50) == s_far);
+    // faded: freed after kTileLife without a mark
+    REQUIRE(P.expire(501.0 + kTileLife - 1.0) < kPoolSlots);
+    REQUIRE(P.find(-50 + kTableN, -50) == s_far);
+    P.expire(501.0 + kTileLife + 1.0);
+    REQUIRE(P.used() == 0);
+    for (int t : P.table) REQUIRE(t == -1);
+}

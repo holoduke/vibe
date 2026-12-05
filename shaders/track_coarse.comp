@@ -1,0 +1,57 @@
+#version 460
+// [marks2 2026-12-05] Tyre tracks in the soil that stay in the WORLD (the owner: marks lost 32 m behind - one looks back
+// down a track, or drives a lap, and expects them still there; engine/soil_tracks.h "THE MARKS IN THE WORLD").
+// The soil's wear alone in world-anchored tiles of 64 m (256^2 texels of 25 cm), each in a layer of one R16F array
+// picture, found through the table (tile x, tile z, slot) by the tile's place mod 64 - post_fx.cpp keeps it (TilePool:
+// a tile gets a slot when a wheel first marks it, cleared then; freed when its marks have faded). Two modes:
+//   0  STAMP over the box round this frame's stamps (pc.a.xy its first world texel, pc.a.zw its size): the same
+//      capsules and the same wear a pass as the fine window (track_stamp.comp), a wheel at least a texel wide;
+//   1  FADE every layer by pc.b.z (soil_tracks.h fade_step - in steps a half float can hold).
+// Read by the ground (terrain_rm_pebbles.glsl track_soil, scene bindings 72, 73) and by track_stamp.comp, which fills
+// what re-enters the fine window from here.
+#include "track_soil.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, r16f) uniform image2DArray u_pool;
+struct Stamp { vec4 seg; vec4 par; };   // (track_stamp.comp: seg xz + the way back; par x radius, z the wear a pass)
+layout(std430, set = 0, binding = 1) readonly buffer Stamps {
+    vec4 head;          // (track_stamp.comp)
+    vec4 org;
+    vec4 flags;         // z: all the stamps (head.x: those for the fine window only - they come first)
+    Stamp s[];
+} st;
+layout(std430, set = 0, binding = 2) readonly buffer TrkTable { ivec4 e[]; } trk_table;
+layout(push_constant) uniform PC {
+    ivec4 a;            // STAMP: the box's first world texel (x, z), its size
+    vec4  b;            // x: mode, z: FADE's factor
+} pc;
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (pc.b.x > 0.5) {
+        if (id.x >= 256 || id.y >= 256) return;
+        imageStore(u_pool, id, vec4(imageLoad(u_pool, id).x * pc.b.z));
+        return;
+    }
+    if (id.x >= pc.a.z || id.y >= pc.a.w) return;
+    ivec2 w = pc.a.xy + id.xy;
+    vec2 p = (vec2(w) + 0.5) * kTrkTileTexel;
+    ivec2 t = trk_tile(p);
+    int slot = trk_tile_slot(trk_table.e[trk_table_index(t)], t);
+    if (slot < 0) return;
+    ivec3 q = ivec3(w - t * 256, slot);
+    float W = imageLoad(u_pool, q).x, W0 = W;
+    int n = int(st.flags.z + 0.5);
+    for (int i = 0; i < n; ++i) {
+        if (st.s[i].par.z <= 0.0) continue;
+        vec2 a = st.s[i].seg.xy, ab = -st.s[i].seg.zw;
+        float h = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+        float d = length(p - (a + ab * h));
+        float r = max(st.s[i].par.x, kTrkTileTexel);
+        if (d < r) {
+            float L = length(ab);
+            W += st.s[i].par.z * smoothstep(r, r * 0.45, d) * L / (L + 2.0 * r);
+        }
+    }
+    if (W != W0) imageStore(u_pool, q, vec4(min(W, 6.0)));
+}

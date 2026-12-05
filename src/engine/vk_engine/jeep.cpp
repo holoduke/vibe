@@ -2701,6 +2701,14 @@ void VulkanEngine::jeep_after_sim(float dt) {
     player_.position = J.cam_pos + shake - (player_.eye_position() - player_.position);
     player_.velocity = J.st.velocity;
     player_.on_ground = true;
+    // [marks2 2026-12-05] VIBE_TEST_JEEP_CAM_AT=<x>,<y>,<z>,<yaw>,<pitch>: while the car stands (after its test route), the view stands there (world, radians - tests: a whole lap's tyre marks from above)
+    if (static const char* ca = std::getenv("VIBE_TEST_JEEP_CAM_AT"); ca && glm::length(J.st.velocity) < 0.3f && frame_number_ > 600) {
+        float x = 0.0f, y = 0.0f, z = 0.0f, yw = 0.0f, pt = 0.0f;
+        if (std::sscanf(ca, "%f,%f,%f,%f,%f", &x, &y, &z, &yw, &pt) == 5) {
+            player_.yaw = yw; player_.pitch = pt;
+            player_.position = glm::vec3(x, y, z) - (player_.eye_position() - player_.position);
+        }
+    }
     prev_player_position_ = player_.position;
 }
 

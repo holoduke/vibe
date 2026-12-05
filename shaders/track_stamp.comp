@@ -19,13 +19,18 @@ layout(set = 0, binding = 0) uniform sampler2D u_prev;        // (depth, rim, we
 layout(set = 0, binding = 1, rg16f) uniform writeonly image2D o_depth;   // (x: the snow's depth, y: the soil's wear)
 struct Stamp { vec4 seg; vec4 par; };   // seg: xz, the way back this frame (xz); par: x radius (m), y depth (m), z the soil's wear a pass
 layout(std430, set = 0, binding = 2) readonly buffer Stamps {
-    vec4 head;          // x: stamps, y: decay this frame, z: metres a texel, w: texels a side
+    vec4 head;          // x: stamps for this window (the nearest come first; flags.z all - track_coarse.comp), y: decay this frame, z: metres a texel, w: texels a side
     vec4 org;           // xy: this frame's window corner (world x, z), zw: the frame before's
-    vec4 flags;         // x: 2 = show the tracks in colour (VIBE_TEST_TRACKS=2), y: the soil's decay this frame
+    vec4 flags;         // x: 2 = show the tracks in colour (VIBE_TEST_TRACKS=2), y: the soil's decay this frame, z: all the stamps (track_coarse.comp), w: 1 = the world's tiles are there
     Stamp s[];
 } st;
 #include "post_fx.glsl"
 layout(std430, set = 0, binding = 3) buffer PostFxB { PostFxData d; } pfx;
+// [marks2 2026-12-05] the soil's wear in the world (track_coarse.comp: world-anchored tiles, their table): what re-enters this
+// window is taken from it, so ruts the window had left behind are there again when one comes back to them
+#include "track_soil.glsl"
+layout(set = 0, binding = 4) uniform sampler2DArray u_trk_pool;
+layout(std430, set = 0, binding = 5) readonly buffer TrkTable { ivec4 e[]; } trk_table;
 
 void main() {
     ivec2 t = ivec2(gl_GlobalInvocationID.xy);
@@ -40,6 +45,10 @@ void main() {
         vec4 pv = texelFetch(u_prev, pt, 0);
         D = pv.x * st.head.y;
         W = pv.z * st.flags.y;
+    } else if (st.flags.w > 0.5) {
+        ivec2 tl = trk_tile(w);
+        int slot = trk_tile_slot(trk_table.e[trk_table_index(tl)], tl);
+        if (slot >= 0) W = trk_tile_wear(u_trk_pool, slot, tl, w);
     }
     int n = int(st.head.x + 0.5);
     for (int i = 0; i < n; ++i) {

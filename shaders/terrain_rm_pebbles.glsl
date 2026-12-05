@@ -234,6 +234,8 @@ void foot_bounds_init() {
 // the player whose corner track_stamp.comp writes into the post-effects block. (depth, rim) m.
 #include "post_fx.glsl"
 layout(set = 0, binding = 55) uniform sampler2D u_tracks;
+layout(set = 0, binding = 72) uniform sampler2DArray u_trk_pool;                          // [marks2 2026-12-05] the soil's wear in the world's tiles (track_coarse.comp)
+layout(std430, set = 0, binding = 73) readonly buffer TrkTable { ivec4 e[]; } trk_table;   // ... and which tile is in which layer
 layout(std430, set = 0, binding = 59) readonly buffer PfxTrkB { PostFxData d; } pfx_trk;
 vec2 track_dr(vec2 p) {
 #ifdef VIBE_BAKE
@@ -254,12 +256,20 @@ vec2 track_soil(vec2 p) {
     return vec2(0.0);
 #else
     if (pfx_trk.d.trk_on < 0.5) return vec2(0.0);
+    // [marks2 2026-12-05] beyond the fine window, the world's tiles (track_coarse.comp: 64 m tiles of 25 cm texels, the wear
+    // alone, no rim): the marks stay in the world for their fade time; near the fine window's edge the two are blended
+    float dc = 0.0;
+    {
+        ivec2 tl = trk_tile(p);
+        int slot = trk_tile_slot(trk_table.e[trk_table_index(tl)], tl);
+        if (slot >= 0) dc = track_soil_depth(trk_tile_wear(u_trk_pool, slot, tl, p));
+    }
     vec2 uv = (p - vec2(pfx_trk.d.trk_x, pfx_trk.d.trk_z)) * (1.0 / 64.0);
-    if (any(lessThan(uv, vec2(0.004))) || any(greaterThan(uv, vec2(0.996)))) return vec2(0.0);
+    if (any(lessThan(uv, vec2(0.004))) || any(greaterThan(uv, vec2(0.996)))) return vec2(dc, 0.0);
     vec2 wr = textureLod(u_tracks, uv, 0.0).zw;
     // (the window's last 2 m fade out: the ruts do not end on a ruled line where the window has moved on)
-    float e = min(min(uv.x, uv.y), 1.0 - max(uv.x, uv.y)) * 64.0;
-    return vec2(track_soil_depth(wr.x), wr.y) * smoothstep(0.3, 2.0, e);
+    float e = smoothstep(0.3, 2.0, min(min(uv.x, uv.y), 1.0 - max(uv.x, uv.y)) * 64.0);
+    return vec2(mix(dc, track_soil_depth(wr.x), e), wr.y * e);
 #endif
 }
 float foot_prints(vec2 p);

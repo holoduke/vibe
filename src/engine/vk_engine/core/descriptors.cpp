@@ -105,7 +105,7 @@ void VulkanEngine::init_descriptors() {
         { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1 },
         // 2 originals (materials, prev_transforms) + 2 ReSTIR reservoirs
         // + 2 voxel SSBOs (brick atlas + shape directory, bindings 24/25).
-        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 13 },     // (+3: the bounce-light cache's buffers for the ground pass, 69..71 - radiance_cache.cpp)
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 14 },     // (+1: the soil's tracks' tile table, 73 - post_fx.cpp)     // (+3: the bounce-light cache's buffers for the ground pass, 69..71 - radiance_cache.cpp)
         //     // + the bone palette (33), the post-effects block (59), the ground effects block (60), the light list (65)
         // SVGF GI denoiser storage images: 1 raw gi (binding 19) +
         // 2 history ping-pong (bindings 20, 21) +
@@ -130,7 +130,7 @@ void VulkanEngine::init_descriptors() {
         // +1 (now 11) for the terrain aux bake (curvature + sky-vis)
         // at binding 26 — AAA terrain Phases 4/5.
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            kTextureCount * 2 + 34 + 4 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + kSpomMaterialCount },      // (+1: the equipment kit's atlas, 68 - kit_atlas.cpp)      // (+1: the ground's cached sun visibility, 67 - ground_sun.cpp)      // (+1: the weather's shelter map, 66)      // (+1: the sea's projected grid, 62)     // (+1: the shallow-water solver, 54)      // (+1: the ground effects' capture, 61)      // + the water's cascades and ripple field (51..53, water_sim.cpp), the tracks (55), the fog volumes for the FX (56..58), the terrain's low-resolution march (34), its second low-resolution picture (36, 37)
+            kTextureCount * 2 + 34 + 4 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kSpomMaterialCount },      // (+1: the soil's tracks in the world, 72 - post_fx.cpp)      // (+1: the equipment kit's atlas, 68 - kit_atlas.cpp)      // (+1: the ground's cached sun visibility, 67 - ground_sun.cpp)      // (+1: the weather's shelter map, 66)      // (+1: the sea's projected grid, 62)     // (+1: the shallow-water solver, 54)      // (+1: the ground effects' capture, 61)      // + the water's cascades and ripple field (51..53, water_sim.cpp), the tracks (55), the fog volumes for the FX (56..58), the terrain's low-resolution march (34), its second low-resolution picture (36, 37)
     };
     VkDescriptorPoolCreateInfo pci{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -571,6 +571,19 @@ void VulkanEngine::init_descriptors() {
         x.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         x.descriptorCount = 1;
         x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        all_bindings.push_back(x);
+    }
+    // [marks2 2026-12-05] Bindings 72 + 73 (post_fx.cpp; shaders/track_coarse.comp, terrain_rm_pebbles.glsl track_soil): the
+    // soil's tyre tracks in the world - the wear in world-anchored 64 m tiles (an array picture) and the tiles' table.
+    {
+        VkDescriptorSetLayoutBinding x{};
+        x.binding = 72;
+        x.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        x.descriptorCount = 1;
+        x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+        all_bindings.push_back(x);
+        x.binding = 73;
+        x.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         all_bindings.push_back(x);
     }
     // The texture arrays (3 albedo, 4 normal, 12 relief heights) may be rewritten while frames are in
