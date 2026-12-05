@@ -136,3 +136,34 @@ TEST_CASE("tyre tracks in soil: a pass adds the same wear at any speed, a standi
     // they fade over minutes: a third of it left after ten
     REQUIRE(soil_tracks::wear_fade(3.0f, 600.0f) == Catch::Approx(3.0f / std::exp(1.0f)).margin(1e-3));
 }
+
+#include "engine/road_profile.h"
+
+TEST_CASE("a climb between two fixed levels: an even grade, eased, and the approach to a landing kept to its limit", "[roads][profile]") {
+    // the hospital's road: 8 m up over 52 m, eased over 6 m at each end
+    const float L = 52.0f, e = 6.0f, rise = 8.0f;
+    float steepest = 0.0f, prev = 0.0f;
+    for (float x = 0.25f; x <= L; x += 0.25f) {
+        const float y = rise * road_profile::eased_even(x, L, e);
+        steepest = std::max(steepest, (y - prev) / 0.25f);
+        REQUIRE(y >= prev - 1e-5f);                     // (never down)
+        prev = y;
+    }
+    REQUIRE(road_profile::eased_even(0.0f, L, e) == Catch::Approx(0.0f).margin(1e-6));
+    REQUIRE(road_profile::eased_even(L, L, e) == Catch::Approx(1.0f).margin(1e-5));
+    REQUIRE(steepest == Catch::Approx(rise / (L - e)).margin(0.005));      // 17.4 %
+    REQUIRE(steepest * 0.5f < 0.10f);                                       // (the probe's step: 10 cm in half a metre)
+    // (a smoothstep over the same way: 1.5 x the mean - 23 %, and the old road's over 70 % of it: 34 %)
+    REQUIRE(1.5f * rise / L > 0.20f);
+
+    // the castle lane's landing: points 8 m apart, the last two level at the gate's height, the lane below coming up
+    // 2.4 m in its last 22 m - a 26 % pitch before. Limited to 12 %: nothing steeper, the far points untouched.
+    std::vector<float> h = { 31.8f, 32.76f, 33.72f, 34.0f, 34.0f, 36.4f, 36.4f };
+    const std::vector<float> run(h.size() - 1, 8.0f);
+    std::vector<bool> fixed(h.size(), false); fixed[5] = fixed[6] = true;
+    road_profile::limit_to_fixed(h, run, fixed, 0.12f);
+    for (size_t i = 0; i + 1 < h.size(); ++i) REQUIRE(std::abs(h[i + 1] - h[i]) / 8.0f <= 0.12f + 1e-4f);
+    REQUIRE(h[0] == 31.8f); REQUIRE(h[1] == 32.76f); REQUIRE(h[2] == 33.72f);
+    REQUIRE(h[5] == 36.4f);
+    REQUIRE(h[4] == Catch::Approx(36.4f - 0.96f));
+}

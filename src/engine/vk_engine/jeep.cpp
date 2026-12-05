@@ -310,6 +310,29 @@ static bool hill_route(std::vector<glm::vec4>& route) {
     }
     return route.size() >= 4;
 }
+// [roads 2026-12-05] A stretch of one road line as a test drive's route, needing no traffic (VIBE_TEST_DRIVE=line:<line>:<from>:<to>[:<m/s>],
+// metres along the line as highway::point_on counts them; <to> below <from> drives it the other way - a ramp of the
+// interchange whose points run against its traffic). The car is put on its first point and holds <m/s> (default 25).
+// (legs one after another without a stop: "line:3:70000:70420/2:40000:40150" - a ramp and the road it runs into)
+static bool line_route(const std::string& spec, std::vector<glm::vec4>& route) {
+    if (spec.rfind("line:", 0) != 0) return false;
+    route.clear();
+    size_t at = 5;
+    while (at < spec.size()) {
+        const size_t slash = spec.find('/', at);
+        const std::string leg = spec.substr(at, slash == std::string::npos ? std::string::npos : slash - at);
+        int li = -1; float s0 = 0.0f, s1 = 0.0f, v = 25.0f;
+        if (std::sscanf(leg.c_str(), "%d:%f:%f:%f", &li, &s0, &s1, &v) < 3) return false;
+        const float dir = s1 >= s0 ? 1.0f : -1.0f;
+        for (float s = s0; dir * (s1 - s) >= 0.0f; s += 3.0f * dir) {
+            glm::vec3 p; glm::vec2 d;
+            if (highway::point_on(li, s, p, d)) route.push_back(glm::vec4(p, v));
+        }
+        if (slash == std::string::npos) break;
+        at = slash + 1;
+    }
+    return route.size() >= 4;
+}
 
 bool VulkanEngine::jeep_driving() const { return jeep_ && jeep_->driving; }
 
@@ -1619,21 +1642,24 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             // route and how high its body is over the route's surface, and at the end the worst of each.
             // (several routes one after another: "R1+R2+R3+R4" - the car is put at the start of each in turn)
             // ("hill": the hill track from the castle lane over its bridge up to the saddle - highway.cpp build_hill_track - at 8 m/s)
+            // ("line:<line>:<from>:<to>[:<m/s>]": a stretch of a road line, no traffic needed - line_route; VIBE_NO_NPC=1 then keeps the road clear)
             static const char* drv_all = std::getenv("VIBE_TEST_DRIVE");
             static std::string drv_list = drv_all ? drv_all : "", drv_name;
             static const char* drv = drv_all ? drv_name.c_str() : nullptr;
             static std::vector<glm::vec4> route; static bool placed = false, done = false; static size_t ri = 0;
             static float worst_off = 0.0f, dy_min = 1e9f, dy_max = -1e9f;
-            if (drv_all && npc_ && route.empty() && !done) {
+            static float jolt = 0.0f, vy_prev = 0.0f; static glm::vec3 jolt_at(0.0f);      // (the worst change of the body's vertical speed from one frame to the next: a bump)
+            static const bool lines_only = drv_all && std::string(drv_all).rfind("line:", 0) == 0 && std::string(drv_all).find("+R") == std::string::npos && std::string(drv_all).find("+h") == std::string::npos;
+            if (drv_all && (npc_ || lines_only) && route.empty() && !done) {
                 if (drv_list.empty()) done = true;
                 else {
                     const size_t plus = drv_list.find('+');
                     drv_name = drv_list.substr(0, plus); drv_list = plus == std::string::npos ? std::string() : drv_list.substr(plus + 1);
-                    drv = drv_name.c_str(); placed = false; ri = 0; worst_off = 0.0f; dy_min = 1e9f; dy_max = -1e9f;
+                    drv = drv_name.c_str(); placed = false; ri = 0; worst_off = 0.0f; dy_min = 1e9f; dy_max = -1e9f; jolt = 0.0f; vy_prev = 0.0f;
                 }
             }
-            if (drv_all && npc_ && route.empty() && !done) {
-                if (!(std::string(drv) == "hill" && hill_route(route)) && (!npc_->commute_route(drv, route) || route.size() < 4)) { log::warnf("[drive] no route through %s", drv); done = true; route.clear(); }
+            if (drv_all && (npc_ || lines_only) && route.empty() && !done) {
+                if (!(std::string(drv) == "hill" && hill_route(route)) && !line_route(drv_name, route) && (!npc_ || !npc_->commute_route(drv, route) || route.size() < 4)) { log::warnf("[drive] no route through %s", drv); done = true; route.clear(); }
             }
             if (drv && !route.empty() && !placed) {
                 const glm::vec2 t = glm::normalize(glm::vec2(route[3].x - route[0].x, route[3].z - route[0].z));
@@ -1647,6 +1673,24 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                     if (glm::distance(glm::vec2(route[k].x, route[k].z), glm::vec2(p.x, p.z)) < glm::distance(glm::vec2(route[ri].x, route[ri].z), glm::vec2(p.x, p.z))) ri = k;
                 const float off = glm::distance(glm::vec2(route[ri].x, route[ri].z), glm::vec2(p.x, p.z));
                 const float dy = p.y - route[ri].y;
+                if (ri > 2 && ri + 4 < route.size() && std::abs(J.st.velocity.y - vy_prev) > jolt) { jolt = std::abs(J.st.velocity.y - vy_prev); jolt_at = p; }
+                vy_prev = J.st.velocity.y;
+                // ([roads 2026-12-05] what stands in the way: rays forward from the bumper's height and the wheel's, 3 m;
+                //  a face that is no floor is logged - where, which way it looks, how high over the route - once a second)
+                {
+                    static int next_wall = 0;
+                    const glm::vec3 fw = glm::normalize(glm::vec3(f0.x, 0.0f, f0.z));
+                    for (float up : { 0.35f, 0.7f }) {
+                        if (frame_number_ < next_wall) break;
+                        const PhysicsWorld::RayHit rh = physics_->raycast_static(p + fw * 1.8f + glm::vec3(0.0f, up - 0.4f, 0.0f), fw, 3.0f);
+                        if (rh.hit && std::abs(rh.normal.y) < 0.6f) {
+                            log::infof("[drive] a wall ahead: at (%.2f, %.2f, %.2f), %.1f m off, looking (%.2f, %.2f, %.2f), %.2f m over the route's surface, %.1f m/s",
+                                       double(rh.position.x), double(rh.position.y), double(rh.position.z), double(rh.distance), double(rh.normal.x), double(rh.normal.y), double(rh.normal.z),
+                                       double(rh.position.y - route[ri].y), double(sp));
+                            next_wall = int(frame_number_) + 60;
+                        }
+                    }
+                }
                 if (frame_number_ % 6 == 0 && ri > 2 && ri + 4 < route.size()) { worst_off = std::max(worst_off, off); dy_min = std::min(dy_min, dy); dy_max = std::max(dy_max, dy); }
                 const size_t look = std::min(route.size() - 1, ri + size_t(1.5f + (5.0f + sp * 0.4f) / 3.0f));      // (a short look: on a ramp 4.6 m wide a long one cuts the bends)
                 const glm::vec2 f2 = glm::normalize(glm::vec2(f0.x, f0.z));
@@ -1662,7 +1706,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                     log::infof("[drive] at (%.1f, %.1f, %.1f) point %zu of %zu, %.2f m off the route, body %.2f m over its surface, %.1f m/s, on line %d", p.x, p.y, p.z, ri, route.size(), double(off), double(dy), double(sp), highway::on_line(p.x, p.z, p.y));
                 if (end && sp < 0.5f && !done) {
                     route.clear();          // (the next one, if there is one)
-                    log::infof("[drive] done with %s: the worst %.2f m off the route; the body %.2f .. %.2f m over its surface", drv, double(worst_off), double(dy_min), double(dy_max));
+                    log::infof("[drive] done with %s: the worst %.2f m off the route; the body %.2f .. %.2f m over its surface; the worst jolt %.2f m/s in a frame at (%.1f, %.1f, %.1f)", drv, double(worst_off), double(dy_min), double(dy_max), double(jolt), double(jolt_at.x), double(jolt_at.y), double(jolt_at.z));
                 }
             } else
             if (highway::nearest(p.x, p.z, 300.0f, d, h, s)) {

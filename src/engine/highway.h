@@ -139,6 +139,15 @@ bool slip_lane_at(float x, float z, float reach);
 int  on_line(float x, float z, float y);
 bool deck_of(int line, float x, float z, float& h);
 bool road_under(int line, float x, float z, float reach);
+// [roads 2026-12-05] For the road probe (vk_engine/places/bridges.cpp road_probe_log):
+// the surface of road `line` at (x, z) as its ground is made: the height of its NEAREST point less the cross-fall
+// there (a cut track's bed: its own camber) - not the point square across from a segment, which on the inside of a
+// bend on a grade lies metres along from it; false beyond its verge or where it has no ground (a flyover).
+bool line_surface(int line, float x, float z, float& h);
+// Where the ground at (x, z) is made from ANOTHER road than `line` (not a ramp): true, and that ground's surface - the
+// road nearest in its own measure, or at the castle lane's junction the highway's asphalt with the lane laid over it
+// (ground: "nothing of it inside the highway's asphalt, all of it 8 m on").
+bool other_paving(int line, float x, float z, float& h);
 // The length of the first line (the course), metres.
 float course_length();
 // Bridges: the stretches of the course over ground that is under water. No shelf is made

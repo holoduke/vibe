@@ -22,10 +22,12 @@
 #include "engine/world_places.h"
 #include "engine/prop_break.h"
 #include "engine/vk_engine/roadside_props.h"
+#include "engine/region_tile.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -484,6 +486,23 @@ void make_stations(glm::vec3 base, float wl) {
         }
         for (size_t i = 0; i < g_st.size(); ++i) for (size_t j = (i > 2 ? i - 2 : 0); j <= i + 2 && j < g_st.size(); ++j) g_mouth[j] |= rm[i];
     }
+    // [roads 2026-12-05] UNDER A FLYOVER: no lamp, rail or reflector post on that side. The interchange's flyovers pass
+    // over the course and run beside it a metre or two up; an 8 m lamp of the course stood through R3's and R4's decks
+    // and their cars struck its pole at 20 m/s ([drive] "a wall ahead" on the deck, the pole's box face).
+    {
+        auto deck_over = [](glm::vec3 q, float above) {
+            for (int li = 0; li < highway::line_count(); ++li) {
+                float h = 0.0f;
+                if (highway::line_is_ramp(li) && highway::deck_of(li, q.x, q.z, h) && h > q.y - 0.5f && h < q.y + above) return true;
+            }
+            return false;
+        };
+        for (size_t i = 0; i < g_st.size(); ++i) {
+            const St& s = g_st[i];
+            if (deck_over(s.p + s.sea * 6.5f, 1.5f)) g_mouth[i] |= 2;
+            if (deck_over(s.p - s.sea * kLampSide, kLampHigh + 0.5f) || deck_over(s.p - s.sea * (kLampSide - kLampArm), kLampHigh + 0.5f) || deck_over(s.p - s.sea * 6.7f, 1.6f)) g_mouth[i] |= 1;
+        }
+    }
     // The lamps: the station nearest the launch site, and 500 stations (2 km) either way along
     // the road (the course is a ring: counted round it).
     g_lamp.assign(g_st.size(), 0);
@@ -799,7 +818,8 @@ int road_chunk_of(uint32_t id) {
 }  // namespace roadside
 
 namespace { uint32_t g_serial = 0; }       // the chart the stretches are laid out in (globe::chart_serial)
-void road_probe_log(const std::function<float(float, float)>& drawn, const std::function<float(float, float)>& car);      // (bridges.cpp: VIBE_LOG_ROAD_PROBE)
+void road_probe_log(const std::function<float(float, float)>& drawn, const std::function<float(float, float)>& car,
+                    const std::function<std::string(float, float)>& explain);      // (bridges.cpp: VIBE_LOG_ROAD_PROBE)
 
 // The meshes of roadside chunk `id` (a stretch, a lane's wall, a cell of signs, a cell of the track's pieces).
 static void hw_build_chunk(int id, std::vector<game::LevelMesh>& lms, const globe::Ring& rg, const lane_edge::Ground& lane_ground) {
@@ -848,7 +868,23 @@ void VulkanEngine::hw_objects_poll() {
     if (static bool probed = false; !probed && std::getenv("VIBE_LOG_ROAD_PROBE") && globe::current().home) {
         probed = true;
         road_probe_log([&](float x, float z) { const float h = lane_ground(x, z); return h + raymarch_ground_relief(x, z, h, rt_.water_level); },
-                       [this](float x, float z) { return car_ground(x, z); });
+                       [this](float x, float z) { return car_ground(x, z); },
+                       [&](float x, float z) {
+                           // (what makes the ground there: the home tile or the formula, the land before the roads, the road's
+                           //  shelf, a region's stored ground, the close relief, a car's ground; the nearest road line)
+                           const float wl = rt_.water_level;
+                           const bool tile = !terrain_data_.heights.empty() && std::abs(x) < 1020.0f && std::abs(z) < 1020.0f;
+                           const float nat = world_ground_height_natural(x, z, wl, 9), wg = world_ground_height(x, z, wl, 9);
+                           const float lg = lane_ground(x, z), rel = raymarch_ground_relief(x, z, lg, wl), rd = region::ground_delta(x, z);
+                           float d = 0.0f, hh = 0.0f, s = 0.0f, dk = 0.0f; int li = -1;
+                           const bool nr = highway::nearest(x, z, 64.0f, d, hh, s, li);
+                           const bool on_dk = highway::deck(x, z, dk);
+                           char b[400];
+                           std::snprintf(b, sizeof(b), "%s land %.2f, formula %.2f (region %.2f), drawn %.2f + relief %.2f, car %.2f; nearest line %d d %.2f (x k %.2f m) h %.2f s %.0f; deck %s %.2f; distance %.2f",
+                                         tile ? "tile" : "formula", double(nat), double(wg), double(rd), double(lg), double(rel), double(car_ground(x, z)),
+                                         nr ? li : -1, double(d), nr ? double(d * highway::line_width(li)) : 0.0, double(hh), double(s), on_dk ? "yes" : "no", double(dk), double(highway::distance(x, z)));
+                           return std::string(b);
+                       });
     }
     if (!lane_edge::made()) {
         // (no wall across the castle car park's entrance: terrain.h kCastlePark)

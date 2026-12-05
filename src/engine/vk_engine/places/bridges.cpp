@@ -10,6 +10,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/highway.h"
 #include "engine/bridge_deck.h"
+#include "engine/cut_track.h"
 #include "engine/vk_engine/road_tone.h"
 #include "engine/terrain.h"
 #include "game/level.h"
@@ -18,6 +19,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <string>
 
 namespace vibe {
 
@@ -83,7 +85,7 @@ void VulkanEngine::place_bridges() {
         quad(m, c - ay - ax - az, c - ay - ax + az, c - ay + ax + az, c - ay + ax - az, -ay, u0, glm::vec2(u2.x, u1.x));
     };
     struct St { glm::vec3 p; glm::vec3 t, r; float s; };
-    const float cf = highway::cross_fall(highway::kPaved);            // the asphalt's edge lies this far under the crown
+    const float cf_road = highway::cross_fall(highway::kPaved);       // the asphalt's edge lies this far under the crown
     for (int b = 0; b < nb; ++b) {
         float s0 = 0.0f, s1 = 0.0f;
         int line = 0;
@@ -99,6 +101,9 @@ void VulkanEngine::place_bridges() {
         const bool  lane = wk < 0.75f;
         const bool  cut = std::abs(wk - highway::kCutK) < 0.005f;      // (the hill track's: a plain concrete deck - no asphalt, no paint)
         const float kPave = highway::kPaved * wk;
+        // [roads 2026-12-05] (a cut track's deck falls as its bed does - cut_track::fall, highway::deck: with the highway's 2 %
+        //  its edge lay 4 cm under the track's bed where the deck runs onto the land)
+        const float cf = cut ? cut_track::fall(kPave, wk) : cf_road;
         const float kHalf = kPave + (lane ? 0.55f : 1.1f);
         const float kWeb0 = kHalf * 0.5f, kWeb1 = kHalf * 0.36f, kDeep = lane ? 1.35f : 2.25f;
         auto point_along = [&](float s, glm::vec3& p, glm::vec2& d) { return highway::point_on(line, s, p, d); };
@@ -247,7 +252,8 @@ void VulkanEngine::place_bridges() {
 //   * what a car's wheel stands on (`car`: car_ground, and the deck of the line it is on) from one half metre to
 //     the next along both wheel tracks - a step, a dip or a ledge ("[probe] ... step").
 // Each finding is a stretch of road (merged within 8 m) with its worst value and where that is.
-void road_probe_log(const std::function<float(float, float)>& drawn, const std::function<float(float, float)>& car) {
+void road_probe_log(const std::function<float(float, float)>& drawn, const std::function<float(float, float)>& car,
+                    const std::function<std::string(float, float)>& explain) {
     if (!highway::ready()) return;
     int loop = -1, access = -1;
     highway::track_lines(loop, access);
@@ -258,14 +264,15 @@ void road_probe_log(const std::function<float(float, float)>& drawn, const std::
         if (P.size() < 2) continue;
         const float k = highway::line_width(li);
         const bool ramp = highway::line_is_ramp(li);
-        struct Run { float s0 = -1e9f, s1 = -1e9f, worst = 0.0f; glm::vec3 at{0.0f}; };
+        struct Run { float s0 = -1e9f, s1 = -1e9f, worst = 0.0f; glm::vec3 at{0.0f}; glm::vec2 from{0.0f}; float hc = 0.0f, surf = 0.0f; };
         std::vector<Run> land, step;
-        auto note = [](std::vector<Run>& v, float s, float val, glm::vec3 at) {
-            if (v.empty() || s - v.back().s1 > 8.0f) v.push_back({ s, s, val, at });
+        auto note = [](std::vector<Run>& v, float s, float val, glm::vec3 at, glm::vec2 from = glm::vec2(0.0f), float hc = 0.0f, float surf = 0.0f) {
+            if (v.empty() || s - v.back().s1 > 8.0f) v.push_back({ s, s, val, at, from, hc, surf });
             Run& r = v.back(); r.s1 = s;
-            if (val > r.worst) { r.worst = val; r.at = at; }
+            if (val > r.worst) { r.worst = val; r.at = at; r.from = from; r.hc = hc; r.surf = surf; }
         };
         float s = 0.0f, prev_c[2] = { 1e30f, 1e30f };
+        glm::vec2 prev_q[2] = { glm::vec2(0.0f), glm::vec2(0.0f) };
         for (size_t i = 0; i + 1 < P.size(); ++i) {
             const glm::vec3 a = P[i], b = P[i + 1];
             const glm::vec2 ab(b.x - a.x, b.z - a.z);
@@ -280,11 +287,16 @@ void road_probe_log(const std::function<float(float, float)>& drawn, const std::
                 if (std::fmod(u, 1.0f) < 0.25f)
                     for (float o = -highway::kPaved * k + 0.3f; o <= highway::kPaved * k - 0.3f; o += 0.5f) {
                         const glm::vec2 q = c + r * o;
+                        // (the road's surface: a deck where there is one; else the line's ground as it is made - from its NEAREST point,
+                        //  not the one square across, which on the inside of a bend on a grade lies metres along; and where the
+                        //  ground there is another road's - its asphalt, a junction's mouth - that road's: highway.h other_paving)
                         float surf = hc - highway::cross_fall(std::abs(o) / k), dh = 0.0f;
                         if (highway::deck(q.x, q.y, dh)) surf = dh;
                         else if (ramp && highway::deck_of(li, q.x, q.y, dh)) surf = dh;
+                        else if (highway::other_paving(li, q.x, q.y, dh)) surf = dh;
+                        else if (highway::line_surface(li, q.x, q.y, dh)) surf = dh;
                         const float g = drawn(q.x, q.y);
-                        if (g - surf > 0.06f) note(land, s, g - surf, glm::vec3(q.x, g, q.y));
+                        if (g - surf > 0.06f) note(land, s, g - surf, glm::vec3(q.x, g, q.y), q, hc, surf);
                     }
                 // (a wheel's ground along both tracks, 0.8 m either side of the line)
                 for (int w = 0; w < 2; ++w) {
@@ -292,8 +304,8 @@ void road_probe_log(const std::function<float(float, float)>& drawn, const std::
                     float g = car(q.x, q.y), dh = 0.0f;
                     if (highway::deck_of(li, q.x, q.y, dh) && std::abs(dh - hc) < 1.0f) g = std::max(g, dh);
                     if (std::abs(g - hc) > 3.0f) { prev_c[w] = 1e30f; continue; }      // (not on this road: another level, a gap in the data)
-                    if (prev_c[w] < 1e29f && std::abs(g - prev_c[w]) > 0.10f) note(step, s, std::abs(g - prev_c[w]), glm::vec3(q.x, g, q.y));
-                    prev_c[w] = g;
+                    if (prev_c[w] < 1e29f && std::abs(g - prev_c[w]) > 0.10f) note(step, s, std::abs(g - prev_c[w]), glm::vec3(q.x, g, q.y), prev_q[w], hc, prev_c[w]);
+                    prev_c[w] = g; prev_q[w] = q;
                 }
             }
         }
@@ -301,9 +313,15 @@ void road_probe_log(const std::function<float(float, float)>& drawn, const std::
         log::infof("[probe] line %d (width %.3f%s, %zu points): %zu stretches with land over the road, %zu with a step under a wheel",
                    li, double(k), ramp ? ", a ramp" : "", P.size(), land.size(), step.size());
         for (const Run& q : land)
+            {
             log::infof("[probe]   line %d %6.0f .. %6.0f m: land over the road by %.2f m at (%.1f, %.2f, %.1f)", li, double(q.s0), double(q.s1), double(q.worst), double(q.at.x), double(q.at.y), double(q.at.z));
+            if (explain) log::infof("[probe]     the line %.2f, the road's surface %.2f; there: %s", double(q.hc), double(q.surf), explain(q.at.x, q.at.z).c_str());
+        }
         for (const Run& q : step)
+            {
             log::infof("[probe]   line %d %6.0f .. %6.0f m: step under a wheel %.2f m at (%.1f, %.2f, %.1f)", li, double(q.s0), double(q.s1), double(q.worst), double(q.at.x), double(q.at.y), double(q.at.z));
+            if (explain) log::infof("[probe]     the line %.2f; from (%.1f, %.1f) at %.2f: %s; to: %s", double(q.hc), double(q.from.x), double(q.from.y), double(q.surf), explain(q.from.x, q.from.y).c_str(), explain(q.at.x, q.at.z).c_str());
+        }
     }
     for (int b = 0; b < highway::span_count(); ++b) {
         int line = 0; float s0 = 0.0f, s1 = 0.0f;

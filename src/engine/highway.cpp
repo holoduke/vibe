@@ -1,5 +1,6 @@
 #include "engine/highway.h"
 #include "engine/bridge_deck.h"
+#include "engine/road_profile.h"
 
 #include "engine/terrain.h"
 #include "engine/airfield.h"      // (the airfield's mouth on the coast road: kGateX, kGateZ)
@@ -398,10 +399,15 @@ void build_castle_lane(float wl) {
         const float d = glm::distance(pts[i], j0);
         hs[i] = glm::mix(y0 - cross_fall(std::min(d, kVerge)), hs[i], sstep(6.0f, 40.0f, d));
     }
-    // (a landing: the last metres before the gate are level - a car does not come into a car park off a ramp)
-    for (size_t i = 0; i < m; ++i) {
-        const float d = glm::distance(pts[i], pts[m - 1]);
-        if (d < 22.0f) hs[i] = glm::mix(hs[m - 1], hs[i], sstep(8.0f, 22.0f, d));
+    // (a landing: the last 8 m before the gate are level - a car does not come into a car park off a ramp. [roads
+    //  2026-12-05] And the way up to it no steeper than 12 %: it was mixed to the gate's level over the 14 m before
+    //  the landing, and where the lane came up from lower down that was a pitch of 26 % - a step under a wheel 17 m
+    //  from the gate, [probe]. Now limits run back from the landing, 12 cm a metre, and the lane keeps within them.)
+    {
+        std::vector<float> run(m, 0.0f);
+        std::vector<bool> fixed(m, false);
+        for (size_t i = 0; i < m; ++i) { if (glm::distance(pts[i], pts[m - 1]) < 8.0f) { fixed[i] = true; hs[i] = hs[m - 1]; } if (i + 1 < m) run[i] = glm::distance(pts[i], pts[i + 1]); }
+        road_profile::limit_to_fixed(hs, run, fixed, 0.12f);      // (12 %: under the 14 % the lane keeps everywhere, so it changes nothing but the approach)
     }
     Line L;
     L.k = kLaneWidth;
@@ -679,8 +685,13 @@ void build_south_highway(float wl) {
             const glm::vec2 dir = (g3 - q) / len;
             Line S;
             S.k = 3.0f / kPaved;                         // 6 m of asphalt: two narrow lanes
+            // ([roads 2026-12-05] the climb spread over the whole way at an even grade, eased in and out over 6 m: the
+            //  smoothstep over its first 70 % put half as much again into the middle - the plot lies 4 - 8 m over the
+            //  highway here, and the road pitched up to 34 % half way, [probe])
+            const float e = std::min(6.0f, 0.25f * (len - 7.0f));
+            auto even = [&](float d) { return road_profile::eased_even(d - 7.0f, len - 7.0f, e); };
             for (float d = 7.0f; d < len + 0.01f; d += 4.0f) {
-                const float y = glm::mix(hs[hi] - cross_fall(std::min(d, kVerge)), kTowerH + 0.06f, sstep(7.0f, std::max(len - 14.0f, 12.0f), d));
+                const float y = glm::mix(hs[hi] - cross_fall(std::min(d, kVerge)), kTowerH + 0.06f, even(d));
                 S.p.push_back(glm::vec3(q.x + dir.x * d, y, q.y + dir.y * d));
             }
             S.p.push_back(glm::vec3(g3.x, kTowerH + 0.06f, g3.y));
@@ -1089,7 +1100,13 @@ void build_hill_track(float wl) {
     }
     const size_t m = pts.size();
     std::vector<float> hn(m);
-    const float y0 = la.h - cross_fall(kVerge);                  // (the lane's shelf beside its asphalt)
+    // (at the lane's crown - [roads 2026-12-05] not its shelf's outer edge, 23 cm lower: within 14 m of the bridge the
+    //  ground is read from the field's 4 m texels as the shader reads it, and the texels of the lane - its crown, its
+    //  asphalt - lifted the track's first metres 0.1 - 0.2 m over its own line and over the bridge's deck that starts
+    //  there: the deck lay buried in the mouth. The track's line starts where the texels put the land - measured
+    //  ([probe] line 12 at 0 m): from the shelf's edge the deck's first metre was 0.19 m under the land, from the
+    //  asphalt's edge 0.11, 3 cm under the crown 0.07.)
+    const float y0 = la.h;
     const float straight = glm::distance(a0, a1);
     const float y1 = Hn(a1);
     float s = 0.0f;
@@ -1226,6 +1243,13 @@ void build_interchange(size_t ji, glm::vec2 w, float wl) {
             u0 = a0; u1 = a1;
             for (size_t i = 1; i < n; ++i) u[i] = u[i - 1] + glm::distance(P[i], P[i - 1]);
         }
+        // [roads 2026-12-05] Where a ramp lies on the south highway's asphalt (its lip, the 14 m where it becomes or leaves a
+        // lane of it) it climbs nothing: R4's climb to the course began 120 m before its crossing less 30, and that is
+        // ON the lip - 0.27 m over the highway where the two lanes meet, a hump under R1's wheels beside it and a step of
+        // 0.16 m where the ramp's shelf gave way to the highway's ([probe] line 2 at its start; "the R1 jolt").
+        // (R4's only: R3 flies OVER the highway's first metres - with this its deck sagged where it crossed them, a step of
+        //  0.29 m in its points: [probe] line 6 at 325 m, the car thrown at 20 m/s)
+        auto on_B = [&](const LineNear& b) { return r != 2 ? 0.0f : (1.0f - sstep(kLaneC + 1.0f, 12.0f, b.d)) * (1.0f - sstep(S0 + 20.0f, S0 + 40.0f, b.s)); };      // (by the highway's first metres only: R3 comes down into it 285 m on)
         Line L;
         L.k = kRampK;
         L.ramp = true;
@@ -1237,7 +1261,15 @@ void build_interchange(size_t ji, glm::vec2 w, float wl) {
             // (on a road's shelf: 4 cm over its crown - the sheet then clears the shelf's fall from edge to edge)
             const float on_shelf = 1.0f - sstep(9.0f, 14.0f, dmin);
             float y = (a.h * wa + b.h * wb) / (wa + wb) + 0.04f * on_shelf - (1.0f - on_shelf) * cross_fall(std::min(dmin, kVerge)) * (1.0f - sstep(10.0f, 25.0f, dmin));
-            if (r >= 2) y += kUp * sstep(u0 - 150.0f, u0, u[i]) * (1.0f - sstep(u1, u1 + 150.0f, u[i]));
+            // ([roads 2026-12-05] ON THE LIP - R1's and R4's 14 m that are a lane of the highway - the ground is the ramp's
+            //  where it is the nearest road, from 2.2 m to the asphalt's edge: there its crown falls 4.8 % either way (its
+            //  width class) over a highway that falls 2 % outwards, and behind the highway's first point (the nose between
+            //  R1 and R4) its inner edge meets the highway's crown. 4 cm over the crown it stood 0.09 m over the highway's
+            //  surface at its middle ([probe] line 2 at its start); 3 cm under it, its inner edge was a step of 0.13 m.
+            //  At the crown's own height: 6 cm at most either way.)
+            const float lip = (1.0f - sstep(kLaneC + 0.5f, kLaneC + 2.5f, b.d)) * (1.0f - sstep(S0 + 14.0f, S0 + 24.0f, b.s));
+            y = glm::mix(y, b.h, lip);
+            if (r >= 2) y += kUp * sstep(u0 - 150.0f, u0, u[i]) * (1.0f - sstep(u1, u1 + 150.0f, u[i])) * (1.0f - on_B(b));
             L.p.push_back(glm::vec3(P[i].x, y, P[i].y));
         }
         finish_line(L, kSouthS0 + 30000.0f + 3000.0f * float(r));
@@ -1248,8 +1280,8 @@ void build_interchange(size_t ji, glm::vec2 w, float wl) {
         {
             std::vector<uint8_t> f(n, 0);
             for (size_t i = 0; i < n; ++i) {
-                const float up = r >= 2 ? kUp * sstep(u0 - 150.0f, u0, u[i]) * (1.0f - sstep(u1, u1 + 150.0f, u[i])) : 0.0f;
                 const LineNear a = line_near(H, P[i]), b = line_near(B, P[i]);
+                const float up = r >= 2 ? kUp * sstep(u0 - 150.0f, u0, u[i]) * (1.0f - sstep(u1, u1 + 150.0f, u[i])) * (1.0f - on_B(b)) : 0.0f;
                 const float dmin = std::min(a.d, b.s < S0 + 1.0f ? 1e9f : b.d);          // (beside a road: not end to end with it)
                 // (the land under it: a road's shelf within 9 m of that road, else the land as it lay. Beside the south
                 //  highway the rule was "a deck wherever it is up and a road is within 20 m": the deck ran into the
@@ -2214,7 +2246,40 @@ bool deck(float x, float z, float& h) {
     if (!nearest(x, z, 8.0f, d, h0, s, li) || !in_deck(uint32_t(li), s)) return false;      // (with its overrun onto the land: in_deck)
     const float ad = std::abs(d), k = g_lines[size_t(li)].k;
     if (ad > (kPaved * k + (k < 0.75f ? 0.55f : 1.1f)) / k) return false;          // (the deck's half width: bridges.cpp)
-    h = h0 - cross_fall(std::min(ad, kPaved)) + (ad > kPaved ? 0.15f : 0.0f);
+    // (a cut track's deck - the hill track's bridge - falls with the track's own camber, as its bed does: cut_track::fall;
+    //  with the highway's 2 % its edge lay 4 cm under the bed where the deck runs onto the land - bridges.cpp keeps in step)
+    const bool cut = std::abs(k - kCutK) < 0.005f;
+    h = h0 - (cut ? cut_track::fall(std::min(ad, kPaved) * k, k) : cross_fall(std::min(ad, kPaved))) + (ad > kPaved ? 0.15f : 0.0f);
+    return true;
+}
+
+bool line_surface(int line, float x, float z, float& h) {
+    if (!ready() || line < 0 || size_t(line) >= g_lines.size()) return false;
+    const auto it = g_grid.find(cell_key(int(std::floor(x / kCell)), int(std::floor(z / kCell))));
+    if (it == g_grid.end()) return false;
+    Hit best;
+    for (uint32_t key : it->second) if (int(key >> 20) == line) test_segment(glm::vec2(x, z), key >> 20, key & 0xFFFFFu, best);
+    if (best.d2 > kVerge * kVerge) return false;
+    float d = 0.0f, h0 = 0.0f, s = 0.0f;
+    resolve(g_lines, glm::vec2(x, z), best, d, h0, s);
+    const float k = g_lines[size_t(line)].k, ad = std::abs(d);
+    h = h0 - (std::abs(k - kCutK) < 0.005f ? cut_track::fall(ad * k, k) : cross_fall(ad));
+    return true;
+}
+
+bool other_paving(int line, float x, float z, float& h) {
+    if (!ready()) return false;
+    // (the castle lane's junction: ground() lays the lane over the highway's ground, all of it only 8 m past the asphalt -
+    //  for the highway's own asphalt there too: in the mouth the lane is the nearest line, but the ground is the highway's)
+    if (g_jn.on && (line == g_jn.line || line == 0)) {
+        const glm::vec2 uv = jn_uv(x, z, g_jn);
+        if (uv.x > kJnU0 && uv.x < 41.0f && std::abs(uv.y) < kJnV) { h = ground(world_ground_height_natural(x, z, g_wl, 9), x, z); return true; }
+    }
+    // (elsewhere the ground is made from the road nearest in its own measure: where that is another road, its surface)
+    float d = 0.0f, h0 = 0.0f, s = 0.0f; int li = -1;
+    if (!nearest(x, z, kVerge, d, h0, s, li) || li < 0 || li == line || g_lines[size_t(li)].ramp) return false;
+    const float k = g_lines[size_t(li)].k, ad = std::abs(d);
+    h = h0 - (std::abs(k - kCutK) < 0.005f ? cut_track::fall(ad * k, k) : cross_fall(ad));
     return true;
 }
 
@@ -2270,7 +2335,7 @@ bool deck_of(int line, float x, float z, float& h) {
     const Line& L = g_lines[size_t(line)];
     if (L.fly.empty()) return false;
     const glm::vec2 q(x, z);
-    float best = 1e30f; bool found = false;
+    float best = 1e30f; bool found = false; size_t best_i = 0;
     // (a ramp's stretches - sheet, flyover, sheet - each run from one of its points to another: the piece between the last
     //  point of one and the first of the next belonged to neither. The car's ground had a hole 4 m long there - the
     //  wheels dropped 0.5 m between a sheet and a flyover's deck, "invisible walls" (2026-12-05, [probe]). A piece
@@ -2279,17 +2344,38 @@ bool deck_of(int line, float x, float z, float& h) {
     for (size_t i = 0; i + 1 < L.p.size(); ++i) {
         if (!deck_seg(i) && !(i > 0 && i + 2 < L.p.size() && deck_seg(i - 1) && deck_seg(i + 1))) continue;
         const glm::vec2 a(L.p[i].x, L.p[i].z), ab = glm::vec2(L.p[i + 1].x, L.p[i + 1].z) - a;
-        if (std::abs(q.x - a.x) > 16.0f || std::abs(q.y - a.y) > 16.0f) continue;
+        // (the quick reject against the piece's whole box, not its first point: a flyover's straight pieces are longer than
+        //  16 m, and past 16 m from one's start it was skipped - the next piece's end, clamped, stood a step of 0.3 m
+        //  higher up the grade: R3's car was thrown into the parapet, 2026-12-05 [drive])
+        const glm::vec2 lo = glm::min(a, a + ab), hi = glm::max(a, a + ab);
+        if (q.x < lo.x - 16.0f || q.x > hi.x + 16.0f || q.y < lo.y - 16.0f || q.y > hi.y + 16.0f) continue;
         const float tt = std::clamp(glm::dot(q - a, ab) / std::max(glm::dot(ab, ab), 1e-6f), 0.0f, 1.0f);
         const glm::vec2 dv = q - (a + ab * tt);
         const float d2 = glm::dot(dv, dv);
-        if (d2 < best) { best = d2; h = glm::mix(L.p[i].y, L.p[i + 1].y, tt); found = true; }
+        if (d2 < best) { best = d2; best_i = i; h = glm::mix(L.p[i].y, L.p[i + 1].y, tt); found = true; }
     }
     if (!found) return false;
     const float ad = std::sqrt(best);
     if (ad > kPaved * L.k + 0.55f) return false;         // (the deck's half width: bridges.cpp)
-    h -= cross_fall(std::min(ad / L.k, kPaved)) * L.k;
+    // (a sheet lies on the land the formula makes, and where the main road is the nearest that land is the main road's:
+    //  the sheet is no ground of its own over that road's asphalt. Its edge stood over B's lanes where the ramps leave
+    //  and join it, and a car on B taken as on the ramp (on_line) struck it, 2026-12-05 [drive]. A flyover's deck stays.)
+    // (the fall as bridges.cpp draws the deck and the ground makes the ramp's shelf: cross_fall of the offset in the
+    //  ramp's own measure - [roads 2026-12-05] it was that times the width class, 6 cm over both at the edge: where the
+    //  car's ground took the ramp's deck in or left it out (on_line changing at a gore) the wheels met a 10 cm edge)
+    h -= cross_fall(std::min(ad / L.k, kPaved));
     if (!L.sheet.empty()) h += 0.05f;                   // (a sheet lies this far over its line: bridges.cpp)
+    if (!L.fly[best_i]) {
+        // (only where it lies ON that road's asphalt, within a wheel's step of its surface: beside the course, climbing,
+        //  a sheet stands up to 0.9 m over the course's edge and its shelf, and there it IS the ground - without it the
+        //  wheel dropped off it, [probe] line 5 at 122 m. Between the two, from 6 to 20 cm over, it goes over from one to
+        //  the other: no edge anywhere.)
+        float d = 0.0f, h0 = 0.0f, s = 0.0f; int li = -1;
+        if (nearest(x, z, kVerge, d, h0, s, li) && li >= 0 && li != line && !g_lines[size_t(li)].ramp && std::abs(d) < kPaved) {
+            const float road = h0 - cross_fall(std::abs(d));
+            h = glm::mix(road, h, sstep(0.06f, 0.20f, h - road));
+        }
+    }
     return true;
 }
 int on_line(float x, float z, float y) {
