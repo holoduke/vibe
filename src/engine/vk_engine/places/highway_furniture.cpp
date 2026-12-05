@@ -856,6 +856,12 @@ struct HwBuilt {
 namespace {
 std::future<HwBuilt> g_hw_job;             // (the chunk being made)
 HwBuilt* g_hw_ready = nullptr;             // (hw_chunk_remake takes this one when its id matches)
+// (2026-12-05: a chunk made again because something in it broke - roadside_break.cpp - was made whole on the frame
+//  thread, its levels of detail too: a new mesh, so the LOD cache missed and simplified it there - 35 - 83 ms frames
+//  when a car took down a sign or a lamp. Now it is made at once WITHOUT levels (the car is beside it: drawn whole costs
+//  nothing there) and queued here; the worker makes it again with its levels and that one takes its place.)
+std::vector<int> g_hw_relod;
+int g_hw_relod_job = -1;                    // (the chunk the worker is making again for its levels)
 }
 static HwBuilt hw_build_async(int id, globe::Ring rg, lane_edge::Ground lane_ground, std::shared_ptr<const prop_break::Session> view,
                               uint32_t serial, uint32_t gen) {
@@ -875,8 +881,8 @@ static HwBuilt hw_build_async(int id, globe::Ring rg, lane_edge::Ground lane_gro
         game::LevelMesh& lm = b.lms[k];
         for (auto& v : lm.verts) v.p -= b.org;
         lm.bmin -= b.org; lm.bmax -= b.org;
-        // (the same test make_mesh_part makes before it asks for levels)
-        if (!no_lod && !lm.sway && lm.tex_albedo != -3 && !lm.verts.empty() && !lm.idx.empty())
+        // (the same test make_mesh_part makes before it asks for levels; a sign cell is drawn whole: none)
+        if (!(id >= kSignId && id < kTrackId) && !no_lod && !lm.sway && lm.tex_albedo != -3 && !lm.verts.empty() && !lm.idx.empty())
             b.lods[k] = build_mesh_lods_cached(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size());
     }
     b.ms = float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
@@ -902,16 +908,19 @@ void VulkanEngine::hw_objects_shift(glm::dvec2 s) {
 // Once a frame (game_loop.cpp): frees the stretches left behind, makes the nearest one that is
 // wanted and missing.
 void VulkanEngine::hw_objects_poll() {
-    rbreak_tick(last_frame_dt_);          // (what breaks beside the road: cars that strike it, its loose pieces - roadside_break.cpp)
+    // (2026-12-05: timed by step - an 83 ms hw-objects frame on a long drive had none of the steps below named)
+    { CPU_SCOPE("+hw-break"); rbreak_tick(last_frame_dt_); }          // (what breaks beside the road: cars that strike it, its loose pieces - roadside_break.cpp)
     // What was freed waits out the frames in flight.
     for (auto it = hw_retired_.begin(); it != hw_retired_.end();) {
         if (--it->first > 0) { ++it; continue; }
+        CPU_SCOPE("+hw-free");
         destroy_mesh_parts(it->second);
         it = hw_retired_.erase(it);
     }
     if (!highway::ready() || !scene_desc_set_) return;
     if (!g_st_made) {
         if (!launch_site_placed_) return;            // (the lamps stand by the launch site: it has to be there)
+        CPU_SCOPE("+hw-stations");
         make_stations(launch_pad_, rt_.water_level);
     }
     // The ground as it is drawn: the home tile's own heights, the formula with the road's shelf beyond it.
@@ -941,11 +950,13 @@ void VulkanEngine::hw_objects_poll() {
                        });
     }
     if (!lane_edge::made()) {
+        CPU_SCOPE("+hw-lane-make");
         // (no wall across the castle car park's entrance: terrain.h kCastlePark)
         lane_edge::make(lane_ground, [](float x, float z) { return x > kCastlePark[0] - 4.0f && x < kCastlePark[2] + 4.0f && z > kCastlePark[1] - 4.0f && z < kCastlePark[3] + 4.0f; });
         lane_rock_cols_ = lane_edge::walker_boxes();          // (solid for a walker: props.cpp)
     }
     if (!g_rs_made) {
+        CPU_SCOPE("+hw-signs-make");
         // (the ground as drawn from close by: the home tile's own heights; beyond it every octave of the formula and its close relief)
         const int oct = std::clamp(rt_.terrain_raymarch_octaves, 4, 24);
         const float wl = rt_.water_level;
@@ -1038,7 +1049,9 @@ void VulkanEngine::hw_objects_poll() {
         HwBuilt b = g_hw_job.get();
         bool have = false;
         for (const auto& ch : hw_chunks_) if (ch.first == b.id) { have = true; break; }
-        if (!have && b.serial == globe::chart_serial() && b.gen == prop_break::session().gen()) {
+        const bool relod = b.id == g_hw_relod_job;
+        g_hw_relod_job = -1;
+        if ((relod ? have : !have) && b.serial == globe::chart_serial() && b.gen == prop_break::session().gen()) {
             CPU_SCOPE("+hw-commit");
             g_hw_ready = &b;
             hw_chunk_remake(b.id);
@@ -1047,10 +1060,16 @@ void VulkanEngine::hw_objects_poll() {
             if (verbose) log::infof("highway: chunk %d built on a worker in %.1f ms", b.id, double(b.ms));
             return;
         }
+        if (relod && have && std::find(g_hw_relod.begin(), g_hw_relod.end(), b.id) == g_hw_relod.end()) g_hw_relod.push_back(b.id);      // (the world moved on: again)
     }
-    if (want < 0 || g_hw_job.valid()) return;
-    // VIBE_HW_SYNC=1: chunks made on the frame thread as before (A/B of the stall)
-    static const bool sync = std::getenv("VIBE_HW_SYNC") != nullptr;
+    if (g_hw_job.valid()) return;
+    static const bool sync = std::getenv("VIBE_HW_SYNC") != nullptr;      // VIBE_HW_SYNC=1: chunks made on the frame thread as before (A/B of the stall)
+    while (want < 0 && !sync && !g_hw_relod.empty()) {
+        const int id = g_hw_relod.front();
+        g_hw_relod.erase(g_hw_relod.begin());
+        for (const auto& ch : hw_chunks_) if (ch.first == id) { want = id; g_hw_relod_job = id; break; }
+    }
+    if (want < 0) return;
     if (sync) { hw_chunk_remake(want); return; }
     const lane_edge::Ground lg = [this](float x, float z) {
         return (!terrain_data_.heights.empty() && std::abs(x) < 1020.0f && std::abs(z) < 1020.0f) ? sample_terrain_height(x, z) : world_ground_height(x, z, rt_.water_level, 9);
@@ -1073,16 +1092,25 @@ void VulkanEngine::hw_chunk_remake(int want) {
     HwBuilt* pre = g_hw_ready && g_hw_ready->id == want ? g_hw_ready : nullptr;      // (made on a worker: moved and its levels made)
     if (pre) { lms = std::move(pre->lms); org = pre->org; }
     else {
+        CPU_SCOPE("+hw-remake-build");
         hw_build_chunk(want, lms, globe::ring_now(), lane_ground);
         if (!lms.empty() && !lms[0].verts.empty()) org = glm::round(lms[0].verts[0].p);
     }
+    bool present = false;
+    for (const auto& ch : hw_chunks_) if (ch.first == want) { present = true; break; }
+    const bool sign_cell = want >= kSignId && want < kTrackId;      // (drawn whole: lod_levels = 0 below - its levels were made and thrown away)
+    const bool quick = !pre && present && !sign_cell;      // (made again after a break: no levels now - g_hw_relod)
     std::vector<CastleMeshGpu> parts;
+    CPU_SCOPE("+hw-remake-parts");
+    static const bool no_lod = std::getenv("VIBE_NO_MESH_LOD") != nullptr;
+    auto asks_levels = [&](const game::LevelMesh& lm) { return !no_lod && !lm.sway && lm.tex_albedo != -3; };      // (make_mesh_part's test: a stash it would not take must not be left)
     for (size_t k = 0; k < lms.size(); ++k) {
         game::LevelMesh& lm = lms[k];
         if (!pre) {
             for (auto& v : lm.verts) v.p -= org;
             lm.bmin -= org; lm.bmax -= org;
-        } else if (k < pre->lods.size() && pre->lods[k].levels > 0)
+            if ((quick || sign_cell) && asks_levels(lm)) stash_mesh_lods(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size(), MeshLods{});
+        } else if (k < pre->lods.size() && (pre->lods[k].levels > 0 || sign_cell) && asks_levels(lm))
             stash_mesh_lods(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size(), std::move(pre->lods[k]));
         CastleMeshGpu g = make_mesh_part(lm);
         // (signs round 2: a sign is drawn whole at any distance - its lettering is geometry, and the coarser index
@@ -1093,11 +1121,12 @@ void VulkanEngine::hw_chunk_remake(int want) {
         g.bmin += org; g.bmax += org;
         parts.push_back(std::move(g));
     }
-    build_mesh_part_blas(parts);
+    { CPU_SCOPE("+hw-remake-blas"); build_mesh_part_blas(parts); }
     bool swapped = false;
     for (auto& ch : hw_chunks_)
         if (ch.first == want) { hw_retired_.emplace_back(12, std::move(ch.second)); ch.second = std::move(parts); swapped = true; break; }
     if (!swapped) hw_chunks_.emplace_back(want, std::move(parts));
+    if (quick && std::find(g_hw_relod.begin(), g_hw_relod.end(), want) == g_hw_relod.end()) g_hw_relod.push_back(want);
     ++hw_gen_;
     static const bool verbose = std::getenv("VIBE_LOG_HIGHWAY") != nullptr;
     if (verbose) log::infof("highway: stretch %d %s (%zu loaded, %zu waiting to be freed)", want, swapped ? "made again" : "made", hw_chunks_.size(), hw_retired_.size());
@@ -1167,6 +1196,7 @@ void VulkanEngine::hw_lamps_near(glm::vec3 eye, float reach, std::vector<glm::ve
 void VulkanEngine::hw_objects_destroy() {
     if (g_hw_job.valid()) g_hw_job.wait();       // (a chunk still being made: its result is let go)
     g_hw_job = {};
+    g_hw_relod.clear(); g_hw_relod_job = -1;
     rbreak_destroy();         // (the loose pieces: roadside_break.cpp)
 
     for (auto& r : hw_retired_) destroy_mesh_parts(r.second);
