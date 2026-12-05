@@ -2577,6 +2577,11 @@ void dl_main() {
     {
         vec3 fl_dir; float fl_dist;
         vec3 fl = flashlight_at(world_pos, fl_dir, fl_dist);
+        // (2026-12-05, headlights in the rain: a car's beam keeps nearly its whole strength over its first 20 m
+        //  (flashlight_at's law, so the road far ahead is lit) - a white kerb, wall or barrier a few metres before
+        //  a car took the hot spot at full and burnt out white along 10 m. What stands in the first metres gets
+        //  under half of it, the road beyond 30 m all of it.)
+        if (scene.flash_col.w > 1.5) fl *= mix(0.40, 1.0, smoothstep(3.0, 30.0, fl_dist));
         float fl_ndl = max(dot(N, fl_dir), 0.0);
         if (road_mesh) fl_ndl = max(road_graze_ndl(dot(N, fl_dir), dot(road_nm, fl_dir), cam_dist), 0.0);      // (asphalt on a mesh: the beam grazes it as it grazes the ground's road)
         if (fl_ndl > 0.0 && (fl.r + fl.g + fl.b) > 1e-4 &&
@@ -2585,6 +2590,10 @@ void dl_main() {
             vec3 Ff = f_schlick(F0, clamp(dot(Vv, Hf), 0.0, 1.0));
             vec3 sf = d_ggx(clamp(dot(N, Hf), 0.0, 1.0), a_r) *
                       v_smith_ggx_correlated(NoV, fl_ndl, a_r) * Ff * ms_comp * kPI;
+            if (scene.flash_col.w > 1.5) {      // (a car's lamp is a lens ~12 cm across, not a point: its highlight on wet glossy faces as the list's lamps', above)
+                float a_l = clamp(a_r + 0.12 / (2.0 * max(fl_dist, 0.05)), 0.0, 1.0);
+                sf *= (a_r / a_l) * (a_r / a_l);
+            }
             if (material_id == 11) sf = people_cloth_spec(N, Vv, fl_dir, diff_albedo, roughness) * kPI;
             if (material_id == 9)  sf = people_hair_spec(hair_T, Vv, fl_dir, diff_albedo, roughness) * kPI / max(fl_ndl, 0.05);
             float plant_vis;

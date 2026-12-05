@@ -95,6 +95,9 @@ vec3 vl_at(VlLight L, vec3 p, out vec3 ld, out float d) {
         if ((vl_flags(L) & VL_FLAG_DIPPED) != 0) {   // (a dipped beam: nothing above the axis - but for the kink to the kerb's side, as scene_ubo.glsl car_beam_pattern)
             float kh = dot(fwd, normalize(vec3(-L.dir_cos.z, 0.0, L.dir_cos.x)));
             f *= 1.0 - smoothstep(-0.004, 0.012, fwd.y - L.dir_cos.y - clamp(kh, 0.0, 0.13) * 0.27);
+            // (2026-12-05: and less steeply down - the road and the kerb in the car's first metres get the beam's
+            //  lower part, not its hot spot: no white strip along a kerb beside a passing car)
+            f *= mix(1.0, 0.35, smoothstep(0.02, 0.20, L.dir_cos.y - fwd.y));
         }
     }
     return L.col_size.rgb * f;

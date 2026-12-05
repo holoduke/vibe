@@ -116,6 +116,10 @@ vec3 local_lights(vec3 p, vec3 rd, float u, float u2, vec3 jr) {
             vec3 ld; float d;
             vec3 c = vl_at(L, p, ld, d);
             e_vl = c * (kPI * wr) * hg(dot(rd, ld), g);
+            // (2026-12-05: a car's dipped beam lights the ground by a law that stays flat for its first 20 m; in
+            //  the air that was a long evenly lit slab under the cut-off - a flat haze wall beside the road. In the
+            //  air it thins as a lamp's light does, from a few metres out: a cone bright near the lamp.)
+            if ((vl_flags(L) & VL_FLAG_DIPPED) != 0) e_vl *= 1.0 / (1.0 + (d * d) / 16.0);
             l_vl = L.pos_reach.xyz;
             t_vl = d - max(0.15, 3.0 * L.col_size.w);
             sh_vl = (vl_flags(L) & VL_FLAG_SHADOW) != 0;
@@ -153,6 +157,7 @@ vec3 local_lights(vec3 p, vec3 rd, float u, float u2, vec3 jr) {
                 rad = candle ? 0.03 : 0.34;
             } else {
                 if (scene.flash_pos.w < 150.0) continue;          // (a car's beam reaches 270 m; the torch less)
+                if (scene.flash_col.w > 1.5) continue;            // (2026-12-05: a car's beam in the slot is drawn in the air per pixel, scene_ubo.glsl flashlight_beam - here it was a flat haze wall)
                 vec3 tl; float dist;
                 vec3 fl = flashlight_at(p, tl, dist);
                 if (fl.r + fl.g + fl.b < 1e-5) continue;

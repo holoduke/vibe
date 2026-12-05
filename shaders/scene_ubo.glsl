@@ -485,8 +485,11 @@ float car_beam_pattern(vec3 ld) {
     float hs = h / 0.70, vs = max(-v, 0.0) / 0.30;           // (35 degrees across, 17 down: the road a few metres before the car)
     float e2 = hs * hs + vs * vs;
     float edge = 1.0 - smoothstep(0.45, 1.0, e2);
-    float hot = 2.4 * exp(-(hs * hs * 9.0 + vs * vs * 60.0));
-    float corona = 0.9 * exp(-(hs * hs * 2.2 + vs * vs * 7.0));
+    // (2026-12-05, "headlights in rain: a big white smeared band": the hot spot was 2.4 + 0.9 over a beam that
+    //  hardly thins in its first 20 m, so a white kerb or barrier 8 - 25 m before a passing car took 3.4 x 52 and
+    //  burnt out to white along 10 m. 1.4 + 0.7: the same shape, the road ahead still the brightest part.)
+    float hot = 1.4 * exp(-(hs * hs * 9.0 + vs * vs * 60.0));
+    float corona = 0.7 * exp(-(hs * hs * 2.2 + vs * vs * 7.0));
     float spill = 0.10;
     return (spill + corona + hot) * edge * cut;
 }
@@ -545,6 +548,11 @@ vec3 flashlight_beam(vec3 ro, vec3 rd, float t_max, float jitter) {
         float phase = 0.055 + 0.030 * mu * mu;
         sum += scene.flash_col.rgb * (pat * att * phase * dt);
     }
+    // A CAR'S BEAM IN THE AIR (2026-12-05): drawn here only (froxel_fog.comp no longer adds it a second time,
+    // with a law that stayed flat for 20 m - a lit slab of air under the cut-off, seen from the side as a flat
+    // haze wall). Rain's drops are millimetres across and scatter little sideways: a modest cone, bright
+    // near the lamp, a little more in rain than on a dry night. The torch is as it was.
+    if (scene.flash_col.w > 1.5) return sum * (0.20 * mix(0.30, 0.55, clamp(scene.ripple_info.y, 0.0, 1.0)));
     return sum * 0.20;
 }
 
