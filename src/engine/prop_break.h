@@ -238,6 +238,10 @@ private:
 };
 // The game's one session (the tests make their own).
 inline Session& session() { static Session s; return s; }
+// What a worker that makes the roadside's meshes reads (highway_furniture.cpp hw_build_async): a copy of the session
+// taken on the main thread, which alone changes it. On any other thread: the game's session.
+inline thread_local const Session* t_session_view = nullptr;
+inline const Session& session_read() { return t_session_view ? *t_session_view : session(); }
 
 // ---- on the network (Event PropBreak): what fell, how it left. Five floats and the id.
 struct Told { uint32_t id = 0; glm::vec3 v{0.0f}; glm::vec3 spin{0.0f}; uint8_t why = 0; };     // why: 0 a car, 1 shots, 2 a blast, 3 a lamp shot dark

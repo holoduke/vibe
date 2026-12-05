@@ -23,6 +23,9 @@
 #include "engine/prop_break.h"
 #include "engine/vk_engine/roadside_props.h"
 #include "engine/region_tile.h"
+#include "engine/mesh_lod.h"
+#include "engine/jobs.h"
+#include "engine/cpu_prof.h"
 
 #include <algorithm>
 #include <cmath>
@@ -31,6 +34,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <sstream>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -345,7 +349,7 @@ void build_sign_cell(size_t c, std::vector<game::LevelMesh>& out, const globe::R
         const SignRec& q = g_rs[size_t(id)];
         // (one that was struck or shot is a piece of its own - roadside_break.cpp; one that fell leaves its stumps)
         const uint32_t bid = prop_break::make_id(prop_break::Source::RoadSign, uint32_t(id));
-        const prop_break::Phase ph = prop_break::session().phase(bid);
+        const prop_break::Phase ph = prop_break::session_read().phase(bid);
         if (ph != prop_break::Phase::Intact) {
             if (ph == prop_break::Phase::Fallen && !rg.on) {
                 sign_kit::Pen P; P.m = m; P.o = q.o; P.face = glm::vec3(q.s.face.x, 0.0f, q.s.face.y); P.right = glm::vec3(q.s.face.y, 0.0f, -q.s.face.x);
@@ -371,7 +375,7 @@ void sign_post_boxes(glm::vec3 at, float reach, float half, std::vector<PhysicsW
     for (const SignRec& q : g_rs) {
         if (std::abs(q.o.x - at.x) > reach || std::abs(q.o.z - at.z) > reach) continue;
         const uint32_t bid = prop_break::make_id(prop_break::Source::RoadSign, uint32_t(&q - g_rs.data()));
-        if (prop_break::session().phase(bid) == prop_break::Phase::Fallen || (cars && !prop_break::session().solid_for_cars(bid))) continue;      // (cars: not one a car is about to snap - roadside_break.cpp)
+        if (prop_break::session_read().phase(bid) == prop_break::Phase::Fallen || (cars && !prop_break::session().solid_for_cars(bid))) continue;      // (cars: not one a car is about to snap - roadside_break.cpp)
         const glm::vec3 right(q.s.face.y, 0.0f, -q.s.face.x);
         for (int i = 0; i < q.L.posts; ++i) out.push_back({ q.o + right * q.L.post_x[i] + glm::vec3(0.0f, 1.25f - 0.5f * q.ground[i], 0.0f), glm::vec3(half, 1.30f + 0.5f * q.ground[i], half), 0.0f });
     }
@@ -609,8 +613,8 @@ void build_stretch(size_t c, std::vector<game::LevelMesh>& out, const globe::Rin
             right = glm::normalize(glm::vec3(float(b.x), 0.0f, float(b.y)));
         }
         const uint32_t sid = prop_break::make_id(prop_break::Source::StopSign, uint32_t(&sg - g_signs.data()));
-        if (prop_break::session().standing_whole(sid)) stop_sign(steel, red, white, foot, face, right);
-        else if (prop_break::session().phase(sid) == prop_break::Phase::Fallen) post(steel, foot, right, face, 0.03f, 0.03f, -0.4f, kBreakAt);      // (its stump)
+        if (prop_break::session_read().standing_whole(sid)) stop_sign(steel, red, white, foot, face, right);
+        else if (prop_break::session_read().phase(sid) == prop_break::Phase::Fallen) post(steel, foot, right, face, 0.03f, 0.03f, -0.4f, kBreakAt);      // (its stump)
     }
     for (size_t i = c0; i < c1; ++i) {
         const St& s = st[i];
@@ -635,11 +639,11 @@ void build_stretch(size_t c, std::vector<game::LevelMesh>& out, const globe::Rin
         //    (one that was struck down: its stump; one whose head was shot: dark - roadside_break.cpp)
         if (i < g_lamp.size() && g_lamp[i]) {
             const uint32_t id = prop_break::make_id(prop_break::Source::Lamp, uint32_t(i));
-            if (prop_break::session().standing_whole(id)) street_lamp(pole, prop_break::session().dark(id) ? pole : lamp, s.p - s.sea * kLampSide, s.dir, s.sea, -0.3f);
+            if (prop_break::session_read().standing_whole(id)) street_lamp(pole, prop_break::session_read().dark(id) ? pole : lamp, s.p - s.sea * kLampSide, s.dir, s.sea, -0.3f);
             else post(pole, s.p - s.sea * kLampSide, s.dir, s.sea, 0.07f, 0.07f, -0.3f, kBreakAt);
         }
         // -- a reflector post on the landward side, every 48 m --
-        if (i % 12 == 6 && !(mouth(i) & 1) && prop_break::session().standing_whole(prop_break::make_id(prop_break::Source::Reflector, uint32_t(i))))
+        if (i % 12 == 6 && !(mouth(i) & 1) && prop_break::session_read().standing_whole(prop_break::make_id(prop_break::Source::Reflector, uint32_t(i))))
             reflector_post(white, black, amber, s.p - s.sea * 6.7f, s.dir, s.sea, -0.2f);
     }
     if (!steel.idx.empty()) { finish(steel, -5, glm::vec3(0.56f, 0.58f, 0.60f)); out.push_back(std::move(steel)); }
@@ -664,8 +668,8 @@ void build_stretch(size_t c, std::vector<game::LevelMesh>& out, const globe::Rin
 // changes (VulkanEngine::hw_chunk_remake). The track's pieces have chunks of their own: kTrackId + cell.
 constexpr int kTrackId = 3 << 20;
 constexpr float kTrackLoad = 700.0f, kTrackFree = 900.0f;
-bool stop_sign_fell(const StopSign& sg) { return prop_break::session().phase(prop_break::make_id(prop_break::Source::StopSign, uint32_t(&sg - g_signs.data()))) == prop_break::Phase::Fallen; }
-bool lamp_fell(size_t i) { return prop_break::session().phase(prop_break::make_id(prop_break::Source::Lamp, uint32_t(i))) == prop_break::Phase::Fallen; }
+bool stop_sign_fell(const StopSign& sg) { return prop_break::session_read().phase(prop_break::make_id(prop_break::Source::StopSign, uint32_t(&sg - g_signs.data()))) == prop_break::Phase::Fallen; }
+bool lamp_fell(size_t i) { return prop_break::session_read().phase(prop_break::make_id(prop_break::Source::Lamp, uint32_t(i))) == prop_break::Phase::Fallen; }
 bool has_reflector(size_t i) { return i < g_st.size() && i % 12 == 6 && !(i < g_mouth.size() && (g_mouth[i] & 1)); }
 void finish_piece(std::vector<game::LevelMesh>& out, game::LevelMesh& m, int tex, glm::vec3 tint, glm::vec3 glow = glm::vec3(0.0f)) {
     if (m.idx.empty()) return;
@@ -781,7 +785,7 @@ void road_piece(uint32_t id, bool whole, std::vector<game::LevelMesh>& meshes, s
     }
     case Source::Lamp: {
         game::LevelMesh pole, lit;
-        const bool dark = !whole || prop_break::session().dark(id);
+        const bool dark = !whole || prop_break::session_read().dark(id);
         street_lamp(pole, dark ? pole : lit, O, X, Z, from);
         finish_piece(meshes, pole, -5, glm::vec3(0.34f, 0.36f, 0.38f));
         if (!lit.idx.empty()) { finish(lit, -1, glm::vec3(1.0f, 0.96f, 0.86f)); lit.emissive = glm::vec3(3.4f, 3.2f, 2.7f); lit.full_emissive = true; meshes.push_back(std::move(lit)); }
@@ -828,6 +832,55 @@ static void hw_build_chunk(int id, std::vector<game::LevelMesh>& lms, const glob
     else if (id >= kSignId) build_sign_cell(size_t(id - kSignId), lms, rg);
     else if (id >= kLaneId) lane_edge::build_stretch(size_t(id - kLaneId), lane_ground, lms);
     else build_stretch(size_t(id), lms, rg);
+}
+
+// A CHUNK MADE ON A WORKER (2026-12-05, "slowdowns when loading assets during the game"). Making a
+// stretch was 8 - 12 ms on the frame thread every ~4 s at 60 m/s: its meshes, then for each mesh the
+// levels of detail (mesh_lod.h: the whole mesh hashed, the cache file read - or the levels made).
+// Now a streaming job (jobs::Background) does both: the meshes from the road's line, moved to their
+// own origin, and every mesh's levels; the frame thread only hands the result to make_mesh_part
+// (the levels stashed for it: stash_mesh_lods, so it neither hashes nor reads) and the async uploads.
+// One chunk in the making at a time, one put in a frame. What breaks beside the road is the main
+// thread's (prop_break::Session): the job reads a copy taken when it starts (session_read), and a
+// result made before something broke - the session's gen() moved on - or for another chart is
+// dropped and made again. A chunk remade because something in it broke (roadside_break.cpp) is still
+// made at once: hw_chunk_remake without a prepared result.
+struct HwBuilt {
+    int id = -1;
+    std::vector<game::LevelMesh> lms;
+    std::vector<MeshLods> lods;            // (one per mesh; levels 0: none)
+    glm::vec3 org{0.0f};
+    uint32_t serial = 0, gen = 0;
+    float ms = 0.0f;                       // (the worker's time: VIBE_LOG_HIGHWAY)
+};
+namespace {
+std::future<HwBuilt> g_hw_job;             // (the chunk being made)
+HwBuilt* g_hw_ready = nullptr;             // (hw_chunk_remake takes this one when its id matches)
+}
+static HwBuilt hw_build_async(int id, globe::Ring rg, lane_edge::Ground lane_ground, std::shared_ptr<const prop_break::Session> view,
+                              uint32_t serial, uint32_t gen) {
+    jobs::Background bg;
+    CPU_SCOPE("+hw-build");
+    const auto t0 = std::chrono::steady_clock::now();
+    prop_break::t_session_view = view.get();
+    HwBuilt b;
+    b.id = id; b.serial = serial; b.gen = gen;
+    hw_build_chunk(id, b.lms, rg, lane_ground);
+    prop_break::t_session_view = nullptr;
+    // (the vertices relative to a point of the chunk's own: see hw_chunk_remake)
+    if (!b.lms.empty() && !b.lms[0].verts.empty()) b.org = glm::round(b.lms[0].verts[0].p);
+    static const bool no_lod = std::getenv("VIBE_NO_MESH_LOD") != nullptr;
+    b.lods.resize(b.lms.size());
+    for (size_t k = 0; k < b.lms.size(); ++k) {
+        game::LevelMesh& lm = b.lms[k];
+        for (auto& v : lm.verts) v.p -= b.org;
+        lm.bmin -= b.org; lm.bmax -= b.org;
+        // (the same test make_mesh_part makes before it asks for levels)
+        if (!no_lod && !lm.sway && lm.tex_albedo != -3 && !lm.verts.empty() && !lm.idx.empty())
+            b.lods[k] = build_mesh_lods_cached(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size());
+    }
+    b.ms = float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    return b;
 }
 
 // The engine's coordinates have just shifted by whole tiles (old = new + s): every part's
@@ -980,8 +1033,30 @@ void VulkanEngine::hw_objects_poll() {
         for (const auto& ch : hw_chunks_) if (ch.first == kTrackId + c) { have = true; break; }
         if (!have) { want = kTrackId + c; best = d; }
     }
-    if (want < 0) return;
-    hw_chunk_remake(want);
+    // A chunk the worker has finished: put in (one a frame), unless the world moved on under it.
+    if (g_hw_job.valid() && g_hw_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        HwBuilt b = g_hw_job.get();
+        bool have = false;
+        for (const auto& ch : hw_chunks_) if (ch.first == b.id) { have = true; break; }
+        if (!have && b.serial == globe::chart_serial() && b.gen == prop_break::session().gen()) {
+            CPU_SCOPE("+hw-commit");
+            g_hw_ready = &b;
+            hw_chunk_remake(b.id);
+            g_hw_ready = nullptr;
+            static const bool verbose = std::getenv("VIBE_LOG_HIGHWAY") != nullptr;
+            if (verbose) log::infof("highway: chunk %d built on a worker in %.1f ms", b.id, double(b.ms));
+            return;
+        }
+    }
+    if (want < 0 || g_hw_job.valid()) return;
+    // VIBE_HW_SYNC=1: chunks made on the frame thread as before (A/B of the stall)
+    static const bool sync = std::getenv("VIBE_HW_SYNC") != nullptr;
+    if (sync) { hw_chunk_remake(want); return; }
+    const lane_edge::Ground lg = [this](float x, float z) {
+        return (!terrain_data_.heights.empty() && std::abs(x) < 1020.0f && std::abs(z) < 1020.0f) ? sample_terrain_height(x, z) : world_ground_height(x, z, rt_.water_level, 9);
+    };
+    g_hw_job = std::async(std::launch::async, hw_build_async, want, rg, lg, std::make_shared<const prop_break::Session>(prop_break::session()),
+                          globe::chart_serial(), prop_break::session().gen());
 }
 
 // Makes roadside chunk `id` (hw_build_chunk) and puts it in: in the place of the one that has that id (that one
@@ -991,16 +1066,24 @@ void VulkanEngine::hw_chunk_remake(int want) {
         return (!terrain_data_.heights.empty() && std::abs(x) < 1020.0f && std::abs(z) < 1020.0f) ? sample_terrain_height(x, z) : world_ground_height(x, z, rt_.water_level, 9);
     };
     std::vector<game::LevelMesh> lms;
-    hw_build_chunk(want, lms, globe::ring_now(), lane_ground);
     // A stretch's vertices are kept relative to a point of its own (small numbers: exact to a
     // hundredth of a millimetre) and placed by the part's transform - always, so that a part
     // is drawn and traced the same way whether or not the engine has re-centred since.
     glm::vec3 org(0.0f);
-    if (!lms.empty() && !lms[0].verts.empty()) org = glm::round(lms[0].verts[0].p);
+    HwBuilt* pre = g_hw_ready && g_hw_ready->id == want ? g_hw_ready : nullptr;      // (made on a worker: moved and its levels made)
+    if (pre) { lms = std::move(pre->lms); org = pre->org; }
+    else {
+        hw_build_chunk(want, lms, globe::ring_now(), lane_ground);
+        if (!lms.empty() && !lms[0].verts.empty()) org = glm::round(lms[0].verts[0].p);
+    }
     std::vector<CastleMeshGpu> parts;
-    for (game::LevelMesh& lm : lms) {
-        for (auto& v : lm.verts) v.p -= org;
-        lm.bmin -= org; lm.bmax -= org;
+    for (size_t k = 0; k < lms.size(); ++k) {
+        game::LevelMesh& lm = lms[k];
+        if (!pre) {
+            for (auto& v : lm.verts) v.p -= org;
+            lm.bmin -= org; lm.bmax -= org;
+        } else if (k < pre->lods.size() && pre->lods[k].levels > 0)
+            stash_mesh_lods(reinterpret_cast<const Vertex*>(lm.verts.data()), lm.verts.size(), lm.idx.data(), lm.idx.size(), std::move(pre->lods[k]));
         CastleMeshGpu g = make_mesh_part(lm);
         // (signs round 2: a sign is drawn whole at any distance - its lettering is geometry, and the coarser index
         //  levels of mesh_lod.h took triangles out of the letters from 18 m: boards could not be read)
@@ -1078,10 +1161,12 @@ void VulkanEngine::hw_pole_boxes(glm::vec3 at, float reach, std::vector<PhysicsW
 void VulkanEngine::hw_lamps_near(glm::vec3 eye, float reach, std::vector<glm::vec3>& out) const {
     if (!globe::current().home) return;
     for (size_t k = 0; k < g_lamp_light.size(); ++k)
-        if (const glm::vec3& l = g_lamp_light[k]; std::abs(l.x - eye.x) < reach && std::abs(l.z - eye.z) < reach && !prop_break::session().dark(g_lamp_light_id[k])) out.push_back(l);
+        if (const glm::vec3& l = g_lamp_light[k]; std::abs(l.x - eye.x) < reach && std::abs(l.z - eye.z) < reach && !prop_break::session_read().dark(g_lamp_light_id[k])) out.push_back(l);
 }
 
 void VulkanEngine::hw_objects_destroy() {
+    if (g_hw_job.valid()) g_hw_job.wait();       // (a chunk still being made: its result is let go)
+    g_hw_job = {};
     rbreak_destroy();         // (the loose pieces: roadside_break.cpp)
 
     for (auto& r : hw_retired_) destroy_mesh_parts(r.second);

@@ -251,7 +251,7 @@ void track_cell_meshes(int c, std::vector<game::LevelMesh>& out) {
     std::map<std::pair<int, size_t>, size_t> slot;
     for (int ti : g_tcells[size_t(c)].things) {
         const TrackThing& t = g_tt[size_t(ti)];
-        if (!prop_break::session().standing_whole(t.id)) continue;
+        if (!prop_break::session_read().standing_whole(t.id)) continue;
         const std::vector<game::LevelMesh>& K = g_tkit[size_t(t.kit)];
         for (size_t mi = 0; mi < K.size(); ++mi) {
             const game::LevelMesh& src = K[mi];
