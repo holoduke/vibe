@@ -515,6 +515,14 @@ void VulkanEngine::rbreak_tick(float dt) {
                         run_from = post - part - run_dir * clip_run;
                     }
                     clip_head = head;
+                    // (each drive in a car as new: the blows of the drives before - a wheel torn off, a bent cage - held later
+                    //  drives up where nothing stood; the cage's shape and the wheels put back as the kicker test does)
+                    car_damage_reset(J);
+                    if (cdmg_) if (auto* C = cdmg_->car(J, false); C && C->model) {
+                        std::vector<float> rest; for (const auto& bm : C->model->cage.beams) rest.push_back(bm.rest);
+                        physics_->vehicle_set_cage_shape(rest, C->model->cage.rest);
+                    }
+                    for (int w = 0; w < 4; ++w) physics_->vehicle_wheel_off(w, false);
                     // (the simulated car is moved in the physics - car_settle is for a parked one and would park it)
                     physics_->vehicle_teleport(glm::vec3(run_from.x, ground(run_from.x, run_from.z) + 0.6f, run_from.z), std::atan2(-head.x, -head.z));
                     physics_->vehicle_state(J.st);
@@ -562,10 +570,21 @@ void VulkanEngine::rbreak_tick(float dt) {
                         }
                     }
                 }
+                // (a slow loss while it coasts - more than 0.3 m/s in a frame, no blow: speed, height, wheels on the ground,
+                //  their springs and slip - so a car that is held by no contact is told why; at most 30 lines a drive)
+                static int slow_told = 0, lost_told = 0;
+                if (run_t <= dt + 1e-4f) slow_told = lost_told = 0;          // (a new drive)
+                if (!clip && gone > 7.0f && after_t < 0.0f && v_last - v > 0.3f) {
+                    if (slow_told++ < 30)
+                        log::infof("[break] test: coasting %.1f m on: %.1f -> %.1f km/h, at (%.2f, %.2f, %.2f) over the drawn %.2f; wheels %d%d%d%d, springs %.2f %.2f %.2f %.2f, slip %.2f %.2f %.2f %.2f, gear %d",
+                                   double(gone), double(v_last * 3.6f), double(v * 3.6f), double(J.st.body[3].x), double(J.st.body[3].y), double(J.st.body[3].z), double(ground(J.st.body[3].x, J.st.body[3].z)),
+                                   int(J.st.wheel_contact[0]), int(J.st.wheel_contact[1]), int(J.st.wheel_contact[2]), int(J.st.wheel_contact[3]),
+                                   double(J.st.suspension[0]), double(J.st.suspension[1]), double(J.st.suspension[2]), double(J.st.suspension[3]),
+                                   double(J.st.wheel_slip[0]), double(J.st.wheel_slip[1]), double(J.st.wheel_slip[2]), double(J.st.wheel_slip[3]), J.st.gear);
+                }
                 // (a sudden loss that no blow of the breaking dealt - more than 1.5 m/s in a frame: the car's pose, the ground
                 //  under and ahead of its nose as drawn and as the cars' physics has it, and the bodies there - once a drive)
-                if (static int lost_told = 0; run_t > 0.15f && v_last - v > 1.5f && !(after_t >= 0.0f && after_t < 0.05f)) {
-                    if (run_t <= dt + 0.15f + 1e-4f) lost_told = 0;
+                if (run_t > 0.15f && v_last - v > 1.5f && !(after_t >= 0.0f && after_t < 0.05f)) {
                     if (lost_told++ < 2) {
                         float hx, z0, z1; J.body_box(hx, z0, z1);
                         const glm::vec3 org(J.st.body[3]), f = -glm::normalize(glm::vec3(J.st.body[2])), up = glm::normalize(glm::vec3(J.st.body[1]));
