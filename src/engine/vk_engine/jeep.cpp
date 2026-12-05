@@ -27,6 +27,7 @@
 #include "engine/traction.h"
 #include "engine/mesh_lod.h"
 #include "engine/cpu_prof.h"
+#include "engine/jobs.h"
 #include "engine/vk_engine/hud_mode.h"
 #include "engine/highway.h"
 #include "engine/audio.h"
@@ -1475,12 +1476,12 @@ void VulkanEngine::jeep_feed_world() {
         // (a flyover's deck is ground only for the car that is ON that ramp: under it the road beneath is - highway.h on_line)
         const int my_line = highway::on_line(pos.x, pos.z, pos.y);
         g_patch_line = my_line;
-        J.patch_job = std::async(std::launch::async, [c, wl, pads, my_line]() {
-            JeepState::Patch P;
-            P.centre = c;
-            P.org = c - glm::vec2(0.5f * float(kPatchN - 1) * kPatchCell);
-            P.h.resize(size_t(kPatchN) * kPatchN);
-            for (int j = 0; j < kPatchN; ++j)
+        // (2026-12-05, "slowdowns when loading": the first patch of a car - when it is taken - was made by one worker and
+        //  waited for at once: 128 x 128 samples of the 9-octave ground, a 74 ms frame. It is made by all the workers now
+        //  (jobs::parallel_for, rows), the later ones by one worker in the background as before.)
+        const bool first = !J.patch_valid;
+        auto rows = [c, wl, pads, my_line](JeepState::Patch& P, int j0, int j1) {
+            for (int j = j0; j < j1; ++j)
                 for (int i = 0; i < kPatchN; ++i) {
                     const float x = P.org.x + float(i) * kPatchCell, z = P.org.y + float(j) * kPatchCell;
                     // (inside the home tile its own heightfield is the ground: a hole here)
@@ -1507,11 +1508,25 @@ void VulkanEngine::jeep_feed_world() {
                     P.h[size_t(j) * kPatchN + i] = gh;
 
                 }
-            return P;
-        });
-        if (!J.patch_valid) {                       // (the first one: it must be there before the jeep falls)
+        };
+        auto start = [c](JeepState::Patch& P) {
+            P.centre = c;
+            P.org = c - glm::vec2(0.5f * float(kPatchN - 1) * kPatchCell);
+            P.h.resize(size_t(kPatchN) * kPatchN);
+        };
+        if (!first)
+            J.patch_job = std::async(std::launch::async, [rows, start]() {
+                jobs::Background bg;
+                JeepState::Patch P;
+                start(P);
+                rows(P, 0, kPatchN);
+                return P;
+            });
+        if (first) {                                // (the first one: it must be there before the jeep falls)
             CPU_SCOPE("+jeep-patch-wait");
-            JeepState::Patch P = J.patch_job.get();
+            JeepState::Patch P;
+            start(P);
+            jobs::parallel_for(kPatchN, 4, [&](int j0, int j1) { rows(P, j0, j1); });
             J.patch_busy = false;
             physics_->vehicle_set_ground(std::move(P.h), kPatchN, P.org, kPatchCell);
             J.patch_centre = P.centre; J.patch_valid = true;
