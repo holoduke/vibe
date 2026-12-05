@@ -181,7 +181,7 @@ void combat_script(float t, Sender& s) {
 }  // namespace
 
 TEST_CASE("net: wire form of a player state", "[net]") {
-    CHECK(sizeof(PackedState) == 36);      // (protocol 16: the lean byte)
+    CHECK(sizeof(PackedState) == 38);      // (protocol 16: the lean byte; 37: the key of the car ridden in)
     std::mt19937 rng(5);
     std::uniform_real_distribution<float> ang(-20.0f, 20.0f), pit(-1.55f, 1.55f), pos(-90000.0f, 90000.0f), vel(-2000.0f, 2000.0f);
     float worst_yaw = 0.0f, worst_pitch = 0.0f;
@@ -489,13 +489,13 @@ TEST_CASE("net: respawn, late join, weapon switch and reload as seen by an obser
 }
 
 TEST_CASE("net: what is sent holds no pose - bytes per player per second", "[net]") {
-    // State: 36 bytes, 30 times a second from each client; the host relays 60 snapshots a second.
+    // State: 38 bytes (protocol 37: the key of the car ridden in), 30 times a second from each client; the host relays 60 snapshots a second.
     // (ENet adds its own headers; these are payload sizes, the ones Session::stats() counts.)
     const size_t state_msg = 1 + 4 + 4 + sizeof(PackedState);
     const size_t snap_entry = 4 + 4 + sizeof(PackedState);
-    CHECK(state_msg == 45);
-    CHECK(snap_entry == 44);
-    CHECK(state_msg * 30 == 1350);                // bytes a client sends per second
+    CHECK(state_msg == 47);
+    CHECK(snap_entry == 46);
+    CHECK(state_msg * 30 == 1410);                // bytes a client sends per second
     CHECK(sizeof(Event) == 43);
     // no field of the state or of an event can carry a bone: the largest is three floats
     CHECK(sizeof(PackedState) < 53 * 4);          // less than one float per joint
@@ -833,4 +833,95 @@ TEST_CASE("net: whose settings - the world is the host's, the look of the sky ea
     CHECK_FALSE(host_clock_taken(true, false));
     // the host takes a client's request whole (a clock set by hand there)
     CHECK(host_clock_taken(false, false));
+}
+
+TEST_CASE("net: a client's weather request carries the host's clock while the host has none running", "[net][settings]") {
+    using namespace vibe::net;
+    struct W { uint8_t day_night = 0; float day_len_min = 0.0f, time_of_day = 0.0f; int8_t preset = -1; };
+    W mine; mine.day_night = 1; mine.day_len_min = 30.0f; mine.time_of_day = 23.5f; mine.preset = 4;      // (a client at night with its own clock)
+    W host; host.day_night = 0; host.day_len_min = 60.0f; host.time_of_day = 12.0f; host.preset = 1;     // (a host at its fixed noon)
+    const W r = world_request(mine, host, true);
+    CHECK(r.day_night == 0);                 // the host's clock is not switched on by a client's choice of weather
+    CHECK(r.day_len_min == 60.0f);
+    CHECK(r.time_of_day == 12.0f);           // nor its sun moved to the client's own time
+    CHECK(r.preset == 4);                    // the weather asked for is the client's
+    host.day_night = 1;                      // a host with a running clock: the client's is the host's anyway - sent as it is
+    const W r2 = world_request(mine, host, true);
+    CHECK(r2.day_night == 1); CHECK(r2.time_of_day == 23.5f);
+    const W r3 = world_request(mine, W{}, false);      // nothing received from the host yet
+    CHECK(r3.day_night == 1);
+}
+
+TEST_CASE("net: the car a passenger rides in travels by its key", "[net][carkey]") {
+    using namespace vibe::net;
+    PlayerState s; s.weapon = uint8_t(2 | ((5 + 1) << 2)); s.ride_key = 0x1234;
+    const PlayerState u = unpack_state(pack_state(s));
+    CHECK(u.ride_key == 0x1234);
+    CHECK((u.weapon >> 2) == 6);
+    // here that car is number 3: the passenger is seated in it, not in our number 5
+    const uint16_t keys[] = { 0x0101, 0x0202, 0x0303, 0x1234, 0x0505, 0x0606 };
+    auto key_of = [&](int i) { return keys[i]; };
+    CHECK(car_index_for(u.ride_key, (u.weapon >> 2) - 1, 6, key_of) == 3);
+    CHECK(car_index_for(0x7777, 5, 6, key_of) == -1);      // no such car here: seated in none
+}
+
+namespace {
+// A remote player on foot as the receiver shows it: sprinting at `v` m/s on a weaving circle, stopping dead for a
+// second every five; 30 states a second, each `transit` ms (+ up to `jitter`) on the way; `fps` frames a second.
+// The path, a state for every millisecond to `ms`: the heading turns at 0.25 + 0.5 sin(0.9 t) rad/s
+// (VIBE_TEST_WALK=sprint's weave); every fifth second it stands.
+std::vector<PlayerState> walker_path(int ms, float v) {
+    using namespace vibe::net;
+    std::vector<PlayerState> out;
+    double x = 0.0, z = 0.0, yaw = 0.0;
+    const double h = 0.001;
+    for (int i = 0; i <= ms; ++i) {
+        const double s = i * h;
+        const bool stand = std::fmod(s, 5.0) >= 4.0;
+        yaw += h * (0.25 + 0.5 * std::sin(s * 0.9));
+        const double vx = stand ? 0.0 : std::sin(yaw) * v, vz = stand ? 0.0 : -std::cos(yaw) * v;
+        PlayerState p; p.px = float(x); p.py = 10.0f; p.pz = float(z); p.vx = float(vx); p.vz = float(vz); p.yaw = float(yaw); p.flags = kFlagGround;
+        out.push_back(p);
+        x += vx * h; z += vz * h;
+    }
+    return out;
+}
+struct WalkError { float mean = 0.0f, worst = 0.0f; };
+WalkError remote_walker_error(bool delayed, double transit, double jitter, double fps, float v) {
+    using namespace vibe::net;
+    SnapBuffer b;
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<double> jit(0.0, jitter);
+    struct Pending { double arrive; uint32_t t; PlayerState s; };
+    std::vector<Pending> wire;
+    // (the path every millisecond: the truth for any moment)
+    const std::vector<PlayerState> path = walker_path(12000, v);
+    for (double t = 0.0; t < 12000.0; t += 1000.0 / 30.0) wire.push_back({ t + transit + jit(rng), uint32_t(t), path[size_t(t)] });
+    std::sort(wire.begin(), wire.end(), [](const Pending& x, const Pending& y) { return x.arrive < y.arrive; });
+    size_t next = 0;
+    WalkError e;
+    double sum = 0.0, last_now = -1.0; int n = 0;
+    for (double now = 0.0; now < 11000.0; now += 1000.0 / fps) {
+        while (next < wire.size() && wire[next].arrive <= now) { b.add(wire[next].t, wire[next].s, uint32_t(now)); ++next; }
+        const double passed = last_now < 0.0 ? 0.0 : now - last_now;
+        last_now = now;
+        SnapBuffer::Sample s = delayed ? b.sample(uint32_t(std::max(0.0, now - b.delay_ms()))) : b.present(now, passed);
+        if (!s.valid || now < 1000.0) continue;
+        const PlayerState& tr = path[size_t(now)];
+        const float d = std::sqrt((s.s.px - tr.px) * (s.s.px - tr.px) + (s.s.pz - tr.pz) * (s.s.pz - tr.pz));
+        sum += d; ++n; e.worst = std::max(e.worst, d);
+    }
+    e.mean = float(sum / std::max(n, 1));
+    return e;
+}
+}  // namespace
+
+TEST_CASE("net: a remote player sprinting is shown where they are", "[net][walk]") {
+    // A LAN (8 - 30 ms on the way), 144 frames a second, a sprint at 7 m/s that weaves and stops dead each fifth second.
+    const WalkError now = remote_walker_error(false, 8.0, 22.0, 144.0, 7.0f);
+    const WalkError old = remote_walker_error(true, 8.0, 22.0, 144.0, 7.0f);
+    INFO("shown now: mean " << now.mean << " m, worst " << now.worst << " m; as before: mean " << old.mean << " m, worst " << old.worst);
+    CHECK(old.mean > 0.5f);                  // (100 ms and more in the past: 0.7 m behind at a sprint, less while it stands)
+    CHECK(now.mean < 0.15f);
+    CHECK(now.worst < 0.6f);                 // (a dead stop: carried on for the time a state takes to come, then pulled back)
 }

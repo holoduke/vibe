@@ -195,6 +195,13 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
         static const bool test_walk = std::getenv("VIBE_TEST_WALK") != nullptr;
         if (test_walk) {
             in.fwd = true;
+            // VIBE_TEST_WALK=sprint: sprinting, the view turning now faster, now slower - a weaving circle of about 30 m
+            // (the remote player's error at a sprint: docs/ARCHITECTURE.md "Remote cars: where they really are")
+            if (static const bool sprint = std::strcmp(std::getenv("VIBE_TEST_WALK"), "sprint") == 0; sprint) {
+                in.sprint = true;
+                static float tw = 0.0f; tw += frame_dt;
+                player_.yaw += frame_dt * (0.25f + 0.5f * std::sin(tw * 0.9f));
+            }
             if (frame_number_ % 60 == 0)
                 log::infof("[walk] pos (%.2f, %.2f, %.2f)", double(player_.position.x), double(player_.position.y), double(player_.position.z));
         }

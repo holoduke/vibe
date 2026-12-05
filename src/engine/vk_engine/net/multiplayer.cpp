@@ -10,6 +10,7 @@
 #include "engine/vk_engine/server_world.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/spacejets.h"
+#include "engine/vk_engine/state/jeep.h"      // (the cars' keys: a passenger's car by its key)
 #include "engine/net/net.h"
 #include "engine/net/net_anim.h"
 #include "anim/anim_lod.h"
@@ -23,6 +24,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 
@@ -88,10 +90,16 @@ void VulkanEngine::mp_update(float dt) {
     // (the two low bits: what is held. Above them: the car this player rides in beside its
     //  driver, + 1 - so the others seat them there. No room of its own in the packed state.)
     ls.weapon = uint8_t((holstered_ ? 3 : (weapon_ & 3)) | ((jeep_ride_ >= 0 ? jeep_ride_ + 1 : 0) << 2));
+    ls.ride_key = jeep_ride_ >= 0 && size_t(jeep_ride_) < jeep_all_.size() ? jeep_all_[size_t(jeep_ride_)]->net_key : 0;      // (protocol 37: which car, by its key - the number above is only a hint)
     // The movement keys: what this player wants, so others can predict starts, stops and turns as the controller will make them.
     ls.move = net::move_bits(last_pin_);
     ls.shot_seq = uint16_t(body_shot_seq_);
     ls.lean = uint8_t(std::lround(glm::clamp(jeep_ride_ >= 0 ? ride_lean_ : 0.0f, 0.0f, 1.0f) * 255.0f));      // (a passenger leaning out: car_entry.cpp)
+    // VIBE_LOG_CAR_TRUTH=1: where this player on foot IS, every frame, on the PC's steady clock (the receiver: SH lines)
+    if (static const bool tr = std::getenv("VIBE_LOG_CAR_TRUTH") != nullptr; tr && jeep_ride_ < 0 && !(jeep_ && jeep_->driving)) {      // where this player on foot is, every frame (tools/dev/car_truth.pl, as "car" 900)
+        const double wall = (frame_clock_s_ > 0.0 ? frame_clock_s_ : glfwGetTime()) * 1000.0 + (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count() - glfwGetTime() * 1000.0);
+        log::infof("[cartruth] TX %.3f 900 %.3f %.3f %.3f %.2f", wall, double(ls.px), double(ls.py), double(ls.pz), double(std::hypot(ls.vx, ls.vz)));
+    }
 // The clock is the one the frame's time step was measured with, read at the same moment -
     // not the time it happens to be when this line runs. What is sent is where things are
     // at the frame's time, and others are drawn where they were at a time that advances by
@@ -231,7 +239,19 @@ void VulkanEngine::mp_update(float dt) {
             if (net_->role() == net::Role::Host) { std::vector<uint8_t> j; srv_join_bytes(j); net_->send_join_state(p.id, j.data(), j.size()); }
         }
         av->st = p.state;
-        av->ride = av->st.weapon >> 2;
+        // (the car they ride in: by its key - net_state.h car_index_for; the sender's number is a hint. No car here
+        //  with that key: not seated in another car)
+        {
+            const int hint = (av->st.weapon >> 2) - 1;
+            const int ci = hint < 0 ? -1 : net::car_index_for(av->st.ride_key, hint, int(jeep_all_.size()), [&](int i) { return jeep_all_[size_t(i)]->net_key; });
+            av->ride = ci >= 0 ? ci + 1 : 0;
+        }
+        // VIBE_LOG_CAR_TRUTH=1: where a remote player on foot is SHOWN, every frame (the sender's TX lines: mp_update;
+        // tools/dev/car_truth.pl, the player as "car" 900)
+        if (static const bool tr = std::getenv("VIBE_LOG_CAR_TRUTH") != nullptr; tr && av->ride == 0) {
+            const double wall = frame_clock_s_ * 1000.0 + (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count() - glfwGetTime() * 1000.0);
+            log::infof("[cartruth] SH %.3f 900 %.3f %.3f %.3f %.2f 0 0", wall, double(av->st.px), double(av->st.py), double(av->st.pz), double(std::hypot(av->st.vx, av->st.vz)));
+        }
         av->st.weapon &= 3;
         av->teleported = av->teleported || p.teleported;
     }
@@ -512,10 +532,25 @@ void VulkanEngine::mp_sync_world(float dt) {
     };
     const bool host = net_->role() == net::Role::Host, client = net_->role() == net::Role::Client;
     if (!client) mp_->host_tgt_valid = false;
+    // (2026-12-05 late: THIS MACHINE'S OWN WORLD. A client's settings file keeps what it had before the session -
+    //  mp_world_swap_own puts it in place while the file is written - and it comes back when the session ends)
+    if (!client && mp_->own_valid) {
+        const net::WorldState& o = mp_->own;
+        rt_.weather_enabled = o.weather_on != 0;
+        if (rt_.weather_preset != o.preset) wx_last_preset_ = -2;
+        rt_.weather_preset = o.preset; rt_.weather_manual = o.manual; rt_.season = o.season;
+        rt_.weather_transition_s = o.transition_s; rt_.weather_change_minutes = o.change_min;
+        if (mp_->own_clock_taken) { rt_.day_night_enabled = o.day_night != 0; rt_.day_length_minutes = o.day_len_min; rt_.time_of_day = o.time_of_day; }
+        mp_->own_valid = mp_->own_clock_taken = mp_->host_known = false;
+        mp_->world_last = snapshot();
+        log::infof("[net] the session is over: this machine's own weather and clock again");
+    }
     // ---- incoming ----
     net::WorldState in{};
     if (net_->take_world(in)) {
         const net::WorldTake take = net::world_take(client, in);      // (the host's clock only if it has one running: net.h)
+        if (client && !mp_->own_valid) { mp_->own = snapshot(); mp_->own_valid = true; }      // (before the host's is taken: what the settings file keeps)
+        if (client) { mp_->host_last = in; mp_->host_known = true; mp_->own_clock_taken = mp_->own_clock_taken || take.clock; }
         net::WorldState seen = in;                                    // (what of it is taken: a clock not taken is no change)
         if (!take.clock) { seen.day_night = mp_->world_last.day_night; seen.day_len_min = mp_->world_last.day_len_min; }
         const bool choice_changed = !mp_->world_init || !same_choice(seen, mp_->world_last);
@@ -551,9 +586,27 @@ void VulkanEngine::mp_sync_world(float dt) {
     const bool changed = mp_->world_init && (!same_choice(now_w, mp_->world_last) || clock_set);
     mp_->world_timer -= dt;
     if (host && (changed || mp_->world_timer <= 0.0f)) { net_->send_world(now_w); mp_->world_timer = 1.0f; }
-    else if (client && changed) net_->send_world(now_w);
+    else if (client && changed) net_->send_world(net::world_request(now_w, mp_->host_last, mp_->host_known));      // (the host's clock fields while it has none running: net_state.h world_request)
     mp_->world_last = now_w;
     mp_->world_init = true;
+}
+
+// save_settings, before and after the file is written: a client's own weather and clock (what it had before the
+// session) change places with the host's it shows - the file never keeps the host's world. Called twice: back again.
+void VulkanEngine::mp_world_swap_own() {
+    if (!mp_ || !mp_->own_valid) return;
+    net::WorldState& o = mp_->own;
+    bool on = rt_.weather_enabled; rt_.weather_enabled = o.weather_on != 0; o.weather_on = on;
+    int pr = rt_.weather_preset; rt_.weather_preset = o.preset; o.preset = int8_t(pr);
+    std::swap(rt_.weather_manual, o.manual);
+    int se = rt_.season; rt_.season = o.season; o.season = int8_t(se);
+    std::swap(rt_.weather_transition_s, o.transition_s);
+    std::swap(rt_.weather_change_minutes, o.change_min);
+    if (mp_->own_clock_taken) {
+        bool dn = rt_.day_night_enabled; rt_.day_night_enabled = o.day_night != 0; o.day_night = dn;
+        std::swap(rt_.day_length_minutes, o.day_len_min);
+        std::swap(rt_.time_of_day, o.time_of_day);
+    }
 }
 
 // The local player fired (called from fire_projectile).

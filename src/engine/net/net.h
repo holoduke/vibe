@@ -93,11 +93,13 @@ struct RemotePlayer {
     // internal
     SnapBuffer  buf;
     double last_rx = 0.0;
+    double last_now_ms = 0.0;      // (the session's time at the last interpolate: SnapBuffer::present)
 };
 
 // A car somebody else tells us about (net_state.h, "Cars").
 struct RemoteCar {
-    uint8_t   car = 0;
+    uint8_t   car = 0;                   // (the sender's number: a hint - net_state.h car_index_for)
+    uint16_t  key = 0;             // the car's key (net_state.h car_key_*): one entry per key
     uint32_t  sender = 0;          // who simulates it (the last player to send a state for it)
     CarState  state{};             // at the render time
     bool      fresh = false;       // has a state
@@ -176,8 +178,10 @@ public:
     // A CAR'S DAMAGE (engine/car_damage.h encode): told by the machine that simulates the car, when it
     // changes and now and then (late joiners); reliable. The host passes a client's on to the others.
     static constexpr size_t kMaxCarDamageBytes = 512;
-    void send_car_damage(const uint8_t* data, size_t size);
-    bool take_car_damage(std::vector<uint8_t>& out);          // one at a time, oldest first
+    // (protocol 37: the car is named by its key - net_state.h car_key_* - beside the bytes; the host's "who drives
+    //  it" is kept by key too)
+    void send_car_damage(uint16_t key, const uint8_t* data, size_t size);
+    bool take_car_damage(std::vector<uint8_t>& out, uint16_t& key);          // one at a time, oldest first
     // THE AIRCRAFT PLAYERS FLY (net_state.h PlaneState): the machine that flies one sends its state (unreliable;
     // the caller decides how often); the host passes a client's on. take_plane: one received state at a time,
     // oldest first, with the machine it is about (its flyer).

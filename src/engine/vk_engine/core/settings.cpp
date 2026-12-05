@@ -793,6 +793,12 @@ void VulkanEngine::save_settings() const {
             explicit BaseSwap(VulkanEngine* x) : e(x) { if (e->env_->applied) e->env_swap_base(); }
             ~BaseSwap() { if (e->env_->applied) e->env_swap_base(); }
         } base_swap(const_cast<VulkanEngine*>(this));
+        // A multiplayer client shows the host's weather and clock: the file keeps its own (multiplayer.cpp mp_world_swap_own)
+        struct OwnWorldSwap {
+            VulkanEngine* e;
+            explicit OwnWorldSwap(VulkanEngine* x) : e(x) { e->mp_world_swap_own(); }
+            ~OwnWorldSwap() { e->mp_world_swap_own(); }
+        } own_world_swap(const_cast<VulkanEngine*>(this));
         // Away from home the engine's coordinates are those of a local chart of the planet
         // (engine/globe.h): the place is saved in home coordinates, which every start-up
         // understands (the engine re-anchors from them on the first frame).

@@ -1646,6 +1646,7 @@ private:
     VkSampler   hud_icons_sampler_ = VK_NULL_HANDLE;
     uint64_t    hud_icons_id_ = 0;                     // ImTextureID (0 = not loaded)
     void mp_sync_world(float dt);                      // weather + clock: the same on every machine
+    void mp_world_swap_own();                          // save_settings: a client's own weather + clock in place while the file is written (twice: back)
     void draw_remote_players(VkCommandBuffer cmd, const glm::mat4& vp);
     void init_player_body();
     void destroy_player_body();
@@ -2908,7 +2909,7 @@ private:
     float     jeep_draw_w(const CastleMeshGpu* g) const;                 // tex_params.w of a car's part: -2 a damaged car's (scratches), else -1
     void      car_damage_restore(const JeepState& from, size_t first);   // a copy of a car's parts made at `first`: the kind's own meshes, not the bent ones
     uint64_t  car_damage_signature() const;
-    void      car_damage_receive(const uint8_t* d, size_t n);            // another machine's word on one of its cars
+    void      car_damage_receive(const uint8_t* d, size_t n, uint16_t key);      // another machine's word on one of its cars (key: which, net_state.h car_key_*)
     void      car_mesh_write(std::vector<CastleMeshGpu>& parts, const std::vector<std::vector<Vertex>>& verts, const std::vector<const std::vector<uint32_t>*>& idx, bool create, VkCommandBuffer cb, std::vector<std::pair<VkBuffer, VmaAllocation>>& temp);
     void      cars_collide(float dt);            // the other cars as bodies for the simulated one; who strikes whom
     void      npc_feed_obstacles();              // the players' cars near the road, for the NPC engine's traffic

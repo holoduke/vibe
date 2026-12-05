@@ -180,7 +180,8 @@ bool VulkanEngine::car_entry_begin(JeepState& J, bool enter) {
     if (net_ && r.car_index >= 0) {
         net::Event e{};
         e.kind = net::Event::CarEntry; e.from = net_->id();
-        e.to = uint32_t(r.car_index) | (side > 0.0f ? 1u << 8 : 0u) | (enter ? 0u : 1u << 9) | (slide ? 1u << 10 : 0u);
+        e.to = uint32_t(r.car_index) | (side > 0.0f ? 1u << 8 : 0u) | (enter ? 0u : 1u << 9) | (slide ? 1u << 10 : 0u) |
+               (uint32_t(J.net_key) << 16);      // (protocol 37: the car by its key - the number is a hint: net_state.h car_index_for)
         e.a[0] = r.plan.from.x; e.a[1] = r.plan.from.y; e.a[2] = r.plan.from.z; e.b[0] = r.plan.from_yaw;
         net_->send_event(e);
     }
@@ -194,8 +195,8 @@ bool VulkanEngine::car_entry_begin(JeepState& J, bool enter) {
 
 void VulkanEngine::car_entry_event(const net::Event& e) {
     if (!centry_ || e.kind != net::Event::CarEntry) return;
-    const int car = int(e.to & 0xFF);
-    if (car < 0 || size_t(car) >= jeep_all_.size()) return;
+    const int car = net::car_index_for(uint16_t(e.to >> 16), int(e.to & 0xFF), int(jeep_all_.size()), [&](int i) { return jeep_all_[size_t(i)]->net_key; });
+    if (car < 0) return;      // (no car here with that key: nobody is played getting into another one)
     JeepState& J = *jeep_all_[size_t(car)];
     const float side = (e.to & (1u << 8)) ? 1.0f : -1.0f;
     const bool enter = (e.to & (1u << 9)) == 0, slide = (e.to & (1u << 10)) != 0;

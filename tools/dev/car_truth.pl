@@ -1,6 +1,7 @@
 #!/usr/bin/perl
 # car_truth.pl <sender.log> <receiver.log> [min m/s = 20]
 # How far a remote car is shown from where it really is (docs/ARCHITECTURE.md "Remote cars: where they really are").
+# A player on foot is "car" 900 (multiplayer.cpp: the sender's TX, the receiver's SH): give a min speed of 5 for a sprint.
 # Both copies run with VIBE_LOG_CAR_TRUTH=1 on ONE PC: the sender logs "[cartruth] TX <ms> <car> x y z speed" every
 # frame, the receiver "[cartruth] SH <ms> <car> x y z speed extrapolated ahead_ms" - both on the PC's steady clock.
 # For each shown frame: the sender's true place at that moment (between its two frames around it), the distance,

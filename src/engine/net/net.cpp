@@ -70,16 +70,30 @@ struct Session::Impl {
     // (host: who drives each car now - the last machine that sent the car's state with the driven flag,
     //  and when. While somebody drives a car, nobody else's state or damage for it is taken: a client
     //  could put any car anywhere and throw its driver out, or wreck it)
-    struct CarOwner { uint32_t id = 0; double t = -1e9; bool driven = false; };
+    // (2026-12-05 late, protocol 37: kept by the car's KEY - net_state.h car_key_* - not by its number in a list
+    //  each machine builds itself; car_seen: the car's entry, or the stalest one reused)
+    struct CarOwner { uint16_t key = 0; uint32_t id = 0; double t = -1e9; bool driven = false; };
     CarOwner car_owner[64];
-    bool car_taken_by_other(uint8_t car, uint32_t who, double now) const {
-        if (car >= 64) return false;
-        const CarOwner& o = car_owner[car];
+    const CarOwner* car_owner_of(uint16_t key) const {
+        for (const CarOwner& o : car_owner) if (o.key == key && key != 0) return &o;
+        return nullptr;
+    }
+    bool car_taken_by_other(uint16_t key, uint32_t who, double now) const {
+        const CarOwner* p = car_owner_of(key);
+        if (!p) return false;
+        const CarOwner& o = *p;
         return o.driven && o.id && o.id != who && now - o.t < 1.0;
     }
-    void car_seen(uint8_t car, uint32_t who, bool driven, double now) {
-        if (car >= 64) return;
-        CarOwner& o = car_owner[car];
+    void car_seen(uint16_t key, uint32_t who, bool driven, double now) {
+        if (key == 0) return;
+        CarOwner* pick = const_cast<CarOwner*>(car_owner_of(key));
+        if (!pick) {
+            pick = &car_owner[0];
+            for (CarOwner& c : car_owner) if (c.t < pick->t) pick = &c;
+            if (driven) *pick = CarOwner{}; else return;      // (a car nobody drives needs no entry)
+            pick->key = key;
+        }
+        CarOwner& o = *pick;
         if (driven) { o.id = who; o.t = now; o.driven = true; }
         else if (o.id == who) { o.t = now; o.driven = false; }
     }
@@ -268,8 +282,9 @@ void Session::add_snap(uint32_t id, uint32_t t, const PlayerState& s, double now
 void Session::add_car(uint32_t sender, double t, const CarState& s, double now) {
     if (sender == 0 || sender == id_ || s.car >= kMaxCars) return;
     RemoteCar* rc = nullptr;
-    for (auto& c : cars_) if (c.car == s.car) rc = &c;
-    if (!rc) { cars_.emplace_back(); rc = &cars_.back(); rc->car = s.car; }
+    for (auto& c : cars_) if (s.key ? c.key == s.key : (c.key == 0 && c.car == s.car)) rc = &c;      // (by its key: protocol 37)
+    if (!rc) { cars_.emplace_back(); rc = &cars_.back(); rc->key = s.key; }
+    rc->car = s.car;
     // Another machine has taken the car over: its states are stamped by the same clock, but
     // nothing of the old sender's is to be blended into them.
     if (rc->sender != sender) { rc->buf.forget_sender(); rc->sender = sender; }
@@ -308,8 +323,13 @@ void Session::interpolate(double session_now_ms, double now) {
     }
     for (auto& p : players_) {
         p.fresh = !p.buf.snaps.empty() && (now - p.last_rx) < 2.0;
+        const double passed = p.last_now_ms > 0.0 ? session_now_ms - p.last_now_ms : 0.0;
+        p.last_now_ms = session_now_ms;
+        // (2026-12-05 late: at the present, as a car - net_state.h SnapBuffer::present; it was delay_ms()'s 100 - 500 ms in
+        //  the past, 0.7 m and more behind at a sprint)
+        static const bool delayed = std::getenv("VIBE_NET_PLAYER_DELAYED") != nullptr;      // VIBE_NET_PLAYER_DELAYED=1: remote players on foot shown in the past, between two states, as before 2026-12-05 (to compare)
         const uint32_t delay = p.buf.delay_ms();
-        const SnapBuffer::Sample s = p.buf.sample(session_now > delay ? session_now - delay : 0u);
+        const SnapBuffer::Sample s = delayed ? p.buf.sample(session_now > delay ? session_now - delay : 0u) : p.buf.present(session_now_ms, passed);
         if (!s.valid) continue;
         p.state = s.s;
         p.teleported = s.teleported;
@@ -439,13 +459,13 @@ bool Session::take_taxi(std::vector<uint8_t>& out) {
     return true;
 }
 
-void Session::send_car_damage(const uint8_t* data, size_t size) {
+void Session::send_car_damage(uint16_t key, const uint8_t* data, size_t size) {
     if (!d_->host || !data || size == 0 || size > kMaxCarDamageBytes) return;
-    uint8_t buf[1 + kMaxCarDamageBytes];
-    buf[0] = kMsgCarDamage;
-    std::memcpy(buf + 1, data, size);
-    if (role_ == Role::Host) d_->send_all(buf, 1 + size, true);
-    else if (role_ == Role::Client) d_->send(d_->server, buf, 1 + size, true);
+    uint8_t buf[3 + kMaxCarDamageBytes];
+    buf[0] = kMsgCarDamage; buf[1] = uint8_t(key & 0xFF); buf[2] = uint8_t(key >> 8);      // (protocol 37: the car by its key)
+    std::memcpy(buf + 3, data, size);
+    if (role_ == Role::Host) d_->send_all(buf, 3 + size, true);
+    else if (role_ == Role::Client) d_->send(d_->server, buf, 3 + size, true);
 }
 
 void Session::send_plane(const PlaneState& s) {
@@ -462,9 +482,11 @@ bool Session::take_plane(PlaneState& out, uint32_t& from) {
     return true;
 }
 
-bool Session::take_car_damage(std::vector<uint8_t>& out) {
+bool Session::take_car_damage(std::vector<uint8_t>& out, uint16_t& key) {
     if (car_dmg_in_.empty()) return false;
-    out = std::move(car_dmg_in_.front());
+    const std::vector<uint8_t>& m = car_dmg_in_.front();      // ([key lo][key hi][car_damage::encode's])
+    key = uint16_t(m[0] | (m[1] << 8));
+    out.assign(m.begin() + 2, m.end());
     car_dmg_in_.pop_front();
     return true;
 }
@@ -545,6 +567,10 @@ void Session::update(double now, const PlayerState& local) {
                     d_->clock_last_ms = local_ms;
                     d_->offset_ms = d_->clock.value;
                     d_->have_offset = true;
+                    // (the session's now with the clock just learnt: the players' states below are timed by it. With the one
+                    //  of before - the first snapshot: no clock at all, this machine's own start - a state seemed to come a
+                    //  minute early, and a player shown at the present was carried on as far as he could go: 2026-12-05)
+                    d_->server_now_ms = local_ms + d_->offset_ms;
                     for (uint8_t i = 0; i < h.n; ++i) {
                         SnapEntry e; std::memcpy(&e, data + sizeof(h) + size_t(i) * sizeof(e), sizeof(e));
                         add_snap(e.id, e.t, unpack_state(e.s), now);
@@ -555,8 +581,8 @@ void Session::update(double now, const PlayerState& local) {
                 if (role_ == Role::Host) {
                     // from a client, about a car it simulates: taken, and passed on to the others at once
                     for (auto& pi : d_->peers)
-                        if (pi.peer == ev.peer && pi.id == m.id && !d_->car_taken_by_other(m.c.car, m.id, now)) {
-                            d_->car_seen(m.c.car, m.id, (m.c.flags & kCarDriven) != 0, now);
+                        if (pi.peer == ev.peer && pi.id == m.id && !d_->car_taken_by_other(m.c.key, m.id, now)) {
+                            d_->car_seen(m.c.key, m.id, (m.c.flags & kCarDriven) != 0, now);
                             add_car(m.id, double(m.t) + double(m.t_frac) / 256.0, unpack_car(m.c), now); d_->send_all(&m, sizeof(m), false, ev.peer);
                         }
                 } else if (ev.peer == d_->server) {
@@ -586,15 +612,15 @@ void Session::update(double now, const PlayerState& local) {
                 // (a duplicate or a stale repeat is neither played nor passed on)
                 if (gate_.push(m.e)) { if (role_ == Role::Host) d_->send_all(&m, sizeof(m), true, ev.peer); }
                 else ++stats_.duplicate_events;
-            } else if (type == kMsgCarDamage && len > 1 && len <= 1 + kMaxCarDamageBytes) {
+            } else if (type == kMsgCarDamage && len > 3 && len <= 3 + kMaxCarDamageBytes) {
                 // (what is in it is car_damage::decode's to check; the host passes a client's on)
                 bool dmg_ok = true;
                 if (role_ == Role::Host) {
                     uint32_t who = 0;
                     for (auto& pi : d_->peers) if (pi.peer == ev.peer) who = pi.id;
-                    dmg_ok = who != 0 && !(len > 2 && d_->car_taken_by_other(data[2], who, now));      // (data[1] the format, data[2] the car: car_damage::encode)
+                    dmg_ok = who != 0 && len > 3 && !d_->car_taken_by_other(uint16_t(data[1] | (data[2] << 8)), who, now);      // (data[1..2] the car's key, then car_damage::encode's)
                     if (dmg_ok) d_->send_all(data, len, true, ev.peer);
-                } else dmg_ok = ev.peer == d_->server;
+                } else dmg_ok = ev.peer == d_->server && len > 3;
                 if (dmg_ok && car_dmg_in_.size() < 256) car_dmg_in_.emplace_back(data + 1, data + len);
             } else if (type == kMsgPlane && len == sizeof(MsgPlane)) {
                 // (an aircraft's state from its flyer: a client speaks only for itself - the host writes the

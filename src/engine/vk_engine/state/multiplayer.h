@@ -22,6 +22,11 @@ struct VulkanEngine::MultiplayerState {
     float     world_timer = 0.0f;
     bool      host_tgt_valid = false;              // client: the host decides the weather that changes by itself
     Wx    host_tgt{};             // multiplayer client: the weather target the host decided
+    // (2026-12-05 late, multiplayer.cpp mp_sync_world / mp_world_swap_own: a client's settings file keeps its own world)
+    net::WorldState host_last{};                   // client: the host's world as last received (its request carries the host's clock: net_state.h world_request)
+    bool      host_known = false;
+    net::WorldState own{};                         // client: this machine's own weather and clock from before the session
+    bool      own_valid = false, own_clock_taken = false;      // (own_clock_taken: the host's clock was taken - its time is not ours)
 };
 
 } // namespace vibe

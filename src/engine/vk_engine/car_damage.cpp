@@ -590,7 +590,8 @@ void VulkanEngine::car_damage_tick(float dt) {
     // ---- 2. the network: what other machines say of their cars
     if (net_) {
         std::vector<uint8_t> buf;
-        while (net_->take_car_damage(buf)) car_damage_receive(buf.data(), buf.size());
+        uint16_t key = 0;
+        while (net_->take_car_damage(buf, key)) car_damage_receive(buf.data(), buf.size(), key);
     }
     // ---- 3. each damaged car: pieces that fell, the debris, the meshes, its place, the network
     const glm::vec3 eye = player_.eye_position();
@@ -793,7 +794,7 @@ void VulkanEngine::car_damage_tick(float dt) {
             C->net_t -= dt;
             if ((C->changes != C->net_sent && C->net_t <= 0.0f) || C->net_t < -5.0f) {
                 const std::vector<uint8_t> w = car_damage::encode(C->st, uint8_t(i));
-                net_->send_car_damage(w.data(), w.size());
+                net_->send_car_damage(J.net_key, w.data(), w.size());
                 C->net_sent = C->changes; C->net_t = 0.25f;
             }
         }
@@ -808,10 +809,13 @@ void VulkanEngine::car_damage_tick(float dt) {
     }
 }
 
-void VulkanEngine::car_damage_receive(const uint8_t* d, size_t n) {
+void VulkanEngine::car_damage_receive(const uint8_t* d, size_t n, uint16_t key) {
     if (!cdmg_ || n < 2) return;
-    const size_t car = d[1];
-    if (car >= jeep_all_.size()) return;
+    // (protocol 37: the car by its key; encode's number is a hint - net_state.h car_index_for. None here: left alone,
+    //  never another car's dents)
+    const int ci = net::car_index_for(key, int(d[1]), int(jeep_all_.size()), [&](int i) { return jeep_all_[size_t(i)]->net_key; });
+    if (ci < 0) return;
+    const size_t car = size_t(ci);
     JeepState& J = *jeep_all_[car];
     if (J.net_mine || (&J == jeep_ && J.spawned)) return;          // (ours: we say what it is)
     auto* C = cdmg_->car(J, true);
