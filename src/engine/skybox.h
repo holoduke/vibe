@@ -21,7 +21,7 @@ struct Skybox {
     // the loaded image. Use this to drive the directional light so shadows in
     // the scene match the visible sun in the sky.
     glm::vec3     sun_direction{ 0.0f, 1.0f, 0.0f };
-    bool          hdr = false;   // RGBA32F EXR panorama (compose picks the HDR path)
+    bool          hdr = false;   // an EXR panorama, half floats on the GPU (compose picks the HDR path)
     float         avg_lum = 0.0f;   // mean upper-hemisphere luminance (auto-exposure)
 };
 
