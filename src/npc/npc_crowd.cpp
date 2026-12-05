@@ -75,7 +75,17 @@ void World::Impl::crowd_flee(Agent& a) {
         }
         std::sort(cand.begin(), cand.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
         if (cand.size() > 4) cand.resize(4);
-        if (hearing) for (auto& c : cand) { c.first += 0.8f * std::min(hearing(a.threat, nodes[size_t(c.second)].p + glm::vec3(0.0f, 1.6f, 0.0f)), 30.0f); ++n_probes; }
+        if (hearing) {
+            // (one probe per place and threat a step, shared: npc_impl.h flee_heard)
+            if (flee_heard_step != steps || flee_heard_from != a.threat || flee_heard.size() != nodes.size()) {
+                flee_heard.assign(nodes.size(), -1.0f); flee_heard_from = a.threat; flee_heard_step = steps;
+            }
+            for (auto& c : cand) {
+                float& heard = flee_heard[size_t(c.second)];
+                if (heard < 0.0f && probes_left > 0) { heard = hearing(a.threat, nodes[size_t(c.second)].p + glm::vec3(0.0f, 1.6f, 0.0f)); ++n_probes; --probes_left; }
+                if (heard > 0.0f) c.first += 0.8f * std::min(heard, 30.0f);      // (none left this step: chosen by the way alone)
+            }
+        }
         std::sort(cand.begin(), cand.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
         for (const auto& c : cand) {
             std::vector<int> r = route(here, c.second);
@@ -203,6 +213,7 @@ bool World::Impl::crowd_step(Agent& a, float dt) {
 }
 
 void World::Impl::crowd_threats() {
+    probes_left = kProbesPerStep;          // (a new step: npc_impl.h)
     for (const Threat& t : threats_in) {
         ++n_threats;
         const bool gun = t.kind == ThreatKind::Shot || t.kind == ThreatKind::Blast;
@@ -236,8 +247,8 @@ void World::Impl::crowd_threats() {
         for (size_t k = 0; k < near.size(); ++k) {
             Agent& a = agents[size_t(near[k].second)];
             const glm::vec3 ear = a.pos + glm::vec3(0.0f, 1.6f, 0.0f);
-            // (the nearest 48 are asked what is between; further ones are taken as half hidden)
-            const float loss = !hearing ? 0.0f : k < 48 ? (++probes, hearing(t.pos, ear)) : 10.0f;
+            // (the nearest 48 are asked what is between while the step's probes for threats last - npc_impl.h kProbesPerStep; further ones are taken as half hidden)
+            const float loss = !hearing ? 0.0f : (k < 48 && probes_left > kProbesForFlight) ? (++probes, --probes_left, hearing(t.pos, ear)) : 10.0f;
             float f = crowd::fear_of(t.kind, t.loud, glm::distance(ear, t.pos), loss);
             if (air) f = std::min(f, crowd::kCrashMax);
             if (old_burst && f < crowd::kFlee) continue;          // (a gun that has gone on for long: only who it is close to is frightened anew)

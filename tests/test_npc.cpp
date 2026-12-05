@@ -1396,6 +1396,34 @@ TEST_CASE("npc crowd: a shot scatters the site's people, they calm down; a body 
     REQUIRE(w.sane());
 }
 
+// A STEP'S SOUND PROBES ARE BOUNDED (2026-12-05): a probe is 0.07 - 0.13 ms of the frame thread; a bombing wave's
+// blasts in one step asked 48 each and everyone who fled asked 4 more each - 25 - 33 ms frames at the station.
+TEST_CASE("npc crowd: five blasts in one step ask at most the step's probes; the next step has its own", "[npc][crowd][stall]") {
+    npc::World w;
+    REQUIRE(w.load_site_text(kSite, glm::vec3(0.0f)));
+    w.set_road(ring_road());
+    w.populate(40);
+    run(w, 30.0f);
+    int probes = 0;
+    w.set_hearing([&](glm::vec3, glm::vec3) { ++probes; return 6.0f; });
+    for (int i = 0; i < 5; ++i) {
+        npc::Threat t; t.pos = glm::vec3(-40.0f + 20.0f * float(i), 0.0f, 30.0f); t.kind = npc::ThreatKind::Blast; t.loud = npc::crowd::kShotDb + 20.0f;
+        w.threat(t);
+    }
+    w.update(0.1f);
+    INFO(w.crowd_log());
+    CHECK(probes > 0);
+    CHECK(probes <= 48);
+    CHECK(w.crowd_count().fleeing + w.crowd_count().hiding > 0);
+    probes = 0;
+    npc::Threat t; t.pos = glm::vec3(0.0f, 0.0f, -30.0f); t.kind = npc::ThreatKind::Blast; t.loud = npc::crowd::kShotDb + 20.0f;
+    w.threat(t);
+    w.update(0.1f);
+    CHECK(probes > 0);
+    CHECK(probes <= 48);
+    REQUIRE(w.sane());
+}
+
 // NOBODY IS AFRAID FOR EVER (the owner, 2026-12-01): a weak noise heard again and again does not climb to
 // panic or hold the fear up; a burst holds it for a while only; afraid long with nothing close: worn out.
 TEST_CASE("crowd rules: far noise again and again is got used to; nobody is afraid for ever", "[npc][crowd]") {

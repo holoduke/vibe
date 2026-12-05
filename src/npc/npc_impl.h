@@ -314,6 +314,16 @@ struct World::Impl {
     struct Src { glm::vec3 p; float t0, full, last; };      // where threats came from lately (crowd_threats: a burst, a gun that goes on)
     std::vector<Src> srcs;
     int n_threats = 0, n_probes = 0;
+    // (crowd_flee: what is between the threat and a hiding place, asked once a step per place - all who flee the same
+    //  blast share it; it was asked again for each of them: 70 people at the station, 4 places each, a 25 - 33 ms frame)
+    std::vector<float> flee_heard;
+    glm::vec3 flee_heard_from{ 1.0e9f };
+    int flee_heard_step = -1;
+    // (what is between a threat and an ear: at most kProbesPerStep sound probes a step, threats and flight together -
+    //  a probe is 0.07 - 0.13 ms, and a bombing wave's blasts in one step asked 48 each: 9 ms steps; 2026-12-05)
+    static constexpr int kProbesPerStep = 48;
+    static constexpr int kProbesForFlight = 16;   // (kept for those who flee: the threats of a step ask 32 at most)
+    int probes_left = kProbesPerStep;
     std::vector<std::pair<glm::vec3, float>> falls;      // where kill() made a Fall lately, and when (a body found there then is not one more)
     Rng crng;                                // the crowd's own chances (a world nobody shoots in is step for step what it was)
     std::ostringstream clog;
