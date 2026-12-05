@@ -24,10 +24,13 @@
 #include "npc/quarry.h"
 #include "npc/vehicle_space.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <set>
+#include <unordered_map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -83,6 +86,72 @@ bool VulkanEngine::vspace_free(glm::vec3 pos, float yaw, float half_l, float hal
 }
 
 // (npc_tick, after every system has stepped) VIBE_LOG_OVERLAP, VIBE_LOG_SIREN, VIBE_SIREN_CAM
+namespace {
+// THE JAM METER (2026-12-05, the owner: "a huge traffic jam, all waiting for a hole in the road"): every vehicle of
+// the NPC systems in the one space that stands (under 0.5 m/s, not parked) - how long it has stood, in the NPC
+// world's seconds; every ten of those seconds a line per hole in the road (the space's Hazard boxes): how many
+// stand within 400 m of it, the longest of them, the longest any vehicle ever stood there; and the longest stand
+// of ALL vehicles within 3 km of the eye. The proof that nobody waits for ever.
+void jam_meter(npc::VehicleSpace& S, glm::vec3 eye) {
+    // VIBE_LOG_JAM=1: the jam meter's line every 10 s of NPC time ([jam] hole at ...: queue, longest wait now, longest ever)
+    static const bool on = std::getenv("VIBE_LOG_JAM") != nullptr;
+    if (!on) return;
+    static const float fast = std::getenv("VIBE_NPC_FAST") ? float(std::atof(std::getenv("VIBE_NPC_FAST"))) : 1.0f;
+    struct St { glm::vec2 at{0.0f}; float stood = 0.0f; uint32_t seen = 0; };
+    static std::unordered_map<uint32_t, St> st;
+    static std::unordered_map<int64_t, float> worst;      // (per hole, by its place in 4 m cells: the longest stand ever)
+    static float worst_all = 0.0f, clock = 0.0f, next = 10.0f;
+    static uint32_t tick = 0;
+    static auto t0 = std::chrono::steady_clock::now();
+    const auto t1 = std::chrono::steady_clock::now();
+    const float dt = std::min(0.1f, std::chrono::duration<float>(t1 - t0).count()) * fast;
+    t0 = t1; clock += dt; ++tick;
+    if (tick == 1 && highway::ready()) {      // (where the course runs: every 500 m of it, to put a test bomb on)
+        const auto& P = highway::line_points(0);
+        std::string s; float along = 0.0f, said = -1e9f;
+        for (size_t i = 0; i < P.size(); ++i) {
+            if (i) along += glm::distance(P[i - 1], P[i]);
+            if (along - said < 500.0f) continue;
+            said = along; char b[48]; std::snprintf(b, sizeof(b), " %.0f:(%.0f, %.0f)", double(along), double(P[i].x), double(P[i].z)); s += b;
+        }
+        log::infof("[jam] the course, every 500 m:%s", s.c_str());
+    }
+    std::vector<const npc::VBox*> all, holes;
+    S.around(glm::vec2(eye.x, eye.z), 3000.0f, all);
+    auto vehicle = [](const npc::VBox* b) {
+        const npc::VSys s = npc::vs_sys(b->key);
+        return !(b->flags & (npc::kVsPerson | npc::kVsParked)) && (s == npc::VSys::Traffic || s == npc::VSys::Commute || s == npc::VSys::Quarry || s == npc::VSys::Medic || (s == npc::VSys::Works && npc::vs_index(b->key) < 1000));
+    };
+    float longest = 0.0f; uint32_t who = 0; glm::vec2 where{0.0f};
+    for (const npc::VBox* b : all) {
+        if (npc::vs_sys(b->key) == npc::VSys::Hazard) { if (npc::vs_index(b->key) < 0x800000u) holes.push_back(b); continue; }
+        if (!vehicle(b)) continue;
+        St& s = st[b->key];
+        if (s.seen + 1 != tick || glm::distance(s.at, b->c) > 1.0f) { s.at = b->c; s.stood = 0.0f; }
+        else if (glm::length(b->vel) < 0.5f) s.stood += dt;
+        s.seen = tick;
+        if (s.stood > longest) { longest = s.stood; who = b->key; where = b->c; }
+    }
+    worst_all = std::max(worst_all, longest);
+    if (clock < next) return;
+    next = clock + 10.0f;
+    for (auto it = st.begin(); it != st.end();) { if (it->second.seen != tick) it = st.erase(it); else ++it; }
+    for (const npc::VBox* h : holes) {
+        int queue = 0, by[11] = { 0 }; float most = 0.0f, most_by[11] = { 0.0f }; uint32_t mk = 0, mk_by[11] = { 0 }; glm::vec2 mp{0.0f};
+        for (const npc::VBox* b : all) {
+            if (!vehicle(b) || glm::distance(b->c, h->c) > 400.0f) continue;
+            const St& s = st[b->key];
+            if (s.stood > 1.0f) { ++queue; ++by[int(npc::vs_sys(b->key)) % 11]; { const int sy = int(npc::vs_sys(b->key)) % 11; if (s.stood > most_by[sy]) { most_by[sy] = s.stood; mk_by[sy] = b->key; } } if (s.stood > most) { most = s.stood; mk = b->key; mp = b->c; } }
+        }
+        float& w = worst[(int64_t(std::floor(h->c.x / 4.0f)) << 32) ^ int64_t(uint32_t(int32_t(std::floor(h->c.y / 4.0f))))];
+        w = std::max(w, most);
+        log::infof("[jam] t %.0f s: hole at (%.0f, %.0f): %d standing within 400 m (traffic %d, commuters %d, lorries %d), longest now %.0f s (%s at (%.0f, %.0f); longest commuter %.0f s (%s), traffic %.0f s), longest ever %.0f s", double(clock), double(h->c.x), double(h->c.y), queue, by[1], by[2], by[4], double(most), mk ? npc::VehicleSpace::name(mk).c_str() : "-", double(mp.x), double(mp.y), double(most_by[2]), mk_by[2] ? npc::VehicleSpace::name(mk_by[2]).c_str() : "-", double(most_by[1]), double(w));
+    }
+    log::infof("[jam] t %.0f s: %zu holes; longest stand now %.0f s (%s at (%.0f, %.0f)), longest ever %.0f s", double(clock), holes.size(), double(longest),
+               who ? npc::VehicleSpace::name(who).c_str() : "-", double(where.x), double(where.y), double(worst_all));
+}
+}  // namespace
+
 void VulkanEngine::vspace_check() {
     static const bool lg = std::getenv("VIBE_LOG_OVERLAP") != nullptr;
     static const bool ls = std::getenv("VIBE_LOG_SIREN") != nullptr;
@@ -162,6 +231,24 @@ void VulkanEngine::vspace_check() {
                 }
                 log::infof("[siren] %s at (%.0f, %.0f) %.1f m/s%s", npc::VehicleSpace::name(a->key).c_str(), a->c.x, a->c.y, glm::length(a->vel), ahead.empty() ? " | nothing ahead" : ahead.c_str());
             }
+        }
+    }
+    jam_meter(S, player_.eye_position());
+    // VIBE_JAM_CAM=<dx>,<dy>,<dz>: the eye at that offset from the first hole in the road (a bomb's crater) once there is
+    // one, looking at it - pictures of the queue at the hole, the cars going round it, turning, parking (the jam ladder)
+    if (static const char* jc = std::getenv("VIBE_JAM_CAM"); jc) {
+        static glm::vec3 off = [] { glm::vec3 o(25.0f, 10.0f, 0.0f); std::sscanf(std::getenv("VIBE_JAM_CAM"), "%f,%f,%f", &o.x, &o.y, &o.z); return o; }();
+        static bool have = false; static glm::vec3 hole{0.0f};
+        if (!have) {
+            std::vector<const npc::VBox*> nb;
+            S.around(glm::vec2(player_.position.x, player_.position.z), 3000.0f, nb);
+            for (const npc::VBox* b : nb) if (npc::vs_sys(b->key) == npc::VSys::Hazard && npc::vs_index(b->key) < 0x800000u) { hole = glm::vec3(b->c.x, b->y, b->c.y); have = true; break; }
+        }
+        if (have) {
+            player_.position = hole + off; player_.velocity = glm::vec3(0.0f);
+            const glm::vec3 d = hole - player_.eye_position();
+            player_.yaw = std::atan2(d.x, -d.z); player_.pitch = std::atan2(d.y, glm::length(glm::vec2(d.x, d.z)));
+            prev_player_position_ = player_.position; globe_moved_player_ = true;
         }
     }
     if (!lg) return;

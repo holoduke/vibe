@@ -227,6 +227,10 @@ struct Car {
     float re_look = 0.0f, early_cool = 0.0f, early_t = 0.0f; bool turn_early = false; int early_fail = 0; glm::vec3 early_at{0.0f};      // (A ROAD CLOSED FURTHER ON: step_drive)
     int trace_held = 0; float man_look = 0.0f, man_held = 0.0f; int man_fail = 0; bool man_rev = false, man_blocked = false, man_brake = false, man_said = false;
     float stuck_look = 0.0f; uint8_t stuck_said = 0;
+    // THE JAM LADDER (npc/jam_ladder.h, 2026-12-05): when it looks next; seconds before it tries a rung that just failed
+    // again (turn, back, park); it has just backed up to turn (the turn is tried at once); parked off the lane and left
+    // on foot - the car stands there, parked, until nobody sees it
+    float jl_look = 0.0f, jl_no_turn = 0.0f, jl_no_back = 0.0f, jl_no_park = 0.0f; bool jl_backed = false, abandoned = false; uint8_t jl_said = 0; uint8_t jl_park_fail = 0, jl_park_try = 0;
     glm::vec3 still_p{0.0f}; float still_t = 0.0f;      // (where it last made two metres, and how long ago)
     float p_side = 0.0f;                 // on foot: metres right of his walk, going round a vehicle in his way (walk_on_clear)
     float backed = 0.0f;                 // metres it has backed up to let somebody on foot by (reset once it drives on)
@@ -269,7 +273,7 @@ struct Commute::Impl {
     VBox box_of(const Car& c) const {
         const bool rev = (c.path && c.path->rev && !c.man.on && !c.turning) || (c.man.on && c.man_rev) || (c.turning && c.turn_rev);
         return vs_box(key_of(c), c.pos, c.yaw, kCarKind[car_kind(c.look)].half_l * kVsBodyL, kCarKind[car_kind(c.look)].half_w * kVsBodyW, rev ? -c.v : c.v,
-                      (c.phase == ToWork || c.phase == ToHome || c.phase == BackOut) && !c.dead ? uint8_t(0) : kVsParked);
+                      (c.phase == ToWork || c.phase == ToHome || c.phase == BackOut) && !c.dead && !c.abandoned ? uint8_t(0) : kVsParked);
     }
     void publish(const Car& c) { if (!space) return; if (c.present && c.pos.y > -1000.0f) space->put(box_of(c)); else space->drop(key_of(c)); }
     std::ostringstream log;
@@ -959,7 +963,7 @@ struct Commute::Impl {
     uint32_t person_key(const Car& c) const { return vs_key(VSys::People, 100000u + uint32_t(&c - cars.data())); }
     void publish_person(const Car& c) {
         if (!space) return;
-        const bool on_foot = c.present ? (c.phase == WalkIn || c.phase == WalkOut) : (c.phase == WalkIn);
+        const bool on_foot = c.present ? (c.phase == WalkIn || c.phase == WalkOut || c.abandoned) : (c.phase == WalkIn);
         if (on_foot && !c.p_hidden && !c.pdead) { VBox b = vs_box(person_key(c), c.p_pos, c.p_yaw, 0.22f, 0.22f, c.p_v, kVsPerson); b.owner = key_of(c); space->put(b); }
         else space->drop(person_key(c));
     }
@@ -972,6 +976,7 @@ struct Commute::Impl {
         if (c.bay >= 0 && bay_user[size_t(c.bay)] == int(&c - cars.data())) bay_user[size_t(c.bay)] = -1;
         c.bay = -1; c.present = false; c.phase = Home; c.timer = home_stay(); c.path.reset(); c.next.reset();
         c.p_hidden = true; c.p_in_car = false; c.act = Act::None; c.dead = c.pdead = false; c.v = 0.0f; c.ghost = 0.0f; c.stand = 0.0f;
+        c.abandoned = false; c.jl_backed = false; c.jl_no_turn = c.jl_no_back = c.jl_no_park = 0.0f; c.jl_said = 0; c.jl_park_fail = c.jl_park_try = 0;
         if (count_trip) ++n_trips;
     }
     void start_path(Car& c, std::shared_ptr<Path> P, float s = 0.0f) {
@@ -1158,6 +1163,8 @@ struct Commute::Impl {
     //      or, where no player is near to see it, is simply on its new way;
     //   4. it drives the new way.
     static constexpr float kTurnAfter = 24.0f;
+    const char* turn_why = "";            // (why begin_turn said no: the stuck log)
+    bool turn_token_wait = false;            // (begin_turn said no only because another vehicle turns there now)
     bool opposite_lane(glm::vec3 p, glm::vec2 dir, float reach, int& lane, float& u) const {
         float best = reach; bool got = false;
         for (size_t j = 0; j < lanes.size(); ++j) {
@@ -1176,12 +1183,20 @@ struct Commute::Impl {
     }
     bool begin_turn(Car& c, int k, glm::vec3 held_at) {
         const Path& P = *c.path;
+        turn_why = "not on a trip";
         if (c.phase != ToWork && c.phase != ToHome) return false;
+        // (THE TURN TOKEN, npc/jam_ladder.h: one vehicle turns at a time within 30 m, of any system and either direction -
+        //  the others give way and turn after it; turning out of a queue does not become the next deadlock)
+        turn_why = "another vehicle turns here - it gives way";
+        turn_token_wait = plans() && !man->turns().ask(key_of(c), xz(c.pos), man->now());
+        if (turn_token_wait) return false;
         glm::vec2 d; const glm::vec3 on = path_at(P, c.s, &d);
         int ol = -1; float ou = 0.0f;
+        turn_why = "no lane back beside it";
         if (!opposite_lane(on, d, 9.0f, ol, ou)) return false;
         glm::vec2 od; const glm::vec3 op = lane_at(lanes[size_t(ol)], ou, &od);
         const float half = 0.5f * glm::distance(xz(op), xz(on)) + 2.3f;
+        turn_why = "the road too narrow for its length";
         if (!turn_fits(2.0f * half, 2.0f * kCarKind[car_kind(c.look)].half_l)) return false;
         // (the place it turns away from, on its own lane)
         float a2 = 0.0f, l2 = 0.0f;
@@ -1203,12 +1218,14 @@ struct Commute::Impl {
             }
         }
         ban_lane = -1;
+        turn_why = "no way to anywhere from the lane back";
         if (!np || np->pts.size() < 2) return false;
         c.turn_path = np; c.turn_phase = ph; c.turn_bay = bay;
         // (2026-12-03, the planner: seen, the turn is a PLAN - from where it stands, round the cars before and behind
         //  it, onto the lane that leads back; several moves by its own turning circle. No room: no turn, it waits.)
         if (plans() && c.near_) {
             bool no_goal = false;
+            turn_why = "no free place on the lane back for its plan";
             if (!ask_plan(c, k, *np, 5.0f, kManTurn, 0, &no_goal)) { c.turn_path.reset(); return false; }
             c.passing = false; c.v = 0.0f;
             if (!c.turn_said) {
@@ -1277,7 +1294,7 @@ struct Commute::Impl {
         const PathPt& hp = P.pts[path_idx(P, bs)];
         if (hp.lane < 0) return;
         for (const Block& B : blocks) if (!B.soft && B.lane == hp.lane && glm::distance(xz(B.pos), xz(at)) < 5.0f) return;
-        if (man && man->since_round(xz(at), 40.0f) < 600) return;
+        { glm::vec2 dd; path_at(P, bs, &dd); if (man && man->since_round(xz(at), 15.0f, dd) < 600) return; }
         const int me = int(&c - cars.data());
         size_t di = doubts.size();
         for (size_t i = 0; i < doubts.size(); ++i) if (doubts[i].lane == hp.lane && glm::distance(xz(doubts[i].pos), xz(at)) < 5.0f) { di = i; break; }
@@ -1297,7 +1314,7 @@ struct Commute::Impl {
             const Doubt& D = doubts[i];
             if (clock - D.t_last > 120.0f) { doubts.erase(doubts.begin() + long(i)); continue; }
             if (!(D.cars.size() >= 3 && clock - D.t0 >= 10.0f) && clock - D.t0 < 60.0f) continue;
-            if (man && man->since_round(xz(D.pos), 40.0f) < 600) { doubts.erase(doubts.begin() + long(i)); continue; }
+            if (man && man->since_round(xz(D.pos), 15.0f, D.dir) < 600) { doubts.erase(doubts.begin() + long(i)); continue; }
             const int voters = int(D.cars.size()); const float over = clock - D.t0;
             Block B; B.lane = D.lane; B.lu = D.lu; B.pos = D.pos; B.dir = D.dir;
             doubts.erase(doubts.begin() + long(i));
@@ -1321,10 +1338,119 @@ struct Commute::Impl {
     // This car got round what stood in its way: told to everybody (no lane is closed there for a minute), the doubts gone.
     void went_round(Car& c) {
         c.own_none = false;
-        if (man) man->note_round(xz(c.pos));
-        for (size_t i = doubts.size(); i-- > 0;) if (glm::distance(xz(doubts[i].pos), xz(c.pos)) < 60.0f) doubts.erase(doubts.begin() + long(i));
+        // (2026-12-05: the place of what it went round and the way it drove past it - Manoeuvre::note_round; only the
+        //  doubts about THAT place in THAT direction go)
+        const glm::vec2 at = (glm::dot(c.box_at, c.box_at) > 0.0f && glm::distance(xz(c.box_at), xz(c.pos)) < 70.0f) ? xz(c.box_at) : xz(c.pos);
+        const glm::vec2 fw = fwd_of(c.yaw);
+        if (man) man->note_round(at, fw);
+        for (size_t i = doubts.size(); i-- > 0;) if (glm::distance(xz(doubts[i].pos), at) < 15.0f && glm::dot(doubts[i].dir, fw) > 0.5f) doubts.erase(doubts.begin() + long(i));
         ++n_round;
     }
+    // ------------------------------------------------------------ THE JAM LADDER (npc/jam_ladder.h, 2026-12-05)
+    // BACK: the place on its own way behind it where a turn in the road fits (a lane back beside it, wide enough) -
+    // `along` metres behind; false: none within 90 m.
+    bool back_spot(const Car& c, float& along) const {
+        const Path& P = *c.path;
+        for (float a = 15.0f; a <= 90.0f && c.s - a > 1.0f; a += 5.0f) {
+            glm::vec2 d; const glm::vec3 on = path_at(P, c.s - a, &d);
+            int ol = -1; float ou = 0.0f;
+            if (!opposite_lane(on, d, 9.0f, ol, ou)) continue;
+            const glm::vec3 op = lane_at(lanes[size_t(ol)], ou);
+            if (!turn_fits(glm::distance(xz(op), xz(on)) + 4.6f, 2.0f * kCarKind[car_kind(c.look)].half_l)) continue;
+            along = a; return true;
+        }
+        return false;
+    }
+    // How far p is from the middle of the nearest lane at about its height (Commute::lane_dist).
+    float lane_dist(glm::vec3 p) const {
+        float best = 1e9f;
+        for (const Lane& L : lanes) {
+            const size_t n = L.p.size();
+            for (size_t i = 0; i + 1 < n; ++i) {
+                const glm::vec3& a = L.p[i]; const glm::vec3& b = L.p[i + 1];
+                if (std::abs(a.x - p.x) > 40.0f || std::abs(a.z - p.z) > 40.0f || std::abs(a.y - p.y) > 4.0f) continue;
+                const glm::vec2 ab = xz(b) - xz(a); const float l2 = glm::dot(ab, ab);
+                const float t = l2 > 1e-6f ? std::clamp(glm::dot(xz(p) - xz(a), ab) / l2, 0.0f, 1.0f) : 0.0f;
+                best = std::min(best, glm::distance(xz(p), xz(a) + ab * t));
+            }
+        }
+        return best;
+    }
+    // PARK: a free place off the lane - right of its way, the car's middle 3.6 - 5.8 m from its lane's, on ground a car
+    // may stand on (the planner's square: the land as drawn, slopes, water, colliders, everything that stands) - and a
+    // plan to drive there. False: none.
+    bool ask_park(Car& c, int k) {
+        if (!man->may_build()) return false;
+        const Path& P = *c.path; const CarGeom g = geom_of(c);
+        auto G = paint(c, xz(c.pos), xz(path_at(P, std::min(c.s + 14.0f, P.len))), false);
+        // (the places it may try, in order; a search that found no way to one moves the start on - jl_park_try - so the
+        //  next ask tries the next place: until 2026-12-05 the same unreachable place was asked every few seconds)
+        static const float kAlong[] = { 4.0f, 9.0f, 0.0f, 14.0f, -5.0f, 19.0f, -10.0f, 24.0f, -15.0f };
+        const float kOff[] = { 3.8f, 4.8f, 5.8f, 7.0f, -3.8f - 2.0f * lane_off, -5.0f - 2.0f * lane_off, -6.4f - 2.0f * lane_off };
+        constexpr int kNA = 9, kNO = 7, kN = kNA * kNO;
+        for (int i = 0; i < kN; ++i) {
+            const int j = (i + int(c.jl_park_try)) % kN;
+            const float a = kAlong[j / kNO], off = kOff[j % kNO];
+            const float s = c.s + a;
+            if (s < 0.0f || s > P.len) continue;
+            glm::vec2 d; const glm::vec3 p = path_at(P, s, &d);
+            if (std::abs(p.y - c.pos.y) > 3.0f) continue;
+            {   // (right of its way first; then beyond the lane on its left - beyond the other direction's lane too)
+                const CarPose goal{ xz(p) + glm::vec2(-d.y, d.x) * off, yaw_of(d) };
+                if (!G->inside(goal.p) || !G->free(goal, g, 0.3f)) continue;
+                if (lane_dist(glm::vec3(goal.p.x, p.y, goal.p.y)) < 3.6f) continue;      // (off EVERY lane: not in another road's lane beside it)
+                if (!space->free(vs_box(key_of(c), glm::vec3(goal.p.x, p.y, goal.p.y), goal.yaw, g.hl, g.hw, 0.0f), 0.4f)) continue;
+                c.jl_park_try = uint8_t((j + 1) % kN);      // (a failure asks the next one)
+                PlanRequest rq; rq.car = g; rq.start = CarPose{ xz(c.pos), c.yaw }; rq.goal = goal; rq.max_nodes = 16000;
+                rq.end_any_gear = true; rq.tol_yaw = 0.5f;      // (parked is parked: backed in, or a little askew)
+                c.man_ticket = man->ask(G, rq); c.man_kind = kManPark; c.man_goal_s = c.s; c.man_key = 0;
+                if (man->logging()) { char b[200]; std::snprintf(b, sizeof(b), "[plan] commuter %d at (%.1f, %.1f) asks a way to park off the lane at (%.1f, %.1f): ticket %d", k, double(c.pos.x), double(c.pos.z), double(goal.p.x), double(goal.p.y), c.man_ticket); man->say(b); }
+                return true;
+            }
+        }
+        return false;
+    }
+    // Parked off the lane: the driver gets out and walks away along the verge, the way he came; the car stands there
+    // (parked in the space: the guard keeps everybody out of it, it holds nobody's lane) until nobody sees it.
+    // in_lane: the car could not move at all (no place off the lane it could reach, search after search): it is left
+    // where it stands as a wreck (c.dead) - the others pass it as a wreck, the recovery trucks tow it (works_world).
+    void begin_on_foot(Car& c, int k, bool in_lane = false) {
+        c.abandoned = true; c.v = 0.0f; c.passing = false; c.turning = false;
+        if (in_lane) { c.dead = true; c.gone_t = 0.0f; }
+        if (c.bay >= 0 && bay_user[size_t(c.bay)] == k) bay_user[size_t(c.bay)] = -1;
+        c.bay = -1;
+        const glm::vec2 f = fwd_of(c.yaw), left(f.y, -f.x);
+        c.p_pos = c.pos + glm::vec3(left.x, 0.0f, left.y) * 1.35f; c.p_hidden = false; c.p_in_car = false; c.p_v = 1.3f;
+        c.walk.clear(); c.walk.push_back(c.p_pos);
+        const glm::vec2 right(-f.y, f.x);
+        c.walk.push_back(c.pos + glm::vec3(right.x, 0.0f, right.y) * 2.2f - glm::vec3(f.x, 0.0f, f.y) * 4.0f);      // (round its back to the verge side)
+        const Path& P = *c.path;
+        for (float a = 10.0f; a <= 120.0f && c.s - a > 0.0f; a += 10.0f) { glm::vec2 d; const glm::vec3 q = path_at(P, c.s - a, &d); c.walk.push_back(q + glm::vec3(-d.y, 0.0f, d.x) * 5.0f); }
+        c.walk_s = 0.0f;
+        ++n_parked;
+        char b[220]; std::snprintf(b, sizeof(b), in_lane ? "[jam] car %d at (%.0f, %.0f) cannot move at all after %.0f s - its driver leaves it as a wreck for the recovery truck and walks" : "[jam] car %d parked off the lane at (%.0f, %.0f) after %.0f s - its driver gets out and walks", k, double(c.pos.x), double(c.pos.z), double(c.still_t)); log << b << '\n';
+        publish(c); publish_person(c);
+    }
+    void step_on_foot(Car& c, int k, float dt) {
+        (void)k;
+        c.v = 0.0f;
+        if (!c.p_hidden && c.walk.size() >= 2) {
+            c.walk_s += c.p_v * dt;
+            float s = c.walk_s; size_t i = 0;
+            while (i + 1 < c.walk.size() && s > glm::distance(xz(c.walk[i]), xz(c.walk[i + 1]))) { s -= glm::distance(xz(c.walk[i]), xz(c.walk[i + 1])); ++i; }
+            if (i + 1 >= c.walk.size()) c.p_hidden = true;      // (gone off on foot)
+            else {
+                const glm::vec2 seg = xz(c.walk[i + 1]) - xz(c.walk[i]);
+                const float L = std::max(glm::length(seg), 1e-3f);
+                const glm::vec3 np = glm::mix(c.walk[i], c.walk[i + 1], s / L);
+                c.p_pos = glm::vec3(np.x, c.walk[i].y + (c.walk[i + 1].y - c.walk[i].y) * (s / L), np.z);
+                c.p_yaw = yaw_of(seg / L);
+            }
+        }
+        publish(c); publish_person(c);
+        if (c.p_hidden && !seen(c.pos, 300.0f)) go_home(c, false);      // (nobody sees it: the car is gone too - collected)
+    }
+    int n_parked = 0, n_backed = 0, n_ladder_turn = 0;
     // The closed place on this car's way, on the LANE its way takes there (a place closed in the lane beside it - a hole
     // in the other direction's lane - is not on its way), within `range` ahead; `along`: how far.
     const Block* block_ahead(const Car& c, float range, float* along = nullptr, bool soft_too = false) const {
@@ -1379,7 +1505,7 @@ struct Commute::Impl {
     int n_pushed = 0;
     int n_round = 0, n_turn_own = 0;                 // (ways round driven to their end; cars that turned for themselves at a place not closed)
     static inline const bool kNoPlan = std::getenv("VIBE_NO_PLAN") != nullptr;
-    enum : uint8_t { kManRound = 1, kManTurn = 2, kManFree = 3 };
+    enum : uint8_t { kManRound = 1, kManTurn = 2, kManFree = 3, kManBack = 4, kManPark = 5 };      // (Back, Park: THE JAM LADDER's rungs)
     bool plans() const { return man && space && !kNoPlan; }
     CarGeom geom_of(const Car& c) const {
         CarGeom g; g.wheelbase = kWheelbase; g.max_steer = kMaxSteer;
@@ -1480,7 +1606,7 @@ struct Commute::Impl {
             // (FURTHER GOALS, 2026-12-04: the free poses 4, 9 and 15 m further along the same way - the first free pose
             //  behind a hole is often too close behind it to swing back onto the line in one sweep: npc/manoeuvre.h)
             for (float fm : { 4.0f, 9.0f, 15.0f }) {
-                if (kind == kManTurn) break;                 // (a turn in the road ends where it was asked to: not a loop over the grass to a pose further on)
+                if (kind == kManTurn || kind == kManBack) break;      // (a turn in the road - or a backing up to turn - ends where it was asked to: not a loop over the grass to a pose further on)
                 const float s2 = s + fm;
                 if (s2 > to.len - 1.0f) break;
                 glm::vec2 d2; const glm::vec3 p2 = path_at(to, s2, &d2);
@@ -1506,6 +1632,7 @@ struct Commute::Impl {
     int n_chose_wait = 0;                        // (cars that weighed another route against a busy passage's queue and stayed)
     int n_reassessed = 0, n_joined = 0;          // (plans changed for the direct way while driven; plans begun without a stop)
     static inline const bool kNoReassess = std::getenv("VIBE_NO_REASSESS") != nullptr;      // (VIBE_NO_REASSESS=1: a plan is driven as it was made, and asked standing - for a count without)
+    static inline const bool kNoLadder = std::getenv("VIBE_NO_LADDER") != nullptr;      // VIBE_NO_LADDER=1: the jam ladder off (turn / back up / park and walk by patience) - for a count without it
     // Does something come along the way that ends at `p` heading `dir` - within `range` behind p, in that lane?
     bool coming(glm::vec2 p, glm::vec2 dir, float range, uint32_t self) const {
         std::vector<const VBox*> at;
@@ -1556,6 +1683,8 @@ struct Commute::Impl {
         ++n_plan_end;
         const float gs = c.man_goal_s;
         if (kind == kManTurn) end_turn(c, k, false);
+        else if (kind == kManPark) { begin_on_foot(c, k); return; }
+        else if (kind == kManBack) { c.jl_backed = true; c.jl_no_turn = 0.0f; man->turns().drop(key_of(c)); }
         else if (kind == kManRound) { went_round(c); for (HoleGate& G : gates) if (glm::distance(xz(G.p), xz(c.pos)) < 80.0f) { ++G.passed; break; } }
         const Path& P = *c.path;
         c.s = std::min(gs, P.len);
@@ -1638,6 +1767,8 @@ struct Commute::Impl {
             if (!c.fail_said) { c.fail_said = true; char b[160]; std::snprintf(b, sizeof(b), "[commute] car %d at (%.0f, %.0f) finds no room to turn round where it stands: waits", k, double(c.pos.x), double(c.pos.z)); log << b << '\n'; }
         } else if (c.man_kind == kManRound) { man->passages().yield(key_of(c)); man->no_way(c.man_key, 100); ++c.pass_fail;      // (round 5: 10 s, not a minute - a search fails for what stands or drives there NOW, and the whole queue waited out the minute: 25 cars round a small crater in 20 minutes)
           c.pass_look = 3.0f + float(k % 3); c.hole_why = 4; }
+        else if (c.man_kind == kManBack) { c.jl_no_back = 30.0f; man->turns().drop(key_of(c)); }      // (THE JAM LADDER: no way back there - another rung)
+        else if (c.man_kind == kManPark) { c.jl_no_park = 10.0f; if (c.jl_park_fail < 255) ++c.jl_park_fail; }      // (the next place, soon - ask_park)
         else c.stuck_look = 12.0f;
     }
     // A red light's bar or a boom at that place (the one space has them under no system)?
@@ -1679,6 +1810,7 @@ struct Commute::Impl {
             //  the passage never heard that it waited: a car every 18 s. With plans the PASSAGE alone decides the turns.)
         }
         const float from_s = c.s + held_along + held_hl + hl + 5.0f;
+        c.box_at = held_at;      // (what it goes round: went_round tells the planner THAT place)
         for (size_t j = c.ev; j < P.ev.size() && P.ev[j].s_conf < from_s + 33.0f; ++j) if (!clear(c, P.ev[j])) { c.hole_why = 3; return; }
         // (THE PASSAGE: one direction at a time, of every system - npc/traffic_centre.h TcPassages)
         {
@@ -1854,6 +1986,8 @@ struct Commute::Impl {
     }
     bool step_drive(Car& c, int k, float dt) {
         if (kTraceCar != -1) trace(c, k);
+        if (c.abandoned) { step_on_foot(c, k, dt); return false; }      // (THE JAM LADDER's last rung: parked off the lane, the driver walks)
+        if (plans() && (c.turning || (c.man_ticket && c.man_kind == kManTurn) || (c.man.on && (c.man_kind == kManTurn || c.man_kind == kManBack || c.man_kind == kManPark)))) man->turns().hold(key_of(c), man->now());      // (its turn token, while it turns)
         // STRUCK (Commute::push): it slides and turns, less and less - never into anything (the guard); what it was
         // doing is over (a plan, a turn); its driver stays on the brake `shaken` seconds; then it asks the planner
         // for a way back onto its route from where it was left.
@@ -1935,7 +2069,8 @@ struct Commute::Impl {
                         if (kind == kManTurn) c.turn_path.reset();
                         char b[160]; std::snprintf(b, sizeof(b), "[commute] car %d at (%.0f, %.0f) finds no way on from where its manoeuvre left it: waits", k, double(c.pos.x), double(c.pos.z)); log << b << '\n';
                     }
-                    else if (ask_plan(c, k, *to, kind == kManTurn ? 5.0f : std::max(c.man_goal_s, c.s + 6.0f), kind, c.man_key, &no_goal)) {}
+                    else if (kind == kManPark) c.man_again = 0;      // (a parking place lost half way: the ladder looks again)
+                    else if (ask_plan(c, k, *to, kind == kManTurn ? 5.0f : kind == kManBack ? c.man_goal_s : std::max(c.man_goal_s, c.s + 6.0f), kind, c.man_key, &no_goal)) {}
                     else if (no_goal) { ++c.man_fail; c.man_look = 3.0f; }
                 }
             }
@@ -2290,10 +2425,62 @@ struct Commute::Impl {
                         c.near_ = car_like(c);
                         const glm::vec3 bp = B ? B->pos : held_at;
                         if (begin_turn(c, k, bp)) { if (c.own_none && !B) ++n_turn_own; c.own_none = false; return false; }
-                        c.block_t = -30.0f;                  // (no way to turn or nowhere to go: it looks again in a while)
-                        if (!c.fail_said) { c.fail_said = true; char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d at (%.0f, %.0f) cannot turn round here (no lane back beside it, the road too narrow, or no way planned): waits", k, double(c.pos.x), double(c.pos.z)); log << b << '\n'; }
+                        c.block_t = turn_token_wait ? -3.0f : -30.0f;      // (no way to turn or nowhere to go: it looks again in a while; it gave way to another's turn: in a moment)
+                        if (!c.fail_said) { c.fail_said = true; char b[200]; std::snprintf(b, sizeof(b), "[commute] car %d at (%.0f, %.0f) cannot turn round here (%s): waits", k, double(c.pos.x), double(c.pos.z), turn_why); log << b << '\n'; }
                     }
                 } else c.last_t = 0.0f;
+            }
+        }
+        // THE JAM LADDER (2026-12-05, npc/jam_ladder.h; the owner: "a huge traffic jam, all waiting for a hole in the
+        // road ... make sure people don't remain in traffic forever"). Traced at a bomb's hole on the link road by the
+        // interchange (forest both sides, no way round): the heads of both queues stood for good - "cannot turn round
+        // here (no lane back beside it)" - and only the cars that happened to be last turned. What the rules above leave
+        // standing, its driver's patience decides (jam_patience: 0.6 - 1.6 on every wait): a turn where one fits (the
+        // turn token: one at a time), else back up along its way to where a turn fits (only the last of a queue can),
+        // else - after the longest wait - park off the lane and walk. Never in the lane, never through anything.
+        c.jl_no_turn = std::max(0.0f, c.jl_no_turn - dt); c.jl_no_back = std::max(0.0f, c.jl_no_back - dt); c.jl_no_park = std::max(0.0f, c.jl_no_park - dt);
+        if (c.still_t < 5.0f) { c.jl_park_fail = 0; c.jl_park_try = 0; }      // (it moved: the failed searches were for another place)
+        if (plans() && !kNoLadder && !c.dead && !P.rev && !c.passing && !c.turning && !c.man.on && !c.man_ticket && !c.man_again && c.v < 0.2f && v_path > 2.5f && !c.waiting && held_kind != 3 &&
+            !(held_kind == 2 && bar_at(held_at)) && c.still_t + (c.jl_backed ? 1000.0f : 0.0f) > 20.0f && P.pts[path_idx(P, c.s)].v > kParkV + 1.5f) {
+            c.jl_look -= dt;
+            if (c.jl_look <= 0.0f && man->can_build()) {
+                c.jl_look = 2.0f;
+                const Block* Bk = block_ahead(c, 700.0f, nullptr, true);
+                JamSeen s;
+                s.stood = c.still_t + (c.jl_backed ? 1000.0f : 0.0f);
+                s.patience = jam_patience(uint32_t(k) * 7919u + 13u);
+                s.forgood = held_wreck || Bk != nullptr;
+                s.can_turn = c.jl_no_turn <= 0.0f;
+                float back_a = 0.0f;
+                s.can_back = c.jl_no_back <= 0.0f && !c.jl_backed && last_in_queue(c) && back_spot(c, back_a);
+                s.can_park = c.jl_no_park <= 0.0f;
+                const JamRung r = jam_choose(s);
+                auto say = [&](const char* what) {
+                    if (c.jl_said == uint8_t(r)) return;
+                    c.jl_said = uint8_t(r);
+                    char b[240]; std::snprintf(b, sizeof(b), "[jam] car %d at (%.0f, %.0f), stood %.0f s (patience %.2f), %s: %s", k, double(c.pos.x), double(c.pos.z), double(c.still_t), double(s.patience), s.forgood ? "the road blocked ahead" : "a queue", what);
+                    log << b << '\n';
+                };
+                if (r == JamRung::Turn) {
+                    c.near_ = car_like(c);
+                    const glm::vec3 bp = Bk ? Bk->pos : held_at;
+                    c.jl_backed = false;
+                    if (begin_turn(c, k, bp)) { ++n_ladder_turn; say("turns round"); return false; }
+                    if (!turn_token_wait) { c.jl_no_turn = 30.0f; man->turns().drop(key_of(c)); }
+                    else c.jl_look = 0.5f;
+                } else if (r == JamRung::Back) {
+                    if (man->turns().ask(key_of(c), xz(c.pos), man->now())) {
+                        bool no_goal = false;
+                        if (ask_plan(c, k, P, std::max(0.5f, c.s - back_a), kManBack, 0, &no_goal)) { ++n_backed; say("backs up along its way to where a turn fits"); }
+                        else { c.jl_no_back = 30.0f; man->turns().drop(key_of(c)); }
+                    } else c.jl_look = 0.5f;
+                } else if (r == JamRung::Park) {
+                    // (no place off the lane it can reach, search after search, long past the park wait: it cannot
+                    //  move at all - the car is left as a wreck, the recovery truck tows it; the driver walks)
+                    if (jam_leave(s.stood, s.patience, c.jl_park_fail, 6)) { say("cannot move at all"); begin_on_foot(c, k, true); return false; }
+                    if (ask_park(c, k)) say("parks off the lane - the driver will walk");
+                    else { c.jl_no_park = 10.0f; c.jl_park_fail = uint8_t(std::min(255, c.jl_park_fail + 1)); }
+                }
             }
         }
         // (stood where it should drive: nothing may stand for good - but nothing drives THROUGH anything either.
@@ -2594,7 +2781,7 @@ struct Commute::Impl {
                 bool there = false;
                 for (const Body& b : bodies) if (!b.walker && glm::distance(xz(b.p), xz(blocks[i].pos)) < 5.0f && stands_for_good(b)) { there = true; break; }
                 // (... or somebody - a commuter, a traffic car - got round it in the last minute)
-                const bool round = man && man->since_round(xz(blocks[i].pos), 60.0f) < 600;
+                const bool round = man && man->since_round(xz(blocks[i].pos), 15.0f, blocks[i].dir) < 600;
                 if (there && !round) continue;
                 open_block(i, round ? ": somebody got round" : "");
             }
@@ -2781,7 +2968,7 @@ void Commute::views(std::vector<View>& out, int base) const {
         if (p.hidden && !in_car) p.car = kNoCar;
         p.pos = p.hidden ? (in_car ? c.pos : glm::vec3(c.pos.x, -20000.0f, c.pos.z)) : c.p_pos;
         p.yaw = c.p_hidden ? c.yaw : c.p_yaw;
-        p.pose = (c.phase == WalkIn || c.phase == WalkOut) ? (c.scared > 0.0f ? Pose::Run : Pose::Walk) : Pose::Stand;
+        p.pose = (c.phase == WalkIn || c.phase == WalkOut || c.abandoned) ? (c.scared > 0.0f ? Pose::Run : Pose::Walk) : Pose::Stand;
         p.speed = p.pose != Pose::Stand ? c.p_v : 0.0f;
         if (p.pose == Pose::Run) p.mood = mood_byte(Mood::Flee, 0);
         p.act = c.act; p.act_t = c.act_t;
@@ -2863,6 +3050,7 @@ void Commute::wrecks(std::vector<World::Wreck>& out) const {
     }
 }
 void Commute::lanes(std::vector<std::vector<glm::vec3>>& out) const { out.clear(); for (const Lane& L : d_->lanes) out.push_back(L.p); }
+float Commute::lane_dist(glm::vec3 p) const { return d_->lane_dist(p); }
 bool Commute::tow(int k) {
     if (k < 0 || (k & 1) || size_t(k / 2) >= d_->cars.size()) return false;
     Car& c = d_->cars[size_t(k / 2)];

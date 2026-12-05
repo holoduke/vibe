@@ -159,6 +159,8 @@ struct Agent {
     float turn_held = 0.0f;                            // (seconds its planned turn has stood at something that stands on it)
     int round_key = -1; float round_at_s = 0.0f;       // (what it plans its way round, and where along the road that is)
     bool round_on = false; uint8_t round_st = 0; int round_fail = 0; float round_t = 0.0f, round_cool = 0.0f, round_s = 0.0f;      // (THE WAY ROUND WHAT STANDS FOR GOOD, AS A PLAN: round_planned)
+    bool park_on = false; uint8_t park_fail = 0; float park_cool = 0.0f; glm::vec3 still_p{0.0f}; float still_t = 0.0f;      // (still_*: where it last made two metres, how long ago)
+       // (THE JAM LADDER's last rung, npc/jam_ladder.h: the way it plans goes off the lane, to park - then it is left there)
     ManFollow man; int man_ticket = 0; uint8_t man_st = 0; float man_look = 0.0f, man_wait = 0.0f; int man_fail = 0; bool man_blocked = false; float turn_lane = 1.9f;
     // THE POLICE OFF THE COURSE: a call to a place on another road. call_route: 0 no, 1 on the course yet, looking for
     // where its way leaves it, 2 on its way (cs OnRoute), 3 standing at its end, 4 driving back to the course, 5 turning
@@ -554,6 +556,8 @@ struct World::Impl {
     int n_turned_early = 0;
     int n_rounded = 0;                            // cars that drove a planned way round something that stands for good (round_planned)
     int n_turned = 0;                             // cars that turned round in the road so far (describe_road)
+    int n_parked = 0;                             // cars that parked off the lane and were left (THE JAM LADDER)
+    mutable const char* turn_no = "";             // (why can_turn said no last: the jam's log)
     static constexpr float kJamLeave = 150.0f;    // ... and before a car nobody sees is taken off the road
     bool watched(glm::vec3 p, float r) const { return brain.watched(p, r); }      // (a player within r: the brain's, one rule for every system)
     // A car of this world that stands in the queue itself (it would drive if it could): not the
@@ -596,6 +600,7 @@ struct World::Impl {
     // station's mouths, and the other lane free: nothing in it within 25 m, nothing coming
     // along it within eight seconds.
     bool can_turn(const Agent& c) const;
+    bool turn_token(const Agent& c);      // (THE TURN TOKEN, npc/jam_ladder.h: one vehicle of any system turns at a time within 30 m)
     // TURNING ROUND IN THE ROAD (2026-12-03; npc/turn_round.h). A car that gives up on a jam (traffic(), A JAM) or a
     // police car called to a place behind it turned round on ONE arc at full lock: 12 m across for a car in a road
     // 11 m wide - over the far verge, into the rail if there was one, where the guard left it standing across the

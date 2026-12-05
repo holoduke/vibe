@@ -197,6 +197,18 @@ void World::Impl::step_car(Agent& c, float dt) {
             if (c.man.on) { planner.show(vs_key_of(c), nullptr); c.man.end(); }
             if (c.man_ticket) { planner.cancel(c.man_ticket); c.man_ticket = 0; }
             if (r == 0) planner.passages().yield(vs_key_of(c));
+            // (THE JAM LADDER's last rung: parked off the lane - it is left there, driverless; no place: it waits and looks again)
+            if (c.park_on) {
+                c.park_on = false;
+                if (r == 2) {
+                    c.driverless = true; c.speed = 0.0f; ++n_parked;
+                    if (planner.logging()) { char b[160]; std::snprintf(b, sizeof(b), "[jam] traffic %d parked off the lane at (%.0f, %.0f) and is left there", me, double(c.pos.x), double(c.pos.z)); planner.say(b); }
+                }
+                else if (c.park_fail < 255) ++c.park_fail;      // (no way to a place off the lane: counted - npc_traffic's "cannot move at all")
+                c.park_cool = r == 2 ? 30.0f : 12.0f;
+                c.round_on = false; c.round_st = 0; c.round_t = 0.0f; c.round_cool = r == 2 ? 5.0f : 30.0f; c.ov = 0; c.held = 0.0f; c.lat_cmd = c.lat; c.reverse = false;
+                break;
+            }
             if (r == 0 && !c.turning && c.round_key >= 0) {
                 bool have = false;
                 const int me_i = int(&c - agents.data());
@@ -208,9 +220,16 @@ void World::Impl::step_car(Agent& c, float dt) {
                 }
             }
             c.round_on = false; c.round_st = 0; c.round_t = 0.0f; c.round_cool = r == 2 ? 5.0f : 45.0f; c.ov = 0; c.held = 0.0f; c.lat_cmd = c.lat; c.reverse = false;
-            if (r == 2) { c.jam = 0.0f; ++n_rounded; planner.note_round(glm::vec2(c.pos.x, c.pos.z)); }
+            if (r == 2) {
+                c.jam = 0.0f; ++n_rounded;
+                // (WHAT it went round - the road's point where the thing stood - and the way it drove: Manoeuvre::note_round)
+                glm::vec3 q; glm::vec2 qd;
+                if (road.at(wrap_s(c.round_at_s), q, qd)) planner.note_round(glm::vec2(q.x, q.z), qd * float(c.dir));
+                else planner.note_round(glm::vec2(c.pos.x, c.pos.z));
+            }
         }
         if (c.turning && c.turn.on) {
+            if (space) planner.turns().hold(vs_key_of(c), planner.now());      // (its turn token while it turns)
             glm::vec3 cp; glm::vec2 cd;
             if (road.at(wrap_s(c.s), cp, cd) && turn_on(c, glm::vec2(cp.x, cp.z), cd * float(c.dir), kTurnHalf, dt)) { c.pos.y = lp.y; break; }
             c.turning = false; c.turn.on = false;

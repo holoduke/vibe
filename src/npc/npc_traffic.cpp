@@ -113,7 +113,7 @@ void World::Impl::build_things() {
         bool there = false;
         for (const Thing& t : things) if (t.key == cl.key) { there = true; break; }
         cl.t -= kStep; cl.age += kStep;
-        const bool round = planner.since_round(cl.p, 60.0f) < 600;
+        const bool round = planner.since_round(cl.p, 15.0f, cl.d) < 600;      // (somebody got round THIS thing in THIS direction: Manoeuvre::note_round)
         if (!there || cl.t <= 0.0f || round) { if (cl.on && space) space->open_lane(cl.p, cl.d, 2); closed.erase(closed.begin() + long(i)); continue; }
         if (!cl.on && (cl.fails >= 3 || (cl.fails >= 2 && cl.age > 30.0f))) { cl.on = true; if (space) space->close_lane(cl.p, cl.d, 2); }
     }
@@ -379,9 +379,12 @@ bool World::Impl::can_pass(const Agent& c, float want, int& key, float& lat_p) c
 
 bool World::Impl::can_turn(const Agent& c) const {
     const int me = int(&c - agents.data());
+    turn_no = "by the station's mouths";
     if (site && (std::abs(sdiff(c.s, s_in)) < 80.0f || std::abs(sdiff(c.s, s_out)) < 80.0f)) return false;
     glm::vec3 p0, p1; glm::vec2 d0, d1;
+    turn_no = "the road bends there";
     if (!road.at(wrap_s(c.s - 15.0f), p0, d0) || !road.at(wrap_s(c.s + 15.0f), p1, d1) || glm::dot(d0, d1) < 0.97f) return false;
+    turn_no = "something in the other lane";
     const float w0 = kCarHalfW + 0.85f;
     for (const Thing& t : things) {
         if (t.key == me) continue;
@@ -392,6 +395,13 @@ bool World::Impl::can_turn(const Agent& c) const {
         if (r.v > 0.5f && r.gc < 0.0f && -r.gc < 25.0f + 8.0f * r.v) return false;      // (coming up behind, passing the queue)
     }
     return true;
+}
+
+bool World::Impl::turn_token(const Agent& c) {
+    if (!space || kNoPlan) return true;
+    if (planner.turns().ask(vs_key_of(c), glm::vec2(c.pos.x, c.pos.z), planner.now())) return true;
+    turn_no = "another vehicle turns here - it gives way";
+    return false;
 }
 
 void World::Impl::begin_turn(Agent& c) {
@@ -472,15 +482,21 @@ int World::Impl::round_planned(Agent& c, float dt) {
         for (const Obstacle& o : obstacles) if (o.hole && std::abs(o.pos.y - c.pos.y) < 3.0f) { G->cost_disc(glm::vec2(o.pos.x, o.pos.z), std::max(o.half_l, o.half_w) * 1.5f, kSurfRough); G->block_box(glm::vec2(o.pos.x, o.pos.z), o.yaw, o.half_l, o.half_w); }
         G->free_box(me, c.yaw, g.hl + 0.2f, g.hw + 0.1f);
         G->finish();
-        for (float more : { 0.0f, 4.0f, 9.0f, 15.0f, 23.0f }) {
+        static const float kMore[5] = { 0.0f, 4.0f, 9.0f, 15.0f, 23.0f };
+        static const float kParkLat[4] = { kLane + 3.6f, kLane + 5.2f, -kLane - 3.6f, -kLane - 5.2f };
+        for (int gi = 0; gi < (c.park_on ? 20 : 5); ++gi) {
+            // (parking - THE JAM LADDER: a place beside the road, either side, 9 m behind to 14 m ahead)
+            const float more = c.park_on ? kMore[gi % 5] - 9.0f : kMore[gi];
             glm::vec3 gp; glm::vec2 gf;
-            if (!lane_at(c, c.round_s + more * fd, gp, gf)) continue;
+            if (!lane_at(c, c.round_s + more * fd, gp, gf, c.park_on ? kParkLat[gi / 5] : kLane)) continue;
             const CarPose goal{ glm::vec2(gp.x, gp.z), yaw_of(gf) };
             if (!G->free(goal, g, 0.25f)) continue;
+            if (c.park_on && commute && commute->lane_dist(gp) < 3.6f) continue;      // (parking: off EVERY lane - the commuters' ramps run beside the course)
             PlanRequest rq; rq.car = g; rq.start = CarPose{ me, c.yaw }; rq.goal = goal; rq.max_nodes = 16000;
             // (FURTHER GOALS, 2026-12-04: the free poses further along its lane - the plan comes back onto the lane where
             //  the car's circle lets it, instead of a step backward behind the hole: npc/manoeuvre.h PlanRequest::alt)
             for (float fm : { 4.0f, 9.0f, 15.0f }) {
+                if (c.park_on) break;
                 glm::vec3 ap; glm::vec2 af;
                 if (!lane_at(c, c.round_s + (more + fm) * fd, ap, af)) continue;
                 const CarPose g2{ glm::vec2(ap.x, ap.z), yaw_of(af) };
@@ -979,6 +995,13 @@ float World::Impl::traffic(Agent& c, float dt, float& lat_want) {
     {
         // (creeping up the queue is still the jam: the time is kept while it rolls slower than a walk)
         const bool jammed = may && c.ov == 0 && !c.turning && me_v < 4.0f && lead && lead_r.v < 1.0f && lead_r.gap < 40.0f;
+        if (glm::distance(c.pos, c.still_p) > 2.0f) { c.still_p = c.pos; c.still_t = 0.0f; c.park_fail = 0; } else c.still_t += dt;      // (THE JAM LADDER: how long since it last made two metres)
+        if (planner.logging() && c.still_t >= 200.0f && c.still_t - dt < 200.0f) {      // (VIBE_LOG_PLAN: what a car that stood 200 s is held by)
+            char b[260]; std::snprintf(b, sizeof(b), "[jam] traffic %d at (%.0f, %.0f) has stood 200 s: cs %d ov %d lead %s (v %.1f gap %.1f%s) jammed %d turning %d round %d bus %d siren %d call %d park_cool %.0f fails %d guard %.0f s",
+                int(&c - agents.data()), double(c.pos.x), double(c.pos.z), int(c.cs), int(c.ov), lead ? "yes" : "none", lead ? double(lead_r.v) : 0.0, lead ? double(lead_r.gap) : 0.0, lead && lead->forgood ? ", for good" : "",
+                int(jammed), int(c.turning), int(c.round_on), int(c.bus), int(c.siren), int(c.call), double(c.park_cool), int(c.park_fail), space ? double(space->blocked_for(vs_key_of(c))) : 0.0);
+            planner.say(b);
+        }
         c.jam = jammed ? c.jam + dt : std::max(0.0f, c.jam - 4.0f * dt);
         if (c.turning) {
             glm::vec3 lp; glm::vec2 lf;
@@ -1011,16 +1034,43 @@ float World::Impl::traffic(Agent& c, float dt, float& lat_want) {
                 const float len = c.bus ? 2.0f * vs_box_of(c).hl : 2.0f * kCarKind[car_kind(c.look)].half_l;
                 if (turn_fits(2.0f * kTurnHalf, len)) {
                     v = std::min(v, 4.0f);
-                    if (me_v < 5.0f && can_turn(c)) { begin_turn(c); ++n_turned; ++n_turned_early; lat_want = kLane; return 0.0f; }
+                    if (me_v < 5.0f && can_turn(c) && turn_token(c)) { begin_turn(c); ++n_turned; ++n_turned_early; lat_want = kLane; return 0.0f; }
                 }
             }
         }
         const float jam_wait = lead && lead->forgood ? kJamForGood + 2.0f * c.patience : kJamTurn + 4.0f * c.patience;
-        if (jammed && me_v < 0.3f && c.jam > jam_wait && turn_fits(2.0f * kTurnHalf, 2.0f * kCarKind[car_kind(c.look)].half_l) && can_turn(c)) {
+        if (jammed && me_v < 0.3f && c.jam > jam_wait && turn_fits(2.0f * kTurnHalf, 2.0f * kCarKind[car_kind(c.look)].half_l) && can_turn(c) && turn_token(c)) {
             begin_turn(c);
             ++n_turned;
             lat_want = kLane;
             return 0.0f;
+        }
+        // THE JAM LADDER (2026-12-05, npc/jam_ladder.h): no turn here and no way round - after its driver's patience
+        // runs out (jam_patience x JamTimes::park, 90 - 240 s) it plans a way OFF the lane, parks there and is left
+        // (driverless: whoever rides gets out; taken away out of sight or by the recovery truck). Never in the lane.
+        static const bool kNoLadder = std::getenv("VIBE_NO_LADDER") != nullptr;
+        // (held by what is not a lead of its own list - the guard, a commuter at a join: "jammed" is false there, and
+        //  2026-12-05's test had one stand 370 s and counting, half way back into its lane (ov 2) with nothing ahead
+        //  in its list; the ladder takes it too once it stood twice the wait)
+        const bool held_other = may && c.ov != 1 && !c.turning && me_v < 0.3f && c.still_t > 2.0f * jam_wait;
+        if (space && !kNoPlan && !kNoLadder && (jammed || held_other) && me_v < 0.3f && c.still_t > jam_wait && !c.bus && !c.siren && !c.call && !c.round_on && (c.park_cool -= dt) <= 0.0f) {
+            JamSeen js; js.stood = c.still_t; js.patience = jam_patience(vs_key_of(c)); js.forgood = lead && lead->forgood; js.can_park = true;
+            if (jam_choose(js) == JamRung::Park && jam_leave(js.stood, js.patience, c.park_fail, 2)) {
+                // (search after search found no way off the lane - in 2026-12-05's test a car the bomb fell beside, its
+                //  nose in the crater's edge: the planner could not even begin. Its driver leaves it as a wreck where it
+                //  stands; the recovery truck tows it - npc/works.h - or it is taken away out of sight. The driver walks.)
+                c.driverless = true; c.speed = 0.0f; c.park_fail = 0; ++n_parked;
+                if (planner.logging()) { char b[200]; std::snprintf(b, sizeof(b), "[jam] traffic %d at (%.0f, %.0f) cannot move at all after %.0f s - left as a wreck for the recovery truck", int(&c - agents.data()), double(c.pos.x), double(c.pos.z), double(c.still_t)); planner.say(b); }
+                lat_want = c.lat;
+                return 0.0f;
+            }
+            if (jam_choose(js) == JamRung::Park) {
+                c.round_on = true; c.park_on = true; c.round_st = 0; c.round_fail = 0; c.man_look = 0.0f; c.ov = 0;
+                c.round_key = -1; c.round_at_s = lead ? lead->s : c.s; c.round_s = c.s;
+                if (planner.logging()) { char b[220]; std::snprintf(b, sizeof(b), "[jam] traffic %d at (%.0f, %.0f) stood %.0f s (patience %.2f), no turn here (%s): plans a place off the lane to park", int(&c - agents.data()), double(c.pos.x), double(c.pos.z), double(c.still_t), double(js.patience), turn_no); planner.say(b); }
+                lat_want = c.lat;
+                return 0.0f;
+            }
         }
     }
     if (c.ov == 0) {

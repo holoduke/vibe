@@ -100,6 +100,9 @@ public:
     void wrecks(std::vector<World::Wreck>& out) const;
     bool tow(int k);
     void lanes(std::vector<std::vector<glm::vec3>>& out) const;      // (every lane's points, in the order it is driven: the recovery trucks' roads)
+    // How far `p` is from the middle of the nearest lane at about its height (within 4 m) - any lane, the course's too.
+    // THE JAM LADDER (npc/jam_ladder.h): a car parks off the lane only where this is 3.6 m or more.
+    float lane_dist(glm::vec3 p) const;
     int  pushed() const;
     // Taken by a player (k: the car's view number from base, even): one that stands or barely rolls
     // (kTakeSpeed) leaves the commuters' world, its driver runs off (commute.cpp "TAKEN BY A PLAYER").

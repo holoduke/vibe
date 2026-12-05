@@ -33,6 +33,7 @@ add_executable(vibe_tests
     test_turn_round.cpp
     test_manoeuvre.cpp
     test_way_choice.cpp
+    test_jam_ladder.cpp
     test_safe_call.cpp
     test_quarry_hole.cpp
     test_works.cpp

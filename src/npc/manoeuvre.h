@@ -47,6 +47,8 @@
 
 #include <glm/glm.hpp>
 
+#include "npc/jam_ladder.h"
+
 #include "npc/traffic_centre.h"
 
 namespace vibe::npc {
@@ -245,10 +247,30 @@ public:
     // instance every system asks (the planner is the one thing they all have). Ticked with the planner.
     TcPassages& passages() { return pass_; }
     const TcPassages& passages() const { return pass_; }
+    // THE TURN TOKENS (npc/jam_ladder.h, 2026-12-05): one vehicle of any system turns or backs out at a time within 30 m;
+    // asked with now(), held every step while it turns.
+    JamTokens& turns() { return turns_; }
+    int now() const { return now_; }
     // SOMEBODY GOT ROUND HERE (round 5): every system that drives a way round something to its end says so; a road
     // is not closed - by anybody - where somebody got round in the last minute (ticks since: 1<<30 when nobody did).
-    void note_round(glm::vec2 at) { rounds_.push_back({ at, now_ }); if (rounds_.size() > 64) rounds_.erase(rounds_.begin()); }
-    int  since_round(glm::vec2 at, float r) const { int best = 1 << 30; for (const Round& q : rounds_) if (glm::distance(q.p, at) < r) best = std::min(best, now_ - q.tick); return best; }
+    // (2026-12-05, the jam at the interchange: `at` is WHAT was gone round - the hole, the wreck -, `dir` the way the
+    //  vehicle drove past it (zero: not known). A lane is reopened only by somebody who got round the same thing in its
+    //  own direction: a car that went round something else 50 m off, or round the same hole in the other lane, said
+    //  "the road is open" every minute and the closed ramp let new trips in again and again - the queue never drained.)
+    void note_round(glm::vec2 at, glm::vec2 dir = glm::vec2(0.0f)) { rounds_.push_back({ at, now_, dir }); if (rounds_.size() > 64) rounds_.erase(rounds_.begin()); }
+    int  since_round(glm::vec2 at, float r, glm::vec2 dir = glm::vec2(0.0f)) const { return rounds_since(rounds_, now_, at, r, dir); }
+    struct Round { glm::vec2 p; int tick; glm::vec2 dir; };
+    // (the rule itself, pure: the ticks since the last round within r of `at` that went the way `dir` runs - both
+    //  directions known and more than 60 degrees apart: not the same lane)
+    static int rounds_since(const std::vector<Round>& rs, int now, glm::vec2 at, float r, glm::vec2 dir) {
+        int best = 1 << 30;
+        for (const Round& q : rs) {
+            if (glm::distance(q.p, at) >= r) continue;
+            if (glm::dot(dir, dir) > 1e-4f && glm::dot(q.dir, q.dir) > 1e-4f && glm::dot(glm::normalize(dir), glm::normalize(q.dir)) < 0.5f) continue;
+            best = std::min(best, now - q.tick);
+        }
+        return best;
+    }
     const std::unordered_map<uint32_t, std::shared_ptr<const Plan>>& shown() const { return shown_; }
 
 private:
@@ -262,7 +284,7 @@ private:
     VehicleSpace* space_ = nullptr;
     PlanLand land_;
     TcPassages pass_;
-    struct Round { glm::vec2 p; int tick; };
+    JamTokens turns_;
     std::vector<Round> rounds_; int now_ = 0;
     std::unordered_map<uint32_t, int> claims_;      // (vehicle -> ticks its bar has stood)
     int next_ = 1, nodes_tick_ = 1500, grids_tick_ = 1, grids_left_ = 1;
