@@ -57,9 +57,18 @@ constexpr int   kFloorN = 32;
 constexpr float kFloorCell = 1.6f;
 constexpr float kFloorCellField = kFloorCell * float(kOuterMul);     // the field's own ground lattice (32 x 32 at 6.4 m)
 
+// WHAT A SOURCE GIVES OFF (2026-12-04, "one fluid for all car smoke"): the tyres' burnt rubber, a damaged ENGINE's smoke
+// (from under the bonnet: hot, so it climbs; pale steam and oil smoke while the damage is light, black soot when the engine
+// is nearly gone) and the DUST a wheel throws off unmade ground (no heat, heavier than air: it settles, hangs low and is
+// gone sooner). All three go into the same grids; each grid carries, per cell, how much of its smoke is dust and how much
+// soot (a picture of its own, premultiplied by the density: smoke_fluid.comp `s_t0`), and the march colours it by that.
+enum Kind : int { KTyre = 0, KEngine = 1, KDust = 2 };
+
 // A wheel that smokes: a solid cylinder that turns (the air at its tread goes with it), the place
-// its smoke leaves the contact patch, and how much.
+// its smoke leaves the contact patch, and how much. (An engine's source is no wheel: a lump at the bonnet.)
 struct Source {
+    int       kind = KTyre;         // what it gives off (Kind)
+    float     soot = 0.0f;          // an engine's smoke: the share of it that is black soot (0 pale grey steam / oil smoke .. 1 black)
     glm::vec3 centre{0.0f};         // the wheel's middle
     float     radius = 0.33f;
     glm::vec3 axle{1.0f, 0.0f, 0.0f};   // unit
@@ -376,6 +385,50 @@ inline float dilute(float d, float dt, float wind_ms, float turb, const Dilution
 // keeping its energy - as the roll grows wide and faint (1/s).
 inline float roll_slowing(float damp, float link, float d, float wind_ms, float turb, const Dilution& k = Dilution{}) {
     return damp + link * std::clamp(d * 20.0f, 0.0f, 1.0f) * dilution_rate(d, wind_ms, turb, k);
+}
+
+// ---- THE KINDS OF SMOKE in one fluid (2026-12-04; smoke_fluid.comp passes 1, 3, 4, 10 and smoke_march.frag sv_kind_tint:
+// keep in step). Tyre smoke is the grids' plain smoke; a cell's dust share `fd` and soot share `fs` (0..1 of its density)
+// change three things:
+//   * DUST SETTLES: the smoke of a cell is carried down at settle x fd (m/s) on top of the air - grains of 50-100 um fall at
+//     a quarter of a metre a second; at the road the falling part is lost to the ground (it has settled);
+//   * DUST IS HEAVY: air laden with it sinks (sink x the dust's density, m/s2) - a dust cloud slumps and spreads low, where
+//     tyre smoke, warm, hangs at 1-3 m and an engine's, hot, climbs;
+//   * DUST IS DILUTED FASTER: its rate (dilution_rate) times 1 + dilute x fd - the coarse grains drop out of the cloud;
+//   * THE COLOUR (albedo, kind_albedo): white-grey rubber smoke, tan dust, black soot - soot darkens out of proportion to
+//     its share (a little soot greys a whole plume).
+struct KindTune {
+    float settle = 0.25f;                       // m/s: how fast dust falls through the air
+    float sink = 0.12f;                         // m/s2 per density of dust: dust-laden air is heavier
+    float dilute = 0.6f;                        // dust's dilution rate is times 1 + this
+    glm::vec3 tyre{0.90f, 0.915f, 0.945f};      // albedo of burnt rubber (the volume's own: smoke_volume.cpp m.albedo)
+    glm::vec3 dust{0.60f, 0.50f, 0.38f};        // ... of dry earth thrown up
+    glm::vec3 soot{0.075f, 0.07f, 0.065f};      // ... of an engine's black smoke
+};
+// A source's kind and soot share in one float (smoke_fluid.comp `In.w_puff[s].w`): the kind in the whole part, the soot in the fraction.
+inline float pack_kind(int kind, float soot) { return float(std::clamp(kind, 0, 2)) + std::clamp(soot, 0.0f, 0.99f); }
+inline int kind_of_packed(float w) { return std::clamp(int(std::floor(w + 1e-4f)), 0, 2); }
+inline float soot_of_packed(float w) { return w - std::floor(w + 1e-4f); }
+// What a unit of a source's smoke adds to the cell's dust and soot (premultiplied: the cell holds dust x density, soot x density).
+inline glm::vec2 kind_share(int kind, float soot) { return kind == KDust ? glm::vec2(1.0f, 0.0f) : kind == KEngine ? glm::vec2(0.0f, std::clamp(soot, 0.0f, 1.0f)) : glm::vec2(0.0f); }
+// The albedo of smoke with dust share fd and soot share fs (smoke_march.frag sv_kind_tint).
+inline glm::vec3 kind_albedo(float fd, float fs, const KindTune& k = KindTune{}) {
+    fd = std::clamp(fd, 0.0f, 1.0f); fs = std::clamp(fs, 0.0f, 1.0f);
+    const glm::vec3 a = glm::mix(k.tyre, k.dust, fd);
+    return glm::mix(a, k.soot, std::pow(fs, 0.6f));
+}
+// The smoke's own fall at a cell (m/s, downwards positive) and the air's sinking there (m/s2, downwards positive).
+inline float settle_speed(float fd, const KindTune& k = KindTune{}) { return k.settle * std::clamp(fd, 0.0f, 1.0f); }
+inline float dust_sink(float dust_density, const KindTune& k = KindTune{}) { return k.sink * std::min(std::max(dust_density, 0.0f), 3.0f); }
+// The dilution of a cell with dust share fd (the same rule, faster by its dust).
+inline float dilute_kind(float d, float dt, float wind_ms, float turb, float fd, const KindTune& kt = KindTune{}, const Dilution& k = Dilution{}) {
+    return dilute(d, dt * (1.0f + kt.dilute * std::clamp(fd, 0.0f, 1.0f)), wind_ms, turb, k);
+}
+// A kind carried a step (smoke_fluid.comp pass 3: keep in step): `t` the kind as the plain step carried it, `d_plain` the density
+// that step carried, `d` the density after its correction (MacCormack). The SHARE is what is carried - clipping t to d instead lost
+// a few per cent a step wherever the correction took smoke off, and the kinds were gone a couple of metres from their source.
+inline float carried_kind(float t, float d_plain, float d) {
+    return std::clamp(t / std::max(d_plain, 1e-4f), 0.0f, 1.0f) * std::max(d, 0.0f);
 }
 
 // When the grids may rest after the last wheel stopped smoking (s): the densest smoke a grid holds (8, at a tyre)

@@ -864,16 +864,28 @@ float wt_sea_lace(vec2 p, float px) {
 // wind (so a line is thin, long and wanders - not a thresholded band, which gave ribbons metres wide with
 // hard rims), broken along its length. A line thinner than a pixel is drawn a pixel wide and as much
 // fainter (its coverage), so the far sea keeps its streaks instead of losing them or going milky.
+// THIRD ROUND (2026-12-04, the owner: "in the sea I see long stripes across the sea. like white
+// stripes"). What made them stripes: (1) a line thinner than a pixel was kept a pixel wide (fainter by
+// its coverage), so every set stayed in the picture out to the horizon as unbroken pale lines; the 44 m
+// set (50 cm lines, noise 400 m long down the wind) drew them hundreds of metres long across the view;
+// (2) a set wider than a quarter of its spacing was dropped at once - a step in brightness along a
+// line of distance. Now a set FADES OUT as its line becomes thinner than ~1.5 pixels (the far sea shows
+// its mean, no lines), there is no 44 m set, the lines are shorter (noise stretched 18 : 1, not 40 : 1)
+// and more broken along their length. VIBE_OLD_SEA_STRIPES=1 (water_wet.cpp bit 1048576 cleared): as before.
 float wt_windrows(vec2 q, float pxa) {
     q.y += 7.0 * (noise2(q * vec2(0.004, 0.02)) - 0.5) + 1.3 * (noise2(q * vec2(0.03, 0.11) + 4.0) - 0.5);
+    bool old = !SW_ON(1048576);
     const float kS[4] = float[4](2.2, 6.0, 16.0, 44.0);
     const float kW[4] = float[4](0.10, 0.18, 0.30, 0.50);
     float r = 0.0;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < (old ? 4 : 3); ++i) {
         float S = kS[i], fi = float(i);
         float w = max(kW[i], pxa * 1.5);                    // the drawn width (m)
         if (w > 0.25 * S) continue;                         // (lines that would merge: this set is the sea's mean there)
-        vec3  nd = noised(vec2(q.x * 0.11 / S, q.y / S) + fi * 17.3);
+        // (new: thinner than ~1.5 px the set fades out - kept a pixel wide it drew pale lines to the horizon)
+        float keep = old ? 1.0 : smoothstep(0.7, 1.6, kW[i] / max(pxa, 1e-4));
+        if (keep <= 0.0) continue;
+        vec3  nd = noised(vec2(q.x * (old ? 0.11 : 0.25) / S, q.y / S) + fi * 17.3);
         // (metres from the level line n = 0.5, with a soft rim of half a pixel at least: a band with an edge -
         //  a peaked profile's long tails lay over the sea as a veil of mist)
         //  The distance is the noise's own: |n - 0.5| over its slope across the wind - where the noise lies
@@ -883,8 +895,8 @@ float wt_windrows(vec2 q, float pxa) {
         //  with a 15 % rim came out as a ruled chalk line on the sea; old foam has no edge, it thins out)
         float d = abs(nd.x - 0.5) * S / max(gy, 0.2), e = max(0.5 * w, 0.5 * pxa);
         float line = (1.0 - smoothstep(0.5 * w - e, 0.5 * w + e, d)) * smoothstep(0.15, 0.45, gy);
-        float along = noise2(vec2(q.x * 0.5 / S, q.y * 0.35 / S) + fi * 5.1 + 9.0);
-        r = max(r, line * (kW[i] / w) * smoothstep(0.30, 0.52, along));
+        float along = noise2(vec2(q.x * (old ? 0.5 : 0.9) / S, q.y * 0.35 / S) + fi * 5.1 + 9.0);
+        r = max(r, line * (kW[i] / w) * keep * (old ? smoothstep(0.30, 0.52, along) : smoothstep(0.42, 0.62, along)));
     }
     return r;
 }

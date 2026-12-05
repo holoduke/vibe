@@ -200,6 +200,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_LIE` | `engine/vk_engine/people/ragdoll.cpp` |  | Doors, asphalt on a mesh, feet on the drawn land (2026-12-04) |
 | `VIBE_LOG_LIGHTS` | `engine/vk_engine/render/lights.cpp` |  | Lighting ports: techniques of the reference game's lighting (2026-11-26) |
 | `VIBE_LOG_LOADER` | `engine/vk_engine/loader_early.cpp` |  |  |
+| `VIBE_LOG_LOD_AUDIT` | `engine/vk_engine/render/part_impostor.cpp` | VIBE_LOG_LOD_AUDIT=1: every 1200 frames, per building / list: parts, levels, triangles whole and coarsest, far-card candidates | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_LOOK` | `engine/vk_engine/game_loop_test.cpp` | VIBE_LOG_LOOK=<metres>: the spacing of the grid of ground heights; 20 m when it is just set | The service station on the coast highway (2026-11-24) |
 | `VIBE_LOG_LP` | `engine/vk_engine/render/light_port.cpp` |  | Lighting ports: techniques of the reference game's lighting (2026-11-26) |
 | `VIBE_LOG_MEDIC` | `engine/vk_engine/people/medic_world.cpp` | VIBE_LOG_MEDIC / VIBE_LOG_ROADFIT: every line end and what it joins, and the check that every edge lies on asphalt | The hospital and the ambulances (2026-12-01) |
@@ -570,12 +571,14 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_OLD_ROCKS` | `engine/vk_engine/nature/rock_formations.cpp`, `engine/world_props.cpp` | stack becomes a boulder, not the upright pillars. VIBE_OLD_ROCKS=1: as before. | World sound and live engines (2026-11-30) |
 | `VIBE_OLD_SEA` | `engine/vk_engine/water/water_sim.cpp` | slope variance in the glint (2026-12-01; terrain_raymarch.frag wt_sea_new); VIBE_OLD_SEA=1: 1, as before) | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_OLD_SEA_LOOK` | `engine/vk_engine/water/water_wet.cpp` | terrain_rm_main_water.glsl: THE ROUGH SEA'S MIRROR, THE SEA'S WHITE - 2026-12-03 | World sound and live engines (2026-11-30) |
+| `VIBE_OLD_SEA_STRIPES` | `engine/vk_engine/water/water_wet.cpp` | VIBE_OLD_SEA_STRIPES=1: the sea as before 2026-12-04 - windrows to the horizon, slicks in hard bands (terrain_rm_water.glsl wt_windrows, terrain_rm_main_wate... | The render round of 2026-12-04 (night): sea stripes, dry patches in the grass, lamps in the rain, a change of season |
 | `VIBE_OLD_SLIDE` | `engine/cage_car.cpp` |  | Cars, the round of 2026-12-04: who sits in a car, calipers, brake lamps, lorries that steer |
 | `VIBE_OLD_SLOPE` | `engine/cage_car.cpp`, `engine/vk_engine/jeep.cpp` |  | Cars, the round of 2026-12-04: who sits in a car, calipers, brake lamps, lorries that steer |
 | `VIBE_OLD_TC` | `engine/vk_engine/jeep.cpp` | VIBE_OLD_TC=1: as before.) | The brush tyre and the stability helper (2026-12-04; the default since round 4) |
 | `VIBE_OLD_TYRE_FEEL` | `engine/cage_car.cpp` | no warning. VIBE_OLD_TYRE_FEEL=1: as before (60 / 1.32, the slide's fall as below without the * 0.3 and + 0.05). | The brush tyre and the stability helper (2026-12-04; the default since round 4) |
 | `VIBE_PARTS_UNCACHED` | `engine/vk_engine/places/castle_mesh.cpp` | VIBE_PARTS_UNCACHED=1: made again at every call, as before (to compare). | World sound and live engines (2026-11-30) |
 | `VIBE_PART_IMP_DEBUG` | `engine/vk_engine/render/part_impostor.cpp` |  | Cluster LOD (Nanite-style) - rocks |
+| `VIBE_PART_IMP_OLD` | `engine/vk_engine/render/part_impostor.cpp` | VIBE_PART_IMP_OLD=1: far cards only for the four lists of before 2026-12-04 | World sound and live engines (2026-11-30) |
 | `VIBE_PART_IMP_PX` | `engine/vk_engine/render/part_impostor.cpp` |  | Cluster LOD (Nanite-style) - rocks |
 | `VIBE_PEOPLE_FLAT` | `engine/vk_engine/core/descriptors.cpp` | people lit as before 2026-12-01: to compare, to measure | World sound and live engines (2026-11-30) |
 | `VIBE_PEOPLE_GEAR` | `engine/vk_engine/player_body.cpp` | VIBE_PEOPLE_GEAR=<0 none, 1 helmet, 2 cap>: everybody wears that (test captures of the headgear's fit). |  |
@@ -654,6 +657,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_SMOKE_AIR` | `engine/vk_engine/smoke_volume.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_SMOKE_DETAIL` | `engine/vk_engine/smoke_volume.cpp` | The setting `smoke_detail` (0 low, 1 medium, 2 high, 3 ultra; VIBE_SMOKE_DETAIL wins). | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_SMOKE_DRAW_HIDDEN` | `engine/vk_engine/gpu_particles_gpu.cpp` |  | The renderer round of 2026-12-04: measured first, then three fixes |
+| `VIBE_SMOKE_KIND_VIEW` | `engine/vk_engine/smoke_volume.cpp` | VIBE_SMOKE_KIND_VIEW=1: the smoke volume drawn by its kinds - red the dust's share, green the soot's, blue neither (tyre smoke) | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_SMOKE_LOOK` | `engine/vk_engine/smoke_volume.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_SMOKE_NO_MV` | `engine/vk_engine/smoke_volume.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_SMOKE_NO_WALLS` | `engine/vk_engine/car_smoke.cpp` | VIBE_SMOKE_NO_WALLS=1: the smoke's ground is the land alone, nothing that stands on it | The station's life, round two (2026-11-25, v0.4.0) |
@@ -666,6 +670,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_SOUND_HUD` | `engine/vk_engine/vehicles/pilot.cpp` |  |  |
 | `VIBE_SSDM_DEBUG` | `engine/vk_engine/render/ssdm.cpp` |  | Levels of detail and shader builds |
 | `VIBE_SSDM_NO_BRUSHES` | `engine/vk_engine/render/ssdm.cpp` |  | Levels of detail and shader builds |
+| `VIBE_SSDM_WHOLE` | `engine/vk_engine/part_lod.h` | VIBE_SSDM_WHOLE=1: displaced parts never take a coarser level (as before 2026-12-04) | World sound and live engines (2026-11-30) |
 | `VIBE_STARTUP_BUILDS_OLD` | `engine/vk_pipelines.cpp` |  | Start-up: the timeline and what was done about it (2026-12-04) |
 | `VIBE_STATIC_BODIES_OLD` | `engine/static_cells.h` |  | Static colliders by cell (2026-12-01) |
 | `VIBE_STATION_DETAIL_ALL` | `engine/vk_engine/places/station_detail.cpp` |  | Fine detail and music (2026-12-03) |
@@ -735,6 +740,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_DOOR_HOLD` | `engine/vk_engine/places/doors.cpp` | VIBE_TEST_DOOR_HOLD=1: no door shuts itself - a closer's door stays open for a picture | Doors, asphalt on a mesh, feet on the drawn land (2026-12-04) |
 | `VIBE_TEST_DRIVE` | `engine/vk_engine/jeep.cpp` |  | Working on it |
 | `VIBE_TEST_EDIT` | `engine/vk_engine/core/game_loop.cpp`, `engine/vk_engine/core/settings.cpp` |  | Working on it |
+| `VIBE_TEST_ENGINE_SMOKE` | `engine/vk_engine/car_smoke.cpp` | VIBE_TEST_ENGINE_SMOKE=<health 0..1>: the driven car's engine smokes as at that health (0.6 pale, 0.3 grey, 0.05 a black column) | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_TEST_ENTER` | `engine/vk_engine/jeep.cpp` |  | Every road vehicle can be driven (2026-12-01) |
 | `VIBE_TEST_ENTRY_AT` | `engine/vk_engine/car_entry.cpp` |  | Getting in and out of a car; a passenger who shoots (2026-11-27) |
 | `VIBE_TEST_ENTRY_CAM` | `engine/vk_engine/car_entry.cpp`, `engine/vk_engine/player_body.cpp` | VIBE_TEST_ENTRY_CAM: from outside, at a place in the car's frame, at the body's middle | Getting in and out of a car; a passenger who shoots (2026-11-27) |
@@ -840,6 +846,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_RR_SEQ` | `engine/vk_engine/render/dlss.cpp` |  | Graphics quality rows (2026-11-23) |
 | `VIBE_TEST_SAM` | `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/vehicles/aa.cpp` | Test hook: VIBE_TEST_SAM=1 makes the launchers fire as fast as they can lock. |  |
 | `VIBE_TEST_SCALE_UI` | `engine/vk_engine.cpp` |  | Graphics quality rows (2026-11-23) |
+| `VIBE_TEST_SEASON` | `engine/vk_engine/render/environment.cpp` | VIBE_TEST_SEASON=<frame>:<season 0..3>[:<weather type>]: set the season (and the type) at that frame - the change of season live, without the network (VIBE_T... |  |
 | `VIBE_TEST_SHADE` | `engine/vk_engine/core/gfx_quality.cpp` |  | The shading test: drop-downs per part of the picture (2026-11-24) |
 | `VIBE_TEST_SHADOWS` | `engine/vk_engine/core/settings.cpp` |  | Round of 2026-11-22, evening: car park, bridge, lights, screens, quality levels |
 | `VIBE_TEST_SHAKE` | `engine/vk_engine/render/world_render.cpp` |  | World sound and live engines (2026-11-30) |

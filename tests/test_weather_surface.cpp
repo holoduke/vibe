@@ -94,3 +94,30 @@ TEST_CASE("weather surface: a car keeps its own wetness and snow", "[weather]") 
     for (int i = 0; i < 600; ++i) vibe::car_weather_step(wet, snow, in, 6.0f, 0.1f);
     REQUIRE(snow == 0.0f);
 }
+
+TEST_CASE("weather surface: a season set away from winter takes the snow with it", "[weather]") {
+    vibe::SeasonThaw t;
+    // the first frame only notes the season (a start in summer with saved snow is not a change)
+    REQUIRE(vibe::season_thaw_step(t, 3, 1.0f, 1.0f) == 1.0f);
+    REQUIRE(vibe::season_thaw_step(t, 3, 1.0f, 1.0f) == 1.0f);
+    // winter -> summer: the cap falls with the cross-fade and is 0 at its end
+    REQUIRE(vibe::season_thaw_step(t, 1, 0.0f, 0.8f) == 0.8f);
+    const float half = vibe::season_thaw_step(t, 1, 0.5f, 0.8f);
+    REQUIRE(half > 0.39f); REQUIRE(half < 0.41f);
+    REQUIRE(vibe::season_thaw_step(t, 1, 1.0f, 0.4f) == 0.0f);
+    // then the cap is lifted: a later shower may lay snow again
+    REQUIRE(vibe::season_thaw_step(t, 1, 1.0f, 0.3f) == 1.0f);
+    // back to winter: no cap
+    REQUIRE(vibe::season_thaw_step(t, 3, 0.0f, 0.0f) == 1.0f);
+}
+
+TEST_CASE("weather surface: what falls follows the season", "[weather]") {
+    const float summer[4] = { 0.0f, 1.0f, 0.0f, 0.0f }, winter[4] = { 0.0f, 0.0f, 0.0f, 1.0f }, autumn[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
+    float r = 0.0f, s = 0.0f;
+    vibe::season_precip(summer, 0.0f, 1.0f, r, s);   // a "Snow" type in summer: no snow, a wet day
+    REQUIRE(s == 0.0f); REQUIRE(r > 0.5f);
+    vibe::season_precip(winter, 0.8f, 0.0f, r, s);   // rain in winter comes as snow
+    REQUIRE(r == 0.0f); REQUIRE(s == 0.8f);
+    vibe::season_precip(autumn, 0.0f, 1.0f, r, s);   // autumn keeps its snow showers
+    REQUIRE(s == 1.0f);
+}

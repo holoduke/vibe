@@ -896,8 +896,20 @@ void VulkanEngine::dispatch_fog(VkCommandBuffer cmd) {
         static const float kLights = std::getenv("VIBE_NO_FOG_LIGHTS") ? 0.0f
                                    : std::getenv("VIBE_FOG_LIGHTS") ? float(std::atof(std::getenv("VIBE_FOG_LIGHTS"))) : 4.0f;
         static const bool kNoCs = std::getenv("VIBE_FOG_NO_CLOUD_SHADOW") != nullptr;
-        pc.misc.y = 0.006f * glm::clamp(env_->rain, 0.0f, 1.0f);
-        pc.misc.z = std::max(0.0f, kLights);
+        // CRISP LAMPS IN THE RAIN (2026-12-04, the owner: "in night especially in rain lots of lights
+        // are like super blurred"). Two things put a bright cloud round every lamp, pump and canopy
+        // edge in rain: the rain's own scattering here was 0.006 /m (a visibility of ~600 m - a
+        // drizzle's drops are millimetres across and scatter into a narrow forward lobe; heavy rain
+        // is a few km), and the fog density the lights scatter in carries the weather's whole
+        // haze factor (environment.cpp: x5 in the Rain type - that factor is the distance's veil,
+        // not mist round a lamp). Drawn at the froxels' resolution, that cloud was a blocky glow.
+        // Now the drops scatter 0.0012 /m at full rain and the lights see the fog without the
+        // rain / grey-deck / snowfall part of the weather's factor (a mist or Fog type keeps its
+        // halos: that part, 6 x fog, stays). A clear night is unchanged.
+        const float rain_k = glm::clamp(env_->rain, 0.0f, 1.0f);
+        const float veil = 1.0f + 0.6f * wx_cur_.overcast + 2.0f * rain_k + 1.5f * glm::clamp(env_->snowfall, 0.0f, 1.0f);
+        pc.misc.y = 0.0012f * rain_k * veil;          // (x veil: the shader adds it to the density, and the strength below divides both)
+        pc.misc.z = std::max(0.0f, kLights) / veil;
         static const bool kNoLs = std::getenv("VIBE_FOG_LIGHTS_NO_SHADOW") != nullptr;   // (test: the lights in the air without their shadow rays)
         pc.misc.w = float(frame_number_ % 256) + (kNoCs ? 256.0f : 0.0f) + (kNoLs ? 512.0f : 0.0f);
     }

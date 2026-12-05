@@ -5,6 +5,7 @@
 #include <glm/geometric.hpp>
 
 #include <cmath>
+#include <string>
 #include <vector>
 
 using namespace vibe;
@@ -141,4 +142,35 @@ TEST_CASE("a part marked as fine detail is cut beyond its distance", "[mesh_lod]
     // a lamp is never cut
     p.bmax.x = 4.0f; p.emissive.a = 1.0f;
     CHECK_FALSE(vibe::part_far_cut(p, glm::vec3(500.0f, 1.0f, 0.0f)));
+}
+
+// BUILDINGS' LEVELS AND FAR CARDS (2026-12-04; docs/ARCHITECTURE.md "Buildings' levels and far cards").
+// A displaced (SSDM) part is whole only where ssdm.cpp may draw it again; beyond, it takes its levels.
+TEST_CASE("a displaced part takes its levels beyond the displacement's reach", "[mesh_lod][part_imp]") {
+    CHECK_FALSE(vibe::part_ssdm_whole(0.0f, 5.0f));                         // not displaced: never forced whole
+    CHECK(vibe::part_ssdm_whole(0.02f, 5.0f));                              // near: whole (the height feed draws the whole mesh)
+    CHECK(vibe::part_ssdm_whole(0.02f, vibe::kSsdmWholeWithin));
+    CHECK_FALSE(vibe::part_ssdm_whole(0.02f, vibe::kSsdmWholeWithin + 1.0f));      // beyond: its levels
+    CHECK_FALSE(vibe::part_ssdm_whole(0.16f, 400.0f));
+}
+
+#include "engine/vk_engine/part_imp_rules.h"
+// Which parts may stand on a far card: static buildings yes, whatever their list; glass, swaying, moving,
+// rock kit pieces, roads and aprons no.
+TEST_CASE("far cards take every static building part, not what moves, glass, rocks or ground", "[mesh_lod][part_imp]") {
+    using vibe::ImpSkip; using vibe::imp_skip_reason;
+    const glm::vec3 house(12.0f, 9.0f, 10.0f);
+    CHECK(imp_skip_reason(5, false, false, -1, false, house) == ImpSkip::None);
+    CHECK(imp_skip_reason(-7, false, false, -1, false, house) == ImpSkip::None);         // the tower's windows are baked
+    CHECK(imp_skip_reason(-3, false, false, -1, false, house) == ImpSkip::Glass);
+    CHECK(imp_skip_reason(5, true, false, -1, false, house) == ImpSkip::Sway);
+    CHECK(imp_skip_reason(5, false, true, -1, false, house) == ImpSkip::Moving);         // a car, the bus, a door
+    CHECK(imp_skip_reason(5, false, false, 3, false, house) == ImpSkip::Rock);
+    CHECK(imp_skip_reason(5, false, false, -1, true, house) == ImpSkip::Empty);
+    CHECK(imp_skip_reason(5, false, false, -1, false, glm::vec3(160.0f, 30.0f, 20.0f)) == ImpSkip::Wide);
+    CHECK(imp_skip_reason(5, false, false, -1, false, glm::vec3(60.0f, 0.4f, 40.0f)) == ImpSkip::Flat);     // an apron
+    CHECK(imp_skip_reason(5, false, false, -1, false, glm::vec3(60.0f, 12.0f, 40.0f)) == ImpSkip::None);   // a hangar
+    CHECK(imp_skip_reason(5, false, false, -1, false, glm::vec3(80.0f, 6.0f, 36.0f)) == ImpSkip::None);    // a row of houses (under a tenth of its length, but a storey high)
+    CHECK(imp_skip_reason(5, false, false, -1, false, glm::vec3(30.0f, 1.2f, 18.0f)) == ImpSkip::Flat);    // a canopy's roof slab
+    CHECK(std::string(vibe::imp_skip_name(ImpSkip::Flat)) == "flat");
 }

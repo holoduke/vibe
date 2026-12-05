@@ -15,9 +15,14 @@
 // --screenshot-after N: `count` more pictures P_s0.png .. before it, `every` frames apart, the last one
 // `every` frames before N - a sequence to judge motion by), VIBE_TEST_BURNOUT / VIBE_TEST_JEEP_SKID /
 // VIBE_TEST_JEEP_TURBO (jeep.cpp) stage a burnout, a slide, the boost; VIBE_TEST_DONUT a doughnut.
+//
+// 2026-12-04: a damaged ENGINE's smoke and a wheel's DUST off unmade ground go into the same smoke volume as the tyres' (each
+// its own kind: engine/smoke_volume.h Kind, KindTune) - particles only where the volume does not reach or is off.
+// VIBE_TEST_ENGINE_SMOKE=<health> makes the driven car's engine smoke as at that health.
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/vk_engine/state/environment.h"
+#include "engine/vk_engine/state/car_damage.h"
 #include "engine/car_smoke.h"
 #include "engine/smoke_volume.h"
 #include "engine/gpu_particles.h"
@@ -104,7 +109,7 @@ float VulkanEngine::car_exhaust_shimmer(const JeepState* c) const {
 // One wheel of a car simulated here (jeep_marks): g the contact patch, axle / up the wheel's, v the
 // patch's velocity over the ground, hard: on asphalt or paving. Returns how hard it smokes (0..1).
 float VulkanEngine::car_tyre_smoke(JeepState& J, int w, glm::vec3 g, glm::vec3 axle, glm::vec3 up, glm::vec3 v, float dt, bool hard) {
-    if (dt <= 0.0f || w < 0 || w > 3 || car_smoke_old()) return 0.0f;
+    if (dt <= 0.0f || w < 0 || w > 3 || (car_smoke_old() && hard)) return 0.0f;
     CarFx& F = g_fx[&J];
     F.seen = frame_number_;
     const glm::mat4& B = J.st.body;
@@ -139,6 +144,41 @@ float VulkanEngine::car_tyre_smoke(JeepState& J, int w, glm::vec3 g, glm::vec3 a
     in.grip = J.surf_grip[w];
     in.surface = hard ? car_smoke::Asphalt : car_smoke::Earth;
     in.wet = glm::clamp(std::max(env_->wet, env_->rain * 1.5f), 0.0f, 1.0f);
+    // DUST OFF UNMADE GROUND (2026-12-04; it was jeep_marks' own particles): into the smoke volume as its own kind - tan, heavy,
+    // it settles and is gone sooner (engine/smoke_volume.h KindTune) -; particles where the volume does not reach or is off
+    if (!hard) {
+        const car_smoke::DustOut du = car_smoke::dust_step(in, env_->rain);
+        if (du.mass > 0.01f) {
+            const glm::vec3 dpos = g + up * 0.15f;
+            const glm::vec3 dvel = v * 0.12f - fw * (glm::dot(v, fw) * 0.08f) + up * (0.6f + 1.2f * du.roll) + out * 0.6f;
+            const bool vol = smoke_volume_wanted() && gpup::on() && gpup::smoke_quality() > 0 && !car_smoke_old();
+            const glm::vec4 field = smokevol::field_corner();
+            const bool held = vol && g_srcs.size() < size_t(smokevol::kMaxSources) && (field.w < 0.5f || smokevol::in_field(dpos, field));
+            if (held) {
+                g_smoke_t = 0.0f;
+                smokevol::Source q;
+                q.kind = smokevol::KDust;
+                q.centre = g + up * J.wheel_radius; q.radius = J.wheel_radius;
+                q.axle = smokevol::spin_axis(fw, up); q.half_width = std::max(0.5f * J.wheel_width, 0.08f);
+                q.car_vel = v; q.spin = wheel_speed * way / std::max(J.wheel_radius, 0.1f);
+                q.patch = dpos; q.smoke = du.mass; q.throw_vel = dvel; q.heat = 0.0f;
+                g_srcs.push_back({ &J, q });
+            } else if (gpup::on()) {
+                if (const uint32_t n = gpup::take_rate(J.dust_acc[w], du.rate, dt)) {
+                    gpup::Burst b; b.kind = gpup::Dust; b.count = n;
+                    b.pos = dpos; b.pos_jit = glm::vec3(0.18f, 0.06f, 0.18f);
+                    b.vel = dvel; b.vel_jit = 0.8f + 1.2f * du.roll;
+                    b.size = du.size; b.size_jit = 0.35f;
+                    b.life = du.life; b.life_jit = 0.35f;
+                    b.color = glm::vec3(0.50f, 0.43f, 0.33f);
+                    b.opacity = du.opacity;
+                    b.floor_y = g.y - 0.05f;
+                    gpup::emit(b);
+                }
+            }
+        }
+    }
+    if (car_smoke_old()) return 0.0f;
     const car_smoke::TyreOut o = car_smoke::tyre_step(F.tyre[w], in, dt, gpup::on() ? gpup::smoke_quality() : 0);
     if (o.rate <= 0.0f && o.spray <= 0.0f && o.mass <= 0.01f) return o.smoke;      // (mass without rate: a hot tyre that no longer slides still fumes into the volume)
     F.smoke_now = std::max(F.smoke_now, o.smoke);
@@ -428,6 +468,54 @@ void VulkanEngine::car_smoke_tick(float dt) {
             F.emitted = 0; F.mass_now = 0.0f;
         }
     };
+    // ---- A DAMAGED ENGINE SMOKES (2026-12-04; it was jeep_after_sim's billboards - those stay only where the GPU particles are off):
+    //      below 75 % of its health, from under the bonnet, into the smoke volume as its own kind - hot, so it climbs; pale grey
+    //      at first, black when the engine is nearly gone (engine/car_smoke.h engine_smoke) -; GPU particles where the volume
+    //      does not reach or is off. For every car within 250 m of the eye: a crashed car left standing goes on smoking.
+    if (cdmg_ && gpup::on())
+        for (JeepState* c : jeep_all_) {
+            if (!c || !c->posed) continue;
+            static const float force = std::getenv("VIBE_TEST_ENGINE_SMOKE") ? float(std::atof(std::getenv("VIBE_TEST_ENGINE_SMOKE"))) : -1.0f;      // VIBE_TEST_ENGINE_SMOKE=<health 0..1>: the driven car's engine smokes as at that health (0.6 pale, 0.3 grey, 0.05 a black column)
+            auto it = cdmg_->cars.find(c);
+            CarDamageState::Car* Cp = it != cdmg_->cars.end() ? it->second.get() : (force >= 0.0f && c == jeep_ ? cdmg_->car(*c, true) : nullptr);
+            if (!Cp) continue;
+            const glm::mat4& B = c->st.body;
+            if (glm::distance(glm::vec3(B[3]), eye) > 250.0f) continue;
+            const float health = force >= 0.0f && c == jeep_ ? force : car_engine_health(*c);
+            const car_smoke::EngineSmoke es = car_smoke::engine_smoke(health);
+            if (es.mass <= 0.0f) continue;
+            CarDamageState::Car& C = *Cp;
+            const glm::vec3 lo = C.model ? C.model->shape.lo : glm::vec3(-0.9f, 0.2f, -2.2f);
+            const glm::vec3 hi = C.model ? C.model->shape.hi : glm::vec3(0.9f, 1.4f, 2.2f);
+            const float by = C.model && C.model->shape.bonnet_y > 0.0f ? C.model->shape.bonnet_y : lo.y + 0.55f * (hi.y - lo.y);
+            const glm::vec3 up = glm::normalize(glm::vec3(B[1])), side = glm::normalize(glm::vec3(B[0]));
+            const glm::vec3 at(B * glm::vec4(0.0f, by + 0.03f, lo.z + 0.25f * (hi.z - lo.z), 1.0f));        // (the front is -z: over the engine, behind the grille)
+            const glm::vec3 vel = c->st.velocity;
+            const glm::vec4 field = smokevol::field_corner();
+            const bool held = quality > 0 && vol_on && g_srcs.size() < size_t(smokevol::kMaxSources) && (field.w < 0.5f || smokevol::in_field(at, field));
+            if (held) {
+                g_smoke_t = 0.0f;
+                smokevol::Source q;
+                q.kind = smokevol::KEngine; q.soot = es.soot;
+                q.centre = at; q.radius = glm::clamp(0.22f * (hi.x - lo.x), 0.30f, 0.55f);
+                q.axle = side; q.half_width = 0.35f * (hi.x - lo.x);
+                q.car_vel = vel; q.spin = 0.0f;
+                q.patch = at; q.smoke = es.mass;
+                // (out of the gaps round the bonnet, up; on a moving car it is left behind and streams back over the roof)
+                q.throw_vel = vel * 0.3f + up * (2.0f * es.rise); q.heat = es.heat;
+                g_srcs.push_back({ c, q });
+            } else if (const uint32_t n = gpup::take_rate(C.smoke_acc, es.rate, dt)) {
+                const float k = glm::smoothstep(car_smoke::kEngineSmokes, 0.08f, health);
+                gpup::Burst b; b.kind = gpup::Smoke; b.count = n; b.hot = true;
+                b.pos = at; b.pos_jit = glm::abs(side) * (0.25f * (hi.x - lo.x)) + glm::vec3(0.05f);
+                b.vel = vel * 0.3f + up * es.rise; b.vel_jit = 0.25f;
+                b.size = 0.22f + 0.35f * k; b.size_jit = 0.3f;
+                b.life = 2.2f + 2.5f * k; b.life_jit = 0.3f;
+                b.color = glm::vec3(es.bright); b.opacity = 0.35f + 0.25f * k;
+                b.floor_y = glm::vec3(B[3]).y - 0.1f;
+                gpup::emit(b);
+            }
+        }
     for (JeepState* c : jeep_all_) one(c, false);
     for (const NpcCar& nc : npc_cars_)
         if (nc.agent >= 0 && !nc.still && std::find(jeep_all_.begin(), jeep_all_.end(), nc.car) == jeep_all_.end()) one(nc.car, true);
@@ -454,7 +542,9 @@ void VulkanEngine::car_smoke_tick(float dt) {
             g_prim_t = 0.0f;
         }
         sv.src.clear();
-        for (const Src& q : g_srcs) if (q.car == g_air_car) sv.src.push_back(q.q);
+        // (that car's wheels first - they are the solid, turning ones in the finest grid -, its engine's smoke after them)
+        for (const Src& q : g_srcs) if (q.car == g_air_car && q.q.kind != smokevol::KEngine) sv.src.push_back(q.q);
+        for (const Src& q : g_srcs) if (q.car == g_air_car && q.q.kind == smokevol::KEngine) sv.src.push_back(q.q);
         sv.wheels = int(sv.src.size());
         for (const Src& q : g_srcs) if (q.car != g_air_car && sv.src.size() < size_t(smokevol::kMaxSources)) sv.src.push_back(q.q);
         g_srcs.clear();
@@ -477,8 +567,9 @@ void VulkanEngine::car_smoke_tick(float dt) {
                 const glm::vec3 up = c ? c->up : glm::vec3(0.0f, 1.0f, 0.0f);
                 glm::vec3 at(0.0f), thr(0.0f);
                 float lowest = 1.0e9f;
-                for (int i = 0; i < sv.wheels; ++i) { const smokevol::Source& q = sv.src[size_t(i)]; at += q.patch; thr += q.throw_vel; lowest = std::min(lowest, glm::dot(up, q.patch)); }
+                for (int i = 0; i < sv.wheels; ++i) { const smokevol::Source& q = sv.src[size_t(i)]; at += q.patch; thr += q.throw_vel; if (q.kind != smokevol::KEngine) lowest = std::min(lowest, glm::dot(up, q.patch)); }
                 at /= float(sv.wheels); thr /= float(sv.wheels);
+                if (lowest > 1.0e8f) lowest = glm::dot(up, p0) + 0.03f;        // (only its engine smokes: the road is under the car's origin, at its wheels' feet)
                 glm::vec3 drift = wind_h * (smokevol::kWindShareMid * 2.5f) + glm::vec3(thr.x, 0.0f, thr.z) * 0.5f;
                 if (const float dl = glm::length(drift); dl > 3.5f) drift *= 3.5f / dl;
                 const glm::vec3 target = at + drift;

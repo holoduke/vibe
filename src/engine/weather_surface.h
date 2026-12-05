@@ -124,6 +124,44 @@ inline void weather_surface_step(WeatherSurface& s, const WeatherInputs& in, flo
     s.film = std::clamp(s.film, 0.0f, 1.0f);
 }
 
+// A CHANGE OF SEASON (2026-12-04, the owner: "changing winter to summer and snow remains").
+// The snow lying on the ground (WeatherSurface::snow) has a memory and melts by the warmth in game
+// time - after a winter that snowed it lay on for minutes of real time after the season was set
+// to summer, and a "Snow" weather type went on snowing in summer. Two rules:
+//  * what falls follows the season: in summer the snowfall comes down as rain (spring and autumn
+//    keep their snow showers); season_precip.
+//  * a season set away from winter takes the snow that lies with it, over the same cross-fade as
+//    the rest of the land: SeasonThaw caps the lying snow at its amount when the change began times
+//    the share of the change still to go. The cap is lifted once the change is complete (a later
+//    snow shower in spring builds snow again).
+inline void season_precip(const float season_w[4], float rain, float snowfall, float& rain_out, float& snowfall_out) {
+    const float winter = std::clamp(season_w[3], 0.0f, 1.0f), summer = std::clamp(season_w[1], 0.0f, 1.0f);
+    rain = std::clamp(rain, 0.0f, 1.0f); snowfall = std::clamp(snowfall, 0.0f, 1.0f);
+    rain_out = std::max(rain * (1.0f - winter), 0.6f * snowfall * summer);     // (summer: a grey wet day instead)
+    snowfall_out = std::max(snowfall * (1.0f - summer), rain * winter);        // (winter: the rain comes as snow)
+}
+
+struct SeasonThaw {
+    int   seen = -1;       // the season last seen (-1 = none yet: the first frame sets it, no thaw)
+    bool  active = false;
+    float snow0 = 0.0f;    // the lying snow when the change began
+    float w0 = 0.0f;       // the new season's weight when the change began
+};
+// Once a frame, after the season weights moved: `want` the season asked for, `w_want` its weight now.
+// Returns the cap on the lying snow (1 = none).
+inline float season_thaw_step(SeasonThaw& t, int want, float w_want, float snow_now) {
+    if (want != t.seen) {
+        const bool first = t.seen < 0;
+        t.seen = want;
+        t.active = !first && want != 3 && snow_now > 0.0f;
+        t.snow0 = snow_now; t.w0 = std::clamp(w_want, 0.0f, 0.999f);
+    }
+    if (!t.active) return 1.0f;
+    const float k = std::clamp((w_want - t.w0) / (1.0f - t.w0), 0.0f, 1.0f);   // how far the change has come
+    if (k >= 0.999f) { t.active = false; return 0.0f; }
+    return t.snow0 * (1.0f - k);
+}
+
 // ONE CAR'S OWN WEATHER (jeep.cpp cars_snow_tick for the player's cars, npc_cars_place for the
 // traffic): a car carries its wetness and its snow with it. In the open in rain it gets wet within
 // minutes; out of the rain it dries by air, wind and - in the open - sun (paint is smooth: x 0.8),

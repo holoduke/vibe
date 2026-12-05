@@ -679,10 +679,28 @@ float cloud_shadow(vec3 wp) {
 // the ground (terrain_rm_shading_helpers.glsl getMaterial) and for what grows on it (the tufts'
 // blades in scatter.frag, the marched grass in grass_raymarch.frag): the owner, "check grass
 // colour is correct" - the ground had the patches and the blades on it were one green.
+// DRY AREAS (2026-12-04, the owner: "random places with just slight different colours to make the
+// impression of a dryer area ... a specific area, not random per grass item"): a field of whole
+// AREAS a hundred to a few hundred metres across (a warped value noise of ~240 m cells and a ~95 m
+// one for their outline, cut by a soft threshold: about a fifth of the land), where the grass and the
+// ground under it are a little yellower and browner. 0..1, smooth - no edge sharper than ~40 m.
+// One function for every grass path and the ground (meadow_tint below; scatter.frag's blades; the
+// baked far ground goes through getMaterial). Its numbers have a C++ twin: engine/meadow_dry.h (tests).
+float meadow_dry_area(vec2 xz) {
+    vec2 w = vec2(tile_noise2(xz, 1.0 / 520.0, vec2(3.0)), tile_noise2(xz, 1.0 / 520.0, vec2(11.0))) - 0.5;
+    vec2 p = xz + w * 160.0;
+    float n = tile_noise2(p, 1.0 / 240.0, vec2(71.0)) * 0.7 + tile_noise2(p, 1.0 / 95.0, vec2(23.0)) * 0.3;
+    return smoothstep(0.53, 0.72, n);
+}
+// The tint of a dry area of strength a: redder and less blue (a warm straw-olive), about the same brightness.
+vec3 meadow_dry_tint(vec3 col, float a) {
+    return mix(col, col * vec3(1.35, 1.03, 0.68), 0.30 * a);
+}
 vec3 meadow_tint(vec3 col, vec2 xz, float y, float ny) {
     float mv1 = tile_noise2(xz, 0.011, vec2(17.0));
     float mv2 = tile_noise2(xz, 0.037, vec2(53.0));
     float wet  = 1.0 - smoothstep(0.5, 6.0, y - scene.water_params.y);
+    col = meadow_dry_tint(col, meadow_dry_area(xz) * (1.0 - wet));
     float dryk = clamp(smoothstep(0.52, 0.76, mv1 * 0.65 + mv2 * 0.35) + (1.0 - smoothstep(0.78, 0.96, ny)) * 0.5 - wet, 0.0, 1.0);
     float lushk = clamp(smoothstep(0.50, 0.26, mv1 * 0.5 + mv2 * 0.5) + wet * 0.6, 0.0, 1.0) * (1.0 - dryk);
     float gl = dot(col, vec3(0.2126, 0.7152, 0.0722));

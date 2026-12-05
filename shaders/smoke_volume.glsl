@@ -34,6 +34,9 @@ layout(std140, set = 1, binding = 5) uniform MarchU {
     vec4 look3;         // x how far the carried noise eats the smoke into lobes, y the grey of thin smoke beside thick, z the lobes' own shade
     vec4 torg;          // THE PARTICLE LAYER's box (ninth round; vk_engine/smoke_tracers.cpp): xyz its corner, w 1 = live
     vec4 text;          // xyz its size (m), w its cell (m)
+    vec4 kinds;         // THE KINDS OF SMOKE (2026-12-04; engine/smoke_volume.h KindTune): x 1 = the grids may hold dust or soot
+    vec4 dust_col;      // rgb dust's albedo
+    vec4 soot_col;      // rgb soot's albedo
 } SV;
 layout(set = 1, binding = 6) uniform sampler2D u_sv_half;    // the marched picture (premultiplied colour, coverage)
 layout(set = 1, binding = 7) uniform sampler2D u_sv_aux;     // x the smoke's coverage, y its mean distance, z the view depth it was drawn against, w the ground's shade
@@ -49,6 +52,9 @@ layout(set = 1, binding = 16) uniform sampler3D u_sv_e2;     // ... and w how tu
 layout(set = 1, binding = 17) uniform sampler3D u_sv_e3;
 layout(set = 1, binding = 18) uniform sampler3D u_sv_trc;    // the particle layer's density in its box (smoke_tracers.comp pass 6)
 layout(set = 1, binding = 19) uniform sampler3D u_sv_trcL;   // ... the optical depth towards the sun through it (pass 7)
+layout(set = 1, binding = 20) uniform sampler3D u_sv_kind;   // the three grids' dust (x) and soot (y), times the density (smoke_fluid.comp t0)
+layout(set = 1, binding = 21) uniform sampler3D u_sv_kind2;
+layout(set = 1, binding = 22) uniform sampler3D u_sv_kind3;
 
 // 1 inside the grid, 0 at its side faces and its top (engine/smoke_volume.h inside_weight). q: 0..1.
 float sv_fade(vec3 q) {

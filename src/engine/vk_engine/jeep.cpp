@@ -2280,8 +2280,9 @@ void VulkanEngine::jeep_after_sim(float dt) {
     // A DAMAGED ENGINE SMOKES (car_damage.cpp car_engine_health): from the bonnet, below 75 % - thin and pale
     // at first, thick and black when it is nearly gone, a dark column from a dead one. For every car near
     // the eye (a crashed car left standing goes on smoking); the puffs rise from it and are not kept out of
-    // the body's box as the tyres' are.
-    if (cdmg_)
+    // the body's box as the tyres' are. (2026-12-04: only where the GPU particles are off - else car_smoke.cpp puts it into the
+    // smoke volume, one fluid with the tyre smoke)
+    if (cdmg_ && !gpup::on())
         for (JeepState* c : jeep_all_) {
             if (!c || !c->posed) continue;
             auto it = cdmg_->cars.find(c);
@@ -2741,27 +2742,8 @@ void VulkanEngine::jeep_marks(JeepState& J, float dt) {
                 M.push_back({ g, axle * (0.42f * J.wheel_width), std::min(1.0f, k * 1.25f) });
         } else if (!M.empty() && M.back().a > 0.0f) M.push_back({ g, axle * (0.42f * J.wheel_width), 0.0f });
         if (M.size() > 700) M.erase(M.begin(), M.begin() + 150);
-        // DUST OFF THE WHEELS (GPU particles, engine/gpu_particles.h): off the road a rolling wheel throws up
-        // earth by its speed - a trail of dust that hangs behind the car, drifts with the wind and settles -
-        // and a sliding one throws much more (in place of the tyre smoke's puffs off-road). Wet ground
-        // (rain) throws little.
-        if (!hard && J.st.wheel_contact[w] && gpup::on()) {
-            const float wet = glm::clamp(env_->rain * 1.5f, 0.0f, 0.85f);
-            const float roll = glm::smoothstep(3.0f, 22.0f, v_long);
-            const float rate = (18.0f * roll + 60.0f * glm::smoothstep(0.15f, 0.6f, k)) * (1.0f - wet);
-            if (const uint32_t n = gpup::take_rate(J.dust_acc[w], rate, dt)) {
-                gpup::Burst b; b.kind = gpup::Dust; b.count = n;
-                b.pos = g + up * 0.15f; b.pos_jit = glm::vec3(0.18f, 0.06f, 0.18f);
-                b.vel = v * 0.12f - fw * (glm::dot(v, fw) * 0.08f) + up * (0.6f + 1.2f * roll) + axle * ((J.wheel_pos[w].x < 0.0f ? -1.0f : 1.0f) * (glm::dot(axle, glm::vec3(B[0])) < 0.0f ? -1.0f : 1.0f) * 0.6f);
-                b.vel_jit = 0.8f + 1.2f * roll;
-                b.size = 0.22f + 0.18f * roll; b.size_jit = 0.35f;
-                b.life = 2.6f + 2.0f * roll; b.life_jit = 0.35f;
-                b.color = glm::vec3(0.50f, 0.43f, 0.33f);
-                b.opacity = 0.22f + 0.18f * glm::smoothstep(0.15f, 0.6f, k);
-                b.floor_y = g.y - 0.05f;
-                gpup::emit(b);
-            }
-        }
+        // (DUST OFF THE WHEELS on unmade ground - 2026-12-04: car_tyre_smoke puts it into the smoke volume, one fluid with the tyre
+        //  smoke, as its own heavy tan kind; GPU particles only where the volume does not reach or is off)
         car_tyre_smoke(J, w, g, axle, up, v, dt, hard);       // (burnt rubber by the tyre's heat, as GPU particles: car_smoke.cpp; the puffs below only without them)
         if (k > 0.22f && (!gpup::on() || car_smoke_old())) {
             J.puff_acc += dt * k * (hard ? 22.0f : 16.0f) * (burn && w >= 2 ? 3.0f : 1.0f);

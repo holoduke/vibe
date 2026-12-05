@@ -139,6 +139,55 @@ inline void tyre_throw(glm::vec3 fw, glm::vec3 up, glm::vec3 out, glm::vec3 v, f
     vel = v * 0.25f + fw * drag + up * (0.5f + 0.10f * std::abs(drag)) + out * (0.5f + 0.12f * std::abs(drag));
 }
 
+// ---- DUST off unmade ground (2026-12-04: into the smoke volume as its own kind - smoke_volume.h KDust - where it
+// was particles of its own; the particles stay where the volume does not reach). A rolling wheel throws up earth by its
+// speed - a trail that hangs behind the car - and one that slides throws much more; wet ground little.
+struct DustOut {
+    float mass = 0.0f;          // for the volume (smoke_volume.h Source::smoke): 1 a wheel sliding hard on dry earth
+    float rate = 0.0f;          // particles a second where the volume does not take it
+    float opacity = 0.0f, size = 0.0f, life = 0.0f;
+    float roll = 0.0f, slide = 0.0f;    // 0..1: how much of it the rolling and the sliding make
+};
+inline DustOut dust_step(const WheelIn& w, float rain) {
+    DustOut o;
+    if (!w.contact || w.surface != Earth) return o;
+    const float wet = glm::clamp(rain * 1.5f, 0.0f, 0.85f);
+    o.roll = glm::smoothstep(2.0f, 18.0f, w.v_long);
+    o.slide = glm::smoothstep(1.5f, 6.0f, slide_speed(w));
+    o.mass = (0.50f * o.roll + 1.1f * o.slide) * (1.0f - wet);
+    o.rate = (18.0f * o.roll + 60.0f * o.slide) * (1.0f - wet);
+    o.opacity = 0.22f + 0.18f * o.slide;
+    o.size = 0.22f + 0.18f * o.roll;
+    o.life = 2.6f + 2.0f * o.roll;
+    return o;
+}
+
+// ---- A DAMAGED ENGINE'S SMOKE (2026-12-04: into the smoke volume, smoke_volume.h KEngine; it was billboards of its own).
+// Below 75 % of its health an engine smokes from under the bonnet: thin and pale at first (coolant steam, a little oil),
+// more and darker as it goes, a thick black column from one that has died. Hot: it climbs.
+struct EngineSmoke {
+    float mass = 0.0f;          // for the volume
+    float soot = 0.0f;          // the share of black soot in it (0 pale grey .. 1 black)
+    float heat = 0.0f;          // its heat at the source (what lifts it: smoke_volume.h Source::heat)
+    float rise = 0.0f;          // the speed it leaves the bonnet with (m/s, up)
+    float rate = 0.0f;          // particles a second where the volume does not take it
+    float bright = 1.0f;        // ... their brightness (0.1 black .. 0.85 pale)
+};
+constexpr float kEngineSmokes = 0.75f;      // (engine/car_engine.h kSmoke: keep in step)
+inline EngineSmoke engine_smoke(float health) {
+    EngineSmoke o;
+    if (health >= kEngineSmokes) return o;
+    const float k = glm::smoothstep(kEngineSmokes, 0.08f, health);
+    const float dark = glm::smoothstep(0.55f, 0.15f, health);
+    o.mass = 0.10f + 0.80f * k;
+    o.soot = 0.12f + 0.85f * dark;
+    o.heat = 1.2f + 1.3f * k;
+    o.rise = 0.7f + 1.3f * k;
+    o.rate = 3.0f + 16.0f * k;
+    o.bright = glm::mix(0.85f, 0.10f, dark);
+    return o;
+}
+
 // ---- the exhaust -------------------------------------------------------------------------------
 enum Engine : int { Modern = 0, Old = 1, Diesel = 2 };
 

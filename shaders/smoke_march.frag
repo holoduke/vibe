@@ -62,11 +62,22 @@ vec4 sv_bands(float s0, float s1, float s2, float grain) {
     return w / max(w.x + w.y + w.z + w.w, 1e-5);
 }
 
+// THE KINDS' COLOUR against burnt rubber's (engine/smoke_volume.h kind_albedo: keep in step): f.x the dust's share, f.y the soot's -
+// soot darkens out of proportion to its share (a little greys a whole plume).
+bool g_want_kind = false;
+vec3 g_kind = vec3(1.0);       // (the kinds' colour at the last density looked up: sv_density lays it over g_tint after the particle layer's)
+vec3 sv_kind_tint(vec2 f) {
+    if (SV.kinds.y > 0.5) return vec3(f.x, f.y, 1.0 - max(f.x, f.y)) * 2.0;     // (VIBE_SMOKE_KIND_VIEW: red dust, green soot, blue neither)
+    vec3 a = mix(SV.albedo.rgb, SV.dust_col.rgb, f.x);
+    a = mix(a, SV.soot_col.rgb, pow(f.y, 0.6));
+    return a / max(SV.albedo.rgb, vec3(1e-3));
+}
+
 // The density at a world place. Three grids (engine/smoke_volume.h): the finest round the wheels, the cloud,
 // the field; w1 is the finest grid's share there against the cloud's, w2 the cloud's against the field's, w3 the
 // field's against nothing. `grain`: see sv_bands. `smooth_d`: the density as the grids hold it, before the detail.
 float sv_density_grid(vec3 p, float grain, out At A, out float smooth_d) {
-    g_tint = vec3(1.0);
+    g_tint = vec3(1.0); g_kind = vec3(1.0);
     smooth_d = 0.0;
     A.q3 = (p - SV.org3.xyz) / g_ext3;
     A.q2 = (p - SV.org2.xyz) / g_ext2;
@@ -118,6 +129,17 @@ float sv_density_grid(vec3 p, float grain, out At A, out float smooth_d) {
     // (VIBE_SMOKE_STRIPES: level stripes 0.16 m apart where the air WAS at the pattern's start - they turn as the air does)
     //  coloured: red and blue bands 0.3 m apart - colour is seen at the smoke's surface however opaque it is behind)
     if (SV.look3.w > 0.5) { float sa = step(0.5, fract(ca.y / 0.3)), sb = step(0.5, fract(cb.y / 0.3)); g_tint = mix(vec3(1.0, 0.25, 0.2), vec3(0.2, 0.35, 1.0), sd.x * sa + sd.y * sb); }
+    // THE KINDS OF SMOKE (2026-12-04): what share of the smoke here is a wheel's dust and an engine's soot - the grids carry both
+    // times the density (smoke_fluid.comp t0), read where and as the density was - colours it (only on the look that is drawn)
+    if (g_want_kind && (SV.kinds.x > 0.5 || SV.kinds.y > 0.5)) {
+        vec2 kx = A.w2 < 1.0 ? textureLod(u_sv_kind3, A.q3, 0.0).xy : vec2(0.0);
+        if (A.w2 > 0.0) {
+            vec2 k2 = A.w1 < 1.0 ? textureLod(u_sv_kind2, A.q2, 0.0).xy : vec2(0.0);
+            vec2 k1 = A.w1 > 0.0 ? textureLod(u_sv_kind, A.q1, 0.0).xy : vec2(0.0);
+            kx = mix(kx, mix(k2, k1, A.w1), A.w2);
+        }
+        g_kind = sv_kind_tint(clamp(kx / max(dx, 1e-4), 0.0, 1.0));
+    }
     // THE COARSER GRIDS' SMOKE IS MOVED by the same carried noise (their widest lumps) before it is looked up, by a
     // good half of a cell: a grid of 0.4 m or 1.6 m cells read between its cells has flat faces and straight edges,
     // which the eating below then cut out as facets - a cloud of broken glass. Moved about, the faces bulge.
@@ -164,12 +186,15 @@ float sv_density(vec3 p, float grain, out At A, out float smooth_d) {
     vec3 q;
     float wt = sv_trc_w(p, q);
     g_trc_w = wt; g_trc_q = q;
-    if (wt <= 0.0) return d;
+    if (wt <= 0.0) { g_tint *= g_kind; return d; }
     float dt = textureLod(u_sv_trc, q, 0.0).x * SV.look.y;
     // (the grid's smoke stays as a floor at half its density: tracers are dropped after 8 s and when they leave the box, the
     //  grid keeps what is left - so the cloud does not thin where the tracers end, and its life is the grid's)
     smooth_d = mix(smooth_d, max(dt, 0.5 * smooth_d), wt);
     g_tint = mix(g_tint, vec3(1.0) - 0.3 * (vec3(1.0) - g_tint), wt);
+    // (the kinds after that: the tracers are burnt rubber's, so dust and soot colour the grid's part of what is drawn here)
+    float dg = max(max(dt, 0.5 * d), 1e-5);
+    g_tint *= mix(vec3(1.0), g_kind, mix(1.0, clamp(0.5 * d / dg, 0.0, 1.0), wt));
     return mix(d, max(dt, 0.5 * d), wt);
 }
 
@@ -303,7 +328,9 @@ void main() {
         bool closely = fine_n > 0 || !was_thin;
         float sm0;
         float grain = max(t * g_pix, 0.5 * (closely ? fine : coarse));
+        g_want_kind = true;
         float d = sv_density(p, grain, A, sm0);
+        g_want_kind = false;
         vec3 tint0 = g_tint;
         float trc_w0 = g_trc_w; vec3 trc_q0 = g_trc_q;
         // (soft where it meets what is solid: the last few centimetres before the road, the car, a wall thin out.

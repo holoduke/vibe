@@ -200,7 +200,19 @@
                     vec2 wq = vec2(0.86 * wpos.x + 0.5 * wpos.z, -0.5 * wpos.x + 0.86 * wpos.z);       // along / across the wind
                     float gust  = noise2(wpos.xz * 0.0031 + 3.0) * 0.6 + noise2(wpos.xz * 0.0011 + 11.0) * 0.4;
                     float slick = noise2(wq * vec2(0.0016, 0.0095) + 21.0) * 0.65 + noise2(wq * vec2(0.0050, 0.031) + 5.0) * 0.35;
-                    sea_amp = mix(1.0, mix(0.50, 1.35, smoothstep(0.25, 0.75, gust)) * mix(0.30, 1.0, smoothstep(0.34, 0.52, slick)), far_k);
+                    float slick_k = mix(0.30, 1.0, smoothstep(0.34, 0.52, slick));
+                    // (2026-12-04, "long stripes across the sea": the slicks were bands 6 : 1 along a FIXED
+                    //  direction (30 degrees, not the wind's) with a hard rim - a third of the waves' strength
+                    //  on one side, all of it a few metres further - so far out the sea was ruled into long
+                    //  light and dark stripes with straight edges. Now down the wind, 3 : 1, a soft rim, and
+                    //  calmer only to 0.6 of the waves. VIBE_OLD_SEA_STRIPES=1: as before.)
+                    if (SW_ON(1048576)) {
+                        vec2 wa = scene.water_wind.xy;
+                        vec2 wqn = vec2(dot(wpos.xz, wa), dot(wpos.xz, vec2(-wa.y, wa.x)));
+                        float sl = noise2(wqn * vec2(0.0018, 0.0055) + 21.0) * 0.7 + noise2(wqn * vec2(0.006, 0.017) + 5.0) * 0.3;
+                        slick_k = mix(0.60, 1.0, smoothstep(0.22, 0.62, sl));
+                    }
+                    sea_amp = mix(1.0, mix(0.50, 1.35, smoothstep(0.25, 0.75, gust)) * slick_k, far_k);
                 }
                 vec2 g_sea = vec2(0.0);
                 bool wt_fft = ww_fft_on();
@@ -2561,7 +2573,8 @@
                     // (stronger with the wind; dissolving through the lace; more in some patches of sea than others)
                     // (second round: 0.62 - 0.9 was near solid white - seen from a few metres over the sea the lines
                     //  were the brightest thing on it; old foam is a thin film of bubbles the water shows through)
-                    float rk = smoothstep(2.5, 10.0, wt_W) * mix(0.36, 0.62, smoothstep(9.0, 20.0, wt_W));
+                    // (third round, 2026-12-04 - "long white stripes": a little fainter again, 0.26 - 0.50; wt_windrows)
+                    float rk = smoothstep(2.5, 10.0, wt_W) * (SW_ON(1048576) ? mix(0.26, 0.50, smoothstep(9.0, 20.0, wt_W)) : mix(0.36, 0.62, smoothstep(9.0, 20.0, wt_W)));
                     rows *= rk * smoothstep(0.26, 0.58, lace) * (0.55 + 0.45 * smoothstep(0.35, 0.65, tex));
                     fold_foam = max(fold_foam, rows);
                 } else {

@@ -960,3 +960,91 @@ TEST_CASE("smoke tracers: an RK2 step follows a turning air closely, the splat k
     CHECK(box_weight(glm::vec3(0.5f, 0.99f, 0.5f)) < 0.2f);
     CHECK(box_weight(glm::vec3(1.2f, 0.5f, 0.5f)) == 0.0f);
 }
+
+// ---- 2026-12-04: ONE FLUID FOR ALL CAR SMOKE - a damaged engine's smoke and a wheel's dust go into the same grids as the
+//      tyres' burnt rubber, each its own kind (engine/smoke_volume.h Kind, KindTune; engine/car_smoke.h dust_step, engine_smoke)
+TEST_CASE("smoke kinds: a source's kind and soot survive the packing the fluid reads", "[smoke]") {
+    using namespace vibe::smokevol;
+    for (int k = 0; k < 3; ++k)
+        for (float s : { 0.0f, 0.3f, 0.95f }) {
+            const float w = pack_kind(k, s);
+            CHECK(kind_of_packed(w) == k);
+            CHECK(soot_of_packed(w) == Approx(s).margin(1e-4));
+        }
+    CHECK(kind_share(KTyre, 0.7f) == glm::vec2(0.0f));
+    CHECK(kind_share(KDust, 0.7f) == glm::vec2(1.0f, 0.0f));
+    CHECK(kind_share(KEngine, 0.7f).y == Approx(0.7f));
+}
+
+TEST_CASE("smoke kinds: tyre smoke white, dust tan, soot black - a little soot greys a whole plume", "[smoke]") {
+    using namespace vibe::smokevol;
+    const KindTune k;
+    const glm::vec3 tyre = kind_albedo(0.0f, 0.0f), dust = kind_albedo(1.0f, 0.0f), soot = kind_albedo(0.0f, 1.0f);
+    CHECK(tyre.r > 0.85f); CHECK(tyre.b > tyre.r);                           // (white with a little blue)
+    CHECK(dust.r > dust.g); CHECK(dust.g > dust.b); CHECK(dust.r < 0.7f);     // (tan, darker than the rubber's smoke)
+    CHECK(soot.g < 0.1f);                                                     // (black)
+    // soot darkens out of proportion to its share: a fifth of soot takes away more than a fifth of the light
+    const float l20 = kind_albedo(0.0f, 0.2f).g;
+    CHECK(l20 < tyre.g - 0.2f * (tyre.g - k.soot.g));
+    CHECK(l20 > soot.g);
+}
+
+TEST_CASE("smoke kinds: dust falls, weighs and is gone sooner than tyre smoke", "[smoke]") {
+    using namespace vibe::smokevol;
+    CHECK(settle_speed(0.0f) == 0.0f);                    // (tyre and engine smoke do not fall)
+    CHECK(settle_speed(1.0f) == Approx(0.25f));           // (dust grains of 50-100 um: a quarter of a metre a second)
+    CHECK(settle_speed(0.5f) == Approx(0.125f));
+    CHECK(dust_sink(0.0f) == 0.0f);
+    CHECK(dust_sink(10.0f) == Approx(dust_sink(3.0f)));   // (held: the thickest dust sinks no faster)
+    // the same cloud left alone: dust clears sooner
+    auto clear_t = [](float fd) { float d = 4.0f, t = 0.0f; while (d > 0.001f && t < 60.0f) { d = dilute_kind(d, 0.05f, 1.0f, 0.3f, fd); t += 0.05f; } return t; };
+    const float t_tyre = clear_t(0.0f), t_dust = clear_t(1.0f);
+    CHECK(t_dust < 0.8f * t_tyre);
+    CHECK(t_dust > 0.4f * t_tyre);                        // (but it still hangs a while: a trail, not a puff)
+}
+
+TEST_CASE("dust off unmade ground: by the wheel's speed, much more sliding, little when wet, none on the road", "[smoke]") {
+    car_smoke::WheelIn w = rolling(15.0f);
+    w.surface = car_smoke::Earth;
+    const auto roll = car_smoke::dust_step(w, 0.0f);
+    CHECK(roll.mass > 0.1f);
+    CHECK(roll.rate > 5.0f);
+    car_smoke::WheelIn slow = rolling(2.0f); slow.surface = car_smoke::Earth;
+    CHECK(car_smoke::dust_step(slow, 0.0f).mass == Approx(0.0f));      // (a walking pace throws nothing)
+    car_smoke::WheelIn slide = w; slide.wheel_speed = 24.0f;               // (spinning 9 m/s over the ground)
+    CHECK(car_smoke::dust_step(slide, 0.0f).mass > 2.5f * roll.mass);
+    CHECK(car_smoke::dust_step(w, 1.0f).mass < 0.2f * roll.mass);          // (rain: the earth is wet)
+    car_smoke::WheelIn road = w; road.surface = car_smoke::Asphalt;
+    CHECK(car_smoke::dust_step(road, 0.0f).mass == 0.0f);
+    car_smoke::WheelIn air = w; air.contact = false;
+    CHECK(car_smoke::dust_step(air, 0.0f).mass == 0.0f);
+}
+
+TEST_CASE("a damaged engine smokes below 75 %: pale and thin first, black and thick when it is nearly gone, hot so it climbs", "[smoke]") {
+    CHECK(car_smoke::engine_smoke(1.0f).mass == 0.0f);
+    CHECK(car_smoke::engine_smoke(0.8f).mass == 0.0f);
+    const auto light = car_smoke::engine_smoke(0.65f), bad = car_smoke::engine_smoke(0.3f), dead = car_smoke::engine_smoke(0.05f);
+    CHECK(light.mass > 0.0f);
+    CHECK(light.mass < bad.mass); CHECK(bad.mass < dead.mass);
+    CHECK(light.soot < 0.2f);                     // (steam and a little oil: pale grey)
+    CHECK(dead.soot > 0.9f);                      // (a black column)
+    CHECK(light.soot < bad.soot);
+    CHECK(dead.heat > light.heat); CHECK(light.heat > 1.0f);     // (hotter than tyre smoke at a wheel, which is at most 1)
+    CHECK(dead.rise > light.rise);
+    CHECK(dead.bright < 0.15f); CHECK(light.bright > 0.8f);      // (the particles' look where the volume does not reach)
+}
+
+TEST_CASE("smoke kinds: carried as a share of the corrected density - not lost step by step", "[smoke]") {
+    using namespace vibe::smokevol;
+    // (a cloud a third dust, carried 300 steps; the correction takes some per cent off or puts it on, unevenly)
+    float d = 1.0f, t = 1.0f / 3.0f;
+    for (int s = 0; s < 300; ++s) {
+        const float corr = d * (1.0f + 0.05f * std::sin(1.7f * float(s)));
+        t = carried_kind(t, d, corr);
+        d = corr;
+    }
+    CHECK(t / d == Approx(1.0f / 3.0f).epsilon(1e-4));        // (still a third dust)
+    CHECK(carried_kind(0.3f, 1.0f, 2.0f) == Approx(0.6f));
+    CHECK(carried_kind(0.5f, 0.0f, 1.0f) == Approx(1.0f));      // (nothing carried yet: at most all of it)
+    CHECK(carried_kind(0.0f, 0.0f, 1.0f) == 0.0f);
+}

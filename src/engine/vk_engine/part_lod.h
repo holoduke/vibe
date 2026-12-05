@@ -48,13 +48,25 @@ int part_lod_levels(const Part& g) {
     return L;
 }
 
+// A PART WITH SCREEN-SPACE DISPLACEMENT (2026-12-04) is drawn whole while ssdm.cpp may draw it again
+// (its height feed draws the whole mesh: the two must agree) - that is within kSsdmReach (48 m) of its
+// box grown by its amplitude. Beyond kSsdmWholeWithin it takes its levels as any part: before, such parts
+// (the station's brick, asphalt, tile and cladding; the castle's masonry; chalk and sandstone rocks) were
+// drawn whole at any distance. ssdm.cpp static_asserts the margin. VIBE_SSDM_WHOLE=1: whole everywhere (as before).
+constexpr float kSsdmWholeWithin = 56.0f;
+inline bool part_ssdm_whole(float ssdm, float dist) {
+    static const bool always = std::getenv("VIBE_SSDM_WHOLE") != nullptr;      // VIBE_SSDM_WHOLE=1: displaced parts never take a coarser level (as before 2026-12-04)
+    return ssdm > 0.0f && (always || dist <= kSsdmWholeWithin);
+}
+
 // -1: the mesh itself; else the level. px_m: pixels a metre covers at 1 m; half_h: half the view height (px).
 template <class Part>
 int part_lod_pick(const Part& g, const glm::vec3& eye, float px_m, float half_h) {
     const PartLodParams& P = part_lod_params();
     const int levels = part_lod_levels(g);
-    if (P.off || levels <= 0 || g.ssdm > 0.0f) return -1;     // (a displaced wall is drawn again whole by ssdm.cpp: the two must agree)
+    if (P.off || levels <= 0) return -1;
     const float dist = glm::distance(eye, glm::clamp(eye, g.bmin, g.bmax));
+    if (part_ssdm_whole(g.ssdm, dist)) return -1;     // (a displaced wall near the eye is drawn again whole by ssdm.cpp)
     const float diag = glm::length(g.bmax - g.bmin);
     if (P.error_only) {
         const float px = px_m / (std::max)(dist, 0.5f);

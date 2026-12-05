@@ -339,6 +339,13 @@ void VulkanEngine::apply_environment(float dt) {
     // frozen, and what falls is snow). A change cross-fades over the
     // transition time.
     {
+        if (static const char* ts = std::getenv("VIBE_TEST_SEASON"); ts) {      // VIBE_TEST_SEASON=<frame>:<season 0..3>[:<weather type>]: set the season (and the type) at that frame - the change of season live, without the network (VIBE_TEST_WX is read in the multiplayer tick)
+            static bool done = false; int fr = 0, se = 1, ty = -1;
+            if (!done && std::sscanf(ts, "%d:%d:%d", &fr, &se, &ty) >= 2 && frame_number_ >= uint64_t(std::max(fr, 0))) {
+                done = true; rt_.season = glm::clamp(se, 0, 3);
+                if (ty >= 0) { rt_.weather_enabled = true; rt_.weather_preset = std::min(ty, kWxPresetCount - 1); }
+            }
+        }
         const int want = glm::clamp(rt_.season, 0, 3);
         {
             static int logged = -1;
@@ -354,18 +361,22 @@ void VulkanEngine::apply_environment(float dt) {
         }
         if (sum > 1e-4f) for (float& w : season_w_) w /= sum;
         season_init_ = true;
+        // (a season set away from winter takes the lying snow with it: weather_surface.h SeasonThaw)
+        const float cap = season_thaw_step(env_->thaw, want, season_w_[want], env_->ws.snow);
+        if (env_->ws.snow > cap) { env_->ws.snow = cap; wx_cur_.snow = cap; }
     }
     const float winter = season_w_[3];
     const float overcast = wx_cur_.overcast;
-    // (in winter the rain comes down as snow)
-    const float rain     = wx_cur_.rain * (1.0f - winter);
+    // (in winter the rain comes down as snow, in summer the snow as rain: weather_surface.h season_precip)
+    float rain = 0.0f, snowfall_now = 0.0f;
+    season_precip(season_w_, wx_cur_.rain, wx_cur_.snowfall, rain, snowfall_now);
     const float storm    = wx_cur_.thunder;
     const float wind_k   = wx_cur_.wind;
     // (the single 0..1 "how bad" number some displays still use)
     weather_state_ = glm::clamp(std::max({ 0.5f * overcast, rain > 0.02f ? 0.6f + 0.25f * rain : 0.0f, storm > 0.3f ? 0.9f + 0.1f * storm : 0.0f }), 0.0f, 1.0f);
     env_->rain = rain;
     env_->snow = std::max(wx_cur_.snow, winter);
-    env_->snowfall = std::max(wx_cur_.snowfall, wx_cur_.rain * winter);
+    env_->snowfall = snowfall_now;
     // (how wet things are: ws_tick at the end, once the sun's strength is known)
 
     // ---------------- clock -> sun / moon ----------------

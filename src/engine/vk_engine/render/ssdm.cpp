@@ -43,6 +43,7 @@
 #include "engine/vk_engine/state/taa.h"
 #include "engine/vk_engine/state/ssdm.h"
 #include "engine/vk_engine/state/static_clusters.h"
+#include "engine/vk_engine/part_lod.h"      // (kSsdmWholeWithin)
 #include "engine/vk_pipelines.h"
 #include "engine/vk_initializers.h"
 
@@ -69,6 +70,8 @@ constexpr VkFormat kSsdmFeedFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 // The reach (m): the game's _terrainNormalParams.x. Full displacement to 0.75 of it, none
 // beyond it. (Not in the game's shaders; ours.)
 constexpr float kSsdmReach = 48.0f;
+// (part_lod.h: a displaced part takes coarser levels only beyond kSsdmWholeWithin of its box - past this reach plus its amplitude)
+static_assert(kSsdmReach + 1.0f < kSsdmWholeWithin, "part_lod.h kSsdmWholeWithin must lie beyond the displacement's reach");
 // The amplitude scale: the game's _deformBlurParam.y - height 1 stands 0.2 * this metres out
 // close by (growing to 5 x by 100 m). (Not in the game's shaders; ours.)
 constexpr float kSsdmAmpScale = 1.0f;

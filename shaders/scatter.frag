@@ -339,6 +339,8 @@ void main() {
             albedo = vColor * mix(0.42, 1.12, smoothstep(0.0, 0.75, t));
             albedo = mix(albedo, albedo * vec3(1.25, 1.18, 0.80), smoothstep(0.6, 1.0, t) * 0.6);
             albedo *= 1.0 + 0.18 * mid;
+            // (a dry area: the blade itself a little yellower too - scene_ubo.glsl meadow_dry_area; the ground's hue below has it as well)
+            albedo = meadow_dry_tint(albedo, meadow_dry_area(vWorldPos.xz) * smoothstep(0.5, 6.0, vWorldPos.y - scene.water_params.y));
             // One surface with the ground (the reference game's foliage tint, read from its compiled
             // foliage shader pixel shader): the blade takes the HUE of the ground it stands on and
             // keeps its own brightness - albedo -> sqrt(ground * albedo), scaled back to the

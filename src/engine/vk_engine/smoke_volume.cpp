@@ -58,7 +58,7 @@ namespace vibe {
 
 namespace {
 using namespace smokevol;
-enum { V0, V1, D0, D1, D2, P0, P1, CURL, LIGHT, LIGHT2, E0, E1, kImages };      // (E0, E1: the second carried pattern + the turbulence, sixth round)
+enum { V0, V1, D0, D1, D2, P0, P1, CURL, LIGHT, LIGHT2, E0, E1, T0, kImages };      // (E0, E1: the second carried pattern + the turbulence, sixth round; T0: the dust and soot in the smoke, 2026-12-04 - advected through V1, free in passes 1-3)
 constexpr int kSimImages = 8;               // V0 .. CURL: read and written by the passes; LIGHT, LIGHT2 written only
 constexpr int kNoise = 64;
 constexpr float kNoisePeriod = 2.5f;        // metres the noise tiles at as smoke_march.frag looks it up (x 0.4; the wisps x 1.2)
@@ -79,6 +79,7 @@ struct In {
     glm::vec4 dil, dil2, swirl, lamp_dir[kMaxLamps];
     glm::vec4 w_puff[kMaxSources];                                                     // x a source's puff now (eighth round: the CPU's clock)
     glm::vec4 roll_pos_g[kMaxRolls], roll_axis_r[kMaxRolls], roll_vel_l[kMaxRolls];   // the rolls (engine/smoke_volume.h Roll)
+    glm::vec4 kinds;                                                                   // the kinds of smoke (engine/smoke_volume.h KindTune): x settle, y sink, z dust's dilution, w -
     float hgt[kFloorN * kFloorN];
 };
 static_assert(kMaxSources == 16 && kMaxBoxes == 4 && kMaxLamps == 4 && kMaxRolls == 24, "smoke_fluid.comp In's arrays");
@@ -87,6 +88,7 @@ static_assert(kFloorN * kFloorN == 1024, "smoke_fluid.comp In.hgt is 256 vec4");
 struct MarchU {
     glm::mat4 inv_vp, prev_vp;
     glm::vec4 org, ext, fwd, par, look, look2, wind_int, wind, albedo, sun_k, lamp_dir, fade, org2, ext2, misc, org3, ext3, fade3, seed, look3, torg, text;
+    glm::vec4 kinds, dust_col, soot_col;        // x 1 = the grids hold dust or soot (2026-12-04); the dust's and the soot's albedo
 };
 
 // The numbers of the look and of the motion (VIBE_SMOKE_TUNE="rate=..,sigma=.." changes them for a run).
@@ -142,6 +144,7 @@ struct Tune {
     float powder = 0.35f;        // the dark of thin smoke at a lobe's rim and in a crease (0 none)
     float crease = 1.6f;        // the lobes' own shade towards the sun
     float calm = 0.80f;         // the detail left in smoke whose air has come to rest (0..1)
+    KindTune kinds;             // the dust's fall, weight and dilution, the albedos of dust and soot (smoke_volume.h; keys settle, sink, ddust)
 };
 Tune& tune() {
     static Tune t = [] {
@@ -153,7 +156,8 @@ Tune& tune() {
                                                                  { "shell", &v.shell }, { "drag", &v.drag }, { "rough", &v.rough }, { "thr", &v.thr },
                                                                  { "conf2", &v.conf2 }, { "dbase", &v.dil.base }, { "roll", &v.roll }, { "rollr", &v.rollr }, { "rollmax", &v.rollmax }, { "slow", &v.slow }, { "rollnu", &v.rollnu }, { "rollf", &v.rollf }, { "rolljet", &v.rolljet }, { "ribbon", &v.ribbon }, { "ribbonhz", &v.ribbonhz }, { "pufflo", &v.pufflo }, { "marble", &v.marble }, { "pufftau", &v.pufftau }, { "dwind", &v.dil.wind }, { "dturb", &v.dil.turb }, { "dspread", &v.dil.spread }, { "dhalf", &v.dil.half }, { "dfade", &v.dil.fade }, { "dfaint", &v.dil.faint }, { "dfloor", &v.dil.floor }, { "lift", &v.lift }, { "cool", &v.cool }, { "step2", &v.step2 },
                                                                  { "conf3", &v.conf3 }, { "swell", &v.swell }, { "eddy", &v.eddy }, { "gust", &v.gust }, { "step3", &v.step3 }, { "edge", &v.edge },
-                                                                 { "puff", &v.puff }, { "puffhz", &v.puffhz }, { "reach", &v.reach }, { "kturb", &v.kturb }, { "ero", &v.ero }, { "powder", &v.powder }, { "crease", &v.crease }, { "calm", &v.calm } };
+                                                                 { "puff", &v.puff }, { "puffhz", &v.puffhz }, { "reach", &v.reach }, { "kturb", &v.kturb }, { "ero", &v.ero }, { "powder", &v.powder }, { "crease", &v.crease }, { "calm", &v.calm },
+                                                                 { "settle", &v.kinds.settle }, { "sink", &v.kinds.sink }, { "ddust", &v.kinds.dilute } };
             std::string s = e;
             size_t at = 0;
             while (at < s.size()) {
@@ -209,6 +213,7 @@ struct SmokeVol {
     std::vector<Roll> rolls;
     PuffClock puffs[kMaxSources];
     int log_shed = 0;
+    float kinds_idle = 99.0f;               // seconds since a source of dust or engine smoke fed the grids (the march colours by kind while they may hold it)
 } g_sv;
 
 int env_int(const char* k, int def) { const char* v = std::getenv(k); return v && *v ? std::atoi(v) : def; }
@@ -389,11 +394,12 @@ void VulkanEngine::smoke_volume_init() {
     // ---- the simulation's set (one for each grid): 0..7 the pictures to read, 8..17 the pictures to write, 18 what goes in,
     //      19 / 20 the FINER grid's smoke and air, 21 / 22 the COARSER grid's (its own where there is none: not read)
     {
-        constexpr uint32_t kB = 29;       // (23 / 24 e0, e1 to read, 25 / 26 to write, 27 the finer grid's e, 28 the coarser grid's)
+        constexpr uint32_t kB = 33;       // (23 / 24 e0, e1 to read, 25 / 26 to write, 27 the finer grid's e, 28 the coarser grid's; 29 t0 to read, 30 to write, 31 the finer grid's t0, 32 the coarser grid's)
+        auto storage = [](uint32_t i) { return (i >= 8 && i < 18) || i == 25 || i == 26 || i == 30; };
         VkDescriptorSetLayoutBinding b[kB]{};
         for (uint32_t i = 0; i < kB; ++i) {
             b[i].binding = i; b[i].descriptorCount = 1; b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-            b[i].descriptorType = i == 25 || i == 26 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : i < 8 || i > 18 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : (i < 18 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+            b[i].descriptorType = storage(i) ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : i == 18 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         }
         VkDescriptorSetLayoutCreateInfo lci{};
         lci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -401,7 +407,7 @@ void VulkanEngine::smoke_volume_init() {
         vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr, &G.dsl), "smoke volume set layout");
         // the draw's set (set 1; the scene's is set 0): 0 smoke, 1 light, 2 light2, 3 noise, 4 air, 5 MarchU, 6 the marched picture, 7 its aux,
         // 8..11 the outer grid's smoke, light, light2, air, 12..14 the field's smoke, light, light2
-        constexpr uint32_t kM = 20;       // (15..17: the three grids' e - the second carried pattern and the turbulence; 18 the particle layer's box: smoke_tracers.cpp)
+        constexpr uint32_t kM = 23;       // (15..17: the three grids' e - the second carried pattern and the turbulence; 18 the particle layer's box: smoke_tracers.cpp; 20..22 the three grids' dust and soot)
         VkDescriptorSetLayoutBinding m[kM]{};
         for (uint32_t i = 0; i < kM; ++i) {
             m[i].binding = i; m[i].descriptorCount = 1; m[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -409,7 +415,7 @@ void VulkanEngine::smoke_volume_init() {
         }
         lci.bindingCount = kM; lci.pBindings = m;
         vk_check(vkCreateDescriptorSetLayout(device_, &lci, nullptr, &G.mdsl), "smoke march set layout");
-        VkDescriptorPoolSize ps[3] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kLevels * 16 + 19) * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kLevels * 12 * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, (kLevels + 1) * kFrameOverlap } };
+        VkDescriptorPoolSize ps[3] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kLevels * 19 + 22) * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kLevels * 13 * kFrameOverlap }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, (kLevels + 1) * kFrameOverlap } };
         VkDescriptorPoolCreateInfo pci{};
         pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         pci.maxSets = (kLevels + 1) * kFrameOverlap; pci.poolSizeCount = 3; pci.pPoolSizes = ps;
@@ -433,7 +439,7 @@ void VulkanEngine::smoke_volume_init() {
             for (int g = 0; g < kLevels; ++g) {
                 make_ubo(sizeof(In), G.ubo[g][s], G.ubo_alloc[g][s], G.ubo_ptr[g][s]);
                 vk_check(vkAllocateDescriptorSets(device_, &dai, &G.set[g][s]), "smoke volume set");
-                VkDescriptorImageInfo ii[28]{};
+                VkDescriptorImageInfo ii[32]{};
                 VkWriteDescriptorSet w[kB]{};
                 for (uint32_t i = 0; i < 18; ++i) {
                     ii[i] = { i < 8 ? G.sampler : VK_NULL_HANDLE, G.view[g][i < 8 ? i : i - 8], VK_IMAGE_LAYOUT_GENERAL };
@@ -455,9 +461,12 @@ void VulkanEngine::smoke_volume_init() {
                 ii[25] = { VK_NULL_HANDLE, G.view[g][E1], VK_IMAGE_LAYOUT_GENERAL };
                 ii[26] = { G.sampler, G.view[fine][E0], VK_IMAGE_LAYOUT_GENERAL };
                 ii[27] = { G.sampler, G.view[coarse][E0], VK_IMAGE_LAYOUT_GENERAL };
-                for (uint32_t i = 19; i < kB; ++i) {
+                ii[28] = { G.sampler, G.view[g][T0], VK_IMAGE_LAYOUT_GENERAL };
+                ii[29] = { VK_NULL_HANDLE, G.view[g][T0], VK_IMAGE_LAYOUT_GENERAL };
+                ii[30] = { G.sampler, G.view[fine][T0], VK_IMAGE_LAYOUT_GENERAL };
+                ii[31] = { G.sampler, G.view[coarse][T0], VK_IMAGE_LAYOUT_GENERAL };                for (uint32_t i = 19; i < kB; ++i) {
                     w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[i].dstSet = G.set[g][s]; w[i].dstBinding = i; w[i].descriptorCount = 1;
-                    w[i].descriptorType = i == 25 || i == 26 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[i].pImageInfo = &ii[i - 1];
+                    w[i].descriptorType = storage(i) ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[i].pImageInfo = &ii[i - 1];
                 }
                 vkUpdateDescriptorSets(device_, kB, w, 0, nullptr);
             }
@@ -478,6 +487,14 @@ void VulkanEngine::smoke_volume_init() {
             mw[15].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; mw[15].dstSet = G.mset[s]; mw[15].dstBinding = 5; mw[15].descriptorCount = 1;
             mw[15].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; mw[15].pBufferInfo = &mb;
             vkUpdateDescriptorSets(device_, 16, mw, 0, nullptr);
+            // (20..22: the three grids' dust and soot - 2026-12-04, the kinds of smoke)
+            VkDescriptorImageInfo ki[3] = { { G.sampler, G.view[0][T0], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[1][T0], VK_IMAGE_LAYOUT_GENERAL }, { G.sampler, G.view[2][T0], VK_IMAGE_LAYOUT_GENERAL } };
+            VkWriteDescriptorSet kw[3]{};
+            for (uint32_t i = 0; i < 3; ++i) {
+                kw[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; kw[i].dstSet = G.mset[s]; kw[i].dstBinding = 20 + i; kw[i].descriptorCount = 1;
+                kw[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; kw[i].pImageInfo = &ki[i];
+            }
+            vkUpdateDescriptorSets(device_, 3, kw, 0, nullptr);
         }
     }
     VkPushConstantRange pcr{ VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(glm::vec4) * 6 };
@@ -553,7 +570,7 @@ void VulkanEngine::smoke_volume_init() {
     G.ok = true;
     log::infof("[smoke] flipbook %s (%u x %u, %u x %u frames), the smoke volume %s (three grids of %d x %d x %d cells, of %.2f, %.2f and %.2f m, %.0f MB; drawn: %s)", G.book ? "loaded" : "missing", hd[0], hd[1], hd[3], hd[4],
                G.pipeline ? "ready" : "missing", kNX, kNY, kNZ, double(kCell), double(kCellOuter), double(kCellField),
-               double(kLevels) * (double(kNX) * kNY * kNZ * (8.0 * 8 + 2.0 * 2) / 1048576.0 + double(kNX) * kNY * kNZ / 8.0 * 16.0 / 1048576.0), G.march && G.up ? "yes" : "no");
+               double(kLevels) * (double(kNX) * kNY * kNZ * (8.0 * 9 + 2.0 * 2) / 1048576.0 + double(kNX) * kNY * kNZ / 8.0 * 16.0 / 1048576.0), G.march && G.up ? "yes" : "no");
 }
 
 void VulkanEngine::smoke_volume_destroy() {
@@ -617,9 +634,13 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
     const bool volume = in.volume && smoke_volume_wanted();
     const size_t n = std::min(in.src.size(), size_t(kMaxSources));
     const int nw = std::clamp(in.wheels, 0, std::min(int(n), kMaxWheels));
+    // (of the car's own sources its wheels come first - car_smoke.cpp -, an engine's after them: only wheels are solid, turning cylinders)
+    int nsolid = 0;
+    while (nsolid < nw && in.src[size_t(nsolid)].kind != KEngine) ++nsolid;
     // (fed: a wheel smokes somewhere; fed_fine: one of the car's the finest grid serves)
-    bool fed = false, fed_fine = false;
-    for (size_t i = 0; i < n; ++i) if (in.src[i].smoke > 0.0f) { fed = true; fed_fine = fed_fine || int(i) < nw; }
+    bool fed = false, fed_fine = false, fed_kinds = false;
+    for (size_t i = 0; i < n; ++i) if (in.src[i].smoke > 0.0f) { fed = true; fed_fine = fed_fine || int(i) < nw; fed_kinds = fed_kinds || in.src[i].kind != KTyre; }
+    G.kinds_idle = fed_kinds && in.on ? 0.0f : G.kinds_idle + dt;
     fed = fed && in.on; fed_fine = fed_fine && in.on;
     G.idle = fed ? 0.0f : G.idle + dt;
     G.idle_fine = fed_fine ? 0.0f : G.idle_fine + dt;
@@ -659,8 +680,10 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         for (size_t i = 0; i < n; ++i) {
             const Source& s = in.src[i];
             const bool shed = puff_step(G.puffs[i], sim_dt, T.puffhz, int(i));
-            u.w_puff[i] = glm::vec4(puff_value(G.puffs[i].t, G.puffs[i].len, T.puff), G.puffs[i].t, puff_value(G.puffs[i].t, G.puffs[i].len, 1.0f, T.pufftau, T.pufflo), 0.0f);
-            if (shed && volume && int(i) < nw && s.smoke > 0.05f && T.roll > 0.0f) { rolls_add(G.rolls, shed_roll(s, in.floor_n, rk)); ++G.log_shed; }
+            u.w_puff[i] = glm::vec4(puff_value(G.puffs[i].t, G.puffs[i].len, T.puff), G.puffs[i].t, puff_value(G.puffs[i].t, G.puffs[i].len, 1.0f, T.pufftau, T.pufflo), pack_kind(s.kind, s.soot));
+            // (an engine's smoke and a wheel's dust come off evenly - a little unevenness, no slugs; only burnt rubber sheds rolls)
+            if (s.kind != KTyre) { u.w_puff[i].x = puff_value(G.puffs[i].t, G.puffs[i].len, 0.3f * T.puff); u.w_puff[i].z = puff_value(G.puffs[i].t, G.puffs[i].len, 0.35f, T.pufftau, 0.6f); }
+            if (shed && volume && int(i) < nsolid && s.kind == KTyre && s.smoke > 0.05f && T.roll > 0.0f) { rolls_add(G.rolls, shed_roll(s, in.floor_n, rk)); ++G.log_shed; }
             u.w_centre_r[i] = glm::vec4(s.centre, s.radius);
             u.w_axle_hw[i] = glm::vec4(s.axle, s.half_width);
             u.w_vel_spin[i] = glm::vec4(s.car_vel, s.spin);
@@ -689,6 +712,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         u.dil = glm::vec4(T.dil.base, T.dil.wind, T.dil.turb, T.dil.spread);
         u.dil2 = glm::vec4(T.dil.half, T.dil.fade, T.dil.faint, T.dil.floor);
         u.swirl = glm::vec4(float(G.rolls.size()), T.rollf, T.slow, 0.0f);
+        u.kinds = glm::vec4(T.kinds.settle, T.kinds.sink, T.kinds.dilute, 0.0f);
         for (size_t i = 0; i < G.rolls.size(); ++i) {
             const Roll& r = G.rolls[i];
             u.roll_pos_g[i] = glm::vec4(r.pos, r.gamma);
@@ -764,7 +788,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
             pc.shift = glm::ivec4(shift, g);
             pc.fine = g > 0 && G.lives[g - 1] ? glm::vec4(origin_world_of(g - 1, G.cell[g - 1]), cell_of(g - 1)) : glm::vec4(0.0f);
             pc.coarse = g + 1 < kLevels && G.lives[g + 1] ? glm::vec4(origin_world_of(g + 1, G.cell[g + 1]), cell_of(g + 1)) : glm::vec4(0.0f);
-            pc.cnt = glm::ivec4(int(n), g == 0 ? nw : 0, int(nb), (Q.correct_air ? 1 : 0) | fresh);
+            pc.cnt = glm::ivec4(int(n), g == 0 ? nsolid : 0, int(nb), (Q.correct_air ? 1 : 0) | fresh);
             vkCmdPushConstants(cmd, G.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
             vkCmdDispatch(cmd, uint32_t(kNX / 8 / div), uint32_t(kNY / 8 / div), uint32_t(kNZ / 8 / div));
         };
@@ -829,7 +853,7 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         glm::vec3 fsum(0.0f), tsum(0.0f); int fn = 0;
         for (int i = 0; i < nw && ti.allowed; ++i) {
             const Source& s = in.src[size_t(i)];
-            if (s.smoke <= 0.0f) continue;
+            if (s.smoke <= 0.0f || s.kind != KTyre) continue;      // (the tracers are burnt rubber's: dust and an engine's smoke are the grids' alone)
             smoketrc::Emitter e;
             e.patch = s.patch; e.half_width = s.half_width; e.axle = s.axle; e.spin_sign = s.spin >= 0.0f ? 1.0f : -1.0f;
             e.throw_vel = s.throw_vel * T.thr; e.smoke = s.smoke;
@@ -912,6 +936,11 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
         m.look3 = glm::vec4(T.ero, T.powder, T.crease, stripes ? 1.0f : 0.0f);
         m.torg = glm::vec4(trc_out.corner, trc_out.live ? 1.0f : 0.0f);
         m.text = glm::vec4(smoketrc::box_extent(), smoketrc::kBCell);
+        // (the kinds of smoke: coloured by their dust and soot while the grids may still hold any - a cloud lives clear_after)
+        static const bool kind_view = std::getenv("VIBE_SMOKE_KIND_VIEW") != nullptr;     // VIBE_SMOKE_KIND_VIEW=1: the smoke volume drawn by its kinds - red the dust's share, green the soot's, blue neither (tyre smoke)
+        m.kinds = glm::vec4(G.kinds_idle <= rest_after + 1.0f ? 1.0f : 0.0f, kind_view ? 1.0f : 0.0f, 0.0f, 0.0f);
+        m.dust_col = glm::vec4(T.kinds.dust, 0.0f);
+        m.soot_col = glm::vec4(T.kinds.soot, 0.0f);
         m.org3 = glm::vec4(org3, kCellField);
         m.ext3 = glm::vec4(extent_field(), T.step3);
         m.fade3 = glm::vec4(kFieldFadeSide, kFieldFadeTop, 0.0f, 0.0f);
@@ -953,6 +982,12 @@ glm::vec4 VulkanEngine::smoke_volume_update(VkCommandBuffer cmd, uint32_t slot, 
                    double(org.x), double(org.y), double(org.z), double(org2.x), double(org2.y), double(org2.z), double(org3.x), double(org3.y), double(org3.z), G.lives[0] ? 1 : 0, G.lives[1] ? 1 : 0, G.lives[2] ? 1 : 0,
                    G.floor_known, kFloorN * kFloorN, double(G.floor_lo), double(G.floor_hi), n, nw, in.boxes.size(), in.lamps.size(), double(in.floor_y), G.log_stepped[0], G.log_stepped[1], G.log_stepped[2], G.log_frames,
                    8 + Q.pressure + (Q.correct_air ? 1 : 0), smoke_detail(), G.div, G.drawn ? "yes" : "no", double(G.idle), double(G.idle_fine), double(wind.x), double(wind.y), double(wind.z), smoke_look(), smoke_air());
+        {   // (the kinds of smoke: how many sources of each, whether the march colours by kind)
+            int kc[3] = {};
+            for (size_t i = 0; i < n; ++i) ++kc[std::clamp(in.src[i].kind, 0, 2)];
+            log::infof("[smoke] kinds: %d tyre, %d engine, %d dust sources (%d solid wheels); coloured by kind %s (%.1f s since dust or engine smoke fed it)", kc[0], kc[1], kc[2], nsolid,
+                       G.kinds_idle <= rest_after + 1.0f ? "yes" : "no", double(G.kinds_idle));
+        }
         for (int g = 0; g < kLevels; ++g) G.log_stepped[g] = 0;
         G.log_frames = 0;
         G.log_t = 0.0f;

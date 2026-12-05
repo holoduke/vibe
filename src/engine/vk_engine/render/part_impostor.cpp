@@ -6,7 +6,9 @@
 // depth); this takes the same machinery to the mesh parts - the castle, the station, the office by the
 // launch pad, the tower, the sites' buildings, the highways' roadside objects, the far landmarks.
 //
-//   GROUPS   - every frame the static parts of those lists (not glass, not swaying, not moving, not
+//   GROUPS   - every frame the static parts of the frame's list, mesh_parts_now (since 2026-12-04 also
+//              the airfield, Shoreside, the quarry, the works depot, the station's detail: part_imp_rules.h)
+//              (not glass, not swaying, not moving, not a rock kit piece, not
 //              wider than 150 m: a road is no object; not flat and wide: an apron or a car park is a
 //              sliver in most baked views) are put in groups by the 64 m cell the middle
 //              of their box is in. A group with a radius under 4 m is left to the parts' own levels.
@@ -49,6 +51,7 @@
 #include "engine/globe.h"
 #include "engine/log.h"
 #include "engine/vk_engine/part_lod.h"      // (part_lod_levels: the levels the part's buffer really holds)
+#include "engine/vk_engine/part_imp_rules.h"   // (which parts may stand on a card)
 
 #include <algorithm>
 #include <chrono>
@@ -68,7 +71,7 @@ const bool kOff = std::getenv("VIBE_NO_PART_IMPOSTORS") != nullptr;
 const bool kLog = std::getenv("VIBE_LOG_PART_IMP") != nullptr;
 constexpr float kBand = 1.3f;                  // the card fades in from kBand x the limit down to the limit
 constexpr float kMinRadius = 4.0f;             // smaller groups: the parts' own levels
-constexpr float kMaxPartWidth = 150.0f;        // wider parts (roads, ground) are not objects
+                                               // (which parts may be grouped at all: part_imp_rules.h)
 
 float imp_px() {
     static const float v = std::getenv("VIBE_PART_IMP_PX") ? std::max(4.0f, float(std::atof(std::getenv("VIBE_PART_IMP_PX")))) : 64.0f;
@@ -323,33 +326,103 @@ void VulkanEngine::part_imp_frame(VkCommandBuffer cmd) {
     const uint64_t now = frame_number_;
 
     // ---- The groups ----
-    (void)mesh_parts_now();                     // (the far landmarks are placed for this frame there)
+    const auto& now_parts = mesh_parts_now();   // (the far landmarks are placed for this frame there)
     for (auto& kv : S.groups) kv.second.parts.clear();
+    uint32_t n_skip[int(ImpSkip::Count)] = {};
     auto add = [&](const CastleMeshGpu& g) {
-        if (g.tex_albedo == -3 || g.sway || g.mesh.vertex_count == 0 || g.mesh.index_count == 0) return;
-        if (g.xf != g.xf_prev) return;
-        const glm::vec3 ext = g.bmax - g.bmin;
-        const float wide = std::max(ext.x, ext.z);
-        if (wide > kMaxPartWidth) return;
-        // (flat and wide - an apron, paving, a car park: seen from the side in most baked views it is a
+        // (part_imp_rules.h: not glass, not swaying, not moving, not a rock kit piece, not wider than 150 m,
+        //  not flat and wide - an apron, paving, a car park: seen from the side in most baked views it is a
         //  sliver, and the card lost it - the ground showed through. Such parts keep their own levels.)
-        if (wide > 8.0f && ext.y < 0.1f * wide) return;
+        // (the cheap tests first; whether it moves last - the cars, most of the frame's parts, by their array,
+        //  the rest by the sorted list: a search for every part of the frame cost ~0.3 ms)
+        ImpSkip why = imp_skip_reason(g.tex_albedo, g.sway, g.xf != g.xf_prev, g.rock_piece,
+                                      g.mesh.vertex_count == 0 || g.mesh.index_count == 0, g.bmax - g.bmin);
+        if (why == ImpSkip::None && ((!jeep_draw_.empty() && &g >= jeep_draw_.data() && &g < jeep_draw_.data() + jeep_draw_.size()) ||
+                                     std::binary_search(mesh_parts_moving_.begin(), mesh_parts_moving_.end(), &g)))
+            why = ImpSkip::Moving;
+        ++n_skip[int(why)];
+        if (why != ImpSkip::None) return;
         const glm::vec3 c = 0.5f * (g.bmin + g.bmax);
         const int32_t ix = int32_t(std::floor(c.x / PartImpState::kCell)), iz = int32_t(std::floor(c.z / PartImpState::kCell));
         const uint64_t key = (uint64_t(uint32_t(ix)) << 32) | uint64_t(uint32_t(iz));
         S.groups[key].parts.push_back(&g);
     };
-    const globe::Chart& gc = globe::current();
-    if (gc.home)
-        for (size_t i = 0; i < castle_meshes_.size(); ++i)
-            if (const CastleMeshGpu* g = PlaceStreamState::shown(*this, i)) add(*g);      // (a place's part or its far version: state/place_stream.h)
-    if (site_here()) for (const auto& g : site_meshes_) add(g);
-    for (const auto& ch : hw_chunks_) for (const auto& g : ch.second) add(g);
-    if (!gc.high && gc.site < 0) for (const auto& g : landmark_parts_) add(g);
+    // EVERY STATIC PART OF THE FRAME (2026-12-04): the buildings that stream as places of their own
+    // (airfield, Shoreside, quarry, works depot, the station's detail) joined the cards; before, only home's
+    // level, the site, the highway stretches and the landmarks did (VIBE_PART_IMP_OLD=1: those four only).
+    static const bool old_lists = std::getenv("VIBE_PART_IMP_OLD") != nullptr;      // VIBE_PART_IMP_OLD=1: far cards only for the four lists of before 2026-12-04
+    if (old_lists) {
+        const globe::Chart& gc = globe::current();
+        if (gc.home)
+            for (size_t i = 0; i < castle_meshes_.size(); ++i)
+                if (const CastleMeshGpu* g = PlaceStreamState::shown(*this, i)) add(*g);      // (a place's part or its far version: state/place_stream.h)
+        if (site_here()) for (const auto& g : site_meshes_) add(g);
+        for (const auto& ch : hw_chunks_) for (const auto& g : ch.second) add(g);
+        if (!gc.high && gc.site < 0) for (const auto& g : landmark_parts_) add(g);
+    } else
+        for (const CastleMeshGpu* gp : now_parts) add(*gp);
+
+    // THE AUDIT (2026-12-04, VIBE_LOG_LOD_AUDIT=1: every 1200 frames): per building or list, what is drawn now -
+    // its parts, how many have levels made beforehand and how many, the triangles whole and at the coarsest
+    // level, the displaced (SSDM) parts, and how many may stand on a far card (part_imp_rules.h) or why not.
+    static const bool audit = std::getenv("VIBE_LOG_LOD_AUDIT") != nullptr;      // VIBE_LOG_LOD_AUDIT=1: every 1200 frames, per building / list: parts, levels, triangles whole and coarsest, far-card candidates
+    if (audit && frame_number_ % 1200 == 600) {
+        auto line = [&](const std::string& what, const std::vector<const CastleMeshGpu*>& v) {
+            if (v.empty()) return;
+            size_t with = 0, lv_sum = 0, whole = 0, coarse = 0, ssdm = 0;
+            int lv_min = 99, lv_max = 0;
+            uint32_t why[int(ImpSkip::Count)] = {};
+            for (const CastleMeshGpu* gp : v) {
+                const CastleMeshGpu& g = *gp;
+                const int L = part_lod_levels(g);
+                if (L > 0) { ++with; lv_sum += size_t(L); lv_min = std::min(lv_min, L); }
+                lv_max = std::max(lv_max, L);
+                whole += g.mesh.index_count / 3;
+                coarse += (L > 0 ? g.lod_count[L - 1] : g.mesh.index_count) / 3;
+                ssdm += g.ssdm > 0.0f ? 1u : 0u;
+                ++why[int(imp_skip_reason(g.tex_albedo, g.sway, g.xf != g.xf_prev || mesh_part_moves(&g), g.rock_piece,
+                                          g.mesh.vertex_count == 0 || g.mesh.index_count == 0, g.bmax - g.bmin))];
+            }
+            std::string skip;
+            for (int k = 1; k < int(ImpSkip::Count); ++k)
+                if (why[k]) skip += " " + std::string(imp_skip_name(ImpSkip(k))) + " " + std::to_string(why[k]);
+            log::infof("[lod-audit] %-22s %5zu parts, %5zu with levels (%d..%d, mean %.1f), %8zu triangles whole -> %7zu at the coarsest, %3zu displaced; far card: %u%s",
+                       what.c_str(), v.size(), with, with ? lv_min : 0, lv_max, with ? double(lv_sum) / double(with) : 0.0, whole, coarse, ssdm,
+                       why[int(ImpSkip::None)], skip.empty() ? "" : (", not:" + skip).c_str());
+        };
+        std::vector<const CastleMeshGpu*> v;
+        if (globe::current().home && pstream_) {
+            std::vector<char> placed(castle_meshes_.size(), 0);
+            for (const auto& P : pstream_->places) {
+                v.clear();
+                for (int slot : P.parts) {
+                    if (slot >= 0 && size_t(slot) < placed.size()) placed[size_t(slot)] = 1;
+                    if (const CastleMeshGpu* g = PlaceStreamState::shown(*this, size_t(slot))) v.push_back(g);
+                }
+                line("place " + P.id + (P.stage == PlaceStreamState::In ? " (near)" : " (far)"), v);
+            }
+            v.clear();
+            for (size_t i = 0; i < castle_meshes_.size(); ++i)
+                if (!placed[i]) if (const CastleMeshGpu* g = PlaceStreamState::shown(*this, i)) v.push_back(g);
+            line("level, in no place", v);
+        }
+        v.clear(); if (site_here()) for (const auto& g : site_meshes_) v.push_back(&g); line("site", v);
+        v.clear(); for (const auto& ch : hw_chunks_) for (const auto& g : ch.second) v.push_back(&g); line("highway objects", v);
+        v.clear(); landmark_parts(v); line("landmarks", v);
+        v.clear(); airfield_parts(v); line("airfield", v);
+        v.clear(); resi_parts(v); line("Shoreside", v);
+        v.clear(); quarry_parts(v); line("quarry", v);
+        v.clear(); works_parts(v); line("works depot", v);
+        v.clear(); stdet_parts(v); line("station detail", v);
+        v.clear(); shop_parts(v); line("mart goods", v);
+        v.clear(); signals_parts(v); line("signals + gates", v);
+        v.clear(); rockf_parts(v); line("rock formations", v);
+        log::infof("[lod-audit] all mesh parts this frame: %zu", now_parts.size());
+    }
 
     auto* inst = static_cast<PartImpState::Inst*>(S.fr[now % kFrameOverlap].inst_map);
     uint64_t bake_key = 0; float bake_px = -1.0f;
-    uint32_t n_groups = 0, n_elig = 0, n_full = 0, n_parts_off = 0;
+    uint32_t n_groups = 0, n_elig = 0, n_full = 0, n_parts_off = 0, n_wait = 0;
     size_t tris_off = 0;
     for (auto it = S.groups.begin(); it != S.groups.end();) {
         PartImpState::Group& G = it->second;
@@ -387,15 +460,18 @@ void VulkanEngine::part_imp_frame(VkCommandBuffer cmd) {
         const float px = px0 / heavy;
         if (px >= T * kBand) continue;                                  // (near: the parts)
         const bool baked = G.slot >= 0 && G.baked_sig == G.sig && S.slot_busy[size_t(G.slot)] && S.slot_key[size_t(G.slot)] == key;
+        // OUT OF VIEW (2026-12-04): not baked, and its block not held as in use - it keeps its card until a
+        // group in view needs the block (the one drawn longest ago is given). Before, every far group round
+        // the eye was baked and held its block: with the airfield, Shoreside, the quarry and the depot among
+        // the groups the 32 blocks were all taken and groups in view waited for one.
+        const bool in_view = aabb_visible(fv.frustum, G.lo, G.hi);
         if (!baked) {                                                   // (the nearest first)
+            if (!in_view) continue;
+            ++n_wait;
             if (px > bake_px) { bake_px = px; bake_key = key; }
             continue;
         }
-        if (!aabb_visible(fv.frustum, G.lo, G.hi)) {
-            // (out of view: the cull would drop the parts anyway - keep the block as in use)
-            G.used = now; S.slot_used[size_t(G.slot)] = now;
-            continue;
-        }
+        if (!in_view) continue;                                         // (the cull drops its parts anyway)
         const int L = G.slot / PartImpState::kPerLayer, s = G.slot % PartImpState::kPerLayer;
         const float fade = glm::clamp((T * kBand - px) / (T * kBand - T), 0.0f, 1.0f);
         inst[S.n_inst++] = { glm::vec4(c, R), glm::vec4(float(L), float((s % PartImpState::kPerRow) * PartImpState::kBlock),
@@ -552,6 +628,9 @@ void VulkanEngine::part_imp_frame(VkCommandBuffer cmd) {
         log::infof("[part-imp] %u groups (%u big enough), %u cards drawn (%u alone: %u parts, %zu triangles not drawn by the camera); blocks %u / %d; %llu bakes (%llu triangles drawn into them); CPU %.1f us a frame",
                    n_groups, n_elig, S.n_inst, n_full, n_parts_off, tris_off, busy, PartImpState::kSlots,
                    (unsigned long long)S.bakes, (unsigned long long)S.bake_tris, S.bake_cpu_us / 120.0);
+        log::infof("[part-imp] %u groups far enough still waiting for a card; parts left out: %u glass, %u sway, %u moving, %u rock, %u wider than 150 m, %u flat and wide, %u empty; %u candidates",
+                   n_wait, n_skip[int(ImpSkip::Glass)], n_skip[int(ImpSkip::Sway)], n_skip[int(ImpSkip::Moving)], n_skip[int(ImpSkip::Rock)],
+                   n_skip[int(ImpSkip::Wide)], n_skip[int(ImpSkip::Flat)], n_skip[int(ImpSkip::Empty)], n_skip[int(ImpSkip::None)]);
         S.bakes = 0; S.bake_tris = 0; S.bake_cpu_us = 0.0;
     }
 }
