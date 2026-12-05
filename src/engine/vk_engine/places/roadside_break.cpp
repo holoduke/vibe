@@ -50,6 +50,7 @@
 #include "engine/net/net.h"
 #include "engine/net/net_state.h"
 #include "engine/physics_world.h"
+#include "engine/highway.h"
 
 #include <algorithm>
 #include <cmath>
@@ -328,10 +329,16 @@ VulkanEngine::RoadBreakState::Piece* VulkanEngine::RoadBreakState::piece_of(Road
     return &R.pieces.back();
 }
 
-// A track piece's walkers' box is taken out of the level when it falls (as glass.cpp does with a burst sheet's).
-template <class Boxes> static void walk_box_off(Boxes& aabbs, uint32_t id) {
+// A track piece's walkers' box is taken out of the level when it falls (as glass.cpp does with a burst sheet's) - and
+// out of the physics' static world, which world.cpp filled from the level's boxes at load: left there, a fallen
+// bale's or corner board's box still met the car's body as a wall where nothing stood (2026-12-05; tyre_walls.cpp
+// does the same for its stacks).
+template <class Boxes> static void walk_box_off(Boxes& aabbs, uint32_t id, PhysicsWorld* phys) {
     const int c = roadside::is_track(id) ? roadside::track_walk_col(id) : -1;
-    if (c >= 0 && size_t(c) < aabbs.size()) { aabbs[size_t(c)].min = aabbs[size_t(c)].max = glm::vec3(0.0f, -9000.0f, 0.0f); }
+    if (c >= 0 && size_t(c) < aabbs.size() && aabbs[size_t(c)].min.y > -1000.0f) {
+        if (phys) phys->remove_static_box(0.5f * (aabbs[size_t(c)].min + aabbs[size_t(c)].max), 0.5f * (aabbs[size_t(c)].max - aabbs[size_t(c)].min));
+        aabbs[size_t(c)].min = aabbs[size_t(c)].max = glm::vec3(0.0f, -9000.0f, 0.0f);
+    }
 }
 
 // IT FALLS: the session is told (once), the piece becomes a body of the physics leaving with `v` and `spin`, its
@@ -342,7 +349,7 @@ void VulkanEngine::RoadBreakState::fall(VulkanEngine& E, uint32_t id, glm::vec3 
     net::Session* net = E.net_;
     auto ground = [&E](float x, float z) { return E.sample_terrain_height(x, z); };
     if (!prop_break::session().fall(id)) return;
-    walk_box_off(E.world_.aabbs, id);
+    walk_box_off(E.world_.aabbs, id, phys);
     if (roadside::is_track(id)) for (JeepState* c : E.jeep_all_) if (c) c->obst_sig = ~size_t(0);      // (the cars' obstacles gathered again: that box is gone)
     Piece* P = piece_of(R, id, true);
     const int ch = roadside::road_chunk_of(id);
@@ -451,6 +458,7 @@ void VulkanEngine::rbreak_tick(float dt) {
             static const char* next = tb; static int start = std::atoi(tb); static Kind tkind = Kind::SignPlate; static float v_last = 0.0f, v_before = -1.0f, v_low = 0.0f, after_t = -1.0f, run_t = 0.0f, t_coast = -1.0f, v_coast = 0.0f, v_soon = -1.0f;
             static bool stall = false, stalled = false; static glm::vec3 target_at(0.0f);
             static int clip = 0; static float clip_deg = 0.0f, clip_run = 14.0f, clip_cl = 0.0f, v_held = -1.0f, t_held = 0.0f, a_coast = 0.0f; static glm::vec3 clip_head(0.0f); static float after_t_soon = 0.05f;
+            static bool rail = false; static glm::vec3 rail_p(0.0f), rail_n(0.0f), rail_ax(0.0f);      // ("rail@<degrees>": the guard rail, below)
             if (stage == 0 && int(frame_number_) >= start) {
                 const char* c = std::strchr(next, ','), * semi = std::strchr(next, ';');
                 if (next != tb) c = next - 1;                       // (a later drive: "<km/h>,<kind>")
@@ -474,6 +482,51 @@ void VulkanEngine::rbreak_tick(float dt) {
                 stall = stalled = !want.empty() && want.back() == '!';
                 if (stall) want.pop_back();
                 const glm::vec3 fw(std::sin(player_.yaw), 0.0f, -std::cos(player_.yaw));
+                // ("rail@<degrees>": the guard rail - the nearest straight run of it (its boxes in line 14 m round) - met with
+                //  the car's front corner at that angle, as a rail's crash test; the speed 0.3 s and 0.6 s after the first touch)
+                rail = want == "rail";
+                if (rail) {
+                    std::vector<PhysicsWorld::OrientedBox> rb; hw_rail_boxes(eye, 150.0f, rb);
+                    auto is_rail = [](const PhysicsWorld::OrientedBox& b) { return std::abs(b.half_extents.x - 0.20f) < 0.01f && std::abs(b.half_extents.y - 0.46f) < 0.01f && b.half_extents.z > 1.0f; };
+                    float bd = 1e9f; int bi = -1;
+                    for (size_t i = 0; i < rb.size(); ++i) {
+                        if (!is_rail(rb[i])) continue;
+                        const glm::vec3 ax(std::sin(rb[i].yaw), 0.0f, std::cos(rb[i].yaw)), pp(ax.z, 0.0f, -ax.x);
+                        int inline_n = 0;
+                        for (const auto& o : rb)
+                            if (is_rail(o) && glm::length(glm::vec2(o.center.x - rb[i].center.x, o.center.z - rb[i].center.z)) < 14.0f && std::abs(std::sin(o.yaw - rb[i].yaw)) < 0.035f && std::abs(glm::dot(o.center - rb[i].center, pp)) < 0.15f) ++inline_n;
+                        const float dd = glm::length(glm::vec2(rb[i].center.x - eye.x, rb[i].center.z - eye.z));
+                        if (inline_n >= 5 && dd < bd) { bd = dd; bi = int(i); }
+                    }
+                    stage = 1;
+                    if (bi >= 0) {
+                        const PhysicsWorld::OrientedBox& b = rb[size_t(bi)];
+                        rail_ax = glm::vec3(std::sin(b.yaw), 0.0f, std::cos(b.yaw)); if (glm::dot(rail_ax, fw) < 0.0f) rail_ax = -rail_ax;
+                        rail_n = glm::vec3(rail_ax.z, 0.0f, -rail_ax.x);      // (its face toward the road: the side nearer the centre line)
+                        if (highway::distance(b.center.x + rail_n.x * 2.0f, b.center.z + rail_n.z * 2.0f) > highway::distance(b.center.x - rail_n.x * 2.0f, b.center.z - rail_n.z * 2.0f)) rail_n = -rail_n;
+                        rail_p = b.center + rail_n * b.half_extents.x;
+                        const float a = glm::radians(clip_deg);
+                        run_dir = glm::normalize(rail_ax * std::cos(a) - rail_n * std::sin(a));
+                        glm::vec3 sv(-run_dir.z, 0.0f, run_dir.x); if (glm::dot(sv, -rail_n) < 0.0f) sv = -sv;
+                        float hx, z0, z1; J.body_box(hx, z0, z1);
+                        clip_run = 16.0f; clip_head = run_dir; target = 0;
+                        run_from = rail_p - (run_dir * -z0 + sv * hx) - run_dir * clip_run;
+                        car_damage_reset(J);
+                        if (cdmg_) if (auto* C = cdmg_->car(J, false); C && C->model) {
+                            std::vector<float> rest; for (const auto& bm : C->model->cage.beams) rest.push_back(bm.rest);
+                            physics_->vehicle_set_cage_shape(rest, C->model->cage.rest);
+                        }
+                        for (int w = 0; w < 4; ++w) physics_->vehicle_wheel_off(w, false);
+                        physics_->vehicle_teleport(glm::vec3(run_from.x, ground(run_from.x, run_from.z) + 0.6f, run_from.z), std::atan2(-run_dir.x, -run_dir.z));
+                        physics_->vehicle_state(J.st);
+                        J.body_prev = J.st.body; J.patch_valid = false; J.patch_centre = glm::vec2(1e9f); J.obst_centre = glm::vec2(1e9f);
+                        if (cdmg_) cdmg_->blow_skip = 3;
+                        stage = 2;
+                        log::infof("[break] test: the car (%s, %.0f kg) put %.0f m before the guard rail at (%.1f, %.1f, %.1f), face normal (%.2f, %.2f), driven at it at %.0f km/h, %.0f deg (%d rail boxes in line)", J.dir.c_str(), double(J.tune.mass),
+                                   double(clip_run), double(rail_p.x), double(rail_p.y), double(rail_p.z), double(rail_n.x), double(rail_n.z), double(kmh), double(clip_deg), int(rb.size()));
+                    } else { log::infof("[break] test: no straight guard rail within 150 m of the eye"); stage = next ? 0 : 3; start = int(frame_number_) + 30; }
+                }
+                if (!rail) {
                 R.scratch.clear();
                 roadside::items_near(eye, want.empty() ? 80.0f : 2500.0f, R.scratch);
                 float bd = 1e9f; roadside::Item best;
@@ -535,8 +588,46 @@ void VulkanEngine::rbreak_tick(float dt) {
                     stage = 2;
                     log::infof("[break] test: the car (%s, %.0f kg) put %.0f m before %s %u at (%.1f, %.1f, %.1f), driven at it at %.0f km/h%s", J.dir.c_str(), double(J.tune.mass), double(clip_run), prop_break::spec(best.kind).name, best.id, double(post.x), double(post.y), double(post.z), double(kmh), clip ? " (glancing)" : "");
                 } else { log::infof("[break] test: nothing breakable (%s) ahead of the eye within 80 m (2.5 km for a kind)", want.c_str()); stage = next ? 0 : 3; start = int(frame_number_) + 30; }
+                }      // (!rail)
             }
-            if (stage == 2) {
+            if (stage == 2 && rail) {
+                // (the guard rail: held on its line until just before, then let go; the first touch is the car's body box
+                //  reaching the rail's face. Logged: the speed, along the rail and away from it, and the side contacts, for
+                //  0.15 s; the result 0.3 s and 0.6 s after the touch)
+                const glm::vec3 vh(J.st.velocity.x, 0.0f, J.st.velocity.z);
+                const float gone = glm::dot(glm::vec3(J.st.body[3]) - run_from, run_dir), v = glm::length(vh);
+                run_t += dt;
+                float hx, z0, z1; J.body_box(hx, z0, z1);
+                float gap = 1e9f;
+                for (float cx : { -hx, hx }) for (float cz : { z0, z1 }) gap = std::min(gap, glm::dot(glm::vec3(J.st.body * glm::vec4(cx, 0.0f, cz, 1.0f)) - rail_p, rail_n));
+                if (after_t < 0.0f && gap < 0.02f) { after_t = 0.0f; v_before = v_last; v_low = v; v_soon = -1.0f; }
+                std::vector<std::string> walls; physics_->vehicle_debug_walls(walls);
+                bool done = false;
+                if (after_t >= 0.0f) {
+                    after_t += dt; v_low = std::min(v_low, v);
+                    if (after_t < 0.15f) {
+                        log::infof("[break] test: rail +%.3f s: %.1f km/h (along it %.1f, away from it %.1f), the body %.2f m off its face", double(after_t), double(v * 3.6f), double(glm::dot(vh, rail_ax) * 3.6f), double(glm::dot(vh, rail_n) * 3.6f), double(gap));
+                        for (size_t k = 0; k < walls.size() && k < 8; ++k) log::infof("[break] test:   %s", walls[k].c_str());
+                    }
+                    if (v_soon < 0.0f && after_t >= 0.3f) v_soon = v;
+                    if (after_t >= 0.6f) {
+                        log::infof("[break] test result: guard rail at %.0f km/h, %.0f deg: before %.1f km/h, 0.3 s after %.1f km/h, 0.6 s after %.1f km/h (lost %.0f %%), lowest %.1f km/h; along it %.1f km/h, away from it %.1f km/h, the body %.2f m off its face",
+                                   double(kmh), double(clip_deg), double(v_before * 3.6f), double(v_soon * 3.6f), double(v * 3.6f), double(100.0f * (1.0f - v / std::max(v_before, 0.1f))), double(v_low * 3.6f),
+                                   double(glm::dot(vh, rail_ax) * 3.6f), double(glm::dot(vh, rail_n) * 3.6f), double(gap));
+                        done = true;
+                    }
+                } else if (gone > clip_run + 10.0f || run_t > 6.0f) { log::infof("[break] test result: guard rail at %.0f km/h, %.0f deg: MISSED (%.2f m off it)", double(kmh), double(clip_deg), double(gap)); done = true; }
+                if (done) {
+                    stage = next ? 0 : 3; start = int(frame_number_) + 30;
+                    physics_->vehicle_teleport(glm::vec3(run_from.x, ground(run_from.x, run_from.z) + 0.6f, run_from.z), std::atan2(-run_dir.x, -run_dir.z));
+                    physics_->vehicle_state(J.st);
+                    J.body_prev = J.st.body; J.patch_valid = false; J.patch_centre = glm::vec2(1e9f); J.obst_centre = glm::vec2(1e9f);
+                    if (cdmg_) cdmg_->blow_skip = 3;
+                }
+                if (!done && after_t < 0.0f && gone < clip_run - std::max(1.0f, v * 0.08f)) physics_->vehicle_push((run_dir * (kmh / 3.6f) - vh) * J.tune.mass);
+                v_last = v;
+            }
+            if (stage == 2 && !rail) {
                 const glm::vec3 p(J.st.body[3]);
                 const float gone = glm::dot(p - run_from, run_dir), v = clip ? glm::length(glm::vec2(J.st.velocity.x, J.st.velocity.z)) : glm::dot(J.st.velocity, run_dir);
                 run_t += dt;
@@ -1011,7 +1102,7 @@ void VulkanEngine::rbreak_told(uint32_t to, const float* a, const float* b, floa
     roadside::Item it;
     if (!globe::current().home || !roadside::item(t.id, it) || glm::distance(glm::vec2(it.o.x, it.o.z), glm::vec2(player_.eye_position().x, player_.eye_position().z)) > kKeep) {
         if (prop_break::session().fall(t.id) && roadside::road_chunk_of(t.id) >= 0) R.remake.push_back(roadside::road_chunk_of(t.id));
-        walk_box_off(world_.aabbs, t.id);
+        walk_box_off(world_.aabbs, t.id, physics_.get());
         if (roadside::is_track(t.id)) for (JeepState* c : jeep_all_) if (c) c->obst_sig = ~size_t(0);
         return;
     }

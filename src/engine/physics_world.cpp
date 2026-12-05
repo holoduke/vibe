@@ -2043,6 +2043,54 @@ struct PhysicsWorld::VehicleImpl {
                 }
                 return false;
             };
+            // A SEAM IS NO EDGE (2026-12-05; a guard rail struck at 20 degrees at 100 km/h: 70 % of the speed gone in 0.1 s).
+            // A rail, a wall, a bridge's parapet of columns are rows of boxes, each touching or running into the next. A car
+            // pressed a little into the row (its body dents, the push out is gentle) reached the next box's leading edge
+            // and got the minimal way out of THAT box - back along the row: a wall across its way at every joint. The
+            // normal of a box's contact is taken face by face (a corner's is two or three faces' mix): a face with solid
+            // behind it - a point 6 cm beyond it, at the contact, inside another box of the static world - is no surface
+            // and leaves the normal; what is left is the face that is one (the rail's front). All of it covered: let by.
+            Layers2 lfs; lfs.cars = false;
+            auto seam_fix = [&](const JPH::CollideShapeResult& r, JPH::Vec3& n) {
+                JPH::Quat rot; JPH::Vec3 cen, he;
+                {
+                    JPH::BodyLockRead lock(impl->system.GetBodyLockInterfaceNoLock(), r.mBodyID2);
+                    if (!lock.Succeeded() || !lock.GetBody().IsStatic()) return true;
+                    const JPH::Body& b = lock.GetBody();
+                    JPH::SubShapeID rem;
+                    const JPH::Shape* leaf = b.GetShape()->GetLeafShape(r.mSubShapeID2, rem);
+                    if (!leaf || leaf->GetSubType() != JPH::EShapeSubType::Box) return true;
+                    const JPH::TransformedShape ts = b.GetTransformedShape();
+                    JPH::SubShapeID rem2;
+                    const JPH::TransformedShape bs = ts.mShape->GetSubShapeTransformedShape(r.mSubShapeID2, JPH::Vec3(ts.mShapePositionCOM), ts.mShapeRotation, ts.GetShapeScale(), rem2);
+                    rot = bs.mShapeRotation; cen = JPH::Vec3(bs.mShapePositionCOM); he = static_cast<const JPH::BoxShape*>(leaf)->GetHalfExtent();
+                }
+                const JPH::Quat inv = rot.Conjugated();
+                const JPH::Vec3 nl = inv * n, ql = inv * (JPH::Vec3(r.mContactPointOn2) - cen);
+                float m[3] = { nl.GetX(), nl.GetY(), nl.GetZ() };
+                bool changed = false;
+                for (int k = 0; k < 3; ++k) {
+                    if (std::abs(m[k]) < 0.1f) continue;
+                    float p[3];
+                    for (int j = 0; j < 3; ++j) {
+                        const float in = std::max(he[j] - 0.05f, 0.0f);
+                        p[j] = j == k ? (m[k] > 0.0f ? 1.0f : -1.0f) * (he[j] + 0.06f) : std::clamp(ql[j], -in, in);
+                    }
+                    JPH::AllHitCollisionCollector<JPH::CollidePointCollector> pc;
+                    impl->system.GetNarrowPhaseQuery().CollidePoint(JPH::RVec3(cen + rot * JPH::Vec3(p[0], p[1], p[2])), pc, JPH::BroadPhaseLayerFilter(), lfs, bf);
+                    for (const JPH::CollidePointResult& h : pc.mHits) {      // (boxes only: an open mesh - a deck - is "inside" by a ray's count below it)
+                        JPH::BodyLockRead lk(impl->system.GetBodyLockInterfaceNoLock(), h.mBodyID);
+                        JPH::SubShapeID rm;
+                        const JPH::Shape* lf_ = lk.Succeeded() ? lk.GetBody().GetShape()->GetLeafShape(h.mSubShapeID2, rm) : nullptr;
+                        if (lf_ && lf_->GetSubType() == JPH::EShapeSubType::Box) { m[k] = 0.0f; changed = true; break; }
+                    }
+                }
+                if (!changed) return true;
+                const JPH::Vec3 mv(m[0], m[1], m[2]);
+                if (mv.LengthSq() < 0.05f * 0.05f) return false;
+                n = rot * mv.Normalized();
+                return true;
+            };
             size_t taken = 0;
             for (size_t i = 0; i < col.mHits.size() && taken < 24; ++i) {
                 const JPH::CollideShapeResult& r = col.mHits[i];
@@ -2058,11 +2106,13 @@ struct PhysicsWorld::VehicleImpl {
                     v->wall_hits.push_back(w);
                 }
                 if (floor) continue;      // (a contact from above - the car on a floor - stays: it carries it)
+                JPH::Vec3 nn = n;
+                if (!seam_fix(r, nn)) continue;
                 ++taken;
                 cage_car::Contact c;
                 c.p = glm::vec3(float(r.mContactPointOn1.GetX()), float(r.mContactPointOn1.GetY()), float(r.mContactPointOn1.GetZ()));
                 c.q = glm::vec3(float(r.mContactPointOn2.GetX()), float(r.mContactPointOn2.GetY()), float(r.mContactPointOn2.GetZ()));
-                c.n = glm::vec3(n.GetX(), n.GetY(), n.GetZ());
+                c.n = glm::vec3(nn.GetX(), nn.GetY(), nn.GetZ());
                 // (a rail or a wall: the car slides along it - as the rigid car did, friction 0.03)
                 c.friction = r.mBodyID2 == v->obstacles ? 0.05f : 0.5f;
                 c.depth = r.mPenetrationDepth;
