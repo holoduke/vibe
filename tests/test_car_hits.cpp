@@ -726,3 +726,22 @@ TEST_CASE("along another car's side: the friction of a car-to-car contact", "[ca
             CHECK(r.along > 0.6f);
         }
 }
+
+TEST_CASE("a wall's blow where the game deals it: the nose's outline, the bumper line", "[car_hits][car_hp]") {
+    // (2026-12-05 review: car_damage.cpp deals one blow a crash from the driven car's contacts, moved out to the body's
+    //  outline. The contacts sit on the cage's nodes, 0.85 m up and 0.25 m inside a jeep's bumper: dealt there, a wall at
+    //  60 km/h only marked the bumper the rounds' blow tears off - "the blow's own hit alone" in the table above.)
+    const char* dir = "jeep";
+    const Built B = build(dir);
+    std::printf("\n[car_hits] a jeep's nose into a wall at 60 km/h, the blow dealt at height y: pieces off\n");
+    int off_at[3] = { 0, 0, 0 };
+    const float ys[3] = { 0.5f, 0.6f, 0.85f };
+    for (int i = 0; i < 3; ++i) {
+        Damage D = damage_of(B, dir);
+        car_damage::hit(D.st, D.pc, glm::vec3(-0.33f, ys[i], B.lo.z), glm::vec3(0.0f, 0.0f, 1.0f), 14.8f, 0.4f, 1.0f, false);
+        for (int k = 1; k < car_damage::kPieces; ++k) off_at[i] += (D.st.lost >> k) & 1;
+        std::printf("[car_hits]   y %.2f   off %d  (front bumper %s)\n", double(ys[i]), off_at[i], (D.st.lost >> car_damage::kBumperF) & 1 ? "off" : "on");
+    }
+    CHECK(off_at[1] >= 1);      // (at the bumper line, where the game deals it now, the bumper comes off)
+    CHECK(off_at[2] == 0);      // (at the cage's node height it only marks it: why the game moves the blow there)
+}

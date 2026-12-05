@@ -2,6 +2,7 @@
 // and stiff springs at large steps, survives a hard blow, drives and turns the right way, sleeps.
 #include "engine/cage_car.h"
 #include "engine/car_damage.h"
+#include "engine/traction.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -211,4 +212,42 @@ TEST_CASE("a rear-driven car climbs 23 degrees, a four-wheel-driven one 33; held
     const glm::vec3 p0(car.pose()[3]);
     for (int i = 0; i < 360; ++i) car.step(1.0f / 120.0f, f);
     CHECK(glm::distance(glm::vec3(car.pose()[3]), p0) < 0.15f);
+}
+
+// (2026-12-05 review: at a change up the clutch is out and the drivetrain keeps 1/2 I w^2 - a driven wheel's spin jumps
+//  x2.5 - 4 for the change. The traction control read that as wheelspin and cut the throttle to 40 % after every change.)
+TEST_CASE("traction control: a change of gear is no wheelspin - the control holds through it", "[cage_car][traction]") {
+    Floor f;
+    cage_car::Car car;
+    car.init(params(3.0e7f, 1.6f, 0.5f), glm::mat4(1.0f));
+    run(car, f, 1.0f, 1.0f / 120.0f);
+    car.input(1.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+    const float dt = 1.0f / 120.0f, R = 0.35f;
+    float tc_held = 1.0f, tc_raw = 1.0f, low_held = 1.0f, low_raw = 1.0f, slip_shift = 0.0f, slip_else = 0.0f;
+    int changes = 0, gear = car.gear(), shifting_steps = 0;
+    for (float t = 0.0f; t < 14.0f; t += dt) {
+        car.step(dt, f);
+        if (car.gear() > gear) ++changes;
+        gear = car.gear();
+        const glm::vec3 fwd = -car.rotation()[2];
+        const float v = glm::dot(car.velocity(), fwd);
+        if (v < 4.0f) continue;                                         // (as jeep.cpp: from a standstill the wheels may spin)
+        float slip = 0.0f;
+        for (int w = 0; w < 4; ++w) if (car.wheel(w).contact) slip = std::max(slip, traction::spin_slip(car.wheel(w).spin, R, v));
+        (car.shifting() ? slip_shift : slip_else) = std::max(car.shifting() ? slip_shift : slip_else, slip);
+        shifting_steps += car.shifting() ? 1 : 0;
+        const float cut = traction::cut_for(slip, 0.22f, 2.2f, 0.40f);
+        const float held = traction::hold_through_shift(cut, tc_held, car.shifting());
+        tc_held += (held - tc_held) * std::min(1.0f, dt * (held < tc_held ? 30.0f : 6.0f));
+        tc_raw += (cut - tc_raw) * std::min(1.0f, dt * (cut < tc_raw ? 30.0f : 6.0f));
+        low_held = std::min(low_held, tc_held); low_raw = std::min(low_raw, tc_raw);
+    }
+    INFO("changes up " << changes << ", steps in a change " << shifting_steps << ", spin slip in a change " << slip_shift << ", else " << slip_else
+         << "; the control's least share: held " << low_held << ", read through the change " << low_raw);
+    REQUIRE(changes >= 2);
+    REQUIRE(shifting_steps > 0);
+    // (2026-12-05: 3 changes up; spin slip 3.07 in a change, 0.02 else; least share held 1.00, read through 0.42)
+    CHECK(slip_else < 0.3f);         // on a dry road at full throttle the wheels do not spin between changes
+    CHECK(low_held > 0.95f);         // held: no change of gear cuts the throttle
+    CHECK(low_raw < 0.8f);           // what the hold is for: read through, the change looks like wheelspin
 }

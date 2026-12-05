@@ -55,6 +55,7 @@
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/spacejets.h"
 #include "engine/vk_engine/state/multiplayer.h"
+#include "engine/net/join_state.h"
 #include "engine/air_weapons.h"
 #include "engine/flight_model.h"
 #include "engine/airfield.h"
@@ -126,6 +127,21 @@ struct FlareRec { int plane = 0; float born = 0.0f, acc = 0.0f; std::deque<glm::
 std::unordered_map<uint32_t, FlareRec> g_flares;
 std::vector<float> g_aa_hp;
 std::vector<uint8_t> g_aa_dead;
+// (2026-12-05 review: an AA vehicle is known by WHERE it stands - its place in aa_ is no key: the castle's are placed
+//  again when the chart comes back, a late joiner may place the sites after the host's word. Every one destroyed this
+//  session is kept by its place and marked again whenever the list changes.)
+std::vector<glm::vec3> g_aa_down_at;
+size_t g_aa_down_marked = 0;
+float g_join_hp[kPlanes] = { -1.0f, -1.0f, -1.0f, -1.0f };      // (a late joiner: an aircraft's damage as the host had it, given when it is seen)
+template <class V> int aa_near(const V& aa, glm::vec3 p, float reach, int kind = -1) {
+    int best = -1; float bd = reach;
+    for (size_t i = 0; i < aa.size(); ++i) {
+        if (kind >= 0 && aa[i].kind != kind) continue;
+        const float d = glm::distance(glm::vec2(aa[i].pos.x, aa[i].pos.z), glm::vec2(p.x, p.z));
+        if (d < bd) { bd = d; best = int(i); }
+    }
+    return best;
+}
 bool g_sites_done = false; size_t g_sites_from = 0, g_sites_n = 0;
 double g_clock = 0.0;
 uint32_t g_rng = 0x51A7E5u;
@@ -537,11 +553,19 @@ void VulkanEngine::air_tick(float dt) {
         }
         g_sites_n = aa_.size() - g_sites_from;
     }
-    if (g_aa_hp.size() != aa_.size()) { g_aa_hp.resize(aa_.size(), kAaHp); g_aa_dead.resize(aa_.size(), 0); }
+    if (g_aa_hp.size() != aa_.size()) { g_aa_hp.assign(aa_.size(), kAaHp); g_aa_dead.assign(aa_.size(), 0); g_aa_down_marked = 0; }
+    for (; g_aa_down_marked < g_aa_down_at.size(); ++g_aa_down_marked) {      // (those destroyed before, by their place: quietly)
+        const int i = aa_near(aa_, g_aa_down_at[g_aa_down_marked], 6.0f);
+        if (i < 0 || g_aa_dead[size_t(i)]) continue;
+        AaVehicle& v = aa_[size_t(i)];
+        g_aa_dead[size_t(i)] = 1; g_aa_hp[size_t(i)] = 0.0f;
+        v.rails = 0; v.lock_t = 0.0f; v.rounds_left = 0; v.gun_pitch = v.prev_gun_pitch = -0.04f;
+    }
     auto aa_down = [&](size_t i, bool tell) {
         if (i >= aa_.size() || g_aa_dead[i]) return;
         g_aa_dead[i] = 1; g_aa_hp[i] = 0.0f;
         AaVehicle& v = aa_[i];
+        g_aa_down_at.push_back(v.pos);
         v.rails = 0; v.lock_t = 0.0f; v.rounds_left = 0; v.gun_pitch = -0.04f; v.prev_gun_pitch = v.gun_pitch;
         spawn_explosion(v.pos + glm::vec3(0.0f, 1.2f, 0.0f), 1.1f, true);
         if (gpup::on()) gpup::add_fire(v.pos + glm::vec3(0.0f, 1.0f, 0.0f), 1.4f, 150.0f, v.pos.y);
@@ -567,6 +591,7 @@ void VulkanEngine::air_tick(float dt) {
         if (f.dead) continue;
         PlaneSys& P = ps_of(f);
         const bool mine = is_mine(f, net_);
+        if (g_join_hp[f.plane] >= 0.0f) { P.hp = g_join_hp[f.plane]; P.hp_sent = P.hp; g_join_hp[f.plane] = -1.0f; }      // (joined late: air_join_apply)
         P.hit_flash = std::max(0.0f, P.hit_flash - dt);
         P.muzzle_t = std::max(0.0f, P.muzzle_t - dt);
         P.remote_fire_t = std::max(0.0f, P.remote_fire_t - dt);
@@ -875,7 +900,11 @@ void VulkanEngine::air_net_event(const net::Event& e) {
         return nullptr;
     };
     if (what == EvAaDown) {
-        const size_t i = size_t(std::max(e.v, 0.0f));
+        // (by its place - a = where it stood; e.v, the sender's number, is no key: g_aa_down_at)
+        if (!std::isfinite(A.x + A.y + A.z)) return;
+        g_aa_down_at.push_back(A);
+        const int k = aa_near(aa_, A, 6.0f);
+        const size_t i = k < 0 ? aa_.size() : size_t(k);
         if (i < aa_.size() && i < g_aa_dead.size() && !g_aa_dead[i]) {
             g_aa_dead[i] = 1; g_aa_hp[i] = 0.0f;
             AaVehicle& v = aa_[i]; v.rails = 0; v.lock_t = 0.0f; v.rounds_left = 0; v.gun_pitch = v.prev_gun_pitch = -0.04f;
@@ -934,8 +963,8 @@ void VulkanEngine::air_net_event(const net::Event& e) {
         SamMissile s{};
         s.pos = s.prev_pos = A; s.dir = s.prev_dir = d; s.speed = 20.0f; s.target_id = kMslMark | key;
         sam_missiles_.push_back(std::move(s));
-        const int site = int(e.v) / 4, rail = int(e.v) % 4;
-        if (site >= 0 && size_t(site) < aa_.size() && aa_[size_t(site)].kind == 1) aa_[size_t(site)].rails &= ~(1u << rail);
+        const int site = aa_near(aa_, A, 15.0f, 1), rail = std::clamp(int(e.v), 0, 1023) % 4;      // (the launcher by its place: the missile leaves its rails)
+        if (site >= 0) aa_[size_t(site)].rails &= ~(1u << rail);
         queue_distant_sound(int(ClipID::SamLaunch), A, 0.0f, 2.2f, false);
         break;
     }
@@ -965,6 +994,24 @@ void VulkanEngine::air_net_event(const net::Event& e) {
     }
     default: break;
     }
+}
+
+// A LATE JOINER (2026-12-05 review; engine/net/join_state.h, protocol 39): the AA vehicles destroyed before he came
+// (by their place) and every aircraft's damage as the host knows it (EvPlaneHp is sent only when it changes).
+void VulkanEngine::air_join_collect(join_state::Extra& x) const {
+    for (const glm::vec3& p : g_aa_down_at) x.aa_down.push_back(p);
+    if (!spacejet_) return;
+    for (const auto& f : spacejet_->flights) {
+        if (!f.flyable || f.dead || f.plane < 0 || f.plane >= kPlanes || g_ps[f.plane].flight != f.id) continue;
+        if (g_ps[f.plane].hp >= 99.5f) continue;
+        join_state::Plane p; p.plane = uint8_t(f.plane); p.hp = std::max(g_ps[f.plane].hp, 0.0f);
+        x.planes.push_back(p);
+    }
+}
+void VulkanEngine::air_join_apply(const join_state::Extra& x) {
+    for (const glm::vec3& p : x.aa_down) if (std::isfinite(p.x + p.y + p.z)) g_aa_down_at.push_back(p);      // (marked by air_tick, now or when they are placed)
+    for (const join_state::Plane& p : x.planes) if (p.plane < kPlanes) g_join_hp[p.plane] = std::clamp(p.hp, 0.0f, 100.0f);
+    log::infof("[air] joined late: %zu AA vehicles destroyed, %zu aircraft damaged in this session", x.aa_down.size(), x.planes.size());
 }
 
 // ---------------------------------------------------------------------------------------------

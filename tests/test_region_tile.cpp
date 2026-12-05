@@ -478,3 +478,22 @@ TEST_CASE("region store: a session's crater is read like stored ground and never
     read_all(bytes_after);
     CHECK(bytes_before == bytes_after);
 }
+
+// (2026-12-05 review: holes of bombs that builds before 2026-12-04 wrote into the cached tiles stayed on an upgraded install)
+TEST_CASE("height tile: a cache of an earlier version is moved aside once, then left alone", "[regions]") {
+    const region::Store s = temp_store("upgrade");
+    std::error_code ec;
+    std::filesystem::create_directories(s.cache_dir, ec);
+    { std::ofstream f(s.cache_dir + "/h_old.vht"); f << "a tile with an old crater"; }
+    REQUIRE(s.upgrade_cache());                                                   // moved aside, kept there
+    REQUIRE(std::filesystem::exists(s.cache_dir + ".before_v" + std::to_string(region::Store::kCacheVersion) + "/h_old.vht"));
+    REQUIRE(!std::filesystem::exists(s.cache_dir + "/h_old.vht"));
+    REQUIRE(std::filesystem::exists(s.cache_dir + "/cache_version.txt"));
+    { std::ofstream f(s.cache_dir + "/h_new.vht"); f << "fetched after"; }
+    REQUIRE(!s.upgrade_cache());                                                  // once only
+    REQUIRE(std::filesystem::exists(s.cache_dir + "/h_new.vht"));
+    // a fresh install (no cache at all): nothing to move, the mark is written
+    const region::Store fresh = temp_store("upgrade_fresh");
+    REQUIRE(!fresh.upgrade_cache());
+    REQUIRE(std::filesystem::exists(fresh.cache_dir + "/cache_version.txt"));
+}

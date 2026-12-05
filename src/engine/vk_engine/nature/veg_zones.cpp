@@ -253,7 +253,7 @@ void VulkanEngine::finish_veg_replant(VegJobResult&& r) {
     veg_col_count_ = cols.size();
     near_static_src_[0] = SIZE_MAX;            // refresh the player broadphase now
     // Physics (bullets, bombs, crates).
-    if (physics_ && !static_cells::old_way()) {
+    if (physics_) {
         // (the static world by cell: only the vegetation's group is replaced - the bridges, buildings and a site stay)
         std::vector<PhysicsWorld::StaticBox> vb;
         vb.reserve(cols.size());

@@ -18,9 +18,7 @@
 
 namespace vibe::static_cells {
 
-// VIBE_STATIC_BODIES_OLD=1: the way before (2026-12-01) - a body per box for the level and its
-// buildings, every cell of trunks and bridge columns a body from start-up on, none freed. For a comparison.
-inline bool old_way() { static const bool v = std::getenv("VIBE_STATIC_BODIES_OLD") != nullptr; return v; }
+// (VIBE_STATIC_BODIES_OLD, the way before 2026-12-01 - a body per box - was taken out 2026-12-05: it had lost the bridges' decks.)
 
 inline int cell_of(float v, float cell) { return int(std::floor(v / cell)); }
 

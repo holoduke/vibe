@@ -981,8 +981,9 @@ void VulkanEngine::init_world() {
     // here - the level's brushes, the castle's towers, the buildings, both kinds of bridge, the rails,
     // the trunks - goes into 128 m cells, a cell ONE body only while something is near it
     // (phys_stream_tick, game_loop.cpp). Was a body per box for most of them (1160 bodies of Jolt's 2048
-    // at start-up; the interchange's flyovers overran it). VIBE_STATIC_BODIES_OLD=1: the old way.
-    if (!static_cells::old_way()) {
+    // at start-up; the interchange's flyovers overran it). (The old way, a body per box
+    // behind VIBE_STATIC_BODIES_OLD, was taken out 2026-12-05: it had lost the road bridges' decks - nothing to drive on.)
+    {
         std::vector<PhysicsWorld::StaticBox> wb;
         wb.reserve(veg_begin);
         for (const auto& b : world_.brushes) wb.push_back({b.center, b.size * 0.5f});
@@ -1033,46 +1034,7 @@ void VulkanEngine::init_world() {
         if (!deck.empty()) physics_->static_set_triangles(PhysicsWorld::kStaticWorld, deck.data(), deck.size());
         log::infof("[phys] static world by cell: %zu boxes of the level and its buildings, %zu of vegetation, %zu triangles of the stone bridge's deck, %zu of the road bridges'",
                    wb.size(), vb.size(), stone_tris, deck.size() / 3 - stone_tris);
-    } else {
-    // Batch-add the level brushes — Jolt's AddBodiesPrepare/Finalize takes
-    // the broadphase mutex once for the whole pile instead of per body.
-    // For 150+ static brushes (the castle) this is the difference between
-    // ~30 ms and ~3 ms at level load.
-    std::vector<PhysicsWorld::StaticBox> sboxes;
-    sboxes.reserve(world_.brushes.size()); WTM();
-    for (const auto& b : world_.brushes) {
-        sboxes.push_back({b.center, b.size * 0.5f});
-    } WTM();
-    // Castle mesh colliders (round towers) sit after the brush AABBs.
-    // (Not the stone bridge's: its parapets and piers are thousands of small columns - one
-    // physics body each overran the body limit, and every body made after that failed. They go
-    // into the merged compounds below, with the tree trunks.)
-    for (size_t i = world_.brushes.size(); i < veg_begin; ++i) {
-        if (i >= bridge_col_begin_ && i < bridge_col_end_) continue;
-        if (i >= g_hw_bridge_col_begin && i < g_hw_bridge_col_end) continue;      // (the highway bridges': bridges.cpp)
-        const auto& a = world_.aabbs[i];
-        sboxes.push_back({(a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f});
-    } WTM();
-    physics_->add_static_boxes(sboxes.data(), sboxes.size()); WTM();
-    // Vegetation trunks + rocks: merged per-cell compound bodies.
-    {
-        std::vector<PhysicsWorld::StaticBox> vb;
-        vb.reserve(world_.aabbs.size() - veg_begin + (bridge_col_end_ - bridge_col_begin_));
-        for (size_t i = bridge_col_begin_; i < bridge_col_end_ && i < world_.aabbs.size(); ++i) {
-            const auto& a = world_.aabbs[i];
-            vb.push_back({(a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f});
-        }
-        for (size_t i = g_hw_bridge_col_begin; i < g_hw_bridge_col_end && i < veg_begin; ++i) {
-            const auto& a = world_.aabbs[i];
-            vb.push_back({(a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f});
-        }
-        for (size_t i = veg_begin; i < world_.aabbs.size(); ++i) {
-            const auto& a = world_.aabbs[i];
-            vb.push_back({(a.min + a.max) * 0.5f, (a.max - a.min) * 0.5f});
-        }
-        physics_->add_static_box_compounds(vb.data(), vb.size());
-    } WTM();
-    }       // (VIBE_STATIC_BODIES_OLD)
+    }
     // Heightfield collision for terrain. Player + crates collide cleanly
     // against the bumpy ground. Jolt requires the sample-count side to be
     // divisible by some block_size in [2, 8]; with dim=2048 (sample_count

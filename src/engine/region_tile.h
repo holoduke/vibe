@@ -151,6 +151,12 @@ public:
     // `for_session`: kept in memory for this run only (Session above) - no file is written or changed.
     bool save_tile(const Tile& t, bool local = false, bool for_session = false) const;
 
+    // THE CACHE'S VERSION (2026-12-05). Builds before 2026-12-04 stamped a bomb's hole into the cached tiles (craters
+    // are the session's since: Session above); on an upgraded install those holes stayed - plain dents with no crater
+    // record. A cache folder without `cache_version.txt` at kCacheVersion is moved aside once (to `<cache>.before_v<n>`:
+    // a hand-made edit there is not lost) and starts empty; fetched tiles are fetched again. True: it was moved.
+    static constexpr int kCacheVersion = 2;
+    bool upgrade_cache() const;
     static bool parse_index(const std::string& text, std::vector<sector::Id>& tiles);
     // The coarser copies of a fine tile's ground (kLevels): its part of each is made again from
     // it and saved. Called by save_tile for a tile of kTileLevel. Returns the copies written.

@@ -445,7 +445,10 @@ void Car::step(float dt, World& world) {
             //  at every step of such a contact before)
             const glm::vec3 lp = glm::transpose(R_) * (c.p - org_ - c_);
             for (const glm::vec3& q : prev_touch_) if (glm::distance(q, lp) < 0.35f) { h.fresh = false; break; }
-            touch_now.push_back(lp);
+            // (2026-12-05 review: only a real touch is held. A contact found ahead - the world's speculative
+            //  contacts reach 0.6 m at speed - held the spot too, so the real blow a step later came "not
+            //  fresh" and the damage fell back on "known by the speed it lost".)
+            if (c.depth > -0.03f) touch_now.push_back(lp);
         } h.other = c.other;
         if (hits_.size() < 64 && c.depth > -0.03f) hits_.push_back(h);      // (what is only near, found ahead, is no blow yet)
         if (h.fresh && closing > 2.5f && c.depth > -0.03f) blow_t_ = 0.3f;

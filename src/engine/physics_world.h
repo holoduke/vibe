@@ -395,6 +395,7 @@ public:
         glm::vec3 velocity{0.0f}, angular_velocity{0.0f};
         float     steer = 0.0f, rpm = 0.0f;
         int       gear = 0;
+        bool      shifting = false;          // a change of gear under way (the cage car; engine/traction.h)
         bool      active = false;
         glm::vec4 flex{0.0f};              // the cage-driven car: the chassis' live twist and bend (cage_car.h Car::flex)
     };

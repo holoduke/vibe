@@ -43,6 +43,7 @@
 #include "engine/gpu_particles.h"
 #include "engine/mesh_lod.h"
 #include "engine/impact_sparks.h"
+#include "engine/jobs.h"
 #include "engine/globe.h"
 #include "engine/log.h"
 #include "engine/net/net.h"
@@ -225,7 +226,13 @@ struct Other {
 bool g_seated = false; const void* g_regions_seen = nullptr;      // (the feet put on the drawn ground, with these region tiles)
 
 // ---- ground patches
-struct Cell { std::shared_future<std::vector<float>> h; uint32_t body = 0; float idle = 0.0f; };
+// (2026-12-05 review, docs/ARCHITECTURE.md "Threads": the heights are a streaming job - jobs::Background - worked out for
+//  every wall's cells at load and again when the region tiles change (wall: kept while the walls stand), and for the eye's
+//  and a rolling tyre's on the way. The main thread never waits for one: a patch asked for before its heights are
+//  there is wanted, and made the frame they are - the old .get() on the main thread waited for the whole job, and
+//  with a Background slot for it, could wait for other loaders too.)
+struct Cell { std::shared_future<std::vector<float>> h; uint32_t body = 0; float idle = 0.0f; bool want = false, wall = false; };
+bool cell_ready(const Cell& C) { return C.h.valid() && C.h.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }
 std::map<std::pair<int, int>, Cell> g_cells;
 glm::vec2 cell_origin(int cx, int cz) { return glm::vec2(float(cx) * kCell - 4.0f, float(cz) * kCell - 4.0f); }
 float g_water = 0.0f;
@@ -236,6 +243,7 @@ void cell_prefetch(int cx, int cz) {
     const glm::vec2 o = cell_origin(cx, cz);
     const float wl = g_water; const int oct = g_oct;
     C.h = std::async(std::launch::async, [o, wl, oct]() {
+        jobs::Background bg;
         std::vector<float> h(size_t(kPatchN * kPatchN));
         for (int j = 0; j < kPatchN; ++j) for (int i = 0; i < kPatchN; ++i) h[size_t(j * kPatchN + i)] = world_ground_height(o.x + float(i), o.y + float(j), wl, oct);
         return h;
@@ -426,8 +434,11 @@ struct VulkanEngine::RoadBreakState::Tyres::Ops {
     PhysicsWorld* phys;
     net::Session* net;
 
-    void patch_for(float x, float z) {
-        if (in_home(x, z) || !phys) return;
+    // (true: the ground under x, z is in the physics now; false: its heights are still being worked out - the patch
+    //  comes the frame they are there, tyres_tick's "wanted" - nothing here waits)
+    bool patch_for(float x, float z) {
+        if (in_home(x, z) || !phys) return true;
+        bool all = true;
         const int cx = int(std::floor(x / kCell)), cz = int(std::floor(z / kCell));
         for (int dz = -1; dz <= 1; ++dz)
             for (int dx = -1; dx <= 1; ++dx) {
@@ -441,9 +452,11 @@ struct VulkanEngine::RoadBreakState::Tyres::Ops {
                 Cell& C = g_cells[{ cx + dx, cz + dz }];
                 C.idle = 0.0f;
                 if (C.body) continue;
-                const std::vector<float>& h = C.h.get();       // (worked out ahead while the eye came near; else now)
-                C.body = phys->add_ground_patch(h.data(), kPatchN, cell_origin(cx + dx, cz + dz), 1.0f);
+                if (!cell_ready(C)) { C.want = true; all = false; continue; }      // (worked out ahead: at load for the walls' own cells)
+                C.body = phys->add_ground_patch(C.h.get().data(), kPatchN, cell_origin(cx + dx, cz + dz), 1.0f);
+                C.want = false;
             }
+        return all;
     }
     void make_stack_body(Stack& S, const glm::mat4& xf, glm::vec3 v, glm::vec3 w, bool awake) {
         const glm::quat q = glm::normalize(glm::quat_cast(glm::mat3(xf)));
@@ -461,7 +474,9 @@ struct VulkanEngine::RoadBreakState::Tyres::Ops {
             reset(*old, authority(net));
         }
         W.awake = true; W.awake_t = 0.0f; W.since_move = 0.0f; W.resend_t = 15.0f; W.woke_frame = E.frame_number_;
-        patch_for(0.5f * (W.lo.x + W.hi.x), 0.5f * (W.lo.z + W.hi.z));
+        // (the ground not there yet - only in the first second after load or a change of the tiles: the stacks wake
+        //  asleep, so they do not fall before their ground is in; a car's touch wakes them by then)
+        if (!patch_for(0.5f * (W.lo.x + W.hi.x), 0.5f * (W.lo.z + W.hi.z))) awake_now = false;
         for (Stack& S : W.stacks) {
             // (its walkers' box out of the level - and out of the physics' static world, which the level's boxes went
             //  into at load (world.cpp): there the car's cage met it as a wall and the stack's own body was born in it)
@@ -616,13 +631,28 @@ void VulkanEngine::RoadBreakState::tyres_tick(VulkanEngine& E, float dt) {
         for (auto it = g_cells.begin(); it != g_cells.end();) {
             if (!it->second.body && (!it->second.h.valid() || it->second.h.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) it = g_cells.erase(it); else ++it;
         }
+        // (every wall's cells worked out now, off the main thread: a wall that wakes finds its ground made - outside
+        //  the home tile, where the physics has none of its own)
+        for (const Wall& W : g_walls) {
+            const glm::vec3 c = 0.5f * (W.lo + W.hi);
+            if (in_home(c.x, c.z)) continue;
+            const int cx = int(std::floor(c.x / kCell)), cz = int(std::floor(c.z / kCell));
+            for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) { cell_prefetch(cx + dx, cz + dz); g_cells[{ cx + dx, cz + dz }].wall = true; }
+        }
         if (log_on()) log::infof("[tyres] feet put on the ground as drawn: %d stacks moved, by up to %.2f m; the drawn ground and the car's differ by up to %.2f m under them", moved, double(worst), double(worst_car));
     }
 
     const glm::vec3 eye = E.player_.eye_position();
     g_eye = eye;
 
-    // ---- the ground's patches: worked out ahead for the walls near the eye; let go when unused for 20 s
+    // ---- the ground's patches: those wanted before their heights were there, made now that they are
+    if (phys) for (auto& kv : g_cells) {
+        Cell& C = kv.second;
+        if (!C.want || C.body || !cell_ready(C)) continue;
+        C.body = phys->add_ground_patch(C.h.get().data(), kPatchN, cell_origin(kv.first.first, kv.first.second), 1.0f);
+        C.want = false;
+    }
+    // ---- worked out ahead for the walls near the eye; let go when unused for 20 s (a wall's own cells are kept)
     if (static float pf = 0.0f; (pf -= dt) <= 0.0f) {
         pf = 1.0f;
         for (const Wall& W : g_walls) {
@@ -636,7 +666,7 @@ void VulkanEngine::RoadBreakState::tyres_tick(VulkanEngine& E, float dt) {
             const glm::vec2 m = cell_origin(it->first.first, it->first.second) + glm::vec2(0.5f * float(kPatchN));
             const bool close_by = glm::distance(m, glm::vec2(eye.x, eye.z)) < kPrefetch + 60.0f;
             if (C.body && C.idle > 20.0f && phys) { phys->remove_body(C.body); C.body = 0; }
-            if (!C.body && !close_by && C.h.valid() && C.h.wait_for(std::chrono::seconds(0)) == std::future_status::ready) { it = g_cells.erase(it); continue; }
+            if (!C.body && !C.wall && !C.want && !close_by && cell_ready(C)) { it = g_cells.erase(it); continue; }
             ++it;
         }
     }

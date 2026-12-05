@@ -131,6 +131,7 @@ public:
     float steer() const { return steer_; }
     float rpm() const { return rpm_; }
     int   gear() const { return gear_; }
+    bool  shifting() const { return shift_t_ >= 0.0f; }      // a change of gear under way (the clutch out or coming in: engine/traction.h)
     bool  asleep() const { return asleep_; }
     // the shell's points (relative to origin()): never the hidden core points (Params::core_roll)
     std::vector<glm::vec3> nodes() const { return std::vector<glm::vec3>(x_.begin(), x_.begin() + std::ptrdiff_t(ns_)); }

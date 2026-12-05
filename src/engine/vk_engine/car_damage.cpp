@@ -423,6 +423,16 @@ void VulkanEngine::car_damage_tick(float dt) {
             const auto mit = X.models.find(J.dir);
             const glm::vec3 slo = mit != X.models.end() ? mit->second->shape.lo : glm::vec3(-0.9f, 0.2f, -2.2f);
             const glm::vec3 shi = mit != X.models.end() ? mit->second->shape.hi : glm::vec3(0.9f, 1.4f, 2.2f);
+            // ONE CRASH, ONE BLOW (2026-12-05 review). A wall met head-on is three or four fresh contacts across the
+            // nose in one step, and one more at a corner a step later; each was dealt as a blow of its own at the whole
+            // speed (a jeep into a wall at 60: four blows, the cage bent 0.49 m). The rounds tuned the pieces on one blow
+            // at the closing speed plus the cage's overload (tests/test_car_hits.cpp "what a hit costs the pieces"). So
+            // a step's blows are one, dealt where they landed (weighted by how hard), and for 0.3 s after it (one crash is
+            // several steps) a contact is dealt only when it came in harder than that blow.
+            X.dealt_t -= dt;
+            struct Dealt { glm::vec3 p{0.0f}, n{0.0f}; float w = 0.0f, closing = 0.0f, slide = 0.0f; bool floor = false; } best;
+            glm::vec3 p_sum(0.0f); float w_sum = 0.0f;
+            thread_local std::vector<Dealt> blows; blows.clear();
             for (const auto& c : X.contacts) {
                 // (a blow between two cars is cars_collide's to deal, both sides, by the speed they met
                 //  at: what the physics sees is what is left after that blow's push - jeep.cpp)
@@ -432,10 +442,30 @@ void VulkanEngine::car_damage_tick(float dt) {
                         log::infof("[landing] %s: the body met something at (%.2f, %.2f, %.2f) of the car, from (%.2f, %.2f, %.2f), %.1f m/s in, %.1f along -> dealt %.1f m/s%s", J.dir.c_str(),
                                    double((Rt * (c.point - org)).x), double((Rt * (c.point - org)).y), double((Rt * (c.point - org)).z), double((Rt * -c.normal).x), double((Rt * -c.normal).y), double((Rt * -c.normal).z),
                                    double(c.closing), double(c.slide), double(b.closing), b.floor ? " (the floor)" : "");
-                    if (b.closing > 1.0f) X.hit(J, c.point, c.normal, b.closing, b.slide, b.floor ? "struck from below" : "struck");
+                    if (b.closing > 1.0f) {
+                        if (b.closing > best.closing) { best.p = c.point; best.n = c.normal; best.closing = b.closing; best.slide = b.slide; best.floor = b.floor; }
+                        if (blows.size() < 64) blows.push_back({ c.point, c.normal, b.closing, 0.0f, 0.0f, false });
+                    }
                     else if (c.slide > 1.2f && (!scrape || c.slide > scrape->slide)) scrape = &c;
                 }
                 else if (c.slide > 1.2f && (!scrape || c.slide > scrape->slide)) scrape = &c;
+            }
+            for (const Dealt& d : blows) if (glm::dot(d.n, best.n) > 0.7f) { p_sum += d.p * d.w; w_sum += d.w; }      // (the same face: not the floor with the nose)
+            if (best.closing > 1.0f && (X.dealt_t <= 0.0f || best.closing > X.dealt_v)) {
+                // (on the body's outline, as the blow known by the speed it lost below: the cage's nodes, where the contacts
+                //  are, sit 0.25 m inside a jeep's bumper - dealt there, the blow that tore the bumper off only marked it)
+                glm::vec3 lp = Rt * (p_sum / w_sum - org);
+                const glm::vec3 d = Rt * best.n;      // (toward what it struck)
+                float hx, z0, z1; J.body_box(hx, z0, z1);
+                // (and at the bumper line, 0.6 m, as that blow and the rounds' table: the cage's lowest nodes in front are
+                //  0.85 m up, and a jeep struck there at 60 km/h kept its bumper - tests/test_car_hits.cpp "a wall's blow
+                //  where the game deals it". Only for what reaches down to the body's lower half: not a truck's bed.)
+                const bool side_blow = std::abs(d.y) < 0.5f;
+                if (side_blow && lp.y < 1.0f) lp.y = std::min(lp.y, 0.6f);
+                if (std::abs(d.z) >= std::abs(d.x) && std::abs(d.z) >= std::abs(d.y)) lp.z = d.z < 0.0f ? std::min(lp.z, z0) : std::max(lp.z, z1);
+                else if (std::abs(d.x) >= std::abs(d.y)) lp.x = d.x < 0.0f ? std::min(lp.x, -hx) : std::max(lp.x, hx);
+                X.hit(J, glm::vec3(vs.body * glm::vec4(lp, 1.0f)), best.n, best.closing, best.slide, best.floor ? "struck from below" : "struck");
+                X.dealt_t = 0.3f; X.dealt_v = best.closing;
             }
             if (auto* C = X.car(J, false)) C->scrape_t -= dt;
             // THE DRIVEN CAR'S OWN BLOWS (2026-12-03). A car driven by its cage is stopped by the cage's own contacts,

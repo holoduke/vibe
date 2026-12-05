@@ -112,10 +112,11 @@ void world_to_ents(const World& w, std::vector<Ent>& out) {
         out.push_back(e);
     }
     // the doors: the wish and the opening in one byte, the count of tries at a locked one in a second
-    for (size_t k = 0; k < w.doors.size() && k < size_t(kIdMax); ++k) {
+    for (size_t k = 0; k < w.doors.size(); ++k) {
         const DoorEnt& d = w.doors[k];
+        if (d.key >= kIdMax) continue;      // (keyed by name: world.h unique_name_ids)
         Ent e;
-        e.cls = Cls::Door; e.id = uint16_t(k); e.has_dyn = false; e.at = d.mid; e.sub = door::big(d.def) ? 1 : 0;
+        e.cls = Cls::Door; e.id = d.key; e.has_dyn = false; e.at = d.mid; e.sub = door::big(d.def) ? 1 : 0;
         e.slow_n = 2; e.slow[0] = door::pack(d.st); e.slow[1] = d.st.rattle;
         out.push_back(e);
     }
@@ -172,8 +173,9 @@ void show(World& w, const Replica& rep, double now_ms, float dt) {
     // the doors: each leaf moves here toward what the host says of it (a door never told stays as it was)
     rep.sample(now_ms, Cls::Door, sh);
     for (const Shown& s : sh) {
-        if (s.slow_n != 2 || s.id >= w.doors.size()) continue;
-        DoorEnt& d = w.doors[s.id];
+        const int k = s.slow_n == 2 ? w.door_of(s.id) : -1;      // (by its key, not its place in the list)
+        if (k < 0) continue;
+        DoorEnt& d = w.doors[size_t(k)];
         uint8_t want = 0; float open = 0.0f;
         door::unpack(s.slow[0], want, open);
         door::follow(d.def, d.st, want, open, dt);

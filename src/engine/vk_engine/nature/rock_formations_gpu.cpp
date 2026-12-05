@@ -40,7 +40,6 @@ namespace {
 constexpr float kIn[3]  = { 55.0f, 170.0f, 900.0f };     // a level is taken within this distance ...
 constexpr float kOut[3] = { 66.0f, 195.0f, 1000.0f };    // ... and kept to this
 constexpr uint32_t kIdleFrames = 900;                    // an unused level is given back after this
-constexpr float kBodyReach = 70.0f;                      // formations this near the player stand in the physics world
 constexpr float kWalkReach = 14.0f;                      // ... and this near, the walker's triangles
 constexpr float kWalkAhead = 48.0f;                      // ... which are made on a worker from this far out
 
@@ -314,7 +313,7 @@ void VulkanEngine::rockf_poll() {
         }
         // THE PHYSICS' ROCKS (2026-12-01): every placement goes into the static world's cells (physics_world.h
         // static_set_meshes) - a body per 128 m cell where something needs it, not a body per formation.
-        if (physics_ && !static_cells::old_way()) {
+        if (physics_) {
             std::vector<PhysicsWorld::StaticMesh> sm;
             sm.reserve(R.all.size());
             for (const rockf::Inst& in : R.all)
@@ -446,7 +445,6 @@ void VulkanEngine::rockf_poll() {
     // the player has moved a few metres (or a piece's physics mesh has come in).
     const glm::vec3 pp = player_.position;
     bool pending = false;
-    constexpr uint32_t kNoBody = UINT32_MAX;     // (a piece whose physics shape failed for good: not asked again every frame)
     for (const auto& kv : R.bodies) if (kv.second == 0) { pending = true; break; }
     // (the walker's triangles made ahead on a worker have come in: taken, and the near list made again)
     if (R.walk_job.valid() && R.walk_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -471,20 +469,6 @@ void VulkanEngine::rockf_poll() {
             float d = std::sqrt(dx * dx + dz * dz);
             if (in.piece < 0 || rockf::no_collider(in)) d = 1e9f;                  // (the shore kit's small cobbles and sticks: walked over, not into)
             const int key = int(i);
-            // physics bodies (the car, crates): within kBodyReach, given back beyond 1.5 x
-            if (physics_ && static_cells::old_way()) {          // (VIBE_STATIC_BODIES_OLD: a body per formation; else the cells above)
-                auto b = R.bodies.find(key);
-                if (d < kBodyReach) {
-                    if (b == R.bodies.end()) b = R.bodies.emplace(key, 0u).first;
-                    if (b->second == 0) {
-                        b->second = physics_->add_mesh_instance(in.piece, in.pos, in.yaw, in.scale, in.tilt);
-                        if (b->second == 0 && physics_->mesh_piece_failed(in.piece)) b->second = kNoBody;
-                    }
-                } else if (b != R.bodies.end() && d > 1.5f * kBodyReach) {
-                    if (b->second && b->second != kNoBody) physics_->remove_mesh_instance(b->second);
-                    R.bodies.erase(b);
-                }
-            }
             // the walker's triangles: within kWalkReach, freed beyond 2 x
             auto w = R.walk.find(key);
             if (d < kWalkReach) {

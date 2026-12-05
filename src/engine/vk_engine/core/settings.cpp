@@ -9,6 +9,7 @@
 #include "engine/vk_engine/state/dlss.h"
 #include "engine/globe.h"
 #include "engine/vk_pipelines.h"
+#include "engine/settings_migrate.h"
 
 #include <algorithm>
 #include <array>
@@ -813,6 +814,7 @@ void VulkanEngine::save_settings() const {
             }
             ~PlaceSwap() { e->player_.position = keep; }
         } place_swap(const_cast<VulkanEngine*>(this));
+        f << "settings_version = " << settings_migrate::kVersion << "\n";      // (engine/settings_migrate.h)
         visit_settings(*this, [&](const char* key, const auto& v) {
             f << key << " = ";
             write_value(f, v);
@@ -848,6 +850,8 @@ void VulkanEngine::load_settings() {
     }
     // Transient state that older cfgs may still carry: never restored.
     kv.erase("terrain_edit_mode");
+    // Defaults changed since the file was written: the new one holds (engine/settings_migrate.h)
+    if (const int fv = settings_migrate::apply(kv); fv < settings_migrate::kVersion) log::infof("settings: file of version %d, now %d - changed defaults applied", fv, settings_migrate::kVersion);
     int loaded = 0;
     visit_settings(*this, [&](const char* key, auto& v) {
         auto it = kv.find(key);

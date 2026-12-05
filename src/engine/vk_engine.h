@@ -57,6 +57,7 @@ namespace vibe::anim { struct AnimationSet; class CharacterAnimator; struct Char
 #include <functional>
 namespace vibe {
 namespace tricol { struct Mesh; }   // (game/tri_collision.h)
+namespace join_state { struct Extra; }   // (engine/net/join_state.h)
 enum class HudMode : int;          // (vk_engine/hud_mode.h)
 struct HudSet;
 struct GlobeChartRef { globe::Chart c; };
@@ -2281,6 +2282,8 @@ private:
     void rbreak_blast(glm::vec3 pos, float radius);                         // a blast throws down what stands near it (fx.cpp spawn_explosion)
     void rbreak_parts(std::vector<const CastleMeshGpu*>& out) const;        // the loose pieces, drawn and traced (castle_mesh.cpp mesh_parts_now)
     void rbreak_told(uint32_t to, const float* a, const float* b, float v, uint32_t from);      // another machine's Event PropBreak (multiplayer.cpp)
+    void rbreak_join_collect(join_state::Extra& x) const;      // what fell or went dark this session, for a late joiner (multiplayer.cpp)
+    void rbreak_join_apply(const join_state::Extra& x);         // (a late joiner: the host's word of it)
     void rbreak_destroy();
     void hw_chunk_remake(int id);                                           // a roadside chunk made (again): highway_furniture.cpp
     // Breakable glass and the weapons' lenses (glass.cpp; its state is private to it:
@@ -2650,6 +2653,8 @@ private:
                      const std::function<void(glm::vec3, float, float, glm::vec3)>& pt, float now);      // (fx.cpp) tracers, smoke
     void      air_hud();                                                    // (pilot_hud) weapons, warnings, the red flash
     void      air_net_event(const net::Event& e);                           // (multiplayer.cpp)
+    void      air_join_collect(join_state::Extra& x) const;            // the AA vehicles destroyed, the aircraft's damage, for a late joiner (multiplayer.cpp)
+    void      air_join_apply(const join_state::Extra& x);
     bool      air_aa_target(const SpacejetFlight& f, bool missile) const;    // (aa.cpp) may the AA fire at this players' aircraft
     bool      air_aa_off(const AaVehicle& v) const;                          // (aa.cpp) this AA vehicle was destroyed
     bool      air_round_hit(SpacejetFlight& f, glm::vec3 a, glm::vec3 b);    // (aa.cpp) an AA round's way against a players' aircraft

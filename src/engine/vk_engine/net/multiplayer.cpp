@@ -13,6 +13,7 @@
 #include "engine/vk_engine/state/jeep.h"      // (the cars' keys: a passenger's car by its key)
 #include "engine/net/net.h"
 #include "engine/net/net_anim.h"
+#include "engine/net/join_state.h"
 #include "anim/anim_lod.h"
 #include "engine/audio.h"
 #include "engine/world_sound.h"
@@ -69,7 +70,12 @@ void VulkanEngine::mp_update(float dt) {
     //  dug here when this eye comes near, one a frame)
     {
         std::vector<uint8_t> j;
-        while (net_->take_join_state(j)) srv_join_take(j.data(), j.size());
+        while (net_->take_join_state(j)) {
+            const size_t used = srv_join_take(j.data(), j.size());
+            join_state::Extra x;      // (what else the session changed for good: engine/net/join_state.h)
+            if (used > 0 && join_state::read(j.data() + used, j.size() - used, x)) { rbreak_join_apply(x); air_join_apply(x); }
+            else if (used > 0) log::warnf("[net] joined late: the rest of the host's word (%zu bytes) not understood", j.size() - used);
+        }
         glm::vec3 cp; float cs = 0.0f;
         if (globe::current().home && srv_crater_due(player_.eye_position(), cp, cs)) make_crater(cp, cs);
     }
@@ -151,7 +157,7 @@ void VulkanEngine::mp_update(float dt) {
         } else if (e.kind == net::Event::Juke) {
             if (e.from != net_->id() && e.v >= 0.0f && e.v < 64.0f) juke_told(e.to, int(e.v));
         } else if (e.kind == net::Event::Door) {
-            if (net_->role() == net::Role::Host) srv().use_door(size_t(e.to));       // (a client pressed the key at a door: doors.cpp)
+            if (net_->role() == net::Role::Host) { const int k = e.to < 0x10000u ? srv_world().door_of(uint16_t(e.to)) : -1; if (k >= 0) srv().use_door(size_t(k)); }       // (a client pressed the key at a door: doors.cpp - by its key)
         } else if (e.kind == net::Event::SharkHit) {
             if (net_->role() == net::Role::Host && e.v > 0.0f && e.v <= 60.0f) sharks_hit_told(e.to, glm::vec3(e.a[0], e.a[1], e.a[2]), e.v);
         } else if (e.kind == net::Event::Crater) {
@@ -236,7 +242,13 @@ void VulkanEngine::mp_update(float dt) {
             av->fresh_pose = true;
             mp_feed(net_->name_of(p.id) + " joined");
             // (what he has missed: the session's craters - server_world.cpp)
-            if (net_->role() == net::Role::Host) { std::vector<uint8_t> j; srv_join_bytes(j); net_->send_join_state(p.id, j.data(), j.size()); }
+            if (net_->role() == net::Role::Host) {
+                std::vector<uint8_t> j; srv_join_bytes(j);
+                join_state::Extra x; air_join_collect(x); rbreak_join_collect(x);      // (and what fell, the AA destroyed, the aircraft's damage)
+                const size_t told = join_state::write(x, j, j.size() < net::Session::kMaxJoinBytes ? net::Session::kMaxJoinBytes - j.size() : 0);
+                if (told < x.props.size()) log::warnf("[net] %zu of %zu fallen roadside things told to the late joiner (the block is full)", told, x.props.size());
+                net_->send_join_state(p.id, j.data(), j.size());
+            }
         }
         av->st = p.state;
         // (the car they ride in: by its key - net_state.h car_index_for; the sender's number is a hint. No car here

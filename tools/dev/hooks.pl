@@ -9,28 +9,47 @@
 # Per hook: the files that read it (the one with the most reads first) and what the code says about
 # it - the comment on the first line that reads it, else a comment line just above that names it. So: say what
 # a hook does in a comment ON the line that reads it, and the table has it.
-use strict; use warnings; use File::Find; use File::Basename;
+#
+# ONLY COMMITTED OR STAGED CODE MAKES A ROW (2026-12-05): the files are git's (`git ls-files src`) and a file that
+# differs from the index is read as it is in the index (`git show :<file>`). The tree is shared: a table written while
+# another session had hooks in uncommitted code named them, and the test failed in every clean checkout. A hook that
+# is only in uncommitted code (a changed or untracked file) still gets its row, its file marked "(not committed yet)";
+# tests/test_hooks.cpp does not count such a row as "read nowhere".
+use strict; use warnings; use File::Basename;
 my $root = dirname(__FILE__) . "/../.."; chdir $root or die "no project root";
 my $check = grep { $_ eq "--check" } @ARGV;
-my (%files, %what);
-my @src; find({ wanted => sub { push @src, $File::Find::name if /\.(cpp|h|hpp|inl)$/ }, no_chdir => 1 }, "src");
-for my $f (sort @src) {
-  open my $fh, "<:raw", $f or next; my @l = <$fh>; close $fh;
+my (%files, %what, %pending);
+my $want = qr/\.(cpp|h|hpp|inl)$/;
+my @tracked = grep { /$want/ } split /\0/, `git ls-files -z -- src`;
+my %changed = map { $_ => 1 } split /\0/, `git diff -z --name-only -- src`;
+my @untracked = grep { /$want/ } split /\0/, `git ls-files -z --others --exclude-standard -- src`;
+die "hooks.pl: git found no files under src/" unless @tracked;
+sub lines_of { my ($f, $index) = @_; my @l;
+  if ($index) { open my $p, "-|:raw", "git", "show", ":$f" or return (); @l = <$p>; close $p; }
+  else { open my $fh, "<:raw", $f or return (); @l = <$fh>; close $fh; }
+  return @l; }
+sub scan { my ($f, $l, $into) = @_;
   (my $short = $f) =~ s{^src/}{};
-  for my $i (0 .. $#l) {
-    my $line = $l[$i];
+  for my $i (0 .. $#$l) {
+    my $line = $l->[$i];
     while ($line =~ /"(VIBE_[A-Z0-9_]+)"/g) {
-      my $n = $1; $files{$n}{$short}++;
+      my $n = $1; $into->{$n}{$short}++;
       next if defined $what{$n} && $what{$n} ne "";
       my $w = "";
       if ($line =~ m{//\s*(.+?)\s*$}) { $w = $1; }
-      elsif ($i > 0 && $l[$i-1] =~ m{^\s*//\s*(.*\b$n\b.*?)\s*$}) { $w = $1; }
+      elsif ($i > 0 && $l->[$i-1] =~ m{^\s*//\s*(.*\b$n\b.*?)\s*$}) { $w = $1; }
       $w =~ s/[\r\n]//g; $w =~ s/\|/\//g; $w =~ s/^\((.*)\)$/$1/;
       $w = substr($w, 0, 157) . "..." if length($w) > 160;
       $what{$n} = $w;
     }
   }
 }
+for my $f (sort @tracked) { my @l = lines_of($f, $changed{$f}); scan($f, \@l, \%files); }
+# (what only the uncommitted code reads: a row marked so, never a row of the committed table)
+my %work; my %what_committed = %what;
+for my $f (sort(@untracked, grep { $changed{$_} } @tracked)) { my @l = lines_of($f, 0); scan($f, \@l, \%work); }
+for my $n (keys %work) { next if $files{$n}; $files{$n} = $work{$n}; $pending{$n} = 1; }
+for my $n (keys %what) { $what{$n} = $what_committed{$n} // "" unless $pending{$n}; }
 my %told;      # the first section of docs/ARCHITECTURE.md that names the hook
 if (open my $fh, "<:raw", "docs/ARCHITECTURE.md") {
   my $head = "";
@@ -50,6 +69,7 @@ my $out = "# The `VIBE_*` environment hooks\n\n"
 for my $n (sort keys %files) {
   my @f = sort { $files{$n}{$b} <=> $files{$n}{$a} || $a cmp $b } keys %{ $files{$n} };
   my $fl = join(", ", map { "`$_`" } @f[0 .. ($#f > 2 ? 2 : $#f)]); $fl .= " +" . (@f - 3) if @f > 3;
+  $fl = "(not committed yet) $fl" if $pending{$n};
   $out .= "| `$n` | $fl | " . ($what{$n} // "") . " | " . ($told{$n} // "") . " |\n";
 }
 if ($check) {

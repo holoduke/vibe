@@ -49,6 +49,7 @@
 #include "engine/log.h"
 #include "engine/net/net.h"
 #include "engine/net/net_state.h"
+#include "engine/net/join_state.h"
 #include "engine/physics_world.h"
 #include "engine/highway.h"
 
@@ -1130,6 +1131,40 @@ void VulkanEngine::rbreak_told(uint32_t to, const float* a, const float* b, floa
         return;
     }
     RoadBreakState::fall(*this, t.id, t.v, t.spin, t.why, false, "told by another machine");
+}
+
+// A LATE JOINER (2026-12-05 review; engine/net/join_state.h, protocol 39): every Event PropBreak of the session was
+// before he came, so the host tells him what fell (and where it lies) and which lamps went dark.
+void VulkanEngine::rbreak_join_collect(join_state::Extra& x) const {
+    prop_break::session().each([&](uint32_t id, const prop_break::State& st) {
+        const uint8_t s = uint8_t(prop_break::source_of(id));
+        if (s < 1 || s > 7 || (st.phase != prop_break::Phase::Fallen && !st.dark)) return;      // (the tyre walls are the host's: tyre_walls.cpp)
+        join_state::Prop p; p.id = id; p.fallen = st.phase == prop_break::Phase::Fallen; p.dark = st.dark;
+        p.rest_known = p.fallen && st.rest_known; p.p = st.rest_p; p.q = st.rest_q;
+        x.props.push_back(p);
+    });
+}
+void VulkanEngine::rbreak_join_apply(const join_state::Extra& x) {
+    if (off() || x.props.empty()) return;
+    if (!rbreak_) rbreak_ = new RoadBreakState();
+    RoadBreakState& R = *rbreak_;
+    size_t fell = 0, dark = 0;
+    for (const join_state::Prop& p : x.props) {
+        const uint8_t s = uint8_t(prop_break::source_of(p.id));
+        if (s < 1 || s > 7) continue;
+        const int ch = roadside::road_chunk_of(p.id);
+        if (p.fallen) {
+            // (as one told far away: noted, its box out of the way, brought back lying where the host has it)
+            if (p.rest_known && std::isfinite(p.p.x + p.p.y + p.p.z)) prop_break::session().rest(p.id, p.p, p.q);
+            if (prop_break::session().fall(p.id)) { ++fell; if (ch >= 0) R.remake.push_back(ch); }
+            walk_box_off(world_.aabbs, p.id, physics_.get());
+            if (roadside::is_track(p.id)) for (JeepState* c : jeep_all_) if (c) c->obst_sig = ~size_t(0);
+        } else if (p.dark) {
+            prop_break::State& st = prop_break::session().at(p.id);
+            if (!st.dark) { st.dark = true; ++dark; if (ch >= 0) R.remake.push_back(ch); }
+        }
+    }
+    log::infof("[roadside] joined late: %zu things fallen and %zu lamps dark in this session, as the host has them", fell, dark);
 }
 
 }  // namespace vibe

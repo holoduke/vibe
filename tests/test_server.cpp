@@ -516,3 +516,21 @@ TEST_CASE("a car that drives past through every band never jumps on the client a
     CHECK(least_step > -0.05f);              // never backwards
     CHECK(stood < 130);                      // (only when it first appears, 900 m off: shown at its first state until the moment shown reaches it - 1.15 s)
 }
+
+TEST_CASE("doors on the wire: a key by name, unique, the same in any load order", "[net]") {
+    // (2026-12-05 review: a door was known by its place in the list - a building placed later on one machine shifted
+    //  every door after it. server/world.h unique_name_ids: name_id's 12 bits, the next free one where names meet.)
+    std::vector<std::string> names;
+    for (int h = 0; h < 40; ++h) for (int d = 0; d < 6; ++d) names.push_back("shoreside " + std::to_string(h) + " #" + std::to_string(d));
+    const std::vector<uint16_t> a = unique_name_ids(names);
+    std::vector<uint16_t> seen(a);
+    std::sort(seen.begin(), seen.end());
+    CHECK(std::adjacent_find(seen.begin(), seen.end()) == seen.end());      // (no two alike: 240 names in 4096 keys meet a few times)
+    for (uint16_t k : a) CHECK(k < uint16_t(kIdMax));
+    std::vector<std::string> rev(names.rbegin(), names.rend());
+    const std::vector<uint16_t> b = unique_name_ids(rev);
+    for (size_t i = 0; i < names.size(); ++i) CHECK(a[i] == b[names.size() - 1 - i]);      // (another order, the same keys)
+    int moved = 0;
+    for (size_t i = 0; i < names.size(); ++i) moved += a[i] != name_id(names[i]);
+    WARN(moved << " of " << names.size() << " names met another and took the next key");
+}

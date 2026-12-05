@@ -165,23 +165,24 @@ bool srv_crater_due(glm::vec3 eye, glm::vec3& pos, float& size) {
     return false;
 }
 
-// ---- what a late joiner has missed: 'J', 1, the craters (count; each: place in cm, size in cm) ----
+// ---- what a late joiner has missed: 'J', 2, the craters (count; each: place in cm, size in cm); then the engine's
+//      (engine/net/join_state.h: fallen roadside things, destroyed AA vehicles, the aircraft's damage - multiplayer.cpp) ----
 void srv_join_bytes(std::vector<uint8_t>& out) {
     const Glue& g = G();
     out.clear();
     server::Writer w(out);
-    w.u8('J'); w.u8(1);
+    w.u8('J'); w.u8(2);
     w.u16(uint32_t(g.holes.size()));
     for (const Hole& h : g.holes) {
         w.s24(server::q_cm(h.pos.x)); w.s24(server::q_cm(h.pos.y)); w.s24(server::q_cm(h.pos.z));
         w.u16(uint32_t(std::clamp(std::lround(h.size * 100.0f), 0L, 65535L)));
     }
 }
-void srv_join_take(const uint8_t* data, size_t n) {
+size_t srv_join_take(const uint8_t* data, size_t n) {
     server::Reader r(data, n);
-    if (r.u8() != 'J' || r.u8() != 1) return;
+    if (r.u8() != 'J' || r.u8() != 2) return 0;
     const uint32_t count = r.u16();
-    if (!r.ok() || count > kHolesKept || r.left() != size_t(count) * 11) return;
+    if (!r.ok() || count > kHolesKept || r.left() < size_t(count) * 11) return 0;
     for (uint32_t i = 0; i < count; ++i) {
         glm::vec3 p;
         p.x = server::cm_m(r.s24()); p.y = server::cm_m(r.s24()); p.z = server::cm_m(r.s24());
@@ -189,6 +190,7 @@ void srv_join_take(const uint8_t* data, size_t n) {
         srv_crater_told(p, size);
     }
     log::infof("[net] joined late: %u craters of this session told (dug when the eye comes near)", count);
+    return n - r.left();
 }
 
 std::string srv_audit() {

@@ -24,6 +24,7 @@
 #include "engine/vk_engine/internal.h"
 #include "anim/character_animator.h"
 #include "engine/loader.h"
+#include "engine/traction.h"
 #include "engine/mesh_lod.h"
 #include "engine/cpu_prof.h"
 #include "engine/vk_engine/hud_mode.h"
@@ -2096,11 +2097,11 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             slip = 0.0f;
             for (int w = 0; w < 4; ++w)
                 if (J.st.wheel_contact[w] && (w >= 2 ? J.tune.front_drive < 0.95f : J.tune.front_drive > 0.05f))
-                    slip = std::max(slip, (std::abs(J.st.wheel_spin[w]) * J.wheel_radius - std::abs(v_fwd)) / std::max(std::abs(v_fwd), 3.0f));
+                    slip = std::max(slip, traction::spin_slip(J.st.wheel_spin[w], J.wheel_radius, v_fwd));
         }
         // (2026-12-03: the muscle car has none worth the name - its wheels may spin twice as far before it eases, and it eases less)
         const bool loose = J.rear_lift > 0.0f && J.tune.front_drive < 0.05f;
-        float cut = (hand > 0.5f || donut_now || speed < 4.0f) ? 1.0f : glm::clamp(1.0f - (slip - (loose ? 0.50f : 0.22f)) * (loose ? 1.2f : 2.2f), loose ? 0.65f : 0.40f, 1.0f);      // (from a standstill the wheels may spin: that is how it gets away)
+        float cut = (hand > 0.5f || donut_now || speed < 4.0f) ? 1.0f : traction::cut_for(slip, loose ? 0.50f : 0.22f, loose ? 1.2f : 2.2f, loose ? 0.65f : 0.40f);      // (from a standstill the wheels may spin: that is how it gets away)
         // THE MUSCLE CAR'S RIGHT FOOT (2026-12-04, the owner: "the muscle car has no grip at all, it only spins.
         // you only hear the engine at full revs"). What it was: 640 Nm x 2.52 x 3.55 is 16 kN at the rear tyres,
         // which hold 8; under 4 m/s nothing eased the throttle at all, and above it only to 65 % - still more than
@@ -2122,6 +2123,8 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             foot = throttle > 0.05f ? std::min(1.0f, foot + dt / 0.45f) : 0.0f;
             if (forward > 0.0f && hand <= 0.5f && !donut_now) forward *= 0.30f + 0.70f * foot;
         }
+        // (THROUGH A CHANGE OF GEAR the control holds what it had: the drivetrain's spin jump is no wheelspin - engine/traction.h)
+        if (!old_tc) cut = traction::hold_through_shift(cut, J.tc, J.st.shifting);
         J.tc += (cut - J.tc) * std::min(1.0f, dt * (cut < J.tc ? 30.0f : 6.0f));
         if (forward > 0.0f) forward *= J.tc;
     }
@@ -2318,9 +2321,8 @@ void VulkanEngine::jeep_place(JeepState& J, const PhysicsWorld::VehicleState& pr
         }
         // THE HUB CARRIER: the wheel's place and axle (so it steers, and rides the suspension), the body's up -
         // no spin. A wheel that has come off takes its caliper along (car_wheel_m).
-        static const bool old_hub = std::getenv("VIBE_OLD_CALIPER") != nullptr;      // (as before: the caliper goes round with the wheel)
         const glm::mat4 hm = car_hub::carrier(m, B), hmp = car_hub::carrier(mp, J.body_prev);
-        for (size_t i = 0; i < J.n_wheel; ++i) { const bool hub = !old_hub && i < 32 && (J.wheel_hub >> i & 1u); place(at++, hub ? hm : m, hub ? hmp : mp); }
+        for (size_t i = 0; i < J.n_wheel; ++i) { const bool hub = i < 32 && (J.wheel_hub >> i & 1u); place(at++, hub ? hm : m, hub ? hmp : mp); }
     }
     J.steer_wheel += (J.st.steer - J.steer_wheel) * std::min(1.0f, dt * 12.0f);
     auto steer_m = [&](const glm::mat4& body, float a) {

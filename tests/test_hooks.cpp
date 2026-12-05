@@ -34,7 +34,7 @@ std::string list(const std::set<std::string>& a, const std::set<std::string>& b)
 
 TEST_CASE("hooks: docs/HOOKS.md names every VIBE_* hook the code reads, and no other", "[hooks]") {
     const std::filesystem::path root = VIBE_SOURCE_DIR;
-    std::set<std::string> in_code, in_table;
+    std::set<std::string> in_code, in_table, pending;
     for (const auto& e : std::filesystem::recursive_directory_iterator(root / "src")) {
         if (!e.is_regular_file()) continue;
         const std::string ext = e.path().extension().string();
@@ -46,11 +46,17 @@ TEST_CASE("hooks: docs/HOOKS.md names every VIBE_* hook the code reads, and no o
     {
         std::istringstream rows(slurp(root / "docs" / "HOOKS.md"));
         std::string row;
-        while (std::getline(rows, row)) if (row.rfind("| `VIBE_", 0) == 0) names_in(row.substr(0, row.find('`', 3) + 1), '`', '`', in_table);
+        while (std::getline(rows, row)) if (row.rfind("| `VIBE_", 0) == 0) {
+            names_in(row.substr(0, row.find('`', 3) + 1), '`', '`', in_table);
+            // (a row hooks.pl wrote for a hook only another session's uncommitted code reads: not "read nowhere" in a clean checkout)
+            if (row.find("| (not committed yet) ") != std::string::npos) names_in(row.substr(0, row.find('`', 3) + 1), '`', '`', pending);
+        }
     }
     // (as two short lists, so a failure names the hooks and nothing else; both: `perl tools/dev/hooks.pl`)
     const std::string read_in_the_code_but_not_in_the_table = list(in_code, in_table);
-    const std::string in_the_table_but_read_nowhere = list(in_table, in_code);
+    std::set<std::string> committed_rows;
+    for (const std::string& n : in_table) if (!pending.count(n)) committed_rows.insert(n);
+    const std::string in_the_table_but_read_nowhere = list(committed_rows, in_code);
     INFO("THE FIX: run `perl tools/dev/hooks.pl` in the project root and commit docs/HOOKS.md with your change");
     CHECK(read_in_the_code_but_not_in_the_table == "");
     CHECK(in_the_table_but_read_nowhere == "");

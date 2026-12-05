@@ -67,6 +67,8 @@ void VulkanEngine::init_regions() {
     {   // (2026-12-04: the crater list of earlier sessions is no more - a fresh start has no craters)
         std::error_code ec;
         if (std::filesystem::remove(S.store.cache_dir + "/craters.txt", ec)) log::infof("[regions] %s/craters.txt of an earlier version removed: craters are the session's now", S.store.cache_dir.c_str());
+        // (... and the holes those versions stamped into the cached tiles: the cache moved aside once - region_tile.h upgrade_cache)
+        if (S.store.upgrade_cache()) log::infof("[regions] %s of an earlier version moved to %s.before_v%d: it held craters of old sessions", S.store.cache_dir.c_str(), S.store.cache_dir.c_str(), region::Store::kCacheVersion);
     }
 
     // The tiles: 16-bit signed, a layer a slot. (Made even when the system is off: the terrain

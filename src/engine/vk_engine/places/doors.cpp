@@ -249,6 +249,12 @@ void VulkanEngine::wdoor_tick(float dt) {
             if (n) log::infof("[doors] Shoreside: %d doors", n);
             total += n;
         }
+        {   // (the keys on the wire: by name - server/world.h unique_name_ids)
+            std::vector<std::string> names; names.reserve(W.doors.size());
+            for (const auto& D : W.doors) names.push_back(D.name);
+            const std::vector<uint16_t> keys = server::unique_name_ids(names);
+            for (size_t k = 0; k < keys.size() && k < SW.doors.size(); ++k) SW.doors[k].key = keys[k];
+        }
         log::infof("[doors] %d doors of %zu designs (%zu triangles in the kit)", total, W.designs.size() / 2, tris);
         if (std::getenv("VIBE_LOG_DOORS"))
             for (size_t k = 0; k < W.doors.size(); ++k) {
@@ -376,7 +382,7 @@ bool VulkanEngine::wdoor_use() {
     const size_t k = size_t(W.look);
     const bool locked = (W.doors[k].def.flags & door::kLocked) != 0;
     if (net_ && net_->role() == net::Role::Client) {
-        net::Event e{}; e.kind = net::Event::Door; e.from = net_->id(); e.to = uint32_t(k);
+        net::Event e{}; e.kind = net::Event::Door; e.from = net_->id(); e.to = k < srv_world().doors.size() ? srv_world().doors[k].key : 0xFFFFu;      // (by its key: world.h)
         net_->send_event(e);
     } else srv().use_door(k);
     if (locked) { W.said = 1; W.said_t = W.t; }

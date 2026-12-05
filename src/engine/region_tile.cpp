@@ -194,6 +194,26 @@ bool Store::load_tile(sector::Id tile, Tile& out) const {
     return false;
 }
 
+bool Store::upgrade_cache() const {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const std::string mark = cache_dir + "/cache_version.txt";
+    int have = 0;
+    { std::ifstream f(mark); if (f) f >> have; }
+    if (have >= kCacheVersion) return false;
+    bool moved = false;
+    if (fs::exists(cache_dir, ec) && !fs::is_empty(cache_dir, ec)) {
+        const std::string aside = cache_dir + ".before_v" + std::to_string(kCacheVersion);
+        fs::remove_all(aside, ec);
+        ec.clear();
+        fs::rename(cache_dir, aside, ec);
+        moved = !ec;
+    }
+    fs::create_directories(cache_dir, ec);
+    std::ofstream(mark, std::ios::trunc) << kCacheVersion << "\n";
+    return moved;
+}
+
 bool Store::has_tile(sector::Id tile) const {
     {
         std::lock_guard<std::mutex> lk(session->m);

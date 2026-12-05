@@ -42,6 +42,6 @@ void srv_crater_told(glm::vec3 pos, float size);       // another machine dug on
 bool srv_crater_due(glm::vec3 eye, glm::vec3& pos, float& size);      // one that was told and is near now (it counts as dug)
 // What somebody who joins late has missed (host: the bytes for him; client: taken in).
 void srv_join_bytes(std::vector<uint8_t>& out);
-void srv_join_take(const uint8_t* data, size_t n);
+size_t srv_join_take(const uint8_t* data, size_t n);      // the bytes it read (the craters); what follows is the engine's (engine/net/join_state.h)
 
 }  // namespace vibe

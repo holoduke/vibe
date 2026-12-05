@@ -2485,7 +2485,7 @@ bool PhysicsWorld::vehicle_state(VehicleState& s) const {
             const auto& W = C.wheel(i);
             s.wheel[i] = W.xf; s.wheel_contact[i] = W.contact; s.wheel_spin[i] = W.spin; s.wheel_slip[i] = W.slip; s.suspension[i] = W.len;
         }
-        s.steer = C.steer(); s.rpm = C.rpm(); s.gear = C.gear(); s.active = !C.asleep();
+        s.steer = C.steer(); s.rpm = C.rpm(); s.gear = C.gear(); s.shifting = C.shifting(); s.active = !C.asleep();
         s.flex = C.flex();
         return true;
     }
