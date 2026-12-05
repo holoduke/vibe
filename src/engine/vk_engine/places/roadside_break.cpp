@@ -40,6 +40,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/roadside_break.h"
+#include "engine/tyre_wall.h"
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/vk_engine/state/car_damage.h"
 #include "engine/gpu_particles.h"
@@ -292,6 +293,7 @@ void VulkanEngine::RoadBreakState::piece_mesh(Piece& P, std::vector<game::LevelM
 }
 
 void VulkanEngine::rbreak_destroy() {
+    RoadBreakState::tyres_destroy(*this);          // (the race track's tyre walls: tyre_walls.cpp)
     if (!rbreak_) return;
     for (auto& P : rbreak_->pieces) {
         if (physics_ && P.body) physics_->remove_body(P.body);
@@ -304,6 +306,7 @@ void VulkanEngine::rbreak_destroy() {
 }
 
 void VulkanEngine::rbreak_parts(std::vector<const CastleMeshGpu*>& out) const {
+    RoadBreakState::tyres_parts(out);              // (the race track's tyre walls: tyre_walls.cpp)
     if (!rbreak_ || !globe::current().home) return;
     for (const auto& P : rbreak_->pieces) for (const CastleMeshGpu& g : P.parts) out.push_back(&g);
 }
@@ -378,6 +381,7 @@ void VulkanEngine::rbreak_tick(float dt) {
     if (off()) return;
     if (!rbreak_) rbreak_ = new RoadBreakState();
     RoadBreakState& R = *rbreak_;
+    RoadBreakState::tyres_tick(*this, dt);         // (the race track's tyre walls: tyre_walls.cpp)
     dt = std::clamp(dt, 0.0f, 0.1f);
     for (auto it = R.retired.begin(); it != R.retired.end();) {
         if (--it->first > 0) { ++it; continue; }
@@ -874,6 +878,7 @@ bool VulkanEngine::rbreak_bolt(glm::vec3 a, glm::vec3 seg, float& t_best, uint8_
     RoadBreakState& R = *rbreak_;
     const float len = glm::length(seg);
     if (len < 1e-5f) return false;
+    if (RoadBreakState::tyres_bolt(*this, a, seg, t_best, mat)) return true;      // (a tyre of the race track's walls: tyre_walls.cpp)
     // what is hit: thing, which part (0 post, 1 plate, 2 head, 3 a loose piece's box), where in its own frame
     // (the road's boxes the bolt was tested against first are thicker than the posts - a car's corner must not pass
     //  them between two steps: what is within 30 cm behind that is still this one's)
@@ -966,6 +971,7 @@ bool VulkanEngine::rbreak_bolt(glm::vec3 a, glm::vec3 seg, float& t_best, uint8_
 // A blast at `pos` of reach `radius`: what stands within it goes over, away from it - a lamp only close by.
 void VulkanEngine::rbreak_blast(glm::vec3 pos, float radius) {
     if (off() || !globe::current().home || radius <= 0.0f) return;
+    RoadBreakState::tyres_blast(*this, pos, radius);      // (the race track's tyre walls: tyre_walls.cpp)
     if (!rbreak_) rbreak_ = new RoadBreakState();
     RoadBreakState& R = *rbreak_;
     R.scratch.clear();
@@ -990,6 +996,7 @@ void VulkanEngine::rbreak_blast(glm::vec3 pos, float radius) {
 void VulkanEngine::rbreak_told(uint32_t to, const float* a, const float* b, float v, uint32_t from) {
     if (off()) return;
     if (net_ && from == net_->id()) return;
+    if (tyre_wall::is_tyre(to)) { RoadBreakState::tyres_told(*this, to, a, b, v, from); return; }      // (the tyre walls' word: tyre_walls.cpp)
     prop_break::Told t;
     if (!prop_break::unpack(to, a, b, v, t)) return;
     if (!rbreak_) rbreak_ = new RoadBreakState();

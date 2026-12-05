@@ -76,6 +76,7 @@ add_executable(vibe_tests
     test_station_music.cpp
     test_road_signs.cpp
     test_prop_break.cpp
+    test_tyre_wall.cpp
     test_asset_pack.cpp
     test_gpu_particles.cpp
     test_car_smoke.cpp

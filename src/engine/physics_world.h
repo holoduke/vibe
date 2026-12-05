@@ -255,6 +255,17 @@ public:
     // such a piece where the physics has none (beyond the home tile). Both are removed with remove_body.
     uint32_t add_debris_compound(const StaticBox* boxes, size_t n, glm::vec3 pos, glm::quat rot, float mass, glm::vec3 linvel, glm::vec3 angvel);
     uint32_t add_ground_patch(const float* heights, int n, glm::vec2 origin, float cell);
+    // THE TYRE WALLS (2026-12-05; engine/tyre_wall.h, vk_engine/places/tyre_walls.cpp): a stack of n tyres (n = 1:
+    // one) as one rubber body - n cylinders of radius r and half height hh one over another along its own y, its
+    // origin at the middle of its lowest face - each of `mass` kg with `inertia` (about its axis, about a
+    // diameter: a hollow tyre's, not a disc's). Linear-cast, gyroscopic force on (a rolling tyre stays up while
+    // it is fast). `awake` false: added asleep - it costs nothing until something touches it.
+    uint32_t add_tyre_stack(int n, float r, float hh, glm::vec3 foot, glm::quat rot, float mass, glm::vec2 inertia,
+                            float restitution, float friction, glm::vec3 v, glm::vec3 w, bool awake);
+    bool body_motion_h(BodyHandle h, glm::vec3& v, glm::vec3& w) const;              // velocity and spin
+    void set_body_motion_h(BodyHandle h, glm::vec3 v, glm::vec3 w);                   // (wakes it)
+    void set_body_pose_h(BodyHandle h, glm::vec3 origin, glm::quat rot, bool wake);   // put there (a correction)
+    void apply_impulse_at_h(BodyHandle h, glm::vec3 impulse, glm::vec3 at);           // at a point (world): it turns too
 
     struct RayHit {
         bool hit = false;

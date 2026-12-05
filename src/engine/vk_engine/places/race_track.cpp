@@ -17,6 +17,7 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/roadside_props.h"
+#include "engine/vk_engine/tyre_walls.h"
 #include "engine/prop_break.h"
 #include "engine/vk_engine/state/regions.h"
 #include "engine/race_track.h"
@@ -216,7 +217,14 @@ void VulkanEngine::place_race_track() {
         if (c.r < 30.0f) {                                      // (the hairpins and the tightest bends)
             const float s0 = c.s0 - 10.0f, s1 = c.s1 + 12.0f;
             walled.push_back(glm::vec2(s0, s1));
-            for (float s = s0; s <= s1; s += 2.4f) { glm::vec2 f; const glm::vec2 p = along_at(s, out * (verge + 2.2f), f); put(along, "tyres", p, f, true); ++walls; }
+            for (float s = s0; s <= s1; s += 2.4f) {
+                glm::vec2 f; const glm::vec2 p = along_at(s, out * (verge + 2.2f), f);
+                // (2026-12-05: loose stacks of real tyres that a car scatters - places/tyre_walls.cpp; VIBE_TYRES_OLD=1 or
+                //  VIBE_NO_BREAK=1: the kit's solid piece, merged, as before)
+                if (tyre_walls::off() || no_break) put(along, "tyres", p, f, true);
+                else tyre_walls::add(p, f, out, [](float x, float z, const void* c) { return (*static_cast<const decltype(ground)*>(c))(x, z); }, &ground, world_.aabbs);
+                ++walls;
+            }
         }
         if (c.r < 60.0f) {
             for (float back : { 45.0f, 80.0f }) {

@@ -41,6 +41,16 @@ struct VulkanEngine::RoadBreakState {
     static Piece* piece_of(RoadBreakState& R, uint32_t id, bool make);
     static void piece_mesh(Piece& P, std::vector<game::LevelMesh>& lms);
     static void fall(VulkanEngine& E, uint32_t id, glm::vec3 v, glm::vec3 spin, uint8_t why, bool tell, const char* what);
+
+    // THE TYRE WALLS (places/tyre_walls.cpp, engine/tyre_wall.h; their state is that file's): called from the
+    // rbreak_* calls of the same names.
+    struct Tyres;
+    static void tyres_tick(VulkanEngine& E, float dt);
+    static void tyres_parts(std::vector<const CastleMeshGpu*>& out);
+    static bool tyres_bolt(VulkanEngine& E, glm::vec3 a, glm::vec3 seg, float& t_best, uint8_t* mat);
+    static void tyres_blast(VulkanEngine& E, glm::vec3 pos, float radius);
+    static void tyres_told(VulkanEngine& E, uint32_t to, const float* a, const float* b, float v, uint32_t from);
+    static void tyres_destroy(VulkanEngine& E);
 };
 
 }  // namespace vibe

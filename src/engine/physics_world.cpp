@@ -2896,3 +2896,76 @@ uint32_t PhysicsWorld::add_ground_patch(const float* heights, int n, glm::vec2 o
 }
 
 }  // namespace vibe
+
+// ---- THE TYRE WALLS (2026-12-05; engine/tyre_wall.h, vk_engine/places/tyre_walls.cpp) ----
+namespace vibe {
+
+uint32_t PhysicsWorld::add_tyre_stack(int n, float r, float hh, glm::vec3 foot, glm::quat rot, float mass, glm::vec2 inertia,
+                                      float restitution, float friction, glm::vec3 v, glm::vec3 w, bool awake) {
+    if (n < 1 || !(mass > 0.0f) || !(r > 0.0f) || !(hh > 0.0f)) return 0;
+    JPH::StaticCompoundShapeSettings cs;
+    const float cr = std::min(0.035f, 0.5f * hh);          // (rounded shoulders)
+    for (int k = 0; k < n; ++k)
+        cs.AddShape(JPH::Vec3(0.0f, hh * float(2 * k + 1), 0.0f), JPH::Quat::sIdentity(), new JPH::CylinderShapeSettings(hh, r, cr));
+    JPH::ShapeSettings::ShapeResult sr = cs.Create();
+    if (sr.HasError()) { log::errorf("[jolt] a tyre stack: %s", sr.GetError().c_str()); return 0; }
+    JPH::BodyCreationSettings bcs(sr.Get(), JPH::RVec3(foot.x, foot.y, foot.z), JPH::Quat(rot.x, rot.y, rot.z, rot.w), JPH::EMotionType::Dynamic, Layers::MOVING);
+    // (the stack's mass and inertia about its middle: each tyre's own plus its distance from the middle)
+    const float yc = hh * float(n);
+    float off = 0.0f;
+    for (int k = 0; k < n; ++k) { const float d = hh * float(2 * k + 1) - yc; off += mass * d * d; }
+    bcs.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+    bcs.mMassPropertiesOverride.mMass = mass * float(n);
+    bcs.mMassPropertiesOverride.mInertia = JPH::Mat44::sScale(JPH::Vec3(inertia.y * float(n) + off, inertia.x * float(n), inertia.y * float(n) + off));
+    bcs.mMotionQuality = JPH::EMotionQuality::LinearCast;
+    bcs.mApplyGyroscopicForce = true;
+    bcs.mMaxAngularVelocity = 160.0f;          // (rolling at 20 m/s is 63 rad/s - Jolt's default would hold it to 47)
+    bcs.mLinearDamping = 0.02f; bcs.mAngularDamping = 0.06f;
+    bcs.mLinearVelocity = JPH::Vec3(v.x, v.y, v.z);
+    bcs.mAngularVelocity = JPH::Vec3(w.x, w.y, w.z);
+    bcs.mFriction = friction; bcs.mRestitution = restitution;
+    const JPH::BodyID bid = impl_->system.GetBodyInterface().CreateAndAddBody(bcs, awake ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+    if (bid.IsInvalid()) return 0;
+    const uint32_t id = impl_->next_id++;
+    impl_->ids.emplace(id, bid);
+    impl_->id_by_body_index[bid.GetIndex()] = id;
+    return id;
+}
+
+bool PhysicsWorld::body_motion_h(BodyHandle h, glm::vec3& v, glm::vec3& w) const {
+    if (h == 0) return false;
+    const JPH::BodyInterface& bi = impl_->system.GetBodyInterfaceNoLock();
+    const JPH::BodyID id(h);
+    if (!bi.IsAdded(id)) return false;
+    JPH::Vec3 lv, av;
+    bi.GetLinearAndAngularVelocity(id, lv, av);
+    v = glm::vec3(lv.GetX(), lv.GetY(), lv.GetZ()); w = glm::vec3(av.GetX(), av.GetY(), av.GetZ());
+    return true;
+}
+
+void PhysicsWorld::set_body_motion_h(BodyHandle h, glm::vec3 v, glm::vec3 w) {
+    if (h == 0) return;
+    JPH::BodyInterface& bi = impl_->system.GetBodyInterfaceNoLock();
+    const JPH::BodyID id(h);
+    if (!bi.IsAdded(id)) return;
+    bi.SetLinearAndAngularVelocity(id, JPH::Vec3(v.x, v.y, v.z), JPH::Vec3(w.x, w.y, w.z));
+}
+
+void PhysicsWorld::set_body_pose_h(BodyHandle h, glm::vec3 origin, glm::quat rot, bool wake) {
+    if (h == 0) return;
+    JPH::BodyInterface& bi = impl_->system.GetBodyInterfaceNoLock();
+    const JPH::BodyID id(h);
+    if (!bi.IsAdded(id)) return;
+    bi.SetPositionAndRotation(id, JPH::RVec3(origin.x, origin.y, origin.z), JPH::Quat(rot.x, rot.y, rot.z, rot.w).Normalized(),
+                              wake ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+}
+
+void PhysicsWorld::apply_impulse_at_h(BodyHandle h, glm::vec3 impulse, glm::vec3 at) {
+    if (h == 0) return;
+    JPH::BodyInterface& bi = impl_->system.GetBodyInterfaceNoLock();
+    const JPH::BodyID id(h);
+    if (!bi.IsAdded(id)) return;
+    bi.AddImpulse(id, JPH::Vec3(impulse.x, impulse.y, impulse.z), JPH::RVec3(at.x, at.y, at.z));
+}
+
+}  // namespace vibe
