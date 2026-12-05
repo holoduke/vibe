@@ -18,7 +18,8 @@ inline uint32_t pcg(uint32_t v) {
 }
 
 // Which pixels trace this frame to keep a cell fed: 8 x 8 pixel blocks, each whole, one frame in
-// 'period'. (17 for a settled cell, 5 on a coarse cell's value: no common factor with the 32
+// 'period'. (17 for a settled cell, 17 on a coarse cell's value with one ray - 5 with the whole set before 2026-12-05 -
+// all with no common factor with the 32
 // frames after which the ray directions repeat.)
 inline bool block_feeds(uint32_t px, uint32_t py, uint32_t frame, uint32_t period, uint32_t shift = 3u) {
     const uint32_t bx = px >> shift, by = py >> shift;

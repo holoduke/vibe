@@ -4162,6 +4162,37 @@ trees: `VIBE_LOG_VEG=1` logs `[vegpos] dense cell at ...` - (-120, 408), (-120, 
   the CPU's `[hitch]` line shows only as `fence-wait` / `present`. `[frame-times]` now gives the mean, the 1 % and 0.1 %
   worst frame and the hitches (frames 4 ms over the running mean of the frames before them, `frame_stats.h`).
 
+- **Fix 2 - fast travel: a pixel on a coarse cache cell feeds its own cell one frame in 17 with one ray**
+  (`deferred_lighting.frag` and the ground's `terrain_rm_main_gi.glsl`, under the one-feeding-ray switch `gi_cache_feed1`
+  / `VIBE_GI_OPT` bit 2; `gi_cache_rule.h`). Measured at 60 m/s through the wood north of the coast road (`forest_move.sh`
+  dolly from (1660, 300)): the frames over 40 ms were the lighting pass at 20 - 30 ms against 4.6 ms standing on the same
+  spot. Bounce light off (`gi_samples 0`): the pass at most 4 ms, the 1 % worst frame 45 -> 25 ms; leaf cards solid for
+  its rays: at most 13.5. The cause: a cache cell's level follows its distance from the eye, so while the camera moves
+  most cells round it are new; a pixel on a new cell shows the coarse cell's value and one 8 x 8 block in 5 traced the
+  WHOLE ray set (2 rays, a second bounce, a sun ray from each hit) to feed it - with the blocks' pixels on settled cells
+  idle in the same pixel groups that is a fifth of the screen's groups tracing everything. A cell is ~1/8 radian wide
+  (thousands of pixels) and is used from its first fed frame on, so 1 in 17 still gives it hundreds of samples a fed
+  frame; one ray is the estimator a settled cell is fed with anyway, so the value does not shift when it settles. A new
+  cell shows the coarse value for up to 17 frames instead of 5 - while the camera moves. Without the store nothing
+  settles and the pass is 50 ms (that is what the cache saves).
+- **Fix 3 - scree chunks at most 1.5 ms a frame** (`scree_stream.cpp scree_poll`): up to six 40 m chunks were placed in
+  one frame, ~2 ms each on a rocky slope - a 13 ms frame in low fast flight. Now the next chunk waits for the next frame
+  once 1.5 ms are spent (the first always runs; one a frame keeps ahead of 80 m/s).
+- **Fix 4 - the near-field ground texture made at start-up** (`veg_stream.cpp wv_nf_poll`): it was made when the first
+  bake landed, with a wait for the whole GPU, the first time the camera came within 260 m of the home tile's edge - a
+  22 ms frame in fast flight. Now a blank one (no bake mark) is made at the first call, during loading, and every bake
+  is copied into it with the frame's uploads (`record_nf_upload`), as later bakes always were.
+- **Moving, before -> after** (1280 x 720, owner's path; mean / 1 % worst / 0.1 % worst ms, hitches = frames 4 ms over
+  the running mean): walk in the wood at 6 m/s 17.3 / 32.6 / 35.9, 68 -> 14.7 / 26.6 / 29.3, 66; drive through it at
+  25 m/s 13.4 / 31.2 / 36.8, 90 -> 12.1 / 26.7 / 29.9, 83; 60 m/s through the wood by the coast road 16.2 / 45.4 /
+  51.4, 433 (9 frames over 50 ms) -> 14.0 / 30.8 / 38.7, 206 (none); low flight at 80 m/s 11.6 / 19.9 / 23.9 -> 11.5 /
+  20.2 / 23.8 (its two 13 and 18 ms CPU frames gone).
+- **What the frame thread still loads while moving** (the `[hitch]` lines' sections, for the loading work that follows):
+  `hw-objects` 8 - 12 ms each time a coast-road stretch is made (`highway_furniture.cpp hw_objects_poll`: its furniture
+  built and uploaded on the frame thread, one stretch a frame, every ~4 s at 60 m/s); `+horizon-job` 45 - 88 ms is a
+  worker's, not the frame's. Texture, height-tile, object-field and car loads did not show above 1 ms on these runs; the
+  GPU was the limit on every other slow frame (`fence-wait`).
+
 ### The visibility pass (2026-12-05): shadow and occlusion rays before the lighting, by tiles, at the quarter rate
 
 Asked: "make the non-bounce part of the lighting pass cheaper" - the sun's shadow rays, the occlusion rays and the lamps'

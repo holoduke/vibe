@@ -111,10 +111,13 @@
             gc_hit = ic_lookup(pos, nor, gc_j, gc_ra, gc_irr, gc_sv, gc_why, gc_coarse);
             if (gc_hit) {
                 uvec2 fpx = uvec2(gl_FragCoord.xy);
-                if (gc_coarse) gc_trace = ic_feeds_block(fpx, uint(scene.rt_flags.w), 5u, 3u);
+                // (a pixel on a coarse cell's value: one frame in 17 with one ray under the one-feeding-ray switch, as the objects'
+                //  pass - deferred_lighting.frag, 2026-12-05 "forest"; it was 1 in 5 with the whole set, the cost of moving)
+                bool gc_feed1 = (gopt & 262144) != 0;
+                if (gc_coarse) gc_trace = ic_feeds_block(fpx, uint(scene.rt_flags.w), gc_feed1 ? 17u : 5u, 3u);
                 else gc_trace = ic_feeds_block(fpx, uint(scene.rt_flags.w),
                                                ((gopt & 8192) != 0 && !g_ic_calm) ? 17u : uint(max((gopt >> 24) & 127, 5)), 3u + uint((gopt >> 6) & 3));
-                if (gc_trace && !gc_coarse) N_gi = 1;       // (it only feeds a cell the picture does not wait for)
+                if (gc_trace && (!gc_coarse || gc_feed1)) N_gi = 1;       // (it only feeds a cell the picture does not wait for)
                 if (!gc_trace) N_gi = 0;
                 strata = int(ceil(sqrt(float(max(N_gi, 1)))));
                 inv_strata = 1.0 / float(strata);

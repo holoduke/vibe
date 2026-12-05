@@ -16,6 +16,7 @@
 #include "engine/log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -80,7 +81,11 @@ void VulkanEngine::scree_poll() {
             }
         std::sort(want.begin(), want.end());
         const auto h_at = [this](float x, float z) { return sample_terrain_height(x, z); };
+        // (2026-12-05 "forest": and no more than 1.5 ms of the frame - a chunk on a rocky slope takes ~2 ms, and six
+        //  of them in one frame were a 13 ms hitch in low fast flight; one chunk a frame still keeps ahead of 80 m/s)
+        const auto t0 = std::chrono::steady_clock::now();
         for (size_t i = 0; i < want.size() && i < 6; ++i) {
+            if (i > 0 && std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count() > 1.5f) break;
             const auto key = want[i].second;
             ScreeState::Chunk& C = S.chunks[key];
             const int c0x = key.first * ScreeState::kChunkCells, c0z = key.second * ScreeState::kChunkCells;

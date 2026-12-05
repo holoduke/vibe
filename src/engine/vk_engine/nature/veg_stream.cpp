@@ -512,6 +512,30 @@ void VulkanEngine::wv_nf_poll() {
     const glm::vec3 eye = S.scan_eye;
     if (eye.x > 1e8f) return;
     constexpr int N = 512;
+    // (2026-12-05 "forest": the texture is made at the first call - during loading - and every bake is copied into it with
+    //  the frame's uploads, record_nf_upload. It used to be made when the first bake landed, with a wait for the
+    //  whole GPU, the first time the camera came within 260 m of the home tile's edge: a 22 ms frame in fast flight.
+    //  Until a bake lands nf_valid stays false and nothing reads it.)
+    if (!S.nf_image) {
+        const std::vector<unsigned char> blank(size_t(N) * N * 4, 255);
+        Texture2D t = upload_texture_from_pixels(device_, allocator_, graphics_queue_, graphics_queue_family_,
+                                                 blank.data(), N, N, VK_FORMAT_R8G8B8A8_UNORM, "near_ground", /*compress=*/false);
+        if (!t.ok) return;
+        texture_upload_batch_sync(device_, allocator_, graphics_queue_);
+        vkDeviceWaitIdle(device_);
+        TextureSlot old = normal_textures_[kTexVegShade];
+        normal_textures_[kTexVegShade] = { t.image, t.alloc, t.view };
+        S.nf_image = t.image;
+        VkDescriptorImageInfo ii{ texture_sampler_, t.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+        VkWriteDescriptorSet w{};
+        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w.dstSet = scene_desc_set_; w.dstBinding = 4; w.dstArrayElement = uint32_t(kTexVegShade); w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w.pImageInfo = &ii;
+        vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
+        if (old.view) vkDestroyImageView(device_, old.view, nullptr);
+        if (old.image) vmaDestroyImage(allocator_, old.image, old.alloc);
+    }
     if (S.nf_active && S.nf_job.valid() && S.nf_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         const std::vector<unsigned char> px = S.nf_job.get();
         S.nf_active = false;
@@ -522,37 +546,13 @@ void VulkanEngine::wv_nf_poll() {
                        S.nf_job_center.x, S.nf_job_center.y, cut, N * N, home_grass_cuts_.size());
         }
         if (S.nf_job_chart != &globe::current()) return;      // (baked for another part of the planet: re-anchored meanwhile)
-        if (S.nf_image) {
-            // (every bake after the first: into the texture that is already bound)
-            S.nf_pending = px;
-            S.nf_upload_pending = true;
-            S.nf_center = S.nf_job_center;
-            S.nf_chart = S.nf_job_chart;
-            S.nf_valid = true;
-            return;
-        }
-        Texture2D t = upload_texture_from_pixels(device_, allocator_, graphics_queue_, graphics_queue_family_,
-                                                 px.data(), N, N, VK_FORMAT_R8G8B8A8_UNORM, "near_ground", /*compress=*/false);   // (later bakes are copied into it)
-        if (t.ok) {
-            texture_upload_batch_sync(device_, allocator_, graphics_queue_);
-            vkDeviceWaitIdle(device_);
-            TextureSlot old = normal_textures_[kTexVegShade];
-            normal_textures_[kTexVegShade] = { t.image, t.alloc, t.view };
-            S.nf_image = t.image;
-            VkDescriptorImageInfo ii{ texture_sampler_, t.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-            VkWriteDescriptorSet w{};
-            w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            w.dstSet = scene_desc_set_; w.dstBinding = 4; w.dstArrayElement = uint32_t(kTexVegShade); w.descriptorCount = 1;
-            w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            w.pImageInfo = &ii;
-            vkUpdateDescriptorSets(device_, 1, &w, 0, nullptr);
-            if (old.view) vkDestroyImageView(device_, old.view, nullptr);
-            if (old.image) vmaDestroyImage(allocator_, old.image, old.alloc);
-            S.nf_center = S.nf_job_center;
-            S.nf_chart = S.nf_job_chart;
-            S.nf_valid = true;
-            S.nf_pending = px;                 // (kept: a shift by whole tiles uploads it again with a new origin)
-        }
+        if (!S.nf_image) return;
+        // (into the texture made at the first call; S.nf_pending is kept: a shift by whole tiles uploads it again with a new origin)
+        S.nf_pending = px;
+        S.nf_upload_pending = true;
+        S.nf_center = S.nf_job_center;
+        S.nf_chart = S.nf_job_chart;
+        S.nf_valid = true;
     }
     const bool want = std::max(std::abs(eye.x), std::abs(eye.z)) > 1024.0f - 260.0f && eye.y - rt_.water_level < 450.0f;
     if (S.nf_active || !want) return;

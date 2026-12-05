@@ -1007,13 +1007,19 @@ void dl_main() {
             if (ic_hit) {
                 uvec2 fpx = uvec2(gl_FragCoord.xy);
                 uint bsh = 3u + uint((gopt >> 6) & 3);      // (blocks of 8, 16, 32 or 64 pixels a side: lp_flags.x bits 6-7)
-                if (ic_coarse) ic_trace = ic_feeds_block(fpx, uint(scene.rt_flags.w), 5u, 3u);
+                // (a pixel on a coarse cell's value feeds its own cell one frame in 17 with ONE ray when kGiFeed1 is on -
+                //  2026-12-05 "forest": it was one in 5 with the whole ray set, and while the camera moves most cells are
+                //  new (a cell's level follows the distance), so a fifth of the GPU's pixel groups traced the whole set:
+                //  the lighting pass 4.6 ms standing, 25 - 30 ms at 60 m/s through a wood. A cell is ~1/8 radian wide,
+                //  thousands of pixels, and is used from its first fed frame on; 1 in 17 still gives it hundreds of
+                //  samples, and one ray is the estimator a settled cell is fed with, so its value does not shift later.)
+                if (ic_coarse) ic_trace = ic_feeds_block(fpx, uint(scene.rt_flags.w), (gopt & kGiFeed1) != 0 ? 17u : 5u, 3u);
                 else if ((gopt & kGiBlocks) != 0) ic_trace = ic_feeds_block(fpx, uint(scene.rt_flags.w),
                              ((gopt & kGiCalm) != 0 && !g_ic_calm) ? 17u : uint(max((gopt >> 24) & 127, 5)), bsh);
                 else ic_trace = ic_feeds(fpx, uint(scene.rt_flags.w));
                 // (a ray set that only feeds a cell the picture does not wait for: one ray. The cell
                 //  counts samples, not rays, and its mean is the same.)
-                if (ic_trace && !ic_coarse && (gopt & kGiFeed1) != 0) taken_gi = 1;
+                if (ic_trace && (gopt & kGiFeed1) != 0) taken_gi = 1;
             }
         }
         g_gi_dbg = !ic_on ? vec3(1.0, 0.45, 0.0)
