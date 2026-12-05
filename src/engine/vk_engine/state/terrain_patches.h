@@ -5,8 +5,10 @@
 // and holds a pointer to it (tp_). Created and freed in vk_engine/private_state.cpp.
 
 #include "engine/vk_engine.h"
+#include "engine/jobs.h"
 
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace vibe {
@@ -57,6 +59,19 @@ struct VulkanEngine::TerrainPatchState {
     std::unordered_map<uint64_t, Bounds> bounds;
     uint32_t       bounds_serial = ~0u;
     int            bounds_made   = 0;              // (this frame: for the log line)
+    // SAMPLED ON A WORKER (2026-12-05, engine/terrain_patch_nodes.h): a node not in `bounds` is drawn with
+    // its parent's box this frame and asked for; a long job samples what was asked; the frame takes it.
+    struct Ask { uint64_t key; int level, ix, iz; };
+    std::vector<Ask> want;                         // asked, not yet handed to a job
+    std::unordered_set<uint64_t> asked;            // in `want` or in the running job
+    std::vector<Ask> job_in;                       // the running job's nodes
+    std::vector<Bounds> job_out;                   // ... and their boxes (written by the job)
+    jobs::Group    job;
+    uint32_t       job_serial = ~0u;               // the chart the job samples
+    bool           job_home   = true;
+    int            bounds_borrowed = 0;            // (this frame: nodes drawn with their parent's box)
+    glm::vec3      last_eye{0.0f};                 // (the camera's speed, for the walk ahead)
+    bool           last_eye_ok = false;
 
     // Occlusion (2026-11-30; terrain_patch_cull.comp, docs/ARCHITECTURE.md "Occlusion test"):
     // the patches are tested against last frame's depth pyramid on the GPU and drawn with one

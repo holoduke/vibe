@@ -35,14 +35,17 @@
 #include "engine/vk_engine/state/terrain_patches.h"
 #include "engine/vk_engine/state/terrain_raymarch.h"
 
+#include "engine/cpu_prof.h"
 #include "engine/frustum.h"
 #include "engine/globe.h"
 #include "engine/log.h"
 #include "engine/terrain.h"
+#include "engine/terrain_patch_nodes.h"
 #include "engine/vk_initializers.h"
 #include "engine/vk_pipelines.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -191,6 +194,7 @@ void VulkanEngine::init_terrain_patches() {
 
 void VulkanEngine::destroy_terrain_patches() {
     if (!tp_) return;
+    jobs::wait(tp_->job);                       // (the node boxes being sampled write into tp_)
     if (tp_->pipeline) vkDestroyPipeline(device_, tp_->pipeline, nullptr);
     if (tp_->vert) vkDestroyShaderModule(device_, tp_->vert, nullptr);
     if (tp_->index_buf) vmaDestroyBuffer(allocator_, tp_->index_buf, tp_->index_alloc);
@@ -247,26 +251,43 @@ void VulkanEngine::update_terrain_patches() {
     // A node's lowest and highest ground: 5 x 5 samples of the CPU's ground, kept. The CPU's
     // ground is not the drawn one to the centimetre (fewer octaves, no close relief), and the
     // samples miss what lies between them: a margin that grows with the node.
+    // (2026-12-05: sampled on a worker, a node not yet sampled drawn with its parent's box - engine/terrain_patch_nodes.h)
     if (S.bounds_serial != globe::chart_serial() || S.bounds.size() > 60000) {
         S.bounds.clear();
+        S.want.clear(); S.asked.clear();          // (a running job's nodes are dropped when it lands: its serial is old)
         S.bounds_serial = globe::chart_serial();
     }
+    // The worker's boxes, when it is done (and still of this chart and this ground).
+    if (!S.job_in.empty() && !S.job.busy()) {
+        if (S.job_serial == S.bounds_serial && S.job_home == home)
+            for (size_t i = 0; i < S.job_in.size(); ++i) S.bounds.emplace(S.job_in[i].key, TerrainPatchState::Bounds{ S.job_out[i].lo, S.job_out[i].hi });
+        for (const auto& a : S.job_in) S.asked.erase(a.key);
+        S.job_in.clear();
+    }
+    // VIBE_TP_SYNC_BOUNDS=1: every box sampled on the frame thread when first looked at (the old way, to compare)
+    static const bool kSyncBounds = std::getenv("VIBE_TP_SYNC_BOUNDS") != nullptr;
     S.bounds_made = 0;
-    const auto node_bounds = [&](int level, int ix, int iz, float size) {
-        const uint64_t key = (uint64_t(uint32_t(level)) << 56) ^ (uint64_t(uint32_t(ix) & 0xFFFFFFFu) << 28) ^ uint64_t(uint32_t(iz) & 0xFFFFFFFu);
+    S.bounds_borrowed = 0;
+    const auto t_frame0 = std::chrono::steady_clock::now();
+    constexpr double kSyncBudgetMs = 1.0;          // boxes sampled at once a frame (coarse nodes come first in the walk), the rest are asked for
+    const auto ask = [&](int level, int ix, int iz, uint64_t key) {
+        if (S.asked.insert(key).second) S.want.push_back({ key, level, ix, iz });
+    };
+    const auto node_bounds = [&](int level, int ix, int iz, float size, TerrainPatchState::Bounds parent, bool has_parent) {
+        const uint64_t key = tpnodes::key(level, ix, iz);
         auto it = S.bounds.find(key);
         if (it != S.bounds.end()) return it->second;
-        float lo = 1e30f, hi = -1e30f;
-        for (int j = 0; j <= 4; ++j)
-            for (int i = 0; i <= 4; ++i) {
-                const float h = ground((float(ix) + 0.25f * float(i)) * size, (float(iz) + 0.25f * float(j)) * size);
-                lo = std::min(lo, h); hi = std::max(hi, h);
-            }
-        const float margin = 2.5f + 0.2f * size;
-        TerrainPatchState::Bounds b{ lo - margin, hi + margin };
-        S.bounds.emplace(key, b);
-        ++S.bounds_made;
-        return b;
+        if (kSyncBounds || !has_parent ||
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_frame0).count() < kSyncBudgetMs) {
+            const tpnodes::Bounds tb = tpnodes::sample(ground, ix, iz, size);
+            TerrainPatchState::Bounds b{ tb.lo, tb.hi };
+            S.bounds.emplace(key, b);
+            ++S.bounds_made;
+            return b;
+        }
+        ask(level, ix, iz, key);
+        ++S.bounds_borrowed;
+        return parent;
     };
 
     // Split a node while the camera is nearer than kSplit times its side: vertices are then
@@ -275,8 +296,16 @@ void VulkanEngine::update_terrain_patches() {
     const Frustum& fr = fv.frustum;
     S.list.clear(); S.list_d.clear();
     std::fill(std::begin(S.per_level), std::end(S.per_level), 0);
+    const auto t_pick = std::chrono::steady_clock::now();
+    struct SlowLog {      // (a pick over 8 ms says why: how many node boxes it had to sample)
+        const decltype(t_pick)& t0; TerrainPatchState& S; bool home;
+        ~SlowLog() {
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (ms > 8.0) log::warnf("[terrain-patches] slow pick %.1f ms: %d node boxes sampled, %d borrowed (%s), %zu kept", ms, S.bounds_made, S.bounds_borrowed, home ? "home" : "away", S.bounds.size());
+        }
+    } slow_log{ t_pick, S, home };
     const float range = TerrainPatchState::kRange;
-    struct Node { int level, ix, iz; };
+    struct Node { int level, ix, iz; TerrainPatchState::Bounds pb; bool has_parent; };
     Node stack[256];
     int sp = 0;
     {
@@ -286,12 +315,12 @@ void VulkanEngine::update_terrain_patches() {
         const int z0 = int(std::floor((eye.z - range) / size)), z1 = int(std::floor((eye.z + range) / size));
         for (int iz = z0; iz <= z1; ++iz)
             for (int ix = x0; ix <= x1; ++ix)
-                if (sp < 200) stack[sp++] = { top, ix, iz };
+                if (sp < 200) stack[sp++] = { top, ix, iz, {0.0f, 0.0f}, false };
     }
     while (sp > 0) {
         const Node n = stack[--sp];
         const float size = float(TerrainPatchState::kN) * TerrainPatchState::kSpacing0 * float(1 << n.level);
-        const TerrainPatchState::Bounds b = node_bounds(n.level, n.ix, n.iz, size);
+        const TerrainPatchState::Bounds b = node_bounds(n.level, n.ix, n.iz, size, n.pb, n.has_parent);
         const glm::vec3 mn(float(n.ix) * size, b.lo, float(n.iz) * size), mx(mn.x + size, b.hi, mn.z + size);
         const glm::vec3 near_p = glm::clamp(eye, mn, mx);
         const float dist = glm::length(near_p - eye);
@@ -307,7 +336,7 @@ void VulkanEngine::update_terrain_patches() {
         }
         if (out) continue;
         if (n.level > 0 && dist < kSplit * size && sp + 4 <= 256) {
-            for (int k = 0; k < 4; ++k) stack[sp++] = { n.level - 1, n.ix * 2 + (k & 1), n.iz * 2 + (k >> 1) };
+            for (int k = 0; k < 4; ++k) stack[sp++] = { n.level - 1, n.ix * 2 + (k & 1), n.iz * 2 + (k >> 1), b, true };
             continue;
         }
         if (S.list.size() >= TerrainPatchState::kMaxPatches) continue;
@@ -319,6 +348,69 @@ void VulkanEngine::update_terrain_patches() {
         S.list.push_back(in);
         S.list_d.push_back(dist);
         ++S.per_level[n.level];
+    }
+    // AHEAD: the same tree from where the camera will be in tpnodes::kLeadS seconds, every side (no view
+    // test - the camera may turn), only asking for the boxes it lacks. Every other frame while moving.
+    {
+        glm::vec3 vel(0.0f);
+        if (S.last_eye_ok && last_frame_dt_ > 1e-4f) {
+            vel = (eye - S.last_eye) / last_frame_dt_;
+            if (glm::length(vel) > 400.0f) vel = glm::vec3(0.0f);      // (a jump, not travel)
+        }
+        S.last_eye = eye; S.last_eye_ok = true;
+        const glm::vec3 ahead = tpnodes::lead_point(eye, vel, tpnodes::kLeadS, tpnodes::kLeadMax);
+        if (!kSyncBounds && ahead != eye && (frame_number_ & 1u) == 0u) {
+            const int top = TerrainPatchState::kLevels - 1;
+            const float tsize = float(TerrainPatchState::kN) * TerrainPatchState::kSpacing0 * float(1 << top);
+            sp = 0;
+            const int x0 = int(std::floor((ahead.x - range) / tsize)), x1 = int(std::floor((ahead.x + range) / tsize));
+            const int z0 = int(std::floor((ahead.z - range) / tsize)), z1 = int(std::floor((ahead.z + range) / tsize));
+            for (int iz = z0; iz <= z1; ++iz)
+                for (int ix = x0; ix <= x1; ++ix)
+                    if (sp < 200) stack[sp++] = { top, ix, iz, {0.0f, 0.0f}, false };
+            while (sp > 0) {
+                const Node n = stack[--sp];
+                const float size = float(TerrainPatchState::kN) * TerrainPatchState::kSpacing0 * float(1 << n.level);
+                const uint64_t key = tpnodes::key(n.level, n.ix, n.iz);
+                TerrainPatchState::Bounds b = n.pb;
+                if (auto it = S.bounds.find(key); it != S.bounds.end()) b = it->second;
+                else if (n.has_parent) ask(n.level, n.ix, n.iz, key);
+                else continue;                     // (a top node not yet seen: the walk from the eye samples it when it comes in range)
+                const glm::vec3 mn(float(n.ix) * size, b.lo, float(n.iz) * size), mx(mn.x + size, b.hi, mn.z + size);
+                const float dist = glm::length(glm::clamp(ahead, mn, mx) - ahead);
+                if (dist > range) continue;
+                if (n.level > 0 && dist < kSplit * size && sp + 4 <= 256)
+                    for (int k = 0; k < 4; ++k) stack[sp++] = { n.level - 1, n.ix * 2 + (k & 1), n.iz * 2 + (k >> 1), b, true };
+            }
+        }
+    }
+    // Hand what was asked to a worker (one job at a time, up to kJobMax nodes, nearest the eye first).
+    if (S.job_in.empty() && !S.want.empty()) {
+        const size_t n = std::min<size_t>(S.want.size(), size_t(tpnodes::kJobMax));
+        const auto node_d2 = [&](const TerrainPatchState::Ask& a) {
+            const float size = float(TerrainPatchState::kN) * TerrainPatchState::kSpacing0 * float(1 << a.level);
+            const float dx = (float(a.ix) + 0.5f) * size - eye.x, dz = (float(a.iz) + 0.5f) * size - eye.z;
+            return dx * dx + dz * dz;
+        };
+        if (n < S.want.size())
+            std::nth_element(S.want.begin(), S.want.begin() + ptrdiff_t(n), S.want.end(),
+                             [&](const TerrainPatchState::Ask& a, const TerrainPatchState::Ask& b) { return node_d2(a) < node_d2(b); });
+        S.job_in.assign(S.want.begin(), S.want.begin() + ptrdiff_t(n));
+        S.want.erase(S.want.begin(), S.want.begin() + ptrdiff_t(n));
+        S.job_out.assign(n, TerrainPatchState::Bounds{ 0.0f, 0.0f });
+        S.job_serial = S.bounds_serial;
+        S.job_home = home;
+        TerrainPatchState* st = &S;
+        jobs::run_long(S.job, [this, st, home, wl] {
+            CPU_SCOPE("+tp-bounds-job");
+            const auto g = [&](float x, float z) { return home ? sample_terrain_height(x, z) : world_ground_height(x, z, wl, 9); };
+            for (size_t i = 0; i < st->job_in.size(); ++i) {
+                const auto& a = st->job_in[i];
+                const float size = float(TerrainPatchState::kN) * TerrainPatchState::kSpacing0 * float(1 << a.level);
+                const tpnodes::Bounds b = tpnodes::sample(g, a.ix, a.iz, size);
+                st->job_out[i] = { b.lo, b.hi };
+            }
+        });
     }
     if (S.list.empty()) return;
     // Nearest first: what lies behind is then rejected by the depth test before it is filled.

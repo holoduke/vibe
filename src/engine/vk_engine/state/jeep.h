@@ -219,6 +219,13 @@ struct VulkanEngine::JeepState {
     // The ground patch and the obstacles.
     struct Patch { std::vector<float> h; glm::vec2 org{0.0f}; glm::vec2 centre{0.0f}; };
     std::future<Patch> patch_job;
+    // (jeep.cpp) a patch round centre c, rows [j0, j1) - the same on any thread; and THE NEXT CAR'S FIRST PATCH, started
+    // while the player walks to it (prefetch_patch; one for all cars, taken by jeep_feed_world when it fits).
+    struct PatchPrefetch { std::future<Patch> job; glm::vec2 c{1e9f}; uint32_t rev = ~0u; int line = -3; size_t pads = ~size_t(0); };
+    static PatchPrefetch& patch_prefetch() { static PatchPrefetch p; return p; }
+    static void patch_start(Patch& P, glm::vec2 c);
+    static void patch_rows(Patch& P, int j0, int j1, float wl, const std::vector<DrivePad>& pads, int my_line);
+    static void prefetch_patch(VulkanEngine& E);
     // Multiplayer (jeep_net_*): who simulates it. net_mine: this machine, and it tells the
     // others. net_owner: another player's machine (their id) - it is drawn from their states.
     bool      net_mine = false, net_driven = false;      // (net_driven: its owner sits at the wheel)

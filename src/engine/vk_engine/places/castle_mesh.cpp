@@ -23,6 +23,8 @@
 #include <cmath>
 #include "engine/log.h"
 #include "engine/mesh_lod.h"
+#include "engine/cpu_prof.h"
+#include "engine/frame_budget.h"
 #include "engine/vk_engine/part_lod.h"
 #include "engine/vk_initializers.h"
 
@@ -273,6 +275,7 @@ const std::vector<const VulkanEngine::CastleMeshGpu*>& VulkanEngine::mesh_parts_
     if (!uncached && mesh_parts_frame_ == frame_number_) return mesh_parts_now_;
     mesh_parts_frame_ = frame_number_;
     mesh_parts_now_.clear();
+    CPU_SCOPE("+parts-list");      // (the first call of a frame - in the TLAS build - makes the list: places stream in here)
     PlaceStreamState::tick(*this);           // (places come in and are given back here, once a frame, before the list is made)
     airfield_jet_parts(mesh_parts_now_);                                                                     // (the aircraft near the eye: first, so that the ray-tracing structure always has room for them - airfield.cpp)
     const size_t n_jets = mesh_parts_now_.size();
@@ -744,15 +747,34 @@ void VulkanEngine::PlaceStreamState::tick(VulkanEngine& E) {
     PlaceStreamState& S = *E.pstream_;
     if (S.off || S.ticked == E.frame_number_) return;
     S.ticked = E.frame_number_;
-    for (auto it = S.retired.begin(); it != S.retired.end();) {
-        if (--it->first > 0) { ++it; continue; }
-        E.destroy_mesh_parts(it->second);
-        it = S.retired.erase(it);
+    {   // (2026-12-05: a whole place given back - the launch site's 343 parts, three or four frees each - was freed in
+        //  one frame; now at most ~1 ms of it a frame, the rest the next. The countdown keeps running below zero.)
+        const FrameBudget fb(1.0);
+        bool freed = false;
+        for (auto it = S.retired.begin(); it != S.retired.end();) {
+            if (--it->first > 0) { ++it; continue; }
+            CPU_SCOPE("+place-free");
+            while (!it->second.empty() && (!freed || !fb.spent())) {
+                std::vector<CastleMeshGpu> chunk;
+                const size_t n = std::min<size_t>(16, it->second.size());
+                chunk.assign(it->second.end() - ptrdiff_t(n), it->second.end());
+                it->second.resize(it->second.size() - n);
+                E.destroy_mesh_parts(chunk);
+                freed = true;
+            }
+            if (it->second.empty()) it = S.retired.erase(it); else ++it;
+        }
     }
     if (S.far_only) return;
     const bool home = globe::current().home;
     const glm::vec3 eye = E.player_.eye_position();
     size_t budget = kFrameTris;
+    // (and a time budget, 2026-12-05: the parts' allocations and submits, not their triangles, were the 30 - 60 ms
+    //  "tlas" frames - the first mesh_parts_now of a frame is in the TLAS build. The first part always goes.
+    //  VIBE_PLACE_NO_TIME_BUDGET=1: triangles only, as before)
+    static const bool no_time = std::getenv("VIBE_PLACE_NO_TIME_BUDGET") != nullptr;
+    const FrameBudget fb(kFrameMs);
+    bool loaded_one = false;
     for (Place& P : S.places) {
         if (P.parts.empty()) continue;
         const float d = home ? glm::distance(eye, glm::clamp(eye, P.bmin, P.bmax)) : 1e9f;
@@ -775,10 +797,11 @@ void VulkanEngine::PlaceStreamState::tick(VulkanEngine& E) {
             break;
         case Building: {
             if (d > S.r_out) { give_back(E, P); break; }
+            CPU_SCOPE("+place-load");
             bool any = false;
-            while (P.next < P.parts.size() && budget > 0) {
+            while (P.next < P.parts.size() && budget > 0 && (no_time || !loaded_one || !fb.spent())) {
                 const size_t t = E.world_.meshes[size_t(P.lmi[P.next])].idx.size() / 3;
-                if (load_part(E, P, P.next)) any = true;
+                if (load_part(E, P, P.next)) { any = true; loaded_one = true; }
                 ++P.next;
                 budget = budget > t ? budget - t : 0;
             }

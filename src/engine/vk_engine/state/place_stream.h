@@ -74,6 +74,7 @@ struct VulkanEngine::PlaceStreamState {
 
     static constexpr float kFarError = 0.45f;   // (m: at 420 m about a pixel of a 1080-line picture)
     static constexpr size_t kFrameTris = 60000; // made a frame while a place comes in
+    static constexpr double kFrameMs = 2.0;     // ... and at most this long a frame (engine/frame_budget.h; the first part always)
 
     static void setup(VulkanEngine& E);                                         // which mesh belongs to which place
     static void prep_far(VulkanEngine& E, size_t lmi);                          // the far version's corners and triangles (no GPU work)

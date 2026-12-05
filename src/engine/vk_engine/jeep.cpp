@@ -1463,6 +1463,71 @@ void VulkanEngine::jeep_spawn() {
 }
 
 // The ground and the obstacles Jolt needs round the jeep (see the file's header).
+// A car's ground patch (jeep_feed_world): patch_rows fills rows [j0, j1) of the patch round `c`, the same on any thread.
+void VulkanEngine::JeepState::patch_start(Patch& P, glm::vec2 c) {
+    P.centre = c;
+    P.org = c - glm::vec2(0.5f * float(kPatchN - 1) * kPatchCell);
+    P.h.resize(size_t(kPatchN) * kPatchN);
+}
+void VulkanEngine::JeepState::patch_rows(Patch& P, int j0, int j1, float wl, const std::vector<DrivePad>& pads, int my_line) {
+    for (int j = j0; j < j1; ++j)
+        for (int i = 0; i < kPatchN; ++i) {
+            const float x = P.org.x + float(i) * kPatchCell, z = P.org.y + float(j) * kPatchCell;
+            // (inside the home tile its own heightfield is the ground: a hole here)
+            float gh = (std::abs(x) < 1022.0f && std::abs(z) < 1022.0f) ? 1e30f : world_ground_height(x, z, wl, 9);
+            // (paved places: their own height, and round them the ground comes up to
+            //  it over a metre and a half - a kerb a wheel rolls over, not a wall)
+            // (2026-12-05: here one cell further out than car_ground has it. The patch is read between samples
+            //  2 m apart, and a sloping pad is also in the static cells as triangles with a sharp edge, which
+            //  the wheels' rays see: the patch's slope from a sample on the pad to one 2 m out lay under the
+            //  pad's edge - a step of up to the pad's height met in one physics step, the cage's kerb trip
+            //  took the wheel's sideways speed and the car nearly stopped beside the road. Begun a cell
+            //  sooner, the patch is never under the pad's edge.)
+            if (gh < 1e29f)
+                for (const DrivePad& p : pads) {
+                    const float dx = std::max({ p.x0 - x, x - p.x1, 0.0f }), dz = std::max({ p.z0 - z, z - p.z1, 0.0f });
+                    const float d = std::max(std::sqrt(dx * dx + dz * dz) - kPatchCell, 0.0f);
+                    if (d > 1.5f) continue;
+                    const float t = glm::clamp((x - p.x0) / std::max(p.x1 - p.x0, 0.01f), 0.0f, 1.0f);
+                    const float ph = glm::mix(p.h0, p.h1, t);
+                    gh = std::max(gh, glm::mix(ph, gh, d / 1.5f));
+                }
+            if (float dh = 0.0f; gh < 1e29f && highway::deck(x, z, dh)) gh = std::max(gh, dh);       // (a bridge's deck)
+            if (float dh = 0.0f; gh < 1e29f && my_line >= 0 && highway::deck_of(my_line, x, z, dh)) gh = std::max(gh, dh);       // (the flyover it is on)
+            P.h[size_t(j) * kPatchN + i] = gh;
+        }
+}
+// THE FIRST PATCH STARTED WHILE THE PLAYER WALKS TO THE CAR (2026-12-05, stall2): the car within reach that is not
+// the simulated one has its patch made on a background thread (prefetch_patch, every 8th frame on foot); when it is
+// taken, jeep_feed_world uses it if it is for the same centre, road, pads and stored ground - waiting for the rest of
+// it only when the player was quicker than the job (the job is ~150 ms on one thread; the walk takes seconds).
+void VulkanEngine::JeepState::prefetch_patch(VulkanEngine& E) {
+    PatchPrefetch& pre = patch_prefetch();
+    // VIBE_NO_PATCH_PREFETCH=1: the first patch of a car is only made when it is taken (to compare)
+    static const bool off = std::getenv("VIBE_NO_PATCH_PREFETCH") != nullptr;
+    if (off || !E.jeep_ || (E.frame_number_ % 8u) != 0u) return;
+    if (pre.job.valid() && pre.job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;      // (one at a time)
+    const JeepState* best = nullptr; float bd = 14.0f;
+    for (const JeepState* c : E.jeep_all_) {
+        if (c == E.jeep_ || !c->posed || (c->net_owner && c->net_driven)) continue;
+        const float dd = car_reach(*c, E.player_.eye_position());
+        if (dd < bd) { bd = dd; best = c; }
+    }
+    if (!best) return;
+    const glm::vec3 pos(best->st.body[3]);
+    const glm::vec2 c = glm::round(glm::vec2(pos.x, pos.z) / 16.0f) * 16.0f;
+    const int line = highway::on_line(pos.x, pos.z, pos.y);
+    if (pre.job.valid() && pre.c == c && pre.rev == region_ground_rev() && pre.line == line && pre.pads == E.drive_pads_.size()) return;     // (made already)
+    pre.c = c; pre.rev = region_ground_rev(); pre.line = line; pre.pads = E.drive_pads_.size();
+    pre.job = std::async(std::launch::async, [c, wl = E.rt_.water_level, pads = E.drive_pads_, line]() {
+        jobs::Background bg;
+        JeepState::Patch P;
+        patch_start(P, c);
+        patch_rows(P, 0, kPatchN, wl, pads, line);
+        return P;
+    });
+}
+
 void VulkanEngine::jeep_feed_world() {
     JeepState& J = *jeep_;
     const glm::vec3 pos(J.st.body[3]);
@@ -1492,53 +1557,24 @@ void VulkanEngine::jeep_feed_world() {
         //  waited for at once: 128 x 128 samples of the 9-octave ground, a 74 ms frame. It is made by all the workers now
         //  (jobs::parallel_for, rows), the later ones by one worker in the background as before.)
         const bool first = !J.patch_valid;
-        auto rows = [c, wl, pads, my_line](JeepState::Patch& P, int j0, int j1) {
-            for (int j = j0; j < j1; ++j)
-                for (int i = 0; i < kPatchN; ++i) {
-                    const float x = P.org.x + float(i) * kPatchCell, z = P.org.y + float(j) * kPatchCell;
-                    // (inside the home tile its own heightfield is the ground: a hole here)
-                    float gh = (std::abs(x) < 1022.0f && std::abs(z) < 1022.0f) ? 1e30f : world_ground_height(x, z, wl, 9);
-                    // (paved places: their own height, and round them the ground comes up to
-                    //  it over a metre and a half - a kerb a wheel rolls over, not a wall)
-                    // (2026-12-05: here one cell further out than car_ground has it. The patch is read between samples
-                    //  2 m apart, and a sloping pad is also in the static cells as triangles with a sharp edge, which
-                    //  the wheels' rays see: the patch's slope from a sample on the pad to one 2 m out lay under the
-                    //  pad's edge - a step of up to the pad's height met in one physics step, the cage's kerb trip
-                    //  took the wheel's sideways speed and the car nearly stopped beside the road. Begun a cell
-                    //  sooner, the patch is never under the pad's edge.)
-                    if (gh < 1e29f)
-                        for (const DrivePad& p : pads) {
-                            const float dx = std::max({ p.x0 - x, x - p.x1, 0.0f }), dz = std::max({ p.z0 - z, z - p.z1, 0.0f });
-                            const float d = std::max(std::sqrt(dx * dx + dz * dz) - kPatchCell, 0.0f);
-                            if (d > 1.5f) continue;
-                            const float t = glm::clamp((x - p.x0) / std::max(p.x1 - p.x0, 0.01f), 0.0f, 1.0f);
-                            const float ph = glm::mix(p.h0, p.h1, t);
-                            gh = std::max(gh, glm::mix(ph, gh, d / 1.5f));
-                        }
-                    if (float dh = 0.0f; gh < 1e29f && highway::deck(x, z, dh)) gh = std::max(gh, dh);       // (a bridge's deck)
-                    if (float dh = 0.0f; gh < 1e29f && my_line >= 0 && highway::deck_of(my_line, x, z, dh)) gh = std::max(gh, dh);       // (the flyover it is on)
-                    P.h[size_t(j) * kPatchN + i] = gh;
-
-                }
-        };
-        auto start = [c](JeepState::Patch& P) {
-            P.centre = c;
-            P.org = c - glm::vec2(0.5f * float(kPatchN - 1) * kPatchCell);
-            P.h.resize(size_t(kPatchN) * kPatchN);
-        };
         if (!first)
-            J.patch_job = std::async(std::launch::async, [rows, start]() {
+            J.patch_job = std::async(std::launch::async, [c, wl, pads, my_line]() {
                 jobs::Background bg;
                 JeepState::Patch P;
-                start(P);
-                rows(P, 0, kPatchN);
+                JeepState::patch_start(P, c);
+                JeepState::patch_rows(P, 0, kPatchN, wl, pads, my_line);
                 return P;
             });
         if (first) {                                // (the first one: it must be there before the jeep falls)
             CPU_SCOPE("+jeep-patch-wait");
             JeepState::Patch P;
-            start(P);
-            jobs::parallel_for(kPatchN, 4, [&](int j0, int j1) { rows(P, j0, j1); });
+            if (JeepState::PatchPrefetch& pre = JeepState::patch_prefetch(); pre.job.valid() && pre.c == c && pre.rev == g_patch_ground_rev && pre.line == my_line && pre.pads == pads.size()) {
+                P = pre.job.get();           // (started while the player walked to it: JeepState::prefetch_patch)
+                pre.c = glm::vec2(1e9f);
+            } else {
+                JeepState::patch_start(P, c);
+                jobs::parallel_for(kPatchN, 4, [&](int j0, int j1) { JeepState::patch_rows(P, j0, j1, wl, pads, my_line); });
+            }
             J.patch_busy = false;
             physics_->vehicle_set_ground(std::move(P.h), kPatchN, P.org, kPatchCell);
             J.patch_centre = P.centre; J.patch_valid = true;
@@ -1789,6 +1825,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
         }
         J.burnout = false; physics_->vehicle_burnout(false);
         physics_->vehicle_input(0.0f, 0.0f, 0.0f, 1.0f);
+        { CPU_SCOPE("+jeep-prefetch"); JeepState::prefetch_patch(*this); }      // (the next car's first ground patch, while the player walks to it)
         return;
     }
     {   // L: the head lights. The middle mouse button: the view nearer / farther.
@@ -2738,6 +2775,8 @@ void VulkanEngine::jeep_after_sim(float dt) {
         //  taken off, never held level; the head's turn is laid on top in the car's own frame.
         //  The yaw and pitch of the line of sight go to the player as ever, the roll about it to
         //  world_render.cpp (jeep_view_roll). VIBE_COCKPIT_LEVEL=1: as before - pitch only.)
+        // (VIBE_TEST_COCKPIT_LOOK=<yaw>,<pitch>: the head turned that far, radians - a passenger looking out of the side: captures)
+        if (static const char* cl = std::getenv("VIBE_TEST_COCKPIT_LOOK"); cl) std::sscanf(cl, "%f,%f", &J.cockpit_yaw, &J.cockpit_pitch);
         static const bool kLevel = std::getenv("VIBE_COCKPIT_LEVEL") != nullptr;
         if (kLevel) {
             const float car_pitch = std::asin(glm::clamp(f.y / std::max(glm::length(f), 1e-3f), -1.0f, 1.0f));
@@ -2853,8 +2892,6 @@ void VulkanEngine::jeep_after_sim(float dt) {
         shake = glm::vec3(std::sin(t * 37.0f) + 0.6f * std::sin(t * 71.0f + 1.3f), std::sin(t * 43.0f + 0.7f) + 0.5f * std::sin(t * 83.0f), 0.0f) * (0.012f * J.boost_k * glm::smoothstep(8.0f, 30.0f, speed));
     }
     player_.position = J.cam_pos + shake - (player_.eye_position() - player_.position);
-    player_.velocity = J.st.velocity;
-    player_.on_ground = true;
     // [marks2 2026-12-05] VIBE_TEST_JEEP_CAM_AT=<x>,<y>,<z>,<yaw>,<pitch>: while the car stands (after its test route), the view stands there (world, radians - tests: a whole lap's tyre marks from above)
     if (static const char* ca = std::getenv("VIBE_TEST_JEEP_CAM_AT"); ca && glm::length(J.st.velocity) < 0.3f && frame_number_ > 600) {
         float x = 0.0f, y = 0.0f, z = 0.0f, yw = 0.0f, pt = 0.0f;
@@ -2863,6 +2900,8 @@ void VulkanEngine::jeep_after_sim(float dt) {
             player_.position = glm::vec3(x, y, z) - (player_.eye_position() - player_.position);
         }
     }
+    player_.velocity = J.st.velocity;
+    player_.on_ground = true;
     prev_player_position_ = player_.position;
 }
 

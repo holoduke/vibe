@@ -203,6 +203,7 @@ void VulkanEngine::bake_sun_horizon(glm::vec3 L) {
 void VulkanEngine::tick_sun_horizon() {
     if (!sun_->horizon_image || terrain_data_.heights.empty()) return;
     if (sun_->horizon_baking && !sun_->horizon_job.busy()) {
+        CPU_SCOPE("+hz-take");
         sun_->horizon_baking = false;
         sun_->horizon_s.swap(sun_->horizon_s_bake);
         sun_->horizon_dir = sun_->horizon_bake_dir;
@@ -251,6 +252,7 @@ void VulkanEngine::tick_sun_horizon() {
     sun_->horizon_age = 0;
     sun_->horizon_bake_dir = L;
     sun_->horizon_baking = true;
+    CPU_SCOPE("+hz-start");
     jobs::run_long(sun_->horizon_job, [this, L] { bake_sun_horizon(L); });      // (26 ms: a long job, never a frame job - jobs.h)
 }
 

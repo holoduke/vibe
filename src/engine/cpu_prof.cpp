@@ -97,6 +97,20 @@ void end_frame() {
             if (g_total_frames % 600 == 0) report_frame_times();
         }
         g_last_end = now;
+        // VIBE_LOG_CPU_STALL=<ms>: a frame in which one frame-thread section (not a wait for the GPU or the
+        // screen: fence-wait, acquire, present, screenshot; not a worker's "...-job") took that long is listed
+        // too, whatever the whole frame took - on a machine whose GPU is busy with something else every frame
+        // is slow and the hitch rule above no longer picks out the frame thread's own stalls (2026-12-05).
+        static const double stall_ms = [] { const char* e = std::getenv("VIBE_LOG_CPU_STALL"); return e ? std::atof(e) : 0.0; }();
+        if (stall_ms > 0.0 && !hitch) {
+            for (int i = 0; i < n && !hitch; ++i) {
+                const char* nm = g_sections[i].name;
+                const size_t ln = std::strlen(nm);
+                if (std::strcmp(nm, "fence-wait") == 0 || std::strcmp(nm, "acquire") == 0 || std::strcmp(nm, "present") == 0 ||
+                    std::strcmp(nm, "screenshot") == 0 || (ln > 4 && std::strcmp(nm + ln - 4, "-job") == 0)) continue;
+                hitch = double(g_sections[i].frame_ns.load(std::memory_order_relaxed)) * 1e-6 >= stall_ms;
+            }
+        }
         std::string line;
         char hb[96];
         double covered = 0.0;

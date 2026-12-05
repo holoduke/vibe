@@ -339,6 +339,7 @@ void VulkanEngine::submit_tlas_build(FrameData& frame) {
             .commandBufferInfoCount = 1, .pCommandBufferInfos = &cb_info,
             .signalSemaphoreInfoCount = 1, .pSignalSemaphoreInfos = &signal_info,
         };
+        CPU_SCOPE("+tlas-submit");
         vk_check(vkQueueSubmit2(compute_queue_, 1, &csubmit, VK_NULL_HANDLE),
                  "vkQueueSubmit2 compute (TLAS build)");
     }

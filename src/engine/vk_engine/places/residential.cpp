@@ -36,6 +36,9 @@
 // door, every room, up the stairs and down, out - and the log says what blocked him).
 #include "engine/vk_engine/internal.h"
 #include "engine/jobs.h"
+#include "engine/cpu_prof.h"
+#include "engine/frame_budget.h"
+#include "engine/mesh_lod.h"
 #include "engine/world_places.h"
 #include "engine/residential.h"
 #include "engine/vk_engine/road_join_fit.h"
@@ -82,7 +85,10 @@ struct Item {
     bool lit = false;          // a window that glows at night
     int tone = 0;              // ... in this tone (residential.h window_colour)
     float dist = 0.0f;         // kTile: drawn within this of the eye
+    vibe::MeshLods lods;       // its levels of detail, made on the reading worker (stashed for make_mesh_part: no simplifying on the frame thread)
+    bool has_lods = false;
 };
+void r_make_lods(std::vector<Item>& items);      // (below: the levels of detail on the reading worker)
 }  // namespace
 
 npc::VehicleSpace* vspace_ptr();        // (vehicle_space_world.cpp)
@@ -428,7 +434,24 @@ std::vector<Item> r_read(glm::vec3 base, std::vector<resi::Plot> plots, std::vec
     }
     for (auto& kv : tiles) { r_bounds(kv.second.mesh); out.push_back(std::move(kv.second)); }
     for (auto& kv : far_model) { r_bounds(kv.second.mesh); out.push_back(std::move(kv.second)); }
+    r_make_lods(out);
     return out;
+}
+
+// The items' levels of detail on the reading worker (2026-12-05): make_mesh_part made them on the frame thread
+// (build_mesh_lods_cached: the mesh hashed, the cache file read or the mesh simplified) - the 50 - 90 ms
+// `shoreside` frames while the quarter came in. The same test make_mesh_part makes (not what sways, not glass,
+// VIBE_NO_MESH_LOD unset), so a stash is only left where it will be taken.
+void r_make_lods(std::vector<Item>& items) {
+    static const bool no_lod = std::getenv("VIBE_NO_MESH_LOD") != nullptr;
+    // VIBE_RESI_FRAME_LODS=1: the levels made on the frame thread by make_mesh_part, as before (to compare)
+    static const bool frame_lods = std::getenv("VIBE_RESI_FRAME_LODS") != nullptr;
+    if (no_lod || frame_lods) return;
+    for (Item& it : items) {
+        if (it.mesh.idx.empty() || it.mesh.sway || it.mesh.tex_albedo == -3) continue;
+        it.lods = vibe::build_mesh_lods_cached(reinterpret_cast<const vibe::Vertex*>(it.mesh.verts.data()), it.mesh.verts.size(), it.mesh.idx.data(), it.mesh.idx.size());
+        it.has_lods = true;
+    }
 }
 
 // THE ROOMS, read and dressed (a worker): the furniture of each design in use, and its mirror image.
@@ -453,6 +476,7 @@ std::vector<Item> r_read_rooms(std::vector<resi::Plot> plots) {
             }
         }
     }
+    r_make_lods(out);
     return out;
 }
 }  // namespace
@@ -585,6 +609,7 @@ void VulkanEngine::resi_poll() {
     ResiState& R = *resi_;
     for (auto it = R.retired.begin(); it != R.retired.end();) {
         if (--it->first > 0) { ++it; continue; }
+        CPU_SCOPE("+resi-free");
         destroy_mesh_parts(it->second);
         it = R.retired.erase(it);
     }
@@ -654,9 +679,12 @@ void VulkanEngine::resi_poll() {
         break;
     case ResiState::Building: {
         if (d > resi::kFree) { drop_now(R.building); R.items.clear(); R.stage = ResiState::Out; break; }
-        for (int k = 0; k < 6 && R.next < R.items.size(); ++k, ++R.next) {
-            const Item& it = R.items[R.next];
+        CPU_SCOPE("+resi-build");
+        const FrameBudget fb(2.0);                 // (6 parts a frame, and no more than 2 ms of them - the first always: engine/frame_budget.h)
+        for (int k = 0; k < 6 && R.next < R.items.size() && (k == 0 || !fb.spent()); ++k, ++R.next) {
+            Item& it = R.items[R.next];
             if (it.mesh.idx.empty()) continue;
+            if (it.has_lods) stash_mesh_lods(reinterpret_cast<const Vertex*>(it.mesh.verts.data()), it.mesh.verts.size(), it.mesh.idx.data(), it.mesh.idx.size(), std::move(it.lods));
             std::vector<CastleMeshGpu> one;
             one.push_back(make_mesh_part(it.mesh));
             build_mesh_part_blas(one);
@@ -744,9 +772,12 @@ R.parts.size(), R.insts.size(), R.plots.size(), R.tris[kShell], R.tris[kProps], 
         break;
     case ResiState::Building: {
         if (!rooms_wanted || d > resi::kRoomsFree) { drop_now(R.rbuilding); R.ritems.clear(); R.rstage = ResiState::Out; break; }
-        for (int k = 0; k < 6 && R.rnext < R.ritems.size(); ++k, ++R.rnext) {
-            const Item& it = R.ritems[R.rnext];
+        CPU_SCOPE("+resi-rooms");
+        const FrameBudget fb(2.0);
+        for (int k = 0; k < 6 && R.rnext < R.ritems.size() && (k == 0 || !fb.spent()); ++k, ++R.rnext) {
+            Item& it = R.ritems[R.rnext];
             if (it.mesh.idx.empty()) continue;
+            if (it.has_lods) stash_mesh_lods(reinterpret_cast<const Vertex*>(it.mesh.verts.data()), it.mesh.verts.size(), it.mesh.idx.data(), it.mesh.idx.size(), std::move(it.lods));
             std::vector<CastleMeshGpu> one;
             one.push_back(make_mesh_part(it.mesh));
             build_mesh_part_blas(one);

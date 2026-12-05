@@ -7,6 +7,7 @@
 
 #include "engine/veg_lod.h"
 #include "engine/vk_engine/internal.h"
+#include "engine/cpu_prof.h"
 #include "engine/terrain.h"
 #include "engine/vk_engine/state/jeep.h"      // (the NPC cars that stand: JeepState - below)
 
@@ -883,7 +884,7 @@ void VulkanEngine::bake_static_brushes() {
 void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     if (!rt_initialized_) return;
     // The soldiers near the camera: skinned and rebuilt every frame (body_rt.cpp).
-    record_body_rt(cmd);
+    { CPU_SCOPE("+tlas-body"); record_body_rt(cmd); }
 
     // Skip the entire build when nothing in the dynamic set moved since
     // last frame. Static brushes are baked + memcpyed once per change;
@@ -941,6 +942,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         if (mdx * mdx + mdz * mdz > 12.0f * 12.0f || !veg_rt_valid_) {
             veg_rt_pick_x_ = eye.x; veg_rt_pick_z_ = eye.z; veg_rt_valid_ = true;
             ++veg_rt_cell_x_;   // now a re-pick counter (feeds the signature below)
+            CPU_SCOPE("+tlas-vegpick");
             collect_veg_rt_instances(eye, 7000, veg_rt_list_);
             // Different instance set at the same count: a refit (UPDATE) would
             // stretch the old BVH over unrelated trees -> 50-170 ms ray
@@ -994,6 +996,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     if (static_brush_dirty_ || static_brush_tex_on_ != tex_on ||
         merged_active != merged_wanted ||
         terrain_in_tlas_baked_ != terrain_in_tlas_now) {
+        CPU_SCOPE("+tlas-bake");
         bake_static_brushes();
         // Force a full TLAS rebuild (not UPDATE) on the next frame because
         // the instance count just changed.
@@ -1142,6 +1145,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
         const uint32_t veg_cap_now = tlas_max_instances_ > static_n + 1024u + mesh_reserve ? tlas_max_instances_ - static_n - 1024u - mesh_reserve : 0u;
         if (veg_tlas_cache_list_ != veg_rt_list_ || veg_tlas_cache_base_ != static_mats ||
             veg_tlas_cache_tex_ != tex_on || veg_tlas_cache_season_ != season_sig || veg_cap_used != veg_cap_now) {
+            CPU_SCOPE("+tlas-veg");
             veg_cap_used = veg_cap_now;
             veg_tlas_cache_season_ = season_sig;
             veg_tlas_cache_list_ = veg_rt_list_;
@@ -1355,6 +1359,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     };
     static std::vector<const CastleMeshGpu*> parts_f;
     parts_f.clear();
+    CPU_SCOPE("+tlas-parts");      // (to the end of the function: the mesh parts, objects, the build)
     {
         const glm::vec3 eye = player_.eye_position();
         for (const CastleMeshGpu* gp : mesh_parts_now()) {
@@ -1532,7 +1537,7 @@ void VulkanEngine::rebuild_tlas(VkCommandBuffer cmd) {
     VkAccelerationStructureBuildRangeInfoKHR range{};
     range.primitiveCount = n;
     const VkAccelerationStructureBuildRangeInfoKHR* p_range = &range;
-    g_rt.cmd_build_as(cmd, 1, &bgi, &p_range);
+    { CPU_SCOPE("+tlas-cmd"); g_rt.cmd_build_as(cmd, 1, &bgi, &p_range); }
 
     last_tlas_n_ = n;
 
