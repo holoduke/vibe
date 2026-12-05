@@ -281,3 +281,44 @@ TEST_CASE("tyre tracks in the world: the tiles' pool keeps a lap", "[roads][trac
     REQUIRE(P.used() == 0);
     for (int t : P.table) REQUIRE(t == -1);
 }
+
+// [marks3 2026-12-05] Only wheels on soil claim a tile: a car on the highway claims none, so a lap of the race track
+// keeps all its tiles with the highway's traffic beside it (before: the traffic had the 64 slots full in seconds).
+TEST_CASE("tyre tracks in the world: a wheel on a hard road claims no tile", "[roads][tracks]") {
+    using namespace vibe::soil_tracks;
+    REQUIRE_FALSE(claims_tile(false, 1.8f, false));       // (the highway's lane)
+    REQUIRE_FALSE(claims_tile(false, 5.6f, false));       // (its edge strip)
+    REQUIRE_FALSE(claims_tile(true, 0.0f, true));         // (a dirt track's bridge deck)
+    REQUIRE_FALSE(claims_tile(false, 40.0f, true));       // (a bridge's deck)
+    REQUIRE(claims_tile(true, 0.5f, false));              // (the race track, a dirt road)
+    REQUIRE(claims_tile(false, 6.0f, false));             // (the verge's grass)
+    REQUIRE(claims_tile(false, 1e9f, false));             // (a field, no road near)
+    // a lap of the race track (x 974..1350, z 2140..2520), then traffic on a highway along x = 1440 for ten minutes:
+    // wheels in its two lanes and on its edge strip, every frame of it; the lap's tiles all stay
+    auto lane_dist = [](float x) { return std::abs(x - 1440.0f); };      // (the highway's measure, along a line x = 1440)
+    TilePool P;
+    int ev = -1; bool ch = false;
+    std::vector<std::pair<int, int>> lap;
+    double now = 0.0;
+    for (int tz = tile_of(2140.0f); tz <= tile_of(2520.0f); ++tz)
+        for (int tx = tile_of(974.0f); tx <= tile_of(1350.0f); ++tx) { P.ensure(tx, tz, now, ev, ch); lap.push_back({ tx, tz }); now += 1.0; }
+    int claimed_by_traffic = 0;
+    for (int f = 0; f < 600 * 10; ++f, now += 0.1) {
+        for (float x : { 1436.2f, 1443.8f, 1445.4f }) {
+            for (float z = 1500.0f; z < 4000.0f; z += 73.0f) {
+                const float zz = z + float(f) * 2.5f;
+                if (claims_tile(false, lane_dist(x), false)) { P.ensure(tile_of(x), tile_of(zz), now, ev, ch); ++claimed_by_traffic; }
+            }
+        }
+    }
+    REQUIRE(claimed_by_traffic == 0);
+    for (const auto& t : lap) REQUIRE(P.find(t.first, t.second) >= 0);
+    // (the same traffic WITHOUT the rule - every wheel claiming - would have pushed the lap out: the case it fixes)
+    TilePool Q;
+    for (const auto& t : lap) Q.ensure(t.first, t.second, 0.0, ev, ch);
+    for (int f = 0; f < 600; ++f)
+        for (float z = 1500.0f; z < 4000.0f; z += 73.0f) Q.ensure(tile_of(1443.8f), tile_of(z + float(f) * 2.5f), 100.0 + f, ev, ch);
+    int kept = 0;
+    for (const auto& t : lap) kept += Q.find(t.first, t.second) >= 0 ? 1 : 0;
+    REQUIRE(kept < int(lap.size()));
+}

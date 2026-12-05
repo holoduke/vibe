@@ -1041,7 +1041,7 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
         const int TN = soil_tracks::kTileTexels;
         for (int i = 0; i < n; ++i) {
             const glm::vec4 sg = blk.s[2 * i], pr = blk.s[2 * i + 1];
-            if (pr.z <= 0.0f) continue;      // (only what wears the soil)
+            if (pr.z <= 0.0f || pr.w > 0.5f) continue;      // (only what wears the soil; [marks3] not a wheel on a hard road - soil_tracks.h claims_tile)
             const float r = soil_tracks::coarse_radius(pr.x);
             const glm::vec2 a(sg.x, sg.y), b = a - glm::vec2(sg.z, sg.w);
             const glm::ivec2 lo = glm::ivec2(glm::floor((glm::min(a, b) - r) / T)) - 1, hi = glm::ivec2(glm::floor((glm::max(a, b) + r) / T)) + 1;

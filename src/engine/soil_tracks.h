@@ -100,6 +100,17 @@ inline int table_index(int tx, int tz) { return wrap(tx, kTableN) + kTableN * wr
 // A wheel's half width in the tiles: at least a texel, so its line is never between two texel centres.
 inline float coarse_radius(float r) { return std::max(r, kTileTexel); }
 
+// [marks3 2026-12-05] Which wheels claim a tile: those on soil - a dirt road, the race track, grass, mud, sand, snow.
+// A wheel on a hard road (asphalt within kHardRoadD of a road's line in its own measure - highway::distance, its
+// junctions, ramps and bays included - or a bridge's deck) claims none: the highway's traffic had all 64 slots in
+// seconds and would have pushed a lap's marks out. (jeep.cpp's own rule for rubber or dust: the same 5.7 m.)
+// grass_trail.cpp asks once a car a frame; its stamps carry it (par.w), post_fx.cpp and track_coarse.comp skip them.
+constexpr float kHardRoadD = 5.7f;           // highway::kPaved 5.5 + 0.2
+inline bool claims_tile(bool on_dirt, float road_dist, bool on_deck) {
+    if (on_deck) return false;
+    return on_dirt || road_dist >= kHardRoadD;
+}
+
 // Which tile has which slot (the CPU's book; the GPU has its table). ensure() gives a tile a slot: its own, a free one,
 // or - the pool full, or its table entry held by a tile 4096 m away - the slot of the tile marked longest ago, which
 // is then dropped (`evicted` says which slot is to be cleared). expire() frees the tiles whose marks have faded.

@@ -41,8 +41,9 @@
 #include "engine/vk_pipelines.h"
 #include "npc/npc.h"
 #include "engine/soil_tracks.h"
-#include "engine/vk_engine/state/post_fx.h"
+#include "engine/highway.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <string>
@@ -298,10 +299,10 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
         std::vector<glm::vec4> trk;
         const size_t cap = 2 * size_t(PostFxState::kTrkMaxStamps);
         // (`press`: the wear it adds to the SOIL a pass - tyre tracks in earth, grass and mud: engine/soil_tracks.h)
-        auto stamp = [&](glm::vec2 p, glm::vec2 back, float r, float depth, float press = 0.0f) {
+        auto stamp = [&](glm::vec2 p, glm::vec2 back, float r, float depth, float press = 0.0f, float no_tile = 0.0f) {
             if (trk.size() + 2 > cap) return;
             trk.push_back(glm::vec4(p, back));
-            trk.push_back(glm::vec4(r, depth, press, 0.0f));
+            trk.push_back(glm::vec4(r, depth, press, no_tile));      // ([marks3] w: 1 = on a hard road - it claims no tile in the world)
         };
         // The fallen first (few, and they lie still: a hollow the shape of the body).
         for (size_t k = 0; physics_ && k < corpses_.size(); ++k) {
@@ -318,17 +319,29 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
                 stamp(glm::vec2(p.x + ax.x, p.z + ax.z), glm::vec2(2.0f * ax.x, 2.0f * ax.z), r * 1.15f, 0.6f * r);
             }
         }
+        int hard_n = 0, asked_n = 0; double hard_us = 0.0;      // ([marks3] cars on a hard road / asked, the time the asking took)
         int n_fine = -1;      // ([marks2] the stamps for the fine window: those of the bodies within it - the nearest come first)
         for (const Pusher& B : all) {
             if (n_fine < 0 && B.d2 > 2.0f * half * half) n_fine = int(trk.size() / 2);
             const glm::vec2 pos(B.p.x, B.p.y), vel(B.p.z, B.p.w);
             const float sp = glm::length(vel);
             const glm::vec2 back = vel * dt;
+            // [marks3 2026-12-05] a body on a hard road (asphalt, its paving, a ramp, a bridge's deck) claims no tile of the
+            // soil's tracks in the world: the highway's traffic had the 64 slots full in seconds (soil_tracks.h claims_tile)
+            float no_tile = 0.0f;
+            if (B.r > 1.0f && sp >= 0.3f && highway::ready()) {
+                const auto q0 = std::chrono::steady_clock::now();
+                float dh = 0.0f;
+                const bool on_deck = highway::deck(pos.x, pos.y, dh);
+                no_tile = soil_tracks::claims_tile(!on_deck && highway::on_dirt(pos.x, pos.y), on_deck ? 0.0f : highway::distance(pos.x, pos.y), on_deck) ? 0.0f : 1.0f;
+                hard_n += no_tile > 0.5f ? 1 : 0; ++asked_n;
+                hard_us += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - q0).count();
+            }
             if (B.r > 1.0f) {
                 if (sp < 0.3f) continue;
                 const glm::vec2 fw = vel / sp, rt(-fw.y, fw.x);
                 for (int k = 0; k < 4; ++k)
-                    stamp(pos + fw * ((k < 2) ? 1.3f : -1.3f) + rt * ((k & 1) ? 0.78f : -0.78f), back, 0.15f, 0.10f, soil_tracks::kCarPress);   // (a tyre's width, 10 cm deep)
+                    stamp(pos + fw * ((k < 2) ? 1.3f : -1.3f) + rt * ((k & 1) ? 0.78f : -0.78f), back, 0.15f, 0.10f, soil_tracks::kCarPress, no_tile);   // (a tyre's width, 10 cm deep)
             } else {
                 // Two feet 9 cm either side of the line walked, each a 7 cm wide print 6 cm deep (standing still: two hollows)
                 const glm::vec2 fw = sp > 0.2f ? vel / sp : glm::vec2(0.0f, -1.0f), rt(-fw.y, fw.x);
@@ -340,8 +353,8 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
             int wheels = 0; float near_sp = -1.0f, near_d2 = 1e30f;
             for (size_t i = 0; i + 1 < trk.size(); i += 2) if (trk[i + 1].z >= soil_tracks::kCarPress) ++wheels;
             for (const Pusher& B : all) if (B.r > 1.0f && B.d2 < near_d2) { near_d2 = B.d2; near_sp = glm::length(glm::vec2(B.p.z, B.p.w)); }
-            log::infof("[tracks] frame %d: %zu bodies, %zu stamps (%d wheels), nearest car %.1f m off at %.1f m/s, dt %.4f, eye (%.1f, %.1f)",
-                       int(frame_number_), all.size(), trk.size() / 2, wheels, double(std::sqrt(near_d2)), double(near_sp), double(dt), double(eye.x), double(eye.z));
+            log::infof("[tracks] frame %d: %zu bodies, %zu stamps (%d wheels), nearest car %.1f m off at %.1f m/s, dt %.4f, eye (%.1f, %.1f); %d of %d moving cars on a hard road (no tile), %.0f us to ask",
+                       int(frame_number_), all.size(), trk.size() / 2, wheels, double(std::sqrt(near_d2)), double(near_sp), double(dt), double(eye.x), double(eye.z), hard_n, asked_n, hard_us);
         }
         pfx_->trk_n_fine = n_fine < 0 ? int(trk.size() / 2) : n_fine;
         post_fx_tracks(cmd, trk, eye);
