@@ -57,6 +57,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -397,6 +398,25 @@ void VulkanEngine::security_tick(float dt) {
             security_report(kind, glm::vec3(x, car_ground(x, z), z), sev, 0.0f);
         }
     }
+    // VIBE_TEST_INCIDENT_NEAR_POLICE=<frame>,<kind>[,<metres ahead>,<metres aside>[,<severity>]]: at that frame an incident
+    // that far ahead of the first police unit (the way it drives) and to its side - default 90 m and 15 m: a unit
+    // on the spot in seconds, its officer's walk to the place to watch (tests of npc/officer_scene.h)
+    if (static const char* tn = std::getenv("VIBE_TEST_INCIDENT_NEAR_POLICE"); tn && !shown) {      // VIBE_TEST_INCIDENT_NEAR_POLICE=<frame>,<kind>[,<ahead m>,<aside m>[,<severity>]]: an incident just ahead of the first police unit
+        static bool done = false; static glm::vec3 was(0.0f);
+        int at = 0, kind = 4; float ahead = 90.0f, aside = 15.0f, sev = 0.6f;
+        std::sscanf(tn, "%d,%d,%f,%f,%f", &at, &kind, &ahead, &aside, &sev);
+        std::vector<npc::World::PoliceUnit> pu;
+        npc_->police_units(pu);
+        if (!pu.empty() && int(frame_number_) == at - 60) was = pu[0].pos;
+        if (!done && !pu.empty() && int(frame_number_) >= at) {
+            done = true;
+            glm::vec2 d(pu[0].pos.x - was.x, pu[0].pos.z - was.z);
+            d = glm::dot(d, d) > 1e-4f ? glm::normalize(d) : glm::vec2(1.0f, 0.0f);
+            const glm::vec2 p = glm::vec2(pu[0].pos.x, pu[0].pos.z) + d * ahead + glm::vec2(-d.y, d.x) * aside;
+            log::infof("[security] test: an incident %.0f m ahead of unit %d at (%.0f, %.0f), %.0f m to its side", double(ahead), pu[0].id, double(pu[0].pos.x), double(pu[0].pos.z), double(aside));
+            security_report(kind, glm::vec3(p.x, car_ground(p.x, p.y), p.y), sev, 0.0f);
+        }
+    }
     if (!shown) G.acc += dt;
     if (!shown && G.acc >= 0.2f) {
         const float step = G.acc; G.acc = 0.0f;
@@ -445,8 +465,36 @@ void VulkanEngine::security_tick(float dt) {
                 log::infof("[security] incident %u: %zu flares set out on the road", held->id, G.flares.size());
             }
         }
-        // VIBE_SECURITY_CAM=1: the eye by the first unit at a scene
-        if (static const bool cam = std::getenv("VIBE_SECURITY_CAM") != nullptr; cam && held && !G.cam_done) {
+        // VIBE_SECURITY_CAM=1: the eye by the first unit at a scene. =<s1>[,<s2>,...] (seconds, more than 1): as soon as
+        // the unit is there (so the place streams in) the eye goes behind its car, over it, looking along the way to the
+        // place - its officer on it - and a picture is taken at each of those seconds after it got there (next to the
+        // --screenshot's path: _1, _2, ...; the release and the walk back included)
+        if (static const char* camv = std::getenv("VIBE_SECURITY_CAM"); camv && std::atof(camv) > 1.0) {      // VIBE_SECURITY_CAM=1: the eye by the first unit at a scene; =<s1>[,<s2>..]: pictures of its officer that long after
+            static std::vector<float> at_s; static int placed_frame = -1, next = 0;
+            if (at_s.empty()) { for (const char* p = camv; p && *p; ) { at_s.push_back(float(std::atof(p))); p = std::strchr(p, ','); if (p) ++p; } }
+            if (held && !G.cam_done)
+                for (const auto& u : pu) {
+                    if (u.id != held->unit || held->t_state < 0.5f) continue;
+                    G.cam_done = true; placed_frame = int(frame_number_) - int(held->t_state * 60.0f);
+                    const glm::vec2 c(u.pos.x, u.pos.z), q(held->pos.x, held->pos.z);
+                    glm::vec2 to = q - c; const float l = std::max(glm::length(to), 1.0f); to /= l;
+                    const glm::vec2 e = c - to * 9.0f + glm::vec2(-to.y, to.x) * 2.5f;
+                    const glm::vec3 eye(e.x, car_ground(e.x, e.y) + 3.0f, e.y), aim(c.x + to.x * 0.6f * l, car_ground(c.x + to.x * 0.6f * l, c.y + to.y * 0.6f * l) + 0.8f, c.y + to.y * 0.6f * l);
+                    player_.position = eye - (player_.eye_position() - player_.position);
+                    const glm::vec3 look = aim - eye;
+                    player_.yaw = std::atan2(look.x, -look.z); player_.pitch = std::atan2(look.y, glm::length(glm::vec2(look.x, look.z)));
+                    player_.velocity = glm::vec3(0.0f);
+                    prev_player_position_ = player_.position; globe_moved_player_ = true;
+                    log::infof("[security] test: the eye behind unit %d at incident %u, %.0f s on the scene (the car %.0f m from it)", u.id, held->id, double(held->t_state), double(l));
+                }
+            if (placed_frame >= 0 && next < int(at_s.size()) && int(frame_number_) >= placed_frame + int(at_s[size_t(next)] * 60.0f) && pending_screenshot_path_.empty() && !opts_.screenshot_path.empty()) {
+                const std::string& p = opts_.screenshot_path; const size_t dot = p.rfind('.');
+                pending_screenshot_path_ = p.substr(0, dot) + "_" + std::to_string(next + 1) + (dot == std::string::npos ? std::string(".png") : p.substr(dot));
+                log::infof("[security] test: picture %d, %.0f s after the unit got there: %s", next + 1, double(at_s[size_t(next)]), pending_screenshot_path_.c_str());
+                ++next;
+            }
+        }
+        if (static const bool cam = std::getenv("VIBE_SECURITY_CAM") && std::atof(std::getenv("VIBE_SECURITY_CAM")) <= 1.0; cam && held && !G.cam_done) {
             for (const auto& u : pu) {
                 if (u.id != held->unit || held->t_state < 12.0f) continue;
                 G.cam_done = true;
