@@ -61,7 +61,7 @@ inline RemoteFrame remote_animation_input(const PlayerState& s, anim::CharacterA
     if (glm::dot(wish, wish) > 1e-6f)
         in.desired_velocity = glm::normalize(wish) * game::kPlayerMove.max_walk_speed * game::pace_mult((s.move & kMoveSprint) != 0, (s.move & kMoveCrawl) != 0, (s.flags & kFlagAim) != 0);
     // (a torch is not drawn in other players' hands: they are shown with what they carry besides it)
-    in.held = s.weapon == 1 ? anim::HeldItem::Tablet : anim::HeldItem::Rifle;
+    in.held = s.weapon == 3 ? anim::HeldItem::None : s.weapon == 1 ? anim::HeldItem::Tablet : anim::HeldItem::Rifle;      // (3: empty hands - game/weapon_select.h)
     in.shot_seq = s.shot_seq;
     in.reloading = (s.flags & kFlagReload) != 0;
     in.aiming = (s.flags & kFlagAim) != 0;

@@ -695,16 +695,32 @@ void VulkanEngine::corpses_update(float dt) {
         // A SHOT BODY FALLS (npc/hit_physics.h): the first second no part of it moves faster than a body falls,
         // whatever pushes it - a seat it was shot on, a wall it stood in. Not while a car that moves is at it:
         // that is a blow of its own. What had to be held is said with the rest ("pushed to").
-        if (c.blow == 0 && c.age < 1.0f) {
+        // (2026-12-05, npc/hit_physics.h "THE LAST WAYS A SHOT BODY FLEW": kShotHold, its middle held too, and only a
+        //  car that touches it - its footprint - lets it go; a car that passes a lane over is no blow)
+        if (c.blow == 0 && c.age < hit::kShotHold && !c.car_pin) {
             glm::vec3 pel = c.p0[0]; glm::quat pq;
             physics_->ragdoll_part(c.rag, 0, pel, pq);
             bool car = false;
-            for (const JeepState* J : jeep_all_) if (J && J->posed && glm::length(J->st.velocity) > 1.0f && glm::distance(glm::vec3(J->st.body[3]), pel) < 7.0f) car = true;
-            for (const npc::View& v : npc_views_) if (v.kind == npc::Kind::Car && !v.hidden && std::abs(v.speed) > 1.0f && glm::distance(v.pos, pel) < 8.0f) car = true;
+            for (const JeepState* J : jeep_all_)
+                if (J && J->posed && glm::length(J->st.velocity) > 1.0f) {
+                    const glm::vec3 f = glm::vec3(J->st.body[2]);      // (its body's z: the car's length)
+                    if (hit::car_at_body(glm::vec3(J->st.body[3]), std::atan2(-f.x, f.z), 2.6f, 1.1f, pel)) car = true;
+                }
+            for (const npc::View& v : npc_views_) if (v.kind == npc::Kind::Car && !v.hidden && std::abs(v.speed) > 1.0f && hit::car_at_body(v.pos, v.yaw, 2.6f, 1.1f, pel)) car = true;
             if (!car) {
                 const float lim = std::max(hit::shot_part_speed_limit(physics_->gravity()), c.walk + 6.0f);
                 const float top = physics_->ragdoll_limit_speed(c.rag, lim);
                 if (top > lim) c.held = std::max(c.held, top);
+                // its middle: no faster along the ground than it walked and a topple (every part alike: the fall is kept)
+                glm::vec3 mom(0.0f); float msum = 0.0f;
+                for (int k = 0; k < kCorpseParts; ++k) { mom += physics_->ragdoll_part_velocity(c.rag, size_t(k)) * c.mass[k]; msum += c.mass[k]; }
+                if (msum > 0.0f) {
+                    const glm::vec3 com = mom / msum, fix = hit::shot_hold_correction(com, c.walk);
+                    if (glm::dot(fix, fix) > 1e-6f) {
+                        for (int k = 0; k < kCorpseParts; ++k) physics_->ragdoll_set_velocity(c.rag, size_t(k), physics_->ragdoll_part_velocity(c.rag, size_t(k)) + fix);
+                        c.held = std::max(c.held, glm::length(glm::vec2(com.x, com.z)));
+                    }
+                }
             }
         }
         if (!c.told && c.age >= 3.0f) {

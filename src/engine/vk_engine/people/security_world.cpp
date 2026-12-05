@@ -408,7 +408,7 @@ void VulkanEngine::security_tick(float dt) {
         G.centre.tick(step, units, orders);
         for (const npc::SecOrder& o : orders) {
             if (o.what == npc::SecOrder::Release) { npc_->police_release(o.unit); continue; }
-            if (!npc_->police_send(o.unit, o.pos, o.hold_s, o.stand_off)) G.centre.cannot(o.incident);
+            if (!npc_->police_send(o.unit, o.pos, o.hold_s, o.stand_off, o.radius)) G.centre.cannot(o.incident);
         }
         std::istringstream ls(G.centre.take_log());
         for (std::string line; std::getline(ls, line);) log::infof("%s", line.c_str());

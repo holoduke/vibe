@@ -877,7 +877,7 @@ void VulkanEngine::render_fx(VkCommandBuffer cmd) {
             ring(t, 2.0f + 4.0f * glm::fract(now * 0.8f), 0.12f, 1.2f, red);
             glow.segment(t + glm::vec3(0.0f, 0.3f, 0.0f), t + glm::vec3(0.0f, 70.0f, 0.0f), min_w(t, 0.35f, 2.0f),
                          1.3f * pulse, red);
-        } else if (weapon_ == 1 && airstrike_.aim_valid && airstrike_.phase == 0) {
+        } else if (tablet_in_hand() && airstrike_.aim_valid && airstrike_.phase == 0) {
             ring(airstrike_.aim, 6.0f, 0.10f, 1.4f, glm::vec3(0.2f, 1.0f, 0.5f));
             ring(airstrike_.aim, 0.6f, 0.08f, 1.4f, glm::vec3(0.2f, 1.0f, 0.5f));
         }
@@ -1853,7 +1853,7 @@ void VulkanEngine::tick_airstrike(float dt, bool fire_pressed) {
     }
     airstrike_.t += dt;
     airstrike_.aim_valid = false;
-    if (weapon_ == 1 && state_ == State::Playing)
+    if (tablet_in_hand() && state_ == State::Playing)
         airstrike_.aim_valid = airstrike_ground_point(player_.eye_position(), player_.forward(), airstrike_.aim);
     switch (airstrike_.phase) {
     case 0:

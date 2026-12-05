@@ -502,6 +502,8 @@ void VulkanEngine::resi_init() {
                 lo = glm::min(lo, b + a); hi = glm::max(hi, b + c);
             }
             else if (std::sscanf(line, "lightin %f %f %f %f", &p.x, &p.y, &p.z, &k) >= 3) { R.room_lights.push_back(glm::vec4(b + resi::to_site(P, p), k > 0.0f ? k : 0.5f)); R.room_light_plot.push_back(int(pi)); }
+            else if (std::sscanf(line, "bed %f %f %f %f %f %f %f", &p.x, &p.y, &p.z, &q.x, &q.y, &q.z, &k) == 7)      // (a bed: where a player lies down - player/sleep.cpp)
+                sleep_bed_add(b + resi::to_site(P, p), b + resi::to_site(P, q), k);
             else if (std::sscanf(line, "walk %f %f %f", &p.x, &p.y, &p.z) == 3) {
                 if (R.tours.size() <= pi) R.tours.resize(pi + 1);
                 R.tours[pi].push_back(glm::vec4(b + resi::to_site(P, glm::vec3(p.x, std::max(p.y, 0.0f), p.z)), p.y > -0.5f ? 1.0f : 0.0f));
@@ -972,6 +974,7 @@ void VulkanEngine::resi_destroy() {
     for (auto& r : R.retired) destroy_mesh_parts(r.second);
     delete resi_;
     resi_ = nullptr;
+    sleep_destroy();                      // (the beds came with the houses)
 }
 
 }  // namespace vibe

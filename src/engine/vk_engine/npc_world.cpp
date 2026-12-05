@@ -38,6 +38,7 @@
 #include "npc/brain.h"
 #include "npc/road_table.h"
 #include "npc/foot_height.h"
+#include "npc/hit_physics.h"
 #include "engine/vk_engine/ground_close.h"
 #include "engine/vk_engine/npc_anim_log.h"
 
@@ -2174,7 +2175,8 @@ void VulkanEngine::npc_pose(float dt) {
             const int clip = (r.in.seated || r.in.action_warp || no_death_clips || a.hit_kind != 0) ? -1 : anim_set_.runtime->find_clip(sc.name);
             if (clip < 0) {
                 // (shot in a car that drives: the body goes on at the car's speed - npc_hit put it in dying_st)
-                const glm::vec3 vel = r.in.seated ? glm::vec3(a.dying_st.vx, 0.0f, a.dying_st.vz) : r.in.velocity;
+                // (not in one: what he moves at on his own - a warp's velocity is not the body's: npc/hit_physics.h shot_start_velocity)
+                const glm::vec3 vel = r.in.seated ? glm::vec3(a.dying_st.vx, 0.0f, a.dying_st.vz) : a.hit_kind != 0 ? r.in.velocity : hit::shot_start_velocity(r.in.velocity, false);
                 CorpseBlow bl; bl.kind = a.hit_kind; bl.vel = a.hit_vel; bl.edge = a.hit_edge; bl.walk = glm::length(glm::vec2(vel.x, vel.z));
                 bl.fate = a.hit_kind == 1 ? (a.hit_lives ? 1 : 0) : a.hit_kind == 2 ? 0 : -1;
                 corpse_spawn(r.rf.model, vi, vel, a.hit_pos, a.hit_dir, std::max(a.hit_power, 0.6f), nullptr, &a, &bl);

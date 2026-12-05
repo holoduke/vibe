@@ -255,6 +255,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_SIGNALS` | `engine/vk_engine/places/signals.cpp` |  |  |
 | `VIBE_LOG_SIGNS` | `engine/vk_engine/places/highway_furniture.cpp` |  | Highways: roads from a line (2026-11-22) |
 | `VIBE_LOG_SIREN` | `engine/vk_engine/people/vehicle_space_world.cpp` |  | One space for every vehicle: no vehicle passes through another (2026-12-01) |
+| `VIBE_LOG_SLEEP` | `engine/vk_engine/player/sleep.cpp` | VIBE_LOG_SLEEP=1: say each phase of lying down, the night and getting up | People: shot bodies that flew, empty hands, a bed, the officer at a scene (2026-12-05, protocol 35) |
 | `VIBE_LOG_SMOKE` | `engine/vk_engine/car_smoke.cpp`, `engine/vk_engine/smoke_volume.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_LOG_SOLVER` | `engine/vk_engine/water/water_solver.cpp` |  | The local shallow-water solver, its foam particles, spray (2026-11-26, evening) |
 | `VIBE_LOG_SOUND_CURVE` | `engine/vk_engine/jeep.cpp` | VIBE_LOG_SOUND_CURVE=1: the curves as a table (the one in docs/ARCHITECTURE.md "Sound in space"). | Sound in space (2026-11-25; car sound, fifth pass) |
@@ -854,6 +855,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_SITE_HOP` | `engine/vk_engine/places/sites.cpp` |  | Sites: the hand-made places (2026-11-22) |
 | `VIBE_TEST_SIZE` | `engine/vk_engine.cpp`, `engine/vk_engine/core/descriptors.cpp` |  | Working on it |
 | `VIBE_TEST_SKY_JITTER` | `engine/vk_engine/render/frame.cpp` | VIBE_TEST_SKY_JITTER=1 puts the jitter back (to compare). | Working on it |
+| `VIBE_TEST_SLEEP` | `engine/vk_engine/player/sleep.cpp` | VIBE_TEST_SLEEP=<frame>: tests - beside the nearest bed, then lies down at that frame | People: shot bodies that flew, empty hands, a bed, the officer at a scene (2026-12-05, protocol 35) |
 | `VIBE_TEST_SMOKE_COLD` | `engine/vk_engine/car_smoke.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_TEST_SMOKE_ENGINE` | `engine/vk_engine/car_smoke.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_TEST_SMOKE_OLD` | `engine/vk_engine/jeep.cpp` | tests: as it was, to compare | Engines and gearboxes: each kind of car its own (2026-11-25) |
@@ -875,7 +877,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_VRS_NEAR` | `engine/vk_engine/render/world_render.cpp` | tests: the distance itself | The ground's shading rate (2026-11-23, night) |
 | `VIBE_TEST_WALK` | `engine/vk_engine/core/settings.cpp`, `engine/vk_engine/game_loop_test.cpp` |  | Cars are solid for a walker (2026-11-24) |
 | `VIBE_TEST_WATER_WIND` | `engine/vk_engine/render/environment.cpp` |  | World sound and live engines (2026-11-30) |
-| `VIBE_TEST_WEAPON` | `engine/vk_engine/core/game_loop.cpp` | tests: which weapon is in the hand |  |
+| `VIBE_TEST_WEAPON` | `engine/vk_engine/core/game_loop.cpp` | tests: which weapon is in the hand; 3 = empty hands |  |
 | `VIBE_TEST_WEATHER_SCALE` | `engine/vk_engine/render/environment.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_TEST_WEATHER_SEQ` | `engine/vk_engine/render/environment.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_TEST_WET` | `engine/vk_engine/render/environment.cpp` | VIBE_TEST_WET=<0..1>: the ground's wetness held - the puddles without waiting for the rain | Atmosphere, fog and camera weather after the reference game (2026-11-26) |

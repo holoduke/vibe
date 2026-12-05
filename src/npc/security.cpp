@@ -130,6 +130,7 @@ void SecurityCentre::tick(float dt, const std::vector<SecUnit>& units, std::vect
         o.what = SecOrder::Send; o.unit = best->id; o.incident = w->id; o.pos = w->pos;
         o.hold_s = hold_seconds(w->kind, w->severity);
         o.stand_off = w->radius + 30.0f;
+        o.radius = w->radius;
         out.push_back(o);
         say("[security] incident %u (%s): unit %d sent, %.0f m away; holds the scene %.0f s, stops %.0f m short", w->id, incident_name(w->kind), best->id, double(glm::distance(best->pos, w->pos)), double(o.hold_s), double(o.stand_off));
     }

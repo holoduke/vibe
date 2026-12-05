@@ -1,6 +1,7 @@
 // npc_traffic.cpp - The NPC engine's cars on the road: lanes, the traffic's rules, passing, turning round, the police, routes, driving and parking.
 // (World::Impl's functions of this subject; the struct, its state and the map of the files: npc/npc_impl.h.)
 #include "npc/npc_impl.h"
+#include "npc/officer_scene.h"
 
 namespace vibe::npc {
 
@@ -218,6 +219,9 @@ void World::Impl::step_officer(Agent& a, float dt) {
     const glm::vec3 right(std::cos(c.yaw), 0.0f, std::sin(c.yaw)), fwd(std::sin(c.yaw), 0.0f, -std::cos(c.yaw));
     const auto on_ground = [&](glm::vec3 p) { p.y = ground_h ? ground_h(p.x, p.z) : c.pos.y; return p; };
     const glm::vec3 door = on_ground(c.pos - right * 1.2f);
+    // (the place on the door's side, past the door: straight there; else round the nose - or the tail, when the place lies behind the car)
+    const auto door_side = [&]() { return glm::dot(glm::vec2(c.call_pos.x - c.pos.x, c.call_pos.z - c.pos.z), -glm::vec2(right.x, right.z)) > 1.6f; };
+    const auto via_pt = [&]() { return glm::dot(glm::vec2(c.call_pos.x - c.pos.x, c.call_pos.z - c.pos.z), glm::vec2(fwd.x, fwd.z)) < -1.0f ? c.pos - fwd * 3.6f - right * 0.4f : c.pos + fwd * 3.6f - right * 0.4f; };
     const auto walk = [&](glm::vec3 to) {
         const glm::vec2 d(to.x - a.pos.x, to.z - a.pos.z);
         const float l = glm::length(d);
@@ -237,25 +241,48 @@ void World::Impl::step_officer(Agent& a, float dt) {
         break;
     case 1:
         a.act_t += dt;
-        if (a.act_t >= kActTime[int(Act::CarExit)]) { a.act = 0; a.act_t = 0.0f; a.car = -1; a.cm_state = 2; a.cm_leg = 0; }
+        if (a.act_t >= kActTime[int(Act::CarExit)]) {
+            a.act = 0; a.act_t = 0.0f; a.car = -1; a.cm_state = 2; a.cm_leg = 0;
+            // THE PLACE ITSELF (npc/officer_scene.h; 2026-12-05 - it was a post fixed to the car, 5 m ahead of it on the
+            // verge, 25 - 40 m from what happened): round the car's nose (or its tail, when the place lies behind it),
+            // then the straight line to the place, as far as it can be walked, kOfficerStandOff short of it.
+            const glm::vec3 via = door_side() ? door : via_pt();
+            a.cm_spot = on_ground(officer_goal(via, c.call_pos, c.call_rad, [&](glm::vec3 p, glm::vec3 prev) {
+                const float y = ground_h ? ground_h(p.x, p.z) : p.y, y0 = ground_h ? ground_h(prev.x, prev.z) : prev.y;
+                if (std::abs(y - y0) > kOfficerStep) return false;
+                return !(solid && solid(glm::vec3(p.x, y, p.z), 0.35f));
+            }));
+            clog << "officer " << int(&a - agents.data()) << " of unit " << a.cm_place << " walks to the scene: (" << int(a.cm_spot.x) << ", " << int(a.cm_spot.z) << "), "
+                 << int(glm::distance(glm::vec2(a.cm_spot.x, a.cm_spot.z), glm::vec2(c.call_pos.x, c.call_pos.z)) * 10.0f) / 10.0f << " m from the place, "
+                 << int(glm::distance(glm::vec2(a.cm_spot.x, a.cm_spot.z), glm::vec2(c.pos.x, c.pos.z))) << " m from the car\n";
+        }
         break;
     case 2: {
-        // (round the front of the car: first a point ahead of its nose, then the post)
-        // (off the course, the place away from the road: he walks to it - route_off_course)
-        const glm::vec3 nose = on_ground(c.pos + fwd * 3.6f - right * 0.4f), post = on_ground(c.call_walks ? c.call_walk : c.pos + fwd * 5.4f + right * 3.0f);
-        if (a.cm_leg == 0) { if (walk(nose)) a.cm_leg = 1; }
-        else if (walk(post)) { a.cm_state = 3; a.yaw = wrap_pi(c.yaw + 3.14159265f - 0.9f); }      // (looking back up the road, at who comes)
+        const glm::vec3 via = on_ground(via_pt());
+        if (a.cm_leg == 0) { if (walk(via) || door_side()) a.cm_leg = 1; }
+        else if (walk(a.cm_spot)) { a.cm_state = 3; a.cm_t = 0.0f; }
         break; }
-    case 3:
+    case 3: {
         a.pose = Pose::Stand; a.speed = a.walk_v = 0.0f;
-        if (c.call != 2) { a.cm_state = 4; a.cm_leg = 0; a.cm_t = 0.0f; }
-        break;
+        if (c.call != 2) { a.cm_state = 4; a.cm_leg = 0; a.cm_t = 0.0f; a.mood = Mood::Calm; a.manner = 0; a.item = 0; break; }
+        // AT THE SCENE: looks round it, down on a knee at a body, the phone, points (officer_beat)
+        a.cm_t += dt;
+        const glm::vec2 to(c.call_pos.x - a.pos.x, c.call_pos.z - a.pos.z);
+        const float dist = glm::length(to);
+        const bool kneel = c.call_rad < kOfficerKneelR && dist < kOfficerStandOff + c.call_rad + 0.6f;
+        const OfficerBeat b = officer_beat(a.cm_t, uint32_t(&a - agents.data()), kneel);
+        a.mood = Mood::Gather; a.manner = b.manner;
+        a.item = b.phone ? uint8_t(Item::Phone) : uint8_t(0);
+        a.style = b.manner == kRingWatch ? 7 : b.manner == kRingPhone ? 3 : b.manner == kRingPoint ? 5 : 0;
+        a.aim = c.call_pos + glm::vec3(0.0f, 0.2f, 0.0f);
+        if (dist > 0.05f) turn_to(a, wrap_pi(yaw_of(to / dist) + b.look), dt);
+        break; }
     case 4: {
-        const glm::vec3 nose = on_ground(c.pos + fwd * 3.6f - right * 0.4f);
+        const glm::vec3 nose = on_ground(via_pt());
         // (a minute on his way back and not at the door: something stands where he would walk - he is said, once)
         a.cm_t += dt;
         if (a.cm_t > 60.0f && a.cm_t - dt <= 60.0f) clog << "officer " << int(&a - agents.data()) << " of unit " << a.cm_place << " is not back at his car after a minute: leg " << a.cm_leg << ", at (" << a.pos.x << ", " << a.pos.z << "), the door at (" << door.x << ", " << door.z << "), the nose at (" << nose.x << ", " << nose.z << ")\n";
-        if (a.cm_leg == 0) { if (walk(nose) || glm::distance(glm::vec2(a.pos.x, a.pos.z), glm::vec2(nose.x, nose.z)) < 0.7f) a.cm_leg = 1; }
+        if (a.cm_leg == 0) { if (door_side() || walk(nose) || glm::distance(glm::vec2(a.pos.x, a.pos.z), glm::vec2(nose.x, nose.z)) < 0.7f) a.cm_leg = 1; }
         else if (walk(door) || glm::distance(glm::vec2(a.pos.x, a.pos.z), glm::vec2(door.x, door.z)) < 0.6f) { a.cm_state = 5; a.yaw = c.yaw; a.car = a.cm_place; a.car_seat = 0; a.act = uint8_t(Act::CarEnter); a.act_t = 0.0f; a.aim = c.pos; }
         break; }
     default:

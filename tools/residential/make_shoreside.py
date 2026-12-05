@@ -752,6 +752,11 @@ def bed(z, w=1.6, g='linen', cover='fab_a'):
         xa = (-w / 2 + 0.08 + (w / 2) * k) if w > 1.2 else -0.3
         hexa(g, (xa, -0.62, z + 0.5), (w / 2 - 0.16 if w > 1.2 else 0.6, 0, 0), (0, 0.42, 0.06), (0, -0.03, 0.12))
     addcol((-w / 2, -2.08, z), (w / 2, 0, z + 0.55))
+    # where a player lies down (the game's sleep: vk_engine/player/sleep.cpp): the mattress's middle on its top,
+    # the pillow's end, the width
+    if not LOD and not SKIP:
+        c, h = xp((0, -1.04, z + 0.5)), xp((0, -0.3, z + 0.5))
+        M.TXT.append('bed %.3f %.3f %.3f %.3f %.3f %.3f %.2f' % (c.x, c.z, -c.y, h.x, h.z, -h.y, w))
 
 
 def bedside(z, lamp=True):

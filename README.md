@@ -184,6 +184,9 @@ Visual Studio 2022 and the Vulkan SDK 1.3. Other dependencies are fetched by CMa
 | Right mouse | Aim down the sights |
 | R | Reload |
 | 1 / 2 / 3 | Laser rifle / airstrike tablet / assault rifle |
+| 0 | Weapon away: empty hands (press again, or a number, to take one out) |
+| Mouse wheel | Next / previous weapon, round laser, tablet, rifle, empty hands. Controller: D-pad right tap = next, hold = weapon away |
+| E at a bed | Lie down and sleep until 07:00 (or 8 hours by day); E again gets up. In multiplayer the night passes when every player is in bed |
 | V | Fly |
 | H | Back to the start |
 | E | Get into or out of a car; at the launch button: start the count; elsewhere: world editor |

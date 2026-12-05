@@ -86,14 +86,14 @@ void VulkanEngine::draw_game_hud() {
     if (hs.weapon) {
         const float x1 = W - 34.0f * s, x0 = W - 372.0f * s;
         panel(x0, top, x1, base, -lean);
-        const char* name = flashlight_on_ ? "LIGHT" : (weapon_ == 1 ? "STRIKE" : (weapon_ == 2 ? "RIFLE" : "LASER"));
-        const char* sub = weapon_ == 2 && !flashlight_on_ ? "5.56 AUTO" : "ENERGY";
+        const char* name = flashlight_on_ ? "LIGHT" : holstered_ ? "HANDS" : (weapon_ == 1 ? "STRIKE" : (weapon_ == 2 ? "RIFLE" : "LASER"));
+        const char* sub = holstered_ && !flashlight_on_ ? "WEAPON AWAY" : weapon_ == 2 && !flashlight_on_ ? "5.56 AUTO" : "ENERGY";
         ImU32 sub_col = kDim;
         char subbuf[48];
         if (flashlight_on_) {
             std::snprintf(subbuf, sizeof(subbuf), "LEVEL %d / 4", std::clamp(flash_level_, 0, 3) + 1);
             sub = subbuf;
-        } else if (weapon_ == 1) {
+        } else if (tablet_in_hand()) {
             switch (airstrike_.phase) {
             case 0:  sub = airstrike_.aim_valid ? "CLICK TO MARK" : "AIM AT GROUND"; sub_col = IM_COL32(110, 255, 160, 255); break;
             case 1:  sub = "INBOUND"; sub_col = IM_COL32(255, 190, 60, 255); break;
@@ -107,7 +107,7 @@ void VulkanEngine::draw_game_hud() {
         // right-aligned label
         float lw = 0.0f; { char one[2] = { 0, 0 }; for (const char* c = sub; *c; ++c) { one[0] = *c; lw += size_of(fs, 17.0f * s, one).x + 2.2f * s; } }
         label(ImVec2(x1 - 30.0f * s - lw, base - 30.0f * s), sub_col, sub);
-        if (!flashlight_on_ && weapon_ == 0) {
+        if (!flashlight_on_ && !holstered_ && weapon_ == 0) {
             // unlimited charge: an infinity sign
             const float ix = x0 + 62.0f * s, iy = top + 48.0f * s, r = 11.0f * s;
             dl->AddCircle(ImVec2(ix - r, iy), r, kAccent, 24, 3.2f * s);
@@ -123,8 +123,9 @@ void VulkanEngine::draw_game_hud() {
     // underneath; the one in the hand is larger, framed and lit in amber.
     if (hs.weapon) {
         struct Slot { const char* key; const char* name; bool on; };
-        const Slot slots[4] = { { "1", "LASER", !flashlight_on_ && weapon_ == 0 }, { "2", "AIRSTRIKE", !flashlight_on_ && weapon_ == 1 },
-                                { "3", "RIFLE", !flashlight_on_ && weapon_ == 2 }, { "F", "LIGHT", flashlight_on_ } };
+        const bool held = !flashlight_on_ && !holstered_;      // (empty hands: no tile lit - key 0, game/weapon_select.h)
+        const Slot slots[4] = { { "1", "LASER", held && weapon_ == 0 }, { "2", "AIRSTRIKE", held && weapon_ == 1 },
+                                { "3", "RIFLE", held && weapon_ == 2 }, { "F", "LIGHT", flashlight_on_ } };
         const float tile = 78.0f * s, big = 96.0f * s, gap = 12.0f * s;
         float total = -gap;
         for (const Slot& sl : slots) total += (sl.on ? big : tile) + gap;

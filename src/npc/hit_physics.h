@@ -58,6 +58,41 @@ inline glm::vec3 limit_speed(glm::vec3 v, float limit) {
     return s <= limit || s < 1e-6f ? v : v * (limit / s);
 }
 
+// THE LAST WAYS A SHOT BODY FLEW (2026-12-05, the owner: "people still fly sometimes when shot"). The limits
+// above held only (a) a body handed over by a reaction clip, (b) for its first second, (c) part by part, and
+// (d) not at all while any moving car was within 7 - 8 m. What was left:
+//   * shot ON A SEAT, in the middle of sitting down or getting into a car (the hips carried by a warp), with no
+//     clip: the body started with the animation's velocity as it was - a warp's speed, metres in a frame - on
+//     every part, unlimited, and the per-part hold was that speed + 6 m/s. shot_start_velocity: what he can
+//     move at on his own (kOwnSpeed along the ground, a step's up and down), or the car's when he rides in one;
+//   * a body that starts in a seat, a desk, a wall: the physics pushes it out, every part at up to the fall's
+//     8.9 m/s - each within the limit, the whole body sliding 8 m. Now its MIDDLE is held as well, all the hold
+//     long (shot_hold_correction: what every part loses alike, so the fall within it is kept), for kShotHold;
+//   * a car that merely passed (a parked car's neighbour, a lane over): now only a car whose footprint the body
+//     is in, or nearly (car_at_body) - that is a blow, and the car's own path (car_hits.cpp) has it.
+constexpr float kOwnSpeed = 7.0f;            // m/s: a sprint - nobody moves faster on his own feet
+constexpr float kShotHold = 1.5f;            // s a shot body is held to a fall
+constexpr float kCarTouch = 0.9f;            // m: a car's footprint grown by this is "at the body"
+inline glm::vec3 shot_start_velocity(glm::vec3 v, bool in_moving_car) {
+    if (in_moving_car) return v;
+    v = limit_ground_speed(v, kOwnSpeed);
+    v.y = std::clamp(v.y, -3.0f, 1.0f);
+    return v;
+}
+// What every part's velocity gets added so that the body's middle (`com`, the mass-weighted mean) goes no faster
+// along the ground than `walk` and a topple; zero when it is within it.
+inline glm::vec3 shot_hold_correction(glm::vec3 com, float walk) {
+    return limit_ground_speed(com, shot_ground_speed_limit(walk)) - com;
+}
+// Is the point `body` within a car's footprint (centre `car`, its yaw - forward (sin, -cos) - half its length and
+// width) grown by `margin`? Only the ground's plane.
+inline bool car_at_body(glm::vec3 car, float yaw, float half_len, float half_wid, glm::vec3 body, float margin = kCarTouch) {
+    const glm::vec2 d(body.x - car.x, body.z - car.z);
+    const float f = d.x * std::sin(yaw) - d.y * std::cos(yaw);
+    const float s = d.x * std::cos(yaw) + d.y * std::sin(yaw);
+    return std::abs(f) <= half_len + margin && std::abs(s) <= half_wid + margin;
+}
+
 // ---------------------------------------------------------------- a car
 constexpr float kCarRestitution = 0.1f;     // a body on sheet metal hardly bounces
 constexpr float kBumpSpeed = 0.5f;          // m/s: under it nothing happened (a touch)

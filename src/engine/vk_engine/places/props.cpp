@@ -419,6 +419,7 @@ void VulkanEngine::draw_viewmodel(VkCommandBuffer cmd, const glm::mat4& vp_world
         draw_flashlight_model(cmd, vp);
         return;
     }
+    if (holstered_ && !mp_->draw) return;      // empty hands (key 0: game/weapon_select.h) - the arms hang, nothing in them
     if (weapon_ == 1) {
         // Airstrike tablet: a ruggedised slab held low on the right, tilted
         // up toward the eye, with a lit screen (status colour), a target

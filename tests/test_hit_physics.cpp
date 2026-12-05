@@ -46,6 +46,31 @@ TEST_CASE("a shot body falls: its speeds are a fall's", "[hit]") {
     REQUIRE(hit::throw_distance(hit::shot_ground_speed_limit(0.0f), 25.0f) < 0.3f);
 }
 
+TEST_CASE("a shot body's last ways to fly: a warp's speed, a seat that pushes it out, a car that passed", "[hit]") {
+    // shot in the middle of sitting down: the warp carried the hips 0.5 m in a frame (30 m/s) - he starts at a sprint at most
+    const glm::vec3 w = hit::shot_start_velocity(glm::vec3(30.0f, 12.0f, 0.0f), false);
+    REQUIRE(std::abs(std::sqrt(w.x * w.x + w.z * w.z) - hit::kOwnSpeed) < 1e-4f);
+    REQUIRE(w.y <= 1.0f);
+    REQUIRE(hit::shot_start_velocity(glm::vec3(1.2f, 0.0f, 0.3f), false) == glm::vec3(1.2f, 0.0f, 0.3f));     // walking: as it was
+    REQUIRE(hit::shot_start_velocity(glm::vec3(22.0f, 0.0f, 0.0f), true).x == 22.0f);                         // in a car that drives: its speed
+    // a body pushed out of a desk: every part at 8 m/s the same way - its middle is held to a topple, the fall in it kept
+    const glm::vec3 com(8.0f, -2.0f, 0.0f);
+    const glm::vec3 fix = hit::shot_hold_correction(com, 0.0f);
+    REQUIRE(std::abs((com + fix).x - hit::shot_ground_speed_limit(0.0f)) < 1e-4f);
+    REQUIRE((com + fix).y == -2.0f);
+    REQUIRE(hit::shot_hold_correction(glm::vec3(1.0f, -6.0f, 1.0f), 0.0f) == glm::vec3(0.0f));     // a topple: nothing
+    // ... over the hold, that slide is under a body's length
+    REQUIRE(hit::shot_ground_speed_limit(0.0f) * hit::kShotHold < 4.0f);
+    // the car at the body: in its footprint or touching it; one a lane over, or 6 m behind, is not
+    const glm::vec3 car(100.0f, 0.0f, 50.0f);        // yaw 0: its nose toward -z
+    REQUIRE(hit::car_at_body(car, 0.0f, 2.3f, 0.9f, glm::vec3(100.0f, 0.0f, 47.4f)));     // at the bumper
+    REQUIRE(hit::car_at_body(car, 0.0f, 2.3f, 0.9f, glm::vec3(101.5f, 0.0f, 50.0f)));     // at the door
+    REQUIRE_FALSE(hit::car_at_body(car, 0.0f, 2.3f, 0.9f, glm::vec3(103.6f, 0.0f, 50.0f)));     // a lane over
+    REQUIRE_FALSE(hit::car_at_body(car, 0.0f, 2.3f, 0.9f, glm::vec3(100.0f, 0.0f, 56.0f)));     // behind it
+    REQUIRE(hit::car_at_body(car, 1.5707963f, 2.3f, 0.9f, glm::vec3(103.0f, 0.0f, 50.0f)));      // turned: its length along x
+    REQUIRE_FALSE(hit::car_at_body(car, 1.5707963f, 2.3f, 0.9f, glm::vec3(100.0f, 0.0f, 52.5f)));
+}
+
 TEST_CASE("a car's blow: momentum kept, the person takes the car's speed, the car hardly slows", "[hit]") {
     for (float M : { 900.0f, 1450.0f, 11000.0f })
         for (float v : { 1.0f, 8.0f, 14.0f, 30.0f }) {

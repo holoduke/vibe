@@ -94,8 +94,12 @@ VulkanEngine::FrameView VulkanEngine::compute_frame_view() {
         fv.eye_pos += glm::transpose(glm::mat3(fv.view)) * b;       // (view space -> world, before the roll)
         fv.view = glm::rotate(glm::mat4(1.0f), body_cam_bob_.w, glm::vec3(0.0f, 0.0f, 1.0f)) * glm::translate(glm::mat4(1.0f), -b) * fv.view;
     }
+    // In a bed: first person the eye on the pillow, looking up; third person a camera by the bed - player/sleep.cpp.
+    glm::vec3 bed_eye(0.0f); glm::mat4 bed_view(1.0f);
+    const bool in_bed = sleep_view(bed_eye, bed_view);
+    if (in_bed) { fv.view = bed_view; if (!tps_view) fv.eye_pos = bed_eye; }
     player_eye_drawn_ = fv.eye_pos;               // (the player's own eye, wherever the camera is)
-    if (tps_view) fv.eye_pos = tps_camera_pos();
+    if (tps_view) fv.eye_pos = in_bed ? bed_eye : tps_camera_pos();
     player_.position = saved;
     // From the air the far plane moves out (the near plane stays: the weapon in the hand).
     // Depth this far out is coarse (metres), which is fine for objects a few pixels tall;

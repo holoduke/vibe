@@ -310,7 +310,7 @@ public:
     // officer walks the rest when it is near and the way is clear), and drives back afterwards. Without it: the
     // course only, as before.
     void set_road_lines(const std::vector<RoadGraph::LineIn>& lines);
-    bool police_send(int id, glm::vec3 pos, float hold_s, float stand_off);
+    bool police_send(int id, glm::vec3 pos, float hold_s, float stand_off, float radius = 0.0f);      // (radius: how big the thing is - its officer stops clear of it: npc/officer_scene.h)
     void police_release(int id);
     // What stands off the road within r of a place (a tree, a rock, a wall): a car that goes round a hole in the
     // road over the verge and the grass (npc/hazard.h) keeps out of it. Unset: only the ground's level is looked at.

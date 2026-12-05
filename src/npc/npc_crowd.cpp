@@ -289,7 +289,7 @@ void World::Impl::crowd_tick(float dt) {
     for (Agent& a : agents) {
         if (a.kind != Kind::Person) continue;
         if (a.mood == Mood::Calm && a.fear <= 0.0f) { a.numb = std::max(0.0f, a.numb - dt); a.afraid_t = 0.0f; continue; }
-        if (!crowd_can(a)) { a.mood = Mood::Calm; a.fear = 0.0f; a.taken = false; a.body = 0; a.ring = -1; continue; }
+        if (!crowd_can(a)) { if (a.role != Officer) { a.mood = Mood::Calm; a.fear = 0.0f; a.taken = false; a.body = 0; a.ring = -1; } continue; }      // (an officer at a scene stands as the crowd does round a body: his own - npc_traffic.cpp step_officer)
         a.since += dt; a.mood_t += dt; a.close_t += dt; a.numb = std::max(0.0f, a.numb - dt);
         a.afraid_t = (a.mood == Mood::Calm || a.mood == Mood::Gather) ? 0.0f : a.afraid_t + dt;
         a.fear = crowd::decay(a.fear, dt, a.since);

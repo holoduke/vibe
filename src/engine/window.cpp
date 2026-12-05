@@ -40,6 +40,11 @@ Window::Window(const WindowConfig& cfg) {
     if (glfwRawMouseMotionSupported()) {
         glfwSetInputMode(window_, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
     }
+    // The mouse wheel (the weapons' ring: game/weapon_select.h). Set before ImGui's backend installs its callbacks: it
+    // keeps this one and calls it, so the menu still scrolls.
+    glfwSetScrollCallback(window_, [](GLFWwindow* w, double, double y) {
+        if (Window* self = static_cast<Window*>(glfwGetWindowUserPointer(w))) self->scroll_acc_ += y;
+    });
 }
 
 Window::~Window() {
@@ -117,7 +122,7 @@ const ActionInfo kActionInfo[kActionCount] = {
     { "Flashlight",               "flashlight", GLFW_KEY_F,             GLFW_GAMEPAD_BUTTON_RIGHT_THUMB },
     { "Weapon 1: laser",          "weapon1",    GLFW_KEY_1,             GLFW_GAMEPAD_BUTTON_LEFT_BUMPER },
     { "Weapon 2: airstrike",      "weapon2",    GLFW_KEY_2,             GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER },
-    { "Weapon 3: rifle",          "weapon3",    GLFW_KEY_3,             GLFW_GAMEPAD_BUTTON_DPAD_RIGHT },
+    { "Weapon 3: rifle",          "weapon3",    GLFW_KEY_3,             -1 },      // (the controller's D-pad right is the next weapon since 2026-12-05)
     { "Fly mode",                 "fly",        GLFW_KEY_V,             GLFW_GAMEPAD_BUTTON_DPAD_UP },
     { "Rocket camera",            "camera",     GLFW_KEY_C,             GLFW_GAMEPAD_BUTTON_BACK },
     { "Back to the start",        "home",       GLFW_KEY_H,             GLFW_GAMEPAD_BUTTON_DPAD_DOWN },
@@ -129,6 +134,9 @@ const ActionInfo kActionInfo[kActionCount] = {
     { "Third person",             "third_person", GLFW_KEY_T,           -1 },
     { "Third person: shoulder",   "shoulder",   InputBindings::kMouseBase + GLFW_MOUSE_BUTTON_MIDDLE, -1 },
     { "Vehicle function (siren, tipper body)", "vehicle", GLFW_KEY_G, -1 },
+    { "Weapon away (empty hands)", "holster", GLFW_KEY_0,           -1 },
+    { "Next weapon (controller: hold = away)", "weapon_next", -1,   GLFW_GAMEPAD_BUTTON_DPAD_RIGHT },
+    { "Previous weapon",          "weapon_prev", -1,                    -1 },
 };
 
 // Dead zone on the whole stick (not per axis: that would pull diagonals to the axes), then
@@ -296,7 +304,20 @@ InputFrame Window::consume_input(const InputBindings& b) {
     f.home_key        = act(Action::Home);
     f.weapon1         = act(Action::Weapon1);
     f.weapon2         = act(Action::Weapon2);
-    f.weapon3         = act(Action::Weapon3);
+    {   // (a settings file of before 2026-12-05 has the rifle on D-pad right too, where the next weapon is now: the ring wins)
+        const int w3 = static_cast<int>(Action::Weapon3), wn = static_cast<int>(Action::WeaponNext);
+        const bool k = code_down(b.key[w3]), p = b.pad[w3] != b.pad[wn] && pad_down(b.pad[w3]);
+        kb_used |= k; pad_used |= p;
+        f.weapon3 = k || p;
+    }
+    f.holster         = act(Action::Holster);
+    f.weapon_next     = act(Action::WeaponNext);
+    f.weapon_prev     = act(Action::WeaponPrev);
+    if (scroll_acc_ >= 1.0 || scroll_acc_ <= -1.0) {       // (whole notches; a touchpad's fractions add up)
+        f.wheel = static_cast<int>(scroll_acc_);
+        scroll_acc_ -= f.wheel;
+        kb_used = true;
+    }
     f.flashlight      = act(Action::Flashlight);
     f.tps_key         = act(Action::ThirdPerson);
     f.shoulder_key    = act(Action::Shoulder);

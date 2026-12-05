@@ -147,6 +147,7 @@ void VulkanEngine::build_hud_ui() {
     draw_game_hud();          // health, weapon, slots, frame rate (ui_gamehud.cpp; asks hud_set itself)
     if (hs.rocket) draw_rocket_hud();   // launch prompt, count, mission panel (rocket.cpp)
     wdoor_hud();                        // a door within reach: the key and what it does (doors.cpp)
+    sleep_hud();                        // a bed within reach: the key; in bed: the dark, the night that passed (player/sleep.cpp)
     stdet_hud();                        // the jukebox: the key for the next record, what plays (station_detail.cpp)
 
     // EDIT MODE banner — centered top, bright orange, impossible to

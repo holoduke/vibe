@@ -73,6 +73,7 @@ struct SecOrder {
     glm::vec3 pos{0.0f};
     float     hold_s = 60.0f;      // how long to hold the scene
     float     stand_off = 20.0f;   // how far short of `pos` to stop
+    float     radius = 0.0f;       // how big the thing is (a crater's rim): the officer stops clear of it on foot
 };
 
 class SecurityCentre {

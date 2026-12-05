@@ -18,6 +18,7 @@
 #include "engine/frame_pacer.h"
 #include "engine/voxel/voxel_world.h"
 #include "game/tri_collision.h"
+#include "game/weapon_select.h"
 #include "engine/audio.h"
 #include "engine/world_sound.h"
 #include "engine/step_synth.h"
@@ -70,7 +71,7 @@ void VulkanEngine::loop_handle_keys(InputFrame& in, float frame_dt) {
     bool edit_edge = in.edit_key && !prev_edit_key_;
     prev_edit_key_ = in.edit_key;
     // (at the control house's launch button E presses the button instead)
-    if (edit_edge && state_ == State::Playing && !(!terrain_edit_mode_ && (pilot_use() || jeep_use() || rocket_press_button() || stdet_use() || wdoor_use()))) {
+    if (edit_edge && state_ == State::Playing && !(!terrain_edit_mode_ && (sleep_use() || pilot_use() || jeep_use() || rocket_press_button() || stdet_use() || wdoor_use()))) {
         terrain_edit_mode_ = !terrain_edit_mode_;
         log::infof("[terrain] edit mode %s (E)",
                    terrain_edit_mode_ ? "ON" : "OFF");
@@ -82,12 +83,32 @@ void VulkanEngine::loop_handle_keys(InputFrame& in, float frame_dt) {
     // pause menu / chat input wouldn't flip it.
     // (fly mode stays as it was through the pause menu)
     // Weapon select: 1 = laser gun, 2 = airstrike tablet, 3 = rifle.
-    if (state_ == State::Playing && !terrain_edit_mode_) {      // (edit mode: the number keys pick what to draw)
-        if (in.weapon1 && !prev_weapon_key_[0]) { weapon_ = 0; flashlight_on_ = false; }
-        if (in.weapon2 && !prev_weapon_key_[1]) { weapon_ = 1; flashlight_on_ = false; }
-        if (in.weapon3 && !prev_weapon_key_[2]) { weapon_ = 2; flashlight_on_ = false; }
+    // 0 = empty hands, the mouse wheel and the controller's D-pad right go round the ring (game/weapon_select.h).
+    {
+        static game::PadTapHold pad_next;            // (the controller's tap / hold; one player per machine)
+        static bool prev_away = false, prev_next = false, prev_prev = false;
+        const int pad = pad_next.step(in.weapon_next && in.using_pad, frame_dt);
+        if (state_ == State::Playing && !terrain_edit_mode_ && !sleep_busy()) {      // (edit mode: the number keys pick what to draw)
+            game::WeaponChoice c{ weapon_, holstered_ };
+            const game::WeaponChoice was = c;
+            if (in.weapon1 && !prev_weapon_key_[0]) c = game::weapon_pick(c, 0);
+            if (in.weapon2 && !prev_weapon_key_[1]) c = game::weapon_pick(c, 1);
+            if (in.weapon3 && !prev_weapon_key_[2]) c = game::weapon_pick(c, 2);
+            if (in.holster && !prev_away) c = game::weapon_toggle_away(c);
+            if (in.wheel != 0 && window_->cursor_captured()) c = game::weapon_cycle(c, -in.wheel);      // (down: the next)
+            if (pad == 1 || (in.weapon_next && !in.using_pad && !prev_next)) c = game::weapon_cycle(c, 1);
+            if (pad == 2) c = game::weapon_toggle_away(c);
+            if (in.weapon_prev && !prev_prev) c = game::weapon_cycle(c, -1);
+            const bool picked = (in.weapon1 && !prev_weapon_key_[0]) || (in.weapon2 && !prev_weapon_key_[1]) || (in.weapon3 && !prev_weapon_key_[2]);
+            if (!(c == was) || picked || (in.holster && !prev_away)) {
+                flashlight_on_ = false;                 // (a weapon or empty hands: the torch goes away as well)
+                if (!(c == was)) log::infof("[weapon] %s", c.away ? "empty hands" : c.weapon == 0 ? "laser" : c.weapon == 1 ? "tablet" : "rifle");
+            }
+            weapon_ = c.weapon; holstered_ = c.away;
+        }
+        prev_away = in.holster; prev_next = in.weapon_next; prev_prev = in.weapon_prev;
     }
-    if (static const char* tw = std::getenv("VIBE_TEST_WEAPON"); tw) weapon_ = std::clamp(std::atoi(tw), 0, 2);   // (tests: which weapon is in the hand)
+    if (static const char* tw = std::getenv("VIBE_TEST_WEAPON"); tw) { weapon_ = std::clamp(std::atoi(tw), 0, 3); holstered_ = weapon_ == 3; if (holstered_) weapon_ = 0; }   // (tests: which weapon is in the hand; 3 = empty hands)
     prev_weapon_key_[0] = in.weapon1; prev_weapon_key_[1] = in.weapon2; prev_weapon_key_[2] = in.weapon3;
     // R: reload. Cosmetic (no ammunition is counted): it is shown and replicated, and firing ends it.
     if (state_ == State::Playing && !terrain_edit_mode_ && in.brush_mode_next && !prev_reload_key_ && gun_in_hand() &&
@@ -305,6 +326,9 @@ void VulkanEngine::loop_weapons_and_edit(InputFrame& in, float frame_dt) {
             airstrike_click_ = false;
         } else if (!game_.weapons_enabled) {
             airstrike_click_ = false;            // game setting: player weapons off
+        } else if (holstered_ || sleep_busy()) {
+            airstrike_click_ = false;            // empty hands, or lying in a bed: nothing to fire (game/weapon_select.h)
+            fire_cooldown_ = 0.0f;
         } else if (weapon_ == 1) {
             // Airstrike tablet: a click marks the ground under the crosshair.
             airstrike_click_ = in.fire;
@@ -364,6 +388,7 @@ void VulkanEngine::loop_simulate(InputFrame& in, float frame_dt) {
             pin.crawl = in.crawl;
             pin.aiming = body_aim_;
             pin.gravity = game_.gravity;
+            if (sleep_busy()) { pin.fwd = pin.back = pin.left = pin.right = pin.jump = pin.sprint = pin.crawl = false; pin.ax = pin.ay = 0.0f; }      // (in a bed: player/sleep.cpp)
             last_pin_ = pin;                 // (what the player wants: the animation's prediction reads it)
             // Water: how much of the 1.8 m body is under the surface.
             // Swimming starts once the water reaches the chest (the
@@ -862,6 +887,7 @@ void VulkanEngine::loop_upkeep(InputFrame& in, float frame_dt) {
     { CPU_SCOPE("quarry"); quarry_poll(); }                             // (the quarry's works streamed in near it: quarry.cpp)
     { CPU_SCOPE("works-depot"); works_poll(); }                        // (the road works depot streamed in near it: works_depot.cpp)
     { CPU_SCOPE("doors"); wdoor_tick(frame_dt); }                      // (every door of the world: doors.cpp)
+    { CPU_SCOPE("sleep"); sleep_tick(frame_dt); }                      // (a bed: lying down, the night, getting up - player/sleep.cpp)
     { CPU_SCOPE("station-detail"); stdet_poll(); }                    // (the service station's fine detail by zone, its jukebox and radio: station_detail.cpp)
     { CPU_SCOPE("scree"); scree_poll(); }                            // (scree round the camera: scree_stream.cpp)
     { CPU_SCOPE("+uk-river"); river_stream::poll(allocator_, player_.eye_position(), globe::current().home, rt_.water_level, std::clamp(rt_.terrain_raymarch_octaves, 4, 24)); }   // (the river's plants beyond the home tile)

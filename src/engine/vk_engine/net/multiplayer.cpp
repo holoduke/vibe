@@ -83,11 +83,11 @@ void VulkanEngine::mp_update(float dt) {
     const bool jumped = mp_->teleport_hold > 0.0f;
     mp_->teleport_hold = std::max(0.0f, mp_->teleport_hold - dt);
     ls.flags = uint8_t((player_.on_ground ? net::kFlagGround : 0) | (player_swimming_ ? net::kFlagSwim : 0) | (flashlight_on_ ? net::kFlagTorch : 0) |
-                       (body_reload_left_ > 0.0f ? net::kFlagReload : 0) | (body_aim_ ? net::kFlagAim : 0) | (jumped ? net::kFlagTeleport : 0));
+                       (body_reload_left_ > 0.0f ? net::kFlagReload : 0) | (body_aim_ ? net::kFlagAim : 0) | (jumped ? net::kFlagTeleport : 0) | (sleep_flag() ? net::kFlagSleep : 0));
     ls.health = uint8_t(glm::clamp(mp_->health, 0.0f, 100.0f));
     // (the two low bits: what is held. Above them: the car this player rides in beside its
     //  driver, + 1 - so the others seat them there. No room of its own in the packed state.)
-    ls.weapon = uint8_t((weapon_ & 3) | ((jeep_ride_ >= 0 ? jeep_ride_ + 1 : 0) << 2));
+    ls.weapon = uint8_t((holstered_ ? 3 : (weapon_ & 3)) | ((jeep_ride_ >= 0 ? jeep_ride_ + 1 : 0) << 2));
     // The movement keys: what this player wants, so others can predict starts, stops and turns as the controller will make them.
     ls.move = net::move_bits(last_pin_);
     ls.shot_seq = uint16_t(body_shot_seq_);
@@ -482,6 +482,7 @@ void VulkanEngine::draw_remote_players(VkCommandBuffer cmd, const glm::mat4& vp)
         if (flying) continue;
         // What they hold, as replicated: the laser gun, the tablet or the rifle (a torch is not drawn for others).
         recoil_timer_ = a.recoil_t; muzzle_flash_timer_ = a.muzzle_t; weapon_ = a.st.weapon <= 2 ? a.st.weapon : 0; flashlight_on_ = false;
+        a.unarmed = (a.st.weapon & 3) == 3;      // (weapon 3: empty hands - game/weapon_select.h)
         mp_->draw = &a;
         draw_viewmodel(cmd, vp, a.view_inv);
         mp_->draw = nullptr;

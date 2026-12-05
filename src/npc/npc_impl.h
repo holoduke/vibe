@@ -147,7 +147,7 @@ struct Agent {
     float jam = 0.0f; bool turning = false;            // seconds it has stood behind something that does not move (a jam), and turning round in the road (GIVING UP ON A JAM)
     // THE POLICE ON A CALL (police_on_call): 0 none, 1 on its way with the siren, 2 at the scene with its lights, 3 the officer
     // gets back in. Where along the road it stops, how long it holds the scene, the officer's number, and whether he is out.
-    uint8_t call = 0; float call_s = 0.0f, call_t = 0.0f, call_hold = 0.0f; glm::vec3 call_pos{0.0f}; int officer = -1; bool call_out = false, lights = false;
+    uint8_t call = 0; float call_s = 0.0f, call_t = 0.0f, call_hold = 0.0f; glm::vec3 call_pos{0.0f}; float call_rad = 0.0f; int officer = -1; bool call_out = false, lights = false;
     // TURNING ROUND IN THE ROAD (npc/turn_round.h): the turn in three moves it is making; whether the guard refused its
     // last move and how far it got; the strip it turns in when that is not the course's (a point on the road's centre
     // line, the line's direction, the asphalt's half width).

@@ -442,7 +442,7 @@ void VulkanEngine::update_player_body(float dt) {
     }
     if (kFire > 0.0f) body_shot_seq_ = uint32_t(glfwGetTime() * double(kFire));
     if (kReload && body_reload_left_ <= 0.0f && std::fmod(glfwGetTime(), 3.0) < 0.1) { ++body_reload_seq_; body_reload_left_ = body_animator_->weapon.reload_time; }
-    in.held = flashlight_on_ ? anim::HeldItem::Torch : (weapon_ == 1 ? anim::HeldItem::Tablet : anim::HeldItem::Rifle);
+    in.held = flashlight_on_ ? anim::HeldItem::Torch : holstered_ ? anim::HeldItem::None : (weapon_ == 1 ? anim::HeldItem::Tablet : anim::HeldItem::Rifle);
     if (flashlight_on_) {
         in.torch_pos = to_model(flash_pos_);
         in.torch_fwd = dir_to_model(flash_fwd_);
@@ -516,8 +516,12 @@ void VulkanEngine::update_player_body(float dt) {
         ride_lean_layer(jeep_ride_, ride_lean_, ride_lean_ >= last, in);
         last = ride_lean_;
     }
+    // In a bed (player/sleep.cpp): standing still with empty hands, the body laid on the mattress after the pose.
+    const bool lying = !entering && !body_seated_ && sleep_busy();
+    if (lying) { in.velocity = in.desired_velocity = glm::vec3(0.0f); in.held = anim::HeldItem::None; in.aiming = false; in.grounded = true; in.first_person = false; }
     pose_character(*body_animator_, in, &body_palette_);
     if (entering) car_entry_after_pose(*body_animator_, body_model_);
+    if (lying) sleep_body(body_model_);
     body_weapon_offset_ = body_animator_->weapon_offset();
     // The first-person camera bob from the feet's plants (CharacterAnimator::fp_camera_bob; world_render.cpp)
     if (in.first_person && !in.seated && !entering && !in.swimming) body_cam_bob_ = body_animator_->fp_camera_bob();
@@ -566,7 +570,7 @@ void VulkanEngine::update_player_body(float dt) {
             corpse_spawn(bm, vi, in.velocity, hp, glm::normalize(hp - eye), env_float("VIBE_TEST_RAGDOLL_POWER", 1.0f));
         }
     }
-    body_drawn_ = body_palette_ >= 0;
+    body_drawn_ = body_palette_ >= 0 && !(lying && !tps);      // (in a bed, first person: the eye is in the head - nothing of the body is drawn)
     // VIBE_SHOT_NO_BODY=1 (with VIBE_SHOT_NO_HUD): clean pictures taken on foot - the player's own
     // arms and weapon are not drawn, nor their shadow (tools/splash/capture.sh). At a car's wheel
     // the driver stays: there the hands belong to the picture.

@@ -584,6 +584,7 @@ add_library(vibe_engine STATIC
     src/engine/vk_engine/water/terrain_water_pass.cpp
     src/engine/vk_engine/render/ssdm.cpp
     src/engine/vk_engine/player/flashlight.cpp
+    src/engine/vk_engine/player/sleep.cpp
     src/engine/vk_engine/player_body.cpp
     src/engine/vk_engine/people/ragdoll.cpp
     src/engine/vk_engine/render/body_rt.cpp

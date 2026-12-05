@@ -671,11 +671,12 @@ void World::police_units(std::vector<PoliceUnit>& out) const {
         out.push_back(u);
     }
 }
-bool World::police_send(int id, glm::vec3 pos, float hold_s, float stand_off) {
+bool World::police_send(int id, glm::vec3 pos, float hold_s, float stand_off, float radius) {
     Impl& w = *d_;
     if (w.is_replica || id < 0 || size_t(id) >= w.agents.size()) return false;
     Agent& c = w.agents[size_t(id)];
     if (c.kind != Kind::Car || c.cls != Police || c.gone > 0.0f || c.driverless || (c.call != 0 && c.call != 1)) return false;
+    c.call_rad = std::max(radius, 0.0f);      // (its officer stops clear of it - npc/officer_scene.h)
     float s = 0.0f, g = 0.0f, d = 1e9f;
     const bool near_course = w.locate(pos, -1.0f, s, g, d) && d <= 600.0f;
     // THE POLICE OFF THE COURSE (2026-12-03): the road point nearest the place, on the whole network. Another road's

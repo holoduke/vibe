@@ -1310,7 +1310,23 @@ private:
     std::vector<glm::vec4> craters_;
     // ---- Weapons: 0 = laser gun, 1 = airstrike tablet, 2 = rifle (keys 1 / 2 / 3) ----
     int  weapon_ = 0;
-    bool gun_in_hand() const { return (weapon_ == 0 || weapon_ == 2) && !flashlight_on_; }
+    // Empty hands (2026-12-05; key 0, the mouse wheel's ring, D-pad right held - game/weapon_select.h): weapon_ is the one
+    // that comes back; nothing is drawn in the hands, nothing fires; replicated as weapon 3.
+    bool holstered_ = false;
+    bool gun_in_hand() const { return (weapon_ == 0 || weapon_ == 2) && !flashlight_on_ && !holstered_; }
+    bool tablet_in_hand() const { return weapon_ == 1 && !flashlight_on_ && !holstered_; }
+    // SLEEP in a bed (2026-12-05; vk_engine/player/sleep.cpp, the rules: game/sleep.h): E at a bed of a house.
+    struct SleepState;
+    SleepState* sleep_ = nullptr;
+    void      sleep_bed_add(glm::vec3 mid, glm::vec3 head, float width);      // (residential.cpp) a bed of a house
+    bool      sleep_use();                            // E: lie down at the bed looked at / get up again
+    void      sleep_tick(float dt);                   // the lying down, the fade, the time skip, the getting up
+    bool      sleep_busy() const;                     // in a bed: the keys do not move the player, nothing fires
+    bool      sleep_view(glm::vec3& eye, glm::mat4& view) const;   // (world_render.cpp) the eye on the pillow
+    bool      sleep_body(glm::mat4& model) const;     // (player_body.cpp) the body lying on the bed (third person)
+    void      sleep_hud();                            // the prompt at a bed, the fade, the clock
+    bool      sleep_flag() const;                     // (multiplayer.cpp) asleep: the others know (net::kFlagSleep)
+    void      sleep_destroy();
     // Hand flashlight (F): replaces the weapon in the hand. The lamp lags a
     // little behind the view and bobs with the steps; the beam is a ray-
     // traced spot light (flashlight.cpp).
