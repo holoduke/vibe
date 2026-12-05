@@ -389,3 +389,68 @@ TEST_CASE("veglod: the reach rides in the archetype number without changing it",
         }
     CHECK(veglod::decode_reach(17.0f) == 0.0f);                     // the home tile's plants: no reach
 }
+
+TEST_CASE("veglod: the far turf carries the turf on past 75 m by the quality's grass distance", "[veglod][grassfar]") {
+    // The near turf is what it was at every setting; the far ring only where the grass distance reaches past it.
+    for (float g : { 60.0f, 100.0f, 150.0f, 220.0f, 350.0f }) CHECK(veglod::near_turf_range(g) == std::clamp(g, 24.0f, 75.0f));
+    CHECK(veglod::far_turf_range(60.0f) == 0.0f);                   // low: no far ring (cheap stays cheap)
+    CHECK(veglod::far_turf_range(80.0f) == 0.0f);                   // (not worth a dispatch for 5 m)
+    CHECK(veglod::far_turf_range(100.0f) == 100.0f);
+    CHECK(veglod::far_turf_range(150.0f) == 150.0f);
+    CHECK(veglod::far_turf_range(220.0f) == 220.0f);
+    CHECK(veglod::far_turf_range(350.0f) == veglod::kFarTurfMax);   // insane: 300 m (the placement's own limit)
+    CHECK(veglod::far_turf_range(350.0f, 0.0f) == 0.0f);            // VIBE_GRASS_FAR=0: as before
+    CHECK(veglod::far_turf_range(60.0f, 200.0f) == 200.0f);         // VIBE_GRASS_FAR=<m> overrides the setting
+    // It dissolves in exactly where the near turf dissolves out: the two add up to one at every distance of the band.
+    for (float g : { 100.0f, 350.0f }) {
+        const float R = veglod::near_turf_range(g), band = veglod::kTurfThin.band * R;
+        const float a = veglod::far_turf_fade_in0(g), b = veglod::far_turf_fade_in1(g);
+        CHECK(a == Approx(R - band)); CHECK(b == Approx(R));
+        for (float d = a; d <= b; d += 0.1f) {
+            const float near_out = 1.0f - veglod::saturate((d - (R - band)) / band), far_in = veglod::saturate((d - a) / (b - a));
+            CHECK(near_out + far_in == Approx(1.0f).margin(1e-5));
+        }
+    }
+    // Its clumps are the near turf's kept share: as many a square metre and as large, so the cover has no step.
+    const veglod::GrassThin& T = veglod::kTurfThin;
+    CHECK(veglod::far_turf_growth() == Approx(veglod::thin_size(T, T.range - 0.1f)).epsilon(1e-5));
+    CHECK(veglod::far_turf_candidates() * veglod::far_turf_growth() * veglod::far_turf_growth() ==
+          Approx(veglod::thin_cover(T, T.range - 0.1f)).epsilon(1e-4));
+    // What it costs: past where the size cut starts the clumps drawn grow with the logarithm of the range. At 720 lines
+    // (the cut from ~38 m) 75 .. 300 m draws about twice what 37.5 .. 75 m does today, 75 .. 150 m about as much; at
+    // 1440 lines (the cut from ~76 m) 3.8 x and 1.9 x - the kept band is not thinned at all there today.
+    for (float lines : { 720.0f, 1440.0f }) {
+        const float ppm = veglod::pixels_per_radian(lines);
+        const double today = veglod::kept_turf_clumps(37.5f, 75.0f, ppm, 9.0f);
+        CHECK(veglod::kept_turf_clumps(75.0f, 300.0f, ppm, 9.0f) < (lines < 1000.0f ? 2.1 : 4.0) * today);
+        CHECK(veglod::kept_turf_clumps(75.0f, 150.0f, ppm, 9.0f) < (lines < 1000.0f ? 1.05 : 2.0) * today);
+        // The far ring's limit rising to 1.7 x by 190 m: about half the instances (the cover is the same).
+        const double ring300 = veglod::kept_turf_clumps(75.0f, 300.0f, ppm, 9.0f, true);
+        CHECK(ring300 < (lines < 1000.0f ? 1.2 : 2.2) * today);       // (720: 1.12 x, 1440: 2.1 x - against 2.0 x and 3.8 x with a flat limit)
+    }
+    // The limit starts at the near kind's (no step at the band) and rises without a step.
+    CHECK(veglod::far_turf_limit(75.0f, 75.0f, 9.0f) == Approx(9.0f));
+    CHECK(veglod::far_turf_limit(300.0f, 75.0f, 9.0f) == Approx(9.0f * veglod::kFarTurfLimit));
+    for (float d = 75.0f; d < 300.0f; d += 0.5f) CHECK(veglod::far_turf_limit(d + 0.5f, 75.0f, 9.0f) - veglod::far_turf_limit(d, 75.0f, 9.0f) < 0.05f);
+}
+
+TEST_CASE("veglod: grass clumps fade at the size cut instead of popping", "[veglod][grassfar]") {
+    // The mean opacity over the clumps' numbers is the share (the cover the hard cut gave) up to 0.6, and a little
+    // more toward a share of 1, where it reaches 1.
+    for (float s = 0.01f; s <= 1.0f; s += 0.01f) {
+        double sum = 0.0; const int n = 20000;
+        for (int i = 0; i < n; ++i) sum += veglod::cut_fade(s, (float(i) + 0.5f) / float(n));
+        if (s <= 0.6f) CHECK(sum / n == Approx(s).margin(2e-3));
+        else { CHECK(sum / n >= s - 2e-3); CHECK(sum / n <= s + 0.1); }
+    }
+    // No step where the cut begins: at a share of 1 every clump is whole.
+    for (float u = 0.0f; u < 1.0f; u += 0.01f) CHECK(veglod::cut_fade(1.0f, u) == 1.0f);
+    // A clump's opacity changes smoothly as its share does (the camera walking toward it): no jump of more than a few
+    // per cent for a 0.5 % change of the share, anywhere - the hard cut jumped from 0 to 1.
+    for (float u = 0.005f; u < 1.0f; u += 0.0137f)
+        for (float s = 0.02f; s < 1.0f; s *= 1.005f)
+            CHECK(std::abs(veglod::cut_fade(s * 1.005f, u) - veglod::cut_fade(s, u)) < 0.04f);
+    // The thinning's end: dissolved out by a fifth of the size (where the clump was dropped), whole from two fifths.
+    CHECK(veglod::thin_fade(0.2f) == 0.0f); CHECK(veglod::thin_fade(0.4f) == 1.0f);
+    CHECK(veglod::thin_fade(0.3f) == Approx(0.5f));
+}

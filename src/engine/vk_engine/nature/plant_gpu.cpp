@@ -31,9 +31,9 @@ namespace {
 constexpr int kLevels = 3;
 // The kinds of grass tuft_place.comp places (the game: the objects of a placement group), and
 // how many vec4 each has after the species table in the buffer at binding 3.
-constexpr int kGrassKinds = 9;           // 0 = long tufts (species 15), 1 = turf (species 17), 2 = flowering meadow (species 18, in fields only), 3 = small debris (species 19..29 by rule),
-                                         // 4..8 = the sea's life (species 30..34: sea grass, kelp, fish shoals, gulls, kelp rafts - tuft_place.comp "THE SEA")
-constexpr int kGrassParams = 16;      // (= tuft_place.comp P_* rows; 14: the projected-size cut; 15: P_PICK)
+constexpr int kGrassKinds = 10;          // 0 = long tufts (species 15), 1 = turf (species 17), 2 = flowering meadow (species 18, in fields only), 3 = small debris (species 19..29 by rule),
+                                         // 4..8 = the sea's life (species 30..34: sea grass, kelp, fish shoals, gulls, kelp rafts - tuft_place.comp "THE SEA"), 9 = the far turf (species 17 again: THE FAR TURF)
+constexpr int kGrassParams = 17;      // (= tuft_place.comp P_* rows; 14: the projected-size cut; 15: P_PICK; 16: P_FAR)
 constexpr uint32_t kTuftRoom = 60000u, kTurfRoom = 150000u, kMeadowRoom = 120000u, kDebrisRoom = 16000u;      // room in each list of the species
 constexpr uint32_t kSeaRoom[5] = { 40000u, 12000u, 2000u, 256u, 512u };      // sea grass, kelp, fish shoals, gulls, kelp rafts
 // (the debris' "mesh": 5 cm high at size 1, 0.5 m across - the culling sphere; tuft_place.comp P_SHAPE)
@@ -449,7 +449,18 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
               0.012f, 0.0f, 0.0f, 90.0f,
               0.8f, 1.4f, 0.0f, 0.0f, 0.0f, 0.75f, 1.0f, kSeaShape[4], 8,
               glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f) },
+            // THE FAR TURF (2026-12-05, veg_lod.h): the turf past its near range, to the quality's grass distance. Only
+            // the near kind's kept share of the candidates (cells three times as large: the placement's work is about
+            // the near kind's), every one keeping its size (share 1, no thinning), grown in tuft_place.comp by P_FAR.x
+            // as the near kind's kept ones are; it dissolves in where the near kind dissolves out (P_FAR.yz) and out
+            // over its own last quarter. The same mesh lists (species 17), the size cut, the field rule, the colours.
+            { 17, float(pg_->turf_room), veglod::far_turf_range(rt_.grass_raymarch_distance, veglod::hook_far_turf()),
+              9.0f * std::clamp(rt_.grass_density, 0.4f, 1.6f) * veglod::far_turf_candidates(),
+              12.0f, 0.0f, 0.0f, 38.0f,
+              0.65f, 1.05f, 0.0f, 1.0f, veglod::kFarTurfBand, 1.0f, 1.0f, ScatterSet::kTurfShape, 1,
+              glm::mix(bot, top, 0.8f), top * 1.15f, glm::mix(top, straw, 0.6f) },
         };
+        const int kFarTurf = kGrassKinds - 1;
         // The sea grid round the camera (tuft_place.comp sea_at): nodes kept in a toroidal cache, a
         // node worked out only when it first comes into the window (each costs the CPU's continent
         // field: a frame's whole grid at once would be ~a millisecond).
@@ -495,6 +506,7 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
         for (int k = 0; k < kGrassKinds; ++k) {
             const Kind& K = kinds[k];
             if (!place || K.room <= 0.0f) continue;
+            if (k == kFarTurf && (K.range <= 0.0f || veglod::hook_old_turf())) continue;      // (the far turf: not at a low grass distance, nor with the old turf)
             if (K.lawn == 3 && !rt_.ground_debris) continue;        // (the debris: ground_fx's switch)
             if (K.lawn >= 4 && K.lawn != 6 && !pg_->sea_near) continue;      // (the sea's: none away from the sea - the fish swim in any deep water)
             if (K.lawn == 2) {          // (a kind of the fields: not dispatched at all away from them)
@@ -570,7 +582,11 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             const float min_px = K.lawn == 2 ? veglod::hook_meadow_min_px() : veglod::hook_grass_min_px();
             P[14] = glm::vec4(0.5f * float(std::max(swapchain_extent_.height, 1u)) * std::abs(fv.proj[1][1]), min_px, float(SB + kSeaRows), float(n_craters));
             // (tuft_place.comp P_PICK.x: 1 = the old placement and kept-share pick, in rows - veg_lod.h hook_old_pick)
-            P[15] = glm::vec4(veglod::hook_old_pick() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+            // (.w: FADE, NOT POP - clumps dissolve at the size cut and the thinning's end; VIBE_GRASS_POP=1: as before)
+            P[15] = glm::vec4(veglod::hook_old_pick() ? 1.0f : 0.0f, 0.0f, 0.0f, veglod::hook_grass_pop() ? 0.0f : 1.0f);
+            // (tuft_place.comp P_FAR: the far turf's growth and where it dissolves in - the near turf's own dissolve band)
+            P[16] = k == kFarTurf ? glm::vec4(veglod::far_turf_growth(), veglod::far_turf_fade_in0(rt_.grass_raymarch_distance), veglod::far_turf_fade_in1(rt_.grass_raymarch_distance), veglod::kFarTurfLimit)
+                                  : glm::vec4(0.0f);
         }
         vkCmdUpdateBuffer(cmd, pg_->spec_buf, 0, sizeof(spec), spec);
     }
@@ -683,7 +699,7 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             tp.misc = glm::vec4(float(ScatterSet::kPlantSpecies + k * kGrassParams), rt_.terrain_raymarch_enabled ? 1.0f : 0.0f, rt_.water_level, 1.0f);
             vkCmdPushConstants(cmd, pg_->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(tp), &tp);
             vkCmdDispatch(cmd, (grass_pts[k] * 80u + 127u) / 128u, 1, 1);
-            if (mark_kinds) prof_mark(cmd, k == 0 ? "c_place_tufts" : k == 1 ? "c_place_turf" : k == 2 ? "c_place_meadow" : "c_place_other");
+            if (mark_kinds) prof_mark(cmd, k == 0 ? "c_place_tufts" : k == 1 ? "c_place_turf" : k == 2 ? "c_place_meadow" : k == kGrassKinds - 1 ? "c_place_turf_far" : "c_place_other");
         }
     }
 
@@ -704,7 +720,7 @@ bool VulkanEngine::draw_plants_gpu(VkCommandBuffer cmd, int sp) {
     const Mesh* lods[kLevels] = { &scatter_.plant_mesh[sp], &scatter_.plant_mesh_far[sp], &scatter_.plant_mesh_far2[sp] };
     if (!lods[1]->vertex_buffer) lods[1] = lods[0];
     if (!lods[2]->vertex_buffer) lods[2] = lods[1];
-    for (int l = 0; l < kLevels; ++l) {
+    for (int l = 0; l < std::clamp(pg_->draw_levels, 1, kLevels); ++l) {
         VkBuffer vb[2] = { lods[l]->vertex_buffer, pg_->packed_buf };
         VkDeviceSize off[2] = { 0, 0 };
         vkCmdBindVertexBuffers(cmd, 0, 2, vb, off);

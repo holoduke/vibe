@@ -70,7 +70,12 @@ layout(push_constant) uniform PC {
 #define P_FIELD(i) par[PB + 9u + uint(i)]   // a field of this kind: .xy its middle (world x, z), .z radius (0 = none), .w how frayed its edge is (m)
 #define P_FADE2 par[PB + 13]  // .x where the shrinking starts (share of the range), .y where it ends, .z winter's snow cover 0..1
 #define P_PIX   par[PB + 14]  // .x pixels a metre covers at 1 m (the output), .y the height (px) under which clumps thin out (0: none), .z where the craters near the eye start in `par` (.xy middle, .z bowl radius), .w how many
-#define P_PICK  par[PB + 15]  // .x 1 = the old placement and kept-share pick (VIBE_GRASS_OLD_PICK: the rows, to compare)
+#define P_PICK  par[PB + 15]  // .x 1 = the old placement and kept-share pick (VIBE_GRASS_OLD_PICK: the rows, to compare);
+                              // .w 1 = clumps fade instead of popping (the size cut, the thinning: FADE, NOT POP)
+#define P_FAR   par[PB + 16]  // a FAR RING (plant_gpu.cpp "THE FAR TURF"): .x its clumps' growth (applied after the snow
+                              // rule, which goes by the near clump's height), .yz its fade-in (m: from .y to .z it dissolves
+                              // in while the near kind dissolves out; .z <= .y: not a far ring), .w how many times the near kind's
+                              // size-cut limit it has by 2.5 .z (veg_lod.h far_turf_limit)
 #define P_SEA   par[PB + 12]  // (the debris and the sea's kinds, P_CAP.w >= 3) .x where the sea grid starts in `par`, .y the tide (m), .z 1 = sea within the grid, .w 1 = the shore's detail (VIBE_NO_SHORE_DETAIL: 0)
 
 const float kLod1 = 22.0, kLod2 = 48.0;       // = ScatterSet::kPlantFarLod / kPlantFarLod2
@@ -376,6 +381,9 @@ void main() {
     float fade = tri < P_FADE.z ? 1.0
                : 1.0 - clamp(max(d2 - P_FADE2.x * range, 0.0) / max((P_FADE2.y - P_FADE2.x) * range, 0.01), 0.0, 1.0);
     if (d2 >= 300.0 || d2 >= range || fade <= 0.2) return;
+    // (a far ring - plant_gpu.cpp "THE FAR TURF": nothing inside where it starts to dissolve in, the near kind stands
+    //  there. The test is on d3, as the near kind's dissolve is, once the ground's height is known - step 3)
+    const bool far_ring = P_FAR.z > P_FAR.y;
     if (P_CAP.w > 3.5) { sea_place(PB, f, seed, xz, range, fade); return; }       // (the sea's kinds: THE SEA above; their motion reaches beyond the column test below)
     // A BOMB'S CRATER (2026-12-03, "bomb craters should [not] have grass remaining. show only dirt"; plant_gpu.cpp sends
     // the craters near the eye: P_PIX.zw). Nothing grows or lies in the bowl, on its rim or on the earth thrown round it:
@@ -596,6 +604,7 @@ void main() {
     if (dkind == 5 && surf_y > -1e8) pos.y = surf_y + 0.005;      // (litter on the car park's slab, not under it)
     float d3 = distance(pos, pc.cam.xyz);
     if (d3 >= range || d3 >= 300.0) return;
+    if (far_ring && d3 <= P_FAR.y) return;
 
     // ---- 4. Rejections ----
     if (90.0 - Nn.y * 90.0 > P_OBJ.w) return;                                  // too steep
@@ -631,6 +640,7 @@ void main() {
     // ---- 5. Transform ----
     float size = mix(P_OBJ2.x, P_OBJ2.y, h_sqrt(f)) * fade * mix(0.45, 1.0, keep);      // (shorter toward the snow)
     size *= mix(1.0, 0.30 + 0.06 * h_sqrt(f + 5.0), mown);       // (a mown lawn: the same clumps a third as high, all much alike)
+    if (far_ring) size *= P_FAR.x;                                 // (the far ring: the near kind's kept share, grown as it is there)
     if (dkind == 3) size *= 1.9;                                   // (the needle mats: larger, they carpet the floor)
     else if (dkind == 4) size *= 1.3;
     if (P_FADE.z > 0.0) {
@@ -648,11 +658,30 @@ void main() {
     // screen): a clump under P_PIX.y pixels high is kept with the share (height / limit)^2, and the ones
     // kept grown so that the ground they cover stays the same - seen from a hill or the air the far
     // grass is a few pixels high, and the ground under it has the grass's colour.
-    if (P_PIX.y > 0.0) {
+    // FADE, NOT POP (2026-12-05, the owner: "lots of green grass popping in"): with P_PICK.w a clump at the edge of
+    // its share dissolves in and out over a margin of the share (veg_lod.h cut_fade - the mean cover is the share's,
+    // as before) instead of standing up at full size the frame its share passes its number; the number is the clump's
+    // own PCG hash (h_sqrt(f) was the same in every cell). The same for the thinning's last fifth below.
+    const bool soft = P_PICK.w > 0.5 && P_CAP.w < 2.5;      // (not the debris: it has no dissolve)
+    float pop_fade = 1.0;
+    if (soft && P_FADE.z > 0.0 && tri >= P_FADE.z) pop_fade = smoothstep(0.2, 0.4, fade);
+    // (the far ring: the limit rises from the near kind's at its fade-in to P_FAR.w times it by 2.5 times that distance -
+    //  fewer, larger clumps further out, each instance being what costs there; the same cover: veg_lod.h far_turf_limit)
+    float lim = P_PIX.y;
+    if (far_ring) lim *= mix(1.0, P_FAR.w, smoothstep(P_FAR.z, 2.5 * P_FAR.z, d3));
+    if (lim > 0.0) {
         float hpx = P_SHAPE.x * size / max(d3, 0.1) * P_PIX.x;
-        if (hpx < P_PIX.y) {
-            float share = max(hpx / P_PIX.y, 0.0); share *= share;
-            if (h_sqrt(seed + f + 11.0) > share) return;
+        if (hpx < lim) {
+            float share = max(hpx / lim, 0.0); share *= share;
+            if (soft) {
+                float u = cl_hash01(cell_id, 0x60000000u + idx % (N * 5u), kind_k);
+                // (veg_lod.h cut_fade - keep in step: a ramp 0.4 share wide round the share, moving up to 1.2 by a
+                //  share of 1 so that every clump is whole where the cut begins)
+                float cc = share * (1.0 + 0.2 * smoothstep(0.6, 1.0, share));
+                float cf = clamp((cc - u) / max(0.4 * share, 1e-5) + 0.5, 0.0, 1.0);
+                if (cf <= 0.0) return;
+                pop_fade *= cf;
+            } else if (h_sqrt(seed + f + 11.0) > share) return;
             size *= inversesqrt(max(share, 0.05));
         }
     }
@@ -670,6 +699,14 @@ void main() {
     }
 
     if (dkind == 5 && sand_ground(xz) > 0.3) return;                  // (no litter out in the white sandstone country)
+    // The dissolve over the last stretch of the range (those that kept their size to the end).
+    // (the game's placed grass has none: its fade byte is always 255, it shrinks away - step 2)
+    float band  = P_SHAPE.w * range;
+    float fout  = band > 0.0 ? 1.0 - clamp((d3 - (range - band)) / band, 0.0, 1.0) : 1.0;
+    // (a far ring dissolves IN over the band where the near kind dissolves out: the two add up to the same cover)
+    if (far_ring) fout *= clamp((d3 - P_FAR.y) / (P_FAR.z - P_FAR.y), 0.0, 1.0);
+    float fbyte = floor(255.0 * fout * pop_fade + 0.5);
+    if (fbyte < 1.0) return;
     // ---- 7. The record ----
     uint lod = d3 < kLod1 ? 0u : (d3 < kLod2 ? 1u : 2u);
     uint b = (uint(P_CAP.y + float(max(dkind, 0))) * 3u + lod) * 5u;      // (the debris: one species per kind)
@@ -679,10 +716,6 @@ void main() {
     float dry = dryness * h_sin(f + 7.0) * 0.9;
     vec3 col = mix(P_COL0.rgb, P_COL1.rgb, c0);
     col = mix(col, P_COL2.rgb, clamp(dry, 0.0, 1.0) * 0.8) * (0.85 + 0.3 * c1);
-    // The dissolve over the last stretch of the range (those that kept their size to the end).
-    // (the game's placed grass has none: its fade byte is always 255, it shrinks away - step 2)
-    float band  = P_SHAPE.w * range;
-    float fbyte = band > 0.0 ? floor(255.0 * (1.0 - clamp((d3 - (range - band)) / band, 0.0, 1.0)) + 0.5) : 255.0;
     // (no lift where the ground is cleared: the terrain draws no close relief under paving, so
     //  a can or the road's grit stood a hand above it - ground_relief knows nothing of that)
     float lift  = (pc.misc.y > 0.5 && !flat_under) ? clamp(floor(ground_relief(xz, h) / 0.004 + 0.5), 0.0, 120.0) : 0.0;

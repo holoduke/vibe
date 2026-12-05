@@ -12,6 +12,10 @@ namespace vibe {
 struct VulkanEngine::PlantGpuState {
     uint32_t      total = 0, packed_cap = 0;
     bool          hiz_bound = false, drawn = false;
+    // How many levels of detail draw_plants_gpu draws (the small plants' shadow maps: 2 for the turf and the meadow -
+    // their maps reach 16 m and the coarsest level starts at 48 m: those clumps were run through the vertex shader
+    // only to be clipped; with the far turf, 2026-12-05, that was most of them)
+    int           draw_levels = 3;
     VkBuffer      packed_buf = VK_NULL_HANDLE, cmd_buf = VK_NULL_HANDLE, tmpl_buf = VK_NULL_HANDLE, spec_buf = VK_NULL_HANDLE;
     VmaAllocation packed_alloc = nullptr, cmd_alloc = nullptr, tmpl_alloc = nullptr, spec_alloc = nullptr;
     void*         spec_mapped = nullptr;
