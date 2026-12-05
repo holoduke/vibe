@@ -326,7 +326,9 @@ void VulkanEngine::run_bloom_chain(VkCommandBuffer cmd) {
         pc_data.dst_extent = glm::vec4(dst_ext.width, dst_ext.height,
                                        1.0f / float(dst_ext.width),
                                        1.0f / float(dst_ext.height));
-        pc_data.params = glm::vec4(param_x, param_y, 0.0f, 0.0f);
+        // VIBE_NAN_SHOW=1: a pixel that is not a finite number (NaN, inf) is shown red instead of being dropped - in the lit picture before the TAA (taa.frag) and in the bloom's source (bloom_down.frag).
+        static const float nan_show = std::getenv("VIBE_NAN_SHOW") ? 1.0f : 0.0f;
+        pc_data.params = glm::vec4(param_x, param_y, nan_show, 0.0f);
         vkCmdPushConstants(cmd, bloom_->pipeline_layout,
                            VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                            sizeof(pc_data), &pc_data);

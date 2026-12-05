@@ -1,5 +1,6 @@
 #version 460
 #include "depth_conv.glsl"
+#include "finite.glsl"
 
 // Compose pass:
 //   1. Sample HDR history (post-TAA, post-à-trous).
@@ -1724,7 +1725,8 @@ void main() {
         // frame as RT GI samples land bright vs dim. Cap the bloom
         // contribution per pixel so the additive chain has a hard
         // ceiling regardless of how the chain accumulated.
-        bloom = min(bloom, vec3(4.0));
+        // (finite.glsl: min() hands a NaN back as the cap on some drivers - a glow - so by its bits)
+        bloom = finite_clamp(bloom, 4.0);
         hdr += bloom * pc.bloom_params.x;
     }
     // Lens flare is gated at call-site too: even though lens_flare's
@@ -1760,7 +1762,7 @@ void main() {
     // compounded to inf) propagates through bloom, eventually painting
     // the whole frame and triggering surface flicker. Clamp finite
     // values defensively.
-    hdr = clamp(hdr, vec3(0.0), vec3(64.0));
+    hdr = finite_clamp(hdr, 64.0);       // (by its bits - finite.glsl)
 
     int tm = int(pc.tone.x + 0.5) & 7;
     vec3 mapped = tone_curve(hdr, tm, pfx.d.look.x, pfx_look_L(pfx.d), pfx.d.look.y);

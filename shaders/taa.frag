@@ -1,5 +1,6 @@
 #version 460
 #include "depth_conv.glsl"
+#include "finite.glsl"
 
 // Temporal AA + spatial à-trous denoise.
 //
@@ -50,7 +51,7 @@ float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 
 // Edge-aware 5x5 spatial filter on the current frame.
 vec3 atrous_filter(ivec2 ip) {
-    vec3 center = texelFetch(current_color, ip, 0).rgb;
+    vec3 center = finite_clamp(texelFetch(current_color, ip, 0).rgb, 16.0);
     float center_d = dz_std(texelFetch(current_depth, ip, 0).r);
     float center_l = lum(center);
 
@@ -59,7 +60,7 @@ vec3 atrous_filter(ivec2 ip) {
     for (int j = -2; j <= 2; ++j) {
         for (int i = -2; i <= 2; ++i) {
             ivec2 p = ip + ivec2(i, j);
-            vec3 c = texelFetch(current_color, p, 0).rgb;
+            vec3 c = finite_clamp(texelFetch(current_color, p, 0).rgb, 16.0);      // (finite.glsl: a NaN tap would make the whole sum NaN)
             float d = dz_std(texelFetch(current_depth, p, 0).r);
             float l = lum(c);
 
@@ -104,7 +105,7 @@ vec3 variance_clip(ivec2 ip, out vec3 mn_out, out vec3 mx_out) {
     for (int j = -2; j <= 2; ++j) {
         for (int i = -2; i <= 2; ++i) {
             vec3 c = texelFetch(current_color, ip + ivec2(i, j), 0).rgb;
-            c = clamp(c, vec3(0.0), kHdrCap);
+            c = finite_clamp(c, kHdrCap.x);       // (by its bits: clamp() alone lets a NaN through on some drivers - finite.glsl)
             mean += c;
             mean_sq += c * c;
             if (i == 0 && j == 0) center = c;
@@ -185,7 +186,7 @@ void main() {
     // Match the variance_clip input cap so a corrupt history value can
     // never re-poison the next frame (variance_clip already caps the
     // current frame; if hist is also bounded the loop is safe).
-    hist = clamp(hist, vec3(0.0), vec3(16.0));
+    hist = finite_clamp(hist, 16.0);
     vec3 hist_clamped = clamp(hist, mn, mx);
 
     // Velocity-adaptive history blend. Constant high-feedback (0.95)
@@ -241,8 +242,8 @@ void main() {
     float reject_t = max(taa.params.y, 0.55);   // depth_reject_threshold
     float disoccl  = smoothstep(reject_t, 0.92, dgap);
     alpha *= (1.0 - disoccl);
-    // Water: the fresh-sample term (above, at the G-buffer bindings). taa.eye.w < 0.5: off (VIBE_NO_WATER_TAA).
-    if (taa.eye.w > 0.5) {
+    // Water: the fresh-sample term (above, at the G-buffer bindings). mod(taa.eye.w, 2) < 0.5: off (VIBE_NO_WATER_TAA).
+    if (mod(taa.eye.w, 2.0) > 0.5) {
         vec4 wg0 = texelFetch(gbuf0, ip, 0), wg1 = texelFetch(gbuf1, ip, 0);
         if (int(wg0.a * 255.0 + 0.5) == 8 && abs(wg1.b - 0.66) < 0.015) {
             vec4  wf = taa.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(curr_d), 1.0);
@@ -284,7 +285,9 @@ void main() {
     if (any_sky) hist_a = clamp(hist_a, a_mn, a_mx);
     // Last-line NaN/Inf guard: one bad sample (via the spatial filter or
     // the raw centre) would otherwise live forever in history + bloom.
-    if (any(isnan(blended)) || any(isinf(blended))) blended = vec3(0.0);
-    blended = clamp(blended, vec3(0.0), vec3(64.0));
+    // (by its bits: isnan() may be folded away by a compiler that assumes finite maths - finite.glsl)
+    blended = finite_clamp(blended, 64.0);
+    // VIBE_NAN_SHOW (taa.eye.w >= 2): where this frame's lit picture is not a finite number, red.
+    if (taa.eye.w > 1.5 && non_finite(texelFetch(current_color, ip, 0).rgb)) blended = vec3(16.0, 0.0, 0.0);
     outColor = vec4(blended, mix(cur_a, hist_a, alpha));
 }

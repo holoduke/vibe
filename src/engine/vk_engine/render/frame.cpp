@@ -1801,7 +1801,8 @@ void VulkanEngine::write_pass_ubos() {
         u.inv_vp  = current_frame_view_.inv_vp;
         u.prev_vp = prev_view_proj_valid_ ? prev_view_proj_ : current_frame_view_.vp;
         { static const bool no_wtaa = std::getenv("VIBE_NO_WATER_TAA") != nullptr;
-          u.eye   = glm::vec4(current_frame_view_.eye_pos, no_wtaa ? 0.0f : 1.0f); }      // (w: water keeps less history, taa.frag)
+        static const bool nan_show = std::getenv("VIBE_NAN_SHOW") != nullptr;      // (+2: VIBE_NAN_SHOW, bloom.cpp)
+          u.eye   = glm::vec4(current_frame_view_.eye_pos, (no_wtaa ? 0.0f : 1.0f) + (nan_show ? 2.0f : 0.0f)); }      // (w: water keeps less history, taa.frag)
         // TAA reads + writes at render_extent_, so the viewport vec it uses
         // for `gl_FragCoord → uv` conversion must reflect that.
         float w = static_cast<float>(render_extent_.width);

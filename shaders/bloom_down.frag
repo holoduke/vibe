@@ -6,6 +6,8 @@
 // (clamp to inverse-luminance) on each tap to suppress aliased single-pixel
 // hot spots; subsequent mips use straight downsample.
 
+#include "finite.glsl"
+
 layout(location = 0) out vec4 outColor;
 layout(set = 0, binding = 0) uniform sampler2D src;
 
@@ -44,6 +46,15 @@ vec3 karis_avg(vec3 a, vec3 b, vec3 c, vec3 d) {
            max(wa + wb + wc + wd, 1e-4);
 }
 
+// A tap that is not a finite number becomes 0 - told by its BITS (finite.glsl; the clamp below was the
+// only guard, and what it returns for a NaN differs between drivers). params.z > 0.5
+// (VIBE_NAN_SHOW, bloom.cpp): such a tap is shown instead, as a strong red glow.
+vec3 tap(vec2 uv, vec3 cap) {
+    vec3 c = texture(src, uv).rgb;
+    if (non_finite(c)) return pc.params.z > 0.5 ? vec3(cap.x, 0.0, 0.0) : vec3(0.0);
+    return clamp(c, vec3(0.0), cap);
+}
+
 void main() {
     vec2 uv = gl_FragCoord.xy * pc.dst_extent.zw;
     vec2 t  = pc.src_extent.zw;  // texel size in source
@@ -68,19 +79,19 @@ void main() {
     // 6 covers legitimate bright sources (sun glints, emissives) while
     // bounding the per-frame contribution swing.
     const vec3 kHdrCap = vec3(6.0);
-    vec3 a = clamp(texture(src, uv + t * vec2(-2,  2)).rgb, vec3(0.0), kHdrCap);
-    vec3 b = clamp(texture(src, uv + t * vec2( 0,  2)).rgb, vec3(0.0), kHdrCap);
-    vec3 c = clamp(texture(src, uv + t * vec2( 2,  2)).rgb, vec3(0.0), kHdrCap);
-    vec3 d = clamp(texture(src, uv + t * vec2(-2,  0)).rgb, vec3(0.0), kHdrCap);
-    vec3 e = clamp(texture(src, uv + t * vec2( 0,  0)).rgb, vec3(0.0), kHdrCap);
-    vec3 f = clamp(texture(src, uv + t * vec2( 2,  0)).rgb, vec3(0.0), kHdrCap);
-    vec3 g = clamp(texture(src, uv + t * vec2(-2, -2)).rgb, vec3(0.0), kHdrCap);
-    vec3 h = clamp(texture(src, uv + t * vec2( 0, -2)).rgb, vec3(0.0), kHdrCap);
-    vec3 i = clamp(texture(src, uv + t * vec2( 2, -2)).rgb, vec3(0.0), kHdrCap);
-    vec3 j = clamp(texture(src, uv + t * vec2(-1,  1)).rgb, vec3(0.0), kHdrCap);
-    vec3 k = clamp(texture(src, uv + t * vec2( 1,  1)).rgb, vec3(0.0), kHdrCap);
-    vec3 l = clamp(texture(src, uv + t * vec2(-1, -1)).rgb, vec3(0.0), kHdrCap);
-    vec3 m = clamp(texture(src, uv + t * vec2( 1, -1)).rgb, vec3(0.0), kHdrCap);
+    vec3 a = tap(uv + t * vec2(-2,  2), kHdrCap);
+    vec3 b = tap(uv + t * vec2( 0,  2), kHdrCap);
+    vec3 c = tap(uv + t * vec2( 2,  2), kHdrCap);
+    vec3 d = tap(uv + t * vec2(-2,  0), kHdrCap);
+    vec3 e = tap(uv + t * vec2( 0,  0), kHdrCap);
+    vec3 f = tap(uv + t * vec2( 2,  0), kHdrCap);
+    vec3 g = tap(uv + t * vec2(-2, -2), kHdrCap);
+    vec3 h = tap(uv + t * vec2( 0, -2), kHdrCap);
+    vec3 i = tap(uv + t * vec2( 2, -2), kHdrCap);
+    vec3 j = tap(uv + t * vec2(-1,  1), kHdrCap);
+    vec3 k = tap(uv + t * vec2( 1,  1), kHdrCap);
+    vec3 l = tap(uv + t * vec2(-1, -1), kHdrCap);
+    vec3 m = tap(uv + t * vec2( 1, -1), kHdrCap);
 
     vec3 result;
     if (pc.params.x > 0.5) {
