@@ -647,7 +647,7 @@ void build_stretch(size_t c, std::vector<game::LevelMesh>& out, const globe::Rin
     if (!amber.idx.empty()) { finish(amber, -1, glm::vec3(0.95f, 0.50f, 0.06f)); out.push_back(std::move(amber)); }
     if (!pole.idx.empty()) { finish(pole, -5, glm::vec3(0.34f, 0.36f, 0.38f)); out.push_back(std::move(pole)); }
     if (!red.idx.empty()) { finish(red, -1, glm::vec3(0.62f, 0.035f, 0.03f)); out.push_back(std::move(red)); }
-    if (!kerb.idx.empty()) { finish(kerb, -1, glm::vec3(0.60f, 0.59f, 0.56f)); out.push_back(std::move(kerb)); }
+    if (!kerb.idx.empty()) { finish(kerb, -1, glm::vec3(0.40f, 0.395f, 0.375f));      /* (2026-12-05: concrete ~0.40; it was 0.60) */ out.push_back(std::move(kerb)); }
     if (!pave.idx.empty()) { finish(pave, -1, glm::vec3(0.40f, 0.39f, 0.37f)); out.push_back(std::move(pave)); }
     if (!lamp.idx.empty()) {
         finish(lamp, -1, glm::vec3(1.0f, 0.96f, 0.86f));

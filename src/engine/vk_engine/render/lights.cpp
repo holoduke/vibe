@@ -418,7 +418,14 @@ void VulkanEngine::light_list_gather(const SceneUBO& d, glm::vec3 eye) {
                     // the axis, full within 14, nothing above the axis; the flashlight slot's law
                     // 1 / (1 + 0.0025 d^2) (d0 = 20 m), cut at 64 m.
                     LightIn L;
-                    L.pos = p; L.reach = 64.0f; L.col = glm::vec3(1.0f, 0.96f, 0.88f) * (52.0f * night);
+                    // HOW BRIGHT (2026-12-05, "a 10 m pure-white bar along the kerb at night"): 16, the station's
+                    // street lamp's power. At 52 (the flashlight slot's strength, set for the road far ahead of
+                    // the player's own car, which it grazes) a kerb face square to a car coming round the bend
+                    // 30 m off took 52 x 0.28 = 14.5, three and a half times the 4.2 the street lamps put on
+                    // the ground under them - the exposure is set to those, so the face was white whatever the
+                    // tone mapping did. A real dipped beam puts some 15 lux on a face 30 m ahead, a street
+                    // lamp about as much under it: 16 x 0.28 = 4.5. (The player's car is in the slot, not here.)
+                    L.pos = p; L.reach = 64.0f; L.col = glm::vec3(1.0f, 0.96f, 0.88f) * (16.0f * night);
                     L.size = 0.12f; L.dir = glm::normalize(f - up * 0.030f);
                     L.cos_outer = std::cos(glm::radians(40.0f)); L.cos_inner = std::cos(glm::radians(14.0f));
                     L.falloff = -20.0f; L.flags = kVlShadow | kVlDipped;
