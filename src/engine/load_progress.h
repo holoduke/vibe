@@ -15,6 +15,8 @@
 //              of the target.
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -227,6 +229,63 @@ inline Cover cover_fit(float w_img, float h_img, float w_scr, float h_scr, float
     c.u0 = room_u + pan_u; c.u1 = c.u0 + su;
     c.v0 = room_v + pan_v; c.v1 = c.v0 + sv;
     return c;
+}
+
+// ---- the moving panels: which clip each panel shows on each of its turns ----
+// One pool of clips for all panels. places[c]: the place clip c was filmed at (any number;
+// equal = the same place). Returns order[panel][turn] = c, `turns` of them for every panel:
+//  - the pool is shuffled by `seed` and dealt out, a new shuffle when it is used up: every
+//    clip is shown once before any comes again (and what ended one round comes late in the next);
+//  - a panel never takes a clip whose place another panel is showing at that moment (so never
+//    the same clip either): such a clip waits for the next choice. Only when all that is left
+//    of the pool is at places on screen, the clip shown longest ago that is free is taken in
+//    its stead (and comes again in its own turn) - the pool's rest is shown first thing after.
+// The panels' turns are staggered as the loading screen plays them: turn 0 starts for all at
+// once (panel 0 chooses first); a later turn starts first for the last panel.
+// first[p] (optional, -1 or past the end: none): the clip panel p opens with - the still shows its
+// opening picture, so the panels start where the still is. It is taken from the first round as any.
+inline std::vector<std::vector<int>> make_playlists(const std::vector<uint32_t>& places, int panels, int turns, uint32_t seed,
+                                                     const std::vector<int>& first = {}) {
+    const size_t n = size_t(std::max(panels, 0)), m = places.size();
+    std::vector<std::vector<int>> order(n);
+    if (m == 0) return order;
+    uint32_t s = seed ? seed : 0x9E3779B9u;
+    auto rnd = [&s]() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; };
+    for (int i = 0; i < 8; ++i) rnd();
+    std::vector<int> pool;                       // what is left of this round, in its order
+    std::vector<long> last(m, -1);               // when each clip was last chosen
+    std::vector<int> now(n, -1);
+    long tick = 0;
+    for (int k = 0; k < turns; ++k) {
+        for (size_t i = 0; i < n; ++i) {
+            const size_t p = k == 0 ? i : n - 1 - i;
+            auto free_now = [&](int c) {
+                for (size_t q = 0; q < n; ++q) if (q != p && now[q] >= 0 && places[size_t(now[q])] == places[size_t(c)]) return false;
+                return true;
+            };
+            if (pool.empty()) {
+                for (size_t c = 0; c < m; ++c) pool.push_back(int(c));
+                for (size_t c = m; c > 1; --c) std::swap(pool[c - 1], pool[size_t(rnd() % uint32_t(c))]);
+                // (what the round before ended with comes late in this one: a clip is not back within half the pool)
+                std::stable_partition(pool.begin(), pool.end(), [&](int c) { return last[size_t(c)] < 0 || last[size_t(c)] < tick - long(m / 2); });
+            }
+            int pick = -1;
+            if (k == 0 && p < first.size() && first[p] >= 0 && size_t(first[p]) < m && free_now(first[p]))
+                for (size_t j = 0; j < pool.size(); ++j)
+                    if (pool[j] == first[p]) { pick = pool[j]; pool.erase(pool.begin() + std::ptrdiff_t(j)); break; }
+            for (size_t j = 0; pick < 0 && j < pool.size(); ++j)
+                if (free_now(pool[j]) && pool[j] != now[p]) { pick = pool[j]; pool.erase(pool.begin() + std::ptrdiff_t(j)); break; }
+            if (pick < 0) {
+                // nothing left of the round is free: the free clip shown longest ago
+                for (size_t c = 0; c < m; ++c)
+                    if (free_now(int(c)) && int(c) != now[p] && (pick < 0 || last[c] < last[size_t(pick)])) pick = int(c);
+            }
+            if (pick < 0) { pick = pool.front(); pool.erase(pool.begin()); }      // (fewer places than panels: no way round it)
+            now[p] = pick; last[size_t(pick)] = tick++;
+            order[p].push_back(pick);
+        }
+    }
+    return order;
 }
 
 }  // namespace vibe::load_progress

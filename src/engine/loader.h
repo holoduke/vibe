@@ -67,6 +67,8 @@ struct PaintStats {
     int    clips = 0;                 // moving clips read
     double clips_first_s = -1.0;      // when they began to play
     int    clip_updates = 0;          // times the panels were set anew
+    int    clips_shown = 0;           // different clips that have had a panel
+    int    clips_failed = 0;          // clips with a picture that could not be read (each is in the log)
 };
 void paint_stats(PaintStats& s);
 

@@ -407,6 +407,56 @@ void VulkanEngine::loop_test_input(InputFrame& in, float frame_dt, bool autodemo
                 player_.yaw = fyaw0 + fyaw * std::max(float(frame_number_) - 60.0f, 0.0f);
             }
 
+            // VIBE_SHOT_CAM=<kind>,<from frame>,...: the held camera makes a move (captures:
+            // tools/splash/capture.sh; places are the player's, as in the settings; a --frames run
+            // steps 1/60 s, so a frame is the same picture in every run). Before <from> it waits
+            // at the move's start.
+            //   orbit,<from>,cx,cy,cz,<radius>,<height>,<degrees at the start>,<degrees a second>
+            //         round a point, looking at it (height: over the point; 0 degrees: south of it)
+            //   dolly,<from>,<seconds>,x0,y0,z0,x1,y1,z1[,lx,ly,lz]
+            //         along a line at an even pace (a crane: a line upward; a push-in, a pull-back);
+            //         looking at l when given, else the way the settings look
+            //   path,<from>,<seconds>,x,y,z,x,y,z,...   (2 .. 12 points)
+            //         through the points on a smooth curve, looking where it goes (a drone)
+            if (static const char* shot_cam = std::getenv("VIBE_SHOT_CAM"); shot_cam) {      // VIBE_SHOT_CAM=orbit|dolly|path,...: the held camera makes a move (splash captures)
+                static char kind[16] = { 0 }; static std::vector<float> v;
+                if (!kind[0]) {
+                    std::sscanf(shot_cam, "%15[^,]", kind);
+                    for (const char* s = std::strchr(shot_cam, ','); s; s = std::strchr(s, ',')) v.push_back(float(std::atof(++s)));
+                }
+                const float from = v.empty() ? 0.0f : v[0];
+                const float t = std::max(float(frame_number_) - from, 0.0f) / 60.0f;
+                auto look_at = [&](const glm::vec3& p) {
+                    const glm::vec3 d = p - (player_.position + (player_.eye_position() - player_.position));
+                    if (glm::dot(d, d) < 1e-6f) return;
+                    player_.yaw = std::atan2(d.x, -d.z);
+                    player_.pitch = std::atan2(d.y, glm::length(glm::vec2(d.x, d.z)));
+                };
+                if (!std::strcmp(kind, "orbit") && v.size() >= 9) {
+                    const glm::vec3 c(v[1], v[2], v[3]);
+                    const float a = glm::radians(v[7] + v[8] * t);
+                    player_.position = c + glm::vec3(std::sin(a) * v[4], v[5], std::cos(a) * v[4]);
+                    look_at(c);
+                } else if (!std::strcmp(kind, "dolly") && v.size() >= 8) {
+                    const float k = glm::clamp(t / std::max(v[1], 0.01f), 0.0f, 1.0f);
+                    player_.position = glm::mix(glm::vec3(v[2], v[3], v[4]), glm::vec3(v[5], v[6], v[7]), k);
+                    if (v.size() >= 11) look_at(glm::vec3(v[8], v[9], v[10]));
+                } else if (!std::strcmp(kind, "path") && v.size() >= 8) {
+                    const int n = std::min(int(v.size() - 2) / 3, 12);
+                    auto pt = [&](int i) { i = glm::clamp(i, 0, n - 1); return glm::vec3(v[size_t(2 + i * 3)], v[size_t(3 + i * 3)], v[size_t(4 + i * 3)]); };
+                    auto at = [&](float k) {
+                        const float x = glm::clamp(k, 0.0f, 1.0f) * float(n - 1);
+                        const int i = std::min(int(x), n - 2); const float u = x - float(i);
+                        const glm::vec3 p0 = pt(i - 1), p1 = pt(i), p2 = pt(i + 1), p3 = pt(i + 2);
+                        return 0.5f * ((2.0f * p1) + (p2 - p0) * u + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * u * u + (3.0f * p1 - p0 - 3.0f * p2 + p3) * u * u * u);
+                    };
+                    const float k = glm::clamp(t / std::max(v[1], 0.01f), 0.0f, 0.94f);
+                    player_.position = at(k);
+                    look_at(at(k + 0.06f) + (player_.eye_position() - player_.position));
+                }
+                hold_pos = player_.position;
+            }
+
             player_.velocity = glm::vec3(0.0f);
             // VIBE_TEST_PAN=<rad/s>: steady yaw pan (motion artefact captures).
             static const char* test_pan = std::getenv("VIBE_TEST_PAN");

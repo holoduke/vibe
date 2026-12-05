@@ -21,6 +21,7 @@
 # a 21:9 screen sees rows 184 .. 1256, a 4:3 screen columns 320 .. 2240. Nothing that matters is
 # outside those; the wordmark and the bar are the loader's own and always inside the screen.
 import os
+import pickle
 import sys
 import numpy as np
 import OpenImageIO as oiio
@@ -31,8 +32,9 @@ ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 SRC = os.environ.get("VIBE_SPLASH_SRC") or os.path.join(HERE, "src")
 OUT = os.environ.get("VIBE_SPLASH_OUT") or os.path.join(ROOT, "assets", "loader")
 PREVIEW = os.path.join(os.environ.get("VIBE_SPLASH_OUT") or HERE, "preview.jpg")
-CLIPS = os.environ.get("VIBE_SPLASH_CLIPS") or os.path.join(ROOT, "build", "trshot", "splashclip")
+CLIPS_DIR = os.environ.get("VIBE_SPLASH_CLIPS") or os.path.join(ROOT, "build", "trshot", "splashclip")
 CLIP_QUALITY = 82
+PLACES = {}         # a place's name -> its number in the file
 
 W, H = 2560, 1440
 INK = np.array([0.045, 0.050, 0.070], np.float32)
@@ -133,7 +135,7 @@ def grow(mask, n):
     return out
 
 
-def stylise(img, levels=5, line=1.0, lift=0.0, scale=1.0):
+def stylise(img, levels=5, line=1.0, lift=0.0, scale=1.0, sat=1.6):
     """A game picture as a poster panel: flat steps of brightness, teal / warm grade, ink outlines."""
     # (scale: the picture's size against the still's - a clip's frame is half; the widths follow it)
     r1, r2 = max(int(round(2 * scale)), 1), max(int(round(4 * scale)), 1)
@@ -150,7 +152,7 @@ def stylise(img, levels=5, line=1.0, lift=0.0, scale=1.0):
     col = base * (stepped / l0)[:, :, None]
     # more colour, then the grade: teal in the dark, warm in the light
     g = luma(col)[:, :, None]
-    col = g + (col - g) * 1.6
+    col = g + (col - g) * sat
     t = smooth(stepped, 0.10, 0.85)[:, :, None]
     tone = TEAL * (1.0 - t) + WARM * t
     col = col * 0.62 + tone * (0.38 * (0.35 + 0.95 * stepped[:, :, None]))
@@ -202,25 +204,56 @@ def cov(d, aa=1.0):
     return np.clip(d / aa + 0.5, 0.0, 1.0)
 
 
-# ---------------------------------------------------------------- the panels
+# ---------------------------------------------------------------- the panels and the clips
 M_OUT = 30.0        # outer margin
 GUT = 13.0          # half the gutter between two panels
-CLIP_SCALE = 0.5    # the clips' frames against the still's pixels
-CLIP_FPS = 15       # stored frames a second (the loader blends between them)
-CLIP_FRAMES = 60    # a loop: 4 s
-CLIP_BLEND = 12     # frames over which the loop's end runs into its start
-CLIP_MEAN = 4       # captured frames (60 a second) averaged into one stored frame
+# A clip is the whole picture of the game, drawn over: any panel can play any clip (the loader
+# cuts it to the panel's shape round the clip's centre of interest), so all are one size.
+CLIP_W, CLIP_H = 1120, 630
+CLIP_FPS = 10       # stored pictures a second (the loader blends between them)
+CLIP_FRAMES = 40    # a loop: 4 s
+CLIP_BLEND = 8      # pictures over which the loop's end runs into its start
+CLIP_MEAN = 6       # captured frames (60 a second) averaged into one stored picture
+CLIP_NEIGHBOUR = 0.08   # the share of each neighbour in time in a stored picture (the ink does not boil)
+CLIP_STYLE = 0.75   # the line and step widths, against the still's
+MASK_SCALE = 0.5    # the panels' shapes in the file, against the still's pixels
 
-# Each panel and the clips that take turns in it, the first the one its still is made of:
-# (name, where the crop sits x, y, zoom, ink, lift). A name is a folder of captured frames
-# (tools/splash/capture.sh); a first clip without frames is read from tools/splash/src/<name>.png
-# and the panel then stays still.
-PANELS = [
-    ("hero", [("pad", 0.40, 0.30, 1.25, 1.00, 0.02), ("fly", 0.47, 0.45, 1.15, 1.00, 0.02), ("plane", 0.50, 0.70, 1.30, 1.00, 0.02)]),
-    ("p1", [("forest", 0.90, 0.30, 1.15, 1.00, 0.03), ("drive", 0.60, 0.50, 1.00, 1.00, 0.03), ("hospital", 0.30, 0.40, 1.00, 1.00, 0.02),
-            ("castle", 0.50, 0.55, 1.25, 1.00, 0.02)]),
-    ("p2", [("river", 0.60, 0.50, 1.10, 1.05, 0.00), ("people", 0.50, 0.35, 1.00, 1.00, 0.03), ("gate", 0.60, 0.45, 1.20, 1.00, 0.05)]),
-    ("p3", [("road", 0.50, 0.45, 1.00, 1.00, 0.03), ("night", 0.60, 0.55, 1.15, 1.00, 0.08)]),
+
+def C(name, place, cx=0.5, cy=0.5, line=1.0, lift=0.02, sat=1.6):
+    # (sat: how much the colours are pushed - by night 1.6 turns the dark sky's noise red and blue)
+    return (name, place, cx, cy, line, lift, sat)
+
+
+# The clips: (name, place, centre of interest x, y, ink, lift). name: a folder of captured frames
+# (tools/splash/capture.sh). place: the loader never shows one place in two panels at once.
+# cx, cy: where a cut narrower than the picture keeps to (0 left / top .. 1 right / bottom).
+CLIPS = [
+    C("pad", "pad", 0.52, 0.35), C("fly", "pad", 0.48, 0.5), C("drone", "pad", 0.45, 0.5),
+    C("walkback", "pad", 0.45, 0.6), C("walkfront", "pad", 0.75, 0.5),
+    C("talk", "office", 0.5, 0.6),
+    C("forest", "forest", 0.9, 0.35, lift=0.03),
+    C("river", "river", 0.6, 0.5, 1.05, 0.0),
+    C("road", "station", 0.5, 0.5, lift=0.03), C("night", "station", 0.5, 0.6, lift=0.06, sat=1.0),
+    C("junction", "station", 0.4, 0.5), C("eat", "station", 0.6, 0.6),
+    C("bar", "diner", 0.5, 0.4), C("till", "mart"), C("aisle", "mart"),
+    C("drive", "highway", 0.55, 0.5), C("cartrack", "highway"), C("ambulance", "highway", lift=0.05), C("bus", "highway"),
+    C("rainnight", "highway", 0.5, 0.6, lift=0.06, sat=1.0),
+    C("busstop", "busstop"),
+    C("plane", "air", 0.5, 0.75), C("jet", "air", 0.5, 0.6), C("takeoff", "air", 0.5, 0.55),
+    C("gate", "airbase", 0.6, 0.5, lift=0.05),
+    C("castle", "castle", 0.5, 0.6), C("castle2", "castle", 0.5, 0.8),
+    C("race", "track", 0.45, 0.6), C("race2", "track", 0.45, 0.6),
+    C("hill", "hilltrack", 0.45, 0.65),
+]
+# (captured before and left out - their lines are still in capture.sh: desk, tech, floor, fall, people, topdown, sideseat,
+#  bonnet, wheel, nightcar, cockpit, gate2, hangar, hospital, hospital2, street, tipper, shark, soldier, tyres)
+
+# The still: which clip's opening picture each panel shows, and its cut (x, y, zoom).
+STILL = [
+    ("hero", "pad", 0.40, 0.30, 1.25, 1.00, 0.02),
+    ("p1", "forest", 0.90, 0.30, 1.15, 1.00, 0.03),
+    ("p2", "river", 0.60, 0.50, 1.10, 1.05, 0.00),
+    ("p3", "road", 0.50, 0.45, 1.00, 1.00, 0.03),
 ]
 
 
@@ -262,7 +295,7 @@ def crop_rect(sw, sh, w, h, cx, cy, zoom):
 
 
 def frame_files(name):
-    d = os.path.join(CLIPS, name)
+    d = os.path.join(CLIPS_DIR, name)
     if not os.path.isdir(d):
         return []
     fs = []
@@ -274,12 +307,17 @@ def frame_files(name):
     return [p for _, p in fs]
 
 
-def finish(pic, d):
-    """A stylised panel picture with its edge: darker toward it, a thin light line inside the border."""
-    shade = 0.80 + 0.20 * smooth(d, 0.0, 170.0)
-    out = pic * shade[:, :, None]
+def edge_shade(d):
+    """A panel toward its edge: darker, and a thin light line just inside the border (x 1 = as it is)."""
     rim = cov(d - 7.0) * (1.0 - cov(d - 10.0))
-    return np.clip(out + rim[:, :, None] * 0.16, 0.0, 1.0)
+    return 0.80 + 0.20 * smooth(d, 0.0, 170.0), rim * 0.16
+
+
+def sheet_shade(xs, ys):
+    """The whole sheet: a little darker toward the corners."""
+    vx = (xs - W * 0.5) / (W * 0.5)
+    vy = (ys - H * 0.5) / (H * 0.5)
+    return 1.0 - 0.16 * smooth(vx * vx + vy * vy, 0.55, 1.9)
 
 
 def jpeg_bytes(px, quality):
@@ -301,8 +339,59 @@ def jpeg_bytes(px, quality):
     return data
 
 
+def make_clip(entry):
+    """One clip: its stored pictures (JPEG), a small one to look at, the raw picture it opens with."""
+    name, place, cx, cy, line, lift, sat = entry
+    files = frame_files(name)
+    need = (CLIP_FRAMES + CLIP_BLEND) * CLIP_MEAN
+    # (a clip that was made before with the same settings is taken as it is: its captured
+    #  frames need not be there any more)
+    key = repr((name, line, lift, CLIP_W, CLIP_H, CLIP_FPS, CLIP_FRAMES, CLIP_BLEND, CLIP_MEAN, CLIP_QUALITY, CLIP_NEIGHBOUR, CLIP_STYLE) + ((sat,) if sat != 1.6 else ()))
+    cache = os.path.join(CLIPS_DIR, name + ".clip")
+    if os.path.isfile(cache):
+        with open(cache, "rb") as f:
+            made = pickle.load(f)
+        if made.get("key") == key:
+            return made
+    if len(files) < need:
+        return None
+    sty = []
+    still = None
+    for j in range(CLIP_FRAMES + CLIP_BLEND):
+        acc = None
+        for i in range(CLIP_MEAN):
+            img = read_rgb(files[j * CLIP_MEAN + i])
+            acc = img if acc is None else acc + img
+        mean = acc / CLIP_MEAN
+        # (the still's picture: the one the loop starts from - its first pictures come out of its end)
+        if j == CLIP_FRAMES:
+            still = (np.clip(mean, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+        f = stylise(resize(mean, CLIP_W, CLIP_H), line=line, lift=lift, scale=CLIP_STYLE, sat=sat)
+        sty.append((f * 255.0 + 0.5).astype(np.uint8))      # (bytes: 48 float pictures a clip is much memory)
+    n, k = CLIP_FRAMES, CLIP_BLEND
+
+    def at(i):
+        i %= n
+        a_ = sty[i].astype(np.float32)
+        if i < k:
+            wgt = (i + 0.5) / k
+            a_ = sty[n + i].astype(np.float32) * (1.0 - wgt) + a_ * wgt
+        return a_ / 255.0
+
+    w_n = CLIP_NEIGHBOUR
+    made = {
+        "key": key,
+        "frames": [jpeg_bytes(at(i) * (1.0 - 2.0 * w_n) + (at(i - 1) + at(i + 1)) * w_n, CLIP_QUALITY) for i in range(n)],
+        "thumb": sty[n // 2][::3, ::3].copy(),
+        "still": still,
+    }
+    with open(cache, "wb") as f:
+        pickle.dump(made, f)
+    return made
+
+
 def make_panels():
-    """The still sheet, and for every clip that moves: its box, mask and frames."""
+    """The still sheet; the panels (box, shape, shade) and the clips for the file."""
     fields = panel_fields()
     xs, ys = grid(W, H)
     out = np.empty((H, W, 3), np.float32)
@@ -310,98 +399,76 @@ def make_panels():
     # a faint paper grain of diagonal hatching on the ink ground, seen in the gutters
     hatch = 0.5 + 0.5 * np.sin((xs + ys) * 0.35)
     out += (hatch * 0.012)[:, :, None]
+    vig = sheet_shade(xs, ys)
     clips = []
-    for pname, entries in PANELS:
+    missing = []
+    for entry in CLIPS:
+        made = make_clip(entry)
+        if made is None:
+            print("no frames for", entry[0], "- left out", flush=True)
+            missing.append(entry[0])
+            continue
+        name, place, cx, cy = entry[:4]
+        clips.append({"name": name, "place": PLACES.setdefault(place, len(PLACES) + 1), "cx": cx, "cy": cy,
+                      "frames": made["frames"], "thumb": made["thumb"], "still": made["still"]})
+        print("clip", len(clips), name, "(" + place + ")", sum(len(b) for b in made["frames"]) // 1024, "KB", flush=True)
+    by_name = {c["name"]: c for c in clips}
+    panels = []
+    for pname, name, cx, cy, zoom, line, lift in STILL:
         dq = fields[pname]
         inside = np.argwhere(dq > -1.0)
         y0, x0 = inside.min(axis=0)
         y1, x1 = inside.max(axis=0) + 1
-        # (even sizes: the clips are stored at half scale)
         x1 -= (x1 - x0) % 2
         y1 -= (y1 - y0) % 2
         bw, bh = int(x1 - x0), int(y1 - y0)
         d = dq[y0:y1, x0:x1]
-        fw, fh = int(bw * CLIP_SCALE), int(bh * CLIP_SCALE)
-        d_small = resize(d[:, :, None], fw, fh)[:, :, 0]
-        first = True
-        for name, cx, cy, zoom, line, lift in entries:
-            files = frame_files(name)
-            still_png = os.path.join(SRC, name + ".png")
-            need = (CLIP_FRAMES + CLIP_BLEND) * CLIP_MEAN
-            sty = []
-            src0 = None
-            if len(files) >= need:
-                rect = None
-                for j in range(CLIP_FRAMES + CLIP_BLEND):
-                    acc = None
-                    for i in range(CLIP_MEAN):
-                        img = read_rgb(files[j * CLIP_MEAN + i])
-                        if rect is None:
-                            rect = crop_rect(img.shape[1], img.shape[0], bw, bh, cx, cy, zoom)
-                        rx, ry, rw, rh = rect
-                        part = img[ry:ry + rh, rx:rx + rw]
-                        acc = part.copy() if acc is None else acc + part
-                    mean = acc / CLIP_MEAN
-                    # (the still: the picture the loop starts from - its first frames come out of its end)
-                    if j == CLIP_FRAMES:
-                        src0 = mean
-                    f = finish(stylise(resize(mean, fw, fh), line=line, lift=lift, scale=CLIP_SCALE), d_small / CLIP_SCALE)
-                    sty.append((f * 255.0 + 0.5).astype(np.uint8))      # (bytes: 72 float pictures a clip is much memory)
-                if first:
-                    # (kept, so the still can be made again without the captured frames)
-                    write_image(still_png, src0)
-            elif first and os.path.isfile(still_png):
-                src0 = read_rgb(still_png)
-            else:
-                print("no pictures for", name, "- left out")
-                continue
-            if first:
-                pic = finish(stylise(resize(src0, bw, bh), line=line, lift=lift), d)
-                a = cov(d)[:, :, None]
-                out[y0:y1, x0:x1] = out[y0:y1, x0:x1] * (1.0 - a) + pic * a
-            if sty:
-                # the loop: its first frames come out of what followed its last
-                n, k = CLIP_FRAMES, CLIP_BLEND
-
-                def at(i):
-                    i %= n
-                    a_ = sty[i].astype(np.float32)
-                    if i < k:
-                        wgt = (i + 0.5) / k
-                        a_ = sty[n + i].astype(np.float32) * (1.0 - wgt) + a_ * wgt
-                    return a_ / 255.0
-
-                # a little of each neighbour in time: the steps' borders and the ink do not boil
-                frames = [jpeg_bytes(at(i) * 0.56 + (at(i - 1) + at(i + 1)) * 0.22, CLIP_QUALITY) for i in range(n)]
-                clips.append({
-                    "name": name, "box": (int(x0), int(y0), bw, bh), "fw": fw, "fh": fh,
-                    "mask": jpeg_bytes(cov(d_small / CLIP_SCALE), 95),
-                    "frames": frames,
-                })
-                print("clip", name, "in", pname, fw, "x", fh, sum(len(b) for b in frames) // 1024, "KB", flush=True)
-            elif first:
-                print("panel", pname, "has no frames for its first clip: it stays still")
-                break       # (nothing takes turns in a panel whose first picture does not move)
-            first = False
-    # the whole sheet: a little darker toward the corners
-    vx = (xs - W * 0.5) / (W * 0.5)
-    vy = (ys - H * 0.5) / (H * 0.5)
-    out *= (1.0 - 0.16 * smooth(vx * vx + vy * vy, 0.55, 1.9))[:, :, None]
-    return np.clip(out, 0.0, 1.0), clips
+        still_png = os.path.join(SRC, name + ".png")
+        if name in by_name:
+            src = by_name[name]["still"].astype(np.float32) / 255.0
+            write_image(still_png, src)       # (kept, so the still can be made again without the clips)
+        elif os.path.isfile(still_png):
+            src = read_rgb(still_png)
+        else:
+            raise SystemExit("no picture for the still's panel: " + name)
+        rx, ry, rw, rh = crop_rect(src.shape[1], src.shape[0], bw, bh, cx, cy, zoom)
+        shade, rim = edge_shade(d)
+        pic = stylise(resize(src[ry:ry + rh, rx:rx + rw], bw, bh), line=line, lift=lift)
+        pic = np.clip(pic * shade[:, :, None] + rim[:, :, None], 0.0, 1.0)
+        a = cov(d)[:, :, None]
+        out[y0:y1, x0:x1] = out[y0:y1, x0:x1] * (1.0 - a) + pic * a
+        # for the file: the shape, and what the loader does to a clip's pixel there - x shade
+        # (the edge's and the sheet's dark; 200 = as it is), + the light line
+        mw, mh = int(bw * MASK_SCALE), int(bh * MASK_SCALE)
+        small = lambda v: resize(v[:, :, None], mw, mh)[:, :, 0]
+        panels.append({
+            "box": (int(x0), int(y0), bw, bh), "mw": mw, "mh": mh, "first": name,
+            "mask": jpeg_bytes(small(cov(d)), 95),
+            "shade": jpeg_bytes(small((shade + rim) * vig[y0:y1, x0:x1]) * (200.0 / 255.0), 92),
+        })
+    out *= vig[:, :, None]
+    return np.clip(out, 0.0, 1.0), panels, clips, missing
 
 
-def write_clips(path, clips):
+def write_clips(path, panels, clips):
     """splash_clips.bin - the layout is at read_clips() in src/engine/vk_engine/loader_early.cpp."""
     import struct
     with open(path, "wb") as f:
-        f.write(b"VIBECLP1")
-        f.write(struct.pack("<III", W, H, len(clips)))
+        f.write(b"VIBECLP4")
+        f.write(struct.pack("<IIII", W, H, len(panels), len(clips)))
+        for p in panels:
+            x, y, w, h = p["box"]
+            # (first: the clip the panel opens with - the still shows its opening picture there)
+            first = next((i for i, c in enumerate(clips) if c["name"] == p["first"]), -1)
+            f.write(struct.pack("<iiiiIIIIi", x, y, w, h, p["mw"], p["mh"], len(p["mask"]), len(p["shade"]), first))
         for c in clips:
-            x, y, w, h = c["box"]
-            f.write(struct.pack("<iiiiIIIfI", x, y, w, h, c["fw"], c["fh"], len(c["frames"]), float(CLIP_FPS), len(c["mask"])))
+            f.write(c["name"].encode("ascii")[:15].ljust(16, b"\0"))
+            f.write(struct.pack("<IIIfIff", CLIP_W, CLIP_H, len(c["frames"]), float(CLIP_FPS), c["place"], c["cx"], c["cy"]))
             f.write(struct.pack("<%dI" % len(c["frames"]), *[len(b) for b in c["frames"]]))
+        for p in panels:
+            f.write(p["mask"])
+            f.write(p["shade"])
         for c in clips:
-            f.write(c["mask"])
             for b in c["frames"]:
                 f.write(b)
     print("wrote", path, len(clips), "clips", os.path.getsize(path) // 1024, "KB")
@@ -528,15 +595,31 @@ def composite(panels, logo, x, y, w):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    panels, clips = make_panels()
+    panels, shapes, clips, missing = make_panels()
     write_image(os.path.join(OUT, "splash_panels.jpg"), panels, quality=90)
     clips_path = os.path.join(OUT, "splash_clips.bin")
-    if clips:
-        write_clips(clips_path, clips)
+    # (a pack with clips left out is written only when asked: the clips of an earlier capture whose frames and
+    #  made clip, build/trshot/splashclip/<name>.clip, are gone would silently drop out of the file - VIBE_SPLASH_PARTIAL=1)
+    if clips and missing and os.path.isfile(clips_path) and not os.environ.get("VIBE_SPLASH_PARTIAL"):
+        print("NOT writing", clips_path, "- no frames for", ", ".join(missing), "(VIBE_SPLASH_PARTIAL=1 writes it without them)")
+    elif clips:
+        write_clips(clips_path, shapes, clips)
+        # (every clip's middle picture on one sheet, in the file's order: to look them over)
+        tw, th, cols = 384, 216, 6
+        sheet = np.zeros((((len(clips) + cols - 1) // cols) * th, cols * tw, 3), np.float32)
+        for i, c in enumerate(clips):
+            t = cover(c["thumb"].astype(np.float32) / 255.0, tw - 8, th - 8)
+            sheet[(i // cols) * th + 4:(i // cols) * th + th - 4, (i % cols) * tw + 4:(i % cols) * tw + tw - 4] = t
+        write_image(os.path.join(CLIPS_DIR, "sheet.jpg"), sheet, quality=85)
+        print("sheet:", " ".join(c["name"] for c in clips))
     else:
         print("no captured frames: the panels stay still;", clips_path, "is left as it is")
     logo = make_logo()
-    write_image(os.path.join(OUT, "splash_logo.png"), logo)
+    # The title in use (wordmark + chapter line) is a made picture, tools/splash/src/title.png, scaled to
+    # 1792 x 768 into assets/loader/splash_logo.png by hand: while it is there this script leaves the
+    # logo file alone (the drawn wordmark below is then only for the preview).
+    if not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "src", "title.png")):
+        write_image(os.path.join(OUT, "splash_logo.png"), logo)
     # the preview: as the loader lays it out on a 16:9 screen
     prev = composite(panels, logo, 96, H - 150 - int(round(900 * logo.shape[0] / logo.shape[1])), 900)
     prev[H - 96:H - 84, 96:W - 96] = 0.16

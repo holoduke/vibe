@@ -895,7 +895,11 @@ void VulkanEngine::npc_tick(float dt) {
         { npc::cost::Scope cs_(npc::cost::Replication); srv_host_send(*net_, cl, npc_.get(), dt); }
     }
     // (VIBE_NPC_FAST=<n>: n times as fast - to watch an hour of their life in minutes)
-    static const float kFast = std::getenv("VIBE_NPC_FAST") ? float(std::atof(std::getenv("VIBE_NPC_FAST"))) : 1.0f;
+    // (VIBE_NPC_FAST_UNTIL=<frame>: only up to that frame, then at their own pace - a capture of people who are
+    //  already where their day takes them)
+    static const float kFastSet = std::getenv("VIBE_NPC_FAST") ? float(std::atof(std::getenv("VIBE_NPC_FAST"))) : 1.0f;      // VIBE_NPC_FAST=<n>: n times as fast - to watch an hour of their life in minutes
+    static const int kFastUntil = std::getenv("VIBE_NPC_FAST_UNTIL") ? std::atoi(std::getenv("VIBE_NPC_FAST_UNTIL")) : -1;      // VIBE_NPC_FAST_UNTIL=<frame>: VIBE_NPC_FAST only up to that frame (captures)
+    const float kFast = (kFastUntil < 0 || int(frame_number_) < kFastUntil) ? kFastSet : 1.0f;
     // The players on foot, for the machine that steps the world: its cars do not drive into
     // them (npc::World::set_walkers) - which is also how a car on the road is made to stop, to
     // be taken. (VIBE_NPC_NO_WALKERS=1: the cars see nobody, as before.)
@@ -1174,6 +1178,14 @@ void VulkanEngine::npc_tick(float dt) {
     if (static const char* nc = std::getenv("VIBE_NPC_CAM"); nc) {
         char who[32] = { 0 }; float dist = 3.0f, ang = 35.0f, up = 1.45f, aim = -1.0f;
         std::sscanf(nc, "%31[^,],%f,%f,%f,%f", who, &dist, &ang, &up, &aim);
+        // VIBE_NPC_CAM_MOVE=<degrees a second>,<metres a second>,<from frame>[,<metres a second up>]: from that
+        // frame the eye goes round them, comes closer (negative) or backs off, rises (captures)
+        if (static const char* mv = std::getenv("VIBE_NPC_CAM_MOVE"); mv) {      // VIBE_NPC_CAM_MOVE=<deg/s>,<m/s>,<from frame>[,<m/s up>]: the VIBE_NPC_CAM eye moves (captures)
+            float da = 0.0f, dd = 0.0f, from = 0.0f, du = 0.0f;
+            std::sscanf(mv, "%f,%f,%f,%f", &da, &dd, &from, &du);
+            const float t = std::max(float(frame_number_) - from, 0.0f) / 60.0f;
+            ang += da * t; dist = std::max(dist + dd * t, 0.4f); up += du * t;
+        }
         const bool woman = std::strncmp(who, "w-", 2) == 0;
         const std::string w(woman ? who + 2 : who);
         static int held = -1;

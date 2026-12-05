@@ -230,13 +230,13 @@ void draw_loading(ImDrawList* dl, ImVec2 disp, ImFont* font, float alpha, float 
     };
     const float line_y = bar_y - fs - std::max(10.0f, fs * 0.45f);
 
-    // The wordmark: lower left, above the stage line; it moves a little against the panels.
+    // The title (wordmark + chapter line): centred, above the stage line; it moves a little against the panels.
     if (g_ld.id[1] && g_ld.tex[1].height > 0) {
         const float asp = float(g_ld.tex[1].width) / float(g_ld.tex[1].height);
-        float lw = std::max(64.0f, std::min(W * 0.34f, H * 0.30f * asp));
+        float lw = std::max(64.0f, std::min(W * 0.56f, H * 0.44f * asp));
         const float lh = lw / asp;
         const float room = first_start ? fs_small * 1.9f : fs * 0.5f;
-        const float x0 = margin - lw / 24.0f - pan_x * W * 0.0022f;
+        const float x0 = (W - lw) * 0.5f - pan_x * W * 0.0022f;
         const float y0 = line_y - room - lh - pan_y * H * 0.0022f;
         dl->AddImage(g_ld.id[1], ImVec2(x0, y0), ImVec2(x0 + lw, y0 + lh), ImVec2(0, 0), ImVec2(1, 1), col(255, 255, 255));
     }
@@ -572,6 +572,12 @@ void VulkanEngine::loader_finish_() {
     if (!g_ld.begun || g_ld.finished) return;
     const double now = ld_now();
     { std::lock_guard<std::mutex> lk(g_ld.m); g_ld.tr.finish(now); }
+    // (VIBE_LOADER_LINGER=<seconds>: the loading screen stays that long after the work is done - to watch the
+    //  clips take their turns, VIBE_LOG_LOADER=1 names each; tests)
+    if (const char* lg = std::getenv("VIBE_LOADER_LINGER"); lg && loader::paints()) {      // VIBE_LOADER_LINGER=<seconds>: the loading screen stays that long after the work is done (to watch the clips take turns)
+        const double until = ld_now() + std::atof(lg);
+        while (ld_now() < until) { loader::pump(); std::this_thread::sleep_for(std::chrono::milliseconds(8)); }
+    }
     loader_upload_art_();                 // (again if the saved settings changed the swapchain's format)
     loader_frame_();
     g_ld.finished = true;
@@ -580,7 +586,7 @@ void VulkanEngine::loader_finish_() {
     const int paint_frames = ps.frames;
     if (paint_frames > 0) { g_ld.frames = paint_frames; g_ld.longest_gap = ps.longest_gap_s; g_ld.first_frame_s = ps.first_paint_s; }
     if (ps.clips > 0)
-        log::infof("[loader] %d moving clips: playing from %.2f s, the panels set %d times (%.0f a second)", ps.clips, ps.clips_first_s, ps.clip_updates,
+        log::infof("[loader] %d clips: playing from %.2f s, %d of them shown during this start, %d with a picture that failed; the panels set %d times (%.0f a second)", ps.clips, ps.clips_first_s, ps.clips_shown, ps.clips_failed, ps.clip_updates,
                    ps.clips_first_s >= 0.0 ? double(ps.clip_updates) / std::max(loader::anim_seconds() - ps.clips_first_s, 0.1) : 0.0);
     const double total = std::chrono::duration<double>(Clock::now() - g_ld.t_init).count();
     const int shaders = vkpipe::shaders_loaded();
@@ -623,6 +629,25 @@ void VulkanEngine::loader_fade_draw_() {
             g_ld.fade_ready = true;
             int w = 0, h = 0;
             const uint32_t* px = loader::last_frame(w, h);
+            // VIBE_LOADER_SHOT=<file.ppm>: the painter's last picture, as the window showed it, to a file (pictures of the
+            // loading screen with its clips - with VIBE_LOADER_LINGER, VIBE_LOADER_SEED; tools/splash/README.txt)
+            if (const char* shot = std::getenv("VIBE_LOADER_SHOT"); shot && px && w > 0 && h > 0) {      // VIBE_LOADER_SHOT=<file.ppm>: the loading screen's last picture to a file
+                if (std::FILE* f = std::fopen(shot, "wb")) {
+                    std::fprintf(f, "P6\n%d %d\n255\n", w, h);
+                    std::vector<unsigned char> row(size_t(w) * 3);
+                    for (int y = 0; y < h; ++y) {
+                        for (int x = 0; x < w; ++x) {
+                            const uint32_t c = px[size_t(y) * size_t(w) + size_t(x)];
+                            row[size_t(x) * 3] = static_cast<unsigned char>((c >> 16) & 255);
+                            row[size_t(x) * 3 + 1] = static_cast<unsigned char>((c >> 8) & 255);
+                            row[size_t(x) * 3 + 2] = static_cast<unsigned char>(c & 255);
+                        }
+                        std::fwrite(row.data(), 1, row.size(), f);
+                    }
+                    std::fclose(f);
+                    log::infof("[loader] the last picture (%d x %d) written to %s", w, h, shot);
+                }
+            }
             if (px && w > 0 && h > 0 && imgui_initialized_) {
                 std::vector<unsigned char> rgba(size_t(w) * size_t(h) * 4);
                 if (hdr_active_) pq_lut_for(std::max(80.0f, rt_.hdr_paper_nits));
@@ -659,7 +684,7 @@ void VulkanEngine::loader_fade_draw_() {
         const load_progress::Cover c = load_progress::cover_fit(disp.x, disp.y, disp.x, disp.y, 1.0f + 0.04f * load_progress::ease_out_cubic(k));
         ImGui::GetForegroundDrawList()->AddImage(g_ld.id[0], ImVec2(0, 0), disp, ImVec2(c.u0, c.v0), ImVec2(c.u1, c.v1),
                                                  IM_COL32(255, 255, 255, int(std::clamp(a * 255.0f, 0.0f, 255.0f))));
-        g_ld.fade += dtp;
+        if (!g_ld.hold) g_ld.fade += dtp;          // (VIBE_TEST_LOADER_HOLD: the painter's last picture stays, for --screenshot)
         return;
     }
     // (the game's first frames can be long ones: a frame counts for 50 ms at most, so the fade is seen)
