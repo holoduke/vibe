@@ -162,3 +162,20 @@ TEST_CASE("seen: near, or in front of a player's eye", "[vehicle_space]") {
     REQUIRE(S.seen(glm::vec3(0.0f, 0.0f, 10.0f), 300.0f));        // right beside
     REQUIRE(!S.seen(glm::vec3(0.0f, 0.0f, -400.0f), 300.0f));
 }
+
+// (2026-12-05 review: the works vehicles exempted their own cones / hole / wreck by looking at the ONE blocker the guard
+//  returned - the first box it met. A car in the same outline behind an exempt cone was not seen: a works vehicle drove into it.)
+TEST_CASE("the guard: what a caller may overlap is skipped, and whatever else is there still blocks", "[vehicle_space][works]") {
+    VehicleSpace S;
+    const uint32_t cone = npc::vs_key(VSys::Works, 1000u);
+    S.put(npc::vs_box(cone, glm::vec3(4.0f, 0.0f, 0.0f), 0.0f, 0.2f, 0.2f));      // a cone, overlapped by the move
+    const auto skip_cones = [](const VBox& o) { return npc::vs_sys(o.key) == VSys::Works && npc::vs_index(o.key) >= 1000u; };
+    // the cone alone: the move may go
+    REQUIRE(S.may_move(car(VSys::Works, 0, 3.0f), nullptr, skip_cones));
+    REQUIRE(!S.may_move(car(VSys::Works, 0, 3.0f)));                                    // (without the rule the cone blocks)
+    // a car in the same outline as well: blocked, and the car is named - whatever order the boxes are met in
+    S.put(car(VSys::Traffic, 7, 5.5f));
+    uint32_t who = 0;
+    REQUIRE(!S.may_move(car(VSys::Works, 0, 3.0f), &who, skip_cones));
+    REQUIRE(who == npc::vs_key(VSys::Traffic, 7));
+}

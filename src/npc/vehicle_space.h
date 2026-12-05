@@ -96,7 +96,10 @@ public:
     bool seen(glm::vec3 p, float r) const;
 
     // ---- THE GUARD: may `to` (its key's vehicle, at its new place) be there? `blocker`: what is in the way.
-    bool may_move(const VBox& to, uint32_t* blocker = nullptr) const;
+    // `skip`: what it may overlap (a works crew's own cones, its filled hole, the wreck on its winch) - passed in, so that
+    // whatever ELSE overlaps is still found (an exemption checked on the returned blocker let a works vehicle into a
+    // car whenever the exempt box was met first: 2026-12-05 review).
+    bool may_move(const VBox& to, uint32_t* blocker = nullptr, const std::function<bool(const VBox&)>& skip = nullptr) const;
     // Is that outline free of everything (a vehicle put somewhere: spawned, parked, put further on)?
     bool free(const VBox& b, float margin = 0.3f) const;
     // How long the guard has kept each vehicle from moving (a system notes it each step: blocked or not).

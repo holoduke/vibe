@@ -284,7 +284,16 @@ void Session::add_car(uint32_t sender, double t, const CarState& s, double now) 
     if (sender == 0 || sender == id_ || s.car >= kMaxCars) return;
     RemoteCar* rc = nullptr;
     for (auto& c : cars_) if (s.key ? c.key == s.key : (c.key == 0 && c.car == s.car)) rc = &c;      // (by its key: protocol 37)
-    if (!rc) { cars_.emplace_back(); rc = &cars_.back(); rc->key = s.key; }
+    if (!rc) {
+        // (one entry a key - and keys come off the wire: a bound, else a client sending ever new keys grew this list,
+        //  looped over every frame, without end. Full: the entry heard from longest ago makes way. 2026-12-05 review)
+        constexpr size_t kMaxRemoteCars = 4 * size_t(kMaxCars);
+        if (cars_.size() >= kMaxRemoteCars) {
+            rc = &*std::min_element(cars_.begin(), cars_.end(), [](const RemoteCar& a, const RemoteCar& b) { return a.last_rx < b.last_rx; });
+            *rc = RemoteCar{};
+        } else { cars_.emplace_back(); rc = &cars_.back(); }
+        rc->key = s.key;
+    }
     rc->car = s.car;
     // Another machine has taken the car over: its states are stamped by the same clock, but
     // nothing of the old sender's is to be blended into them.
@@ -799,7 +808,7 @@ void Session::update(double now, const PlayerState& local) {
         for (const QueuedCar& qc : car_queue_) {
             const double ts = qc.t_ms;
             MsgCar m{ kMsgCar, id_, uint32_t(ts), uint8_t((ts - std::floor(ts)) * 256.0), pack_car(qc.s) };
-            if (role_ == Role::Host) d_->car_seen(m.c.car, id_, (m.c.flags & kCarDriven) != 0, now);      // (the host's own cars too)
+            if (role_ == Role::Host) d_->car_seen(m.c.key, id_, (m.c.flags & kCarDriven) != 0, now);      // (the host's own cars too - by KEY, as protocol 37 names them; it was the car's number)
             if (role_ == Role::Host) d_->send_all(&m, sizeof(m), false);
             else d_->send(d_->server, &m, sizeof(m), false);
         }

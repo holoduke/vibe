@@ -84,6 +84,19 @@ glm::mat4 frame_of(const roadside::Item& it) {
     return F;
 }
 
+// The thing laid down at its foot: turned a quarter about its own x, backwards (its own z goes up: a sign face up, a lamp's
+// arm up off the ground), lifted by what of it would be under the ground. For a fallen piece nobody saw come to rest.
+glm::mat4 lying_at_foot(const roadside::Item& it) {
+    const glm::vec3 foot(it.posts == 1 ? it.post_x[0] : 0.0f, it.post_y0, 0.0f);
+    float lift = std::max(it.post_r, 0.05f);
+    if (it.plate_h.y > 0.0f) lift = std::max(lift, it.plate_h.z - it.plate_c.z);
+    if (it.head_h.y > 0.0f) lift = std::max(lift, it.head_h.z - it.head_c.z);
+    glm::mat4 L = glm::translate(glm::mat4(1.0f), foot + glm::vec3(0.0f, lift, 0.0f));
+    L = glm::rotate(L, -1.5707963f, glm::vec3(1.0f, 0.0f, 0.0f));
+    L = glm::translate(L, -foot);
+    return frame_of(it) * L;
+}
+
 // a segment (from a, along d, 0..1) against a box (half h about c) in that box's frame: the entry fraction, or 2
 float seg_box(glm::vec3 a, glm::vec3 d, glm::vec3 c, glm::vec3 h) {
     float t0 = 0.0f, t1 = 1.0f;
@@ -325,6 +338,13 @@ VulkanEngine::RoadBreakState::Piece* VulkanEngine::RoadBreakState::piece_of(Road
     const prop_break::State* st = prop_break::session().find(id);
     P.fallen = st && st->phase == Phase::Fallen;
     if (P.fallen && st->rest_known) P.xf = P.xf_prev = glm::translate(glm::mat4(1.0f), st->rest_p) * glm::mat4_cast(st->rest_q);
+    else if (P.fallen) {
+        // FALLEN, NOT SEEN COME TO REST (another machine's word while it was far, the piece cap, no body made): it lies at
+        // its foot, face down across its own z - it was drawn upright on its stump (whole to the eye, yet out of the cars'
+        // obstacles: driven through). Kept so, for the session. (2026-12-05 review)
+        P.xf = P.xf_prev = lying_at_foot(it);
+        prop_break::session().rest(id, glm::vec3(P.xf[3]), glm::normalize(glm::quat_cast(glm::mat3(P.xf))));
+    }
     R.pieces.push_back(std::move(P));
     return &R.pieces.back();
 }
@@ -400,7 +420,10 @@ void VulkanEngine::rbreak_tick(float dt) {
     if (!home) {
         // (another chart: no piece is drawn - each is a body or a memory; bodies stop where they are)
         for (auto& P : R.pieces) {
-            if (physics_ && P.body) { physics_->remove_body(P.body); P.body = 0; }
+            if (physics_ && P.body) {      // (a moving one stops where it is - remembered there, as the far free below does)
+                prop_break::session().rest(P.id, glm::vec3(P.xf[3]), glm::normalize(glm::quat_cast(glm::mat3(P.xf))));
+                physics_->remove_body(P.body); P.body = 0;
+            }
             if (physics_ && P.ground) { physics_->remove_body(P.ground); P.ground = 0; }
             if (!P.parts.empty()) { R.retired.emplace_back(12, std::move(P.parts)); P.parts.clear(); }
         }

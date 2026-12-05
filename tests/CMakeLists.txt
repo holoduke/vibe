@@ -114,7 +114,9 @@ target_link_libraries(vibe_tests PRIVATE
 
 target_compile_definitions(vibe_tests PRIVATE VIBE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 include(Catch)
-catch_discover_tests(vibe_tests)
+# (run from the project root, as bld.sh and the game do: tests read assets/... by relative path - from ctest's default,
+#  build/tests, the banger's files were not found and the car tests fell back to a made-up car)
+catch_discover_tests(vibe_tests WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
 # Character animation (src/anim). Separate binary: it links ozz and the offline importers.
 add_executable(vibe_anim_tests
@@ -131,4 +133,4 @@ target_link_libraries(vibe_anim_tests PRIVATE
     Catch2::Catch2WithMain
 )
 target_compile_definitions(vibe_anim_tests PRIVATE VIBE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-catch_discover_tests(vibe_anim_tests)
+catch_discover_tests(vibe_anim_tests WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

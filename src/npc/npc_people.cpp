@@ -461,7 +461,15 @@ void World::Impl::respawn(Agent& a) {
     const bool police = k == Kind::Car && a.cls == Police;      // (the road keeps its police)
     const bool speeder = k == Kind::Car && a.cls == Speeder;    // (... and its one who is far too fast)
     const bool was_bus = k == Kind::Car && a.bus;             // (a bus taken by a player: a new bus - bus_taken)
+    const int officer = police ? a.officer : -1;              // (... and its officer: made once, in populate)
     a = Agent();
+    if (officer >= 0 && size_t(officer) < agents.size()) {
+        // (THE POLICE ON A CALL: the new car has the same officer - in it. It was lost here: a police car taken, towed or
+        //  jammed came back without one, drove off from its next scene and left him walking after it. 2026-12-05 review)
+        a.officer = officer;
+        Agent& o = agents[size_t(officer)];
+        if (o.gone <= 0.0f) { o.cm_state = 0; o.hidden = true; o.car = -1; o.act = 0; o.act_t = 0.0f; }
+    }
     a.kind = k; a.look = look;
     if (k == Kind::Person) a.look = dressed(look, Local);
     if (k == Kind::Person) {

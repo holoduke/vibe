@@ -936,6 +936,8 @@ void Car::teleport(const glm::mat4& pose) {
     for (float& s : wspin_) s = 0.0f;
     for (bool& b : held_) b = false;
     for (tyre::State& s : ts_) s = tyre::State{};
+    for (float& a : abs_) a = 1.0f;
+    morph_t_ = 0.0f; morph_.clear();          // (a dent still being taken is not carried into the new place: it morphed a reset car back into it)
     q_ = glm::quat_cast(glm::mat3(pose));
     frame();
     wake();

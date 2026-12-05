@@ -202,6 +202,7 @@ void VulkanEngine::car_damage_reset(JeepState& J) {
     C.lost_seen = 0; C.windows_seen = 0; C.exploded_seen = false; C.blackened = false; C.blasted = 0;
     C.engine = 1.0f; C.engine_gen = 0xFFFFFFFFu;
     C.fire_acc = C.spark_acc = C.since_blast = 0.0f;
+    C.morph_pending = false;       // (a blow's dent not yet handed to the simulated cage is no longer the car's shape)
     ++C.changes; C.placed_dirty = true;
 }
 

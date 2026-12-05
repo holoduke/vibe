@@ -513,10 +513,12 @@ struct Works::Impl {
         V.speed = D.done() ? 0.0f : (D.reverse ? -sp : sp);
         if (space) {
             uint32_t blocker = 0;
-            bool ok = space->may_move(box_of(t, v, V), &blocker);
-            if (!ok && vs_sys(blocker) == VSys::Works && vs_index(blocker) >= 1000u) ok = true;      // (a cone of the works' own: the crew moves it)
-            if (!ok && v != kTowV) if (const VBox* hb = space->get(blocker)) ok = own_hole(t, *hb);  // (its own hole, filled level: the roller goes over it)
-            if (!ok && v == kTowV && blocker == wreck_key(t)) ok = true;                             // (the wreck on its own winch)
+            // what it may overlap - a cone of the works' own (the crew moves it), its own hole filled level (the roller goes
+            // over it), the wreck on its own winch - is the guard's to skip: checked on the first blocker only, anything
+            // else in the same outline (a queued car, somebody) was let through whenever the exempt box came first
+            const bool ok = space->may_move(box_of(t, v, V), &blocker, [&](const VBox& o) {
+                return (vs_sys(o.key) == VSys::Works && vs_index(o.key) >= 1000u) || (v != kTowV && own_hole(t, o)) || (v == kTowV && o.key == wreck_key(t));
+            });
             space->note_blocked(key_of(t, v), !ok, kDt);
             if (!ok) { D.at = at0; V.pos = pos0; V.yaw = yaw0; V.speed = 0.0f; V.axle = axle0; V.axle_ok = axle_ok0; V.lat = lat0; V.lat_slope = slope0; }
         }

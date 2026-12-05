@@ -716,6 +716,46 @@ TEST_CASE("npc traffic: the others make way for a siren, and the police car gets
     REQUIRE(nearest > 2.3f);                          // (down the middle past a car at the edge: about 3 m centre to centre)
 }
 
+// (2026-12-05 review: respawn() reset the police car whole - its officer's number too - so a police car that was taken
+//  came back without one: at its next scene nobody got out of it and it drove off while its officer still walked)
+TEST_CASE("npc traffic: a police car taken and come back still has its officer at the next scene", "[npc][traffic][police]") {
+    npc::World w;
+    w.set_road(oval_road());
+    w.populate(11);
+    std::vector<npc::World::PoliceUnit> u;
+    w.police_units(u);
+    REQUIRE(!u.empty());
+    const int car = u[0].id;
+    // a place on the road about 250 m from the car (police_send turns it round when the place is behind it)
+    const auto place_near = [&]() {
+        const glm::vec3 at = w.state()[size_t(car)].pos;
+        glm::vec3 best(0.0f), p; glm::vec2 d; float err = 1e9f;
+        for (float s = 0.0f; s < oval_road().length; s += 5.0f)
+            if (oval_road().at(s, p, d)) { const float e = std::abs(glm::distance(p, at) - 250.0f); if (e < err) { err = e; best = p; } }
+        return best;
+    };
+    const auto unit_state = [&]() { w.police_units(u); for (const auto& x : u) if (x.id == car) return int(x.state); return -1; };
+    const auto to_scene = [&]() {
+        bool sent = false;
+        for (float t = 0.0f; t < 60.0f && !sent; t += 1.0f) { sent = w.police_send(car, place_near(), 30.0f, 20.0f); if (!sent) run(w, 1.0f); }
+        REQUIRE(sent);
+        bool on = false;
+        for (float t = 0.0f; t < 200.0f && !on; t += npc::kStep) { w.update(npc::kStep); on = unit_state() == 2; }
+        REQUIRE(on);
+        run(w, 6.0f);                                                  // (the officer is out)
+    };
+    to_scene();
+    REQUIRE(w.state()[size_t(car)].pose == npc::Pose::Park);          // nobody at the wheel: he is out
+    REQUIRE(w.take_car(car));                                          // taken from the scene, the officer still out
+    run(w, 200.0f);                                                    // ... and a police car again on the road later
+    to_scene();
+    REQUIRE(w.state()[size_t(car)].pose == npc::Pose::Park);          // its officer got out again
+    bool back = false;
+    for (float t = 0.0f; t < 120.0f && !back; t += 1.0f) { run(w, 1.0f); back = unit_state() == 0; }
+    REQUIRE(back);
+    REQUIRE(w.state()[size_t(car)].pose == npc::Pose::Drive);         // ... and drove on with him in it
+}
+
 TEST_CASE("npc traffic: a car that is struck is pushed, and drives on", "[npc][traffic]") {
     npc::World w;
     w.set_road(oval_road());

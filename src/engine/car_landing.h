@@ -72,7 +72,8 @@ inline Blow body_blow(const Rule& r, glm::vec3 n_in, glm::vec3 p, float closing,
 // The car lost speed in a step at more than 3 g with no blow told by its contacts (car_damage_tick: "known by the
 // speed it lost"). `standing`: a contact this step with something standing - a wall's face, a rail, a post, another
 // car (its push not from below: the obstacle's normal less than ~53 degrees from level). Without one the loss is the
-// ground's - tyres gripping, the floor dragging, a landing - and no crash. True: deal it as before.
+// ground's - tyres gripping, the floor dragging, a landing - and no crash. True: the loss is the ground's - NOT dealt as a crash
+// (the caller skips it); false: dealt as before. (The line said the opposite until the 2026-12-05 review.)
 inline bool ground_stop(const Rule& r, bool standing) { return r.on && !standing; }
 // Whether a contact's push on the car (the way out of what it touched, world) is from something standing.
 inline bool standing_push(glm::vec3 push_world) { const float l = glm::length(push_world); return l > 1e-4f && push_world.y / l < 0.6f; }

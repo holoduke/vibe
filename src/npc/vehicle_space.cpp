@@ -137,13 +137,14 @@ void VehicleSpace::set_eyes(const std::vector<glm::vec3>& at, const std::vector<
 bool VehicleSpace::seen(glm::vec3 p, float r) const { return Brain::sees(eyes_, eye_dirs_, p, r); }
 
 // ---------------------------------------------------------------- the guard
-bool VehicleSpace::may_move(const VBox& to, uint32_t* blocker) const {
+bool VehicleSpace::may_move(const VBox& to, uint32_t* blocker, const std::function<bool(const VBox&)>& skip) const {
     const VBox* cur = get(to.key);
     std::vector<const VBox*> nb;
     around(to.c, std::max(to.hl, to.hw) + kVsMaxHalf * 1.42f + 0.5f, nb);
     for (const VBox* o : nb) {
         if (o->key == to.key) continue;
         if (o->owner && o->owner == to.key) continue;          // (its own people at its door)
+        if (skip && skip(*o)) continue;                        // (what this one may overlap: the caller's rule)
         const float g = vs_gap(to, *o);
         // (past a PARKED car it may brush - 4 cm, under what the check counts: pulling into a bay between two, the
         //  car's corner swings across the line, and a stop there for good was the car park's jam - the stuck log)
