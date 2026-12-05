@@ -119,20 +119,22 @@ void VulkanEngine::draw_game_hud() {
     }
 
     // ---------------- weapon bay (bottom centre) ----------------
-    // Four tiles with the weapon's icon, its key in the corner and its name
+    // Five tiles with the weapon's icon, its key in the corner and its name
     // underneath; the one in the hand is larger, framed and lit in amber.
+    // Order = the wheel's ring (laser - tablet - rifle - empty hands, game/weapon_select.h), then the light.
     if (hs.weapon) {
-        struct Slot { const char* key; const char* name; bool on; };
-        const bool held = !flashlight_on_ && !holstered_;      // (empty hands: no tile lit - key 0, game/weapon_select.h)
-        const Slot slots[4] = { { "1", "LASER", held && weapon_ == 0 }, { "2", "AIRSTRIKE", held && weapon_ == 1 },
-                                { "3", "RIFLE", held && weapon_ == 2 }, { "F", "LIGHT", flashlight_on_ } };
+        struct Slot { const char* key; const char* name; bool on; int cell; };   // cell: the icon's column in the atlas
+        const bool held = !flashlight_on_ && !holstered_;
+        const Slot slots[5] = { { "1", "LASER", held && weapon_ == 0, 0 }, { "2", "AIRSTRIKE", held && weapon_ == 1, 1 },
+                                { "3", "RIFLE", held && weapon_ == 2, 2 }, { "0", "HANDS", !flashlight_on_ && holstered_, 4 },
+                                { "F", "LIGHT", flashlight_on_, 3 } };
         const float tile = 78.0f * s, big = 96.0f * s, gap = 12.0f * s;
         float total = -gap;
         for (const Slot& sl : slots) total += (sl.on ? big : tile) + gap;
         float x = (W - total) * 0.5f;
         const float bottom = base - 4.0f * s;
         const ImTextureID tex = static_cast<ImTextureID>(hud_icons_id_);
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 5; ++i) {
             const Slot& sl = slots[i];
             const float sz = sl.on ? big : tile;
             const ImVec2 p0(x, bottom - sz), p1(x + sz, bottom);
@@ -147,7 +149,8 @@ void VulkanEngine::draw_game_hud() {
             }
             const float pad = sz * 0.10f;
             if (hud_icons_id_) {
-                const ImVec2 uv0(float(i) / 4.0f, 0.0f), uv1(float(i + 1) / 4.0f, 1.0f);   // (the atlas: one 256 px cell per slot)
+                const float cells = 5.0f;   // (the atlas: one 256 px cell per slot, tools/hud/make_hands_icon.ps1)
+                const ImVec2 uv0(float(sl.cell) / cells, 0.0f), uv1(float(sl.cell + 1) / cells, 1.0f);
                 dl->AddImage(tex, ImVec2(p0.x + pad + 2.0f * s, p0.y + pad + 2.0f * s), ImVec2(p1.x - pad + 2.0f * s, p1.y - pad + 2.0f * s),
                              uv0, uv1, IM_COL32(0, 0, 0, sl.on ? 150 : 90));                                    // drop shadow
                 dl->AddImage(tex, ImVec2(p0.x + pad, p0.y + pad), ImVec2(p1.x - pad, p1.y - pad), uv0, uv1,
