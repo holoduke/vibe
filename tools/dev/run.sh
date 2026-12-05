@@ -23,7 +23,7 @@ trap 'rmdir "$R" 2>/dev/null' EXIT
 rm -f build/trshot/$n.png
 for i in 1 2 3 4; do
   while [ -d "$BL" ]; do ping -n 6 127.0.0.1 > /dev/null; done
-  touch "$R"
+  touch -c "$R"      # (-c: never make a FILE called .runlock when the folder is gone - mkdir could then never take it)
   env "$@" VIBE_CFG=build/trshot/$n.cfg VIBE_NO_NET=1 VIBE_TEST_SIZE=1280x720 VIBE_TEST_HOLD=1 $exe --frames $fr --screenshot build/trshot/$n.png --screenshot-after $((fr-100)) --log build/trshot/$n.log > /dev/null 2>&1
   [ -f build/trshot/$n.png ] && exit 0
   ping -n 10 127.0.0.1 > /dev/null
