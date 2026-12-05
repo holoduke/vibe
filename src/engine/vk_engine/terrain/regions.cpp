@@ -517,7 +517,11 @@ void VulkanEngine::regions_ground_changed(uint64_t tile) {
     wv_nf_invalidate();                                     // the ground the grass stands on (veg_stream.cpp)
     wv_ground_changed(glm::vec2(c), r);                     // the streamed woods' cells there
     // Home's own systems are built from its heightmap; a tile over the home tile adds to that.
-    if (chart.home && c.x - r < 1024.0 && c.x + r > -1024.0 && c.y - r < 1024.0 && c.y + r > -1024.0) rg_->home_dirty = true;
+    if (chart.home && c.x - r < 1024.0 && c.x + r > -1024.0 && c.y - r < 1024.0 && c.y + r > -1024.0) {
+        rg_->home_dirty = true;
+        glm::vec4& b = rg_->home_box;
+        b = glm::vec4(std::min(b.x, float(c.x) - r), std::min(b.y, float(c.y) - r), std::max(b.z, float(c.x) + r), std::max(b.w, float(c.y) + r));
+    }
 }
 
 // ... the part that is cheap enough for every frame of a brush stroke: the patch terrain's kept
@@ -538,55 +542,151 @@ void VulkanEngine::regions_box_changed(float x0, float z0, float x1, float z1) {
 }
 
 // ---- Home ----
+namespace {
+struct HomeGrid { int dim; float cell, origin_x, origin_z; };      // (home's grid: VulkanEngine::TerrainData without its heights)
+// Where a tile lies over home's grid: its cells there (clamped to the grid) and its chart map. False: not over it.
+bool tile_over_home(const region::Tile& t, const HomeGrid& td, int& x0, int& z0, int& x1, int& z1, sector::ChartMap& m) {
+    const globe::Chart home;
+    const int W = td.dim + 1;
+    glm::dvec2 lo(1e30), hi(-1e30);
+    for (int k = 0; k < 4; ++k) {
+        const glm::dvec2 p = sector::to_chart(home, t.id, double(k & 1), double(k >> 1));
+        lo = glm::min(lo, p); hi = glm::max(hi, p);
+    }
+    x0 = std::max(0, int(std::floor((lo.x - td.origin_x) / td.cell))); x1 = std::min(W - 1, int(std::ceil((hi.x - td.origin_x) / td.cell)));
+    z0 = std::max(0, int(std::floor((lo.y - td.origin_z) / td.cell))); z1 = std::min(W - 1, int(std::ceil((hi.y - td.origin_z) / td.cell)));
+    if (x0 > x1 || z0 > z1) return false;
+    // (cell coordinates relative to the tile itself: 0..1 across it)
+    m = sector::chart_map(home, 0.5 * (lo + hi), t.id.face(), t.id.level(), int64_t(t.id.i()), int64_t(t.id.j()));
+    return true;
+}
+// What one tile adds over cells [x0..x1] x [z0..z1] of home's grid, into `out` (row-major, `stride` wide, its
+// first value cell (ox, oz)).
+void add_tile_over_home(const region::Tile& t, float fade, const sector::ChartMap& m, const HomeGrid& td,
+                        int x0, int z0, int x1, int z1, float* out, int stride, int ox, int oz) {
+    for (int iz = z0; iz <= z1; ++iz)
+        for (int ix = x0; ix <= x1; ++ix) {
+            const glm::dvec2 ab = m.eval(glm::dvec2(double(td.origin_x) + double(ix) * td.cell, double(td.origin_z) + double(iz) * td.cell));
+            if (ab.x < 0.0 || ab.y < 0.0 || ab.x >= 1.0 || ab.y >= 1.0) continue;
+            out[size_t(iz - oz) * size_t(stride) + size_t(ix - ox)] += region::sample(t, fade, float(ab.x), float(ab.y));
+        }
+}
+}  // namespace
+
 // Home's heightmap with the loaded tiles that lie over it added: what home's full-height
 // texture, physics heightfield and ray-tracing mesh are built from. `buf` is used only when a
 // tile does lie over home.
 const std::vector<float>& VulkanEngine::regions_home_heights(std::vector<float>& buf) const {
     const std::shared_ptr<const region::ActiveSet> set = region::active();
     if (!set || set->count == 0 || terrain_data_.heights.empty()) return terrain_data_.heights;
-    const globe::Chart home;
+    const HomeGrid grid{ terrain_data_.dim, terrain_data_.cell, terrain_data_.origin_x, terrain_data_.origin_z };
     const int W = terrain_data_.dim + 1;
     bool any = false;
     for (int s = 0; s < region::kSlots; ++s) {
         if (!set->slot[s].tile) continue;
-        const region::Tile& t = *set->slot[s].tile;
-        glm::dvec2 lo(1e30), hi(-1e30);
-        for (int k = 0; k < 4; ++k) {
-            const glm::dvec2 p = sector::to_chart(home, t.id, double(k & 1), double(k >> 1));
-            lo = glm::min(lo, p); hi = glm::max(hi, p);
-        }
-        const int x0 = std::max(0, int(std::floor((lo.x - terrain_data_.origin_x) / terrain_data_.cell))), x1 = std::min(W - 1, int(std::ceil((hi.x - terrain_data_.origin_x) / terrain_data_.cell)));
-        const int z0 = std::max(0, int(std::floor((lo.y - terrain_data_.origin_z) / terrain_data_.cell))), z1 = std::min(W - 1, int(std::ceil((hi.y - terrain_data_.origin_z) / terrain_data_.cell)));
-        if (x0 > x1 || z0 > z1) continue;
+        int x0, z0, x1, z1; sector::ChartMap m;
+        if (!tile_over_home(*set->slot[s].tile, grid, x0, z0, x1, z1, m)) continue;
         if (!any) { buf = terrain_data_.heights; any = true; }
-        // (cell coordinates relative to the tile itself: 0..1 across it)
-        const sector::ChartMap m = sector::chart_map(home, 0.5 * (lo + hi), t.id.face(), t.id.level(), int64_t(t.id.i()), int64_t(t.id.j()));
-        for (int iz = z0; iz <= z1; ++iz)
-            for (int ix = x0; ix <= x1; ++ix) {
-                const glm::dvec2 ab = m.eval(glm::dvec2(double(terrain_data_.origin_x) + double(ix) * terrain_data_.cell, double(terrain_data_.origin_z) + double(iz) * terrain_data_.cell));
-                if (ab.x < 0.0 || ab.y < 0.0 || ab.x >= 1.0 || ab.y >= 1.0) continue;
-                buf[size_t(iz) * W + ix] += region::sample(t, set->slot[s].fade, float(ab.x), float(ab.y));
-            }
+        add_tile_over_home(*set->slot[s].tile, set->slot[s].fade, m, grid, x0, z0, x1, z1, buf.data(), W, 0, 0);
     }
     return any ? buf : terrain_data_.heights;
 }
 
 // A tile over the home tile came, went or changed: home's full-height texture (the grass and
 // the road read it), its physics heightfield, its ray-tracing mesh and its fixed trees follow.
-// This is the brush's end-of-stroke work on home's own sculpt: tens of milliseconds, with a
-// wait for the GPU - paid only for a tile that overlaps home.
+// A SMALL CHANGE IS MADE AGAIN WHERE IT IS (2026-12-05, mainthr): a crater just past home's edge goes
+// into a stored tile that overlaps home, and the whole grid was made again for it - the height texture
+// (64 MB up), the 4096 x 4096 physics heightfield and the ray-tracing mesh, with a wait for the GPU:
+// 830 - 940 ms of the frame thread, three times for the first such crater (the tile was written, then
+// joined the set, then faded in). Now the changed box (S.home_box) is done as a crater inside home is:
+// its heights with the tiles added, the two textures' rect, the mesh's vertices there and a BLAS refit
+// recorded into the next frame (flush_pending_craters), the physics heightfield's rect, and the trees in
+// the box. A box over 512 x 512 cells (a tile joining or leaving the set as a whole), or VIBE_REGIONS_HOME_FULL=1:
+// the whole grid, as before.
 void VulkanEngine::regions_refresh_home() {
     RegionState& S = *rg_;
     S.home_dirty = false;
+    const glm::vec4 box = S.home_box;
+    S.home_box = glm::vec4(1e30f, 1e30f, -1e30f, -1e30f);
     if (terrain_data_.heights.empty()) return;
     const auto t0 = std::chrono::steady_clock::now();
-    wait_gpu_frames_idle();
-    refresh_terrain_height_full_texture();
-    terrain_blas_dirty_ = true;
-    terrain_jolt_dirty_ = true;
-    refresh_terrain_blas();
-    refresh_terrain_collision();
-    // Home's fixed trees: lifted by what the tiles add where each stands.
+    const TerrainData& td = terrain_data_;
+    const HomeGrid grid{ td.dim, td.cell, td.origin_x, td.origin_z };
+    const int W = td.dim + 1;
+    // (the box in cells, two beyond for the normals at its edge)
+    const int x0 = std::max(0, int(std::floor((box.x - td.origin_x) / td.cell)) - 2), x1 = std::min(W - 1, int(std::ceil((box.z - td.origin_x) / td.cell)) + 2);
+    const int z0 = std::max(0, int(std::floor((box.y - td.origin_z) / td.cell)) - 2), z1 = std::min(W - 1, int(std::ceil((box.w - td.origin_z) / td.cell)) + 2);
+    static const bool kFull = std::getenv("VIBE_REGIONS_HOME_FULL") != nullptr;      // VIBE_REGIONS_HOME_FULL=1: a change over home makes the whole grid again (texture, physics, mesh), as before 2026-12-05
+    const bool local = !kFull && box.x <= box.z && x0 <= x1 && z0 <= z1 && x1 - x0 < 512 && z1 - z0 < 512;
+    if (local) {
+        // Home's heights with the tiles over a rect a little larger (the vertices' normals look one cell out; the
+        // physics writes whole blocks of 8): mx0..mx1 x mz0..mz1, mx0 / mz0 on a block's corner.
+        const int mx0 = std::max(0, x0 - 40) & ~7, mz0 = std::max(0, z0 - 40) & ~7;
+        const int mx1 = std::min(W - 1, x1 + 40), mz1 = std::min(W - 1, z1 + 40);
+        const int mw = mx1 - mx0 + 1, mh = mz1 - mz0 + 1;
+        std::vector<float> M(size_t(mw) * size_t(mh));
+        for (int z = 0; z < mh; ++z)
+            std::memcpy(M.data() + size_t(z) * size_t(mw), td.heights.data() + size_t(mz0 + z) * size_t(W) + size_t(mx0), size_t(mw) * sizeof(float));
+        if (const std::shared_ptr<const region::ActiveSet> set = region::active(); set && set->count > 0)
+            for (int s = 0; s < region::kSlots; ++s) {
+                if (!set->slot[s].tile) continue;
+                int tx0, tz0, tx1, tz1; sector::ChartMap m;
+                if (!tile_over_home(*set->slot[s].tile, grid, tx0, tz0, tx1, tz1, m)) continue;
+                tx0 = std::max(tx0, mx0); tz0 = std::max(tz0, mz0); tx1 = std::min(tx1, mx1); tz1 = std::min(tz1, mz1);
+                if (tx0 > tx1 || tz0 > tz1) continue;
+                add_tile_over_home(*set->slot[s].tile, set->slot[s].fade, m, grid, tx0, tz0, tx1, tz1, M.data(), mw, mx0, mz0);
+            }
+        auto Hm = [&](int x, int z) { x = std::clamp(x, mx0, mx1); z = std::clamp(z, mz0, mz1); return M[size_t(z - mz0) * size_t(mw) + size_t(x - mx0)]; };
+        // The GPU's part, as a crater's (craters.cpp; the vertices only where the mesh terrain has them): full heights (with the tiles) and the delta from the
+        // baseline (home's own: unchanged, copied with it), the vertices one cell wider, then the refit.
+        const int rw = x1 - x0 + 1, rh = z1 - z0 + 1;
+        const int vx0 = std::max(0, x0 - 1), vx1 = std::min(W - 1, x1 + 1), vz0 = std::max(0, z0 - 1), vz1 = std::min(W - 1, z1 + 1);
+        const int vw = vx1 - vx0 + 1, vh = vz1 - vz0 + 1;
+        const VkDeviceSize tex_bytes = VkDeviceSize(rw) * rh * sizeof(float);
+        VkBufferCreateInfo bci{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+        bci.size = tex_bytes * 2 + VkDeviceSize(vw) * vh * sizeof(Vertex);
+        bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        VmaAllocationCreateInfo aci{};
+        aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+        aci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        PendingCrater pc{};
+        VmaAllocationInfo sai{};
+        if (vmaCreateBuffer(allocator_, &bci, &aci, &pc.stage, &pc.stage_alloc, &sai) == VK_SUCCESS) {
+            float* full = static_cast<float*>(sai.pMappedData);
+            float* dlt = full + size_t(rw) * size_t(rh);
+            auto* vtx = reinterpret_cast<Vertex*>(dlt + size_t(rw) * size_t(rh));
+            const bool has_base = terrain_baseline_heights_.size() == td.heights.size();
+            for (int z = 0; z < rh; ++z)
+                for (int x = 0; x < rw; ++x) {
+                    const size_t i = size_t(z0 + z) * size_t(W) + size_t(x0 + x);
+                    full[size_t(z) * rw + x] = Hm(x0 + x, z0 + z);
+                    dlt[size_t(z) * rw + x] = has_base ? td.heights[i] - terrain_baseline_heights_[i] : td.heights[i];
+                }
+            for (int z = 0; z < vh; ++z)
+                for (int x = 0; x < vw; ++x) {
+                    const int gx = vx0 + x, gz = vz0 + z;
+                    const glm::vec3 p(td.origin_x + float(gx) * td.cell, Hm(gx, gz), td.origin_z + float(gz) * td.cell);
+                    const int xm = std::max(0, gx - 1), xp = std::min(W - 1, gx + 1), zm = std::max(0, gz - 1), zp = std::min(W - 1, gz + 1);
+                    const float dhdx = (Hm(xp, gz) - Hm(xm, gz)) / (float(xp - xm) * td.cell);
+                    const float dhdz = (Hm(gx, zp) - Hm(gx, zm)) / (float(zp - zm) * td.cell);
+                    vtx[size_t(z) * vw + x] = { p, glm::normalize(glm::vec3(-dhdx, 1.0f, -dhdz)), glm::vec2(p.x, p.z) };
+                }
+            vmaFlushAllocation(allocator_, pc.stage_alloc, 0, VK_WHOLE_SIZE);
+            pc.x0 = x0; pc.z0 = z0; pc.rw = rw; pc.rh = rh;
+            pc.vx0 = vx0; pc.vz0 = vz0; pc.vw = vw; pc.vh = vh; pc.W = W;
+            pc.tex_bytes = tex_bytes;
+            pending_craters_.push_back(pc);
+        }
+        if (physics_) physics_->update_heightfield_region(M.data(), mw, x0, z0, x1, z1, mx0, mz0);
+    } else {
+        wait_gpu_frames_idle();
+        refresh_terrain_height_full_texture();
+        terrain_blas_dirty_ = true;
+        terrain_jolt_dirty_ = true;
+        refresh_terrain_blas();
+        refresh_terrain_collision();
+    }
+    // Home's fixed trees: lifted by what the tiles add where each stands (in the box only, when there is one).
     const uint32_t n = uint32_t(std::min<size_t>(veg_world_first_ == UINT32_MAX ? veg_inst_cpu_.size() : size_t(veg_world_first_), veg_inst_cpu_.size()));
     S.veg_lift.resize(n, { -1e30f, 0.0f });
     VegInstance* gpu = static_cast<VegInstance*>(veg_inst_mapped_);
@@ -594,6 +694,7 @@ void VulkanEngine::regions_refresh_home() {
     for (uint32_t i = 0; i < n; ++i) {
         VegInstance& vi = veg_inst_cpu_[i];
         if (vi.pos_scale.w <= 0.0f) continue;
+        if (local && (vi.pos_scale.x < box.x - 1.0f || vi.pos_scale.x > box.z + 1.0f || vi.pos_scale.z < box.y - 1.0f || vi.pos_scale.z > box.w + 1.0f)) continue;
         const float before = S.veg_lift[i].first == vi.pos_scale.y ? S.veg_lift[i].second : 0.0f;
         const float lift = region::ground_delta(vi.pos_scale.x, vi.pos_scale.z);
         if (lift == before) continue;
@@ -606,7 +707,11 @@ void VulkanEngine::regions_refresh_home() {
         if (gpu) vmaFlushAllocation(allocator_, veg_inst_alloc_, 0, sizeof(VegInstance) * n);
         veg_rt_valid_ = false;
     }
-    log::infof("[regions] a tile over the home tile: home's height texture, physics ground and ray-tracing mesh rebuilt, %u trees moved, in %.0f ms", moved, ms_since(t0));
+    if (local)
+        log::infof("[regions] a tile over the home tile: home's ground made again in a %d x %d cell box at (%.0f, %.0f), %u trees moved, in %.2f ms",
+                   x1 - x0 + 1, z1 - z0 + 1, 0.5 * double(box.x + box.z), 0.5 * double(box.y + box.w), moved, ms_since(t0));
+    else
+        log::infof("[regions] a tile over the home tile: home's height texture, physics ground and ray-tracing mesh rebuilt (changed box %.0f, %.0f .. %.0f, %.0f), %u trees moved, in %.0f ms", double(box.x), double(box.y), double(box.z), double(box.w), moved, ms_since(t0));
 }
 
 // ---- Editing ----

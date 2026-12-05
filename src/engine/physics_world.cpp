@@ -1203,7 +1203,7 @@ void PhysicsWorld::add_static_heightfield(const float* samples, int dim,
 }
 
 void PhysicsWorld::update_heightfield_region(const float* heights, int stride,
-                                             int x0, int z0, int x1, int z1) {
+                                             int x0, int z0, int x1, int z1, int hx0, int hz0) {
     finish_async();
     if (impl_->hf_body.IsInvalid() || !heights) return;
     const int bs = impl_->hf_block, n = impl_->hf_samples;
@@ -1215,7 +1215,7 @@ void PhysicsWorld::update_heightfield_region(const float* heights, int stride,
     std::vector<float> region(size_t(w) * size_t(h));
     for (int z = 0; z < h; ++z)
         std::memcpy(region.data() + size_t(z) * size_t(w),
-                    heights + size_t(az0 + z) * size_t(stride) + size_t(ax0), size_t(w) * sizeof(float));
+                    heights + size_t(az0 - hz0 + z) * size_t(stride) + size_t(ax0 - hx0), size_t(w) * sizeof(float));
     {
         JPH::BodyLockWrite lock(impl_->system.GetBodyLockInterface(), impl_->hf_body);
         if (!lock.Succeeded()) return;

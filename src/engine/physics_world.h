@@ -80,8 +80,10 @@ public:
     // Push edited heights (row-major, `stride` floats per row, same indexing
     // as the heightfield samples) for the sample rectangle [x0..x1]x[z0..z1]
     // into the live heightfield in place (craters). Block-aligned inside.
+    // `heights` may hold only a part of the grid: its first sample is grid sample (hx0, hz0) - it must
+    // then reach the block-aligned rectangle round [x0..x1]x[z0..z1] (blocks are 8 samples).
     void update_heightfield_region(const float* heights, int stride,
-                                   int x0, int z0, int x1, int z1);
+                                   int x0, int z0, int x1, int z1, int hx0 = 0, int hz0 = 0);
 
     // Voxel-building collision: replace the single static body that
     // represents the destructible voxel shape with a fresh one built from

@@ -84,6 +84,9 @@ struct VulkanEngine::RegionState {
     // (a tree that was planted again since has another height: its lift starts at nothing).
     std::vector<std::pair<float, float>> veg_lift;
     bool      home_dirty = false;
+    // ... and where (chart x0, z0, x1, z1: the boxes of the changes over home, together) - a crater by home's
+    // edge is made again there only, not over the whole grid (regions_refresh_home, 2026-12-05).
+    glm::vec4 home_box{ 1e30f, 1e30f, -1e30f, -1e30f };
 
     // Frame times round the last tile that joined the set (VIBE_LOG_REGIONS).
     float     dt_ring[16] = {};
