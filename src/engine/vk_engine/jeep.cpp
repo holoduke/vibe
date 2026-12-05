@@ -1510,6 +1510,7 @@ void VulkanEngine::jeep_feed_world() {
             return P;
         });
         if (!J.patch_valid) {                       // (the first one: it must be there before the jeep falls)
+            CPU_SCOPE("+jeep-patch-wait");
             JeepState::Patch P = J.patch_job.get();
             J.patch_busy = false;
             physics_->vehicle_set_ground(std::move(P.h), kPatchN, P.org, kPatchCell);
@@ -1519,6 +1520,7 @@ void VulkanEngine::jeep_feed_world() {
     // -- what stands near --
     const size_t sig = wv_cols_.size() * 31u + world_.aabbs.size() + lane_rock_cols_.size() * 7u + airfield_colliders().size() * 13u + quarry_colliders().size() * 17u + works_colliders().size() * 29u + resi_colliders().size() * 23u + obj_cols_.size() * 19u;
     if (glm::distance(p2, J.obst_centre) > 22.0f || sig != J.obst_sig) {
+        CPU_SCOPE("+jeep-obst");
         J.obst_centre = p2; J.obst_sig = sig;
         std::vector<PhysicsWorld::OrientedBox> ob;
         const float reach = 70.0f;
@@ -1745,10 +1747,10 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
             if (static const bool lo = std::getenv("VIBE_LOG_OVERLAP") != nullptr; lo) log::infof("[overlap] player car %zu put in its bay at (%.1f, %.1f) at frame %d%s", i, p.x, p.z, int(frame_number_), vspace_free(p, -yaw, 2.6f, 1.1f) ? "" : " - NOT FREE");
         }
     }
-    cars_collide(dt);                       // (the other cars are solid to this one, and what is struck moves: CARS STRIKE CARS, below)
-    if (!J.spawned) { if (J.net_owner) return; jeep_spawn(); if (!J.spawned) return; }      // (another player's machine simulates it: jeep_net_receive)
+    { CPU_SCOPE("+jeep-cars"); cars_collide(dt); }                       // (the other cars are solid to this one, and what is struck moves: CARS STRIKE CARS, below)
+    if (!J.spawned) { if (J.net_owner) return; { CPU_SCOPE("+jeep-spawn"); jeep_spawn(); } if (!J.spawned) return; }      // (another player's machine simulates it: jeep_net_receive)
     if (!globe::current().home) return;                    // (another part of the planet: it waits where it was left)
-    jeep_feed_world();
+    { CPU_SCOPE("+jeep-feed"); jeep_feed_world(); }
     if (state_ != State::Playing) return;
     if (!J.driving) {
         // VIBE_TEST_JEEP=<throttle>[,<steer>]: drives itself (tests).

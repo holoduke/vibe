@@ -44,6 +44,7 @@
 #include "engine/mesh_lod.h"
 #include "engine/impact_sparks.h"
 #include "engine/jobs.h"
+#include "engine/cpu_prof.h"
 #include "engine/globe.h"
 #include "engine/log.h"
 #include "engine/net/net.h"
@@ -224,6 +225,13 @@ struct Other {
     }
 };
 bool g_seated = false; const void* g_regions_seen = nullptr;      // (the feet put on the drawn ground, with these region tiles)
+// (2026-12-05, "slowdowns when loading": putting the feet on the ground again was 7 ground samples a stack - 3 600 of
+//  the full formula for 516 stacks - and a body taken out and put back one by one for each stack that moved, on the
+//  frame thread, whenever the region tiles changed: 10 - 12 ms frames while driving into new country. The samples are
+//  a streaming job now (what it asks: a copy of the feet), the moves applied when it is done, the new boxes in one batch.)
+struct SeatAsk { uint32_t wall, stack; glm::vec2 at; };
+struct SeatResult { std::vector<SeatAsk> ask; std::vector<float> y; float worst_car = 0.0f; };
+std::future<SeatResult> g_seat_job;
 
 // ---- ground patches
 // (2026-12-05 review, docs/ARCHITECTURE.md "Threads": the heights are a streaming job - jobs::Background - worked out for
@@ -599,32 +607,58 @@ void VulkanEngine::RoadBreakState::tyres_tick(VulkanEngine& E, float dt) {
     // (the formula at the terrain's octaves + the region tiles' carving, which stream in later). Each stack's foot is
     // put on the lowest drawn ground under its round (sample_terrain_height, what the eye sees), once and again whenever
     // the region tiles change; the ground's patches (the bodies' ground) are the same formula at the same octaves.
-    if (const void* reg = region::active().get(); !g_seated || reg != g_regions_seen) {
+    if (const void* reg = region::active().get(); (!g_seated || reg != g_regions_seen) && !g_seat_job.valid()) {
         g_seated = true; g_regions_seen = reg;
-        int moved = 0; float worst = 0.0f, worst_car = 0.0f;
+        std::vector<SeatAsk> ask;
+        for (size_t wi = 0; wi < g_walls.size(); ++wi) {
+            if (g_walls[wi].awake) continue;
+            for (size_t si = 0; si < g_walls[wi].stacks.size(); ++si) { const Stack& S = g_walls[wi].stacks[si]; ask.push_back({ uint32_t(wi), uint32_t(si), glm::vec2(S.foot.x, S.foot.z) }); }
+        }
+        const float wl = g_water;
+        g_seat_job = std::async(std::launch::async, [&E, ask = std::move(ask), wl]() mutable {
+            jobs::Background bg;
+            SeatResult r;
+            r.ask = std::move(ask);
+            r.y.resize(r.ask.size());
+            for (size_t k = 0; k < r.ask.size(); ++k) {
+                const glm::vec2 c = r.ask[k].at;
+                float y = E.sample_terrain_height(c.x, c.y);
+                for (int j = 0; j < 6; ++j) { const float a = 1.047f * float(j); y = std::min(y, E.sample_terrain_height(c.x + tw::kR * std::cos(a), c.y + tw::kR * std::sin(a))); }
+                r.y[k] = y - 0.01f;
+                r.worst_car = std::max(r.worst_car, std::abs(E.sample_terrain_height(c.x, c.y) - world_ground_height(c.x, c.y, wl, 9)));      // (the drawn ground against the car's: 9 octaves)
+            }
+            return r;
+        });
+    }
+    if (g_seat_job.valid() && g_seat_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        CPU_SCOPE("+tyre-seat");
+        const SeatResult r = g_seat_job.get();
+        int moved = 0; float worst = 0.0f;
+        const float worst_car = r.worst_car;
+        std::vector<PhysicsWorld::StaticBox> add;
+        for (size_t k = 0; k < r.ask.size(); ++k) {
+            const SeatAsk& a = r.ask[k];
+            if (a.wall >= g_walls.size() || g_walls[a.wall].awake || a.stack >= g_walls[a.wall].stacks.size()) continue;
+            Stack& S = g_walls[a.wall].stacks[a.stack];
+            const float y = r.y[k];
+            if (std::abs(y - S.foot.y) > 0.005f) {
+                ++moved; worst = std::max(worst, std::abs(y - S.foot.y));
+                collision::AABB nb = S.col_box; nb.min.y = y - 0.3f; nb.max.y = y + float(S.look.n) * tw::kStep;
+                if (S.col >= 0 && size_t(S.col) < E.world_.aabbs.size() && E.world_.aabbs[size_t(S.col)].min.y > -1000.0f) {
+                    E.world_.aabbs[size_t(S.col)] = nb;
+                    if (phys && phys->remove_static_box(0.5f * (S.col_box.min + S.col_box.max), 0.5f * (S.col_box.max - S.col_box.min)))
+                        add.push_back({ 0.5f * (nb.min + nb.max), 0.5f * (nb.max - nb.min) });
+                }
+                S.col_box = nb; S.foot.y = y;
+                if (S.proto >= 0 && size_t(S.gi) < TY.sparts.size() && !S.split) { const glm::mat4 F = stack_frame(S); Tyres::place(TY.sparts[size_t(S.gi)], TY.protos[size_t(S.proto)], F, F); }
+                changed = true;
+            }
+        }
+        if (phys && !add.empty()) phys->add_static_boxes(add.data(), add.size());
         for (Wall& W : g_walls) {
             if (W.awake) continue;
             W.lo = glm::vec3(1e9f); W.hi = glm::vec3(-1e9f);
-            for (Stack& S : W.stacks) {
-                const glm::vec2 c(S.foot.x, S.foot.z);
-                float y = E.sample_terrain_height(c.x, c.y);
-                for (int k = 0; k < 6; ++k) { const float a = 1.047f * float(k); y = std::min(y, E.sample_terrain_height(c.x + tw::kR * std::cos(a), c.y + tw::kR * std::sin(a))); }
-                y -= 0.01f;
-                worst_car = std::max(worst_car, std::abs(E.sample_terrain_height(c.x, c.y) - world_ground_height(c.x, c.y, g_water, 9)));      // (the drawn ground against the car's: 9 octaves)
-                if (std::abs(y - S.foot.y) > 0.005f) {
-                    ++moved; worst = std::max(worst, std::abs(y - S.foot.y));
-                    collision::AABB nb = S.col_box; nb.min.y = y - 0.3f; nb.max.y = y + float(S.look.n) * tw::kStep;
-                    if (S.col >= 0 && size_t(S.col) < E.world_.aabbs.size() && E.world_.aabbs[size_t(S.col)].min.y > -1000.0f) {
-                        E.world_.aabbs[size_t(S.col)] = nb;
-                        if (phys && phys->remove_static_box(0.5f * (S.col_box.min + S.col_box.max), 0.5f * (S.col_box.max - S.col_box.min)))
-                            phys->add_static_box(0.5f * (nb.min + nb.max), 0.5f * (nb.max - nb.min));
-                    }
-                    S.col_box = nb; S.foot.y = y;
-                    if (S.proto >= 0 && size_t(S.gi) < TY.sparts.size() && !S.split) { const glm::mat4 F = stack_frame(S); Tyres::place(TY.sparts[size_t(S.gi)], TY.protos[size_t(S.proto)], F, F); }
-                    changed = true;
-                }
-                W.lo = glm::min(W.lo, S.col_box.min); W.hi = glm::max(W.hi, S.col_box.max);
-            }
+            for (const Stack& S : W.stacks) { W.lo = glm::min(W.lo, S.col_box.min); W.hi = glm::max(W.hi, S.col_box.max); }
         }
         if (moved) for (JeepState* c : E.jeep_all_) if (c) c->obst_sig = ~size_t(0);
         // (the patches worked out before the tiles came: again)
@@ -1203,6 +1237,8 @@ void VulkanEngine::RoadBreakState::tyres_told(VulkanEngine& E, uint32_t to, cons
 
 // ---------------------------------------------------------------- shut down
 void VulkanEngine::RoadBreakState::tyres_destroy(VulkanEngine& E) {
+    if (g_seat_job.valid()) g_seat_job.wait();      // (its result is let go)
+    g_seat_job = {};
     Tyres& TY = Tyres::get();
     for (Wall& W : g_walls) for (Stack& S : W.stacks) {
         if (E.physics_) { if (S.body.id) E.physics_->remove_body(S.body.id); for (Body& b : S.tyres) if (b.id) E.physics_->remove_body(b.id); }
