@@ -341,6 +341,45 @@ TEST_CASE("veglod: the turf is left out under a flower field, blended at its edg
     CHECK(veglod::turf_field_keep(1.0f, 20.0f) == 0.0f);                                               // inside, beyond 14 m: none
 }
 
+TEST_CASE("veglod: the grass placement has no rows", "[veglod]") {
+    // The turf's cells (half side 25 m, 6750 points of 5 clumps each), four of them, away from the axes.
+    const float cs = 25.0f;
+    const uint32_t per_cell = 6750u * 5u, kind = 977u;
+    const float mids[4][2] = { { 75.0f, 75.0f }, { 125.0f, 75.0f }, { 75.0f, 125.0f }, { 125.0f, 125.0f } };
+    std::vector<float> kx, kz, ox, oz;      // the kept fifth now, and as the old pick chose it
+    std::vector<float> all_x[4], all_z[4];
+    for (int c = 0; c < 4; ++c) {
+        const int cx = int(std::lround(mids[c][0] / cs)), cz = int(std::lround(mids[c][1] / cs));
+        for (uint32_t n = 0; n < per_cell; ++n) {
+            float x, z;
+            veglod::cl_candidate(mids[c][0], mids[c][1], cs, n, kind, x, z);
+            all_x[c].push_back(x); all_z[c].push_back(z);
+            if (veglod::cl_keep_pick(cx, cz, n, kind) < 0.2f) { kx.push_back(x); kz.push_back(z); }
+            if (veglod::cl_old_pick(x, z) < 0.2f) { ox.push_back(x); oz.push_back(z); }
+        }
+    }
+    CHECK(double(kx.size()) / (4.0 * per_cell) == Approx(0.2).margin(0.005));
+    // Rows show as a strong Fourier component of the kept clumps' positions: |mean exp(2 pi i k.p)|.
+    auto power = [](const std::vector<float>& x, const std::vector<float>& z, float kxv, float kzv) {
+        double re = 0.0, im = 0.0;
+        for (size_t i = 0; i < x.size(); ++i) { const double ph = 6.283185307 * (double(kxv) * x[i] + double(kzv) * z[i]); re += std::cos(ph); im += std::sin(ph); }
+        return std::sqrt(re * re + im * im) / double(x.size());
+    };
+    CHECK(power(ox, oz, 0.7548776f, 0.5698403f) > 0.5);              // the old pick: one plane wave a metre long
+    double worst = 0.0;
+    for (float len : { 0.25f, 0.5f, 0.75f, 0.9463f, 1.0f, 1.5f, 2.0f })
+        for (int a = 0; a < 180; a += 2) {
+            const float r = float(a) * 3.14159265f / 180.0f;
+            worst = std::max(worst, power(kx, kz, len * std::cos(r), len * std::sin(r)));
+        }
+    CHECK(worst < 0.03);                                             // now: no direction, no spacing stands out
+    // Neighbouring cells no longer hold the same pattern shifted by a cell side.
+    double same = 0.0;
+    for (uint32_t n = 0; n < per_cell; n += 97u)
+        same += std::hypot(all_x[1][n] - all_x[0][n] - 2.0f * cs, all_z[1][n] - all_z[0][n]) < 0.05f ? 1.0 : 0.0;
+    CHECK(same / double(per_cell / 97u + 1u) < 0.01);
+}
+
 TEST_CASE("veglod: the reach rides in the archetype number without changing it", "[veglod]") {
     for (int arch = 0; arch < 96; ++arch)
         for (float r : { 0.0f, 150.0f, 559.0f, 809.0f, 1309.0f, 2509.0f, 3209.0f, 4096.0f }) {

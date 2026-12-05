@@ -290,6 +290,38 @@ inline bool hook_old_turf() { static const bool b = std::getenv("VIBE_GRASS_OLD_
 // all within 6 m, from 14 m only what the field leaves. Turf + meadow never fall below the ground's full cover.
 constexpr float kTurfFieldCut0 = 6.0f, kTurfFieldCut1 = 14.0f;
 inline float turf_field_keep(float fw, float d) { return 1.0f - saturate(fw) * smoothstep(kTurfFieldCut0, kTurfFieldCut1, d); }
+// NO ROWS (2026-12-05, "the grass looks like it's planted in straight lines"): tuft_place.comp's per-clump
+// choices are this integer hash of the clump's world cell, a number and the kind (keep in step with cl_pcg /
+// cl_hash01 there). The kept-share pick was fract(0.5698403 z + 0.7548776 x) - a plane wave: the kept fifth
+// stood in stripes a metre apart. `cl_old_pick` keeps that formula for the test that shows the difference.
+inline bool hook_old_pick() { static const bool b = std::getenv("VIBE_GRASS_OLD_PICK") != nullptr; return b; }      // VIBE_GRASS_OLD_PICK=1: the GPU grass placed and picked as before 2026-12-05 (the rows; A/B in one build)
+inline uint32_t cl_pcg(uint32_t v) { const uint32_t s = v * 747796405u + 2891336453u; const uint32_t w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+inline float cl_hash01(int cx, int cz, uint32_t n, uint32_t kind) {
+    return float(cl_pcg(uint32_t(cx) ^ cl_pcg(uint32_t(cz) ^ cl_pcg(n ^ cl_pcg(kind)))) >> 8u) * (1.0f / 16777216.0f);
+}
+inline float cl_old_pick(float x, float z) {
+    const float h = std::fabs(z) * 0.5698403f + std::fabs(x) * 0.7548776f, hs = h - std::floor(h);
+    return hs < 0.5f ? hs * 2.0f : 2.0f - hs * 2.0f;
+}
+// Where tuft_place.comp puts candidate `n` (= point * 5 + child) of the cell with middle (cell_mid_x, cell_mid_z),
+// half side `cs` (step 1; the same arithmetic).
+inline void cl_candidate(float cell_mid_x, float cell_mid_z, float cs, uint32_t n, uint32_t kind, float& x, float& z) {
+    const int cx = int(std::lround(cell_mid_x / cs)), cz = int(std::lround(cell_mid_z / cs));
+    const uint32_t parent = n / 5u;
+    const float fp = float(parent), f = float(n);
+    auto fr = [](float v) { return v - std::floor(v); };
+    const float rx = cl_hash01(cx, cz, 0x7F4A7C15u, kind), rz = cl_hash01(cx, cz, 0x9E3779B9u, kind);
+    const float px = (fr(fp * 0.7548776f + 0.5f + rx) * 2.0f - 1.0f) * cs + cl_hash01(cx, cz, parent * 4u + 1u, kind) - 0.5f;
+    const float pz = (fr(fp * 0.5698403f + 0.5f + rz) * 2.0f - 1.0f) * cs + cl_hash01(cx, cz, parent * 4u + 2u, kind) - 0.5f;
+    const float r2x = fr(f * 0.7548776f + 0.5f) * 2.0f - 1.0f, r2z = fr(f * 0.5698403f + 0.5f) * 2.0f - 1.0f;
+    const float qx = (std::fabs(r2x) + 2.0f) * r2x, qz = (std::fabs(r2z) + 2.0f) * r2z;
+    const float k = std::max(std::fabs(r2x), std::fabs(r2z)) / std::sqrt(std::max(qx * qx + qz * qz, 1e-8f));
+    const float a = 6.2831853f * cl_hash01(cx, cz, parent * 4u + 3u, kind);
+    x = cell_mid_x + px + std::cos(a) * qx * k - std::sin(a) * qz * k;
+    z = cell_mid_z + pz + std::sin(a) * qx * k + std::cos(a) * qz * k;
+}
+// The kept-share pick of candidate `n` (tuft_place.comp `hsh`).
+inline float cl_keep_pick(int cx, int cz, uint32_t n, uint32_t kind) { return cl_hash01(cx, cz, 0x40000000u + n, kind); }
 // The thinning ramp: 1 before fade0, 0 from fade1 (tuft_place.comp step 2 `fade`).
 inline float thin_ramp(const GrassThin& T, float d) {
     return 1.0f - saturate((d - T.fade0 * T.range) / std::max((T.fade1 - T.fade0) * T.range, 0.01f));

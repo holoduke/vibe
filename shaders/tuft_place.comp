@@ -70,11 +70,17 @@ layout(push_constant) uniform PC {
 #define P_FIELD(i) par[PB + 9u + uint(i)]   // a field of this kind: .xy its middle (world x, z), .z radius (0 = none), .w how frayed its edge is (m)
 #define P_FADE2 par[PB + 13]  // .x where the shrinking starts (share of the range), .y where it ends, .z winter's snow cover 0..1
 #define P_PIX   par[PB + 14]  // .x pixels a metre covers at 1 m (the output), .y the height (px) under which clumps thin out (0: none), .z where the craters near the eye start in `par` (.xy middle, .z bowl radius), .w how many
+#define P_PICK  par[PB + 15]  // .x 1 = the old placement and kept-share pick (VIBE_GRASS_OLD_PICK: the rows, to compare)
 #define P_SEA   par[PB + 12]  // (the debris and the sea's kinds, P_CAP.w >= 3) .x where the sea grid starts in `par`, .y the tide (m), .z 1 = sea within the grid, .w 1 = the shore's detail (VIBE_NO_SHORE_DETAIL: 0)
 
 const float kLod1 = 22.0, kLod2 = 48.0;       // = ScatterSet::kPlantFarLod / kPlantFarLod2
 const float kSide = 2048.0;                   // the home tile
 
+// An integer hash (PCG, engine/veg_lod.h cl_hash - keep in step) of a clump's world cell, a number and the kind: 0..1.
+uint cl_pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+float cl_hash01(ivec2 cell, uint n, uint kind) {
+    return float(cl_pcg(uint(cell.x) ^ cl_pcg(uint(cell.y) ^ cl_pcg(n ^ cl_pcg(kind)))) >> 8u) * (1.0 / 16777216.0);
+}
 float h_sin(float f)  { return fract(sin(f + 0.546) * 143758.5); }
 float h_sqrt(float f) { return fract(sqrt(abs(f)) * 3734.422); }
 
@@ -337,20 +343,36 @@ void main() {
     const float seed   = P_FADE.w;
     // (the cells' middles: +-1, +-3 half sides from the block's middle)
     vec2 cell_mid = (2.0 * P_CELL.yz + vec2(float(c16 & 3u), float(c16 >> 2)) * 2.0 - 3.0) * cs;
-    // The cell's point: R2, plus half a metre of its own.
+    // NO ROWS (2026-12-05, the owner: "the grass looks like it's planted in straight lines"). Every per-clump
+    // choice below is an integer hash (cl_hash: PCG) of the clump's world cell, its number in the cell and the
+    // kind - not of its position through a linear formula. The kept-share pick was fract(0.57 z + 0.75 x):
+    // a plane wave, so the fifth that keeps its size beyond the thinning's start stood in parallel stripes a
+    // metre apart (the turf from 9 m since 2026-12-05, the meadow from 28 m). And every cell held the same
+    // R2 points with the same jitter: the pattern repeated every cell side. Now each cell's R2 set is shifted
+    // by a random toroidal offset of its own (still evenly spread, no lattice from cell to cell), each point
+    // jittered and each clump's disc turned by its own hashes. engine/veg_lod.h cl_hash: the C++ twin (tests).
+    const ivec2 cell_id = ivec2(round(cell_mid / cs));
+    const uint  kind_k  = uint(seed + 0.5);
     float fp = float(parent);
-    vec2 pt = (vec2(fract(fp * 0.7548776 + 0.5), fract(fp * 0.5698403 + 0.5)) * 2.0 - 1.0) * cs
-            + vec2(h_sqrt(seed + fp + 11.0), h_sqrt(seed + fp + 12.0)) - 0.5;
-    // Its child: pushed out on a disc of up to a metre.
+    vec2  rot = vec2(cl_hash01(cell_id, 0x7F4A7C15u, kind_k), cl_hash01(cell_id, 0x9E3779B9u, kind_k));
+    vec2 pt = (fract(vec2(fp * 0.7548776, fp * 0.5698403) + 0.5 + rot) * 2.0 - 1.0) * cs
+            + vec2(cl_hash01(cell_id, parent * 4u + 1u, kind_k), cl_hash01(cell_id, parent * 4u + 2u, kind_k)) - 0.5;
+    // Its child: pushed out on a disc of up to a metre, the disc turned by the point's own hash.
     vec2 r2 = vec2(fract(f * 0.7548776 + 0.5), fract(f * 0.5698403 + 0.5)) * 2.0 - 1.0;
     vec2 q  = (abs(r2) + 2.0) * r2;
-    vec2 xz = cell_mid + pt + q * (max(abs(r2.x), abs(r2.y)) * inversesqrt(max(dot(q, q), 1e-8)));
+    vec2 cq = q * (max(abs(r2.x), abs(r2.y)) * inversesqrt(max(dot(q, q), 1e-8)));
+    float ca = 6.2831853 * cl_hash01(cell_id, parent * 4u + 3u, kind_k);
+    vec2 xz = cell_mid + pt + vec2(cos(ca) * cq.x - sin(ca) * cq.y, sin(ca) * cq.x + cos(ca) * cq.y);
+    const bool old_pick = P_PICK.x > 0.5;       // (VIBE_GRASS_OLD_PICK=1: as before, to compare)
+    if (old_pick) xz = cell_mid + (vec2(fract(fp * 0.7548776 + 0.5), fract(fp * 0.5698403 + 0.5)) * 2.0 - 1.0) * cs
+                     + vec2(h_sqrt(seed + fp + 11.0), h_sqrt(seed + fp + 12.0)) - 0.5 + cq;
 
     // ---- 2. Range, and the shrinking of a share of them toward its end ----
     const float range = min(P_SHAPE.z, 3.0 * cs);
     float d2  = distance(xz, pc.cam.xz);
-    float hsh = fract(abs(xz.y) * 0.5698403 + abs(xz.x) * 0.7548776);
-    float tri = hsh < 0.5 ? hsh * 2.0 : 2.0 - hsh * 2.0;
+    float hsh = cl_hash01(cell_id, 0x40000000u + idx % (N * 5u), kind_k);      // (the clump's own number: the kept share, the crater's frayed rim)
+    if (old_pick) { hsh = fract(abs(xz.y) * 0.5698403 + abs(xz.x) * 0.7548776); hsh = hsh < 0.5 ? hsh * 2.0 : 2.0 - hsh * 2.0; }
+    float tri = hsh;
     float fade = tri < P_FADE.z ? 1.0
                : 1.0 - clamp(max(d2 - P_FADE2.x * range, 0.0) / max((P_FADE2.y - P_FADE2.x) * range, 0.01), 0.0, 1.0);
     if (d2 >= 300.0 || d2 >= range || fade <= 0.2) return;
@@ -577,7 +599,7 @@ void main() {
 
     // ---- 4. Rejections ----
     if (90.0 - Nn.y * 90.0 > P_OBJ.w) return;                                  // too steep
-    if (turf_cut > 0.0 && 90.0 - Nn.y * 90.0 <= 30.0 && h_sqrt(seed + f + 13.0) < turf_cut) return;      // (the turf under a flower field, above)
+    if (turf_cut > 0.0 && 90.0 - Nn.y * 90.0 <= 30.0 && cl_hash01(cell_id, 0x50000000u + uint(f), kind_k) < turf_cut) return;      // (the turf under a flower field, above)
     // under water (the debris: the water's own level there - the sea stands under the datum, THE SEA)
     if (h < (P_CAP.w > 2.5 ? pc.misc.z + sea_at(PB, xz).y : pc.misc.z) + 0.15) return;
     // No grass in the snow. The ground's own rule (terrain_rm_shading_helpers.glsl getMaterial:

@@ -32,7 +32,7 @@ constexpr int kLevels = 3;
 // how many vec4 each has after the species table in the buffer at binding 3.
 constexpr int kGrassKinds = 9;           // 0 = long tufts (species 15), 1 = turf (species 17), 2 = flowering meadow (species 18, in fields only), 3 = small debris (species 19..29 by rule),
                                          // 4..8 = the sea's life (species 30..34: sea grass, kelp, fish shoals, gulls, kelp rafts - tuft_place.comp "THE SEA")
-constexpr int kGrassParams = 15;      // (= tuft_place.comp P_* rows; 14: the projected-size cut)
+constexpr int kGrassParams = 16;      // (= tuft_place.comp P_* rows; 14: the projected-size cut; 15: P_PICK)
 constexpr uint32_t kTuftRoom = 60000u, kTurfRoom = 150000u, kMeadowRoom = 120000u, kDebrisRoom = 16000u;      // room in each list of the species
 constexpr uint32_t kSeaRoom[5] = { 40000u, 12000u, 2000u, 256u, 512u };      // sea grass, kelp, fish shoals, gulls, kelp rafts
 // (the debris' "mesh": 5 cm high at size 1, 0.5 m across - the culling sphere; tuft_place.comp P_SHAPE)
@@ -541,6 +541,8 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             //  by the cut, stood out of the flower field as a band of green tops 30 - 60 m out: veg_lod.h GrassThin)
             const float min_px = K.lawn == 2 ? veglod::hook_meadow_min_px() : veglod::hook_grass_min_px();
             P[14] = glm::vec4(0.5f * float(std::max(swapchain_extent_.height, 1u)) * std::abs(fv.proj[1][1]), min_px, float(SB + kSeaRows), float(n_craters));
+            // (tuft_place.comp P_PICK.x: 1 = the old placement and kept-share pick, in rows - veg_lod.h hook_old_pick)
+            P[15] = glm::vec4(veglod::hook_old_pick() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
         }
         vkCmdUpdateBuffer(cmd, pg_->spec_buf, 0, sizeof(spec), spec);
     }
