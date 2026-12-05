@@ -109,10 +109,12 @@ VkPipeline make_pipeline(VkPipelineCache cache, VkPipelineLayout layout, const c
 } // namespace
 
 int light_vis_frame_bits(const RtSettings& rt, bool rt_ready, uint64_t frame) {
-    static const char* e_tiles = std::getenv("VIBE_LV_TILES");        // 0 / 1: the visibility pass (sun shadow + occlusion rays over a tile list, before the lighting) off / on, whatever the setting lv_tiles
+    static const char* e_tiles = std::getenv("VIBE_LV_TILES");        // 0: the visibility pass off altogether (the lighting traces in its own pixels, as before 2026-12-05); 1: on at the full rate unless the quarter rate is on
     static const char* e_quarter = std::getenv("VIBE_LV_QUARTER");    // 0 / 1: the visibility pass at the quarter rate (one pixel of each 2 x 2 a frame) off / on, whatever the setting lv_quarter
-    const bool quarter = env_switch(e_quarter, rt.lv_quarter) != 0;
-    const bool tiles = env_switch(e_tiles, rt.lv_tiles) != 0 || (quarter && e_quarter && *e_quarter);      // (the quarter rate asked for by hook brings the pass with it)
+    // (the quarter rate brings the pass with it; VIBE_LV_TILES=0 switches the whole pass off - the lighting as it was)
+    const bool off = e_tiles && e_tiles[0] == '0';
+    const bool quarter = !off && env_switch(e_quarter, rt.lv_quarter) != 0;
+    const bool tiles = !off && (quarter || env_switch(e_tiles, rt.lv_tiles) != 0);
     g.frame_mode = (!rt_ready || g.failed || !tiles) ? 0 : (quarter ? 2 : 1);
     int bits = 0;
     if (g.frame_mode > 0) bits |= lv::kOn;

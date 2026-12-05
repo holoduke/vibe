@@ -841,8 +841,8 @@ void VulkanEngine::build_menu_ui() {
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("When the sky's light drops by more than 4x at once, bounce-light history\nand caches are scaled down at once instead of fading. (VIBE_LP_SKY_RESCALE)");
                 ImGui::Checkbox("True colour at bounce hits", &rt_.lp_bounce_albedo);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Bounce and reflection rays take the colour of what they hit (per object) and\nits real normal where known, not a two-colour guess. (VIBE_LP_BOUNCE_ALBEDO)");
-                ImGui::Checkbox("Shadow + occlusion rays: by screen tiles", &rt_.lv_tiles);
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("The sun's shadow and the occlusion rays are traced before the lighting, over the\nscreen tiles that hold lit pixels. The same rays, the same picture. (VIBE_LV_TILES)");
+                ImGui::Checkbox("Shadow + occlusion rays: by screen tiles (full rate)", &rt_.lv_tiles);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("The sun's shadow and the occlusion rays are traced before the lighting, over the\nscreen tiles that hold lit pixels. The same rays, the same picture. (VIBE_LV_TILES=0: the whole pass off)");
                 ImGui::Checkbox("Shadow + occlusion rays: quarter rate", &rt_.lv_quarter);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("One pixel of each 2 x 2 is traced a frame, in turn; the others keep last frame's value\nwhere it still fits what this frame's samples say, else take those samples. (VIBE_LV_QUARTER)");
                 ImGui::Checkbox("All lamps: one picked per pixel", &rt_.lp_lamp_pick);

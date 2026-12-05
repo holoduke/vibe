@@ -3934,7 +3934,7 @@ compact G-buffer, the block-compressed ground cache, tree impostors, the radianc
 |---|---|---|
 | textures by need under a budget | was: everything whole | **done** (above): about 0.5 GB of video memory |
 | clouds marched at a fraction of the picture | was: every sky pixel | **done**: `cloud_res` 0.5 (a quarter of the rays), sky fill 0.51 -> 0.28 ms with clouds in half the view, 0.34 -> 0.20 ms on a fair day; hook `VIBE_CLOUD_RES=<0.25..1>` |
-| lighting rays at half or quarter rate, joined up by depth | full rate (sun shadow rays have a half-rate path) | not done for shadows, occlusion and lamps (it changes every temporal filter of that pass; a round of its own). The BOUNCE light is bounded another way since the third look below: a fixed share of pixels feeds the cache in turn, 1.3 - 2.3 ms -> 0.1 - 0.4 ms |
+| lighting rays at half or quarter rate, joined up by depth | **done 2026-12-05 for the sun's shadow and the occlusion** ("The visibility pass": one pixel of each 2 x 2 a frame, by tiles, `lv_quarter`) | forest -25 %, FSR path -20 to -54 % of the lighting; not done for the lamps. The BOUNCE light is bounded another way since the third look below: a fixed share of pixels feeds the cache in turn, 1.3 - 2.3 ms -> 0.1 - 0.4 ms |
 | bounce light: a fixed share of pixels traces a frame, in a regular turn; stored light carries the rest | done 2026-12-03 (`gi_cache_blocks`, `gi_cache_feed1`, `gi_cache_calm`; default on) | lighting pass -25 to -38 % standing still, -25 % walking at night |
 | local lights: a tree, one weighted pick, neighbours' picks, one shadow ray | already here (2026-11-30, `light_list.glsl`), at full resolution | 1.7 ms of the station's night; half resolution not done |
 | shading rate from motion and contrast on the lighting pass | only the ground, by distance and speed (`terrain_vrs`) | not done: the lighting pass stores its histories, light reuse and cache feeds per pixel; at a coarse rate three pixels in four would get none. Every store must first be widened to the block |
@@ -4114,6 +4114,83 @@ bounce rays (ground, sky, self-lit). `=2` leaves only, `=3` all but leaves.
   pass over a list (exactly N rays a frame, wholly coherent - blocks get most of it); the drive's moving frame was only
   looked at over the sea (the walk's frames are the ones compared); light that changes at once (a lamp switched on)
   was not filmed - the calm rule's answer to it is only unit-tested.
+
+### The visibility pass (2026-12-05): shadow and occlusion rays before the lighting, by tiles, at the quarter rate
+
+Asked: "make the non-bounce part of the lighting pass cheaper" - the sun's shadow rays, the occlusion rays and the lamps'
+shadow rays were traced in every pixel of `deferred_lighting.frag`, every frame. The reference game traces its sun shadow
+term for one pixel of each 2 x 2 a frame, in turn, and dispatches its shadow / occlusion passes over lists of screen tiles.
+
+- **Where the rays are now** (`vk_engine/render/light_vis.cpp`; `shaders/light_vis_tiles.comp`, `light_vis.comp`,
+  `light_vis_join.comp`, `light_vis_common.glsl`; rules in C++ `src/engine/light_vis_rule.h`, tests `[lightvis]`):
+  a compute pass BEFORE the lighting pass traces the sun's shadow (blocker search, shadow rays, leaf tint, blocker distance)
+  and the occlusion (short rays, far rays, the bent cone's turn) and leaves them in two pictures; the lighting pass reads
+  them at its own pixel (`lv_fetch`). **The lighting pass itself still runs once a pixel** - that is the answer to "every
+  per-pixel store must first be widened to the block" (the table below): the rate of the RAYS is taken apart from the rate
+  of the shading, so the bounce history, the light reuse and the cache feeds are stored per pixel exactly as before. A
+  pixel without a record (-1) traces in the lighting pass, as it always did.
+- **One text for the rays.** The ray code was cut out of `deferred_lighting.frag` unchanged into `shaders/dl_rays.glsl`
+  (the leaf cards' cut-out, `any_hit*`, `closest_hit*`, `pcg3d` / `rand`, `kVogel`) and `shaders/dl_vis.glsl`
+  (`dl_surface`: ray origin, the surface's own normal, the grain's seed; `dl_sun_trace`; `dl_ao_trace`; `dl_bent_delta`).
+  The lighting pass and `light_vis.comp` call the same functions. **A change to the sun's shadow or the occlusion goes
+  there, once.** `lv_lit_material` (`light_vis_common.glsl`) is the one rule for "a pixel this pass lights".
+- **The passes use the lighting pass's descriptor set and pipeline layout** (`deferred_lighting.cpp`: every binding is
+  open to the compute stage; bindings 33..36 the two pairs of pictures the lighting reads, 37 / 38 / 42 this frame's
+  samples at the quarter rate, 39 / 40 the key pictures, 41 the tile list). Pictures are `rgba16f`, layout GENERAL for
+  life; their first layout and clear are recorded into the frame's own commands - **never a submit of its own from the
+  render thread: the queue is shared with the upload thread** (a `one_time_submit` there lost the device once in four runs).
+- **Step A, the tile list** (setting `lv_tiles`, menu "Shadow + occlusion rays: by screen tiles", `VIBE_LV_TILES=0/1`).
+  `light_vis_tiles.comp`: one thread a tile (8 x 8 pixels; 16 x 16 at the quarter rate), class bits lit / sun; a work
+  group of 8 x 8 tiles takes ONE run of the list for its tiles (the reference's cache-coherent cull: the rays of
+  neighbouring work groups walk the same part of the scene). The list's head is the dispatch arguments (rows of 256
+  work groups: more tiles than one dimension may hold). Sky, self-lit surfaces and the raymarched ground are never
+  dispatched. The picture is the old one: two runs with the pass off differ by a mean of 0.731 of 255 (wind, noise), off
+  against on by 0.732. **Mixed, so OFF by default on its own**: slower at the station (2.17 -> 2.36 ms: the lighting pass gave back 0.8 ms,
+  the compute pass took 1.0), faster in the forest (2.85 -> 2.65; FSR path 10.58 -> 8.07) - rays traced by a work group
+  whose every thread traces are cheaper than the same rays in pixels that also do everything else.
+- **Step B, the quarter rate** (setting `lv_quarter`, **ON by default**, menu "... quarter rate", `VIBE_LV_QUARTER=0/1`;
+  brings the tile list with it; `VIBE_LV_TILES=0` switches the whole pass off - the lighting as it was). `light_vis.comp` traces the pixel `tile * 16 + thread * 2 + lv_phase(frame)` - (0,0) (1,0) (0,1) (1,1)
+  in turn. `light_vis_join.comp` then gives every pixel of the listed tiles a value:
+  1. traced this frame: its own sample;
+  2. else last frame's value at the place the surface was (the motion picture for what moves on its own, the previous
+     view otherwise), accepted only if its stamp is last frame's, it has been carried fewer than 6 frames, and the view
+     depth (3 % + 5 cm; half that on a moving object) and the normal (dot 0.9) kept with it are this surface's
+     (`lv_history_ok`) - and then **held between the least and the most of this frame's four samples round the pixel**
+     (`lv_clamp`). Where a shadow has left or arrived those samples agree, so the carried value cannot differ: a shadow
+     cannot trail, whatever the reprojection did. This is the rule that answers "no lagging shadows";
+  3. while the surface moves on the screen (0.75 .. 2.5 pixels a frame, `lv_carry_share`) the carried value gives way to
+     the join of this frame's samples (weighted by depth and normal, `lv_join_w`): a carried edge is put back at the
+     nearest pixel each frame and frays;
+  4. else that join alone; else the sample nearest in depth; else no record (the lighting pass traces).
+  Two pairs of pictures take turns (`kLvSet1`): this frame's is next frame's history.
+- **Ray Reconstruction.** It expects one noisy sample a pixel. It gets: one fresh sample of each 2 x 2 a frame, the three
+  others their own samples of the last three frames (standing still) or the join (moving). Not sparse, not blurred when
+  still. The station by day and by night and the forest look the same as with the pass off in still pictures.
+- **Measured** (lighting = `light_vis` + `deferred_lighting` marks, ms, 1280 x 720 at 1:1, one run each):
+
+| view | off | quarter rate | |
+|---|---|---|---|
+| station forecourt, day (Ray Reconstruction) | 2.17 | 2.06 | -5 % |
+| the same, a car driven over the forecourt | 1.44 | 1.30 | |
+| the same, yaw pan 2 rad/s | 2.07 | 1.84 | |
+| station at night, lamps | 3.99 | 3.93 | the lamps' rays are not in the pass |
+| forest | 2.85 | 2.13 | -25 %; frame 14.5 -> 13.8 |
+| station, FSR path (18 shadow rays, 12 bounce) | 2.98 | 2.39 | -20 % |
+| forest, FSR path | 10.58 | 4.87 | -54 %; frame 24.9 -> 19.2 |
+
+  The pass has a floor of about 0.4 ms (the tile list 0.1, the join 0.2 - 0.3): where the rays are cheap (one shadow ray
+  and two occlusion rays a pixel under Ray Reconstruction, open ground) it gives little; where they are dear (leaf cards,
+  the FSR path's ray counts) it gives most of them back.
+- **Looked at** (pictures in `build/trshot/qlight_*`): a jeep driven over the station's forecourt with the view following
+  (its shadow on the mesh asphalt), a yaw pan of 2 rad/s across the canopy's shadow edge (27 pixels a frame): no shadow
+  behind the shadow, no lag in either, on both upscaler paths. Under Ray Reconstruction the edge is 1 - 2 pixels rougher
+  than with the pass off while it moves (on the FSR path no difference was seen). Stills
+  only - no film was taken, so a shimmer of slowly moving edges would not have shown.
+- **NOT done: the lamps.** Their shadow rays (up to K + 1 a pixel) are still traced in the lighting pass - the night
+  station's 4 ms. To move them, the pass must also make the pixel's light selection (`vl_select_ex`, the reuse) and hand
+  the picked lights over; at the quarter rate the four pixels of a block would share one selection. Also not done:
+  the ground's own shadow rays (`terrain_rm_main_light.glsl`, the sun cache), the contact-shadow march, the reflection ray.
+- Hooks: `VIBE_LV_TILES`, `VIBE_LV_QUARTER`. Log line `[light-vis] quarter rate, WxH (16-pixel tiles)` when the pictures are made.
 
 ### The renderer round of 2026-12-04: measured first, then three fixes
 
