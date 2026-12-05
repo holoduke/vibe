@@ -71,6 +71,7 @@ add_executable(vibe_tests
     test_water_solver.cpp
     test_flight.cpp
     test_air_weapons.cpp
+    test_aa_sight.cpp
     test_static_cells.cpp
     test_mesh_lod.cpp
     test_veg_lod.cpp
