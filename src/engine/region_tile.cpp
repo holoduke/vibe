@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -38,7 +39,21 @@ bool read_file(const std::string& path, std::vector<uint8_t>& out) {
     return bool(f);
 }
 
-std::atomic<std::shared_ptr<const ActiveSet>> g_active{};
+// THE PUBLISHED SET IS READ WITHOUT A LOCK (2026-12-05, the "1.9 s stall in the player's pose"). It was a
+// std::atomic<std::shared_ptr>: in this standard library that is a lock bit in the pointer - every load
+// takes it to add a reference. Its readers are low-priority loaders and the far-shadow bake (hundreds of
+// thousands of ground_delta calls each) AND the frame thread (the player's feet, the camera, physics).
+// A low-priority reader preempted while it held the bit - on a machine whose cores are busy - left the
+// frame thread waiting until Windows gave that thread time again: 0.1 - 1.9 s in `player body` (its feet
+// ask the ground), the bake taking just as long beside it. Now a reader loads a plain pointer; a set
+// that is replaced is kept alive for kRetireSeconds before it is let go (a call lasts microseconds;
+// a thread starved that long is boosted by the scheduler long before). Writers: the main thread.
+std::mutex g_active_m;                                     // (set_active / active() only - never ground_delta)
+std::shared_ptr<const ActiveSet> g_active;                 // (the owner of the published set)
+std::atomic<const ActiveSet*> g_active_raw{nullptr};       // (what ground_delta reads)
+struct RetiredSet { std::shared_ptr<const ActiveSet> set; std::chrono::steady_clock::time_point at; };
+std::vector<RetiredSet> g_retired;
+constexpr double kRetireSeconds = 30.0;
 std::atomic<int> g_active_count{0};
 
 // Sample k (0..512) along edge e of a tile.
@@ -497,16 +512,23 @@ float ActiveSet::delta_exact(const globe::Chart& chart, double x, double z) cons
     return d;
 }
 
-std::shared_ptr<const ActiveSet> active() { return g_active.load(std::memory_order_acquire); }
+std::shared_ptr<const ActiveSet> active() { std::lock_guard<std::mutex> lk(g_active_m); return g_active; }
 void set_active(std::shared_ptr<const ActiveSet> s) {
     const int n = s ? s->count : 0;
-    g_active.store(std::move(s), std::memory_order_release);
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lk(g_active_m);
+    g_retired.erase(std::remove_if(g_retired.begin(), g_retired.end(), [&](const RetiredSet& r) {
+        return std::chrono::duration<double>(now - r.at).count() > kRetireSeconds; }), g_retired.end());
+    if (g_active) g_retired.push_back({ std::move(g_active), now });
+    g_active = std::move(s);
+    g_active_raw.store(g_active.get(), std::memory_order_release);
     g_active_count.store(n, std::memory_order_release);
 }
+size_t retired_sets() { std::lock_guard<std::mutex> lk(g_active_m); return g_retired.size(); }
 
 float ground_delta(float x, float z) {
     if (g_active_count.load(std::memory_order_relaxed) == 0) return 0.0f;
-    const std::shared_ptr<const ActiveSet> s = g_active.load(std::memory_order_acquire);
+    const ActiveSet* s = g_active_raw.load(std::memory_order_acquire);      // (no lock, no reference: see g_active_raw)
     if (!s || s->count == 0) return 0.0f;
     // (a caller between a change of chart and the set made for it: the exact way)
     if (s->chart_serial != globe::chart_serial()) return s->delta_exact(globe::current(), double(x), double(z));

@@ -6,6 +6,8 @@
 #include <catch2/catch_approx.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <thread>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -256,7 +258,7 @@ TEST_CASE("height tiles: a shape over four tiles is whole, and fades where a til
     CHECK(walk(*s1, c + glm::dvec2(-170.0, -13.0), c + glm::dvec2(170.0, 21.0)) < 0.07f);
 }
 
-TEST_CASE("height tiles: the CPU's ground, the shader's series and the exact mapping agree") {
+TEST_CASE("height tiles: the CPU's ground, the shader's series and the exact mapping agree", "[region][hitch]") {
     const region::Store st = temp_store("series");
     const globe::Chart home;
     struct Place { globe::Chart chart; glm::dvec2 at; };
@@ -313,6 +315,25 @@ TEST_CASE("height tiles: the CPU's ground, the shader's series and the exact map
         CHECK(region::ground_delta(float(P.at.x), float(P.at.y)) == Approx(-14.0f).margin(0.05));
         region::set_active(nullptr);
         CHECK(region::ground_delta(float(P.at.x), float(P.at.y)) == 0.0f);
+        // Read from another thread while the set is replaced over and over (the loaders and the far-shadow bake
+        // read it while the main thread publishes): no lock, and a replaced set stays alive (region_tile.cpp
+        // g_active_raw) - every read gives the ground or nothing, never freed memory.
+        std::atomic<bool> stop{false};
+        std::atomic<int> bad{0}, reads{0};
+        std::thread reader([&] {
+            while (!stop.load()) {
+                const float d = region::ground_delta(float(P.at.x), float(P.at.y));
+                if (!(d == 0.0f || std::abs(d + 14.0f) < 0.05f)) bad.fetch_add(1);
+                reads.fetch_add(1);
+            }
+        });
+        for (int k = 0; k < 200; ++k) region::set_active(k % 3 == 2 ? nullptr : std::make_shared<region::ActiveSet>(*set));
+        while (reads.load() < 1000) std::this_thread::yield();
+        stop = true;
+        reader.join();
+        CHECK(bad.load() == 0);
+        CHECK(region::retired_sets() > 0);         // (kept: a reader may still be inside one)
+        region::set_active(nullptr);
     }
 }
 

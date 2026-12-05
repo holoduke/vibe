@@ -207,6 +207,8 @@ struct ActiveSet {
 };
 std::shared_ptr<const ActiveSet> active();
 void set_active(std::shared_ptr<const ActiveSet> s);
+// Sets replaced by set_active that are still kept alive (a lock-free reader may hold one: region_tile.cpp g_active_raw).
+size_t retired_sets();
 // Metres the loaded tiles add to the formula's ground at a position in the CURRENT chart. Any
 // thread. Costs one load of a number when nothing is loaded.
 float ground_delta(float x, float z);
