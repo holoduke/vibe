@@ -367,10 +367,11 @@ void build_sign_cell(size_t c, std::vector<game::LevelMesh>& out, const globe::R
     sign_finish(m, out);
 }
 // a sign's posts near a place, as boxes (not one that fell)
-void sign_post_boxes(glm::vec3 at, float reach, float half, std::vector<PhysicsWorld::OrientedBox>& out) {
+void sign_post_boxes(glm::vec3 at, float reach, float half, std::vector<PhysicsWorld::OrientedBox>& out, bool cars = false) {
     for (const SignRec& q : g_rs) {
         if (std::abs(q.o.x - at.x) > reach || std::abs(q.o.z - at.z) > reach) continue;
-        if (prop_break::session().phase(prop_break::make_id(prop_break::Source::RoadSign, uint32_t(&q - g_rs.data()))) == prop_break::Phase::Fallen) continue;
+        const uint32_t bid = prop_break::make_id(prop_break::Source::RoadSign, uint32_t(&q - g_rs.data()));
+        if (prop_break::session().phase(bid) == prop_break::Phase::Fallen || (cars && !prop_break::session().solid_for_cars(bid))) continue;      // (cars: not one a car is about to snap - roadside_break.cpp)
         const glm::vec3 right(q.s.face.y, 0.0f, -q.s.face.x);
         for (int i = 0; i < q.L.posts; ++i) out.push_back({ q.o + right * q.L.post_x[i] + glm::vec3(0.0f, 1.25f - 0.5f * q.ground[i], 0.0f), glm::vec3(half, 1.30f + 0.5f * q.ground[i], half), 0.0f });
     }
@@ -1027,15 +1028,15 @@ void VulkanEngine::hw_rail_boxes(glm::vec3 at, float reach, std::vector<PhysicsW
     if (!g_st_made || g_st.size() < 2) return;
     // (the stop sign's post: thicker than it is, as the rail - a fast car's corner must not pass it between two steps)
     for (const StopSign& sg : g_signs)
-        if (std::abs(sg.base.x - at.x) < reach && std::abs(sg.base.z - at.z) < reach && !stop_sign_fell(sg))
-            out.push_back({ sg.base + glm::vec3(0.0f, 1.25f, 0.0f), glm::vec3(0.09f, 1.30f, 0.09f), 0.0f });
-    sign_post_boxes(at, reach, 0.09f, out);          // (the road signs' posts, as thick)
+        if (std::abs(sg.base.x - at.x) < reach && std::abs(sg.base.z - at.z) < reach && !stop_sign_fell(sg) && prop_break::session().solid_for_cars(prop_break::make_id(prop_break::Source::StopSign, uint32_t(&sg - g_signs.data()))))
+            out.push_back({ sg.base + glm::vec3(0.0f, 1.25f, 0.0f), glm::vec3(roadside::kCarPostHalf, 1.30f, roadside::kCarPostHalf), 0.0f });
+    sign_post_boxes(at, reach, roadside::kCarPostHalf, out, true);          // (the road signs' posts, as thick)
     // (the street lamps' poles: a car too slow to snap one is stopped by it - roadside_break.cpp takes the faster ones down first)
     for (size_t i = 0; i < g_lamp.size() && i < g_st.size(); ++i) {
         if (!g_lamp[i]) continue;
         const glm::vec3 b = g_st[i].p - g_st[i].sea * kLampSide;
-        if (std::abs(b.x - at.x) > reach || std::abs(b.z - at.z) > reach || lamp_fell(i)) continue;
-        out.push_back({ b + glm::vec3(0.0f, 0.5f * kLampHigh, 0.0f), glm::vec3(0.12f, 0.5f * kLampHigh, 0.12f), 0.0f });
+        if (std::abs(b.x - at.x) > reach || std::abs(b.z - at.z) > reach || lamp_fell(i) || !prop_break::session().solid_for_cars(prop_break::make_id(prop_break::Source::Lamp, uint32_t(i)))) continue;
+        out.push_back({ b + glm::vec3(0.0f, 0.5f * kLampHigh, 0.0f), glm::vec3(roadside::kCarLampHalf, 0.5f * kLampHigh, roadside::kCarLampHalf), 0.0f });
     }
     roadside::track_boxes(at, reach, out);           // (the race track's corner boards and bales that stand: roadside_break.cpp)
     for (size_t i = 0; i + 1 < g_st.size(); ++i) {

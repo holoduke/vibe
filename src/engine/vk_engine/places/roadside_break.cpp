@@ -10,12 +10,14 @@
 //     over by race_track.cpp at start-up and drawn from here: track_*).
 //   * A CAR this machine simulates strikes one (rbreak_tick): its outline, swept a frame or two ahead, against the
 //     posts. Too slow to snap it (prop_break::hold_speed): nothing here - the post's box in the car's obstacles
-//     (hw_rail_boxes) stops it. Faster: before the physics meets the box, the thing breaks - the car loses the
+//     (hw_rail_boxes) stops it. Faster: its box is taken out of the car's way as far ahead as the longest next frame
+//     can carry the car (prop_break::clear_reach; 2026-12-05), and when the car reaches it the thing breaks - the car loses the
 //     energy and the momentum of the blow (vehicle_impulse), is dented by what it absorbed (car_damage's hit,
 //     with the "known by the speed it lost" dent held off for that step), and the loose part leaves as a body of
 //     the physics (Jolt: PhysicsWorld::add_debris_compound - its post and plate as boxes, its mass, the
 //     velocity and spin of the blow) that tumbles and comes to rest; beyond the home tile, where the physics has
-//     no ground, it gets a patch of the ground as drawn under it (add_ground_patch). Its stump stays.
+//     no ground, it gets a patch of the ground as drawn under it (add_ground_patch: a layer the driven car does not
+//     meet - 2026-12-05). Its stump stays (drawn only: no box).
 //   * A BOLT (rbreak_bolt, from combat.cpp's test against the road's boxes): in a post it weakens it (a light
 //     one falls after a few); in a plate it leaves a hole (geometry: the piece's mesh) and kicks the plate - a
 //     sign that was shot stands LOOSE, a piece of its own that swings on its post and turns about it, and
@@ -54,6 +56,8 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <chrono>
+#include <thread>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -259,7 +263,7 @@ void track_boxes(glm::vec3 at, float reach, std::vector<PhysicsWorld::OrientedBo
     if (!globe::current().home) return;
     for (const TrackThing& t : g_tt) {
         if (t.kind == Kind::MarkerPost || std::abs(t.base.x - at.x) > reach || std::abs(t.base.z - at.z) > reach) continue;
-        if (prop_break::session().phase(t.id) == Phase::Fallen) continue;
+        if (!prop_break::session().solid_for_cars(t.id)) continue;      // (fallen, or a car is about to snap it: rbreak_tick)
         const Item it = track_item_of(t);
         const glm::vec3 c = t.base + t.ax * it.plate_c.x + glm::vec3(0.0f, it.plate_c.y, 0.0f) + t.az * it.plate_c.z;
         out.push_back({ c, it.plate_h, std::atan2(t.az.x, t.az.z) });
@@ -430,13 +434,29 @@ void VulkanEngine::rbreak_tick(float dt) {
     }
 
     // ---- A CAR this machine simulates, against what stands
+    R.keep_clear.clear();          // (what stays out of the car's way after this frame: below)
     if (jeep_ && jeep_->posed && jeep_->spawned && physics_ && physics_->vehicle_exists() && (jeep_->driving || jeep_->net_mine)) {
         JeepState& J = *jeep_;
         // VIBE_TEST_BREAK=<frame>[,<km/h>[,<kind>]]: the car put 14 m before the nearest breakable thing ahead of the eye (or of that kind, within 2.5 km) and driven into it
+        // (several drives: ";<km/h>,<kind>" more, each after the last; a kind ending in "!" puts a 60 ms stall in the frame
+        //  before the car reaches it. Each ends with a "[break] test result" line - the speed before the blow, just after it,
+        //  0.3 s after it and the lowest between, beside what prop_break::car_strike says - and the car stopped where it began.)
         if (static const char* tb = std::getenv("VIBE_TEST_BREAK"); tb) {
             static int stage = 0; static uint32_t target = 0; static glm::vec3 run_from(0.0f), run_dir(0.0f); static float kmh = 60.0f; static std::string want;
-            if (stage == 0 && int(frame_number_) >= std::atoi(tb)) {
-                if (const char* c = std::strchr(tb, ',')) { kmh = float(std::atof(c + 1)); if (const char* k = std::strchr(c + 1, ',')) want = k + 1; }
+            static const char* next = tb; static int start = std::atoi(tb); static Kind tkind = Kind::SignPlate; static float v_last = 0.0f, v_before = -1.0f, v_low = 0.0f, after_t = -1.0f, run_t = 0.0f, t_coast = -1.0f, v_coast = 0.0f, v_soon = -1.0f;
+            static bool stall = false, stalled = false; static glm::vec3 target_at(0.0f);
+            if (stage == 0 && int(frame_number_) >= start) {
+                const char* c = std::strchr(next, ','), * semi = std::strchr(next, ';');
+                if (next != tb) c = next - 1;                       // (a later drive: "<km/h>,<kind>")
+                if (c && (!semi || c < semi)) {
+                    kmh = float(std::atof(c + 1));
+                    const char* k = std::strchr(c + 1, ',');
+                    want = (k && (!semi || k < semi)) ? std::string(k + 1, semi ? size_t(semi - k - 1) : std::strlen(k + 1)) : std::string();
+                }
+                next = semi ? semi + 1 : nullptr;
+                v_before = -1.0f; after_t = -1.0f; run_t = 0.0f; t_coast = -1.0f; v_coast = 0.0f; v_soon = -1.0f;
+                stall = stalled = !want.empty() && want.back() == '!';
+                if (stall) want.pop_back();
                 const glm::vec3 fw(std::sin(player_.yaw), 0.0f, -std::cos(player_.yaw));
                 R.scratch.clear();
                 roadside::items_near(eye, want.empty() ? 80.0f : 2500.0f, R.scratch);
@@ -457,8 +477,9 @@ void VulkanEngine::rbreak_tick(float dt) {
                 }
                 stage = 1;
                 if (bd < 1e8f) {
-                    target = best.id;
+                    target = best.id; tkind = best.kind;
                     const glm::vec3 post = best.o + best.ax * best.post_x[0];
+                    target_at = post;
                     // (the car comes at it square across its post, from the road's side - along the eye's look)
                     run_dir = want.empty() ? glm::normalize(glm::vec3(fw.x, 0.0f, fw.z)) : -best.az;      // (a kind asked for: from the road's side)
                     run_from = post - run_dir * 14.0f;
@@ -469,13 +490,46 @@ void VulkanEngine::rbreak_tick(float dt) {
                     if (cdmg_) cdmg_->blow_skip = 3;
                     stage = 2;
                     log::infof("[break] test: the car (%s, %.0f kg) put 14 m before %s %u at (%.1f, %.1f, %.1f), driven at it at %.0f km/h", J.dir.c_str(), double(J.tune.mass), prop_break::spec(best.kind).name, best.id, double(post.x), double(post.y), double(post.z), double(kmh));
-                } else log::infof("[break] test: nothing breakable ahead of the eye within 80 m");
+                } else { log::infof("[break] test: nothing breakable (%s) ahead of the eye within 80 m (2.5 km for a kind)", want.c_str()); stage = next ? 0 : 3; start = int(frame_number_) + 30; }
             }
             if (stage == 2) {
                 const glm::vec3 p(J.st.body[3]);
                 const float gone = glm::dot(p - run_from, run_dir), v = glm::dot(J.st.velocity, run_dir);
-                if (gone > 40.0f || prop_break::session().phase(target) == Phase::Fallen) { if (gone > 40.0f) stage = 3; }
-                if (gone < 13.0f && v < kmh / 3.6f) physics_->vehicle_push(run_dir * (J.tune.mass * std::min(kmh / 3.6f - v, 3.0f)));
+                run_t += dt;
+                if (gone >= 7.0f && t_coast < 0.0f) { t_coast = run_t; v_coast = v; }      // (the push ends: from here it coasts)
+                const bool fell = prop_break::session().phase(target) == Phase::Fallen;
+                if (fell && v_before < 0.0f) { v_before = v_last; v_low = v; after_t = 0.0f; }     // (v_last: this car's speed the frame before the blow)
+                if (after_t >= 0.0f) { v_low = std::min(v_low, v); after_t += dt; if (v_soon < 0.0f && after_t >= 0.05f) v_soon = v; }
+                // (a stall of 60 ms in the frame before the car reaches it - a hitch, as streaming makes them: "<kind>!")
+                if (stall && !fell && v > 1.0f) {
+                    float hx, z0, z1; J.body_box(hx, z0, z1);
+                    const glm::vec3 c(J.st.body * glm::vec4(0.0f, 0.0f, 0.5f * (z0 + z1), 1.0f));
+                    const float nose = glm::dot(target_at - c, run_dir) - 0.5f * (z1 - z0);
+                    if (nose > 0.0f && nose < v * 0.05f + 0.2f) { stall = false; std::this_thread::sleep_for(std::chrono::milliseconds(60)); log::infof("[break] test: a 60 ms stall with the car's nose %.2f m from it", double(nose)); }
+                }
+                bool done = false;
+                if (after_t >= 0.3f) {
+                    // (just after: the blow's own loss; 0.3 s after and the lowest: what came of it - the ground beyond, off the road, costs some too)
+                    log::infof("[break] test result: %s %u at %.0f km/h%s: before %.1f km/h, just after %.1f km/h (lost %.1f), 0.3 s after %.1f km/h, lowest %.1f km/h; the rule says %.1f km/h after it",
+                               prop_break::spec(tkind).name, target, double(kmh), stalled ? " with a 60 ms stall" : "", double(v_before * 3.6f), double(v_soon * 3.6f), double((v_before - v_soon) * 3.6f), double(v * 3.6f), double(v_low * 3.6f),
+                               double(prop_break::car_strike(tkind, std::max(J.tune.mass, 300.0f), v_before).car_v * 3.6f));
+                    done = true;
+                } else if (!fell && (run_t > 6.0f || (gone > 8.0f && v < 0.5f * kmh / 3.6f))) {
+                    log::infof("[break] test result: %s %u at %.0f km/h%s: IT HELD - the car stopped %.1f m on at %.1f km/h (it came in at %.1f km/h)", prop_break::spec(tkind).name, target, double(kmh), stalled ? " with a 60 ms stall" : "",
+                               double(gone), double(v * 3.6f), double(v_coast * 3.6f));
+                    done = true;
+                }
+                if (done) {
+                    stage = next ? 0 : 3; start = int(frame_number_) + 30;
+                    // (stopped where it started: what stands behind the thing is no part of the test)
+                    physics_->vehicle_teleport(glm::vec3(run_from.x, ground(run_from.x, run_from.z) + 0.6f, run_from.z), std::atan2(-run_dir.x, -run_dir.z));
+                    physics_->vehicle_state(J.st);
+                    J.body_prev = J.st.body; J.patch_valid = false; J.patch_centre = glm::vec2(1e9f); J.obst_centre = glm::vec2(1e9f);
+                    if (cdmg_) cdmg_->blow_skip = 3;
+                }
+                // (pushed to its speed for the first 7 m only: from there it coasts in - what it loses at the blow is the blow's)
+                if (!done && gone < 7.0f && v < kmh / 3.6f) physics_->vehicle_push(run_dir * (J.tune.mass * std::min(kmh / 3.6f - v, 3.0f)));
+                v_last = v;
                 if (static float lt = 0.0f; (lt += dt) > 0.25f) { lt = 0.0f; log::infof("[break] test: the car %.1f m on, %.1f m/s (%.0f km/h)", double(gone), double(v), double(v * 3.6f)); }
             }
         }
@@ -487,30 +541,52 @@ void VulkanEngine::rbreak_tick(float dt) {
             const glm::vec3 c(J.st.body * glm::vec4(0.0f, 0.0f, 0.5f * (z0 + z1), 1.0f));
             auto flat = [](glm::vec3 v, glm::vec3 fb) { v.y = 0.0f; const float l = glm::length(v); return l > 1e-4f ? v / l : fb; };
             const glm::vec3 right = flat(glm::vec3(J.st.body[0]), glm::vec3(1.0f, 0.0f, 0.0f)), fwd = flat(-glm::vec3(J.st.body[2]), glm::vec3(0.0f, 0.0f, -1.0f));
-            const float ahead = sp * std::max(dt, 1.0f / 60.0f) * 2.5f + 0.12f;        // (a frame or two ahead: it must break before the physics meets its box)
+            // (2026-12-05) TWO DISTANCES. Within `reach` - as far as the car can go in the longest next frame, and what the
+            // cage's contact query sees ahead (prop_break::clear_reach) - a thing the car is fast enough to snap is taken
+            // out of the car's obstacles at once (session car_clear: hw_rail_boxes and track_boxes leave its box out), so
+            // the car never meets its box as a wall; within `touch` - what the car goes in this frame's time: it is
+            // reached in the next physics - the blow is dealt (the car pays what the thing takes, the piece flies). One
+            // the car no longer goes at (turned away, or braked below what snaps it while still short of it) gets its box back.
+            const float reach = prop_break::clear_reach(sp);
+            const float touch = sp * std::clamp(dt, 1.0f / 120.0f, 0.1f) + 0.05f;
+            const float M = std::max(J.tune.mass, 300.0f);
             R.scratch.clear();
-            roadside::items_near(c, hl + 6.0f + ahead, R.scratch);
+            roadside::items_near(c, hl + 6.0f + reach, R.scratch);
             for (const roadside::Item& it : R.scratch) {
                 if (prop_break::session().phase(it.id) == Phase::Fallen) continue;
                 if (std::abs(it.o.y - c.y) > 3.5f) continue;
-                // what of it a car meets: its posts (round), or a low box (a board, a bale)
+                // what of it a car meets: its posts - the round that holds the box the car is given (roadside::car_round) -
+                // or a low box (a board, a bale: the round that holds it)
                 glm::vec3 pts[3]; float rad[3]; int np = 0;
-                for (int k = 0; k < it.posts; ++k) { pts[np] = it.o + it.ax * it.post_x[k]; rad[np++] = std::max(it.post_r, 0.05f); }
+                for (int k = 0; k < it.posts; ++k) { pts[np] = it.o + it.ax * it.post_x[k]; rad[np++] = roadside::car_round(it); }
                 if (it.posts == 0 && it.plate_h.x > 0.0f && it.plate_c.y - it.plate_h.y < 1.2f) {
-                    pts[np] = it.o + it.ax * it.plate_c.x + it.az * it.plate_c.z; rad[np++] = 0.5f * (it.plate_h.x + it.plate_h.z);
+                    pts[np] = it.o + it.ax * it.plate_c.x + it.az * it.plate_c.z; rad[np++] = glm::length(glm::vec2(it.plate_h.x, it.plate_h.z));
                 }
+                const bool cleared = prop_break::session().car_clear(it.id);
                 for (int k = 0; k < np; ++k) {
                     const glm::vec3 d = pts[k] - c;
                     const float lx = glm::dot(d, right), lz = glm::dot(d, fwd);
                     const float qx = glm::clamp(lx, -hx, hx), qz = glm::clamp(lz, -hl, hl);
                     const float gap = glm::length(glm::vec2(lx - qx, lz - qz)) - rad[k];
-                    if (gap > ahead) continue;
+                    if (gap > reach) continue;
                     const glm::vec3 n = gap > -0.2f ? flat(right * (lx - qx) + fwd * (lz - qz), flat(cv, fwd)) : flat(cv, fwd);
                     const float closing = glm::dot(glm::vec3(cv.x, 0.0f, cv.z), n);
-                    if (closing < 0.3f) continue;
-                    const float M = std::max(J.tune.mass, 300.0f);
-                    const prop_break::Strike s = prop_break::car_strike(it.kind, M, closing);
-                    if (!s.breaks) continue;                    // (too slow: the post stands - its box stops the car)
+                    prop_break::Strike s = prop_break::car_strike(it.kind, M, closing);
+                    // (the track's boards and bales also stand in the level's boxes for walkers, which the car is given too:
+                    //  for them the blow is dealt as soon as they are within reach - both boxes go at once)
+                    if (gap > touch && !roadside::is_track(it.id)) {
+                        // not reached yet: out of the car's way while the car can snap it
+                        if (closing >= 0.3f && s.breaks) {
+                            R.keep_clear.push_back(it.id);
+                            if (!cleared) { prop_break::session().set_car_clear(it.id, true); J.obst_sig = ~size_t(0); }
+                        }
+                        continue;
+                    }
+                    if (closing < 0.3f) { if (cleared) R.keep_clear.push_back(it.id); continue; }
+                    if (!s.breaks) {
+                        if (!cleared) continue;                 // (too slow: the post stands - its box stops the car)
+                        s = prop_break::car_push_over(it.kind, M, closing);      // (it had the speed and braked since: it stops against it, pushing it over)
+                    }
                     const glm::vec3 at = c + right * qx + fwd * qz + glm::vec3(0.0f, 0.5f, 0.0f);
                     // the car: the blow's momentum and the post's energy, then the dent of what it absorbed
                     physics_->vehicle_impulse(-n * (M * (closing - s.car_v)), at);
@@ -547,6 +623,13 @@ void VulkanEngine::rbreak_tick(float dt) {
                 }
             }
         }
+    }
+    // (what was out of the car's way and is not any more - it fell, the car went another way, nobody drives: its box back)
+    for (size_t q = prop_break::session().car_cleared().size(); q-- > 0;) {
+        const uint32_t id = prop_break::session().car_cleared()[q];
+        if (std::find(R.keep_clear.begin(), R.keep_clear.end(), id) != R.keep_clear.end()) continue;
+        prop_break::session().set_car_clear(id, false);
+        if (jeep_ && prop_break::session().phase(id) != Phase::Fallen) jeep_->obst_sig = ~size_t(0);
     }
 
     // ---- the pieces

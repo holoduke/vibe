@@ -31,6 +31,7 @@ struct VulkanEngine::RoadBreakState {
     std::vector<std::pair<int, std::vector<CastleMeshGpu>>> retired;     // frames left, parts waiting to be destroyed
     std::vector<int> remake;                     // roadside chunks to make again (something in them broke)
     std::vector<roadside::Item> scratch;
+    std::vector<uint32_t> keep_clear;            // (this frame: what stays out of the car's way - prop_break::Session car_clear, rbreak_tick)
     float scan_t = 0.0f;                         // the session's list is looked through for pieces to bring back twice a second
     float hole_t = 0.0f;                         // (a piece's mesh with new holes: made again at most ten times a second)
     // counts for the log (VIBE_LOG_BREAK)

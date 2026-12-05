@@ -164,3 +164,77 @@ TEST_CASE("a fall on the network: packed and read back, nonsense refused", "[bre
     CHECK_FALSE(prop_break::unpack(prop_break::make_id(Source(9), 1), a, b, v, r));
     CHECK_FALSE(prop_break::unpack(to, a, b, 7.0f, r));
 }
+
+// 2026-12-05 (the owner: "signs when hitting it makes the car almost stop"): what each kind costs a car at 50 and
+// 100 km/h - by its mass and what snaps its post, nothing more. A sign or a plastic post a km/h or two, a big board
+// several, a steel street lamp a third of the speed at 50; a loose bale is pushed (a quarter of a tonne).
+TEST_CASE("the speed a car loses on each kind, at 50 and 100 km/h", "[break]") {
+    const float M = 1450.0f;
+    struct Band { Kind k; float lo50, hi50, lo100, hi100; };      // km/h lost
+    const Band bands[] = {
+        { Kind::MarkerPost,    0.0f, 0.5f,  0.0f, 0.5f },
+        { Kind::ReflectorPost, 0.0f, 0.5f,  0.0f, 0.5f },
+        { Kind::SignPlate,     0.5f, 2.5f,  0.5f, 2.5f },      // (50: 1.1 km/h; 100: 1.5)
+        { Kind::CornerBoard,   0.3f, 2.0f,  0.3f, 2.0f },      // (plywood on two stakes: 50: 0.9; 100: 1.5)
+        { Kind::SignBoard,     3.0f, 8.0f,  4.0f, 9.0f },      // (50: 5.5; 100: 7.0)
+        { Kind::LampPost,     12.0f, 22.0f, 12.0f, 22.0f },    // (50: 16.5; 100: 16.4)
+        { Kind::Bale,          5.0f, 10.0f, 10.0f, 20.0f },    // (pushed: 50: 7.7; 100: 15.4)
+    };
+    for (const Band& b : bands) {
+        for (int i = 0; i < 2; ++i) {
+            const float kmh = i ? 100.0f : 50.0f;
+            const prop_break::Strike s = prop_break::car_strike(b.k, M, kmh / 3.6f);
+            INFO(prop_break::spec(b.k).name << " at " << kmh << " km/h: the car keeps " << s.car_v * 3.6f << " km/h");
+            REQUIRE(s.breaks);
+            const float lost = kmh - s.car_v * 3.6f;
+            CHECK(lost >= (i ? b.lo100 : b.lo50));
+            CHECK(lost <= (i ? b.hi100 : b.hi50));
+            CHECK(s.car_v * 3.6f > 0.6f * kmh);                          // (nothing beside the road "almost stops" a car at these speeds)
+        }
+    }
+    // no big damage from a sign or a post: its dent is that of a touch, not a crash
+    CHECK(prop_break::car_strike(Kind::SignPlate, M, 100.0f / 3.6f).dent_speed < 3.0f);
+    CHECK(prop_break::car_strike(Kind::ReflectorPost, M, 100.0f / 3.6f).dent_speed < 1.5f);
+}
+
+// The box of a thing a car can snap is out of the car's way before the car can meet it, whatever the next frame does.
+TEST_CASE("a post is out of the car's way before the longest next frame can bring the car to it", "[break]") {
+    for (float kmh : { 10.0f, 50.0f, 100.0f, 160.0f, 250.0f }) {
+        const float v = kmh / 3.6f;
+        // the next frame's physics: at most kMaxTicksNext steps of 1/120 s (game_loop.cpp caps it), and the cage's
+        // contact query looks (v + 5) x step x 1.5 ahead of each step
+        const float worst = v * prop_break::kPhysTick * float(prop_break::kMaxTicksNext) + (v + 5.0f) * prop_break::kPhysTick * 1.5f;
+        CHECK(prop_break::clear_reach(v) > worst);
+        // and more than the old rule's 2.5 frames of 60 Hz (a 40 ms hitch beat that: the car met the box at full speed)
+        CHECK(prop_break::clear_reach(v) > v * 2.5f / 60.0f + 0.12f);
+    }
+    // ...but not absurdly far: under 2.5 m at 100 km/h
+    CHECK(prop_break::clear_reach(100.0f / 3.6f) < 2.5f);
+}
+
+TEST_CASE("a car that braked after its way was cleared stops against the post and pushes it over", "[break]") {
+    const float M = 1450.0f, v = 1.5f;      // (below a sign's 2.0 m/s)
+    REQUIRE_FALSE(prop_break::car_strike(Kind::SignPlate, M, v).breaks);
+    const prop_break::Strike s = prop_break::car_push_over(Kind::SignPlate, M, v);
+    CHECK(s.breaks);
+    CHECK(s.car_v == 0.0f);
+    CHECK(s.piece_v <= 0.6f);
+    CHECK(s.absorbed == Catch::Approx(0.5f * M * v * v));
+    CHECK(s.dent_speed < 1.5f);
+}
+
+TEST_CASE("the session: what a car is about to snap is out of the cars' boxes until it falls or is left", "[break]") {
+    prop_break::Session S;
+    const uint32_t sign = prop_break::make_id(Source::RoadSign, 3), lamp = prop_break::make_id(Source::Lamp, 9);
+    CHECK(S.solid_for_cars(sign));
+    S.set_car_clear(sign, true);
+    S.set_car_clear(sign, true);
+    CHECK(S.car_cleared().size() == 1);
+    CHECK_FALSE(S.solid_for_cars(sign));
+    CHECK(S.solid_for_cars(lamp));
+    CHECK(S.standing_whole(sign));           // (still drawn whole: only its box is out of the way)
+    S.set_car_clear(sign, false);
+    CHECK(S.solid_for_cars(sign));
+    S.fall(lamp);
+    CHECK_FALSE(S.solid_for_cars(lamp));
+}

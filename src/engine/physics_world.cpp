@@ -2746,7 +2746,12 @@ uint32_t PhysicsWorld::add_ground_patch(const float* heights, int n, glm::vec2 o
     ss.mBlockSize = JPH::uint32(block);
     JPH::ShapeSettings::ShapeResult sr = ss.Create();
     if (sr.HasError()) { log::errorf("[jolt] a ground patch: %s", sr.GetError().c_str()); return 0; }
-    JPH::BodyCreationSettings gb(sr.Get(), JPH::RVec3(0.0f, 0.0f, 0.0f), JPH::Quat::sIdentity(), JPH::EMotionType::Static, Layers::NON_MOVING);
+    // (2026-12-05) In the VOXEL layer: the loose pieces (MOVING) and bodies lie on it - NOT the driven car. In
+    // NON_MOVING the cage's contact query and its wheels' rays met it: a second ground 31 m across, the formula's
+    // ground at full detail, laid where the struck sign flies - straight in front of the car that struck it - and
+    // not the car's own ground (its patch, decks, pads, the regions' tiles): the car ran into it and nearly
+    // stopped ("signs when hitting it makes the car almost stop").
+    JPH::BodyCreationSettings gb(sr.Get(), JPH::RVec3(0.0f, 0.0f, 0.0f), JPH::Quat::sIdentity(), JPH::EMotionType::Static, Layers::VOXEL);
     gb.mFriction = 0.8f;
     const JPH::BodyID bid = impl_->system.GetBodyInterface().CreateAndAddBody(gb, JPH::EActivation::DontActivate);
     if (bid.IsInvalid()) return 0;

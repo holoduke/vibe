@@ -97,6 +97,36 @@ inline Strike car_strike(Kind k, float car_mass, float closing) {
     return r;
 }
 
+// A blow on one the car can no longer snap - it had the speed to when its box was taken out of the car's way
+// (clear_reach, below) and braked since: the car stops against it and pushes it over (the post bends at its
+// foot as it does so), the car's closing speed spent in the post.
+inline Strike car_push_over(Kind k, float car_mass, float closing) {
+    Strike r;
+    const float M = std::max(car_mass, 1.0f);
+    r.breaks = true;
+    r.car_v = 0.0f;
+    r.piece_v = std::min(0.6f, std::max(closing, 0.0f));
+    r.absorbed = 0.5f * M * closing * closing;
+    r.dent_speed = std::sqrt(2.0f * spec(k).dent_share * r.absorbed / M);
+    return r;
+}
+
+// HOW FAR AHEAD A CAR MUST SEE IT (2026-12-05; the owner: "signs when hitting it makes the car almost stop"). A
+// breakable thing's box stands in the car's obstacles (a slow car is stopped by it); a car fast enough to snap it
+// must never meet that box, or the box stops it dead and the break comes after. The break was decided at the end
+// of a frame, 2.5 of THAT frame's length ahead - but the next frame's physics runs as long as the frame that is
+// being finished took, up to its cap (kMaxTicksPerFrame + 1 ticks of 1/120 s: game_loop.cpp): a hitch of 40 ms at
+// the wrong moment (streaming, the break of the thing before) and the car met the box at full speed. So the box
+// is taken out of the car's way at the distance the car can go in the longest next frame, plus what the cage's
+// contact query sees ahead of a step (physics_world.cpp: (v + 5) x step x 1.5) and a margin; the blow itself is
+// dealt when the car really reaches it.
+constexpr float kPhysTick = 1.0f / 120.0f;
+constexpr int   kMaxTicksNext = 7;          // (game_loop.cpp kMaxTicksPerFrame + 1)
+inline float clear_reach(float speed) {
+    const float v = std::max(speed, 0.0f);
+    return v * kPhysTick * float(kMaxTicksNext) + (v + 5.0f) * kPhysTick * 1.5f + 0.15f;
+}
+
 // The loose part's spin when the blow lands under its middle: a pole struck at the bumper turns its top back
 // over the car. `com_h`, `hit_h` above the foot, `len` its length; a share of the free rod's spin (the post
 // is not struck in an instant). Radians a second about the axis up x n.
@@ -190,9 +220,20 @@ public:
     size_t size() const { return map_.size(); }
     size_t fallen() const { size_t n = 0; for (const auto& kv : map_) n += kv.second.phase == Phase::Fallen; return n; }
     template <class F> void each(F f) const { for (const auto& kv : map_) f(kv.first, kv.second); }
-    void clear() { map_.clear(); ++gen_; }
+    void clear() { map_.clear(); cleared_.clear(); ++gen_; }
+    // A car fast enough to snap it is about to (clear_reach): its box is out of the cars' obstacles until it falls or
+    // the car goes another way. Whatever hands its box to a car asks solid_for_cars (hw_rail_boxes, track_boxes).
+    void set_car_clear(uint32_t id, bool on) {
+        auto it = std::find(cleared_.begin(), cleared_.end(), id);
+        if (on && it == cleared_.end()) cleared_.push_back(id);
+        if (!on && it != cleared_.end()) cleared_.erase(it);
+    }
+    bool car_clear(uint32_t id) const { return std::find(cleared_.begin(), cleared_.end(), id) != cleared_.end(); }
+    const std::vector<uint32_t>& car_cleared() const { return cleared_; }
+    bool solid_for_cars(uint32_t id) const { return phase(id) != Phase::Fallen && !car_clear(id); }
 private:
     std::unordered_map<uint32_t, State> map_;
+    std::vector<uint32_t> cleared_;
     uint32_t gen_ = 0;
 };
 // The game's one session (the tests make their own).

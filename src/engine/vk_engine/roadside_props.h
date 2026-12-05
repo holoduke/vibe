@@ -11,6 +11,7 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -31,6 +32,17 @@ struct Item {
     glm::vec3 head_c{0.0f}, head_h{0.0f};     // a lamp's head
     float com_h = 1.0f, len = 2.0f;        // its loose part's middle and length over its foot (for the spin of a blow)
 };
+
+// What a car meets of a post (2026-12-05): hw_rail_boxes gives a sign's or a stop sign's post to the cars as a square
+// box of half side kCarPostHalf, a lamp's pole kCarLampHalf (thicker than they are: a fast car's corner must not pass
+// one between two steps). The breaking tests the car against the round that holds that square (car_round) - against
+// the thin post itself, a car's corner met the square's edge and was stopped dead without the post ever breaking.
+constexpr float kCarPostHalf = 0.09f, kCarLampHalf = 0.12f;
+inline float car_round(const Item& it) {
+    const float half = it.kind == prop_break::Kind::LampPost ? kCarLampHalf
+                     : (it.kind == prop_break::Kind::SignPlate || it.kind == prop_break::Kind::SignBoard) ? kCarPostHalf : 0.0f;
+    return std::max(std::max(it.post_r, 0.05f), half * 1.4143f);
+}
 
 // THE ROAD'S (highway_furniture.cpp): everything breakable within `reach` (on the ground plan) of `at`, whatever
 // state it is in; one by id; its loose part in its own frame - `whole` from under the ground (a sign that stands
