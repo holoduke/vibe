@@ -5,6 +5,7 @@
 #include <glm/vec3.hpp>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 #include <vector>
@@ -413,6 +414,8 @@ public:
     // (vehicle_set_cars), 0 anything else.
     struct VehicleContact { glm::vec3 point{0.0f}, normal{0.0f}; float closing = 0.0f, slide = 0.0f; bool fresh = false; uint32_t other_car = 0; };
     void     vehicle_take_contacts(std::vector<VehicleContact>& out);
+    void     debug_bodies_near(glm::vec3 p, float r, std::vector<std::string>& out) const;      // (a test's question: every body within r of p, one line each - layer, shape, bounds, what it is to the simulated car)
+    void     vehicle_debug_walls(std::vector<std::string>& out);      // (the same: the simulated car's side contacts since the last call, with the body each was on)
     // The cage-driven car only (else nothing / false / 0): its beams' rest lengths and its points' shape (a dent, the car's frame); whether the
     // vehicle is one; the time its simulation took since the last call (ms); its points (world).
     void     vehicle_set_cage_shape(const std::vector<float>& rest, const std::vector<glm::vec3>& local);

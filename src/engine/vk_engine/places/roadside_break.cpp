@@ -532,6 +532,8 @@ void VulkanEngine::rbreak_tick(float dt) {
                 const bool fell = prop_break::session().phase(target) == Phase::Fallen;
                 if (fell && v_before < 0.0f) { v_before = v_last; v_low = v; after_t = 0.0f; if (v_held > 0.0f && run_t - dt > t_held + 0.01f) a_coast = (v_held - v_last) / (run_t - dt - t_held); }     // (v_last: this car's speed the frame before the blow)
                 if (after_t >= 0.0f) { v_low = std::min(v_low, v); after_t += dt; if (v_soon < 0.0f && after_t >= 0.05f) { v_soon = v; after_t_soon = after_t; } }
+                std::vector<std::string> walls; physics_->vehicle_debug_walls(walls);      // (the cage's side contacts of this frame's steps)
+                auto tell_walls = [&]() { for (size_t k = 0; k < walls.size() && k < 6; ++k) log::infof("[break] test:   %s", walls[k].c_str()); };
                 // (what the car's body met that was solid, and the boxes the car is given there - a drive that held is told why)
                 if (static int told = 0; cdmg_ && run_t > 0.2f) {
                     if (run_t <= dt + 0.2f) told = 0;
@@ -541,8 +543,13 @@ void VulkanEngine::rbreak_tick(float dt) {
                         log::infof("[break] test: the car met something at (%.2f, %.2f, %.2f), normal (%.2f, %.2f, %.2f), closing %.1f m/s, %.2f m from the post; the post %s", double(ct.point.x), double(ct.point.y), double(ct.point.z),
                                    double(ct.normal.x), double(ct.normal.y), double(ct.normal.z), double(ct.closing), double(glm::length(glm::vec2(ct.point.x - target_at.x, ct.point.z - target_at.z))),
                                    fell ? "fallen" : prop_break::session().car_clear(target) ? "cleared" : "standing (its box in the car's way)");
-                        log::infof("[break] test:   the ground there %.2f m (the contact %.2f m above it)", double(ground(ct.point.x, ct.point.z)), double(ct.point.y - ground(ct.point.x, ct.point.z)));
-                        std::vector<PhysicsWorld::OrientedBox> near_b; hw_rail_boxes(ct.point, 3.0f, near_b);
+                        log::infof("[break] test:   the ground there %.2f m drawn, %.2f m the cars' (car_ground) (the contact %.2f m above the drawn)", double(ground(ct.point.x, ct.point.z)), double(car_ground(ct.point.x, ct.point.z)), double(ct.point.y - ground(ct.point.x, ct.point.z)));
+                        {      // (the bodies of the physics there: which one it was - PhysicsWorld::debug_bodies_near)
+                            std::vector<std::string> bl; physics_->debug_bodies_near(ct.point, 0.7f, bl);
+                            for (const std::string& s : bl) log::infof("[break] test:   %s", s.c_str());
+                            tell_walls();
+                        }
+                        std::vector<PhysicsWorld::OrientedBox> near_b; hw_rail_boxes(ct.point, 12.0f, near_b);      // (12: a rail is found by its road's centre line, 6.35 m from it)
                         const size_t n_road = near_b.size();
                         std::vector<std::pair<const char*, const std::vector<collision::AABB>*>> lists = { { "level", &world_.aabbs }, { "objects", &obj_cols_ }, { "trees", &wv_cols_ },
                             { "airfield", &airfield_colliders() }, { "residential", &resi_colliders() }, { "quarry", &quarry_colliders() }, { "works", &works_colliders() } };
@@ -553,6 +560,26 @@ void VulkanEngine::rbreak_tick(float dt) {
                             const glm::vec3 q = glm::clamp(ct.point, b.center - b.half_extents, b.center + b.half_extents);
                             if (glm::length(q - ct.point) < 0.5f) log::infof("[break] test:   a box there (%s): centre (%.2f, %.2f, %.2f) half (%.2f, %.2f, %.2f), %.2f m off", from[bi], double(b.center.x), double(b.center.y), double(b.center.z), double(b.half_extents.x), double(b.half_extents.y), double(b.half_extents.z), double(glm::length(q - ct.point)));
                         }
+                    }
+                }
+                // (a sudden loss that no blow of the breaking dealt - more than 1.5 m/s in a frame: the car's pose, the ground
+                //  under and ahead of its nose as drawn and as the cars' physics has it, and the bodies there - once a drive)
+                if (static int lost_told = 0; run_t > 0.15f && v_last - v > 1.5f && !(after_t >= 0.0f && after_t < 0.05f)) {
+                    if (run_t <= dt + 0.15f + 1e-4f) lost_told = 0;
+                    if (lost_told++ < 2) {
+                        float hx, z0, z1; J.body_box(hx, z0, z1);
+                        const glm::vec3 org(J.st.body[3]), f = -glm::normalize(glm::vec3(J.st.body[2])), up = glm::normalize(glm::vec3(J.st.body[1]));
+                        const glm::vec3 nose(J.st.body * glm::vec4(0.0f, 0.0f, z0, 1.0f));
+                        log::infof("[break] test: SUDDEN LOSS %.1f -> %.1f km/h in a frame, %.1f m on: the car at (%.2f, %.2f, %.2f), forward (%.2f, %.2f, %.2f), up (%.2f, %.2f, %.2f); its nose at (%.2f, %.2f, %.2f), %.2f m over the drawn ground",
+                                   double(v_last * 3.6f), double(v * 3.6f), double(gone), double(org.x), double(org.y), double(org.z), double(f.x), double(f.y), double(f.z), double(up.x), double(up.y), double(up.z),
+                                   double(nose.x), double(nose.y), double(nose.z), double(nose.y - ground(nose.x, nose.z)));
+                        for (float a = -1.0f; a <= 2.01f; a += 0.5f) {
+                            const glm::vec3 q = nose + glm::normalize(glm::vec3(J.st.velocity.x, 0.0f, J.st.velocity.z) + glm::vec3(1e-6f, 0.0f, 0.0f)) * a;
+                            log::infof("[break] test:   %+.1f m along its way: the ground %.2f drawn, %.2f the cars'", double(a), double(ground(q.x, q.z)), double(car_ground(q.x, q.z)));
+                        }
+                        std::vector<std::string> bl; physics_->debug_bodies_near(nose, 0.9f, bl);
+                        for (const std::string& s : bl) log::infof("[break] test:   %s", s.c_str());
+                        tell_walls();
                     }
                 }
                 // (a stall of 60 ms in the frame before the car reaches it - a hitch, as streaming makes them: "<kind>!")

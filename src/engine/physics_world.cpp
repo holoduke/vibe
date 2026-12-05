@@ -58,6 +58,8 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <cstdio>
+#include <string>
 #include <chrono>
 #include <atomic>
 #include <cstdarg>
@@ -1913,6 +1915,11 @@ struct PhysicsWorld::VehicleImpl {
     std::unordered_map<uint32_t, OtherCar> cars;      // the other cars' bodies, by their keys (vehicle_set_cars)
     WheelGround wheel_ground;
     std::vector<float> patch_samples;  // (Jolt keeps a pointer for the shape's life only: kept anyway)
+    // (a test's record: the cage's side contacts - normal under 45 degrees from level - of the last steps, with what they
+    //  were on and whether the floor rule let them by; PhysicsWorld::vehicle_debug_walls takes them)
+    struct WallHit { JPH::BodyID body; glm::vec3 q{0.0f}, n{0.0f}; float depth = 0.0f; int leaf = -1; bool floor = false; };
+    std::vector<WallHit> wall_hits;
+    bool record_walls = false;         // (on from the first vehicle_debug_walls: nothing is kept for a game that does not ask)
     // OFF-ROAD (VehicleDesc long_travel .. air_control): the ground under each wheel (its share of
     // the grip, its drag: vehicle_set_surface), the static weight on each wheel (N), the length of
     // the step being taken (the tyres' load is an impulse per step).
@@ -1999,11 +2006,59 @@ struct PhysicsWorld::VehicleImpl {
                                                             JPH::BroadPhaseLayerFilter(), lf, bf);
             // (the deepest few)
             std::sort(col.mHits.begin(), col.mHits.end(), [](const JPH::CollideShapeResult& a, const JPH::CollideShapeResult& b) { return a.mPenetrationDepth > b.mPenetrationDepth; });
-            for (size_t i = 0; i < col.mHits.size() && i < 24; ++i) {
+            // A FLOOR IS GROUND, NOT A WALL (2026-12-05; the owner: "signs when hitting it makes the car almost stop" - beside
+            // the road the car was stopped by edges nobody can see as walls). The car's ground is its patch (jeep.cpp
+            // car_ground: a paved place's top, and round it the ground coming up to it over 1.5 m - a kerb a wheel rolls
+            // over) and its obstacles leave out the walkers' floors that lie under the wheels (jeep_feed_world). But this
+            // query sees the static cells too, which hold those same floors (a slab's box, an access road's 2 m pieces) and
+            // the paved places' tops as triangles: their edges, low beside the road, met the car's body as walls of
+            // friction 0.5 - 30 to 60 km/h lost at once. The same rule as jeep_feed_world's: a static box under 0.45 m above
+            // the car's origin, wider than 0.48 m both ways and longer than 4 m one way, or a static triangle that faces up
+            // (a top) and lies under that line, is no wall to the body - the patch and the wheels' rays carry the car.
+            const float floor_line = P[3].y + 0.45f;
+            auto floor_edge = [&](const JPH::CollideShapeResult& r) {
+                if (r.mBodyID2 == v->obstacles || r.mBodyID2 == v->patch) return false;
+                for (const auto& kv : v->cars) if (kv.second.id == r.mBodyID2) return false;
+                JPH::BodyLockRead lock(impl->system.GetBodyLockInterfaceNoLock(), r.mBodyID2);
+                if (!lock.Succeeded() || !lock.GetBody().IsStatic()) return false;
+                const JPH::Body& b = lock.GetBody();
+                JPH::SubShapeID rem;
+                const JPH::Shape* leaf = b.GetShape()->GetLeafShape(r.mSubShapeID2, rem);
+                if (!leaf) return false;
+                if (leaf->GetSubType() == JPH::EShapeSubType::Box) {
+                    const JPH::TransformedShape ts = b.GetTransformedShape();
+                    JPH::SubShapeID rem2;
+                    const JPH::AABox bb = ts.mShape->GetSubShapeTransformedShape(r.mSubShapeID2, JPH::Vec3(ts.mShapePositionCOM), ts.mShapeRotation, ts.GetShapeScale(), rem2).GetWorldSpaceBounds();
+                    const JPH::Vec3 h = 0.5f * bb.GetSize();
+                    return bb.mMax.GetY() < floor_line && h.GetX() > 0.24f && h.GetZ() > 0.24f && (h.GetX() > 2.0f || h.GetZ() > 2.0f);
+                }
+                if (leaf->GetSubType() == JPH::EShapeSubType::Mesh) {
+                    JPH::Shape::SupportingFace face;
+                    b.GetTransformedShape().GetSupportingFace(r.mSubShapeID2, -r.mPenetrationAxis, JPH::RVec3::sZero(), face);
+                    if (face.size() < 3) return false;
+                    const JPH::Vec3 fn = (face[1] - face[0]).Cross(face[2] - face[0]);
+                    if (fn.LengthSq() < 1e-12f || std::abs(fn.Normalized().GetY()) < 0.7f) return false;
+                    float top = -1e30f; for (const JPH::Vec3& q : face) top = std::max(top, q.GetY());
+                    return top < floor_line;
+                }
+                return false;
+            };
+            size_t taken = 0;
+            for (size_t i = 0; i < col.mHits.size() && taken < 24; ++i) {
                 const JPH::CollideShapeResult& r = col.mHits[i];
                 const JPH::Vec3 ax = r.mPenetrationAxis;
                 if (ax.LengthSq() < 1e-12f) continue;
                 const JPH::Vec3 n = -ax.Normalized();
+                const bool floor = n.GetY() < 0.7f && floor_edge(r);
+                if (v->record_walls && n.GetY() < 0.7f && v->wall_hits.size() < 64) {
+                    VehicleImpl::WallHit w; w.body = r.mBodyID2; w.q = glm::vec3(float(r.mContactPointOn2.GetX()), float(r.mContactPointOn2.GetY()), float(r.mContactPointOn2.GetZ()));
+                    w.n = glm::vec3(n.GetX(), n.GetY(), n.GetZ()); w.depth = r.mPenetrationDepth; w.floor = floor;
+                    JPH::BodyLockRead lk(impl->system.GetBodyLockInterfaceNoLock(), r.mBodyID2);
+                    if (lk.Succeeded()) { JPH::SubShapeID rm; if (const JPH::Shape* lf_ = lk.GetBody().GetShape()->GetLeafShape(r.mSubShapeID2, rm)) w.leaf = int(lf_->GetSubType()); }
+                    v->wall_hits.push_back(w);
+                }
+                if (floor) continue;      // (a contact from above - the car on a floor - stays: it carries it)
+                ++taken;
                 cage_car::Contact c;
                 c.p = glm::vec3(float(r.mContactPointOn1.GetX()), float(r.mContactPointOn1.GetY()), float(r.mContactPointOn1.GetZ()));
                 c.q = glm::vec3(float(r.mContactPointOn2.GetX()), float(r.mContactPointOn2.GetY()), float(r.mContactPointOn2.GetZ()));
@@ -2522,6 +2577,85 @@ void PhysicsWorld::vehicle_set_obstacles(const OrientedBox* boxes, size_t count)
     bcs.mRestitution = 0.10f;
     vehicle_->obstacles = bi.CreateAndAddBody(bcs, JPH::EActivation::DontActivate);
     vehicle_->wheel_ground.skip = vehicle_->obstacles;
+}
+
+// WHAT THE PHYSICS HAS WITHIN `r` OF `p` (2026-12-05; a test's question - what did the car meet there): one line
+// for each body - its layer, how it moves, its shape (for a compound: the part that is near, and its box), its
+// bounds, what it is to the simulated car (its body, its ground patch, its obstacles), and for a heightfield its
+// height straight under or over `p`. Not for a frame's work: it locks bodies and allocates.
+void PhysicsWorld::debug_bodies_near(glm::vec3 p, float r, std::vector<std::string>& out) const {
+    out.clear();
+    if (!impl_) return;
+    static const char* const kLayer[] = { "NON_MOVING", "MOVING", "BULLET", "SPARK", "VOXEL", "CORPSE", "CAR" };
+    auto layer_name = [](JPH::ObjectLayer l) { return l < sizeof(kLayer) / sizeof(kLayer[0]) ? kLayer[l] : "?"; };
+    auto shape_name = [](JPH::EShapeSubType t) {
+        switch (t) {
+            case JPH::EShapeSubType::Box: return "box"; case JPH::EShapeSubType::Sphere: return "sphere"; case JPH::EShapeSubType::Capsule: return "capsule";
+            case JPH::EShapeSubType::Cylinder: return "cylinder"; case JPH::EShapeSubType::ConvexHull: return "convex hull"; case JPH::EShapeSubType::Mesh: return "mesh";
+            case JPH::EShapeSubType::HeightField: return "heightfield"; case JPH::EShapeSubType::StaticCompound: return "static compound";
+            case JPH::EShapeSubType::MutableCompound: return "mutable compound"; case JPH::EShapeSubType::Scaled: return "scaled"; case JPH::EShapeSubType::RotatedTranslated: return "rotated";
+            default: return "other";
+        }
+    };
+    JPH::SphereShape sphere(std::max(r, 0.01f));
+    JPH::CollideShapeSettings cs; cs.mMaxSeparationDistance = 0.0f;
+    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> col;
+    impl_->system.GetNarrowPhaseQuery().CollideShape(&sphere, JPH::Vec3::sReplicate(1.0f), JPH::RMat44::sTranslation(JPH::RVec3(p.x, p.y, p.z)), cs, JPH::RVec3::sZero(), col);
+    const JPH::BodyLockInterface& li = impl_->system.GetBodyLockInterface();
+    std::vector<JPH::BodyID> seen;
+    for (const JPH::CollideShapeResult& h : col.mHits) {
+        if (std::find(seen.begin(), seen.end(), h.mBodyID2) != seen.end()) continue;
+        seen.push_back(h.mBodyID2);
+        JPH::BodyLockRead lock(li, h.mBodyID2);
+        if (!lock.Succeeded()) continue;
+        const JPH::Body& b = lock.GetBody();
+        const JPH::AABox wb = b.GetWorldSpaceBounds();
+        std::string who;
+        if (vehicle_) {
+            if (h.mBodyID2 == vehicle_->body) who = " = the simulated car's body";
+            else if (h.mBodyID2 == vehicle_->patch) who = " = the simulated car's ground patch";
+            else if (h.mBodyID2 == vehicle_->obstacles) who = " = the simulated car's obstacles";
+        }
+        char part[200] = "";
+        JPH::SubShapeID rem;
+        const JPH::Shape* leaf = b.GetShape()->GetLeafShape(h.mSubShapeID2, rem);
+        if (leaf && leaf != b.GetShape()) {
+            const JPH::TransformedShape ts = b.GetTransformedShape();
+            JPH::SubShapeID rem2;
+            const JPH::TransformedShape sub = ts.mShape->GetSubShapeTransformedShape(h.mSubShapeID2, JPH::Vec3(ts.mShapePositionCOM), ts.mShapeRotation, ts.GetShapeScale(), rem2);
+            const JPH::AABox sb = sub.GetWorldSpaceBounds();
+            std::snprintf(part, sizeof(part), "; the part near: %s (%.2f, %.2f, %.2f) - (%.2f, %.2f, %.2f)", shape_name(leaf->GetSubType()),
+                          double(sb.mMin.GetX()), double(sb.mMin.GetY()), double(sb.mMin.GetZ()), double(sb.mMax.GetX()), double(sb.mMax.GetY()), double(sb.mMax.GetZ()));
+        }
+        char hf[96] = "";
+        if (b.GetShape()->GetSubType() == JPH::EShapeSubType::HeightField) {
+            const JPH::RRayCast rc{ JPH::RVec3(p.x, p.y + 20.0f, p.z), JPH::Vec3(0.0f, -60.0f, 0.0f) };
+            JPH::RayCastResult rr;
+            if (b.GetTransformedShape().CastRay(rc, rr)) std::snprintf(hf, sizeof(hf), "; its height here %.2f", double(p.y + 20.0f - 60.0f * rr.mFraction));
+            else std::snprintf(hf, sizeof(hf), "; no height here (a hole)");
+        }
+        char line[640];
+        std::snprintf(line, sizeof(line), "body %u%s: %s, %s, %s, bounds (%.1f, %.1f, %.1f) - (%.1f, %.1f, %.1f), the contact %.2f m into it at (%.2f, %.2f, %.2f)%s%s",
+                      h.mBodyID2.GetIndex(), who.c_str(), layer_name(b.GetObjectLayer()), b.IsStatic() ? "static" : b.IsKinematic() ? "kinematic" : "dynamic", shape_name(b.GetShape()->GetSubType()),
+                      double(wb.mMin.GetX()), double(wb.mMin.GetY()), double(wb.mMin.GetZ()), double(wb.mMax.GetX()), double(wb.mMax.GetY()), double(wb.mMax.GetZ()),
+                      double(h.mPenetrationDepth + r), double(h.mContactPointOn2.GetX()), double(h.mContactPointOn2.GetY()), double(h.mContactPointOn2.GetZ()), part, hf);
+        out.emplace_back(line);
+    }
+}
+
+// (the test's record of the cage's side contacts since the last call - VehicleImpl::wall_hits - one line each)
+void PhysicsWorld::vehicle_debug_walls(std::vector<std::string>& out) {
+    out.clear();
+    if (!vehicle_) return;
+    vehicle_->record_walls = true;
+    for (const auto& w : vehicle_->wall_hits) {
+        char line[320];
+        std::snprintf(line, sizeof(line), "side contact on body %u%s (leaf shape %d) at (%.2f, %.2f, %.2f), normal (%.2f, %.2f, %.2f), depth %.3f: %s",
+                      w.body.GetIndex(), w.body == vehicle_->obstacles ? " = its obstacles" : w.body == vehicle_->patch ? " = its ground patch" : "", w.leaf,
+                      double(w.q.x), double(w.q.y), double(w.q.z), double(w.n.x), double(w.n.y), double(w.n.z), double(w.depth), w.floor ? "a floor's edge - let by" : "met");
+        out.emplace_back(line);
+    }
+    vehicle_->wall_hits.clear();
 }
 
 // The other cars (physics_world.h): kinematic bodies, moved to where each is said to be.

@@ -1356,10 +1356,16 @@ void VulkanEngine::jeep_feed_world() {
                     float gh = (std::abs(x) < 1022.0f && std::abs(z) < 1022.0f) ? 1e30f : world_ground_height(x, z, wl, 9);
                     // (paved places: their own height, and round them the ground comes up to
                     //  it over a metre and a half - a kerb a wheel rolls over, not a wall)
+                    // (2026-12-05: here one cell further out than car_ground has it. The patch is read between samples
+                    //  2 m apart, and a sloping pad is also in the static cells as triangles with a sharp edge, which
+                    //  the wheels' rays see: the patch's slope from a sample on the pad to one 2 m out lay under the
+                    //  pad's edge - a step of up to the pad's height met in one physics step, the cage's kerb trip
+                    //  took the wheel's sideways speed and the car nearly stopped beside the road. Begun a cell
+                    //  sooner, the patch is never under the pad's edge.)
                     if (gh < 1e29f)
                         for (const DrivePad& p : pads) {
                             const float dx = std::max({ p.x0 - x, x - p.x1, 0.0f }), dz = std::max({ p.z0 - z, z - p.z1, 0.0f });
-                            const float d = std::sqrt(dx * dx + dz * dz);
+                            const float d = std::max(std::sqrt(dx * dx + dz * dz) - kPatchCell, 0.0f);
                             if (d > 1.5f) continue;
                             const float t = glm::clamp((x - p.x0) / std::max(p.x1 - p.x0, 0.01f), 0.0f, 1.0f);
                             const float ph = glm::mix(p.h0, p.h1, t);
