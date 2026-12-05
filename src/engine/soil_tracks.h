@@ -34,4 +34,34 @@ inline float wear_add(float wear, float press, float cover, float moved, float r
 // The wear after `seconds` with no wheel.
 inline float wear_fade(float wear, float seconds) { return wear * std::exp(-seconds / kFadeSeconds); }
 
+// [marks 2026-12-05] THE FADE IN STEPS. The wear lives in a HALF float (track_stamp.comp writes it to an rg16f picture, track_rim.comp
+// to rgba16f), and it was faded every frame by exp(-dt / 600): 0.99999 at 165 frames a second - under the half float's
+// spacing (1/2048 at 1). Written back, the GPU rounds toward zero, so every frame took one whole step of the half float off:
+// a rut was gone in some 12 s instead of 10 minutes (the owner: "there are no dirt marks when driving on dirt road" - by
+// the time one looked back they had faded; the made-up test car of VIBE_TEST_TRACKS went round every 7 s and hid it).
+// Now the time is gathered on the CPU and the fade applied once it is kFadeStepSeconds (1 % a step, far over the spacing at
+// any wear up to kWearMax); between steps the factor is exactly 1 and the stored wear does not move.
+constexpr float kFadeStepSeconds = 6.0f;
+// This frame's factor for the stored wear; `acc` the seconds gathered since the last step (kept by the caller).
+inline float fade_step(float& acc, float dt) {
+    acc += std::max(dt, 0.0f);
+    if (acc < kFadeStepSeconds) return 1.0f;
+    const float f = std::exp(-acc / kFadeSeconds);
+    acc = 0.0f;
+    return f;
+}
+
+// [marks 2026-12-05] How clearly a rut of `depth` (soil_depth) MARKS the ground, 0..1 (track_soil.glsl track_soil_mark - the same
+// formula): the colour of the packed earth (terrain_rm_main_light.glsl) goes by this, not by the depth the ground's softness
+// leaves - a dirt road's packed body takes 60 % of the depth, and its marks were too faint to see from the driving view
+// (the owner: "there are no dirt marks when driving on dirt road"). One pass of a car 0.8 - 1, a walker 0.2.
+inline float mark(float depth) {
+    const float x = std::clamp(depth / (0.035f * 0.55f), 0.0f, 1.0f);
+    return x * x * (3.0f - 2.0f * x);
+}
+// How far the grass stays laid down along a wheel's line (grass_trail.frag: the plants' trail is held at least at this
+// while the wear lasts - without it the blades stood up again in a second and hid the ruts in a field).
+constexpr float kGrassDownMax = 0.85f;
+inline float grass_down(float wear) { return kGrassDownMax * mark(soil_depth(wear)); }
+
 }  // namespace vibe::soil_tracks

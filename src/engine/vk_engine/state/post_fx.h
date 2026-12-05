@@ -105,6 +105,7 @@ struct VulkanEngine::PostFxState {
     glm::vec2 trk_org{ 0.0f };
     bool trk_have = false;
     double trk_t = 0.0;                             // when the tracks were last stamped (their refill goes by time)
+    float  trk_soil_acc = 0.0f;                     // [marks 2026-12-05] seconds gathered for the soil's next fade step (engine/soil_tracks.h fade_step)
 
     // CPU side.
     float enclosed = 0.0f;                          // smoothed share of the up-rays that hit within reach

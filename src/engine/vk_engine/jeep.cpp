@@ -333,6 +333,26 @@ static bool line_route(const std::string& spec, std::vector<glm::vec4>& route) {
     }
     return route.size() >= 4;
 }
+// [marks 2026-12-05] A dirt road by its name as a test drive's route (VIBE_TEST_DRIVE=track[:<laps>[:<m/s>]] - the race
+// track's loop, laps after one another; access[:<m/s>] - its access road; quarry[:<m/s>] - the quarry's haul road), at
+// a driver's speed (default 12 m/s): the tyre tracks in the soil are looked at from the driving view on the next lap.
+static bool dirt_route(const std::string& spec, std::vector<glm::vec4>& route) {
+    char name[16] = {}; float a = 0.0f, b = 0.0f;
+    const int n = std::sscanf(spec.c_str(), "%15[a-z]:%f:%f", name, &a, &b);
+    if (n < 1) return false;
+    int loop = -1, access = -1;
+    highway::track_lines(loop, access);
+    const std::string nm(name);
+    const int li = nm == "track" ? loop : nm == "access" ? access : nm == "quarry" ? highway::quarry_road_line() : -1;
+    if (li < 0 || (nm != "track" && nm != "access" && nm != "quarry")) return false;
+    const int laps = nm == "track" && n >= 2 ? std::clamp(int(a), 1, 5) : 1;
+    const float v = nm == "track" ? (n >= 3 ? b : 12.0f) : (n >= 2 ? a : 12.0f);
+    const std::vector<glm::vec3>& P = highway::line_points(li);
+    route.clear();
+    for (int l = 0; l < laps; ++l)
+        for (size_t i = (l > 0 ? 1 : 0); i < P.size(); ++i) route.push_back(glm::vec4(P[i], v));
+    return route.size() >= 4;
+}
 
 bool VulkanEngine::jeep_driving() const { return jeep_ && jeep_->driving; }
 
@@ -1683,7 +1703,7 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                 }
             }
             if (drv_all && (npc_ || lines_only) && route.empty() && !done) {
-                if (!(std::string(drv) == "hill" && hill_route(route)) && !line_route(drv_name, route) && (!npc_ || !npc_->commute_route(drv, route) || route.size() < 4)) { log::warnf("[drive] no route through %s", drv); done = true; route.clear(); }
+                if (!(std::string(drv) == "hill" && hill_route(route)) && !line_route(drv_name, route) && !dirt_route(drv_name, route) && (!npc_ || !npc_->commute_route(drv, route) || route.size() < 4)) { log::warnf("[drive] no route through %s", drv); done = true; route.clear(); }
             }
             if (drv && !route.empty() && !placed) {
                 const glm::vec2 t = glm::normalize(glm::vec2(route[3].x - route[0].x, route[3].z - route[0].z));
@@ -1728,8 +1748,12 @@ void VulkanEngine::jeep_tick(InputFrame& in, float dt) {
                 throttle = sp < top ? 1.0f : (sp > top + 1.5f ? -0.6f : 0.0f);
                 if (frame_number_ % 60 == 0)
                     log::infof("[drive] at (%.1f, %.1f, %.1f) point %zu of %zu, %.2f m off the route, body %.2f m over its surface, %.1f m/s, on line %d", p.x, p.y, p.z, ri, route.size(), double(off), double(dy), double(sp), highway::on_line(p.x, p.z, p.y));
-                if (end && sp < 0.5f && !done) {
-                    route.clear();          // (the next one, if there is one)
+                // ([marks 2026-12-05] the last of the routes on a dirt road (dirt_route): the car stays standing at its end - the ruts behind it are looked at)
+                static bool held = false;
+                if (end && sp < 0.5f && !done && !held) {
+                    std::vector<glm::vec4> tmp;
+                    if (drv_list.empty() && dirt_route(drv_name, tmp)) held = true;
+                    else route.clear();          // (the next one, if there is one)
                     log::infof("[drive] done with %s: the worst %.2f m off the route; the body %.2f .. %.2f m over its surface; the worst jolt %.2f m/s in a frame at (%.1f, %.1f, %.1f)", drv, double(worst_off), double(dy_min), double(dy_max), double(jolt), double(jolt_at.x), double(jolt_at.y), double(jolt_at.z));
                 }
             } else

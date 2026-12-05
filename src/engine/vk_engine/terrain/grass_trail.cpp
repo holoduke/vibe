@@ -331,6 +331,13 @@ void VulkanEngine::grass_trail_update(VkCommandBuffer cmd) {
                 stamp(pos - rt * 0.09f, back, 0.075f, 0.06f, soil_tracks::kFootPress);
             }
         }
+        if (static const bool lg = std::getenv("VIBE_LOG_TRACKS") != nullptr; lg && frame_number_ % 120 == 0) {      // VIBE_LOG_TRACKS=1: every 120 frames the tracks' stamps - bodies, wheel stamps, the nearest car's speed (soil marks)
+            int wheels = 0; float near_sp = -1.0f, near_d2 = 1e30f;
+            for (size_t i = 0; i + 1 < trk.size(); i += 2) if (trk[i + 1].z >= soil_tracks::kCarPress) ++wheels;
+            for (const Pusher& B : all) if (B.r > 1.0f && B.d2 < near_d2) { near_d2 = B.d2; near_sp = glm::length(glm::vec2(B.p.z, B.p.w)); }
+            log::infof("[tracks] frame %d: %zu bodies, %zu stamps (%d wheels), nearest car %.1f m off at %.1f m/s, dt %.4f, eye (%.1f, %.1f)",
+                       int(frame_number_), all.size(), trk.size() / 2, wheels, double(std::sqrt(near_d2)), double(near_sp), double(dt), double(eye.x), double(eye.z));
+        }
         post_fx_tracks(cmd, trk, eye);
     }
 }

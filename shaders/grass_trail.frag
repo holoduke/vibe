@@ -16,6 +16,24 @@
 // Drawn with the full-screen triangle into the trail texture, reading last frame's.
 
 layout(set = 0, binding = 42) uniform sampler2D u_trail_prev;
+// [marks 2026-12-05] The tyre tracks in the soil (post_fx.cpp post_fx_tracks: the wear in .z of a 64 m window whose corner
+// track_stamp.comp writes into the post-effects block - the frame before's, as this pass runs first): along a wheel's line
+// the grass STAYS down while the wear lasts (engine/soil_tracks.h grass_down). Without it the blades stood up again in a
+// second and hid the ruts in a field: the owner saw no marks behind a car.
+#include "depth_conv.glsl"     // (post_fx.glsl needs dz_buf)
+#include "post_fx.glsl"
+#include "track_soil.glsl"
+layout(set = 0, binding = 55) uniform sampler2D u_tracks;
+layout(std430, set = 0, binding = 59) readonly buffer PfxTrkB { PostFxData d; } pfx_trk;
+float soil_grass_down(vec2 w, float tex) {
+    if (pfx_trk.d.trk_on < 0.5) return 0.0;
+    float wr = 0.0;
+    for (int k = 0; k < 4; ++k) {      // (the four quarters of this 25 cm texel: a 30 cm tyre's line is caught wherever it lies)
+        vec2 uv = (w + (vec2(k & 1, k >> 1) - 0.5) * 0.5 * tex - vec2(pfx_trk.d.trk_x, pfx_trk.d.trk_z)) * (1.0 / 64.0);
+        if (all(greaterThan(uv, vec2(0.004))) && all(lessThan(uv, vec2(0.996)))) wr = max(wr, textureLod(u_tracks, uv, 0.0).z);
+    }
+    return 0.85 * track_soil_mark(track_soil_depth(wr));      // (soil_tracks.h kGrassDownMax)
+}
 
 // (the engine's one push-constant block, read as what grass_trail.cpp puts in it)
 layout(push_constant) uniform PC {
@@ -70,5 +88,7 @@ void main() {
         float cap = r > 1.0 ? 1.0 : mix(0.4, 1.0, clamp(sp * 0.7, 0.0, 1.0));
         down = max(down, min(cap, down + dt * 3.0303 + a * dt * 30.303 * (2.0 * a) * (3.0 - 2.0 * a)));
     }
+    // [marks 2026-12-05] held down along the wheels' lines while their wear lasts (above); the way it was laid stays
+    if (down > 0.004 || dot(dir, dir) > 1e-6) down = max(down, soil_grass_down(w, pc.par.z));
     outTrail = vec4(dir, fast, down);
 }

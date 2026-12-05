@@ -167,3 +167,59 @@ TEST_CASE("a climb between two fixed levels: an even grade, eased, and the appro
     REQUIRE(h[5] == 36.4f);
     REQUIRE(h[4] == Catch::Approx(36.4f - 0.96f));
 }
+
+// [marks 2026-12-05] The owner: "there are no dirt marks when driving on dirt road". The marks' colour goes by the wear
+// (soil_tracks::mark, track_soil.glsl track_soil_mark), not by the depth a dirt road's packed body leaves (60 %).
+TEST_CASE("tyre tracks in soil: one pass of a car marks the ground clearly, a walker faintly, and it fades over minutes", "[roads][tracks]") {
+    using namespace vibe;
+    const float one_pass = soil_tracks::mark(soil_tracks::soil_depth(1.0f));
+    REQUIRE(one_pass > 0.95f);                                                          // (a car at a driving speed: ~1 a pass)
+    REQUIRE(soil_tracks::mark(soil_tracks::soil_depth(0.73f)) > 0.75f);                // (at walking pace a pass adds 0.73)
+    REQUIRE(soil_tracks::mark(soil_tracks::soil_depth(soil_tracks::kFootPress)) < 0.3f);  // (a walker's path stays faint)
+    REQUIRE(soil_tracks::mark(0.0f) == 0.0f);
+    // the old rule went by the depth after the dirt road's 60 %: one pass gave smoothstep(0.002, 0.016, 0.6 x 1.8 cm) = 0.6,
+    // x 0.24 darkening = 14 % - the mark now gets the full darkening on any soft ground
+    REQUIRE(soil_tracks::mark(0.6f * soil_tracks::soil_depth(1.0f)) < one_pass);
+    // fading slowly: still clearly there after five minutes, a third left after ten, almost gone after half an hour
+    REQUIRE(soil_tracks::mark(soil_tracks::soil_depth(soil_tracks::wear_fade(1.0f, 300.0f))) > 0.6f);
+    const float ten = soil_tracks::mark(soil_tracks::soil_depth(soil_tracks::wear_fade(1.0f, 600.0f)));
+    REQUIRE(ten > 0.3f);
+    REQUIRE(ten < 0.8f);
+    REQUIRE(soil_tracks::mark(soil_tracks::soil_depth(soil_tracks::wear_fade(1.0f, 1800.0f))) < 0.2f);
+    // the grass along the wheel's line is held down while the mark lasts
+    REQUIRE(soil_tracks::grass_down(1.0f) == Catch::Approx(soil_tracks::kGrassDownMax * one_pass));
+    REQUIRE(soil_tracks::grass_down(0.0f) == 0.0f);
+    for (float w = 0.0f; w < soil_tracks::kWearMax; w += 0.25f)
+        REQUIRE(soil_tracks::mark(soil_tracks::soil_depth(w + 0.25f)) >= soil_tracks::mark(soil_tracks::soil_depth(w)));
+}
+
+// [marks 2026-12-05] THE ROOT CAUSE: the wear is stored as a half float and the GPU rounds toward zero when it writes one.
+// A fade of exp(-dt / 600) every frame is under the half float's spacing - each frame took a whole step off, and the
+// ruts were gone in seconds. In steps of soil_tracks::kFadeStepSeconds the stored wear fades as it should.
+#include <cstdint>
+#include <cstring>
+static float half_rtz(float v) {          // (a float as a half float rounded toward zero: 10 bits of mantissa kept)
+    uint32_t b; std::memcpy(&b, &v, 4);
+    b &= ~((1u << 13) - 1u);
+    float r; std::memcpy(&r, &b, 4);
+    return r;
+}
+TEST_CASE("tyre tracks in soil: the fade survives the half float the wear is stored in", "[roads][tracks]") {
+    using namespace vibe;
+    const float dt = 1.0f / 165.0f;
+    float old_w = 1.0f, new_w = 1.0f, acc = 0.0f;
+    float old_gone_at = -1.0f;
+    for (int f = 1; f <= int(120.0f / dt); ++f) {
+        old_w = half_rtz(old_w * std::exp(-dt / soil_tracks::kFadeSeconds));          // (as before: a little every frame)
+        new_w = half_rtz(new_w * soil_tracks::fade_step(acc, dt));                     // (now: in steps)
+        if (old_gone_at < 0.0f && soil_tracks::mark(soil_tracks::soil_depth(old_w)) < 0.2f) old_gone_at = float(f) * dt;
+    }
+    REQUIRE(old_gone_at > 0.0f);
+    REQUIRE(old_gone_at < 20.0f);                                                       // (the owner's "no marks": gone in seconds)
+    REQUIRE(new_w == Catch::Approx(soil_tracks::wear_fade(1.0f, 120.0f)).margin(0.01)); // (two minutes on: as the formula says)
+    // between the steps the factor is exactly one; a step takes about 1 %, far over the half float's spacing at kWearMax
+    float a2 = 0.0f; int steps = 0;
+    for (int f = 0; f < 165 * 60; ++f) { const float k = soil_tracks::fade_step(a2, dt); if (k != 1.0f) { ++steps; REQUIRE(k < 0.9902f); REQUIRE(k > 0.98f); } }
+    REQUIRE(steps >= 9); REQUIRE(steps <= 10);
+    REQUIRE(half_rtz(soil_tracks::kWearMax * 0.99f) < soil_tracks::kWearMax);
+}

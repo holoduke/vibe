@@ -20,6 +20,7 @@
 #include "engine/vk_engine/state/environment.h"
 #include "engine/vk_pipelines.h"
 #include "engine/physics_world.h"
+#include "engine/soil_tracks.h"
 
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -918,12 +919,14 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
     else if (fall > 0.02f) tau = 80.0f / fall;
     const float decay = std::exp(-tdt / tau);
     // (the SOIL's tyre tracks - track_stamp.comp's wear - fade over ten minutes, whatever the weather: terrain_rm_pebbles.glsl track_soil)
-    const float soil_decay = std::exp(-tdt / 600.0f);
+    // [marks 2026-12-05] in steps of 6 s, not a little every frame: the wear is a half float, and a factor of 0.99999 a frame
+    // took a whole step of it off each frame - the ruts were gone in seconds (engine/soil_tracks.h fade_step)
+    const float soil_decay = soil_tracks::fade_step(P.trk_soil_acc, tdt);
     struct { glm::vec4 head, org, flags; glm::vec4 s[2 * PostFxState::kTrkMaxStamps]; } blk{};
     std::vector<glm::vec4> st = stamps;
     // VIBE_TEST_TRACKS=1: a made-up car drives a circle of 4.5 m, 9 m ahead of where the camera
     // looks, and a walker a smaller one - tracks to look at from a held camera.
-    if (std::getenv("VIBE_TEST_TRACKS")) {
+    if (const char* tt3 = std::getenv("VIBE_TEST_TRACKS"); tt3 && std::atoi(tt3) != 3) {      // VIBE_TEST_TRACKS=3: no made-up car; the soil's ruts painted red, magenta where the ground counts as soft (terrain_rm_main_light.glsl)
         const float t = anim_time_;
         glm::vec2 fwd(-current_frame_view_.view[0][2], -current_frame_view_.view[2][2]);
         fwd = glm::dot(fwd, fwd) > 1e-6f ? glm::normalize(fwd) : glm::vec2(0.0f, -1.0f);
@@ -956,7 +959,7 @@ void VulkanEngine::post_fx_tracks(VkCommandBuffer cmd, const std::vector<glm::ve
         vkCmdPipelineBarrier2(cmd, &wd);
     }
     static const char* tt = std::getenv("VIBE_TEST_TRACKS");
-    blk.flags = glm::vec4(tt && std::atoi(tt) == 2 ? 2.0f : 1.0f, soil_decay, 0.0f, 0.0f);
+    blk.flags = glm::vec4(tt && (std::atoi(tt) == 2 || std::atoi(tt) == 3) ? float(std::atoi(tt)) : 1.0f, soil_decay, 0.0f, 0.0f);
     vkCmdUpdateBuffer(cmd, P.trk_buf, 0, 48 + size_t(n) * 32, &blk);
     {
         VkMemoryBarrier2 ub{ VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr,

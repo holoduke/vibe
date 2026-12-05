@@ -826,14 +826,17 @@
     // the normal (close by), and darker - packed and smoothed, the grass in it crushed to earth -, the rim beside it
     // loose and paler. They build up where many wheels have run (the wear) and fade over minutes. Drawn only: no car
     // feels them (soil_tracks.h).
+    float trk_soft_dbg = -1.0;     // (VIBE_TEST_TRACKS=3: how soft the ground was taken to be, below)
     if (pfx_trk.d.trk_on > 0.5 && t < 60.0 && !(scene.water_params.x > 0.5 && pos.y < scene.water_params.y + 0.02)) {
         vec2 ts = track_soil(pos.xz);
         if (ts.x + ts.y > 0.0008) {
             float soft = (1.0 - hw_pave) * smoothstep(0.62, 0.85, nor.y) * (1.0 - smoothstep(0.08, 0.45, g_snow));
+            float soft_c = 0.0;     // [marks 2026-12-05] how much of the ground here can be MARKED at all (the colour): not asphalt, paving, steep or snow
             if (soft > 0.01) {
                 vec2 ruv, rdir;
                 vec2 rw = roadWeights(pos.xz, ruv, rdir);
                 soft *= 1.0 - clamp(rw.x + rw.y, 0.0, 1.0);
+                soft_c = soft;
                 // (a dirt road's packed body: by its width class, as the ground's material knows it - hw_dirt)
                 if (rm_hw_in(pos.xz)) {
                     vec2 dh = rm_hw_dh(pos.xz);
@@ -843,12 +846,19 @@
                 }
                 soft *= 1.0 + 0.6 * smoothstep(0.1, 0.6, wx_puddle());
             }
+            trk_soft_dbg = soft;
             if (soft > 0.01) {
                 float dep = ts.x * soft, rim = ts.y * soft;
-                float pk = smoothstep(0.002, 0.016, dep);
-                // (packed: darker and browner - the grass's green crushed into the earth; the rim's loose crumbs paler)
+                // [marks 2026-12-05] (the owner: "there are no dirt marks when driving on dirt road".) The colour goes by the WEAR
+                // (how often wheels ran here) and the ground's softness for marking - NOT by the rut's depth: a dirt road's packed
+                // body takes 60 % of the depth, and one pass of a car (1.8 cm x 0.6) then only darkened it by some 13 % - nothing
+                // from the driving view. One pass of a car now marks it at 0.8 - 1 of the full darkening; it fades with the
+                // wear (600 s; track_soil.glsl track_soil_mark = soil_tracks.h mark, tested).
+                float pk = track_soil_mark(ts.x) * clamp(soft_c, 0.0, 1.0);
+                // (packed: darker and browner - the grass's green crushed into the earth, a dirt road's loose top pressed smooth
+                //  and damp; the rim's loose crumbs paler)
                 float lum = dot(mate, vec3(0.30, 0.55, 0.15));
-                mate = mix(mate, lum * vec3(1.12, 0.94, 0.72), 0.45 * pk) * (1.0 - 0.24 * pk);
+                mate = mix(mate, lum * vec3(1.05, 0.92, 0.74), 0.55 * pk) * (1.0 - 0.40 * pk);
                 mate *= 1.0 + 1.8 * clamp(rim * 30.0, 0.0, 0.12);
                 if (GND_SSDM && t < kSsdmReach && g_gnd_ssdm_h > 0.0) g_gnd_ssdm_h = max(g_gnd_ssdm_h - dep + 0.5 * rim, 0.006 * kGndSsdmMax);
                 if (t < 30.0) {
@@ -862,7 +872,9 @@
         }
     }
     // (VIBE_TEST_TRACKS=2: the tracks' depth red, their rim blue - post_fx.cpp)
-    if (pfx_trk.d.trk_on > 1.5) {
+    if (pfx_trk.d.trk_on > 2.5) {      // (VIBE_TEST_TRACKS=3: the soil's rut red, magenta where the ground was taken as soft - post_fx.cpp)
+        mate = mix(mate, vec3(0.9, 0.0, clamp(trk_soft_dbg, 0.0, 1.0)), clamp(track_soil(pos.xz).x * 60.0, 0.0, 1.0));
+    } else if (pfx_trk.d.trk_on > 1.5) {
         vec2 trd = track_dr(pos.xz);
         mate = mix(mate, vec3(0.8, 0.0, 0.0), clamp(trd.x * 20.0, 0.0, 1.0));
         mate = mix(mate, vec3(0.0, 0.0, 0.8), clamp(trd.y * 60.0, 0.0, 1.0));
