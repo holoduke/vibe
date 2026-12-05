@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-906 hooks.
+909 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -54,6 +54,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_CAR_CRUSH` | `engine/cage_car.cpp` |  | The car in a hit: crush, kerbs, walls (2026-12-04) |
 | `VIBE_CAR_FOV_BOOST` | `engine/vk_engine/jeep.cpp` |  | Cars, 2026-11-27: burnout, speed in the view, the seat view, the chase view in a roll, handling, NPC cars on the ground, snow, head lights by day |
 | `VIBE_CAR_FOV_SPEED` | `engine/vk_engine/jeep.cpp` |  | Cars, 2026-11-27: burnout, speed in the view, the seat view, the chase view in a roll, handling, NPC cars on the ground, snow, head lights by day |
+| `VIBE_CAR_LANDING` | `engine/car_landing.h` | 0: the landing rule off - every body contact a blow at its speed, the speed lost a crash, the arms bent from 7 m/s | Landings: what a jump costs (2026-12-05) |
 | `VIBE_CAR_OFFROAD` | `engine/vk_engine/jeep.cpp` |  | Cars: off-road springs, grip by the ground; damage - scratches, pieces that come off, dents (2026-11-27) |
 | `VIBE_CAR_PIVOT` | `engine/cage_car.cpp` | VIBE_CAR_PIVOT=0: a kerb stops the wheel's foot sideways only (the car turned about its middle and hopped, as before 2026-12-04 round 3) | The car in a hit: crush, kerbs, walls (2026-12-04) |
 | `VIBE_CAR_SHOVE` | `engine/cage_car.cpp` |  | The car in a hit: crush, kerbs, walls (2026-12-04) |
@@ -198,6 +199,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_LOG_JEEP_NET` | `engine/vk_engine/jeep.cpp` |  | Cars: drawn between physics steps, and on the network (2026-11-23, night) |
 | `VIBE_LOG_JET_MIX` | `engine/vk_engine/vehicles/pilot.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_LAMPS` | `engine/vk_engine/car_lamps.cpp`, `engine/vk_engine/core/descriptors.cpp`, `engine/vk_engine/fx.cpp` +1 | VIBE_LOG_LAMPS=1: where they stand and which way the road runs there - for test views | Cars: the dial, turbo, a passenger, street lamps (2026-11-23, night 2) |
+| `VIBE_LOG_LANDING` | `engine/vk_engine/car_damage.cpp` | every landing of the driven car: how fast it met the ground, what the body met and what was dealt (car_landing.h) | Landings: what a jump costs (2026-12-05) |
 | `VIBE_LOG_LANDMARKS` | `engine/vk_engine/places/landmarks.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_LOG_LANE` | `engine/vk_engine/places/lane_edge.cpp` |  | The lane's dry-stone wall and the river's plants (2026-11-25, late) |
 | `VIBE_LOG_LENS` | `engine/vk_engine/render/lens_fx.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
@@ -804,6 +806,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_TEST_KNOCK` | `engine/vk_engine/places/roadside_break.cpp` | VIBE_TEST_KNOCK=<frame>[,<km/h>]: the nearest lamp and sign knocked over as by a car (a still test) | What breaks beside the road: signs, lamps, posts, the track's boards and bales (2026-12-04) |
 | `VIBE_TEST_LAMPS` | `engine/vk_engine/car_lamps.cpp` |  | World sound and live engines (2026-11-30) |
 | `VIBE_TEST_LAMP_STILL` | `engine/vk_engine/render/lights.cpp` |  | Post effects after the reference game (2026-11-26) |
+| `VIBE_TEST_LAND` | `engine/vk_engine/car_damage.cpp` | <frame>,<what>,<km/h>[;<what>,<km/h>...]: the driven car off the race track's kicker / table, or dropped (drop<h>, nose<h>), its landing logged | Landings: what a jump costs (2026-12-05) |
 | `VIBE_TEST_LIGHTNING` | `engine/vk_engine/render/environment.cpp` | VIBE_TEST_LIGHTNING=1: a strike every ~0.7 s, 500 m straight ahead (captures). | Working on it |
 | `VIBE_TEST_LOADER_HOLD` | `engine/vk_engine/loader_screen.cpp` |  | The loading screen (2026-12-03) |
 | `VIBE_TEST_LOOK_CAM` | `engine/vk_engine/npc_world.cpp` | VIBE_TEST_LOOK_CAM=1: everybody near keeps looking at the camera (eye and face captures) | People who look like people; what people carry (2026-11-27) |

@@ -194,7 +194,9 @@ float toe(const Cage& c, glm::vec3 wheel);
 
 // A HARD LANDING (2026-12-03): the car's fall was stopped by `dv` m/s within a step with wheels `mask` (bit w) on
 // the ground - over car_deform::kLandingKnock those wheels' arms bend (camber, a little toe). True: it changed.
-bool landing(State& s, float dv, unsigned mask, float toughness = 1.0f);
+// `hp_per_ms` (2026-12-05, the landing rule: car_landing.h): those wheels also lose that many hit points per m/s over
+// kLandingKnock (over the toughness; a wheel keeps a quarter of its strength at least - a landing does not tear it off).
+bool landing(State& s, float dv, unsigned mask, float toughness = 1.0f, float hp_per_ms = 0.0f);
 
 // ---- the wire (one car's damage; protocol 15, Session::send_car_damage; format 4 adds flat, burn, exploded;
 //      format 5, 2026-12-03: a mark's dent in 2 mm steps and its seed, the wheels' alignment - 8 bytes more)

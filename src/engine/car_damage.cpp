@@ -796,11 +796,15 @@ ShotOut shot(State& s, const Pieces& pc, glm::vec3 p, glm::vec3 dir, float tough
 
 namespace vibe::car_damage {
 
-bool landing(State& s, float dv, unsigned mask, float toughness) {
+bool landing(State& s, float dv, unsigned mask, float toughness, float hp_per_ms) {
     bool changed = false;
     for (int w = 0; w < 4; ++w)
         if ((mask & (1u << w)) && !(s.lost & (1u << (kWheelBit + w))) &&
-            car_deform::knock_landing(s.align[w], (w & 1) == 0, dv, toughness, uint8_t(s.gen * 31u + unsigned(w)))) changed = true;
+            car_deform::knock_landing(s.align[w], (w & 1) == 0, dv, toughness, uint8_t(s.gen * 31u + unsigned(w)))) {
+            changed = true;
+            // (2026-12-05, car_landing.h: the wheel loses strength by the knock too - never to nothing in one landing)
+            if (hp_per_ms > 0.0f) s.wheel_hp[w] = std::max(std::min(s.wheel_hp[w], 0.25f * kWheelHp), s.wheel_hp[w] - (dv - car_deform::kLandingKnock) * hp_per_ms / std::max(toughness, 0.2f));
+        }
     if (changed) ++s.gen;
     return changed;
 }

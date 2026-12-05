@@ -59,6 +59,7 @@ add_executable(vibe_tests
     test_cage_car.cpp
     test_tyre_brush.cpp
     test_car_hits.cpp
+    test_car_landing.cpp
     test_banger.cpp
     test_car_compare.cpp
     test_cage_crash.cpp

@@ -26,6 +26,8 @@
 #include "engine/vk_engine/state/jeep.h"
 #include "engine/car_damage.h"
 #include "engine/car_engine.h"
+#include "engine/car_landing.h"
+#include "engine/race_track.h"
 #include "engine/audio.h"
 #include "engine/crash_synth.h"
 #include "engine/world_sound.h"
@@ -51,6 +53,8 @@ using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 bool g_log() { static const bool b = std::getenv("VIBE_LOG_CAR_DAMAGE") != nullptr; return b; }
 bool g_off() { static const bool b = std::getenv("VIBE_NO_CAR_DAMAGE") != nullptr; return b; }
+bool land_test() { static const bool b = std::getenv("VIBE_TEST_LAND") != nullptr; return b; }      // <frame>,<what>,<km/h>[;<what>,<km/h>...]: the driven car off the race track's kicker / table, or dropped (drop<h>, nose<h>), its landing logged
+bool land_log() { static const bool b = std::getenv("VIBE_LOG_LANDING") || land_test(); return b; }      // every landing of the driven car: how fast it met the ground, what the body met and what was dealt (car_landing.h)
 int first_bit(unsigned v) { for (int i = 0; i < 16; ++i) if (v & (1u << i)) return i; return 0; }
 const glm::mat4 kHidden = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -20000.0f, 0.0f));
 }  // namespace
@@ -410,10 +414,27 @@ void VulkanEngine::car_damage_tick(float dt) {
             const glm::mat4 keep = J.st.body;
             J.st.body = vs.body;                      // (the contacts are of the last step: the body as it is there)
             const PhysicsWorld::VehicleContact* scrape = nullptr;
+            // LANDINGS (2026-12-05, engine/car_landing.h): what the body meets is weighed by where and which way - the floor
+            // set down on the ground (low, from below in the car's frame) only scrapes up to the rule's speed and past it is
+            // dealt the energy beyond; a nose, a tail, a side, the roof as before. VIBE_CAR_LANDING=0: every contact a blow.
+            static const car_landing::Rule land_rule = car_landing::rule_from_env();
+            const glm::mat3 Rt = glm::transpose(glm::mat3(vs.body));
+            const glm::vec3 org(vs.body[3]);
+            const auto mit = X.models.find(J.dir);
+            const glm::vec3 slo = mit != X.models.end() ? mit->second->shape.lo : glm::vec3(-0.9f, 0.2f, -2.2f);
+            const glm::vec3 shi = mit != X.models.end() ? mit->second->shape.hi : glm::vec3(0.9f, 1.4f, 2.2f);
             for (const auto& c : X.contacts) {
                 // (a blow between two cars is cars_collide's to deal, both sides, by the speed they met
                 //  at: what the physics sees is what is left after that blow's push - jeep.cpp)
-                if (c.fresh && c.closing > 1.0f && !c.other_car) X.hit(J, c.point, c.normal, c.closing, c.slide, "struck");
+                if (c.fresh && c.closing > 1.0f && !c.other_car) {
+                    const car_landing::Blow b = car_landing::body_blow(land_rule, Rt * -c.normal, Rt * (c.point - org), c.closing, c.slide, slo, shi);
+                    if (land_log())
+                        log::infof("[landing] %s: the body met something at (%.2f, %.2f, %.2f) of the car, from (%.2f, %.2f, %.2f), %.1f m/s in, %.1f along -> dealt %.1f m/s%s", J.dir.c_str(),
+                                   double((Rt * (c.point - org)).x), double((Rt * (c.point - org)).y), double((Rt * (c.point - org)).z), double((Rt * -c.normal).x), double((Rt * -c.normal).y), double((Rt * -c.normal).z),
+                                   double(c.closing), double(c.slide), double(b.closing), b.floor ? " (the floor)" : "");
+                    if (b.closing > 1.0f) X.hit(J, c.point, c.normal, b.closing, b.slide, b.floor ? "struck from below" : "struck");
+                    else if (c.slide > 1.2f && (!scrape || c.slide > scrape->slide)) scrape = &c;
+                }
                 else if (c.slide > 1.2f && (!scrape || c.slide > scrape->slide)) scrape = &c;
             }
             if (auto* C = X.car(J, false)) C->scrape_t -= dt;
@@ -424,9 +445,12 @@ void VulkanEngine::car_damage_tick(float dt) {
             // body's outline faces what stopped it, at the speed the car went toward it. Not when a contact told
             // of it, not within 0.3 s of a blow dealt (one crash is several frames; a blow between two cars is
             // cars_collide's, which sets struck_t), not from below (a landing on the wheels: below).
+            // (2026-12-05, car_landing.h ground_stop: nor when nothing standing was touched - only the ground or nothing:
+            //  the tyres gripping and the floor dragging on a landing lose 2 - 4 m/s in a frame, and were dealt as a head-on
+            //  blow at the car's whole speed)
             {
-                bool told = false;
-                for (const auto& c : X.contacts) if (c.fresh && (c.closing > 2.0f || c.other_car)) told = true;
+                bool told = false, standing = false;
+                for (const auto& c : X.contacts) { if (c.fresh && (c.closing > 2.0f || c.other_car)) told = true; if (c.other_car || car_landing::standing_push(-c.normal)) standing = true; }
                 X.struck_t = told ? 0.3f : X.struck_t - dt;
                 if (X.blow_skip > 0) { --X.blow_skip; X.blow_car = nullptr; }      // (a test threw the car: that is no blow)
                 if (X.blow_car == &J && X.struck_t <= 0.0f && dt > 0.0f) {
@@ -436,7 +460,7 @@ void VulkanEngine::car_damage_tick(float dt) {
                         const glm::vec3 from = -dv / lost;                            // (toward what it struck)
                         const float closing = glm::dot(X.blow_v, from);
                         const glm::vec3 lf = glm::transpose(glm::mat3(vs.body)) * from;
-                        if (closing > 2.5f && lf.y > -0.6f) {
+                        if (closing > 2.5f && lf.y > -0.6f && !car_landing::ground_stop(land_rule, standing)) {
                             float hx, z0, z1; J.body_box(hx, z0, z1);
                             glm::vec3 lp;
                             if (lf.y > 0.6f) {                                        // (on its roof)
@@ -472,7 +496,8 @@ void VulkanEngine::car_damage_tick(float dt) {
             }
             // A HARD LANDING (2026-12-03, car_damage::landing): after a quarter second in the air, the speed the car
             // meets the ground at - across the ground: a landing down a slope is a soft one - bends the arms of the
-            // wheels that take it (they lean in, the car pulls). From 7 m/s: a drop of two metres.
+            // wheels that take it (they lean in, the car pulls). From 7 m/s: a drop of two metres. (2026-12-05: from
+            // car_landing.h's arm_free, 8.5 m/s - a drop of about four metres: the springs, stops and tyres take the rest)
             {
                 unsigned mask = 0;
                 for (int w = 0; w < 4; ++w) if (vs.wheel_contact[w]) mask |= 1u << w;
@@ -482,9 +507,12 @@ void VulkanEngine::car_damage_tick(float dt) {
                         const glm::vec3 o(vs.body[3]);
                         const float g0 = car_ground(o.x, o.z);
                         const glm::vec3 gn = glm::normalize(glm::vec3(g0 - car_ground(o.x + 1.5f, o.z), 1.5f, g0 - car_ground(o.x, o.z + 1.5f)));
-                        const float vn = -glm::dot(X.air_v, gn);
+                        const float vn0 = -glm::dot(X.air_v, gn);
+                        const float vn = car_landing::wheel_knock(land_rule, vn0, car_deform::kLandingKnock);      // (what the springs, stops and tyres did not take: car_landing.h)
+                        if (land_log()) log::infof("[landing] %s: down on %u wheel(s) after %.2f s in the air, %.1f m/s into the ground (%.1f straight down, %.1f along it) -> the arms take %.1f m/s", J.dir.c_str(),
+                                                   unsigned((mask & 1) + ((mask >> 1) & 1) + ((mask >> 2) & 1) + ((mask >> 3) & 1)), double(X.air_t), double(vn0), double(-X.air_v.y), double(glm::length(X.air_v + gn * vn0)), double(vn));
                         if (vn > car_deform::kLandingKnock)
-                            if (auto* C = X.car(J, true); C && car_damage::landing(C->st, vn, mask, C->model->toughness)) {
+                            if (auto* C = X.car(J, true); C && car_damage::landing(C->st, vn, mask, C->model->toughness, land_rule.on ? land_rule.arm_hp : 0.0f)) {
                                 ++C->changes;
                                 if (X.bangs.size() < 32) X.bangs.push_back({ o, vn, 0.0f });
                                 if (g_log()) log::infof("[car damage] %s: a hard landing at %.1f m/s after %.2f s in the air: camber %+.1f %+.1f %+.1f %+.1f deg", J.dir.c_str(), double(vn), double(X.air_t),
@@ -585,6 +613,118 @@ void VulkanEngine::car_damage_tick(float dt) {
                 X.hit(*J, p, out, 22.0f, 0.0f, "test blow at a wheel");
                 log::infof("[car damage] test: a blow at wheel %d of %s", w, J->dir.c_str());
             }
+    }
+    // VIBE_TEST_LAND=<frame>,<what>,<km/h>[;<what>,<km/h> ...] (with VIBE_TEST_JEEP=0 for a driver and VIBE_TEST_CAR=<n>
+    // for the car): the simulated car, as new, driven at <km/h> off <what> - `kicker` / `table` (the race track's kicker
+    // and tabletop, from 40 m before the lip), `drop<h>` (lifted <h> m at speed on the track's start straight: a fall onto
+    // the flat with its wheels turning) or `nose<h>` (the same, pitched nose down 40 degrees). Each ends with a
+    // "[landing] test result" line - take-off, fall, speed into the ground, what the body and the wheels took.
+    if (static const char* tl = std::getenv("VIBE_TEST_LAND"); tl && jeep_ && jeep_->spawned && jeep_->posed && physics_->vehicle_exists()) {
+        struct T { int stage = 0, start = 0; const char* next = nullptr; std::string what; float kmh = 60.0f, h = 0.0f; bool nose = false;
+                   glm::vec3 from{0.0f}, dir{0.0f}, lip{0.0f}; float t = 0.0f, air = 0.0f, y0 = 0.0f, top = 0.0f, v_off = 0.0f, land_t = -1.0f, vn = 0.0f, vd = 0.0f, lifted = 0.0f; glm::vec3 v_prev{0.0f}, v_last{0.0f}; bool off = false; };
+        static T S;
+        JeepState& J = *jeep_;
+        PhysicsWorld::VehicleState vs;
+        const bool have = physics_->vehicle_state(vs);
+        if (S.stage == 0 && !S.next) { S.next = tl; S.start = std::atoi(tl); const char* c = std::strchr(tl, ','); S.next = c ? c + 1 : nullptr; if (!S.next) S.stage = 9; }
+        const int stage0 = S.stage;      // (put this frame: its state is read next frame)
+        if (S.stage == 0 && int(frame_number_) >= S.start && S.next && have) {
+            const char* semi = std::strchr(S.next, ';');
+            const std::string item(S.next, semi ? size_t(semi - S.next) : std::strlen(S.next));
+            S.next = semi ? semi + 1 : nullptr;
+            const size_t comma = item.find(',');
+            S.what = item.substr(0, comma); S.kmh = comma == std::string::npos ? 60.0f : float(std::atof(item.c_str() + comma + 1));
+            S.nose = S.what.rfind("nose", 0) == 0; S.h = (S.what.rfind("drop", 0) == 0 || S.nose) ? float(std::atof(S.what.c_str() + 4)) : 0.0f;
+            const race_track::Track* tr = race_track::home();
+            bool ok = tr != nullptr;
+            float s_go = 0.0f;
+            if (ok && (S.what == "kicker" || S.what == "table")) {
+                ok = false;
+                for (const race_track::Lip& L : race_track::lips(*tr))
+                    if ((S.what == "kicker") == (L.kind == race_track::Feature::Jump)) { glm::vec2 d2; S.lip = race_track::at(*tr, L.s, &d2); S.dir = glm::normalize(glm::vec3(d2.x, 0.0f, d2.y)); s_go = -1.0f; ok = true; break; }
+            } else if (ok) {      // (the start straight: from the pole slot along the line)
+                const auto slots = race_track::grid_slots(*tr);
+                race_track::Near nr;
+                ok = !slots.empty() && race_track::nearest(*tr, slots[0].p.x, slots[0].p.z, 30.0f, nr);
+                s_go = nr.s; S.lip = glm::vec3(1e9f);
+            }
+            if (ok) {
+                glm::vec2 d2; glm::vec3 p = S.lip - S.dir * 40.0f;      // (a jump: 40 m before its lip on the line through it, the way it is driven)
+                if (s_go >= 0.0f) { p = race_track::at(*tr, s_go, &d2); S.dir = glm::normalize(glm::vec3(d2.x, 0.0f, d2.y)); }
+                S.from = p;
+                car_damage_reset(J);
+                if (auto* C = X.car(J, false)) { std::vector<float> rest; for (const auto& b : C->model->cage.beams) rest.push_back(b.rest); physics_->vehicle_set_cage_shape(rest, C->model->cage.rest); C->engine = 1.0f; }
+                physics_->vehicle_teleport(glm::vec3(p.x, car_ground(p.x, p.z) + 0.6f, p.z), std::atan2(-S.dir.x, -S.dir.z));
+                physics_->vehicle_state(J.st);
+                J.body_prev = J.st.body; J.patch_valid = false; J.patch_centre = glm::vec2(1e9f); J.obst_centre = glm::vec2(1e9f);
+                X.blow_skip = 3; X.air_t = 0.0f;
+                S.t = 0.0f; S.air = 0.0f; S.off = false; S.land_t = -1.0f; S.vn = S.vd = 0.0f; S.top = -1e9f; S.lifted = 0.0f;
+                S.stage = 1;
+                log::infof("[landing] test: %s (%.0f kg) put on the race track %.0f m before %s, driven at %.0f km/h", J.dir.c_str(), double(J.tune.mass), 40.0, S.what.c_str(), double(S.kmh));
+            } else { log::infof("[landing] test: no race track here for %s", S.what.c_str()); S.stage = S.next ? 0 : 9; }
+        }
+        if (stage0 >= 1 && S.stage <= 3 && have) {
+            S.t += dt;
+            const glm::vec3 p(vs.body[3]);
+            const float v = glm::dot(vs.velocity, S.dir), gone = glm::dot(p - S.from, S.dir);
+            bool down = false;
+            for (bool b : vs.wheel_contact) down = down || b;
+            if (S.stage == 1) {
+                const float to_lip = S.h > 0.0f ? 1e9f : glm::dot(S.lip - p, S.dir);
+                if (to_lip > 1.0f && v < S.kmh / 3.6f) physics_->vehicle_push(S.dir * (J.tune.mass * std::min(S.kmh / 3.6f - v, 3.0f)));
+                if (S.h > 0.0f && gone > 40.0f && v > S.kmh / 3.6f - 1.0f) {      // (the fall: lifted with its speed and its wheels' spin)
+                    physics_->vehicle_shift(glm::vec3(0.0f, S.h, 0.0f));
+                    if (S.nose) {
+                        const float I = J.tune.mass * (4.5f * 4.5f + 1.4f * 1.4f) / 12.0f * 1.3f;
+                        const glm::vec3 right = glm::normalize(glm::vec3(vs.body[0]));
+                        physics_->vehicle_angular_impulse(right * (-I * glm::radians(40.0f) / 0.5f));
+                    }
+                    X.blow_skip = 3;
+                    S.lifted = S.h;
+                    S.stage = 2;
+                }
+                if (S.h <= 0.0f && to_lip < 0.0f) S.stage = 2;
+                if (S.t > 30.0f) { log::infof("[landing] test: %s never reached the lip", S.what.c_str()); S.stage = 4; }
+            }
+            if (S.stage == 2) {      // (off: in the air until a wheel or the body is down again)
+                if (!down) {
+                    if (!S.off) { S.off = true; S.v_off = glm::length(vs.velocity); S.y0 = p.y; }
+                    S.air += dt; S.top = std::max(S.top, p.y);
+                    S.v_prev = vs.velocity;
+                } else if (S.off && S.air > 0.15f) {
+                    const float g0 = car_ground(p.x, p.z);
+                    const glm::vec3 gn = glm::normalize(glm::vec3(g0 - car_ground(p.x + 1.5f, p.z), 1.5f, g0 - car_ground(p.x, p.z + 1.5f)));
+                    S.vn = -glm::dot(S.v_prev, gn); S.vd = -S.v_prev.y;
+                    log::infof("[landing] test: %s down after %.2f s in the air: %.1f m/s into the ground (%.1f straight down), fell %.2f m from the lip (%.2f m from the top)", S.what.c_str(), double(S.air), double(S.vn), double(S.vd), double(S.y0 - p.y), double(std::max(S.top, S.y0) - p.y));
+                    S.stage = 3; S.land_t = 0.0f;
+                }
+                if (S.t > 40.0f) S.stage = 4;
+            }
+            if (S.stage >= 2 && S.stage <= 3 && S.off) {      // (every sudden change of its speed after the lip, in the car's frame: what stopped it)
+                const glm::vec3 dv = vs.velocity - S.v_last;
+                if (glm::length(dv) > 1.5f) { const glm::vec3 l = glm::transpose(glm::mat3(vs.body)) * dv; log::infof("[landing] test:   %.2f s after the lip: %.1f m/s lost in a frame, toward (%.2f, %.2f, %.2f) of the car (+y its roof, -z its nose); up %.2f", double(S.air + std::max(S.land_t, 0.0f)), double(glm::length(dv)), double(l.x), double(l.y), double(l.z), double(vs.body[1].y)); }
+            }
+            S.v_last = vs.velocity;
+            if (S.stage == 3 && (S.land_t += dt) > 1.5f) S.stage = 4;
+            if (S.stage == 4) {
+                auto* C = X.car(J, false);
+                std::string pieces;
+                float camber = 0.0f, wheels = 0.0f;
+                if (C) {
+                    for (int k = 1; k < car_damage::kPieces; ++k) {
+                        if (!C->model->pieces.has[k] || C->st.hp[k] >= car_damage::piece_hp(k) - 0.01f) continue;
+                        char b[48]; std::snprintf(b, sizeof(b), " %s %.0f%%%s", car_damage::piece_name(k), double(100.0f * C->st.hp[k] / car_damage::piece_hp(k)), (C->st.lost >> k) & 1 ? " OFF" : "");
+                        pieces += b;
+                    }
+                    for (int w = 0; w < 4; ++w) { camber = std::max(camber, std::abs(glm::degrees(C->st.align[w].camber))); wheels += 1.0f - C->st.wheel_hp[w] / car_damage::kWheelHp; }
+                }
+                log::infof("[landing] test result: %s at %.0f km/h (%s): take-off %.1f m/s, %.2f s in the air, %.1f m/s into the ground (%.1f down); pieces:%s; wheels' strength lost %.0f %%, camber %.1f deg; cage bent %.2f m; engine %.0f %%",
+                           S.what.c_str(), double(S.kmh), J.dir.c_str(), double(S.v_off), double(S.air), double(S.vn), double(S.vd), pieces.empty() ? " none" : pieces.c_str(), double(100.0f * wheels), double(camber),
+                           C ? double(car_damage::max_displacement(C->st.cage)) : 0.0, double(100.0f * car_engine_health(J)));
+                S.stage = S.next ? 0 : 9;
+                S.start = int(frame_number_) + 60;
+            }
+        }
     }
     car_deform_tests();                    // (VIBE_TEST_CAR_WALL / _NPC_HIT / _BLAST: the crumple field, below)
     // ---- 2. the network: what other machines say of their cars
