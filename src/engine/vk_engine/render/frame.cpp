@@ -425,7 +425,14 @@ void VulkanEngine::begin_frame_commands(FrameData& frame, uint32_t gpu_query_slo
     // The depth pyramids the culls test against (shaders/hiz_test.glsl): last frame's depth, then
     // this frame's patch terrain - drawn here, before the culls (terrain_patches_early).
     { CPU_SCOPE("+occlusion"); occlusion_begin(frame.command_buffer); terrain_patches_early(frame.command_buffer); prof_mark(frame.command_buffer, "occl_pyramids"); }
-    { CPU_SCOPE("+veg-cull"); cull_vegetation(frame.command_buffer); prof_mark(frame.command_buffer, "cull_veg"); cull_clusters(frame.command_buffer); prof_mark(frame.command_buffer, "cull_clusters"); cull_plants(frame.command_buffer); prof_mark(frame.command_buffer, "cull_plants"); part_imp_frame(frame.command_buffer); cull_static_clusters(frame.command_buffer); cull_mesh_parts(frame.command_buffer); prof_mark(frame.command_buffer, "cull_parts"); cull_characters(frame.command_buffer); }
+    { CPU_SCOPE("+veg-cull");      // (by step: +vc-*, 2026-12-05 - 11 - 15 ms frames in a low flight)
+      { CPU_SCOPE("+vc-veg"); cull_vegetation(frame.command_buffer); } prof_mark(frame.command_buffer, "cull_veg");
+      { CPU_SCOPE("+vc-clusters"); cull_clusters(frame.command_buffer); } prof_mark(frame.command_buffer, "cull_clusters");
+      { CPU_SCOPE("+vc-plants"); cull_plants(frame.command_buffer); } prof_mark(frame.command_buffer, "cull_plants");
+      { CPU_SCOPE("+vc-partimp"); part_imp_frame(frame.command_buffer); }
+      { CPU_SCOPE("+vc-static"); cull_static_clusters(frame.command_buffer); }
+      { CPU_SCOPE("+vc-parts"); cull_mesh_parts(frame.command_buffer); } prof_mark(frame.command_buffer, "cull_parts");
+      { CPU_SCOPE("+vc-chars"); cull_characters(frame.command_buffer); } }
     { CPU_SCOPE("+tex-stream"); tex_stream_tick(); }        // (texture levels by need: tex_stream_gpu.cpp)
     prof_mark(frame.command_buffer, "cull");
 

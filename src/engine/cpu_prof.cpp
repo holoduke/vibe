@@ -101,7 +101,7 @@ void end_frame() {
         // screen: fence-wait, acquire, present, screenshot; not a worker's "...-job") took that long is listed
         // too, whatever the whole frame took - on a machine whose GPU is busy with something else every frame
         // is slow and the hitch rule above no longer picks out the frame thread's own stalls (2026-12-05).
-        static const double stall_ms = [] { const char* e = std::getenv("VIBE_LOG_CPU_STALL"); return e ? std::atof(e) : 0.0; }();
+        static const double stall_ms = [] { const char* e = std::getenv("VIBE_LOG_CPU_STALL"); return e ? std::atof(e) : 0.0; }();   // VIBE_LOG_CPU_STALL=<ms>: list a frame whose one frame-thread section took that long (GPU waits and workers not counted)
         if (stall_ms > 0.0 && !hitch) {
             for (int i = 0; i < n && !hitch; ++i) {
                 const char* nm = g_sections[i].name;

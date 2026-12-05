@@ -18,6 +18,7 @@
 #include "engine/vk_pipelines.h"
 #include "engine/vk_initializers.h"
 #include "engine/log.h"
+#include "engine/cpu_prof.h"
 #include "engine/terrain.h"
 
 #include <algorithm>
@@ -347,8 +348,34 @@ void VulkanEngine::destroy_plant_gpu() {
 void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
     pg_->drawn = false;
     if (!pg_->pipeline || !pg_->hiz_bound || (pg_->total == 0 && !pg_->tuft_pipeline) || !pg_->spec_mapped) return;
-    upload_tuft_ground(false);       // (a crater has changed where long grass may grow)
+    { CPU_SCOPE("+pl-upload");
+    // A crater has changed where long grass may grow: the rules picture again, copied in this frame's command buffer
+    // (2026-12-05: upload_tuft_ground's blocking one-time submit of 4 MB was a 10 - 13 ms frame each time a bomb fell -
+    // a low flight past the airfield). The staging buffer is freed when the frame slot has cycled (retire_buffer).
+    // VIBE_TUFT_SYNC_UPLOAD=1: the blocking upload, as before (to compare).
+    static const bool sync_upload = std::getenv("VIBE_TUFT_SYNC_UPLOAD") != nullptr;
+    if (sync_upload || pg_->tuft_gen == 0) upload_tuft_ground(false);      // (gen 0: never uploaded yet - the old path, as before)
+    else if (pg_->tuft_img && !scatter_.tuft_rules.empty() && pg_->tuft_gen != scatter_.tuft_cap_gen) {
+        const uint32_t N = uint32_t(ScatterSet::kTuftCapN);
+        const VkDeviceSize bytes = VkDeviceSize(scatter_.tuft_rules.size());
+        VmaAllocation sa = nullptr;
+        void* mp = nullptr;
+        VkBuffer stage = pg_buffer(allocator_, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, sa, &mp);
+        if (mp) {
+            std::memcpy(mp, scatter_.tuft_rules.data(), size_t(bytes));
+            vmaFlushAllocation(allocator_, sa, 0, VK_WHOLE_SIZE);
+            vkinit::transition_image(cmd, pg_->tuft_img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkBufferImageCopy r{};
+            r.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+            r.imageExtent = { N, N, 1 };
+            vkCmdCopyBufferToImage(cmd, stage, pg_->tuft_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+            vkinit::transition_image(cmd, pg_->tuft_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            pg_->tuft_gen = scatter_.tuft_cap_gen;
+        }
+        retire_buffer(stage, sa);
+    }
     write_tuft_ground_bindings();    // (the height map or the lawn's mask has been made anew)
+    }
     const FrameView& fv = current_frame_view_;
     static const bool tufts_off = std::getenv("VIBE_NO_TUFTS") != nullptr;
     const bool place = pg_->tuft_pipeline && pg_->ground_view && !tufts_off && globe::current().home;      // (bound: the height map and the lawn mask exist)
@@ -431,6 +458,7 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
         const glm::vec2 sea_org = glm::vec2(std::floor(fv.eye_pos.x / kSeaStep) - float(kSeaN / 2 - 1), std::floor(fv.eye_pos.z / kSeaStep) - float(kSeaN / 2 - 1)) * kSeaStep;
         pg_->sea_near = false;
         if (place) {
+            CPU_SCOPE("+pl-sea");
             if (pg_->sea_cache.size() != 32u * 32u) pg_->sea_cache.assign(32u * 32u, glm::vec4(1e9f, 1e9f, 0.0f, 0.0f));
             int fresh = 0;
             for (int j = 0; j < kSeaN; ++j)
