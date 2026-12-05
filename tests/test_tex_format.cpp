@@ -149,6 +149,31 @@ TEST_CASE("texformat: sizes of the block formats", "[texformat]") {
     CHECK(texpack::mip_offset(64, 64, 2, texpack::kFormatBC4) == (256u + 64u) * 8u);
 }
 
+TEST_CASE("texformat: a normal map with its height in the alpha, split in two the cook keeps small", "[texformat]") {
+    // (2026-12-05, vk_engine/nheight.h) the start-up surfaces' normal + height maps: RGBA8 before, BC5 + BC4 now
+    auto px = normal_map(64, 64);
+    const auto hm = height_map(64, 64);
+    for (size_t i = 0; i < size_t(64) * 64; ++i) px[i * 4 + 3] = hm[i * 4];
+    std::vector<uint8_t> nrm, hgt;
+    texfmt::split_normal_height(px.data(), 64, 64, nrm, hgt);
+    REQUIRE(nrm.size() == px.size());
+    REQUIRE(hgt.size() == px.size());
+    bool same = true;
+    for (size_t i = 0; i < size_t(64) * 64; ++i) {
+        same = same && nrm[i * 4] == px[i * 4] && nrm[i * 4 + 1] == px[i * 4 + 1] && nrm[i * 4 + 2] == px[i * 4 + 2] && nrm[i * 4 + 3] == 255;
+        same = same && hgt[i * 4] == px[i * 4 + 3] && hgt[i * 4 + 1] == px[i * 4 + 3] && hgt[i * 4 + 2] == px[i * 4 + 3] && hgt[i * 4 + 3] == 255;
+    }
+    CHECK(same);
+    // together they had to stay four channels; apart, a two-channel normal and a one-channel height
+    CHECK(texfmt::cook("office/normal", px.data(), 64, 64, false, 2).format != texpack::kFormatBC5);
+    CHECK(texfmt::cook("office/normal", nrm.data(), 64, 64, false, 2).format == texpack::kFormatBC5);
+    CHECK(texfmt::cook("height/office/normal", hgt.data(), 64, 64, false, 2).format == texpack::kFormatBC4);
+    // nothing to split: no texels
+    texfmt::split_normal_height(px.data(), 0, 0, nrm, hgt);
+    CHECK(nrm.empty());
+    CHECK(hgt.empty());
+}
+
 TEST_CASE("texformat: the cook keeps a normal map as two channels, a height as one, busy colour as BC1", "[texformat]") {
     const auto n = normal_map(64, 64), hm = height_map(64, 64), col = busy_colour(64, 64), sky = slow_gradient(64, 64);
     texfmt::Cooked c = texfmt::cook("test/normal", n.data(), 64, 64, false, 2);

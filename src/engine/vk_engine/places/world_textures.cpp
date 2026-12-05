@@ -9,6 +9,8 @@
 #include "engine/skybox.h"
 #include "engine/terrain.h"
 #include "engine/texture.h"
+#include "engine/tex_format.h"
+#include "engine/vk_engine/nheight.h"
 
 #include <GLFW/glfw3.h>
 
@@ -32,6 +34,67 @@ extern "C" {
 }
 
 namespace vibe {
+
+// ---- the heights of the normal maps, in their own textures (vk_engine/nheight.h)
+namespace nheight {
+namespace {
+Slot g_slot[kMaxSlots];
+Slot g_white;
+void kill(VkDevice device, VmaAllocator alloc, Slot& s) {
+    if (s.view) vkDestroyImageView(device, s.view, nullptr);
+    if (s.image) vmaDestroyImage(alloc, s.image, s.alloc);
+    s = {};
+}
+}  // namespace
+bool split_on() { static const bool off = std::getenv("VIBE_NO_HEIGHT_SPLIT") != nullptr; return !off; }      // VIBE_NO_HEIGHT_SPLIT=1: the normal maps keep their height in the alpha (one RGBA8 / BC7 map, as before 2026-12-05)
+std::string label_for(const char* normal_label) {
+    std::string l = normal_label ? normal_label : "";
+    if (const size_t p = l.rfind("normal"); p != std::string::npos) return l.replace(p, 6, "relief");
+    if (l.size() >= 2 && l.compare(l.size() - 2, 2, "_n") == 0) return l.replace(l.size() - 2, 2, "_relief");
+    return l + "_relief";
+}
+Slot put(int slot, Slot s) {
+    if (slot < 0 || slot >= kMaxSlots) return s;
+    const Slot old = g_slot[slot];
+    g_slot[slot] = s;
+    return old;
+}
+Slot get(int slot) { return slot >= 0 && slot < kMaxSlots ? g_slot[slot] : Slot{}; }
+void set(int slot, Slot s) { if (slot >= 0 && slot < kMaxSlots) g_slot[slot] = s; }
+void ensure_white(VkDevice device, VmaAllocator alloc, VkQueue queue, uint32_t queue_family) {
+    if (g_white.view) return;
+    const unsigned char white[4] = { 255, 255, 255, 255 };
+    Texture2D t = upload_texture_from_pixels(device, alloc, queue, queue_family, white, 1, 1, VK_FORMAT_R8G8B8A8_UNORM, "height/none", false);
+    if (t.ok) g_white = { t.image, t.alloc, t.view };
+}
+void write(VkDevice device, VkDescriptorSet set, VkSampler sampler, int count) {
+    count = std::min(count, kMaxSlots);
+    std::vector<VkDescriptorImageInfo> infos(static_cast<size_t>(count));
+    for (int k = 0; k < count; ++k) {
+        const Slot* sl = g_slot + k;
+        VkDescriptorImageInfo& info = infos.at(size_t(k));
+        info.sampler = sampler;
+        info.imageView = sl->view ? sl->view : g_white.view;
+        info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+    if (!g_white.view) return;
+    VkWriteDescriptorSet w{};
+    w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    w.dstSet = set; w.dstBinding = kBinding; w.descriptorCount = uint32_t(count);
+    w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    w.pImageInfo = infos.data();
+    vkUpdateDescriptorSets(device, 1, &w, 0, nullptr);
+}
+void destroy(VkDevice device, VmaAllocator alloc) {
+    for (Slot& s : g_slot) kill(device, alloc, s);
+    kill(device, alloc, g_white);
+}
+uint64_t bytes(VmaAllocator alloc) {
+    uint64_t b = 0;
+    for (const Slot& s : g_slot) if (s.alloc) { VmaAllocationInfo info{}; vmaGetAllocationInfo(alloc, s.alloc, &info); b += info.size; }
+    return b;
+}
+}  // namespace nheight
 
 void VulkanEngine::init_skybox() {
     // EXR first — keeps real sun radiance so the bloom pass naturally produces
@@ -899,6 +962,19 @@ void VulkanEngine::load_foliage_textures() {
         retired.push_back(slot);
         slot = { t.image, t.alloc, t.view };
     };
+    // A normal map with its height in the alpha (vk_engine/nheight.h): the normal opaque into the slot (BC5 by the
+    // cook), the height as a grey picture of its own (BC4) into nheight's slot. VIBE_NO_HEIGHT_SPLIT=1: as one RGBA8.
+    auto put_nh = [&](int slot, const unsigned char* px, int w, int h, const char* label) {
+        if (!nheight::split_on()) { put(normal_textures_[slot], px, w, h, VK_FORMAT_R8G8B8A8_UNORM, label); return; }
+        std::vector<uint8_t> nrm, hgt;
+        texfmt::split_normal_height(px, w, h, nrm, hgt);
+        put(normal_textures_[slot], nrm.data(), w, h, VK_FORMAT_R8G8B8A8_UNORM, label);
+        const std::string hl = nheight::label_for(label);      // ("office/relief": streamed as "office/" is; the normal map's bar - nheight.h)
+        Texture2D t = upload_texture_from_pixels(device_, allocator_, graphics_queue_, graphics_queue_family_, hgt.data(), w, h, VK_FORMAT_R8G8B8A8_UNORM, hl.c_str());
+        if (!t.ok) return;
+        const nheight::Slot old = nheight::put(slot, { t.image, t.alloc, t.view });
+        if (old.image) retired.push_back({ old.image, old.alloc, old.view });
+    };
     // All of them decode at once on worker threads (they were ~0.35 s of
     // serial start-up); the uploads below take them in order.
     struct Pre { unsigned char* px = nullptr; int w = 0, h = 0, c = 0; };
@@ -952,7 +1028,7 @@ void VulkanEngine::load_foliage_textures() {
                     o[2] = static_cast<unsigned char>(std::clamp((il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
                     o[3] = static_cast<unsigned char>(std::clamp(H(x, y) * 255.0f, 0.0f, 255.0f));
                 }
-            put(normal_textures_[slot], nrm.data(), w, h, VK_FORMAT_R8G8B8A8_UNORM, "foliage/timber_n");
+            put_nh(slot, nrm.data(), w, h, "foliage/timber_n");
             stbi_image_free(px);
             ++loaded;
         }
@@ -968,7 +1044,7 @@ void VulkanEngine::load_foliage_textures() {
             if (!r.px) continue;
             const int slot = k < 5 ? kTexOffice + k : k < 7 ? kTexJeep + (k - 5) : k == 7 ? kTexScreens : k < 14 ? kTexStation + (k - 8) : kTexInterior + (k - 14);
             put(albedo_textures_[slot], r.px, r.w, r.h, VK_FORMAT_R8G8B8A8_SRGB, "office/albedo");
-            put(normal_textures_[slot], r.nrm.data(), r.w, r.h, VK_FORMAT_R8G8B8A8_UNORM, "office/normal");
+            put_nh(slot, r.nrm.data(), r.w, r.h, "office/normal");
             ::stbi_image_free(r.px);
             ++loaded;
         }
@@ -999,7 +1075,7 @@ void VulkanEngine::load_foliage_textures() {
                     o[2] = static_cast<unsigned char>(std::clamp((il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
                     o[3] = hx[size_t(y) * size_t(w) + size_t(x)];
                 }
-            put(normal_textures_[slot], nrm.data(), w, h, VK_FORMAT_R8G8B8A8_UNORM, "rocket/normal");
+            put_nh(slot, nrm.data(), w, h, "rocket/normal");
             ++loaded;
         }
         if (px) stbi_image_free(px);
@@ -1028,7 +1104,7 @@ void VulkanEngine::load_foliage_textures() {
                     o[2] = static_cast<unsigned char>(std::clamp((il * 0.5f + 0.5f) * 255.0f, 0.0f, 255.0f));
                     o[3] = static_cast<unsigned char>(std::clamp(Hh(x, y) * 255.0f, 0.0f, 255.0f));
                 }
-            put(normal_textures_[kTexGoods], nrm.data(), w, h, VK_FORMAT_R8G8B8A8_UNORM, "shop/normal");
+            put_nh(kTexGoods, nrm.data(), w, h, "shop/normal");
             ++loaded;
         }
         if (px) stbi_image_free(px);
@@ -1711,6 +1787,7 @@ void VulkanEngine::destroy_textures() {
     for (int i = 0; i < kSpomMaterialCount; ++i) {
         kill(spom_height_textures_[i]);
     }
+    nheight::destroy(device_, allocator_);
     if (texture_sampler_) {
         vkDestroySampler(device_, texture_sampler_, nullptr);
         texture_sampler_ = VK_NULL_HANDLE;

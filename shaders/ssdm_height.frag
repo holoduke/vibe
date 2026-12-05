@@ -22,6 +22,7 @@ layout(set = 0, binding = 12) uniform sampler2D u_height[6];
 layout(set = 0, binding = 4) uniform sampler2D u_normal[43];
 #define RF_HEIGHT_ONLY
 #include "rock_form.glsl"
+#include "nm_height.glsl"
 
 layout(push_constant) uniform PC {
     mat4 mvp;
@@ -69,13 +70,15 @@ void main() {
         return;
     }
     if (hix < 0) {
-        // Other materials with a height texture: their height is in the normal map's alpha
+        // Other materials with a height texture: their height is in the normal map's alpha or, since
+        // 2026-12-05, a texture of its own beside it (vk_engine/nheight.h)
         // (world_textures.cpp: the service station's surfaces, stretched joint 0 .. top 1),
         // laid on with the mesh's own UVs.
         vec3 n = normalize(vNormal);
         int  ni = int(pc.tex_params.y + 0.5);
         if (pc.grass_params.x > 0.0 && ni >= 0 && ni < 43) {
-            float h = texture(u_normal[ni], vUv * pc.tex_params.z).a;
+            const vec2 nuv = vUv * pc.tex_params.z;
+            float h = nm_height(ni, texture(u_normal[ni], nuv).a, nuv);      // (the height in its own texture, or the alpha: nm_height.glsl)
             if (dot(n, scene.camera_pos.xyz - vWorldPos) < 0.0) n = -n;
             outHeight = feed(n, h);
             return;

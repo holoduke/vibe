@@ -38,6 +38,7 @@
 #include "engine/vk_engine/state/terrain_raymarch.h"
 #include "engine/vk_engine/state/taa.h"
 #include "engine/vk_engine/state/fsr3.h"
+#include "engine/vk_engine/nheight.h"
 #include "engine/frame_pacer.h"
 // Pulled in here (not in vk_engine.h) so the unique_ptr<voxel::VoxelWorld>
 // member's destructor can be generated in this TU where the type is
@@ -314,6 +315,8 @@ void VulkanEngine::init() {
                                      reservoir_buf_[0],
                                      reservoir_buf_[0]);
         write_depth_copy_binding();   // binding 27 (prepass depth copy)
+        nheight::ensure_white(device_, allocator_, graphics_queue_, graphics_queue_family_);
+        nheight::write(device_, scene_desc_set_, texture_sampler_, kTextureCount);      // binding 74: the normal maps' heights (nheight.h)
     }
     mem_mark("rt + descriptors");
     loader::stage(loader::kShaders);

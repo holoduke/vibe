@@ -38,6 +38,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "engine/vk_engine/nheight.h"
 
 namespace vibe {
 
@@ -130,7 +131,7 @@ void VulkanEngine::init_descriptors() {
         // +1 (now 11) for the terrain aux bake (curvature + sky-vis)
         // at binding 26 — AAA terrain Phases 4/5.
         { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-            kTextureCount * 2 + 34 + 4 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kSpomMaterialCount },      // (+1: the soil's tracks in the world, 72 - post_fx.cpp)      // (+1: the equipment kit's atlas, 68 - kit_atlas.cpp)      // (+1: the ground's cached sun visibility, 67 - ground_sun.cpp)      // (+1: the weather's shelter map, 66)      // (+1: the sea's projected grid, 62)     // (+1: the shallow-water solver, 54)      // (+1: the ground effects' capture, 61)      // + the water's cascades and ripple field (51..53, water_sim.cpp), the tracks (55), the fog volumes for the FX (56..58), the terrain's low-resolution march (34), its second low-resolution picture (36, 37)
+            kTextureCount * 3 + 34 + 4 + 3 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + kSpomMaterialCount },      // (+1: the soil's tracks in the world, 72 - post_fx.cpp)      // (+1: the equipment kit's atlas, 68 - kit_atlas.cpp)      // (+1: the ground's cached sun visibility, 67 - ground_sun.cpp)      // (+1: the weather's shelter map, 66)      // (+1: the sea's projected grid, 62)     // (+1: the shallow-water solver, 54)      // (+1: the ground effects' capture, 61)      // + the water's cascades and ripple field (51..53, water_sim.cpp), the tracks (55), the fog volumes for the FX (56..58), the terrain's low-resolution march (34), its second low-resolution picture (36, 37)
     };
     VkDescriptorPoolCreateInfo pci{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -584,6 +585,16 @@ void VulkanEngine::init_descriptors() {
         all_bindings.push_back(x);
         x.binding = 73;
         x.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        all_bindings.push_back(x);
+    }
+    // Binding 74 (vk_engine/nheight.h; shaders/nm_height.glsl): the normal maps' heights, one per texture slot - a
+    // split slot's own grey picture (BC4), the others a white texel (their alpha is read as before).
+    {
+        VkDescriptorSetLayoutBinding x{};
+        x.binding = nheight::kBinding;
+        x.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        x.descriptorCount = kTextureCount;
+        x.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
         all_bindings.push_back(x);
     }
     // The texture arrays (3 albedo, 4 normal, 12 relief heights) may be rewritten while frames are in

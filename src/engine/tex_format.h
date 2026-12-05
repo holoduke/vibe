@@ -102,4 +102,10 @@ const char* format_name(uint32_t format);
 // before the view's channel mapping (BC4: the channel in r; BC5: x, y in r, g).
 std::vector<uint8_t> decode_level(uint32_t format, const uint8_t* data, int w, int h);
 
+// A normal map with its HEIGHT IN THE ALPHA cut in two pictures the rule above can each keep well (2026-12-05;
+// vk_engine/nheight.h): `nrm` the same texels with alpha 255 (opaque: a unit normal map, BC5), `hgt` the height as a grey
+// picture (r = g = b = the alpha, alpha 255: BC4). Four unrelated channels kept RGBA8 (4 bytes a texel); the two
+// cost 1.5.
+void split_normal_height(const unsigned char* rgba, int w, int h, std::vector<uint8_t>& nrm, std::vector<uint8_t>& hgt);
+
 }  // namespace vibe::texfmt

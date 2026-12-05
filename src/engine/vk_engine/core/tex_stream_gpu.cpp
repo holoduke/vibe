@@ -3,7 +3,7 @@
 // beforehand, BC7 or plain RGBA8), next to their sources or in cache/tex.
 //
 // WHAT IS STREAMED. The textures of the scene set's arrays - albedo (binding 3), normal (4), relief
-// heights (12) - that were uploaded from a packed file (texture.cpp remembers which file an image
+// heights (12), the normal maps' own heights (74, vk_engine/nheight.h: they follow their normal map) - that were uploaded from a packed file (texture.cpp remembers which file an image
 // came from). Each keeps only the levels somebody needs:
 //   BY NEED   the slots whose every user is a thing with a place (kByNeed below): the castle's
 //             stonework, the pavilion's, the service station's, the mart's goods, the rooms'
@@ -39,6 +39,7 @@
 #include "engine/tex_stream.h"
 #include "engine/texture.h"
 #include "engine/mesh.h"
+#include "engine/vk_engine/nheight.h"
 
 #include <algorithm>
 #include <chrono>
@@ -61,6 +62,7 @@ constexpr float kFadeLevelsPerSecond = 5.0f;
 // The slots that follow need (see the top). Everything a part, a brush or a prop is drawn with by
 // its own texture number - and nothing a shader reads by a fixed number.
 bool by_need_slot(int kind, int slot) {
+    if (kind == 3) kind = 1;                                                   // (a normal map's own height: as its normal map)
     if (kind == 2) return slot >= 0 && slot <= 3;                              // relief heights of albedo 1, 4, 5, 6
     if (slot >= 4 && slot <= 6) return true;                                   // the castle's 8K sets
     if (slot == 1) return kind == 1;                                           // (its albedo is also bound by the voxel set)
@@ -73,7 +75,7 @@ bool by_need_slot(int kind, int slot) {
 const int kSpomAlbedo[4] = { 1, 4, 5, 6 };
 
 struct Tex {
-    int kind = 0;                    // 0 albedo, 1 normal, 2 relief height
+    int kind = 0;                    // 0 albedo, 1 normal, 2 relief height, 3 a normal map's own height (binding 74)
     int slot = 0;
     TextureStreamSource src;
     VkImage tail_image = VK_NULL_HANDLE; VmaAllocation tail_alloc = nullptr; VkImageView tail_view = VK_NULL_HANDLE;
@@ -97,7 +99,7 @@ struct TsState {
     std::vector<Retired> retired;
     VkSampler fade[kFadeN] = {};
     VkSampler fade_for = VK_NULL_HANDLE;
-    float minq[3][64];
+    float minq[4][64];
     uint64_t loads = 0, drops = 0, bytes_loaded = 0;
     std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now(), last = t0;
     double worst_tick_ms = 0.0;
@@ -110,7 +112,7 @@ uint32_t tail_dim() {
     static const uint32_t d = [] { const char* e = std::getenv("VIBE_TEX_STREAM_TAIL"); return e ? uint32_t(std::clamp(std::atoi(e), 16, 4096)) : 256u; }();
     return d;
 }
-const char* kind_name(int k) { return k == 0 ? "albedo" : k == 1 ? "normal" : "height"; }
+const char* kind_name(int k) { return k == 0 ? "albedo" : k == 1 ? "normal" : k == 2 ? "height" : "nheight"; }
 
 }  // namespace
 
@@ -131,12 +133,13 @@ void VulkanEngine::tex_stream_register() {
     TsState& S = g_ts;
     S.tex.clear(); S.items.clear();
     S.registered = true;
-    for (int kind = 0; kind < 3; ++kind) {
-        const int n = kind == 2 ? kSpomMaterialCount : kTextureCount;
+    for (int kind = 0; kind < 4; ++kind) {
+        const int n = kind == 2 ? kSpomMaterialCount : kind == 3 ? std::min(int(kTextureCount), nheight::kMaxSlots) : kTextureCount;
         for (int slot = 0; slot < n; ++slot) {
-            TextureSlot& sl = kind == 0 ? albedo_textures_[slot] : kind == 1 ? normal_textures_[slot] : spom_height_textures_[slot];
+            const nheight::Slot nh = kind == 3 ? nheight::get(slot) : nheight::Slot{};
+            const TextureSlot sl = kind == 0 ? albedo_textures_[slot] : kind == 1 ? normal_textures_[slot] : kind == 2 ? spom_height_textures_[slot] : TextureSlot{ nh.image, nh.alloc, nh.view };
             if (!sl.image) continue;
-            if (kind < 2 && (slot == kTexLeaf || slot == kTexBark || slot == kTexPlant || slot == kTexVegShade ||
+            if (kind != 2 && (slot == kTexLeaf || slot == kTexBark || slot == kTexPlant || slot == kTexVegShade ||
                              slot == kTexRoadField || slot == kTexRoadField + 1)) continue;
             if (kind == 0 && slot == 1) continue;                  // (voxel.cpp binds its view in a set of its own)
             if (kind == 2 && slot > 3) continue;                   // (the grass / rock relief: read by the ground)
@@ -205,16 +208,21 @@ void VulkanEngine::tex_stream_tick() {
     auto lap_t = tick_t0;
     auto lap = [&](int k) { const auto t = std::chrono::steady_clock::now(); lap_ms[k] += std::chrono::duration<double, std::milli>(t - lap_t).count(); lap_t = t; };
 
-    auto slot_of = [&](const Tex& T) -> TextureSlot& {
+    auto slot_of = [&](const Tex& T) -> TextureSlot {
+        if (T.kind == 3) { const nheight::Slot n = nheight::get(T.slot); return { n.image, n.alloc, n.view }; }
         return T.kind == 0 ? albedo_textures_[T.slot] : T.kind == 1 ? normal_textures_[T.slot] : spom_height_textures_[T.slot];
     };
+    auto slot_set = [&](const Tex& T, const TextureSlot& v) {
+        if (T.kind == 3) { nheight::set(T.slot, { v.image, v.alloc, v.view }); return; }
+        (T.kind == 0 ? albedo_textures_[T.slot] : T.kind == 1 ? normal_textures_[T.slot] : spom_height_textures_[T.slot]) = v;
+    };
     auto write_desc = [&](const Tex& T, VkSampler samp) {
-        const TextureSlot& sl = slot_of(T);
+        const TextureSlot sl = slot_of(T);
         VkDescriptorImageInfo ii{ samp, sl.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         VkWriteDescriptorSet w{};
         w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w.dstSet = scene_desc_set_;
-        w.dstBinding = T.kind == 0 ? 3u : T.kind == 1 ? 4u : 12u;
+        w.dstBinding = T.kind == 0 ? 3u : T.kind == 1 ? 4u : T.kind == 2 ? 12u : nheight::kBinding;
         w.dstArrayElement = uint32_t(T.slot);
         w.descriptorCount = 1;
         w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -247,10 +255,9 @@ void VulkanEngine::tex_stream_tick() {
     auto swap_in = [&](size_t i, VkImage image, VmaAllocation alloc, VkImageView view, int top, bool fade) {
         Tex& T = S.tex[i];
         texstream::Item& it = S.items[i];
-        TextureSlot& sl = slot_of(T);
-        const TextureSlot old = sl;
+        const TextureSlot old = slot_of(T);
         const int old_top = it.resident;
-        sl = { image, alloc, view };
+        slot_set(T, { image, alloc, view });
         T.cur_image = image;
         it.resident = top; it.target = -1;
         const float held = (fade && !no_fade && S.fade_for == texture_sampler_ && top < old_top)
@@ -271,7 +278,7 @@ void VulkanEngine::tex_stream_tick() {
         if (T.tail_image && T.tail_image != T.cur_image) S.retired.push_back({ T.tail_image, T.tail_alloc, T.tail_view, frame_number_ });
         T.tail_image = VK_NULL_HANDLE; T.tail_view = VK_NULL_HANDLE;
         TextureStreamSource src;
-        const TextureSlot& sl = slot_of(T);
+        const TextureSlot sl = slot_of(T);
         if (sl.image && texture_stream_source(sl.image, src)) {       // streamed again, from where it is
             T.src = src; T.cur_image = sl.image; T.fade = 0.0f;
             texstream::Item& it = S.items[i];
@@ -322,6 +329,7 @@ void VulkanEngine::tex_stream_tick() {
             }
         }
         for (int k = 0; k < 4 && k < kSpomMaterialCount; ++k) S.minq[2][k] = S.minq[0][kSpomAlbedo[k]];
+        for (int k = 0; k < 64; ++k) S.minq[3][k] = S.minq[1][k];           // (a normal map's own height: where its normal map is wanted)
         const float pix_angle = 2.0f / (std::max(std::abs(current_frame_view_.proj[1][1]), 0.05f) * float(std::max(render_extent_.height, 1u)));
         const float bias = g_texture_sampler_ci.mipLodBias;
         const float aniso = g_texture_sampler_ci.anisotropyEnable ? std::log2(std::max(g_texture_sampler_ci.maxAnisotropy, 1.0f)) : 0.0f;

@@ -324,4 +324,16 @@ const char* format_name(uint32_t format) {
     }
 }
 
+void split_normal_height(const unsigned char* rgba, int w, int h, std::vector<uint8_t>& nrm, std::vector<uint8_t>& hgt) {
+    const size_t n = size_t(std::max(w, 0)) * size_t(std::max(h, 0));
+    nrm.assign(rgba, rgba + n * 4);
+    hgt.resize(n * 4);
+    for (size_t i = 0; i < n; ++i) {
+        const uint8_t a = rgba[i * 4 + 3];
+        nrm[i * 4 + 3] = 255;
+        hgt[i * 4 + 0] = hgt[i * 4 + 1] = hgt[i * 4 + 2] = a;
+        hgt[i * 4 + 3] = 255;
+    }
+}
+
 }  // namespace vibe::texfmt
