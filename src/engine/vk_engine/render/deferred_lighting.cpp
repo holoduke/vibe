@@ -55,7 +55,7 @@ void VulkanEngine::init_deferred_lighting() {
         // SAD gap on indoor / shadow-side surfaces. Image is in GENERAL
         // layout when cube.frag writes via imageStore — sampler2D reads
         // are allowed from GENERAL.
-        VkDescriptorSetLayoutBinding b[33]{};
+        VkDescriptorSetLayoutBinding b[43]{};
         b[0].binding = 0;
         b[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         b[0].descriptorCount = 1;
@@ -134,10 +134,16 @@ void VulkanEngine::init_deferred_lighting() {
         b[30] = b[16]; b[30].binding = 30;     // the ground effects' block: the decals (ground_fx.cpp, shaders/ground_decals.glsl)
         b[31] = b[16]; b[31].binding = 31;     // the light list's neighbour reuse: last frame's picks (lights.cpp light_reuse_buffer)
         b[32] = b[9]; b[32].binding = 32;      // the terrain hit record: the water over an object in it (terrain_water_pass.cpp, 2026-12-01)
+        // 33..42: the visibility pass (light_vis.cpp): its pictures (33..36 read here, 37..40 and 42 its own) and its tile list (41).
+        // Its compute passes use this set and this layout, so every binding is open to the compute stage too.
+        for (int i = 33; i < 41; ++i) { b[i] = b[9]; b[i].binding = uint32_t(i); }
+        b[41] = b[16]; b[41].binding = 41;
+        b[42] = b[9]; b[42].binding = 42;
+        for (auto& e : b) e.stageFlags |= VK_SHADER_STAGE_COMPUTE_BIT;
         VkDescriptorSetLayoutCreateInfo dlci{
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .pNext = nullptr, .flags = 0,
-            .bindingCount = 33, .pBindings = b,
+            .bindingCount = 43, .pBindings = b,
         };
         vk_check(vkCreateDescriptorSetLayout(device_, &dlci, nullptr,
                                               &deferred_lighting_desc_layout_),
@@ -151,7 +157,7 @@ void VulkanEngine::init_deferred_lighting() {
     // the pipeline create will report it.)
     {
         VkPushConstantRange pc{};
-        pc.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        pc.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;      // (compute: the visibility pass, light_vis.cpp)
         pc.offset = 0;
         pc.size = sizeof(DeferredLightingPC);
         VkPipelineLayoutCreateInfo plci{
@@ -171,8 +177,8 @@ void VulkanEngine::init_deferred_lighting() {
             { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,             1 },
             { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1 },
             { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     23 + uint32_t(kTextureCount) },
-            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              5 },
-            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             7 },
+            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              14 },
+            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             8 },
         };
         VkDescriptorPoolCreateInfo pci{
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -225,6 +231,7 @@ void VulkanEngine::init_deferred_lighting() {
 void VulkanEngine::destroy_deferred_lighting() {
     destroy_radiance_cache();
     light_port_destroy(allocator_);
+    light_vis_destroy(device_, allocator_);
     if (deferred_lighting_pipeline_) {
         vkDestroyPipeline(device_, deferred_lighting_pipeline_, nullptr);
         deferred_lighting_pipeline_ = VK_NULL_HANDLE;
@@ -259,6 +266,13 @@ void VulkanEngine::render_deferred_lighting(VkCommandBuffer cmd) {
     if (!deferred_lighting_pipeline_) return;
     if (!deferred_lighting_active_) return;     // toggle off — skip pass entirely
 
+    // The visibility pass's pictures for this frame's mode and render size (light_vis.cpp; made again only when
+    // one of the two changed).
+    if (light_vis_stale(render_extent_)) {
+        wait_gpu_frames_idle();
+        light_vis_prepare(device_, allocator_, cmd, pipeline_cache_,
+                          deferred_lighting_pipeline_layout_, render_extent_);
+    }
     // Refresh descriptor set every frame (cheap — 6 writes). Could be
     // pinned at staging-target recreate; doing it every frame keeps
     // resize / swap-chain paths trivially correct.
@@ -448,13 +462,36 @@ void VulkanEngine::render_deferred_lighting(VkCommandBuffer cmd) {
         }
         for (int t = 0; t < kTextureCount; ++t)       // (the albedo textures are swapped at run time: seasons, the vegetation shade)
             sig = (sig ^ uint64_t(reinterpret_cast<uintptr_t>(alb_ii[t].imageView))) * 1099511628211ull;
+        // (33..42: the visibility pass's pictures and tile list - light_vis.cpp)
+        VkImageView lv_views[9]; VkBuffer lv_list = VK_NULL_HANDLE;
+        light_vis_bindings(lv_views, lv_list);
+        VkDescriptorImageInfo lv_ii[9];
+        VkDescriptorBufferInfo lv_bi{ lv_list, 0, VK_WHOLE_SIZE };
+        VkWriteDescriptorSet lw[10]{};
+        for (int i = 0; i < 9; ++i) {
+            lv_ii[i] = { VK_NULL_HANDLE, lv_views[i], VK_IMAGE_LAYOUT_GENERAL };
+            lw[i] = w[9]; lw[i].dstBinding = uint32_t(i < 8 ? 33 + i : 42); lw[i].pImageInfo = &lv_ii[i];
+            sig = (sig ^ uint64_t(reinterpret_cast<uintptr_t>(lv_views[i]))) * 1099511628211ull;
+        }
+        lw[9] = w[25]; lw[9].dstBinding = 41; lw[9].pBufferInfo = &lv_bi;
+        sig = (sig ^ uint64_t(reinterpret_cast<uintptr_t>(lv_list))) * 1099511628211ull;
         if (sig != deferred_desc_sig_) {
             wait_gpu_frames_idle();   // the in-flight frame may still use the set
             vkUpdateDescriptorSets(device_, 32, w, 0, nullptr);
+            vkUpdateDescriptorSets(device_, 10, lw, 0, nullptr);
             deferred_desc_sig_ = sig;
         }
     }
 
+    // The visibility pass: the sun's shadow and the occlusion rays, before the lighting (light_vis.cpp). It needs
+    // the two matrices of this pass's push constants; the whole block is pushed again below.
+    {
+        DeferredLightingPC lv_pc{};
+        lv_pc.inv_vp = current_frame_view_.inv_vp;
+        lv_pc.prev_vp = prev_view_proj_valid_ ? prev_view_proj_ : current_frame_view_.vp;
+        if (light_vis_dispatch(cmd, deferred_lighting_pipeline_layout_, deferred_lighting_desc_set_, &lv_pc, sizeof(lv_pc), render_extent_))
+            prof_mark(cmd, "light_vis");
+    }
     // (the water pass's stores into the terrain hit record - binding 32 here - are read below)
     {
         VkMemoryBarrier hb{};
@@ -549,7 +586,7 @@ void VulkanEngine::render_deferred_lighting(VkCommandBuffer cmd) {
     pcd.light_pos[2] = clutter_->shadow_vp[0]; pcd.light_pos[3] = clutter_->shadow_vp[1];
     pcd.light_col[2] = clutter_->shadow_vp[2]; pcd.light_col[3] = clutter_->shadow_vp[3];
     vkCmdPushConstants(cmd, deferred_lighting_pipeline_layout_,
-                       VK_SHADER_STAGE_FRAGMENT_BIT,
+                       VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
                        0, sizeof(pcd), &pcd);
     vkCmdDraw(cmd, 3, 1, 0, 0);
     vkCmdEndRendering(cmd);

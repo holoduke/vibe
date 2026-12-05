@@ -1,0 +1,81 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The visibility pass, step 1: the tile list (vk_engine/render/light_vis.cpp).
+// One thread a screen tile (8 x 8 pixels at the full rate, 16 x 16 at the quarter rate). A tile that holds
+// pixels the lighting pass lights with rays is appended to the list, with its class; sky, self-lit
+// surfaces and the ground (lit by its own pass) are never dispatched by the steps that follow.
+// A work group is 8 x 8 tiles: it counts its listed tiles and takes ONE run of the list for them, so the
+// list keeps the screen's neighbourhoods together (the rays of neighbouring work groups then walk the same
+// part of the scene - the reference game's cache-coherent tile cull).
+// The list's head is two sets of dispatch arguments: rows of 256 work groups for the tracing step
+// (one work group a tile) and for the joining step at the quarter rate (four work groups a tile).
+#include "depth_conv.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "scene_ubo.glsl"
+layout(set = 0, binding = 2) uniform sampler2D u_gbuffer0;
+layout(set = 0, binding = 3) uniform sampler2D u_gbuffer1;
+layout(set = 0, binding = 4) uniform sampler2D u_depth;
+layout(set = 0, binding = 41, std430) buffer LvTiles {
+    uint lv_dx, lv_dy, lv_dz, lv_count;        // the tracing step's dispatch (x, y, z) and the number of tiles
+    uint lv_jx, lv_jy, lv_jz, lv_pad;          // the joining step's dispatch
+    uint lv_tile[];
+};
+#include "light_vis_common.glsl"
+
+
+uint lv_classify();
+shared uint s_cls[64];
+shared uint s_base;
+
+void main() {
+    uint li = gl_LocalInvocationIndex;
+    s_cls[li] = lv_classify();
+    barrier();
+    if (li == 0u) {
+        uint n = 0u;
+        for (int i = 0; i < 64; ++i) n += s_cls[i] != 0u ? 1u : 0u;
+        uint base = 0u;
+        if (n > 0u) {
+            base = atomicAdd(lv_count, n);
+            uint rows = (base + n - 1u) / kLvRow + 1u;
+            atomicMax(lv_dy, rows);
+            atomicMax(lv_jy, rows);
+        }
+        s_base = base;
+    }
+    barrier();
+    if (s_cls[li] == 0u) return;
+    uint rank = 0u;
+    for (uint i = 0u; i < li; ++i) rank += s_cls[i] != 0u ? 1u : 0u;
+    lv_tile[s_base + rank] = lv_tile_pack(ivec2(gl_GlobalInvocationID.xy), s_cls[li]);
+}
+
+// The class of this thread's tile (0: nothing the lighting pass lights in it).
+uint lv_classify() {
+    ivec2 size = ivec2(scene.viewport.xy + 0.5);
+    int   sh = (scene.lp_flags.x & kLvQuarter) != 0 ? 4 : 3;
+    ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 p0 = tile << sh;
+    if (p0.x >= size.x || p0.y >= size.y) return 0u;
+    ivec2 p1 = min(p0 + ivec2(1 << sh), size);
+    bool  sun_on = scene.rt_flags.x != 0 && scene.rt_params.w > 1e-3;
+    vec3  L = normalize(scene.sun_direction.xyz);
+    uint  cls = 0u;
+    uint  want = kLvTileLit | (sun_on ? kLvTileSun : 0u);
+    for (int y = p0.y; y < p1.y && cls != want; ++y) {
+        for (int x = p0.x; x < p1.x && cls != want; ++x) {
+            ivec2 p = ivec2(x, y);
+            float z = dz_std(texelFetch(u_depth, p, 0).r);
+            if (z >= 0.9999999) continue;
+            vec4 g0 = texelFetch(u_gbuffer0, p, 0);
+            if (!lv_lit_pixel(int(g0.a * 255.0 + 0.5), g0.rgb, z)) continue;
+            cls |= kLvTileLit;
+            if (sun_on && (cls & kLvTileSun) == 0u) {
+                vec4 g1 = texelFetch(u_gbuffer1, p, 0);
+                // (a leaf is lit from behind too; decals and rain may turn a normal a little: a margin)
+                if (g1.a > 0.83 || dot(octa_decode(g1.xy), L) > -0.2) cls |= kLvTileSun;
+            }
+        }
+    }
+    return cls;
+}

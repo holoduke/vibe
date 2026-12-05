@@ -758,6 +758,10 @@ struct RtSettings {
         bool  lp_bounce_albedo = true;    // bounce / reflection hits take the hit's own colour (materials table) and normal
         bool  lp_lamp_pick = true;         // all lamps in one list, one picked per pixel (+ the nearest few looped)
         bool  lp_screen_march = false;     // a short depth-buffer march before the reflection / bounce ray
+        // The visibility pass (render/light_vis.cpp, 2026-12-05; docs/ARCHITECTURE.md "The visibility pass"): the sun's
+        // shadow and the occlusion rays traced before the lighting pass. VIBE_LV_TILES / VIBE_LV_QUARTER = 0 / 1 override.
+        bool  lv_tiles = false;            // by compute over the screen tiles that hold lit pixels (the same rays, the same picture)
+        bool  lv_quarter = false;          // one pixel of each 2 x 2 a frame, the rest carried from last frame or joined from this frame's samples
         // The bounce-light cache's round of 2026-12-03 (irradiance_cache.glsl; light_port.cpp gi_cache_bits;
         // docs/ARCHITECTURE.md "The bounce-light cache: who traces"). VIBE_GI_OPT=<bits 1 2 4 8 16 32 64 in this
         // order> overrides the seven switches (0 = the pass as it was before the round), VIBE_GI_BLOCK=<0..3>,

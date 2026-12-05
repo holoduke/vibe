@@ -1,0 +1,94 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_ray_query : require
+// The visibility pass, step 2: the rays (vk_engine/render/light_vis.cpp; docs/ARCHITECTURE.md "The
+// visibility pass", 2026-12-05).
+// One work group a tile of the list (light_vis_tiles.comp). At the full rate a thread is a pixel of the
+// 8 x 8 tile; at the quarter rate (scene.lp_flags kLvQuarter) the tile is 16 x 16 and a thread is the
+// one pixel of its 2 x 2 block that this frame traces (lv_phase). Each traces what the lighting pass
+// would have traced in that pixel - the sun's shadow, the occlusion rays - with the lighting pass's own
+// text (dl_vis.glsl), and leaves the answer in two pictures:
+//   A  shadow (-1: the sun was not asked here), occlusion (-1: no record), the sun's tint r, b
+//   B  the bent cone's turn, the distance to what blocks the sun
+// The same descriptor set as the lighting pass (its bindings, plus 33..41).
+#include "depth_conv.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "scene_ubo.glsl"
+layout(set = 0, binding = 1) uniform accelerationStructureEXT topLevelAS;
+layout(set = 0, binding = 2) uniform sampler2D u_gbuffer0;
+layout(set = 0, binding = 3) uniform sampler2D u_gbuffer1;
+layout(set = 0, binding = 4) uniform sampler2D u_depth;
+layout(set = 0, binding = 19) uniform sampler2D u_leaf_atlas;
+#define LEAF_ATLAS u_leaf_atlas
+layout(push_constant) uniform PC {
+    mat4 inv_vp;
+    mat4 prev_vp;
+    vec4 light_pos[4];
+    vec4 light_col[4];
+} pc;
+layout(set = 0, binding = 33, rgba16f) uniform writeonly image2D u_lv_a0;      // the full rate writes the pictures the lighting reads
+layout(set = 0, binding = 34, rgba16f) uniform writeonly image2D u_lv_b0;
+layout(set = 0, binding = 37, rgba16f) uniform writeonly image2D u_lv_raw_a;   // the quarter rate: this frame's samples, joined up by light_vis_join.comp
+layout(set = 0, binding = 38, rgba16f) uniform writeonly image2D u_lv_raw_b;
+layout(set = 0, binding = 42, rgba16f) uniform writeonly image2D u_lv_raw_k;   // and what they were traced for: view depth, the frame, the normal
+layout(set = 0, binding = 41, std430) readonly buffer LvTiles {
+    uint lv_dx, lv_dy, lv_dz, lv_count;
+    uint lv_jx, lv_jy, lv_jz, lv_pad;
+    uint lv_tile[];
+};
+#include "light_vis_common.glsl"
+#include "dl_rays.glsl"
+#include "dl_vis.glsl"
+
+void lv_store(bool quarter, ivec2 px, vec4 a, vec4 b, vec4 k) {
+    if (quarter) { imageStore(u_lv_raw_a, px, a); imageStore(u_lv_raw_b, px, b); imageStore(u_lv_raw_k, px, k); }
+    else         { imageStore(u_lv_a0, px, a);    imageStore(u_lv_b0, px, b); }
+}
+
+void main() {
+    uint ti = gl_WorkGroupID.y * kLvRow + gl_WorkGroupID.x;
+    if (ti >= lv_count) return;
+    uint  te = lv_tile[ti];
+    bool  quarter = (scene.lp_flags.x & kLvQuarter) != 0;
+    ivec2 px = quarter ? lv_tile_xy(te) * 16 + ivec2(gl_LocalInvocationID.xy) * 2 + lv_phase(scene.rt_flags.w)
+                       : lv_tile_xy(te) * 8 + ivec2(gl_LocalInvocationID.xy);
+    ivec2 size = ivec2(scene.viewport.xy + 0.5);
+    if (px.x >= size.x || px.y >= size.y) return;
+
+    // The lighting pass's own start (deferred_lighting.frag dl_main - KEEP IN STEP): the pixel's centre.
+    vec2  fragc = vec2(px) + 0.5;
+    vec2  uv = fragc * scene.viewport.zw;
+    float z = dz_std(texture(u_depth, uv).r);
+    vec4  g0 = texture(u_gbuffer0, uv);
+    int   material_id = int(g0.a * 255.0 + 0.5);
+    const vec4 kNone = vec4(-1.0, -1.0, 1.0, 1.0);
+    if (!lv_lit_pixel(material_id, g0.rgb, z) || FLAT_OBJECTS) { lv_store(quarter, px, kNone, vec4(0.0), vec4(-1.0, float(scene.rt_flags.w & 63), 0.0, 0.0)); return; }
+    vec4  g1 = texture(u_gbuffer1, uv);
+    vec2  ndc = uv * 2.0 - 1.0;
+    vec4  world4 = pc.inv_vp * vec4(ndc, dz_buf(z), 1.0);
+    vec3  world_pos = world4.xyz / world4.w;
+    vec3  N = octa_decode(g1.xy);
+    bool  person = material_id == 4 || material_id == 9 || material_id == 10 || material_id == 11;
+    bool  pfx = person && scene.people_info.y < 0.5;
+    bool  leafy = g1.a > 0.83;
+    bool  foliage = leafy || (g1.a > 0.17 && g1.a < 0.5);
+    bool  bark = foliage && !leafy;
+    DlSurf S = dl_surface(uv, fragc, z, world_pos, N, material_id, foliage, leafy, bark, pfx);
+
+    // The sun (the lighting pass's rule for asking: its shadow_on).
+    vec3  L = normalize(scene.sun_direction.xyz);
+    float ndl_raw = dot(N, L);
+    float shadow = -1.0;
+    vec3  sun_tint = vec3(1.0);
+    if ((lv_tile_class(te) & kLvTileSun) != 0u && scene.rt_flags.x != 0 && scene.rt_params.w > 1e-3 &&
+        (ndl_raw > 0.04 || leafy))
+        dl_sun_trace(S, ndl_raw, shadow, sun_tint);
+
+    float ao; vec3 ao_open, ao_all; float ao_n_open, ao_n_all;
+    dl_ao_trace(S, ao, ao_open, ao_all, ao_n_open, ao_n_all);
+    vec3 bent = dl_bent_delta(ao_open, ao_all, ao_n_open, ao_n_all);
+
+    // (for the join: this sample's view depth, the frame it is of, its normal)
+    vec4 k = vec4((scene.lp_vp * vec4(world_pos, 1.0)).w, float(scene.rt_flags.w & 63), lv_oct(N));
+    lv_store(quarter, px, vec4(shadow, ao, sun_tint.r, sun_tint.b), vec4(bent, min(g_sun_blocker_t, 6.0e4)), k);
+}

@@ -1,0 +1,185 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The visibility pass, step 3 (the quarter rate only): every pixel gets a value
+// (vk_engine/render/light_vis.cpp; docs/ARCHITECTURE.md "The visibility pass", 2026-12-05).
+// light_vis.comp traced one pixel of each 2 x 2 this frame. For each pixel of the listed tiles:
+//   - traced this frame: its own sample;
+//   - else last frame's value at the place this surface was then (the motion picture for what moves
+//     on its own, the previous view otherwise) - if the depth and the normal kept with it are this
+//     surface's, and it is not older than kLvMaxAge frames (lv_history_ok) - HELD BETWEEN THE LEAST AND
+//     THE MOST of this frame's samples round the pixel: where a shadow has left, or arrived, all of
+//     them agree and the carried value cannot differ. A shadow cannot trail; an edge is, for the few
+//     frames until its pixels are traced, the edge of the samples of now;
+//   - else the frame's samples round it, joined by depth and normal;
+//   - else no record (-1): the lighting pass traces that pixel itself.
+// Four work groups a tile (16 x 16 pixels).
+#include "depth_conv.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "scene_ubo.glsl"
+layout(set = 0, binding = 2) uniform sampler2D u_gbuffer0;
+layout(set = 0, binding = 3) uniform sampler2D u_gbuffer1;
+layout(set = 0, binding = 4) uniform sampler2D u_depth;
+layout(set = 0, binding = 11) uniform sampler2D u_motion;
+layout(push_constant) uniform PC {
+    mat4 inv_vp;
+    mat4 prev_vp;
+    vec4 light_pos[4];
+    vec4 light_col[4];
+} pc;
+layout(set = 0, binding = 33, rgba16f) uniform image2D u_lv_a0;
+layout(set = 0, binding = 34, rgba16f) uniform image2D u_lv_b0;
+layout(set = 0, binding = 35, rgba16f) uniform image2D u_lv_a1;
+layout(set = 0, binding = 36, rgba16f) uniform image2D u_lv_b1;
+layout(set = 0, binding = 37, rgba16f) uniform readonly image2D u_lv_raw_a;
+layout(set = 0, binding = 38, rgba16f) uniform readonly image2D u_lv_raw_b;
+layout(set = 0, binding = 42, rgba16f) uniform readonly image2D u_lv_raw_k;   // a sample's view depth, its frame, its normal
+layout(set = 0, binding = 39, rgba16f) uniform image2D u_lv_k0;       // view depth, stamp, the normal (lv_oct)
+layout(set = 0, binding = 40, rgba16f) uniform image2D u_lv_k1;
+layout(set = 0, binding = 41, std430) readonly buffer LvTiles {
+    uint lv_dx, lv_dy, lv_dz, lv_count;
+    uint lv_jx, lv_jy, lv_jz, lv_pad;
+    uint lv_tile[];
+};
+#include "light_vis_common.glsl"
+
+void put(bool set1, ivec2 px, vec4 a, vec4 b, vec4 k) {
+    if (set1) { imageStore(u_lv_a1, px, a); imageStore(u_lv_b1, px, b); imageStore(u_lv_k1, px, k); }
+    else      { imageStore(u_lv_a0, px, a); imageStore(u_lv_b0, px, b); imageStore(u_lv_k0, px, k); }
+}
+
+void main() {
+    uint ti = gl_WorkGroupID.y * kLvRow + gl_WorkGroupID.x;
+    if (ti >= lv_count) return;
+    ivec2 px = lv_tile_xy(lv_tile[ti]) * 16 + ivec2(int(gl_WorkGroupID.z) & 1, int(gl_WorkGroupID.z) >> 1) * 8 +
+               ivec2(gl_LocalInvocationID.xy);
+    ivec2 size = ivec2(scene.viewport.xy + 0.5);
+    if (px.x >= size.x || px.y >= size.y) return;
+    int   frame = scene.rt_flags.w;
+    bool  set1 = (scene.lp_flags.x & kLvSet1) != 0;      // (this frame's pictures; the other pair is last frame's)
+
+    float z = dz_std(texelFetch(u_depth, px, 0).r);
+    vec4  g0 = texelFetch(u_gbuffer0, px, 0);
+    const vec4 kNoneA = vec4(-1.0, -1.0, 1.0, 1.0);
+    if (!lv_lit_pixel(int(g0.a * 255.0 + 0.5), g0.rgb, z) || FLAT_OBJECTS) {
+        put(set1, px, kNoneA, vec4(0.0), vec4(-1.0, lv_stamp(frame, 15.0), 0.0, 0.0));
+        return;
+    }
+    vec4  g1 = texelFetch(u_gbuffer1, px, 0);
+    vec3  N = octa_decode(g1.xy);
+    bool  leafy = g1.a > 0.83;
+    vec2  uv = (vec2(px) + 0.5) * scene.viewport.zw;
+    vec4  w4 = pc.inv_vp * vec4(uv * 2.0 - 1.0, dz_buf(z), 1.0);
+    vec3  world_pos = w4.xyz / w4.w;
+    float key = (scene.lp_vp * vec4(world_pos, 1.0)).w;           // this pixel's view depth
+    vec4  kn = vec4(key, 0.0, lv_oct(N));
+
+    // Traced this frame: its own sample.
+    if (lv_traced(px, frame)) {
+        kn.y = lv_stamp(frame, 0.0);
+        put(set1, px, imageLoad(u_lv_raw_a, px), imageLoad(u_lv_raw_b, px), kn);
+        return;
+    }
+
+    // This frame's samples round the pixel (a lattice of step 2): their join, and their least and most.
+    ivec2 q0 = lv_base(px, frame);
+    vec4  ja = vec4(0.0), jb = vec4(0.0);
+    float jw = 0.0, jw_sun = 0.0, j_sh = 0.0;
+    vec2  j_tint = vec2(0.0); float j_bt = 0.0;
+    vec4  mn_a = vec4(1e9), mx_a = vec4(-1e9);
+    vec3  mn_b = vec3(1e9), mx_b = vec3(-1e9);
+    float mn_sh = 1e9, mx_sh = -1e9;
+    int   n_c = 0, n_sun = 0;
+    float best_w = 0.0; ivec2 best_c = ivec2(-1);      // (the sample nearest in depth, whatever its normal: for a pixel that finds nothing else)
+    for (int i = 0; i < 4; ++i) {
+        ivec2 c = q0 + ivec2(i & 1, i >> 1) * 2;
+        if (c.x < 0 || c.y < 0 || c.x >= size.x || c.y >= size.y) continue;
+        vec4  ck = imageLoad(u_lv_raw_k, c);
+        if (!(ck.x > 0.0) || int(ck.y + 0.5) != (frame & 63)) continue;        // (nothing lit was traced there this frame)
+        float wg = lv_join_w(key, ck.x, leafy ? 1.0 : dot(lv_unoct(ck.zw), N));      // (a leaf's normal says nothing of its neighbour's)
+        float wd = lv_join_w(key, ck.x, 1.0);
+        if (wd > best_w) { best_w = wd; best_c = c; }
+        if (wg < 0.05) continue;                                                // (another surface)
+        vec4  ra = imageLoad(u_lv_raw_a, c), rb = imageLoad(u_lv_raw_b, c);
+        if (ra.y < 0.0) continue;
+        vec2  d = abs(vec2(c - px)) * 0.5;
+        float w = wg * (1.0 - d.x) * (1.0 - d.y) + 1e-4;
+        ja.y += ra.y * w; jb.xyz += rb.xyz * w; jw += w; ++n_c;
+        mn_a.y = min(mn_a.y, ra.y); mx_a.y = max(mx_a.y, ra.y);
+        mn_b = min(mn_b, rb.xyz); mx_b = max(mx_b, rb.xyz);
+        if (ra.x >= 0.0) {
+            j_sh += ra.x * w; j_tint += ra.zw * w; j_bt += rb.w * w; jw_sun += w; ++n_sun;
+            mn_sh = min(mn_sh, ra.x); mx_sh = max(mx_sh, ra.x);
+            mn_a.zw = min(mn_a.zw, ra.zw); mx_a.zw = max(mx_a.zw, ra.zw);
+        }
+    }
+
+    // Last frame's value, where this surface was.
+    bool  h_ok = false, moving = false;
+    float motion_px = 0.0;                              // how far this surface moved on the screen since last frame
+    vec4  ha = kNoneA, hb = vec4(0.0);
+    float h_age = 0.0;
+    {
+        vec4 pclip = pc.prev_vp * vec4(world_pos, 1.0);
+        if (pclip.w > 1e-3) {
+            vec2 puv = (pclip.xy / pclip.w) * 0.5 + 0.5;
+            float key_exp = pclip.w;
+            // (what moves on its own: the motion picture - cube.frag: this uv - last frame's uv - the jitter's step)
+            vec2 mv = texelFetch(u_motion, px, 0).rg;
+            if (mv != vec2(0.0)) {
+                vec2 muv = uv - mv - scene.restir_params.zw;
+                if (length((muv - puv) * scene.viewport.xy) > 1.5) { puv = muv; moving = true; }
+            }
+            motion_px = length((puv - uv) * scene.viewport.xy);
+            if (all(greaterThanEqual(puv, vec2(0.0))) && all(lessThan(puv, vec2(1.0)))) {
+                ivec2 pp = clamp(ivec2(puv * scene.viewport.xy), ivec2(0), size - 1);
+                vec4  hk = set1 ? imageLoad(u_lv_k0, pp) : imageLoad(u_lv_k1, pp);
+                h_age = lv_stamp_age(hk.y);
+                if (lv_history_ok(hk.x, moving ? key : key_exp, lv_stamp_frame(hk.y), frame, h_age, leafy ? 1.0 : dot(lv_unoct(hk.zw), N), moving)) {
+                    ha = set1 ? imageLoad(u_lv_a0, pp) : imageLoad(u_lv_a1, pp);
+                    hb = set1 ? imageLoad(u_lv_b0, pp) : imageLoad(u_lv_b1, pp);
+                    h_ok = ha.y >= 0.0;
+                }
+            }
+        }
+    }
+
+    // A pixel with no sample of its own surface round it and no value to carry: the sample nearest in depth
+    // (a thin thing - a rail, a twig - takes its neighbour's; tracing it alone in the lighting pass costs several
+    // times a ray of a pixel whose neighbours trace too).
+    if (!h_ok && jw <= 1e-3 && best_w > 0.05) {
+        vec4 ra = imageLoad(u_lv_raw_a, best_c), rb = imageLoad(u_lv_raw_b, best_c);
+        if (ra.y >= 0.0) {
+            ja.y = ra.y; jb.xyz = rb.xyz; jw = 1.0;
+            if (ra.x >= 0.0) { j_sh = ra.x; j_tint = ra.zw; j_bt = rb.w; jw_sun = 1.0; }
+        }
+    }
+    // While the surface moves on the screen the carried value gives way to the join of this frame's samples
+    // (lv_carry_share): a carried edge is put back at the nearest pixel each frame and frays as it goes; the
+    // join is a soft edge of now. Standing still the carried value is the full-resolution one.
+    float carry = lv_carry_share(motion_px);
+    vec4 oa = kNoneA, ob = vec4(0.0);
+    float age = 15.0;
+    // The occlusion and the bent cone.
+    if (h_ok) {
+        oa.y = n_c > 0 ? lv_clamp(ha.y, mn_a.y, mx_a.y) : ha.y;
+        ob.xyz = n_c > 0 ? clamp(hb.xyz, mn_b, mx_b) : hb.xyz;
+        age = h_age + 1.0;
+        if (jw > 1e-3) { oa.y = mix(ja.y / jw, oa.y, carry); ob.xyz = mix(jb.xyz / jw, ob.xyz, carry); }
+    } else if (jw > 1e-3) {
+        oa.y = ja.y / jw; ob.xyz = jb.xyz / jw;
+        age = 1.0;
+    }
+    // The sun (a pixel turned from the sun has none: -1; one that needs it and finds none traces in the lighting pass).
+    if (oa.y >= 0.0) {
+        if (h_ok && ha.x >= 0.0) {
+            oa.x = n_sun > 0 ? lv_clamp(ha.x, mn_sh, mx_sh) : ha.x;
+            oa.zw = n_sun > 0 ? clamp(ha.zw, mn_a.zw, mx_a.zw) : ha.zw;
+            ob.w = hb.w;
+            if (jw_sun > 1e-3) { oa.x = mix(j_sh / jw_sun, oa.x, carry); oa.zw = mix(j_tint / jw_sun, oa.zw, carry); }
+        } else if (jw_sun > 1e-3) {
+            oa.x = j_sh / jw_sun; oa.zw = j_tint / jw_sun; ob.w = j_bt / jw_sun;
+        }
+    }
+    kn.y = lv_stamp(frame, age);
+    put(set1, px, oa, ob, kn);
+}

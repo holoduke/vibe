@@ -131,15 +131,7 @@ vec3 sample_sky(vec3 dir) {
     return sky;
 }
 
-// Octahedral normal decode — matches cube.frag's encode.
-vec3 octa_decode(vec2 e) {
-    e = e * 2.0 - 1.0;
-    vec3 n = vec3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
-    float t = max(-n.z, 0.0);
-    n.x += (n.x > 0.0) ? -t : t;
-    n.y += (n.y > 0.0) ? -t : t;
-    return normalize(n);
-}
+#include "light_vis_common.glsl"   // octa_decode; the visibility pass's rules (which pixels are lit here, the records of light_vis.comp)
 
 // Inline-RT any-hit shadow ray. Mask parameter selects which BLAS
 // instances participate: 0x01 = brushes (default), 0x02 = terrain-only
@@ -147,100 +139,7 @@ vec3 octa_decode(vec2 e) {
 // castle walls don't shadow the open terrain plateau). 0xFF = both.
 layout(set = 0, binding = 19) uniform sampler2D u_leaf_atlas;
 #define LEAF_ATLAS u_leaf_atlas
-// Leaf-card cut-out for shadow rays. The vegetation BLAS keeps its leaf
-// cards in a non-opaque geometry (two triangles per card, corners in a
-// fixed order), so the card uv follows from the triangle's parity and the
-// barycentrics; the instance's SBT offset carries the atlas cell + 1.
-// (the atlas texel the candidate hit lies on: rgb = the leaf's colour, a = coverage; a solid
-//  card without an atlas cell reads as fully covered and black)
-vec4 leaf_card_sample(rayQueryEXT rq) {
-    uint cell1 = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(rq, false);
-    if (cell1 == 0u) return vec4(0.0, 0.0, 0.0, 1.0);
-    vec2 b = rayQueryGetIntersectionBarycentricsEXT(rq, false);
-    vec2 uv = ((rayQueryGetIntersectionPrimitiveIndexEXT(rq, false) & 1) == 0) ? vec2(b.x + b.y, b.y)
-                                                                              : vec2(b.x, b.x + b.y);
-    float cell = float(cell1 - 1u);
-    vec2 auv = vec2((floor(cell * 0.25) + mod(cell, 2.0) * 0.5 + clamp(uv.x, 0.006, 0.994) * 0.5) * 0.5,
-                    (mod(cell, 4.0) >= 2.0 ? 0.5 : 0.0) + (1.0 - clamp(uv.y, 0.006, 0.994)) * 0.5);
-    vec4 s = textureLod(LEAF_ATLAS, auv, 1.5);
-    if (cell1 >= 100u) s.rgb = vec3(0.0);     // (bare in winter: no tint)
-    return s;
-}
-bool leaf_card_hit(rayQueryEXT rq) {
-    return leaf_card_sample(rq).a > 0.33;
-}
-// Leaf-coloured sun shadows (scene.lp_flags bit 4; the reference game writes the leaf's colour
-// into a shadow colour map). While g_rq_leaf_tint is set, a ray that meets a leaf is not stopped:
-// the leaf lets a part of the light by, in its own hue - 25 % at the leaf's brightest channel -
-// and g_rq_T keeps the product of what all the leaves on the way let through. Below 3 % the
-// ray counts as blocked. Solid geometry stops it as always.
-bool g_rq_leaf_tint = false;
-// Distance to what blocks the sun (the blocker search of the sun shadow; 1e9 = none found).
-// A near blocker over a leaf is its own crown / a canopy (less sky too); a far one is a hill or
-// a building - open-sky shade, the leaf / grass keeps the sky light the ground beside it gets.
-float g_sun_blocker_t = 1e9;
-vec3 g_rq_T = vec3(1.0);
-bool leaf_tint_candidate(rayQueryEXT rq) {      // true: confirm (the ray is blocked)
-    vec4 s = leaf_card_sample(rq);
-    if (s.a <= 0.33) return false;
-    float m = max(max(s.r, s.g), s.b);
-    if (m < 1e-3) return true;
-    g_rq_T *= s.rgb * (0.25 / m);
-    return max(max(g_rq_T.r, g_rq_T.g), g_rq_T.b) < 0.03;
-}
-// Leaf cards as solid cards for the rays traced while this is set (settings: 'foliage rays').
-// A ray through a tree crown otherwise stops at EVERY card on its way to ask the leaf
-// texture whether it hit a leaf or a gap - in a forest that is most of the cost of the
-// lighting, and on a Radeon nearly all of it. Rays that only need "is there foliage that
-// way, and about how far" (bounce light, ambient occlusion, the search for a shadow's
-// blocker, shadows far from the camera) take the first card as the answer. The sun's
-// shadow close by keeps the exact leaf shapes.
-bool g_rq_leaf_solid = false;
-// Foliage ray mode (rt_flags.x bits 2-3): 0 exact everywhere, 1 as described above,
-// 2 solid cards for every ray. Not in winter: bare trees keep their cards in the BLAS and
-// only the per-leaf test knows they are gone.
-int rq_leaf_mode() { return scene.season.w > 0.02 ? 0 : ((scene.rt_flags.x >> 2) & 3); }
-// Set for a solid receiver (not terrain, not foliage): a ray that leaves it and at once meets
-// a surface FROM BEHIND started inside the receiver's own traced shape - walls with relief are
-// drawn with their depth pushed into the stone (cube.frag), up to some 20 cm behind the traced
-// face, by an amount that follows the texture and changes with the view. Such a ray is
-// carried on from that face. Without this the face counted as an occluder: ambient occlusion
-// and shadow in the pattern of the texture, flickering with every step of the camera.
-bool g_rq_from_solid = false;
-bool g_rq_body = false;        // (the last hit was a person's traced copy - rt.cpp tags it with record offset 1)
-bool any_hit_once(vec3 origin, vec3 dir, float t_max, uint mask, out float t_hit, out bool from_behind) {
-    rayQueryEXT rq;
-    rayQueryInitializeEXT(rq, topLevelAS,
-                          gl_RayFlagsTerminateOnFirstHitEXT | (g_rq_leaf_solid ? gl_RayFlagsOpaqueEXT : 0u),
-                          mask, origin, 0.001, dir, t_max);
-    while (rayQueryProceedEXT(rq)) {
-        if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
-            (g_rq_leaf_tint ? leaf_tint_candidate(rq) : leaf_card_hit(rq))) rayQueryConfirmIntersectionEXT(rq);
-    }
-    t_hit = 0.0; from_behind = false; g_rq_body = false;
-    if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionTriangleEXT) return false;
-    t_hit = rayQueryGetIntersectionTEXT(rq, true);
-    from_behind = !rayQueryGetIntersectionFrontFaceEXT(rq, true);
-    g_rq_body = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(rq, true) == 1u;
-    return true;
-}
-bool any_hit_m(vec3 origin, vec3 dir, float t_max, uint mask) {
-    float t; bool behind;
-    if (!any_hit_once(origin, dir, t_max, mask, t, behind)) return false;
-    // (2026-11-29, the owner: "black patches sometimes" on people. A person is traced as its coarsest level
-    //  (body_rt.cpp) while drawn finer, with clothes: where the coarse copy stands out of the drawn skin a
-    //  ray leaving the skin met it at once, front or back - dark blotches that moved with the pose. A body's
-    //  copy met within 15 cm of the ray's start is looked through; further off it still casts.)
-    if (g_rq_body && t < 0.15)
-        return any_hit_once(origin + dir * (t + 0.004), dir, max(t_max - t - 0.004, 0.01), mask, t, behind) && !(g_rq_body && t < 0.15);
-    if (!(g_rq_from_solid && behind && t < 0.30)) return true;
-    // (carried on from the receiver's own face)
-    return any_hit_once(origin + dir * (t + 0.004), dir, max(t_max - t - 0.004, 0.01), mask, t, behind);
-}
-
-bool any_hit(vec3 origin, vec3 dir, float t_max) {
-    return any_hit_m(origin, dir, t_max, 0x01u);
-}
+#include "dl_rays.glsl"      // the leaf cards' cut-out, any_hit / closest_hit, pcg3d / rand, kVogel
 #define WX_RAYS
 #include "weather_surface.glsl"      // weather on surfaces over time: wetness, streams, the ray up (wx_*)
 
@@ -258,11 +157,6 @@ layout(set = 0, binding = 25, std430) readonly buffer LpMaterials { LpMaterial l
 #include "light_list.glsl"
 #define LP_TEX_COUNT 53
 layout(set = 0, binding = 27) uniform sampler2D u_lp_albedo[LP_TEX_COUNT];
-// What the last closest hit was (closest_hit_once): its instance slot, primitive and - with
-// position fetch - the world normal of the triangle, turned toward the ray's origin.
-int  g_rq_inst = -1, g_rq_prim = 0;
-vec3 g_rq_ng = vec3(0.0);
-bool g_rq_ng_ok = false;
 vec3 lp_hit_albedo(vec3 guess) {
     if ((scene.lp_flags.x & 8) == 0 || g_rq_inst < 0 || g_rq_inst == scene.lp_flags.z) return guess;   // (the ground: the guess - its colour is the terrain shader's)
     int idx = (g_rq_inst == 0xFFFFFF) ? g_rq_prim / 12 : g_rq_inst;
@@ -276,60 +170,6 @@ vec3 lp_hit_normal(vec3 dir) {
     return ((scene.lp_flags.x & 8) != 0 && g_rq_ng_ok) ? g_rq_ng : -dir;
 }
 
-// Closest-hit with t-value — used by the PCSS blocker search.
-bool closest_hit_once(vec3 origin, vec3 dir, float t_max, uint mask, out float out_t, out bool from_behind) {
-    from_behind = false;
-    rayQueryEXT rq;
-    rayQueryInitializeEXT(rq, topLevelAS, g_rq_leaf_solid ? gl_RayFlagsOpaqueEXT : gl_RayFlagsNoneEXT,
-                          mask, origin, 0.001, dir, t_max);
-    while (rayQueryProceedEXT(rq)) {
-        if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
-            leaf_card_hit(rq)) rayQueryConfirmIntersectionEXT(rq);
-    }
-    g_rq_inst = -1; g_rq_ng_ok = false;
-    if (rayQueryGetIntersectionTypeEXT(rq, true) ==
-        gl_RayQueryCommittedIntersectionTriangleEXT) {
-        out_t = rayQueryGetIntersectionTEXT(rq, true);
-        from_behind = !rayQueryGetIntersectionFrontFaceEXT(rq, true);
-        g_rq_inst = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true);
-        g_rq_prim = rayQueryGetIntersectionPrimitiveIndexEXT(rq, true);
-        g_rq_body = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(rq, true) == 1u;
-#ifdef VIBE_LP_POSFETCH
-        if ((scene.lp_flags.x & 8) != 0) {
-            vec3 v[3];
-            rayQueryGetIntersectionTriangleVertexPositionsEXT(rq, true, v);
-            mat4x3 o2w = rayQueryGetIntersectionObjectToWorldEXT(rq, true);
-            vec3 w0 = o2w * vec4(v[0], 1.0), w1 = o2w * vec4(v[1], 1.0), w2 = o2w * vec4(v[2], 1.0);
-            vec3 n = cross(w1 - w0, w2 - w0);
-            float nl = dot(n, n);
-            if (nl > 1e-20) {
-                n *= inversesqrt(nl);
-                g_rq_ng = dot(n, dir) > 0.0 ? -n : n;
-                g_rq_ng_ok = true;
-            }
-        }
-#endif
-        return true;
-    }
-    return false;
-}
-bool closest_hit_m(vec3 origin, vec3 dir, float t_max, uint mask, out float out_t) {
-    bool behind;
-    g_rq_body = false;
-    if (!closest_hit_once(origin, dir, t_max, mask, out_t, behind)) return false;
-    if (g_rq_body && out_t < 0.15) {      // (a person's coarse traced copy at the ray's start: looked through - any_hit_m)
-        float tb = out_t + 0.004, tn;
-        if (!closest_hit_once(origin + dir * tb, dir, max(t_max - tb, 0.01), mask, tn, behind) || (g_rq_body && tn < 0.15)) return false;
-        out_t = tb + tn;
-        return true;
-    }
-    if (!(g_rq_from_solid && behind && out_t < 0.30)) return true;
-    // (started inside the receiver's own traced shape - see g_rq_from_solid: carried on from its face)
-    float t0 = out_t + 0.004, t1;
-    if (!closest_hit_once(origin + dir * t0, dir, max(t_max - t0, 0.01), mask, t1, behind)) return false;
-    out_t = t0 + t1;
-    return true;
-}
 
 // ---------------------------------------------------------------
 //  World-space radiance cache (SHaRC-style hash grid, see
@@ -501,25 +341,6 @@ bool lp_screen_march(vec3 ro, vec3 rd, float len, float jit, out vec3 rad) {
     return false;
 }
 
-// 32-tap Vogel disk — same one cube.frag uses for PCSS sample placement.
-const vec2 kVogel[32] = vec2[32](
-    vec2( 0.176,  0.000), vec2(-0.272,  0.198),
-    vec2( 0.034, -0.401), vec2( 0.353,  0.353),
-    vec2(-0.604, -0.044), vec2( 0.486, -0.420),
-    vec2( 0.084,  0.689), vec2(-0.621,  0.395),
-    vec2( 0.787,  0.057), vec2(-0.605, -0.567),
-    vec2( 0.094, -0.866), vec2( 0.633,  0.659),
-    vec2(-0.949,  0.179), vec2( 0.787, -0.591),
-    vec2(-0.144,  0.991), vec2(-0.663,  0.769),
-    vec2( 0.988, -0.151), vec2(-0.849, -0.601),
-    vec2( 0.176, -1.022), vec2( 0.776,  0.785),
-    vec2(-1.097,  0.156), vec2( 0.853, -0.766),
-    vec2(-0.197,  1.121), vec2(-0.747,  0.913),
-    vec2( 1.158, -0.197), vec2(-0.969, -0.769),
-    vec2( 0.221, -1.213), vec2( 0.926,  0.917),
-    vec2(-1.249,  0.197), vec2( 0.997, -0.918),
-    vec2(-0.243,  1.297), vec2(-0.901,  1.046)
-);
 
 // Per-pixel deterministic noise — matches cube.frag's ign+rand pair so
 // the deferred shader picks the SAME Vogel disk rotations and shadow
@@ -527,20 +348,6 @@ const vec2 kVogel[32] = vec2[32](
 // different shadow values per pixel = scene 3 / 7 pixel-level drift.
 float ign(vec2 p) {
     return fract(52.9829189 * fract(0.06711056 * p.x + 0.00583715 * p.y));
-}
-// PCG3D hash (Jarzynski & Olano 2020). The previous IGN-of-shifted-pixel
-// "rand" made every sample at a pixel a near-copy of its neighbours' (seed
-// offsets only shifted the IGN lattice), so shadow / AO jitter was strongly
-// correlated and printed a fixed diagonal hatch into soft shadows.
-uvec3 pcg3d(uvec3 v) {
-    v = v * 1664525u + 1013904223u;
-    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
-    v ^= v >> 16u;
-    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
-    return v;
-}
-float rand(uvec3 seed) {
-    return float(pcg3d(seed).x) * (1.0 / 4294967296.0);
 }
 // ---- Physically based specular (GGX / Smith / Schlick) ----
 const float kPI = 3.14159265;
@@ -584,6 +391,25 @@ int lod_samples(int requested, float dist) {
 // random stream is consistent throughout the shader.
 float hash12(vec2 p) {
     return rand(uvec3(uint(p.x), uint(p.y), 0u));
+}
+#include "dl_vis.glsl"       // the sun's shadow and the occlusion rays (shared with the visibility pass, light_vis.comp)
+
+// THE VISIBILITY PASS (2026-12-05; light_vis.comp, vk_engine/render/light_vis.cpp; scene.lp_flags kLvOn): the sun's
+// shadow and the occlusion rays of this pixel were traced before this pass - over the screen tiles that hold lit
+// pixels, and at the quarter rate (kLvQuarter) for one pixel of each 2 x 2 a frame, joined up to every pixel by
+// light_vis_join.comp. This pass stays at one run a pixel: its histories, its light reuse and its cache feeds are
+// stored per pixel as before. A pixel without a record (-1) traces here, as it always did.
+// Two pairs of pictures: at the quarter rate this frame's and last frame's take turns (kLvSet1).
+layout(set = 0, binding = 33, rgba16f) uniform readonly image2D u_lv_a0;
+layout(set = 0, binding = 34, rgba16f) uniform readonly image2D u_lv_b0;
+layout(set = 0, binding = 35, rgba16f) uniform readonly image2D u_lv_a1;
+layout(set = 0, binding = 36, rgba16f) uniform readonly image2D u_lv_b1;
+bool lv_fetch(ivec2 px, out vec4 a, out vec4 b) {
+    a = vec4(-1.0); b = vec4(0.0);
+    if ((scene.lp_flags.x & kLvOn) == 0) return false;
+    if ((scene.lp_flags.x & kLvSet1) != 0) { a = imageLoad(u_lv_a1, px); b = imageLoad(u_lv_b1, px); }
+    else                                   { a = imageLoad(u_lv_a0, px); b = imageLoad(u_lv_b0, px); }
+    return a.y >= 0.0;
 }
 
 void dl_main() {
@@ -791,7 +617,7 @@ void dl_main() {
     // alpha=1/255 for some interpolated cases), and the lighting block
     // multiplies by zero albedo and emits true black. Treat near-zero
     // albedo as "no real gbuffer write here" and pass scene_color.
-    if ((material_id >= 5 && material_id != 9 && material_id != 10 && material_id != 11 && material_id != 12 && material_id != 13 && material_id != 14 && material_id != 15 && material_id != 16) || material_id == 0 ||          // (9 hair, 10 an eye, 11 cloth: lit here - people.glsl; 12, 13 car paint; 14 a road sign's face)
+    if (!lv_lit_material(material_id) ||          // (9 hair, 10 an eye, 11 cloth: lit here - people.glsl; 12, 13 car paint; 14 a road sign's face)
         dot(g0.rgb, vec3(1.0)) < 1e-4) {
         // alpha 0 = geometry: carries exact sky COVERAGE through DLSS
         // (sky pixels keep 1, FX multiply it down to transmittance).
@@ -826,54 +652,14 @@ void dl_main() {
     // depth then sit INSIDE the surface and every shadow / AO / GI ray
     // self-hits -> distant props and castle went near-black. Pull all ray
     // origins back toward the camera by the expected error.
-    vec3 wp_safe = world_pos + (view_vec / max(cam_dist, 1e-3)) *
-                   min(0.004 + cam_dist * cam_dist * 1.2e-5, 2.5);
-    // The surface's own (geometric) normal, from the depth buffer: the neighbour pixel on the
-    // nearer-in-depth side each way. Rays that ask "what is around this surface" (ambient
-    // occlusion, bounce light, the sun's shadow) leave from it and fan out round it - not
-    // round the normal-mapped N. Round N, on a surface with a strong normal map, part of the
-    // fan dips under the real surface and hits it: occlusion that is not there, different
-    // for every pixel and every step of the camera - walls and the rocket's concrete
-    // flickered in the pattern of their textures while walking, and a thin part seen edge-on
-    // (the road's guard rail) shadowed itself or not by rounding.
-    vec3 Ng = N;
-    g_rq_from_solid = material_id != 3 && !foliage;
-    if (material_id != 3 && !foliage && cam_dist < 90.0) {
-        vec2 px = scene.viewport.zw;
-        float zl = dz_std(texture(u_depth, uv - vec2(px.x, 0.0)).r), zr = dz_std(texture(u_depth, uv + vec2(px.x, 0.0)).r);
-        float zd = dz_std(texture(u_depth, uv - vec2(0.0, px.y)).r), zu = dz_std(texture(u_depth, uv + vec2(0.0, px.y)).r);
-        bool  rx = abs(zr - z) < abs(zl - z), ry = abs(zu - z) < abs(zd - z);
-        vec2  ux = uv + vec2(rx ? px.x : -px.x, 0.0), uy = uv + vec2(0.0, ry ? px.y : -px.y);
-        vec4  ax = pc.inv_vp * vec4(ux * 2.0 - 1.0, dz_buf(rx ? zr : zl), 1.0), ay = pc.inv_vp * vec4(uy * 2.0 - 1.0, dz_buf(ry ? zu : zd), 1.0);
-        vec3  g = cross(ay.xyz / ay.w - world_pos, ax.xyz / ax.w - world_pos);
-        if (dot(g, g) > 1e-14) {
-            g = normalize(g);
-            if (dot(g, view_vec) < 0.0) g = -g;
-            if (dot(g, N) > 0.2) Ng = g;          // (else an edge: two surfaces in the stencil)
-        }
-    }
-
-    // World-anchored noise seed for shadow / AO jitter. A screen-pixel
-    // seed printed the SAME noise pattern on screen whatever the camera
-    // did, so the world slid through a fixed grain. Hash the world
-    // position on a grid matched to the pixel footprint (power-of-two
-    // cell, ~1-2 px) instead: the grain sticks to surfaces like texture.
-    {
-        vec4 w2 = pc.inv_vp * vec4(ndc + vec2(2.0 * scene.viewport.z, 0.0), dz_buf(z), 1.0);
-        float fp = max(distance(w2.xyz / w2.w, world_pos), 1e-4);
-        float lvl = ceil(log2(fp));
-        float cell = exp2(lvl);
-        ivec3 q = ivec3(floor((world_pos + N * (0.25 * cell)) / cell));
-        seed_stable = pcg3d(uvec3(q) + uvec3(0u, 0u, uint(int(lvl) + 64) * 7919u));
-        seed_stable.z = 0u;
-    }
-    // DLSS Ray Reconstruction (rt_flags.x bit 1) is a temporal denoiser: it
-    // needs white noise that changes every frame. The frozen world grain
-    // above looked like surface texture to it, so the 1-2 sample shadows
-    // came out as a blocky speckle (spiky penumbra edges) that never
-    // converged. Per-pixel, per-frame seed there.
-    if ((scene.rt_flags.x & 2) != 0)
-        seed_stable = uvec3(uint(gl_FragCoord.x), uint(gl_FragCoord.y), uint(scene.rt_flags.w));
+    // (the ray origin pulled back toward the eye, the surface's own normal from the depth picture and the
+    //  grain of the shadow / occlusion jitter: dl_vis.glsl dl_surface - one text with the visibility pass)
+    DlSurf dls = dl_surface(uv, gl_FragCoord.xy, z, world_pos, N, material_id, foliage, leafy, bark, pfx);
+    vec4 lv_a, lv_b;      // (the visibility pass's record of this pixel, if it has one)
+    bool lv_got = lv_fetch(ivec2(gl_FragCoord.xy), lv_a, lv_b);
+    vec3 wp_safe = dls.wp_safe;
+    vec3 Ng = dls.Ng;
+    seed_stable = dls.seed;
 
     // ---------------------------------------------------------------
     //  Sun direct
@@ -910,152 +696,11 @@ void dl_main() {
                      scene.rt_params.w > 1e-3 &&
                      (ndl_raw > 0.04 || leafy);
     if (shadow_on) {
-        vec3 ref = abs(L.y) < 0.999 ? vec3(0.0, 1.0, 0.0)
-                                     : vec3(1.0, 0.0, 0.0);
-        vec3 tan_u = normalize(cross(ref, L));
-        vec3 tan_v = cross(L, tan_u);
-
-        // Terrain (material 3) needs an aggressive far-distance bias to
-        // clear the rasterised-LOD-vs-BLAS height gap on distant ridges.
-        // Same formula cube.frag's forward terrain path uses — without
-        // it, kilometre-range mountain ridges false-hit their own BLAS
-        // detail and the deferred path reproduces the "dark leaves"
-        // splatter the forward fix already addressed. Brushes keep the
-        // tight base bias (a few cm) so close-shadow precision survives.
-        float bias;
-        if (material_id == 3) {
-            float far_t = max((cam_dist - 60.0) / 200.0, 0.0);
-            float far_bias = min(far_t * far_t * 6.0, 32.0);
-            bias = 0.05 + 0.10 * (1.0 - ndl_raw) + far_bias;
-        } else {
-            bias = 0.005 + 0.02 * (1.0 - ndl_raw);
-            // PEOPLE-7: clear of the traced copy (the body's coarsest level of detail: up to 3 cm inside or
-            // outside the drawn skin at a cheek, a brow, a nose)
-            if (pfx) bias = 0.035 + 0.03 * (1.0 - ndl_raw);
-        }
-        // Foliage: start the shadow ray well outside the swaying canopy,
-        // toward the sun, so it can't hit its own (static) RT copy.
-        vec3 origin = foliage ? wp_safe + L * (0.75 + cam_dist * 0.006) + N * 0.15
-                              : wp_safe + Ng * (bias + 0.01);
-        // Trunks and rocks are solid and barely sway: start at the surface,
-        // so twigs, neighbours and the crown right above shade them. (Only
-        // near the camera: further out the drawn LOD and the traced shape
-        // of a trunk differ by more than this offset.)
-        if (bark && cam_dist < 60.0) origin = wp_safe + N * (0.05 + cam_dist * 0.004) + L * 0.04;
-        float base_softness = scene.rt_params.x;
-        float kBlockerCone = base_softness * 4.0;
-        float kBlockerTMax = clamp(cam_dist * 4.0, 30.0, 200.0);
-
-        // 4-tap blocker search to match cube.frag's coverage (was 2-tap;
-        // 2 missed the wall in cone-search through tight openings,
-        // letting shadow stay at 0 and full sun leak through). Per-pixel
-        // rotation matches cube.frag's seed_base + uvec3(0, 99u, 0u).
-        float sum_t = 0.0;
-        int hits = 0;
-        float pp_phi = rand(seed_stable + uvec3(0u, 99u, 0u)) * 6.28318530718;
-        float pp_c = cos(pp_phi), pp_s = sin(pp_phi);
-        // Under DLSS Ray Reconstruction (rt_flags.x bit 1) the seed changes
-        // every frame and RR averages over time: 2 blocker rays per frame
-        // estimate the same mean distance as 4 - and a single one when the
-        // softness is so low that the penumbra is sub-pixel anyway (the
-        // distance then only sets the shadow ray's length).
-        // (One, whatever the softness - 2026-11-24: the second ray was a third of all the sun's
-        // shadow rays, spent on halving the noise of a distance that only sets the penumbra's
-        // width; the shadow ray below is traced either way, and RR averages the width as well.)
-        int n_block = 4;
-        if ((scene.rt_flags.x & 2) != 0) n_block = 1;
-        for (int i = 0; i < n_block; ++i) {
-            float r1 = rand(seed_stable + uvec3(uint(i), 91u, 13u));
-            float r = sqrt(r1) * kBlockerCone;
-            vec2 v = kVogel[i & 31];
-            float vx = pp_c * v.x - pp_s * v.y;
-            float vy = pp_s * v.x + pp_c * v.y;
-            vec3 jitter = (vx * tan_u + vy * tan_v) * r;
-            vec3 dir = normalize(L + jitter);
-            float t;
-            g_rq_leaf_solid = rq_leaf_mode() >= 1;      // (only "is anything that way, how far")
-            bool blk = closest_hit_m(origin, dir, kBlockerTMax, shadow_mask, t);
-            g_rq_leaf_solid = false;
-            if (blk) {
-                sum_t += t;
-                ++hits;
-            }
-        }
-        if (hits > 0) g_sun_blocker_t = sum_t / float(hits);
-        // Always sample shadow rays — even if the 2-tap blocker search
-        // missed. Prior versions left shadow=0 in that case (treating
-        // "no blocker = no shadow") but in tight interiors the blocker
-        // cone occasionally threads a doorway and reports hits=0 even
-        // though the wall geometry would block direct sun. Fall through
-        // with a default penumbra so shadow sampling still fires; this
-        // matches cube.frag's behaviour (it samples shadow_lr texture
-        // unconditionally, never gated on a blocker hit).
-        {
-            float avg_t = (hits > 0) ? (sum_t / float(hits)) : 50.0;
-            float kShadowTMax = clamp(avg_t * 4.0, 20.0, 200.0);
-            float t_norm = avg_t * 0.1;
-            float curve_exp = mix(1.0, 3.0,
-                                  clamp(scene.rt_params2.w, 0.0, 1.0));
-            float scale = pow(max(t_norm, 0.0), curve_exp);
-            float penumbra = clamp(base_softness * scale * 0.6,
-                                   base_softness * 0.25,
-                                   base_softness * 6.0);
-
-            // Stratified shadow rays — cube.frag's half-rate PCSS:
-            // each frame fires only HALF the ray budget alternating via
-            // a per-pixel checkerboard + frame parity, then TAA's history
-            // blend accumulates the missing samples over two frames so
-            // steady-state quality matches full-rate. Without the
-            // checkerboard, my deferred fires double the rays cube.frag
-            // does per frame, producing slightly different per-pixel
-            // shadow values at edges — same average over 2 frames but
-            // different at any single frame readback.
-            int N_s = max(1, min(int(scene.rt_flags.y), 32));
-            ivec2 ip2     = ivec2(gl_FragCoord.xy);
-            // Half-set selection is world-anchored too (was (x+y)^frame:
-            // the two halves alternated every frame and, without a TAA to
-            // merge them under DLSS, the penumbra re-rolled each frame).
-            int   parity  = int(seed_stable.y & 1u);
-            // Ray Reconstruction: alternate the halves per pixel AND per frame.
-            if ((scene.rt_flags.x & 2) != 0) parity = (ip2.x + ip2.y + scene.rt_flags.w) & 1;
-            int   N_s_eff = max(1, (N_s + (parity == 0 ? 1 : 0)) / 2);
-            N_s = N_s_eff;
-            int taken = 0;
-            float blocked = 0.0;
-            float pp_phi_s = rand(seed_stable + uvec3(1u, 99u, 0u)) * 6.28318530718;
-            float pp_c_s = cos(pp_phi_s), pp_s_s = sin(pp_phi_s);
-            int strata = int(ceil(sqrt(float(N_s))));
-            float inv_strata = 1.0 / float(strata);
-            for (int sy = 0; sy < strata && taken < N_s; ++sy) {
-                for (int sx = 0; sx < strata && taken < N_s; ++sx) {
-                    // Interleave the two checkerboard parities over the full
-                    // sample set (both used to trace the same first half).
-                    int idx = taken * 2 + parity;
-                    float r1 = rand(seed_stable + uvec3(uint(idx), 11u, 47u));
-                    float u1 = (float(sx) + r1) * inv_strata;
-                    float r = sqrt(u1) * penumbra;
-                    vec2 v = kVogel[idx & 31];
-                    float vx = pp_c_s * v.x - pp_s_s * v.y;
-                    float vy = pp_s_s * v.x + pp_c_s * v.y;
-                    vec3 jitter = (vx * tan_u + vy * tan_v) * r;
-                    vec3 dir = normalize(L + jitter);
-                    // (exact leaf shapes near the camera; solid cards where a leaf is a pixel)
-                    g_rq_leaf_solid = rq_leaf_mode() >= 2 || (rq_leaf_mode() == 1 && cam_dist > 70.0);
-                    g_rq_leaf_tint = lp_tint && !g_rq_leaf_solid;
-                    g_rq_T = vec3(1.0);
-                    if (any_hit_m(origin, dir, kShadowTMax, shadow_mask)) blocked += 1.0;
-                    else { blocked += 1.0 - dot(g_rq_T, vec3(0.2126, 0.7152, 0.0722)); sun_vis3 += g_rq_T; }
-                    g_rq_leaf_tint = false;
-                    g_rq_leaf_solid = false;
-                    ++taken;
-                }
-            }
-            shadow = (taken > 0) ? (blocked / float(taken)) : 0.0;
-            // (the light let through, as a hue of luminance 1: white where no leaf was crossed)
-            if (taken > 0 && shadow < 0.999) sun_tint = (sun_vis3 / float(taken)) / (1.0 - shadow);
-        }
-        shadow *= clamp(scene.rt_params.w, 0.0, 1.0);
-        sun_tint = mix(vec3(1.0), sun_tint, clamp(scene.rt_params.w, 0.0, 1.0));
+        if (lv_got && lv_a.x >= 0.0) {      // (traced by the visibility pass)
+            shadow = lv_a.x;
+            sun_tint = lv_tint_unpack(lv_a.zw);
+            g_sun_blocker_t = lv_b.w >= 5.9e4 ? 1e9 : lv_b.w;
+        } else dl_sun_trace(dls, ndl_raw, shadow, sun_tint);      // (dl_vis.glsl: the blocker search and the shadow rays)
     }
 
     // Terrain receivers: sample the baked terrain shadow texture (covers
@@ -1210,67 +855,13 @@ void dl_main() {
     // ---------------------------------------------------------------
     //  Ambient occlusion (short-ray RT, modes off / fast / full / HBAO)
     // ---------------------------------------------------------------
-    float ao = 1.0;
-    int ao_mode = scene.rt_flags2.w;
-    // cube.frag gates AO on BOTH ao_mode AND rt_flags.z (ao_samples).
-    // With ao_samples=0 in the user's settings forward skips the AO ray
-    // queries entirely and keeps ao=1.0. My deferred was firing them
-    // anyway, producing a 0.4-0.7 ao multiplier that darkened ambient
-    // ~50% in indoor pixels — visible as deferred-brighter elsewhere
-    // because the LACK of darkening was the issue. Wait, opposite: my
-    // AO was darkening pixels forward DOESN'T darken, making deferred
-    // dimmer. ...let me just match the gate.
-    // Contact AO (~10 cm rays) is sub-pixel past a few tens of metres, but
-    // its per-pixel random taps turned distant terrain into a field of
-    // dark 2x2 blocks that crawled with every sub-pixel camera move (the
-    // "flicker in the distance"); far terrain rays also false-hit the BLAS
-    // detail that sits above the rasterised LOD surface. Fade it out by
-    // 45 m and skip the rays entirely beyond.
-    float ao_w = 1.0 - smoothstep(18.0, 45.0, cam_dist);
-    vec3  ao_open = vec3(0.0), ao_all = vec3(0.0);      // (the bent cone, below)
-    float ao_n_open = 0.0, ao_n_all = 0.0;
-    if (ao_mode > 0 && scene.rt_flags.z > 0 && ao_w > 0.01) {
-        // 2-tap "fast" AO as default; full mode could expand to 4-8 taps.
-        int n_taps = (ao_mode == 1) ? 2 : 4;
-        // Ray Reconstruction: per-frame taps are averaged over time - 2
-        // give the same mean as 4.
-        float ao_radius = max(0.05, scene.rt_params.y);
-        // PEOPLE-3: a body shades itself over a hand's breadth and more - under the chin, in the armpit,
-        // between an arm and the chest, between the legs
-        if (pfx) ao_radius = max(ao_radius, 0.35);
-        float hits = 0.0;
-        vec3 t_u = abs(Ng.y) < 0.999 ? normalize(cross(vec3(0,1,0), Ng))
-                                      : vec3(1,0,0);
-        vec3 t_v = cross(Ng, t_u);
-        // Terrain: lift the origin over the BLAS-vs-raster height gap.
-        float lift = (material_id == 3) ? mix(0.02, 0.25, clamp(cam_dist / 45.0, 0.0, 1.0))
-                                        : (pfx ? 0.04 : 0.01);      // (PEOPLE-7: clear of the traced copy)
-        vec3 origin = wp_safe + Ng * (bark && cam_dist < 60.0 ? 0.07 + cam_dist * 0.004 : foliage ? 0.35 : lift);
-        // Azimuths stratified around the circle with ONE random rotation
-        // per pixel (was independent random phi per tap: 4 taps could all
-        // land on one side, the main source of salt-and-pepper AO).
-        // FIXED directions, the same for every pixel and every frame (as the terrain's sky probe
-        // has them): the answer is then a function of the place alone. With a random turn per
-        // pixel a surface that is partly occluded - or grazes its own traced copy - changed
-        // its shade with every step of the camera: walls flickered while walking.
-        const float kAoR2[4] = float[4](0.30, 0.62, 0.45, 0.78);
-        for (int i = 0; i < n_taps; ++i) {
-            float r1 = (float(i) + 0.37) / float(n_taps);
-            float r2 = kAoR2[i & 3];
-            float phi = r1 * 6.28318530718;
-            float ct = sqrt(r2);              // cosine-weighted hemisphere
-            float st = sqrt(1.0 - r2);
-            vec3 dir = normalize(
-                t_u * (cos(phi) * st) + t_v * (sin(phi) * st) + Ng * ct);
-            g_rq_leaf_solid = rq_leaf_mode() >= 1;
-            bool ao_hit = any_hit(origin, dir, ao_radius);
-            if (ao_hit) hits += 1.0; else ao_open += dir * ao_w;
-            ao_all += dir * ao_w;
-            g_rq_leaf_solid = false;
-        }
-        ao_n_open += (float(n_taps) - hits) * ao_w;
-        ao_n_all  += float(n_taps) * ao_w;
-        ao = mix(1.0, 1.0 - (hits / float(n_taps)), ao_w);
+    // (dl_vis.glsl dl_ao_trace: the short rays, the far rays, the bent cone's sums)
+    float ao; vec3 ao_bd;      // (ao_bd: the bent cone's turn, dl_bent_delta)
+    if (lv_got) { ao = lv_a.y; ao_bd = lv_b.xyz; }      // (traced by the visibility pass)
+    else {
+        vec3 ao_open, ao_all; float ao_n_open, ao_n_all;
+        dl_ao_trace(dls, ao, ao_open, ao_all, ao_n_open, ao_n_all);
+        ao_bd = dl_bent_delta(ao_open, ao_all, ao_n_open, ao_n_all);
     }
     // PEOPLE-2: WHERE SOMEBODY STANDS. A soft shade on the floor under everybody near (scene.people_blob:
     // feet, and how wide) - every figure, not only the few that are in the traced scene; under a roof
@@ -1291,44 +882,11 @@ void dl_main() {
         //  occlusion does not touch - as part of it the shade did not show at all)
         people_shade = mix(1.0, shade, 1.0 - smoothstep(45.0, 70.0, cam_dist));
     }
-    // Far ambient occlusion (scene.lp_flags bit 2; the reference game's screen-space AO, whose
-    // radius grows with distance: 2 x (0.1 + d / 32) m). The rays above stop at 45 m; past
-    // 18 m these take over, four of them, out to 600 m, so that mid and far objects sit on
-    // the ground and in each other's shade. The turn of the four is the world-anchored grain
-    // of the surface (seed_stable) - steady on a surface, per frame under Ray Reconstruction.
-    // Not on the ground (material 3: its own baked cavity and horizon terms; its far rays met
-    // the traced detail above the drawn LOD).
-    if ((scene.lp_flags.x & 2) != 0 && ao_mode > 0 && scene.rt_flags.z > 0 && material_id != 3 &&
-        cam_dist > 18.0 && cam_dist < 600.0) {
-        float far_w = smoothstep(18.0, 45.0, cam_dist) * (1.0 - smoothstep(450.0, 600.0, cam_dist));
-        float far_r = min(2.0 * (0.1 + cam_dist / 32.0), 24.0);
-        vec3 t_u = abs(Ng.y) < 0.999 ? normalize(cross(vec3(0,1,0), Ng)) : vec3(1,0,0);
-        vec3 t_v = cross(Ng, t_u);
-        vec3 origin = wp_safe + Ng * (foliage ? 0.35 + cam_dist * 0.004 : 0.02 + cam_dist * 0.002);
-        float rot = rand(seed_stable + uvec3(5u, 61u, 17u)) * 6.28318530718;
-        float far_hits = 0.0;
-        const float kAoR2[4] = float[4](0.30, 0.62, 0.45, 0.78);
-        for (int i = 0; i < 4; ++i) {
-            float phi = rot + (float(i) + 0.37) * (6.28318530718 / 4.0);
-            float r2 = kAoR2[i];
-            float ct = sqrt(r2), st = sqrt(1.0 - r2);
-            vec3 dir = normalize(t_u * (cos(phi) * st) + t_v * (sin(phi) * st) + Ng * ct);
-            g_rq_leaf_solid = true;                 // ("is anything that way": a card is solid)
-            bool fh = any_hit(origin, dir, far_r);
-            g_rq_leaf_solid = false;
-            if (fh) far_hits += 1.0; else ao_open += dir * far_w;
-            ao_all += dir * far_w;
-        }
-        ao_n_open += (4.0 - far_hits) * far_w;
-        ao_n_all  += 4.0 * far_w;
-        ao *= mix(1.0, 1.0 - far_hits * 0.25, far_w);
-    }
     // The bent direction: the mean open direction, as a turn of the normal away from what the
     // rays found occluded (taken against the mean of all the rays' directions, so that a fully
     // open surface keeps its normal whatever the fixed directions are).
     vec3 ao_bent = N;
-    if ((scene.lp_flags.x & 2) != 0 && ao_n_open > 1e-3 && ao_n_open < ao_n_all - 1e-3)
-        ao_bent = normalize(N + 1.5 * (ao_open / ao_n_open - ao_all / max(ao_n_all, 1e-3)));
+    if (dot(ao_bd, ao_bd) > 0.0) ao_bent = normalize(N + 1.5 * ao_bd);
 
     // ---------------------------------------------------------------
     //  Path-traced GI (Phase 4b — simplified port of cube.frag's loop)

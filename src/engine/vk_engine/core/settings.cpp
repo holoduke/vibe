@@ -657,6 +657,8 @@ void VulkanEngine::visit_settings(Self& s, F&& f) {
     f("lp_bounce_albedo", s.rt_.lp_bounce_albedo);
     f("lp_lamp_pick", s.rt_.lp_lamp_pick);
     f("lp_screen_march", s.rt_.lp_screen_march);
+    f("lv_tiles", s.rt_.lv_tiles);
+    f("lv_quarter", s.rt_.lv_quarter);
     f("gi_cache_blocks", s.rt_.gi_cache_blocks);
     f("gi_cache_feed1", s.rt_.gi_cache_feed1);
     f("gi_cache_coarse", s.rt_.gi_cache_coarse);

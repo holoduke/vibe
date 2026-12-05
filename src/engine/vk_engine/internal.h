@@ -194,6 +194,20 @@ void light_port_destroy(VmaAllocator a);
 VkImageView light_port_prev_lit();
 void light_port_copy_lit(VkCommandBuffer cmd, VkDevice dev, VmaAllocator a, VkImage src, VkExtent2D ext, VkFormat fmt);
 
+// The visibility pass (render/light_vis.cpp, 2026-12-05): the sun's shadow and the occlusion rays traced before
+// the lighting pass, over a tile list - at the quarter rate one pixel of each 2 x 2 a frame.
+// light_vis_frame_bits: this frame's mode from the settings (lv_tiles, lv_quarter) as scene.lp_flags.x bits;
+// _stale: the pictures must be made again (call _prepare with the GPU idle); _bindings: the views of the
+// lighting set's bindings 33..40 and 42 and the buffer of 41; _dispatch: records the pass (true when it ran).
+struct RtSettings;
+int  light_vis_frame_bits(const RtSettings& rt, bool rt_ready, uint64_t frame);
+bool light_vis_stale(VkExtent2D ext);
+void light_vis_prepare(VkDevice dev, VmaAllocator al, VkCommandBuffer cb, VkPipelineCache cache,
+                       VkPipelineLayout layout, VkExtent2D ext);
+void light_vis_bindings(VkImageView views[9], VkBuffer& list);
+bool light_vis_dispatch(VkCommandBuffer cmd, VkPipelineLayout layout, VkDescriptorSet set, const void* pc, uint32_t pc_size, VkExtent2D ext);
+void light_vis_destroy(VkDevice dev, VmaAllocator al);
+
 // The notice while background pipelines compile (loader_screen.cpp; from vkpipe::compile_status):
 // what is happening, n of m, which one, the estimated time left; fades out when done. Call
 // between ImGui::NewFrame and ImGui::Render.
