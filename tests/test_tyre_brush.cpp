@@ -311,9 +311,9 @@ cage_car::Params car_params(int kind, int tyre_model) {
     d.slide_drop = 0.12f; d.damping_speed = 0.20f; d.max_steer = 0.56f;
     if (kind == 1) {
         d.mass = 1620.0f; d.com_height = 0.50f; d.front_weight = 0.56f; d.front_drive = 0.0f;
-        d.gears = { 2.20f, 1.64f, 1.28f, 1.00f }; d.engine_torque = 600.0f; d.engine_max_rpm = 6000.0f; d.final_drive = 3.31f;
+        d.gears = { 2.20f, 1.64f, 1.28f, 1.00f }; d.engine_torque = 490.0f; d.engine_max_rpm = 6000.0f; d.final_drive = 2.90f;      // (2026-12-05: as jeep.cpp)
         d.torque_peak = 0.50f; d.suspension_hz = 1.75f; d.suspension_damping = 0.52f; d.antiroll = 3800.0f;
-        d.brake_torque = 3000.0f; d.slide_drop = 0.20f; d.damping_speed = 0.15f; d.downforce = 0.10f; d.drag = 0.50f;
+        d.brake_torque = 3000.0f; d.slide_drop = 0.20f; d.damping_speed = 0.15f; d.downforce = 0.10f; d.drag = 0.58f;
         d.stability = tyre::kind_stability("muscle");
     } else if (kind == 2) {
         d.mass = 1150.0f; d.front_weight = 0.61f; d.front_drive = 1.0f; d.com_height = 0.50f;
@@ -329,7 +329,7 @@ cage_car::Params car_params(int kind, int tyre_model) {
         d.stability = tyre::kind_stability("suv");
     } else if (kind == 4) {
         d.mass = 1380.0f; d.com_height = 0.55f; d.front_weight = 0.53f; d.front_drive = 0.0f;      // (limited-slip: welded, it stepped out 31 deg on a lift-off)
-        d.gears = { 2.64f, 1.75f, 1.30f, 1.00f }; d.engine_torque = 470.0f; d.engine_max_rpm = 6200.0f; d.final_drive = 3.90f; d.torque_peak = 0.55f;
+        d.gears = { 2.64f, 1.75f, 1.30f, 1.00f }; d.engine_torque = 280.0f; d.engine_max_rpm = 6200.0f; d.final_drive = 4.10f; d.torque_peak = 0.55f;      // (2026-12-05: as jeep.cpp)
         d.suspension_hz = 1.40f; d.suspension_damping = 0.46f; d.antiroll = 3000.0f;
         d.suspension_travel_up = 0.50f * 0.35f; d.suspension_travel_down = 0.32f * 0.35f; d.suspension_rest = d.suspension_travel_up + 0.06f;
         d.slide_drop = 0.10f; d.damping_speed = 0.25f; d.brake_torque = 3200.0f; d.handbrake_torque = 7500.0f; d.grip = 1.0f; d.max_steer = 0.60f;

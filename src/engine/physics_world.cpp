@@ -27,6 +27,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/GroupFilterTable.h>
@@ -2217,6 +2218,23 @@ uint32_t PhysicsWorld::vehicle_create(const VehicleDesc& d) {
         const float half_w = 0.5f * std::abs(wr.x - wl.x) + 0.5f * d.wheel_width;
         cs.AddShape(JPH::Vec3(0.0f, wl.y + 0.24f, 0.5f * (wl.z + wr.z)), JPH::Quat::sIdentity(),
                     new JPH::BoxShape(JPH::Vec3(half_w, 0.20f, d.wheel_radius * 0.95f), 0.03f));
+    }
+    // THE ROUND CABIN (2026-12-05, cage_car.h outline): over the stations whose roof is within 15 cm of the
+    // top, a convex hull of the cage's corners with the belt line and the crowned roof - a roll turns over
+    // a round section, not from one flat face to the next (VIBE_OLD_OUTLINE=1: none).
+    if (d.cage && d.cage_nodes.size() >= 8 && d.cage_nodes.size() % 4 == 0 && !std::getenv("VIBE_OLD_OUTLINE")) {
+        const std::vector<glm::vec3> op = cage_car::outline_points(d.cage_nodes);
+        const std::vector<cage_car::OutlinePoint> ol = cage_car::outline(d.cage_nodes);
+        float top = -1e9f;
+        for (size_t s = 0; s < d.cage_nodes.size() / 4; ++s) top = std::max(top, d.cage_nodes[4 * s + 2].y);
+        const auto cabin = [&](int s) { return d.cage_nodes[size_t(4 * s + 2)].y > top - 0.15f; };
+        JPH::Array<JPH::Vec3> pts;
+        for (size_t i = 0; i < d.cage_nodes.size(); ++i) if (cabin(int(i / 4))) pts.push_back(JPH::Vec3(op[i].x, op[i].y, op[i].z));
+        for (size_t i = 0; i < ol.size(); ++i) if (cabin(ol[i].station)) { const glm::vec3& q = op[d.cage_nodes.size() + i]; pts.push_back(JPH::Vec3(q.x, q.y, q.z)); }
+        if (pts.size() >= 8) {
+            JPH::ConvexHullShapeSettings hs(pts, 0.02f);
+            if (JPH::ShapeSettings::ShapeResult hr = hs.Create(); !hr.HasError()) cs.AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), hr.Get());
+        }
     }
     JPH::ShapeSettings::ShapeResult sr0 = cs.Create();
     if (sr0.HasError()) { log::errorf("[jolt] vehicle shape: %s", sr0.GetError().c_str()); vehicle_.reset(); return 0; }

@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-931 hooks.
+937 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -430,7 +430,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_MEADOW` | `engine/vk_engine/core/descriptors.cpp`, `engine/vk_engine/nature/plant_gpu.cpp` |  | Levels of detail and shader builds |
 | `VIBE_NO_MEDIC` | `engine/vk_engine/people/medic_world.cpp` |  | The hospital and the ambulances (2026-12-01) |
 | `VIBE_NO_MESH_CACHE` | `game/level.cpp` |  | Start-up: the timeline and what was done about it (2026-12-04) |
-| `VIBE_NO_MESH_LOD` | `engine/vk_engine/places/castle_mesh.cpp`, `engine/vk_engine/render/mesh_part_cull.cpp`, `engine/vk_engine/nature/rock_formations_gpu.cpp` +1 | VIBE_NO_MESH_LOD=1: none; VIBE_LOG_MESH_LOD=1: every 2 s, the parts and triangles by level. | World sound and live engines (2026-11-30) |
+| `VIBE_NO_MESH_LOD` | `engine/vk_engine/places/castle_mesh.cpp`, `engine/vk_engine/render/mesh_part_cull.cpp`, `engine/vk_engine/nature/rock_formations_gpu.cpp` +2 | VIBE_NO_MESH_LOD=1: none; VIBE_LOG_MESH_LOD=1: every 2 s, the parts and triangles by level. | World sound and live engines (2026-11-30) |
 | `VIBE_NO_MINE_STOP` | `engine/highway.cpp` |  | Highways: roads from a line (2026-11-22) |
 | `VIBE_NO_MORE_JEEPS` | `engine/vk_engine/jeep.cpp` | VIBE_NO_MORE_JEEPS=1: no third players' jeep (the SUVs shown as jeeps stay) | Remote cars: where they really are, which car it is, whose sky (2026-12-05) |
 | `VIBE_NO_NET` | `engine/vk_engine/net/multiplayer.cpp` |  | Multiplayer (LAN) |
@@ -560,7 +560,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NPC_CAR_POOL` | `engine/vk_engine/jeep.cpp` | for cars that move: 26 until 2026-12-01; the cars that stand have a pool of their own, below | The commuters: cars that drive to the tower, park, and go in (2026-12-01) |
 | `VIBE_NPC_DESK` | `engine/vk_engine/npc_world.cpp` |  | People in the pavilion and on the launch pad; the walk that read as the walking dead (2026-11-26) |
 | `VIBE_NPC_FACE` | `engine/vk_engine/npc_world.cpp` |  |  |
-| `VIBE_NPC_FAST` | `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/places/signals.cpp` | VIBE_NPC_FAST=<n>: n times as fast - to watch an hour of their life in minutes | People and cars that live their own life: the NPC engine (2026-11-24) |
+| `VIBE_NPC_FAST` | `engine/vk_engine/npc_world.cpp`, `engine/vk_engine/people/vehicle_space_world.cpp`, `engine/vk_engine/places/signals.cpp` | VIBE_NPC_FAST=<n>: n times as fast - to watch an hour of their life in minutes | People and cars that live their own life: the NPC engine (2026-11-24) |
 | `VIBE_NPC_GESTURE` | `engine/vk_engine/npc_world.cpp` |  | The station's life, round two (2026-11-25, v0.4.0) |
 | `VIBE_NPC_NO_CARRY` | `engine/vk_engine/npc_world.cpp` |  | People who look like people; what people carry (2026-11-27) |
 | `VIBE_NPC_NO_FRAME_SHIFT` | `engine/vk_engine/npc_world.cpp` | to compare | Character animation (`src/anim`, `docs/animation/`) |
@@ -579,13 +579,16 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_OLD_DUSK` | `engine/vk_engine/core/descriptors.cpp`, `engine/vk_engine/render/environment.cpp` | of it: the meadow and the snow stood day-bright under a black sky. VIBE_OLD_DUSK=1: as before.) | World sound and live engines (2026-11-30) |
 | `VIBE_OLD_EYES` | `engine/vk_engine/render/light_port.cpp` |  | People who look like people; what people carry (2026-11-27) |
 | `VIBE_OLD_GIVEWAY` | `npc/commute.cpp` |  |  |
+| `VIBE_OLD_HANDBRAKE` | `engine/cage_car.cpp` | VIBE_OLD_HANDBRAKE=1: the handbrake as before 2026-12-05 (the kind's whole torque, the engine left on the locked rear wheels, the axles held together) | The cage car's limits: rolls, top speeds, the handbrake, the skid pad (2026-12-05) |
 | `VIBE_OLD_KEY_LOCK` | `engine/vk_engine/jeep.cpp` | VIBE_OLD_KEY_LOCK=1: as before.) | The brush tyre and the stability helper (2026-12-04; the default since round 4) |
 | `VIBE_OLD_LEVEL` | `engine/vk_engine/jeep.cpp` | VIBE_OLD_LEVEL=1: as before. VIBE_LOG_STUCK=1 says each car the old rule would have put under a deck. | Cars, the round of 2026-12-04: who sits in a car, calipers, brake lamps, lorries that steer |
 | `VIBE_OLD_LIGHTS` | `engine/vk_engine/render/lights.cpp` |  | Atmosphere, fog and camera weather after the reference game (2026-11-26) |
 | `VIBE_OLD_MUSCLE` | `engine/vk_engine/jeep.cpp` | The handbrake turns it off (a slide asked for); a burnout is the handbrake's. VIBE_OLD_MUSCLE=1: as before. | Cars, the round of 2026-12-04: who sits in a car, calipers, brake lamps, lorries that steer |
 | `VIBE_OLD_NPC_LEAN` | `engine/vk_engine/jeep.cpp` |  | Cars, the round of 2026-12-04: who sits in a car, calipers, brake lamps, lorries that steer |
+| `VIBE_OLD_OUTLINE` | `engine/cage_car.cpp`, `engine/physics_world.cpp` | VIBE_OLD_OUTLINE=1: the car touches the world with its cage's corners only (no belt line, no crowned roof) | The cage car's limits: rolls, top speeds, the handbrake, the skid pad (2026-12-05) |
 | `VIBE_OLD_REVERSE` | `engine/vk_engine/jeep.cpp` | clutch home by the time it stands. VIBE_OLD_REVERSE=1: as before. |  |
 | `VIBE_OLD_ROCKS` | `engine/vk_engine/nature/rock_formations.cpp`, `engine/world_props.cpp` | stack becomes a boulder, not the upright pillars. VIBE_OLD_ROCKS=1: as before. | World sound and live engines (2026-11-30) |
+| `VIBE_OLD_ROLLING` | `engine/cage_car.cpp` | VIBE_OLD_ROLLING=1: no rolling resistance on the road (as before 2026-12-05) | The cage car's limits: rolls, top speeds, the handbrake, the skid pad (2026-12-05) |
 | `VIBE_OLD_SEA` | `engine/vk_engine/water/water_sim.cpp` | slope variance in the glint (2026-12-01; terrain_raymarch.frag wt_sea_new); VIBE_OLD_SEA=1: 1, as before) | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_OLD_SEA_LOOK` | `engine/vk_engine/water/water_wet.cpp` | terrain_rm_main_water.glsl: THE ROUGH SEA'S MIRROR, THE SEA'S WHITE - 2026-12-03 | World sound and live engines (2026-11-30) |
 | `VIBE_OLD_SEA_STRIPES` | `engine/vk_engine/water/water_wet.cpp` | VIBE_OLD_SEA_STRIPES=1: the sea as before 2026-12-04 - windrows to the horizon, slicks in hard bands (terrain_rm_water.glsl wt_windrows, terrain_rm_main_wate... | The render round of 2026-12-04 (night): sea stripes, dry patches in the grass, lamps in the rain, a change of season |

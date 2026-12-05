@@ -154,7 +154,11 @@ inline void skidpad(Plant& p, const char* car, const Setup& s, double R, const c
     const double L = p.wheelbase(), dt = p.dt();
     const double t0 = D.o.t;
     double v_t = 8.0, best = 0.0, sxx = 0, sx = 0, sy = 0, sxy = 0; int n = 0;
-    std::vector<double> win;
+    std::vector<double> win, wbeta;
+    // (THE STEADY GRIP, 2026-12-05: pad_g is the best 1 s mean on the circle, and a car that spins at the end reads high in
+    //  the half second its tail swings out. pad_ss_g takes only windows in which the slip angle moved less than a degree,
+    //  that ended a second or more before the run did (spun or run wide): the grip it held, not the start of a spin.)
+    std::vector<std::pair<double, double>> ss;      // (window's end time, its mean) for the steady windows
     double out_t = 0.0, beta_end = 0.0, beta_05 = 0.0, roll_05 = 0.0; int n05 = 0;
     const size_t W = size_t(1.0 / dt);
     while (D.o.t - t0 < 120.0) {
@@ -166,17 +170,25 @@ inline void skidpad(Plant& p, const char* car, const Setup& s, double R, const c
         const double ay = D.o.speed * D.o.yaw_rate / kG;
         if (D.o.t - t0 > 4.0 && std::abs(e) < 1.5) {
             win.push_back(ay); if (win.size() > W) win.erase(win.begin());
-            if (win.size() == W) { double m = 0; for (double a : win) m += a; best = std::max(best, m / double(W)); }
+            wbeta.push_back(beta_deg(D.o)); if (wbeta.size() > W) wbeta.erase(wbeta.begin());
+            if (win.size() == W) {
+                double m = 0; for (double a : win) m += a; best = std::max(best, m / double(W));
+                const auto mm = std::minmax_element(wbeta.begin(), wbeta.end());
+                if (*mm.second - *mm.first < 1.0) ss.push_back({ D.o.t, m / double(W) });
+            }
             if (ay > 0.10 && ay < 0.45) { const double x = ay, y = (D.o.delta - std::atan(L / R)) * 180.0 / kPi; sx += x; sy += y; sxx += x * x; sxy += x * y; ++n; }
             if (ay > 0.45 && ay < 0.55) { beta_05 += beta_deg(D.o); roll_05 += D.o.roll * 180.0 / kPi; ++n05; }
-        } else win.clear();
+        } else { win.clear(); wbeta.clear(); }
         out_t = std::abs(e) > 3.0 ? out_t + dt : 0.0;
         beta_end = beta_deg(D.o);
         if (out_t > 0.5 || std::abs(beta_end) > 25.0 || v_t > 45.0) break;
     }
+    double steady = 0.0;
+    for (const auto& w : ss) if (w.first < D.o.t - 1.0) steady = std::max(steady, w.second);
     const double K = n > 10 ? (n * sxy - sx * sy) / std::max(n * sxx - sx * sx, 1e-9) : 0.0;
     const std::string k = std::string("pad") + tag;
     out(car, (k + "_g").c_str(), best);
+    out(car, (k + "_ss_g").c_str(), steady);
     out(car, (k + "_us_deg_per_g").c_str(), K);
     out(car, (k + "_steer_excess_03g_deg").c_str(), n > 10 ? (sy - K * sx) / n + K * 0.3 : 0.0);     // (the steering past the circle's geometry at 0.3 g)
     out(car, (k + "_slip_at_05g_deg").c_str(), n05 ? beta_05 / n05 : 0.0);

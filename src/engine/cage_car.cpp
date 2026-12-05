@@ -67,8 +67,61 @@ namespace {
 bool env_off(const char* name) { const char* e = std::getenv(name); return e && e[0] == '0'; }
 }  // namespace
 
+std::vector<OutlinePoint> outline(const std::vector<glm::vec3>& nodes) {
+    std::vector<OutlinePoint> o;
+    if (nodes.size() < 8 || nodes.size() % 4 != 0) return o;
+    const int S = int(nodes.size() / 4);
+    float top = -1e9f;      // (the cabin only: the stations whose roof is within 15 cm of the top - the bonnet and the boot
+                            //  keep their corners, so a blow at either end meets what it met before)
+    for (int s = 0; s < S; ++s) top = std::max(top, nodes[size_t(4 * s + 2)].y);
+    for (int s = 0; s < S; ++s) {
+        const glm::vec3* q = &nodes[size_t(4 * s)];          // lower left, lower right, upper left, upper right
+        if (q[2].y - q[0].y < 0.2f || q[2].y < top - 0.15f) continue;
+        const auto at = [&](glm::vec4 w) { return w[0] * q[0] + w[1] * q[1] + w[2] * q[2] + w[3] * q[3]; };
+        // the belt line, either side: 40 % of the way up, out at the lower corner's width
+        for (int side = 0; side < 2; ++side) {
+            OutlinePoint p; p.station = s;
+            p.w[side] = 0.6f; p.w[2 + side] = 0.4f;
+            p.off = glm::vec3(q[side].x - at(p.w).x, 0.0f, 0.0f);
+            o.push_back(p);
+        }
+        // the roof's crown: three points across it, up to 4 cm over the corners (the mesh's top)
+        for (int i = -1; i <= 1; ++i) {
+            const float u = 0.5f * float(i), t = 0.5f * (u + 1.0f);
+            OutlinePoint p; p.station = s;
+            p.w[2] = 1.0f - t; p.w[3] = t;
+            p.off = glm::vec3(0.0f, 0.04f * (1.0f - u * u), 0.0f);
+            o.push_back(p);
+        }
+    }
+    return o;
+}
+
+std::vector<glm::vec3> outline_points(const std::vector<glm::vec3>& nodes) {
+    std::vector<glm::vec3> r = nodes;
+    for (const OutlinePoint& p : outline(nodes)) {
+        const glm::vec3* q = &nodes[size_t(4 * p.station)];
+        r.push_back(p.w[0] * q[0] + p.w[1] * q[1] + p.w[2] * q[2] + p.w[3] * q[3] + p.off);
+    }
+    return r;
+}
+
+std::vector<glm::vec3> Car::contact_points_world() const {
+    std::vector<glm::vec3> r = nodes_world();
+    for (const OutlinePoint& p : outline_) {
+        const size_t b = size_t(4 * p.station);
+        if (b + 3 >= ns_) continue;
+        r.push_back(org_ + p.w[0] * x_[b] + p.w[1] * x_[b + 1] + p.w[2] * x_[b + 2] + p.w[3] * x_[b + 3] + R_ * p.off);
+    }
+    return r;
+}
+
 void Car::init(const Params& p, const glm::mat4& pose) {
     P_ = p;
+    {
+        static const bool old_outline = std::getenv("VIBE_OLD_OUTLINE") != nullptr;      // VIBE_OLD_OUTLINE=1: the car touches the world with its cage's corners only (no belt line, no crowned roof)
+        outline_ = old_outline ? std::vector<OutlinePoint>{} : outline(P_.nodes);
+    }
     for (bool& o : off_) o = false;
     const auto& d = P_.d;
     x0_ = P_.nodes;
@@ -211,6 +264,14 @@ void Car::init(const Params& p, const glm::mat4& pose) {
         tp_[wi] = brush_tyre(d, wi >= 2, std::max(load0_[wi], 100.0f), mu_);
         ts_[wi] = tyre::State{}; hold_[wi] = 1.0f; abs_[wi] = 1.0f;
     }
+    // THE HANDBRAKE'S MOST (2026-12-05): 0.8 of the torque that holds a rear wheel still at its standing load (its
+    // grip x load x radius) - the kinds' handbrake_torque was 2 - 4 times that (the saloon's 5600 Nm 3.7 times), so the
+    // rear axle was locked solid at the first touch and the car spun. Now on a straight the rear wheels drag (the car
+    // slows at about 0.4 g, not the brakes' 1.1 - 1.4) and in a bend, where the inner rear wheel carries less, that
+    // wheel locks and the tail steps out (test_car_limits [car_hand]). The reference's is about half of it.
+    // VIBE_OLD_HANDBRAKE=1: the kind's own torque, the clutch in, the axles held together.
+    hand_max_ = 0.8f * mu_ * load0_[2] * d.wheel_radius;
+    declutched_ = false;
     wI_ = 0.5f * std::max(d.wheel_mass, 5.0f) * d.wheel_radius * d.wheel_radius;
     gear_ = 1; rpm_ = d.engine_idle_rpm; shift_t_ = -1.0f; over_t_ = 0.0f;
     q_ = glm::quat_cast(glm::mat3(pose));
@@ -502,8 +563,20 @@ void Car::substep(float h) {
     // the change and the clutch let in over 0.7 of its time, the throttle following it. Down at once.
     const float wheel_rpm = std::abs(avg_w) * std::abs(ratio_of(gear_)) * d.final_drive * 60.0f / kTwoPi;
     const float road_rpm = std::abs(v_fwd) / (kTwoPi * std::max(d.wheel_radius, 0.1f)) * 60.0f * std::abs(ratio_of(gear_)) * d.final_drive;
+    // THE HANDBRAKE LETS THE ENGINE GO (2026-12-05): a driver pulling the handbrake on a car whose rear wheels are
+    // driven has the clutch down (an automatic's clutch opens as the driven wheels stop). Before, the engine stayed on the
+    // locked rear wheels: the box changed down to first on their stopped spin, and let go the wheels had to spin the
+    // engine up in first gear at 60 km/h - a second brake after the handbrake. Now, while the handbrake is pulled on a car
+    // whose rear axle is driven (not in a burnout - the throttle against the front brakes), the clutch is out and the gear
+    // is held; let go, the clutch comes in over its usual time. VIBE_OLD_HANDBRAKE=1: as before (also the torque, below).
+    static const bool old_hand = std::getenv("VIBE_OLD_HANDBRAKE") != nullptr;      // VIBE_OLD_HANDBRAKE=1: the handbrake as before 2026-12-05 (the kind's whole torque, the engine left on the locked rear wheels, the axles held together)
+    const bool declutch = !old_hand && hand_ > 0.5f && !burnout_ && fd0 < 0.99f;
+    const bool reclutch = !declutch && declutched_, opened = declutch && !declutched_;
     float clutch = 1.0f;
-    if (shift_t_ >= 0.0f) {
+    if (reclutch && shift_t_ < 0.0f) shift_t_ = d.shift_time;      // (let go: the clutch comes in as after a change)
+    declutched_ = declutch;
+    if (declutch) { clutch = 0.0f; over_t_ = 0.0f; }
+    else if (shift_t_ >= 0.0f) {
         shift_t_ += h;
         clutch = d.clutch_in(shift_t_);
         if (clutch >= 1.0f) shift_t_ = -1.0f;
@@ -515,7 +588,7 @@ void Car::substep(float h) {
     }
     const float ratio = ratio_of(gear_);
     // (below the clutch's bite the engine turns as the pedal says, the clutch slipping)
-    const float rpm_e = std::max(wheel_rpm, idle + thr * 0.42f * (top - idle));
+    const float rpm_e = declutch ? idle + thr * 0.42f * (top - idle) : std::max(wheel_rpm, idle + thr * 0.42f * (top - idle));
     float te = 0.0f;
     if (rpm_e < top && thr > 0.0f) te = torque_curve(d.torque_peak, rpm_e / top) * d.engine_torque * thr * clutch;
     float t_axle = te * ratio * d.final_drive;
@@ -587,12 +660,30 @@ void Car::substep(float h) {
         const float Iw = wI_ + std::max(d.engine_inertia, 0.0f) * (ratio * d.final_drive) * (ratio * d.final_drive) * clutch * share_w;
         // (a change of gear or of the clutch changes what the wheel carries of the engine: the energy is
         //  shared, not made - the spin changes so that ½ I w² stays what it was, as the studied gearbox does)
-        if (Iw_[wi] > 0.0f && std::abs(Iw - Iw_[wi]) > 1e-3f) wspin_[wi] *= std::sqrt(Iw_[wi] / Iw);
+        //  (the clutch opened by the handbrake: the wheel keeps its spin, the engine its own)
+        if (Iw_[wi] > 0.0f && std::abs(Iw - Iw_[wi]) > 1e-3f && !opened) wspin_[wi] *= std::sqrt(Iw_[wi] / Iw);
         Iw_[wi] = Iw;
         wspin_[wi] += drive_[wi] / Iw * h;
         float tb = (wi < 2 ? d.brake_torque : d.brake_torque * P_.brake_rear) * brake_ * abs_[wi];      // (abs_: the ABS, below)
         if (burnout_) tb = wi < 2 ? d.brake_torque : 0.0f;
-        if (wi >= 2) tb += d.handbrake_torque * hand_;
+        if (wi >= 2) tb += (old_hand ? d.handbrake_torque : std::min(d.handbrake_torque, hand_max_)) * hand_;
+        // THE ROLLING RESISTANCE (2026-12-05): a tyre that rolls loses energy in its flexing rubber - a torque against its
+        // spin of Crr x the weight it carries x its radius, with the usual road tyre's Crr (2.5 bar):
+        // 0.005 + (0.01 + 0.0095 (v / 100 km/h)^2) / 2.5 - 0.009 at a crawl, 0.013 at 100, 0.024 at 200 km/h. The weight
+        // is the real one (the load under 14.2 m/s2 x 9.81 / 14.2, as the grip's). Before, a car on the road met only the
+        // air: the saloon went 287 km/h. ON LOOSE GROUND THE SOIL'S DRAG IS THE ROLLING RESISTANCE (the ground rows' `rolling`,
+        // surf_drag_: sinking in and pushing the soil, the tyre's own flexing in it), so there it is the soil's alone, never
+        // both. The spin, not the ground speed, sets the speed term (the rubber flexes as often as the wheel turns): a rear
+        // wheel spinning at 300 km/h on a gravel pad met Crr 0.03 on top of the soil's and the car drifted on the pad where the
+        // reference's holds (the comparison bench's gravel lines, 2026-12-05). VIBE_OLD_ROLLING=1: none.
+        {
+            static const bool old_rolling = std::getenv("VIBE_OLD_ROLLING") != nullptr;      // VIBE_OLD_ROLLING=1: no rolling resistance on the road (as before 2026-12-05)
+            if (on[wi] && !old_rolling) {
+                const float vk = std::abs(wspin_[wi]) * d.wheel_radius * 3.6f / 100.0f;
+                const float crr = (0.005f + (0.01f + 0.0095f * vk * vk) / 2.5f) * (9.81f / grav_);      // (of the load F, under 14.2)
+                if (surf_drag_[wi] <= 0.0f) tb += crr * F[wi] * d.wheel_radius;
+            }
+        }
         if (tb > 0.0f) {
             const float dw = tb * h / Iw;
             wspin_[wi] = std::abs(wspin_[wi]) <= dw ? 0.0f : wspin_[wi] - (wspin_[wi] > 0.0f ? dw : -dw);
@@ -702,7 +793,9 @@ void Car::substep(float h) {
             wspin_[l] = wspin_[r] = w;
         }
     }
-    if (d.locked_diff) {
+    // (2026-12-05: not while the handbrake is pulled - as a rally car's handbrake frees its centre coupling: held together,
+    //  the locked rear wheels stopped the front ones too, and the handbrake was the full brake, 0.99 g against 0.99)
+    if (d.locked_diff && (old_hand || hand_ <= 0.5f)) {
         float sum = 0.0f, n = 0.0f;
         for (int wi = 0; wi < 4; ++wi) if ((wi < 2 ? fd0 : 1.0f - fd0) > 0.01f && !off_[wi]) { sum += wspin_[wi]; n += 1.0f; }
         if (n > 1.0f) for (int wi = 0; wi < 4; ++wi) if ((wi < 2 ? fd0 : 1.0f - fd0) > 0.01f && !off_[wi]) wspin_[wi] += (sum / n - wspin_[wi]) * std::min(1.0f, 60.0f * h);

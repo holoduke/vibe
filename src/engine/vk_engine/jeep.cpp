@@ -372,6 +372,9 @@ void VulkanEngine::init_jeep() {
     if (JeepState* c = jeep_load("assets/jeep", "jeep.json")) {
         c->tune.com_height = 0.54f; c->tune.front_weight = 0.52f;
         c->tune.grip = 0.90f; c->tune.drag = 0.75f;                 // (all-terrain tyres, a brick in the wind)
+        // (2026-12-05, test_car_limits [car_top]: 210 Nm, 70 kW, and a short axle - 5.6 - that runs out of revs at
+        //  124 km/h in top; 0-100 in 13 s. It had the default 310 Nm and 4.4: 158 km/h at its red line)
+        c->tune.engine_torque = 210.0f; c->tune.final_drive = 5.6f;
         // (a flat four of the old kind: pulls from low down, done by 4600; a slow, sure box)
         c->tune.engine_idle_rpm = 800.0f; c->tune.torque_peak = 0.35f;
         c->tune.shift_up_full = 0.90f; c->tune.shift_up_easy = 0.50f; c->tune.shift_down_easy = 0.26f; c->tune.shift_down_full = 0.42f;
@@ -412,8 +415,10 @@ void VulkanEngine::init_jeep() {
         t.mass = 1750.0f; t.com_height = 0.52f; t.front_weight = 0.54f;
         t.front_drive = 0.30f;
         t.gears = { 3.50f, 2.10f, 1.45f, 1.10f, 0.90f, 0.74f };
-        t.engine_torque = 430.0f; t.engine_max_rpm = 6500.0f; t.final_drive = 3.5f;
-        t.engine_idle_rpm = 750.0f; t.engine_inertia = 0.30f; t.torque_peak = 0.45f;
+        // (2026-12-05, test_car_limits [car_top]: 285 Nm high up - 150 kW - and a shorter axle, 5.5, so that it runs out
+        //  of revs at 204 km/h in sixth; 0-100 in 8.1 s. With 430 Nm, 212 kW, on 3.5 nothing but the air held it: 287)
+        t.engine_torque = 285.0f; t.engine_max_rpm = 6500.0f; t.final_drive = 5.5f;
+        t.engine_idle_rpm = 750.0f; t.engine_inertia = 0.30f; t.torque_peak = 0.60f;
         t.shift_up_full = 0.92f; t.shift_up_easy = 0.34f; t.shift_down_easy = 0.17f; t.shift_down_full = 0.42f;
         t.shift_time = 0.28f; t.engine_loudness = 0.42f;
         t.suspension_rest = 0.24f; t.suspension_travel_up = 0.09f; t.suspension_travel_down = 0.10f;
@@ -524,7 +529,9 @@ void VulkanEngine::init_jeep() {
         t.mass = 5200.0f; t.com_height = 1.05f; t.front_weight = 0.55f;
         t.front_drive = 0.50f;
         t.gears = { 6.00f, 3.50f, 2.10f, 1.40f, 1.00f };
-        t.engine_torque = 1250.0f; t.engine_max_rpm = 4400.0f; t.final_drive = 4.9f;
+        // (2026-12-05, test_car_limits [car_top]: 430 Nm, 136 kW - it had 1250, 396 kW, and did 182 km/h - on an axle that
+        //  runs out of revs at 105 in fifth, 8.5; 0-100 in 26 s)
+        t.engine_torque = 430.0f; t.engine_max_rpm = 4400.0f; t.final_drive = 8.5f;
         t.engine_idle_rpm = 600.0f; t.engine_inertia = 0.90f; t.torque_peak = 0.35f;
         t.shift_up_full = 0.88f; t.shift_up_easy = 0.50f; t.shift_down_easy = 0.28f; t.shift_down_full = 0.42f;
         t.shift_time = 0.60f; t.engine_loudness = 1.0f;
@@ -550,7 +557,9 @@ void VulkanEngine::init_jeep() {
         // (2026-12-04: the close-ratio four-speed and a longer axle - 2.20 x 3.31 where it was 2.52 x 3.55: a fifth
         //  less at the tyres in first, which they could not use anyway; first runs to 105 km/h; 600 Nm)
         t.gears = { 2.20f, 1.64f, 1.28f, 1.00f };
-        t.engine_torque = 600.0f; t.engine_max_rpm = 6000.0f; t.final_drive = 3.31f;
+        // (2026-12-05: 490 Nm, 229 kW on a taller axle, 2.90, and its own drag - CdA 0.95 m2 - for 243 km/h, held by the
+        //  air; with 3.31 it ran into its red line at 228)
+        t.engine_torque = 490.0f; t.engine_max_rpm = 6000.0f; t.final_drive = 2.90f;
         if (std::getenv("VIBE_OLD_MUSCLE")) { t.gears = { 2.52f, 1.88f, 1.46f, 1.00f }; t.engine_torque = 640.0f; t.final_drive = 3.55f; }
         t.engine_idle_rpm = 750.0f; t.engine_inertia = 0.34f; t.torque_peak = 0.50f;
         t.shift_up_full = 0.93f; t.shift_up_easy = 0.42f; t.shift_down_easy = 0.20f; t.shift_down_full = 0.42f;
@@ -559,7 +568,7 @@ void VulkanEngine::init_jeep() {
         t.suspension_hz = 1.55f; t.suspension_damping = 0.50f; t.antiroll = 3800.0f;
         t.max_steer = 0.56f; t.brake_torque = 3000.0f; t.handbrake_torque = 6000.0f;
         t.grip = 1.00f; t.wheel_mass = 24.0f;
-        t.downforce = 0.10f; t.drag = 0.50f;
+        t.downforce = 0.10f; t.drag = 0.58f;
     };
     add("assets/ambulance", { 0.86f, 0.86f, 0.84f }, van, -1.0f);       // (2026-12-01: the hospital's - npc/medic.h; the van with its kit, it drives like one)
     // (2026-12-01: the quarry's tipper - npc/quarry.h; the truck's cab and chassis with a tipper body, a slow-revving
@@ -568,7 +577,8 @@ void VulkanEngine::init_jeep() {
         truck(t);
         t.mass = 7500.0f; t.front_drive = 0.0f;
         t.gears = { 7.20f, 4.40f, 2.80f, 1.85f, 1.30f, 1.00f };
-        t.engine_torque = 1600.0f; t.engine_max_rpm = 2800.0f; t.engine_idle_rpm = 600.0f; t.final_drive = 5.6f;
+        // (2026-12-05: 800 Nm, 170 kW - a 7.5 t lorry's; it had 1600, 340 kW; 0-100 in 30 s, 102 km/h at its red line)
+        t.engine_torque = 800.0f; t.engine_max_rpm = 2800.0f; t.engine_idle_rpm = 600.0f; t.final_drive = 5.6f;
         t.torque_peak = 0.45f; t.shift_time = 0.75f;
     }, -1.0f, -15);
     add("assets/muscle", { 0.78f, 0.20f, 0.02f }, muscle, -1.0f);            // (orange, its two stripes off-white)
@@ -596,7 +606,9 @@ void VulkanEngine::init_jeep() {
             t.mass = 1380.0f; t.com_height = 0.55f; t.front_weight = 0.53f;
             t.front_drive = 0.0f;
             t.gears = { 2.64f, 1.75f, 1.30f, 1.00f };
-            t.engine_torque = 470.0f; t.engine_max_rpm = 6200.0f; t.final_drive = 3.90f;
+            // (2026-12-05, test_car_limits [car_top]: 280 Nm, 139 kW - a smog-era V8's; it had 470, 233 kW - on a shorter
+            //  axle, 4.10, that runs out of revs at 179 km/h in top; 0-100 in 7.3 s)
+            t.engine_torque = 280.0f; t.engine_max_rpm = 6200.0f; t.final_drive = 4.10f;
             t.engine_idle_rpm = 850.0f; t.engine_inertia = 0.28f; t.torque_peak = 0.55f;
             t.shift_up_full = 0.95f; t.shift_up_easy = 0.45f; t.shift_down_easy = 0.22f; t.shift_down_full = 0.45f;
             t.shift_time = 0.22f; t.engine_loudness = 1.0f;

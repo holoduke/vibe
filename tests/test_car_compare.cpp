@@ -44,7 +44,7 @@ struct CmpWorld : cage_car::World {
     float base(float x, float z) const { return -(n.x * x + n.z * z) / n.y; }
     float height(float x, float z) const { return kerb && x > kerb_x ? kerb_h : base(x, z); }
     void collide(const cage_car::Car& car, std::vector<cage_car::Contact>& out) override {
-        for (const glm::vec3& x : car.nodes_world()) {
+        for (const glm::vec3& x : car.contact_points_world()) {
             if (kerb && x.x > kerb_x && x.y < kerb_h + 0.03f) {
                 cage_car::Contact c; c.p = x; c.friction = 0.5f;
                 if (x.x - kerb_x < kerb_h - x.y) { c.n = glm::vec3(-1.0f, 0.0f, 0.0f); c.q = glm::vec3(kerb_x, x.y, x.z); }
@@ -147,8 +147,8 @@ cage_car::Params shipped_saloon(int tyre_model) {
     // jeep.cpp init_jeep: the saloon's numbers ...
     t.mass = 1750.0f; t.com_height = 0.52f; t.front_weight = 0.54f; t.front_drive = 0.30f;
     t.gears = { 3.50f, 2.10f, 1.45f, 1.10f, 0.90f, 0.74f };
-    t.engine_torque = 430.0f; t.engine_max_rpm = 6500.0f; t.final_drive = 3.5f;
-    t.engine_idle_rpm = 750.0f; t.engine_inertia = 0.30f; t.torque_peak = 0.45f;
+    t.engine_torque = 285.0f; t.engine_max_rpm = 6500.0f; t.final_drive = 5.5f;
+    t.engine_idle_rpm = 750.0f; t.engine_inertia = 0.30f; t.torque_peak = 0.60f;
     t.shift_up_full = 0.92f; t.shift_up_easy = 0.34f; t.shift_down_easy = 0.17f; t.shift_down_full = 0.42f; t.shift_time = 0.28f;
     t.suspension_rest = 0.24f; t.suspension_travel_up = 0.09f; t.suspension_travel_down = 0.10f;
     t.suspension_hz = 1.5f; t.suspension_damping = 0.58f; t.antiroll = 5500.0f;

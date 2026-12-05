@@ -92,6 +92,22 @@ inline float key_lock(const KeyLock& k) {
     return std::clamp(lock / std::max(k.max_steer, 0.1f), 0.05f, 1.0f);
 }
 
+// THE ROUND OUTLINE (2026-12-05): the cage's four corners per station make a box-like section. A box that
+// rolls swaps the edge it turns about at each face, and every swap is an inelastic blow: landing on the flat
+// roof took two thirds of a roll's rate, so a car tipped at 100 km/h stopped after half a turn to one turn.
+// A car's section is round - the doors bulge out to the sill's width at the belt line, the roof is crowned -
+// so the outline adds those points: per station the belt either side (the lower corner's width, 40 % of the
+// way up to the roof) and three points of the roof's crown (up to the mesh's top, 4 cm over the roof
+// corners) - over the cabin only (the stations whose roof is within 15 cm of the top; bonnet and boot keep their
+// corners, so the crash tests meet what they met). Each is a fixed mix of its station's corners plus an offset in
+// the car's frame: it follows dents.
+// The game's body shape (physics_world.cpp, vehicle_create) carries the same points as a convex hull over the
+// cabin; the tests' worlds collide Car::contact_points_world(). VIBE_OLD_OUTLINE=1: the corners only.
+struct OutlinePoint { int station = 0; glm::vec4 w{0.0f}; glm::vec3 off{0.0f}; };
+std::vector<OutlinePoint> outline(const std::vector<glm::vec3>& nodes);     // nodes: four per station (car_damage::build_cage)
+// The outline as points in the nodes' frame: the corners, then outline(nodes)'s points.
+std::vector<glm::vec3> outline_points(const std::vector<glm::vec3>& nodes);
+
 class Car;
 class World {
 public:
@@ -137,6 +153,8 @@ public:
     std::vector<glm::vec3> nodes() const { return std::vector<glm::vec3>(x_.begin(), x_.begin() + std::ptrdiff_t(ns_)); }
     glm::vec3 origin() const { return org_; }
     std::vector<glm::vec3> nodes_world() const { std::vector<glm::vec3> o(x_.begin(), x_.begin() + std::ptrdiff_t(ns_)); for (auto& p : o) p += org_; return o; }
+    // what touches the world: the shell's points and the round outline's (outline() above; world frame)
+    std::vector<glm::vec3> contact_points_world() const;
     float core_share() const { return core_share_; }                             // (the share of the mass in the hidden core; tests)
     const Params& params() const { return P_; }
 
@@ -241,6 +259,9 @@ private:
     tyre::State  ts_[4];
     float hold_[4] = { 1, 1, 1, 1 }, stab_now_ = 0.0f;
     float abs_[4] = { 1, 1, 1, 1 };                         // ABS: the share of each wheel's brake let through
+    float hand_max_ = 1e9f;                                 // the most torque the handbrake puts on a rear wheel (init: from what locks it)
+    bool  declutched_ = false;                              // the handbrake has the clutch out (substep)
+    std::vector<OutlinePoint> outline_;                     // the round outline (outline(P_.nodes); empty: VIBE_OLD_OUTLINE)
     // the driver and the drivetrain
     float fwd_ = 0.0f, right_ = 0.0f, brake_ = 0.0f, hand_ = 0.0f, pedal_ = 0.0f;
     bool  burnout_ = false;

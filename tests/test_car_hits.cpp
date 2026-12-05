@@ -44,7 +44,7 @@ struct Scene : cage_car::World {
         return glm::vec3(0.0f, 1.0f, 0.0f);
     }
     void collide(const cage_car::Car& car, std::vector<cage_car::Contact>& out) override {
-        for (const glm::vec3& x : car.nodes_world()) {
+        for (const glm::vec3& x : car.contact_points_world()) {
             const float h = height(x.x);
             if (x.y < h + 0.03f) {
                 cage_car::Contact c; c.p = x; c.friction = friction;
