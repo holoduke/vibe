@@ -40,6 +40,10 @@ void World::Impl::spot_manner(const Place& pl, Task& st, Rng& r) {
     else if (pl.kind == "drill") st.style = 8;                                  // (physical training: the renderer's exercise clips)
     else if (pl.kind == "barman") st.style = 12;                               // (THE BEACH: mixing, slicing, at the till - the renderer's clips)
     else if (pl.kind == "warmup") st.style = 8;                                // (... warming up on the volleyball court: the exercise clips)
+    else if (pl.kind == "dance") st.style = 13;                               // (... THE EVENING: dancing to the bar's beat - the renderer's, engine/beach_party.h dance_pose)
+    else if (pl.kind == "dj") st.style = 14;                                  // (... the DJ at the decks)
+    else if (pl.kind == "roof") st.style = 6;                                 // (... talking under the thatch)
+    else if (pl.kind == "queue") st.style = 0;                                // (... waiting for a drink)
     else if (pl.kind == "lifeguard") st.style = 4;                             // (... looking out over the water)
     else if (pl.kind == "guard") st.style = r.chance(0.5f) ? 1 : 4;          // (the airfield's gate: arms crossed, or looking down the road)
     else st.style = 7;                                   // (window, terrace, rail, watch, edge: looks at what is there)
@@ -142,6 +146,22 @@ void World::Impl::zone_start(Agent& a) {
     }
     a.b_away = a.b_leave = false;
     if (a.role == Bather && !beach_here(a)) { beach_away(a); return; }      // (THE BEACH: not his hours - he is at home)
+    // (THE BEACH'S EVENING: its guests and the DJ are where they would be by now - on the floor, at the counter, at the
+    //  rail - not each on a stool or at a node somewhere on the sand; half of the guests with a glass)
+    if (a.role == Bather && (a.b_who == uint8_t(beachday::Evening) || a.b_who == uint8_t(beachday::Dj))) {
+        if (a.b_who == uint8_t(beachday::Evening) && ((uint32_t(me) * 2654435761u) >> 24) < 128u) a.item = uint8_t(Item::Cup);
+        std::vector<Task> plan; think_beach(a, plan);
+        for (const Task& t : plan) {
+            if (t.type != Sit && t.type != Stand) continue;
+            const bool sit = t.type == Sit;
+            if (t.a < 0 || size_t(t.a) >= (sit ? seats.size() : spots.size())) break;
+            const Place& s = sit ? seats[size_t(t.a)] : spots[size_t(t.a)];
+            a.pos = s.p; a.yaw = s.yaw; a.pose = sit ? Pose::Sit : Pose::Stand; a.at_node = s.node;
+            a.tasks.push_back(t);
+            return;
+        }
+        release(a);
+    }
     if (a.home_seat >= 0 && seats[size_t(a.home_seat)].user < 0) {
         const Place& s = seats[size_t(a.home_seat)];
         seats[size_t(a.home_seat)].user = me; a.seat = a.home_seat;
@@ -217,6 +237,28 @@ bool World::Impl::beach_step(Agent& a) {
     }
     return false;
 }
+// A free spot of a kind AT THE BAR (within kBar of the DJ's place - the beach has rails on its pier and groups on
+// its wet sand too, which are the day's): for a "group" rather one beside somebody who stands there already.
+bool World::Impl::beach_bar_stand(Agent& a, std::vector<Task>& plan, const char* kind, float t0, float t1) {
+    constexpr float kBar = 30.0f;
+    glm::vec3 stage(0.0f); bool have = false;
+    for (const Place& s : spots) if (s.zone == a.zone && s.kind == "dj") { stage = s.p; have = true; break; }
+    if (!have) return zone_stand(a, plan, kind, t0, t1);
+    const bool group = std::string(kind) == "group";
+    std::vector<int> c, beside;
+    for (size_t k = 0; k < spots.size(); ++k) {
+        if (spots[k].user >= 0 || spots[k].zone != a.zone || spots[k].kind != kind || glm::distance(spots[k].p, stage) > kBar) continue;
+        c.push_back(int(k));
+        if (group) for (const Place& o : spots) if (o.user >= 0 && o.kind == "group" && glm::distance(o.p, spots[k].p) < 2.5f) { beside.push_back(int(k)); break; }
+    }
+    const std::vector<int>& from = beside.empty() ? c : beside;
+    if (from.empty()) return false;
+    const int i = from[size_t(zrng.pick(int(from.size())))];
+    spots[size_t(i)].user = int(&a - agents.data()); a.spot = i;
+    plan_stay(a, plan, false, i, zrng.range(t0, t1), Pose::Stand);
+    spot_manner(spots[size_t(i)], plan.back(), zrng);
+    return true;
+}
 void World::Impl::think_beach(Agent& a, std::vector<Task>& plan) {
     // ON THE ROAD beyond the gate (bcars.walk, from the gate up; b_st 1 = he went up it, 2 = he has to come down it):
     // the points of it from where he is, up or down.
@@ -257,14 +299,38 @@ void World::Impl::think_beach(Agent& a, std::vector<Task>& plan) {
     case beachday::Lifeguard:       // on the tower's porch
         zone_stand(a, plan, "lifeguard", 120.0f, 300.0f);
         break;
-    case beachday::Evening:         // the bar's guests: a stool, a table, the rail, a group, the music
-        if (r < 0.36f && zone_sit(a, plan, a.home_seat >= 0 && seats[size_t(a.home_seat)].user < 0 ? a.home_seat : seat_of("stool"), 70.0f, 170.0f)) break;
-        if (r < 0.62f && zone_sit(a, plan, seat_of("chair"), 70.0f, 170.0f)) break;
-        if (r < 0.76f && zone_stand(a, plan, "rail", 30.0f, 80.0f)) break;
-        if (r < 0.82f && zone_stand(a, plan, "dj", 40.0f, 90.0f)) break;
-        if (zone_stand(a, plan, "group", 40.0f, 110.0f)) break;
-        zone_sit(a, plan, seat_of("stool"), 70.0f, 170.0f);
+    case beachday::Dj:              // at the decks, the whole set
+        zone_stand(a, plan, "dj", 200.0f, 400.0f);
         break;
+    case beachday::Evening: {       // THE EVENING (third pass): the bar's guests gather round the bar and the stage
+        // Everything they do is at the bar (within kBar of the stage): the counter for a drink, the dance floor
+        // while the DJ plays (beachday::dance_share of them, by the hour), a stool, a table, a group turned to the
+        // stage, the rail, the thatch, the fire bowls on the sand. In the rain: under the roof only. Each stay is
+        // one committed thing (a walk there, the stay, the next choice) - nobody changes his mind on the way.
+        const bool wet = fair < 0.35f;
+        const float r2 = zrng.uni();
+        if (a.item == uint8_t(Item::Cup) && zrng.chance(0.25f)) a.item = uint8_t(Item::None);      // (the glass is empty: it stays on the counter)
+        if (!a.item && r2 < 0.5f && beach_bar_stand(a, plan, "order", 12.0f, 24.0f)) break;       // (a drink first: fetched() puts it in his hand)
+        if (!wet && r < beachday::dance_share(hours) && beach_bar_stand(a, plan, "dance", beachday::kDanceFrom, beachday::kDanceTo)) break;
+        if (wet) {
+            if (r2 < 0.45f && zone_sit(a, plan, a.home_seat >= 0 && seats[size_t(a.home_seat)].user < 0 ? a.home_seat : seat_of("stool"), 70.0f, 170.0f)) break;
+            if (beach_bar_stand(a, plan, "roof", 50.0f, 130.0f)) break;
+            if (zone_sit(a, plan, seat_of("stool"), 70.0f, 170.0f)) break;
+            beach_bar_stand(a, plan, "queue", 20.0f, 50.0f);
+            break;
+        }
+        const bool fires = hours >= 18.75f;
+        if (r2 < 0.16f && zone_sit(a, plan, a.home_seat >= 0 && seats[size_t(a.home_seat)].user < 0 ? a.home_seat : seat_of("stool"), 60.0f, 150.0f)) break;
+        if (r2 < 0.30f && zone_sit(a, plan, seat_of("chair"), 60.0f, 150.0f)) break;
+        if (r2 < 0.44f && beach_bar_stand(a, plan, "rail", 30.0f, 80.0f)) break;
+        if (r2 < 0.56f && fires && beach_bar_stand(a, plan, "fire", 40.0f, 110.0f)) break;
+        if (r2 < 0.68f && beach_bar_stand(a, plan, "roof", 40.0f, 100.0f)) break;
+        if (beach_bar_stand(a, plan, "group", 40.0f, 110.0f)) break;
+        if (beach_bar_stand(a, plan, "roof", 40.0f, 100.0f)) break;
+        if (beach_bar_stand(a, plan, "rail", 30.0f, 80.0f)) break;
+        if (zone_sit(a, plan, seat_of("stool"), 60.0f, 150.0f)) break;
+        zone_sit(a, plan, seat_of("chair"), 60.0f, 150.0f);
+        break; }
     default:                     // the day's guests
         if (r < 0.42f && zone_sit(a, plan, a.home_seat >= 0 && seats[size_t(a.home_seat)].user < 0 ? a.home_seat : seat_of("sunbed"), 70.0f, 180.0f)) break;
         if (r < 0.52f && zone_sit(a, plan, seat_of("stool"), 50.0f, 110.0f)) break;
@@ -324,6 +390,7 @@ void World::Impl::fetched(Agent& a, const Task& t) {
     if (a.item || t.a < 0 || size_t(t.a) >= spots.size() || t.type != Stand) return;
     const std::string& k = spots[size_t(t.a)].kind;
     Rng& R = a.zone ? zrng : rng;
+    if (k == "order" && a.role == Bather) { a.item = uint8_t(Item::Cup); return; }      // (THE BEACH'S EVENING: a drink from the bar)
     if (k == "coffee" && (a.role == Desk || a.role == Floater || a.role == Visitor) && R.chance(0.8f)) a.item = uint8_t(Item::Cup);
     else if ((k == "pay" || k == "browse") && a.role == Traveller) { const float r = R.uni(); a.item = uint8_t(r < 0.55f ? Item::Bag : r < 0.75f ? Item::Cup : r < 0.85f ? Item::Box : Item::None); }
     else if (k == "browse" && a.role == Local && R.chance(0.35f)) a.item = uint8_t(Item::Cup);

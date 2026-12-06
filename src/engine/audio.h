@@ -186,6 +186,9 @@ public:
     // A clip's samples, decoded again from its file as mono floats at `rate` (game thread, slow: for
     // building something from a recording once - jet_far.h's roar loop). Empty when it is not there.
     std::vector<float> clip_pcm(ClipID id, int rate) const;
+    // A sound file's samples as they are in it (wav, flac, mp3, ogg): its own rate and channels, 16 bit, interleaved.
+    // Any thread (it touches nothing of the engine); slow - for a worker. False: not there or not a sound file.
+    static bool decode_file(const char* path, int& rate, int& channels, std::vector<int16_t>& pcm);
     glm::vec3 ear() const;
     float    blocked(glm::vec3 source) const;
     sound_occl::Result occlusion_at(glm::vec3 source) const;      // ... all of it: the gain and the low-pass it gives

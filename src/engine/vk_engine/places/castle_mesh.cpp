@@ -32,6 +32,7 @@
 #include <cstring>
 
 namespace vibe {
+float beach_bar_lamps(const glm::vec3& at);       // (places/beach.cpp: 1 anywhere but at the beach's bar after closing)
 
 static_assert(sizeof(game::LevelVertex) == sizeof(Vertex),
               "LevelVertex must match the engine Vertex layout");
@@ -416,6 +417,7 @@ void VulkanEngine::mesh_part_consts(const CastleMeshGpu* gp, glm::vec4 out[4]) {
         emissive = glm::vec4(glm::vec3(g.emissive) * glm::mix(0.12f, 1.0f, night), g.emissive.a);
         color = glm::vec4(glm::vec3(color) * glm::mix(0.45f, 1.0f, night), color.a);
     }
+    if (g.emissive.a > 0.5f && g.emissive.a < 2.5f) emissive = glm::vec4(glm::vec3(emissive) * beach_bar_lamps(g.bmin), emissive.a);      // (the beach bar's bulbs, lanterns and fridges go out when it closes: places/beach.cpp)
     // A LAMP UNDER A PIXEL (2026-12-01, the owner: "the red lights at the launch pad glow too much,
     // also far away"): a lit lamp head a few decimetres across is under a render pixel from a hundred
     // metres on, and a surface that small is hit by the pixel's sample in some frames and not in

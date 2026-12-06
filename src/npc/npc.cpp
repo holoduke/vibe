@@ -416,6 +416,8 @@ void World::populate(uint32_t seed, int traffic) {
             if (!lifeguard.empty()) bather(beachday::Lifeguard, -1, lifeguard[0]);
             for (int i = 0; i < beachday::kDayGuests; ++i) bather(beachday::Day, i < int(beds.size()) && i < beachday::kDayGuests * 2 / 3 ? beds[size_t(i)] : -1, -1, beachday::car_of(beachday::Day, i, n_cars));
             for (int i = 0; i < beachday::kEveningGuests; ++i) bather(beachday::Evening, i < int(stools.size()) ? stools[size_t(i)] : -1, -1, beachday::car_of(beachday::Evening, i, n_cars));
+            // (THE EVENING's DJ, after the guests: their numbers - and with them their hours - stay what they were)
+            if (const std::vector<int> dj = of_kind(w.spots, "dj"); !dj.empty()) bather(beachday::Dj, -1, dj[0]);
             for (int k = 0; k < n_cars && int(w.agents.size()) < kMaxAgents; ++k) {
                 if (riders[size_t(k)].empty()) continue;
                 Agent c; c.kind = Kind::Car; c.cs = Parked; c.pose = Pose::Park; c.hidden = true; c.zone = zone;

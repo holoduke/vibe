@@ -9,10 +9,25 @@
 
 namespace vibe::npc::beachday {
 
-enum Who : int { Nobody = 0, Day = 1, Evening = 2, Barman = 3, Lifeguard = 4 };
-constexpr int kDayGuests = 26, kEveningGuests = 8;
+enum Who : int { Nobody = 0, Day = 1, Evening = 2, Barman = 3, Lifeguard = 4, Dj = 5 };
+// (the evening's guests were 8 until the third pass the same day: the bar has a DJ's set from sunset -
+//  engine/beach_party.h - and a crowd for it: 30 guests; with the bartender and the DJ 32 people at its height)
+constexpr int kDayGuests = 26, kEveningGuests = 30;
 constexpr float kBarOpens = 9.5f, kBarCloses = 23.75f;        // the bartender's hours
 constexpr float kGuardFrom = 9.0f, kGuardTo = 19.0f;          // the lifeguard's
+// THE EVENING (engine/beach_party.h is the programme of its music and lights; a test holds the two together):
+// the DJ plays from kSetBegins; the guests come from six, most after sunset, all are there from a quarter past
+// nine to half past ten, and they leave between then and twenty to twelve - before the bartender closes.
+constexpr float kSetBegins = 18.75f, kDjFrom = 18.5f;
+// Of the evening's guests who choose what to do next, the share that goes dancing at this hour (0 .. 1): nobody
+// before the set, a few at sunset, more than half at the evening's height, a few slow ones in the last hour.
+inline float dance_share(float hours) {
+    auto ramp = [](float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3.0f - 2.0f * t); };
+    if (hours < kSetBegins || hours >= kBarCloses) return 0.0f;
+    return 0.12f + 0.46f * ramp(19.5f, 20.75f, hours) - 0.36f * ramp(22.8f, 23.1f, hours);
+}
+// (a guest on the floor dances this many seconds at a time; then a drink, the rail, a seat - and back)
+constexpr float kDanceFrom = 60.0f, kDanceTo = 150.0f;
 // THE GUESTS' CARS (npc/beach_cars.h, npc_beach.cpp): the first kDayCars x kCarSeats day guests and the first
 // kEveningCars x kCarSeats evening guests come by car, three to a car; the others live in the quarter and walk.
 // Who shares a car shares its hours: their key (hours_of's k) is kCarKey + the car's number.
@@ -36,7 +51,8 @@ inline Hours hours_of(Who who, uint32_t k) {
     const float a = hash01(k, 1u), b = hash01(k, 2u);
     switch (who) {
     case Day:       return { 8.75f + 3.5f * a * a, 16.25f + 3.25f * b };          // most are there by eleven; the last leave at half past seven
-    case Evening:   return { 16.5f + 2.5f * a, 21.5f + 2.0f * b };                // the bar's evening: gone by half past eleven
+    case Evening:   return { 18.0f + 3.25f * a, 22.5f + 1.2f * b };               // the bar's evening: it fills from six to a quarter past nine, thins from half past ten; the last leave at 23:42
+    case Dj:        return { kDjFrom, kBarCloses };
     case Barman:    return { kBarOpens, kBarCloses };
     case Lifeguard: return { kGuardFrom, kGuardTo };
     default:        return { 0.0f, 0.0f };
@@ -48,6 +64,7 @@ inline bool comes(Who who, uint32_t k, float fair) {
     const float f = std::clamp(fair, 0.0f, 1.0f), h = hash01(k, 3u);
     if (who == Day) return h < 0.25f + 0.75f * f;
     if (who == Evening) return h < 0.5f + 0.5f * f;
+    if (who == Dj) return f >= 0.35f;                      // (the stage stands in the open: no set in the rain)
     return who == Barman || who == Lifeguard;
 }
 inline bool present(Who who, uint32_t k, float hours, float fair) {
