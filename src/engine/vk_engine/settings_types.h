@@ -739,6 +739,10 @@ struct RtSettings {
         // With RR active, trace shadows / AO / GI at ~1 sample per pixel
         // and let RR resolve the noise (the speed side of RR).
         bool  dlss_rr_low_samples = true;
+        // DLSS Super Resolution (no Ray Reconstruction) accumulates over frames like FSR: trace the
+        // FSR path's reduced ray counts there too (6 shadow + 2 bounce rays instead of 40 + 16).
+        // Off = the full counts (menu "DLSS: fewer rays (it accumulates)"). 2026-12-06, forest2.
+        bool  dlss_low_rays      = true;
         // Which Ray Reconstruction model: 0 = the SDK's latest (preset F), 1 = the earlier
         // transformer (preset D): 0.5 ms a frame less at 3440 x 1440 on an RTX 4080 (2.4 against
         // 2.9 ms), a little crisper and less smoothed in stills. Preset E is as fast as D but

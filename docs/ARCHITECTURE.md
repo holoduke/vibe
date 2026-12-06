@@ -4253,6 +4253,21 @@ trees: `VIBE_LOG_VEG=1` logs `[vegpos] dense cell at ...` - (-120, 408), (-120, 
   worker's, not the frame's. Texture, height-tile, object-field and car loads did not show above 1 ms on these runs; the
   GPU was the limit on every other slow frame (`fence-wait`).
 
+### Woods, second round (2026-12-06, "forest2"): the owner's own path first
+
+The owner plays DLSS WITHOUT Ray Reconstruction (`vibe_settings.cfg`: `upscaler_auto 1` -> `fsr_backend 2` on NVIDIA, `dlss_rr 0`).
+That path traced the full ray counts (40 sun-shadow rays, 16 bounce rays a pixel): the reduced counts of the FSR path
+(`descriptors.cpp fsr_low`) were gated on `fsr_backend == 1`. Measured with `build/trshot/forest2_view.sh <name> <view> own|rr|fsr`
+(the owner's settings file as the base, 1280 x 720 at 1:1) and `forest2_sweep.sh` (a `VIBE_PROF_SWEEP` on one path).
+
+- **Fix 1 - DLSS without Ray Reconstruction takes the FSR path's ray counts** (`descriptors.cpp dlss_sr_low`; setting
+  `dlss_low_rays`, ON, menu "DLSS: fewer rays (it accumulates)" under the DLSS backend; sweep step "light: DLSS full ray
+  counts"). DLSS Super Resolution accumulates over frames as FSR does. Densest wood (-120, -95): lighting (light_vis +
+  deferred_lighting) 6.6 -> 3.1 ms, frame 19.9 -> 15.9; station by day 8.5 -> 7.8, by night 8.6 -> 7.8; a 2 rad/s pan in the
+  wood 18.7 -> 15.1. Pictures off / on (`build/trshot/forest2_i1_<forest|day|night|pan|car>_<0|1>.png`, crop
+  `forest2_i1_forest_crop.png`): forest 5.4 of 255 apart, two runs of ONE setting 5.0 - 5.8 (wind in the leaves); station
+  day / night 0.8; no extra grain or shimmer seen in the pan or behind the driven jeep (stills only).
+
 ### The visibility pass (2026-12-05): shadow and occlusion rays before the lighting, by tiles, at the quarter rate
 
 Asked: "make the non-bounce part of the lighting pass cheaper" - the sun's shadow rays, the occlusion rays and the lamps'

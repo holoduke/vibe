@@ -969,7 +969,10 @@ void VulkanEngine::update_scene_ubo() {
     // FSR accumulates over frames as well (not as strongly as Ray Reconstruction):
     // 6 shadow + 3 bounce rays look the same as 18 + 12 and on a Radeon
     // take the lighting pass from 7.9 ms to 3 ms.
-    const bool fsr_low = !rr_low && rt_.fsr2_enabled && rt_.fsr_backend == 1 && rt_.dlss_rr_low_samples;
+    // DLSS Super Resolution without Ray Reconstruction accumulates the same way (2026-12-06:
+    // densest wood, RTX 4080, 1280 x 720: lighting 6.6 -> 3.1 ms, frame 19.9 -> 15.9; setting dlss_low_rays, ON).
+    const bool dlss_sr_low = rt_.fsr_backend == 2 && dlss_active() && !dlss_rr_active() && rt_.dlss_low_rays;
+    const bool fsr_low = !rr_low && rt_.fsr2_enabled && (rt_.fsr_backend == 1 || dlss_sr_low) && rt_.dlss_rr_low_samples;
     const int shadow_samples_eff = rr_low ? std::min(rt_.shadow_samples, 2)
                                  : fsr_low ? std::min(rt_.shadow_samples, 6) : rt_.shadow_samples;
     const int ao_samples_eff     = rr_low ? std::min(rt_.ao_samples, 1) : rt_.ao_samples;

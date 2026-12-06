@@ -572,6 +572,8 @@ void VulkanEngine::build_menu_ui() {
             ImGui::Checkbox("Ray Reconstruction (DLSS-RR)", &rt_.dlss_rr);
             ImGui::Checkbox("RR: 1-sample ray tracing", &rt_.dlss_rr_low_samples);
             ImGui::EndDisabled();
+            ImGui::Checkbox("DLSS: fewer rays (it accumulates)", &rt_.dlss_low_rays);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Without Ray Reconstruction: 6 shadow + 2 bounce rays a pixel\ninstead of 40 + 16, as on the FSR path. Off = the full counts.");
             ImGui::TextDisabled("%s", dlss_->rr_supported
                 ? "AI denoiser + upscaler for the ray-traced lighting.\nReplaces DLSS Super Resolution while on."
                 : "DLSS Ray Reconstruction is not available on this GPU / driver.");

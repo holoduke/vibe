@@ -454,6 +454,7 @@ void VulkanEngine::prof_sweep_tick() {
         // -- light --
         { "light: sun shadows off", 0, [](R& r) { r.shadow_enabled = false; } },
         { "light: sun shadow rays 2", 0, [](R& r) { r.shadow_samples = 2; } },
+        { "light: DLSS full ray counts (dlss_low_rays off)", 0, [](R& r) { r.dlss_low_rays = false; } },
         { "light: bounce light off", 0, [](R& r) { r.gi_samples = 0; r.terrain_gi_samples_cap = 0; } },
         { "light: ambient occlusion off", 0, [](R& r) { r.ao_mode = 0; } },
         { "light: ambient occlusion ray traced", 0, [](R& r) { r.ao_mode = 2; } },
