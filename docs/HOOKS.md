@@ -6,7 +6,7 @@ reads (tests, measurements, opt-outs): `VIBE_X=1 build/vibe.exe`, or `VAR=val` a
 file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of them (search the name there).
 `tests/test_hooks.cpp` fails while this table and the code name different hooks.
 
-994 hooks.
+995 hooks.
 
 | Hook | Read in (`src/`) | What the code says | Told in `ARCHITECTURE.md` under |
 |---|---|---|---|
@@ -37,6 +37,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_BODY_RELOAD` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_BODY_REST` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_BODY_RT_INSET` | `engine/vk_engine/render/body_rt.cpp` |  |  |
+| `VIBE_BODY_RT_ONE` | `engine/vk_engine/player_body.cpp` | VIBE_BODY_RT_ONE=1: everybody's ray-traced copy is the soldier in his kit, as before 2026-12-06 (to compare) | People: the plate at the neck, flickering skin, lying down (2026-12-06, night) |
 | `VIBE_BODY_RT_TEST` | `engine/vk_engine/render/body_rt.cpp` | Test hook: VIBE_BODY_RT_TEST=<n> adds n copies of the nearest soldier, a metre apart (the cost of n more). |  |
 | `VIBE_BODY_STRAFE` | `engine/vk_engine/player_body.cpp` |  |  |
 | `VIBE_BODY_TURN` | `engine/vk_engine/player_body.cpp` |  | Character animation (`src/anim`, `docs/animation/`) |
@@ -357,7 +358,7 @@ file. The dated rounds in `docs/ARCHITECTURE.md` tell the story behind most of t
 | `VIBE_NO_BED_SCAN` | `engine/vk_engine/water/water_wet.cpp` | the bed from the scanned sets: shaders/water_bed.glsl | White water as lace, the stream's banks, the bed from scanned sets (2026-11-26, late) |
 | `VIBE_NO_BED_TINT` | `engine/vk_engine/water/water_wet.cpp` |  | Materials at the water, a wider stream, the sea's projected grid (2026-11-26, night) |
 | `VIBE_NO_BLAST_DIRT` | `engine/vk_engine/terrain/blast_dirt.cpp` |  | World sound and live engines (2026-11-30) |
-| `VIBE_NO_BODY_RT` | `engine/vk_engine/render/body_rt.cpp` |  |  |
+| `VIBE_NO_BODY_RT` | `engine/vk_engine/render/body_rt.cpp` |  | People: the plate at the neck, flickering skin, lying down (2026-12-06, night) |
 | `VIBE_NO_BODY_SHADOW` | `engine/vk_engine/render/clutter_shadow.cpp` |  |  |
 | `VIBE_NO_BODY_STOP` | `engine/vk_engine/car_hits.cpp` |  | Hit physics: bullets, cars, blasts (2026-12-03) |
 | `VIBE_NO_BREAK` | `engine/vk_engine/places/roadside_break.cpp`, `engine/vk_engine/places/race_track.cpp` | VIBE_NO_BREAK=1: the track's boards, bales and posts merged and solid as before | The race track's tyre walls: loose tyres (2026-12-05, protocol 38) |

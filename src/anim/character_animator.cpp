@@ -478,7 +478,9 @@ void CharacterAnimator::seated(const CharacterAnimationInput& in) {
     // this person, breathing, the look (life_layers.cpp). At a wheel: as it was.
     const bool alive = in.life_on_clip && !in.seat_wheel;
     if (alive) {
-        turn(Role::Neck, -back * 0.8f, X);                                     // the head stays level
+        // the head stays level - but somebody LYING (seat_lie_*) lets it rest back with the trunk (held level it was
+        // craned off the backrest: a sit-up)
+        turn(Role::Neck, -back * (in.seat_feet && in.seat_lie_l + in.seat_lie_r > 0.0f ? 0.25f : 0.8f), X);
         life_layers(in, 1);
         face_layer(in);
     } else {
@@ -507,7 +509,11 @@ void CharacterAnimator::seated(const CharacterAnimationInput& in) {
             const glm::vec3 pa(model_[size_t(a)][3]);
             const float len = glm::length(glm::vec3(model_[size_t(b)][3]) - pa) + glm::length(glm::vec3(model_[size_t(c)][3]) - glm::vec3(model_[size_t(b)][3]));
             const float most = len * 0.965f;
-            if (glm::length(ankle - pa) > most) {
+            const float lie = s == 0 ? in.seat_lie_l : in.seat_lie_r;
+            if (lie > 0.0f && glm::length(ankle - pa) > 1e-3f) {
+                // (lying: the leg out along its line, as far as this body's own leg goes)
+                ankle = pa + glm::normalize(ankle - pa) * (len * std::clamp(lie, 0.5f, 0.98f));
+            } else if (glm::length(ankle - pa) > most) {
                 const float dx = ankle.x - pa.x, dy = ankle.y - pa.y;
                 ankle.z = pa.z - std::sqrt(std::max(most * most - dx * dx - dy * dy, 0.01f));      // (forward is -z)
             }

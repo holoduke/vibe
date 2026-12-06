@@ -412,18 +412,21 @@ def write_file(fname, parts, neck_cap=False, table=None):
             obj.modifiers.remove(m)
         log(fname, obj.name, "ratio %.2f" % part.ratio, "tris", kept)
     if neck_cap:
-        # (the base of the neck inside the collar, for the player's own view: see export_fp.py's history)
+        # (the base of the neck inside the collar, for the player's own view: see export_fp.py's history.
+        #  2026-12-06: INSIDE the neck's own section there - 18.4 x 11 cm about z -0.043. At 16.4 x 19.6 cm about the
+        #  joint it stood 7 cm out behind the neck, a pale shelf in the collar. Only the soldier's own body has it.)
         ni = next(iter(NECK_BONES))
         c = to_game(RIG.matrix_world @ bones[ni].head_local)
         cy = c[1] - 0.012
-        rx, rz, segs = 0.082, 0.098, 20
+        rx, rz, segs = 0.085, 0.050, 20
+        zc = c[2] - 0.028
         base = len(out_v)
         uvc = (SKIN_FLAT[0] + 4.0 * R_SKIN, 1.0 - SKIN_FLAT[1])
         w = ((ni, 0, 0, 0), (255, 0, 0, 0))
-        out_v.append(((c[0], cy + 0.018, c[2] - 0.004), (0.0, 1.0, 0.0), uvc, w[0], w[1]))
+        out_v.append(((c[0], cy + 0.018, zc), (0.0, 1.0, 0.0), uvc, w[0], w[1]))
         for k in range(segs):
             a = 2.0 * math.pi * k / segs
-            out_v.append(((c[0] + rx * math.cos(a), cy, c[2] - 0.004 + rz * math.sin(a)), (0.0, 1.0, 0.0), uvc, w[0], w[1]))
+            out_v.append(((c[0] + rx * math.cos(a), cy, zc + rz * math.sin(a)), (0.0, 1.0, 0.0), uvc, w[0], w[1]))
         for k in range(segs):
             out_i.extend((base, base + 1 + (k + 1) % segs, base + 1 + k))
     path = os.path.join(OUT, fname)
@@ -748,7 +751,7 @@ OUTFITS = []      # (name, [Part factories with a ratio function])
 def outfit_files(name, parts_of):
     for lod, rat in ((0, lambda k: 0.45 if k == "boots" else 0.55 if k == "vest" else 1.0), (1, lambda k: 0.30), (2, lambda k: 0.09)):
         fname = "people_body_%s%s.qchar" % (name, "" if lod == 0 else "_lod%d" % lod)
-        SIZES[fname[:-6]] = write_file(fname, parts_of(rat), neck_cap=True)
+        SIZES[fname[:-6]] = write_file(fname, parts_of(rat), neck_cap=False)      # (2026-12-06: the head closes the neck; the disc stood out of a bare neck as a plate - strip_neck_cap.pl)
 
 
 if ONLY != "atlas":
@@ -1042,7 +1045,7 @@ def build_outfits(k, female, hm, J, table):
     def files(name, parts_of):
         for lod, rat in BUILD_LODS:
             fname = "people_body_%s%s%s.qchar" % (name, tag, "" if lod == 0 else "_lod%d" % lod)
-            SIZES[fname[:-6]] = write_file(fname, parts_of(rat), neck_cap=True, table=table)
+            SIZES[fname[:-6]] = write_file(fname, parts_of(rat), neck_cap=False, table=table)      # (as above: no disc)
 
     def skin(r, masks, seen, gloved=False):
         return body_skin_part(r("body"), gloved, False, masks, far(r, seen), human=hm)

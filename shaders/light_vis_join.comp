@@ -80,6 +80,19 @@ void main() {
         return;
     }
 
+    // PEOPLE (2026-12-06, "skin of npcs is sometimes flickering"): somebody's skin, hair, eyes and clothes are never
+    // carried or joined - no record, so the lighting pass traces each of those pixels itself, every frame (as before the
+    // quarter rate). A limb is a few pixels wide, bends and moves every frame: its carried values fail the depth and
+    // normal test, and the join of one sample in four drew a shadow's edge on a leg or a face in 2 x 2 blocks that took
+    // another place with every phase of the lattice. People are few pixels; what this costs is in docs/ARCHITECTURE.md.
+    {
+        int mat = int(g0.a * 255.0 + 0.5);
+        if (mat == 4 || mat == 9 || mat == 10 || mat == 11) {
+            put(set1, px, kNoneA, vec4(0.0), vec4(-1.0, lv_stamp(frame, 15.0), 0.0, 0.0));
+            return;
+        }
+    }
+
     // This frame's samples round the pixel (a lattice of step 2): their join, and their least and most.
     ivec2 q0 = lv_base(px, frame);
     vec4  ja = vec4(0.0), jb = vec4(0.0);

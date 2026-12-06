@@ -13,6 +13,7 @@
 #include "anim/character_animator.h"
 #include "engine/vk_engine/state/multiplayer.h"
 #include "engine/vk_engine/state/people.h"
+#include "engine/vk_engine/state/body_rt_kinds.h"
 #include "npc/npc.h"
 #include "engine/cpu_prof.h"
 #include "engine/log.h"
@@ -168,8 +169,10 @@ void VulkanEngine::init_player_body() {
     load_skin_mesh("soldier_head.qchar", head_lod_[0], false);
     load_skin_mesh("soldier_head_lod1.qchar", head_lod_[1], false);
     load_skin_mesh("soldier_head_lod2.qchar", head_lod_[2], false, true);
-    init_body_rt();
+    // (the ray-traced copies: kind 0 is the soldier as just read; init_people adds a kind for each build - state/body_rt_kinds.h)
+    rt_body_kinds().assign(1, RtBodyKind{ 0u, uint32_t(body_rt_rest_.size()), 0u, uint32_t(body_rt_idx_.size()) });
     init_people();
+    init_body_rt();
     log::infof("[body] triangles by level of detail: body %u / %u / %u, head %u / %u / %u (0 = file missing: the level before is drawn)",
                body_lod_[0].index_count / 3, body_lod_[1].index_count / 3, body_lod_[2].index_count / 3,
                head_lod_[0].index_count / 3, head_lod_[1].index_count / 3, head_lod_[2].index_count / 3);
@@ -1148,6 +1151,30 @@ void VulkanEngine::init_people() {
     for (int l = 0; l < 2; ++l) load(std::string("people_helmet") + kLod[l], P.helmet[l]);
     for (int h = 0; h < kPeopleHeads; ++h) load("people_cap_" + std::to_string(h), P.cap[h][0]);
     P.ok = P.heads[0][0].index_count > 0;
+    // THE RAY-TRACED COPIES, one kind for each build (state/body_rt_kinds.h; body_rt.cpp): the build at its barest - what
+    // every outfit of it lies on or outside of - and a head, level of detail 2. Read once more into the ray tracer's lists.
+    {
+        std::vector<RtBodyKind>& kinds = rt_body_kinds();
+        kinds.resize(1);
+        static const bool kOld = std::getenv("VIBE_BODY_RT_ONE") != nullptr;      // VIBE_BODY_RT_ONE=1: everybody's ray-traced copy is the soldier in his kit, as before 2026-12-06 (to compare)
+        for (int b = 0; b < kPeopleBuilds && P.ok && !kOld && !body_rt_idx_.empty(); ++b) {
+            const bool woman = b >= kBuildWoman && b < kBuildWoman + 3;
+            const std::string body = b == 0 ? std::string("people_body_tee_lod2.qchar")
+                                            : std::string("people_body_") + (woman ? "bikini" : "swim") + "_b" + std::to_string(b) + "_lod2.qchar";
+            RtBodyKind k{ uint32_t(body_rt_rest_.size()), 0u, uint32_t(body_rt_idx_.size()), 0u };
+            SkinMesh tmp{};
+            auto kill = [&](SkinMesh& m) { destroy_mesh(allocator_, m.rest); destroy_mesh(allocator_, m.skin); m = SkinMesh{}; };
+            if (load_skin_mesh(body.c_str(), tmp, false, true)) {
+                kill(tmp);
+                if (load_skin_mesh(woman ? "people_head_8_lod2.qchar" : "soldier_head_lod2.qchar", tmp, false, true)) kill(tmp);
+                k.vcount = uint32_t(body_rt_rest_.size()) - k.vfirst;
+                k.icount = uint32_t(body_rt_idx_.size()) - k.ifirst;
+                for (uint32_t i = k.ifirst; i < k.ifirst + k.icount; ++i) body_rt_idx_[i] -= k.vfirst;      // (from the kind's first vertex)
+            }
+            kinds.push_back(k);
+        }
+        log::infof("[body] ray-traced copies: %zu kinds, %zu vertices, %zu triangles in all", kinds.size(), body_rt_rest_.size(), body_rt_idx_.size() / 3);
+    }
     if (body_bones_.size() > size_t(kLookRow / 3)) { log::warnf("[people] %zu bones: no room for the look block - everybody is the soldier", body_bones_.size()); P.ok = false; }
     log::infof("[people] %d meshes (%.1f MB on the GPU)%s", files, double(bytes) / 1048576.0,
                P.ok ? "" : " - not all there: everybody is the soldier (blender -b soldier.blend --python tools/character/make_people.py)");

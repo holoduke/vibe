@@ -1317,6 +1317,8 @@ void VulkanEngine::npc_tick(float dt) {
             if (w == "counter") return v.pose == npc::Pose::Work && v.style == 1;
             if (w == "look") return v.pose == npc::Pose::Stand && v.style > 0 && v.style < 5;
             if (w == "desk") return v.pose == npc::Pose::Sit && v.style == 4;
+            if (w == "sunbed") return v.pose == npc::Pose::Sit && v.style == 5;        // (lying on a sunbed / on a towel: the beach)
+            if (w == "towel") return v.pose == npc::Pose::Sit && v.style == 6;
             if (w == "point") return v.pose == npc::Pose::Stand && v.style == 5;
             if (w == "group") return v.pose == npc::Pose::Stand && v.style == 6;
             if (w == "watch") return v.pose == npc::Pose::Stand && v.style == 7;
@@ -1835,11 +1837,17 @@ void VulkanEngine::npc_pose(float dt) {
             const float tip = glm::radians(towel ? 64.0f : 36.0f);
             const glm::vec3 right(std::cos(v.yaw), 0.0f, std::sin(v.yaw)), up(0.0f, 1.0f, 0.0f);
             const glm::vec3 y1 = up * std::cos(tip) - fwd * std::sin(tip), z1 = -fwd * std::cos(tip) - up * std::sin(tip);
-            const glm::vec3 at = v.pos + fwd * (towel ? 0.0f : 0.05f) + up * 0.105f;
+            // (2026-12-06, "make poses of npcs better": the hips AT THE HINGE - the seat point is 0.22 m foot-ward of it.
+            //  With the hips 0.27 m in front of the hinge the back, leaning as the backrest does, was a hand and a half
+            //  above it: the trunk hung in the air. Somebody who lies back on a sunbed has the seat in the fold.)
+            const glm::vec3 at = v.pos + fwd * (towel ? 0.0f : -0.13f) + up * 0.105f;
             const glm::mat4 hip(glm::vec4(right, 0.0f), glm::vec4(y1, 0.0f), glm::vec4(z1, 0.0f), glm::vec4(at, 1.0f));
             const bool belly = (v.id % 3u) != 0u;
-            const glm::vec3 hl = belly ? v.pos - right * 0.10f - fwd * 0.10f + up * 0.30f : v.pos - right * 0.27f + fwd * 0.08f + up * 0.07f;
-            const glm::vec3 hr = belly ? v.pos + right * 0.07f - fwd * 0.06f + up * 0.31f : v.pos + right * 0.27f + fwd * 0.10f + up * 0.07f;
+            // (the hands: on the belly - a hand's breadth over the trunk's line, a quarter of a metre up it from the hips -
+            //  or on the mattress beside the hips; both follow the hips)
+            const glm::vec3 hp = at - up * 0.105f;
+            const glm::vec3 hl = belly ? hp - right * 0.10f - fwd * (towel ? 0.20f : 0.15f) + up * (towel ? 0.24f : 0.33f) : hp - right * 0.27f + fwd * 0.08f + up * 0.07f;
+            const glm::vec3 hr = belly ? hp + right * 0.07f - fwd * (towel ? 0.16f : 0.11f) + up * (towel ? 0.25f : 0.34f) : hp + right * 0.27f + fwd * 0.10f + up * 0.07f;
             sit(hip, hl, hr, 1.0f);
             in.seat_back = towel ? 14.0f : 22.0f;
             // (the heels on the mattress - one leg a little drawn up on two in three - the toes up)
@@ -1848,6 +1856,8 @@ void VulkanEngine::npc_pose(float dt) {
             auto pt = [&](glm::vec3 p) { return glm::vec3(inv * glm::vec4(p, 1.0f)); };
             const glm::vec3 heel_l = v.pos - right * 0.11f + fwd * 0.88f, heel_r = v.pos + right * 0.12f + fwd * (0.86f - draw);
             in.seat_feet = true;
+            // (the legs out as far as this body's own go - character_animator.h seat_lie_*; one a little drawn up on one in three)
+            in.seat_lie_l = 0.965f; in.seat_lie_r = draw > 0.0f ? 0.88f : 0.955f;
             in.seat_heel_l = pt(heel_l); in.seat_ball_l = pt(heel_l + up * 0.16f + fwd * 0.05f - right * 0.03f);
             in.seat_heel_r = pt(heel_r); in.seat_ball_r = pt(heel_r + up * 0.16f + fwd * 0.05f + right * 0.03f);
         } else if (v.pose == npc::Pose::Sit && !loop_seat) {

@@ -307,6 +307,12 @@ struct CharacterAnimationInput {
     glm::vec3 seat_hub{0.0f}, seat_axis{0.0f, 0.0f, 1.0f};
     glm::vec3 seat_heel_l{0.0f}, seat_ball_l{0.0f}, seat_heel_r{0.0f}, seat_ball_r{0.0f};
     float     seat_back = -1.0f, seat_steer = 0.0f;
+    //   seat_lie_l / seat_lie_r (2026-12-06; with seat_feet): LYING with the legs out - a sunbed, a towel. Above 0 the
+    //     ankle is slid along the line from the hip through its place until the leg is stretched to this share of
+    //     its length (0.97 nearly straight, 0.88 a knee a little drawn up). Legs differ in length by build: a heel
+    //     at a fixed distance gave everybody both knees in the air. The head then rests back with the trunk
+    //     instead of being held level.
+    float     seat_lie_l = 0.0f, seat_lie_r = 0.0f;
     // (the same in the caller's space - the world - brought into the model's)
     using SeatExtras = ::vibe::anim::SeatExtras;      // (anim/seat_extras.h)
     void take_seat(const SeatExtras& e, const glm::mat4& to_model) {

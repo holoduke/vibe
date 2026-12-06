@@ -1868,3 +1868,32 @@ TEST_CASE("real asset: a grip moved in a jump is followed quickly, not in one fr
     CHECK(step < 0.3f * jump);
     CHECK(glm::length(at_end - mouth) < 0.12f);       // (and it got there: the grip is a palm's length from the wrist)
 }
+
+TEST_CASE("real asset: lying down the legs are out as far as the body's own legs go, whatever distance the heels were given", "[anim][animator][asset][life][lying]") {
+    AnimationSet set;
+    if (!load_real(set)) return;
+    const Rig& rig = set.runtime->rig();
+    const int hip = rig[Role::LeftUpLeg], knee = rig[Role::LeftLeg], foot = rig[Role::LeftFoot];
+    REQUIRE((hip >= 0 && knee >= 0 && foot >= 0));
+    for (float heel_at : { 0.70f, 0.88f, 1.10f }) {
+        CharacterAnimator a(set);
+        CharacterAnimationInput in;
+        in.dt = 1.0f / 60.0f;
+        in.seated = true;
+        in.held = HeldItem::None;
+        in.individuality = 1.0f; in.life_on_clip = true;
+        in.seat_back = 22.0f;
+        in.seat_feet = true;
+        const glm::vec3 hp = set.runtime->skeleton().rest_pos[size_t(rig[Role::Hips])];
+        in.seat_heel_l = hp + glm::vec3(-0.11f, -0.105f, -heel_at); in.seat_ball_l = in.seat_heel_l + glm::vec3(-0.03f, 0.16f, -0.05f);
+        in.seat_heel_r = hp + glm::vec3(0.12f, -0.105f, -heel_at);  in.seat_ball_r = in.seat_heel_r + glm::vec3(0.03f, 0.16f, -0.05f);
+        in.seat_hand_l = hp + glm::vec3(-0.27f, -0.03f, -0.08f); in.seat_hand_r = hp + glm::vec3(0.27f, -0.03f, -0.10f);
+        in.seat_lie_l = 0.965f; in.seat_lie_r = 0.88f;
+        for (int i = 0; i < 90; ++i) a.update(in);
+        REQUIRE(pose_is_valid(a.model()));
+        const glm::vec3 H(a.model()[size_t(hip)][3]), K(a.model()[size_t(knee)][3]), F(a.model()[size_t(foot)][3]);
+        const float len = glm::length(K - H) + glm::length(F - K);
+        INFO("heels given " << heel_at << " m out: hip to ankle " << glm::length(F - H) << " m of a leg of " << len << " m");
+        CHECK(std::abs(glm::length(F - H) / len - 0.965f) < 0.02f);
+    }
+}

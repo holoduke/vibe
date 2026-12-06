@@ -16,6 +16,8 @@
 #include "engine/vk_engine.h"
 #include "engine/vk_engine/internal.h"
 #include "engine/vk_engine/state/multiplayer.h"
+#include "engine/vk_engine/state/body_rt_kinds.h"
+#include "engine/vk_engine/state/people.h"
 
 #include "engine/log.h"
 #include "engine/vk_pipelines.h"
@@ -33,6 +35,11 @@ namespace vibe {
 
 namespace {
 const float kRange = 40.0f;         // metres from the camera
+}
+
+std::vector<RtBodyKind>& rt_body_kinds() {
+    static std::vector<RtBodyKind> kinds;
+    return kinds;
 }
 
 void VulkanEngine::init_body_rt() {
@@ -74,8 +81,12 @@ void VulkanEngine::init_body_rt() {
     vmaFlushAllocation(allocator_, body_rt_rest_alloc_, 0, VK_WHOLE_SIZE);
     vmaFlushAllocation(allocator_, body_rt_skin_alloc_, 0, VK_WHOLE_SIZE);
     vmaFlushAllocation(allocator_, body_rt_index_alloc_, 0, VK_WHOLE_SIZE);
-    body_rt_verts_ = nv;
-    body_rt_tris_ = ni / 3;
+    // (a slot holds one body of any kind: the largest kind's vertices and triangles - state/body_rt_kinds.h)
+    std::vector<RtBodyKind>& kinds = rt_body_kinds();
+    if (kinds.empty()) kinds.assign(1, RtBodyKind{ 0u, nv, 0u, ni });
+    body_rt_verts_ = 0; body_rt_tris_ = 0;
+    for (const RtBodyKind& k : kinds) { body_rt_verts_ = std::max(body_rt_verts_, k.vcount); body_rt_tris_ = std::max(body_rt_tris_, k.icount / 3); }
+    const uint32_t slot_verts = body_rt_verts_;
 
     // Size of one soldier's BLAS (built from scratch every frame: fast build, no update).
     VkAccelerationStructureGeometryKHR geom{};
@@ -85,7 +96,7 @@ void VulkanEngine::init_body_rt() {
     geom.geometry.triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
     geom.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
     geom.geometry.triangles.vertexStride = sizeof(glm::vec4);
-    geom.geometry.triangles.maxVertex = nv - 1;
+    geom.geometry.triangles.maxVertex = slot_verts - 1;
     geom.geometry.triangles.indexType = VK_INDEX_TYPE_UINT32;
     VkAccelerationStructureBuildGeometryInfoKHR bgi{};
     bgi.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
@@ -99,7 +110,7 @@ void VulkanEngine::init_body_rt() {
     g_rt.get_as_build_sizes(device_, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &bgi, &body_rt_tris_, &sizes);
 
     for (uint32_t s = 0; s < kFrameOverlap; ++s) {
-        body_rt_out_buf_[s] = make(sizeof(glm::vec4) * nv * kRtBodies, ssbo | as_in, false, body_rt_out_alloc_[s], nullptr);
+        body_rt_out_buf_[s] = make(sizeof(glm::vec4) * slot_verts * kRtBodies, ssbo | as_in, false, body_rt_out_alloc_[s], nullptr);
         body_rt_out_addr_[s] = buffer_device_address(device_, body_rt_out_buf_[s]);
         for (uint32_t k = 0; k < kRtBodies; ++k) {
             RtBody& b = body_rt_[s][k];
@@ -158,7 +169,7 @@ void VulkanEngine::init_body_rt() {
         }
         vkUpdateDescriptorSets(device_, 4, w, 0, nullptr);
     }
-    VkPushConstantRange pcr{ VK_SHADER_STAGE_COMPUTE_BIT, 0, 16 };
+    VkPushConstantRange pcr{ VK_SHADER_STAGE_COMPUTE_BIT, 0, 20 };
     VkPipelineLayoutCreateInfo pli{};
     pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pli.setLayoutCount = 1;
@@ -213,28 +224,28 @@ void VulkanEngine::destroy_body_rt() {
 void VulkanEngine::record_body_rt(VkCommandBuffer cmd) {
     body_rt_list_.clear();
     if (!body_rt_pipeline_ || !game_.player_body) return;
-    struct Cand { float d2; glm::mat4 model, prev; int palette; };
+    struct Cand { float d2; glm::mat4 model, prev; int palette; uint32_t person; uint8_t dress, build; };
     Cand cand[1 + net::kMaxPlayers + 8 + 32];
     int nc = 0;
     const glm::vec3 eye = current_frame_view_.eye_pos;
-    auto add = [&](const glm::mat4& model, const glm::mat4& prev, int palette) {
+    auto add = [&](const glm::mat4& model, const glm::mat4& prev, int palette, uint32_t person = 0, uint8_t dress = 0, uint8_t build = 0) {
         if (palette < 0 || nc >= int(std::size(cand))) return;
         const glm::vec3 d = glm::vec3(model[3]) + glm::vec3(0.0f, 0.9f, 0.0f) - eye;
         const float d2 = glm::dot(d, d);
         if (d2 > kRange * kRange) return;
-        cand[nc++] = { d2, model, prev, palette };
+        cand[nc++] = { d2, model, prev, palette, person, dress, build };
     };
     if (body_drawn_) add(body_model_, body_model_, body_palette_);      // (at the wheel the player is not where the camera is: no body, no shadow of one)
     if (net_)
         for (const MpAvatar& a : mp_->avatars)
-            if (a.id && a.drawn) add(a.model, a.prev_model, a.palette);
+            if (a.id && a.drawn) add(a.model, a.prev_model, a.palette, a.person, a.dress, a.build);
     for (const Corpse& c : corpses_)
-        if (c.rag && c.av.drawn) add(c.av.model, c.av.model, c.av.palette);
+        if (c.rag && c.av.drawn) add(c.av.model, c.av.model, c.av.palette, c.av.person, c.av.dress, c.av.build);
     // The people of the NPC engine (npc_world.cpp): the same rule - within kRange, the nearest
     // kRtBodies of everybody are in the ray-traced scene (they cast the sun's sharp shadow and
     // show in reflections); further off, the small-object shadow map has them (clutter_shadow.cpp).
     for (const MpAvatar& a : npc_bodies_)
-        if (a.id && a.drawn) add(a.model, a.prev_model, a.palette);
+        if (a.id && a.drawn) add(a.model, a.prev_model, a.palette, a.person, a.dress, a.build);
     // Test hook: VIBE_BODY_RT_TEST=<n> adds n copies of the nearest soldier, a metre apart (the cost of n more).
     static const int kTest = std::getenv("VIBE_BODY_RT_TEST") ? std::atoi(std::getenv("VIBE_BODY_RT_TEST")) : 0;
     for (int i = 0; i < kTest && nc > 0 && nc < int(std::size(cand)); ++i) {
@@ -252,10 +263,20 @@ void VulkanEngine::record_body_rt(VkCommandBuffer cmd) {
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, body_rt_pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, body_rt_layout_, 0, 1, &body_rt_set_[slot], 0, nullptr);
+    // Which kind of copy each is (state/body_rt_kinds.h): the body of ITS build - the drawn skin and clothes then lie on
+    // the copy or outside it. (The soldier's for everybody had a slender or bare-armed person standing inside it.)
+    const std::vector<RtBodyKind>& kinds = rt_body_kinds();
+    RtBodyKind kind[kRtBodies]{};
     for (uint32_t k = 0; k < n; ++k) {
-        struct { uint32_t palette, count, dst; float inset; } pc{ uint32_t(cand[k].palette), body_rt_verts_, k * body_rt_verts_, kInset };
+        const Cand& c = cand[k];
+        size_t ki = 0;
+        if (c.person && people_ && people_->ok)
+            ki = c.build > 0 ? 1u + c.build : (people_look(c.person, c.dress).outfit != kOutfitKit ? 1u : 0u);
+        if (ki >= kinds.size() || kinds[ki].vcount == 0 || kinds[ki].icount == 0) ki = 0;
+        kind[k] = kinds[ki];
+        struct { uint32_t palette, count, dst; float inset; uint32_t src; } pc{ uint32_t(c.palette), kind[k].vcount, k * body_rt_verts_, kInset, kind[k].vfirst };
         vkCmdPushConstants(cmd, body_rt_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-        vkCmdDispatch(cmd, (body_rt_verts_ + 63u) / 64u, 1, 1);
+        vkCmdDispatch(cmd, (kind[k].vcount + 63u) / 64u, 1, 1);
     }
     {   // the positions are written before the builds read them
         VkMemoryBarrier2 mb{};
@@ -283,9 +304,9 @@ void VulkanEngine::record_body_rt(VkCommandBuffer cmd) {
         tri.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
         tri.vertexData.deviceAddress = body_rt_out_addr_[slot] + VkDeviceAddress(k) * body_rt_verts_ * sizeof(glm::vec4);
         tri.vertexStride = sizeof(glm::vec4);
-        tri.maxVertex = body_rt_verts_ - 1;
+        tri.maxVertex = kind[k].vcount - 1;
         tri.indexType = VK_INDEX_TYPE_UINT32;
-        tri.indexData.deviceAddress = body_rt_index_addr_;
+        tri.indexData.deviceAddress = body_rt_index_addr_ + VkDeviceAddress(kind[k].ifirst) * sizeof(uint32_t);
         bgi[k].sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
         bgi[k].type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
         bgi[k].flags = blas_data_access_flag() | VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
@@ -294,7 +315,7 @@ void VulkanEngine::record_body_rt(VkCommandBuffer cmd) {
         bgi[k].geometryCount = 1;
         bgi[k].pGeometries = &geom[k];
         bgi[k].scratchData.deviceAddress = body_rt_[slot][k].scratch_addr;
-        range[k].primitiveCount = body_rt_tris_;
+        range[k].primitiveCount = kind[k].icount / 3;
         ranges[k] = &range[k];
         body_rt_list_.push_back({ cand[k].model, cand[k].prev, body_rt_[slot][k].addr });
     }
