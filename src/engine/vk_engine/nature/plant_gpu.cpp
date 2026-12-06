@@ -470,15 +470,17 @@ void VulkanEngine::cull_plants(VkCommandBuffer cmd) {
             // thinned with distance as the meadow is (close by every clump, from an eighth of the range a growing share
             // shrinks away and the fifth that stays grows; the ground under them has their colour by 75 m). Colours: each
             // clump's own, tuft_place.comp.
-            //   plume grass: sweeps some 20 m across over a quarter of the heath (the clustering noise), out into the fringe of a drift
-            { ScatterSet::kPlumeSpecies, float(pg_->plume_room), heath::kPlumeRange, 1.0f * gdens,
-              12.0f, 0.11f, -0.10f, 36.0f,
-              0.80f, 1.35f, 0.0f, 0.20f, 0.10f, 0.12f, 0.50f, ScatterSet::kPlumeShape, 2,
+            //   plume grass: GROUPS some 8 m across over a third of the heath (the clustering noise; second pass: they were
+            //   sweeps of 20 m, thinly set), 0.8 - 1.5 m high - clearly over the cushions -, out into the fringe of a drift
+            { ScatterSet::kPlumeSpecies, float(pg_->plume_room), heath::kPlumeRange, 2.2f * gdens,
+              12.0f, 0.24f, -0.16f, 36.0f,
+              0.72f, 1.25f, 0.0f, 0.20f, 0.10f, 0.12f, 0.50f, ScatterSet::kPlumeShape, 2,
               glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f), 1 },
             //   heather: cushions that close up into the drift's body
-            { ScatterSet::kHeatherSpecies, float(pg_->heather_room), heath::kHeatherRange, 3.4f * gdens,
+            //   (second pass: a cushion is 16 sprays cut out of cards, 0.35 - 0.6 m high and up to 0.9 m across - fewer of them close the ground)
+            { ScatterSet::kHeatherSpecies, float(pg_->heather_room), heath::kHeatherRange, 2.6f * gdens,
               12.0f, 0.0f, 0.0f, 36.0f,
-              1.00f, 1.75f, 0.0f, 0.20f, 0.10f, 0.12f, 0.50f, ScatterSet::kHeatherShape, 2,
+              0.90f, 1.50f, 0.0f, 0.20f, 0.10f, 0.12f, 0.50f, ScatterSet::kHeatherShape, 2,
               glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f), 2 },
             //   rusty tussocks: the long tuft's mesh in rust and straw, sparse, at the drifts' edges
             { 15, pg_->plume_room ? float(pg_->tuft_room) : 0.0f, heath::kTussockRange, 0.50f * gdens,

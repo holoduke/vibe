@@ -1113,7 +1113,36 @@ void VulkanEngine::load_foliage_textures() {
     if (std::string p = resolve("plant_atlas.png"); !p.empty()) {
         int w = 0, h = 0, c = 0;
         if (unsigned char* px = stbi_load(p.c_str(), &w, &h, &c, 4)) {
-            put(albedo_textures_[kTexPlant], px, w, h, VK_FORMAT_R8G8B8A8_SRGB, "foliage/plant_atlas");
+            // THE HEATH'S CARDS share the slot (2026-12-06; no texture slot is free): one picture of 1024 x 1024 -
+            // the small plants' atlas (leaf | petal) drawn out over the upper half, the heath's four cut-out cards
+            // (assets/foliage/heath_cards.png, 1024 x 512: two heather sprays, two plume heads; R = flower,
+            // G = leaf, B = brightness, A = cover - tools/foliage/make_heath_cards.py) in the lower half.
+            // scatter.frag reads the leaf and the petal at v * 0.5 and the cards at 0.5 + v * 0.5. Without the
+            // cards' file the lower half is plain flower colour, opaque (the cards are then drawn as strips).
+            constexpr int kAw = 1024, kAh = 1024;
+            std::vector<unsigned char> at(size_t(kAw) * kAh * 4);
+            for (int y = 0; y < kAh / 2; ++y)
+                for (int x = 0; x < kAw; ++x) {
+                    const float fx = (float(x) + 0.5f) * float(w) / float(kAw) - 0.5f, fy = (float(y) + 0.5f) * float(h) / float(kAh / 2) - 0.5f;
+                    const int x0 = std::clamp(int(std::floor(fx)), 0, w - 1), y0 = std::clamp(int(std::floor(fy)), 0, h - 1);
+                    const int x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
+                    const float ax = std::clamp(fx - float(x0), 0.0f, 1.0f), ay = std::clamp(fy - float(y0), 0.0f, 1.0f);
+                    for (int c = 0; c < 4; ++c) {
+                        const float a = float(px[(size_t(y0) * w + x0) * 4 + c]) * (1.0f - ax) + float(px[(size_t(y0) * w + x1) * 4 + c]) * ax;
+                        const float b = float(px[(size_t(y1) * w + x0) * 4 + c]) * (1.0f - ax) + float(px[(size_t(y1) * w + x1) * 4 + c]) * ax;
+                        at[(size_t(y) * kAw + x) * 4 + c] = static_cast<unsigned char>(a * (1.0f - ay) + b * ay + 0.5f);
+                    }
+                }
+            int cw = 0, ch = 0, cc = 0;
+            unsigned char* cx = nullptr;
+            if (std::string cp = resolve("heath_cards.png"); !cp.empty()) cx = stbi_load(cp.c_str(), &cw, &ch, &cc, 4);
+            if (cx && cw == kAw && ch == kAh / 2) std::memcpy(&at[size_t(kAh / 2) * kAw * 4], cx, size_t(kAw) * (kAh / 2) * 4);
+            else {
+                log::warnf("[foliage] assets/foliage/heath_cards.png missing or not 1024 x 512: the heath's cards are plain strips");
+                for (size_t i = size_t(kAh / 2) * kAw; i < size_t(kAh) * kAw; ++i) { at[i * 4] = 255; at[i * 4 + 1] = 0; at[i * 4 + 2] = 200; at[i * 4 + 3] = 255; }
+            }
+            if (cx) stbi_image_free(cx);
+            put(albedo_textures_[kTexPlant], at.data(), kAw, kAh, VK_FORMAT_R8G8B8A8_SRGB, "foliage/plant_atlas");
             stbi_image_free(px);
             ++loaded;
         }

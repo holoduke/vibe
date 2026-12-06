@@ -538,7 +538,17 @@
             float hk = heath_cover_open(pos.xz, ho, pos.y, nor, scene.water_params.y);
             if (hk > 0.01) {
                 vec2  hq = abs(pos.xz);
-                if (max(hq.x, hq.y) < kHeightmapSide * 0.5) hk *= textureLod(u_grass_mask, pos.xz / kHeightmapSide + vec2(0.5), 0.0).r;
+                if (max(hq.x, hq.y) < kHeightmapSide * 0.5) {
+                    // (the fringe toward cleared ground - a track's bed and banks: the mask averaged over 4 m, as the
+                    //  placement does it, tuft_place.comp THE FRINGE)
+                    float me = textureLod(u_grass_mask, pos.xz / kHeightmapSide + vec2(0.5), 0.0).r, e = me;
+                    for (int k = 0; k < 8; ++k) {
+                        vec2 o = k < 4 ? vec2(k == 0 ? 2.0 : (k == 1 ? -2.0 : 0.0), k == 2 ? 2.0 : (k == 3 ? -2.0 : 0.0))
+                                       : vec2((k & 1) == 0 ? 2.8 : -2.8, k < 6 ? 2.8 : -2.8);
+                        e += textureLod(u_grass_mask, (pos.xz + o) / kHeightmapSide + vec2(0.5), 0.0).r;
+                    }
+                    hk = heath_thin(hk, e / 9.0) * me;
+                }
                 else hk *= 1.0 - smoothstep(0.35, 0.75, rm_forest(pos.xz, pos.y, nor.y, scene.water_params.y));      // (the streamed woods' floor stays the woods')
                 float snz  = tile_noise2(pos.xz, 0.04, vec2(0.0)) * tile_noise2(pos.xz, 0.005, vec2(0.0));
                 float line = 80.0 - 20.0 * snz + clamp(nor.z * 30.0, -16.0, 16.0);          // (tuft_place.comp step 4: the snow line)
@@ -549,7 +559,7 @@
                 heathc = mix(heathc, vec3(0.150, 0.100, 0.040), 0.38 * smoothstep(0.42, 0.75, pn));      // (the russet grass among it)
                 heathc *= 0.90 + 0.20 * tile_noise2(pos.xz, 0.47, vec2(2.0));
                 float far_k = smoothstep(6.0, 75.0, t);
-                mate = mix(mate, mix(vec3(0.050, 0.036, 0.032), heathc, far_k), hk * mix(0.55, 0.94, far_k));
+                mate = mix(mate, mix(vec3(0.050, 0.036, 0.032), heathc, far_k), heath_ground(hk) * mix(0.55, 0.94, far_k));
             }
         }
     }
