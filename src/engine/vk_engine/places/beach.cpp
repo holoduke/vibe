@@ -40,6 +40,7 @@
 namespace vibe {
 namespace {
 
+constexpr int kLabelTex = 47;      // = VulkanEngine::kTexGoods, the goods atlas (private there: place_beach checks the two agree)
 struct BMat {
     const char* name;
     int tex;                 // albedo / normal slot; negative: a finish of cube_surface_helpers.glsl (-1 painted, -2 steel, -3 glass, -4 chrome)
@@ -87,6 +88,10 @@ const BMat kBMats[] = {
     { "glass_a",  -3, { 0.130f, 0.060f, 0.012f }, 1.0f, {}, false },
     { "glass_b",  -3, { 0.015f, 0.040f, 0.130f }, 1.0f, {}, false },
     { "glass_r",  -3, { 0.130f, 0.018f, 0.022f }, 1.0f, {}, false },
+    { "glass_k",  -3, { 0.022f, 0.014f, 0.008f }, 1.0f, {}, false },      // (dark: coffee liqueur, black rum, red wine)
+    { "glass_o",  -3, { 0.150f, 0.045f, 0.006f }, 1.0f, {}, false },      // (orange liqueur)
+    // the bottles' labels (tools/beach/labels.py): their prints are cells of the goods atlas, read by the label's own uv
+    { "label",    kLabelTex, { 1.0f, 1.0f, 1.0f }, 1.0f, {}, false },
     { "chalk",    -1, { 0.022f, 0.026f, 0.024f }, 1.0f, {}, false },
     { "ink_w",    -1, { 0.86f, 0.85f, 0.80f }, 1.0f, { 0.05f, 0.05f, 0.045f }, false },
     { "ink_y",    -1, { 0.90f, 0.66f, 0.16f }, 1.0f, { 0.05f, 0.035f, 0.01f }, false },
@@ -193,6 +198,7 @@ void beach_lights_add_(glm::vec3 eye, float night_all) {
 }
 
 void VulkanEngine::place_beach() {
+    static_assert(kLabelTex == kTexGoods, "the bottle labels are cells of the goods atlas");
     if (std::getenv("VIBE_NO_BEACH")) return;                           // no beach model and no beach people (the sand stays: it is the ground)
     const bool lg = std::getenv("VIBE_LOG_BEACH") != nullptr;           // what was placed; with the NPC world: who is on the beach and what they do
     auto groups = game::load_mesh_groups("assets/beach/beach.mesh");

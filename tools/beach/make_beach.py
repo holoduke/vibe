@@ -171,44 +171,136 @@ def bench(SEAT_KIND=None, L=1.6):
 
 
 # ------------------------------------------------------------------------------------------------ small things
-def bottle(c, kind, g):
+# THE BOTTLES' LABELS (2026-12-06; labels.py: 18 invented brands, their prints cells of the goods atlas).
+# A label is a few triangles of the ONE material `label` (places/beach.cpp: texture slot kTexGoods, the
+# print by its own uv), so every label of the bar is one group = one draw. A brand has its glass, its
+# cap and the shapes it is bottled in. RL is the labels' own random stream: the calls on R below are
+# kept as they were (their results unused) so that nothing else of the beach moves.
+exec(open(os.path.join(_here, 'labels.py')).read())
+RL = random.Random(20261207)
+SHAPES = ('wine', 'squat', 'tall', 'round')
+_brand_bag = {}
+
+
+def brand_for(shape):
+    """The next brand sold in this shape: each in turn, in a shuffled order, so a shelf shows them all."""
+    bag = _brand_bag.setdefault(shape, [])
+    if not bag:
+        bag.extend(i for i, L in enumerate(LABELS) if shape in L[5])
+        RL.shuffle(bag)
+    return bag.pop()
+
+
+def label_arc(i, c, r, z0, h, turn=0.0, seg=6):
+    """Label i on a round bottle (axis the vertical through c, radius r): its foot at z0, h high, as wide
+    as the print's shape makes it, its middle facing +X turned by `turn` radians."""
+    c = Vector(c)
+    u0, v0, u1, v1 = label_uv(i)
+    ang = min(h * LABEL_ASPECT / r, 2.7)
+    for k in range(seg):
+        a0, a1 = turn + ang * (k / seg - 0.5), turn + ang * ((k + 1) / seg - 0.5)
+        d0, d1 = Vector((math.cos(a0), math.sin(a0), 0)), Vector((math.cos(a1), math.sin(a1), 0))
+        ua, ub = u0 + (u1 - u0) * k / seg, u0 + (u1 - u0) * (k + 1) / seg
+        p00, p01 = c + d0 * r + Vector((0, 0, z0)), c + d1 * r + Vector((0, 0, z0))
+        p10, p11 = p00 + Vector((0, 0, h)), p01 + Vector((0, 0, h))
+        tri('label', p00, p01, p11, (d0, d1, d1), uv=[(ua, v1), (ub, v1), (ub, v0)])
+        tri('label', p00, p11, p10, (d0, d1, d0), uv=[(ua, v1), (ub, v0), (ua, v0)])
+
+
+def liquid(name, c, prof, fill, seg=8, phase=0.0, inset=0.93):
+    """The drink in a bottle or a glass: the turned shape `prof` (the GLASS's own, from the bottom up) drawn
+    in by `inset`, filled to the height `fill`, flat on top. Part of the labels' material: its colour is a
+    tile of the atlas (labels.py LIQUIDS). 'clear' is its surface and a thin rim under it alone."""
+    c = Vector(c)
+    uv = liquid_uv(name)
+    z_lo = prof[0][1] + 0.004
+    pts = []
+    for k, (r, z) in enumerate(prof):
+        if z >= fill:
+            (r0, z0) = prof[k - 1] if k else (r, z)
+            t = (fill - z0) / (z - z0) if z > z0 else 0.0
+            pts.append(((r0 + (r - r0) * t) * inset, fill))
+            break
+        pts.append((r * inset, max(z, z_lo)))
+    else: pts[-1] = (pts[-1][0], min(pts[-1][1], fill))
+    if name == 'clear': pts = [(pts[-1][0], pts[-1][1] - 0.004), pts[-1]]
+    for k in range(len(pts) - 1):
+        (r0, z0), (r1, z1) = pts[k], pts[k + 1]
+        for i in range(seg):
+            a0, a1 = phase + TAU * i / seg, phase + TAU * (i + 1) / seg
+            d0, d1 = Vector((math.cos(a0), math.sin(a0), 0)), Vector((math.cos(a1), math.sin(a1), 0))
+            p00, p01, p10, p11 = c + d0 * r0 + Vector((0, 0, z0)), c + d1 * r0 + Vector((0, 0, z0)), c + d0 * r1 + Vector((0, 0, z1)), c + d1 * r1 + Vector((0, 0, z1))
+            tri('label', p00, p01, p11, (d0, d1, d1), uv=[uv, uv, uv]); tri('label', p00, p11, p10, (d0, d1, d0), uv=[uv, uv, uv])
+    r, z = pts[-1]
+    up = Vector((0, 0, 1))
+    for i in range(seg):
+        a0, a1 = phase + TAU * i / seg, phase + TAU * (i + 1) / seg
+        tri('label', c + Vector((0, 0, z)), c + Vector((math.cos(a0) * r, math.sin(a0) * r, z)), c + Vector((math.cos(a1) * r, math.sin(a1) * r, z)), (up, up, up), uv=[uv, uv, uv])
+
+
+def fill_level(prof, sealed=False):
+    """How full a bottle is: most to the foot of the neck, one in four of the open ones part-used."""
+    body = prof[2][1]
+    full = body + 0.75 * (prof[-3][1] - body) if len(prof) > 4 else body
+    if sealed or RL.random() > 0.27: return full
+    return prof[1][1] + (body - prof[1][1]) * RL.uniform(0.25, 0.9)
+
+
+def bottle(c, kind, g=None, brand=None):
+    """A round bottle with its brand's label, glass and cap. `g` is no longer used: the brand says the glass."""
     prof = { 0: [(0.036, 0.0), (0.038, 0.02), (0.038, 0.17), (0.014, 0.24), (0.013, 0.30), (0.016, 0.305), (0.016, 0.32)],          # wine
              1: [(0.045, 0.0), (0.047, 0.015), (0.047, 0.14), (0.03, 0.17), (0.014, 0.2), (0.014, 0.26), (0.017, 0.265), (0.017, 0.28)],  # squat spirit
              2: [(0.03, 0.0), (0.032, 0.02), (0.032, 0.2), (0.012, 0.27), (0.012, 0.33), (0.015, 0.335), (0.015, 0.35)],            # tall liqueur
-             3: [(0.05, 0.0), (0.052, 0.02), (0.04, 0.1), (0.045, 0.13), (0.015, 0.19), (0.015, 0.23), (0.018, 0.235), (0.018, 0.25)] }[kind]  # decanter
-    lathe(g, c, prof, 8)
-    lathe('p_black' if kind != 2 else 'chrome', c, [(prof[-1][0] + 0.002, prof[-1][1] - 0.012), (prof[-1][0] + 0.002, prof[-1][1] + 0.012)], 8)
-    if kind in (0, 1, 2):       # a paper label: a band, often a second narrow band or a collar at the neck
-        r = prof[2][0] + 0.0015
-        lab = R.choice(('p_cream', 'p_white', 'p_yellow', 'p_red', 'p_navy', 'p_black', 'p_teal', 'p_green'))
-        z0 = R.choice((0.035, 0.05, 0.06)); z1 = z0 + R.choice((0.05, 0.07, 0.085))
-        lathe(lab, c, [(r, z0), (r, z1)], 8, False, False)
+             3: [(0.05, 0.0), (0.052, 0.02), (0.052, 0.125), (0.04, 0.16), (0.015, 0.19), (0.015, 0.23), (0.018, 0.235), (0.018, 0.25)] }[kind]  # round, short
+    if kind in (0, 1, 2):       # (R as before the labels were pictures)
+        R.choice(range(8)); R.choice(range(3)); R.choice(range(3))
         v = R.random()
-        if v < 0.4: lathe(R.choice(('p_red', 'brass', 'p_black', 'p_white', 'p_orange')), c, [(r + 0.0006, z0 + 0.012), (r + 0.0006, z0 + 0.024)], 8, False, False)
-        elif v < 0.65: lathe(R.choice(('brass', 'p_red', 'p_cream')), c, [(prof[-3][0] + 0.0015, prof[-3][1] - 0.035), (prof[-3][0] + 0.0015, prof[-3][1] - 0.005)], 8, False, False)
+        if v < 0.4: R.choice(range(5))
+        elif v < 0.65: R.choice(range(3))
+    i = brand_for(SHAPES[kind]) if brand is None else brand
+    glass_m, cap = LABELS[i][3], LABELS[i][4]
+    lathe(glass_m, c, prof, 12)
+    liquid(LABELS[i][6], c, prof, fill_level(prof, kind == 0))
+    lathe(cap, c, [(prof[-1][0] + 0.002, prof[-1][1] - 0.012), (prof[-1][0] + 0.002, prof[-1][1] + 0.012)], 8)
+    if kind == 0: lathe(cap, c, [(prof[-3][0] + 0.0012, prof[-3][1] - 0.02), (prof[-3][0] + 0.0012, prof[-3][1] + 0.058)], 8, False, False)     # (a wine's capsule)
+    z0, h = ((0.045, 0.092), (0.03, 0.095), (0.06, 0.10), (0.03, 0.085))[kind]
+    label_arc(i, c, prof[2][0] + 0.0015, z0, h, RL.uniform(-0.3, 0.3))
 
 
-NAMES = ['TIDE', 'DUNE', 'SALT', 'KELP', 'PIER 9', 'GULL', 'REEF', 'SHOAL', 'BAY', 'MARRAM', 'WRACK', 'SPRAY']
-
-
-def square_bottle(c, turn, g, name):
-    """A square spirit bottle, its label facing +X (turned by `turn`): an invented name on it."""
+def square_bottle(c, turn, g=None, brand=None):
+    """A square spirit bottle, its label facing +X (turned by `turn` degrees)."""
+    R.choice(range(3)); R.choice(range(5))       # (R as before)
+    i = brand_for('square') if brand is None else brand
+    glass_m, cap = LABELS[i][3], LABELS[i][4]
+    u0, v0, u1, v1 = label_uv(i)
     with at(c[0], c[1], c[2], turn):
-        cbox(g, (-0.036, -0.036, 0.0), (0.036, 0.036, 0.17), 0.008, along=(0, 0, 1))
-        lathe(g, (0, 0, 0), [(0.03, 0.17), (0.014, 0.2), (0.013, 0.245)], 8, False, False)
-        lathe(R.choice(('p_black', 'brass', 'p_red')), (0, 0, 0), [(0.016, 0.24), (0.016, 0.27), (0.0, 0.271)], 8, False, True)
-        lab, ink = R.choice((('p_cream', 'p_navy'), ('p_white', 'p_red'), ('p_black', 'brass'), ('p_navy', 'p_cream'), ('p_yellow', 'p_black')))
-        quad(lab, (0.0366, -0.03, 0.035), (0.0366, 0.03, 0.035), (0.0366, 0.03, 0.135), (0.0366, -0.03, 0.135))
-        h = min(0.02, 0.05 / max(1.0, text_width(name)))
-        lay(ink, text(name, 0.0, 0.085, h, 0.5), (0.0372, 0.0, 0.0), (0, 1, 0), (0, 0, 1), 0.0)
-        quad(ink, (0.0372, -0.024, 0.05), (0.0372, 0.024, 0.05), (0.0372, 0.024, 0.054), (0.0372, -0.024, 0.054))
-        quad(ink, (0.0372, -0.024, 0.118), (0.0372, 0.024, 0.118), (0.0372, 0.024, 0.122), (0.0372, -0.024, 0.122))
+        cbox(glass_m, (-0.04, -0.04, 0.0), (0.04, 0.04, 0.19), 0.008, along=(0, 0, 1))
+        lathe(glass_m, (0, 0, 0), [(0.032, 0.19), (0.014, 0.22), (0.013, 0.265)], 10, False, False)
+        sq = 0.04 * math.sqrt(2.0)
+        liquid(LABELS[i][6], (0, 0, 0), [(sq, 0.0), (sq, 0.19), (0.014, 0.22)], 0.19 if RL.random() > 0.3 else RL.uniform(0.05, 0.16), 4, TAU / 8, 0.88)
+        lathe(cap, (0, 0, 0), [(0.016, 0.26), (0.016, 0.29), (0.0, 0.291)], 8, False, True)
+        x, w, z0 = 0.0406, 0.030, 0.05
+        z1 = z0 + 2 * w / LABEL_ASPECT
+        tri('label', (x, -w, z0), (x, w, z0), (x, w, z1), uv=[(u0, v1), (u1, v1), (u1, v0)])
+        tri('label', (x, -w, z0), (x, w, z1), (x, -w, z1), uv=[(u0, v1), (u1, v0), (u0, v0)])
 
 
-def glass(c, kind=0):
-    if kind == 0: lathe('glass_c', c, [(0.03, 0.0), (0.036, 0.11), (0.037, 0.115)], 8, True, False)                          # a tumbler
+def beer_bottle(c, i):
+    """A small beer bottle in the fridge: brand i (labels.py), its label to the door (+X)."""
+    lathe(LABELS[i][3], c, [(0.028, 0.0), (0.028, 0.12), (0.011, 0.17), (0.011, 0.2)], 8)
+    liquid(LABELS[i][6], c, [(0.028, 0.0), (0.028, 0.12), (0.011, 0.17), (0.011, 0.2)], 0.165, 6, 0.0, 0.88)
+    lathe(LABELS[i][4], c, [(0.0125, 0.192), (0.0125, 0.202), (0.0, 0.203)], 6, False, False)
+    label_arc(i, c, 0.0292, 0.03, 0.07, 0.0, 4)
+
+
+def glass(c, kind=0, empty=False):
+    """A glass on a table or the counter. A tumbler and a cocktail glass have a drink in them (labels.py LIQUIDS) unless `empty`."""
+    if kind == 0:                          # a tumbler
+        lathe('glass_c', c, [(0.03, 0.0), (0.036, 0.11), (0.037, 0.115)], 8, True, False)
+        if not empty: liquid(RL.choice(('amber', 'amber', 'dark', 'gold')), c, [(0.03, 0.0), (0.036, 0.11)], RL.uniform(0.03, 0.06), 8, 0.0, 0.9)
     elif kind == 1:                                                                                                           # a cocktail glass
         lathe('glass_c', c, [(0.034, 0.0), (0.006, 0.006), (0.004, 0.09), (0.05, 0.15)], 8, True, False)
+        if not empty: liquid(RL.choice(('orange', 'red', 'pink', 'lime', 'green')), (c[0], c[1], c[2] + 0.09), [(0.004, 0.0), (0.05, 0.06)], RL.uniform(0.04, 0.052), 8, 0.0, 0.9)
     else:                                                                                                                     # a tall drink: its colour, a straw
         lathe('glass_c', c, [(0.028, 0.0), (0.032, 0.15)], 8, True, False)
         lathe(R.choice(('p_orange', 'p_pink', 'p_yellow', 'p_teal')), c, [(0.025, 0.006), (0.029, 0.12)], 8, True, True)
@@ -702,7 +794,7 @@ def bar():
             # clean glasses, upside down on a cloth; cocktail glasses in a row
             cbox('f_white', (8.66, -26.3, ct), (8.98, -25.75, ct + 0.006), 0.002)
             for k in range(8): lathe('glass_c', (8.72 + 0.085 * (k % 4), -26.2 + 0.12 * (k // 4) + 0.04 * (k % 2), ct + 0.006), [(0.037, 0.0), (0.03, 0.105), (0.0, 0.107)], 8, False, False)
-            for k in range(4): glass((8.76, -19.55 - 0.13 * k + 0.62 + 0.9, ct), 1)
+            for k in range(4): glass((8.76, -19.55 - 0.13 * k + 0.62 + 0.9, ct), 1, True)
             # THE GUESTS' SIDE: a drink on a coaster to the right of each stool
             for k in range(7):
                 sy = CYa + 0.85 + 1.25 * k
@@ -742,7 +834,9 @@ def bar():
                         for b in range(9):
                             c = (BX1 + 0.035, y + 0.14 + 0.115 * b, z + 0.14 + 0.25 * row)
                             if (b + row) % 3 == 0: lathe(R.choice(('p_red', 'p_teal', 'p_yellow')), c, [(0.03, 0.0), (0.03, 0.11), (0.024, 0.12)], 7)
-                            else: lathe(R.choice(('glass_a', 'glass_g')), c, [(0.028, 0.0), (0.028, 0.12), (0.011, 0.17), (0.011, 0.2)], 7)
+                            else:
+                                R.choice(range(2))       # (R as before)
+                                beer_bottle(c, 14 if b < 5 else 15)
                         box('steel', (BX1 + 0.002, y + 0.06, z + 0.125 + 0.25 * row), (BX1 + 0.075, y + 1.14, z + 0.135 + 0.25 * row))
                 quad('glass_c', (BX1 + 0.085, y + 0.05, z + 0.1), (BX1 + 0.085, y + 1.15, z + 0.1), (BX1 + 0.085, y + 1.15, z + 0.88), (BX1 + 0.085, y + 0.05, z + 0.88))
                 box('steel', (BX1 + 0.08, y + 0.02, z + 0.08), (BX1 + 0.095, y + 0.05, z + 0.9)); box('steel', (BX1 + 0.08, y + 1.15, z + 0.08), (BX1 + 0.095, y + 1.18, z + 0.9))
@@ -773,8 +867,8 @@ def bar():
             cbox('wood_o', (BX0 + 0.15, cy - 0.3, z + 0.97), (BX0 + 0.5, cy + 0.2, z + 0.99), 0.004)
             for k in range(5): ball('p_lime', (BX0 + 0.22 + 0.06 * k, cy - 0.1 + 0.05 * (k % 2), z + 1.015), 0.027, 7, 4)
             for k in range(6): bottle((BX0 + 0.2, cy + 0.9 + 0.11 * k, z + 0.97), 2, R.choice(('glass_c', 'glass_a', 'glass_b')))
-            for k in range(8): square_bottle((BX0 + 0.42, cy - 2.6 + 0.2 * k + R.uniform(-0.02, 0.02), z + 0.97), R.uniform(-14, 14), R.choice(('glass_c', 'glass_a', 'glass_g', 'glass_b')), NAMES[k])
-            for k in range(4): square_bottle((BX0 + 0.2, BAR_Y0 + 1.2 + 0.19 * k, shelves[1]), R.uniform(-10, 10), R.choice(('glass_a', 'glass_r', 'glass_c')), NAMES[8 + k])
+            for k in range(8): square_bottle((BX0 + 0.42, cy - 2.6 + 0.2 * k + R.uniform(-0.02, 0.02), z + 0.97), R.uniform(-14, 14), R.choice(('glass_c', 'glass_a', 'glass_g', 'glass_b')))
+            for k in range(4): square_bottle((BX0 + 0.2, BAR_Y0 + 1.2 + 0.19 * k, shelves[1]), R.uniform(-10, 10), R.choice(('glass_a', 'glass_r', 'glass_c')))
             # FAIRY LIGHTS: a thin wire of tiny warm lamps looped along the top shelf's edge
             fy0, fy1, fz = BAR_Y0 + 0.75, BAR_Y1 - 0.75, shelves[2] - 0.035
             nfl = 64

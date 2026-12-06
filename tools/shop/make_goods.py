@@ -1030,4 +1030,13 @@ def save():
 bpy.ops.wm.read_factory_settings(use_empty=True)
 HM[:] = 0.5 + 0.01 * np.sin(np.arange(A, dtype=np.float32) * 1.7)[None, :] * np.sin(np.arange(A, dtype=np.float32) * 2.3)[:, None]
 build()
+# THE BEACH BAR'S BOTTLE LABELS (tools/beach/labels.py, make_labels.py): the blocks the goods do not use hold
+# the packed sheet tools/beach/labels_sheet.png - the atlas rows from 3072 down; read by make_beach.py's bottles.
+exec(open(os.path.join(ROOT, 'tools', 'beach', 'labels.py')).read())
+if BLOCK > LABEL_FIRST_BLOCK: raise SystemExit('[goods] the goods now need %d blocks: the bottle labels (from block %d) must move - tools/beach/labels.py' % (BLOCK, LABEL_FIRST_BLOCK))
+_img = bpy.data.images.load(os.path.join(ROOT, 'tools', 'beach', 'labels_sheet.png'))
+_px = np.empty(A * 1024 * 4, np.float32); _img.pixels.foreach_get(_px); bpy.data.images.remove(_img)
+_px = _px.reshape(1024, A, 4)[::-1, :, :3]
+C[3072:3584, 512:] = _px[:512, 512:]
+C[3584:, :] = _px[512:, :]
 save()
